@@ -1,86 +1,86 @@
-# Tích hợp CI cho dự án DSL
+# CI Integration for DSL Projects
 
-**Continuous Integration (CI)** là quy trình tự động kiểm tra các thay đổi mã nguồn khi chúng được đẩy lên repository hoặc gửi vào pull request. Với dự án xây dựng và sử dụng một DSL (*Domain-Specific Language*), CI giúp phát hiện sớm lỗi trong grammar, parser, semantic analysis, compiler, thư viện runtime, schema và các chương trình DSL do dự án quản lý.
+**Continuous Integration (CI)** is the automated practice of verifying source-code changes whenever they are pushed to a repository or submitted in a pull request. For a project that builds and uses a **DSL (Domain-Specific Language)**, CI catches bugs early across the grammar, parser, semantic analysis, compiler, runtime libraries, schemas, and DSL programs maintained by the project.
 
-Một dự án DSL thường có nhiều loại nội dung cần kiểm tra: mã triển khai language server hoặc compiler, định nghĩa grammar, file schema, ví dụ DSL, test case, plugin, template và cấu hình build. Nếu chỉ biên dịch source code của compiler mà không kiểm tra các chương trình viết bằng DSL, thay đổi có thể làm hỏng ngôn ngữ mà pipeline vẫn báo thành công.
+A DSL project typically involves many artifacts to check: compiler or language server implementation code, grammar definitions, schema files, DSL examples, test cases, plugins, templates, and build configs. If CI compiles only the compiler source code without checking programs written in the DSL, a language change can break users while the pipeline still reports green.
 
-Tích hợp CI nghĩa là thiết kế pipeline hiểu được các thành phần này, chạy đúng các bước kiểm tra và đưa kết quả về nơi nhóm phát triển làm việc. Ví dụ, khi một pull request thay đổi grammar, CI có thể build parser, chạy parser tests, kiểm tra các file DSL mẫu, tạo diagnostics và báo lỗi trực tiếp trên pull request.
+CI integration means designing pipelines that understand these artifacts, run the right verification steps, and report findings where the team works. For example, when a pull request edits the grammar, CI can rebuild the parser, run parser tests, validate sample DSL files, produce diagnostics, and surface errors directly on the pull request.
 
-## 1. CI giải quyết vấn đề gì trong dự án DSL?
+## 1. What Problems Does CI Solve in a DSL Project?
 
-Một DSL có thể phát triển qua nhiều thành phần liên quan. Thay đổi nhỏ ở một thành phần có thể ảnh hưởng tới những thành phần khác:
+A DSL evolves across interconnected layers. Small edits in one layer can ripple into others:
 
-- Thay đổi grammar có thể làm parser sinh ra AST khác.
-- Thay đổi type checker có thể khiến chương trình DSL cũ không còn hợp lệ.
-- Thay đổi runtime có thể làm hành vi thực thi khác đi.
-- Thay đổi code generator có thể tạo mã đích sai hoặc không tương thích.
-- Thay đổi schema có thể làm ví dụ, template và cấu hình hiện tại không còn dùng được.
-- Thay đổi language server có thể làm completion, hover hoặc diagnostics hoạt động khác.
+- Grammar edits can alter the AST produced by the parser.
+- Type-checker changes can invalidate previously valid DSL programs.
+- Runtime updates can shift execution behavior.
+- Code generator changes can emit broken or incompatible target code.
+- Schema changes can break existing examples, templates, and configs.
+- Language server updates can alter completion, hover, or diagnostics behavior.
 
-Nếu chỉ kiểm tra thủ công, lỗi thường được phát hiện muộn, khó xác định commit gây ra lỗi và tốn thời gian tái hiện.
+Relying solely on manual checks catches bugs late, obscures which commit introduced a failure, and slows down reproduction.
 
-CI giúp:
+CI helps by:
 
-1. Kiểm tra mọi thay đổi theo cùng một quy trình.
-2. Phát hiện lỗi trước khi merge.
-3. Giữ grammar, compiler, runtime và tài liệu ví dụ nhất quán.
-4. Tạo artifact có thể truy vết về commit và phiên bản toolchain.
-5. Cung cấp phản hồi nhanh cho người tạo thay đổi.
-6. Giảm sự phụ thuộc vào môi trường máy cá nhân.
+1. Verifying every change through a consistent process.
+2. Catching defects prior to merging.
+3. Keeping grammars, compilers, runtimes, and example docs aligned.
+4. Producing artifacts traceable to exact commits and toolchain versions.
+5. Giving authors fast feedback.
+6. Eliminating dependence on individual developer machine setups.
 
-CI không thay thế review hoặc kiểm thử chuyên sâu. Nó tự động hóa các bước có thể lặp lại và cung cấp bằng chứng để người review đưa ra quyết định.
+CI does not replace code review or deep testing. It automates repeatable checks and supplies evidence to guide reviewers.
 
-## 2. CI khác Continuous Delivery và Continuous Deployment
+## 2. CI vs. Continuous Delivery and Continuous Deployment
 
-Các thuật ngữ này thường đi cùng nhau nhưng mô tả những phạm vi khác nhau.
+These terms often appear together, yet cover distinct scopes.
 
-| Khái niệm | Mục tiêu | Ví dụ trong dự án DSL |
+| Concept | Goal | Example in a DSL Project |
 |---|---|---|
-| Continuous Integration | Tích hợp và kiểm tra thay đổi thường xuyên | Build compiler, chạy parser tests, validate DSL examples |
-| Continuous Delivery | Chuẩn bị artifact có thể phát hành | Đóng gói compiler, runtime, grammar và tài liệu |
-| Continuous Deployment | Tự động triển khai thay đổi đã đạt điều kiện | Phát hành language server hoặc runtime lên môi trường production |
+| Continuous Integration | Frequently integrate and verify changes | Build compiler, run parser tests, validate DSL examples |
+| Continuous Delivery | Prepare releasable artifacts | Package compiler, runtime, grammar, and docs |
+| Continuous Deployment | Automatically roll out qualified changes | Release language server or runtime to production |
 
-Một pipeline có thể kết thúc ở bước tạo artifact để nhóm phát hành thủ công. Một pipeline khác có thể tự động triển khai sau khi vượt qua các quality gate. Việc triển khai cần có điều kiện phù hợp với rủi ro của artifact.
+A pipeline may stop at artifact packaging for manual release, or deploy automatically after clearing quality gates. Deployment steps must match the risk profile of the artifact.
 
-Với DSL được dùng để cấu hình hệ thống production, thay đổi grammar hoặc runtime có thể ảnh hưởng tới nhiều chương trình. Vì vậy, bước deploy thường cần thêm kiểm tra tương thích và phê duyệt theo chính sách phát hành.
+For DSLs configuring production systems, grammar or runtime changes can impact many downstream programs. Consequently, deployment typically adds compatibility checks and release approvals.
 
-## 3. Xác định những gì cần chạy trong CI
+## 3. Identifying What to Run in CI
 
-Trước khi viết pipeline, cần liệt kê loại tài nguyên trong repository và quan hệ giữa chúng.
+Before writing a pipeline, catalog the assets in the repository and their dependencies.
 
-Một repository DSL có thể gồm:
+A DSL repository may contain:
 
-| Thành phần | Kiểm tra CI phù hợp |
+| Component | Appropriate CI Checks |
 |---|---|
-| Grammar | Sinh parser, kiểm tra xung đột hoặc lỗi grammar |
-| Lexer và parser | Unit tests, parser fixtures, malformed input |
-| AST và IR | Kiểm tra cấu trúc và transformation |
+| Grammar | Generate parser, check grammar conflicts or errors |
+| Lexer and parser | Unit tests, parser fixtures, malformed inputs |
+| AST and IR | Structural and transformation checks |
 | Semantic analyzer | Name resolution, type checking, domain validation |
 | Compiler/code generator | Build, golden tests, output validation |
-| Runtime | Unit/integration tests, resource limits |
-| DSL examples | Parse, validate và execute trong môi trường test |
-| Schema và metadata | Schema validation, compatibility checks |
+| Runtime | Unit/integration tests, resource limit checks |
+| DSL examples | Parse, validate, and execute in test environments |
+| Schemas and metadata | Schema validation, compatibility checks |
 | Language server | Protocol tests, completion/diagnostic tests |
-| Plugin và extension | Build, contract tests, dependency checks |
-| Documentation | Kiểm tra code samples và liên kết nếu có công cụ hỗ trợ |
+| Plugins and extensions | Build, contract tests, dependency checks |
+| Documentation | Validate code samples and links when tooling exists |
 
-Không phải mọi repository đều có đủ các thành phần trên. Pipeline nên phản ánh kiến trúc thực tế và các rủi ro của sản phẩm.
+Not every repository has every component. Pipelines should mirror real project architecture and product risks.
 
-### Phân loại thay đổi
+### Change Classification
 
-Có thể xác định những bước cần chạy dựa trên vùng file thay đổi:
+Steps can be selected based on modified paths:
 
-- Grammar thay đổi: build parser và chạy parser tests.
-- Semantic rules thay đổi: chạy type và domain validation tests.
-- Runtime thay đổi: chạy runtime tests và DSL integration tests.
-- Documentation example thay đổi: kiểm tra các ví dụ tương ứng.
-- Dependency hoặc build configuration thay đổi: chạy build đầy đủ và kiểm tra dependency.
+- Grammar changed: rebuild parser and run parser tests.
+- Semantic rules changed: run type and domain validation tests.
+- Runtime changed: run runtime tests and DSL integration tests.
+- Documentation examples changed: verify corresponding examples.
+- Dependencies or build configs changed: run full builds and dependency checks.
 
-Tuy nhiên, nếu các thành phần có phụ thuộc chéo, chỉ chạy test theo thư mục có thể bỏ sót lỗi. Nên có một bộ kiểm tra bắt buộc ở mức project để xác nhận các thành phần tích hợp vẫn hoạt động.
+However, when components cross-depend, running folder-scoped tests alone can miss regressions. Maintain a mandatory project-level suite verifying end-to-end integration.
 
-## 4. Thiết kế pipeline CI theo các stage
+## 4. Designing a Staged CI Pipeline
 
-Một pipeline cơ bản có thể chia thành các stage:
+A baseline pipeline can organize into stages:
 
 ```mermaid
 flowchart TD
@@ -96,82 +96,82 @@ flowchart TD
     J --> K["Publish or deploy gate"]
 ```
 
-Mỗi stage có thể chạy một hoặc nhiều job. Những job độc lập có thể chạy song song để giảm thời gian, còn job phụ thuộc cần chờ kết quả của bước trước.
+Each stage can run one or more jobs. Independent jobs can execute in parallel to cut wall-clock time, while dependent jobs wait for upstream outputs.
 
 ### Checkout
 
-Lấy đúng commit cần kiểm tra. Với pull request, pipeline cần kiểm tra nội dung thay đổi theo chính sách của repository, bao gồm cả merge result nếu hệ thống CI hỗ trợ.
+Fetch the exact commit under test. For pull requests, inspect changes per repository policy, including merge previews where supported by the CI platform.
 
-### Setup toolchain
+### Setup Toolchain
 
-Cài hoặc chọn đúng phiên bản JDK, compiler, parser generator, runtime, package manager và các công cụ cần thiết. Phiên bản phải được cố định hoặc quản lý theo file cấu hình của dự án.
+Install or select exact versions of the JDK, compilers, parser generators, runtimes, package managers, and tools. Pin versions in project configs.
 
-### Restore dependencies
+### Restore Dependencies
 
-Tải dependencies và khôi phục cache. Nguồn package nên được xác định rõ, có thể dùng lockfile hoặc dependency constraints để tránh kết quả khác nhau giữa các lần chạy.
+Download dependencies and restore caches. Declare explicit package sources and use lockfiles or version constraints to ensure repeatable runs.
 
-### Build và test
+### Build and Test
 
-Build các thành phần ngôn ngữ, chạy unit tests, parser tests, semantic tests và integration tests.
+Build language components and run unit, parser, semantic, and integration tests.
 
-### Validate DSL programs
+### Validate DSL Programs
 
-Phân tích những file DSL mẫu hoặc chương trình DSL trong repository bằng đúng compiler/runtime đang được build.
+Analyze sample DSL files and repository programs using the exact compiler/runtime being built.
 
-### Package và publish gate
+### Package and Publish Gate
 
-Tạo artifact có thể phát hành. Publish hoặc deploy chỉ diễn ra khi các quality gate và chính sách phê duyệt được đáp ứng.
+Produce releasable artifacts. Publishing or deploying proceeds only after passing quality gates and approvals.
 
-## 5. Thiết lập môi trường build nhất quán
+## 5. Establishing Consistent Build Environments
 
-Một lỗi phổ biến của CI là môi trường build khác máy lập trình viên. Ví dụ, local dùng JDK mới nhưng CI dùng JDK cũ; parser generator khác phiên bản; locale hoặc line ending khiến golden file thay đổi.
+A common CI pitfall is drift between CI runners and developer workstations—such as mismatched JDKs, differing parser generator versions, or locale/line-ending shifts altering golden files.
 
-Cần xác định rõ:
+Specify explicitly:
 
-- Phiên bản JDK hoặc runtime.
-- Phiên bản parser generator và compiler.
-- Phiên bản package manager.
-- Hệ điều hành hoặc container image.
-- Locale, timezone và encoding.
-- Các biến môi trường được phép.
-- Cách tải dependencies.
-- Cách xử lý cache và artifact.
+- JDK or runtime versions.
+- Parser generator and compiler versions.
+- Package manager versions.
+- Operating system or container images.
+- Locale, timezone, and encoding.
+- Permitted environment variables.
+- Dependency download rules.
+- Cache and artifact handling.
 
-Nếu dự án dùng Java, có thể cố định toolchain trong cấu hình build và để CI dùng cùng cấu hình đó. Tránh dựa vào phiên bản mặc định có sẵn trên runner.
+For Java projects, pin the toolchain in build config and configure CI to follow it rather than relying on runner defaults.
 
-### Encoding và line ending
+### Encoding and Line Endings
 
-DSL có thể chứa tiếng Việt, Unicode, ký tự escape hoặc newline nhạy cảm với parser. CI nên dùng encoding nhất quán, thường là UTF-8, và kiểm soát line ending trong repository.
+DSLs may contain Vietnamese text, Unicode, escape sequences, or parser-sensitive newlines. Standardize CI on UTF-8 and enforce repository line-ending rules.
 
-Nếu parser xử lý offset theo UTF-16 nhưng test fixture hoặc generator tính theo byte, test nên bao gồm ký tự Unicode để phát hiện sai lệch.
+If the parser tracks UTF-16 offsets while fixtures or generators measure bytes, include Unicode characters in tests to expose mismatches.
 
-## 6. Build grammar, lexer và parser
+## 6. Building Grammars, Lexers, and Parsers
 
-Khi grammar được quản lý như mã nguồn, CI cần kiểm tra rằng parser có thể được sinh hoặc biên dịch thành công.
+When grammars are managed as source, CI must confirm the parser generates and compiles cleanly.
 
-Các bước thường gặp:
+Typical steps:
 
-1. Kiểm tra file grammar có đúng cú pháp của parser generator.
-2. Chạy parser generator với phiên bản đã cố định.
-3. Build lexer và parser được sinh.
-4. Biên dịch phần visitor/listener hoặc adapter.
-5. Chạy parser tests với input hợp lệ và không hợp lệ.
-6. Kiểm tra output AST hoặc parse tree nếu dự án có golden fixtures.
+1. Validate grammar syntax with the parser generator.
+2. Run the pinned parser generator version.
+3. Build generated lexers and parsers.
+4. Compile visitors, listeners, or adapters.
+5. Run parser tests on valid and invalid inputs.
+6. Verify AST or parse-tree golden fixtures if used.
 
-### Parser fixtures
+### Parser Fixtures
 
-Một bộ fixture có thể gồm:
+A fixture suite can cover:
 
-- DSL tối thiểu hợp lệ.
-- DSL sử dụng từng cấu trúc quan trọng.
-- Biểu thức có precedence và associativity.
-- Block lồng nhau.
-- Comment, string và escape sequence.
-- Unicode và newline.
-- Input bị thiếu token hoặc dấu đóng.
-- Token không hợp lệ.
+- Minimal valid DSL.
+- Each major language construct.
+- Operator precedence and associativity expressions.
+- Nested blocks.
+- Comments, strings, and escape sequences.
+- Unicode and newlines.
+- Missing tokens or closing delimiters.
+- Invalid tokens.
 
-Ví dụ:
+For example:
 
 ```text
 # valid
@@ -186,27 +186,27 @@ rule "broken" {
 }
 ```
 
-CI có thể chạy parser trên từng fixture và xác nhận trạng thái parse, loại diagnostic và vị trí lỗi mong đợi.
+CI can feed each fixture to the parser and assert parse status, diagnostic kinds, and expected error spans.
 
-Không nên chỉ kiểm tra rằng parser không crash. Parser có thể chấp nhận sai cấu trúc hoặc tạo AST không đúng mà test crash-only vẫn thành công.
+Never assert merely that the parser did not crash; a parser might accept invalid syntax or build a malformed AST while crash-only tests pass.
 
-## 7. Semantic validation cho chương trình DSL
+## 7. Semantic Validation for DSL Programs
 
-Parser xác nhận cấu trúc cú pháp. Semantic analyzer kiểm tra ý nghĩa: tên có tồn tại không, kiểu có tương thích không, tham chiếu có hợp lệ không và quy tắc miền có được tuân thủ không.
+Parsers check syntax; semantic analyzers verify meaning—do names exist, do types match, are references valid, and are domain rules satisfied.
 
-CI nên có các chương trình DSL mẫu đại diện cho những trường hợp:
+CI should maintain representative DSL fixtures covering:
 
-- Tham chiếu symbol hợp lệ.
-- Symbol không tồn tại.
-- Kiểu dữ liệu tương thích và không tương thích.
-- Thuộc tính bắt buộc.
-- Giá trị enum.
-- Giới hạn nghiệp vụ.
-- Import và module resolution.
-- Phạm vi biến và shadowing.
-- Cấu hình xung đột hoặc khai báo trùng.
+- Valid symbol references.
+- Undefined symbols.
+- Compatible and incompatible data types.
+- Required properties.
+- Enum values.
+- Business limits.
+- Imports and module resolution.
+- Variable scoping and shadowing.
+- Conflicting configs or duplicate declarations.
 
-Ví dụ:
+For example:
 
 ```text
 service "catalog" {
@@ -215,64 +215,64 @@ service "catalog" {
 }
 ```
 
-Một fixture hợp lệ cần vượt qua parse và semantic validation. Fixture lỗi cần tạo diagnostic phù hợp. CI có thể so sánh diagnostic code và source range thay vì phụ thuộc hoàn toàn vào câu message đã dịch.
+Valid fixtures must pass parsing and semantic checks; invalid fixtures must produce expected diagnostics. CI can assert diagnostic codes and source ranges rather than brittle localized message strings.
 
-### Chạy validator ở chế độ CI
+### Running the Validator in CI Mode
 
-Một CLI của DSL có thể cung cấp lệnh tương tự:
+A DSL CLI can provide a command such as:
 
 ```bash
 dslc validate examples/
 ```
 
-Lệnh nên có exit code khác 0 khi có lỗi chặn. Cảnh báo có thể được cấu hình thành warning hoặc error theo chính sách repository. Output máy đọc được giúp CI tạo annotation hoặc báo cáo.
+The command should return a non-zero exit code on blocking errors. Warnings can map to warnings or errors per repository policy. Machine-readable output lets CI publish annotations or reports.
 
-## 8. Kiểm thử compiler và code generation
+## 8. Testing the Compiler and Code Generation
 
-Compiler có thể tạo mã JavaScript, Java, SQL, bytecode hoặc một định dạng cấu hình khác. CI cần xác nhận mã đích phản ánh đúng semantics của DSL.
+Compilers may emit JavaScript, Java, SQL, bytecode, or config formats. CI must ensure emitted code preserves DSL semantics.
 
-### Golden tests
+### Golden Tests
 
-Golden test lưu output mong đợi cho một input nhất định. Khi compiler chạy, test so sánh output thực tế với file chuẩn.
+Golden tests store expected outputs for given inputs and compare compiler outputs against baselines.
 
-Ví dụ:
+For example:
 
 ```text
 input: examples/shipping.dsl
 expected: golden/shipping.generated.js
 ```
 
-Golden tests hữu ích để phát hiện thay đổi không mong muốn trong code generation. Khi output thay đổi có chủ đích, cần review diff và cập nhật golden file cùng thay đổi tương ứng.
+Golden tests catch unintended codegen regressions. When outputs change intentionally, review diffs and update golden files alongside the code change.
 
-### Kiểm tra semantics
+### Semantic Checks
 
-So sánh chuỗi generated code chưa đủ nếu nhiều dạng code khác nhau có thể biểu diễn cùng semantics. Có thể bổ sung:
+String comparisons alone miss cases where multiple generated forms share semantics. Complement golden tests by:
 
-- Parse generated code bằng parser của target.
-- Chạy generated code trong runtime test.
-- So sánh kết quả với interpreter.
-- Kiểm tra source map hoặc debug metadata.
-- Kiểm tra không sinh code có cấu trúc nguy hiểm hoặc không hợp lệ.
+- Parsing generated code with a target-language parser.
+- Executing generated code in runtime tests.
+- Comparing outputs against an interpreter.
+- Checking source maps or debug metadata.
+- Verifying no unsafe or invalid target constructs were emitted.
 
-### Deterministic output
+### Deterministic Output
 
-Nếu cùng input và cùng toolchain tạo output khác nhau giữa các lần chạy, golden test và cache trở nên khó tin cậy. Cần kiểm soát thứ tự map, timestamp, đường dẫn tuyệt đối, random seed và metadata không xác định.
+If identical inputs and toolchains yield varying outputs across runs, golden tests and caches become unreliable. Control map ordering, timestamps, absolute paths, random seeds, and non-deterministic metadata.
 
-## 9. Kiểm thử runtime và tích hợp
+## 9. Runtime and Integration Testing
 
-Unit tests kiểm tra từng thành phần. Integration tests xác nhận parser, semantic analyzer, compiler và runtime phối hợp đúng.
+Unit tests verify isolated parts. Integration tests prove the parser, semantic analyzer, compiler, and runtime work together properly.
 
-Một test end-to-end có thể:
+An end-to-end test can:
 
-1. Đọc file DSL.
-2. Parse thành AST.
-3. Chạy semantic analysis.
-4. Compile hoặc interpret.
-5. Thực thi trong runtime test.
-6. So sánh kết quả với expected output.
-7. Kiểm tra diagnostics và source mapping nếu có.
+1. Read a DSL file.
+2. Parse into an AST.
+3. Run semantic analysis.
+4. Compile or interpret.
+5. Execute in a test runtime.
+6. Compare results against expected outputs.
+7. Verify diagnostics and source mappings if applicable.
 
-Ví dụ:
+For example:
 
 ```text
 Input DSL:
@@ -283,63 +283,63 @@ Expected:
     status = "eligible"
 ```
 
-Test nên sử dụng dữ liệu giả lập và service stub thay vì gọi hệ thống production. Nếu cần database, có thể dùng database test riêng được khởi tạo và dọn trong job.
+Tests should use mock data and service stubs rather than live production systems. When databases are required, spin up isolated test databases cleaned up per job.
 
-### Kiểm tra isolation và resource limits
+### Testing Isolation and Resource Limits
 
-Nếu runtime hỗ trợ sandbox, CI có thể kiểm tra:
+If the runtime supports sandboxing, CI can test:
 
-- Execution bị timeout khi vượt deadline.
-- Memory limit được áp dụng.
-- File access ngoài workspace bị từ chối.
-- Network request không được phép bị chặn.
-- Capability thiếu quyền bị từ chối.
-- Worker crash không làm hỏng process điều phối.
-- Temporary data được cleanup.
+- Timeouts firing when deadlines expire.
+- Memory caps being enforced.
+- File access outside the workspace being denied.
+- Unauthorized network calls being blocked.
+- Missing capabilities being rejected.
+- Worker crashes not bringing down the coordinator process.
+- Temporary data cleanup.
 
-Các test này cần chạy trong môi trường runner phù hợp với cơ chế isolation thực tế.
+Run these tests on runners that support the actual isolation mechanisms.
 
-## 10. Kiểm thử Language Server và tooling
+## 10. Testing Language Servers and Tooling
 
-Nếu DSL có Language Server, CI nên kiểm tra các giao thức mà editor sử dụng.
+If the DSL provides a Language Server, CI should test the editor-facing protocol.
 
-Một số nhóm test:
+Key test suites:
 
-- Khởi tạo LSP và thương lượng capabilities.
-- Mở, thay đổi và đóng tài liệu.
-- Diagnostics khi văn bản hợp lệ hoặc lỗi.
-- Completion trong các context khác nhau.
-- Hover, definition, references và rename nếu được hỗ trợ.
-- Position encoding với Unicode.
-- Cancellation và tài liệu thay đổi nhanh.
-- Workspace indexing và cache invalidation.
+- LSP initialization and capability negotiation.
+- Opening, editing, and closing documents.
+- Diagnostics on valid and invalid text.
+- Completions across varying contexts.
+- Hover, definition, references, and rename if supported.
+- Unicode position encoding.
+- Cancellation and rapid document edits.
+- Workspace indexing and cache invalidation.
 
-Completion test có thể gửi request tại vị trí sau dấu chấm và xác nhận server trả các field đúng theo receiver type. Diagnostics test nên xác nhận code, severity và source range.
+Completion tests can trigger right after a dot and assert fields matching the receiver type. Diagnostic tests should check codes, severities, and source ranges.
 
-Nếu language server chạy như process riêng, CI có thể khởi động server trong test harness, gửi JSON-RPC messages và kiểm tra response.
+If the language server runs out-of-process, CI can launch it in a test harness, exchange JSON-RPC messages, and assert responses.
 
-## 11. Chất lượng code và static analysis
+## 11. Code Quality and Static Analysis
 
-CI có thể chạy formatter, compiler warnings, linter, static analyzer và dependency checks.
+CI can run formatters, compiler warnings, linters, static analyzers, and dependency checks.
 
-Các bước thường gặp:
+Common checks:
 
-- Kiểm tra formatting.
-- Kiểm tra import hoặc dependency không dùng.
-- Phát hiện lỗi kiểu và cảnh báo compiler.
-- Static analysis cho code Java hoặc ngôn ngữ triển khai.
-- Kiểm tra API compatibility.
-- Kiểm tra dependency license và vulnerability theo chính sách.
-- Kiểm tra generated source có được cập nhật đúng hay không.
+- Formatting compliance.
+- Unused imports or dependencies.
+- Type errors and compiler warnings.
+- Static analysis on Java or host implementation code.
+- API compatibility checks.
+- Dependency license and vulnerability policies.
+- Up-to-date generated source verification.
 
-Static analysis của compiler code khác semantic validation của chương trình DSL. Một pipeline tốt cần phân biệt hai lớp:
+Static analysis of compiler code is distinct from semantic validation of DSL programs. Keep both layers clear:
 
-- Code triển khai compiler có đúng và an toàn không?
-- Chương trình DSL đầu vào có hợp lệ theo grammar và semantics không?
+- Is the compiler implementation correct and secure?
+- Are input DSL programs valid per grammar and semantics?
 
-## 12. Ví dụ workflow CI
+## 12. Example CI Workflow
 
-Một workflow minh họa có thể dùng GitHub Actions. Cú pháp cụ thể cần điều chỉnh theo build tool và cấu trúc repository:
+An illustrative workflow using GitHub Actions (adjust syntax to match your build tool and layout):
 
 ```yaml
 name: DSL CI
@@ -377,226 +377,226 @@ jobs:
         run: ./gradlew assemble
 ```
 
-Đây chỉ là ví dụ cấu trúc. Tên task validateDslExamples và integrationTest phải tồn tại trong build của dự án; không nên thêm một lệnh giả định rồi kỳ vọng CI tự hiểu.
+This is a structural example. Tasks like `validateDslExamples` and `integrationTest` must actually exist in your project's build scripts rather than being assumed.
 
-### Chia job
+### Splitting Jobs
 
-Pipeline có thể tách thành các job độc lập:
+Pipelines can split into parallel jobs:
 
-- Build và static analysis.
-- Parser và semantic tests.
+- Build and static analysis.
+- Parser and semantic tests.
 - Runtime integration.
 - DSL examples validation.
-- Package artifact.
+- Packaging artifacts.
 
-Job có thể chạy song song nếu không phụ thuộc output của nhau. Nếu cần dùng generated parser hoặc artifact từ job build, hãy khai báo dependency và truyền artifact một cách rõ ràng.
+Independent jobs run concurrently. Where jobs consume generated parsers or build artifacts, declare job dependencies and pass artifacts explicitly.
 
-## 13. Chạy CI cho pull request
+## 13. Running CI on Pull Requests
 
-Pull request là thời điểm phù hợp để phản hồi trước khi thay đổi được merge.
+Pull requests are the ideal place to catch issues before merging.
 
-CI có thể:
+CI can:
 
-- Chạy các bước bắt buộc.
-- Hiển thị trạng thái check.
-- Đính kèm test report.
-- Tạo annotation cho dòng lỗi.
-- Upload generated artifact để reviewer xem.
-- Báo thống kê thời gian build hoặc số diagnostics.
-- Chặn merge khi required checks thất bại.
+- Execute required checks.
+- Report check statuses.
+- Attach test reports.
+- Annotate failing lines directly.
+- Upload generated artifacts for reviewer inspection.
+- Track build durations and diagnostic counts.
+- Block merges when required checks fail.
 
-### Annotation theo source location
+### Source-Location Annotations
 
-Nếu validator trả diagnostic có file, line, column và severity, CI provider có thể hiển thị lỗi ngay trong diff.
+When validators emit structured diagnostics with file, line, column, and severity, CI providers can display inline annotations inside the diff.
 
-Ví dụ output máy đọc được:
+Example machine-readable output:
 
 ```json
 {
   "severity": "error",
   "code": "DSL-NAME-004",
-  "message": "Không tìm thấy thuộc tính region",
+  "message": "Property region not found",
   "file": "examples/deploy.dsl",
   "line": 4,
   "column": 5
 }
 ```
 
-Adapter của CI chuyển dữ liệu này thành annotation theo định dạng mà nền tảng hỗ trợ. Nếu vị trí nằm ngoài diff, kết quả vẫn cần xuất hiện trong log hoặc report tổng hợp.
+CI adapters translate this into platform-native annotations. Locations outside the diff still appear in logs or summary reports.
 
-### Required checks
+### Required Checks
 
-Nhóm có thể yêu cầu build, parser tests, semantic validation và integration tests phải thành công trước khi merge. Những check không ổn định hoặc phụ thuộc dịch vụ bên ngoài cần có cách xử lý rõ ràng để tránh chặn merge ngẫu nhiên.
+Teams can mandate that build, parser tests, semantic validation, and integration tests pass prior to merge. Flaky checks or those calling external services need clear handling so they do not block merges randomly.
 
-## 14. Caching để tăng tốc pipeline
+## 14. Caching to Speed Up Pipelines
 
-Build compiler hoặc language server có thể tốn thời gian do dependencies, parser generation, indexing và compilation.
+Building compilers or language servers takes time due to dependencies, parser generation, indexing, and compilation.
 
-Cache có thể lưu:
+Caches can store:
 
 - Package dependencies.
-- Build tool cache.
-- Generated parser nếu có thể tái sử dụng an toàn.
+- Build tool caches.
+- Generated parsers when safely reusable.
 - Incremental compilation outputs.
-- Workspace index hoặc test fixture đã chuẩn bị.
+- Workspace indexes or prepared test fixtures.
 
-### Cache key
+### Cache Keys
 
-Cache key cần phản ánh những yếu tố ảnh hưởng đến kết quả:
+Cache keys must capture every factor affecting cached outputs:
 
-- Hệ điều hành và kiến trúc.
-- Phiên bản JDK hoặc compiler.
-- Lockfile và dependency declarations.
+- Operating system and architecture.
+- JDK or compiler version.
+- Lockfiles and dependency declarations.
 - Build configuration.
-- Grammar hoặc schema version nếu cache chứa parser/index.
-- Phiên bản công cụ sinh mã.
+- Grammar or schema version if caching parsers/indexes.
+- Code generator tool version.
 
-Nếu cache key quá rộng, pipeline có thể dùng artifact cũ sau khi grammar hoặc toolchain thay đổi. Nếu quá hẹp, cache ít được tái sử dụng và không đem lại lợi ích.
+Overly broad keys risk serving stale artifacts after grammar or toolchain updates; overly narrow keys lower cache hit rates.
 
-### Cache không phải nguồn chân lý
+### Caches Are Not Sources of Truth
 
-Khi cache bị thiếu hoặc hỏng, build vẫn phải có khả năng tạo lại kết quả từ source và dependencies đã khai báo. Không nên phụ thuộc vào file cache không được tạo lại trong một clean checkout.
+If caches miss or corrupt, the build must rebuild cleanly from source and declared dependencies. Never depend on cached files that cannot be regenerated from a clean checkout.
 
-## 15. Artifact và khả năng truy vết
+## 15. Artifacts and Traceability
 
-Artifact là đầu ra được lưu sau một pipeline, ví dụ:
+Artifacts are outputs saved after a pipeline run, such as:
 
-- Compiler binary hoặc package.
-- Runtime library.
-- Language server executable.
-- Generated parser.
-- Generated code từ ví dụ.
-- Test report và coverage report.
-- Documentation bundle.
-- Source map hoặc debug symbols.
+- Compiler binaries or packages.
+- Runtime libraries.
+- Language server executables.
+- Generated parsers.
+- Code generated from examples.
+- Test and coverage reports.
+- Documentation bundles.
+- Source maps or debug symbols.
 
-Artifact nên gắn với commit, phiên bản compiler, phiên bản DSL, toolchain và build metadata. Nhờ vậy, nhóm có thể xác định binary nào đã được tạo từ source nào.
+Tag artifacts with commit SHA, compiler version, DSL version, toolchain, and build metadata so teams can trace any binary back to its exact sources.
 
-### Artifact không đồng nghĩa với publish
+### Artifacts vs. Publishing
 
-CI có thể tạo và lưu artifact để reviewer kiểm tra. Publish đưa artifact vào registry hoặc phân phối cho người dùng. Deploy đưa nó vào môi trường chạy. Ba hành động này có quyền và rủi ro khác nhau, nên pipeline cần tách rõ.
+CI builds and archives artifacts for review. Publishing pushes artifacts to registries or distributes them to users. Deploying rolls them out to live environments. Separate these three actions cleanly because their risks and permissions differ.
 
 ### Retention
 
-Không cần giữ mọi artifact vô thời hạn. Có thể áp dụng retention theo loại: artifact pull request lưu ngắn, release artifact lưu lâu hơn theo chính sách phát hành.
+Avoid retaining every artifact forever. Apply retention policies by type: keep PR artifacts briefly and release artifacts longer per release policy.
 
-## 16. Quản lý secrets và quyền trong CI
+## 16. Managing Secrets and Permissions in CI
 
-Pipeline có thể cần token để tải private dependency hoặc publish package. Secrets phải được quản lý riêng, không đặt trong DSL sample, source code hoặc log.
+Pipelines may require tokens to pull private dependencies or publish packages. Keep secrets out of DSL samples, source code, and logs.
 
-Nguyên tắc:
+Principles:
 
-- Chỉ cấp secret cho job thực sự cần.
-- Dùng token có scope hẹp và thời hạn phù hợp.
-- Không chạy job có quyền publish với nội dung pull request không đáng tin cậy.
-- Tách quyền build/test khỏi quyền release.
-- Không in environment variables hoặc secret vào log.
-- Dùng protected environment hoặc approval gate cho publish/deploy.
-- Thu hồi token khi không còn sử dụng.
+- Supply secrets only to jobs that genuinely need them.
+- Use narrowly scoped, short-lived tokens.
+- Never run publish-privileged jobs on untrusted pull request code.
+- Separate build/test permissions from release permissions.
+- Never print environment variables or secrets in logs.
+- Use protected environments or approval gates for publish/deploy.
+- Revoke unused tokens.
 
-### Pull request từ fork
+### Pull Requests from Forks
 
-Một pull request từ fork có thể chứa code hoặc workflow sửa đổi do người ngoài gửi. Không nên cung cấp secrets có quyền ghi cho job chạy trên nội dung đó. Build và test không cần credential publish thì nên chạy với quyền tối thiểu.
+Forked pull requests may contain modified code or workflows from external contributors. Do not expose write-scoped secrets to jobs running untrusted PR content; run build and test jobs with minimal privileges.
 
-## 17. Kiểm tra dependency và supply chain
+## 17. Dependency and Supply Chain Checks
 
-Compiler và language server thường phụ thuộc parser generator, thư viện runtime, plugin và package bên ngoài. Một dependency bị thay đổi có thể ảnh hưởng tới tính đúng đắn hoặc bảo mật của DSL.
+Compilers and language servers depend on parser generators, runtime libraries, plugins, and external packages. Compromised dependencies threaten DSL correctness and security.
 
-CI có thể kiểm tra:
+CI can check:
 
-- Lockfile có được cập nhật có chủ đích không.
-- Dependency có phiên bản và nguồn rõ ràng không.
-- Có package bị phát hiện lỗ hổng theo policy không.
-- License có phù hợp không.
-- Artifact có thể truy vết tới dependency version không.
-- Generated code hoặc plugin có nguồn tải đáng tin cậy không.
+- Whether lockfile edits are intentional.
+- Whether dependencies have pinned versions and trusted sources.
+- Whether vulnerability scanners flag policy violations.
+- Whether licenses comply with policy.
+- Whether artifacts trace back to dependency versions.
+- Whether generated code or plugins originate from trusted sources.
 
-Nếu dùng dependency scanning, cần xác định mức severity nào làm pipeline thất bại. Kết quả scanner cần được review; không phải mọi cảnh báo đều có cùng mức rủi ro.
+When using vulnerability scanners, define which severity thresholds fail builds and review alerts carefully rather than treating every alert identically.
 
-## 18. Reproducible builds
+## 18. Reproducible Builds
 
-**Reproducible build** là khả năng tạo ra artifact giống nhau từ cùng source, dependencies và toolchain trong điều kiện build được xác định.
+A **reproducible build** creates identical artifacts from identical sources, dependencies, and toolchains under defined build conditions.
 
-Đối với DSL, reproducibility đặc biệt quan trọng khi compiler sinh parser, generated source, package hoặc mã đích.
+For DSLs, reproducibility matters greatly when compilers generate parsers, sources, packages, or target binaries.
 
-Các yếu tố cần kiểm soát:
+Factors to control:
 
-- Phiên bản toolchain.
-- Dependency lockfile.
-- Thứ tự file và symbol khi sinh output.
-- Timestamp và metadata biến động.
-- Đường dẫn tuyệt đối trên runner.
-- Locale, timezone và encoding.
-- Random seed nếu có.
-- Biến môi trường ảnh hưởng tới build.
+- Toolchain versions.
+- Dependency lockfiles.
+- Deterministic ordering of files and symbols during emission.
+- Variable timestamps and metadata.
+- Absolute runner paths.
+- Locale, timezone, and encoding.
+- Random seeds if applicable.
+- Build-influencing environment variables.
 
-Nếu artifact thay đổi giữa hai lần build mà source không đổi, cần xác định nguyên nhân trước khi dựa vào checksum hoặc cache.
+If artifacts differ across builds from unchanged sources, find and eliminate the variance before trusting checksums or caches.
 
-## 19. Quality gates và chính sách thất bại
+## 19. Quality Gates and Failure Policies
 
-Một **quality gate** là điều kiện pipeline phải đạt trước khi chuyển sang bước tiếp theo hoặc cho phép merge/release.
+A **quality gate** is a condition a pipeline must satisfy before advancing to the next stage or permitting a merge/release.
 
-Ví dụ:
+Examples:
 
-| Gate | Điều kiện mẫu |
+| Gate | Sample Condition |
 |---|---|
-| Build | Compiler và language server build thành công |
-| Parser | Tất cả parser fixtures bắt buộc đạt |
-| Semantic | Không có semantic error trong examples |
-| Runtime | Integration tests bắt buộc đạt |
-| Compatibility | Public DSL compatibility không bị phá ngoài kế hoạch |
-| Security | Không có phát hiện vượt ngưỡng policy |
-| Coverage | Đạt ngưỡng đã thống nhất nếu dự án áp dụng |
-| Release | Artifact đã ký và được phê duyệt |
+| Build | Compiler and language server build cleanly |
+| Parser | All mandatory parser fixtures pass |
+| Semantic | Zero semantic errors in examples |
+| Runtime | Mandatory integration tests pass |
+| Compatibility | No unplanned public DSL compatibility breaks |
+| Security | No findings above policy threshold |
+| Coverage | Meets agreed threshold if enforced |
+| Release | Artifacts signed and approved |
 
-Không nên chọn ngưỡng tùy tiện chỉ để làm pipeline có vẻ nghiêm ngặt. Mỗi gate cần có lý do và chủ sở hữu.
+Avoid arbitrary thresholds just to look strict; give every gate a clear rationale and owner.
 
-### Warning và error
+### Warnings and Errors
 
-Có thể cho phép warning trong giai đoạn phát triển nhưng yêu cầu không có warning mới trong release. Với DSL, một warning deprecation có thể quan trọng vì chương trình cũ sẽ cần migration trong phiên bản sau.
+Development builds may tolerate warnings while releases enforce zero new warnings. In DSLs, deprecation warnings matter because older programs will need migration in upcoming releases.
 
-Cần phân biệt lỗi của compiler với warning trong chương trình DSL và cảnh báo từ dependency scanner.
+Keep compiler implementation warnings, DSL program warnings, and dependency scanner alerts distinct.
 
-## 20. Compatibility testing cho DSL
+## 20. Compatibility Testing for DSLs
 
-DSL thường có người dùng lưu trữ chương trình qua nhiều phiên bản. Một thay đổi compiler có thể làm chương trình cũ không parse hoặc thay đổi kết quả.
+DSLs often have long-lived programs written by users across versions. Compiler updates can break parsing or alter behavior for legacy programs.
 
-CI có thể giữ một tập compatibility fixtures:
+CI can maintain compatibility fixtures:
 
-- Ví dụ từ phiên bản DSL trước.
-- Chương trình mẫu của khách hàng đã được ẩn dữ liệu nhạy cảm.
-- Cấu hình production đại diện.
-- File dùng cú pháp deprecated.
-- Fixture cho schema version cũ.
+- Examples from earlier DSL versions.
+- Anonymized customer sample programs.
+- Representative production configurations.
+- Files using deprecated syntax.
+- Fixtures targeting older schema versions.
 
-Có thể chạy chúng qua compiler mới và kiểm tra:
+Run them through the new compiler to verify:
 
-- Parse vẫn thành công.
-- Semantic validation vẫn đúng hoặc tạo cảnh báo migration dự kiến.
-- Generated output không đổi ngoài thay đổi có chủ đích.
-- Runtime behavior giữ tương thích theo contract.
-- Diagnostics chỉ rõ những thay đổi không tương thích.
+- Parsing still succeeds.
+- Semantic checks pass or emit expected migration warnings.
+- Generated outputs change only intentionally.
+- Runtime behavior preserves contracts.
+- Diagnostics clearly flag breaking changes.
 
-Nếu DSL có version declaration, CI nên chạy fixture với đúng version semantics tương ứng.
+If the DSL declares versions in source, test fixtures against their declared version semantics.
 
-## 21. Kiểm tra tài liệu và ví dụ DSL
+## 21. Validating Documentation and DSL Examples
 
-Ví dụ trong tài liệu thường được sao chép vào project thực tế. Nếu code sample lỗi, tài liệu nhanh chóng mất độ tin cậy.
+Readers frequently copy doc examples straight into real projects. Broken samples erode trust rapidly.
 
-Có thể đánh dấu code block cần thực thi bằng metadata hoặc lưu ví dụ thành file fixture. CI đọc các fixture này và chạy:
+Tag executable code blocks with metadata or store examples as fixture files so CI can:
 
 1. Parse.
-2. Semantic validation.
-3. Compile hoặc execute trong test environment nếu phù hợp.
-4. So sánh output hoặc diagnostics mong đợi.
+2. Run semantic validation.
+3. Compile or execute in a test environment where appropriate.
+4. Assert expected outputs or diagnostics.
 
-Không phải mọi code block đều là chương trình hoàn chỉnh. Ví dụ minh họa một biểu thức chưa đóng hoặc đoạn pseudo-code không nên bị đưa vào bộ kiểm tra như fixture hợp lệ. Cần phân biệt rõ snippet minh họa với sample có thể chạy.
+Not every code block is a full program—unclosed expressions or pseudocode snippets must not be tested as valid fixtures. Clearly distinguish illustrative snippets from runnable samples.
 
-## 22. Ma trận build và nhiều môi trường
+## 22. Build Matrices and Multi-Environment Testing
 
-Nếu compiler hỗ trợ nhiều hệ điều hành, phiên bản runtime hoặc backend, CI có thể dùng matrix build để kiểm tra các tổ hợp quan trọng.
+If the compiler supports multiple OSes, runtimes, or backends, CI can use build matrices across key combinations.
 
-Ví dụ:
+For example:
 
 ```yaml
 strategy:
@@ -609,91 +609,91 @@ strategy:
       - "21"
 ```
 
-Ma trận đầy đủ có thể tốn thời gian và tài nguyên. Có thể chọn một tổ hợp chính cho mọi commit, còn các tổ hợp bổ sung chạy theo lịch hoặc trước release.
+Exhaustive matrices consume time and compute. Run primary combinations on every commit, and run broader combinations on schedules or pre-release.
 
-Nếu DSL sinh nhiều target code, cần kiểm tra từng backend quan trọng. Không nên giả định backend JavaScript hoạt động tốt đồng nghĩa backend SQL hoặc Java cũng đúng.
+If the DSL generates multiple targets, test every supported backend—passing JavaScript output never guarantees SQL or Java backends work.
 
-## 23. Flaky tests và độ ổn định CI
+## 23. Flaky Tests and CI Stability
 
-**Flaky test** là test lúc thành công, lúc thất bại dù source không thay đổi. Nguyên nhân thường gặp:
+A **flaky test** passes and fails intermittently with unchanged code. Common culprits:
 
-- Phụ thuộc thời gian hoặc timezone.
-- Test chạy song song và chia sẻ state.
-- Network hoặc service bên ngoài không ổn định.
-- Thứ tự file hoặc collection không xác định.
-- Race condition trong language server.
-- Test dùng chung workspace hoặc temporary file.
-- Timeout quá ngắn so với runner.
+- Time or timezone dependencies.
+- Shared mutable state across parallel tests.
+- Unstable networks or external services.
+- Non-deterministic file or collection ordering.
+- Race conditions in the language server.
+- Shared workspaces or temp files across tests.
+- Runner timeouts set too tightly.
 
-Với DSL, test có thể flaky nếu runtime dùng clock thật, random không seed, service integration không được stub hoặc parser test chia sẻ cache mutable.
+In DSLs, tests flake when runtimes read live clocks, use unseeded randomness, hit unstubbed services, or share mutable parser caches.
 
-Cách xử lý:
+Remedies:
 
-- Làm test độc lập và có dữ liệu xác định.
-- Dùng fake clock hoặc seed cố định khi phù hợp.
-- Tách tài nguyên tạm theo test.
-- Tránh phụ thuộc network thật trong unit tests.
-- Ghi lại log và artifact đủ để điều tra.
-- Không che giấu flaky test bằng retry vô hạn.
+- Keep tests isolated with deterministic data.
+- Inject fake clocks or fixed seeds where appropriate.
+- Isolate temp directories per test.
+- Avoid real network calls in unit tests.
+- Capture sufficient logs and artifacts for diagnosis.
+- Never mask flaky tests with blind infinite retries.
 
-Retry có thể giảm false failure tạm thời nhưng không sửa nguyên nhân gốc.
+Retries reduce transient noise but never fix root causes.
 
-## 24. Theo dõi hiệu năng pipeline
+## 24. Monitoring Pipeline Performance
 
-CI chậm làm giảm tần suất tích hợp và khiến nhóm trì hoãn việc sửa lỗi. Nên đo thời gian từng job và xác định bước tốn nhiều thời gian.
+Slow CI slows integration cadence and delays bug fixes. Measure job durations to locate bottlenecks.
 
-Các chỉ số hữu ích:
+Useful metrics:
 
-- Thời gian checkout và dependency restore.
-- Thời gian parser generation.
-- Thời gian compile.
-- Thời gian test theo nhóm.
-- Thời gian validate DSL examples.
-- Thời gian đóng gói artifact.
-- Cache hit/miss.
-- Số test và số fixture.
-- Tỷ lệ flaky test.
-- Thời gian từ push đến feedback.
+- Checkout and dependency restore times.
+- Parser generation time.
+- Compilation time.
+- Test suite durations by category.
+- DSL example validation time.
+- Artifact packaging time.
+- Cache hit/miss rates.
+- Test and fixture counts.
+- Flaky test rates.
+- Time from push to feedback.
 
-Có thể chia unit tests nhanh chạy sớm, còn integration tests và compatibility suite chạy ở job sau hoặc theo điều kiện. Tuy nhiên, các check quan trọng trước merge vẫn cần được thực thi bắt buộc.
+Run fast unit tests early and schedule heavier integration or compatibility suites later or conditionally, while keeping critical pre-merge checks mandatory.
 
-## 25. CI cho monorepo và nhiều module DSL
+## 25. CI for Monorepos and Multi-Module DSLs
 
-Một monorepo có thể chứa compiler, runtime, language server, plugin và nhiều bộ DSL examples. Pipeline cần hiểu dependency giữa module.
+A monorepo can house the compiler, runtime, language server, plugins, and multiple DSL example suites. Pipelines must understand cross-module dependencies.
 
-Có thể dùng:
+Techniques include:
 
-- Build graph của build tool.
+- Build-tool dependency graphs.
 - Path-based change detection.
-- Module-level tests.
-- Shared dependency cache.
-- Contract tests giữa compiler và runtime.
-- Full integration job theo lịch hoặc trước release.
+- Module-level test suites.
+- Shared dependency caches.
+- Contract tests between compiler and runtime.
+- Scheduled or pre-release full integration runs.
 
-Path-based detection giúp tránh chạy mọi job cho thay đổi không liên quan. Tuy nhiên, thay đổi trong module chung như AST, grammar API hoặc runtime interface có thể ảnh hưởng nhiều module; cần đánh dấu dependency để kích hoạt các job liên quan.
+Path filtering avoids wasting runs on unrelated edits. Still, edits to shared cores like AST, grammar APIs, or runtime interfaces impact many modules—ensure dependency mappings trigger all affected jobs.
 
-## 26. Release pipeline và triển khai
+## 26. Release Pipelines and Deployment
 
-Sau khi CI xác nhận thay đổi, pipeline phát hành có thể:
+Once CI verifies changes, a release pipeline can:
 
-1. Tạo version và release notes.
-2. Build artifact từ commit đã xác định.
-3. Chạy lại các check bắt buộc trên release candidate.
-4. Tạo checksum và chữ ký nếu chính sách yêu cầu.
-5. Đưa package lên registry.
-6. Cập nhật tài liệu và metadata phiên bản.
-7. Triển khai staging.
-8. Chạy smoke test với DSL sample.
-9. Chờ approval nếu cần.
-10. Triển khai production và theo dõi.
+1. Generate version tags and release notes.
+2. Build artifacts from the exact verified commit.
+3. Re-run mandatory checks on the release candidate.
+4. Generate checksums and signatures per policy.
+5. Publish packages to registries.
+6. Update versioned documentation and metadata.
+7. Deploy to staging.
+8. Run smoke tests against sample DSLs.
+9. Wait for approvals if required.
+10. Deploy to production and monitor.
 
-Với compiler hoặc runtime DSL, có thể cần kiểm tra migration trước khi rollout. Nếu có nhiều phiên bản chương trình DSL đang chạy, release cần xác định compatibility policy và cách rollback.
+For DSL compilers or runtimes, check migrations prior to rollout. Where multiple DSL program versions run concurrently, define compatibility policies and rollback plans.
 
-Không nên để job kiểm tra pull request tự động có quyền phát hành production. Quyền release nên được giới hạn trong workflow và branch/environment được bảo vệ.
+Never grant pull request check jobs permission to publish to production; restrict release rights to protected workflows, branches, and environments.
 
-## 27. Ví dụ pipeline đầy đủ cho dự án DSL
+## 27. Complete Example Pipeline for a DSL Project
 
-Một cấu trúc tổng quát có thể như sau:
+A generalized pipeline structure might look like:
 
 ```yaml
 stages:
@@ -741,72 +741,71 @@ package:
       - build/distributions/
 ```
 
-Đây là ví dụ minh họa theo cấu trúc pipeline của GitLab CI. Tên task và đường dẫn artifact phải được thay bằng những gì project thực sự cung cấp. Một pipeline có thể dùng GitHub Actions, GitLab CI, Jenkins hoặc hệ thống khác; các nguyên tắc về stage, dependency, quyền và artifact vẫn tương tự.
+This illustrates a GitLab CI structure. Replace task names and artifact paths with what the project actually provides. Whether using GitHub Actions, GitLab CI, Jenkins, or another system, the principles of stages, dependencies, permissions, and artifacts remain the same.
 
-## 28. Những lỗi tích hợp CI thường gặp
+## 28. Common CI Integration Pitfalls
 
-**Chỉ build compiler mà không validate chương trình DSL.** Compiler có thể build thành công nhưng grammar hoặc semantics mới làm hỏng chương trình người dùng. Cần có DSL fixtures và integration tests.
+**Building only the compiler without validating DSL programs.** The compiler compiles cleanly while grammar or semantic updates break user programs. Maintain DSL fixtures and integration suites.
 
-**Dùng toolchain mặc định của runner.** Phiên bản JDK hoặc parser generator có thể thay đổi. Cố định phiên bản theo cấu hình project.
+**Using runner-default toolchains.** JDK or parser generator versions drift unexpectedly. Pin tool versions in project config.
 
-**Bỏ qua generated parser.** Grammar thay đổi nhưng parser sinh ra hoặc source generated không được cập nhật. Pipeline cần kiểm tra generation và build.
+**Skipping generated parsers.** Grammar updates fail to regenerate or build generated sources. Enforce generation and compilation in the pipeline.
 
-**Golden file được cập nhật tự động mà không review.** Điều này có thể hợp thức hóa output sai. Diff cần được xem xét trước khi chấp nhận.
+**Auto-updating golden files without review.** Silently blesses broken outputs. Always review diffs before updating baselines.
 
-**Chạy test phụ thuộc dịch vụ production.** Kết quả dễ flaky và có thể gây tác dụng phụ. Dùng service test hoặc stub.
+**Testing against production services.** Produces flaky runs and risky side effects. Use test doubles and stubs.
 
-**Cache không gắn với toolchain và grammar.** Pipeline có thể dùng parser hoặc index cũ. Thiết kế cache key dựa trên đầu vào ảnh hưởng kết quả.
+**Omitting toolchain and grammar from cache keys.** Reuses stale parsers or indexes. Include every input affecting cached artifacts in cache keys.
 
-**Không giới hạn quyền của pull request job.** Code không đáng tin cậy có thể lấy secret. Tách quyền build/test khỏi publish/release.
+**Over-permissive PR jobs.** Untrusted PR code could leak secrets. Separate build/test privileges from publish/release privileges.
 
-**Artifact không có metadata truy vết.** Khó xác định package đến từ commit và toolchain nào. Gắn build metadata và checksum.
+**Untraceable artifacts.** Cannot identify which commit or toolchain produced a package. Attach build metadata and checksums.
 
-**Không có compatibility suite.** Thay đổi ngôn ngữ có thể làm hỏng DSL cũ. Giữ fixture theo phiên bản và kiểm tra migration.
+**Missing compatibility suites.** Language changes break legacy DSLs unnoticed. Retain versioned fixtures and test migrations.
 
-**Flaky tests bị che bằng retry.** Lỗi ngẫu nhiên tiếp tục tồn tại. Thu thập bằng chứng và sửa nguồn gây không ổn định.
+**Hiding flaky tests with retries.** Intermittent bugs persist unfixed. Gather evidence and eliminate root causes.
 
-**CI chỉ báo log tổng quát.** Người viết phải tìm thủ công vị trí lỗi. Xuất diagnostics có cấu trúc và annotation khi có thể.
+**Emitting only unstructured logs.** Forces authors to hunt manually for failing lines. Emit structured diagnostics and annotations when possible.
 
-## 29. Quy trình triển khai CI cho DSL
+## 29. Process for Implementing CI for a DSL
 
-Một quy trình triển khai có thể đi theo các bước:
+An implementation sequence can follow these steps:
 
-1. Liệt kê compiler, grammar, runtime, language server, schema, plugin và DSL fixtures trong repository.
-2. Xác định phụ thuộc giữa các module và những thay đổi có thể ảnh hưởng tới người dùng DSL.
-3. Cố định toolchain, dependency và môi trường build.
-4. Thiết lập checkout, restore dependency và cache có key phù hợp.
-5. Chạy format, static analysis và build grammar/parser.
-6. Chạy unit tests cho lexer, parser, AST, semantic analyzer và compiler.
-7. Validate các chương trình DSL mẫu và compatibility fixtures.
-8. Chạy runtime, code generation và language server integration tests.
-9. Xuất diagnostics, test reports, coverage và generated artifacts.
-10. Thiết lập required checks và quality gates cho pull request.
-11. Tách quyền build/test khỏi quyền publish/deploy.
-12. Quản lý secrets, dependency scanning và artifact provenance.
-13. Đo thời gian pipeline, cache hit và flaky tests.
-14. Tạo release candidate, kiểm tra compatibility và triển khai theo approval policy.
-15. Duy trì pipeline khi grammar, runtime hoặc cấu trúc repository thay đổi.
+1. Inventory compiler, grammar, runtime, language server, schemas, plugins, and DSL fixtures in the repo.
+2. Map inter-module dependencies and changes affecting DSL users.
+3. Pin toolchains, dependencies, and build environments.
+4. Set up checkout, dependency restore, and properly keyed caching.
+5. Run formatting, static analysis, and grammar/parser builds.
+6. Run unit tests across lexer, parser, AST, semantic analyzer, and compiler.
+7. Validate sample DSL programs and compatibility fixtures.
+8. Run runtime, codegen, and language server integration tests.
+9. Publish diagnostics, test reports, coverage, and generated artifacts.
+10. Configure required checks and quality gates on pull requests.
+11. Separate build/test permissions from publish/deploy rights.
+12. Manage secrets, dependency scanning, and artifact provenance.
+13. Monitor pipeline durations, cache hits, and flaky tests.
+14. Cut release candidates, verify compatibility, and deploy under approval policies.
+15. Evolve the pipeline alongside grammar, runtime, and repo changes.
 
-## 30. Câu hỏi tự kiểm tra
+## 30. Self-Check Questions
 
-1. CI là gì và mang lại lợi ích gì cho dự án DSL?
-2. Continuous Integration khác Continuous Delivery và Continuous Deployment như thế nào?
-3. Vì sao pipeline cần validate các chương trình DSL chứ không chỉ build compiler?
-4. Những stage nào thường xuất hiện trong pipeline cho DSL?
-5. Cần kiểm tra grammar, lexer và parser bằng những loại fixture nào?
-6. Semantic validation bổ sung điều gì so với parser tests?
-7. Golden tests có ưu điểm và rủi ro gì?
-8. Làm thế nào để kiểm tra code generation và runtime integration?
-9. Vì sao language server cần có protocol tests trong CI?
-10. Cache key nên phụ thuộc vào những yếu tố nào?
-11. Artifact cần metadata gì để truy vết về source và toolchain?
-12. Vì sao pull request từ fork không nên nhận secrets có quyền ghi?
-13. Reproducible build giúp ích gì cho compiler và generated artifacts?
-14. Quality gate là gì và nên chọn điều kiện thất bại như thế nào?
-15. Compatibility fixtures giúp phát hiện loại regression nào?
-16. Flaky test thường xuất phát từ đâu và cách xử lý ra sao?
-17. Khi nào nên dùng path-based job selection và khi nào cần full build?
-18. Hãy thiết kế pipeline CI cho một DSL có grammar, compiler, runtime, language server và bộ ví dụ, nêu thứ tự stage và các điều kiện chặn merge.
+1. What is CI, and how does it benefit DSL projects?
+2. How does Continuous Integration differ from Continuous Delivery and Continuous Deployment?
+3. Why must pipelines validate DSL programs rather than only building the compiler?
+4. What stages commonly appear in a DSL CI pipeline?
+5. What kinds of fixtures should test grammars, lexers, and parsers?
+6. What does semantic validation add beyond parser tests?
+7. What are the advantages and risks of golden tests?
+8. How do you test code generation and runtime integration?
+9. Why should language servers have protocol tests in CI?
+10. Which factors belong in cache keys?
+11. What metadata do artifacts need to trace back to sources and toolchains?
+12. Why should forked pull requests never receive write-scoped secrets?
+13. How do reproducible builds help compilers and generated artifacts?
+14. What is a quality gate, and how should failure conditions be chosen?
+15. What kinds of regressions do compatibility fixtures catch?
+16. Where do flaky tests usually originate, and how are they fixed?
+17. When should you use path-based job selection versus a full build?
+18. Design a CI pipeline for a DSL featuring a grammar, compiler, runtime, language server, and sample suite, specifying stage order and merge-blocking conditions.
 
-Tích hợp CI giúp dự án DSL kiểm tra thay đổi một cách nhất quán từ grammar đến chương trình và runtime. Khi pipeline có môi trường tái lập, test phù hợp, diagnostics dễ đọc, artifact truy vết được và quyền phát hành được kiểm soát, nhóm có thể tích hợp thay đổi thường xuyên với độ tin cậy cao hơn.
-
+CI integration enables DSL projects to verify changes consistently from grammar through programs and runtime. With reproducible environments, thorough tests, readable diagnostics, traceable artifacts, and controlled release privileges, teams can integrate changes frequently with much higher confidence.

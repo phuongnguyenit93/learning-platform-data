@@ -1,84 +1,84 @@
-# Scope secret theo service và environment
+# Scoping Secrets by Service and Environment
 
-Một hệ thống API thường có nhiều service, nhiều môi trường và nhiều loại credential: database password, API key của nhà cung cấp, OAuth client secret, webhook signing secret, private signing key, certificate và credential kết nối message broker. Nếu tất cả service dùng chung một secret hoặc mọi môi trường cùng đọc một kho secret, một service bị xâm nhập có thể mở rộng sang nhiều hệ thống khác.
+An API system typically has multiple services, multiple environments, and multiple credential types: database passwords, vendor API keys, OAuth client secrets, webhook signing secrets, private signing keys, certificates, and message broker credentials. If all services share a single secret or all environments read from a single secret store, one compromised service can expand laterally into many other systems.
 
-**Secret scope** là cách giới hạn secret theo workload, môi trường, mục đích và phạm vi dữ liệu cần truy cập. Một service chỉ nên đọc những secret cần cho chức năng của chính nó trong environment đang chạy. Development, staging và production cần có danh tính, policy và secret material tách biệt. Tên đường dẫn secret giúp tổ chức và tìm kiếm; quyền thực tế phải được thực thi bằng identity và access policy.
+**Secret scoping** is the practice of restricting secrets by workload, environment, purpose, and required data access boundaries. A service should read only the secrets needed for its own function in its running environment. Development, staging, and production must have separate identities, policies, and secret material. Secret path names help organize and locate items; actual permissions must be enforced through identities and access policies.
 
-Ví dụ, `orders-api` ở production cần database credential chỉ đọc/ghi schema đơn hàng. Nếu cần xử lý thanh toán, nó gọi `payment-adapter` qua API nội bộ đã xác thực; chỉ adapter giữ credential của payment provider. `orders-api` không cần đọc secret của `billing-worker`, không cần credential production trong staging và không cần quyền quản trị secret store. Nếu hai service dùng chung một credential toàn quyền, việc thu hồi hoặc điều tra khi một service bị lộ sẽ khó hơn nhiều.
+For example, `orders-api` in production needs database credentials scoped strictly to reading/writing the orders schema. When payment processing is required, it calls `payment-adapter` via an authenticated internal API; only the adapter holds payment provider credentials. `orders-api` has no need to read `billing-worker` secrets, no need for production credentials in staging, and no need for secret store admin permissions. If two services share one full-privilege credential, revoking or investigating when one service is compromised becomes far harder.
 
-## 1. Vì sao cần scope secret?
+## 1. Why Scope Secrets?
 
-Secret là credential hoặc key có thể cấp quyền truy cập vào tài nguyên. Phạm vi secret quá rộng làm tăng blast radius khi secret hoặc workload bị compromise.
+Secrets are credentials or keys that grant resource access. Overly broad secret scopes enlarge the blast radius when a secret or workload is compromised.
 
-Các tình huống rủi ro:
+Risk scenarios:
 
-- Mọi microservice dùng chung một database user có quyền trên toàn bộ database.
-- Secret của production được copy vào development để “dễ test”.
-- Một Kubernetes service account có quyền đọc toàn bộ secret trong namespace hoặc cluster.
-- CI pipeline có quyền đọc tất cả production secret dù chỉ cần deploy một service.
-- Một API key của vendor được chia sẻ cho nhiều service; không thể xác định service nào đã sử dụng key.
-- Một secret path có tên `prod/orders/db`, nhưng policy lại cho phép mọi workload đọc mọi path.
-- Secret của service A bị lộ trong log, nhưng cùng credential đó cũng cho phép service B truy cập.
-- Nhân viên hoặc job nền có quyền list/export toàn bộ secret dù chỉ cần đọc một secret cụ thể.
+- Every microservice shares one database user with permissions across the entire database.
+- Production secrets are copied into development to "make testing easy".
+- A single Kubernetes service account has permission to read all secrets in a namespace or cluster.
+- A CI pipeline has permission to read all production secrets even when deploying only one service.
+- One vendor API key is shared across multiple services, making it impossible to determine which service used the key.
+- A secret path is named `prod/orders/db`, yet policy allows any workload to read any path.
+- Service A's secret leaks in logs, and that same credential also grants access to Service B.
+- Employees or background jobs hold permissions to list/export all secrets even when needing only one specific secret.
 
-Scope tốt giúp:
+Proper scoping helps:
 
-1. Giới hạn tác động của một credential bị lộ.
-2. Thu hồi hoặc rotate một service mà ít ảnh hưởng service khác.
-3. Ngăn môi trường không đáng tin truy cập production.
-4. Gắn audit event với đúng workload, environment và mục đích.
-5. Tạo policy có thể kiểm thử tự động trong CI/CD.
-6. Hỗ trợ phân tách trách nhiệm giữa developer, operator, security và service owner.
+1. Limit the impact of a compromised credential.
+2. Revoke or rotate one service with minimal impact on others.
+3. Prevent untrusted environments from accessing production.
+4. Tie audit events to the exact workload, environment, and purpose.
+5. Enable policies that can be automatically tested in CI/CD.
+6. Support separation of duties across developers, operators, security, and service owners.
 
-### 1.1. Scope không chỉ là tên secret
+### 1.1. Scope Is Not Just a Secret Name
 
-Đặt tên secret theo cấu trúc `prod/orders-api/database` là hữu ích, nhưng tên không tự tạo ra ranh giới bảo mật. Nếu mọi service đều có quyền `read secrets/*`, attacker có thể đọc secret của service khác bất kể path có được đặt rõ ràng đến đâu.
+Naming secrets after structures like `prod/orders-api/database` is helpful, but names do not create security boundaries on their own. If every service has `read secrets/*`, an attacker can read another service's secrets regardless of how clearly paths are named.
 
-Một thiết kế scope cần kết hợp:
+A scoped design must combine:
 
-- **Workload identity:** xác định service/process đang yêu cầu secret.
-- **Environment identity:** xác định workload thuộc dev, staging hay production.
-- **Resource policy:** giới hạn chính xác secret hoặc nhóm secret mà identity được phép đọc.
-- **Operation policy:** giới hạn read, write, rotate, delete, list hoặc administer.
-- **Secret purpose:** phân biệt credential runtime, signing key, webhook secret và credential quản trị.
-- **Audit:** ghi lại identity, secret reference, operation, kết quả và thời điểm.
+- **Workload identity:** identifies the service/process requesting the secret.
+- **Environment identity:** determines whether the workload belongs to dev, staging, or production.
+- **Resource policy:** restricts the exact secret or secret group an identity may read.
+- **Operation policy:** restricts read, write, rotate, delete, list, or administer.
+- **Secret purpose:** distinguishes runtime credentials, signing keys, webhook secrets, and admin credentials.
+- **Audit:** records identity, secret reference, operation, outcome, and timestamp.
 
-### 1.2. Scope là least privilege áp dụng cho credential
+### 1.2. Scoping Is Least Privilege Applied to Credentials
 
-Least privilege không chỉ áp dụng cho API endpoint hoặc database role. Nó cũng áp dụng cho secret store và KMS:
+Least privilege does not apply solely to API endpoints or database roles. It applies equally to secret stores and KMS:
 
-- Service chỉ đọc secret cần thiết để chạy.
-- Producer chỉ có quyền lấy key dùng để ký hoặc mã hóa message của nó.
-- Consumer chỉ có quyền giải mã dữ liệu mà nó cần.
-- Runtime workload không có quyền tạo, xóa hoặc đổi policy secret.
-- CI/CD không tự động nhận quyền đọc mọi secret chỉ vì nó có thể deploy.
-- Developer không dùng credential production trong môi trường local.
+- Services read only the secrets necessary to run.
+- Producers hold permissions only for keys used to sign or encrypt their own messages.
+- Consumers hold permissions only to decrypt data they need.
+- Runtime workloads cannot create, delete, or alter secret policies.
+- CI/CD does not automatically gain read access to all secrets merely because it can deploy.
+- Developers do not use production credentials in local environments.
 
-## 2. Mô hình scope: service, environment và purpose
+## 2. Scope Model: Service, Environment, and Purpose
 
-Một secret nên được gắn với ít nhất ba chiều:
+Every secret should be bound to at least three dimensions:
 
-| Chiều scope | Câu hỏi | Ví dụ |
+| Scope Dimension | Question | Examples |
 |---|---|---|
-| Service/workload | Ai cần secret? | `orders-api`, `billing-worker` |
-| Environment | Workload đang chạy ở đâu? | `dev`, `staging`, `prod` |
-| Purpose/resource | Secret dùng để truy cập hoặc làm gì? | Database runtime, payment API, webhook signing |
+| Service/workload | Who needs the secret? | `orders-api`, `billing-worker` |
+| Environment | Where is the workload running? | `dev`, `staging`, `prod` |
+| Purpose/resource | What is the secret used to access or do? | Database runtime, payment API, webhook signing |
 
-Có thể thêm chiều tenant, region, data classification hoặc deployment ring nếu kiến trúc yêu cầu. Không nên tạo quá nhiều chiều chỉ để đặt tên phức tạp; mỗi chiều cần gắn với policy có thể thực thi.
+Additional dimensions such as tenant, region, data classification, or deployment ring can be added if the architecture requires them. Avoid inventing excessive dimensions solely for complex naming; each dimension must map to an enforceable policy.
 
-Ví dụ inventory:
+Example inventory:
 
-| Secret | Service | Environment | Purpose | Quyền cần thiết |
+| Secret | Service | Environment | Purpose | Required Permissions |
 |---|---|---|---|---|
-| Orders DB runtime credential | `orders-api` | `prod` | Đọc/ghi bảng đơn hàng | Read secret; DB role giới hạn schema |
-| Payment provider API key | `payment-adapter` | `prod` | Gọi API thanh toán | Read secret; quyền vendor tối thiểu |
-| Webhook signing key | `webhook-dispatcher` | `prod` | Ký outbound webhook | Sign/use key; không export private key nếu KMS hỗ trợ |
-| Test DB credential | `orders-api` | `staging` | Kiểm thử tích hợp | Chỉ truy cập staging database |
-| Local development credential | Developer sandbox | `dev` | Chạy local | Dữ liệu giả, quyền giới hạn |
+| Orders DB runtime credential | `orders-api` | `prod` | Read/write orders tables | Read secret; schema-restricted DB role |
+| Payment provider API key | `payment-adapter` | `prod` | Call payment API | Read secret; minimal vendor permissions |
+| Webhook signing key | `webhook-dispatcher` | `prod` | Sign outbound webhooks | Sign/use key; never export private key if KMS supports |
+| Test DB credential | `orders-api` | `staging` | Integration testing | Access staging database only |
+| Local development credential | Developer sandbox | `dev` | Run locally | Dummy data, restricted permissions |
 
-### 2.1. Một service, một runtime identity
+### 2.1. One Service, One Runtime Identity
 
-Mỗi service nên có workload identity riêng cho từng environment. Ví dụ:
+Each service should have its own workload identity per environment. For example:
 
 ```text
 orders-api / dev       -> identity: dev-orders-api
@@ -88,41 +88,41 @@ orders-api / prod     -> identity: prod-orders-api
 billing-worker / prod -> identity: prod-billing-worker
 ```
 
-Không dùng một identity chung như `backend-service` cho mọi service. Nếu nhiều service dùng cùng identity, secret store không thể phân biệt service nào đang yêu cầu credential và việc thu hồi một service có thể ảnh hưởng tất cả.
+Do not use one shared identity like `backend-service` across all services. If multiple services share an identity, the secret store cannot distinguish which service is requesting credentials, and revoking one service could impact all of them.
 
-Identity có thể được cấp bởi cloud workload identity, Kubernetes service account federation, SPIFFE/SPIRE, managed identity hoặc cơ chế tương đương. Điều quan trọng là credential của workload được cấp tự động, có thời hạn phù hợp và gắn với workload/environment đã xác minh.
+Identities can be issued via cloud workload identity, Kubernetes service account federation, SPIFFE/SPIRE, managed identities, or equivalent mechanisms. What matters is that workload credentials are provisioned automatically, bounded in lifetime, and tied to a verified workload/environment.
 
-### 2.2. Một environment, một trust boundary
+### 2.2. One Environment, One Trust Boundary
 
-Development và staging thường có nhiều người thử nghiệm, dữ liệu giả lập và quyền debug rộng hơn production. Vì vậy:
+Development and staging typically have more experimenters, mock data, and broader debugging permissions than production. Therefore:
 
-- Không cho dev/staging identity đọc production secret.
-- Không dùng chung database password hoặc API key giữa dev và prod.
-- Không đưa production secret vào test fixture, sample config hoặc CI artifact.
-- Tách secret store, cloud account/project/subscription hoặc ít nhất policy boundary theo environment.
-- Dùng dữ liệu đã giả danh/ẩn danh trong non-production; không copy nguyên dữ liệu production chỉ để test.
-- Tách KMS key hoặc key hierarchy theo environment nếu threat model và nền tảng cho phép.
+- Never allow dev/staging identities to read production secrets.
+- Never share database passwords or API keys between dev and prod.
+- Never place production secrets in test fixtures, sample configs, or CI artifacts.
+- Separate secret stores, cloud accounts/projects/subscriptions, or at minimum policy boundaries by environment.
+- Use anonymized/synthetic data in non-production; never copy raw production data merely for testing.
+- Separate KMS keys or key hierarchies by environment when the threat model and platform allow.
 
-Chỉ thêm `environment=prod` vào tên secret là chưa đủ nếu workload dev vẫn có quyền đọc nó.
+Adding `environment=prod` to a secret name is insufficient if a dev workload still has read access to it.
 
-### 2.3. Purpose scope
+### 2.3. Purpose Scope
 
-Một service có thể cần nhiều secret nhưng không phải secret nào cũng nên được cấp cùng một quyền:
+A single service may require multiple secrets, yet not every secret should carry the same privileges:
 
-- Database runtime credential chỉ truy cập database của service.
-- Migration credential chỉ dùng bởi job triển khai schema, không cấp cho API runtime.
-- Vendor API key chỉ cho phép đúng API/product cần thiết.
-- Signing key chỉ được dùng để ký; private key không cần export khỏi KMS/HSM.
-- Webhook verification secret chỉ cần cho endpoint nhận webhook tương ứng.
-- Monitoring credential chỉ được gửi metrics/logs, không truy cập dữ liệu nghiệp vụ.
+- Database runtime credentials access only the service's database.
+- Migration credentials are used only by schema deployment jobs, never granted to the API runtime.
+- Vendor API keys permit only the exact required APIs/products.
+- Signing keys are used solely to sign; private keys need not be exported from KMS/HSM.
+- Webhook verification secrets are needed only by endpoints receiving the corresponding webhooks.
+- Monitoring credentials may submit metrics/logs only, with no access to business data.
 
-Tách credential theo purpose giúp giảm quyền và làm rõ audit. Đừng gộp mọi credential của một service thành một file `.env` có quyền rộng cho toàn bộ process nếu các thành phần có vòng đời khác nhau.
+Separating credentials by purpose reduces privileges and clarifies audits. Do not bundle every credential of a service into a single `.env` file broadly readable across the entire process when components have differing lifecycles.
 
-## 3. Thiết kế secret naming và hierarchy
+## 3. Designing Secret Naming and Hierarchy
 
-Tên secret nên giúp con người nhận diện service, environment và purpose mà không chứa giá trị bí mật.
+Secret names should help humans identify the service, environment, and purpose without embedding sensitive values.
 
-Một convention có thể dùng:
+A usable convention:
 
 ```text
 <environment>/<service>/<purpose>/<credential-name>
@@ -134,7 +134,7 @@ staging/orders-api/database/runtime
 dev/orders-api/database/runtime
 ```
 
-Hoặc dùng namespace/project riêng cho từng environment rồi đặt tên ngắn hơn:
+Alternatively, use separate namespaces/projects per environment with shorter names:
 
 ```text
 project: production
@@ -144,47 +144,47 @@ project: staging
   secret: orders-api-database-runtime
 ```
 
-Đây là quy ước tổ chức. Resource policy vẫn phải ràng buộc identity với secret cụ thể.
+This is an organizational convention. Resource policies must still bind identities to specific secrets.
 
-### 3.1. Tên secret không chứa secret value
+### 3.1. Secret Names Must Not Contain Secret Values
 
-Không đặt password, token, email cá nhân hoặc dữ liệu nhạy cảm trong:
+Never put passwords, tokens, personal emails, or sensitive data inside:
 
-- Secret name/path.
-- Tag, label, description hoặc annotation.
-- KMS encryption context nếu trường đó có thể xuất hiện trong audit/log và chưa được phân loại phù hợp.
-- CI job name hoặc deployment metadata.
+- Secret names/paths.
+- Tags, labels, descriptions, or annotations.
+- KMS encryption contexts if those fields can appear in audits/logs and are not appropriately classified.
+- CI job names or deployment metadata.
 
-Tên nên ổn định và không phụ thuộc vào giá trị secret. Nếu API key thay đổi, resource name vẫn giữ nguyên; version của secret thay đổi.
+Names should remain stable and independent of secret values. When an API key rotates, the resource name stays the same; the secret version changes.
 
-### 3.2. Một secret cho một credential/purpose
+### 3.2. One Secret per Credential/Purpose
 
-Ưu tiên tách các credential có owner, quyền hoặc vòng đời khác nhau. Ví dụ database username/password có thể được lưu cùng một version để cập nhật nguyên tử nếu provider yêu cầu; nhưng database credential và payment API key nên là hai secret riêng.
+Prefer separating credentials that have different owners, permissions, or lifecycles. For example, a database username/password can be stored in the same version for atomic updates if the provider requires it; however, database credentials and payment API keys should be separate secrets.
 
-Nếu gộp nhiều secret vào một JSON blob, mọi consumer có quyền đọc blob có thể nhận tất cả giá trị. Việc chỉ đọc một field sau khi parse không giới hạn quyền tại secret store. Chỉ nhóm các giá trị cùng purpose, cùng consumer và cùng vòng đời.
+Combining multiple secrets into one JSON blob allows any consumer with read access to that blob to obtain all values. Parsing out only one field afterward does not restrict permissions at the secret store. Group values only when they share the same purpose, consumers, and lifecycle.
 
-### 3.3. Secret version và alias
+### 3.3. Secret Versions and Aliases
 
-Secret store thường có version hoặc alias như `current`, `previous`, `active`. Cần định nghĩa semantics:
+Secret stores typically have versions or aliases like `current`, `previous`, `active`. Define their semantics:
 
-- Version ID bất biến để audit và rollback.
-- Alias `current` trỏ tới version được phát hành cho runtime.
-- Version cũ có thể được giữ tạm thời cho rotation overlap.
-- Version bị thu hồi không được đọc lại chỉ vì alias cache chưa cập nhật.
+- Immutable version IDs for auditing and rollback.
+- Alias `current` pointing to the version released for runtime.
+- Old versions retained temporarily for rotation overlap.
+- Revoked versions must not be re-read simply because an alias cache has not updated.
 
-Không dùng tên `latest` nếu nền tảng có thể thay đổi giá trị ngay giữa một lần deploy mà không có rollout có kiểm soát. Với workload cần tính tái lập, có thể pin version trong deployment rồi cập nhật version có chủ đích. Với credential cần rotation nhanh, có thể dùng alias động nhưng phải hỗ trợ refresh và kiểm soát cache.
+Avoid using `latest` if the platform can change the value mid-deployment without a controlled rollout. For workloads needing reproducibility, pin versions in deployments and update versions deliberately. For credentials requiring rapid rotation, dynamic aliases can be used provided refresh and cache controls are supported.
 
-## 4. Resource policy phải dựa trên workload identity
+## 4. Resource Policies Must Be Grounded in Workload Identity
 
-Secret manager cần biết chính xác principal đang yêu cầu thao tác. Một policy tốt xác định:
+Secret managers must know the exact principal requesting an operation. A well-crafted policy defines:
 
 - Principal/workload identity.
-- Environment hoặc trust domain.
-- Resource secret cụ thể.
-- Operation được phép.
-- Điều kiện bổ sung như namespace, audience, network hoặc deployment identity nếu cần.
+- Environment or trust domain.
+- Specific secret resource.
+- Permitted operations.
+- Additional conditions such as namespace, audience, network, or deployment identity if needed.
 
-Ví dụ policy dạng khái niệm:
+Conceptual policy example:
 
 ```yaml
 principal: workload://prod/orders-api
@@ -201,11 +201,11 @@ deny:
     resource: secret://prod/*
 ```
 
-Đây là pseudocode, không phải schema của một cloud provider. Cần chuyển thành IAM/Vault policy đúng nền tảng và kiểm thử semantics deny/allow thực tế.
+This is pseudocode, not a specific cloud provider's schema. Translate it into the platform's exact IAM/Vault policy and test actual deny/allow semantics.
 
-### 4.1. Không cấp wildcard theo service group quá rộng
+### 4.1. Do Not Grant Broad Service-Group Wildcards
 
-Các policy kiểu:
+Policies such as:
 
 ```text
 allow read secret://prod/*
@@ -213,37 +213,37 @@ allow read secret://*
 allow all secrets in namespace
 ```
 
-có thể biến một workload thành principal đọc được nhiều credential không liên quan. Ưu tiên resource ARN/path cụ thể hoặc nhóm nhỏ được quản lý bằng policy-as-code. Nếu cần wildcard cho nhiều instance của cùng service, giới hạn prefix đúng service/environment và kiểm tra không có secret khác nằm dưới prefix đó.
+can turn one workload into a principal able to read many unrelated credentials. Prefer specific resource ARNs/paths or small groups managed via policy-as-code. If a wildcard is needed for multiple instances of the same service, restrict the prefix strictly to that service/environment and verify no other secrets reside under that prefix.
 
-### 4.2. Tách read, list, write, rotate và administer
+### 4.2. Separate Read, List, Write, Rotate, and Administer
 
-Không mặc định quyền đọc secret bao gồm quyền list hoặc quản trị. Một số secret store có permission riêng:
+Do not assume secret read permission implies list or admin permissions. Secret stores often provide distinct permissions:
 
-| Operation | Ý nghĩa | Principal thường cần |
+| Operation | Meaning | Typical Principal Needing It |
 |---|---|---|
-| Read/Get | Đọc một secret version | Runtime service cần credential |
-| List/Enumerate | Liệt kê tên secret | Operator/tool inventory được phê duyệt |
-| Create/Update | Tạo secret hoặc version mới | Provisioning/rotation workflow |
-| Delete/Disable | Vô hiệu hóa/xóa secret | Secret owner/operator theo quy trình |
-| Set policy/Grant | Thay đổi quyền truy cập | Security/platform administrator |
-| Rotate/Generate | Tạo credential/key mới | Rotation job hoặc KMS-authorized workload |
-| Decrypt/Unwrap | Dùng KEK để mở DEK | Consumer được cấp quyền dữ liệu tương ứng |
+| Read/Get | Read one secret version | Runtime service requiring credential |
+| List/Enumerate | List secret names | Approved operator/inventory tool |
+| Create/Update | Create secrets or new versions | Provisioning/rotation workflow |
+| Delete/Disable | Disable/delete secrets | Secret owner/operator per procedure |
+| Set policy/Grant | Modify access permissions | Security/platform administrator |
+| Rotate/Generate | Generate new credentials/keys | Rotation job or KMS-authorized workload |
+| Decrypt/Unwrap | Use KEK to unwrap DEK | Consumer granted corresponding data access |
 
-Runtime service thường chỉ cần read hoặc use/sign/decrypt theo purpose. Nó không cần quyền list tất cả secret, tạo secret mới, đổi IAM policy hoặc xóa key.
+Runtime services typically need only read or purpose-specific use/sign/decrypt. They do not need permissions to list all secrets, create new secrets, modify IAM policies, or delete keys.
 
-### 4.3. Deny-by-default và kiểm tra identity context
+### 4.3. Deny-by-Default and Identity Context Verification
 
-Nếu không có policy khớp, từ chối. Không suy ra environment từ tên pod, request header hoặc biến do client có thể sửa. Environment phải đến từ identity provider/deployment trust boundary đáng tin cậy.
+If no policy matches, deny. Never infer environment from pod names, request headers, or client-modifiable variables. Environment must come from a trusted identity provider/deployment trust boundary.
 
-Nếu workload identity có claims như service account, namespace, audience hoặc environment, policy engine phải xác minh nguồn phát hành và ràng buộc audience. Không tin một header `X-Environment: prod` do ứng dụng tự gửi.
+If workload identities carry claims such as service account, namespace, audience, or environment, the policy engine must verify the issuer and enforce audience bindings. Never trust a self-reported header like `X-Environment: prod` sent by an application.
 
-## 5. Tách biệt development, staging và production
+## 5. Separating Development, Staging, and Production
 
-Tách environment là một trong những ranh giới quan trọng nhất của secret management.
+Environment separation is one of the most important boundaries in secret management.
 
-### 5.1. Mô hình tách biệt ưu tiên
+### 5.1. Preferred Isolation Model
 
-Nếu nền tảng hỗ trợ, sử dụng cloud account/project/subscription hoặc vault riêng cho production và non-production. Có thể tách thêm theo domain rủi ro cao:
+When supported by the platform, use separate cloud accounts/projects/subscriptions or separate vaults for production and non-production. High-risk domains can be further separated:
 
 ```text
 Organization
@@ -259,154 +259,154 @@ Organization
         +-- Production KMS/HSM
 ```
 
-Mô hình này giúp giảm nguy cơ policy lỗi ở dev mở quyền tới production. Tuy nhiên, tách account/project không tự động đủ: cần tách identity, network, CI/CD role, audit và quyền quản trị.
+This model reduces the risk of a misconfigured dev policy granting access to production. However, separating accounts/projects alone is not enough: identities, networks, CI/CD roles, audits, and admin privileges must also be separated.
 
-### 5.2. Khi không thể tách account/project
+### 5.2. When Accounts/Projects Cannot Be Separated
 
-Có thể dùng vault namespace, folder, secret path hoặc policy boundary riêng. Khi đó cần:
+Dedicated vault namespaces, folders, secret paths, or policy boundaries can be used. In that case, ensure:
 
-- Mỗi environment có workload identity riêng.
-- Policy không cho dev/staging identity đọc path production.
-- KMS key hoặc key policy phân biệt environment.
-- Admin quyền production được kiểm soát chặt hơn.
-- Có test cross-environment denial.
-- Không để pipeline non-production có credential assume role production.
+- Each environment has distinct workload identities.
+- Policies prohibit dev/staging identities from reading production paths.
+- KMS keys or key policies distinguish environments.
+- Production admin privileges are more strictly controlled.
+- Cross-environment denial tests exist.
+- Non-production pipelines lack credentials to assume production roles.
 
-Một namespace chỉ là ranh giới bảo mật nếu secret manager thực thi authorization ở namespace đó và không có quyền quản trị rộng hơn vô tình phá ranh giới.
+A namespace is a security boundary only if the secret manager enforces authorization at that namespace and broader admin permissions do not inadvertently cross the boundary.
 
-### 5.3. Không copy production secret sang non-production
+### 5.3. Never Copy Production Secrets to Non-Production
 
-Khi cần test tích hợp với vendor hoặc database, tạo credential riêng cho sandbox/test account của vendor. Nếu vendor không có sandbox, cân nhắc mock/stub hoặc test account với dữ liệu giả và quyền giới hạn. Không dùng production API key trong staging để kiểm tra nhanh.
+When integration testing against vendors or databases is needed, create dedicated credentials for vendor sandbox/test accounts. If a vendor lacks a sandbox, consider mocks/stubs or a test account with dummy data and restricted permissions. Never use production API keys in staging for quick checks.
 
-Nếu phải debug một sự cố production, truy cập qua quy trình break-glass có thời hạn, audit và phê duyệt; không export secret production về laptop hoặc chat.
+If debugging a production incident is required, access through a time-bounded, audited, approved break-glass workflow; never export production secrets to laptops or chats.
 
-### 5.4. Môi trường preview và ephemeral
+### 5.4. Preview and Ephemeral Environments
 
-Pull request preview, ephemeral namespace hoặc test branch không nên được cấp quyền production. Cấp secret tạm thời từ non-production vault, giới hạn TTL và thu hồi khi môi trường bị xóa. Không để tên branch hoặc PR tự quyết định identity có quyền cao.
+Pull request previews, ephemeral namespaces, or test branches must never receive production privileges. Issue temporary secrets from a non-production vault, bound TTLs, and revoke them when the environment is torn down. Never let branch or PR names dictate high-privilege identity selection.
 
-## 6. Ví dụ ma trận quyền theo service/environment
+## 6. Example Permission Matrix by Service/Environment
 
-Một ma trận quyền giúp phát hiện chia sẻ credential không cần thiết:
+A permission matrix helps expose unnecessary credential sharing:
 
-| Workload identity | Orders DB prod | Billing DB prod | Payment API prod | Staging secrets |
+| Workload Identity | Orders DB prod | Billing DB prod | Payment API prod | Staging secrets |
 |---|---:|---:|---:|---:|
 | `prod-orders-api` | Read | Deny | Deny | Deny |
 | `prod-payment-adapter` | Deny | Deny | Read/use | Deny |
 | `prod-billing-worker` | Deny | Read | Deny | Deny |
-| `staging-orders-api` | Deny | Deny | Deny | Chỉ staging orders |
-| `dev-orders-api` | Deny | Deny | Deny | Chỉ dev orders |
-| `prod-deploy-orders` | Không đọc runtime value | Không đọc | Không đọc | Deny |
+| `staging-orders-api` | Deny | Deny | Deny | Staging orders only |
+| `dev-orders-api` | Deny | Deny | Deny | Dev orders only |
+| `prod-deploy-orders` | Cannot read runtime values | Cannot read | Cannot read | Deny |
 
-Nếu `orders-api` cần gọi payment adapter, ưu tiên gọi API nội bộ đã xác thực thay vì cấp payment provider key trực tiếp cho orders-api. Credential nên nằm ở service sở hữu tích hợp đó.
+If `orders-api` needs to invoke `payment-adapter`, prefer calling the authenticated internal API instead of giving `orders-api` the payment provider key directly. Credentials belong in the service that owns the integration.
 
-### 6.1. Secret scope và database privilege là hai lớp
+### 6.1. Secret Scope and Database Privileges Are Two Layers
 
-Secret store giới hạn ai lấy được database password; database role giới hạn password đó làm được gì. Cần cả hai:
+The secret store limits who can fetch a database password; the database role limits what that password can do. Both are required:
 
-- `orders-api` chỉ đọc secret `orders-db-runtime`.
-- Credential đó chỉ kết nối được database/schema của orders.
-- Runtime role không có quyền tạo user, thay đổi schema hoặc đọc bảng billing.
-- Migration job dùng credential riêng có quyền DDL và chỉ chạy trong pipeline được kiểm soát.
+- `orders-api` reads only the `orders-db-runtime` secret.
+- That credential connects only to the orders database/schema.
+- The runtime role cannot create users, alter schemas, or read billing tables.
+- Migration jobs use a separate credential with DDL privileges and run only in controlled pipelines.
 
-Nếu secret scope đúng nhưng database user có quyền superuser, blast radius vẫn rất lớn. Nếu database role giới hạn nhưng mọi service có thể lấy password đó, vẫn có thể bị lạm dụng.
+If secret scope is tight yet the database user holds superuser privileges, the blast radius remains huge. If the database role is restricted yet any service can fetch that password, it can still be abused.
 
-## 7. Runtime identity và cách lấy secret
+## 7. Runtime Identity and Secret Retrieval
 
-Secret cần được cấp cho workload sau khi workload đã được xác thực. Tránh phát một master secret tĩnh cho mọi process.
+Secrets should be issued to workloads only after workload authentication. Avoid distributing one static master secret to every process.
 
-### 7.1. Workload identity thay cho credential bootstrap tĩnh
+### 7.1. Workload Identity Over Static Bootstrap Credentials
 
-Các lựa chọn:
+Options:
 
-- Cloud managed identity hoặc workload identity federation.
-- Kubernetes service account token được federation tới cloud IAM.
-- SPIFFE/SPIRE workload identity.
-- Short-lived client certificate hoặc OAuth client credential có thời hạn.
-- Agent/sidecar được xác thực bằng workload identity để lấy secret.
+- Cloud managed identities or workload identity federation.
+- Kubernetes service account tokens federated to cloud IAM.
+- SPIFFE/SPIRE workload identities.
+- Short-lived client certificates or time-bounded OAuth client credentials.
+- Agents/sidecars authenticated via workload identity to retrieve secrets.
 
-Mục tiêu là workload có thể chứng minh danh tính mà không cần giữ một secret bootstrap dài hạn trong image hoặc manifest.
+The objective is for workloads to prove their identity without retaining long-lived bootstrap secrets inside images or manifests.
 
-### 7.2. Runtime retrieval
+### 7.2. Runtime Retrieval
 
-Một luồng tham khảo:
+A reference flow:
 
-1. Workload khởi động bằng identity được nền tảng cấp.
-2. Workload yêu cầu secret manager qua TLS/mTLS.
-3. Secret manager xác minh identity, environment và resource policy.
-4. Workload chỉ nhận secret được phép.
-5. Secret được giữ trong memory hoặc mount an toàn trong phạm vi cần thiết.
-6. Workload refresh version theo rotation policy và xóa reference/cache cũ khi không còn dùng.
+1. The workload starts with a platform-issued identity.
+2. The workload calls the secret manager over TLS/mTLS.
+3. The secret manager verifies identity, environment, and resource policy.
+4. The workload receives only authorized secrets.
+5. Secrets are held in memory or secure mounts within necessary scope.
+6. The workload refreshes versions per rotation policy and clears old references/caches when no longer used.
 
-Không đưa secret vào URL hoặc query string. Không log response của secret manager. Không ghi secret vào exception message, startup banner hoặc actuator/debug endpoint.
+Never put secrets into URLs or query strings. Never log secret manager responses. Never write secrets into exception messages, startup banners, or actuator/debug endpoints.
 
-### 7.3. Environment variable, file mount hay SDK?
+### 7.3. Environment Variables, File Mounts, or SDK?
 
-| Cách cấp | Ưu điểm | Rủi ro/cần kiểm soát |
+| Delivery Method | Advantages | Risks / Required Controls |
 |---|---|---|
-| Environment variable | Dễ tích hợp với nhiều runtime | Có thể xuất hiện trong process inspection, crash dump, diagnostic bundle hoặc child process |
-| File mount/CSI/sidecar | Có thể kiểm soát permission và cập nhật file | Cần bảo vệ filesystem, symlink/path, quyền đọc và reload khi version đổi |
-| Secret manager SDK | Có thể lấy theo identity, version và audit | Tạo dependency runtime; cần timeout, cache TTL và failure policy |
-| KMS/HSM operation | Key có thể không rời phần cứng/dịch vụ | Cần phân quyền operation và quản lý availability/latency |
+| Environment variable | Easy to integrate across runtimes | Can appear in process inspection, crash dumps, diagnostic bundles, or child processes |
+| File mount/CSI/sidecar | Supports permission control and file updates | Must protect filesystem, symlinks/paths, read permissions, and reload on version changes |
+| Secret manager SDK | Fetches by identity, version, and audits | Creates runtime dependency; requires timeouts, cache TTLs, and failure policies |
+| KMS/HSM operations | Keys need not leave hardware/service | Requires per-operation permissions and availability/latency management |
 
-Không có cách truyền secret nào an toàn tuyệt đối trong mọi môi trường. Chọn theo threat model, giới hạn process access, không để secret đi vào log/dump và có cơ chế refresh. Nếu dùng environment variable, tránh in toàn bộ environment khi startup hoặc khi debug.
+No secret delivery method is universally safe across all environments. Choose according to the threat model, restrict process access, keep secrets out of logs/dumps, and implement refresh mechanisms. If using environment variables, avoid printing the full environment at startup or during debugging.
 
-### 7.4. Cache secret có giới hạn
+### 7.4. Bounded Secret Caching
 
-Gọi secret manager ở mỗi request có thể tăng latency và phụ thuộc mạng. Cache secret trong process có thể hợp lý, nhưng cần:
+Calling the secret manager on every request can increase latency and network coupling. In-process secret caching can be reasonable, provided it includes:
 
-- TTL phù hợp với độ nhạy và thời gian rotation.
-- Cơ chế refresh trước khi hết hạn.
-- Không cache vô thời hạn hoặc ghi ra disk tùy tiện.
-- Xóa/đổi reference khi secret bị revoke.
-- Theo dõi version đang được sử dụng.
-- Có policy rõ khi secret manager tạm thời không truy cập được.
+- A TTL suited to sensitivity and rotation cadence.
+- Pre-expiry refresh mechanisms.
+- No indefinite caching or arbitrary disk writes.
+- Clearing/replacing references when secrets are revoked.
+- Tracking the active version in use.
+- Explicit policies for when the secret manager is temporarily unreachable.
 
-Không được tiếp tục dùng credential đã biết bị compromise chỉ vì cache còn giá trị. Emergency revocation cần cơ chế invalidate hoặc restart/reload workload theo incident plan.
+Never continue using a credential known to be compromised simply because a cached value remains valid. Emergency revocation requires cache invalidation or workload restarts/reloads per incident plans.
 
-## 8. Secret trong CI/CD và deployment
+## 8. Secrets in CI/CD and Deployment
 
-Build pipeline, deployment pipeline và runtime workload là các principal khác nhau. Không cấp quyền đọc production secret cho mọi job chỉ vì pipeline có quyền deploy.
+Build pipelines, deployment pipelines, and runtime workloads are distinct principals. Do not grant read access to production secrets to every job merely because the pipeline has deployment rights.
 
-### 8.1. Tách build identity và deploy identity
+### 8.1. Separating Build Identity and Deploy Identity
 
-- **Build identity:** compile, test và tạo artifact; thường không cần production runtime secret.
-- **Deploy identity:** cập nhật workload, image hoặc secret reference; không nhất thiết cần đọc plaintext secret.
-- **Runtime identity:** service đang chạy và cần đọc/use secret của nó.
-- **Rotation identity:** job chuyên biệt tạo version mới hoặc thay credential.
-- **Break-glass identity:** quyền khẩn cấp có TTL, approval và audit.
+- **Build identity:** compiles, tests, and produces artifacts; typically needs no production runtime secrets.
+- **Deploy identity:** updates workloads, images, or secret references; does not necessarily need to read plaintext secrets.
+- **Runtime identity:** the running service that needs to read/use its own secrets.
+- **Rotation identity:** specialized job creating new versions or rotating credentials.
+- **Break-glass identity:** emergency privileges with TTL, approval, and audit.
 
-Nếu pipeline cần cập nhật secret reference hoặc policy, cấp đúng operation đó. Tránh đưa secret production vào build argument, Docker layer, artifact, test report hoặc cache.
+If a pipeline needs to update secret references or policies, grant only that exact operation. Avoid placing production secrets into build arguments, Docker layers, artifacts, test reports, or caches.
 
-### 8.2. Không lưu secret plaintext trong IaC state
+### 8.2. Never Store Plaintext Secrets in IaC State
 
-Infrastructure as Code có thể quản lý resource và policy, nhưng một số tool lưu giá trị secret trong state/plan dù field được đánh dấu sensitive. Mask output không có nghĩa dữ liệu không được lưu.
+Infrastructure as Code can manage resources and policies, yet some tools persist secret values inside state/plan files even when fields are marked sensitive. Masking output does not mean data is not stored.
 
-Thực hành:
+Practices:
 
-- Tạo secret container/reference bằng IaC; nhập secret value qua secret manager hoặc quy trình được kiểm soát.
-- Giới hạn quyền đọc state và mã hóa state backend.
-- Không commit file `.tfvars`, manifest hoặc values file chứa secret.
-- Không truyền secret qua command-line argument nếu có thể bị lưu trong process list/history.
-- Không in secret trong CI output hoặc plan diff.
-- Quản lý state backup/retention như dữ liệu nhạy cảm nếu có secret value bên trong.
+- Provision secret containers/references with IaC; populate secret values via the secret manager or a controlled workflow.
+- Restrict state read access and encrypt state backends.
+- Never commit `.tfvars`, manifests, or values files containing secrets.
+- Never pass secrets via command-line arguments where they can be captured in process lists/history.
+- Never print secrets in CI output or plan diffs.
+- Manage state backups/retention as sensitive data if secret values reside inside.
 
-### 8.3. Pull request và fork không tin cậy
+### 8.3. Pull Requests and Untrusted Forks
 
-Không expose production secret cho pipeline chạy trên fork hoặc code chưa review. Một workflow có thể bị sửa để in environment, gửi secret ra ngoài hoặc tạo artifact chứa credential. Cấp quyền theo trust level của branch, approval và environment protection.
+Never expose production secrets to pipelines running on forks or unreviewed code. A workflow could be modified to print environment variables, exfiltrate secrets, or build artifacts containing credentials. Gate permissions by branch trust level, approvals, and environment protections.
 
-### 8.4. Secret scanning
+### 8.4. Secret Scanning
 
-Chạy secret scanning trên repository, commit, container image, IaC, artifact và pipeline logs. Khi phát hiện secret đã commit, xóa khỏi history có thể giảm khả năng lộ tiếp nhưng không làm credential đã lộ trở nên an toàn; phải revoke/rotate và điều tra nơi đã được clone/cache.
+Run secret scanning across repositories, commits, container images, IaC, artifacts, and pipeline logs. When a committed secret is discovered, removing it from history reduces further exposure but does not render the leaked credential safe; revoke/rotate it and investigate where it was cloned/cached.
 
-## 9. Kubernetes và container
+## 9. Kubernetes and Containers
 
-Kubernetes Secret object được base64 encode trong manifest/API representation; base64 không phải encryption. Cần cấu hình encryption at rest cho datastore, RBAC chặt và kiểm soát node/pod access.
+Kubernetes `Secret` objects are base64-encoded in manifests/API representations; base64 is not encryption. Configure datastore encryption at rest, tight RBAC, and node/pod access controls.
 
-### 9.1. ServiceAccount theo workload
+### 9.1. Per-Workload ServiceAccounts
 
-Mỗi service nên có ServiceAccount riêng, không dùng default account chung nếu service cần quyền secret. Tắt auto-mount service account token nếu pod không cần gọi Kubernetes API. Nếu workload identity federation cần token để đổi lấy cloud identity, chỉ mount projected token với audience đúng, TTL phù hợp và volume dành riêng cho workload; không bật token mặc định cho mọi pod.
+Each service should have its own ServiceAccount rather than sharing a common default account when secret access is needed. Disable service account token auto-mounting if the pod does not call the Kubernetes API. If workload identity federation needs a token to exchange for a cloud identity, mount only a projected token with the exact audience, appropriate TTL, and workload-dedicated volume; do not enable default tokens for every pod.
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ```yaml
 apiVersion: v1
@@ -417,202 +417,202 @@ metadata:
 automountServiceAccountToken: false
 ```
 
-Nếu dùng workload identity federation, cấu hình đúng annotation/label và trust policy của nền tảng. Không cho một ServiceAccount có thể assume identity của mọi service.
+When using workload identity federation, configure platform annotations/labels and trust policies properly. Never allow one ServiceAccount to assume identities of arbitrary services.
 
-### 9.2. Namespace không phải ranh giới duy nhất
+### 9.2. Namespaces Are Not the Only Boundary
 
-Namespace giúp tổ chức resource và có thể là một thành phần của policy, nhưng không thay thế RBAC, network policy, admission control, node isolation và cloud IAM. Một pod có thể đọc secret qua Kubernetes API nếu ServiceAccount được cấp quyền; container chạy cùng node cũng có thể bị ảnh hưởng bởi quyền node hoặc runtime.
+Namespaces help organize resources and can participate in policy, but they do not replace RBAC, network policies, admission controls, node isolation, and cloud IAM. A pod can read secrets via the Kubernetes API if its ServiceAccount is granted access; containers sharing a node can also be impacted by node or runtime privileges.
 
-Kiểm soát:
+Controls:
 
-- RBAC chỉ cho service account get đúng Secret cần thiết; tránh wildcard `secrets` hoặc quyền list/watch toàn namespace nếu không cần.
-- Giới hạn ai có thể create pod/deployment dùng ServiceAccount có quyền cao.
-- Dùng Pod Security Standards/admission policy phù hợp.
-- Bảo vệ node, kubelet, container runtime và etcd.
-- Bật encryption at rest cho Kubernetes API datastore theo hướng dẫn cluster.
-- Không mount toàn bộ secret namespace vào mọi pod.
+- RBAC grants service accounts `get` only on exact needed Secrets; avoid wildcard `secrets` or namespace-wide `list`/`watch` unless needed.
+- Restrict who can create pods/deployments referencing high-privilege ServiceAccounts.
+- Enforce appropriate Pod Security Standards/admission policies.
+- Protect nodes, kubelet, container runtimes, and etcd.
+- Enable encryption at rest for the Kubernetes API datastore per cluster guidance.
+- Never mount all namespace secrets into every pod.
 
-### 9.3. CSI driver hoặc external secret operator
+### 9.3. CSI Drivers or External Secret Operators
 
-CSI driver/external secret operator có thể mount hoặc đồng bộ secret từ secret manager. Cần kiểm tra:
+CSI drivers/external secret operators can mount or synchronize secrets from secret managers. Verify:
 
-- Pod identity nào được dùng để fetch secret.
-- Secret store resource mapping có giới hạn theo service/environment không.
-- File permission/owner có tối thiểu không.
-- Rotation có cập nhật file và ứng dụng có reload được không.
-- Secret có bị đồng bộ thành Kubernetes Secret object hay không.
-- Controller identity có quyền đọc quá rộng không.
-- Log của controller có in secret value không.
+- Which pod identity is used to fetch secrets.
+- Whether secret store resource mappings are restricted by service/environment.
+- Whether file permissions/ownership are minimal.
+- Whether rotations update files and applications can reload them.
+- Whether secrets are mirrored into Kubernetes Secret objects.
+- Whether the controller identity holds overly broad read permissions.
+- Whether controller logs print secret values.
 
-Nếu operator đồng bộ tất cả secret vào namespace, quyền của operator và Kubernetes RBAC có thể trở thành điểm tập trung rủi ro. Giới hạn resource và service account theo nhu cầu.
+If an operator syncs all secrets into a namespace, the operator's permissions and Kubernetes RBAC can become a concentration of risk. Restrict resources and service accounts as needed.
 
-## 10. Dynamic secret và credential có thời hạn
+## 10. Dynamic Secrets and Time-Bounded Credentials
 
-Secret tĩnh có thể tồn tại nhiều tháng hoặc nhiều năm nếu không có rotation. Dynamic secret được tạo theo yêu cầu, gắn với lease/TTL và có thể tự hết hạn hoặc thu hồi.
+Static secrets can persist for months or years without rotation. Dynamic secrets are generated on demand, bound to a lease/TTL, and expire or revoke automatically.
 
-Ví dụ:
+Examples:
 
-- Database credential được tạo riêng cho một service với TTL 1 giờ.
-- Cloud access token được cấp qua workload identity và tự refresh.
-- Certificate ngắn hạn được cấp cho workload.
-- Credential vendor được cấp theo môi trường/sandbox và có expiry.
+- Database credentials created uniquely for one service with a 1-hour TTL.
+- Cloud access tokens issued via workload identity and auto-refreshed.
+- Short-lived certificates issued to workloads.
+- Vendor credentials issued per environment/sandbox with expiry.
 
-Ưu điểm:
+Advantages:
 
-- Giảm thời gian attacker có thể dùng credential bị lấy cắp.
-- Giảm nhu cầu chia sẻ password tĩnh.
-- Có thể gắn credential với workload/session cụ thể.
-- Hỗ trợ audit và revoke theo lease.
+- Reduces the window during which an attacker can use stolen credentials.
+- Reduces the need to share static passwords.
+- Binds credentials to specific workloads/sessions.
+- Supports auditing and lease-based revocation.
 
-### 10.1. Lease và renewal
+### 10.1. Leases and Renewal
 
-Consumer cần xử lý:
+Consumers must handle:
 
-- Lấy credential trước khi lease hiện tại hết hạn.
-- Renew hoặc tạo credential mới theo policy.
-- Cập nhật connection pool/client mà không làm gián đoạn request.
-- Đóng kết nối dùng credential cũ khi đã chuyển đổi.
-- Thu hồi lease khi service shutdown hoặc deploy kết thúc.
-- Xử lý khi renewal thất bại hoặc KMS/secret manager tạm thời unavailable.
+- Fetching credentials before the current lease expires.
+- Renewing or creating new credentials per policy.
+- Updating connection pools/clients without dropping requests.
+- Closing connections using old credentials once transitioned.
+- Revoking leases on service shutdown or deployment termination.
+- Handling renewal failures or temporary KMS/secret manager unavailability.
 
-Với database connection pool, thay secret trong memory không tự đổi password của connection đã mở. Cần thiết kế cách tạo pool mới, drain pool cũ và tránh downtime. Nếu provider không hỗ trợ nhiều credential cùng lúc, rotation cần phối hợp thứ tự đổi credential và reconnect.
+With database connection pools, swapping a secret in memory does not change passwords on already-open connections. Design how new pools are created and old pools drained without downtime. If a provider does not support multiple simultaneous credentials, coordinate the sequence of credential change and reconnection.
 
-### 10.2. Dynamic không có nghĩa là không cần scope
+### 10.2. Dynamic Does Not Mean Unscoped
 
-Dynamic credential vẫn cần policy xác định workload nào được tạo credential cho database nào, role nào, TTL bao lâu và quota bao nhiêu. Một service có quyền tạo credential admin không giới hạn vẫn có blast radius lớn dù mỗi credential chỉ tồn tại một giờ.
+Dynamic credentials still require policies defining which workloads may generate credentials for which databases, which roles, what TTLs, and what quotas. A service permitted to create unlimited admin credentials still carries a massive blast radius even if each credential lives only one hour.
 
-## 11. Scope secret theo tenant và region
+## 11. Scoping Secrets by Tenant and Region
 
-Một số hệ thống cần cách ly theo tenant hoặc region:
+Some systems require tenant or region isolation:
 
-- Key mã hóa dữ liệu riêng theo tenant.
-- Vendor credential riêng theo tenant contract.
-- Secret theo region để đáp ứng data residency hoặc endpoint khác nhau.
-- Signing key theo integration/partner.
+- Separate data-encryption keys per tenant.
+- Separate vendor credentials per tenant contract.
+- Regional secrets to satisfy data residency or distinct endpoints.
+- Signing keys per integration/partner.
 
-Không mặc định mỗi tenant phải có một secret store riêng; chi phí vận hành có thể rất lớn. Hãy chọn key hierarchy và policy theo yêu cầu isolation, số tenant, khả năng KMS và blast radius chấp nhận được.
+Do not assume every tenant needs a separate secret store; operational overhead can become prohibitive. Choose key hierarchies and policies aligned with isolation requirements, tenant count, KMS capabilities, and acceptable blast radius.
 
-Nếu secret được chọn theo tenant, tenant context phải được xác minh từ principal/session hoặc routing trust boundary. Không lấy `tenantId` từ request body rồi cho phép chọn key bất kỳ.
+When secrets are selected by tenant, tenant context must be verified from the principal/session or routing trust boundary. Never read `tenantId` from a request body and allow selecting arbitrary keys.
 
-## 12. Rotation khi scope theo service/environment
+## 12. Rotation When Scoped by Service/Environment
 
-Rotation cần thực hiện độc lập theo service và environment để tránh thay một secret làm gián đoạn toàn hệ thống.
+Rotation should run independently per service and environment so changing one secret does not disrupt the entire system.
 
-Một quy trình:
+A procedure:
 
-1. Tạo credential/key mới cho đúng service và environment.
-2. Cấp quyền đọc/use cho workload identity tương ứng.
-3. Cập nhật secret version/alias hoặc key reference.
-4. Deploy/refresh consumer và xác minh kết nối mới.
-5. Theo dõi request success, auth failure và version đang được dùng.
-6. Thu hồi credential cũ sau overlap được xác định.
-7. Xác minh service khác không dùng credential đó trước khi revoke.
-8. Ghi audit và cập nhật inventory/owner.
+1. Create a new credential/key for the exact service and environment.
+2. Grant read/use permissions to the corresponding workload identity.
+3. Update the secret version/alias or key reference.
+4. Deploy/refresh consumers and verify new connectivity.
+5. Monitor request success, auth failures, and active versions in use.
+6. Revoke the old credential after the defined overlap.
+7. Confirm no other service uses that credential before revoking.
+8. Record audits and update inventory/ownership.
 
-### 12.1. Không rotate secret dùng chung nếu chưa biết consumer
+### 12.1. Do Not Rotate Shared Secrets Without Knowing Consumers
 
-Nếu nhiều service cùng dùng một API key, thay key có thể làm tất cả service lỗi hoặc buộc giữ key cũ lâu hơn. Trước khi tách, kiểm kê consumer và cấp credential riêng cho từng service. Khi chuyển xong, revoke key dùng chung.
+If multiple services share an API key, changing it can break all services or force keeping the old key longer. Before splitting, inventory consumers and issue dedicated credentials per service. Once migrated, revoke the shared key.
 
-### 12.2. Version overlap có giới hạn
+### 12.2. Bounded Version Overlap
 
-Một số provider cho phép hai API key hoạt động đồng thời. Dùng overlap để chuyển consumer, nhưng đặt deadline. Không giữ key cũ vô thời hạn vì một client chưa được cập nhật. Theo dõi usage theo key ID/owner nếu provider hỗ trợ.
+Some providers allow two API keys to operate concurrently. Use overlap to migrate consumers, but enforce a deadline. Never leave an old key active indefinitely because one client has not updated. Track usage per key ID/owner if supported by the provider.
 
-### 12.3. Emergency revoke
+### 12.3. Emergency Revocation
 
-Nếu secret bị lộ:
+If a secret leaks:
 
-- Thu hồi credential hoặc disable key ở hệ thống phát hành.
-- Tạo credential mới với scope hẹp hơn nếu cần.
-- Cập nhật đúng service/environment.
-- Xóa secret khỏi cache/runtime theo khả năng.
-- Kiểm tra audit log, source, CI, artifact, log và endpoint có thể đã lộ.
-- Đánh giá request bất thường bằng credential bị lộ.
-- Không chỉ xóa secret khỏi secret manager mà quên revoke ở vendor/database.
+- Revoke the credential or disable the key at the issuing system.
+- Create a new credential with a narrower scope if needed.
+- Update the exact service/environment.
+- Evict the secret from caches/runtimes where feasible.
+- Inspect audit logs, source, CI, artifacts, logs, and potentially exposed endpoints.
+- Evaluate abnormal requests made with the exposed credential.
+- Never just delete the secret from the secret manager while forgetting to revoke at the vendor/database.
 
-## 13. Secret sharing và tích hợp service-to-service
+## 13. Secret Sharing and Service-to-Service Integration
 
-Nếu service A cần dữ liệu do service B sở hữu, ưu tiên gọi API của B bằng identity riêng thay vì chia sẻ database password hoặc vendor key của B.
+If Service A needs data owned by Service B, prefer calling Service B's API using Service A's own identity rather than sharing Service B's database password or vendor key.
 
-Ví dụ:
+Example:
 
 ```text
 orders-api --(service identity / scoped token)--> payment-adapter
 payment-adapter --(vendor API key)--> payment provider
 ```
 
-Trong mô hình này:
+In this model:
 
-- `orders-api` không đọc payment provider API key.
-- `payment-adapter` sở hữu credential và chịu trách nhiệm rotate.
-- `orders-api` chỉ có quyền gọi action nội bộ cần thiết.
-- Payment adapter xác thực caller, authorization action và validate business request.
+- `orders-api` cannot read the payment provider API key.
+- `payment-adapter` owns the credential and handles its rotation.
+- `orders-api` is permitted to invoke only required internal actions.
+- Payment adapter authenticates the caller, authorizes the action, and validates the business request.
 
-Nếu thực sự cần chia sẻ secret, hãy tạo secret riêng cho từng consumer hoặc dùng cơ chế cấp quyền decrypt/use theo consumer identity. Ghi rõ owner, consumer, expiry, rotation và revoke procedure.
+If sharing a secret is truly unavoidable, issue distinct secrets per consumer or grant decrypt/use permissions by consumer identity. Document owner, consumers, expiry, rotation, and revocation procedures.
 
-## 14. Failure policy khi secret manager không khả dụng
+## 14. Failure Policies When the Secret Manager Is Unavailable
 
-Secret manager là dependency quan trọng. Cần thiết kế startup, cache, timeout và failure behavior:
+The secret manager is a critical dependency. Design startup, caching, timeout, and failure behaviors:
 
-- Nếu service chưa có credential hợp lệ, không khởi động ở trạng thái mở quyền hoặc dùng default password.
-- Nếu secret manager outage nhưng cache còn secret chưa hết hạn và chưa bị revoke, có thể tiếp tục theo policy có giới hạn.
-- Nếu secret đã hết hạn, bị revoke hoặc có incident compromise, không tiếp tục dùng cache cũ.
-- Retry có exponential backoff/jitter; tránh mọi pod cùng retry tạo thundering herd.
-- Có timeout, circuit breaker và alert.
-- Không fallback sang secret của environment khác.
-- Không ghi secret value vào log khi xử lý lỗi.
+- If a service lacks valid credentials at startup, never boot in an open-access state or fall back to default passwords.
+- During a secret manager outage, if cache holds an unexpired, unrevoked secret, bounded continuation per policy may be permitted.
+- If a secret is expired, revoked, or involved in a compromise incident, never keep using stale cache.
+- Retry with exponential backoff/jitter; avoid all pods retrying simultaneously and causing a thundering herd.
+- Configure timeouts, circuit breakers, and alerts.
+- Never fall back to another environment's secrets.
+- Never log secret values during error handling.
 
-### 14.1. Fail closed hay bounded last-known-good?
+### 14.1. Fail Closed or Bounded Last-Known-Good?
 
-Không có một policy chung cho mọi service. Với credential bị thu hồi hoặc nghi compromise, phải fail closed. Với outage ngắn của secret manager, một workload có thể tiếp tục dùng credential đã xác minh trước đó trong một khoảng bounded nếu policy cho phép, credential chưa hết hạn và không có tín hiệu revoke. Thời gian tối đa phải được định nghĩa và kiểm thử.
+No single policy fits all services. For revoked or suspected-compromised credentials, always fail closed. For brief secret manager outages, a workload may continue using a previously verified credential for a bounded duration if policy permits, the credential is unexpired, and no revocation signal exists. The maximum window must be defined and tested.
 
-Không được tự động dùng secret production trong staging hoặc secret của service khác như fallback. Điều đó phá vỡ ranh giới scope và khiến sự cố khó điều tra.
+Never automatically use production secrets in staging or another service's secrets as a fallback. That breaks scope boundaries and complicates incident investigations.
 
-## 15. Audit, inventory và ownership
+## 15. Auditing, Inventory, and Ownership
 
-Mỗi secret cần metadata quản trị:
+Every secret requires governance metadata:
 
-- Secret ID/reference và purpose.
+- Secret ID/reference and purpose.
 - Owner team/service.
-- Environment và resource scope.
-- Consumer/workload identity được phép.
+- Environment and resource scope.
+- Permitted consumer/workload identities.
 - Upstream system/vendor/database.
 - Created/rotated/expiry timestamps.
-- Rotation policy và emergency contact/runbook.
-- Data classification và retention.
-- Version state và dependency list.
+- Rotation policy and emergency contact/runbook.
+- Data classification and retention.
+- Version state and dependency list.
 
-Không lưu secret value trong inventory. Inventory chỉ giữ reference, owner và metadata không nhạy cảm.
+Never store secret values in the inventory. The inventory holds only references, owners, and non-sensitive metadata.
 
-Audit event nên ghi:
+Audit events should record:
 
 - Principal/workload identity.
-- Secret reference và version.
+- Secret reference and version.
 - Operation (read, create, rotate, revoke, delete, policy change).
-- Allow/deny result, reason code, timestamp và request ID.
-- Source workload/environment theo identity provider.
+- Allow/deny outcome, reason code, timestamp, and request ID.
+- Source workload/environment per identity provider.
 
-Không log plaintext value hoặc full secret response. Giới hạn quyền đọc audit log và bảo vệ log khỏi sửa đổi.
+Never log plaintext values or full secret responses. Restrict audit log read access and protect logs against tampering.
 
-## 16. Phát hiện secret scope bị mở rộng
+## 16. Detecting Secret Scope Creep
 
-Theo dõi:
+Monitor for:
 
-- Workload đọc secret ngoài inventory hoặc ngoài environment.
-- Một service đột nhiên đọc nhiều secret hơn baseline.
-- Dev/staging identity yêu cầu production secret.
-- CI runner hoặc developer identity đọc runtime secret không thuộc job.
-- Quyền list/watch hoặc wildcard policy được thêm mới.
-- Secret không có owner, expiry hoặc rotation schedule.
-- Secret value xuất hiện trong repository, artifact, log hoặc container layer.
-- Một credential được dùng từ workload/network không mong đợi.
+- Workloads reading secrets outside their inventory or environment.
+- A service suddenly reading more secrets than its baseline.
+- Dev/staging identities requesting production secrets.
+- CI runners or developer identities reading runtime secrets unrelated to the job.
+- Newly added list/watch permissions or wildcard policies.
+- Secrets lacking an owner, expiry, or rotation schedule.
+- Secret values appearing in repositories, artifacts, logs, or container layers.
+- A credential used from an unexpected workload or network.
 
-Alert nên tập trung vào hành vi bất thường và policy change có tác động lớn. Một request bị deny đơn lẻ có thể là lỗi cấu hình; việc một dev identity liên tục dò secret production hoặc một service đọc hàng trăm secret cần được điều tra.
+Alerts should focus on anomalous behaviors and high-impact policy changes. A single denied request might be a misconfiguration; a dev identity repeatedly probing production secrets or one service reading hundreds of secrets requires investigation.
 
-## 17. Kiểm thử scope và isolation
+## 17. Testing Scope and Isolation
 
-Kiểm thử policy nên bao gồm cả trường hợp được phép và bị từ chối. Không chỉ xác nhận service của mình đọc được secret.
+Policy testing should cover both allowed and denied cases. Do not only verify that your service can read its own secret.
 
-| Principal | Secret được yêu cầu | Kết quả mong đợi |
+| Principal | Requested Secret | Expected Result |
 |---|---|---|
 | `prod-orders-api` | `prod/orders-api/database/runtime` | Allow |
 | `prod-orders-api` | `prod/billing-worker/database/runtime` | Deny |
@@ -621,37 +621,37 @@ Kiểm thử policy nên bao gồm cả trường hợp được phép và bị 
 | `dev-orders-api` | `prod/payment-adapter/vendor/api-key` | Deny |
 | `prod-deploy-orders` | Read production runtime secret | Deny |
 | `prod-orders-api` | Update/delete secret policy | Deny |
-| `prod-orders-api` | List all production secrets | Deny nếu không có use case được phê duyệt |
+| `prod-orders-api` | List all production secrets | Deny unless an approved use case exists |
 
-### 17.1. Test identity spoofing
+### 17.1. Testing Identity Spoofing
 
-- Thử gửi header `X-Environment: prod` từ workload dev.
-- Thử sửa namespace/service account claim nếu nền tảng cho phép trong test.
-- Thử assume role production từ pipeline non-production.
-- Thử dùng token workload với audience sai.
-- Thử dùng service account của service khác.
-- Xác minh secret manager từ chối request dù tên path có vẻ hợp lệ.
+- Attempt sending header `X-Environment: prod` from a dev workload.
+- Attempt modifying namespace/service account claims if the platform allows in test environments.
+- Attempt assuming a production role from a non-production pipeline.
+- Attempt using a workload token with the wrong audience.
+- Attempt using another service's service account.
+- Verify the secret manager rejects requests even when the path name appears valid.
 
-### 17.2. Test rotation và revocation
+### 17.2. Testing Rotation and Revocation
 
-- Cấp version mới và xác minh đúng workload nhận được.
-- Xác minh service khác không đọc được version mới.
-- Revoke credential tại upstream và kiểm tra cache/runtime không tiếp tục sử dụng ngoài policy.
-- Kiểm tra connection pool sau khi DB password đổi.
-- Xác minh rollback không đưa credential đã compromise trở lại.
-- Kiểm tra audit ghi đúng identity, version và operation.
+- Issue a new version and verify only the intended workload receives it.
+- Verify other services cannot read the new version.
+- Revoke the credential upstream and check caches/runtimes stop using it beyond policy limits.
+- Test connection pools after DB password changes.
+- Verify rollbacks do not reintroduce compromised credentials.
+- Verify audits capture exact identity, version, and operation.
 
-### 17.3. Test rò rỉ
+### 17.3. Testing Leakage
 
-- Kiểm tra log startup, error log, tracing, crash dump và metrics.
-- Quét source, container image, IaC state, CI artifacts và build cache.
-- Xác minh secret không xuất hiện trong command history hoặc process arguments.
-- Kiểm tra Kubernetes manifest/ConfigMap/annotation và rendered Helm output.
-- Kiểm tra secret không được in khi secret manager timeout hoặc trả lỗi.
+- Inspect startup logs, error logs, traces, crash dumps, and metrics.
+- Scan source, container images, IaC state, CI artifacts, and build caches.
+- Verify secrets never appear in command history or process arguments.
+- Inspect Kubernetes manifests/ConfigMaps/annotations and rendered Helm output.
+- Verify secrets are not printed when the secret manager times out or returns errors.
 
-## 18. Ví dụ cấu hình policy theo environment
+## 18. Example Per-Environment Policy Configuration
 
-Ví dụ cấu hình khái niệm:
+Conceptual configuration example:
 
 ```yaml
 environment: prod
@@ -676,11 +676,11 @@ denied:
   - secret://prod/orders-api/database/migration
 ```
 
-Đây chỉ là mô tả policy, không phải cú pháp provider. Nếu policy engine có quy tắc deny-overrides/allow-overrides, cần xác minh semantics. Không dựa vào một dòng deny wildcard để thay thế resource allowlist và identity scoping.
+This is solely a policy illustration, not provider syntax. If a policy engine uses deny-overrides or allow-overrides, verify exact semantics. Never rely on a single wildcard deny line to replace resource allowlists and identity scoping.
 
-### 18.1. Phân tách migration credential
+### 18.1. Separating Migration Credentials
 
-Migration job có thể cần DDL quyền cao hơn runtime service:
+Migration jobs may require higher DDL privileges than the runtime service:
 
 ```text
 workload://prod/orders-api
@@ -692,47 +692,47 @@ workload://prod/orders-migration
   -> database role: orders_schema_migrator
 ```
 
-Job migration chỉ chạy trong pipeline được kiểm soát, có approval và audit. Không để API runtime giữ credential có thể drop table hoặc tạo database user.
+Migration jobs run only in controlled pipelines with approval and auditing. Never give the API runtime credentials capable of dropping tables or creating database users.
 
-## 19. Checklist triển khai
+## 19. Implementation Checklist
 
-- [ ] Mỗi service có workload identity riêng; không dùng một identity chung cho toàn backend.
-- [ ] Mỗi environment có identity và secret boundary riêng.
-- [ ] Production secret nằm trong account/project/vault hoặc policy boundary được bảo vệ riêng.
-- [ ] Secret name thể hiện environment/service/purpose nhưng không chứa giá trị nhạy cảm.
-- [ ] Resource policy ràng buộc identity với secret cụ thể; path naming không được coi là authorization.
-- [ ] Runtime service chỉ có read/use/sign/decrypt cần thiết; không mặc định có list/write/delete/admin.
-- [ ] Database runtime credential tách khỏi migration/admin credential.
-- [ ] Vendor/API key được tách theo service và environment; không chia sẻ tùy tiện.
-- [ ] CI build, deploy, runtime, rotation và break-glass identities được phân biệt.
-- [ ] Không đưa secret plaintext vào Git, image, IaC state, artifact, ConfigMap hoặc log.
-- [ ] Dùng workload identity/short-lived credential thay cho bootstrap secret tĩnh khi có thể.
-- [ ] Cache có TTL và refresh/revoke behavior rõ ràng.
-- [ ] Dynamic credential có lease renewal và connection pool transition.
-- [ ] Kubernetes RBAC, ServiceAccount, CSI/operator và etcd encryption được cấu hình phù hợp.
-- [ ] Có rotation schedule, overlap, emergency revoke và owner cho từng secret.
-- [ ] Inventory có consumer, owner, purpose, environment, expiry và upstream dependency.
-- [ ] Audit read/rotate/revoke/policy changes và cảnh báo truy cập cross-scope.
-- [ ] Có test allow/deny giữa service, environment, operation và identity spoofing.
-- [ ] Có kiểm tra secret leakage trong source, build, runtime logs và artifacts.
+- [ ] Each service has its own workload identity; no shared identity across the entire backend.
+- [ ] Each environment has its own identities and secret boundaries.
+- [ ] Production secrets reside in dedicated, separately protected accounts/projects/vaults or policy boundaries.
+- [ ] Secret names reflect environment/service/purpose without containing sensitive values.
+- [ ] Resource policies bind identities to specific secrets; path naming is not treated as authorization.
+- [ ] Runtime services have only required read/use/sign/decrypt permissions; no default list/write/delete/admin.
+- [ ] Database runtime credentials are separated from migration/admin credentials.
+- [ ] Vendor/API keys are separated by service and environment; never shared arbitrarily.
+- [ ] CI build, deploy, runtime, rotation, and break-glass identities are separated.
+- [ ] No plaintext secrets in Git, images, IaC state, artifacts, ConfigMaps, or logs.
+- [ ] Use workload identities/short-lived credentials instead of static bootstrap secrets where possible.
+- [ ] Caches have explicit TTLs and refresh/revoke behaviors.
+- [ ] Dynamic credentials handle lease renewal and connection pool transitions.
+- [ ] Kubernetes RBAC, ServiceAccounts, CSI/operators, and etcd encryption are properly configured.
+- [ ] Rotation schedules, overlaps, emergency revocation, and owners exist for each secret.
+- [ ] Inventories track consumers, owners, purposes, environments, expiries, and upstream dependencies.
+- [ ] Audits log read/rotate/revoke/policy changes and alert on cross-scope access.
+- [ ] Tests cover allow/deny across services, environments, operations, and identity spoofing.
+- [ ] Checks inspect for secret leakage in source, builds, runtime logs, and artifacts.
 
-## 20. Nguyên tắc cần ghi nhớ
+## 20. Key Principles to Remember
 
-Scope secret cần gắn với workload identity, environment, resource và operation. Tên path như `prod/orders-api/database/runtime` giúp tổ chức nhưng không thay thế IAM/Vault policy. Mỗi service nên có identity riêng; dev, staging và production phải có credential và trust boundary riêng. Runtime workload chỉ nhận secret cần cho purpose của nó.
+Secret scoping must bind to workload identity, environment, resource, and operation. Path names like `prod/orders-api/database/runtime` aid organization but do not replace IAM/Vault policies. Each service needs its own identity; dev, staging, and production must have separate credentials and trust boundaries. Runtime workloads receive only secrets required for their purpose.
 
-Tách secret theo service giúp thu hồi và điều tra độc lập. Tách theo environment ngăn non-production trở thành đường vào production. Tách theo purpose giúp runtime credential không có quyền migration/admin và service không giữ vendor key mà service khác sở hữu. Secret manager policy và quyền ở hệ thống đích (database, vendor API, KMS) đều phải áp dụng least privilege.
+Separating secrets by service enables independent revocation and investigation. Separating by environment prevents non-production from becoming an entry point into production. Separating by purpose ensures runtime credentials lack migration/admin privileges and services do not hold vendor keys owned by other services. Both secret manager policies and target-system privileges (databases, vendor APIs, KMS) must enforce least privilege.
 
-Ưu tiên workload identity và credential có thời hạn; giới hạn cache, rotation và emergency revoke. Kiểm soát CI/CD, Kubernetes, IaC state, log và artifact vì đây đều là nơi secret có thể bị lộ. Theo dõi inventory, audit và test các trường hợp cross-service/cross-environment denial thường xuyên.
+Prefer workload identities and time-bounded credentials; bound caching, rotations, and emergency revocation. Control CI/CD, Kubernetes, IaC state, logs, and artifacts since all are potential secret leak vectors. Track inventories, audit continuously, and regularly test cross-service/cross-environment denial cases.
 
-Một phép kiểm tra thực tế là dùng identity của `staging-orders-api` yêu cầu secret production của `orders-api`, sau đó dùng identity `prod-orders-api` yêu cầu secret của `billing-worker`. Cả hai phải bị từ chối ở secret manager, kể cả khi caller biết chính xác tên secret. Nếu chỉ đổi tên path là vượt được policy, scope chưa được thực thi đúng.
+A practical test is using the `staging-orders-api` identity to request `orders-api`'s production secret, then using `prod-orders-api` to request `billing-worker`'s secret. Both must be rejected by the secret manager even when the caller knows the exact secret name. If merely changing a path name bypasses policy, scoping is not properly enforced.
 
-## Tài liệu tham khảo
+## References
 
-- OWASP Secrets Management Cheat Sheet — secret lifecycle, storage, access control và rotation.
-- OWASP CI/CD Security Cheat Sheet — bảo vệ pipeline identity, credentials và artifacts.
+- OWASP Secrets Management Cheat Sheet — secret lifecycle, storage, access control, and rotation.
+- OWASP CI/CD Security Cheat Sheet — protecting pipeline identities, credentials, and artifacts.
 - NIST SP 800-57 Part 1 — Recommendation for Key Management.
 - NIST SP 800-53 Rev. 5 — AC (Access Control), IA (Identification and Authentication), SC (System and Communications Protection).
-- SPIFFE/SPIRE specifications — workload identity và trust domain.
-- Kubernetes documentation — Secrets, ServiceAccounts, RBAC và encryption at rest.
-- HashiCorp Vault documentation — policies, namespaces, dynamic secrets và leases.
-- Cloud provider IAM/workload identity documentation — resource-scoped permissions và short-lived credentials.
+- SPIFFE/SPIRE specifications — workload identity and trust domains.
+- Kubernetes documentation — Secrets, ServiceAccounts, RBAC, and encryption at rest.
+- HashiCorp Vault documentation — policies, namespaces, dynamic secrets, and leases.
+- Cloud provider IAM/workload identity documentation — resource-scoped permissions and short-lived credentials.

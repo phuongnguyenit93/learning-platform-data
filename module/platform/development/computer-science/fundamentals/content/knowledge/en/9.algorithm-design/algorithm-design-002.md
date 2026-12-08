@@ -1,21 +1,21 @@
-# Giảm kích thước bài toán và tiến dần đến trường hợp cơ sở
+# Reducing Problem Size and Advancing Toward the Base Case
 
-Một danh sách có một triệu phần tử có thể khiến bài toán “tìm một giá trị” trông rất lớn. Nhưng nếu sau mỗi lần so sánh, ta bỏ được khoảng một nửa danh sách, vấn đề nhanh chóng trở nên nhỏ: từ 1.000.000 xuống khoảng 500.000, 250.000, 125.000, rồi tiếp tục cho đến khi không còn phần tử nào cần xét. Ngược lại, khi sắp xếp một danh sách, ta có thể xử lý trước 1 phần tử, sau đó 2, 3, … cho đến khi cả danh sách được sắp xếp.
+A list of one million elements can make the problem “find a value” look huge. Yet if after each comparison we discard roughly half the list, the problem shrinks rapidly: from 1,000,000 down to around 500,000, 250,000, 125,000, and onward until no elements remain to inspect. Conversely, when sorting a list, we can first handle 1 element, then 2, 3, … until the entire list is sorted.
 
-Hai cách làm có điểm chung: **biến bài toán thành một bài toán nhỏ hơn, có liên hệ rõ ràng với bài toán ban đầu**, rồi lặp lại quy tắc đó cho đến khi đạt một trường hợp đủ đơn giản để giải trực tiếp. Đây là ý tưởng của **giảm kích thước bài toán (decrease and conquer)** và **tiến dần đến trường hợp cơ sở (base case)**.
+Both approaches share a common idea: **transform the problem into a smaller problem clearly related to the original**, then repeat that rule until reaching a case simple enough to solve directly. This is the core idea of **decrease and conquer** and **advancing toward the base case**.
 
-Trong chương *Thiết kế thuật toán* của nền tảng khoa học máy tính, phương pháp này kết nối tư duy tính toán với chứng minh tính đúng, cấu trúc dữ liệu, phân tích độ phức tạp và khả năng chương trình hoạt động trong môi trường thật. Bài học sẽ xem xét cả cách viết đệ quy lẫn vòng lặp, bởi **giảm kích thước là một chiến lược giải bài toán, không phải tên gọi khác của đệ quy**.
+In the *Algorithm Design* chapter of computer science fundamentals, this method bridges computational thinking with correctness proofs, data structures, complexity analysis, and how programs behave in real environments. This lesson examines both recursive and iterative implementations, because **decreasing problem size is a problem-solving strategy, not another name for recursion**.
 
-## 1. Từ bài toán lớn đến bài toán nhỏ
+## 1. From a Large Problem to a Smaller Problem
 
-Giả sử ta cần giải bài toán trên đầu vào có **kích thước** \(n\), chẳng hạn độ dài mảng, số đỉnh đồ thị hoặc số chữ số của một số nguyên. Một thiết kế giảm kích thước thường gồm bốn phần:
+Suppose we need to solve a problem on an input of **size** \(n\), such as array length, vertex count in a graph, or the number of digits of an integer. A decrease-and-conquer design usually has four parts:
 
-1. **Xác định trường hợp cơ sở:** khi nào bài toán đủ nhỏ để trả kết quả ngay mà không cần giảm nữa?
-2. **Đặt quy tắc giảm:** từ đầu vào hiện tại, làm thế nào tạo ra bài toán có kích thước nhỏ hơn?
-3. **Giữ tính tương đương cần thiết:** vì sao lời giải của bài toán nhỏ hơn đủ để suy ra lời giải của bài toán ban đầu?
-4. **Chứng minh có tiến triển:** sau hữu hạn bước, liệu quá trình có chắc chắn chạm trường hợp cơ sở không?
+1. **Identify the base case:** when is the problem small enough to return an answer directly without reducing further?
+2. **Define the reduction rule:** from the current input, how do we produce a smaller problem instance?
+3. **Preserve necessary equivalence:** why does the solution to the smaller problem suffice to deduce the solution to the original problem?
+4. **Prove progress:** after finitely many steps, is the process guaranteed to hit the base case?
 
-Ví dụ, tính tổng các phần tử của mảng \(a\) bằng cách giải bài toán trên tiền tố:
+For example, compute the sum of elements of array \(a\) by solving the problem on a prefix:
 
 \[
 S(n)=
@@ -25,44 +25,44 @@ S(n-1)+a[n-1], & n>0.
 \end{cases}
 \]
 
-Ta không phải giải đồng thời nhiều bài toán độc lập: chỉ cần **một** bài toán tổng của \(n-1\) phần tử, rồi cộng thêm phần tử cuối để có tổng của \(n\) phần tử.
+We do not have to solve multiple independent subproblems simultaneously: we only need **one** subproblem—the sum of \(n-1\) elements—and then add the last element to get the sum of \(n\) elements.
 
-**Lưu ý về kích thước:** \(n\) ở đây là **số phần tử**, không phải tổng độ lớn của các giá trị. Nếu một phần tử có giá trị bằng một tỷ, nó vẫn chỉ là một phần tử. Chọn thước đo kích thước sai có thể khiến ta mô tả hoặc chứng minh thuật toán sai.
+**Note on size:** \(n\) here is the **number of elements**, not the sum of value magnitudes. If an element has value one billion, it is still just one element. Choosing the wrong size measure can lead to flawed algorithm descriptions or proofs.
 
-### Sơ đồ tư duy
+### Mental Model Diagram
 
 ```mermaid
 flowchart TD
-    A["Bài toán P có kích thước n"] --> B{"Đã ở trường hợp cơ sở?"}
-    B -- "Có" --> C["Giải trực tiếp và trả kết quả"]
-    B -- "Không" --> D["Rút về một bài toán nhỏ hơn P'"]
-    D --> E["Giải P' theo cùng nguyên tắc"]
-    E --> F["Kết hợp kết quả nhỏ với phần đã xử lý"]
-    F --> G["Trả kết quả của P"]
-    E -. "Tiếp tục tới cơ sở" .-> B
+    A["Problem P of size n"] --> B{"At base case?"}
+    B -- "Yes" --> C["Solve directly and return result"]
+    B -- "No" --> D["Reduce to one smaller problem P'"]
+    D --> E["Solve P' by the same principle"]
+    E --> F["Combine small result with processed part"]
+    F --> G["Return result of P"]
+    E -. "Continue toward base case" .-> B
 ```
 
-Sơ đồ cho thấy hai phần khác nhau: **đi xuống** bằng cách giảm bài toán và **đi lên** bằng cách khôi phục hoặc kết hợp kết quả. Không phải thuật toán nào cũng cần kết hợp phức tạp; tìm kiếm nhị phân thường chỉ cần chuyển tiếp vị trí tìm thấy từ bài toán nhỏ hơn.
+The diagram shows two distinct phases: **going down** by reducing the problem and **coming up** by reconstructing or combining the result. Not every algorithm needs complex reconstruction; binary search often just forwards the found index from the smaller subproblem.
 
-## 2. Trường hợp cơ sở là gì?
+## 2. What Is a Base Case?
 
-**Trường hợp cơ sở (base case)** là những đầu vào mà lời giải có thể được xác định trực tiếp, không cần gọi lại cùng chiến lược trên đầu vào nhỏ hơn.
+A **base case** consists of inputs whose solution can be determined directly, without invoking the same strategy on a smaller input.
 
-| Bài toán | Trường hợp cơ sở | Kết quả trực tiếp |
+| Problem | Base Case | Direct Result |
 | --- | --- | --- |
-| Tổng \(n\) phần tử đầu | \(n=0\) | \(0\) |
-| Giai thừa \(n!\), với \(n\ge0\) | \(n=0\) | \(1\) |
-| Tìm phần tử trong một khoảng chỉ số | Khoảng tìm kiếm rỗng | Không tìm thấy |
-| Tìm ước chung lớn nhất bằng Euclid | Số thứ hai bằng \(0\) | Trả về số thứ nhất không âm |
-| Sắp xếp một tiền tố bằng chèn | Tiền tố có \(0\) hoặc \(1\) phần tử | Đã có thứ tự |
+| Sum of first \(n\) elements | \(n=0\) | \(0\) |
+| Factorial \(n!\), with \(n\ge0\) | \(n=0\) | \(1\) |
+| Search for an element in an index range | Empty search range | Not found |
+| Greatest common divisor via Euclid | Second number equals \(0\) | Return non-negative first number |
+| Insertion sort of a prefix | Prefix has \(0\) or \(1\) element | Already ordered |
 
-Trường hợp cơ sở phải thỏa **hậu điều kiện của bài toán**, không chỉ “đủ nhỏ để không chạy nữa”. Nếu hàm tính tổng trả \(1\) khi mảng rỗng, thuật toán có thể kết thúc nhưng kết quả sai.
+The base case must satisfy the **postcondition of the problem**, not merely be “small enough to stop running.” If a sum function returns \(1\) on an empty array, the algorithm may terminate, yet the result is wrong.
 
-Một bài toán có thể cần **nhiều trường hợp cơ sở**. Ví dụ, tìm kiếm trong khoảng rỗng trả thất bại, còn gặp ngay phần tử cần tìm trả thành công; cả hai đều chấm dứt nhánh xử lý.
+A problem may require **multiple base cases**. For instance, searching an empty range returns failure, while immediately hitting the target element returns success; both terminate that branch of execution.
 
-### Điều kiện cơ sở phải đạt được
+### The Base Case Must Be Reachable
 
-Ví dụ sai:
+Faulty example:
 
 ```python
 def bad_sum(n: int) -> int:
@@ -71,25 +71,25 @@ def bad_sum(n: int) -> int:
     return n + bad_sum(n - 1)
 ```
 
-Với \(n=3\), hàm dần tiến đến \(0\) và kết thúc. Nhưng nếu gọi bằng \(n=-1\), lời gọi tiếp theo là \(-2,-3,\ldots\), ngày càng xa \(0\). Hàm không có điều kiện bảo đảm kết thúc với đầu vào âm.
+For \(n=3\), the function steps down toward \(0\) and terminates. But if called with \(n=-1\), subsequent calls are \(-2,-3,\ldots\), moving farther away from \(0\). The function lacks a condition guaranteeing termination for negative inputs.
 
-Ta phải **giới hạn miền đầu vào** ở \(n\ge0\), hoặc bổ sung cách xử lý \(n<0\). Đối với chương trình thực tế, xác thực đầu vào là một phần không thể tách rời khỏi lập luận về tính kết thúc.
+We must **restrict the input domain** to \(n\ge0\), or add handling for \(n<0\). In real programs, input validation is inseparable from termination arguments.
 
-## 3. Ba dạng giảm kích thước quan trọng
+## 3. Three Important Types of Size Reduction
 
-Không phải phương pháp giảm nào cũng giảm cùng một lượng. Ba dạng điển hình:
+Not all reduction methods shrink the problem by the same amount. Three typical forms:
 
-| Dạng chiến lược | Quy mô bài toán sau bước giảm | Ví dụ | Trực giác về số mức |
+| Strategy Form | Problem Size After Reduction | Examples | Intuition on Levels |
 | --- | --- | --- | --- |
-| **Giảm một lượng cố định** | \(n-c\), thường \(n-1\) | Tính tổng tiền tố, chèn phần tử vào dãy đã sắp | Khoảng \(n/c\) mức |
-| **Giảm theo tỷ lệ** | Xấp xỉ \(n/c\), \(c>1\) | Tìm kiếm nhị phân bỏ khoảng nửa không thể chứa mục tiêu | Khoảng \(\log_c n\) mức |
-| **Giảm một lượng thay đổi** | \(g(n)<n\), phụ thuộc dữ liệu | Thuật toán Euclid, một số bước loại bỏ phần tử trong cấu trúc | Phụ thuộc quy tắc giảm |
+| **Decrease by a constant** | \(n-c\), often \(n-1\) | Prefix sum, inserting into a sorted prefix | Around \(n/c\) levels |
+| **Decrease by a constant factor** | Roughly \(n/c\), \(c>1\) | Binary search discarding the half without target | Around \(\log_c n\) levels |
+| **Variable-size decrease** | \(g(n)<n\), data-dependent | Euclid's algorithm, certain structure-pruning steps | Depends on reduction rule |
 
-Đây là **mô tả kích thước**, chưa phải độ phức tạp thời gian. Nếu mỗi bước giảm còn cần quét một mảng \(O(n)\), toàn bộ chi phí khác với trường hợp mỗi bước chỉ so sánh \(O(1)\).
+These describe **problem size**, not time complexity yet. If each reduction step also scans an array in \(O(n)\), total cost differs from when each step performs only \(O(1)\) comparisons.
 
-### Giảm \(n\) đi một
+### Decrease \(n\) by One
 
-Đối với tính giai thừa:
+For factorial:
 
 \[
 n!=
@@ -99,38 +99,38 @@ n\cdot(n-1)!, & n>0.
 \end{cases}
 \]
 
-Mỗi bước chỉ còn bài toán giai thừa của số nhỏ hơn 1.
+Each step leaves a factorial problem for a number smaller by 1.
 
-### Giảm \(n\) xuống khoảng một nửa
+### Decrease \(n\) by Roughly Half
 
-Trong một **mảng đã sắp xếp**, so sánh với phần tử giữa cho phép bỏ một phần lớn các vị trí không thể chứa mục tiêu. Nếu khoảng đang xét có \(n\) phần tử, khoảng tiếp theo thường có không quá \(\lfloor n/2\rfloor\) phần tử.
+In a **sorted array**, comparing with the middle element lets us discard a large block of positions that cannot contain the target. If the current range has \(n\) elements, the next range usually has at most \(\lfloor n/2\rfloor\) elements.
 
-### Giảm không đều
+### Variable-Size Decrease
 
-Với thuật toán Euclid:
+For Euclid's algorithm:
 
 \[
 \gcd(a,b)=\gcd(b,a\bmod b),\quad b>0.
 \]
 
-Đại lượng thứ hai giảm từ \(b\) xuống \(a\bmod b\), có thể giảm ít hoặc nhiều tùy giá trị đầu vào, nhưng luôn thuộc khoảng \(0\le a\bmod b<b\).
+The second quantity drops from \(b\) to \(a\bmod b\), shrinking little or much depending on the inputs, yet always lying in \(0\le a\bmod b<b\).
 
-## 4. Đệ quy và lặp: hai cách thể hiện cùng ý tưởng
+## 4. Recursion and Iteration: Two Ways to Express the Same Idea
 
-**Đệ quy (recursion)** là khi hàm giải bài toán bằng cách gọi chính nó với đầu vào nhỏ hơn. **Lặp (iteration)** là khi trạng thái bài toán được cập nhật qua các vòng lặp, chẳng hạn bằng `for` hoặc `while`.
+**Recursion** is when a function solves a problem by calling itself with a smaller input. **Iteration** is when the problem state is updated across loop passes, such as with `for` or `while`.
 
-Không nên đồng nhất:
+Do not conflate them:
 
-- **Chiến lược giảm kích thước:** *vì sao* ta được phép chuyển sang bài toán nhỏ hơn và vẫn giải đúng?
-- **Đệ quy:** *cách tổ chức lời gọi* để thực hiện chiến lược.
-- **Vòng lặp:** *cách tổ chức thay đổi trạng thái* để thực hiện chiến lược.
+- **Decrease-and-conquer strategy:** *why* are we allowed to move to a smaller problem and still solve correctly?
+- **Recursion:** *how calls are organized* to execute the strategy.
+- **Iteration:** *how state transitions are organized* to execute the strategy.
 
-Ví dụ tính giai thừa với \(n\ge0\):
+Example computing factorial for \(n\ge0\):
 
 ```python
 def factorial_recursive(n: int) -> int:
     if n < 0:
-        raise ValueError("n phải không âm")
+        raise ValueError("n must be non-negative")
     if n == 0:
         return 1
     return n * factorial_recursive(n - 1)
@@ -138,7 +138,7 @@ def factorial_recursive(n: int) -> int:
 
 def factorial_iterative(n: int) -> int:
     if n < 0:
-        raise ValueError("n phải không âm")
+        raise ValueError("n must be non-negative")
     result = 1
     for k in range(2, n + 1):
         result *= k
@@ -149,33 +149,33 @@ print(factorial_recursive(5))  # 120
 print(factorial_iterative(5))  # 120
 ```
 
-Về mặt giá trị toán học, cả hai đều tính:
+Mathematically, both compute:
 
 \[
 5!=5\cdot4\cdot3\cdot2\cdot1=120.
 \]
 
-Nhưng cơ chế bộ nhớ khác nhau:
+However, memory behavior differs:
 
-- Bản đệ quy cần lưu các lời gọi đang chờ kết quả; độ sâu lời gọi là \(O(n)\).
-- Bản lặp giữ một số ít biến điều khiển; bộ nhớ phụ cho các biến này là \(O(1)\), **chưa tính số bit cần để lưu giá trị \(n!\)**.
+- The recursive version must hold pending calls waiting for results; call depth is \(O(n)\).
+- The iterative version holds a few control variables; auxiliary memory for those variables is \(O(1)\), **excluding the bits needed to store the value of \(n!\)**.
 
-Trong Python, số nguyên có độ chính xác tùy ý, nhưng độ sâu đệ quy bị giới hạn trong thực tế. Hàm đệ quy này có thể gây `RecursionError` với \(n\) đủ lớn dù công thức toán học đúng. Python không bảo đảm tối ưu đệ quy đuôi; ở những bài toán lặp đơn giản, phiên bản vòng lặp thường phù hợp hơn.
+In Python, integers have arbitrary precision, but recursion depth is bounded in practice. This recursive function can raise `RecursionError` for large enough \(n\) even though the mathematical formula is right. Python does not guarantee tail-call optimization; for simple linear reductions, an iterative version is often more suitable.
 
-## 5. Quy trình thiết kế một lời giải giảm kích thước
+## 5. Workflow for Designing a Decrease-and-Conquer Solution
 
-Một cách thực hành có thể lặp lại:
+A repeatable practical workflow:
 
-1. **Phát biểu kết quả cần tính:** đầu ra là giá trị, vị trí, cấu trúc hay trạng thái nào?
-2. **Chọn thước đo tiến triển:** \(n\) là độ dài danh sách, độ rộng khoảng, số đỉnh chưa xử lý hay một đại lượng khác?
-3. **Xác định trường hợp cơ sở:** khi đại lượng đạt mức nào thì trả lời được ngay?
-4. **Xây dựng phép giảm:** từ \(P(n)\) tạo một bài toán nhỏ hơn \(P(n')\) với \(n'<n\) hoặc một thước đo khác giảm thật sự.
-5. **Chứng minh liên hệ:** làm thế nào suy ra kết quả \(P(n)\) từ kết quả \(P(n')\)?
-6. **Kiểm tra tính kết thúc:** phép giảm có thể tạo vòng hoặc không thay đổi dữ liệu trong trường hợp biên không?
-7. **Phân tích chi phí:** một bước giảm tốn bao nhiêu và có bao nhiêu bước?
-8. **Thử phản ví dụ nhỏ:** mảng rỗng, một phần tử, giá trị trùng, dữ liệu ngoài tiền điều kiện và kích thước lớn.
+1. **State the required output:** is it a value, index, structure, or state?
+2. **Choose a progress measure:** is \(n\) the list length, interval width, number of unprocessed vertices, or another quantity?
+3. **Determine the base case:** at what value can the answer be returned immediately?
+4. **Construct the reduction:** from \(P(n)\) produce a smaller problem \(P(n')\) with \(n'<n\) or another strictly decreasing measure.
+5. **Prove the relation:** how do we deduce the result of \(P(n)\) from that of \(P(n')\)?
+6. **Check termination:** can the reduction loop or leave data unchanged in edge cases?
+7. **Analyze cost:** how much does one reduction step cost, and how many steps occur?
+8. **Test small counterexamples:** empty array, one element, duplicates, out-of-precondition data, and large sizes.
 
-Với cách tổ chức đệ quy, khuôn mẫu khái niệm là:
+With recursive organization, the conceptual template is:
 
 ```text
 solve(problem):
@@ -187,21 +187,21 @@ solve(problem):
     return reconstruct(saved_context, answer_for_smaller)
 ```
 
-Không phải lúc nào cũng có bước `reconstruct` rõ ràng. Trong tìm kiếm nhị phân, khi đã bỏ nửa khoảng không phù hợp, ta đơn giản tiếp tục tìm trong nửa còn lại. Với bài toán thêm phần tử vào dãy đã sắp, ta cần công đoạn **chèn phần tử mới vào lời giải cho tiền tố nhỏ hơn**.
+There is not always an explicit `reconstruct` step. In binary search, once the unsuitable half is discarded, we simply continue searching the remaining half. When inserting an element into a sorted sequence, we need a step that **inserts the new element into the solution for the smaller prefix**.
 
-### Bốn câu hỏi cốt lõi
+### Four Core Questions
 
-Khi gặp một lời giải đệ quy hoặc vòng lặp, hãy hỏi: **Bài toán nào nhỏ đi? Vì sao không mất lời giải? Khi nào dừng? Làm sao khôi phục kết quả?** Nếu một câu chưa rõ, thuật toán còn thiếu phần đặc tả hoặc lập luận quan trọng.
+Whenever examining a recursive or iterative solution, ask: **What shrinks? Why is no solution lost? When does it stop? How is the result reconstructed?** If any question is unclear, the algorithm lacks an essential specification or proof step.
 
-## 6. Ví dụ giảm một phần tử: tính tổng tiền tố
+## 6. Constant-Decrease Example: Prefix Sum
 
-Cho mảng số nguyên \(a=[4,7,-2,5]\). Định nghĩa \(S(k)\) là tổng \(k\) phần tử đầu:
+Given integer array \(a=[4,7,-2,5]\). Define \(S(k)\) as the sum of the first \(k\) elements:
 
 \[
 S(0)=0,\qquad S(k)=S(k-1)+a[k-1]\quad(k>0).
 \]
 
-Bằng cách giảm dần:
+By stepping down:
 
 \[
 \begin{aligned}
@@ -213,14 +213,14 @@ S(4)&=S(3)+5\\
 \end{aligned}
 \]
 
-Các phép cộng và trừ ở đây phản ánh giá trị cụ thể của mảng. **Số phần tử được xử lý giảm đi một ở mỗi bước**, còn trạng thái tổng được xây dựng từ trường hợp cơ sở.
+The additions and subtractions here reflect the concrete array values. **The number of elements to process decreases by one at each step**, while the total sum is built back up from the base case.
 
-### Cài đặt đệ quy với chỉ số tiền tố
+### Recursive Implementation Using a Prefix Index
 
 ```python
 def prefix_sum(a: list[int], k: int) -> int:
     if not 0 <= k <= len(a):
-        raise ValueError("k phải thuộc [0, len(a)]")
+        raise ValueError("k must be in [0, len(a)]")
     if k == 0:
         return 0
     return prefix_sum(a, k - 1) + a[k - 1]
@@ -230,31 +230,31 @@ print(prefix_sum([4, 7, -2, 5], 4))  # 14
 print(prefix_sum([], 0))             # 0
 ```
 
-**Tiền điều kiện:** mảng chứa các số nguyên và \(0\le k\le len(a)\). **Hậu điều kiện:** trả về \(\sum_{i=0}^{k-1}a[i]\) và không sửa mảng.
+**Precondition:** the array holds integers and \(0\le k\le len(a)\). **Postcondition:** returns \(\sum_{i=0}^{k-1}a[i]\) without mutating the array.
 
-**Chứng minh quy nạp theo \(k\):** với \(k=0\), hàm trả 0 đúng. Giả sử hàm đúng với \(k-1\). Với \(k>0\), hàm lấy tổng đúng của \(k-1\) phần tử rồi cộng \(a[k-1]\), nên trả tổng đúng của \(k\) phần tử.
+**Proof by induction on \(k\):** for \(k=0\), returning 0 is correct. Assume correctness for \(k-1\). For \(k>0\), the function obtains the exact sum of the first \(k-1\) elements and adds \(a[k-1]\), returning the exact sum of \(k\) elements.
 
-**Tính kết thúc:** mỗi lời gọi giảm \(k\) đúng 1 và không có giá trị \(k<0\) trong những lời gọi hợp lệ; cuối cùng đạt \(k=0\).
+**Termination:** each call decreases \(k\) by exactly 1 and no call reaches \(k<0\) from valid inputs; eventually \(k=0\) is reached.
 
-**Độ phức tạp:** với mô hình phép cộng chi phí hằng số, \(T(k)=T(k-1)+O(1)=O(k)\). Độ sâu ngăn xếp đệ quy \(O(k)\). Có thể thay bằng `for` cộng dồn để dùng \(O(1)\) biến phụ.
+**Complexity:** assuming constant-cost addition, \(T(k)=T(k-1)+O(1)=O(k)\). Recursion stack depth is \(O(k)\). This can be replaced with an accumulating `for` loop to use \(O(1)\) auxiliary variables.
 
-## 7. Ví dụ giảm một nửa: tìm kiếm nhị phân
+## 7. Halving Example: Binary Search
 
-Cho mảng \(a\) **được sắp xếp không giảm** và một giá trị `target`. Hãy trả về một vị trí chứa `target`, hoặc \(-1\) nếu không có.
+Given a **non-decreasingly sorted** array \(a\) and a value `target`. Return an index containing `target`, or \(-1\) if absent.
 
-Nếu ta so sánh `target` với phần tử giữa tại vị trí `mid`:
+When comparing `target` with the middle element at `mid`:
 
-- Nếu bằng nhau, ta đã có kết quả.
-- Nếu `target < a[mid]`, phần tử cần tìm không thể nằm từ `mid` trở về phía phải trong khoảng đang xét.
-- Nếu `target > a[mid]`, phần tử cần tìm không thể nằm từ đầu khoảng đến `mid`.
+- If equal, we already have the answer.
+- If `target < a[mid]`, the target cannot lie at or to the right of `mid` within the current range.
+- If `target > a[mid]`, the target cannot lie from the start of the range up through `mid`.
 
-Việc loại bỏ được nửa khoảng chỉ đúng vì **mảng đã sắp xếp**. Nếu chưa sắp, không có cơ sở để loại nửa không được kiểm tra.
+Discarding half the range is valid only because **the array is sorted**. If unsorted, there is no justification for eliminating the uninspected half.
 
-### Dùng khoảng nửa mở \([left,right)\)
+### Using Half-Open Interval \([left,right)\)
 
 ```python
 def binary_search(a: list[int], target: int) -> int:
-    """a phải sắp không giảm; trả một vị trí hợp lệ hoặc -1."""
+    """a must be sorted non-decreasingly; returns a valid index or -1."""
     left, right = 0, len(a)
 
     while left < right:
@@ -274,62 +274,62 @@ print(binary_search([2, 4, 4, 7, 9, 12, 15], 5))  # -1
 print(binary_search([], 10))                       # -1
 ```
 
-Hàm **không cam kết trả vị trí đầu tiên** nếu có phần tử trùng. Ví dụ với `[2,4,4,7]` và `target=4`, vị trí 1 hoặc 2 đều hợp lệ theo hợp đồng hiện tại.
+The function **does not promise to return the first occurrence** when duplicates exist. For `[2,4,4,7]` and `target=4`, either index 1 or index 2 is valid under this contract.
 
-### Truy vết trên một ví dụ
+### Tracing an Example
 
-Tìm số `9` trong `[2,4,4,7,9,12,15]`:
+Searching for `9` in `[2,4,4,7,9,12,15]`:
 
-| Lượt | Khoảng \([left,right)\) | `mid` | `a[mid]` | Quyết định |
+| Iteration | Interval \([left,right)\) | `mid` | `a[mid]` | Decision |
 | ---: | --- | ---: | ---: | --- |
-| 1 | \([0,7)\) | 3 | 7 | \(7<9\), bỏ \([0,4)\); đặt `left=4` |
-| 2 | \([4,7)\) | 5 | 12 | \(12>9\), đặt `right=5` |
-| 3 | \([4,5)\) | 4 | 9 | Tìm thấy, trả 4 |
+| 1 | \([0,7)\) | 3 | 7 | \(7<9\), discard \([0,4)\); set `left=4` |
+| 2 | \([4,7)\) | 5 | 12 | \(12>9\), set `right=5` |
+| 3 | \([4,5)\) | 4 | 9 | Found, return 4 |
 
-Thay vì duyệt tuần tự từ 0 đến 6, thuật toán liên tục thu hẹp khoảng có khả năng chứa kết quả.
+Instead of scanning sequentially from 0 to 6, the algorithm continuously narrows the candidate interval.
 
-### Bất biến và chứng minh tính đúng
+### Invariant and Correctness Proof
 
-Ở đầu mỗi lượt, ta duy trì:
+At the start of each iteration, we maintain:
 
 1. \(0\le left\le right\le n\).
-2. Mọi vị trí **nằm ngoài** \([left,right)\) không chứa `target`.
+2. No position **outside** \([left,right)\) contains `target`.
 
-**Khởi tạo:** \([left,right)=[0,n)\) chứa toàn bộ mảng; phần nằm ngoài rỗng.
+**Initialization:** \([left,right)=[0,n)\) covers the entire array; the region outside is empty.
 
-**Duy trì:** giả sử `a[mid] < target`. Do mảng không giảm, mọi phần tử trước và tại `mid` trong khoảng đều không thể bằng `target`. Bỏ chúng bằng `left=mid+1` là hợp lệ. Lập luận đối xứng đúng khi `a[mid] > target`. Khi hai giá trị bằng nhau, vị trí trả về thỏa hậu điều kiện.
+**Maintenance:** suppose `a[mid] < target`. Because the array is non-decreasing, no element before or at `mid` in the interval can equal `target`. Discarding them via `left=mid+1` is valid. A symmetric argument holds when `a[mid] > target`. When equal, the returned index satisfies the postcondition.
 
-**Kết thúc không tìm thấy:** nếu `left=right`, khoảng khả dĩ rỗng. Bất biến cho biết không còn vị trí nào có giá trị bằng `target`, nên trả \(-1\) là đúng.
+**Termination when not found:** if `left=right`, the candidate interval is empty. The invariant guarantees no position holds `target`, so returning \(-1\) is right.
 
-**Tiến triển:** đại lượng \(right-left\) là số nguyên không âm; mỗi lượt không trả về sẽ giảm nó. Vì vậy vòng lặp kết thúc.
+**Progress:** \(right-left\) is a non-negative integer; each non-returning iteration strictly decreases it. Therefore the loop terminates.
 
-### Số lần giảm và chi phí
+### Number of Reductions and Cost
 
-Với khoảng kích thước \(n\), sau một lượt không tìm thấy, kích thước mới không vượt quá xấp xỉ \(n/2\). Sau \(k\) lượt, kích thước còn xấp xỉ \(n/2^k\). Khi \(2^k\ge n\), khoảng sẽ rỗng hoặc kết quả đã được tìm thấy.
+For a range of size \(n\), after one non-matching step, the new size is at most roughly \(n/2\). After \(k\) steps, the size is at most roughly \(n/2^k\). Once \(2^k\ge n\), the range becomes empty or the target has been found.
 
-Vì thế, với truy cập mảng và so sánh \(O(1)\), thời gian là:
+Thus, with \(O(1)\) array access and comparisons, runtime is:
 
 \[
 T(n)=T(\lfloor n/2\rfloor)+O(1)=O(\log(n+1)).
 \]
 
-Phiên bản vòng lặp dùng \(O(1)\) bộ nhớ phụ. Việc tính `mid = left + (right-left)//2` cũng tránh nguy cơ tràn số khi cộng thẳng `left+right` trong những ngôn ngữ dùng kiểu nguyên giới hạn.
+The iterative version uses \(O(1)\) auxiliary memory. Computing `mid = left + (right-left)//2` also avoids integer overflow from adding `left+right` directly in languages with fixed-width integers.
 
-**Bẫy thường gặp:** dùng `right=mid` và `left=mid` không đối xứng có thể khiến khoảng **không giảm** khi chỉ còn một phần tử. Cần nhất quán về khoảng đóng/mở và cập nhật sao cho mỗi lượt loại được ít nhất một vị trí.
+**Common trap:** asymmetrically writing `right=mid` and `left=mid` can keep the interval **from shrinking** when one element remains. Stay consistent with closed/open interval conventions and ensure every pass eliminates at least one position.
 
-## 8. Ví dụ giảm không đều: thuật toán Euclid tìm GCD
+## 8. Variable-Decrease Example: Euclid's Algorithm for GCD
 
-Đối với hai số nguyên \(a,b\), **ước chung lớn nhất** (greatest common divisor, GCD) là số nguyên không âm lớn nhất chia hết cả hai số. Theo quy ước, `gcd(0,0)=0` trong ví dụ này; nếu bài toán khác yêu cầu từ chối \((0,0)\), phải ghi rõ trong đặc tả.
+For two integers \(a,b\), the **greatest common divisor (GCD)** is the largest non-negative integer dividing both numbers. By convention, `gcd(0,0)=0` in this example; if another specification rejects \((0,0)\), state so explicitly.
 
-Thuật toán Euclid dựa trên đẳng thức:
+Euclid's algorithm relies on the identity:
 
 \[
 \gcd(a,b)=\gcd(b,a\bmod b),\qquad b>0.
 \]
 
-Lý do: một số chia cả \(a\) và \(b\) cũng chia \(a-qb\), tức phần dư của \(a\) khi chia cho \(b\). Ngược lại, nếu nó chia \(b\) và phần dư, nó cũng chia \(a=qb+r\). Hai cặp vì vậy có cùng các ước chung.
+Reason: any number dividing both \(a\) and \(b\) also divides \(a-qb\), the remainder of \(a\) divided by \(b\). Conversely, if it divides \(b\) and the remainder, it also divides \(a=qb+r\). Thus both pairs share the exact same common divisors.
 
-### Cài đặt bằng vòng lặp
+### Iterative Implementation
 
 ```python
 def gcd_euclid(a: int, b: int) -> int:
@@ -342,34 +342,34 @@ def gcd_euclid(a: int, b: int) -> int:
 print(gcd_euclid(48, 18))     # 6
 print(gcd_euclid(-48, 18))    # 6
 print(gcd_euclid(0, 5))       # 5
-print(gcd_euclid(0, 0))       # 0 theo quy ước bài
+print(gcd_euclid(0, 0))       # 0 by this lesson's convention
 ```
 
-Truy vết:
+Trace:
 
-| Lượt | \(a\) | \(b\) | \(a\bmod b\) |
+| Iteration | \(a\) | \(b\) | \(a\bmod b\) |
 | ---: | ---: | ---: | ---: |
 | 1 | 48 | 18 | 12 |
 | 2 | 18 | 12 | 6 |
 | 3 | 12 | 6 | 0 |
-| Kết thúc | 6 | 0 | Không thực hiện |
+| End | 6 | 0 | Not executed |
 
-**Bất biến:** `gcd(a,b)` giữ nguyên qua mỗi phép thay cặp. **Tiến triển:** khi `b>0`, phần dư `a%b` thuộc \([0,b)\), nên số thứ hai giảm nghiêm ngặt. Vì vậy thuật toán chắc chắn đạt `b=0`.
+**Invariant:** `gcd(a,b)` stays unchanged across each pair replacement. **Progress:** when `b>0`, the remainder `a%b` lies in \([0,b)\), so the second number strictly decreases. Hence the algorithm must reach `b=0`.
 
-Điều đáng chú ý là mức giảm **không cố định**: từ 18 xuống 12, rồi từ 12 xuống 6, rồi xuống 0. Dù không phải lúc nào cũng giảm một nửa trong một bước, thuật toán Euclid vẫn cần \(O(\log(\min(|a|,|b|)+1))\) phép chia lấy dư trong trường hợp chuẩn với hai đầu vào khác 0, theo phân tích về số bước; chi phí bit của mỗi phép chia còn phụ thuộc kích thước các số.
+Notice the reduction amount is **not fixed**: from 18 to 12, then 12 to 6, then 0. Even though it does not always halve in a single step, Euclid's algorithm still needs \(O(\log(\min(|a|,|b|)+1))\) modulo divisions in the standard case for non-zero inputs under step-count analysis; the bit cost of each division further depends on operand size.
 
-**Cơ sở** của thuật toán là `b=0`, khi `gcd(a,0)=a` với `a>=0`. Không được tiếp tục tính `a % b` tại đó, vì phép chia cho 0 không xác định.
+**The base case** is `b=0`, where `gcd(a,0)=a` for `a>=0`. Never execute `a % b` there, as division by zero is undefined.
 
-## 9. Ví dụ giảm một phần tử rồi khôi phục: sắp xếp chèn
+## 9. Decrease by One Then Reconstruct: Insertion Sort
 
-Cho một mảng \(a\) gồm \(n\) số cần sắp tăng không giảm. Xét cấu trúc bài toán:
+Given an array \(a\) of \(n\) numbers to sort non-decreasingly. Consider the structure:
 
-1. Sắp xếp \(n-1\) phần tử đầu.
-2. Chèn phần tử thứ \(n\) vào đúng vị trí của tiền tố đã sắp.
+1. Sort the first \(n-1\) elements.
+2. Insert the \(n\)-th element into its proper place in the sorted prefix.
 
-Đây là tư duy **giảm đi một phần tử**: có lời giải của tiền tố nhỏ hơn, ta khôi phục lời giải cho danh sách lớn hơn bằng thao tác chèn.
+This is **decrease by one**: given a solution for the smaller prefix, we reconstruct the solution for the larger list via insertion.
 
-### Cài đặt lặp, tương đương mở rộng dần tiền tố
+### Iterative Implementation, Equivalent to Growing the Sorted Prefix
 
 ```python
 def insertion_sort_inplace(a: list[int]) -> None:
@@ -387,21 +387,21 @@ insertion_sort_inplace(values)
 print(values)  # [2, 3, 5, 8]
 ```
 
-Phiên bản vòng lặp này không gọi đệ quy nhưng vẫn dùng cùng mối quan hệ: **tiền tố \(k\) phần tử đã được sắp, rồi mở rộng thành \(k+1\) phần tử**.
+This iterative version uses no recursion yet applies the exact same relation: **a prefix of \(k\) elements is sorted, then extended to \(k+1\) elements**.
 
-### Bất biến vòng lặp ngoài
+### Outer Loop Invariant
 
-Trước mỗi lượt ứng với chỉ số `k`:
+Before each pass with index `k`:
 
-> Tiền tố `a[0:k]` đã được sắp không giảm và chứa đúng các phần tử ban đầu ở những vị trí `0` đến `k-1`, xét cả số lần xuất hiện.
+> The prefix `a[0:k]` is sorted non-decreasingly and contains the exact multiset of elements originally at positions `0` through `k-1`.
 
-**Khởi tạo:** tiền tố có một phần tử luôn đã sắp. **Duy trì:** đưa `key=a[k]` vào vị trí chính xác của tiền tố đã sắp bằng cách dịch các phần tử lớn hơn sang phải. **Kết thúc:** khi `k=len(a)`, tiền tố đã sắp chính là toàn bộ mảng.
+**Initialization:** a single-element prefix is already sorted. **Maintenance:** `key=a[k]` is placed into its exact position in the sorted prefix by shifting larger elements rightward. **Termination:** when `k=len(a)`, the sorted prefix is the entire array.
 
-Vì điều kiện dịch là `a[j] > key` chứ không phải `>=`, các phần tử bằng `key` không bị đẩy qua phần tử mới. Điều này giúp giữ **tính ổn định (stability)**: các phần tử bằng nhau vẫn giữ thứ tự tương đối so với nhau theo khóa sắp xếp.
+Because the shift condition is `a[j] > key` rather than `>=`, elements equal to `key` are not shifted past the new element. This preserves **stability**: equal elements retain their relative order with respect to the sort key.
 
-### Độ phức tạp
+### Complexity
 
-Khi chèn phần tử thứ \(k+1\), ta có thể phải dịch tối đa \(k\) phần tử. Do đó:
+When inserting the \((k+1)\)-th element, we may have to shift up to \(k\) elements. Therefore:
 
 \[
 T(n)=T(n-1)+O(n)
@@ -409,134 +409,134 @@ T(n)=T(n-1)+O(n)
 =O(n^2)
 \]
 
-trong trường hợp xấu; chẳng hạn mảng ban đầu có thứ tự giảm. Nếu mảng đã sắp tăng, vòng lặp bên trong hầu như không dịch phần tử, nên thời gian là \(\Theta(n)\) cho phiên bản cài đặt này. Bộ nhớ phụ \(O(1)\) vì sắp xếp ngay trên mảng đầu vào.
+in the worst case, such as when the input is sorted in descending order. If the array is already sorted ascending, the inner loop shifts nothing, giving \(\Theta(n)\) runtime for this implementation. Auxiliary space is \(O(1)\) because sorting happens in place.
 
-**Trường hợp cơ sở:** mảng rỗng hoặc một phần tử đã được sắp. **Tính kết thúc:** chỉ số `k` của vòng ngoài tăng tới `n`; trong mỗi lượt, `j` giảm mỗi khi thân vòng trong chạy nên vòng trong cũng kết thúc.
+**Base case:** an empty or single-element array is already sorted. **Termination:** outer index `k` advances up to `n`; within each pass, `j` decreases on every inner loop body execution, so the inner loop also terminates.
 
-## 10. Chiến lược giảm kích thước khác gì chia để trị?
+## 10. How Does Decrease and Conquer Differ from Divide and Conquer?
 
-Hai chiến lược đều chia nhỏ vấn đề nhưng có điểm khác:
+Both strategies break a problem down, yet they differ:
 
-| Đặc điểm | Giảm kích thước (*decrease and conquer*) | Chia để trị (*divide and conquer*) |
+| Feature | Decrease and Conquer | Divide and Conquer |
 | --- | --- | --- |
-| Số bài toán con chủ yếu cần giải sau một bước | **Một** bài toán nhỏ hơn | Thường **nhiều** bài toán con |
-| Ví dụ | Tìm kiếm nhị phân; Euclid; chèn phần tử vào tiền tố đã sắp | Merge sort; nhiều thuật toán trên cây |
-| Chi phí kết hợp | Có thể ít hoặc cần chèn/cập nhật | Có thể cần ghép nhiều kết quả |
-| Dạng truy hồi phổ biến | \(T(n)=T(g(n))+f(n)\) | \(T(n)=aT(n/b)+f(n)\) với \(a>1\) trong nhiều ví dụ |
+| Primary subproblems solved per step | **One** smaller problem | Often **multiple** subproblems |
+| Examples | Binary search; Euclid; inserting into sorted prefix | Merge sort; many tree algorithms |
+| Combination cost | May be minimal or require insertion/update | May require merging multiple results |
+| Typical recurrence form | \(T(n)=T(g(n))+f(n)\) | \(T(n)=aT(n/b)+f(n)\) with \(a>1\) in many examples |
 
-**Tìm kiếm nhị phân** thường được xem là giảm theo tỷ lệ vì chỉ đi tiếp vào **một** nửa mảng, không phải giải cả hai nửa rồi ghép lại. Ngược lại, **merge sort** sắp xếp **cả hai nửa** rồi trộn chúng, nên là chia để trị.
+**Binary search** is often viewed as decrease-by-a-factor because it only descends into **one** half of the array, rather than solving both halves and merging. Conversely, **merge sort** sorts **both halves** and merges them, making it divide and conquer.
 
 ```mermaid
 flowchart TD
-    A["Bài toán kích thước n"] --> B{"Chiến lược?"}
-    B --> C["Giảm kích thước"]
-    B --> D["Chia để trị"]
-    C --> E["Chọn một bài toán con nhỏ hơn"]
-    E --> F["Giải và xây lại kết quả"]
-    D --> G["Giải nhiều bài toán con"]
-    G --> H["Ghép các lời giải con"]
+    A["Problem of size n"] --> B{"Strategy?"}
+    B --> C["Decrease and conquer"]
+    B --> D["Divide and conquer"]
+    C --> E["Select one smaller subproblem"]
+    E --> F["Solve and reconstruct result"]
+    D --> G["Solve multiple subproblems"]
+    G --> H["Combine sub-solutions"]
 ```
 
-**Đệ quy** chỉ là kỹ thuật triển khai, không phải tiêu chí phân loại. Cả hai chiến lược có thể được viết đệ quy hoặc dùng vòng lặp/cấu trúc dữ liệu tường minh.
+**Recursion** is only an implementation technique, not a classification rule. Either strategy can be written recursively or with loops and explicit data structures.
 
-### Phân biệt với quy hoạch động
+### Distinguishing from Dynamic Programming
 
-**Quy hoạch động (dynamic programming)** lưu hoặc tái sử dụng lời giải của những bài toán con **có thể lặp lại**, tránh tính cùng một kết quả nhiều lần. Một thuật toán đệ quy có thể gọi lại nhiều bài toán nhỏ mà **không** phải là giảm một bài toán đơn như ở trên.
+**Dynamic programming** stores or reuses solutions of **overlapping** subproblems to avoid recomputing the same result multiple times. A recursive algorithm may invoke multiple smaller problems that do **not** reduce to a single branch as above.
 
-Ví dụ Fibonacci đệ quy ngây thơ:
+For example, naive recursive Fibonacci:
 
 \[
 F(n)=F(n-1)+F(n-2).
 \]
 
-Mỗi lời gọi không cơ sở tạo **hai** lời gọi con, các bài toán như \(F(n-3)\) xuất hiện nhiều lần. Lưu kết quả trung gian bằng memoization hoặc dùng bảng từ nhỏ lên giúp tránh tính lặp. Đừng lấy việc “có trường hợp cơ sở” để kết luận thuật toán là giảm kích thước một nhánh; phải nhìn **số bài toán con được giải và quan hệ phụ thuộc**.
+Every non-base call spawns **two** child calls, and subproblems like \(F(n-3)\) appear repeatedly. Saving intermediate results via memoization or building a bottom-up table avoids duplicate work. Do not infer from “it has a base case” that an algorithm is single-branch decrease and conquer; inspect **how many subproblems are solved and their dependency graph**.
 
-## 11. Từ quy tắc giảm đến phương trình độ phức tạp
+## 11. From Reduction Rules to Complexity Recurrences
 
-Ta thường dùng **hệ thức truy hồi thời gian** để mô tả công việc:
+We commonly use a **time recurrence relation** to describe work:
 
 \[
 T(n)=T(g(n))+f(n),
 \]
 
-trong đó \(g(n)\) là kích thước sau khi giảm, \(f(n)\) là chi phí tạo bài toán nhỏ và khôi phục kết quả, chưa kể công việc của lời gọi tiếp theo.
+where \(g(n)\) is the reduced size and \(f(n)\) is the cost of reducing and reconstructing, excluding the cost of the subcall itself.
 
-| Thuật toán | Kích thước sau giảm | Chi phí mỗi mức | Chi phí tổng (giả định thao tác đơn vị) |
+| Algorithm | Reduced Size | Cost per Level | Total Cost (unit-op assumption) |
 | --- | --- | --- | --- |
-| Tính tổng/giai thừa theo từng phần tử | \(n-1\) | \(O(1)\) | \(O(n)\) |
-| Tìm kiếm nhị phân | Không quá khoảng \(n/2\) | \(O(1)\) | \(O(\log(n+1))\) |
-| Sắp xếp chèn | Tiền tố \(n-1\) | Tối đa \(O(n)\) dịch/chèn | \(O(n^2)\) trường hợp xấu |
-| Euclid | Từ \((a,b)\) thành \((b,a\bmod b)\) | Một phép chia lấy dư | \(O(\log(\min(a,b)+1))\) phép chia trong tình huống chuẩn với đầu vào dương |
+| Element-by-element sum / factorial | \(n-1\) | \(O(1)\) | \(O(n)\) |
+| Binary search | At most roughly \(n/2\) | \(O(1)\) | \(O(\log(n+1))\) |
+| Insertion sort | Prefix \(n-1\) | Up to \(O(n)\) shifts/insert | \(O(n^2)\) worst case |
+| Euclid | \((a,b)\) to \((b,a\bmod b)\) | One modulo division | \(O(\log(\min(a,b)+1))\) divisions in standard positive-input cases |
 
-Giảm theo tỷ lệ không mặc nhiên có thời gian \(O(\log n)\). Nếu tại mỗi mức ta phải quét toàn bộ đoạn còn lại, có thể có:
+Decreasing by a constant factor does not automatically mean \(O(\log n)\) time. If at each level we scan the entire remaining segment, we may get:
 
 \[
 T(n)=T(n/2)+O(n)=O(n)
 \]
 
-do tổng \(n+n/2+n/4+\cdots<2n\). Tương tự, giảm một phần tử không mặc nhiên là \(O(n)\): nếu mỗi mức phải xử lý \(O(n)\) công việc, chi phí có thể là \(O(n^2)\).
+since \(n+n/2+n/4+\cdots<2n\). Likewise, decreasing by one is not automatically \(O(n)\): if each level performs \(O(n)\) work, the total cost can be \(O(n^2)\).
 
-**Cần nói rõ đơn vị chi phí.** Khi \(n\) là độ dài mảng và mỗi phép cộng trên số nguyên nhỏ có chi phí hằng số, các bảng trên phù hợp. Với số nguyên rất lớn, phép nhân/chia có chi phí tăng theo số bit; với dữ liệu nằm ở máy chủ khác, một lời gọi truy vấn có độ trễ không thể chỉ coi như một phép toán CPU.
+**Specify cost units clearly.** When \(n\) is array length and adding small integers takes constant time, the table above fits. For huge integers, multiplication/division cost grows with bit length; when data lives on another server, a query call carries network latency and cannot be treated as one CPU instruction.
 
-## 12. Chứng minh tính kết thúc bằng đại lượng giảm
+## 12. Proving Termination with a Decreasing Measure
 
-Chỉ quan sát rằng “đầu vào trông nhỏ đi” chưa đủ để bảo đảm thuật toán không lặp vô hạn. Ta cần một **đại lượng tiến triển (ranking function / variant)** có những tính chất:
+Merely observing that “the input looks smaller” is not enough to guarantee an algorithm never loops forever. You need a **progress measure (ranking function / variant)** with these properties:
 
-1. Nhận giá trị trong tập **có thứ tự tốt** cho mục đích chứng minh, thường là các số nguyên không âm.
-2. Ở mỗi lần đệ quy hoặc mỗi lượt lặp chưa kết thúc, đại lượng **giảm nghiêm ngặt**.
-3. Không thể giảm mãi trong tập giá trị đang xét; đến một lúc phải chạm trường hợp cơ sở hoặc thoát vòng lặp.
+1. Takes values in a **well-ordered** set for proof purposes, typically non-negative integers.
+2. Strictly **decreases** on every recursive call or non-exiting loop iteration.
+3. Cannot decrease forever in the value set; eventually it must hit the base case or exit the loop.
 
-Các ví dụ:
+Examples:
 
-| Thuật toán | Đại lượng có thể dùng | Vì sao giảm? |
+| Algorithm | Usable Measure | Why Does It Decrease? |
 | --- | --- | --- |
-| Tổng tiền tố | \(k\) | Mỗi lời gọi dùng \(k-1\) |
-| Tìm kiếm nhị phân | \(right-left\) | Mỗi lượt bỏ ít nhất một vị trí, nếu chưa tìm thấy |
-| Euclid | Giá trị \(b\) ở đầu vòng | Phần dư thuộc \([0,b)\) khi \(b>0\) |
-| Sắp xếp chèn, vòng ngoài | Số phần tử còn chưa xử lý \(n-k\) | Mỗi lượt tăng \(k\) |
-| Sắp xếp chèn, vòng trong | \(j+1\) | Mỗi lần dịch giảm \(j\) đi 1 |
+| Prefix sum | \(k\) | Each call uses \(k-1\) |
+| Binary search | \(right-left\) | Each step removes at least one index unless found |
+| Euclid | Value of \(b\) at loop start | Remainder lies in \([0,b)\) when \(b>0\) |
+| Insertion sort, outer loop | Unprocessed count \(n-k\) | Each pass increments \(k\) |
+| Insertion sort, inner loop | \(j+1\) | Each shift decrements \(j\) by 1 |
 
-### Vì sao điều kiện “giảm” chưa đủ nếu không có cận dưới?
+### Why “Decreasing” Is Not Enough Without a Lower Bound
 
-Một biến thực `x` nhận giá trị `x = x / 2` mãi mãi có thể giảm nghiêm ngặt nhưng **không bao giờ đúng bằng 0** trong mô hình số thực vô hạn nếu bắt đầu từ 1. Nếu điều kiện dừng là `x == 0` thì không có chứng minh kết thúc chỉ dựa vào “`x` đang giảm”.
+A real-valued variable `x` updated via `x = x / 2` forever can strictly decrease yet **never reach exact 0** in the infinite real-number model if starting at 1. If the stopping condition is `x == 0`, there is no termination proof based solely on “`x` is decreasing.”
 
-Ngược lại, một đại lượng nguyên không âm giảm ít nhất 1 ở mỗi lượt thì không thể giảm vô hạn. Vì vậy, khi viết chứng minh tính kết thúc, cần nêu **tập giá trị và giới hạn** của đại lượng, không chỉ mô tả xu hướng.
+Conversely, a non-negative integer measure decreasing by at least 1 per step cannot decrease indefinitely. Thus, when writing a termination proof, state both the **value set and its lower bound**, not merely the direction of change.
 
-### Ví dụ về quy tắc giảm sai
+### Example of a Flawed Reduction Rule
 
 ```python
-# Giả mã Python cố ý có lỗi: không nên gọi với n > 0.
+# Deliberately buggy Python pseudocode: should not be called with n < 0.
 def bad_reduce(n: int) -> int:
     if n == 0:
         return 0
     return bad_reduce(n // 2)
 ```
 
-Với \(n=1\), `n // 2` bằng 0, nên kết thúc. Nhưng nếu ngôn ngữ dùng phép chia nguyên theo hướng khác hoặc bài toán cho phép đầu vào âm, điều kiện dừng `n==0` có thể không đủ. Trong Python, \(n=-1\) cho `-1 // 2 == -1`, tức đầu vào **không hề giảm theo đại lượng \(|n|\)**; lời gọi lặp vô hạn cho đến khi chạm giới hạn đệ quy.
+For \(n=1\), `n // 2` equals 0, so it terminates. But if a language defines integer division differently or allows negative inputs, the stopping check `n==0` may be insufficient. In Python, \(n=-1\) gives `-1 // 2 == -1`, so the input **does not decrease in \(|n|\) at all**; the call repeats infinitely until hitting the recursion limit.
 
-Một cách sửa hợp đồng là **chỉ chấp nhận \(n\ge0\)**, đồng thời xác thực trước lời gọi. Khi đó mỗi \(n>0\) đều giảm theo phép `n // 2` và chạm 0.
+One contract fix is to **accept only \(n\ge0\)** and validate before recursing. Then every \(n>0\) shrinks under `n // 2` and reaches 0.
 
-## 13. Lập luận tính đúng: không chỉ cần dừng
+## 13. Correctness Arguments: Stopping Alone Is Not Enough
 
-Một thuật toán có thể kết thúc rất nhanh nhưng trả kết quả sai. Ví dụ, hàm “tìm kiếm” luôn trả \(-1\) có độ phức tạp \(O(1)\), nhưng sai khi giá trị cần tìm xuất hiện trong mảng.
+An algorithm can terminate very quickly and still return the wrong answer. For example, a “search” function that always returns \(-1\) runs in \(O(1)\) time, yet fails whenever the target appears in the array.
 
-Chứng minh tính đúng cho chiến lược giảm kích thước thường tách thành:
+Correctness proofs for decrease-and-conquer typically split into:
 
-- **Cơ sở:** với trường hợp nhỏ nhất, kết quả trực tiếp thỏa đặc tả.
-- **Bước quy nạp/duy trì:** giả sử bài toán nhỏ hơn được giải đúng; chứng minh phép rút gọn và khôi phục giữ lời giải đúng cho bài toán hiện tại.
-- **Kết thúc:** có một thước đo giảm để bảo đảm quá trình chạm cơ sở.
+- **Base case:** for the smallest instance, the direct result satisfies the specification.
+- **Inductive / maintenance step:** assuming the smaller problem is solved correctly, prove the reduction and reconstruction preserve the valid answer for the current problem.
+- **Termination:** a decreasing measure guarantees reaching the base case.
 
-Với đệ quy, lập luận thường gần với **quy nạp toán học**. Với vòng lặp, ta dùng **bất biến vòng lặp**: sau mỗi bước, phần đã giải và phần còn phải giải vẫn có quan hệ đúng.
+With recursion, the argument resembles **mathematical induction**. With loops, we use a **loop invariant**: after every step, the solved portion and remaining portion maintain the right relationship.
 
-### Ví dụ thất bại vì rút gọn không bảo toàn lời giải
+### Failure Example When Reduction Does Not Preserve the Solution
 
-Một người đề xuất: “Muốn tìm số lớn nhất trong mảng, cứ bỏ phần tử đầu tiên đến khi còn một phần tử; đó là số lớn nhất”.
+Someone proposes: “To find the maximum element in an array, just drop the first element until one element remains; that one is the maximum.”
 
-Phương pháp này **giảm kích thước** và chắc chắn dừng, nhưng không có lý do phần tử bị bỏ nhỏ hơn phần tử còn lại.
+This method **decreases size** and certainly terminates, yet gives no reason why the dropped element is smaller than the remaining ones.
 
-Phản ví dụ: `[9,2]`. Bỏ 9, còn 2 và trả 2; trong khi số lớn nhất là 9.
+Counterexample: `[9,2]`. Dropping 9 leaves 2 and returns 2, while the true maximum is 9.
 
-Để sửa, ta phải **giữ thông tin cần thiết**: hoặc so sánh phần tử đầu với số lớn nhất của phần còn lại:
+To fix it, we must **retain the needed information**: either compare the dropped element against the maximum of the rest:
 
 \[
 \operatorname{max}(a[0:n])=
@@ -546,53 +546,53 @@ a[0], & n=1,\\
 \end{cases}
 \]
 
-hoặc duy trì biến `best` khi duyệt từng phần tử.
+or maintain a variable `best` while scanning elements.
 
-Quy tắc “chỉ bỏ bớt phần tử” không đủ; phải có **mệnh đề bảo toàn** giải thích vì sao không đánh mất thông tin làm thay đổi đáp án.
+A rule that “just drops elements” is insufficient; there must be a **preservation lemma** explaining why no information altering the answer is lost.
 
-### Độ mạnh của trường hợp cơ sở
+### Strength of the Base Case
 
-Trong hàm tìm lớn nhất, mảng rỗng **không có giá trị lớn nhất** nếu không quy định một kết quả thay thế. Có thể:
+In a maximum-finding function, an empty array **has no maximum** unless a fallback value is specified. You can:
 
-- đặt tiền điều kiện “mảng không rỗng” và báo lỗi nếu vi phạm;
-- hoặc mở rộng kiểu kết quả thành “có giá trị / không có giá trị”, như `None`.
+- require a precondition “non-empty array” and raise an error if violated;
+- or widen the return type to “value / no value,” such as `None`.
 
-Đặt cơ sở `n=0` rồi tự ý trả `0` sẽ sai nếu mảng chỉ có số âm. **Trường hợp cơ sở là quyết định thuộc đặc tả, không chỉ là chi tiết cú pháp.**
+Setting a base case `n=0` that arbitrarily returns `0` fails when the array contains only negative numbers. **The base case is a specification decision, not just a syntax detail.**
 
-## 14. Khi triển khai: ngăn xếp, dữ liệu lớn và môi trường thực thi
+## 14. During Implementation: Call Stack, Large Data, and Runtime Environment
 
-Trong lý thuyết, một hàm đệ quy có thể được diễn đạt ngắn gọn. Trong máy tính thật, mỗi lời gọi thường cần giữ một **khung ngăn xếp (stack frame)** chứa trạng thái trở về, tham số và các giá trị cục bộ.
+In theory, a recursive function can be stated concisely. On a real machine, each call usually allocates a **stack frame** holding return address, parameters, and local variables.
 
-### Độ sâu đệ quy
+### Recursion Depth
 
-- Tổng tiền tố và giai thừa kiểu giảm \(n-1\) có **độ sâu \(O(n)\)**.
-- Tìm kiếm nhị phân đệ quy có **độ sâu \(O(\log n)\)**.
-- Một thuật toán trên danh sách liên kết dài hoặc cây rất lệch có thể tạo độ sâu gần số nút.
+- Prefix sum and factorial decreasing by \(n-1\) have **depth \(O(n)\)**.
+- Recursive binary search has **depth \(O(\log n)\)**.
+- An algorithm on a long linked list or heavily skewed tree can reach depth close to the node count.
 
-Với đầu vào lớn, **tràn ngăn xếp** hoặc giới hạn đệ quy có thể xuất hiện trước khi phép tính hoàn thành. Nếu bài toán chỉ cần đi theo từng phần tử và không cần giữ nhiều trạng thái chờ, một vòng lặp có thể giảm bộ nhớ và tránh giới hạn đệ quy.
+For large inputs, **stack overflow** or recursion limits can occur before computation finishes. If the problem only walks element by element without holding multiple pending branches, a loop reduces memory and avoids recursion limits.
 
-### Độ lớn dữ liệu khác với độ lớn kết quả
+### Input Size Differs from Result Size
 
-Thuật toán giai thừa dùng \(O(n)\) phép nhân trong mô hình thao tác nguyên tử, nhưng giá trị \(n!\) có số bit tăng theo \(n\), nên không thể coi toàn bộ phép nhân và lưu trữ luôn có chi phí \(O(1)\). Khi \(n\) lớn, kết quả số nguyên có thể quá lớn để lưu bằng kiểu cố định, mặc dù số mức giảm đúng là \(n\).
+The factorial algorithm uses \(O(n)\) multiplications in the atomic-operation model, but the value \(n!\) grows in bit length with \(n\), so multiplication and storage cannot remain \(O(1)\) forever. For large \(n\), integer results can overflow fixed-width types even though the number of reduction levels is indeed \(n\).
 
-Khi phân tích hiệu năng, cần tách:
+When analyzing performance, separate:
 
-1. **Số mức giảm / số lượt lặp**.
-2. **Chi phí mỗi mức** (tạo mảng con, sao chép, so sánh, truy cập bộ nhớ, tính toán số lớn).
-3. **Dữ liệu trung gian đang giữ** và lượng bộ nhớ phụ.
-4. **Chi phí I/O hoặc truyền mạng** nếu dữ liệu không nằm sẵn trong bộ nhớ.
+1. **Number of reduction levels / loop iterations**.
+2. **Cost per level** (slicing arrays, copying, comparing, memory accesses, big-integer arithmetic).
+3. **Intermediate data held** and auxiliary memory footprint.
+4. **I/O or network cost** if data does not already reside in memory.
 
-Ví dụ, cách viết tìm kiếm nhị phân bằng cách **cắt nửa mảng để tạo mảng mới** ở mỗi bước sẽ có chi phí sao chép, khác với cách chỉ cập nhật hai chỉ số `left` và `right`. Cả hai đều giảm số phần tử cần xét, nhưng không có cùng chi phí bộ nhớ và thao tác.
+For instance, writing binary search by **slicing the array to create a new copy** at each step incurs copying cost, unlike updating just two indices `left` and `right`. Both shrink the remaining element count, yet have different memory and operational costs.
 
-## 15. Ứng dụng giảm phần việc trong hệ thống thực tế
+## 15. Applying Work Reduction in Real Systems
 
-Ý tưởng “giải một phần, giảm phần còn lại” không chỉ xuất hiện trong thuật toán trên mảng. Nó còn có ích để thiết kế luồng xử lý dữ liệu lớn và hệ thống có giới hạn tài nguyên.
+The idea “handle one part, reduce the remainder” extends beyond array algorithms. It is useful when designing large-data pipelines and resource-constrained systems.
 
-### 15.1. Phân trang khi đọc dữ liệu từ cơ sở dữ liệu
+### 15.1. Keyset Pagination When Reading Database Records
 
-Giả sử một dịch vụ cần xử lý 100.000 bản ghi nhưng không muốn tải tất cả vào RAM. Ta có thể xử lý từng lô `batch_size` bản ghi.
+Suppose a service needs to process 100,000 records without loading them all into RAM. We can process batches of `batch_size` records.
 
-Với dữ liệu có khóa tăng và một **ảnh chụp nhất quán của tập bản ghi cần xử lý**, ý tưởng phân trang theo khóa:
+With data having an increasing key and a **consistent snapshot of the target record set**, keyset pagination looks like:
 
 ```sql
 SELECT id, payload
@@ -602,32 +602,32 @@ ORDER BY id
 LIMIT :batch_size;
 ```
 
-Sau mỗi lô, chương trình ghi nhận `last_seen_id` bằng khóa lớn nhất đã xử lý, rồi tiếp tục. Trong tập hữu hạn với khóa duy nhất và thứ tự ổn định, số bản ghi chưa xử lý giảm dần.
+After each batch, the program records `last_seen_id` as the largest key processed and continues. On a finite set with unique keys and stable ordering, the count of unprocessed records strictly decreases.
 
-**Những giả định cần nói rõ:** `id` là khóa so sánh được và duy nhất, thứ tự `ORDER BY` nhất quán, dữ liệu không thay đổi ngoài mô hình đã chọn hoặc có cơ chế snapshot/đồng bộ phù hợp, thao tác xử lý từng bản ghi có hợp đồng rõ. Nếu bản ghi được thêm hoặc thay đổi trong lúc quét, việc “chưa thấy lô mới” và việc “đã xử lý toàn bộ dữ liệu” có thể khác nhau. Một vòng lặp phân trang có thể phải xác định **mốc kết thúc** hoặc chiến lược xử lý dữ liệu đến liên tục.
+**Assumptions to state clearly:** `id` is comparable and unique, `ORDER BY` ordering is consistent, data does not mutate outside the chosen model (or appropriate snapshot/synchronization exists), and per-record processing has a clear contract. If records are inserted or modified during the scan, “seeing no new batch” and “having processed all data” may diverge. A pagination loop may need a **termination watermark** or a strategy for continuously arriving records.
 
-Chỉ giảm kích thước lô đọc **không tự giải quyết** dữ liệu trùng, mất bản ghi hay giao dịch giữa các lần đọc. Nhưng nó minh họa cách đưa bài toán lớn về các phần vừa bộ nhớ, rồi tiến qua một thước đo trạng thái rõ ràng.
+Reducing batch size alone **does not automatically solve** duplicates, missed rows, or cross-batch transactions. Yet it illustrates breaking a large task into memory-sized pieces and advancing via a clear progress measure.
 
-### 15.2. Đọc luồng và giải phóng phần đã xử lý
+### 15.2. Streaming Reads and Releasing Processed Parts
 
-Khi đọc tệp lớn hoặc luồng dữ liệu, một chương trình có thể:
+When reading a large file or data stream, a program can:
 
-1. Đọc tối đa một khối dữ liệu.
-2. Xử lý và ghi kết quả tương ứng.
-3. Tiến con trỏ đọc hoặc số byte đã xử lý.
-4. Tiếp tục đến khi gặp dấu kết thúc luồng.
+1. Read at most one chunk of data.
+2. Process and write out the corresponding results.
+3. Advance the read pointer or processed byte count.
+4. Continue until hitting end-of-stream.
 
-Ở đây, **phần dữ liệu còn lại** có thể giảm nếu tệp hữu hạn và không thay đổi. Nếu nguồn là luồng sự kiện không ngừng phát sinh, không có “trường hợp cơ sở tự nhiên” là toàn bộ luồng rỗng; chương trình cần quy tắc dừng hoặc hủy theo yêu cầu.
+Here, the **remaining data** shrinks if the file is finite and unchanged. If the source is an unbounded event stream, there is no “natural base case” of an empty stream; the program needs an explicit stop or cancellation rule.
 
-### 15.3. Retry có giới hạn khi mạng lỗi
+### 15.3. Bounded Retries on Network Errors
 
-Một yêu cầu có thể thất bại tạm thời; chương trình thử lại tối đa \(K\) lần. Thước đo tiến triển có thể là:
+A request may fail transiently; the program retries at most \(K\) times. A progress measure can be:
 
 \[
 \text{remainingAttempts}=K-\text{attempts}.
 \]
 
-Mỗi lần thử tăng `attempts`, nên số lần thử còn lại giảm, và vòng lặp có thể kết thúc khi thành công, gặp lỗi vĩnh viễn hoặc hết lượt.
+Each attempt increments `attempts`, reducing remaining attempts, and the loop ends upon success, permanent failure, or exhausted retries.
 
 ```text
 attempts = 0
@@ -641,40 +641,40 @@ while attempts < max_attempts:
 return retry_exhausted
 ```
 
-Giả mã giả định mỗi `call_with_timeout()` sẽ trả về hoặc kết thúc với lỗi trong thời gian hữu hạn. Nếu lời gọi mạng có thể chờ vô hạn, chỉ đặt giới hạn số lượt **không đủ** để bảo đảm toàn bộ thao tác kết thúc.
+The pseudocode assumes each `call_with_timeout()` returns or errors within finite time. If a network call can hang forever, capping the retry count alone is **insufficient** to guarantee overall termination.
 
-Ngoài ra, retry thao tác **có tác dụng phụ** như “tạo đơn hàng” có thể gây tạo trùng nếu máy chủ đã thực hiện thành công nhưng phản hồi bị mất. Hệ thống cần cơ chế idempotency, định danh yêu cầu hoặc tra cứu trạng thái phù hợp; một vòng lặp hữu hạn không tự bảo đảm đúng nghiệp vụ.
+Moreover, retrying **side-effecting operations** like “create order” can create duplicates if the server succeeded before the response was lost. The system needs idempotency keys, request IDs, or state lookup; a bounded loop alone does not ensure business correctness.
 
-### 15.4. Bài toán trên đồ thị và trạng thái đã xử lý
+### 15.4. Graph Algorithms and Processed State
 
-Trong duyệt đồ thị, có thể quản lý tập đỉnh đã thăm và tập đỉnh cần xét. Nếu mỗi đỉnh được đánh dấu đã thăm đúng một lần, **số đỉnh chưa thăm** trên đồ thị hữu hạn là một thước đo hữu ích. Tuy nhiên, khi thuật toán mở rộng một đỉnh, hàng đợi có thể **tăng tạm thời** vì thêm các đỉnh kề. Vì thế, kích thước hàng đợi không phải lúc nào cũng là đại lượng giảm đơn điệu.
+In graph traversal, you can track visited vertices and pending vertices. If each vertex is marked visited once, the **number of unvisited vertices** on a finite graph is a useful measure. However, when expanding a vertex, the queue may **grow temporarily** by adding neighbors. Hence queue length is not always monotonically decreasing.
 
-Ví dụ này nhắc rằng thước đo tiến triển phải tương ứng với **bất biến và cấu trúc thật** của thuật toán. “Hàng đợi sau cùng sẽ rỗng” chưa phải chứng minh đầy đủ nếu không lý giải vì sao một đỉnh không bị thêm và xử lý vô hạn.
+This example reminds us that a progress measure must correspond to the algorithm's **actual invariants and structure**. “The queue will eventually empty” is not a complete proof unless you explain why vertices are not re-enqueued and re-processed endlessly.
 
-## 16. Kiểm thử chiến lược giảm kích thước
+## 16. Testing Decrease-and-Conquer Strategies
 
-Một thuật toán có vẻ hợp lý khi chạy đầu vào bình thường vẫn có thể sai ở các **trường hợp cơ sở**, tại ranh giới khi chỉ còn một phần tử hoặc khi quy tắc giảm không thực sự thu nhỏ đầu vào. Kiểm thử nên được tổ chức theo chính cấu trúc thuật toán.
+An algorithm that looks right on ordinary inputs can still fail in **base cases**, at the boundary with one element left, or when the reduction rule fails to shrink the input. Tests should be organized around the algorithm's structure.
 
-### Bảng kiểm thử các loại trường hợp
+### Test Case Categories
 
-| Nhóm trường hợp | Ví dụ | Điều cần kiểm tra |
+| Category | Examples | What to Verify |
 | --- | --- | --- |
-| Cơ sở nhỏ nhất | Tổng của mảng rỗng; tìm trong mảng rỗng | Trả đúng giá trị cơ sở và không truy cập phần tử không tồn tại |
-| Một bước trên cơ sở | Một phần tử; \(n=1\) | Phép giảm và khôi phục có đúng không |
-| Kích thước chẵn/lẻ | Tìm kiếm trên mảng độ dài 4 và 5 | Khoảng mới có đúng ranh giới không |
-| Không có đáp án | Tìm mục tiêu không thuộc mảng | Kết thúc và trả giá trị “không tìm thấy” |
-| Trùng lặp | Mảng đã sắp có nhiều giá trị bằng nhau | Hậu điều kiện có cho phép một vị trí bất kỳ không |
-| Tiền điều kiện bị vi phạm | Tìm kiếm nhị phân trên mảng chưa sắp | Phải xác định là ngoài hợp đồng hay có xử lý lỗi |
-| Dữ liệu cực lớn | Tiền tố dài, số nguyên lớn | Ngăn xếp, RAM và kiểu số có đủ không |
-| Điều kiện dừng đặc biệt | Ước chung lớn nhất với số thứ hai bằng 0 | Không thực hiện phép chia cho 0 |
+| Smallest base case | Sum of empty array; search in empty array | Returns base value without out-of-bounds access |
+| One step above base | Single element; \(n=1\) | Reduction and reconstruction work properly |
+| Even / odd sizes | Searching arrays of length 4 and 5 | New interval boundaries are accurate |
+| Missing target | Searching for target absent from array | Terminates and returns “not found” |
+| Duplicates | Sorted array with repeated values | Whether postcondition allows any matching index |
+| Violated precondition | Binary search on unsorted array | Clarify out-of-contract vs. error handling |
+| Extreme scale | Long prefixes, huge integers | Stack depth, RAM, and numeric types suffice |
+| Special stop condition | GCD with second number 0 | Never performs division by zero |
 
-### Đối chiếu với lời giải tham chiếu
+### Cross-Checking Against a Reference Solution
 
-Có thể kiểm thử hàm tìm kiếm nhị phân với một cách tìm tuyến tính đơn giản trên những mảng **đã sắp xếp**. Để không phụ thuộc việc chọn vị trí trùng lặp, hãy kiểm tra *thuộc tính* thay vì đòi đúng một vị trí cố định.
+You can test binary search against a simple linear search on **sorted** arrays. To avoid depending on which duplicate index is chosen, check *properties* rather than demanding a single hardcoded index.
 
 ```python
 def check_binary_search_contract(a: list[int], target: int) -> None:
-    # Chỉ gọi với a đã sắp không giảm.
+    # Call only with non-decreasingly sorted a.
     original = a.copy()
     result = binary_search(a, target)
 
@@ -691,11 +691,11 @@ for a in ([], [3], [2, 4, 4, 7], [-5, 0, 0, 9]):
         check_binary_search_contract(a, target)
 ```
 
-Đây là những phép thử hữu hạn; chúng giúp phát hiện lỗi thực tế nhưng **không thay thế chứng minh** cho mọi mảng đã sắp. Các thư viện kiểm thử dựa trên thuộc tính có thể sinh thêm nhiều trường hợp và tìm phản ví dụ tối giản.
+These are finite checks; they catch practical bugs yet **do not replace a proof** for all sorted arrays. Property-based testing libraries can generate more cases and shrink failing counterexamples.
 
-### Kiểm thử bất biến và tiến triển
+### Testing Invariants and Progress
 
-Nếu một vòng lặp có nguy cơ không giảm kích thước, trong phiên bản phục vụ phát triển ta có thể ghi lại thước đo ở đầu lượt và xác nhận nó giảm ở lượt tiếp theo:
+If a loop risks failing to shrink problem size, in development builds you can record the measure at the start of an iteration and assert it decreased by the next:
 
 ```text
 old_measure = measure(current_state)
@@ -704,23 +704,23 @@ new_measure = measure(next_state)
 assert new_measure < old_measure
 ```
 
-Việc bổ sung kiểm tra này giúp phát hiện lỗi sớm, nhưng phải đặt đúng phạm vi: nếu thuật toán có nhánh kết thúc ngay, ta chỉ cần kiểm tra giảm ở những nhánh **tiếp tục**. Hơn nữa, kiểm tra khi chạy không tự chứng minh mọi trường hợp; đó là công cụ hỗ trợ xác minh thiết kế.
+Adding such checks catches bugs early, though they must be scoped properly: if an algorithm has an immediate return branch, check decrease only on branches that **continue**. Furthermore, runtime assertions do not prove all inputs; they support verifying the design.
 
-## 17. Bài tập tự luyện
+## 17. Self-Practice Exercises
 
-Hãy tự trả lời trước khi xem gợi ý. Với từng bài, xác định **trường hợp cơ sở**, **phép giảm**, **cách xây lại kết quả** và **lý do thuật toán kết thúc**.
+Try answering before checking the hints. For each exercise, identify the **base case**, **reduction**, **reconstruction**, and **reason for termination**.
 
-**Bài 1 — Giai thừa.** Viết các bước giảm từ \(5!\) đến cơ sở \(0!\). Nếu đầu vào là \(-1\) mà hàm chỉ kiểm tra \(n=0\), điều gì có thể xảy ra?
+**Exercise 1 — Factorial.** Write out the reduction steps from \(5!\) down to base case \(0!\). If the input is \(-1\) and the function only checks \(n=0\), what can happen?
 
-**Bài 2 — Tìm kiếm nhị phân.** Cho mảng `[1,3,5,7,9]`, tìm `target=7` theo khoảng \([left,right)\). Ghi giá trị `left`, `right`, `mid` mỗi lượt.
+**Exercise 2 — Binary search.** Given `[1,3,5,7,9]`, search for `target=7` using half-open interval \([left,right)\). Record `left`, `right`, and `mid` at each pass.
 
-**Bài 3 — Sắp xếp chèn.** Sắp mảng `[4,1,3]` bằng cách duy trì tiền tố đã sắp. Sau mỗi lượt `k` của vòng ngoài, tiền tố có dạng gì?
+**Exercise 3 — Insertion sort.** Sort `[4,1,3]` by maintaining a sorted prefix. After each outer iteration `k`, what does the prefix look like?
 
-**Bài 4 — Euclid.** Dùng phép chia có dư tính `gcd(252,105)`. Đại lượng nào giảm và trường hợp cơ sở là gì?
+**Exercise 4 — Euclid.** Use modulo division to compute `gcd(252,105)`. Which quantity decreases, and what is the base case?
 
-**Bài 5 — Phản ví dụ.** Có người đề xuất tìm phần tử lớn nhất bằng cách luôn bỏ phần tử đầu tiên cho đến khi còn một phần tử. Hãy nêu mảng nhỏ nhất bác bỏ tính đúng của phương pháp.
+**Exercise 5 — Counterexample.** Someone proposes finding the maximum element by repeatedly dropping the first element until one remains. Give the smallest array disproving correctness.
 
-**Bài 6 — Truy hồi thời gian.** So sánh:
+**Exercise 6 — Time recurrences.** Compare:
 
 \[
 T_1(n)=T_1(n-1)+O(1),
@@ -728,67 +728,67 @@ T_1(n)=T_1(n-1)+O(1),
 T_2(n)=T_2(\lfloor n/2\rfloor)+O(n).
 \]
 
-Giả sử trường hợp cơ sở \(O(1)\), cho biết cận trên của hai hàm và giải thích tại sao \(T_2\) không phải \(O(\log n)\).
+Assuming \(O(1)\) base cases, give upper bounds for both functions and explain why \(T_2\) is not \(O(\log n)\).
 
-**Bài 7 — Lỗi khoảng tìm kiếm.** Trong tìm kiếm nhị phân trên khoảng nửa mở, một người viết `left=mid` khi `a[mid]<target`. Hãy tìm một khoảng rất nhỏ khiến quá trình có thể không tiến triển. Sửa thế nào?
+**Exercise 7 — Search interval bug.** In half-open binary search, someone writes `left=mid` when `a[mid]<target`. Find a tiny interval where execution fails to make progress. How do you fix it?
 
-**Bài 8 — Đệ quy và bộ nhớ.** Hai cách tính tổng 100.000 phần tử: dùng hàm đệ quy giảm \(n-1\), hoặc một vòng `for`. Giả sử cùng xét một lần mỗi phần tử, hãy so sánh số bước và độ sâu ngăn xếp phụ; cách nào phù hợp hơn khi môi trường giới hạn độ sâu đệ quy?
+**Exercise 8 — Recursion and memory.** Two ways to sum 100,000 elements: a recursive function decreasing \(n-1\), or a `for` loop. Assuming both inspect each element once, compare step counts and auxiliary stack depth; which fits better when the runtime caps recursion depth?
 
-**Bài 9 — Dữ liệu phân trang.** Tập dữ liệu hữu hạn cố định có 100 bản ghi, đọc mỗi lô tối đa 25 bản ghi. Nếu dùng khóa tăng và chỉ dừng khi truy vấn trả lô rỗng, có thể cần bao nhiêu truy vấn? Điều kiện nào giúp khẳng định đã xử lý đủ?
+**Exercise 9 — Paginated data.** A fixed finite dataset has 100 records, read in batches of at most 25 records. Using keyset pagination and stopping only when a query returns an empty batch, how many queries might run? What conditions confirm all records were processed?
 
-**Bài 10 — Dừng vòng lặp.** Với đầu vào là số thực \(x=1\), thuật toán lặp `x=x/2` trong khi `x != 0` có chắc chắn kết thúc trong mô hình số thực toán học không? Hãy đề xuất điều kiện dừng phù hợp với mục tiêu chỉ cần \(x<10^{-6}\).
+**Exercise 10 — Loop termination.** Starting with real number \(x=1\), does the loop `x=x/2` while `x != 0` necessarily terminate in the mathematical real-number model? Propose a proper stopping condition if you only need \(x<10^{-6}\).
 
-**Bài 11 — Phân loại chiến lược.** Vì sao tìm kiếm nhị phân là giảm kích thước theo tỷ lệ, trong khi merge sort là chia để trị? Cả hai có thể dùng đệ quy không?
+**Exercise 11 — Strategy classification.** Why is binary search decrease-by-a-factor, whereas merge sort is divide-and-conquer? Can both use recursion?
 
-**Bài 12 — Tính đúng của bước khôi phục.** Khi tìm giá trị lớn nhất bằng cách giảm một phần tử, hãy viết công thức kết hợp kết quả bài toán nhỏ với phần tử đã loại. Vì sao công thức ấy đúng?
+**Exercise 12 — Correctness of reconstruction.** When finding the maximum by decreasing by one element, write the formula combining the subproblem result with the removed element. Why is it correct?
 
-### Gợi ý và đáp án
+### Hints and Answers
 
-**Bài 1.** \(5!=5\cdot4\cdot3\cdot2\cdot1\cdot0!=120\), với \(0!=1\). Đầu vào âm có thể làm hàm gọi xuống \(-2,-3,\ldots\) mà không bao giờ đạt 0; phải ràng buộc hoặc kiểm tra \(n\ge0\).
+**Exercise 1.** \(5!=5\cdot4\cdot3\cdot2\cdot1\cdot0!=120\), with \(0!=1\). A negative input causes calls to \(-2,-3,\ldots\) without ever hitting 0; constrain or check \(n\ge0\).
 
-**Bài 2.** Bắt đầu \([0,5)\), `mid=2` có giá trị 5, nên chuyển `left=3`. Tiếp theo \([3,5)\), `mid=4` có giá trị 9, nên `right=4`. Cuối cùng \([3,4)\), `mid=3` có giá trị 7, trả vị trí **3**.
+**Exercise 2.** Start \([0,5)\), `mid=2` has value 5, so set `left=3`. Next \([3,5)\), `mid=4` has value 9, so `right=4`. Finally \([3,4)\), `mid=3` has value 7, returning index **3**.
 
-**Bài 3.** Sau khi chèn `a[1]=1` vào tiền tố `[4]`, mảng thành `[1,4,3]`, tiền tố hai phần tử đã sắp. Tiếp tục chèn 3 được `[1,3,4]`. Trường hợp cơ sở là tiền tố một phần tử.
+**Exercise 3.** After inserting `a[1]=1` into prefix `[4]`, the array becomes `[1,4,3]`, with a two-element sorted prefix. Next, inserting 3 yields `[1,3,4]`. The base case is a single-element prefix.
 
-**Bài 4.** `252%105=42`; `105%42=21`; `42%21=0`, nên GCD bằng **21**. Số thứ hai giảm trong mỗi bước Euclid cho đến 0.
+**Exercise 4.** `252%105=42`; `105%42=21`; `42%21=0`, so GCD is **21**. The second number decreases in every Euclidean step until 0.
 
-**Bài 5.** Mảng `[9,2]`. Bỏ phần tử đầu 9 rồi trả 2 là sai. Phép giảm có kết thúc nhưng không bảo toàn thông tin cần cho lời giải.
+**Exercise 5.** Array `[9,2]`. Dropping the first element 9 and returning 2 is wrong. The reduction terminates but fails to preserve information needed for the solution.
 
-**Bài 6.** \(T_1(n)=O(n)\) vì có \(n\) mức với chi phí hằng số. \(T_2(n)=O(n)\) vì tổng chi phí các mức không vượt một cấp số nhân cỡ \(n+n/2+n/4+\cdots<2n\), chứ không phải chỉ có \(O(1)\) công việc ở mỗi mức.
+**Exercise 6.** \(T_1(n)=O(n)\) because there are \(n\) levels with constant cost. \(T_2(n)=O(n)\) because total cost across levels is bounded by a geometric series \(n+n/2+n/4+\cdots<2n\), not just \(O(1)\) work per level.
 
-**Bài 7.** Với `left=0,right=2`, `mid=1`, nếu `a[1]<target` mà đặt `left=mid=1` thì lượt sau có `left=1,right=2,mid=1`; trạng thái lặp lại. Phải đặt `left=mid+1` khi đã loại chính phần tử ở `mid`.
+**Exercise 7.** With `left=0,right=2`, `mid=1`, if `a[1]<target` and you set `left=mid=1`, the next pass still has `left=1,right=2,mid=1`; state repeats endlessly. You must set `left=mid+1` once `mid` itself is ruled out.
 
-**Bài 8.** Hai cách cùng xét \(O(n)\) phần tử. Bản đệ quy giảm một phần tử có thể cần \(O(n)\) khung ngăn xếp; bản lặp giữ \(O(1)\) biến trạng thái phụ, chưa xét số bit để lưu tổng. Với 100.000 phần tử, cách lặp thường an toàn hơn về giới hạn độ sâu lời gọi.
+**Exercise 8.** Both examine \(O(n)\) elements. Decreasing-by-one recursion can require \(O(n)\) stack frames; iteration keeps \(O(1)\) auxiliary state variables, excluding bit length of the sum. With 100,000 elements, iteration is generally safer regarding call-depth limits.
 
-**Bài 9.** Bốn lô có dữ liệu, mỗi lô 25 bản ghi, rồi có thể thêm **truy vấn thứ năm trả rỗng** để phát hiện hết dữ liệu nếu không có thông tin tổng số/mốc kết thúc khác. Phải có thứ tự khóa duy nhất, bộ lọc đúng, tập dữ liệu cố định hoặc snapshot nhất quán và quy tắc xử lý từng bản ghi.
+**Exercise 9.** Four non-empty batches of 25 records each, plus possibly a **fifth query returning empty** to detect completion if no total count or end watermark is known. Requires unique key ordering, accurate filtering, a fixed dataset or consistent snapshot, and per-record processing rules.
 
-**Bài 10.** Trong số thực toán học, dãy \(1,1/2,1/4,\ldots\) tiến về 0 nhưng không bằng 0 sau hữu hạn bước. Với mục tiêu cho trước, dùng điều kiện `while x >= 1e-6` (khi \(x\ge0\)) hoặc giới hạn số lượt, có xét sai số biểu diễn số thực trên máy.
+**Exercise 10.** In exact real arithmetic, \(1,1/2,1/4,\ldots\) approaches 0 without hitting 0 in finitely many steps. For the given threshold, use `while x >= 1e-6` (for \(x\ge0\)) or a step cap, accounting for floating-point representation error on machines.
 
-**Bài 11.** Tìm kiếm nhị phân chỉ theo **một** nửa có thể chứa kết quả; merge sort sắp **cả hai** nửa rồi trộn. Cả hai có thể viết đệ quy hoặc không; đệ quy là kỹ thuật triển khai.
+**Exercise 11.** Binary search follows only **one** half that could hold the result; merge sort sorts **both** halves and merges them. Both can be written recursively or iteratively; recursion is an implementation technique.
 
-**Bài 12.** Với mảng không rỗng và \(n>1\):
+**Exercise 12.** For a non-empty array with \(n>1\):
 
 \[
 \operatorname{max}(a[0:n])
 =\max\big(\operatorname{max}(a[0:n-1]),\,a[n-1]\big).
 \]
 
-Mọi phần tử của mảng hoặc nằm trong tiền tố hoặc là phần tử cuối. Giá trị lớn nhất toàn mảng vì vậy chính là giá trị lớn hơn trong hai đại lượng ấy.
+Every element lies either in the prefix or at the last index. The overall maximum is therefore the larger of those two quantities.
 
-## 18. Danh sách tự kiểm khi thiết kế thuật toán giảm kích thước
+## 18. Self-Check List When Designing a Decrease-and-Conquer Algorithm
 
-Trước khi đưa một thuật toán vào sử dụng, hãy tự hỏi:
+Before deploying an algorithm, ask yourself:
 
-1. **Tôi đang giải chính xác bài toán nào?** Đầu vào, đầu ra và tiền điều kiện đã rõ chưa?
-2. **Kích thước/đại lượng tiến triển là gì?** Có thực sự giảm ở mọi nhánh tiếp tục không?
-3. **Trường hợp cơ sở đầy đủ không?** Có bao gồm dữ liệu rỗng, một phần tử và các điều kiện biên cần thiết không?
-4. **Phép giảm có bảo toàn lời giải không?** Nếu bỏ một phần dữ liệu, ta có giữ đủ thông tin để không mất đáp án?
-5. **Cần kết hợp kết quả thế nào?** Có chứng minh rằng từ lời giải bài toán nhỏ hơn sẽ có lời giải đúng của bài toán ban đầu không?
-6. **Có chắc chắn kết thúc không?** Đại lượng tiến triển có cận dưới hay thứ tự tốt và giảm nghiêm ngặt không?
-7. **Một bước giảm tốn bao nhiêu?** Có sao chép mảng, quét dữ liệu hay gọi mạng/cơ sở dữ liệu ở mỗi bước không?
-8. **Có bao nhiêu mức giảm?** Giảm một đơn vị, theo tỷ lệ hay phụ thuộc dữ liệu?
-9. **Đệ quy có phù hợp môi trường không?** Có thể vượt giới hạn stack, bộ nhớ hoặc kiểu số không?
-10. **Đã thử phản ví dụ chưa?** Bao gồm trường hợp cơ sở, một bước sau cơ sở, trùng lặp, không tìm thấy và đầu vào sai hợp đồng.
-11. **Có tác dụng phụ hay dữ liệu đồng thời không?** Khi phân trang, retry hoặc cập nhật trạng thái, cần thêm ràng buộc tính nhất quán nào?
+1. **What exact problem am I solving?** Are inputs, outputs, and preconditions clear?
+2. **What is the size / progress measure?** Does it genuinely decrease on every continuing branch?
+3. **Are base cases complete?** Do they cover empty data, single elements, and needed boundaries?
+4. **Does the reduction preserve the solution?** When discarding part of the data, do we retain enough information so no answer is lost?
+5. **How are results combined?** Is there a proof that the smaller problem's solution yields a correct solution for the original problem?
+6. **Is termination guaranteed?** Is the progress measure well-ordered / bounded below and strictly decreasing?
+7. **How much does one reduction step cost?** Does each step copy arrays, scan data, or call the network/database?
+8. **How many reduction levels occur?** Constant, constant-factor, or data-dependent?
+9. **Does recursion fit the runtime environment?** Could it exceed stack, memory, or numeric limits?
+10. **Have counterexamples been tested?** Including base cases, one step past base, duplicates, not-found cases, and contract violations?
+11. **Are there side effects or concurrent data?** When paginating, retrying, or updating state, what consistency constraints are needed?
 
-**Giảm kích thước bài toán** là cách đưa một vấn đề khó về một vấn đề nhỏ hơn mà vẫn giữ được quan hệ đúng giữa các lời giải. **Trường hợp cơ sở** cho phép quá trình dừng ở một đáp án trực tiếp; **đại lượng tiến triển** chứng minh rằng ta sẽ tới đó; còn **bất biến và bước khôi phục** giải thích vì sao kết quả cuối cùng chính xác. Từ tìm kiếm nhị phân, Euclid, sắp xếp chèn cho tới phân trang và xử lý luồng, kỹ năng quan trọng nhất là luôn nêu được: *điều gì nhỏ đi, điều gì được giữ lại và khi nào ta biết mình đã giải xong?*
+**Decrease and conquer** turns a hard problem into a smaller one while preserving a sound relation between solutions. **Base cases** allow termination at a direct answer; a **progress measure** proves we get there; and **invariants plus reconstruction** explain why the final result is right. From binary search, Euclid, and insertion sort to pagination and stream processing, the essential skill is always stating clearly: *what shrinks, what is preserved, and how we know we are done?*

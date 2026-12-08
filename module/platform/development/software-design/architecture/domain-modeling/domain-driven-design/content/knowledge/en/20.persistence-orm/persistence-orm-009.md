@@ -1,33 +1,33 @@
-# Phiên bản khóa lạc quan và chuyển lỗi lưu trữ thành kết quả phù hợp
+# Optimistic Locking Versions and Translating Persistence Errors into Appropriate Outcomes
 
-Trong Domain-Driven Design (DDD), Aggregate Root bảo vệ các bất biến nghiệp vụ, còn Repository và tầng persistence chịu trách nhiệm lưu Aggregate một cách nhất quán. Khi nhiều request cùng đọc và cập nhật một Aggregate, chỉ kiểm tra quy tắc trong bộ nhớ là chưa đủ: hai request có thể cùng dựa trên một snapshot cũ rồi ghi đè thay đổi của nhau.
+In Domain-Driven Design (DDD), the Aggregate Root protects business invariants, while the Repository and persistence layer handle storing the Aggregate consistently. When multiple requests concurrently read and update the same Aggregate, checking rules in memory alone is not enough: two requests can both operate on a stale snapshot and overwrite each other's changes.
 
-**Optimistic locking (khóa lạc quan)** phát hiện tình huống đó bằng một giá trị phiên bản (version). Khi ghi, hệ thống chỉ chấp nhận cập nhật nếu version trong cơ sở dữ liệu vẫn là version mà request đã đọc. Nếu có cập nhật cạnh tranh, thao tác thất bại và ứng dụng phải quyết định đọc lại, thử lại hoặc trả về kết quả xung đột. Lỗi từ ORM và database cần được chuyển thành kết quả phù hợp ở application boundary; không nên để người dùng hoặc consumer phụ thuộc vào exception, SQL hay tên bảng.
+**Optimistic locking** detects that situation using a version value. On write, the system accepts the update only if the version in the database still matches the version the request read. If a competing update occurred, the operation fails and the application must decide whether to reload, retry, or return a conflict outcome. Errors from the ORM and database must be translated into appropriate outcomes at the application boundary; users or consumers should not depend on exceptions, SQL, or table names.
 
-## 1. Vì sao cần kiểm soát cập nhật đồng thời?
+## 1. Why Control Concurrent Updates?
 
-Giả sử một Aggregate `Inventory` đang có 10 sản phẩm khả dụng. Hai request cùng đọc số lượng 10:
+Suppose an `Inventory` Aggregate has 10 available units. Two requests read the quantity 10 at the same time:
 
-- Request A muốn giữ 7 sản phẩm.
-- Request B muốn giữ 6 sản phẩm.
+- Request A wants to reserve 7 units.
+- Request B wants to reserve 6 units.
 
-Cả hai đều kiểm tra thành công trên dữ liệu đã đọc. Nếu hệ thống ghi đè số lượng còn lại dựa trên snapshot cũ, có thể mất một cập nhật hoặc chấp nhận nhiều lượt giữ hàng hơn số lượng thực tế.
+Both succeed when checking against the data they read. If the system overwrites the remaining quantity based on stale snapshots, one update may be lost or more units may be reserved than actually exist.
 
-Đây là vấn đề **lost update** hoặc race condition. Transaction giúp nhóm thao tác thành một đơn vị commit/rollback, nhưng mức isolation và cách ghi quyết định các thao tác đọc-sửa-ghi cạnh tranh có an toàn hay không.
+This is the **lost update** or race condition problem. Transactions group operations into a commit/rollback unit, yet isolation levels and write conditions determine whether concurrent read-modify-write operations are safe.
 
-Optimistic locking phù hợp khi xung đột có thể xảy ra nhưng không thường xuyên đến mức phải khóa trước mọi lần đọc. Hệ thống cho phép nhiều request đọc cùng lúc và phát hiện xung đột ở thời điểm ghi.
+Optimistic locking fits when conflicts can occur but are not frequent enough to justify locking on every read. The system lets multiple requests read concurrently and detects conflicts at write time.
 
-## 2. Version hoạt động như thế nào?
+## 2. How Does Versioning Work?
 
-Mỗi bản ghi hoặc Aggregate có một version. Khi được nạp, ứng dụng giữ version đã đọc. Khi lưu, ORM tạo câu lệnh cập nhật có điều kiện theo ID và version cũ, đồng thời tăng version mới.
+Each record or Aggregate carries a version. When loaded, the application keeps the read version. When saving, the ORM issues a conditional update matching both the ID and the old version while incrementing to the new version.
 
-Ví dụ, dữ liệu ban đầu:
+For example, initial data:
 
 | id | available_quantity | version |
 | --- | ---: | ---: |
 | `INV-01` | 10 | 4 |
 
-Hai transaction cùng đọc version `4`. Transaction A cập nhật thành công, giảm tồn còn 3 và tăng version thành `5`. Transaction B vẫn đang giữ version `4`, nên câu lệnh cập nhật của nó không còn khớp bản ghi hiện hành và bị từ chối.
+Two transactions both read version `4`. Transaction A updates successfully, reducing stock to 3 and incrementing version to `5`. Transaction B still holds version `4`, so its update no longer matches the current row and is rejected.
 
 ```mermaid
 sequenceDiagram
@@ -45,11 +45,11 @@ sequenceDiagram
     Note over B: Optimistic lock conflict; transaction rolls back
 ```
 
-Ý nghĩa của version là phát hiện dữ liệu đã thay đổi kể từ lúc đọc. Nó không tự quyết định request B nên được chấp nhận, thử lại hay báo xung đột; đó là quyết định của application layer dựa trên ngữ nghĩa command.
+The purpose of a version is to detect that data changed since it was read. It does not decide on its own whether request B should be accepted, retried, or rejected with a conflict; that is the application layer's decision based on command semantics.
 
-## 3. Sử dụng `@Version` trong JPA
+## 3. Using `@Version` in JPA
 
-JPA hỗ trợ optimistic locking bằng annotation `@Version`. Thuộc tính version có thể là kiểu số hoặc kiểu thời gian được provider hỗ trợ. Kiểu số thường dễ theo dõi và tránh phụ thuộc độ chính xác timestamp.
+JPA supports optimistic locking via the `@Version` annotation. The version attribute can be a numeric type or a timestamp type supported by the provider. Numeric types are usually easier to track and avoid depending on timestamp precision.
 
 ```java
 @Entity
@@ -65,7 +65,7 @@ public class Inventory {
     private int availableQuantity;
 
     protected Inventory() {
-        // Dành cho JPA.
+        // For JPA.
     }
 
     public void reserve(int quantity) {
@@ -84,13 +84,13 @@ public class Inventory {
 }
 ```
 
-Ở ví dụ này, `Inventory` vừa là Aggregate Root vừa là JPA entity để minh họa ngắn gọn. Một thiết kế tách domain model và persistence model vẫn dùng được cùng cơ chế: adapter lưu trữ quản lý version và chuyển xung đột ORM thành kết quả ở ranh giới repository/application.
+In this example, `Inventory` serves as both Aggregate Root and JPA entity for conciseness. A design that separates the domain model and persistence model uses the exact same mechanism: the persistence adapter manages the version and translates ORM conflicts into outcomes at the repository/application boundary.
 
-Khi entity được quản lý trong persistence context, JPA provider theo dõi thay đổi và kiểm tra version khi cập nhật. Với entity detached hoặc thao tác merge, provider vẫn phải bảo vệ version theo quy tắc JPA; ứng dụng cần hiểu lifecycle entity và không tự gán version như một trường dữ liệu thông thường.
+When an entity is managed in a persistence context, the JPA provider tracks changes and checks the version on update. For detached entities or merge operations, the provider must still enforce versioning per JPA rules; the application must understand entity lifecycles and never set the version manually like an ordinary data field.
 
-## 4. Câu lệnh cập nhật có điều kiện
+## 4. Conditional Update Statements
 
-Một câu lệnh SQL tương đương thường có dạng:
+An equivalent SQL statement typically looks like:
 
 ```sql
 UPDATE inventory
@@ -100,21 +100,21 @@ WHERE id = ?
   AND version = ?;
 ```
 
-Nếu không có transaction khác cập nhật version, một hàng được thay đổi. Nếu version đã tăng, không hàng nào khớp điều kiện. ORM nhận biết số hàng bị cập nhật không như mong đợi và ném lỗi optimistic locking.
+If no other transaction updated the version, one row is modified. If the version has already advanced, zero rows match the condition. The ORM detects the unexpected affected-row count and throws an optimistic locking error.
 
-Ứng dụng không nên tự viết lại version vào câu lệnh cập nhật thông thường hoặc bỏ điều kiện version để “cho qua” lỗi. Làm như vậy sẽ vô hiệu hóa cơ chế phát hiện lost update.
+Applications should not rewrite the version manually in ordinary update statements or omit the version condition to "get past" errors. Doing so disables lost-update detection.
 
-## 5. Xung đột có thể xuất hiện ở flush hoặc commit
+## 5. Conflicts Can Surface at Flush or Commit
 
-Một điểm dễ bỏ sót là lệnh `save()` hoặc lời gọi phương thức repository không nhất thiết là thời điểm database thực hiện câu lệnh `UPDATE`.
+An easily overlooked detail is that `save()` or a repository method call is not necessarily when the database executes the `UPDATE` statement.
 
-Với JPA, thay đổi có thể được giữ trong persistence context và chỉ đồng bộ xuống database khi:
+In JPA, changes may remain buffered in the persistence context and synchronize to the database only when:
 
-- Ứng dụng gọi `EntityManager.flush()`.
-- Một truy vấn cần flush theo flush mode.
-- Transaction commit và provider thực hiện flush tự động.
+- The application calls `EntityManager.flush()`.
+- A query requires a flush according to the flush mode.
+- The transaction commits and the provider performs an automatic flush.
 
-Vì vậy, một phương thức service có thể chạy hết phần thân mà chưa phát hiện xung đột. Lỗi chỉ xuất hiện khi transaction interceptor commit sau khi phương thức trả về.
+Thus, a service method can execute its entire body without detecting a conflict. The error surfaces only when the transaction interceptor commits after the method returns.
 
 ```java
 @Transactional
@@ -123,30 +123,30 @@ public void updateInventory(InventoryId id, int quantity) {
         .orElseThrow(() -> new InventoryNotFound(id));
 
     inventory.reserve(quantity);
-    // Optimistic lock có thể chỉ được phát hiện lúc flush/commit.
+    // Optimistic lock may be detected only on flush/commit.
 }
 ```
 
-Nếu bắt exception bên trong phương thức trên, có thể không bắt được lỗi xảy ra sau khi phương thức trả về. Cần đặt việc chuyển lỗi ở ranh giới bao quanh toàn bộ transaction, nơi commit đã hoàn tất hoặc thất bại.
+Catching exceptions inside the method above may miss errors occurring after the method returns. Place error translation at the boundary wrapping the entire transaction, where commit has completed or failed.
 
-## 6. Phân biệt xung đột version với lỗi nghiệp vụ
+## 6. Distinguishing Version Conflicts from Business Errors
 
-Hai loại lỗi có ý nghĩa khác nhau:
+The two error types carry different meanings:
 
-- **Lỗi nghiệp vụ:** tại trạng thái đã đọc, hành động không được phép. Ví dụ số lượng yêu cầu lớn hơn tồn kho, đơn đã hủy hoặc người dùng không đủ quyền.
-- **Xung đột đồng thời:** hành động có vẻ hợp lệ trên snapshot đã đọc, nhưng một transaction khác đã thay đổi dữ liệu trước khi ghi.
+- **Business error:** given the state read, the action is not permitted. For example, requested quantity exceeds stock, the order is already cancelled, or the user lacks permission.
+- **Concurrency conflict:** the action appeared valid on the snapshot read, yet another transaction modified the data before write time.
 
-Ví dụ, nếu `availableQuantity` là 2 và command yêu cầu giữ 5, `Inventory.reserve()` nên phát sinh kết quả nghiệp vụ `InsufficientInventory`. Nếu số lượng là 10 khi đọc nhưng transaction khác đã giảm xuống 2 trước khi lưu, optimistic locking phát hiện xung đột. Ứng dụng có thể nạp lại và đánh giá lại; lần đánh giá mới sẽ kết luận không đủ hàng.
+For instance, if `availableQuantity` is 2 and a command requests reserving 5, `Inventory.reserve()` should yield the business outcome `InsufficientInventory`. If quantity was 10 when read yet another transaction reduced it to 2 before save, optimistic locking detects a conflict. The application can reload and re-evaluate; the fresh evaluation will conclude stock is insufficient.
 
-Không nên biến mọi lỗi optimistic lock thành `InsufficientInventory`. Có thể nguyên nhân là một thuộc tính khác đã thay đổi hoặc request chỉ cần được thử lại. Hãy đọc lại trạng thái và áp dụng quy tắc miền để xác định kết quả.
+Do not convert every optimistic lock error into `InsufficientInventory`. Another attribute might have changed, or the request might simply need a retry. Reload state and apply domain rules to determine the outcome.
 
-## 7. Cập nhật cạnh tranh và dữ liệu cũ từ giao diện
+## 7. Concurrent Updates and Stale Data from the UI
 
-Optimistic locking trong transaction bảo vệ khoảng thời gian từ lúc server nạp Aggregate đến lúc ghi. Nhưng một trường hợp khác xảy ra khi người dùng mở biểu mẫu, giữ dữ liệu trong vài phút rồi gửi lại sau khi người khác đã cập nhật.
+Optimistic locking inside a transaction protects the window from when the server loads the Aggregate to when it writes. A different case arises when a user opens a form, keeps data open for several minutes, and submits after someone else already updated it.
 
-Nếu handler chỉ nạp phiên bản mới nhất tại thời điểm nhận request rồi ghi toàn bộ giá trị cũ từ biểu mẫu, `@Version` có thể không phát hiện người dùng đang gửi dữ liệu dựa trên một snapshot cũ: server đã đọc version mới.
+If the handler simply loads the latest version upon receiving the request and overwrites all fields with old values from the form, `@Version` may not detect that the user submitted data based on a stale snapshot: the server read the fresh version.
 
-Với thao tác cập nhật dựa trên dữ liệu người dùng đã xem, command nên mang `expectedVersion` hoặc ETag đã đọc:
+For updates based on data the user viewed, commands should carry `expectedVersion` or the ETag read earlier:
 
 ```java
 public record ChangeShippingAddress(
@@ -156,43 +156,43 @@ public record ChangeShippingAddress(
 ) {}
 ```
 
-Application service so sánh version mong đợi với version hiện hành trước khi áp dụng thay đổi. Nếu không khớp, trả kết quả stale-data để người dùng tải lại hoặc hợp nhất thay đổi. Sau bước kiểm tra đó, `@Version` vẫn cần thiết để bảo vệ khoảng thời gian từ lần nạp hiện tại đến lúc ghi.
+The application service compares the expected version against the current version before applying changes. If they do not match, return a stale-data outcome so the user reloads or merges changes. After that check, `@Version` is still required to guard the window between the current load and the write.
 
-Hai lớp bảo vệ giải quyết hai khoảng thời gian khác nhau:
+These two protection layers address two different time windows:
 
-1. `expectedVersion` bảo vệ ý định dựa trên snapshot mà client đã xem.
-2. JPA `@Version` bảo vệ cập nhật đồng thời giữa lúc server nạp và lưu Aggregate.
+1. `expectedVersion` protects intent based on the snapshot the client viewed.
+2. JPA `@Version` protects concurrent updates between when the server loads and saves the Aggregate.
 
-## 8. Optimistic locking với Aggregate có Entity con
+## 8. Optimistic Locking with Aggregates Having Child Entities
 
-Nếu một bất biến trải qua nhiều đối tượng bên trong Aggregate, tất cả thay đổi có thể ảnh hưởng đến bất biến đó phải được bao phủ bởi cơ chế concurrency phù hợp.
+If an invariant spans multiple objects inside an Aggregate, all changes capable of affecting that invariant must be covered by an appropriate concurrency mechanism.
 
-Ví dụ, `Order` là Aggregate Root và chứa nhiều `OrderLine`. Hai transaction có thể cùng sửa các dòng khác nhau nhưng cùng ảnh hưởng đến tổng tiền hoặc giới hạn số dòng. Nếu chỉ version hóa một bảng con hoặc chỉ kiểm tra version của root mà thao tác ghi không làm version root thay đổi, hệ thống có thể bỏ sót một số xung đột.
+For example, `Order` is the Aggregate Root containing multiple `OrderLine` items. Two transactions may modify different lines simultaneously while both affecting the total amount or line-count limit. If only a child table is versioned, or only the root's version is checked while the write does not bump the root version, the system may miss certain conflicts.
 
-Với JPA, không nên giả định mọi thay đổi ở collection hoặc Entity con đều tự động tăng version của Root theo cách bạn mong muốn. Hành vi còn phụ thuộc mapping, ownership và provider. Hãy kiểm tra mapping thực tế và cân nhắc khóa tăng version của Root khi thao tác thay đổi một bất biến cấp Aggregate, ví dụ:
+In JPA, do not assume every change in a collection or child Entity automatically bumps the Root's version the way you expect. Behavior depends on mapping, ownership, and provider. Test your actual mapping and consider forcing a Root version increment when an operation affects an Aggregate-level invariant, for example:
 
 ```java
 entityManager.lock(orderEntity, LockModeType.OPTIMISTIC_FORCE_INCREMENT);
 ```
 
-`OPTIMISTIC_FORCE_INCREMENT` yêu cầu tăng version của entity được khóa. Có thể dùng cách này khi cần mọi thay đổi liên quan đến Aggregate đều cạnh tranh trên cùng một version token. Với các mô hình khác, có thể version hóa đúng các bản ghi tham gia hoặc chọn ranh giới Aggregate phù hợp hơn.
+`OPTIMISTIC_FORCE_INCREMENT` requests incrementing the locked entity's version. This can be used when all changes related to the Aggregate must contend on the same version token. In other models, you can version the participating records appropriately or choose tighter Aggregate boundaries.
 
-## 9. Khi nào nên thử lại?
+## 9. When Should You Retry?
 
-Retry phù hợp với command có ngữ nghĩa cho phép đánh giá lại trên trạng thái mới. Ví dụ, “giữ 1 sản phẩm nếu còn hàng” có thể được thử lại sau khi đọc lại tồn kho.
+Retrying fits commands whose semantics allow re-evaluation on fresh state. For instance, "reserve 1 item if in stock" can be retried after reloading inventory.
 
-Retry thường không phù hợp khi:
+Retrying is usually inappropriate when:
 
-- Người dùng đang sửa một biểu mẫu dựa trên version cũ và cần xem lại dữ liệu mới.
-- Quy tắc nghiệp vụ đã từ chối command.
-- Lệnh có side effect không idempotent như thu tiền hoặc gửi email mà chưa có cơ chế bảo vệ.
-- Xung đột liên tục cho thấy thiết kế đang có điểm nóng hoặc Aggregate quá tranh chấp.
+- The user is editing a form based on a stale version and needs to review new data.
+- Business rules already rejected the command.
+- The command triggers non-idempotent side effects such as charging a card or sending an email without safeguards.
+- Continuous conflicts indicate a hotspot in the design or an overly contended Aggregate.
 
-Một chính sách retry an toàn nên có giới hạn số lần, khoảng chờ có jitter khi cần, và luôn chạy lại toàn bộ bước đọc cùng kiểm tra nghiệp vụ trong transaction mới. Không retry trên persistence context hoặc transaction đã rollback.
+A safe retry policy should have a bounded attempt limit, backoff with jitter where appropriate, and always rerun the entire read and business check inside a fresh transaction. Never retry on a rolled-back persistence context or transaction.
 
-## 10. Ví dụ retry bằng `TransactionTemplate`
+## 10. Example Retry Using `TransactionTemplate`
 
-Với Spring, `TransactionTemplate.execute()` bao quanh cả phần thực thi và commit transaction. Khi optimistic locking xảy ra ở commit, exception được ném ra ngoài lời gọi `execute()`, nơi vòng retry có thể bắt được.
+In Spring, `TransactionTemplate.execute()` wraps both execution and transaction commit. When optimistic locking occurs at commit, the exception is thrown out of `execute()`, where a retry loop can catch it.
 
 ```java
 public final class ReserveInventoryHandler {
@@ -231,17 +231,17 @@ public final class ReserveInventoryHandler {
 }
 ```
 
-Đây là ví dụ theo Spring và giả định repository trả về entity đang được quản lý trong transaction. `pauseBeforeRetry()` là helper minh họa cho backoff có giới hạn; phần cài đặt phụ thuộc chính sách retry của ứng dụng. `TransactionTemplate.execute()` hoàn tất commit trước khi trả kết quả, nên exception concurrency ở flush/commit được bắt bên ngoài transaction. Mỗi vòng lặp tạo một transaction mới và nạp lại dữ liệu mới.
+This example follows Spring and assumes the repository returns entities managed in the transaction. `pauseBeforeRetry()` is an illustrative helper for bounded backoff; its implementation depends on the application's retry policy. `TransactionTemplate.execute()` completes commit before returning, so concurrency exceptions at flush/commit are caught outside the transaction. Each iteration starts a new transaction and loads fresh data.
 
-Không nên đặt vòng retry bên trong cùng một phương thức `@Transactional` rồi tiếp tục dùng entity đã bị lỗi. Sau optimistic lock exception, transaction hiện tại thường đã rollback hoặc bị đánh dấu rollback-only; persistence context không còn phù hợp để tiếp tục xử lý.
+Do not place a retry loop inside a single `@Transactional` method and continue using the failed entity. After an optimistic lock exception, the current transaction has usually rolled back or been marked rollback-only; the persistence context is no longer valid to continue processing.
 
-Ví dụ trên chỉ retry lỗi optimistic lock. Deadlock hoặc serialization failure có thể được retry trong một chính sách riêng nếu hệ quản trị và ngữ nghĩa command cho phép. Lỗi nghiệp vụ như `InsufficientInventory` không nên bị retry tự động.
+The example above only retries optimistic lock errors. Deadlocks or serialization failures may be retried under a separate policy if the database and command semantics allow. Business errors such as `InsufficientInventory` must not be automatically retried.
 
-## 11. Chuyển lỗi persistence thành kết quả ở application boundary
+## 11. Translating Persistence Errors into Outcomes at the Application Boundary
 
-Domain model không nên phụ thuộc vào `OptimisticLockException`, `ConstraintViolationException` hoặc exception cụ thể của Hibernate. Những lỗi này thuộc persistence. Application layer cần chuyển chúng thành kết quả có ý nghĩa đối với caller.
+The domain model should not depend on `OptimisticLockException`, `ConstraintViolationException`, or Hibernate-specific exceptions. Those errors belong to persistence. The application layer must translate them into meaningful outcomes for callers.
 
-Một hợp đồng kết quả có thể dùng sealed interface hoặc kiểu kết quả tương đương:
+A result contract can use a sealed interface or equivalent result type:
 
 ```java
 public sealed interface ReservationResult {
@@ -252,29 +252,29 @@ public sealed interface ReservationResult {
 }
 ```
 
-Ví dụ ánh xạ:
+Mapping examples:
 
-| Lỗi hoặc tình huống | Ý nghĩa ở application | Kết quả phù hợp |
+| Error or Scenario | Application Meaning | Appropriate Outcome |
 | --- | --- | --- |
-| Không tìm thấy Aggregate | Đối tượng không tồn tại trong phạm vi yêu cầu | `NotFound` hoặc kết quả tương đương |
-| Domain rule từ chối | Hành động không hợp lệ theo nghiệp vụ | `Rejected` với mã lý do ổn định |
-| Optimistic lock conflict | Dữ liệu đã thay đổi kể từ snapshot | `Conflict` hoặc thử lại có giới hạn |
-| Stale `expectedVersion` | Client đang sửa dữ liệu cũ | Yêu cầu tải lại/hợp nhất |
-| Unique constraint đã biết | Một giá trị nghiệp vụ duy nhất đã được dùng | `AlreadyExists` hoặc `Conflict` |
-| Database tạm thời không sẵn sàng | Không thể hoàn tất thao tác do hạ tầng | `TemporarilyUnavailable` |
-| Kết quả commit không xác định | Client không biết thao tác đã được commit hay chưa | Tra cứu bằng idempotency key hoặc command ID |
+| Aggregate not found | Object does not exist within requested scope | `NotFound` or equivalent outcome |
+| Domain rule rejects | Action invalid under business rules | `Rejected` with a stable reason code |
+| Optimistic lock conflict | Data changed since snapshot | `Conflict` or bounded retry |
+| Stale `expectedVersion` | Client is editing stale data | Prompt to reload/merge |
+| Known unique constraint | A unique business value is already taken | `AlreadyExists` or `Conflict` |
+| Database temporarily unavailable | Operation cannot complete due to infrastructure | `TemporarilyUnavailable` |
+| Uncertain commit outcome | Client does not know whether operation committed | Look up by idempotency key or command ID |
 
-Không nên chuyển mọi `DataIntegrityViolationException` thành `AlreadyExists`. Nó có thể là lỗi foreign key, check constraint, not-null hoặc unique constraint. Chỉ ánh xạ khi xác định được constraint và ngữ nghĩa nghiệp vụ tương ứng.
+Do not convert every `DataIntegrityViolationException` into `AlreadyExists`. It might be a foreign key, check constraint, not-null, or unique constraint error. Only map it when you can identify the specific constraint and its corresponding business meaning.
 
-## 12. Đặt việc chuyển lỗi đúng ranh giới transaction
+## 12. Placing Error Translation at the Right Transaction Boundary
 
-Do lỗi có thể phát sinh khi flush hoặc commit, nơi chuyển đổi lỗi cần bao quanh toàn bộ transaction. Có thể dùng:
+Because errors can occur at flush or commit, error translation must wrap the entire transaction. You can use:
 
-- `TransactionTemplate` và `try/catch` bên ngoài `execute()`.
-- Một application facade không có `@Transactional` gọi một bean khác có `@Transactional`, rồi bắt exception sau khi proxy kết thúc transaction.
-- Một transaction manager hoặc adapter chuyên trách chuyển exception persistence sang kiểu lỗi ứng dụng.
+- `TransactionTemplate` with `try/catch` outside `execute()`.
+- A non-`@Transactional` application facade calling another bean annotated with `@Transactional`, catching exceptions after the proxy finishes the transaction.
+- A dedicated transaction manager or adapter translating persistence exceptions into application error types.
 
-Ví dụ tách bean:
+Example separating beans:
 
 ```java
 @Service
@@ -312,115 +312,115 @@ public class UpdateOrderHandler {
 }
 ```
 
-Hai class tách riêng để lời gọi đi qua transaction proxy của Spring. Nếu tự gọi `this.execute()` trong cùng bean, proxy có thể bị bỏ qua tùy cơ chế proxy-based transaction management. Trong thực tế, cần đặt transaction boundary rõ ràng và bảo đảm exception được bắt sau khi commit/rollback hoàn tất.
+Two separate classes ensure calls pass through Spring's transaction proxy. Calling `this.execute()` within the same bean can bypass the proxy depending on proxy-based transaction management mechanics. In practice, define explicit transaction boundaries and ensure exceptions are caught after commit/rollback completes.
 
-## 13. Ánh xạ kết quả ứng dụng sang HTTP/API
+## 13. Mapping Application Outcomes to HTTP/APIs
 
-Application result không nên chứa mã HTTP hoặc chi tiết ORM. API adapter chuyển kết quả ứng dụng sang giao thức phù hợp.
+Application results should not contain HTTP status codes or ORM details. API adapters map application outcomes to the appropriate protocol.
 
-Ví dụ thường gặp:
+Common examples:
 
-| Kết quả ứng dụng | HTTP có thể dùng | Caller nên làm gì |
+| Application Outcome | Possible HTTP Status | What Caller Should Do |
 | --- | ---: | --- |
-| Updated | `200` hoặc `204` | Hiển thị thành công |
-| Not found | `404` | Kiểm tra định danh hoặc điều hướng |
-| Business rejection | `409` hoặc `422` tùy ngữ nghĩa API | Hiển thị lý do và yêu cầu hành động phù hợp |
-| Concurrency conflict | `409` | Tải lại hoặc hợp nhất thay đổi |
-| `If-Match` không còn đúng | `412` | Lấy representation mới rồi gửi lại có điều kiện |
-| Temporary infrastructure failure | `503` | Thử lại sau theo chính sách client |
+| Updated | `200` or `204` | Show success |
+| Not found | `404` | Verify identifier or redirect |
+| Business rejection | `409` or `422` per API semantics | Display reason and request proper action |
+| Concurrency conflict | `409` | Reload or merge changes |
+| `If-Match` no longer valid | `412` | Fetch fresh representation and resubmit conditionally |
+| Temporary infrastructure failure | `503` | Retry later per client policy |
 
-Nếu API dùng HTTP conditional request, ETag có thể đại diện version. Client gửi `If-Match` khi cập nhật; nếu representation đã thay đổi, server trả `412 Precondition Failed`. Nếu không dùng precondition header, `409 Conflict` thường là cách diễn đạt xung đột cập nhật ở cấp tài nguyên.
+If the API uses HTTP conditional requests, ETag can represent the version. Clients send `If-Match` when updating; if the representation changed, the server returns `412 Precondition Failed`. Without precondition headers, `409 Conflict` commonly expresses a resource-level update conflict.
 
-Đây là cách ánh xạ tham khảo, không phải quy tắc cố định cho mọi API. Hợp đồng API cần thống nhất mã lỗi, cấu trúc lỗi và khả năng retry.
+This mapping is a reference guide, not a fixed rule for every API. API contracts should establish consistent status codes, error payloads, and retry capabilities.
 
-## 14. Phân biệt lỗi tạm thời và kết quả commit không xác định
+## 14. Distinguishing Transient Failures from Uncertain Commit Outcomes
 
-Không phải mọi lỗi kết nối đều có nghĩa transaction chưa commit. Ví dụ, database có thể đã commit nhưng kết nối bị ngắt trước khi client nhận được phản hồi. Khi đó, caller không biết thao tác thành công hay thất bại.
+Not every connection error means the transaction failed to commit. For example, the database may have committed while the connection dropped before the client received the response. The caller then does not know whether the operation succeeded or failed.
 
-Với các command có hậu quả quan trọng, nên dùng `commandId` hoặc idempotency key duy nhất. Server lưu trạng thái xử lý của key trong cùng cơ chế nhất quán phù hợp. Khi client gửi lại cùng key, server có thể trả kết quả đã ghi nhận thay vì thực hiện side effect lần nữa.
+For commands with significant consequences, use a unique `commandId` or idempotency key. The server stores the processing outcome of that key within the same appropriate consistency mechanism. When the client resends the same key, the server can return the recorded outcome instead of executing side effects a second time.
 
-Một luồng điển hình:
+Typical flow:
 
-1. Client gửi command kèm idempotency key.
-2. Application kiểm tra key đã được xử lý chưa.
-3. Trong transaction, cập nhật Aggregate và lưu kết quả command/outbox phù hợp.
-4. Nếu client timeout, nó gửi lại cùng key.
-5. Server tra cứu kết quả đã lưu và trả lại mà không lặp thao tác.
+1. Client sends command with an idempotency key.
+2. Application checks whether the key was already processed.
+3. Inside the transaction, update the Aggregate and persist the command outcome/outbox appropriately.
+4. If the client times out, it resends the same key.
+5. Server looks up the stored outcome and returns it without repeating the operation.
 
-Không nên retry một lệnh thu tiền, phát hành hóa đơn hoặc gửi thanh toán chỉ vì client nhận timeout. Trước tiên cần tra cứu kết quả theo key hoặc mã giao dịch. Với tích hợp bên ngoài, transactional outbox và cơ chế idempotency của consumer/provider giúp xử lý message lặp an toàn.
+Never retry a charge, invoice issuance, or payout command solely because the client timed out. Look up the outcome by key or transaction ID first. For external integrations, transactional outbox and consumer/provider idempotency enable safe handling of duplicate messages.
 
-## 15. Version và Domain Event
+## 15. Versions and Domain Events
 
-Khi Aggregate thay đổi và phát sinh Domain Event, việc lưu trạng thái mới và event cần được phối hợp nhất quán. Nếu lưu Aggregate thành công nhưng publish event thất bại, consumer không biết thay đổi đã xảy ra. Nếu publish event trước rồi transaction rollback, consumer nhận một sự thật chưa được commit.
+When an Aggregate mutates and raises Domain Events, saving the new state and recording events must stay consistent. If saving the Aggregate succeeds yet publishing the event fails, consumers never learn the change occurred. If the event publishes first and the transaction rolls back, consumers receive a fact that never committed.
 
-Transactional outbox thường giải quyết vấn đề này bằng cách lưu thay đổi Aggregate và bản ghi outbox trong cùng transaction. Một publisher riêng đọc outbox và gửi message. Event có thể được gửi nhiều lần, vì vậy consumer cần idempotency.
+Transactional outbox typically solves this by persisting Aggregate updates and an outbox record in the same transaction. A separate publisher reads the outbox and dispatches messages. Events may be delivered multiple times, so consumers need idempotency.
 
-Version của Aggregate cũng hữu ích cho event ordering. Event có thể mang `aggregateId` và `aggregateVersion` để consumer nhận biết event trùng, cũ hoặc đến sai thứ tự. Timestamp một mình không đủ để bảo đảm thứ tự nhân quả trên nhiều máy.
+Aggregate versions are also useful for event ordering. Events can carry `aggregateId` and `aggregateVersion` so consumers recognize duplicates, stale events, or out-of-order arrivals. Timestamps alone do not guarantee causal ordering across machines.
 
-Nếu một thay đổi chỉ nằm ở Entity con, cần bảo đảm version dùng để bảo vệ Aggregate và thứ tự event được tăng theo quy tắc nhất quán. Đừng giả định mọi ORM tự động tăng version Root cho mọi thay đổi collection; hãy kiểm tra mapping và provider.
+If a modification occurs only in a child Entity, ensure the version protecting the Aggregate and event ordering increments consistently. Do not assume every ORM automatically increments the Root version for all collection changes; test the mapping and provider.
 
-## 16. Optimistic Locking không bảo vệ mọi loại bất biến
+## 16. Optimistic Locking Does Not Protect Every Kind of Invariant
 
-Version của một Aggregate chỉ phát hiện cập nhật cạnh tranh trên tài nguyên được version hóa. Nó không tự bảo vệ:
+An Aggregate's version only detects competing updates on that versioned resource. It does not automatically protect:
 
-- Một bất biến trải qua nhiều Aggregate khác nhau.
-- Hai bản ghi độc lập không cùng được cập nhật qua một version token.
-- Một thao tác ghi đi vòng qua repository và bỏ qua cơ chế version.
-- Các side effect bên ngoài database như gọi cổng thanh toán hoặc gửi email.
-- Một client gửi dữ liệu cũ nhưng server chỉ nạp version mới và không so sánh `expectedVersion`.
+- An invariant spanning multiple different Aggregates.
+- Two independent rows not updated through a shared version token.
+- A write operation bypassing the repository and skipping version checks.
+- Side effects outside the database, such as calling a payment gateway or sending emails.
+- A client submitting stale data when the server only loads the latest version and does not check `expectedVersion`.
 
-Với bất biến vượt qua nhiều Aggregate, cần xem xét một Aggregate sở hữu quy tắc, một thao tác conditional update, reservation, lock phù hợp hoặc quy trình điều phối có bù trừ. Không nên chỉ thêm `@Version` vào một entity rồi giả định toàn bộ hệ thống đã an toàn.
+For invariants crossing multiple Aggregates, consider placing the rule under one Aggregate, using conditional updates, reservations, appropriate locks, or orchestrated workflows with compensation. Never add `@Version` to one entity and assume the entire system is safe.
 
-## 17. Những lỗi thường gặp
+## 17. Common Mistakes
 
-**Cho rằng `@Transactional` tự ngăn lost update.** Transaction không tự bảo đảm chuỗi đọc-sửa-ghi an toàn. Cần version, lock, conditional update hoặc isolation phù hợp.
+**Assuming `@Transactional` prevents lost updates.** Transactions do not automatically make read-modify-write sequences safe. Versions, locks, conditional updates, or suitable isolation are required.
 
-**Bắt lỗi trong thân phương thức trước khi commit.** Optimistic lock có thể chỉ xuất hiện khi transaction interceptor flush/commit. Hãy chuyển lỗi ở ranh giới bao quanh transaction.
+**Catching errors inside the method body before commit.** Optimistic locking can surface only when the transaction interceptor flushes/commits. Translate errors at the boundary surrounding the transaction.
 
-**Retry trong transaction đã rollback.** Persistence context có thể không còn dùng được. Mỗi lần retry phải dùng transaction mới và nạp Aggregate mới.
+**Retrying inside a rolled-back transaction.** The persistence context may no longer be usable. Each retry must start a new transaction and load a fresh Aggregate.
 
-**Retry mọi loại lỗi.** Lỗi nghiệp vụ không tự biến mất khi thử lại. Chỉ retry lỗi concurrency/tạm thời phù hợp với ngữ nghĩa command và có giới hạn.
+**Retrying all error types.** Business errors will not vanish on retry. Only retry bounded concurrency/transient errors aligned with command semantics.
 
-**Không phân biệt stale client với conflict lúc ghi.** `@Version` không thay thế `expectedVersion` hoặc ETag khi thao tác dựa trên snapshot người dùng đã xem từ trước.
+**Failing to distinguish stale clients from write-time conflicts.** `@Version` does not replace `expectedVersion` or ETag when operations rely on a snapshot the user viewed earlier.
 
-**Chuyển mọi database exception thành conflict.** Lỗi dữ liệu, timeout, lỗi kết nối và vi phạm constraint có ý nghĩa khác nhau. Cần phân loại theo nguyên nhân và constraint đã biết.
+**Translating every database exception into a conflict.** Data errors, timeouts, connection drops, and constraint violations mean different things. Classify by cause and known constraints.
 
-**Để ORM exception lọt vào domain model hoặc API.** Domain model nên dùng quy tắc và kết quả nghiệp vụ; adapter/application chuyển lỗi persistence thành hợp đồng ổn định.
+**Letting ORM exceptions leak into the domain model or API.** The domain model should use business rules and outcomes; adapters/application translate persistence errors into stable contracts.
 
-**Bỏ qua thay đổi Entity con.** Cần xác nhận version token thực sự bao phủ mọi thay đổi liên quan đến bất biến Aggregate.
+**Overlooking child Entity changes.** Ensure the version token truly covers every modification tied to Aggregate invariants.
 
-**Retry side effect không idempotent.** Timeout không chứng minh thao tác chưa xảy ra. Dùng idempotency key và cơ chế tra cứu kết quả.
+**Retrying non-idempotent side effects.** Timeouts do not prove an operation did not occur. Use idempotency keys and outcome lookup mechanisms.
 
-## 18. Quy trình thiết kế và xử lý optimistic locking
+## 18. Process for Designing and Handling Optimistic Locking
 
-1. **Xác định bất biến cần bảo vệ:** chọn Aggregate và dữ liệu có thể bị cập nhật cạnh tranh.
-2. **Đặt version đúng nơi:** version hóa Root hoặc tài nguyên sở hữu bất biến; bảo đảm thay đổi Entity con liên quan cũng được bao phủ.
-3. **Nạp và thay đổi qua Root:** kiểm tra quy tắc nghiệp vụ trước khi thay đổi trong bộ nhớ.
-4. **Lưu trong transaction:** để ORM hoặc repository kiểm tra version khi flush/commit.
-5. **Đặt exception boundary bên ngoài transaction:** bắt lỗi sau khi commit/rollback hoàn tất.
-6. **Phân loại lỗi:** tách business rejection, optimistic conflict, stale client, constraint violation và infrastructure failure.
-7. **Quyết định retry:** chỉ retry command phù hợp; mỗi lần dùng transaction mới, nạp lại và đánh giá lại.
-8. **Bảo vệ lệnh lặp:** dùng idempotency key cho command và side effect có thể được gửi lại.
-9. **Trả kết quả ổn định:** application result không chứa exception ORM; API adapter ánh xạ sang HTTP hoặc message contract.
-10. **Kiểm thử cạnh tranh:** xác nhận một trong hai cập nhật xung đột thất bại, dữ liệu không mất và kết quả trả về có ý nghĩa.
+1. **Identify invariants to protect:** select Aggregates and data vulnerable to competing updates.
+2. **Place versions properly:** version the Root or invariant-owning resource; ensure related child Entity updates are covered.
+3. **Load and mutate via the Root:** verify business rules before mutating in memory.
+4. **Save within a transaction:** let the ORM or repository verify the version on flush/commit.
+5. **Place the exception boundary outside the transaction:** catch errors after commit/rollback finishes.
+6. **Classify errors:** separate business rejections, optimistic conflicts, stale clients, constraint violations, and infrastructure failures.
+7. **Decide on retries:** retry only appropriate commands; use a fresh transaction, reload, and re-evaluate each time.
+8. **Guard duplicate commands:** use idempotency keys for commands and side effects that may be resent.
+9. **Return stable outcomes:** application results contain no ORM exceptions; API adapters map them to HTTP or message contracts.
+10. **Test concurrency:** verify one of two conflicting updates fails, no data is lost, and returned outcomes are meaningful.
 
-## 19. Checklist rà soát
+## 19. Review Checklist
 
-- Aggregate nào sở hữu bất biến đang được bảo vệ?
-- Version có được kiểm tra trong câu lệnh ghi không?
-- Mọi thay đổi liên quan đến bất biến có làm thay đổi version token phù hợp không?
-- Có phân biệt stale client với xung đột trong transaction không?
-- Lỗi flush/commit có được bắt ở đúng transaction boundary không?
-- Retry có bắt đầu transaction mới và đọc lại dữ liệu không?
-- Có giới hạn retry và phân biệt lỗi nghiệp vụ với lỗi tạm thời không?
-- Database constraint có bảo vệ các điều kiện dữ liệu quan trọng ở tầng cuối không?
-- Application result có ổn định và không để lộ SQL/ORM exception không?
-- API có mã lỗi và hướng xử lý phù hợp cho conflict/precondition failure không?
-- Command có side effect có idempotency key hoặc cơ chế tra cứu kết quả không?
-- Domain Event và outbox có được lưu nhất quán cùng thay đổi Aggregate không?
+- Which Aggregate owns the invariant being protected?
+- Is the version checked in the write statement?
+- Do all modifications affecting the invariant advance the appropriate version token?
+- Are stale clients distinguished from in-transaction conflicts?
+- Are flush/commit errors caught at the proper transaction boundary?
+- Do retries start a fresh transaction and reload data?
+- Are retries bounded and separated between business errors and transient errors?
+- Do database constraints guard critical data conditions as the final layer?
+- Are application results stable and free of leaked SQL/ORM exceptions?
+- Does the API provide proper error codes and guidance for conflict/precondition failures?
+- Do commands with side effects have idempotency keys or outcome lookup?
+- Are Domain Events and outbox records persisted consistently alongside Aggregate updates?
 
-## 20. Nguyên tắc cần ghi nhớ
+## 20. Key Principles to Remember
 
-Optimistic locking dùng version để phát hiện một Aggregate đã bị thay đổi kể từ lúc được đọc. JPA `@Version` thường thực hiện điều này bằng câu lệnh cập nhật có điều kiện; xung đột có thể chỉ xuất hiện ở flush hoặc commit. Với thao tác dựa trên dữ liệu người dùng đã xem, cần thêm `expectedVersion` hoặc ETag để phát hiện snapshot cũ trước khi áp dụng thay đổi.
+Optimistic locking uses a version to detect that an Aggregate has changed since it was read. JPA `@Version` typically accomplishes this via conditional update statements; conflicts may appear only at flush or commit. For operations based on data a user previously viewed, add `expectedVersion` or ETag to detect stale snapshots before applying updates.
 
-Khi persistence phát sinh lỗi, hãy chuyển nó thành kết quả phù hợp ở application boundary: lỗi nghiệp vụ được giải thích theo quy tắc miền, xung đột đồng thời có thể được thử lại hoặc yêu cầu tải lại, lỗi hạ tầng được xử lý như tình trạng tạm thời, và kết quả commit không xác định cần idempotency/tra cứu. Retry phải dùng transaction mới và đánh giá lại trên dữ liệu mới. Cách thiết kế này bảo vệ tính nhất quán của Aggregate mà vẫn giữ hợp đồng ứng dụng rõ ràng, ổn định.
+When persistence fails, translate errors into appropriate outcomes at the application boundary: business errors are explained in domain terms, concurrency conflicts can be retried or prompt reloading, infrastructure failures are treated as transient conditions, and uncertain commit outcomes require idempotency/lookup. Retries must use a new transaction and re-evaluate against fresh data. This design preserves Aggregate consistency while keeping application contracts clear and stable.

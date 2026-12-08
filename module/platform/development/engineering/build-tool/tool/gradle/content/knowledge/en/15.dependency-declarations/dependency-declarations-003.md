@@ -1,31 +1,31 @@
-# compileOnly, runtimeOnly và compileOnlyApi theo plugin
+# compileOnly, runtimeOnly, and compileOnlyApi by Plugin
 
-**Chủ đề:** Build Tool Gradle  
-**Nhóm kiến thức:** Khai báo dependency
+**Topic:** Build Tool Gradle  
+**Knowledge Area:** Dependency Declarations
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt chính xác **compileOnly**, **runtimeOnly** và **compileOnlyApi** về classpath của module khai báo và classpath của module tiêu thụ.
-2. Hiểu rằng **plugin quyết định configuration nào tồn tại**: Java Plugin, Java Library Plugin, Application Plugin, Java Test Fixtures Plugin và các plugin JVM khác không có bộ configuration hoàn toàn giống nhau.
-3. So sánh ba configuration với **implementation** và **api**; chọn đúng trường hợp cần thư viện lúc biên dịch nhưng không ở runtime, hoặc ngược lại.
-4. Đọc **compileClasspath**, **runtimeClasspath**, **apiElements** và **runtimeElements**, thay vì suy đoán chỉ từ một dòng trong dependencies { ... }.
-5. Thực hành dự án **Gradle Groovy DSL + Java 17** gồm nhiều module: một annotation chỉ dùng nội bộ khi compile, một annotation cần cho consumer khi compile, và một runtime provider chỉ được tải khi chạy.
-6. Giải thích các lỗi thiếu class khi biên dịch/chạy, sự khác biệt giữa annotation và annotation processor, hậu quả khi dùng sai compileOnlyApi, cùng những hạn chế khi publish metadata.
+1. Accurately distinguish **compileOnly**, **runtimeOnly**, and **compileOnlyApi** with respect to the declaring module's classpaths and the consuming module's classpaths.
+2. Understand that **plugins determine which configurations exist**: the Java Plugin, Java Library Plugin, Application Plugin, Java Test Fixtures Plugin, and other JVM plugins do not share an identical set of configurations.
+3. Compare these three configurations against **implementation** and **api**; choose the right one when a library is needed at compile time but not runtime, or vice versa.
+4. Read **compileClasspath**, **runtimeClasspath**, **apiElements**, and **runtimeElements** instead of guessing from a single line in dependencies { ... }.
+5. Build a multi-module **Gradle Groovy DSL + Java 17** project containing an internal compile-only annotation, a compile-time annotation exposed to consumers, and a runtime provider loaded only at execution time.
+6. Explain missing-class errors at compile/runtime, the difference between annotations and annotation processors, the consequences of misusing compileOnlyApi, and metadata publishing limitations.
 
-**Ghi nhớ trước:** Đây là các **dependency configurations**, không phải kiểu dependency và không phải task. Trong cùng một configuration, bạn có thể khai báo external module, project dependency hoặc file dependency; tên configuration cho biết **nó được đưa vào classpath nào**.
+**Keep in mind first:** These are **dependency configurations**, not dependency types and not tasks. Within the same configuration, you can declare an external module, a project dependency, or a file dependency; the configuration name indicates **which classpath it is placed onto**.
 
-## 1. Hai câu hỏi: compile ở đâu, runtime ở đâu?
+## 1. Two Questions: Compile Where, Runtime Where?
 
-Khi đọc khai báo dependency, đừng chỉ hỏi “mã này cần thư viện hay không”. Hãy hỏi bốn câu:
+When reading a dependency declaration, do not merely ask "does this code need the library or not?". Ask four questions:
 
-- **Module hiện tại cần nó để compile?**
-- **Module hiện tại cần nó để chạy?**
-- **Một module khác phụ thuộc module này có cần nó để compile?**
-- **Một module khác phụ thuộc module này có cần nó để chạy?**
+- **Does the current module need it to compile?**
+- **Does the current module need it to run?**
+- **Does another module depending on this module need it to compile?**
+- **Does another module depending on this module need it to run?**
 
-Ví dụ một Java library **lib** được module **app** sử dụng:
+Example of a Java library **lib** used by module **app**:
 
 ~~~text
            lib (producer)                            app (consumer)
@@ -34,35 +34,35 @@ Ví dụ một Java library **lib** được module **app** sử dụng:
      │ runtime lib             │──────────────>│ runtime app with lib     │
      └─────────────────────────┘               └──────────────────────────┘
 
-  compileOnly    -> lib compile only; không đưa vào runtime, không lộ cho app compile
-  runtimeOnly    -> lib runtime; được đưa vào app runtime theo runtime variant phù hợp
-  compileOnlyApi -> lib compile và app compile; không đưa vào lib/app runtime
+  compileOnly    -> lib compile only; not added to runtime, not exposed to app compile
+  runtimeOnly    -> lib runtime; included in app runtime via the appropriate runtime variant
+  compileOnlyApi -> lib compile and app compile; not added to lib/app runtime
 ~~~
 
-**Phạm vi của bảng và sơ đồ:** Mô hình Java Library Plugin với một dependency project thông thường sử dụng variants chuẩn của Gradle. Khi một plugin tự định nghĩa variant, Android build type, test fixture hoặc publication sang định dạng metadata khác, cần đọc đúng tài liệu plugin đó.
+**Scope of this table and diagram:** The standard Java Library Plugin model with a typical project dependency using standard Gradle variants. When a plugin defines custom variants, Android build types, test fixtures, or publishes to other metadata formats, consult that plugin's specific documentation.
 
-### 1.1. Ma trận cốt lõi với plugin java-library
+### 1.1. Core Matrix with the java-library Plugin
 
-| Configuration trong lib | lib compileClasspath | lib runtimeClasspath | app compileClasspath khi dùng project(':lib') | app runtimeClasspath |
+| Configuration in lib | lib compileClasspath | lib runtimeClasspath | app compileClasspath using project(':lib') | app runtimeClasspath |
 |---|---|---|---|---|
-| **compileOnly** | Có | Không | Không | Không |
-| **runtimeOnly** | Không | Có | Không | Có |
-| **compileOnlyApi** | Có | Không | Có | Không |
-| **implementation** | Có | Có | Thường không | Có |
-| **api** | Có | Có | Có | Có |
+| **compileOnly** | Yes | No | No | No |
+| **runtimeOnly** | No | Yes | No | Yes |
+| **compileOnlyApi** | Yes | No | Yes | No |
+| **implementation** | Yes | Yes | Usually no | Yes |
+| **api** | Yes | Yes | Yes | Yes |
 
-“Có” nghĩa là dependency thuộc classpath/variant tương ứng theo mô hình chuẩn, không phải chắc chắn mọi class của dependency sẽ được tải vào JVM. Class loading còn phụ thuộc Java code. “Thường không” ở implementation nêu cơ chế API/implementation separation của java-library; với plugin và metadata khác cần kiểm tra variant đã resolve.
+"Yes" means the dependency belongs to the corresponding classpath/variant under the standard model, not that every class in the dependency is guaranteed to be loaded into the JVM. Class loading also depends on Java code. "Usually no" for implementation reflects java-library's API/implementation separation; for other plugins and metadata formats, check the resolved variant.
 
-Để hiểu nhanh:
-- **compileOnly** = chỉ mình **lib** cần dùng để **compile**.
-- **compileOnlyApi** = cả **lib và consumer** cần dùng để **compile**, nhưng **runtime không cần**.
-- **runtimeOnly** = cần lúc **chạy**, nhưng **mã chính không compile trực tiếp dựa vào type** của dependency ấy.
-- **api** = một phần public API cần cả compile và runtime.
-- **implementation** = dependency nội bộ cần compile và runtime trong module, nhưng không phơi ra compile classpath của consumer Java Library theo mô hình chuẩn.
+Quick summary:
+- **compileOnly** = only **lib** itself needs it to **compile**.
+- **compileOnlyApi** = both **lib and consumer** need it to **compile**, but **runtime does not**.
+- **runtimeOnly** = needed at **runtime**, while **main code does not compile directly against types** from that dependency.
+- **api** = part of the public API needed at both compile time and runtime.
+- **implementation** = internal dependency needed at compile time and runtime within the module, but not exposed on the Java Library consumer's compile classpath under the standard model.
 
-### 1.2. Chúng không phải các task
+### 1.2. They Are Not Tasks
 
-Đúng:
+Correct:
 
 ~~~groovy
 dependencies {
@@ -71,20 +71,20 @@ dependencies {
 }
 ~~~
 
-Không đúng về ý nghĩa:
+Incorrect by intent:
 
 ~~~text
 ./gradlew compileOnly
 ./gradlew runtimeOnly
 ~~~
 
-Hai cái tên này là **configuration dùng khai báo dependency**; không tự trở thành task. Khi muốn xem thư viện được Gradle chọn, resolve **compileClasspath** và **runtimeClasspath** của project phù hợp, thay vì giả định bucket declarable luôn resolve trực tiếp được.
+These two names are **configurations for declaring dependencies**; they do not automatically become tasks. To inspect which libraries Gradle selects, resolve **compileClasspath** and **runtimeClasspath** of the appropriate project instead of assuming declarable buckets can always be resolved directly.
 
-## 2. compileOnly: cần khi compile nhưng không tự mang theo khi chạy
+## 2. compileOnly: Needed at Compile Time, Not Carried Automatically to Runtime
 
-### 2.1. Cơ chế
+### 2.1. Mechanism
 
-Ví dụ với Java Plugin:
+Example with the Java Plugin:
 
 ~~~groovy
 plugins {
@@ -100,21 +100,21 @@ dependencies {
 }
 ~~~
 
-Tên thư viện trên **chỉ minh họa cú pháp**, không phải tọa độ đã được kiểm chứng là tồn tại; đừng chạy nguyên ví dụ nếu repository không chứa nó.
+The library name above **only illustrates syntax**, not coordinates verified to exist; do not run the example verbatim if the repository does not contain it.
 
-Gradle sẽ đưa compile-hints vào **compileClasspath của main source set**, nhưng không đưa nó vào **runtimeClasspath** chuẩn của module và không coi nó là dependency runtime lan truyền tới consumer. Nó phù hợp khi JDK/compiler cần nhìn thấy một type **lúc biên dịch** nhưng không cần giữ type ấy lúc chạy, hoặc runtime sẽ do môi trường riêng cung cấp.
+Gradle places compile-hints on the **main source set's compileClasspath**, but omits it from the module's standard **runtimeClasspath** and does not treat it as a runtime dependency propagated to consumers. It fits when the JDK/compiler must see a type **at compile time** without keeping that type at runtime, or when the runtime will be supplied separately by the environment.
 
-### 2.2. Trường hợp thường dùng
+### 2.2. Common Use Cases
 
-**Annotation chỉ phục vụ biên dịch:** Một thư viện cung cấp annotation có RetentionPolicy.SOURCE hoặc một loại compile-time hint. Java compiler cần type của annotation để biên dịch mã có gắn annotation; chương trình chạy không cần tải lớp annotation nếu nó không được dùng tại runtime.
+**Compile-time-only annotations:** A library provides an annotation with RetentionPolicy.SOURCE or a compile-time hint. The Java compiler needs the annotation type to compile annotated code; the running program does not need to load the annotation class if it is unused at runtime.
 
-**API do container cung cấp:** Ví dụ ứng dụng chạy trong servlet container có thể cần type servlet để compile. Một container phù hợp sẽ cung cấp implementation/library lúc chạy. Khi đó compileOnly có thể đúng nếu bạn **biết chắc** runtime environment cung cấp API cần thiết. Nếu chạy như ứng dụng độc lập không có container, compileOnly sẽ gây thiếu class runtime.
+**Container-provided APIs:** For example, an application running inside a servlet container may need servlet types to compile. A compliant container supplies the implementation/library at runtime. Here compileOnly can be right if you **know for certain** the runtime environment provides the required API. If run as a standalone app without a container, compileOnly causes missing runtime classes.
 
-**Thư viện được thay thế tại runtime:** Một số dependency được shading hoặc thay bằng dependency khác lúc runtime. Điều này cần hiểu thật rõ dependency graph và binary compatibility; không coi compileOnly là cách tối ưu size tùy tiện.
+**Libraries replaced at runtime:** Some dependencies are shaded or swapped with another dependency at runtime. This requires thorough understanding of the dependency graph and binary compatibility; do not treat compileOnly as an arbitrary size-optimization trick.
 
-**Không dùng compileOnly cho thư viện mà code chính vẫn gọi lúc runtime** nếu không có ai cung cấp thư viện ở runtime. Java compile thành công **không bảo đảm** JVM chạy được.
+**Do not use compileOnly for a library whose classes main code still invokes at runtime** unless something else supplies that library at runtime. Successful Java compilation **does not guarantee** the JVM can execute it.
 
-### 2.3. Biểu hiện của một sai lầm
+### 2.3. Symptom of a Mistake
 
 ~~~java
 package demo;
@@ -128,18 +128,18 @@ public final class Runner {
 }
 ~~~
 
-Đây là **mã minh họa**, không thuộc bài lab hoàn chỉnh. Giả sử OptionalApi được cấp chỉ bởi compileOnly, Java compiler có thể compile Runner. Nhưng nếu chạy mà runtimeClasspath không có OptionalApi, JVM có thể ném NoClassDefFoundError khi cố thực thi lời gọi. **compileOnly không làm class tự xuất hiện trong runtime.**
+This is **illustrative code**, not part of the complete lab. Suppose OptionalApi is provided only via compileOnly; the Java compiler can compile Runner. However, if executed without OptionalApi on runtimeClasspath, the JVM may throw NoClassDefFoundError when attempting to execute the call. **compileOnly does not make the class appear at runtime.**
 
-### 2.4. compileOnly khác annotationProcessor
+### 2.4. compileOnly vs. annotationProcessor
 
-Nhiều người thấy Lombok hoặc một thư viện annotation và suy rằng compileOnly là đủ để sinh mã. Thực tế:
+Many developers see Lombok or an annotation library and assume compileOnly is enough to generate code. In reality:
 
-- **compileOnly** cung cấp type/annotation cho compiler thấy.
-- **annotationProcessor** cung cấp **annotation processor** cho Java compiler để thực thi xử lý annotation và sinh mã nếu có.
-- Một thư viện kiểu Lombok thường cần được khai báo ở **cả compileOnly và annotationProcessor** theo hướng dẫn tương thích của chính thư viện và Gradle/plugin đang dùng.
-- Nếu annotation không có processor cần thực thi (như SOURCE-retention marker trong bài lab), **không cần annotationProcessor**.
+- **compileOnly** makes types/annotations visible to the compiler.
+- **annotationProcessor** supplies the **annotation processor** to the Java compiler to process annotations and generate code if applicable.
+- A library like Lombok typically needs to be declared in **both compileOnly and annotationProcessor** according to the compatibility guide of the library itself and the Gradle/plugin version in use.
+- If an annotation has no processor to execute (such as the SOURCE-retention marker in the lab), **annotationProcessor is not needed**.
 
-Ví dụ hình dạng khai báo, không yêu cầu chạy vì phiên bản phải theo hướng dẫn dự án:
+Example declaration shape, not intended to be executed as-is since versions must follow project guidelines:
 
 ~~~groovy
 dependencies {
@@ -148,15 +148,15 @@ dependencies {
 }
 ~~~
 
-Khi kiểm thử code cần annotation hoặc generated classes, cần xét thêm **testCompileOnly** và **testAnnotationProcessor** hoặc cấu hình test framework riêng nếu phù hợp. Không suy rằng compileOnly của main mặc nhiên được đưa vào mọi test source set.
+When testing code that requires annotations or generated classes, also consider **testCompileOnly** and **testAnnotationProcessor**, or specific test framework configurations if appropriate. Do not assume main's compileOnly is automatically added to every test source set.
 
-## 3. runtimeOnly: cần lúc chạy nhưng không phải dependency compile chính
+## 3. runtimeOnly: Needed at Runtime, Not a Primary Compile Dependency
 
-### 3.1. Cơ chế
+### 3.1. Mechanism
 
-Một module có thể nạp plugin/provider/driver lúc runtime qua **ServiceLoader**, reflection, framework discovery hoặc cấu hình mà Java source không import type implementation.
+A module may load plugins, providers, or drivers at runtime via **ServiceLoader**, reflection, framework discovery, or configuration where Java source never imports the implementation type.
 
-Ví dụ:
+Example:
 
 ~~~groovy
 plugins {
@@ -168,27 +168,27 @@ repositories {
 }
 
 dependencies {
-    // Cần ở runtime nhưng không đưa vào compileClasspath của main.
+    // Needed at runtime, not added to main's compileClasspath.
     runtimeOnly 'org.slf4j:slf4j-simple:2.0.13'
 }
 ~~~
 
-Đây là ví dụ minh họa về một implementation/provider runtime, **không phải ứng dụng logging hoàn chỉnh**. Nếu code sử dụng các class của SLF4J API trực tiếp, bạn vẫn cần dependency API thích hợp khi compile; runtimeOnly của binding không thay thế API ở compileClasspath.
+This is an illustrative example of a runtime implementation/provider, **not a complete logging application**. If code uses SLF4J API classes directly, you still need the appropriate API dependency at compile time; a binding in runtimeOnly does not replace the API on compileClasspath.
 
-**runtimeOnly** có mặt trên **runtimeClasspath**, không có trong **compileClasspath** của main module; khi một Java library được module khác tiêu thụ, runtimeOnly thường được đưa vào runtime variant của consumer, không vào compile variant.
+**runtimeOnly** is present on **runtimeClasspath**, absent from the main module's **compileClasspath**; when a Java library is consumed by another module, runtimeOnly is typically included in the consumer's runtime variant, not its compile variant.
 
-### 3.2. Các trường hợp phù hợp
+### 3.2. Suitable Use Cases
 
-- **JDBC driver implementation** khi source chỉ dùng java.sql và provider được nạp bằng DriverManager hoặc tên driver ở runtime.
-- **Logging implementation/binding** cần lúc chạy trong khi source biên dịch dựa trên logging API riêng.
-- **ServiceLoader provider** được cài ở META-INF/services và tiêu thụ qua giao diện SPI được khai báo riêng.
-- **Plugin runtime** được framework tìm và tải từ classpath nhưng app không import trực tiếp các class của plugin khi compile.
+- **JDBC driver implementations** when source code only uses java.sql and the provider is loaded by DriverManager or driver name at runtime.
+- **Logging implementations/bindings** needed at execution time while source compiles against a separate logging API.
+- **ServiceLoader providers** registered under META-INF/services and consumed through a separately declared SPI interface.
+- **Runtime plugins** discovered and loaded from the classpath by a framework without the app importing plugin classes directly at compile time.
 
-**Không nên khai báo runtimeOnly rồi import trực tiếp implementation class trong mã Java chính.** Compiler sẽ không thấy class ấy vì nó không có ở compileClasspath, trừ khi một dependency khác vô tình cung cấp trùng type.
+**Do not declare runtimeOnly and then directly import implementation classes in main Java code.** The compiler will not see those classes because they are absent from compileClasspath, unless another dependency accidentally provides the same type.
 
-### 3.3. Với dự án java-library, runtimeOnly lan truyền thế nào?
+### 3.3. With java-library Projects, How Does runtimeOnly Propagate?
 
-Nếu **lib** có:
+If **lib** has:
 
 ~~~groovy
 dependencies {
@@ -196,7 +196,7 @@ dependencies {
 }
 ~~~
 
-và **app** có:
+and **app** has:
 
 ~~~groovy
 dependencies {
@@ -204,24 +204,24 @@ dependencies {
 }
 ~~~
 
-thì khi **app chạy** với runtime variant của lib, runtime-provider có thể được mang theo trong runtimeClasspath. Nhưng khi **app compile** hoặc **lib compile**, runtime-provider không được cung cấp qua runtimeOnly.
+then when **app runs** using lib's runtime variant, runtime-provider can be carried into runtimeClasspath. Yet when **app compiles** or **lib compiles**, runtime-provider is not supplied via runtimeOnly.
 
-Điều này khiến runtimeOnly rất phù hợp cho dependency được nạp theo tên mà không cần type lúc biên dịch.
+This makes runtimeOnly well suited for dependencies loaded by name without needing compile-time types.
 
-## 4. compileOnlyApi: compile-only nhưng thuộc hợp đồng compile của consumer
+## 4. compileOnlyApi: Compile-Only Yet Part of the Consumer's Compile Contract
 
-### 4.1. Vì sao cần thêm chữ Api?
+### 4.1. Why Add the Word Api?
 
-Trong Java library, có những type bắt buộc phải có khi một project khác compile chống lại thư viện, **nhưng type đó không cần ở runtime**.
+In a Java library, some types must be present when another project compiles against the library, **even though those types are not needed at runtime**.
 
-Ví dụ:
-- Annotation công khai có mục đích compile-time, thuộc chữ ký/API biên dịch của library.
-- Một type compile-time API sẽ được thay thế hoặc do runtime environment cung cấp.
-- Trong dự án Java Module System, dependency chỉ cần compile và cần expose tới module consumer qua yêu cầu tương ứng.
+Examples:
+- Public annotations intended for compile-time use that belong to the library's compile signature/API.
+- A compile-time API type that will be replaced or provided separately by the runtime environment.
+- In Java Module System projects, a dependency needed only at compile time that must be exposed to consumer modules via the corresponding directive.
 
-Nếu chỉ dùng **compileOnly**, consumer không nhận dependency ở compileClasspath. Nếu dùng **api**, consumer cũng nhận ở runtime dù thực tế không cần, làm lộ dependency runtime không mong muốn.
+If you only use **compileOnly**, consumers do not receive the dependency on compileClasspath. If you use **api**, consumers also receive it at runtime even though it is not actually needed there, leaking an unwanted runtime dependency.
 
-**compileOnlyApi** giải quyết đúng trường hợp ở giữa:
+**compileOnlyApi** solves this middle ground cleanly:
 
 ~~~groovy
 plugins {
@@ -233,34 +233,34 @@ dependencies {
 }
 ~~~
 
-Module :lib compile được nhờ :public-hints, và consumer compile chống lại :lib cũng thấy :public-hints. Nhưng khi chạy app, chỉ khai báo compileOnlyApi **không** làm public-hints xuất hiện ở runtimeClasspath.
+Module :lib compiles thanks to :public-hints, and a consumer compiling against :lib also sees :public-hints. Yet when the app runs, declaring compileOnlyApi alone **does not** place public-hints onto runtimeClasspath.
 
-### 4.2. compileOnlyApi chỉ có khi plugin cung cấp nó
+### 4.2. compileOnlyApi Only Exists When a Plugin Provides It
 
-**Điểm quan trọng của đề bài “theo plugin”:** Bạn không thể mặc định mọi Gradle build đều có configuration compileOnlyApi.
+**Key takeaway of "by plugin":** You cannot assume every Gradle build has the compileOnlyApi configuration.
 
-- Plugin **java-library** cung cấp compileOnlyApi để mô hình hóa API cần compile nhưng không cần runtime.
-- Plugin **java** thông thường cung cấp compileOnly và runtimeOnly, nhưng không nên giả định compileOnlyApi tồn tại nếu không có java-library hoặc plugin khác tạo nó.
-- Plugin **application** áp dụng Java model; có compileOnly/runtimeOnly cho mã Java, còn compileOnlyApi không phải nhu cầu mặc định của ứng dụng và không nên dùng như một configuration luôn sẵn có.
-- Plugin **java-gradle-plugin** tự áp dụng java-library và dùng compileOnlyApi cho Gradle API theo cách Gradle Plugin Development Plugin định nghĩa. Đây là ví dụ cụ thể về plugin khác **điều chỉnh dependency model**.
-- Plugin **java-test-fixtures** tạo họ configuration riêng cho test fixtures, chẳng hạn testFixturesCompileOnly, testFixturesCompileOnlyApi và testFixturesRuntimeOnly. Chúng **không đồng nghĩa** với compileOnlyApi của main source set.
-- Android Gradle Plugin, Kotlin Multiplatform, Scala hoặc plugin bên thứ ba có thể có tên/variant khác. Luôn xem **documentation và configuration thực sự do plugin đó tạo**, không tự sao chép tên Gradle Java sang plugin khác.
+- The **java-library** plugin provides compileOnlyApi to model APIs needed at compile time without runtime presence.
+- The plain **java** plugin provides compileOnly and runtimeOnly, but you should not assume compileOnlyApi exists without java-library or another plugin creating it.
+- The **application** plugin applies the Java model; it has compileOnly/runtimeOnly for Java code, while compileOnlyApi is not a default need for applications and should not be treated as always available.
+- The **java-gradle-plugin** automatically applies java-library and uses compileOnlyApi for the Gradle API as defined by the Gradle Plugin Development Plugin. This is a concrete example of another plugin **tailoring the dependency model**.
+- The **java-test-fixtures** plugin creates its own configuration family for test fixtures, such as testFixturesCompileOnly, testFixturesCompileOnlyApi, and testFixturesRuntimeOnly. They are **not synonymous** with the main source set's compileOnlyApi.
+- Android Gradle Plugin, Kotlin Multiplatform, Scala, or third-party plugins may have different names/variants. Always check **the documentation and configurations actually created by that plugin**, rather than blindly copying Gradle Java names to another plugin.
 
-### 4.3. Bảng theo plugin
+### 4.3. Table by Plugin
 
-| Plugin hoặc môi trường | compileOnly | runtimeOnly | compileOnlyApi | Ghi chú |
+| Plugin or Environment | compileOnly | runtimeOnly | compileOnlyApi | Notes |
 |---|---|---|---|---|
-| **java** | Có | Có | Không phải cấu hình main mặc định để dựa vào | Dùng cho Java source set; không có API/implementation separation đầy đủ của java-library |
-| **application** | Có thông qua Java Plugin | Có thông qua Java Plugin | Không phải cấu hình mặc định dùng cho ứng dụng | app có run và distribution tasks |
-| **java-library** | Có | Có | **Có** | api, implementation, compileOnlyApi tương tác với consumer compile/runtime variants |
-| **java-gradle-plugin** | Có | Có | **Có** do plugin áp dụng java-library | Gradle API thường được plugin tự thêm vào compileOnlyApi |
-| **java-test-fixtures** cùng Java plugin | Họ configuration của main theo plugin Java | Tương tự main | Có **testFixturesCompileOnlyApi** cho fixtures | Test fixtures có ABI/variant riêng |
-| **java-platform** | Không dùng cùng mô hình Java compilation thường | Không dùng cùng mô hình Java runtime thường | Không áp dụng như library source plugin | Khai báo constraints/platform theo API của platform |
-| **Plugin bên thứ ba / AGP / KMP** | Phụ thuộc plugin/variant | Phụ thuộc plugin/variant | Không suy đoán | Xem config thực tế và plugin docs |
+| **java** | Yes | Yes | Not a default main configuration to rely on | Used for Java source sets; lacks java-library's full API/implementation separation |
+| **application** | Yes via Java Plugin | Yes via Java Plugin | Not a default configuration for applications | app provides run and distribution tasks |
+| **java-library** | Yes | Yes | **Yes** | api, implementation, compileOnlyApi interact with consumer compile/runtime variants |
+| **java-gradle-plugin** | Yes | Yes | **Yes** because plugin applies java-library | Gradle API is typically added automatically to compileOnlyApi by the plugin |
+| **java-test-fixtures** with Java plugin | Main configuration family per Java plugin | Same as main | Has **testFixturesCompileOnlyApi** for fixtures | Test fixtures have their own ABI/variant |
+| **java-platform** | Does not use standard Java compilation model | Does not use standard Java runtime model | Not applicable like a library source plugin | Declares constraints/platforms via the platform API |
+| **Third-party plugins / AGP / KMP** | Plugin/variant dependent | Plugin/variant dependent | Do not guess | Check actual configurations and plugin docs |
 
-**Không đánh đồng tên giống nhau:** testFixturesCompileOnlyApi mô tả API compile-time của **fixtures**, còn compileOnlyApi mô tả main Java library. Một external plugin cũng có thể tạo configuration cùng tên nhưng semantics riêng; tra theo phiên bản đang dùng.
+**Do not equate similar names:** testFixturesCompileOnlyApi describes the compile-time API of **fixtures**, whereas compileOnlyApi describes the main Java library. An external plugin might also create a configuration with the same name but different semantics; verify against the version in use.
 
-### 4.4. api, implementation và compileOnlyApi khác nhau ra sao?
+### 4.4. How Do api, implementation, and compileOnlyApi Differ?
 
 ~~~groovy
 plugins {
@@ -276,27 +276,27 @@ dependencies {
 }
 ~~~
 
-Đây là **sơ đồ khai báo**, các project path chỉ là ví dụ giả định. Không chạy nguyên mẫu trừ khi đã include các project.
+This is a **declaration schematic**; the project paths are hypothetical examples only. Do not run it verbatim unless those projects are included.
 
-- api: được dùng cho compile và runtime của library/consumer.
-- implementation: library compile và runtime; consumer thông thường nhận runtime, không nhận compile variant của implementation.
-- compileOnlyApi: library compile + consumer compile, không đi runtime.
-- compileOnly: library compile nội bộ, không mang sang compile/runtime consumer.
-- runtimeOnly: library runtime và consumer runtime, không được dùng để compile library/consumer.
+- api: used for both compile and runtime of the library and consumer.
+- implementation: library compile and runtime; consumer normally receives runtime, not the compile variant of implementation.
+- compileOnlyApi: library compile + consumer compile, not carried to runtime.
+- compileOnly: internal library compile only, not carried to consumer compile or runtime.
+- runtimeOnly: library runtime and consumer runtime, not used to compile library or consumer.
 
-**Không biến mọi compileOnly thành compileOnlyApi.** Việc expose một dependency nội bộ làm compile classpath consumer phình to và tạo coupling không cần thiết. Chỉ dùng compileOnlyApi khi đó thật sự là **compile-time contract** của public API.
+**Do not turn every compileOnly into compileOnlyApi.** Exposing an internal dependency bloats the consumer's compile classpath and creates unnecessary coupling. Use compileOnlyApi only when it is genuinely a **compile-time contract** of the public API.
 
-## 5. Gradle variants và metadata: vì sao classpath khác nhau?
+## 5. Gradle Variants and Metadata: Why Classpaths Differ
 
-### 5.1. Ba nhóm configuration quan trọng
+### 5.1. Three Important Configuration Groups
 
-Trong Java Library Plugin, Gradle phân biệt:
+In the Java Library Plugin, Gradle distinguishes:
 
-1. **Declarable/bucket:** nơi viết dependencies { compileOnly ...; runtimeOnly ...; compileOnlyApi ... }.
-2. **Resolvable:** cấu hình được yêu cầu giải quyết thành file, ví dụ compileClasspath, runtimeClasspath, testCompileClasspath, testRuntimeClasspath.
-3. **Consumable/outgoing:** những variant project khác có thể yêu cầu, ví dụ apiElements, runtimeElements.
+1. **Declarable/bucket:** where you write dependencies { compileOnly ...; runtimeOnly ...; compileOnlyApi ... }.
+2. **Resolvable:** configurations requested to resolve into files, such as compileClasspath, runtimeClasspath, testCompileClasspath, testRuntimeClasspath.
+3. **Consumable/outgoing:** variants that other projects can request, such as apiElements, runtimeElements.
 
-Hình dung:
+Visualization:
 
 ~~~text
   Module lib:
@@ -311,15 +311,15 @@ Hình dung:
       api + implementation + runtimeOnly ---> runtimeElements
 
   Module app:
-      compileClasspath ----> chọn lib apiElements
-      runtimeClasspath ----> chọn lib runtimeElements
+      compileClasspath ----> selects lib apiElements
+      runtimeClasspath ----> selects lib runtimeElements
 ~~~
 
-Đây là sơ đồ **khái niệm**, lược bỏ artifacts/attributes, test configurations và các quan hệ extendsFrom khác. Mục tiêu là hiểu rằng compileOnlyApi đi vào **apiElements** còn runtimeOnly đi vào **runtimeElements**. Các plugin có thể thêm variant và điều kiện riêng.
+This is a **conceptual** diagram, omitting artifacts/attributes, test configurations, and other extendsFrom relationships. The goal is to understand that compileOnlyApi goes into **apiElements** while runtimeOnly goes into **runtimeElements**. Plugins can add custom variants and conditions.
 
-### 5.2. Không resolve trực tiếp bucket nếu nó không resolvable
+### 5.2. Do Not Resolve a Bucket Directly If It Is Non-Resolvable
 
-Lệnh phù hợp:
+Appropriate commands:
 
 ~~~bash
 ./gradlew :lib:dependencies --configuration compileClasspath
@@ -328,47 +328,47 @@ Lệnh phù hợp:
 ./gradlew :app:dependencies --configuration runtimeClasspath
 ~~~
 
-Có thể xem outgoing variants:
+You can inspect outgoing variants:
 
 ~~~bash
 ./gradlew :lib:outgoingVariants
 ~~~
 
-Trong bản Gradle hỗ trợ task và với plugin phù hợp, báo cáo có thể hiển thị apiElements/runtimeElements và thông tin capability/attribute/artifact. Output chính xác thay đổi theo phiên bản, không cần so khớp nguyên văn mọi dòng.
+On Gradle versions supporting the task and with the appropriate plugins, the report displays apiElements/runtimeElements along with capability, attribute, and artifact details. Exact output varies by version; do not try to match every line verbatim.
 
-Cẩn thận: Gradle có nhiều cấu hình chỉ để khai báo, không cho resolve trực tiếp. Khi chạy dependencies --configuration compileOnly, một phiên bản Gradle có thể chỉ báo những dependency **đã khai báo** hoặc nêu không thể resolve tùy API và nhiệm vụ. Để biết **classpath Java thực sự**, nhìn compileClasspath hoặc runtimeClasspath.
+Be careful: Gradle has many configurations strictly for declaration that cannot be resolved directly. When running dependencies --configuration compileOnly, a Gradle version may print only **declared** dependencies or report that it cannot be resolved depending on the API and task. To see the **actual Java classpath**, inspect compileClasspath or runtimeClasspath.
 
-### 5.3. Publish library và metadata
+### 5.3. Publishing a Library and Metadata
 
-Nếu bạn publish java-library bằng maven-publish:
+If you publish a java-library using maven-publish:
 
-- Gradle module metadata có thể biểu đạt **compile/runtime variants** chi tiết hơn, gồm sự khác biệt giữa compileOnlyApi và runtimeOnly.
-- Maven POM có mô hình scope kém chi tiết hơn Gradle Module Metadata. Không mặc định rằng mọi consumer Maven/Groovy/Kotlin/IDE đều tái tạo **chính xác** các đặc tính compileOnlyApi như Gradle project dependency.
-- Nếu API library public có type chỉ compile-only, phải xác minh artifact **đã publish** trong môi trường consumer thực tế: Gradle module metadata, POM, dependency graph và những class mà compiler/JVM cần.
-- compileOnly/compileOnlyApi **không** tự quyết định việc đóng gói các class vào JAR, và không bảo đảm shaded/relocated code; build cần cơ chế packaging riêng khi dùng shading.
+- Gradle Module Metadata can express **compile/runtime variants** in richer detail, including the distinction between compileOnlyApi and runtimeOnly.
+- Maven POM has a less granular scope model than Gradle Module Metadata. Do not assume every Maven/Groovy/Kotlin/IDE consumer reproduces compileOnlyApi behavior **identically** to a Gradle project dependency.
+- If a public library API contains compile-only types, verify the **published** artifact in an actual consumer environment: Gradle Module Metadata, POM, dependency graph, and classes required by the compiler/JVM.
+- compileOnly/compileOnlyApi **do not** automatically determine which classes get packaged into a JAR, nor do they handle shaded/relocated code; builds need dedicated packaging mechanisms when shading.
 
-Nhất là thư viện công khai cho người dùng không kiểm soát, tránh thiết kế public API phụ thuộc class chỉ có compile-time mà runtime lại thiếu nếu class có thể bị JVM cần nạp. Một annotation có **RetentionPolicy.SOURCE** trong bài lab giúp minh họa compile-time-only một cách an toàn.
+Especially for public libraries consumed by uncontrolled users, avoid designing a public API around compile-time-only classes that are missing at runtime if the JVM might need to load them. An annotation with **RetentionPolicy.SOURCE** in the lab safely illustrates compile-time-only usage.
 
-## 6. Dự án thực hành Java 17 — kiểm chứng cả ba configuration
+## 6. Java 17 Hands-On Project — Verifying All Three Configurations
 
-Bài lab được thiết kế **không cần thư viện ngoài**. Nó tạo năm subprojects trong một build để tách trách nhiệm:
+The lab is designed **without external libraries**. It creates five subprojects in a single build to separate responsibilities:
 
-- **:public-hints** tạo một annotation public dùng lúc compile, không tồn tại trong runtime annotation metadata.
-- **:internal-hints** tạo một annotation chỉ dùng trong code nội bộ của library khi compile.
-- **:runtime-provider** tạo một class chứa thông điệp được library nạp bằng reflection lúc chạy.
-- **:lib** áp dụng java-library, dùng cả compileOnlyApi, compileOnly và runtimeOnly.
-- **:app** áp dụng application, phụ thuộc project(':lib') và kiểm tra cả classpath compile lẫn runtime.
+- **:public-hints** creates a public compile-time annotation that does not exist in runtime annotation metadata.
+- **:internal-hints** creates an annotation used only internally in the library's code at compile time.
+- **:runtime-provider** creates a class holding a message loaded by the library via reflection at runtime.
+- **:lib** applies java-library and uses compileOnlyApi, compileOnly, and runtimeOnly together.
+- **:app** applies application, depends on project(':lib'), and verifies both compile and runtime classpaths.
 
-Cách chia nhiều module là **có chủ đích để nhìn thấy phạm vi**, không phải khuyến nghị mọi dự án thật cần năm module chỉ để viết hai annotation.
+Splitting into multiple modules is **deliberate to make the scopes visible**, not a recommendation that real projects need five modules just for two annotations.
 
-### 6.1. Yêu cầu và cấu trúc thư mục
+### 6.1. Requirements and Directory Structure
 
-Cần **JDK 17**, Gradle phiên bản tương thích hoặc Wrapper của dự án. Nếu chưa có Wrapper, có thể dùng một bản Gradle đã cài chạy gradle wrapper, sau đó dùng ./gradlew và commit các file Wrapper cần thiết.
+Requires **JDK 17** and a compatible Gradle version or project Wrapper. If a Wrapper is missing, you can run gradle wrapper using an installed Gradle version, then use ./gradlew and commit the necessary Wrapper files.
 
 ~~~text
 gradle-scopes-lab/
 ├── settings.gradle
-├── gradlew                     # được tạo bằng Gradle Wrapper
+├── gradlew                     # generated by Gradle Wrapper
 ├── gradlew.bat
 ├── gradle/wrapper/...
 ├── public-hints/
@@ -402,9 +402,9 @@ include(
 )
 ~~~
 
-Không cần repositories { mavenCentral() } trong bài lab vì các dependency đều là **project dependencies** đến module trong cùng build. Lần đầu chạy Gradle Wrapper vẫn có thể cần mạng để tải Gradle distribution, nhưng bản lab không yêu cầu tải external libraries.
+No repositories { mavenCentral() } block is needed in this lab because all dependencies are **project dependencies** on modules within the same build. Running the Gradle Wrapper for the first time may still require network access to download the Gradle distribution, though the lab itself requires no external library downloads.
 
-### 6.2. Module public-hints: type thuộc API biên dịch
+### 6.2. Module public-hints: Compile API Type
 
 **public-hints/build.gradle:**
 
@@ -436,9 +436,9 @@ public @interface PublicHint {
 }
 ~~~
 
-Annotation này tồn tại **khi compile**. Với RetentionPolicy.SOURCE, nó không được giữ trong .class, nên ứng dụng không cần class annotation khi chạy chỉ vì đã gắn @PublicHint trong source.
+This annotation exists **at compile time**. With RetentionPolicy.SOURCE, it is not retained in .class files, so the application does not need the annotation class at runtime merely because @PublicHint was applied in source.
 
-### 6.3. Module internal-hints: annotation nội bộ
+### 6.3. Module internal-hints: Internal Annotation
 
 **internal-hints/build.gradle:**
 
@@ -470,9 +470,9 @@ public @interface InternalHint {
 }
 ~~~
 
-Library chỉ sử dụng @InternalHint trên một private method. Người tiêu thụ library không cần annotation này trên compile classpath vì nó **không nằm trong hợp đồng public mà consumer phải biên dịch dựa vào**.
+The library uses @InternalHint only on a private method. Consumers of the library do not need this annotation on their compile classpath because it is **not part of the public contract against which consumers must compile**.
 
-### 6.4. Module runtime-provider: chỉ cần lúc chạy
+### 6.4. Module runtime-provider: Needed Only at Runtime
 
 **runtime-provider/build.gradle:**
 
@@ -503,11 +503,11 @@ public final class RuntimeBanner {
 }
 ~~~
 
-Class RuntimeBanner được nạp theo tên bằng reflection trong library để cho thấy một **runtimeOnly** module có thể được dùng mà code lib không import type của module đó khi compile.
+The RuntimeBanner class is loaded by name via reflection inside the library to demonstrate how a **runtimeOnly** module can be used without lib's code importing its type at compile time.
 
-Reflection ở đây chỉ để minh họa classpath. Dự án production nên cân nhắc **ServiceLoader + SPI**, dependency injection hoặc extension point của framework phù hợp; không biến reflection với hardcoded class names thành kiến trúc mặc định.
+Reflection is used here solely to illustrate classpaths. Production projects should consider **ServiceLoader + SPI**, dependency injection, or appropriate framework extension points; do not make reflection with hardcoded class names a default architecture.
 
-### 6.5. Module lib: cấu hình ba phạm vi
+### 6.5. Module lib: Configuring All Three Scopes
 
 **lib/build.gradle:**
 
@@ -529,11 +529,11 @@ dependencies {
 }
 ~~~
 
-Đọc từng dòng:
+Reading line by line:
 
-1. compileOnlyApi public-hints → lib compile được @PublicHint; **app cũng nhận annotation ở compileClasspath** vì app biên dịch chống lại API của lib.
-2. compileOnly internal-hints → lib compile được @InternalHint; **app không được tự cấp** annotation nội bộ qua compile variant.
-3. runtimeOnly runtime-provider → lib và app runtime có RuntimeBanner; **lib/app compileClasspath không chứa nó** chỉ do khai báo runtimeOnly.
+1. compileOnlyApi public-hints → lib compiles @PublicHint; **app also receives the annotation on compileClasspath** because app compiles against lib's API.
+2. compileOnly internal-hints → lib compiles @InternalHint; **app is not automatically given** the internal annotation via the compile variant.
+3. runtimeOnly runtime-provider → lib and app runtimes include RuntimeBanner; **lib/app compileClasspaths do not contain it** solely from the runtimeOnly declaration.
 
 **lib/src/main/java/demo/lib/Facade.java:**
 
@@ -568,15 +568,15 @@ public final class Facade {
 }
 ~~~
 
-**Cơ chế cụ thể:**
+**Specific mechanics:**
 
-- Import PublicHint và InternalHint khiến compiler của lib phải nhìn thấy cả hai module khi **compile**.
-- Hai annotation dùng SOURCE retention; code chạy không cần nạp type annotation.
-- Facade **không import** demo.runtime.RuntimeBanner. Nó tra tên class tại runtime bằng Class.forName và gọi method tĩnh message.
-- Nếu thiếu :runtime-provider trong runtimeClasspath, reflection tạo ClassNotFoundException, được gói thành IllegalStateException rõ nghĩa.
-- Đây là ví dụ cố ý sử dụng runtime-only discovery; nếu code thay bằng lời gọi trực tiếp RuntimeBanner.message() trong lib, compiler sẽ không thấy type từ runtimeOnly và báo lỗi. Khi code cần type lúc compile, phải chọn một configuration cấp type vào compileClasspath.
+- Importing PublicHint and InternalHint requires lib's compiler to see both modules at **compile time**.
+- Both annotations use SOURCE retention; running code does not need to load annotation types.
+- Facade **does not import** demo.runtime.RuntimeBanner. It looks up the class name at runtime using Class.forName and invokes the static method message.
+- If :runtime-provider is missing from runtimeClasspath, reflection throws ClassNotFoundException, which is wrapped into a clear IllegalStateException.
+- This example intentionally uses runtime-only discovery; if the code were changed to call RuntimeBanner.message() directly in lib, the compiler would not see the type from runtimeOnly and would report an error. Whenever code needs a type at compile time, choose a configuration that supplies it to compileClasspath.
 
-### 6.6. Module app: consumer compile API và chạy runtime provider
+### 6.6. Module app: Consuming the Compile API and Running the Runtime Provider
 
 **app/build.gradle:**
 
@@ -620,16 +620,16 @@ public final class Main {
 }
 ~~~
 
-**Điểm chứng minh:**
+**Points demonstrated:**
 
-- App **không** khai báo trực tiếp project(':public-hints') mà vẫn **compile được import PublicHint**, do compileOnlyApi trong lib cung cấp annotation cho consumer compile.
-- App không import InternalHint hoặc RuntimeBanner; chúng không thuộc compile API được expose.
-- App chạy Facade.display(), khi ấy **runtimeClasspath** có :runtime-provider qua runtimeOnly của lib.
-- @PublicHint có SOURCE retention, nên app runtime không cần mang theo public-hints.
+- App **does not** declare project(':public-hints') directly, yet still **compiles with import PublicHint**, because compileOnlyApi in lib provides the annotation for consumer compilation.
+- App does not import InternalHint or RuntimeBanner; they are not part of the exposed compile API.
+- App runs Facade.display(), at which point **runtimeClasspath** contains :runtime-provider via lib's runtimeOnly.
+- @PublicHint has SOURCE retention, so app's runtime does not need to carry public-hints.
 
-**Lưu ý thiết kế ứng dụng thật:** Ví dụ cố ý cho app sử dụng annotation transitive để chứng minh compileOnlyApi. Nếu app chủ động dùng type của public-hints cho logic riêng (không chỉ là API contract của lib), nên khai báo dependency trực tiếp để tránh accidental coupling vào dependency transitive.
+**Note on real application design:** The example intentionally lets app use the annotation transitively to demonstrate compileOnlyApi. If app actively uses types from public-hints for its own logic (rather than merely as part of lib's API contract), declare the dependency directly to avoid accidental coupling to a transitive dependency.
 
-### 6.7. Chạy lần đầu và kiểm tra stdout
+### 6.7. First Run and Checking stdout
 
 Linux/macOS:
 
@@ -643,26 +643,26 @@ Windows PowerShell:
 .\gradlew.bat :app:run --quiet
 ~~~
 
-Nếu chưa có Wrapper, tạo Wrapper bằng Gradle đã cài hoặc tạm dùng gradle :app:run --quiet trong môi trường phù hợp. Với tất cả file đúng path, JDK 17/toolchain sẵn có và bản Gradle tương thích, **đầu ra của Main.main** là:
+If a Wrapper does not yet exist, create one with an installed Gradle or temporarily use gradle :app:run --quiet in a suitable environment. With all files at the proper paths, JDK 17/toolchain available, and a compatible Gradle version, **the output of Main.main** is:
 
 ~~~text
 annotation=compile-only API
 status=active
 ~~~
 
-Giải thích theo đường đi:
+Tracing the path:
 
-1. App được compile với PublicHint nhờ :lib compileOnlyApi.
-2. JVM chạy App không cần PublicHint vì annotation đã bị loại khỏi .class.
-3. App gọi Facade.display().
-4. Facade tìm demo.runtime.RuntimeBanner ở **runtimeClasspath**, do :lib runtimeOnly kéo vào.
-5. Method message() trả "active"; prefix() trả "status=", nên dòng thứ hai là "status=active".
+1. App compiles with PublicHint thanks to :lib compileOnlyApi.
+2. The JVM running App does not need PublicHint because the annotation was stripped from .class files.
+3. App calls Facade.display().
+4. Facade locates demo.runtime.RuntimeBanner on **runtimeClasspath**, brought in by :lib runtimeOnly.
+5. Method message() returns "active"; prefix() returns "status=", so the second line is "status=active".
 
-Đây là stdout do Java app in ra, không bao gồm log Gradle/daemon hoặc thông tin máy. Không đặt một thứ tự task tùy tiện làm expected log vì Gradle quyết định theo task graph.
+This is stdout printed by the Java app, excluding Gradle/daemon logs or host details. Do not treat an arbitrary task execution order as expected log output, since Gradle determines order from the task graph.
 
-### 6.8. Xem compileClasspath và runtimeClasspath của từng project
+### 6.8. Inspecting compileClasspath and runtimeClasspath per Project
 
-Chạy:
+Run:
 
 ~~~bash
 ./gradlew :lib:dependencies --configuration compileClasspath
@@ -671,24 +671,24 @@ Chạy:
 ./gradlew :app:dependencies --configuration runtimeClasspath
 ~~~
 
-Kỳ vọng **theo ý nghĩa cấu hình**, không cần đối chiếu y hệt cách Gradle in cây:
+Expectations **by configuration semantics**, without needing to match Gradle's tree-printing formatting character for character:
 
-| Classpath được resolve | :public-hints | :internal-hints | :runtime-provider | :lib |
+| Resolved Classpath | :public-hints | :internal-hints | :runtime-provider | :lib |
 |---|---|---|---|---|
-| **:lib:compileClasspath** | Có | Có | Không | Bản thân lib, không là project dependency vào chính mình |
-| **:lib:runtimeClasspath** | Không | Không | Có | Output của lib do Java plugin kết hợp khi chạy |
-| **:app:compileClasspath** | Có | Không | Không | Có |
-| **:app:runtimeClasspath** | Không | Không | Có | Có |
+| **:lib:compileClasspath** | Yes | Yes | No | lib itself, not as a project dependency on itself |
+| **:lib:runtimeClasspath** | No | No | Yes | lib's outputs combined by Java plugin at runtime |
+| **:app:compileClasspath** | Yes | No | No | Yes |
+| **:app:runtimeClasspath** | No | No | Yes | Yes |
 
-Hàng :lib:runtimeClasspath nói về **external/project dependencies trong configuration**, không có nghĩa Gradle luôn in chính output classes của lib như một nhánh phụ thuộc tới chính nó. Table chỉ mô tả nguồn và nơi sử dụng.
+The :lib:runtimeClasspath row refers to **external/project dependencies in the configuration** and does not mean Gradle always prints lib's own output classes as a dependency branch to itself. The table merely describes sources and where they are used.
 
-**Không chạy dependencies --configuration compileOnly rồi kết luận** rằng đó là compile classpath đầy đủ. Hãy chọn compileClasspath/runtimeClasspath khi điều tra compiler/JVM.
+**Do not run dependencies --configuration compileOnly and conclude** that it shows the complete compile classpath. Always choose compileClasspath/runtimeClasspath when investigating the compiler or JVM.
 
-### 6.9. Thử làm hỏng cấu hình có kiểm soát để tự chứng minh
+### 6.9. Controlled Breakage Experiments to Prove It Yourself
 
-Thử từng tình huống một trong bản copy của bài lab; khôi phục lại trước khi thử tiếp.
+Try each scenario one by one in a copy of the lab; restore before trying the next.
 
-**Thí nghiệm A — đổi compileOnlyApi thành compileOnly trong lib:**
+**Experiment A — change compileOnlyApi to compileOnly in lib:**
 
 ~~~groovy
 dependencies {
@@ -698,12 +698,12 @@ dependencies {
 }
 ~~~
 
-- :lib:compileJava vẫn có đủ hai annotation nên có thể thành công.
-- :app:compileJava **không còn nhận PublicHint** từ compile variant của lib, vì app chỉ khai báo dependency project(':lib').
-- App.java vẫn import demo.hints.PublicHint và annotate @PublicHint → compiler báo package/type không tìm thấy.
-- Khôi phục compileOnlyApi để app compile lại. Đây là bằng chứng rõ nhất cho sự khác biệt compileOnlyApi vs compileOnly.
+- :lib:compileJava still has both annotations and can succeed.
+- :app:compileJava **no longer receives PublicHint** from lib's compile variant, because app only declares a dependency on project(':lib').
+- Main.java still imports demo.hints.PublicHint and annotates with @PublicHint → the compiler reports a missing package/type.
+- Restore compileOnlyApi so app compiles again. This is the clearest proof of compileOnlyApi vs. compileOnly.
 
-**Thí nghiệm B — bỏ runtimeOnly provider:**
+**Experiment B — remove the runtimeOnly provider:**
 
 ~~~groovy
 dependencies {
@@ -712,12 +712,12 @@ dependencies {
 }
 ~~~
 
-- :lib:compileJava và :app:compileJava vẫn có thể thành công.
-- Khi :app:run gọi Facade.display(), Class.forName không tìm được RuntimeBanner.
-- Kết quả là Java exception có nguyên nhân ClassNotFoundException; **đó là thiếu dependency ở runtime**, không phải compile error.
-- Khôi phục runtimeOnly project(':runtime-provider') để chương trình in status=active.
+- :lib:compileJava and :app:compileJava can still succeed.
+- When :app:run calls Facade.display(), Class.forName fails to find RuntimeBanner.
+- The result is a Java exception caused by ClassNotFoundException; **this is a missing runtime dependency**, not a compile error.
+- Restore runtimeOnly project(':runtime-provider') so the program prints status=active.
 
-**Thí nghiệm C — đổi runtimeOnly thành compileOnly:**
+**Experiment C — change runtimeOnly to compileOnly:**
 
 ~~~groovy
 dependencies {
@@ -727,11 +727,11 @@ dependencies {
 }
 ~~~
 
-- :lib compileClasspath có thêm RuntimeBanner, nhưng code không cần type này khi compile.
-- :app runtimeClasspath lại **thiếu runtime provider**, nên chương trình lỗi khi reflection.
-- Chỉ đổi tên configuration mà không xét nhu cầu classpath có thể khiến build compile thành công nhưng runtime hỏng.
+- :lib compileClasspath gains RuntimeBanner, even though the code does not need this type at compile time.
+- :app runtimeClasspath now **lacks the runtime provider**, so the program fails during reflection.
+- Changing only the configuration name without considering classpath needs can leave a build compiling while breaking runtime.
 
-**Thí nghiệm D — chuyển runtimeOnly thành implementation:**
+**Experiment D — change runtimeOnly to implementation:**
 
 ~~~groovy
 dependencies {
@@ -741,13 +741,13 @@ dependencies {
 }
 ~~~
 
-- Library compileClasspath nay chứa runtime-provider dù code chỉ nạp qua reflection.
-- :app runtimeClasspath vẫn có runtime-provider qua implementation của lib.
-- Chương trình có thể tiếp tục chạy, nhưng compile classpath của lib **rộng hơn cần thiết**. Dùng runtimeOnly sẽ diễn đạt ý định tốt hơn.
+- The library's compileClasspath now contains runtime-provider even though the code only loads it via reflection.
+- :app runtimeClasspath still receives runtime-provider through lib's implementation.
+- The program can continue to run, but lib's compile classpath is **wider than necessary**. Using runtimeOnly expresses intent more accurately.
 
-### 6.10. Nếu dự án dùng external module thì sao?
+### 6.10. What If the Project Uses External Modules?
 
-Cả ba configuration không bắt buộc dùng project dependency. Sau khi khai báo repository, có thể dùng module notation:
+All three configurations do not require project dependencies. Once a repository is declared, you can use module notation:
 
 ~~~groovy
 repositories {
@@ -760,7 +760,7 @@ dependencies {
 }
 ~~~
 
-Đây chỉ là ví dụ **cú pháp**, những tọa độ com.example không được bảo đảm tồn tại. Với library:
+This is only a **syntax** example; the com.example coordinates are not guaranteed to exist. For the library:
 
 ~~~groovy
 plugins {
@@ -772,13 +772,13 @@ dependencies {
 }
 ~~~
 
-Đó là dạng chạy được trong lab vì subproject đã include. Cơ chế compile vs runtime được quyết định bởi **configuration**, không phải dependency là external module hay project.
+That form works in the lab because the subproject is included. Compile vs. runtime mechanics are determined by the **configuration**, not whether the dependency is an external module or a project.
 
-## 7. Những tình huống chọn configuration theo nhu cầu
+## 7. Scenarios for Choosing a Configuration by Need
 
-### 7.1. Thư viện annotation compile-time nội bộ
+### 7.1. Internal Compile-Time Annotation Library
 
-Nếu lib dùng một annotation chỉ để linter/compiler phân tích trong private implementation và consumer không cần biết nó:
+If lib uses an annotation solely for linter/compiler analysis in private implementation and consumers do not need to know about it:
 
 ~~~groovy
 dependencies {
@@ -786,11 +786,11 @@ dependencies {
 }
 ~~~
 
-Cần compile, không cần runtime, không export → compileOnly.
+Needed at compile time, not at runtime, not exported → compileOnly.
 
-### 7.2. Annotation trong API compile-time của Java library
+### 7.2. Annotation in a Java Library's Compile-Time API
 
-Nếu library công khai một annotation chỉ phục vụ compiler, và consumer cần biết annotation đó khi compile chống lại library:
+If a library exposes a compiler-only annotation and consumers must see that annotation when compiling against the library:
 
 ~~~groovy
 plugins {
@@ -802,11 +802,11 @@ dependencies {
 }
 ~~~
 
-Cần library compile + consumer compile, không cần runtime → compileOnlyApi. Chỉ dùng khi type thực sự không cần lúc chạy.
+Needed for library compile + consumer compile, not needed at runtime → compileOnlyApi. Use only when the type genuinely is not needed at runtime.
 
-### 7.3. JDBC driver / logging binding chỉ được tìm ở runtime
+### 7.3. JDBC Driver / Logging Binding Discovered Only at Runtime
 
-Ví dụ ý tưởng:
+Conceptual example:
 
 ~~~groovy
 dependencies {
@@ -814,25 +814,25 @@ dependencies {
 }
 ~~~
 
-Nếu source dùng SLF4J API trực tiếp, nó cũng phải có slf4j-api trên compile classpath thông qua dependency phù hợp. Runtime binding chỉ là phần implementation được phát hiện lúc chạy.
+If source uses the SLF4J API directly, it must also have slf4j-api on the compile classpath via an appropriate dependency. The runtime binding is only the implementation discovered at runtime.
 
-### 7.4. API được runtime environment cung cấp
+### 7.4. API Provided by the Runtime Environment
 
-Nếu compile against một Servlet API do container cung cấp, compileOnly có thể phù hợp. Nhưng nếu public API của một Java library expose các servlet types và consumer phải compile dựa trên chúng, có thể cần compileOnlyApi để consumer thấy type. Cần **xác nhận container thực sự cung cấp đúng binary version lúc chạy**, đặc biệt khi library được dùng bên ngoài container.
+If compiling against a container-provided Servlet API, compileOnly can be appropriate. However, if a Java library's public API exposes servlet types and consumers must compile against them, compileOnlyApi may be needed so consumers see those types. You must **confirm that the container actually supplies the right binary version at runtime**, especially if the library is used outside a container.
 
-### 7.5. Một library cần dependency cả compile lẫn runtime
+### 7.5. A Library Needs a Dependency at Both Compile Time and Runtime
 
-Nếu code gọi trực tiếp class lúc compile và vẫn cần class đó khi thực thi, implementation hoặc api mới là lựa chọn đúng tùy type có nằm trong public API hay không. Không tự chia mọi thư viện thành một cặp compileOnly + runtimeOnly; cách đó dễ mất nhất quán version và tạo quan hệ metadata không cần thiết.
+If code calls classes directly at compile time and still needs those classes at execution time, implementation or api is the right choice depending on whether types appear in the public API. Do not manually split every library into a compileOnly + runtimeOnly pair; doing so risks version inconsistencies and creates unnecessary metadata relationships.
 
-### 7.6. Một project application nhưng muốn dùng compileOnlyApi
+### 7.6. An Application Project That Wants to Use compileOnlyApi
 
-Nếu app chỉ được build thành executable và không publish API cho consumer Java, compileOnlyApi thường **không có vai trò phù hợp**. Khi app thực sự cũng là một library được module khác compile chống lại, hãy thiết kế module thư viện riêng với java-library và đưa API dependency vào đúng module, không ép mọi app plugin phải có compileOnlyApi.
+If an app is built only as an executable and publishes no API for Java consumers, compileOnlyApi normally **has no meaningful role**. When an app is actually also a library that other modules compile against, design a separate library module with java-library and place API dependencies in the right module instead of forcing compileOnlyApi onto every app plugin.
 
-## 8. Test source set và test fixtures: các scope khác tên
+## 8. Test Source Sets and Test Fixtures: Configurations with Different Names
 
-### 8.1. Main khác test
+### 8.1. Main vs. Test
 
-Các configuration dành cho **main** không đồng nghĩa với configuration dành cho **test**:
+Configurations for **main** are not synonymous with configurations for **test**:
 
 ~~~groovy
 plugins {
@@ -848,13 +848,13 @@ dependencies {
 }
 ~~~
 
-Các tọa độ trong đoạn này minh họa cú pháp, không được xác nhận tồn tại. Nếu test code trực tiếp import annotation type, hãy cấu hình nó trong testCompileOnly hoặc testImplementation theo nhu cầu. Nếu test cần provider runtime, hãy khai báo testRuntimeOnly khi phù hợp.
+The coordinates in this snippet illustrate syntax and are not verified to exist. If test code directly imports an annotation type, configure it in testCompileOnly or testImplementation as needed. If tests need a runtime provider, declare testRuntimeOnly when appropriate.
 
-**Không mặc định** test source set luôn nhìn thấy mọi dependency compileOnly của main như một phần public API. Kiểm tra testCompileClasspath/testRuntimeClasspath thực tế. Test fixtures cũng có classpath/variant độc lập và có thể được xuất bản cho consumer khác.
+**Do not assume** the test source set always sees every compileOnly dependency of main as part of the public API. Inspect the actual testCompileClasspath/testRuntimeClasspath. Test fixtures also have independent classpaths/variants and can be published to other consumers.
 
-### 8.2. Plugin java-test-fixtures
+### 8.2. The java-test-fixtures Plugin
 
-Ví dụ:
+Example:
 
 ~~~groovy
 plugins {
@@ -869,29 +869,29 @@ dependencies {
 }
 ~~~
 
-Các project paths trong đoạn này là **giả định**, không thuộc bài lab chạy được.
+The project paths in this snippet are **hypothetical**, not part of the runnable lab.
 
-- **testFixturesCompileOnlyApi** cung cấp type compile-only cho test fixtures và consumer compile chống lại fixtures.
-- **testFixturesCompileOnly** chỉ phục vụ compile implementation của fixtures.
-- **testFixturesRuntimeOnly** bổ sung dependency cần lúc chạy fixtures.
-- Consumer nhận test fixtures qua notation như testImplementation(testFixtures(project(':lib'))) theo plugin Java Test Fixtures; khi đó Gradle chọn đúng fixtures variant, không phải mặc định main API variant.
+- **testFixturesCompileOnlyApi** provides compile-only types for test fixtures and consumers compiling against fixtures.
+- **testFixturesCompileOnly** serves only to compile the fixtures implementation.
+- **testFixturesRuntimeOnly** adds dependencies needed when executing fixtures.
+- Consumers receive test fixtures via notation like testImplementation(testFixtures(project(':lib'))) under the Java Test Fixtures plugin; Gradle then selects the fixtures variant rather than the default main API variant.
 
 ### 8.3. Java Gradle Plugin Development Plugin
 
-Khi viết plugin Gradle bằng java-gradle-plugin, Gradle tự áp dụng java-library và thường bổ sung gradleApi() vào compileOnlyApi. Ý nghĩa là plugin implementation cần biên dịch chống lại Gradle API, và consumer plugin có ngữ cảnh API tương ứng; Gradle runtime cung cấp Gradle API. **Không xóa/sửa ngẫu nhiên cấu hình đó** chỉ vì thấy một dependency "compileOnlyApi" không được đóng gói vào JAR.
+When authoring a Gradle plugin with java-gradle-plugin, Gradle automatically applies java-library and typically adds gradleApi() to compileOnlyApi. This means the plugin implementation must compile against the Gradle API, and plugin consumers get the corresponding API context; the Gradle runtime supplies the Gradle API. **Do not randomly delete or alter that configuration** just because you see a "compileOnlyApi" dependency not being packaged into the JAR.
 
-## 9. Quan hệ với Java Module System (JPMS)
+## 9. Relationship to the Java Module System (JPMS)
 
-Trong Java 9+, module-info.java có các directive biểu thị dependency lúc compile và runtime. Gradle Java Library documentation chỉ ra ánh xạ khái niệm:
+In Java 9+, module-info.java uses directives expressing compile and runtime dependencies. Gradle's Java Library documentation points out the conceptual mapping:
 
-| Java module directive | Gradle configuration |
+| Java Module Directive | Gradle Configuration |
 |---|---|
 | requires some.module | implementation |
 | requires transitive some.module | api |
 | requires static some.module | compileOnly |
 | requires static transitive some.module | compileOnlyApi |
 
-Ví dụ **minh họa JPMS**, không phải cấu trúc của bài lab classpath ở mục 6:
+An **illustrative JPMS** example, not part of the classpath lab structure in section 6:
 
 ~~~java
 module com.example.library {
@@ -899,13 +899,13 @@ module com.example.library {
 }
 ~~~
 
-Cần module thực sự có tên module hợp lệ và Gradle dependency configuration tương ứng. Không chỉ viết module-info.java mà quên dependency trong build.gradle; Gradle hiện không tự bảo đảm hai nơi luôn đồng bộ.
+The module must genuinely have a valid module name and a corresponding Gradle dependency configuration. Do not just write module-info.java and forget the dependency in build.gradle; Gradle does not currently keep the two places synchronized automatically.
 
-**Cẩn thận:** JPMS có quy tắc module resolution/class loading riêng. Cấu hình Gradle chỉ quyết định classpath/module path theo model; việc một type có thể bị JVM nạp khi runtime hay không vẫn phụ thuộc Java bytecode, module descriptors và code thực tế.
+**Caution:** JPMS has its own module resolution and class-loading rules. Gradle configuration determines the classpath/module path according to its model; whether a type can be loaded by the JVM at runtime still depends on Java bytecode, module descriptors, and actual code.
 
-## 10. Kiểm tra và chẩn đoán đúng chỗ
+## 10. Inspecting and Diagnosing in the Right Place
 
-### 10.1. Lệnh dùng thường xuyên
+### 10.1. Frequently Used Commands
 
 ~~~bash
 ./gradlew :lib:dependencies --configuration compileClasspath
@@ -916,171 +916,171 @@ Cần module thực sự có tên module hợp lệ và Gradle dependency config
 ./gradlew :app:run --stacktrace
 ~~~
 
-- Dùng **dependencies** để xem dependency graph đã resolve của một configuration.
-- Dùng **--info** khi cần biết Gradle chọn task/cache/classpath thế nào.
-- Dùng **--stacktrace** để xem nguyên nhân lỗi build; nếu lỗi ứng dụng, đọc exception của JVM và root cause như ClassNotFoundException.
-- Khi external module xuất hiện nhiều version, dùng dependencyInsight trên đúng **resolvable configuration**.
-- Với dependency project, dùng ./gradlew projects để biết tên/path nào được settings.gradle include.
+- Use **dependencies** to inspect the resolved dependency graph of a configuration.
+- Use **--info** when you need to see how Gradle selects tasks, caches, and classpaths.
+- Use **--stacktrace** to inspect build error causes; for application errors, read the JVM exception and root cause such as ClassNotFoundException.
+- When an external module appears with multiple versions, run dependencyInsight on the right **resolvable configuration**.
+- For project dependencies, run ./gradlew projects to see which names/paths are included by settings.gradle.
 
-### 10.2. Compile thành công không chứng minh runtime thành công
+### 10.2. Compile Success Does Not Prove Runtime Success
 
-Một custom Java main có thể compile khi mọi type mà compiler cần đã có, nhưng chạy lỗi vì một thư viện chỉ nằm trong compileOnly. Gradle không tự "chuyển" compileOnly sang runtime để chữa lỗi.
+A custom Java main may compile when every type needed by the compiler is present, yet fail at runtime because a library was placed only in compileOnly. Gradle does not automatically "promote" compileOnly to runtime to fix the error.
 
-Ngược lại, runtimeOnly có thể đủ cho ServiceLoader/reflection, nhưng sẽ không giúp một source file đang import trực tiếp class implementation compile thành công.
+Conversely, runtimeOnly may suffice for ServiceLoader or reflection, but it will not allow a source file directly importing an implementation class to compile.
 
-Với compileOnlyApi, cần kiểm tra **consumer compileClasspath**: nếu nó thiếu type public annotation/API, vấn đề nằm ở plugin/library API variant hoặc dependency declaration, không phải runtimeOnly.
+For compileOnlyApi, inspect **consumer compileClasspath**: if it lacks a public annotation or API type, the issue lies in the plugin, the library API variant, or the dependency declaration, not in runtimeOnly.
 
-### 10.3. Runtime được cung cấp bên ngoài Gradle
+### 10.3. Runtime Provided Outside Gradle
 
-Một container, application server hoặc một launcher khác có thể cung cấp những class mà Gradle runtimeClasspath không liệt kê. Đó là cấu hình môi trường, không phải bảo đảm của compileOnlyApi. Hãy tài liệu hóa runtime contract và kiểm chứng thật trên môi trường đích, tránh “chạy được trên máy tôi” vì classpath ngẫu nhiên có thêm JAR.
+A container, application server, or custom launcher may provide classes that Gradle's runtimeClasspath does not list. That is an environment configuration, not a guarantee of compileOnlyApi. Document the runtime contract and verify on the real target environment, avoiding "works on my machine" surprises from stray JARs on the classpath.
 
-## 11. Những lỗi thường gặp và hướng sửa
+## 11. Common Errors and How to Fix Them
 
-### Lỗi 1 — Could not find method compileOnlyApi() ...
+### Error 1 — Could not find method compileOnlyApi() ...
 
-**Khả năng cao:** Project chỉ dùng plugin java/application mà chưa áp dụng java-library, hoặc một plugin khác không định nghĩa configuration đó.
+**Most likely:** The project only uses the java or application plugin without applying java-library, or another plugin does not define that configuration.
 
-**Cách sửa:** Xác minh plugin đang áp dụng tại đúng project. Nếu đây là library public, áp dụng java-library để dùng compileOnlyApi. Nếu chỉ là ứng dụng, xem compileOnly có đáp ứng nhu cầu không. Không tự tạo configuration cùng tên và nghĩ semantics của java-library sẽ tự xuất hiện.
+**Fix:** Verify which plugin is applied to that specific project. If it is a public library, apply java-library to use compileOnlyApi. If it is only an application, check whether compileOnly meets the need. Do not manually create a configuration with the same name expecting java-library semantics to appear automatically.
 
-### Lỗi 2 — ClassNotFoundException sau khi dùng compileOnly
+### Error 2 — ClassNotFoundException After Using compileOnly
 
-**Nguyên nhân:** Class thực sự cần runtime nhưng bạn chỉ cấp nó khi compile.
+**Cause:** The class is actually needed at runtime, yet you only provided it at compile time.
 
-**Cách sửa:** Nếu app sở hữu implementation, chuyển sang implementation hoặc api theo public API. Nếu môi trường ngoài chịu trách nhiệm cung cấp class, kiểm tra container/launcher và binary version; nếu chỉ cần provider runtime, cấu hình runtimeOnly phù hợp.
+**Fix:** If the app owns the implementation, switch to implementation or api according to the public API. If an external environment is responsible for supplying the class, check the container/launcher and binary version; if only a runtime provider is needed, configure runtimeOnly appropriately.
 
-### Lỗi 3 — Java compiler không thấy implementation từ runtimeOnly
+### Error 3 — Java Compiler Does Not See Implementation from runtimeOnly
 
-**Nguyên nhân:** runtimeOnly không có trong compileClasspath.
+**Cause:** runtimeOnly is not on compileClasspath.
 
-**Cách sửa:** Đưa type dùng trực tiếp vào compile classpath qua implementation hoặc api tùy hợp đồng. Nếu mục đích là reflection/ServiceLoader, source nên chỉ tham chiếu API/contract phù hợp khi compile và để implementation vào runtimeOnly.
+**Fix:** Move directly used types onto the compile classpath via implementation or api depending on the contract. If reflection or ServiceLoader is intended, source should reference only the appropriate API/contract at compile time while keeping the implementation in runtimeOnly.
 
-### Lỗi 4 — Consumer không import được annotation mà library dùng
+### Error 4 — Consumer Cannot Import an Annotation Used by the Library
 
-**Nguyên nhân:** Library khai báo annotation trong compileOnly, không phải compileOnlyApi, trong khi annotation là một phần API compile-time mà consumer cần.
+**Cause:** The library declared the annotation in compileOnly rather than compileOnlyApi, even though the annotation is part of the compile-time API needed by consumers.
 
-**Cách sửa:** Nếu library thật sự expose annotation/compile-time type, dùng java-library + compileOnlyApi. Nếu consumer chỉ tự chọn dùng annotation mà không liên quan hợp đồng của library, khai báo dependency trực tiếp tại consumer.
+**Fix:** If the library genuinely exposes the annotation or compile-time type, use java-library + compileOnlyApi. If the consumer merely chooses to use the annotation on its own unrelated to the library's contract, declare the dependency directly in the consumer.
 
-### Lỗi 5 — Dùng compileOnlyApi nhưng runtime cần type
+### Error 5 — Using compileOnlyApi When Runtime Needs the Type
 
-**Nguyên nhân:** Một class/interface/annotation được phản chiếu lúc runtime hoặc có binary linkage cần type đó, nhưng bạn chỉ cấp compile-only.
+**Cause:** A class, interface, or annotation is inspected via reflection at runtime or requires binary linkage, yet was provided only at compile time.
 
-**Cách sửa:** Đánh giá lại runtime contract: nếu cần class ở runtime, dùng api hoặc một runtime dependency/provider được quản lý phù hợp. Một annotation có RetentionPolicy.RUNTIME thường có thể cần type annotation ở runtime khi reflection hoặc framework xử lý nó.
+**Fix:** Re-evaluate the runtime contract: if the class is needed at runtime, use api or a properly managed runtime dependency/provider. Annotations with RetentionPolicy.RUNTIME often require the annotation type at runtime when reflection or a framework processes them.
 
-### Lỗi 6 — Annotation processor không chạy
+### Error 6 — Annotation Processor Does Not Run
 
-**Nguyên nhân:** Thêm dependency vào compileOnly nhưng quên annotationProcessor, hoặc plugin tương ứng không nhận processor.
+**Cause:** Added the dependency to compileOnly but forgot annotationProcessor, or the plugin does not pick up the processor.
 
-**Cách sửa:** Đọc hướng dẫn của thư viện processor, khai báo annotationProcessor và compileOnly/test equivalents đúng scope. Bài lab dùng SOURCE marker **không có processor**, nên không cần annotationProcessor.
+**Fix:** Read the processor library's documentation and declare annotationProcessor and compileOnly/test equivalents in the right scopes. The lab uses a SOURCE marker **without a processor**, so annotationProcessor is not needed.
 
-### Lỗi 7 — Test thất bại dù main compile thành công
+### Error 7 — Tests Fail Even Though Main Compiles Successfully
 
-**Nguyên nhân:** Test source set có classpath riêng. Một dependency chỉ compileOnly trong main chưa chắc hiện diện ở test compile/runtime; hoặc một provider cần lúc test không được thêm testRuntimeOnly.
+**Cause:** The test source set has its own classpaths. A compileOnly dependency in main is not automatically present in test compile or runtime; or a provider needed for tests was not added to testRuntimeOnly.
 
-**Cách sửa:** Xem testCompileClasspath/testRuntimeClasspath và khai báo testCompileOnly/testImplementation/testRuntimeOnly/annotationProcessor phù hợp, không đổi bừa toàn bộ dependency main thành implementation.
+**Fix:** Inspect testCompileClasspath/testRuntimeClasspath and declare testCompileOnly/testImplementation/testRuntimeOnly/annotationProcessor appropriately instead of blindly changing every main dependency to implementation.
 
-### Lỗi 8 — Published library hoạt động khác khi consumer dùng Maven
+### Error 8 — Published Library Behaves Differently for Maven Consumers
 
-**Nguyên nhân:** Maven POM không diễn đạt Gradle variants đầy đủ như Gradle Module Metadata.
+**Cause:** Maven POM cannot express Gradle variants as fully as Gradle Module Metadata.
 
-**Cách sửa:** Kiểm tra publication metadata (bao gồm Gradle Module Metadata khi có), scope Maven được tạo và thử build consumer thật. Chỉ dựa vào source build.gradle của library có thể chưa đủ để kết luận consumer Maven nhận đúng compileOnlyApi.
+**Fix:** Inspect published metadata (including Gradle Module Metadata when available), the generated Maven scopes, and test building a real consumer. Relying only on the library's build.gradle is insufficient to conclude Maven consumers receive compileOnlyApi identically.
 
-### Lỗi 9 — Tên configuration đổi khi chuyển plugin
+### Error 9 — Configuration Names Change When Switching Plugins
 
-**Nguyên nhân:** Plugin java, java-library, java-test-fixtures, Android, Kotlin Multiplatform có những source sets/variants khác nhau.
+**Cause:** java, java-library, java-test-fixtures, Android, and Kotlin Multiplatform define different source sets and variants.
 
-**Cách sửa:** Kiểm tra docs, các configuration do plugin tạo và resolved classpaths. Không coi compileOnlyApi là tên mọi plugin phải hỗ trợ.
+**Fix:** Check the documentation, plugin-created configurations, and resolved classpaths. Do not treat compileOnlyApi as a name every plugin must support.
 
-### Lỗi 10 — Dùng api thay compileOnlyApi để chữa lỗi compile
+### Error 10 — Using api Instead of compileOnlyApi to Fix Compile Errors
 
-**Nguyên nhân:** api cũng expose dependency ở runtime; có thể làm classpath lớn hơn và đưa thư viện không cần thiết vào runtime.
+**Cause:** api also exposes the dependency at runtime, potentially enlarging the classpath and introducing unnecessary libraries at runtime.
 
-**Cách sửa:** Nếu type cần cả compile và runtime, dùng api. Nếu chỉ compile của library và consumer, dùng compileOnlyApi. Nếu chỉ module hiện tại compile, dùng compileOnly.
+**Fix:** If the type is needed at both compile time and runtime, use api. If needed only for library and consumer compilation, use compileOnlyApi. If needed only for compiling the current module, use compileOnly.
 
-### Lỗi 11 — Tưởng JAR đã chứa runtimeOnly dependency
+### Error 11 — Assuming the JAR Already Bundles runtimeOnly Dependencies
 
-**Nguyên nhân:** Task jar mặc định của Java plugin đóng gói classes/resources của module, không tự tạo fat JAR chứa mọi dependency runtimeOnly.
+**Cause:** The Java plugin's default jar task packages the module's classes and resources; it does not build a fat JAR containing every runtimeOnly dependency.
 
-**Cách sửa:** Dùng application distribution, launcher/classpath hoặc packaging/plugin thích hợp. Việc dependency có trên runtimeClasspath của task run không tự bảo đảm JAR độc lập được phân phối có kèm thư viện.
+**Fix:** Use an application distribution, launcher/classpath, or an appropriate packaging plugin. Having a dependency on the run task's runtimeClasspath does not guarantee a standalone distributed JAR includes that library.
 
-### Lỗi 12 — Phân biệt sai dependency type và configuration
+### Error 12 — Confusing Dependency Type with Configuration
 
-**Nguyên nhân:** Cho rằng compileOnly chỉ dùng cho external Maven hoặc runtimeOnly chỉ dùng với JAR local.
+**Cause:** Believing compileOnly is only for external Maven modules or runtimeOnly is only for local JARs.
 
-**Cách sửa:** Cả ba configuration có thể khai báo external module, project dependency hoặc file dependency theo API plugin. Chọn **source** rồi chọn **scope** dựa trên nhu cầu compile/runtime; hai trục độc lập.
+**Fix:** All three configurations can declare external modules, project dependencies, or file dependencies per plugin API. Choose the **source** and then choose the **scope** based on compile/runtime needs; the two axes are independent.
 
-## 12. Checklist trước khi merge thay đổi dependencies
+## 12. Checklist Before Merging Dependency Changes
 
-1. Module hiện tại đang là **Java application hay Java library**? Plugin có tạo compileOnlyApi không?
-2. Type của dependency có thật sự được compiler của **module hiện tại** dùng?
-3. Consumer module có cần type đó để compile public API không?
-4. JVM lúc chạy có cần class hoặc annotation đó tồn tại không?
-5. Nếu dependency được cấp bởi runtime environment, môi trường nào cung cấp, version nào và được kiểm thử ở đâu?
-6. Có dùng Java annotation processor cần configuration riêng không?
-7. Có code import trực tiếp class chỉ được khai báo runtimeOnly không?
-8. compileClasspath/runtimeClasspath đã được kiểm tra đúng project chưa?
-9. Với library, apiElements/runtimeElements có mang đúng dependency cho consumer không?
-10. Với test fixtures, đã dùng testFixturesCompileOnlyApi hay nhầm compileOnlyApi của main?
-11. Với library publish, metadata Gradle/Maven đã được kiểm tra bằng consumer độc lập chưa?
-12. Có bị đưa dependency nội bộ vào API compile classpath của consumer một cách vô ý không?
-13. Có đảm bảo Gradle Wrapper/JDK phù hợp và các module project đã include trong settings.gradle không?
-14. Kết quả chạy có tái lập trên môi trường CI sạch mà không dựa vào classpath hoặc JAR thủ công của máy cá nhân không?
+1. Is the current module a **Java application or a Java library**? Does the plugin create compileOnlyApi?
+2. Is the dependency's type genuinely used by the **current module's** compiler?
+3. Do consumer modules need that type to compile against the public API?
+4. Does the JVM need that class or annotation to exist at runtime?
+5. If the dependency is provided by the runtime environment, which environment provides it, which version, and where is it tested?
+6. Is a Java annotation processor used that requires its own configuration?
+7. Does any code directly import a class declared only as runtimeOnly?
+8. Have compileClasspath and runtimeClasspath been inspected on the right project?
+9. For libraries, do apiElements and runtimeElements carry the right dependencies for consumers?
+10. For test fixtures, was testFixturesCompileOnlyApi used instead of confusing it with main's compileOnlyApi?
+11. For published libraries, has Gradle/Maven metadata been verified with an independent consumer?
+12. Has an internal dependency accidentally been exposed onto the consumer's API compile classpath?
+13. Are the right Gradle Wrapper/JDK in place and are all project modules included in settings.gradle?
+14. Is the build reproducible in a clean CI environment without relying on personal machine classpaths or manual JARs?
 
-## 13. Bài tập tự kiểm tra
+## 13. Self-Check Exercises
 
-**Bài 1.** Một annotation SOURCE chỉ được library dùng trên private method. Chọn compileOnly, runtimeOnly hay compileOnlyApi?
+**Exercise 1.** A SOURCE annotation is used by a library only on a private method. Choose compileOnly, runtimeOnly, or compileOnlyApi?
 
-**Bài 2.** Một annotation SOURCE nằm trong public contract của library; consumer phải nhìn thấy annotation type để compile code dùng API. Chọn gì và cần plugin nào?
+**Exercise 2.** A SOURCE annotation is part of the library's public contract; consumers must see the annotation type to compile code using the API. What should you choose and which plugin is required?
 
-**Bài 3.** Một logging provider chỉ được framework nạp bằng ServiceLoader lúc chạy. Source compile dựa vào một logging API khác. Provider nên nằm ở configuration nào?
+**Exercise 3.** A logging provider is loaded only by a framework via ServiceLoader at runtime. Source code compiles against a separate logging API. Which configuration should the provider use?
 
-**Bài 4.** Trong java-library, lib có compileOnly project(':hints'). App phụ thuộc project(':lib') và trực tiếp import :hints. App có chắc compile không? Sửa thế nào nếu đây là public compile-time API?
+**Exercise 4.** In java-library, lib has compileOnly project(':hints'). App depends on project(':lib') and directly imports :hints. Is app guaranteed to compile? How do you fix it if this is a public compile-time API?
 
-**Bài 5.** Nếu library dùng compileOnlyApi project(':annotations') nhưng annotation lại được framework đọc bằng reflection ở runtime, có chắc runtime sẽ tìm thấy type không?
+**Exercise 5.** If a library uses compileOnlyApi project(':annotations') yet the annotation is read by a framework via reflection at runtime, is the runtime guaranteed to find the type?
 
-**Bài 6.** Tại sao ứng dụng Java dùng runtimeOnly driver mà vẫn compile thành công khi source chỉ dùng java.sql.DriverManager?
+**Exercise 6.** Why does a Java application using a runtimeOnly driver still compile successfully when source only uses java.sql.DriverManager?
 
-**Bài 7.** Trong lab, đổi lib runtimeOnly project(':runtime-provider') thành compileOnly project(':runtime-provider'). Vì sao app compile vẫn được nhưng run lỗi?
+**Exercise 7.** In the lab, change lib's runtimeOnly project(':runtime-provider') to compileOnly project(':runtime-provider'). Why does app still compile while run fails?
 
-**Bài 8.** Nếu lib có implementation project(':internal') và app có implementation project(':lib'), vì sao app compile không nên dựa vào class thuộc :internal trong mô hình java-library?
+**Exercise 8.** If lib has implementation project(':internal') and app has implementation project(':lib'), why shouldn't app compilation rely on classes in :internal under the java-library model?
 
-**Bài 9.** Plugin java-test-fixtures tạo config nào tương đương compileOnlyApi cho API của fixtures?
+**Exercise 9.** Which configuration created by the java-test-fixtures plugin corresponds to compileOnlyApi for the fixtures' API?
 
-**Bài 10.** Có nên dùng compileOnlyApi trong app chỉ vì app dùng một annotation compile-time nội bộ? Vì sao?
+**Exercise 10.** Should you use compileOnlyApi in an app solely because the app uses an internal compile-time annotation? Why or why not?
 
-**Bài 11.** Một thư viện cần Lombok để compiler sinh getter. Chỉ dùng compileOnly có đủ không? Cần kiểm tra configuration nào khác?
+**Exercise 11.** A library needs Lombok so the compiler generates getters. Is compileOnly alone sufficient? What other configuration should be checked?
 
-**Bài 12.** Vì sao chạy ./gradlew dependencies --configuration runtimeClasspath chưa đủ để hiểu một lỗi ở app:compileJava?
+**Exercise 12.** Why is running ./gradlew dependencies --configuration runtimeClasspath insufficient to diagnose an error in app:compileJava?
 
-**Bài 13.** JPMS requires static transitive tương ứng với configuration nào trong Java Library Plugin?
+**Exercise 13.** Which configuration in the Java Library Plugin corresponds to JPMS requires static transitive?
 
-**Bài 14.** Một dependency compile-time public API chỉ có qua Gradle Module Metadata. Có nên mặc định consumer Maven POM-only sẽ nhận chính xác cùng variants không?
+**Exercise 14.** A compile-time public API dependency is modeled only through Gradle Module Metadata. Should you assume a Maven POM-only consumer receives the exact same variants?
 
-### Đáp án gợi ý
+### Suggested Answers
 
-1. **compileOnly**; module hiện tại cần lúc compile, consumer và runtime không cần.
-2. **compileOnlyApi**, với **java-library** hoặc plugin tạo đúng configuration/variants đó.
-3. **runtimeOnly** cho provider; API mà code import trực tiếp cần dependency compile thích hợp.
-4. **Không**. compileOnly không expose cho consumer; dùng compileOnlyApi nếu đó là hợp đồng compile-time của library, hoặc app khai báo dependency trực tiếp khi app chủ động dùng annotation.
-5. **Không**. compileOnlyApi không cung cấp runtime; nếu framework cần type, phải có runtime contract/dependency phù hợp.
-6. java.sql là API JDK, driver implementation có thể được tìm/nạp ở runtime; không cần import trực tiếp driver khi compile.
-7. Class được lib nạp bằng Class.forName chỉ có qua runtimeOnly; compileOnly không được chuyển sang app runtime.
-8. implementation được coi là chi tiết nội bộ và không lộ ra consumer compile classpath như api; app nên khai báo trực tiếp dependency nó sử dụng.
+1. **compileOnly**; the current module needs it at compile time, while consumers and runtime do not.
+2. **compileOnlyApi**, with **java-library** or a plugin creating that configuration and its variants.
+3. **runtimeOnly** for the provider; the API imported directly by source needs an appropriate compile dependency.
+4. **No**. compileOnly does not expose to consumers; use compileOnlyApi if it is the library's compile-time contract, or have app declare the dependency directly if app uses the annotation independently.
+5. **No**. compileOnlyApi does not supply runtime; if the framework needs the type, an appropriate runtime contract/dependency must exist.
+6. java.sql is part of the JDK API, and the driver implementation can be discovered/loaded at runtime; there is no need to import the driver directly at compile time.
+7. The class loaded by lib via Class.forName is present only via runtimeOnly; compileOnly is not carried into app's runtime.
+8. implementation is treated as internal and is not exposed on the consumer compile classpath like api; app should declare dependencies it uses directly.
 9. **testFixturesCompileOnlyApi**.
-10. Thường **không**; dùng compileOnly là đủ cho annotation nội bộ của app, không phải API được module khác compile chống lại.
-11. Thường **không đủ**; processor cần có trên **annotationProcessor** theo tài liệu thư viện, còn annotation type cần compileOnly nếu phù hợp.
-12. Một lỗi compile cần xem **compileClasspath**, không chỉ runtimeClasspath. Hai scope có thể chứa tập dependency khác nhau.
+10. Usually **no**; compileOnly is sufficient for an app's internal annotations, as it is not an API compiled against by other modules.
+11. Usually **insufficient**; the processor must be on **annotationProcessor** per the library's documentation, while the annotation type goes on compileOnly if appropriate.
+12. A compile error requires inspecting **compileClasspath**, not just runtimeClasspath. The two scopes can hold different sets of dependencies.
 13. **compileOnlyApi**.
-14. **Không**. Cần thử published metadata và behavior của consumer thực tế, nhất là vì POM không có cùng mô hình variants với Gradle Module Metadata.
+14. **No**. Test published metadata and real consumer behavior, especially since POMs do not share the same variant model as Gradle Module Metadata.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
-- [Gradle User Manual — Java Library Plugin](https://docs.gradle.org/current/userguide/java_library_plugin.html): api, implementation, compileOnly, runtimeOnly, compileOnlyApi, outgoing variants và JPMS.
+- [Gradle User Manual — Java Library Plugin](https://docs.gradle.org/current/userguide/java_library_plugin.html): api, implementation, compileOnly, runtimeOnly, compileOnlyApi, outgoing variants, and JPMS.
 - [Gradle User Manual — Java Plugin](https://docs.gradle.org/current/userguide/java_plugin.html): source sets, compile/runtime/test configurations.
-- [Gradle User Manual — Dependency Configurations](https://docs.gradle.org/current/userguide/dependency_configurations.html): vai trò declarable, resolvable, consumable và ý nghĩa configuration.
-- [Gradle User Manual — Creating Dependency Configurations](https://docs.gradle.org/current/userguide/declaring_configurations.html): những configuration do Java/Java Library plugins tạo.
-- [Gradle User Manual — Java Test Fixtures Plugin](https://docs.gradle.org/current/userguide/java_test_fixtures_plugin.html): testFixturesCompileOnly, testFixturesCompileOnlyApi và testFixturesRuntimeOnly.
-- [Gradle User Manual — Gradle Plugin Development Plugin](https://docs.gradle.org/current/userguide/java_gradle_plugin.html): plugin tự áp dụng java-library và sử dụng compileOnlyApi cho Gradle API.
-- [Gradle User Manual — Viewing and Debugging Dependencies](https://docs.gradle.org/current/userguide/viewing_debugging_dependencies.html): dependencies, dependencyInsight và resolved graphs.
-- [Gradle User Manual — Java Module System](https://docs.gradle.org/current/userguide/java_library_plugin.html#sec:java_library_modular): ánh xạ requires static / requires static transitive.
+- [Gradle User Manual — Dependency Configurations](https://docs.gradle.org/current/userguide/dependency_configurations.html): declarable, resolvable, consumable roles and configuration semantics.
+- [Gradle User Manual — Creating Dependency Configurations](https://docs.gradle.org/current/userguide/declaring_configurations.html): configurations created by Java/Java Library plugins.
+- [Gradle User Manual — Java Test Fixtures Plugin](https://docs.gradle.org/current/userguide/java_test_fixtures_plugin.html): testFixturesCompileOnly, testFixturesCompileOnlyApi, and testFixturesRuntimeOnly.
+- [Gradle User Manual — Gradle Plugin Development Plugin](https://docs.gradle.org/current/userguide/java_gradle_plugin.html): plugin automatically applying java-library and using compileOnlyApi for the Gradle API.
+- [Gradle User Manual — Viewing and Debugging Dependencies](https://docs.gradle.org/current/userguide/viewing_debugging_dependencies.html): dependencies, dependencyInsight, and resolved graphs.
+- [Gradle User Manual — Java Module System](https://docs.gradle.org/current/userguide/java_library_plugin.html#sec:java_library_modular): mapping requires static / requires static transitive.
 
-**Ghi nhớ:** **compileOnly** đưa dependency vào compile classpath của module hiện tại, không cung cấp runtime hoặc API compile cho consumer; **runtimeOnly** đưa dependency vào runtime classpath của module và consumer theo variant phù hợp; **compileOnlyApi** là compile-only được **expose tới consumer compile** bởi mô hình Java Library Plugin, nhưng **không đưa vào runtime**. Muốn chọn đúng phải xác định plugin, ai compile, ai chạy và có cần public API type hay không.
+**Takeaway:** **compileOnly** places a dependency on the current module's compile classpath without supplying it to runtime or consumer compilation; **runtimeOnly** places a dependency on the module's and consumer's runtime classpaths via the appropriate variant; **compileOnlyApi** is compile-only **exposed to consumer compilation** by the Java Library Plugin model, yet **omitted from runtime**. Choosing correctly requires identifying the plugin, who compiles, who runs, and whether a public API type is involved.

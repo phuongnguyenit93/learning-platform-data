@@ -1,110 +1,110 @@
-# Authorization denial behavior: hành vi khi từ chối phân quyền
+# Authorization denial behavior: behavior when denying authorization
 
-## 1. Từ chối phải là một kết quả nghiệp vụ rõ ràng
+## 1. Denial must be an explicit business outcome
 
-Một người không có quyền duyệt gửi yêu cầu phê duyệt đề nghị chi trả. API trả `403`, nhưng trước khi kiểm tra quyền, ứng dụng đã lưu trạng thái `APPROVED` hoặc phát một thông điệp để worker chi tiền.
+A user without approval rights sends a request to approve a payout proposal. The API returns `403`, yet before checking permissions, the application already saved state `APPROVED` or emitted a message instructing a worker to disburse funds.
 
-Về giao diện, request đã thất bại. Về nghiệp vụ, hành động trái phép vẫn xảy ra. Đây không phải là một lần từ chối thành công.
+To the UI, the request failed. To the business, the unauthorized action still occurred. This is not a successful denial.
 
-**Authorization denial behavior** là tập hành vi mà hệ thống phải thực hiện khi chủ thể không được phép làm một hành động, hoặc khi hệ thống chưa thể xác lập đủ điều kiện để cho phép hành động đó.
+**Authorization denial behavior** is the set of behaviors a system must execute when a subject is not permitted to perform an action, or when the system cannot yet establish sufficient conditions to allow that action.
 
-Một hợp đồng từ chối cần bao phủ ít nhất:
+A denial contract must cover at least:
 
-- Không ghi nhận chuyển trạng thái hoặc quyết định nghiệp vụ trái phép.
-- Không phát sinh tác động bên ngoài hay thông điệp cho phép tác động đó.
-- Không tiết lộ dữ liệu mà người gọi chưa được quyền biết.
-- Không tự chuyển sang đường thực thi có quyền rộng hơn để hoàn thành request.
-- Trả kết quả phù hợp để client biết có cần đăng nhập, sửa yêu cầu, chờ dịch vụ hay dừng thao tác.
-- Ghi nhận đủ dấu vết để vận hành và điều tra theo chính sách của hệ thống.
+- Recording no unauthorized state transition or business decision.
+- Emitting no external effect or message authorizing such an effect.
+- Disclosing no data the caller is not permitted to know.
+- Never falling back to a higher-privileged execution path to complete the request.
+- Returning an appropriate outcome so the client knows whether to authenticate, fix the request, wait for a service, or stop.
+- Recording sufficient trace data for operations and investigation per system policy.
 
-Trong bảo vệ logic nghiệp vụ, kiểm tra quyền và hành vi sau khi kiểm tra phải được xem là một cơ chế thống nhất. Một biểu thức phân quyền đúng vẫn có thể bị vô hiệu nếu nhánh từ chối lưu dữ liệu một phần, nuốt exception hoặc tiếp tục xử lý ở background.
+In business logic security, permission checks and post-check behavior must be treated as one unified mechanism. An accurate authorization expression can still be defeated if the denial branch partially persists data, swallows exceptions, or keeps running in the background.
 
-## 2. Phân biệt bị từ chối với chưa đánh giá được
+## 2. Distinguishing denied from unable to evaluate
 
-Không phải mọi kết quả khác `PERMIT` đều có cùng nguyên nhân.
+Not every non-`PERMIT` result shares the same cause.
 
-| Kết quả đánh giá | Ý nghĩa | Hành vi với hành động đang xin phép |
+| Evaluation result | Meaning | Behavior toward requested action |
 |---|---|---|
-| `PERMIT` | Các điều kiện phân quyền bắt buộc đã được xác lập theo policy | Có thể tiếp tục kiểm tra và thực hiện nghiệp vụ |
-| `DENY` | Có căn cứ xác định chủ thể không được phép | Không thực hiện hành động |
-| `NOT_APPLICABLE` | Không có quy tắc áp dụng hoặc không tìm được đường cho phép theo thiết kế | Mặc định không thực hiện; ghi nhận vấn đề cấu hình nếu cần |
-| `INDETERMINATE` | Không thể kết luận vì thiếu thuộc tính bắt buộc, lỗi nguồn quyền hoặc lỗi đánh giá | Không thực hiện; xử lý như trạng thái chưa đủ căn cứ cho phép |
+| `PERMIT` | Mandatory authorization conditions established per policy | May proceed with business checks and execution |
+| `DENY` | Grounded basis confirming the subject is not allowed | Do not execute the action |
+| `NOT_APPLICABLE` | No applicable rule or no allow path found per design | Do not execute by default; log configuration issue if needed |
+| `INDETERMINATE` | Cannot conclude due to missing mandatory attributes, authority source error, or evaluation error | Do not execute; handle as insufficient basis to permit |
 
-Tên enum có thể khác. Điều quan trọng là không biến “không thấy lý do cấm” thành “được phép”.
+Enum names may vary. What matters is never turning “saw no reason to forbid” into “permitted”.
 
-### 2.1. Fail closed là không cho hành động đi qua khi chưa đủ căn cứ
+### 2.1. Fail closed means blocking the action without sufficient basis
 
-Ví dụ kho quyền timeout trong lúc duyệt:
+For example, the permission store times out during approval:
 
 ```text
-Sai:
-    không đọc được role → dùng role mặc định APPROVER → tiếp tục
+Wrong:
+    cannot read role → use default role APPROVER → proceed
 
-Đúng:
-    không đọc được điều kiện bắt buộc → không duyệt
-    → trả lỗi dịch vụ phù hợp và ghi nhận nguyên nhân
+Right:
+    cannot read required condition → do not approve
+    → return appropriate service error and record cause
 ```
 
-Fail closed không có nghĩa mọi lỗi đều trả `403`. Người thực sự không có quyền và người chưa được đánh giá vì dependency lỗi cần được phân biệt trong vận hành và thường cả ở hợp đồng API.
+Fail closed does not mean returning `403` for every error. Someone genuinely lacking permission and someone unevaluated due to a dependency failure must be distinguished operationally and usually in the API contract as well.
 
-Một lỗi lập trình ngoài dự kiến cũng phải không dẫn tới hành động trái phép, nhưng không nên được ghi giả thành một quyết định policy bình thường. Hệ thống có thể trả lỗi nội bộ, rollback và cảnh báo theo cơ chế xử lý lỗi của mình.
+An unexpected programming bug must also never lead to an unauthorized action, yet it should not be disguised as a normal policy decision. The system may return an internal error, roll back, and alert according to its error-handling design.
 
-### 2.2. Quy tắc kết hợp policy phải được định nghĩa rõ
+### 2.2. Policy combining rules must be explicitly defined
 
-Giả sử một rule cho người quản lý duyệt, trong khi rule khác cấm tự duyệt. Nếu ghép bằng `isManager || isOwner`, người lập có thể vượt điều kiện cấm bằng một nhánh cho phép quá rộng.
+Suppose one rule allows managers to approve while another forbids self-approval. Combining them with `isManager || isOwner` lets the creator bypass the prohibition via an overly broad allow branch.
 
-Cần định nghĩa cách kết hợp: quyền hành động, phạm vi đối tượng và các điều kiện cấm bắt buộc phải cùng được tôn trọng. Nếu chọn cơ chế ưu tiên deny, hãy thực thi và kiểm thử đúng cơ chế đó.
+Define combination semantics explicitly: action capability, object scope, and mandatory prohibitions must all be respected together. If choosing deny-overrides, enforce and test that exact behavior.
 
-Ngoại lệ nghiệp vụ, nếu có, phải là quy tắc có điều kiện và dấu vết riêng. Không coi lỗi tải policy, không có rule hoặc timeout là một loại ngoại lệ cho phép mặc định.
+Business exceptions, if any, must be conditional rules with their own audit trail. Never treat policy-load errors, missing rules, or timeouts as a default allow exception.
 
-## 3. Từ chối trên đúng danh tính, đối tượng và snapshot
+## 3. Denying on the right identity, object, and snapshot
 
-Một quyết định phân quyền thường phụ thuộc:
+An authorization decision typically depends on:
 
 ```text
-chủ thể + tenant + hành động + đối tượng
-+ trạng thái + thuộc tính nghiệp vụ + ngữ cảnh quyền
+subject + tenant + action + object
++ state + business attributes + permission context
 ```
 
-Nếu dữ liệu đầu vào không đáng tin, cả nhánh allow lẫn deny đều có thể sai. Máy chủ cần tự xác định danh tính từ cơ chế xác thực, kiểm tra tenant được sử dụng và nạp đối tượng từ nguồn có thẩm quyền.
+If input data is untrusted, both allow and deny branches can be wrong. The server must establish identity from authentication mechanisms, verify the active tenant, and load the object from authoritative sources.
 
-Không lấy `role`, `actorId`, `approvedBy`, `fromState` hoặc `tenantId` tự khai trong body làm bằng chứng cho phép. Một ID xuất hiện trong URL cũng chỉ xác định mục tiêu request, không chứng minh quyền trên mục tiêu đó.
+Never accept self-declared `role`, `actorId`, `approvedBy`, `fromState`, or `tenantId` in the body as proof of permission. An ID appearing in the URL also only identifies the request target, never proving rights over that target.
 
-### 3.1. Không đủ dữ liệu không được hiểu là không có xung đột
+### 3.1. Missing data must not be interpreted as absence of conflict
 
-Các ví dụ nguy hiểm:
+Dangerous examples:
 
-- Không tải được người khởi xướng nên kết luận người gọi không phải người lập.
-- Không phân giải được danh tính tài khoản phụ nên coi hai account là hai người độc lập.
-- Không đọc được quan hệ ủy quyền nên dùng quyền của service gọi thay.
-- Không tìm thấy cấu hình hạn mức nên đặt hạn mức vô hạn.
+- Failing to load the initiator and concluding the caller is not the creator.
+- Failing to resolve linked secondary accounts and treating two accounts as independent people.
+- Failing to read delegation relationships and falling back to the calling service's permissions.
+- Failing to find limit configuration and assuming an infinite limit.
 
-Nếu thuộc tính là điều kiện bắt buộc, thiếu nó phải chặn hành động hoặc đi vào quy trình xử lý riêng được cấp quyền. Không dùng giá trị mặc định làm mở rộng quyền.
+If an attribute is a mandatory condition, lacking it must block the action or enter a separate authorized handling workflow. Never use default values that expand permissions.
 
-### 3.2. Kiểm tra cấu trúc khác với tiết lộ quy tắc của đối tượng
+### 3.2. Structural checks differ from disclosing object rules
 
-Có thể từ chối JSON sai cú pháp hoặc request quá lớn trước khi nạp đối tượng. Nhưng các thông báo như “hồ sơ đã được giám đốc X duyệt”, “tổng tiền vượt hạn mức Y” hoặc “đang ở trạng thái chờ thanh toán” có thể làm lộ dữ liệu.
+Malformed JSON or oversized requests can be rejected before loading the object. However, messages like “record already approved by director X”, “total exceeds limit Y”, or “currently awaiting payout” can leak data.
 
-Chỉ trả các chi tiết gắn với đối tượng sau khi đã xác lập người gọi được quyền nhận thông tin tương ứng. Việc một request không hợp lệ không tự cho phép tiết lộ nội dung của mục tiêu.
+Return object-attached details only after establishing the caller is permitted to receive that information. An invalid request does not grant permission to disclose target contents.
 
-## 4. Hợp đồng HTTP và thông báo cho client
+## 4. HTTP contract and client messaging
 
-Mã HTTP cần phản ánh loại kết quả, đồng thời không thay thế kiểm soát nghiệp vụ.
+HTTP status codes should reflect the outcome category without replacing business controls.
 
-| Tình huống | Mã thường dùng | Ý nghĩa đối với client |
+| Situation | Common code | Meaning for client |
 |---|---|---|
-| Chưa có danh tính hợp lệ hoặc credential không hợp lệ | `401` | Cần xác thực theo cơ chế được API hỗ trợ |
-| Đã xác thực nhưng thiếu quyền cho hành động/đối tượng | `403` | Không tự động tiếp tục hành động bằng request hiện tại |
-| Không tồn tại, hoặc ứng dụng chọn che sự tồn tại ngoài phạm vi | `404` | Không cung cấp thông tin về đối tượng cho người gọi đó |
-| Có quyền nhưng trạng thái hoặc version không còn phù hợp | `409` | Cần xử lý xung đột theo hợp đồng; có thể phải đọc lại dữ liệu |
-| Đầu vào sai cấu trúc hoặc không đạt quy tắc dữ liệu | `400` hoặc `422` | Sửa nội dung theo hợp đồng API |
-| Nguồn phân quyền bắt buộc tạm thời không khả dụng | `503` hoặc mã lỗi dependency phù hợp thiết kế | Chưa thể xử lý; không có nghĩa được phép bỏ kiểm tra |
+| No valid identity or invalid credentials | `401` | Must authenticate via API-supported mechanism |
+| Authenticated but lacking permission for action/object | `403` | Do not automatically continue action with current request |
+| Nonexistent, or application conceals out-of-scope existence | `404` | Provides no object information to that caller |
+| Permitted, yet state or version no longer matches | `409` | Handle conflict per contract; may need to re-read data |
+| Malformed structure or failed data rules | `400` or `422` | Fix payload per API contract |
+| Mandatory authorization source temporarily unavailable | `503` or design-appropriate dependency error code | Cannot process yet; never implies skipping checks |
 
-Với `401`, phản hồi cần phù hợp cơ chế xác thực đang dùng, bao gồm challenge cần thiết của giao thức. Không dùng việc đổi sang `401` như cách khiến client đăng nhập lại vô hạn khi nguyên nhân thực tế là thiếu phạm vi quyền.
+For `401`, responses must align with the authentication scheme in use, including protocol-required challenges. Never switch to `401` and force clients into infinite re-login loops when the true cause is lacking permission scope.
 
-### 4.1. Thông báo ổn định nhưng không làm lộ policy nội bộ
+### 4.1. Stable messages without leaking internal policy
 
-Một response cho người được phép biết sự tồn tại của hồ sơ có thể là:
+A response for someone allowed to know the record exists might be:
 
 ```http
 HTTP/1.1 403 Forbidden
@@ -113,52 +113,52 @@ Cache-Control: no-store
 
 {
   "code": "ACTION_NOT_ALLOWED",
-  "message": "Bạn không được phép thực hiện thao tác này.",
+  "message": "You are not permitted to perform this operation.",
   "correlationId": "req-8f21"
 }
 ```
 
-Log nội bộ có thể ghi nguyên nhân cụ thể như không tự duyệt, ngoài phòng ban hoặc quyền đã bị thu hồi. Client chỉ nhận mức chi tiết mà chính sách tiết lộ cho phép.
+Internal logs can record specific reasons such as self-approval prohibited, out of department, or permission revoked. Clients receive only the detail level allowed by disclosure policy.
 
-Không trả stack trace, truy vấn, biểu thức policy, danh sách role nội bộ, token hoặc thông tin người khác để giải thích một lần từ chối.
+Never return stack traces, queries, policy expressions, internal role lists, tokens, or other users' details to explain a denial.
 
-### 4.2. Không báo thành công giả cho lệnh bị cấm
+### 4.2. Never report fake success for forbidden commands
 
-Với một lệnh duyệt đơn lẻ, trả `200` cùng dữ liệu trống rồi âm thầm không làm gì thường khiến client hiểu sai là đã thành công. Cũng không trả “đã đưa vào hàng đợi” nếu hệ thống đã biết người gọi không được phép và không có hành động xếp hàng hợp lệ nào theo hợp đồng.
+For a single approval command, returning `200` with empty data while silently doing nothing often misleads clients into thinking it succeeded. Also never return “queued” when the system already knows the caller is unauthorized and no valid queued action exists per contract.
 
-Điều này khác với API danh sách chỉ trả các đối tượng người gọi được xem: một danh sách rỗng có thể là kết quả thành công đúng nghĩa. Batch có kết quả từng phần cũng có thể dùng envelope thành công với outcome từng phần tử rõ ràng. Hợp đồng phải phân biệt truy vấn hợp lệ với hành động bị từ chối.
+This differs from list APIs returning only objects the caller may view: an empty list can be a genuine success outcome. Batches with partial results can also use a success envelope with explicit per-item outcomes. Contracts must separate valid queries from denied actions.
 
-## 5. Không làm lộ sự tồn tại hoặc dữ liệu qua nhánh từ chối
+## 5. Never leak existence or data through denial branches
 
-### 5.1. Chọn nhất quán giữa 403 và 404
+### 5.1. Choose consistently between 403 and 404
 
-Nếu người gọi được biết hồ sơ tồn tại nhưng không được duyệt, `403` có thể phù hợp. Nếu họ không được biết sự tồn tại, ứng dụng có thể trả `404` giống trường hợp không tìm thấy trong phạm vi được phép.
+If the caller is permitted to know the record exists yet cannot approve it, `403` may fit. If they must not know it exists, the app may return `404` identically to not-found within permitted scope.
 
-Khi chọn che sự tồn tại, cần xem cả:
+When choosing to conceal existence, also inspect:
 
-- Mã lỗi và cấu trúc body.
-- Tên, số tiền, owner hoặc trạng thái vô tình xuất hiện trong message.
-- Header, link và dữ liệu debug.
-- Endpoint khác như tìm kiếm, đếm số lượng, tải tệp hoặc truy vấn trạng thái.
-- Khác biệt về thời gian hoặc kích thước phản hồi có thể bị khai thác trong phạm vi thực tế.
+- Error codes and body structure.
+- Names, amounts, owners, or states accidentally appearing in messages.
+- Headers, links, and debug payloads.
+- Other endpoints like search, counts, file downloads, or status queries.
+- Timing or response-size differences exploitable in practical settings.
 
-Đổi riêng status thành `404` không bảo đảm loại bỏ mọi kênh suy đoán. Hãy giảm khác biệt không cần thiết và kiểm thử các đường rò rỉ có ý nghĩa; không mặc định cần thêm độ trễ cố định vào mọi request.
+Changing only the status code to `404` does not guarantee eliminating all inference channels. Reduce unnecessary differences and test meaningful leakage paths; do not blindly add fixed delays to every request by default.
 
-### 5.2. Cache phản hồi và cache quyết định
+### 5.2. Response caching and decision caching
 
-Response có nội dung nhạy cảm hoặc phụ thuộc người gọi không được vô tình dùng chung giữa các chủ thể. `Cache-Control: no-store` là một lựa chọn phù hợp cho nhiều phản hồi nhạy cảm; nếu chủ động cache, phải có phân vùng và cơ chế vô hiệu hóa đúng hợp đồng.
+Responses with sensitive or caller-dependent content must never be accidentally shared across subjects. `Cache-Control: no-store` fits many sensitive responses; if caching intentionally, partition and invalidate strictly per contract.
 
-Một `404` được tạo để che hồ sơ với người A cũng không nên trở thành câu trả lời dùng chung cho người B vốn có quyền xem. Tương tự, không dùng response thành công cũ của B để trả cho A.
+A `404` generated to hide a record from user A must not become a shared response served to user B who has read rights. Likewise, never serve B's prior success response to A.
 
-Cache quyết định phân quyền là vấn đề khác. Key chỉ có `resourceId` là không đủ: thường còn cần chủ thể, tenant, hành động và các phiên bản/thuộc tính liên quan. Cache deny quá lâu có thể tiếp tục chặn sau khi đã cấp quyền; cache permit quá lâu có thể cho phép sau khi thu hồi.
+Authorization decision caching is a separate concern. Keying only by `resourceId` is insufficient: subject, tenant, action, and relevant versions/attributes are usually also needed. Caching denies too long can keep blocking after access is granted; caching permits too long can keep allowing after revocation.
 
-Nếu dùng cache, cần xác định độ trễ chấp nhận, điều kiện hết hiệu lực và các hành động không được dùng quyết định cũ. Không dùng cache như fallback cho phép không giới hạn khi nguồn quyền lỗi.
+If caching, define acceptable staleness, invalidation conditions, and actions prohibited from using stale decisions. Never use cache as an unbounded allow fallback when the authority source fails.
 
-## 6. Bảo đảm không có thay đổi nghiệp vụ trái phép
+## 6. Ensuring no unauthorized business mutations occur
 
-### 6.1. Kiểm tra trước tác động, bảo vệ đến lúc commit
+### 6.1. Check before effects, protect until commit
 
-Trình tự cơ bản của một lệnh mới là:
+The basic sequence of a new command is:
 
 ```mermaid
 flowchart TD
@@ -173,11 +173,11 @@ flowchart TD
     H --> I
 ```
 
-Sơ đồ nhấn mạnh quan hệ logic. Cách triển khai audit có thể khác, nhưng nhánh không cho phép không được rơi tiếp vào cập nhật.
+The diagram emphasizes logical relationships. Audit implementation may vary, yet non-permit branches must never fall through into updates.
 
-### 6.2. Minh họa Java cho lệnh duyệt
+### 6.2. Java illustration for an approval command
 
-Ví dụ sau dùng các dependency do ứng dụng triển khai và giả định transaction rollback khi callback kết thúc bằng exception. Đây là mã minh họa hợp đồng, không phải ứng dụng hoàn chỉnh.
+The following example uses application-implemented dependencies and assumes transactions roll back when the callback exits with an exception. This is contract-illustration code, not a complete application.
 
 ```java
 enum DecisionKind {
@@ -230,245 +230,245 @@ ApprovalReceipt approve(UUID requestId, ApproveCommand command) {
 }
 ```
 
-Các điều kiện của ví dụ:
+Conditions of the example:
 
-- `actor.tenantId()` thuộc ngữ cảnh tenant đã được xác minh.
-- `authorization.evaluate` dùng dữ liệu quyền và quan hệ đối tượng đáng tin; lỗi dependency dự kiến có thể được biểu diễn bằng `INDETERMINATE`.
-- Exception ngoài dự kiến vẫn làm transaction thất bại; không có nhánh bắt lỗi rồi trả permit.
-- `markApproved` ràng buộc trạng thái nguồn, version và basis đã kiểm tra, đồng thời phải kiểm tra số dòng cập nhật.
-- Các ghi thành công bắt buộc ở cùng transaction; không có ghi `APPROVED` trong transaction riêng trước bước phân quyền.
-- Lớp xử lý lỗi phía ngoài transaction chuyển `AccessDenied` hoặc lỗi dịch vụ thành response phù hợp và ghi nhận từ chối theo cơ chế riêng.
+- `actor.tenantId()` belongs to a verified tenant context.
+- `authorization.evaluate` uses trusted permissions and object relationships; expected dependency errors can be represented as `INDETERMINATE`.
+- Unexpected exceptions still fail the transaction; no catch branch returns permit.
+- `markApproved` binds source state, version, and inspected basis, and must check affected row count.
+- Mandatory success writes stay in the same transaction; no `APPROVED` write occurs in a separate transaction prior to authorization.
+- Error handling outside the transaction maps `AccessDenied` or service errors into appropriate responses and records denials via a separate mechanism.
 
-Không đưa nguyên `internalReason` ra client nếu nó vượt mức thông tin được phép tiết lộ.
+Never pass raw `internalReason` to clients if it exceeds permitted disclosure bounds.
 
-### 6.3. Rollback phải thực sự có hiệu lực
+### 6.3. Rollback must genuinely take effect
 
-Các lỗi thường gặp là catch exception rồi vẫn commit, cập nhật trong transaction riêng đã commit, hoặc ORM đã theo dõi thay đổi và request vẫn kết thúc theo nhánh thành công.
+Common bugs include catching exceptions and still committing, writing inside a separate already-committed transaction, or ORMs flushing tracked dirty state while the request finishes on a success branch.
 
-Không dựa vào việc “đã throw một exception” mà chưa kiểm tra hợp đồng rollback. Với transaction manager cụ thể, cần cấu hình loại lỗi và ranh giới transaction đúng thiết kế.
+Do not rely on “threw an exception” without checking rollback configuration. With a specific transaction manager, configure exception rules and transaction boundaries per design.
 
-Một lần từ chối vẫn có thể ghi audit, bộ đếm rate limit hoặc trạng thái xử lý kỹ thuật hợp lệ. Bất biến là **không có thay đổi nghiệp vụ trái phép**, không phải toàn bộ hệ thống không được ghi byte nào.
+A denial may still record audits, rate-limit counters, or valid technical processing state. The invariant is **no unauthorized business mutations**, not that the entire system writes zero bytes.
 
-## 7. Tác động bên ngoài và xử lý bất đồng bộ
+## 7. External effects and asynchronous processing
 
-### 7.1. Không thực hiện rồi mới kiểm tra quyền
+### 7.1. Never execute first and check permissions afterward
 
-Gửi email xác nhận duyệt, gọi cổng thanh toán hoặc cấp quyền ở hệ thống khác trước khi đánh giá authorization là sai thứ tự. Transaction cục bộ rollback không thu hồi được mọi tác động đã gửi ra ngoài.
+Sending approval confirmation emails, calling payment gateways, or provisioning external permissions before evaluating authorization is the wrong order. Local transaction rollbacks cannot recall effects already dispatched externally.
 
-Nếu dùng outbox, thông điệp cho phép tác động phải được ghi cùng quyết định nghiệp vụ đã được chấp nhận. Nhánh deny có thể ghi sự kiện quan sát an ninh theo chính sách, nhưng không được phát sự kiện mà consumer hiểu là đã được phép chi trả.
+With an outbox, effect-authorizing messages must be written alongside the accepted business decision. The denial branch may record security monitoring events per policy, yet must never emit an event consumers interpret as authorized payout.
 
-Không chỉ đổi tên event rồi mặc định mọi consumer sẽ hiểu đúng. Cần hợp đồng rõ giữa sự kiện “có người thử thao tác” và “nghiệp vụ đã được chấp nhận”.
+Do not simply rename an event and assume every consumer understands. Maintain an explicit contract distinguishing “someone attempted an action” from “business action was accepted”.
 
-### 7.2. Kiểm tra ở lúc nhận hay lúc worker chạy?
+### 7.2. Check at intake or when the worker runs?
 
-Phải xác định điều kiện quyền có hiệu lực ở thời điểm nào:
+Define when permission conditions must hold:
 
-| Thiết kế | Điều cần bảo đảm |
+| Design | What must be guaranteed |
 |---|---|
-| Quyền phải còn hiệu lực khi worker thực hiện | Kiểm tra phù hợp ở lúc xử lý; quyền bị thu hồi có thể chặn bước chưa thực hiện |
-| Lệnh được chấp nhận tạo một ủy nhiệm thực thi có giới hạn | Lưu căn cứ ủy nhiệm đáng tin, đúng phạm vi và thời hạn; worker không tự mở rộng nó |
-| Service tự thực hiện một nghĩa vụ hệ thống | Service có quyền riêng cho nhiệm vụ đó; không giả làm người dùng hoặc bỏ kiểm soát đối tượng |
+| Permission must still hold when worker runs | Check appropriately at execution time; revoked permissions block unexecuted steps |
+| Accepted command creates bounded execution delegation | Persist trusted delegation basis with exact scope and expiration; worker never widens it |
+| Service fulfills a system obligation independently | Service holds dedicated permission for that task; never impersonates users or drops object controls |
 
-Không ngầm chuyển từ quyền người dùng sang quyền service rộng hơn khi người dùng bị deny. Nếu worker được phép tiếp tục theo một ủy nhiệm đã chốt, đó phải là thiết kế có chủ ý, không phải fallback do thiếu thông tin.
+Never silently fall back from user permissions to broader service permissions when the user is denied. If workers are permitted to proceed under a finalized delegation, that must be an intentional design, not a fallback due to missing data.
 
-`202 Accepted` có thể chỉ xác nhận đã tiếp nhận công việc theo hợp đồng, không nhất thiết công việc đã hoàn tất. Nếu việc phân quyền được quyết định ở background, phải có trạng thái thất bại/từ chối rõ ràng và không để tác động chạy trước quyết định đó.
+`202 Accepted` may confirm only job intake per contract, not necessarily completion. If authorization is decided in the background, clear failed/denied states are required and effects must never run before that decision.
 
-### 7.3. Deny không nên trở thành vòng retry vô hạn
+### 7.3. Denials must not become infinite retry loops
 
-Thiếu quyền xác định được thường không tự hết nhờ retry liên tục. Worker cần phân biệt lỗi quyền, lỗi tạm thời và trạng thái cần can thiệp.
+Confirmed lack of permission usually does not resolve itself through repeated retries. Workers must distinguish permission errors, transient errors, and states needing intervention.
 
-Lỗi dependency có thể được retry với giới hạn và backoff phù hợp. Mỗi lần xử lý vẫn phải giữ điều kiện phân quyền bắt buộc; không được sau vài lần lỗi thì tự bỏ kiểm tra.
+Dependency errors can be retried with bounds and appropriate backoff. Every attempt must preserve mandatory authorization checks; never drop checks after several failures.
 
-### 7.4. Từ chối hành động mới không xóa tác động đã xảy ra
+### 7.4. Denying new actions does not erase past effects
 
-Nếu thanh toán đã thành công rồi quyền người dùng bị thu hồi, việc họ không được gọi lệnh mới không làm khoản tiền biến thành chưa chuyển. Hệ thống vẫn cần đối soát hoặc hoàn tất nghĩa vụ qua một chủ thể được cấp quyền phù hợp.
+If a payout already succeeded and the user's permission is later revoked, blocking them from issuing new commands does not turn transferred funds back into untransferred. The system still needs to reconcile or finish obligations through an appropriately authorized subject.
 
-Không tự hoàn tiền, hủy đơn hoặc xóa lịch sử chỉ vì một request sau đó bị deny. Hành động bù trừ là workflow riêng có điều kiện, thẩm quyền và idempotency tương ứng.
+Never auto-refund, cancel orders, or delete history simply because a subsequent request is denied. Compensation actions are separate workflows with corresponding conditions, authority, and idempotency.
 
-## 8. Cạnh tranh và thời điểm thu hồi quyền
+## 8. Concurrency and permission revocation timing
 
-Một quyết định allow hoặc deny chỉ có ý nghĩa khi biết nó dựa trên snapshot nào và được bảo vệ tới đâu.
+An allow or deny decision is meaningful only when you know which snapshot it evaluated and how far it is protected.
 
-Ví dụ:
+Example:
 
 ```text
-T1: Đọc người gọi còn quyền duyệt.
-T2: Thu hồi quyền và commit.
-T1: Ghi APPROVED dựa trên quyền đã đọc.
+T1: Reads caller still holds approval permission.
+T2: Revokes permission and commits.
+T1: Writes APPROVED based on previously read permission.
 ```
 
-Hệ thống phải xác định đây có phải lịch chạy bị cấm theo cam kết của mình hay không. Nếu yêu cầu sau commit thu hồi không còn giao dịch duyệt nào được commit dựa trên quyền cũ, cần giao thức đồng bộ đủ mạnh giữa đường thu hồi và đường duyệt.
+The system must decide whether this execution schedule is forbidden under its guarantees. If policy requires no approval transaction to commit using stale rights after a revocation commits, strong synchronization between revocation and approval paths is needed.
 
-Đọc quyền trong transaction không tự tạo bảo đảm đó. Có thể cần khóa các bản ghi liên quan, kiểm tra phiên bản quyền bằng cơ chế nguyên tử hoặc thiết kế nhất quán khác. Khi kho quyền ở ngoài cơ sở dữ liệu nghiệp vụ, cần thừa nhận ranh giới của transaction cục bộ.
+Merely reading permissions inside a transaction does not provide that guarantee. Locking related records, atomic permission-version checks, or another consistency design may be required. When the permission store lives outside the business database, acknowledge local transaction limits.
 
-### 8.1. Snapshot nghiệp vụ cũng có thể thay đổi
+### 8.1. Business snapshots can also change
 
-Người duyệt được phép với hồ sơ một triệu nhưng không được phép với một trăm triệu. Nếu số tiền đổi sau kiểm tra mà cập nhật chỉ theo ID, hệ thống có thể thực thi hành động đáng lẽ phải bị từ chối.
+An approver may be authorized for a one-million record but not for a hundred-million record. If the amount changes after checking and the update matches only by ID, the system can execute an action that should have been denied.
 
-Khóa hoặc cập nhật có điều kiện cần bao phủ dữ liệu ảnh hưởng quyết định. Nếu dữ liệu nằm ở bảng con, mọi đường sửa phải tham gia cùng quy tắc revision/version hoặc khóa tương ứng.
+Locks or conditional updates must cover decision-affecting data. If data resides in child tables, all edit paths must participate in shared revision/version rules or matching locks.
 
-### 8.2. Xung đột khác với thiếu quyền
+### 8.2. Conflicts differ from missing permission
 
-Khi version thay đổi, có thể trả lỗi xung đột cho người được phép biết thông tin đó. Sau khi client đọc lại và gửi một lệnh mới, server đánh giá quyền trên căn cứ mới.
+When version changes, return a conflict error to callers permitted to know that detail. After the client re-reads and sends a new command, the server evaluates permissions on the new basis.
 
-Không tự retry bằng cách chấp nhận mọi dữ liệu mới thay người dùng. Một thay đổi về số tiền hoặc người nhận có thể cần họ xem và xác nhận lại.
+Never auto-retry by accepting arbitrary changed data on the user's behalf. A changed amount or recipient may require explicit review and re-confirmation.
 
-## 9. Retry, idempotency và kết quả đã lưu
+## 9. Retries, idempotency, and stored outcomes
 
-### 9.1. Deny không được kích hoạt thử lại bằng quyền cao hơn
+### 9.1. Denials must not trigger retries with higher privilege
 
-Một client hoặc gateway không nên thấy `403` rồi tự thay token quản trị, đổi tenant, dùng tài khoản service hoặc gọi endpoint khác để hoàn thành cùng ý định.
+A client or gateway must never see `403` and automatically swap to an admin token, switch tenants, use a service account, or hit another endpoint to fulfill the same intent.
 
-Nếu người dùng được cấp quyền sau đó, họ có thể thực hiện lại theo luồng hợp lệ. Điều đó khác với tự động nâng quyền để vượt quyết định hiện tại.
+If the user is granted permission later, they may submit again through a valid flow. That differs from automatic privilege escalation to bypass the current decision.
 
-Với lỗi tạm thời, client có thể retry theo hợp đồng và dùng idempotency key phù hợp nếu lệnh có nguy cơ lặp. Server vẫn phải đánh giá đầy đủ trước tác động mới.
+For transient errors, clients may retry per contract using appropriate idempotency keys if commands risk duplication. The server must still evaluate fully before new effects.
 
-### 9.2. Không trả response idempotency trước kiểm tra quyền nhận kết quả
+### 9.2. Never return idempotency responses before checking permission to receive the outcome
 
-Giả sử một lệnh đã thành công, kết quả được lưu theo key. Người gọi khác hoặc người đã mất quyền không được nhận toàn bộ kết quả chỉ vì biết chuỗi key đó.
+Suppose a command succeeded and its result is stored under a key. Another caller or someone who lost permission must not receive the full outcome merely by knowing that key string.
 
-Phạm vi và fingerprint cần ngăn dùng nhầm giữa tenant, chủ thể, hành động, đối tượng và nội dung lệnh theo thiết kế. Trước khi trả kết quả cũ, kiểm tra quyền hiện tại cần thiết để nhận kết quả.
+Scopes and fingerprints must prevent cross-use across tenants, subjects, actions, objects, and command contents per design. Before returning a stored result, verify current permission required to receive it.
 
-Nhánh replay không phải lệnh mới: nó không thực hiện lại chuyển trạng thái hoặc yêu cầu trạng thái nguồn cũ vẫn còn. Nhưng nó cũng không phải đường bỏ qua kiểm tra truy cập.
+The replay branch is not a new command: it does not re-execute state transitions or require the old source state to remain. Yet it is also not a path bypassing access checks.
 
-### 9.3. Lưu kết quả từ chối cần chính sách rõ
+### 9.3. Storing denial outcomes requires explicit policy
 
-Không để một request bị cấm giữ chỗ key trong phạm vi chung rồi ngăn chủ thể hợp lệ dùng lệnh của họ. Cũng không để response deny chứa dữ liệu nhạy cảm được trả lại nhầm ngữ cảnh.
+Never let a forbidden request reserve a key in a shared scope and block valid subjects from running their commands. Also never serve a denial response containing sensitive data in the wrong context.
 
-Có thể có API lưu một số kết quả lỗi theo hợp đồng idempotency. Nếu làm vậy, phải phân biệt lịch sử một lần xử lý với quyền hiện tại và quy tắc cho lần thử mới. Không mặc định cache deny vô thời hạn khiến người vừa được cấp quyền vẫn không thể thao tác.
+Some APIs may persist certain error outcomes under an idempotency contract. If so, separate historical processing outcomes from current permissions and rules for fresh attempts. Never cache denies indefinitely by default, blocking a newly authorized user from acting.
 
-Kết quả idempotency của lệnh thành công, cache policy và audit của lần từ chối là ba loại dữ liệu khác nhau. Chúng có mục đích và điều kiện sử dụng lại khác nhau.
+Idempotency outcomes of successful commands, policy caches, and denial audits are three distinct data types. They serve different purposes and have different reuse conditions.
 
-## 10. Batch, API danh sách và hành động thay thế
+## 10. Batches, list APIs, and alternative actions
 
-### 10.1. Batch nguyên tử
+### 10.1. Atomic batches
 
-Nếu hợp đồng là toàn bộ hoặc không phần nào, một phần tử bị deny phải dẫn tới không có thay đổi nghiệp vụ nào của batch được commit. Không thực hiện từng phần tử bằng transaction riêng rồi chỉ trả lỗi ở cuối như thể toàn bộ đã rollback.
+If the contract is all-or-nothing, one denied item must result in zero business mutations committed for the batch. Never execute each item in a separate transaction and merely return an error at the end as if everything rolled back.
 
-Kiểm tra từng đối tượng và giữ tính nhất quán đến lúc ghi. Một lần kiểm tra role chung không đủ khi batch có thể chứa hồ sơ của người gọi, hồ sơ ngoài tenant hoặc các trạng thái khác nhau.
+Check every object and preserve consistency until write time. One generic role check is insufficient when a batch may contain the caller's own records, cross-tenant records, or mixed states.
 
-### 10.2. Batch có kết quả từng phần
+### 10.2. Batches with partial outcomes
 
-Nếu hợp đồng cho phép xử lý từng phần, outcome phải rõ cho từng phần tử: thành công, bị từ chối, xung đột hoặc lỗi tạm thời theo phạm vi thông tin được tiết lộ.
+If the contract permits partial processing, outcomes must be explicit per item: succeeded, denied, conflicted, or transient error within permitted disclosure bounds.
 
-Client cần có cách retry phần chưa hoàn tất mà không lặp tác động ở phần đã thành công. Không trả một cờ chung `success = true` làm người dùng tưởng mọi yêu cầu đã được chấp nhận.
+Clients need a way to retry incomplete items without repeating effects on succeeded ones. Never return a blanket `success = true` flag misleading users into thinking every request was accepted.
 
-### 10.3. Truy vấn và lọc kết quả
+### 10.3. Queries and result filtering
 
-Một API tìm kiếm có thể trả danh sách chỉ gồm tài nguyên được phép xem. Điều này là hành vi thành công của truy vấn theo hợp đồng, không phải che một lệnh bị cấm bằng response trống.
+A search API may return a list containing only viewable resources. That is normal query behavior per contract, not hiding a forbidden command behind an empty response.
 
-Cần kiểm tra cả số lượng tổng, phân trang, bộ lọc, gợi ý tìm kiếm và thông báo lỗi để không tiết lộ dữ liệu ngoài phạm vi. Quyền xem danh sách không tự tạo quyền thực hiện hành động trên từng đối tượng.
+Verify total counts, pagination, filters, search suggestions, and error messages so out-of-scope data is never disclosed. Permission to view a list does not grant permission to execute actions on individual objects.
 
-### 10.4. Không tự đổi ý định sau deny
+### 10.4. Never silently change intent after denial
 
-Ví dụ người dùng không được duyệt nhưng có thể yêu cầu một người khác duyệt. Đây là hai lệnh khác nhau. Ứng dụng có thể hướng dẫn hành động hợp lệ tiếp theo, nhưng không được ghi giả rằng lần duyệt đã thành công.
+For instance, a user cannot approve yet can ask someone else to approve. Those are two different commands. An application may guide toward valid next actions, but must never falsely record that approval succeeded.
 
-Nếu thiết kế có hành động thay thế tự động, nó phải nằm trong hợp đồng rõ ràng và tự được phân quyền. Từ chối không phải giấy phép để hạ cấp sang một đường nghiệp vụ ít kiểm soát hơn hoặc tạo thêm tác động mà người dùng chưa chấp nhận.
+If a design includes automatic fallback actions, they must live in an explicit contract and be independently authorized. Denial is never a license to downgrade to a less-controlled business path or trigger unconsented side effects.
 
-## 11. Audit, quan sát và vận hành
+## 11. Auditing, observability, and operations
 
-Một bản ghi từ chối hữu ích thường gồm:
+A useful denial record typically includes:
 
-- Thời điểm server và correlation/request ID đã được kiểm tra phù hợp.
-- Chủ thể, tenant và hành động được yêu cầu.
-- Tham chiếu đối tượng trong phạm vi dữ liệu được phép ghi.
-- Kết quả `DENY`, không có rule hay chưa thể đánh giá.
-- Mã lý do nội bộ, phiên bản policy và nguồn thuộc tính liên quan khi cần.
-- Bước thực thi đã dừng ở đâu và có operation đã tồn tại từ trước hay không.
+- Server timestamp and appropriately verified correlation/request ID.
+- Subject, tenant, and requested action.
+- Object reference within permitted logging bounds.
+- Outcome (`DENY`, no rule, or unable to evaluate).
+- Internal reason code, policy version, and relevant attribute sources when needed.
+- Where execution stopped and whether a preexisting operation existed.
 
-Không ghi token, secret, credential hoặc toàn bộ hồ sơ vào log chỉ để giải thích lỗi quyền. Với nguồn request không tin cậy, không đưa nguyên chuỗi có thể làm hỏng cấu trúc log mà chưa xử lý.
+Never dump tokens, secrets, credentials, or full records into logs merely to explain permission errors. For untrusted request inputs, sanitize strings capable of corrupting log structure.
 
-### 11.1. Ghi nhận sau rollback
+### 11.1. Recording after rollback
 
-Nếu audit từ chối được chèn trong transaction rồi transaction rollback do `AccessDenied`, bản ghi đó cũng có thể mất. Cần cơ chế quan sát phù hợp như xử lý ở ngoài ranh giới transaction nghiệp vụ hoặc một kênh ghi riêng được thiết kế cho mục đích này.
+If a denial audit is inserted inside a transaction that rolls back due to `AccessDenied`, that record may vanish too. Use an appropriate observability mechanism such as writing outside the business transaction boundary or a dedicated recording channel designed for this purpose.
 
-Nếu cơ chế audit gặp lỗi, không được chuyển deny thành allow. Cách báo lỗi hoặc xử lý thiếu audit phụ thuộc yêu cầu vận hành, nhưng hành động bị cấm vẫn phải không được thực hiện.
+If the audit mechanism fails, never flip deny to allow. Error handling or missing-audit policies depend on operational requirements, yet forbidden actions must still never execute.
 
-### 11.2. Phân biệt tấn công với sự cố cấu hình
+### 11.2. Distinguishing attacks from configuration incidents
 
-Nhiều lần deny trên các ID liên tiếp có thể là dò tài nguyên. Một đợt `NOT_APPLICABLE` sau triển khai có thể là thiếu policy. Tỷ lệ `INDETERMINATE` tăng có thể do kho quyền lỗi.
+Repeated denies across sequential IDs may indicate resource enumeration. A spike of `NOT_APPLICABLE` after deployment may indicate missing policies. Rising `INDETERMINATE` rates may indicate a failing permission store.
 
-Gộp mọi trường hợp thành “forbidden” làm mất khả năng chẩn đoán. Ngược lại, thông tin chi tiết phục vụ vận hành không cần phải xuất hiện trong response công khai.
+Lumping everything into “forbidden” destroys diagnostic visibility. Conversely, operational diagnostics need not appear in public responses.
 
-### 11.3. Không để log bị dùng làm nguồn gây quá tải
+### 11.3. Prevent logs from becoming a resource-exhaustion vector
 
-Request bị từ chối có thể rất nhiều. Áp dụng giới hạn tần suất, tổng hợp hoặc cơ chế bảo vệ kênh quan sát theo nhu cầu, đồng thời giữ dữ liệu bắt buộc để truy vết.
+Denied requests can arrive in high volume. Apply rate limiting, aggregation, or observability-channel protections as needed while keeping required traceability data.
 
-Một cơ chế chống quá tải log không được thay đổi quyết định phân quyền hoặc làm mất khả năng phát hiện những nhóm sự kiện quan trọng mà không có chủ ý. Cần tách bảo vệ tài nguyên vận hành khỏi logic cho phép hành động.
+Log-flood protections must never alter authorization decisions or silently blind detection of critical event classes. Separate operational resource protection from action-allowing logic.
 
-## 12. Những hành vi từ chối dễ sai
+## 12. Common denial behavior pitfalls
 
-| Cách triển khai | Rủi ro | Hướng sửa |
+| Implementation | Risk | Fix |
 |---|---|---|
-| Lưu trạng thái rồi mới kiểm tra quyền | Trả lỗi nhưng nghiệp vụ đã đổi | Kiểm tra trước tác động và bảo vệ điều kiện tới commit |
-| Bắt mọi exception rồi cho phép | Lỗi dependency trở thành đường nâng quyền | Không thực hiện khi thiếu căn cứ; phân loại lỗi rõ |
-| Trả `403` cho cả kho quyền đang sập | Che sự cố, client không biết cách xử lý | Phân biệt deny với chưa đánh giá được |
-| Đổi sang service token sau deny | Hệ thống thực hiện hộ hành động người gọi không được phép | Giữ đúng thẩm quyền hoặc dùng ủy nhiệm rõ ràng |
-| Trả `404` nhưng message chứa tên và số tiền | Vẫn lộ sự tồn tại và dữ liệu | Thiết kế đồng bộ status, body và các endpoint liên quan |
-| Cache theo resource ID đơn lẻ | Trả nhầm kết quả giữa người dùng | Phạm vi cache và invalidation theo đầy đủ ngữ cảnh |
-| Trả kết quả idempotency chỉ dựa vào key | Lộ dữ liệu hoặc dùng kết quả ngữ cảnh khác | Ràng buộc key/fingerprint và kiểm tra quyền nhận kết quả |
-| Từ chối API nhưng job vẫn chạy | Tác động trái phép xảy ra muộn hơn | Hợp đồng queue và kiểm tra lúc thực thi rõ ràng |
-| Batch commit một phần rồi báo rollback toàn bộ | Client hiểu sai, dễ gửi lại gây lặp | Chọn và thực thi đúng chế độ nguyên tử hoặc từng phần |
-| Log deny trong transaction sẽ rollback | Mất dấu vết điều tra | Cơ chế ghi nhận phù hợp ngoài phần bị rollback |
-| Deny mới làm xóa operation đã gửi | Quên tác động chưa rõ kết quả | Giữ lịch sử, đối soát bằng chủ thể được cấp quyền |
-| Chỉ kiểm tra có trả lỗi | Không phát hiện dữ liệu/sự kiện đã thay đổi | Assertion về trạng thái, quyết định và tác động |
+| Save state first, check permission later | Returns error while business state changed | Check before effects and guard conditions until commit |
+| Catch all exceptions and allow | Dependency failures become privilege escalation | Refuse execution when basis is lacking; classify errors clearly |
+| Return `403` when permission store is down | Hides outages; client cannot react properly | Distinguish deny from unable to evaluate |
+| Switch to service token after deny | System performs unauthorized action for caller | Preserve true authority or use explicit delegation |
+| Return `404` with names and amounts in message | Still leaks existence and data | Design status, body, and related endpoints consistently |
+| Cache solely by resource ID | Serves wrong outcomes across users | Scope caches and invalidation by full context |
+| Return idempotency outcome solely by key | Leaks data or reuses another context's outcome | Bind key/fingerprint and check outcome-viewing permission |
+| Deny API yet job still runs | Unauthorized effect happens later | Explicit queue contract and execution-time checks |
+| Batch commits partially then reports full rollback | Misleads client into duplicate retries | Implement and enforce atomic or partial mode accurately |
+| Log denial inside transaction that rolls back | Loses investigative trail | Record via appropriate channel outside rolled-back work |
+| New denial deletes prior sent operation | Loses track of uncertain external effects | Preserve history and reconcile via authorized subject |
+| Assert only error status returned | Misses mutated data or emitted events | Assert on state, decisions, and side effects |
 
-## 13. Kiểm thử hành vi từ chối
+## 13. Testing denial behavior
 
-### 13.1. Tình huống tối thiểu
+### 13.1. Minimum scenarios
 
-| Tình huống | Điều cần xác nhận |
+| Scenario | What must be verified |
 |---|---|
-| Không có credential hợp lệ | Không truy cập/tác động; response đúng hợp đồng xác thực |
-| Có danh tính nhưng thiếu quyền hành động | Deny rõ ràng, không thay đổi nghiệp vụ |
-| Có role nhưng ngoài tenant/phòng ban | Không dùng role chung để vượt quyền đối tượng |
-| Người lập đủ quyền nền tự duyệt | Bị chặn bởi bất biến không tự duyệt |
-| Không có rule cho action hợp lệ của ứng dụng | Không mặc định permit; có dấu vết cấu hình phù hợp |
-| Policy hoặc kho danh tính timeout | Không có tác động; lỗi được phân loại đúng |
-| Body giả role, actor, tenant hoặc trạng thái nguồn | Không làm thay đổi căn cứ quyết định |
-| Người ngoài phạm vi gọi nhiều endpoint của cùng đối tượng | Không lộ dữ liệu qua message, đếm, tệp hoặc trạng thái |
-| Thất bại sau một ghi bắt buộc nhưng trước commit | Rollback đúng các dữ liệu nghiệp vụ cần nguyên tử |
-| Worker nhận công việc rồi mất quyền theo semantics đã chọn | Không thực hiện trái cam kết lúc thực thi |
-| Cùng key được replay bởi người không được xem kết quả | Không trả response cũ vượt quyền |
-| Batch chứa phần tử bị cấm | Đúng chế độ toàn bộ hoặc từng phần đã công bố |
-| Quyền hoặc dữ liệu thay đổi đồng thời | Hành vi đúng cam kết nhất quán, không dùng snapshot cũ trái phép |
-| Audit từ chối không khả dụng | Không vì lỗi audit mà cho hành động đi qua |
+| No valid credentials | No access/effect; response matches authentication contract |
+| Valid identity, lacks action permission | Explicit deny, zero business mutations |
+| Has role, outside tenant/department | Generic role cannot bypass object scope |
+| Creator has baseline rights, tries self-approval | Blocked by anti-self-approval invariant |
+| No rule for valid application action | Never default-permits; emits configuration trace |
+| Policy or identity store times out | Zero effects; error properly classified |
+| Body spoofs role, actor, tenant, or source state | Does not alter decision basis |
+| Out-of-scope user hits multiple endpoints for same object | No data leaked via messages, counts, files, or states |
+| Fails after mandatory write before commit | Atomic business data rolls back properly |
+| Worker receives job then loses permission per chosen semantics | Never executes against execution-time guarantees |
+| Key replayed by caller unauthorized to view result | Does not return stale response across permissions |
+| Batch contains forbidden element | Matches published all-or-nothing or partial mode |
+| Permissions or data change concurrently | Behavior matches consistency guarantees, never uses unauthorized stale snapshot |
+| Denial audit unavailable | Audit failure never lets forbidden action pass |
 
-### 13.2. Kiểm tra dữ liệu và tác động sau response
+### 13.2. Inspecting data and effects after the response
 
-Với một lệnh bị deny, so sánh projection nghiệp vụ trước/sau: trạng thái, basis, người duyệt, tập phiếu được tính và operation thực thi. Kiểm tra không có sự kiện cho phép hành động được ghi ngoài ý muốn.
+For a denied command, compare business projections before and after: state, basis, approver, counted votes, and execution operations. Verify no action-authorizing event was inadvertently emitted.
 
-Không đòi toàn bộ cơ sở dữ liệu bất biến nếu audit, rate limit hoặc dấu vết request được ghi hợp lệ. Phân biệt rõ bản ghi quan sát với kết quả nghiệp vụ.
+Do not demand the entire database remain byte-immutable if audits, rate limits, or request traces are validly recorded. Clearly distinguish observability records from business outcomes.
 
-Ở ranh giới bên ngoài, dùng fake hoặc cơ chế quan sát phù hợp để xác nhận không có lệnh bị cấm được gửi. Mock rằng một hàm policy được gọi chưa đủ chứng minh không có tác động chạy trước hoặc sau nhánh deny.
+At external boundaries, use fakes or observability hooks to confirm no forbidden instruction was sent. Mocking that a policy function was called does not prove no effect ran before or after the denial branch.
 
-### 13.3. Positive test và cô lập nguyên nhân
+### 13.3. Positive tests and isolating root cause
 
-Thêm trường hợp người đủ quyền thực hiện thành công, để phát hiện implementation luôn từ chối. Khi kiểm thử không tự duyệt, cấp đủ role và hạn mức cho maker để nguyên nhân thất bại thực sự là bất biến đó.
+Add cases where an authorized user succeeds, catching implementations that always deny. When testing anti-self-approval, grant the maker sufficient roles and limits so the failure is genuinely caused by that invariant.
 
-Khi kiểm thử lỗi policy, giữ các điều kiện khác hợp lệ và mô phỏng đúng điểm lỗi. Không chấp nhận một lỗi ngẫu nhiên ở fixture như bằng chứng fail closed của production path.
+When testing policy failures, keep other conditions valid and inject the fault at the exact point. Do not accept an accidental fixture error as proof of production fail-closed behavior.
 
-### 13.4. Cạnh tranh, rollback và cache
+### 13.4. Concurrency, rollback, and caching
 
-Điều khiển thời điểm hai transaction đọc quyền, sửa căn cứ, thu hồi và commit để tái hiện lịch chạy nguy hiểm. Không chỉ dùng nhiều request ngẫu nhiên rồi kết luận an toàn vì chưa thấy lỗi.
+Control timing of two transactions reading permissions, altering bases, revoking, and committing to reproduce dangerous schedules. Do not fire random concurrent requests and conclude safety just because no failure appeared.
 
-Thử response cache giữa hai người, permit cache sau thu hồi, deny cache sau cấp quyền và key idempotency trùng giữa các ngữ cảnh. Kiểm tra các giới hạn thời gian theo cam kết thực tế của hệ thống.
+Test response caches between two users, permit caches after revocation, deny caches after grant, and colliding idempotency keys across contexts. Verify timing bounds against the system's actual commitments.
 
-Với transaction, khóa và constraint, dùng integration test trên loại cơ sở dữ liệu triển khai khi cần. Với ranh giới danh tính và error mapping, cần kiểm thử API qua đường xác thực phù hợp, không chỉ dựng sẵn ngữ cảnh trong unit test.
+For transactions, locks, and constraints, use integration tests against the deployed database engine where needed. For identity boundaries and error mapping, test APIs through real authentication paths rather than pre-populated unit test contexts alone.
 
-## 14. Tự rà soát hợp đồng từ chối
+## 14. Self-reviewing the denial contract
 
-Trước khi hoàn tất một hành động nhạy cảm, hãy trả lời được:
+Before finalizing a sensitive action, be able to answer:
 
-1. Hệ thống phân biệt thiếu danh tính, thiếu quyền, không có rule và không đánh giá được ra sao?
-2. Khi chưa có permit, có đường nào vẫn lưu kết quả hoặc phát tác động không?
-3. Exception có thực sự rollback các ghi bắt buộc không, và có transaction riêng nào đã commit trước đó không?
-4. Response có đúng hợp đồng và chỉ chứa thông tin người gọi được phép biết không?
-5. Cache, idempotency và retry có thể trả kết quả hoặc mở rộng quyền sai ngữ cảnh không?
-6. Công việc bất đồng bộ được cấp quyền theo thời điểm và phạm vi nào?
-7. Quyền bị thu hồi và dữ liệu đổi giữa kiểm tra–cập nhật được bảo vệ theo cam kết nào?
-8. Batch và các đường quản trị có giữ cùng bất biến không?
-9. Audit từ chối có tồn tại khi nghiệp vụ rollback mà không chứa bí mật không cần thiết không?
-10. Kiểm thử có xác nhận trạng thái và tác động, thay vì chỉ kiểm tra mã lỗi không?
+1. How does the system distinguish missing identity, missing permission, missing rule, and unable to evaluate?
+2. Without `PERMIT`, can any path still persist outcomes or emit effects?
+3. Do exceptions genuinely roll back mandatory writes, and has any separate transaction already committed earlier?
+4. Do responses match the contract and contain only information the caller is allowed to know?
+5. Could caches, idempotency, or retries return outcomes or widen permissions in the wrong context?
+6. At what point in time and under what scope are asynchronous tasks authorized?
+7. Under what guarantee are permission revocations and data changes between check and update protected?
+8. Do batches and admin paths preserve the same invariants?
+9. Do denial audits survive business rollbacks without logging unnecessary secrets?
+10. Do tests assert on state and side effects rather than only HTTP status codes?
 
-Một lần từ chối đúng phải dừng được hành động chưa được cấp quyền, giữ nguyên các bất biến nghiệp vụ và cung cấp phản hồi phù hợp với phạm vi thông tin được phép. Điều đó phải còn đúng khi có lỗi dependency, gửi lại yêu cầu, thay đổi quyền hoặc xử lý bất đồng bộ.
+A proper denial must halt unauthorized actions, preserve business invariants, and return feedback strictly within permitted information bounds. That must continue to hold during dependency failures, request retries, permission changes, and asynchronous processing.

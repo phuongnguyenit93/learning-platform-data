@@ -1,50 +1,50 @@
-# Chọn layer và tier theo yêu cầu hệ thống thay vì theo số thư mục
+# Choosing layers and tiers by system requirements rather than folder count
 
-Bài học này thuộc module **SOFTWARE_DESIGN_ARCHITECTURE_ARCHITECTURAL_PATTERN_LAYERED**, trong chương **Lựa chọn và tiến hóa kiến trúc**. Module hướng tới cách tổ chức phần mềm theo kiến trúc phân tầng, với các trách nhiệm như presentation, application, business/domain và data access được phân định rõ. Khi chọn kiến trúc, cần phân biệt hai quyết định: chia trách nhiệm logic thành các layer và bố trí các thành phần thành những tier triển khai. Hai quyết định có liên quan nhưng không đồng nhất.
+This lesson belongs to the **SOFTWARE_DESIGN_ARCHITECTURE_ARCHITECTURAL_PATTERN_LAYERED** module, in the **Architecture Selection and Evolution** chapter. The module focuses on organizing software with layered architecture, clearly separating responsibilities such as presentation, application, business/domain, and data access. When selecting an architecture, distinguish two decisions: dividing logical responsibilities into layers and arranging components into deployment tiers. The two decisions are related, yet not identical.
 
-Số thư mục, package hoặc module trong repository không quyết định ứng dụng cần bao nhiêu layer hay bao nhiêu tier. Một ứng dụng có thể có nhiều layer logic nhưng được triển khai trong một tiến trình duy nhất. Ngược lại, một hệ thống có thể triển khai nhiều tiến trình hoặc dịch vụ trên nhiều máy dù mỗi tiến trình bên trong vẫn có các layer riêng. Cần chọn dựa trên yêu cầu nghiệp vụ, chất lượng hệ thống, ràng buộc dữ liệu, quy mô nhóm và năng lực vận hành.
+The number of folders, packages, or modules in a repository does not determine how many layers or tiers an application needs. An application can have multiple logical layers while being deployed in a single process. Conversely, a system can deploy multiple processes or services across machines even though each process still has its own internal layers. Choices should rest on business requirements, system quality attributes, data constraints, team size, and operational capacity.
 
-## 1. Phân biệt layer logic và tier triển khai
+## 1. Distinguishing logical layers from deployment tiers
 
-### 1.1. Layer mô tả trách nhiệm và phụ thuộc
+### 1.1. Layers describe responsibilities and dependencies
 
-Layer là cách chia hệ thống theo trách nhiệm logic. Mỗi layer có nhiệm vụ và hợp đồng cộng tác riêng. Trong một ứng dụng Java/Spring, có thể gặp các trách nhiệm:
+A layer is a way to divide a system by logical responsibility. Each layer has its own duties and collaboration contracts. In a Java/Spring application, common responsibilities include:
 
-- **Presentation:** nhận yêu cầu từ HTTP, giao diện, CLI hoặc message; kiểm tra cấu trúc đầu vào và định dạng kết quả theo giao thức.
-- **Application:** điều phối ca sử dụng, gọi các thành phần cần thiết, xác định transaction boundary và phối hợp side effect.
-- **Business/domain:** biểu diễn khái niệm, quy tắc, chính sách và bất biến nghiệp vụ.
-- **Data access/infrastructure:** truy cập database, filesystem, message broker và dịch vụ bên ngoài; triển khai các adapter kỹ thuật.
+- **Presentation:** receives requests from HTTP, UI, CLI, or messaging; validates input structure and formats results according to the protocol.
+- **Application:** orchestrates use cases, calls required components, defines transaction boundaries, and coordinates side effects.
+- **Business/domain:** represents business concepts, rules, policies, and invariants.
+- **Data access/infrastructure:** accesses databases, filesystems, message brokers, and external services; implements technical adapters.
 
-Đây là cách phân chia theo trách nhiệm, không phải công thức bắt buộc phải có đúng bốn layer. Một ứng dụng CRUD nhỏ có thể chỉ cần controller, service và repository. Một miền phức tạp có thể cần thêm domain service, policy, adapter hoặc module riêng. Có thể gộp hoặc tách trách nhiệm khi ranh giới thay đổi có lý do rõ ràng.
+This is a breakdown by responsibility, not a rigid formula requiring exactly four layers. A small CRUD app may only need controllers, services, and repositories. A complex domain may need additional domain services, policies, adapters, or dedicated modules. Responsibilities can be merged or split when change boundaries provide a clear reason.
 
-Điều quan trọng là phụ thuộc giữa các phần phải có chủ đích. Ví dụ, controller gọi application use case; application sử dụng hợp đồng cần thiết để đọc/ghi; adapter persistence triển khai hợp đồng đó. Quy tắc nghiệp vụ không nên phụ thuộc trực tiếp vào HTTP request hoặc chi tiết bảng dữ liệu chỉ vì các thành phần đang nằm trong cùng một ứng dụng.
+What matters is that dependencies between parts are intentional. For example, controllers call application use cases; application uses needed contracts for reading/writing; persistence adapters implement those contracts. Business rules should not depend directly on HTTP requests or table schema details merely because components reside in the same application.
 
-### 1.2. Tier mô tả nơi thành phần chạy
+### 1.2. Tiers describe where components run
 
-Tier là đơn vị triển khai hoặc môi trường thực thi được phân tách. Tùy cách dùng thuật ngữ của từng tổ chức, tier có thể là máy, container, tiến trình hoặc nhóm dịch vụ có ranh giới triển khai và giao tiếp riêng.
+A tier is a separated deployment unit or execution environment. Depending on an organization's terminology, a tier can be a machine, container, process, or group of services with distinct deployment and communication boundaries.
 
-Ví dụ:
+For example:
 
-- **Một tier triển khai:** toàn bộ ứng dụng và truy cập dữ liệu chạy trong một tiến trình hoặc một đơn vị triển khai; database có thể là tài nguyên bên ngoài được quản lý riêng, nên cần nêu rõ quy ước đếm tier của dự án.
-- **Hai tier:** client chạy ở một nơi, backend chạy ở nơi khác; backend có thể kết nối trực tiếp database hoặc thông qua dịch vụ dữ liệu.
-- **Ba tier triển khai:** presentation, application và data được đặt trong các đơn vị triển khai riêng, giao tiếp qua mạng hoặc giao thức xác định.
-- **Nhiều tier/dịch vụ:** các phần được tách thành nhiều tiến trình hoặc dịch vụ độc lập, có thể triển khai và mở rộng riêng.
+- **Single deployment tier:** the entire application and data access run in one process or deployment unit; the database may be an externally managed resource, so the project's tier-counting convention should be stated clearly.
+- **Two tiers:** client runs in one place, backend runs in another; the backend may connect directly to the database or through a data service.
+- **Three deployment tiers:** presentation, application, and data run in separate deployment units, communicating over the network or defined protocols.
+- **Multi-tier / services:** parts are split into multiple independent processes or services that can be deployed and scaled separately.
 
-Một số tài liệu dùng cụm “three-tier architecture” để chỉ cách tách presentation, application và data thành ba tầng. Cách gọi này đôi khi trộn lẫn khái niệm trách nhiệm logic với cách bố trí vật lý. Khi thiết kế, hãy nói rõ phần nào là layer logic, phần nào là deployment tier, và vẽ cả hai góc nhìn nếu cần.
+Some references use the phrase "three-tier architecture" to describe splitting presentation, application, and data into three tiers. That phrasing sometimes blurs logical responsibilities with physical placement. When designing, state explicitly which parts are logical layers and which are deployment tiers, and draw both views if helpful.
 
-### 1.3. Ví dụ cùng layer nhưng khác tier
+### 1.3. Examples with the same layers but different tiers
 
-| Cấu trúc logic | Cách triển khai | Ý nghĩa |
+| Logical structure | Deployment layout | Meaning |
 |---|---|---|
-| Controller, application service, domain, repository | Một ứng dụng Spring Boot chạy trong một tiến trình; database là dịch vụ riêng | Nhiều layer logic, một backend deployable |
-| Presentation, application, data access | Ba tiến trình riêng giao tiếp qua HTTP hoặc protocol phù hợp | Layer được phân bố thành nhiều tier |
-| Mỗi service có controller, application/domain và adapter riêng | Nhiều service độc lập, mỗi service có thể chạy nhiều replica | Các service là đơn vị triển khai; bên trong mỗi service vẫn có layer |
-| Một ứng dụng chia package theo trách nhiệm | Một container duy nhất | Nhiều package không đồng nghĩa nhiều tier |
+| Controller, application service, domain, repository | One Spring Boot app running in one process; database is a separate service | Multiple logical layers, one backend deployable |
+| Presentation, application, data access | Three separate processes communicating over HTTP or suitable protocols | Layers distributed across multiple tiers |
+| Each service has its own controller, application/domain, and adapters | Multiple independent services, each potentially running multiple replicas | Services are deployment units; each service still contains layers internally |
+| One application split into packages by responsibility | A single container | Multiple packages do not equate to multiple tiers |
 
-Sơ đồ khái niệm:
+Conceptual diagram:
 
 ```text
-Góc nhìn layer logic trong một ứng dụng
+Logical layer view in a single application
 +--------------------------------------+
 | Presentation                         |
 +--------------------------------------+
@@ -58,9 +58,9 @@ Góc nhìn layer logic trong một ứng dụng
               v
        Database / External systems
 
-Góc nhìn triển khai có thể là
+Deployment view could be
 +--------------------------------------+
-| Một backend deployable               |
+| Single backend deployable            |
 |  - Presentation                      |
 |  - Application                       |
 |  - Business / Domain                 |
@@ -71,99 +71,99 @@ Góc nhìn triển khai có thể là
        Database service
 ```
 
-Sơ đồ cho thấy các layer có thể nằm chung trong một đơn vị triển khai. Nếu sau này tách application thành dịch vụ riêng, đó là thay đổi topology triển khai và giao tiếp, không chỉ là đổi tên folder.
+The diagram shows that layers can coexist inside a single deployment unit. If application is later extracted into a separate service, that is a change in deployment topology and communication, not just renaming folders.
 
-## 2. Vì sao không nên chọn theo số thư mục?
+## 2. Why should you not choose based on folder count?
 
-Tạo các folder `controller`, `service`, `domain`, `repository` có thể giúp mã dễ tìm, nhưng tự nó không tạo ra kiến trúc tốt. Nếu controller vẫn truy vấn database trực tiếp, domain vẫn import Spring MVC, hoặc service chứa toàn bộ quy tắc và side effect, cấu trúc folder không bảo vệ được ranh giới.
+Creating `controller`, `service`, `domain`, and `repository` folders can make code easier to find, yet by itself does not create good architecture. If controllers still query the database directly, domain still imports Spring MVC, or services contain all rules and side effects, folder structure fails to protect boundaries.
 
-Tương tự, tách một folder thành nhiều package hoặc module Gradle không tự động cần thêm deployment tier. Package và module chủ yếu giúp tổ chức mã, kiểm soát visibility và dependency ở thời điểm biên dịch. Tier liên quan đến tiến trình, môi trường, triển khai, giao tiếp và vận hành.
+Likewise, splitting one folder into multiple packages or Gradle modules does not automatically require adding deployment tiers. Packages and modules mainly organize code, control visibility, and govern compile-time dependencies. Tiers concern processes, environments, deployments, networking, and operations.
 
-Một số quyết định sai thường gặp:
+Common mistaken decisions include:
 
-- Mỗi layer được đặt thành một dịch vụ riêng chỉ vì muốn “đúng kiến trúc ba tầng”.
-- Tạo thêm folder cho từng loại class dù không có trách nhiệm độc lập.
-- Tách database thành một dịch vụ qua HTTP chỉ để layer data access có vẻ độc lập.
-- Gộp mọi thứ vào một package vì ứng dụng chỉ deploy một lần, khiến trách nhiệm bị trộn lẫn.
-- Đếm số module Gradle rồi kết luận hệ thống có cùng số tier.
+- Deploying each layer as its own service just to match "three-tier architecture."
+- Adding folders for every class kind despite lacking independent responsibilities.
+- Turning the database into an HTTP-fronted service just to make the data access layer look independent.
+- Dumping everything into one package because the app deploys as one unit, mixing up responsibilities.
+- Counting Gradle modules and concluding the system has the same number of tiers.
 
-Hãy bắt đầu từ câu hỏi: phần nào có lý do thay đổi khác nhau, phần nào cần ranh giới bảo mật hoặc triển khai riêng, và chi phí giao tiếp mới có được lợi ích tương xứng hay không?
+Start from the questions: which parts have different reasons to change, which parts need separate security or deployment boundaries, and do the benefits outweigh the new communication costs?
 
-## 3. Các yêu cầu nên chi phối quyết định layer
+## 3. Requirements that should drive layer decisions
 
-Layer logic cần giúp kiểm soát thay đổi và phụ thuộc. Các yếu tố sau thường quyết định nên gộp hay tách trách nhiệm.
+Logical layers should help control change and dependencies. The following factors typically determine whether to merge or split responsibilities.
 
-### 3.1. Độ phức tạp nghiệp vụ
+### 3.1. Business complexity
 
-Nếu ứng dụng chủ yếu là CRUD với ít quy tắc, controller, application service và repository có thể đã đủ. Tạo domain model giàu hành vi, nhiều mapper và interface cho mọi class có thể tăng chi phí mà không giải quyết vấn đề cụ thể.
+If the application is primarily CRUD with few rules, controllers, application services, and repositories may be enough. Building a behavior-rich domain model, numerous mappers, and interfaces for every class can add overhead without solving a concrete problem.
 
-Nếu miền có nhiều bất biến, trạng thái, chính sách và luồng sử dụng khác nhau, cần ranh giới domain rõ hơn. Application service điều phối ca sử dụng; domain model bảo vệ quy tắc; adapter cô lập database hoặc dịch vụ ngoài. Các layer giúp thay đổi giao diện hoặc lưu trữ mà ít ảnh hưởng tới quy tắc.
+If the domain has many invariants, states, policies, and diverse usage flows, clearer domain boundaries are needed. Application services orchestrate use cases; the domain model protects rules; adapters isolate databases or external services. Layers allow UI or persistence changes with minimal impact on rules.
 
-### 3.2. Số lượng giao diện và cách gọi
+### 3.2. Number of interfaces and entry channels
 
-Một ca sử dụng được gọi từ REST API, tác vụ theo lịch và message consumer có thể hưởng lợi từ application contract dùng chung. Presentation adapter và messaging adapter chuyển đổi payload thành command phù hợp, còn application điều phối cùng một hành vi.
+A use case invoked from a REST API, scheduled job, and message consumer can benefit from a shared application contract. Presentation and messaging adapters translate payloads into appropriate commands, while application orchestrates the same behavior.
 
-Nếu chỉ có một giao diện đơn giản, chưa cần tạo nhiều adapter dự phòng. Nhưng nếu nhiều đường gọi đang tự cài lại quy tắc, đó là dấu hiệu nên tách hợp đồng và trách nhiệm.
+If there is only one simple interface, there is no need to create speculative adapters. But if multiple entry paths are reimplementing the same rules, that is a sign to separate contracts and responsibilities.
 
-### 3.3. Khả năng thay đổi công nghệ
+### 3.3. Technology volatility
 
-Nếu schema database thay đổi thường xuyên, hoặc hệ thống cần hỗ trợ nhiều nguồn dữ liệu, persistence adapter và hợp đồng truy cập dữ liệu rõ ràng có thể giảm phạm vi ảnh hưởng. Nếu ứng dụng ổn định và entity JPA có cùng ngữ nghĩa với mô hình nội bộ, dùng chung entity có thể là lựa chọn thực dụng.
+If the database schema changes frequently, or the system must support multiple data sources, clear persistence adapters and data access contracts can reduce blast radius. If the application is stable and JPA entities share semantics with the internal model, sharing entities can be a pragmatic choice.
 
-Không cần tạo interface cho mọi repository nếu chưa có lý do thay thế, kiểm thử hoặc bảo vệ dependency. Abstraction có giá trị khi nó biểu diễn hợp đồng mà phía gọi thực sự cần.
+Do not create an interface for every repository without a reason related to substitution, testing, or dependency protection. Abstractions have value when they represent a contract the caller genuinely needs.
 
-### 3.4. Ranh giới sở hữu và phối hợp nhóm
+### 3.4. Ownership boundaries and team coordination
 
-Khi nhiều nhóm cùng phát triển, module hoặc layer có hợp đồng rõ giúp giảm việc sửa trực tiếp mã của nhau. Tuy nhiên, chia package theo sơ đồ tổ chức nhóm có thể làm một ca sử dụng phải đi qua quá nhiều lớp điều phối. Cần cân bằng giữa ranh giới kỹ thuật và luồng nghiệp vụ thực tế.
+When multiple teams develop together, modules or layers with clear contracts reduce teams directly editing each other's code. However, splitting packages along an org chart can force a single use case through excessive coordination layers. Balance technical boundaries against actual business flows.
 
-## 4. Các yêu cầu nên chi phối quyết định tier
+## 4. Requirements that should drive tier decisions
 
-Tách thành nhiều tier làm thay đổi cách hệ thống giao tiếp, triển khai và chịu lỗi. Chỉ nên tách khi có yêu cầu đủ rõ.
+Splitting into multiple tiers changes how a system communicates, deploys, and handles failures. Split only when requirements are clear enough.
 
-### 4.1. Mở rộng tải độc lập
+### 4.1. Independent load scaling
 
-Nếu phần xử lý HTTP cần nhiều replica nhưng tác vụ nền tiêu thụ tài nguyên khác, tách worker khỏi web application có thể cho phép scale độc lập. Nếu toàn bộ ứng dụng có tải tương đối đồng đều, một backend có thể scale bằng cách tăng số replica mà không cần tách từng layer thành dịch vụ.
+If HTTP handling needs many replicas while background jobs have a different resource profile, separating a worker from the web application enables independent scaling. If the entire application has fairly uniform load, one backend can scale by adding replicas without splitting every layer into a service.
 
-Tách một tier chỉ hữu ích khi có thể đo và quản lý nhu cầu riêng. Nếu các phần luôn phải scale cùng nhau, việc tách có thể tăng chi phí mà không tạo hiệu quả đáng kể.
+Splitting a tier only helps when separate demands can be measured and managed. If parts always scale together, splitting adds cost without meaningful gain.
 
-### 4.2. Tính sẵn sàng và cô lập lỗi
+### 4.2. Availability and fault isolation
 
-Một tiến trình riêng có thể giúp cô lập lỗi hoặc tài nguyên, nhưng cũng tạo thêm một dependency qua mạng. Khi một service không phản hồi, caller cần timeout, retry có giới hạn, circuit breaker hoặc phương án fallback phù hợp. Nhiều tier không tự động làm hệ thống sẵn sàng hơn; nó có thể tạo thêm điểm lỗi và tình huống kết quả không xác định.
+A separate process can help isolate faults or resources, yet also introduces a network dependency. When a service stops responding, callers need timeouts, bounded retries, circuit breakers, or suitable fallbacks. More tiers do not automatically improve availability; they can add failure points and indeterminate outcomes.
 
-Nếu một phần xử lý không quan trọng với phản hồi đồng bộ, có thể chuyển thành tác vụ nền hoặc message để giảm phụ thuộc trực tiếp. Cách này cần chấp nhận độ trễ và thiết kế tính nhất quán phù hợp.
+If a processing step is not critical to a synchronous response, it can be offloaded to a background job or message to reduce direct coupling. This requires accepting latency and designing appropriate consistency.
 
-### 4.3. Bảo mật và vùng tin cậy
+### 4.3. Security and trust zones
 
-Tách tier có thể tạo ranh giới mạng và quyền truy cập. Ví dụ, database chỉ cho phép backend kết nối, còn browser client không bao giờ truy cập trực tiếp database. Một dịch vụ xử lý dữ liệu nhạy cảm có thể được đặt trong mạng riêng với quyền hạn hẹp.
+Tier separation can establish network and access boundaries. For example, only the backend is permitted to connect to the database, while browser clients never access the database directly. A service handling sensitive data can be placed in a private network with restricted permissions.
 
-Tuy nhiên, thêm tier không tự động bảo mật. Mỗi kết nối mới cần xác thực, phân quyền, mã hóa, quản lý secret và giám sát. Ranh giới bảo mật phải được xác định theo dữ liệu và mối đe dọa thực tế, không chỉ theo sơ đồ triển khai.
+However, adding a tier does not secure a system automatically. Every new connection needs authentication, authorization, encryption, secret management, and monitoring. Security boundaries must match actual data and threats, not just deployment diagrams.
 
-### 4.4. Độ trễ và giao tiếp
+### 4.4. Latency and communication
 
-Lời gọi trong cùng tiến trình thường tránh được serialization và network round trip. Khi tách thành dịch vụ, mỗi giao tiếp cần xử lý latency, timeout, retry, version contract và lỗi kết nối. Một ca sử dụng gọi tuần tự năm dịch vụ có thể tăng độ trễ đáng kể.
+In-process calls usually avoid serialization and network round trips. When split into services, every communication hop must address latency, timeouts, retries, contract versioning, and connection errors. A use case making five sequential service calls can increase latency substantially.
 
-Nếu nhiều thao tác cần một transaction ACID duy nhất, tách chúng sang các database/dịch vụ độc lập sẽ làm bài toán nhất quán phức tạp hơn. Khi đó cần xem xét transaction phân tán, outbox, saga hoặc điều chỉnh ranh giới dữ liệu. Không nên tách một phần chỉ vì layer đó có một folder riêng.
+If multiple operations require a single ACID transaction, splitting them across independent databases/services complicates consistency. That requires considering distributed transactions, outbox, sagas, or adjusting data boundaries. Never split a component solely because that layer has its own folder.
 
-### 4.5. Năng lực vận hành
+### 4.5. Operational capacity
 
-Mỗi tier độc lập cần pipeline build/deploy, cấu hình, secret, logging, metrics, tracing, health check, cảnh báo, quản lý phiên bản và hỗ trợ sự cố. Nhóm cần đủ năng lực để vận hành những thành phần này.
+Each independent tier needs build/deploy pipelines, configuration, secrets, logging, metrics, tracing, health checks, alerting, version management, and incident support. The team must have capacity to operate those pieces.
 
-Một ứng dụng modular monolith có thể giúp giữ ranh giới mã rõ ràng mà vẫn chỉ cần một pipeline triển khai chính. Khi nhu cầu scale, bảo mật hoặc sở hữu độc lập xuất hiện, một module có thể được tách ra với hợp đồng đã được chuẩn bị.
+A modular monolith keeps code boundaries clear while needing only one primary deployment pipeline. When independent scaling, security, or ownership needs arise, a module can be extracted with its contract already prepared.
 
-## 5. So sánh một số cách bố trí phổ biến
+## 5. Comparing common layouts
 
-| Cách bố trí | Khi thường phù hợp | Đánh đổi cần hiểu |
+| Layout | When often suitable | Trade-offs to understand |
 |---|---|---|
-| Layered monolith | Ứng dụng có một đơn vị triển khai chính, các phần cùng release và cần giao dịch nội bộ đơn giản | Scale theo ứng dụng; cần giữ dependency giữa layer rõ ràng |
-| Modular monolith | Nhiều khu vực nghiệp vụ cần ranh giới module nhưng chưa cần deploy riêng | Vẫn có thể có coupling nếu module API không được kiểm soát |
-| Client-server | Giao diện và backend cần tách môi trường hoặc vùng tin cậy | Phát sinh giao tiếp mạng và quản lý phiên bản API |
-| Three-tier deployment | Presentation, application và data cần được triển khai/quản trị tách biệt | Thêm network hop, cấu hình và vận hành |
-| Microservices | Các miền cần sở hữu, phát hành và scale độc lập; nhóm có năng lực vận hành phân tán | Tăng độ phức tạp dữ liệu, quan sát, bảo mật và giao tiếp liên dịch vụ |
+| Layered monolith | Application has one primary deployment unit, parts release together, and simple internal transactions are needed | Scales as one unit; must keep inter-layer dependencies clean |
+| Modular monolith | Multiple business areas need module boundaries without needing separate deployment yet | Coupling can still grow if module APIs are left unchecked |
+| Client-server | UI and backend need separate execution environments or trust zones | Introduces network communication and API versioning |
+| Three-tier deployment | Presentation, application, and data must be deployed/governed separately | Adds network hops, configuration, and operational work |
+| Microservices | Domains need independent ownership, release, and scaling; team can operate distributed systems | Increases data complexity, observability, security, and inter-service communication overhead |
 
-Các cách bố trí này không phải những bậc bắt buộc phải đi qua. Một hệ thống có thể ở dạng layered monolith trong nhiều năm và vẫn là lựa chọn tốt. Một hệ thống khác có thể cần một số dịch vụ độc lập vì ranh giới dữ liệu, tải hoặc tổ chức nhóm. Không nên xem microservices là giai đoạn tiến hóa bắt buộc của layered architecture.
+These layouts are not mandatory steps that every system must climb. A system can stay a layered monolith for years and remain a sound choice. Another system may need a few independent services due to data boundaries, load, or team structure. Do not view microservices as a required evolutionary stage of layered architecture.
 
-## 6. Ví dụ Java/Spring: nhiều layer trong một backend deployable
+## 6. Java/Spring example: multiple layers in one backend deployable
 
-Một ứng dụng bán hàng có thể tổ chức mã theo trách nhiệm trong một Spring Boot application:
+A sales application can organize code by responsibility inside one Spring Boot application:
 
 ```text
 com.example.orders
@@ -186,9 +186,9 @@ com.example.orders
       OrderEventPublisher
 ```
 
-Đây là một cách tổ chức package minh họa. Tất cả có thể được đóng gói trong cùng một JAR/container và triển khai như một backend duy nhất. Database có thể chạy như một dịch vụ riêng được quản lý bởi nền tảng.
+This is an illustrative package layout. All of it can be packaged in the same JAR/container and deployed as a single backend. The database can run as a separate platform-managed service.
 
-Luồng gọi có thể như sau:
+The call flow may look like:
 
 ```text
 HTTP Request
@@ -210,7 +210,7 @@ PlaceOrderService
                 Database
 ```
 
-Một controller có thể rất mỏng:
+A controller can be very thin:
 
 ```java
 @RestController
@@ -237,7 +237,7 @@ class OrderController {
 }
 ```
 
-Application service điều phối ca sử dụng và có thể xác định transaction:
+The application service orchestrates the use case and can define the transaction:
 
 ```java
 @Service
@@ -257,18 +257,18 @@ class PlaceOrderService implements PlaceOrderUseCase {
 }
 ```
 
-Đoạn code rút gọn để minh họa hướng phân chia trách nhiệm. Domain model có thể là Java thuần; persistence adapter ánh xạ sang entity JPA. Nhưng nếu ứng dụng ít quy tắc, nhóm có thể dùng mô hình đơn giản hơn. Không cần nhân bản mọi kiểu dữ liệu hoặc tạo package con chỉ để đủ số layer.
+This snippet is abbreviated to illustrate responsibility separation. The domain model can be plain Java; the persistence adapter maps to JPA entities. Yet if the app has few rules, the team can use a simpler model. There is no need to duplicate every data type or create sub-packages just to match a layer count.
 
-## 7. Ví dụ cùng hệ thống khi cần thêm tier
+## 7. Example of the same system when another tier is needed
 
-Giả sử tải HTTP tăng mạnh nhưng tác vụ tạo báo cáo chạy lâu và tiêu thụ CPU. Nhóm có thể tách worker thành một đơn vị triển khai riêng, trong khi giữ nguyên các layer logic cần thiết:
+Suppose HTTP traffic grows heavily while report generation jobs run long and consume CPU. The team can split the worker into a separate deployment unit while keeping the necessary logical layers:
 
 ```text
                     +----------------------+
 Client ------------>| Web application      |
                     | Presentation         |
                     | Application          |
-                    | Domain                |
+                    | Domain               |
                     | Persistence adapter  |
                     +----------+-----------+
                                |
@@ -284,119 +284,118 @@ Client ------------>| Web application      |
                     +----------------------+
 ```
 
-Web application và worker là hai deployment unit. Mỗi tiến trình có thể chứa application/domain và adapter phù hợp với nhiệm vụ. Hai tiến trình có thể dùng chung một số module Java hoặc thư viện domain nếu hợp đồng và vòng đời phù hợp, nhưng phải thống nhất cách truy cập dữ liệu và xử lý message lặp.
+The web application and worker are two deployment units. Each process can include application/domain and adapters suited to its task. Both processes may share certain Java modules or domain libraries if contracts and lifecycles match, provided data access and duplicate message handling are aligned.
 
-Tách worker có thể cho phép scale độc lập và giới hạn tài nguyên. Đổi lại, hệ thống cần message broker, retry, dead-letter handling, idempotency, observability và cơ chế phối hợp dữ liệu. Nếu báo cáo chỉ chạy vài lần mỗi ngày và không ảnh hưởng web latency, có thể một worker đơn giản hoặc scheduler trong cùng ứng dụng đã đủ.
+Splitting the worker allows independent scaling and resource limits. In return, the system needs a message broker, retries, dead-letter handling, idempotency, observability, and data coordination. If reports only run a few times per day and do not impact web latency, a simple worker or scheduler in the same app may suffice.
 
-## 8. Đưa ra quyết định bằng yêu cầu và đánh đổi
+## 8. Making decisions via requirements and trade-offs
 
-Một quyết định layer/tier nên dựa trên các driver đã xác định, không dựa vào sở thích công nghệ.
+A layer/tier decision should be driven by identified drivers rather than technology preferences.
 
-Có thể đi theo trình tự:
+You can follow this sequence:
 
-1. **Xác định hành vi nghiệp vụ:** những ca sử dụng nào quan trọng, quy tắc nào cần bảo vệ, dữ liệu nào phải nhất quán?
-2. **Xác định quality attributes:** latency, throughput, availability, security, modifiability, testability và khả năng vận hành quan trọng tới mức nào?
-3. **Xác định ranh giới logic:** trách nhiệm nào thay đổi độc lập, nơi nào sở hữu quy tắc và hợp đồng nào cần được giữ ổn định?
-4. **Xác định nhu cầu triển khai:** phần nào cần scale, release, cô lập lỗi hoặc đặt trong vùng mạng riêng độc lập?
-5. **Kiểm tra dữ liệu và transaction:** các phần có cần cùng commit không, có thể chấp nhận eventual consistency không?
-6. **Ước lượng chi phí vận hành:** pipeline, monitoring, tracing, bảo mật, hỗ trợ sự cố và năng lực nhóm đã sẵn sàng chưa?
-7. **Chọn phương án đơn giản đáp ứng yêu cầu:** ghi lại lý do, rủi ro và điều kiện xem xét lại.
-8. **Xác minh bằng đo lường:** dùng workload, benchmark, production metrics hoặc thử nghiệm giới hạn để kiểm tra giả định.
+1. **Identify business behavior:** which use cases matter, which rules need protection, and which data must remain consistent?
+2. **Identify quality attributes:** how critical are latency, throughput, availability, security, modifiability, testability, and operability?
+3. **Identify logical boundaries:** which responsibilities change independently, where do rules live, and which contracts must stay stable?
+4. **Identify deployment needs:** which parts need independent scaling, releasing, fault isolation, or dedicated network zones?
+5. **Check data and transactions:** must parts commit together, or is eventual consistency acceptable?
+6. **Estimate operational cost:** are pipelines, monitoring, tracing, security, incident support, and team capacity ready?
+7. **Choose the simplest option meeting requirements:** document rationale, risks, and conditions to revisit.
+8. **Verify with measurement:** use workloads, benchmarks, production metrics, or bounded experiments to validate assumptions.
 
-Một bảng so sánh quyết định có thể giúp nhóm trao đổi:
+A decision comparison table can support team discussion:
 
-| Driver | Giữ một deployable | Tách thêm tier/service |
+| Driver | Keep one deployable | Split additional tier/service |
 |---|---|---|
-| Tải | Các phần có profile tải tương tự | Một phần có tải hoặc tài nguyên khác biệt rõ |
-| Release | Các phần thường thay đổi cùng nhau | Cần phát hành độc lập thường xuyên |
-| Dữ liệu | Cần transaction chung và chia sẻ dữ liệu chặt | Có ranh giới dữ liệu rõ, chấp nhận giao tiếp bất đồng bộ |
-| Bảo mật | Một backend trong vùng tin cậy đáp ứng yêu cầu | Cần vùng mạng/quyền truy cập tách biệt |
-| Độ trễ | Nhiều lời gọi nội bộ cần nhanh | Chấp nhận network hop và timeout có kiểm soát |
-| Vận hành | Nhóm muốn một pipeline và runtime đơn giản | Nhóm đủ năng lực vận hành nhiều deployable |
-| Sở hữu | Một nhóm hoặc nhóm phối hợp chặt | Nhóm có quyền sở hữu và hợp đồng độc lập |
+| Load | Parts share similar load profiles | One part has distinctly different load or resource profile |
+| Release | Parts generally change together | Frequent independent releases are required |
+| Data | Requires shared transactions and tight data sharing | Clear data boundaries, asynchronous communication acceptable |
+| Security | One backend inside a trust zone meets requirements | Separate network zones or access permissions required |
+| Latency | Many internal calls must remain fast | Controlled network hops and timeouts are acceptable |
+| Operations | Team wants one simple pipeline and runtime | Team has capacity to operate multiple deployables |
+| Ownership | One team or tightly coordinated teams | Teams have independent ownership and contracts |
 
-Bảng không đưa ra câu trả lời tự động. Một driver có thể quan trọng hơn các driver khác. Ví dụ, yêu cầu cô lập dữ liệu nhạy cảm có thể buộc tách một tier dù tải chưa lớn. Ngược lại, nhu cầu scale độc lập nhỏ có thể được giải quyết bằng worker hoặc replica trước khi tách nhiều dịch vụ.
+The table does not produce an automatic answer. One driver may outweigh others. For example, isolating sensitive data might force separating a tier even when load is low. Conversely, modest independent scaling needs might be met with a worker or replicas before splitting into many services.
 
-## 9. Khi nào cần thay đổi kiến trúc?
+## 9. When does the architecture need to change?
 
-Kiến trúc nên tiến hóa khi có bằng chứng rằng cách tổ chức hiện tại không còn đáp ứng yêu cầu. Các dấu hiệu có thể gồm:
+Architecture should evolve when evidence shows the current organization no longer satisfies requirements. Signs may include:
 
-- Một khu vực thường xuyên gây nghẽn và cần scale độc lập.
-- Một nhóm bị chặn phát hành vì phải chờ release toàn ứng dụng.
-- Quy tắc nghiệp vụ bị trộn với HTTP hoặc ORM khiến thay đổi khó kiểm soát.
-- Một module có ranh giới dữ liệu và quyền sở hữu rõ, nhưng đang bị truy cập trực tiếp từ nhiều nơi.
-- Tải hoặc rủi ro bảo mật đòi hỏi cô lập runtime.
-- Tích hợp đồng bộ gây độ trễ hoặc làm một dependency lỗi kéo theo toàn bộ request.
-- Chi phí vận hành của kiến trúc hiện tại thấp hơn hoặc cao hơn đáng kể so với nhu cầu thực tế.
+- One area frequently bottlenecks and needs independent scaling.
+- One team is blocked from releasing because it must wait for the entire application's release.
+- Business rules are mixed with HTTP or ORM, making changes hard to control.
+- A module has clear data and ownership boundaries, yet is accessed directly from many places.
+- Load or security risks require runtime isolation.
+- Synchronous integration adds latency or lets one failing dependency bring down entire requests.
+- Operational costs of the current architecture are significantly lower or higher than actual needs.
 
-Trước khi thêm tier, hãy kiểm tra liệu có thể giải quyết bằng cách cải thiện layer logic, query, cache, connection pool, async job hoặc scale replica của ứng dụng hiện tại hay không. Tách dịch vụ là một lựa chọn có tác động lớn, cần chứng minh lợi ích vượt chi phí giao tiếp và vận hành.
+Before adding a tier, check whether the issue can be solved by improving logical layers, queries, caching, connection pools, async jobs, or scaling replicas of the current application. Extracting services is a high-impact decision that must demonstrate benefits outweighing communication and operational costs.
 
-Không cần đợi hệ thống gặp sự cố mới tiến hóa. Có thể chuẩn bị hợp đồng, module boundary và test kiến trúc sớm để sau này dễ tách. Tuy nhiên, chuẩn bị khả năng thay đổi không có nghĩa phải triển khai phân tán ngay từ đầu.
+You do not have to wait for an incident to evolve. You can prepare contracts, module boundaries, and architecture tests early so future extraction is easier. However, preparing for change does not mean deploying distributed from day one.
 
-## 10. Ghi quyết định và giới hạn kiến trúc
+## 10. Documenting architectural decisions and boundaries
 
-Một quyết định kiến trúc nên ghi rõ:
+An architectural decision should clearly state:
 
-- Bối cảnh và yêu cầu thúc đẩy quyết định.
-- Các phương án đã cân nhắc.
-- Vì sao chọn số layer logic và số deployment tier hiện tại.
-- Các đánh đổi về độ trễ, transaction, bảo mật và vận hành.
-- Giả định cần được kiểm chứng.
-- Chỉ số hoặc điều kiện khiến nhóm xem xét lại quyết định.
+- Context and requirements driving the decision.
+- Options considered.
+- Why the current number of logical layers and deployment tiers was chosen.
+- Trade-offs around latency, transactions, security, and operations.
+- Assumptions that need verification.
+- Metrics or conditions that will prompt the team to revisit the decision.
 
-Ví dụ:
+Example:
 
 ```text
-Quyết định: Giữ Order trong một modular monolith
-Layer logic: presentation, application, domain, infrastructure
-Deployment: một backend deployable, database managed riêng
-Lý do: Các luồng cần transaction chung; tải chưa cần scale riêng
-Đánh đổi: Order và worker cùng release trong giai đoạn đầu
-Điều kiện xem xét lại: Báo cáo làm ảnh hưởng latency API hoặc cần lịch phát hành riêng
-Biện pháp: Giữ application contract và message boundary rõ; đo latency và tải worker
+Decision: Keep Order inside a modular monolith
+Logical layers: presentation, application, domain, infrastructure
+Deployment: single backend deployable, separately managed database
+Rationale: Flows need shared transactions; load does not yet need separate scaling
+Trade-offs: Order and worker release together initially
+Revisit conditions: Reports degrade API latency or require a separate release cadence
+Mitigations: Keep application contracts and message boundaries clear; measure latency and worker load
 ```
 
-Đây là ví dụ quyết định, không phải mẫu kiến trúc bắt buộc. Khi điều kiện thay đổi, nhóm có thể tách worker hoặc một module thành service độc lập. Quyết định mới nên cập nhật các giả định và kế hoạch chuyển tiếp.
+This is a decision example, not a mandatory architectural template. When conditions change, the team can extract the worker or a module into an independent service. The new decision should update assumptions and transition plans.
 
-## 11. Kiểm thử và đo lường để xác minh lựa chọn
+## 11. Testing and measuring to verify choices
 
-Kiến trúc không chỉ được đánh giá trên sơ đồ. Cần kiểm thử các ranh giới và đo các thuộc tính quan trọng.
+Architecture is not evaluated solely on diagrams. Boundaries and key properties must be tested and measured.
 
-- **Unit test:** xác minh domain rules và application policy.
-- **Integration test:** kiểm tra adapter, repository, transaction và migration.
-- **Contract test:** kiểm tra giao tiếp HTTP, message hoặc API giữa service.
-- **Architecture test:** xác minh hướng phụ thuộc giữa package/module.
-- **Load test:** đo throughput, latency và tài nguyên dưới workload đại diện.
-- **Resilience test:** kiểm tra timeout, retry, circuit breaker và hành vi khi dependency lỗi.
-- **Security test:** kiểm tra xác thực, phân quyền và vùng truy cập dữ liệu.
+- **Unit tests:** verify domain rules and application policies.
+- **Integration tests:** check adapters, repositories, transactions, and migrations.
+- **Contract tests:** check HTTP, message, or API communication between services.
+- **Architecture tests:** verify dependency direction between packages/modules.
+- **Load tests:** measure throughput, latency, and resources under representative workloads.
+- **Resilience tests:** verify timeouts, retries, circuit breakers, and behavior when dependencies fail.
+- **Security tests:** check authentication, authorization, and data access zones.
 
-Nếu quyết định tách một tier để giảm latency, hãy đo latency trước và sau trên cùng loại workload. Nếu tách để scale độc lập, hãy kiểm tra tài nguyên và hiệu quả scale trong điều kiện tải thực tế. Nếu tách vì bảo mật, cần kiểm tra network policy, secret, identity và quyền truy cập thực tế.
+If you split a tier to reduce latency, measure latency before and after under the same workload. If you split to scale independently, verify resources and scaling behavior under realistic load. If you split for security, verify actual network policies, secrets, identity, and access controls.
 
-Không dùng số lượng package, số lượng service hoặc coverage test như thước đo duy nhất cho chất lượng kiến trúc. Những số liệu đó có thể hữu ích trong ngữ cảnh cụ thể nhưng không chứng minh hệ thống đáp ứng yêu cầu.
+Do not use package counts, service counts, or test coverage as the sole metric of architectural quality. Those metrics can be informative in specific contexts, yet do not prove the system meets requirements.
 
-## 12. Checklist chọn layer và tier
+## 12. Checklist for choosing layers and tiers
 
-Trước khi quyết định cấu trúc, hãy trả lời:
+Before deciding on a structure, answer:
 
-1. Những trách nhiệm logic nào thực sự khác nhau về lý do thay đổi?
-2. Các quy tắc nghiệp vụ có cần domain model riêng hay application service đơn giản đã đủ?
-3. Những thành phần nào cần được triển khai, scale, release hoặc bảo mật độc lập?
-4. Có cần transaction chung giữa các phần không? Nếu tách, dữ liệu sẽ nhất quán bằng cách nào?
-5. Những lời gọi qua mạng thêm latency, timeout và failure mode nào?
-6. Nhóm có năng lực vận hành thêm pipeline, runtime, monitoring, tracing và security boundary không?
-7. Vấn đề hiện tại có thể giải quyết bằng cải thiện code, query, cache hoặc scale replica không?
-8. Có thể giữ layer logic rõ trong một modular monolith trước khi tách tier không?
-9. Các giả định và điều kiện xem xét lại quyết định đã được ghi nhận chưa?
-10. Test và metrics nào sẽ chứng minh kiến trúc đang đáp ứng yêu cầu?
+1. Which logical responsibilities genuinely differ in their reasons to change?
+2. Do business rules require a separate domain model, or is a simple application service sufficient?
+3. Which components need to be deployed, scaled, released, or secured independently?
+4. Are shared transactions needed across parts? If split, how will data stay consistent?
+5. What latency, timeouts, and failure modes do network calls introduce?
+6. Does the team have capacity to operate additional pipelines, runtimes, monitoring, tracing, and security boundaries?
+7. Can the current issue be solved by improving code, queries, caching, or scaling replicas?
+8. Can logical layers be kept clear inside a modular monolith before splitting tiers?
+9. Have assumptions and revisit conditions been documented?
+10. Which tests and metrics will prove the architecture is meeting requirements?
 
-## 13. Ghi nhớ
+## 13. Takeaways
 
-- Layer mô tả trách nhiệm và hướng phụ thuộc logic; tier mô tả đơn vị triển khai hoặc môi trường thực thi.
-- Nhiều layer có thể nằm trong một deployable; nhiều service/tier vẫn có thể có layer riêng bên trong.
-- Folder, package và module Gradle không tự quyết định số layer hoặc tier.
-- Chọn ranh giới logic theo quy tắc nghiệp vụ, hợp đồng và lý do thay đổi; chọn ranh giới triển khai theo nhu cầu scale, release, bảo mật, cô lập lỗi và vận hành.
-- Tách tier tạo thêm giao tiếp mạng, latency, lỗi phân tán, yêu cầu bảo mật và chi phí vận hành.
-- Modular monolith là lựa chọn hợp lệ khi cần ranh giới mã rõ nhưng chưa có nhu cầu triển khai độc lập.
-- Không có số lượng layer hoặc tier tối ưu cho mọi hệ thống; quyết định phụ thuộc yêu cầu và đánh đổi cụ thể.
-- Ghi lại bối cảnh, phương án, đánh đổi và điều kiện xem xét lại; dùng test và metrics để xác minh quyết định.
-
+- Layers describe logical responsibilities and dependency direction; tiers describe deployment units or execution environments.
+- Multiple layers can live inside a single deployable; multiple services/tiers can still have their own internal layers.
+- Folders, packages, and Gradle modules do not determine the number of layers or tiers.
+- Choose logical boundaries by business rules, contracts, and reasons to change; choose deployment boundaries by scaling, release, security, fault isolation, and operational needs.
+- Splitting tiers adds network communication, latency, distributed failures, security requirements, and operational costs.
+- A modular monolith is a valid choice when clear code boundaries are needed without independent deployment demands yet.
+- There is no universally optimal number of layers or tiers; decisions depend on specific requirements and trade-offs.
+- Document context, alternatives, trade-offs, and revisit conditions; use tests and metrics to verify the decision.

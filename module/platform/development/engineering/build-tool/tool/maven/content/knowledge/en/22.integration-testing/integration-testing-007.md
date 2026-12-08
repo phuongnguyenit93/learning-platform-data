@@ -1,36 +1,36 @@
-# Truyền cấu hình môi trường cho kiểm thử tích hợp trong Maven
+# Passing Environment Configuration to Integration Tests in Maven
 
-## 1. Mục tiêu: kiểm thử đúng môi trường, không hardcode và không lộ bí mật
+## 1. Goal: test the right environment, without hardcoding or leaking secrets
 
-**Kiểm thử tích hợp (integration testing)** kiểm tra cách nhiều thành phần của hệ thống phối hợp với nhau: ứng dụng với HTTP API, cơ sở dữ liệu, hàng đợi, filesystem, service giả lập hoặc môi trường CI. Khác với unit test chỉ thử một hàm thuần, integration test thường cần biết **endpoint, database URL, profile/môi trường, timeout, feature flags và đôi khi credentials**.
+**Integration testing** verifies how multiple components of a system work together: the application with HTTP APIs, databases, queues, filesystems, mocked services, or the CI environment. Unlike a unit test that checks a pure function, an integration test often needs **endpoints, database URLs, profiles/environments, timeouts, feature flags, and sometimes credentials**.
 
-Trong Maven, cấu hình này có thể đến từ nhiều nơi: `pom.xml`, parent POM, Maven profiles, CLI `-D`, environment variables của shell/CI, settings/secret manager và cấu hình của **Maven Failsafe Plugin**. Nếu không phân biệt các kênh, cùng test có thể pass trên laptop nhưng fail ở CI hoặc kết nối nhầm môi trường.
+In Maven, this configuration can come from several places: `pom.xml`, parent POMs, Maven profiles, CLI `-D` flags, shell/CI environment variables, settings/secret managers, and the **Maven Failsafe Plugin** configuration. Without distinguishing these channels, the same test can pass on a laptop yet fail in CI or connect to the wrong environment.
 
-Bài học giúp trả lời:
+This lesson answers:
 
-1. **Failsafe chạy integration tests ở phase nào và vì sao nên dùng `mvn verify`?**
-2. **Maven property**, **Java system property** và **OS environment variable** khác nhau ra sao?
-3. Khi nào dùng `<systemPropertyVariables>`, khi nào dùng `<environmentVariables>`?
-4. Cách map CLI `-D`, Maven profiles và CI environment vào JVM kiểm thử mà không hardcode?
-5. Khi JVM test được fork, những giá trị nào thực sự được truyền vào?
-6. Làm thế nào tránh lộ tokens trong POM, logs và test reports?
-7. Cách kiểm thử một cấu hình từ Maven vào test process bằng project Java 17 + JUnit 5 **chạy được và có stdout dự kiến**.
-8. Khi test cần database/service thật, phải quản lý startup/cleanup, ports và isolation như thế nào?
+1. **In which phase does Failsafe run integration tests and why use `mvn verify`?**
+2. **How do Maven properties, Java system properties, and OS environment variables differ?**
+3. When should you use `<systemPropertyVariables>` vs. `<environmentVariables>`?
+4. How do you map CLI `-D` flags, Maven profiles, and CI environments into the test JVM without hardcoding?
+5. When the test JVM is forked, which values actually get passed in?
+6. How do you prevent tokens from leaking into POMs, logs, and test reports?
+7. How do you verify configuration passing from Maven into the test process using a **runnable Java 17 + JUnit 5 project with expected stdout**?
+8. When tests need a real database/service, how do you manage startup/cleanup, ports, and isolation?
 
-**Nguyên tắc cốt lõi:** test phải nhận **cấu hình có thể kiểm chứng**, được cấp đúng phạm vi, có giá trị mặc định an toàn khi hợp lý và **fail rõ ràng** khi thiếu đầu vào bắt buộc. Không được xem việc build báo xanh là đủ nếu test bị skip hoặc kết nối nhầm hệ thống.
+**Core principle:** tests must receive **verifiable configuration**, scoped appropriately, with safe defaults when reasonable, and **fail explicitly** when mandatory inputs are missing. A green build is never enough if tests were skipped or hit the wrong system.
 
-## 2. Phân biệt unit test và integration test trong Maven
+## 2. Distinguishing unit tests and integration tests in Maven
 
-Hai plugin quen thuộc:
+Two familiar plugins:
 
-| Plugin | Mục đích điển hình | Phase tương ứng |
+| Plugin | Typical purpose | Corresponding phase |
 | --- | --- | --- |
-| **Maven Surefire Plugin** | Unit tests, test classes theo naming convention như `AppConfigTest` | `test` |
-| **Maven Failsafe Plugin** | Integration tests, thường có tên `AppConfigIT`, `ITDatabase` hoặc `DatabaseITCase` | `integration-test` và `verify` |
+| **Maven Surefire Plugin** | Unit tests, test classes matching naming conventions like `AppConfigTest` | `test` |
+| **Maven Failsafe Plugin** | Integration tests, usually named `AppConfigIT`, `ITDatabase`, or `DatabaseITCase` | `integration-test` and `verify` |
 
-Trong `jar` packaging, Surefire thường đã có default binding cho phase `test`; **Failsafe thường cần được khai báo thêm execution** với hai goals `integration-test` và `verify`. Các tên file của Failsafe mặc định bao gồm họ bắt đầu bằng `IT`, kết thúc bằng `IT`, hoặc kết thúc bằng `ITCase`. Không nhất thiết phải tạo thư mục test source riêng chỉ vì đó là integration test.
+In `jar` packaging, Surefire usually already has a default binding for `test`; **Failsafe usually needs an explicit execution declaration** with the two goals `integration-test` and `verify`. Failsafe's default filenames include classes starting with `IT`, ending with `IT`, or ending with `ITCase`. You do not have to create a separate test source folder just because a test is an integration test.
 
-Ví dụ cấu trúc project:
+Example project layout:
 
 ~~~text
 it-environment-demo/
@@ -42,16 +42,16 @@ it-environment-demo/
         └── AppConfigIT.java
 ~~~
 
-- `AppConfigTest` là **unit test** được Surefire phát hiện.
-- `AppConfigIT` là **integration test** được Failsafe phát hiện.
-- Cả hai nằm trong `src/test/java`, đều được compile ở `test-compile`.
-- Việc phân loại mặc định chủ yếu đến từ **naming convention và plugin configuration**, không phải một kiểu Java class đặc biệt.
+- `AppConfigTest` is a **unit test** discovered by Surefire.
+- `AppConfigIT` is an **integration test** discovered by Failsafe.
+- Both live under `src/test/java` and are compiled in `test-compile`.
+- Default classification comes primarily from **naming conventions and plugin configuration**, not a special Java class type.
 
-**Tên `*IT` không tự làm test chạy** nếu POM chưa gắn Failsafe goals, plugin bị skip hoặc lifecycle chưa tới phase tương ứng.
+**The `*IT` name does not make the test run automatically** if the POM has not bound Failsafe goals, the plugin is skipped, or the lifecycle has not reached the corresponding phase.
 
-## 3. Vì sao `mvn verify` quan trọng hơn gọi riêng `integration-test`?
+## 3. Why is `mvn verify` more important than calling `integration-test` alone?
 
-Lifecycle Maven có các phase liên quan theo thứ tự:
+The Maven lifecycle orders the relevant phases as:
 
 ~~~text
 validate
@@ -67,30 +67,30 @@ validate
    -> deploy
 ~~~
 
-Đây là sơ đồ rút gọn, không liệt kê mọi phase trung gian. Ý nghĩa từng phase cuối:
+This is an abbreviated diagram omitting intermediate phases. Meaning of the final phases:
 
-- **pre-integration-test:** có thể chuẩn bị server, database, container hoặc tài nguyên cần cho integration test.
-- **integration-test:** Failsafe thực thi tests và ghi kết quả/tổng hợp.
-- **post-integration-test:** có thể dừng service, giải phóng tài nguyên, dọn môi trường.
-- **verify:** Failsafe kiểm tra kết quả integration test, và Maven đánh dấu build thất bại nếu test fail.
+- **pre-integration-test:** can prepare servers, databases, containers, or resources needed by integration tests.
+- **integration-test:** Failsafe executes tests and records results/summary.
+- **post-integration-test:** can stop services, release resources, and clean up the environment.
+- **verify:** Failsafe inspects the integration test results, and Maven marks the build failed if tests fail.
 
-Failsafe được thiết kế để **trì hoãn việc kết luận test assertion failure** cho tới goal `failsafe:verify`, giúp lifecycle có cơ hội chạy `post-integration-test` để dọn tài nguyên đã khởi động. Do đó **không nên dùng `mvn integration-test` như tiêu chí CI pass/fail hoàn chỉnh**, vì bạn có thể bỏ qua bước cleanup và verification.
+Failsafe is designed to **defer concluding test assertion failures** until `failsafe:verify`, giving the lifecycle a chance to run `post-integration-test` to clean up started resources. Therefore **do not use `mvn integration-test` as a complete CI pass/fail criterion**, because you can skip cleanup and verification.
 
-Lệnh tiêu chuẩn:
+Standard command:
 
 ~~~bash
 mvn -B clean verify
 ~~~
 
-Nếu build có `pre-integration-test` khởi động một server hoặc container, lệnh trên còn bảo đảm lifecycle **đi qua `post-integration-test`**. Lưu ý: không phải mọi lỗi hạ tầng xảy ra trước đó đều cho phép cleanup diễn ra đầy đủ; với tài nguyên đắt tiền, cần cơ chế cleanup ở CI hoặc hệ thống provision ngoài Maven nữa.
+If the build has `pre-integration-test` starting a server or container, this command also ensures the lifecycle **passes through `post-integration-test`**. Note: not every earlier infrastructure failure permits full cleanup; for expensive resources, you also need cleanup mechanisms in CI or external provisioning systems outside Maven.
 
-**Không chạy `mvn integration-test` để chứng minh integration tests đều đỗ.** Kiểm tra báo cáo Failsafe và kết quả của `verify`.
+**Do not run `mvn integration-test` to prove integration tests all passed.** Check Failsafe reports and the outcome of `verify`.
 
-## 4. Ba kênh cấu hình: Maven property, Java system property, OS environment
+## 4. Three configuration channels: Maven property, Java system property, OS environment
 
 ### 4.1. Maven property
 
-Một property trong POM:
+A property in the POM:
 
 ~~~xml
 <properties>
@@ -100,51 +100,51 @@ Một property trong POM:
 </properties>
 ~~~
 
-Maven dùng giá trị để nội suy các plugin parameters qua cú pháp `${it.stage}`, `${it.serviceUrl}`, `${it.timeoutMillis}`. CLI có thể đặt/ghi đè Maven user property:
+Maven uses these values to interpolate plugin parameters via `${it.stage}`, `${it.serviceUrl}`, `${it.timeoutMillis}`. CLI can set/override a Maven user property:
 
 ~~~bash
 mvn -Dit.stage=ci -Dit.timeoutMillis=4000 verify
 ~~~
 
-Đặt `-D` **không tự tạo OS environment variable**. Một số plugin còn có cơ chế chuyển Maven user properties thành Java system properties trong test JVM; nhưng đó là **chính sách cụ thể của test plugin**, không phải quy luật cho mọi process do Maven khởi động.
+Passing `-D` **does not automatically create an OS environment variable**. Some plugins also have mechanisms to promote Maven user properties into Java system properties inside the test JVM; however, that is a **test-plugin-specific policy**, not a general rule for every process spawned by Maven.
 
 ### 4.2. Java system property
 
-Trong Java test hoặc ứng dụng:
+In a Java test or application:
 
 ~~~java
 String url = System.getProperty("it.serviceUrl");
 ~~~
 
-Java system property có thể được cung cấp bằng JVM flag `-Dit.serviceUrl=...`, hoặc được Surefire/Failsafe đưa vào test JVM từ POM. Đây là không gian **properties của Java process**, khác OS environment.
+A Java system property can be supplied via the JVM flag `-Dit.serviceUrl=...`, or injected into the test JVM by Surefire/Failsafe from the POM. This is the **Java process properties** namespace, distinct from the OS environment.
 
 ### 4.3. OS environment variable
 
-Trong Java:
+In Java:
 
 ~~~java
 String stage = System.getenv("IT_STAGE");
 ~~~
 
-Giá trị có thể đến từ shell/CI hoặc `<environmentVariables>` của Failsafe. Java `System.getenv` và `System.getProperty` là hai API khác nhau; **đừng mong `System.getenv("IT_STAGE")` nhận giá trị từ `-Dit.stage=ci` nếu không có bước mapping**.
+Values can come from the shell/CI or Failsafe's `<environmentVariables>`. Java's `System.getenv` and `System.getProperty` are two separate APIs; **do not expect `System.getenv("IT_STAGE")` to receive `-Dit.stage=ci` without a mapping step**.
 
-### 4.4. Bảng so sánh
+### 4.4. Comparison table
 
-| Nguồn | Cách khai báo/truyền | Đọc trong test JVM | Lưu ý |
+| Source | How declared/passed | Read inside test JVM | Notes |
 | --- | --- | --- | --- |
-| Maven property | `<it.stage>local</it.stage>` | Không tự là env var | Dùng để nội suy POM và plugin config |
-| Maven CLI property | `mvn -Dit.stage=ci verify` | Có thể được Failsafe promote thành JVM system property | Phụ thuộc plugin/version và property precedence |
-| Failsafe `systemPropertyVariables` | `<it.serviceUrl>...</it.serviceUrl>` | `System.getProperty("it.serviceUrl")` | Giá trị được truyền vào test provider/JVM |
-| Failsafe `environmentVariables` | `<IT_STAGE>...</IT_STAGE>` | `System.getenv("IT_STAGE")` | Có hiệu lực trên forked test process |
-| CI environment | `IT_API_TOKEN` | `System.getenv("IT_API_TOKEN")` nếu được kế thừa | Không hardcode/công bố value |
-| Failsafe `argLine` | `-Xmx512m`, JVM `-D...` | JVM process options/system props | Không thay thế env variables |
-| Test method parameter | `@ValueSource` hoặc JUnit parameters | Giá trị do test provider cấp | Không phải Maven/OS environment |
+| Maven property | `<it.stage>local</it.stage>` | Does not automatically become an env var | Used to interpolate POM and plugin configs |
+| Maven CLI property | `mvn -Dit.stage=ci verify` | Can be promoted by Failsafe to a JVM system property | Depends on plugin/version and property precedence |
+| Failsafe `systemPropertyVariables` | `<it.serviceUrl>...</it.serviceUrl>` | `System.getProperty("it.serviceUrl")` | Value passed into the test provider/JVM |
+| Failsafe `environmentVariables` | `<IT_STAGE>...</IT_STAGE>` | `System.getenv("IT_STAGE")` | Takes effect on the forked test process |
+| CI environment | `IT_API_TOKEN` | `System.getenv("IT_API_TOKEN")` if inherited | Do not hardcode/expose value |
+| Failsafe `argLine` | `-Xmx512m`, JVM `-D...` | JVM process options/system props | Does not replace env variables |
+| Test method parameter | `@ValueSource` or JUnit parameters | Value supplied by test provider | Not Maven/OS environment |
 
-**Định nghĩa rõ đường đi từ nguồn đến consumer** trước khi nói “truyền biến môi trường”. Nếu chương trình dùng `System.getenv`, cần environmental value; nếu dùng `System.getProperty`, cần Java property.
+**Explicitly trace the path from source to consumer** before saying "pass an environment variable". If the program uses `System.getenv`, supply an environment value; if it uses `System.getProperty`, supply a Java property.
 
-## 5. Cấu hình Failsafe: systemPropertyVariables và environmentVariables
+## 5. Failsafe configuration: systemPropertyVariables and environmentVariables
 
-Một mảnh cấu hình cơ bản:
+A basic configuration snippet:
 
 ~~~xml
 <plugin>
@@ -174,26 +174,26 @@ Một mảnh cấu hình cơ bản:
 </plugin>
 ~~~
 
-**Đây là mảnh plugin**, phải đặt trong `<build><plugins>` của một POM hợp lệ. Phần thực hành sau sẽ có POM hoàn chỉnh.
+**This is a plugin snippet** to place inside `<build><plugins>` of a valid POM. The hands-on section below provides a complete POM.
 
-Cách hoạt động:
+How it works:
 
-1. Maven dựng effective POM và xác định `it.stage`, `it.serviceUrl` và `it.timeoutMillis`.
-2. Failsafe chuẩn bị test provider và **forked JVM** cho tests.
-3. `IT_STAGE` được đưa vào **environment** của JVM kiểm thử.
-4. `it.serviceUrl`, `it.timeoutMillis`, `it.expectedStage` được đưa vào **Java system properties** của JVM kiểm thử.
-5. Test đọc qua `System.getenv` và `System.getProperty`.
-6. `failsafe:integration-test` ghi kết quả; `failsafe:verify` xác thực kết quả sau phase cleanup.
+1. Maven builds the effective POM and resolves `it.stage`, `it.serviceUrl`, and `it.timeoutMillis`.
+2. Failsafe prepares the test provider and a **forked JVM** for tests.
+3. `IT_STAGE` is placed into the **environment** of the test JVM.
+4. `it.serviceUrl`, `it.timeoutMillis`, and `it.expectedStage` are placed into **Java system properties** of the test JVM.
+5. The test reads them via `System.getenv` and `System.getProperty`.
+6. `failsafe:integration-test` writes results; `failsafe:verify` verifies results after the cleanup phase.
 
-### 5.1. Khi nào dùng systemPropertyVariables?
+### 5.1. When to use systemPropertyVariables?
 
-Dùng khi API của ứng dụng hoặc framework đọc `System.getProperty`, ví dụ tên endpoint, timeout hoặc feature flag **không nhạy cảm**. Java properties có thể được framework configuration sử dụng, nhưng không phải mọi framework đều có cùng thứ tự ưu tiên.
+Use when the application or framework API reads `System.getProperty`, such as **non-sensitive** endpoint names, timeouts, or feature flags. Java properties can be read by framework configuration, though not every framework uses the same precedence order.
 
-### 5.2. Khi nào dùng environmentVariables?
+### 5.2. When to use environmentVariables?
 
-Dùng khi code đọc `System.getenv` hoặc framework bắt buộc env var. Ví dụ `IT_STAGE=local`, `DB_HOST`, `SERVICE_URL` hoặc những tên được tài liệu hóa.
+Use when code reads `System.getenv` or the framework requires an env var. Examples include `IT_STAGE=local`, `DB_HOST`, `SERVICE_URL`, or documented names.
 
-Nếu CI đã có `IT_STAGE=ci` nhưng POM viết:
+If CI already has `IT_STAGE=ci` yet the POM says:
 
 ~~~xml
 <environmentVariables>
@@ -201,28 +201,28 @@ Nếu CI đã có `IT_STAGE=ci` nhưng POM viết:
 </environmentVariables>
 ~~~
 
-thì giá trị Failsafe đặt **có thể ghi đè env được child kế thừa**. Nếu property `it.stage` vẫn là `local`, test thấy `local`, không phải `ci`. Muốn đổi phải truyền `-Dit.stage=ci` hoặc thiết kế POM đọc CI env qua `${env.IT_STAGE}` với validation/default phù hợp.
+then the value set by Failsafe **can overwrite the env inherited by the child**. If the `it.stage` property is still `local`, the test sees `local`, not `ci`. To change it, pass `-Dit.stage=ci` or design the POM to read the CI env via `${env.IT_STAGE}` with proper validation/defaults.
 
-### 5.3. Forked JVM là điều kiện quan trọng
+### 5.3. Forked JVM is an important prerequisite
 
-`<environmentVariables>` tạo **environment cho forked test process**, không làm thay đổi environment toàn cục của Maven JVM. Với:
+`<environmentVariables>` sets the **environment for the forked test process**, without altering the global environment of the Maven JVM. With:
 
 ~~~xml
 <forkCount>1</forkCount>
 <reuseForks>true</reuseForks>
 ~~~
 
-Failsafe thường dùng một JVM fork và có thể tái sử dụng nó cho nhiều test classes. Không đặt `<forkCount>0</forkCount>` rồi kỳ vọng Failsafe biến OS environment của Maven JVM thành giá trị mới cho các tests: chạy in-process có giới hạn khác và không cung cấp cùng isolation.
+Failsafe normally uses one forked JVM and can reuse it across multiple test classes. Do not set `<forkCount>0</forkCount>` and expect Failsafe to mutate the Maven JVM's OS environment into new values for tests: running in-process has different constraints and does not provide the same isolation.
 
-Forked JVM cũng có system properties riêng, working directory và memory limits riêng. Nếu integration tests cần native library hoặc Java module flags, phải cấu hình đúng **test JVM**, thường qua `argLine`/toolchains và plugin parameters.
+The forked JVM also has its own system properties, working directory, and memory limits. If integration tests need native libraries or Java module flags, configure the **test JVM** properly, typically via `argLine`/toolchains and plugin parameters.
 
-## 6. Chính sách precedence: `-D` có thể thắng POM systemPropertyVariables
+## 6. Precedence policy: `-D` can beat POM systemPropertyVariables
 
-Failsafe 3.x hợp nhất Java system properties từ nhiều nguồn, gồm `argLine`, những cấu hình system properties trước đây, `systemPropertiesFile`, `systemPropertyVariables` và Maven session user properties.
+Failsafe 3.x merges Java system properties from multiple sources, including `argLine`, legacy system property configs, `systemPropertiesFile`, `systemPropertyVariables`, and Maven session user properties.
 
-Ở các Failsafe phiên bản hỗ trợ `promoteUserPropertiesToSystemProperties` (được giới thiệu từ 3.4.0, mặc định `true` trong tài liệu hiện hành), các Maven user properties thường truyền bằng CLI `-D` có thể **được thêm vào Java system properties của test provider với ưu tiên cao**.
+In Failsafe versions supporting `promoteUserPropertiesToSystemProperties` (introduced in 3.4.0, defaulting to `true` in current docs), Maven user properties usually passed via CLI `-D` can **be added to the test provider's Java system properties with high precedence**.
 
-Điều này tạo bẫy:
+This creates a subtle trap:
 
 ~~~xml
 <systemPropertyVariables>
@@ -230,28 +230,28 @@ Failsafe 3.x hợp nhất Java system properties từ nhiều nguồn, gồm `ar
 </systemPropertyVariables>
 ~~~
 
-Nhưng chạy:
+Yet when running:
 
 ~~~bash
 mvn -Dit.timeoutMillis=4000 verify
 ~~~
 
-thì test process có thể nhận **4000** do user properties được promote và có precedence lớn hơn. Đó là hành vi được chủ đích sử dụng khi cần CI override, không phải luôn là lỗi.
+the test process can receive **4000** because user properties are promoted and take higher precedence. That is intended behavior used for CI overrides, not always a bug.
 
-**Không cho rằng `argLine -D...` luôn thắng giá trị từ `systemPropertyVariables` hoặc CLI user property**. Hãy đọc thứ tự hợp nhất đúng version Failsafe bạn đang dùng. Một số JVM properties đặc biệt như `file.encoding` cần được đặt trước lúc JVM khởi động (qua `argLine`/cách khởi động), vì chúng có thể bị JVM cache khi bắt đầu.
+**Do not assume `argLine -D...` always beats `systemPropertyVariables` or CLI user properties.** Check the merge order for your exact Failsafe version. Some special JVM properties like `file.encoding` must be set before the JVM starts (via `argLine`/startup args), because the JVM may cache them at startup.
 
-Để giảm bất ngờ:
+To reduce surprises:
 
-- Dùng tên property nhất quán, ví dụ `it.serviceUrl`, không đồng thời duy trì `service.url`, `serviceUrl`, `it.service_url`.
-- Đặt defaults trong `<properties>`.
-- Map tường minh vào Failsafe.
-- Ghi lại nguồn override được phép (CLI, profile, CI).
-- Dùng một test cấu hình nhỏ xác nhận **giá trị thực tế trong test JVM**.
-- Không để một script vô tình truyền các `-D` trùng tên với cấu hình quan trọng.
+- Use consistent property names, such as `it.serviceUrl`, rather than simultaneously maintaining `service.url`, `serviceUrl`, and `it.service_url`.
+- Put defaults in `<properties>`.
+- Map explicitly into Failsafe.
+- Document allowed override sources (CLI, profile, CI).
+- Use a small configuration test to confirm **actual values inside the test JVM**.
+- Prevent scripts from accidentally passing `-D` flags that collide with critical configuration names.
 
-## 7. Không nhầm cấu hình Failsafe với Surefire
+## 7. Do not confuse Failsafe configuration with Surefire
 
-Surefire và Failsafe có nhiều options giống nhau, nhưng **mỗi plugin có configuration riêng**. Nếu bạn chỉ đặt:
+Surefire and Failsafe share many similar options, yet **each plugin has its own configuration**. If you only configure:
 
 ~~~xml
 <plugin>
@@ -264,31 +264,31 @@ Surefire và Failsafe có nhiều options giống nhau, nhưng **mỗi plugin c�
 </plugin>
 ~~~
 
-thì cấu hình đó phục vụ **Surefire tests**, không tự truyền vào những tests do **Failsafe** chạy. Tương tự, đặt property vào Failsafe không bảo đảm unit test ở phase `test` thấy nó.
+that configuration serves **Surefire tests**, and is not automatically passed to tests run by **Failsafe**. Likewise, setting a property in Failsafe does not guarantee unit tests in the `test` phase see it.
 
-Một số dự án muốn cả unit và integration tests nhận cùng config có thể cấu hình ở parent/pluginManagement hoặc khai báo rõ cho cả hai plugin. Tuy nhiên, **test unit tốt thường không cần endpoint thật hay credentials**; truyền môi trường integration vào tất cả unit tests có thể làm test thiếu isolation và chạy chậm.
+Projects wanting both unit and integration tests to receive the same config can configure it in parent/`pluginManagement` or declare it explicitly for both plugins. However, **good unit tests rarely need real endpoints or credentials**; passing integration environments into all unit tests can undermine isolation and slow down runs.
 
-### Tên test ảnh hưởng việc plugin nào chạy
+### Test names determine which plugin runs
 
-- `AppConfigTest.java`: mặc định thường do Surefire chạy.
-- `AppConfigIT.java`: mặc định thường do Failsafe chạy.
-- `ITDatabase.java`: thường phù hợp pattern của Failsafe.
-- `DatabaseITCase.java`: thường phù hợp pattern của Failsafe.
+- `AppConfigTest.java`: normally run by Surefire by default.
+- `AppConfigIT.java`: normally run by Failsafe by default.
+- `ITDatabase.java`: normally matches Failsafe's pattern.
+- `DatabaseITCase.java`: normally matches Failsafe's pattern.
 
-Nếu đổi tên `AppConfigIT` thành `AppConfigTest`, nó có thể chạy ở phase `test` mà **chưa có Failsafe environment**. Không dựa vào `@Test` của JUnit để suy luận plugin nào đang chạy; hãy kiểm tra báo cáo và plugin goals.
+If `AppConfigIT` is renamed to `AppConfigTest`, it can run in `test` **before the Failsafe environment is supplied**, causing errors. Do not rely on JUnit's `@Test` to infer which plugin is running; check reports and plugin goals.
 
-### Bài toán unit vs integration environment
+### Unit vs. integration environment separation
 
-Một cách tổ chức dễ kiểm soát:
+A manageable organization:
 
-- Unit tests chỉ dùng input/mocks và Java properties cố định trong test hoặc test fixtures.
-- Integration tests dùng Failsafe với endpoint, stage, timeout đã map từ Maven/CI.
-- Test cần service thật có explicit readiness check, isolation và cleanup.
-- CI release chỉ chấp nhận `verify` thành công, không chấp nhận “tests bị skip nhưng build xanh”.
+- Unit tests use only inputs/mocks and fixed Java properties inside tests or test fixtures.
+- Integration tests use Failsafe with endpoints, stage, and timeouts mapped from Maven/CI.
+- Tests needing a real service have explicit readiness checks, isolation, and cleanup.
+- Release CI accepts only a passing `verify`, never "tests skipped yet build green".
 
-## 8. Profiles: local, CI, staging và sự phân biệt với runtime profile
+## 8. Profiles: local, CI, staging, and distinction from runtime profiles
 
-Maven profile có thể thay đổi properties dùng cho integration tests. Ví dụ mảnh POM sau có thể được thêm **ngoài `<build>`**:
+Maven profiles can change properties used for integration tests. For example, this POM snippet can be added **outside `<build>`**:
 
 ~~~xml
 <profiles>
@@ -311,34 +311,34 @@ Maven profile có thể thay đổi properties dùng cho integration tests. Ví 
 </profiles>
 ~~~
 
-Kích hoạt:
+Activate:
 
 ~~~bash
 mvn -Pit-ci clean verify
 mvn -Pit-staging clean verify
 ~~~
 
-`staging.example.invalid` là domain minh họa, **không phải một dịch vụ có thật**. Project demo không thực hiện kết nối mạng tới endpoint nên profile này có thể dùng để kiểm tra việc truyền cấu hình; còn một integration test thật sẽ cần endpoint đã được cấp phát và có thể truy cập.
+`staging.example.invalid` is an illustrative domain, **not a real service**. The demo project makes no network connections to the endpoint, so this profile can be used to verify configuration passing; a real integration test requires a provisioned and reachable endpoint.
 
-**Maven profile không đồng nhất với application runtime profile.** Ví dụ `-Pit-ci` chỉ active Maven profile. Nó có thể tạo property hoặc env cho tests qua plugin configuration, nhưng không tự bật `spring.profiles.active=ci` hoặc `QUARKUS_PROFILE=ci` trừ khi bạn map đúng tên/cơ chế mà framework sử dụng.
+**A Maven profile is not identical to an application runtime profile.** For instance, `-Pit-ci` only activates a Maven profile. It can produce properties or env vars for tests via plugin configuration, but does not automatically enable `spring.profiles.active=ci` or `QUARKUS_PROFILE=ci` unless you map the exact names/mechanisms the framework uses.
 
-### CI nên ưu tiên cấu hình rõ và an toàn
+### CI should prioritize explicit and safe configuration
 
-Một pipeline có thể chạy:
+A pipeline can run:
 
 ~~~bash
 mvn -B -Pit-ci -Dit.serviceUrl=http://127.0.0.1:18080 clean verify
 ~~~
 
-Các giá trị không nhạy cảm như stage/endpoint có thể ở POM/profile. **Không commit passwords, API tokens, private keys hoặc connection secrets vào POM/profile**.
+Non-sensitive values such as stage/endpoints can live in POM/profiles. **Do not commit passwords, API tokens, private keys, or connection secrets in POMs/profiles.**
 
-Với cấu hình chứa secret, tham khảo phần bảo mật dưới đây; không dùng `-Dsecret=...` trên command line nếu có khả năng bị lộ qua process list, job logs hoặc Maven reports.
+For configurations containing secrets, see the security section below; do not pass `-Dsecret=...` on the command line if it can leak via process lists, job logs, or Maven reports.
 
-## 9. Project thực hành Java 17 hoàn chỉnh
+## 9. Complete Java 17 practice project
 
-Ví dụ kiểm thử **đường truyền cấu hình Maven → Failsafe → forked JVM → Java code**. Nó dùng một endpoint giả định để không phụ thuộc database/service bên ngoài. Đây là **integration smoke test của cấu hình và ranh giới JVM**, chưa phải một kiểm thử network/database thật. Phần 14 chỉ cách mở rộng cho service integration có provision/cleanup.
+This example tests **configuration propagation: Maven → Failsafe → forked JVM → Java code**. It uses a placeholder endpoint so it does not depend on external databases or services. This is an **integration smoke test of configuration and the JVM boundary**, not a real network/database test yet. Section 14 shows how to extend it to service integration with provisioning/cleanup.
 
-### 9.1. Cấu trúc thư mục
+### 9.1. Directory structure
 
 ~~~text
 it-environment-demo/
@@ -352,9 +352,9 @@ it-environment-demo/
             └── AppConfigIT.java
 ~~~
 
-Có một project Maven `packaging=jar`, **không cần parent**. Yêu cầu Maven 3.9+, JDK 17+, repository cho các plugins và JUnit 5.
+A single Maven `packaging=jar` project, **no parent needed**. Requires Maven 3.9+, JDK 17+, and a repository for plugins and JUnit 5.
 
-### 9.2. pom.xml đầy đủ
+### 9.2. Complete pom.xml
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -433,22 +433,22 @@ Có một project Maven `packaging=jar`, **không cần parent**. Yêu cầu Mav
 </project>
 ~~~
 
-**Các điểm không thể bỏ qua:**
+**Essential points:**
 
-- `maven.compiler.release=17`: bytecode/Java APIs của demo dùng Java 17.
-- JUnit Jupiter là **test-scoped dependency**.
-- Surefire 3.5.2 chạy unit test `AppConfigTest`.
-- Failsafe 3.5.2 có goals `integration-test` và `verify`; goals có default phase phù hợp nên trong ví dụ **không cần ghi `<phase>` thủ công**.
-- Failsafe dùng **forkCount=1** để environmental values áp dụng vào test JVM riêng.
-- Child env `IT_STAGE` đến từ Maven property `it.stage`.
-- Java properties `it.serviceUrl`, `it.timeoutMillis` và `it.expectedStage` được Failsafe đưa tới test JVM.
-- `it.expectedStage` là một giá trị đối chứng: integration test có thể xác minh môi trường thực trong `System.getenv` trùng stage mà Maven mong đợi.
-- Không có URL thật hoặc secret; endpoint loopback chỉ là dữ liệu cấu hình, demo **không gửi network request**.
-- Chỉ cần gọi `mvn verify`, không thêm Failsafe goal trực tiếp vào CLI nếu đã bind trong lifecycle.
+- `maven.compiler.release=17`: demo bytecode/Java APIs target Java 17.
+- JUnit Jupiter is a **test-scoped dependency**.
+- Surefire 3.5.2 runs the `AppConfigTest` unit test.
+- Failsafe 3.5.2 has goals `integration-test` and `verify`; the goals have matching default phases, so in this example **no manual `<phase>` is needed**.
+- Failsafe uses **`forkCount=1`** so environment values apply to a dedicated test JVM.
+- Child env `IT_STAGE` comes from Maven property `it.stage`.
+- Java properties `it.serviceUrl`, `it.timeoutMillis`, and `it.expectedStage` are passed by Failsafe to the test JVM.
+- `it.expectedStage` is a control value: the integration test can verify the actual environment in `System.getenv` matches the stage Maven expects.
+- No real URLs or secrets; the loopback endpoint is solely configuration data, and the demo **makes no network requests**.
+- Invoke only `mvn verify`, without adding Failsafe goals directly on the CLI once bound in the lifecycle.
 
-### 9.3. AppConfig.java: tiêu thụ cấu hình bằng hai Java APIs
+### 9.3. AppConfig.java: consuming configuration via two Java APIs
 
-Tạo file `src/main/java/com/example/it/AppConfig.java`:
+Create `src/main/java/com/example/it/AppConfig.java`:
 
 ~~~java
 package com.example.it;
@@ -533,21 +533,21 @@ public final class AppConfig {
 }
 ~~~
 
-**Cách class hoạt động:**
+**How the class works:**
 
-1. `System.getenv("IT_STAGE")` đọc OS environment của **process đang chạy AppConfig**, không đọc Maven POM.
-2. `System.getProperty("it.serviceUrl")` đọc Java property của process.
-3. `URI.create(...)` phân tích URL; code chỉ chấp nhận `http` hoặc `https` và host không rỗng.
-4. `parseTimeoutMillis` chấp nhận số nguyên trong khoảng 1 đến 60000, từ chối giá trị lỗi/số âm/quá lớn.
-5. `summary()` kết hợp stage, URL và timeout để integration test xác minh.
-6. `main` cho phép chạy độc lập với cấu hình rõ ràng.
-7. Không có secrets trong output; **không áp dụng mẫu log trực tiếp này cho password/token**.
+1. `System.getenv("IT_STAGE")` reads the OS environment of the **process running `AppConfig`**, not the Maven POM.
+2. `System.getProperty("it.serviceUrl")` reads the Java property of the process.
+3. `URI.create(...)` parses the URL; the code accepts only `http` or `https` with a non-empty host.
+4. `parseTimeoutMillis` accepts integers between 1 and 60000, rejecting invalid/negative/oversized values.
+5. `summary()` combines stage, URL, and timeout for integration test verification.
+6. `main` supports standalone execution with explicit configuration.
+7. No secrets in output; **do not apply this direct-logging pattern to passwords/tokens**.
 
-Không khai báo Java global static cache cho cấu hình trong ví dụ, để `System.getProperty` và `System.getenv` được đọc khi method được gọi. Với ứng dụng thật, một số frameworks đọc và cache config ở lúc khởi tạo; khi đó thay đổi property sau bootstrap có thể không còn tác dụng.
+No Java global static cache for configuration is declared in the example, so `System.getProperty` and `System.getenv` are read each time the method is called. In real applications, some frameworks read and cache config at startup; changing properties after bootstrap may then have no effect.
 
-### 9.4. AppConfigTest.java: unit test không phụ thuộc môi trường
+### 9.4. AppConfigTest.java: unit test independent of environment
 
-Tạo `src/test/java/com/example/it/AppConfigTest.java`:
+Create `src/test/java/com/example/it/AppConfigTest.java`:
 
 ~~~java
 package com.example.it;
@@ -574,11 +574,11 @@ class AppConfigTest {
 }
 ~~~
 
-Unit test **không truy cập `IT_STAGE` hoặc service URL**. Nó có thể chạy riêng bằng Surefire ở phase `test` mà không cần Failsafe environment.
+The unit test **does not access `IT_STAGE` or the service URL**. It can run standalone via Surefire in the `test` phase without the Failsafe environment.
 
-### 9.5. AppConfigIT.java: kiểm tra giá trị đã truyền qua forked JVM
+### 9.5. AppConfigIT.java: verifying values passed into the forked JVM
 
-Tạo `src/test/java/com/example/it/AppConfigIT.java`:
+Create `src/test/java/com/example/it/AppConfigIT.java`:
 
 ~~~java
 package com.example.it;
@@ -620,36 +620,36 @@ class AppConfigIT {
 }
 ~~~
 
-Test này không mở HTTP connection. Nó xác minh **đường đi cấu hình vào forked JVM** và logic đọc config của application.
+This test does not open HTTP connections. It verifies **the configuration path into the forked JVM** and the application's config-reading logic.
 
-Khi default properties được sử dụng, dòng stdout do test in là:
+When default properties are used, the stdout line printed by the test is:
 
 ~~~text
 IT_CONFIG stage=local;url=http://127.0.0.1:18080;timeoutMs=2500
 ~~~
 
-Tùy Failsafe report/output routing, dòng này có thể xuất hiện trong terminal hoặc ở report files, không bảo đảm terminal chỉ in đúng một dòng trên.
+Depending on Failsafe's report/output routing, this line may appear in the terminal or in report files; the terminal is not guaranteed to print only that single line.
 
-Vì class tên `AppConfigIT`, nó được Failsafe mặc định chọn. Nếu developer đổi tên thành `AppConfigTest`, Surefire có thể chạy class ở phase `test` **trước lúc Failsafe env được cấp**, dẫn đến lỗi. Đừng bỏ qua naming convention.
+Because the class is named `AppConfigIT`, Failsafe selects it by default. If a developer renames it to `AppConfigTest`, Surefire can run the class in `test` **before Failsafe's environment is supplied**, leading to errors. Do not disregard naming conventions.
 
-### 9.6. Chạy build và xác minh reports
+### 9.6. Running the build and verifying reports
 
-Trong thư mục chứa `pom.xml`:
+In the directory containing `pom.xml`:
 
 ~~~bash
 mvn -version
 mvn -B clean verify
 ~~~
 
-Dự kiến khi JDK/Maven/dependencies tương thích:
+Expected with compatible JDK/Maven/dependencies:
 
-- Surefire chạy **2 unit tests** trong `AppConfigTest`.
-- Failsafe chạy **1 integration test** trong `AppConfigIT`.
-- `failsafe:verify` kiểm tra kết quả integration test.
-- Maven kết thúc với **BUILD SUCCESS** nếu tất cả checks qua.
-- Reports xuất hiện trong `target/surefire-reports/` và `target/failsafe-reports/`.
+- Surefire runs **2 unit tests** in `AppConfigTest`.
+- Failsafe runs **1 integration test** in `AppConfigIT`.
+- `failsafe:verify` inspects the integration test results.
+- Maven ends with **BUILD SUCCESS** if all checks pass.
+- Reports appear in `target/surefire-reports/` and `target/failsafe-reports/`.
 
-Các tên tệp reports điển hình:
+Typical report filenames:
 
 ~~~text
 target/
@@ -660,36 +660,36 @@ target/
     └── failsafe-summary.xml
 ~~~
 
-Đây là **những report paths tiêu biểu**, không liệt kê mọi file XML/log có thể phát sinh.
+These are **representative report paths**, not an exhaustive list of every generated XML/log file.
 
-Để kiểm chứng Java process độc lập với Maven/Failsafe, trên Bash:
+To test the Java process independently of Maven/Failsafe, in Bash:
 
 ~~~bash
 IT_STAGE=local java -Dit.serviceUrl=http://127.0.0.1:18080 -Dit.timeoutMillis=2500 -cp target/classes com.example.it.AppConfig
 ~~~
 
-Khi project đã compile, **stdout chính xác** của lệnh này:
+Once the project is compiled, the **exact stdout** of this command is:
 
 ~~~text
 stage=local;url=http://127.0.0.1:18080;timeoutMs=2500
 ~~~
 
-Trên Windows PowerShell, có thể đặt `IT_STAGE` trong shell hiện hành rồi chạy:
+On Windows PowerShell, set `IT_STAGE` in the current shell then run:
 
 ~~~powershell
 $env:IT_STAGE = "local"
 java -Dit.serviceUrl=http://127.0.0.1:18080 -Dit.timeoutMillis=2500 -cp target/classes com.example.it.AppConfig
 ~~~
 
-Lưu ý gán `$env:IT_STAGE` làm thay đổi environment của **PowerShell session** cho các lệnh sau; hãy khôi phục giá trị trước đó nếu dùng chung terminal. Khác với Failsafe `environmentVariables`, thao tác PowerShell này không tự giới hạn cho một lần forked test.
+Note that assigning `$env:IT_STAGE` mutates the **PowerShell session's** environment for subsequent commands; restore the prior value if sharing the terminal. Unlike Failsafe's `environmentVariables`, this PowerShell action is not scoped to a single forked test.
 
-### 9.7. Override qua CLI cho chế độ CI
+### 9.7. Overriding via CLI for CI mode
 
 ~~~bash
 mvn -B -Dit.stage=ci -Dit.timeoutMillis=4000 clean verify
 ~~~
 
-Plugin nội suy:
+The plugin interpolates:
 
 ~~~text
 Maven user property it.stage=ci
@@ -706,58 +706,58 @@ Maven user property it.timeoutMillis=4000
              -> it.timeoutMillis=4000
 ~~~
 
-Integration test sẽ in dòng:
+The integration test prints:
 
 ~~~text
 IT_CONFIG stage=ci;url=http://127.0.0.1:18080;timeoutMs=4000
 ~~~
 
-Tính chất quan trọng: override **không cần sửa code Java**, không cần commit một `pom.xml` mới, không cần gán environment của cả Maven JVM theo cách thủ công.
+Key property: overriding **requires no Java code edits**, no committing a new `pom.xml`, and no manual environment changes on the entire Maven JVM.
 
-Nếu CLI truyền `-Dit.serviceUrl=https://...`, Failsafe sẽ nhận URL mới theo chính sách property interpolation/precedence. Demo không thực hiện HTTP request nên sự thay đổi URL chỉ thử cấu hình, không chứng minh endpoint hoạt động.
+If the CLI passes `-Dit.serviceUrl=https://...`, Failsafe receives the new URL per property interpolation/precedence rules. Since the demo makes no HTTP requests, changing the URL tests configuration propagation only, not endpoint availability.
 
-### 9.8. Thử lỗi có chủ đích
+### 9.8. Testing intentional failures
 
-Thử một cấu hình stage không được chấp nhận:
+Test an unaccepted stage configuration:
 
 ~~~bash
 mvn -B -Dit.stage=production clean verify
 ~~~
 
-`AppConfigIT` yêu cầu stage thuộc `local`, `ci`, `staging`, nên test bị fail. **`failsafe:integration-test` ghi nhận failure, `failsafe:verify` làm build fail**. Không dùng `mvn integration-test` riêng để kết luận vì nó không hoàn tất phase verify.
+`AppConfigIT` requires the stage to be in `local`, `ci`, `staging`, so the test fails. **`failsafe:integration-test` records the failure; `failsafe:verify` fails the build.** Do not use `mvn integration-test` alone to judge, because it does not complete `verify`.
 
-Thử timeout sai:
+Test an invalid timeout:
 
 ~~~bash
 mvn -B -Dit.timeoutMillis=0 clean verify
 ~~~
 
-`AppConfig.parseTimeoutMillis` từ chối 0. Test không thể pass nếu logic đọc cấu hình đã được thực thi đúng.
+`AppConfig.parseTimeoutMillis` rejects `0`. The test cannot pass when config-reading logic executes properly.
 
-**Không dùng `-DtestFailureIgnore=true` hay skip flags để biến lỗi cấu hình thành build xanh** trong pipeline release.
+**Do not use `-DtestFailureIgnore=true` or skip flags to turn configuration errors into a green build** in a release pipeline.
 
-## 10. Tại sao test có thể không nhận được biến dù CI đã đặt?
+## 10. Why might tests not receive a variable even when CI set it?
 
-Những nguyên nhân thường gặp:
+Common causes:
 
-1. **CI đặt OS env khác tên** (ví dụ `APP_ENV`, trong khi test đọc `IT_STAGE`).
-2. POM `environmentVariables` đặt `IT_STAGE=${it.stage}` với `it.stage=local`, ghi đè env `IT_STAGE=ci` được kế thừa.
-3. Test chạy qua **Surefire** chứ không phải Failsafe do tên `*Test`.
-4. Failsafe có `forkCount=0`, không có forked environment như cấu hình mong đợi.
-5. Test chạy trực tiếp từ IDE bằng JUnit runner, **không có Failsafe plugin** để inject config.
-6. Test code đọc **`System.getProperty`** nhưng giá trị được đặt ở **environment**, hoặc ngược lại.
-7. Property từ `-D` không được map tới tên mà test thực sự đọc.
-8. Active Maven profile không đúng hoặc profile bị override bởi parent/settings/CLI.
-9. OS case sensitivity: trên Linux `IT_STAGE` khác `it_stage`; không dùng tên mơ hồ.
-10. Process fork được tái sử dụng, framework đã cache config từ lúc bootstrap.
-11. CI wrapper hoặc container không forward environment như mong đợi.
-12. Parallel jobs chia sẻ cổng/file hoặc một service đang chạy từ job khác.
+1. **CI set an OS env var with a different name** (e.g., `APP_ENV`, while the test reads `IT_STAGE`).
+2. POM `environmentVariables` sets `IT_STAGE=${it.stage}` with `it.stage=local`, overwriting the inherited `IT_STAGE=ci` env var.
+3. The test ran under **Surefire** instead of Failsafe because of a `*Test` name.
+4. Failsafe has `forkCount=0`, lacking the forked environment expected by the configuration.
+5. The test ran directly from an IDE using the JUnit runner, **without the Failsafe plugin** injecting configuration.
+6. Test code reads **`System.getProperty`** while the value was set in the **environment**, or vice versa.
+7. A property from `-D` was not mapped to the name the test actually reads.
+8. The wrong Maven profile is active, or the profile was overridden by parent/settings/CLI.
+9. OS case sensitivity: on Linux `IT_STAGE` differs from `it_stage`; avoid ambiguous names.
+10. The forked process was reused and the framework already cached config at bootstrap.
+11. A CI wrapper or container did not forward the environment as expected.
+12. Parallel jobs share ports/files or a service is still running from another job.
 
-Cách tiếp cận: in **tên khóa, nguồn cấu hình và giá trị không nhạy cảm** để xác nhận đường đi, nhưng **không in secrets**. Dùng một smoke test kiểu `AppConfigIT` để chặn build trước khi gọi database hay API thật.
+Approach: print **key names, configuration sources, and non-sensitive values** to verify the path, yet **never print secrets**. Use a small smoke test like `AppConfigIT` to fail fast before hitting real databases or APIs.
 
-## 11. `argLine`, forked test process và Java options
+## 11. `argLine`, forked test process, and Java options
 
-Failsafe có thể cấu hình JVM args, chẳng hạn:
+Failsafe can configure JVM args, for instance:
 
 ~~~xml
 <configuration>
@@ -766,23 +766,23 @@ Failsafe có thể cấu hình JVM args, chẳng hạn:
 </configuration>
 ~~~
 
-Ở đây:
+Here:
 
-- `-Xmx512m`: giới hạn heap của **forked test JVM**.
-- `-Dapp.feature=it`: Java system property được đặt **khi JVM fork khởi động**.
-- Đây không phải OS environment variable; `System.getenv("app.feature")` không đọc được nó.
-- Nếu `forkCount=0`, các cơ chế `argLine` dành cho forked JVM không có cùng hiệu lực.
-- Với một số Java system properties được JVM xử lý rất sớm (như encoding), cấu hình lúc fork khởi động có ý nghĩa khác với gọi `System.setProperty` sau đó.
+- `-Xmx512m`: heap limit of the **forked test JVM**.
+- `-Dapp.feature=it`: Java system property set **when the forked JVM starts**.
+- This is not an OS environment variable; `System.getenv("app.feature")` cannot read it.
+- If `forkCount=0`, `argLine` settings meant for a forked JVM do not take the same effect.
+- For certain Java system properties read very early by the JVM (such as encoding), configuring them at fork startup differs from calling `System.setProperty` later.
 
-**Không cần dùng `argLine` cho mọi giá trị cấu hình thông thường.** Khi không cần JVM flags đặc biệt, `systemPropertyVariables` rõ ràng và dễ review hơn. Nếu dùng JaCoCo, `argLine` có thể chứa phần agent options được plugin khác chuẩn bị; cần hợp nhất đúng để không vô tình bỏ instrumentation.
+**You do not need `argLine` for ordinary configuration values.** When special JVM flags are not required, `systemPropertyVariables` is clearer and easier to review. When using JaCoCo, `argLine` may hold agent options prepared by another plugin; merge properly so instrumentation is not accidentally dropped.
 
-Đặc biệt chú ý: Maven `${argLine}` và Surefire/Failsafe late property evaluation có cú pháp riêng; đừng thay đổi từ một tutorial khác nếu chưa kiểm tra cấu hình JaCoCo của project thực tế.
+Pay special attention: Maven `${argLine}` and Surefire/Failsafe late property evaluation have specific syntax; do not copy changes from another tutorial without checking your project's actual JaCoCo setup.
 
-## 12. Secrets và credentials: khác dữ liệu cấu hình thông thường
+## 12. Secrets and credentials: distinct from ordinary configuration data
 
-Một integration test thật có thể cần DB username/password, API key hoặc JWT. Những dữ liệu này **không được đối xử như `it.stage` hay `it.timeoutMillis`**.
+A real integration test may need a DB username/password, API key, or JWT. These values **must not be treated like `it.stage` or `it.timeoutMillis`**.
 
-### Điều không nên làm
+### What not to do
 
 ~~~xml
 <properties>
@@ -790,27 +790,27 @@ Một integration test thật có thể cần DB username/password, API key ho�
 </properties>
 ~~~
 
-Không commit secret trong POM, test source, test fixtures, hoặc resource được đóng gói. Không để pipeline in secrets bằng:
+Do not commit secrets in POMs, test sources, test fixtures, or packaged resources. Do not let pipelines expose secrets via:
 
 ~~~bash
 mvn -Ddb.password=my-production-password verify
 ~~~
 
-CLI arguments có thể bị lưu trong process listing, build logs, job history, test reports hoặc diagnostic tools. Việc `${env.DB_PASSWORD}` được nội suy vào plugin configuration cũng có thể bị lộ nếu effective POM/config/logs bị ghi đầy đủ.
+CLI arguments can be captured in process listings, build logs, job histories, test reports, or diagnostic tools. Interpolating `${env.DB_PASSWORD}` into plugin configuration can also leak it if the effective POM/config/logs are recorded in full.
 
-### Phương án an toàn hơn
+### Safer approach
 
-- Dùng **CI secret manager** hoặc secret injection mechanism có quyền hạn hẹp.
-- Cấp credential riêng cho **test environment**, không dùng production secret.
-- Nếu test cần đọc environment, cho phép forked JVM **kế thừa** đúng biến từ CI; không lưu giá trị trong POM.
-- Hạn chế quyền network, database schema và token scopes.
-- Xóa tài nguyên/test data sau test, kể cả khi test fail.
-- Hạn chế log config dumps, debug outputs, test reports chứa system properties.
-- Không gọi `System.out.println(System.getenv("IT_API_TOKEN"))`.
-- Không nhúng secret vào generated artifacts, screenshots hoặc test attachments.
-- Thu hồi/rotate secret nếu bị lộ.
+- Use a **CI secret manager** or a narrowly scoped secret injection mechanism.
+- Provision dedicated credentials for the **test environment**, never production secrets.
+- If tests must read from the environment, let the forked JVM **inherit** the exact variable from CI; do not store the value in the POM.
+- Restrict network permissions, database schemas, and token scopes.
+- Clean up resources/test data after tests, even when tests fail.
+- Limit config dumps, debug outputs, and test reports containing system properties.
+- Never call `System.out.println(System.getenv("IT_API_TOKEN"))`.
+- Never embed secrets in generated artifacts, screenshots, or test attachments.
+- Revoke/rotate secrets if exposed.
 
-Ví dụ trong test (mảnh code, không phải chương trình Java độc lập):
+Example in a test (code snippet, not a standalone Java program):
 
 ~~~java
 String token = System.getenv("IT_API_TOKEN");
@@ -818,25 +818,25 @@ if (token == null || token.isBlank()) {
     throw new IllegalStateException(
             "Missing IT_API_TOKEN in integration-test environment");
 }
-// Dùng token qua client được cấu hình an toàn; không log token.
+// Use the token via a safely configured client; never log the token.
 ~~~
 
-Nếu Failsafe chạy forked JVM và OS env có `IT_API_TOKEN`, token có thể được kế thừa. Chỉ khi cần override mới đưa vào `environmentVariables`, và nên tránh cách làm nào khiến secret hiện rõ trong effective POM hoặc build logs.
+If Failsafe runs a forked JVM and the OS env contains `IT_API_TOKEN`, the token can be inherited. Only put it in `environmentVariables` when overriding is required, and avoid approaches that expose secrets in effective POMs or build logs.
 
-**Khi thiếu secret bắt buộc, nên fail test rõ ràng hoặc phân tách suite không yêu cầu credential**. Không nên mặc định skip tất cả integration tests rồi công bố build đã được xác minh với backend thật.
+**When a mandatory secret is missing, fail the test clearly or split suites that do not need credentials.** Do not default to skipping all integration tests and declaring the build verified against a real backend.
 
-## 13. CI matrix và nhiều môi trường
+## 13. CI matrix and multiple environments
 
-Có nhiều cách cấp non-secret configuration:
+There are multiple ways to supply non-secret configuration:
 
-| Môi trường | Stage | Service URL | Gợi ý |
+| Environment | Stage | Service URL | Recommendation |
 | --- | --- | --- | --- |
-| Local test | `local` | `http://127.0.0.1:18080` | Service giả lập hoặc local container |
-| CI ephemeral | `ci` | URL service do CI provision | Cấp ở CI, dọn sau job |
-| Shared staging | `staging` | URL staging được duyệt | Tránh ghi đè dữ liệu chung |
-| Production | Không nên là target của suite integration mặc định | Hệ thống thật | Cần chính sách riêng nếu có smoke tests hạn chế |
+| Local test | `local` | `http://127.0.0.1:18080` | Mock service or local container |
+| Ephemeral CI | `ci` | CI-provisioned service URL | Provisioned in CI, cleaned up after job |
+| Shared staging | `staging` | Approved staging URL | Avoid overwriting shared data |
+| Production | Should not be targeted by default integration suite | Live system | Requires separate policy if restricted smoke tests exist |
 
-Ví dụ CI script **không chứa secrets**:
+Example CI script **containing no secrets**:
 
 ~~~bash
 mvn -B -Pit-ci \
@@ -846,30 +846,30 @@ mvn -B -Pit-ci \
   clean verify
 ~~~
 
-Backslash cuối dòng ở đây là cú pháp **shell POSIX**. Trên Windows PowerShell, viết cùng lệnh một dòng hoặc dùng cách continuation tương ứng; không copy nguyên multiline shell khác OS rồi coi là lỗi Maven.
+Trailing backslashes here are **POSIX shell syntax**. On Windows PowerShell, write the same command on one line or use its continuation syntax; do not copy multi-line shell syntax from another OS and treat it as a Maven error.
 
-Nếu CI dùng multiple parallel jobs (Java 17/21, OS Linux/Windows, DB versions...), mỗi job phải có environment values và backend instance tương ứng. Đừng để cả hai jobs cùng sửa một schema `integration_test` chung hoặc cùng ghi một file tạm cố định.
+If CI uses multiple parallel jobs (Java 17/21, Linux/Windows OS, DB versions...), each job must have its own environment values and backend instance. Never let two jobs mutate a shared `integration_test` schema or write to the same fixed temp file.
 
-### Không hardcode endpoint staging để “cho test có nơi chạy”
+### Do not hardcode a staging endpoint just "to give tests somewhere to run"
 
-Nếu test thực sự gửi request, URL sai hoặc thiếu quyền có thể khiến suite vô tình tác động hệ thống không dành cho test. Với backend thật nên:
-1. Chỉ cho phép host/URL theo allow-list.
-2. Cấp credentials read-only hoặc scope test phù hợp.
-3. Dùng unique namespace/data cho mỗi CI run.
-4. Fail nếu endpoint không sẵn sàng, không chuyển sang production URL làm fallback.
-5. Có timeout và cleanup có thể chạy độc lập khi job fail.
+If tests send real requests, a wrong URL or missing permissions can make the suite accidentally affect a non-test system. With a real backend:
+1. Allow only allow-listed hosts/URLs.
+2. Issue read-only or appropriately test-scoped credentials.
+3. Use a unique namespace/dataset per CI run.
+4. Fail if the endpoint is not ready; never fall back to a production URL.
+5. Enforce timeouts and cleanup capable of running independently when a job fails.
 
-## 14. Mở rộng thành integration test HTTP/database thực sự
+## 14. Extending into real HTTP/database integration tests
 
-Demo ở phần 9 chỉ xác nhận **wiring cấu hình**. Một integration test đúng nghĩa đối với dịch vụ cần thực sự kiểm tra tương tác. Ví dụ một test HTTP có thể:
+The demo in section 9 only confirms **configuration wiring**. A true service integration test must genuinely test interaction. For example, an HTTP test can:
 
-1. Đọc `it.serviceUrl` và `it.timeoutMillis`.
-2. Dựng Java 17 `HttpClient` với timeout.
-3. Gửi request đến một **endpoint test** đã được provision.
-4. Assert HTTP status/body theo hợp đồng test.
-5. Dọn dữ liệu đã tạo và kết thúc resource.
+1. Read `it.serviceUrl` and `it.timeoutMillis`.
+2. Build a Java 17 `HttpClient` with timeouts.
+3. Send a request to a provisioned **test endpoint**.
+4. Assert HTTP status/body against the test contract.
+5. Clean up created data and release resources.
 
-Một mảnh Java 17 minh họa ý tưởng (chỉ hoạt động khi có HTTP test service phù hợp, **không phải full test runnable của demo**):
+An illustrative Java 17 snippet (works only when an HTTP test service is running, **not a full runnable test of the demo**):
 
 ~~~java
 java.net.http.HttpClient client =
@@ -891,38 +891,38 @@ java.net.http.HttpResponse<String> response =
                 java.net.http.HttpResponse.BodyHandlers.ofString());
 ~~~
 
-Mảnh này cần nằm trong method có xử lý `IOException` và `InterruptedException`, thêm assertions về response status, và **endpoint test có `/health`**. Nó không được gọi trong project demo để tránh phụ thuộc network.
+This snippet must sit inside a method handling `IOException` and `InterruptedException`, add assertions on response status, and target a **test endpoint exposing `/health`**. It is not called in the demo project to avoid network dependencies.
 
-Với database:
-- Tạo database/schema riêng cho từng suite hoặc job.
-- Chạy migrations/fixtures trước tests.
-- Truyền JDBC URL và credentials qua kênh cấu hình phù hợp.
-- Chặn test chạy nhầm production.
-- Rollback/cleanup dữ liệu; không chia sẻ state giữa các parallel tests.
-- Không lưu connection string có secret trong logs.
+For databases:
+- Create a separate database/schema per suite or job.
+- Run migrations/fixtures before tests.
+- Pass JDBC URL and credentials through appropriate configuration channels.
+- Prevent tests from accidentally hitting production.
+- Roll back/clean up data; do not share state across parallel tests.
+- Never log connection strings containing secrets.
 
-Tùy dự án, **Testcontainers**, Docker Compose, Maven plugin khởi động server hoặc script CI có thể quản lý infrastructure. Nếu resource khởi động trong `pre-integration-test`, phải có cleanup ở `post-integration-test` và một cơ chế dự phòng khi build bị ngắt trước lúc cleanup.
+Depending on the project, **Testcontainers**, Docker Compose, a Maven server-start plugin, or CI scripts can manage infrastructure. If resources start in `pre-integration-test`, configure cleanup in `post-integration-test` plus a fallback mechanism if the build is interrupted before cleanup.
 
-## 15. Profiles, settings.xml và cấu hình nhiều module
+## 15. Profiles, settings.xml, and multi-module configuration
 
-Maven properties có thể đến từ:
+Maven properties can come from:
 
-- `pom.xml` của module.
-- Parent POM, `dependencyManagement` và plugin configuration được kế thừa.
-- Maven profiles active trong POM hoặc settings.
+- The module's `pom.xml`.
+- Parent POM, `dependencyManagement`, and inherited plugin configuration.
+- Active Maven profiles in the POM or settings.
 - Maven CLI `-D...`.
-- Environment variables được tham chiếu qua `${env.NAME}`.
-- Các thuộc tính Maven do CI/tooling cấp.
+- Environment variables referenced via `${env.NAME}`.
+- Maven properties injected by CI/tooling.
 
-**settings.xml chủ yếu dành cho repository, mirrors, servers và profiles**, không phải nơi mặc định để lưu mọi cấu hình ứng dụng. Server credentials trong Maven settings phục vụ repository authentication; không tự trở thành credentials để integration test kết nối một ứng dụng khác.
+**`settings.xml` is primarily for repositories, mirrors, servers, and profiles**, not the default place to store all application configurations. Server credentials in Maven settings serve repository authentication; they do not automatically become credentials for integration tests connecting to another application.
 
-Trong multi-module build, mỗi module có thể có Failsafe plugin và test suites khác nhau. Nếu parent đặt Failsafe execution trong `<build><plugins>`, child có thể **kế thừa và chạy tests** dù không tự khai báo execution. Nếu chỉ muốn quản lý plugin version/config, dùng `pluginManagement` có chủ đích; nếu muốn chạy IT tại module cụ thể, khai báo plugin ở module đó.
+In a multi-module build, each module can have different Failsafe plugins and test suites. If a parent puts a Failsafe execution in `<build><plugins>`, children can **inherit and run tests** even without declaring an execution themselves. If you only want to manage plugin version/config, use `pluginManagement` intentionally; to run ITs in a specific module, declare the plugin in that module.
 
-Một profile active ở parent có thể thay thuộc tính `it.stage` cho nhiều modules. Đừng giả định tên property global là đúng cho mọi service; tốt hơn dùng tên phân biệt module khi các endpoints khác nhau.
+A profile active in the parent can alter `it.stage` for many modules. Do not assume a single global property name fits every service; prefer module-specific names when endpoints differ.
 
-## 16. Reports và cách kiểm tra tests thật sự đã chạy
+## 16. Reports and how to verify tests actually ran
 
-Sau `mvn clean verify`, xem:
+After `mvn clean verify`, check:
 
 ~~~text
 target/surefire-reports/
@@ -930,203 +930,203 @@ target/failsafe-reports/
 target/failsafe-reports/failsafe-summary.xml
 ~~~
 
-Báo cáo Failsafe có thể chứa số tests, failures, errors, skips và các stdout/stderr captured. Khi QA một pipeline:
+Failsafe reports record test counts, failures, errors, skips, and captured stdout/stderr. When QA-ing a pipeline:
 
-1. Xác nhận **Failsafe `integration-test` goal** đã chạy.
-2. Xác nhận số integration tests đúng kỳ vọng.
-3. Xác nhận **`verify` goal** đã chạy và kết luận thành công.
-4. Kiểm tra suite có bị skip không.
-5. Kiểm tra không có hidden test failures bằng ignore flags.
-6. Xem report của module cụ thể, không chỉ tổng log reactor.
-7. Với test thật, kiểm tra endpoint/data/test fixtures là đúng môi trường.
+1. Confirm the **Failsafe `integration-test` goal** ran.
+2. Confirm the number of integration tests matches expectations.
+3. Confirm the **`verify` goal** ran and succeeded.
+4. Check whether the suite was skipped.
+5. Check that no hidden test failures were bypassed by ignore flags.
+6. Inspect reports of the specific module, not only the overall reactor log.
+7. For real tests, verify endpoints/data/fixtures belong to the right environment.
 
-**BUILD SUCCESS không chứng minh IT đã được chạy**, nếu POM không bind Failsafe hoặc pipeline đã skip. Tự động kiểm số tests và tình trạng reports sẽ tăng độ tin cậy hơn chỉ nhìn dòng màu xanh cuối log.
+**`BUILD SUCCESS` does not prove ITs ran** if the POM did not bind Failsafe or the pipeline skipped them. Automatically verifying test counts and report status provides stronger assurance than glancing at a green line at the end of a log.
 
-### Report directory không phải nơi cất secrets
+### The report directory is not a place to store secrets
 
-JUnit XML reports và test diagnostics có thể ghi các Java system properties hoặc stdout/stderr tùy cấu hình. Không dùng chúng để in token/password; nên hạn chế quyền truy cập report artifacts và áp dụng redaction theo quy trình tổ chức.
+JUnit XML reports and test diagnostics can capture Java system properties or stdout/stderr depending on configuration. Never print tokens/passwords to them; restrict access to report artifacts and apply redaction per organizational policy.
 
-## 17. Skip flags: phân biệt tạm bỏ qua với kiểm thử hoàn chỉnh
+## 17. Skip flags: distinguishing temporary skipping from full verification
 
-Một số lệnh hay gặp:
+Common commands:
 
 ~~~bash
 mvn -DskipITs clean verify
 mvn -Dmaven.test.skip=true clean package
 ~~~
 
-- `-DskipITs`: Failsafe hỗ trợ bỏ qua integration tests/verification tương ứng; **không phù hợp làm tiêu chí CI release hoàn chỉnh**.
-- `-Dmaven.test.skip=true`: skip tests theo cơ chế Maven test plugins, có thể skip cả test compilation; dễ che lỗi Java tests.
-- `-DskipTests`: thường được Surefire hỗ trợ để skip unit tests, nhưng Failsafe có semantics/parameter binding riêng; không dùng nó thay cho `skipITs` khi muốn quyết định chính xác IT.
-- `-DtestFailureIgnore=true` hoặc `-Dmaven.test.failure.ignore=true` có thể làm pipeline không fail như mong đợi; tránh ở release gate.
+- `-DskipITs`: supported by Failsafe to skip integration tests and corresponding verification; **not suitable as a full CI release criterion**.
+- `-Dmaven.test.skip=true`: skips tests across Maven test plugins and can skip test compilation too; easily hides broken Java tests.
+- `-DskipTests`: typically supported by Surefire to skip unit tests, while Failsafe has its own semantics/parameter binding across versions; do not use it in place of `skipITs` when targeting ITs specifically.
+- `-DtestFailureIgnore=true` or `-Dmaven.test.failure.ignore=true`: can keep pipelines from failing as expected; avoid at release gates.
 
-**Đừng tự động đánh dấu integration testing đã PASS khi sử dụng skip flags.** Báo cáo phải phân biệt PASS, SKIPPED và NOT_RUN.
+**Never automatically mark integration testing as PASS when using skip flags.** Reports must distinguish PASS, SKIPPED, and NOT_RUN.
 
-### Test theo yêu cầu
+### Running a test on demand
 
-Khi cần chọn một test IT để debug, Failsafe hỗ trợ thuộc tính `it.test` trong các version hiện đại. Ví dụ:
+When selecting a single IT for debugging, Failsafe supports the `it.test` property in modern versions. For example:
 
 ~~~bash
 mvn -B -Dit.test=AppConfigIT clean verify
 ~~~
 
-Tuy nhiên naming, wildcard, inclusion/exclusion và provider behavior còn phụ thuộc plugin/JUnit version. Không thay đổi default suite selection trong CI release trừ khi mục đích đã rõ.
+However, naming, wildcards, inclusions/exclusions, and provider behavior still depend on the plugin/JUnit version. Do not change default suite selection in release CI unless the goal is explicit.
 
-## 18. Failure modes khi cấu hình môi trường
+## 18. Failure modes when configuring environments
 
-| Triệu chứng | Nguyên nhân có thể | Cách chẩn đoán |
+| Symptom | Possible cause | How to diagnose |
 | --- | --- | --- |
-| Unit test pass, IT báo `IT_STAGE missing` | Chỉ cấu hình Surefire hoặc chạy IT ngoài Failsafe | Kiểm tra Failsafe execution, forkCount và env |
-| IT nhận `local` thay vì `ci` | POM `<environmentVariables>` ghi đè env kế thừa | Truyền `-Dit.stage=ci` hoặc sửa mapping |
-| `System.getenv` trả null nhưng `-D` đã đặt | Nhầm Maven property với OS env | Map Failsafe `environmentVariables` |
-| `System.getProperty` trả null | Chỉ cấp environment variable, không cấp Java property | Dùng systemPropertyVariables/argLine phù hợp |
-| `mvn test` không chạy IT | `test` phase chỉ chạy Surefire theo cấu hình thường gặp | Dùng `mvn verify` |
-| `mvn integration-test` exit 0 dù test failed | Chưa chạy Failsafe verify | Dùng `mvn verify` |
-| IT trống, không có tests | Tên test không khớp pattern hoặc plugin chưa bind | Kiểm tra AppConfigIT, Failsafe reports |
-| CI báo xanh nhưng backend chưa được kiểm | IT bị skip hoặc chỉ chạy config smoke test | Kiểm số tests và loại assertions |
-| Khi dùng `forkCount=0`, env không áp dụng | Test chạy in-process | Dùng forkCount lớn hơn 0 cho env injection |
-| `-Dit.timeoutMillis=foo` làm test lỗi | Input bị parse/validate fail | Giữ fail-fast; sửa config CI |
-| Một test thay System properties khiến test khác fail | Shared JVM state khi reuseForks | Tránh mutation hoặc isolate/restart fork |
-| Fail chỉ trên Windows | Case sensitivity, path/quote, shell differences | Ghi config OS-neutral, kiểm tra logs |
-| Parent profile làm module con dùng endpoint sai | Property global bị kế thừa/override | Dùng tên property riêng, xem effective POM |
-| Shared staging bị xóa dữ liệu | IT thiếu namespace/cleanup isolation | Dùng fixtures riêng/least privilege |
-| Token xuất hiện trong report | Test log secret hoặc provider capture props | Cắt logs/rotate token, dùng secret policy |
-| IT test timeout không đúng | Sai hệ đơn vị, value rỗng, library override | Kiểm tra system properties và client config |
-| Test gửi request production ngoài ý muốn | URL default không an toàn | Host allow-list, explicit stage, fail nếu production |
-| Test chỉ pass trong IDE | IDE tự cấp env, Maven CLI không | So IntelliJ run configuration với Failsafe |
-| Failsafe report từ lần trước đánh lừa | Không `clean`, stale reports/artifacts | Chạy clean verify và kiểm report mới |
-| `-DskipTests` không skip đúng như tưởng | Surefire/Failsafe skip semantics khác | Dùng skipITs khi thực sự cần, kiểm log |
+| Unit tests pass, IT reports `IT_STAGE missing` | Only Surefire configured or IT ran outside Failsafe | Check Failsafe execution, `forkCount`, and env |
+| IT receives `local` instead of `ci` | POM `<environmentVariables>` overwrites inherited env | Pass `-Dit.stage=ci` or fix mapping |
+| `System.getenv` returns null despite `-D` being passed | Confused Maven property with OS env | Map Failsafe `environmentVariables` |
+| `System.getProperty` returns null | Only supplied OS env var, not Java property | Use appropriate `systemPropertyVariables`/`argLine` |
+| `mvn test` does not run ITs | `test` phase runs Surefire only under normal config | Use `mvn verify` |
+| `mvn integration-test` exits 0 even though test failed | Failsafe `verify` has not run | Use `mvn verify` |
+| IT is empty, zero tests | Test name does not match pattern or plugin unbound | Check `AppConfigIT`, Failsafe reports |
+| CI is green yet backend was never tested | ITs skipped or only a config smoke test ran | Check test counts and assertion types |
+| With `forkCount=0`, env does not apply | Tests run in-process | Use `forkCount` > 0 for env injection |
+| `-Dit.timeoutMillis=foo` breaks tests | Input fails parse/validation | Keep fail-fast; fix CI config |
+| One test mutates System properties causing another to fail | Shared JVM state with `reuseForks` | Avoid mutation or isolate/restart forks |
+| Fails only on Windows | Case sensitivity, path/quoting, shell differences | Write OS-neutral config, inspect logs |
+| Parent profile causes child module to hit wrong endpoint | Global property inherited/overridden | Use distinct property names, inspect effective POM |
+| Shared staging data gets wiped | IT lacks namespace/cleanup isolation | Use isolated fixtures/least privilege |
+| Token appears in report | Test logged secret or provider captured props | Trim logs/rotate token, enforce secret policy |
+| IT test timeout behaves unexpectedly | Wrong units, blank value, library override | Check system properties and client config |
+| Test accidentally hits production | Unsafe default URL | Host allow-list, explicit stage, fail on production |
+| Test passes only in IDE | IDE injects env, Maven CLI does not | Compare IntelliJ run configuration with Failsafe |
+| Stale Failsafe report misleads investigation | Ran without `clean`, stale reports/artifacts | Run `clean verify` and inspect fresh reports |
+| `-DskipTests` does not skip as expected | Surefire/Failsafe skip semantics differ | Use `skipITs` when genuinely needed, inspect logs |
 
-## 19. Quy trình debug có cấu trúc
+## 19. Structured debugging procedure
 
-**Bước 1 — Xác nhận Maven/JDK và plugin version**
+**Step 1 — Confirm Maven/JDK and plugin versions**
 
 ~~~bash
 mvn -version
 java -version
 ~~~
 
-Xác nhận Java chạy Maven và test JVM/toolchain nếu khác. Đừng chỉ tin `maven.compiler.release` là test JVM chắc chắn đúng Java runtime.
+Confirm the Java running Maven and the test JVM/toolchain if different. Do not assume `maven.compiler.release` alone guarantees the test JVM runtime version.
 
-**Bước 2 — Xem effective POM và active profiles**
+**Step 2 — Inspect effective POM and active profiles**
 
 ~~~bash
 mvn help:effective-pom
 mvn help:active-profiles
 ~~~
 
-Tìm `maven-failsafe-plugin`, `forkCount`, `environmentVariables`, `systemPropertyVariables`, `argLine`, plugin executions và các property `it.*`. Với multi-module, xem module cụ thể.
+Look for `maven-failsafe-plugin`, `forkCount`, `environmentVariables`, `systemPropertyVariables`, `argLine`, plugin executions, and `it.*` properties. In multi-module builds, inspect the specific module.
 
-**Bước 3 — Chạy clean verify và đọc reports**
+**Step 3 — Run clean verify and read reports**
 
 ~~~bash
 mvn -B clean verify
 ~~~
 
-Xem mục `target/failsafe-reports`. Đọc test case name, số tests/failures/errors/skips và message, không chỉ grep tổng dòng BUILD SUCCESS.
+Inspect `target/failsafe-reports`. Read test case names, counts of tests/failures/errors/skips, and messages—not just grepping `BUILD SUCCESS`.
 
-**Bước 4 — In giá trị không nhạy cảm từ test**
+**Step 4 — Print non-sensitive values from the test**
 
-Dùng `AppConfigIT` để hiển thị stage, URL giả định và timeout. Không in user/password/token. Nếu test báo expected stage khác actual stage, xác định lại nguồn override.
+Use `AppConfigIT` to display stage, placeholder URL, and timeout. Do not print usernames/passwords/tokens. If the test reports an expected stage differing from the actual stage, trace the override source.
 
-**Bước 5 — Phân lập từng tầng**
+**Step 5 — Isolate each layer**
 
-- Maven property có đúng không?
-- Plugin XML đã nội suy đúng không?
-- JVM test có fork không?
-- Test đọc getenv hay getProperty?
-- Plugin nào thực sự chạy test?
-- Framework có cache/override configuration không?
-- Endpoint thật có đang được provision không?
+- Is the Maven property right?
+- Did the plugin XML interpolate properly?
+- Is the test JVM forked?
+- Does the test read `getenv` or `getProperty`?
+- Which plugin actually ran the test?
+- Did the framework cache/override configuration?
+- Is the real endpoint provisioned?
 
-**Bước 6 — Thử override có chủ đích**
+**Step 6 — Test an intentional override**
 
 ~~~bash
 mvn -B -Dit.stage=ci -Dit.timeoutMillis=4000 clean verify
 ~~~
 
-Nếu test config smoke pass nhưng test HTTP/DB vẫn fail, chuyển sang kiểm tra DNS, ports, firewall, credentials, schema, fixtures, TLS và readiness của external service.
+If the config smoke test passes while HTTP/DB tests still fail, inspect DNS, ports, firewalls, credentials, schemas, fixtures, TLS, and external service readiness.
 
-**Bước 7 — Khôi phục môi trường**
+**Step 7 — Restore the environment**
 
-Dọn resources trong `post-integration-test` hoặc CI finally/after step. Không chạy lại test có side effects trên shared/prod system khi chưa xác minh scope và quyền.
+Clean up resources in `post-integration-test` or CI `finally`/`after` steps. Do not re-run tests with side effects against shared/prod systems before verifying scope and permissions.
 
-## 20. Bài tập tự kiểm tra
+## 20. Self-check exercises
 
-**Câu 1.** Đặt `mvn -Dit.stage=ci verify` có tự tạo `System.getenv("IT_STAGE") == "ci"` không?
+**Question 1.** Does passing `mvn -Dit.stage=ci verify` automatically make `System.getenv("IT_STAGE") == "ci"`?
 
-**Đáp:** Không. Cần mapping trong Failsafe `environmentVariables` hoặc kênh OS env khác. Trong POM demo, mapping đó đã có.
+**Answer:** No. You need mapping in Failsafe `environmentVariables` or another OS env channel. In the demo POM, that mapping is present.
 
-**Câu 2.** `systemPropertyVariables` và `environmentVariables` có cùng đối tượng nhận?
+**Question 2.** Do `systemPropertyVariables` and `environmentVariables` feed the same target API?
 
-**Đáp:** Không. Một cái cung cấp Java system properties, một cái cung cấp OS environment variables cho forked test process.
+**Answer:** No. One supplies Java system properties, and the other supplies OS environment variables to the forked test process.
 
-**Câu 3.** Unit test tên `AppConfigTest` có mặc định được Failsafe chạy cùng `AppConfigIT` không?
+**Question 3.** Is a unit test named `AppConfigTest` run by Failsafe alongside `AppConfigIT` by default?
 
-**Đáp:** Thông thường không. Surefire chọn unit test; Failsafe chọn IT naming patterns. Có thể thay đổi bằng cấu hình includes/excludes.
+**Answer:** Normally no. Surefire selects unit tests; Failsafe selects IT naming patterns. This can change if `includes/excludes` are customized.
 
-**Câu 4.** Tại sao dùng `mvn verify` thay vì chỉ `mvn integration-test`?
+**Question 4.** Why use `mvn verify` instead of only `mvn integration-test`?
 
-**Đáp:** Verify đi qua cleanup và `failsafe:verify`, nơi test failures được kiểm tra để quyết định build thất bại.
+**Answer:** `verify` proceeds through cleanup and `failsafe:verify`, where test failures are inspected to decide whether to fail the build.
 
-**Câu 5.** CI có `IT_STAGE=ci` nhưng test thấy `local`, tại sao?
+**Question 5.** CI has `IT_STAGE=ci`, yet the test sees `local`—why?
 
-**Đáp:** Failsafe `environmentVariables` có thể ghi đè env kế thừa bằng Maven property `it.stage=local`. Cần điều chỉnh mapping hoặc override property rõ ràng.
+**Answer:** Failsafe `environmentVariables` can overwrite the inherited env with Maven property `it.stage=local`. Adjust the mapping or override the property explicitly.
 
-**Câu 6.** `forkCount=0` có thích hợp nếu muốn inject một OS env mới chỉ vào test JVM?
+**Question 6.** Is `forkCount=0` appropriate if you want to inject a new OS env var only into the test JVM?
 
-**Đáp:** Không. Cần forked process để tạo environment riêng; dùng `forkCount>0`.
+**Answer:** No. A forked process is needed to build a separate environment; use `forkCount > 0`.
 
-**Câu 7.** `-DskipITs` có chứng minh integration suite đã pass?
+**Question 7.** Does `-DskipITs` prove the integration suite passed?
 
-**Đáp:** Không. Nó skip IT; phải báo SKIPPED/NOT_RUN thay vì PASS.
+**Answer:** No. It skips ITs; status must be reported as `SKIPPED`/`NOT_RUN`, never `PASS`.
 
-**Câu 8.** Có nên commit password test DB vào `<properties>` nếu chỉ là staging?
+**Question 8.** Should a test DB password be committed into `<properties>` if it is only staging?
 
-**Đáp:** Không. Dùng secret management, quyền tối thiểu, tránh logs/reports.
+**Answer:** No. Use secret management with least privilege and keep it out of logs/reports.
 
-**Câu 9.** Plugin Failsafe đã chạy nhưng không có test nào, khả năng nào cần xem trước?
+**Question 9.** Failsafe ran yet zero tests executed—what should you inspect first?
 
-**Đáp:** Naming convention/`includes`, plugin executions, active profiles, skip flags, reports và compiled test classes.
+**Answer:** Naming conventions/`includes`, plugin executions, active profiles, skip flags, reports, and compiled test classes.
 
-**Câu 10.** Một integration test chỉ xác minh `IT_STAGE` và URL được truyền có đủ kiểm tra database đang hoạt động?
+**Question 10.** Is an integration test that only verifies `IT_STAGE` and the passed URL enough to test a live database?
 
-**Đáp:** Không. Đó là config wiring smoke test; muốn kiểm tra database phải thực sự kết nối, thao tác/khẳng định dữ liệu và cleanup trên môi trường test.
+**Answer:** No. That is a config-wiring smoke test; to test a database, actually connect, manipulate/assert data, and clean up in a test environment.
 
-**Câu 11.** Khi `AppConfig.summary()` in URL, có nên in nguyên JDBC URL chứa user/password?
+**Question 11.** When `AppConfig.summary()` prints a URL, should it print a raw JDBC URL containing username/password?
 
-**Đáp:** Không. Không log secrets; cần tách/redact sensitive information.
+**Answer:** No. Never log secrets; separate/redact sensitive information.
 
-**Câu 12.** Nếu source và POM không đổi nhưng CI dùng profile khác, kết quả IT có thể thay đổi không?
+**Question 12.** If source and POM are unchanged yet CI uses a different profile, can IT results change?
 
-**Đáp:** Có. Profile/env/CLI properties và external services là một phần đầu vào của integration testing.
+**Answer:** Yes. Profiles/env/CLI properties and external services are part of the inputs to integration testing.
 
-## 21. Checklist triển khai trong CI
+## 21. CI implementation checklist
 
-1. Chọn rõ **Surefire cho unit** và **Failsafe cho integration**, không dựa vào tên `@Test` để quyết định.
-2. Pin Maven Compiler/Surefire/Failsafe/JUnit versions đã kiểm thử.
-3. Bind cả `integration-test` và `verify` của Failsafe.
-4. Dùng `mvn clean verify` cho quality gate IT.
-5. Xác định tên test đúng pattern, ví dụ `AppConfigIT`.
-6. Phân biệt Maven property, Java system property, OS environment.
-7. Truyền `System.getProperty` bằng `systemPropertyVariables`/JVM args thích hợp.
-8. Truyền `System.getenv` bằng OS env hoặc Failsafe `environmentVariables`.
-9. Giữ `forkCount>0` nếu cần environment riêng trong test JVM.
-10. Xác định precedences khi có CLI `-D` và profiles.
-11. Không để POM ghi đè env CI mà không chủ đích.
-12. Không hardcode credentials hoặc đưa secrets vào CLI/diagnostics.
-13. Dùng per-job backend/schema/namespace và quyền hạn chế.
-14. Có startup, readiness, teardown và cleanup dự phòng cho external services.
-15. Dùng timeout có đơn vị rõ và không tự retry thao tác có side effects.
-16. Kiểm tra reports, số tests thực chạy và status SKIPPED.
-17. Không bỏ qua failure bằng `skipITs`, `testFailureIgnore` ở release gate.
-18. Kiểm tra multi-module inheritance và active profiles.
-19. Tránh test thay đổi system properties/env được share trong reusable forks.
-20. Dùng test configuration smoke trước suite backend nặng.
-21. Bảo đảm endpoint allow-list và chặn test chạy nhầm production.
-22. Đưa vào release report những cấu hình không nhạy cảm cần tái hiện, không ghi secrets.
+1. Clearly designate **Surefire for unit** and **Failsafe for integration**, without relying on `@Test` alone.
+2. Pin tested Maven Compiler/Surefire/Failsafe/JUnit versions.
+3. Bind both `integration-test` and `verify` for Failsafe.
+4. Use `mvn clean verify` as the IT quality gate.
+5. Follow the proper test naming pattern, such as `AppConfigIT`.
+6. Distinguish Maven properties, Java system properties, and OS environment variables.
+7. Pass `System.getProperty` values via `systemPropertyVariables`/appropriate JVM args.
+8. Pass `System.getenv` values via OS env or Failsafe `environmentVariables`.
+9. Keep `forkCount > 0` when a dedicated environment is needed inside the test JVM.
+10. Understand precedence when CLI `-D` flags and profiles are combined.
+11. Prevent the POM from unintentionally overwriting CI env vars.
+12. Never hardcode credentials or pass secrets via CLI/diagnostics.
+13. Use per-job backends/schemas/namespaces with restricted permissions.
+14. Implement startup, readiness, teardown, and fallback cleanup for external services.
+15. Use timeouts with explicit units and avoid blind retries on side-effecting operations.
+16. Verify reports, actual executed test counts, and `SKIPPED` status.
+17. Do not bypass failures with `skipITs` or `testFailureIgnore` in release gates.
+18. Inspect multi-module inheritance and active profiles.
+19. Avoid tests mutating shared system properties/env vars in reusable forks.
+20. Run configuration smoke tests before heavy backend suites.
+21. Enforce endpoint allow-lists and block tests from hitting production.
+22. Include non-sensitive configuration needed for reproducibility in release reports, never secrets.
 
-## Tài liệu tham khảo chính thức
+## Official references
 
 - [Apache Maven Failsafe Plugin — Usage](https://maven.apache.org/surefire/maven-failsafe-plugin/usage.html)
 - [Apache Maven Failsafe Plugin — integration-test goal parameters](https://maven.apache.org/surefire/maven-failsafe-plugin/integration-test-mojo.html)
@@ -1138,4 +1138,3 @@ Dọn resources trong `post-integration-test` hoặc CI finally/after step. Khô
 - [Apache Maven — Build Lifecycle](https://maven.apache.org/guides/introduction/introduction-to-the-lifecycle.html)
 - [Apache Maven — Introduction to Build Profiles](https://maven.apache.org/guides/introduction/introduction-to-profiles.html)
 - [JUnit 5 — User Guide](https://docs.junit.org/5.11.4/user-guide/)
-

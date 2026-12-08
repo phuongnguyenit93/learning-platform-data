@@ -1,140 +1,140 @@
-# Lựa chọn container, trình mô phỏng hoặc môi trường dùng chung
+# Choosing Containers, Simulators, or Shared Environments
 
-## 1. Vì sao lựa chọn môi trường kiểm thử quan trọng?
+## 1. Why Does Test Environment Selection Matter?
 
-Kiểm thử đơn vị và tích hợp cần một môi trường có thể thực thi mã, cung cấp dữ liệu và kết nối các thành phần liên quan. Môi trường quá khác sản xuất có thể tạo kết quả sai lệch; môi trường dùng chung thiếu kiểm soát có thể khiến kết quả không ổn định; phụ thuộc thật có thể chậm, tốn phí hoặc khó tái tạo lỗi. Vì vậy, lựa chọn nơi chạy kiểm thử là một phần của chiến lược xác nhận chất lượng.
+Unit and integration tests require an environment capable of executing code, providing data, and connecting relevant components. Environments too different from production can yield misleading results; poorly controlled shared environments can produce flaky outcomes; real dependencies can be slow, costly, or hard to put into failure states. Therefore, choosing where tests run is part of the quality validation strategy.
 
-Ba lựa chọn thường gặp là:
+Three common options are:
 
-- **Container:** đóng gói ứng dụng hoặc dịch vụ cùng các phụ thuộc cần thiết trong môi trường cô lập, có thể tạo và hủy theo nhu cầu.
-- **Trình mô phỏng hoặc dịch vụ giả lập:** thay thế một thành phần phụ thuộc bằng một triển khai mô phỏng giao diện và hành vi cần thiết cho kịch bản kiểm thử.
-- **Môi trường dùng chung:** một môi trường được nhiều người hoặc nhiều nhóm sử dụng, thường chứa các dịch vụ tích hợp và cấu hình gần với hệ thống thực tế hơn.
+- **Containers:** packaging the application or service along with required dependencies in an isolated environment that can be created and torn down on demand.
+- **Simulators or mock services:** replacing a dependent component with an implementation simulating the interfaces and behaviors required for test scenarios.
+- **Shared environments:** an environment used by multiple people or teams, usually containing integrated services and configurations closer to the real system.
 
-Không có lựa chọn nào luôn tốt nhất. Container có thể giúp kiểm thử lặp lại nhưng không tự mô phỏng đầy đủ hạ tầng sản xuất. Trình mô phỏng giúp tạo tình huống lỗi khó tái hiện với hệ thống thật nhưng có thể khác hành vi của đối tác. Môi trường dùng chung cho phép kiểm tra tích hợp thực tế nhưng dễ phát sinh tranh chấp dữ liệu, cấu hình và tài nguyên.
+No option is universally best. Containers aid repeatability yet do not automatically emulate full production infrastructure. Simulators help produce failure scenarios hard to reproduce with real systems, yet may diverge from partner behavior. Shared environments allow testing real integrations, yet easily suffer from contention over data, configurations, and resources.
 
-Trong phạm vi **VALIDATION_TESTING_STRATEGY**, quyết định lựa chọn cần dựa trên mục tiêu kiểm thử, rủi ro, độ trung thực cần thiết, khả năng cô lập, tốc độ phản hồi, chi phí và khả năng duy trì. Có thể kết hợp nhiều cách tiếp cận ở các tầng kiểm thử khác nhau.
+Within **VALIDATION_TESTING_STRATEGY**, selection must be driven by test goals, risks, required fidelity, isolation capability, feedback speed, cost, and maintainability. Multiple approaches can be combined across different test levels.
 
-## 2. Hiểu rõ từng lựa chọn
+## 2. Understanding Each Option
 
-### 2.1. Container
+### 2.1. Containers
 
-Container là đơn vị đóng gói ứng dụng và các phụ thuộc ở mức hệ điều hành để chạy nhất quán trên những máy có runtime tương thích. Container thường khởi tạo nhanh hơn máy ảo đầy đủ, dễ tạo theo phiên bản và có thể được quản lý bằng cấu hình dưới dạng mã.
+A container packages an application and its OS-level dependencies to run consistently on machines with a compatible runtime. Containers typically start faster than full virtual machines, are easy to version, and can be managed as infrastructure-as-code.
 
-Trong kiểm thử, container có thể dùng để:
+In testing, containers can be used to:
 
-- Khởi chạy cơ sở dữ liệu, hàng đợi, cache hoặc dịch vụ phụ trợ với phiên bản xác định.
-- Tạo môi trường tạm thời cho một test run hoặc một nhánh pull request.
-- Chạy ứng dụng cùng cấu hình phụ thuộc nhất quán trong CI và máy phát triển.
-- Kiểm tra quá trình khởi động, health check, cấu hình và kết nối giữa các dịch vụ.
-- Tạo dữ liệu ban đầu và hủy môi trường sau khi hoàn tất để tránh ảnh hưởng lần chạy sau.
+- Launch databases, queues, caches, or auxiliary services at pinned versions.
+- Spin up ephemeral environments for a test run or pull request branch.
+- Run applications with consistent dependency configurations across CI and developer machines.
+- Verify startup sequences, health checks, configuration, and inter-service connectivity.
+- Seed initial data and tear down environments upon completion to prevent cross-run pollution.
 
-Ví dụ, kiểm thử tích hợp của một repository có thể khởi động container PostgreSQL với schema và dữ liệu seed riêng, chạy kiểm thử repository, sau đó hủy container. Mỗi lần chạy có thể dùng phiên bản database đã ghim và dữ liệu được tạo mới.
+For example, repository integration tests can launch a PostgreSQL container with its own schema and seed data, run repository tests, and then destroy the container. Each run can use a pinned database version and freshly generated data.
 
-Container không phải là máy ảo đầy đủ. Trên các nền tảng phổ biến, container Linux chia sẻ kernel của máy chủ; khác biệt kernel, driver, mạng, lưu trữ và tài nguyên có thể ảnh hưởng hành vi. Một container chạy thành công không chứng minh hệ thống sẽ hoạt động giống hệt trên mọi cấu hình sản xuất. Kiểm thử phần cứng, kernel, hệ điều hành hoặc cấu hình mạng đặc thù có thể cần môi trường chuyên biệt.
+Containers are not full virtual machines. On common platforms, Linux containers share the host kernel; differences in kernels, drivers, networking, storage, and resources can affect behavior. Passing inside a container does not prove the system will behave identically across every production configuration. Testing specific hardware, kernels, operating systems, or custom network topologies may require specialized environments.
 
-### 2.2. Trình mô phỏng, mock, stub, fake và service virtualization
+### 2.2. Simulators, Mocks, Stubs, Fakes, and Service Virtualization
 
-Những thuật ngữ này thường được dùng gần nhau nhưng có mục đích khác nhau:
+These terms are often grouped together, though they serve distinct purposes:
 
-| Kỹ thuật | Vai trò | Ví dụ |
+| Technique | Role | Example |
 |---|---|---|
-| Stub | Trả về phản hồi đã định trước để kiểm tra luồng gọi | Dịch vụ định danh trả về token hợp lệ hoặc lỗi xác thực |
-| Mock | Thay thế phụ thuộc và cho phép xác minh tương tác/kỳ vọng được thiết lập | Xác minh ứng dụng gọi cổng thanh toán đúng số tiền và khóa idempotency |
-| Fake | Triển khai đơn giản nhưng có hành vi thực thi được, phù hợp cho kiểm thử | Repository lưu dữ liệu trong bộ nhớ thay vì database thật |
-| Simulator | Mô phỏng hành vi hoặc trạng thái của thiết bị/hệ thống bên ngoài | Mô phỏng thiết bị IoT gửi dữ liệu cảm biến và mất kết nối |
-| Service virtualization | Mô phỏng một dịch vụ hoặc hệ thống tích hợp qua giao diện để tái tạo nhiều tình huống | Mô phỏng API đối tác có timeout, giới hạn tốc độ và phản hồi không theo thứ tự |
+| Stub | Returns predefined responses to exercise call flows | Identity service returning a valid token or auth error |
+| Mock | Replaces a dependency and allows verifying expected interactions | Verifying the app calls the payment gateway with exact amount and idempotency key |
+| Fake | Simple working implementation suitable for testing | In-memory repository instead of a real database |
+| Simulator | Simulates behavior or state of an external device or system | Simulating an IoT device sending sensor data and dropping connections |
+| Service virtualization | Simulates an integrated service or system over its interface for varied scenarios | Simulating a partner API with timeouts, rate limits, and out-of-order responses |
 
-Ranh giới giữa các thuật ngữ có thể khác nhau giữa công cụ và cộng đồng. Điều quan trọng là ghi rõ thành phần nào được thay thế, giao diện nào được giữ, hành vi nào được mô phỏng và điều gì không được xác nhận.
+Terminology boundaries may differ across tools and communities. What matters is documenting which component is replaced, which interface is preserved, which behaviors are simulated, and what remains unverified.
 
-Trình mô phỏng hữu ích khi phụ thuộc thật khó truy cập, tốn phí, không ổn định, có giới hạn sandbox hoặc không thể tạo tình huống hiếm. Nhóm có thể mô phỏng timeout, phản hồi sai định dạng, lỗi xác thực, giới hạn tốc độ, sự kiện lặp hoặc sự kiện đến trễ.
+Simulators are useful when real dependencies are hard to access, expensive, unstable, sandbox-limited, or incapable of triggering rare conditions. Teams can simulate timeouts, malformed responses, authentication errors, rate limits, duplicate events, or delayed events.
 
-Tuy nhiên, trình mô phỏng chỉ đáng tin trong phạm vi hành vi đã được xây dựng và xác nhận. Nếu mock trả về một cấu trúc đơn giản hơn API thật, nhóm có thể bỏ sót lỗi tương thích. Vì vậy, nên duy trì kiểm thử hợp đồng và một số kiểm thử tích hợp với dịch vụ thật trong môi trường được phép.
+However, simulators are trustworthy only within the scope of behaviors built and validated into them. If a mock returns a simpler payload than the real API, compatibility bugs may slip through. Thus, maintain contract tests and periodic integration tests against real services in permitted environments.
 
-### 2.3. Môi trường dùng chung
+### 2.3. Shared Environments
 
-Môi trường dùng chung là một tập hợp tài nguyên được nhiều người hoặc nhóm sử dụng, chẳng hạn môi trường tích hợp, staging, sandbox đối tác hoặc cụm kiểm thử nội bộ. Môi trường này có thể chứa nhiều dịch vụ, cơ sở dữ liệu, cấu hình mạng, hệ thống xác thực và tích hợp thực tế.
+A shared environment is a pool of resources used by multiple people or teams, such as an integration, staging, partner sandbox, or internal test cluster. It may contain multiple services, databases, network rules, auth systems, and live integrations.
 
-Ưu điểm chính là kiểm tra được tương tác giữa các thành phần đang triển khai trong một cấu hình chung. Môi trường dùng chung phù hợp với kiểm thử tích hợp xuyên dịch vụ, xác nhận quy trình triển khai, kiểm thử hồi quy trước phát hành và một số hoạt động kiểm thử thủ công cần dữ liệu hoặc dịch vụ thật.
+Its primary advantage is testing interactions among deployed components under a shared configuration. Shared environments suit cross-service integration tests, deployment validation, pre-release regression suites, and manual tests needing real data or services.
 
-Nhược điểm là các nhóm có thể làm thay đổi trạng thái hoặc cấu hình của nhau. Dữ liệu bị dùng chung, phiên bản dịch vụ không đồng nhất, lịch triển khai xung đột và tài nguyên bị tranh chấp đều có thể khiến kết quả khó lặp lại. Cần có chủ sở hữu, quy tắc đặt lịch, quản lý phiên bản, phân quyền, dữ liệu và quy trình khôi phục.
+Its disadvantage is that teams can alter each other's state or configuration. Shared data, mismatched service versions, conflicting deployment schedules, and resource contention can make results hard to repeat. Ownership, scheduling rules, version management, access controls, data hygiene, and recovery procedures are essential.
 
-Môi trường dùng chung không mặc nhiên tương đương sản xuất. Nếu cấu hình, dung lượng, dữ liệu, mạng, danh tính hoặc nhà cung cấp khác nhau, phải ghi rõ khác biệt và giới hạn kết luận.
+Shared environments are not automatically equivalent to production. If configurations, capacities, data, networks, identities, or vendors differ, document those differences and the resulting limits on conclusions.
 
-## 3. Tiêu chí lựa chọn
+## 3. Selection Criteria
 
-Trước khi quyết định, hãy xác định kiểm thử cần chứng minh điều gì. Sau đó so sánh các lựa chọn theo các tiêu chí sau:
+Before deciding, identify what the test must prove. Then compare options against these criteria:
 
-| Tiêu chí | Câu hỏi cần đặt ra | Ý nghĩa |
+| Criterion | Question to Ask | Significance |
 |---|---|---|
-| Độ trung thực (fidelity) | Môi trường có mô phỏng đúng giao diện, giao thức, phiên bản và hành vi cần kiểm tra không? | Cần độ trung thực cao khi xác nhận tích hợp, dữ liệu, hiệu năng hoặc hành vi phụ thuộc nền tảng |
-| Khả năng cô lập | Test run có tránh ảnh hưởng đến người khác và lần chạy khác không? | Cô lập giúp giảm lỗi do tranh chấp dữ liệu và trạng thái |
-| Khả năng tái lập | Có thể tạo lại cùng cấu hình, dữ liệu và điều kiện để điều tra lỗi không? | Quan trọng với CI, hồi quy và phân tích sự cố |
-| Tốc độ phản hồi | Môi trường khởi tạo, chạy và dọn dẹp mất bao lâu? | Ảnh hưởng thời gian pipeline và vòng lặp phát triển |
-| Độ ổn định | Phụ thuộc có sẵn sàng và kết quả có ít biến động ngoài ý muốn không? | Tránh kiểm thử chập chờn và cảnh báo giả |
-| Bao phủ tình huống lỗi | Có thể tạo timeout, lỗi mạng, dữ liệu sai hoặc phản hồi bất thường không? | Trình mô phỏng thường hữu ích cho tình huống khó điều khiển ở hệ thống thật |
-| Tương thích với sản xuất | Phiên bản runtime, database, cấu hình và hạ tầng có đại diện cho môi trường đích không? | Tránh kết luận vượt quá điều kiện đã kiểm tra |
-| Bảo mật và dữ liệu | Có dùng dữ liệu nhạy cảm, bí mật, tài khoản hoặc quyền truy cập nào không? | Cần phân quyền, che dữ liệu, quản lý secret và dọn dữ liệu đúng cách |
-| Chi phí | Có chi phí hạ tầng, giấy phép, tài nguyên, giao dịch sandbox hoặc công sức bảo trì không? | Cần xét tổng chi phí vòng đời, không chỉ chi phí khởi tạo |
-| Khả năng vận hành | Ai tạo, cập nhật, giám sát, sửa lỗi và dọn môi trường? | Tránh phụ thuộc vào một cá nhân hoặc tài nguyên không có chủ sở hữu |
+| Fidelity | Does the environment accurately simulate interfaces, protocols, versions, and behaviors under test? | High fidelity is needed when validating integrations, data, performance, or platform-dependent behavior |
+| Isolation | Can a test run avoid impacting other people and other runs? | Isolation reduces defects caused by data and state contention |
+| Reproducibility | Can the same config, data, and conditions be recreated to investigate failures? | Essential for CI, regressions, and incident analysis |
+| Feedback speed | How long does environment provisioning, execution, and teardown take? | Affects pipeline duration and developer iteration loops |
+| Stability | Are dependencies available with minimal unintended variance? | Avoids flaky tests and false alarms |
+| Failure coverage | Can timeouts, network faults, invalid data, or abnormal responses be triggered? | Simulators often help with conditions hard to control in real systems |
+| Production compatibility | Do runtime, database, config, and infrastructure versions represent the target environment? | Prevents drawing conclusions beyond tested conditions |
+| Security and data | Are sensitive data, secrets, accounts, or access permissions involved? | Requires access controls, data masking, secret management, and proper cleanup |
+| Cost | Are there infrastructure, license, resource, sandbox transaction, or maintenance costs? | Consider total lifecycle cost, not just initial setup cost |
+| Operability | Who provisions, updates, monitors, fixes, and cleans up the environment? | Avoids single-person bottlenecks or unowned resources |
 
-Không nhất thiết phải chấm điểm mọi tiêu chí. Với quyết định quan trọng, có thể dùng ma trận so sánh định tính hoặc định lượng, nhưng hãy giữ các điều kiện bắt buộc riêng. Ví dụ, phương án có chi phí thấp không thể được chọn nếu không đáp ứng yêu cầu bảo vệ dữ liệu hoặc không tạo được bằng chứng cần thiết cho rủi ro trọng yếu.
+You do not need to score every criterion numerically. For major decisions, use a qualitative or quantitative matrix while keeping mandatory constraints separate. For example, a low-cost option cannot be chosen if it fails data protection rules or cannot produce required evidence for a critical risk.
 
-## 4. Chọn môi trường theo tầng kiểm thử
+## 4. Choosing Environments by Test Level
 
-Một chiến lược hợp lý thường kết hợp nhiều môi trường. Tầng kiểm thử càng gần ranh giới tích hợp hoặc hành vi sản xuất thì nhu cầu về độ trung thực thường càng cao, nhưng không phải mọi kiểm thử đều cần toàn bộ hệ thống.
+A sound strategy usually combines multiple environments. Closer proximity to integration boundaries or production behavior raises fidelity demands, yet not every test requires the entire system.
 
-| Tầng kiểm thử | Lựa chọn thường phù hợp | Lưu ý |
+| Test Level | Usually Suitable Option | Notes |
 |---|---|---|
-| Đơn vị | Stub, mock hoặc fake cho phụ thuộc bên ngoài; không cần container nếu không có lợi ích cụ thể | Tập trung vào logic của đơn vị đang kiểm tra; tránh mock quá sâu khiến kiểm thử chỉ xác nhận cách triển khai nội bộ |
-| Thành phần/repository | Container cho database, cache hoặc broker với phiên bản xác định; fake cho một số phụ thuộc | Kiểm tra hành vi thành phần với phụ thuộc thực tế ở ranh giới cần thiết |
-| API/hợp đồng | Stub/service virtualization cho phản hồi đa dạng; kiểm thử hợp đồng với schema và phiên bản thật | Giữ hợp đồng đồng bộ giữa bên cung cấp và bên tiêu thụ |
-| Tích hợp nhiều dịch vụ | Container hoặc môi trường tạm thời cho các thành phần có thể đóng gói; môi trường dùng chung cho dịch vụ cần thiết | Chọn phạm vi đủ để xác nhận tương tác, kiểm soát trạng thái và dữ liệu |
-| Đầu cuối | Môi trường tích hợp hoặc staging gần sản xuất, có thể dùng một số dịch vụ mô phỏng được kiểm soát | Duy trì số lượng kịch bản có giá trị cao; ghi rõ phần nào là thật và phần nào là mô phỏng |
-| Hiệu năng, phục hồi, bảo mật | Môi trường chuyên biệt hoặc staging có cấu hình đại diện; phụ thuộc mô phỏng cho tình huống lỗi có kiểm soát | Không suy rộng kết quả nếu tải, dữ liệu, mạng hoặc tài nguyên khác đáng kể so với sản xuất |
+| Unit | Stubs, mocks, or fakes for external dependencies; no containers unless specifically beneficial | Focus on the unit's logic; avoid deep mocking that verifies internal implementation only |
+| Component/repository | Containers for databases, caches, or brokers at pinned versions; fakes for selected peers | Test component behavior with real dependencies at essential boundaries |
+| API/contract | Stubs/service virtualization for varied responses; contract tests against real schemas and versions | Keep contracts synchronized between provider and consumer |
+| Multi-service integration | Containers or ephemeral environments for packageable parts; shared environments for required services | Choose enough scope to confirm interactions while controlling state and data |
+| End-to-end | Production-like integration or staging environments, optionally with controlled simulated services | Keep a high-value scenario set; document what is real vs. simulated |
+| Performance, resilience, security | Dedicated or representative staging environments; simulated dependencies for controlled fault injection | Do not extrapolate results if load, data, network, or resources differ significantly from production |
 
-Một nguyên tắc thực tế là dùng môi trường nhỏ và nhanh để phát hiện lỗi cục bộ, sau đó mở rộng sang kiểm thử tích hợp có độ trung thực cao hơn cho các rủi ro liên thành phần. Giữ một số kiểm thử trên môi trường thật hoặc sandbox được phê duyệt để phát hiện sai lệch giữa mô phỏng và hệ thống bên ngoài.
+A practical principle is to use small, fast environments to catch local defects, then expand to higher-fidelity integration tests for cross-component risks. Keep a subset of tests on real environments or approved sandboxes to detect drift between simulations and external systems.
 
-## 5. Quy trình quyết định lựa chọn
+## 5. Selection Decision Process
 
-### Bước 1: Xác định mục tiêu kiểm thử
+### Step 1: Define Testing Goals
 
-Mô tả hành vi cần xác nhận, rủi ro cần kiểm soát và kết quả mong đợi. Ví dụ: “Xác nhận dịch vụ đặt hàng xử lý đúng khi cổng thanh toán timeout, webhook đến trễ và người dùng gửi lại yêu cầu”. Mục tiêu này cần mô phỏng được một số tình huống lỗi nhưng cũng cần kiểm tra hợp đồng tích hợp thật.
+Describe the behavior to verify, risks to control, and expected outcomes. Example: "Confirm the ordering service handles payment gateway timeouts, delayed webhooks, and user retries properly." This goal requires simulating some fault cases while still verifying real integration contracts.
 
-### Bước 2: Liệt kê phụ thuộc và ranh giới
+### Step 2: List Dependencies and Boundaries
 
-Vẽ các thành phần cần tham gia: ứng dụng, database, broker, dịch vụ nội bộ, đối tác và thiết bị. Phân loại phụ thuộc theo khả năng đóng gói, khả năng mô phỏng, quyền truy cập, chi phí và mức độ cần xác nhận thật.
+Map participating components: application, database, broker, internal services, partners, and devices. Classify dependencies by packageability, simulatability, access permissions, cost, and need for real validation.
 
-### Bước 3: Xác định độ trung thực cần thiết
+### Step 3: Determine Required Fidelity
 
-Hỏi hành vi nào cần giống sản xuất: phiên bản giao thức, schema, transaction, locking, thời gian, thứ tự sự kiện, mạng, quyền truy cập hay tài nguyên. Một fake trong bộ nhớ có thể đủ cho kiểm tra logic nhưng không xác nhận transaction hoặc truy vấn SQL của database thật.
+Ask which behaviors must match production: protocol versions, schemas, transactions, locking, timing, event ordering, networking, permissions, or resources. An in-memory fake may suffice for logic checks yet fail to validate real database SQL or transactions.
 
-### Bước 4: Đánh giá cô lập và tái lập
+### Step 4: Evaluate Isolation and Reproducibility
 
-Kiểm tra mỗi lần chạy có thể có dữ liệu và cấu hình riêng không; môi trường có thể được tạo mới, reset hoặc dọn dẹp không; test chạy song song có gây xung đột không. Nếu dùng môi trường chung, xác định cách khóa tài nguyên, đặt lịch, đặt tên dữ liệu và khôi phục trạng thái.
+Verify whether each run can have isolated data and configuration; whether environments can be freshly created, reset, or cleaned up; and whether parallel runs conflict. When using shared environments, define resource locking, booking schedules, data naming, and state restoration.
 
-### Bước 5: So sánh chi phí và tốc độ
+### Step 5: Compare Cost and Speed
 
-Ước lượng thời gian khởi tạo, chạy, dọn dẹp, thời gian chờ môi trường, chi phí hạ tầng, phí sandbox và công sức duy trì mô phỏng. Cân nhắc tổng chi phí trong cả vòng đời. Một container cần bảo trì image và dữ liệu seed; một mock cần cập nhật theo hợp đồng; môi trường chung cần người vận hành và lịch sử dụng.
+Estimate provisioning, execution, cleanup, environment queue wait, infrastructure, sandbox fee, and simulation maintenance effort. Weigh total lifecycle cost. Containers need image and seed data maintenance; mocks need contract updates; shared environments need operators and schedules.
 
-### Bước 6: Chọn phương án hoặc tổ hợp
+### Step 6: Choose an Option or Combination
 
-Chọn phương án đáp ứng điều kiện bắt buộc và cân bằng tốt các tiêu chí ưu tiên. Có thể dùng container cho database, service virtualization cho đối tác và môi trường dùng chung cho kiểm thử xuyên dịch vụ. Ghi rõ thành phần nào là thật, thành phần nào được thay thế và lý do.
+Select an approach meeting mandatory constraints and balancing prioritized criteria. You may use containers for databases, service virtualization for partners, and shared environments for cross-service tests. Document which parts are real, which are substituted, and why.
 
-### Bước 7: Xác định cách kiểm chứng môi trường
+### Step 7: Define Environment Verification Checks
 
-Kiểm tra chính môi trường trước khi tin vào kết quả: phiên bản, cấu hình, health check, schema, dữ liệu seed, chứng chỉ, secret, kết nối và trạng thái phụ thuộc. Một môi trường chưa sẵn sàng có thể khiến test thất bại giả hoặc bỏ qua lỗi thật.
+Verify the environment itself before trusting results: versions, configurations, health checks, schemas, seed data, certificates, secrets, connectivity, and dependency states. An unready environment causes false test failures or masks real bugs.
 
-### Bước 8: Đặt tiêu chí đánh giá và xem xét lại
+### Step 8: Set Review Criteria and Revisit Triggers
 
-Theo dõi thời gian khởi tạo, tỷ lệ test chập chờn, thời gian chờ môi trường, mức sai lệch với sản xuất, chi phí và số lỗi tích hợp lọt ra. Xác định sự kiện cần xem xét lại như thay đổi phiên bản dịch vụ, tăng số nhóm dùng chung, thay đổi hợp đồng hoặc sự cố do khác biệt môi trường.
+Track provisioning duration, flaky test rates, wait times, production drift, costs, and escaped integration defects. Define review triggers such as service version upgrades, more teams sharing an environment, contract updates, or incidents caused by environment differences.
 
-## 6. Thiết kế container cho kiểm thử đáng tin cậy
+## 6. Designing Containers for Reliable Testing
 
-### 6.1. Ghim phiên bản và cấu hình
+### 6.1. Pin Versions and Configurations
 
-Nên ghim phiên bản image cụ thể hoặc digest đã được kiểm soát, thay vì dùng tag trôi nổi như `latest` cho môi trường cần tái lập. Cấu hình khởi tạo, schema và dữ liệu seed nên được quản lý cùng mã nguồn hoặc trong kho cấu hình có phiên bản.
+Pin explicit image versions or controlled digests rather than floating tags like `latest` in reproducible environments. Manage initialization configs, schemas, and seed data alongside source code or in versioned config repositories.
 
-Ví dụ Docker Compose tối giản cho kiểm thử tích hợp với PostgreSQL:
+Minimal Docker Compose example for PostgreSQL integration testing:
 
 ```yaml
 services:
@@ -153,153 +153,153 @@ services:
       retries: 20
 ```
 
-Đây là ví dụ minh họa. Mật khẩu chỉ dùng cho môi trường kiểm thử cục bộ và không được tái sử dụng trong sản xuất. Trong CI, nên dùng secret hoặc cơ chế cấp thông tin xác thực riêng; tránh mở cổng ra mọi giao diện mạng nếu không cần thiết. Với yêu cầu tái lập nghiêm ngặt, có thể ghim image bằng digest và quản lý phiên bản Compose/runtime.
+This is an illustrative example. The password is for local test environments only and must never be reused in production. In CI, use secrets or dedicated credential provisioning; avoid binding ports to all network interfaces unnecessarily. For strict reproducibility, pin images by digest and version Compose/runtime tools.
 
-### 6.2. Chờ dịch vụ sẵn sàng
+### 6.2. Wait for Service Readiness
 
-Container chạy không đồng nghĩa dịch vụ đã sẵn sàng nhận yêu cầu. Ứng dụng kiểm thử nên đợi health check hoặc kiểm tra kết nối có timeout hữu hạn trước khi chạy. Tránh dùng một khoảng sleep cố định dài vì nó vừa làm chậm pipeline vừa không bảo đảm dịch vụ đã sẵn sàng.
+A running container does not mean the service inside is ready for requests. Test suites should wait on health checks or bounded-timeout connection probes before executing. Avoid long fixed sleeps, which slow pipelines without guaranteeing readiness.
 
-### 6.3. Cô lập dữ liệu và trạng thái
+### 6.3. Isolate Data and State
 
-Mỗi test run nên có database, schema, database name hoặc namespace riêng khi cần chạy song song. Tạo dữ liệu seed xác định, dùng migration thực tế và dọn dẹp sau khi hoàn tất. Nếu dùng volume lưu trữ, xác định rõ khi nào giữ dữ liệu để điều tra và khi nào xóa để tránh rò rỉ giữa các lần chạy.
+Each test run should use its own database, schema, database name, or namespace when running in parallel. Generate deterministic seed data, run real migrations, and clean up afterward. When using persistent volumes, define clearly when to retain data for debugging and when to delete it to avoid cross-run leaks.
 
-Không dùng dữ liệu cá nhân hoặc dữ liệu sản xuất chưa được phép trong container kiểm thử. Container không tự bảo vệ dữ liệu; quyền truy cập, secret, log và volume vẫn cần được quản lý.
+Never place unauthorized personal or production data in test containers. Containers do not automatically secure data; access permissions, secrets, logs, and volumes still require management.
 
-### 6.4. Quản lý tài nguyên và tính tương đồng
+### 6.4. Manage Resources and Representativeness
 
-Đặt giới hạn CPU, bộ nhớ và dung lượng phù hợp với mục đích kiểm thử. Nếu giới hạn quá thấp, test có thể thất bại do tài nguyên môi trường thay vì lỗi ứng dụng; nếu không giới hạn, một test run có thể ảnh hưởng máy chủ CI khác.
+Set CPU, memory, and disk limits appropriate to the test purpose. Limits set too low cause tests to fail from resource starvation rather than app bugs; unbounded runs can disrupt other jobs on shared CI hosts.
 
-Với kiểm thử hiệu năng, cần cân nhắc mức tài nguyên và topology có đại diện cho sản xuất. Container tiện lợi cho kiểm thử chức năng và tích hợp, nhưng không nên dùng kết quả trên máy CI nhỏ để kết luận năng lực tải của cụm sản xuất.
+For performance testing, consider whether resources and topology represent production. Containers are convenient for functional and integration testing, yet results from small CI runners must not be used to infer production cluster load capacity.
 
-## 7. Thiết kế trình mô phỏng và dịch vụ giả lập
+## 7. Designing Simulators and Mock Services
 
-### 7.1. Mô phỏng theo hợp đồng
+### 7.1. Simulate According to Contract
 
-Trình mô phỏng nên bám theo hợp đồng API, schema sự kiện hoặc giao thức đã thống nhất. Có thể sinh client/server từ schema hoặc xác minh phản hồi của simulator bằng kiểm thử hợp đồng. Khi hợp đồng thay đổi, cần cập nhật simulator và chạy kiểm thử để phát hiện sai lệch.
+Simulators should follow agreed API contracts, event schemas, or protocols. Generate clients/servers from schemas or verify simulator responses with contract tests. When contracts change, update simulators and run checks to catch drift.
 
-Không nên chỉ mô phỏng phản hồi thành công. Hãy chọn các hành vi quan trọng theo rủi ro: timeout, lỗi xác thực, lỗi máy chủ, giới hạn tốc độ, dữ liệu không hợp lệ, phản hồi lặp, phản hồi đến trễ, mất kết nối và phục hồi.
+Do not simulate only happy-path responses. Select key behaviors by risk: timeouts, auth errors, server errors, rate limits, malformed data, duplicate responses, delayed responses, dropped connections, and recovery.
 
-### 7.2. Mô phỏng trạng thái và thứ tự sự kiện
+### 7.2. Simulate State and Event Ordering
 
-Với hệ thống bất đồng bộ, hành vi phụ thuộc trạng thái và thứ tự sự kiện. Simulator nên cho phép cấu hình sự kiện đến trễ, lặp, thiếu hoặc sai thứ tự nếu đây là tình huống cần xác nhận. Cần ghi rõ quy tắc chuyển trạng thái để kiểm thử không dựa trên phản hồi tùy ý.
+In asynchronous systems, behavior depends on state and event order. Simulators should allow configuring delayed, repeated, missing, or out-of-order events when those scenarios need verification. Document state transition rules so tests do not rely on arbitrary responses.
 
-### 7.3. Tránh mô phỏng quá mức
+### 7.3. Avoid Over-Simulation
 
-Mock quá sâu có thể khiến kiểm thử chỉ xác nhận rằng mã gọi đúng một phương thức giả lập, trong khi hành vi tích hợp thật vẫn sai. Nên thay thế ở ranh giới phụ thuộc và giữ phần logic cần xác nhận thật. Ví dụ, có thể mô phỏng cổng thanh toán bên ngoài nhưng vẫn chạy database, transaction và logic xử lý trạng thái thật trong container.
+Deep mocking can reduce tests to verifying that code calls a mock method while real integration remains broken. Substitute at dependency boundaries and keep target logic real. For instance, you can simulate an external payment gateway while still running a real database, transactions, and state logic inside containers.
 
-Một số kiểm thử với simulator cần được đối chiếu định kỳ với sandbox hoặc dịch vụ thật. Khi phát hiện sai lệch, sửa hợp đồng hoặc simulator và đánh giá lại các kết luận trước đó nếu sai lệch ảnh hưởng phạm vi đã xác nhận.
+Periodically cross-check simulator-based tests against sandboxes or real services. When drift appears, fix the contract or simulator and reassess earlier conclusions if the drift affected verified scope.
 
-## 8. Quản trị môi trường dùng chung
+## 8. Governing Shared Environments
 
-### 8.1. Chủ sở hữu và quy tắc sử dụng
+### 8.1. Ownership and Usage Rules
 
-Mỗi môi trường dùng chung cần có chủ sở hữu chịu trách nhiệm về trạng thái, phiên bản, cấu hình, quyền truy cập và lịch bảo trì. Nhóm cần biết cách yêu cầu sử dụng, nơi xem trạng thái, kênh báo sự cố và quy trình khôi phục.
+Every shared environment needs an owner responsible for health, versions, configurations, access permissions, and maintenance windows. Teams must know how to request access, check status, report incidents, and trigger recovery.
 
-Nếu nhiều nhóm triển khai cùng lúc, có thể dùng lịch đặt chỗ, namespace riêng, môi trường tạm thời hoặc quy tắc đóng băng phiên bản trong một cửa sổ kiểm thử. Tránh thay đổi cấu hình nền mà không thông báo cho các nhóm đang sử dụng.
+If multiple teams deploy concurrently, use booking schedules, isolated namespaces, ephemeral environments, or version-freeze rules during testing windows. Avoid altering baseline configurations without notifying active teams.
 
-### 8.2. Quản lý dữ liệu và quyền truy cập
+### 8.2. Data Management and Access Controls
 
-Dữ liệu dùng chung cần có quy tắc tạo, phân vùng, làm mới, ẩn danh và xóa. Tài khoản kiểm thử nên dùng quyền tối thiểu, có thể thu hồi và không chia sẻ thông tin xác thực cá nhân. Nhật ký cần hỗ trợ truy vết nhưng không ghi lộ secret hoặc dữ liệu nhạy cảm.
+Shared data needs rules for creation, partitioning, refreshing, anonymization, and deletion. Test accounts should use least privilege, be revocable, and avoid sharing personal credentials. Logs should support traceability without exposing secrets or sensitive data.
 
-Đối với dữ liệu có trạng thái, mỗi nhóm hoặc test run nên có phạm vi dữ liệu riêng. Nếu không thể cô lập, cần quy định khóa, lịch chạy hoặc reset dữ liệu và ghi nhận nguy cơ xung đột.
+For stateful data, each team or run should have its own data scope. When full isolation is impossible, enforce locks, run schedules, or data resets and document contention risks.
 
-### 8.3. Theo dõi sức khỏe môi trường
+### 8.3. Monitoring Environment Health
 
-Theo dõi tình trạng dịch vụ, dung lượng, kết nối, chứng chỉ, phiên bản, hàng đợi, dữ liệu và các thay đổi cấu hình. Khi môi trường không khỏe, đánh dấu rõ để nhóm không hiểu nhầm lỗi môi trường thành lỗi sản phẩm. Sau khi khôi phục, chạy kiểm tra smoke để xác nhận môi trường sẵn sàng.
+Track service health, capacity, connectivity, certificates, versions, queues, data, and config changes. When an environment is unhealthy, mark it clearly so teams do not mistake environment issues for product bugs. After recovery, run smoke checks to confirm readiness.
 
-### 8.4. Phân biệt lỗi môi trường và lỗi sản phẩm
+### 8.4. Distinguishing Environment Errors from Product Bugs
 
-Khi test thất bại, thu thập log, trace, phiên bản, cấu hình, dữ liệu và trạng thái phụ thuộc trước khi phân loại. Có thể tái chạy trong môi trường cô lập để so sánh. Không tự động retry mọi lỗi đến khi xanh vì điều đó che giấu vấn đề môi trường và làm giảm độ tin cậy của pipeline.
+When tests fail, gather logs, traces, versions, configs, data, and dependency health before classifying. Rerun in an isolated environment to compare if helpful. Do not automatically retry failures until green, as that hides environment issues and erodes pipeline trust.
 
-Nếu nguyên nhân chưa rõ, đánh dấu kết quả là chưa xác định hoặc bị chặn theo quy ước nhóm. Chỉ đóng lỗi môi trường khi có bằng chứng môi trường đã được khôi phục và test chạy lại trong điều kiện xác định.
+If the root cause is unclear, mark results inconclusive or blocked per team convention. Close an environment defect only after evidence confirms the environment recovered and tests pass under deterministic conditions.
 
-## 9. Ví dụ lựa chọn theo tình huống
+## 9. Scenario-Based Selection Examples
 
-### Ví dụ A: Kiểm thử repository với database
+### Example A: Testing Repositories with Databases
 
-Một ứng dụng dùng PostgreSQL và cần xác nhận truy vấn, migration, transaction và ràng buộc dữ liệu. Fake repository trong bộ nhớ không thể chứng minh SQL và transaction hoạt động đúng trên database mục tiêu. Nhóm chọn container PostgreSQL với phiên bản ghim, migration thực tế và dữ liệu seed riêng cho từng lần chạy.
+An application uses PostgreSQL and must verify queries, migrations, transactions, and data constraints. An in-memory fake repository cannot prove SQL and transactions work properly on the target database. The team chooses a pinned PostgreSQL container with real migrations and per-run seed data.
 
-Container giúp test có thể chạy trong CI mà không cần database dùng chung. Nhóm vẫn cần một bước kiểm thử tương thích trên phiên bản database được hỗ trợ ở môi trường gần sản xuất nếu có khác biệt về cấu hình hoặc extension.
+Containers enable CI execution without a shared database. The team still maintains a compatibility step on supported database versions in production-like environments if configurations or extensions differ.
 
-### Ví dụ B: Kiểm thử timeout của cổng thanh toán
+### Example B: Testing Payment Gateway Timeouts
 
-Sandbox của nhà cung cấp không dễ tạo timeout hoặc webhook sai thứ tự. Nhóm dùng service virtualization để mô phỏng phản hồi trễ, timeout, retry, lỗi xác thực và webhook lặp. Logic xử lý trạng thái và database vẫn chạy thật trong container. Trước phát hành, nhóm thực hiện thêm một số kiểm thử tích hợp với sandbox chính thức để xác nhận hợp đồng và xác thực.
+Vendor sandboxes rarely make timeouts or out-of-order webhooks easy to trigger. The team uses service virtualization to simulate slow responses, timeouts, retries, auth failures, and duplicate webhooks. State-handling logic and the database still run for real inside containers. Before release, the team runs additional integration checks against the official sandbox to verify contracts and authentication.
 
-Simulator tạo điều kiện tái lập tình huống hiếm; sandbox kiểm tra tương tác với nhà cung cấp trong giới hạn môi trường họ cung cấp. Hai loại bằng chứng được ghi riêng.
+Simulators enable reproducing rare faults; sandboxes verify vendor interaction within vendor-provided limits. Both forms of evidence are recorded separately.
 
-### Ví dụ C: Kiểm thử đầu cuối trên nhiều dịch vụ
+### Example C: End-to-End Testing Across Multiple Services
 
-Một sản phẩm gồm nhiều dịch vụ do các nhóm khác nhau triển khai. Khởi chạy toàn bộ dịch vụ bằng container cho mỗi test run vượt quá tài nguyên CI và khó phản ánh cấu hình tích hợp. Nhóm duy trì môi trường tích hợp dùng chung có lịch triển khai và phiên bản được công bố; các kiểm thử đơn vị, repository và hợp đồng vẫn chạy trong môi trường cô lập.
+A product comprises multiple services deployed by different teams. Spinning up every service in containers per test run exceeds CI capacity and poorly reflects integrated configuration. The team maintains a shared integration environment with published deployment schedules and versions, while unit, repository, and contract tests keep running in isolated environments.
 
-Nhóm giảm xung đột bằng namespace dữ liệu riêng, lịch kiểm thử hồi quy, smoke test sau triển khai và thông báo thay đổi cấu hình. Các lỗi do môi trường được ghi nhận riêng để không làm sai lệch chất lượng của bản dựng.
+Contention is reduced via dedicated data namespaces, regression schedules, post-deploy smoke tests, and configuration change announcements. Environment failures are tracked separately so build quality metrics are not skewed.
 
-### Ví dụ D: Mô phỏng thiết bị IoT
+### Example D: Simulating IoT Devices
 
-Ứng dụng nhận dữ liệu từ nhiều loại thiết bị, nhưng không thể luôn có thiết bị vật lý cho mỗi lần chạy CI. Nhóm dùng simulator để tạo dữ liệu cảm biến, pin yếu, mất kết nối, gửi lặp và phục hồi. Một tập kiểm thử trên thiết bị thật vẫn được duy trì trước phát hành để xác nhận driver, giao tiếp vật lý, thời gian và sai khác phần cứng.
+An application ingests data from diverse devices, yet physical hardware cannot always be attached to every CI run. The team uses a simulator to generate sensor readings, low battery events, disconnects, duplicate sends, and recoveries. A test suite on real devices is still run before release to confirm drivers, physical links, timing, and hardware variances.
 
-Simulator hỗ trợ độ bao phủ rộng và tái lập; thiết bị thật xác nhận các đặc tính không thể mô phỏng đáng tin cậy.
+Simulators provide broad coverage and repeatability; real devices verify characteristics that cannot be reliably simulated.
 
-## 10. Ma trận quyết định tham khảo
+## 10. Reference Decision Matrix
 
-Bảng dưới đây là định hướng ban đầu, không phải quy tắc cứng:
+The table below serves as an initial guide, not a rigid rule:
 
-| Nhu cầu chính | Container | Trình mô phỏng | Môi trường dùng chung |
+| Primary Need | Containers | Simulators | Shared Environments |
 |---|---|---|---|
-| Tái lập phụ thuộc như database hoặc broker | Phù hợp nếu image và cấu hình đại diện | Có thể thay thế cho test logic đơn giản, nhưng không xác nhận hành vi thật của phụ thuộc | Có thể dùng, nhưng dễ tranh chấp trạng thái |
-| Tạo lỗi hiếm hoặc khó điều khiển | Có thể mô phỏng một số lỗi qua cấu hình hoặc proxy | Rất phù hợp nếu hành vi cần mô phỏng được định nghĩa rõ | Có thể khó tạo lỗi mà không ảnh hưởng người khác |
-| Kiểm tra tương tác dịch vụ thật | Có thể chạy một phần hệ thống | Không đủ nếu toàn bộ phụ thuộc đều bị thay thế | Phù hợp khi phiên bản và cấu hình được quản lý |
-| Chạy song song trong CI | Phù hợp khi tài nguyên đủ và test được cô lập | Phù hợp nếu simulator hỗ trợ trạng thái riêng theo test run | Cần namespace, đặt lịch hoặc cơ chế cô lập rõ |
-| Xác nhận hành vi phần cứng/nền tảng đặc thù | Có giới hạn, phụ thuộc kernel và quyền truy cập thiết bị | Chỉ phù hợp với phần hành vi có thể mô phỏng | Có thể cần thiết bị hoặc môi trường chuyên dụng thật |
-| Kiểm tra gần sản xuất trước phát hành | Hữu ích cho dịch vụ có thể đóng gói, nhưng cần đối chiếu khác biệt | Bổ trợ cho phụ thuộc khó kiểm soát | Thường hữu ích nếu staging được quản trị tốt |
+| Reproduce dependencies like databases or brokers | Suitable if images and configs are representative | Can substitute for simple logic tests, yet does not confirm real dependency behavior | Usable, though prone to state contention |
+| Trigger rare or hard-to-control faults | Can simulate some faults via config or proxies | Very suitable when simulated behaviors are well defined | Hard to inject faults without impacting others |
+| Verify real service interactions | Can run subsets of the system | Insufficient if all dependencies are replaced | Suitable when versions and configs are managed |
+| Run in parallel in CI | Suitable with adequate resources and isolated tests | Suitable if simulators support per-run isolated state | Needs namespaces, schedules, or explicit isolation |
+| Validate hardware or platform-specific behavior | Limited; depends on host kernel and device access | Suitable only for simulatable behavior | May require real hardware or dedicated environments |
+| Production-like pre-release checks | Helpful for packageable services, though differences must be checked | Complements hard-to-control external dependencies | Often valuable if staging is well governed |
 
-Trong nhiều trường hợp, lựa chọn phù hợp là kết hợp: container cho thành phần nội bộ có thể tái tạo, simulator cho tình huống phụ thuộc ngoài, và môi trường dùng chung cho một số luồng tích hợp thật. Mỗi loại kiểm thử phải nêu rõ kết luận nào được hỗ trợ bởi bằng chứng tương ứng.
+In many cases, the best choice is a combination: containers for reproducible internal components, simulators for external fault scenarios, and shared environments for selected real integration flows. Each test type must clearly state which conclusions its evidence supports.
 
-## 11. Chỉ số đánh giá chất lượng môi trường
+## 11. Metrics for Evaluating Environment Quality
 
-Không chỉ đo tốc độ chạy test. Cần theo dõi chất lượng và chi phí của môi trường để biết lựa chọn có còn phù hợp.
+Do not measure test execution speed alone. Track environment quality and cost to know whether choices remain sound.
 
-| Chỉ số | Ý nghĩa | Cách sử dụng |
+| Metric | Meaning | How to Use |
 |---|---|---|
-| Thời gian khởi tạo | Thời gian từ yêu cầu tạo môi trường đến khi sẵn sàng | Tìm điểm nghẽn trong CI hoặc quy trình cấp phát |
-| Thời gian dọn dẹp | Thời gian giải phóng tài nguyên và dữ liệu | Đánh giá khả năng chạy song song và nguy cơ rò rỉ tài nguyên |
-| Tỷ lệ kiểm thử chập chờn | Tỷ lệ test thay đổi kết quả khi đầu vào và mã nguồn không đổi | Phân tích tính ổn định của môi trường, dữ liệu và test |
-| Thời gian chờ môi trường | Thời gian nhóm chờ được cấp hoặc sửa môi trường | Đánh giá năng lực và quản trị môi trường dùng chung |
-| Sai lệch với sản xuất | Khác biệt về phiên bản, cấu hình, dữ liệu, mạng và phụ thuộc | Xác định giới hạn của bằng chứng và nhu cầu kiểm tra bổ sung |
-| Tỷ lệ lỗi tích hợp lọt ra | Lỗi giao tiếp hoặc cấu hình được phát hiện sau khi triển khai | Đánh giá liệu môi trường và kiểm thử tích hợp có đủ đại diện |
-| Chi phí duy trì | Hạ tầng, giấy phép, công sức cập nhật image, simulator và dữ liệu | So sánh tổng chi phí với giá trị kiểm thử |
+| Provisioning time | Time from requesting an environment until ready | Spot bottlenecks in CI or provisioning workflows |
+| Cleanup time | Time to release resources and data | Assess parallel scalability and resource leak risks |
+| Flaky test rate | Rate of tests changing results with unchanged code and inputs | Analyze environment, data, and test stability |
+| Environment wait time | Time teams wait for provisioning or environment fixes | Evaluate capacity and shared-environment governance |
+| Production drift | Differences in versions, configs, data, networks, and dependencies | Identify evidence limits and extra verification needs |
+| Escaped integration defect rate | Communication or config bugs found post-deployment | Evaluate whether environments and integration tests are representative |
+| Maintenance cost | Infrastructure, licenses, and effort updating images, simulators, and data | Weigh total cost against testing value |
 
-Chỉ số phải có định nghĩa, cửa sổ đo và nguồn dữ liệu. Ví dụ, tỷ lệ flaky test cần phân biệt lỗi do test, do môi trường và do sản phẩm; nếu gộp tất cả, nhóm có thể xử lý sai nguyên nhân.
+Metrics need clear definitions, measurement windows, and data sources. For instance, flaky test rates must separate test issues, environment issues, and product bugs; lumping them together leads to fixing the wrong cause.
 
-## 12. Những sai lầm thường gặp
+## 12. Common Mistakes
 
-- **Cho rằng container giống hệt sản xuất:** container không mô phỏng đầy đủ kernel, mạng, phần cứng, quy mô hoặc topology của môi trường đích.
-- **Dùng tag image trôi nổi:** cùng một cấu hình có thể kéo về phiên bản khác nhau ở các lần chạy.
-- **Không chờ health check:** test bắt đầu trước khi dịch vụ sẵn sàng và thất bại ngẫu nhiên.
-- **Dùng mock cho mọi tầng:** kiểm thử có thể bỏ qua sai lệch hợp đồng và hành vi của phụ thuộc thật.
-- **Không cập nhật simulator theo hợp đồng:** mô phỏng tiếp tục trả về hành vi cũ và tạo cảm giác an toàn giả.
-- **Dùng môi trường chung mà không có chủ sở hữu:** cấu hình thay đổi không báo trước, dữ liệu bị ghi đè và lỗi khó tái hiện.
-- **Chia sẻ dữ liệu hoặc tài khoản tùy tiện:** test chạy song song ảnh hưởng nhau hoặc làm lộ thông tin nhạy cảm.
-- **Retry đến khi test xanh:** che giấu lỗi môi trường và làm giảm độ tin cậy của pipeline.
-- **Không ghi phần được mô phỏng:** người đọc hiểu nhầm kết quả là xác nhận toàn bộ tích hợp thật.
-- **Không dọn tài nguyên:** container, volume, namespace và dữ liệu cũ tích tụ, gây thiếu tài nguyên hoặc rò rỉ dữ liệu.
-- **Dùng môi trường kiểm thử hiệu năng không đại diện:** kết quả đo không phản ánh năng lực hệ thống khi vận hành thật.
+- **Assuming containers equal production:** containers do not fully emulate target kernels, networking, hardware, scale, or topology.
+- **Using floating image tags:** the same configuration can pull different versions across runs.
+- **Skipping health check waits:** tests start before services are ready and fail randomly.
+- **Mocking at every layer:** tests miss contract drift and real dependency behaviors.
+- **Not updating simulators with contracts:** simulations keep returning stale behavior and create false confidence.
+- **Using shared environments without owners:** configs change unannounced, data gets overwritten, and failures cannot be reproduced.
+- **Sharing data or credentials casually:** parallel runs collide or expose sensitive information.
+- **Retrying until green:** hides environment issues and lowers pipeline trustworthiness.
+- **Omitting what was simulated:** readers mistake results as full validation of real integration.
+- **Failing to clean up resources:** old containers, volumes, namespaces, and data accumulate, exhausting resources or leaking data.
+- **Using non-representative performance environments:** measurements do not reflect real operating capacity.
 
-## 13. Checklist trước khi chốt lựa chọn môi trường
+## 13. Pre-Decision Environment Checklist
 
-- [ ] Mục tiêu kiểm thử, rủi ro và hành vi cần xác nhận được mô tả rõ.
-- [ ] Các phụ thuộc và ranh giới kiểm thử đã được liệt kê.
-- [ ] Độ trung thực cần thiết được xác định cho từng thành phần.
-- [ ] Đã đánh giá khả năng cô lập, tái lập, tốc độ và độ ổn định.
-- [ ] Phiên bản image, simulator, schema và cấu hình có thể được quản lý.
-- [ ] Có health check và cơ chế chờ dịch vụ sẵn sàng.
-- [ ] Dữ liệu, secret, tài khoản và quyền truy cập được quản lý an toàn.
-- [ ] Test chạy song song không gây tranh chấp trạng thái hoặc tài nguyên.
-- [ ] Môi trường dùng chung có chủ sở hữu, lịch sử dụng và quy trình khôi phục.
-- [ ] Simulator được đối chiếu với hợp đồng và có kiểm thử tích hợp thật khi cần.
-- [ ] Khác biệt với sản xuất và giới hạn của bằng chứng được ghi nhận.
-- [ ] Có quy trình dọn dẹp, theo dõi sức khỏe và xử lý lỗi môi trường.
-- [ ] Có chỉ số và điều kiện để xem xét lại lựa chọn khi bối cảnh thay đổi.
+- [ ] Testing goals, risks, and behaviors to confirm are clearly described.
+- [ ] Dependencies and test boundaries are listed.
+- [ ] Required fidelity is defined per component.
+- [ ] Isolation, reproducibility, speed, and stability are evaluated.
+- [ ] Image, simulator, schema, and config versions can be managed.
+- [ ] Health checks and service-readiness waits exist.
+- [ ] Data, secrets, accounts, and access permissions are managed securely.
+- [ ] Parallel tests do not contend for state or resources.
+- [ ] Shared environments have owners, usage schedules, and recovery procedures.
+- [ ] Simulators are reconciled against contracts, with real integration checks where needed.
+- [ ] Production differences and evidence limits are documented.
+- [ ] Cleanup, health monitoring, and environment-failure handling workflows exist.
+- [ ] Metrics and review triggers exist when context changes.
 
-## Kết luận
+## Conclusion
 
-Lựa chọn container, trình mô phỏng hoặc môi trường dùng chung cần bắt đầu từ hành vi và rủi ro muốn xác nhận. Container hỗ trợ môi trường cô lập và tái lập; simulator giúp điều khiển phụ thuộc và tình huống lỗi; môi trường dùng chung cho phép kiểm tra tương tác giữa các thành phần thực tế. Mỗi lựa chọn đều có giới hạn về độ trung thực, trạng thái, dữ liệu, chi phí và khả năng vận hành. Khi nhóm kết hợp đúng tầng kiểm thử, quản lý phiên bản và dữ liệu, ghi rõ phần được mô phỏng, đồng thời theo dõi chất lượng môi trường, kết quả kiểm thử sẽ đáng tin cậy và có thể giải thích hơn.
+Choosing containers, simulators, or shared environments must start from the behaviors and risks to validate. Containers provide isolated and reproducible environments; simulators enable controlling dependencies and fault conditions; shared environments support verifying interactions across real components. Each option carries limits in fidelity, state, data, cost, and operability. When teams combine appropriate test levels, manage versions and data, disclose what is simulated, and monitor environment quality, test outcomes become more trustworthy and explainable.

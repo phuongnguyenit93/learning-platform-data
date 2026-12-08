@@ -1,61 +1,61 @@
-# Kiểm tra giao diện mạng, bảng định tuyến, kết nối và gói tin
+# Inspecting Network Interfaces, Routing Tables, Connections, and Packets
 
-Khi một ứng dụng không truy cập được dịch vụ, nguyên nhân có thể nằm ở nhiều lớp: card mạng chưa có link, interface chưa được gán địa chỉ, route chọn sai đường đi, neighbor resolution thất bại, firewall chặn gói, TCP không thiết lập được kết nối hoặc ứng dụng không lắng nghe trên cổng mong đợi. Một phép thử đơn lẻ như `ping` không thể xác nhận toàn bộ đường truyền.
+When an application cannot reach a service, the cause may lie at several layers: the network card has no link, the interface lacks an address, routing picks the wrong path, neighbor resolution fails, a firewall drops packets, TCP fails to establish a connection, or the application is not listening on the expected port. A single test such as `ping` cannot verify the entire path.
 
-Quan sát mạng có hiệu quả khi đi từ trạng thái cục bộ tới đường đi và cuối cùng là gói tin thực tế: kiểm tra interface và địa chỉ, xem route mà kernel sẽ chọn, kiểm tra ARP/NDP, kiểm tra socket, thử kết nối ở đúng giao thức và dùng packet capture khi cần bằng chứng ở mức gói. Bài học này tập trung vào công cụ Linux thường gặp trong vận hành và chẩn đoán hệ thống; một số nguyên tắc cũng áp dụng cho máy chủ, container, máy ảo và mạng cloud.
+Effective network observation moves from local state to path selection and finally to actual packets: inspect interfaces and addresses, verify which route the kernel selects, check ARP/NDP, inspect sockets, test connectivity at the proper protocol level, and use packet captures when packet-level evidence is needed. This lesson focuses on common Linux tools for operations and system diagnostics; the same principles apply to servers, containers, virtual machines, and cloud networks.
 
-## 1. Mô hình quan sát mạng theo lớp
+## 1. Layered Network Observation Model
 
-Một luồng giao tiếp thường đi qua các bước:
+A communication flow typically passes through these steps:
 
 ```mermaid
 flowchart TD
-    A[Ứng dụng tạo request] --> B[Socket TCP/UDP]
-    B --> C[Route lookup và policy]
+    A[Application creates request] --> B[TCP/UDP socket]
+    B --> C[Route lookup and policy]
     C --> D[Neighbor resolution ARP/NDP]
     D --> E[Network interface / link]
     E --> F[Switch, router, firewall, network]
-    F --> G[Interface phía đích]
-    G --> H[Socket và ứng dụng đích]
-    H --> I[Response quay về]
+    F --> G[Destination interface]
+    G --> H[Destination socket and application]
+    H --> I[Response returns]
 ```
 
-Mỗi bước có loại bằng chứng riêng:
+Each step yields distinct evidence:
 
-| Lớp | Câu hỏi | Công cụ thường dùng |
+| Layer | Question | Common Tools |
 | --- | --- | --- |
-| Link/interface | Interface có tồn tại và link có up không? | `ip link`, `ip -s link`, `ethtool` |
-| Addressing | Có IPv4/IPv6 và prefix đúng không? | `ip addr`, `ip -6 addr` |
-| Routing | Kernel chọn interface, gateway và source IP nào? | `ip route`, `ip rule`, `ip route get` |
-| Neighbor | MAC của next hop đã được phân giải chưa? | `ip neigh` |
-| Socket | Có tiến trình lắng nghe hoặc kết nối không? | `ss` |
-| Reachability | Host/port/service có phản hồi không? | `ping`, `tracepath`, `nc`, `curl` |
-| Packet | Gói có rời host, tới host và nhận phản hồi không? | `tcpdump`, Wireshark, `tshark` |
+| Link/interface | Does the interface exist and is the link up? | `ip link`, `ip -s link`, `ethtool` |
+| Addressing | Are the IPv4/IPv6 addresses and prefixes correct? | `ip addr`, `ip -6 addr` |
+| Routing | Which interface, gateway, and source IP does the kernel choose? | `ip route`, `ip rule`, `ip route get` |
+| Neighbor | Has the next hop's MAC address been resolved? | `ip neigh` |
+| Socket | Is a process listening or connected? | `ss` |
+| Reachability | Does the host/port/service respond? | `ping`, `tracepath`, `nc`, `curl` |
+| Packet | Are packets leaving, arriving, and getting replies? | `tcpdump`, Wireshark, `tshark` |
 
-Không nên nhảy ngay tới packet capture khi chưa xác định interface, địa chỉ và route. Ngược lại, khi trạng thái cấu hình trông đúng nhưng kết nối vẫn thất bại, capture ở hai đầu có thể phân biệt lỗi trên host với lỗi ở mạng trung gian.
+Do not jump straight to packet captures before checking interfaces, addresses, and routes. Conversely, when configuration looks right yet connections still fail, capturing on both ends can distinguish a host issue from an intermediate network issue.
 
-## 2. Giao diện mạng và trạng thái link
+## 2. Network Interfaces and Link State
 
-Network interface là điểm mà hệ điều hành gửi/nhận frame hoặc packet. Nó có thể đại diện cho card vật lý, interface ảo hoặc tunnel.
+A network interface is the point where the OS sends or receives frames or packets. It may represent a physical NIC, a virtual interface, or a tunnel.
 
-Một số loại interface phổ biến:
+Common interface types:
 
-- **Ethernet vật lý:** card mạng kết nối cáp hoặc module quang.
-- **Loopback (`lo`):** giao tiếp nội bộ host, thường dùng địa chỉ `127.0.0.1` và `::1`.
-- **VLAN:** interface logic gắn với VLAN ID trên một interface cha.
-- **Bond/team:** nhóm nhiều interface vật lý để dự phòng hoặc phân phối tải.
-- **Bridge:** kết nối các interface ở lớp 2, thường dùng cho VM/container.
-- **Veth pair:** cặp Ethernet ảo thường nối network namespace với bridge hoặc interface khác.
-- **TUN/TAP:** interface ảo cho tunnel lớp 3 hoặc lớp 2.
+- **Physical Ethernet:** a network card connected by copper cable or optical transceiver.
+- **Loopback (`lo`):** local host communication, typically `127.0.0.1` and `::1`.
+- **VLAN:** a logical interface tagged with a VLAN ID over a parent interface.
+- **Bond/team:** aggregates multiple physical interfaces for redundancy or load distribution.
+- **Bridge:** connects interfaces at layer 2, commonly used for VMs and containers.
+- **Veth pair:** a virtual Ethernet pair typically connecting a network namespace to a bridge or another interface.
+- **TUN/TAP:** virtual interfaces for layer-3 or layer-2 tunnels.
 
-### Liệt kê interface
+### Listing Interfaces
 
 ```bash
 ip link show
 ip -br link
 ```
 
-`ip -br link` hiển thị dạng ngắn, dễ quan sát tên interface và trạng thái. Ví dụ:
+`ip -br link` prints a concise view of interface names and states. Example:
 
 ```text
 lo               UNKNOWN        00:00:00:00:00:00
@@ -64,16 +64,16 @@ ens5             DOWN           3c:fd:fe:65:43:21
 docker0          UP             02:42:aa:bb:cc:dd
 ```
 
-`UP` thường phản ánh administrative state; trạng thái hoạt động thực tế còn phụ thuộc carrier/link. Interface có thể được bật ở mức cấu hình nhưng không có tín hiệu vật lý.
+`UP` typically reflects administrative state; actual operational status also depends on carrier/link. An interface can be enabled in configuration while lacking a physical signal.
 
-### Administrative state và carrier
+### Administrative State and Carrier
 
-Hai khái niệm cần phân biệt:
+Distinguish two concepts:
 
-- **Administrative UP/DOWN:** trạng thái do quản trị viên hoặc network manager cấu hình.
-- **Operational state/carrier:** trạng thái vận hành được kernel/driver báo dựa trên link hoặc loại interface.
+- **Administrative UP/DOWN:** state configured by an administrator or network manager.
+- **Operational state/carrier:** runtime state reported by the kernel/driver based on link status or interface type.
 
-Xem chi tiết:
+Inspect details:
 
 ```bash
 ip -details link show dev enp3s0
@@ -81,30 +81,30 @@ cat /sys/class/net/enp3s0/operstate
 cat /sys/class/net/enp3s0/carrier
 ```
 
-`carrier` thường là `1` khi link có tín hiệu và `0` khi không có; một số loại interface ảo không cung cấp semantics carrier giống card vật lý.
+`carrier` is usually `1` when the link has signal and `0` when it does not; some virtual interface types do not expose identical carrier semantics to physical NICs.
 
-### Thống kê lỗi và packet drop
+### Error and Packet Drop Counters
 
 ```bash
 ip -s link show dev enp3s0
 ```
 
-Các bộ đếm thường gặp gồm RX/TX bytes, packets, errors và dropped. So sánh hai lần lấy mẫu theo thời gian để biết bộ đếm có tăng hay không. Một giá trị `dropped` khác 0 tích lũy từ lâu chưa đủ kết luận đang có sự cố hiện tại.
+Common counters include RX/TX bytes, packets, errors, and dropped packets. Compare two samples over time to see whether counters are actively increasing. A non-zero historical `dropped` count accumulated long ago does not prove an active incident.
 
-### Tốc độ và duplex với ethtool
+### Speed and Duplex with `ethtool`
 
 ```bash
 sudo ethtool enp3s0
 sudo ethtool -i enp3s0
 ```
 
-`ethtool` có thể hiển thị link detected, speed, duplex, auto-negotiation và thông tin driver/firmware. Speed hoặc duplex không mong đợi có thể gây throughput thấp, lỗi frame hoặc retransmission. Một số thiết bị ảo và driver không hỗ trợ mọi trường.
+`ethtool` displays link detection, speed, duplex, auto-negotiation, and driver/firmware details. Unexpected speed or duplex can cause low throughput, frame errors, or retransmissions. Some virtual devices and drivers do not support all fields.
 
-Không tự ý thay đổi speed/duplex trong lúc chẩn đoán nếu chưa phối hợp với cấu hình switch và quy trình mạng; mismatch có thể làm link mất kết nối.
+Do not change speed/duplex during diagnostics without coordinating with switch configuration and network procedures; mismatches can drop the link.
 
-## 3. Địa chỉ IP và prefix
+## 3. IP Addresses and Prefixes
 
-Interface cần địa chỉ IP phù hợp để giao tiếp ở lớp mạng. Địa chỉ IP đi cùng prefix length, xác định phần network và phần host theo subnet.
+An interface needs an appropriate IP address to communicate at the network layer. An IP address pairs with a prefix length defining the network and host portions of a subnet.
 
 ```bash
 ip addr show
@@ -113,7 +113,7 @@ ip -4 addr show dev enp3s0
 ip -6 addr show dev enp3s0
 ```
 
-Ví dụ:
+Example:
 
 ```text
 inet 192.0.2.25/24 brd 192.0.2.255 scope global enp3s0
@@ -121,28 +121,28 @@ inet6 2001:db8:10::25/64 scope global
 inet6 fe80::3efd:feff:fe12:3456/64 scope link
 ```
 
-- `192.0.2.25/24` là IPv4 với prefix `/24`.
-- `2001:db8:10::25/64` là IPv6 global-unicast trong dải tài liệu.
-- `fe80::.../64` là IPv6 link-local, chỉ có ý nghĩa trên link và thường cần zone/interface khi tham chiếu từ ứng dụng.
+- `192.0.2.25/24` is IPv4 with prefix `/24`.
+- `2001:db8:10::25/64` is IPv6 global-unicast in the documentation range.
+- `fe80::.../64` is IPv6 link-local, valid only on that link and often requiring a zone/interface identifier when referenced by applications.
 
-### Kiểm tra địa chỉ bất thường
+### Checking for Abnormal Addressing
 
-Các dấu hiệu cần chú ý:
+Watch for signs such as:
 
-- Interface không có địa chỉ mong đợi.
-- Địa chỉ nằm ngoài subnet theo thiết kế.
-- Có nhiều địa chỉ cùng loại nhưng source selection chọn địa chỉ không phù hợp.
-- Địa chỉ IPv4 `169.254.0.0/16` xuất hiện khi host dùng IPv4 link-local, thường gặp khi DHCP không cấp được địa chỉ.
-- IPv6 chỉ có link-local nhưng không có global/ULA như mong đợi.
-- Địa chỉ có trạng thái `tentative` hoặc `dadfailed` trong IPv6, gợi ý Duplicate Address Detection chưa hoàn tất hoặc phát hiện trùng địa chỉ.
+- Interface lacks the expected address.
+- Address falls outside the designed subnet.
+- Multiple addresses of the same family exist, causing source address selection to pick an unintended one.
+- IPv4 `169.254.0.0/16` appears when a host falls back to IPv4 link-local, commonly after DHCP failure.
+- IPv6 has only link-local without expected global/ULA addresses.
+- IPv6 address shows `tentative` or `dadfailed`, indicating Duplicate Address Detection has not completed or detected an address conflict.
 
-Địa chỉ IP trên interface không đảm bảo có route tới đích hoặc firewall cho phép traffic.
+An IP address on an interface does not guarantee a route to the destination or that firewalls allow traffic.
 
-## 4. Route table và cách kernel chọn đường đi
+## 4. Routing Tables and Kernel Path Selection
 
-Routing table quyết định packet IP được gửi qua interface nào, next-hop gateway nào và có thể dùng source address nào. Linux có thể có nhiều bảng định tuyến và policy rule.
+The routing table governs which interface, next-hop gateway, and source address an IP packet uses. Linux supports multiple routing tables and policy rules.
 
-Xem các route:
+View routes:
 
 ```bash
 ip route show
@@ -150,7 +150,7 @@ ip -4 route show
 ip -6 route show
 ```
 
-Ví dụ:
+Example:
 
 ```text
 default via 192.0.2.1 dev enp3s0 proto dhcp metric 100
@@ -158,17 +158,17 @@ default via 192.0.2.1 dev enp3s0 proto dhcp metric 100
 10.20.0.0/16 via 192.0.2.254 dev enp3s0 metric 200
 ```
 
-Ý nghĩa:
+Meaning:
 
-- `default` là route được dùng khi không có route cụ thể hơn phù hợp.
-- `via 192.0.2.1` chỉ định gateway/next hop.
-- `dev enp3s0` chỉ định interface egress.
-- `src 192.0.2.25` gợi ý source address khi route được chọn.
-- `metric` là chi phí ưu tiên giữa các route có mức prefix tương đương trong cùng ngữ cảnh lựa chọn.
+- `default` is used when no more specific route matches.
+- `via 192.0.2.1` specifies the gateway/next hop.
+- `dev enp3s0` specifies the egress interface.
+- `src 192.0.2.25` hints the preferred source address when the route is chosen.
+- `metric` sets preference cost among routes of equal prefix specificity within the same selection context.
 
-### Longest prefix match
+### Longest Prefix Match
 
-Khi nhiều route cùng khớp địa chỉ đích, route có prefix cụ thể hơn thường được ưu tiên (longest prefix match). Ví dụ:
+When multiple routes match a destination IP, the route with the more specific prefix is normally preferred (longest prefix match). For example:
 
 ```text
 10.0.0.0/8       via 192.0.2.1
@@ -176,48 +176,48 @@ Khi nhiều route cùng khớp địa chỉ đích, route có prefix cụ thể 
 10.20.30.0/24    via 192.0.2.3
 ```
 
-Đích `10.20.30.45` khớp cả ba route nhưng route `/24` cụ thể nhất sẽ được chọn, nếu không có policy rule hoặc điều kiện đặc biệt làm thay đổi kết quả.
+Destination `10.20.30.45` matches all three, yet the most specific `/24` route is selected unless policy rules or special conditions alter selection.
 
-### Route lookup cho một đích cụ thể
+### Route Lookup for a Specific Destination
 
-Lệnh rất hữu ích:
+A very useful command:
 
 ```bash
 ip route get 203.0.113.80
 ip route get 10.20.30.45 from 192.0.2.25
 ```
 
-Nó hỏi kernel sẽ định tuyến packet tới đích theo điều kiện hiện tại như thế nào. Kết quả có thể cho biết `via`, `dev`, `src`, mark hoặc thông tin khác. Đây thường là bằng chứng tốt hơn việc chỉ đọc route table bằng mắt.
+This asks the kernel how it will route a packet to that destination under current state. Output can report `via`, `dev`, `src`, marks, and other details. This is usually stronger evidence than reading routing tables by eye.
 
-Route lookup có thể phụ thuộc source address, fwmark, TOS, UID, VRF hoặc network namespace. Khi traffic thực tế có các thuộc tính đó, cần tái tạo điều kiện tương ứng khi dùng `ip route get`.
+Route lookup can depend on source address, `fwmark`, TOS, UID, VRF, or network namespace. When real traffic carries those attributes, reproduce them when running `ip route get`.
 
-## 5. Default gateway và route sai
+## 5. Default Gateways and Misconfigured Routes
 
-Default route thường được dùng cho địa chỉ không thuộc các mạng đã khai báo cụ thể. Nếu default gateway sai hoặc không thể reach, host có thể truy cập subnet cục bộ nhưng không ra được mạng ngoài.
+A default route handles destinations outside specifically declared networks. If the default gateway is wrong or unreachable, the host may reach its local subnet while failing to reach external networks.
 
-Các dấu hiệu:
+Signs include:
 
-- Ping địa chỉ cùng subnet thành công nhưng địa chỉ ngoài subnet thất bại.
-- `ip route get` cho thấy interface hoặc gateway không mong đợi.
-- Neighbor entry của gateway ở trạng thái `INCOMPLETE` hoặc `FAILED`.
-- Nhiều default route cùng tồn tại và route được chọn không đúng metric/policy.
+- Pinging addresses in the same subnet succeeds while external addresses fail.
+- `ip route get` returns an unexpected interface or gateway.
+- The gateway's neighbor entry sits in `INCOMPLETE` or `FAILED`.
+- Multiple default routes exist and the active one has an unintended metric or policy.
 
-Kiểm tra gateway:
+Check the gateway:
 
 ```bash
 ip route get 1.1.1.1
 ip neigh show
 ```
 
-Địa chỉ `1.1.1.1` chỉ là ví dụ một đích IPv4 công khai; trong môi trường doanh nghiệp, hãy chọn endpoint được phép và có thể truy cập theo chính sách mạng.
+`1.1.1.1` is merely an example public IPv4 destination; in enterprise networks, choose an endpoint permitted and reachable under network policy.
 
-Không nên thêm một default route mới chỉ để thử nếu chưa hiểu route hiện tại. Route thay đổi có thể cắt phiên SSH hoặc làm mất đường quản trị từ xa.
+Do not add a new default route experimentally without understanding current routes. Changing routes can sever SSH sessions or cut off remote management access.
 
-## 6. Policy routing, nhiều bảng và VRF
+## 6. Policy Routing, Multiple Tables, and VRFs
 
-Linux hỗ trợ **policy routing**: route được chọn dựa trên rule ngoài địa chỉ đích, chẳng hạn source IP, fwmark hoặc interface vào.
+Linux supports **policy routing**: routes can be selected using rules beyond destination IP, such as source IP, `fwmark`, or ingress interface.
 
-Xem rule và các bảng:
+Inspect rules and tables:
 
 ```bash
 ip rule show
@@ -226,23 +226,23 @@ ip route show table local
 ip route show table 100
 ```
 
-Một rule có thể yêu cầu traffic từ source subnet cụ thể tra cứu bảng khác. Điều này thường dùng khi host có nhiều uplink, VPN hoặc mạng tách biệt.
+A rule can direct traffic from a specific source subnet to consult a separate table. This is common on hosts with multiple uplinks, VPNs, or isolated networks.
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ```text
 from 198.51.100.0/24 lookup 100
 ```
 
-Rule này yêu cầu packet có source thuộc subnet đó tra cứu bảng 100 theo thứ tự rule. Bảng 100 phải có route phù hợp; nếu không, lookup có thể tiếp tục theo rule sau hoặc thất bại tùy cấu hình.
+This rule directs packets sourced from that subnet to consult table `100` in rule order. Table `100` must contain a matching route; otherwise lookup continues to later rules or fails depending on configuration.
 
-**VRF (Virtual Routing and Forwarding)** cho phép tách các miền định tuyến trên cùng host. Interface được gắn vào VRF sẽ sử dụng routing table tương ứng. Khi chẩn đoán, cần xác định process hoặc socket nằm trong VRF nào; chỉ xem `main` có thể không giải thích được route thực tế.
+**VRF (Virtual Routing and Forwarding)** isolates routing domains on the same host. Interfaces bound to a VRF use its routing table. During diagnostics, verify which VRF a process or socket resides in; inspecting only `main` may fail to explain actual routing.
 
-## 7. Network namespace và mạng container
+## 7. Network Namespaces and Container Networking
 
-Network namespace tạo một ngữ cảnh mạng riêng, có interface, route table, neighbor table, socket và firewall state riêng. Container thường được kết nối vào host qua veth pair và bridge hoặc qua cơ chế CNI.
+A network namespace provides an isolated network stack with its own interfaces, routing tables, neighbor tables, sockets, and firewall state. Containers typically connect to the host through a `veth` pair and a bridge or CNI plugin.
 
-Các lệnh quan sát namespace:
+Commands to inspect namespaces:
 
 ```bash
 ip netns list
@@ -250,22 +250,22 @@ ip netns exec app-ns ip -br addr
 ip netns exec app-ns ip route
 ```
 
-Container runtime có thể không đặt tên namespace trong `ip netns list`; khi đó có thể xác định namespace qua PID và dùng:
+Container runtimes may not register named namespaces in `ip netns list`; in that case, locate a process PID and run:
 
 ```bash
 nsenter -t 1234 -n ip addr
 nsenter -t 1234 -n ip route
 ```
 
-`1234` là PID ví dụ của tiến trình trong namespace. Cần quyền phù hợp và xác minh PID trước khi thao tác.
+`1234` is an illustrative PID inside the namespace. Appropriate privileges are required, and verify the PID before acting.
 
-Khi ứng dụng trong container không kết nối được, chạy `ip route` trên host chưa chắc đủ. Cần kiểm tra route và địa chỉ bên trong network namespace của ứng dụng, rồi theo dõi veth/bridge/host route tới mạng bên ngoài.
+When a containerized application cannot connect, running `ip route` on the host alone is rarely enough. Inspect routes and addresses inside the application's network namespace, then trace across `veth`/bridge/host routes outward.
 
-## 8. Neighbor table: ARP và NDP
+## 8. Neighbor Tables: ARP and NDP
 
-Để gửi frame Ethernet tới một IPv4 next hop trong cùng link, host cần biết MAC address tương ứng. **ARP** ánh xạ IPv4 sang MAC. Với IPv6, **Neighbor Discovery Protocol (NDP)** dùng ICMPv6 Neighbor Solicitation/Advertisement cùng Router Solicitation/Advertisement.
+To transmit an Ethernet frame to an IPv4 next hop on the same link, the host must resolve its MAC address. **ARP** maps IPv4 to MAC. For IPv6, **Neighbor Discovery Protocol (NDP)** uses ICMPv6 Neighbor Solicitation/Advertisement along with Router Solicitation/Advertisement.
 
-Xem neighbor table:
+Inspect neighbor tables:
 
 ```bash
 ip neigh show
@@ -273,27 +273,27 @@ ip -4 neigh show dev enp3s0
 ip -6 neigh show dev enp3s0
 ```
 
-Một số trạng thái Linux thường gặp:
+Common Linux states:
 
-| Trạng thái | Ý nghĩa khái quát |
+| State | General Meaning |
 | --- | --- |
-| `REACHABLE` | Neighbor gần đây được xác nhận có thể reach. |
-| `STALE` | Entry tồn tại nhưng chưa được xác nhận gần đây; có thể được kiểm tra lại khi dùng. |
-| `DELAY` | Kernel đang chờ trước khi gửi probe xác minh. |
-| `PROBE` | Đang gửi probe để xác minh neighbor. |
-| `INCOMPLETE` | Chưa phân giải xong địa chỉ lớp liên kết. |
-| `FAILED` | Phân giải neighbor thất bại. |
-| `PERMANENT` | Entry tĩnh, không tự hết hạn theo cách entry động thường làm. |
+| `REACHABLE` | Neighbor was recently confirmed reachable. |
+| `STALE` | Entry exists but has not been recently confirmed; may be re-verified on use. |
+| `DELAY` | Kernel is waiting before sending a verification probe. |
+| `PROBE` | Actively sending probes to verify the neighbor. |
+| `INCOMPLETE` | Link-layer address resolution has not completed. |
+| `FAILED` | Neighbor resolution failed. |
+| `PERMANENT` | Static entry that does not expire automatically like dynamic entries. |
 
-Nếu gateway ở cùng subnet nhưng neighbor entry `INCOMPLETE` kéo dài rồi thành `FAILED`, hãy kiểm tra VLAN, switch port, cáp, bridge, ARP/NDP filtering hoặc gateway. Nếu đích nằm ngoài subnet, host thường chỉ cần phân giải MAC của gateway chứ không phải MAC của host đích.
+If a same-subnet gateway entry stays `INCOMPLETE` and turns `FAILED`, check VLANs, switch ports, cabling, bridges, ARP/NDP filtering, or the gateway itself. For off-subnet destinations, the host only resolves the gateway's MAC, not the remote destination's MAC.
 
-Không xóa neighbor entry như bước đầu tiên. Entry có thể tự được làm mới; việc xóa có thể làm gián đoạn traffic và che dấu triệu chứng.
+Do not flush neighbor entries as a first step. Entries refresh automatically; flushing can disrupt traffic and mask symptoms.
 
-## 9. Socket và cổng đang lắng nghe
+## 9. Sockets and Listening Ports
 
-Một host có IP đúng và route đúng vẫn có thể không cung cấp dịch vụ nếu không có tiến trình lắng nghe trên cổng cần thiết.
+A host with valid IPs and routes still cannot serve traffic if no process is listening on the expected port.
 
-`ss` là công cụ quan sát socket hiện đại:
+`ss` is the modern socket inspection tool:
 
 ```bash
 ss -tulpen
@@ -305,74 +305,74 @@ ss -tan state established
 - `-t`: TCP.
 - `-u`: UDP.
 - `-l`: listening sockets.
-- `-n`: hiển thị số, không phân giải tên.
-- `-p`: hiển thị tiến trình nếu đủ quyền.
-- `-e`: thông tin socket mở rộng.
+- `-n`: numeric addresses/ports, no name resolution.
+- `-p`: display owning process if privileges permit.
+- `-e`: extended socket info.
 
-Ví dụ:
+Example:
 
 ```text
 LISTEN 0 4096 0.0.0.0:8080 0.0.0.0:* users:(('api-server',pid=2100,fd=7))
 LISTEN 0 4096 127.0.0.1:9000 0.0.0.0:* users:(('worker',pid=2200,fd=9))
 ```
 
-Service lắng nghe trên `127.0.0.1:9000` chỉ nhận kết nối loopback; client ở máy khác không thể kết nối tới địa chỉ LAN của host qua socket đó. Nếu service cần nhận traffic từ mạng, kiểm tra bind address, firewall và kiến trúc triển khai.
+A service listening on `127.0.0.1:9000` accepts only loopback connections; clients on other hosts cannot connect to the host's LAN IP on that port. If a service must accept external network traffic, check its bind address, firewalls, and deployment architecture.
 
-Với UDP, `LISTEN` không có cùng semantics như TCP; UDP socket có thể bind cổng mà không thực hiện handshake.
+With UDP, `LISTEN` does not carry the same semantics as TCP; a UDP socket can bind a port without performing a handshake.
 
-## 10. Kiểm tra reachability bằng ping
+## 10. Reachability Checks with `ping`
 
-`ping` gửi ICMP Echo Request và chờ Echo Reply:
+`ping` sends ICMP Echo Requests and awaits Echo Replies:
 
 ```bash
 ping -c 4 192.0.2.1
 ping -6 -c 4 2001:db8:10::1
 ```
 
-Ping hữu ích để kiểm tra một dạng reachability IP và đo round-trip time (RTT), packet loss. Tuy nhiên:
+`ping` helps test basic IP reachability and measure round-trip time (RTT) and packet loss. However:
 
-- Firewall có thể chặn ICMP dù TCP service vẫn hoạt động.
-- Một số router giới hạn hoặc ưu tiên thấp ICMP.
-- Echo Reply thành công không chứng minh port TCP/UDP của ứng dụng mở.
-- Ping thất bại không chứng minh host đích đã tắt.
-- RTT gồm cả xử lý ở endpoint và đường truyền, không chỉ latency của link.
+- Firewalls may drop ICMP while TCP services remain reachable.
+- Some routers rate-limit or deprioritize ICMP.
+- Successful Echo Replies do not prove an application TCP/UDP port is open.
+- Failed `ping` does not prove the target host is down.
+- RTT includes endpoint processing as well as network propagation, not merely link latency.
 
-Khi kiểm tra source/interface cụ thể:
+Specifying a particular source or interface:
 
 ```bash
 ping -I enp3s0 -c 4 192.0.2.1
 ping -I 192.0.2.25 -c 4 203.0.113.80
 ```
 
-Chọn interface hoặc source address giúp tái tạo một đường đi cụ thể. Nếu host có nhiều interface, ping mặc định có thể dùng source/route khác với ứng dụng thật.
+Choosing an interface or source address reproduces a specific path. On multi-homed hosts, default `ping` might pick a different source or route than the real application.
 
-## 11. Kiểm tra TCP và UDP ở mức ứng dụng
+## 11. Testing TCP and UDP at the Transport/Application Layer
 
-Muốn xác minh một cổng TCP có thể kết nối, hãy thử TCP thay vì chỉ ping:
+To verify whether a TCP port accepts connections, test TCP directly rather than relying solely on `ping`:
 
 ```bash
 nc -vz 203.0.113.80 443
 nc -vz -w 3 192.0.2.40 5432
 ```
 
-`nc -vz` thử thiết lập TCP connection mà không gửi payload ứng dụng. Kết quả thành công cho biết handshake TCP tới endpoint đó hoàn tất tại thời điểm thử; nó chưa chứng minh HTTP, TLS, xác thực hay logic ứng dụng hoạt động.
+`nc -vz` attempts a TCP handshake without sending application payload. Success shows the TCP handshake completed at that moment; it does not prove HTTP, TLS, authentication, or application logic works.
 
-Với UDP, không có handshake tương đương TCP. `nc -u` có thể gửi datagram nhưng việc lệnh không báo lỗi không chứng minh ứng dụng đích đã nhận hoặc xử lý datagram. Cần kiểm tra response giao thức, log hoặc packet capture ở phía nhận.
+With UDP, there is no handshake equivalent to TCP. `nc -u` can transmit datagrams, yet zero error output does not prove the remote application received or processed them. Check protocol responses, logs, or packet captures on the receiving side.
 
-### Kiểm tra HTTP/HTTPS bằng curl
+### Testing HTTP/HTTPS with `curl`
 
 ```bash
 curl -v --connect-timeout 3 https://example.test/health
 curl -I --connect-timeout 3 http://192.0.2.40:8080/
 ```
 
-`curl -v` hiển thị các bước phân giải, kết nối TCP, TLS và trao đổi HTTP ở mức client. `-I` gửi HEAD request nếu server hỗ trợ. HTTP status code cho biết server đã phản hồi ở tầng HTTP; status 401/403 vẫn chứng minh đã tới một HTTP server nhưng quyền truy cập bị từ chối.
+`curl -v` prints client-side resolution, TCP connect, TLS handshake, and HTTP exchange steps. `-I` sends a HEAD request if supported by the server. An HTTP status code proves an HTTP server responded; statuses like 401/403 still confirm network reachability to an HTTP server while access was denied.
 
-Không đưa token, cookie hoặc dữ liệu nhạy cảm vào command line/log khi chia sẻ output.
+Never leave tokens, cookies, or sensitive credentials in command lines or logs when sharing output.
 
-## 12. Trace route và xác định hop gây gián đoạn
+## 12. Tracing Routes and Identifying Path Interruptions
 
-`traceroute` hoặc `tracepath` tìm các hop trên đường đi bằng cách tăng TTL (IPv4) hoặc Hop Limit (IPv6). Router giảm TTL/Hop Limit; khi về 0, nó có thể gửi ICMP Time Exceeded.
+`traceroute` or `tracepath` discovers intermediate hops by incrementing TTL (IPv4) or Hop Limit (IPv6). Routers decrement TTL/Hop Limit and, upon reaching 0, may reply with ICMP Time Exceeded.
 
 ```bash
 tracepath 203.0.113.80
@@ -380,51 +380,51 @@ traceroute -n 203.0.113.80
 traceroute -6 -n 2001:db8:20::80
 ```
 
-Kết quả có thể hiển thị các hop trung gian và RTT. Nhưng một hop hiện `*` không nhất thiết là điểm mất packet: router có thể không gửi ICMP, rate-limit control traffic hoặc có policy không phản hồi traceroute trong khi vẫn forward traffic bình thường.
+Output shows intermediate hops and RTTs. However, a hop showing `*` is not necessarily dropping packets: a router may suppress ICMP replies, rate-limit control traffic, or block traceroute probes while forwarding regular traffic normally.
 
-Traceroute có thể dùng UDP, ICMP hoặc TCP tùy công cụ/tùy chọn. Nếu firewall chỉ cho phép một loại traffic, kết quả giữa các mode có thể khác nhau. Khi cần kiểm tra đường đi của ứng dụng HTTPS, TCP traceroute tới port 443 đôi khi gần với traffic thật hơn, nhưng vẫn không thay thế kết nối ứng dụng.
+`traceroute` can use UDP, ICMP, or TCP depending on tool and flags. If a firewall permits only certain protocols, results differ across modes. For HTTPS services, TCP traceroute to port 443 can resemble real traffic more closely, though it still does not replace an actual application connection.
 
-## 13. MTU và Path MTU Discovery
+## 13. MTU and Path MTU Discovery
 
-**MTU (Maximum Transmission Unit)** là kích thước payload lớp liên kết tối đa mà interface có thể truyền trong một frame/packet theo cấu hình. Ethernet thông thường có MTU IP 1500 byte; tunnel/VPN có thể làm giảm MTU hữu dụng do overhead.
+**MTU (Maximum Transmission Unit)** is the maximum link-layer payload size configured for an interface. Standard Ethernet uses a 1500-byte IP MTU; tunnels and VPNs reduce effective MTU due to encapsulation overhead.
 
-Nếu packet lớn hơn MTU của một link:
+If a packet exceeds a link's MTU:
 
-- IPv4 có thể phân mảnh nếu không đặt DF và chính sách cho phép.
-- IPv6 router không phân mảnh packet; nguồn cần điều chỉnh kích thước theo ICMPv6 Packet Too Big.
-- Nếu ICMP cần thiết bị chặn, Path MTU Discovery có thể hỏng, tạo hiện tượng kết nối thiết lập được nhưng truyền dữ liệu lớn bị treo.
+- IPv4 may fragment if DF is unset and policy permits.
+- IPv6 routers do not fragment packets; the sender must shrink packet size upon receiving ICMPv6 Packet Too Big.
+- If required ICMP messages are blocked, Path MTU Discovery fails, producing connections that complete handshakes yet hang when transferring large payloads.
 
-Kiểm tra MTU interface:
+Check interface MTU:
 
 ```bash
 ip link show dev enp3s0
 ```
 
-Thử path MTU với `tracepath`:
+Probe path MTU with `tracepath`:
 
 ```bash
 tracepath 203.0.113.80
 ```
 
-Với IPv4 Linux, có thể thử packet không phân mảnh bằng ping:
+On IPv4 Linux, test unfragmented packets with `ping`:
 
 ```bash
 ping -M do -s 1472 -c 3 192.0.2.1
 ```
 
-Với IPv4, ICMP header 8 byte cộng payload 1472 byte tạo IP packet 1500 byte (không tính Ethernet header). Cần điều chỉnh kích thước theo MTU dự kiến và đường truyền; tùy hệ điều hành, cú pháp khác nhau. Ping lớn thất bại có thể do ICMP bị chặn chứ không nhất thiết MTU thấp.
+In IPv4, an 8-byte ICMP header plus 1472-byte payload produces a 1500-byte IP packet (excluding Ethernet headers). Adjust size according to target MTU and path; syntax varies across operating systems. Large ping failures can reflect ICMP blocking rather than a lower MTU.
 
-## 14. Packet capture với tcpdump
+## 14. Packet Capture with `tcpdump`
 
-`tcpdump` thu packet tại một interface và lọc bằng Berkeley Packet Filter (BPF). Đây là công cụ quan trọng để xác minh packet có xuất hiện ở một điểm quan sát hay không.
+`tcpdump` captures packets on an interface and filters using Berkeley Packet Filter (BPF) expressions. It is a key tool for proving whether packets appear at an observation point.
 
-Liệt kê interface có thể capture:
+List capturable interfaces:
 
 ```bash
 sudo tcpdump -D
 ```
 
-Capture cơ bản:
+Basic captures:
 
 ```bash
 sudo tcpdump -ni enp3s0
@@ -432,34 +432,34 @@ sudo tcpdump -ni any host 203.0.113.80
 sudo tcpdump -ni enp3s0 'tcp port 443'
 ```
 
-- `-n`: không phân giải địa chỉ/port thành tên.
-- `-i`: chọn interface; `any` trên Linux thu từ nhiều interface theo cơ chế cooked capture.
-- `host`: lọc địa chỉ nguồn hoặc đích.
-- `tcp port`: lọc TCP theo cổng.
+- `-n`: do not resolve addresses or ports to names.
+- `-i`: select interface; `any` on Linux captures across interfaces using cooked capture.
+- `host`: filter by source or destination IP.
+- `tcp port`: filter TCP by port.
 
-Lưu capture để phân tích sau:
+Save a capture for offline analysis:
 
 ```bash
 sudo tcpdump -ni enp3s0 -s 0 -w /tmp/https-test.pcap 'host 203.0.113.80 and tcp port 443'
 ```
 
-Đọc file:
+Read the file:
 
 ```bash
 tcpdump -nn -r /tmp/https-test.pcap
 ```
 
-`-s 0` yêu cầu snap length đủ lớn theo cách triển khai tcpdump hiện đại để capture packet đầy đủ. File pcap có thể chứa payload, cookie hoặc dữ liệu nhạy cảm; giới hạn quyền, thời gian capture và retention.
+`-s 0` requests full packet snaplen in modern `tcpdump` implementations. `.pcap` files can contain payloads, cookies, or sensitive data; restrict file permissions, capture duration, and retention.
 
-### Capture ở đúng interface
+### Capturing on the Right Interface
 
-Nếu host có nhiều interface, bridge, VLAN hoặc namespace, capture ở `any` giúp khảo sát nhanh nhưng có thể khó phân biệt packet đi qua đường nào và đôi khi cùng traffic xuất hiện ở nhiều điểm. Khi đã biết đường đi, capture ở interface ingress/egress cụ thể sẽ rõ hơn.
+If a host has multiple interfaces, bridges, VLANs, or namespaces, capturing on `any` helps survey quickly but makes it harder to tell which interface carried a packet and can duplicate packets crossing hooks. Once you know the path, capture on the specific ingress/egress interface for clarity.
 
-Với container, cần capture trong namespace của container hoặc trên veth/bridge/host interface tương ứng. Capture trên host vật lý không nhất thiết hiển thị mọi packet theo cùng định dạng hoặc ở đúng điểm trước/sau NAT.
+For containers, capture inside the container namespace or on the corresponding `veth`/bridge/host interface. Capturing on the physical host NIC does not always show packets in the same form or at the desired pre/post-NAT point.
 
-## 15. Đọc TCP handshake và dấu hiệu lỗi
+## 15. Reading TCP Handshakes and Failure Signatures
 
-TCP thiết lập kết nối bằng three-way handshake:
+TCP establishes connections via a three-way handshake:
 
 ```mermaid
 sequenceDiagram
@@ -471,85 +471,85 @@ sequenceDiagram
     Note over C,S: TCP connection established
 ```
 
-Trong `tcpdump`, có thể thấy cờ `S`, `S.`, `.` hoặc `R` tương ứng SYN, SYN-ACK, ACK và RST tùy cách hiển thị.
+In `tcpdump`, flags such as `S`, `S.`, `.`, or `R` represent SYN, SYN-ACK, ACK, and RST depending on output format.
 
-Các mẫu thường gặp:
+Common patterns:
 
-| Dấu hiệu capture | Khả năng cần kiểm tra |
+| Capture Signature | Possibilities to Check |
 | --- | --- |
-| SYN lặp lại, không có SYN-ACK | Packet không tới server, server không phản hồi, firewall/drop hoặc đường về lỗi. |
-| SYN tới server, server gửi RST | Không có socket lắng nghe hoặc host/network policy chủ động reset. |
-| SYN và SYN-ACK thấy ở server nhưng client không nhận | Lỗi đường về, firewall/NAT hoặc packet bị mất sau server. |
-| Handshake thành công rồi RST | Ứng dụng, proxy hoặc policy đóng kết nối sau khi thiết lập. |
-| Retransmission nhiều | Packet loss, congestion, lỗi link, buffer hoặc thiết bị trung gian. |
-| Zero window | Receiver thông báo không còn receive buffer để nhận thêm dữ liệu tại thời điểm đó. |
+| Repeated SYN, no SYN-ACK | Packets never reach server, server unresponsive, firewall drop, or broken return path. |
+| SYN arrives at server, server sends RST | No listening socket or host/network policy actively resets connections. |
+| SYN and SYN-ACK seen on server, client never receives | Return path failure, firewall/NAT issue, or packets dropped after leaving server. |
+| Handshake succeeds, then immediate RST | Application, proxy, or policy closes connection right after setup. |
+| Heavy retransmissions | Packet loss, congestion, link errors, buffering, or middlebox issues. |
+| Zero window | Receiver advertises no remaining receive buffer space at that instant. |
 
-Một packet capture ở một đầu chỉ cho biết điều đầu đó nhìn thấy. Để xác định packet bị mất ở đâu, capture đồng thời ở client, server và/hoặc điểm trung gian nếu có quyền.
+A capture on one endpoint only shows what that endpoint saw. To isolate where packets are lost, capture simultaneously on client, server, and/or intermediate hops where authorized.
 
-## 16. Phân tích DNS, ICMP và UDP
+## 16. Analyzing DNS, ICMP, and UDP
 
 ### DNS
 
-DNS thường dùng UDP port 53, đôi khi TCP port 53; DNS over TLS/HTTPS dùng transport khác. Capture truy vấn DNS truyền thống:
+DNS normally uses UDP port 53 and sometimes TCP port 53; DNS over TLS/HTTPS uses different transports. Capture traditional DNS queries:
 
 ```bash
 sudo tcpdump -ni any 'udp port 53 or tcp port 53'
 ```
 
-Nếu truy vấn DNS không có response, cần kiểm tra resolver, route tới DNS server, firewall, split DNS hoặc policy mạng. Nếu DNS trả đúng IP nhưng ứng dụng không kết nối được, lỗi có thể ở tầng sau DNS.
+If DNS queries receive no response, check resolvers, routes to DNS servers, firewalls, split DNS, or network policy. If DNS returns the expected IP yet the application still fails to connect, the fault lies beyond DNS.
 
 ### ICMP
 
-ICMP cung cấp thông báo điều khiển như Echo, Destination Unreachable, Time Exceeded và Fragmentation Needed (IPv4). IPv6 dùng ICMPv6 cho nhiều chức năng thiết yếu, bao gồm NDP và Packet Too Big.
+ICMP conveys control messages such as Echo, Destination Unreachable, Time Exceeded, and Fragmentation Needed (IPv4). IPv6 relies on ICMPv6 for essential operations including NDP and Packet Too Big.
 
-Không nên chặn toàn bộ ICMPv6 một cách máy móc vì điều đó có thể phá Neighbor Discovery và Path MTU Discovery. Chính sách firewall cần cho phép các loại ICMPv6 cần thiết theo thiết kế mạng.
+Do not blindly block all ICMPv6, as doing so breaks Neighbor Discovery and Path MTU Discovery. Firewall policies must allow required ICMPv6 types per network design.
 
 ### UDP
 
-UDP không thiết lập kết nối trước khi gửi dữ liệu. Không có handshake nghĩa là sender không nhận được xác nhận vận chuyển mặc định. Nếu ứng dụng cần độ tin cậy, nó phải cung cấp timeout, retry, sequence hoặc acknowledgement ở tầng ứng dụng.
+UDP sends datagrams without establishing a connection beforehand. Lack of a handshake means the sender gets no built-in transport acknowledgment. If an application requires reliability, it must implement timeouts, retries, sequencing, or acknowledgments at the application layer.
 
-## 17. Bắt gói theo chiều và theo điểm quan sát
+## 17. Capturing by Direction and Vantage Point
 
-Khi điều tra kết nối client tới server, có thể capture đồng thời:
+When troubleshooting a client-to-server connection, capture simultaneously on both sides:
 
 ```bash
-# Trên client
+# On client
 sudo tcpdump -ni enp3s0 'host 203.0.113.80 and tcp port 443'
 
-# Trên server
+# On server
 sudo tcpdump -ni ens5 'host 198.51.100.25 and tcp port 443'
 ```
 
-Giả sử client gửi SYN:
+Suppose the client sends SYN:
 
-- Nếu client capture thấy SYN rời interface nhưng server không thấy SYN đến, nghi ngờ mạng giữa hai host, route, ACL hoặc thiết bị trung gian.
-- Nếu server thấy SYN nhưng không gửi SYN-ACK, kiểm tra socket, firewall local và kernel/network stack.
-- Nếu server gửi SYN-ACK nhưng client không thấy, kiểm tra route/firewall/NAT trên đường về.
-- Nếu cả hai thấy handshake nhưng ứng dụng lỗi, chuyển sang kiểm tra TLS, HTTP, authentication và application log.
+- If the client sees SYN leave its interface yet the server never sees SYN arrive, suspect the network between hosts, routing, ACLs, or middleboxes.
+- If the server sees SYN yet sends no SYN-ACK, inspect listening sockets, local firewall, and kernel network stack.
+- If the server sends SYN-ACK yet the client never sees it, check return routing, firewalls, or NAT.
+- If both see the full handshake yet the application fails, move up to TLS, HTTP, authentication, and application logs.
 
-Đây là suy luận theo điểm capture, không phải kết luận tuyệt đối: offload, mirroring, asymmetric routing, NAT và capture trên `any` có thể làm gói xuất hiện khác dự kiến.
+These deductions depend on capture vantage points and are not absolute proof: NIC offloads, mirroring, asymmetric routing, NAT, and `any`-interface captures can alter how packets appear.
 
-## 18. Offload và khác biệt giữa capture với wire
+## 18. Offloads and Differences Between Host Captures and the Wire
 
-NIC và kernel có thể dùng checksum offload, segmentation offload (TSO/GSO) và receive coalescing (GRO/LRO) để tăng hiệu năng. Vì vậy, packet capture trên host có thể cho thấy:
+NICs and kernels commonly use checksum offloading, segmentation offloading (TSO/GSO), and receive coalescing (GRO/LRO) for performance. Consequently, host packet captures may show:
 
-- Checksum chưa được NIC tính tại thời điểm tcpdump quan sát, nên Wireshark báo checksum incorrect dù packet trên dây có thể đúng.
-- Một packet lớn hơn MTU xuất hiện trước khi TSO/GSO chia thành frame phù hợp.
-- Nhiều packet nhận được được gộp trước khi capture ở một hook nhất định.
+- Checksums not yet computed by the NIC when `tcpdump` inspects egress packets, causing Wireshark to flag invalid checksums even though wire frames are valid.
+- Oversized packets larger than MTU appearing before TSO/GSO splits them into link frames.
+- Multiple received packets coalesced prior to the capture hook.
 
-Không nên kết luận NIC hoặc mạng làm hỏng checksum chỉ từ cảnh báo checksum trong capture trên host. Khi cần xác minh wire-level, dùng network tap hoặc SPAN/mirror port phù hợp; việc tắt offload để thử có thể ảnh hưởng hiệu năng và nên thực hiện có kiểm soát.
+Do not conclude a NIC or network is corrupting checksums solely from checksum warnings in a host capture. When wire-level truth is needed, use a network tap or SPAN/mirror port; disabling offloads for testing can degrade performance and should be done carefully.
 
-## 19. NAT, firewall và asymmetric routing
+## 19. NAT, Firewalls, and Asymmetric Routing
 
-Một packet có thể đi qua nhiều lớp xử lý trước khi ra khỏi host:
+A packet may pass through multiple processing stages before leaving a host:
 
-- Firewall cục bộ như nftables/iptables.
-- Connection tracking.
-- NAT hoặc port forwarding.
-- Bridge, container network hoặc virtual switch.
-- Firewall/router bên ngoài.
+- Local firewalls like `nftables`/`iptables`.
+- Connection tracking (`conntrack`).
+- NAT or port forwarding.
+- Bridges, container networks, or virtual switches.
+- External firewalls and routers.
 
-Một số lệnh chỉ đọc trạng thái:
+Read-only inspection commands:
 
 ```bash
 sudo nft list ruleset
@@ -557,21 +557,21 @@ sudo iptables -S
 sudo iptables -t nat -S
 ```
 
-Không phải hệ thống nào cũng dùng cả nftables và iptables theo cách độc lập; `iptables` có thể là frontend tương thích nft. Kiểm tra backend và công cụ quản trị thực tế trước khi diễn giải.
+Not every system runs `nftables` and `iptables` independently; `iptables` may be an `nft` compatibility frontend. Verify the active backend and management tooling before interpreting rules.
 
-**Asymmetric routing** xảy ra khi đường đi request và response khác nhau. Stateful firewall có thể chỉ thấy một chiều và drop chiều còn lại. Khi capture ở một đầu chỉ thấy packet một chiều, cần xem route và policy ở cả hai phía, cũng như NAT/conntrack.
+**Asymmetric routing** occurs when request and response follow different paths. Stateful firewalls seeing only one direction often drop the return flow. When a capture at one point shows traffic in only one direction, inspect routes, policies, and NAT/conntrack on both ends.
 
-## 20. IPv6 cần quan sát riêng
+## 20. Observing IPv6 Separately
 
-IPv6 không chỉ là địa chỉ dài hơn IPv4. Cách tìm router, neighbor và xử lý MTU có khác biệt:
+IPv6 is not merely IPv4 with longer addresses. Router discovery, neighbor resolution, and MTU handling differ:
 
-- Router Advertisement (RA) có thể cung cấp default router và prefix.
-- Neighbor Discovery dùng ICMPv6 thay ARP.
-- Link-local address thường cần zone/interface để xác định scope.
-- Router IPv6 không phân mảnh packet; Path MTU Discovery phụ thuộc ICMPv6 Packet Too Big.
-- Dual-stack host có thể ưu tiên IPv6 nhưng đường IPv6 lỗi, khiến ứng dụng chậm trước khi fallback IPv4.
+- Router Advertisements (RA) can supply default routers and prefixes.
+- Neighbor Discovery uses ICMPv6 instead of ARP.
+- Link-local addresses often require zone/interface identifiers to specify scope.
+- IPv6 routers do not fragment packets; Path MTU Discovery relies on ICMPv6 Packet Too Big.
+- Dual-stack hosts may prefer IPv6 even when the IPv6 path is broken, causing slow connection attempts before falling back to IPv4.
 
-Lệnh hữu ích:
+Useful commands:
 
 ```bash
 ip -6 addr show
@@ -580,11 +580,11 @@ ip -6 neigh show
 ping -6 -c 4 2001:db8:20::1
 ```
 
-Nếu ứng dụng hỗ trợ, so sánh kết quả IPv4 và IPv6 riêng để xác định lỗi thuộc một address family hay toàn bộ kết nối.
+When supported by the application, test IPv4 and IPv6 independently to determine whether the fault affects one address family or all connectivity.
 
-## 21. Quan sát kết nối bằng ss và socket diagnostics
+## 21. Inspecting Connections with `ss` and Socket Diagnostics
 
-`ss` giúp xác định socket đang ở trạng thái nào và tiến trình nào sở hữu socket:
+`ss` shows which states sockets are in and which processes own them:
 
 ```bash
 ss -s
@@ -594,23 +594,23 @@ ss -tan state time-wait
 ss -tanp '( sport = :443 or dport = :443 )'
 ```
 
-Một số TCP state:
+Common TCP states:
 
-| State | Ý nghĩa khái quát |
+| State | General Meaning |
 | --- | --- |
-| `LISTEN` | Socket đang chờ kết nối đến. |
-| `SYN-SENT` | Client đã gửi SYN và đang chờ phản hồi. |
-| `SYN-RECV` | Server đã nhận SYN và đang chờ ACK hoàn tất handshake. |
-| `ESTAB` | Kết nối đã thiết lập. |
-| `FIN-WAIT-*` | Một phía đang đóng kết nối theo quy trình FIN. |
-| `CLOSE-WAIT` | Đã nhận FIN từ peer; ứng dụng local chưa đóng socket. |
-| `TIME-WAIT` | Giữ trạng thái chờ để xử lý packet trễ và bảo vệ kết nối mới cùng tuple. |
+| `LISTEN` | Socket waiting for incoming connections. |
+| `SYN-SENT` | Client sent SYN and is waiting for a reply. |
+| `SYN-RECV` | Server received SYN and is waiting for ACK to complete the handshake. |
+| `ESTAB` | Connection established. |
+| `FIN-WAIT-*` | One side is closing the connection via FIN teardown. |
+| `CLOSE-WAIT` | Received FIN from peer; local application has not yet closed the socket. |
+| `TIME-WAIT` | Waiting state to absorb delayed packets and protect new connections reusing the 4-tuple. |
 
-Nhiều socket `CLOSE-WAIT` kéo dài có thể gợi ý ứng dụng không đóng socket sau khi peer đóng. Nhiều `TIME-WAIT` không tự động là lỗi; đó là trạng thái bình thường trong TCP và cần được đánh giá theo tải/port usage.
+Many lingering `CLOSE-WAIT` sockets suggest the application is leaking sockets after peers close. Many `TIME-WAIT` sockets are not automatically a bug; `TIME-WAIT` is normal TCP behavior and must be evaluated alongside connection rates and ephemeral port limits.
 
-## 22. Công cụ bổ sung trên Windows
+## 22. Complementary Tools on Windows
 
-Nếu endpoint là Windows, có thể dùng công cụ tích hợp:
+If an endpoint runs Windows, built-in tools are available:
 
 ```powershell
 Get-NetAdapter
@@ -621,35 +621,35 @@ Test-NetConnection example.test -Port 443
 netstat -ano
 ```
 
-- `Get-NetAdapter`: trạng thái adapter, link speed và thông tin cơ bản.
-- `Get-NetIPConfiguration`: địa chỉ và gateway.
-- `Get-NetRoute`: bảng route.
+- `Get-NetAdapter`: adapter status, link speed, and basic info.
+- `Get-NetIPConfiguration`: IP addresses and gateways.
+- `Get-NetRoute`: routing table.
 - `Get-NetNeighbor`: neighbor cache.
-- `Test-NetConnection`: kiểm tra reachability và TCP port.
-- `netstat -ano`: socket và PID sở hữu.
+- `Test-NetConnection`: reachability and TCP port testing.
+- `netstat -ano`: sockets and owning PIDs.
 
-Packet capture trên Windows có thể dùng Wireshark/Npcap hoặc công cụ hệ thống như `pktmon` tùy phiên bản. Lệnh và quyền capture phụ thuộc cấu hình endpoint.
+Packet capture on Windows can use Wireshark/Npcap or built-in utilities like `pktmon` depending on OS version. Commands and capture privileges depend on endpoint configuration.
 
-## 23. Quy trình chẩn đoán có hệ thống
+## 23. Systematic Diagnostic Workflow
 
-Khi một ứng dụng không kết nối được tới `service.example.test:443`, hãy đi theo trình tự:
+When an application fails to connect to `service.example.test:443`, proceed in order:
 
-1. **Xác định đích:** DNS trả về IP nào? Có nhiều A/AAAA record không? Lỗi có xảy ra với mọi địa chỉ không?
-2. **Kiểm tra interface:** interface đang dùng có UP, carrier và error/drop bất thường không?
-3. **Kiểm tra địa chỉ:** source IP, prefix và address state có đúng không?
-4. **Kiểm tra route:** `ip route get <destination>` chọn gateway/interface/source nào?
-5. **Kiểm tra neighbor:** host có phân giải được MAC của next hop không?
-6. **Kiểm tra socket đích:** server có bind đúng địa chỉ và port không?
-7. **Kiểm tra reachability:** ping, tracepath và TCP connect có kết quả gì? Không dùng một phép thử làm bằng chứng duy nhất.
-8. **Kiểm tra firewall/NAT:** packet có bị drop, reject hoặc dịch địa chỉ không?
-9. **Capture hai đầu:** SYN có rời client, tới server và có SYN-ACK quay lại không?
-10. **Chuyển lên tầng ứng dụng:** nếu TCP đã established, kiểm tra TLS, HTTP status, authentication và log service.
+1. **Identify the target:** which IP(s) does DNS return? Are there multiple A/AAAA records? Does failure occur across all addresses?
+2. **Check interfaces:** is the active interface UP with carrier and normal error/drop counters?
+3. **Check addressing:** are the source IP, prefix, and address state valid?
+4. **Check routing:** which gateway, interface, and source does `ip route get <destination>` select?
+5. **Check neighbors:** can the host resolve the next hop's MAC address?
+6. **Check target sockets:** is the server bound to the right address and port?
+7. **Check reachability:** what do `ping`, `tracepath`, and TCP connect report? Do not rely on one probe as sole proof.
+8. **Check firewalls/NAT:** are packets dropped, rejected, or address-translated?
+9. **Capture on both ends:** does SYN leave the client, reach the server, and return SYN-ACK?
+10. **Move up to the application layer:** once TCP establishes, check TLS, HTTP status, authentication, and service logs.
 
-Ghi lại thời điểm, source/destination IP và port, interface, namespace, command cùng output. Khi nhiều người cùng điều tra, một timestamp và tuple kết nối thống nhất giúp đối chiếu capture hai đầu.
+Record timestamps, source/destination IPs and ports, interfaces, namespaces, commands, and outputs. When multiple engineers investigate, consistent timestamps and 5-tuples make cross-capture comparison far easier.
 
-## 24. Ví dụ thực tế: ping được gateway nhưng không truy cập API
+## 24. Practical Example: Gateway Ping Works, Yet API Is Unreachable
 
-Giả sử máy có địa chỉ `192.0.2.25/24`, gateway `192.0.2.1`, API `203.0.113.80:443`.
+Suppose a host has `192.0.2.25/24`, gateway `192.0.2.1`, and target API `203.0.113.80:443`.
 
 ```bash
 ip -br link
@@ -661,92 +661,92 @@ nc -vz -w 3 203.0.113.80 443
 curl -v --connect-timeout 3 https://api.example.test/health
 ```
 
-Diễn giải theo bằng chứng:
+Evidence-based interpretation:
 
-- Nếu interface không có carrier: kiểm tra cáp, switch port, VLAN hoặc virtual switch.
-- Nếu không có IP hoặc prefix sai: kiểm tra DHCP/static config và network manager.
-- Nếu route lookup chọn gateway sai: kiểm tra default route, metric và policy rule.
-- Nếu neighbor gateway `FAILED`: kiểm tra ARP, VLAN và link layer.
-- Nếu ping gateway thành công nhưng TCP timeout: kiểm tra route tới đích, firewall, NAT và server.
-- Nếu TCP connect thành công nhưng curl báo TLS error: mạng IP/TCP đã đi được; kiểm tra certificate, SNI, TLS version và proxy.
-- Nếu HTTP trả 401/403: server đã phản hồi; kiểm tra credentials và authorization.
+- Interface lacks carrier: check cabling, switch port, VLAN, or virtual switch.
+- Missing IP or wrong prefix: check DHCP/static configuration and network manager.
+- Route lookup picks wrong gateway: check default routes, metrics, and policy rules.
+- Gateway neighbor is `FAILED`: check ARP, VLAN, and link layer.
+- Gateway ping succeeds yet TCP times out: check upstream routes, firewalls, NAT, and the target server.
+- TCP connects yet `curl` reports TLS error: IP/TCP path works; check certificates, SNI, TLS versions, and proxies.
+- HTTP returns 401/403: the server responded; inspect credentials and authorization.
 
-## 25. Các hiểu nhầm thường gặp
+## 25. Common Misconceptions
 
-- **“Interface UP nghĩa là có mạng.”** Administrative UP không đảm bảo carrier, IP, route hoặc kết nối tới đích.
-- **“Có IP là truy cập được Internet.”** Cần route, next-hop resolution, firewall và đường đi hai chiều.
-- **“Ping thành công chứng minh service hoạt động.”** Ping chỉ kiểm tra ICMP Echo; TCP port và ứng dụng là các lớp khác.
-- **“Ping thất bại nghĩa host đã tắt.”** ICMP có thể bị chặn hoặc rate-limit.
-- **“Default route luôn được dùng.”** Route cụ thể hơn, policy rule, VRF hoặc namespace có thể chọn đường khác.
-- **“Không thấy một hop trong traceroute nghĩa packet mất tại hop đó.”** Router có thể không phản hồi TTL-expired nhưng vẫn forward packet.
-- **“UDP connect thành công giống TCP.”** UDP không có handshake; cần kiểm tra response giao thức hoặc capture phía nhận.
-- **“Một capture ở client đủ xác định packet mất ở đâu.”** Cần so sánh điểm quan sát, tốt nhất capture cả hai đầu khi có thể.
-- **“Checksum incorrect trong tcpdump chắc chắn là lỗi mạng.”** Offload có thể khiến checksum chưa được NIC tính tại điểm capture.
-- **“IPv6 có thể chặn toàn bộ ICMPv6.”** Làm vậy có thể phá NDP và Path MTU Discovery.
-- **“Nhiều TIME-WAIT luôn là leak.”** TIME-WAIT là trạng thái TCP bình thường; cần đánh giá cùng tải và giới hạn tài nguyên.
-- **“Sửa route từ xa là thao tác vô hại.”** Route sai có thể cắt phiên quản trị và làm host mất kết nối.
+- **“Interface UP means networking works.”** Administrative UP does not guarantee carrier, IP, routes, or reachability.
+- **“Having an IP means Internet access works.”** Routes, next-hop resolution, firewalls, and bidirectional paths are still required.
+- **“Ping succeeds, so the service works.”** Ping tests only ICMP Echo; TCP ports and applications are separate layers.
+- **“Ping fails, so the host is down.”** ICMP may be blocked or rate-limited.
+- **“The default route is always used.”** More specific routes, policy rules, VRFs, or namespaces can choose different paths.
+- **“A missing hop in traceroute means packets drop there.”** Routers can skip sending TTL-expired replies while still forwarding traffic.
+- **“UDP connect works like TCP.”** UDP has no handshake; verify application-layer responses or server-side captures.
+- **“A single client-side capture proves where packets drop.”** Compare vantage points—capture both ends whenever possible.
+- **“Incorrect checksums in tcpdump prove network corruption.”** Offloads can leave checksums uncomputed at the host capture point.
+- **“You can block all ICMPv6 safely.”** Doing so can break NDP and Path MTU Discovery.
+- **“Many TIME-WAIT sockets always indicate a leak.”** TIME-WAIT is normal TCP state; evaluate alongside connection volume and resource limits.
+- **“Editing routes remotely is harmless.”** A bad route can drop your management session and lock out the host.
 
-## 26. Bảo mật và quyền riêng tư khi capture
+## 26. Security and Privacy During Packet Capture
 
-Packet capture có thể chứa nội dung ứng dụng, địa chỉ nội bộ, DNS query, cookie, token hoặc dữ liệu cá nhân. Trước khi capture:
+Packet captures can contain application payloads, internal addresses, DNS queries, cookies, tokens, or personal data. Before capturing:
 
-- Chọn interface và filter hẹp nhất đáp ứng mục tiêu.
-- Chỉ capture trong khoảng thời gian cần thiết.
-- Lưu file ở vị trí có quyền truy cập hạn chế.
-- Không chia sẻ pcap công khai; kiểm tra và loại bỏ dữ liệu nhạy cảm trước khi gửi.
-- Tuân thủ quyền quản trị và chính sách giám sát mạng của tổ chức.
-- Xóa capture theo retention policy sau khi điều tra hoàn tất.
+- Pick the narrowest interface and filter that meets the diagnostic goal.
+- Capture only as long as necessary.
+- Store capture files in locations with restricted permissions.
+- Never share `.pcap` files publicly; inspect and sanitize sensitive data before sending.
+- Follow administrative authorization and organizational network monitoring policies.
+- Delete captures per retention policy once the investigation concludes.
 
-Capture trên interface có thể cần quyền root hoặc capability phù hợp như `CAP_NET_RAW`/`CAP_NET_ADMIN`, tùy công cụ và cấu hình. Không cấp quyền rộng cho người dùng hoặc container chỉ để tiện chạy tcpdump.
+Capturing on an interface typically requires `root` or capabilities like `CAP_NET_RAW`/`CAP_NET_ADMIN`, depending on tools and setup. Do not grant broad privileges to users or containers merely for `tcpdump` convenience.
 
-## 27. Bài tập tự kiểm tra
+## 27. Self-Check Exercises
 
-### Bài 1: Interface UP nhưng không truy cập được gateway
+### Exercise 1: Interface UP, Yet Gateway Unreachable
 
-`ip link` báo interface UP nhưng `ip neigh` cho gateway ở trạng thái `FAILED`. Nên kiểm tra lớp nào trước?
+`ip link` shows the interface UP, yet `ip neigh` shows the gateway as `FAILED`. Which layer should you inspect first?
 
-**Lời giải:** Kiểm tra link/carrier, VLAN, switch port, bridge và ARP/NDP trên cùng link. Interface UP ở mức administrative không chứng minh neighbor có thể được phân giải.
+**Solution:** Check link/carrier, VLAN, switch port, bridge, and ARP/NDP on that link. Administrative UP does not guarantee neighbor resolution succeeds.
 
-### Bài 2: Chọn route
+### Exercise 2: Route Selection
 
-Route table có `10.0.0.0/8`, `10.20.0.0/16` và `10.20.30.0/24`. Đích `10.20.30.45` thường khớp route nào?
+The routing table has `10.0.0.0/8`, `10.20.0.0/16`, and `10.20.30.0/24`. Which route normally matches `10.20.30.45`?
 
-**Lời giải:** Route `/24` vì longest prefix match chọn route cụ thể nhất, nếu policy routing hoặc điều kiện khác không thay đổi kết quả.
+**Solution:** The `/24` route, because longest prefix match selects the most specific prefix unless policy routing or other rules override it.
 
-### Bài 3: Ping được nhưng TCP timeout
+### Exercise 3: Ping Works, Yet TCP Times Out
 
-Host đích trả lời ICMP Echo nhưng `nc -vz host 443` timeout. Kết luận nào phù hợp?
+The destination responds to ICMP Echo, yet `nc -vz host 443` times out. What is the right conclusion?
 
-**Lời giải:** IP reachability theo ICMP có hoạt động, nhưng chưa chứng minh TCP port 443 có thể kết nối. Kiểm tra listener, firewall, NAT và đường TCP hai chiều.
+**Solution:** IP reachability via ICMP works, but that does not prove TCP port 443 is reachable. Check listeners, firewalls, NAT, and bidirectional TCP paths.
 
-### Bài 4: SYN lặp lại
+### Exercise 4: Repeated SYN
 
-Capture phía client cho thấy SYN được retransmit nhiều lần nhưng không có SYN-ACK. Nên capture thêm ở đâu?
+Client-side capture shows repeated SYN retransmissions with no SYN-ACK. Where else should you capture?
 
-**Lời giải:** Capture trên server và các điểm mạng có thể quan sát. Nếu server không thấy SYN, nghi ngờ đường đi hoặc firewall trung gian; nếu server thấy SYN nhưng không trả SYN-ACK, kiểm tra socket và firewall local.
+**Solution:** Capture on the server and accessible intermediate network points. If the server sees no SYN, suspect intermediate paths or firewalls; if the server sees SYN without returning SYN-ACK, inspect sockets and local firewalls.
 
-### Bài 5: Service chỉ bind localhost
+### Exercise 5: Service Bound to Localhost Only
 
-`ss -ltnp` cho thấy service bind `127.0.0.1:9000`. Máy khác trong LAN có thể truy cập IP LAN của host ở port 9000 không?
+`ss -ltnp` shows a service bound to `127.0.0.1:9000`. Can another host on the LAN reach port 9000 via the server's LAN IP?
 
-**Lời giải:** Thông thường không, vì socket chỉ bind loopback. Cần cấu hình bind address phù hợp và kiểm tra firewall/chính sách bảo mật.
+**Solution:** Typically no, because the socket binds only to loopback. Configure an appropriate bind address and check firewalls and security policies.
 
-### Bài 6: Packet lớn bị treo
+### Exercise 6: Large Packets Hang
 
-TCP handshake thành công nhưng truyền file lớn bị treo qua VPN. Một nguyên nhân cần kiểm tra là gì?
+TCP handshakes succeed, yet large file transfers hang over a VPN. What is one likely cause to check?
 
-**Lời giải:** Path MTU Discovery hoặc MTU tunnel. Dùng `tracepath`, capture ICMP Packet Too Big/Fragmentation Needed và kiểm tra MTU trên đường đi; cũng cần loại trừ lỗi ứng dụng khác.
+**Solution:** Path MTU Discovery or tunnel MTU. Run `tracepath`, capture ICMP Packet Too Big / Fragmentation Needed, and check path MTUs while also ruling out application bugs.
 
-## Ghi nhớ
+## Key Takeaways
 
-- Chẩn đoán mạng theo lớp: interface/link → IP/prefix → route/policy → ARP/NDP → socket → reachability → packet → ứng dụng.
-- `ip link`, `ip addr`, `ip route`, `ip rule`, `ip route get` và `ip neigh` là nhóm công cụ cơ bản để hiểu trạng thái mạng của kernel.
-- Longest prefix match chọn route cụ thể nhất; policy routing, VRF và network namespace có thể làm kết quả khác với route table `main`.
-- Neighbor table cho biết ARP/NDP đã phân giải next hop hay chưa; đích ngoài subnet thường cần MAC của gateway.
-- `ss` cho biết socket đang lắng nghe, kết nối và ở TCP state nào; socket bind loopback không nhận traffic từ LAN.
-- Ping chỉ kiểm tra ICMP; `nc` kiểm tra TCP connect; `curl` kiểm tra thêm TLS/HTTP; UDP cần kiểm tra response ở tầng ứng dụng.
-- Traceroute/tracepath giúp suy luận đường đi nhưng hop không phản hồi không nhất thiết làm rơi traffic.
-- MTU và Path MTU Discovery ảnh hưởng packet lớn; ICMP cần thiết, đặc biệt ICMPv6, không nên bị chặn tùy tiện.
-- `tcpdump` cung cấp bằng chứng packet tại điểm capture; capture hai đầu giúp xác định packet mất trước hay sau server.
-- Offload, NAT, firewall, asymmetric routing và namespace có thể làm capture khác với hình dung đơn giản về đường đi.
-- Giới hạn thời gian capture, filter hẹp và bảo vệ pcap vì packet có thể chứa dữ liệu nhạy cảm.
+- Diagnose networking by layers: interface/link → IP/prefix → route/policy → ARP/NDP → sockets → reachability → packets → application.
+- `ip link`, `ip addr`, `ip route`, `ip rule`, `ip route get`, and `ip neigh` are foundational tools for inspecting kernel network state.
+- Longest prefix match selects the most specific route; policy routing, VRFs, and network namespaces can differ from the `main` routing table.
+- Neighbor tables show whether ARP/NDP resolved next hops; off-subnet destinations require the gateway's MAC address.
+- `ss` reveals listening sockets, active connections, and TCP states; sockets bound to loopback do not accept LAN traffic.
+- `ping` tests only ICMP; `nc` tests TCP connect; `curl` tests TLS/HTTP; UDP requires inspecting application-layer replies.
+- `traceroute`/`tracepath` help infer paths, yet non-responding hops do not automatically mean packet loss.
+- MTU and Path MTU Discovery affect large packets; essential ICMP—especially ICMPv6—should not be blocked indiscriminately.
+- `tcpdump` gives packet evidence at the capture point; dual-end captures determine whether packets drop before or after the server.
+- Offloading, NAT, firewalls, asymmetric routing, and namespaces can make captures differ from simplified path assumptions.
+- Limit capture duration, narrow filters, and safeguard `.pcap` files because packets may carry sensitive data.

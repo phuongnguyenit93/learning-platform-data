@@ -1,34 +1,34 @@
-# Vòng đời chỉ mục, chất lượng kết quả và chi phí bộ nhớ trong Redis Search và Vector
+# Index Lifecycle, Result Quality, and Memory Cost in Redis Search and Vector
 
-Khi sử dụng Redis để tìm kiếm văn bản, lọc thuộc tính hoặc truy vấn vector embedding, một lệnh tìm kiếm nhanh không tự bảo đảm hệ thống **đúng kết quả, ổn định khi dữ liệu thay đổi hoặc tiết kiệm bộ nhớ**. Index có vòng đời riêng: tạo schema, nạp dữ liệu đã có, duy trì khi key thay đổi, kiểm tra độ bao phủ, nâng cấp embedding/model, chuyển phiên bản index, giám sát hiệu năng và cuối cùng là gỡ bỏ an toàn.
+When using Redis for text search, attribute filtering, or vector embedding queries, a fast search command does not by itself guarantee **accurate results, stability during data mutations, or reasonable memory consumption**. Indexes have their own lifecycle: schema design, initial ingestion of existing data, maintenance during key updates, coverage verification, embedding/model upgrades, index versioning, performance monitoring, and safe retirement.
 
-Ở tầng chất lượng, tìm kiếm từ khóa và tìm kiếm vector giải quyết những vấn đề khác nhau: một phép lọc theo `TAG` có thể chính xác về cú pháp nhưng bỏ sót sản phẩm do dữ liệu thiếu field; một truy vấn approximate nearest neighbor (**ANN**) có thể trả kết quả rất gần nhưng không phải đúng top-k toàn cục. Ở tầng tài nguyên, **giá trị gốc trong Redis** và **cấu trúc index bổ sung** đều tiêu thụ bộ nhớ, đặc biệt khi vector có nhiều chiều hoặc dùng HNSW.
+At the quality layer, keyword search and vector search solve different problems: a `TAG` filter may be syntactically valid yet miss products lacking that field; an approximate nearest neighbor (**ANN**) query may return close matches yet miss the exact global top-k. At the resource layer, both **source values in Redis** and **secondary index structures** consume memory, especially with high-dimensional vectors or HNSW.
 
-Bài thuộc chương **Tìm kiếm và vector** của mô-đun Redis, kết nối các kiến thức về String, Hash, JSON, Set, Sorted Set, Streams, cache, TTL, lưu bền, Redis Cluster, Java client và chẩn đoán hiệu năng. Ba câu hỏi xuyên suốt là:
+This lesson belongs to the **Search and Vector** chapter of the Redis module, connecting Strings, Hashes, JSON, Sets, Sorted Sets, Streams, caching, TTL, persistence, Redis Cluster, Java clients, and performance diagnostics. Three core questions run throughout:
 
-1. **Index có đủ và đúng dữ liệu đang cần tìm không?**
-2. **Kết quả có thực sự phù hợp với nhu cầu nghiệp vụ không?**
-3. **Chi phí RAM, CPU, network và vận hành của index có nằm trong ngân sách không?**
+1. **Does the index cover all and only the right data to be searched?**
+2. **Are results genuinely relevant to business needs?**
+3. **Do RAM, CPU, network, and operational costs of the index fit within budget?**
 
-> **Điều kiện triển khai:** Các lệnh `FT.CREATE`, `FT.SEARCH`, `FT.INFO` và tính năng vector cần Redis có **Search capability** hỗ trợ, chẳng hạn triển khai Redis Stack hoặc bản Redis tương ứng. Một Redis server không có chức năng Search sẽ không hiểu các lệnh `FT.`. Tên option, thuật toán vector và các trường thống kê có thể khác theo phiên bản; ví dụ bên dưới tập trung vào ngữ nghĩa nền tảng, không xem mọi tính năng đều có trên mọi bản Redis.
+> **Deployment requirement:** `FT.CREATE`, `FT.SEARCH`, `FT.INFO`, and vector search require a Redis instance with **Search capability**, such as Redis Stack or a compatible Redis distribution. A Redis server without Search will reject `FT.*` commands. Option names, vector algorithms, and statistics fields vary by version; examples below focus on foundational semantics without assuming every feature exists on every Redis build.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **document gốc**, **index**, **schema index**, **alias** và **embedding model**.
-2. Mô tả đầy đủ vòng đời: thiết kế → tạo index → index dữ liệu hiện có → cập nhật → giám sát → thay phiên bản → rollback → gỡ.
-3. Sử dụng các lệnh `FT.CREATE`, `FT.INFO`, `FT.SEARCH`, `FT.ALIASADD`, `FT.ALIASUPDATE` và `FT.DROPINDEX` trong phạm vi phù hợp.
-4. Biết vì sao thay schema hoặc đổi mô hình embedding thường cần **index mới** thay vì sửa trực tiếp toàn bộ index cũ.
-5. Đánh giá chất lượng bằng tập truy vấn và nhãn chuẩn, phân biệt **precision**, **recall**, **Recall@k**, **MRR**, **nDCG@k** và chỉ số kinh doanh.
-6. Giải thích đánh đổi giữa **FLAT** và **HNSW**, cách `DIM`, `TYPE` và tham số đồ thị ảnh hưởng RAM/latency/recall.
-7. Ước lượng bộ nhớ thô của vector và hiểu vì sao **dữ liệu gốc + chỉ mục + overhead + bộ đệm** lớn hơn phép tính thô.
-8. Thiết kế giới hạn document, index, hot query, TTL và tài nguyên để cập nhật hoặc rebuild không gây sự cố.
-9. Xác định những vấn đề riêng của Redis Cluster, Java binary vectors, xử lý độ mới dữ liệu và phân quyền tìm kiếm.
+1. Distinguish **source documents**, **indexes**, **index schemas**, **aliases**, and **embedding models**.
+2. Describe the full lifecycle: design → create index → backfill existing data → update → monitor → version switch → rollback → retire.
+3. Use `FT.CREATE`, `FT.INFO`, `FT.SEARCH`, `FT.ALIASADD`, `FT.ALIASUPDATE`, and `FT.DROPINDEX` within proper boundaries.
+4. Understand why schema or embedding model changes typically require a **new index** rather than mutating the live index in place.
+5. Evaluate quality using labeled query sets, distinguishing **precision**, **recall**, **Recall@k**, **MRR**, **nDCG@k**, and business metrics.
+6. Explain trade-offs between **FLAT** and **HNSW**, and how `DIM`, `TYPE`, and graph settings impact RAM/latency/recall.
+7. Estimate raw vector memory and understand why **source data + indexes + overhead + buffers** exceed raw calculations.
+8. Design document, index, hot-query, TTL, and resource limits so updates and rebuilds never cause outages.
+9. Identify Redis Cluster considerations, Java binary vector handling, freshness handling, and search authorization.
 
-## 2. Kiến trúc: dữ liệu gốc khác với chỉ mục tìm kiếm
+## 2. Architecture: Source Data vs. Search Indexes
 
-Ví dụ ứng dụng lưu sản phẩm:
+Suppose an application stores products:
 
 ```text
 Redis Hash / JSON documents
@@ -51,91 +51,91 @@ Redis Search index: idx:product:v1
   VECTOR:     embedding
 ```
 
-**Các key Hash/JSON là nơi chứa document được ứng dụng quản lý; index là cấu trúc tìm kiếm được xây từ các field đã khai báo.** Đối với mô hình dữ liệu này:
+**Hash/JSON keys hold application-managed documents; the index is a search structure built from declared fields.** Under this data model:
 
-- `HGETALL` hoặc `JSON.GET` đọc dữ liệu **theo một key đã biết**.
-- `FT.SEARCH` tìm những document phù hợp điều kiện từ **index**, có thể trả ID và field được yêu cầu.
-- Index chứa cấu trúc bổ sung: ánh xạ từ token/tag/giá trị số đến document, và cấu trúc vector khi cấu hình.
-- Không phải mọi field nằm trong Hash/JSON đều tự được đưa vào index; phải khai báo schema tương ứng.
-- Update/delete key được index theo cơ chế của Redis Search đang dùng, nhưng độ bao phủ và độ mới phải được **kiểm tra trong từng giai đoạn build/migration**, đặc biệt khi vừa tạo index trên dữ liệu cũ hoặc đang thay đổi schema.
+- `HGETALL` or `JSON.GET` reads data **by a known key**.
+- `FT.SEARCH` locates documents matching predicates from the **index**, returning IDs and requested fields.
+- Indexes maintain auxiliary structures: inverted mappings from tokens/tags/numbers to documents, plus vector structures when configured.
+- Not every field inside a Hash/JSON enters the index automatically; fields must be declared in the schema.
+- Key updates/deletes propagate to the index per your Redis Search implementation, yet coverage and freshness must be **verified across builds/migrations**, especially right after creating an index over legacy data or changing schemas.
 
 ```mermaid
 flowchart LR
-    Write["Ứng dụng ghi HSET / JSON.SET"] --> Data["Document nguồn<br/>Hash / JSON"]
-    Data --> Indexer["Cơ chế Search indexing"]
+    Write["App writes HSET / JSON.SET"] --> Data["Source document<br/>Hash / JSON"]
+    Data --> Indexer["Search indexing mechanism"]
     Indexer --> Text["Inverted index<br/>TEXT / TAG / NUMERIC"]
     Indexer --> Vector["Vector index<br/>FLAT / HNSW"]
     Query["FT.SEARCH"] --> Text
     Query --> Vector
-    Text --> Result["Danh sách document phù hợp"]
+    Text --> Result["Matching document list"]
     Vector --> Result
-    Result --> API["Ứng dụng kiểm tra quyền / nghiệp vụ"]
+    Result --> API["App checks permissions / business rules"]
 ```
 
-### 2.1. Index không phải nguồn dữ liệu nghiệp vụ duy nhất
+### 2.1. Indexes Are Not the Sole Business Source of Truth
 
-Nếu cần tái tạo index sau lỗi hoặc thay model embedding, ứng dụng phải biết **document gốc** và **phiên bản model** nào đã tạo vector. Tốt nhất có một nguồn đáng tin cậy cho title, category, quyền hiển thị và trạng thái sản phẩm; Redis có thể là nơi lưu document vận hành hoặc lớp cache/serving tùy kiến trúc.
+To rebuild an index after errors or when switching embedding models, the application must know the **source documents** and which **model version** generated each vector. Ideally an authoritative source maintains titles, categories, visibility, and statuses; Redis can serve as operational storage or a serving/cache layer depending on architecture.
 
-Index kết quả có thể sai dù document nguồn đúng nếu có lỗi schema, field sai kiểu, vector sai chiều hoặc quá trình rebuild chưa hoàn tất. Do đó cần đo **tính đầy đủ của index** thay vì chỉ nhìn tốc độ tìm kiếm.
+Index results can be wrong even when source documents are clean due to schema errors, wrong field types, wrong vector dimensions, or incomplete rebuilds. Measure **index completeness** rather than looking only at query speed.
 
-## 3. Các loại field và hệ quả với chi phí index
+## 3. Field Types and Index Cost Implications
 
-| Loại field | Mục tiêu truy vấn | Chi phí/đặc điểm cần cân nhắc |
+| Field Type | Query Purpose | Costs/Characteristics to Consider |
 | --- | --- | --- |
-| `TEXT` | Tìm từ khóa, thuật ngữ, so khớp văn bản | Token hóa, postings, vị trí token và khả năng scoring tùy cấu hình |
-| `TAG` | Lọc category, trạng thái, tenant, nhãn rời rạc | Cấu trúc danh sách member/doc theo tag, thường phù hợp lọc chính xác |
-| `NUMERIC` | Lọc khoảng giá, thời gian, điểm | Index giá trị để truy vấn phạm vi; có thể thêm chi phí khi sortable |
-| `GEO` | Lọc vị trí/khu vực theo tính năng Search | Index không gian và quy tắc tọa độ; khác việc dùng trực tiếp `GEOADD` |
-| `VECTOR` | Tìm lân cận gần nhất trong không gian embedding | Mỗi vector có nhiều phần tử số, có thể cần cấu trúc ANN lớn |
-| `SORTABLE` | Sắp kết quả theo một field | Thường phải duy trì dữ liệu phụ để sort, tiêu tốn thêm RAM |
+| `TEXT` | Keyword, phrase, full-text matching | Tokenization, postings, token positions, and scoring per config |
+| `TAG` | Filter categories, statuses, tenants, discrete labels | Doc/member lists per tag; well suited for exact filtering |
+| `NUMERIC` | Range filters on prices, timestamps, scores | Value indexing for range scans; extra cost when sortable |
+| `GEO` | Location/radius filters via Search | Spatial indexing and coordinate rules; distinct from `GEOADD` |
+| `VECTOR` | Nearest neighbors in embedding space | Many float elements per vector; potentially large ANN graphs |
+| `SORTABLE` | Sort results by a field | Maintains auxiliary sorting data, consuming extra RAM |
 
-**Chỉ index những field có nhu cầu tìm kiếm, lọc hoặc sắp xếp thật sự.** Một Hash có 40 field không nhất thiết cần khai báo cả 40 field trong schema Search. Trường chỉ hiển thị sau khi đã biết key có thể được đọc ở tầng ứng dụng.
+**Index only fields truly needed for searching, filtering, or sorting.** A Hash with 40 fields does not require declaring all 40 in the Search schema. Display-only fields retrieved once keys are known can be read at the application layer.
 
-### 3.1. Redis Hash hay Redis JSON làm nguồn?
+### 3.1. Redis Hash vs. Redis JSON as Source?
 
-- **Hash:** tiện cho field phẳng, số thuộc tính vừa phải, cập nhật qua `HSET`; vector thường lưu dạng blob nhị phân phù hợp với client.
-- **Redis JSON:** phù hợp document lồng nhau và JSONPath, nhưng cần JSON capability cùng Search; schema phải khai báo path/alias đúng.
-- **String chứa văn bản JSON:** không tự trở thành JSON document có thể index theo JSONPath chỉ vì nội dung là JSON.
-- **Các cấu trúc Set/ZSET/Streams:** có thể là dữ liệu nghiệp vụ bổ trợ, nhưng không tự thay schema Search trên Hash/JSON.
+- **Hash:** handy for flat fields, moderate attribute counts, updates via `HSET`; vectors usually stored as client-compatible binary blobs.
+- **Redis JSON:** suited for nested documents and JSONPaths, requiring JSON capability alongside Search; schemas must declare proper paths/aliases.
+- **String containing JSON text:** does not automatically act as a JSONPath-indexable document merely because its payload is JSON.
+- **Set/ZSET/Streams structures:** can serve complementary business logic, yet never replace Search schemas on Hash/JSON.
 
-Hai index dùng cùng bộ key Hash/JSON có thể cùng tồn tại để kiểm thử/di chuyển, nhưng **đều tiêu tốn bộ nhớ** và có thể tăng chi phí cập nhật khi document thay đổi.
+Two indexes covering the exact same Hash/JSON keys can coexist for testing/migration, yet **both consume memory** and increase write overhead on document mutations.
 
-## 4. Vòng đời index: từ xây dựng tới gỡ bỏ
+## 4. Index Lifecycle: From Build to Retirement
 
-Một quy trình có kiểm soát gồm:
+A controlled workflow includes:
 
 ```mermaid
 flowchart TD
-    Design["Thiết kế schema và ngân sách tài nguyên"] --> Build["FT.CREATE idx:v1"]
-    Build --> Backfill["Index hóa dữ liệu có sẵn<br/>và nhận cập nhật"]
-    Backfill --> Check["FT.INFO + truy vấn mẫu<br/>kiểm tra coverage/relevance"]
-    Check --> Go{"Đạt tiêu chí?"}
-    Go -->|"Chưa"| Fix["Sửa dữ liệu/schema,<br/>rebuild hoặc điều chỉnh"]
+    Design["Design schema and resource budget"] --> Build["FT.CREATE idx:v1"]
+    Build --> Backfill["Index existing data<br/>and absorb live updates"]
+    Backfill --> Check["FT.INFO + sample queries<br/>verify coverage/relevance"]
+    Check --> Go{"Meets criteria?"}
+    Go -->|"Not yet"| Fix["Fix data/schema,<br/>rebuild or tune"]
     Fix --> Check
-    Go -->|"Đạt"| Serve["Alias phục vụ API"]
-    Serve --> Monitor["Quan sát latency, recall,<br/>RAM, indexing failures"]
-    Monitor --> Upgrade{"Cần thay schema/model?"}
-    Upgrade -->|"Có"| New["Tạo idx:v2, backfill,<br/>kiểm tra trước khi switch"]
+    Go -->|"Pass"| Serve["Alias serves API"]
+    Serve --> Monitor["Monitor latency, recall,<br/>RAM, indexing failures"]
+    Monitor --> Upgrade{"Need schema/model change?"}
+    Upgrade -->|"Yes"| New["Build idx:v2, backfill,<br/>verify before switching"]
     New --> Switch["FT.ALIASUPDATE -> v2"]
     Switch --> Monitor
-    Upgrade -->|"Không"| Monitor
-    Switch --> Retire["Giữ v1 để rollback,<br/>gỡ khi an toàn"]
+    Upgrade -->|"No"| Monitor
+    Switch --> Retire["Keep v1 for rollback,<br/>drop when safe"]
 ```
 
-Các bước này không có một lệnh duy nhất thực hiện tất cả. Đặc biệt, **thời điểm `FT.CREATE` thành công không tự chứng minh đã index đủ mọi document cũ**.
+No single command performs all these steps. Crucially, **`FT.CREATE` succeeding does not prove all pre-existing documents are indexed**.
 
-### 4.1. Bốn nhóm kiểm soát quan trọng
+### 4.1. Four Critical Control Pillars
 
-1. **Correctness:** schema đúng, số lượng document và field hợp lệ, vector đúng model.
-2. **Relevance:** truy vấn đại diện trả các document đúng và đủ theo chuẩn nghiệp vụ.
-3. **Performance/capacity:** RAM còn dự trữ, CPU/latency nằm trong SLA khi query và khi cập nhật.
-4. **Operational safety:** có kế hoạch alias cutover, rollback, xóa index cũ và theo dõi lỗi.
+1. **Correctness:** accurate schema, valid document and field counts, embeddings matching model contract.
+2. **Relevance:** representative queries return accurate, complete documents per business expectations.
+3. **Performance/capacity:** RAM headroom preserved; CPU/latency within SLAs for both queries and updates.
+4. **Operational safety:** alias cutover, rollback, old index retirement, and error-tracking plans in place.
 
-## 5. Tạo một index Search và Vector mẫu
+## 5. Creating a Sample Search and Vector Index
 
-Ví dụ sử dụng index trên **Redis Hash**, một field vector thử nghiệm **4 chiều FLOAT32** để dễ nhìn cú pháp. Trong tìm kiếm ngữ nghĩa thực tế, model embedding thường có số chiều cao hơn; **vector 4 chiều trong lab không tạo ra chất lượng semantic search có ý nghĩa**.
+Example using a **Redis Hash** index with an experimental **4-dimensional FLOAT32** vector field for compact syntax. In real semantic search, embedding models use far higher dimensions; **4D vectors in a lab do not yield meaningful semantic quality**.
 
-Yêu cầu: Redis có Search hỗ trợ VECTOR HNSW.
+Prerequisite: Redis with Search supporting VECTOR HNSW.
 
 ```bash
 redis-cli FT.CREATE idx:product:v1 \
@@ -148,21 +148,21 @@ redis-cli FT.CREATE idx:product:v1 \
     embedding VECTOR HNSW 6 TYPE FLOAT32 DIM 4 DISTANCE_METRIC COSINE
 ```
 
-Ý nghĩa:
+Meaning:
 
-- `idx:product:v1` là **tên index**, khác với tên key chứa document.
-- `ON HASH` cho biết loại nguồn; `PREFIX 1 ...` giới hạn các key thuộc phạm vi index.
-- `title TEXT` hỗ trợ tìm từ khóa; `WEIGHT 2.0` góp vào cấu hình đánh trọng số khi xếp hạng văn bản.
-- `category TAG` hỗ trợ lọc theo nhãn, chẳng hạn `@category:{audio}`.
-- `price NUMERIC SORTABLE` phục vụ lọc giá và sắp theo giá, với overhead nhất định.
-- `embedding VECTOR HNSW 6 ...` khai báo vector 4 chiều, kiểu `FLOAT32`, độ đo `COSINE`.
-- Số `6` sau `HNSW` là **số argument của phần định nghĩa vector** trong ví dụ: ba cặp `TYPE/FLOAT32`, `DIM/4`, `DISTANCE_METRIC/COSINE`; **không phải số chiều hoặc tham số M**.
+- `idx:product:v1` is the **index name**, distinct from document keys.
+- `ON HASH` selects source type; `PREFIX 1 ...` scopes keys included in the index.
+- `title TEXT` enables keyword search; `WEIGHT 2.0` adjusts ranking weight.
+- `category TAG` enables label filtering, e.g., `@category:{audio}`.
+- `price NUMERIC SORTABLE` enables price range filtering and sorting, with some overhead.
+- `embedding VECTOR HNSW 6 ...` declares a 4D `FLOAT32` vector using `COSINE`.
+- `6` after `HNSW` is the **argument count of the vector definition** in this example: three pairs `TYPE/FLOAT32`, `DIM/4`, `DISTANCE_METRIC/COSINE`; **not dimensionality or parameter M**.
 
-Một cấu hình production cần lựa chọn `DIM` theo **model embedding chính xác**, không được đổi tùy tiện để khớp một input lỗi. Vector chứa 768 giá trị không thể gửi vào field được khai báo `DIM 4` và mong index hiểu đủ 768 chiều.
+Production configurations must set `DIM` from the **exact embedding model**, never altering it arbitrarily to fit broken inputs. A 768-element vector cannot be sent to a `DIM 4` field expecting all 768 dimensions to be understood.
 
-### 5.1. Tạo một vài document có field văn bản
+### 5.1. Creating Sample Documents with Text Fields
 
-Để thực hành phần TEXT/TAG/NUMERIC trước:
+To test TEXT/TAG/NUMERIC first:
 
 ```bash
 redis-cli HSET demo:search:product:1001 \
@@ -175,9 +175,9 @@ redis-cli HSET demo:search:product:1003 \
   title 'Loa Bluetooth' category audio price 790000
 ```
 
-Các Hash này chưa có `embedding`; vì vậy có thể thử **tìm kiếm văn bản/thuộc tính**, nhưng chưa thể coi chúng là dữ liệu đầy đủ để chạy vector KNN. Khi đưa vector vào, ứng dụng phải mã hóa embedding đúng kiểu và độ dài byte.
+These Hashes do not yet hold `embedding`; thus **text/attribute search** works, yet they are not ready for vector KNN queries. When adding vectors, the application must encode embeddings with exact type and byte length.
 
-### 5.2. Tìm kiếm và lọc có giới hạn kết quả
+### 5.2. Searching and Filtering with Result Limits
 
 ```bash
 redis-cli FT.SEARCH idx:product:v1 '@category:{audio}' LIMIT 0 10
@@ -185,118 +185,118 @@ redis-cli FT.SEARCH idx:product:v1 '@price:[0 800000]' LIMIT 0 10
 redis-cli FT.SEARCH idx:product:v1 '@category:{audio}' RETURN 2 title price LIMIT 0 10
 ```
 
-`FT.SEARCH` trả kết quả index, không cần đọc toàn bộ keyspace bằng `KEYS`. `LIMIT` chỉ giới hạn số **document trả về**, không tự đảm bảo server chỉ xét đúng từng ấy ứng viên khi tìm kiếm hoặc sắp xếp.
+`FT.SEARCH` returns indexed hits without scanning the whole keyspace via `KEYS`. `LIMIT` caps only **returned documents**, without guaranteeing the server evaluates only that many candidates while searching or sorting.
 
-**Lưu ý tiếng Việt:** dữ liệu ví dụ dùng chuỗi không dấu để tránh phụ thuộc cách phân tích văn bản của từng bản Search. Trong sản phẩm thật, phải đánh giá phân tách từ, Unicode, dấu tiếng Việt và cách người dùng gõ truy vấn; không mặc định một analyzer sẽ giải quyết mọi kiểu ngôn ngữ.
+**Vietnamese note:** sample data uses accent-stripped strings to avoid depending on text analyzer behaviors across Search versions. Real products must evaluate word segmentation, Unicode, diacritics, and user typing habits; never assume one analyzer handles every language.
 
-## 6. Giai đoạn build/backfill và tính đầy đủ của index
+## 6. Build/Backfill Phase and Index Completeness
 
-Khi `FT.CREATE` được gọi **sau khi các key dữ liệu đã tồn tại**, hệ thống Search phải xử lý dữ liệu ban đầu để tạo index. Tùy phiên bản và chế độ triển khai, index có thể còn đang quét/xây dựng dữ liệu khi lệnh tạo đã hoàn thành.
+When `FT.CREATE` runs **after keys already exist**, Search must process initial documents to populate the index. Depending on version and deployment mode, the index may still be scanning/building in the background after creation returns.
 
-Hãy kiểm tra:
+Inspect status:
 
 ```bash
 redis-cli FT.INFO idx:product:v1
 redis-cli FT.SEARCH idx:product:v1 '*' LIMIT 0 10
 ```
 
-Trong `FT.INFO`, hãy tìm các trường như:
+In `FT.INFO`, look for fields such as:
 
-- Số document đã được index, thường được thể hiện qua `num_docs` hoặc trường tương ứng.
-- Trạng thái index đang xây dựng và tiến độ index hóa, **nếu phiên bản cung cấp**.
-- Các số liệu lỗi index hóa, số bản ghi hoặc thống kê index.
-- Số liệu bộ nhớ cho inverted index, vector index và các cấu trúc khác khi được báo cáo.
+- Indexed document count, commonly exposed as `num_docs` or an equivalent metric.
+- Active indexing status and progress percentage, **if provided by your version**.
+- Indexing failure counts, record counts, or index statistics.
+- Memory metrics for inverted indexes, vector indexes, and related structures when reported.
 
-**Không hard-code parser dựa trên mọi trường `FT.INFO` kể trên đều tồn tại.** Tên và phạm vi số liệu khác nhau theo phiên bản/engine; cần đọc schema output thực tế của môi trường trước khi kết luận.
+**Do not hard-code parsers assuming all `FT.INFO` keys listed above exist identically.** Metric names and availability vary by version/engine; inspect actual output schemas in your environment before asserting values.
 
-### 6.1. Kiểm tra coverage bằng dữ liệu nguồn
+### 6.1. Verifying Coverage Against Source Data
 
-Giả sử có 1 triệu key sản phẩm, nhưng `FT.INFO` chỉ ghi nhận 930.000 document. Chênh lệch có thể đến từ:
+Suppose 1 million product keys exist while `FT.INFO` reports 930,000 documents. The gap can come from:
 
-- Quá trình index ban đầu chưa hoàn thành.
-- Key không khớp `PREFIX` hoặc không đúng loại `ON HASH`/`ON JSON`.
-- Field thiếu, sai kiểu hoặc không phù hợp schema.
-- Document bị xóa/hết TTL trong lúc build.
-- Lỗi ghi/index do dữ liệu, năng lực tài nguyên hoặc phiên bản triển khai.
-- Cách đếm dữ liệu nguồn khác phạm vi mà index được thiết kế bao phủ.
+- Initial indexing is still running.
+- Keys fail to match `PREFIX` or `ON HASH`/`ON JSON` type.
+- Fields are missing, mistyped, or schema-invalid.
+- Documents expired via TTL or were deleted mid-build.
+- Write/indexing errors caused by data, resource limits, or deployment constraints.
+- Source counts cover a broader scope than the index's intended filter.
 
-Không mặc định mọi chênh lệch là lỗi. Nếu nghiệp vụ chỉ index sản phẩm `status=active` nhưng nguồn đếm cả sản phẩm đã ẩn, số lượng hợp lệ sẽ khác. Tiêu chí coverage phải dùng **cùng phạm vi và cùng quy tắc lọc**.
+Never automatically treat every discrepancy as a bug. If business logic indexes only `status=active` products while source counts include hidden ones, valid totals differ. Coverage checks must use **identical scopes and filter rules**.
 
-### 6.2. Tránh quét keyspace bằng `KEYS *` trong production
+### 6.2. Avoid Scanning Keyspaces with `KEYS *` in Production
 
-Để kiểm kê, nên dùng cơ chế kiểm tra theo batch, nguồn dữ liệu gốc có thống kê riêng hoặc `SCAN` đúng cách nếu thực sự cần kiểm tra key Redis. `KEYS *` có thể chặn hoặc làm tăng độ trễ trên keyspace lớn; việc nó liệt kê key **không kiểm tra trực tiếp được tất cả lỗi index**.
+For audits, use batched verification, authoritative source counters, or properly bounded `SCAN` if Redis keys must be inspected directly. `KEYS *` can block or spike latency on large keyspaces; merely listing keys **cannot catch field-level indexing failures**.
 
-### 6.3. Khi dữ liệu thay đổi trong lúc build
+### 6.3. When Data Mutates During Index Builds
 
-Một hệ thống ghi sản phẩm liên tục có thể thay title/category/embedding trong khi index mới đang được xây:
+A system continuously writing products may alter titles/categories/embeddings while a new index is building:
 
-1. Đảm bảo source document có bản ghi/version nhất quán.
-2. Quan sát tiến độ index và số lỗi index hóa.
-3. Dùng tập truy vấn cố định để kiểm tra những bản ghi vừa thêm/cập nhật/xóa.
-4. Nếu có job sinh embedding bất đồng bộ, theo dõi độ trễ từ bản ghi mới tới lúc embedding được index.
-5. Chỉ cutover khi mức thiếu và độ trễ nằm trong chính sách nghiệp vụ.
+1. Ensure source documents carry consistent versions/revisions.
+2. Monitor indexing progress and error counts.
+3. Run a fixed test query suite covering recently added/updated/deleted records.
+4. For async embedding jobs, track lag from source write to vector indexing.
+5. Cut over only when gaps and lag fall within business SLAs.
 
-Index có thể trả kết quả **đúng về mặt cú pháp nhưng cũ về mặt nghiệp vụ** nếu pipeline embedding chưa xử lý xong hoặc document nguồn không được cập nhật kịp.
+An index can return **syntactically valid yet business-stale results** if the embedding pipeline falls behind or source documents fail to update promptly.
 
-## 7. Giữ index đồng bộ khi document thay đổi
+## 7. Keeping Indexes Synchronized on Document Changes
 
-Khi ứng dụng gọi `HSET` hoặc `JSON.SET` để thay field đang được index, Search sẽ cập nhật cấu trúc index tương ứng theo cơ chế của bản triển khai. Điều này không miễn phí: update nhiều field hoặc thay embedding có thể làm phát sinh **index maintenance**.
+When applications call `HSET` or `JSON.SET` on indexed fields, Search updates index structures per the deployment's engine. This is not free: updating many fields or rewriting embeddings triggers **index maintenance**.
 
-| Thay đổi dữ liệu | Cấu trúc thường chịu tác động | Câu hỏi kiểm chứng |
+| Data Change | Typically Affected Structures | Verification Question |
 | --- | --- | --- |
-| Sửa `title` | Token và postings TEXT | Term cũ có hết match? Term mới có xuất hiện? |
-| Sửa `category` | TAG index | Truy vấn tag cũ có còn trả ID? |
-| Sửa `price` | NUMERIC và thông tin SORTABLE | Filter/sort có cập nhật đúng không? |
-| Thay `embedding` | Vector index | Vector cũ có được thay bằng vector mới và retrievable không? |
-| Xóa/hết hạn key | Index document ID và các postings liên quan | Document có biến mất khỏi kết quả Search không? |
-| Thay field không được index | Document nguồn thay nhưng index query không cần field mới | Có cần index field mới hay chỉ hiển thị qua lookup? |
+| Edit `title` | TEXT tokens and postings | Did old terms stop matching? Do new terms appear? |
+| Edit `category` | TAG index | Do queries for the old tag still return the ID? |
+| Edit `price` | NUMERIC and SORTABLE data | Do filters/sorts reflect the new value? |
+| Replace `embedding` | Vector index | Did the new vector replace the old one and become retrievable? |
+| Delete/expire key | Document ID and related postings | Did the document vanish from Search results? |
+| Edit unindexed field | Source doc changes, query unaffected | Should this field be indexed or read via lookup? |
 
-**Hot update** có thể tốn chi phí hơn dự kiến: nếu một document vector được cập nhật rất thường xuyên, công việc duy trì cấu trúc ANN có thể cạnh tranh CPU với truy vấn tìm kiếm. Nên hạn chế cập nhật embedding khi **nội dung thực sự thay đổi**, hoặc tách các field trạng thái biến động nhanh khỏi document vector nếu quy tắc đồng bộ cho phép.
+**Hot updates** can cost more than expected: if a document's vector mutates constantly, ANN graph maintenance competes for CPU against search queries. Avoid recomputing/writing embeddings unless **semantic content actually changed**, or separate fast-mutating status fields from vector documents where sync rules permit.
 
-### 7.1. Idempotency và thứ tự sự kiện cập nhật
+### 7.1. Idempotency and Out-of-Order Update Events
 
-Một job tạo embedding có thể hoàn thành không theo thứ tự:
+An async embedding job can finish out of order:
 
 ```text
-Version 10: mô tả sản phẩm cũ -> embedding A
-Version 11: mô tả sản phẩm mới -> embedding B
+Version 10: old product description -> embedding A
+Version 11: new product description -> embedding B
 
-Job B hoàn thành trước, đã ghi vector B.
-Job A hoàn thành sau và ghi đè vector A.
-Kết quả: title mới nhưng embedding cũ.
+Job B finishes first and writes vector B.
+Job A finishes later and overwrites with vector A.
+Result: new title paired with stale embedding.
 ```
 
-Không nên chỉ dùng `HSET embedding ...` từ worker bất đồng bộ mà không có version. Cần quy ước **embedding_version**, **source_content_hash** hoặc **document_version**, và một bước ghi có điều kiện nếu phải bảo đảm vector khớp nội dung mới nhất.
+Never let async workers blindly issue `HSET embedding ...` without version checks. Track **`embedding_version`**, **`source_content_hash`**, or **`document_version`**, and apply conditional writes if vectors must strictly match the latest content.
 
-Vì một pipeline thường trải qua nguồn ngoài Redis, tạo embedding, rồi cập nhật index, **transaction Redis đơn thuần không bao phủ toàn bộ các giai đoạn bên ngoài**.
+Because pipelines typically span external databases, embedding services, and Redis index updates, **Redis transactions alone cannot cover external pipeline stages**.
 
-## 8. Thay schema hoặc đổi model: tạo index mới và chuyển alias
+## 8. Schema or Model Changes: Build New Index and Switch Alias
 
-Đổi `DIM`, `TYPE`, `DISTANCE_METRIC`, thuật toán FLAT/HNSW hoặc cách tokenize có thể làm thay đổi ý nghĩa của cả index. Thay model embedding thường còn đòi hỏi **sinh lại toàn bộ vector**; chỉ đổi schema mà tái sử dụng vector cũ không tạo ra không gian ngữ nghĩa mới.
+Changing `DIM`, `TYPE`, `DISTANCE_METRIC`, FLAT/HNSW algorithms, or tokenizers can alter the meaning of an entire index. Switching embedding models usually requires **regenerating every vector**; merely altering schema while reusing old vectors does not create the new semantic space.
 
-Một cách triển khai ít rủi ro hơn là **version hóa index**:
+A lower-risk deployment strategy is **index versioning**:
 
 ```text
-idx:product:v1   -> đang phục vụ
-idx:product:v2   -> đang xây/kiểm thử
+idx:product:v1   -> currently serving
+idx:product:v2   -> building/testing
 
-Alias ổn định:
+Stable alias:
 product:search:active -> idx:product:v1
-                       -> idx:product:v2 khi được nghiệm thu
+                       -> idx:product:v2 once accepted
 ```
 
-### 8.1. Tạo alias phục vụ truy vấn
+### 8.1. Creating a Query Alias
 
 ```bash
 redis-cli FT.ALIASADD product:search:active idx:product:v1
 redis-cli FT.SEARCH product:search:active '@category:{audio}' LIMIT 0 10
 ```
 
-Alias là tên logic được ứng dụng dùng để tìm kiếm. Nếu alias đã tồn tại, `FT.ALIASADD` không phải cách tự ghi đè; cần quản lý vòng đời alias theo quy tắc của bản Redis đang dùng.
+An alias is the logical name queried by the application. If the alias already exists, `FT.ALIASADD` does not overwrite it automatically; manage alias lifecycles according to your Redis version's rules.
 
-### 8.2. Xây `v2` song song
+### 8.2. Building `v2` in Parallel
 
-Trong lab, để minh họa thay trọng số của title mà **chưa đổi embedding DIM/model**, có thể tạo index mới đọc **cùng tập key nguồn**:
+In the lab, to illustrate adjusting title weight **without changing embedding DIM/model**, create a new index reading **the exact same source keys**:
 
 ```bash
 redis-cli FT.CREATE idx:product:v2 \
@@ -309,154 +309,154 @@ redis-cli FT.CREATE idx:product:v2 \
     embedding VECTOR HNSW 6 TYPE FLOAT32 DIM 4 DISTANCE_METRIC COSINE
 ```
 
-Trong thời gian hai index tồn tại, Redis có thể phải duy trì **hai bộ cấu trúc index** trên cùng document. Bộ nhớ Search và chi phí update có thể tăng; đừng dựng index thứ hai trên môi trường gần hết RAM mà chưa tính toán headroom.
+While both indexes coexist, Redis maintains **two sets of index structures** over the same documents. Search memory and write costs rise; never spin up a second index when RAM is near capacity without verifying headroom.
 
-Nếu đổi **model embedding hoặc số chiều**, một chiến lược an toàn hơn có thể là thêm field vector version mới (`embedding_v2`), hoặc tạo một tập key/namespace mới, xây lại v2 đầy đủ rồi mới chuyển alias. **Không thể suy ra phép reindex tự tạo embedding mới** từ văn bản; công việc đó thuộc embedding pipeline.
+If changing **embedding model or dimensionality**, a safer approach is adding a new versioned vector field (`embedding_v2`) or creating a new key namespace/set, completing v2 backfills, and only then switching aliases. **Reindexing does not generate new embeddings automatically** from text; that belongs to the embedding pipeline.
 
-### 8.3. Kiểm thử trước cutover
+### 8.3. Pre-Cutover Verification
 
-Chỉ chuyển khi đáp ứng những điều kiện đã định nghĩa:
+Switch only after defined criteria pass:
 
-- Coverage/indexing hoàn tất theo phiên bản và phạm vi dữ liệu.
-- Số lỗi index hóa hoặc document thiếu nằm trong ngưỡng.
-- Chất lượng text/vector/hybrid của v2 đạt mức so với baseline v1.
-- p95/p99 query latency và thời gian index update đạt SLA.
-- Memory/CPU/replica lag nằm trong ngân sách, kể cả khi v1 và v2 cùng tồn tại.
-- Có thao tác rollback rõ ràng và giới hạn thời gian giữ v1.
+- Coverage/indexing completed per version and data scope.
+- Indexing failure counts and missing docs fall within thresholds.
+- v2 text/vector/hybrid quality meets or beats v1 baseline.
+- p95/p99 query latency and index update times meet SLAs.
+- Memory/CPU/replica lag stay within budget even while v1 and v2 coexist.
+- Clear rollback steps and bounded v1 retention window exist.
 
-### 8.4. Chuyển alias và rollback
+### 8.4. Switching Alias and Rollback
 
 ```bash
 redis-cli FT.ALIASUPDATE product:search:active idx:product:v2
 redis-cli FT.SEARCH product:search:active '@category:{audio}' LIMIT 0 10
 ```
 
-`FT.ALIASUPDATE` thay đích alias bằng một lệnh quản trị. Đây là cách giảm thay đổi phía API (chỉ truy vấn alias), nhưng không tự là một giao dịch phát hành ứng dụng xuyên hệ thống; các request đã bắt đầu trước thời điểm chuyển có thể có hành vi theo index cũ/tùy cơ chế thực thi.
+`FT.ALIASUPDATE` redirects the alias in one admin command. This minimizes API changes (code only queries the alias), yet does not form a cross-system atomic release transaction; requests started before the switch may execute against the previous index depending on runtime internals.
 
-Nếu phát hiện vấn đề:
+If issues appear:
 
 ```bash
 redis-cli FT.ALIASUPDATE product:search:active idx:product:v1
 ```
 
-Rollback alias chỉ an toàn nếu **v1 vẫn còn khả dụng** và dữ liệu/embedding tương thích với v1. Khi đã xóa index v1 hoặc bỏ field vector cũ, thao tác alias không thể tự khôi phục tính đúng đắn.
+Alias rollback is safe only if **v1 remains intact** and underlying data/embeddings stay compatible with v1. Once v1 or old vector fields are deleted, switching aliases back cannot restore correctness.
 
-### 8.5. Gỡ index cũ, tránh xóa document nguồn
+### 8.5. Retiring the Old Index Without Deleting Source Documents
 
-Sau thời gian quan sát và khi không còn cần rollback:
+After observation, when rollback is no longer needed:
 
 ```bash
 redis-cli FT.DROPINDEX idx:product:v1
 ```
 
-**Không thêm `DD` vào lệnh trên nếu muốn giữ các Hash/JSON nguồn.** Trên các phiên bản Search hỗ trợ, `FT.DROPINDEX index DD` là thao tác **xóa cả document được index**, có thể phá dữ liệu đang được index khác dùng chung hoặc làm mất nguồn phục vụ ứng dụng. Đây là thao tác phá hủy dữ liệu, cần kiểm soát độc lập.
+**Never append `DD` to the command above if preserving source Hashes/JSONs.** On supporting Search builds, `FT.DROPINDEX index DD` **deletes indexed documents too**, potentially breaking other indexes sharing those keys or wiping application data. This is a destructive data operation requiring separate approval.
 
-Không dọn index cũ cho đến khi xác định:
+Do not drop the old index until confirming:
 
-1. Alias đã trỏ tới index mới và không còn client dùng tên index cũ.
-2. Khả năng rollback đã được thay bằng kế hoạch phục hồi khác hoặc hết thời gian giữ.
-3. Không có workload đang cần document/index cũ.
-4. Bộ nhớ thực tế sẽ được giải phóng theo kỳ vọng sau khi drop và quá trình allocator xử lý.
+1. The alias points to the new index and no clients still query the old physical name.
+2. Rollback guarantees are either superseded by backup/recovery plans or past retention window.
+3. No workload relies on the old index/documents.
+4. Memory will actually reclaim as expected after dropping and allocator cleanup.
 
-## 9. Chất lượng kết quả văn bản: đúng từ chưa chắc đúng ý
+## 9. Text Result Quality: Matching Words Doesn't Guarantee Intent
 
-Search văn bản có thể dùng tokenization, stemming, stopwords, field weight và các quy tắc scoring khác nhau theo phiên bản/cấu hình. Ví dụ cùng truy vấn **“tai nghe chống ồn”** nhưng nội dung sản phẩm có thể viết:
+Text search relies on tokenization, stemming, stopwords, field weights, and version-specific scoring rules. For instance, a query **"tai nghe chống ồn"** might match products phrased as:
 
-- “Tai nghe khử tiếng ồn”
-- “Headphone ANC”
-- “Tai nghe không dây”
-- “Ốp tai chống ồn cho công trường”
+- "Tai nghe khử tiếng ồn"
+- "Headphone ANC"
+- "Tai nghe không dây"
+- "Ốp tai chống ồn cho công trường"
 
-Không thể đánh giá chất lượng chỉ bằng “lệnh có trả kết quả hay không”. Cần định nghĩa thế nào là **phù hợp** với ý định người dùng.
+Quality cannot be judged merely by "did the command return non-empty results." Define what **relevant** means for user intent.
 
-### 9.1. Các nguồn lỗi relevance phổ biến
+### 9.1. Common Sources of Relevance Bugs
 
-| Triệu chứng | Nguyên nhân có thể | Hướng kiểm tra |
+| Symptom | Possible Cause | How to Check |
 | --- | --- | --- |
-| Không tìm được tên sản phẩm có dấu | Analyzer/tokenization hoặc quy tắc chuẩn hóa khác mong đợi | Kiểm thử có dấu/không dấu, Unicode NFC |
-| Tìm tên hãng trả kết quả không liên quan | Trọng số field và ranking không phù hợp | So sánh query theo title/brand/tag |
-| Từ đồng nghĩa không match | Không có synonyms hoặc pipeline tiền xử lý | Thiết kế mở rộng truy vấn có kiểm soát |
-| Kết quả sai tenant | Thiếu filter hoặc field tenant chưa được index đúng | Bảo đảm kiểm tra quyền ở backend, không chỉ Search filter |
-| Document mới không xuất hiện | Index chưa xong, field thiếu hoặc nguồn chưa cập nhật | FT.INFO, key lookup, indexing errors |
-| Bản ghi cũ vẫn xuất hiện | TTL/delete/update chưa được phản ánh hoặc cache API còn cũ | Kiểm tra nguồn, index và cache |
-| Có keyword nhưng kết quả không hữu ích | Lexical match không hiểu ngữ nghĩa | Cân nhắc semantic search/hybrid hoặc reranking |
+| Fails to find accented product names | Analyzer/tokenization or normalization mismatch | Test accented/unaccented, Unicode NFC |
+| Brand search returns unrelated items | Poor field weights and ranking | Compare queries on title/brand/tag |
+| Synonyms fail to match | Missing synonym handling or preprocessing | Design controlled query expansion |
+| Cross-tenant results | Missing filter or unindexed tenant field | Enforce backend authorization, not just Search filters |
+| New documents missing | Indexing incomplete, missing fields, stale source | FT.INFO, key lookups, indexing errors |
+| Deleted/old items still appear | TTL/delete/update lag or stale app cache | Inspect source, index, and cache |
+| Keyword matches yet results unhelpful | Lexical matching misses semantics | Consider semantic/hybrid search or reranking |
 
-Với tiếng Việt, nên có **bộ truy vấn đại diện** gồm từ ghép, tên riêng, lỗi chính tả, từ vay mượn, không dấu/có dấu và biến thể miền nghiệp vụ. Không giả định mọi khả năng tách từ hoặc normalize đều được Redis Search hỗ trợ như nhau qua các bản phát hành.
+For Vietnamese, curate a **representative query set** covering compound words, proper names, typos, loanwords, unaccented/accented variants, and domain phrasing. Never assume word segmentation or normalization works uniformly across Redis Search releases.
 
-### 9.2. Tìm kiếm đúng không đồng nghĩa đủ điều kiện nghiệp vụ
+### 9.2. Search Relevance Does Not Equal Business Eligibility
 
-Một sản phẩm có thể hợp ngữ nghĩa nhưng hết hàng, bị ẩn hoặc không được phép hiển thị cho người dùng. Xếp hạng relevance và **lọc quyền/trạng thái** là hai lớp riêng:
+A product may match semantically yet be out of stock, hidden, or unauthorized for that user. Relevance ranking and **permission/eligibility filtering** are distinct layers:
 
 ```text
-Tìm ứng viên (keyword/vector/hybrid)
-      -> lọc điều kiện nghiệp vụ và phân quyền
-      -> sắp xếp/rerank theo mục tiêu
-      -> trả danh sách phù hợp
+Retrieve candidates (keyword/vector/hybrid)
+      -> filter business eligibility and authorization
+      -> rank/rerank by objective
+      -> return qualified list
 ```
 
-Nếu lọc sau khi chỉ lấy một top-k rất nhỏ, danh sách cuối có thể thiếu kết quả dù index còn nhiều document hợp lệ. Nên đẩy filter an toàn vào truy vấn khi có thể và đo chất lượng **sau toàn bộ pipeline**, không chỉ đầu ra ANN.
+Filtering after fetching a tiny top-k can starve the final list even when plenty of valid documents exist deeper down. Push safe filters into the query where possible and measure **end-to-end pipeline quality**, not raw ANN output alone.
 
-## 10. Chất lượng vector: embedding, khoảng cách và ANN
+## 10. Vector Quality: Embeddings, Distances, and ANN
 
-Một embedding là dãy số được model tạo từ văn bản, hình ảnh hoặc dữ liệu khác. Ví dụ:
+An embedding is a numeric sequence generated by a model from text, images, or other inputs. Example:
 
 ```text
-Sản phẩm A -> [ 0.12, -0.25, 0.31, ... ]
-Sản phẩm B -> [ 0.14, -0.21, 0.34, ... ]
-Query      -> [ 0.13, -0.20, 0.33, ... ]
+Product A -> [ 0.12, -0.25, 0.31, ... ]
+Product B -> [ 0.14, -0.21, 0.34, ... ]
+Query     -> [ 0.13, -0.20, 0.33, ... ]
 ```
 
-Để tìm kết quả đúng ý nghĩa, cần **cùng không gian embedding** và cùng quy trình xử lý:
+Meaningful retrieval requires **the same embedding space** and consistent processing:
 
-- Cùng model hoặc các model đã được thiết kế tương thích.
-- Cùng số chiều `DIM`.
-- Cùng thứ tự phần tử và định dạng số nhị phân.
-- Quy tắc chuẩn hóa/phép đo tương thích với model.
-- Version embedding rõ ràng khi thay model.
-- Phân biệt văn bản mà model được huấn luyện để biểu diễn với metadata có ý nghĩa nghiệp vụ.
+- Same model or explicitly compatible models.
+- Same dimensionality `DIM`.
+- Same element order and binary numeric format.
+- Model-compatible normalization and distance metric.
+- Explicit embedding versioning across model changes.
+- Distinguishing text the model encodes from structured business metadata.
 
-**Hai vector cùng chiều không có nghĩa có thể so sánh ngữ nghĩa khi đến từ hai model khác nhau.**
+**Two vectors of equal dimensionality cannot be semantically compared if produced by different models.**
 
-### 10.1. Ba độ đo phổ biến
+### 10.1. Three Common Distance Metrics
 
-| Metric | Diễn giải khái quát | Lưu ý |
+| Metric | General Interpretation | Notes |
 | --- | --- | --- |
-| `L2` | Khoảng cách Euclid trong không gian vector | Bị ảnh hưởng bởi độ lớn vector |
-| `COSINE` | Dựa trên góc/tương đồng hướng vector | Quy tắc normalize nên phù hợp model; tránh vector 0 không hợp lệ |
-| `IP` | Tích vô hướng (inner product) | Có thể nhạy với chuẩn độ lớn của vector |
+| `L2` | Euclidean distance in vector space | Sensitive to vector magnitude |
+| `COSINE` | Directional/angular similarity | Normalization rules should match model; avoid invalid zero vectors |
+| `IP` | Inner product | Sensitive to vector magnitude/norm |
 
-**Distance nhỏ hơn** thường được ưu tiên khi Redis trả một field khoảng cách trong truy vấn KNN, nhưng cách tính và chiều diễn giải phụ thuộc metric. Đừng trộn trực tiếp **score text**, **cosine distance**, **L2 distance** và **business score** như thể chúng cùng đơn vị.
+**Smaller distance** is usually preferred when Redis returns a distance field in KNN queries, yet exact formulas and semantics depend on metric. Never directly mix **text scores**, **cosine distance**, **L2 distance**, and **business boosts** as if they shared units.
 
-### 10.2. FLAT và HNSW: đúng top-k và gần đúng top-k
+### 10.2. FLAT vs. HNSW: Exact Top-k vs. Approximate Top-k
 
-- **FLAT**: thường quét/so sánh vector trong tập ứng viên tương ứng để trả những lân cận gần nhất theo metric; ít phức tạp index hơn nhưng truy vấn có thể tốn CPU khi số vector lớn.
-- **HNSW**: xây đồ thị lân cận đa tầng để tìm **approximate nearest neighbors**, đánh đổi thêm bộ nhớ/thời gian xây index lấy truy vấn nhanh hơn trên tập lớn.
-- Với cùng query, HNSW có thể **không tìm đủ những láng giềng chính xác nhất**. Truy vấn có vẻ nhanh không đồng nghĩa Recall@k đạt yêu cầu.
+- **FLAT**: compares vectors in the candidate set to return exact nearest neighbors per metric; simpler index with higher CPU cost at large vector counts.
+- **HNSW**: builds a multi-layer proximity graph for **approximate nearest neighbors**, trading extra memory and build cost for faster large-scale queries.
+- On the exact same query, HNSW can **miss true nearest neighbors**. Fast queries do not imply Recall@k meets targets.
 
-Khi đọc tài liệu bản Redis đang triển khai, hãy kiểm tra các tham số HNSW như **`M`**, **`EF_CONSTRUCTION`**, **`EF_RUNTIME`** và cách chúng ảnh hưởng graph, thời gian build, RAM, recall và latency. Không sao chép một bộ tham số “tối ưu” cho mọi dữ liệu.
+When reading docs for your deployed Redis version, check HNSW parameters such as **`M`**, **`EF_CONSTRUCTION`**, and **`EF_RUNTIME`** and how they affect graphs, build times, RAM, recall, and latency. Never copy one "optimal" parameter set blindly across datasets.
 
-### 10.3. Các đánh đổi quan trọng của HNSW
+### 10.3. Key HNSW Trade-offs
 
-| Thay đổi | Tác động có thể xảy ra | Cần đo |
+| Change | Potential Impact | What to Measure |
 | --- | --- | --- |
-| Tăng `M` | Nhiều kết nối đồ thị hơn, thường tăng RAM và khả năng tìm lân cận | Memory/vector, build time, recall |
-| Tăng `EF_CONSTRUCTION` | Tăng công việc khi xây đồ thị, có thể cải thiện chất lượng cấu trúc | Thời gian/CPU build và recall |
-| Tăng `EF_RUNTIME` | Quét nhiều ứng viên hơn khi query, thường tăng recall và latency | Recall@k vs p95/p99 |
-| Tăng `K` | Trả nhiều láng giềng hơn | Response, CPU, rerank cost |
-| Tăng `DIM` | Mỗi vector có nhiều giá trị số hơn | RAM, network, CPU và chất lượng thật |
-| Chuyển FLAT → HNSW | Có thể giảm latency query lớn nhưng thêm graph overhead | TCO và chất lượng sau filter |
+| Increase `M` | More graph links; usually higher RAM and better neighbor connectivity | Memory/vector, build time, recall |
+| Increase `EF_CONSTRUCTION` | More graph-building work; potential structural quality gain | Build time/CPU and recall |
+| Increase `EF_RUNTIME` | Scans more candidates at query time; higher recall and latency | Recall@k vs. p95/p99 |
+| Increase `K` | Returns more neighbors | Response size, CPU, rerank cost |
+| Increase `DIM` | More floats per vector | RAM, network, CPU, and real quality |
+| Switch FLAT → HNSW | Lower large-scale query latency, adds graph overhead | TCO and post-filter quality |
 
-Độ lớn của mỗi tác động phụ thuộc dữ liệu. Dataset 10.000 vector và dataset 20 triệu vector có quyết định kiến trúc khác nhau.
+Impact magnitude depends on data. A 10,000-vector dataset and a 20-million-vector dataset dictate very different architectures.
 
-## 11. Truy vấn hybrid: lọc thuộc tính và tìm vector gần nhất
+## 11. Hybrid Queries: Filtering Attributes and Finding Nearest Vectors
 
-Một hệ thống thương mại thường cần truy vấn:
+Commercial systems often need queries like:
 
-> Tìm ba sản phẩm gần nhất về ý nghĩa so với câu hỏi, **nhưng chỉ trong category=audio và còn khả dụng**.
+> Find the three most semantically similar products to the question, **restricted to category=audio and currently available**.
 
-Đây là **hybrid retrieval**: kết hợp điều kiện structured/lexical với KNN. Redis Search hỗ trợ dạng truy vấn vector KNN theo dialect thích hợp của phiên bản.
+This is **hybrid retrieval**: combining structured/lexical predicates with KNN. Redis Search supports vector KNN queries under compatible dialects.
 
-Mẫu khái niệm:
+Conceptual template:
 
 ```text
 FT.SEARCH idx:product:v1
@@ -466,22 +466,22 @@ FT.SEARCH idx:product:v1
   DIALECT 2
 ```
 
-Dòng trên là **mẫu giải thích giao thức, không thể copy thẳng vào shell**: `<raw-FLOAT32-vector-bytes>` phải được client truyền thành **blob nhị phân** có đúng số chiều, đúng kiểu và đúng byte order. Việc truyền chuỗi `"[0.1,0.2,...]"` vào field được khai báo binary FLOAT32 không tự trở thành vector hợp lệ.
+This is a **protocol illustration template, not copy-pasteable into a shell**: `<raw-FLOAT32-vector-bytes>` must be passed by a client as a **binary blob** matching exact dimension, type, and byte order. Passing text `"[0.1,0.2,...]"` to a binary FLOAT32 field does not create a valid vector.
 
-Ví dụ lab ở mục 5 chỉ ghi field văn bản, **chưa nạp blob embedding**; phải nạp vector tương thích trước khi mong KNN trả kết quả.
+Section 5's lab only populated text fields **without loading embedding blobs**; compatible vectors must be ingested before expecting KNN matches.
 
-### 11.1. Filter trước hay sau khi tìm KNN?
+### 11.1. Filter Before or After KNN?
 
-Có hai ý tưởng thiết kế:
+Two design approaches:
 
-1. **Lọc trong truy vấn Search** theo category/tenant/status có thể giúp engine giới hạn tập ứng viên tùy cách tối ưu hóa.
-2. **Lấy KNN toàn bộ rồi lọc ở Java** đơn giản về ý tưởng, nhưng có thể thiếu kết quả hợp lệ: nếu top-3 toàn bộ đều thuộc category khác, Java trả rỗng dù có rất nhiều sản phẩm audio ở rank kế tiếp.
+1. **Filtering inside the Search query** by category/tenant/status lets the engine narrow candidates via supported optimizer paths.
+2. **Fetching global KNN then filtering in Java** is simple conceptually yet risks losing valid hits: if all global top-3 belong to another category, Java returns empty even when valid audio items sit right below.
 
-Hiệu quả thực tế của query hybrid còn phụ thuộc engine, độ chọn lọc của filter, kiểu vector index và chiến lược truy vấn. Khi filter rất chọn lọc hoặc chỉ có rất ít document hợp lệ, đừng mặc định HNSW luôn nhanh/đủ recall như trên tập đầy đủ.
+Actual hybrid query efficiency depends on engine, filter selectivity, vector index type, and query strategy. Under very selective filters or tiny valid subsets, do not assume HNSW is automatically as fast or high-recall as on the unfiltered set.
 
-### 11.2. Kết hợp điểm text và vector phải có quy tắc
+### 11.2. Combining Text and Vector Scores Requires Rules
 
-Một kết quả có thể có:
+A hit may carry:
 
 ```text
 textScore = 7.3
@@ -489,62 +489,62 @@ vectorDistance = 0.18
 businessBoost = 1.2
 ```
 
-Không nên cộng trực tiếp ba số nếu không định nghĩa chúng cùng ý nghĩa và thang đo. Những cách kết hợp phổ biến:
+Never sum these three numbers directly without normalizing them onto compatible scales and meanings. Common combination patterns:
 
-- Dùng **hard filter** cho quyền/trạng thái, rồi vector KNN trong tập hợp lệ.
-- Truy vấn lexical và vector riêng, rồi kết hợp thứ tự bằng **rank fusion** (ví dụ Reciprocal Rank Fusion).
-- Chuẩn hóa score khi có cơ sở thống kê và dùng weighted combination.
-- Dùng reranker chuyên biệt cho top ứng viên, có giới hạn latency/chi phí.
+- Apply **hard filters** for permissions/status, then vector KNN within valid docs.
+- Run lexical and vector queries separately and combine ranks via **rank fusion** (e.g., Reciprocal Rank Fusion).
+- Statistically normalize scores and apply weighted combinations.
+- Run a dedicated reranker over top candidates with strict latency/cost caps.
 
-Phải đo chất lượng trên bộ truy vấn thật; một công thức nhìn hợp lý trên một câu hỏi có thể giảm chất lượng cho những câu hỏi khác.
+Measure quality on real queries; a formula that looks clean on one query can hurt accuracy on others.
 
-## 12. Chất lượng kết quả được đo bằng gì?
+## 12. How Is Result Quality Measured?
 
-### 12.1. Tạo tập đánh giá có nhãn
+### 12.1. Curating a Labeled Evaluation Set
 
-Một bộ evaluation nên gồm:
+An evaluation suite should include:
 
-- Câu hỏi/ngữ cảnh thật, có độ dài, ngôn ngữ và ý định đa dạng.
-- ID document được xem là đúng hoặc mức độ phù hợp theo thang điểm.
-- Trường hợp **không có đáp án hợp lệ**, dữ liệu cũ, từ đồng nghĩa, lỗi chính tả.
-- Trường hợp có filter, tenant, tình trạng hết hàng hoặc quyền truy cập.
-- Truy vấn khó: long-tail, hai sản phẩm gần nghĩa nhưng khác mục đích.
-- Version của corpus và embedding model để đo có thể tái lập.
+- Real questions/contexts spanning varied lengths, languages, and intents.
+- Ground-truth document IDs or graded relevance labels.
+- **Zero-valid-answer** cases, stale items, synonyms, and typos.
+- Cases exercising filters, tenants, out-of-stock states, and access controls.
+- Hard queries: long-tail phrasing, semantically similar items serving different purposes.
+- Pinned corpus and embedding model versions for reproducibility.
 
-Không chỉ chọn vài ví dụ mà index mới vốn làm tốt. Cần tách tập phát triển/thử nghiệm khỏi tập nghiệm thu để tránh tối ưu quá mức theo một bộ câu hỏi.
+Never cherry-pick examples where the new index shines. Separate development/tuning sets from held-out acceptance sets to avoid overfitting.
 
-### 12.2. Các metric chính
+### 12.2. Core Metrics
 
-| Metric | Câu hỏi trả lời | Giới hạn |
+| Metric | Question Answered | Limitation |
 | --- | --- | --- |
-| **Precision@k** | Trong k kết quả đầu, bao nhiêu là đúng? | Không cho biết còn bao nhiêu kết quả đúng bị bỏ sót |
-| **Recall@k** | Trong các đáp án đúng, top-k tìm được bao nhiêu? | Cần có nhãn đúng tương đối đầy đủ |
-| **MRR** | Đáp án đúng đầu tiên xuất hiện sớm đến đâu? | Hợp với bài toán một câu trả lời chính |
-| **nDCG@k** | Các kết quả có mức độ phù hợp khác nhau được xếp thứ tự tốt không? | Cần nhãn relevance có cấp độ |
-| **ANN Recall@k** | Top-k gần nhất ANN tìm được bao nhiêu so với exact KNN? | Đo chất lượng thuật toán ANN, không phải chất lượng ngữ nghĩa |
-| **p50/p95/p99 latency** | Query mất bao lâu trong thực tế? | Không đánh giá độ phù hợp |
-| **Coverage / freshness** | Bao nhiêu document hợp lệ đã được index và còn mới? | Không thay thế đánh giá ranking |
-| **CTR/conversion/deflection** | Người dùng có đạt mục tiêu sản phẩm không? | Bị ảnh hưởng bởi UI, giá, nguồn traffic và nhiều yếu tố khác |
+| **Precision@k** | Among top k results, how many are relevant? | Ignores how many relevant docs were missed |
+| **Recall@k** | Among all relevant docs, how many appear in top-k? | Requires reasonably complete relevance labels |
+| **MRR** | How early does the first right answer appear? | Best suited to single-answer tasks |
+| **nDCG@k** | Are documents of graded relevance ordered well? | Requires graded relevance labels |
+| **ANN Recall@k** | How many exact top-k neighbors did ANN recover? | Measures ANN approximation, not semantic quality |
+| **p50/p95/p99 latency** | How fast do queries actually run? | Does not assess relevance |
+| **Coverage / freshness** | How many valid docs are indexed and up to date? | Does not replace ranking evaluations |
+| **CTR/conversion/deflection** | Did users achieve product goals? | Confounded by UI, pricing, traffic mix, etc. |
 
-### 12.3. Phân biệt ANN recall với business recall
+### 12.3. Distinguishing ANN Recall from Business Recall
 
-Có hai câu hỏi khác nhau:
+Two distinct questions:
 
-- **ANN Recall@10**: HNSW có tìm đúng 10 vector gần nhất so với FLAT/exact KNN trên **cùng embedding, corpus và metric** hay không?
-- **Business Recall@10**: 10 kết quả có chứa tài liệu người dùng thực sự cần hay không?
+- **ANN Recall@10**: did HNSW find the exact same 10 nearest vectors as FLAT/exact KNN on **identical embeddings, corpus, and metric**?
+- **Business Recall@10**: do those 10 results include the documents users actually need?
 
-Nếu embedding model kém, HNSW có thể có **ANN recall gần 100%** nhưng business relevance vẫn thấp. Tăng `EF_RUNTIME` không sửa được mô hình embedding sai mục tiêu.
+If the embedding model is poor, HNSW can hit **nearly 100% ANN recall** while business relevance remains poor. Raising `EF_RUNTIME` cannot fix an unsuitable embedding model.
 
-### 12.4. Một ví dụ tính Precision và Recall
+### 12.4. Precision and Recall Calculation Example
 
-Giả sử truy vấn có **5 document được gán nhãn phù hợp**, top-3 trả về:
+Suppose a query has **5 labeled relevant documents**, and top-3 returns:
 
 ```text
 Top-3: [A, B, C]
 Relevant: {A, C, D, E, F}
 ```
 
-Trong top-3 có 2 document đúng:
+Top-3 contains 2 correct documents:
 
 \[
 \mathrm{Precision@3} = \frac{2}{3} \approx 0.667
@@ -554,110 +554,110 @@ Trong top-3 có 2 document đúng:
 \mathrm{Recall@3} = \frac{2}{5} = 0.4
 \]
 
-Một truy vấn đạt 0.667 precision không có nghĩa tìm đủ đáp án. Khi thay index, nên xét cả chất lượng, độ trễ, bộ nhớ và điều kiện nghiệp vụ.
+Achieving 0.667 precision does not imply complete answer coverage. Evaluate quality, latency, memory, and business rules together when swapping indexes.
 
-## 13. Ước lượng bộ nhớ vector trước khi chọn index
+## 13. Estimating Vector Memory Before Selecting an Index
 
-Giả sử mỗi vector có:
+Suppose each vector has:
 
-- `N`: số document chứa vector.
-- `D`: số chiều embedding.
-- `B`: số byte trên một chiều theo `TYPE`; ví dụ `FLOAT32` có 4 byte.
-- `O`: overhead cấu trúc index, allocator và metadata.
-- `S`: bộ nhớ lưu document nguồn, gồm vector blob/JSON và các field khác.
+- `N`: documents containing vectors.
+- `D`: embedding dimensions.
+- `B`: bytes per dimension per `TYPE`; e.g., `FLOAT32` uses 4 bytes.
+- `O`: index structure, allocator, and metadata overhead.
+- `S`: source document memory, including vector blob/JSON and other fields.
 
-Một ước lượng **tối thiểu cho phần payload vector thô**:
+A **minimum estimate for raw vector payloads**:
 
 \[
 \mathrm{VectorRawBytes} = N \times D \times B
 \]
 
-Đây **không phải** công thức tính tổng RAM Redis, bởi HNSW có graph và metadata, document nguồn cũng chiếm RAM, và một số cấu trúc/buffer khác có thể hiện diện.
+This is **not** total Redis RAM, because HNSW adds graph edges and metadata, source docs consume RAM, and operational buffers exist.
 
-### 13.1. Ví dụ: 1 triệu vector, 1.536 chiều, FLOAT32
+### 13.1. Example: 1 Million Vectors, 1,536 Dimensions, FLOAT32
 
 \[
 1{,}000{,}000 \times 1{,}536 \times 4
-= 6{,}144{,}000{,}000\ \text{byte}
+= 6{,}144{,}000{,}000\ \text{bytes}
 \]
 
-Tương đương khoảng **6,144 GB** (hệ thập phân), hay **5,72 GiB** (hệ nhị phân) **chỉ riêng payload vector**.
+Equals roughly **6.144 GB** (decimal) or **5.72 GiB** (binary) **for raw vector payloads alone**.
 
-Tổng chi phí có thể bao gồm:
+Total cost can include:
 
-- Vector lưu ở **document nguồn**.
-- Vector/index data mà Search cần duy trì, tùy engine và kiểu index.
-- Graph HNSW, danh sách neighbor, doc-ID mapping, allocator overhead.
-- Index `TEXT`/`TAG`/`NUMERIC` và `SORTABLE`.
-- Key metadata, các field khác của Hash/JSON.
-- Bộ nhớ dùng cho truy vấn đồng thời, buffers, client output.
-- RDB/AOF, replica và bộ nhớ dự trữ để rebuild.
+- Vectors stored inside **source documents**.
+- Vector/index representations maintained by Search depending on engine and index type.
+- HNSW graphs, neighbor lists, doc-ID mappings, allocator overhead.
+- `TEXT`/`TAG`/`NUMERIC` indexes and `SORTABLE` structures.
+- Key metadata and remaining Hash/JSON fields.
+- Concurrent query memory, buffers, client output buffers.
+- RDB/AOF, replicas, and rebuild headroom.
 
-Vì vậy không thể kết luận “6,144 GB là đủ RAM cho 1 triệu vector” hay đơn giản nhân đôi mọi thành phần mà không đo bản triển khai.
+Never assume "6.144 GB RAM suffices for 1 million vectors" or double numbers arbitrarily without measuring your real deployment.
 
-### 13.2. So sánh số chiều và kiểu dữ liệu
+### 13.2. Comparing Dimensionalities and Data Types
 
-| Cấu hình payload giả định | Byte/vector | Payload cho 1 triệu vector |
+| Hypothetical Payload Config | Bytes/Vector | Payload for 1 Million Vectors |
 | --- | ---: | ---: |
-| 384 chiều, FLOAT32 | 1.536 | ~1,536 GB |
-| 768 chiều, FLOAT32 | 3.072 | ~3,072 GB |
-| 1.536 chiều, FLOAT32 | 6.144 | ~6,144 GB |
-| 1.536 chiều, FLOAT64 | 12.288 | ~12,288 GB |
+| 384D, FLOAT32 | 1,536 | ~1.536 GB |
+| 768D, FLOAT32 | 3,072 | ~3.072 GB |
+| 1,536D, FLOAT32 | 6,144 | ~6.144 GB |
+| 1,536D, FLOAT64 | 12,288 | ~12.288 GB |
 
-Bảng trên chỉ nói về **biểu diễn số học**, chưa tính Search index, nguồn document và overhead. Những kiểu lượng tử hóa nhỏ hơn có thể giảm kích thước nếu phiên bản/engine hỗ trợ, nhưng có thể thay đổi độ chính xác, hiệu năng hoặc yêu cầu model; không tự thay `TYPE` sang dạng nhỏ hơn rồi giả định chất lượng tương đương.
+This table covers **numeric representation only**, excluding Search indexes, source docs, and overhead. Smaller quantized types can shrink footprint where supported, yet alter accuracy, speed, or model requirements; never swap to a smaller `TYPE` assuming identical quality.
 
-### 13.3. Vì sao vector trong JSON có thể khác Hash blob?
+### 13.3. Why Vectors in JSON Differ from Hash Blobs
 
-- Hash lưu vector dưới dạng **binary blob** có chiều/kiểu mà schema index diễn giải.
-- Redis JSON có thể biểu diễn vector bằng cấu trúc JSON phù hợp với tính năng/version được triển khai.
-- Nếu vector lưu trong một **array các số JSON**, chi phí biểu diễn nguồn có thể khác rất nhiều so với raw FLOAT32 bytes.
-- Search index có thể duy trì representation riêng để truy vấn, bên cạnh document nguồn.
+- Hashes store vectors as **binary blobs** matching schema dimension/type.
+- Redis JSON represents vectors using JSON structures compatible with your enabled version/features.
+- Storing vectors in a **JSON array of numbers** can have vastly different source memory cost than raw FLOAT32 bytes.
+- The Search index may maintain its own internal query representation alongside the source document.
 
-Do đó hãy đo cùng lúc **`MEMORY USAGE key`** của document và **số liệu RAM của index**, không chỉ nhìn độ dài file embedding lúc sinh ra.
+Therefore, inspect **`MEMORY USAGE key`** on documents alongside **index RAM stats** rather than sizing solely from embedding file size at generation time.
 
-## 14. FLAT, HNSW và phân phối ngân sách tài nguyên
+## 14. FLAT, HNSW, and Resource Budget Allocation
 
-### 14.1. Khi nào cân nhắc FLAT?
+### 14.1. When to Consider FLAT?
 
-FLAT có thể hợp lý khi:
+FLAT makes sense when:
 
-- Tập vector không lớn.
-- Yêu cầu kết quả **exact KNN** quan trọng.
-- Có filter rất chọn lọc làm số vector cần so sánh nhỏ.
-- Muốn baseline chính xác để đo ANN Recall@k của HNSW.
-- Không muốn chi phí xây/duy trì đồ thị HNSW.
+- The vector dataset is small.
+- **Exact KNN** results are critical.
+- Highly selective filters shrink compared vectors to a small count.
+- You need an exact baseline to measure HNSW ANN Recall@k.
+- You want to avoid building/maintaining HNSW graphs.
 
-Tuy vậy, “FLAT ít overhead hơn HNSW” **không** có nghĩa FLAT luôn dùng ít CPU. Với nhiều vector và lưu lượng query cao, phép so sánh toàn bộ có thể gây độ trễ lớn.
+Even so, "FLAT has less overhead than HNSW" **does not** mean FLAT uses little CPU. With many vectors and high QPS, full scans can produce severe latency.
 
-### 14.2. Khi nào cân nhắc HNSW?
+### 14.2. When to Consider HNSW?
 
-HNSW đáng cân nhắc khi:
+HNSW is worth considering when:
 
-- Corpus có số vector lớn và truy vấn KNN diễn ra thường xuyên.
-- SLA latency thấp, trong khi approximate retrieval được cho phép.
-- Có đủ RAM cho đồ thị và vùng dự trữ.
-- Có quy trình tune/đo Recall@k thay vì chỉ tối ưu tốc độ.
-- Chi phí build và các lần cập nhật vector phù hợp với workload.
+- The corpus has many vectors with frequent KNN queries.
+- Latency SLAs are tight and approximate retrieval is acceptable.
+- Sufficient RAM exists for the graph and headroom.
+- Processes exist to tune/measure Recall@k instead of optimizing speed blindly.
+- Build and vector update costs match the write workload.
 
-Một bộ tham số chỉ có nghĩa sau khi được đo trên đúng phân phối vector. Dữ liệu tập trung theo nhiều cụm, nhiều duplicate gần nhau hoặc filter chọn lọc mạnh có thể làm hiệu quả ANN khác benchmark tổng quát.
+Parameter choices only carry meaning once measured on the actual vector distribution. Clustered data, near-duplicates, or strict filters can make ANN behave very differently from generic benchmarks.
 
-### 14.3. Benchmark phải cân đối chất lượng với tài nguyên
+### 14.3. Benchmarks Must Balance Quality Against Resources
 
-Có thể lập bảng so sánh:
+Build a comparison matrix:
 
-| Phương án | Recall@10 so với exact | p95 query | Memory/index | Build time |
+| Option | Recall@10 vs. Exact | p95 Query | Memory/Index | Build Time |
 | --- | --- | --- | --- | --- |
-| FLAT baseline | Theo định nghĩa ~100% trên cùng tập/metric | Đo thật | Đo thật | Đo thật |
-| HNSW cấu hình A | Đo thật | Đo thật | Đo thật | Đo thật |
-| HNSW cấu hình B | Đo thật | Đo thật | Đo thật | Đo thật |
+| FLAT baseline | ~100% by definition on same set/metric | Measured | Measured | Measured |
+| HNSW Config A | Measured | Measured | Measured | Measured |
+| HNSW Config B | Measured | Measured | Measured | Measured |
 
-Không tự điền con số latency/recall không có dữ liệu. Mục tiêu không phải chọn HNSW nhanh nhất tuyệt đối, mà chọn **điểm đánh đổi đáp ứng SLA, chất lượng và ngân sách RAM**.
+Never fabricate placeholder latency/recall figures. The goal is not the fastest possible HNSW, but the **trade-off meeting SLAs, quality targets, and RAM budget**.
 
-## 15. Index memory, Redis memory và chi phí rebuild
+## 15. Index Memory, Redis Memory, and Rebuild Costs
 
-### 15.1. Quan sát chỉ số index và document
+### 15.1. Observing Index and Document Metrics
 
-Lệnh gợi ý:
+Suggested commands:
 
 ```bash
 redis-cli FT.INFO idx:product:v1
@@ -669,85 +669,85 @@ redis-cli SLOWLOG GET 10
 redis-cli LATENCY LATEST
 ```
 
-Dùng các số liệu theo đúng phạm vi:
+Use metrics strictly within their scope:
 
-- `MEMORY USAGE key` ước lượng RAM cho **key nguồn** được hỏi.
-- `FT.INFO` cung cấp thông tin **index**, gồm các trường memory/statistics tùy phiên bản, ví dụ vector index size và các loại overhead nếu engine xuất.
-- `INFO memory` mô tả **instance Redis**, bao gồm nhiều loại dữ liệu/index và overhead khác.
-- `SLOWLOG` phản ánh thời gian thực thi lệnh ở server, **không bao gồm toàn bộ RTT mạng và embedding generation ở ứng dụng**.
-- `INFO commandstats` cho phép quan sát số lần gọi và thời gian tích lũy theo loại lệnh, không trực tiếp chứng minh chất lượng kết quả.
+- `MEMORY USAGE key` estimates RAM for the queried **source key**.
+- `FT.INFO` reports **index** details, including version-dependent memory/statistics like vector index size and engine-reported overhead.
+- `INFO memory` summarizes the **Redis instance**, spanning all data/indexes and overhead.
+- `SLOWLOG` reflects server command execution time, **excluding network RTT and application-side embedding generation**.
+- `INFO commandstats` tracks call counts and cumulative execution time per command type, without directly proving result quality.
 
-**Tránh cộng máy móc** mọi trường memory từ `FT.INFO` với `INFO memory` rồi kết luận tổng RAM; một số số liệu có thể là phần con/tập hợp khác nhau. Chỉ cộng khi nắm rõ ranh giới đo lường và định nghĩa từng field.
+**Avoid mechanically summing** every memory field from `FT.INFO` and `INFO memory` to compute total RAM; some numbers overlap as subsets. Sum only when exact measurement boundaries and field definitions are known.
 
-### 15.2. Build index mới cần headroom lớn hơn steady state
+### 15.2. Building a New Index Requires Higher Peak Headroom Than Steady State
 
-Trong giai đoạn migration, có thể cùng lúc có:
+During migration, the instance may simultaneously hold:
 
 ```text
-Nguồn document Hash/JSON
+Hash/JSON source documents
  + idx:product:v1
- + idx:product:v2 đang xây
- + CPU/buffer cho backfill
- + ghi cập nhật đồng thời
+ + idx:product:v2 under construction
+ + backfill CPU/buffers
+ + concurrent update writes
  + RDB/AOF/replication overhead
- + query traffic thông thường
+ + live query traffic
 ```
 
-Tài nguyên **cao điểm lúc rebuild** có thể vượt xa nhu cầu của một index sau khi triển khai ổn định. Nếu RAM gần `maxmemory`, index mới dễ gặp memory pressure, eviction hoặc OOM tùy cấu hình.
+**Peak resources during rebuilds** can far exceed steady-state single-index usage. If RAM sits close to `maxmemory`, building a second index risks memory pressure, eviction, or OOM depending on configuration.
 
-Quy trình chuẩn bị:
+Preparation checklist:
 
-1. Đo memory baseline khi v1 đang phục vụ.
-2. Ước lượng index v2 từ thử nghiệm nhỏ đại diện và hệ số tăng trưởng.
-3. Dành headroom cho v1+v2, replication, snapshot và query buffers.
-4. Giới hạn tốc độ nạp/cập nhật khi cần.
-5. Theo dõi CPU, RAM, p99 và lỗi indexing trong lúc build.
-6. Có tiêu chí dừng/rollback nếu vượt ngưỡng.
+1. Measure baseline memory while v1 serves traffic.
+2. Estimate v2 footprint from a representative small trial and growth factor.
+3. Reserve headroom for v1+v2, replication, snapshots, and query buffers.
+4. Throttle ingest/update rates if necessary.
+5. Watch CPU, RAM, p99, and indexing errors during build.
+6. Define abort/rollback thresholds.
 
-### 15.3. `maxmemory` và eviction không phải “giải pháp cấp RAM” cho index
+### 15.3. `maxmemory` and Eviction Are Not "RAM Management" for Indexes
 
-Redis có thể cấu hình eviction cho key khi thiếu RAM, nhưng việc key bị loại **không phải hành vi mong muốn của mọi ứng dụng Search**. Nếu một document nguồn bị evict, các kết quả tìm kiếm và coverage có thể thay đổi; nhiều engine Search còn có yêu cầu/chính sách riêng về index memory.
+Redis can evict keys under memory pressure, yet key eviction **is undesirable for most Search applications**. Evicting source documents alters search results and coverage; Search engines may also impose specific index memory requirements.
 
-Không thiết kế một hệ thống cần trả kết quả đầy đủ dựa trên giả định “đầy RAM Redis sẽ tự dọn index an toàn và không ảnh hưởng kết quả”. Cần một chính sách tài nguyên, retention và rebuild có thể kiểm chứng.
+Never design a completeness-critical search system assuming "when Redis fills up it will safely evict old index entries without hurting results." Maintain verified capacity, retention, and rebuild policies.
 
-## 16. Redis Cluster, hot index và khả năng phân chia tải
+## 16. Redis Cluster, Hot Indexes, and Load Distribution
 
-Trong Redis Cluster, các key document được phân phối theo hash slot. Nhưng Search query có thể cần xem nhiều shard/partition rồi tổng hợp kết quả, tùy khả năng **distributed Search** của phiên bản và cách triển khai.
+In Redis Cluster, document keys distribute by hash slot. Yet Search queries may span multiple shards/partitions and merge results, depending on **distributed Search** support in your version and deployment.
 
-Không thể chỉ suy luận:
+Never assume:
 
-> “Cluster có mười primary nên một HNSW index tự dùng một phần mười RAM và một phần mười thời gian.”
+> "The cluster has ten primaries, so one HNSW index automatically uses one-tenth RAM and one-tenth query time."
 
-Thực tế cần xem:
+Check in reality:
 
-- Index là global logical view hay index cục bộ theo node/partition.
-- Cách engine định tuyến query và **merge top-k** giữa shard.
-- Nhu cầu truyền ứng viên và field về coordinator.
-- Số document/vector trên mỗi shard và mức độ lệch tải.
-- Cost của resharding, failover, rebuild và đồng bộ alias/schema.
-- Giới hạn chức năng của Search/Vector trên cấu hình Cluster đang dùng.
+- Whether the index is a global logical view or node/partition-local.
+- How the engine routes queries and **merges top-k** across shards.
+- Network overhead shipping candidates and fields to coordinators.
+- Document/vector balance across shards and skew levels.
+- Cost of resharding, failover, rebuilds, and alias/schema synchronization.
+- Search/Vector feature limits on the specific Cluster topology.
 
-### 16.1. Một document lớn vẫn nằm trong một Redis key
+### 16.1. One Large Document Remains on One Redis Key
 
-Một product document rất lớn hoặc một hot key có hàng nghìn lần update/giây vẫn có thể tạo nghẽn ở node sở hữu key đó. Thêm primary không tự chia nhỏ **một key**.
+A huge product document or a hot key taking thousands of updates/sec still bottlenecks the node owning that single key. Adding primaries does not split **one key**.
 
-Nếu corpus lớn, nên cân nhắc phân phối theo tenant/nhóm đối tượng, điều kiện truy vấn xuyên partition và tài nguyên index trên từng node; không gom mọi tenant vào hash tag `{global}` khi không có lý do nghiệp vụ.
+For massive corpora, plan partitioning by tenant/entity group, cross-partition query constraints, and per-node index resources; never force every tenant under a single `{global}` hash tag without valid business cause.
 
-### 16.2. Alias/schema phải nhất quán trên toàn topology
+### 16.2. Aliases and Schemas Must Align Cluster-Wide
 
-Với hệ thống Search được phân phối, thao tác alias và index management cần theo quy trình của **đúng nền tảng/phiên bản**. Trước cutover, phải xác minh index có sẵn và dữ liệu đủ trên các shard liên quan, không chỉ kiểm tra `FT.INFO` trên một địa chỉ rồi giả định toàn bộ Cluster đồng bộ.
+In distributed Search setups, alias operations and index management must follow the **exact platform/version workflow**. Prior to cutover, verify the index exists with full coverage across relevant shards—never check `FT.INFO` on one endpoint assuming the entire Cluster is synced.
 
-### 16.3. Replication và tính mới của kết quả
+### 16.3. Replication and Result Freshness
 
-Replication Redis thường là bất đồng bộ; đọc trên replica có thể trễ so với primary. Nếu ứng dụng ghi document/vector rồi lập tức truy vấn, cần xác định path đọc và yêu cầu read-after-write.
+Redis replication is typically asynchronous; reading from replicas can lag behind primaries. If an application writes a document/vector and queries immediately, clarify read paths and read-after-write requirements.
 
-Nếu pipeline embedding chạy chậm, kết quả vector có thể stale **ngay cả khi Redis replica hoàn toàn kịp cập nhật**: đó là độ trễ của **embedding/indexing pipeline**, không phải replica lag. Hai nguyên nhân cần metric tách biệt.
+If the embedding pipeline lags, vector results appear stale **even when Redis replicas are completely caught up**: that is **embedding/indexing pipeline lag**, not replica lag. Track those two latencies with separate metrics.
 
-## 17. Java: biểu diễn vector FLOAT32 đúng kiểu
+## 17. Java: Representing FLOAT32 Vectors Properly
 
-Một trong những lỗi khó phát hiện là truyền vector dưới dạng **chuỗi văn bản** trong khi schema đòi một blob `FLOAT32`. Với `DIM = 4`, cần đúng **4 số 32-bit**, tức **16 byte** nếu không có header khác.
+One of the hardest bugs to spot is passing vectors as **text strings** when the schema expects a `FLOAT32` blob. For `DIM = 4`, you need exact **4 32-bit numbers**—i.e., **16 bytes** excluding headers.
 
-Java có thể chuẩn bị byte array:
+Java prepares the byte array:
 
 ```java
 import java.nio.ByteBuffer;
@@ -785,13 +785,13 @@ public final class VectorCodec {
 }
 ```
 
-Với Redis Search vector `FLOAT32`, cách đóng gói little-endian là một lựa chọn phổ biến theo tài liệu của Search; vẫn cần **đối chiếu yêu cầu byte order thực tế của bản client/engine** trước khi đưa vào production.
+For Redis Search `FLOAT32` vectors, little-endian packing is standard per Search docs; still **verify actual byte order required by your client/engine version** before deploying to production.
 
-### 17.1. Khi ghi blob vào Hash
+### 17.1. Writing Blobs into Hashes
 
-Một Redis Java client phải dùng API/codec hỗ trợ **binary-safe values**. Nếu sử dụng codec String rồi chuyển byte tùy ý thành Unicode text, dữ liệu có thể bị hỏng.
+Java Redis clients must use APIs/codecs supporting **binary-safe values**. Using a String codec that decodes arbitrary bytes into Unicode characters will corrupt the vector.
 
-Quy trình logic:
+Logical workflow:
 
 ```text
 embedding = model.embed(productText)
@@ -808,27 +808,27 @@ FT.SEARCH idx:product:v1
   DIALECT 2
 ```
 
-`<binary_blob>` ở đây là **placeholder mô tả bytes**, không phải chuỗi sẽ gửi nguyên văn qua redis-cli. Với Lettuce hoặc Jedis, chọn API hỗ trợ byte array hoặc codec nhị phân và kiểm tra signature của phiên bản được dùng. Trong một số ứng dụng, service tách pipeline sinh embedding khỏi API tìm kiếm để kiểm soát tải CPU/GPU và độ mới dữ liệu.
+Here `<binary_blob>` is a **placeholder describing raw bytes**, not a string to paste literally into redis-cli. In Lettuce or Jedis, select binary-safe byte-array APIs/codecs and check signatures for your dependency version. In many applications, embedding generation runs in a separate service from the search API to isolate CPU/GPU load and freshness controls.
 
-### 17.2. Kiểm thử vector contract
+### 17.2. Verifying the Vector Contract
 
-Trước khi ghi:
+Before writing:
 
-1. Đúng `DIM`, kể cả khi model được thay phiên bản.
-2. Đúng `TYPE`: FLOAT32 không phải String biểu diễn số thập phân.
-3. Đúng byte order và độ dài blob.
-4. Không chứa NaN, infinity; kiểm tra zero-vector khi dùng cosine.
-5. Cùng model/preprocessing cho document và query.
-6. Có `modelVersion` hoặc metadata liên hệ vector với nội dung nguồn.
-7. Không ghi log toàn bộ embedding nếu có rủi ro dữ liệu nhạy cảm.
+1. Exact `DIM`, even across model upgrades.
+2. Exact `TYPE`: FLOAT32, not decimal text strings.
+3. Exact byte order and blob length.
+4. No NaN or infinity; reject zero vectors for cosine.
+5. Same model/preprocessing for documents and queries.
+6. Store `modelVersion` or metadata tying vectors to source content.
+7. Never log full embeddings if sensitive-data risks apply.
 
-Một vector không tương thích có thể bị Redis từ chối hoặc làm chất lượng giảm nghiêm trọng; **kết quả query không báo lỗi** không đồng nghĩa embedding có ý nghĩa.
+Incompatible vectors may be rejected by Redis or silently ruin search quality; **a query returning without error** does not guarantee meaningful embeddings.
 
-## 18. Lab: kiểm tra index lifecycle và chất lượng có thể quan sát
+## 18. Lab: Observable Index Lifecycle and Quality Checks
 
-Lab này chỉ dùng **Search trên Hash + trường văn bản/thuộc tính**, nên không cần sinh vector nhị phân để chạy các lệnh kiểm tra index. Trường VECTOR trong schema được khai báo để minh họa, nhưng những document lab chỉ có TEXT/TAG/NUMERIC.
+This lab uses **Search on Hash + text/attribute fields**, so no binary vector encoding is needed to run the index lifecycle commands. The VECTOR field in the schema illustrates syntax while lab documents populate TEXT/TAG/NUMERIC.
 
-### Bước 1. Tạo index v1
+### Step 1. Create Index v1
 
 ```bash
 redis-cli FT.CREATE idx:product:lab:v1 \
@@ -836,9 +836,9 @@ redis-cli FT.CREATE idx:product:lab:v1 \
   SCHEMA title TEXT category TAG price NUMERIC
 ```
 
-Nếu index đã tồn tại, dùng namespace lab mới thay vì drop tùy tiện trong môi trường dùng chung.
+If the index exists, pick a fresh lab namespace instead of dropping indexes casually on shared instances.
 
-### Bước 2. Nạp document
+### Step 2. Ingest Documents
 
 ```bash
 redis-cli HSET demo:search:lab:1 title 'Tai nghe Bluetooth' category audio price 600000
@@ -846,7 +846,7 @@ redis-cli HSET demo:search:lab:2 title 'Loa mini' category audio price 400000
 redis-cli HSET demo:search:lab:3 title 'Ban phim co' category keyboard price 900000
 ```
 
-### Bước 3. Kiểm tra metadata và coverage
+### Step 3. Check Metadata and Coverage
 
 ```bash
 redis-cli FT.INFO idx:product:lab:v1
@@ -854,9 +854,9 @@ redis-cli FT.SEARCH idx:product:lab:v1 '*' LIMIT 0 10
 redis-cli FT.SEARCH idx:product:lab:v1 '@category:{audio}' LIMIT 0 10
 ```
 
-Kỳ vọng khi index đã xử lý đủ ba document: `num_docs` hoặc chỉ số tương ứng là 3; truy vấn category audio trả **hai document**. Kết quả và format RESP có thể khác theo phiên bản.
+Expected once the index finishes processing all three docs: `num_docs` (or equivalent metric) is 3; the audio query returns **two documents**. Output details and RESP format vary by version.
 
-### Bước 4. Cập nhật field được index
+### Step 4. Update an Indexed Field
 
 ```bash
 redis-cli HSET demo:search:lab:2 category speaker
@@ -864,9 +864,9 @@ redis-cli FT.SEARCH idx:product:lab:v1 '@category:{audio}' LIMIT 0 10
 redis-cli FT.SEARCH idx:product:lab:v1 '@category:{speaker}' LIMIT 0 10
 ```
 
-Sau update, document lab 2 phải ra khỏi nhóm audio và xuất hiện ở nhóm speaker theo cơ chế index tương ứng; cần kiểm tra trạng thái nếu môi trường đang có indexing delay.
+After updating, doc 2 leaves audio and appears under speaker per engine indexing; check indexing status if your environment has async delay.
 
-### Bước 5. Tạo v2 và chuyển alias
+### Step 5. Create v2 and Switch Alias
 
 ```bash
 redis-cli FT.CREATE idx:product:lab:v2 \
@@ -880,9 +880,9 @@ redis-cli FT.ALIASUPDATE demo:product:lab:active idx:product:lab:v2
 redis-cli FT.SEARCH demo:product:lab:active '@category:{speaker}' LIMIT 0 10
 ```
 
-Trước khi cutover thực tế, chờ index v2 đủ coverage và đạt đánh giá. Trong lab nhỏ, việc chuyển alias minh họa cơ chế. Nếu chạy lại bài nhiều lần, alias/index có thể đã tồn tại; cần dùng namespace lab khác thay vì coi lỗi `Index already exists` là lỗi Redis.
+Before live cutover, wait for v2 full coverage and evaluation checks. In this small lab, switching aliases illustrates the mechanism. When rerunning exercises, aliases/indexes may already exist; switch lab namespaces rather than blaming `Index already exists` on Redis.
 
-### Bước 6. Gỡ index v1 nhưng giữ document
+### Step 6. Drop v1 While Keeping Documents
 
 ```bash
 redis-cli FT.DROPINDEX idx:product:lab:v1
@@ -890,11 +890,11 @@ redis-cli HGETALL demo:search:lab:1
 redis-cli FT.SEARCH demo:product:lab:active '*' LIMIT 0 10
 ```
 
-Kỳ vọng các Hash nguồn vẫn tồn tại, alias trỏ v2 còn query được. **Không thêm `DD`** vào lệnh drop index trong lab nếu muốn giữ nguồn dữ liệu.
+Expect source Hashes to remain intact and the alias pointing to v2 to remain queryable. **Never add `DD`** when dropping an index in the lab if preserving source data.
 
-### Bước 7. Dọn lab có chủ đích
+### Step 7. Clean Up Lab Intentionally
 
-Chỉ xóa đúng các key và index lab sau khi không còn cần kiểm thử:
+Delete only lab keys and indexes once testing finishes:
 
 ```bash
 redis-cli FT.ALIASDEL demo:product:lab:active
@@ -902,119 +902,118 @@ redis-cli FT.DROPINDEX idx:product:lab:v2
 redis-cli UNLINK demo:search:lab:1 demo:search:lab:2 demo:search:lab:3
 ```
 
-Không dùng `FLUSHDB`/`FLUSHALL` trên Redis dùng chung. Không dọn index khác hoặc sử dụng `FT.DROPINDEX ... DD` khi chưa có quyền phê duyệt xóa dữ liệu.
+Never use `FLUSHDB`/`FLUSHALL` on shared Redis instances. Never drop external indexes or run `FT.DROPINDEX ... DD` without explicit authorization to wipe data.
 
-## 19. Chẩn đoán lỗi thường gặp
+## 19. Common Error Diagnostics
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| `ERR unknown command 'FT.CREATE'` | Redis thiếu Search capability | Kiểm tra bản triển khai/module và ACL |
-| `FT.SEARCH` báo index không tồn tại | Sai tên, alias hoặc index chưa được tạo | Kiểm tra tên index/alias và kế hoạch triển khai |
-| Document có key nhưng không tìm thấy | Sai `PREFIX`, `ON HASH/JSON`, field/schema hoặc indexing chưa xong | FT.INFO, đọc nguồn và kiểm tra lỗi index |
-| KNN không trả kết quả | Chưa có vector, blob sai chiều/kiểu hoặc filter quá hẹp | Kiểm tra DIM/TYPE, số vector hợp lệ và query |
-| Truy vấn tiếng Việt không phù hợp | Analyzer/chuẩn hóa, dữ liệu hoặc embedding chưa đạt | Bộ query có nhãn, thử không dấu/có dấu và rerank |
-| HNSW nhanh nhưng top-k sai | ANN approximation hoặc tham số runtime thấp | Đo ANN Recall@k so với FLAT, tune theo SLA |
-| Chỉ lọc Java sau top-5 KNN nên trả rỗng | Top-5 bị loại hết, còn kết quả hợp lệ phía sau | Đẩy filter vào query hoặc mở ứng viên có kiểm soát |
-| Redis RAM tăng khi tạo v2 | Hai index cùng tồn tại, backfill/buffers | Headroom, theo dõi FT.INFO/memory, rollback đúng cách |
-| Memory của key nhỏ nhưng instance lớn | Index/graph, allocator và buffer không nằm trong phép đo một key | Đo cả nguồn lẫn index và instance |
-| Một index vector chiếm quá nhiều RAM | DIM cao, N lớn, TYPE rộng, HNSW overhead | Chọn DIM/model, FLAT/HNSW, phân vùng và ngân sách |
-| v2 đổi model nhưng dùng lại vector cũ | Embedding không cùng không gian | Sinh vector đúng model và version hóa field |
-| `FT.ALIASUPDATE` chạy nhưng chất lượng giảm | Cutover chưa qua evaluation/backfill | Rollback alias khi v1 còn nguyên, kiểm tra gốc lỗi |
-| `FT.DROPINDEX ... DD` xóa cả document | Hiểu nhầm `DD` chỉ dọn metadata | Tách quy trình xóa index và dữ liệu, sao lưu và kiểm soát |
-| Query p99 tăng khi cập nhật liên tục | Hot key, reindex vector, GC/buffers hoặc node quá tải | Giảm update không cần thiết và đo CPU/memory/query |
-| Query trả document không được phép xem | Thiếu filter hoặc kiểm tra quyền | Bảo đảm authorization ở API, index không thay ACL nghiệp vụ |
-| Một shard chậm khiến query toàn Cluster chậm | Skew dữ liệu, hot shard, coordinator overhead | Đo theo node/shard và phân phối corpus |
-| Dữ liệu embedding cũ sau update văn bản | Pipeline sinh embedding async trễ hoặc ghi ngược version | Theo dõi modelVersion/sourceHash, cập nhật có điều kiện |
-| Dùng score vector như score relevance text | Hai đại lượng khác thang đo/ngữ nghĩa | Ranking fusion có quy tắc và đánh giá offline/online |
+| `ERR unknown command 'FT.CREATE'` | Redis lacks Search capability | Check distribution/module and ACLs |
+| `FT.SEARCH` reports index not found | Wrong name/alias or uncreated | Verify index/alias name and deployment plan |
+| Key exists yet doc missing in search | Wrong `PREFIX`, `ON HASH/JSON`, schema, or indexing incomplete | FT.INFO, read source, inspect index errors |
+| KNN returns no results | Missing vectors, wrong blob dim/type, or overly tight filter | Verify DIM/TYPE, valid vectors, and query |
+| Vietnamese queries perform poorly | Analyzer/normalization, data, or embedding gaps | Labeled queries, test accents/unaccented, rerank |
+| HNSW fast yet wrong top-k | ANN approximation or low runtime effort | Measure ANN Recall@k vs. FLAT, tune per SLA |
+| Post-filtering top-5 KNN in Java returns empty | All top-5 filtered out while valid items sit lower | Push filters into query or expand candidates safely |
+| Redis RAM jumps when building v2 | Dual indexes coexisting, backfill/buffers | Plan headroom, watch FT.INFO/memory, keep rollback |
+| Key memory small yet instance RAM huge | Index/graph, allocator, buffers omitted from per-key check | Measure source, index, and instance together |
+| Vector index uses excessive RAM | High DIM, large N, wide TYPE, HNSW overhead | Revisit DIM/model, FLAT/HNSW, sharding, budget |
+| v2 swaps model yet reuses old vectors | Embeddings live in incompatible spaces | Re-embed with new model and version fields |
+| `FT.ALIASUPDATE` runs yet quality drops | Cutover skipped evaluation/backfill | Roll back alias while v1 exists, diagnose root cause |
+| `FT.DROPINDEX ... DD` wipes documents | Misunderstood `DD` as metadata-only cleanup | Separate index vs. data deletion, backups, controls |
+| Query p99 climbs under steady updates | Hot keys, vector reindexing, GC/buffers, overloaded node | Suppress redundant writes and measure CPU/memory/query |
+| Query returns unauthorized docs | Missing filters or access control | Enforce API authorization; indexes don't replace business ACLs |
+| One slow shard drags Cluster queries | Data skew, hot shard, coordinator overhead | Measure per-node/shard and rebalance corpus |
+| Stale embeddings after text edits | Async embedding lag or out-of-order version overwrites | Track modelVersion/sourceHash, conditional updates |
+| Blending vector scores like text relevance | Two different scales and semantics | Use disciplined rank fusion and offline/online evals |
 
-## 20. Bài tập vận dụng có đáp án
+## 20. Applied Exercises with Answers
 
-**Câu 1.** Một document Hash có field `title` và `embedding`. Index khai báo chỉ `title TEXT`. Lệnh `FT.SEARCH` vector KNN trên `embedding` có hoạt động không?
+**Q1.** A Hash document has `title` and `embedding` fields, while the index declares only `title TEXT`. Will `FT.SEARCH` vector KNN on `embedding` work?
 
-**Đáp án:** Không theo schema đó. Muốn KNN, cần index field vector với đúng `VECTOR`, kiểu, chiều và metric, đồng thời dữ liệu nguồn phải có blob hợp lệ.
+**Answer:** No under that schema. KNN requires indexing the vector field with `VECTOR`, type, dimensionality, and metric, plus valid binary blobs in source data.
 
-**Câu 2.** `FT.CREATE` trả thành công trên 1 triệu key đã có. Có thể ngay lập tức coi `num_docs = 1.000.000` không?
+**Q2.** `FT.CREATE` succeeds over 1 million existing keys. Can we immediately assume `num_docs = 1,000,000`?
 
-**Đáp án:** Không. Cần quan sát trạng thái build/backfill theo phiên bản, nguồn dữ liệu, field hợp lệ và lỗi index hóa; thành công khi tạo index không tự chứng minh đủ coverage.
+**Answer:** No. Monitor build/backfill status per version, source counts, valid fields, and indexing errors; index creation succeeding does not guarantee complete coverage.
 
-**Câu 3.** Một query trả kết quả HNSW giống FLAT trên 20 query thử nhưng chất lượng người dùng vẫn thấp. Kết luận gì?
+**Q3.** HNSW matches FLAT across 20 test queries yet user satisfaction stays low. What do you conclude?
 
-**Đáp án:** HNSW có thể đạt ANN recall tốt cho bộ thử nhỏ, nhưng embedding model, dữ liệu, filter hoặc ranking có thể chưa đáp ứng nhu cầu. Cần bộ relevance có nhãn đa dạng, không chỉ so HNSW với FLAT.
+**Answer:** HNSW achieves good ANN recall on that tiny test, yet the embedding model, data, filters, or ranking fail user intent. Build a diverse labeled relevance set rather than comparing only HNSW against FLAT.
 
-**Câu 4.** 500.000 vector, mỗi vector 768 chiều FLOAT32 cần tối thiểu bao nhiêu byte payload thô?
+**Q4.** How many minimum bytes of raw payload do 500,000 768-dimensional FLOAT32 vectors require?
 
-**Đáp án:**
+**Answer:**
 
 \[
-500{,}000 \times 768 \times 4 = 1{,}536{,}000{,}000\ \text{byte}
+500{,}000 \times 768 \times 4 = 1{,}536{,}000{,}000\ \text{bytes}
 \]
 
-Khoảng **1,536 GB** hệ thập phân, chưa tính document nguồn, graph, metadata và các cấu trúc index khác.
+Roughly **1.536 GB** decimal, excluding source documents, graphs, metadata, and other index structures.
 
-**Câu 5.** Tăng `M` của HNSW luôn giúp giảm RAM và latency đúng không?
+**Q5.** Does increasing HNSW `M` always reduce RAM and latency?
 
-**Đáp án:** Không. `M` lớn thường tăng graph overhead, có thể cải thiện chất lượng tìm kiếm nhưng làm tăng bộ nhớ và chi phí xây/duy trì. Phải đo recall–latency–RAM trên corpus thật.
+**Answer:** No. Larger `M` increases graph overhead; it can improve search quality yet raises memory and build/maintenance cost. Measure recall–latency–RAM on your real corpus.
 
-**Câu 6.** Service đổi model embedding từ 768 sang 1.536 chiều. Có thể chỉ đổi `DIM` của index rồi dùng lại vector cũ không?
+**Q6.** A service upgrades embeddings from 768 to 1,536 dimensions. Can it merely edit `DIM` on the index and reuse existing vectors?
 
-**Đáp án:** Không. Vector có chiều/không gian ngữ nghĩa khác; phải sinh lại embedding đúng model, chuẩn bị schema/index mới và chuyển alias sau khi nghiệm thu.
+**Answer:** No. Vectors have different dimensionality and semantic space; regenerate embeddings with the new model, build a new schema/index, and switch aliases after acceptance testing.
 
-**Câu 7.** Vì sao không nên dùng `FT.DROPINDEX idx DD` để gỡ index v1 khi v2 cùng index bộ Hash nguồn?
+**Q7.** Why shouldn't `FT.DROPINDEX idx DD` be used to drop v1 when v2 shares the same source Hashes?
 
-**Đáp án:** `DD` có thể xóa **document nguồn**, ảnh hưởng cả index v2 và ứng dụng. Gỡ index cũ bằng `FT.DROPINDEX idx` không kèm `DD` khi muốn giữ document.
+**Answer:** `DD` can delete the **source documents**, breaking v2 and the application. Drop old indexes with `FT.DROPINDEX idx` without `DD` to preserve documents.
 
-**Câu 8.** Hệ thống dùng `JSON.GET '$'` để đọc toàn bộ tài liệu lớn, dù Search đã tìm đúng ID. Điều gì có thể vẫn tốn kém?
+**Q8.** Even after Search finds exact IDs, the system calls `JSON.GET '$'` to fetch entire huge documents. What remains expensive?
 
-**Đáp án:** Network, JSON serialize/parse, Java heap và GC. Nên trả field projection nhỏ hoặc chỉ đọc các phần thực sự cần hiển thị.
+**Answer:** Network transfer, JSON serialization/parsing, Java heap, and GC. Project smaller field subsets or read only fields actually displayed.
 
-**Câu 9.** Một API chỉ lấy 10 KNN toàn bộ rồi lọc `tenantId` ở Java. Nó có thể bỏ sót document hợp lệ không?
+**Q9.** An API fetches global top-10 KNN and filters `tenantId` in Java. Could it drop valid documents?
 
-**Đáp án:** Có. Cả 10 kết quả đầu có thể thuộc tenant khác, trong khi các document hợp lệ nằm sau. Cần hard filter theo tenant và kiểm tra quyền, cùng chiến lược truy vấn phù hợp.
+**Answer:** Yes. All 10 initial hits might belong to other tenants while valid documents sit further down. Enforce hard tenant filters, permission checks, and proper query strategies.
 
-**Câu 10.** Redis Cluster có 8 primary thì một key JSON 10 MB có tự chia thành 8 phần không?
+**Q10.** If Redis Cluster has 8 primaries, is a 10 MB JSON key automatically split into 8 pieces?
 
-**Đáp án:** Không. Một key thuộc một hash slot. Search/index phân tán có những cơ chế riêng tùy triển khai, nhưng không làm một document đơn lẻ tự tách qua nhiều primary.
+**Answer:** No. Each key belongs to one hash slot. Distributed Search/indexing has its own mechanisms depending on deployment, yet never splits one document key across multiple primaries.
 
-**Câu 11.** `MEMORY USAGE product:1` trả 2 KB, có thể kết luận Search index của toàn corpus dùng ít RAM không?
+**Q11.** `MEMORY USAGE product:1` returns 2 KB; can we conclude the Search index over the corpus uses little RAM?
 
-**Đáp án:** Không. Đó là phép đo một **key nguồn**, không phải toàn bộ inverted index, vector graph, memory overhead và tập dữ liệu. Cần đối chiếu `FT.INFO`, `INFO memory` và dữ liệu đại diện.
+**Answer:** No. That measures a single **source key**, excluding inverted indexes, vector graphs, overhead, and total corpus size. Check `FT.INFO`, `INFO memory`, and representative benchmarks.
 
-**Câu 12.** Có nên xóa index v1 ngay sau khi chuyển alias sang v2 không?
+**Q12.** Should index v1 be deleted immediately after switching the alias to v2?
 
-**Đáp án:** Không mặc định. Nên có khoảng quan sát, kiểm tra request còn dùng tên cũ, chất lượng v2, fallback/rollback và ngân sách RAM. Chỉ drop sau khi đã đạt tiêu chí vận hành.
+**Answer:** Not by default. Keep an observation window checking legacy client traffic, v2 quality, fallback/rollback readiness, and RAM budget before dropping.
 
-## 21. Checklist triển khai production
+## 21. Production Deployment Checklist
 
-Trước khi đưa Search/Vector vào ứng dụng Java:
+Before shipping Search/Vector into a Java application:
 
-1. **Phiên bản và khả năng:** Redis Search và Vector có được hỗ trợ, các lệnh `FT.`/Vector query có đúng dialect và API client không?
-2. **Document nguồn:** Hash hay JSON? Có một source of truth và quy trình rebuild hay không?
-3. **Schema:** field cần search/filter/sort đã được khai báo; field dư có bị index không cần thiết không?
-4. **Embedding contract:** model version, số chiều, loại dữ liệu, byte order, metric và preprocessing thống nhất chưa?
-5. **Lifecycle:** có chỉ mục v1/v2, backfill, coverage check, alias cutover, rollback và drop đúng cách không?
-6. **Relevance:** có tập truy vấn có nhãn, trường hợp không đáp án, tiếng Việt, multi-tenant và các tiêu chí chất lượng không?
-7. **ANN:** đã so HNSW với FLAT/exact trên cùng corpus, query và metric; đạt Recall@k/p95 theo SLA chưa?
-8. **Hybrid:** filter quyền/trạng thái chạy đúng và không làm mất kết quả hợp lệ do hậu lọc top-k quá nhỏ?
-9. **RAM:** đã tính vector payload, document, inverted index, HNSW graph, allocator, buffers, rebuild headroom?
-10. **Durability:** AOF/RDB, replica, backup và khả năng tái dựng index/vector khi có sự cố đã được kiểm chứng?
-11. **Cluster:** đã kiểm tra Search phân tán, cách tổng hợp top-k, skew theo shard và alias rollout?
-12. **Cập nhật:** job embedding async có chống version cũ ghi đè; document bị xóa/TTL có phản ánh ở index?
-13. **Security:** truy vấn có authorization theo tenant/user, metadata nhạy cảm và embedding có được bảo vệ?
-14. **Monitoring:** theo dõi `FT.INFO`, `INFO memory`, commandstats, p95/p99, model freshness, indexing failures và chất lượng online?
-15. **Quy tắc dừng:** có ngưỡng memory/latency/coverage khiến quá trình build hoặc cutover phải dừng/rollback?
+1. **Versions & capabilities:** Redis Search and Vector supported, `FT.`/Vector commands match dialect and client APIs?
+2. **Source documents:** Hash or JSON? Single source of truth and rebuild plan defined?
+3. **Schema:** searched/filtered/sorted fields declared; unnecessary fields excluded?
+4. **Embedding contract:** model version, dimensionality, data type, byte order, metric, and preprocessing unified?
+5. **Lifecycle:** v1/v2 indexes, backfills, coverage checks, alias cutover, rollback, and safe drops ready?
+6. **Relevance:** labeled query set including zero-answer cases, Vietnamese, multi-tenancy, and quality metrics?
+7. **ANN:** HNSW compared against FLAT/exact on identical corpus, queries, and metrics; Recall@k/p95 meeting SLAs?
+8. **Hybrid:** permission/status filters accurate without starving results via small post-filtered top-k?
+9. **RAM:** budgeted vector payloads, docs, inverted indexes, HNSW graphs, allocators, buffers, and rebuild headroom?
+10. **Durability:** AOF/RDB, replicas, backups, and index/vector recovery after failures verified?
+11. **Cluster:** distributed Search, top-k merging, shard skew, and alias rollouts verified?
+12. **Updates:** async embedding jobs guarded against stale version overwrites; deletions/TTLs reflected in index?
+13. **Security:** tenant/user authorization enforced; sensitive metadata and embeddings protected?
+14. **Monitoring:** `FT.INFO`, `INFO memory`, commandstats, p95/p99, model freshness, indexing failures, and online quality tracked?
+15. **Abort rules:** memory/latency/coverage thresholds defined to pause or roll back builds/cutovers?
 
-## 22. Ghi nhớ
+## 22. Key Takeaways
 
-- **Index là cấu trúc tìm kiếm bổ sung trên document Hash/JSON**, không đồng nghĩa dữ liệu nguồn và không tự miễn phí về RAM.
-- **Vòng đời cần quản lý chủ động:** `FT.CREATE` → backfill/kiểm tra → query qua alias → giám sát → dựng phiên bản mới → `FT.ALIASUPDATE` → rollback/retire.
-- **`FT.DROPINDEX` không kèm `DD`** khi muốn giữ document; thêm `DD` có thể xóa dữ liệu nguồn và ảnh hưởng index khác.
-- **Text relevance, semantic relevance, ANN recall và chất lượng nghiệp vụ là các đại lượng khác nhau.** Đo bằng bộ truy vấn có nhãn và theo dõi kết quả người dùng, không chỉ đo latency.
-- **FLAT** hữu ích cho exact baseline hoặc tập nhỏ; **HNSW** đánh đổi graph memory và build/update cost lấy khả năng ANN truy vấn nhanh trên tập lớn.
-- **Payload vector thô = số vector × số chiều × số byte mỗi chiều** chỉ là một phần của tổng RAM; còn document, index text/tag/numeric, HNSW, buffers, persistence và replica.
-- **Index v1 và v2 tồn tại song song trong migration làm tăng memory và chi phí update**, cần headroom và kiểm soát build.
-- **Một document vẫn là một Redis key**; Redis Cluster không tự chia nhỏ một key, còn Search phân tán phải được kiểm tra đúng phiên bản.
-- **Embeddings phải cùng model/chiều/kiểu và có version.** Đổi model cần chiến lược sinh lại vector, kiểm tra relevance và cutover an toàn.
-- **Bảo mật không kết thúc ở Search filter.** Backend phải áp dụng phân quyền nghiệp vụ, kiểm tra trạng thái và bảo vệ dữ liệu nhạy cảm.
+- **An index is a secondary search structure over Hash/JSON documents**, distinct from source data and never free in RAM.
+- **Actively manage the lifecycle:** `FT.CREATE` → backfill/verify → query via alias → monitor → build new version → `FT.ALIASUPDATE` → rollback/retire.
+- **Omit `DD` on `FT.DROPINDEX`** when preserving documents; `DD` can wipe source data and disrupt sibling indexes.
+- **Text relevance, semantic relevance, ANN recall, and business quality are distinct quantities.** Evaluate with labeled query sets and user outcomes, not latency alone.
+- **FLAT** suits exact baselines or small sets; **HNSW** trades graph memory and build/update cost for faster large-scale ANN queries.
+- **Raw vector payload = vector count × dimensions × bytes per dimension** is only one slice of RAM; add documents, text/tag/numeric indexes, HNSW graphs, buffers, persistence, and replicas.
+- **Dual v1 and v2 indexes during migration raise memory and update overhead**, requiring headroom and controlled builds.
+- **One document remains one Redis key**; Redis Cluster never splits a single key, and distributed Search behavior must be verified per version.
+- **Embeddings must align on model/dimension/type and carry versions.** Model swaps demand re-embedding, relevance validation, and safe cutovers.
+- **Security does not stop at Search filters.** Backends must enforce business authorization, eligibility checks, and sensitive-data protections.
 
-Một hệ thống Redis Search/Vector đáng tin cậy không chỉ trả kết quả nhanh. Nó phải **index đủ và đúng dữ liệu, đưa ra kết quả thực sự hữu ích, chịu được quá trình cập nhật và thay phiên bản**, đồng thời giữ chi phí RAM, CPU và vận hành trong ngân sách đã đo lường.
-
+A reliable Redis Search/Vector system does more than return fast answers. It **indexes the right data completely, surfaces genuinely useful results, withstands updates and version upgrades**, and stays within measured RAM, CPU, and operational budgets.

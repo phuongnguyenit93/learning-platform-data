@@ -1,61 +1,61 @@
-# Thay thế toàn bộ tài liệu và xử lý trường bị loại bỏ trong Elasticsearch
+# Whole-Document Replacement and Handling Removed Fields in Elasticsearch
 
-## 1. Mục tiêu bài học và phạm vi
+## 1. Lesson Objectives and Scope
 
-Bài thuộc chương **Thao tác document** của module **DATABASE_ENGINE_SEARCH_ELASTICSEARCH**. Trong hệ thống tìm kiếm sản phẩm, log, tài liệu hoặc dữ liệu phân tích, ứng dụng Java/Spring Boot thường đồng bộ các bản ghi từ nguồn dữ liệu có thẩm quyền vào Elasticsearch để hỗ trợ mapping, analyzer, Query DSL, relevance scoring, aggregation và vector search. Khi schema hoặc nội dung nguồn thay đổi, yêu cầu phổ biến là **xóa một trường khỏi document**, chẳng hạn không còn lưu `legacy_price`, `old_category` hoặc thuộc tính cá nhân không cần thiết.
+This lesson belongs to the **Document Operations** chapter of the **DATABASE_ENGINE_SEARCH_ELASTICSEARCH** module. In product search, log, document, or analytics systems, Java/Spring Boot applications typically sync records from an authoritative data source into Elasticsearch to support mappings, analyzers, Query DSL, relevance scoring, aggregations, and vector search. When the source schema or content changes, a common requirement is **removing a field from a document**, such as stopping storing `legacy_price`, `old_category`, or unnecessary personal attributes.
 
-Điểm dễ mắc lỗi: **không gửi một trường trong request chưa đủ để kết luận trường đó sẽ bị xóa**. Kết quả phụ thuộc bạn gọi **Index API** để thay thế document hay **Update API** để hợp nhất một phần, và còn phụ thuộc chính sách refresh, mapping, script, nguồn dữ liệu và xử lý đồng thời.
+A common mistake: **omitting a field from a request is not enough to conclude that the field will be removed**. The outcome depends on whether you call the **Index API** to replace the document or the **Update API** for a partial merge, as well as refresh policies, mappings, scripts, data sources, and concurrency handling.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt rõ **whole-document replacement** với **partial update**, scripted update và delete document.
-- Dự đoán trạng thái `_source`, trường được lập chỉ mục và khả năng tìm kiếm khi **bỏ**, **đặt `null`**, hoặc **xóa** field.
-- Sử dụng `PUT /{index}/_doc/{id}` để thay thế toàn bộ nội dung document theo ID.
-- Sử dụng `POST /{index}/_update/{id}` với `doc` hoặc Painless `script`, biết khi nào trường cũ vẫn tồn tại.
-- Phân tích ảnh hưởng tới object lồng nhau, `nested`, mảng, mapping, search, aggregation và vector field.
-- Dùng optimistic concurrency control (`_seq_no`, `_primary_term`) để tránh **lost update** khi nhiều nguồn ghi cùng một document.
-- Thiết kế đồng bộ từ PostgreSQL hoặc nguồn sự kiện sang Elasticsearch, thực hiện thay đổi schema và kiểm chứng kết quả bằng REST API.
-- Tích hợp với Elasticsearch Java API Client/Spring Data Elasticsearch và kiểm thử tình huống thiếu trường, race condition, retry, Bulk API.
+- Clearly distinguish **whole-document replacement** from **partial updates**, scripted updates, and document deletion.
+- Predict the state of `_source`, indexed fields, and searchability when **omitting**, **setting `null`**, or **removing** a field.
+- Use `PUT /{index}/_doc/{id}` to replace the entire document content by ID.
+- Use `POST /{index}/_update/{id}` with `doc` or a Painless `script`, knowing when old fields persist.
+- Analyze impacts on nested objects, `nested`, arrays, mappings, search, aggregations, and vector fields.
+- Use optimistic concurrency control (`_seq_no`, `_primary_term`) to prevent **lost updates** when multiple sources write to the same document.
+- Design synchronization from PostgreSQL or event sources to Elasticsearch, apply schema changes, and verify results via the REST API.
+- Integrate with the Elasticsearch Java API Client/Spring Data Elasticsearch and test missing-field scenarios, race conditions, retries, and the Bulk API.
 
-> **Quy tắc cốt lõi:** Index API với cùng `_id` lập chỉ mục **toàn bộ nội dung mới**, thay thế phiên bản document trước. Update API với `doc` là **hợp nhất một phần**; trường cũ bị thiếu trong `doc` **thường được giữ nguyên**. Muốn loại bỏ field bằng Update API, phải có thao tác xóa rõ ràng, thường là Painless script.
+> **Core rule:** The Index API with the same `_id` indexes **the entire new content**, replacing the previous document version. The Update API with `doc` performs a **partial merge**; old fields omitted from `doc` are **normally preserved**. To remove a field via the Update API, an explicit deletion operation—typically a Painless script—is required.
 
-Trong bài, **document** là một thực thể logic trong Elasticsearch có `_id` và nội dung `_source` (nếu được bật/lưu). **Field** là thuộc tính trong document. “Trường bị loại bỏ” ở đây trước hết có nghĩa là **field không còn nằm trong nội dung logic của document mới**, không đồng nghĩa xóa định nghĩa field khỏi mapping hoặc xóa ngay mọi byte vật lý trong phân đoạn Lucene.
+In this lesson, a **document** is a logical entity in Elasticsearch with an `_id` and `_source` content (if enabled/stored). A **field** is an attribute within a document. "Removed field" here primarily means **the field is no longer present in the logical content of the new document**, not that the field definition is deleted from the mapping or that every physical byte in Lucene segments is immediately erased.
 
-## 2. Bốn thao tác dễ bị nhầm lẫn
+## 2. Four Easily Confused Operations
 
-| Nhu cầu | REST API thường dùng | Tác động lên field không gửi | Ghi chú |
+| Need | Typical REST API | Effect on Omitted Fields | Notes |
 |---|---|---|---|
-| Tạo hoặc thay thế toàn bộ document theo ID | `PUT /products-v1/_doc/P001` | **Bị loại khỏi document mới** | Body là toàn bộ document mong muốn |
-| Cập nhật một số trường | `POST /products-v1/_update/P001` với `doc` | **Được giữ lại** nếu không bị sửa bởi logic update | Có thể hợp nhất object; mảng cần kiểm tra riêng |
-| Xóa một hoặc nhiều field | `POST /products-v1/_update/P001` với `script` | Field đích bị xóa theo script | Cần bảo vệ field không tồn tại, quyền và xử lý đồng thời |
-| Xóa toàn bộ document | `DELETE /products-v1/_doc/P001` | Document logic bị xóa | Khác với việc chỉ xóa một field |
+| Create or replace the entire document by ID | `PUT /products-v1/_doc/P001` | **Removed from the new document** | Body represents the entire desired document |
+| Update selected fields | `POST /products-v1/_update/P001` with `doc` | **Preserved** unless modified by update logic | Can merge objects; arrays require separate checks |
+| Remove one or more fields | `POST /products-v1/_update/P001` with `script` | Target field is removed by the script | Guard against missing fields, permissions, and concurrency |
+| Delete the entire document | `DELETE /products-v1/_doc/P001` | Logical document is deleted | Different from removing just one field |
 
-Một trường hợp khác là `_update_by_query`: thao tác cập nhật nhiều document được chọn bởi Query DSL, thường dùng script. Nó không tương đương gửi một body toàn phần để thay thế hàng loạt, và cần kiểm soát số lượng document, xung đột, tài nguyên, retry và tốc độ xử lý.
+Another case is `_update_by_query`: updating multiple documents matched by Query DSL, usually via a script. It is not equivalent to sending a full body to batch-replace documents, and requires controlling document counts, conflicts, resources, retries, and throughput.
 
-### 2.1. Mô hình hóa trạng thái trước và sau
+### 2.1. Modeling Before and After States
 
-Giả sử document ban đầu:
+Suppose the initial document is:
 
 ```json
 {
   "product_id": "P001",
-  "name": "Tai nghe Bluetooth",
+  "name": "Bluetooth Headphones",
   "price_minor": 1590000,
   "stock": 10,
   "legacy_label": "old",
   "details": {
-    "color": "đen",
+    "color": "black",
     "warranty_months": 12
   }
 }
 ```
 
-Ứng dụng muốn trạng thái mới:
+The application wants the new state:
 
 ```json
 {
   "product_id": "P001",
-  "name": "Tai nghe Bluetooth Pro",
+  "name": "Bluetooth Headphones Pro",
   "price_minor": 1690000,
   "stock": 10,
   "details": {
@@ -64,18 +64,18 @@ Giả sử document ban đầu:
 }
 ```
 
-Tức là cập nhật tên, giá, bảo hành, đồng thời **loại bỏ hẳn** `legacy_label` và `details.color`. Có hai hướng kỹ thuật:
+That means updating the name, price, and warranty while **completely removing** `legacy_label` and `details.color`. There are two technical approaches:
 
-1. **Thay thế toàn bộ** document bằng body đích, bảo đảm tất cả field cần giữ có mặt.
-2. **Update có script** để đổi các field và xóa field không còn hợp lệ.
+1. **Replace the entire document** with the target body, ensuring every field to keep is present.
+2. **Scripted update** to modify fields and remove obsolete ones.
 
-Nếu chỉ gửi `{"doc":{"name":"Tai nghe Bluetooth Pro","details":{"warranty_months":24}}}` thì **không thể mặc định kết quả giống body đích**: các field bị bỏ khỏi partial `doc` vẫn có thể còn trong document; đặc biệt `legacy_label` và `details.color` sẽ không tự biến mất.
+If you only send `{"doc":{"name":"Bluetooth Headphones Pro","details":{"warranty_months":24}}}`, you **cannot assume the result matches the target body**: fields omitted from the partial `doc` can remain in the document; specifically, `legacy_label` and `details.color` will not disappear on their own.
 
-## 3. Chuẩn bị index và dữ liệu thực hành
+## 3. Preparing the Practice Index and Data
 
-Các ví dụ trong bài sử dụng cú pháp của **Kibana Dev Tools Console**. Với cURL hoặc Java HTTP client, cần dùng JSON body, header phù hợp và URL thực tế. Chỉ chạy request tạo/xóa/chỉnh sửa trong cluster học tập hoặc index thử nghiệm, không dùng trực tiếp trên dữ liệu sản xuất.
+Examples in this lesson use **Kibana Dev Tools Console** syntax. With cURL or a Java HTTP client, supply the JSON body, appropriate headers, and actual URL. Only run create/delete/modify requests on a learning cluster or test index, never directly on production data.
 
-### 3.1. Tạo index với mapping tường minh
+### 3.1. Create an Index with an Explicit Mapping
 
 ```http
 PUT /products-replacement-lab-v1
@@ -104,33 +104,33 @@ PUT /products-replacement-lab-v1
 }
 ```
 
-Chọn `number_of_replicas=0` để ví dụ chạy được trên một data node, không phải khuyến nghị production. Với production, replica, refresh, index lifecycle, bảo mật và snapshot phải được thiết kế theo yêu cầu chịu lỗi và tài nguyên. Mapping `dynamic: "strict"` sẽ phát hiện field ngoài schema; **nó không bắt buộc mọi field được khai báo đều phải tồn tại trong mọi document**.
+Setting `number_of_replicas=0` lets the example run on a single data node and is not a production recommendation. For production, replicas, refresh, index lifecycle, security, and snapshots must be designed for fault tolerance and resources. `dynamic: "strict"` catches fields outside the schema; **it does not require every declared field to appear in every document**.
 
-### 3.2. Nạp document ban đầu
+### 3.2. Ingest the Initial Document
 
 ```http
 PUT /products-replacement-lab-v1/_doc/P001?refresh=wait_for
 {
   "product_id": "P001",
-  "name": "Tai nghe Bluetooth",
+  "name": "Bluetooth Headphones",
   "price_minor": 1590000,
   "stock": 10,
   "legacy_label": "old",
   "details": {
-    "color": "đen",
+    "color": "black",
     "warranty_months": 12
   },
   "updated_at": "2026-11-29T09:00:00Z"
 }
 ```
 
-Kiểm tra:
+Verify:
 
 ```http
 GET /products-replacement-lab-v1/_doc/P001
 ```
 
-Response minh họa rút gọn:
+Abbreviated illustrative response:
 
 ```json
 {
@@ -140,12 +140,12 @@ Response minh họa rút gọn:
   "found": true,
   "_source": {
     "product_id": "P001",
-    "name": "Tai nghe Bluetooth",
+    "name": "Bluetooth Headphones",
     "price_minor": 1590000,
     "stock": 10,
     "legacy_label": "old",
     "details": {
-      "color": "đen",
+      "color": "black",
       "warranty_months": 12
     },
     "updated_at": "2026-11-29T09:00:00Z"
@@ -153,19 +153,19 @@ Response minh họa rút gọn:
 }
 ```
 
-`_version`, `_seq_no` và `_primary_term` thật phụ thuộc trạng thái index. Mã `201 Created` thường xuất hiện khi document mới được tạo; ghi lại cùng ID có thể nhận `200 OK` cùng `result: "updated"`.
+Actual `_version`, `_seq_no`, and `_primary_term` values depend on index state. Status `201 Created` typically appears when a new document is created; writing again to the same ID can return `200 OK` with `result: "updated"`.
 
-## 4. Thay thế **toàn bộ** bằng Index API
+## 4. **Whole-Document** Replacement via the Index API
 
-### 4.1. Index API với ID đã có là replace
+### 4.1. Index API with an Existing ID Is a Replace
 
-Gửi nội dung toàn phần mong muốn, cố ý **không có** `legacy_label` và `details.color`:
+Send the full desired content, intentionally **omitting** `legacy_label` and `details.color`:
 
 ```http
 PUT /products-replacement-lab-v1/_doc/P001?refresh=wait_for
 {
   "product_id": "P001",
-  "name": "Tai nghe Bluetooth Pro",
+  "name": "Bluetooth Headphones Pro",
   "price_minor": 1690000,
   "stock": 10,
   "details": {
@@ -175,20 +175,20 @@ PUT /products-replacement-lab-v1/_doc/P001?refresh=wait_for
 }
 ```
 
-Đây là một lần **lập chỉ mục lại nội dung hoàn chỉnh theo cùng ID**. Elasticsearch tạo một phiên bản logic mới của document theo request, còn nội dung cũ được thay thế. Những field không xuất hiện trong body mới sẽ **không còn trong `_source` mới**, miễn là không có pipeline hoặc cơ chế biến đổi khác chủ động bổ sung chúng.
+This performs a **full re-index of the complete content under the same ID**. Elasticsearch creates a new logical version of the document per the request, replacing the old content. Fields absent from the new body will **no longer exist in the new `_source`**, provided no ingest pipeline or other transformation explicitly adds them.
 
-Đọc lại:
+Read back:
 
 ```http
 GET /products-replacement-lab-v1/_doc/P001
 ```
 
-Kết quả dự kiến trong `_source`:
+Expected `_source` result:
 
 ```json
 {
   "product_id": "P001",
-  "name": "Tai nghe Bluetooth Pro",
+  "name": "Bluetooth Headphones Pro",
   "price_minor": 1690000,
   "stock": 10,
   "details": {
@@ -198,65 +198,65 @@ Kết quả dự kiến trong `_source`:
 }
 ```
 
-**Đảm bảo quan trọng:** tất cả field cần giữ, như `stock`, `product_id` và `price_minor`, phải được đưa vào body mới. Nếu ứng dụng chỉ gửi hai field, Index API **không bảo tồn phần còn lại cho bạn**.
+**Critical requirement:** every field you want to retain—such as `stock`, `product_id`, and `price_minor`—must be included in the new body. If the application sends only two fields, the Index API **does not preserve the rest for you**.
 
-### 4.2. Vì sao cách này có thể làm mất dữ liệu?
+### 4.2. Why Can This Approach Cause Data Loss?
 
-Giả sử ứng dụng quản lý thông tin mô tả sản phẩm nhưng không sở hữu tồn kho. Một request sai:
+Suppose an application manages product descriptions but does not own inventory. An erroneous request:
 
 ```http
 PUT /products-replacement-lab-v1/_doc/P001
 {
   "product_id": "P001",
-  "name": "Tai nghe Bluetooth Pro"
+  "name": "Bluetooth Headphones Pro"
 }
 ```
 
-Nếu không có bổ sung dữ liệu từ pipeline, document mới chỉ gồm `product_id` và `name`. Các trường `stock`, `price_minor`, `details` và `updated_at` bị loại bỏ khỏi nội dung logic. Đây có thể là mất dữ liệu ngoài ý muốn từ góc độ read model.
+Without pipeline enrichment, the new document contains only `product_id` and `name`. `stock`, `price_minor`, `details`, and `updated_at` are stripped from the logical content. From the read model's perspective, this is unintended data loss.
 
-**Bài học:** Chỉ dùng whole-document replacement khi caller có **ảnh chụp đầy đủ, có thẩm quyền** của document và biết rõ field nào phải tồn tại. Với dữ liệu ghép từ nhiều nguồn, hãy xác định chủ sở hữu field, dùng projection tập trung hoặc chiến lược update phù hợp thay vì cho từng service thay thế toàn bộ.
+**Lesson:** Only use whole-document replacement when the caller possesses an **authoritative, complete snapshot** of the document and knows exactly which fields must exist. For data assembled from multiple sources, identify field ownership and use a centralized projection or an appropriate update strategy rather than letting individual services replace the whole document.
 
-### 4.3. Index API có phải update từng field không?
+### 4.3. Is the Index API a Field-by-Field Update?
 
-Không. Một lệnh `PUT /{index}/_doc/{id}` không thực hiện “partial merge” trên các field chỉ vì ID đã tồn tại. Kể cả nếu document có nhiều field text, nested, keyword hoặc vector, **nội dung mới là nguồn để xây dựng lại indexed representation** của document.
+No. A `PUT /{index}/_doc/{id}` command does not perform a "partial merge" across fields merely because the ID already exists. Even if the document contains many text, nested, keyword, or vector fields, **the new body is the sole source for rebuilding the indexed representation** of the document.
 
-Vì vậy, khi gửi lại một document mới:
+Therefore, when submitting a new document:
 
-- Token trong inverted index của `name` được tạo theo analyzer và nội dung mới.
-- Giá trị số mới được dùng cho `range`, `sort` và aggregation sau khi refresh phù hợp.
-- Những field biến mất khỏi nội dung mới không còn indexed values cho phiên bản document mới.
-- Vector field bị bỏ khỏi payload không còn embedding ở document mới; những truy vấn vector cần field đó có thể bỏ qua hoặc xử lý document khác.
-- Dữ liệu `nested` và mảng được xây dựng lại từ body mới, không được “giữ hộ” từ phiên bản trước.
+- Tokens in `name`'s inverted index are regenerated from the analyzer and the new content.
+- New numeric values are used for `range`, `sort`, and aggregations after an appropriate refresh.
+- Fields dropped from the new body no longer have indexed values for the new document version.
+- Vector fields omitted from the payload no longer have embeddings in the new document; vector queries requiring that field may skip or process the document differently.
+- `nested` data and arrays are rebuilt from the new body, not "carried over" from the previous version.
 
-Đây là **ngữ nghĩa thay thế document**, không phải thao tác sửa trực tiếp một vị trí trên phân đoạn Lucene. Elasticsearch/Lucene có thể đánh dấu các phiên bản cũ là deleted và dọn byte vật lý về sau qua merge. Sự tồn tại tạm thời của segment cũ **không có nghĩa document cũ vẫn còn hợp lệ trong kết quả search sau khi refresh**.
+These are **document replacement semantics**, not direct edits to a slot inside a Lucene segment. Elasticsearch/Lucene may mark old versions as deleted and reclaim physical bytes later via merges. Temporary persistence of old segments **does not mean the old document remains valid in search results after refresh**.
 
-## 5. Update API với `doc`: **hợp nhất một phần, không xóa field bị bỏ qua**
+## 5. Update API with `doc`: **Partial Merge, Does Not Remove Omitted Fields**
 
-Giả sử khôi phục trạng thái ban đầu bằng Index API:
+Suppose we restore the initial state using the Index API:
 
 ```http
 PUT /products-replacement-lab-v1/_doc/P001?refresh=wait_for
 {
   "product_id": "P001",
-  "name": "Tai nghe Bluetooth",
+  "name": "Bluetooth Headphones",
   "price_minor": 1590000,
   "stock": 10,
   "legacy_label": "old",
   "details": {
-    "color": "đen",
+    "color": "black",
     "warranty_months": 12
   },
   "updated_at": "2026-11-29T09:00:00Z"
 }
 ```
 
-Thực hiện partial update:
+Perform a partial update:
 
 ```http
 POST /products-replacement-lab-v1/_update/P001?refresh=wait_for
 {
   "doc": {
-    "name": "Tai nghe Bluetooth Pro",
+    "name": "Bluetooth Headphones Pro",
     "details": {
       "warranty_months": 24
     },
@@ -265,50 +265,50 @@ POST /products-replacement-lab-v1/_update/P001?refresh=wait_for
 }
 ```
 
-Update API đọc nội dung document hiện tại, hợp nhất phần `doc` rồi lập chỉ mục phiên bản được cập nhật. **Những field không được nhắc đến không tự bị xóa**.
+The Update API reads the current document content, merges `doc`, and reindexes the updated version. **Unmentioned fields are not automatically deleted.**
 
-Kết quả logic dự kiến:
+Expected logical result:
 
 ```json
 {
   "product_id": "P001",
-  "name": "Tai nghe Bluetooth Pro",
+  "name": "Bluetooth Headphones Pro",
   "price_minor": 1590000,
   "stock": 10,
   "legacy_label": "old",
   "details": {
-    "color": "đen",
+    "color": "black",
     "warranty_months": 24
   },
   "updated_at": "2026-11-29T10:00:00Z"
 }
 ```
 
-Ở ví dụ này, `details` là **object JSON thông thường**; việc hợp nhất một phần vào object có thể giữ các key cũ không được thay đổi. Nhưng **đừng suy từ đây rằng mọi cấu trúc mảng hoặc nested array đều được merge từng phần tử**.
+In this example, `details` is a **regular JSON object**; partial merging into an object preserves untouched keys. However, **do not generalize from this that arrays or nested arrays merge element by element**.
 
-### 5.1. So sánh kết quả thật rõ
+### 5.1. Clear Comparison of Results
 
-| Trường | Document ban đầu | Replace chỉ gửi field mới | Update `doc` bỏ qua field |
+| Field | Initial Document | Replace Sending Only New Fields | Update `doc` Omitting Fields |
 |---|---|---|---|
-| `name` | “Tai nghe Bluetooth” | Giá trị mới nếu gửi | Giá trị mới nếu gửi |
-| `price_minor` | 1.590.000 | **Mất** nếu không gửi | Giữ nguyên nếu không gửi |
-| `stock` | 10 | **Mất** nếu không gửi | Giữ nguyên nếu không gửi |
-| `legacy_label` | “old” | **Mất** nếu không gửi | **Còn “old”** |
-| `details.color` | “đen” | Mất nếu không gửi trong object mới | **Thường còn** khi chỉ merge key khác |
-| `details.warranty_months` | 12 | Giá trị mới nếu gửi | Giá trị mới nếu gửi |
+| `name` | "Bluetooth Headphones" | New value if sent | New value if sent |
+| `price_minor` | 1,590,000 | **Lost** if not sent | Preserved if not sent |
+| `stock` | 10 | **Lost** if not sent | Preserved if not sent |
+| `legacy_label` | "old" | **Lost** if not sent | **Still "old"** |
+| `details.color` | "black" | Lost if omitted in new object | **Usually preserved** when merging another key |
+| `details.warranty_months` | 12 | New value if sent | New value if sent |
 
-Nếu hệ thống đã chuyển sang schema không còn `legacy_label`, một partial update có thể khiến trường cũ vẫn tồn tại qua nhiều lần cập nhật. Điều này ảnh hưởng bảo mật dữ liệu, query/aggregation và chi phí index theo thời gian.
+If a system has migrated to a schema without `legacy_label`, partial updates can allow the old field to linger across many updates. Over time this impacts data security, queries/aggregations, and index overhead.
 
-### 5.2. `doc_as_upsert` không thay đổi ý nghĩa delete-field
+### 5.2. `doc_as_upsert` Does Not Change Field-Deletion Semantics
 
-Khi sử dụng:
+When using:
 
 ```http
 POST /products-replacement-lab-v1/_update/P002
 {
   "doc": {
     "product_id": "P002",
-    "name": "Chuột không dây",
+    "name": "Wireless Mouse",
     "price_minor": 490000,
     "stock": 20
   },
@@ -316,45 +316,45 @@ POST /products-replacement-lab-v1/_update/P002
 }
 ```
 
-Nếu `P002` **chưa tồn tại**, phần `doc` có thể được dùng tạo document mới. Nếu đã tồn tại, phần `doc` được dùng cho cập nhật một phần. **`doc_as_upsert` không biến partial update thành replace** đối với document hiện có.
+If `P002` **does not exist yet**, `doc` can be used to create a new document. If it already exists, `doc` is used for a partial update. **`doc_as_upsert` does not turn a partial update into a full replace** for an existing document.
 
-Cần kiểm tra trường bắt buộc khi tạo mới: một partial `doc` thiếu `price_minor` có thể tạo document thiếu giá khi dùng upsert, trừ khi có logic validation ở upstream.
+Validate required fields on creation: a partial `doc` missing `price_minor` could create a document without a price via upsert unless upstream validation prevents it.
 
 ### 5.3. `detect_noop`
 
-Update API có thể nhận diện một số trường hợp partial document không tạo thay đổi nội dung rồi trả `result: "noop"` thay vì lập chỉ mục lại. Điều này giúp tránh công việc không cần thiết, nhưng không giải quyết yêu cầu xóa field: **field không xuất hiện trong `doc` không được xem như lệnh xóa**.
+The Update API can recognize certain cases where a partial document makes no content change and return `result: "noop"` instead of reindexing. This avoids unnecessary work, but does not solve field deletion: **a field absent from `doc` is not treated as a delete command**.
 
-## 6. Ba trạng thái khác nhau: không gửi, `null` và loại bỏ hẳn
+## 6. Three Distinct States: Omitted, `null`, and Explicitly Removed
 
-Trong JSON, một field có thể:
+In JSON, a field can be:
 
-1. **Vắng mặt**: không có key trong object.
-2. **Hiện diện với `null`**: có key nhưng giá trị là JSON `null`.
-3. **Hiện diện với giá trị**: ví dụ `0`, `""`, `[]` hoặc `false`.
+1. **Absent**: no key exists in the object.
+2. **Present with `null`**: key exists with a JSON `null` value.
+3. **Present with a value**: such as `0`, `""`, `[]`, or `false`.
 
-Những trường hợp này có thể có ngữ nghĩa rất khác nhau đối với cập nhật document.
+These cases can carry very different semantics for document updates.
 
-### 6.1. Trong Index API (full replace)
+### 6.1. In the Index API (Full Replace)
 
 ```http
 PUT /products-replacement-lab-v1/_doc/P003?refresh=wait_for
 {
   "product_id": "P003",
-  "name": "Bàn phím cơ",
+  "name": "Mechanical Keyboard",
   "price_minor": 1290000,
   "stock": 0,
   "legacy_label": null
 }
 ```
 
-Trong document mới:
+In the new document:
 
-- `legacy_label` **có key trong `_source`** và giá trị là `null`.
-- Với mapping keyword thông thường và không cấu hình `null_value`, trường null thường **không tạo indexed value** để `term`/`exists` khớp.
-- `stock: 0` là một số nguyên thực sự; không tương đương null hay field thiếu.
-- Những field không gửi, ví dụ `details`, **không có key trong `_source` mới**.
+- `legacy_label` **has a key in `_source`** with value `null`.
+- With a standard `keyword` mapping and no `null_value` configured, a null field typically **produces no indexed value** for `term`/`exists` to match.
+- `stock: 0` is an actual integer; it is not equivalent to null or a missing field.
+- Omitted fields, such as `details`, **have no key in the new `_source`**.
 
-### 6.2. Trong Update API (partial merge)
+### 6.2. In the Update API (Partial Merge)
 
 ```http
 POST /products-replacement-lab-v1/_update/P003?refresh=wait_for
@@ -365,11 +365,11 @@ POST /products-replacement-lab-v1/_update/P003?refresh=wait_for
 }
 ```
 
-Request này đặt key `legacy_label` thành `null` trong nội dung source theo ngữ nghĩa merge, **không phải thao tác xóa key**. Nếu điều kiện nghiệp vụ yêu cầu payload hoặc `_source` tuyệt đối không chứa field này, chỉ gửi null là không đủ.
+This request sets the `legacy_label` key to `null` in `_source` via merge semantics—**it does not delete the key**. If business requirements forbid the payload or `_source` from containing that field at all, sending null is insufficient.
 
-### 6.3. `exists` query kiểm tra indexed value, không kiểm tra JSON key đơn thuần
+### 6.3. `exists` Queries Check Indexed Values, Not Mere JSON Keys
 
-Thực hành:
+Try it:
 
 ```http
 GET /products-replacement-lab-v1/_search
@@ -382,20 +382,20 @@ GET /products-replacement-lab-v1/_search
 }
 ```
 
-Kết quả `exists` có thể khác việc thấy key trong `_source`. Elasticsearch coi giá trị null hoặc mảng rỗng là **không có indexed value** trong nhiều mapping thông thường; chuỗi rỗng `""` có thể vẫn được lập chỉ mục như một giá trị. Một số setting như `null_value`, `ignore_above`, `ignore_malformed`, `index` và `doc_values` còn tác động tới hành vi.
+The result of `exists` can differ from seeing a key in `_source`. Elasticsearch treats `null` or empty arrays as having **no indexed value** in many standard mappings; an empty string `""` may still be indexed as a value. Settings such as `null_value`, `ignore_above`, `ignore_malformed`, `index`, and `doc_values` also affect behavior.
 
-Bởi vậy, muốn xác minh **field đã thực sự bị loại khỏi nội dung JSON**, phải đọc `_source` của document theo ID. Muốn xác minh **không còn tham gia filter/aggregation**, phải đọc truy vấn và những indexed values tương ứng sau refresh.
+Therefore, to verify **a field was truly removed from JSON content**, inspect the document's `_source` by ID. To verify **it no longer participates in filters/aggregations**, inspect queries and corresponding indexed values after a refresh.
 
-### 6.4. Khuyến nghị hợp đồng API
+### 6.4. Recommended API Contract
 
-Nếu ứng dụng muốn phân biệt “không thay đổi”, “đặt null” và “xóa field”, hãy thiết kế **ba hành động rõ** thay vì cho phép một DTO chung tự suy đoán.
+If an application needs to distinguish "unchanged", "set to null", and "remove field", design **three explicit actions** rather than letting a single generic DTO guess.
 
-Ví dụ một request nghiệp vụ:
+Example business request:
 
 ```json
 {
   "set": {
-    "name": "Tai nghe Bluetooth Pro"
+    "name": "Bluetooth Headphones Pro"
   },
   "remove": [
     "legacy_label",
@@ -404,13 +404,13 @@ Ví dụ một request nghiệp vụ:
 }
 ```
 
-Đây là **hợp đồng API tự thiết kế ở tầng ứng dụng**, không phải body chuẩn mà Elasticsearch Update API tự hiểu. Backend cần xác thực tên field được phép sửa/xóa, chuyển thành thao tác phù hợp và ngăn người gọi xóa field bắt buộc hay nhạy cảm.
+This is an **application-level API contract**, not a built-in body format understood directly by Elasticsearch's Update API. The backend must validate allowed editable/removable fields, translate into the right operation, and prevent callers from deleting mandatory or sensitive fields.
 
-## 7. Xóa field chính xác bằng Painless script
+## 7. Removing Fields Precisely with a Painless Script
 
-Khi cần giữ phần lớn document cũ nhưng **loại bỏ rõ ràng** một hoặc vài field, dùng Update API với `script`. Elasticsearch chạy script trong ngữ cảnh cập nhật document và lập chỉ mục lại nội dung sau thay đổi.
+When you need to preserve most of an old document while **explicitly removing** one or more fields, use the Update API with `script`. Elasticsearch runs the script in the document update context and reindexes the resulting content.
 
-### 7.1. Xóa field ở top-level
+### 7.1. Removing a Top-Level Field
 
 ```http
 POST /products-replacement-lab-v1/_update/P001?refresh=wait_for
@@ -425,11 +425,11 @@ POST /products-replacement-lab-v1/_update/P001?refresh=wait_for
 }
 ```
 
-Điều kiện: `P001` tồn tại, `_source` khả dụng và script được phép thực thi theo cấu hình cluster. Field `legacy_label` bị loại khỏi nội dung logic sau cập nhật. Nếu field không tồn tại, `remove` không làm xuất hiện field mới; có thể tối ưu tránh lập chỉ mục lại không cần thiết.
+Preconditions: `P001` exists, `_source` is available, and scripting is permitted by cluster configuration. The `legacy_label` field is removed from the logical content after the update. If the field does not exist, `remove` does not create a new field; you can optimize to avoid unnecessary reindexing.
 
-### 7.2. Bảo vệ khi field không tồn tại
+### 7.2. Guarding When the Field Does Not Exist
 
-Ví dụ sau dùng `containsKey` để tránh cập nhật lại document không cần thiết khi field không tồn tại. Chuỗi script được viết trên một dòng để request là JSON hợp lệ và có thể đưa trực tiếp vào Dev Tools:
+The following example uses `containsKey` to skip unnecessary reindexing when the field is absent. The script string is on one line so the request is valid JSON and can be pasted directly into Dev Tools:
 
 ```http
 POST /products-replacement-lab-v1/_update/P001?refresh=wait_for
@@ -442,11 +442,11 @@ POST /products-replacement-lab-v1/_update/P001?refresh=wait_for
 }
 ```
 
-Ví dụ thứ nhất minh họa dễ đọc, ví dụ thứ hai là JSON chuẩn nên ưu tiên khi sao chép sang Dev Tools.
+The first example is readable for illustration; the second is valid JSON and should be preferred when copying into Dev Tools.
 
-### 7.3. Xóa key trong object lồng nhau
+### 7.3. Removing a Key Inside a Nested Object
 
-Giả sử `details` là object JSON thường:
+Assuming `details` is a standard JSON object:
 
 ```http
 POST /products-replacement-lab-v1/_update/P001?refresh=wait_for
@@ -458,7 +458,7 @@ POST /products-replacement-lab-v1/_update/P001?refresh=wait_for
 }
 ```
 
-Nếu cần xóa cả `details`:
+If you need to remove the entire `details` object:
 
 ```http
 POST /products-replacement-lab-v1/_update/P001?refresh=wait_for
@@ -470,28 +470,28 @@ POST /products-replacement-lab-v1/_update/P001?refresh=wait_for
 }
 ```
 
-**Lưu ý:** Đây là thay đổi `_source`, không phải xóa trường `details.color` khỏi **mapping index**. Mapping vẫn mô tả field đã từng tồn tại; việc không còn document sử dụng field này là vấn đề khác.
+**Note:** This modifies `_source`, not the **index mapping** for `details.color`. The mapping still describes the field that once existed; whether any documents still use that field is separate.
 
-### 7.4. Không cho client gửi script tùy ý
+### 7.4. Never Let Clients Submit Arbitrary Scripts
 
-Trong API sản xuất, không để người dùng cuối cung cấp trực tiếp nội dung Painless tùy ý. Backend nên:
+In production APIs, do not allow end users to provide arbitrary Painless script bodies directly. The backend should:
 
-- Xác định **danh sách field được phép sửa/xóa** (*allowlist*).
-- Lấy quyền người dùng/tenant từ thông tin xác thực, không từ route key tùy ý.
-- Đóng gói script thành thao tác có cấu trúc, truyền giá trị qua `params`.
-- Có test với field vắng mặt, object null, dữ liệu sai kiểu và tài liệu đã bị xóa.
-- Ghi log tối thiểu cần thiết; không log toàn bộ `_source` có dữ liệu nhạy cảm.
+- Define an **allowlist** of fields permitted to be edited or removed.
+- Derive user/tenant authorization from authenticated identity, not arbitrary route keys.
+- Encapsulate scripts into structured operations, passing values via `params`.
+- Test missing fields, null objects, mismatched types, and deleted documents.
+- Log only necessary metadata; never log full `_source` payloads containing sensitive data.
 
-## 8. Xử lý mảng và `nested`: không suy ra xóa theo key con
+## 8. Handling Arrays and `nested`: Do Not Assume Sub-Key Deletion
 
-Mảng là nguồn tạo lỗi thường xuyên vì ứng dụng có xu hướng coi một mảng object như tập các bản ghi con có thể merge tự động. Trong Elasticsearch, một document `_source` vẫn là JSON; Update API với `doc` không thực hiện quy tắc nghiệp vụ “đối chiếu phần tử theo `id` rồi merge từng phần tử” nếu bạn chưa tự xây dựng logic đó.
+Arrays are a frequent source of bugs because applications tend to treat an array of objects like a child table that merges automatically. In Elasticsearch, `_source` is still JSON; the Update API with `doc` does not execute business logic like "match elements by `id` and merge each item" unless you build that logic yourself.
 
-Ví dụ document:
+Example document:
 
 ```json
 {
   "product_id": "P010",
-  "name": "Điện thoại",
+  "name": "Smartphone",
   "tags": ["new", "sale"],
   "variants": [
     { "sku": "A", "stock": 5 },
@@ -500,7 +500,7 @@ Ví dụ document:
 }
 ```
 
-Gửi partial update:
+Send a partial update:
 
 ```http
 POST /products-variants-lab/_update/P010
@@ -514,22 +514,22 @@ POST /products-variants-lab/_update/P010
 }
 ```
 
-**Giả định:** index `products-variants-lab` đã tồn tại và có document `P010` cùng mapping phù hợp. Request minh họa cho thấy việc gửi một **mảng mới** thường thay thế nội dung mảng ở field đó, chứ không tự giữ phần tử `sku=B`. Đây là hành vi khác với việc merge object theo key.
+**Assumption:** index `products-variants-lab` already exists and holds document `P010` with an appropriate mapping. The example shows that sending a **new array** replaces the array content for that field rather than keeping `sku=B`. This differs from merging regular objects by key.
 
-### 8.1. `nested` không phải một table quan hệ tự động
+### 8.1. `nested` Is Not an Automatic Relational Table
 
-Nếu mapping khai báo `variants` có kiểu `nested`, mỗi phần tử có thể được lập chỉ mục thành một Lucene document nội bộ liên quan tới document cha để bảo toàn quan hệ trường trong phần tử. **Điều đó không tạo update-by-element-ID mặc định**. Khi document gốc được index/update, các cấu trúc tìm kiếm liên quan có thể được xây dựng lại.
+If the mapping declares `variants` as type `nested`, each element can be indexed as an internal Lucene document linked to the parent document to preserve per-element field correlation. **That does not provide update-by-element-ID by default.** Whenever the root document is indexed/updated, the related search structures are rebuilt.
 
-Thay thế toàn bộ document mà bỏ một variant khỏi mảng sẽ làm variant đó không còn trong phiên bản mới. Với partial update chứa một mảng chỉ gồm variant A, nội dung còn lại của variant B không được bảo tồn chỉ vì B trước đây đã tồn tại.
+Replacing the entire document while omitting a variant from the array removes that variant from the new version. In a partial update supplying an array with only variant A, variant B's content is not preserved simply because B existed previously.
 
-### 8.2. Nếu chỉ muốn xóa một phần tử theo SKU
+### 8.2. If You Only Want to Remove One Element by SKU
 
-Có hai hướng phổ biến:
+There are two common approaches:
 
-1. **Đọc đầy đủ document**, xử lý mảng ở ứng dụng, rồi thay thế document bằng whole-document Index API có kiểm soát concurrency.
-2. Dùng **Painless script** trên `ctx._source.variants`, tìm phần tử theo `sku` rồi xóa/cập nhật với kiểm tra tồn tại, sau đó xác minh kết quả.
+1. **Read the full document**, modify the array in application code, and replace the document via whole-document Index API with concurrency control.
+2. Use a **Painless script** on `ctx._source.variants`, find the element by `sku` and remove/update it with existence checks, then verify the result.
 
-Pseudo-code nghiệp vụ:
+Business pseudocode:
 
 ```text
 read current variants
@@ -538,43 +538,43 @@ filter variants where sku != "B"
 write updated full document with optimistic concurrency
 ```
 
-Nếu hệ thống thường xuyên thay đổi từng variant với tần suất cao và nhiều người ghi đồng thời, cân nhắc **model tách variant thành document riêng**, song phải đánh giá truy vấn, aggregation, tính nhất quán giữa product/variant và chi phí phân tán shard.
+If individual variants change at high frequency with many concurrent writers, consider **modeling variants as separate documents**, though you must evaluate queries, aggregations, product/variant consistency, and shard distribution costs.
 
-## 9. Lược đồ ánh xạ khác với dữ liệu document hiện tại
+## 9. Index Mappings Differ from Current Document Data
 
-Một hiểu lầm phổ biến: “Đã xóa field khỏi mọi document thì `GET /_mapping` cũng không còn field đó”.
+A common misconception: "Once a field is removed from every document, `GET /_mapping` won't show it anymore either."
 
-**Không đúng.** Mapping mô tả cách các field được lập chỉ mục khi tồn tại. Khi whole-document replacement xóa `legacy_label` khỏi document `P001`:
+**Incorrect.** A mapping describes how fields are indexed when present. When whole-document replacement removes `legacy_label` from document `P001`:
 
-- `GET /products-replacement-lab-v1/_doc/P001` có thể không còn key `legacy_label`.
-- `exists` query trên document mới không còn thấy indexed value tương ứng sau refresh phù hợp.
-- `GET /products-replacement-lab-v1/_mapping` **vẫn có thể chứa** định nghĩa `legacy_label` kiểu `keyword`.
-- Những document khác chưa được cập nhật có thể vẫn chứa `legacy_label` và tiếp tục được tìm kiếm theo field đó.
-- Cluster không tự loại một field ra khỏi mapping chỉ vì đã không còn document mới sử dụng field đó.
+- `GET /products-replacement-lab-v1/_doc/P001` will no longer have the `legacy_label` key.
+- An `exists` query on the updated document will no longer find an indexed value after an appropriate refresh.
+- `GET /products-replacement-lab-v1/_mapping` **can still contain** the `keyword` definition of `legacy_label`.
+- Other un-updated documents may still contain `legacy_label` and remain searchable on that field.
+- The cluster does not automatically strip a field from the mapping just because no recent documents use it.
 
-Nếu muốn **loại bỏ định nghĩa field khỏi mapping của index**, cách thường dùng là **tạo index mới với mapping mới**, rồi reindex/nạp lại document đã loại bỏ field. Không thể tùy ý xóa field hiện có khỏi mapping của index đang hoạt động bằng thao tác delete-field.
+If you want to **remove the field definition from the index mapping**, the standard approach is to **create a new index with the updated mapping**, then reindex/reload documents with the field removed. You cannot arbitrarily delete an existing field from an active index's mapping with a delete-field operation.
 
-### 9.1. Kiểm tra trên ba lớp
+### 9.1. Inspecting Across Three Layers
 
-| Lớp cần kiểm tra | Cách quan sát | Điều nó chứng minh |
+| Layer to Inspect | How to Observe | What It Proves |
 |---|---|---|
-| `_source` document | `GET /{index}/_doc/{id}` | Nội dung logic của document hiện tại |
-| Indexed value | Query `exists`, `term`/`range`, sort, aggregation, `fields` | Có còn tham gia chức năng tìm kiếm/thống kê không |
-| Mapping | `GET /{index}/_mapping` | Schema của index còn khai báo field hay không |
+| Document `_source` | `GET /{index}/_doc/{id}` | Logical content of the current document |
+| Indexed value | `exists`, `term`/`range` queries, sort, aggregation, `fields` | Whether it still participates in search/analytics |
+| Mapping | `GET /{index}/_mapping` | Whether the index schema still declares the field |
 
-Không dùng một kiểm tra đơn lẻ để suy ra cả ba. Ngoài ra, `_source` **source filtering** tại GET/search có thể ẩn field trong response mà **không hề xóa field khỏi document**. Ví dụ `_source_excludes=legacy_label` chỉ giới hạn dữ liệu trả về, không phải thao tác mutate.
+Do not rely on a single check to infer all three. Moreover, `_source` **source filtering** on GET/search can hide a field in responses **without removing it from the document at all**. For example, `_source_excludes=legacy_label` only trims the returned response; it is not a mutation.
 
-### 9.2. Khi trường bị loại bỏ là dữ liệu nhạy cảm
+### 9.2. When the Removed Field Contains Sensitive Data
 
-Whole-document replacement hoặc script remove làm field không còn trong document logic mới, nhưng không bảo đảm **xóa ngay mọi bản sao vật lý** hoặc mọi nơi dữ liệu từng xuất hiện. Dữ liệu có thể còn ở segment chưa merge, replica trong quá trình xử lý, snapshot cũ, backup, log, cache, nguồn đồng bộ hoặc hệ thống downstream.
+Whole-document replacement or script removal removes the field from the new logical document, but does not guarantee **immediate erasure of all physical copies** or every place the data ever appeared. Data may still linger in unmerged segments, in-flight replicas, old snapshots, backups, logs, caches, sync sources, or downstream systems.
 
-Với yêu cầu pháp lý/riêng tư về xóa dữ liệu, cần một **quy trình data deletion** bao quát các hệ thống liên quan, retention, snapshot, log và các bảo đảm thực tế của hạ tầng. Không khẳng định thao tác `ctx._source.remove` tương đương xóa vật lý có thể kiểm chứng ngay lập tức ở mọi nơi.
+For legal/privacy data erasure requirements, establish an end-to-end **data deletion process** covering related systems, retention, snapshots, logs, and actual infrastructure guarantees. Never claim that `ctx._source.remove` equals immediate verifiable physical erasure everywhere.
 
-## 10. Tính hiển thị trong tìm kiếm: refresh và consistency
+## 10. Search Visibility: Refresh and Consistency
 
-Elasticsearch là hệ thống tìm kiếm **near real-time**. Sau khi Index/Update API ghi thành công, một lệnh GET theo ID (mặc định realtime trong những tình huống thông thường) có thể thấy phiên bản mới, trong khi `_search` chưa phản ánh thay đổi cho tới refresh.
+Elasticsearch is a **near real-time** search system. After a successful Index/Update API write, a GET by ID (real-time by default in normal situations) can see the new version, while `_search` does not reflect the change until a refresh.
 
-Ví dụ xóa `legacy_label` bằng replacement hoặc script, rồi query ngay:
+For example, remove `legacy_label` via replacement or script, then query immediately:
 
 ```http
 GET /products-replacement-lab-v1/_search
@@ -587,22 +587,22 @@ GET /products-replacement-lab-v1/_search
 }
 ```
 
-Nếu refresh chưa diễn ra, kết quả search có thể tạm thời phản ánh **phiên bản cũ** của document. Khi hoàn tất một refresh phù hợp, phiên bản mới mới trở nên thấy được theo hành vi search.
+If a refresh has not happened yet, search results can temporarily reflect the **old version** of the document. Once an appropriate refresh completes, the new version becomes visible to search.
 
-Các tham số thường dùng trên API ghi có hỗ trợ:
+Common parameters supported on write APIs:
 
-| Tham số | Ý nghĩa | Chi phí |
+| Parameter | Meaning | Cost |
 |---|---|---|
-| Mặc định | Trả về sau khi thao tác ghi theo hợp đồng endpoint | Không bắt search reader mới phải mở ngay |
-| `refresh=true` | Yêu cầu refresh ngay trên shard liên quan | Có thể tăng số segment nhỏ, overhead và latency |
-| `refresh=wait_for` | Chờ refresh để thay đổi được nhìn thấy bởi search | Có thể tăng thời gian chờ; phụ thuộc lịch refresh |
-| `POST /{index}/_refresh` | Chủ động yêu cầu refresh index | Không nên gọi sau mỗi document trong luồng ingest lớn |
+| Default | Returns after the write per endpoint contract | Does not force opening a new search reader immediately |
+| `refresh=true` | Triggers an immediate refresh on affected shards | Can increase small segments, overhead, and latency |
+| `refresh=wait_for` | Waits for a refresh so the change is visible to search | Can increase wait time; depends on refresh schedule |
+| `POST /{index}/_refresh` | Explicitly requests refreshing the index | Avoid calling after every document in high-throughput ingestion |
 
-Với môi trường thực, ưu tiên thiết kế **SLO độ tươi tìm kiếm** thay vì thêm `refresh=true` vào mọi request. `refresh=wait_for` hữu ích trong test hoặc thao tác “lưu rồi tìm” có yêu cầu rõ, nhưng **không tạo transaction giữa Elasticsearch và PostgreSQL**.
+In real environments, prefer designing a **search freshness SLO** instead of adding `refresh=true` to every request. `refresh=wait_for` is helpful in tests or explicit "save then search" workflows, but **does not create a transaction between Elasticsearch and PostgreSQL**.
 
-### 10.1. Xóa field và Search API khác với Delete API
+### 10.1. Field Removal and Search API vs. Delete API
 
-Nếu document còn tồn tại nhưng không còn `legacy_label`, lệnh:
+If the document still exists without `legacy_label`, running:
 
 ```http
 GET /products-replacement-lab-v1/_search
@@ -618,32 +618,32 @@ GET /products-replacement-lab-v1/_search
 }
 ```
 
-có thể không có hit cho `P001` sau refresh. Điều đó **không có nghĩa document P001 đã bị xóa**. GET theo ID vẫn có thể trả `found: true`. Xóa toàn bộ document bằng `DELETE /_doc/P001` mới là thao tác có mục tiêu khác.
+will return no hit for `P001` after refresh. That **does not mean document `P001` was deleted**. GET by ID will still return `found: true`. Deleting the entire document via `DELETE /_doc/P001` is a completely different operation.
 
-## 11. Optimistic concurrency control: tránh lost update
+## 11. Optimistic Concurrency Control: Preventing Lost Updates
 
-### 11.1. Kịch bản ghi đè do hai ứng dụng cùng sửa
+### 11.1. Overwrite Scenario When Two Applications Edit Concurrently
 
-Giả sử hai service cùng đọc phiên bản document:
+Suppose two services read the same document version:
 
 ```text
-T0: Search Service đọc P001 (stock=10, name="Tai nghe")
-T1: Inventory Service đổi stock=9
-T2: Search Service gửi toàn bộ body đã đọc lúc T0 với name mới và stock=10
-T3: Document kết quả có thể stock=10 -> mất cập nhật tồn kho
+T0: Search Service reads P001 (stock=10, name="Headphones")
+T1: Inventory Service updates stock=9
+T2: Search Service sends the whole body read at T0 with new name and stock=10
+T3: Resulting document may have stock=10 -> inventory update lost
 ```
 
-Lỗi này gọi là **lost update**. Whole-document replacement dễ tạo lỗi nếu caller không sở hữu toàn bộ field hoặc dùng snapshot cũ.
+This bug is called a **lost update**. Whole-document replacement easily introduces it if a caller does not own every field or uses a stale snapshot.
 
-### 11.2. Dùng `_seq_no` và `_primary_term`
+### 11.2. Using `_seq_no` and `_primary_term`
 
-Đọc document cùng metadata:
+Read the document with metadata:
 
 ```http
 GET /products-replacement-lab-v1/_doc/P001
 ```
 
-Response có thể chứa:
+The response may contain:
 
 ```json
 {
@@ -654,39 +654,39 @@ Response có thể chứa:
   "found": true,
   "_source": {
     "product_id": "P001",
-    "name": "Tai nghe Bluetooth",
+    "name": "Bluetooth Headphones",
     "price_minor": 1590000,
     "stock": 10
   }
 }
 ```
 
-Các số `8` và `1` chỉ minh họa. Khi thực hiện replace có điều kiện, dùng **giá trị thực đọc được**:
+The numbers `8` and `1` are illustrative only. When performing a conditional replace, use the **actual values read**:
 
 ```http
 PUT /products-replacement-lab-v1/_doc/P001?if_seq_no=8&if_primary_term=1
 {
   "product_id": "P001",
-  "name": "Tai nghe Bluetooth Pro",
+  "name": "Bluetooth Headphones Pro",
   "price_minor": 1690000,
   "stock": 10
 }
 ```
 
-Nếu document đã bị cập nhật sau lần đọc, Elasticsearch có thể trả **HTTP 409 Conflict**, thường với `version_conflict_engine_exception`. Caller phải đọc lại trạng thái mới và hòa giải thay đổi trước khi ghi tiếp, thay vì lặp mù quáng cùng một body cũ.
+If the document was updated after the read, Elasticsearch returns **HTTP 409 Conflict**, typically with `version_conflict_engine_exception`. The caller must re-read the new state and reconcile changes before writing again, rather than blindly retrying the stale body.
 
-**Không copy các giá trị `8`/`1` trong ví dụ vào production**. `_seq_no` và `_primary_term` thuộc trạng thái thật của document và primary shard tại thời điểm đọc.
+**Do not copy `8`/`1` from the example into production.** `_seq_no` and `_primary_term` belong to the live state of the document and primary shard at read time.
 
-### 11.3. Partial Update API có tránh mọi xung đột không?
+### 11.3. Does the Partial Update API Prevent All Conflicts?
 
-Update API thường thực hiện chuỗi **get → script/merge → index** ở phía Elasticsearch, với cơ chế phát hiện xung đột. Điều này giảm nhu cầu cho client tự GET rồi PUT cho các thao tác nhỏ, nhưng **không tạo transaction ACID xuyên nhiều document** và không giải quyết mọi nghiệp vụ cạnh tranh.
+The Update API internally executes a **get → script/merge → index** sequence on Elasticsearch with conflict detection. This reduces the need for clients to manually GET then PUT for small changes, yet **does not provide multi-document ACID transactions** or resolve every concurrent business rule.
 
-- Nếu thay field `stock` bằng giá trị tính từ snapshot cũ, dù dùng Update API, giá trị đó vẫn có thể không đúng.
-- Với phép tăng/giảm theo logic, có thể dùng script thao tác trên trạng thái hiện tại và kiểm tra điều kiện nghiệp vụ.
-- `retry_on_conflict` có thể hữu ích cho một số dạng Update API, nhưng không nên bật bừa khi script có tác dụng phụ hoặc thứ tự sự kiện mang ý nghĩa.
-- Khi nhận `409`, cần quyết định retry, bù trừ hoặc báo lỗi theo tính chất nghiệp vụ.
+- If you overwrite `stock` with a value computed from an old snapshot, even using the Update API, that value can still be wrong.
+- For relative increment/decrement logic, use a script operating on current state and validate business constraints.
+- `retry_on_conflict` can help for certain Update API calls, but should not be blindly enabled when scripts have side effects or event order matters.
+- When receiving `409`, decide whether to retry, compensate, or error per business requirements.
 
-Ví dụ điều chỉnh tồn kho dựa trên giá trị hiện tại (trong lab đã khai báo `stock: integer`):
+Example adjusting inventory based on current state (the lab mapped `stock: integer`):
 
 ```http
 POST /products-replacement-lab-v1/_update/P001?retry_on_conflict=3
@@ -700,58 +700,58 @@ POST /products-replacement-lab-v1/_update/P001?retry_on_conflict=3
 }
 ```
 
-**Đây chỉ là ví dụ cú pháp** trên field `stock` đã có. Hệ thống bán hàng thực tế phải kiểm tra tồn kho không âm, quyền cập nhật, thứ tự sự kiện và nghiệp vụ chống bán quá số lượng trước khi thay đổi. Ngoài ra, retry sau **network timeout không rõ kết quả** có thể trừ tồn kho hai lần; thao tác tăng/giảm không tự idempotent.
+**This is only a syntax example** on the existing `stock` field. Real e-commerce systems must enforce non-negative inventory, update authorization, event ordering, and overselling prevention before mutating state. Moreover, retrying after an **ambiguous network timeout** can decrement stock twice; relative adjustments are not inherently idempotent.
 
-### 11.4. Dùng ID ổn định và thứ tự sự kiện khi đồng bộ
+### 11.4. Using Stable IDs and Event Ordering During Sync
 
-Trong pipeline từ PostgreSQL tới Elasticsearch:
+In a pipeline from PostgreSQL to Elasticsearch:
 
 ```mermaid
 flowchart LR
-    API["Ứng dụng Spring Boot"] --> DB[("PostgreSQL: source of truth")]
+    API["Spring Boot App"] --> DB[("PostgreSQL: source of truth")]
     DB --> OUT["Transactional outbox / CDC"]
     OUT --> WORK["Indexer: projection + version"]
     WORK --> ES[("Elasticsearch search index")]
     API -->|Query DSL| ES
 ```
 
-Hãy chuẩn hóa:
+Standardize:
 
-1. `_id` ổn định theo khóa nghiệp vụ.
-2. Event có phiên bản hoặc sequence phù hợp để xử lý **out-of-order delivery**.
-3. Cập nhật được thiết kế **idempotent** khi retry.
-4. Tên field và schema version được quản lý từ một nơi.
-5. Khi nguồn loại field khỏi dữ liệu, indexer có quy tắc **xóa field khỏi search document**, không chỉ bỏ field trong partial update.
+1. Stable `_id` based on the business key.
+2. Events carrying a version or sequence to handle **out-of-order delivery**.
+3. Updates designed to be **idempotent** on retry.
+4. Field names and schema versions managed from a single source.
+5. When the source drops a field from its data, the indexer explicitly **removes the field from the search document**, rather than merely omitting it from a partial update.
 
-Với entity cập nhật thường xuyên, việc gửi **toàn bộ projection mới nhất** có thể đơn giản và an toàn hơn việc chắp vá hàng chục partial update, miễn là có cơ chế chống ghi đè bởi bản cũ và đủ dữ liệu có thẩm quyền.
+For frequently updated entities, sending the **entire latest projection** can be simpler and safer than stitching together dozens of partial updates, provided stale writes are blocked and authoritative data is complete.
 
-## 12. Bulk API: `index` khác `update`
+## 12. Bulk API: `index` vs. `update`
 
-Bulk API xử lý nhiều action trong một request NDJSON. Những action có ngữ nghĩa khác nhau:
+The Bulk API executes multiple actions in one NDJSON request. Different actions carry different semantics:
 
-| Bulk action | Tác động |
+| Bulk Action | Effect |
 |---|---|
-| `index` | Index document mới hoặc thay thế toàn bộ nội dung của document cùng ID |
-| `create` | Chỉ tạo nếu document với định danh tương ứng chưa tồn tại |
-| `update` | Partial update hoặc script/upsert tùy body |
-| `delete` | Xóa toàn bộ document |
+| `index` | Indexes a new document or replaces the entire content of a document with the same ID |
+| `create` | Creates only if a document with that identifier does not yet exist |
+| `update` | Partial update or script/upsert depending on the body |
+| `delete` | Deletes the entire document |
 
-Ví dụ batch gồm replace và partial update:
+Example batch combining replace and partial update:
 
 ```http
 POST /_bulk
 { "index": { "_index": "products-replacement-lab-v1", "_id": "P004" } }
-{ "product_id": "P004", "name": "Loa Bluetooth", "price_minor": 590000, "stock": 2 }
+{ "product_id": "P004", "name": "Bluetooth Speaker", "price_minor": 590000, "stock": 2 }
 { "update": { "_index": "products-replacement-lab-v1", "_id": "P001" } }
 { "doc": { "stock": 7 } }
 ```
 
-- Action `index` sẽ thay thế nội dung cũ của `P004` nếu nó đã tồn tại; field cũ không gửi sẽ bị loại.
-- Action `update` cho `P001` chỉ thay đổi `stock` theo partial merge, giữ những field khác.
-- Bulk có thể trả **HTTP 200 nhưng `errors:true`** nếu một số item bị lỗi mapping, version conflict hoặc tải cluster; phải kiểm tra từng `items[].status`/`error`.
-- Payload thật phải là **NDJSON** với newline cuối cùng. Không coi Bulk là một transaction nguyên tử cho tất cả item.
+- The `index` action replaces `P004`'s old content if it existed; omitted old fields are dropped.
+- The `update` action on `P001` updates only `stock` via partial merge, preserving other fields.
+- Bulk can return **HTTP 200 with `errors:true`** if some items hit mapping errors, version conflicts, or cluster backpressure; inspect every `items[].status`/`error`.
+- Actual payloads must be **NDJSON** ending with a trailing newline. Never treat Bulk as an atomic transaction across all items.
 
-Ví dụ dùng script xóa field trong Bulk:
+Example using a field-removal script in Bulk:
 
 ```http
 POST /_bulk
@@ -759,11 +759,11 @@ POST /_bulk
 { "script": { "source": "ctx._source.remove('legacy_label')" } }
 ```
 
-Các action cần kiểm tra `_id`, routing nếu dùng custom routing và schema thực tế. Nếu ID có thể trùng giữa các routing key khác nhau, bỏ routing trong Bulk có thể tác động sai vị trí hoặc tạo dữ liệu lệch.
+Actions must check `_id`, routing if custom routing is enabled, and the target schema. If IDs can collide across routing keys, omitting routing in Bulk can hit the wrong shard or create skewed data.
 
-## 13. Xóa field ở nhiều document bằng `_update_by_query`
+## 13. Removing a Field Across Many Documents with `_update_by_query`
 
-Giả sử index có hàng triệu document chứa `legacy_label` và doanh nghiệp quyết định ngừng dùng field này. Có thể cân nhắc Update By Query API với script xóa field:
+Suppose an index has millions of documents containing `legacy_label` and the business decides to retire the field. You can consider the Update By Query API with a removal script:
 
 ```http
 POST /products-replacement-lab-v1/_update_by_query?conflicts=proceed&refresh=true
@@ -780,34 +780,34 @@ POST /products-replacement-lab-v1/_update_by_query?conflicts=proceed&refresh=tru
 }
 ```
 
-**Đây là thao tác có phạm vi rộng; không chạy trên production khi chưa có phê duyệt và kế hoạch phù hợp.**
+**This is a wide-impact operation; never run it in production without proper approval and planning.**
 
-Các điểm phải hiểu:
+Key facts to understand:
 
-- `_update_by_query` dùng snapshot của index tại thời điểm bắt đầu và cập nhật các document phù hợp; có thể gặp **version conflicts** khi document bị sửa trong quá trình chạy.
-- `conflicts=proceed` cho phép tiếp tục khi gặp conflict, nhưng **không tự sửa những document bị conflict**. Cần đọc số `version_conflicts` và có kế hoạch xử lý phần còn lại.
-- Request trên có `refresh=true`, có thể làm tăng chi phí refresh; với lượng dữ liệu lớn cân nhắc chiến lược refresh khác và chạy trong giai đoạn tải thấp.
-- API có thể dùng `slices`, `requests_per_second` và chế độ bất đồng bộ theo khả năng hỗ trợ của phiên bản để kiểm soát tốc độ; cần đọc task result thật.
-- Nếu trong lúc chạy có document mới vẫn chứa `legacy_label`, một lượt update-by-query không bảo đảm xử lý được mọi document mới phát sinh.
-- Việc bỏ field khỏi document **không xóa mapping** của index.
+- `_update_by_query` uses a snapshot of the index at start time and updates matching documents; **version conflicts** can occur if documents are modified concurrently.
+- `conflicts=proceed` lets the job continue past conflicts, but **does not fix conflicted documents**. Inspect `version_conflicts` and plan follow-up handling for the remainder.
+- The request above specifies `refresh=true`, which adds refresh overhead; for large datasets, consider another refresh strategy and run during low-traffic windows.
+- Depending on version capabilities, the API supports `slices`, `requests_per_second`, and async execution to throttle load; always inspect the actual task result.
+- If new documents containing `legacy_label` are still being ingested during execution, a single update-by-query pass will not clean up newly arriving documents.
+- Removing the field from documents **does not delete the mapping** from the index.
 
-### 13.1. Cách làm ít rủi ro hơn cho một đợt migration
+### 13.1. Safer Approach for a Migration Rollout
 
-1. Dừng việc **phát sinh field cũ** từ tất cả nguồn ghi bằng cách sửa indexer/application.
-2. Kiểm thử script trên môi trường staging và một tập nhỏ document đại diện.
-3. Snapshot hoặc chuẩn bị khả năng dựng lại index trước thay đổi.
-4. Chạy update-by-query có kiểm soát throughput, concurrency và lịch thực thi.
-5. Đọc task/status, lỗi từng phần, số conflict và giám sát cluster.
-6. Dùng truy vấn `exists`, lấy mẫu `_source`, log và metrics để kiểm tra dữ liệu còn sót.
-7. Nếu muốn loại field khỏi mapping, lên kế hoạch tạo index phiên bản mới, reindex và chuyển alias.
+1. Stop **producing the old field** from all writers by updating indexers/applications.
+2. Test the script in staging and on a small representative set of documents.
+3. Take a snapshot or ensure the index can be rebuilt before making changes.
+4. Run update-by-query with controlled throughput, concurrency, and scheduling.
+5. Check task/status, partial failures, conflict counts, and cluster metrics.
+6. Run `exists` queries, sample `_source`, and check logs/metrics for stragglers.
+7. If the field must also be removed from the mapping, plan a new index version, reindex, and alias cutover.
 
-Với hệ thống có yêu cầu retention hoặc xóa dữ liệu nghiêm ngặt, phải xác định rõ những gì còn tồn tại trong snapshot/log, không chỉ kiểm tra Search API.
+For systems with strict retention or data erasure mandates, account for what remains in snapshots and logs rather than checking only the Search API.
 
-## 14. Kiến trúc Java và Spring Data Elasticsearch
+## 14. Java and Spring Data Elasticsearch Architecture
 
-### 14.1. Full replacement qua Elasticsearch Java API Client
+### 14.1. Full Replacement via the Elasticsearch Java API Client
 
-Ví dụ Java mô tả document mới bằng `Map`. Bỏ `legacy_label` khỏi map có nghĩa nó **không được gửi trong whole-document Index API**:
+Java example constructing the new document with a `Map`. Omitting `legacy_label` from the map means it is **not sent in the whole-document Index API call**:
 
 ```java
 import co.elastic.clients.elasticsearch.ElasticsearchClient;
@@ -827,14 +827,14 @@ public class ProductIndexGateway {
     public IndexResponse replaceProduct() throws IOException {
         Map<String, Object> source = new LinkedHashMap<>();
         source.put("product_id", "P001");
-        source.put("name", "Tai nghe Bluetooth Pro");
+        source.put("name", "Bluetooth Headphones Pro");
         source.put("price_minor", 1690000L);
         source.put("stock", 10);
         source.put("details", Map.of("warranty_months", 24));
         source.put("updated_at", "2026-11-29T10:00:00Z");
 
-        // Không đưa legacy_label vào source.
-        // Nếu P001 tồn tại, Index API thay thế toàn bộ document logic.
+        // Do not include legacy_label in source.
+        // If P001 exists, the Index API replaces the entire logical document.
         return client.index(i -> i
             .index("products-replacement-lab-v1")
             .id("P001")
@@ -844,13 +844,13 @@ public class ProductIndexGateway {
 }
 ```
 
-Đây là minh họa bằng **Elasticsearch Java API Client** với các method có thể thay đổi theo phiên bản client. Dữ liệu ở đây nằm trong `Map` nên không phát sinh nhầm lẫn Jackson camelCase/snake_case. Trong ứng dụng thật, nên xác thực projection/schema trước khi gửi và dùng alias thích hợp thay cho hardcode tên index vật lý.
+This illustrates the **Elasticsearch Java API Client**; exact method signatures may vary across client versions. Using a `Map` avoids Jackson camelCase/snake_case ambiguity here. In real applications, validate projections/schemas before sending and use an appropriate alias rather than hardcoding a physical index name.
 
-### 14.2. Partial update không mặc định xóa field
+### 14.2. Partial Updates Do Not Remove Fields by Default
 
-Khi dùng Update API trong Java client hoặc Spring Data Elasticsearch, nếu API cụ thể gửi `doc` chỉ gồm `{"name":"..."}` thì **không thể hiểu rằng các field khác sẽ được xóa**. Cần kiểm tra client đang gọi **Index API**, **Update API** hay **script**. Những tên gọi như `save` hoặc `update` trong repository tùy thư viện không đủ để kết luận chính xác về thao tác REST nếu chưa kiểm tra implementation/phiên bản.
+When calling the Update API in the Java client or Spring Data Elasticsearch, sending `doc` containing only `{"name":"..."}` **must not be assumed to delete other fields**. Verify whether the client invokes the **Index API**, **Update API**, or a **script**. Repository method names such as `save` or `update` vary by library and are insufficient to determine the underlying REST call without checking the implementation and version.
 
-Thiết kế service nên tách rõ các phương thức nghiệp vụ:
+Service design should clearly separate business methods:
 
 ```java
 public interface ProductSearchGateway {
@@ -864,172 +864,172 @@ public interface ProductSearchGateway {
 }
 ```
 
-**Ý nghĩa:** caller phải chọn chủ đích một thao tác, không có một method `updateProduct` mơ hồ vừa nhận partial DTO, vừa kỳ vọng xóa field không có mặt.
+**Intent:** callers explicitly choose an operation, avoiding an ambiguous `updateProduct` method that accepts a partial DTO while callers expect omitted fields to be deleted.
 
-### 14.3. Java và DTO có trường `null`
+### 14.3. Java and DTOs with `null` Fields
 
-Với Jackson hoặc serializer khác, annotation/cấu hình kiểu **bỏ qua field null** khi serialize có thể làm request gửi thiếu key. Điều này có hai tác động hoàn toàn khác nhau:
+With Jackson or other serializers, configurations that **skip null fields** during serialization can omit keys from the request. This produces two completely different effects:
 
-- Khi gọi **Index API**, field bị omit khỏi toàn body mới → field không có trong document mới.
-- Khi gọi **Update API** với `doc`, field bị omit → Elasticsearch **không được yêu cầu thay đổi field đó**.
+- Calling the **Index API**: the omitted field is absent from the new full body → absent from the new document.
+- Calling the **Update API** with `doc`: the omitted field → Elasticsearch is **not instructed to change that field**.
 
-Vì vậy một cấu hình JSON serialization có thể làm endpoint “xóa giá trị” không chạy đúng ý nếu backend không phân biệt PATCH và PUT. Xem xét dùng các DTO biểu diễn rõ **field absent / present with null / remove operation** thay vì áp dụng một quy tắc serialize cho mọi use case.
+Consequently, a single JSON serialization rule can break a "clear value" endpoint if the backend blurs PATCH and PUT. Consider DTOs that explicitly distinguish **field absent / present with null / remove operation** instead of applying one serialization setting across all use cases.
 
-### 14.4. Hợp đồng đồng bộ với PostgreSQL
+### 14.4. Sync Contract with PostgreSQL
 
-Nếu PostgreSQL có bảng products, read model trong Elasticsearch thường là projection ghép từ bảng products, inventory, category hoặc dữ liệu đánh giá. Khi một cột/trường bị bỏ khỏi schema nguồn:
+When PostgreSQL holds a `products` table, the Elasticsearch read model is typically a projection assembled from products, inventory, categories, or review data. When a column/field is dropped from the source schema:
 
-- Không tự cho rằng sự kiện update sau đó sẽ xóa field tương ứng trong Elasticsearch.
-- Cần quyết định **trường nào thuộc projection**; nếu field bị ngừng dùng, phải loại khỏi **toàn bộ document mới** hoặc có script migration.
-- Dùng outbox/CDC có version/ordering và cơ chế phát hiện stale event.
-- Kiểm tra số lượng document lỗi, schema compatibility, retry/backoff, dead-letter queue và cách đối chiếu từng ID.
-- Khi cần thay mapping, dùng **index mới + reindex + alias cutover** cùng cơ chế catch-up sự kiện phát sinh trong lúc chuyển.
+- Never assume subsequent update events will automatically delete the field in Elasticsearch.
+- Decide **which fields belong to the projection**; if a field is retired, drop it from **all new documents** and run a migration script.
+- Use outbox/CDC with versioning/ordering and stale-event detection.
+- Monitor failed document counts, schema compatibility, retries/backoff, dead-letter queues, and per-ID reconciliation.
+- When mapping changes are needed, use **new index + reindex + alias cutover** with catch-up for changes occurring during the switch.
 
-Thay đổi field nhạy cảm cần phối hợp giữa nguồn dữ liệu, Elasticsearch, snapshot, log, downstream và chính sách retention; chỉ sửa một worker chưa bảo đảm dữ liệu cũ được xử lý hết.
+Removing sensitive fields requires coordination across the data source, Elasticsearch, snapshots, logs, downstream consumers, and retention policies; fixing a single worker alone does not guarantee old data is gone everywhere.
 
-## 15. Kiểm thử đúng đắn và xử lý lỗi
+## 15. Correctness Testing and Error Handling
 
-### 15.1. Kiểm tra sau khi replace hoặc remove
+### 15.1. Verification After Replace or Remove
 
-Một checklist có thể thực hiện tự động:
+An automated checklist:
 
-1. **Readback:** GET theo ID, kiểm tra `found:true` và danh sách key của `_source`.
-2. **Tìm kiếm:** gọi query `exists`/`term` với refresh phù hợp để bảo đảm field cũ không còn tham gia kết quả.
-3. **Giữ trường khác:** xác nhận những field cần giữ như `stock`, `price_minor`, `details.warranty_months` không mất ngoài dự kiến.
-4. **Mapping:** ghi nhận việc field cũ vẫn còn trong `_mapping`; nếu cần xóa mapping, đưa vào task reindex khác.
-5. **Concurrency:** thử hai writer cập nhật cùng ID với version/seq_no khác nhau; ít nhất một request phải được xử lý conflict theo chính sách đặt ra.
-6. **Null/empty/missing:** test đủ ba trạng thái, không dùng `exists` để thay thế xác minh key trong `_source`.
-7. **Bulk/async:** kiểm tra `errors`, `items`, task `failures` và số conflict; không coi HTTP 200 là thành công tuyệt đối.
-8. **Nguồn đồng bộ:** chắc chắn một sự kiện cũ không khôi phục lại field vừa loại bỏ sau migration.
+1. **Readback:** GET by ID; verify `found:true` and inspect keys in `_source`.
+2. **Search:** run `exists`/`term` queries after an appropriate refresh to ensure the old field no longer matches.
+3. **Retained fields:** confirm fields to keep—such as `stock`, `price_minor`, `details.warranty_months`—were not accidentally dropped.
+4. **Mapping:** note that the old field remains in `_mapping`; if it must be removed from the schema, schedule a reindex task.
+5. **Concurrency:** simulate two writers updating the same ID with differing versions/seq_nos; at least one must trigger conflict handling per policy.
+6. **Null/empty/missing:** test all three states; do not use `exists` as a substitute for verifying keys in `_source`.
+7. **Bulk/async:** inspect `errors`, `items`, task `failures`, and conflict counts; never equate HTTP 200 with total success.
+8. **Sync source:** verify that old events cannot resurrect a removed field after migration.
 
-### 15.2. Bảng lỗi thường gặp
+### 15.2. Common Errors Table
 
-| Dấu hiệu | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| Bỏ field khỏi `doc` nhưng vẫn thấy trong GET | Partial update hợp nhất, không xóa | Script `remove` hoặc full replacement có thẩm quyền |
-| GET không còn field, search vẫn tìm thấy trong khoảnh khắc đầu | Refresh chưa xảy ra | Đợi refresh, dùng `refresh=wait_for` khi thật cần |
-| `exists` không có hit nhưng `_source` vẫn chứa null | Null không được lập chỉ mục như giá trị thông thường | Xác minh `_source`, dùng script remove nếu phải xóa key |
-| `GET /_mapping` vẫn có field cũ | Mapping không tự xóa sau khi document thay đổi | Tạo index mới nếu cần loại khỏi schema |
-| Replace làm mất tồn kho | Caller gửi projection không đầy đủ hoặc snapshot cũ | Chỉ full replace từ nguồn có thẩm quyền, dùng concurrency control |
-| Script remove lỗi runtime | Object lồng nhau null/không đúng kiểu hoặc path sai | Kiểm tra tồn tại, loại dữ liệu và viết test cho script |
-| `409 version_conflict_engine_exception` | Writer khác vừa cập nhật hoặc seq_no/primary_term cũ | Đọc lại, hòa giải, retry có kiểm soát |
-| Update By Query chỉ sửa một phần document | Conflict, timeout, lỗi từng phần hoặc dữ liệu mới phát sinh | Kiểm tra response/task, xử lý phần còn lại |
-| Bulk HTTP 200 nhưng một số document vẫn cũ | `errors:true` hoặc item lỗi | Đọc từng item, retry đúng loại và bảo đảm idempotency |
-| Trường đã xóa lại xuất hiện sau một giờ | Worker/event cũ hoặc projection cũ ghi lại field | Sửa toàn bộ đường ghi và version/catch-up |
-| `term` trên field text không tìm thấy như kỳ vọng | Analyzer/Query DSL khác với raw text | Chọn `match` hoặc subfield `keyword` đúng loại |
-| Truy vấn vector không thấy document sau replace | Payload mới đã bỏ field vector hoặc mapping khác | Bảo đảm projection/vector pipeline và kiểm thử embedding |
-| Thao tác xóa field có vẻ thành công nhưng dữ liệu còn ở snapshot | Snapshot/log giữ phiên bản cũ | Áp dụng quy trình retention và deletion trên mọi bản sao |
+| Omitted field from `doc` still appears in GET | Partial update merges rather than deleting | Use a `remove` script or authoritative full replacement |
+| Field gone in GET, still found briefly in search | Refresh has not occurred yet | Wait for refresh; use `refresh=wait_for` when strictly needed |
+| `exists` has no hits, yet `_source` still has `null` | Null is not indexed as a regular value | Inspect `_source`; use a remove script if the key must be deleted |
+| `GET /_mapping` still shows old field | Mapping does not auto-delete after document edits | Create a new index if it must leave the schema |
+| Replace wiped out inventory | Caller sent incomplete projection or stale snapshot | Only full replace from authoritative source with concurrency control |
+| Remove script runtime error | Nested object is null/wrong type or bad path | Check existence and types; write unit/integration tests for scripts |
+| `409 version_conflict_engine_exception` | Another writer updated first or seq_no/primary_term is stale | Re-read, reconcile, and retry under control |
+| Update By Query modified only part of documents | Conflicts, timeouts, partial failures, or newly ingested data | Inspect response/task and handle remainder |
+| Bulk HTTP 200 yet some documents stayed old | `errors:true` or item-level failure | Inspect every item; retry appropriately ensuring idempotency |
+| Deleted field reappeared an hour later | Stale worker/event or old projection rewrote the field | Fix all write paths and version/catch-up handling |
+| `term` on text field didn't match as expected | Analyzer/Query DSL mismatch with raw text | Use `match` or the appropriate `keyword` subfield |
+| Vector query misses document after replace | New payload omitted vector field or mapping mismatch | Ensure projection/vector pipeline integrity and test embeddings |
+| Field removal succeeded, yet data remains in snapshots | Snapshots/logs retain older versions | Enforce retention and deletion policies across all copies |
 
-## 16. Bài tập thực hành
+## 16. Practice Exercises
 
-### Bài 1 — Phân biệt replace và patch
+### Exercise 1 — Distinguish Replace vs. Patch
 
-Document có:
+Document:
 
 ```json
 {
   "product_id": "A01",
-  "name": "Sạc điện thoại",
+  "name": "Phone Charger",
   "price_minor": 300000,
   "stock": 8,
   "legacy_label": "sale-old"
 }
 ```
 
-Hãy dự đoán `_source` sau hai request độc lập:
+Predict `_source` after two independent requests:
 
-1. `PUT /_doc/A01` với body chỉ gồm `product_id`, `name` và `price_minor`.
-2. `POST /_update/A01` với `doc` chỉ gồm `name` và `price_minor`.
+1. `PUT /_doc/A01` with a body containing only `product_id`, `name`, and `price_minor`.
+2. `POST /_update/A01` with `doc` containing only `name` and `price_minor`.
 
-Giải thích điều gì xảy ra với `stock` và `legacy_label` ở mỗi trường hợp.
+Explain what happens to `stock` and `legacy_label` in each case.
 
-### Bài 2 — Xóa field nhưng vẫn thấy `null`
+### Exercise 2 — Deleting a Field Yet Still Seeing `null`
 
-Một partial update gửi `{"doc":{"legacy_label":null}}`. GET sau đó trả `"legacy_label":null`, nhưng `exists` query không tìm thấy document.
+A partial update sends `{"doc":{"legacy_label":null}}`. A subsequent GET returns `"legacy_label":null`, while an `exists` query finds no document.
 
-1. Kết quả nào là đúng theo ngữ nghĩa `_source`?
-2. Vì sao `exists` không chứng minh key đã bị xóa?
-3. Viết Update API với Painless script để xóa hẳn key và kiểm tra lại.
+1. Which result reflects `_source` semantics?
+2. Why does `exists` not prove the key was deleted?
+3. Write an Update API request with a Painless script to delete the key completely and verify.
 
-### Bài 3 — Bảo toàn object lồng nhau
+### Exercise 3 — Preserving Nested Objects
 
-Document có `details.color` và `details.warranty_months`. Cần xóa `color`, tăng bảo hành từ 12 lên 24 tháng và giữ nguyên tồn kho/giá.
+A document has `details.color` and `details.warranty_months`. You need to remove `color`, raise warranty from 12 to 24 months, and preserve stock/price.
 
-Thiết kế hai cách:
+Design two approaches:
 
-- Full replacement với snapshot đầy đủ và `if_seq_no`/`if_primary_term`.
-- Script update xóa field lồng nhau và sửa giá trị, xử lý trường hợp `details` vắng mặt.
+- Full replacement with a complete snapshot and `if_seq_no`/`if_primary_term`.
+- Scripted update removing the nested field and updating the value, handling missing `details`.
 
-Nêu ưu/nhược của từng cách.
+Compare pros and cons of each.
 
-### Bài 4 — Mảng variant
+### Exercise 4 — Variant Arrays
 
-Document chứa mảng `variants` với SKU A, B, C. Một partial update gửi mảng chỉ có SKU A và C.
+A document contains a `variants` array with SKUs A, B, and C. A partial update sends an array containing only SKUs A and C.
 
-1. SKU B có tự được giữ lại không?
-2. Cần làm gì nếu thực tế chỉ muốn đổi stock của A nhưng bảo toàn B và C?
-3. Khi nào nên xem xét mô hình tách variant thành document riêng?
+1. Is SKU B automatically preserved?
+2. What must be done if you only want to update A's stock while preserving B and C?
+3. When should you consider modeling variants as separate documents?
 
-### Bài 5 — Lost update
+### Exercise 5 — Lost Update
 
-Hai service đọc cùng `_seq_no=10`, `_primary_term=2`. Service A đổi `stock` từ 10 thành 9 và ghi thành công. Service B giữ snapshot cũ, thay tên rồi gửi full replacement kèm `if_seq_no=10&if_primary_term=2`.
+Two services read the same `_seq_no=10`, `_primary_term=2`. Service A updates `stock` from 10 to 9 and writes successfully. Service B holds the old snapshot, edits the name, and sends a full replacement with `if_seq_no=10&if_primary_term=2`.
 
-Dự đoán phản hồi của service B, giải thích vì sao conflict là tín hiệu an toàn và nêu cách hòa giải để giữ cả tên mới lẫn tồn kho mới.
+Predict Service B's response, explain why the conflict is a safety signal, and describe how to reconcile both the new name and the new stock.
 
-### Bài 6 — Migration field cũ
+### Exercise 6 — Retiring an Old Field
 
-Có 2 triệu document chứa `old_category`. Ứng dụng mới chỉ dùng `category` và đã ngừng phát `old_category`.
+Two million documents contain `old_category`. The new application uses only `category` and has stopped emitting `old_category`.
 
-Lập kế hoạch với `_update_by_query` hoặc index mới + reindex: kiểm tra backup, số version conflict, data consistency, ảnh hưởng tới search/aggregation, tài nguyên node, việc event cũ ghi lại field và quy trình rollback.
+Plan a migration using `_update_by_query` or new index + reindex: cover backups, version conflict counts, data consistency, search/aggregation impacts, node resources, preventing stale events from rewriting the field, and rollback procedures.
 
-### Bài 7 — Bulk hỗn hợp
+### Exercise 7 — Mixed Bulk Request
 
-Viết một Bulk NDJSON gồm:
-- `index` để thay thế document A hoàn chỉnh.
-- `update` để đổi stock của document B.
-- `update` với script để xóa `legacy_label` của document C.
-- `delete` toàn document D.
+Write a Bulk NDJSON payload containing:
+- `index` to completely replace document A.
+- `update` to change stock on document B.
+- `update` with a script to remove `legacy_label` on document C.
+- `delete` for all of document D.
 
-Giải thích vì sao không được kết luận thành công toàn batch chỉ từ HTTP 200, và chỉ ra nơi đọc kết quả từng action.
+Explain why you cannot conclude the whole batch succeeded solely from HTTP 200, and point out where to read each action's outcome.
 
-### Bài 8 — Thiết kế gateway Java/Spring Boot
+### Exercise 8 — Java/Spring Boot Gateway Design
 
-Thiết kế `SearchDocumentGateway` gồm các use case: `replaceCompleteProjection`, `patchAllowedFields`, `removeFields`, `deleteDocument`. Đề xuất kiểu DTO và validation để phân biệt absent/null/remove, chiến lược optimistic concurrency và cách kiểm thử tự động khi triển khai mapping mới.
+Design a `SearchDocumentGateway` covering use cases: `replaceCompleteProjection`, `patchAllowedFields`, `removeFields`, and `deleteDocument`. Propose DTO types and validation to distinguish absent/null/remove, an optimistic concurrency strategy, and automated tests when deploying a new mapping.
 
-### Bài 9 — Bảo mật và quyền riêng tư
+### Exercise 9 — Security and Privacy
 
-Một field `customer_phone` phải được loại khỏi các document phục vụ tìm kiếm. Vì sao xóa field bằng script ở index hiện tại chưa đủ để khẳng định thông tin đã bị xóa khỏi toàn hệ thống? Liệt kê các vị trí phải đánh giá: nguồn dữ liệu, index/replica, segment cũ, snapshot/backup, log, cache, search response và hệ thống downstream.
+A `customer_phone` field must be removed from searchable documents. Why is deleting the field via script in the current index insufficient to claim the information is erased system-wide? List the places that must be evaluated: source of truth, indices/replicas, old segments, snapshots/backups, logs, caches, search responses, and downstream systems.
 
-## 17. Ghi nhớ và quy tắc ra quyết định
+## 17. Key Takeaways and Decision Rules
 
 ```mermaid
 flowchart TD
-    START["Cần thay đổi document"] --> Q{"Có full projection mới nhất, có thẩm quyền?"}
-    Q -->|Có| FULL["Index API: thay thế toàn bộ, OCC nếu cạnh tranh"]
-    Q -->|Không| P{"Chỉ cập nhật field hiện có?"}
-    P -->|Có| PATCH["Update API + doc, kiểm tra merge"]
-    P -->|Cần xóa field| REM["Update API + Painless remove"]
-    P -->|Xóa cả document| DEL["Delete API"]
-    FULL --> VERIFY["GET _source + kiểm tra search sau refresh"]
+    START["Need to modify document"] --> Q{"Have latest authoritative full projection?"}
+    Q -->|Yes| FULL["Index API: whole replace, OCC if contended"]
+    Q -->|No| P{"Only updating existing fields?"}
+    P -->|Yes| PATCH["Update API + doc, verify merge behavior"]
+    P -->|Need to remove field| REM["Update API + Painless remove"]
+    P -->|Delete entire doc| DEL["Delete API"]
+    FULL --> VERIFY["GET _source + search check after refresh"]
     PATCH --> VERIFY
     REM --> VERIFY
     DEL --> VERIFY
-    VERIFY --> M{"Cần loại field khỏi mapping hoặc mọi bản snapshot?"}
-    M -->|Mapping| REINDEX["Index mới + reindex + alias migration"]
-    M -->|Dữ liệu nhạy cảm| ERASE["Quy trình retention/deletion xuyên hệ thống"]
-    M -->|Không| END["Theo dõi, test concurrency và đồng bộ"]
+    VERIFY --> M{"Need field removed from mapping or all snapshots?"}
+    M -->|Mapping| REINDEX["New index + reindex + alias migration"]
+    M -->|Sensitive data| ERASE["Cross-system retention/deletion process"]
+    M -->|No| END["Monitor, test concurrency and sync"]
 ```
 
-Tóm tắt những điều **không thể suy ra chỉ từ tên API**:
+Summary of behaviors **you cannot infer solely from an API name**:
 
-- **Index API theo ID:** nội dung mới là document hoàn chỉnh; trường không gửi sẽ không còn trong document mới.
-- **Update API với `doc`:** thao tác hợp nhất một phần; trường không gửi thường được bảo toàn.
-- **Update API với script:** có thể xóa field bằng `ctx._source.remove(...)` hoặc xóa key trong object lồng nhau.
-- **`null` khác vắng mặt:** key tồn tại trong `_source` không đồng nghĩa có indexed value.
-- **Field trong mapping khác field trong document:** remove field khỏi một document không xóa định nghĩa mapping.
-- **GET khác Search ngay sau ghi:** refresh và NRT semantics có thể làm hai cách đọc tạm thời khác nhau.
-- **Ghi đồng thời cần kiểm soát:** `_seq_no`/`_primary_term`, phiên bản sự kiện và idempotency giúp hạn chế lost update.
-- **Bulk và Update By Query có lỗi từng phần:** phải đọc từng kết quả, conflict và task status.
-- **Loại bỏ dữ liệu nhạy cảm cần quy trình hệ thống:** không khẳng định thao tác cập nhật index đã xóa được mọi bản sao trong snapshot, log và nguồn khác.
+- **Index API by ID:** the new body is the complete document; omitted fields are absent from the new document.
+- **Update API with `doc`:** partial merge; omitted fields are normally preserved.
+- **Update API with script:** can delete fields via `ctx._source.remove(...)` or remove keys in nested objects.
+- **`null` differs from absent:** a key existing in `_source` does not mean it has an indexed value.
+- **Fields in mapping vs. fields in documents:** removing a field from a document does not remove its mapping definition.
+- **GET vs. Search immediately after write:** refresh and NRT semantics can temporarily yield different results.
+- **Concurrent writes need control:** `_seq_no`/`_primary_term`, event versions, and idempotency help prevent lost updates.
+- **Bulk and Update By Query can fail partially:** inspect per-item results, conflicts, and task status.
+- **Removing sensitive data requires a system-wide process:** never assume an index update erased every copy across snapshots, logs, and other stores.
 
-Đối với Elasticsearch dùng làm read model trong ứng dụng Java/Spring Data Elasticsearch, lựa chọn giữa **replace, patch và remove** phải phản ánh đúng **quyền sở hữu dữ liệu, ngữ nghĩa nghiệp vụ và yêu cầu nhất quán**, thay vì chỉ chọn API nào viết ít mã hơn.
+When Elasticsearch serves as a read model in Java/Spring Data Elasticsearch applications, choosing between **replace, patch, and remove** must reflect **data ownership, business semantics, and consistency requirements**, rather than picking whichever API requires less code.

@@ -1,93 +1,93 @@
-# Phân biệt tầng logic, module mã nguồn và tier triển khai vật lý
+# Distinguishing Logical Layers, Source-Code Modules, and Physical Deployment Tiers
 
-Bài học này thuộc chương **Tổng quan kiến trúc phân tầng** của module `SOFTWARE_DESIGN_ARCHITECTURE_ARCHITECTURAL_PATTERN_LAYERED`, trong chương trình **học tổ chức phần mềm theo kiến trúc phân tầng**. Một hệ thống có thể được mô tả bằng nhiều tầng, được chia thành nhiều module mã nguồn và được triển khai trên nhiều môi trường chạy. Ba cách chia này giải quyết ba vấn đề khác nhau. Nếu gọi tất cả chúng là “layer” hoặc “tier”, ta dễ thiết kế sai ranh giới, tạo phụ thuộc không cần thiết hoặc triển khai phức tạp hơn yêu cầu.
+This lesson belongs to the **Layered Architecture Overview** chapter of the `SOFTWARE_DESIGN_ARCHITECTURE_ARCHITECTURAL_PATTERN_LAYERED` module, in the **Learning to Organize Software with Layered Architecture** curriculum. A system can be described using multiple layers, divided into multiple source-code modules, and deployed across multiple runtime environments. These three divisions solve three different problems. If we call all of them "layer" or "tier," we can easily design wrong boundaries, introduce unnecessary dependencies, or deploy more complexly than required.
 
-Sau bài này, bạn có thể giải thích một tầng logic khác module mã nguồn và tier triển khai ở điểm nào; đọc một cấu trúc dự án Java/Spring mà không nhầm package với máy chủ; và mô tả đường đi của một request từ giao diện đến cơ sở dữ liệu trên cả ba góc nhìn.
+After this lesson, you will be able to explain how a logical layer differs from a source-code module and a deployment tier; read a Java/Spring project structure without confusing packages with servers; and trace a request's path from the UI to the database across all three perspectives.
 
-## 1. Ba góc nhìn, ba loại ranh giới
+## 1. Three Perspectives, Three Kinds of Boundaries
 
-### Tầng logic: phần mềm chịu trách nhiệm về việc gì?
+### Logical Layer: What Is the Software Responsible For?
 
-**Tầng logic (logical layer)** là cách chia hệ thống theo trách nhiệm và mức độ trừu tượng trong thiết kế. Tầng giúp xác định phần nào tiếp nhận tương tác, phần nào điều phối ca sử dụng, phần nào giữ quy tắc nghiệp vụ và phần nào giao tiếp với hệ thống bên ngoài.
+A **logical layer** is a way of dividing a system by responsibility and level of abstraction in design. Layers help determine which part receives interactions, which part orchestrates use cases, which part holds business rules, and which part communicates with external systems.
 
-Một cách tổ chức thường gặp là:
+A common way to organize this is:
 
-- **Presentation / giao diện:** nhận và trình bày dữ liệu qua HTTP, giao diện web, ứng dụng di động hoặc giao diện dòng lệnh.
-- **Application / ứng dụng:** điều phối một ca sử dụng, kiểm tra quyền ở mức ca sử dụng, mở giao dịch và gọi các thành phần cần thiết.
-- **Domain / nghiệp vụ:** biểu diễn khái niệm, trạng thái, bất biến và quy tắc nghiệp vụ cốt lõi.
-- **Data access / infrastructure / truy cập dữ liệu và hạ tầng:** đọc ghi cơ sở dữ liệu, gọi API bên ngoài, gửi thông điệp hoặc tích hợp với thư viện và dịch vụ kỹ thuật.
+- **Presentation:** receives and displays data via HTTP, web UI, mobile app, or CLI.
+- **Application:** orchestrates a use case, checks use-case-level authorization, opens transactions, and calls necessary components.
+- **Domain:** represents core concepts, state, invariants, and business rules.
+- **Data access / infrastructure:** reads and writes databases, calls external APIs, sends messages, or integrates with technical libraries and services.
 
-Đây là một cách phân chia hữu ích, không phải quy định rằng mọi ứng dụng đều phải có đúng bốn tầng. Ứng dụng nhỏ có thể gộp trách nhiệm application với domain hoặc đặt phần truy cập dữ liệu trong cùng một module mã nguồn. Hệ thống khác có thể tách thêm tầng tích hợp, giao diện hoặc dịch vụ. Điều quan trọng là trách nhiệm và quy tắc phụ thuộc được hiểu rõ.
+This is a useful way to partition responsibilities, not a mandate that every application must have exactly four layers. Small applications can merge application responsibilities with domain or keep data access in the same source-code module. Other systems might separate additional integration, UI, or service layers. What matters is that responsibilities and dependency rules are clearly understood.
 
-Tầng logic chủ yếu là khái niệm thiết kế. Nó có thể được thể hiện bằng package, module, lớp hoặc quy ước của nhóm. Bản thân một tầng không đòi hỏi phải có process, container hay máy chủ riêng.
+A logical layer is primarily a design concept. It can be expressed through packages, modules, classes, or team conventions. A layer by itself does not require its own process, container, or server.
 
-### Module mã nguồn: mã được tổ chức và phụ thuộc với nhau ra sao?
+### Source-Code Module: How Is Code Organized and Dependent?
 
-**Module mã nguồn (source-code module)** là đơn vị tổ chức mã và quan hệ phụ thuộc trong quá trình phát triển, biên dịch, kiểm tra hoặc đóng gói. Trong Java, từ “module” có thể được dùng ở vài mức khác nhau:
+A **source-code module** is a unit of code organization and dependency relationships during development, compilation, testing, or packaging. In Java, the word "module" can be used at several levels:
 
-- **Package** như `com.example.order.application` là namespace để nhóm các kiểu Java. Package giúp đặt tên và tổ chức mã, nhưng tự nó không nhất thiết là một đơn vị build độc lập.
-- **Maven module hoặc Gradle project** có thể có cấu hình build, dependency và đầu ra riêng như JAR. Đây thường là ranh giới rõ hơn để kiểm soát phụ thuộc và build.
-- **JPMS module** là module của Java Platform Module System, thường khai báo bằng `module-info.java`, có thể quy định package nào được export và module nào được yêu cầu.
+- A **Package** like `com.example.order.application` is a namespace for grouping Java types. Packages help with naming and organizing code, though by themselves they are not necessarily an independent build unit.
+- A **Maven module or Gradle project** can have its own build configuration, dependencies, and outputs such as a JAR. This is usually a clearer boundary for controlling dependencies and builds.
+- A **JPMS module** is a Java Platform Module System module, typically declared via `module-info.java`, which can specify which packages are exported and which modules are required.
 
-Trong bài này, “module mã nguồn” nói chung về đơn vị tổ chức mã; khi cần nói chính xác, hãy gọi rõ đó là package, Gradle/Maven module hay JPMS module. Một module có thể chứa một hoặc nhiều tầng logic. Ngược lại, một tầng logic có thể trải qua nhiều module mã nguồn.
+In this lesson, "source-code module" refers generally to a code-organization unit; when precision is needed, explicitly call it a package, Gradle/Maven module, or JPMS module. One module can contain one or more logical layers. Conversely, one logical layer can span multiple source-code modules.
 
-Ví dụ, dự án có thể đặt `OrderController`, `PlaceOrderService`, `Order` và `JpaOrderRepositoryAdapter` trong cùng một Gradle module nhưng ở các package khác nhau. Một dự án lớn hơn có thể tách `orders-domain`, `orders-application`, `orders-adapters` và `orders-boot` thành các Gradle module. Cả hai cách đều có thể giữ cùng một cách phân chia trách nhiệm logic.
+For example, a project can place `OrderController`, `PlaceOrderService`, `Order`, and `JpaOrderRepositoryAdapter` in the same Gradle module but in different packages. A larger project can split `orders-domain`, `orders-application`, `orders-adapters`, and `orders-boot` into separate Gradle modules. Both approaches can preserve the exact same logical separation of responsibilities.
 
-### Tier triển khai: thành phần chạy ở đâu và được vận hành thế nào?
+### Deployment Tier: Where Do Components Run and How Are They Operated?
 
-**Tier triển khai (deployment tier, đôi khi gọi là physical tier)** là ranh giới triển khai và vận hành của hệ thống. Một tier thường tương ứng với một môi trường chạy có thể được cấu hình, bảo vệ, mở rộng hoặc phát hành độc lập, chẳng hạn trình duyệt của người dùng, tiến trình ứng dụng, container, máy chủ cơ sở dữ liệu hoặc một cụm dịch vụ. Trong cách dùng nghiêm ngặt, “physical tier” thường nhấn mạnh sự tách biệt về hạ tầng hoặc mạng; hai tiến trình trên cùng máy có thể là hai đơn vị triển khai riêng nhưng chưa chắc được xem là hai physical tier trong mọi sơ đồ.
+A **deployment tier** (sometimes called a physical tier) is a deployment and operational boundary of the system. A tier typically corresponds to a runtime environment that can be configured, secured, scaled, or released independently, such as a user's browser, an application process, a container, a database server, or a service cluster. In strict usage, "physical tier" often emphasizes infrastructure or network separation; two processes on the same machine may be two separate deployment units yet not necessarily be considered two physical tiers in every diagram.
 
-Tier trả lời các câu hỏi như: thành phần chạy trên máy hoặc cụm nào, giao tiếp qua giao thức gì, có thể mở rộng độc lập không, ranh giới mạng và bảo mật nằm ở đâu, và khi một thành phần ngừng hoạt động thì phần nào bị ảnh hưởng?
+Tiers answer questions such as: which machine or cluster does a component run on, what protocol does it communicate over, can it scale independently, where do network and security boundaries lie, and when one component goes down, what else is affected?
 
-Ví dụ quen thuộc là ứng dụng web có trình duyệt, máy chủ Spring Boot và PostgreSQL. Trình duyệt gửi HTTP đến ứng dụng; ứng dụng dùng JDBC hoặc driver tương ứng để giao tiếp với cơ sở dữ liệu. Đây có thể được mô tả là ba tier triển khai: client, application và database. Trong tier ứng dụng, nhiều tầng logic vẫn có thể chạy chung trong một tiến trình Spring Boot.
+A familiar example is a web application with a browser, a Spring Boot server, and PostgreSQL. The browser sends HTTP to the application; the application uses JDBC or a corresponding driver to talk to the database. This can be described as three deployment tiers: client, application, and database. Within the application tier, multiple logical layers can still run together inside a single Spring Boot process.
 
-## 2. So sánh trực tiếp
+## 2. Direct Comparison
 
-| Góc nhìn | Ranh giới dùng để chia | Câu hỏi chính | Ví dụ trong Java |
+| Perspective | Boundary Used to Divide | Primary Question | Example in Java |
 |---|---|---|---|
-| Tầng logic | Trách nhiệm và mức trừu tượng | Thành phần này làm nhiệm vụ gì? | Presentation, application, domain, data access |
-| Module mã nguồn | Tổ chức mã và phụ thuộc build/compile | Mã nào được nhóm lại và được phép phụ thuộc vào mã nào? | Package `order.domain`, Gradle module `orders-domain`, JPMS module |
-| Tier triển khai | Môi trường chạy và ranh giới vận hành | Thành phần chạy ở đâu và giao tiếp qua ranh giới nào? | Trình duyệt, Spring Boot process, PostgreSQL server |
+| Logical layer | Responsibility and abstraction level | What task does this component perform? | Presentation, application, domain, data access |
+| Source-code module | Code organization and build/compile dependencies | Which code is grouped together and allowed to depend on which code? | Package `order.domain`, Gradle module `orders-domain`, JPMS module |
+| Deployment tier | Runtime environment and operational boundary | Where does the component run and across what boundary does it communicate? | Browser, Spring Boot process, PostgreSQL server |
 
-Ba góc nhìn có thể liên hệ với nhau nhưng không đồng nhất. Tầng logic là mô hình trách nhiệm; module mã nguồn là cách tổ chức và kiểm soát mã; tier triển khai là cách phân bố thành phần khi hệ thống chạy. Việc một thành phần nằm trong package riêng không làm nó trở thành tier riêng. Việc một JAR được build riêng cũng không tự động có nghĩa nó được triển khai thành một dịch vụ riêng.
+The three perspectives can relate to one another, but they are not identical. Logical layers are a responsibility model; source-code modules are a way of organizing and controlling code; deployment tiers are how components are distributed at runtime. Placing a component in a separate package does not make it a separate tier. Building a JAR separately does not automatically mean it is deployed as a separate service.
 
-## 3. Theo dõi một request trong ứng dụng Java/Spring
+## 3. Tracing a Request in a Java/Spring Application
 
-Giả sử người dùng đặt hàng qua một ứng dụng web. Ở góc nhìn logic, request có thể đi qua các trách nhiệm sau:
+Suppose a user places an order through a web application. From a logical perspective, the request may pass through the following responsibilities:
 
-1. `OrderController` thuộc tầng presentation nhận HTTP request, chuyển dữ liệu đầu vào thành lời gọi use case và trả HTTP response.
-2. `PlaceOrderService` thuộc tầng application điều phối ca sử dụng: kiểm tra thông tin cần thiết, gọi các quy tắc nghiệp vụ, lưu đơn hàng và phát sinh kết quả.
-3. `Order` cùng các đối tượng nghiệp vụ liên quan thuộc tầng domain thực thi các quy tắc như số lượng phải dương, đơn hàng chỉ được xác nhận khi thỏa điều kiện hoặc tổng tiền được tính theo chính sách nghiệp vụ.
-4. Một cổng lưu trữ như `OrderRepository` mô tả thao tác mà ca sử dụng hoặc domain cần. Vị trí khai báo interface tùy cách tổ chức; trong thiết kế hướng cổng và bộ chuyển đổi, interface thường nằm ở phía trong.
-5. `JpaOrderRepositoryAdapter` thuộc tầng infrastructure/data access hiện thực thao tác lưu trữ bằng Spring Data JPA hoặc JDBC.
-6. PostgreSQL thực hiện truy vấn và lưu dữ liệu.
+1. `OrderController` in the presentation layer receives the HTTP request, translates input data into a use-case call, and returns an HTTP response.
+2. `PlaceOrderService` in the application layer orchestrates the use case: verifies needed information, invokes business rules, saves the order, and produces a result.
+3. `Order` and related domain objects in the domain layer enforce rules such as positive quantities, confirming an order only when conditions are met, or calculating totals under business policy.
+4. A persistence port such as `OrderRepository` describes operations needed by the use case or domain. Where the interface is declared depends on organization; in a ports-and-adapters design, the interface usually lives on the inside.
+5. `JpaOrderRepositoryAdapter` in the infrastructure/data access layer implements persistence operations using Spring Data JPA or JDBC.
+6. PostgreSQL executes queries and stores data.
 
-Luồng này mô tả **trách nhiệm logic** và đường đi khi xử lý request. Nó không có nghĩa mỗi bước phải chạy trên một máy chủ riêng.
+This flow describes **logical responsibilities** and the path taken when handling a request. It does not mean each step must run on its own server.
 
 ```mermaid
 flowchart LR
-    Client[Trình duyệt hoặc ứng dụng di động]
-    subgraph AppTier["Tier ứng dụng: một tiến trình Spring Boot"]
+    Client[Browser or mobile app]
+    subgraph AppTier["Application tier: single Spring Boot process"]
         Controller["Presentation\nOrderController"]
         UseCase["Application\nPlaceOrderService"]
-        Domain["Domain\nOrder và quy tắc nghiệp vụ"]
-        Port["Cổng lưu trữ\nOrderRepository"]
+        Domain["Domain\nOrder and business rules"]
+        Port["Persistence port\nOrderRepository"]
         Adapter["Infrastructure / data access\nJpaOrderRepositoryAdapter"]
         Controller --> UseCase
         UseCase --> Domain
         UseCase --> Port
-        Adapter -. "hiện thực cổng" .-> Port
+        Adapter -. "implements port" .-> Port
     end
     Client -- "HTTP" --> Controller
-    subgraph DataTier["Tier dữ liệu"]
+    subgraph DataTier["Data tier"]
         Database[(PostgreSQL)]
     end
     Adapter --> Database
 ```
 
-Trong ví dụ triển khai phổ biến, `OrderController`, `PlaceOrderService`, `Order`, `OrderRepository` và `JpaOrderRepositoryAdapter` đều được đóng gói trong ứng dụng Spring Boot và chạy trong cùng JVM. PostgreSQL chạy ở một dịch vụ hoặc máy chủ cơ sở dữ liệu riêng. Nếu có trình duyệt ở phía người dùng, ta có thể mô tả ba tier triển khai: client, application và database. Trong tier application lại có nhiều tầng logic.
+In a common deployment example, `OrderController`, `PlaceOrderService`, `Order`, `OrderRepository`, and `JpaOrderRepositoryAdapter` are all packaged into the Spring Boot application and run inside the same JVM. PostgreSQL runs in a separate database service or server. Including the user's browser, we can describe three deployment tiers: client, application, and database. Within the application tier, there are multiple logical layers.
 
-Một cách tổ chức mã nguồn tương ứng có thể là:
+A corresponding source-code layout could be:
 
 ```text
 orders-app/
@@ -103,9 +103,9 @@ orders-app/
         └── JpaOrderRepositoryAdapter.java
 ```
 
-Ở cấu trúc này, các thư mục con thường ánh xạ đến package Java; toàn bộ mã vẫn có thể thuộc một Gradle module `orders-app`. Khi build, Gradle tạo một ứng dụng Spring Boot có thể chạy độc lập. Package giúp người đọc nhận ra trách nhiệm, nhưng không tạo thêm tiến trình hay tier.
+In this layout, subdirectories typically map to Java packages; all code can still belong to a single `orders-app` Gradle module. During build, Gradle produces a standalone runnable Spring Boot application. Packages help readers recognize responsibilities, without creating additional processes or tiers.
 
-Với dự án cần kiểm soát phụ thuộc chặt hơn, ta có thể tách thành các Gradle module:
+For projects needing stricter dependency control, we can split into Gradle modules:
 
 ```text
 orders/
@@ -115,87 +115,87 @@ orders/
 └── orders-boot/
 ```
 
-Ví dụ, `orders-application` phụ thuộc vào `orders-domain`; `orders-adapters` cung cấp adapter triển khai các cổng cần thiết; `orders-boot` lắp ghép các thành phần và cấu hình Spring. Cách chia module này giúp build có thể phát hiện một số phụ thuộc không mong muốn và làm ranh giới mã rõ hơn. Tuy nhiên, nếu `orders-boot` đóng gói các module đó vào một ứng dụng và chạy một JVM, chúng vẫn thuộc cùng một tier ứng dụng khi triển khai. Việc có nhiều JAR hoặc nhiều Gradle module không tự động tạo ra nhiều tier.
+For example, `orders-application` depends on `orders-domain`; `orders-adapters` provides adapters implementing the required ports; `orders-boot` wires components together and configures Spring. This modular split lets the build catch some unwanted dependencies and makes code boundaries sharper. However, if `orders-boot` packages these modules into one application running on one JVM, they still belong to the same application tier when deployed. Having multiple JARs or multiple Gradle modules does not automatically create multiple tiers.
 
-## 4. Những cách ánh xạ thường gặp
+## 4. Common Mapping Patterns
 
-Không có quy tắc ánh xạ một-một giữa tầng logic, module mã nguồn và tier triển khai. Một số cấu hình hợp lệ:
+There is no one-to-one mapping rule between logical layers, source-code modules, and deployment tiers. Some valid configurations:
 
-| Kiểu tổ chức | Tầng logic | Module mã nguồn | Tier triển khai |
+| Organization Style | Logical Layers | Source-Code Modules | Deployment Tiers |
 |---|---|---|---|
-| Ứng dụng nhỏ | Nhiều trách nhiệm logic được phân biệt bằng lớp hoặc package | Một Maven/Gradle module | Một ứng dụng backend; cơ sở dữ liệu có thể là tier riêng; client có thể ở tier khác |
-| Modular monolith | Các tầng logic có ranh giới trách nhiệm rõ | Nhiều module domain/application/adapter được ghép vào một ứng dụng | Một đơn vị triển khai backend, cộng các tier client hoặc database nếu có |
-| Hệ thống phân tán | Mỗi dịch vụ có thể chứa presentation/API, application, domain và infrastructure riêng | Nhiều module và project theo dịch vụ hoặc theo thư viện dùng chung | Nhiều dịch vụ/tiến trình/container, thường giao tiếp qua mạng, cùng các tier dữ liệu |
+| Small application | Multiple logical responsibilities distinguished by classes or packages | One Maven/Gradle module | One backend application; database can be a separate tier; client can be another tier |
+| Modular monolith | Logical layers have clear responsibility boundaries | Multiple domain/application/adapter modules assembled into one application | One backend deployment unit, plus client or database tiers if present |
+| Distributed system | Each service may contain its own presentation/API, application, domain, and infrastructure | Multiple modules and projects per service or shared libraries | Multiple services/processes/containers, usually communicating over a network, plus data tiers |
 
-### Một tầng logic có thể trải qua nhiều module
+### One Logical Layer Can Span Multiple Modules
 
-Giả sử tầng domain có nhiều miền nghiệp vụ và nhóm phát triển muốn quản lý phụ thuộc độc lập. Họ có thể tách `billing-domain`, `inventory-domain` và `shipping-domain` thành các module khác nhau. Cả ba vẫn là phần logic nghiệp vụ, dù được đặt trong ba đơn vị mã nguồn. Việc tách module nên dựa trên ranh giới phụ thuộc, quyền sở hữu hoặc nhu cầu build, không chỉ dựa trên mong muốn tạo thêm thư mục.
+Suppose the domain layer has multiple business subdomains and the development team wants independent dependency management. They might split `billing-domain`, `inventory-domain`, and `shipping-domain` into different modules. All three remain business logic, even though they reside in three source-code units. Splitting modules should be driven by dependency boundaries, ownership, or build needs, not simply a desire for more folders.
 
-### Một module mã nguồn có thể chứa nhiều tầng logic
+### One Source-Code Module Can Contain Multiple Logical Layers
 
-Trong ứng dụng nhỏ, một Gradle module duy nhất có thể chứa controller, application service, domain object và repository adapter. Điều đó không làm mất đi khả năng phân biệt trách nhiệm. Nhóm vẫn có thể quy định controller không chứa quy tắc nghiệp vụ, domain không phụ thuộc vào Spring MVC, và việc truy cập cơ sở dữ liệu đi qua adapter.
+In a small application, a single Gradle module can contain controllers, application services, domain objects, and repository adapters. That does not eliminate the ability to distinguish responsibilities. The team can still enforce that controllers contain no business rules, domain does not depend on Spring MVC, and database access goes through adapters.
 
-### Một tier triển khai có thể chứa nhiều tầng logic và nhiều module
+### One Deployment Tier Can Contain Multiple Logical Layers and Modules
 
-Đây là trường hợp thường gặp của modular monolith. Ứng dụng được chia thành nhiều module để quản lý mã nhưng được đóng gói và phát hành như một đơn vị. Khi chạy, các module có thể cùng nằm trong một JVM. Ranh giới module là ranh giới mã; tier ứng dụng là ranh giới triển khai.
+This is the common case for a modular monolith. The application is divided into multiple modules to manage code, yet packaged and released as a single unit. At runtime, the modules can reside together in one JVM. Module boundaries are code boundaries; the application tier is the deployment boundary.
 
-### Một tầng logic không nhất thiết là một tier
+### A Logical Layer Is Not Necessarily a Tier
 
-Không cần triển khai riêng presentation, application, domain và data access thành bốn máy chủ. Nếu tách từng tầng thành dịch vụ từ sớm, các lời gọi nội bộ có thể biến thành lời gọi mạng, kéo theo độ trễ, lỗi kết nối, xác thực giữa dịch vụ, retry, giám sát và quản lý giao dịch phân tán. Chỉ nên tạo ranh giới triển khai khi có lý do vận hành hoặc tổ chức đủ rõ.
+There is no need to deploy presentation, application, domain, and data access separately onto four servers. Splitting each layer into a service prematurely turns in-process calls into network calls, introducing latency, connection failures, inter-service authentication, retries, observability overhead, and distributed transaction management. Deployment boundaries should only be introduced when operational or organizational reasons are clear enough.
 
-## 5. Phân biệt “layered” và “three-tier” trong tài liệu kiến trúc
+## 5. Distinguishing "Layered" and "Three-Tier" in Architecture Documentation
 
-Tài liệu và công cụ đôi khi dùng từ *layer* và *tier* không nhất quán. Cụm từ “three-tier architecture” thường chỉ mô hình triển khai gồm presentation tier, application tier và data tier. Trong khi đó, “three-layer architecture” có thể nói đến ba tầng logic bên trong mã nguồn. Hai mô hình có thể có số lượng phần tử giống nhau, nhưng đó chỉ là một cách ánh xạ cụ thể.
+Documentation and tooling sometimes use *layer* and *tier* inconsistently. The phrase "three-tier architecture" typically refers to a deployment model consisting of a presentation tier, an application tier, and a data tier. Meanwhile, "three-layer architecture" can refer to three logical layers inside source code. The two models may have the same count of elements, but that is merely one specific mapping.
 
-Khi đọc hoặc viết tài liệu, hãy kiểm tra sơ đồ đang mô tả điều gì:
+When reading or writing documentation, check what a diagram is describing:
 
-- Nếu các hộp là controller, service, domain model, repository, sơ đồ thường đang nói về trách nhiệm hoặc cấu trúc logic.
-- Nếu các hộp là package, Maven/Gradle project hoặc JAR, sơ đồ đang nói về tổ chức mã và build.
-- Nếu các hộp là browser, application server, container, database server hoặc cloud service, sơ đồ đang nói về triển khai và vận hành.
+- If the boxes are controller, service, domain model, and repository, the diagram is usually discussing logical responsibilities or structure.
+- If the boxes are packages, Maven/Gradle projects, or JARs, the diagram is discussing code organization and builds.
+- If the boxes are browser, application server, container, database server, or cloud service, the diagram is discussing deployment and operations.
 
-Đừng kết luận số tier chỉ từ số package hoặc số module. Cũng đừng kết luận số tầng logic chỉ từ số máy chủ. Nếu một sơ đồ dùng từ “tầng” nhưng không rõ góc nhìn, hãy bổ sung nhãn như “tầng logic”, “module mã nguồn” hoặc “tier triển khai”.
+Do not conclude the number of tiers solely from the number of packages or modules. Nor conclude the number of logical layers solely from the number of servers. If a diagram uses a generic label without clarifying the perspective, add labels such as "logical layer," "source-code module," or "deployment tier."
 
-## 6. Ranh giới module, hướng phụ thuộc và kiểu phân tầng
+## 6. Module Boundaries, Dependency Direction, and Layering Styles
 
-Ba góc nhìn khác nhau nhưng cần phối hợp. Tầng logic mô tả trách nhiệm; quy tắc phụ thuộc cho biết mã ở tầng nào được phép biết đến tầng nào; module mã nguồn có thể dùng hệ thống build hoặc cơ chế ngôn ngữ để thực thi một phần quy tắc đó. Tier triển khai lại xác định các thành phần giao tiếp qua lời gọi trong cùng tiến trình hay qua mạng.
+The three perspectives are distinct yet must work together. Logical layers describe responsibilities; dependency rules state which layer's code may know about which other layer; source-code modules can use the build system or language mechanisms to enforce part of those rules. Deployment tiers, on the other hand, determine whether components communicate via in-process calls or over a network.
 
-Ví dụ, nếu nhóm chọn phân tầng đóng (*closed layering*), một tầng chỉ gọi tầng liền kề theo quy tắc đã định. Controller gọi application service; application service gọi domain và cổng lưu trữ. Controller không tự truy cập repository nếu quy tắc kiến trúc không cho phép. Với phân tầng mở (*open layering*), một số tầng có thể được phép sử dụng tầng thấp hơn mà không phải đi qua mọi tầng trung gian. Đây là lựa chọn về đường phụ thuộc logic, không phải quyết định số module hay số máy chủ.
+For example, if a team chooses *closed layering*, a layer only calls the adjacent layer according to established rules. Controllers call application services; application services call domain and persistence ports. Controllers do not access repositories directly if architectural rules disallow it. With *open layering*, some layers may be allowed to use lower layers without passing through every intermediate layer. This is a choice about logical dependency paths, not a decision about the number of modules or servers.
 
-Hướng phụ thuộc cũng không đồng nghĩa với hướng truyền dữ liệu lúc chạy. Chẳng hạn, adapter cơ sở dữ liệu có thể phụ thuộc vào interface `OrderRepository` được định nghĩa ở phía trong, trong khi lúc chạy application service gọi interface và Spring cung cấp implementation của adapter. Đây là cách giữ phụ thuộc mã hướng vào chính sách nghiệp vụ; nó không yêu cầu adapter phải chạy ở tier riêng.
+Dependency direction is also not synonymous with runtime data flow direction. For instance, a database adapter may depend on the `OrderRepository` interface defined inside, while at runtime the application service calls the interface and Spring provides the adapter implementation. This keeps code dependencies pointing toward business policies; it does not require the adapter to run in a separate tier.
 
-Một module có thể giúp thực thi ranh giới bằng cách không khai báo dependency đến module bị cấm. Tuy nhiên, chỉ tạo module `domain` riêng chưa bảo đảm domain không phụ thuộc vào hạ tầng; cần xem dependency thực tế và cấu hình build. Tương tự, đặt hai thành phần ở hai container không tự tạo ra một mô hình phân tầng logic tốt: trách nhiệm và giao thức giữa chúng vẫn cần được thiết kế.
+A module can help enforce boundaries by omitting dependencies on forbidden modules. However, simply creating a separate `domain` module does not guarantee domain is free of infrastructure dependencies; actual dependencies and build configuration must be inspected. Similarly, placing two components in two containers does not automatically produce good logical layering: their responsibilities and communication protocols still must be designed.
 
-## 7. Chọn ranh giới nào và khi nào?
+## 7. Which Boundary to Choose and When?
 
-Hãy bắt đầu từ vấn đề cần giải quyết:
+Start from the problem you need to solve:
 
-| Nhu cầu | Ranh giới nên xem xét | Lợi ích | Chi phí cần cân nhắc |
+| Need | Boundary to Consider | Benefit | Cost to Weigh |
 |---|---|---|---|
-| Làm rõ trách nhiệm, giảm trộn lẫn giao diện với nghiệp vụ | Tầng logic | Mã dễ hiểu, dễ thay đổi và kiểm thử theo trách nhiệm | Cần quy ước rõ để tránh tầng chỉ là lớp chuyển tiếp vô nghĩa |
-| Ngăn phụ thuộc không mong muốn, chia quyền sở hữu hoặc build độc lập | Module mã nguồn | Kiểm soát dependency, tăng tính độc lập khi phát triển | Cấu hình build, phiên bản và cấu trúc dự án phức tạp hơn |
-| Mở rộng tải, cô lập bảo mật, phát hành hoặc vận hành độc lập | Tier triển khai | Có thể mở rộng, giới hạn truy cập và quản lý lỗi theo đơn vị | Giao tiếp mạng, độ trễ, quan sát hệ thống và xử lý lỗi phân tán |
+| Clarify responsibilities, reduce mixing UI with business logic | Logical layer | Easier to understand, change, and test by responsibility | Requires clear conventions to avoid meaningless pass-through layers |
+| Prevent unwanted dependencies, split ownership, or enable independent builds | Source-code module | Enforces dependencies, increases development independence | More complex build config, versioning, and project structure |
+| Scale load, isolate security, or release/operate independently | Deployment tier | Independently scalable, access-restricted, and fault-isolated per unit | Network communication, latency, observability, and distributed error handling |
 
-Ví dụ, nếu vấn đề là controller chứa quá nhiều quy tắc nghiệp vụ, hãy tách trách nhiệm logic và chuyển quy tắc về thành phần phù hợp. Nếu nhiều nhóm thường xuyên làm hỏng ranh giới phụ thuộc khi sửa mã, cân nhắc tách module build và đặt quy tắc dependency. Nếu phần xử lý ảnh cần mở rộng độc lập với API đơn hàng, hoặc dữ liệu cần nằm trong mạng riêng, lúc đó mới cân nhắc một đơn vị triển khai riêng.
+For example, if the problem is that controllers contain too many business rules, separate logical responsibilities and move the rules into appropriate components. If multiple teams repeatedly violate dependency boundaries during edits, consider splitting build modules and adding dependency rules. If image processing needs to scale independently of the orders API, or data needs to reside in a private network, only then consider a separate deployment unit.
 
-Không nên tách tier chỉ vì sơ đồ có nhiều tầng logic. Lời gọi trong cùng JVM thường đơn giản và nhanh hơn lời gọi mạng; một modular monolith có thể là lựa chọn hợp lý trong thời gian dài. Ngược lại, cũng không nên giữ mọi thành phần trong một tiến trình nếu yêu cầu bảo mật, khả năng mở rộng, độ sẵn sàng hoặc vòng đời phát hành thực sự đòi hỏi sự cô lập. Quyết định cần dựa trên tải, rủi ro, năng lực vận hành và chi phí thay đổi của hệ thống.
+Do not split tiers just because a diagram has many logical layers. In-JVM calls are usually simpler and faster than network calls; a modular monolith can be a sound long-term choice. Conversely, do not keep everything in one process when security, scalability, availability, or release-lifecycle requirements genuinely demand isolation. Decisions should be grounded in load, risk, operational capacity, and cost of change.
 
-## 8. Những nhầm lẫn cần tránh
+## 8. Common Confusions to Avoid
 
-1. **“Có bốn package thì có bốn tier.”** Package là cách nhóm mã; tier là ranh giới triển khai. Bốn package có thể nằm trong một JAR và một JVM.
-2. **“Mỗi Gradle module là một dịch vụ.”** Gradle module là đơn vị build. Nhiều module có thể được ghép vào một ứng dụng duy nhất.
-3. **“Repository là database tier.”** Repository hoặc repository adapter là thành phần mã thuộc trách nhiệm truy cập dữ liệu. Database server là hệ thống lưu trữ có thể được triển khai ở tier riêng.
-4. **“Mỗi tầng logic phải có máy chủ riêng.”** Không có yêu cầu như vậy. Nhiều tầng thường chạy chung trong một tiến trình ứng dụng.
-5. **“Ba tầng logic luôn tương ứng với ba tier triển khai.”** Số lượng và cách ánh xạ phụ thuộc topology. Hãy mô tả rõ từng góc nhìn thay vì suy ra góc nhìn này từ góc nhìn kia.
-6. **“Tách module là đủ để kiến trúc đúng.”** Module chỉ cung cấp một cơ chế tổ chức và kiểm soát phụ thuộc. Trách nhiệm, hướng phụ thuộc và cách giao tiếp vẫn cần được thiết kế và kiểm tra.
+1. **"Four packages means four tiers."** Packages are a way of grouping code; tiers are deployment boundaries. Four packages can live inside one JAR and one JVM.
+2. **"Every Gradle module is a service."** A Gradle module is a build unit. Multiple modules can be assembled into a single application.
+3. **"A repository is the database tier."** A repository or repository adapter is a code component belonging to the data access responsibility. The database server is the storage system that may be deployed on its own tier.
+4. **"Every logical layer must have its own server."** There is no such requirement. Multiple layers commonly run together inside one application process.
+5. **"Three logical layers always correspond to three deployment tiers."** Counts and mappings depend on topology. Describe each perspective explicitly rather than inferring one from another.
+6. **"Splitting modules is enough for a sound architecture."** Modules only provide a mechanism for organization and dependency control. Responsibilities, dependency direction, and communication still need to be designed and verified.
 
-## 9. Tự kiểm tra cách đọc một kiến trúc
+## 9. Self-Check on Reading an Architecture
 
-Với hệ thống gồm một trình duyệt, một ứng dụng Spring Boot và PostgreSQL; trong ứng dụng có `web`, `application`, `domain`, `persistence` package; toàn bộ backend được build bằng một Gradle module và chạy trong một container:
+Given a system consisting of a browser, a Spring Boot application, and PostgreSQL; inside the application there are `web`, `application`, `domain`, and `persistence` packages; the entire backend is built as one Gradle module and runs in one container:
 
-- **Tầng logic:** có thể nhận diện bốn nhóm trách nhiệm `web`, `application`, `domain`, `persistence` theo quy ước của dự án.
-- **Module mã nguồn:** có một Gradle module; bốn package là cách tổ chức bên trong module đó.
-- **Tier triển khai:** có thể mô tả ba tier là client, application và database. Container ứng dụng chứa các package thuộc nhiều tầng logic.
+- **Logical layers:** four responsibility groups (`web`, `application`, `domain`, `persistence`) can be identified according to project conventions.
+- **Source-code modules:** there is one Gradle module; the four packages are internal organization within that module.
+- **Deployment tiers:** three tiers can be described as client, application, and database. The application container holds packages belonging to multiple logical layers.
 
-Nếu sau này nhóm tách `domain` và `application` thành các Gradle module nhưng vẫn đóng gói chúng trong cùng container ứng dụng, số module mã nguồn thay đổi còn topology triển khai có thể giữ nguyên. Nếu nhóm chuyển persistence adapter thành một dịch vụ riêng giao tiếp qua mạng, topology triển khai thay đổi; đồng thời cần đánh giá lại giao thức, lỗi mạng, giao dịch và quyền sở hữu dữ liệu. Các thay đổi đó cho thấy ba ranh giới có liên quan nhưng độc lập.
+If the team later splits `domain` and `application` into separate Gradle modules while still packaging them in the same application container, the number of source-code modules changes while deployment topology can remain unchanged. If the team moves the persistence adapter into a separate service communicating over the network, the deployment topology changes; at the same time, protocols, network failures, transactions, and data ownership must be re-evaluated. These changes show that the three boundaries are related yet independent.
 
-Khi xem xét một kiến trúc phân tầng, hãy luôn tự hỏi ba câu riêng: **trách nhiệm logic được chia thế nào, mã được chia thành module nào và thành phần được triển khai ở đâu?** Trả lời tách biệt ba câu này giúp sơ đồ kiến trúc chính xác hơn và giúp nhóm chọn đúng loại ranh giới để giải quyết vấn đề đang gặp.
+When reviewing a layered architecture, always ask three separate questions: **how are logical responsibilities divided, what modules is code split into, and where are components deployed?** Answering these three questions separately makes architecture diagrams more accurate and helps teams pick the right boundary for the problem at hand.

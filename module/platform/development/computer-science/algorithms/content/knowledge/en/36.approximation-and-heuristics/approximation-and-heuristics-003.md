@@ -1,241 +1,241 @@
-# Phủ đỉnh bằng các đầu mút của một ghép cặp cực đại
+# Vertex Cover via Endpoints of a Maximal Matching
 
-Bài toán **phủ đỉnh nhỏ nhất (Minimum Vertex Cover)** trên đồ thị vô hướng yêu cầu chọn ít đỉnh nhất sao cho **mỗi cạnh có ít nhất một đầu mút được chọn**. Trên đồ thị tổng quát, tìm nghiệm tối ưu là bài toán NP-khó; nhưng có một thuật toán **xấp xỉ hệ số 2** đơn giản, nhanh, có chứng minh: xây **một ghép cặp cực đại (maximal matching)**, rồi lấy **tất cả đầu mút của những cạnh trong ghép cặp** làm tập phủ đỉnh.
+The **Minimum Vertex Cover** problem on an undirected graph asks for the smallest set of vertices such that **every edge has at least one selected endpoint**. On general graphs, finding an exact optimum is NP-hard; however, there is a simple, fast, provable **2-approximation** algorithm: build a **maximal matching**, then take **all endpoints of the edges in the matching** as the vertex cover.
 
-Bài **“Phủ đỉnh bằng các đầu mút của một ghép cặp cực đại”** thuộc nhóm **Xấp xỉ và kinh nghiệm** của Computer Science Algorithms. Điểm cần phân biệt thật rõ là **ghép cặp cực đại (maximal)** *không đồng nghĩa* với **ghép cặp lớn nhất (maximum)**. Một phép quét cạnh tham lam O(n+m) đủ tạo maximal matching, và điều kiện cực đại chính là điều kiện bảo đảm rằng tập đầu mút phủ hết mọi cạnh. Chứng minh hệ số xấp xỉ dựa trên việc mọi cạnh của matching đôi một không chung đỉnh: một phủ đỉnh bất kỳ phải lấy ít nhất một đỉnh từ **mỗi** cạnh thuộc matching.
+This lesson, **“Vertex Cover via Endpoints of a Maximal Matching”**, belongs to the **Approximation and Heuristics** section of Computer Science Algorithms. A crucial distinction is that a **maximal matching** does *not* mean a **maximum matching**. A greedy O(n+m) edge scan suffices to produce a maximal matching, and maximality is precisely what guarantees that its endpoints cover all edges. The approximation factor proof relies on the fact that matching edges are pairwise vertex-disjoint: any vertex cover must take at least one vertex from **each** edge in the matching.
 
-Bài giải thích khái niệm, thuật toán, bất biến, chứng minh đúng và hệ số 2, phản ví dụ đạt chặn trên, độ phức tạp, khác biệt với nghiệm exact và các giới hạn quan trọng. Cuối bài là chương trình **Java 17+ chạy độc lập**, kiểm chứng bằng **oracle vét cạn** trên 1.100 đồ thị đơn có nhãn, 3.000 đồ thị ngẫu nhiên cho phép cạnh song song và một đường đi 20.000 đỉnh. Bài dùng **đồ thị vô hướng không trọng số, không self-loop**; các cạnh song song hợp lệ và không thay đổi yêu cầu phủ đỉnh.
+The lesson explains the concepts, algorithm, invariants, correctness and factor-2 proofs, tight upper-bound counterexamples, complexity, differences from exact solutions, and key limitations. At the end is a **standalone Java 17+ program**, verified using a **brute-force oracle** on 1,100 labeled simple graphs, 3,000 random graphs allowing parallel edges, and a 20,000-vertex path. The lesson uses **unweighted, undirected, loop-free graphs**; parallel edges are valid and do not change the vertex cover requirement.
 
-## 1. Phát biểu bài toán phủ đỉnh
+## 1. Vertex Cover Problem Formulation
 
-Cho đồ thị vô hướng G=(V,E), n=|V|, m=|E|. **Tập phủ đỉnh (vertex cover)** là một tập C⊆V thỏa:
+Given an undirected graph G=(V,E), n=|V|, m=|E|. A **vertex cover** is a set C⊆V satisfying:
 
 ~~~text
-Với mọi cạnh e=(u,v) thuộc E:
-    u thuộc C hoặc v thuộc C.
+For every edge e=(u,v) in E:
+    u is in C or v is in C.
 ~~~
 
-Bài toán tối ưu:
+Optimization problem:
 
 ~~~text
 OPT(G) = min |C|
-         trên mọi C là một phủ đỉnh hợp lệ.
+         over all valid vertex covers C.
 ~~~
 
-Ví dụ một cạnh (0,1) có hai cách phủ tối ưu: chọn {0} hoặc chọn {1}, đều có kích thước 1. Nếu chọn cả {0,1}, đó vẫn là phủ đỉnh hợp lệ nhưng **không tối ưu**.
+For example, a single edge (0,1) has two optimal covers: `{0}` or `{1}`, each of size 1. Picking both `{0,1}` is still a valid vertex cover, but **not optimal**.
 
-**Không cần chọn cả hai đầu của mọi cạnh**. Phủ đỉnh chỉ đòi **ít nhất một** đầu mút từ mỗi cạnh. Bài toán vì vậy khác việc chọn tất cả các đỉnh có bậc dương; tập ấy đương nhiên phủ mọi cạnh nhưng có thể lớn hơn nghiệm tốt rất nhiều.
+**You do not need to pick both endpoints of every edge.** A vertex cover only requires **at least one** endpoint from each edge. Thus the problem differs from selecting all vertices of positive degree; that set trivially covers every edge, yet can be far larger than a good solution.
 
-Với E rỗng, tập rỗng là phủ đỉnh hợp lệ, OPT=0. Đỉnh cô lập (bậc 0) không cần nằm trong một phủ đỉnh tối ưu.
+When E is empty, the empty set is a valid vertex cover, OPT=0. Isolated vertices (degree 0) never need to be in an optimal vertex cover.
 
-## 2. Phủ đỉnh, ghép cặp và tập độc lập
+## 2. Vertex Cover, Matching, and Independent Set
 
-Ba khái niệm thường xuất hiện cùng nhau:
+Three concepts often appear together:
 
-- **Vertex cover C:** mỗi cạnh có ít nhất một đầu trong C.
-- **Matching M:** một tập các cạnh **đôi một không dùng chung đỉnh**.
-- **Independent set I:** không có cạnh nào có cả hai đầu thuộc I.
+- **Vertex cover C:** every edge has at least one endpoint in C.
+- **Matching M:** a set of edges **pairwise sharing no vertices**.
+- **Independent set I:** no edge has both endpoints in I.
 
-Một tập C là phủ đỉnh **khi và chỉ khi** V\C là một tập độc lập. Nếu tồn tại cạnh (u,v) với cả u,v nằm ngoài C, cạnh đó không được phủ; ngược lại nếu V\C độc lập thì mỗi cạnh phải có đầu trong C.
+A set C is a vertex cover **if and only if** V\C is an independent set. If there exists an edge (u,v) with both u,v outside C, that edge is uncovered; conversely if V\C is independent then every edge must have an endpoint in C.
 
-Do đó:
+Hence:
 
 ~~~text
 minimum vertex cover size
   = n - maximum independent set size.
 ~~~
 
-Đây là liên hệ bài toán tối ưu, không phải cách tính hiệu quả trên đồ thị tổng quát: maximum independent set cũng khó trên trường hợp chung.
+This is an optimization equivalence, not an efficient way to compute either on general graphs: maximum independent set is also hard in general.
 
-Matching lại cung cấp **cận dưới dễ tính** cho vertex cover, vì các cạnh matching không chung đầu mút. Đây là quan hệ được thuật toán xấp xỉ tận dụng.
+Matchings, on the other hand, provide an **easily computable lower bound** for vertex cover, because matching edges share no endpoints. This relationship is exploited by the approximation algorithm.
 
-## 3. Ghép cặp (matching) là gì?
+## 3. What Is a Matching?
 
-Một matching M⊆E là tập cạnh sao cho **không có hai cạnh nào trong M chung một đỉnh**.
+A matching M⊆E is a set of edges such that **no two edges in M share a vertex**.
 
-Ví dụ trên đường đi 0–1–2–3:
+Example on the path 0–1–2–3:
 
 ~~~text
 E = {(0,1),(1,2),(2,3)}.
 
 M1 = {(0,1),(2,3)}
-là matching có 2 cạnh.
+is a matching with 2 edges.
 
 M2 = {(1,2)}
-là matching có 1 cạnh.
+is a matching with 1 edge.
 ~~~
 
-Không thể cho cả (0,1) và (1,2) vào matching vì chúng chung đỉnh 1.
+Both (0,1) and (1,2) cannot be in a matching together because they share vertex 1.
 
-Matching khác vertex cover: matching chọn **cạnh** đôi một rời đầu mút, còn vertex cover chọn **đỉnh** sao cho mọi cạnh được phủ. Việc dùng matching tạo phủ đỉnh là một **phép dựng lời giải** từ một cấu trúc dễ tính, không phải hai định nghĩa đồng nhất.
+A matching differs from a vertex cover: a matching picks pairwise vertex-disjoint **edges**, whereas a vertex cover picks **vertices** so that all edges are covered. Using a matching to build a vertex cover is a **solution construction** from an easily computed structure, not an equivalence between the two definitions.
 
-## 4. Ghép cặp cực đại khác ghép cặp lớn nhất
+## 4. Maximal Matching vs. Maximum Matching
 
-**Maximal matching** nghĩa là matching không thể thêm **một cạnh nào khác** mà vẫn giữ tính không chung đỉnh. Đây là tối ưu theo quan hệ **bao hàm**: không thể mở rộng matching hiện tại bằng cách thêm cạnh đơn lẻ.
+**Maximal matching** means a matching to which **no other edge** can be added while preserving vertex-disjointness. This is optimal under **inclusion**: the current matching cannot be extended by adding any single edge.
 
-**Maximum matching** nghĩa là matching có **số cạnh lớn nhất** trong tất cả matching của đồ thị. Đây là tối ưu theo **kích thước**.
+**Maximum matching** means a matching with the **largest number of edges** among all matchings in the graph. This is optimal by **size**.
 
-Mọi maximum matching đều maximal. Nhưng chiều ngược lại **không đúng**.
+Every maximum matching is maximal. The converse is **false**.
 
-Phản ví dụ trên đường đi 0–1–2–3 khi duyệt cạnh theo thứ tự:
+Counterexample on the path 0–1–2–3 when edges are scanned in order:
 
 ~~~text
 (1,2), (0,1), (2,3).
 ~~~
 
-Chọn trước (1,2). Hai cạnh còn lại đều chạm một đầu đã dùng, nên không thêm được; M={(1,2)} là **maximal** có một cạnh. Nhưng M'={(0,1),(2,3)} có **hai cạnh**, lớn hơn. Do đó M không phải maximum.
+Edge (1,2) is picked first. Both remaining edges touch an already-used endpoint, so neither can be added; M={(1,2)} is **maximal** with one edge. Yet M'={(0,1),(2,3)} has **two edges**, which is larger. Thus M is not maximum.
 
-Thuật toán trong bài **chỉ cần maximal matching**, vì tính phủ đỉnh và hệ số 2 không đòi giải maximum matching. Đổi từ “cực đại” sang “lớn nhất” một cách vô tình có thể khiến người học tưởng phải dùng thuật toán matching phức tạp trước khi có lời giải xấp xỉ.
+This algorithm **only requires a maximal matching**, because edge coverage and the factor-2 bound do not require solving maximum matching. Accidentally conflating “maximal” with “maximum” can mislead learners into thinking complex matching algorithms are needed before obtaining an approximate cover.
 
-## 5. Thuật toán xấp xỉ hệ số 2 từ đầu mút matching
+## 5. 2-Approximation Algorithm from Matching Endpoints
 
-Ý tưởng:
+Idea:
 
 ~~~text
 ApproxVertexCover(G):
-    matched[v] = false cho mọi v.
+    matched[v] = false for every v.
     M = []
 
-    duyệt mỗi cạnh (u,v) đúng một lần:
-        nếu matched[u] == false
-           và matched[v] == false:
-            thêm (u,v) vào M
+    scan each edge (u,v) once:
+        if matched[u] == false
+           and matched[v] == false:
+            add (u,v) to M
             matched[u] = true
             matched[v] = true
 
-    C = {v thuộc V : matched[v] == true}
-    trả C cùng matching M.
+    C = {v in V : matched[v] == true}
+    return C along with matching M.
 ~~~
 
-Chỉ một lượt duyệt cạnh là đủ. Khi gặp một cạnh có hai đầu chưa được matching dùng, ta **chọn ngay**. Nếu cạnh có ít nhất một đầu đã dùng, không thể đưa nó vào matching vì sẽ chung đỉnh.
+A single pass over the edges suffices. Upon encountering an edge whose endpoints are both unused by the matching, we **select it immediately**. If at least one endpoint is already used, it cannot enter the matching because it would share a vertex.
 
-Đối với một cạnh được chọn, **cả hai đầu** của nó được đánh dấu và cuối cùng đều thuộc C. Chính cách dựng này khiến |C|=2|M| trong đồ thị không có self-loop.
+For each chosen edge, **both endpoints** are marked and end up in C. This construction ensures |C|=2|M| in loop-free graphs.
 
-Thuật toán không chọn đỉnh theo bậc lớn nhất, không tìm đường tăng matching, không cần BFS/DFS, không cần giải integer programming. Đây là một thuật toán **tham lam, xấp xỉ, tất định theo thứ tự cạnh**, rất phù hợp làm baseline.
+The algorithm does not pick highest-degree vertices, search for augmenting paths, run BFS/DFS, or solve integer programming. It is a **greedy, approximate, deterministic (given edge order)** algorithm well-suited as a baseline.
 
-## 6. Bất biến của vòng duyệt cạnh
+## 6. Invariant of the Edge-Scan Loop
 
-Sau khi xử lý t cạnh đầu tiên:
+After processing the first t edges:
 
-1. M luôn là matching: mỗi đỉnh thuộc **nhiều nhất một cạnh M**.
-2. `matched[v]` đúng khi và chỉ khi v là một đầu mút của cạnh thuộc M.
-3. Mọi cạnh đã xét đều có **ít nhất một đầu mút được đánh dấu**.
+1. M is always a matching: every vertex belongs to **at most one edge of M**.
+2. `matched[v]` is true if and only if v is an endpoint of an edge in M.
+3. Every edge processed so far has **at least one marked endpoint**.
 
-Chứng minh quy nạp:
+Proof by induction:
 
-- Ban đầu M rỗng, mọi matched=false, chưa có cạnh được xét nên cả ba mệnh đề đúng.
-- Khi gặp (u,v) với cả hai chưa đánh dấu, thêm cạnh và đánh dấu hai đầu; do đó không có cạnh cũ trong M dùng u hoặc v, giữ matching hợp lệ. Cạnh mới có cả hai đầu được đánh dấu.
-- Nếu đã có ít nhất một đầu được đánh dấu, bỏ qua cạnh nhưng cạnh này vẫn được phủ bởi một đầu đã đánh dấu. Các trạng thái khác không đổi.
+- Initially M is empty, all `matched` entries are false, and no edges have been processed, so all three statements hold.
+- When encountering (u,v) with both unmarked, adding the edge and marking both endpoints ensures no earlier edge in M uses u or v, keeping M valid. The new edge has both endpoints marked.
+- If at least one endpoint is already marked, skipping the edge leaves it covered by an already-marked endpoint. Other states remain unchanged.
 
-Khi duyệt xong mọi cạnh, bất biến thứ ba nói rằng **mọi cạnh được phủ**. Vì thuật toán không bao giờ bỏ đánh dấu, một cạnh đã phủ sẽ không trở thành chưa phủ.
+Once all edges are scanned, the third invariant states that **every edge is covered**. Because the algorithm never unmarks a vertex, a covered edge never becomes uncovered.
 
-## 7. Chứng minh matching thu được là maximal
+## 7. Proof That the Resulting Matching Is Maximal
 
-Giả sử sau khi kết thúc vẫn tồn tại cạnh e=(u,v) có thể thêm vào M mà matching vẫn hợp lệ.
+Suppose after termination there still exists an edge e=(u,v) that could be added to M while keeping it a valid matching.
 
-Khi đó **cả u và v đều chưa thuộc đầu mút của cạnh nào trong M**, nghĩa là `matched[u]=matched[v]=false` ở thời điểm kết thúc. Vì biến matched chỉ chuyển từ false sang true, cả hai đầu cũng chưa đánh dấu khi e được duyệt.
+Then **neither u nor v is an endpoint of any edge in M**, meaning `matched[u]=matched[v]=false` at termination. Because `matched` only transitions from false to true, both endpoints were also unmarked when e was scanned.
 
-Theo quy tắc thuật toán, e **phải được thêm** vào M khi duyệt. Mâu thuẫn.
+By the algorithm's rule, e **must have been added** to M when scanned. Contradiction.
 
-Vì thế **không còn cạnh nào có hai đầu chưa được matched**, và M là **maximal matching**.
+Therefore **no edge remains with both endpoints unmatched**, and M is a **maximal matching**.
 
-Đây là một điều kiện tương đương rất hữu ích:
+This is a very useful equivalence:
 
 ~~~text
-Matching M maximal
-  ⇔ không có cạnh (u,v) nào
-     mà cả u và v đều chưa được M ghép.
+Matching M is maximal
+  <=> there is no edge (u,v)
+      with both u and v unmatched by M.
 ~~~
 
-Điều kiện này kiểm tra được chỉ bằng cách quét lại các cạnh, không cần thuật toán maximum matching.
+This condition can be verified simply by scanning the edges again, without a maximum matching algorithm.
 
-## 8. Chứng minh tập hai đầu mút là vertex cover
+## 8. Proof That the Endpoint Set Is a Vertex Cover
 
-Đặt:
+Let:
 
 ~~~text
-C = { tất cả đầu mút của các cạnh trong M }.
+C = { all endpoints of edges in M }.
 ~~~
 
-Giả sử có cạnh (u,v) **không được phủ**. Khi đó u∉C và v∉C, tức cả u,v không được ghép bởi M.
+Suppose there is an **uncovered** edge (u,v). Then u∉C and v∉C, meaning neither u nor v is matched by M.
 
-Ta có thể thêm (u,v) vào M mà vẫn giữ matching, vì nó không chung đỉnh với bất kỳ cạnh đã chọn nào. Điều này **mâu thuẫn với tính maximal** của M.
+We could add (u,v) to M while keeping it a matching, since it shares no vertices with any selected edge. This **contradicts the maximality** of M.
 
-Vậy mọi cạnh có ít nhất một đầu trong C; C là phủ đỉnh hợp lệ.
+Hence every edge has at least one endpoint in C; C is a valid vertex cover.
 
-Điểm quan trọng là tính chất **maximal**, không phải maximum. Nếu lấy đầu mút của một matching **bất kỳ chưa maximal**, có thể tồn tại cạnh nối hai đỉnh chưa được ghép và tập đầu mút sẽ **không phủ** cạnh ấy.
+The critical property is **maximality**, not maximum size. Taking the endpoints of an **arbitrary non-maximal** matching may leave an edge between two unmatched vertices uncovered.
 
-Ví dụ E={(0,1),(2,3)}, M={(0,1)}. Hai đầu mút {0,1} không phủ cạnh (2,3); vì M chưa maximal nên thuật toán chưa được phép dừng ở đó.
+For example, E={(0,1),(2,3)}, M={(0,1)}. The endpoints {0,1} do not cover edge (2,3); because M is not maximal, the algorithm is not allowed to stop there.
 
-## 9. Cận dưới OPT từ một matching
+## 9. Lower Bound on OPT from a Matching
 
-Gọi M gồm k cạnh:
+Let M consist of k edges:
 
 ~~~text
 M = {e1,e2,...,ek}.
 ~~~
 
-Vì M là matching, các cạnh ei **đôi một không có đỉnh chung**. Bất kỳ vertex cover hợp lệ C* nào phải chọn ít nhất một đầu mút từ mỗi ei.
+Because M is a matching, edges ei are **pairwise vertex-disjoint**. Any valid vertex cover C* must pick at least one endpoint from each ei.
 
-Do không thể dùng một đỉnh duy nhất để phủ hai cạnh khác nhau của M (vì các cạnh không chung đỉnh), số đỉnh trong C* ít nhất bằng k:
+Since no single vertex can cover two distinct edges of M (as they share no vertices), the number of vertices in C* is at least k:
 
 ~~~text
 |C*| >= k = |M|.
 ~~~
 
-Đặc biệt với C* tối ưu:
+In particular, for an optimal C*:
 
 ~~~text
 OPT(G) >= |M|.
 ~~~
 
-Cận dưới này đúng cho **bất kỳ matching** nào, dù maximal hay chưa maximal. Ta không cần biết OPT thực tế để nhận chứng cứ rằng lời giải tốt nhất không thể nhỏ hơn số cạnh M đã chọn.
+This lower bound holds for **any matching**, whether maximal or not. We do not need to know the actual OPT to obtain a certificate that the best solution cannot be smaller than the number of edges in M.
 
-## 10. Chứng minh hệ số xấp xỉ 2
+## 10. Proof of Approximation Factor 2
 
-Matching M có k cạnh đôi một rời đầu mút. Mỗi cạnh đóng góp **đúng hai đỉnh khác nhau** vào C, nên:
+Matching M has k pairwise vertex-disjoint edges. Each edge contributes **exactly two distinct vertices** to C, so:
 
 ~~~text
 |C| = 2|M|.
 ~~~
 
-Từ cận dưới matching:
+From the matching lower bound:
 
 ~~~text
 |M| <= OPT(G).
 ~~~
 
-Suy ra:
+It follows that:
 
 ~~~text
 |C| = 2|M| <= 2*OPT(G).
 ~~~
 
-Kết hợp với việc C đã được chứng minh là vertex cover hợp lệ, ta có **thuật toán 2-approximation**:
+Combined with C already being proven a valid vertex cover, we have a **2-approximation algorithm**:
 
 ~~~text
 OPT(G) <= |C| <= 2*OPT(G).
 ~~~
 
-Không cần chạy thuật toán tối ưu, không cần ngẫu nhiên hóa và không cần đặc tính đồ thị hai phía. Hai mảnh ghép của chứng minh phải đi cùng nhau:
+No optimal solver, randomization, or bipartiteness is needed. Both halves of the proof must work together:
 
-1. **Maximal matching** ⇒ hai đầu mút phủ mọi cạnh.
-2. **Matching (các cạnh không chung đỉnh)** ⇒ mọi cover cần ít nhất |M| đỉnh.
+1. **Maximal matching** ⇒ endpoints cover every edge.
+2. **Matching (vertex-disjoint edges)** ⇒ every cover needs at least |M| vertices.
 
-Nếu chỉ có phần (1) thì biết nghiệm hợp lệ nhưng chưa có cận tốt; nếu chỉ có phần (2) thì biết cận dưới nhưng chưa có cách dựng cover.
+With only (1), we have a valid solution but no good bound; with only (2), we have a lower bound but no cover construction.
 
-Với OPT=0 (đồ thị không có cạnh), thuật toán trả C rỗng. Bất đẳng thức vẫn đúng; **tỷ số |C|/OPT** không được tính vì là 0/0, nên phát biểu bằng bất đẳng thức thay vì thương khi xét trường hợp suy biến.
+When OPT=0 (edgeless graph), the algorithm returns empty C. The inequality still holds; the **ratio |C|/OPT** must not be computed as it is 0/0, so use the inequality form when handling degenerate cases.
 
-## 11. Ví dụ sắc nét: một cạnh đã đạt tỷ số 2
+## 11. Sharp Example: A Single Edge Hits Ratio 2
 
-Đồ thị:
+Graph:
 
 ~~~text
 V={0,1}.
 E={(0,1)}.
 ~~~
 
-Matching tham lam chọn ngay cạnh (0,1). Tập đầu mút:
+Greedy matching immediately selects edge (0,1). Endpoint set:
 
 ~~~text
 M={(0,1)}.
@@ -243,25 +243,25 @@ C={0,1}.
 |C|=2.
 ~~~
 
-Nhưng chỉ cần chọn một đầu mút, chẳng hạn {0}, đã phủ cạnh; vì đồ thị có cạnh nên OPT=1.
+Yet picking just one endpoint, such as {0}, already covers the edge; since the graph has an edge, OPT=1.
 
 ~~~text
 |C|/OPT = 2/1 = 2.
 ~~~
 
-Vì vậy cận xấp xỉ **2 là chặt** đối với quy tắc luôn lấy **cả hai đầu của mọi cạnh matching**: không thể chứng minh một hằng số nhỏ hơn 2 cho mọi input của chính thuật toán này.
+Thus the approximation bound **2 is tight** for the rule that always takes **both endpoints of every matching edge**: no constant smaller than 2 can be proved across all inputs of this algorithm.
 
-Điều này **không nói** rằng tất cả thuật toán xấp xỉ vertex cover đều bắt buộc đạt tỷ số 2 trên mọi lớp đồ thị, cũng không có nghĩa việc tìm vertex cover tối ưu luôn bất khả thi với n nhỏ.
+This **does not say** every vertex cover approximation algorithm must hit ratio 2 on all graph classes, nor that finding an optimal vertex cover is always infeasible for small n.
 
-## 12. Ví dụ sao: phủ đỉnh chỉ cần tâm
+## 12. Star Example: Cover Needs Only the Center
 
-Xét đồ thị sao với tâm 0 và năm lá 1..5:
+Consider a star graph with center 0 and five leaves 1..5:
 
 ~~~text
 E={(0,1),(0,2),(0,3),(0,4),(0,5)}.
 ~~~
 
-Nếu đầu vào bắt đầu bằng (0,1), greedy matching chọn cạnh đó, đánh dấu 0 và 1. Các cạnh còn lại đều chạm 0 nên không thể thêm vào matching.
+If the input starts with (0,1), greedy matching picks that edge, marking 0 and 1. All remaining edges touch 0 and cannot enter the matching.
 
 ~~~text
 M={(0,1)}.
@@ -269,202 +269,202 @@ C={0,1}.
 |C|=2.
 ~~~
 
-Nhưng chỉ chọn **tâm {0}** đã phủ tất cả năm cạnh, nên OPT=1. Đây là lần nữa tỷ số 2.
+Yet selecting just the **center {0}** covers all five edges, so OPT=1. Again the ratio is 2.
 
-Ví dụ sao minh họa sự khác biệt giữa **bảo đảm xấp xỉ** và **tối ưu hóa theo cấu trúc riêng**: một heuristic chọn đỉnh bậc lớn nhất có thể cho nghiệm 1 ở đây, nhưng không có nghĩa heuristic ấy tự động mang bảo đảm tốt trên mọi đồ thị.
+The star example illustrates the difference between an **approximation guarantee** and **structure-specific optimization**: a heuristic picking highest-degree vertices might achieve size 1 here, yet that does not mean such a heuristic automatically carries a strong worst-case guarantee on all graphs.
 
-## 13. Ví dụ đường đi sáu đỉnh
+## 13. Six-Vertex Path Example
 
-Cho đường đi:
+Given the path:
 
 ~~~text
 0--1--2--3--4--5.
 ~~~
 
-Duyệt cạnh theo thứ tự:
+Scanning edges in order:
 
 ~~~text
 (0,1),(1,2),(2,3),(3,4),(4,5).
 ~~~
 
-Thuật toán chọn:
+The algorithm selects:
 
 ~~~text
 M={(0,1),(2,3),(4,5)}.
 ~~~
 
-Tất cả sáu đỉnh thuộc các đầu mút matching:
+All six vertices are matching endpoints:
 
 ~~~text
 C={0,1,2,3,4,5}, |C|=6.
 ~~~
 
-Nhưng có thể phủ đường đi bằng {1,3,5} với **3 đỉnh**. M cũng có ba cạnh đôi một rời nên không thể có cover ít hơn 3; do đó OPT=3.
+Yet the path can be covered by {1,3,5} with **3 vertices**. M also has three vertex-disjoint edges, so no cover can have fewer than 3 vertices; hence OPT=3.
 
-Một lần nữa:
+Once again:
 
 ~~~text
 |C| = 6 = 2*OPT.
 ~~~
 
-Đây là một phản ví dụ cho suy nghĩ rằng các bước greedy sẽ tự loại những đỉnh không cần thiết. Phương pháp mặc định **lấy cả hai đầu** để đổi lấy chứng minh và tốc độ rất đơn giản, chứ không giải chính xác.
+This is a counterexample to thinking greedy steps automatically prune unnecessary vertices. The method intentionally **takes both endpoints** in exchange for simplicity, speed, and an easy proof, rather than solving exactly.
 
-## 14. Ví dụ maximal nhưng không maximum
+## 14. Maximal-But-Not-Maximum Example
 
-Xét đường đi bốn đỉnh, nhưng input có thứ tự:
+Consider a four-vertex path, but with input edge order:
 
 ~~~text
 (1,2), (0,1), (2,3).
 ~~~
 
-Khi bắt đầu, greedy chọn (1,2). Hai cạnh tiếp theo đều có một đầu đã ghép, nên bị bỏ:
+At the start, greedy picks (1,2). Both next edges share a matched endpoint and are skipped:
 
 ~~~text
 M={(1,2)}, |M|=1.
 C={1,2}, |C|=2.
 ~~~
 
-Có matching lớn hơn:
+There is a larger matching:
 
 ~~~text
 M'={(0,1),(2,3)}, |M'|=2.
 ~~~
 
-Vì vậy matching greedy là **maximal** nhưng **không maximum**. Tuy nhiên C={1,2} là phủ đỉnh hợp lệ (nó chạm cả ba cạnh) và OPT=2. Lời giải ở ví dụ này tình cờ **tối ưu** dù matching chưa lớn nhất.
+So the greedy matching is **maximal** yet **not maximum**. Nevertheless C={1,2} is a valid vertex cover (touching all three edges) and OPT=2. The solution in this example happens to be **optimal** even though the matching is not maximum.
 
-Không có hàm ý rằng ghép cặp cực đại nhỏ hơn thì tự động cho phủ đỉnh tốt hơn. Tính tối ưu của cover phụ thuộc cấu trúc graph và thứ tự chọn cạnh, trong khi **bảo đảm 2-approx luôn giữ nguyên**.
+There is no implication that a smaller maximal matching automatically produces a better vertex cover. Cover optimality depends on graph structure and edge order, while the **2-approx guarantee always holds**.
 
-## 15. Thứ tự cạnh ảnh hưởng đáp án nhưng không ảnh hưởng bảo đảm
+## 15. Edge Order Affects the Answer, Not the Guarantee
 
-Greedy matching phụ thuộc thứ tự cạnh. Chọn một cạnh sớm có thể khóa nhiều cạnh khác; chọn theo thứ tự khác có thể tạo matching với số cạnh khác, dẫn tới cover có số đỉnh khác.
+Greedy matching depends on edge order. Picking an edge early can block many other edges; scanning in another order can yield a matching of different size, leading to a cover of different size.
 
-Ví dụ với đường đi 0–1–2–3:
+For example, on path 0–1–2–3:
 
-- Duyệt (1,2) trước: matching một cạnh, cover hai đỉnh.
-- Duyệt (0,1), (2,3) trước: matching hai cạnh, cover bốn đỉnh.
+- Scanning (1,2) first: 1-edge matching, 2-vertex cover.
+- Scanning (0,1), (2,3) first: 2-edge matching, 4-vertex cover.
 
-**Cả hai đều maximal**, và cả hai cover đều hợp lệ, đáp ứng |C|≤2 OPT. Thuật toán không yêu cầu độ dài matching lớn nhất; nhiều cạnh matching hơn có thể làm tập đầu mút **lớn hơn** chứ không tự tốt hơn đối với phương pháp này.
+**Both are maximal**, and both covers are valid and satisfy |C|≤2 OPT. The algorithm does not require the largest matching; more matching edges actually make the endpoint cover **larger**, not better, for this method.
 
-Nếu muốn kết quả xác định, giữ nguyên thứ tự cạnh trong đầu vào và cùng quy tắc chọn. Nếu muốn thử nghiệm heuristic, có thể thay đổi thứ tự cạnh hoặc bỏ các đỉnh dư thừa sau đó, nhưng phải tách rõ **thuật toán gốc có bảo đảm** với các bước cải tiến không nằm trong phép dựng chuẩn.
+For deterministic output, preserve the input edge order and the same selection rule. For heuristic experiments, one can vary edge order or prune redundant vertices afterward, but one must clearly separate the **baseline algorithm with guarantee** from post-processing enhancements outside the standard construction.
 
-## 16. Đồ thị có cạnh song song và đỉnh cô lập
+## 16. Graphs with Parallel Edges and Isolated Vertices
 
-Trong một **đa đồ thị vô hướng không self-loop**, các bản sao cạnh (u,v) và (v,u) đều đòi hỏi ít nhất một trong hai đỉnh u,v được chọn; ràng buộc phủ đỉnh về mặt tập hợp là như nhau.
+In a **loop-free undirected multigraph**, copies of edge (u,v) and (v,u) both require at least one of u,v to be selected; the set-level covering constraint is identical.
 
-Vì vậy:
+Therefore:
 
-- **Nhiều bản sao** giữa cùng hai đỉnh không làm thay đổi việc cặp đỉnh đó được phủ hay chưa.
-- Greedy chọn bản sao đầu tiên nếu hai đầu còn tự do; bản sao sau đó không thể vào matching vì hai đầu đã đánh dấu.
-- Cận |M|≤OPT và 2-approx vẫn đúng, vì matching không thể dùng chung đầu mút.
-- **Đỉnh cô lập** không xuất hiện ở bất kỳ cạnh nào; greedy không đánh dấu và không thêm đỉnh đó vào cover.
+- **Multiple copies** between the same two vertices do not change whether that pair is covered.
+- Greedy picks the first copy if both endpoints are free; subsequent copies cannot enter the matching because both endpoints are marked.
+- The bound |M|≤OPT and 2-approx still hold, since matchings cannot share endpoints.
+- **Isolated vertices** appear in no edges; greedy never marks or adds them to the cover.
 
-Ví dụ E={(0,1),(0,1),(1,0)} trên n=3 có matching một cạnh và cover {0,1}; đỉnh 2 cô lập không được chọn. OPT=1, nên tỷ số 2.
+For instance, E={(0,1),(0,1),(1,0)} on n=3 has a 1-edge matching and cover {0,1}; isolated vertex 2 is not chosen. OPT=1, so ratio 2.
 
-**Self-loop là ngoại lệ:** với cạnh (v,v), một vertex cover phải chứa v. Khái niệm matching chuẩn trong bài yêu cầu mỗi cạnh có **hai đầu khác nhau**, và công thức |C|=2|M| không thể dùng nguyên xi với loop. Để giữ hợp đồng rõ ràng, chương trình **từ chối self-loop** bằng IllegalArgumentException thay vì xử lý âm thầm.
+**Self-loops are an exception:** for edge (v,v), a vertex cover must contain v. The standard matching notion here requires each edge to have **two distinct endpoints**, and |C|=2|M| cannot be applied verbatim with loops. To keep the contract clean, the program **rejects self-loops** via `IllegalArgumentException` rather than handling them silently.
 
-## 17. Vì sao không áp dụng trực tiếp cho vertex cover có trọng số?
+## 17. Why It Does Not Apply Directly to Weighted Vertex Cover
 
-Bài xét **mỗi đỉnh có chi phí 1**. Nếu mỗi đỉnh v có trọng số dương w(v), mục tiêu trở thành:
-
-~~~text
-min tổng w(v) trên các đỉnh được chọn,
-sao cho mọi cạnh đều được phủ.
-~~~
-
-Lấy cả hai đầu mút của maximal matching **không tự bảo đảm hệ số 2 theo tổng trọng số**.
-
-Phản ví dụ đồ thị sao:
+The problem here assigns **each vertex cost 1**. If each vertex v has positive weight w(v), the objective becomes:
 
 ~~~text
-Tâm 0 có trọng số w(0)=1.
-Mỗi lá i có trọng số w(i)=W, W rất lớn.
-
-Matching greedy chọn (0,1).
-Phủ đỉnh hai đầu = {0,1}, chi phí 1+W.
-
-Nghiệm tối ưu chỉ chọn {0}, chi phí 1.
+min sum of w(v) over chosen vertices,
+such that every edge is covered.
 ~~~
 
-Tỷ số **1+W** có thể lớn tùy ý, nên không có bảo đảm 2 theo trọng số cho quy tắc đơn giản trên.
+Taking both endpoints of a maximal matching **no longer guarantees a factor of 2 in total weight**.
 
-Để xấp xỉ **weighted vertex cover**, cần thuật toán khác với chứng minh phù hợp, ví dụ dựa trên **LP relaxation/dual** hoặc **primal-dual**. Không chuyển nguyên xi |C|=2|M| từ số đỉnh sang tổng chi phí.
-
-## 18. Quan hệ với đồ thị hai phía và định lý Kőnig
-
-Với đồ thị **hai phía (bipartite)**, có định lý Kőnig:
+Star graph counterexample:
 
 ~~~text
-Kích thước minimum vertex cover
-  = kích thước maximum matching.
+Center 0 has weight w(0)=1.
+Each leaf i has weight w(i)=W, W very large.
+
+Greedy matching picks (0,1).
+Two-endpoint cover = {0,1}, cost 1+W.
+
+Optimal solution picks only {0}, cost 1.
 ~~~
 
-Điều này cho phép giải minimum vertex cover **chính xác** trong thời gian đa thức trên đồ thị hai phía bằng cách tìm **maximum matching** rồi dựng cover thích hợp.
+The ratio **1+W** can be arbitrarily large, so this simple rule has no factor-2 guarantee in the weighted setting.
 
-Tuy nhiên **lấy tất cả đầu mút của một maximum matching** vẫn thường tạo 2|M| đỉnh, không phải cover tối ưu |M| đỉnh. Cần một bước dựng tập phủ từ cấu trúc đường đi xen kẽ/đỉnh reachable theo matching, không phải chỉ lấy mọi đầu.
+To approximate **weighted vertex cover**, different algorithms and proofs are required, such as **LP relaxation/dual** or **primal-dual** methods. Never transfer |C|=2|M| verbatim from vertex count to total weight.
 
-Thuật toán trong bài không tận dụng tính hai phía, nên dùng được cho đồ thị tổng quát với bảo đảm 2-approx. Khi đề xác nhận đồ thị hai phía và yêu cầu đúng tối ưu, cách tiếp cận qua matching lớn nhất và Kőnig có thể thích hợp hơn.
+## 18. Relation to Bipartite Graphs and Kőnig's Theorem
 
-## 19. Độ phức tạp của greedy matching và vertex cover
+For **bipartite** graphs, Kőnig's theorem gives:
 
-Với đồ thị n đỉnh, m cạnh đã có trong bộ nhớ:
+~~~text
+Minimum vertex cover size
+  = maximum matching size.
+~~~
 
-- Tạo mảng `matched[n]`: O(n) thời gian/bộ nhớ.
-- Duyệt mỗi cạnh một lần: O(m) thời gian; mỗi lần chỉ tra hai phần tử boolean và có thể thêm một cạnh vào list.
-- Quét matched để xuất cover tăng dần theo nhãn: O(n).
-- Danh sách matching có tối đa floor(n/2) cạnh.
+This allows solving Minimum Vertex Cover **exactly** in polynomial time on bipartite graphs by finding a **maximum matching** and constructing an appropriate cover.
 
-Vì vậy:
+However, **taking all endpoints of a maximum matching** still typically produces 2|M| vertices, not the optimal |M|-vertex cover. Constructing the optimal cover requires alternating-path/reachability structure from the matching, not merely taking all endpoints.
+
+The algorithm in this lesson does not exploit bipartiteness, so it works on general graphs with a 2-approx guarantee. When the problem guarantees bipartiteness and demands exact optimality, a maximum-matching + Kőnig construction may be preferable.
+
+## 19. Complexity of Greedy Matching and Vertex Cover
+
+Given an in-memory graph with n vertices and m edges:
+
+- Creating array `matched[n]`: O(n) time/space.
+- Scanning each edge once: O(m) time; each step checks two booleans and possibly appends an edge to a list.
+- Scanning `matched` to output the cover in ascending label order: O(n).
+- The matching list has at most floor(n/2) edges.
+
+Hence:
 
 ~~~text
 Time: O(n+m).
-Extra space: O(n+|M|), ngoài danh sách cạnh input.
-Số cạnh matching: |M| <= floor(n/2).
-Kích thước cover: |C|=2|M| <= n.
+Extra space: O(n+|M|), excluding the input edge list.
+Matching edge count: |M| <= floor(n/2).
+Cover size: |C|=2|M| <= n.
 ~~~
 
-Không cần sắp xếp cạnh, tìm maximum matching, DSU hay duyệt mọi tập con. Đây là lý do thuật toán rất nhanh ngay cả với số đỉnh/cạnh lớn.
+No edge sorting, maximum matching, DSU, or subset enumeration is required. This is why the algorithm is very fast even with large vertex/edge counts.
 
-Nếu đồ thị được đọc qua stream, vẫn cần lưu matched và (nếu phải trả chứng cứ) các cạnh matching; không nhất thiết phải lưu toàn bộ E để tạo nghiệm. Tuy nhiên chương trình demo nhận `Graph` chứa `List<Edge>` bất biến để tiện kiểm thử.
+If the graph is streamed, one still needs `matched` and (if a certificate must be returned) the matching edges; storing all of E is not strictly required to produce a solution. Still, the demo program takes a `Graph` holding an immutable `List<Edge>` for convenient testing.
 
-## 20. Vét cạn nghiệm tối ưu chỉ để kiểm thử
+## 20. Brute-Force Optimal Search Only for Testing
 
-Đối với n nhỏ, có thể tìm minimum vertex cover chính xác bằng **liệt kê mọi tập con của V**. Với mỗi bitmask từ 0 tới 2^n−1:
+For small n, exact Minimum Vertex Cover can be found by **enumerating all subsets of V**. For each bitmask from 0 to 2^n−1:
 
-1. Giải mã mask thành tập đỉnh C.
-2. Kiểm tra mọi cạnh (u,v) có u hoặc v thuộc C.
-3. Nếu hợp lệ và |C| nhỏ hơn best, cập nhật.
+1. Decode the mask into vertex set C.
+2. Check that every edge (u,v) has u or v in C.
+3. If valid and |C| is smaller than best, update.
 
 ~~~text
 ExactMinCover(G):
     best=n+1.
-    for mỗi mask trong [0,2^n):
-        nếu popcount(mask) >= best:
-            bỏ qua.
-        nếu mọi cạnh có ít nhất một đầu trong mask:
+    for each mask in [0,2^n):
+        if popcount(mask) >= best:
+            skip.
+        if every edge has at least one endpoint in mask:
             best = popcount(mask).
     return best.
 ~~~
 
-Giải thuật này không hiệu quả cho n lớn vì có tới 2^n tập con. Nhưng nó **không dùng greedy matching**, nên rất phù hợp làm **oracle độc lập** khi kiểm thử các đồ thị nhỏ.
+This solver is inefficient for large n because there are 2^n subsets. However, it **does not use greedy matching**, making it an ideal **independent oracle** for testing small graphs.
 
-Với n=0, mask duy nhất bằng 0 và tập rỗng là cover; oracle trả 0. Trong demo `exactMinimumCover` cho n≤15 để tránh thời gian tăng theo hàm mũ.
+When n=0, the only mask is 0 and the empty set is a cover; the oracle returns 0. In the demo, `exactMinimumCover` allows n≤15 to avoid exponential blowup.
 
-## 21. Mã Java 17+ hoàn chỉnh
+## 21. Complete Java 17+ Code
 
-Lưu chương trình sau dưới tên **MaximalMatchingVertexCover.java**. Đây là mã tự chứa, dùng Java record và các lớp trong java.util, không cần thư viện ngoài.
+Save the following program as **MaximalMatchingVertexCover.java**. It is self-contained, using Java records and `java.util` classes with no external dependencies.
 
-Các API chính:
+Key APIs:
 
-- `Edge(u,v)`: mô tả cạnh vô hướng bằng hai đầu mút; mỗi phần tử List là một bản sao cạnh.
-- `Graph(vertices,edges)`: kiểm tra số đỉnh, nhãn đầu mút và **từ chối self-loop**; sao chép danh sách cạnh bất biến.
-- `Solution(matching,cover)`: chứng cứ gồm các cạnh matching được chọn và tập đỉnh cover đã sắp tăng.
-- `approximate`: **phần thuật toán xấp xỉ chính**; một lần quét cạnh, không dùng oracle.
-- `exactMinimumCover`: liệt kê mọi mask với n≤15 để so nghiệm.
-- `assertCertificate`: xác nhận matching hợp lệ, matching maximal, cover đúng các đầu mút, không bỏ cạnh nào và |C|=2|M|.
-- `check`: xác nhận |M|≤OPT≤|C|≤2 OPT.
-- `verify`: sinh đồ thị đơn vét cạn, các đa đồ thị có seed, thử đồ thị lớn và đầu vào lỗi.
+- `Edge(u,v)`: represents an undirected edge by two endpoints; each `List` element is one edge copy.
+- `Graph(vertices,edges)`: validates vertex count, endpoint labels, and **rejects self-loops**; copies the edge list immutably.
+- `Solution(matching,cover)`: certificate consisting of chosen matching edges and sorted cover vertex list.
+- `approximate`: **the main approximation algorithm**; single edge scan, no oracle used.
+- `exactMinimumCover`: enumerates all masks for n≤15 to verify optimality.
+- `assertCertificate`: checks that the matching is valid and maximal, the cover equals the matching endpoints, no edge is uncovered, and |C|=2|M|.
+- `check`: verifies |M|≤OPT≤|C|≤2 OPT.
+- `verify`: generates all simple graphs exhaustively, seeded multigraphs, a large path test, and invalid-input tests.
 
-Cách xác định kết quả: greedy duyệt cạnh theo **đúng thứ tự đã có trong `Graph.edges()`**; đầu ra cover được xây bằng vòng lặp v=0..n−1 nên có thứ tự tăng. Matching là danh sách các cạnh đã chọn theo thứ tự xuất hiện.
+Determinism: greedy scans edges in the **exact order stored in `Graph.edges()`**; the cover output is built via v=0..n−1 so it is sorted ascending. The matching lists selected edges in order of appearance.
 
 ~~~java
 import java.util.*;
@@ -733,14 +733,14 @@ public final class MaximalMatchingVertexCover {
 }
 ~~~
 
-Biên dịch và chạy trên JDK 17 trở lên:
+Compile and run on JDK 17 or higher:
 
 ~~~bash
 javac MaximalMatchingVertexCover.java
 java MaximalMatchingVertexCover
 ~~~
 
-**Stdout chính xác quan sát được khi chạy:**
+**Exact stdout observed when running:**
 
 ~~~text
 Single edge: cover=[0, 1] optimum=1
@@ -754,19 +754,19 @@ Large path n=20000: matching=10000 cover=20000 PASS
 Certificates, bounds and invalid inputs: PASS
 ~~~
 
-Kết quả cho thấy ví dụ một cạnh, sao và đường đi sáu đỉnh đạt đúng tỷ số 2; ví dụ 4 đỉnh minh họa maximal không maximum; các nhóm PASS được in sau khi các phép kiểm tra hoàn thành.
+The output shows the single-edge, star, and six-vertex path examples hitting ratio 2; the 4-vertex example illustrates maximal-but-not-maximum; the PASS groups are printed after all checks finish.
 
-## 22. Kiểm thử vét cạn 1.100 đồ thị đơn
+## 22. Exhaustive Testing of 1,100 Simple Graphs
 
-Đồ thị đơn vô hướng không loop với n đỉnh gắn nhãn có n(n−1)/2 cạnh tiềm năng. Mỗi cạnh có hai trạng thái có/không, nên số đồ thị có nhãn là:
+A loop-free simple undirected graph with n labeled vertices has n(n−1)/2 potential edges. Each edge can be present or absent, so the number of labeled graphs is:
 
 ~~~text
 2^[n(n−1)/2].
 ~~~
 
-Chương trình thử **mọi** đồ thị với n từ 0 tới 5:
+The program tests **every** graph for n from 0 to 5:
 
-| n | Cạnh tiềm năng | Số đồ thị |
+| n | Potential Edges | Number of Graphs |
 | ---: | ---: | ---: |
 | 0 | 0 | 1 |
 | 1 | 0 | 1 |
@@ -774,136 +774,136 @@ Chương trình thử **mọi** đồ thị với n từ 0 tới 5:
 | 3 | 3 | 8 |
 | 4 | 6 | 64 |
 | 5 | 10 | 1024 |
-| **Tổng** | | **1100** |
+| **Total** | | **1100** |
 
-Với mỗi đồ thị, `check` tính nghiệm xấp xỉ, xác nhận chứng cứ matching và cover, rồi dùng oracle duyệt mọi tập đỉnh để tìm OPT thật. Bộ thử kiểm tra độc lập:
+For each graph, `check` computes the approximate solution, verifies matching and cover certificates, and uses the oracle over all vertex subsets to find the true OPT. Independent checks verify:
 
 ~~~text
-M đúng là matching trong E.
-M là inclusion-maximal.
-C đúng là tập đầu mút của M.
-Mỗi cạnh của G đều được phủ.
+M is a valid matching in E.
+M is inclusion-maximal.
+C equals the endpoint set of M.
+Every edge of G is covered.
 |M| <= OPT <= |C| <= 2*OPT.
 ~~~
 
-Kết quả chương trình đã chạy: **1.100 đồ thị PASS**.
+Program result: **1,100 graphs PASS**.
 
-## 23. Kiểm thử 3.000 đồ thị ngẫu nhiên có cạnh song song
+## 23. Testing 3,000 Random Graphs with Parallel Edges
 
-Bộ test dùng **Random(4722026L)** để tạo 3.000 đồ thị. Mỗi đồ thị chọn n ngẫu nhiên từ **0..10**; nếu n<2, m=0; nếu n≥2, số cạnh ban đầu ngẫu nhiên từ **0..30**.
+The test suite uses **`Random(4722026L)`** to generate 3,000 graphs. Each graph picks n uniformly from **0..10**; if n<2, m=0; if n≥2, the initial edge count is random from **0..30**.
 
-Mỗi cạnh được sinh bằng hai đỉnh **khác nhau**, nên không có self-loop. Các cặp đầu mút có thể lặp; một số ca được thêm cả cạnh đảo chiều, để xác nhận rằng các bản sao không làm mất tính hợp lệ của thuật toán.
+Each edge is generated with two **distinct** vertices, so there are no self-loops. Endpoint pairs may repeat; some cases also add reversed edges to confirm duplicates do not break algorithm validity.
 
-Vì n≤10, oracle 2^n còn đủ nhanh. Với từng đồ thị, bộ thử chạy đầy đủ cùng các kiểm tra:
+Since n≤10, the 2^n oracle is fast enough. For each graph, the suite runs full checks:
 
-- Matching không dùng chung đỉnh.
-- Không còn cạnh có cả hai đầu chưa được matching dùng (**maximality**).
-- Cover là toàn bộ đầu mút matching, theo thứ tự tăng và không trùng.
-- Mọi cạnh đều được phủ.
-- So độ lớn với OPT exact từ bitmask, bảo đảm 2-approx.
+- Matching shares no vertices.
+- No edge remains with both endpoints unused by the matching (**maximality**).
+- Cover equals all matching endpoints, sorted ascending without duplicates.
+- Every edge is covered.
+- Size compared against exact OPT from bitmask enumeration, verifying the 2-approx bound.
 
-Cả **3.000 trường hợp PASS** trong chương trình đã chạy. Đây là kiểm thử trên seed và miền đã chọn, không phải thay thế cho chứng minh toán học.
+All **3,000 cases PASS** in the executed program. This tests the chosen seed and domain, not a substitute for the mathematical proof.
 
-## 24. Kiểm thử khả năng mở rộng 20.000 đỉnh
+## 24. Scalability Test on 20,000 Vertices
 
-Để kiểm tra rằng phần greedy không dựa vào oracle hàm mũ, chương trình tạo một **đường đi 20.000 đỉnh**:
+To verify that the greedy routine does not depend on the exponential oracle, the program builds a **20,000-vertex path**:
 
 ~~~text
 V={0,1,...,19999}.
 E={(0,1),(1,2),...,(19998,19999)}.
 ~~~
 
-Quét cạnh từ trái sang phải chọn:
+Scanning edges from left to right selects:
 
 ~~~text
 (0,1),(2,3),...,(19998,19999).
 ~~~
 
-Có **10.000 cạnh matching**, nên cover gồm **20.000 đầu mút**. Dù cover này lớn hơn minimum cover của đường đi, nó vẫn hợp lệ và chạm chặn 2.
+There are **10,000 matching edges**, so the cover has **20,000 endpoints**. Although this cover is larger than the path's minimum cover, it is valid and hits the bound of 2.
 
-Bộ kiểm thử lớn **không chạy oracle vét cạn**: chỉ kiểm tra chứng cứ matching/cover cùng kích thước kỳ vọng. Việc này tránh đưa thuật toán chính tuyến tính vào phụ thuộc không cần thiết vào phần kiểm thử lũy thừa.
+The large test **does not run the brute-force oracle**: it verifies only the matching/cover certificate and expected sizes. This avoids tying the linear-time main algorithm to exponential test code.
 
-## 25. Những lỗi triển khai thường gặp
+## 25. Common Implementation Mistakes
 
-1. **Nhầm maximal với maximum**, rồi cho rằng phải tìm matching lớn nhất trước khi có cover xấp xỉ.
-2. **Dừng khi có matching chưa maximal**, khiến tồn tại cạnh hai đầu chưa được phủ.
-3. **Thêm hai cạnh matching chung một đỉnh**, làm sai cận |M|≤OPT.
-4. **Đánh dấu chỉ một đầu** của cạnh đã chọn, khiến dữ liệu matched không biểu diễn matching.
-5. **Lấy một đầu mút bất kỳ từ mỗi cạnh M** rồi mong phủ hết mọi cạnh, dù chứng minh gốc dùng cả hai đầu.
-6. **Lấy tất cả đầu mút của mọi cạnh G** thay vì chỉ cạnh M, gây cover thừa rất lớn.
-7. **Cho rằng maximal matching luôn có kích thước maximum** trên đường đi hoặc đồ thị hai phía.
-8. **Dùng số đỉnh cover làm số cạnh matching**, quên |C|=2|M| (với cạnh không self-loop).
-9. **Dùng tập có trọng số rồi áp bảo đảm 2 của bản không trọng số**, sai do chi phí có thể lệch vô hạn.
-10. **Không xử lý đồ thị không có cạnh**, và chia |C|/OPT khi cả hai bằng 0.
-11. **Thêm đỉnh cô lập vào cover** dù nó không được matching dùng.
-12. **Cho phép self-loop mà không đổi định nghĩa matching và chứng minh**, dẫn đến sai đếm.
-13. **Cho rằng nhiều cạnh song song bắt buộc chọn nhiều đỉnh hơn**, dù cùng một đầu đã phủ tất cả bản sao.
-14. **Nhầm phủ đỉnh với phủ cạnh (edge cover)**, vốn là bài toán khác.
-15. **Nhầm bài phủ đỉnh với dominating set**, không cùng ràng buộc.
-16. **Nhầm vertex cover với independent set**, quên quan hệ bổ sung giữa hai tập.
-17. **Nói hệ số 2 là sai số cộng 2 đỉnh**, trong khi đây là cận **nhân** |C|≤2 OPT.
-18. **Nói lúc nào cũng trả đúng hai lần OPT**, dù nhiều đồ thị/ thứ tự cho tỷ số nhỏ hơn 2.
-19. **Bỏ kiểm tra tính hợp lệ của cover khi test**, chỉ so số đỉnh với 2 OPT.
-20. **Dùng output của một greedy khác làm oracle**, cả hai có thể cùng sai.
-21. **Quên quy tắc thứ tự cạnh**, kết quả thay đổi giữa những lần đọc input khác nhau.
-22. **Chọn maximum matching rồi lấy hai đầu và khẳng định tối ưu trên bipartite**, sai nếu không dựng cover theo Kőnig.
-23. **Báo độ phức tạp O(2^n) cho greedy**, nhầm nó với oracle exact.
-24. **Tìm maximum independent set bằng lấy phần bù của cover xấp xỉ rồi khẳng định tối ưu**, không đúng.
-25. **Không đảm bảo nhãn đỉnh thuộc [0,n)**, làm sai mảng matched.
-26. **Bỏ qua dữ liệu null trong Graph**, dẫn đến NullPointerException không kiểm soát.
-27. **Tự làm xáo trộn cạnh mà không báo seed/thứ tự**, gây khó tái lập các test heuristic.
-28. **Đánh giá hiệu năng chỉ trên đồ thị cực ít cạnh**, không thử cả đồ thị đường đi dài/đồ thị dày.
-29. **Cho rằng mọi thuật toán approximation đều chỉ là heuristic không bảo đảm**, bỏ qua chứng minh hệ số 2 của phương pháp này.
-30. **Cho rằng có xấp xỉ 2 là không cần kiểm tra chứng cứ**, trong khi bug cài đặt vẫn có thể trả cover sai.
+1. **Confusing maximal with maximum**, thinking one must find the largest matching before getting an approximate cover.
+2. **Stopping with a non-maximal matching**, leaving edges with both endpoints uncovered.
+3. **Adding two matching edges sharing a vertex**, breaking the |M|≤OPT bound.
+4. **Marking only one endpoint** of a chosen edge, so `matched` no longer represents a matching.
+5. **Taking an arbitrary single endpoint from each edge of M** and expecting full edge coverage, even though the proof requires both endpoints.
+6. **Taking all endpoints of all edges in G** instead of only edges in M, yielding an overly large cover.
+7. **Assuming a maximal matching always has maximum size** on paths or bipartite graphs.
+8. **Using cover vertex count as matching edge count**, forgetting |C|=2|M| (for loop-free edges).
+9. **Applying the unweighted 2-guarantee to weighted instances**, failing because cost can diverge arbitrarily.
+10. **Failing to handle edgeless graphs**, dividing |C|/OPT when both are 0.
+11. **Adding isolated vertices to the cover** even though the matching does not touch them.
+12. **Allowing self-loops without adjusting the matching definition and proof**, causing miscounts.
+13. **Thinking parallel edges require picking more vertices**, whereas a single endpoint covers all copies.
+14. **Confusing vertex cover with edge cover**, which is a different problem.
+15. **Confusing vertex cover with dominating set**, which has different constraints.
+16. **Confusing vertex cover with independent set**, forgetting their complement relation.
+17. **Saying factor 2 means an additive error of 2 vertices**, when it is a **multiplicative** bound |C|≤2 OPT.
+18. **Saying the algorithm always returns exactly twice OPT**, whereas many graphs/orders yield ratios below 2.
+19. **Skipping cover validity checks in tests**, checking only size against 2 OPT.
+20. **Using another greedy algorithm's output as an oracle**, since both could be wrong.
+21. **Ignoring edge-ordering rules**, causing results to vary across input reads.
+22. **Taking both endpoints of a maximum matching and claiming optimality on bipartite graphs**, which fails without constructing the cover via Kőnig's theorem.
+23. **Reporting O(2^n) complexity for greedy**, confusing it with the exact oracle.
+24. **Taking the complement of an approximate cover and claiming a maximum independent set**, which is false.
+25. **Failing to validate vertex labels are in [0,n)**, corrupting the `matched` array.
+26. **Ignoring nulls in Graph**, causing uncontrolled `NullPointerException`s.
+27. **Shuffling edges without reporting seed/order**, making heuristic tests non-reproducible.
+28. **Evaluating performance only on very sparse graphs**, omitting long paths and dense graphs.
+29. **Assuming every approximation algorithm is merely an unguaranteed heuristic**, ignoring this method's factor-2 proof.
+30. **Thinking a 2-approx theorem eliminates the need for certificate checks**, when implementation bugs can still emit invalid covers.
 
-## 26. Bài tập tự luyện và mở rộng
+## 26. Practice and Extension Exercises
 
-**Bài 1 — Định nghĩa:** viết lại vertex cover, matching, maximal matching và maximum matching bằng ký hiệu tập hợp. Tìm ví dụ với M maximal nhưng không maximum.
+**Exercise 1 — Definitions:** rewrite vertex cover, matching, maximal matching, and maximum matching in set notation. Find an example where M is maximal but not maximum.
 
-**Bài 2 — Chạy tay:** trên đường đi 0–1–2–3, chạy greedy theo hai thứ tự cạnh khác nhau và xác định matching, cover, OPT.
+**Exercise 2 — Hand Trace:** on the path 0–1–2–3, trace greedy under two different edge orders and determine the matching, cover, and OPT.
 
-**Bài 3 — Chứng minh maximal:** dùng bất biến matched chỉ tăng để chứng minh không thể còn cạnh có cả hai đầu chưa được ghép khi kết thúc.
+**Exercise 3 — Maximality Proof:** use the monotonicity invariant of `matched` to prove no edge can have both endpoints unmatched upon termination.
 
-**Bài 4 — Chứng minh cover:** giả sử có cạnh không được phủ bởi mọi đầu mút matching, suy ra có thể thêm nó vào M và mâu thuẫn với maximality.
+**Exercise 4 — Cover Proof:** suppose an edge is uncovered by all matching endpoints; deduce it could be added to M and contradict maximality.
 
-**Bài 5 — Cận dưới:** với k cạnh matching đôi một rời, chứng minh mọi cover có ít nhất k đỉnh.
+**Exercise 5 — Lower Bound:** given k pairwise vertex-disjoint matching edges, prove every cover has at least k vertices.
 
-**Bài 6 — Hệ số 2:** kết hợp hai chứng minh để suy ra OPT≤|C|=2|M|≤2 OPT. Giải thích trường hợp OPT=0.
+**Exercise 6 — Factor 2:** combine the two proofs to deduce OPT≤|C|=2|M|≤2 OPT. Explain the OPT=0 case.
 
-**Bài 7 — Chặn chặt:** với một cạnh đơn lẻ hoặc một đồ thị sao, tính tỷ số của thuật toán và chứng minh không thể cải thiện chặn dưới 2 cho cách luôn lấy hai đầu matching.
+**Exercise 7 — Tightness:** on a single edge or star graph, compute the algorithm's ratio and prove the bound 2 cannot be improved for always taking both matching endpoints.
 
-**Bài 8 — Đa đồ thị:** thêm nhiều bản sao cạnh (0,1) và (1,0) vào một đồ thị. Nêu lý do OPT và tính phủ không đổi.
+**Exercise 8 — Multigraphs:** add multiple copies of (0,1) and (1,0) to a graph. Explain why OPT and coverage remain unchanged.
 
-**Bài 9 — Trọng số:** đặt w(tâm)=1, w(lá)=1000 trên đồ thị sao. Vì sao đầu mút matching không còn là 2-approx theo trọng số?
+**Exercise 9 — Weights:** set w(center)=1, w(leaf)=1000 on a star graph. Why are matching endpoints no longer a weighted 2-approx?
 
-**Bài 10 — Hai phía:** trên một đồ thị bipartite nhỏ, tìm maximum matching và minimum vertex cover có cùng kích thước theo Kőnig; so với cover gồm cả hai đầu matching.
+**Exercise 10 — Bipartite:** on a small bipartite graph, find a maximum matching and a minimum vertex cover of equal size by Kőnig's theorem; compare with taking both endpoints of the matching.
 
-**Bài 11 — Oracle:** lập trình duyệt mọi bitmask của n≤15, kiểm tra từng cạnh, tìm OPT nhỏ nhất và so với greedy.
+**Exercise 11 — Oracle:** write a bitmask enumerator for n≤15, verify every edge, find minimum OPT, and compare with greedy.
 
-**Bài 12 — Vét cạn:** sinh toàn bộ đồ thị đơn có nhãn n=0..5 và kiểm tra chứng cứ, cận xấp xỉ và đầu vào rỗng.
+**Exercise 12 — Exhaustive:** generate all labeled simple graphs for n=0..5 and verify certificates, approximation bounds, and empty inputs.
 
-**Bài 13 — Kiểm tra chứng cứ:** từ Solution(matching,cover), viết checker độc lập xác minh matching, maximality, cover và |C|=2|M| mà không gọi approximate.
+**Exercise 13 — Certificate Checker:** given `Solution(matching,cover)`, write an independent checker verifying matching validity, maximality, cover validity, and |C|=2|M| without calling `approximate`.
 
-**Bài 14 — Stress:** tạo đường đi dài 20.000 đỉnh và đồ thị sao 20.000 đỉnh, đo số cạnh matching và thời gian. Tránh chạy brute-force trên input này.
+**Exercise 14 — Stress:** construct a 20,000-vertex path and a 20,000-vertex star graph, and measure matching size and runtime. Avoid running brute force on these inputs.
 
-**Bài 15 — Heuristic cải tiến:** sau khi có C, thử loại một đỉnh v nếu mọi cạnh vẫn được phủ. Chứng minh cover sau loại vẫn hợp lệ, và vì kích thước chỉ giảm nên cận 2-approx không thể xấu đi. Quan sát kết quả phụ thuộc thứ tự loại đỉnh.
+**Exercise 15 — Improvement Heuristic:** after computing C, try dropping a vertex v if all edges remain covered. Prove the pruned cover remains valid, and since size only decreases, the 2-approx bound cannot worsen. Observe how results depend on removal order.
 
-**Bài 16 — Ứng dụng:** xác định khi nào một bài thực tế có trọng số đỉnh không đều, khi nào là bipartite và khi nào đồ thị cho phép self-loop. Chỉ chọn lời giải đáp ứng đúng mô hình đã nêu.
+**Exercise 16 — Applications:** identify when a practical problem has unequal vertex weights, when it is bipartite, and when self-loops are allowed. Pick a solver matching the exact model.
 
-## 27. Checklist cuối bài
+## 27. Final Checklist
 
-Trước khi áp dụng thuật toán:
+Before applying the algorithm:
 
-- Bài là **vertex cover không trọng số trên đồ thị vô hướng không self-loop**.
-- Matching là một tập cạnh **không chung đỉnh**.
-- Dùng **maximal matching**, không cần maximum matching.
-- Duyệt mọi cạnh và chọn cạnh khi **cả hai đầu chưa được matched**.
-- Chọn **cả hai đầu** của mỗi cạnh matching vào C.
-- Kiểm tra cover bằng điều kiện **mọi cạnh có ít nhất một đầu thuộc C**.
-- Ghi nhớ cận dưới **|M|≤OPT** và đầu ra **|C|=2|M|**.
-- Kết luận **OPT≤|C|≤2 OPT**, kể cả đồ thị rỗng ở dạng bất đẳng thức.
-- Không chuyển bảo đảm sang weighted vertex cover bằng cách thay số đỉnh thành tổng trọng số.
-- Mã chính có thời gian **O(n+m)**; oracle 2^n chỉ dành cho kiểm thử n nhỏ.
-- Đối chiếu cả tính hợp lệ, maximality và hệ số xấp xỉ, không chỉ so kích thước.
+- The problem is **unweighted vertex cover on an undirected loop-free graph**.
+- A matching is a set of **vertex-disjoint** edges.
+- Use a **maximal matching**, not necessarily a maximum matching.
+- Scan every edge and select an edge when **both endpoints are unmatched**.
+- Add **both endpoints** of every matching edge to C.
+- Verify the cover by checking **every edge has at least one endpoint in C**.
+- Remember the lower bound **|M|≤OPT** and output **|C|=2|M|**.
+- Conclude **OPT≤|C|≤2 OPT**, including edgeless graphs in inequality form.
+- Do not transfer the guarantee to weighted vertex cover by swapping vertex count for total weight.
+- Main code runs in **O(n+m)** time; the 2^n oracle is solely for small-n testing.
+- Verify validity, maximality, and approximation factor together, not size alone.
 
-**Kết luận:** Lấy các đầu mút của **một ghép cặp cực đại** là một trong những ví dụ rõ nhất về thuật toán xấp xỉ có **bảo đảm chứng minh được**, chứ không chỉ là heuristic. Phần greedy xây matching nhanh, tính maximal bảo đảm tất cả cạnh được phủ, còn tính rời đầu mút cho cận dưới đối với OPT. Cùng ba quan hệ này, bài toán phủ đỉnh NP-khó trên đồ thị tổng quát có một lời giải **2-approximation O(n+m)** rất đơn giản và đáng tin khi dùng đúng mô hình dữ liệu.
+**Conclusion:** Taking the endpoints of a **maximal matching** is one of the clearest examples of an approximation algorithm with a **provable guarantee**, rather than a mere heuristic. Greedy builds the matching fast, maximality ensures all edges are covered, and vertex-disjointness yields a lower bound on OPT. Together, these three properties give the NP-hard general Vertex Cover problem a simple, reliable **O(n+m) 2-approximation** when applied within the proper data model.

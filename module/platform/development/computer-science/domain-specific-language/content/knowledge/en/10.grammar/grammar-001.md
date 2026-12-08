@@ -1,75 +1,75 @@
-﻿# Luật sản sinh
+﻿# Production Rules
 
-Trong ngôn ngữ miền chuyên biệt (Domain-Specific Language, DSL), **luật sản sinh (production rule)** là quy tắc mô tả một cấu trúc cú pháp có thể được tạo thành từ những thành phần nhỏ hơn. Tập hợp các luật sản sinh tạo nên ngữ pháp của DSL: chúng quy định chương trình có thể gồm những khai báo nào, biểu thức được kết hợp ra sao, khối lệnh bắt đầu và kết thúc ở đâu, cũng như những chuỗi token nào được xem là hợp lệ.
+In a Domain-Specific Language (DSL), a **production rule** is a rule that describes a syntactic construct that can be formed from smaller components. The set of production rules defines the grammar of the DSL: they specify what declarations a program may contain, how expressions are combined, where blocks begin and end, and which token sequences are considered valid.
 
-Luật sản sinh là nền tảng để xây dựng parser và tài liệu cú pháp. Khi ngữ pháp được mô tả rõ, parser có thể chuyển văn bản thành cây phân tích hoặc cây cú pháp trừu tượng (AST), còn người dùng có thể biết một cấu trúc được viết đúng theo quy tắc nào. Luật sản sinh xác định hình thức cú pháp; ý nghĩa nghiệp vụ, kiểu dữ liệu và các điều kiện phụ thuộc vào mô hình miền thường được kiểm tra ở bước phân tích ngữ nghĩa tiếp theo.
+Production rules form the foundation for building parsers and syntax documentation. When a grammar is clearly specified, a parser can transform text into a parse tree or an abstract syntax tree (AST), and users can know which rules govern how a construct is written. Production rules define syntactic form; business meaning, data types, and domain-model-dependent conditions are typically checked in the subsequent semantic analysis phase.
 
-## 1. Ngữ pháp hình thức và luật sản sinh
+## 1. Formal Grammars and Production Rules
 
-Một ngữ pháp hình thức (formal grammar) có thể được mô tả bằng bộ bốn:
+A formal grammar can be described as a four-tuple:
 
 \[
 G = (N, \Sigma, P, S)
 \]
 
-Trong đó:
+Where:
 
-- \(N\) là tập các ký hiệu không kết thúc (nonterminals), dùng để đặt tên cho những cấu trúc cú pháp.
-- \(\Sigma\) là tập ký hiệu kết thúc (terminals), thường tương ứng với token mà lexer tạo ra.
-- \(P\) là tập luật sản sinh (productions), mô tả cách một ký hiệu không kết thúc có thể được thay thế.
-- \(S\) là ký hiệu bắt đầu (start symbol), đại diện cho cấu trúc cao nhất mà parser cần nhận diện.
+- \(N\) is the set of nonterminals, used to name syntactic constructs.
+- \(\Sigma\) is the set of terminals, usually corresponding to tokens produced by the lexer.
+- \(P\) is the set of productions, describing how a nonterminal can be replaced.
+- \(S\) is the start symbol, representing the top-level construct that the parser needs to recognize.
 
-Một luật sản sinh thường có dạng:
+A production rule typically has the form:
 
 \[
 A \rightarrow \alpha
 \]
 
-Ở đây, \(A\) là một ký hiệu không kết thúc và \(\alpha\) là một chuỗi gồm các ký hiệu kết thúc hoặc không kết thúc. Dấu mũi tên có nghĩa là cấu trúc bên trái có thể được triển khai thành chuỗi thành phần bên phải.
+Here, \(A\) is a nonterminal and \(\alpha\) is a sequence of terminal or nonterminal symbols. The arrow means that the construct on the left-hand side can be expanded into the sequence of components on the right-hand side.
 
-Ví dụ:
+Example:
 
 ```text
 Assignment -> Identifier "=" Expression
 ```
 
-Luật này nói rằng một phép gán gồm tên định danh, dấu bằng và một biểu thức. `Assignment` và `Expression` là ký hiệu không kết thúc; `Identifier` có thể là một loại token; `"="` là token kết thúc cụ thể.
+This rule states that an assignment consists of an identifier name, an equals sign, and an expression. `Assignment` and `Expression` are nonterminals; `Identifier` can be a token type; `"="` is a specific terminal token.
 
-Một ngữ pháp có thể có nhiều luật cho cùng một ký hiệu bên trái. Mỗi luật mô tả một dạng hợp lệ khác nhau. Parser dùng các luật đó để xác định cấu trúc đầu vào.
+A grammar may have multiple rules for the same left-hand symbol. Each rule describes a different valid form. The parser uses those rules to determine the structure of the input.
 
-## 2. Ký hiệu kết thúc và không kết thúc
+## 2. Terminal and Nonterminal Symbols
 
-### 2.1. Ký hiệu kết thúc
+### 2.1. Terminal Symbols
 
-Ký hiệu kết thúc là những đơn vị không được tiếp tục thay thế bằng luật sản sinh trong quá trình phân tích. Trong DSL, chúng thường là token như:
+Terminal symbols are units that are not further replaced by production rules during parsing. In a DSL, they are typically tokens such as:
 
-- Từ khóa: `service`, `rule`, `when`, `then`.
-- Toán tử: `=`, `+`, `>=`, `and`.
-- Dấu phân cách: `{`, `}`, `(`, `)`, `,`.
-- Token dữ liệu: `IDENTIFIER`, `STRING`, `INTEGER`.
+- Keywords: `service`, `rule`, `when`, `then`.
+- Operators: `=`, `+`, `>=`, `and`.
+- Delimiters: `{`, `}`, `(`, `)`, `,`.
+- Data tokens: `IDENTIFIER`, `STRING`, `INTEGER`.
 
-Một token `STRING` có thể đại diện cho nhiều lexeme khác nhau như `"catalog"` hoặc `"payment"`. Ngữ pháp thường chỉ cần nhắc đến loại token, còn lexer chịu trách nhiệm nhận diện nội dung chuỗi.
+A `STRING` token can represent many different lexemes such as `"catalog"` or `"payment"`. The grammar usually only needs to refer to the token type, while the lexer is responsible for recognizing the string contents.
 
-### 2.2. Ký hiệu không kết thúc
+### 2.2. Nonterminal Symbols
 
-Ký hiệu không kết thúc đặt tên cho cấu trúc có thể gồm nhiều thành phần. Ví dụ:
+Nonterminal symbols name constructs that can consist of multiple components. For example:
 
-- `Program`: toàn bộ chương trình.
-- `Declaration`: một khai báo.
-- `ServiceDeclaration`: khai báo dịch vụ.
-- `Property`: một thuộc tính cấu hình.
-- `Expression`: biểu thức.
-- `FunctionCall`: lời gọi hàm.
+- `Program`: the entire program.
+- `Declaration`: a declaration.
+- `ServiceDeclaration`: a service declaration.
+- `Property`: a configuration property.
+- `Expression`: an expression.
+- `FunctionCall`: a function call.
 
-Ký hiệu không kết thúc giúp ngữ pháp có cấu trúc phân cấp. Thay vì liệt kê mọi chuỗi token có thể có, người thiết kế mô tả cách các cấu trúc nhỏ kết hợp thành cấu trúc lớn.
+Nonterminals give the grammar a hierarchical structure. Instead of enumerating every possible token sequence, the designer describes how smaller constructs combine into larger ones.
 
-### 2.3. Phân biệt token với ký hiệu ngữ pháp
+### 2.3. Distinguishing Tokens from Grammar Symbols
 
-Tên như `Identifier` có thể được xem là một token do lexer tạo ra, trong khi `Expression` là một cấu trúc cú pháp do parser xây dựng từ nhiều token. Một đặc tả cần thống nhất cách viết: ví dụ dùng chữ hoa cho tên token và tên cấu trúc, còn từ khóa thật đặt trong dấu nháy kép.
+A name like `Identifier` may be treated as a token produced by the lexer, whereas `Expression` is a syntactic construct built by the parser from multiple tokens. A specification must use consistent notation: for example, using uppercase for token names and construct names, while placing literal keywords in double quotes.
 
-## 3. Ví dụ ngữ pháp cho một DSL khai báo dịch vụ
+## 3. Grammar Example for a Service Declaration DSL
 
-Giả sử DSL cho phép mô tả một dịch vụ với số bản sao và cổng mạng:
+Suppose a DSL allows describing a service with a replica count and a network port:
 
 ```text
 service "catalog" {
@@ -78,7 +78,7 @@ service "catalog" {
 }
 ```
 
-Có thể mô tả ngữ pháp bằng EBNF như sau:
+The grammar can be described in EBNF as follows:
 
 ```ebnf
 Program             = { ServiceDeclaration } ;
@@ -89,23 +89,23 @@ ReplicasProperty    = "replicas", "=", INTEGER ;
 PortProperty        = "port", "=", INTEGER ;
 ```
 
-Cách đọc:
+How to read it:
 
-- `Program` gồm không hoặc nhiều khai báo dịch vụ.
-- `ServiceDeclaration` bắt đầu bằng từ khóa `service`, theo sau là chuỗi tên và một khối cấu hình.
-- Khối có thể chứa không hoặc nhiều `Property`.
-- `Property` có thể là thuộc tính số bản sao hoặc thuộc tính cổng.
-- `ReplicasProperty` và `PortProperty` đều cần một token số nguyên sau dấu `=`.
+- `Program` consists of zero or more service declarations.
+- `ServiceDeclaration` starts with the keyword `service`, followed by a name string and a configuration block.
+- The block may contain zero or more `Property` items.
+- `Property` may be a replicas property or a port property.
+- Both `ReplicasProperty` and `PortProperty` require an integer token after the `=` sign.
 
-Ngữ pháp này mô tả cấu trúc cú pháp. Nó chưa quy định `replicas` phải lớn hơn 0, `port` phải nằm trong khoảng 1 đến 65535, hoặc tên dịch vụ có bị trùng không. Những điều kiện đó thuộc xác thực ngữ nghĩa hoặc quy tắc miền.
+This grammar describes the syntactic structure. It does not specify that `replicas` must be greater than 0, that `port` must be between 1 and 65535, or whether service names may be duplicated. Those conditions belong to semantic validation or domain rules.
 
-## 4. Cách đọc và viết luật sản sinh
+## 4. Reading and Writing Production Rules
 
-Có nhiều ký pháp để biểu diễn luật sản sinh. Hai dạng thường gặp là BNF và EBNF.
+There are several notations for representing production rules. Two common forms are BNF and EBNF.
 
 ### 4.1. BNF
 
-BNF (Backus–Naur Form) dùng các luật thay thế. Một ví dụ đơn giản:
+BNF (Backus–Naur Form) uses substitution rules. A simple example:
 
 ```text
 <expression> ::= <term> | <expression> "+" <term>
@@ -115,54 +115,54 @@ BNF (Backus–Naur Form) dùng các luật thay thế. Một ví dụ đơn gi�
                | "5" | "6" | "7" | "8" | "9"
 ```
 
-Ký hiệu `::=` thường được đọc là “được định nghĩa là”. Dấu `|` biểu thị lựa chọn: vế trái có thể được thay bằng một trong các phương án ở bên phải.
+The symbol `::=` is usually read as “is defined as”. The `|` symbol denotes choice: the left-hand side can be replaced by one of the alternatives on the right-hand side.
 
 ### 4.2. EBNF
 
-EBNF (Extended BNF) bổ sung ký hiệu rút gọn để mô tả lựa chọn, phần tùy chọn và lặp dễ đọc hơn. Một quy ước phổ biến là:
+EBNF (Extended BNF) adds shorthand notation to make choices, optional parts, and repetition easier to read. A common convention is:
 
-| Ký hiệu | Ý nghĩa | Ví dụ |
+| Symbol | Meaning | Example |
 |---|---|---|
-| `=` hoặc `::=` | Định nghĩa một luật | `Expr = Term ;` |
-| `\|` | Chọn một trong nhiều phương án | `Sign = "+" \| "-" ;` |
-| `[ ... ]` | Phần tùy chọn, có thể xuất hiện không hoặc một lần | `[ "." Fraction ]` |
-| `{ ... }` | Phần lặp, có thể xuất hiện không hoặc nhiều lần | `{ "," Identifier }` |
-| `( ... )` | Nhóm thành phần | `("+" \| "-")` |
-| `;` | Kết thúc luật trong nhiều biến thể EBNF | `Number = Digit ;` |
+| `=` or `::=` | Defines a rule | `Expr = Term ;` |
+| `\|` | Chooses one of multiple alternatives | `Sign = "+" \| "-" ;` |
+| `[ ... ]` | Optional part, appearing zero or one time | `[ "." Fraction ]` |
+| `{ ... }` | Repeated part, appearing zero or more times | `{ "," Identifier }` |
+| `( ... )` | Grouping of components | `("+" \| "-")` |
+| `;` | Ends a rule in many EBNF variants | `Number = Digit ;` |
 
-Ký pháp EBNF có nhiều biến thể giữa các tài liệu và công cụ. Đặc tả DSL nên nêu rõ quy ước đang sử dụng để người đọc không hiểu nhầm dấu ngoặc vuông hoặc ngoặc nhọn là token thực sự của ngôn ngữ.
+EBNF notation has many variants across documentation and tools. A DSL specification should explicitly state the convention in use so readers do not mistake square brackets or curly braces for actual tokens of the language.
 
-Ví dụ, một danh sách tham số có thể được viết:
+For example, a parameter list can be written as:
 
 ```ebnf
 ParameterList = Parameter, { ",", Parameter } ;
 ```
 
-Luật này yêu cầu có ít nhất một `Parameter`, sau đó có thể có thêm nhiều tham số, mỗi tham số đứng sau dấu phẩy. Nếu danh sách được phép rỗng, cần viết:
+This rule requires at least one `Parameter`, followed optionally by more parameters, each preceded by a comma. If an empty list is allowed, it should be written as:
 
 ```ebnf
 ParameterList = [ Parameter, { ",", Parameter } ] ;
 ```
 
-Sự khác nhau giữa hai luật là quan trọng: luật thứ nhất không chấp nhận danh sách rỗng; luật thứ hai chấp nhận.
+The difference between the two rules is important: the first rule does not accept an empty list; the second rule does.
 
-## 5. Lựa chọn và lặp trong luật sản sinh
+## 5. Choice and Repetition in Production Rules
 
-Một cấu trúc thường có nhiều biến thể. Luật sản sinh cho phép mô tả chúng bằng lựa chọn và lặp.
+A construct often has multiple variants. Production rules allow describing them using choice and repetition.
 
-### 5.1. Lựa chọn
+### 5.1. Choice
 
-Ví dụ, kiểu khai báo có thể là dịch vụ hoặc tác vụ:
+For example, a declaration type can be a service or a task:
 
 ```ebnf
 Declaration = ServiceDeclaration | TaskDeclaration ;
 ```
 
-Parser sẽ nhận diện một trong hai dạng theo token mở đầu hoặc cấu trúc tiếp theo.
+The parser recognizes one of the two forms based on the leading token or the subsequent structure.
 
-### 5.2. Phần tùy chọn
+### 5.2. Optional Parts
 
-Một dịch vụ có thể có nhãn môi trường tùy chọn:
+A service can have an optional environment label:
 
 ```ebnf
 ServiceDeclaration = "service", STRING,
@@ -170,40 +170,40 @@ ServiceDeclaration = "service", STRING,
                      "{", { Property }, "}" ;
 ```
 
-Nếu phần `environment` vắng mặt, khai báo vẫn hợp lệ theo luật này.
+If the `environment` part is absent, the declaration is still valid under this rule.
 
-### 5.3. Phần lặp
+### 5.3. Repetition
 
-Một khối có thể chứa nhiều thuộc tính:
+A block can contain multiple properties:
 
 ```ebnf
 ServiceBody = "{", { Property }, "}" ;
 ```
 
-Dấu `{ Property }` trong ký pháp EBNF có nghĩa là phần `Property` lặp lại không hoặc nhiều lần. Nó khác với dấu ngoặc nhọn `{` và `}` là token thật của DSL, dù cùng hình dạng ký tự. Khi viết tài liệu, cần giải thích sự khác biệt này.
+The `{ Property }` notation in EBNF means that `Property` repeats zero or more times. It differs from the curly braces `{` and `}` that are actual tokens of the DSL, even though they share the same character shape. When writing documentation, this distinction should be explained.
 
-## 6. Đệ quy trong luật sản sinh
+## 6. Recursion in Production Rules
 
-Đệ quy cho phép một cấu trúc chứa chính nó, trực tiếp hoặc gián tiếp. Đây là cơ chế quan trọng để mô tả biểu thức lồng nhau, khối lệnh lồng nhau và danh sách có độ dài tùy ý.
+Recursion allows a construct to contain itself, directly or indirectly. This is an important mechanism for describing nested expressions, nested blocks, and lists of arbitrary length.
 
-### 6.1. Đệ quy trực tiếp
+### 6.1. Direct Recursion
 
-Một luật có đệ quy trực tiếp khi ký hiệu bên trái xuất hiện ngay trong vế phải:
+A rule has direct recursion when the left-hand symbol appears immediately on the right-hand side:
 
 ```text
 List -> Item
 List -> Item "," List
 ```
 
-Luật này mô tả danh sách có một hoặc nhiều phần tử. Một dạng EBNF tương đương, dễ đọc hơn, là:
+This rule describes a list with one or more elements. An equivalent, more readable EBNF form is:
 
 ```ebnf
 List = Item, { ",", Item } ;
 ```
 
-### 6.2. Đệ quy gián tiếp
+### 6.2. Indirect Recursion
 
-Đệ quy gián tiếp xảy ra khi một ký hiệu dẫn đến một chuỗi luật quay lại chính nó:
+Indirect recursion occurs when a symbol leads through a chain of rules back to itself:
 
 ```text
 A -> B
@@ -211,11 +211,11 @@ B -> C
 C -> A | "x"
 ```
 
-Ở đây, `A` dẫn đến `B`, `B` dẫn đến `C`, và `C` có thể dẫn trở lại `A`.
+Here, `A` leads to `B`, `B` leads to `C`, and `C` can lead back to `A`.
 
-### 6.3. Đệ quy cho biểu thức
+### 6.3. Recursion for Expressions
 
-Ngữ pháp biểu thức có thể dùng đệ quy để biểu diễn phép toán lồng nhau:
+An expression grammar can use recursion to represent nested operations:
 
 ```text
 Expression -> Expression "+" Term | Term
@@ -223,19 +223,19 @@ Term       -> Term "*" Factor | Factor
 Factor     -> NUMBER | "(" Expression ")"
 ```
 
-Cấu trúc này đặt phép nhân ở tầng `Term` và phép cộng ở tầng `Expression`, qua đó thể hiện độ ưu tiên. Tuy nhiên, hai luật đầu có đệ quy trái trực tiếp, điều cần chú ý khi dùng parser recursive descent hoặc parser LL.
+This structure places multiplication at the `Term` level and addition at the `Expression` level, thereby expressing precedence. However, the first two rules have direct left recursion, which requires attention when using recursive descent or LL parsers.
 
-## 7. Đệ quy trái và cách chuyển đổi
+## 7. Left Recursion and Transformations
 
-Đệ quy trái (left recursion) xuất hiện khi một ký hiệu có thể dẫn xuất thành một chuỗi bắt đầu bằng chính nó, ví dụ:
+Left recursion occurs when a symbol can derive a sequence beginning with itself, for example:
 
 ```text
 Expression -> Expression "+" Term | Term
 ```
 
-Với parser recursive descent viết trực tiếp theo luật này, hàm phân tích `Expression` có thể gọi lại chính nó ngay lập tức mà không tiêu thụ token, dẫn đến đệ quy vô hạn.
+In a recursive descent parser written directly from this rule, the parsing function for `Expression` may call itself immediately without consuming any token, leading to infinite recursion.
 
-Một cách chuyển đổi phổ biến là tách phần lặp ra thành ký hiệu đuôi:
+A common transformation is to factor the repeating part into a tail symbol:
 
 ```ebnf
 Expression      = Term, ExpressionTail ;
@@ -245,7 +245,7 @@ TermTail        = ("*" | "/"), Factor, TermTail | ε ;
 Factor          = NUMBER | "(", Expression, ")" ;
 ```
 
-Ở đây, `ε` (epsilon) biểu thị chuỗi rỗng, tức là phần đuôi có thể không xuất hiện. Một biến thể EBNF có thể viết phần đuôi bằng `{ ... }`:
+Here, `ε` (epsilon) denotes the empty string, meaning the tail may be omitted. An EBNF variant can write the tail using `{ ... }`:
 
 ```ebnf
 Expression = Term, { ("+" | "-"), Term } ;
@@ -253,13 +253,13 @@ Term       = Factor, { ("*" | "/"), Factor } ;
 Factor     = NUMBER | "(", Expression, ")" ;
 ```
 
-Khi triển khai parser, vòng lặp có thể tạo ra biểu thức kết hợp trái. Chỉ thay đổi hình thức ngữ pháp mà không xây dựng AST đúng cách có thể làm thay đổi tính kết hợp; parser cần gộp từng toán hạng theo thứ tự để giữ ngữ nghĩa mong muốn.
+When implementing the parser, a loop can construct left-associative expressions. Merely changing the grammar form without constructing the AST properly can alter associativity; the parser must combine operands in order to preserve the intended semantics.
 
-Không phải parser nào cũng yêu cầu loại bỏ đệ quy trái. Một số parser LR xử lý đệ quy trái tự nhiên và thường dùng nó để mô tả chuỗi toán tử kết hợp trái. Việc chuyển đổi phụ thuộc vào thuật toán parser được chọn.
+Not every parser requires eliminating left recursion. Some LR parsers handle left recursion naturally and often use it to describe left-associative operator chains. Whether to transform depends on the chosen parser algorithm.
 
-## 8. Luật sản sinh và độ ưu tiên toán tử
+## 8. Production Rules and Operator Precedence
 
-Luật sản sinh có thể mã hóa độ ưu tiên bằng cách phân chia biểu thức thành nhiều tầng. Ví dụ:
+Production rules can encode precedence by splitting expressions into multiple levels. For example:
 
 ```ebnf
 Expression  = OrExpression ;
@@ -275,17 +275,17 @@ Primary = NUMBER | IDENTIFIER | "(", Expression, ")" ;
 CompareOperator = "==" | "!=" | "<" | "<=" | ">" | ">=" ;
 ```
 
-Các tầng thấp hơn trong cây gọi những tầng cao hơn. Vì `MultiplyExpression` nằm bên dưới `AddExpression`, phép nhân và chia được nhóm trước phép cộng và trừ. `AndExpression` nằm bên dưới `OrExpression`, nên `and` được nhóm trước `or`.
+Lower levels in the tree are invoked by higher levels. Because `MultiplyExpression` sits below `AddExpression`, multiplication and division are grouped before addition and subtraction. `AndExpression` sits below `OrExpression`, so `and` is grouped before `or`.
 
-Luật `CompareExpression` ở ví dụ chỉ cho phép tối đa một phép so sánh trong chuỗi. Vì vậy, biểu thức `a < b < c` không được chấp nhận theo luật này. Nếu DSL muốn hỗ trợ so sánh chuỗi, cần định nghĩa ngữ nghĩa rõ ràng và sửa ngữ pháp tương ứng.
+The `CompareExpression` rule in this example allows at most one comparison in a chain. Therefore, the expression `a < b < c` is not accepted under this rule. If the DSL wants to support chained comparisons, clear semantics must be defined and the grammar updated accordingly.
 
-Độ ưu tiên không tự động xác định tính kết hợp cho mọi toán tử. Với các toán tử cùng mức, cấu trúc lặp và cách xây dựng AST cần thống nhất việc kết hợp trái hay phải. Nếu toán tử không kết hợp, ngữ pháp nên giới hạn số lần xuất hiện hoặc semantic analysis cần từ chối chuỗi không hợp lệ.
+Precedence does not automatically determine associativity for all operators. For operators at the same level, repetition structures and AST construction must agree on left or right associativity. If an operator is non-associative, the grammar should restrict the number of occurrences or semantic analysis must reject invalid chains.
 
-## 9. Từ luật sản sinh đến dẫn xuất
+## 9. From Production Rules to Derivations
 
-Dẫn xuất (derivation) là quá trình áp dụng luật sản sinh để thay một ký hiệu không kết thúc bằng vế phải của một luật phù hợp. Một chuỗi cuối cùng chỉ gồm ký hiệu kết thúc được gọi là chuỗi được sinh ra từ ngữ pháp.
+Derivation is the process of applying production rules to replace a nonterminal with the right-hand side of a matching rule. A final string consisting solely of terminal symbols is called a string generated by the grammar.
 
-Xét ngữ pháp đơn giản:
+Consider the simple grammar:
 
 ```text
 Assignment -> Identifier "=" Number
@@ -293,13 +293,13 @@ Number     -> Digit | Digit Number
 Digit      -> "0" | "1" | "2" | ... | "9"
 ```
 
-Ta có thể dẫn xuất chuỗi:
+We can derive the string:
 
 ```text
 count = 42
 ```
 
-Một chuỗi bước dẫn xuất minh họa:
+An illustrative sequence of derivation steps:
 
 ```text
 Assignment
@@ -311,26 +311,26 @@ Assignment
 => "count" "=" "4" "2"
 ```
 
-Ở mỗi bước, một ký hiệu không kết thúc được thay bằng vế phải của một luật. Khi không còn ký hiệu không kết thúc, ta thu được chuỗi token hoàn chỉnh.
+At each step, a nonterminal is replaced by the right-hand side of a rule. When no nonterminals remain, we obtain the complete token sequence.
 
-### 9.1. Dẫn xuất trái nhất và phải nhất
+### 9.1. Leftmost and Rightmost Derivations
 
-- **Dẫn xuất trái nhất (leftmost derivation):** ở mỗi bước thay ký hiệu không kết thúc nằm ngoài cùng bên trái.
-- **Dẫn xuất phải nhất (rightmost derivation):** ở mỗi bước thay ký hiệu không kết thúc nằm ngoài cùng bên phải.
+- **Leftmost derivation:** at each step, replaces the leftmost nonterminal.
+- **Rightmost derivation:** at each step, replaces the rightmost nonterminal.
 
-Hai cách có thể tạo ra cùng chuỗi cuối nếu ngữ pháp không mơ hồ, nhưng thứ tự áp dụng luật khác nhau. Khái niệm này hữu ích khi tìm hiểu parser top-down và bottom-up.
+Both approaches can produce the same final string if the grammar is unambiguous, though the order in which rules are applied differs. This concept is useful when studying top-down and bottom-up parsers.
 
-### 9.2. Ngôn ngữ được sinh bởi ngữ pháp
+### 9.2. The Language Generated by a Grammar
 
-Ngôn ngữ của ngữ pháp \(G\), ký hiệu \(L(G)\), là tập hợp tất cả chuỗi chỉ gồm ký hiệu kết thúc có thể được dẫn xuất từ ký hiệu bắt đầu \(S\). Nói cách khác, luật sản sinh xác định tập chương trình hợp lệ về mặt cú pháp.
+The language of a grammar \(G\), denoted \(L(G)\), is the set of all strings consisting solely of terminal symbols that can be derived from the start symbol \(S\). In other words, production rules define the set of syntactically valid programs.
 
-Một DSL cần chọn ký hiệu bắt đầu phù hợp, thường là `Program`, để parser biết điểm khởi đầu và cấu trúc cấp cao nhất mà nó phải nhận diện.
+A DSL needs to choose an appropriate start symbol, typically `Program`, so the parser knows the starting point and the top-level construct it must recognize.
 
-## 10. Cây phân tích và AST
+## 10. Parse Trees and ASTs
 
-Một chuỗi có thể được dẫn xuất theo các luật và tạo thành cây phân tích (parse tree). Mỗi nút trong cây tương ứng với một ký hiệu ngữ pháp; các nút con phản ánh vế phải được dùng trong luật sản sinh.
+A string can be derived according to the rules and form a parse tree. Each node in the tree corresponds to a grammar symbol; child nodes reflect the right-hand side used in the production rule.
 
-Ví dụ với biểu thức `2 + 3 * 4`, cây phân tích có cấu trúc:
+For example, for the expression `2 + 3 * 4`, the parse tree has the structure:
 
 ```mermaid
 flowchart TD
@@ -342,27 +342,27 @@ flowchart TD
     D --> G[Factor: 4]
 ```
 
-AST thường lược bỏ các nút phụ trợ như dấu ngoặc hoặc ký hiệu trung gian không cần cho các bước sau, giữ lại cấu trúc có ý nghĩa như phép cộng và phép nhân. Ví dụ, AST có thể là nút `Add` với hai con: số `2` và nút `Multiply` chứa `3` và `4`.
+An AST typically omits auxiliary nodes such as parentheses or intermediate symbols not needed by later stages, retaining meaningful constructs such as addition and multiplication. For example, the AST might be an `Add` node with two children: the number `2` and a `Multiply` node containing `3` and `4`.
 
-Parser tạo parse tree hoặc AST tùy kiến trúc. Semantic analysis tiếp tục kiểm tra kiểu, tên, phạm vi và quy tắc miền trên cấu trúc này. Backend có thể dùng AST đã kiểm tra hoặc một biểu diễn trung gian khác để thực thi hay sinh mã.
+The parser produces either a parse tree or an AST depending on the architecture. Semantic analysis then checks types, names, scopes, and domain rules on this structure. The backend can use the checked AST or another intermediate representation for execution or code generation.
 
-## 11. Luật sản sinh cho danh sách và cấu trúc lồng nhau
+## 11. Production Rules for Lists and Nested Structures
 
-Danh sách và khối lồng nhau là thành phần phổ biến trong DSL. Luật sản sinh cần thể hiện rõ danh sách có thể rỗng hay không, phần tử được phân cách bằng gì và có cho phép dấu phân cách cuối hay không.
+Lists and nested blocks are common components in DSLs. Production rules need to explicitly show whether a list can be empty, how elements are separated, and whether a trailing separator is permitted.
 
-Ví dụ danh sách thuộc tính:
+Example property list:
 
 ```ebnf
 PropertyList = [ Property, { ";", Property } ] ;
 ```
 
-Luật này cho phép danh sách rỗng và dùng dấu chấm phẩy để phân cách các thuộc tính. Nếu DSL không cho phép rỗng, bỏ cặp ngoặc vuông:
+This rule allows an empty list and uses a semicolon to separate properties. If the DSL does not allow an empty list, omit the square brackets:
 
 ```ebnf
 PropertyList = Property, { ";", Property } ;
 ```
 
-Một khối có thể lồng nhau bằng cách để `Block` chứa `Statement`, trong đó một `Statement` có thể là `Block`:
+A block can nest by letting `Block` contain `Statement`, where a `Statement` can itself be a `Block`:
 
 ```ebnf
 Block      = "{", { Statement }, "}" ;
@@ -371,55 +371,55 @@ Assignment = IDENTIFIER, "=", Expression, ";" ;
 IfStatement = "if", Expression, Block, [ "else", Block ] ;
 ```
 
-Cấu trúc đệ quy này cho phép một khối chứa khối khác ở nhiều cấp. Parser cần xử lý dấu mở và đóng tương ứng để xác định phạm vi của mỗi khối.
+This recursive structure allows a block to contain other blocks at multiple levels. The parser needs to handle matching opening and closing delimiters to determine the scope of each block.
 
-## 12. Luật sản sinh không thay thế kiểm tra ngữ nghĩa
+## 12. Production Rules Do Not Replace Semantic Checks
 
-Ngữ pháp có thể xác nhận một thuộc tính được viết theo dạng `replicas = INTEGER`, nhưng không nhất thiết xác định số nguyên đó có hợp lệ cho miền hay không. Một chương trình có thể đúng cú pháp nhưng vẫn sai về ngữ nghĩa.
+A grammar can verify that a property is written in the form `replicas = INTEGER`, but it does not necessarily determine whether that integer is valid for the domain. A program can be syntactically correct yet semantically invalid.
 
-| Quy tắc | Lớp xử lý phù hợp | Ví dụ |
+| Rule | Appropriate Handling Layer | Example |
 |---|---|---|
-| Một khai báo bắt đầu bằng `service` | Cú pháp | Nhận diện cấu trúc dịch vụ |
-| Thuộc tính có dạng tên, dấu `=`, giá trị | Cú pháp | `replicas = 3` |
-| Giá trị `replicas` phải lớn hơn 0 | Ngữ nghĩa/miền | Không chấp nhận `replicas = 0` nếu chính sách yêu cầu số dương |
-| Tên dịch vụ phải duy nhất | Ngữ nghĩa | Không khai báo hai dịch vụ cùng tên |
-| Tham chiếu phải trỏ đến dịch vụ tồn tại | Ngữ nghĩa | `depends_on = "missing"` |
-| Người dùng có quyền triển khai dịch vụ | Runtime/chính sách | Kiểm tra quyền tại thời điểm thực thi |
+| A declaration starts with `service` | Syntax | Recognizing a service construct |
+| A property has the form name, `=`, value | Syntax | `replicas = 3` |
+| The `replicas` value must be greater than 0 | Semantics/domain | Rejecting `replicas = 0` if policy requires a positive number |
+| Service names must be unique | Semantics | Disallowing two services with the same name |
+| References must point to an existing service | Semantics | `depends_on = "missing"` |
+| The user has permission to deploy the service | Runtime/policy | Checking permissions at execution time |
 
-Có thể đưa một số giới hạn đơn giản vào token hoặc luật sản sinh, nhưng cố gắng mã hóa mọi ràng buộc dữ liệu vào ngữ pháp thường làm grammar phức tạp và khó bảo trì. Nên để ngữ pháp mô tả cấu trúc, còn semantic analysis xác nhận tính hợp lệ theo mô hình miền.
+Some simple constraints can be placed in tokens or production rules, but trying to encode every data constraint into the grammar usually makes the grammar complex and hard to maintain. It is better to let the grammar describe structure while semantic analysis validates conformance to the domain model.
 
-## 13. Luật sản sinh và lựa chọn parser
+## 13. Production Rules and Parser Choice
 
-Cùng một ngôn ngữ có thể được phân tích bằng các chiến lược parser khác nhau. Hình thức ngữ pháp và thuật toán parser cần tương thích.
+The same language can be parsed using different parser strategies. The grammar form and the parser algorithm must be compatible.
 
-### 13.1. Parser top-down
+### 13.1. Top-Down Parsers
 
-Parser top-down bắt đầu từ ký hiệu bắt đầu và tìm cách mở rộng các ký hiệu không kết thúc để khớp token đầu vào. Recursive descent là một cách triển khai phổ biến. Ngữ pháp thường được tổ chức để parser có thể quyết định luật cần dùng dựa trên một số token nhìn trước.
+A top-down parser starts from the start symbol and attempts to expand nonterminals to match input tokens. Recursive descent is a common implementation. Grammars are typically organized so the parser can decide which rule to use based on a few lookahead tokens.
 
-Ngữ pháp LL thường cần tránh đệ quy trái trực tiếp và có thể cần left factoring nếu nhiều phương án bắt đầu bằng cùng một chuỗi token.
+LL grammars usually need to avoid direct left recursion and may require left factoring if multiple alternatives start with the same token sequence.
 
-### 13.2. Parser bottom-up
+### 13.2. Bottom-Up Parsers
 
-Parser bottom-up bắt đầu từ token đầu vào và dần kết hợp chúng thành các cấu trúc lớn hơn cho đến ký hiệu bắt đầu. Parser LR là ví dụ phổ biến. Nhiều ngữ pháp có đệ quy trái có thể được xử lý tự nhiên bởi parser LR.
+A bottom-up parser starts from input tokens and gradually combines them into larger constructs up to the start symbol. LR parsers are a common example. Many left-recursive grammars can be handled naturally by LR parsers.
 
-### 13.3. Xung đột trong parser
+### 13.3. Parser Conflicts
 
-Parser generator có thể báo xung đột shift/reduce hoặc reduce/reduce. Xung đột có thể xuất phát từ ngữ pháp mơ hồ, nhưng cũng có thể do ngữ pháp không phù hợp với lớp parser hoặc thiếu thông tin lookahead. Người thiết kế cần xem xét nguyên nhân thay vì chỉ thêm một quy tắc ưu tiên để làm mất cảnh báo.
+A parser generator may report shift/reduce or reduce/reduce conflicts. Conflicts can stem from an ambiguous grammar, or because the grammar does not fit the parser class or lacks sufficient lookahead information. The designer should investigate the cause rather than merely adding a precedence rule to silence the warning.
 
-Nếu công cụ hỗ trợ khai báo precedence và associativity, các thiết lập đó cần phản ánh đặc tả DSL và được kiểm thử bằng những biểu thức có thể gây nhầm lẫn.
+If the tool supports precedence and associativity declarations, those settings must reflect the DSL specification and be tested with potentially confusing expressions.
 
-## 14. Left factoring và khả năng dự đoán luật
+## 14. Left Factoring and Rule Predictability
 
-Left factoring là kỹ thuật biến đổi ngữ pháp để tách phần tiền tố chung của nhiều luật. Kỹ thuật này hữu ích cho parser top-down khi các lựa chọn bắt đầu bằng cùng token.
+Left factoring is a grammar transformation technique that extracts the common prefix of multiple rules. This technique is useful for top-down parsers when alternatives begin with the same token.
 
-Ví dụ ngữ pháp ban đầu:
+Example initial grammar:
 
 ```text
 Statement -> "identifier" "=" Expression
            | "identifier" "(" ArgumentList ")"
 ```
 
-Hai nhánh cùng bắt đầu bằng `identifier`. Có thể tách phần chung:
+Both branches begin with `identifier`. The common part can be factored out:
 
 ```text
 Statement -> "identifier" StatementTail
@@ -427,36 +427,36 @@ StatementTail -> "=" Expression
                | "(" ArgumentList ")"
 ```
 
-Sau khi nhận `identifier`, parser đọc token kế tiếp để quyết định đó là phép gán hay lời gọi. Việc tách tiền tố giúp ngữ pháp phù hợp hơn với parser dự đoán và giảm việc phải quay lui.
+After recognizing `identifier`, the parser reads the next token to decide whether it is an assignment or a call. Extracting the prefix makes the grammar better suited for predictive parsers and reduces backtracking.
 
-Left factoring không thay đổi ngôn ngữ được sinh ra nếu biến đổi được thực hiện đúng, nhưng có thể thay đổi hình dạng cây phân tích. Nếu AST cần cấu trúc riêng cho assignment và function call, parser hoặc bước chuyển AST cần tạo lại các nút tương ứng.
+Left factoring does not change the generated language when performed correctly, though it can change the shape of the parse tree. If the AST needs distinct structures for assignment and function call, the parser or an AST transformation step needs to reconstruct the corresponding nodes.
 
-## 15. Cách thiết kế tập luật sản sinh cho DSL
+## 15. How to Design a Set of Production Rules for a DSL
 
-Có thể xây dựng ngữ pháp theo từng tầng từ cấu trúc lớn đến chi tiết:
+A grammar can be built layer by layer from high-level constructs down to details:
 
-1. **Chọn ký hiệu bắt đầu:** thường là `Program`, `Document` hoặc `Module`.
-2. **Liệt kê cấu trúc cấp cao:** khai báo, định nghĩa, quy tắc, khối hoặc câu lệnh.
-3. **Xác định token:** từ khóa, tên, số, chuỗi, toán tử và dấu phân cách.
-4. **Viết luật cho từng cấu trúc:** dùng các ký hiệu không kết thúc có tên rõ nghĩa.
-5. **Mô tả lựa chọn và lặp:** quyết định danh sách rỗng, phần tùy chọn và số lượng phần tử.
-6. **Thiết kế biểu thức theo tầng:** quy định precedence, associativity và dấu ngoặc.
-7. **Xem xét đệ quy:** kiểm tra đệ quy trái, đệ quy gián tiếp và khả năng dự đoán theo parser.
-8. **Tách kiểm tra ngữ nghĩa:** không đưa các quy tắc phụ thuộc dữ liệu runtime vào grammar nếu không cần thiết.
-9. **Tạo ví dụ dẫn xuất:** cho thấy một chương trình được sinh ra từ những luật nào.
-10. **Kiểm thử các trường hợp biên:** cấu trúc lồng nhau, danh sách rỗng, lựa chọn trùng tiền tố và đầu vào sai.
+1. **Choose the start symbol:** typically `Program`, `Document`, or `Module`.
+2. **List top-level constructs:** declarations, definitions, rules, blocks, or statements.
+3. **Identify tokens:** keywords, names, numbers, strings, operators, and delimiters.
+4. **Write rules for each construct:** use nonterminals with clear, meaningful names.
+5. **Describe choices and repetition:** decide on empty lists, optional parts, and element counts.
+6. **Design expressions in layers:** specify precedence, associativity, and parentheses.
+7. **Review recursion:** check for left recursion, indirect recursion, and parser predictability.
+8. **Separate semantic checks:** avoid putting runtime-data-dependent rules into the grammar unnecessarily.
+9. **Create derivation examples:** show which rules generate a sample program.
+10. **Test edge cases:** nested structures, empty lists, prefix-overlapping choices, and invalid inputs.
 
-Tên ký hiệu nên phản ánh khái niệm mà chúng mô tả. `ServiceDeclaration` dễ hiểu hơn `Rule7`, còn `ExpressionTail` cho biết vai trò của phần đuôi trong một biểu thức. Tên tốt giúp đặc tả và mã parser có thể được đọc cùng nhau.
+Symbol names should reflect the concepts they describe. `ServiceDeclaration` is easier to understand than `Rule7`, and `ExpressionTail` indicates the role of the trailing part of an expression. Good names allow the specification and parser code to be read together.
 
-## 16. Kiểm thử ngữ pháp và luật sản sinh
+## 16. Testing Grammars and Production Rules
 
-Một ngữ pháp cần có bộ ví dụ kiểm thử bao gồm cả chương trình hợp lệ và không hợp lệ.
+A grammar needs a test suite covering both valid and invalid programs.
 
-### 16.1. Kiểm thử chấp nhận và từ chối
+### 16.1. Acceptance and Rejection Tests
 
-Với mỗi luật, tạo ít nhất một ví dụ hợp lệ. Đồng thời tạo ví dụ sai như thiếu token bắt buộc, dùng sai dấu phân cách, đặt khối sai vị trí hoặc thiếu thành phần trong biểu thức.
+For each rule, create at least one valid example. Also create invalid examples such as missing required tokens, wrong delimiters, misplaced blocks, or missing components in an expression.
 
-Ví dụ:
+For example:
 
 ```text
 service "catalog" {
@@ -464,7 +464,7 @@ service "catalog" {
 }
 ```
 
-là hợp lệ theo ngữ pháp minh họa; còn:
+is valid according to the illustrative grammar; whereas:
 
 ```text
 service "catalog" {
@@ -472,37 +472,37 @@ service "catalog" {
 }
 ```
 
-không hợp lệ vì thiếu token `=` theo luật `ReplicasProperty`.
+is invalid because the `=` token is missing according to the `ReplicasProperty` rule.
 
-### 16.2. Kiểm thử cấu trúc AST
+### 16.2. Testing AST Structure
 
-Không chỉ xác nhận parser chấp nhận đầu vào, cần kiểm tra cây tạo ra có đúng cấu trúc dự kiến. Với biểu thức `2 + 3 * 4`, AST cần có phép nhân là nhánh con của phép cộng theo quy tắc precedence.
+Beyond verifying that the parser accepts the input, check that the resulting tree has the expected structure. For `2 + 3 * 4`, the AST should have multiplication as a child of addition according to the precedence rules.
 
-### 16.3. Kiểm thử đệ quy và kích thước đầu vào
+### 16.3. Testing Recursion and Input Size
 
-Các cấu trúc lồng sâu hoặc danh sách dài có thể làm parser sử dụng nhiều bộ nhớ hoặc ngăn xếp. Nên kiểm thử độ sâu, kích thước đầu vào và thông báo lỗi khi vượt giới hạn được hỗ trợ.
+Deeply nested structures or long lists can cause the parser to consume significant memory or stack space. Test depth, input size, and error reporting when supported limits are exceeded.
 
-### 16.4. Kiểm thử hồi quy
+### 16.4. Regression Testing
 
-Khi thêm luật mới, cần chạy lại các ví dụ cũ để phát hiện trường hợp một chuỗi trước đây có một cách phân tích nhưng giờ bị hiểu theo cấu trúc khác. Thay đổi ngữ pháp có thể là thay đổi tương thích ngay cả khi chương trình vẫn biên dịch.
+When adding new rules, re-run old examples to detect cases where a string previously had one parse interpretation but is now understood differently. Grammar changes can be breaking changes even if programs still compile.
 
-## 17. Quản lý thay đổi ngữ pháp
+## 17. Managing Grammar Changes
 
-Luật sản sinh là một phần của hợp đồng ngôn ngữ. Khi thêm hoặc sửa luật, cần xem xét ảnh hưởng đến chương trình hiện có, parser, formatter, syntax highlighting, tài liệu và các công cụ sinh mã.
+Production rules are part of the language contract. When adding or modifying rules, consider the impact on existing programs, parsers, formatters, syntax highlighting, documentation, and code generators.
 
-Một thay đổi có thể:
+A change can:
 
-- Cho phép một dạng cú pháp mới.
-- Làm một chuỗi cũ không còn hợp lệ.
-- Thay đổi độ ưu tiên hoặc cách kết hợp biểu thức.
-- Tạo xung đột mới trong parser generator.
-- Khiến một từ khóa trước đây là tên định danh trở thành từ khóa dành riêng.
+- Allow a new syntactic form.
+- Make an old sequence invalid.
+- Change operator precedence or associativity.
+- Introduce new conflicts in the parser generator.
+- Turn a word that was previously an identifier into a reserved keyword.
 
-Vì vậy, DSL có thể cần phiên bản ngữ pháp hoặc chính sách tương thích. Khi thay đổi có ảnh hưởng lớn, nên cung cấp cảnh báo, công cụ chuyển đổi hoặc tài liệu migration. Một bộ test grammar chuẩn giúp xác nhận hành vi giữa các phiên bản.
+Therefore, a DSL may need grammar versioning or a compatibility policy. When changes have significant impact, provide warnings, migration tools, or migration guides. A standard grammar test suite helps verify behavior across versions.
 
-## 18. Ví dụ tổng hợp: ngữ pháp cho DSL quy trình
+## 18. Comprehensive Example: Grammar for a Workflow DSL
 
-Giả sử DSL mô tả một quy trình gồm các bước, mỗi bước có thể phụ thuộc vào bước khác:
+Suppose a DSL describes a workflow consisting of steps, where each step can depend on other steps:
 
 ```text
 workflow "release" {
@@ -516,7 +516,7 @@ workflow "release" {
 }
 ```
 
-Một ngữ pháp EBNF giản lược:
+A simplified EBNF grammar:
 
 ```ebnf
 Program          = WorkflowDeclaration ;
@@ -528,10 +528,10 @@ DependsOn        = "depends_on", "=", "[",
                    STRING, { ",", STRING }, "]" ;
 ```
 
-Ngữ pháp này yêu cầu mỗi task có một khối; khối có thể rỗng hoặc chứa `DependsOn`. Theo luật hiện tại, nếu có `DependsOn`, danh sách phải có ít nhất một chuỗi. Nếu DSL muốn cho phép danh sách rỗng, cần sửa luật tương ứng.
+This grammar requires each task to have a block; the block can be empty or contain `DependsOn`. Under the current rules, if `DependsOn` is present, the list must contain at least one string. If the DSL wants to allow an empty list, the corresponding rule must be updated.
 
-Parser có thể tạo AST gồm `WorkflowDeclaration` chứa danh sách `TaskDeclaration`; mỗi task có tên và danh sách phụ thuộc. Sau đó, semantic analysis kiểm tra tên task có duy nhất không, các tên trong `depends_on` có tồn tại không và đồ thị phụ thuộc có chu trình không. Những kiểm tra đó không được giải quyết chỉ bằng luật sản sinh.
+The parser can produce an AST consisting of `WorkflowDeclaration` containing a list of `TaskDeclaration` nodes; each task has a name and a dependency list. Afterward, semantic analysis checks whether task names are unique, whether the names in `depends_on` exist, and whether the dependency graph contains cycles. Those checks are not solved by production rules alone.
 
-Ví dụ cho thấy vai trò của từng lớp: luật sản sinh xác định hình thức của workflow; parser xây dựng cấu trúc; phân tích ngữ nghĩa kiểm tra tính hợp lệ của các quan hệ trong miền; runtime hoặc backend thực hiện các bước theo thứ tự phụ thuộc.
+This example illustrates the role of each layer: production rules define the form of the workflow; the parser builds the structure; semantic analysis checks the validity of domain relationships; and the runtime or backend executes the steps in dependency order.
 
-Luật sản sinh là công cụ mô tả chính xác cách một DSL được cấu thành. Bằng cách xác định ký hiệu kết thúc, ký hiệu không kết thúc, lựa chọn, lặp, đệ quy và ký hiệu bắt đầu, người thiết kế tạo ra một ngữ pháp có thể được parser xử lý và người dùng học theo. Khi kết hợp luật sản sinh với quy tắc ưu tiên, cấu trúc AST, kiểm tra ngữ nghĩa và bộ kiểm thử, DSL có thể mở rộng mà vẫn giữ cú pháp rõ ràng và nhất quán.
+Production rules are the tool for precisely describing how a DSL is structured. By defining terminal symbols, nonterminal symbols, choices, repetition, recursion, and a start symbol, designers create a grammar that parsers can process and users can learn. When combined with precedence rules, AST structures, semantic checks, and a test suite, a DSL can evolve while maintaining a clear and consistent syntax.

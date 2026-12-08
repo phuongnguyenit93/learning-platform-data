@@ -1,58 +1,58 @@
-# Origin thay đổi khi redirect
+# Origin Changes During Redirects
 
-**Chương:** Origin  
-**Mô-đun:** `SECURITY_APPLICATION_SECURITY_BROWSER_SECURITY` — bảo mật ứng dụng trên trình duyệt, origin, cookie, Same-Origin Policy (SOP), CORS và các cơ chế cách ly.
+**Chapter:** Origin  
+**Module:** `SECURITY_APPLICATION_SECURITY_BROWSER_SECURITY` — browser application security, origin, cookies, Same-Origin Policy (SOP), CORS, and isolation mechanisms.
 
-Khi trình duyệt truy cập `https://app.example.com/start` rồi nhận HTTP `302 Location: https://login.example.net/sign-in`, **URL cuối cùng có origin khác URL ban đầu**. Tuy nhiên, câu “origin thay đổi khi redirect” cần hiểu theo đúng đối tượng: *origin của tài liệu mới* có thể thay đổi sau điều hướng; *origin của JavaScript đang gọi `fetch`* vẫn là origin của tài liệu chứa script; còn *origin của endpoint cuối chuỗi* là một thuộc tính của URL được truy cập. Lẫn lộn ba ý này sẽ dẫn đến lỗi CORS, cấp quyền sai cho iframe, gửi cookie không như dự kiến và lỗ hổng open redirect.
+When the browser visits `https://app.example.com/start` and receives HTTP `302 Location: https://login.example.net/sign-in`, **the final URL has a different origin from the initial URL**. However, the statement "origin changes on redirect" must be applied to the exact subject: *the new document's origin* can change after navigation; *the origin of JavaScript calling `fetch`* remains the origin of the document hosting the script; and *the origin of the endpoint at the end of the chain* is a property of the accessed URL. Confusing these three ideas leads to CORS errors, granting wrong permissions to iframes, unexpected cookie transmission, and open redirect vulnerabilities.
 
-Bài học đi từ mô hình URL đến cách quan sát thực tế trong DevTools, sau đó vận dụng vào thiết kế phòng vệ XSS, CSRF, clickjacking và luồng đăng nhập.
+This lesson progresses from the URL model to practical observation in DevTools, then applies those concepts to designing defenses for XSS, CSRF, clickjacking, and login flows.
 
-## 1. Mục tiêu và ví dụ xuyên suốt
+## 1. Objectives and Running Example
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Tính origin của từng URL trong chuỗi HTTP redirect và giải thích khi nào origin của **document đang hoạt động** thực sự thay đổi.
-2. Phân biệt HTTP navigation, iframe navigation, `fetch`/XHR và tải tài nguyên khi đích cuối khác origin.
-3. Dự đoán SOP, CORS, cookie, `Origin`/`Referer` và quyền đọc phản hồi sẽ ảnh hưởng ra sao.
-4. Nhận diện rủi ro open redirect, chuyển hướng HTTP không an toàn và rò rỉ thông tin xác thực.
-5. Kiểm chứng hành vi bằng công cụ Network/Console thay vì suy đoán từ URL đầu tiên.
+1. Compute the origin of each URL in an HTTP redirect chain and explain when the origin of the **active document** actually changes.
+2. Distinguish HTTP navigation, iframe navigation, `fetch`/XHR, and resource loading when the final destination is cross-origin.
+3. Predict how SOP, CORS, cookies, `Origin`/`Referer`, and response read permissions are affected.
+4. Identify risks of open redirects, insecure HTTP downgrades, and credential leakage.
+5. Verify behavior using Network/Console tools instead of guessing from the initial URL.
 
-Ví dụ xuyên suốt có ba endpoint:
+The running example uses three endpoints:
 
-- `https://app.example.com`: ứng dụng đang chứa mã JavaScript.
-- `https://auth.example.net`: dịch vụ đăng nhập.
-- `https://api.example.com`: API dùng bởi ứng dụng.
+- `https://app.example.com`: application hosting the JavaScript code.
+- `https://auth.example.net`: login service.
+- `https://api.example.com`: API used by the application.
 
-**Tình huống A — navigation:** người dùng mở `https://app.example.com/login`, server trả `302` đến `https://auth.example.net/sign-in`. Trình duyệt tải và kích hoạt **document mới** tại origin của dịch vụ đăng nhập.
+**Scenario A — navigation:** a user opens `https://app.example.com/login`, and the server returns `302` to `https://auth.example.net/sign-in`. The browser loads and activates a **new document** at the login service's origin.
 
-**Tình huống B — fetch:** script đang chạy trên `https://app.example.com` gọi `fetch("/profile")`; server trả `302` đến `https://api.example.com/me`. Script vẫn thuộc `https://app.example.com`. Muốn đọc dữ liệu API đích, kết quả phải thỏa các điều kiện của Fetch/CORS và chính sách credentials.
+**Scenario B — fetch:** a script running on `https://app.example.com` calls `fetch("/profile")`; the server returns `302` to `https://api.example.com/me`. The script still belongs to `https://app.example.com`. To read the target API's data, the outcome must satisfy Fetch/CORS conditions and credential policies.
 
-## 2. Ôn nền tảng: origin là bộ ba scheme + host + port
+## 2. Foundations Review: Origin Is the Scheme + Host + Port Tuple
 
-Với URL HTTP(S), origin thông thường được xác định bằng:
+For HTTP(S) URLs, a standard origin is defined by:
 
 ```text
 origin = (scheme, hostname, port)
 ```
 
-Đường dẫn, query và fragment **không nằm trong origin**. Port mặc định của HTTPS là 443, của HTTP là 80.
+Path, query, and fragment **are not part of the origin**. The default port for HTTPS is 443, and for HTTP is 80.
 
-| URL | Origin | So với `https://app.example.com` |
+| URL | Origin | Compared to `https://app.example.com` |
 | --- | --- | --- |
-| `https://app.example.com/a` | `https://app.example.com` | Cùng origin |
-| `https://app.example.com:443/b?x=1` | `https://app.example.com` | Cùng origin |
-| `https://app.example.com:8443/a` | `https://app.example.com:8443` | Khác port |
-| `http://app.example.com/a` | `http://app.example.com` | Khác scheme |
-| `https://api.example.com/a` | `https://api.example.com` | Khác hostname |
-| `https://auth.example.net/a` | `https://auth.example.net` | Khác hostname và site |
+| `https://app.example.com/a` | `https://app.example.com` | Same origin |
+| `https://app.example.com:443/b?x=1` | `https://app.example.com` | Same origin |
+| `https://app.example.com:8443/a` | `https://app.example.com:8443` | Different port |
+| `http://app.example.com/a` | `http://app.example.com` | Different scheme |
+| `https://api.example.com/a` | `https://api.example.com` | Different hostname |
+| `https://auth.example.net/a` | `https://auth.example.net` | Different hostname and site |
 
-**Origin khác site:** `https://app.example.com` và `https://api.example.com` thường **khác origin nhưng cùng site** theo cách tính *schemeful site* dựa trên scheme và registrable domain. CORS thường xét origin; `SameSite` cookie xét quan hệ site. Port không làm một URL thành site khác.
+**Origin differs from site:** `https://app.example.com` and `https://api.example.com` are typically **cross-origin yet same-site** under *schemeful site* calculation based on scheme and registrable domain. CORS generally checks origin; `SameSite` cookies check site relationship. Port does not make a URL a different site.
 
-Các trường hợp như `data:`, tài liệu trong sandbox hoặc một số tài liệu đặc biệt có thể có **opaque origin**. Bài này dùng HTTP(S) để giải thích quy tắc phổ biến, rồi nêu ngoại lệ khi cần.
+Cases like `data:`, sandboxed documents, or certain special documents can have an **opaque origin**. This lesson uses HTTP(S) to explain the common rules, noting exceptions where needed.
 
-## 3. HTTP redirect thực sự làm gì?
+## 3. What Does an HTTP Redirect Actually Do?
 
-Máy chủ phản hồi bằng mã trạng thái chuyển hướng (thường trong nhóm 3xx) kèm header `Location`:
+The server responds with a redirect status code (typically in the 3xx range) along with a `Location` header:
 
 ```http
 GET /login HTTP/1.1
@@ -63,154 +63,154 @@ Location: https://auth.example.net/sign-in
 Cache-Control: no-store
 ```
 
-Trình duyệt quyết định có theo redirect hay không theo loại request, redirect mode, CORS và các chính sách bảo mật áp dụng. Nếu được phép, nó tạo request đến URL mới. Chuỗi có thể có nhiều bước:
+The browser decides whether to follow the redirect based on request type, redirect mode, CORS, and applicable security policies. If permitted, it sends a request to the new URL. A chain can have multiple hops:
 
 ```mermaid
 flowchart LR
   A["GET app.example.com/login<br/>Origin A"] -->|"302 Location"| B["auth.example.net/authorize<br/>Origin B"]
   B -->|"303 Location"| C["app.example.com/callback<br/>Origin A"]
-  C -->|"200 HTML"| D["Document cuối cùng<br/>Origin A"]
+  C -->|"200 HTML"| D["Final Document<br/>Origin A"]
 ```
 
-Trong ví dụ này, request đã **đi qua** origin B nhưng document cuối được tải tại origin A. Vì thế **“chuỗi redirect có đi qua origin khác”** và **“document cuối cùng khác origin với document ban đầu”** là hai câu hỏi riêng biệt.
+In this example, the request **passed through** Origin B, yet the final document loaded at Origin A. Therefore, **"whether the redirect chain crossed another origin"** and **"whether the final document differs in origin from the initial document"** are two separate questions.
 
-### 3.1. Cách tính từng bước
+### 3.1. Step-by-Step Resolution
 
-Khi nhận `Location`, trình duyệt phân giải nó dựa trên URL của **phản hồi ở bước hiện tại**; `Location` có thể là URL tuyệt đối hoặc tương đối.
+Upon receiving `Location`, the browser resolves it relative to the URL of the **current step's response**; `Location` can be an absolute or relative URL.
 
-| URL hiện tại | `Location` | URL tiếp theo | Origin thay đổi? |
+| Current URL | `Location` | Next URL | Does Origin Change? |
 | --- | --- | --- | --- |
-| `https://app.example.com/start` | `/home` | `https://app.example.com/home` | Không |
-| `https://app.example.com/start` | `../login` | `https://app.example.com/login` | Không |
-| `https://app.example.com/start` | `https://api.example.com/data` | `https://api.example.com/data` | Có |
-| `https://app.example.com/start` | `//auth.example.net/login` | `https://auth.example.net/login` | Có |
-| `http://app.example.com/a` | `https://app.example.com/a` | `https://app.example.com/a` | Có: scheme |
-| `https://app.example.com/start` | `https://app.example.com:8443/x` | `https://app.example.com:8443/x` | Có: port |
+| `https://app.example.com/start` | `/home` | `https://app.example.com/home` | No |
+| `https://app.example.com/start` | `../login` | `https://app.example.com/login` | No |
+| `https://app.example.com/start` | `https://api.example.com/data` | `https://api.example.com/data` | Yes |
+| `https://app.example.com/start` | `//auth.example.net/login` | `https://auth.example.net/login` | Yes |
+| `http://app.example.com/a` | `https://app.example.com/a` | `https://app.example.com/a` | Yes: scheme |
+| `https://app.example.com/start` | `https://app.example.com:8443/x` | `https://app.example.com:8443/x` | Yes: port |
 
-Không phải mọi 3xx đều đồng nghĩa trình duyệt chuyển sang URL mới. Chẳng hạn `304 Not Modified` xử lý bộ nhớ đệm, không phải một redirect đến `Location`. Luồng điều hướng thường gặp là `301`, `302`, `303`, `307` và `308`.
+Not every 3xx means the browser moves to a new URL. For instance, `304 Not Modified` handles caching rather than redirecting to `Location`. Common navigation redirect flows use `301`, `302`, `303`, `307`, and `308`.
 
-### 3.2. Mã redirect ảnh hưởng cả HTTP method và request body
+### 3.2. Redirect Status Codes Affect Both HTTP Method and Request Body
 
-| Status | Mục đích điển hình | Ảnh hưởng đến method |
+| Status | Typical Purpose | Impact on Method |
 | --- | --- | --- |
-| `301 Moved Permanently` | Chuyển địa chỉ lâu dài | Với POST, trình duyệt có thể chuyển thành GET theo hành vi web tương thích |
-| `302 Found` | Chuyển tạm thời | Với POST, trình duyệt thường chuyển thành GET |
-| `303 See Other` | Sau thao tác, đi đến tài nguyên để xem kết quả | Chuyển sang GET (trừ trường hợp HEAD) |
-| `307 Temporary Redirect` | Chuyển tạm nhưng giữ phương thức | **Giữ method và body** |
-| `308 Permanent Redirect` | Chuyển lâu dài nhưng giữ phương thức | **Giữ method và body** |
+| `301 Moved Permanently` | Permanent address move | For POST, browsers may rewrite to GET for web compatibility |
+| `302 Found` | Temporary redirect | For POST, browsers typically rewrite to GET |
+| `303 See Other` | After an action, go to a resource to view the result | Switches to GET (except HEAD) |
+| `307 Temporary Redirect` | Temporary redirect preserving method | **Preserves method and body** |
+| `308 Permanent Redirect` | Permanent redirect preserving method | **Preserves method and body** |
 
-Rủi ro dễ bỏ sót: một request POST chứa dữ liệu nhạy cảm có thể **giữ body** khi theo `307/308` đến origin khác, nếu việc chuyển hướng/request đó được phép. Không thiết kế endpoint nhận thông tin xác thực rồi chuyển body tùy ý đến URL do người dùng kiểm soát. Với mẫu POST/Redirect/GET, hãy lựa chọn `303` có chủ đích khi phù hợp.
+Easy-to-miss risk: a POST request containing sensitive data can **preserve its body** when following a `307/308` to another origin if that redirect/request is permitted. Do not design an endpoint that accepts credentials and arbitrarily redirects the body to a user-controlled URL. For the POST/Redirect/GET pattern, intentionally choose `303` where appropriate.
 
-## 4. Ba loại “origin” phải tách bạch
+## 4. Three Types of "Origin" That Must Be Kept Separate
 
-| Đối tượng | Điều xảy ra khi chuỗi redirect đi từ origin A sang B |
+| Subject | What Happens When a Redirect Chain Goes from Origin A to B |
 | --- | --- |
-| **Document top-level** đang điều hướng | Nếu cuối cùng tải và kích hoạt tài liệu ở B, document mới có origin B; document cũ tại A không “biến” thành B |
-| **Document bên trong iframe** | Chỉ document của iframe thay đổi theo URL cuối; document trang cha giữ origin của nó |
-| **Script đang gọi `fetch`** | Mã JavaScript vẫn thực thi trong document A; URL đích request/response có thể chuyển đến B |
-| **Tài nguyên tải về** (ảnh, CSS, script) | URL phản hồi có thể ở B; quyền sử dụng tài nguyên phụ thuộc loại tài nguyên và chính sách tải, không có quy tắc chung rằng mã đó “chạy với origin B” |
-| **HTTP `Origin` request header** | Phản ánh ngữ cảnh nguồn và quy tắc của Fetch; không đơn thuần bằng origin của URL đích hoặc origin của URL `Location` |
+| **Top-level document** navigating | If a document at B is eventually loaded and activated, the new document has Origin B; the old document at A does not "turn into" B |
+| **Document inside an iframe** | Only the iframe's document changes to match the final URL; the parent document retains its own origin |
+| **Script calling `fetch`** | JavaScript continues executing inside Document A; the request/response target URL may transition to B |
+| **Loaded subresources** (images, CSS, scripts) | The response URL may be at B; resource usage privileges depend on resource type and loading policy, with no blanket rule that the code "runs with Origin B" |
+| **HTTP `Origin` request header** | Reflects the source context and Fetch rules; not simply equal to the target URL's origin or the `Location` URL's origin |
 
-### 4.1. Điều hướng top-level: document mới có origin đích cuối
+### 4.1. Top-Level Navigation: The New Document Gets the Final Target Origin
 
-Trước chuyển hướng:
+Before the redirect:
 
 ```javascript
-// JavaScript đang thực thi trong trang https://app.example.com.
+// JavaScript executing in page https://app.example.com.
 console.log(window.location.origin);
 // "https://app.example.com"
 
 window.location.assign("/login");
 ```
 
-Nếu `/login` trả `302` đến `https://auth.example.net/sign-in` và trang đích được tải thành công, thì **script của trang đăng nhập mới** thấy:
+If `/login` returns `302` to `https://auth.example.net/sign-in` and the target page loads successfully, then **the new login page's script** sees:
 
 ```javascript
-// Chạy trong document mới của https://auth.example.net.
+// Running in the new document of https://auth.example.net.
 console.log(window.location.origin);
 // "https://auth.example.net"
 ```
 
-JavaScript ở trang cũ **không được nâng quyền thành origin B**. Navigation thường kết thúc vòng đời document cũ và tạo/kích hoạt document mới; các ngoại lệ như history traversal, BFCache không thay đổi nguyên tắc rằng quyền truy cập phụ thuộc document đang hoạt động.
+JavaScript from the old page **is not elevated to Origin B**. Navigation generally ends the old document's lifecycle and creates/activates a new document; exceptions like history traversal or BFCache do not change the principle that access permissions depend on the active document.
 
-**SOP sau navigation:** mã B không tự đọc được `localStorage` của A hay DOM đang sống của A. Nếu trình duyệt vẫn còn các cửa sổ có tham chiếu đến nhau, tương tác giữa chúng cũng bị SOP và các cơ chế giới hạn opener chi phối.
+**SOP after navigation:** code on B cannot automatically read A's `localStorage` or A's live DOM. If the browser still holds windows with references to each other, interactions between them are also governed by SOP and opener-restriction mechanisms.
 
-### 4.2. Iframe redirect: trang cha không đổi origin
+### 4.2. Iframe Redirect: Parent Page Does Not Change Origin
 
 ```html
-<!-- Chạy tại https://app.example.com -->
+<!-- Running at https://app.example.com -->
 <iframe
   id="loginFrame"
   src="https://app.example.com/start-login"
-  title="Đăng nhập">
+  title="Login">
 </iframe>
 ```
 
-Giả sử `/start-login` trả `302` đến `https://auth.example.net/sign-in`:
+Suppose `/start-login` returns `302` to `https://auth.example.net/sign-in`:
 
-- Trang cha vẫn ở origin `https://app.example.com`.
-- Iframe chứa document cuối ở origin `https://auth.example.net`.
-- Mã trang cha không thể đọc `iframe.contentWindow.document.body` của document B do SOP.
-- Giá trị thuộc tính `iframe.src` trong HTML có thể vẫn là URL **ban đầu**. Đừng dựa vào thuộc tính đó để kết luận URL cuối của document con.
-- Muốn trao đổi trạng thái, hai bên dùng `postMessage` với `targetOrigin` cụ thể và kiểm tra `event.origin`, `event.source`, kiểu dữ liệu.
+- The parent page remains at origin `https://app.example.com`.
+- The iframe holds the final document at origin `https://auth.example.net`.
+- Parent code cannot read `iframe.contentWindow.document.body` of Document B due to SOP.
+- The `iframe.src` attribute value in HTML may still show the **initial** URL. Do not rely on that attribute to conclude the child document's final URL.
+- To exchange state, both sides use `postMessage` with a specific `targetOrigin` and validate `event.origin`, `event.source`, and data types.
 
-**Lưu ý với sandbox:** nếu iframe có `sandbox` nhưng **không** có `allow-same-origin`, document cuối có thể nhận *opaque origin* dù URL cuối hiển thị là HTTPS bình thường. Khi đó `event.origin` của message từ iframe có thể là `"null"`. Không suy origin của document trong sandbox chỉ từ URL đã redirect.
+**Note on sandboxing:** if an iframe has `sandbox` **without** `allow-same-origin`, the final document can receive an *opaque origin* even if the final displayed URL is normal HTTPS. In that case, `event.origin` on messages from the iframe may be `"null"`. Do not infer a sandboxed document's origin solely from the redirected URL.
 
-### 4.3. Fetch: endpoint đổi origin, JS vẫn thuộc origin ban đầu
+### 4.3. Fetch: Endpoint Changes Origin, JS Still Belongs to Initial Origin
 
-Đoạn mã trong trang A:
+Code in Page A:
 
 ```javascript
 async function loadProfile() {
   try {
     const response = await fetch("/profile", {
-      redirect: "follow" // Giá trị mặc định.
+      redirect: "follow" // Default value.
     });
 
-    console.log(response.url);        // URL phản hồi cuối, nếu có quyền đọc.
-    console.log(response.redirected); // true nếu Fetch đã theo redirect.
+    console.log(response.url);        // Final response URL, if permitted to read.
+    console.log(response.redirected); // true if Fetch followed a redirect.
     console.log(await response.json());
   } catch (error) {
-    console.error("Không thể đọc response:", error);
+    console.error("Failed to read response:", error);
   }
 }
 ```
 
-Server ở A có thể trả:
+The server at A may return:
 
 ```http
 HTTP/1.1 302 Found
 Location: https://api.example.com/me
 ```
 
-Nếu redirect được theo và phản hồi cuối thỏa các điều kiện CORS/Fetch, JavaScript ở A đọc được dữ liệu, `response.url` phản ánh URL cuối; **`window.location.origin` vẫn là `https://app.example.com`**. Nếu CORS không cho phép, `fetch` ở chế độ thông thường sẽ bị lỗi ở phía JavaScript. Việc mã JS không đọc được phản hồi **không có nghĩa request chưa từng được gửi**.
+If the redirect is followed and the final response satisfies CORS/Fetch conditions, JavaScript at A can read the data, and `response.url` reflects the final URL; **`window.location.origin` remains `https://app.example.com`**. If CORS does not allow it, `fetch` in normal mode fails on the JavaScript side. JavaScript failing to read the response **does not mean the request was never sent**.
 
-Các chế độ `fetch` cần nhớ:
+`fetch` options to remember:
 
-| Tùy chọn | Ý nghĩa trong chuỗi redirect |
+| Option | Meaning in a Redirect Chain |
 | --- | --- |
-| `redirect: "follow"` | Tự động theo redirect được phép; là mặc định |
-| `redirect: "error"` | Trả lỗi nếu gặp redirect; phù hợp khi ứng dụng không muốn request đổi đích |
-| `redirect: "manual"` | Trình duyệt có thể trả `opaqueredirect` thay vì lộ thông tin chuyển hướng cho JS; không phải cách đọc tùy ý `Location` |
-| `mode: "cors"` | Cho phép thử request cross-origin nhưng việc JS đọc phản hồi vẫn cần điều kiện CORS |
-| `mode: "same-origin"` | Giới hạn request vào cùng origin; redirect ra origin khác không được phép tiếp tục theo chế độ này |
-| `credentials: "include"` | Cho phép gửi credentials theo quy tắc cookie/trình duyệt và yêu cầu phản hồi CORS có xử lý credentials phù hợp để JS đọc được |
+| `redirect: "follow"` | Automatically follows permitted redirects; this is the default |
+| `redirect: "error"` | Rejects with an error if a redirect is encountered; suitable when the app must not switch targets |
+| `redirect: "manual"` | Browser may return `opaqueredirect` instead of exposing redirect details to JS; not a way to arbitrarily read `Location` |
+| `mode: "cors"` | Allows attempting cross-origin requests, though JS response reading still requires CORS conditions |
+| `mode: "same-origin"` | Restricts requests to same-origin; redirects to another origin are not allowed to proceed under this mode |
+| `credentials: "include"` | Allows sending credentials per cookie/browser rules and requires CORS responses with appropriate credentials handling for JS to read |
 
-Tùy chọn `redirect: "manual"` không biến trình duyệt thành một HTTP client không có SOP. Với `opaqueredirect`, JS không có quyền lấy status/`Location` như đang đọc trực tiếp response 302 thông thường. Khi ứng dụng **không muốn** tự động gửi dữ liệu đến URL bất ngờ, nên chủ động kiểm soát URL đích hoặc dùng `redirect: "error"`, thay vì chỉ kiểm tra `response.redirected` **sau khi** redirect đã diễn ra.
+The `redirect: "manual"` option does not turn the browser into an HTTP client without SOP. With `opaqueredirect`, JS cannot extract status/`Location` as if directly reading a standard 302 response. When an application **does not want** to automatically send data to an unexpected URL, actively validate target URLs or use `redirect: "error"`, instead of only checking `response.redirected` **after** the redirect has already happened.
 
-## 5. CORS trong chuỗi redirect khác origin
+## 5. CORS in Cross-Origin Redirect Chains
 
-CORS trả lời: **JavaScript ở origin A có được đọc phản hồi từ origin B hay không?** CORS không đổi origin của script, không mở quyền đọc DOM iframe và không thay thế xác thực server.
+CORS answers: **Is JavaScript in Origin A allowed to read the response from Origin B?** CORS does not change the script's origin, does not open iframe DOM read access, and does not replace server authentication.
 
-Giả sử:
+Suppose:
 
 ```text
-Trang chạy JS:           https://app.example.com
+Page running JS:         https://app.example.com
 GET /download ─302──▶   https://cdn.example.net/file.json
-Phản hồi cuối:            200 OK
+Final response:          200 OK
 ```
 
-Với một `fetch` CORS được theo redirect thành công, phản hồi cuối cần có chính sách thích hợp, ví dụ:
+For a CORS `fetch` following the redirect successfully, the final response needs an appropriate policy, for example:
 
 ```http
 HTTP/1.1 200 OK
@@ -221,102 +221,102 @@ Vary: Origin
 {"ok":true}
 ```
 
-Nếu JS gửi cookie cross-origin bằng `credentials: "include"` và các cookie đủ điều kiện được gửi, phản hồi còn phải đáp ứng chính sách CORS credentials, ví dụ `Access-Control-Allow-Credentials: true` và origin được chỉ rõ; **không dùng `Access-Control-Allow-Origin: *` cho response credentials**.
+If JS sends cross-origin cookies via `credentials: "include"` and qualifying cookies are sent, the response must also satisfy CORS credentials policies, such as `Access-Control-Allow-Credentials: true` and an explicitly named origin; **do not use `Access-Control-Allow-Origin: *` for credentialed responses**.
 
-### Đừng xem redirect như cách “né CORS”
+### Do Not Treat Redirects as a Way to "Bypass CORS"
 
-- Yêu cầu ban đầu **cùng origin** có thể redirect sang **khác origin**, khiến xử lý CORS áp dụng theo đường đi và phản hồi liên quan.
-- Request đến API có thể được gửi đi trước khi JS thất bại vì CORS ở bước nhận phản hồi.
-- Request có **preflight** có thêm quy tắc và khác biệt tương thích trình duyệt khi gặp redirect; thử đúng đường đi thực tế thay vì mặc định rằng mọi chuỗi redirect đều hoạt động giống GET đơn giản.
-- CORS là cơ chế **quyền đọc phản hồi**, còn quyền thực hiện tác động trên server cần xác thực, phân quyền và chống CSRF.
-- Không mở rộng allowlist sang mọi origin chỉ để sửa một lỗi CORS do đích redirect cấu hình sai.
+- A request that starts **same-origin** can redirect to **cross-origin**, causing CORS handling to apply along the path and on corresponding responses.
+- Requests to an API can be sent before JS fails due to CORS when receiving the response.
+- Requests requiring **preflight** have additional rules and browser compatibility differences when encountering redirects; test the actual route rather than assuming every redirect chain behaves like a simple GET.
+- CORS is a **response-reading permission** mechanism, while permission to perform actions on the server requires authentication, authorization, and CSRF defenses.
+- Do not widen an allowlist to all origins just to silence a CORS error caused by a misconfigured redirect target.
 
-**Cẩn trọng với `no-cors`:** đây không phải phương pháp vượt CORS để đọc JSON. Response cross-origin thường trở thành `opaque`, JS không đọc được body/status như thông thường. Khả năng request đến server vẫn cần được đánh giá về CSRF và tác dụng phụ.
+**Be careful with `no-cors`:** this is not a method to bypass CORS and read JSON. Cross-origin responses typically become `opaque`, and JS cannot read body/status normally. Whether the request reaches the server still needs evaluation for CSRF and side effects.
 
-## 6. Cookie và header `Origin` khi redirect
+## 6. Cookies and the `Origin` Header During Redirects
 
-### 6.1. Cookie thuộc từng request URL
+### 6.1. Cookies Belong to Each Request URL
 
-Mỗi bước trong chuỗi redirect là một request mới đến một URL. Trình duyệt chọn cookie phù hợp với **host/domain, path, Secure, SameSite, credentials mode và chính sách chặn cookie** tại thời điểm gửi request đó.
+Each step in a redirect chain is a new request to a URL. The browser selects cookies matching **host/domain, path, Secure, SameSite, credentials mode, and cookie-blocking policies** at the moment that request is sent.
 
 ```text
 A: https://app.example.com/login   --302-->   B: https://auth.example.net/sign-in
-       cookie đủ điều kiện cho A                  cookie đủ điều kiện cho B
+       cookies eligible for A                     cookies eligible for B
 ```
 
-Cookie host-only của A không tự biến thành cookie của B. Ngược lại, hai subdomain thuộc `example.com` có thể cùng nhận một cookie đặt `Domain=example.com` nếu đáp ứng các điều kiện khác, dù chúng khác origin. Port không được dùng để giới hạn phạm vi cookie. Cookie `HttpOnly` không bị JS đọc qua `document.cookie` nhưng vẫn có thể gửi trong request phù hợp.
+Host-only cookies of A do not automatically become cookies of B. Conversely, two subdomains of `example.com` can both receive a cookie set with `Domain=example.com` if other conditions pass, even though they are cross-origin. Port is not used to scope cookies. `HttpOnly` cookies cannot be read by JS via `document.cookie`, yet can still be sent on qualifying requests.
 
-**SameSite xét site, không xét origin**. Những redirect làm thay đổi quan hệ same-site/cross-site có thể ảnh hưởng việc cookie được gửi, đặc biệt trong các chuỗi điều hướng có nhiều hop. Hành vi cụ thể còn phụ thuộc method, kiểu navigation/subresource, các hạn chế cookie bên thứ ba và trình duyệt. Không suy luận việc cookie có mặt chỉ từ chữ “302”.
+**SameSite checks site, not origin**. Redirects that alter the same-site/cross-site relationship can affect whether cookies are sent, especially in multi-hop navigation chains. Exact behavior also depends on method, navigation/subresource type, third-party cookie restrictions, and browser. Do not infer cookie presence merely from seeing "302."
 
-Ví dụ cho `fetch` từ A sang B, `credentials` mặc định là `"same-origin"` nên cookie của B thường không được gửi khi request chuyển sang origin khác. `credentials: "include"` cho phép xét gửi cookie cross-origin theo chính sách hiện hành, nhưng không vô hiệu `SameSite` hoặc chặn third-party cookies.
+For example, for a `fetch` from A to B, `credentials` defaults to `"same-origin"`, so B's cookies are generally not sent when the request transitions to a different origin. `credentials: "include"` permits considering cross-origin cookies under current policies, but does not override `SameSite` or third-party cookie blocking.
 
-### 6.2. `Set-Cookie` trên phản hồi 3xx
+### 6.2. `Set-Cookie` on 3xx Responses
 
-Máy chủ có thể phát `Set-Cookie` ngay trên HTTP redirect response, và trình duyệt có thể xử lý cookie đó nếu các quy tắc hiện hành cho phép. Ví dụ một service đăng nhập thiết lập state/session rồi redirect người dùng đến trang tiếp theo.
+A server can issue `Set-Cookie` directly on an HTTP redirect response, and the browser can process that cookie if current rules allow. For example, a login service sets a state/session cookie and then redirects the user to the next page.
 
-JavaScript không được đọc `Set-Cookie` từ Fetch response như một header thông thường. Khi debug cookie, hãy xem **Network → từng hop → Response Headers / Cookies** và chính sách lưu trữ của browser.
+JavaScript cannot read `Set-Cookie` from a Fetch response like an ordinary header. When debugging cookies, inspect **Network → each hop → Response Headers / Cookies** and the browser's storage policies.
 
-### 6.3. Header `Origin` không đơn thuần là hostname ở `Location`
+### 6.3. The `Origin` Header Is Not Simply the Hostname in `Location`
 
-Header request `Origin` (khi được gửi) chỉ nguồn khởi tạo theo các thuật toán của trình duyệt/Fetch. Nó **khác** với:
+The `Origin` request header (when sent) indicates the initiating source according to browser/Fetch algorithms. It **differs** from:
 
-- origin của URL mà request đang đến;
-- origin của URL đích cuối cùng;
-- header `Host` hoặc `:authority` dùng để định tuyến request;
-- header `Referer`, vốn chứa thông tin referrer phụ thuộc `Referrer-Policy`.
+- the origin of the URL the request is currently hitting;
+- the origin of the final destination URL;
+- the `Host` or `:authority` header used for request routing;
+- the `Referer` header, which carries referrer information governed by `Referrer-Policy`.
 
-Một số trường hợp chuỗi redirect cross-origin khiến origin của request được xem là **redirect-tainted** và trình duyệt có thể serialize `Origin: null`; đồng thời có những request không gửi `Origin`. Đừng viết rule bảo mật rằng “`Origin` luôn là origin của URL cuối” hay coi `Origin: null` là một bên gửi đáng tin.
+Certain cross-origin redirect chains cause the request's origin to be considered **redirect-tainted**, and the browser may serialize `Origin: null`; additionally, some requests do not send `Origin`. Never write security rules assuming "`Origin` is always the final URL's origin" or treat `Origin: null` as a trusted sender.
 
-Đối với thao tác đổi trạng thái, server nên kiểm tra nguồn request theo chính sách của ứng dụng, kết hợp **session, CSRF token và phân quyền**. `Origin`/`Referer` có thể hỗ trợ chống CSRF, nhưng không phải cơ sở duy nhất để cấp quyền nghiệp vụ.
+For state-changing operations, the server should validate the request source per application policy, combining **session, CSRF tokens, and authorization**. `Origin`/`Referer` can assist anti-CSRF defenses, but are not a sole basis for granting business privileges.
 
-## 7. Redirect không thay đổi mọi ngữ cảnh thực thi
+## 7. Redirects Do Not Change Every Execution Context
 
-Một bẫy thường gặp:
+A common trap:
 
 ```html
-<!-- Trang tại https://app.example.com -->
+<!-- Page at https://app.example.com -->
 <script src="https://app.example.com/assets/widget.js"></script>
 ```
 
-Nếu URL script redirect đến `https://cdn.example.net/widget.js`, thì với **classic script** được tải và cho phép thực thi, mã script chạy trong **realm/origin của trang nhúng** (`https://app.example.com`), **không tự trở thành mã bị cách ly dưới origin CDN**. Module script, worker, font, ảnh hoặc các loại tài nguyên khác có quy tắc tải/CORS riêng; không áp dụng máy móc kết luận của classic script cho tất cả.
+If the script URL redirects to `https://cdn.example.net/widget.js`, then for a **classic script** loaded and permitted to run, the script executes in the **realm/origin of the embedding page** (`https://app.example.com`), **not automatically isolated under the CDN origin**. Module scripts, workers, fonts, images, and other resource types have their own loading/CORS rules; do not mechanically apply the classic-script conclusion to all of them.
 
-Hệ quả: một server có khả năng redirect URL script tới nguồn không đáng tin có thể làm thay đổi mã chạy với quyền của ứng dụng nếu trình duyệt và CSP cho phép tải. Cần kiểm soát nguồn script, luồng redirect, dependency và CSP. Muốn giảm quyền nội dung bên thứ ba, thường dùng iframe ở origin tách biệt với sandbox phù hợp; **nhúng bằng `<script>` không tạo sandbox**.
+Consequence: a server capable of redirecting a script URL to an untrusted source can alter code executing with the application's privileges if the browser and CSP allow loading it. Control script sources, redirect flows, dependencies, and CSP. To reduce privileges for third-party content, typically use an iframe on a separate origin with an appropriate `sandbox`; **embedding via `<script>` does not create a sandbox**.
 
-Tương tự, `history.pushState` chỉ đổi URL cùng origin hợp lệ của document hiện có; nó không cho phép đổi origin của một document mà không navigation thực sự. Còn JavaScript `window.location.assign(...)` kích hoạt navigation tương tự về mặt đổi document đích, dù không có HTTP 302 ở bước khởi đầu.
+Similarly, `history.pushState` only updates URLs within the valid same-origin scope of the existing document; it does not let a document change its origin without a real navigation. Meanwhile, JavaScript `window.location.assign(...)` triggers a similar navigation in terms of changing the destination document, even without an initial HTTP 302.
 
-## 8. Lab: redirect từ `localhost:3000` sang `localhost:4000`
+## 8. Lab: Redirecting from `localhost:3000` to `localhost:4000`
 
-Lab sau dùng Node.js và hai HTTP server, không cần cài thư viện. Nó kiểm chứng ba điều:
+The following lab uses Node.js and two HTTP servers, with no external libraries required. It verifies three things:
 
-1. Iframe được tạo ở trang A nhưng redirect đến B ⇒ iframe cuối có origin B, cha vẫn origin A.
-2. Fetch ban đầu gọi đường dẫn A nhưng redirect sang B ⇒ đọc được nội dung **chỉ khi** response B cho phép CORS.
-3. `response.redirected` và `response.url` mô tả chain đã theo **khi** Fetch thành công; chúng không thay đổi origin của script gọi Fetch.
+1. An iframe created on Page A that redirects to B ⇒ the final iframe has Origin B, while the parent stays Origin A.
+2. A Fetch initially calling a path on A that redirects to B ⇒ content is readable **only when** Response B permits CORS.
+3. `response.redirected` and `response.url` describe the followed chain **when** Fetch succeeds; they do not change the origin of the script calling Fetch.
 
-Hai cổng tạo **hai origin khác nhau nhưng vẫn cùng site localhost**. Đây không phải thí nghiệm đầy đủ về cookie cross-site hay chặn third-party cookies.
+Two ports create **two different origins that remain on the same localhost site**. This is not a complete experiment on cross-site cookies or third-party cookie blocking.
 
-Tạo file `origin-redirect-lab.mjs`:
+Create the file `origin-redirect-lab.mjs`:
 
 ```javascript
 import { createServer } from "node:http";
 
 const appHtml = `<!doctype html>
-<html lang="vi">
+<html lang="en">
 <head><meta charset="utf-8"><title>Origin A</title></head>
 <body>
-  <h1>Ứng dụng A: localhost:3000</h1>
-  <p>Origin trang cha: <code id="origin"></code></p>
+  <h1>App A: localhost:3000</h1>
+  <p>Parent origin: <code id="origin"></code></p>
   <iframe id="frame" src="/go-frame" title="Redirect iframe"></iframe>
-  <p><button id="inspect">Thử đọc DOM iframe</button></p>
-  <p>Mở DevTools → Console và Network để xem chuỗi 302 → 200.</p>
+  <p><button id="inspect">Try reading iframe DOM</button></p>
+  <p>Open DevTools → Console and Network to observe the 302 → 200 chain.</p>
   <script>
     document.querySelector("#origin").textContent = location.origin;
     const frame = document.querySelector("#frame");
 
     document.querySelector("#inspect").onclick = () => {
       try {
-        console.log("DOM iframe:", frame.contentWindow.document.body.textContent);
+        console.log("Iframe DOM:", frame.contentWindow.document.body.textContent);
       } catch (error) {
-        console.log("SOP chặn đọc DOM iframe:", error.name);
+        console.log("SOP blocked reading iframe DOM:", error.name);
       }
     };
 
@@ -337,7 +337,7 @@ const appHtml = `<!doctype html>
           content: await response.text()
         });
       } catch (error) {
-        console.log(path, "Fetch không đọc được:", error.name);
+        console.log(path, "Fetch could not read:", error.name);
       }
     }
 
@@ -350,12 +350,12 @@ const appHtml = `<!doctype html>
 </html>`;
 
 const frameHtml = `<!doctype html>
-<html lang="vi">
+<html lang="en">
 <meta charset="utf-8">
 <h2>Iframe B: localhost:4000</h2>
-<p>Document này được tải sau redirect.</p>
+<p>This document was loaded after a redirect.</p>
 <script>
-  console.log("Origin iframe:", location.origin);
+  console.log("Iframe origin:", location.origin);
   parent.postMessage({ type: "ready" }, "http://localhost:3000");
 </script>`;
 
@@ -400,126 +400,125 @@ createServer((req, res) => {
   }
 
   res.writeHead(200, headers);
-  res.end("Du lieu tu origin B");
+  res.end("Data from origin B");
 }).listen(4000, () => console.log("Remote: http://localhost:4000"));
 ```
 
-Chạy:
+Run:
 
 ```bash
 node origin-redirect-lab.mjs
 ```
 
-Mở `http://localhost:3000`, rồi xem **DevTools → Network**, bật **Preserve log** nếu cần quan sát redirect rõ hơn, và xem Console.
+Open `http://localhost:3000`, then check **DevTools → Network** (enable **Preserve log** if needed to view redirects more clearly) and check Console.
 
-| Thao tác/quan sát | Kết quả dự kiến | Lý do |
+| Action / Observation | Expected Result | Reason |
 | --- | --- | --- |
-| Trang chính hiển thị `location.origin` | `http://localhost:3000` | Document trang cha vẫn ở origin A |
-| Network của iframe | `/go-frame` trả 302 rồi `http://localhost:4000/frame` trả 200 | URL cuối của iframe là B |
-| Console từ iframe | `http://localhost:4000` | Document được tải và chạy ở B |
-| Click **Thử đọc DOM iframe** | Exception, thường `SecurityError` | SOP chặn A đọc DOM B |
-| `fetch("/go-cors")` | Thành công; `response.url` ở cổng 4000, `redirected === true` | B cấp `Access-Control-Allow-Origin` hợp lệ |
-| `fetch("/go-no-cors")` | Fetch từ JS bị lỗi CORS; request vẫn thấy trong Network/server log | CORS chặn quyền đọc response |
-| `fetch("/go-cors", {redirect: "error"})` | Bị reject khi gặp 302 | Chế độ redirect không cho tự theo |
+| Main page displays `location.origin` | `http://localhost:3000` | Parent document remains at Origin A |
+| Iframe's Network activity | `/go-frame` returns 302, then `http://localhost:4000/frame` returns 200 | Final URL of the iframe is B |
+| Console from iframe | `http://localhost:4000` | Document is loaded and runs at B |
+| Click **Try reading iframe DOM** | Exception, typically `SecurityError` | SOP blocks A from reading B's DOM |
+| `fetch("/go-cors")` | Succeeds; `response.url` is on port 4000, `redirected === true` | B grants valid `Access-Control-Allow-Origin` |
+| `fetch("/go-no-cors")` | Fetch fails in JS with CORS error; request still visible in Network/server log | CORS blocks response reading |
+| `fetch("/go-cors", {redirect: "error"})` | Rejected upon hitting 302 | Redirect mode prevents automatic following |
 
-**Tự mở rộng có kiểm soát:**
+**Controlled extensions:**
 
-1. Đổi `Location` của `/go-frame` thành `/same-origin-page` rồi thêm một HTML page tại server cổng 3000. Khi cả cha và iframe cuối cùng ở cùng origin, quyền DOM khác đi (nếu không có sandbox cản trở).
-2. Thêm `sandbox="allow-scripts"` vào iframe có redirect sang B. Dự kiến `postMessage` từ iframe mang `event.origin === "null"` vì sandbox ép opaque origin; điều kiện kiểm tra origin B trong trang cha phải được thiết kế lại. Không tự động chấp nhận mọi message `"null"`.
-3. Thêm `mode: "same-origin"` vào `fetch("/go-cors")`. Quan sát lỗi khi redirect rời origin.
-4. Thử `redirect: "manual"` rồi xem `response.type` và việc bạn có đọc được `Location` hay không. Đối chiếu hành vi với `redirect: "follow"`.
-5. Sau khi kết thúc, dừng Node bằng **Ctrl+C**. Lab chỉ hoạt động trên máy local và không có thông tin đăng nhập thật.
+1. Change `/go-frame`'s `Location` to `/same-origin-page` and add an HTML page on the port 3000 server. When both parent and final iframe share the same origin, DOM permissions differ (unless restricted by sandboxing).
+2. Add `sandbox="allow-scripts"` to the iframe redirecting to B. Expect `postMessage` from the iframe to carry `event.origin === "null"` because the sandbox forces an opaque origin; the parent page's Origin B check must be redesigned. Do not automatically accept all `"null"` messages.
+3. Add `mode: "same-origin"` to `fetch("/go-cors")`. Observe the error when the redirect leaves the origin.
+4. Try `redirect: "manual"` and inspect `response.type` and whether you can read `Location`. Contrast behavior with `redirect: "follow"`.
+5. When done, stop Node with **Ctrl+C**. The lab runs solely locally and holds no real login credentials.
 
-Đừng giải quyết lỗi CORS trong lab bằng `mode: "no-cors"` nếu mục tiêu là đọc body; kết quả thường là response `opaque` không sử dụng được.
+Do not "solve" CORS errors in the lab using `mode: "no-cors"` if the goal is to read the body; the result is typically an unusable `opaque` response.
 
-## 9. Rủi ro bảo mật khi origin chuyển qua redirect
+## 9. Security Risks When Origin Transitions via Redirect
 
-### 9.1. Open redirect
+### 9.1. Open Redirect
 
-Một endpoint cho phép người dùng quyết định URL đích tùy ý có thể bị lạm dụng:
+An endpoint that lets users specify an arbitrary destination URL can be abused:
 
 ```text
 https://app.example.com/redirect?next=https://attacker.example/phishing
 ```
 
-Nạn nhân nhìn thấy liên kết bắt đầu bằng domain tin cậy, nhưng trình duyệt kết thúc ở trang do kẻ tấn công điều khiển. Open redirect còn nguy hiểm hơn nếu được đưa vào luồng OAuth/OIDC hoặc endpoint nhận/gửi dữ liệu nhạy cảm.
+The victim sees a link starting with a trusted domain, yet the browser ends up on an attacker-controlled page. Open redirects are even more dangerous when introduced into OAuth/OIDC flows or endpoints receiving/sending sensitive data.
 
-Ví dụ thiết kế không an toàn:
+Unsafe design example:
 
 ```javascript
-// Pseudocode server-side, không dùng trong ứng dụng thật.
+// Server-side pseudocode; do not use in a real application.
 const next = new URL(request.url).searchParams.get("next");
 response.writeHead(302, { Location: next });
 response.end();
 ```
 
-Phòng vệ thường dùng:
+Common defenses:
 
-- Tốt nhất: redirect theo **tên route nội bộ** hoặc bảng đích định sẵn, thay vì nhận nguyên URL.
-- Nếu bắt buộc nhận URL, phân tích URL bằng parser chuẩn; chỉ cho phép scheme, host, port, đường dẫn **theo allowlist chính xác**. Chống URL đánh lừa bằng userinfo, ký tự mã hóa, subdomain giả, URL tương đối bất thường và các cách biểu diễn host khác.
-- Không nhúng access token, session token, mật khẩu hoặc bí mật vào URL chuyển hướng. Cần chú ý `Referer` có thể gây lộ thông tin URL tùy policy.
-- Với OAuth/OIDC: kiểm tra `redirect_uri` theo đăng ký chặt chẽ, dùng `state` và PKCE phù hợp, bảo vệ callback khỏi open redirect; xác thực ứng dụng và quyền trên server.
+- Best: redirect by **internal route name** or a predefined destination table rather than accepting raw URLs.
+- If accepting URLs is unavoidable, parse the URL with a standard parser; allow scheme, host, port, and path only **per an exact allowlist**. Guard against URL spoofing via userinfo, encoded characters, fake subdomains, unusual relative URLs, and alternative host representations.
+- Never embed access tokens, session tokens, passwords, or secrets in redirect URLs. Note that `Referer` can leak URL information depending on policy.
+- For OAuth/OIDC: validate `redirect_uri` against strict registration, use `state` and PKCE appropriately, and protect callbacks against open redirects; enforce app authentication and authorization on the server.
 
-Một API trả `302` đến URL không đáng tin không tự động vượt SOP/CORS, nhưng nó có thể khiến request đi đến nơi không mong muốn hoặc đánh lừa người dùng trong navigation. **CORS không là cơ chế chống phishing/open redirect.**
+An API returning `302` to an untrusted URL does not automatically bypass SOP/CORS, yet it can direct requests to unwanted places or deceive users during navigation. **CORS is not an anti-phishing or open-redirect defense.**
 
-### 9.2. Chuyển hướng sang scheme hoặc host yếu hơn
+### 9.2. Redirecting to a Weaker Scheme or Host
 
-`https://app.example.com` redirect sang `http://app.example.com` **đổi origin** vì khác scheme và có nguy cơ gửi dữ liệu qua kết nối không mã hóa nếu request được thực hiện. HSTS, chặn mixed content và các chính sách liên quan có thể ảnh hưởng hành vi trong một số tình huống; không nên trông cậy vào chúng để hợp thức hóa việc chủ động phát redirect HTTPS → HTTP.
+`https://app.example.com` redirecting to `http://app.example.com` **changes the origin** due to differing scheme and risks transmitting data over an unencrypted connection if the request proceeds. HSTS, mixed content blocking, and related policies may influence behavior in some scenarios; do not rely on them to justify actively issuing HTTPS → HTTP redirects.
 
-Nên dùng HTTPS trên tất cả endpoint và kiểm tra đích redirect trước khi gửi response. Không mặc định rằng chuyển từ `https://app.example.com` sang `https://auth.example.net` an toàn chỉ vì cả hai dùng HTTPS: tin cậy đối tác vẫn là vấn đề phân quyền, quản trị và xử lý dữ liệu.
+Use HTTPS on all endpoints and validate redirect targets before sending the response. Do not assume redirecting from `https://app.example.com` to `https://auth.example.net` is safe solely because both use HTTPS: partner trust remains a matter of authorization, governance, and data handling.
 
-### 9.3. CSRF và redirect
+### 9.3. CSRF and Redirects
 
-Một endpoint ở A thực hiện thay đổi trạng thái rồi trả 302 không được xem là an toàn chỉ vì response chuyển sang B. Nếu trình duyệt có thể gửi request đến A cùng cookie phiên, thao tác gây tác dụng phụ có thể đã diễn ra **trước** redirect.
+An endpoint at A that performs a state change and then returns 302 must not be considered safe merely because the response redirects to B. If the browser can send the request to A with session cookies, the side effect may already have occurred **before** the redirect.
 
-Phòng vệ gồm kiểm tra CSRF token hoặc các ràng buộc nguồn phù hợp, cookie `SameSite` theo đặc thù luồng, phân biệt HTTP methods, không thực hiện thao tác thay đổi dữ liệu bằng GET, và kiểm tra xác thực/phân quyền tại thời điểm thao tác. Header `Origin`/`Referer` có giá trị hỗ trợ nhưng cần xử lý các trường hợp thiếu/`null` theo chính sách, không cấp quyền mặc định.
+Defenses include validating CSRF tokens or appropriate origin constraints, `SameSite` cookies tailored to the flow, separating HTTP methods, never performing state-changing operations via GET, and checking authentication/authorization at the moment of the operation. `Origin`/`Referer` headers provide helpful signals, though missing/`null` cases must follow explicit policy rather than defaulting to allow.
 
-### 9.4. XSS và clickjacking
+### 9.4. XSS and Clickjacking
 
-Redirect từ A đến B không làm vô hiệu XSS trong document A trước khi navigation, cũng không bảo vệ tài liệu B khỏi XSS của chính B. Thực thi JavaScript không đáng tin trong ứng dụng chính vẫn là rủi ro lớn: dùng output encoding, DOM API an toàn, CSP và Trusted Types nơi được hỗ trợ. Với nội dung không tin cậy, cân nhắc iframe origin riêng cùng thuộc tính `sandbox`.
+Redirecting from A to B does not neutralize XSS inside Document A before navigation, nor does it protect Document B from B's own XSS. Executing untrusted JavaScript inside the main application remains a major risk: use output encoding, safe DOM APIs, CSP, and Trusted Types where supported. For untrusted content, consider a separate-origin iframe with `sandbox`.
 
-Đối với clickjacking, hãy đặt CSP `frame-ancestors` trên **response của document cần chống bị nhúng**, kể cả URL cuối nhận sau redirect. Header `X-Frame-Options` có thể bổ sung tương thích, nhưng không thay thế chính sách embedding được thiết kế rõ ràng. `frame-src` trên trang cha lại kiểm soát **đích iframe mà cha được nhúng**, là hướng kiểm soát khác.
+For clickjacking, place CSP `frame-ancestors` on the **response of the document needing framing protection**, including the final URL received after redirects. `X-Frame-Options` can supplement compatibility, but does not replace a clearly designed embedding policy. `frame-src` on the parent page controls **which iframe targets the parent may embed**, which is the opposite direction of control.
 
-## 10. Quy trình debug khi gặp vấn đề sau redirect
+## 10. Debugging Workflow for Post-Redirect Issues
 
-Khi biểu hiện là “đăng nhập xong mất cookie”, “Fetch chạy nhưng CORS lỗi” hoặc “iframe trước đây đọc được DOM mà nay không đọc được”, kiểm tra theo thứ tự:
+When symptoms look like "cookies lost after login," "Fetch runs but fails CORS," or "an iframe used to allow DOM reads and now fails," check in order:
 
-1. **Xác định ngữ cảnh:** top-level navigation, iframe, Fetch/XHR, form submit hay tải script? Đừng áp cùng một mô hình quyền cho tất cả.
-2. **Xem từng hop trong Network:** URL, 301/302/303/307/308, `Location`, scheme/host/port, method và body; bật Preserve log nếu navigation xóa log cũ.
-3. **So origin từng hop:** URL khởi đầu, các URL trung gian và URL cuối. Xác định origin nào thuộc **document**, origin nào chỉ là URL request.
-4. **Kiểm tra CORS:** mode, preflight, response header ở đúng endpoint, credentials mode và lỗi trong Console. Không suy “request bị chặn hoàn toàn” chỉ từ lỗi Fetch.
-5. **Kiểm tra cookie:** request nào mang cookie nào, có `Set-Cookie` trên 3xx không, `SameSite/Secure/Domain/Path` và hạn chế cookie của trình duyệt.
-6. **Kiểm tra header và CSP:** `Origin`, `Referer`, redirect destination, `frame-ancestors`, `frame-src`, CSP và policy sandbox; chú ý URL cuối.
-7. **Kiểm tra trên server:** xác thực/phân quyền và CSRF cho request tạo tác dụng phụ **trước cả redirect**, plus log chỉ chứa dữ liệu vận hành cần thiết, không log token bí mật.
+1. **Identify the context:** top-level navigation, iframe, Fetch/XHR, form submission, or script load? Do not apply one privilege model to all of them.
+2. **Inspect every hop in Network:** URLs, 301/302/303/307/308, `Location`, scheme/host/port, method, and body; enable Preserve log if navigation clears prior logs.
+3. **Compare origin at each hop:** starting URL, intermediate URLs, and final URL. Determine which origin belongs to a **document** versus merely a request URL.
+4. **Check CORS:** mode, preflight, response headers on the exact endpoint, credentials mode, and Console errors. Do not conclude "the request was completely blocked" solely from a Fetch error.
+5. **Check cookies:** which request carried which cookies, whether `Set-Cookie` appeared on 3xx, `SameSite/Secure/Domain/Path`, and browser cookie restrictions.
+6. **Check headers and CSP:** `Origin`, `Referer`, redirect destination, `frame-ancestors`, `frame-src`, CSP, and sandbox policies; pay attention to the final URL.
+7. **Check on the server:** authentication/authorization and CSRF for side-effect requests **even before the redirect**, plus logs recording only needed operational data without logging secret tokens.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-**Câu 1.** `https://app.example.com/a` trả `302 Location: /b`. Origin của document cuối có đổi không?  
-**Trả lời:** Không, nếu URL cuối vẫn ở cùng scheme, host, port và không có cơ chế đặc biệt áp origin khác.
+**Question 1.** `https://app.example.com/a` returns `302 Location: /b`. Does the final document's origin change?  
+**Answer:** No, assuming the final URL stays on the same scheme, host, and port and no special mechanism imposes a different origin.
 
-**Câu 2.** Trang A gọi `fetch("/data")`, `/data` chuyển tới `https://api.example.com/me`. API trả 200 nhưng không có header CORS thích hợp. Có thể kết luận request chưa đến API không?  
-**Trả lời:** Không. Request GET đơn giản có thể đã đến API; JS không được đọc phản hồi vì CORS.
+**Question 2.** Page A calls `fetch("/data")`, `/data` redirects to `https://api.example.com/me`. The API returns 200 without appropriate CORS headers. Can we conclude the request never reached the API?  
+**Answer:** No. A simple GET request may already have reached the API; JS is denied response reading due to CORS.
 
-**Câu 3.** Iframe bắt đầu ở URL cùng origin với trang cha rồi redirect đến origin khác. Cha có tiếp tục đọc được DOM iframe chỉ vì `src` ban đầu cùng origin không?  
-**Trả lời:** Không. Quyền truy cập xét document cuối đang hoạt động và các policy liên quan; thuộc tính `src` ban đầu không cấp quyền.
+**Question 3.** An iframe starts at a URL same-origin with the parent page and then redirects to a different origin. Can the parent continue reading the iframe's DOM just because the initial `src` was same-origin?  
+**Answer:** No. Access permissions evaluate the active final document and applicable policies; the initial `src` attribute grants no privileges.
 
-**Câu 4.** Chuyển redirect từ `302` sang `307` có liên quan đến rò rỉ dữ liệu không?  
-**Trả lời:** Có. `307` giữ method và body, do đó redirect tới một origin ngoài ý muốn có thể gửi body đến nơi đó nếu request được theo.
+**Question 4.** Is changing a redirect from `302` to `307` related to data leakage?  
+**Answer:** Yes. `307` preserves method and body, so redirecting to an unintended origin can transmit the body there if the request is followed.
 
-**Câu 5.** Có thể coi `Origin: null` là chứng cứ request đến từ origin đăng nhập đã biết không?  
-**Trả lời:** Không. `null` có nhiều nguyên nhân, gồm một số ngữ cảnh opaque/redirect-tainted; cần kiểm tra theo giao thức bảo mật của ứng dụng.
+**Question 5.** Can `Origin: null` be treated as proof that a request came from a known logged-in origin?  
+**Answer:** No. `null` has multiple causes, including certain opaque/redirect-tainted contexts; verify according to the application's security protocol.
 
-## 11. Ghi nhớ cốt lõi
+## 11. Core Takeaways
 
-**Redirect chuyển đích request hoặc navigation; nó không tùy ý chuyển quyền của đoạn JavaScript hiện tại.** Đối với navigation, origin của document mới gắn với URL cuối theo quy tắc origin tương ứng. Đối với Fetch, JavaScript vẫn thuộc document gọi nó; SOP/CORS giới hạn quyền đọc phản hồi ở origin đích. Cookie, header `Origin`, method và body có quy tắc riêng trong mỗi hop.
+**A redirect changes the target of a request or navigation; it does not arbitrarily transfer the privileges of currently executing JavaScript.** For navigation, the new document's origin binds to the final URL under the corresponding origin rules. For Fetch, JavaScript still belongs to the calling document; SOP/CORS limits response read permissions at the target origin. Cookies, the `Origin` header, HTTP methods, and bodies follow their own rules at each hop.
 
-Thiết kế an toàn cần đồng thời **xác thực và phân quyền trên server**, kiểm soát URL redirect, ngăn CSRF, cô lập nội dung ít tin cậy, và áp CSP/Trusted Types/security headers trên đúng document. Khi chưa chắc hành vi thực tế, hãy xem **toàn bộ chuỗi redirect trong Network**, URL cuối và chính sách của từng ngữ cảnh.
+Secure design requires simultaneously **server-side authentication and authorization**, validating redirect URLs, preventing CSRF, isolating less-trusted content, and applying CSP/Trusted Types/security headers on the proper documents. When unsure of actual behavior, inspect **the entire redirect chain in Network**, the final URL, and each context's policies.
 
-### Tài liệu tra cứu
+### Further Reading
 
 - [MDN — HTTP Redirections](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/Redirections)
 - [MDN — Same-origin policy](https://developer.mozilla.org/en-US/docs/Web/Security/Same-origin_policy)
 - [MDN — Cross-Origin Resource Sharing (CORS)](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/CORS)
 - [Fetch Standard (WHATWG)](https://fetch.spec.whatwg.org/)
 - [MDN — Response.redirected](https://developer.mozilla.org/en-US/docs/Web/API/Response/redirected)
-

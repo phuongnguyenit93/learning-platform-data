@@ -1,701 +1,701 @@
-# Cam kết, tập trung, cởi mở, tôn trọng và can đảm
+# Commitment, Focus, Openness, Respect, and Courage
 
-> **Chương:** Nền tảng Scrum  
-> **Học phần:** **AGILE_DEVELOPMENT** — hiểu giá trị và nguyên tắc Agile để phát triển phần mềm thích ứng qua phản hồi sớm, giao sản phẩm tăng dần và cải tiến liên tục; thực hành user story, backlog, Scrum, Kanban, XP và đo lường dòng công việc khi phù hợp.
+> **Chapter:** Scrum Foundation  
+> **Module:** **AGILE_DEVELOPMENT** — understand Agile values and principles to develop software adaptively through early feedback, incremental delivery, and continuous improvement; practice user stories, backlog management, Scrum, Kanban, XP, and workflow measurement where appropriate.
 
-Một Scrum Team có thể tổ chức đầy đủ Sprint Planning, Daily Scrum, Sprint Review và Sprint Retrospective nhưng vẫn thất bại nếu mọi người che giấu trở ngại, nhận quá nhiều việc để làm hài lòng cấp trên hoặc né thảo luận vấn đề kỹ thuật khó. Ngược lại, một nhóm hiểu mục tiêu, thẳng thắn về rủi ro, tôn trọng chuyên môn và dám điều chỉnh kế hoạch sẽ sử dụng các sự kiện Scrum để **kiểm tra và thích ứng**, thay vì chỉ làm thủ tục.
+A Scrum Team can hold every Sprint Planning, Daily Scrum, Sprint Review, and Sprint Retrospective and still fail if everyone hides impediments, takes on too much work to please managers, or avoids discussing hard technical problems. Conversely, a team that understands its goals, speaks candidly about risks, respects expertise, and dares to adjust plans uses Scrum events to **inspect and adapt**, rather than merely going through motions.
 
-Theo **Scrum Guide 2020**, năm giá trị Scrum (*Scrum Values*) là:
+According to the **2020 Scrum Guide**, the five **Scrum Values** are:
 
-1. **Commitment — Cam kết**
-2. **Focus — Tập trung**
-3. **Openness — Cởi mở**
-4. **Respect — Tôn trọng**
-5. **Courage — Can đảm**
+1. **Commitment**
+2. **Focus**
+3. **Openness**
+4. **Respect**
+5. **Courage**
 
-Đây là các **giá trị định hướng hành vi**, không phải năm vai trò, năm quy trình hoặc năm thước đo hiệu suất. Chúng giúp tạo sự tin cậy để Scrum Team thực hành chủ nghĩa kinh nghiệm (*empiricism*): **minh bạch, kiểm tra, thích ứng**. Bài này giải thích ý nghĩa từng giá trị, cách nhận biết trong quyết định hằng ngày và những hiểu lầm dễ làm Scrum trở thành cơ chế kiểm soát thay vì phối hợp tạo giá trị.
+These are **behavior-guiding values**, not five roles, five processes, or five performance metrics. They build the trust needed for the Scrum Team to practice **empiricism**: **transparency, inspection, adaptation**. This lesson explains the meaning of each value, how to recognize them in daily decisions, and misunderstandings that easily turn Scrum into a control mechanism rather than value-creating collaboration.
 
-## 1. Kết quả học tập
+## 1. Learning Outcomes
 
-Sau khi hoàn thành bài, bạn có thể:
+After completing this lesson, you will be able to:
 
-1. Giải thích đúng năm giá trị Scrum và phân biệt chúng với các nguyên tắc Agile, trụ cột thực nghiệm và trách nhiệm trong Scrum.
-2. Nêu được các hành vi cụ thể thể hiện **cam kết mục tiêu**, **tập trung vào giá trị**, **cởi mở về thực tế**, **tôn trọng năng lực và góc nhìn**, **can đảm xử lý điều khó**.
-3. Vận dụng các giá trị khi lập Sprint Goal, làm rõ backlog, xử lý lỗi, trao đổi với stakeholder và cải tiến quy trình.
-4. Phân tích các xung đột phổ biến: cam kết với linh hoạt, tập trung với sự cố khẩn, cởi mở với bảo mật, tôn trọng với phản biện, can đảm với liều lĩnh.
-5. Đề xuất một cách làm và tín hiệu kiểm chứng giúp nhóm sống với giá trị Scrum thay vì chỉ treo khẩu hiệu.
+1. Accurately explain the five Scrum Values and distinguish them from Agile principles, empirical pillars, and Scrum accountabilities.
+2. Identify concrete behaviors reflecting **commitment to goals**, **focus on value**, **openness about reality**, **respect for capability and perspective**, and **courage to address hard issues**.
+3. Apply the values when crafting Sprint Goals, refining backlogs, handling defects, communicating with stakeholders, and improving processes.
+4. Analyze common tensions: commitment vs. flexibility, focus vs. urgent incidents, openness vs. security, respect vs. critique, and courage vs. recklessness.
+5. Propose practices and verification signals that help a team live the Scrum Values rather than merely hanging posters.
 
-## 2. Năm giá trị không phải năm khẩu hiệu độc lập
+## 2. Five Values Are Not Five Independent Slogans
 
-Scrum Guide 2020 mô tả cách Scrum Team sống với các giá trị theo một logic thống nhất:
+The 2020 Scrum Guide describes how the Scrum Team brings the values to life under a unified logic:
 
-| Giá trị | Cốt lõi | Một hành vi có thể quan sát | Hiểu sai thường gặp |
+| Value | Core Meaning | One Observable Behavior | Common Misconception |
 | --- | --- | --- | --- |
-| **Cam kết** (*Commitment*) | Cùng hướng tới mục tiêu và hỗ trợ nhau để đạt mục tiêu. | Chủ động giúp đồng đội hoàn thành lát cắt phục vụ Sprint Goal. | “Đã nhận story thì phải hoàn tất bất kể dữ liệu mới.” |
-| **Tập trung** (*Focus*) | Dồn sự chú ý vào công việc Sprint để tiến tốt nhất tới mục tiêu. | Hoàn tất việc quan trọng trước khi mở thêm việc ít giá trị. | “Không được điều chỉnh ưu tiên hoặc xử lý sự cố.” |
-| **Cởi mở** (*Openness*) | Trung thực với công việc, rủi ro, khó khăn và điều chưa biết. | Nói sớm rằng tích hợp đối tác chưa hoạt động như dự kiến. | “Phải tiết lộ mọi thông tin cho mọi người, kể cả dữ liệu nhạy cảm.” |
-| **Tôn trọng** (*Respect*) | Coi đồng đội là người có năng lực, độc lập và đáng được lắng nghe. | Phản biện giải pháp dựa trên bằng chứng mà không hạ thấp con người. | “Tôn trọng nghĩa là luôn đồng ý, không được góp ý thẳng.” |
-| **Can đảm** (*Courage*) | Làm điều đúng và đối diện vấn đề khó dù không thoải mái. | Dám nêu nguy cơ mất dữ liệu và không đánh dấu Done khi chưa đạt chuẩn. | “Can đảm nghĩa là nhận hết việc hoặc phát hành liều để kịp lịch.” |
+| **Commitment** | Jointly working toward goals and supporting each other to reach them. | Proactively helping a teammate finish a slice serving the Sprint Goal. | “Once a story is accepted, it must finish regardless of new data.” |
+| **Focus** | Directing attention to Sprint work to make the best progress toward the goal. | Finishing high-value work before starting lower-value items. | “Priorities cannot be adjusted and incidents cannot be handled.” |
+| **Openness** | Being honest about work, risks, difficulties, and unknowns. | Speaking up early when a partner integration does not behave as expected. | “Must disclose all information to everyone, including sensitive data.” |
+| **Respect** | Viewing teammates as capable, independent people worth listening to. | Critiquing solutions with evidence without belittling people. | “Respect means always agreeing and never giving candid feedback.” |
+| **Courage** | Doing the right thing and facing tough problems even when uncomfortable. | Raising a data-loss risk and refusing to mark Done when below standard. | “Courage means taking everything on or shipping recklessly to hit dates.” |
 
-Năm giá trị hỗ trợ nhau:
+The five values reinforce one another:
 
-- **Cam kết** tạo ý thức trách nhiệm chung, còn **tập trung** ngăn trách nhiệm ấy bị phân tán vào quá nhiều việc.
-- **Cởi mở** cung cấp thông tin thật để điều chỉnh, còn **tôn trọng** khiến người có thông tin xấu dám chia sẻ.
-- **Can đảm** giúp nhóm nói ra vấn đề và hành động, ngay cả khi lựa chọn đúng làm kế hoạch kém đẹp trên báo cáo.
+- **Commitment** creates shared responsibility, while **focus** keeps that responsibility from scattering across too many items.
+- **Openness** supplies truthful information for adaptation, while **respect** makes it safe for people with bad news to share it.
+- **Courage** enables the team to surface problems and act, even when the right choice makes the plan look worse on reports.
 
-Không có công thức “điểm cam kết + điểm can đảm = mức độ Scrum”. Điều hữu ích là hỏi: **giá trị nào cần được thể hiện trong quyết định cụ thể này và hành vi nào làm người khác có thể nhận ra?**
+There is no formula such as “commitment score + courage score = Scrum level.” What helps is asking: **which value needs to be expressed in this specific decision, and what behavior makes it visible to others?**
 
-## 3. Cam kết (Commitment): cùng chịu trách nhiệm về mục tiêu
+## 3. Commitment: Sharing Accountability for Goals
 
-### 3.1. Cam kết với điều gì?
+### 3.1. Commitment to What?
 
-Trong Scrum Guide 2020, Scrum Team **cam kết đạt các mục tiêu của mình và hỗ trợ lẫn nhau**. Đây là cam kết về **mục đích và trách nhiệm**, không phải bảo đảm tuyệt đối rằng mọi hạng mục dự báo ở đầu Sprint sẽ luôn hoàn thành đúng như ước lượng ban đầu.
+In the 2020 Scrum Guide, the Scrum Team **commits to achieving its goals and to supporting each other**. This is a commitment to **purpose and accountability**, not an absolute guarantee that every item forecast at Sprint start will finish exactly as initially estimated.
 
-Một nhóm có thể cam kết:
+A team can commit to:
 
-- Hiểu **Product Goal** và xem các ưu tiên có thực sự tiến tới mục tiêu ấy không.
-- Xây dựng **Sprint Goal** rõ để tạo giá trị trong Sprint.
-- Cùng tạo **Increment** đạt Definition of Done, không giấu phần chưa hoàn tất.
-- Nói sớm khi có trở ngại và hỗ trợ đồng đội thay vì chỉ tối ưu phần việc cá nhân.
-- Thực hiện những điều đã thống nhất về phản hồi, chất lượng và cải tiến.
+- Understanding the **Product Goal** and checking whether priorities genuinely advance it.
+- Crafting a clear **Sprint Goal** to create value in the Sprint.
+- Jointly building an **Increment** meeting the Definition of Done without hiding unfinished work.
+- Surfacing impediments early and helping teammates rather than optimizing only individual tasks.
+- Following through on agreements around feedback, quality, and improvement.
 
-**Ví dụ:** Sprint Goal là “khách có thể đặt được một lịch tư vấn hợp lệ và nhìn thấy xác nhận”. Developers đã dự báo hoàn tất ba user story: chọn giờ, xác nhận và thêm lịch sử tìm kiếm. Giữa Sprint, phát hiện hai khách có thể đặt cùng một giờ. Nhóm tập trung xử lý tính đúng đắn và xác nhận, có thể cần thương lượng lại phạm vi với Product Owner và hoãn lịch sử tìm kiếm. Họ vẫn **giữ cam kết với Sprint Goal**, thay vì cố đóng đủ ba story để “đúng kế hoạch”.
+**Example:** The Sprint Goal is “customers can book a valid consultation slot and see confirmation.” Developers forecast completing three user stories: picking a time, confirming, and adding search history. Mid-Sprint, they discover two customers can book the same slot. The team focuses on correctness and confirmation, potentially renegotiating scope with the Product Owner and deferring search history. They still **honor their commitment to the Sprint Goal**, rather than forcing all three stories closed just to “match the plan.”
 
-### 3.2. Ba cam kết gắn với ba artifact Scrum
+### 3.2. Three Commitments Attached to Three Scrum Artifacts
 
-Scrum Guide quy định mỗi artifact có một **commitment** để tăng tính minh bạch và tạo căn cứ kiểm tra:
+The Scrum Guide assigns each artifact a **commitment** to increase transparency and provide a basis for inspection:
 
-| Artifact | Cam kết đi kèm | Vai trò đối với quyết định |
+| Artifact | Associated Commitment | Role in Decision Making |
 | --- | --- | --- |
-| **Product Backlog** | **Product Goal** | Nêu mục tiêu dài hạn mà Scrum Team theo đuổi. |
-| **Sprint Backlog** | **Sprint Goal** | Cung cấp một mục tiêu duy nhất, đủ rõ để Developers điều chỉnh kế hoạch trong Sprint. |
-| **Increment** | **Definition of Done (DoD)** | Nêu trạng thái chất lượng cần đạt để một phần công việc được coi là hoàn thành. |
+| **Product Backlog** | **Product Goal** | States the long-term objective the Scrum Team pursues. |
+| **Sprint Backlog** | **Sprint Goal** | Provides a single objective clear enough for Developers to adapt their plan in-Sprint. |
+| **Increment** | **Definition of Done (DoD)** | States the quality condition required for work to be considered complete. |
 
-Đây là **ba commitment của artifact**, không phải ba “lời hứa giao mọi ticket”. Product Goal, Sprint Goal và DoD giúp nhóm xác định **điều cần giữ vững khi cách thực hiện thay đổi**.
+These are the **three artifact commitments**, not three “promises to deliver every ticket.” The Product Goal, Sprint Goal, and DoD help the team identify **what to hold steady as execution adapts**.
 
-DoD không phải phần tùy ý được cắt giảm khi lịch căng. Nếu công việc chưa đáp ứng DoD, nó **không phải một phần của Increment đã Done**; nhóm phải minh bạch tình trạng thay vì đổi nhãn để trông như đã hoàn tất.
+DoD is not an optional piece to trim when schedules tighten. If work does not meet DoD, it **is not part of a Done Increment**; the team must keep status transparent rather than flipping labels to look finished.
 
-### 3.3. Cam kết có trách nhiệm không phải làm thêm giờ bằng mọi giá
+### 3.3. Responsible Commitment Is Not Overtime at All Costs
 
-Khi nhóm nhận một yêu cầu mới vào giữa Sprint, người lãnh đạo có thể nói: “Các bạn đã cam kết rồi, phải làm cả việc cũ lẫn mới.” Cách nói này dễ biến cam kết thành sức ép cá nhân, gây che giấu rủi ro và tạo nợ kỹ thuật.
+When a team receives a new request mid-Sprint, a manager might say: “You already committed, so you have to do both the old and the new work.” That phrasing turns commitment into personal pressure, hiding risks and creating technical debt.
 
-Hành vi tốt hơn:
+Better behavior:
 
-1. Xác minh yêu cầu mới phục vụ mục tiêu nào và mức khẩn cấp thật sự.
-2. Kiểm tra tác động tới Sprint Goal, năng lực và chất lượng.
-3. Trao đổi với Product Owner về ưu tiên, phạm vi và phương án chia nhỏ.
-4. Nêu việc sẽ bị hoãn hoặc cách dự báo thay đổi.
-5. Tiếp tục hỗ trợ nhau tạo Increment có ích và đạt DoD.
+1. Verify which goal the new request serves and its true urgency.
+2. Check impact on the Sprint Goal, capacity, and quality.
+3. Discuss priority, scope, and slicing options with the Product Owner.
+4. State clearly what will be deferred or how the forecast changes.
+5. Continue supporting one another to create a useful Increment meeting DoD.
 
-Một cam kết đáng tin là **cam kết trung thực và có khả năng điều chỉnh khi học thêm**, không phải hứa kết quả vượt ngoài năng lực kiểm soát.
+A trustworthy commitment is an **honest commitment adaptable as learning grows**, not promising outcomes beyond reasonable control.
 
-### 3.4. Câu hỏi tự kiểm tra về cam kết
+### 3.4. Self-Check Questions on Commitment
 
-- “Nhóm có thể nói gọn Sprint Goal bằng một câu không?”
-- “Khi một story bị chặn, mọi người chỉ nhìn việc của mình hay cùng giúp đạt mục tiêu?”
-- “Có mục chưa đạt DoD nhưng vẫn bị coi là Done để giữ số liệu không?”
-- “Khi thông tin mới xuất hiện, chúng ta chủ động thương lượng hay giấu đi vì sợ bị đánh giá?”
+- “Can the team state the Sprint Goal concisely in one sentence?”
+- “When a story is blocked, does everyone look only at their own tasks or help reach the goal together?”
+- “Are items short of DoD still called Done to preserve metrics?”
+- “When new information surfaces, do we negotiate proactively or hide it out of fear of judgment?”
 
-## 4. Tập trung (Focus): chọn ít việc quan trọng để hoàn tất
+## 4. Focus: Selecting Fewer Important Things to Finish
 
-**Tập trung** là dồn chú ý vào công việc của Sprint nhằm tạo tiến bộ tốt nhất tới Sprint Goal. Nó không chỉ là “không dùng điện thoại trong giờ làm”, mà là khả năng **chọn, hoàn tất và bảo vệ công việc tạo giá trị**, tránh bị chi phối bởi mọi yêu cầu mới nhất.
+**Focus** is directing attention to the work of the Sprint to make the best possible progress toward the Sprint Goal. It is not merely “staying off phones during work hours,” but the discipline to **select, finish, and protect value-creating work** instead of getting pulled by every latest request.
 
-### 4.1. Sprint Goal giúp trả lời “việc nào trước?”
+### 4.1. The Sprint Goal Helps Answer “What Comes First?”
 
-Giả sử trong Sprint có các yêu cầu:
+Suppose a Sprint includes these requests:
 
-1. Sửa logic chống lịch trùng.
-2. Làm rõ màn hình xác nhận.
-3. Thêm tùy chọn đổi màu lịch.
-4. Cập nhật tài liệu không ảnh hưởng lần giao hiện tại.
+1. Fix duplicate-booking prevention logic.
+2. Clarify the confirmation screen.
+3. Add a calendar color-theme option.
+4. Update documentation unrelated to the current delivery.
 
-Nếu Sprint Goal là “người dùng đặt một lịch hợp lệ và hiểu kết quả”, hai việc đầu có quan hệ trực tiếp với mục tiêu. Việc đổi màu có thể chờ trong Product Backlog nếu không có bằng chứng giá trị hoặc nghĩa vụ cấp bách.
+If the Sprint Goal is “users book a valid slot and understand the outcome,” the first two directly serve the goal. Changing calendar colors can wait in the Product Backlog absent value evidence or urgent obligation.
 
-**Sprint Goal không thay thế backlog**: nhóm vẫn cần làm rõ hạng mục, phụ thuộc và cách thực hiện. Nhưng nó cung cấp nguyên tắc để quyết định khi không thể làm hết mọi việc.
+**The Sprint Goal does not replace the backlog**: the team still needs to refine items, dependencies, and execution steps. Yet it provides a principle for deciding when everything cannot be done at once.
 
-### 4.2. Tập trung khác “bận rộn”
+### 4.2. Focus Differs from “Being Busy”
 
-| Tưởng là tập trung | Tập trung vào Sprint Goal |
+| Mistaken for Focus | Focus on the Sprint Goal |
 | --- | --- |
-| Mỗi thành viên luôn có ít nhất ba ticket đang làm. | Hoàn tất hạng mục đang dở, giúp nhau gỡ chặn trước khi mở việc mới. |
-| Chạy theo số ticket đóng hoặc số story point. | Xem người dùng có nhận hành vi hoạt động được không. |
-| Ưu tiên việc dễ để đạt tỷ lệ hoàn tất cao. | Ưu tiên điểm nghẽn quan trọng nhất với Sprint Goal. |
-| Daily Scrum chỉ báo cáo việc cá nhân hôm qua. | Kiểm tra tiến độ tới Sprint Goal và điều chỉnh kế hoạch. |
-| Tất cả yêu cầu gắn “urgent” đều được chen vào ngay. | Kiểm tra mức khẩn cấp theo chính sách và minh bạch đánh đổi. |
+| Every member always has at least three active tickets. | Finishing open items and helping unblock work before starting new items. |
+| Chasing closed ticket count or story points. | Checking whether users receive working behavior. |
+| Picking easy tasks for a high completion percentage. | Prioritizing the bottleneck most critical to the Sprint Goal. |
+| Daily Scrum only reports individual work from yesterday. | Inspecting progress toward the Sprint Goal and adapting the plan. |
+| Every request tagged “urgent” cuts straight in. | Checking urgency by policy and making trade-offs transparent. |
 
-### 4.3. Giảm WIP để tránh phân tán
+### 4.3. Reducing WIP to Prevent Scattering
 
-**Work in progress (WIP)** là số hạng mục đang được thực hiện nhưng chưa hoàn tất. WIP cao có thể làm tăng chuyển ngữ cảnh, hàng đợi review và thời gian chờ. Scrum không quy định một WIP limit cố định, nhưng nhóm có thể mượn thực hành **Kanban** để quản lý dòng công việc:
+**Work in progress (WIP)** is the number of items started but not yet finished. High WIP increases context switching, review queues, and wait times. Scrum does not prescribe a fixed WIP limit, though teams can borrow **Kanban** practices to manage workflow:
 
 ~~~text
-Sẵn sàng -> Đang làm [WIP 3] -> Review [WIP 2] -> Đã đạt DoD
-                         |              |
-                      Bị chặn?     Cần hỗ trợ?
+Ready -> In Progress [WIP 3] -> Review [WIP 2] -> Met DoD
+                        |             |
+                     Blocked?     Need help?
 ~~~
 
-Các giới hạn trong ví dụ chỉ minh họa; nhóm chọn theo bối cảnh và điều chỉnh dựa trên dữ liệu. Nếu Review đã đầy, giúp review và hoàn tất một story có thể tạo giá trị sớm hơn việc bắt đầu thêm hai story mới.
+The limits in the example are only illustrative; teams pick limits based on context and adjust using data. If Review is full, helping review and finish a story can create value sooner than starting two new stories.
 
-### 4.4. Tập trung không phải phớt lờ sự cố
+### 4.4. Focus Does Not Mean Ignoring Incidents
 
-Một sự cố mất dữ liệu hoặc lỗ hổng đang ảnh hưởng người dùng cần xử lý theo quy trình ứng cứu, dù nó không nằm trong Sprint Backlog ban đầu. Nhóm phải **cởi mở về tác động**, cùng Product Owner điều chỉnh ưu tiên và giữ chất lượng. Giá trị tập trung bảo vệ **mục tiêu có ích**, không biện minh cho việc bỏ qua rủi ro nghiêm trọng.
+A data-loss incident or security vulnerability actively affecting users must be handled under incident response procedures, even if not in the initial Sprint Backlog. The team must be **open about the impact**, align priorities with the Product Owner, and preserve quality. Focus protects **useful objectives**, not excuses for ignoring serious risk.
 
-### 4.5. Câu hỏi tự kiểm tra về tập trung
+### 4.5. Self-Check Questions on Focus
 
-- “Chúng ta đang cố hoàn tất điều gì **trước khi** bắt đầu việc tiếp theo?”
-- “Mục đang chặn đường tới Sprint Goal là gì?”
-- “Yêu cầu mới này có đáng đánh đổi việc nào không?”
-- “Có người đang đa nhiệm vì thiếu chính sách ưu tiên hay vì nhu cầu thực sự?”
+- “What are we trying to finish **before** starting the next piece of work?”
+- “What item is currently blocking the path to the Sprint Goal?”
+- “Is this new request worth trading off something else?”
+- “Are people multitasking due to missing priority policies or actual need?”
 
-## 5. Cởi mở (Openness): trình bày đúng thực tế, kể cả khi khó nghe
+## 5. Openness: Presenting Reality Accurately, Even When Uncomfortable
 
-Scrum Team và các bên liên quan cần **cởi mở về công việc và những thách thức**. Điều này giúp thông tin quan trọng xuất hiện sớm để mọi người kiểm tra và thích ứng. Nếu nhóm chỉ đưa tin tốt, Sprint Review thành buổi quảng bá, Daily Scrum thành báo cáo thành tích và rủi ro thực sự chỉ lộ khi đã muộn.
+The Scrum Team and its stakeholders need to be **open about the work and the challenges**. This surfaces critical information early so everyone can inspect and adapt. If a team shares only good news, the Sprint Review turns into marketing, the Daily Scrum becomes a performance report, and real risks appear only when too late.
 
-### 5.1. Cởi mở trong các tình huống cụ thể
+### 5.1. Openness in Specific Situations
 
-| Tình huống | Hành vi cởi mở |
+| Situation | Open Behavior |
 | --- | --- |
-| Ước lượng ban đầu sai | “Việc tích hợp phức tạp hơn dự kiến vì API không hỗ trợ retry. Chúng tôi đang thử hai phương án.” |
-| Story chưa đạt DoD | “Luồng chạy trong môi trường test nhưng chưa có kiểm thử cạnh tranh; chưa thể coi là Done.” |
-| Dữ liệu chưa đủ | “Năm phiên quan sát cho thấy người dùng khó hiểu nút xác nhận; chưa đủ để suy ra tỷ lệ toàn bộ khách hàng.” |
-| Khách hàng phản hồi trái dự kiến | “Bộ lọc mới ít được dùng. Ta cần xem lại giả định giá trị trước khi mở rộng.” |
-| Mục tiêu có nguy cơ không đạt | “Nếu chờ quyền sandbox thêm ba ngày, kế hoạch giao phần tích hợp sẽ bị ảnh hưởng; đây là các lựa chọn.” |
+| Initial estimate was wrong | “Integration is more complex than expected because the API lacks retry support. We're testing two options.” |
+| Story has not met DoD | “The flow runs in test, but lacks concurrency tests; it cannot be marked Done yet.” |
+| Insufficient data | “Five observed sessions show users misread the confirm button; not enough to extrapolate to all customers.” |
+| Customer feedback contradicts expectations | “The new filter sees little use. We need to revisit our value assumption before expanding.” |
+| Goal at risk of slipping | “If sandbox access waits another three days, delivery of integration will be impacted; here are our options.” |
 
-**Cởi mở không có nghĩa luôn biết câu trả lời.** Nói “chúng tôi chưa biết và đây là cách kiểm chứng” thường đáng tin hơn khẳng định chắc chắn khi chưa có bằng chứng.
+**Openness does not mean always knowing the answer.** Saying “we don't know yet, and here is how we'll verify” is usually more trustworthy than asserting certainty without evidence.
 
-### 5.2. Cởi mở giúp ba trụ cột thực nghiệm vận hành
+### 5.2. Openness Enables the Three Empirical Pillars
 
-Scrum dựa trên:
+Scrum relies on:
 
-1. **Minh bạch (Transparency):** Công việc và trạng thái quan trọng phải được nhìn thấy, hiểu thống nhất.
-2. **Kiểm tra (Inspection):** Xem tiến độ và kết quả thực tế để phát hiện sai lệch.
-3. **Thích ứng (Adaptation):** Điều chỉnh hành động hoặc artifact khi có điều mới.
+1. **Transparency:** significant work and status must be visible and consistently understood.
+2. **Inspection:** examining actual progress and outcomes to detect variances.
+3. **Adaptation:** adjusting actions or artifacts when new insights emerge.
 
-Giá trị **cởi mở** làm minh bạch có chất lượng: nó khuyến khích nói ra trở ngại, bằng chứng yếu và những điều chưa chắc chắn. **Tôn trọng** và **can đảm** làm cởi mở an toàn và có tác dụng. Nếu dữ liệu bị che vì sợ trừng phạt, các cuộc họp kiểm tra không thể tạo quyết định đáng tin.
+**Openness** ensures high-quality transparency: it encourages surfacing impediments, weak evidence, and uncertainties. **Respect** and **courage** make openness safe and effective. If data is concealed out of fear of punishment, inspection meetings cannot yield reliable decisions.
 
 ~~~mermaid
 flowchart LR
-    A["Cởi mở về công việc và rủi ro"] --> B["Thông tin minh bạch"]
-    B --> C["Kiểm tra Increment, mục tiêu, dữ liệu"]
-    C --> D["Thích ứng backlog, kế hoạch, thực hành"]
-    D --> E["Giao lát cắt tiếp theo và đo kết quả"]
+    A["Openness about work and risks"] --> B["Transparent information"]
+    B --> C["Inspect Increment, goals, data"]
+    C --> D["Adapt backlog, plan, practices"]
+    D --> E["Deliver next slice and measure outcomes"]
     E --> A
 ~~~
 
-### 5.3. Cởi mở không đồng nghĩa tiết lộ không kiểm soát
+### 5.3. Openness Does Not Mean Uncontrolled Disclosure
 
-Thông tin bảo mật, dữ liệu cá nhân, sự cố an ninh và vấn đề nhân sự có **phạm vi truy cập hợp lệ**. Cởi mở là trình bày trung thực cho **đúng người có trách nhiệm** và theo chính sách. Không được công bố thông tin khách hàng nhạy cảm vào kênh chung để chứng tỏ minh bạch.
+Confidential security details, personal data, security incidents, and personnel matters have **authorized access boundaries**. Openness means truthful reporting to **the right accountable people** and in line with policy. Sensitive customer information must not be posted in public channels to demonstrate transparency.
 
-Một cách nói cân bằng: “Có sự cố ảnh hưởng nhóm khách hàng X; nhóm ứng cứu đã được thông báo, thông tin chi tiết theo quyền truy cập; thời điểm cập nhật trạng thái tiếp theo là …”. Nhóm vẫn cởi mở về tình trạng cần biết mà không làm lộ dữ liệu.
+A balanced statement: “An incident affects customer group X; the response team has been notified, details follow access permissions; next status update at …” The team stays open about needed status without exposing protected data.
 
-### 5.4. Từ phát biểu cảm tính tới bằng chứng
+### 5.4. Moving from Subjective Claims to Evidence
 
-Thay vì “chúng tôi gần xong”, hãy nêu:
+Instead of “we're almost done,” state:
 
-- Đã có hành vi nào chạy được và đạt DoD?
-- Phần nào chưa đạt tiêu chí chấp nhận?
-- Đang phụ thuộc vào ai và có thời hạn nào?
-- Rủi ro quan trọng nhất nếu phát hành là gì?
-- Điều gì cần một thử nghiệm nhỏ trước khi chọn giải pháp?
+- What behavior works and meets DoD?
+- Which acceptance criteria are not yet met?
+- Who are we waiting on and by when?
+- What is the biggest risk if released now?
+- What needs a small experiment before picking a solution?
 
-Không phải lúc nào cũng cần dashboard lớn. Một bảng công việc đáng tin, Sprint Goal rõ và vài tín hiệu kết quả/chất lượng có thể hữu ích hơn báo cáo dài.
+A huge dashboard is not always necessary. A trustworthy work board, clear Sprint Goal, and a few outcome/quality signals can be far more helpful than lengthy reports.
 
-## 6. Tôn trọng (Respect): coi nhau có năng lực, độc lập và đáng lắng nghe
+## 6. Respect: Treating One Another as Capable, Independent Professionals
 
-Scrum Guide nhấn mạnh Scrum Team members **tôn trọng nhau như những người có năng lực và độc lập**, đồng thời được người làm việc cùng tôn trọng như vậy. Điều này bao gồm sự tin tưởng vào chuyên môn, trách nhiệm và khả năng tự quản lý của nhóm, không chỉ thái độ lịch sự khi nói chuyện.
+The Scrum Guide emphasizes that Scrum Team members **respect each other to be capable, independent people**, and are respected as such by the people with whom they work. This includes trusting expertise, accountability, and the team's self-management, not merely polite phrasing.
 
-### 6.1. Tôn trọng biểu hiện ra sao?
+### 6.1. How Does Respect Show Up?
 
-- Lắng nghe người dùng, người hiểu nghiệp vụ, Developers, kiểm thử, bảo mật và vận hành khi quyết định ảnh hưởng phần việc của họ.
-- Phê bình **giải pháp, hành vi hoặc dữ kiện**, không gán nhãn con người “kém”, “chậm”, “không hiểu Agile”.
-- Để người có năng lực quyết định cách thực hiện trong phạm vi trách nhiệm, không kiểm soát vi mô.
-- Công nhận sự khác biệt về kinh nghiệm, múi giờ, ngôn ngữ, khả năng tiếp cận và nhu cầu tập trung.
-- Không dùng retrospective để đổ lỗi hoặc công khai làm bẽ mặt người đã báo cáo lỗi.
-- Xử lý bất đồng bằng câu hỏi, bằng chứng và giới hạn, không bằng vị trí trong tổ chức hoặc giọng nói to nhất.
+- Listening to users, domain specialists, Developers, testers, security, and operations when decisions affect their work.
+- Critiquing **solutions, behaviors, or facts**, rather than labeling people “weak,” “slow,” or “not Agile.”
+- Letting capable people decide how to execute within their accountability instead of micromanaging.
+- Recognizing differences in experience, time zones, language, accessibility, and focus needs.
+- Not using retrospectives to assign blame or publicly embarrass whoever reported a bug.
+- Resolving disagreements through questions, evidence, and constraints rather than hierarchy or the loudest voice.
 
-**Ví dụ:** Một Developer trẻ cảnh báo việc lưu thời gian bằng giờ địa phương có thể gây lỗi đổi lịch khi người dùng ở múi giờ khác. Tôn trọng là yêu cầu người đó giải thích bằng ví dụ, cùng kiểm thử giả định và sửa thiết kế nếu bằng chứng đúng, không gạt đi chỉ vì thâm niên thấp.
+**Example:** A junior Developer warns that storing timestamps in local time could cause booking errors across time zones. Respect means asking them to walk through an example, testing the assumption together, and fixing the design if the evidence holds — not dismissing it due to lower seniority.
 
-### 6.2. Tôn trọng không đồng nghĩa né phản biện
+### 6.2. Respect Does Not Mean Avoiding Critique
 
-Trong review code:
+In a code review:
 
-**Không hiệu quả:** “Cách này dở quá; ai cũng biết không nên viết như vậy.”
+**Ineffective:** “This approach is terrible; everyone knows you shouldn't write it like that.”
 
-**Tốt hơn:** “Khi hai request đến gần nhau, kiểm tra ở giao diện không đủ ngăn tạo trùng. Ta có thể thêm kiểm soát giao dịch phía server và kiểm thử cạnh tranh không?”
+**Better:** “When two requests arrive close together, UI validation isn't enough to prevent duplicates. Can we add server-side transaction handling and concurrency tests?”
 
-Ở cách thứ hai, vấn đề vẫn được nêu **rõ và nghiêm túc**, nhưng người viết code có cơ hội tham gia giải pháp. Tôn trọng làm phản biện kỹ thuật tốt hơn, không khiến tiêu chuẩn thấp đi.
+In the second version, the problem is stated **clearly and seriously**, while giving the author room to collaborate on the fix. Respect improves technical critique rather than lowering standards.
 
-### 6.3. Tôn trọng gắn với ranh giới trách nhiệm Scrum
+### 6.3. Respect Connects to Scrum Accountability Boundaries
 
-Trong Scrum:
+In Scrum:
 
-- **Product Owner** chịu trách nhiệm tối đa hóa giá trị sản phẩm và quản lý hiệu quả Product Backlog.
-- **Developers** chịu trách nhiệm tạo kế hoạch Sprint, thích ứng Sprint Backlog, bảo đảm chất lượng và tạo Increment.
-- **Scrum Master** chịu trách nhiệm về hiệu quả Scrum, giúp nhóm và tổ chức hiểu, vận dụng Scrum.
+- The **Product Owner** is accountable for maximizing product value and effective Product Backlog management.
+- **Developers** are accountable for creating the Sprint plan, adapting the Sprint Backlog, instilling quality, and creating the Increment.
+- The **Scrum Master** is accountable for Scrum effectiveness, helping the team and organization understand and apply Scrum.
 
-Tôn trọng không có nghĩa mọi quyết định phải bỏ phiếu hoặc mọi người có quyền ngang nhau với mọi việc. Tôn trọng là **lắng nghe thông tin từ đúng người, rõ quyền quyết định và không dùng quyền hạn để phủ nhận chuyên môn**.
+Respect does not mean every decision requires a vote or everyone holds equal authority on every matter. Respect means **listening to input from the right people, keeping decision rights clear, and not using authority to override expertise**.
 
-Một Product Owner có thể chọn không ưu tiên một tính năng dù nhiều người thích nó, nhưng cần giải thích dựa trên giá trị và ràng buộc. Developers có thể chọn giải pháp kỹ thuật, nhưng phải công khai rủi ro và tác động tới mục tiêu sản phẩm. Scrum Master hỗ trợ thảo luận, không mặc nhiên có quyền duyệt mọi ticket hay phân công từng người.
+A Product Owner may choose not to prioritize a popular feature, yet should explain why based on value and constraints. Developers may choose technical designs, yet must disclose risks and product-goal impacts. The Scrum Master facilitates discussions rather than holding default approval over every ticket or assigning individual tasks.
 
-### 6.4. An toàn tâm lý và trách nhiệm giải trình có thể song hành
+### 6.4. Psychological Safety and Accountability Can Coexist
 
-Mọi người cần có thể nói “tôi đã gây ra lỗi” hoặc “tôi không biết” mà không bị làm nhục. Đồng thời, nhóm vẫn phải điều tra sự cố, sửa hành vi và cải tiến quy trình. **Không đổ lỗi** không có nghĩa **không xác định nguyên nhân hoặc không có trách nhiệm**.
+Everyone must be able to say “I caused a bug” or “I don't know” without humiliation. At the same time, the team must investigate incidents, fix behavior, and improve processes. **Blamelessness** does not mean **no root-cause analysis or no accountability**.
 
-Trong postmortem, có thể hỏi: “Tại sao hệ thống cho phép lỗi lọt qua? Kiểm thử hoặc cảnh báo nào thiếu? Quyết định nào cần thay đổi?” thay vì chỉ hỏi: “Ai là người cuối cùng chạm vào dòng code này?”
+In a postmortem, ask: “Why did the system allow this bug through? What test or alert was missing? Which decision needs to change?” rather than merely asking: “Who touched this line of code last?”
 
-## 7. Can đảm (Courage): đối diện việc khó và làm điều đúng
+## 7. Courage: Facing Hard Work and Doing the Right Thing
 
-Scrum Guide mô tả can đảm là khả năng làm điều đúng và làm việc với các vấn đề khó. Trong phần mềm, những quyết định quan trọng thường không dễ chịu: nói thẳng rằng dự báo không còn phù hợp, từ chối bỏ kiểm thử, đặt câu hỏi về yêu cầu chưa có bằng chứng hoặc dừng rollout khi dữ liệu người dùng có nguy cơ sai.
+The Scrum Guide describes courage as having the fortitude to do the right thing and work on tough problems. In software, important decisions are often uncomfortable: stating plainly that a forecast no longer holds, refusing to skip tests, questioning an unsubstantiated requirement, or halting a rollout when user data is at risk.
 
-### 7.1. Những hành vi can đảm trong nhóm
+### 7.1. Courageous Behaviors in a Team
 
-| Khi xảy ra | Hành vi can đảm |
+| When This Happens | Courageous Behavior |
 | --- | --- |
-| Sprint Goal có nguy cơ không đạt | Nêu sớm dữ kiện và phương án thương lượng, không che đến Sprint Review. |
-| Product Backlog chứa chức năng ít giá trị | Đề xuất kiểm chứng hoặc hoãn, dù ý tưởng đến từ người có chức vụ cao. |
-| Phát hiện lỗ hổng quyền truy cập | Báo đúng kênh, kích hoạt quy trình xử lý, không giấu để kịp demo. |
-| Mã cũ làm lỗi tái diễn | Đề xuất đầu tư kiểm thử/refactoring với bằng chứng tác động. |
-| Một thành viên ít được lắng nghe | Mời họ trình bày góc nhìn, lên tiếng khi có hành vi thiếu tôn trọng. |
-| Nhóm kiệt sức vì việc khẩn cấp liên tục | Minh bạch WIP và thương lượng năng lực, không coi làm thêm giờ là lời giải mặc định. |
+| Sprint Goal is at risk | Surface facts and negotiation options early, rather than hiding until Sprint Review. |
+| Product Backlog has low-value features | Propose validation or deferral, even when the idea comes from a senior leader. |
+| Access-control vulnerability found | Report via proper channels, trigger response process, do not hide to save a demo. |
+| Legacy code causes recurring defects | Propose investing in tests/refactoring backed by impact evidence. |
+| A quieter member is overlooked | Invite their perspective; speak up against disrespectful behavior. |
+| Team burns out from constant urgent work | Make WIP transparent and negotiate capacity rather than defaulting to overtime. |
 
-### 7.2. Can đảm khác liều lĩnh
+### 7.2. Courage Differs from Recklessness
 
-“Chúng tôi can đảm deploy thẳng lên production dù chưa kiểm thử” **không** phải một ví dụ tích cực. Can đảm cần đi cùng **trách nhiệm và bằng chứng**:
+“We bravely deployed straight to production without testing” is **not** a positive example. Courage must come with **responsibility and evidence**:
 
-1. Nêu rủi ro thực tế.
-2. Đánh giá mức độ ảnh hưởng và khả năng đảo ngược.
-3. Tham vấn người có trách nhiệm: Product Owner, bảo mật, vận hành, chuyên gia nghiệp vụ khi phù hợp.
-4. Chọn lát cắt, kiểm thử và cách phát hành an toàn.
-5. Chịu trách nhiệm theo dõi kết quả, học từ sự cố nếu có.
+1. State the real risk.
+2. Assess impact severity and reversibility.
+3. Consult accountable roles: Product Owner, security, operations, domain specialists as appropriate.
+4. Pick a safe slice, tests, and rollout strategy.
+5. Take responsibility for monitoring outcomes and learning from any incident.
 
-Ví dụ, khi một tính năng đặt lịch có nguy cơ gửi yêu cầu lặp gây trùng lịch, hành động can đảm có thể là **tạm dừng rollout để khắc phục**, dù quyết định ấy gây khó chịu trong cuộc họp công bố.
+For example, when a booking feature risks duplicate appointments on retries, the courageous act may be **pausing the rollout to fix it**, even if that decision feels uncomfortable in a launch meeting.
 
-### 7.3. Nói thật nhưng không công kích
+### 7.3. Speaking Truth Without Attacking
 
-Một mẫu diễn đạt:
+An example phrasing:
 
-> “Tôi thấy trường hợp gửi yêu cầu hai lần có thể tạo hai lịch. Hiện test của chúng ta chưa bao phủ. Nếu phát hành ngay, khách có thể bị đặt trùng. Tôi đề xuất kiểm thử cạnh tranh và dùng rollout giới hạn trước khi mở rộng. Điều này có thể ảnh hưởng mốc, nên ta cần cùng xem lại phạm vi.”
+> “I noticed submitting twice can create two bookings. Our current tests don't cover that. If we ship now, customers could double-book. I propose concurrency tests and a limited rollout before expanding. This may affect our date, so let's review scope together.”
 
-Phát biểu này thể hiện **cởi mở** về thực trạng, **can đảm** nêu rủi ro, **tôn trọng** người nghe, **cam kết** với giá trị sản phẩm và **tập trung** vào vấn đề cốt lõi.
+This statement demonstrates **openness** about current state, **courage** to surface risk, **respect** for listeners, **commitment** to product value, and **focus** on the core issue.
 
-## 8. Năm giá trị cùng hoạt động trong một quyết định
+## 8. Five Values Working Together in One Decision
 
-Giả sử một nhóm có Sprint Goal: “Cho phép khách đặt được một khung giờ hợp lệ và nhận xác nhận rõ”. Giữa Sprint, phát hiện API đối tác trả trạng thái không xác định khi timeout, có nguy cơ tạo hai lịch nếu khách thử lại.
+Suppose a team has the Sprint Goal: “Enable customers to book one valid slot and receive a clear confirmation.” Mid-Sprint, they find a partner API returns an unknown status on timeout, risking double bookings if customers retry.
 
-| Giá trị | Điều Scrum Team nên làm trong tình huống |
+| Value | What the Scrum Team Should Do |
 | --- | --- |
-| **Cam kết** | Giữ mục tiêu tạo lịch hợp lệ và hỗ trợ nhau để giải quyết vấn đề trước khi đánh dấu Done. |
-| **Tập trung** | Dành năng lực cho tính đúng đắn và trạng thái xác nhận; hoãn bộ lọc trang trí nếu không phục vụ Sprint Goal. |
-| **Cởi mở** | Nói rõ kết quả thử nghiệm, rủi ro chưa biết và ảnh hưởng tới dự báo Sprint. |
-| **Tôn trọng** | Lắng nghe ý kiến từ Developers, người hiểu nghiệp vụ, QA và vận hành; không gạt cảnh báo vì cấp bậc. |
-| **Can đảm** | Dám đề xuất thay phương án hoặc lùi phát hành phần rủi ro, không hạ DoD để làm đẹp báo cáo. |
+| **Commitment** | Keep the goal of valid bookings and help each other solve the problem before marking Done. |
+| **Focus** | Dedicate capacity to correctness and confirmation state; defer decorative filters not serving the Sprint Goal. |
+| **Openness** | Clearly communicate test results, unknowns, and impact on the Sprint forecast. |
+| **Respect** | Listen to Developers, business specialists, QA, and operations; do not dismiss warnings due to rank. |
+| **Courage** | Propose changing the approach or delaying risky scope; do not weaken DoD to look good on reports. |
 
-**Kết quả mong muốn:** Một quyết định rõ về chống retry trùng, cập nhật backlog và kiểm thử; người dùng nhận hành vi đáng tin cậy. Kết quả có thể không giống danh sách ban đầu, nhưng vẫn phục vụ giá trị và chất lượng của Sprint Goal.
+**Desired outcome:** a clear decision on retry deduplication, updated backlog, and tests; users get reliable behavior. The output may differ from the original list, yet still serves the value and quality of the Sprint Goal.
 
-### 8.1. Luồng tương tác giá trị – thông tin – quyết định
+### 8.1. Value – Information – Decision Flow
 
 ~~~mermaid
 flowchart TD
-    A["Cam kết với Product Goal và Sprint Goal"] --> B["Tập trung vào lát cắt quan trọng"]
-    B --> C["Giao Increment và kiểm tra thực tế"]
-    C --> D["Cởi mở về kết quả, sai lệch và trở ngại"]
-    D --> E["Tôn trọng góc nhìn và trách nhiệm"]
-    E --> F["Can đảm đưa ra quyết định khó"]
-    F --> G["Thích ứng backlog, kế hoạch và cách làm"]
+    A["Commitment to Product Goal and Sprint Goal"] --> B["Focus on the critical slice"]
+    B --> C["Deliver Increment and inspect reality"]
+    C --> D["Openness about outcomes, variances, and impediments"]
+    D --> E["Respect perspectives and accountabilities"]
+    E --> F["Courage to make tough decisions"]
+    F --> G["Adapt backlog, plan, and practices"]
     G --> B
 ~~~
 
-Sơ đồ chỉ minh họa mối quan hệ; trong thực tế năm giá trị không diễn ra theo một thứ tự cố định. Chúng phải hiện diện xuyên suốt khi nhóm phối hợp.
+The diagram only illustrates relationships; in reality, the five values do not occur in a fixed sequence. They must be present continuously as the team collaborates.
 
-## 9. Gắn năm giá trị với các sự kiện Scrum
+## 9. Connecting the Five Values to Scrum Events
 
-Các sự kiện Scrum tạo những **cơ hội định kỳ để minh bạch, kiểm tra và thích ứng**. Giá trị Scrum quyết định chất lượng của cách tham gia, không đơn giản là có mặt đầy đủ.
+Scrum events create **regular opportunities for transparency, inspection, and adaptation**. The Scrum Values determine the quality of participation, not merely attendance.
 
-| Sự kiện | Giá trị được thể hiện | Ví dụ hành vi |
+| Event | Values Expressed | Example Behaviors |
 | --- | --- | --- |
-| **Sprint Planning** | Cam kết, tập trung, cởi mở, tôn trọng, can đảm | Cùng tạo Sprint Goal có ý nghĩa; nêu năng lực, rủi ro và phụ thuộc; không hứa vượt khả năng chỉ để làm hài lòng. |
-| **Daily Scrum** | Tập trung, cởi mở, cam kết | Developers kiểm tra tiến độ tới Sprint Goal, nhận ra điểm chặn và điều chỉnh kế hoạch. |
-| **Sprint Review** | Cởi mở, tôn trọng, can đảm, tập trung | Xem Increment thực tế; lắng nghe stakeholder, kể cả phản hồi trái kỳ vọng; cập nhật hướng sản phẩm. |
-| **Sprint Retrospective** | Cởi mở, tôn trọng, can đảm, cam kết | Nhìn thẳng trở ngại hệ thống, tránh đổ lỗi và chọn cải tiến có thể kiểm chứng. |
-| **Sprint** | Cả năm giá trị | Giữ mục tiêu và chất lượng trong khi linh hoạt với cách thực hiện, phản hồi và rủi ro phát sinh. |
+| **Sprint Planning** | Commitment, focus, openness, respect, courage | Jointly craft a meaningful Sprint Goal; share capacity, risks, and dependencies; do not overpromise just to please. |
+| **Daily Scrum** | Focus, openness, commitment | Developers inspect progress toward Sprint Goal, surface blockers, and adapt the plan. |
+| **Sprint Review** | Openness, respect, courage, focus | Inspect actual Increment; listen to stakeholders including unexpected feedback; adjust product direction. |
+| **Sprint Retrospective** | Openness, respect, courage, commitment | Face systemic impediments candidly, avoid blame, and pick verifiable improvements. |
+| **Sprint** | All five values | Uphold goal and quality while staying flexible on execution, feedback, and emerging risks. |
 
-### 9.1. Sprint Planning: đừng nhầm sự đồng ý với cam kết thật
+### 9.1. Sprint Planning: Do Not Confuse Silence with True Commitment
 
-Một Sprint Planning có thể kết thúc với danh sách 20 story, mọi người đều im lặng. Nếu nhóm chưa xét năng lực và phụ thuộc, đó không phải dấu hiệu cam kết mạnh.
+A Sprint Planning can end with a list of 20 stories while everyone stays silent. If the team has not examined capacity and dependencies, that is not a sign of strong commitment.
 
-Thay vào đó, Scrum Team cần:
+Instead, the Scrum Team needs to:
 
-1. Hiểu **vì sao Sprint có giá trị** và tạo Sprint Goal.
-2. Xem hạng mục nào có khả năng phục vụ mục tiêu với năng lực hiện tại.
-3. Để Developers xác định phương án thực hiện và kiểm tra phụ thuộc.
-4. Nêu các giả định và điều kiện có thể khiến phạm vi cần điều chỉnh.
+1. Understand **why the Sprint is valuable** and create a Sprint Goal.
+2. See which items can serve the goal within current capacity.
+3. Let Developers define execution approaches and check dependencies.
+4. State assumptions and conditions that could require adjusting scope.
 
-Scrum Guide gọi Sprint Goal là mục tiêu duy nhất của Sprint. Nó cung cấp linh hoạt về cách đạt mục tiêu trong khi làm rõ trách nhiệm chung.
+The Scrum Guide calls the Sprint Goal the single objective of the Sprint. It provides flexibility on how to achieve the goal while clarifying shared accountability.
 
-### 9.2. Daily Scrum: không phải buổi kiểm điểm cá nhân
+### 9.2. Daily Scrum: Not an Individual Audit
 
-Daily Scrum là sự kiện **15 phút dành cho Developers** để kiểm tra tiến độ hướng tới Sprint Goal và điều chỉnh Sprint Backlog khi cần. Nó không bắt buộc dùng đúng ba câu “Hôm qua làm gì? Hôm nay làm gì? Bị cản trở gì?”.
+The Daily Scrum is a **15-minute event for the Developers** to inspect progress toward the Sprint Goal and adapt the Sprint Backlog as needed. It is not mandatory to use the exact three questions “What did I do yesterday? What will I do today? What's blocking me?”.
 
-Ví dụ một Daily Scrum tập trung:
+Example of a focused Daily Scrum:
 
 ~~~text
-Developer A: Sprint Goal cần luồng đặt lịch hợp lệ. Test gửi lặp còn thất bại.
-Developer B: Tôi có thể review logic giao dịch ngay sáng nay.
-Developer C: API sandbox đang trả timeout không nhất quán; tôi sẽ lưu bằng chứng.
-Nhóm:        Chưa bắt đầu bộ lọc mới; ưu tiên hoàn tất bảo vệ chống trùng.
-             Nếu phụ thuộc vẫn chặn, ta sẽ trao đổi với Product Owner.
+Developer A: Sprint Goal needs a valid booking flow. Retry tests still fail.
+Developer B: I can review the transaction logic right away this morning.
+Developer C: Sandbox API returns inconsistent timeouts; I'll capture evidence.
+Team:        Hold off on the new filter; prioritize finishing duplicate protection.
+             If the dependency stays blocked, we'll talk with the Product Owner.
 ~~~
 
-Mục đích không phải mỗi người chứng minh mình “đã làm đủ việc”, mà là **cùng hiểu cách tiến tới Sprint Goal**.
+The purpose is not for each person to prove they “worked hard enough,” but to **align on how to advance toward the Sprint Goal**.
 
-### 9.3. Sprint Review: cởi mở với kết quả và thị trường
+### 9.3. Sprint Review: Openness to Outcomes and Market Reality
 
-Stakeholder nói “tính năng có vẻ đúng yêu cầu nhưng khách vẫn bỏ dở” là thông tin quan trọng. Nhóm cần xem phần mềm chạy được, dữ liệu có sẵn, giả định và lựa chọn tiếp theo; không cố bảo vệ kế hoạch bằng cách giải thích rằng “ticket đã đóng đủ”.
+A stakeholder saying “the feature matches specs yet customers still drop off” is vital information. The team must examine working software, available data, assumptions, and next options — not defend the plan by explaining that “all tickets were closed.”
 
-Sprint Review không chỉ là demo hay buổi xin phê duyệt. Đó là một phiên làm việc để xem kết quả Sprint và hoàn cảnh mới rồi quyết định sự thích ứng của sản phẩm.
+The Sprint Review is not just a demo or approval gate. It is a working session to inspect Sprint outcomes and new circumstances, then decide product adaptations.
 
-### 9.4. Sprint Retrospective: cải tiến có trách nhiệm
+### 9.4. Sprint Retrospective: Responsible Improvement
 
-Khi nhiều story chờ review, một cuộc retrospective tốt giúp nhóm hỏi “điều gì trong cách làm tạo điểm chờ?” thay vì “ai review chậm nhất?”. Nhóm có thể thử giới hạn WIP hoặc quy ước hỗ trợ review trong hai tuần, rồi kiểm tra cycle time, lỗi và trải nghiệm làm việc.
+When many stories wait in review, a good retrospective asks “what in our workflow creates a wait queue?” rather than “who reviews slowest?”. The team might try WIP limits or review-support norms for two weeks, then inspect cycle time, defects, and working experience.
 
-**Cởi mở** giúp nêu vấn đề; **tôn trọng** tránh đổ lỗi; **can đảm** làm điều khó; **cam kết** khiến cải tiến được thực hiện; **tập trung** giúp chọn một hoặc hai thay đổi quan trọng thay vì danh sách 20 việc không ai theo đuổi.
+**Openness** brings up issues; **respect** avoids blame; **courage** tackles hard steps; **commitment** sees improvements through; **focus** chooses one or two key changes instead of a list of 20 items nobody follows.
 
-## 10. Gắn năm giá trị với trách nhiệm và artifact
+## 10. Connecting the Five Values to Accountabilities and Artifacts
 
 ### 10.1. Product Owner
 
-Product Owner chịu trách nhiệm tối đa hóa giá trị sản phẩm và quản lý hiệu quả Product Backlog. Những hành vi thể hiện giá trị:
+The Product Owner is accountable for maximizing product value and effective Product Backlog management. Behaviors demonstrating the values:
 
-- **Cam kết:** Làm rõ Product Goal, đặt ưu tiên theo giá trị thay vì chiều theo mọi yêu cầu.
-- **Tập trung:** Bảo vệ mục tiêu sản phẩm và Sprint Goal khỏi việc chen quá nhiều công việc ít giá trị.
-- **Cởi mở:** Nói rõ bằng chứng nào đang yếu, lý do ưu tiên, thay đổi kỳ vọng của stakeholder.
-- **Tôn trọng:** Lắng nghe chuyên môn kỹ thuật, kiểm thử, vận hành và nhu cầu người dùng.
-- **Can đảm:** Dám hoãn hoặc loại bỏ tính năng ít giá trị; thương lượng phạm vi khi thực tế thay đổi.
+- **Commitment:** clarify the Product Goal; prioritize by value rather than accommodating every request.
+- **Focus:** protect product and Sprint goals from excessive low-value interruptions.
+- **Openness:** communicate clearly where evidence is weak, priority rationale, and shifting stakeholder expectations.
+- **Respect:** listen to engineering, testing, operational expertise, and user needs.
+- **Courage:** defer or drop low-value features; renegotiate scope when reality shifts.
 
-Product Owner là **một người**, không phải một ủy ban. Có thể ủy quyền việc thực hiện quản lý backlog, nhưng Product Owner vẫn chịu trách nhiệm về hiệu quả của nó theo Scrum Guide.
+The Product Owner is **one person**, not a committee. Management work may be delegated, yet the Product Owner remains accountable for its effectiveness under the Scrum Guide.
 
 ### 10.2. Developers
 
-Developers chịu trách nhiệm tạo kế hoạch Sprint, duy trì chất lượng bằng DoD, điều chỉnh kế hoạch hằng ngày và tạo Increment có giá trị:
+Developers are accountable for creating the Sprint plan, maintaining quality via DoD, adapting plans daily, and creating valuable Increments:
 
-- Cam kết với Sprint Goal và kết quả chung.
-- Tập trung hoàn tất hành vi có ích, hạn chế WIP.
-- Cởi mở khi ước lượng sai, kiểm thử thất bại hoặc phụ thuộc trễ.
-- Tôn trọng chuyên môn và chia sẻ việc review, kiểm thử.
-- Can đảm từ chối gọi Done khi chưa đạt DoD và đề xuất cải tiến kỹ thuật thiết yếu.
+- Committed to the Sprint Goal and shared outcome.
+- Focused on completing useful behavior and limiting WIP.
+- Open when estimates miss, tests fail, or dependencies slip.
+- Respectful of expertise and willing to share reviews and testing.
+- Courageous in refusing to call Done below DoD and proposing vital technical improvements.
 
-Developers là trách nhiệm trong Scrum, **không chỉ gồm người viết code**; những người tạo Increment với các kỹ năng cần thiết cùng chia sẻ trách nhiệm này.
+Developers is a Scrum accountability, **not limited to coders**; everyone with the skills needed to create the Increment shares this accountability.
 
 ### 10.3. Scrum Master
 
-Scrum Master chịu trách nhiệm về hiệu quả Scrum, giúp Scrum Team và tổ chức hiểu, áp dụng Scrum. Tùy bối cảnh, Scrum Master có thể **coaching, hướng dẫn hoặc hỗ trợ thảo luận**, giúp gỡ trở ngại và cải tiến cộng tác.
+The Scrum Master is accountable for Scrum effectiveness, helping the Scrum Team and organization understand and apply Scrum. Depending on context, the Scrum Master may **coach, teach, or facilitate**, helping remove impediments and improve collaboration:
 
-- Không dùng Daily Scrum để buộc thành viên báo cáo cho mình.
-- Không mặc nhiên phân công từng ticket hoặc phê duyệt mọi quyết định kỹ thuật.
-- Tạo điều kiện để những khó khăn thực sự được nêu ra và giải quyết.
-- Giúp nhóm hiểu các giá trị Scrum bằng hành vi hằng ngày, không chỉ bằng poster.
+- Do not use the Daily Scrum to force members to report status to the SM.
+- Do not by default assign individual tickets or approve every technical decision.
+- Create conditions for real difficulties to surface and be resolved.
+- Help the team live the Scrum Values through daily behavior, not just posters.
 
-### 10.4. Artifacts tạo cơ sở cho giá trị
+### 10.4. Artifacts Provide a Basis for the Values
 
-| Artifact + commitment | Cam kết/tập trung | Cởi mở/tôn trọng/can đảm |
+| Artifact + Commitment | Commitment / Focus | Openness / Respect / Courage |
 | --- | --- | --- |
-| **Product Backlog + Product Goal** | Biết vì sao ưu tiên công việc. | Chia sẻ thứ tự, rủi ro và giả định; lắng nghe phản hồi. |
-| **Sprint Backlog + Sprint Goal** | Biết mục tiêu Sprint và kế hoạch Developers đang điều chỉnh. | Cho thấy trở ngại thực và thương lượng phạm vi minh bạch. |
-| **Increment + Definition of Done** | Tạo phần mềm thực sự hoàn tất và kiểm chứng được. | Nói thật về chất lượng, không “lách DoD”, dám sửa lỗi quan trọng. |
+| **Product Backlog + Product Goal** | Clarify why work is prioritized. | Share order, risks, and assumptions; listen to feedback. |
+| **Sprint Backlog + Sprint Goal** | Clarify Sprint goal and plan Developers adapt. | Expose true impediments and renegotiate scope transparently. |
+| **Increment + Definition of Done** | Build genuinely complete, verifiable software. | Speak honestly about quality, do not bypass DoD, fix critical bugs. |
 
-## 11. Tình huống xuyên suốt: Sprint phát triển ứng dụng đặt lịch
+## 11. End-to-End Scenario: A Sprint Building a Booking App
 
-Giả sử Scrum Team gồm Product Owner, Scrum Master và Developers đang xây tính năng đặt lịch tư vấn. Các sự kiện, con số và tình huống dưới đây chỉ dùng để **minh họa**, không phải dữ liệu từ dự án thật.
+Suppose a Scrum Team consisting of a Product Owner, Scrum Master, and Developers is building a consultation booking feature. All events, numbers, and situations below are **illustrative only**, not data from a real project.
 
-### 11.1. Đầu Sprint: chọn mục tiêu có thể kiểm chứng
+### 11.1. Start of Sprint: Picking a Verifiable Goal
 
-Product Owner đưa ra hai nhóm yêu cầu: người dùng phải đặt được giờ hợp lệ và đội kinh doanh muốn có bộ lọc nhiều màu để trình diễn.
+The Product Owner presents two groups of requests: users must be able to book a valid time, while sales wants a multi-color filter for showcases.
 
-Sau khi xem dữ liệu các phiên thử, Scrum Team chọn:
+After reviewing trial session data, the Scrum Team selects:
 
-> **Sprint Goal:** “Khách có thể chọn một giờ còn trống, gửi yêu cầu đặt lịch và nhận kết quả rõ ràng mà không tạo lịch trùng.”
+> **Sprint Goal:** “Customers can pick an open slot, submit a booking request, and receive a clear outcome without creating duplicate bookings.”
 
-Developers xây kế hoạch với lát cắt UI–API–database, kiểm thử tích hợp và các trường hợp gửi lại. Bộ lọc màu chưa đủ bằng chứng giá trị nên được để lại trong Product Backlog.
+Developers build a plan with a UI–API–database slice, integration tests, and duplicate-submission scenarios. The color filter lacks sufficient value evidence and stays in the Product Backlog.
 
-**Giá trị thể hiện:** Cam kết với mục tiêu chung, tập trung vào hành vi người dùng, cởi mở về năng lực và tôn trọng các ý kiến kỹ thuật.
+**Values shown:** commitment to a shared goal, focus on user behavior, openness about capacity, and respect for technical input.
 
-### 11.2. Giữa Sprint: rủi ro mới xuất hiện
+### 11.2. Mid-Sprint: New Risk Emerges
 
-Một Developer phát hiện endpoint có thể nhận hai yêu cầu gần như đồng thời và lưu hai lịch, dù giao diện đã vô hiệu hóa nút sau lần bấm đầu.
+A Developer discovers the endpoint can accept two near-simultaneous requests and save two bookings, even though the UI disables the button after the first click.
 
-Trong Daily Scrum, Developers trao đổi:
+In the Daily Scrum, Developers discuss:
 
 ~~~text
-Developer A: Tính năng trông đúng trong demo nhưng chưa an toàn khi gửi lặp.
-Developer B: Tôi có thể giúp viết kiểm thử cạnh tranh và kiểm tra transaction.
-Developer C: Tôi sẽ thu thập kết quả thử timeout và đề xuất phương án xử lý.
-Nhóm:        Trước mắt tập trung chống trùng; trao đổi với Product Owner nếu
-             cần thương lượng phạm vi để giữ Sprint Goal và chất lượng.
+Developer A: The feature looks fine in a demo, but isn't safe on retries.
+Developer B: I can help write concurrency tests and check transactions.
+Developer C: I'll gather timeout test results and propose handling options.
+Team:        Focus on deduplication now; talk with the Product Owner if
+             scope negotiation is needed to protect the Sprint Goal and quality.
 ~~~
 
-Sau Daily Scrum, Developers có thể trao đổi với Product Owner về tác động phạm vi; Scrum Master hỗ trợ tháo trở ngại môi trường và phối hợp khi cần. Điều này giữ Daily Scrum đúng mục đích là sự kiện dành cho Developers kiểm tra tiến độ tới Sprint Goal.
+After the Daily Scrum, Developers talk with the Product Owner about scope impact; the Scrum Master helps clear environment impediments and coordinate where needed. This keeps the Daily Scrum focused on its purpose as a Developers' event inspecting progress toward the Sprint Goal.
 
-Đây là một chuỗi hành vi hội tụ năm giá trị: **can đảm** nêu lỗi khó, **cởi mở** về trạng thái thực, **tôn trọng** lời cảnh báo, **tập trung** vào mục tiêu và **cam kết** hỗ trợ nhau hoàn tất chức năng đúng.
+This is a sequence uniting all five values: **courage** to surface a hard defect, **openness** about true state, **respect** for the warning, **focus** on the goal, and **commitment** to helping one another finish the feature properly.
 
-### 11.3. Trước khi phát hành: quyết định khó
+### 11.3. Before Release: A Tough Decision
 
-Lần thử đầu cho thấy lịch trùng đã được ngăn trong các tình huống kiểm thử, nhưng khi mạng timeout vẫn có lúc không biết yêu cầu trước đã hoàn tất hay chưa.
+Initial checks show duplicate bookings are prevented under tested cases, yet when network timeouts occur, it is sometimes unclear whether the previous request completed.
 
-Nhóm có ít nhất ba phương án:
+The team sees at least three options:
 
-| Phương án | Lợi ích | Rủi ro/đánh đổi |
+| Option | Benefit | Risk / Trade-off |
 | --- | --- | --- |
-| Phát hành rộng ngay | Có tính năng trước mốc quảng bá. | Người dùng có thể gặp kết quả không xác định; chất lượng chưa đủ. |
-| Giới hạn phát hành ở luồng đã chứng minh an toàn | Thu nhận phản hồi sớm trên phạm vi kiểm soát. | Phạm vi người dùng và chức năng nhỏ hơn dự kiến. |
-| Hoãn phần rủi ro, làm rõ thiết kế timeout và kiểm thử tiếp | Bảo vệ tính đúng đắn, giảm lỗi nghiêm trọng. | Cần truyền đạt thay đổi dự báo và điều chỉnh kế hoạch. |
+| Release broadly now | Feature available before promotional milestone. | Users may see indeterminate outcomes; quality insufficient. |
+| Limit release to flows proven safe | Gather early feedback within controlled scope. | User and feature scope smaller than planned. |
+| Defer risky part, clarify timeout design, test further | Protects correctness, reduces severe defects. | Must communicate forecast change and adapt plan. |
 
-Nếu phần timeout có nguy cơ tạo dữ liệu sai, nhóm không nên coi “can đảm” là chọn phương án phát hành rộng. Cần xác minh tiêu chuẩn chất lượng, mức ảnh hưởng và chính sách phát hành. **Cởi mở về rủi ro và can đảm bảo vệ người dùng** có thể dẫn tới chọn phương án thứ hai hoặc thứ ba.
+If the timeout path risks corrupt data, the team must not treat “courage” as choosing broad release. Quality standards, blast radius, and release policy must be checked. **Openness about risk and courage to protect users** can lead to choosing the second or third option.
 
-### 11.4. Sprint Review: kiểm tra giá trị chứ không bảo vệ thành tích
+### 11.4. Sprint Review: Inspecting Value Rather Than Defending Output
 
-Nhóm trình bày Increment thực sự đạt DoD. Stakeholder nhận xét người dùng vẫn chưa hiểu khi nào lịch được xác nhận. Product Owner cùng nhóm xem phản hồi và cập nhật Product Backlog.
+The team demonstrates the Increment that truly meets DoD. Stakeholders observe that users still struggle to understand when a booking is confirmed. The Product Owner and team review feedback and update the Product Backlog.
 
-Giả sử số liệu minh họa:
+Hypothetical metrics:
 
-| Chỉ số | Trước cải tiến | Sau lần thử giới hạn |
+| Metric | Before Improvement | After Limited Trial |
 | --- | ---: | ---: |
-| Tỷ lệ hoàn tất luồng đặt lịch hợp lệ | 47% | 54% |
-| Tỷ lệ yêu cầu tạo lịch báo lỗi | 2,3% | 1,5% |
+| Valid booking completion rate | 47% | 54% |
+| Booking error rate | 2.3% | 1.5% |
 
-Các con số **giả định**, không tự chứng minh nguyên nhân cải thiện. Nhóm phải xem mẫu, cách đo, nguồn người dùng và lỗi còn tồn tại. Cởi mở với giới hạn của bằng chứng là một phần của việc học đúng.
+These figures are **hypothetical** and do not alone prove the cause of improvement. The team must check sample size, measurement, user source, and remaining bugs. Openness about the limits of evidence is part of sound learning.
 
-### 11.5. Retrospective: cải tiến công việc chung
+### 11.5. Retrospective: Improving Joint Work
 
-Nhóm thấy những lỗi cạnh tranh đồng thời thường chỉ được kiểm thử sát ngày giao. Thay vì quy lỗi cho một người, họ chọn hành động:
+The team notes that concurrency defects were only tested right before delivery. Instead of blaming one person, they select actions:
 
-- Bổ sung ví dụ chấp nhận về gửi lặp khi refinement các luồng giao dịch.
-- Dùng kiểm thử tích hợp/CI để phát hiện trường hợp quan trọng sớm hơn.
-- Ưu tiên review những story gần Done trước khi mở thêm việc.
-- Kiểm tra lại sau Sprint tiếp theo bằng lỗi hồi quy và thời gian chờ review.
+- Add retry acceptance examples during refinement for transactional flows.
+- Use integration/CI tests to catch critical scenarios earlier.
+- Prioritize reviewing stories close to Done before pulling new work.
+- Re-check next Sprint using regression defects and review wait time.
 
-Kế hoạch cải tiến này thể hiện **cam kết làm tốt hơn**, **tập trung vào nguyên nhân chính**, **cởi mở về thiếu sót**, **tôn trọng đồng đội**, **can đảm thay đổi thói quen đã quen dùng**.
+This improvement plan reflects **commitment to doing better**, **focus on root causes**, **openness about shortcomings**, **respect for teammates**, and **courage to change familiar habits**.
 
-## 12. Xử lý những cặp giá trị tưởng chừng mâu thuẫn
+## 12. Handling Pairs of Values That Seem to Conflict
 
-### 12.1. Cam kết và thích ứng
+### 12.1. Commitment and Adaptation
 
-**Ngộ nhận:** “Đã cam kết thì không được đổi kế hoạch.”
+**Misconception:** “Once committed, the plan cannot change.”
 
-**Cách xử lý:** Cam kết với mục tiêu và chất lượng; điều chỉnh phạm vi hoặc cách làm khi có bằng chứng mới. Theo Scrum Guide, trong Sprint không có thay đổi gây nguy hiểm cho Sprint Goal, chất lượng không suy giảm, Product Backlog có thể được làm rõ và phạm vi có thể được thương lượng với Product Owner. Chỉ **Product Owner** có quyền hủy Sprint nếu Sprint Goal trở nên lỗi thời.
+**How to handle:** Commit to goals and quality; adapt scope or approach when new evidence arrives. Per the Scrum Guide, during a Sprint no changes are made that endanger the Sprint Goal, quality does not decrease, the Product Backlog is refined, and scope may be clarified and renegotiated with the Product Owner. Only the **Product Owner** has the authority to cancel a Sprint if the Sprint Goal becomes obsolete.
 
-### 12.2. Tập trung và phản ứng với sự cố
+### 12.2. Focus and Responding to Incidents
 
-**Ngộ nhận:** “Tập trung nghĩa là không nhận bất kỳ việc gì ngoài Sprint Backlog.”
+**Misconception:** “Focus means accepting nothing outside the Sprint Backlog.”
 
-**Cách xử lý:** Xác định mức khẩn cấp. Với sự cố nghiêm trọng cần ứng cứu theo quy trình và quyền hạn; công khai ảnh hưởng tới Sprint Goal, WIP và dự báo. Với ý tưởng thông thường, giữ trong Product Backlog để sắp thứ tự thay vì ngắt ngang.
+**How to handle:** Assess urgency. Critical incidents require response per process and authority; make impacts on Sprint Goal, WIP, and forecast transparent. Ordinary ideas belong in the Product Backlog for ordering rather than interrupting mid-Sprint.
 
-### 12.3. Cởi mở và tính bảo mật
+### 12.3. Openness and Security
 
-**Ngộ nhận:** “Cởi mở nghĩa là chia sẻ toàn bộ log khách hàng vào kênh chung.”
+**Misconception:** “Openness means sharing full customer logs in public channels.”
 
-**Cách xử lý:** Công khai trạng thái và rủi ro cho đúng người, dùng dữ liệu đã che thông tin nhạy cảm, tuân thủ quyền truy cập và chính sách bảo mật. Cởi mở về vấn đề không yêu cầu vi phạm quyền riêng tư.
+**How to handle:** Share status and risks with authorized people, use redacted data, and comply with access controls and security policies. Openness about issues does not require violating privacy.
 
-### 12.4. Tôn trọng và tranh luận mạnh
+### 12.4. Respect and Vigorous Debate
 
-**Ngộ nhận:** “Tôn trọng nghĩa là không được phản biện thiết kế của đồng đội.”
+**Misconception:** “Respect means never challenging a teammate's design.”
 
-**Cách xử lý:** Phản biện giả định, bằng chứng và tác động; tránh công kích cá nhân. Ví dụ: “Kịch bản retry nào làm phương án này chưa an toàn?” tốt hơn “Bạn luôn thiết kế sai”.
+**How to handle:** Critique assumptions, evidence, and impact; avoid personal attacks. For example: “Which retry scenario makes this design unsafe?” works better than “You always design things wrong.”
 
-### 12.5. Can đảm và thận trọng
+### 12.5. Courage and Prudence
 
-**Ngộ nhận:** “Người can đảm sẽ chấp nhận rủi ro để giao đúng ngày.”
+**Misconception:** “Courageous people accept risks to hit the date.”
 
-**Cách xử lý:** Can đảm là làm điều đúng với thông tin hiện có: báo rủi ro, giảm phạm vi, kiểm thử hoặc dừng rollout khi cần. Rủi ro có thể chấp nhận phải được đánh giá theo hậu quả, khả năng đảo ngược và thẩm quyền thích hợp.
+**How to handle:** Courage is doing what is right given current information: reporting risk, trimming scope, testing, or halting rollout when needed. Acceptable risks must be judged by consequences, reversibility, and appropriate authority.
 
-### 12.6. Cởi mở và an toàn tâm lý
+### 12.6. Openness and Psychological Safety
 
-**Ngộ nhận:** “Đã khuyến khích cởi mở mà mọi người vẫn im lặng, vậy họ không có tinh thần Scrum.”
+**Misconception:** “We encouraged openness yet people stay quiet, so they lack Scrum spirit.”
 
-**Cách xử lý:** Xem hành vi lãnh đạo và hậu quả của việc nêu thông tin xấu. Nếu mỗi lần báo chậm bị công khai trách phạt, việc im lặng là phản ứng có thể dự đoán. Cần thay đổi môi trường trao đổi và trách nhiệm hệ thống, không chỉ yêu cầu cá nhân “mạnh dạn lên”.
+**How to handle:** Inspect leadership behavior and the consequences of raising bad news. If every delay reported brings public punishment, silence is a predictable reaction. Change the communication environment and systemic accountability, rather than just telling individuals to “speak up.”
 
-## 13. Những phản mẫu thường thấy và cách điều chỉnh
+## 13. Common Anti-Patterns and Corrective Measures
 
-| Phản mẫu | Giá trị đang bị tổn hại | Biện pháp cụ thể |
+| Anti-Pattern | Value Harmed | Concrete Measure |
 | --- | --- | --- |
-| Product Owner hoặc quản lý ép “cam kết đủ toàn bộ story” ngay cả khi bất định cao. | Cam kết, cởi mở, tôn trọng | Tập trung Sprint Goal, xem năng lực và bằng chứng, thương lượng phạm vi công khai. |
-| Daily Scrum trở thành buổi báo cáo ai bận nhất. | Tập trung, tôn trọng | Đặt câu hỏi về tiến độ mục tiêu, điểm chặn và kế hoạch chung. |
-| Team bắt đầu nhiều ticket mới vì có người rảnh, dù Review đã nghẽn. | Tập trung, cam kết | Ưu tiên hoàn tất, điều chỉnh WIP và hỗ trợ đồng đội. |
-| Che bug để Sprint Review “xanh” trên dashboard. | Cởi mở, can đảm | Ghi đúng tình trạng DoD, nêu tác động và phương án khắc phục. |
-| Retrospective quy lỗi cá nhân khiến mọi người sợ phát biểu. | Tôn trọng, cởi mở | Dùng dữ liệu để xem hệ thống làm việc; nói về hành vi và điều kiện, không làm nhục. |
-| Người nhiều chức vụ bác ý kiến kỹ thuật chưa được nghe hết. | Tôn trọng, can đảm | Mời giải thích bằng ví dụ, kiểm thử và phân quyền quyết định rõ. |
-| Dùng “courage” để hợp thức hóa deploy chưa qua kiểm thử thiết yếu. | Can đảm, cam kết | Bảo vệ DoD, cân nhắc rollout giới hạn hoặc hoãn phần rủi ro. |
-| Stakeholder đòi thêm việc liên tục nhưng không quyết định bỏ việc nào. | Tập trung, cam kết | Công khai chi phí cơ hội và xếp thứ tự Product Backlog theo giá trị. |
-| Nhóm đóng nhiều story nhưng người dùng không đạt mục tiêu. | Cam kết, tập trung, cởi mở | Xem outcome, phản hồi và điều chỉnh Product Goal/backlog nếu cần. |
-| Khen người làm thêm giờ liên tục như hình mẫu “cam kết”. | Cam kết, tôn trọng | Đề cao nhịp bền vững, cải thiện dự báo, giảm WIP và rủi ro hệ thống. |
+| Product Owner or manager forces “commit to all stories” despite high uncertainty. | Commitment, openness, respect | Focus on Sprint Goal, check capacity and evidence, negotiate scope openly. |
+| Daily Scrum turns into reporting who is busiest. | Focus, respect | Ask about goal progress, blockers, and shared plan. |
+| Team starts many new tickets whenever someone is free, even while Review is clogged. | Focus, commitment | Prioritize finishing, adjust WIP, and help teammates. |
+| Hiding bugs so Sprint Review dashboard stays “green.” | Openness, courage | Record accurate DoD status, surface impact, and plan fixes. |
+| Retrospective assigns personal blame, making people afraid to speak. | Respect, openness | Use data to examine the work system; discuss behaviors and conditions, do not humiliate. |
+| Senior person dismisses technical input before hearing it out. | Respect, courage | Ask for examples, test assumptions, and keep decision rights clear. |
+| Using “courage” to justify deploying without essential tests. | Courage, commitment | Protect DoD, consider limited rollout or deferring risky scope. |
+| Stakeholders keep adding work without deciding what to drop. | Focus, commitment | Expose opportunity costs and order the Product Backlog by value. |
+| Team closes many stories while users fail to reach their goal. | Commitment, focus, openness | Inspect outcomes, feedback, and adjust Product Goal/backlog if needed. |
+| Praising constant overtime as a model of “commitment.” | Commitment, respect | Value sustainable pace, improve forecasting, reduce WIP and systemic risk. |
 
-## 14. Quan sát sự tiến bộ mà không biến giá trị thành KPI gây méo mó
+## 14. Observing Progress Without Turning Values into Distorting KPIs
 
-Giá trị Scrum không phải phép đo trực tiếp bằng số dòng code, số buổi họp hoặc số story point. Nếu tổ chức chấm “mức can đảm” cho từng người, thành viên có thể diễn xuất thay vì đưa ra thông tin hữu ích.
+Scrum Values are not directly measured by lines of code, meeting counts, or story points. If an organization scores individuals on “courage level,” members may perform theater rather than surface useful facts.
 
-Thay vào đó, nhóm nên kết hợp **tín hiệu hành vi** với **kết quả sản phẩm và hệ thống làm việc**:
+Instead, teams should combine **behavioral signals** with **product and work-system outcomes**:
 
-| Câu hỏi | Tín hiệu tham khảo | Giới hạn |
+| Question | Reference Signal | Limitation |
 | --- | --- | --- |
-| Nhóm có cam kết với mục tiêu chung? | Sprint Goal rõ; phối hợp giúp story gần Done; Increment đạt DoD. | Không suy ra tinh thần cá nhân chỉ từ số mục hoàn tất. |
-| Nhóm có tập trung? | WIP, thời gian chờ review, số việc bị ngắt và mức hoàn tất luồng quan trọng. | WIP thấp không tự chứng minh ưu tiên có giá trị. |
-| Nhóm có cởi mở? | Trở ngại được nêu sớm, giả định được ghi rõ, thông tin chưa chắc được công khai đúng nơi. | Tăng số vấn đề được báo có thể là cải thiện phát hiện, không phải hiệu suất đi xuống. |
-| Nhóm có tôn trọng? | Có trao đổi đa chiều; review dựa trên bằng chứng; ý kiến ít phổ biến được xem xét. | Cần nhìn bối cảnh; không suy ra chỉ từ số lần phát biểu. |
-| Nhóm có can đảm? | Rủi ro quan trọng được nêu đúng lúc; quyết định khó được ghi và theo dõi. | Không đếm số lần phản đối hoặc số lần dừng phát hành như chỉ tiêu. |
-| Sản phẩm có tiến triển thực sự? | Tỷ lệ hoàn tất tác vụ, phản hồi người dùng, lỗi và độ ổn định, kết quả thử nghiệm. | Thay đổi chỉ số trước/sau chưa đủ chứng minh nguyên nhân. |
+| Is the team committed to shared goals? | Clear Sprint Goal; collaboration to get stories Done; Increment meets DoD. | Do not infer personal spirit solely from completed item count. |
+| Is the team focused? | WIP, review wait time, interruptions, and completion of critical flows. | Low WIP does not automatically prove priorities are valuable. |
+| Is the team open? | Impediments raised early, assumptions documented, uncertainties shared in proper channels. | More reported issues can reflect better detection, not declining performance. |
+| Is the team respectful? | Multi-directional discussion; evidence-based reviews; minority views examined. | Context matters; do not infer merely from speaking counts. |
+| Is the team courageous? | Significant risks raised on time; tough decisions recorded and tracked. | Do not count objections or stopped releases as quotas. |
+| Is the product actually advancing? | Task completion rate, user feedback, bugs and stability, experiment results. | Before/after metric shifts alone do not prove causality. |
 
-**Cycle time, throughput và WIP** có thể giúp nhóm thấy tác động của việc đa nhiệm và chờ review. Các chỉ số **DORA** hỗ trợ quan sát khả năng giao thay đổi và độ ổn định. Nhưng kết quả phải được hiểu theo ngữ cảnh và **không thay thế mục tiêu sản phẩm**. Không dùng velocity để xếp hạng các nhóm hoặc buộc một người “cam kết” nhiều story point hơn.
+**Cycle time, throughput, and WIP** help teams see the impact of multitasking and review waits. **DORA** metrics help observe delivery capability and stability. Yet results must be read in context and **never replace product goals**. Never use velocity to rank teams or pressure someone to “commit” to more story points.
 
-### 14.1. Câu hỏi cải tiến hữu ích hơn một bảng điểm giá trị
+### 14.1. Improvement Questions Better Than a Value Scorecard
 
-Trong retrospective, nhóm có thể tự hỏi:
+In a retrospective, a team can ask:
 
-1. “Lần gần nhất chúng ta biết điều gì đó không ổn nhưng ngại nói ra là khi nào?”
-2. “Có việc nào đang làm không phục vụ Sprint Goal mà chúng ta chưa dám hoãn?”
-3. “Điều gì khiến một thành viên không đủ điều kiện chủ động ra quyết định?”
-4. “Chúng ta đã xử lý bất đồng khó dựa trên bằng chứng ra sao?”
-5. “Cải tiến nhỏ nào có thể thử ngay trong Sprint tới và sẽ xem kết quả bằng gì?”
+1. “When was the last time we knew something was wrong yet hesitated to say it?”
+2. “Is any active work not serving the Sprint Goal that we haven't dared defer?”
+3. “What prevented a member from having what they needed to make decisions proactively?”
+4. “How did we handle a tough disagreement using evidence?”
+5. “What small improvement can we test right away next Sprint, and what will we observe?”
 
-Các câu hỏi nhằm **tạo điều kiện thay đổi hành vi**, không truy tìm ai là người ít can đảm hoặc ít cam kết nhất.
+These questions aim to **enable behavioral change**, not hunt for who is least courageous or least committed.
 
-## 15. Bài tập tình huống
+## 15. Case Exercises
 
-### Tình huống A — “Cam kết đủ mười story”
+### Case A — “Commit to All Ten Stories”
 
-Trong Sprint Planning, nhóm có năng lực chưa chắc do môi trường kiểm thử đối tác sắp bảo trì. Quản lý yêu cầu Developers cam kết hoàn tất đủ mười user story và nói “Scrum đề cao Commitment nên phải hứa”.
+During Sprint Planning, team capacity is uncertain due to upcoming maintenance on a partner test environment. A manager asks Developers to commit to finishing all ten user stories, saying “Scrum values Commitment, so you have to promise.”
 
-**Câu hỏi:**
+**Questions:**
 
-1. Cam kết trong Scrum Guide thực sự nói tới điều gì?
-2. Product Goal, Sprint Goal và Definition of Done giúp lựa chọn ra sao?
-3. Developers và Product Owner cần trao đổi điều gì?
-4. Nhóm nên nói gì nếu không đủ dữ liệu để hứa hoàn tất mười story?
+1. What does commitment in the Scrum Guide actually refer to?
+2. How do the Product Goal, Sprint Goal, and Definition of Done guide selection?
+3. What do Developers and the Product Owner need to discuss?
+4. What should the team say if data is insufficient to promise finishing ten stories?
 
-**Hướng giải tham khảo:** Cam kết đạt mục tiêu và hỗ trợ lẫn nhau, không bảo đảm hoàn tất cứng số lượng story. Scrum Team tạo Sprint Goal có giá trị; Developers chọn việc có thể hỗ trợ mục tiêu trong năng lực hiện tại, công khai phụ thuộc. Nếu phát sinh khó khăn, phạm vi được làm rõ và thương lượng phù hợp, chất lượng giữ nguyên. Quản lý không nên biến Commitment thành áp lực che giấu rủi ro.
+**Reference guidance:** Commitment is to achieving goals and supporting one another, not guaranteeing a fixed number of stories. The Scrum Team crafts a valuable Sprint Goal; Developers select work supporting that goal within current capacity and make dependencies visible. If difficulties arise, scope is clarified and renegotiated appropriately while quality remains intact. Management should not turn Commitment into pressure to hide risk.
 
-### Tình huống B — Lỗi bị giấu để báo cáo đẹp
+### Case B — Bug Hidden for a Pretty Report
 
-Đến gần Sprint Review, một Developer thấy luồng đăng ký có thể tạo tài khoản trùng khi hai request đến đồng thời. Người đồng đội khuyên “để sau hẵng nói vì stakeholder đang chờ demo”.
+Near Sprint Review, a Developer notices the signup flow can create duplicate accounts when two requests arrive concurrently. A teammate suggests “mention it later because stakeholders are waiting for the demo.”
 
-**Câu hỏi:**
+**Questions:**
 
-1. Những giá trị Scrum nào đang bị thử thách?
-2. Làm sao nêu vấn đề vừa rõ ràng vừa tôn trọng?
-3. Nếu chưa đạt DoD, có được đánh dấu tính năng Done không?
+1. Which Scrum Values are being challenged?
+2. How can the issue be raised both clearly and respectfully?
+3. If it has not met DoD, can the feature be marked Done?
 
-**Hướng giải tham khảo:** Cởi mở nói về rủi ro, can đảm bảo vệ chất lượng, tôn trọng người nghe và cam kết với Increment có ích. Ghi tình huống tái hiện, mức ảnh hưởng và phương án xử lý; công khai phần chưa đạt DoD. Không dùng demo hoàn chỉnh bề ngoài để thay thế hành vi đã được kiểm chứng.
+**Reference guidance:** Openness about risk, courage to protect quality, respect for listeners, and commitment to a usable Increment. Document reproduction steps, impact, and mitigation options; state clearly what has not met DoD. Do not use a polished surface demo to substitute for verified behavior.
 
-### Tình huống C — Daily Scrum đang “tăng năng suất” nhưng WIP phình to
+### Case C — Daily Scrum “Boosting Productivity” While WIP Swells
 
-Mỗi người luôn có ba ticket. Cột Review chờ hai ngày; việc gần Done không có ai hỗ trợ. Daily Scrum chỉ gồm lượt báo cáo “hôm qua làm gì”.
+Everyone always holds three tickets. The Review column waits two days; items near Done get no help. The Daily Scrum consists only of rounds reporting “what I did yesterday.”
 
-**Câu hỏi:**
+**Questions:**
 
-1. Giá trị tập trung và cam kết gợi ý thay đổi gì?
-2. Developers có thể thiết kế Daily Scrum khác như thế nào?
-3. Chỉ số dòng nào giúp kiểm tra thí nghiệm cải tiến?
+1. What changes do the values of focus and commitment suggest?
+2. How could Developers redesign their Daily Scrum?
+3. Which flow metrics help evaluate an improvement experiment?
 
-**Hướng giải tham khảo:** Bắt đầu từ Sprint Goal, xem việc chặn luồng quan trọng, ưu tiên review và hoàn tất trước khi mở việc mới. Thử giới hạn WIP phù hợp, theo dõi cycle time, thời gian chờ, throughput và lỗi. Không kết luận chỉ từ số ticket đang được xử lý.
+**Reference guidance:** Start from the Sprint Goal, examine what blocks critical flows, and prioritize reviewing and finishing before pulling new work. Try appropriate WIP limits and track cycle time, wait time, throughput, and defects. Never judge solely by tickets in progress.
 
-### Tình huống D — Ý kiến của người mới bị gạt đi
+### Case D — A Newcomer's Input Is Dismissed
 
-Trong refinement, một thành viên mới cảnh báo API lưu giờ hẹn theo giờ địa phương có thể gây sai lệch khi người dùng đổi múi giờ. Người có thâm niên nói “em chưa làm hệ thống lớn nên đừng lo”.
+During refinement, a new member warns that an API storing appointment times in local time may cause errors when users change time zones. A senior member says “you haven't worked on large systems, so don't worry.”
 
-**Câu hỏi:**
+**Questions:**
 
-1. Điều này ảnh hưởng giá trị nào?
-2. Cách trao đổi khác giúp giữ chất lượng và tránh xung đột cá nhân?
-3. Làm sao quyết định có cần spike kỹ thuật hay không?
+1. Which values does this affect?
+2. What alternative conversation protects quality and avoids personal conflict?
+3. How do you decide whether a technical spike is needed?
 
-**Hướng giải tham khảo:** Tôn trọng năng lực, cởi mở và can đảm lắng nghe ý kiến trái chiều. Yêu cầu ví dụ cụ thể, thử các kịch bản múi giờ, xem ảnh hưởng và quyết định kiểm tra thêm nếu bất định cao. Chất lượng thiết kế được đánh giá bằng bằng chứng, không phải thâm niên của người nêu ý kiến.
+**Reference guidance:** Respect for capability, openness, and courage to listen to dissenting views. Ask for a concrete example, test time-zone scenarios, assess impact, and decide on further checks if uncertainty is high. Design quality is judged by evidence, not the seniority of who raised the point.
 
-### Tình huống E — Phải chọn giữa demo và an toàn
+### Case E — Choosing Between Demo and Safety
 
-Một tính năng thanh toán đã có giao diện, nhưng kiểm thử phát hiện khả năng xử lý lặp làm giao dịch được ghi hai lần. Buổi giới thiệu với khách hàng diễn ra ngày mai.
+A payment feature has a working UI, yet testing reveals retry handling records transactions twice. A customer showcase happens tomorrow.
 
-**Câu hỏi:**
+**Questions:**
 
-1. “Can đảm” là deploy kịp để thể hiện quyết tâm hay nói rõ giới hạn?
-2. Có thể trình diễn an toàn trong môi trường kiểm soát và công khai trạng thái chưa Done không?
-3. Ai cần tham gia quyết định phát hành và điều kiện nào không thể bỏ?
+1. Is “courage” deploying on time to show resolve, or stating limitations plainly?
+2. Can it be demonstrated safely in a controlled environment while openly stating it is not Done?
+3. Who needs to be involved in the release decision, and which conditions cannot be skipped?
 
-**Hướng giải tham khảo:** Can đảm là xử lý rủi ro đúng đắn, nói thẳng tình trạng và chọn cách demo/phát hành không gây hại. Nếu chưa đạt chuẩn chất lượng, không gọi đó là Increment Done; việc phát hành thực cần theo quy trình và thẩm quyền phù hợp. Thương lượng phạm vi hoặc mốc thay vì bỏ kiểm thử.
+**Reference guidance:** Courage is managing risk responsibly, stating status candidly, and choosing a demo/release approach that causes no harm. If quality standards are unmet, do not call it a Done Increment; actual release must follow appropriate processes and authority. Renegotiate scope or dates instead of skipping tests.
 
-## 16. Bài thực hành nhóm: biến giá trị thành hành vi
+## 16. Team Workshop: Turning Values into Behavior
 
-Nhóm có thể làm một phiên 30–45 phút trong retrospective hoặc workshop:
+A team can run a 30–45 minute session in a retrospective or workshop:
 
-1. **Chọn một tình huống thật** gần đây: yêu cầu chen vào Sprint, lỗi phát hiện muộn, mâu thuẫn review hoặc dự báo không còn phù hợp.
-2. **Viết sự kiện quan sát được**, tránh gán nhãn con người: “Story A chờ review ba ngày”, không viết “B thiếu trách nhiệm”.
-3. **Ánh xạ năm giá trị:** Giá trị nào được thể hiện, giá trị nào bị thiếu và nguyên nhân hệ thống?
-4. **Nêu hai phương án cải tiến:** Một phương án thay đổi phối hợp; một phương án thay đổi kỹ thuật hoặc chính sách.
-5. **Chọn một thử nghiệm nhỏ:** Người phụ trách, thời gian thử, tín hiệu đo và điểm xem lại.
-6. **Đánh giá kết quả** ở Sprint tiếp theo, giữ hoặc điều chỉnh thực hành.
+1. **Pick a recent real situation:** an urgent interruption into the Sprint, a late-discovered bug, a review conflict, or a missed forecast.
+2. **Write observable facts**, avoiding personal labels: “Story A waited three days for review,” not “B is irresponsible.”
+3. **Map the five values:** which value was demonstrated, which was missing, and what was the systemic cause?
+4. **Propose two improvements:** one changing collaboration; one changing engineering or policy.
+5. **Choose one small experiment:** owner, trial duration, measurement signals, and review point.
+6. **Evaluate results** in the next Sprint; keep or adapt the practice.
 
-### Mẫu bảng dùng ngay
+### Ready-to-Use Table Template
 
-| Câu hỏi | Câu trả lời của nhóm |
+| Question | Team Answer |
 | --- | --- |
-| Vấn đề/điều kiện thực tế là gì? | ... |
-| Sprint Goal hoặc Product Goal bị ảnh hưởng thế nào? | ... |
-| Cam kết đang bị hiểu hoặc thực hiện ra sao? | ... |
-| Có điều gì làm nhóm mất tập trung? | ... |
-| Thông tin nào chưa được nói ra đủ sớm? | ... |
-| Góc nhìn nào chưa được tôn trọng đúng mức? | ... |
-| Quyết định khó nào nhóm đang né tránh? | ... |
-| Một thay đổi nhỏ có thể thử ngay? | ... |
-| Người chịu trách nhiệm, mốc và tín hiệu kiểm chứng? | ... |
+| What is the actual problem/condition? | ... |
+| How are the Sprint Goal or Product Goal affected? | ... |
+| How is commitment being understood or practiced? | ... |
+| What is causing the team to lose focus? | ... |
+| What information was not shared early enough? | ... |
+| Whose perspective has not been respected enough? | ... |
+| Which tough decision is the team avoiding? | ... |
+| What small change can we try right away? | ... |
+| Who owns it, by when, and with what verification signals? | ... |
 
-### Ví dụ kết quả workshop
+### Example Workshop Output
 
-**Vấn đề:** Story thường xong code nhưng chờ review tới cuối Sprint.
+**Problem:** Stories routinely finish coding yet wait for review until Sprint end.
 
-**Phân tích theo giá trị:** Cam kết với Increment chưa được chuyển thành trách nhiệm chung; tập trung bị phân tán bởi nhiều việc mới; mọi người ngại nói điểm nghẽn review; người có kỹ năng review đang quá tải.
+**Analysis by values:** Commitment to the Increment had not translated into shared responsibility; focus was scattered by starting too much new work; people hesitated to call out the review bottleneck; skilled reviewers were overloaded.
 
-**Thử nghiệm:** Trong Sprint tới, Developers ưu tiên review các mục gần Done trước khi kéo việc mới; thống nhất trao đổi nhanh khi chờ quá một ngày; xem thời gian chờ review, cycle time và lỗi hồi quy trong retrospective tiếp theo.
+**Experiment:** Next Sprint, Developers prioritize reviewing items near Done before pulling new work; agree to flag waits over one day; inspect review wait time, cycle time, and regression defects at the next retrospective.
 
-**Điều cần tránh:** Biến kết quả thành “bắt mọi người đóng thêm ticket” mà không xử lý điểm chờ.
+**What to avoid:** Turning the output into “make everyone close more tickets” without addressing the wait queue.
 
-## 17. Checklist thực hành năm giá trị Scrum
+## 17. Checklist for Practicing the Five Scrum Values
 
-### Khi lập kế hoạch
+### During Planning
 
-- [ ] Sprint Goal rõ và gắn với một kết quả có giá trị, không chỉ là danh sách công việc.
-- [ ] Developers có tiếng nói thực chất về năng lực, phụ thuộc và cách thực hiện.
-- [ ] Có chỗ để nói “chưa biết”, nêu giả định và rủi ro mà không bị trừng phạt.
-- [ ] Definition of Done và ràng buộc an toàn không bị mặc định cắt để tăng số story.
+- [ ] The Sprint Goal is clear and tied to a valuable outcome, not just a list of tasks.
+- [ ] Developers have a real voice regarding capacity, dependencies, and execution approach.
+- [ ] There is room to say “we don't know yet” and state assumptions and risks without punishment.
+- [ ] Definition of Done and safety constraints are not trimmed by default to boost story counts.
 
-### Khi làm việc trong Sprint
+### During the Sprint
 
-- [ ] Mỗi người hiểu ưu tiên chung và hỗ trợ gỡ điểm chặn hướng tới Sprint Goal.
-- [ ] Nhóm ưu tiên hoàn tất việc quan trọng trước khi mở quá nhiều việc mới.
-- [ ] Lỗi, khó khăn và thay đổi dự báo được nêu sớm, bằng thông tin có thể kiểm chứng.
-- [ ] Các trao đổi kỹ thuật phản biện phương án, không hạ thấp người tham gia.
-- [ ] Rủi ro lớn được xử lý theo quyền hạn và chính sách, không bị che vì sợ báo cáo xấu.
+- [ ] Everyone understands shared priorities and helps clear blockers toward the Sprint Goal.
+- [ ] The team prioritizes finishing key work before opening too much new work.
+- [ ] Bugs, difficulties, and forecast changes are surfaced early with verifiable information.
+- [ ] Technical discussions critique approaches without belittling participants.
+- [ ] Major risks are handled according to authority and policy, not hidden out of fear of bad news.
 
-### Khi kiểm tra và cải tiến
+### During Inspection and Improvement
 
-- [ ] Sprint Review xem Increment thực và phản hồi người dùng, không chỉ bảng tiến độ.
-- [ ] Retrospective tạo cơ hội nói thật, không dùng để đổ lỗi.
-- [ ] Nhóm chọn ít nhất một hành động cải tiến cụ thể và xem lại hiệu quả.
-- [ ] Các chỉ số outcome, chất lượng và dòng công việc được dùng để học, không để xếp hạng phẩm chất cá nhân.
+- [ ] The Sprint Review inspects actual Increments and user feedback, not just progress boards.
+- [ ] The Retrospective creates an opportunity for candor, not blame.
+- [ ] The team chooses at least one concrete improvement action and reviews its impact.
+- [ ] Outcome, quality, and workflow metrics are used to learn, not to rank personal character.
 
-## 18. Ghi nhớ cốt lõi
+## 18. Core Takeaways
 
-Năm giá trị Scrum trả lời năm câu hỏi gắn liền với nhau:
+The five Scrum Values answer five interconnected questions:
 
-1. **Cam kết:** Chúng ta cùng chịu trách nhiệm về mục tiêu nào và hỗ trợ nhau ra sao?
-2. **Tập trung:** Việc quan trọng nhất cần hoàn tất để tiến tới mục tiêu là gì?
-3. **Cởi mở:** Điều gì thật sự đang diễn ra, kể cả rủi ro hoặc điều chưa biết?
-4. **Tôn trọng:** Chúng ta có lắng nghe và tin tưởng năng lực của nhau trong đúng phạm vi trách nhiệm không?
-5. **Can đảm:** Điều đúng đắn nhưng khó nói hoặc khó làm lúc này là gì?
+1. **Commitment:** Which goal do we share accountability for, and how do we support each other?
+2. **Focus:** What is the most important work to finish to advance toward the goal?
+3. **Openness:** What is really happening, including risks and unknowns?
+4. **Respect:** Are we listening to and trusting one another's capabilities within proper accountabilities?
+5. **Courage:** What is the right thing that is hard to say or do right now?
 
-Nhóm không thể tạo Scrum hiệu quả chỉ bằng cách thuộc năm từ khóa hoặc tổ chức đủ sự kiện. Các giá trị cần thể hiện trong **quyết định hằng ngày, cách giao tiếp, cách bảo vệ chất lượng và cách phản ứng với phản hồi mới**. Chúng hỗ trợ ba trụ cột minh bạch–kiểm tra–thích ứng, để Scrum thực sự giúp giao Increment có ích, học sớm và cải tiến liên tục.
+A team cannot build effective Scrum simply by memorizing five keywords or holding every event. The values must show up in **daily decisions, communication, quality protection, and responses to new feedback**. They uphold the three pillars of transparency–inspection–adaptation so Scrum genuinely helps deliver useful Increments, learn early, and improve continuously.
 
-Các thực hành như **Kanban** (trực quan hóa dòng, giới hạn WIP) và **XP** (TDD, CI, refactoring, pair programming) có thể bổ trợ khả năng tập trung, cộng tác và can đảm thay đổi an toàn. Tuy nhiên, chúng không thay thế các trách nhiệm, artifact, sự kiện và giá trị đã được định nghĩa trong Scrum.
+Practices such as **Kanban** (visualizing flow, limiting WIP) and **XP** (TDD, CI, refactoring, pair programming) can reinforce focus, collaboration, and courage to change safely. However, they do not replace the accountabilities, artifacts, events, and values defined in Scrum.
 
-### Tài liệu tham khảo nền tảng
+### Foundational References
 
-- [The Scrum Guide (2020)](https://scrumguides.org/scrum-guide.html) — nguồn chính thức về năm Scrum Values, ba trụ cột, trách nhiệm, sự kiện, artifact và commitment.
-- [Manifesto for Agile Software Development](https://agilemanifesto.org/) — bốn giá trị Agile và sự ưu tiên cộng tác, phản hồi, phần mềm hoạt động.
-- [Principles behind the Agile Manifesto](https://agilemanifesto.org/principles.html) — nguyên tắc về phối hợp, giao hàng sớm, chất lượng và cải tiến.
-- [The Kanban Guide](https://kanbanguides.org/) — tham khảo cách nhìn dòng công việc và giới hạn WIP.
-- [DORA](https://dora.dev/) — tham khảo đo lường năng lực giao thay đổi phần mềm và độ tin cậy vận hành.
+- [The Scrum Guide (2020)](https://scrumguides.org/scrum-guide.html) — official source on the five Scrum Values, three pillars, accountabilities, events, artifacts, and commitments.
+- [Manifesto for Agile Software Development](https://agilemanifesto.org/) — four Agile values emphasizing collaboration, feedback, and working software.
+- [Principles behind the Agile Manifesto](https://agilemanifesto.org/principles.html) — principles on collaboration, early delivery, quality, and improvement.
+- [The Kanban Guide](https://kanbanguides.org/) — reference on viewing workflow and limiting WIP.
+- [DORA](https://dora.dev/) — reference on measuring software delivery capability and operational reliability.

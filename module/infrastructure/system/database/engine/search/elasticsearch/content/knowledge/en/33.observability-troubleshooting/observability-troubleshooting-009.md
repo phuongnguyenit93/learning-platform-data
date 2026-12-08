@@ -1,119 +1,119 @@
-# Phân biệt lỗi xác thực, phân quyền, chứng chỉ và kết nối
+# Distinguishing Authentication, Authorization, Certificate, and Connectivity Errors
 
-Khi một ứng dụng không gọi được Elasticsearch, thông báo “connection failed” hoặc “security exception” chưa đủ để xác định nguyên nhân. Sự cố có thể nằm ở DNS/firewall, cổng HTTP hoặc transport, TLS certificate, thông tin đăng nhập hay quyền truy cập index/API. Mỗi lớp có dấu hiệu và cách kiểm tra khác nhau; xử lý nhầm lớp thường khiến sự cố kéo dài, ví dụ đổi password khi vấn đề thực tế là certificate hostname mismatch.
+When an application fails to reach Elasticsearch, a generic “connection failed” or “security exception” message is not enough to identify the cause. The fault could lie in DNS/firewalls, HTTP or transport ports, TLS certificates, credentials, or index/API permissions. Each layer has distinct symptoms and checks; troubleshooting the wrong layer prolongs outages—such as changing passwords when the actual error is a certificate hostname mismatch.
 
-Quy trình hiệu quả là kiểm tra từ ngoài vào trong: **kết nối TCP → TLS handshake → HTTP request → authentication → authorization → quyền trên tài nguyên cụ thể**. Khi từng lớp đã được xác nhận, có thể khoanh vùng chính xác lỗi và chỉ thay đổi cấu hình cần thiết.
+An effective workflow inspects from the outside in: **TCP connection → TLS handshake → HTTP request → authentication → authorization → specific resource privileges**. Once each layer is confirmed, you can isolate the exact failure and change only the required configuration.
 
-## 1. Phân biệt bốn nhóm lỗi
+## 1. Distinguishing the Four Error Groups
 
-| Nhóm | Câu hỏi cần trả lời | Dấu hiệu thường gặp | Lớp cần kiểm tra |
+| Group | Question to Answer | Common Symptoms | Layer to Check |
 |---|---|---|---|
-| Connectivity | Client có mở được kết nối đến đúng host và port không? | DNS lookup thất bại, connection refused, timeout, no route | DNS, route, firewall, listener, port, proxy/load balancer |
-| TLS/certificate | Hai đầu có thiết lập được kênh mã hóa và tin cậy certificate không? | Certificate verify failed, hostname mismatch, expired certificate, TLS handshake failure | CA chain, SAN, thời hạn, SNI, protocol/cipher, client certificate |
-| Authentication | Elasticsearch có xác định được danh tính của client không? | HTTP `401`, `missing authentication credentials`, `security_exception` liên quan credential | Username/password, API key, token, realm, credential hết hạn hoặc bị thu hồi |
-| Authorization | Danh tính đã xác thực có đủ quyền thực hiện hành động không? | HTTP `403`, `security_exception`, `unauthorized` trên index/API | Role, role mapping, API key privileges, index/cluster privileges |
+| Connectivity | Can the client open a connection to the right host and port? | DNS lookup failed, connection refused, timeout, no route | DNS, routing, firewall, listener, port, proxy/load balancer |
+| TLS/certificate | Can both ends establish an encrypted channel and trust certificates? | Certificate verify failed, hostname mismatch, expired certificate, TLS handshake failure | CA chain, SAN, validity dates, SNI, protocol/cipher, client certificate |
+| Authentication | Can Elasticsearch identify the client? | HTTP `401`, `missing authentication credentials`, credential-related `security_exception` | Username/password, API key, token, realm, expired or revoked credentials |
+| Authorization | Does the authenticated identity have permission for the action? | HTTP `403`, `security_exception`, `unauthorized` on index/API | Roles, role mappings, API key privileges, index/cluster privileges |
 
-Các lớp này có thứ tự phụ thuộc. Nếu DNS không phân giải hoặc TCP không kết nối được, request chưa đến bước xác thực. Nếu TLS handshake thất bại, client chưa nhận được HTTP response hợp lệ. Nếu Elasticsearch trả `401`, kết nối TCP/TLS và HTTP đã hoạt động đủ để server trả lời; lúc này cần kiểm tra authentication trước. Nếu trả `403`, danh tính thường đã được xác định nhưng không có quyền cần thiết.
+These layers have strict ordering dependencies. If DNS does not resolve or TCP cannot connect, requests never reach authentication. If the TLS handshake fails, the client never receives a valid HTTP response. If Elasticsearch returns `401`, TCP/TLS and HTTP worked well enough for the server to reply; inspect authentication first. If it returns `403`, the identity was generally recognized but lacks required privileges.
 
 ```mermaid
 flowchart TD
-    A[Client gọi Elasticsearch] --> B{DNS và TCP kết nối được?}
-    B -->|Không| N[Kiểm tra DNS, route, firewall, host và port]
-    B -->|Có| C{TLS handshake thành công?}
-    C -->|Không| T[Kiểm tra CA, SAN, expiry, SNI và client certificate]
-    C -->|Có| D{HTTP response là gì?}
-    D -->|401| U[Authentication: credential, token, realm]
-    D -->|403| P[Authorization: role và privilege]
-    D -->|2xx| O[Kiểm tra kết quả nghiệp vụ và shard/index]
-    D -->|502/503/504| G[Kiểm tra proxy, load balancer và upstream]
-    D -->|Khác| X[Đọc response body, headers và Elasticsearch logs]
+    A[Client calls Elasticsearch] --> B{Do DNS and TCP connect?}
+    B -->|No| N[Check DNS, routing, firewall, host, and port]
+    B -->|Yes| C{Does TLS handshake succeed?}
+    C -->|No| T[Check CA, SAN, expiry, SNI, and client certificate]
+    C -->|Yes| D{What is the HTTP response?}
+    D -->|401| U[Authentication: credentials, token, realm]
+    D -->|403| P[Authorization: roles and privileges]
+    D -->|2xx| O[Check business outcome and shard/index]
+    D -->|502/503/504| G[Check proxy, load balancer, and upstream]
+    D -->|Other| X[Read response body, headers, and Elasticsearch logs]
 ```
 
-## 2. Bước đầu: xác định đúng endpoint và giao thức
+## 2. First Step: Confirm the Endpoint and Protocol
 
-Elasticsearch có hai kênh mạng chính:
+Elasticsearch uses two primary network channels:
 
-| Kênh | Port mặc định thường gặp | Dùng cho |
+| Channel | Common Default Port | Used For |
 |---|---:|---|
-| HTTP | `9200` | REST API từ ứng dụng, Kibana, curl và công cụ quản trị |
-| Transport | `9300` | Giao tiếp node-to-node, cluster coordination và một số kết nối liên cluster |
+| HTTP | `9200` | REST APIs from applications, Kibana, curl, and admin tools |
+| Transport | `9300` | Node-to-node communication, cluster coordination, and cross-cluster connections |
 
-Port có thể được thay đổi trong cấu hình hoặc bởi container/orchestration. Không mặc định mọi môi trường đều dùng port mặc định. HTTP client phải gọi HTTP endpoint; không dùng transport port như một REST endpoint. Ngược lại, node Elasticsearch cần kết nối transport đến các node khác, không phải HTTP port.
+Ports can be customized in configuration or remapped by containers/orchestration. Never assume every environment uses default ports. HTTP clients must call the HTTP endpoint; never treat the transport port as a REST endpoint. Conversely, Elasticsearch nodes connect to peer nodes over transport, not HTTP.
 
-Kiểm tra địa chỉ mà ứng dụng thực sự sử dụng: hostname, port, scheme (`http` hay `https`), path prefix, proxy và DNS view trong môi trường chạy ứng dụng. Một địa chỉ hoạt động từ laptop chưa chắc hoạt động từ container hoặc máy chủ ứng dụng do network namespace, DNS hoặc firewall khác nhau.
+Inspect the exact target used by the application: hostname, port, scheme (`http` or `https`), path prefix, proxy, and DNS view inside the application's runtime environment. An address that works from a laptop may fail from a container or application server due to differing network namespaces, DNS, or firewalls.
 
-Kiểm tra HTTP listener và transport publish address từ Elasticsearch:
+Inspect HTTP listener and transport publish addresses from Elasticsearch:
 
 ```http
 GET _nodes/http,transport?filter_path=nodes.*.name,nodes.*.http,nodes.*.transport
 ```
 
-Thông tin này giúp xác định địa chỉ node công bố cho các kết nối HTTP và transport. Trong môi trường NAT/container, cần bảo đảm publish address có thể được client hoặc node đích truy cập theo đúng luồng mạng.
+This reveals the addresses nodes advertise for HTTP and transport traffic. In NAT/container setups, ensure published addresses are reachable by clients or peer nodes along the actual network path.
 
-## 3. Chẩn đoán connectivity: DNS, TCP và firewall
+## 3. Diagnosing Connectivity: DNS, TCP, and Firewalls
 
 ### DNS
 
-Kiểm tra hostname có phân giải thành địa chỉ IP phù hợp từ chính máy/container chạy ứng dụng:
+Verify the hostname resolves to expected IP addresses from the exact machine or container running the application:
 
 ```bash
 nslookup es-prod.internal
 ```
 
-Nếu có nhiều IP, kiểm tra tất cả địa chỉ có thuộc đúng load balancer hoặc node pool. DNS stale, split-horizon DNS hoặc record cũ có thể khiến chỉ một phần request thất bại.
+If multiple IPs are returned, verify all belong to the right load balancer or node pool. Stale DNS, split-horizon DNS, or outdated records can cause intermittent request failures.
 
-### TCP port
+### TCP Port
 
-Trên Windows PowerShell:
+On Windows PowerShell:
 
 ```powershell
 Test-NetConnection es-prod.internal -Port 9200
 ```
 
-Trên Linux:
+On Linux:
 
 ```bash
 nc -vz es-prod.internal 9200
 ```
 
-Diễn giải nhanh:
+Quick interpretation:
 
-- **Connection refused:** hostname đã phân giải và máy đích có thể trả lời, nhưng không có listener trên port đó hoặc firewall/reverse proxy chủ động từ chối.
-- **Connection timed out:** gói tin có thể bị drop bởi firewall, route, security group hoặc endpoint không phản hồi.
-- **Name resolution failure:** DNS hoặc hostname cấu hình sai.
-- **No route to host:** kiểm tra route, network policy, subnet và trạng thái máy đích.
+- **Connection refused:** hostname resolved and the target host responded, yet no listener exists on that port or a firewall/reverse proxy actively rejected it.
+- **Connection timed out:** packets are likely dropped by a firewall, route, or security group, or the endpoint is unresponsive.
+- **Name resolution failure:** DNS or hostname configuration error.
+- **No route to host:** inspect routing, network policies, subnets, and target machine status.
 
-Nếu TCP port mở nhưng ứng dụng vẫn lỗi, tiếp tục kiểm tra TLS và HTTP. TCP thành công chỉ chứng minh có thể mở socket, chưa chứng minh endpoint đúng là Elasticsearch hoặc client được phép truy cập.
+If the TCP port is open yet the application still fails, continue checking TLS and HTTP. TCP success proves only socket reachability, not that the endpoint is Elasticsearch or that the client is authorized.
 
-### Phân biệt lỗi proxy/load balancer
+### Distinguishing Proxy/Load Balancer Errors
 
-Nếu ứng dụng đi qua reverse proxy hoặc load balancer, thử so sánh endpoint qua proxy và endpoint nội bộ được phép truy cập. Response `502`, `503` hoặc `504` thường gợi ý upstream/proxy không sẵn sàng hoặc timeout, nhưng cần xem response body, headers và log để xác định thành phần phát sinh lỗi.
+If traffic passes through a reverse proxy or load balancer, compare calls through the proxy against a permitted internal endpoint. `502`, `503`, or `504` responses often suggest an unavailable or timed-out upstream/proxy, though you must check response bodies, headers, and logs to identify which component emitted the error.
 
-Kiểm tra proxy có:
+Verify the proxy:
 
-- Chuyển tiếp đúng `Host` và `Authorization` header.
-- Hỗ trợ HTTPS/TLS đến upstream theo đúng cấu hình trust.
-- Giữ nguyên path hoặc path prefix của Elasticsearch API.
-- Đặt timeout phù hợp với truy vấn dài và snapshot/restore khi đi qua endpoint quản trị.
-- Không gửi HTTP request đến transport port hoặc transport traffic đến HTTP port.
+- Properly forwards `Host` and `Authorization` headers.
+- Supports HTTPS/TLS to upstream according to trust configuration.
+- Preserves the path or path prefix of Elasticsearch APIs.
+- Sets timeouts suited for long queries and snapshot/restore operations on admin endpoints.
+- Never routes HTTP requests to the transport port or transport traffic to the HTTP port.
 
-Không đưa transport port `9300` ra Internet công khai. Đây là kênh giao tiếp nội bộ giữa các node/cluster và cần được giới hạn trong network tin cậy.
+Never expose transport port `9300` to the public Internet. It is an internal node/cluster channel and must remain restricted to trusted networks.
 
-## 4. Chẩn đoán TLS và certificate
+## 4. Diagnosing TLS and Certificates
 
-Khi Elasticsearch dùng HTTPS, client phải xác minh certificate của server. Lỗi TLS xảy ra trước khi HTTP authentication/authorization được xử lý. Các nguyên nhân thường gặp:
+When Elasticsearch uses HTTPS, clients must verify the server certificate. TLS errors happen before HTTP authentication/authorization runs. Common causes:
 
-- CA certificate không được client tin cậy hoặc thiếu intermediate CA.
-- Certificate hết hạn hoặc chưa có hiệu lực do thời gian hệ thống sai.
-- Hostname client dùng không có trong Subject Alternative Name (SAN) của certificate.
-- Client kết nối bằng IP nhưng certificate chỉ có DNS SAN, hoặc ngược lại.
-- SNI/hostname gửi đến proxy hoặc server không khớp virtual host/certificate.
-- Protocol/cipher không tương thích hoặc TLS bị terminate ở proxy với cấu hình upstream sai.
-- Server yêu cầu client certificate (mTLS) nhưng client không gửi certificate hợp lệ hoặc certificate không được CA tin cậy.
+- The CA certificate is untrusted by the client or an intermediate CA is missing.
+- The certificate has expired or is not yet valid due to clock skew.
+- The client's hostname is absent from the certificate's Subject Alternative Name (SAN).
+- The client connects by IP while the certificate lists only DNS SANs, or vice versa.
+- SNI/hostname sent to the proxy or server mismatches the virtual host/certificate.
+- Incompatible TLS protocols/ciphers, or TLS termination at a proxy with misconfigured upstream trust.
+- Server requires a client certificate (mTLS), yet the client sends none, an invalid one, or one signed by an untrusted CA.
 
-### Gọi HTTPS với CA đúng
+### Testing HTTPS with the Proper CA
 
-Ví dụ dùng `curl` và CA bundle nội bộ:
+Example using `curl` and an internal CA bundle:
 
 ```bash
 curl --cacert /etc/company-ca/elastic-http-ca.crt \
@@ -121,13 +121,13 @@ curl --cacert /etc/company-ca/elastic-http-ca.crt \
   https://es-prod.internal:9200/
 ```
 
-Nếu CA chain, hostname và TLS hợp lệ, client sẽ tiếp tục nhận HTTP response. Nếu Elasticsearch yêu cầu authentication, response có thể là `401`; điều này vẫn chứng minh TLS đã qua được bước kiểm tra của client.
+If the CA chain, hostname, and TLS are valid, the client receives an HTTP response. If Elasticsearch requires authentication, a `401` response still proves TLS validation succeeded on the client.
 
-Không dùng `-k` hoặc `--insecure` như giải pháp production. Tùy chọn này bỏ qua xác minh certificate, che giấu lỗi trust/hostname và khiến client dễ bị tấn công trung gian. Chỉ có thể dùng trong một phép thử cô lập để xác nhận lỗi có liên quan đến certificate validation, sau đó phải sửa CA/SAN đúng cách.
+Never use `-k` or `--insecure` as a production solution. That option disables certificate verification, hides trust/hostname errors, and exposes clients to man-in-the-middle attacks. It may be used solely in an isolated test to confirm a certificate validation issue before fixing the CA/SAN properly.
 
-### Kiểm tra certificate chain và hostname
+### Inspecting Certificate Chains and Hostnames
 
-Có thể dùng OpenSSL để xem certificate server trình bày và kiểm tra CA:
+Use OpenSSL to inspect the presented server certificate and validate the CA:
 
 ```bash
 openssl s_client -connect es-prod.internal:9200 \
@@ -136,39 +136,39 @@ openssl s_client -connect es-prod.internal:9200 \
   -verify_return_error -showcerts
 ```
 
-Kiểm tra các thông tin:
+Check:
 
-- `Verify return code: 0 (ok)` cho biết kiểm tra chain theo CA được chỉ định thành công.
-- Subject/SAN có chứa hostname mà client sử dụng.
-- `notBefore` và `notAfter` bao phủ thời điểm hiện tại.
-- Server gửi đầy đủ intermediate certificate cần thiết.
-- TLS handshake hoàn tất và server chọn protocol/cipher mà client hỗ trợ.
+- `Verify return code: 0 (ok)` confirms chain validation succeeded against the specified CA.
+- Subject/SAN contains the hostname used by the client.
+- `notBefore` and `notAfter` cover the current time.
+- Server sends all required intermediate certificates.
+- TLS handshake completes with a protocol/cipher supported by the client.
 
-Lệnh OpenSSL trên kiểm tra chain và handshake; vẫn cần xác minh hostname theo chính sách client. `curl --cacert` là phép thử hữu ích hơn cho hành vi xác minh HTTPS thực tế của curl.
+This OpenSSL command verifies chain and handshake; hostname verification still depends on client policy. `curl --cacert` is a better test of real HTTPS verification behavior in curl.
 
-### Phân biệt HTTP TLS và transport TLS
+### Distinguishing HTTP TLS and Transport TLS
 
-Elasticsearch có cấu hình TLS riêng cho HTTP và transport. Ví dụ các setting thường gặp:
+Elasticsearch configures TLS separately for HTTP and transport. Example common settings:
 
 ```yaml
-# HTTP layer: client REST kết nối đến node
+# HTTP layer: REST clients connecting to nodes
 xpack.security.http.ssl.enabled: true
 xpack.security.http.ssl.keystore.path: certs/http.p12
 
-# Transport layer: node kết nối với node
+# Transport layer: node connecting to node
 xpack.security.transport.ssl.enabled: true
 xpack.security.transport.ssl.verification_mode: certificate
 xpack.security.transport.ssl.keystore.path: certs/transport.p12
 xpack.security.transport.ssl.certificate_authorities: ["certs/transport-ca.crt"]
 ```
 
-Đây là cấu hình minh họa; lựa chọn `verification_mode`, certificate/key và CA phụ thuộc topology, cách cấp certificate và phiên bản. Trong production, dùng verification phù hợp, ưu tiên xác minh đầy đủ danh tính node theo thiết kế PKI. Không đặt `verification_mode: none` để né lỗi certificate.
+This is an illustrative config; `verification_mode`, certificates/keys, and CAs depend on topology, certificate issuance, and version. In production, use appropriate verification, preferring full node identity verification per PKI design. Never set `verification_mode: none` to bypass certificate errors.
 
-HTTP TLS bảo vệ kết nối từ REST client đến node/proxy. Transport TLS bảo vệ kết nối node-to-node và remote-cluster transport. Một lớp hoạt động không chứng minh lớp còn lại được cấu hình đúng.
+HTTP TLS protects REST client connections to nodes/proxies. Transport TLS protects node-to-node and remote-cluster transport. One layer working does not prove the other layer is configured properly.
 
 ### Mutual TLS (mTLS)
 
-Nếu HTTP endpoint yêu cầu client certificate, client phải gửi certificate và private key tương ứng:
+If the HTTP endpoint requires client certificates, clients must supply a matching certificate and private key:
 
 ```bash
 curl --cacert /etc/company-ca/elastic-http-ca.crt \
@@ -177,24 +177,24 @@ curl --cacert /etc/company-ca/elastic-http-ca.crt \
   https://es-prod.internal:9200/
 ```
 
-Server cần trust CA cấp client certificate và cấu hình client authentication phù hợp. TLS client certificate có thể chỉ dùng để thiết lập kênh TLS hoặc được ánh xạ thành danh tính thông qua PKI realm tùy cấu hình. Vì vậy, mTLS thành công không tự động có nghĩa client có quyền đọc/ghi index; vẫn phải kiểm tra authentication mapping và authorization.
+The server must trust the CA that issued client certificates and configure client authentication appropriately. Depending on config, a TLS client certificate may only secure the TLS channel or map to an identity via a PKI realm. Therefore, successful mTLS does not automatically grant index read/write access; you must still check authentication mapping and authorization.
 
-## 5. Authentication: xác định danh tính client
+## 5. Authentication: Verifying Client Identity
 
-Authentication trả lời câu hỏi “client là ai?”. Elasticsearch có thể xác thực qua native realm, LDAP/Active Directory, SAML/OIDC, Kerberos, PKI hoặc API key tùy cấu hình và license/version.
+Authentication answers “who is the client?”. Elasticsearch can authenticate via native realm, LDAP/Active Directory, SAML/OIDC, Kerberos, PKI, or API keys depending on configuration and license/version.
 
-Các lỗi authentication thường gặp:
+Common authentication errors:
 
-- Không gửi credential trong khi endpoint yêu cầu xác thực.
-- Username/password sai hoặc user bị thay đổi/disable.
-- API key bị hết hạn, invalidated hoặc dùng sai encoded value.
-- Token hết hạn hoặc issuer/audience không đúng.
-- Realm không hoạt động, không tìm thấy user hoặc role mapping identity provider bị lỗi.
-- Reverse proxy xóa hoặc không chuyển tiếp `Authorization` header.
+- No credentials sent when the endpoint requires authentication.
+- Wrong username/password, or user modified/disabled.
+- Expired, invalidated, or improperly encoded API key.
+- Expired token or mismatched issuer/audience.
+- Realm down, user missing, or broken identity provider role mapping.
+- Reverse proxy stripping or failing to forward the `Authorization` header.
 
-### Nhận biết HTTP 401
+### Recognizing HTTP 401
 
-Ví dụ response:
+Example response:
 
 ```http
 HTTP/1.1 401 Unauthorized
@@ -212,21 +212,21 @@ Content-Type: application/json
 }
 ```
 
-`401` thường cho biết request chưa xác thực thành công. Đọc `WWW-Authenticate`, response body và log để biết server đang yêu cầu cơ chế nào. Không kết luận mọi `401` đều là password sai; có thể request không gửi header, proxy đã loại header hoặc token/API key không còn hiệu lực.
+`401` indicates the request failed authentication. Read `WWW-Authenticate`, the response body, and logs to see which mechanism the server expects. Do not assume every `401` means a wrong password; the request might omit headers, a proxy might strip headers, or a token/API key may be invalid.
 
-### Kiểm tra identity đã được Elasticsearch nhận diện
+### Checking the Identity Recognized by Elasticsearch
 
-Sau khi gửi credential, gọi:
+After sending credentials, call:
 
 ```http
 GET _security/_authenticate
 ```
 
-Response có thể cho biết username, roles, authentication type, realm và metadata của identity hiện tại. Dùng API này qua đúng endpoint và cùng cơ chế credential mà ứng dụng đang sử dụng. Nếu API trả `401`, xác thực vẫn chưa thành công.
+The response reports the current identity's username, roles, authentication type, realm, and metadata. Call this API through the exact endpoint and credential mechanism the application uses. If it returns `401`, authentication is still failing.
 
-### Basic authentication
+### Basic Authentication
 
-Ví dụ gọi API bằng username/password:
+Example API call with username/password:
 
 ```bash
 curl --cacert /etc/company-ca/elastic-http-ca.crt \
@@ -234,11 +234,11 @@ curl --cacert /etc/company-ca/elastic-http-ca.crt \
   https://es-prod.internal:9200/_security/_authenticate
 ```
 
-Biến môi trường chỉ là ví dụ minh họa cách truyền từ runtime; không đặt password trực tiếp trong script, command history, CI log hoặc file cấu hình công khai. Trong production, lấy credential từ secret manager hoặc cơ chế secret injection của nền tảng.
+Environment variables here illustrate runtime passing; never hardcode passwords in scripts, shell history, CI logs, or public configs. In production, retrieve credentials from a secret manager or platform secret injection.
 
-### API key authentication
+### API Key Authentication
 
-Ứng dụng có thể dùng API key thay vì mật khẩu người dùng. API key được tạo trên Elasticsearch và giá trị `encoded` được dùng trong header:
+Applications can use API keys instead of user passwords. API keys are created in Elasticsearch and their `encoded` value is passed in the header:
 
 ```bash
 curl --cacert /etc/company-ca/elastic-http-ca.crt \
@@ -246,13 +246,13 @@ curl --cacert /etc/company-ca/elastic-http-ca.crt \
   https://es-prod.internal:9200/_security/_authenticate
 ```
 
-`$ES_API_KEY` cần chứa đúng giá trị encoded do API tạo key trả về. Lưu key trong secret manager, đặt expiration khi phù hợp, giới hạn quyền theo index/action và có quy trình rotation/revocation. Không nhầm API key encoded với ID hoặc tên key.
+`$ES_API_KEY` must contain the exact `encoded` value returned when creating the key. Store keys in a secret manager, set expirations where appropriate, scope privileges by index/action, and maintain rotation/revocation processes. Do not confuse the encoded API key with its ID or name.
 
-## 6. Authorization: kiểm tra role và privilege
+## 6. Authorization: Checking Roles and Privileges
 
-Authorization trả lời câu hỏi “identity này được phép làm gì?”. Một user có thể xác thực thành công nhưng không được đọc index, ghi document, xem cluster health hoặc gọi một API quản trị. Trường hợp này thường trả HTTP `403 Forbidden` cùng `security_exception`.
+Authorization answers “what is this identity allowed to do?”. A user may authenticate successfully yet lack permission to read an index, write documents, view cluster health, or call an admin API. This typically returns HTTP `403 Forbidden` with a `security_exception`.
 
-Ví dụ:
+Example:
 
 ```http
 HTTP/1.1 403 Forbidden
@@ -269,27 +269,27 @@ Content-Type: application/json
 }
 ```
 
-Trong ví dụ, danh tính `orders-reader` đã được nhận diện nhưng thiếu quyền thực hiện search trên index đích.
+In this example, `orders-reader` was recognized yet lacks permission to run searches on the target index.
 
-### Xác định quyền cần thiết
+### Determining Required Privileges
 
-Không cấp quyền `superuser` để sửa nhanh lỗi 403. Xác định API/action và tài nguyên mà ứng dụng cần truy cập, sau đó cấp privilege tối thiểu:
+Never grant `superuser` as a quick fix for 403 errors. Identify the exact API/action and resource the application needs, then grant least privilege:
 
-| Nhu cầu | Quyền thường cần xem xét |
+| Requirement | Privileges Typically Needed |
 |---|---|
-| Search document | `read` trên index phù hợp |
-| Xem mapping/metadata index | `view_index_metadata` khi API yêu cầu |
-| Index/update document | `index` hoặc quyền ghi tương ứng với API/action |
-| Chỉ tạo document mới | `create_doc` hoặc quyền phù hợp với thao tác create |
-| Xóa document | `delete` hoặc quyền ghi bao gồm hành động cần thiết |
-| Xem cluster health/monitoring | `monitor` ở cluster scope hoặc quyền cụ thể của API |
-| Quản trị index | Các quyền quản lý index cần thiết, giới hạn theo index pattern |
+| Search documents | `read` on matching indices |
+| Inspect index mappings/metadata | `view_index_metadata` when required by the API |
+| Index/update documents | `index` or write privileges matching the API/action |
+| Create new documents only | `create_doc` or create-matching privileges |
+| Delete documents | `delete` or write privileges covering the action |
+| View cluster health/monitoring | `monitor` at cluster scope or API-specific privileges |
+| Index administration | Required index management privileges scoped by index pattern |
 
-Tên privilege và yêu cầu cụ thể phụ thuộc API được gọi. Hãy đối chiếu security privilege reference cho endpoint đang sử dụng thay vì thêm quyền rộng theo phỏng đoán.
+Exact privilege names and requirements depend on the called API. Consult the security privilege reference for your endpoint rather than guessing broad permissions.
 
-### Kiểm tra quyền hiệu lực
+### Checking Effective Privileges
 
-API `_has_privileges` giúp kiểm tra identity hiện tại có các quyền được yêu cầu hay không:
+The `_has_privileges` API checks whether the current identity holds required permissions:
 
 ```http
 POST _security/user/_has_privileges
@@ -304,137 +304,137 @@ POST _security/user/_has_privileges
 }
 ```
 
-Response trả về kết quả boolean theo cluster và index privilege. Gọi API bằng đúng identity của ứng dụng để kiểm tra quyền thực tế; kiểm tra bằng tài khoản admin khác có thể cho kết quả khác và không chứng minh ứng dụng đã có quyền.
+The response returns booleans for cluster and index privileges. Call this API using the application's actual identity to verify effective rights; checking with a separate admin account proves nothing about application permissions.
 
-### Kiểm tra role mapping
+### Checking Role Mappings
 
-Với LDAP, Active Directory, SAML hoặc OIDC, user có thể xác thực thành công nhưng không được ánh xạ vào role mong muốn. Khi đó cần kiểm tra:
+With LDAP, Active Directory, SAML, or OIDC, users may authenticate yet fail to map to expected roles. Check:
 
-- Identity provider trả đúng username, group hoặc claim chưa.
-- Role mapping rule có khớp group/claim thực tế không.
-- Realm có thứ tự và cấu hình đúng không.
-- Role đã gán có index pattern và privilege phù hợp không.
-- Thay đổi role mapping đã được áp dụng trên cluster chưa.
+- Does the identity provider return the expected username, groups, or claims?
+- Do role mapping rules match the actual groups/claims?
+- Are realms ordered and configured correctly?
+- Do assigned roles grant the right index patterns and privileges?
+- Have role mapping changes been applied on the cluster?
 
-Với native realm, kiểm tra user và role assignment qua Security API hoặc Kibana Security UI bằng tài khoản có quyền quản trị phù hợp. Không yêu cầu ứng dụng production dùng tài khoản quản trị để vượt qua role mapping lỗi.
+For the native realm, inspect user and role assignments via the Security API or Kibana Security UI using an appropriately privileged account. Never make production apps use admin accounts to bypass broken role mappings.
 
-### API key và quyền hiệu lực
+### API Keys and Effective Privileges
 
-API key có thể mang role descriptor riêng. Quyền thực tế của key bị giới hạn bởi quyền của user tạo key và các privilege được khai báo cho key; không thể dùng API key để nâng quyền vượt quá quyền của chủ thể tạo key. Khi API key xác thực được nhưng request trả 403, kiểm tra role descriptor, index names, privilege và trạng thái key.
+API keys can carry their own role descriptors. Effective key permissions are the intersection of the creating user's privileges and the key's declared descriptors; an API key cannot escalate privileges beyond its creator. When an API key authenticates yet requests return `403`, inspect the role descriptor, index names, privileges, and key status.
 
-## 7. Phân biệt lỗi trong Elasticsearch logs và client
+## 7. Distinguishing Errors Across Elasticsearch Logs and Clients
 
-HTTP response là góc nhìn của client; Elasticsearch server log giúp xác định realm, certificate hoặc authorization decision. Khi điều tra, ghi lại:
+HTTP responses reflect the client view; Elasticsearch server logs reveal realm, certificate, or authorization decisions. During investigations, record:
 
-- Timestamp và timezone của request.
-- Host/port và endpoint được gọi.
-- HTTP status, response body và headers (loại bỏ credential/token).
-- Request ID hoặc correlation ID nếu có.
-- Username/API key name hoặc identity đã được che thông tin nhạy cảm.
-- Node nhận request, proxy/load balancer và nguồn IP.
-- Log tương ứng ở Elasticsearch, proxy, identity provider và client.
+- Request timestamp and timezone.
+- Target host/port and endpoint.
+- HTTP status, response body, and headers (excluding credentials/tokens).
+- Request ID or correlation ID if present.
+- Masked username/API key name or identity.
+- Receiving node, proxy/load balancer, and source IP.
+- Matching logs from Elasticsearch, proxies, identity providers, and clients.
 
-Không bật logging request body hoặc header theo cách làm lộ password, API key, bearer token hay document nhạy cảm. Khi chia sẻ log trong ticket, hãy redact `Authorization`, cookie, token và các trường nhạy cảm.
+Never enable request body or header logging in ways that expose passwords, API keys, bearer tokens, or sensitive documents. Redact `Authorization`, cookies, tokens, and sensitive fields when sharing logs in tickets.
 
-Một số dấu hiệu:
+Common signals:
 
-| Log/client message | Hướng điều tra |
+| Log/Client Message | Investigation Direction |
 |---|---|
-| `UnknownHostException`, DNS lookup failed | DNS, search domain, resolver và hostname |
+| `UnknownHostException`, DNS lookup failed | DNS, search domains, resolvers, and hostnames |
 | `Connection refused` | Listener, port, service health, firewall reject |
-| `Connect timed out`, `No route to host` | Firewall drop, route, security group, network policy |
-| `PKIX path building failed`, `unable to find valid certification path` | CA trust, chain và truststore/CA bundle của client |
-| `No subject alternative DNS name matching` | SAN của certificate và hostname client dùng |
-| `certificate has expired` | Thời hạn certificate, rotation và clock sync |
-| `Received fatal alert: bad_certificate` | mTLS, client certificate, CA trust và certificate usage |
-| HTTP `401` / `missing authentication credentials` | Authorization header, credential, token và realm |
-| HTTP `403` / `action ... is unauthorized` | Role, role mapping và privilege trên index/API |
-| HTTP `502/503/504` | Proxy/upstream health, timeout và routing |
+| `Connect timed out`, `No route to host` | Firewall drop, routing, security groups, network policies |
+| `PKIX path building failed`, `unable to find valid certification path` | CA trust, chain, and client truststore/CA bundle |
+| `No subject alternative DNS name matching` | Certificate SANs and hostname used by client |
+| `certificate has expired` | Certificate validity, rotation, and clock sync |
+| `Received fatal alert: bad_certificate` | mTLS, client certificate, CA trust, and extended key usage |
+| HTTP `401` / `missing authentication credentials` | `Authorization` header, credentials, tokens, and realms |
+| HTTP `403` / `action ... is unauthorized` | Roles, role mappings, and index/API privileges |
+| HTTP `502/503/504` | Proxy/upstream health, timeouts, and routing |
 
-## 8. Quy trình khoanh vùng theo từng lớp
+## 8. Layer-by-Layer Isolation Workflow
 
-Khi ứng dụng báo không kết nối hoặc không truy cập được index, đi theo trình tự sau:
+When an application reports connection or index access failures, proceed in this sequence:
 
-1. **Xác nhận endpoint:** kiểm tra scheme, hostname, port, path prefix và môi trường thực thi client.
-2. **Kiểm tra DNS:** phân giải hostname từ chính host/container của ứng dụng.
-3. **Kiểm tra TCP:** xác nhận có thể mở kết nối đến HTTP port; nếu lỗi, xem route/firewall/listener.
-4. **Kiểm tra TLS:** gọi HTTPS với CA bundle, kiểm tra SAN, thời hạn, SNI và client certificate nếu có.
-5. **Kiểm tra HTTP:** gọi root endpoint hoặc API đơn giản; ghi lại status, headers và body.
-6. **Kiểm tra authentication:** gọi `/_security/_authenticate` bằng credential thực tế của ứng dụng.
-7. **Kiểm tra authorization:** gọi `/_security/user/_has_privileges` với index và privilege mà ứng dụng cần.
-8. **Kiểm tra tài nguyên:** xác nhận index tồn tại, không bị đóng, alias/data stream trỏ đúng và API đang được gọi đúng endpoint.
-9. **Đối chiếu logs:** nối timestamp/request ID với Elasticsearch, proxy và identity provider.
-10. **Sửa một lớp mỗi lần:** thay CA, credential, role hoặc network rule đúng nguyên nhân; chạy lại cùng phép thử sau thay đổi.
+1. **Verify endpoint:** check scheme, hostname, port, path prefix, and client runtime environment.
+2. **Check DNS:** resolve the hostname from the exact application host/container.
+3. **Check TCP:** confirm socket connectivity to the HTTP port; if failing, inspect routes/firewalls/listeners.
+4. **Check TLS:** test HTTPS with the CA bundle; check SANs, expiry, SNI, and client certs if required.
+5. **Check HTTP:** call root or a simple endpoint; record status, headers, and body.
+6. **Check authentication:** call `/_security/_authenticate` with the application's actual credentials.
+7. **Check authorization:** call `/_security/user/_has_privileges` for the application's actual indices and privileges.
+8. **Check resources:** verify the index exists, is open, aliases/data streams target properly, and the right endpoint is called.
+9. **Correlate logs:** match timestamps/request IDs across Elasticsearch, proxies, and identity providers.
+10. **Fix one layer at a time:** update the CA, credentials, roles, or network rules per root cause; rerun the same check afterward.
 
-Một chuỗi phép thử mẫu:
+Sample verification sequence:
 
 ```bash
-# 1. Kiểm tra DNS
+# 1. Check DNS
 nslookup es-prod.internal
 
-# 2. Kiểm tra TCP port
+# 2. Check TCP port
 nc -vz es-prod.internal 9200
 
-# 3. Kiểm tra TLS và HTTP; response 401 vẫn cho biết server đã trả lời
+# 3. Check TLS and HTTP; a 401 still proves the server replied
 curl --cacert /etc/company-ca/elastic-http-ca.crt \
   --connect-timeout 5 --max-time 15 \
   -i https://es-prod.internal:9200/
 
-# 4. Kiểm tra identity với credential ứng dụng
+# 4. Check identity with application credentials
 curl --cacert /etc/company-ca/elastic-http-ca.crt \
   -u "$ES_USER:$ES_PASSWORD" \
   https://es-prod.internal:9200/_security/_authenticate
 ```
 
-Thực hiện từng lệnh từ môi trường chạy ứng dụng hoặc một container chẩn đoán có cùng network policy. Không copy password thật vào tài liệu, shell history hoặc đầu ra chia sẻ.
+Run commands from the application runtime or a diagnostic container sharing identical network policies. Never paste real passwords into docs, shell history, or shared outputs.
 
-## 9. Tình huống thực tế
+## 9. Real-World Scenarios
 
-### Tình huống A: curl trả 401 nhưng trình duyệt truy cập được
+### Scenario A: curl Returns 401 Yet Browsers Succeed
 
-Trình duyệt có thể đang giữ session cookie hoặc dùng SSO, trong khi curl không gửi cookie/token tương ứng. Kiểm tra `WWW-Authenticate`, gọi `/_security/_authenticate` bằng cơ chế credential mà ứng dụng dùng và xác nhận proxy có chuyển tiếp `Authorization` header. Không lấy việc trình duyệt truy cập được làm bằng chứng password/API key của service hợp lệ.
+Browsers may hold session cookies or use SSO while `curl` sends neither cookies nor tokens. Inspect `WWW-Authenticate`, call `/_security/_authenticate` with the application's credential mechanism, and verify proxies forward the `Authorization` header. Do not use browser access as proof that a service password or API key is valid.
 
-### Tình huống B: xác thực thành công nhưng search trả 403
+### Scenario B: Authentication Succeeds Yet Search Returns 403
 
-`/_security/_authenticate` trả về username và roles đúng, nhưng search vào `orders-*` bị từ chối. Dùng `_has_privileges` với `read` và `view_index_metadata`, kiểm tra role descriptor hoặc role mapping. Cấp đúng quyền trên index pattern cần thiết thay vì cấp `superuser`.
+`/_security/_authenticate` returns the expected username and roles, yet searches on `orders-*` are denied. Call `_has_privileges` for `read` and `view_index_metadata`, then inspect role descriptors or role mappings. Grant the exact index-pattern privileges needed rather than `superuser`.
 
-### Tình huống C: curl báo certificate verify failed
+### Scenario C: curl Reports Certificate Verify Failed
 
-TCP port mở nhưng HTTPS thất bại với lỗi trust chain. Dùng `openssl s_client` xem certificate chain, xác định CA cấp certificate và dùng CA bundle đúng qua `--cacert`. Nếu hostname mismatch, cấp certificate có SAN phù hợp hoặc gọi đúng DNS name; không dùng `--insecure` làm cấu hình lâu dài.
+TCP connects cleanly, yet HTTPS fails trust-chain verification. Run `openssl s_client` to inspect the chain, identify the signing CA, and supply the right CA bundle via `--cacert`. If hostnames mismatch, issue a certificate with matching SANs or call the matching DNS name; never rely on `--insecure` permanently.
 
-### Tình huống D: chỉ một số node/instance ứng dụng kết nối được
+### Scenario D: Only Some App Instances Can Connect
 
-Có thể DNS trả nhiều địa chỉ, load balancer route đến node có certificate khác, hoặc network policy của một subnet không mở port. Kiểm tra endpoint từ từng instance, so sánh IP đích, certificate fingerprint/SAN và log proxy. Nếu một số node Elasticsearch có certificate cũ, cần hoàn tất rotation đồng bộ.
+DNS may return multiple IPs, load balancers may route to nodes with differing certificates, or subnet network policies may block a port. Test from each instance, comparing destination IPs, certificate fingerprints/SANs, and proxy logs. If some Elasticsearch nodes hold older certificates, complete certificate rotation across all nodes.
 
-### Tình huống E: node không join cluster dù HTTP API vẫn truy cập được
+### Scenario E: Node Fails to Join Cluster While HTTP API Remains Reachable
 
-HTTP listener có thể hoạt động trong khi transport connection bị lỗi. Kiểm tra transport port, certificate transport, CA, node roles, publish address và firewall giữa các node. Không dùng thành công của REST API trên port `9200` để kết luận transport layer trên port `9300` đã khỏe.
+The HTTP listener may work while transport connections fail. Check transport ports, transport certificates, CAs, node roles, publish addresses, and inter-node firewalls. Never treat REST API success on port `9200` as proof that transport on port `9300` is healthy.
 
-## 10. Những cách xử lý không nên dùng
+## 10. Practices to Avoid
 
-| Cách xử lý | Rủi ro | Cách thay thế |
+| Practice | Risk | Alternative |
 |---|---|---|
-| Dùng `curl -k` lâu dài | Bỏ qua xác minh danh tính server, dễ bị MITM | Cài CA đúng và sửa SAN/hostname |
-| Đặt TLS verification mode thành `none` | Mất kiểm tra certificate trên transport | Sửa CA chain, SAN và trust configuration |
-| Cấp role `superuser` để hết 403 | Tạo quyền vượt nhu cầu, tăng tác động khi credential lộ | Cấp privilege tối thiểu theo API và index |
-| Dùng user admin chung cho mọi ứng dụng | Khó audit, rotation và giới hạn quyền | Tạo service identity/API key riêng cho từng workload |
-| Ghi password/API key vào YAML hoặc Git | Secret có thể tồn tại trong history và artifact | Dùng secret manager và keystore/runtime secret injection |
-| Mở transport port ra Internet | Tăng bề mặt tấn công cluster | Chỉ cho phép node/cluster cần thiết qua private network |
-| Retry vô hạn khi 401/403 | Tạo tải và log noise nhưng không sửa được quyền | Dừng retry credential lỗi; sửa identity/privilege rồi thử lại |
+| Using `curl -k` long-term | Skips server identity checks, invites MITM attacks | Install the proper CA and fix SANs/hostnames |
+| Setting TLS verification mode to `none` | Disables transport certificate validation | Fix CA chains, SANs, and trust configuration |
+| Granting `superuser` to silence `403` | Over-privileged access, severe blast radius if leaked | Grant least privilege per API and index |
+| Sharing one admin user across all apps | Breaks auditing, rotation, and scoping | Issue dedicated service identities/API keys per workload |
+| Committing passwords/API keys to YAML or Git | Secrets persist in history and build artifacts | Use secret managers and keystores/runtime secret injection |
+| Exposing transport port to the Internet | Widens cluster attack surface | Restrict inter-node/cluster access to private networks |
+| Retrying infinitely on `401`/`403` | Generates load and log noise without fixing permissions | Stop retrying bad credentials; fix identity/privileges first |
 
-## 11. Checklist vận hành production
+## 11. Production Operational Checklist
 
-- [ ] Xác định đúng HTTP endpoint và transport endpoint; kiểm tra scheme/port.
-- [ ] DNS phân giải đúng từ môi trường chạy ứng dụng.
-- [ ] TCP connect thành công và firewall/security group chỉ mở nguồn cần thiết.
-- [ ] HTTPS certificate còn hạn, chain được tin cậy và SAN khớp hostname.
-- [ ] mTLS được cấu hình đúng nếu endpoint yêu cầu client certificate.
-- [ ] Transport TLS được kiểm tra riêng với HTTP TLS.
-- [ ] `/_security/_authenticate` xác nhận đúng identity và realm.
-- [ ] `_has_privileges` xác nhận đủ quyền cho API/index thực tế.
-- [ ] API key/token có thời hạn và quyền tối thiểu, có kế hoạch rotation.
-- [ ] Proxy chuyển tiếp đúng Authorization header và trả lỗi từ upstream rõ ràng.
-- [ ] Logs được đối chiếu theo timestamp/request ID và đã redact secret.
-- [ ] Có runbook riêng cho DNS/TCP, TLS, authentication và authorization.
+- [ ] Confirm HTTP and transport endpoints separately; check schemes and ports.
+- [ ] Verify DNS resolves cleanly from the application runtime.
+- [ ] Verify TCP connectivity and ensure firewalls/security groups allow only required sources.
+- [ ] Ensure HTTPS certificates are unexpired, chains are trusted, and SANs match hostnames.
+- [ ] Verify mTLS configuration if the endpoint requires client certificates.
+- [ ] Verify transport TLS independently of HTTP TLS.
+- [ ] Verify identity and realm via `/_security/_authenticate`.
+- [ ] Verify real API/index permissions via `_has_privileges`.
+- [ ] Scope API keys/tokens with expirations, least privilege, and rotation plans.
+- [ ] Verify proxies forward `Authorization` headers and surface clear upstream errors.
+- [ ] Correlate logs by timestamp/request ID with secrets redacted.
+- [ ] Maintain separate runbooks for DNS/TCP, TLS, authentication, and authorization.
 
-Phân biệt đúng connectivity, TLS, authentication và authorization giúp xử lý sự cố theo từng lớp. Khi DNS/TCP đã thông, certificate được xác minh, identity được nhận diện và privilege được kiểm tra bằng chính credential của ứng dụng, lỗi truy cập Elasticsearch sẽ có phạm vi rõ ràng và có thể sửa bằng thay đổi nhỏ, an toàn, dễ kiểm chứng.
+Separating connectivity, TLS, authentication, and authorization enables disciplined layer-by-layer troubleshooting. Once DNS/TCP connects, certificates verify, identity authenticates, and privileges are tested with the application's actual credentials, Elasticsearch access failures become well-scoped and fixable with small, safe, verifiable changes.

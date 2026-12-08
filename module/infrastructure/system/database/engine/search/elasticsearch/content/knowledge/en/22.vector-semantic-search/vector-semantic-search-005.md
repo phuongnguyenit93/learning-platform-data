@@ -1,68 +1,68 @@
-# K, num_candidates, bộ lọc và đánh đổi recall với độ trễ
+# k, num_candidates, Filters, and Recall-Latency Trade-offs
 
-**Chương:** Vector và ngữ nghĩa  
+**Chapter:** Vector and Semantic Search  
 **Module:** DATABASE_ENGINE_SEARCH_ELASTICSEARCH  
-**Phạm vi:** Hiểu vai trò của k và num_candidates trong approximate k-nearest neighbors (ANN); điều chỉnh độ rộng tìm kiếm HNSW; dùng pre-filter và post-filter đúng semantics; đo recall so với exact nearest neighbors; đánh đổi chất lượng, latency, CPU, memory và số shard; thực hành REST API và tích hợp Java/Spring Data Elasticsearch.
+**Scope:** Understand the roles of k and num_candidates in approximate k-nearest neighbors (ANN); tune HNSW search width; use pre-filter and post-filter with proper semantics; measure recall against exact nearest neighbors; trade off quality, latency, CPU, memory, and shard count; practice REST API and Java/Spring Data Elasticsearch integration.
 
-## 1. Bài toán: tìm vector gần nhất trong tập dữ liệu lớn
+## 1. Problem: Finding Nearest Vectors in Large Datasets
 
-Một nền tảng tri thức tạo embedding cho mỗi tài liệu. Khi người dùng đặt câu hỏi, ứng dụng tạo query embedding rồi tìm những tài liệu có vector gần nhất. Với vài nghìn tài liệu, tìm kiếm tuần tự có thể chấp nhận được. Với hàng triệu hoặc hàng trăm triệu vector, tính khoảng cách với mọi document cho mỗi request có thể quá tốn kém.
+A knowledge platform generates an embedding for every document. When a user asks a question, the application generates a query embedding and finds the documents with the closest vectors. With a few thousand documents, sequential scanning may be acceptable. With millions or hundreds of millions of vectors, computing distances against every document per request can be too expensive.
 
-Elasticsearch hỗ trợ approximate k-nearest neighbors (ANN) trên dense_vector được index. Cách tiếp cận ANN thường dùng đồ thị HNSW để khám phá một phần không gian vector thay vì tính chính xác mọi khoảng cách trong toàn bộ tập dữ liệu.
+Elasticsearch supports approximate k-nearest neighbors (ANN) on indexed dense_vector fields. The ANN approach typically uses an HNSW graph to explore a fraction of the vector space instead of computing exact distances across the entire dataset.
 
-Hai tham số cần hiểu rõ:
+Two parameters you must understand clearly:
 
-- **k:** số láng giềng gần nhất mà truy vấn muốn nhận về.
-- **num_candidates:** số candidate mà mỗi shard xem xét trong quá trình tìm kiếm gần đúng trước khi kết quả được hợp nhất.
+- **k:** the number of nearest neighbors the query wants returned.
+- **num_candidates:** the number of candidates each shard considers during approximate search before results are merged.
 
-Hai tham số có liên quan nhưng không cùng ý nghĩa. k định nghĩa kích thước danh sách kết quả mong muốn; num_candidates điều chỉnh độ rộng tìm kiếm trên từng shard và ảnh hưởng trực tiếp đến khả năng tìm được các láng giềng thực sự gần nhất.
+The two parameters are related yet do not share the same meaning. k defines the desired output list size; num_candidates adjusts search width on each shard and directly impacts the ability to find the true nearest neighbors.
 
-Một hệ thống tìm kiếm thực tế còn phải lọc theo tenant, trạng thái, ngôn ngữ, quyền truy cập hoặc loại tài liệu. Nếu đặt filter sai vị trí, kết quả có thể ít hơn k dù trong index vẫn có đủ tài liệu thỏa điều kiện. Nếu tăng num_candidates quá cao, recall có thể tăng nhưng latency và chi phí tài nguyên cũng tăng.
+A real-world search system must also filter by tenant, status, language, access permissions, or document type. Placing filters in the wrong position can yield fewer than k results even when enough qualifying documents exist in the index. Setting num_candidates too high may increase recall while also raising latency and resource costs.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-- Phân biệt k, size và num_candidates.
-- Giải thích cách ANN/HNSW tìm candidate trên từng shard.
-- Chọn num_candidates ban đầu và tuning theo dữ liệu thực tế.
-- Phân biệt pre-filter và post-filter trong kNN search.
-- Giải thích vì sao post-filter có thể trả ít hơn k kết quả.
-- Thiết kế vector filter theo tenant, status và metadata.
-- Đo Recall@k của ANN so với exact nearest neighbors.
-- Đo p50/p95/p99 latency, throughput và tài nguyên.
-- Nhận biết tác động của shard count, filter selectivity và embedding model.
-- Tích hợp kNN request và kết quả vào Java/Spring Data Elasticsearch.
+- Distinguish k, size, and num_candidates.
+- Explain how ANN/HNSW finds candidates per shard.
+- Choose an initial num_candidates and tune it on real data.
+- Distinguish pre-filter and post-filter in kNN search.
+- Explain why post-filter can return fewer than k results.
+- Design vector filters for tenant, status, and metadata.
+- Measure ANN Recall@k against exact nearest neighbors.
+- Measure p50/p95/p99 latency, throughput, and resources.
+- Recognize the effects of shard count, filter selectivity, and embedding models.
+- Integrate kNN requests and results into Java/Spring Data Elasticsearch.
 
-## 2. k, size và num_candidates giải quyết ba việc khác nhau
+## 2. k, size, and num_candidates Solve Three Different Things
 
-### 2.1. k: số láng giềng muốn lấy
+### 2.1. k: Number of Neighbors to Fetch
 
-k xác định số nearest neighbors mà phần tìm kiếm vector cần tìm. Ví dụ k = 10 nghĩa là hệ thống cần danh sách tối đa 10 document gần query vector nhất trong tập document đủ điều kiện.
+k defines how many nearest neighbors the vector search portion needs to find. For example, k = 10 means the system wants a list of at most 10 documents closest to the query vector among eligible documents.
 
-Nếu có ít hơn k document thỏa filter, kết quả thực tế có thể ít hơn k.
+If fewer than k documents satisfy the filter, actual results may be fewer than k.
 
-### 2.2. size: số search hits trả trong response
+### 2.2. size: Number of Search Hits Returned in the Response
 
-size là giới hạn số hit của Search API response. Với một truy vấn vector độc lập, nên đặt size bằng k hoặc nhỏ hơn k để response phù hợp nhu cầu giao diện.
+size limits the number of hits in the Search API response. For a standalone vector query, set size equal to k or smaller than k so the response matches UI needs.
 
-Nếu size nhỏ hơn k, ứng dụng chỉ nhận số hit theo size. Nếu size lớn hơn k, điều đó không tự làm kNN tìm thêm láng giềng vector ngoài số lượng k đã yêu cầu. Trong truy vấn hybrid có cả lexical query và kNN, cách hợp nhất kết quả có thể khiến quan hệ giữa size và k phức tạp hơn; cần kiểm thử đúng cấu trúc request.
+If size is smaller than k, the application only receives up to size hits. If size is larger than k, that does not automatically make kNN search for more vector neighbors beyond the requested k. In hybrid queries combining lexical queries and kNN, result fusion can complicate the relationship between size and k; test with the exact request structure.
 
-### 2.3. num_candidates: độ rộng tìm kiếm ANN trên mỗi shard
+### 2.3. num_candidates: ANN Search Width Per Shard
 
-num_candidates là số candidate nearest-neighbor mà mỗi shard xem xét trong quá trình ANN. Elasticsearch sau đó hợp nhất các candidate từ các shard và chọn kết quả cuối theo k.
+num_candidates is the number of nearest-neighbor candidates each shard evaluates during ANN. Elasticsearch then merges candidates from all shards and picks the final results up to k.
 
-Ví dụ với 4 shard:
+Example with 4 shards:
 
-- k = 10: ứng dụng muốn tối đa 10 kết quả cuối.
-- num_candidates = 100: mỗi shard tìm tối đa khoảng 100 candidate để tham gia bước hợp nhất.
-- Coordinator nhận candidate từ các shard và chọn danh sách gần nhất theo yêu cầu.
+- k = 10: the application wants at most 10 final results.
+- num_candidates = 100: each shard finds up to roughly 100 candidates to enter the merge step.
+- Coordinator receives candidates from shards and selects the nearest list as requested.
 
-num_candidates là tham số **per shard**, không phải tổng số candidate toàn cluster. Vì vậy tăng số shard có thể làm tăng tổng lượng candidate được xem xét và chi phí merge, dù num_candidates không đổi.
+num_candidates is a **per-shard** parameter, not a cluster-wide total candidate count. Therefore, increasing shard count can raise total candidates evaluated and merge cost, even when num_candidates stays unchanged.
 
-Giá trị num_candidates phải đủ lớn so với k; cấu hình thông dụng là num_candidates lớn hơn k. Elasticsearch giới hạn num_candidates tối đa 10.000 cho mỗi shard. Hãy kiểm tra giới hạn và mặc định của phiên bản cluster đang chạy.
+num_candidates must be sufficiently larger than k; a common configuration sets num_candidates greater than k. Elasticsearch caps num_candidates at 10,000 per shard. Check the limits and defaults of your running cluster version.
 
-### 2.4. Ví dụ minh họa
+### 2.4. Illustrative Example
 
 ~~~text
 Query vector
@@ -86,69 +86,69 @@ Query vector
                          Up to 10 final hits
 ~~~
 
-Sơ đồ cho thấy num_candidates điều khiển lượng candidate được xem xét ở mỗi shard; k điều khiển số kết quả vector cuối cùng được chọn.
+The diagram shows that num_candidates controls the volume of candidates examined on each shard, while k controls how many final vector results are selected.
 
-### 2.5. Bảng phân biệt
+### 2.5. Comparison Table
 
-| Tham số | Phạm vi | Ý nghĩa | Tác động chính |
+| Parameter | Scope | Meaning | Primary impact |
 |---|---|---|---|
-| k | Kết quả vector cuối | Số láng giềng cần lấy | Kích thước danh sách và công việc chọn kết quả |
-| size | Search response | Số hit tối đa trả về | Payload và số hit ứng dụng nhận |
-| num_candidates | Mỗi shard | Độ rộng ANN candidate search | Recall, latency và CPU |
-| from | Search response | Offset của hits | Không phải cách phân trang sâu phù hợp cho ANN |
-| search_after | Search response | Tiếp tục từ sort values | Cần sort/pagination semantics phù hợp; không thay num_candidates |
+| k | Final vector results | Number of neighbors to fetch | List size and result selection work |
+| size | Search response | Maximum hits returned | Payload and hits received by app |
+| num_candidates | Per shard | ANN candidate search width | Recall, latency, and CPU |
+| from | Search response | Hit offset | Not a suitable deep-pagination mechanism for ANN |
+| search_after | Search response | Continue from sort values | Requires proper sort/pagination semantics; does not replace num_candidates |
 
-## 3. ANN và HNSW: vì sao num_candidates ảnh hưởng recall?
+## 3. ANN and HNSW: Why Does num_candidates Affect Recall?
 
-### 3.1. Exact nearest neighbors
+### 3.1. Exact Nearest Neighbors
 
-Exact search tính similarity/distance giữa query vector và tất cả vector trong tập document đủ điều kiện, sau đó sắp xếp chính xác để lấy top k.
+Exact search computes similarity/distance between the query vector and all vectors in the eligible document set, then sorts accurately to take the top k.
 
-Nếu có N vector và mỗi vector có D chiều, chi phí tính toán cơ bản tăng theo N × D cho mỗi query, chưa kể chi phí truy cập dữ liệu và sort. Exact search có thể phù hợp với tập dữ liệu nhỏ hoặc tập candidate đã được lọc rất hẹp, nhưng khó mở rộng khi N lớn.
+With N vectors of D dimensions each, base computation scales by N × D per query, aside from data access and sorting overhead. Exact search can work for small datasets or very tightly filtered candidate sets, yet struggles to scale when N is large.
 
-### 3.2. Approximate nearest neighbors
+### 3.2. Approximate Nearest Neighbors
 
-ANN tìm một tập candidate có khả năng gần query vector mà không phải so sánh chính xác mọi vector. Kết quả thường nhanh hơn trên dữ liệu lớn nhưng có thể bỏ sót một số láng giềng thật sự gần nhất.
+ANN finds a candidate set likely to be close to the query vector without comparing against every vector accurately. Results are typically faster on large datasets yet may miss some true nearest neighbors.
 
-Vì vậy ANN có hai khía cạnh cần đo:
+Thus ANN has two aspects to measure:
 
-- **Recall:** trong số top k láng giềng đúng theo exact search, ANN tìm lại được bao nhiêu?
-- **Latency:** mất bao lâu để tạo kết quả ANN?
+- **Recall:** out of the true top k neighbors per exact search, how many does ANN find?
+- **Latency:** how long does it take to produce ANN results?
 
-### 3.3. HNSW ở mức khái niệm
+### 3.3. HNSW Conceptually
 
-HNSW (Hierarchical Navigable Small World) tổ chức vector thành một đồ thị nhiều tầng. Tìm kiếm bắt đầu ở tầng thưa, đi qua các node có vẻ gần query vector rồi tiếp tục khám phá vùng lân cận ở tầng thấp hơn.
+HNSW (Hierarchical Navigable Small World) organizes vectors into a multi-layered graph. Search starts in a sparse layer, moves through nodes seemingly closer to the query vector, and continues exploring neighborhoods in lower layers.
 
 ~~~mermaid
 flowchart TD
-    Q["Query vector"] --> H["Tầng đồ thị cao: tìm vùng gần"]
-    H --> M["Tầng trung gian: mở rộng lân cận"]
-    M --> L["Tầng thấp: đánh giá candidate"]
-    L --> R["Chọn top k kết quả"]
+    Q["Query vector"] --> H["Upper graph layer: find nearby region"]
+    H --> M["Middle layer: expand neighborhood"]
+    M --> L["Lower layer: evaluate candidates"]
+    L --> R["Select top k results"]
 ~~~
 
-num_candidates kiểm soát độ rộng tìm kiếm candidate trong quá trình này. Khi tăng num_candidates, thuật toán có cơ hội khám phá thêm các vùng của đồ thị và tìm lại nhiều nearest neighbors đúng hơn. Đổi lại, nó phải làm thêm công việc.
+num_candidates controls candidate search width during this process. Increasing num_candidates gives the algorithm opportunities to explore more regions of the graph and recover more true nearest neighbors. In return, it performs more work.
 
-### 3.4. num_candidates không phải tham số tạo embedding
+### 3.4. num_candidates Is Not an Embedding Generation Parameter
 
-Embedding model quyết định vector biểu diễn nội dung. num_candidates chỉ ảnh hưởng cách Elasticsearch tìm kiếm trong những vector đã index.
+The embedding model determines the vectors representing content. num_candidates only affects how Elasticsearch searches within already indexed vectors.
 
-Không thể sửa embedding chất lượng thấp bằng cách tăng num_candidates vô hạn. Nếu hai tài liệu không liên quan có vector quá gần nhau do model hoặc preprocessing, ANN có thể tìm chính xác các vector gần nhất nhưng kết quả vẫn không hữu ích về mặt ngữ nghĩa.
+You cannot fix low-quality embeddings by raising num_candidates infinitely. If two unrelated documents have overly close vectors due to the model or preprocessing, ANN may accurately find the closest vectors yet the results remain semantically unhelpful.
 
-Cần tách hai loại chất lượng:
+Separate two types of quality:
 
-- **ANN recall:** ANN có tìm gần đúng những láng giềng vector gần nhất so với exact vector search không?
-- **Semantic relevance:** những tài liệu được tìm thấy có thực sự đáp ứng nhu cầu người dùng không?
+- **ANN recall:** does ANN roughly find the closest vector neighbors compared to exact vector search?
+- **Semantic relevance:** do the retrieved documents actually satisfy the user's need?
 
-ANN recall cao không tự động chứng minh semantic relevance cao.
+High ANN recall does not automatically prove high semantic relevance.
 
-## 4. Mapping và dữ liệu vector
+## 4. Mapping and Vector Data
 
-Để dùng kNN ANN, field dense_vector cần được cấu hình index phù hợp.
+To use kNN ANN, the dense_vector field must be configured with appropriate indexing.
 
-### 4.1. Mapping dense_vector
+### 4.1. dense_vector Mapping
 
-Ví dụ lab dùng vector 3 chiều để dễ đọc:
+Lab example using 3-dimensional vectors for readability:
 
 ~~~http
 PUT /knowledge-vector-lab
@@ -185,45 +185,45 @@ PUT /knowledge-vector-lab
 }
 ~~~
 
-Giải thích:
+Explanation:
 
-- dims phải khớp số chiều của embedding model.
-- index true cho phép dùng approximate kNN search trên vector field.
-- similarity xác định cách so sánh vector.
-- tenant_id, status và language là metadata để filter.
+- dims must match the dimension count of the embedding model.
+- index true enables approximate kNN search on the vector field.
+- similarity determines how vectors are compared.
+- tenant_id, status, and language are metadata for filtering.
 
-Trong production, dims thường lớn hơn nhiều, ví dụ hàng trăm hoặc hàng nghìn chiều tùy model. Không copy dims 3 của lab vào index thật.
+In production, dims is typically much larger, such as hundreds or thousands of dimensions depending on the model. Do not copy dims 3 from the lab into a real index.
 
-### 4.2. Vector query phải cùng không gian embedding
+### 4.2. Query Vectors Must Share the Same Embedding Space
 
-Query vector phải được tạo từ cùng embedding model/version và cùng quy trình preprocessing với document vectors trong index.
+Query vectors must be generated by the same embedding model/version and the same preprocessing pipeline as the document vectors in the index.
 
-Không trộn:
-- Vector từ hai model có số chiều khác nhau.
-- Vector cùng số chiều nhưng được huấn luyện trong không gian embedding khác nhau.
-- Vector đã normalize với vector chưa normalize khi similarity yêu cầu chuẩn hóa.
-- Vector sinh từ các phiên bản model khác nhau mà không có chiến lược migration.
+Do not mix:
+- Vectors from two models with different dimensions.
+- Vectors with identical dimensions trained in different embedding spaces.
+- Normalized vectors with unnormalized vectors when similarity requires normalization.
+- Vectors generated from different model versions without a migration strategy.
 
-Nếu nâng cấp embedding model, hãy lưu model version và thiết kế re-embedding/reindex. Cùng số chiều không có nghĩa hai vector có thể so sánh ngữ nghĩa trực tiếp.
+If upgrading the embedding model, store the model version and design re-embedding/reindexing. Matching dimensions does not mean two vectors can be compared semantically directly.
 
-### 4.3. Chọn similarity
+### 4.3. Choosing Similarity
 
-Các lựa chọn similarity thường gặp cho dense_vector gồm cosine, dot_product, l2_norm và max_inner_product; hỗ trợ cụ thể phụ thuộc kiểu vector và phiên bản Elasticsearch.
+Common similarity choices for dense_vector include cosine, dot_product, l2_norm, and max_inner_product; exact support depends on vector type and Elasticsearch version.
 
-| Similarity | Ý nghĩa tổng quát | Lưu ý |
+| Similarity | General meaning | Notes |
 |---|---|---|
-| cosine | Góc giữa hai vector | Không phụ thuộc trực tiếp độ lớn vector; vector zero không hợp lệ |
-| dot_product | Tích vô hướng | Có yêu cầu về normalization tùy element type |
-| l2_norm | Khoảng cách Euclidean | Vector gần hơn có khoảng cách nhỏ hơn |
-| max_inner_product | Tối đa hóa inner product | Cách chuyển similarity thành score phụ thuộc dấu và độ lớn |
+| cosine | Angle between two vectors | Independent of vector magnitude directly; zero vector is invalid |
+| dot_product | Scalar product | Has normalization requirements depending on element type |
+| l2_norm | Euclidean distance | Closer vectors have smaller distance |
+| max_inner_product | Maximizes inner product | Score conversion depends on sign and magnitude |
 
-Chọn similarity tương ứng với embedding model và cách model được huấn luyện. Không đổi similarity ở query tùy ý so với mapping; chúng phải tương thích.
+Choose similarity matching the embedding model and how it was trained. Do not arbitrarily change similarity at query time relative to the mapping; they must be compatible.
 
-## 5. Ví dụ kNN search cơ bản
+## 5. Basic kNN Search Example
 
-Dữ liệu lab có các vector giả lập theo ba nhóm hướng. Các con số chỉ dùng minh họa kỹ thuật, không đại diện embedding model thật.
+The lab data has mock vectors grouped along three directional clusters. The numbers serve only for technical illustration, not as real embedding model output.
 
-### 5.1. Nạp dữ liệu
+### 5.1. Ingesting Data
 
 ~~~http
 POST /knowledge-vector-lab/_bulk
@@ -245,16 +245,16 @@ POST /knowledge-vector-lab/_bulk
 {"doc_id":"doc-108","title":"Hybrid retrieval and ranking","tenant_id":"tenant-a","status":"published","language":"en","embedding":[0.78,0.20,0.15]}
 ~~~
 
-Kiểm tra Bulk response rồi refresh:
+Inspect the Bulk response, then refresh:
 
 ~~~http
 POST /knowledge-vector-lab/_refresh
 GET /knowledge-vector-lab/_count
 ~~~
 
-Kỳ vọng tám document nếu mọi item Bulk thành công.
+Eight documents are expected if all Bulk items succeed.
 
-### 5.2. Chạy kNN với k và num_candidates
+### 5.2. Running kNN with k and num_candidates
 
 ~~~http
 POST /knowledge-vector-lab/_search
@@ -276,45 +276,45 @@ POST /knowledge-vector-lab/_search
 }
 ~~~
 
-Đây là top-level kNN search trong Search API:
+This is a top-level kNN search in the Search API:
 
-- query_vector là embedding của câu hỏi.
-- k yêu cầu tối đa ba nearest neighbors.
-- num_candidates đặt độ rộng candidate search trên mỗi shard.
-- size giới hạn số hit được trả về.
-- _source chỉ trả metadata cần cho ứng dụng.
+- query_vector is the question's embedding.
+- k requests up to three nearest neighbors.
+- num_candidates sets candidate search width per shard.
+- size limits the number of returned hits.
+- _source returns only metadata needed by the application.
 
-Tập lab rất nhỏ, vì vậy request chủ yếu dùng để kiểm tra cú pháp và kết quả. Không dùng latency hoặc recall trên tám document để chọn tham số production.
+The lab set is tiny, so the request mainly verifies syntax and results. Do not use latency or recall on eight documents to pick production parameters.
 
-### 5.3. Thử thay đổi k
+### 5.3. Experimenting with Changing k
 
-Giữ nguyên query vector và num_candidates, thử:
+Keep query vector and num_candidates constant, and try:
 
 - k = 1, size = 1.
 - k = 3, size = 3.
 - k = 5, size = 5.
 
-Quan sát số hit, payload và các document được trả về. Khi tăng k, ứng dụng nhận nhiều kết quả hơn; nếu num_candidates không tăng tương ứng, candidate pool có thể không đủ rộng để giữ recall tốt.
+Observe hit counts, payloads, and returned documents. When increasing k, the application receives more results; if num_candidates does not scale accordingly, the candidate pool may be too narrow to maintain good recall.
 
-### 5.4. Thử thay đổi num_candidates
+### 5.4. Experimenting with Changing num_candidates
 
-Giữ k = 3 và thử num_candidates = 3, 5, 10, 20 nếu dataset đủ lớn. Với yêu cầu kNN, num_candidates phải ít nhất bằng k.
+Keep k = 3 and test num_candidates = 3, 5, 10, 20 if the dataset is large enough. For kNN requests, num_candidates must be at least equal to k.
 
-Trên dữ liệu lớn, hãy đo:
-- Candidate có thay đổi không?
-- Recall@3 so với exact top 3 có tăng không?
-- p50/p95/p99 latency tăng bao nhiêu?
-- CPU và heap thay đổi thế nào?
+On large datasets, measure:
+- Do candidates change?
+- Does Recall@3 relative to exact top 3 increase?
+- How much does p50/p95/p99 latency increase?
+- How do CPU and heap change?
 
-Không có một num_candidates tối ưu cho mọi index. Kết quả phụ thuộc số vector, phân bố vector, số shard, filter selectivity, hardware và query workload.
+There is no single optimal num_candidates for every index. Results depend on vector count, vector distribution, shard count, filter selectivity, hardware, and query workload.
 
-## 6. Pre-filter và post-filter: vị trí filter làm thay đổi kết quả
+## 6. Pre-Filter and Post-Filter: Filter Placement Changes Results
 
-Filter là một trong những yếu tố quan trọng nhất khi triển khai vector search. Ví dụ hệ thống chỉ được trả tài liệu của tenant-a, hoặc chỉ trả tài liệu published.
+Filtering is one of the most important factors when deploying vector search. For example, the system must only return documents for tenant-a, or only published documents.
 
-### 6.1. Pre-filter bên trong kNN
+### 6.1. Pre-Filter Inside kNN
 
-Filter khai báo trong knn được áp dụng trong quá trình tìm kiếm vector:
+A filter declared inside knn is applied during vector search:
 
 ~~~http
 POST /knowledge-vector-lab/_search
@@ -351,18 +351,18 @@ POST /knowledge-vector-lab/_search
 }
 ~~~
 
-Đây là pre-filter:
+This is a pre-filter:
 
-- Điều kiện tenant và status được áp dụng như một phần của vector search.
-- ANN tìm nearest neighbors trong tập document hợp lệ.
-- Nếu có đủ document thỏa filter, mục tiêu là trả về k kết quả.
-- Nếu số document hợp lệ ít hơn k, response có thể có ít hơn k hit.
+- Tenant and status conditions are applied as part of vector search.
+- ANN finds nearest neighbors within the eligible document set.
+- If enough documents satisfy the filter, the goal is to return k results.
+- If fewer than k eligible documents exist, the response may contain fewer than k hits.
 
-Pre-filter phù hợp cho các ràng buộc bắt buộc như tenant isolation, quyền truy cập, trạng thái publish hoặc loại nội dung.
+Pre-filter fits mandatory constraints such as tenant isolation, access permissions, publication status, or content type.
 
-### 6.2. Post-filter sau khi chọn nearest neighbors
+### 6.2. Post-Filter After Nearest Neighbor Selection
 
-Post-filter được áp dụng sau bước tìm nearest neighbors:
+Post-filter is applied after the nearest-neighbor selection step:
 
 ~~~http
 POST /knowledge-vector-lab/_search
@@ -388,30 +388,30 @@ POST /knowledge-vector-lab/_search
 }
 ~~~
 
-Nếu ba nearest neighbors toàn cục gồm hai document tenant-a và một document tenant-b, post_filter loại document tenant-b sau khi vector search đã chọn top 3. Kết quả chỉ còn hai hit dù trong index có nhiều document tenant-a khác có thể phù hợp.
+If the three global nearest neighbors include two tenant-a documents and one tenant-b document, post_filter drops the tenant-b document after vector search has already picked the top 3. Only two hits remain even though many other matching tenant-a documents exist in the index.
 
-Post-filter phù hợp khi sản phẩm cố ý muốn lọc danh sách nearest neighbors đã chọn và chấp nhận số hit giảm. Nó không phù hợp khi filter là điều kiện bắt buộc và hệ thống cần tìm đủ k document hợp lệ.
+Post-filter fits when the product intentionally wants to filter an already selected list of nearest neighbors and accepts fewer hits. It does not fit when the filter is mandatory and the system needs to find k eligible documents.
 
-### 6.3. So sánh
+### 6.3. Comparison
 
-| Tiêu chí | Pre-filter: knn.filter | Post-filter: post_filter |
+| Criterion | Pre-filter: knn.filter | Post-filter: post_filter |
 |---|---|---|
-| Thời điểm áp dụng | Trong vector search | Sau khi chọn nearest neighbors |
-| Tập tìm kiếm | Document thỏa filter | ANN tìm trước trên tập rộng hơn |
-| Có thể trả ít hơn k? | Có, nếu không đủ document hợp lệ | Có, do filter loại kết quả sau khi chọn |
-| Dùng cho tenant/ACL bắt buộc | Phù hợp | Không nên dùng để thay thế pre-filter |
-| Dùng cho UI filter tùy chọn | Tùy semantics | Có thể phù hợp nếu chấp nhận ít kết quả |
-| Tác động latency | Filter selectivity có thể làm ANN tốn công hơn | Có thể giảm công việc ANN nhưng có nguy cơ thiếu hit sau lọc |
+| Application timing | During vector search | After selecting nearest neighbors |
+| Search set | Documents satisfying filter | ANN searches on a broader set first |
+| Can return fewer than k? | Yes, if insufficient eligible documents | Yes, due to filter dropping post-selection results |
+| Use for mandatory tenant/ACL | Suitable | Should not replace pre-filter |
+| Use for optional UI filters | Depends on semantics | Can fit if fewer results are acceptable |
+| Latency impact | Filter selectivity may make ANN work harder | Can reduce ANN work, yet risks losing hits after filtering |
 
-### 6.4. Vì sao pre-filter có thể tốn thời gian hơn?
+### 6.4. Why Can Pre-Filtering Take Longer?
 
-Filter giới hạn tập document hợp lệ. Khi filter rất chọn lọc, ANN phải khám phá đồ thị và kiểm tra điều kiện để thu thập đủ candidate hợp lệ. Công việc có thể tăng tùy phân bố vector và mức selectivity.
+Filters restrict the eligible document set. When a filter is very selective, ANN has to traverse the graph and check conditions to gather enough eligible candidates. Work can increase depending on vector distribution and selectivity.
 
-Không nên kết luận pre-filter luôn nhanh hơn post-filter. Nó đảm bảo semantics phù hợp hơn cho điều kiện bắt buộc, nhưng latency phụ thuộc workload. Hãy đo trên các mức selectivity thực tế.
+Do not conclude that pre-filter is always faster than post-filter. It guarantees better semantics for mandatory conditions, while latency depends on workload. Measure across real selectivity levels.
 
-### 6.5. Filter nhiều điều kiện
+### 6.5. Multi-Condition Filters
 
-Pre-filter có thể kết hợp bool filter:
+Pre-filters can combine bool filters:
 
 ~~~json
 {
@@ -444,13 +444,13 @@ Pre-filter có thể kết hợp bool filter:
 }
 ~~~
 
-Chỉ dùng các điều kiện có mapping và semantics rõ ràng. Với ACL phức tạp, phải đảm bảo mọi đường truy vấn vector đều áp dụng cùng chính sách bảo mật ở server.
+Only use conditions with clear mappings and semantics. For complex ACLs, ensure every vector query path enforces the same server-side security policy.
 
-## 7. Query DSL kNN và Search API top-level kNN
+## 7. Query DSL kNN and Search API Top-Level kNN
 
-Elasticsearch cung cấp cách khai báo kNN trong top-level Search API và dạng knn query trong Query DSL. Cần chọn một cấu trúc rõ ràng và kiểm tra đúng phiên bản cluster.
+Elasticsearch provides kNN declarations in the top-level Search API and as a knn query in Query DSL. Choose a clear structure and check your exact cluster version.
 
-### 7.1. Top-level knn
+### 7.1. Top-Level knn
 
 ~~~http
 POST /knowledge-vector-lab/_search
@@ -470,9 +470,9 @@ POST /knowledge-vector-lab/_search
 }
 ~~~
 
-Cách này dễ đọc cho một request vector search độc lập.
+This form is easy to read for a standalone vector search request.
 
-### 7.2. knn query trong Query DSL
+### 7.2. knn Query Inside Query DSL
 
 ~~~http
 POST /knowledge-vector-lab/_search
@@ -494,47 +494,47 @@ POST /knowledge-vector-lab/_search
 }
 ~~~
 
-Cấu trúc này hữu ích khi cần kết hợp kNN query trong Query DSL. Kiểm tra API version và khả năng kết hợp query clauses của cluster trước khi dùng.
+This structure is useful when combining the kNN query within Query DSL. Check your cluster's API version and query-clause combination support before use.
 
-### 7.3. Kết hợp lexical và vector retrieval
+### 7.3. Combining Lexical and Vector Retrieval
 
-Một ứng dụng có thể kết hợp:
-- Lexical query cho exact terms, tên API, mã sản phẩm.
-- Vector search cho ngữ nghĩa và cách diễn đạt khác nhau.
-- Filter cho tenant, status và quyền truy cập.
+An application can combine:
+- Lexical queries for exact terms, API names, product codes.
+- Vector search for semantics and varying phrasing.
+- Filters for tenant, status, and access permissions.
 
-Search API hỗ trợ request có cả query và top-level knn; cách hợp nhất score/hits cần được thiết kế và đánh giá riêng. Không cộng raw BM25 score với vector similarity theo cách tùy ý vì chúng không nhất thiết cùng thang đo.
+The Search API supports requests containing both query and top-level knn; how scores/hits merge needs separate design and evaluation. Do not arbitrarily add raw BM25 scores and vector similarity because they do not necessarily share a scale.
 
-Có thể dùng reciprocal rank fusion hoặc chiến lược hybrid ranking phù hợp phiên bản Elasticsearch để kết hợp thứ hạng. Khi đánh giá, giữ cố định query set, filters, k, num_candidates và cấu hình fusion để xác định thay đổi đến từ đâu.
+You can use reciprocal rank fusion or a hybrid ranking strategy supported by your Elasticsearch version to combine ranks. When evaluating, hold the query set, filters, k, num_candidates, and fusion config fixed to isolate what caused any change.
 
-## 8. Đo Recall@k: ANN tìm lại được bao nhiêu nearest neighbors đúng?
+## 8. Measuring Recall@k: How Many True Nearest Neighbors Does ANN Find?
 
-Không thể tuning num_candidates chỉ bằng cảm giác hoặc chỉ nhìn số hit. Cần một baseline exact để đo recall.
+You cannot tune num_candidates by intuition or by looking only at hit counts. You need an exact baseline to measure recall.
 
-### 8.1. Định nghĩa Recall@k cho ANN
+### 8.1. Definition of Recall@k for ANN
 
-Với mỗi query:
+For each query:
 
-- ExactTopK: tập k document gần nhất theo exact vector scoring trên cùng tập eligible documents.
-- AnnTopK: tập document do ANN trả về.
+- ExactTopK: the set of k nearest documents according to exact vector scoring over the same eligible documents.
+- AnnTopK: the set of documents returned by ANN.
 
 \[
 Recall@k = \frac{|ExactTopK \cap AnnTopK|}{|ExactTopK|}
 \]
 
-Nếu có đủ k document eligible, mẫu số là k. Nếu filter chỉ còn ít hơn k document, mẫu số là số eligible document thực tế.
+If at least k eligible documents exist, the denominator is k. If filtering leaves fewer than k documents, the denominator is the actual count of eligible documents.
 
-Ví dụ:
+Example:
 - Exact top 5: A, B, C, D, E.
 - ANN top 5: A, B, D, F, G.
-- Giao nhau: A, B, D.
+- Intersection: A, B, D.
 - Recall@5 = 3/5 = 0.6.
 
-Recall@k đo độ gần của ANN so với exact vector ranking. Nó không đo trực tiếp tài liệu có hữu ích cho người dùng hay không.
+Recall@k measures how close ANN is to exact vector ranking. It does not directly measure whether the retrieved documents are useful to the user.
 
-### 8.2. Exact baseline bằng script_score
+### 8.2. Exact Baseline Using script_score
 
-Đối với tập dữ liệu nhỏ hoặc tập đã lọc hẹp, có thể tính exact similarity bằng script_score. Ví dụ với cosine similarity:
+For small datasets or tightly filtered sets, you can compute exact similarity using script_score. Example with cosine similarity:
 
 ~~~http
 POST /knowledge-vector-lab/_search
@@ -575,57 +575,57 @@ POST /knowledge-vector-lab/_search
 }
 ~~~
 
-Script score tính similarity trên các document thuộc query filter rồi sắp xếp chính xác theo score. Đây là baseline có thể tốn kém vì phải đánh giá vector trên mọi document phù hợp. Không dùng nó bừa bãi trên toàn bộ corpus production lớn.
+Script score computes similarity over documents matching the query filter and sorts accurately by score. This baseline can be expensive because it evaluates vectors for every matching document. Do not use it indiscriminately across an entire large production corpus.
 
-Đảm bảo exact và ANN sử dụng:
-- Cùng query vector.
-- Cùng embedding field/model.
-- Cùng similarity metric.
-- Cùng tenant/status/language filters.
-- Cùng tập document và cùng quy tắc xử lý vector thiếu.
+Ensure exact and ANN use:
+- The same query vector.
+- The same embedding field/model.
+- The same similarity metric.
+- The same tenant/status/language filters.
+- The same document set and missing-vector handling rules.
 
-Nếu exact dùng tập filter khác ANN, phép so sánh recall không hợp lệ.
+If exact uses a different filter set than ANN, the recall comparison is invalid.
 
-### 8.3. Bộ test query có nhãn
+### 8.3. Labeled Test Query Set
 
-Nên tạo query set đại diện:
-- Query phổ biến và long-tail.
-- Query ngắn và câu hỏi dài.
-- Các nhóm ngôn ngữ.
-- Nhiều tenant hoặc phân khúc dữ liệu.
-- Filter selectivity thấp, trung bình và cao.
-- Query vector gần ranh giới giữa các cụm.
-- Query có ít hơn k document hợp lệ.
+Build a representative query set:
+- Popular and long-tail queries.
+- Short queries and long questions.
+- Language groups.
+- Multiple tenants or data segments.
+- Low, medium, and high filter selectivity.
+- Query vectors near cluster boundaries.
+- Queries with fewer than k eligible documents.
 
-Lưu query vector/model version, filters, exact top-k và ANN top-k để tái lập phép đo.
+Store query vectors/model version, filters, exact top-k, and ANN top-k to reproduce measurements.
 
-### 8.4. ANN recall khác semantic relevance
+### 8.4. ANN Recall Differs From Semantic Relevance
 
-Có hai lớp đánh giá riêng:
+There are two separate evaluation layers:
 
-| Lớp đánh giá | Câu hỏi | Phương pháp |
+| Evaluation layer | Question | Method |
 |---|---|---|
-| ANN recall | ANN có tìm đúng các vector gần nhất so với exact không? | Recall@k đối chiếu exact top-k |
-| Semantic relevance | Tài liệu tìm được có đáp ứng câu hỏi người dùng không? | Qrels/human judgments, NDCG, MRR, task success |
+| ANN recall | Does ANN find the closest vectors compared to exact? | Recall@k against exact top-k |
+| Semantic relevance | Do retrieved documents answer the user's question? | Qrels/human judgments, NDCG, MRR, task success |
 
-Tăng num_candidates thường cải thiện lớp ANN recall, nhưng không chắc cải thiện semantic relevance nếu embedding model hoặc dữ liệu không phù hợp.
+Increasing num_candidates generally improves the ANN recall layer, yet does not necessarily improve semantic relevance if the embedding model or data is unsuitable.
 
-## 9. Đánh đổi num_candidates với latency và tài nguyên
+## 9. Trading Off num_candidates Against Latency and Resources
 
-### 9.1. Xu hướng chung
+### 9.1. General Trend
 
-Khi tăng num_candidates:
-- ANN có thêm cơ hội tìm lại nearest neighbors đúng.
-- Recall@k thường tăng hoặc giữ nguyên, nhưng mức tăng có thể giảm dần.
-- CPU và thời gian xử lý thường tăng.
-- Candidate merge và memory pressure có thể tăng.
-- Tail latency có thể tăng rõ hơn khi nhiều query chạy đồng thời.
+When increasing num_candidates:
+- ANN gets more opportunities to find true nearest neighbors.
+- Recall@k usually increases or stays flat, with diminishing returns.
+- CPU and processing time typically increase.
+- Candidate merge and memory pressure can rise.
+- Tail latency can spike more noticeably under high query concurrency.
 
-Đây là xu hướng tổng quát, không phải bảo đảm mọi lần tăng num_candidates đều làm recall tăng. HNSW và phân bố dữ liệu có thể khiến kết quả thay đổi không tuyến tính.
+This is a general trend, not a guarantee that every increase in num_candidates raises recall. HNSW and data distributions can cause non-linear changes.
 
-### 9.2. Ví dụ bảng benchmark minh họa
+### 9.2. Illustrative Benchmark Table
 
-Bảng sau chỉ là dữ liệu giả lập để minh họa cách đọc kết quả, không phải benchmark của Elasticsearch:
+The table below is mock data to illustrate reading results, not an Elasticsearch benchmark:
 
 | k | num_candidates | Recall@10 | p95 latency |
 |---:|---:|---:|---:|
@@ -635,168 +635,168 @@ Bảng sau chỉ là dữ liệu giả lập để minh họa cách đọc kết
 | 10 | 400 | 0.98 | 49 ms |
 | 10 | 800 | 0.985 | 78 ms |
 
-Ở ví dụ này, tăng từ 50 lên 100 cải thiện recall 0.04 với chi phí p95 tăng 5 ms. Tăng từ 400 lên 800 chỉ cải thiện 0.005 nhưng p95 tăng 29 ms. Nhóm kỹ thuật có thể chọn điểm cân bằng theo SLO và giá trị nghiệp vụ.
+In this example, raising from 50 to 100 improves recall by 0.04 at a p95 cost of +5 ms. Raising from 400 to 800 improves recall by only 0.005 while p95 rises by 29 ms. The engineering team can pick a balance point based on SLOs and business value.
 
-### 9.3. Không chọn chỉ theo latency trung bình
+### 9.3. Do Not Choose Based Only on Average Latency
 
-Latency trung bình có thể che giấu tail latency. Hãy đo:
-- p50: trải nghiệm request điển hình.
-- p95: 5% request chậm nhất.
+Average latency can hide tail latency. Measure:
+- p50: typical request experience.
+- p95: slowest 5% of requests.
 - p99: tail latency.
-- Throughput ở concurrency mục tiêu.
-- CPU, heap, GC và memory.
-- Queueing và lỗi timeout.
+- Throughput at target concurrency.
+- CPU, heap, GC, and memory.
+- Queueing and timeout errors.
 
-Một cấu hình đạt p50 tốt nhưng p99 vượt SLO khi traffic tăng không phải cấu hình production tốt.
+A configuration with good p50 yet p99 exceeding the SLO under higher traffic is not a good production configuration.
 
-### 9.4. Chọn num_candidates theo SLO
+### 9.4. Choosing num_candidates by SLO
 
-Quy trình thực tế:
-1. Chọn k theo số kết quả UI hoặc downstream cần.
-2. Đặt num_candidates ban đầu lớn hơn k, ví dụ 5–10 lần k như điểm xuất phát để benchmark, không coi là quy tắc cố định.
-3. Chạy query set đại diện và đo recall/latency.
-4. Tăng num_candidates theo từng nấc.
-5. Dừng khi recall đạt ngưỡng nghiệp vụ hoặc chi phí tăng vượt lợi ích.
-6. Lặp lại theo filter selectivity, shard count và concurrency.
-7. Kiểm tra regression sau thay đổi mapping, embedding model hoặc shard topology.
+Practical workflow:
+1. Choose k per the number of results required by UI or downstream.
+2. Set initial num_candidates higher than k, e.g., 5–10x k as a starting point for benchmarking, not a fixed rule.
+3. Run a representative query set and measure recall/latency.
+4. Step up num_candidates incrementally.
+5. Stop when recall reaches business thresholds or cost increases outweigh gains.
+6. Repeat across filter selectivities, shard counts, and concurrency levels.
+7. Check for regressions after changing mappings, embedding models, or shard topology.
 
-## 10. Filter selectivity và cách nó thay đổi bài toán
+## 10. Filter Selectivity and How It Changes the Problem
 
-Selectivity thể hiện tỷ lệ document còn lại sau filter.
+Selectivity represents the proportion of documents remaining after filtering.
 
-Ví dụ index có 10 triệu document:
-- Filter tenant-a còn 5 triệu: selectivity 50%.
-- Filter language=vi còn 1 triệu: selectivity 10%.
-- Filter tenant-a + status=published + category hiếm còn 20.000: selectivity 0.2%.
+Example index with 10 million documents:
+- Filter tenant-a leaves 5 million: 50% selectivity.
+- Filter language=vi leaves 1 million: 10% selectivity.
+- Filter tenant-a + status=published + rare category leaves 20,000: 0.2% selectivity.
 
-Filter càng chọn lọc, số vector hợp lệ càng ít. Tuy nhiên ANN phải tìm được các vector gần nhất trong chính tập hợp hợp lệ đó.
+The more selective the filter, the fewer eligible vectors exist. Yet ANN must find the closest vectors within that specific eligible subset.
 
-### 10.1. Thử nghiệm theo ba mức selectivity
+### 10.1. Testing Across Three Selectivity Levels
 
-| Nhóm | Filter | Số document hợp lệ | Điều cần đo |
+| Group | Filter | Eligible documents | What to measure |
 |---|---|---:|---|
-| Broad | status=published | 8.000.000 | Recall và latency trên tập rộng |
-| Medium | tenant_id=tenant-a | 1.000.000 | Chi phí filter và ANN |
-| Selective | tenant + language + category | 15.000 | Khả năng thu đủ k kết quả |
+| Broad | status=published | 8,000,000 | Recall and latency on broad set |
+| Medium | tenant_id=tenant-a | 1,000,000 | Filter and ANN cost |
+| Selective | tenant + language + category | 15,000 | Ability to gather enough k results |
 
-Số liệu chỉ minh họa. Cần lấy phân bố thật từ dữ liệu sản phẩm.
+Figures are illustrative. Derive actual distributions from product data.
 
-### 10.2. Pre-filter có thể thay đổi chi phí
+### 10.2. Pre-Filter Can Change Cost
 
-Với pre-filter, ANN phải đáp ứng điều kiện filter trong quá trình tìm kiếm. Một filter chọn lọc có thể khiến thuật toán phải khám phá thêm để tìm đủ candidate hợp lệ. Tùy mức chọn lọc và cấu trúc index, chi phí có thể khác biệt đáng kể.
+With pre-filter, ANN must satisfy filter conditions during search. A selective filter may force the algorithm to explore further to find enough eligible candidates. Depending on selectivity and index structure, cost can vary substantially.
 
-Với post-filter, vector search tìm trên tập rộng rồi mới loại kết quả. Cách này có thể nhanh hơn trong một số trường hợp nhưng có nguy cơ trả ít hơn k và không đáp ứng điều kiện nếu filter là ACL/tenant bắt buộc.
+With post-filter, vector search searches a broader set and removes results afterward. This may be faster in some cases, yet risks returning fewer than k and fails requirements if the filter is mandatory ACL/tenant isolation.
 
-### 10.3. Khi tập filter rất nhỏ, cân nhắc exact search
+### 10.3. When the Filtered Set Is Very Small, Consider Exact Search
 
-Nếu filter chỉ còn vài trăm hoặc vài nghìn document, exact script_score trên tập đã lọc có thể:
-- Đơn giản hơn về semantics.
-- Trả chính xác nearest neighbors trong tập đó.
-- Có thể nhanh hơn ANN phải đi qua graph lớn rồi áp dụng filter.
+If the filter leaves only a few hundred or a few thousand documents, exact script_score over the filtered set can be:
+- Simpler in semantics.
+- Exact nearest neighbors within that set.
+- Potentially faster than ANN traversing a large graph and then applying filters.
 
-Đây không phải quy tắc tuyệt đối. Benchmark exact và ANN trên cùng tập dữ liệu, cùng filter, cùng vector và cùng SLO trước khi chọn.
+This is not an absolute rule. Benchmark exact and ANN on the same dataset, filters, vectors, and SLOs before choosing.
 
-## 11. Shard count ảnh hưởng đến kNN như thế nào?
+## 11. How Does Shard Count Affect kNN?
 
-num_candidates áp dụng theo từng shard. Khi index có nhiều shard:
-- Mỗi shard thực hiện ANN search riêng.
-- Mỗi shard tạo candidate list theo num_candidates.
-- Coordinator hợp nhất candidate từ các shard và chọn kết quả cuối.
-- Tổng candidate cần xử lý và merge có thể tăng theo shard count.
+num_candidates applies per shard. When an index has multiple shards:
+- Each shard executes its own ANN search.
+- Each shard generates a candidate list per num_candidates.
+- The coordinator merges candidates from all shards and picks the final results.
+- Total candidates to process and merge can grow with shard count.
 
-Ví dụ:
-- 2 shard × 100 candidates: tối đa khoảng 200 candidate trước bước merge.
-- 8 shard × 100 candidates: tối đa khoảng 800 candidate trước bước merge.
+Examples:
+- 2 shards × 100 candidates: up to roughly 200 candidates before the merge step.
+- 8 shards × 100 candidates: up to roughly 800 candidates before the merge step.
 
-Đây là phép tính khái niệm; số candidate thực tế còn phụ thuộc filter, dữ liệu và cơ chế search.
+This is a conceptual calculation; actual candidate counts also depend on filters, data, and search mechanics.
 
-Không tăng shard count chỉ để “tăng recall”. Shard topology còn ảnh hưởng indexing, memory, recovery, merge, routing và nhiều loại query khác.
+Do not increase shard count just to “boost recall”. Shard topology also impacts indexing, memory, recovery, merges, routing, and many other query types.
 
-### 11.1. Benchmark cùng num_candidates trên nhiều shard
+### 11.1. Benchmarking the Same num_candidates Across Multiple Shards
 
-Để so sánh công bằng:
-- Dùng cùng corpus snapshot.
-- Giữ k, num_candidates, query vector và filters giống nhau.
-- Thay đổi shard count có kiểm soát.
-- Đo recall, p95/p99 latency, CPU, heap và throughput.
-- Xem xét phân bố vector giữa các shard.
+For a fair comparison:
+- Use the same corpus snapshot.
+- Keep k, num_candidates, query vectors, and filters identical.
+- Vary shard count in a controlled way.
+- Measure recall, p95/p99 latency, CPU, heap, and throughput.
+- Inspect vector distribution across shards.
 
-Nếu reindex sang số shard khác, bảo đảm document và vector không bị thiếu hoặc khác phiên bản.
+If reindexing to a different shard count, ensure documents and vectors are neither missing nor version-mismatched.
 
-### 11.2. Data skew
+### 11.2. Data Skew
 
-Nếu dữ liệu phân bố không đều giữa shard hoặc tenant tập trung vào một số shard, latency có thể bị chi phối bởi shard chậm nhất. Theo dõi shard-level behavior khi có công cụ profiling phù hợp; không chỉ nhìn tổng latency.
+If data is unevenly distributed across shards or tenants concentrate on a few shards, latency can be dominated by the slowest shard. Monitor shard-level behavior with appropriate profiling tools rather than looking only at total latency.
 
-## 12. k và num_candidates trong các tình huống sản phẩm
+## 12. k and num_candidates in Product Scenarios
 
-### 12.1. Semantic search hiển thị 10 tài liệu
+### 12.1. Semantic Search Displaying 10 Documents
 
 - k = 10.
 - size = 10.
-- num_candidates bắt đầu ở mức lớn hơn k, sau đó benchmark.
-- Pre-filter tenant/status trong knn.filter.
-- Đo Recall@10 và p95 latency.
+- Start num_candidates higher than k, then benchmark.
+- Pre-filter tenant/status inside knn.filter.
+- Measure Recall@10 and p95 latency.
 
-### 12.2. RAG lấy 50 chunks làm context
+### 12.2. RAG Fetching 50 Chunks as Context
 
-- k = 50 nếu downstream cần tối đa 50 chunks.
-- num_candidates phải đủ lớn để ANN không bỏ sót nhiều neighbor hữu ích.
-- Có thể cần rerank sau retrieval.
-- Không mặc định đưa toàn bộ 50 chunks vào prompt; áp dụng deduplication, context budget và relevance threshold.
-- Đo recall ở retrieval stage và answer quality ở end-to-end stage.
+- k = 50 if downstream needs up to 50 chunks.
+- num_candidates must be large enough so ANN does not miss many useful neighbors.
+- Reranking after retrieval may be needed.
+- Do not blindly put all 50 chunks into the prompt; apply deduplication, context budget, and relevance thresholds.
+- Measure recall at the retrieval stage and answer quality at the end-to-end stage.
 
-### 12.3. Search theo tenant với filter rất chọn lọc
+### 12.3. Per-Tenant Search with Highly Selective Filters
 
-- Bắt buộc pre-filter tenant và ACL.
-- Benchmark theo từng dải selectivity.
-- So sánh ANN với exact search nếu tập tenant nhỏ.
-- Không dùng post_filter để thay thế quyền truy cập.
+- Mandatory pre-filter for tenant and ACL.
+- Benchmark across selectivity bands.
+- Compare ANN against exact search if tenant sets are small.
+- Never use post_filter as a substitute for access permissions.
 
-### 12.4. Hybrid search
+### 12.4. Hybrid Search
 
-- Chọn k và num_candidates cho nhánh vector.
-- Đặt lexical query và filter đúng semantics.
-- Kết hợp ranking bằng phương pháp có kiểm soát.
-- Đánh giá lexical-only, vector-only và hybrid trên cùng qrels.
-- Đo cả relevance, recall và latency tổng.
+- Choose k and num_candidates for the vector branch.
+- Place lexical queries and filters with correct semantics.
+- Combine rankings using a controlled method.
+- Evaluate lexical-only, vector-only, and hybrid on the same qrels.
+- Measure relevance, recall, and total latency.
 
-## 13. Exact search và ANN: khi nào dùng từng loại?
+## 13. Exact Search vs. ANN: When to Use Each?
 
-| Tiêu chí | Exact vector search | ANN kNN |
+| Criterion | Exact vector search | ANN kNN |
 |---|---|---|
-| Độ chính xác neighbor | Chính xác theo metric đã chọn trên tập xét | Gần đúng |
-| Chi phí | Tăng theo số vector cần so sánh | Thường mở rộng tốt hơn trên corpus lớn |
-| Latency | Có thể cao khi tập lớn | Thường thấp hơn khi tuning tốt |
-| Filter rất chọn lọc | Có thể phù hợp | Cần benchmark pre-filter |
-| Ground truth recall | Dùng làm baseline | So sánh với exact |
-| Cấu hình chính | Script/metric và tập filter | k, num_candidates, mapping/index options |
+| Neighbor accuracy | Exact per chosen metric on evaluated set | Approximate |
+| Cost | Scales with number of vectors to compare | Typically scales better on large corpora |
+| Latency | Can be high on large sets | Usually lower when well-tuned |
+| Very selective filters | Can be suitable | Needs pre-filter benchmarking |
+| Recall ground truth | Used as baseline | Compared against exact |
+| Key configs | Script/metric and filter set | k, num_candidates, mapping/index options |
 
-Exact script_score hữu ích cho:
-- Tập dữ liệu nhỏ.
-- Candidate set đã được filter hẹp.
-- Offline evaluation và tạo ground truth.
-- Debug một số query.
+Exact script_score is useful for:
+- Small datasets.
+- Tightly filtered candidate sets.
+- Offline evaluation and ground-truth generation.
+- Debugging specific queries.
 
-ANN phù hợp cho:
-- Corpus lớn.
-- Search tương tác cần latency thấp.
-- Workload có thể chấp nhận approximation trong ngưỡng recall đã đo.
+ANN fits:
+- Large corpora.
+- Interactive search requiring low latency.
+- Workloads that tolerate approximation within a measured recall threshold.
 
-Không dùng exact script_score trên toàn bộ corpus lớn ở mọi request chỉ vì nó dễ hiểu; chi phí có thể không đáp ứng production SLO.
+Do not run exact script_score across an entire large corpus on every request just because it is simple to understand; the cost may fail production SLOs.
 
-## 14. Lab: đo ảnh hưởng của k, num_candidates và filter
+## 14. Lab: Measuring the Impact of k, num_candidates, and Filters
 
-**Môi trường:** Elasticsearch development/staging có hỗ trợ dense_vector ANN. Lab dùng index nhỏ để kiểm tra request/response. Để đo recall và latency có ý nghĩa, hãy lặp lại trên corpus đủ lớn và workload đại diện.
+**Environment:** Development/staging Elasticsearch supporting dense_vector ANN. The lab uses a small index to test requests/responses. For meaningful recall and latency measurements, repeat on a sufficiently large corpus and representative workload.
 
-### Bước 1 — Tạo mapping
+### Step 1 — Create the Mapping
 
-Chạy mapping ở mục 4.1 cho index knowledge-vector-lab.
+Run the mapping from section 4.1 for the knowledge-vector-lab index.
 
-### Bước 2 — Nạp dữ liệu
+### Step 2 — Ingest Data
 
-Chạy bulk ở mục 5.1. Kiểm tra Bulk response không có item lỗi, refresh index và xác nhận document count.
+Run the bulk request from section 5.1. Check the Bulk response for zero item errors, refresh the index, and confirm document count.
 
-### Bước 3 — Chạy ANN baseline
+### Step 3 — Run the ANN Baseline
 
 ~~~http
 POST /knowledge-vector-lab/_search
@@ -811,13 +811,13 @@ POST /knowledge-vector-lab/_search
 }
 ~~~
 
-Lưu danh sách doc_id, score, latency và request parameters.
+Record the list of doc_ids, scores, latency, and request parameters.
 
-### Bước 4 — Chạy ANN với num_candidates lớn hơn
+### Step 4 — Run ANN with Larger num_candidates
 
-Thử 20, 50 hoặc mức phù hợp với giới hạn API và số lượng dữ liệu. Giữ nguyên k và query vector. So sánh tập kết quả và latency.
+Try 20, 50, or values appropriate for API limits and dataset size. Keep k and query vector unchanged. Compare result sets and latency.
 
-### Bước 5 — Thêm pre-filter
+### Step 5 — Add a Pre-Filter
 
 ~~~http
 POST /knowledge-vector-lab/_search
@@ -848,9 +848,9 @@ POST /knowledge-vector-lab/_search
 }
 ~~~
 
-Xác minh mọi hit thuộc tenant-a và published. Nếu không đủ ba document phù hợp, kết quả có thể ít hơn ba.
+Verify every hit belongs to tenant-a and is published. If fewer than three matching documents exist, results may be fewer than three.
 
-### Bước 6 — So sánh post-filter
+### Step 6 — Compare Post-Filter
 
 ~~~http
 POST /knowledge-vector-lab/_search
@@ -870,9 +870,9 @@ POST /knowledge-vector-lab/_search
 }
 ~~~
 
-So sánh số hit với pre-filter. Post-filter có thể loại một số nearest neighbors toàn cục sau khi ANN đã chọn top k. Đây là bài thực hành để quan sát semantics, không phải cách áp dụng filter bảo mật trong production.
+Compare hit counts with pre-filter. Post-filter can drop some global nearest neighbors after ANN has already picked the top k. This is an exercise to observe semantics, not how to enforce security filters in production.
 
-### Bước 7 — Tạo exact baseline
+### Step 7 — Create an Exact Baseline
 
 ~~~http
 POST /knowledge-vector-lab/_search
@@ -907,22 +907,22 @@ POST /knowledge-vector-lab/_search
 }
 ~~~
 
-Lưu exact top 3. So sánh với ANN pre-filter dùng đúng hai điều kiện filter và cùng query vector. Tính Recall@3 theo tập document ID.
+Save the exact top 3. Compare with ANN pre-filter using the exact same two filter conditions and query vector. Compute Recall@3 based on document ID sets.
 
-### Bước 8 — Tính Recall@k
+### Step 8 — Compute Recall@k
 
-Với mỗi query:
-1. Lấy exact top k ID.
-2. Lấy ANN top k ID.
-3. Đếm số ID xuất hiện ở cả hai tập.
-4. Chia cho số exact neighbor được yêu cầu.
-5. Tổng hợp theo query và theo nhóm filter.
+For each query:
+1. Take exact top k IDs.
+2. Take ANN top k IDs.
+3. Count IDs appearing in both sets.
+4. Divide by the requested exact neighbor count.
+5. Aggregate across queries and filter groups.
 
-Không so sánh score tuyệt đối giữa exact script_score và ANN nếu cách score được trả về có offset/transform khác nhau. Đối chiếu document IDs và thứ tự neighbor theo cùng metric.
+Do not compare absolute scores between exact script_score and ANN if their score return offsets/transforms differ. Compare document IDs and neighbor order under the same metric.
 
-### Bước 9 — Tạo bảng benchmark
+### Step 9 — Build a Benchmark Table
 
-Ghi kết quả cho từng cấu hình:
+Record results for each configuration:
 
 | Query group | k | num_candidates | Recall@k | p50 | p95 | p99 |
 |---|---:|---:|---:|---:|---:|---:|
@@ -931,194 +931,193 @@ Ghi kết quả cho từng cấu hình:
 | Tenant filter | 10 | 100 | ... | ... | ... | ... |
 | Selective filter | 10 | 200 | ... | ... | ... | ... |
 
-Các ô dấu ba chấm được điền bằng số đo thực tế. Không sao chép số benchmark minh họa trong bài làm kết quả của cluster.
+Ellipsis cells are filled with actual measurements. Do not copy illustrative benchmark numbers from this lesson as cluster results.
 
-### Bước 10 — Dọn index lab
+### Step 10 — Clean Up Lab Index
 
 ~~~http
 DELETE /knowledge-vector-lab
 ~~~
 
-Chỉ xóa index thử nghiệm do bạn tạo trong môi trường phát triển sau khi xác nhận không còn dữ liệu cần giữ.
+Only delete test indexes you created in a development environment after confirming no data needs to be kept.
 
-## 15. Tuning có hệ thống cho production
+## 15. Systematic Production Tuning
 
-### 15.1. Xác định SLO trước
+### 15.1. Define SLOs First
 
-Ví dụ nhóm sản phẩm đặt:
-- Recall@10 tối thiểu theo nhóm query.
-- p95 latency không vượt search SLO.
-- p99 latency có giới hạn rõ.
-- CPU/heap không gây ảnh hưởng indexing và các workload khác.
-- Filter tenant/ACL phải luôn được thực thi.
+For example, a product team sets:
+- Minimum Recall@10 per query group.
+- p95 latency within search SLO.
+- Clear cap on p99 latency.
+- CPU/heap not impacting indexing and other workloads.
+- Tenant/ACL filters always enforced.
 
-Các ngưỡng cụ thể phụ thuộc sản phẩm, không dùng một ngưỡng chung cho mọi hệ thống.
+Specific thresholds depend on the product; do not use one universal threshold for all systems.
 
-### 15.2. Ma trận thử nghiệm
+### 15.2. Experiment Matrix
 
-Thay đổi từng yếu tố có kiểm soát:
+Vary one factor at a time in a controlled manner:
 
-| Thử nghiệm | Thay đổi | Giữ cố định |
+| Experiment | Vary | Hold fixed |
 |---|---|---|
 | A | num_candidates | k, query set, filters, shards |
 | B | k | num_candidates, query set, filters, shards |
 | C | filter selectivity | k, num_candidates, query vectors |
 | D | shard count | corpus, k, num_candidates, filters |
 | E | concurrency | query mix, index, configuration |
-| F | embedding version | Query set và protocol đánh giá; tạo baseline mới phù hợp |
+| F | embedding version | Query set and evaluation protocol; build a matching new baseline |
 
-Đối với embedding version, exact neighbor ground truth cũng thay đổi theo vector space mới. Không so sánh ANN recall của model mới với exact baseline từ model cũ.
+For embedding version changes, exact neighbor ground truth also changes with the new vector space. Do not compare ANN recall of a new model against an exact baseline from an old model.
 
-### 15.3. Tăng num_candidates theo nấc
+### 15.3. Stepping Up num_candidates
 
-Có thể bắt đầu với các nấc như:
+You can start with steps such as:
 - 50
 - 100
 - 200
 - 400
 - 800
 
-Đây chỉ là dải thử nghiệm ví dụ. Chọn nấc phù hợp với k, corpus, số shard và giới hạn cluster. Đừng vượt quá giới hạn API hoặc đặt num_candidates quá cao nếu chưa đo chi phí.
+This is only an illustrative test range. Choose steps appropriate for k, corpus, shard count, and cluster limits. Do not exceed API limits or set num_candidates overly high without measuring cost.
 
-### 15.4. Chọn điểm cân bằng
+### 15.4. Choosing the Balance Point
 
-Vẽ hoặc lập bảng Recall@k theo p95 latency. Chọn cấu hình nằm trên Pareto frontier:
-- Không có cấu hình khác vừa recall cao hơn vừa latency thấp hơn.
-- Đạt ngưỡng recall của sản phẩm.
-- Đạt p95/p99 SLO.
-- Không vượt ngân sách CPU/heap khi concurrency đạt mục tiêu.
+Plot or tabulate Recall@k against p95 latency. Choose a configuration on the Pareto frontier:
+- No other configuration has both higher recall and lower latency.
+- Meets the product's recall threshold.
+- Meets p95/p99 SLOs.
+- Stays within CPU/heap budget at target concurrency.
 
-Nếu tăng num_candidates chỉ cải thiện recall rất ít nhưng làm p95 tăng mạnh, cân nhắc giữ cấu hình thấp hơn hoặc cải thiện embedding/index/filter trước.
+If increasing num_candidates barely improves recall while p95 spikes sharply, consider keeping a lower setting or improving embeddings/indexes/filters first.
 
-### 15.5. Kiểm tra workload đồng thời
+### 15.5. Testing Under Concurrent Workload
 
-Benchmark một query đơn lẻ không phản ánh production. Chạy workload:
-- Nhiều query vector khác nhau.
-- Nhiều filter selectivity.
-- Concurrency gần peak.
-- Có indexing/refresh song song nếu production cũng có.
-- Có các nhóm tenant và ngôn ngữ.
-- Thời gian chạy đủ dài để quan sát tail latency và resource pressure.
+Single-query benchmarks do not reflect production. Run workloads with:
+- Diverse query vectors.
+- Multiple filter selectivities.
+- Concurrency near peak.
+- Concurrent indexing/refresh if production has them.
+- Different tenant and language groups.
+- Sufficient duration to observe tail latency and resource pressure.
 
-## 16. Những yếu tố khác tác động đến recall và latency
+## 16. Other Factors Affecting Recall and Latency
 
-### 16.1. Chất lượng embedding
+### 16.1. Embedding Quality
 
-Nếu model không biểu diễn đúng quan hệ ngữ nghĩa, nearest neighbors chính xác vẫn có thể không liên quan. Đánh giá model bằng qrels/task metrics, không chỉ ANN recall.
+If the model fails to represent semantic relationships properly, exact nearest neighbors can still be irrelevant. Evaluate models with qrels/task metrics, not just ANN recall.
 
-### 16.2. Vector dimensions
+### 16.2. Vector Dimensions
 
-Vector nhiều chiều thường tốn nhiều memory và compute hơn. Thay đổi model hoặc dimensions có thể ảnh hưởng latency, index size và recall. So sánh các model cần cùng query set, cùng protocol và exact baseline tương ứng.
+Higher-dimensional vectors typically consume more memory and compute. Changing models or dimensions can affect latency, index size, and recall. Comparing models requires the same query set, protocol, and corresponding exact baseline.
 
-### 16.3. HNSW index options
+### 16.3. HNSW Index Options
 
-Một số cấu hình index-time của HNSW như m và ef_construction ảnh hưởng graph được xây dựng:
-- m liên quan số liên kết của node trong graph.
-- ef_construction ảnh hưởng phạm vi tìm kiếm trong lúc xây graph.
+Index-time HNSW configurations such as m and ef_construction affect the built graph:
+- m relates to node link counts in the graph.
+- ef_construction affects search scope during graph construction.
 
-Đây là các quyết định index-time, khác num_candidates là search-time. Tuning index options thường cần reindex/rebuild graph và benchmark riêng. Không điều chỉnh cùng lúc m, ef_construction và num_candidates nếu mục tiêu là xác định nguyên nhân thay đổi recall.
+These are index-time decisions, unlike search-time num_candidates. Tuning index options generally requires reindexing/rebuilding graphs and separate benchmarking. Do not adjust m, ef_construction, and num_candidates simultaneously if the goal is to isolate what caused recall changes.
 
 ### 16.4. Quantization
 
-Các kiểu lưu trữ/quantization vector có thể giảm memory và cải thiện throughput nhưng có thể ảnh hưởng chất lượng xấp xỉ. Khi dùng quantized vector, cần đánh giá recall theo cấu hình thực tế và xem có cần oversampling/reranking theo tính năng phiên bản hay không.
+Vector storage/quantization types can reduce memory and improve throughput, yet may impact approximation quality. When using quantized vectors, evaluate recall on the actual setup and check whether oversampling/reranking is needed per version capabilities.
 
-### 16.5. Refresh và cập nhật index
+### 16.5. Refresh and Index Updates
 
-HNSW graph được cập nhật theo hoạt động indexing/segment lifecycle. Workload ingest cao, refresh/merge và segment count có thể ảnh hưởng hiệu năng. Benchmark trên index có trạng thái gần production, không chỉ index vừa bulk một lần.
+HNSW graphs update according to indexing/segment lifecycle operations. High ingest workloads, refreshes/merges, and segment counts can impact performance. Benchmark on an index in a production-like state, not just a freshly bulk-loaded index.
 
-### 16.6. Shard skew và routing
+### 16.6. Shard Skew and Routing
 
-Phân bố document không đều có thể làm một shard trở thành bottleneck. Routing theo tenant có thể giảm phạm vi tìm kiếm ở một số thiết kế nhưng cũng gây shard skew nếu một tenant quá lớn. Đánh giá cả recall và tải phân bố.
+Uneven document distribution can turn one shard into a bottleneck. Routing by tenant can narrow search scope in some designs, yet also causes shard skew if one tenant is disproportionately large. Evaluate both recall and load distribution.
 
-## 17. Các lỗi thường gặp
+## 17. Common Errors
 
-| Triệu chứng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Resolution |
 |---|---|---|
-| ANN bỏ sót neighbor gần nhất | num_candidates quá thấp | Tăng theo nấc và đo Recall@k |
-| Tăng num_candidates nhưng recall gần như không đổi | Embedding/model, graph hoặc query set là nút thắt | Kiểm tra exact ranking, model và index options |
-| Latency tăng mạnh khi num_candidates lớn | Mỗi shard xử lý nhiều candidate hơn | Chọn điểm cân bằng theo recall/SLO |
-| Kết quả có ít hơn k hit sau filter | Dùng post_filter hoặc không đủ document hợp lệ | Dùng pre-filter khi cần k kết quả thỏa điều kiện |
-| Kết quả chứa document tenant khác | Filter bảo mật đặt sau vector retrieval hoặc thiếu filter | Đặt ACL/tenant trong knn.filter ở server |
-| num_candidates nhỏ hơn k | Candidate budget không đủ | Đặt num_candidates ít nhất bằng k |
-| Tăng shard làm latency tăng | Mỗi shard tạo candidate và coordinator phải merge | Đánh giá shard topology và routing |
-| Recall đo không ổn định | Exact/ANN khác vector, metric, filter hoặc corpus | Cố định evaluation protocol |
-| ANN recall cao nhưng người dùng không hài lòng | Nearest vector không đồng nghĩa relevant | Đánh giá semantic relevance và embedding model |
-| Script score quá chậm | Exact scoring trên tập document lớn | Chỉ dùng cho tập nhỏ/offline hoặc baseline |
-| Query vector dimension mismatch | Query/document model không đồng nhất | Kiểm tra dims và model version |
-| Cosine query lỗi hoặc dữ liệu bất thường | Vector zero hoặc dữ liệu vector không hợp lệ | Validate vector ở ingest và query |
-| Filter selectivity cao làm query chậm | ANN phải tìm candidate hợp lệ trong tập hẹp | Benchmark pre-filter, exact search và index design |
-| p50 tốt nhưng p99 xấu | Concurrency, shard skew hoặc resource contention | Đo tail latency và tải đồng thời |
-| So sánh score exact với ANN bị lệch | Score transform/offset khác nhau | So sánh document IDs/rank và cùng metric |
+| ANN misses nearest neighbors | num_candidates too low | Step up and measure Recall@k |
+| Increasing num_candidates leaves recall nearly flat | Embedding/model, graph, or query set is the bottleneck | Check exact ranking, model, and index options |
+| Latency spikes sharply with large num_candidates | Each shard processes more candidates | Pick a balance point per recall/SLO |
+| Fewer than k hits after filtering | Using post_filter or insufficient eligible documents | Use pre-filter when k qualifying results are required |
+| Results contain documents from other tenants | Security filter placed after vector retrieval or missing | Place ACL/tenant in server-side knn.filter |
+| num_candidates smaller than k | Insufficient candidate budget | Set num_candidates at least equal to k |
+| Adding shards increases latency | Each shard produces candidates and coordinator must merge | Evaluate shard topology and routing |
+| Unstable recall measurements | Exact/ANN differ in vector, metric, filter, or corpus | Pin the evaluation protocol |
+| High ANN recall yet users are unsatisfied | Nearest vector does not equal relevant | Evaluate semantic relevance and embedding model |
+| script_score too slow | Exact scoring on large document sets | Use only for small/offline sets or baselines |
+| Query vector dimension mismatch | Query/document models inconsistent | Check dims and model version |
+| Cosine query error or anomalous data | Zero vector or invalid vector data | Validate vectors at ingest and query time |
+| High filter selectivity slows queries | ANN must find eligible candidates in a narrow set | Benchmark pre-filter, exact search, and index design |
+| Good p50 yet bad p99 | Concurrency, shard skew, or resource contention | Measure tail latency and concurrent load |
+| Score comparison between exact and ANN is skewed | Different score transforms/offsets | Compare document IDs/ranks under the same metric |
 
-## 18. Checklist trước khi đưa vào production
+## 18. Pre-Production Checklist
 
-- [ ] Mapping dense_vector có dims/index/similarity đúng.
-- [ ] Document và query vector dùng cùng model/version.
-- [ ] Query vector có đúng số chiều và giá trị hợp lệ.
-- [ ] k phản ánh số kết quả downstream cần.
-- [ ] size được đặt phù hợp response.
-- [ ] num_candidates lớn hơn hoặc bằng k và nằm trong giới hạn.
-- [ ] num_candidates đã được tuning trên corpus/workload thực.
-- [ ] Filter tenant/ACL/status bắt buộc được đặt trong pre-filter.
-- [ ] Post-filter chỉ dùng khi chấp nhận kết quả ít hơn k.
-- [ ] Có exact baseline cho tập đánh giá.
-- [ ] Recall@k được đo theo nhiều query groups và filter selectivity.
-- [ ] p50/p95/p99 latency được đo ở concurrency mục tiêu.
-- [ ] Đã theo dõi CPU, heap, memory và shard distribution.
-- [ ] Shard count và routing không gây skew nghiêm trọng.
-- [ ] Embedding model upgrade có kế hoạch re-embedding.
-- [ ] Đã đánh giá semantic relevance riêng với ANN recall.
-- [ ] Có regression benchmark sau thay đổi index hoặc model.
+- [ ] dense_vector mapping has proper dims/index/similarity.
+- [ ] Document and query vectors use the same model/version.
+- [ ] Query vectors have exact dimensions and valid values.
+- [ ] k reflects the number of results needed downstream.
+- [ ] size is set appropriately for the response.
+- [ ] num_candidates is greater than or equal to k and within limits.
+- [ ] num_candidates tuned on real corpus/workload.
+- [ ] Mandatory tenant/ACL/status filters placed in pre-filter.
+- [ ] Post-filter used only when fewer than k results is acceptable.
+- [ ] Exact baseline exists for the evaluation set.
+- [ ] Recall@k measured across multiple query groups and filter selectivities.
+- [ ] p50/p95/p99 latency measured at target concurrency.
+- [ ] CPU, heap, memory, and shard distribution monitored.
+- [ ] Shard count and routing do not cause severe skew.
+- [ ] Re-embedding plan ready for embedding model upgrades.
+- [ ] Semantic relevance evaluated separately from ANN recall.
+- [ ] Regression benchmarks run after index or model changes.
 
-## 19. Câu hỏi tự kiểm tra
+## 19. Self-Check Questions
 
-1. k và num_candidates khác nhau ở mục đích nào?
-2. num_candidates được áp dụng trên mỗi shard hay toàn cluster?
-3. Vì sao num_candidates phải đủ lớn so với k?
-4. size khác k như thế nào?
-5. HNSW giải quyết bài toán tìm nearest neighbors bằng cách nào ở mức khái niệm?
-6. Tăng num_candidates thường tác động recall và latency ra sao?
-7. Vì sao tăng num_candidates không sửa được embedding model kém?
-8. Pre-filter trong knn.filter được áp dụng ở thời điểm nào?
-9. post_filter có thể khiến response ít hơn k như thế nào?
-10. Vì sao không dùng post_filter thay cho tenant/ACL filter?
-11. Filter selectivity ảnh hưởng ANN search như thế nào?
-12. Khi nào exact script_score có thể hợp lý hơn ANN?
-13. Recall@k của ANN được tính bằng tập nào?
-14. Vì sao ANN recall khác semantic relevance?
-15. Tại sao exact baseline và ANN phải dùng cùng vector, metric và filter?
-16. Vì sao số shard có thể làm tăng candidate merge work?
-17. m và ef_construction khác num_candidates như thế nào?
-18. Vì sao cần đo p95/p99 và concurrency thay vì chỉ p50?
-19. Khi đổi embedding model, vì sao phải tạo exact baseline mới?
-20. Làm sao chọn điểm cân bằng giữa recall, latency và resource cost?
+1. How do k and num_candidates differ in purpose?
+2. Is num_candidates applied per shard or cluster-wide?
+3. Why must num_candidates be sufficiently larger than k?
+4. How does size differ from k?
+5. Conceptually, how does HNSW solve nearest-neighbor search?
+6. How does increasing num_candidates usually affect recall and latency?
+7. Why cannot increasing num_candidates fix a poor embedding model?
+8. At what point is a pre-filter in knn.filter applied?
+9. How can post_filter cause a response to have fewer than k results?
+10. Why should post_filter not replace tenant/ACL filters?
+11. How does filter selectivity affect ANN search?
+12. When can exact script_score make more sense than ANN?
+13. Against which set is ANN Recall@k calculated?
+14. Why does ANN recall differ from semantic relevance?
+15. Why must the exact baseline and ANN use the same vectors, metric, and filters?
+16. Why can shard count increase candidate merge work?
+17. How do m and ef_construction differ from num_candidates?
+18. Why measure p95/p99 and concurrency instead of only p50?
+19. When changing embedding models, why must a new exact baseline be created?
+20. How do you choose a balance point between recall, latency, and resource cost?
 
-### Bài tập tình huống
+### Scenario Exercise
 
-Một hệ thống RAG có 30 triệu chunks, 12 shard, nhiều tenant và hai ngôn ngữ. API cần lấy 20 chunks cho mỗi câu hỏi. Nhóm kỹ thuật đang cân nhắc num_candidates 100, 200, 400 và 800. Có tenant chiếm 40% dữ liệu, nhiều tenant chỉ chiếm dưới 0.1%. SLO p95 là 100 ms.
+A RAG system has 30 million chunks, 12 shards, multiple tenants, and two languages. The API needs 20 chunks per question. The engineering team is considering num_candidates values of 100, 200, 400, and 800. One tenant holds 40% of the data, while many tenants hold under 0.1%. The p95 SLO is 100 ms.
 
-Hãy lập kế hoạch:
-1. Chọn k và size cho retrieval stage.
-2. Thiết kế pre-filter theo tenant, status và language.
-3. Tạo query set đại diện theo tenant size, locale và intent.
-4. Tạo exact top-k baseline cho từng query/filter.
-5. Đo Recall@20 ở các mức num_candidates.
-6. Đo p50/p95/p99 và throughput ở concurrency mục tiêu.
-7. Phân tích ảnh hưởng 12 shard và phân bố dữ liệu.
-8. So sánh ANN với exact search cho tenant rất nhỏ.
-9. Chọn cấu hình đáp ứng recall threshold và p95 SLO.
-10. Thiết kế regression benchmark khi đổi embedding model hoặc HNSW index options.
+Create a plan to:
+1. Choose k and size for the retrieval stage.
+2. Design pre-filters for tenant, status, and language.
+3. Build a representative query set by tenant size, locale, and intent.
+4. Build exact top-k baselines per query/filter.
+5. Measure Recall@20 across num_candidates levels.
+6. Measure p50/p95/p99 and throughput at target concurrency.
+7. Analyze the impact of 12 shards and data distribution.
+8. Compare ANN with exact search for very small tenants.
+9. Choose configurations meeting the recall threshold and p95 SLO.
+10. Design regression benchmarks when changing embedding models or HNSW index options.
 
-Giải thích vì sao một num_candidates duy nhất có thể không tối ưu cho mọi filter selectivity, và vì sao không được bỏ tenant filter để cải thiện latency.
+Explain why a single num_candidates may not be optimal for every filter selectivity, and why tenant filters must never be dropped to improve latency.
 
-## 20. Tài liệu tham khảo
+## 20. References
 
-- [kNN search](https://www.elastic.co/docs/solutions/search/vector/knn) — tìm kiếm vector approximate nearest neighbors và các tham số kNN.
-- [kNN query](https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-knn-query) — Query DSL cho kNN, k, num_candidates và filter.
-- [Dense vector field type](https://www.elastic.co/docs/reference/elasticsearch/mapping-reference/dense-vector) — mapping dense_vector, dimensions, similarity và indexing options.
-- [Filtered kNN search](https://www.elastic.co/docs/solutions/search/vector/knn#_filtering_approximate_k_nearest_neighbor_search) — pre-filter trong vector search.
-- [Script score query](https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-script-score-query) — exact vector scoring và các hàm similarity.
-- [Hybrid search](https://www.elastic.co/docs/solutions/search/hybrid-search) — kết hợp lexical và semantic retrieval.
+- [kNN search](https://www.elastic.co/docs/solutions/search/vector/knn) — approximate nearest neighbor vector search and kNN parameters.
+- [kNN query](https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-knn-query) — Query DSL for kNN, k, num_candidates, and filters.
+- [Dense vector field type](https://www.elastic.co/docs/reference/elasticsearch/mapping-reference/dense-vector) — dense_vector mapping, dimensions, similarity, and indexing options.
+- [Filtered kNN search](https://www.elastic.co/docs/solutions/search/vector/knn#_filtering_approximate_k_nearest_neighbor_search) — pre-filter in vector search.
+- [Script score query](https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-script-score-query) — exact vector scoring and similarity functions.
+- [Hybrid search](https://www.elastic.co/docs/solutions/search/hybrid-search) — combining lexical and semantic retrieval.
 
-**Tiêu chí hoàn thành:** Người học phân biệt đúng k, size và num_candidates; giải thích được ANN/HNSW và ảnh hưởng per-shard của num_candidates; đặt pre-filter cho điều kiện bắt buộc và nhận biết rủi ro post-filter; tạo exact baseline và tính Recall@k; benchmark recall cùng p50/p95/p99 latency trên nhiều filter selectivity/shard topology; đồng thời lựa chọn cấu hình phù hợp SLO và tích hợp được kNN request vào Java/Spring Data Elasticsearch.
-
+**Completion criteria:** Learners accurately distinguish k, size, and num_candidates; explain ANN/HNSW and the per-shard effect of num_candidates; apply pre-filters for mandatory conditions and recognize post-filter risks; build exact baselines and calculate Recall@k; benchmark recall alongside p50/p95/p99 latency across filter selectivities/shard topologies; and select SLO-compliant configurations while integrating kNN requests into Java/Spring Data Elasticsearch.

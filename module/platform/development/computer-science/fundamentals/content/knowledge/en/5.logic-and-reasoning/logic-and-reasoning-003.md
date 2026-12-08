@@ -1,211 +1,211 @@
-# Kéo theo, tương đương, điều kiện cần và điều kiện đủ
+# Implication, Equivalence, Necessary Conditions, and Sufficient Conditions
 
-“Nếu học viên hoàn thành tất cả bài bắt buộc thì học viên đủ điều kiện nhận chứng nhận.” Câu nói này có đủ để kết luận một người đã nhận chứng nhận **chắc chắn** hoàn thành mọi bài bắt buộc không? “Đã hoàn thành bài” là điều kiện **cần**, **đủ**, hay cả hai? Nếu chỉ kiểm tra điểm thi mà bỏ qua các điều kiện khác thì thuật toán còn đúng không?
+"If a student completes all required assignments, then the student is eligible for a certificate." Is this statement enough to conclude that someone who received a certificate **definitely** completed every required assignment? Is "having completed the assignments" a **necessary** condition, a **sufficient** condition, or both? If we check only the exam score and omit the other conditions, is the algorithm still correct?
 
-Những câu hỏi như vậy xuất hiện trong đặc tả phần mềm, thiết kế điều kiện `if`, kiểm thử chương trình, truy vấn dữ liệu và chứng minh thuật toán. **Logic mệnh đề** cung cấp ký hiệu và quy tắc để tách những cách hiểu dễ lẫn trong ngôn ngữ tự nhiên.
+Such questions appear in software specifications, designing `if` conditions, program testing, database queries, and proving algorithm correctness. **Propositional logic** provides symbols and rules to separate interpretations that are easily confused in natural language.
 
-Bài thuộc chương **Logic và suy luận** của **COMPUTER_SCIENCE_FUNDAMENTALS**, chương trình xây dựng nền tảng khoa học máy tính qua tư duy tính toán, biểu diễn thông tin, logic, thuật toán, cấu trúc dữ liệu và độ phức tạp; đồng thời liên hệ những khái niệm này với hoạt động của chương trình trên hệ điều hành, mạng, cơ sở dữ liệu và các bài toán thực tế.
+This lesson belongs to the **Logic and Reasoning** chapter of **COMPUTER_SCIENCE_FUNDAMENTALS**, a program that builds computer science foundations through computational thinking, information representation, logic, algorithms, data structures, and complexity; while connecting these concepts to how programs operate on operating systems, networks, databases, and real-world problems.
 
-## 1. Kết quả học tập
+## 1. Learning Outcomes
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Xác định được **giả thiết** và **kết luận** trong mệnh đề kéo theo `P → Q`; lập và đọc bảng chân trị của phép kéo theo.
-2. Phân biệt **mệnh đề đảo**, **mệnh đề phản**, **mệnh đề phản đảo** và nhận ra cặp tương đương logic.
-3. Diễn đạt chính xác **điều kiện cần**, **điều kiện đủ**, **điều kiện cần và đủ** bằng các ký hiệu `→` và `↔`.
-4. Chuyển các câu “nếu”, “chỉ khi”, “khi và chỉ khi” thành điều kiện logic để viết và kiểm thử chương trình.
-5. Phát hiện suy luận sai như **khẳng định hệ quả** và **phủ định tiền đề**, sử dụng phản ví dụ để bác bỏ khẳng định không đúng.
-6. Hiểu giới hạn của logic hai giá trị khi đưa vào hệ thống có dữ liệu thiếu, trạng thái thay đổi và xử lý đồng thời.
+1. Identify the **hypothesis (antecedent)** and **conclusion (consequent)** in an implication `P → Q`; construct and read the truth table for implication.
+2. Distinguish the **converse**, **inverse**, and **contrapositive**, and recognize the logically equivalent pair.
+3. Express **necessary condition**, **sufficient condition**, and **necessary and sufficient condition** accurately using the symbols `→` and `↔`.
+4. Translate "if", "only if", and "if and only if" sentences into logical conditions to write and test programs.
+5. Detect invalid reasoning such as **affirming the consequent** and **denying the antecedent**, using counterexamples to refute incorrect claims.
+6. Understand the limits of two-valued logic when applied to systems with missing data, changing state, and concurrency.
 
-## 2. Bắt đầu từ mệnh đề và giá trị chân trị
+## 2. Starting from Propositions and Truth Values
 
-Một **mệnh đề** (*proposition*) là một phát biểu có thể được đánh giá là **đúng** (ký hiệu `T`) hoặc **sai** (ký hiệu `F`) trong bối cảnh đã xác định.
+A **proposition** is a statement that can be evaluated as **true** (denoted `T`) or **false** (denoted `F`) in a specified context.
 
-Ví dụ:
+Examples:
 
-- “Số 8 chia hết cho 4” là mệnh đề **đúng**.
-- “Số 7 là số chẵn” là mệnh đề **sai**.
-- “Đăng ký này hợp lệ” chỉ có thể xác định đúng/sai sau khi đã định nghĩa thế nào là “hợp lệ” và biết trạng thái đăng ký.
-- “Hãy lưu dữ liệu!” là một **mệnh lệnh**, không phải mệnh đề logic hai giá trị.
+- "8 is divisible by 4" is a **true** proposition.
+- "7 is even" is a **false** proposition.
+- "This registration is valid" can only be determined true/false after defining what "valid" means and knowing the registration state.
+- "Save the data!" is an **imperative command**, not a two-valued logical proposition.
 
-Ta thường dùng các chữ cái `P`, `Q`, `R` để biểu diễn mệnh đề. Những phép toán cơ bản gồm:
+We commonly use letters `P`, `Q`, `R` to represent propositions. Basic operators include:
 
-| Ký hiệu | Tên | Đọc là | Ý nghĩa |
+| Symbol | Name | Read as | Meaning |
 | --- | --- | --- | --- |
-| `¬P` | Phủ định (*NOT*) | Không P | Đảo giá trị đúng/sai của P. |
-| `P ∧ Q` | Hội (*AND*) | P và Q | Đúng khi **cả P lẫn Q** đúng. |
-| `P ∨ Q` | Tuyển bao hàm (*OR*) | P hoặc Q | Đúng khi **ít nhất một** trong P và Q đúng. |
-| `P → Q` | Kéo theo (*implication*) | Nếu P thì Q | Chỉ sai khi P đúng và Q sai. |
-| `P ↔ Q` | Tương đương (*biconditional*) | P khi và chỉ khi Q | Đúng khi P và Q có cùng giá trị chân trị. |
+| `¬P` | Negation (*NOT*) | Not P | Flips the true/false value of P. |
+| `P ∧ Q` | Conjunction (*AND*) | P and Q | True when **both P and Q** are true. |
+| `P ∨ Q` | Inclusive disjunction (*OR*) | P or Q | True when **at least one** of P and Q is true. |
+| `P → Q` | Implication (*implication*) | If P then Q | False only when P is true and Q is false. |
+| `P ↔ Q` | Biconditional (*biconditional*) | P if and only if Q | True when P and Q have the same truth value. |
 
-Trong logic mệnh đề thông dụng, `∨` là **hoặc bao hàm**, tức trường hợp cả hai đúng vẫn cho kết quả đúng. “Hoặc cái này hoặc cái kia nhưng không đồng thời” là **hoặc loại trừ** (XOR), một phép khác.
+In standard propositional logic, `∨` is **inclusive OR**, meaning the case where both are true still yields true. "Either this or that, but not both" is **exclusive OR** (XOR), a different operator.
 
-Đối với công thức chứa nhiều phép, nên dùng dấu ngoặc để tránh nhầm thứ tự ưu tiên: `(P ∧ Q) → R` có ý nghĩa khác với `P ∧ (Q → R)`.
+For formulas with multiple operators, use parentheses to avoid precedence mistakes: `(P ∧ Q) → R` has a different meaning from `P ∧ (Q → R)`.
 
-## 3. Kéo theo `P → Q`: nếu P thì Q
+## 3. Implication `P → Q`: If P Then Q
 
-Một mệnh đề kéo theo gồm hai vế:
+An implication consists of two parts:
 
-- `P`: **tiền đề/giả thiết** (*antecedent*).
-- `Q`: **hệ quả/kết luận được cam kết khi P đúng** (*consequent*).
+- `P`: **antecedent / hypothesis** (*antecedent*).
+- `Q`: **consequent / conclusion committed when P is true** (*consequent*).
 
-Phát biểu `P → Q` nói rằng **không tồn tại tình huống P đúng nhưng Q sai**, trong phạm vi đang xét. Nó không khẳng định P thực sự xảy ra và không khẳng định Q chỉ có thể xảy ra nhờ P.
+The statement `P → Q` states that **there is no situation where P is true yet Q is false**, within the scope under consideration. It does not assert that P actually occurs, nor does it assert that Q can only occur because of P.
 
-### 3.1. Bảng chân trị
+### 3.1. Truth Table
 
-| P | Q | `P → Q` | Giải thích |
+| P | Q | `P → Q` | Explanation |
 | --- | --- | --- | --- |
-| Đúng | Đúng | **Đúng** | Tiền đề xảy ra, hệ quả cũng xảy ra. |
-| Đúng | Sai | **Sai** | Tiền đề xảy ra nhưng điều đã cam kết bị vi phạm. |
-| Sai | Đúng | **Đúng** | Tiền đề không xảy ra; không có vi phạm kéo theo. |
-| Sai | Sai | **Đúng** | Tiền đề không xảy ra; không có vi phạm kéo theo. |
+| True | True | **True** | The antecedent holds, and the consequent also holds. |
+| True | False | **False** | The antecedent holds, yet the committed consequent is violated. |
+| False | True | **True** | The antecedent does not occur; no violation of the implication. |
+| False | False | **True** | The antecedent does not occur; no violation of the implication. |
 
-Có thể viết tương đương:
+Equivalently, we can write:
 
 ```text
 P → Q  ≡  ¬P ∨ Q
 ¬(P → Q)  ≡  P ∧ ¬Q
 ```
 
-Từ công thức thứ hai, một **phản ví dụ** làm sai `P → Q` phải thỏa đồng thời `P` và `¬Q`.
+From the second formula, a **counterexample** that makes `P → Q` false must simultaneously satisfy `P` and `¬Q`.
 
-### 3.2. Vì sao P sai mà kéo theo vẫn đúng?
+### 3.2. Why Is Implication Still True When P Is False?
 
-Giả sử quy định: “Nếu một số nguyên chia hết cho 4 thì số đó chẵn”.
+Suppose the rule is: "If an integer is divisible by 4, then that number is even."
 
-Đặt `P(n)` là “`n` chia hết cho 4”, `Q(n)` là “`n` chẵn”.
+Let `P(n)` be "`n` is divisible by 4", and `Q(n)` be "`n` is even".
 
-- `n = 8`: P đúng và Q đúng → kéo theo đúng.
-- `n = 6`: P sai, Q đúng → kéo theo vẫn đúng.
-- `n = 7`: P sai, Q sai → kéo theo vẫn đúng.
-- Không có số nguyên nào vừa chia hết cho 4 vừa lẻ, nên kéo theo đúng với **mọi** số nguyên.
+- `n = 8`: P is true and Q is true → implication is true.
+- `n = 6`: P is false, Q is true → implication is still true.
+- `n = 7`: P is false, Q is false → implication is still true.
+- No integer is both divisible by 4 and odd, so the implication holds for **all** integers.
 
-Khi P sai, logic mệnh đề **không cung cấp thông tin rằng Q đúng hay sai**; cả hai trường hợp đều phù hợp với phát biểu “nếu P thì Q”. Đây gọi là tính đúng khi tiền đề sai (*vacuous truth*).
+When P is false, propositional logic **provides no information about whether Q is true or false**; both cases are consistent with "if P then Q". This is called **vacuous truth**.
 
-Trong giao tiếp đời thường, “nếu” có thể mang thêm ý nghĩa thời gian, nguyên nhân, lời hứa hoặc trách nhiệm. Ký hiệu `→` ở đây chỉ biểu diễn **điều kiện chân trị**, không tự nói rằng P gây ra Q hay sự kiện P xảy ra trước Q.
+In everyday communication, "if" may carry additional meanings of time, causation, promise, or responsibility. Here, the symbol `→` expresses only a **truth-value condition**; it does not by itself state that P causes Q or that event P occurs before Q.
 
-### 3.3. Một trường hợp thực tế
+### 3.3. A Practical Case
 
-“Nếu giao dịch đã được xác nhận thành công, hệ thống phải có bản ghi hợp lệ của giao dịch đó.”
+"If a transaction has been confirmed as successful, the system must have a valid record of that transaction."
 
-Đặt `S` = “giao dịch được xác nhận thành công”, `R` = “bản ghi hợp lệ đã tồn tại”.
+Let `S` = "transaction is confirmed as successful", `R` = "a valid record exists".
 
-Quy tắc bảo đảm là `S → R`. Một giao dịch thất bại không làm quy tắc sai; điều nguy hiểm là **hệ thống báo thành công nhưng không có bản ghi** (`S ∧ ¬R`).
+The guaranteed rule is `S → R`. A failed transaction does not make the rule false; the dangerous situation is **the system reporting success without having a record** (`S ∧ ¬R`).
 
-Quy tắc này là một phần của đặc tả trạng thái. Để bảo đảm nó khi có lỗi mạng, dừng tiến trình hay giao dịch đồng thời, chương trình còn cần thiết kế lưu trữ và giao thức xác nhận phù hợp.
+This rule is part of a state specification. To guarantee it under network failures, process crashes, or concurrent transactions, the program also needs appropriate storage design and confirmation protocols.
 
-## 4. Đảo, phản, phản đảo: không được đổi chiều tùy ý
+## 4. Converse, Inverse, Contrapositive: Do Not Flip Direction Arbitrarily
 
-Từ mệnh đề gốc `P → Q`, ta có bốn phát biểu thường gặp:
+From the original proposition `P → Q`, we get four common statements:
 
-| Tên | Ký hiệu | Cách đọc |
+| Name | Symbol | How to Read |
 | --- | --- | --- |
-| Mệnh đề gốc | `P → Q` | Nếu P thì Q. |
-| **Đảo** (*converse*) | `Q → P` | Nếu Q thì P. |
-| **Phản** (*inverse*) | `¬P → ¬Q` | Nếu không P thì không Q. |
-| **Phản đảo** (*contrapositive*) | `¬Q → ¬P` | Nếu không Q thì không P. |
+| Original proposition | `P → Q` | If P then Q. |
+| **Converse** | `Q → P` | If Q then P. |
+| **Inverse** | `¬P → ¬Q` | If not P then not Q. |
+| **Contrapositive** | `¬Q → ¬P` | If not Q then not P. |
 
-**Quy tắc quan trọng:**
+**Important rules:**
 
 ```text
-P → Q  ≡  ¬Q → ¬P        (gốc tương đương phản đảo)
-Q → P  ≡  ¬P → ¬Q        (đảo tương đương phản)
+P → Q  ≡  ¬Q → ¬P        (original is equivalent to contrapositive)
+Q → P  ≡  ¬P → ¬Q        (converse is equivalent to inverse)
 ```
 
-Ký hiệu `≡` nghĩa là **hai công thức luôn có cùng giá trị chân trị** với mọi cách gán giá trị cho P và Q.
+The symbol `≡` means **the two formulas always have the same truth value** under every assignment to P and Q.
 
-### 4.1. Một ví dụ bác bỏ mệnh đề đảo
+### 4.1. An Example Refuting the Converse
 
-Lấy miền là tập số nguyên, với:
+Take the domain to be the integers, with:
 
-- `P(n)`: “`n` chia hết cho 4”.
-- `Q(n)`: “`n` là số chẵn”.
+- `P(n)`: "`n` is divisible by 4".
+- `Q(n)`: "`n` is even".
 
-Khi đó:
+Then:
 
-| Phát biểu | Nội dung | Đúng với mọi số nguyên? |
+| Statement | Content | True for all integers? |
 | --- | --- | --- |
-| `P → Q` | Chia hết cho 4 thì chẵn. | **Có**. |
-| `Q → P` | Chẵn thì chia hết cho 4. | **Không**; `n = 2` là phản ví dụ. |
-| `¬P → ¬Q` | Không chia hết cho 4 thì lẻ. | **Không**; `n = 2` là phản ví dụ. |
-| `¬Q → ¬P` | Lẻ thì không chia hết cho 4. | **Có**. |
+| `P → Q` | Divisible by 4 implies even. | **Yes**. |
+| `Q → P` | Even implies divisible by 4. | **No**; `n = 2` is a counterexample. |
+| `¬P → ¬Q` | Not divisible by 4 implies odd. | **No**; `n = 2` is a counterexample. |
+| `¬Q → ¬P` | Odd implies not divisible by 4. | **Yes**. |
 
-Từ `P → Q` **không thể** kết luận `Q → P`. Việc người học vừa đọc thấy Q đúng không chứng minh rằng P đã xảy ra: có thể Q đúng vì một lý do khác.
+From `P → Q` we **cannot** conclude `Q → P`. Observing that Q is true does not prove that P occurred: Q may be true for another reason.
 
-### 4.2. Bảng chân trị đối chiếu
+### 4.2. Comparison Truth Table
 
 | P | Q | `P → Q` | `Q → P` | `¬P → ¬Q` | `¬Q → ¬P` |
 | --- | --- | --- | --- | --- | --- |
-| Đ | Đ | Đ | Đ | Đ | Đ |
-| Đ | S | S | Đ | Đ | S |
-| S | Đ | Đ | S | S | Đ |
-| S | S | Đ | Đ | Đ | Đ |
+| T | T | T | T | T | T |
+| T | F | F | T | T | F |
+| F | T | T | F | F | T |
+| F | F | T | T | T | T |
 
-Hai cột của mệnh đề gốc và phản đảo luôn giống nhau; hai cột của mệnh đề đảo và phản cũng luôn giống nhau. Đây là một chứng minh trực tiếp bằng bảng chân trị cho tính tương đương.
+The columns of the original and contrapositive are always identical; the columns of the converse and inverse are also always identical. This is a direct truth-table proof of the equivalences.
 
-## 5. Điều kiện **đủ**: điều gì bảo đảm điều gì?
+## 5. **Sufficient** Condition: What Guarantees What?
 
-**P là điều kiện đủ cho Q** nghĩa là: **mỗi khi P đúng, Q bắt buộc đúng**. Ký hiệu:
-
-```text
-P đủ cho Q  ⇔  P → Q
-```
-
-Ví dụ, với một số nguyên `n`:
-
-- “`n` chia hết cho 4” là **điều kiện đủ** để “`n` chẵn”.
-- “`n` chẵn” **không đủ** để kết luận “`n` chia hết cho 4”, vì `n = 2` là số chẵn nhưng không chia hết cho 4.
-
-Điều kiện đủ không nhất thiết là điều kiện duy nhất dẫn tới kết quả. Có nhiều cách để Q đúng; P chỉ là một cách đủ để **bảo đảm** Q.
-
-Trong hệ thống, câu “có đủ điều kiện để được duyệt” cần được làm rõ: **một điều kiện đủ** hay **toàn bộ tập điều kiện đủ**? Nếu quy tắc thực tế yêu cầu cả ba kiểm tra, việc thông qua một kiểm tra riêng lẻ không phải điều kiện đủ.
-
-## 6. Điều kiện **cần**: điều gì không thể thiếu?
-
-**Q là điều kiện cần cho P** nghĩa là: **P không thể đúng khi Q sai**. Ký hiệu cũng là:
+**P is a sufficient condition for Q** means: **whenever P is true, Q must be true**. Symbolically:
 
 ```text
-Q cần cho P  ⇔  P → Q
+P is sufficient for Q  ⇔  P → Q
 ```
 
-Ta có thể hiểu qua phản đảo: `¬Q → ¬P`. **Thiếu Q thì P không thể xảy ra**.
+For example, for an integer `n`:
 
-Với số nguyên:
+- "`n` is divisible by 4" is a **sufficient condition** for "`n` is even".
+- "`n` is even" is **not sufficient** to conclude "`n` is divisible by 4", because `n = 2` is even yet not divisible by 4.
 
-- “`n` chẵn” là **điều kiện cần** để “`n` chia hết cho 4”.
-- Chỉ biết `n` chẵn vẫn **không đủ** kết luận nó chia hết cho 4.
+A sufficient condition is not necessarily the only condition leading to the result. There may be many ways for Q to be true; P is simply one way sufficient to **guarantee** Q.
 
-Trong cùng mệnh đề `P → Q`:
+In systems, the phrase "meets sufficient conditions for approval" needs clarification: **one sufficient condition** or **the entire set of required conditions**? If the actual rule requires all three checks, passing a single check alone is not a sufficient condition.
 
-- P **đủ** cho Q.
-- Q **cần** cho P.
+## 6. **Necessary** Condition: What Cannot Be Missing?
 
-Đây là hai cách diễn đạt **cùng một quan hệ**, nhìn từ hai phía khác nhau. Người học rất dễ đảo nhầm chiều vì chữ “cần” thường gợi cảm giác “quan trọng hơn”, trong khi logic chỉ xét quan hệ đúng/sai giữa hai điều kiện.
+**Q is a necessary condition for P** means: **P cannot be true when Q is false**. Symbolically it is also:
 
-### 6.1. Bảng quy đổi nhanh
+```text
+Q is necessary for P  ⇔  P → Q
+```
 
-| Phát biểu bằng lời | Ký hiệu |
+We can understand this via the contrapositive: `¬Q → ¬P`. **Without Q, P cannot occur**.
+
+For integers:
+
+- "`n` is even" is a **necessary condition** for "`n` is divisible by 4".
+- Knowing only that `n` is even is still **not sufficient** to conclude it is divisible by 4.
+
+In the same proposition `P → Q`:
+
+- P is **sufficient** for Q.
+- Q is **necessary** for P.
+
+These are two ways of expressing **the same relationship**, viewed from two opposite sides. Learners easily reverse the direction because the word "necessary" often feels "more important", whereas logic considers only the true/false relationship between two conditions.
+
+### 6.1. Quick Conversion Table
+
+| Verbal Statement | Symbol |
 | --- | --- |
-| P là điều kiện **đủ** cho Q. | `P → Q` |
-| P là điều kiện **cần** cho Q. | `Q → P` |
-| Q là điều kiện **cần** cho P. | `P → Q` |
-| Q là điều kiện **đủ** cho P. | `Q → P` |
-| P là điều kiện cần và đủ cho Q. | `P ↔ Q` |
+| P is a **sufficient** condition for Q. | `P → Q` |
+| P is a **necessary** condition for Q. | `Q → P` |
+| Q is a **necessary** condition for P. | `P → Q` |
+| Q is a **sufficient** condition for P. | `Q → P` |
+| P is a necessary and sufficient condition for Q. | `P ↔ Q` |
 
-Mẹo tự kiểm: khi viết “A là điều kiện **cần** của B”, hãy hỏi “Nếu **không có A** thì B có thể xảy ra không?”. Nếu câu trả lời là “không”, ta có `B → A`.
+Self-check tip: when writing "A is a **necessary** condition for B", ask "If **A is absent**, can B occur?". If the answer is "no", you have `B → A`.
 
-## 7. Điều kiện **cần và đủ**: tương đương `P ↔ Q`
+## 7. **Necessary and Sufficient** Condition: Equivalence `P ↔ Q`
 
-`P ↔ Q` đọc là “P **khi và chỉ khi** Q” (*P if and only if Q*, thường viết tắt **iff**). Công thức này đúng khi P và Q có cùng giá trị chân trị:
+`P ↔ Q` is read "P **if and only if** Q" (*often abbreviated* **iff**). This formula is true when P and Q share the same truth value:
 
 | P | Q | `P ↔ Q` |
 | --- | --- | --- |
-| Đúng | Đúng | **Đúng** |
-| Đúng | Sai | **Sai** |
-| Sai | Đúng | **Sai** |
-| Sai | Sai | **Đúng** |
+| True | True | **True** |
+| True | False | **False** |
+| False | True | **False** |
+| False | False | **True** |
 
-Tương đương có thể tách thành **hai chiều kéo theo**:
+Equivalence can be split into **two directions of implication**:
 
 ```text
 P ↔ Q  ≡  (P → Q) ∧ (Q → P)
@@ -213,68 +213,68 @@ P ↔ Q  ≡  (P → Q) ∧ (Q → P)
 P ↔ Q  ≡  (P ∧ Q) ∨ (¬P ∧ ¬Q)
 ```
 
-Do đó, để chứng minh `P ↔ Q`, phải chứng minh **cả P → Q và Q → P**. Chỉ chứng minh một chiều mới có **điều kiện cần** hoặc **điều kiện đủ**, chưa thể kết luận là cần và đủ.
+Therefore, to prove `P ↔ Q`, one must prove **both P → Q and Q → P**. Proving only one direction establishes only a **necessary condition** or a **sufficient condition**, not both.
 
-### 7.1. Ví dụ đúng cho cả hai chiều
+### 7.1. Example Valid in Both Directions
 
-Với mọi số nguyên `n`, đặt:
+For any integer `n`, let:
 
-- `P(n)`: “`n` chẵn”.
-- `Q(n)`: “tồn tại số nguyên `k` sao cho `n = 2k`”.
+- `P(n)`: "`n` is even".
+- `Q(n)`: "there exists an integer `k` such that `n = 2k`".
 
-Đây chính là hai cách đặc tả tính chẵn. Ta có:
-
-```text
-n chẵn  ↔  tồn tại k nguyên để n = 2k
-```
-
-- Chiều `P → Q`: từ định nghĩa số chẵn, tồn tại `k` như trên.
-- Chiều `Q → P`: nếu `n = 2k` với `k` nguyên, `n` chia hết cho 2 nên chẵn.
-
-Một ví dụ khác có tính thuật toán: với mọi số nguyên `n`, `n` chẵn **khi và chỉ khi** `n mod 2 = 0`, khi phép chia lấy dư được hiểu theo quy tắc thông thường. Quan hệ này giúp ta triển khai phép kiểm tra tính chẵn bằng toán tử `%` trong nhiều ngôn ngữ.
-
-### 7.2. “Chỉ khi” không phải “khi và chỉ khi”
-
-“Một tài khoản **được cấp quyền chỉ khi đã xác thực**” chỉ nói:
+These are two ways to specify evenness. We have:
 
 ```text
-Được cấp quyền  →  Đã xác thực
+n is even  ↔  there exists an integer k such that n = 2k
 ```
 
-Nó **không** nói rằng mọi tài khoản đã xác thực đều được cấp quyền. Có thể còn cần vai trò, chính sách và tình trạng tài nguyên. Muốn tuyên bố hai chiều tương đương, phải xác định đủ toàn bộ các điều kiện và chứng minh chiều ngược lại.
+- Forward direction `P → Q`: by the definition of even numbers, such `k` exists.
+- Reverse direction `Q → P`: if `n = 2k` with integer `k`, `n` is divisible by 2 and therefore even.
 
-## 8. Dịch chính xác ngôn ngữ tự nhiên sang logic
+Another algorithmic example: for any integer `n`, `n` is even **if and only if** `n mod 2 = 0`, under the standard modulo convention. This relation lets us implement parity checks using the `%` operator in many languages.
 
-Những cấu trúc tiếng Việt có thể tạo ra sự nhầm lẫn giữa các chiều:
+### 7.2. "Only If" Is Not "If and Only If"
 
-| Câu | Công thức | Đọc kiểm tra |
+"An account is **granted access only if authenticated**" states only:
+
+```text
+Granted access  →  Authenticated
+```
+
+It does **not** say that every authenticated account is granted access. Roles, policies, and resource status may still be required. To claim two-way equivalence, all conditions must be identified and the reverse direction proven.
+
+## 8. Translating Natural Language Accurately into Logic
+
+Natural language phrasing can create confusion between directions:
+
+| Sentence | Formula | Verification Reading |
 | --- | --- | --- |
-| “**Nếu** P **thì** Q.” | `P → Q` | P đủ để Q xảy ra. |
-| “Q **nếu** P.” | `P → Q` | Tương tự “nếu P thì Q”. |
-| “P **chỉ khi** Q.” | `P → Q` | Q là điều kiện cần của P. |
-| “P **nếu** Q.” | `Q → P` | Q là điều kiện đủ cho P. |
-| “P **khi và chỉ khi** Q.” | `P ↔ Q` | Cả hai chiều phải đúng. |
-| “P là điều kiện **cần** của Q.” | `Q → P` | Q không thể đúng khi thiếu P. |
-| “P là điều kiện **đủ** của Q.” | `P → Q` | P đúng thì Q phải đúng. |
+| "**If** P **then** Q." | `P → Q` | P suffices for Q to occur. |
+| "Q **if** P." | `P → Q` | Same as "if P then Q". |
+| "P **only if** Q." | `P → Q` | Q is a necessary condition for P. |
+| "P **if** Q." | `Q → P` | Q is a sufficient condition for P. |
+| "P **if and only if** Q." | `P ↔ Q` | Both directions must hold. |
+| "P is a **necessary** condition for Q." | `Q → P` | Q cannot be true without P. |
+| "P is a **sufficient** condition for Q." | `P → Q` | If P is true, Q must be true. |
 
-**Ví dụ:** “Để được cấp chứng nhận, học viên **phải** đạt điểm ít nhất 70.” Đặt `C` = “được cấp chứng nhận”, `S` = “điểm ≥ 70”. Khi đó `C → S`; đạt 70 là **cần**, chưa chắc **đủ**. Nếu đề bài còn yêu cầu hoàn thành bài bắt buộc, chỉ đạt điểm chưa bảo đảm `C`.
+**Example:** "To receive a certificate, a student **must** score at least 70." Let `C` = "receives certificate", `S` = "score ≥ 70". Then `C → S`; scoring 70 is **necessary**, not necessarily **sufficient**. If the specification also requires completing mandatory assignments, scoring 70 alone does not guarantee `C`.
 
-### 8.1. Khi câu yêu cầu chưa đủ rõ
+### 8.1. When a Requirement Sentence Is Not Clear Enough
 
-Một phát biểu như “Khi điểm đạt 70 thì cấp chứng nhận” có thể được hiểu là điểm 70 **đủ**, nhưng người ra yêu cầu có thể vẫn ngầm đòi hoàn thành bài bắt buộc. Không nên âm thầm nâng `S → C` thành `C ↔ S`. Hãy làm rõ:
+A statement like "When the score reaches 70, issue the certificate" could be read as score 70 being **sufficient**, yet the stakeholder might implicitly require completing mandatory assignments. Never silently upgrade `S → C` into `C ↔ S`. Clarify:
 
-- Điểm 70 là **một trong những điều kiện cần** hay là **điều kiện đủ để cấp**?
-- Nếu học viên đạt 70 nhưng chưa hoàn thành bài bắt buộc, hệ thống phải trả gì?
-- Nếu học viên hoàn thành bài nhưng được 69,99, kết quả là gì?
-- Có điều kiện nào khác, chẳng hạn xác minh danh tính hoặc thanh toán, nằm ngoài câu ban đầu không?
+- Is a score of 70 **one of the necessary conditions** or a **sufficient condition for issuance**?
+- If a student scores 70 without completing mandatory assignments, what should the system return?
+- If a student completes the assignments yet scores 69.99, what is the outcome?
+- Are there other conditions, such as identity verification or payment, outside the original sentence?
 
-Chuyển câu văn sang logic thường làm **lộ ra lỗ hổng đặc tả**, chứ không chỉ làm câu ngắn hơn.
+Translating prose into logic often **exposes specification gaps**, rather than merely shortening sentences.
 
-## 9. Quy tắc suy luận đúng và hai ngụy biện phổ biến
+## 9. Valid Inference Rules and Two Common Fallacies
 
-Từ mệnh đề kéo theo, ta có hai dạng suy luận hợp lệ:
+From implication, we have two valid inference forms:
 
-### 9.1. Khẳng định tiền đề (*modus ponens*)
+### 9.1. Affirming the Antecedent (*modus ponens*)
 
 ```text
 P → Q
@@ -283,9 +283,9 @@ P
 Q
 ```
 
-Ví dụ: “Nếu `n` chia hết cho 4 thì `n` chẵn”; “`n = 12` chia hết cho 4”; suy ra “12 chẵn”.
+Example: "If `n` is divisible by 4 then `n` is even"; "`n = 12` is divisible by 4"; infer "12 is even".
 
-### 9.2. Phủ định hệ quả (*modus tollens*)
+### 9.2. Denying the Consequent (*modus tollens*)
 
 ```text
 P → Q
@@ -294,35 +294,35 @@ P → Q
 ¬P
 ```
 
-Ví dụ: “Nếu số nguyên `n` chia hết cho 4 thì `n` chẵn”; “`n` lẻ”; suy ra “`n` không chia hết cho 4”. Đây là ứng dụng trực tiếp của mệnh đề phản đảo.
+Example: "If an integer `n` is divisible by 4 then `n` is even"; "`n` is odd"; infer "`n` is not divisible by 4". This is a direct application of the contrapositive.
 
-### 9.3. Ngụy biện khẳng định hệ quả (*affirming the consequent*)
+### 9.3. Fallacy of Affirming the Consequent
 
 ```text
 P → Q
 Q
 ------
-P    (KHÔNG hợp lệ)
+P    (INVALID)
 ```
 
-Ví dụ: “Nếu có quyền quản trị thì được truy cập trang A”; “tài khoản truy cập được trang A”; suy ra “tài khoản là quản trị viên”. Điều này sai vì trang A có thể cho phép nhiều vai trò truy cập.
+Example: "If an account has admin permissions then it can access page A"; "the account can access page A"; infer "the account is an administrator". This is wrong because page A may allow access to multiple roles.
 
-### 9.4. Ngụy biện phủ định tiền đề (*denying the antecedent*)
+### 9.4. Fallacy of Denying the Antecedent
 
 ```text
 P → Q
 ¬P
 ------
-¬Q   (KHÔNG hợp lệ)
+¬Q   (INVALID)
 ```
 
-Ví dụ: “Nếu `n` chia hết cho 4 thì `n` chẵn”; “`n = 6` không chia hết cho 4”; không thể suy ra “6 lẻ”.
+Example: "If `n` is divisible by 4 then `n` is even"; "`n = 6` is not divisible by 4"; we cannot infer "6 is odd".
 
-Hai suy luận không hợp lệ nói trên thường bắt nguồn từ việc lẫn **một chiều kéo theo** với **hai chiều tương đương**.
+Both invalid inferences typically stem from confusing **one-way implication** with **two-way equivalence**.
 
-### 9.5. Kết hợp nhiều quy tắc
+### 9.5. Combining Multiple Rules
 
-Nếu `P → Q` và `Q → R`, thì `P → R`. Đây là tính **bắc cầu của kéo theo**:
+If `P → Q` and `Q → R`, then `P → R`. This is **transitivity of implication**:
 
 ```text
 P → Q
@@ -331,129 +331,129 @@ Q → R
 P → R
 ```
 
-Ví dụ: “được cấp chứng nhận → hoàn thành khóa học”, “hoàn thành khóa học → đã nộp đủ bài bắt buộc”. Suy ra “được cấp chứng nhận → đã nộp đủ bài bắt buộc”, **nếu cả hai quy tắc đều là các bảo đảm đã được xác nhận**. Một phát biểu thiếu chính xác ở bất kỳ mắt xích nào sẽ làm suy luận dựa trên nó không còn đáng tin.
+Example: "certificate issued → course completed", "course completed → all required assignments submitted". Infer "certificate issued → all required assignments submitted", **provided both rules are verified guarantees**. An inaccuracy in any link renders inferences built upon it unreliable.
 
-## 10. Cách chứng minh kéo theo và tương đương
+## 10. How to Prove Implication and Equivalence
 
-Với mệnh đề chứa biến, điều quan trọng là **xác định miền giá trị** và hướng chứng minh.
+For propositions with variables, it is essential to **specify the domain** and proof strategy.
 
-### 10.1. Chứng minh trực tiếp
+### 10.1. Direct Proof
 
-Mệnh đề: “Với mọi số nguyên `n`, nếu `n` chia hết cho 4 thì `n` chẵn.”
+Proposition: "For every integer `n`, if `n` is divisible by 4 then `n` is even."
 
-Giả sử `n` chia hết cho 4. Khi đó tồn tại số nguyên `k` sao cho `n = 4k = 2(2k)`. Vì `2k` là số nguyên, `n` chia hết cho 2, tức `n` chẵn. Ta đã chứng minh `P(n) → Q(n)` với một `n` bất kỳ thuộc tập số nguyên.
+Assume `n` is divisible by 4. Then there exists an integer `k` such that `n = 4k = 2(2k)`. Since `2k` is an integer, `n` is divisible by 2, i.e., `n` is even. We have proven `P(n) → Q(n)` for an arbitrary `n` in the integers.
 
-### 10.2. Chứng minh bằng phản đảo
+### 10.2. Proof by Contrapositive
 
-Thay vì chứng minh `P → Q`, chứng minh `¬Q → ¬P`. Với ví dụ trên:
+Instead of proving `P → Q`, prove `¬Q → ¬P`. For the example above:
 
-Nếu `n` lẻ thì `n` không thể là bội của 4, vì mọi bội của 4 đều chia hết cho 2. Do đó `¬Q → ¬P`, tương đương với `P → Q`.
+If `n` is odd then `n` cannot be a multiple of 4, because every multiple of 4 is divisible by 2. Hence `¬Q → ¬P`, which is equivalent to `P → Q`.
 
-Phương pháp phản đảo đặc biệt hữu ích khi **phủ định hệ quả** dễ khai thác hơn **giả thiết ban đầu**.
+The contrapositive method is especially useful when **negating the consequent** is easier to work with than **the original hypothesis**.
 
-### 10.3. Chứng minh tương đương theo hai chiều
+### 10.3. Two-Direction Equivalence Proof
 
-Để chứng minh mệnh đề:
-
-```text
-Với n nguyên:
-n chia hết cho 6  ↔  n chia hết cho 2 và n chia hết cho 3
-```
-
-Ta làm hai phần:
-
-1. **Chiều thuận:** nếu `n = 6k` với `k` nguyên thì `n = 2(3k)` và `n = 3(2k)`; do đó chia hết cho cả 2 lẫn 3.
-2. **Chiều đảo:** nếu `n` chia hết cho 3, viết `n = 3k`. Vì `n` chẵn và 3 lẻ nên `k` phải chẵn; tồn tại `t` nguyên sao cho `k = 2t`. Suy ra `n = 3(2t) = 6t`, nên `n` chia hết cho 6.
-
-Cả hai chiều đã được chứng minh. Lưu ý ví dụ này dùng **đồng thời hai điều kiện** ở vế phải. Từ “chia hết cho 2” riêng lẻ không thể suy ra “chia hết cho 6”.
-
-### 10.4. Bác bỏ bằng phản ví dụ
-
-Để bác bỏ một phát biểu “với mọi `n`, `P(n) → Q(n)`”, chỉ cần tìm **một** `n` trong miền xác định sao cho `P(n)` đúng và `Q(n)` sai.
-
-Ví dụ, câu “Mọi số chẵn đều chia hết cho 4” sai bởi `n = 2`. Không cần liệt kê hàng trăm số chẵn. Ngược lại, thử một số hữu hạn trường hợp đều đúng **không đủ** chứng minh một khẳng định với miền vô hạn.
-
-## 11. Logic với biến và lượng từ: phạm vi quyết định ý nghĩa
-
-Trong toán học và lập trình, các điều kiện thường phụ thuộc vào đầu vào. `P(x)` là một **vị từ** (*predicate*): khi cho `x` cụ thể trong miền xác định, ta nhận được một mệnh đề đúng hoặc sai.
-
-- `∀x ∈ D: P(x)` — **mọi** phần tử `x` trong miền `D` đều thỏa P.
-- `∃x ∈ D: P(x)` — **tồn tại ít nhất một** phần tử `x` trong `D` thỏa P.
-
-Ví dụ:
+To prove the proposition:
 
 ```text
-∀n ∈ Z: (n chia hết cho 4) → (n chẵn)
+For integer n:
+n is divisible by 6  ↔  n is divisible by 2 and n is divisible by 3
 ```
 
-Phủ định của khẳng định trên là:
+We do two parts:
+
+1. **Forward direction:** if `n = 6k` with integer `k`, then `n = 2(3k)` and `n = 3(2k)`; thus `n` is divisible by both 2 and 3.
+2. **Reverse direction:** if `n` is divisible by 3, write `n = 3k`. Since `n` is even and 3 is odd, `k` must be even; there exists integer `t` such that `k = 2t`. Hence `n = 3(2t) = 6t`, so `n` is divisible by 6.
+
+Both directions are proven. Note that this example requires **both conditions simultaneously** on the right-hand side. From "divisible by 2" alone one cannot infer "divisible by 6".
+
+### 10.4. Refutation by Counterexample
+
+To refute a statement "for all `n`, `P(n) → Q(n)`", it suffices to find **one** `n` in the domain such that `P(n)` is true and `Q(n)` is false.
+
+For example, "Every even number is divisible by 4" is false due to `n = 2`. There is no need to list hundreds of even numbers. Conversely, testing a finite number of passing cases **is insufficient** to prove a claim over an infinite domain.
+
+## 11. Logic with Variables and Quantifiers: Scope Determines Meaning
+
+In mathematics and programming, conditions often depend on inputs. `P(x)` is a **predicate**: given a specific `x` in the domain, we obtain a true or false proposition.
+
+- `∀x ∈ D: P(x)` — **every** element `x` in domain `D` satisfies P.
+- `∃x ∈ D: P(x)` — **there exists at least one** element `x` in `D` satisfying P.
+
+Example:
 
 ```text
-∃n ∈ Z: (n chia hết cho 4) ∧ (n lẻ)
+∀n ∈ Z: (n is divisible by 4) → (n is even)
 ```
 
-Việc xác định `D` rất quan trọng. “Nếu `x² ≥ 0`” đúng với số thực `x`, nhưng một biểu thức tương tự với kiểu số nguyên giới hạn có thể cần xét **tràn khi bình phương**. Còn nếu chuyển sang số phức, khái niệm thứ tự “≥” không có định nghĩa mặc định như trên tập số thực.
+The negation of the claim above is:
 
-### 11.1. Tập rỗng và lượng từ
+```text
+∃n ∈ Z: (n is divisible by 4) ∧ (n is odd)
+```
 
-Nếu `D` rỗng, `∀x ∈ D: P(x)` đúng theo logic hình thức vì không có phản ví dụ, còn `∃x ∈ D: P(x)` sai vì không có phần tử nào.
+Specifying `D` is crucial. "`x² ≥ 0`" holds for real numbers `x`, but a similar expression with fixed-width integers may need to account for **overflow when squaring**. And if switching to complex numbers, the ordering relation "≥" has no standard definition as on real numbers.
 
-Ví dụ nghiệp vụ “học viên đã hoàn thành **tất cả** bài bắt buộc” có thể đúng về mặt kiểm tra tập hợp khi danh sách bài bắt buộc rỗng. Nhưng chính sách cấp chứng nhận có thể yêu cầu **ít nhất một bài bắt buộc**. Khi đó phải thêm `|D| > 0` vào đặc tả thay vì dựa vào trực giác về chữ “tất cả”.
+### 11.1. Empty Sets and Quantifiers
 
-## 12. Tình huống xuyên suốt: xác định đủ điều kiện nhận chứng nhận
+If `D` is empty, `∀x ∈ D: P(x)` is true in formal logic because there is no counterexample, whereas `∃x ∈ D: P(x)` is false because there is no element.
 
-Giả sử một khóa học có ba yêu cầu đã được xác nhận:
+For instance, the business rule "the student completed **all** required assignments" may evaluate to true as a set check when the list of required assignments is empty. Yet a certification policy might require **at least one required assignment**. In that case, `|D| > 0` must be added to the specification rather than relying on intuition about the word "all".
 
-1. Học viên đã hoàn thành **toàn bộ bài bắt buộc**.
-2. Điểm bài kiểm tra cuối khóa **ít nhất 70** trên thang 0–100.
-3. Học viên đã hoàn tất **xác minh danh tính**.
+## 12. Running Case Study: Determining Certificate Eligibility
 
-Chương trình cần trả lời một câu hỏi nhị phân: học viên **đủ điều kiện nhận chứng nhận** hay chưa. Ta đặt:
+Suppose a course has three confirmed requirements:
 
-- `C`: đã hoàn thành toàn bộ bài bắt buộc.
-- `S`: điểm cuối khóa ≥ 70.
-- `V`: đã xác minh danh tính.
-- `E`: đủ điều kiện.
+1. The student has completed **all required assignments**.
+2. The final exam score is **at least 70** on a 0–100 scale.
+3. The student has completed **identity verification**.
 
-Theo chính sách **cụ thể của ví dụ này**:
+The program must answer a binary question: whether the student is **eligible for a certificate**. Let:
+
+- `C`: completed all required assignments.
+- `S`: final score ≥ 70.
+- `V`: identity verified.
+- `E`: eligible.
+
+Under the **specific policy of this example**:
 
 ```text
 E ↔ (C ∧ S ∧ V)
 ```
 
-Đây là điều kiện **cần và đủ**: khi ba điều kiện đều đúng, học viên được đánh giá đủ điều kiện; nếu một trong ba điều kiện sai, học viên không đủ điều kiện.
+This is a **necessary and sufficient** condition: when all three conditions are true, the student is evaluated as eligible; if any one of the three is false, the student is not eligible.
 
-### 12.1. Tách các chiều để tránh khẳng định quá mức
+### 12.1. Separating Directions to Avoid Overclaiming
 
-Từ công thức trên, ta suy ra:
+From the formula above, we deduce:
 
-- `E → C`: hoàn thành bài bắt buộc là **điều kiện cần** của E.
-- `E → S`: điểm ≥ 70 là **điều kiện cần** của E.
-- `E → V`: xác minh danh tính là **điều kiện cần** của E.
-- `(C ∧ S ∧ V) → E`: **cả ba điều kiện cùng đúng** là điều kiện đủ của E.
+- `E → C`: completing required assignments is a **necessary condition** for E.
+- `E → S`: score ≥ 70 is a **necessary condition** for E.
+- `E → V`: identity verification is a **necessary condition** for E.
+- `(C ∧ S ∧ V) → E`: **all three conditions being true together** is a sufficient condition for E.
 
-Không được thay bằng `S → E`. Chỉ biết điểm cao không cho phép kết luận đã hoàn thành các bài hoặc được xác minh danh tính.
+We must not replace this with `S → E`. Knowing only a high score does not allow concluding that assignments were completed or identity was verified.
 
-Một phản ví dụ rõ ràng: học viên đạt 95 điểm (`S` đúng), chưa hoàn thành bài bắt buộc (`C` sai) và đã xác minh danh tính (`V` đúng). Theo chính sách đã nêu, `E` vẫn sai.
+A clear counterexample: a student scores 95 (`S` true), has not completed required assignments (`C` false), and has verified identity (`V` true). Under the stated policy, `E` remains false.
 
-### 12.2. Bảng quyết định
+### 12.2. Decision Table
 
 | C | S | V | `E = C ∧ S ∧ V` |
 | --- | --- | --- | --- |
-| Sai | Sai | Sai | **Sai** |
-| Sai | Sai | Đúng | **Sai** |
-| Sai | Đúng | Sai | **Sai** |
-| Sai | Đúng | Đúng | **Sai** |
-| Đúng | Sai | Sai | **Sai** |
-| Đúng | Sai | Đúng | **Sai** |
-| Đúng | Đúng | Sai | **Sai** |
-| Đúng | Đúng | Đúng | **Đúng** |
+| False | False | False | **False** |
+| False | False | True | **False** |
+| False | True | False | **False** |
+| False | True | True | **False** |
+| True | False | False | **False** |
+| True | False | True | **False** |
+| True | True | False | **False** |
+| True | True | True | **True** |
 
-Số tổ hợp của ba điều kiện Boolean là `2³ = 8`. Bảng giúp phát hiện một lỗi phổ biến: dùng `OR` thay `AND`, khiến một điều kiện riêng lẻ đủ để cấp chứng nhận.
+The number of combinations of three Boolean conditions is `2³ = 8`. The table helps catch a common bug: using `OR` instead of `AND`, which allows a single condition alone to grant the certificate.
 
-### 12.3. Cài đặt Python theo đặc tả
+### 12.3. Python Implementation According to Specification
 
-Hàm sau chỉ tính **giá trị điều kiện đủ tiêu chuẩn**, không thực hiện thao tác cấp chứng nhận hoặc thay đổi cơ sở dữ liệu:
+The following function computes only **the eligibility condition value**, without issuing the certificate or modifying the database:
 
 ```python
 def is_eligible(
@@ -462,13 +462,13 @@ def is_eligible(
     identity_verified: bool,
 ) -> bool:
     if not isinstance(completed_required, bool):
-        raise TypeError("completed_required phải là bool")
+        raise TypeError("completed_required must be bool")
     if not isinstance(identity_verified, bool):
-        raise TypeError("identity_verified phải là bool")
+        raise TypeError("identity_verified must be bool")
     if isinstance(score, bool) or not isinstance(score, int):
-        raise TypeError("score phải là số nguyên")
+        raise TypeError("score must be an integer")
     if not 0 <= score <= 100:
-        raise ValueError("score phải nằm trong [0, 100]")
+        raise ValueError("score must be in [0, 100]")
 
     return (
         completed_required
@@ -483,11 +483,11 @@ assert is_eligible(False, 95, True) is False
 assert is_eligible(True, 100, False) is False
 ```
 
-Trong một sản phẩm có điểm thập phân, cần xác định kiểu biểu diễn điểm, độ chính xác và quy tắc làm tròn trước khi viết hàm. Ví dụ này cố ý chọn điểm **số nguyên** để tiền điều kiện rõ ràng.
+In a product with decimal scores, the score representation type, precision, and rounding rules must be defined before writing the function. This example intentionally chooses **integer** scores so preconditions stay clear.
 
-### 12.4. Dùng bảng chân trị để kiểm thử logic
+### 12.4. Using Truth Tables to Test Logic
 
-Không cần thao tác cơ sở dữ liệu để kiểm tra công thức:
+No database operations are needed to test the formula:
 
 ```python
 from itertools import product
@@ -501,72 +501,72 @@ for completed, enough_score, verified in product(
     assert actual is expected
 ```
 
-Thử đủ 8 tổ hợp của ba điều kiện giúp kiểm tra cấu trúc Boolean. Tuy nhiên, đây **chưa phải kiểm thử đầy đủ**: còn cần kiểm tra ranh giới điểm số, kiểu dữ liệu sai, trường hợp dữ liệu thiếu và việc cập nhật trạng thái thật trong hệ thống.
+Testing all 8 combinations of the three conditions checks the Boolean structure. However, this is **not yet complete testing**: one must still test score boundaries, invalid data types, missing data cases, and actual state updates in the system.
 
-### 12.5. Phân biệt điều kiện logic với hành động
+### 12.5. Distinguishing Logical Conditions from Actions
 
-`E` là mệnh đề “đủ điều kiện”, còn “**cấp chứng nhận**” là hành động gây thay đổi trạng thái. Câu “nếu E thì cấp chứng nhận” không tự tạo một chứng nhận trong cơ sở dữ liệu.
+`E` is the proposition "eligible", whereas "**issue the certificate**" is an action that mutates state. The sentence "if E then issue the certificate" does not by itself create a certificate record in a database.
 
-Một hệ thống thực tế có thể cần:
+A real system may need to:
 
-- Đọc dữ liệu thành tích **nhất quán** tại thời điểm đánh giá.
-- Kiểm tra người học và khóa học đúng định danh.
-- Ghi chứng nhận và bảo đảm không tạo bản ghi trùng nếu yêu cầu mạng được gửi lại.
-- Phân biệt “**đủ điều kiện**” với “**đã cấp thành công**” khi xảy ra lỗi lưu trữ.
+- Read achievement data **consistently** at evaluation time.
+- Verify the learner and course identifiers match.
+- Write the certificate and ensure no duplicate record is created if a network request is retried.
+- Distinguish "**eligible**" from "**successfully issued**" when storage errors occur.
 
-Như vậy, mệnh đề `E ↔ (C ∧ S ∧ V)` là một **hợp đồng nghiệp vụ** cho quyết định, còn việc bảo đảm ghi nhận đúng cần các quy tắc hệ thống và cơ chế thực thi bổ sung.
+Thus, the proposition `E ↔ (C ∧ S ∧ V)` is a **business contract** for the decision, while guaranteeing accurate recording requires additional system rules and execution mechanisms.
 
-## 13. Dùng kéo theo và tương đương để viết đặc tả, kiểm thử
+## 13. Using Implication and Equivalence in Specifications and Testing
 
-Trong đặc tả, một công thức có thể biểu diễn **bảo đảm một chiều**, **định nghĩa hai chiều** hoặc **bất biến hệ thống**. Cần phân biệt chúng.
+In specifications, a formula may express a **one-way guarantee**, a **two-way definition**, or a **system invariant**. They must be distinguished.
 
-| Yêu cầu bằng lời | Công thức | Ý nghĩa khi kiểm thử |
+| Verbal Requirement | Formula | Meaning in Testing |
 | --- | --- | --- |
-| “Nếu xử lý thành công thì dữ liệu đã được lưu.” | `S → L` | Tìm phản ví dụ `S ∧ ¬L`. |
-| “Chỉ tài khoản đã xác thực mới được xem tài nguyên.” | `View → Auth` | Không thể có `View = T` và `Auth = F`. |
-| “Yêu cầu hợp lệ khi và chỉ khi có đủ hai trường X và Y.” | `Valid ↔ (X ∧ Y)` | Kiểm tra cả khi đủ và khi thiếu từng trường. |
-| “Một mã duy nhất chỉ được cấp một lần.” | `Confirmed → Unique` | Mọi bản ghi đã xác nhận phải tuân thủ tính duy nhất. |
-| “Bộ đếm bằng tổng số sự kiện hợp lệ đã ghi.” | `Count = NumberOfValidEvents` | So sánh trạng thái được công bố với dữ liệu nguồn. |
+| "If processing succeeds then data has been saved." | `S → L` | Look for counterexample `S ∧ ¬L`. |
+| "Only authenticated accounts may view the resource." | `View → Auth` | Cannot have `View = T` and `Auth = F`. |
+| "Request is valid iff both fields X and Y are present." | `Valid ↔ (X ∧ Y)` | Test both when complete and when missing each field. |
+| "A unique code may be issued only once." | `Confirmed → Unique` | Every confirmed record must obey uniqueness. |
+| "Counter equals total valid events recorded." | `Count = NumberOfValidEvents` | Compare published state against source data. |
 
-**Không nên tự viết `↔` khi mới có chứng cứ cho `→`.** Ví dụ `Success → Saved` không có nghĩa `Saved → Success`: bản ghi có thể tồn tại trước hoặc thuộc một thao tác chưa hoàn thành.
+**Do not write `↔` when you only have evidence for `→`.** For example, `Success → Saved` does not mean `Saved → Success`: a record might already exist beforehand or belong to an incomplete operation.
 
-### 13.1. Tiền điều kiện và hậu điều kiện
+### 13.1. Preconditions and Postconditions
 
-Một hàm có thể được mô tả theo kiểu Hoare:
-
-```text
-{ P }  chương_trình  { Q }
-```
-
-Ý tưởng: nếu **tiền điều kiện P** đúng trước khi chạy và chương trình kết thúc bình thường theo ngữ nghĩa đã quy định, thì **hậu điều kiện Q** phải đúng. Đây là một khẳng định có điều kiện về tính đúng của chương trình, không đồng nghĩa với phép kéo theo giản đơn giữa hai biến trạng thái tại cùng một thời điểm.
-
-Ví dụ với hàm cộng hai số nguyên không âm trong phạm vi không tràn:
+A function can be described in Hoare-style notation:
 
 ```text
-P: a >= 0, b >= 0 và a + b nằm trong miền biểu diễn
-Q: result = a + b và result >= a
+{ P }  program  { Q }
 ```
 
-Nếu bỏ điều kiện không tràn khi chương trình dùng kiểu số nguyên cố định, `Q` có thể sai với phép tính vượt miền. Logic giúp chỉ ra **giả định nào cần thiết** để chứng minh thuật toán đúng.
+Idea: if the **precondition P** holds before execution and the program terminates normally under its defined semantics, then the **postcondition Q** must hold. This is a conditional claim about program correctness, not a simple implication between two state variables at the same instant.
 
-### 13.2. Kết hợp quy tắc có điều kiện
+Example with a function adding two non-negative integers within non-overflow range:
 
-Giả sử:
+```text
+P: a >= 0, b >= 0 and a + b is within the representable range
+Q: result = a + b and result >= a
+```
+
+If the no-overflow condition is omitted when the program uses fixed-width integers, `Q` may fail for out-of-range arithmetic. Logic helps pinpoint **which assumptions are necessary** to prove an algorithm correct.
+
+### 13.2. Combining Conditional Rules
+
+Suppose:
 
 ```text
 (Valid ∧ Authenticated) → Accepted
 Accepted → Logged
 ```
 
-Ta suy ra `(Valid ∧ Authenticated) → Logged` bằng tính bắc cầu. Nhưng không được suy ra `Logged → Accepted`: hệ thống có thể ghi nhật ký cả những yêu cầu thất bại. Phân biệt hướng kéo theo giúp tránh nhầm khi xây dựng giám sát và báo cáo.
+We deduce `(Valid ∧ Authenticated) → Logged` by transitivity. However, we must not deduce `Logged → Accepted`: the system might also log failed requests. Distinguishing implication direction avoids mistakes when building monitoring and reporting.
 
-## 14. Giới hạn khi đưa logic hai giá trị vào hệ thống thực
+## 14. Limits When Applying Two-Valued Logic to Real Systems
 
-Logic mệnh đề ở các phần trên giả định mỗi mệnh đề đều có giá trị **đúng hoặc sai**. Dữ liệu thực tế đôi khi chứa trạng thái chưa biết, đang xử lý hoặc chưa được đồng bộ.
+Propositional logic in the sections above assumes every proposition is **true or false**. Real-world data sometimes contains unknown, in-progress, or unsynchronized states.
 
-### 14.1. Giá trị thiếu trong cơ sở dữ liệu
+### 14.1. Missing Values in Databases
 
-Trong SQL, `NULL` thường biểu thị giá trị chưa biết hoặc không có, và các biểu thức so sánh với `NULL` dùng logic **ba giá trị** (`TRUE`, `FALSE`, `UNKNOWN`). Ví dụ:
+In SQL, `NULL` typically denotes an unknown or absent value, and comparison expressions with `NULL` use **three-valued** logic (`TRUE`, `FALSE`, `UNKNOWN`). Example:
 
 ```sql
 SELECT id
@@ -574,87 +574,87 @@ FROM learners
 WHERE final_score >= 70;
 ```
 
-Nếu `final_score` là `NULL`, điều kiện `final_score >= 70` cho `UNKNOWN` thay vì `TRUE` hoặc `FALSE`; bộ lọc `WHERE` chỉ giữ những hàng có kết quả `TRUE`. Không nên tự coi `UNKNOWN` hoàn toàn giống `FALSE` trong mọi biểu thức, vì quy tắc kết hợp `NOT`, `AND` và `OR` có thể tạo kết quả khác.
+If `final_score` is `NULL`, the condition `final_score >= 70` yields `UNKNOWN` instead of `TRUE` or `FALSE`; the `WHERE` filter keeps only rows evaluating to `TRUE`. One should not treat `UNKNOWN` as identical to `FALSE` in every expression, because combining `NOT`, `AND`, and `OR` can yield different results.
 
-Để đặc tả “đủ điều kiện”, hãy xác định điểm thiếu nghĩa là **chưa đủ dữ liệu**, **không đạt**, hay **lỗi dữ liệu**. Quyết định này thuộc về bài toán, không nên để mặc một phép so sánh SQL ngầm quyết định chính sách.
+To specify "eligible", decide whether a missing score means **insufficient data**, **failing**, or **data error**. This decision belongs to the problem domain; do not let an implicit SQL comparison dictate policy.
 
-### 14.2. Thời điểm và trạng thái đồng thời
+### 14.2. Timing and Concurrent State
 
-Giả sử tại thời điểm `t₁`, học viên đủ ba điều kiện nên `E(t₁)` đúng. Sau đó ở `t₂`, kết quả xác minh bị thu hồi. `E(t₂)` có thể sai. Bởi vậy, các mệnh đề về trạng thái cần **gắn với thời điểm đánh giá**.
+Suppose at time `t₁`, a student satisfies all three conditions so `E(t₁)` is true. Later at `t₂`, verification is revoked. `E(t₂)` may be false. Therefore, propositions about state must be **tied to an evaluation timestamp**.
 
-Một hệ thống có nhiều tiến trình có thể đọc từng trường ở những thời điểm khác nhau; các giá trị ghép lại chưa chắc phản ánh một trạng thái nhất quán. Để yêu cầu “đã cấp chứng nhận thì tại thời điểm cấp đủ điều kiện” được bảo đảm, cần thiết kế giao dịch, đồng bộ và lưu dấu thời điểm/quyết định phù hợp.
+A system with multiple processes might read individual fields at different times; the combined values may not reflect a consistent state. To enforce "if certificate issued then eligible at issuance time", proper transaction design, synchronization, and timestamp/decision logging are required.
 
-### 14.3. Điều kiện trong mã lệnh không đồng nghĩa hoàn toàn với ký hiệu `→`
+### 14.3. Code Conditionals Are Not Identical to the Symbol `→`
 
-Trong Python, câu lệnh:
+In Python, the statement:
 
 ```python
 if authenticated:
     allow_access()
 ```
 
-diễn tả **luồng thực thi**: nếu điều kiện đánh giá là đúng, chương trình gọi một hàm. Nó không tự chứng minh rằng mọi lời gọi `allow_access()` chỉ xảy ra khi đã xác thực; có thể còn những đoạn mã khác gọi hàm này. Để chứng minh bảo đảm “được phép truy cập → đã xác thực”, cần xét **tất cả** đường thực thi có thể cấp quyền.
+expresses **control flow**: if the condition evaluates to true, the program calls a function. It does not by itself prove that every call to `allow_access()` occurs only when authenticated; other code paths might call this function. To prove the guarantee "granted access → authenticated", one must examine **all** execution paths that can grant access.
 
-Ngoài ra, các toán tử Boolean trong ngôn ngữ lập trình có quy tắc về thứ tự đánh giá và **short-circuit**. Trong Python, `and` và `or` có thể trả về toán hạng (không nhất thiết là `bool`) nếu dùng trên các giá trị khác Boolean. Khi chuyển công thức logic sang chương trình, cần bảo đảm đầu vào là kiểu giá trị mong muốn và không vô tình đưa tác động phụ vào phép kiểm tra.
+In addition, Boolean operators in programming languages have rules for evaluation order and **short-circuiting**. In Python, `and` and `or` can return an operand (not necessarily a `bool`) when used on non-Boolean values. When translating logical formulas into code, ensure inputs have the expected types and avoid accidentally introducing side effects into checks.
 
-## 15. Lỗi thường gặp và cách sửa
+## 15. Common Mistakes and How to Fix Them
 
-| Sai lầm | Ví dụ sai | Cách sửa |
+| Mistake | Wrong Example | How to Fix |
 | --- | --- | --- |
-| Xem điều kiện cần như điều kiện đủ. | “Đã xác thực nên chắc chắn được cấp quyền.” | Đã xác thực có thể **cần**, nhưng còn cần chính sách quyền. |
-| Đảo chiều kéo theo. | Từ “chia hết cho 4 → chẵn” suy ra “chẵn → chia hết cho 4”. | Dùng phản ví dụ `n = 2`; chỉ mệnh đề **phản đảo** luôn tương đương mệnh đề gốc. |
-| Xem “chỉ khi” như “khi và chỉ khi”. | “Được duyệt chỉ khi xác minh” thành “được duyệt ↔ xác minh”. | `Duyệt → XácMinh` mới là điều được phát biểu. |
-| Hiểu P sai khiến `P → Q` sai. | “Không chia hết cho 4” nên luật về bội của 4 sai. | Kéo theo chỉ sai ở trường hợp `P` đúng, `Q` sai. |
-| Coi `P → Q` là khẳng định P gây ra Q. | “Nếu trời mưa thì đường ướt” bị hiểu là đường ướt chỉ có một nguyên nhân. | Phép kéo theo logic không tự mô tả quan hệ nhân quả hoặc duy nhất. |
-| Chứng minh một chiều rồi kết luận tương đương. | Chứng minh `P → Q`, tuyên bố `P ↔ Q`. | Phải chứng minh thêm `Q → P`. |
-| Bỏ qua miền xác định. | Dùng một ví dụ nguyên để kết luận công thức cho mọi số thực. | Xác định miền `D` trước khi dùng `∀` hoặc `∃`. |
-| Đồng nhất thiếu dữ liệu với sai. | Điểm `NULL` được hiểu là điểm 0 mà không có quy tắc. | Đặc tả rõ ý nghĩa của dữ liệu không xác định. |
-| Chỉ kiểm tra nhánh thành công. | Test đủ cả ba điều kiện, không test thiếu từng điều kiện. | Dùng bảng chân trị và các ca phản ví dụ. |
+| Treating a necessary condition as sufficient. | "Authenticated, so definitely granted access." | Authentication may be **necessary**, but permission policies are still needed. |
+| Reversing implication. | From "divisible by 4 → even" inferring "even → divisible by 4". | Use counterexample `n = 2`; only the **contrapositive** is always equivalent to the original. |
+| Treating "only if" as "if and only if". | "Approved only if verified" turned into "approved ↔ verified". | `Approved → Verified` is what was actually stated. |
+| Thinking P false makes `P → Q` false. | "Not divisible by 4", so the rule about multiples of 4 is false. | Implication is false only when `P` is true and `Q` is false. |
+| Treating `P → Q` as P causing Q. | "If it rains then the road is wet" read as rain being the sole cause. | Logical implication does not describe causality or uniqueness by itself. |
+| Proving one direction and claiming equivalence. | Proving `P → Q`, then claiming `P ↔ Q`. | Must also prove `Q → P`. |
+| Ignoring the domain. | Using one integer example to conclude a formula holds for all real numbers. | Specify domain `D` before using `∀` or `∃`. |
+| Equating missing data with false. | `NULL` score treated as 0 without a rule. | Explicitly specify the meaning of undefined data. |
+| Testing only the happy path. | Testing all three conditions present, never testing missing each condition. | Use truth tables and counterexample cases. |
 
-## 16. Bài tập vận dụng có hướng dẫn đáp án
+## 16. Practice Exercises with Guided Answers
 
-### Bài 1 — Xác định cần và đủ
+### Exercise 1 — Identify Necessary and Sufficient
 
-Cho `P`: “số nguyên `n` chia hết cho 10”, `Q`: “`n` chia hết cho 5”.
+Given `P`: "integer `n` is divisible by 10", `Q`: "`n` is divisible by 5".
 
-Hãy xác định P có đủ cho Q không; Q có đủ cho P không; viết mệnh đề phản đảo của `P → Q`.
+Determine whether P is sufficient for Q; whether Q is sufficient for P; write the contrapositive of `P → Q`.
 
-**Đáp án:** P đủ cho Q vì mọi bội của 10 là bội của 5. Q cần cho P. Q không đủ cho P vì `n = 5` chia hết cho 5 nhưng không chia hết cho 10. Phản đảo: “Nếu `n` không chia hết cho 5 thì `n` không chia hết cho 10”, tương đương mệnh đề gốc.
+**Answer:** P is sufficient for Q because every multiple of 10 is a multiple of 5. Q is necessary for P. Q is not sufficient for P because `n = 5` is divisible by 5 but not by 10. Contrapositive: "If `n` is not divisible by 5 then `n` is not divisible by 10", equivalent to the original proposition.
 
-### Bài 2 — Dịch “nếu” và “chỉ khi”
+### Exercise 2 — Translate "If" and "Only If"
 
-Đặt `A`: “người dùng có quyền chỉnh sửa”, `V`: “người dùng đã xác thực”.
+Let `A`: "user has edit permission", `V`: "user is authenticated".
 
-a. “Người dùng có quyền chỉnh sửa **chỉ khi** đã xác thực.”
+a. "The user has edit permission **only if** authenticated."
 
-b. “Nếu người dùng đã xác thực thì có quyền chỉnh sửa.”
+b. "If the user is authenticated, then the user has edit permission."
 
-c. “Người dùng có quyền chỉnh sửa **khi và chỉ khi** đã xác thực.”
+c. "The user has edit permission **if and only if** authenticated."
 
-**Đáp án:** (a) `A → V`; (b) `V → A`; (c) `A ↔ V`. Câu (b) có thể là một **chính sách không an toàn** nếu việc xác thực không đủ để được chỉnh sửa, nhưng phép dịch logic vẫn phải bám đúng nội dung câu. Đánh giá hợp lý hay không là bước kiểm tra yêu cầu tiếp theo.
+**Answer:** (a) `A → V`; (b) `V → A`; (c) `A ↔ V`. Statement (b) may be an **unsafe policy** if authentication is not enough for editing, yet the logical translation must still adhere accurately to the sentence. Assessing whether it is reasonable is the next step in requirements review.
 
-### Bài 3 — Tìm suy luận không hợp lệ
+### Exercise 3 — Spot the Invalid Inference
 
-Cho hai dữ kiện: “Nếu khóa học đã hoàn tất thì tất cả bài bắt buộc đã được nộp”, “tất cả bài bắt buộc đã được nộp”. Có suy ra “khóa học đã hoàn tất” không?
+Given two facts: "If the course is completed then all required assignments have been submitted", "all required assignments have been submitted". Can we infer "the course is completed"?
 
-**Đáp án:** Không. Đây là lỗi **khẳng định hệ quả**. Học viên có thể đã nộp hết bài nhưng chưa đạt điểm thi cuối khóa; điều kiện nộp bài chỉ là điều kiện **cần** theo dữ kiện đã cho.
+**Answer:** No. This is the fallacy of **affirming the consequent**. The student may have submitted all assignments without passing the final exam; assignment submission is only a **necessary** condition according to the given facts.
 
-### Bài 4 — Điều kiện tương đương
+### Exercise 4 — Equivalence Condition
 
-Cho `P(n)`: “`n` là số nguyên chia hết cho 6”, `Q(n)`: “`n` chia hết cho 2 và chia hết cho 3”. Hãy chứng minh `P ↔ Q`.
+Given `P(n)`: "`n` is an integer divisible by 6", `Q(n)`: "`n` is divisible by 2 and divisible by 3". Prove `P ↔ Q`.
 
-**Gợi ý và kết quả:** Chứng minh `P → Q` bằng `n = 6k`. Chứng minh `Q → P` bằng `n = 3k` và tính chẵn của `n` buộc `k` chẵn, từ đó `n = 6t`. Kết quả đúng với mọi số nguyên.
+**Hint and result:** Prove `P → Q` using `n = 6k`. Prove `Q → P` using `n = 3k`, where `n` being even forces `k` to be even, hence `n = 6t`. The result holds for all integers.
 
-### Bài 5 — Kiểm thử logic nghiệp vụ
+### Exercise 5 — Testing Business Logic
 
-Một yêu cầu mở tài nguyên được chấp nhận khi và chỉ khi **mã yêu cầu hợp lệ (V)**, **người dùng đã xác thực (A)** và **có quyền truy cập (P)**.
+A request to open a resource is accepted if and only if **the request token is valid (V)**, **the user is authenticated (A)**, and **access permission is present (P)**.
 
-1. Viết công thức cho `Accepted`.
-2. Xác định `A` là điều kiện cần, đủ hay cả hai cho `Accepted`.
-3. Viết ba trường hợp kiểm thử từ chối, mỗi trường hợp chỉ thiếu một điều kiện.
-4. Nếu bỏ kiểm tra `P` trong mã nguồn, phản ví dụ nào cho thấy chương trình vi phạm đặc tả?
+1. Write the formula for `Accepted`.
+2. Determine whether `A` is a necessary, sufficient, or both condition for `Accepted`.
+3. Write three rejection test cases, each missing only one condition.
+4. If the check for `P` is omitted in source code, which counterexample shows the program violates the specification?
 
-**Đáp án tham khảo:**
+**Reference answer:**
 
 ```text
 Accepted ↔ (V ∧ A ∧ P)
@@ -665,45 +665,45 @@ V=T, A=T, P=F -> Accepted=F
 V=T, A=T, P=T -> Accepted=T
 ```
 
-`A` là điều kiện **cần**, chưa **đủ**. Một triển khai bỏ `P` sẽ chấp nhận trường hợp `V=T, A=T, P=F`, trong khi đặc tả yêu cầu từ chối.
+`A` is a **necessary** condition, not **sufficient**. An implementation omitting `P` will accept `V=T, A=T, P=F`, whereas the specification requires rejection.
 
-### Bài 6 — Phản ví dụ với mệnh đề tổng quát
+### Exercise 6 — Counterexample for a Universal Statement
 
-Xét phát biểu “Với mọi số nguyên `n`, nếu `n²` chẵn thì `n` chia hết cho 4”. Hãy xác định đúng/sai.
+Consider the statement "For every integer `n`, if `n²` is even then `n` is divisible by 4". Determine true/false.
 
-**Đáp án:** Sai. `n = 2` cho `n² = 4` là số chẵn, nhưng 2 không chia hết cho 4. Phản ví dụ thỏa tiền đề và phủ định hệ quả. Một phát biểu đúng khác là “Nếu `n²` chẵn thì `n` chẵn”, nhưng **không** thể tự nâng “chẵn” thành “chia hết cho 4”.
+**Answer:** False. `n = 2` gives `n² = 4`, which is even, yet 2 is not divisible by 4. The counterexample satisfies the antecedent and negates the consequent. Another true statement is "If `n²` is even then `n` is even", yet one **cannot** arbitrarily upgrade "even" to "divisible by 4".
 
-## 17. Quy trình kiểm tra một phát biểu điều kiện
+## 17. Procedure for Checking a Conditional Statement
 
-Khi gặp một câu yêu cầu, một định lý hoặc một điều kiện trong mã, có thể làm theo trình tự:
+When encountering a requirement sentence, a theorem, or a condition in code, follow this sequence:
 
-1. **Định nghĩa P và Q.** Mỗi vế phải là một mệnh đề có thể xác định đúng/sai trong ngữ cảnh rõ ràng.
-2. **Xác định phạm vi.** Đang nói về một đối tượng cụ thể hay mọi phần tử trong một miền? Có thời điểm và trạng thái nào được giả định?
-3. **Xác định hướng.** “Nếu P thì Q” là `P → Q`; “P chỉ khi Q” cũng là `P → Q`; “P nếu Q” là `Q → P`.
-4. **Phân loại quan hệ.** Trong `P → Q`, P đủ cho Q và Q cần cho P. Muốn cần **và** đủ, phải có chiều đảo.
-5. **Tìm phản ví dụ.** Đối với `P → Q`, kiểm tra trường hợp `P ∧ ¬Q`; đối với `P ↔ Q`, kiểm tra cả `P ∧ ¬Q` và `¬P ∧ Q`.
-6. **Liên hệ kiểm thử.** Với một công thức Boolean, lập bảng chân trị hoặc thiết kế ít nhất một ca thử cho từng nhánh quan trọng.
-7. **Kiểm tra khả năng hiện thực hóa.** Xác định dữ liệu thiếu, tác động phụ, tràn số, thời điểm và trạng thái đồng thời có ảnh hưởng đến bảo đảm không.
+1. **Define P and Q.** Each side must be a proposition determinable as true/false in a clear context.
+2. **Identify the scope.** Is it speaking about one specific object or every element in a domain? What point in time and state are assumed?
+3. **Determine the direction.** "If P then Q" is `P → Q`; "P only if Q" is also `P → Q`; "P if Q" is `Q → P`.
+4. **Classify the relation.** In `P → Q`, P is sufficient for Q and Q is necessary for P. To have necessary **and** sufficient, the converse direction must hold.
+5. **Search for counterexamples.** For `P → Q`, check the case `P ∧ ¬Q`; for `P ↔ Q`, check both `P ∧ ¬Q` and `¬P ∧ Q`.
+6. **Connect to testing.** For a Boolean formula, build a truth table or design at least one test case for each key branch.
+7. **Check realizability.** Determine whether missing data, side effects, integer overflow, timing, and concurrency affect the guarantee.
 
-### Bảng ghi nhớ
+### Quick Reference Table
 
-| Nội dung | Công thức / quy tắc |
+| Item | Formula / Rule |
 | --- | --- |
-| Nếu P thì Q | `P → Q` |
-| P đủ cho Q | `P → Q` |
-| Q cần cho P | `P → Q` |
-| P chỉ khi Q | `P → Q` |
-| P nếu Q | `Q → P` |
-| P cần và đủ cho Q | `P ↔ Q` |
-| Hai chiều của tương đương | `(P → Q) ∧ (Q → P)` |
-| Phản đảo tương đương | `P → Q ≡ ¬Q → ¬P` |
-| Kéo theo sai khi | `P ∧ ¬Q` |
-| Tương đương sai khi | `(P ∧ ¬Q) ∨ (¬P ∧ Q)` |
-| Suy luận hợp lệ | `P → Q` và `P` suy ra `Q`; `P → Q` và `¬Q` suy ra `¬P` |
-| Suy luận không hợp lệ | `P → Q` và `Q` suy ra `P`; `P → Q` và `¬P` suy ra `¬Q` |
+| If P then Q | `P → Q` |
+| P is sufficient for Q | `P → Q` |
+| Q is necessary for P | `P → Q` |
+| P only if Q | `P → Q` |
+| P if Q | `Q → P` |
+| P is necessary and sufficient for Q | `P ↔ Q` |
+| Two directions of equivalence | `(P → Q) ∧ (Q → P)` |
+| Equivalent contrapositive | `P → Q ≡ ¬Q → ¬P` |
+| Implication is false when | `P ∧ ¬Q` |
+| Equivalence is false when | `(P ∧ ¬Q) ∨ (¬P ∧ Q)` |
+| Valid inference | `P → Q` and `P` implies `Q`; `P → Q` and `¬Q` implies `¬P` |
+| Invalid inference | `P → Q` and `Q` implies `P`; `P → Q` and `¬P` implies `¬Q` |
 
-## 18. Tổng kết
+## 18. Summary
 
-Một mệnh đề kéo theo `P → Q` khẳng định rằng **không có trường hợp P đúng nhưng Q sai**. Từ đó, P là **điều kiện đủ** cho Q và Q là **điều kiện cần** cho P. Mệnh đề phản đảo `¬Q → ¬P` luôn tương đương với mệnh đề gốc, trong khi đảo `Q → P` không được tự động suy ra. **Điều kiện cần và đủ** được viết bằng `P ↔ Q` và đòi hỏi **cả hai chiều kéo theo**.
+An implication `P → Q` asserts that **there is no case where P is true yet Q is false**. From this, P is a **sufficient condition** for Q and Q is a **necessary condition** for P. The contrapositive `¬Q → ¬P` is always equivalent to the original proposition, whereas the converse `Q → P` cannot be automatically inferred. A **necessary and sufficient condition** is written `P ↔ Q` and requires **both directions of implication**.
 
-Trong khoa học máy tính, các quan hệ này giúp chuyển câu văn thành đặc tả có thể kiểm thử, lựa chọn điều kiện nhánh, viết tiền điều kiện và hậu điều kiện, phát hiện lỗi suy luận và chứng minh thuật toán. Khi áp dụng vào chương trình thật, cần nói rõ **miền dữ liệu, quy tắc cho giá trị thiếu, thời điểm quan sát và các bảo đảm về lưu trữ/đồng thời**. Logic cung cấp một ngôn ngữ chính xác để phát biểu điều phải đúng; việc tổ chức chương trình và hạ tầng phải bảo đảm điều đó đúng trong thực tế.
+In computer science, these relations help convert prose into testable specifications, select branch conditions, write preconditions and postconditions, detect reasoning errors, and prove algorithms. When applying them to real programs, explicitly specify **data domains, rules for missing values, observation timing, and storage/concurrency guarantees**. Logic provides a precise language to express what must hold; program and infrastructure design ensure it holds in practice.

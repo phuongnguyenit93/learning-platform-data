@@ -1,24 +1,24 @@
-# Tài nguyên công khai và tài nguyên nằm dưới WEB-INF
+# Public Resources and Resources Under WEB-INF
 
-## 1. Mục tiêu bài học
+## 1. Lesson Objectives
 
-Sau bài này, người học có thể:
+After this lesson, the learner will be able to:
 
-- Giải thích cấu trúc thư mục chuẩn của một Java web application và WAR.
-- Phân biệt document root với thư mục WEB-INF dành cho cấu hình, class và thư viện.
-- Xác định file nào có thể được client truy cập trực tiếp qua URL.
-- Hiểu vai trò của DefaultServlet khi phục vụ HTML, CSS, JavaScript, ảnh, font và file tĩnh.
-- Giải thích vì sao file dưới WEB-INF không được phục vụ trực tiếp, nhưng Servlet vẫn có thể đọc hoặc forward tới tài nguyên đó.
-- Phân biệt tài nguyên trong WEB-INF/classes, WEB-INF/lib và META-INF/resources của JAR thư viện.
-- Dùng ServletContext để tìm, đọc và liệt kê tài nguyên mà không phụ thuộc WAR đã giải nén hay chưa.
-- Đóng gói tài nguyên đúng vị trí, tránh lộ cấu hình, source code và dữ liệu nhạy cảm.
-- Điều tra lỗi 404, tài nguyên tĩnh bị Servlet mapping che khuất, sai chữ hoa/chữ thường và lỗi đường dẫn khi chạy từ WAR.
+- Explain the standard directory structure of a Java web application and WAR.
+- Distinguish the document root from the WEB-INF directory reserved for configuration, classes, and libraries.
+- Identify which files can be directly accessed by clients via URL.
+- Understand the role of DefaultServlet when serving HTML, CSS, JavaScript, images, fonts, and static files.
+- Explain why files under WEB-INF are not served directly, yet Servlets can still read or forward to those resources.
+- Distinguish resources in WEB-INF/classes, WEB-INF/lib, and META-INF/resources of library JARs.
+- Use ServletContext to locate, read, and list resources regardless of whether the WAR has been unpacked.
+- Package resources in the proper locations, avoiding exposure of configuration, source code, and sensitive data.
+- Investigate 404 errors, static resources shadowed by Servlet mappings, case sensitivity issues, and path errors when running from a WAR.
 
-## 2. Cấu trúc một web application
+## 2. Structure of a Web Application
 
-Một web application trên Tomcat là một cây thư mục có quy ước. Cây này có thể tồn tại dưới dạng thư mục đã giải nén hoặc dưới dạng file WAR. Thư mục gốc của ứng dụng được gọi là document root: đây là nơi chứa tài nguyên giao diện công khai như HTML, CSS, JavaScript, ảnh và các file tĩnh khác.
+A web application on Tomcat is a directory tree following a convention. This tree can exist as an exploded directory or as a WAR file. The root directory of the application is called the document root: this is where public UI assets such as HTML, CSS, JavaScript, images, and other static files reside.
 
-Ví dụ cấu trúc một ứng dụng:
+Example application structure:
 
 ~~~text
 shop/
@@ -48,44 +48,44 @@ shop/
         └── order-detail.jsp
 ~~~
 
-Ý nghĩa các vị trí:
+Meaning of each location:
 
-| Vị trí | Mục đích | Client có thể truy cập trực tiếp? |
+| Location | Purpose | Can Clients Access Directly? |
 |---|---|---|
-| /index.html, /assets/..., /documents/... | Tài nguyên web nằm trong document root | Có, nếu không bị mapping hoặc security rule khác chặn |
-| /WEB-INF/web.xml | Deployment descriptor của ứng dụng | Không |
-| /WEB-INF/classes | Class và resource trên classpath của ứng dụng | Không |
-| /WEB-INF/lib | JAR dependency của ứng dụng | Không |
-| /WEB-INF/views | JSP hoặc view nội bộ | Không |
-| /META-INF/context.xml | Cấu hình Context riêng cho Tomcat khi triển khai theo cách tương ứng | Không dùng làm nơi chứa tài nguyên giao diện |
+| /index.html, /assets/..., /documents/... | Web resources located in the document root | Yes, unless blocked by another mapping or security rule |
+| /WEB-INF/web.xml | Deployment descriptor of the application | No |
+| /WEB-INF/classes | Classes and resources on the application classpath | No |
+| /WEB-INF/lib | JAR dependencies of the application | No |
+| /WEB-INF/views | JSPs or internal views | No |
+| /META-INF/context.xml | Tomcat-specific Context configuration when deployed accordingly | Not used for storing UI assets |
 
-Quy tắc quan trọng là file trong document root có thể trở thành tài nguyên HTTP. WEB-INF là thư mục đặc biệt chứa thành phần nội bộ của web application; container không được phục vụ trực tiếp nội dung của thư mục này theo request từ client. Servlet code vẫn có thể đọc các tài nguyên đó thông qua API của Servlet.
+The key rule is that files in the document root can become HTTP resources. WEB-INF is a special directory holding internal components of the web application; the container must not directly serve the contents of this directory in response to client requests. Servlet code can still read those resources through the Servlet API.
 
-## 3. Public resource là gì?
+## 3. What Is a Public Resource?
 
-Public resource là tài nguyên nằm trong document root và được ứng dụng chủ ý cung cấp cho client. Ví dụ:
+A public resource is a resource placed in the document root that the application intentionally serves to clients. Examples:
 
-- HTML tạo giao diện hoặc trang thông tin.
-- CSS định dạng giao diện.
-- JavaScript chạy trong trình duyệt.
-- Ảnh, icon, font và file tải xuống công khai.
-- Tài liệu hướng dẫn hoặc file cấu hình frontend không chứa bí mật.
+- HTML forming the UI or informational pages.
+- CSS styling the interface.
+- JavaScript running in the browser.
+- Images, icons, fonts, and public downloadable files.
+- Documentation or non-secret frontend configuration files.
 
-Nếu ứng dụng được triển khai tại context path /shop, file:
+If the application is deployed at context path /shop, the file:
 
 ~~~text
 shop/assets/css/app.css
 ~~~
 
-có URL tương ứng:
+has the corresponding URL:
 
 ~~~text
 https://example.com/shop/assets/css/app.css
 ~~~
 
-Đường dẫn URL bắt đầu từ context root của ứng dụng, không bao gồm tên thư mục webapps hoặc tên thư mục source code trên máy chủ.
+The URL path starts from the application's context root, excluding the webapps directory name or the source code directory name on the server.
 
-Ví dụ HTML tham chiếu tài nguyên:
+Example HTML referencing resources:
 
 ~~~html
 <link rel="stylesheet" href="/shop/assets/css/app.css">
@@ -93,7 +93,7 @@ Ví dụ HTML tham chiếu tài nguyên:
 <img src="/shop/assets/images/logo.svg" alt="Shop">
 ~~~
 
-Trong JSP, nên tạo URL theo context path thay vì viết cố định /shop, vì context path có thể thay đổi giữa các môi trường:
+In JSP, build URLs using the context path instead of hardcoding /shop, because the context path can vary across environments:
 
 ~~~jsp
 <link rel="stylesheet"
@@ -102,13 +102,13 @@ Trong JSP, nên tạo URL theo context path thay vì viết cố định /shop, 
      alt="Shop">
 ~~~
 
-Nếu context path là /shop, biểu thức sẽ tạo đường dẫn /shop/assets/.... Nếu ứng dụng được triển khai ở root context, đường dẫn sẽ không chứa /shop.
+If the context path is /shop, the expression produces /shop/assets/.... If the application is deployed at the root context, the path will not contain /shop.
 
-Public không có nghĩa là dữ liệu không cần kiểm soát. File đặt trong document root có thể được tải xuống bởi bất kỳ client nào có quyền truy cập URL tương ứng. Không đặt private key, mật khẩu, access token, file backup, source map nhạy cảm hoặc dữ liệu cá nhân vào đây nếu không muốn công khai.
+Public does not mean data needs no control. Files placed in the document root can be downloaded by any client permitted to access the corresponding URL. Do not put private keys, passwords, access tokens, backup files, sensitive source maps, or personal data here unless intended to be public.
 
-## 4. DefaultServlet phục vụ tài nguyên tĩnh
+## 4. DefaultServlet Serving Static Resources
 
-Tomcat có DefaultServlet để phục vụ các tài nguyên web không được một Servlet khác xử lý. Trong cấu hình mặc định, DefaultServlet được khai báo toàn cục trong CATALINA_BASE/conf/web.xml và thường được map vào URL pattern /.
+Tomcat includes DefaultServlet to serve web resources not handled by another Servlet. In the default configuration, DefaultServlet is declared globally in CATALINA_BASE/conf/web.xml and is typically mapped to the URL pattern /.
 
 ~~~xml
 <servlet>
@@ -129,13 +129,13 @@ Tomcat có DefaultServlet để phục vụ các tài nguyên web không đượ
 </servlet-mapping>
 ~~~
 
-Khi trình duyệt yêu cầu /shop/assets/images/logo.svg, Tomcat ánh xạ request vào web application /shop, rồi DefaultServlet tìm tài nguyên tương ứng trong web resource root của ứng dụng. Với file tĩnh thông thường, Servlet trả nội dung cùng MIME type phù hợp.
+When the browser requests /shop/assets/images/logo.svg, Tomcat maps the request to the /shop web application, and DefaultServlet locates the corresponding resource in the application's web resource root. For standard static files, the Servlet returns the content with the appropriate MIME type.
 
-### 4.1. Static resource và Servlet mapping
+### 4.1. Static Resources and Servlet Mapping
 
-DefaultServlet chỉ xử lý request sau khi quy tắc ánh xạ Servlet đã được áp dụng. Nếu ứng dụng có Servlet mapping cụ thể, request có thể được xử lý bởi Servlet đó thay vì DefaultServlet.
+DefaultServlet only handles requests after Servlet mapping rules have been applied. If the application has a more specific Servlet mapping, the request may be handled by that Servlet instead of DefaultServlet.
 
-Ví dụ:
+For example:
 
 ~~~xml
 <servlet>
@@ -148,13 +148,13 @@ Ví dụ:
 </servlet-mapping>
 ~~~
 
-Mapping trên chiếm toàn bộ /assets/*. Khi đó request /assets/css/app.css đi vào ApiServlet; DefaultServlet không còn cơ hội phục vụ file CSS theo mapping mặc định. Vì vậy, hãy thiết kế URL pattern cho API và static resource tách biệt, chẳng hạn /api/* cho API và /assets/* cho file tĩnh.
+The mapping above claims all of /assets/*. Consequently, requests to /assets/css/app.css go to ApiServlet; DefaultServlet never gets a chance to serve the CSS file under the default mapping. Therefore, design URL patterns for APIs and static resources separately, such as /api/* for APIs and /assets/* for static files.
 
-Các mapping theo thứ tự ưu tiên của Servlet gồm exact mapping, longest path mapping, extension mapping và default mapping. Khi một file tĩnh trả về 404 dù file có mặt, cần kiểm tra Servlet mapping, Filter, security constraint và context path, không chỉ kiểm tra filesystem.
+The Servlet mapping priority order consists of exact mapping, longest path mapping, extension mapping, and default mapping. When a static file returns 404 despite existing on disk, check Servlet mappings, Filters, security constraints, and the context path—not just the filesystem.
 
-### 4.2. Welcome file
+### 4.2. Welcome Files
 
-Welcome file xác định tài nguyên được dùng khi client yêu cầu một thư mục mà không nêu tên file cụ thể. Ví dụ:
+Welcome files determine which resource is used when a client requests a directory without specifying a filename. For example:
 
 ~~~xml
 <welcome-file-list>
@@ -163,19 +163,19 @@ Welcome file xác định tài nguyên được dùng khi client yêu cầu mộ
 </welcome-file-list>
 ~~~
 
-Khi client yêu cầu /shop/, container tìm welcome file theo danh sách và quy tắc triển khai. Welcome file có thể là tài nguyên tĩnh hoặc Servlet/JSP được ánh xạ.
+When a client requests /shop/, the container looks for a welcome file according to the list and deployment rules. A welcome file can be a static resource or a mapped Servlet/JSP.
 
-### 4.3. Directory listing
+### 4.3. Directory Listing
 
-Tomcat DefaultServlet mặc định tắt directory listing (listings=false). Nếu bật, client có thể xem danh sách file trong thư mục không có welcome file. Điều này có thể tiết lộ tên file, cấu trúc triển khai và tạo tải lớn khi thư mục chứa nhiều mục.
+Tomcat's DefaultServlet disables directory listing by default (listings=false). If enabled, clients can view the list of files inside a directory that lacks a welcome file. This can reveal filenames, deployment structure, and generate high load when a directory holds many entries.
 
-Không bật directory listing trong production nếu không có yêu cầu rõ ràng. Nếu cần chia sẻ file, hãy xây dựng endpoint có kiểm tra quyền và chỉ hiển thị danh sách đã được phép.
+Do not enable directory listing in production without a clear requirement. If file sharing is needed, build an endpoint with access control that displays only permitted listings.
 
-## 5. WEB-INF được bảo vệ như thế nào?
+## 5. How Is WEB-INF Protected?
 
-WEB-INF là thư mục đặc biệt của web application. Theo Servlet Specification, container không được phục vụ trực tiếp các file trong thư mục này cho request từ client, kể cả các file nằm trong thư mục con. Ngoại lệ là tài nguyên web tĩnh và JSP được đóng gói dưới META-INF/resources của một JAR nằm trong WEB-INF/lib; các tài nguyên đó được công bố theo đường dẫn web resource của ứng dụng, không phải bằng URL truy cập trực tiếp vào file JAR bên trong WEB-INF.
+WEB-INF is a special directory of a web application. According to the Servlet Specification, the container must not directly serve files inside this directory to client requests, including files in subdirectories. An exception is static web resources and JSPs packaged under META-INF/resources of a JAR located in WEB-INF/lib; those resources are exposed under the application's web resource path, not via a URL directly accessing the JAR file inside WEB-INF.
 
-Ví dụ:
+For example:
 
 ~~~text
 WEB-INF/web.xml
@@ -185,7 +185,7 @@ WEB-INF/lib/database-driver.jar
 WEB-INF/views/order-detail.jsp
 ~~~
 
-Các URL trực tiếp như:
+Direct URLs such as:
 
 ~~~text
 /shop/WEB-INF/web.xml
@@ -193,17 +193,17 @@ Các URL trực tiếp như:
 /shop/WEB-INF/views/order-detail.jsp
 ~~~
 
-không được trả nội dung file cho client. Tomcat thường trả 404 cho request trực tiếp đến WEB-INF. Mục đích là ngăn người dùng tải deployment descriptor, class, thư viện và view nội bộ.
+are not allowed to return file contents to the client. Tomcat typically returns 404 for direct requests to WEB-INF. The goal is to prevent users from downloading deployment descriptors, classes, libraries, and internal views.
 
-### 5.1. WEB-INF không phải một kho bí mật tuyệt đối
+### 5.1. WEB-INF Is Not an Absolute Vault
 
-WEB-INF chỉ ngăn việc truy cập trực tiếp qua cơ chế phục vụ tài nguyên của container. Servlet, Filter, JSP hoặc code khác trong ứng dụng vẫn có thể đọc nội dung ở đó. Nếu ứng dụng tạo endpoint cho phép người dùng nhập tên file rồi trả nội dung file tùy ý, endpoint đó có thể vô tình làm lộ WEB-INF.
+WEB-INF only prevents direct access via the container's resource-serving mechanism. Servlets, Filters, JSPs, or other code within the application can still read contents there. If the application creates an endpoint allowing users to input a filename and returns arbitrary file contents, that endpoint can inadvertently expose WEB-INF.
 
-Không đặt secret dài hạn vào source code hoặc WAR nếu có thể quản lý bên ngoài. WEB-INF phù hợp cho cấu hình ứng dụng cần đóng gói nhưng không được công khai; mật khẩu, private key và token production nên được cấp từ secret manager hoặc cơ chế cấu hình bảo mật của môi trường.
+Do not place long-lived secrets in source code or WARs if they can be managed externally. WEB-INF is appropriate for application configuration that needs to be packaged without being public; passwords, private keys, and production tokens should be supplied from a secret manager or secure environment configuration mechanism.
 
-### 5.2. JSP nội bộ dưới WEB-INF
+### 5.2. Internal JSPs Under WEB-INF
 
-Đặt JSP dưới WEB-INF giúp client không gọi trực tiếp JSP. Ứng dụng có thể điều hướng nội bộ tới JSP bằng RequestDispatcher:
+Placing JSPs under WEB-INF prevents clients from calling JSPs directly. The application can navigate internally to a JSP using RequestDispatcher:
 
 ~~~java
 request.setAttribute("order", order);
@@ -211,15 +211,15 @@ request.getRequestDispatcher("/WEB-INF/views/order-detail.jsp")
        .forward(request, response);
 ~~~
 
-Request được chuyển nội bộ trong cùng web application; trình duyệt không nhận một URL mới cho file JSP. Nhờ đó, Servlet/controller có thể chuẩn bị dữ liệu, kiểm tra quyền và sau đó forward tới view.
+The request is forwarded internally within the same web application; the browser does not receive a new URL for the JSP file. Thus, the Servlet/controller can prepare data, enforce authorization, and then forward to the view.
 
-Không dùng redirect tới /WEB-INF/views/order-detail.jsp: redirect tạo một HTTP request mới từ trình duyệt, và request trực tiếp vẫn bị container chặn. Hãy dùng forward khi muốn render view nội bộ.
+Do not use redirect to /WEB-INF/views/order-detail.jsp: a redirect creates a new HTTP request from the browser, and direct requests are still blocked by the container. Use forward when rendering internal views.
 
-## 6. Tài nguyên trong WEB-INF/classes và WEB-INF/lib
+## 6. Resources in WEB-INF/classes and WEB-INF/lib
 
 ### 6.1. WEB-INF/classes
 
-WEB-INF/classes chứa class đã biên dịch và các resource đi kèm của ứng dụng. Cấu trúc package Java được phản ánh bằng cấu trúc thư mục:
+WEB-INF/classes contains compiled classes and accompanying resources of the application. Java package structure is reflected by the directory structure:
 
 ~~~text
 WEB-INF/classes/
@@ -230,13 +230,13 @@ WEB-INF/classes/
 └── messages.properties
 ~~~
 
-Class com.example.shop.OrderServlet được nạp từ:
+Class com.example.shop.OrderServlet is loaded from:
 
 ~~~text
 WEB-INF/classes/com/example/shop/OrderServlet.class
 ~~~
 
-File messages.properties có thể được đọc như classpath resource:
+The messages.properties file can be read as a classpath resource:
 
 ~~~java
 try (var input = Thread.currentThread()
@@ -245,23 +245,23 @@ try (var input = Thread.currentThread()
     if (input == null) {
         throw new IllegalStateException("messages.properties not found");
     }
-    // Đọc properties từ input stream.
+    // Read properties from input stream.
 }
 ~~~
 
-Khi dùng classloader, tên resource thường không bắt đầu bằng dấu /. Cần phân biệt API classloader với ServletContext: ServletContext.getResource("/WEB-INF/classes/messages.properties") dùng virtual path của web application và phải bắt đầu bằng /.
+When using a classloader, resource names usually do not start with /. Distinguish classloader APIs from ServletContext: ServletContext.getResource("/WEB-INF/classes/messages.properties") uses the web application's virtual path and must start with /.
 
 ### 6.2. WEB-INF/lib
 
-WEB-INF/lib chứa JAR dependency riêng của web application, chẳng hạn thư viện JSON, ORM, JDBC driver hoặc thư viện nghiệp vụ. Tomcat đưa các JAR này vào classpath của Webapp ClassLoader theo quy tắc classloader.
+WEB-INF/lib contains JAR dependencies dedicated to the web application, such as JSON, ORM, JDBC driver, or business libraries. Tomcat adds these JARs to the Webapp ClassLoader's classpath according to classloader rules.
 
-Không đưa JAR tùy tiện vào document root vì client có thể tải được file JAR. Không đặt dependency ứng dụng vào WEB-INF/classes; vị trí dành cho file class và resource rời. Đóng gói dependency thành JAR trong WEB-INF/lib giúp quản lý phiên bản và triển khai nhất quán hơn.
+Do not place JARs arbitrarily in the document root because clients could download the JAR files. Do not place application dependencies in WEB-INF/classes; that location is for loose class files and resources. Packaging dependencies as JARs in WEB-INF/lib makes version management and deployment more consistent.
 
-## 7. META-INF/resources trong JAR thư viện
+## 7. META-INF/resources in Library JARs
 
-Servlet Specification cho phép một JAR nằm trong WEB-INF/lib cung cấp tài nguyên web qua thư mục đặc biệt META-INF/resources.
+The Servlet Specification allows a JAR located in WEB-INF/lib to provide web resources via the special directory META-INF/resources.
 
-Ví dụ JAR component:
+Example component JAR:
 
 ~~~text
 ui-components.jar
@@ -271,34 +271,34 @@ ui-components.jar
         └── component.js
 ~~~
 
-Nếu JAR được đặt trong WEB-INF/lib/ui-components.jar thì tài nguyên có thể được công bố như tài nguyên web của ứng dụng, ví dụ:
+If the JAR is placed in WEB-INF/lib/ui-components.jar, the resources can be exposed as web resources of the application, for example:
 
 ~~~text
 /shop/component.css
 /shop/component.js
 ~~~
 
-Điều này cho phép thư viện đóng gói CSS, JavaScript, ảnh hoặc tài nguyên giao diện đi kèm component mà không yêu cầu ứng dụng sao chép thủ công chúng vào document root.
+This enables libraries to bundle CSS, JavaScript, images, or UI assets accompanying components without requiring applications to copy them manually into the document root.
 
-### 7.1. Thứ tự tìm tài nguyên
+### 7.1. Resource Lookup Order
 
-Với cơ chế resource mặc định của Tomcat 10.1, tài nguyên được tìm theo các nhóm resource set: PreResources, tài nguyên chính của ứng dụng, ClassResources, JarResources và PostResources. Trong ServletContext API, getResource() tìm document root trước, sau đó mới tìm trong META-INF/resources của các JAR thuộc WEB-INF/lib.
+With Tomcat 10.1's default resource mechanism, resources are searched across resource set groups: PreResources, main application resources, ClassResources, JarResources, and PostResources. In the ServletContext API, getResource() searches the document root first, and then searches inside META-INF/resources of JARs in WEB-INF/lib.
 
-Thứ tự giữa các JAR trong WEB-INF/lib không được bảo đảm. Vì vậy, không nên đóng gói cùng một đường dẫn tài nguyên trong nhiều JAR rồi phụ thuộc vào thứ tự tìm kiếm. Đặt tên path riêng cho từng thư viện, ví dụ /ui-components/component.css, giúp tránh xung đột.
+Ordering among JARs in WEB-INF/lib is not guaranteed. Therefore, do not package the same resource path in multiple JARs and rely on lookup order. Giving each library a dedicated namespace path, such as /ui-components/component.css, helps avoid conflicts.
 
 ### 7.2. WEB-INF/classes/META-INF/resources
 
-Tomcat có thuộc tính mở rộng riêng addWebinfClassesResources để có thể phục vụ tài nguyên trong WEB-INF/classes/META-INF/resources. Đây là phần mở rộng riêng của Tomcat và mặc định bị tắt. Không dựa vào vị trí này nếu muốn ứng dụng có tính di động giữa các Servlet container.
+Tomcat has a proprietary extension attribute addWebinfClassesResources to allow serving resources inside WEB-INF/classes/META-INF/resources. This is a Tomcat-specific extension and is disabled by default. Do not rely on this location if you want the application to be portable across Servlet containers.
 
-Nếu cần public resource theo chuẩn Servlet, ưu tiên đặt trực tiếp trong document root hoặc trong META-INF/resources của JAR nằm dưới WEB-INF/lib.
+If you need Servlet-standard public resources, prefer placing them directly in the document root or in META-INF/resources of a JAR under WEB-INF/lib.
 
-## 8. Đọc tài nguyên bằng ServletContext
+## 8. Reading Resources Using ServletContext
 
-ServletContext cung cấp API để truy cập tài nguyên theo virtual path của web application. Các API này hoạt động tốt hơn việc tự ghép đường dẫn filesystem vì ứng dụng có thể được chạy từ thư mục đã giải nén, WAR đóng gói hoặc một implementation resource khác.
+ServletContext provides APIs to access resources by the web application's virtual path. These APIs work better than manually concatenating filesystem paths because the application may run from an unpacked directory, a packed WAR, or another resource implementation.
 
 ### 8.1. getResourceAsStream
 
-Đọc file cấu hình nội bộ:
+Reading an internal configuration file:
 
 ~~~java
 import jakarta.servlet.ServletContext;
@@ -323,9 +323,9 @@ public class AppSettings {
 }
 ~~~
 
-Đường dẫn truyền vào bắt đầu bằng / và được hiểu tương đối từ context root. getResourceAsStream() trả về null nếu không tìm thấy resource. Luôn đóng InputStream bằng try-with-resources để giải phóng tài nguyên.
+The supplied path starts with / and is interpreted relative to the context root. getResourceAsStream() returns null if the resource is not found. Always close the InputStream using try-with-resources to release resources.
 
-Properties.load(InputStream) đọc định dạng properties theo ISO-8859-1 với escape Unicode theo quy tắc Java properties truyền thống. Nếu file được lưu UTF-8 và có tiếng Việt, hãy dùng InputStreamReader với StandardCharsets.UTF_8:
+Properties.load(InputStream) reads the properties format in ISO-8859-1 with Unicode escapes per traditional Java properties rules. If the file is saved as UTF-8 and contains Vietnamese, use InputStreamReader with StandardCharsets.UTF_8:
 
 ~~~java
 import java.io.InputStreamReader;
@@ -343,7 +343,7 @@ try (var input = context.getResourceAsStream("/WEB-INF/messages.properties")) {
 
 ### 8.2. getResource
 
-Nếu cần URL của resource, dùng getResource():
+If you need a URL for the resource, use getResource():
 
 ~~~java
 var url = context.getResource("/WEB-INF/templates/email.html");
@@ -352,45 +352,45 @@ if (url == null) {
 }
 
 try (var input = url.openStream()) {
-    // Đọc nội dung template.
+    // Read template content.
 }
 ~~~
 
-URL trả về có thể là URL nội bộ do container cung cấp, không nhất thiết là file: URL. Không giả định rằng có thể gọi new File(url.toURI()) cho mọi deployment.
+The returned URL may be a container-provided internal URL, not necessarily a file: URL. Do not assume you can call new File(url.toURI()) for all deployments.
 
 ### 8.3. getResourcePaths
 
-getResourcePaths() trả về tập các đường dẫn con trực tiếp của một thư mục resource:
+getResourcePaths() returns the set of direct child paths of a resource directory:
 
 ~~~java
 Set<String> paths = context.getResourcePaths("/assets/");
 if (paths != null) {
     for (String path : paths) {
-        // Ghi nhận hoặc xử lý từng resource path.
+        // Record or process each resource path.
     }
 }
 ~~~
 
-Đường dẫn thư mục kết thúc bằng /. Kết quả có thể chứa đường dẫn file và thư mục con. Phương thức trả về null nếu path không trỏ tới một thư mục resource có thể liệt kê.
+The directory path ends with /. Results may contain both file paths and subdirectory paths. The method returns null if the path does not point to a listable resource directory.
 
-Không dùng kết quả này để tự động công khai toàn bộ file nếu thư mục có thể chứa nội dung nội bộ. Hãy kiểm tra quyền và chỉ trả những resource được phép.
+Do not use this result to automatically expose all files if the directory might contain internal content. Enforce permission checks and return only permitted resources.
 
 ### 8.4. getRealPath
 
-getRealPath() cố gắng chuyển virtual path thành đường dẫn filesystem:
+getRealPath() attempts to translate a virtual path into a filesystem path:
 
 ~~~java
 String realPath = context.getRealPath("/assets/logo.svg");
 if (realPath == null) {
-    // Container không thể cung cấp đường dẫn filesystem thật.
+    // Container cannot provide a real filesystem path.
 }
 ~~~
 
-Giá trị trả về có thể là null, chẳng hạn khi ứng dụng chạy từ WAR chưa giải nén hoặc container không cung cấp filesystem path. Không dùng getRealPath() làm cách duy nhất để đọc tài nguyên đóng gói. Dùng getResourceAsStream() hoặc getResource() nếu chỉ cần nội dung.
+The return value may be null, such as when the application runs from an unpacked-disabled WAR or the container does not expose a filesystem path. Do not use getRealPath() as the sole way to read packaged resources. Use getResourceAsStream() or getResource() if you only need the content.
 
-## 9. Tổ chức source code và tạo WAR
+## 9. Organizing Source Code and Creating a WAR
 
-Trong dự án Maven dùng cấu trúc web tiêu chuẩn:
+In a Maven project using the standard web layout:
 
 ~~~text
 shop-app/
@@ -411,7 +411,7 @@ shop-app/
                 └── views/order-detail.jsp
 ~~~
 
-Maven Web Application plugin đóng gói nội dung thành WAR. Ví dụ cấu hình packaging:
+The Maven Web Application plugin packages the contents into a WAR. Example packaging configuration:
 
 ~~~xml
 <project>
@@ -427,145 +427,145 @@ Maven Web Application plugin đóng gói nội dung thành WAR. Ví dụ cấu h
 </project>
 ~~~
 
-Khi build:
+When building:
 
 ~~~sh
 mvn clean package
 ~~~
 
-WAR thường được tạo tại:
+The WAR is typically generated at:
 
 ~~~text
 target/shop.war
 ~~~
 
-Các class từ src/main/java được biên dịch vào WEB-INF/classes; resource từ src/main/resources cũng được đưa vào classpath của ứng dụng. Dependency runtime được đóng gói trong WEB-INF/lib theo cấu hình Maven. Nội dung src/main/webapp được đặt ở document root của WAR.
+Classes from src/main/java are compiled into WEB-INF/classes; resources from src/main/resources are also placed on the application classpath. Runtime dependencies are packaged in WEB-INF/lib according to Maven configuration. The contents of src/main/webapp are placed at the WAR's document root.
 
-Đối chiếu cấu trúc WAR:
+Inspect the WAR structure:
 
 ~~~sh
 jar tf target/shop.war
 ~~~
 
-Kiểm tra rằng:
+Verify that:
 
-- index.html và assets/** nằm ở root của WAR.
-- WEB-INF/web.xml nằm đúng vị trí.
-- Class ứng dụng nằm dưới WEB-INF/classes.
-- Dependency runtime nằm dưới WEB-INF/lib.
-- Không có file secret, file backup hoặc cấu hình môi trường production ngoài ý muốn trong document root.
+- index.html and assets/** are at the root of the WAR.
+- WEB-INF/web.xml is in the right location.
+- Application classes are under WEB-INF/classes.
+- Runtime dependencies are under WEB-INF/lib.
+- No secret files, backup files, or unintended production environment configs are in the document root.
 
-## 10. URL mapping và context path
+## 10. URL Mapping and Context Path
 
-Tên WAR thường xác định context path khi Tomcat tự triển khai:
+The WAR filename usually determines the context path when Tomcat auto-deploys:
 
-| File triển khai | Context path thường dùng |
+| Deployment File | Common Context Path |
 |---|---|
 | shop.war | /shop |
 | ROOT.war | / |
 | admin.war | /admin |
 
-Đường dẫn tài nguyên công khai được tính từ context root. Với shop.war, file assets/app.css có URL /shop/assets/app.css. Với ROOT.war, cùng file đó có URL /assets/app.css.
+Public resource paths are calculated from the context root. With shop.war, assets/app.css has URL /shop/assets/app.css. With ROOT.war, the same file has URL /assets/app.css.
 
-Không hardcode context path trong CSS, JavaScript hoặc Java nếu có thể dùng context-aware URL. Với JSP, dùng pageContext.request.contextPath; với Servlet, dùng request.getContextPath().
+Do not hardcode the context path in CSS, JavaScript, or Java when context-aware URLs can be used. In JSP, use pageContext.request.contextPath; in Servlets, use request.getContextPath().
 
-Ví dụ trong Servlet:
+Example in a Servlet:
 
 ~~~java
 String contextPath = request.getContextPath();
 String logoUrl = contextPath + "/assets/images/logo.svg";
 ~~~
 
-Nếu ứng dụng được triển khai bằng Context descriptor với path tùy chỉnh, context path có thể không khớp tên WAR. Hãy kiểm tra deployment thực tế thay vì suy ra URL chỉ từ tên thư mục source.
+If the application is deployed using a Context descriptor with a custom path, the context path may not match the WAR filename. Check the actual deployment rather than inferring URLs solely from the source directory name.
 
-## 11. Bảo vệ tài nguyên và tránh lộ dữ liệu
+## 11. Protecting Resources and Preventing Data Exposure
 
-### 11.1. Chọn vị trí theo mức độ công khai
+### 11.1. Choosing Locations by Exposure Level
 
-| Loại dữ liệu | Vị trí phù hợp |
+| Data Type | Appropriate Location |
 |---|---|
-| CSS, JavaScript, logo, icon, ảnh công khai | Document root hoặc JAR META-INF/resources |
-| JSP dùng để render sau khi controller xử lý | WEB-INF/views |
-| Servlet class và resource trên classpath | WEB-INF/classes |
-| Dependency ứng dụng | WEB-INF/lib |
-| Cấu hình ứng dụng không được truy cập trực tiếp | WEB-INF |
-| Secret production, private key, token | Secret manager hoặc cấu hình bên ngoài WAR với quyền truy cập tối thiểu |
-| File người dùng upload | Thư mục lưu trữ riêng ngoài document root, qua endpoint có kiểm tra quyền |
+| CSS, JavaScript, logos, icons, public images | Document root or JAR META-INF/resources |
+| JSPs used to render after controller processing | WEB-INF/views |
+| Servlet classes and classpath resources | WEB-INF/classes |
+| Application dependencies | WEB-INF/lib |
+| Application configuration that must not be directly accessed | WEB-INF |
+| Production secrets, private keys, tokens | Secret manager or external configuration outside WAR with minimal permissions |
+| User-uploaded files | Dedicated storage directory outside document root, accessed via authorization-checked endpoint |
 
-### 11.2. Không để file upload trong public document root
+### 11.2. Do Not Store Uploaded Files in the Public Document Root
 
-Nếu ứng dụng lưu file do người dùng upload vào document root, file có thể được truy cập trực tiếp nếu biết URL. Điều này có thể gây thực thi nội dung chủ động, lưu trữ mã độc hoặc lộ dữ liệu giữa người dùng.
+If the application saves user-uploaded files into the document root, the files may be directly accessible if the URL is known. This can lead to active content execution, hosting of malicious files, or cross-user data leakage.
 
-Ưu tiên lưu file upload ngoài web root, dùng tên file do server sinh, kiểm tra loại nội dung và kích thước, rồi cung cấp endpoint tải file có xác thực và phân quyền. Nếu nghiệp vụ yêu cầu public file, tạo cơ chế công khai rõ ràng và chỉ đưa file đã được kiểm tra vào vùng public.
+Prefer storing uploaded files outside the web root, using server-generated filenames, validating content type and size, and providing a download endpoint with authentication and authorization. If business requirements demand public files, create an explicit publishing mechanism and move only verified files into the public area.
 
-### 11.3. Không bật DefaultServlet ghi file
+### 11.3. Do Not Enable File Writing on DefaultServlet
 
-Tomcat DefaultServlet mặc định chỉ đọc tài nguyên. Tham số readonly=false có thể cho phép client sửa, xóa hoặc tải file lên server qua các phương thức được hỗ trợ. Không bật tùy chọn này nếu không có yêu cầu WebDAV/ghi file đã được thiết kế và bảo vệ bằng xác thực, phân quyền.
+Tomcat's DefaultServlet is read-only by default. The readonly=false parameter can allow clients to modify, delete, or upload files to the server via supported methods. Do not enable this option unless there is a WebDAV/file-writing requirement properly designed and protected with authentication and authorization.
 
-### 11.4. Không dùng symlink để mở rộng public root thiếu kiểm soát
+### 11.4. Do Not Use Symlinks to Expand the Public Root Without Control
 
-Tomcat có cấu hình resource cho phép liên kết tới thư mục bên ngoài web application. Nếu cho phép symlink hoặc cấu hình external resource set thiếu kiểm soát, file ngoài document root có thể bị cung cấp như tài nguyên web. Đặc biệt trên filesystem không phân biệt chữ hoa/chữ thường, cấu hình allowLinking có thể gây rủi ro lộ nội dung JSP/source.
+Tomcat has resource configurations allowing links to directories outside the web application. If symlinks or external resource sets are enabled without control, files outside the document root can be served as web resources. Especially on case-insensitive filesystems, allowLinking configuration can risk exposing JSP/source contents.
 
-Chỉ cấu hình PreResources, PostResources hoặc symlink khi có nhu cầu cụ thể, xác định rõ thư mục được phép, quyền filesystem và loại file có thể truy cập. Không ánh xạ thư mục chứa cấu hình Tomcat, log, backup hoặc secret vào public resource root.
+Only configure PreResources, PostResources, or symlinks when there is a specific need, clearly specifying allowed directories, filesystem permissions, and accessible file types. Never map directories containing Tomcat configuration, logs, backups, or secrets into the public resource root.
 
-### 11.5. WEB-INF không thay thế authorization
+### 11.5. WEB-INF Does Not Replace Authorization
 
-WEB-INF bảo vệ file khỏi request trực tiếp, nhưng không thay thế xác thực và phân quyền cho dữ liệu nghiệp vụ. Nếu Servlet đọc file theo ID do người dùng gửi mà không kiểm tra quyền sở hữu, người dùng vẫn có thể lấy dữ liệu của người khác dù file nằm ngoài document root.
+WEB-INF protects files from direct requests, but it does not replace authentication and authorization for business data. If a Servlet reads a file by a user-supplied ID without checking ownership, users can still retrieve other people's data even though the file resides outside the document root.
 
-Luôn kiểm tra authorization ở endpoint đọc dữ liệu. Không tin rằng một tài nguyên an toàn chỉ vì nó không có URL trực tiếp.
+Always enforce authorization on data-reading endpoints. Never assume a resource is secure merely because it lacks a direct URL.
 
-## 12. Các lỗi thường gặp
+## 12. Common Errors
 
-| Triệu chứng | Nguyên nhân có thể có | Hướng kiểm tra |
+| Symptom | Possible Cause | Investigation Approach |
 |---|---|---|
-| CSS hoặc JavaScript trả về 404 | Sai context path, sai vị trí trong WAR hoặc Servlet mapping chiếm URL | Kiểm tra WAR, request URL, context path và servlet-mapping |
-| File có trong WEB-INF nhưng URL trả 404 | Container chặn truy cập trực tiếp theo Servlet Specification | Dùng ServletContext hoặc RequestDispatcher khi ứng dụng cần truy cập nội bộ |
-| JSP dưới WEB-INF không hiển thị | Trình duyệt đang request trực tiếp hoặc ứng dụng dùng redirect | Dùng RequestDispatcher.forward từ Servlet/controller |
-| getResourceAsStream trả null | Sai virtual path, thiếu dấu / đầu tiên hoặc resource không nằm trong web application | Kiểm tra path trong WAR và cách gọi API |
-| getRealPath trả null | WAR chưa giải nén hoặc container không cung cấp filesystem path | Dùng getResource/getResourceAsStream |
-| File nằm trong JAR nhưng URL không truy cập được | JAR không nằm trong WEB-INF/lib hoặc resource không ở META-INF/resources | Kiểm tra cấu trúc JAR và vị trí đóng gói |
-| Tài nguyên cùng tên trong hai JAR cho kết quả khó đoán | Thứ tự tìm giữa các JAR không được bảo đảm | Dùng namespace/path riêng cho từng thư viện |
-| Chạy trên Windows được nhưng Linux 404 | Khác biệt chữ hoa/chữ thường của tên file/path | So khớp chính xác tên file trong WAR và URL |
-| Trang JSP bị tải như file hoặc lộ nội dung | Mapping JSP Servlet sai hoặc cấu hình container bị thay đổi | Kiểm tra mapping *.jsp, DefaultServlet và cấu hình deployment |
-| Người dùng tải được file không mong muốn | File nhạy cảm nằm trong document root hoặc custom endpoint thiếu kiểm tra | Di chuyển file, rà soát mapping và authorization |
-| WAR chạy từ thư mục nhưng lỗi khi chạy WAR đóng gói | Code phụ thuộc filesystem path hoặc getRealPath | Chuyển sang ServletContext resource API |
+| CSS or JavaScript returns 404 | Wrong context path, wrong position in WAR, or Servlet mapping shadows URL | Check WAR, request URL, context path, and servlet-mapping |
+| File exists in WEB-INF but URL returns 404 | Container blocks direct access per Servlet Specification | Use ServletContext or RequestDispatcher when internal access is needed |
+| JSP under WEB-INF does not display | Browser is requesting directly or application uses redirect | Use RequestDispatcher.forward from Servlet/controller |
+| getResourceAsStream returns null | Wrong virtual path, missing leading /, or resource not in web app | Check path inside WAR and API call |
+| getRealPath returns null | WAR not unpacked or container does not provide filesystem path | Use getResource/getResourceAsStream |
+| File inside JAR cannot be accessed by URL | JAR not in WEB-INF/lib or resource not in META-INF/resources | Check JAR structure and packaging location |
+| Same-named resource in two JARs yields unpredictable result | Lookup order among JARs is not guaranteed | Use distinct namespace/path per library |
+| Works on Windows but 404 on Linux | Case sensitivity mismatch in filename/path | Match exact filename casing in WAR and URL |
+| JSP page downloads as file or exposes source | Wrong JSP Servlet mapping or altered container configuration | Check *.jsp mapping, DefaultServlet, and deployment config |
+| Users can download unintended files | Sensitive file in document root or custom endpoint lacks validation | Move file, audit mappings and authorization |
+| WAR works from directory but fails when packed | Code relies on filesystem path or getRealPath | Switch to ServletContext resource API |
 
-## 13. Quy trình kiểm tra một WAR trước khi triển khai
+## 13. Pre-Deployment WAR Inspection Workflow
 
-1. Mở danh sách file trong WAR và xác định document root.
-2. Kiểm tra file HTML/CSS/JS/ảnh nằm ở đúng vị trí public.
-3. Kiểm tra WEB-INF/web.xml, class trong WEB-INF/classes và dependency trong WEB-INF/lib.
-4. Kiểm tra JSP nội bộ có nằm dưới WEB-INF nếu không cần truy cập trực tiếp.
-5. Kiểm tra JAR có tài nguyên giao diện thì đặt chúng dưới META-INF/resources.
-6. Tìm các file không nên công khai như .env, private key, backup, log, dump, file cấu hình production và source map chứa thông tin nội bộ.
-7. Kiểm tra Servlet mapping để tránh API chiếm đường dẫn của static resource.
-8. Xác minh directory listing bị tắt và DefaultServlet ở chế độ chỉ đọc.
-9. Kiểm tra context path và các URL được render trong JSP/HTML.
-10. Chạy thử request tới public resource, WEB-INF và endpoint nội bộ; xác nhận response đúng với chính sách.
+1. Open the file listing in the WAR and identify the document root.
+2. Check that HTML/CSS/JS/image files are in the proper public locations.
+3. Check WEB-INF/web.xml, classes in WEB-INF/classes, and dependencies in WEB-INF/lib.
+4. Verify internal JSPs are under WEB-INF if direct access is not required.
+5. Check that JARs with UI resources place them under META-INF/resources.
+6. Search for files that should not be public such as .env, private keys, backups, logs, dumps, production config files, and source maps containing internal info.
+7. Inspect Servlet mappings to avoid APIs shadowing static resource paths.
+8. Verify directory listing is disabled and DefaultServlet is in read-only mode.
+9. Check context path and URLs rendered in JSP/HTML.
+10. Test requests to public resources, WEB-INF, and internal endpoints; confirm responses match policy.
 
-## 14. Ví dụ kiểm thử sau triển khai
+## 14. Post-Deployment Testing Example
 
-Giả sử ứng dụng shop.war được triển khai với context path /shop.
+Suppose the shop.war application is deployed with context path /shop.
 
-Kiểm tra tài nguyên công khai:
+Check public resources:
 
 ~~~sh
 curl -I http://localhost:8080/shop/assets/css/app.css
 curl -I http://localhost:8080/shop/assets/images/logo.svg
 ~~~
 
-Kết quả mong đợi là response thành công cùng Content-Type phù hợp, ví dụ text/css hoặc image/svg+xml.
+The expected result is a successful response with the appropriate Content-Type, such as text/css or image/svg+xml.
 
-Kiểm tra WEB-INF:
+Check WEB-INF:
 
 ~~~sh
 curl -i http://localhost:8080/shop/WEB-INF/web.xml
 curl -i http://localhost:8080/shop/WEB-INF/classes/application.properties
 ~~~
 
-Kết quả mong đợi là client không nhận được nội dung của các file nội bộ; Tomcat thường trả 404 cho các request này.
+The expected result is that the client does not receive the contents of internal files; Tomcat typically returns 404 for these requests.
 
-Kiểm tra JSP nội bộ bằng endpoint điều khiển:
+Check internal JSP via a controller endpoint:
 
 ~~~java
 request.setAttribute("message", "Order loaded");
@@ -573,17 +573,17 @@ request.getRequestDispatcher("/WEB-INF/views/order-detail.jsp")
        .forward(request, response);
 ~~~
 
-Kiểm tra rằng trang được render thông qua controller và không thể truy cập JSP trực tiếp từ trình duyệt.
+Verify that the page renders through the controller and cannot be accessed directly as a JSP from the browser.
 
-## 15. Kết luận
+## 15. Conclusion
 
-Document root là vùng tài nguyên web có thể được công bố qua HTTP. DefaultServlet thường phục vụ file tĩnh từ vùng này, còn WEB-INF chứa deployment descriptor, class, dependency và view nội bộ. Servlet container chặn request trực tiếp tới WEB-INF, nhưng code của ứng dụng vẫn có thể đọc resource bằng ServletContext hoặc chuyển tiếp nội bộ tới JSP.
+The document root is the web resource area that can be exposed over HTTP. DefaultServlet typically serves static files from this area, while WEB-INF holds deployment descriptors, classes, dependencies, and internal views. The Servlet container blocks direct requests to WEB-INF, yet application code can still read resources using ServletContext or forward internally to JSPs.
 
-JAR trong WEB-INF/lib có thể cung cấp public web resource qua META-INF/resources. Khi đọc tài nguyên, nên dùng ServletContext.getResource(), getResourceAsStream() hoặc getResourcePaths() để không phụ thuộc WAR đã giải nén hay chưa. getRealPath() có thể trả null.
+JARs in WEB-INF/lib can provide public web resources via META-INF/resources. When reading resources, use ServletContext.getResource(), getResourceAsStream(), or getResourcePaths() to remain independent of whether the WAR is unpacked. getRealPath() can return null.
 
-Đóng gói đúng vị trí giúp ứng dụng phục vụ giao diện ổn định và hạn chế lộ nội dung nội bộ. Hãy để file public trong document root, giữ JSP và cấu hình nội bộ dưới WEB-INF, quản lý secret bên ngoài WAR, đồng thời kiểm tra mapping, DefaultServlet và quyền truy cập trước khi triển khai production.
+Packaging in the right locations keeps UI asset serving stable and limits internal content leakage. Keep public files in the document root, keep JSPs and internal configs under WEB-INF, manage secrets outside the WAR, and verify mappings, DefaultServlet, and permissions before production deployment.
 
-## 16. Tài liệu tham khảo chính thức
+## 16. Official References
 
 - Apache Tomcat 10.1 - Application Developer's Guide: Source Organization: https://tomcat.apache.org/tomcat-10.1-doc/appdev/source.html
 - Apache Tomcat 10.1 - Application Developer's Guide: Deployment: https://tomcat.apache.org/tomcat-10.1-doc/appdev/deployment.html

@@ -1,14 +1,14 @@
-# Tạo property điều kiện bằng condition trong Apache Ant
+# Creating Conditional Properties with `condition` in Apache Ant
 
-Trong Apache Ant, nhiều quyết định của quy trình build phụ thuộc vào trạng thái môi trường hoặc sự tồn tại của tài nguyên: có file cấu hình hay chưa, phiên bản đang build có phải bản production không, thư viện tùy chọn có sẵn không, file đích đã mới hơn file nguồn chưa. Task **condition** cho phép kiểm tra những điều kiện như vậy và tạo một property biểu thị kết quả.
+In Apache Ant, many build process decisions depend on the environment state or the existence of resources: whether a configuration file exists, whether the version being built is a production build, whether an optional library is available, or whether a target file is already newer than a source file. The **condition** task lets you check such conditions and create a property representing the result.
 
-Property được tạo có thể được dùng trong các task tiếp theo hoặc làm điều kiện cho target thông qua thuộc tính if và unless. Nhờ đó, build file có thể mô tả các nhánh xử lý rõ ràng mà không phải viết script riêng cho từng trường hợp.
+The created property can be used in subsequent tasks or as a condition for a target via the `if` and `unless` attributes. As a result, a build file can describe clear processing branches without writing a separate script for every case.
 
-## 1. condition là gì?
+## 1. What is `condition`?
 
-Task condition đánh giá một biểu thức điều kiện lồng bên trong nó. Nếu biểu thức đúng, Ant đặt property được chỉ định. Nếu biểu thức sai, property thường không được đặt, trừ khi bạn khai báo giá trị else.
+The `condition` task evaluates a conditional expression nested inside it. If the expression is true, Ant sets the specified property. If the expression is false, the property is usually not set, unless you declare an `else` value.
 
-Ví dụ kiểm tra môi trường:
+Example of checking the environment:
 
 ~~~xml
 <target name="detect-environment">
@@ -18,9 +18,9 @@ Ví dụ kiểm tra môi trường:
 </target>
 ~~~
 
-Nếu property environment có giá trị production, task condition đặt property is.production. Nếu giá trị khác, is.production không được tạo bởi task này.
+If the `environment` property has the value `production`, the `condition` task sets the `is.production` property. If the value is different, `is.production` is not created by this task.
 
-Sau đó, target có thể sử dụng property:
+Then, a target can use the property:
 
 ~~~xml
 <target name="deploy-production" if="is.production">
@@ -28,34 +28,34 @@ Sau đó, target có thể sử dụng property:
 </target>
 ~~~
 
-Đây là cách kết hợp hai cơ chế:
+This combines two mechanisms:
 
-- **condition** đánh giá một điều kiện và tạo property.
-- **if/unless** trên target kiểm tra sự tồn tại của property để quyết định target có được thực thi hay không.
+- **condition** evaluates a condition and creates a property.
+- **if/unless** on a target checks whether the property exists to decide whether the target is executed.
 
-Điểm cần nhớ: condition không phải là một target và cũng không phải một property có thể thay đổi liên tục. Nó là task đánh giá điều kiện tại thời điểm được thực thi.
+Point to remember: `condition` is not a target, nor is it a property that can continuously change. It is a task that evaluates a condition at the time it is executed.
 
-## 2. Cú pháp cơ bản của task condition
+## 2. Basic Syntax of the `condition` Task
 
-Cấu trúc tổng quát:
+General structure:
 
 ~~~xml
 <condition property="property.name"
            value="true-value"
            else="false-value">
-    <!-- Một condition type -->
+    <!-- A condition type -->
 </condition>
 ~~~
 
-Các thuộc tính chính:
+Main attributes:
 
-| Thuộc tính | Ý nghĩa |
+| Attribute | Meaning |
 |---|---|
-| property | Tên property nhận kết quả điều kiện. |
-| value | Giá trị chuỗi được đặt khi điều kiện đúng. Nếu bỏ qua, giá trị mặc định là true. |
-| else | Giá trị chuỗi được đặt khi điều kiện sai. Nếu bỏ qua, property không được đặt khi điều kiện sai. |
+| property | Name of the property that receives the condition result. |
+| value | String value set when the condition is true. If omitted, the default value is `true`. |
+| else | String value set when the condition is false. If omitted, the property is not set when the condition is false. |
 
-Một ví dụ đơn giản:
+A simple example:
 
 ~~~xml
 <target name="check-config">
@@ -65,9 +65,9 @@ Một ví dụ đơn giản:
 </target>
 ~~~
 
-Nếu file config/app.properties tồn tại, property config.exists được đặt thành chuỗi true. Nếu file không tồn tại, property đó không được đặt.
+If the file `config/app.properties` exists, the `config.exists` property is set to the string `true`. If the file does not exist, that property is not set.
 
-Bạn cũng có thể chỉ định giá trị khác:
+You can also specify different values:
 
 ~~~xml
 <target name="check-config">
@@ -80,13 +80,13 @@ Bạn cũng có thể chỉ định giá trị khác:
 </target>
 ~~~
 
-Khi điều kiện đúng, config.status nhận found. Khi điều kiện sai, nó nhận missing.
+When the condition is true, `config.status` receives `found`. When the condition is false, it receives `missing`.
 
-### 2.1. Điều kiện đúng và điều kiện sai
+### 2.1. True Conditions and False Conditions
 
-Có hai cách thường dùng để xử lý kết quả.
+There are two common ways to handle the result.
 
-**Chỉ đặt property khi điều kiện đúng**
+**Only set the property when the condition is true**
 
 ~~~xml
 <condition property="has.database.config">
@@ -94,10 +94,10 @@ Có hai cách thường dùng để xử lý kết quả.
 </condition>
 ~~~
 
-- File tồn tại: property has.database.config được đặt.
-- File không tồn tại: property chưa được đặt.
+- File exists: the `has.database.config` property is set.
+- File does not exist: the property is not set.
 
-**Đặt giá trị cho cả hai trường hợp**
+**Set values for both cases**
 
 ~~~xml
 <condition property="has.database.config"
@@ -107,14 +107,14 @@ Có hai cách thường dùng để xử lý kết quả.
 </condition>
 ~~~
 
-- File tồn tại: property có giá trị chuỗi true.
-- File không tồn tại: property có giá trị chuỗi false.
+- File exists: the property has the string value `true`.
+- File does not exist: the property has the string value `false`.
 
-Hai cách này có ý nghĩa khác nhau khi kết hợp với target if/unless. Phần tiếp theo sẽ giải thích chi tiết.
+These two approaches have different meanings when combined with target `if`/`unless`. The next section explains this in detail.
 
-### 2.2. condition phải nằm trong một target
+### 2.2. `condition` Must Be Inside a Target
 
-condition là một task, vì vậy thông thường nó được đặt bên trong target:
+`condition` is a task, so it is normally placed inside a target:
 
 ~~~xml
 <target name="detect-options">
@@ -128,21 +128,21 @@ condition là một task, vì vậy thông thường nó được đặt bên tr
 </target>
 ~~~
 
-Khi gọi target build-feature, Ant thực hiện dependency detect-options trước. Sau đó, target build-feature được kiểm tra điều kiện if và chỉ chạy phần thân khi property feature.enabled đã được đặt.
+When invoking the `build-feature` target, Ant executes the `detect-options` dependency first. Then, the `build-feature` target is checked against its `if` condition and only runs its body when the `feature.enabled` property has been set.
 
-Cách tổ chức này giúp tách bước phát hiện trạng thái khỏi bước thực hiện công việc dựa trên trạng thái đó.
+This organization separates the state-detection step from the step that performs work based on that state.
 
-## 3. Phân biệt condition với if và unless
+## 3. Distinguishing `condition` from `if` and `unless`
 
-Ant có hai lớp điều khiển điều kiện thường gặp:
+Ant has two common layers of conditional control:
 
-| Cơ chế | Cách hoạt động |
+| Mechanism | How it works |
 |---|---|
-| Task condition | Đánh giá một điều kiện thực sự, rồi đặt property theo kết quả. |
-| Thuộc tính if của target | Chạy target khi property có tên được chỉ định đã tồn tại. |
-| Thuộc tính unless của target | Chạy target khi property có tên được chỉ định chưa tồn tại. |
+| `condition` task | Evaluates an actual condition, then sets a property according to the result. |
+| Target `if` attribute | Runs the target when the property with the specified name already exists. |
+| Target `unless` attribute | Runs the target when the property with the specified name does not exist yet. |
 
-Ví dụ:
+Example:
 
 ~~~xml
 <target name="detect">
@@ -160,23 +160,23 @@ Ví dụ:
 </target>
 ~~~
 
-Nếu file build/app.jar tồn tại:
+If the file `build/app.jar` exists:
 
-- condition đặt release.ready.
-- Target publish đủ điều kiện chạy.
-- Target explain-missing bị bỏ qua.
+- `condition` sets `release.ready`.
+- The `publish` target is eligible to run.
+- The `explain-missing` target is skipped.
 
-Nếu file không tồn tại:
+If the file does not exist:
 
-- condition không đặt release.ready.
-- Target publish bị bỏ qua.
-- Target explain-missing đủ điều kiện chạy.
+- `condition` does not set `release.ready`.
+- The `publish` target is skipped.
+- The `explain-missing` target is eligible to run.
 
-### 3.1. if/unless không kiểm tra nội dung true/false
+### 3.1. `if`/`unless` Do Not Check `true`/`false` Content
 
-Đây là nhầm lẫn rất phổ biến. Thuộc tính if và unless của target kiểm tra **property có tồn tại hay không**, không kiểm tra giá trị của property có phải chuỗi true hay false.
+This is a very common misconception. A target's `if` and `unless` attributes check **whether the property exists**, not whether the property's value is the string `true` or `false`.
 
-Ví dụ:
+Example:
 
 ~~~xml
 <target name="show-feature" if="feature.enabled">
@@ -184,17 +184,17 @@ Ví dụ:
 </target>
 ~~~
 
-Nếu property feature.enabled được đặt thành chuỗi false:
+If the `feature.enabled` property is set to the string `false`:
 
 ~~~bash
 ant -Dfeature.enabled=false show-feature
 ~~~
 
-target show-feature vẫn đủ điều kiện chạy, vì property tồn tại.
+The `show-feature` target is still eligible to run, because the property exists.
 
-Do đó, nếu condition sử dụng else="false", property luôn được đặt ở cả hai nhánh. Target if="feature.enabled" sẽ chạy ngay cả khi giá trị là false.
+Therefore, if `condition` uses `else="false"`, the property is always set in both branches. A target with `if="feature.enabled"` will run even when the value is `false`.
 
-Ví dụ:
+Example:
 
 ~~~xml
 <condition property="feature.enabled"
@@ -204,7 +204,7 @@ Ví dụ:
 </condition>
 ~~~
 
-Với cấu hình này, không nên dùng trực tiếp if="feature.enabled" để biểu thị kiểm tra boolean. Hãy dùng một condition type như istrue để đánh giá nội dung giá trị:
+With this configuration, you should not use `if="feature.enabled"` directly to represent a boolean check. Use a condition type like `istrue` to evaluate the value's content:
 
 ~~~xml
 <condition property="run-feature">
@@ -216,19 +216,19 @@ Với cấu hình này, không nên dùng trực tiếp if="feature.enabled" đ�
 </target>
 ~~~
 
-Trong trường hợp property feature.enabled là chuỗi true, run-feature được đặt. Nếu giá trị là false, run-feature không được đặt.
+In the case where the `feature.enabled` property is the string `true`, `run-feature` is set. If the value is `false`, `run-feature` is not set.
 
-### 3.2. Khi nào dùng isset, istrue và isfalse?
+### 3.2. When to Use `isset`, `istrue`, and `isfalse`?
 
-Ba condition type này kiểm tra ba ý nghĩa khác nhau:
+These three condition types check three different meanings:
 
-| Condition | Kiểm tra |
+| Condition | Checks |
 |---|---|
-| isset | Property có tồn tại hay không. |
-| istrue | Giá trị được cung cấp có biểu thị true hay không. |
-| isfalse | Giá trị được cung cấp có biểu thị false hay không. |
+| isset | Whether the property exists. |
+| istrue | Whether the provided value represents `true`. |
+| isfalse | Whether the provided value represents `false`. |
 
-Ví dụ:
+Example:
 
 ~~~xml
 <target name="check-flags">
@@ -246,15 +246,15 @@ Ví dụ:
 </target>
 ~~~
 
-Nếu feature.enabled không tồn tại, isset trả về false. istrue và isfalse dùng để diễn giải giá trị boolean được cung cấp; chúng không thay thế việc kiểm tra property có được khai báo hay chưa.
+If `feature.enabled` does not exist, `isset` returns `false`. `istrue` and `isfalse` are used to interpret the provided boolean value; they do not replace checking whether the property has been declared.
 
-Khi cần phân biệt rõ ba trạng thái: chưa cấu hình, bật và tắt, hãy kiểm tra sự tồn tại trước rồi mới diễn giải giá trị.
+When you need to clearly distinguish three states—unconfigured, enabled, and disabled—check existence first and then interpret the value.
 
-### 3.3. Dependency vẫn chạy khi target bị bỏ qua
+### 3.3. Dependencies Still Run When a Target Is Skipped
 
-Thuộc tính if/unless quyết định phần thân của target có được thực thi hay không. Các dependency của target được xử lý trước khi Ant đánh giá và thực hiện phần thân target đó.
+The `if`/`unless` attributes decide whether the body of the target is executed. The target's dependencies are processed before Ant evaluates and executes that target's body.
 
-Ví dụ:
+Example:
 
 ~~~xml
 <target name="prepare">
@@ -266,19 +266,19 @@ Ví dụ:
 </target>
 ~~~
 
-Nếu is.production chưa được đặt, phần thân deploy bị bỏ qua, nhưng target prepare vẫn chạy vì nó là dependency.
+If `is.production` is not set, the `deploy` body is skipped, but the `prepare` target still runs because it is a dependency.
 
-Điều này quan trọng khi thiết kế build: không nên đặt một thao tác tốn thời gian hoặc có tác động không cần thiết vào dependency của target có điều kiện nếu bạn muốn tránh thao tác đó khi điều kiện sai.
+This is important when designing a build: avoid placing a time-consuming operation or one with unnecessary side effects into a conditional target's dependency if you want to avoid that operation when the condition is false.
 
-## 4. Các condition type thường dùng
+## 4. Commonly Used Condition Types
 
-Task condition không tự định nghĩa cách kiểm tra từng loại dữ liệu. Công việc cụ thể được mô tả bằng các condition type lồng bên trong.
+The `condition` task does not define how to check each data type itself. The specific check is described by nested condition types inside it.
 
-### 4.1. available: kiểm tra file, thư mục hoặc class
+### 4.1. `available`: Checking Files, Directories, or Classes
 
-available kiểm tra xem một tài nguyên có sẵn hay không.
+`available` checks whether a resource is available.
 
-Kiểm tra file:
+Checking a file:
 
 ~~~xml
 <condition property="config.found">
@@ -286,7 +286,7 @@ Kiểm tra file:
 </condition>
 ~~~
 
-Kiểm tra thư mục:
+Checking a directory:
 
 ~~~xml
 <condition property="output.dir.exists">
@@ -294,7 +294,7 @@ Kiểm tra thư mục:
 </condition>
 ~~~
 
-Có thể kiểm tra một class có thể được tìm thấy qua classpath:
+You can check whether a class can be found via a classpath:
 
 ~~~xml
 <condition property="logging.available">
@@ -304,20 +304,20 @@ Có thể kiểm tra một class có thể được tìm thấy qua classpath:
 </condition>
 ~~~
 
-Một số thuộc tính thường gặp của available:
+Some common attributes of `available`:
 
-- file: đường dẫn file hoặc thư mục cần kiểm tra.
-- type: giới hạn loại tài nguyên, thường là file hoặc dir.
-- classname: tên lớp Java cần tìm.
-- resource: tên resource cần tìm.
-- filepath hoặc classpath: đường dẫn tìm kiếm phù hợp với loại tài nguyên.
-- classpathref: tham chiếu đến path đã khai báo bằng id.
+- `file`: path of the file or directory to check.
+- `type`: restricts the resource type, usually `file` or `dir`.
+- `classname`: name of the Java class to look up.
+- `resource`: name of the resource to look up.
+- `filepath` or `classpath`: search path matching the resource type.
+- `classpathref`: reference to a path declared with an `id`.
 
-available cũng có thể xuất hiện như một task độc lập để đặt property. Khi nằm trong condition, nó đóng vai trò condition type và cung cấp kết quả true/false cho task condition bên ngoài.
+`available` can also appear as a standalone task to set a property. When inside `condition`, it acts as a condition type and supplies a `true`/`false` result to the outer `condition` task.
 
-### 4.2. equals: so sánh hai giá trị
+### 4.2. `equals`: Comparing Two Values
 
-equals so sánh hai giá trị:
+`equals` compares two values:
 
 ~~~xml
 <target name="detect-environment">
@@ -327,9 +327,9 @@ equals so sánh hai giá trị:
 </target>
 ~~~
 
-Nếu environment bằng production, property is.production được đặt.
+If `environment` equals `production`, the `is.production` property is set.
 
-Có thể bỏ qua khác biệt chữ hoa/chữ thường:
+Case differences can be ignored:
 
 ~~~xml
 <condition property="is.production">
@@ -340,7 +340,7 @@ Có thể bỏ qua khác biệt chữ hoa/chữ thường:
 </condition>
 ~~~
 
-Có thể loại bỏ khoảng trắng ở đầu và cuối trước khi so sánh bằng trim:
+Leading and trailing whitespace can be removed before comparing using `trim`:
 
 ~~~xml
 <condition property="is.staging">
@@ -352,11 +352,11 @@ Có thể loại bỏ khoảng trắng ở đầu và cuối trước khi so sá
 </condition>
 ~~~
 
-equals hữu ích khi build cần rẽ nhánh theo profile, tên môi trường, phiên bản hoặc giá trị cấu hình.
+`equals` is useful when the build needs to branch by profile, environment name, version, or configuration value.
 
-### 4.3. contains: kiểm tra chuỗi con
+### 4.3. `contains`: Checking Substrings
 
-contains kiểm tra một chuỗi có chứa chuỗi con hay không.
+`contains` checks whether a string contains a substring.
 
 ~~~xml
 <condition property="is.snapshot">
@@ -366,9 +366,9 @@ contains kiểm tra một chuỗi có chứa chuỗi con hay không.
 </condition>
 ~~~
 
-Nếu app.version là 2.5.0-SNAPSHOT, property is.snapshot được đặt.
+If `app.version` is `2.5.0-SNAPSHOT`, the `is.snapshot` property is set.
 
-Có thể dùng thuộc tính casesensitive để điều khiển việc phân biệt chữ hoa và chữ thường:
+You can use the `casesensitive` attribute to control case sensitivity:
 
 ~~~xml
 <condition property="has.release-label">
@@ -379,13 +379,13 @@ Có thể dùng thuộc tính casesensitive để điều khiển việc phân b
 </condition>
 ~~~
 
-contains phù hợp với những kiểm tra đơn giản. Nếu cần so khớp theo mẫu phức tạp, hãy dùng condition type dành cho biểu thức chính quy nếu môi trường Ant đã có bộ hỗ trợ tương ứng.
+`contains` is suitable for simple checks. If you need complex pattern matching, use a condition type for regular expressions if your Ant environment has the corresponding support.
 
-### 4.4. os: kiểm tra hệ điều hành
+### 4.4. `os`: Checking the Operating System
 
-os kiểm tra thông tin hệ điều hành đang chạy Ant. Nó hữu ích khi cần chọn script, đường dẫn hoặc tùy chọn theo nền tảng.
+`os` checks information about the operating system running Ant. It is useful when you need to choose scripts, paths, or options by platform.
 
-Ví dụ:
+Example:
 
 ~~~xml
 <target name="detect-platform">
@@ -399,16 +399,16 @@ Ví dụ:
 </target>
 ~~~
 
-Một số thuộc tính có thể dùng với os:
+Some attributes that can be used with `os`:
 
-| Thuộc tính | Ý nghĩa |
+| Attribute | Meaning |
 |---|---|
-| family | Nhóm hệ điều hành, ví dụ windows hoặc unix. |
-| name | Tên hệ điều hành theo thông tin runtime. |
-| arch | Kiến trúc máy, ví dụ x86_64. |
-| version | Phiên bản hệ điều hành. |
+| family | Operating system family, such as `windows` or `unix`. |
+| name | Operating system name according to runtime information. |
+| arch | Machine architecture, such as `x86_64`. |
+| version | Operating system version. |
 
-Có thể kiểm tra cụ thể hơn:
+You can check more specifically:
 
 ~~~xml
 <condition property="is.windows.64bit">
@@ -419,11 +419,11 @@ Có thể kiểm tra cụ thể hơn:
 </condition>
 ~~~
 
-Tên kiến trúc thực tế phụ thuộc JVM và hệ điều hành; trước khi dựa vào một giá trị cụ thể, hãy kiểm tra thông tin runtime của môi trường build.
+The actual architecture name depends on the JVM and operating system; before relying on a specific value, check the runtime information of the build environment.
 
-### 4.5. uptodate: kiểm tra file đích đã mới hơn file nguồn
+### 4.5. `uptodate`: Checking Whether a Target File Is Newer Than a Source File
 
-uptodate kiểm tra trạng thái thời gian cập nhật giữa file nguồn và file đích.
+`uptodate` checks the modification timestamp status between a source file and a target file.
 
 ~~~xml
 <condition property="report.is.current">
@@ -433,9 +433,9 @@ uptodate kiểm tra trạng thái thời gian cập nhật giữa file nguồn v
 </condition>
 ~~~
 
-Nếu file đích tồn tại và không cũ hơn file nguồn theo quy tắc so sánh timestamp của Ant, điều kiện đúng. Nếu file đích chưa có hoặc cần được tạo lại, điều kiện sai.
+If the target file exists and is not older than the source file according to Ant's timestamp comparison rules, the condition is true. If the target file does not exist yet or needs to be regenerated, the condition is false.
 
-Có thể dùng property để quyết định có cần tạo lại kết quả:
+You can use a property to decide whether the output needs to be regenerated:
 
 ~~~xml
 <target name="check-report">
@@ -453,17 +453,17 @@ Có thể dùng property để quyết định có cần tạo lại kết quả
 </target>
 ~~~
 
-Trong build thực tế, task tạo báo cáo sẽ thay echo. Cách kiểm tra này phù hợp với các bước tạo artifact từ nguồn, nhưng cần hiểu rằng timestamp không phải lúc nào cũng phản ánh đầy đủ nội dung file. Nếu file bị thay đổi mà timestamp không được cập nhật đúng, kết quả kiểm tra có thể không phản ánh nội dung thực.
+In a real build, a report-generating task would replace `echo`. This check suits steps that generate artifacts from sources, though keep in mind that timestamps do not always fully reflect file content. If a file is modified without its timestamp being updated properly, the check result might not reflect the actual content.
 
-## 5. Kết hợp điều kiện bằng and, or và not
+## 5. Combining Conditions with `and`, `or`, and `not`
 
-Các condition type logic cho phép kết hợp nhiều điều kiện nhỏ thành một điều kiện tổng hợp.
+Logical condition types let you combine multiple smaller conditions into one composite condition.
 
-### 5.1. and: tất cả điều kiện phải đúng
+### 5.1. `and`: All Conditions Must Be True
 
-and trả về true khi mọi condition con đều đúng.
+`and` returns `true` when every child condition is true.
 
-Ví dụ chỉ cho phép publish khi môi trường là production và artifact đã tồn tại:
+Example allowing publishing only when the environment is `production` and the artifact already exists:
 
 ~~~xml
 <target name="detect-publish-ready">
@@ -476,22 +476,22 @@ Ví dụ chỉ cho phép publish khi môi trường là production và artifact 
 </target>
 ~~~
 
-Kết quả:
+Result:
 
-| environment | File JAR tồn tại | publish.ready |
+| environment | JAR file exists | publish.ready |
 |---|---|---|
-| production | Có | Được đặt |
-| production | Không | Không được đặt |
-| staging | Có | Không được đặt |
-| staging | Không | Không được đặt |
+| production | Yes | Set |
+| production | No | Not set |
+| staging | Yes | Not set |
+| staging | No | Not set |
 
-and phù hợp khi một thao tác cần nhiều điều kiện tiên quyết cùng được đáp ứng.
+`and` is suitable when an operation requires multiple prerequisites to be satisfied together.
 
-### 5.2. or: chỉ cần một điều kiện đúng
+### 5.2. `or`: Only One Condition Needs to Be True
 
-or trả về true nếu có ít nhất một condition con đúng.
+`or` returns `true` if at least one child condition is true.
 
-Ví dụ cho phép build chế độ debug trên môi trường development hoặc testing:
+Example allowing a debug build in the `development` or `testing` environment:
 
 ~~~xml
 <condition property="debug.allowed">
@@ -502,11 +502,11 @@ Ví dụ cho phép build chế độ debug trên môi trường development ho�
 </condition>
 ~~~
 
-Chỉ cần một trong hai phép so sánh đúng thì debug.allowed được đặt.
+As long as one of the two comparisons is true, `debug.allowed` is set.
 
-### 5.3. not: đảo ngược kết quả
+### 5.3. `not`: Inverting the Result
 
-not đảo kết quả của condition con:
+`not` inverts the result of a child condition:
 
 ~~~xml
 <condition property="config.missing">
@@ -516,13 +516,13 @@ not đảo kết quả của condition con:
 </condition>
 ~~~
 
-Nếu file không tồn tại, available trả về false; not đảo thành true và property config.missing được đặt.
+If the file does not exist, `available` returns `false`; `not` inverts it to `true` and the `config.missing` property is set.
 
-not thường chứa một condition con. Nếu cần phủ định một nhóm điều kiện, hãy đặt and hoặc or bên trong not.
+`not` usually contains a single child condition. If you need to negate a group of conditions, place `and` or `or` inside `not`.
 
-### 5.4. Kết hợp nhiều tầng
+### 5.4. Multi-Level Combinations
 
-Các condition logic có thể lồng nhau để mô tả điều kiện nghiệp vụ:
+Logical conditions can be nested to describe business conditions:
 
 ~~~xml
 <condition property="deploy.allowed">
@@ -537,19 +537,19 @@ Các condition logic có thể lồng nhau để mô tả điều kiện nghiệ
 </condition>
 ~~~
 
-Điều kiện trên đúng khi:
+The condition above is true when:
 
-1. Môi trường là production.
-2. File build/app.jar tồn tại.
-3. Kênh phát hành là stable hoặc hotfix.
+1. The environment is `production`.
+2. The file `build/app.jar` exists.
+3. The release channel is `stable` or `hotfix`.
 
-Cách lồng điều kiện này dễ đọc hơn khi bạn tách các nhóm logic bằng and và or. Với biểu thức phức tạp, nên chia thành các property trung gian để người bảo trì dễ hiểu và kiểm tra.
+This nesting is easier to read when you separate logical groups with `and` and `or`. For complex expressions, split them into intermediate properties so maintainers can easily understand and verify them.
 
-## 6. Tạo property điều kiện cho nhiều tình huống
+## 6. Creating Conditional Properties for Multiple Scenarios
 
-### 6.1. Kiểm tra cấu hình tùy chọn
+### 6.1. Checking Optional Configuration
 
-Một project có thể có file cấu hình riêng cho từng máy phát triển. Nếu file không tồn tại, build dùng giá trị mặc định; nếu có, build nạp cấu hình đó.
+A project may have a separate configuration file for each developer machine. If the file does not exist, the build uses default values; if it exists, the build loads that configuration.
 
 ~~~xml
 <target name="load-local-config">
@@ -567,13 +567,13 @@ Một project có thể có file cấu hình riêng cho từng máy phát triể
 </target>
 ~~~
 
-Ở đây condition tạo cờ local.config.exists. Hai target sau dùng cùng property để chọn nhánh.
+Here `condition` creates the `local.config.exists` flag. The two subsequent targets use the same property to select a branch.
 
-Nếu file là bắt buộc, không nên dùng nhánh mặc định một cách âm thầm. Hãy làm build thất bại với thông điệp rõ ràng khi thiếu file.
+If the file is required, do not silently fall back to a default branch. Fail the build with a clear message when the file is missing.
 
-### 6.2. Kiểm tra phiên bản phát hành
+### 6.2. Checking the Release Version
 
-Giả sử project sử dụng property app.version:
+Suppose the project uses the `app.version` property:
 
 ~~~xml
 <target name="detect-release-type">
@@ -594,11 +594,11 @@ Giả sử project sử dụng property app.version:
 </target>
 ~~~
 
-Ví dụ này minh họa cách kết hợp điều kiện chuỗi. Với quy tắc phiên bản phức tạp, nên dùng một bộ phân tích version chuyên dụng thay vì dựa vào vài chuỗi con đơn giản.
+This example illustrates combining string conditions. For complex versioning rules, use a dedicated version parser rather than relying on a few simple substrings.
 
-### 6.3. Kiểm tra hệ điều hành để chọn task
+### 6.3. Checking the Operating System to Choose Tasks
 
-Bạn có thể tạo property cho từng nền tảng:
+You can create a property for each platform:
 
 ~~~xml
 <target name="detect-platform">
@@ -620,11 +620,11 @@ Bạn có thể tạo property cho từng nền tảng:
 </target>
 ~~~
 
-Trong project thực tế, hai target có thể chứa task chạy script hoặc chuẩn bị công cụ riêng cho từng hệ điều hành. Việc phát hiện hệ điều hành chỉ tạo cờ điều kiện; nó không tự cài đặt công cụ cần thiết.
+In a real project, the two targets can contain tasks that run scripts or prepare tools specific to each operating system. OS detection only creates conditional flags; it does not install the required tools itself.
 
-### 6.4. Kiểm tra file đầu ra trước khi đóng gói
+### 6.4. Checking Output Files Before Packaging
 
-Có thể dùng available để kiểm tra artifact đã tồn tại trước khi chạy task đóng gói hoặc triển khai:
+You can use `available` to check that an artifact already exists before running packaging or deployment tasks:
 
 ~~~xml
 <target name="check-artifact">
@@ -642,13 +642,13 @@ Có thể dùng available để kiểm tra artifact đã tồn tại trước kh
 </target>
 ~~~
 
-Cách này tạo thông báo rõ ràng nếu artifact chưa được tạo. Trong build thực tế, hãy đặt dependency biên dịch hoặc đóng gói phù hợp để artifact được tạo trước bước kiểm tra.
+This produces a clear message if the artifact has not been created yet. In a real build, add appropriate compilation or packaging dependencies so the artifact is created before the check step.
 
-## 7. Thời điểm đánh giá condition và phạm vi property
+## 7. Evaluation Timing of `condition` and Property Scope
 
-### 7.1. Property được tạo khi task condition chạy
+### 7.1. Properties Are Created When the `condition` Task Runs
 
-Task condition chỉ đánh giá khi Ant thực thi target chứa task đó. Vì vậy, target sử dụng property điều kiện cần phụ thuộc vào target tạo property:
+The `condition` task only evaluates when Ant executes the target containing that task. Therefore, a target using a conditional property must depend on the target that creates the property:
 
 ~~~xml
 <target name="detect">
@@ -662,13 +662,13 @@ Task condition chỉ đánh giá khi Ant thực thi target chứa task đó. Vì
 </target>
 ~~~
 
-Nếu bỏ depends="detect", target compile-optional có thể được kiểm tra trước khi property has.source được tạo. Hãy mô tả dependency để thứ tự xử lý rõ ràng.
+If `depends="detect"` is omitted, the `compile-optional` target may be checked before the `has.source` property is created. Declare dependencies so the execution order is explicit.
 
-### 7.2. Property là bất biến
+### 7.2. Properties Are Immutable
 
-Property Ant thông thường được đặt một lần. Nếu property đã tồn tại, task condition không thể ghi đè nó bằng kết quả mới.
+Standard Ant properties are set once. If a property already exists, the `condition` task cannot overwrite it with a new result.
 
-Ví dụ:
+Example:
 
 ~~~xml
 <condition property="is.production">
@@ -676,32 +676,32 @@ Ví dụ:
 </condition>
 ~~~
 
-Nếu is.production đã được truyền từ dòng lệnh:
+If `is.production` has already been passed on the command line:
 
 ~~~bash
 ant -Dis.production=false deploy
 ~~~
 
-thì condition không thay thế giá trị false đã có. Hơn nữa, target if="is.production" vẫn kiểm tra sự tồn tại của property nên vẫn đủ điều kiện chạy.
+then `condition` does not replace the existing `false` value. Moreover, a target with `if="is.production"` still checks whether the property exists, so it remains eligible to run.
 
-Nếu muốn cho phép người chạy build chọn chế độ, hãy thiết kế tên property và cách kiểm tra giá trị một cách nhất quán. Có thể dùng một property đầu vào riêng, sau đó tạo một property kết quả khác bằng condition và istrue/equals.
+If you want to let the build runner choose a mode, design property names and value checks consistently. You can use a separate input property and then create another result property using `condition` and `istrue`/`equals`.
 
-### 7.3. Tên property điều kiện nên có ý nghĩa
+### 7.3. Conditional Property Names Should Be Meaningful
 
-Nên chọn tên thể hiện trạng thái đúng hoặc sai, ví dụ:
+Choose names that express a true or false state, for example:
 
-- is.production
-- has.database.config
-- artifact.exists
-- report.needs.build
-- deploy.allowed
-- debug.enabled
+- `is.production`
+- `has.database.config`
+- `artifact.exists`
+- `report.needs.build`
+- `deploy.allowed`
+- `debug.enabled`
 
-Tên như flag1 hoặc check2 khiến người đọc phải lần ngược toàn bộ build file để hiểu ý nghĩa.
+Names like `flag1` or `check2` force readers to trace back through the entire build file to understand their meaning.
 
-## 8. Ví dụ hoàn chỉnh: build có điều kiện theo môi trường
+## 8. Complete Example: Environment-Based Conditional Build
 
-Ví dụ dưới đây kết hợp equals, available, os, and, or và các target có if/unless.
+The example below combines `equals`, `available`, `os`, `and`, `or`, and targets with `if`/`unless`.
 
 ~~~xml
 <project name="inventory-app" default="build" basedir=".">
@@ -745,12 +745,12 @@ Ví dụ dưới đây kết hợp equals, available, os, and, or và các targe
 
     <target name="compile" depends="prepare">
         <echo message="Compile application"/>
-        <!-- Thay echo bằng task javac trong project thực tế. -->
+        <!-- Replace echo with the javac task in a real project. -->
     </target>
 
     <target name="package" depends="compile">
         <echo file="${artifact.file}" message="Placeholder artifact"/>
-        <!-- Thay echo bằng task jar trong project thực tế. -->
+        <!-- Replace echo with the jar task in a real project. -->
     </target>
 
     <target name="detect-artifact" depends="package">
@@ -788,25 +788,25 @@ Ví dụ dưới đây kết hợp equals, available, os, and, or và các targe
 </project>
 ~~~
 
-Trong ví dụ, echo tạo một file placeholder có đuôi JAR để minh họa phép kiểm tra available. Đây không phải JAR hợp lệ; trong project thực tế, thay phần này bằng task jar sau khi biên dịch mã nguồn thật.
+In the example, `echo` creates a placeholder file with a `.jar` extension to illustrate the `available` check. This is not a valid JAR; in a real project, replace this part with the `jar` task after compiling real source code.
 
-Các lệnh có thể chạy:
+Commands you can run:
 
 ~~~bash
-# Build theo môi trường mặc định development
+# Build with the default development environment
 ant
 
-# Xác định môi trường production và kiểm tra điều kiện triển khai
+# Specify the production environment and check deployment conditions
 ant -Denvironment=production deploy-production
 
-# Chạy target hiển thị thông điệp development
+# Run the target that displays the development message
 ant show-development-message
 
-# Kiểm tra target và mô tả của project
+# Inspect project targets and descriptions
 ant -projecthelp
 ~~~
 
-Luồng điều kiện của deploy-production:
+Conditional flow of `deploy-production`:
 
 ~~~text
 detect-environment ─┐
@@ -814,61 +814,60 @@ detect-environment ─┐
 package ──> detect-artifact ┘
 ~~~
 
-Target verify-production chỉ đặt production.deploy.allowed khi môi trường là production và artifact tồn tại. Target deploy-production chỉ chạy phần thân khi property này được đặt. Các dependency của deploy-production vẫn được thực hiện trước khi Ant kiểm tra điều kiện của chính target đó.
+The `verify-production` target only sets `production.deploy.allowed` when the environment is `production` and the artifact exists. The `deploy-production` target only runs its body when this property is set. The dependencies of `deploy-production` are still executed before Ant checks the condition of that target itself.
 
-## 9. Những nhầm lẫn thường gặp
+## 9. Common Misconceptions
 
-### 9.1. Nghĩ condition tạo một biến boolean có thể thay đổi
+### 9.1. Thinking `condition` Creates a Mutable Boolean Variable
 
-condition tạo property chuỗi theo quy tắc property của Ant. Property đã được đặt không thể ghi đè bằng khai báo thông thường.
+`condition` creates a string property according to Ant's property rules. A property that has already been set cannot be overwritten by a normal declaration.
 
-### 9.2. Nghĩ if="flag" kiểm tra flag có giá trị true
+### 9.2. Thinking `if="flag"` Checks Whether `flag` Has the Value `true`
 
-if và unless kiểm tra sự tồn tại của property. Property có giá trị false vẫn tồn tại. Dùng istrue hoặc isfalse khi cần diễn giải nội dung boolean.
+`if` and `unless` check whether a property exists. A property with the value `false` still exists. Use `istrue` or `isfalse` when you need to interpret boolean content.
 
-### 9.3. Quên dependency tạo property
+### 9.3. Forgetting the Property-Creating Dependency
 
-Nếu target dùng property do condition tạo, hãy bảo đảm target đó phụ thuộc vào target chứa condition. Nếu không, property có thể chưa tồn tại khi target được kiểm tra.
+If a target uses a property created by `condition`, make sure that target depends on the target containing `condition`. Otherwise, the property may not exist yet when the target is checked.
 
-### 9.4. Dùng available như phép kiểm tra nội dung file
+### 9.4. Using `available` as a File Content Check
 
-available kiểm tra sự hiện diện và loại tài nguyên, không đọc nội dung để xác nhận giá trị bên trong. Nếu cần kiểm tra nội dung, hãy đọc file bằng task phù hợp rồi so sánh giá trị.
+`available` checks the presence and type of a resource; it does not read the contents to validate values inside. If you need to check content, read the file with an appropriate task and then compare values.
 
-### 9.5. Lồng điều kiện quá phức tạp
+### 9.5. Overly Complex Nested Conditions
 
-Một biểu thức and/or nhiều tầng có thể khó bảo trì. Hãy chia thành các property trung gian có tên rõ ràng nếu nhiều target cần dùng chung một phần điều kiện.
+A deeply nested `and`/`or` expression can be hard to maintain. Split it into clearly named intermediate properties if multiple targets need to share part of a condition.
 
-### 9.6. Dùng else rồi lại kiểm tra bằng if
+### 9.6. Using `else` and Then Checking with `if`
 
-Nếu condition đặt property thành true hoặc false bằng else, target if vẫn chạy trong cả hai trường hợp vì property luôn tồn tại. Dùng condition trung gian chỉ được đặt khi biểu thức đúng, hoặc dùng istrue để kiểm tra giá trị.
+If `condition` sets a property to `true` or `false` using `else`, a target with `if` still runs in both cases because the property always exists. Use an intermediate condition that is only set when the expression is true, or use `istrue` to check the value.
 
-## 10. Cách thiết kế điều kiện dễ bảo trì
+## 10. Designing Maintainable Conditions
 
-Khi tạo property điều kiện trong build file, hãy thực hiện theo các bước:
+When creating conditional properties in a build file, follow these steps:
 
-1. Xác định chính xác trạng thái cần kiểm tra: file tồn tại, giá trị bằng một chuỗi, hệ điều hành phù hợp hay nhiều điều kiện cùng đúng.
-2. Chọn condition type phù hợp như available, equals, contains, os, uptodate hoặc isset.
-3. Dùng and, or và not để kết hợp những điều kiện nhỏ khi cần.
-4. Đặt property kết quả với tên mô tả trạng thái, ví dụ artifact.exists hoặc deploy.allowed.
-5. Đặt task condition trong một target riêng nếu nhiều target cần dùng kết quả.
-6. Khai báo depends để target sử dụng property chạy sau target tạo property.
-7. Dùng if/unless cho kiểm tra sự tồn tại của property; dùng istrue/isfalse khi cần kiểm tra giá trị boolean.
-8. Tránh dùng cùng một tên property cho nhiều mục đích hoặc kỳ vọng property được tính lại trong cùng project.
+1. Identify the exact state to check: whether a file exists, whether a value equals a string, whether the OS matches, or whether multiple conditions are true together.
+2. Choose an appropriate condition type such as `available`, `equals`, `contains`, `os`, `uptodate`, or `isset`.
+3. Use `and`, `or`, and `not` to combine smaller conditions when needed.
+4. Set the result property with a name describing the state, such as `artifact.exists` or `deploy.allowed`.
+5. Place the `condition` task in a separate target if multiple targets need to use the result.
+6. Declare `depends` so targets using the property run after the target creating the property.
+7. Use `if`/`unless` for checking property existence; use `istrue`/`isfalse` when checking boolean values.
+8. Avoid reusing the same property name for multiple purposes or expecting a property to be recomputed within the same project.
 
-Điều kiện nên phản ánh trạng thái có thể xác định được. Nếu một thao tác quan trọng như phát hành hoặc triển khai cần nhiều điều kiện, hãy biểu diễn từng điều kiện thành property riêng rồi kết hợp chúng trong một condition tổng hợp. Cách này làm log, dependency và quyết định chạy target dễ hiểu hơn.
+Conditions should reflect a determinable state. If an important operation such as releasing or deploying requires multiple conditions, represent each condition as a separate property and combine them in an aggregate condition. This makes logs, dependencies, and target execution decisions easier to understand.
 
-## 11. Ghi nhớ
+## 11. Key Takeaways
 
-- **condition** đánh giá một condition type và tạo property theo kết quả.
-- **property** là tên property nhận kết quả; **value** là giá trị khi đúng; **else** là giá trị khi sai.
-- Nếu không khai báo else, property thường chỉ được đặt khi điều kiện đúng.
-- **isset** kiểm tra property tồn tại; **istrue** và **isfalse** kiểm tra nội dung boolean.
-- **available** kiểm tra tài nguyên; **equals** so sánh giá trị; **contains** tìm chuỗi con; **os** kiểm tra nền tảng; **uptodate** so sánh trạng thái timestamp.
-- **and**, **or** và **not** cho phép kết hợp nhiều điều kiện.
-- Target if/unless kiểm tra sự tồn tại của property, không kiểm tra chuỗi true/false.
-- Dependency của target vẫn chạy ngay cả khi phần thân target bị bỏ qua bởi if/unless.
-- Target sử dụng property điều kiện cần phụ thuộc vào target tạo property.
-- Property Ant có tính bất biến; hãy chọn tên property riêng cho từng kết quả cần lưu.
+- **condition** evaluates a condition type and creates a property based on the result.
+- **property** is the name of the property receiving the result; **value** is the value when true; **else** is the value when false.
+- If `else` is not declared, the property is normally only set when the condition is true.
+- **isset** checks whether a property exists; **istrue** and **isfalse** check boolean content.
+- **available** checks resources; **equals** compares values; **contains** searches for substrings; **os** checks the platform; **uptodate** compares timestamp status.
+- **and**, **or**, and **not** let you combine multiple conditions.
+- Target `if`/`unless` checks property existence, not the strings `true`/`false`.
+- A target's dependencies still run even when the target body is skipped by `if`/`unless`.
+- A target using a conditional property must depend on the target that creates the property.
+- Ant properties are immutable; choose distinct property names for each result that needs to be stored.
 
-Khi sử dụng condition để biến trạng thái môi trường thành property có ý nghĩa, bạn có thể xây dựng các target có điều kiện rõ ràng, tái sử dụng được và dễ hiểu trong Apache Ant.
-
+By using `condition` to turn environment states into meaningful properties, you can build clear, reusable, and easy-to-understand conditional targets in Apache Ant.

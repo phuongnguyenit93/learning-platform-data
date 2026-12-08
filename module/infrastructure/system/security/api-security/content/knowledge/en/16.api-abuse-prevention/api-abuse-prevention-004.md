@@ -1,106 +1,106 @@
-# Quota theo client plan và business rule
+# Quotas by Client Plan and Business Rules
 
-Một API có thể xác thực đúng client, kiểm tra scope và vẫn bị lạm dụng nếu không giới hạn lượng tài nguyên client được phép tiêu thụ. Ví dụ, một tích hợp có quyền `reports:export` có thể gửi hàng nghìn yêu cầu xuất báo cáo lớn; một tenant tạo nhiều API key để né giới hạn từng key; hoặc một client dùng endpoint tìm kiếm đắt tiền để làm cạn connection pool và tài nguyên database.
+An API can authenticate clients properly, check scopes, and still be abused if it does not cap how many resources a client is allowed to consume. For example, an integration with `reports:export` permission might send thousands of large report export requests; a tenant might create multiple API keys to bypass per-key limits; or a client might hit an expensive search endpoint to exhaust connection pools and database resources.
 
-Quota (hạn mức sử dụng) giúp hệ thống quy định một client, tenant hoặc tài khoản được tiêu thụ bao nhiêu tài nguyên trong một khoảng thời gian hoặc một chu kỳ hợp đồng. Quota cần kết hợp **client plan** (gói dịch vụ và entitlement được cấp) với **business rule** (quy tắc nghiệp vụ theo chức năng, dữ liệu và rủi ro). Một gói dịch vụ có thể quy định số request hoặc dung lượng bao gồm; business rule có thể giới hạn số lần xuất báo cáo, số bản ghi mỗi lần, số giao dịch hoặc tổng giá trị thao tác.
+Quotas (usage limits) define how much resource a client, tenant, or account may consume over a time period or contract cycle. Quotas should combine **client plans** (service tiers and granted entitlements) with **business rules** (rules governing features, data, and risk). A service plan can specify included requests or data volume; business rules can cap export counts, records per export, transactions, or total operation value.
 
-Trong API Security, quota không chỉ là bộ đếm request. Thiết kế đúng cần xác định ai bị tính hạn mức, đơn vị tiêu thụ, chu kỳ, phạm vi áp dụng, cách xử lý request đồng thời, retry, nâng/hạ gói, ngoại lệ và phản hồi khi hết hạn mức. Quota cũng không thay thế authorization: client còn quota vẫn phải có quyền gọi chức năng và truy cập đúng object.
+In API Security, a quota is not merely a request counter. Proper design must define who is metered, the unit of consumption, the cycle, scope of enforcement, concurrent request handling, retries, plan upgrades/downgrades, exceptions, and responses upon exhaustion. Nor do quotas replace authorization: a client with remaining quota must still hold permissions for the function and the specific object.
 
-## 1. Quota theo client plan là gì?
+## 1. What Are Quotas by Client Plan?
 
-Client plan là gói hoặc hợp đồng gắn với client, project, workspace, tenant hay tổ chức. Plan mô tả các entitlement mà khách hàng được sử dụng, ví dụ:
+A client plan is a tier or contract tied to a client, project, workspace, tenant, or organization. Plans describe the entitlements a customer may use, such as:
 
-- Số request API được bao gồm trong một chu kỳ.
-- Số bản ghi hoặc dung lượng dữ liệu được đọc/xuất.
-- Số tác vụ chạy nền hoặc số tác vụ đồng thời.
-- Các tính năng được phép dùng, như bulk import, export hoặc webhook.
-- Hạn mức theo loại nghiệp vụ, ví dụ số hóa đơn, số lần đồng bộ hoặc số giao dịch.
+- Included API requests per cycle.
+- Number of records or data volume read/exported.
+- Number of background jobs or concurrent tasks.
+- Permitted features, such as bulk import, export, or webhooks.
+- Business-specific allowances, such as invoices, sync runs, or transactions.
 
-Ví dụ minh họa:
+Illustrative example:
 
-| Plan | Request/tháng | Export/tháng | Số dòng/export | Tác vụ export đồng thời |
+| Plan | Requests/Month | Exports/Month | Rows/Export | Concurrent Export Jobs |
 |---|---:|---:|---:|---:|
-| Starter | 100.000 | 20 | 5.000 | 1 |
-| Growth | 1.000.000 | 500 | 50.000 | 3 |
-| Enterprise | Theo hợp đồng | Theo hợp đồng | Theo hợp đồng | Theo hợp đồng |
+| Starter | 100,000 | 20 | 5,000 | 1 |
+| Growth | 1,000,000 | 500 | 50,000 | 3 |
+| Enterprise | Per contract | Per contract | Per contract | Per contract |
 
-Các con số chỉ để minh họa cách biểu diễn entitlement, không phải bảng giá hay cam kết của một nhà cung cấp cụ thể. Plan thực tế cần được xác định từ hợp đồng, năng lực hệ thống và mô hình kinh doanh.
+These figures illustrate how entitlements are modeled, not pricing or commitments of any specific vendor. Real plans must derive from contracts, system capacity, and business models.
 
-Quota theo plan cho phép hệ thống áp dụng giới hạn nhất quán cho nhiều client mà không phải hardcode điều kiện ở từng controller. Khi khách hàng nâng gói, entitlement có thể thay đổi qua policy/configuration; khi hết hạn hợp đồng hoặc thanh toán thất bại theo điều khoản, quyền sử dụng có thể bị giới hạn theo trạng thái subscription.
+Plan-based quotas allow consistent limit enforcement across many clients without hardcoding conditionals in every controller. When a customer upgrades, entitlements update via policy/configuration; upon contract expiration or payment failure per terms, usage rights can be restricted according to subscription status.
 
-## 2. Phân biệt plan, entitlement, quota và rate limit
+## 2. Distinguishing Plan, Entitlement, Quota, and Rate Limit
 
-Các khái niệm này liên quan nhưng không đồng nghĩa:
+These concepts are related but not synonymous:
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 |---|---|---|
-| Plan | Gói dịch vụ hoặc hợp đồng gắn với client | Growth, Enterprise hoặc hợp đồng riêng |
-| Entitlement | Quyền sử dụng tính năng và giới hạn được plan cấp | Được export, tối đa 50.000 dòng mỗi lần |
-| Quota | Lượng sử dụng tối đa trong một phạm vi/chu kỳ | 500 lần export mỗi tháng |
-| Rate limit | Tốc độ request trong khoảng thời gian ngắn | 20 request/giây, burst tối đa 40 |
-| Concurrency limit | Số tác vụ hoặc request đang chạy đồng thời | Tối đa 3 export đang xử lý |
-| Resource limit | Giới hạn chi phí hoặc kích thước một thao tác | Tối đa 100 MB dữ liệu đầu vào |
+| Plan | Service tier or contract tied to a client | Growth, Enterprise, or custom contract |
+| Entitlement | Feature usage rights and limits granted by a plan | Export enabled, up to 50,000 rows per job |
+| Quota | Maximum usage within a scope/cycle | 500 exports per month |
+| Rate limit | Request rate over a short interval | 20 requests/second, max burst 40 |
+| Concurrency limit | Number of active tasks or requests running simultaneously | Maximum 3 processing exports |
+| Resource limit | Cost or size bound on a single operation | Maximum 100 MB input data |
 
-Một client có thể còn quota tháng nhưng vẫn vượt rate limit trong một giây. Ngược lại, client có thể gửi chậm nhưng đã dùng hết quota tháng. Client có entitlement export nhưng không có scope tương ứng vẫn phải bị từ chối. Mỗi cơ chế giải quyết một loại rủi ro riêng.
+A client can have remaining monthly quota and still exceed a per-second rate limit. Conversely, a client sending slowly can still exhaust its monthly quota. A client entitled to export without the required scope must still be rejected. Each mechanism addresses a distinct risk.
 
-## 3. Xác định chủ thể bị tính quota
+## 3. Identifying the Metered Subject
 
-Trước khi chọn con số, cần xác định quota được gắn với ai. Một API có thể có nhiều danh tính:
+Before picking numbers, determine who the quota applies to. An API can involve multiple identities:
 
-- API key nhận diện một integration hoặc credential.
-- OAuth client ID nhận diện ứng dụng gọi API.
-- User ID nhận diện người dùng cuối.
-- Project/workspace/tenant nhận diện phạm vi dữ liệu và hợp đồng.
-- Organization/account nhận diện khách hàng thanh toán.
+- API key identifying an integration or credential.
+- OAuth client ID identifying the calling application.
+- User ID identifying the end user.
+- Project/workspace/tenant identifying the data and contract scope.
+- Organization/account identifying the billing customer.
 
-Không nên mặc định quota chỉ theo API key. Nếu mỗi key có quota riêng, một tenant có thể tạo nhiều key để nhân hạn mức. Với quota thương mại, thường cần một bucket tổng theo tenant hoặc subscription, đồng thời có thể thêm bucket riêng theo key để phát hiện key bị lạm dụng.
+Do not default to scoping quotas solely by API key. If each key gets its own quota, one tenant can create multiple keys to multiply its allowance. For commercial quotas, an aggregate bucket per tenant or subscription is usually needed, optionally paired with per-key buckets to detect abused keys.
 
-Ví dụ, một request có thể phải thỏa đồng thời:
+For example, a single request might need to satisfy simultaneously:
 
-1. Bucket theo API key: tối đa 10 request/giây.
-2. Bucket theo tenant: tối đa 1.000.000 request/tháng.
-3. Bucket theo user: tối đa 100 lần tạo báo cáo/ngày.
-4. Bucket theo endpoint: tối đa 5 export đang chạy đồng thời.
-5. Bucket toàn hệ thống: tổng công suất export không vượt ngưỡng vận hành.
+1. API key bucket: max 10 requests/second.
+2. Tenant bucket: max 1,000,000 requests/month.
+3. User bucket: max 100 report generations/day.
+4. Endpoint bucket: max 5 concurrent running exports.
+5. Global system bucket: total export capacity stays below operational threshold.
 
-Chủ thể quota phải được lấy từ identity và subscription đã xác minh ở phía server. Không tin `plan=enterprise`, `tenantId` hoặc `clientId` do request body/query tự khai báo. Nếu gateway truyền metadata, backend chỉ được tin sau khi xác thực ranh giới gateway và loại bỏ header giả mạo từ client.
+The quota subject must come from server-verified identity and subscription data. Never trust self-declared `plan=enterprise`, `tenantId`, or `clientId` in request bodies/queries. If the gateway forwards metadata, the backend must trust it only after authenticating the gateway boundary and stripping client-forged headers.
 
-## 4. Thiết kế business rule theo hành động và tài nguyên
+## 4. Designing Business Rules by Action and Resource
 
-Một số nghiệp vụ không thể kiểm soát đầy đủ bằng số request. Một request có thể tạo một tác vụ nhỏ hoặc xuất hàng triệu bản ghi. Vì vậy, hãy chọn đơn vị tiêu thụ phản ánh chi phí và tác động thực tế.
+Some business operations cannot be adequately controlled by request counts alone. One request might create a tiny task or export millions of records. Choose consumption units reflecting actual cost and impact.
 
-| Chức năng | Đơn vị quota phù hợp | Business rule có thể áp dụng |
+| Function | Appropriate Quota Unit | Applicable Business Rules |
 |---|---|---|
-| Đọc API thông thường | Request hoặc điểm chi phí | Giới hạn theo client, tenant và endpoint |
-| Tìm kiếm | Request có trọng số hoặc số kết quả | Giới hạn page size, độ sâu filter và thời gian truy vấn |
-| Export | Tác vụ, số dòng hoặc byte | Giới hạn dòng/tệp, số export mỗi kỳ và concurrency |
-| Import | Tệp, số dòng hoặc record hợp lệ | Giới hạn kích thước, số dòng và số lỗi cho phép |
-| Gửi thông báo | Tin nhắn theo kênh | Giới hạn SMS/email theo ngày và chống gửi trùng |
-| Tạo hóa đơn | Hóa đơn hoặc chứng từ | Giới hạn theo plan và kỳ kế toán |
-| Thanh toán | Giao dịch hoặc giá trị tiền | Hạn mức số lần, giá trị mỗi giao dịch và tổng ngày |
-| AI/compute | Token, giây CPU hoặc điểm tính phí | Hạn mức ngân sách và concurrency |
-| Webhook | Lần gửi và số lần retry | Giới hạn endpoint, backoff và dead-letter policy |
+| Standard API reads | Requests or cost points | Limits by client, tenant, and endpoint |
+| Search | Weighted requests or result count | Limits on page size, filter depth, and query duration |
+| Export | Jobs, row counts, or bytes | Limits on rows/file, exports per period, and concurrency |
+| Import | Files, rows, or valid records | Limits on file size, row count, and allowed error count |
+| Notifications | Messages per channel | Daily SMS/email limits and duplicate-send prevention |
+| Invoicing | Invoices or documents | Limits by plan and accounting period |
+| Payments | Transactions or monetary value | Limits on count, per-transaction value, and daily total |
+| AI/compute | Tokens, CPU seconds, or billing units | Budget limits and concurrency |
+| Webhooks | Deliveries and retries | Endpoint limits, backoff, and dead-letter policies |
 
-Business rule nên xác định cả điều kiện được phép lẫn điều kiện từ chối. Ví dụ, plan có 500 export/tháng nhưng một lần export không được vượt 50.000 dòng; dữ liệu thuộc tenant khác không được tính vào phạm vi export; báo cáo chứa trường nhạy cảm có thể cần entitlement riêng hoặc approval.
+Business rules should specify both allowance and rejection conditions. For instance, a plan allows 500 exports/month, yet a single export cannot exceed 50,000 rows; data belonging to other tenants is excluded from export scope; reports containing sensitive fields may require separate entitlements or approval.
 
-Không để client tự khai báo chi phí tiêu thụ. Server phải tính quota cost từ thao tác, dữ liệu đã xác minh và policy. Nếu request chứa `estimatedRows=100`, nhưng truy vấn thực tế trả 50.000 dòng, không được chỉ trừ quota theo con số client gửi.
+Never let clients self-report consumption cost. The server must compute quota cost from verified operations, data, and policies. If a request sends `estimatedRows=100` while the actual query returns 50,000 rows, do not deduct quota solely by the client-supplied number.
 
-## 5. Tính hạn mức hiệu lực từ nhiều policy
+## 5. Computing Effective Limits from Multiple Policies
 
-Một client có thể chịu nhiều lớp giới hạn cùng lúc: plan, hợp đồng riêng, tenant, endpoint, key và chính sách chống lạm dụng. Hệ thống cần quy định cách kết hợp chúng.
+A client can be subject to multiple limit layers simultaneously: plan, custom contract, tenant, endpoint, key, and anti-abuse policies. The system must define how they combine.
 
-Ví dụ:
+Example:
 
-| Nguồn policy | Giới hạn export/tháng |
+| Policy Source | Monthly Export Limit |
 |---|---:|
-| Plan Growth | 500 |
-| Hợp đồng tenant | 400 |
-| Endpoint export dữ liệu nhạy cảm | 100 |
-| Ngoại lệ đã phê duyệt | Tăng thêm 20 |
+| Growth Plan | 500 |
+| Tenant Contract | 400 |
+| Sensitive Data Export Endpoint | 100 |
+| Approved Override | +20 |
 
-Không nên cộng mọi con số một cách máy móc. Một mô hình phổ biến là áp dụng tất cả bucket độc lập: request phải còn hạn mức ở plan, tenant và endpoint. Ngoại lệ chỉ thay đổi bucket cụ thể mà policy cho phép. Với một metric có nhiều giới hạn tối đa áp dụng đồng thời, giới hạn chặt nhất thường chi phối; nhưng cần phân biệt quota cộng thêm theo hợp đồng với quota độc lập theo endpoint.
+Do not mechanically add numbers together. A common model enforces all independent buckets: a request must have remaining allowance across plan, tenant, and endpoint. Overrides modify only the specific bucket permitted by policy. When multiple maximum limits apply to the same metric simultaneously, the strictest limit typically governs; distinguish additive contractual allowances from independent per-endpoint caps.
 
-Hãy biểu diễn policy có cấu trúc thay vì rải điều kiện trong code:
+Express policies structurally rather than scattering conditionals through code:
 
 ```yaml
 planId: growth
@@ -120,129 +120,129 @@ concurrency:
     limit: 3
 ```
 
-Đây là ví dụ cấu hình. Policy thực tế cần có version, nguồn cấp, thời gian hiệu lực, đơn vị, timezone, quy tắc rollover và cách xử lý ngoại lệ.
+This is an example configuration. Real policies require versions, authoritative sources, effective dates, units, timezones, rollover rules, and exception handling.
 
-## 6. Chu kỳ quota và thời điểm reset
+## 6. Quota Cycles and Reset Timing
 
-Quota có thể dùng nhiều loại chu kỳ:
+Quotas can use several cycle types:
 
-- **Calendar period:** ngày, tuần hoặc tháng theo lịch, ví dụ reset đầu tháng UTC.
-- **Rolling window:** tính lượng sử dụng trong 24 giờ hoặc 30 ngày gần nhất từ thời điểm hiện tại.
-- **Billing cycle:** theo ngày bắt đầu và kết thúc chu kỳ hợp đồng của từng khách hàng.
-- **Lifetime allowance:** tổng hạn mức trong toàn bộ vòng đời hoặc một chiến dịch.
-- **Per-operation limit:** giới hạn trên từng request/tác vụ, không cần reset.
+- **Calendar period:** calendar day, week, or month, e.g., resetting at the start of the UTC month.
+- **Rolling window:** counting usage over the past 24 hours or 30 days from the current moment.
+- **Billing cycle:** aligned with each customer's contract start and end dates.
+- **Lifetime allowance:** total allowance across an entire lifecycle or campaign.
+- **Per-operation limit:** bounds per request/task, requiring no reset.
 
-Ví dụ quota tháng theo lịch và quota rolling 30 ngày cho kết quả khác nhau. Nếu khách hàng bắt đầu gói vào ngày 18, billing cycle có thể từ ngày 18 đến ngày 17 tháng sau; reset vào ngày 1 sẽ không phản ánh đúng hợp đồng nếu hệ thống tính theo billing cycle.
+For example, calendar-month quotas and 30-day rolling quotas yield different outcomes. If a customer starts a plan on the 18th, the billing cycle may run from the 18th to the 17th of the following month; resetting on the 1st would not reflect the contract if billing cycles are used.
 
-Mỗi policy phải xác định:
+Every policy must define:
 
-- Múi giờ dùng để tính kỳ, nên lưu và xử lý timestamp theo UTC.
-- Thời điểm bắt đầu/kết thúc và quy tắc tại ranh giới kỳ.
-- Quota chưa dùng có được chuyển sang kỳ sau không.
-- Nâng/hạ plan giữa kỳ xử lý hạn mức còn lại thế nào.
-- Request bắt đầu trước reset nhưng hoàn tất sau reset được tính vào kỳ nào.
-- Tác vụ bất đồng bộ được trừ quota lúc submit, lúc bắt đầu hay lúc hoàn tất.
+- Timezone for period calculation—store and process timestamps in UTC.
+- Start/end timestamps and boundary transition rules.
+- Whether unused quota carries over to the next period.
+- How mid-cycle plan upgrades/downgrades affect remaining allowance.
+- Which period counts a request that starts before reset and finishes after reset.
+- Whether async jobs deduct quota on submission, execution start, or completion.
 
-Không reset bằng cách xóa toàn bộ bộ đếm mà không giữ dấu vết. Nên gắn counter với period key hoặc lưu ledger usage để có thể đối soát, giải thích và khôi phục khi xảy ra sự cố.
+Do not reset by deleting all counters without leaving a trace. Tie counters to period keys or maintain a usage ledger for reconciliation, explanation, and incident recovery.
 
-## 7. Phân biệt quota request với quota theo chi phí
+## 7. Request Quotas vs. Cost-Based Quotas
 
-Đếm mỗi request như nhau là dễ triển khai nhưng có thể không phản ánh chi phí. Ví dụ:
+Counting every request equally is easy to implement but may not reflect real cost. For example:
 
-- `GET /health` gần như không tốn tài nguyên.
-- `GET /orders?page=0&size=20` có chi phí trung bình.
-- `POST /reports/export` có thể truy vấn hàng triệu bản ghi và tạo tệp lớn.
-- `POST /search` với filter lồng sâu có thể tốn nhiều CPU và database.
+- `GET /health` consumes virtually no resources.
+- `GET /orders?page=0&size=20` has moderate cost.
+- `POST /reports/export` can query millions of records and generate large files.
+- `POST /search` with deeply nested filters can consume heavy CPU and database resources.
 
-Có thể dùng cost unit hoặc weighted quota:
+Cost units or weighted quotas can be used:
 
-| Hành động | Cost minh họa |
+| Action | Illustrative Cost |
 |---|---:|
-| Đọc một object | 1 unit |
-| Tìm kiếm tối đa 100 kết quả | 5 units |
-| Tạo báo cáo nhỏ | 20 units |
-| Export 10.000 dòng | 100 units |
-| Export dữ liệu lớn | Tính theo số dòng/byte thực tế |
+| Read one object | 1 unit |
+| Search up to 100 results | 5 units |
+| Generate small report | 20 units |
+| Export 10,000 rows | 100 units |
+| Large data export | Calculated from actual rows/bytes |
 
-Cost phải được xác định từ đặc tính server-side và hiệu năng đo được. Tránh cho client gửi `cost=1` để giảm mức trừ. Nếu chi phí chỉ biết sau khi xử lý, hãy reserve mức dự kiến có giới hạn trước, đo mức tiêu thụ thực tế rồi settle hoặc điều chỉnh theo quy tắc rõ ràng.
+Costs must be determined from server-side characteristics and measured performance. Prevent clients from passing `cost=1` to reduce deductions. When true cost is only known after processing, reserve a bounded estimate upfront, measure actual consumption, then settle or adjust per clear rules.
 
-## 8. Reserve, commit và hoàn quota
+## 8. Reserve, Commit, and Release Quotas
 
-Với tác vụ bất đồng bộ hoặc thao tác có chi phí lớn, có thể cần tách việc giữ quota khỏi việc ghi nhận mức tiêu thụ cuối cùng.
+For async tasks or expensive operations, separate holding quota from recording final consumption.
 
-1. **Reserve:** kiểm tra và giữ trước một lượng quota tối đa để tránh nhiều request đồng thời cùng dùng phần hạn mức còn lại.
-2. **Execute:** thực hiện tác vụ với giới hạn tài nguyên đã định.
-3. **Commit/settle:** ghi nhận mức tiêu thụ thực tế sau khi tác vụ hoàn thành.
-4. **Release/refund:** giải phóng phần đã giữ nhưng không dùng hoặc hoàn lại quota khi tác vụ thất bại theo chính sách.
+1. **Reserve:** check and hold a maximum estimated quota upfront to prevent concurrent requests from exhausting the same remaining balance.
+2. **Execute:** run the task within defined resource limits.
+3. **Commit/settle:** record actual consumption once the task completes.
+4. **Release/refund:** release unused reserved amounts or refund quota upon failure according to policy.
 
-Ví dụ export 20.000 dòng dự kiến tiêu thụ 20.000 row units. Hệ thống reserve 20.000 units khi nhận job; sau khi export thực tế 18.500 dòng, settle 18.500 và giải phóng 1.500. Nếu job thất bại trước khi đọc dữ liệu, có thể release toàn bộ. Nếu job đã tiêu thụ tài nguyên đáng kể trước khi lỗi, business rule cần xác định phần nào vẫn được tính.
+For example, an export of 20,000 rows estimates 20,000 row units. The system reserves 20,000 units upon accepting the job; after exporting 18,500 actual rows, it settles 18,500 and releases 1,500. If the job fails before reading data, the entire reservation can be released. If the job consumed significant resources before failing, business rules must define what portion remains charged.
 
-Reservation phải có ID, trạng thái, thời hạn và cơ chế cleanup nếu worker chết. Không để reservation treo vô hạn làm khách hàng mất quota. Khi retry cùng job, dùng cùng idempotency key để không reserve hai lần.
+Reservations need an ID, status, expiration, and cleanup mechanism if a worker dies. Never leave hanging reservations permanently depriving customers of quota. When retrying the same job, use the same idempotency key so quota is not reserved twice.
 
-## 9. Rate limit, quota và concurrency cần phối hợp
+## 9. Coordinating Rate Limits, Quotas, and Concurrency
 
-Một policy hoàn chỉnh thường có nhiều lớp:
+A complete policy typically spans multiple layers:
 
-| Cơ chế | Bảo vệ | Ví dụ |
+| Mechanism | Protects Against | Example |
 |---|---|---|
-| Rate limit | Burst và tải tức thời | 20 request/giây |
-| Daily/monthly quota | Tổng mức sử dụng theo kỳ | 1 triệu request/tháng |
-| Concurrency | Tác vụ đang chạy | Tối đa 3 export đồng thời |
-| Payload/page limit | Chi phí mỗi request | Tối đa 100 MB hoặc 1.000 record |
-| Timeout | Tài nguyên bị giữ quá lâu | Query tối đa 10 giây |
-| Budget limit | Chi phí dịch vụ hoặc tiền | Không vượt ngân sách compute tháng |
+| Rate limit | Bursts and instantaneous load | 20 requests/second |
+| Daily/monthly quota | Total usage over a period | 1 million requests/month |
+| Concurrency | Active running tasks | Max 3 concurrent exports |
+| Payload/page limit | Per-request cost | Max 100 MB or 1,000 records |
+| Timeout | Resources held too long | Max 10-second query |
+| Budget limit | Service cost or spend | Stay within monthly compute budget |
 
-Không tăng quota tháng để giải quyết lỗi burst; cũng không tăng rate limit để cho phép một job lớn chạy đồng thời quá nhiều. Chọn cơ chế phù hợp với nguyên nhân cần kiểm soát.
+Do not raise monthly quotas to fix burst errors; nor raise rate limits to allow too many concurrent heavy jobs. Select the mechanism matching the cause being controlled.
 
-Concurrency limit nên dùng lease hoặc semaphore phân tán có thời hạn, vì worker có thể crash trước khi giải phóng slot. Lease cần gia hạn khi job còn hoạt động và có cơ chế hết hạn an toàn. Nếu chỉ dùng counter tăng/giảm, lỗi worker có thể khiến slot bị chiếm vĩnh viễn hoặc bị giải phóng hai lần.
+Concurrency limits should use time-bound leases or distributed semaphores because workers can crash before releasing slots. Leases must renew while jobs remain active and expire safely. With simple increment/decrement counters, worker crashes can permanently leak slots or cause double-releases.
 
-## 10. Thuật toán thực thi quota
+## 10. Quota Enforcement Algorithms
 
-### Fixed window
+### Fixed Window
 
-Đếm số lần sử dụng trong một cửa sổ cố định, ví dụ mỗi phút hoặc mỗi tháng. Cách này đơn giản và tiết kiệm trạng thái. Nhược điểm là burst ở ranh giới cửa sổ: client có thể gửi gần hết quota ngay trước khi reset rồi gửi tiếp ngay sau reset.
+Counts usage within a fixed window, such as per minute or per month. Simple and state-efficient. Drawback is boundary bursts: a client can send nearly its full quota right before reset and again right after reset.
 
-### Sliding window
+### Sliding Window
 
-Tính số request hoặc lượng sử dụng trong cửa sổ trượt. Có thể dùng log sự kiện hoặc counter theo các bucket thời gian nhỏ. Cách này mượt hơn nhưng cần nhiều trạng thái hoặc phép tính hơn.
+Calculates requests or usage over a moving window using event logs or sub-window bucket counters. Smoother enforcement, but requires more state or computation.
 
-### Token bucket
+### Token Bucket
 
-Bucket chứa token, token được bổ sung theo tốc độ xác định đến mức tối đa. Mỗi request tiêu thụ một hoặc nhiều token. Cơ chế này cho phép burst có giới hạn nhưng duy trì tốc độ trung bình. Token bucket phù hợp với rate limit; quota tháng vẫn thường cần counter riêng.
+A bucket holds tokens refilled at a steady rate up to a maximum capacity. Each request consumes one or more tokens. Allows bounded bursts while maintaining an average rate. Token bucket fits rate limits; monthly quotas still generally require dedicated counters.
 
-### Leaky bucket
+### Leaky Bucket
 
-Request được xử lý hoặc đưa ra khỏi bucket theo tốc độ ổn định. Cơ chế này giúp làm phẳng lưu lượng và phù hợp khi cần kiểm soát tốc độ xử lý tác vụ.
+Requests are processed or drained at a steady rate. Smooths traffic and suits scenarios requiring paced task execution.
 
-Không có thuật toán duy nhất phù hợp cho mọi metric. Có thể dùng fixed/calendar counter cho quota tháng, token bucket cho rate limit và lease/semaphore cho concurrency. Việc chọn thuật toán phải tính đến tính chính xác, lưu lượng, chi phí trạng thái và khả năng chịu lỗi.
+No single algorithm fits every metric. You can use fixed/calendar counters for monthly quotas, token buckets for rate limits, and leases/semaphores for concurrency. Algorithm choice must weigh accuracy, traffic volume, state cost, and fault tolerance.
 
-## 11. Thực thi phân tán và cập nhật nguyên tử
+## 11. Distributed Enforcement and Atomic Updates
 
-Trong môi trường nhiều application instance, bộ đếm trong bộ nhớ của một instance không thể đảm bảo quota toàn hệ thống. Nếu 5 instance mỗi instance cho phép 100 request/phút, client có thể đạt gần 500 request/phút khi lưu lượng được phân phối đều.
+Across multiple application instances, in-memory counters on one instance cannot enforce system-wide quotas. If 5 instances each allow 100 requests/minute, a client can reach nearly 500 requests/minute when traffic spreads evenly.
 
-Các lựa chọn thường gặp:
+Common options:
 
-- API gateway hoặc rate-limit service dùng kho trạng thái dùng chung.
-- Redis với atomic operation hoặc Lua script cho phép kiểm tra và tăng counter trong một thao tác.
-- Database transaction với row lock hoặc conditional update cho quota có yêu cầu kiểm toán cao.
-- Usage ledger/event stream kết hợp counter materialized cho billing và đối soát.
+- API gateway or rate-limit service backed by a shared state store.
+- Redis with atomic operations or Lua scripts combining check and increment in one operation.
+- Database transactions with row locks or conditional updates for high-audit quotas.
+- Usage ledger/event stream paired with materialized counters for billing and reconciliation.
 
-Kiểm tra quota rồi tăng counter bằng hai thao tác tách rời có race condition:
+Checking quota then incrementing in two separate operations introduces a race condition:
 
 ```text
-Request A: đọc remaining = 1
-Request B: đọc remaining = 1
-Request A: thấy còn quota -> cho phép
-Request B: thấy còn quota -> cho phép
-Request A: tăng counter
-Request B: tăng counter
+Request A: reads remaining = 1
+Request B: reads remaining = 1
+Request A: sees quota available -> allow
+Request B: sees quota available -> allow
+Request A: increments counter
+Request B: increments counter
 ```
 
-Hai request đã cùng sử dụng đơn vị cuối cùng. Hãy thực hiện check-and-consume nguyên tử bằng transaction, conditional update hoặc script phía kho trạng thái. Với nhiều bucket, cần bảo đảm tất cả bucket được reserve nhất quán hoặc có cơ chế bù trừ nếu một bucket thành công còn bucket khác thất bại.
+Both requests consumed the final remaining unit. Perform check-and-consume atomically via transactions, conditional updates, or state-store scripts. With multiple buckets, ensure all buckets reserve consistently or compensate if one succeeds and another fails.
 
-### Ví dụ atomic counter với Redis Lua
+### Atomic Counter Example with Redis Lua
 
-Script minh họa cho một fixed window counter:
+Illustrative script for a fixed-window counter:
 
 ```lua
 local current = redis.call('GET', KEYS[1])
@@ -263,60 +263,60 @@ end
 return {1, updated, limit - updated}
 ```
 
-Script chạy nguyên tử trên Redis. Ứng dụng cần tạo key có namespace chứa tenant/client/metric/period, kiểm tra cost là số nguyên không âm, đặt TTL phù hợp và xử lý lỗi Redis. Nếu dùng Redis Cluster, các key cần được bố trí cùng hash slot khi một script phải thao tác nhiều key. Đây là ví dụ fixed window đơn giản; hệ thống billing có yêu cầu đối soát cần thêm ledger và quy trình reconciliation.
+The script runs atomically on Redis. The application must namespace keys by tenant/client/metric/period, validate that cost is a non-negative integer, set appropriate TTLs, and handle Redis errors. Under Redis Cluster, keys must reside in the same hash slot if a script operates on multiple keys. This is a basic fixed-window example; billing systems requiring reconciliation need an additional ledger and reconciliation workflow.
 
-Không dùng một key counter chung cho tất cả tenant. Phải phân vùng theo chủ thể, metric và kỳ để tránh khách hàng này tiêu thụ quota của khách hàng khác.
+Never share a single counter key across all tenants. Partition by subject, metric, and period so one customer cannot consume another's quota.
 
-## 12. Nhiều quota bucket trong cùng một request
+## 12. Multiple Quota Buckets in a Single Request
 
-Một request export có thể cần kiểm tra:
+An export request might need to check:
 
-1. Plan có entitlement `report.export` không?
-2. Tenant còn quota export trong billing cycle không?
-3. API key có rate limit riêng còn không?
-4. User có quota cá nhân nếu nghiệp vụ yêu cầu không?
-5. Endpoint có slot concurrency không?
-6. Dữ liệu truy vấn có nằm trong tenant và object scope không?
+1. Does the plan include the `report.export` entitlement?
+2. Does the tenant have export quota remaining in the billing cycle?
+3. Is the API key within its own rate limit?
+4. Does the user have personal quota if business rules require it?
+5. Does the endpoint have an available concurrency slot?
+6. Is the queried data within tenant and object scope?
 
-Nên định nghĩa thứ tự kiểm tra để giảm chi phí: xác thực identity và entitlement trước, sau đó kiểm tra scope/object, payload/page limit, rate limit, quota và concurrency trước khi tạo side effect. Một số kiểm tra phải nằm trong transaction hoặc bước reserve để tránh trạng thái thay đổi giữa lúc check và consume.
+Define evaluation ordering to minimize cost: verify identity and entitlements first, then check scope/object, payload/page limits, rate limits, quotas, and concurrency before creating side effects. Certain checks must occur inside a transaction or reservation step to prevent state changes between check and consume.
 
-Nếu một bucket đã bị trừ nhưng bucket khác từ chối, hệ thống cần rollback hoặc release phần đã reserve. Không để client bị trừ quota dù request không được nhận theo hợp đồng, trừ khi policy công bố rõ phí cho request thất bại hoặc tài nguyên đã tiêu thụ.
+If one bucket is deducted and another rejects, roll back or release the reserved amount. Do not charge clients quota for rejected requests unless policy explicitly charges for failed requests or consumed resources.
 
-## 13. Plan upgrade, downgrade và thay đổi hợp đồng
+## 13. Plan Upgrades, Downgrades, and Contract Changes
 
-Subscription có thể thay đổi giữa chu kỳ. Cần quy định rõ cách cập nhật entitlement:
+Subscriptions can change mid-cycle. Clearly specify how entitlements update:
 
-- **Upgrade ngay lập tức:** tăng giới hạn hoặc bật feature từ thời điểm hiệu lực; phần quota đã dùng được giữ lại hay tính lại theo hợp đồng.
-- **Downgrade cuối kỳ:** tiếp tục dùng plan hiện tại đến ngày kết thúc; plan mới áp dụng khi chu kỳ tiếp theo bắt đầu.
-- **Downgrade tức thời:** nếu usage hiện tại vượt hạn mức mới, có thể chặn request mới, cho phép đọc dữ liệu cũ hoặc chuyển sang trạng thái chỉ đọc theo chính sách.
-- **Subscription hết hạn hoặc payment issue:** xác định grace period, tính năng bị khóa và hành vi API.
-- **Hợp đồng tùy chỉnh:** lưu nguồn phê duyệt, người thay đổi, effective date và expiry của override.
+- **Immediate upgrade:** raise limits or enable features upon effective time; define whether already-used quota carries over or recalculates per contract.
+- **End-of-period downgrade:** retain current plan until cycle end; new plan takes effect when the next cycle starts.
+- **Immediate downgrade:** if current usage exceeds the new limit, block new requests, allow reading existing data, or switch to read-only mode per policy.
+- **Expired subscription or payment issues:** define grace periods, disabled features, and API behavior.
+- **Custom contracts:** record approver, modifier, effective date, and override expiration.
 
-Không lấy plan từ cache lâu đến mức một client đã bị hạ gói vẫn được dùng quyền cũ vô thời hạn. Cache cần có TTL và cơ chế invalidation khi subscription thay đổi. Với thao tác nhạy cảm hoặc có chi phí cao, có thể đọc entitlement mới nhất hoặc dùng version policy để phát hiện cache cũ.
+Do not cache plans so long that a downgraded client retains old permissions indefinitely. Caches require TTLs and invalidation on subscription changes. For sensitive or expensive operations, fetch fresh entitlements or use policy versions to detect stale caches.
 
-Nếu usage hiện tại vượt quota sau khi downgrade, không tự xóa lịch sử usage. Hãy áp dụng quy tắc rõ ràng: chặn thao tác mới, cho phép hoàn tất job đã reserve, hoặc yêu cầu nâng gói. Mọi ngoại lệ phải có audit và thời hạn.
+If current usage exceeds the quota after a downgrade, do not delete historical usage. Enforce clear rules: block new operations, allow reserved jobs to finish, or require upgrading. Every exception must be audited and time-bound.
 
-## 14. Ngoại lệ quota và override có kiểm soát
+## 14. Quota Exceptions and Controlled Overrides
 
-Khách hàng có thể cần tăng hạn mức tạm thời trong chiến dịch hoặc khi di chuyển dữ liệu. Không nên sửa trực tiếp counter hoặc hardcode `if (clientId == ...)` trong controller.
+Customers may need temporary limit increases during campaigns or data migrations. Never manually edit counters directly or hardcode `if (clientId == ...)` in controllers.
 
-Một quota override nên có:
+A quota override should include:
 
-- Chủ thể và metric được áp dụng.
-- Giá trị tăng thêm hoặc giới hạn thay thế.
-- Lý do và ticket/contract tham chiếu.
-- Người yêu cầu và người phê duyệt.
-- Thời điểm bắt đầu, hết hạn và timezone.
-- Phạm vi endpoint, tenant và environment.
-- Audit event khi tạo, sửa, dùng hoặc thu hồi.
+- Target subject and metric.
+- Additive delta or replacement limit.
+- Reason and referenced ticket/contract.
+- Requester and approver.
+- Start time, expiration time, and timezone.
+- Endpoint, tenant, and environment scope.
+- Audit events upon creation, modification, usage, or revocation.
 
-Override phải có expiry; không tạo ngoại lệ vĩnh viễn chỉ vì hỗ trợ khách hàng từng cần tăng quota. Hãy xác định override cộng thêm vào plan, thay thế plan hay chỉ áp dụng cho một endpoint. Cách kết hợp phải rõ để không vô tình cấp quyền vượt hợp đồng.
+Overrides must expire; never leave permanent exceptions simply because support once raised a customer's quota. Specify whether the override adds onto the plan, replaces the plan, or applies to a single endpoint. Combination rules must be clear so entitlements are never inadvertently exceeded beyond contract.
 
-## 15. API response khi hết quota hoặc rate limit
+## 15. API Responses When Quota or Rate Limit Is Exhausted
 
-Khi vượt rate limit hoặc quota, API thường trả `429 Too Many Requests`. Response nên giúp client hiểu giới hạn và thời điểm có thể thử lại mà không tiết lộ dữ liệu nội bộ.
+When exceeding rate limits or quotas, APIs typically return `429 Too Many Requests`. Responses should help clients understand the limit and when to retry without exposing internal details.
 
-Ví dụ:
+Example:
 
 ```http
 HTTP/1.1 429 Too Many Requests
@@ -336,76 +336,76 @@ RateLimit-Reset: 3600
 }
 ```
 
-Tên header và format trong ví dụ cần khớp với chuẩn/API contract mà hệ thống chọn; `RateLimit-*` là các trường RateLimit phổ biến được định nghĩa cho HTTP. Trong ví dụ này, `RateLimit-Reset` biểu diễn số giây còn lại tới lúc reset; `resetAt` trong body biểu diễn thời điểm tuyệt đối theo UTC. `Retry-After` có thể biểu diễn số giây hoặc HTTP date. Với quota theo chu kỳ, cả thời gian chờ và thời điểm reset cần phản ánh đúng bucket thực tế.
+Header names and formats in examples should match the standard/API contract chosen by the system; `RateLimit-*` are standard RateLimit fields defined for HTTP. In this example, `RateLimit-Reset` expresses remaining seconds until reset; `resetAt` in the body expresses the absolute UTC timestamp. `Retry-After` may be seconds or an HTTP date. For cyclical quotas, both wait duration and reset time must accurately reflect the actual exhausted bucket.
 
-Phân biệt lỗi:
+Distinguishing errors:
 
-| Tình huống | Response thường dùng |
+| Situation | Typical Response |
 |---|---|
-| Thiếu hoặc key/token không hợp lệ | `401 Unauthorized` |
-| Client không có entitlement hoặc scope | `403 Forbidden` |
-| Vượt rate limit hoặc quota sử dụng | `429 Too Many Requests` |
-| Payload vượt kích thước tối đa | `413 Content Too Large` |
-| Trạng thái subscription không cho phép thao tác | `403` hoặc mã lỗi nghiệp vụ theo hợp đồng |
-| Hệ thống quota tạm thời không khả dụng | `503 Service Unavailable` nếu không thể đánh giá an toàn |
+| Missing or invalid key/token | `401 Unauthorized` |
+| Client lacks entitlement or scope | `403 Forbidden` |
+| Rate limit or usage quota exceeded | `429 Too Many Requests` |
+| Payload exceeds maximum size | `413 Content Too Large` |
+| Subscription status disallows operation | `403` or contract-defined business error code |
+| Quota system temporarily unavailable | `503 Service Unavailable` if unsafe to evaluate |
 
-Không trả `429` cho mọi lỗi phân quyền vì client sẽ retry sai cách. Cũng không trả `403` cho quota hết nếu hợp đồng cần client chờ reset hoặc nâng plan. Error code nên ổn định để SDK có thể xử lý tự động.
+Do not return `429` for authorization errors because clients will retry improperly. Nor return `403` for exhausted quota if the contract expects clients to wait for reset or upgrade plans. Error codes should be stable so SDKs can handle them programmatically.
 
-## 16. Retry, idempotency và cách tính quota
+## 16. Retries, Idempotency, and Quota Accounting
 
-Client có thể retry khi timeout hoặc nhận lỗi tạm thời. Nếu mỗi retry đều bị tính như một thao tác mới, quota có thể bị trừ nhiều lần dù server chỉ tạo một job. Với endpoint có side effect hoặc tác vụ tốn kém, hãy kết hợp idempotency key.
+Clients can retry upon timeouts or transient errors. If every retry is billed as a new operation, quota can be deducted multiple times even though the server created only one job. For endpoints with side effects or expensive tasks, pair with idempotency keys.
 
-Quy tắc nên nêu rõ:
+Rules must clarify:
 
-- Cùng idempotency key và cùng request fingerprint có trả lại kết quả cũ hay không.
-- Request bị từ chối trước khi tạo tác vụ có bị tính quota không.
-- Request đã được nhận nhưng worker thất bại có hoàn quota hay không.
-- Một lần retry của job đã tạo có tạo reservation mới không.
-- Key được lưu trong phạm vi client/tenant nào và giữ trong bao lâu.
-- Cùng key nhưng payload khác phải bị từ chối.
+- Whether an identical idempotency key and request fingerprint return the cached response.
+- Whether requests rejected before task creation consume quota.
+- Whether accepted requests whose workers fail refund quota.
+- Whether a retry of an already-created job creates a new reservation.
+- Which client/tenant scope stores the key and for how long.
+- Same key with a different payload must be rejected.
 
-Idempotency key không thay thế quota. Một client có thể tạo nhiều key khác nhau để né hạn mức. Quota phải được tính theo business identity và usage ledger, còn idempotency ngăn xử lý trùng cùng một thao tác.
+Idempotency keys do not replace quotas. A client can generate many distinct keys to bypass limits. Quotas must be accounted against business identity and usage ledgers, while idempotency prevents duplicate processing of the same operation.
 
-## 17. Fail-open hay fail-closed khi quota service gặp lỗi?
+## 17. Fail-Open or Fail-Closed When the Quota Service Fails?
 
-Nếu kho quota hoặc policy service không khả dụng, hệ thống phải chọn hành vi phù hợp với rủi ro. Không có một lựa chọn đúng cho mọi endpoint.
+If the quota store or policy service becomes unavailable, the system must choose behavior aligned with risk. No single choice suits every endpoint.
 
-| Loại thao tác | Hành vi thường phù hợp | Lý do |
+| Operation Type | Typical Appropriate Behavior | Reason |
 |---|---|---|
-| Đọc công khai, chi phí thấp | Có thể fail-open có giới hạn cục bộ | Ưu tiên khả dụng, rủi ro chi phí thấp |
-| Export lớn, compute đắt | Fail-closed hoặc từ chối nhận job | Không biết quota còn có thể gây cạn tài nguyên |
-| Thanh toán, chuyển tiền | Fail-closed với quota/risk policy bắt buộc | Tránh vượt hạn mức nghiệp vụ hoặc tài chính |
-| Health check | Thường bỏ qua quota khách hàng | Phục vụ kiểm tra vận hành, cần bảo vệ riêng khỏi lạm dụng |
+| Low-cost public reads | Can fail-open with local cap | Prioritizes availability; low cost risk |
+| Large exports, expensive compute | Fail-closed or reject new jobs | Unchecked quotas can exhaust resources |
+| Payments, money transfers | Fail-closed with mandatory quota/risk policies | Avoids exceeding business or financial limits |
+| Health checks | Typically bypass customer quotas | Supports operational probes; needs separate abuse protection |
 
-Nếu dùng fallback local, phải có hard cap, thời gian hiệu lực ngắn và telemetry. Không để mỗi instance tự cho phép toàn bộ quota khi Redis mất kết nối; tổng mức vượt có thể tăng theo số instance. Với quota tính phí, cần ghi usage event bền vững và có reconciliation sau sự cố.
+When using local fallbacks, enforce hard caps, short validity, and telemetry. Never let each instance grant the entire quota independently during a Redis outage; total overage can multiply with instance count. For billable quotas, durably log usage events and run post-incident reconciliation.
 
-## 18. Tránh quota bypass và lạm dụng theo nhiều danh tính
+## 18. Preventing Quota Bypass and Multi-Identity Abuse
 
-Attacker có thể cố tình chia nhỏ lưu lượng hoặc thay đổi thông tin nhận diện:
+Attackers may deliberately split traffic or alter identifiers:
 
-- Tạo nhiều API key cho cùng tenant.
-- Dùng nhiều user account trong cùng project.
-- Thay IP, proxy hoặc địa chỉ mạng.
-- Gọi các endpoint alias hoặc phiên bản API khác nhau để né counter.
-- Chia một tác vụ lớn thành nhiều request nhỏ.
-- Gửi request song song ngay trước thời điểm reset.
-- Tạo nhiều job rồi hủy sau khi hệ thống đã tiêu thụ tài nguyên.
+- Creating multiple API keys for the same tenant.
+- Using multiple user accounts within the same project.
+- Rotating IPs, proxies, or network addresses.
+- Calling endpoint aliases or older API versions to dodge counters.
+- Splitting one large task into many small requests.
+- Sending parallel requests right before reset boundaries.
+- Creating many jobs then canceling them after resources were consumed.
 
-Biện pháp:
+Countermeasures:
 
-- Áp dụng bucket tổng theo tenant/account, ngoài bucket theo key/user.
-- Tính quota theo business action hoặc resource cost, không chỉ route URL.
-- Chuẩn hóa endpoint aliases về cùng metric/policy.
-- Giới hạn batch size, page size, số job và concurrency.
-- Dùng risk signal như tốc độ tăng usage, nhiều key mới, pattern truy vấn và lỗi bất thường.
-- Có quota tổng hệ thống và circuit breaker để bảo vệ hạ tầng.
-- Không dựa duy nhất vào IP; IP có thể dùng chung hoặc thay đổi hợp lệ.
+- Enforce aggregate buckets at the tenant/account level alongside per-key/user buckets.
+- Account quotas by business action or resource cost, not solely route URLs.
+- Normalize endpoint aliases onto the same metric/policy.
+- Bound batch size, page size, job count, and concurrency.
+- Use risk signals like usage velocity, new key creation spikes, query patterns, and anomalous errors.
+- Enforce system-wide global quotas and circuit breakers to protect infrastructure.
+- Do not rely solely on IP; IPs can be shared or legitimately change.
 
-Với thao tác có giá trị tiền, hãy tính cả tổng giá trị trong một khoảng thời gian và các giao dịch liên quan. Ví dụ, hạn mức 100 triệu đồng/ngày không nên bị né bằng cách gửi 100 giao dịch một triệu nếu policy dự kiến giới hạn tổng giá trị.
+For monetary operations, enforce cumulative value caps over a time window as well as related transactions. For example, a 100 million VND/day limit must not be bypassable by sending 100 one-million transactions if the policy intends to cap total value.
 
-## 19. Ví dụ thiết kế policy và service trong Spring Boot
+## 19. Example Policy and Service Design in Spring Boot
 
-Controller nên nhận diện hành động, còn policy/quota service chịu trách nhiệm tính hạn mức và ghi nhận sử dụng. Ví dụ minh họa:
+Controllers should identify the action while policy/quota services calculate limits and record usage. Illustrative example:
 
 ```java
 @PostMapping("/api/v1/reports/exports")
@@ -422,7 +422,7 @@ public ExportJobResponse createExport(
 }
 ```
 
-Service kiểm tra entitlement, scope/object và reserve quota:
+Service checks entitlements, scope/object, and reserves quota:
 
 ```java
 @Transactional
@@ -455,9 +455,9 @@ public ExportJobResponse create(
 }
 ```
 
-Đây là code khung để minh họa luồng, không phải implementation hoàn chỉnh có thể biên dịch trực tiếp. Cần bảo đảm idempotency record, reservation và job được tạo nguyên tử hoặc có cơ chế outbox/compensation. `maxRowsAllowed` không được dựa vào số dòng client tự khai báo; service phải giới hạn truy vấn và đo usage thực tế. `quotaService.reserve` phải cập nhật bucket nguyên tử trong kho trạng thái dùng chung, không chỉ kiểm tra rồi tăng counter ở hai bước.
+This is skeleton code illustrating the flow, not a complete directly compilable implementation. Ensure idempotency records, reservations, and jobs are created atomically or via outbox/compensation. `maxRowsAllowed` must not rely on client-declared row counts; the service must cap queries and measure actual usage. `quotaService.reserve` must update buckets atomically in shared state rather than checking and incrementing in two steps.
 
-Worker hoàn tất job và settle quota:
+Worker completes the job and settles quota:
 
 ```java
 public void completeExport(UUID jobId, long actualRows) {
@@ -472,63 +472,63 @@ public void completeExport(UUID jobId, long actualRows) {
 }
 ```
 
-Trong thực tế, cập nhật trạng thái job và settle reservation cần idempotent, có transaction/outbox hoặc state transition nguyên tử. Nếu worker retry, không settle hai lần. Nếu worker chết, reservation có TTL và reconciliation job phải xử lý reservation treo.
+In practice, updating job state and settling reservations must be idempotent, using transactions/outbox or atomic state transitions. If a worker retries, never settle twice. If a worker dies, reservations need TTLs and a reconciliation job must clean up orphaned reservations.
 
-## 20. Kiểm thử quota theo plan và business rule
+## 20. Testing Quotas by Plan and Business Rules
 
-Kiểm thử cần xác minh không chỉ counter mà cả entitlement, chủ thể, chu kỳ và side effect:
+Testing must verify not only counters but also entitlements, subjects, cycles, and side effects:
 
-| Nhóm test | Tình huống |
+| Test Group | Scenario |
 |---|---|
-| Plan entitlement | Plan không có feature thử gọi endpoint; plan hợp lệ dùng đúng tính năng |
-| Identity | Tenant tạo nhiều key; quota tổng không bị nhân lên; tenant A không ảnh hưởng tenant B |
-| Boundary | Request cuối vừa chạm quota; request tiếp theo bị từ chối; kiểm tra đúng thời điểm reset |
-| Window | Fixed window burst ở ranh giới; rolling window và billing cycle khác nhau |
-| Cost | Request nhỏ và export lớn bị tính theo cost/rows đúng policy |
-| Concurrency | Nhiều request cùng tiêu thụ đơn vị cuối; không vượt quota do race condition |
-| Multi-bucket | Một bucket hết hạn mức; các bucket khác được rollback/release đúng |
-| Reservation | Job hoàn tất, thất bại, timeout, worker crash và reservation hết TTL |
-| Retry | Cùng idempotency key không bị trừ hai lần; cùng key với payload khác bị từ chối |
-| Upgrade/downgrade | Plan đổi giữa kỳ; cache cũ; usage đã vượt quota mới |
-| Override | Ngoại lệ đúng scope và expiry; hết hạn thì policy gốc có hiệu lực |
-| Failure mode | Redis/policy service unavailable; fallback không làm quota tăng theo số instance |
-| Response | `429`, `Retry-After`, reset time và error code chính xác |
-| Bypass | Nhiều key, endpoint alias, batch chia nhỏ, thay IP hoặc user |
+| Plan entitlement | Plan lacking feature attempts endpoint; valid plan uses allowed features |
+| Identity | Tenant creates multiple keys; total quota is not multiplied; Tenant A cannot affect Tenant B |
+| Boundary | Last request hits quota; next is rejected; accurate reset timing verified |
+| Window | Fixed-window boundary bursts; rolling window vs. billing cycle behavior |
+| Cost | Small requests vs. large exports billed accurately by cost/rows per policy |
+| Concurrency | Concurrent requests consuming final unit; no overage from race conditions |
+| Multi-bucket | One bucket exhausted; other buckets roll back/release properly |
+| Reservation | Job completes, fails, times out, worker crashes, and reservation TTL expires |
+| Retry | Same idempotency key is not deducted twice; same key with different payload is rejected |
+| Upgrade/downgrade | Mid-cycle plan change; stale cache; usage already exceeding new quota |
+| Override | Exception matches scope and expiry; original policy resumes upon expiration |
+| Failure mode | Redis/policy service unavailable; fallback does not scale quota with instance count |
+| Response | `429`, `Retry-After`, reset time, and error codes are accurate |
+| Bypass | Multiple keys, endpoint aliases, split batches, rotated IPs or users |
 
-Test phân tán nên chạy với nhiều application instance và nhiều request đồng thời. Test đơn luồng trong một JVM không phát hiện được lỗi counter cục bộ hoặc race condition giữa instance.
+Distributed tests should run across multiple application instances with concurrent requests. Single-threaded tests in a single JVM cannot uncover local-counter bugs or cross-instance race conditions.
 
-## 21. Giám sát và đối soát usage
+## 21. Usage Monitoring and Reconciliation
 
-Metric và audit nên cho biết client nào đang sử dụng quota nào, tốc độ ra sao và vì sao request bị từ chối. Các trường có thể ghi nhận:
+Metrics and audits should show which client uses which quota, at what rate, and why requests are rejected. Fields to capture:
 
-- Tenant/client/project ID và key ID ở dạng định danh không bí mật.
-- Plan ID, version policy và entitlement được áp dụng.
-- Metric, đơn vị cost, period key và usage trước/sau.
-- Reservation ID, job ID, idempotency key fingerprint và trạng thái settle.
-- Route template, method, status code, request ID và thời gian xử lý.
-- Lý do từ chối: feature disabled, quota exhausted, rate limit, concurrency hoặc payload limit.
+- Non-secret identifiers for tenant/client/project ID and key ID.
+- Plan ID, policy version, and applied entitlement.
+- Metric, cost unit, period key, and before/after usage.
+- Reservation ID, job ID, idempotency key fingerprint, and settlement status.
+- Route template, method, status code, request ID, and processing duration.
+- Rejection reason: feature disabled, quota exhausted, rate limit, concurrency, or payload limit.
 
-Không ghi raw API key, access token, secret hoặc payload nhạy cảm vào log. Dùng identifier hoặc fingerprint đã được bảo vệ để nối các sự kiện.
+Never write raw API keys, access tokens, secrets, or sensitive payloads into logs. Use protected identifiers or fingerprints to correlate events.
 
-Nên có dashboard cho usage theo plan, tenant, endpoint và chu kỳ; cảnh báo khi usage tăng đột biến, client gần hết quota, reservation treo, counter lệch với usage ledger hoặc override sắp hết hạn. Với quota tính phí, cần đối soát giữa usage ledger, counter vận hành và dữ liệu billing; counter Redis có thể phục vụ enforcement nhưng không nhất thiết là nguồn sự thật duy nhất cho hóa đơn.
+Maintain dashboards for usage by plan, tenant, endpoint, and cycle; alert on usage spikes, clients nearing exhaustion, hanging reservations, counters drifting from usage ledgers, or expiring overrides. For billable quotas, reconcile usage ledgers, operational counters, and billing records; Redis counters handle enforcement but need not be the sole source of truth for invoicing.
 
-## 22. Checklist thiết kế quota
+## 22. Quota Design Checklist
 
-- [ ] Chủ thể quota được xác định từ identity/subscription phía server, không lấy plan hoặc tenant từ client.
-- [ ] Plan, entitlement, quota, rate limit, concurrency và resource limit được phân biệt rõ.
-- [ ] Đơn vị tiêu thụ phản ánh chi phí hoặc tác động nghiệp vụ, không chỉ đếm request nếu chi phí khác nhau.
-- [ ] Có bucket phù hợp theo key, user, tenant/project, endpoint và toàn hệ thống.
-- [ ] Chu kỳ, timezone, reset, rollover và billing cycle được định nghĩa rõ.
-- [ ] Request đồng thời được check-and-consume hoặc reserve nguyên tử.
-- [ ] Tác vụ dài có reservation, commit/settle, release và TTL/reconciliation.
-- [ ] Retry và idempotency không làm trừ quota trùng hoặc tạo nhiều job.
-- [ ] Plan upgrade/downgrade, subscription hết hạn và grace period có quy tắc cụ thể.
-- [ ] Override có người phê duyệt, phạm vi, lý do, thời hạn và audit.
-- [ ] Hành vi fail-open/fail-closed được chọn theo rủi ro và có hard cap khi fallback.
-- [ ] Response hết quota có status/error code và thời điểm reset/retry rõ ràng.
-- [ ] Test bao gồm boundary, concurrency, multi-instance, bypass, failure và side effect.
-- [ ] Usage được giám sát và đối soát; log không chứa credential hoặc dữ liệu nhạy cảm.
+- [ ] Quota subject derives from server-side identity/subscription, not client-supplied plan or tenant.
+- [ ] Plan, entitlement, quota, rate limit, concurrency, and resource limits are clearly separated.
+- [ ] Consumption units reflect actual cost or business impact rather than raw request counts where costs vary.
+- [ ] Appropriate buckets exist by key, user, tenant/project, endpoint, and system-wide.
+- [ ] Cycles, timezones, resets, rollovers, and billing cycles are explicitly defined.
+- [ ] Concurrent requests perform atomic check-and-consume or reservation.
+- [ ] Long-running tasks implement reservation, commit/settle, release, and TTL/reconciliation.
+- [ ] Retries and idempotency neither double-charge quota nor create duplicate jobs.
+- [ ] Plan upgrades/downgrades, expired subscriptions, and grace periods have explicit rules.
+- [ ] Overrides require approvers, scopes, reasons, expiration, and audits.
+- [ ] Fail-open/fail-closed behavior is selected by risk and enforces hard caps during fallback.
+- [ ] Quota exhaustion responses include clear status/error codes and reset/retry timing.
+- [ ] Tests cover boundaries, concurrency, multi-instance, bypasses, failures, and side effects.
+- [ ] Usage is monitored and reconciled; logs exclude credentials or sensitive data.
 
-## Kết luận
+## Conclusion
 
-Quota theo client plan quy định entitlement khách hàng được mua hoặc được cấp; business rule xác định cách giới hạn từng hành động và tài nguyên thực tế. Một thiết kế an toàn phải xác định đúng chủ thể tính quota, đơn vị tiêu thụ, chu kỳ, nhiều bucket áp dụng đồng thời và cách xử lý request song song, retry, plan change cùng ngoại lệ. Rate limit bảo vệ tốc độ, quota bảo vệ tổng mức sử dụng, concurrency và resource limit bảo vệ công suất của từng thao tác. Khi enforcement được thực hiện nguyên tử, response minh bạch, usage được giám sát và authorization vẫn được kiểm tra độc lập, hệ thống có thể bảo vệ hạ tầng đồng thời thực thi đúng quyền lợi và giới hạn của từng khách hàng.
+Plan-based quotas define the entitlements a customer purchases or is granted; business rules define limits on real-world actions and resources. A secure design must accurately determine the metered subject, consumption unit, cycle, simultaneously applied buckets, and handling of concurrent requests, retries, plan changes, and exceptions. Rate limits protect throughput, quotas cap total period usage, and concurrency/resource limits protect per-operation capacity. When enforcement is atomic, responses are transparent, usage is monitored, and authorization remains independently verified, the system protects infrastructure while accurately enforcing each customer's rights and limits.

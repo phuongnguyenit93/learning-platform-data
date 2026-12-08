@@ -1,33 +1,33 @@
-# Đồng thuận, bầu chọn nút dẫn đầu và trật tự cập nhật
+# Consensus, Leader Election, and Update Ordering
 
-Giả sử một nền tảng học tập có ba máy chủ lưu trạng thái đăng ký lớp. Học viên A và B đồng thời xin **chỗ cuối cùng**. Một máy chủ mất kết nối, một máy chủ khởi động lại, còn máy chủ thứ ba vẫn nhận yêu cầu. Làm sao hệ thống xác định **ai được đăng ký**, tránh hai máy chủ cùng cấp chỗ và bảo đảm máy chủ mới lên không làm mất các thay đổi đã xác nhận?
+Suppose a learning platform has three servers storing course enrollment state. Learners A and B simultaneously request the **last seat**. One server loses connectivity, one server restarts, and the third server is still receiving requests. How does the system determine **who gets enrolled**, prevent two servers from both granting the seat, and ensure a newly restarted server does not lose confirmed changes?
 
-Trong một chương trình chạy trên một máy, có thể sử dụng khóa, transaction và một trình tự lệnh. Trong **hệ thống phân tán**, các máy có bộ nhớ riêng, trao đổi qua mạng có thể chậm/mất gói, và không có đồng hồ vật lý toàn cục bảo đảm mọi máy nhìn các sự kiện theo cùng thứ tự. Khi máy chủ hiện tại biến mất, những máy còn lại còn phải xác định ai có quyền điều phối **dòng cập nhật tiếp theo**.
+In a program running on a single machine, we can use locks, transactions, and a single instruction sequence. In a **distributed system**, machines have separate memory, communicate over a network that may delay or drop packets, and have no global physical clock guaranteeing that every machine observes events in the same order. When the current server disappears, the remaining machines must also determine who has authority to coordinate the **next stream of updates**.
 
-**Đồng thuận phân tán (*distributed consensus*)** giúp một nhóm nút đi đến quyết định nhất quán về một giá trị hoặc một chuỗi quyết định, trong mô hình lỗi đã xác định. Các thuật toán như **Raft** và họ **Paxos** dùng cơ chế **quorum, nhiệm kỳ/phiên, biểu quyết và nhật ký** để xây dựng một *replicated state machine*: nhiều bản sao có thể áp dụng **cùng một dãy lệnh theo cùng thứ tự**.
+**Distributed consensus** enables a group of nodes to reach a consistent decision on a value or a sequence of decisions within a defined fault model. Algorithms such as **Raft** and the **Paxos** family use **quorums, terms/ballots, voting, and logs** to build a *replicated state machine*: multiple replicas can apply **the same sequence of commands in the same order**.
 
-Bài thuộc chương **Hệ thống phân tán**, nằm trong module **COMPUTER_SCIENCE_FUNDAMENTALS**. Định hướng module là xây dựng nền tảng khoa học máy tính từ tư duy tính toán, biểu diễn thông tin, logic, thuật toán, cấu trúc dữ liệu và độ phức tạp, đồng thời kết nối với hệ điều hành, mạng, cơ sở dữ liệu và những bài toán thực tế. Bài dùng sơ đồ, lịch sự kiện, phép tính quorum, Python minh họa và tình huống nền tảng học tập. **Các ví dụ Python là mô hình giáo khoa, không phải một thư viện Raft/Paxos đủ an toàn cho triển khai thực.**
+This lesson belongs to the **Distributed Systems** chapter in the **COMPUTER_SCIENCE_FUNDAMENTALS** module. The module aims to build a computer science foundation from computational thinking, information representation, logic, algorithms, data structures, and complexity, while connecting to operating systems, networking, databases, and practical engineering problems. The lesson uses diagrams, event timelines, quorum calculations, illustrative Python, and learning-platform scenarios. **The Python examples are pedagogical models, not a Raft/Paxos library safe for production deployment.**
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài, người học có thể:
+After this lesson, learners can:
 
-1. Giải thích vì sao **nhân bản dữ liệu** không tự bảo đảm các bản sao có cùng nội dung và cùng thứ tự cập nhật.
-2. Phân biệt **consensus, leader election, leader lease, replication, commit, apply và client acknowledgement**.
-3. Nêu rõ mô hình nút, thông điệp, phân hoạch mạng, lỗi dừng/crash–recovery và giới hạn của giả thiết **crash fault**.
-4. Phân tích thuộc tính **safety, liveness**, tính nhất quán tiền tố log và vì sao đa số nút lại quan trọng.
-5. Tính quorum đa số cho N nút và số lỗi nút có thể chịu trong cấu hình `2f+1`.
-6. Mô tả Raft ở mức khái niệm qua **follower, candidate, leader, term, election timer và voting**.
-7. Giải thích các điều kiện **log up-to-date**, **AppendEntries**, kiểm tra `prevLogIndex`/`prevLogTerm`, và **commitIndex**.
-8. Phân biệt **entry đã nhận**, **đã lưu bền**, **đã commit**, **đã apply** và **đã phản hồi client**.
-9. Hiểu vì sao leader cũ, mạng chia đôi, tin nhắn trễ và restart cần **term/fencing**.
-10. So sánh **thứ tự tổng**, **thứ tự nhân quả**, đồng hồ Lamport, linearizability, serializability và tính nhất quán của phép đọc.
-11. Nhận diện giới hạn **FLP**, lựa chọn nhất quán/sẵn sàng khi partition, và khác biệt giữa đồng thuận với giao dịch xuyên shard.
-12. Biết cách tiếp cận **reconfiguration, snapshot, compaction, idempotency, backpressure và kiểm thử lỗi**.
+1. Explain why **data replication** does not automatically guarantee that replicas hold the same content and the same update order.
+2. Distinguish **consensus, leader election, leader lease, replication, commit, apply, and client acknowledgement**.
+3. State clearly the model of nodes, messages, network partitions, crash–recovery failures, and the limits of the **crash-fault** assumption.
+4. Analyze **safety, liveness**, log prefix consistency, and why a majority of nodes matters.
+5. Compute the majority quorum for N nodes and the number of node failures tolerated in a `2f+1` configuration.
+6. Describe Raft conceptually through **follower, candidate, leader, term, election timer, and voting**.
+7. Explain the **log up-to-date** condition, **AppendEntries**, `prevLogIndex`/`prevLogTerm` checks, and **commitIndex**.
+8. Distinguish an entry that is **received**, **durably persisted**, **committed**, **applied**, and **acknowledged to the client**.
+9. Understand why old leaders, split networks, delayed messages, and restarts require **terms/fencing**.
+10. Compare **total order**, **causal order**, Lamport clocks, linearizability, serializability, and read consistency guarantees.
+11. Identify the **FLP** impossibility limit, consistency/availability trade-offs under partitions, and the difference between consensus and cross-shard transactions.
+12. Understand approaches to **reconfiguration, snapshots, compaction, idempotency, backpressure, and fault-injection testing**.
 
-## 2. Bản sao dữ liệu chưa đủ để có một kết quả duy nhất
+## 2. Replicated Data Is Not Enough for a Single Outcome
 
-Giả sử ba máy A, B, C cùng lưu:
+Suppose three machines A, B, and C all store:
 
 ```text
 course_id = 42
@@ -35,130 +35,130 @@ capacity = 30
 enrolled = 29
 ```
 
-Hai request tới hai nút khác nhau:
+Two requests arrive at two different nodes:
 
 ```text
-Client X --> A: "Đăng ký 1 chỗ"
-Client Y --> B: "Đăng ký 1 chỗ"
+Client X --> A: "Enroll 1 seat"
+Client Y --> B: "Enroll 1 seat"
 
-A đọc enrolled=29 -> ghi 30, trả thành công.
-B đọc enrolled=29 -> ghi 30, trả thành công.
-C chưa nhận được một trong hai cập nhật.
+A reads enrolled=29 -> writes 30, returns success.
+B reads enrolled=29 -> writes 30, returns success.
+C has not received one of the two updates yet.
 ```
 
-Nếu mỗi nút tự quyết định theo bản sao của mình, cả X và Y có thể nhận xác nhận **cùng một chỗ**. Sau đó sao chép các giá trị `enrolled=30` về C không tự khôi phục việc **ai thực sự có quyền đăng ký**.
+If each node decides independently from its own copy, both X and Y can receive confirmation for **the same seat**. Later copying `enrolled=30` values to C does not automatically recover **who actually had the right to enroll**.
 
-### 2.1. Cần thống nhất lệnh, không chỉ thống nhất giá trị cuối
+### 2.1. Agreeing on Commands, Not Only Final Values
 
-Một thiết kế replicated state machine không chỉ hỏi “giá trị `enrolled` hiện là bao nhiêu?” mà hỏi:
+A replicated state machine design does not merely ask “what is the current value of `enrolled`?”; it asks:
 
-1. Lệnh `Enroll(X)` hay `Enroll(Y)` được chấp nhận trước?
-2. Lệnh nào được **commit** trong một thứ tự chung?
-3. Khi áp dụng theo thứ tự đó, lệnh thứ hai có phải nhận `FULL`?
-4. Mọi bản sao có thể **replay** cùng thứ tự để được kết quả như nhau không?
+1. Was `Enroll(X)` or `Enroll(Y)` accepted first?
+2. Which command was **committed** in a shared order?
+3. When applied in that order, must the second command receive `FULL`?
+4. Can every replica **replay** the same order to obtain the exact same result?
 
-Một thuật toán đồng thuận cho **thứ tự lệnh** là một thành phần quan trọng. Nhưng trạng thái “không vượt capacity” còn cần **hàm áp dụng lệnh đúng và bất biến nghiệp vụ rõ ràng**.
+A consensus algorithm providing **command ordering** is a critical component. However, preserving “never exceed capacity” also requires **a correct command-application function and clear business invariants**.
 
-### 2.2. Đồng thuận khác đồng bộ file
+### 2.2. Consensus Differs from File Synchronization
 
-`rsync`, sao lưu file, gửi sự kiện bất đồng bộ hoặc copy một bảng theo chu kỳ có thể đưa dữ liệu giữa máy, nhưng **không tự chọn thứ tự duy nhất giữa hai thao tác cạnh tranh**.
+`rsync`, file backups, asynchronous event shipping, or periodic table copies can move data between machines, but **they do not automatically choose a single order between two competing operations**.
 
-Đồng thuận nhắm vào việc quyết định một giá trị/log theo giao thức. Cơ chế replication truyền trạng thái, cơ chế lưu bền giữ dữ liệu qua restart, còn ứng dụng phải bảo đảm **mỗi lệnh được diễn giải chính xác**.
+Consensus aims to decide a value or log according to a protocol. Replication mechanisms transmit state, durability mechanisms preserve data across restarts, and the application must ensure **every command is interpreted accurately**.
 
-## 3. Mô hình hệ thống: nút, mạng, lỗi
+## 3. System Model: Nodes, Network, and Faults
 
-Trước khi phát biểu “thuật toán bảo đảm điều gì”, phải xác định **mô hình lỗi**.
+Before stating “what an algorithm guarantees,” we must define the **fault model**.
 
-### 3.1. Nút
+### 3.1. Nodes
 
-Một nút (*node*) thường gồm một process và trạng thái trên bộ nhớ/đĩa. Một nút có thể:
+A *node* typically consists of a process and state in memory/on disk. A node can:
 
-- Đang hoạt động và gửi/nhận message.
-- Chậm hoặc treo một phần.
-- **Crash**: dừng hoạt động.
-- **Restart**: lên lại từ dữ liệu bền được lưu.
-- Mất kết nối với một phần hoặc toàn bộ những nút khác.
+- Be active and send/receive messages.
+- Be slow or partially stalled.
+- **Crash**: stop operating.
+- **Restart**: come back up from durably persisted data.
+- Lose connectivity with some or all other nodes.
 
-Trong mô hình **crash-fault**, nút được giả định không cố tình gửi message gian dối trái giao thức. Đây **không** phải mô hình Byzantine, nơi nút có thể gửi thông tin mâu thuẫn/độc hại.
+In the **crash-fault** model, nodes are assumed not to intentionally send forged messages that violate the protocol. This is **not** the Byzantine model, where nodes may send contradictory or malicious information.
 
-### 3.2. Mạng
+### 3.2. Network
 
-Thông điệp có thể:
+Messages can:
 
-- Trễ lâu hoặc đến với thứ tự khác.
-- Bị rơi, cần gửi lại.
-- Bị lặp do retry.
-- Đến sau khi người gửi đã mất vai trò leader.
-- Đi được theo hướng A→B nhưng không đi được B→A trong một khoảng.
+- Be delayed for a long time or arrive out of order.
+- Be dropped and require retransmission.
+- Be duplicated due to retries.
+- Arrive after the sender has already lost the leader role.
+- Travel from A→B without being able to travel from B→A for some interval.
 
-**Không có phản hồi** không chứng minh bên kia đã chết: cũng có thể do packet loss, network partition, overload hoặc timeout quá ngắn.
+**No response** does not prove the other party has crashed: it can also result from packet loss, a network partition, overload, or an overly short timeout.
 
-### 3.3. Đồng hồ và timeout
+### 3.3. Clocks and Timeouts
 
-Đồng hồ vật lý giữa máy có thể lệch nhau; độ trễ mạng không luôn có cận biết trước. Raft dùng **election timeout** để phát hiện *nghi ngờ* leader không còn liên lạc được và khởi động bầu cử, không phải để chứng minh leader đã crash.
+Physical clocks across machines can drift apart; network latency does not always have a known upper bound. Raft uses an **election timeout** to detect *suspicion* that the leader is no longer reachable and trigger an election, not to prove that the leader has crashed.
 
-Đồng bộ đồng hồ **không phải điều kiện để chọn duy nhất leader theo lập luận an toàn dựa trên term/quorum** trong Raft cơ bản. Nhưng các biến thể dùng **lease** có thể cần giả thiết thời gian bổ sung.
+Clock synchronization is **not a requirement for electing at most one leader under term/quorum safety arguments** in basic Raft. However, variants using **leases** may require additional timing assumptions.
 
-### 3.4. Lỗi ổ đĩa và mất trạng thái bền
+### 3.4. Disk Failures and Loss of Persistent State
 
-Nếu nút crash nhưng còn dữ liệu bền cần thiết, nó có thể phục hồi. Nếu đĩa bị mất trắng hoặc ghi dở, cần quy trình **repair/replacement**. Tính an toàn của thuật toán giả định những trường được yêu cầu lưu bền (như `currentTerm`, `votedFor`, log) được giữ đúng qua restart theo giao thức.
+If a node crashes while retaining the required durable data, it can recover. If the disk is completely lost or partially corrupted mid-write, a **repair/replacement** procedure is needed. Protocol safety assumes that fields required to be persisted (such as `currentTerm`, `votedFor`, and the log) are preserved accurately across restarts according to the protocol.
 
-### 3.5. Một bảng phạm vi
+### 3.5. A Scope Table
 
-| Vấn đề | Raft theo mô hình chuẩn xử lý? | Điều kiện/giới hạn |
+| Issue | Handled by standard crash-fault Raft? | Conditions / Limits |
 | --- | --- | --- |
-| Một nút crash rồi khởi động lại | Có, trong phạm vi crash–recovery | Persistent state bền và phục hồi đúng |
-| Một số message trễ hoặc mất | Có về safety; progress phụ thuộc mạng | Retry, timer và kết nối về sau đủ ổn định |
-| Network partition | Safety cần giữ; một partition có thể mất khả năng ghi | Cần quorum để commit |
-| Nút gửi hai log bịa khác nhau có chủ đích | Không theo crash-fault Raft thông thường | Cần giao thức/chính sách Byzantine khác |
-| Tất cả bản sao mất dữ liệu bền | Không bảo đảm khôi phục dữ liệu đã mất vật lý | Backup/DR, storage durability |
-| Bug trong hàm xử lý lệnh | Không tự chữa | State machine đúng, deterministic, kiểm thử |
-| Client gửi lại request sau timeout | Không tự ngăn tác động trùng | Request ID/dedup/idempotency |
+| A node crashes and restarts | Yes, within the crash–recovery scope | Persistent state is durable and recovered properly |
+| Some messages are delayed or lost | Yes for safety; progress depends on the network | Retries, timers, and eventual sufficient connectivity |
+| Network partition | Safety is preserved; one partition may lose write capability | Quorum is required to commit |
+| A node intentionally sends two fabricated divergent logs | Not under standard crash-fault Raft | Requires a different Byzantine protocol/policy |
+| All replicas lose durable storage | Does not guarantee recovery of physically lost data | Backups/DR and storage durability |
+| Bug in the command-handler function | Not automatically fixed | Correct, deterministic state machine and testing |
+| Client resends request after a timeout | Does not automatically prevent duplicate effects | Request ID/dedup/idempotency |
 
-## 4. Hai họ thuộc tính: safety và liveness
+## 4. Two Property Families: Safety and Liveness
 
-Phân tích đồng thuận phải phân biệt:
+Consensus analysis must distinguish:
 
-- **Safety:** “điều xấu không bao giờ xảy ra”, ví dụ **hai quyết định đã commit không mâu thuẫn ở cùng một vị trí log**.
-- **Liveness:** “điều tốt cuối cùng sẽ xảy ra”, ví dụ một đề xuất hợp lệ cuối cùng được quyết định khi điều kiện liên lạc và tài nguyên cho phép.
+- **Safety:** “nothing bad ever happens,” for example **two committed decisions never conflict at the same log position**.
+- **Liveness:** “something good eventually happens,” for example a valid proposal is eventually decided when communication and resource conditions allow.
 
-### 4.1. Safety không nên phụ thuộc vào network nhanh
+### 4.1. Safety Must Not Depend on a Fast Network
 
-Một thuật toán đồng thuận đúng phải tránh commit hai lịch xung đột dù:
+A correct consensus algorithm must avoid committing two conflicting histories even when:
 
-- Mạng chậm hơn dự kiến.
-- Có election cạnh tranh.
-- Message cũ tới trễ.
-- Leader cũ không biết nó đã mất quyền.
+- The network is slower than expected.
+- There are competing elections.
+- Old messages arrive late.
+- An old leader does not know it has lost authority.
 
-Nhiều giao thức ưu tiên **từ chối hoặc chờ** khi không có đủ bằng chứng, thay vì commit một quyết định không an toàn.
+Many protocols prefer to **reject or wait** when evidence is insufficient, rather than commit an unsafe decision.
 
-### 4.2. Liveness cần giả thiết tiến triển
+### 4.2. Liveness Requires Progress Assumptions
 
-Trong mạng hoàn toàn bất đồng bộ với khả năng crash, không thể kỳ vọng một thuật toán đồng thuận xác định luôn quyết định trong **mọi** lịch đối kháng (liên hệ định lý FLP ở phần sau). Giao thức thực dùng timeout, randomness và giả thiết mạng đủ ổn định trong những khoảng thời gian để đạt tiến triển.
+In a fully asynchronous network with potential crashes, one cannot expect a deterministic consensus algorithm to always decide under **every** adversarial schedule (related to the FLP theorem discussed later). Real protocols use timeouts, randomness, and assumptions that the network stays stable long enough during certain intervals to make progress.
 
-### 4.3. Safety không có nghĩa dữ liệu luôn truy cập được
+### 4.3. Safety Does Not Mean Data Is Always Accessible
 
-Một nhóm 5 nút chỉ còn liên lạc 2 nút có thể không đủ quorum để ghi tiếp, dù hai nút vẫn chạy tốt và lưu dữ liệu cũ. **Không ghi tiếp** khi không có quorum là một hành vi bảo vệ safety, không phải bằng chứng thuật toán mất tính đúng.
+A 5-node group in which only 2 nodes can communicate cannot form a quorum to keep writing, even though those two nodes are still running fine and hold old data. **Refusing further writes** without a quorum is behavior that protects safety, not evidence that the algorithm has lost correctness.
 
-## 5. Đồng thuận trên một giá trị và trên chuỗi lệnh
+## 5. Single-Value Consensus and Command-Sequence Consensus
 
-**Consensus một lần (single-decree)**: các nút đề xuất một giá trị, cố đưa tới một quyết định duy nhất.
+**Single-decree consensus**: nodes propose a value and work toward a single decision.
 
-**Replicated log / multi-decree consensus**: sử dụng nhiều quyết định có thứ tự để tạo dãy:
+**Replicated log / multi-decree consensus**: uses multiple ordered decisions to form a sequence:
 
 ```text
 Log index   1            2            3             4
 Command     Create(42)   Enroll(X)    Enroll(Y)     Cancel(X)
 ```
 
-Từng entry có **vị trí log**; trạng thái được tính bằng cách áp dụng các entry **đã commit** theo đúng thứ tự.
+Each entry has a **log position**; state is computed by applying **committed** entries in exact order.
 
-### 5.1. State machine replication
+### 5.1. State Machine Replication
 
 ```mermaid
 flowchart LR
-    CL["Client requests"] --> L["Leader: đề xuất log"]
+    CL["Client requests"] --> L["Leader: propose log"]
     L --> R1["Replica A"]
     L --> R2["Replica B"]
     L --> R3["Replica C"]
@@ -167,29 +167,29 @@ flowchart LR
     R3 --> S3["State machine C"]
 ```
 
-Sơ đồ nhấn mạnh **log commit là đầu vào**; không phải mọi replica nhận lệnh đều được apply ngay trước commit. Mỗi state machine phải dùng **cùng logic deterministic** đối với cùng chuỗi lệnh và cùng trạng thái ban đầu.
+The diagram emphasizes that **the committed log is the input**; not every replica that receives a command may apply it immediately before commit. Each state machine must apply **the same deterministic logic** to the same command sequence and the same initial state.
 
-### 5.2. Deterministic là yêu cầu quan trọng
+### 5.2. Determinism Is a Crucial Requirement
 
-Nếu lệnh là `AwardPoints(student, +5)`, các nút có thể áp dụng như nhau. Nếu lệnh là `AwardPoints(student, random())` hoặc `AssignSeat(now(), random())` với random/time tự gọi **tại từng replica**, các bản sao có thể lệch state dù log giống nhau.
+If a command is `AwardPoints(student, +5)`, all nodes can apply it identically. If a command is `AwardPoints(student, random())` or `AssignSeat(now(), random())` where random/time is evaluated independently **at each replica**, replicas can diverge in state even with identical logs.
 
-Giải pháp có thể là đưa **giá trị đã xác định** vào lệnh đã được thống nhất, chẳng hạn `AssignSeat(student, seat_id=27)`. Các đầu vào ảnh hưởng kết quả phải cùng nhau được quyết định, thay vì mỗi replica tự đọc clock hay dịch vụ ngoài.
+One solution is to place **already-determined values** inside the agreed-upon command, such as `AssignSeat(student, seat_id=27)`. Inputs that affect the outcome must be decided together, rather than having each replica read its own clock or call external services independently.
 
-### 5.3. Không tự tạo side effect khi replay
+### 5.3. Do Not Trigger Side Effects During Replay
 
-Một lệnh đã commit có thể được apply lại từ log hoặc snapshot trong quá trình phục hồi. Nếu khi apply lệnh lại **gửi email** hoặc **trừ tiền qua dịch vụ ngoài**, tác động có thể trùng. State machine nên quản lý **state và ý định side effect** bằng cơ chế idempotency/outbox phù hợp.
+A committed command may be re-applied from the log or a snapshot during recovery. If applying the command directly **sends an email** or **charges money via an external service**, those effects can be duplicated. The state machine should manage **state and side-effect intent** using an appropriate idempotency/outbox mechanism.
 
-## 6. Quorum: vì sao “đa số” tạo giao nhau?
+## 6. Quorum: Why Does a “Majority” Guarantee Intersection?
 
-Giả sử nhóm có N **voter** với trọng số ngang nhau. Một **majority quorum** có kích thước:
+Suppose a group has N **voters** with equal weight. A **majority quorum** has size:
 
 \[
 q=\left\lfloor\frac{N}{2}\right\rfloor+1.
 \]
 
-Ví dụ:
+Examples:
 
-| Số voter N | Quorum q | Có thể mất tối đa N−q voter mà vẫn đủ quorum |
+| Number of voters N | Quorum q | Maximum unavailable voters N−q while keeping quorum |
 | ---: | ---: | ---: |
 | 1 | 1 | 0 |
 | 2 | 2 | 0 |
@@ -200,37 +200,37 @@ Ví dụ:
 | 7 | 4 | 3 |
 | 9 | 5 | 4 |
 
-Với cấu hình lẻ `N=2f+1`, đa số là `f+1`; hệ có thể chịu tối đa **f voter không khả dụng**, nếu các nút còn lại **có thể giao tiếp và lưu bền theo yêu cầu**.
+With an odd configuration `N=2f+1`, a majority is `f+1`; the system can tolerate at most **f unavailable voters**, provided the remaining nodes **can communicate and persist durably as required**.
 
-### 6.1. Chứng minh giao nhau
+### 6.1. Proof of Intersection
 
-Với hai tập quorum `Q_1` và `Q_2` trên cùng N voter:
+For two quorum sets `Q_1` and `Q_2` over the same N voters:
 
 \[
 |Q_1|>|V|/2,\qquad |Q_2|>|V|/2.
 \]
 
-Nếu không giao nhau, tổng kích thước ít nhất `|Q_1|+|Q_2|>N`, mâu thuẫn với hai tập đều nằm trong N voter. Do đó:
+If they did not intersect, their combined size would be at least `|Q_1|+|Q_2|>N`, contradicting that both subsets lie within N voters. Therefore:
 
 \[
 Q_1\cap Q_2\ne\varnothing.
 \]
 
-Giao nhau tạo nền tảng để ràng buộc **quyết định sau biết về quyết định trước** thông qua metadata, vote và log rules. **Quorum giao nhau một mình chưa đủ**: protocol phải sử dụng thông tin từ phần giao đúng cách mới bảo đảm safety.
+Intersection provides the foundation for ensuring **a later decision knows about an earlier decision** via metadata, votes, and log rules. **Quorum intersection alone is not enough**: the protocol must use information from the overlap correctly to guarantee safety.
 
-### 6.2. Vì sao 4 voter không chịu nhiều lỗi hơn 3 voter?
+### 6.2. Why Doesn't 4 Voters Tolerate More Faults Than 3 Voters?
 
-Với 3 voter cần 2, mất 1 còn 2. Với 4 voter cần 3, mất 1 còn 3. Mất 2 thì cấu hình 4 chỉ còn 2, **không đủ quorum**.
+With 3 voters you need 2; losing 1 leaves 2. With 4 voters you need 3; losing 1 leaves 3. Losing 2 leaves the 4-voter group with only 2, which is **not enough for a quorum**.
 
-**Tăng số voter chẵn không tự tăng failure tolerance so với số lẻ ngay trước đó**, nhưng tăng nhu cầu network/storage/quản lý.
+**Adding a voter to reach an even count does not automatically increase failure tolerance over the immediately preceding odd count**, while increasing network, storage, and management overhead.
 
-### 6.3. Quorum không chỉ là “số phản hồi bất kỳ”
+### 6.3. A Quorum Is Not Just “Any Number of Responses”
 
-Một quorum dùng để **bầu leader**, một quorum dùng để **replicate entry** có thể có yêu cầu về **term, log freshness, record được lưu bền và membership hợp lệ**. Đếm được ba HTTP 200 từ ba máy không có nghĩa có bằng chứng commit của Raft.
+A quorum used to **elect a leader** or a quorum used to **replicate entries** may carry requirements on **term, log freshness, durable record persistence, and valid membership**. Counting three HTTP 200 responses from three machines does not mean you have Raft commit proof.
 
-## 7. Mạng phân hoạch và nhóm đa số
+## 7. Network Partitions and the Majority Group
 
-Với năm nút `A,B,C,D,E`, mạng tách:
+With five nodes `A,B,C,D,E`, the network splits:
 
 ```text
 Partition 1: A -- B -- C       (3/5)
@@ -238,73 +238,73 @@ Partition 1: A -- B -- C       (3/5)
 Partition 2: D -- E            (2/5)
 ```
 
-Nhóm ba nút **có thể** đạt quorum để bầu leader và commit entries theo rules. Nhóm hai nút không đủ quorum nên **không được commit log mới** với cấu hình năm voter cố định.
+The three-node group **can** form a quorum to elect a leader and commit entries under the protocol rules. The two-node group lacks a quorum and therefore **must not commit new log entries** under the fixed five-voter configuration.
 
-### 7.1. Nút thiểu số không nhất thiết biết mình là thiểu số
+### 7.1. Minority Nodes Do Not Necessarily Know They Are in the Minority
 
-D và E có thể vẫn nghĩ A/B/C đã chết, khởi động election hoặc nhận yêu cầu client. Nhưng không đủ vote, chúng không thể hoàn thành election/commit theo protocol.
+D and E may still assume A/B/C are dead, start elections, or receive client requests. However, without enough votes, they cannot complete an election or commit under the protocol.
 
-### 7.2. Khi mạng nối lại
+### 7.2. When the Network Heals
 
-Các nút nhận term/log thông tin mới và giao thức reconciliation đưa log về trạng thái hợp lệ. Các entry **chưa commit** trên leader cũ có thể bị thay thế để khớp log đã quyết định. **Không được hứa trước với client rằng entry chưa commit đã có hiệu lực bền vững**.
+Nodes receive newer term and log information, and protocol reconciliation brings logs back into a valid state. **Uncommitted** entries on an old leader may be replaced to match the decided log. **Never promise a client beforehand that an uncommitted entry has durable effect.**
 
-### 7.3. Thiểu số có thể phục vụ đọc không?
+### 7.3. Can the Minority Serve Reads?
 
-Nó có thể trả dữ liệu **cũ** nếu ứng dụng cho phép stale reads, nhưng không thể tùy tiện khẳng định **linearizable read** chỉ vì bản sao còn dữ liệu. Hợp đồng API phải làm rõ đọc mới nhất, đọc theo phiên hay đọc eventual/stale.
+It can return **stale** data if the application permits stale reads, but it cannot arbitrarily claim a **linearizable read** merely because a replica still holds data. The API contract must clarify latest reads, session reads, or eventual/stale reads.
 
-### 7.4. Quorum và availability
+### 7.4. Quorum and Availability
 
-Khi partition xảy ra, thiết kế ưu tiên tính nhất quán mạnh có thể **từ chối thao tác ghi** ở nhóm thiểu số. Đây là một ví dụ cụ thể về đánh đổi giữa safety/consistency và khả dụng theo từng phân hoạch.
+When a partition occurs, a design that prioritizes strong consistency may **reject writes** in the minority partition. This is a concrete example of the trade-off between safety/consistency and availability across partitions.
 
-## 8. Bầu chọn leader không phải toàn bộ bài toán consensus
+## 8. Leader Election Is Not the Whole Consensus Problem
 
-**Leader election** chọn một nút làm nơi đề xuất/cộng tác điều phối lệnh. Nhưng chỉ gọi một nút là “leader” chưa giải quyết:
+**Leader election** selects one node to propose and coordinate commands. However, merely calling a node “leader” does not solve:
 
-- Cách ngăn hai leader **cùng commit** những lệnh khác nhau.
-- Cách bảo đảm leader mới **không mất các entry đã commit**.
-- Cách xử lý leader cũ gửi message trễ.
-- Cách lưu bền vote và log qua restart.
-- Cách cho client đọc thấy state đúng.
+- How to prevent two leaders from **simultaneously committing** different commands.
+- How to ensure a new leader **does not lose already committed entries**.
+- How to handle an old leader sending delayed messages.
+- How to durably persist votes and logs across restarts.
+- How to let clients read the correct state.
 
-### 8.1. “Một leader mỗi term” khác “một người tưởng mình là leader”
+### 8.1. “One Leader per Term” Differs from “One Node Believing It Is Leader”
 
-Trong Raft, một nút có thể tin nó vẫn là leader term 5 do mất mạng, trong khi đa số đã bầu leader term 6. **Tại thời điểm thực tế có thể có hai nút tự nhận vai trò leader của các term khác nhau**, nhưng quy tắc term/quorum/log không cho phép chúng cùng commit hai quyết định xung đột như nhau.
+In Raft, a node can believe it is still the term-5 leader due to network loss while a majority has already elected a term-6 leader. **At the same wall-clock instant, two nodes may believe they hold the leader role for different terms**, yet term/quorum/log rules prevent them from both committing conflicting decisions.
 
-### 8.2. Leader cũ phải bị fencing
+### 8.2. An Old Leader Must Be Fenced
 
-Raft có thể từ chối RPC có **term cũ** trong nhóm. Tuy nhiên, một leader cũ nếu còn giữ quyền gọi **hệ thống ngoài protocol** (ví dụ gửi lệnh trực tiếp tới storage/thiết bị) cần cơ chế **fencing token** hoặc xác thực quyền điều phối tại chính hệ ngoài đó. Chỉ timeout leader ở phần mềm không đủ bảo vệ những side effect vượt ngoài log.
+Raft can reject RPCs carrying an **old term** within the cluster. However, if an old leader still holds authority to call **systems outside the protocol** (for example sending commands directly to storage or devices), it needs a **fencing token** or authority verification at that external system itself. A software leader timeout alone is insufficient to guard side effects outside the log.
 
-### 8.3. Một leader được bầu nhờ heartbeat không phải nguồn chân lý duy nhất
+### 8.3. A Leader Elected via Heartbeats Is Not the Sole Source of Truth
 
-Leader có thể dừng giữa chừng; quyền quyết định cần dựa trên **quorum đã xác nhận và những quy tắc persistence**. Không lấy dấu “leader alive” hay một record leader trên cache làm bằng chứng rằng mọi cập nhật trước đó đã commit.
+A leader can fail mid-flight; decision authority must rest on **confirmed quorums and persistence rules**. Do not treat a “leader alive” flag or a cached leader record as proof that all prior updates have committed.
 
-## 9. Raft: các vai trò và term
+## 9. Raft: Roles and Terms
 
-Raft là thuật toán đồng thuận thiết kế cho **replicated log** trong mô hình crash fault, thường được giảng qua ba vai trò:
+Raft is a consensus algorithm designed for a **replicated log** in the crash-fault model, commonly taught through three roles:
 
-- **Follower:** theo dõi leader, xử lý RPC và chưa chủ động phát động lệnh mới.
-- **Candidate:** khởi động election khi nghi leader không còn, xin phiếu.
-- **Leader:** tiếp nhận đề xuất, nhân bản log và điều phối commit/apply.
+- **Follower:** follows the leader, handles RPCs, and does not proactively originate new commands.
+- **Candidate:** starts an election when suspecting the leader is gone, requesting votes.
+- **Leader:** accepts proposals, replicates the log, and coordinates commit/apply.
 
-Mỗi nút có một **currentTerm**, tăng qua các đợt bầu cử. Term là **số thế hệ logic**, không phải timestamp và không phụ thuộc vào việc đồng hồ hai nút trùng nhau.
+Each node maintains a **currentTerm**, incremented across election rounds. A term is a **logical generation number**, not a timestamp, and does not rely on synchronized clocks between two nodes.
 
-### 9.1. Trạng thái bền và trạng thái bay hơi
+### 9.1. Persistent State and Volatile State
 
-Một cách phân loại theo Raft cơ bản:
+A classification based on basic Raft:
 
-| Loại | Trạng thái | Mục đích |
+| Category | State | Purpose |
 | --- | --- | --- |
-| Bền trên mọi nút | `currentTerm` | Nhớ term mới nhất đã thấy |
-| Bền trên mọi nút | `votedFor` | Hạn chế phiếu bầu trong một term |
-| Bền trên mọi nút | `log[]` | Chứa entry theo index và term |
-| Bay hơi trên mọi nút | `commitIndex` | Index cao nhất được biết là committed |
-| Bay hơi trên mọi nút | `lastApplied` | Index cao nhất đã áp vào state machine |
-| Bay hơi trên leader | `nextIndex[follower]` | Vị trí log tiếp theo định gửi cho follower |
-| Bay hơi trên leader | `matchIndex[follower]` | Index cao nhất leader biết follower đã sao chép khớp |
+| Persistent on all nodes | `currentTerm` | Remembers the latest term seen |
+| Persistent on all nodes | `votedFor` | Restricts vote casting within a term |
+| Persistent on all nodes | `log[]` | Holds entries by index and term |
+| Volatile on all nodes | `commitIndex` | Highest index known to be committed |
+| Volatile on all nodes | `lastApplied` | Highest index applied to the state machine |
+| Volatile on leader | `nextIndex[follower]` | Next log position to send to a follower |
+| Volatile on leader | `matchIndex[follower]` | Highest index the leader knows is replicated matching on follower |
 
-**Lưu ý:** những triển khai thực có thể persist thêm metadata/snapshot, và state machine đã apply cần cơ chế snapshot/khôi phục tương ứng. Bảng mô tả **khung cơ bản**, không phải schema đủ cho một hệ triển khai an toàn.
+**Note:** real implementations may persist additional metadata or snapshots, and an applied state machine needs corresponding snapshot/recovery mechanisms. This table describes the **core framework**, not a complete schema for a production-safe implementation.
 
-### 9.2. Entry có index, term và command
+### 9.2. Entries Have an Index, a Term, and a Command
 
 ```text
 Index:      1        2        3        4
@@ -312,15 +312,15 @@ Term:       1        1        2        2
 Command:   C1       C2       C3       C4
 ```
 
-**Log index** là vị trí trong dãy; **term của entry** ghi term của leader khi thêm entry. Hai khái niệm này **không giống** đồng hồ vật lý hay ID request do client tạo.
+The **log index** is the position in the sequence; the **entry's term** records the leader's term when the entry was appended. These two concepts are **not the same** as physical wall-clock time or client-generated request IDs.
 
-### 9.3. Follower thấy term mới hơn
+### 9.3. A Follower Sees a Newer Term
 
-Khi nhận message có term cao hơn `currentTerm`, nút cập nhật term bền, bỏ vai trò leader/candidate nếu đang giữ, và xử lý message theo quy tắc protocol. Message với **term cũ hơn** bị từ chối theo rules; không để RPC trễ của leader cũ ghi đè điều kiện của thế hệ mới.
+When receiving a message with a term higher than `currentTerm`, a node updates its persistent term, steps down from leader/candidate if it holds either role, and processes the message according to protocol rules. Messages with an **older term** are rejected under the rules; delayed RPCs from an old leader must not override the conditions of a newer generation.
 
-## 10. Chu kỳ bầu cử leader trong Raft
+## 10. The Leader Election Cycle in Raft
 
-Một election phổ biến:
+A typical election:
 
 ```mermaid
 sequenceDiagram
@@ -328,107 +328,107 @@ sequenceDiagram
     participant B as Node B (follower)
     participant C as Node C (follower)
     Note over A: Election timeout
-    Note over A: Tăng currentTerm, vote cho mình
+    Note over A: Increment currentTerm, vote for self
     A->>B: RequestVote(term=5, lastLogIndex, lastLogTerm)
     A->>C: RequestVote(term=5, lastLogIndex, lastLogTerm)
     B-->>A: voteGranted=true
-    Note over A: 2/3 phiếu gồm self-vote
-    Note over A: Trở thành leader term 5
+    Note over A: 2/3 votes including self-vote
+    Note over A: Become leader for term 5
     A->>B: AppendEntries(term=5, heartbeat)
     A->>C: AppendEntries(term=5, heartbeat)
 ```
 
-### 10.1. Follower chờ heartbeat
+### 10.1. Followers Wait for Heartbeats
 
-Leader thường gửi `AppendEntries` rỗng hoặc có entries định kỳ. Follower có thể **reset election timer theo những sự kiện hợp lệ mà giao thức chỉ định**, chẳng hạn nhận AppendEntries từ leader hợp lệ hay cấp vote. Không nên để **message giả, message term cũ hoặc mọi RPC bất kỳ** vô điều kiện kéo dài timer.
+The leader periodically sends empty or populated `AppendEntries`. A follower may **reset its election timer on valid protocol-specified events**, such as receiving `AppendEntries` from a valid leader or granting a vote. It must not unconditionally extend the timer on **spoofed messages, stale-term messages, or arbitrary RPCs**.
 
-### 10.2. Candidate tự bỏ một phiếu
+### 10.2. A Candidate Casts a Self-Vote
 
-Khi hết election timeout, follower chuyển thành candidate, tăng `currentTerm`, **vote cho chính mình**, persist `currentTerm/votedFor` và gửi `RequestVote` cho các voter khác.
+When its election timeout expires, a follower transitions to candidate, increments `currentTerm`, **votes for itself**, persists `currentTerm`/`votedFor`, and sends `RequestVote` to the other voters.
 
-### 10.3. Đạt majority
+### 10.3. Reaching a Majority
 
-Với ba voter, candidate cần **2 phiếu**, có thể gồm phiếu của chính mình. Nếu nhận đủ phiếu trong **cùng term** và không bị thông tin term mới hơn làm mất tư cách, nó trở thành leader của term ấy.
+With three voters, a candidate needs **2 votes**, which can include its own vote. If it gathers enough votes in the **same term** without being disqualified by higher-term information, it becomes the leader for that term.
 
-### 10.4. Split vote
+### 10.4. Split Votes
 
-Với nhiều candidate đồng thời, phiếu có thể chia đều nên **chưa có leader**. Sau timeout được **randomize**, các nút có thể thử election term mới. Randomization giúp giảm khả năng các candidate liên tục bắt đầu cùng lúc, nhưng không chứng minh tiến triển có deadline cố định trong mọi lịch mạng.
+With multiple simultaneous candidates, votes can split evenly so **no leader is elected yet**. After a **randomized** timeout, nodes can try an election in a new term. Randomization reduces the chance that candidates repeatedly start simultaneously, though it does not prove a fixed-deadline progress guarantee under arbitrary adversarial network schedules.
 
-### 10.5. Vì sao một term không có hai leader được bầu hợp lệ?
+### 10.5. Why Cannot Two Leaders Be Validly Elected in One Term?
 
-Raft giới hạn mỗi voter **chỉ bỏ phiếu cho tối đa một candidate trong một term** và lưu `votedFor` bền qua restart. Hai candidate khác nhau cùng lấy majority trong một term sẽ đòi hai quorum giao nhau; nút thuộc giao phải bỏ phiếu hai lần, mâu thuẫn quy tắc.
+Raft restricts each voter to **casting at most one vote for at most one candidate in a given term** and persists `votedFor` durably across restarts. Two different candidates each obtaining a majority in the same term would require two intersecting quorums; any node in the intersection would have had to vote twice, violating the rule.
 
-**Lập luận phụ thuộc** persistence và hành vi vote đúng protocol; nếu một nút reset trạng thái vote sau crash hoặc bị điều khiển gian dối, kết luận theo mô hình không còn áp dụng.
+**This argument depends** on durability and protocol-compliant voting behavior; if a node resets its vote state after a crash or behaves maliciously, the model's conclusion no longer applies.
 
-## 11. Không chỉ đủ phiếu: ứng viên phải có log đủ mới
+## 11. Votes Alone Are Not Enough: Candidates Must Have an Up-to-Date Log
 
-Một nút vừa khởi động lại có thể thiếu nhiều entries đã commit. Nếu chỉ bầu dựa trên heartbeat và số phiếu, nó có thể trở thành leader rồi làm mất lịch sử đúng. Raft dùng **election restriction**.
+A recently restarted node may be missing many committed entries. If elections relied solely on heartbeats and vote counts, that node could become leader and lose correct history. Raft uses an **election restriction**.
 
-### 11.1. Quy tắc “up-to-date”
+### 11.1. The “Up-to-Date” Rule
 
-Khi nhận `RequestVote`, voter so **term của entry cuối cùng** và **index của entry cuối cùng** của candidate với log của mình:
+Upon receiving `RequestVote`, a voter compares the candidate's **last entry's term** and **last entry's index** against its own log:
 
-1. Candidate có `lastLogTerm` **cao hơn** → log được xem là mới hơn theo tiêu chí.
-2. Nếu term bằng nhau, candidate cần `lastLogIndex` **ít nhất bằng** voter.
-3. Nếu term nhỏ hơn → không đạt điều kiện up-to-date.
+1. A candidate with a **higher** `lastLogTerm` → its log is considered more up-to-date by this criterion.
+2. If the terms are equal, the candidate must have `lastLogIndex` **at least as large as** the voter's.
+3. If the term is smaller → it fails the up-to-date condition.
 
-Đây là phép so **theo cặp có thứ tự từ điển**:
+This is a **lexicographical pair comparison**:
 
 \[
 (\text{lastLogTerm},\text{lastLogIndex}).
 \]
 
-### 11.2. Ví dụ
+### 11.2. Example
 
-| Nút | lastLogTerm | lastLogIndex |
+| Node | lastLogTerm | lastLogIndex |
 | --- | ---: | ---: |
 | A | 4 | 8 |
 | B | 3 | 20 |
 | C | 4 | 9 |
 
-Log A được xem **up-to-date hơn B** vì term cuối cao hơn, dù index nhỏ hơn. C được xem mới hơn A khi term bằng nhau mà index lớn hơn.
+A's log is considered **more up-to-date than B's** because its last term is higher, even though its index is smaller. C is considered more up-to-date than A because their last terms are equal and C's index is larger.
 
-Quy tắc không có nghĩa **A chứa mọi entry B từng thấy**. Nó là một phần của lập luận an toàn kết hợp với **Log Matching, Leader Completeness và quorum**.
+This rule does not mean **A contains every entry B has ever seen**. It is one piece of the safety argument alongside **Log Matching, Leader Completeness, and quorums**.
 
-### 11.3. Các điều kiện cấp vote
+### 11.3. Conditions for Granting a Vote
 
-Ngoài term và log up-to-date, một voter chỉ cấp phiếu nếu **chưa vote cho ứng viên khác trong term đó** (hoặc đang tái xác nhận vote cho cùng candidate), và các điều kiện protocol phù hợp khác được thỏa.
+In addition to term and log up-to-dateness, a voter grants its vote only if it **has not already voted for another candidate in that term** (or is re-confirming a vote for the same candidate), and other applicable protocol conditions are satisfied.
 
-`votedFor` cần được persist **trước khi phản hồi vote thành công** theo yêu cầu durability. Nếu trả vote trước khi ghi bền, một crash–restart có thể khiến cùng nút vote lần nữa trong cùng term.
+`votedFor` must be persisted **before replying that the vote is granted** to meet durability requirements. If a node replies before persisting, a crash–restart could allow the same node to vote again in the same term.
 
 ### 11.4. Leader Completeness
 
-Một thuộc tính quan trọng của Raft là **Leader Completeness**: nếu một log entry được commit trong một term, entry đó sẽ xuất hiện trong log của leader được bầu ở **mọi term cao hơn**, theo các quy tắc và giả định của Raft.
+A key property of Raft is **Leader Completeness**: if a log entry is committed in a given term, that entry will be present in the logs of leaders elected in **all higher terms**, under Raft's rules and assumptions.
 
-Không chứng minh thuộc tính này chỉ bằng câu “leader mới có index dài nhất”. Chính **majority overlap + vote restriction + log consistency rules** là các thành phần then chốt.
+This property cannot be proved simply by saying “the new leader has the longest index.” Rather, **majority overlap + vote restriction + log consistency rules** are the essential components.
 
-## 12. Leader nhân bản log qua AppendEntries
+## 12. The Leader Replicates the Log via AppendEntries
 
-Khi nhận một command cần cập nhật, leader đề xuất một entry ở **vị trí kế tiếp** trong log của mình và gửi qua `AppendEntries`.
+When receiving an update command, the leader appends a proposed entry at the **next position** in its log and sends it via `AppendEntries`.
 
-Thông tin khái niệm của một RPC:
+Conceptual fields of the RPC:
 
 ```text
 AppendEntries:
-    term             = term hiện tại của leader
-    leaderId         = id leader
-    prevLogIndex     = vị trí entry trước các entry gửi
-    prevLogTerm      = term ở prevLogIndex
-    entries[]        = các entry mới (có thể rỗng khi heartbeat)
-    leaderCommit     = commitIndex leader đã biết
+    term             = leader's current term
+    leaderId         = leader's id
+    prevLogIndex     = index of entry immediately preceding new ones
+    prevLogTerm      = term at prevLogIndex
+    entries[]        = new entries (may be empty for heartbeat)
+    leaderCommit     = leader's known commitIndex
 ```
 
-### 12.1. Vì sao phải có prevLogIndex và prevLogTerm?
+### 12.1. Why Are prevLogIndex and prevLogTerm Required?
 
-Follower kiểm tra phần tiền tố log đã khớp với leader tại vị trí ngay trước đoạn mới. Nếu follower **không có entry tại index đó hoặc term không khớp**, nó từ chối lần append để leader điều chỉnh vị trí và thử lại.
+The follower checks whether its log prefix matches the leader's at the position immediately before the new slice. If the follower **does not have an entry at that index or the term does not match**, it rejects the append so the leader can adjust the position and retry.
 
-Nhờ đó, một entry mới không được đặt lên một tiền tố **không được chứng minh là khớp**.
+As a result, a new entry is never placed onto a prefix that **has not been verified to match**.
 
 ### 12.2. Log Matching Property
 
-Nếu hai log chứa một entry có **cùng index và cùng term**, theo quy tắc Raft đúng, entries trước đó có cùng nội dung/index tương ứng. Thuộc tính này dựa trên việc leader tạo index kế tiếp và follower chỉ chấp nhận append khi **prefix match**.
+If two logs contain an entry with the **same index and the same term**, under correct Raft rules all preceding entries share the same content and indices. This property rests on the leader assigning sequential next indices and followers accepting appends only upon a **prefix match**.
 
-### 12.3. Ví dụ leader và follower lệch phần đuôi
+### 12.3. Example of Divergent Tails Between Leader and Follower
 
 ```text
 Leader L, term 5:
@@ -436,92 +436,92 @@ Index:  1   2   3   4   5
 Term:   1   1   2   5   5
 Cmd:    A   B   C   D   E
 
-Follower F (đuôi cũ chưa commit):
+Follower F (stale uncommitted tail):
 Index:  1   2   3   4   5
 Term:   1   1   2   3   3
 Cmd:    A   B   C   X   Y
 
-Hai log cùng prefix qua index 3, nhưng xung đột từ index 4.
+Both logs share a common prefix through index 3, but conflict starting at index 4.
 ```
 
-Leader phát hiện việc append tại prefix chưa khớp, điều chỉnh `nextIndex` để đưa follower quay về điểm khớp, rồi follower **xóa các entry xung đột chưa thuộc tiền tố đã commit an toàn** theo quy tắc và append `D,E` từ leader.
+The leader detects that appending failed the prefix match, steps `nextIndex` back to align the follower at the matching point, and the follower **deletes conflicting entries that are not part of a safely committed prefix** per the rules and appends `D,E` from the leader.
 
-Không có nghĩa follower được phép **xóa tùy ý một entry đã commit**. An toàn được bảo đảm khi leader, quorum và election restriction đúng giao thức.
+This does not mean a follower may **arbitrarily delete a committed entry**. Safety is preserved when the leader, quorum, and election restriction follow the protocol.
 
-### 12.4. Không phải mọi follower phải có dữ liệu mới ngay lập tức
+### 12.4. Not Every Follower Must Have the Latest Data Immediately
 
-Với năm voter, leader có thể nhân bản entry tới majority rồi commit trong khi một số follower bị chậm. Khi follower hồi phục, leader tiếp tục đồng bộ log. Vì vậy **tất cả bản sao giống nhau ngay tại mọi thời điểm** không phải thuộc tính bắt buộc của hệ Raft đang hoạt động.
+With five voters, the leader can replicate an entry to a majority and commit it while some followers lag behind. When a follower recovers, the leader continues syncing its log. Therefore, **all replicas being identical at every instant** is not a required property of a running Raft cluster.
 
-### 12.5. nextIndex và matchIndex
+### 12.5. nextIndex and matchIndex
 
-Leader theo dõi:
+The leader tracks:
 
-- `nextIndex[F]`: index bắt đầu thử gửi tới follower F.
-- `matchIndex[F]`: index cao nhất leader biết đã được nhân bản khớp trên F.
+- `nextIndex[F]`: starting log index to try sending to follower F.
+- `matchIndex[F]`: highest log index the leader knows is replicated and matching on F.
 
-Đây là **trạng thái điều phối**, không tự là commitIndex của toàn cluster. Nhận được xác nhận append từ một follower chưa đủ quyết định entry đã commit.
+These are **coordination state**, not automatically the cluster's `commitIndex`. Receiving an append confirmation from a single follower is not enough to declare an entry committed.
 
-## 13. Commit: khi nào một entry được quyết định?
+## 13. Commit: When Is an Entry Decided?
 
-**Append thành công** vào log của một nút chưa tương đương **commit** của replicated state machine.
+A **successful append** to one node's log is not equivalent to a **commit** of the replicated state machine.
 
-Raft leader dùng thông tin nhân bản trên quorum cùng các quy tắc term để tiến `commitIndex`.
+A Raft leader uses replication progress across a quorum together with term rules to advance `commitIndex`.
 
-### 13.1. Ví dụ ba voter
+### 13.1. Three-Voter Example
 
 ```text
-Nhóm: A (leader), B, C
+Group: A (leader), B, C
 
-Client gửi SetScore(42, 90) --> A
+Client sends SetScore(42, 90) --> A
 
-A lưu entry log #8 term 5
-A gửi AppendEntries tới B và C
-B lưu đúng entry #8 term 5 -> ACK
-C đang mất kết nối
+A stores log entry #8 term 5
+A sends AppendEntries to B and C
+B stores entry #8 term 5 -> ACK
+C is disconnected
 
-Leader A biết entry #8 đã nằm trên A và B = 2/3.
-Theo điều kiện commit của term hiện tại, A có thể commit #8.
-Sau đó A trả kết quả tương ứng cho client khi thỏa hợp đồng apply.
+Leader A knows entry #8 is on A and B = 2/3.
+Under current-term commit conditions, A can commit #8.
+Then A returns the corresponding result to the client once apply conditions are met.
 ```
 
-Ở ví dụ này, entry thuộc **current term** của leader, đã được nhân bản bền theo giao thức trên majority và leader đã xác nhận những điều kiện cần.
+In this example, the entry belongs to the leader's **current term**, has been durably replicated according to protocol on a majority, and the leader has verified the required conditions.
 
-### 13.2. Quy tắc term của Raft khi commit bằng majority count
+### 13.2. Raft's Term Rule When Committing by Majority Count
 
-Raft leader **không** được luôn lấy một entry bất kỳ thuộc **term cũ**, thấy entry đó có mặt trên majority, rồi kết luận commit chỉ bằng cách đếm bản sao. Trong Raft, leader chỉ **advance commitIndex bằng đếm majority đối với entry thuộc current term** (với logic `log[N].term == currentTerm`).
+A Raft leader must **not** take an arbitrary entry from an **older term**, observe that it exists on a majority, and conclude it is committed solely by counting replicas. In Raft, a leader only **advances `commitIndex` by majority counting for entries from its current term** (with logic `log[N].term == currentTerm`).
 
-Khi một entry thuộc current term được commit, **những entry trước nó** trên leader log cũng trở thành committed theo tính chất tiền tố.
+When a current-term entry is committed, **all preceding entries** in the leader's log also become committed via the prefix property.
 
-### 13.3. Vì sao có hạn chế này?
+### 13.3. Why Does This Restriction Exist?
 
-Những entry term cũ chưa được commit có thể nằm trên majority theo một lịch phức tạp, nhưng **chưa chắc bất biến ở những election tiếp theo đã khóa quyết định đó** chỉ từ một lần đếm. Ràng buộc current-term entry giải quyết trường hợp nguy hiểm trong lập luận Raft.
+Uncommitted entries from older terms can reside on a majority under a subtle schedule where **future elections have not yet locked in that decision** from a simple count alone. The current-term entry restriction resolves a dangerous corner case in Raft's safety proof.
 
-Đây là một chi tiết dễ sai khi tự cài Raft: **majority replication của entry term cũ không tự là đủ** để commit nó theo rules tiêu chuẩn.
+This is a detail easily missed in DIY Raft implementations: **majority replication of an old-term entry alone is not sufficient** to commit it under standard rules.
 
-### 13.4. Follower học commitIndex
+### 13.4. Followers Learn commitIndex
 
-Leader gửi `leaderCommit` qua `AppendEntries`. Follower có thể cập nhật:
+The leader sends `leaderCommit` in `AppendEntries`. A follower can update:
 
 \[
 \text{commitIndex} =
 \min(\text{leaderCommit},\text{lastLogIndex})
 \]
 
-khi điều kiện RPC hợp lệ và giá trị mới tiến triển. Sau đó nó apply entries chưa apply cho tới commitIndex.
+when the RPC conditions are valid and the new value advances. It then applies unapplied entries up to `commitIndex`.
 
-### 13.5. Bốn mốc không được đồng nhất
+### 13.5. Four Milestones Must Not Be Conflated
 
-| Mốc | Ý nghĩa | Có thể phản hồi “đã commit” chưa? |
+| Milestone | Meaning | Safe to reply “committed”? |
 | --- | --- | --- |
-| **Received** | Nút nhận request/command | Chưa |
-| **Appended/persisted locally** | Một nút có entry trong log bền | Chưa đủ quorum |
-| **Replicated on quorum and committed** | Entry được quyết định theo rules | Có cơ sở để công bố commit theo hợp đồng |
-| **Applied** | State machine đã thực thi entry committed | Có thể trả kết quả nghiệp vụ cụ thể |
-| **Client ACK delivered** | Phản hồi đến được client | Client mới biết kết quả; response vẫn có thể thất lạc |
+| **Received** | Node receives the request/command | No |
+| **Appended/persisted locally** | One node has the entry in its durable log | No, lacks quorum |
+| **Replicated on quorum and committed** | Entry is decided under protocol rules | Grounded to report commit per contract |
+| **Applied** | State machine has executed the committed entry | Can return specific business outcome |
+| **Client ACK delivered** | Response reached the client | Client now knows the outcome; responses can still be lost |
 
-## 14. Apply log theo thứ tự và state machine deterministic
+## 14. Applying the Log in Order and Deterministic State Machines
 
-Trong Raft, mỗi replica giữ `commitIndex` và `lastApplied`. Nó chỉ apply **entries đã committed** theo index tăng dần:
+In Raft, each replica maintains `commitIndex` and `lastApplied`. It applies only **committed entries** in ascending index order:
 
 ```text
 while lastApplied < commitIndex:
@@ -529,11 +529,11 @@ while lastApplied < commitIndex:
     apply(log[lastApplied].command)
 ```
 
-Đây là pseudocode về **quy tắc thứ tự**, không là implementation có cơ chế bền vững và crash recovery.
+This is pseudocode for the **ordering rule**, not an implementation with durability and crash recovery.
 
-### 14.1. Hàm apply phải tạo cùng kết quả
+### 14.1. The Apply Function Must Produce the Same Result
 
-Ví dụ state máy học tập:
+Learning-platform state example:
 
 ```text
 Index 10: CreateCourse(course=42, capacity=1)
@@ -541,25 +541,25 @@ Index 11: Enroll(course=42, student=X)
 Index 12: Enroll(course=42, student=Y)
 ```
 
-Nếu apply function deterministic:
+If the apply function is deterministic:
 
-- Index 10 tạo lớp còn 1 chỗ.
-- Index 11 chấp nhận X, số chỗ còn 0.
-- Index 12 trả `FULL` cho Y.
+- Index 10 creates the course with 1 seat available.
+- Index 11 accepts X, leaving 0 seats.
+- Index 12 returns `FULL` for Y.
 
-Tất cả replica đã apply tới index 12 có thể ra **cùng trạng thái và kết quả logic**, dù entry tới mỗi máy theo thời điểm khác nhau.
+All replicas that have applied up to index 12 produce **the exact same state and logical outcomes**, even if entries arrived at each machine at different times.
 
-### 14.2. Không apply entry chưa commit
+### 14.2. Never Apply Uncommitted Entries
 
-Giả sử leader cũ gửi lệnh `Enroll(Y)` ở index 12 đến một follower nhưng chưa có quorum/commit. Nếu follower **tự apply** vào state machine và phát email ngay, sau đó entry bị thay thế bởi leader mới, **side effect không thể tự undo**.
+Suppose an old leader sends `Enroll(Y)` at index 12 to a follower before obtaining quorum/commit. If the follower **prematurely applies** it to its state machine and sends an email right away, and a new leader later overwrites that entry, **the side effect cannot simply be undone**.
 
-Phải phân biệt **đã append vào log tạm** với **đã được quyết định để apply**.
+We must distinguish **temporarily appended to the log** from **decided and ready to apply**.
 
-### 14.3. Entry có thể quyết định kết quả thất bại
+### 14.3. An Entry Can Commit a Business Failure Outcome
 
-Consensus thống nhất **thứ tự lệnh**, không hứa **mọi command đều thành công về nghiệp vụ**. Lệnh `Enroll(Y)` vẫn có thể được committed/apply và tạo kết quả `FULL`, tùy thiết kế state machine.
+Consensus agrees on **command order**; it does not promise **every command succeeds in business logic**. The command `Enroll(Y)` can still be committed and applied, producing `FULL` according to the state machine design.
 
-## 15. Một timeline đầy đủ: từ request tới kết quả
+## 15. A Complete Timeline: From Request to Result
 
 ```mermaid
 sequenceDiagram
@@ -568,96 +568,96 @@ sequenceDiagram
     participant B as Follower B
     participant C as Follower C
     CL->>L: Enroll(X), request_id=R1
-    Note over L: Append entry #12, term 5 và persist
+    Note over L: Append entry #12, term 5 and persist
     L->>B: AppendEntries(#12, term 5)
     L->>C: AppendEntries(#12, term 5)
-    B-->>L: ACK entry đã lưu
-    Note over L: A+B đạt quorum 2/3; entry current term
-    Note over L: Commit #12, apply deterministic
+    B-->>L: ACK entry persisted
+    Note over L: A+B reach 2/3 quorum; entry in current term
+    Note over L: Commit #12, apply deterministically
     L-->>CL: Success(X), commit index #12
     L->>B: AppendEntries(leaderCommit=12)
     L->>C: AppendEntries(leaderCommit=12)
 ```
 
-Sơ đồ minh họa một lịch thuận lợi; message tới C có thể bị chậm/mất, và thứ tự gửi cập nhật `leaderCommit`/ACK của người gửi tùy triển khai. Điểm cốt lõi:
+The diagram illustrates a favorable schedule; messages to C may be delayed or lost, and the exact order of sending `leaderCommit` updates versus the client ACK depends on the implementation. Key takeaways:
 
-1. Nhận request không phải commit.
-2. Quorum đúng giao thức mới quyết định entry.
-3. Apply sau commit tạo kết quả.
-4. Client có thể **không nhận được ACK** dù entry đã commit.
+1. Receiving a request is not committing it.
+2. Only a protocol-compliant quorum decides an entry.
+3. Applying after commit produces the outcome.
+4. The client may **fail to receive the ACK** even after the entry has committed.
 
-### 15.1. Timeout phía client
+### 15.1. Client-Side Timeouts
 
-Nếu A commit R1 nhưng phản hồi bị rơi, client không biết thành công hay chưa. Retry cùng request **phải được nhận dạng là cùng thao tác logic** để tránh lặp side effect, xem phần idempotency.
+If A commits R1 but the response is dropped, the client does not know whether it succeeded. Retrying the same request **must be recognized as the same logical operation** to avoid repeating side effects—see the idempotency section.
 
-### 15.2. Redirect và nhầm leader
+### 15.2. Redirects and Stale Leader Hints
 
-Client có thể gọi follower hoặc leader cũ. Service thường trả **not leader/redirect/hint** cho thao tác cần leader, nhưng hint có thể đã cũ. Client nên có chính sách **retry có giới hạn và làm mới discovery**, không ghi thẳng vào bất cứ node nào tự nhận leader.
+Clients may hit a follower or an old leader. Services typically return **not leader / redirect / hint** for leader-bound operations, though hints can be stale. Clients should implement a **bounded retry policy with refreshed discovery**, rather than writing directly to any node claiming to be leader.
 
-## 16. Leader mất kết nối giữa chừng
+## 16. A Leader Loses Connectivity Mid-Flight
 
-Giả sử leader A ở term 5:
-
-```text
-1. A append entry #20 term 5, chỉ gửi được tới B.
-2. A mất liên lạc với majority.
-3. Các nút còn lại bầu C ở term 6 theo vote/log rules.
-4. A vẫn chạy và tưởng mình còn làm leader term 5.
-5. C nhân bản các entry mới ở term 6, commit theo quorum.
-6. Một message trễ từ A tới B mang term 5 tới sau.
-```
-
-B hoặc các follower đã biết term 6 sẽ **từ chối RPC term 5**, và A khi biết term mới phải step down. A **không còn quyền commit entry mới** khi không có quorum trong term 5.
-
-### 16.1. Entry #20 đã commit hay chưa?
-
-Không thể trả lời chỉ từ “A đã append” hoặc “B từng nhận”. Cần biết entry có được commit theo **term rules và majority** trước khi A mất quyền hay không. Với nhóm ba nút A/B/C, nếu entry #20 là current-term entry đã được lưu bền trên A và B và A xác định được điều kiện commit, thì nó có thể đã committed; nếu chỉ lưu tại A, chắc chắn chưa đủ quorum.
-
-### 16.2. Leader mới giữ lại entries đã commit
-
-Election restriction và log consistency nhằm bảo đảm leader mới giữ những entries đã committed. Các entries **chưa commit** có thể bị thay thế khi reconciliation; ứng dụng tuyệt đối không dùng “đã thấy trong log một replica” làm dấu xác nhận bền.
-
-### 16.3. Lỗi stale-leader ghi hệ thống ngoài
-
-Nếu A ngoài việc gọi Raft RPC còn gửi `ReleaseSeat(X)` tới một dịch vụ **không thuộc replicated state machine** và dịch vụ đó không xác minh term/token, nó có thể tạo side effect trễ sau khi C đã trở thành leader.
-
-Giải pháp có thể cần **fencing token đơn điệu** do hệ có thẩm quyền phát hành và được **đích nhận kiểm tra một cách nguyên tử** để từ chối token cũ, hoặc đưa side effect về sau một cơ chế committed log/outbox.
-
-## 17. Term, epoch, generation và fencing token
-
-Các hệ phân tán dùng các số **thế hệ logic** để phân biệt quyền điều phối cũ/mới.
-
-### 17.1. Term của Raft
-
-Term tăng qua election. Một voter không cấp hai vote cho hai candidate khác nhau trong cùng term, và nút học term lớn hơn sẽ cập nhật trạng thái.
-
-### 17.2. Fencing token
-
-Đối với tài nguyên ngoài Raft, một token **tăng đơn điệu trên mỗi lần cấp quyền** có thể được truyền kèm request:
+Suppose leader A is in term 5:
 
 ```text
-Worker cũ: token=41 -> WriteObject
-Worker mới: token=42 -> WriteObject
-
-Storage đã ghi nhận generation mới nhất = 42:
-   từ chối WriteObject(token=41)
+1. A appends entry #20 term 5, sends it only to B.
+2. A loses contact with the majority.
+3. The remaining nodes elect C in term 6 under vote/log rules.
+4. A is still running and believes it is still leader in term 5.
+5. C replicates new entries in term 6 and commits them via quorum.
+6. A delayed message from A to B carrying term 5 arrives later.
 ```
 
-Đích ghi phải **so và cập nhật mức token cao nhất theo cơ chế đủ nguyên tử**. Chỉ đưa token vào log message mà storage không kiểm tra vẫn không tạo fencing.
+B and other followers aware of term 6 will **reject term-5 RPCs**, and A must step down once it learns of the higher term. A **no longer has authority to commit new entries** without a quorum in term 5.
 
-### 17.3. Term không tự thay token ở mọi backend
+### 16.1. Has Entry #20 Been Committed or Not?
 
-Không phải external API nào cũng hiểu term của Raft. Nếu backend chỉ nhận file write hoặc HTTP request không có phiên bản fencing, việc election đúng trong Raft **không ngăn trực tiếp** một leader cũ gọi API đó.
+One cannot answer from “A appended it” or “B once received it” alone. One must know whether the entry was committed under **term rules and majority** before A lost authority. In a three-node group A/B/C, if entry #20 was a current-term entry durably persisted on A and B and A verified commit conditions, it may have committed; if persisted only on A, it certainly lacked a quorum.
 
-### 17.4. Lease cần giả thiết thời gian
+### 16.2. The New Leader Preserves Committed Entries
 
-Một **lease** cấp quyền trong khoảng thời gian hữu hạn có thể giảm coordination cho một số thao tác; nhưng correctness phụ thuộc cách cấp/thu hồi, độ lệch đồng hồ hoặc giả thiết đo thời gian, network delay và khả năng process bị pause.
+Election restrictions and log consistency ensure a new leader retains committed entries. **Uncommitted** entries may be replaced during reconciliation; applications must never treat “seen in one replica's log” as durable confirmation.
 
-Không đồng nhất “leader chưa hết lease theo clock local” với “được quyền ghi vĩnh viễn”. Nếu cần bảo đảm chống stale holder, thiết kế **quorum/fencing và xác nhận tại resource** thường quan trọng hơn chỉ dựa vào timeout.
+### 16.3. Stale-Leader Writes to External Systems
 
-## 18. Bảo toàn log: tiền tố và thứ tự cập nhật
+If A, in addition to calling Raft RPCs, sends `ReleaseSeat(X)` to a service **outside the replicated state machine** that does not verify terms or tokens, it can cause a delayed side effect after C has already become leader.
 
-Một hệ replicated log cố gắng bảo đảm các replica đã commit **cùng thứ tự**:
+Solutions may require **monotonic fencing tokens** issued by an authoritative system and **atomically checked by the destination** to reject stale tokens, or moving side effects behind a committed log/outbox mechanism.
+
+## 17. Term, Epoch, Generation, and Fencing Tokens
+
+Distributed systems use **logical generation numbers** to distinguish old and new coordination authority.
+
+### 17.1. Raft Terms
+
+Terms advance across elections. A voter never grants two votes to two different candidates in the same term, and any node learning of a higher term updates its state.
+
+### 17.2. Fencing Tokens
+
+For resources outside Raft, a token **monotonically increasing on each authority grant** can be attached to requests:
+
+```text
+Old worker: token=41 -> WriteObject
+New worker: token=42 -> WriteObject
+
+Storage has recorded latest generation = 42:
+   rejects WriteObject(token=41)
+```
+
+The write target must **compare and update the highest token atomically**. Merely logging a token in a message while storage ignores it does not establish fencing.
+
+### 17.3. Terms Do Not Automatically Replace Tokens at Every Backend
+
+Not every external API understands Raft terms. If a backend accepts plain file writes or un-versioned HTTP requests without fencing, a correct Raft election **does not directly stop** an old leader from calling that API.
+
+### 17.4. Leases Require Timing Assumptions
+
+A **lease** granting authority for a finite duration can reduce coordination for certain operations; however, correctness depends on how leases are issued and revoked, clock drift or timing bounds, network delays, and potential process pauses.
+
+Do not equate “the leader's lease has not expired by its local clock” with “unconditional write authority.” When guarding against stale holders, **quorums/fencing and resource-side checks** generally matter more than relying purely on timeouts.
+
+## 18. Preserving the Log: Prefixes and Update Ordering
+
+A replicated log system strives to ensure replicas commit **the same order**:
 
 ```text
 Committed log:
@@ -670,250 +670,250 @@ Replica B applied: [1,2]
 Replica C applied: [1,2,3]
 ```
 
-Trong điều kiện đúng giao thức, B có thể **đi sau** nhưng không được apply một **lệnh khác tại index 2** như đã committed.
+Under protocol-compliant operation, B may **lag behind**, but it must never apply a **different command at index 2** as committed.
 
-### 18.1. Prefix consistency
+### 18.1. Prefix Consistency
 
-Cùng một committed prefix, các nút áp dụng theo thứ tự xác định. Điều này không có nghĩa tất cả nút **luôn luôn** ở cùng `lastApplied` trong thời gian thực.
+With the same committed prefix, nodes apply entries in a deterministic order. This does not mean all nodes are **always** at the exact same `lastApplied` in real time.
 
-### 18.2. Thứ tự log khác thứ tự request đến mạng
+### 18.2. Log Order Differs from Network Arrival Order
 
-Hai client X,Y gửi đồng thời:
+Two clients X and Y send concurrently:
 
 ```text
 Client X send Enroll(X) at 10:00:00.010
 Client Y send Enroll(Y) at 10:00:00.011
 ```
 
-Không có yêu cầu chung rằng lệnh X **phải** ở log trước Y chỉ vì timestamp từ hai client khác nhau. Leader có thể nhận Y trước do mạng. Cần xác định **giao ước thứ tự thực** (ví dụ điều kiện linearizability của hai thao tác không chồng lấp) thay vì tự coi wall-clock của hai máy là thứ tự toàn cục.
+There is no general requirement that command X **must** precede Y in the log merely because timestamps from two different clients say so. The leader may receive Y first due to the network. One must define the **actual ordering contract** (such as linearizability for non-overlapping operations) rather than treating two machines' wall clocks as a global total order.
 
-### 18.3. Cùng index và term phải chỉ cùng một entry
+### 18.3. Same Index and Term Must Refer to the Same Entry
 
-Một replica không được tự tạo entry có **cùng index, cùng term nhưng command khác** khi mọi người tuân thủ leader-append-only của Raft. Đây là một trong những điều kiện hỗ trợ Log Matching Property.
+A replica must never independently create an entry with the **same index and same term but a different command** when all nodes obey Raft's leader-append-only rule. This is one of the conditions supporting the Log Matching Property.
 
-### 18.4. Log chưa commit có thể phân kỳ
+### 18.4. Uncommitted Logs May Diverge
 
-Trong những mạng chập chờn, các follower có thể có **đuôi chưa commit khác nhau**. Raft hòa giải đuôi sau khi có leader mới. Không dùng log thô của một follower để làm nguồn phát nghiệp vụ “đã duyệt” nếu chưa có bằng chứng commit.
+In flaky networks, followers can hold **different uncommitted tails**. Raft reconciles tails once a new leader is elected. Never use a single follower's raw log as a source for emitting “approved” business events without proof of commit.
 
-## 19. Vì sao bầu leader cần random election timeout?
+## 19. Why Does Leader Election Need a Randomized Election Timeout?
 
-Nếu mọi follower dùng election timeout đúng 100 ms và cùng không nhận heartbeat, chúng có thể **đồng thời trở thành candidate**, mỗi nút tự vote và xin vote của nút khác. Nếu không ai đạt majority, election phải thử lại.
+If every follower used an election timeout of exactly 100 ms and simultaneously missed heartbeats, they could **all become candidates at once**, each voting for itself and requesting votes from the others. If none reaches a majority, the election must retry.
 
-Raft thường dùng **randomized election timeout** để giảm xác suất các nút khởi động election cùng lúc.
+Raft typically uses a **randomized election timeout** to lower the probability of nodes starting elections at the same time.
 
-### 19.1. Election timeout không là thời gian phát hiện lỗi chính xác
+### 19.1. Election Timeout Is Not Exact Fault Detection Time
 
-Một follower hết timeout có thể do:
+A follower's timeout may expire due to:
 
 - Leader crash.
-- Mạng rơi heartbeat.
-- Leader bị pause GC.
-- Disk I/O chậm hoặc process bị CPU throttling.
-- Timeout quá nhỏ so với độ trễ thực tế.
+- Network dropping heartbeats.
+- Leader experiencing a GC pause.
+- Slow disk I/O or CPU throttling on the process.
+- A timeout configured too small relative to actual latency.
 
-Do đó election timeout là **failure suspicion**, không phải bằng chứng chết.
+Therefore, an election timeout is **failure suspicion**, not proof of a crash.
 
-### 19.2. Timer quá ngắn
+### 19.2. Timer Too Short
 
-Có thể sinh:
+This can cause:
 
-- Election liên tục.
-- Term tăng nhanh.
-- Leader bị thay dù vẫn khỏe.
-- Latency ghi tăng do mất thời gian ổn định leader.
+- Continuous elections.
+- Rapid term growth.
+- Healthy leaders being replaced.
+- Increased write latency due to time lost stabilizing a leader.
 
-### 19.3. Timer quá dài
+### 19.3. Timer Too Long
 
-Khi leader thực sự chết, nhóm đợi lâu mới bầu lại, làm tăng **failover latency**. Phải chọn theo latency mạng, load, jitter, durability và đặc tính hạ tầng, không lấy một con số mặc định như tiêu chuẩn cho mọi cụm.
+When the leader actually dies, the group waits longer before re-electing, increasing **failover latency**. Timers must be tuned to network latency, load, jitter, durability cost, and infrastructure traits—never copy one default number as universal for every cluster.
 
-### 19.4. Pre-vote
+### 19.4. Pre-Vote
 
-Một số triển khai Raft hỗ trợ **pre-vote** để nút cô lập/khởi động lại không tăng term làm gián đoạn cụm đang có leader khỏe chỉ vì nó không nhận được heartbeat. Pre-vote là **phần mở rộng triển khai**, không phải mọi mô tả Raft cơ bản đều yêu cầu.
+Some Raft implementations support **pre-vote** so an isolated or restarting node does not increment its term and disrupt a cluster that already has a healthy leader just because it missed heartbeats. Pre-vote is an **implementation extension**, not required by every basic description of Raft.
 
-## 20. Heartbeat không tự chứng minh một lần đọc là mới nhất
+## 20. Heartbeats Alone Do Not Prove a Read Is Up-to-Date
 
-Heartbeat là `AppendEntries` rỗng theo khái niệm, giúp duy trì leader–follower và lan truyền `leaderCommit`. Nhưng **một node vừa nhận heartbeat** chưa tự có đủ điều kiện để trả một **linearizable read**:
+A heartbeat is conceptually an empty `AppendEntries` used to maintain leader–follower authority and propagate `leaderCommit`. However, **a node that has just received a heartbeat** does not automatically meet the requirements to serve a **linearizable read**:
 
-- Có thể nó là follower chưa apply tới commitIndex.
-- Có thể leader cũ còn tưởng mình có quyền.
-- Có thể request đọc được xử lý trước khi nhận tin có term mới.
+- It might be a follower that has not applied up to `commitIndex` yet.
+- An old leader might still believe it holds authority.
+- A read request might be processed before receiving news of a higher term.
 
-### 20.1. Leader đọc với quorum/ReadIndex
+### 20.1. Leader Reads with Quorum/ReadIndex
 
-Một phương pháp trong hệ Raft thực là leader dùng cơ chế **ReadIndex/quorum confirmation** để xác nhận quyền leader hiện tại, sau đó bảo đảm state machine đã apply qua index cần thiết trước khi trả kết quả.
+One approach in real Raft systems is for the leader to use **ReadIndex/quorum confirmation** to confirm its current leadership, and then ensure its state machine has applied through the required index before returning the result.
 
-Trong thiết kế Raft gốc về read-only query, leader còn cần **đã commit ít nhất một entry thuộc term hiện tại** trước khi sử dụng một số thủ tục đọc tuyến tính; chỉ “đang ở term mới” không tự đủ.
+In the original Raft design for read-only queries, the leader also needs to **have committed at least one entry from its current term** before using certain linearizable read procedures; merely “being in a new term” is not automatically enough.
 
-### 20.2. Đọc follower
+### 20.2. Follower Reads
 
-Follower read không có giao thức bổ sung có thể **stale**. Một hệ có thể hỗ trợ follower read kèm **read index**, **lease** hoặc hợp đồng bounded staleness, nhưng phải công bố rõ điều kiện; không dùng nhãn “replicated” để tự gán linearizability.
+Follower reads without an additional protocol can be **stale**. A system may support follower reads with a **read index**, **lease**, or bounded-staleness contract, but it must state the conditions explicitly; do not slap “replicated” onto reads to claim linearizability.
 
-### 20.3. Tính mới và độ trễ
+### 20.3. Freshness and Latency
 
-| Kiểu đọc | Khả năng chi phí | Bảo đảm cần xác định |
+| Read Type | Cost Profile | Guarantees to Specify |
 | --- | --- | --- |
-| Leader read chỉ nhìn local memory | Rẻ, nhưng có thể stale nếu mất leadership | Chưa đủ linearizable nếu không kiểm tra |
-| ReadIndex/quorum check | Cần coordination, có thể chờ majority | Có thể phục vụ read tuyến tính với điều kiện protocol |
-| Follower local read | Thường ít coordination | Có thể stale |
-| Lease-based read | Có thể giảm round trip trong điều kiện an toàn | Phụ thuộc giả thiết lease/thời gian |
-| Bounded-staleness read | Cho phép độ cũ có giới hạn theo hợp đồng | Phải đo và thực thi giới hạn thật |
+| Leader read from local memory only | Cheap, but can be stale if leadership was lost | Not linearizable without verification |
+| ReadIndex / quorum check | Needs coordination, may wait on majority | Can serve linearizable reads under protocol conditions |
+| Follower local read | Usually minimal coordination | Can be stale |
+| Lease-based read | Can save round trips under safe conditions | Depends on lease/timing assumptions |
+| Bounded-staleness read | Permits bounded staleness per contract | Must measure and enforce the actual bound |
 
-## 21. Commit log và durability: RAM không phải lời hứa vĩnh viễn
+## 21. Log Commit and Durability: RAM Is Not a Permanent Promise
 
-Quorum replication giả định các bản sao xác nhận entry theo **yêu cầu lưu bền** của giao thức và triển khai.
+Quorum replication assumes replicas acknowledge entries according to the **durability requirements** of the protocol and implementation.
 
-### 21.1. Crash sau ACK nhưng chưa fsync
-
-```text
-Leader A nhận ACK từ follower B:
-  "đã append" trong RAM nhưng chưa lưu bền.
-
-A commit dựa vào majority tưởng tượng đó.
-A và B cùng crash, mất RAM.
-
-Sau restart, entry có thể biến mất.
-```
-
-Nếu hệ thống muốn bảo đảm **entry committed tồn tại qua crash** theo fault model, nó phải dùng cơ chế persistence và **quy ước ACK** tương ứng. Không lấy một socket reply “đã nhận byte” thay cho bằng chứng log đã được lưu bền.
-
-### 21.2. Persist term và votedFor trước khi phản hồi
-
-Nếu voter đồng ý `voteGranted=true` rồi crash trước khi ghi `votedFor`, khi lên lại có thể bỏ phiếu cho một candidate khác **trong cùng term**, phá lập luận “mỗi voter tối đa một phiếu/term”.
-
-### 21.3. WAL, checksum và recovery
-
-Một triển khai có thể dùng **write-ahead log, checksum, fsync, định dạng record có khả năng phát hiện ghi dở**, cùng snapshot state machine. Chi tiết tùy storage engine; không tự cho rằng `write()` thành công nghĩa là durable sau mất điện.
-
-### 21.4. Fault domains
-
-Ba replica trên cùng một đĩa vật lý, cùng một host hoặc cùng nguồn điện có thể **cùng chết vì một lỗi chung**. Quorum 2/3 về số nút không có nghĩa chịu được mất nguyên cả rack/availability zone nếu cách phân bố không đáp ứng ranh giới lỗi cần thiết.
-
-### 21.5. Durability không thay backup
-
-Consensus giúp một nhóm replica đưa ra quyết định đồng nhất trong mô hình lỗi. Nếu operator xóa nhầm dữ liệu và lệnh xóa được commit, nó sẽ được nhân bản tới mọi node. **Backup, point-in-time recovery, audit và quyền quản trị** vẫn rất cần thiết.
-
-## 22. Thứ tự cập nhật: thứ tự đến, thứ tự log và thứ tự nhân quả
-
-Trong hệ phân tán, cần phân biệt nhiều khái niệm “trước–sau”.
-
-### 22.1. Thứ tự đến mỗi nút
-
-Giả sử client X gửi lệnh `A`, client Y gửi `B`:
+### 21.1. Crash After ACK Before fsync
 
 ```text
-Node 1 nhận: A rồi B
-Node 2 nhận: B rồi A
+Leader A receives ACK from follower B:
+  "appended" in RAM, not yet persisted durably.
+
+A commits based on that imagined majority.
+A and B both crash, losing RAM.
+
+After restart, the entry may vanish.
 ```
 
-Mạng không bảo đảm mọi nút thấy các message độc lập theo cùng thứ tự. Không được tự apply thứ tự nhận local của từng replica nếu cần state giống nhau.
+If a system aims to guarantee that **committed entries survive crashes** within its fault model, it must enforce persistence and corresponding **ACK semantics**. Never treat a socket reply meaning “bytes received” as proof that a log entry was durably stored.
 
-### 22.2. Thứ tự tổng được chọn bởi log
+### 21.2. Persist Term and votedFor Before Replying
 
-Khi log đã commit:
+If a voter replies `voteGranted=true` and crashes before writing `votedFor`, upon restart it could vote for a different candidate **in the same term**, breaking the “at most one vote per voter per term” argument.
+
+### 21.3. WAL, Checksums, and Recovery
+
+An implementation may use a **write-ahead log, checksums, fsync, and torn-write-detectable record formats**, along with state machine snapshots. Details depend on the storage engine; never assume a successful `write()` syscall means durable after power loss.
+
+### 21.4. Fault Domains
+
+Three replicas on the same physical disk, the same host, or the same power source can **all die from a single common failure**. A 2/3 node quorum does not survive losing an entire rack or availability zone unless placement satisfies the required failure boundaries.
+
+### 21.5. Durability Does Not Replace Backups
+
+Consensus helps a group of replicas make consistent decisions within a fault model. If an operator accidentally deletes data and that delete command is committed, it will be replicated to every node. **Backups, point-in-time recovery, audits, and access controls** remain essential.
+
+## 22. Update Ordering: Arrival Order, Log Order, and Causal Order
+
+In distributed systems, we must distinguish several notions of “before–after.”
+
+### 22.1. Arrival Order at Each Node
+
+Suppose client X sends command `A`, and client Y sends `B`:
+
+```text
+Node 1 receives: A then B
+Node 2 receives: B then A
+```
+
+The network does not guarantee every node sees independent messages in the same order. Never apply each replica's local arrival order if identical state is required.
+
+### 22.2. Total Order Chosen by the Log
+
+Once the log is committed:
 
 ```text
 Index 11: B
 Index 12: A
 ```
 
-Mọi replica apply cùng prefix phải thực hiện `B` trước `A`, dù trước đó một replica đã **nghe về A trước**.
+Every replica applying the same prefix must execute `B` before `A`, even if one replica **heard about A first**.
 
-### 22.3. Thứ tự nhân quả
+### 22.3. Causal Order
 
-Nếu thao tác B được tạo **sau khi client đã quan sát kết quả của A**, ta có quan hệ nhân quả **A happens-before B**. Nếu A và B độc lập, chúng có thể **concurrent** theo quan hệ nhân quả.
+If operation B is created **after a client observed the result of A**, we have the causal relation **A happens-before B**. If A and B are independent, they can be causally **concurrent**.
 
-Đồng thuận trên một replicated log chọn một **thứ tự tổng cho entries**, bao gồm một thứ tự giữa nhiều thao tác không có quan hệ nhân quả. Thứ tự tổng cụ thể **không được suy từ wall-clock timestamp** của từng client.
+Consensus on a replicated log selects a **total order for entries**, including choosing an order among many operations that have no causal relationship. That specific total order **must not be inferred from each client's wall-clock timestamp**.
 
-### 22.4. Cần bảo vệ thứ tự quan sát theo hợp đồng
+### 22.4. Protecting Observed Order per Contract
 
-Nếu ứng dụng hứa **linearizable operations**, thao tác B bắt đầu sau khi A đã hoàn tất cho client thì không thể xuất hiện trước A trong lịch tuyến tính của cùng đối tượng/điểm nhất quán. Nhưng hai thao tác **chồng lấp** về thời gian có thể được tuyến tính hóa theo một trong hai thứ tự phù hợp.
+If an application promises **linearizable operations**, an operation B that starts after A has completed for the client cannot appear before A in the linear history of that object/consistency point. However, two **overlapping** operations in time may be linearized in either valid order.
 
-## 23. Đồng hồ Lamport: biểu diễn một phần thứ tự sự kiện
+## 23. Lamport Clocks: Representing Partial Event Order
 
-**Lamport logical clock** gán số logic cho sự kiện:
+A **Lamport logical clock** assigns logical numbers to events:
 
-1. Trước sự kiện local, tăng clock.
-2. Khi gửi message, đính kèm giá trị clock.
-3. Khi nhận message clock `t`, cập nhật `clock=max(clock,t)+1`.
+1. Before a local event, increment the clock.
+2. When sending a message, attach the clock value.
+3. When receiving a message with clock `t`, update `clock=max(clock,t)+1`.
 
-Nếu `a → b` theo quan hệ happens-before, ta có:
+If `a → b` under the happens-before relation, we have:
 
 \[
 L(a)<L(b).
 \]
 
-**Chiều ngược không đúng:** `L(a)<L(b)` không chứng minh `a→b`.
+**The converse does not hold:** `L(a)<L(b)` does not prove `a→b`.
 
-### 23.1. Ví dụ
+### 23.1. Example
 
 ```text
 Node A: event a, L=3 ----message(L=3)---> Node B
-Node B: nhận message khi local clock=8
+Node B: receives message when local clock=8
 Node B: L=max(8,3)+1=9
 ```
 
-Việc nhận message tạo quan hệ nhân quả từ `a` tới sự kiện nhận ở B, nên clock tăng đúng hướng.
+Receiving the message creates a causal edge from `a` to the receive event at B, so the clock advances in the right direction.
 
-### 23.2. Tổng thứ tự bằng clock và node ID
+### 23.2. Total Ordering with Clock and Node ID
 
-Có thể tạo thứ tự xác định bằng cách so cặp `(LamportClock, nodeID)`, nhưng **điều này một mình không đạt consensus** khi có thông điệp trễ/lỗi và các nút quyết định độc lập. Tổng thứ tự dùng để sắp xếp có thể khác với **thứ tự đã được thống nhất bền và cam kết**.
+One can form a deterministic tie-broken order by comparing pairs `(LamportClock, nodeID)`, yet **this alone does not achieve consensus** when messages are delayed or nodes fail and nodes decide independently. A sorting total order differs from a **durably agreed and committed order**.
 
-### 23.3. Vector clock
+### 23.3. Vector Clocks
 
-Vector clock có thể giúp xác định quan hệ nhân quả và trường hợp concurrent trong một số hệ với tập nút được theo dõi. Nó có chi phí metadata và complexity khi membership thay đổi; **không tự thay thế replicated log consensus**.
+Vector clocks can help determine causality and concurrency in some systems with a tracked node set. They incur metadata cost and complexity when membership changes; **they do not replace replicated log consensus**.
 
-## 24. Linearizability, serializability và sequential consistency
+## 24. Linearizability, Serializability, and Sequential Consistency
 
-Ba khái niệm thường bị lẫn dù trả lời những câu hỏi khác nhau.
+Three concepts are frequently confused even though they answer different questions.
 
 ### 24.1. Linearizability
 
-Với các phép toán trên một đối tượng hay dịch vụ, **linearizability** yêu cầu mỗi operation trông như diễn ra nguyên tử tại một thời điểm nằm giữa lúc nó được gọi và lúc hoàn thành, đồng thời tôn trọng thứ tự real-time của những operation không chồng lấp.
+For operations on an object or service, **linearizability** requires each operation to appear as if it executed atomically at a single point between its invocation and its completion, while respecting the real-time order of non-overlapping operations.
 
-Ví dụ:
+Example:
 
 ```text
 Client A: Write(x=5) --- ACK
                               Client B: Read(x) -> ?
 ```
 
-Nếu thao tác ghi A đã hoàn tất trước khi B bắt đầu đọc, một dịch vụ tuyến tính không thể trả **giá trị cũ** khi không có thao tác ghi mới khác phù hợp.
+If A's write completed before B started reading, a linearizable service cannot return an **old value** assuming no other intervening write occurred.
 
 ### 24.2. Serializability
 
-**Serializability** của các giao dịch DB yêu cầu kết quả tương đương một thứ tự giao dịch tuần tự, nhưng trong định nghĩa thông thường **không bắt buộc thứ tự đó luôn tôn trọng real-time** giữa giao dịch không chồng lấp. **Strict serializability** kết hợp tính serializable với ràng buộc thời gian thực.
+**Serializability** of database transactions requires the outcome to be equivalent to some serial execution order of the transactions, yet in its standard definition **it does not require that order to always respect real-time** between non-overlapping transactions. **Strict serializability** combines serializability with real-time constraints.
 
-### 24.3. Sequential consistency
+### 24.3. Sequential Consistency
 
-**Sequential consistency** cho một lịch mà các thao tác có thể được xem như diễn ra theo một thứ tự tuần tự bảo toàn **thứ tự chương trình của từng client/process**. Nó **không đòi** bảo toàn mọi thứ tự real-time giữa các client khác nhau.
+**Sequential consistency** yields a schedule in which operations can be viewed as executing in a single sequential order preserving **each client/process's program order**. It does **not** require preserving every real-time order across different clients.
 
-### 24.4. Bảng so sánh
+### 24.4. Comparison Table
 
-| Mô hình | Điều kiện trọng tâm | Thận trọng |
+| Model | Core Condition | Caveat |
 | --- | --- | --- |
-| **Total order log** | Các entries committed có cùng thứ tự | Không tự xác minh read path hay real-time ordering |
-| **Sequential consistency** | Một thứ tự toàn cục bảo toàn program order | Có thể bỏ qua real-time giữa client |
-| **Linearizability** | Mỗi operation có điểm tuyến tính hóa và tôn trọng real-time | Đòi hỏi read/write interface đúng protocol |
-| **Serializability** | Giao dịch tương đương một lịch tuần tự | Không tự là strict serializability |
-| **Strict serializability** | Serializability + real-time constraints | Cần giao thức/thực thi đủ mạnh |
-| **Eventual consistency** | Với điều kiện hệ ổn định và không có update mới, các bản sao cuối cùng hội tụ theo contract | Không hứa đọc thấy giá trị mới nhất tức thì |
+| **Total order log** | Committed entries share the same order | Does not itself verify read paths or real-time ordering |
+| **Sequential consistency** | One global order preserving program order | May disregard real-time order across clients |
+| **Linearizability** | Each operation has a linearization point and respects real-time | Requires protocol-compliant read/write paths |
+| **Serializability** | Transactions are equivalent to some serial schedule | Not automatically strict serializability |
+| **Strict serializability** | Serializability + real-time constraints | Requires sufficiently strong protocols/execution |
+| **Eventual consistency** | Under stable conditions with no new updates, replicas eventually converge per contract | Does not promise reading the latest value immediately |
 
-### 24.5. Có consensus không có nghĩa mọi API đều linearizable
+### 24.5. Having Consensus Does Not Make Every API Linearizable
 
-Một dịch vụ có Raft cho writes nhưng phục vụ reads từ follower **không kiểm tra độ mới** có thể trả state cũ. Bởi vậy phải xét **cả đường ghi, commit, apply và đọc**, không chỉ thuật toán consensus của backend.
+A service using Raft for writes while serving reads from followers **without freshness checks** can return stale state. Hence one must evaluate **the entire path—writes, commit, apply, and reads**—not just the backend consensus algorithm.
 
-## 25. Đồng thuận không tự đảm bảo exactly-once nghiệp vụ
+## 25. Consensus Does Not Automatically Guarantee Business-Level Exactly-Once
 
-Giả sử client gửi:
+Suppose a client sends:
 
 ```text
 Request ID: 9f2a
 Command: AwardPoints(student=X, +10)
 ```
 
-Leader commit command tại index 21 nhưng **response bị mất**. Client retry đến leader mới. Nếu leader mới chỉ nhìn một command mới và thêm index 22, học viên có thể được cộng **20 điểm**.
+The leader commits the command at index 21, but **the response is lost**. The client retries against a new leader. If the new leader sees it only as a brand-new command and appends index 22, the learner may be awarded **20 points**.
 
-### 25.1. Đồng thuận về hai entry vẫn có thể hoàn toàn đúng
+### 25.1. Consensus on Two Entries Can Still Be Completely Correct
 
 Log:
 
@@ -922,11 +922,11 @@ Index 21: AwardPoints(X,+10)
 Index 22: AwardPoints(X,+10)
 ```
 
-Mọi replica áp dụng giống nhau thì **consensus vẫn đúng**: hai lệnh được quyết định theo một thứ tự. Sai ở đây là **thiếu định nghĩa “hai request này thực ra cùng một thao tác logic”**.
+If every replica applies both identically, **consensus is still completely right**: two commands were decided in one order. The bug here is **failing to define that “these two requests are actually the same logical operation.”**
 
-### 25.2. Dedup bằng request ID trong state machine
+### 25.2. Deduplication by Request ID in the State Machine
 
-Một thiết kế:
+One design:
 
 ```text
 State:
@@ -941,243 +941,243 @@ Apply AwardPoints(requestID, student, delta):
   return new_score
 ```
 
-**`processed` phải là thành phần của replicated state/snapshot** để mọi replica replay cùng command cho cùng kết quả và không mất dedup state sau leader failover.
+**`processed` must be part of the replicated state/snapshot** so every replica replaying the same commands produces the same outcome and does not lose dedup state across leader failovers.
 
-### 25.3. Vòng đời bảng dedup
+### 25.3. Lifecycle of the Deduplication Table
 
-Không thể lưu mọi request ID mãi mãi mà không có chính sách. Khi dọn ID đã cũ, cần định nghĩa **retry window/session sequence number, thời gian giữ kết quả và bảo đảm phía client không thể retry yêu cầu ngoài cửa sổ như một thao tác cũ mà hệ không nhận diện**.
+You cannot retain every request ID forever without a policy. When pruning old IDs, you must define a **retry window / session sequence number, retention period for results, and safeguards so a client cannot retry an expired request outside the window as an unrecognized operation**.
 
-### 25.4. “Exactly once” cần scope
+### 25.4. “Exactly Once” Needs a Scope
 
-Trong hệ thống có retry, network timeout và side effect ngoài, cần nói **exactly once cho cái gì**: một entry committed, một thay đổi state machine, một email hay một lần chuyển tiền. Raft **không tự** tạo exactly-once delivery hoặc exactly-once external side effects.
+In systems with retries, network timeouts, and external side effects, you must specify **exactly once for what**: a committed entry, a state machine transition, an email, or a payment transfer. Raft **does not automatically** provide exactly-once delivery or exactly-once external side effects.
 
-## 26. Định lý FLP: giới hạn của tiến triển trong hệ bất đồng bộ
+## 26. The FLP Theorem: Progress Limits in Asynchronous Systems
 
-Định lý **Fischer–Lynch–Paterson (FLP)** phát biểu trong mô hình **đồng thuận xác định, mạng hoàn toàn bất đồng bộ và thậm chí một nút có thể dừng**: không có thuật toán đảm bảo **cả safety và chắc chắn kết thúc trong mọi lịch thực thi hợp lệ** theo giả thiết đó.
+The **Fischer–Lynch–Paterson (FLP)** theorem states that in a model with **deterministic consensus, a completely asynchronous network, and even a single node that can crash**: no algorithm guarantees **both safety and guaranteed termination in every valid execution schedule** under those assumptions.
 
-### 26.1. Điều FLP không nói
+### 26.1. What FLP Does Not Say
 
-FLP **không** nói mọi thuật toán consensus đều vô ích, không nói “không thể có hệ phân tán nhất quán”, cũng không cấm tiến triển trong những điều kiện mạng thường gặp.
+FLP does **not** say all consensus algorithms are useless, nor that “consistent distributed systems cannot exist,” nor does it forbid progress under typical network conditions.
 
-Nó nói không thể có **bảo đảm quyết định vô điều kiện cho mọi lịch bất đồng bộ đối kháng** trong mô hình đó.
+It says one cannot have an **unconditional decision guarantee for every adversarial asynchronous schedule** in that model.
 
-### 26.2. Giao thức thực làm gì?
+### 26.2. What Do Real Protocols Do?
 
-Các thuật toán và hệ thống thực sử dụng:
+Real algorithms and systems use:
 
-- Timeout và failure detectors thực dụng.
-- Randomized election/backoff.
-- Giả thiết **partial synchrony/eventual stability** để tiến triển sau khi mạng đủ ổn định.
-- Quorum để giữ safety khi một số node không sẵn sàng.
+- Timeouts and practical failure detectors.
+- Randomized elections and backoff.
+- Assumptions of **partial synchrony / eventual stability** to make progress once the network stabilizes sufficiently.
+- Quorums to preserve safety when some nodes are unavailable.
 
-Raft có thể **tạm không commit** nếu election liên tục hoặc mất quorum, nhưng vẫn bảo vệ safety theo mô hình ngay cả khi không có tiến triển.
+Raft may **temporarily stop committing** during repeated elections or quorum loss, yet still protects safety within its model even without progress.
 
-### 26.3. Không coi timeout là bằng chứng tuyệt đối
+### 26.3. Do Not Treat a Timeout as Absolute Proof
 
-Nếu một node trả lời chậm, không thể phân biệt hoàn hảo “nó chết” với “mạng cực chậm” chỉ từ việc chờ hữu hạn trong mạng hoàn toàn bất đồng bộ. Đây là lý do quorum/term cần thiết thay vì chọn leader theo **một heartbeat mất**.
+If a node responds slowly, one cannot perfectly distinguish “it crashed” from “the network is extremely slow” merely by waiting a finite time in a purely asynchronous network. That is why quorums and terms are needed instead of electing a leader after **a single missed heartbeat**.
 
-## 27. CAP: đánh đổi khi có network partition
+## 27. CAP: Trade-Offs Under Network Partitions
 
-**CAP** nói về mối quan hệ giữa những lựa chọn consistency/availability trong một mô hình hệ phân tán có partition, với định nghĩa chặt chẽ cho từng thuộc tính.
+**CAP** addresses the relationship between consistency and availability choices in a partitioned distributed system model, with strict formal definitions for each property.
 
-### 27.1. C và A trong CAP không phải mọi nghĩa thông thường
+### 27.1. C and A in CAP Are Not Everyday Informal Meanings
 
-- **Consistency (C):** thường được hiểu theo mô hình **linearizability** của register/operation trong phát biểu CAP điển hình, không phải “database có CHECK constraint” hay “mọi replica cuối cùng bằng nhau”.
-- **Availability (A):** mọi request tới một nút không lỗi theo điều kiện mô hình phải **nhận response** theo tiêu chuẩn yêu cầu, không phải đơn giản “uptime dashboard 99,9%”.
-- **Partition tolerance (P):** hệ chịu tình huống thông điệp giữa những phần mạng bị mất/trễ vô hạn trong phân hoạch.
+- **Consistency (C):** typically understood as **linearizability** of registers/operations in the standard CAP formulation, not “the database has CHECK constraints” or “all replicas eventually match.”
+- **Availability (A):** every request reaching a non-failing node under the model's conditions must **receive a response** per the specification, not simply “99.9% dashboard uptime.”
+- **Partition tolerance (P):** the system endures scenarios where messages between network segments are dropped or arbitrarily delayed during a partition.
 
-### 27.2. Đọc tình huống cụ thể
+### 27.2. Reading a Concrete Scenario
 
-Nhóm năm voter tách 3–2. Nếu cả hai phía đều cho phép những lệnh ghi xung đột **commit độc lập** để luôn phản hồi thành công, hệ có thể phá linearizability khi ghép lại.
+A five-voter group splits 3–2. If both sides allowed conflicting writes to **commit independently** so both always return success, the system could violate linearizability once reconnected.
 
-Một dịch vụ dùng quorum để giữ strong consistency thường cho phía ba voter tiếp tục trong điều kiện đủ quorum, còn phía hai voter **từ chối hoặc chờ ghi mới**. Nó chọn an toàn của quyết định thay vì availability cho mọi request ở mọi partition.
+A quorum-based service enforcing strong consistency typically lets the three-voter side continue while quorum holds, and has the two-voter side **reject or stall new writes**. It chooses decision safety over availability for every request in every partition.
 
-### 27.3. CAP không là nút chọn “hai trong ba” theo cách cơ học
+### 27.3. CAP Is Not a Mechanical “Pick Two of Three” Switch
 
-Trong hệ thống thực còn có các đánh đổi latency, độ trễ replica, phạm vi khóa, thời gian failover, workload đọc/ghi và chế độ graceful degradation. **Không dùng nhãn CP/AP thay cho mô tả hành vi API khi partition**.
+Real systems also involve trade-offs in latency, replica lag, lock scope, failover time, read/write workloads, and graceful degradation modes. **Do not use “CP/AP” labels as a substitute for specifying API behavior during a partition.**
 
-### 27.4. Khi không partition?
+### 27.4. What About When There Is No Partition?
 
-CAP không tự giải thích mọi tình huống latency cao trong ngày thường. Cần thêm mô hình **replication lag, queue, synchronous quorum, network RTT, consensus batching và tải dữ liệu** để phân tích.
+CAP alone does not explain everyday high-latency behavior. Analyzing normal operation requires modeling **replication lag, queues, synchronous quorums, network RTT, consensus batching, and data load**.
 
-## 28. Raft và Paxos: giống mục tiêu, khác cách tổ chức
+## 28. Raft and Paxos: Same Goal, Different Organization
 
-**Paxos** là họ thuật toán đồng thuận cho phép một nhóm acceptor quyết định một giá trị mà không tạo hai giá trị đã chọn mâu thuẫn, dựa trên proposal numbers và quorum giao nhau. **Multi-Paxos** mở rộng sang nhiều vị trí log, thường tận dụng một leader ổn định để giảm việc phải cạnh tranh mỗi lần.
+**Paxos** is a family of consensus algorithms allowing a group of acceptors to decide a value without choosing two conflicting values, using proposal numbers and intersecting quorums. **Multi-Paxos** extends this to multiple log slots, often leveraging a stable leader to avoid contention on every round.
 
-**Raft** tổ chức leader election, log replication và safety rules thành một thuật toán replicated log có khái niệm term, follower/candidate/leader, AppendEntries và vote restriction.
+**Raft** organizes leader election, log replication, and safety rules into a replicated log algorithm with terms, follower/candidate/leader roles, `AppendEntries`, and vote restrictions.
 
-### 28.1. Paxos rất ngắn ở mức trực giác
+### 28.1. Paxos Very Briefly at an Intuitive Level
 
-Trong classic single-decree Paxos:
+In classic single-decree Paxos:
 
-1. Proposer gửi `Prepare(n)` với proposal number n.
-2. Acceptor phản hồi promise không nhận proposal thấp hơn, kèm proposal đã accept có số cao nhất nếu có.
-3. Proposer phải đề xuất giá trị phù hợp với accepted proposal cao nhất được báo từ quorum; nếu chưa có, có thể chọn giá trị mới.
-4. Proposer gửi `Accept(n,value)`.
-5. Khi một quorum accept cùng proposal/value phù hợp, giá trị được **chosen** theo giao thức.
+1. A proposer sends `Prepare(n)` with proposal number n.
+2. Acceptors reply promising not to accept lower-numbered proposals, along with the highest-numbered accepted proposal if any.
+3. The proposer must propose a value matching the highest-numbered accepted proposal reported by the quorum; if none exists, it may choose a new value.
+4. The proposer sends `Accept(n,value)`.
+5. Once a quorum accepts that matching proposal/value, the value is **chosen** per protocol.
 
-Đây chỉ là tóm tắt khái niệm: persistence, message retry, quorum membership, learners và những chi tiết liveness phải được xử lý đầy đủ khi triển khai.
+This is only a conceptual summary: persistence, retries, quorum membership, learners, and liveness details must all be handled thoroughly in real implementations.
 
-### 28.2. Vì sao không phải chỉ cần “bầu leader theo Paxos”?
+### 28.2. Why Not Simply “Elect a Leader with Paxos”?
 
-Paxos xác định một quyết định (hoặc nhiều quyết định qua biến thể), còn việc bầu/ổn định leader là phương tiện cải thiện tiến triển và hiệu năng trong Multi-Paxos. Có thể dùng leader election mà không có consensus an toàn, và có consensus mà không coi một nút luôn giữ vai trò leader vĩnh viễn.
+Paxos establishes a decision (or a sequence of decisions via variants), while electing and stabilizing a leader is a technique to improve liveness and throughput in Multi-Paxos. One can have leader election without safe consensus, and consensus without treating any single node as permanent leader.
 
-### 28.3. So sánh
+### 28.3. Comparison
 
-| Góc nhìn | Raft | Paxos/Multi-Paxos |
+| Perspective | Raft | Paxos / Multi-Paxos |
 | --- | --- | --- |
-| Abstraction giảng dạy | Replicated log với term/leader | Consensus trên proposal, mở rộng nhiều slot |
-| Điều phối bình thường | Một leader cho log | Multi-Paxos thường có leader ổn định |
-| Cơ chế safety | Vote restriction, Log Matching, Leader Completeness, quorum | Promises, proposal numbers, giá trị accepted, quorum |
-| Reconfiguration | Cơ chế thay membership có bảo đảm | Cần cơ chế config/slot thay membership theo biến thể |
-| Đường phát triển triển khai | Nhiều biến thể trong hệ thực | Nhiều biến thể và tối ưu hóa theo ứng dụng |
-| Kết luận | Không “tốt hơn” vô điều kiện | Không “chỉ dùng cho lý thuyết” |
+| Pedagogical abstraction | Replicated log with terms/leaders | Consensus on proposals, extended across slots |
+| Normal-case coordination | Single leader for the log | Multi-Paxos commonly uses a stable leader |
+| Safety mechanisms | Vote restriction, Log Matching, Leader Completeness, quorums | Promises, proposal numbers, accepted values, quorums |
+| Reconfiguration | Safe membership change mechanisms | Requires config/slot membership mechanisms per variant |
+| Implementation evolution | Many variants in real systems | Many variants and application-specific optimizations |
+| Takeaway | Not unconditionally “better” | Not “only for theory” |
 
-**Quy tắc của Raft không thể thay thế máy móc cho quy tắc Paxos**; chẳng hạn proposal number/value selection trong Paxos và term/log matching trong Raft được xây để thỏa chứng minh safety riêng.
+**Raft's rules cannot be mechanically swapped into Paxos's rules**; for example, proposal number/value selection in Paxos and term/log matching in Raft are designed to satisfy their own distinct safety proofs.
 
-## 29. Mô hình Byzantine và vì sao “đa số” thay đổi
+## 29. The Byzantine Model and Why “Majority” Changes
 
-Raft thông thường xử lý **crash faults**: node có thể chết hoặc chậm, nhưng không chủ đích làm sai protocol. Một node Byzantine có thể ký message mâu thuẫn, nói dối về log, giả ACK hoặc gửi thông tin khác nhau tới hai phía.
+Standard Raft handles **crash faults**: nodes can die or slow down, but do not intentionally violate the protocol. A Byzantine node can sign conflicting messages, lie about its log, forge ACKs, or send different information to two peers.
 
-### 29.1. Một con số không áp cho mọi fault model
+### 29.1. One Number Does Not Apply to Every Fault Model
 
-Trong một mô hình Byzantine agreement cổ điển với partial synchrony và cơ chế xác thực phù hợp, cấu hình thường gặp yêu cầu **N≥3f+1** replica để chịu f Byzantine faults, với **quorum/commit certificates** theo giao thức. Đây **không phải công thức của mọi giao thức BFT** trong mọi giả thiết.
+In a classic Byzantine agreement model with partial synchrony and appropriate authentication, a common configuration requires **N≥3f+1** replicas to tolerate f Byzantine faults, using **quorum/commit certificates** per protocol. This is **not a universal formula for every BFT protocol** under all assumptions.
 
-Ví dụ BFT thường sử dụng quorum lớn hơn majority crash-fault để bảo đảm giao nhau chứa đủ nút **không Byzantine** cho lập luận safety.
+For instance, BFT typically uses quorums larger than a crash-fault majority so that intersections contain enough **non-Byzantine** nodes for the safety proof.
 
-### 29.2. TLS không biến crash-fault Raft thành BFT
+### 29.2. TLS Does Not Turn Crash-Fault Raft into BFT
 
-TLS/mTLS có thể xác thực đường truyền và node identity, nhưng một node hợp lệ bị xâm nhập vẫn có thể **gửi message gian dối dưới đúng danh tính được cấp**. Authentication **khác** kiểm soát hành vi Byzantine.
+TLS/mTLS authenticates transport channels and node identity, yet a compromised legitimate node can still **send forged messages under its valid issued identity**. Authentication is **not** Byzantine behavior control.
 
-### 29.3. Chọn fault model theo thực tế
+### 29.3. Choose the Fault Model Based on Reality
 
-Cluster dịch vụ nội bộ do một tổ chức quản lý có thể chấp nhận mô hình crash-fault với trust boundary mạnh và audit; một mạng nhiều tổ chức không tin nhau có thể cần mô hình khác. **Không chọn N=3f+1 chỉ để “an toàn hơn” mà không dùng giao thức BFT phù hợp.**
+An internal service cluster operated by one organization may accept a crash-fault model with strong trust boundaries and auditing; a multi-organization network lacking mutual trust may need a different model. **Do not pick N=3f+1 just to “be safer” without running an actual BFT protocol.**
 
-## 30. Thay membership: thay voter an toàn không chỉ là sửa danh sách
+## 30. Membership Changes: Safely Changing Voters Is Not Just Editing a List
 
-Giả sử nhóm ban đầu có voter `{A,B,C}` và muốn chuyển sang `{C,D,E}`.
+Suppose a group initially has voters `{A,B,C}` and wants to transition to `{C,D,E}`.
 
-Quorum cũ có kích thước 2; quorum mới có kích thước 2. Một quorum cũ `{A,B}` và một quorum mới `{D,E}` **không giao nhau**.
+The old quorum size is 2; the new quorum size is 2. An old quorum `{A,B}` and a new quorum `{D,E}` **do not intersect**.
 
-Nếu hai cấu hình được dùng để quyết định entries **đồng thời, không có giao thức chuyển đổi**, hai nhóm có thể chọn leader/commit xung đột.
+If both configurations were used to decide entries **concurrently without a transition protocol**, two groups could elect conflicting leaders or commit conflicting entries.
 
-### 30.1. Joint consensus trong Raft
+### 30.1. Joint Consensus in Raft
 
-Một phương pháp Raft là **joint consensus**, chuyển qua cấu hình chung mà việc commit trong giai đoạn chuyển đổi cần **quorum của cả cấu hình cũ và cấu hình mới** theo quy tắc giao thức, rồi mới hoàn tất cấu hình mới.
+One Raft approach is **joint consensus**, transitioning through a joint configuration in which committing during the transition requires **quorums of both the old and new configurations** per protocol rules, before finalizing the new configuration.
 
 ```text
 C_old = {A,B,C}
           |
           v
-C_joint = điều kiện quorum của C_old VÀ C_new
+C_joint = quorum condition of C_old AND C_new
           |
           v
 C_new = {C,D,E}
 ```
 
-Điều kiện giao nhau xuyên giai đoạn giúp tránh hai cấu hình hoàn toàn tách rời cùng quyết định hai lịch xung đột.
+Intersection across phases prevents two disjoint configurations from simultaneously committing conflicting histories.
 
-### 30.2. Các biến thể one-at-a-time
+### 30.2. One-at-a-Time Variants
 
-Một số triển khai Raft dùng chiến lược **thay một voter tại một thời điểm** theo những điều kiện và ràng buộc cụ thể. Không thể tự suy **mọi** cách thêm/xóa một nút tùy ý đều an toàn mà không theo giao thức membership của engine.
+Some Raft implementations use a **single-voter-at-a-time** strategy under specific conditions and constraints. One cannot assume **any** arbitrary way of adding or removing a node is safe without following the engine's membership protocol.
 
-### 30.3. Learner và non-voting replica
+### 30.3. Learners and Non-Voting Replicas
 
-Nhiều triển khai có **learner** sao chép log nhưng chưa được bỏ phiếu. Một quy trình thường dùng là:
+Many implementations provide **learners** that replicate the log without voting rights. A common workflow is:
 
-1. Thêm learner.
-2. Cho nó bắt kịp log.
-3. Chuyển thành voter qua thủ tục cấu hình an toàn.
-4. Xóa voter cũ khi đáp ứng điều kiện.
+1. Add a learner.
+2. Let it catch up on the log.
+3. Promote it to voter through a safe configuration procedure.
+4. Remove the old voter once conditions are met.
 
-**Learner không được tính là voter/quorum** cho tới khi cấu hình có hiệu lực theo protocol.
+**Learners must not count toward voter quorums** until a configuration change takes effect per protocol.
 
-### 30.4. Thêm nút không tự tăng availability ngay
+### 30.4. Adding a Node Does Not Immediately Increase Availability
 
-Khi từ 3 voter lên 4 voter, quorum tăng từ 2 lên 3; khả năng chịu lỗi voter vẫn chỉ 1. Cấu hình membership cần xét quorum toán học, failure domains và rủi ro trong quá trình chuyển đổi.
+Growing from 3 voters to 4 increases the quorum from 2 to 3; voter fault tolerance remains 1. Membership sizing must consider quorum math, failure domains, and transition risks.
 
-### 30.5. Tránh thao tác cấu hình song song
+### 30.5. Avoid Concurrent Configuration Changes
 
-Hai admin đồng thời thay membership mà không có serialization của config changes có thể làm mất an toàn hoặc tạo trạng thái khó phục hồi. **Configuration changes cũng phải đi qua một thủ tục đồng thuận được định nghĩa rõ**, không chỉnh file local trên từng nút rồi hy vọng chúng hội tụ.
+Two administrators modifying membership simultaneously without serializing config changes can break safety or leave the cluster hard to recover. **Configuration changes must also pass through a well-defined consensus procedure**, never by editing local config files on each node and hoping they converge.
 
-## 31. Snapshot và log compaction
+## 31. Snapshots and Log Compaction
 
-Nếu một cụm xử lý hàng triệu commands, lưu và replay **toàn bộ log từ ngày đầu** khiến restart, recovery và dung lượng tăng không giới hạn. Một replicated state machine cần **snapshot** hoặc cơ chế checkpoint/compaction có tính đúng.
+If a cluster processes millions of commands, storing and replaying **the entire log from day one** makes restarts, recovery, and disk usage grow without bound. A replicated state machine needs **snapshots** or a sound checkpoint/compaction mechanism.
 
-### 31.1. Snapshot là gì?
+### 31.1. What Is a Snapshot?
 
-Snapshot có thể chứa trạng thái state machine sau khi áp dụng mọi entry qua một **lastIncludedIndex**:
+A snapshot can capture state machine state after applying every entry through a **lastIncludedIndex**:
 
 ```text
 Snapshot:
   lastIncludedIndex = 10000
   lastIncludedTerm  = 37
-  state             = trạng thái sau entries 1..10000
-  dedup_map         = request IDs/result chưa được phép quên
-  config            = thông tin membership cần thiết theo protocol
+  state             = state after entries 1..10000
+  dedup_map         = request IDs/results not yet safe to forget
+  config            = required membership info per protocol
 
-Log giữ lại:
+Retained log:
   10001, 10002, ...
 ```
 
-Nếu snapshot được tạo và persist đúng, node có thể phục hồi bằng cách **nạp snapshot rồi replay log sau index 10000**.
+If the snapshot is created and persisted properly, a node can recover by **loading the snapshot and replaying the log after index 10000**.
 
-### 31.2. Snapshot phải nhất quán với index
+### 31.2. A Snapshot Must Be Consistent with Its Index
 
-Nếu snapshot ghi “state qua index 10000” nhưng thực tế có thay đổi của entry 10001 hoặc thiếu entry 9999, replay sẽ tạo state lệch. Cần bảo đảm snapshot là **ảnh nhất quán của state machine và metadata** tại đúng index.
+If a snapshot claims “state through index 10000” while actually containing effects of entry 10001 or missing entry 9999, replay will produce divergent state. The snapshot must be a **consistent point-in-time image of the state machine and metadata** at that exact index.
 
-### 31.3. Follower quá chậm nhận InstallSnapshot
+### 31.3. Severely Lagging Followers Receive InstallSnapshot
 
-Khi leader đã compact entries cũ mà follower cần để bắt kịp, leader có thể gửi snapshot qua cơ chế **InstallSnapshot** thay vì phải truyền một tiền tố log đã bị xóa.
+When the leader has compacted old entries that a follower needs to catch up, the leader can send the snapshot via **InstallSnapshot** instead of retaining deleted log prefixes forever.
 
-Sau khi follower cài snapshot an toàn, leader tiếp tục nhân bản log suffix theo giao thức.
+Once the follower installs the snapshot safely, the leader resumes replicating the log suffix per protocol.
 
-### 31.4. Những thành phần không được bỏ trong snapshot
+### 31.4. Components That Must Not Be Omitted from Snapshots
 
-Nếu state machine dedup theo request ID, snapshot phải chứa trạng thái dedup tương ứng hoặc có cơ chế dựng lại an toàn. Nếu quên bảng `processed_requests` nhưng giữ balance sau commit, một request cũ có thể bị cộng điểm/trừ tiền lần hai sau recovery.
+If the state machine deduplicates by request ID, the snapshot must include that dedup state or a safe way to reconstruct it. If `processed_requests` is omitted while the committed balance is kept, an old request could grant points or charge money a second time after recovery.
 
-### 31.5. Compaction không giống xóa lịch sử kiểm toán
+### 31.5. Compaction Is Not Deleting Audit History
 
-Snapshot phục vụ **recovery của replicated state machine**. Ứng dụng có thể vẫn cần **audit log/ledger lịch sử** lâu hơn để giải quyết tranh chấp hoặc đáp ứng chính sách. Xóa log consensus đã compact **không tự cho phép xóa audit trail** mà nghiệp vụ cần.
+Snapshots serve **recovery of the replicated state machine**. Applications may still need a longer-lived **audit log or historical ledger** for dispute resolution or compliance. Compacting the consensus log **does not authorize deleting business audit trails**.
 
-## 32. Recovery sau crash: state bền và thứ tự ghi
+## 32. Crash Recovery: Persistent State and Write Ordering
 
-Ví dụ node B crash sau khi đã nhận một số entries:
+Suppose node B crashes after receiving some entries:
 
 ```text
-Trước crash:
+Before crash:
   currentTerm=7
   votedFor=C
-  log persisted qua index=120
+  log persisted through index=120
   commitIndex in-memory=118
-  applied state snapshot qua index=110
+  applied state snapshot through index=110
 
-Sau restart:
-  Đọc lại currentTerm, votedFor và log bền
-  Nạp snapshot state machine qua index 110
-  Đồng bộ lại leaderCommit/trạng thái có thẩm quyền
-  Apply đúng các entries committed chưa apply
+After restart:
+  Reload currentTerm, votedFor, and durable log
+  Load state machine snapshot through index 110
+  Re-sync leaderCommit / authoritative state
+  Apply only committed entries not yet applied
 ```
 
-### 32.1. Không tự apply mọi log entry sau restart
+### 32.1. Do Not Automatically Apply Every Log Entry After Restart
 
-Index 119–120 có thể **chưa commit**; nạp lại rồi apply hết chỉ vì entries hiện trên đĩa sẽ gây sai state nếu leader mới thay thế đuôi. Recovery phải xác định **ranh giới committed/applicable** theo protocol.
+Indices 119–120 might be **uncommitted**; reloading and blindly applying everything on disk will corrupt state if a new leader replaces that tail. Recovery must determine the **committed/applicable boundary** per protocol.
 
-### 32.2. Atomic snapshot + log management
+### 32.2. Atomic Snapshot + Log Management
 
-Quá trình ghi snapshot, đánh dấu metadata và xóa log suffix/prefix phải tránh crash gây trạng thái **không thể dựng lại hoặc mất entry cần thiết**. Storage engine có thể dùng WAL, manifest, atomic rename/fsync hoặc cấu trúc giao dịch khác.
+Writing snapshots, updating metadata markers, and trimming log prefixes/suffixes must avoid crashes leaving an **unrecoverable state or missing required entries**. Storage engines may use WALs, manifests, atomic rename/fsync, or transactional storage layouts.
 
-### 32.3. Thay hẳn node hỏng
+### 32.3. Replacing a Failed Node Entirely
 
-Nếu một node mất cả persistent state, quy trình đưa một node sạch vào cụm thường cần **thay membership và đồng bộ state** theo cách đảm bảo không mang hai node trùng identity hay tái sử dụng vote/log cũ. Không đơn giản copy thư mục data live của một node sang node khác rồi chạy hai bản cùng ID.
+If a node loses all persistent state, bringing a clean node into the cluster normally requires **membership replacement and state sync** in a way that avoids two nodes sharing an identity or reusing stale votes/logs. Never simply copy a live node's data directory to another node and run two copies with the same ID.
 
-### 32.4. Hai nguồn backup
+### 32.4. Two Sources of Backup
 
-Replication giúp chống một số **node failures**, nhưng backup cần có **khả năng phục hồi thao tác xóa nhầm, bug state machine hoặc sự cố chung cả cluster**. Các khái niệm **RPO/RTO** là mục tiêu phục hồi nghiệp vụ, không thể suy chỉ từ q=majority.
+Replication protects against certain **node failures**, whereas backups are needed to **recover from accidental deletions, state machine bugs, or cluster-wide incidents**. **RPO/RTO** are business recovery objectives and cannot be derived solely from q=majority.
 
-## 33. Một log đồng thuận không bao trùm mọi shard
+## 33. One Consensus Log Does Not Span All Shards
 
-Hệ thống lớn thường phân vùng dữ liệu:
+Large systems commonly partition data:
 
 ```text
 Shard course_id 1..1000       -> Raft group G1
@@ -1185,100 +1185,100 @@ Shard course_id 1001..2000    -> Raft group G2
 Shard users                   -> Raft group G3
 ```
 
-Mỗi nhóm có **leader, quorum, term và log riêng**. Một entry committed tại index 20 của G1 không tự có thứ tự toàn cục với entry index 20 của G2.
+Each group has its **own leader, quorum, term, and log**. A committed entry at index 20 of G1 has no automatic global ordering relative to index 20 of G2.
 
-### 33.1. Single-group ordering
+### 33.1. Single-Group Ordering
 
-Raft bảo đảm thứ tự replicated log trong **một consensus group**. Nếu nghiệp vụ chỉ cập nhật một course ở G1, việc bảo vệ bất biến có thể được gói trong state machine/transaction thuộc G1.
+Raft guarantees replicated log order within **a single consensus group**. If business logic only updates one course in G1, preserving invariants can be encapsulated inside G1's state machine or transactions.
 
-### 33.2. Cross-shard operation
+### 33.2. Cross-Shard Operations
 
-Nếu chuyển chỗ từ lớp thuộc G1 sang lớp thuộc G2, hai nhóm có thể commit độc lập:
+When moving a seat from a course in G1 to a course in G2, the two groups may commit independently:
 
 ```text
 G1: ReleaseSeat(X) -> committed
-G2: ReserveSeat(Y) -> timeout / không rõ trạng thái
+G2: ReserveSeat(Y) -> timeout / unknown status
 ```
 
-Không có **một log duy nhất** để tự đảm bảo atomicity qua hai shard. Cần giao thức transaction phân tán, saga/compensation hoặc mô hình dữ liệu tránh cập nhật chéo tùy yêu cầu.
+There is no **single unified log** to automatically guarantee atomicity across two shards. Depending on requirements, you need a distributed transaction protocol, sagas/compensation, or a data model that avoids cross-shard updates.
 
-### 33.3. Two-phase commit khác Raft consensus
+### 33.3. Two-Phase Commit Differs from Raft Consensus
 
-**Two-phase commit (2PC)** là một giao thức điều phối commit nhiều participant: chuẩn bị (prepare) rồi quyết định commit/abort. Nó có tính chất **blocking** trong những mô hình lỗi nhất định nếu coordinator chết và các participant đã prepared, trừ khi có các cơ chế/giả thiết phục hồi bổ sung.
+**Two-phase commit (2PC)** is a commit coordination protocol across multiple participants: prepare, then decide commit/abort. It is **blocking** under certain failure models if the coordinator crashes while participants are prepared, unless additional recovery mechanisms or assumptions are present.
 
-**Raft** giải quyết **thỏa thuận/nhân bản quyết định trong một group**, không tự biến 2PC thành một transaction xuyên các group. Hệ thống có thể kết hợp **replicated coordinator** với 2PC để tăng khả năng phục hồi quyết định, nhưng vẫn phải định nghĩa giao thức end-to-end.
+**Raft** solves **agreement/replication of decisions within one group**; it does not automatically turn 2PC into a multi-group transaction. A system may pair a **replicated coordinator** with 2PC to improve decision survivability, but must still define the end-to-end protocol.
 
 ### 33.4. Multi-Raft
 
-Một hệ có thể chạy nhiều **Raft group** trên cùng tập máy cho các shard khác nhau. Điều này không tự tạo thứ tự tổng cho mọi dữ liệu toàn hệ; nó cung cấp nhiều **dòng thứ tự cục bộ theo group** cần được điều phối ở nghiệp vụ xuyên nhóm.
+A system can run many **Raft groups** across the same set of machines for different shards. This does not automatically create a total order across all system-wide data; it provides multiple **per-group local orderings** that must be coordinated for cross-group business logic.
 
-## 34. Bài toán throughput và latency của consensus
+## 34. Consensus Throughput and Latency
 
-Quorum giúp safety nhưng tạo chi phí:
+Quorums ensure safety but introduce costs:
 
-- Gửi message tới follower.
-- Persist log trên các nút.
-- Đợi quorum ACK và áp dụng state.
-- Bầu leader lại khi cần.
-- Truyền log/snapshot cho follower bị chậm.
+- Sending messages to followers.
+- Persisting logs on nodes.
+- Waiting for quorum ACKs and applying state.
+- Re-electing leaders when necessary.
+- Transferring logs/snapshots to lagging followers.
 
-### 34.1. Quorum có thể bị chi phối bởi follower chậm
+### 34.1. Quorums Can Be Governed by Slow Followers
 
-Trong nhóm 3, leader cần 2/3, nên có thể commit với một follower nhanh và bỏ qua một follower chậm. Trong nhóm 5, leader cần 3/5; nếu chỉ có một follower phản hồi nhanh, không đủ quorum dù hai follower khác cuối cùng cũng sẽ phản hồi.
+In a 3-node group, the leader needs 2/3, so it can commit with one fast follower and ignore a slow one. In a 5-node group, the leader needs 3/5; if only one follower responds quickly, that is not enough for a quorum even if two others will respond eventually.
 
-**Lưu ý:** leader phải **đếm chính nó nếu persistent state của nó đáp ứng yêu cầu**, không thể đếm một nút mạng chậm chỉ từ việc gửi request.
+**Note:** the leader must **count itself only if its own persistent state meets the requirement**, and cannot count a slow peer simply because it sent a request.
 
-### 34.2. Latency theo round trip
+### 34.2. Round-Trip Latency
 
-Ở một leader ổn định, một lần replicate và nhận quorum ACK thường góp ít nhất một **round-trip mạng tới các follower cần thiết** vào đường phản hồi của write, bên cạnh storage fsync và thời gian xử lý.
+With a stable leader, replicating and gathering quorum ACKs typically adds at least one **network round trip to the needed followers** onto the write path, alongside storage fsync and processing time.
 
-Không có một con số ms chung cho mọi cụm: latency phụ thuộc khoảng cách địa lý, disk, batching, kernel/runtime, congestion và chính sách commit/ACK.
+There is no single millisecond figure for all clusters: latency depends on geographic distance, disk speed, batching, kernel/runtime behavior, congestion, and commit/ACK policy.
 
 ### 34.3. Batching
 
-Leader có thể gộp nhiều commands vào một lần replicate để giảm số lần gửi/fync và tăng throughput, nhưng có thể làm một request phải **đợi batch**, tăng tail latency hoặc kích thước bộ đệm.
+The leader can group multiple commands into a single replication batch to amortize network sends and fsyncs and raise throughput, though individual requests may **wait for the batch**, increasing tail latency or buffer size.
 
 ### 34.4. Pipelining
 
-Một số triển khai cho nhiều AppendEntries đang bay (*in flight*) tới các follower để tận dụng băng thông/RTT. Phải giữ **ordering, matchIndex/nextIndex, backpressure và recovery** đúng khi response đến lệch thứ tự.
+Some implementations allow multiple *in-flight* `AppendEntries` RPCs to followers to utilize bandwidth/RTT. Correctness requires preserving **ordering, `matchIndex`/`nextIndex`, backpressure, and recovery** when responses arrive out of order.
 
-### 34.5. Hotspot leader
+### 34.5. Leader Hotspot
 
-Nếu một group có tất cả writes qua leader, leader có thể là điểm nóng CPU/network/storage. Chia shard hoặc tối ưu state machine/log processing có thể giúp, nhưng tăng số group cũng tăng **metadata, election, compaction và cross-shard complexity**.
+If all writes for a group funnel through its leader, the leader can become a CPU, network, or storage hotspot. Sharding or optimizing state machine and log processing can help, though adding groups also increases **metadata, elections, compaction, and cross-shard complexity**.
 
-### 34.6. Tail latency và election
+### 34.6. Tail Latency and Elections
 
-Một cụm có median write latency 10 ms vẫn có thể có p99 2 giây do GC pause, leader election, disk stall hoặc packet loss. Đo **p50/p95/p99, commit latency, leader changes và timeout rates** chứ không chỉ throughput.
+A cluster with 10 ms median write latency can still see 2-second p99 spikes from GC pauses, leader elections, disk stalls, or packet loss. Measure **p50/p95/p99, commit latency, leader changes, and timeout rates**, not just throughput.
 
-## 35. Bảo mật message consensus
+## 35. Securing Consensus Messages
 
-Đồng thuận crash-fault giả định các nút tuân thủ giao thức; hệ thống thực vẫn phải **chặn nút giả, sửa message và truy cập trái phép** ở tầng triển khai.
+Crash-fault consensus assumes nodes follow the protocol; real systems must still **block spoofed nodes, message tampering, and unauthorized access** at the deployment layer.
 
-### 35.1. Danh tính và kênh
+### 35.1. Identity and Channels
 
-Các nhóm thường cần:
+Clusters typically need:
 
-- Xác thực node identity, ví dụ mTLS với CA nội bộ.
-- Giới hạn quyền kết nối/đề xuất theo membership.
-- Bảo vệ private keys, credentials và rotation.
-- Ghi audit cho thao tác thay membership, restore snapshot và force recovery.
-- Xác thực client request và phân quyền command trước khi commit.
+- Node identity authentication, such as mTLS with an internal CA.
+- Restricting connection and proposal permissions to valid membership.
+- Protecting private keys, credentials, and rotation.
+- Auditing membership changes, snapshot restores, and forced recoveries.
+- Authenticating client requests and authorizing commands before commit.
 
-### 35.2. mTLS không phải BFT
+### 35.2. mTLS Is Not BFT
 
-Một node bị chiếm quyền có private key hợp lệ vẫn có thể tạo message ác ý. TLS chỉ xác thực **đường truyền/danh tính**, không biến Raft crash-fault thành một thuật toán Byzantine-tolerant.
+A compromised node holding a valid private key can still craft malicious messages. TLS authenticates **transport channels and identity**; it does not turn crash-fault Raft into a Byzantine-tolerant algorithm.
 
-### 35.3. Replay và message từ term cũ
+### 35.3. Replays and Messages from Old Terms
 
-Message cũ phải được xử lý theo **term, log index, identity, membership, session và state machine rules**, không chỉ dựa vào việc chúng đi qua TLS. RPC có thể được gửi lại hợp lệ khi timeout; server cần xử lý lặp theo protocol.
+Stale messages must be handled according to **term, log index, identity, membership, session, and state machine rules**, not merely accepted because they arrived over TLS. RPCs may be legitimately retransmitted on timeout; servers must handle duplicates per protocol.
 
-### 35.4. Quyền quản trị đặc biệt
+### 35.4. Privileged Administrative Operations
 
-Thao tác như **force leader, force quorum reset hoặc thay data directory** có thể làm mất an toàn nếu bỏ qua quy trình consensus. Không coi chúng là thao tác vận hành hằng ngày tương đương restart một process.
+Operations such as **forcing a leader, forcing a quorum reset, or replacing a data directory** can violate safety if they bypass consensus procedures. Never treat them as routine day-to-day operations equivalent to restarting a process.
 
-## 36. Python: tính majority và kiểm tra quorum giao nhau
+## 36. Python: Computing Majorities and Checking Quorum Intersection
 
-Đoạn mã dưới đây **chỉ tính tập hợp và số học**, không gửi mạng hay thực hiện consensus.
+The snippet below **performs set and arithmetic calculations only**; it sends no network messages and executes no consensus.
 
 ```python
 from itertools import combinations
@@ -1287,7 +1287,7 @@ from typing import Iterable
 
 def majority_size(voters: int) -> int:
     if voters < 1:
-        raise ValueError("Cần ít nhất một voter")
+        raise ValueError("Need at least one voter")
     return voters // 2 + 1
 
 
@@ -1298,7 +1298,7 @@ def tolerable_unavailable_voters(voters: int) -> int:
 def majorities(voters: Iterable[str]) -> list[frozenset[str]]:
     ids = tuple(voters)
     if len(set(ids)) != len(ids):
-        raise ValueError("Voter IDs phải khác nhau")
+        raise ValueError("Voter IDs must be distinct")
     q = majority_size(len(ids))
     result: list[frozenset[str]] = []
     for size in range(q, len(ids) + 1):
@@ -1315,15 +1315,15 @@ quorums = majorities(("A", "B", "C", "D", "E"))
 assert all(left & right for left in quorums for right in quorums)
 ```
 
-### 36.1. Quorum giao nhau chỉ là một mảnh của safety
+### 36.1. Quorum Intersection Is Only One Piece of Safety
 
-Phép assert cuối kiểm tra **mọi cặp đa số có ít nhất một nút chung**. Nhưng chương trình này không có log, term, persistence, network hay election restriction. Nó **không chứng minh một hệ thực có thể dùng bất kỳ ACK majority nào để commit**.
+The final assertion verifies that **every pair of majorities shares at least one node**. However, this program has no logs, terms, persistence, networking, or election restrictions. It **does not prove a real system can commit upon receiving any majority of ACKs**.
 
-### 36.2. Độ phức tạp
+### 36.2. Complexity
 
-`majority_size` là O(1). Hàm `majorities` liệt kê **rất nhiều tập con**, có số lượng tăng theo cấp số mũ với N. Chỉ dùng để minh họa với **nhóm nhỏ**, không tạo toàn bộ quorum của hàng nghìn nút trong chương trình vận hành.
+`majority_size` is O(1). `majorities` enumerates **a huge number of subsets**, growing exponentially with N. Use it only for illustrating **small groups**, never to generate all quorums for thousands of nodes in production code.
 
-### 36.3. Kiểm tra phân hoạch
+### 36.3. Checking Partitions
 
 ```python
 voters = {"A", "B", "C", "D", "E"}
@@ -1335,11 +1335,11 @@ assert len(part2) < majority_size(len(voters))
 assert part1.isdisjoint(part2)
 ```
 
-Kết quả nói **partition 1 đủ số lượng voter**, không chứng minh nó chắc chắn đã có leader, đã có log mới nhất hoặc mọi storage đang khỏe.
+This result tells us **partition 1 has enough voters in count**, not that it already has a leader, holds the latest log, or has healthy storage on every node.
 
-## 37. Python: mô hình state machine deterministic và dedup
+## 37. Python: Deterministic State Machine and Deduplication Model
 
-Ví dụ mô phỏng **apply những entries đã được quyết định trước đó**. Nó **không** thực hiện election, quorum, commit hoặc network.
+This example simulates **applying previously decided entries**. It does **not** perform elections, quorums, commits, or networking.
 
 ```python
 from dataclasses import dataclass, field
@@ -1384,7 +1384,7 @@ class CourseState:
 commands = [
     Enroll("r1", 42, 100),
     Enroll("r2", 42, 200),
-    Enroll("r1", 42, 100),  # Retry cùng command
+    Enroll("r1", 42, 100),  # Retry same command
 ]
 
 def replay(commands: list[Enroll]) -> tuple[CourseState, list[str]]:
@@ -1401,25 +1401,25 @@ assert answers_b == answers_a
 assert state_a.students == state_b.students == {42: {100}}
 ```
 
-### 37.1. Vì sao retry trả lại SUCCESS?
+### 37.1. Why Does a Retry Return SUCCESS Again?
 
-`r1` đã được quyết định và apply trước đó. Khi gặp chính xác cùng request ID/payload, state machine trả **outcome đã ghi nhận** thay vì tăng enrollment lần nữa.
+`r1` was decided and applied earlier. Upon seeing the exact same request ID and payload, the state machine returns the **recorded outcome** instead of incrementing enrollment again.
 
-### 37.2. Vì sao request ID trùng với payload khác phải báo lỗi?
+### 37.2. Why Must a Duplicate Request ID with a Different Payload Error?
 
-Hai thao tác khác nhau dùng chung một ID không được coi là cùng lệnh. Trả `REQUEST_ID_CONFLICT` giúp tránh dùng kết quả của request cũ cho request mới.
+Two different operations reusing one ID must not be treated as the same command. Returning `REQUEST_ID_CONFLICT` prevents returning an old request's outcome for a different request.
 
-### 37.3. Thứ tự command vẫn quyết định ai thắng
+### 37.3. Command Order Still Decides Who Wins
 
-Nếu đảo `r1` và `r2` trong log, học viên 200 có thể được chấp nhận trước. Đồng thuận **chọn thứ tự**, state machine **áp luật chỗ còn trống**. Không có thứ tự thực thi chung thì các replica có thể đưa ra kết quả khác.
+If `r1` and `r2` are swapped in the log, student 200 would be accepted first. Consensus **chooses the order**, and the state machine **enforces remaining seat invariants**. Without a shared execution order, replicas could produce different winners.
 
-### 37.4. Cảnh báo về mô hình
+### 37.4. Caveats About the Model
 
-Hàm này giả định log đã committed, snapshot chứa `capacity/students/processed`, và mọi replica dùng cùng dữ liệu/mã. Nó không xử lý crash, term, storage hoặc lệnh `CreateCourse`; **không dùng nó làm implementation Raft thực**.
+This function assumes the log is already committed, snapshots capture `capacity/students/processed`, and all replicas run the same data and code. It does not handle crashes, terms, storage, or `CreateCourse` commands; **do not use it as a real Raft implementation**.
 
-## 38. Python: quy tắc vote up-to-date (mô phỏng)
+## 38. Python: Up-to-Date Vote Rule (Simulation)
 
-Một phép so nhỏ hỗ trợ ghi nhớ election restriction:
+A small comparison helper to reinforce the election restriction:
 
 ```python
 from dataclasses import dataclass
@@ -1455,11 +1455,11 @@ assert candidate_is_up_to_date(
 )
 ```
 
-**Đây chỉ là phần kiểm tra một điều kiện** của RequestVote. Nó **không** kiểm tra term RPC, `votedFor`, persistence, membership, timer hay network; không thể dùng hàm này để bầu leader thật.
+**This checks only one condition** of `RequestVote`. It does **not** check RPC terms, `votedFor`, persistence, membership, timers, or networking; this function cannot be used to elect a real leader.
 
-## 39. Case study: đồng thuận cho tiến độ và đăng ký lớp
+## 39. Case Study: Consensus for Progress and Course Enrollment
 
-Nền tảng học tập gồm:
+The learning platform consists of:
 
 ```text
 Student clients
@@ -1476,597 +1476,597 @@ API gateway --request routing--> Replicated course service
                           Audit/outbox --> event consumers
 ```
 
-Mục tiêu nghiệp vụ:
+Business goals:
 
-1. Mỗi lớp có số người học tối đa là `capacity`.
-2. Một học viên chỉ được đăng ký **một lần** theo mô hình dữ liệu này.
-3. Sau khi trả `SUCCESS`, yêu cầu đã có kết quả được commit đúng giao thức.
-4. Retry sau timeout không tạo thêm đăng ký.
-5. Một nút chết không được làm mất kết quả đã cam kết, trong fault model đã xác định.
+1. Each course has a maximum learner count of `capacity`.
+2. Each learner can enroll **once** under this data model.
+3. Once `SUCCESS` is returned, the request's outcome has been committed per protocol.
+4. Retrying after a timeout does not create a duplicate enrollment.
+5. A single node crash must not lose confirmed outcomes within the defined fault model.
 
-### 39.1. Luồng bình thường
+### 39.1. Normal Flow
 
 ```text
 Cluster = {A,B,C}, A leader term 8, quorum=2.
 Capacity(course=42)=1.
 
 Client X -> A: Enroll(req=RX, student=X, course=42)
-A append log index 70 term 8.
-A and B persist index 70; C chậm.
-A commit index 70 (term hiện tại, majority 2/3).
-State machine apply RX: SUCCESS; roster={X}.
-A trả SUCCESS cho X.
+A appends log index 70 term 8.
+A and B persist index 70; C lags.
+A commits index 70 (current term, 2/3 majority).
+State machine applies RX: SUCCESS; roster={X}.
+A returns SUCCESS to X.
 ```
 
-**Tất cả nội dung trên là tình huống giả định.** Không phải kết quả benchmark hoặc kết quả đã chạy trên cluster.
+**All content above is a hypothetical scenario.** It is not a benchmark or output measured on a live cluster.
 
-### 39.2. Y gửi yêu cầu trong lúc C chưa bắt kịp
+### 39.2. Y Sends a Request While C Has Not Caught Up
 
 ```text
 Client Y -> A: Enroll(req=RY, student=Y, course=42)
-A append index 71 term 8, replicate tới B.
-Entry 71 commit, apply sau index 70 -> FULL.
-A trả FULL cho Y.
+A appends index 71 term 8, replicates to B.
+Entry 71 commits, applies after index 70 -> FULL.
+A returns FULL to Y.
 ```
 
-Không cần đợi C nếu quorum được thỏa. Khi C hồi phục, nó nhận entries theo thứ tự và apply `RX` trước `RY`, dẫn tới cùng roster.
+There is no need to wait for C once quorum is satisfied. When C recovers, it receives entries in order and applies `RX` before `RY`, arriving at the same roster.
 
-### 39.3. A chết sau commit, trước ACK
+### 39.3. A Crashes After Commit, Before ACK
 
 ```text
-RX đã commit tại index 70 trên A+B.
-A chết trước khi gửi SUCCESS.
-Client X không biết kết quả.
-B/C bầu leader mới sau khi có quorum, nếu đủ điều kiện log.
-Client X retry cùng request_id=RX.
+RX is committed at index 70 on A+B.
+A crashes before sending SUCCESS.
+Client X does not know the outcome.
+B/C elect a new leader once quorum forms, if log conditions are met.
+Client X retries with the same request_id=RX.
 ```
 
-Leader mới phải giữ entry đã commit theo Leader Completeness. **State machine đã dedup RX** có thể trả lại `SUCCESS` mà không thêm chỗ lần hai.
+The new leader must preserve the committed entry under Leader Completeness. **A state machine that deduplicates `RX`** can return `SUCCESS` again without taking a second seat.
 
-Nếu ứng dụng không lưu `request_id`/outcome trong trạng thái được nhân bản, log consensus vẫn đúng nhưng nghiệp vụ có thể **xử lý trùng request**.
+If the application fails to store `request_id`/outcome inside replicated state, the consensus log stays right while business logic may **process the request twice**.
 
-### 39.4. A mất quorum nhưng chưa chết
+### 39.4. A Loses Quorum Without Crashing
 
 ```text
-A bị cô lập.
-B và C còn liên lạc, có quorum 2/3.
-B/C bầu leader mới khi vote/log conditions cho phép.
-A vẫn nhận request nhưng không thể có quorum mới.
+A is isolated.
+B and C remain connected, holding 2/3 quorum.
+B/C elect a new leader when vote/log conditions allow.
+A still receives requests but cannot form a new quorum.
 ```
 
-A có thể trả **not leader/unavailable/timeout** cho request mới, hoặc vẫn tự nhận leader cũ cho tới khi biết term cao hơn; **không được commit** entry mới khi không có quorum theo protocol.
+A may return **not leader / unavailable / timeout** for new requests, or continue believing it is the old leader until learning of a higher term; it **must not commit** new entries without a protocol quorum.
 
-### 39.5. Tránh trạng thái “gửi mail thành công khi transaction còn pending”
+### 39.5. Avoiding “Email Sent While Transaction Is Still Pending”
 
-Ứng dụng không nên gửi email xác nhận ngay khi leader **mới append uncommitted entry**. Một thiết kế:
+The application must not send a confirmation email as soon as the leader **merely appends an uncommitted entry**. One design:
 
-1. Replicated state machine commit và apply enrollment.
-2. Ghi **ý định thông báo** trong state hoặc outbox phù hợp.
-3. Relay xử lý thông báo sau quyết định bền.
-4. Consumer chống gửi trùng trong phạm vi có thể bằng idempotency/reconciliation.
+1. The replicated state machine commits and applies the enrollment.
+2. Record the **notification intent** in replicated state or an appropriate outbox.
+3. A relay processes notifications after the durable decision.
+4. Consumers guard against duplicate sends as far as possible via idempotency/reconciliation.
 
-Thư thông báo là side effect bên ngoài; không được giả định Raft rollback email nếu entry sau đó không được commit.
+Sending an email is an external side effect; do not assume Raft rolls back an email if an entry later fails to commit.
 
-### 39.6. Nâng cấp quy tắc “lớp đầy”
+### 39.6. Extending the “Course Full” Rules
 
-Nếu hệ còn hỗ trợ:
+If the system also supports:
 
-- Hủy đăng ký.
-- Đăng ký danh sách chờ.
-- Ưu tiên học viên theo tiêu chí.
-- Thay capacity của khóa học.
-- Chuyển chỗ giữa các lớp.
+- Unenrollment / cancellation.
+- Waitlist registration.
+- Learner priority rules.
+- Changing course capacity.
+- Transferring seats between courses.
 
-thì state machine cần lệnh và bất biến bổ sung. Ví dụ `Cancel(X)` phải giảm số chỗ **một lần**, còn `Enroll(X)` gửi lại sau khi đã hủy không thể tự được coi là “same request” nếu mang ID mới và nghiệp vụ cho phép đăng ký lại.
+then the state machine needs additional commands and invariants. For instance, `Cancel(X)` must decrement seats **once**, while a subsequent `Enroll(X)` after cancellation cannot automatically be treated as the “same request” if it carries a new ID and business rules allow re-enrollment.
 
-### 39.7. Không nhầm consensus với công bằng lịch tiếp nhận
+### 39.7. Do Not Confuse Consensus with Admission Fairness
 
-Leader có thể quyết định thứ tự hai request chồng lấp **không trùng thứ tự timestamp trên máy client**. Nếu nghiệp vụ hứa xử lý theo quy tắc công bằng đặc biệt (ví dụ một queue đặt trước có thứ tự được xác thực), phải **đưa quy tắc đó thành dữ liệu và logic được đồng thuận**, không chỉ dựa vào ai kết nối TCP trước.
+A leader may choose an order for two overlapping requests that **does not match wall-clock timestamps on client machines**. If the business promises special fairness rules (such as a verified booking queue order), those rules must be **encoded into consensus-agreed data and logic**, rather than relying on which TCP connection arrived first.
 
-## 40. Chẩn đoán một cụm Raft mất khả năng ghi
+## 40. Diagnosing a Raft Cluster That Lost Write Capability
 
-Giả sử API bắt đầu trả `503 Service Unavailable` cho writes, trong khi vài node vẫn hoạt động. Runbook khái quát:
+Suppose the API starts returning `503 Service Unavailable` for writes while several nodes remain up. A general runbook:
 
-### 40.1. Bước 1 — Xác định scope
+### 40.1. Step 1 — Determine Scope
 
-- Cluster/group nào bị ảnh hưởng?
-- Nhiều Raft group hay chỉ một shard?
-- Có bao nhiêu **voter thực tế**, quorum là bao nhiêu theo **membership đang hiệu lực**?
-- Client đang gọi leader, follower hay qua proxy?
-- Lỗi đọc cũng xảy ra hay chỉ linearizable writes?
+- Which cluster/group is impacted?
+- Multiple Raft groups or just one shard?
+- How many **actual voters** exist, and what is the quorum under the **active membership**?
+- Are clients hitting the leader, followers, or a proxy?
+- Are reads failing too, or only linearizable writes?
 
-### 40.2. Bước 2 — Quan sát election
+### 40.2. Step 2 — Observe Elections
 
-- Leader ID/term hiện tại ở từng nút (chú ý thời điểm đo).
-- Tốc độ tăng term và leader changes.
-- Election timeouts, failed votes, split votes.
-- Có follower bị pause CPU/GC hoặc mạng chập chờn?
-- Có leader nhận message **higher term** và step down?
+- Current leader ID and term on each node (note measurement timestamps).
+- Rate of term increments and leader changes.
+- Election timeouts, failed votes, and split votes.
+- Are any followers experiencing CPU/GC pauses or flaky networking?
+- Did any leader receive a **higher-term** message and step down?
 
-Không dùng một ảnh chụp “A leader” làm bằng chứng rằng toàn hệ **đồng thời** công nhận A theo một term nhất quán.
+Do not treat a single snapshot saying “A is leader” as proof that the entire cluster **simultaneously** recognizes A in one consistent term.
 
-### 40.3. Bước 3 — Xác định quorum
+### 40.3. Step 3 — Verify Quorum
 
-Với N=5, q=3. Nếu chỉ hai voter có thể trao đổi RPC bền vững, cluster **không đủ khả năng commit log mới**. Kiểm tra network connectivity, membership, identity và tình trạng storage trên từng voter.
+For N=5, q=3. If only two voters can reliably exchange durable RPCs, the cluster **cannot commit new log entries**. Check network connectivity, membership, identities, and storage health on each voter.
 
-**Không “sửa nhanh” bằng cách sửa file local để hạ quorum** khi chưa theo thủ tục recovery riêng của hệ, vì có thể tạo một lịch mới xung đột với log đã committed.
+**Never “quick-fix” by editing local files to lower quorum** outside the system's official recovery procedures, as that can create a new history conflicting with the committed log.
 
-### 40.4. Bước 4 — So index
+### 40.4. Step 4 — Compare Indices
 
-Quan sát theo tài liệu engine:
+Inspect according to the engine's documentation:
 
-- `lastLogIndex` và `lastLogTerm`.
-- `commitIndex` và `lastApplied`.
-- `matchIndex` / `nextIndex` từ leader tới follower nếu có.
-- Lag của follower, thời gian fsync và errors.
-- Snapshot transfer/compaction progress.
+- `lastLogIndex` and `lastLogTerm`.
+- `commitIndex` and `lastApplied`.
+- `matchIndex` / `nextIndex` from leader to followers if available.
+- Follower lag, fsync latency, and storage errors.
+- Snapshot transfer and compaction progress.
 
-Một follower có `lastLogIndex` cao nhưng entries chưa commit **không nhất thiết mới hơn theo election restriction** so với follower có `lastLogTerm` cao.
+A follower with a high `lastLogIndex` from uncommitted entries is **not necessarily more up-to-date under the election restriction** than a follower with a higher `lastLogTerm`.
 
-### 40.5. Bước 5 — Bảo toàn dữ liệu
+### 40.5. Step 5 — Preserve Data
 
-Trước khi thay node hay restore snapshot, cần:
+Before replacing nodes or restoring snapshots:
 
-1. Xác định những entries **đã commit**.
-2. Xác định tính bền vững của storage/snapshot.
-3. Sao lưu hoặc chụp trạng thái theo quy trình hệ thống.
-4. Không xóa/ghi đè dữ liệu của nhiều voter cùng lúc.
-5. Đưa node mới vào bằng membership protocol được hỗ trợ.
+1. Identify which entries are **committed**.
+2. Verify storage and snapshot durability.
+3. Back up or capture node state per system procedures.
+4. Never wipe or overwrite multiple voters' data simultaneously.
+5. Introduce replacement nodes using the supported membership protocol.
 
-### 40.6. Bước 6 — Kiểm tra sau khôi phục
+### 40.6. Step 6 — Post-Recovery Verification
 
-Sau khi đủ quorum và có leader ổn định:
+Once quorum is restored and a leader stabilizes:
 
-- Các write mới **được commit và trả outcome đúng**.
-- Không mất entries đã acknowledged.
-- Follower dần bắt kịp commitIndex/apply.
-- Không có election storm hoặc fsync/timeout quá hạn.
-- Client retry không tạo tác động trùng.
-- Snapshot/backup và giám sát hạn mức còn hoạt động.
+- New writes **commit and return accurate outcomes**.
+- No acknowledged entries are lost.
+- Followers steadily catch up on `commitIndex`/apply.
+- No election storms or excessive fsync/timeout errors occur.
+- Client retries do not cause duplicate effects.
+- Snapshots, backups, and quota/capacity monitoring remain operational.
 
-## 41. Fault injection và kiểm thử an toàn của đồng thuận
+## 41. Fault Injection and Consensus Safety Testing
 
-Không cần cố làm hỏng cluster sản xuất. Thử nghiệm nên dùng **môi trường cách ly**, simulator hoặc mô hình kiểm chứng, với dữ liệu không nhạy cảm.
+Never intentionally break a production cluster. Testing should run in an **isolated environment**, simulator, or formal verification model with non-sensitive data.
 
-### 41.1. Các lịch cần kiểm thử
+### 41.1. Schedules to Test
 
-| Tình huống | Hành vi đúng cần quan sát |
+| Scenario | Correct Behavior to Observe |
 | --- | --- |
-| Leader crash trước append | Không được ACK commit cho entry chưa tồn tại |
-| Leader crash sau local append, trước quorum | Entry chưa đủ quyết định có thể bị bỏ, không được ACK sai |
-| Leader crash sau quorum commit, trước client ACK | Retry không lặp tác động nghiệp vụ |
-| Follower nhận AppendEntries term cũ | Từ chối theo term rules |
-| Hai candidate cùng term | Không thể có hai majority leaders được bầu hợp lệ |
-| Message `RequestVote` đến trễ | Không phá quy tắc `currentTerm`/`votedFor` |
-| Follower có log dài nhưng term cuối cũ | Vote dựa `lastLogTerm` trước `lastLogIndex` |
-| Follower log có suffix xung đột | Reconcile mà không làm mất committed prefix |
-| Cluster tách 3–2 (N=5) | Chỉ phía có quorum có thể commit mới |
-| Thiểu số cố phục vụ linearizable read | Phải dùng thủ tục đúng hoặc từ chối/đọc stale có nhãn |
-| Nút restart sau vote | Không bầu hai leader cùng term vì quên vote |
-| Node phục hồi từ snapshot | Restore state/dedup đúng index, replay suffix |
-| Thay membership giữa partition | Không cho hai config tách rời cùng commit |
-| Disk fsync thất bại | Không báo ACK bền thành công giả |
-| Duplicate client request | Dedup/outcome ổn định theo request ID |
-| Backend ngoài nhận stale-leader action | Fencing token/authority check nếu cần |
+| Leader crashes before append | Must never ACK commit for a nonexistent entry |
+| Leader crashes after local append, before quorum | Undecided entry may be discarded; must never falsely ACK |
+| Leader crashes after quorum commit, before client ACK | Retry does not repeat business side effects |
+| Follower receives old-term `AppendEntries` | Rejected per term rules |
+| Two candidates in the same term | Two majority leaders cannot both be validly elected |
+| Delayed `RequestVote` message arrives late | Does not violate `currentTerm`/`votedFor` rules |
+| Follower has a long log with an older last term | Votes based on `lastLogTerm` before `lastLogIndex` |
+| Follower log has a conflicting suffix | Reconciles without losing the committed prefix |
+| Cluster splits 3–2 (N=5) | Only the quorum side can commit new entries |
+| Minority attempts to serve a linearizable read | Must follow a valid read protocol or reject / serve labeled stale read |
+| Node restarts after voting | Cannot vote for two leaders in the same term by forgetting vote |
+| Node recovers from snapshot | Restores state/dedup at exact index and replays suffix |
+| Membership change during partition | Two disjoint configs cannot both commit |
+| Disk fsync fails | Never reports a false durable ACK |
+| Duplicate client request | Dedup/outcome stays stable per request ID |
+| External backend receives stale-leader action | Rejected via fencing token/authority check if required |
 
-### 41.2. Điều cần assert
+### 41.2. What to Assert
 
-Không chỉ đo “có leader sau X giây”:
+Do not measure only “a leader appears after X seconds”:
 
-- **Election Safety:** tối đa một leader được bầu hợp lệ trong một term.
-- **Log Matching:** cùng index và term thì prefix khớp.
-- **Leader Completeness:** entries đã commit tồn tại trong mọi leader về sau.
-- **State Machine Safety:** không hai replica apply command khác nhau tại cùng index đã committed.
-- **Application invariants:** ví dụ không vượt capacity, không điểm bị cộng trùng.
-- **Progress khi điều kiện đủ:** có eventual election/commit sau khi mạng ổn định và đủ quorum, theo giả thiết cụ thể.
+- **Election Safety:** at most one leader is validly elected in a given term.
+- **Log Matching:** same index and term imply matching prefixes.
+- **Leader Completeness:** committed entries exist in all future leaders.
+- **State Machine Safety:** no two replicas apply different commands at the same committed index.
+- **Application invariants:** e.g., never exceed capacity, never double-award points.
+- **Progress when conditions hold:** eventual election/commit after the network stabilizes with quorum, under stated assumptions.
 
-### 41.3. Property-based và model checking
+### 41.3. Property-Based Testing and Model Checking
 
-Một state machine nhỏ có thể được mô hình hóa với **message reorder/drop/duplicate, crash/restart và timers**. Với hệ production, các kỹ thuật formal specification/model checking (ví dụ đặc tả kiểu TLA+) có thể giúp kiểm tra những lịch hiếm khó tái hiện bằng test thông thường.
+A small state machine can be modeled with **message reordering/drops/duplicates, crashes/restarts, and timers**. For production systems, formal specification and model checking techniques (such as TLA+-style specs) can help uncover rare schedules hard to reproduce with ordinary tests.
 
-**Chạy một lần 100 request thành công không chứng minh thuật toán an toàn với mọi lịch mạng.** Tương tự, một test simulator với tập lịch hữu hạn cũng không tự là chứng minh hình thức cho toàn hệ.
+**Running 100 successful requests once does not prove an algorithm safe under all network schedules.** Likewise, a simulation test over a finite set of schedules is not a complete formal proof of the whole system.
 
-### 41.4. Chaos testing không thay khả năng phục hồi dữ liệu
+### 41.4. Chaos Testing Does Not Replace Data Recoverability
 
-Khi thử kill process hoặc phân hoạch network trên môi trường staging, cần quan sát **durability, commit status và client outcomes**; đừng chỉ nhìn dashboard “service trở lại xanh”. Kiểm thử không được dùng cách xóa data directories ngẫu nhiên khi chưa có kế hoạch recovery.
+When killing processes or partitioning networks in staging, inspect **durability, commit status, and client outcomes**; do not merely glance at a dashboard saying “service turned green again.” Testing must never delete data directories randomly without a recovery plan.
 
-## 42. Những hiểu nhầm thường gặp
+## 42. Common Misconceptions
 
-| Hiểu nhầm | Vấn đề | Cách hiểu đúng |
+| Misconception | Problem | Accurate Understanding |
 | --- | --- | --- |
-| Replicate ba bản sao thì luôn nhất quán | Chưa có thứ tự/commit chung | Cần protocol consensus và state machine đúng |
-| Leader election tự đồng nghĩa consensus | Leader có thể cũ/chưa đủ quorum | Term, vote restriction, replication, commit |
-| Không thấy heartbeat nghĩa leader chết | Có thể mạng chậm/partition | Failure suspicion chứ không phải chứng minh |
-| Mọi node đều thấy cùng message theo thứ tự | Network có reorder/loss | Commit log quyết định thứ tự chung |
-| Log có entry nghĩa entry đã committed | Có thể chỉ append local | Quorum + term rules |
-| Majority ACK bất kỳ đủ commit | Term, config, log match, durability quan trọng | Theo chính xác protocol |
-| Leader được bầu mới có log dài nhất theo index | Term cuối được ưu tiên | So `(lastTerm,lastIndex)` |
-| Term là đồng hồ thời gian thực | Term là logical generation | Không so term với ngày giờ |
-| Leader cũ tự biết bị mất quyền ngay | Có thể vẫn bị cô lập | Chặn commit nhờ quorum/term; fence external effects |
-| Hai leader tự nhận vai trò là safety hỏng | Có thể thuộc term khác nhau, một bên không có quorum | Phân biệt niềm tin local và quyền commit |
-| Ba node chịu được hai lỗi | Quorum 2/3 | Chỉ chịu tối đa một voter không khả dụng |
-| Bốn node chịu được hai lỗi | Quorum 3/4 | Chỉ chịu một lỗi voter |
-| Có quorum nên chắc chắn có tiến triển ngay | Election có thể lặp/chậm | Liveness cần ổn định/timing assumptions |
-| Entry term cũ trên majority luôn commit được | Raft có quy tắc current-term commit | Commit current-term entry để kéo prefix |
-| Follower đã nhận leaderCommit nên đã apply xong | Apply có thể trễ | Theo dõi `lastApplied` |
-| Máy nhanh hơn được quyền thành leader | Vote dựa term, log freshness, majority | Performance không là quy tắc bầu duy nhất |
-| Snapshot có thể bỏ dedup map | Retry tạo tác động trùng sau recovery | Snapshot state cần thiết |
-| Tắt verify mTLS không ảnh hưởng safety | Node giả có thể gửi RPC | Identity và trust boundaries quan trọng |
-| mTLS biến Raft thành BFT | Nút đúng identity vẫn có thể hành động Byzantine | Fault model phải phù hợp |
-| Consensus một shard đảm bảo transaction mọi shard | Mỗi group có log riêng | Cần cross-shard protocol |
-| 2PC và Raft cùng là một thứ | Transaction commit khác quyết định replicated log | Có thể phối hợp nhưng không đồng nhất |
-| Leader local read luôn tuyến tính | Leader có thể stale | ReadIndex/quorum hoặc lease đủ điều kiện |
-| Follower read luôn mới | Follower có thể lag | Định nghĩa read consistency |
-| Thứ tự log phải theo timestamp client | Clock có thể lệch; request chồng lấp | Nêu real-time/causal contract |
-| Lamport timestamp tự tạo consensus | Chỉ tạo đồng hồ logic/quan hệ thứ tự | Cần agreement và commit |
-| Serializability luôn là linearizability | Khác real-time constraints | Phân biệt transaction vs single operations |
-| Raft bảo đảm không lặp email | Side effect ngoài state machine | Outbox/idempotency |
-| Client timeout nghĩa lệnh chưa commit | Response có thể mất sau commit | Request ID và truy vấn trạng thái |
-| CAP nghĩa “chỉ được chọn bất kỳ hai” | C/A/P có định nghĩa cụ thể khi partition | Diễn đạt hành vi theo tình huống |
-| FLP nói consensus bất khả thi thực tế | Giới hạn guaranteed termination trong mô hình | Safety và eventual progress với giả thiết |
-| Replica ở cùng host = ba fault domains | Lỗi host chung có thể hạ tất cả | Phân bố theo failure domains |
-| Tất cả node replicate cùng lệnh là backup đủ | Xóa nhầm cũng được replicate | Backup/PITR/audit độc lập |
+| Replicating to three copies always keeps them consistent | Lacks shared ordering and commit | Requires consensus protocol and correct state machine |
+| Leader election automatically equals consensus | Leader may be stale or lack quorum | Requires terms, vote restrictions, replication, and commit |
+| Missing heartbeats means the leader is dead | Could be slow network or partition | Failure suspicion, not proof |
+| All nodes see the same messages in order | Networks reorder and drop packets | Committed log determines shared order |
+| An entry in the log means it is committed | Might only be appended locally | Requires quorum + term rules |
+| Any majority of ACKs suffices to commit | Term, config, log match, durability matter | Follow the exact protocol |
+| Newly elected leader has the longest log index | Last term takes precedence | Compare `(lastTerm,lastIndex)` |
+| Term is a real-time clock | Term is a logical generation | Never compare terms with wall-clock time |
+| An old leader immediately knows it lost authority | It may remain isolated | Prevent commits via quorum/terms; fence external effects |
+| Two nodes believing they are leader proves broken safety | They may be in different terms, one lacking quorum | Distinguish local belief from commit authority |
+| Three nodes tolerate two failures | Quorum is 2/3 | Tolerates at most one unavailable voter |
+| Four nodes tolerate two failures | Quorum is 3/4 | Tolerates at most one voter failure |
+| Having quorum guarantees immediate progress | Elections may repeat or stall | Liveness needs stability/timing assumptions |
+| Old-term entries on a majority can always commit directly | Raft has current-term commit rule | Commit a current-term entry to pull prior prefix |
+| Follower received `leaderCommit`, so it has applied everything | Apply can lag | Track `lastApplied` |
+| Faster machine deserves to become leader | Votes depend on term, log freshness, majority | Performance is not the sole election rule |
+| Snapshots can omit the dedup map | Retries duplicate effects after recovery | Snapshot all required state |
+| Disabling mTLS verification does not hurt safety | Spoofed nodes can inject RPCs | Identity and trust boundaries matter |
+| mTLS turns Raft into BFT | Validly authenticated nodes can still behave Byzantine | Fault model must match reality |
+| Single-shard consensus guarantees multi-shard transactions | Each group has its own log | Needs a cross-shard protocol |
+| 2PC and Raft are the same thing | Transaction commit differs from replicated log decision | Can compose, not identical |
+| Leader local reads are always linearizable | Leader may be stale | Use ReadIndex/quorum or valid lease |
+| Follower reads are always fresh | Follower can lag | Specify read consistency |
+| Log order must match client timestamps | Clocks skew; requests overlap | State real-time/causal contracts |
+| Lamport timestamps alone achieve consensus | Provide logical clock/partial order only | Need agreement and commit |
+| Serializability is always linearizability | Differs on real-time constraints | Distinguish transactions vs single operations |
+| Raft guarantees no duplicate emails | Side effect outside state machine | Use outbox/idempotency |
+| Client timeout means command did not commit | Response may drop after commit | Use request IDs and status queries |
+| CAP means “pick any two freely” | C/A/P have specific meanings under partitions | Describe concrete behavior by scenario |
+| FLP says consensus is impossible in practice | Limits guaranteed termination in async crash model | Safety and eventual progress with assumptions |
+| Replicas on one host = three fault domains | Shared host failure kills all | Spread across independent failure domains |
+| All nodes replicating commands equals sufficient backups | Accidental deletes replicate too | Maintain independent backup/PITR/audits |
 
-## 43. Bài tập vận dụng có lời giải
+## 43. Worked Practice Exercises
 
-### Bài 1 — Replication không phải đồng thuận
+### Exercise 1 — Replication Is Not Consensus
 
-**Đề:** Ba nút giữ ba bản sao của một bộ đếm. A và B đồng thời cập nhật theo giá trị local rồi gửi bản sao sang C. Vì sao có thể mất một lượt tăng?
+**Prompt:** Three nodes keep three copies of a counter. A and B concurrently increment based on local values and replicate their copies to C. Why can one increment be lost?
 
-**Lời giải:** A và B có thể cùng đọc 10, cùng ghi 11; replication chỉ phát tán giá trị 11 mà **không thống nhất thứ tự hai lệnh tăng**. Cần thiết kế state machine với log thứ tự và cập nhật cộng dồn đúng.
+**Solution:** A and B can both read 10 and both write 11; replication merely propagates the value 11 without **agreeing on the order of the two increment commands**. You need a state machine with an ordered log and additive command application.
 
-### Bài 2 — Định nghĩa consensus
+### Exercise 2 — Defining Consensus
 
-**Đề:** Tại sao đồng thuận không đơn giản là chọn máy có IP nhỏ nhất làm leader?
+**Prompt:** Why isn't consensus simply picking the machine with the lowest IP address as leader?
 
-**Lời giải:** Một quy tắc ID không bảo đảm **chỉ một máy được quyền commit**, không bảo vệ entries đã committed và không giải quyết mạng phân hoạch. Cần term, quorum, election/log safety và durability.
+**Solution:** A static ID rule does not guarantee **at most one machine has commit authority**, does not protect already committed entries, and fails under network partitions. You need terms, quorums, election/log safety, and durability.
 
-### Bài 3 — Safety và liveness
+### Exercise 3 — Safety vs. Liveness
 
-**Đề:** Cluster không có quorum nên từ chối ghi mới. Nó đã vi phạm safety chưa?
+**Prompt:** A cluster lacks a quorum and rejects new writes. Has it violated safety?
 
-**Lời giải:** **Chưa.** Nó có thể mất **liveness/availability** cho writes nhưng vẫn giữ safety bằng cách không quyết định entry khi không đủ bằng chứng.
+**Solution:** **No.** It may lose write **liveness/availability**, yet it preserves safety by refusing to decide entries without sufficient proof.
 
-### Bài 4 — Quorum 3 voter
+### Exercise 4 — 3-Voter Quorum
 
-**Đề:** Với N=3 voter, cần bao nhiêu phiếu để bầu leader?
+**Prompt:** With N=3 voters, how many votes are needed to elect a leader?
 
-**Lời giải:** `q=⌊3/2⌋+1=2`. Candidate có thể tính **phiếu của chính mình** nếu đã vote theo giao thức.
+**Solution:** `q=⌊3/2⌋+1=2`. A candidate can count **its own vote** once it has voted per protocol.
 
-### Bài 5 — Quorum 5 voter
+### Exercise 5 — 5-Voter Quorum
 
-**Đề:** Với N=5 voter, q bao nhiêu và có thể thiếu tối đa bao nhiêu voter mà vẫn đạt đa số?
+**Prompt:** With N=5 voters, what is q, and how many voters can be unavailable while still reaching a majority?
 
-**Lời giải:** `q=3`, có thể thiếu tối đa `5−3=2` voter, nếu ba voter còn lại có thể liên lạc và hoạt động đúng.
+**Solution:** `q=3`, and up to `5−3=2` voters can be unavailable, provided the remaining three voters can communicate and operate correctly.
 
-### Bài 6 — Quorum 4 và 5
+### Exercise 6 — Quorums of 4 vs. 5
 
-**Đề:** Tại sao nhóm 4 voter không có khả năng chịu nhiều lỗi voter hơn nhóm 3?
+**Prompt:** Why doesn't a 4-voter group tolerate more voter failures than a 3-voter group?
 
-**Lời giải:** N=4 cần 3/4, chỉ thiếu 1; N=3 cần 2/3, cũng chỉ thiếu 1. Nhóm 5 cần 3/5, mới chịu được 2.
+**Solution:** N=4 requires 3/4, tolerating only 1 failure; N=3 requires 2/3, also tolerating 1 failure. A 5-voter group needs 3/5, which raises tolerance to 2.
 
-### Bài 7 — Giao quorum
+### Exercise 7 — Quorum Intersection
 
-**Đề:** Chứng minh không thể có hai tập con độc lập kích thước 3 trong tập 5 voter.
+**Prompt:** Prove there cannot be two disjoint subsets of size 3 inside a set of 5 voters.
 
-**Lời giải:** Hai tập độc lập sẽ có tổng 6 phần tử khác nhau, lớn hơn 5; mâu thuẫn. Vì vậy **hai majority quorums phải giao nhau**.
+**Solution:** Two disjoint sets of size 3 would total 6 distinct elements, exceeding 5; contradiction. Hence **any two majority quorums must intersect**.
 
-### Bài 8 — Đủ giao nhau đã là consensus chưa?
+### Exercise 8 — Is Intersection Alone Consensus?
 
-**Đề:** Hai quorum có phần giao nhau. Chỉ điều đó đã bảo đảm không commit hai log xung đột?
+**Prompt:** Two quorums intersect. Does that alone guarantee two conflicting logs cannot commit?
 
-**Lời giải:** **Không.** Protocol còn phải ràng buộc **vote, term, log consistency, persistence và commit rules** để nút thuộc phần giao cung cấp thông tin an toàn.
+**Solution:** **No.** The protocol must also enforce **voting, term, log consistency, durability, and commit rules** so nodes in the intersection propagate safe state.
 
-### Bài 9 — Partition 3–2
+### Exercise 9 — 3–2 Partition
 
-**Đề:** Cluster 5 voter bị tách 3 và 2. Bên nào có thể commit command mới trong membership cố định?
+**Prompt:** A 5-voter cluster splits into 3 and 2. Which side can commit new commands under fixed membership?
 
-**Lời giải:** Chỉ phía có **3 voter** có thể thỏa majority theo quy tắc; phía 2 voter không được commit. Bên 3 voter còn phải đáp ứng điều kiện election/log/storage.
+**Solution:** Only the **3-voter** side can form a majority under the rules; the 2-voter side cannot commit. The 3-voter side must still satisfy election, log, and storage conditions.
 
-### Bài 10 — Follower đọc dữ liệu cũ
+### Exercise 10 — Stale Follower Read
 
-**Đề:** Follower C chưa apply entry 10, trong khi leader đã commit/apply entry 10. C trả kết quả của entry 9 cho client. Có thể gọi đó là linearizable read không?
+**Prompt:** Follower C has not applied entry 10, while the leader has committed and applied entry 10. C returns the result as of entry 9 to a client. Can this be called a linearizable read?
 
-**Lời giải:** Không mặc định. Nếu client đọc sau write đã hoàn tất, trả phiên bản cũ có thể **vi phạm linearizability**. Cần ReadIndex/quorum/lease protocol phù hợp hoặc công bố stale-read.
+**Solution:** Not by default. If the client reads after the write completed, returning an older version can **violate linearizability**. You need an appropriate ReadIndex/quorum/lease protocol or an explicit stale-read contract.
 
-### Bài 11 — Một term có hai leader được bầu?
+### Exercise 11 — Two Leaders Elected in One Term?
 
-**Đề:** Với 5 voter, hai candidate khác nhau có thể cùng thu 3 phiếu hợp lệ trong cùng term khi mỗi voter chỉ bỏ một phiếu không?
+**Prompt:** With 5 voters, can two different candidates each collect 3 valid votes in the same term if each voter casts at most one vote?
 
-**Lời giải:** **Không.** Hai quorum ba phiếu giao nhau, voter thuộc giao sẽ phải vote hai candidate trong cùng term, trái quy tắc bền.
+**Solution:** **No.** Two 3-vote quorums intersect, so a voter in the intersection would have to vote for two candidates in the same term, violating the persistent voting rule.
 
-### Bài 12 — Hai leader cùng tin mình đúng
+### Exercise 12 — Two Leaders Believing They Are Right
 
-**Đề:** A tin mình leader term 7 khi đã bị cô lập; B được bầu leader term 8. Sự tồn tại hai niềm tin đó tự chứng minh split-brain commit?
+**Prompt:** A believes it is leader in term 7 while isolated; B is elected leader in term 8. Does the existence of both beliefs alone prove a split-brain commit?
 
-**Lời giải:** **Không.** Niềm tin local có thể trễ; A thiếu quorum để commit mới, B dùng term/quorum hiện hành. Phải đánh giá **các quyết định committed**, không chỉ nhãn role.
+**Solution:** **No.** Local beliefs can lag; A lacks a quorum to commit new entries, while B holds the active term and quorum. One must inspect **committed decisions**, not just role labels.
 
-### Bài 13 — Điều kiện log up-to-date
+### Exercise 13 — Up-to-Date Log Condition
 
-**Đề:** A có last tail (term=4,index=8), B có (term=3,index=20). Theo Raft, log nào up-to-date hơn?
+**Prompt:** A has last tail (term=4,index=8), and B has (term=3,index=20). Under Raft, which log is more up-to-date?
 
-**Lời giải:** **A**, vì so `lastLogTerm` trước và 4>3. Index chỉ xét khi term cuối bằng nhau.
+**Solution:** **A**, because `lastLogTerm` is compared first and 4>3. Indices are only compared when last terms match.
 
-### Bài 14 — Tie-break theo index
+### Exercise 14 — Index Tie-Breaker
 
-**Đề:** Hai tail là (term=5,index=100) và (term=5,index=103). Tail nào mới hơn theo RequestVote?
+**Prompt:** Two tails are (term=5,index=100) and (term=5,index=103). Which tail is more up-to-date under `RequestVote`?
 
-**Lời giải:** Tail index **103** vì term bằng nhau và index cao hơn.
+**Solution:** The tail at index **103**, since the terms are equal and its index is higher.
 
-### Bài 15 — Vote sau crash
+### Exercise 15 — Voting After Crash
 
-**Đề:** Voter đã gửi vote cho A term 9 nhưng chưa lưu `votedFor`; crash/restart rồi vote cho B term 9. Rủi ro?
+**Prompt:** A voter sends a vote for A in term 9 without persisting `votedFor`, crashes/restarts, and then votes for B in term 9. What is the risk?
 
-**Lời giải:** Nút bỏ **hai phiếu trong cùng term**, phá lập luận election safety. Phải persist `currentTerm/votedFor` đúng trước khi phản hồi.
+**Solution:** The node cast **two votes in the same term**, breaking the election safety argument. `currentTerm`/`votedFor` must be persisted properly before replying.
 
-### Bài 16 — AppendEntries prefix
+### Exercise 16 — AppendEntries Prefix
 
-**Đề:** Leader gửi entry index 8 với `prevLogIndex=7, prevLogTerm=4`; follower có index 7 nhưng term=3. Có thể append ngay không?
+**Prompt:** The leader sends entry index 8 with `prevLogIndex=7, prevLogTerm=4`; the follower has index 7 with term=3. Can it append right away?
 
-**Lời giải:** **Không.** Follower từ chối vì tiền tố không khớp; leader điều chỉnh nextIndex/retry để đồng bộ đúng.
+**Solution:** **No.** The follower rejects because the prefix does not match; the leader adjusts `nextIndex` and retries to align properly.
 
-### Bài 17 — Log chưa commit bị thay thế
+### Exercise 17 — Overwriting Uncommitted Logs
 
-**Đề:** Một follower có entry X chưa commit ở index 20 của term cũ. Leader mới có entry Y cùng index thuộc term mới. Có thể X bị xóa?
+**Prompt:** A follower holds an uncommitted entry X at index 20 from an old term. The new leader has entry Y at the same index in a newer term. Can X be deleted?
 
-**Lời giải:** Có thể, theo reconciliation rules nếu X **chưa commit** và log của leader mới hợp lệ. **Không được xóa một prefix đã committed**.
+**Solution:** Yes, under reconciliation rules if X is **uncommitted** and the new leader's log is valid. **Never delete a committed prefix.**
 
-### Bài 18 — Mốc append và commit
+### Exercise 18 — Append vs. Commit Milestones
 
-**Đề:** Leader lưu entry ở đĩa riêng, nhưng chưa có ACK nào từ follower trong cụm 3 voter. Nó đã có đa số chưa?
+**Prompt:** The leader writes an entry to its own disk, with no follower ACKs yet in a 3-voter cluster. Does it have a majority?
 
-**Lời giải:** **Chưa**; mới 1/3. Không được báo committed chỉ từ append local.
+**Solution:** **No**; that is only 1/3. Never report committed from a local append alone.
 
-### Bài 19 — Majority của current term
+### Exercise 19 — Current-Term Majority
 
-**Đề:** Một entry current term đã được lưu bền ở leader và một follower trong cụm 3 voter, với matching prefix và điều kiện protocol. Có thể commit không?
+**Prompt:** A current-term entry is durably stored on the leader and one follower in a 3-voter cluster, with matching prefix and protocol conditions met. Can it commit?
 
-**Lời giải:** Có thể, vì 2/3 đạt quorum và entry thuộc **current term** của leader. Cần leader nắm bằng chứng nhân bản đúng và thỏa đầy đủ quy tắc.
+**Solution:** Yes, because 2/3 forms a quorum and the entry belongs to the leader's **current term**. The leader must hold valid replication proof and satisfy all protocol rules.
 
-### Bài 20 — Entry term cũ
+### Exercise 20 — Old-Term Entries
 
-**Đề:** Leader term 7 thấy entry term 5 trên majority. Nó có được advance commitIndex **chỉ bằng phép đếm này** theo Raft tiêu chuẩn không?
+**Prompt:** A term-7 leader sees a term-5 entry on a majority. May it advance `commitIndex` **solely by counting replicas** in standard Raft?
 
-**Lời giải:** **Không.** Raft advance commitIndex bằng majority count cho **entry thuộc current term**; khi một entry term 7 được commit, prefix term cũ trước nó cũng được commit.
+**Solution:** **No.** Standard Raft advances `commitIndex` via majority counting only for **entries from the current term**; when a term-7 entry commits, preceding old-term entries in the prefix commit as well.
 
-### Bài 21 — CommitIndex và lastApplied
+### Exercise 21 — commitIndex vs. lastApplied
 
-**Đề:** `commitIndex=50`, `lastApplied=47`. Replica có thể trả kết quả state machine ở index 50 ngay không?
+**Prompt:** `commitIndex=50`, `lastApplied=47`. Can the replica immediately return the state machine outcome at index 50?
 
-**Lời giải:** Không thể nếu kết quả yêu cầu đã apply qua 50; nó còn phải apply **48,49,50 theo đúng thứ tự**. Commit và apply là hai mốc khác nhau.
+**Solution:** No, if the outcome requires applying through 50; it must still apply **48, 49, and 50 in exact order**. Commit and apply are distinct milestones.
 
-### Bài 22 — Nút nhận heartbeat
+### Exercise 22 — Receiving a Heartbeat
 
-**Đề:** Một follower vừa nhận heartbeat term hiện tại. Nó có chắc chứa và apply mọi committed entry?
+**Prompt:** A follower just received a current-term heartbeat. Does it necessarily hold and have applied every committed entry?
 
-**Lời giải:** **Không.** Có thể follower đang lag hoặc chưa apply; phải xét `leaderCommit`, local log và `lastApplied`.
+**Solution:** **No.** The follower may still be lagging or catching up on apply; one must check `leaderCommit`, the local log, and `lastApplied`.
 
-### Bài 23 — Lệnh không deterministic
+### Exercise 23 — Non-Deterministic Commands
 
-**Đề:** Entry log là `AssignSeat(student, random())`, mỗi replica tự tạo random. Điều gì có thể xảy ra?
+**Prompt:** A log entry is `AssignSeat(student, random())`, and each replica evaluates `random()` independently. What can happen?
 
-**Lời giải:** Các replica tạo seat khác nhau dù cùng log. Nên đưa **seat ID được quyết định** vào command, hoặc có cách tạo ngẫu nhiên deterministic được chỉ định rõ.
+**Solution:** Replicas can assign different seats despite identical logs. Either place the **decided seat ID** in the command or use a well-specified deterministic PRNG seeded identically.
 
-### Bài 24 — Quorum và thời gian thực
+### Exercise 24 — Quorums and Real-Time Order
 
-**Đề:** Client A nhận ACK của write X, sau đó client B bắt đầu linearizable read. Read có được trả state cũ trước X không, giả sử không có write ngược sau đó?
+**Prompt:** Client A receives an ACK for write X, and then client B starts a linearizable read. May the read return the old state prior to X, assuming no subsequent overwrite?
 
-**Lời giải:** **Không.** Linearizability phải tôn trọng real-time order của các operation không chồng lấp; read phải nhìn X hoặc state mới hơn hợp lệ.
+**Solution:** **No.** Linearizability must respect the real-time order of non-overlapping operations; the read must observe X or a valid newer state.
 
-### Bài 25 — Concurrent operations
+### Exercise 25 — Concurrent Operations
 
-**Đề:** Hai client gửi commands X,Y gần như cùng lúc, chưa ai nhận ACK khi request còn lại bắt đầu. Log có bắt buộc X trước Y theo timestamp local?
+**Prompt:** Two clients send commands X and Y nearly simultaneously, with neither having received an ACK when the other began. Must the log order X before Y by local client timestamps?
 
-**Lời giải:** Không. Chúng **chồng lấp**, hệ có thể chọn một thứ tự hợp lệ tùy protocol/logic, không dựa vào wall-clock của hai client.
+**Solution:** No. They **overlap**, so the system may pick either valid order per protocol/logic, independent of client wall clocks.
 
-### Bài 26 — Lamport clock
+### Exercise 26 — Lamport Clocks
 
-**Đề:** Nút B có Lamport clock 10, nhận message clock 7. Sau event nhận, clock mới?
+**Prompt:** Node B has Lamport clock 10 and receives a message carrying clock 7. After the receive event, what is the new clock?
 
-**Lời giải:** `max(10,7)+1=11`.
+**Solution:** `max(10,7)+1=11`.
 
-### Bài 27 — Thứ tự Lamport
+### Exercise 27 — Lamport Ordering
 
-**Đề:** Nếu `L(a)=3` và `L(b)=9`, có chứng minh a gây ra b không?
+**Prompt:** If `L(a)=3` and `L(b)=9`, does that prove `a` caused `b`?
 
-**Lời giải:** **Không.** `a→b` kéo theo `L(a)<L(b)`, nhưng chiều ngược không đúng; a và b có thể concurrent.
+**Solution:** **No.** `a→b` implies `L(a)<L(b)`, but the converse does not hold; `a` and `b` may be concurrent.
 
-### Bài 28 — Linearizable vs serializable
+### Exercise 28 — Linearizable vs. Serializable
 
-**Đề:** Một hệ DB có serializable transactions. Có thể suy mọi thao tác đọc/ghi ở API ngoài DB là linearizable?
+**Prompt:** A database provides serializable transactions. Can we conclude every read/write on an API in front of the database is linearizable?
 
-**Lời giải:** Không. Serializability không tự áp đặt **thứ tự real-time** và không bao trùm cache, replica hay side effects. Cần thiết kế strict serializability/linearizable API nếu đó là hợp đồng.
+**Solution:** No. Serializability does not automatically enforce **real-time ordering** and does not cover caches, replicas, or external side effects. Use strict serializability / a linearizable API design if that is the contract.
 
-### Bài 29 — Timeout và duplicate
+### Exercise 29 — Timeouts and Duplicates
 
-**Đề:** `AwardPoints(X,+10)` commit nhưng client timeout, sau đó retry cùng lệnh với request ID mới. Raft có tự ngăn cộng 20 không?
+**Prompt:** `AwardPoints(X,+10)` commits, but the client times out and retries the same logical action with a new request ID. Does Raft prevent adding 20?
 
-**Lời giải:** Không. Hai entry hợp lệ vẫn có thể được commit. Cần **request ID ổn định và dedup replicated state**, hoặc cơ chế idempotency nghiệp vụ tương đương.
+**Solution:** No. Two valid entries can both commit. You need a **stable request ID and replicated dedup state**, or equivalent business idempotency.
 
-### Bài 30 — Dedup sau snapshot
+### Exercise 30 — Dedup After Snapshot
 
-**Đề:** Snapshot chỉ lưu `scores` nhưng bỏ `processed_request_ids`. Sau restore, client retry lệnh cũ. Rủi ro?
+**Prompt:** A snapshot stores `scores` but omits `processed_request_ids`. After restore, a client retries an old command. What is the risk?
 
-**Lời giải:** Replica có thể xử lý lệnh **lần nữa** vì quên đã xử lý. Dedup state cần nằm trong snapshot hoặc được dựng lại bằng cơ chế an toàn tương đương.
+**Solution:** The replica can execute the command **again** because it forgot it was processed. Dedup state must live inside snapshots or be safely reconstructed.
 
-### Bài 31 — External fencing
+### Exercise 31 — External Fencing
 
-**Đề:** Leader cũ có term 5 vẫn gọi một object store ngoài Raft; leader mới term 6 cũng ghi object đó. Object store không kiểm tra term. Raft có tự chặn lần ghi cũ?
+**Prompt:** An old term-5 leader still writes to an external object store outside Raft; the new term-6 leader writes to the same object. The store does not check terms. Does Raft block the old write?
 
-**Lời giải:** Không. Cần **fencing token** và logic kiểm tra tại resource, hoặc đưa tác động qua quy trình commit/outbox có bảo đảm phù hợp.
+**Solution:** No. You need a **fencing token** checked at the resource, or to route side effects through a committed log/outbox workflow.
 
-### Bài 32 — Fencing token
+### Exercise 32 — Fencing Tokens
 
-**Đề:** Storage đã chấp nhận generation 22; yêu cầu mang generation 21 tới sau. Với policy fencing đơn điệu, xử lý thế nào?
+**Prompt:** Storage has already accepted generation 22; a request carrying generation 21 arrives later. Under a monotonic fencing policy, how should storage respond?
 
-**Lời giải:** **Từ chối** token 21 và không cho nó ghi đè state do holder mới hơn quản lý. Việc so token cần thực hiện theo cơ chế atomic/đáng tin cậy ở storage.
+**Solution:** **Reject** token 21 and forbid it from overwriting state managed by the newer holder. Token checks must be atomic/reliable at storage.
 
-### Bài 33 — Raft và Paxos
+### Exercise 33 — Raft and Paxos
 
-**Đề:** Trong Paxos single-decree, proposer thấy acceptor trong quorum đã accept một proposal có number cao nhất. Nó có được bỏ qua giá trị đó và tùy chọn giá trị khác không?
+**Prompt:** In single-decree Paxos, a proposer sees that acceptors in a quorum have already accepted a highest-numbered proposal. May it ignore that value and pick a different one?
 
-**Lời giải:** Theo classic Paxos, nó phải đề xuất **giá trị của accepted proposal có số cao nhất** trong các phản hồi phù hợp, nhằm bảo vệ tính duy nhất của giá trị chosen.
+**Solution:** Under classic Paxos, it must propose the **value of the highest-numbered accepted proposal** among valid responses, preserving uniqueness of the chosen value.
 
-### Bài 34 — BFT
+### Exercise 34 — BFT
 
-**Đề:** Một cluster Raft 5 voter dùng mTLS, có thể chịu một node gửi ACK/log giả một cách có chủ đích mà vẫn hưởng mọi bảo đảm crash-fault Raft không?
+**Prompt:** Can a 5-voter Raft cluster using mTLS tolerate a node intentionally sending forged ACKs or fake logs while retaining all crash-fault Raft guarantees?
 
-**Lời giải:** **Không có bảo đảm đó** theo mô hình Raft tiêu chuẩn. mTLS xác thực danh tính nhưng không ngăn node hợp lệ nói dối; cần fault model và giao thức Byzantine phù hợp.
+**Solution:** **There is no such guarantee** in standard Raft. mTLS authenticates identity but does not stop a compromised valid node from lying; a Byzantine fault model and BFT protocol are required.
 
-### Bài 35 — Thay membership
+### Exercise 35 — Membership Changes
 
-**Đề:** Cũ `{A,B,C}`, mới `{C,D,E}`. Hai majority `{A,B}` và `{D,E}` có giao nhau không? Rủi ro?
+**Prompt:** Old `{A,B,C}`, new `{C,D,E}`. Do the two majorities `{A,B}` and `{D,E}` intersect? What is the risk?
 
-**Lời giải:** **Không giao nhau**. Nếu hai cấu hình được phép commit độc lập trong lúc chuyển đổi, có thể quyết định xung đột. Cần joint consensus hoặc reconfiguration protocol an toàn.
+**Solution:** **Disjoint.** If both configurations can commit independently during transition, conflicting decisions can occur. Joint consensus or a safe reconfiguration protocol is required.
 
-### Bài 36 — Learner
+### Exercise 36 — Learners
 
-**Đề:** Thêm một learner mới vào nhóm 3 voter. Có được tính learner này là phiếu thứ hai trong majority 2/3 trước khi promote không?
+**Prompt:** A new learner is added to a 3-voter group. Can this learner count as the second vote in a 2/3 majority before promotion?
 
-**Lời giải:** Không. Learner sao chép nhưng **không vote**, chỉ được tính khi membership thay đổi hợp lệ để nó thành voter.
+**Solution:** No. Learners replicate logs but **do not vote**; they count only after a valid membership change promotes them to voter.
 
-### Bài 37 — Snapshot
+### Exercise 37 — Snapshots
 
-**Đề:** Snapshot tại index 100, log còn entries 101–105. Khi recovery, có nên apply lại từ index 1 không?
+**Prompt:** A snapshot is at index 100, and the log holds entries 101–105. During recovery, should the node replay from index 1?
 
-**Lời giải:** Sau khi nạp snapshot nhất quán đến 100, cần replay **phần log committed sau 100** theo quy trình. Apply lại 1–100 không đúng nếu snapshot đã chứa tác động đó mà không có cơ chế đặc biệt.
+**Solution:** After loading a consistent snapshot through 100, replay **the committed log after 100** per protocol. Re-applying 1–100 is wrong when the snapshot already includes their effects unless special idempotent handling exists.
 
-### Bài 38 — Shard
+### Exercise 38 — Sharding
 
-**Đề:** Một DB dùng G1 Raft cho account A, G2 cho account B. G1 commit trừ tiền nhưng G2 chưa commit cộng tiền. Có thể gọi hai thay đổi là một transaction nguyên tử chưa?
+**Prompt:** A database uses Raft group G1 for account A and G2 for account B. G1 commits a debit, while G2 has not committed the credit. Can these two changes be called a single atomic transaction?
 
-**Lời giải:** Không. Mỗi group có log riêng; cần **cross-shard transaction/saga/coordination** phù hợp.
+**Solution:** No. Each group has its own log; an appropriate **cross-shard transaction/saga/coordination** protocol is needed.
 
-### Bài 39 — FLP
+### Exercise 39 — FLP
 
-**Đề:** FLP có nói “không thể vận hành consensus trong thực tế” không?
+**Prompt:** Does FLP say “consensus cannot be operated in practice”?
 
-**Lời giải:** **Không.** Nó giới hạn **guaranteed termination trong mọi lịch** của mô hình xác định, bất đồng bộ với crash. Giao thức thực dựa trên điều kiện tiến triển, timeout và randomness.
+**Solution:** **No.** It bounds **guaranteed termination on all schedules** in a deterministic, asynchronous crash model. Real protocols rely on progress conditions, timeouts, and randomness.
 
-### Bài 40 — CAP
+### Exercise 40 — CAP
 
-**Đề:** Trong partition 3–2 của cluster 5 voter, phía hai voter từ chối writes để tránh split-brain. Điều này phản ánh đánh đổi gì?
+**Prompt:** In a 3–2 partition of a 5-voter cluster, the 2-voter side rejects writes to avoid split-brain. What trade-off does this illustrate?
 
-**Lời giải:** Giữ tính nhất quán/safety bằng cách **không đáp ứng thành công writes** ở phía không có quorum. Hệ không đạt availability cho mọi phía partition theo định nghĩa mô hình, dù hai node còn sống.
+**Solution:** Preserving consistency/safety by **refusing successful writes** on the side without a quorum. The system does not provide availability across all partition sides as defined in the model, even though those two nodes are alive.
 
-### Bài 41 — Đọc local leader
+### Exercise 41 — Local Leader Reads
 
-**Đề:** Node A từng là leader nhưng bị cô lập; nó vẫn trả giá trị local cho read mới. Nếu client cần linearizability thì thiếu điều gì?
+**Prompt:** Node A used to be leader but is now isolated; it still serves local state for new reads. If the client requires linearizability, what is missing?
 
-**Lời giải:** Thiếu xác nhận **A vẫn có thẩm quyền và state đã apply đủ**, ví dụ ReadIndex/quorum confirmation hoặc lease có đủ giả thiết.
+**Solution:** Confirmation that **A still holds authority and has applied enough state**, such as ReadIndex/quorum confirmation or a lease backed by valid assumptions.
 
-### Bài 42 — Kiểm thử sự kiện crash
+### Exercise 42 — Crash Event Testing
 
-**Đề:** Test chỉ assert “sau khi kill leader, leader khác xuất hiện”. Có đủ kiểm tra consensus safety không?
+**Prompt:** A test only asserts “after killing the leader, another leader appears.” Is that enough to verify consensus safety?
 
-**Lời giải:** Chưa. Phải assert **committed log không phân kỳ, không mất ACKed writes, không apply hai command khác nhau cùng index**, và các yêu cầu retry không làm hỏng invariant.
+**Solution:** No. You must assert **committed logs never diverge, no ACKed writes are lost, no two differing commands apply at the same index**, and retries do not violate invariants.
 
-## 44. Checklist thiết kế, triển khai và vận hành
+## 44. Design, Implementation, and Operations Checklist
 
-Trước khi tuyên bố một dịch vụ phân tán sử dụng đồng thuận đúng và đủ tin cậy, hãy kiểm những câu hỏi sau.
+Before declaring a distributed service relies on consensus correctly and reliably, check the following questions.
 
-### 44.1. Mô hình dữ liệu và mục tiêu nhất quán
+### 44.1. Data Model and Consistency Goals
 
-1. **Bất biến nào** cần giữ, ví dụ không đăng ký vượt capacity hay không cộng điểm hai lần?
-2. Những command nào phải được quyết định trong **cùng log/consensus group**?
-3. Lệnh có **deterministic** với mọi replica và cùng trạng thái ban đầu?
-4. Nguồn nondeterminism (clock, random, HTTP, DB ngoài) đã được xử lý thành input được thống nhất chưa?
-5. API hứa **linearizable, sequential, bounded-staleness hay eventual reads**?
-6. Khi client timeout sau commit, ứng dụng xác định outcome qua **request ID/idempotency** thế nào?
-7. Trạng thái dedup có được **replicate, snapshot và phục hồi** đúng không?
-8. Có external side effect nào phải đi qua **outbox/fencing/reconciliation** không?
+1. Which **invariants** must hold, such as never enrolling past capacity or never double-awarding points?
+2. Which commands must be decided within **the same log / consensus group**?
+3. Are commands **deterministic** across all replicas from the same initial state?
+4. Have sources of nondeterminism (clocks, random values, HTTP, external DBs) been resolved into agreed inputs?
+5. Does the API promise **linearizable, sequential, bounded-staleness, or eventual reads**?
+6. When a client times out after commit, how does the application resolve outcome via **request ID/idempotency**?
+7. Is dedup state properly **replicated, snapshotted, and recovered**?
+8. Must any external side effects go through **outbox/fencing/reconciliation**?
 
-### 44.2. Quorum và fault model
+### 44.2. Quorums and Fault Model
 
-9. Cluster có bao nhiêu **voter thực**, quorum tính theo **membership hiện hành** là bao nhiêu?
-10. Số node được thiết kế để không khả dụng tối đa có khớp `q=⌊N/2⌋+1`?
-11. Các node nằm trên những **failure domains độc lập** theo mục tiêu dịch vụ chưa?
-12. Mô hình xử lý **crash/partition** hay cần chống **Byzantine behavior**?
-13. Nút bị partition không đủ quorum có được ngăn commit **entry mới**?
-14. Có đường nào trả write ACK **trước majority commit** không?
-15. Có monitoring để phân biệt **network partition, slow node, disk stall và CPU throttling**?
+9. How many **actual voters** exist, and what is the quorum under **current membership**?
+10. Does the maximum tolerated unavailable node count match `q=⌊N/2⌋+1`?
+11. Are nodes placed across **independent failure domains** matching service goals?
+12. Does the model address **crashes/partitions**, or must it defend against **Byzantine behavior**?
+13. Is a partitioned minority blocked from committing **new entries**?
+14. Is there any path returning a write ACK **before majority commit**?
+15. Does monitoring distinguish **network partitions, slow nodes, disk stalls, and CPU throttling**?
 
-### 44.3. Election và log safety
+### 44.3. Election and Log Safety
 
-16. `currentTerm` và `votedFor` có persist **trước khi phản hồi RPC** theo protocol?
-17. Candidate có được kiểm tra **lastLogTerm rồi lastLogIndex**, thay vì chỉ index?
-18. Voter có thể bỏ **hai phiếu cho hai candidate khác nhau cùng term** sau restart không?
-19. Khi nhận term cao hơn, leader/candidate có **step down** đúng cách?
-20. Follower có kiểm tra `prevLogIndex` và `prevLogTerm` trước khi append?
-21. Đuôi log xung đột có được sửa mà không làm mất **committed prefix**?
-22. Leader có dùng đúng **current-term commit restriction**?
-23. `commitIndex` và `lastApplied` có được phân biệt và apply theo index?
-24. Leader cũ gọi tài nguyên ngoài protocol có bị **fencing** không?
-25. Election timeout, heartbeat và pre-vote (nếu có) đã được cấu hình theo tải thực?
+16. Are `currentTerm` and `votedFor` persisted **before replying to RPCs** per protocol?
+17. Are candidates checked by **`lastLogTerm` then `lastLogIndex`**, rather than index alone?
+18. Could a voter cast **two votes for two different candidates in the same term** after a restart?
+19. Upon receiving a higher term, do leaders/candidates **step down** properly?
+20. Do followers check `prevLogIndex` and `prevLogTerm` before appending?
+21. Are conflicting log tails repaired without losing the **committed prefix**?
+22. Does the leader enforce the **current-term commit restriction**?
+23. Are `commitIndex` and `lastApplied` kept distinct and applied in index order?
+24. Is an old leader calling external resources **fenced**?
+25. Are election timeouts, heartbeats, and pre-vote (if used) tuned to real workloads?
 
-### 44.4. Durability và recovery
+### 44.4. Durability and Recovery
 
-26. ACK từ follower có ý nghĩa **durable** đúng fault model hay chỉ đã nhận vào RAM?
-27. Log record, term và vote được bảo vệ trước **torn write/corruption/crash** bằng storage engine thích hợp?
-28. Snapshot chứa **state, lastIncludedIndex/term, dedup, cấu hình liên quan** với ranh giới nhất quán?
-29. Sau recovery, node có tránh **apply entry chưa committed**?
-30. Nếu follower chậm hơn phần log đã compact, **InstallSnapshot** có làm việc đúng?
-31. Khi thay một node mất sạch data, quy trình có ngăn **trùng node ID/nhầm membership**?
-32. Có **backup/PITR/audit** độc lập với consensus replication?
+26. Does a follower ACK guarantee **durability** matching the fault model, or merely RAM receipt?
+27. Are log records, terms, and votes protected against **torn writes/corruption/crashes** by an appropriate storage engine?
+28. Does a snapshot contain **state, `lastIncludedIndex`/term, dedup state, and relevant config** at a consistent boundary?
+29. After recovery, does the node avoid **applying uncommitted entries**?
+30. If a follower lags behind compacted logs, does **InstallSnapshot** work properly?
+31. When replacing a node that lost all data, does the procedure prevent **duplicate node IDs / membership mix-ups**?
+32. Are **backups/PITR/audits** maintained independently of consensus replication?
 
-### 44.5. API và tích hợp
+### 44.5. API and Integration
 
-33. Clients có cơ chế khám phá/retry leader mà không tạo **retry storm**?
-34. Khi không có quorum, API trả **unavailable/timeout** phù hợp thay vì ACK giả?
-35. ReadIndex hoặc cơ chế đọc nhất quán có chờ **state machine apply tới index cần thiết**?
-36. Những request **chồng lấp** có luật thứ tự rõ ràng theo sản phẩm?
-37. Khi shard chứa nhiều Raft groups, cross-shard updates có **transaction/saga** phù hợp?
-38. Side effect ngoài DB đã dùng outbox/idempotency khi cần?
-39. Replica reads/stale caches có hợp đồng **freshness** rõ với client?
+33. Do clients discover/retry leaders without triggering **retry storms**?
+34. Without a quorum, does the API return **unavailable/timeout** appropriately rather than false ACKs?
+35. Do ReadIndex or consistent read paths wait for the **state machine to apply up to the required index**?
+36. Do **overlapping** requests have clear product ordering rules?
+37. When sharded across multiple Raft groups, do cross-shard updates have appropriate **transactions/sagas**?
+38. Do external DB side effects use outbox/idempotency where needed?
+39. Do replica reads and stale caches expose clear **freshness** contracts to clients?
 
-### 44.6. Hiệu năng và bảo mật
+### 44.6. Performance and Security
 
-40. Metrics có **leader changes, term changes, quorum RTT, append latency, fsync latency**?
-41. Có quan sát **commitIndex–lastApplied lag**, follower matchIndex lag và snapshot transfer?
-42. Có giới hạn queue, lượng command in flight và kích thước batch để tránh OOM?
-43. Có đo **throughput, p95/p99 write/read latency, election latency** dưới tải và lỗi?
-44. Các RPC consensus có xác thực node identity, phân quyền membership và bảo vệ kênh?
-45. Thay đổi cấu hình/force recovery có quyền quản trị, audit và quy trình an toàn?
-46. Đã kiểm thử **network drop/reorder/duplicate, crash/restart, delayed messages và split votes**?
-47. Đã kiểm tra những **bất biến nghiệp vụ** chứ không chỉ “leader xuất hiện”?
-48. Đã nói rõ những bảo đảm **ngoài phạm vi** của fault model chưa?
+40. Do metrics track **leader changes, term changes, quorum RTT, append latency, and fsync latency**?
+41. Are **`commitIndex`–`lastApplied` lag**, follower `matchIndex` lag, and snapshot transfers observed?
+42. Are queues, in-flight commands, and batch sizes bounded to prevent OOM?
+43. Are **throughput, p95/p99 write/read latency, and election latency** measured under load and faults?
+44. Do consensus RPCs enforce node identity authentication, membership authorization, and transport protection?
+45. Are config changes and forced recoveries gated by admin privileges, auditing, and safe runbooks?
+46. Have **network drops/reorders/duplicates, crashes/restarts, delayed messages, and split votes** been tested?
+47. Have **business invariants** been verified rather than only “a leader appeared”?
+48. Have guarantees **outside the scope** of the fault model been explicitly documented?
 
-### Bảng tóm tắt khái niệm
+### Concept Summary Table
 
-| Thuật ngữ | Ý nghĩa ngắn |
+| Term | Brief Meaning |
 | --- | --- |
-| **Consensus** | Quyết định nhất quán về giá trị/chuỗi lệnh trong fault model |
-| **Replicated state machine** | Các bản sao apply cùng lệnh đã commit, cùng thứ tự, deterministic |
-| **Safety** | Không commit những quyết định mâu thuẫn theo invariant |
-| **Liveness** | Cuối cùng tiến triển khi giả thiết kết nối/tài nguyên đủ |
-| **Quorum** | Tập voter đủ điều kiện để quyết định/bầu theo protocol |
-| **Majority** | `⌊N/2⌋+1` trong nhóm equal-weight voters |
-| **Term** | Thế hệ logic của election/leadership trong Raft |
-| **Leader** | Nút đề xuất và điều phối replicated log |
-| **RequestVote** | RPC đề nghị bỏ phiếu với term và metadata log |
-| **AppendEntries** | RPC đồng bộ log/heartbeat và leaderCommit |
-| **Log Matching** | Cùng index và term suy ra cùng prefix theo rules |
-| **Leader Completeness** | Leader term sau giữ mọi entry đã committed trước |
-| **commitIndex** | Index cao nhất node biết committed |
-| **lastApplied** | Index cao nhất state machine đã áp dụng |
-| **Snapshot** | Ảnh trạng thái nhất quán qua một committed log index |
-| **Fencing** | Ngăn holder/leader cũ thực hiện side effect sau thế hệ mới |
-| **Linearizability** | Mỗi operation nguyên tử theo một thứ tự tôn trọng real-time |
-| **Serializable** | Các giao dịch tương đương một lịch tuần tự theo mô hình |
-| **Lamport clock** | Thứ tự logic tương thích happens-before, không chứng minh nhân quả ngược |
-| **Raft** | Consensus replicated log theo leader/term/votes |
-| **Paxos** | Họ consensus theo proposal numbers, acceptors, quorums |
-| **FLP** | Giới hạn guaranteed termination của consensus trong asynchronous crash model |
-| **CAP** | Đánh đổi consistency/availability trong mô hình có partition |
-| **Joint consensus** | Chuyển membership với giao quorum cũ/mới an toàn |
-| **Multi-Raft** | Nhiều consensus groups, thường theo shard |
+| **Consensus** | Reaching a consistent decision on a value or command sequence within a fault model |
+| **Replicated state machine** | Replicas apply the same committed commands in the same order deterministically |
+| **Safety** | Never committing conflicting decisions violating invariants |
+| **Liveness** | Eventually making progress when connectivity and resource assumptions hold |
+| **Quorum** | A set of voters sufficient to decide or elect under the protocol |
+| **Majority** | `⌊N/2⌋+1` among equal-weight voters |
+| **Term** | Logical generation of election/leadership in Raft |
+| **Leader** | Node that proposes and coordinates the replicated log |
+| **RequestVote** | RPC requesting votes with term and log metadata |
+| **AppendEntries** | RPC replicating logs / sending heartbeats and `leaderCommit` |
+| **Log Matching** | Same index and term imply identical prefix under protocol rules |
+| **Leader Completeness** | Leaders in later terms retain all previously committed entries |
+| **commitIndex** | Highest log index a node knows is committed |
+| **lastApplied** | Highest log index applied to the state machine |
+| **Snapshot** | Consistent state image through a committed log index |
+| **Fencing** | Preventing an old holder/leader from causing side effects in a newer generation |
+| **Linearizability** | Each operation appears atomic in an order respecting real-time |
+| **Serializable** | Transactions are equivalent to some serial schedule in the model |
+| **Lamport clock** | Logical order compatible with happens-before, not proving converse causality |
+| **Raft** | Replicated-log consensus organized by leader/term/votes |
+| **Paxos** | Consensus family using proposal numbers, acceptors, and quorums |
+| **FLP** | Bound on guaranteed termination of consensus in the asynchronous crash model |
+| **CAP** | Consistency/availability trade-offs in a partitioned system model |
+| **Joint consensus** | Safe membership transition via intersecting old and new quorums |
+| **Multi-Raft** | Multiple consensus groups, typically one per shard |
 
-## 45. Kết luận
+## 45. Conclusion
 
-**Đồng thuận là cơ chế quyết định một lịch sử chung giữa nhiều nút trong điều kiện mạng và máy có thể lỗi.** Với một replicated state machine, mục tiêu không phải khiến mọi replica luôn có cùng dữ liệu ngay lập tức, mà là đảm bảo **entries đã commit không mâu thuẫn, mỗi replica áp dụng chúng theo cùng thứ tự, và các quyết định đã xác nhận không bị mất khi thay leader theo fault model**. Cơ chế **majority quorum** tạo sự giao nhau giữa các tập ra quyết định, nhưng phải kết hợp với **term, biểu quyết bền, log matching, leader completeness và quy tắc commit** mới mang lại safety.
+**Consensus is the mechanism for deciding a shared history across multiple nodes despite faulty networks and machines.** For a replicated state machine, the goal is not for every replica to hold identical data instantaneously, but to guarantee that **committed entries never conflict, every replica applies them in the same order, and confirmed decisions are not lost across leader changes within the fault model**. A **majority quorum** creates intersection among decision-making sets, yet it must be combined with **terms, durable voting, log matching, leader completeness, and commit rules** to achieve safety.
 
-Trong **Raft**, follower nghi leader đã mất khi quá election timeout; candidate tăng term và xin phiếu; leader được bầu hợp lệ nhân bản log qua `AppendEntries`; **current-term entry được commit theo đúng quorum rules** rồi các replica apply tiền tố đã commit. Khi xảy ra partition, nhóm thiểu số có thể không thể ghi tiếp. Đây là một lựa chọn nhằm giữ tính đúng, không phải yêu cầu mọi request luôn phải thành công. Các giới hạn như **FLP**, các đánh đổi **CAP**, và sự khác nhau giữa **Raft, Paxos, BFT** nhắc chúng ta rằng mọi bảo đảm đều gắn với mô hình mạng và lỗi cụ thể.
+In **Raft**, followers suspect a lost leader upon election timeout; candidates increment terms and request votes; a validly elected leader replicates logs via `AppendEntries`; **current-term entries commit under strict quorum rules** and replicas apply the committed prefix. During partitions, a minority group may lose the ability to write. That is a deliberate choice to preserve correctness, not a demand that every request must always succeed. Limits such as **FLP**, trade-offs like **CAP**, and differences among **Raft, Paxos, and BFT** remind us that every guarantee is tied to a specific network and fault model.
 
-**Có thứ tự log chưa đủ để một ứng dụng trở thành hệ thống đúng.** Đường đọc phải có mức nhất quán được xác định; side effect ngoài hệ cần **fencing/outbox**; retry sau timeout cần **idempotency**; snapshot phải giữ đủ trạng thái; các thao tác qua nhiều shard có thể cần **transaction phân tán**. Đồng thời, durability yêu cầu lưu bền đúng trước ACK, membership thay đổi theo giao thức an toàn, và backup vẫn cần thiết ngay cả khi mọi bản sao đã đồng thuận với một lệnh xóa nhầm.
+**Having an ordered log alone does not make an application correct.** Read paths need defined consistency levels; external side effects need **fencing/outboxes**; retries after timeouts need **idempotency**; snapshots must capture complete state; cross-shard operations may need **distributed transactions**. Likewise, durability requires proper persistence before ACKs, membership must change through safe protocols, and backups remain essential even when every replica agrees on an accidental delete.
 
-Với nền tảng học tập, đồng thuận giúp mọi bản sao thống nhất **ai nhận chỗ học cuối cùng, bài nộp nào đã được chấp nhận và lệnh cập nhật nào có hiệu lực trước**. Thiết kế tốt luôn bắt đầu từ **bất biến nghiệp vụ, phạm vi lỗi, ranh giới commit và mức nhất quán API**, sau đó lựa chọn giao thức và cách vận hành đáp ứng chúng. **Một hệ thống phân tán đáng tin cậy không chỉ biết chọn nút dẫn đầu, mà còn biết khi nào được quyết định, quyết định nào đã bền vững và khi nào bắt buộc phải từ chối để không đưa ra hai sự thật mâu thuẫn.**
+For a learning platform, consensus ensures every replica agrees on **who claimed the last seat, which submission was accepted, and which update took effect first**. Good design always starts from **business invariants, fault scope, commit boundaries, and API consistency levels**, then selects protocols and operational practices that satisfy them. **A reliable distributed system does not merely know how to elect a leader; it knows when a decision is allowed, which decisions are durable, and when it must refuse so as never to emit two conflicting truths.**

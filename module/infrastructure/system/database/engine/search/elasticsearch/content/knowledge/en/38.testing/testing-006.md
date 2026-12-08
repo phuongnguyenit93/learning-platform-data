@@ -1,68 +1,68 @@
-# Kiểm thử aggregation gần đúng và sai số cho phép
+# Testing Approximate Aggregations and Acceptable Error Budgets
 
-Elasticsearch có nhiều aggregation trả về kết quả gần đúng để giữ chi phí CPU, bộ nhớ và network ở mức phù hợp khi dữ liệu lớn hoặc được phân tán trên nhiều shard. Ví dụ, `terms` có thể bỏ sót một số bucket ít phổ biến ở từng shard trước khi coordinator hợp nhất kết quả; `cardinality` ước lượng số giá trị phân biệt; `percentiles` ước lượng các phân vị bằng cấu trúc dữ liệu thống kê; `sampler` chỉ phân tích một mẫu document.
+Elasticsearch provides several aggregations that return approximate results to keep CPU, memory, and network costs manageable on large datasets or across many shards. For example, `terms` can drop less common buckets on individual shards before the coordinator merges results; `cardinality` estimates distinct value counts; `percentiles` approximates quantiles using statistical summaries; and `sampler` analyzes only a sample of documents.
 
-Vì vậy, kiểm thử aggregation không phải lúc nào cũng nên so sánh kết quả với một con số tuyệt đối. Cần xác định nguồn sai số, tạo dữ liệu kiểm thử có phân phối phù hợp, xây dựng giá trị tham chiếu đủ tin cậy và đặt **error budget** theo ý nghĩa nghiệp vụ. Một dashboard chấp nhận cardinality lệch 1% có thể không chấp nhận percentile p99 lệch 100 ms trong hệ thống thanh toán.
+Consequently, testing aggregations should not always compare results against an exact number. You must identify sources of error, create test data with realistic distributions, construct reliable reference values, and define a business-driven **error budget**. A dashboard tolerating a 1% cardinality error might not tolerate a 100 ms p99 latency error in a payment system.
 
-## 1. Phân biệt aggregation chính xác và gần đúng
+## 1. Distinguishing exact and approximate aggregations
 
-Trước khi viết test, cần biết aggregation đang kiểm tra có đảm bảo kết quả chính xác hay chỉ ước lượng:
+Before writing tests, determine whether the aggregation under test guarantees exact results or returns an estimate:
 
-| Aggregation | Cách hoạt động khái quát | Nguồn sai số thường gặp | Cách kiểm tra |
+| Aggregation | High-level mechanism | Common error sources | How to verify |
 |---|---|---|---|
-| `terms` | Mỗi shard gửi các bucket ứng viên; coordinator hợp nhất top bucket | Candidate bị bỏ ở shard, `size`/`shard_size`, phân phối dữ liệu lệch | Đọc `doc_count_error_upper_bound`, so sánh với baseline chính xác |
-| `cardinality` | Dùng HyperLogLog++ để ước lượng số giá trị phân biệt | Độ chính xác của cấu trúc sketch và `precision_threshold` | So sánh với distinct count chính xác, đo absolute/relative error |
-| `percentiles` | Dùng cấu trúc tóm tắt phân phối như t-digest hoặc HDR histogram | Nén dữ liệu, phân phối lệch, đuôi dài và mật độ quanh percentile | So sánh với quantile tham chiếu theo cùng định nghĩa và tolerance |
-| `sampler` | Chỉ lấy một số document tốt nhất theo score trên mỗi shard | Mẫu không đại diện, score bias, shard distribution | Đánh giá xu hướng/kết quả thống kê với error budget, không đòi khớp từng bucket |
-| `composite` | Duyệt bucket theo trang bằng `after_key` | Không phải phép ước lượng top bucket; có thể thiếu nếu không duyệt hết trang | Duyệt đến hết và đối chiếu toàn bộ bucket với baseline |
+| `terms` | Each shard sends candidate buckets; coordinator merges top buckets | Candidates dropped per shard, `size`/`shard_size`, skewed data | Inspect `doc_count_error_upper_bound`, compare with exact baseline |
+| `cardinality` | Uses HyperLogLog++ to estimate distinct value counts | Sketch precision and `precision_threshold` | Compare with exact distinct count, measure absolute/relative error |
+| `percentiles` | Uses distribution summaries like t-digest or HDR histogram | Compression, skewed distributions, long tails, density around quantiles | Compare with reference quantiles under the same definition and tolerance |
+| `sampler` | Takes only top-scoring documents per shard | Non-representative sample, score bias, shard distribution | Evaluate trends/statistics against an error budget rather than exact bucket counts |
+| `composite` | Pages through buckets using `after_key` | Not a top-bucket approximation; incomplete only if pagination stops early | Paginate to the end and reconcile all buckets against baseline |
 
-`track_total_hits` là tùy chọn đếm số hit của search request, độc lập với độ chính xác của aggregation. Bật exact total hits không làm `terms`, `cardinality` hoặc `percentiles` trở thành phép tính chính xác.
+`track_total_hits` controls search hit counting independently of aggregation accuracy. Enabling exact total hits does not make `terms`, `cardinality`, or `percentiles` exact.
 
-## 2. Xác định error budget trước khi kiểm thử
+## 2. Defining an error budget before testing
 
-Một test hữu ích bắt đầu từ yêu cầu nghiệp vụ. Hãy ghi rõ đại lượng tham chiếu, mức sai số cho phép, cách tính sai số và hành vi khi kết quả nằm sát ngưỡng.
+A useful test starts from business requirements. Document the reference quantity, allowable error, error calculation formula, and behavior near thresholds.
 
-Hai cách đo cơ bản:
+Two fundamental measurements:
 
-**Sai số tuyệt đối:**
+**Absolute error:**
 
 \[
 E_{abs} = |estimate - reference|
 \]
 
-**Sai số tương đối:**
+**Relative error:**
 
 \[
 E_{rel} = \frac{|estimate-reference|}{\max(|reference|,\epsilon)}
 \]
 
-Trong đó `epsilon` là giá trị nhỏ dương để tránh chia cho 0. Với số đếm nhỏ hoặc reference gần 0, nên dùng ngưỡng sai số tuyệt đối; với cardinality lớn, sai số tương đối thường dễ diễn giải hơn.
+Where `epsilon` is a small positive value preventing division by zero. For small counts or references near 0, use an absolute error threshold; for high cardinalities, relative error is usually easier to interpret.
 
-Ví dụ error budget minh họa:
+Illustrative error budget examples:
 
-| Chỉ số | Reference | Ngưỡng test ví dụ | Lý do |
+| Metric | Reference | Example test threshold | Rationale |
 |---|---:|---:|---|
-| Top category count | 100.000 document | Sai số tối đa 100 document | Tương đương 0,1% |
-| Cardinality user | 500.000 user | Sai số tương đối tối đa 1% | Dashboard cần xu hướng quy mô lớn |
-| p95 latency | 250 ms | Sai số tuyệt đối tối đa 5 ms | Phục vụ so sánh hiệu năng |
-| p99 latency | 1.500 ms | Sai số tương đối tối đa 3% | Nhạy với đuôi phân phối |
-| Sampled category share | 20% | Sai số tuyệt đối tối đa 2 điểm phần trăm | Phù hợp phân tích xu hướng |
+| Top category count | 100,000 documents | Max error 100 documents | Equivalent to 0.1% |
+| User cardinality | 500,000 users | Max relative error 1% | Dashboard tracks large-scale trends |
+| p95 latency | 250 ms | Max absolute error 5 ms | Used for performance comparison |
+| p99 latency | 1,500 ms | Max relative error 3% | Sensitive to distribution tail |
+| Sampled category share | 20% | Max absolute error 2 percentage points | Suitable for trend analysis |
 
-Các con số trên chỉ là ví dụ. Ngưỡng thật phải xuất phát từ SLA/SLO, tác động nghiệp vụ, kích thước dữ liệu và khả năng chi trả tài nguyên. Không chọn tolerance sau khi đã nhìn kết quả test chỉ để làm test pass.
+These figures are examples only. Real thresholds must come from SLAs/SLOs, business impact, data scale, and resource budgets. Never pick a tolerance after seeing test results just to make a test pass.
 
-## 3. Tạo fixture kiểm thử có khả năng bộc lộ sai số
+## 3. Building test fixtures that expose approximation error
 
-Fixture chỉ có vài document hoặc chỉ có một shard thường không bộc lộ được vấn đề phân phối top bucket. Nên tạo dataset có đặc điểm gần với production:
+A fixture with only a few documents or a single shard rarely exposes distributed top-bucket issues. Build datasets with production-like characteristics:
 
-- Có nhiều primary shard để kiểm tra bước hợp nhất bucket phân tán.
-- Có category phổ biến, category trung bình và long tail gồm nhiều category hiếm.
-- Có phân phối không đều giữa các shard hoặc tenant.
-- Có cardinality thấp, trung bình và rất cao.
-- Có numeric distribution lệch, nhiều giá trị trùng, outlier và đuôi dài.
-- Có document thiếu field hoặc giá trị null nếu dữ liệu thật có trường hợp đó.
-- Dùng seed và dữ liệu xác định để test có thể lặp lại.
+- Multiple primary shards to exercise distributed bucket merging.
+- Popular categories, mid-tier categories, and a long tail of rare categories.
+- Uneven distribution across shards or tenants.
+- Low, medium, and very high cardinality.
+- Skewed numeric distributions, ties, outliers, and long tails.
+- Documents with missing fields or `null` values if real data has them.
+- Deterministic seeds and data so tests are repeatable.
 
-Ví dụ tạo index test:
+Example test index setup:
 
 ```http
 PUT aggregation-test
@@ -84,21 +84,21 @@ PUT aggregation-test
 }
 ```
 
-Tạo dữ liệu với ID ổn định và phân phối đã biết. Ví dụ 100.000 document có 5 category lớn và hàng nghìn category hiếm; `user_id` có 40.000 giá trị phân biệt; `latency_ms` có phần lớn giá trị thấp nhưng một đuôi dài chứa các outlier. Có thể dùng bulk fixture generator với seed cố định để tạo cùng dataset ở mỗi lần chạy.
+Generate data with stable IDs and known distributions. For example: 100,000 documents with 5 major categories and thousands of rare categories; `user_id` with 40,000 distinct values; `latency_ms` mostly low with a long tail of outliers. Use a bulk fixture generator with a fixed seed to reproduce the exact same dataset on every run.
 
-Sau khi nạp fixture, yêu cầu refresh trước khi chạy test:
+After loading fixtures, refresh before running tests:
 
 ```http
 POST aggregation-test/_refresh
 ```
 
-Hoặc dùng `refresh=wait_for` trong thao tác ghi cuối cùng. Không để test chạy trước khi document đã searchable, nếu không kết quả sai do refresh timing sẽ bị nhầm với sai số aggregation.
+Or pass `refresh=wait_for` on the final write operation. Do not run tests before documents are searchable, or refresh-timing discrepancies will be mistaken for aggregation error.
 
-## 4. Kiểm thử `terms` aggregation trên nhiều shard
+## 4. Testing `terms` aggregations across multiple shards
 
-`terms` thường dùng để lấy top category, status hoặc brand. Trong cluster nhiều shard, mỗi shard chỉ gửi một số bucket ứng viên đến coordinator. Nếu một category có lượng document đáng kể nhưng phân bố không đồng đều, bucket đó có thể không lọt vào danh sách ứng viên của một số shard; số đếm hợp nhất vì vậy có thể thấp hơn thực tế.
+`terms` is commonly used for top categories, statuses, or brands. In a multi-shard cluster, each shard sends only a limited list of candidate buckets to the coordinator. If a category has substantial overall volume but uneven shard distribution, it might miss the candidate cutoff on some shards, causing the merged count to be lower than actual.
 
-Ví dụ request:
+Example request:
 
 ```http
 POST aggregation-test/_search
@@ -117,17 +117,17 @@ POST aggregation-test/_search
 }
 ```
 
-Các trường quan trọng trong response:
+Key response fields:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| `buckets[].key` | Giá trị category của bucket |
-| `buckets[].doc_count` | Số document được đếm cho bucket đã trả về |
-| `doc_count_error_upper_bound` | Cận trên sai số đếm bucket trong những chế độ ordering mà Elasticsearch có thể tính được |
-| `sum_other_doc_count` | Tổng số document thuộc các bucket không được trả về trong danh sách bucket hiện tại |
-| `buckets[].doc_count_error_upper_bound` | Cận sai số riêng từng bucket khi bật `show_term_doc_count_error` và chế độ hỗ trợ |
+| `buckets[].key` | Bucket category value |
+| `buckets[].doc_count` | Document count recorded for the returned bucket |
+| `doc_count_error_upper_bound` | Upper bound on bucket count error in ordering modes where Elasticsearch can compute it |
+| `sum_other_doc_count` | Total documents belonging to buckets omitted from the returned list |
+| `buckets[].doc_count_error_upper_bound` | Per-bucket error bound when `show_term_doc_count_error` is enabled and supported by the sort mode |
 
-Ví dụ response rút gọn:
+Abbreviated example response:
 
 ```json
 {
@@ -152,29 +152,29 @@ Ví dụ response rút gọn:
 }
 ```
 
-Các giá trị chỉ minh họa cách đọc response. `sum_other_doc_count` không phải sai số của từng bucket; nó cho biết số document thuộc các bucket bị bỏ khỏi danh sách trả về. `doc_count_error_upper_bound` là cận trên, không phải số document chắc chắn bị đếm thiếu. Với một số cách sắp xếp bucket, Elasticsearch không thể tính cận này và có thể trả `-1`; khi đó cần đối chiếu với baseline chính xác.
+Values only illustrate how to read the response. `sum_other_doc_count` is not a per-bucket error; it counts documents in buckets excluded from the returned list. `doc_count_error_upper_bound` is an upper bound, not the guaranteed number of missed documents. Under some bucket orderings, Elasticsearch cannot compute this bound and may return `-1`; in such cases, compare directly against an exact baseline.
 
-### Tác động của `size` và `shard_size`
+### Effect of `size` and `shard_size`
 
-- `size` quyết định số bucket cuối cùng coordinator trả về.
-- `shard_size` quyết định số bucket ứng viên mỗi shard gửi lên coordinator.
-- Tăng `shard_size` thường cải thiện độ chính xác của top bucket nhưng tăng memory, network và công việc hợp nhất.
-- `min_doc_count` lọc bucket theo tổng số document sau khi hợp nhất.
-- `shard_min_doc_count` có thể loại bucket ngay tại shard; đặt quá cao có thể làm mất bucket đáng lẽ xuất hiện ở kết quả cuối.
+- `size` determines the final number of buckets returned by the coordinator.
+- `shard_size` determines how many candidate buckets each shard sends to the coordinator.
+- Increasing `shard_size` generally improves top-bucket accuracy at the cost of memory, network, and merge work.
+- `min_doc_count` filters buckets by total document count after merging.
+- `shard_min_doc_count` filters buckets on each shard; setting it too high can drop buckets that should appear in the final result.
 
-Test nên so sánh nhiều cấu hình `shard_size`, ví dụ mặc định, 2 lần và 5 lần `size`, rồi ghi nhận sai số cùng chi phí. Không mặc định tăng `shard_size` vô hạn là tốt; hãy tìm điểm đạt error budget với chi phí phù hợp.
+Tests should compare multiple `shard_size` settings—such as default, 2x, and 5x `size`—recording both error and cost. Do not assume raising `shard_size` arbitrarily is always good; find the point that satisfies the error budget at reasonable cost.
 
-### Ordering ảnh hưởng error bound
+### Ordering affects error bounds
 
-`terms` theo `_count` giảm dần là trường hợp phổ biến và Elasticsearch có thể cung cấp cận sai số. Sắp xếp theo `_key` tăng dần có semantics khác; một số cách sắp xếp theo `_count` tăng dần hoặc sub-aggregation có thể không cung cấp cận sai số hữu ích hoặc không đảm bảo top bucket toàn cục theo cách người dùng mong đợi.
+`terms` ordered by `_count` descending is the standard case where Elasticsearch provides error bounds. Ordering by `_key` ascending has different semantics; some `_count` ascending or sub-aggregation orderings may not provide useful error bounds or guarantee global top buckets in the way users expect.
 
-Nếu yêu cầu là liệt kê mọi category theo key và đếm chính xác, dùng `composite` aggregation để duyệt hết bucket thay vì ép `terms` thành một phép liệt kê đầy đủ.
+If the goal is to list every category by key with exact counts, use a `composite` aggregation to paginate through all buckets instead of forcing `terms` into a full enumeration.
 
-## 5. Tạo baseline chính xác cho `terms`
+## 5. Creating an exact baseline for `terms`
 
-Không nên lấy kết quả của chính aggregation gần đúng làm ground truth. Có thể tạo baseline từ nguồn dữ liệu chuẩn hoặc dùng `composite` aggregation để duyệt tất cả key trong Elasticsearch.
+Do not use the output of an approximate aggregation itself as ground truth. Build the baseline from the canonical source data or use a `composite` aggregation to iterate through every key in Elasticsearch.
 
-Ví dụ composite aggregation:
+Example `composite` aggregation:
 
 ```http
 POST aggregation-test/_search
@@ -197,28 +197,28 @@ POST aggregation-test/_search
 }
 ```
 
-Response trả `buckets` và có thể trả `after_key`. Tiếp tục request với `after` bằng `after_key` cho đến khi không còn bucket. Khi đã duyệt hết, có thể tạo map `category -> doc_count` để đối chiếu với kết quả `terms`.
+The response returns `buckets` and potentially an `after_key`. Repeat requests passing `after` set to `after_key` until no buckets remain. Once exhausted, build a `category -> doc_count` map to compare against the `terms` result.
 
-Composite aggregation không phải cách rẻ nhất cho dashboard top category vì phải duyệt nhiều trang. Nó phù hợp làm baseline kiểm thử hoặc tác vụ cần liệt kê đầy đủ. Một lựa chọn khác là tính `GROUP BY category` trên database nguồn với cùng điều kiện filter và cùng snapshot.
+`composite` is not the cheapest option for a top-category dashboard because it requires paginating across requests. It fits test baselines or tasks requiring complete enumeration. Another option is computing `GROUP BY category` on the source database with the same filter criteria and snapshot.
 
-### Assertions cho terms
+### Assertions for `terms`
 
-Một test tốt có thể kiểm tra:
+A good test can check:
 
-1. Các bucket phổ biến nhất có đúng key và thứ tự theo yêu cầu.
-2. Sai số từng bucket không vượt error budget.
-3. `doc_count_error_upper_bound` không vượt ngưỡng khi response cung cấp cận có ý nghĩa.
-4. Nếu error bound là `-1`, so sánh trực tiếp với baseline.
-5. `sum_other_doc_count` phù hợp với số document thuộc các bucket bị loại theo `size`.
-6. Kết quả không bị timeout hoặc shard failure.
+1. Top buckets match expected keys and required ordering.
+2. Per-bucket errors stay within the error budget.
+3. `doc_count_error_upper_bound` stays within threshold when the response provides a meaningful bound.
+4. When the error bound is `-1`, compare directly against the baseline.
+5. `sum_other_doc_count` aligns with the number of documents in buckets truncated by `size`.
+6. The request has no timeouts or shard failures.
 
-Không assert `sum_other_doc_count == 0` nếu `size` được thiết kế để chỉ lấy top N bucket. Cũng không assert mọi `doc_count` phải bằng baseline nếu test đang kiểm tra một aggregation gần đúng trên dataset phân tán.
+Do not assert `sum_other_doc_count == 0` when `size` is intentionally capping to top N buckets. Likewise, do not assert every `doc_count` equals the exact baseline when testing an approximate aggregation on a distributed dataset.
 
-## 6. Kiểm thử `cardinality` và HyperLogLog++
+## 6. Testing `cardinality` and HyperLogLog++
 
-`cardinality` ước lượng số giá trị phân biệt của một field. Nó phù hợp với dashboard cần biết quy mô unique user, session, product hoặc IP ở tập dữ liệu lớn.
+`cardinality` estimates the distinct count of values in a field. It suits dashboards tracking unique users, sessions, products, or IPs over large datasets.
 
-Ví dụ:
+Example:
 
 ```http
 POST aggregation-test/_search
@@ -235,11 +235,11 @@ POST aggregation-test/_search
 }
 ```
 
-Elasticsearch dùng HyperLogLog++ để ước lượng. `precision_threshold` điều chỉnh trade-off giữa độ chính xác và bộ nhớ. Giá trị mặc định thường là 3.000; ngưỡng tối đa được hỗ trợ là 40.000. Giá trị lớn hơn giới hạn được giới hạn theo mức tối đa. Với cardinality nhỏ hơn threshold, kết quả thường rất gần chính xác, nhưng không nên diễn giải threshold như một cam kết rằng mọi giá trị dưới ngưỡng luôn chính xác tuyệt đối.
+Elasticsearch uses HyperLogLog++ for estimation. `precision_threshold` trades off accuracy against memory. The default is typically 3,000, and the maximum supported threshold is 40,000; higher values are clamped to the maximum. When cardinality is below the threshold, estimates are usually very close to exact, though the threshold should not be interpreted as a guarantee of exactness for all values underneath it.
 
-### Kiểm tra nhiều mức precision
+### Testing across multiple precision levels
 
-Chạy cùng một fixture với nhiều cấu hình:
+Run the same fixture under multiple configurations:
 
 ```http
 POST aggregation-test/_search
@@ -256,11 +256,11 @@ POST aggregation-test/_search
 }
 ```
 
-Sau đó lặp lại với `precision_threshold` là 1.000, 3.000, 10.000 và 40.000. Ghi lại estimate, absolute error, relative error và latency. Kỳ vọng chung là precision cao hơn cải thiện độ chính xác, nhưng memory và CPU có thể tăng; không yêu cầu kết quả phải tăng/giảm đơn điệu ở từng fixture vì thuật toán ước lượng không đảm bảo điều đó.
+Then repeat with `precision_threshold` values of 1,000, 3,000, 10,000, and 40,000. Record the estimate, absolute error, relative error, and latency. Higher precision generally improves accuracy at higher memory and CPU cost; do not assert monotonic error reduction on every individual fixture because estimation algorithms do not guarantee monotonicity per sample.
 
-### Ground truth cho cardinality
+### Ground truth for `cardinality`
 
-Có thể lấy distinct count chính xác từ database nguồn hoặc dùng composite aggregation để duyệt hết các giá trị phân biệt:
+Obtain the exact distinct count from the source database or use a `composite` aggregation to paginate through all distinct values:
 
 ```http
 POST aggregation-test/_search
@@ -279,23 +279,23 @@ POST aggregation-test/_search
 }
 ```
 
-Đếm số bucket qua tất cả trang `after_key` để có số unique chính xác trên tập document được truy vấn. Phải xử lý missing/null nhất quán: cardinality mặc định bỏ qua document thiếu field; nếu baseline tính cả null hoặc giá trị sentinel, kết quả sẽ không thể so sánh trực tiếp.
+Count buckets across all `after_key` pages to get the exact unique count over the queried documents. Handle missing/`null` values consistently: `cardinality` ignores documents lacking the field by default; if the baseline counts `null` or sentinel values, results will not be directly comparable.
 
-### Đặt tolerance
+### Setting tolerances
 
-Ví dụ nếu ground truth là 250.000 user và error budget 1%:
+For example, if ground truth is 250,000 users and the error budget is 1%:
 
 \[
 E_{rel} \leq 0.01
 \]
 
-Nếu cardinality chỉ là 8 user, relative error có thể biến động mạnh; nên đặt thêm absolute error, chẳng hạn tối đa 1 user. Test nên có cả cardinality nhỏ hơn precision threshold và cardinality lớn hơn threshold để xác nhận hai miền hành vi.
+If cardinality is only 8 users, relative error can swing widely; add an absolute error bound, such as at most 1 user. Tests should include cardinalities both below and above `precision_threshold` to verify both behavioral regimes.
 
-## 7. Kiểm thử `percentiles`
+## 7. Testing `percentiles`
 
-Percentile aggregation ước lượng các phân vị của field số. Nó thường được dùng cho latency p50/p95/p99, thời gian xử lý, kích thước request hoặc giá trị giao dịch.
+The `percentiles` aggregation estimates quantiles of a numeric field. It is commonly used for p50/p95/p99 latency, processing time, request size, or transaction values.
 
-Ví dụ dùng t-digest:
+Example using t-digest:
 
 ```http
 POST aggregation-test/_search
@@ -315,9 +315,9 @@ POST aggregation-test/_search
 }
 ```
 
-T-digest nén phân phối thành cấu trúc nhỏ để tính percentile gần đúng. `compression` ảnh hưởng trade-off giữa độ chính xác và bộ nhớ/CPU; tăng compression thường cải thiện độ chính xác nhưng tăng chi phí. Percentile ở phần đuôi như p99.9 thường nhạy với số lượng mẫu và phân phối hơn p50.
+T-digest compresses the distribution into a compact sketch for approximate percentiles. `compression` controls the accuracy-vs.-memory/CPU trade-off; higher compression generally improves accuracy at greater cost. Tail percentiles like p99.9 are more sensitive to sample size and distribution shape than p50.
 
-Elasticsearch cũng hỗ trợ HDR histogram trong các phiên bản có API tương ứng:
+Elasticsearch also supports HDR histograms in versions offering that API:
 
 ```http
 POST aggregation-test/_search
@@ -337,40 +337,40 @@ POST aggregation-test/_search
 }
 ```
 
-HDR phù hợp khi cần kiểm soát độ chính xác theo số chữ số có nghĩa và biết trước miền giá trị hợp lý. Việc chọn t-digest hay HDR phải dựa trên phân phối, range, yêu cầu percentile và phiên bản Elasticsearch.
+HDR fits cases needing precision control by significant digits with a known bounded value range. Choosing t-digest vs. HDR depends on distribution shape, range, required percentiles, and Elasticsearch version.
 
-### Xây dựng percentile reference
+### Building percentile references
 
-Từ fixture nhỏ có thể lấy toàn bộ `latency_ms`, sắp xếp trong test runner rồi tính percentile theo một định nghĩa đã chọn. Ví dụ nearest-rank:
+From a small fixture, you can fetch all `latency_ms` values, sort them in the test runner, and compute percentiles under a chosen definition—for example, nearest-rank:
 
 \[
 rank = \lceil p \times N \rceil
 \]
 
-với `p` nằm trong `[0,1]` và `N` là số giá trị. Tuy nhiên, các thư viện thống kê có thể dùng cách nội suy khác nhau. Phải chọn một định nghĩa percentile tham chiếu và dùng nhất quán; nếu định nghĩa khác Elasticsearch, chênh lệch do phương pháp tính có thể bị hiểu nhầm là lỗi thuật toán.
+where `p` is in `[0,1]` and `N` is the value count. However, statistical libraries may use different interpolation methods. Choose a single reference percentile definition and apply it consistently; otherwise, interpolation differences may be mistaken for algorithm bugs.
 
-Với dữ liệu lớn, có thể tính reference bằng một hệ thống thống kê độc lập hoặc dùng fixture được thiết kế sao cho quantile đã biết. Không dùng chính percentile aggregation đang test làm expected value.
+For large datasets, compute references with an independent statistics engine or craft fixtures with analytically known quantiles. Never use the `percentiles` aggregation under test as its own expected value.
 
-### Đặt tolerance cho percentile
+### Setting tolerances for percentiles
 
-Với latency p99 có reference 1.000 ms, có thể đặt sai số tuyệt đối tối đa 20 ms hoặc sai số tương đối 2%, tùy SLO. Với p50 20 ms, tolerance tương đối có thể quá nhạy; dùng sai số tuyệt đối 1 ms có thể hợp lý hơn.
+For p99 latency with a 1,000 ms reference, you might allow an absolute error up to 20 ms or relative error of 2%, depending on SLOs. For a 20 ms p50, a relative tolerance might be overly strict; a 1 ms absolute error can be more practical.
 
-Kiểm thử nhiều phân phối:
+Test across multiple distributions:
 
-- Uniform: kiểm tra hành vi cơ bản.
-- Normal-like: tập trung quanh một vùng giá trị.
-- Skewed/log-normal: nhiều giá trị nhỏ và ít giá trị rất lớn.
-- Heavy-tail: có outlier và đuôi dài.
-- Repeated values: nhiều document có cùng latency.
-- Sparse/missing: có document thiếu field hoặc giá trị null.
+- Uniform: verifies baseline behavior.
+- Normal-like: concentrated around a central region.
+- Skewed/log-normal: many small values and few very large values.
+- Heavy-tail: includes outliers and a long tail.
+- Repeated values: many documents sharing identical latency.
+- Sparse/missing: documents missing the field or holding `null`.
 
-Không chỉ kiểm tra p50; cần kiểm tra các percentile quan trọng của nghiệp vụ và xác nhận kết quả không giảm bất thường khi dữ liệu có outlier.
+Do not test only p50; test business-critical percentiles and confirm estimates do not degrade anomalously in the presence of outliers.
 
-## 8. Kiểm thử `sampler` và `diversified_sampler`
+## 8. Testing `sampler` and `diversified_sampler`
 
-`sampler` giới hạn số document được đưa vào các sub-aggregation, thường dựa trên score và lấy mẫu theo từng shard. Nó giúp phân tích nhanh một tập đại diện khi dữ liệu rất lớn, nhưng kết quả không phải thống kê chính xác trên toàn bộ index.
+`sampler` limits the number of documents passed to sub-aggregations, typically taking top-scoring documents per shard. It speeds up representative analysis on huge datasets, but outputs are not exact statistics over the entire index.
 
-Ví dụ:
+Example:
 
 ```http
 POST aggregation-test/_search
@@ -399,9 +399,9 @@ POST aggregation-test/_search
 }
 ```
 
-Vì sampler chọn document theo score, sample có thể thiên về document khớp mạnh hơn. Nếu query là `match_all`, score có thể không tạo sự phân biệt hữu ích. Phải xác định sampler đang đại diện cho tập nào và có phù hợp câu hỏi phân tích hay không.
+Because `sampler` selects documents by score, samples can skew toward higher-scoring documents. With a `match_all` query, scores may not offer meaningful differentiation. Clarify what subset `sampler` represents and whether it fits the analytical question.
 
-`diversified_sampler` giới hạn số document được lấy cho mỗi giá trị của một field, giúp tránh một user/host/session xuất hiện quá nhiều trong mẫu:
+`diversified_sampler` caps the number of documents sampled per value of a field, preventing a single user, host, or session from dominating the sample:
 
 ```http
 POST aggregation-test/_search
@@ -427,23 +427,23 @@ POST aggregation-test/_search
 }
 ```
 
-Field dùng để diversify cần có kiểu và doc values phù hợp; thường chọn keyword hoặc numeric field. Do giới hạn theo từng shard và cấu trúc dữ liệu, số lượng sample toàn cục không nhất thiết bằng `shard_size`.
+The diversification field requires a suitable type and doc values, usually a `keyword` or numeric field. Due to per-shard limits and data distribution, the global sample count does not necessarily equal `shard_size`.
 
-### Cách test sampler
+### How to test samplers
 
-- So sánh xu hướng tổng thể với aggregation trên toàn bộ tập dữ liệu.
-- Đo sai số tỷ lệ hoặc thứ hạng của nhóm chính thay vì đòi hỏi count chính xác.
-- Kiểm tra ảnh hưởng của shard distribution và score bias.
-- Thử nhiều `shard_size` để xác định điểm cân bằng.
-- Với diversified sampler, xác nhận một giá trị field không vượt `max_docs_per_value` theo semantics của từng shard.
+- Compare overall trends against aggregations run over the full dataset.
+- Measure proportional errors or rankings of major groups rather than demanding exact counts.
+- Test the impact of shard distribution and score bias.
+- Test multiple `shard_size` values to find the right balance.
+- For `diversified_sampler`, verify that a field value never exceeds `max_docs_per_value` under per-shard semantics.
 
-Nếu nghiệp vụ yêu cầu count chính xác cho mọi user/category, không dùng sampler làm nguồn kết quả chính.
+If the business requires exact counts across every user or category, do not use `sampler` as the primary data source.
 
-## 9. Kiểm thử bằng Java API Client
+## 9. Testing via the Java API Client
 
-Java API Client trả aggregation dưới dạng union type `Aggregate`. Khi đọc kết quả, cần truy cập đúng biến thể tương ứng với aggregation đã khai báo.
+The Java API Client returns aggregations as the union type `Aggregate`. When reading results, access the variant matching the declared aggregation.
 
-Ví dụ đọc cardinality:
+Example reading `cardinality`:
 
 ```java
 SearchResponse<Void> response = client.search(s -> s
@@ -464,7 +464,7 @@ double estimate = response.aggregations()
     .value();
 ```
 
-Ví dụ helper kiểm tra relative error:
+Example helper checking relative error:
 
 ```java
 static double relativeError(double estimate, double reference) {
@@ -476,96 +476,96 @@ assertThat(relativeError(estimate, exactUserCount))
     .isLessThanOrEqualTo(0.01);
 ```
 
-`exactUserCount` phải đến từ fixture hoặc baseline độc lập. Với expected bằng 0 hoặc số đếm rất nhỏ, nên dùng thêm assertion sai số tuyệt đối thay vì chỉ relative error.
+`exactUserCount` must come from the fixture or an independent baseline. When the expected count is 0 or very small, add an absolute error assertion rather than relying on relative error alone.
 
-Ví dụ kiểm tra search response không bị thiếu shard:
+Example verifying the search response has no missing shards:
 
 ```java
 assertThat(response.timedOut()).isFalse();
 assertThat(response.shards().failed()).isZero();
 ```
 
-Không để test pass khi response bị timeout hoặc có shard failure, trừ khi mục tiêu test chính là kiểm tra hành vi partial result.
+Never allow a test to pass when a response timed out or suffered shard failures, unless testing partial-result handling is the explicit goal.
 
-## 10. Tổ chức test suite
+## 10. Organizing the test suite
 
-Nên tách test theo mục tiêu để lỗi dễ định vị:
+Separate tests by purpose so failures are easy to localize:
 
-| Loại test | Dữ liệu/cấu hình | Điều cần xác nhận |
+| Test type | Data/configuration | What to verify |
 |---|---|---|
-| Unit test tính error budget | Không cần Elasticsearch | Công thức absolute/relative error và boundary đúng |
-| Integration test terms | Nhiều shard, phân phối category lệch | Bucket, count error bound và shard_size |
-| Integration test cardinality | Unique count nhỏ/lớn và nhiều precision threshold | Relative/absolute error trong budget |
-| Integration test percentiles | Uniform, skewed, heavy-tail và outlier | Sai số p50/p95/p99 theo tolerance |
-| Integration test sampler | Score và shard distribution khác nhau | Kết quả mẫu có bias được hiểu và chấp nhận |
-| Regression test | Fixture cố định và query đã version hóa | Thay đổi mapping/cluster/client không làm sai số vượt budget |
-| Performance test | Dataset gần production, tải đồng thời | Latency, memory, CPU và error budget cùng đạt |
+| Error-budget unit test | No Elasticsearch needed | Absolute/relative error formulas and boundaries are accurate |
+| `terms` integration test | Multi-shard, skewed category distribution | Buckets, count error bounds, and `shard_size` |
+| `cardinality` integration test | Small/large unique counts and multiple precision thresholds | Relative/absolute errors stay within budget |
+| `percentiles` integration test | Uniform, skewed, heavy-tail, and outlier distributions | p50/p95/p99 errors within tolerance |
+| `sampler` integration test | Varying scores and shard distributions | Sample bias is understood and acceptable |
+| Regression test | Fixed fixtures and versioned queries | Mapping/cluster/client changes do not push errors past budget |
+| Performance test | Production-like dataset, concurrent load | Latency, memory, CPU, and error budget all met |
 
-Integration test nên chạy trên Elasticsearch thật với phiên bản tương ứng production. Mock response chỉ phù hợp kiểm tra code đọc response; nó không kiểm tra thuật toán phân tán, shard candidate selection hoặc sai số sketch thực tế.
+Integration tests should run against real Elasticsearch at the production-aligned version. Mock responses only test response-parsing code; they do not test distributed algorithms, shard candidate selection, or real sketch error.
 
-## 11. Quy trình kiểm thử aggregation gần đúng
+## 11. Workflow for testing approximate aggregations
 
-Một quy trình có thể áp dụng cho mỗi aggregation:
+A workflow you can apply to any aggregation:
 
-1. **Xác định mục tiêu:** aggregation phục vụ dashboard, alert hay quyết định nghiệp vụ nào?
-2. **Phân loại thuật toán:** exact, distributed top buckets, sketch, percentile digest hay sample.
-3. **Đặt error budget:** chọn absolute/relative tolerance và ngưỡng theo nghiệp vụ.
-4. **Tạo fixture:** dữ liệu xác định, đa shard, skew, long tail và missing values.
-5. **Tạo reference:** SQL distinct/group-by, composite pagination hoặc tính thống kê offline.
-6. **Chạy aggregation:** ghi lại request, Elasticsearch version, settings và tham số accuracy.
-7. **Đọc metadata:** error bound, `sum_other_doc_count`, timed out, shard failures và bucket count.
-8. **Tính sai số:** so sánh estimate với reference theo cùng filter và cùng định nghĩa.
-9. **Điều chỉnh:** thử `shard_size`, `precision_threshold`, `compression`, HDR precision hoặc sampler `shard_size`.
-10. **Đo chi phí:** latency, CPU, heap, response size và tác động lên workload khác.
-11. **Chốt cấu hình:** chọn tham số đạt error budget với chi phí hợp lý.
-12. **Đưa vào regression:** lưu fixture, query và tolerance để phát hiện thay đổi ở các lần nâng cấp.
+1. **Define the goal:** does the aggregation serve a dashboard, alert, or business decision?
+2. **Classify the algorithm:** exact, distributed top buckets, sketch, percentile digest, or sample.
+3. **Set an error budget:** choose absolute/relative tolerances and thresholds per business requirements.
+4. **Create fixtures:** deterministic data, multi-shard, skew, long tail, and missing values.
+5. **Compute references:** SQL distinct/group-by, `composite` pagination, or offline statistics.
+6. **Run the aggregation:** record the request, Elasticsearch version, settings, and accuracy parameters.
+7. **Inspect metadata:** error bounds, `sum_other_doc_count`, timed out, shard failures, and bucket counts.
+8. **Measure error:** compare estimate against reference under identical filters and definitions.
+9. **Tune:** experiment with `shard_size`, `precision_threshold`, `compression`, HDR precision, or sampler `shard_size`.
+10. **Measure cost:** latency, CPU, heap, response size, and impact on concurrent workloads.
+11. **Finalize configuration:** select parameters meeting the error budget at acceptable cost.
+12. **Add to regression:** archive fixtures, queries, and tolerances to catch shifts during upgrades.
 
-## 12. Những yếu tố dễ làm test sai
+## 12. Common factors that break tests
 
-| Vấn đề | Hệ quả | Cách phòng tránh |
+| Issue | Consequence | Prevention |
 |---|---|---|
-| Chỉ test trên một shard | Không phát hiện sai số do hợp nhất top bucket | Dùng index nhiều primary shard |
-| Dataset quá đều | Không bộc lộ long tail và shard skew | Tạo phân phối lệch, category hiếm và tenant lớn |
-| Dùng kết quả gần đúng làm expected | Test chỉ xác nhận lại chính thuật toán đang test | Tạo baseline độc lập |
-| Không refresh sau bulk indexing | Aggregation thấy thiếu document do visibility timing | Dùng refresh hoặc `refresh=wait_for` |
-| So sánh percentile khác định nghĩa | Chênh lệch do interpolation bị hiểu là lỗi | Chốt quantile convention |
-| Chỉ kiểm tra average | Che giấu sai số ở p99/p99.9 | Kiểm tra các percentile theo SLO |
-| Bỏ qua `doc_count_error_upper_bound` | Không nhận ra top bucket có thể thiếu count | Đọc error metadata và so sánh baseline |
-| Nhầm `sum_other_doc_count` là count error | Đánh giá sai chất lượng bucket | Hiểu đây là document thuộc bucket không được trả về |
-| Bỏ qua shard failure/timeout | Test pass với kết quả không đầy đủ | Assert `timed_out=false` và failed shards bằng 0 |
-| Tăng precision không đo chi phí | Accuracy tốt hơn nhưng memory/latency tăng quá mức | Benchmark nhiều mức cấu hình |
-| Dùng sampler cho số liệu cần chính xác | Dashboard hoặc alert đưa ra kết luận sai | Dùng exact aggregation hoặc baseline đầy đủ |
+| Testing only on one shard | Misses distributed top-bucket merge errors | Use multi-primary-shard indices |
+| Overly uniform datasets | Fails to expose long tails and shard skew | Include skewed distributions, rare categories, and large tenants |
+| Using approximate output as expected value | Test merely validates the algorithm against itself | Build an independent baseline |
+| Not refreshing after bulk indexing | Aggregation sees incomplete docs due to visibility timing | Call refresh or use `refresh=wait_for` |
+| Comparing percentiles with mismatched definitions | Interpolation differences mistaken for bugs | Standardize quantile conventions |
+| Checking only averages | Masks errors in p99/p99.9 | Test percentiles aligned with SLOs |
+| Ignoring `doc_count_error_upper_bound` | Misses that top buckets may undercount | Read error metadata and compare against baseline |
+| Mistaking `sum_other_doc_count` for count error | Misjudges bucket quality | Understand it counts excluded buckets' documents |
+| Ignoring shard failures/timeouts | Tests pass on incomplete results | Assert `timed_out=false` and zero failed shards |
+| Raising precision without measuring cost | Better accuracy at excessive memory/latency cost | Benchmark multiple configuration tiers |
+| Using `sampler` for metrics needing exactness | Dashboards or alerts draw wrong conclusions | Use exact aggregations or full baselines |
 
-## 13. Ổn định test trong CI
+## 13. Stabilizing tests in CI
 
-Aggregation gần đúng có thể thay đổi nhẹ theo phiên bản Elasticsearch, shard layout, số lượng document và cách phân phối dữ liệu. Để test có ý nghĩa:
+Approximate aggregations can shift slightly across Elasticsearch versions, shard layouts, document counts, and data distributions. For meaningful tests:
 
-- Pin Elasticsearch version trong integration test và ghi version vào report.
-- Dùng fixture deterministic, ID cố định và seed cố định.
-- Tạo lại index sạch trước mỗi suite hoặc dùng namespace index riêng.
-- Cố định mapping, shard count và analyzer.
-- Chờ refresh trước khi chạy aggregation.
-- Không chạy test song song trên cùng index nếu test thay đổi dữ liệu.
-- Dùng tolerance rõ ràng thay vì so sánh floating-point tuyệt đối.
-- Tách correctness threshold khỏi performance threshold.
-- Khi nâng cấp Elasticsearch, chạy lại baseline và review thay đổi sai số trước khi cập nhật tolerance.
+- Pin the Elasticsearch version in integration tests and log it in reports.
+- Use deterministic fixtures, fixed IDs, and fixed seeds.
+- Recreate clean indices before each suite or use isolated index namespaces.
+- Fix mappings, shard counts, and analyzers.
+- Wait for refresh before running aggregations.
+- Do not run tests in parallel on the same index if tests mutate data.
+- Use explicit tolerances instead of exact floating-point equality.
+- Separate correctness thresholds from performance thresholds.
+- When upgrading Elasticsearch, re-run baselines and review error changes before updating tolerances.
 
-Không nới error budget tự động chỉ để làm CI xanh. Nếu sai số tăng, cần xác định nguyên nhân là dữ liệu, mapping, shard distribution, thuật toán, cấu hình hay thay đổi phiên bản.
+Never loosen an error budget automatically just to make CI green. If error increases, determine whether the cause is data, mapping, shard distribution, algorithm, configuration, or a version change.
 
-## 14. Checklist production và regression
+## 14. Production and regression checklist
 
-- [ ] Đã xác định aggregation là exact hay approximate.
-- [ ] Đã ghi rõ mục tiêu nghiệp vụ và error budget.
-- [ ] Fixture có nhiều shard, phân phối lệch, long tail và outlier phù hợp.
-- [ ] Ground truth được tạo độc lập với aggregation đang test.
-- [ ] Terms test kiểm tra bucket, error bound và `sum_other_doc_count`.
-- [ ] Cardinality test bao phủ nhiều precision threshold và quy mô unique count.
-- [ ] Percentile test bao phủ p50/p95/p99 và phân phối lệch/heavy-tail.
-- [ ] Sampler test đánh giá bias và tính đại diện của mẫu.
-- [ ] Test kiểm tra timeout và shard failures.
-- [ ] Có đo latency, CPU, heap và response size khi thay tham số.
-- [ ] CI pin Elasticsearch version và fixture deterministic.
-- [ ] Regression test được chạy lại khi thay mapping, query hoặc nâng cấp cluster.
-- [ ] Error budget chỉ thay đổi khi có quyết định nghiệp vụ/kỹ thuật được review.
+- [ ] Identified whether the aggregation is exact or approximate.
+- [ ] Documented business goals and error budgets.
+- [ ] Fixtures include multiple shards, skewed distributions, long tails, and appropriate outliers.
+- [ ] Ground truth is generated independently of the aggregation under test.
+- [ ] `terms` tests inspect buckets, error bounds, and `sum_other_doc_count`.
+- [ ] `cardinality` tests cover multiple precision thresholds and unique-count scales.
+- [ ] `percentiles` tests cover p50/p95/p99 and skewed/heavy-tail distributions.
+- [ ] `sampler` tests evaluate sample bias and representativeness.
+- [ ] Tests assert against timeouts and shard failures.
+- [ ] Latency, CPU, heap, and response size are measured when tuning parameters.
+- [ ] CI pins the Elasticsearch version and uses deterministic fixtures.
+- [ ] Regression tests re-run on mapping changes, query changes, or cluster upgrades.
+- [ ] Error budgets change only via reviewed business/engineering decisions.
 
-Kiểm thử aggregation gần đúng cần đo cả chất lượng kết quả lẫn chi phí tạo ra kết quả đó. `terms` cần chú ý sai số bucket phân tán; `cardinality` cần cân bằng precision threshold với bộ nhớ; `percentiles` cần tolerance phù hợp với phân phối và quantile; `sampler` cần đánh giá tính đại diện. Khi có fixture đa shard, ground truth độc lập và error budget được định nghĩa trước, test sẽ phát hiện được cả sai số vượt ngưỡng lẫn cấu hình quá tốn tài nguyên.
+Testing approximate aggregations requires measuring both output quality and the cost of producing it. `terms` requires attention to distributed bucket error; `cardinality` balances `precision_threshold` against memory; `percentiles` requires tolerances matched to the distribution and quantile; `sampler` requires evaluating representativeness. With multi-shard fixtures, independent ground truth, and predefined error budgets, tests will catch both excessive error and overly expensive configurations.

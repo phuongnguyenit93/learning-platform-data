@@ -1,273 +1,273 @@
-# Benchmark vi mô, benchmark toàn hệ thống và tính đại diện của tải
+# Microbenchmarks, Full-System Benchmarks, and Workload Representativeness
 
-Đánh giá hiệu năng cần trả lời một câu hỏi cụ thể: hệ thống thực hiện công việc nào, trong điều kiện nào, và kết quả đo có đủ tin cậy để hỗ trợ quyết định hay không? Một phép đo thời gian chạy đơn lẻ thường chưa đủ. Kết quả còn phụ thuộc vào dữ liệu đầu vào, cách tạo tải, trạng thái bộ nhớ đệm, phần cứng, hệ điều hành, cấu hình phần mềm và phương pháp thu thập số liệu.
+Performance evaluation must answer a concrete question: what work does the system perform, under what conditions, and are the measurements reliable enough to support a decision? A single execution-time measurement is rarely sufficient. Results also depend on input data, load-generation method, cache state, hardware, operating system, software configuration, and data-collection methodology.
 
-Hai cấp độ benchmark thường được dùng là **benchmark vi mô** (microbenchmark), tập trung vào một thao tác nhỏ, và **benchmark toàn hệ thống** (system benchmark), đo hành vi của một hệ thống qua nhiều thành phần. Cả hai chỉ có ý nghĩa khi tải thử nghiệm đại diện cho loại công việc cần đánh giá. Trong module Computer Science System Foundations, chủ đề này kết nối kiến thức về CPU, phân cấp bộ nhớ, hệ điều hành, lưu trữ, mạng, ảo hóa, container và hệ phân tán để giải thích vì sao một thay đổi có thể nhanh hơn ở cấp thành phần nhưng không cải thiện đáng kể trải nghiệm đầu cuối.
+Two commonly used benchmark levels are **microbenchmarks**, which focus on a small operation, and **system benchmarks**, which measure a system's behavior across multiple components. Both are meaningful only when the test load represents the work being evaluated. In the Computer Science System Foundations module, this topic ties together CPUs, memory hierarchies, operating systems, storage, networking, virtualization, containers, and distributed systems to explain why a change can be faster at the component level without noticeably improving the end-to-end experience.
 
-Sau bài học, người học có thể:
+After this lesson, you will be able to:
 
-- Phân biệt mục tiêu, phạm vi và giới hạn của benchmark vi mô với benchmark toàn hệ thống.
-- Chọn chỉ số phù hợp như độ trễ, thông lượng, tỷ lệ lỗi và mức sử dụng tài nguyên.
-- Nhận diện các yếu tố gây sai lệch khi đo hiệu năng.
-- Mô tả tải bằng các đặc trưng có ảnh hưởng đến kết quả và đánh giá mức độ đại diện của tải.
-- Thiết kế một thử nghiệm có thể lặp lại, so sánh được và giải thích được.
+- Distinguish the goals, scope, and limits of microbenchmarks vs. full-system benchmarks.
+- Select suitable metrics such as latency, throughput, error rate, and resource utilization.
+- Recognize sources of bias when measuring performance.
+- Describe workloads using traits that influence outcomes and assess workload representativeness.
+- Design repeatable, comparable, and explainable experiments.
 
-## 1. Benchmark là gì?
+## 1. What Is a Benchmark?
 
-Benchmark là một phép thử có kiểm soát, trong đó một hệ thống được thực hiện một tập công việc xác định và kết quả được đo theo các chỉ số đã chọn. Benchmark không chỉ là đoạn chương trình bấm giờ. Một benchmark có thể xem như sự kết hợp của bốn yếu tố:
+A benchmark is a controlled experiment in which a system executes a defined set of work and outcomes are measured against chosen metrics. A benchmark is more than a script with a timer. It can be viewed as a combination of four elements:
 
-1. **Câu hỏi cần trả lời:** chẳng hạn, phiên bản mới có giảm độ trễ truy vấn hay không, hoặc máy chủ có chịu được số yêu cầu tăng gấp đôi hay không.
-2. **Hệ thống được kiểm tra (system under test):** thành phần hoặc toàn bộ đường đi xử lý nằm trong phạm vi phép đo.
-3. **Tải công việc (workload):** các thao tác, dữ liệu, tốc độ đến, mức đồng thời và trình tự thực hiện.
-4. **Phương pháp đo:** đồng hồ, bộ tạo tải, bộ thu thập số liệu, thời gian chạy và cách tổng hợp kết quả.
+1. **Question to answer:** for example, whether a new release cuts query latency, or whether the server can sustain double the request rate.
+2. **System under test:** the component or full processing path inside the measurement scope.
+3. **Workload:** operations, data, arrival rate, concurrency, and execution sequence.
+4. **Measurement methodology:** clocks, load generators, metric collectors, run duration, and result aggregation.
 
-Điều kiện thử nghiệm cũng phải được ghi nhận: CPU và số lõi, dung lượng RAM, thiết bị lưu trữ, card mạng, hệ điều hành, phiên bản runtime, trình biên dịch, cấu hình dịch vụ, trạng thái cache và các tiến trình khác đang chạy. Nếu các điều kiện này thay đổi giữa hai lần đo, ta có thể đang so sánh hai môi trường khác nhau thay vì so sánh hai phiên bản phần mềm.
+Test conditions must also be recorded: CPU and core count, RAM capacity, storage devices, NICs, operating system, runtime version, compiler, service configuration, cache state, and other active processes. If these conditions shift between two runs, you may be comparing two different environments rather than two software versions.
 
-Phạm vi đo quyết định ý nghĩa của kết quả. Nếu chỉ đo thời gian một hàm nén dữ liệu, kết quả mô tả hàm nén trong điều kiện đã chọn. Nó không tự động cho biết ứng dụng hoàn chỉnh sẽ phản hồi nhanh hơn bao nhiêu, vì ứng dụng còn phải đọc dữ liệu, cấp phát bộ nhớ, giao tiếp mạng và chờ các dịch vụ khác.
+Measurement scope dictates what results mean. Timing a compression function alone characterizes that function under the chosen inputs. It does not automatically reveal how much faster the complete application will respond, because the application also reads data, allocates memory, communicates over the network, and waits on other services.
 
-## 2. Benchmark vi mô
+## 2. Microbenchmarks
 
-Benchmark vi mô đo một thao tác nhỏ hoặc một đường thực thi hẹp, ví dụ:
+Microbenchmarks measure a small operation or narrow execution path, such as:
 
-- Thời gian thực hiện một phép toán số học hoặc một hàm băm.
-- Chi phí gọi hàm, chuyển ngữ cảnh hoặc gọi system call.
-- Tốc độ đọc tuần tự và đọc ngẫu nhiên trong bộ nhớ.
-- Thời gian cấp phát đối tượng, tuần tự hóa một cấu trúc nhỏ hoặc mã hóa một khối dữ liệu.
-- Chi phí truy cập cache, khóa đồng bộ hoặc một cấu trúc dữ liệu.
+- Time to execute an arithmetic operation or a hash function.
+- Cost of a function call, context switch, or system call.
+- Sequential vs. random read speeds in memory.
+- Time to allocate an object, serialize a small struct, or encrypt a data block.
+- Cost of cache accesses, synchronization locks, or a data structure.
 
-Loại benchmark này hữu ích khi cần so sánh hai thuật toán, hai cách triển khai hoặc hai cấu hình của cùng một thành phần. Vì phạm vi nhỏ, người thực hiện có thể kiểm soát dữ liệu và điều kiện đo tốt hơn, đồng thời dễ lặp lại nhiều lần.
+This type of benchmark is useful when comparing two algorithms, two implementations, or two configurations of the same component. Because the scope is narrow, you can control inputs and test conditions more tightly and repeat runs easily.
 
-### 2.1. Ví dụ: truy cập bộ nhớ tuần tự và ngẫu nhiên
+### 2.1. Example: Sequential vs. Random Memory Access
 
-Giả sử cần cộng các phần tử trong một mảng. Với cách truy cập tuần tự, CPU đọc các phần tử ở những địa chỉ liên tiếp. Với cách truy cập ngẫu nhiên, chương trình nhảy đến các vị trí phân tán. Hai phép thử có thể đọc cùng số byte, nhưng thời gian khác nhau vì hành vi của cache và bộ dự đoán truy cập bộ nhớ khác nhau.
+Suppose you need to sum elements of an array. With sequential access, the CPU reads elements at contiguous addresses. With random access, the program jumps to scattered locations. Both tests may read the exact same number of bytes, yet execution times differ because cache behavior and hardware prefetching behave differently.
 
-Khi dữ liệu tuần tự nằm gần nhau, một lần nạp cache line có thể đưa vào cache nhiều phần tử mà chương trình sắp sử dụng. Truy cập ngẫu nhiên có thể làm giảm khả năng tận dụng cache và tăng số lần phải chờ bộ nhớ chính. Do đó, kết quả benchmark không chỉ phản ánh tốc độ của RAM; nó còn phản ánh mẫu truy cập, kích thước working set và cách CPU khai thác tính cục bộ.
+When sequential data sits close together, a single cache-line fetch brings in multiple elements the program will soon use. Random access reduces cache effectiveness and increases stalls waiting on main memory. Consequently, benchmark results do not reflect RAM speed alone; they reflect the access pattern, working set size, and how effectively the CPU exploits locality.
 
-Ví dụ này cho thấy một kết quả như “đọc được X GB mỗi giây” chưa đủ để mô tả mọi ứng dụng. Ứng dụng xử lý mảng tuần tự, cơ sở dữ liệu tra cứu chỉ mục và chương trình duyệt đồ thị có thể tạo ra các mẫu truy cập rất khác nhau.
+This example shows why a headline number like "reads X GB per second" is not enough to describe every application. Sequential array processing, database index lookups, and graph traversals generate vastly different access patterns.
 
-### 2.2. Các nguồn sai lệch thường gặp
+### 2.2. Common Sources of Bias
 
-| Yếu tố | Vì sao làm sai lệch kết quả | Cách kiểm soát |
+| Factor | Why It Biases Results | How to Control |
 |---|---|---|
-| Trình biên dịch loại bỏ công việc | Nếu kết quả tính toán không được sử dụng, trình biên dịch có thể bỏ hoặc biến đổi đoạn mã cần đo | Đảm bảo kết quả có tác dụng quan sát được; kiểm tra mã được biên dịch khi cần |
-| Chi phí đo quá lớn | Với thao tác rất ngắn, thời gian gọi đồng hồ hoặc bộ đo có thể gần bằng thời gian thao tác | Đo theo lô nhiều lần, đo chi phí nền và chọn cách lấy mẫu phù hợp |
-| Khởi động runtime hoặc JIT | Lần chạy đầu có thể bao gồm nạp lớp, biên dịch động hoặc khởi tạo thư viện | Tách giai đoạn warm-up khỏi giai đoạn lấy số liệu |
-| Cache và dữ liệu đầu vào | Dữ liệu đã nằm trong cache tạo kết quả khác với lần truy cập lạnh; dữ liệu quá nhỏ có thể không đại diện | Xác định rõ trạng thái cache và dùng kích thước dữ liệu phù hợp với câu hỏi |
-| Tần số CPU và nhiệt độ | CPU có thể tăng hoặc giảm tần số theo tải, nhiệt độ và giới hạn điện năng | Ghi nhận điều kiện máy, tránh chạy kéo dài đến mức throttling ngoài dự kiến |
-| Tiến trình cạnh tranh | Tác vụ nền tranh CPU, cache, bộ nhớ hoặc I/O | Giảm nhiễu, cô lập máy thử nghiệm khi có thể và ghi lại tải nền |
-| Phân bố dữ liệu không thực tế | Một đầu vào thuận lợi có thể làm thuật toán trông nhanh hơn trong thực tế | Thử nhiều kích thước và phân bố dữ liệu đại diện |
+| Compiler dead-code elimination | If computed results go unused, the compiler may drop or transform the code under test | Ensure results have observable effects; inspect compiled assembly when needed |
+| Measurement overhead too large | For tiny operations, reading the clock or harness loop rivals operation time | Batch across many iterations, measure baseline harness cost, and sample carefully |
+| Runtime or JIT warm-up | Initial runs can include class loading, dynamic compilation, or library init | Separate the warm-up phase from the measurement phase |
+| Caches and input data | Warm-cache data behaves differently from cold accesses; tiny inputs may misrepresent | Explicitly specify cache state and pick input sizes aligned with the question |
+| CPU frequency and thermals | CPUs boost or throttle frequency based on load, temperature, and power limits | Record host conditions and avoid long runs that trigger unexpected throttling |
+| Competing processes | Background tasks contend for CPU, caches, memory, or I/O | Minimize noise, isolate the test host where possible, and log background load |
+| Unrealistic data distribution | Favorable inputs can make an algorithm look faster than in reality | Test across multiple representative sizes and distributions |
 
-Benchmark vi mô đặc biệt nhạy với nhiễu. Khi một thao tác chỉ mất vài nano giây hoặc micro giây, một lần đo đơn lẻ không đủ cơ sở để kết luận. Nên chạy warm-up nếu môi trường có khởi tạo động, thực hiện nhiều lần đo độc lập, dùng đồng hồ đơn điệu (monotonic clock) để đo khoảng thời gian và báo cáo phân bố kết quả. Không nên chỉ chọn lần chạy nhanh nhất vì cách đó thường loại bỏ cả những biến động có ý nghĩa.
+Microbenchmarks are especially sensitive to noise. When an operation takes nanoseconds or microseconds, a single measurement provides no valid conclusion. Warm up when dynamic initialization exists, run multiple independent trials, use a monotonic clock for durations, and report result distributions. Never report only the fastest run, as that discards meaningful variance.
 
-### 2.3. Quy trình thiết kế benchmark vi mô
+### 2.3. Microbenchmark Design Workflow
 
-1. Xác định chính xác thao tác cần đo và đơn vị công việc, ví dụ một lần băm một khối 4 KiB.
-2. Chọn dữ liệu đầu vào và mô tả kích thước, phân bố, tính lặp lại cũng như trạng thái cache.
-3. Chuẩn bị môi trường, ghi lại phiên bản phần mềm và cấu hình phần cứng.
-4. Kiểm tra để chắc chắn trình biên dịch hoặc runtime không loại bỏ thao tác cần đo.
-5. Chạy thử để ước lượng thời gian, thực hiện warm-up nếu cần và chọn số lần lặp đủ lớn.
-6. Lặp lại phép đo qua nhiều lượt, tổng hợp trung vị, các phân vị và độ biến động.
-7. Diễn giải kết quả trong đúng phạm vi của thao tác đã đo.
+1. Specify the exact operation under test and work unit, e.g., hashing a 4 KiB block.
+2. Select input data and document size, distribution, repeatability, and cache state.
+3. Prepare the environment and log software versions and hardware configuration.
+4. Verify that the compiler or runtime does not optimize away the work being timed.
+5. Run pilot trials to gauge timing, warm up as needed, and pick a sufficiently large iteration count.
+6. Repeat measurements across multiple runs and summarize median, percentiles, and dispersion.
+7. Interpret results strictly within the measured operation's scope.
 
-## 3. Benchmark toàn hệ thống
+## 3. Full-System Benchmarks
 
-Benchmark toàn hệ thống đo kết quả của một đường xử lý rộng hơn, có thể bao gồm ứng dụng, hệ điều hành, bộ nhớ, lưu trữ, mạng và các dịch vụ phụ thuộc. Ví dụ, benchmark một API có thể gửi yêu cầu qua mạng, đi qua bộ cân bằng tải, chạy mã ứng dụng, truy vấn cơ sở dữ liệu, đọc cache rồi trả phản hồi cho máy khách.
+Full-system benchmarks measure the outcome of a broader processing path, potentially spanning the application, OS, memory, storage, networking, and dependent services. For example, an API benchmark may send network requests through a load balancer, execute application logic, query a database, read caches, and return client responses.
 
-Ở cấp độ này, mục tiêu thường là trả lời các câu hỏi như:
+At this level, typical questions include:
 
-- Hệ thống xử lý được bao nhiêu yêu cầu mỗi giây khi độ trễ vẫn nằm trong giới hạn?
-- Độ trễ tăng thế nào khi số người dùng đồng thời hoặc tốc độ yêu cầu tăng?
-- Thành phần nào trở thành nút thắt cổ chai khi hệ thống gần bão hòa?
-- Hệ thống duy trì hiệu năng ra sao trong thời gian dài?
-- Khi một dịch vụ phụ thuộc chậm hoặc lỗi, thông lượng và độ trễ của toàn hệ thống thay đổi thế nào?
+- How many requests per second can the system handle while keeping latency within limits?
+- How does latency climb as concurrent users or request rates increase?
+- Which component becomes the bottleneck as the system nears saturation?
+- How does the system sustain performance over long durations?
+- When a downstream dependency slows down or fails, how do overall throughput and latency shift?
 
-Benchmark toàn hệ thống có tính thực tế cao hơn đối với câu hỏi đầu cuối, nhưng khó kiểm soát hơn. Một kết quả chậm có thể bắt nguồn từ CPU, tranh chấp khóa, cache miss, thu gom rác, truy vấn cơ sở dữ liệu, lưu trữ, mạng hoặc cấu hình bộ lập lịch. Vì vậy, ngoài chỉ số kết quả, cần thu thập số liệu tài nguyên và quan sát các thành phần liên quan.
+System benchmarks are far more realistic for end-to-end questions, yet harder to control. Slowdowns may stem from CPU, lock contention, cache misses, garbage collection, database queries, storage, networking, or scheduler settings. Therefore, collect resource metrics and inspect subsystem telemetry alongside end-to-end metrics.
 
-### 3.1. Các chỉ số cần theo dõi
+### 3.1. Metrics to Track
 
-| Chỉ số | Ý nghĩa | Cách sử dụng |
+| Metric | Meaning | Usage |
 |---|---|---|
-| Độ trễ (latency) | Thời gian từ mốc bắt đầu đến khi một thao tác hoặc yêu cầu hoàn tất theo định nghĩa đo | Dùng để đánh giá tốc độ phản hồi; cần nêu rõ điểm bắt đầu và kết thúc |
-| Thông lượng (throughput) | Số đơn vị công việc hoàn tất trong một đơn vị thời gian | Dùng để đánh giá năng lực xử lý; ví dụ yêu cầu/giây hoặc MB/giây |
-| Tỷ lệ lỗi | Tỷ lệ thao tác thất bại trên tổng số thao tác được gửi hoặc xử lý | Giúp tránh kết luận hệ thống nhanh chỉ vì từ chối hoặc bỏ qua yêu cầu |
-| Mức sử dụng tài nguyên | Mức dùng CPU, RAM, I/O, mạng và các tài nguyên khác | Giúp tìm nút thắt cổ chai và phát hiện giới hạn tài nguyên |
-| Độ trễ đuôi (tail latency) | Độ trễ ở phần chậm của phân bố, thường xem p95 hoặc p99 | Phản ánh trải nghiệm của các yêu cầu chậm và hiện tượng hàng đợi |
-| Chi phí trên mỗi đơn vị công việc | Tài nguyên, năng lượng hoặc chi phí vận hành quy đổi cho mỗi yêu cầu hay tác vụ | Hữu ích khi so sánh hiệu năng cùng chi phí |
+| Latency | Time from defined start point to completion of an operation or request | Evaluates responsiveness; explicitly document start and end points |
+| Throughput | Work units completed per unit of time | Evaluates processing capacity, e.g., requests/s or MB/s |
+| Error rate | Failed operations relative to total sent or processed | Prevents claiming high speed when requests are rejected or dropped |
+| Resource utilization | Usage of CPU, RAM, I/O, network, and other resources | Helps locate bottlenecks and spot resource ceilings |
+| Tail latency | Latency in the slow tail of the distribution, typically p95 or p99 | Reflects slow-request experience and queueing effects |
+| Cost per unit of work | Resources, energy, or operational cost normalized per request or task | Useful when weighing performance against cost |
 
-Thông lượng thường được tính bằng:
+Throughput is commonly computed as:
 
 \[
-\text{Throughput} = \frac{\text{số thao tác hoàn tất}}{\text{thời gian đo}}
+\text{Throughput} = \frac{\text{completed operations}}{\text{measurement duration}}
 \]
 
-Độ trễ nên được xem như một phân bố thay vì chỉ một giá trị trung bình. **p50** là mức mà 50% mẫu có độ trễ không lớn hơn giá trị đó; **p95** và **p99** mô tả các phần đuôi chậm hơn. Ví dụ, p99 bằng 800 ms có nghĩa khoảng 99% mẫu không vượt quá 800 ms và khoảng 1% mẫu còn lại chậm hơn, theo tập mẫu và quy tắc tính phân vị đang dùng.
+Treat latency as a distribution rather than a single average. **p50** is the level at or below which 50% of samples fall; **p95** and **p99** describe slower tails. For instance, p99 = 800 ms means roughly 99% of samples do not exceed 800 ms while the remaining ~1% are slower, given the sample set and percentile rule used.
 
-Trung bình có thể che khuất một nhóm nhỏ yêu cầu rất chậm. Ngược lại, chỉ nhìn p99 cũng có thể thiếu bối cảnh nếu số mẫu quá ít hoặc tải chưa ổn định. Vì vậy, cần báo cáo nhiều phân vị, số lượng mẫu, thời gian thử nghiệm và tỷ lệ lỗi.
+Averages can hide a small cluster of very slow requests. Conversely, looking solely at p99 lacks context if sample count is tiny or load has not stabilized. Report multiple percentiles, sample counts, test duration, and error rates.
 
-### 3.2. Tải mở và tải đóng
+### 3.2. Open Load vs. Closed Load
 
-Hai cách tạo tải phổ biến có hành vi khác nhau:
+Two common load-generation models behave differently:
 
-- **Tải đóng (closed-loop):** một số lượng máy khách cố định gửi yêu cầu mới sau khi nhận phản hồi của yêu cầu trước. Khi hệ thống chậm đi, tốc độ gửi yêu cầu tự giảm. Cách này phù hợp với mô hình người dùng chờ phản hồi rồi mới thao tác tiếp, nhưng có thể che khuất mức độ quá tải nếu chỉ nhìn số yêu cầu hoàn tất.
-- **Tải mở (open-loop):** bộ tạo tải phát yêu cầu theo lịch hoặc tốc độ đã định trước, độc lập với thời gian phản hồi. Cách này phù hợp khi cần kiểm tra hệ thống trước một tốc độ đến xác định, nhưng bộ tạo tải phải đủ năng lực để không trở thành nút thắt.
+- **Closed-loop:** a fixed count of clients sends a new request only after receiving the previous response. When the system slows down, request submission slows automatically. This matches users waiting for feedback before acting next, yet can mask overload severity if you watch only completed requests.
+- **Open-loop:** the load generator dispatches requests on a predefined schedule or rate regardless of response times. This fits testing against a fixed arrival rate, provided the generator itself has enough capacity not to bottleneck.
 
-Trong tải đóng, nếu hệ thống chậm, máy khách cũng gửi ít yêu cầu hơn. Một số phép đo vì vậy có thể không ghi nhận đầy đủ thời gian chờ mà một dòng yêu cầu liên tục sẽ gặp. Hiện tượng bỏ sót độ trễ do cách tạo tải này thường được gọi là *coordinated omission*. Khi mục tiêu là kiểm tra một tốc độ đến cố định hoặc độ trễ đuôi dưới tải cao, cần chọn mô hình tải và cách ghi nhận thời gian chờ phù hợp.
+Under closed-loop load, as the system stalls, clients send fewer requests. Measurements may therefore miss the full waiting delays a continuous stream of arrivals would experience. This omission of latency under load-generator slowdown is often called *coordinated omission*. When testing a fixed arrival rate or tail latency under heavy load, pick the load model and latency accounting method accordingly.
 
-### 3.3. Các kiểu thử nghiệm hệ thống
+### 3.3. Types of System Tests
 
-- **Thử tải (load test):** đo hành vi ở mức tải dự kiến, bao gồm cả mức bình thường và các đỉnh tải hợp lý.
-- **Thử sức chịu đựng (stress test):** tăng tải vượt mức dự kiến để tìm giới hạn, cách suy giảm và hành vi khi quá tải.
-- **Thử thời gian dài (soak hoặc endurance test):** duy trì tải trong thời gian dài để phát hiện rò rỉ bộ nhớ, tăng trưởng hàng đợi, suy giảm do nhiệt hoặc tích lũy tài nguyên.
-- **Thử năng lực (capacity test):** xác định mức tải hệ thống có thể phục vụ trong các ngưỡng độ trễ, tỷ lệ lỗi và tài nguyên đã đặt.
-- **Thử hồi quy hiệu năng (performance regression test):** so sánh phiên bản mới với đường cơ sở để phát hiện thay đổi làm chậm hệ thống.
+- **Load test:** measures behavior at expected load levels, including normal traffic and reasonable peaks.
+- **Stress test:** pushes load beyond expected levels to find limits, degradation patterns, and overload behavior.
+- **Soak or endurance test:** sustains load over extended periods to uncover memory leaks, queue buildup, thermal throttling, or resource exhaustion.
+- **Capacity test:** determines how much load the system can sustain within target latency, error-rate, and resource thresholds.
+- **Performance regression test:** compares a new build against a baseline to catch changes that slow down the system.
 
-Các kiểu thử nghiệm này có thể kết hợp. Chẳng hạn, một bài capacity test có thể tăng tải theo từng bậc, giữ mỗi bậc đủ lâu để quan sát độ trễ, thông lượng, lỗi và tài nguyên.
+These test types can combine. For example, a capacity test can step load upward in stages, holding each plateau long enough to observe latency, throughput, errors, and resources.
 
-## 4. Tính đại diện của tải công việc
+## 4. Workload Representativeness
 
-Một benchmark chỉ giúp dự đoán hành vi của hệ thống đối với những đặc trưng tải mà nó mô phỏng được. **Tính đại diện của tải** (workload representativeness) là mức độ mà tải thử nghiệm phản ánh các đặc trưng quan trọng của công việc thực tế đối với câu hỏi đang nghiên cứu.
+A benchmark predicts system behavior only for the workload traits it successfully reproduces. **Workload representativeness** is the degree to which the test load reflects the characteristics of real work that matter for the question under study.
 
-Tính đại diện không có nghĩa là phải sao chép toàn bộ môi trường sản xuất. Trước tiên cần xác định quyết định cần hỗ trợ. Nếu đang so sánh hai thuật toán nén, kích thước và phân bố dữ liệu có thể là yếu tố chính. Nếu đang đánh giá một dịch vụ trực tuyến, tốc độ yêu cầu đến, mức đồng thời, tỷ lệ đọc/ghi, phân bố kích thước yêu cầu và độ trễ dịch vụ phụ thuộc có thể quan trọng hơn.
+Representativeness does not mean cloning the entire production environment. First identify the decision being supported. If comparing two compression algorithms, data size and compressibility may be the dominant traits. If evaluating an online service, arrival rate, concurrency, read/write ratio, payload size distribution, and dependency latency may matter far more.
 
-### 4.1. Những đặc trưng cần mô tả
+### 4.1. Traits to Characterize
 
-| Đặc trưng của tải | Câu hỏi cần trả lời | Ví dụ |
+| Workload Trait | Question to Answer | Example |
 |---|---|---|
-| Cơ cấu thao tác | Có những loại thao tác nào và tỷ trọng từng loại ra sao? | Đọc, ghi, tìm kiếm, đăng nhập, tải tệp |
-| Kích thước dữ liệu | Đầu vào nhỏ, lớn hay có phân bố nhiều kích thước? | Bản ghi vài trăm byte và tệp nhiều MB |
-| Phân bố dữ liệu | Dữ liệu đồng đều hay có một số khóa được truy cập thường xuyên? | Một nhóm tài khoản nhận phần lớn lượt đọc |
-| Tính cục bộ | Dữ liệu có được truy cập lặp lại hoặc gần nhau không? | Working set nằm trong RAM hay lớn hơn cache |
-| Tốc độ đến và tính bùng nổ | Yêu cầu đến đều đặn hay tập trung thành đợt? | Lưu lượng tăng mạnh khi bắt đầu một sự kiện |
-| Mức đồng thời | Có bao nhiêu yêu cầu hoặc tác vụ cùng hoạt động? | Nhiều kết nối đồng thời truy vấn cùng cơ sở dữ liệu |
-| Thời gian chờ của người dùng | Máy khách có chờ phản hồi rồi mới gửi tiếp không? | Tương tác tuần tự so với luồng sự kiện liên tục |
-| Phụ thuộc bên ngoài | Hệ thống phải chờ thành phần nào và độ trễ của chúng ra sao? | DNS, dịch vụ xác thực, cơ sở dữ liệu, API bên thứ ba |
-| Trạng thái hệ thống | Dữ liệu và cache ở trạng thái nóng hay lạnh? | Khởi động mới so với hệ thống đã chạy ổn định |
-| Thời lượng và chu kỳ | Tải kéo dài bao lâu, có chu kỳ ngày/đêm hoặc đợt cao điểm không? | Tải liên tục nhiều giờ và các đợt tăng đột biến |
+| Operation mix | Which operation types occur and in what proportions? | Reads, writes, searches, logins, file uploads |
+| Data sizes | Are inputs tiny, huge, or spread across sizes? | Few-hundred-byte records vs. multi-MB files |
+| Data distribution | Is access uniform or skewed toward hot keys? | A handful of accounts receiving most reads |
+| Locality | Is data accessed repeatedly or contiguously? | Working set fitting in RAM vs. exceeding cache |
+| Arrival rate and burstiness | Do requests arrive steadily or in spikes? | Sharp traffic surge at the start of an event |
+| Concurrency | How many requests or tasks are active simultaneously? | Many concurrent connections querying the same DB |
+| User wait time | Do clients wait for responses before sending next requests? | Interactive step-by-step vs. continuous event stream |
+| External dependencies | Which components does the system wait on and at what latency? | DNS, auth services, databases, third-party APIs |
+| System state | Are data and caches warm or cold? | Freshly booted vs. steady-state running service |
+| Duration and cycles | How long does load run; are there daily or peak cycles? | Continuous multi-hour load plus sharp spikes |
 
-Không phải bài benchmark nào cũng cần mô hình hóa mọi đặc trưng. Cần ưu tiên những đặc trưng có khả năng làm thay đổi kết luận. Ví dụ, khi kiểm tra thuật toán tìm kiếm trên bộ nhớ, phân bố khóa và kích thước working set có thể rất quan trọng. Khi kiểm tra năng lực mạng, kích thước gói, số kết nối, độ trễ đường truyền và tỷ lệ mất gói có thể quan trọng hơn tỷ lệ đọc/ghi của ứng dụng.
+Not every benchmark needs to model every trait. Prioritize traits capable of altering your conclusions. For instance, when testing an in-memory search algorithm, key distribution and working set size may dominate. When testing network capacity, packet size, connection count, path latency, and packet loss may outweigh application read/write mix.
 
-### 4.2. Cách xây dựng tải đại diện
+### 4.2. Approaches to Building Representative Loads
 
-Có ba nguồn chính để xây dựng tải:
+Three primary sources exist for constructing workloads:
 
-1. **Tải tổng hợp (synthetic workload):** tạo dữ liệu và thao tác theo một mô hình định trước. Cách này dễ kiểm soát, lặp lại và tăng giảm tải, nhưng mô hình quá đơn giản có thể bỏ qua đặc trưng thực tế.
-2. **Dấu vết vận hành (production trace):** lấy mẫu hoặc ghi nhận yêu cầu từ hệ thống đang hoạt động rồi phát lại trong môi trường thử nghiệm. Cách này giữ được nhiều đặc trưng thực tế, nhưng cần xử lý dữ liệu nhạy cảm, loại bỏ thông tin định danh và cân nhắc các phụ thuộc không thể phát lại nguyên trạng.
-3. **Bộ benchmark chuẩn (standard benchmark suite):** dùng bộ dữ liệu và quy tắc được cộng đồng hoặc tổ chức chuẩn hóa. Cách này hỗ trợ so sánh giữa các hệ thống, nhưng vẫn cần kiểm tra xem bộ chuẩn có phù hợp với ứng dụng và môi trường mục tiêu hay không.
+1. **Synthetic workloads:** generate data and operations from a defined model. Easy to control, repeat, and scale, though overly simplistic models miss real-world nuances.
+2. **Production traces:** sample or record requests from live systems and replay them in test environments. Captures authentic patterns, though requires stripping sensitive data, anonymizing identifiers, and handling dependencies that cannot be replayed verbatim.
+3. **Standard benchmark suites:** use community- or standards-body-defined datasets and rules. Useful for cross-system comparisons, though you must still verify whether the suite reflects your application and target environment.
 
-Một cách thực tế là kết hợp các nguồn. Có thể dùng dấu vết vận hành để ước lượng cơ cấu yêu cầu, sau đó tạo dữ liệu tổng hợp đã khử thông tin nhạy cảm để tái hiện phân bố kích thước, mức truy cập và tính bùng nổ. Bộ benchmark chuẩn có thể dùng làm đường cơ sở, còn tải ứng dụng riêng dùng để kiểm tra mức phù hợp với nhu cầu thực tế.
+A practical strategy blends sources. Use production telemetry to estimate operation mixes, then generate anonymized synthetic data matching size distributions, access skew, and burstiness. Standard suites serve as baselines, while custom application loads verify real-world fit.
 
-Khi phát lại trace, cần quyết định có giữ khoảng cách thời gian giữa các yêu cầu hay không. Phát lại nhanh hơn hoặc đều hóa các đợt bùng nổ có thể làm thay đổi hàng đợi và mức đồng thời. Tương tự, nếu mọi yêu cầu đều truy cập các khóa khác nhau trong khi hệ thống thực tế thường tập trung vào một nhóm khóa nóng, tải thử nghiệm sẽ đánh giá sai hành vi cache và tranh chấp.
+When replaying traces, decide whether to preserve inter-request gaps. Replaying faster or smoothing out bursts alters queue formation and concurrency. Likewise, if every test request touches distinct keys while live traffic hammers a small hot-key set, test loads will misjudge cache effectiveness and contention.
 
-### 4.3. Tránh một con số benchmark duy nhất
+### 4.3. Avoid a Single Benchmark Score
 
-Một điểm số tổng hợp có thể thuận tiện cho việc xếp hạng, nhưng thường che giấu khác biệt giữa các loại công việc. Hai hệ thống có thể có cùng thông lượng tổng thể nhưng một hệ thống xử lý đọc nhanh hơn, hệ thống kia xử lý ghi tốt hơn. Một hệ thống có độ trễ trung bình thấp cũng có thể có p99 cao do một số yêu cầu phải chờ I/O hoặc khóa.
+A single composite score can be convenient for rankings, yet often hides disparities across work types. Two systems can hit the same aggregate throughput while one excels at reads and the other at writes. A system with low average latency can still suffer high p99 due to requests stalling on I/O or locks.
 
-Nên xây dựng một **hồ sơ tải** gồm các tình huống quan trọng, chẳng hạn tải thông thường, tải cao điểm, tải đọc nhiều, tải ghi nhiều và tải có dữ liệu lớn. Với mỗi tình huống, cần nêu rõ mục đích, đặc trưng tải, chỉ số thành công và giới hạn chấp nhận. Kết quả được trình bày theo từng tình huống để người đọc thấy hệ thống mạnh hoặc yếu ở đâu.
+Build a **workload profile** covering key scenarios—such as normal load, peak load, read-heavy load, write-heavy load, and large-payload load. For each scenario, state its purpose, load traits, success metrics, and acceptance bounds. Present results per scenario so readers see where the system is strong or weak.
 
-## 5. Chọn cấp độ benchmark phù hợp
+## 5. Choosing the Right Benchmark Level
 
-| Tiêu chí | Benchmark vi mô | Benchmark toàn hệ thống |
+| Criterion | Microbenchmark | Full-System Benchmark |
 |---|---|---|
-| Phạm vi | Hàm, thao tác hoặc thành phần nhỏ | Đường xử lý đầu cuối hoặc nhiều thành phần phối hợp |
-| Câu hỏi phù hợp | Thành phần nào nhanh hơn? Chi phí của thao tác là bao nhiêu? | Người dùng hoặc hệ thống nhận được hiệu năng nào dưới tải? |
-| Mức kiểm soát | Thường cao hơn | Thấp hơn vì có nhiều thành phần và phụ thuộc |
-| Khả năng tìm nguyên nhân | Dễ khoanh vùng trong phạm vi nhỏ | Cần thêm số liệu quan sát để tìm nút thắt |
-| Rủi ro chính | Kết quả không chuyển thành cải thiện đầu cuối | Tải thử nghiệm không đại diện hoặc môi trường gây nhiễu |
-| Ví dụ | Đo thời gian mã hóa một khối dữ liệu | Đo độ trễ API có xác thực, cache và cơ sở dữ liệu |
+| Scope | Function, operation, or small component | End-to-end path or multiple interacting components |
+| Suitable questions | Which implementation is faster? What does this operation cost? | What performance do users or systems observe under load? |
+| Level of control | Typically higher | Lower due to many components and dependencies |
+| Root-cause isolation | Easy to narrow down within small scope | Requires additional telemetry to pinpoint bottlenecks |
+| Primary risk | Gains fail to translate into end-to-end improvements | Unrepresentative test loads or noisy environments |
+| Example | Timing encryption of a single data block | Measuring API latency across auth, cache, and database |
 
-Hai cấp độ bổ trợ cho nhau. Benchmark toàn hệ thống cho biết vấn đề có tồn tại trong hành vi đầu cuối hay không. Benchmark vi mô giúp kiểm tra giả thuyết về một thành phần cụ thể. Sau khi tối ưu thành phần, cần chạy lại benchmark hệ thống để xác nhận thay đổi có tạo ra lợi ích thực tế hay không.
+Both levels complement each other. System benchmarks show whether a problem exists end-to-end. Microbenchmarks test hypotheses about a specific component. After optimizing a component, re-run the system benchmark to confirm real-world gains.
 
-## 6. Quy trình thực hiện một thử nghiệm có thể tin cậy
+## 6. Procedure for Running Reliable Experiments
 
-### Bước 1: Viết câu hỏi và giả thuyết
+### Step 1: Write the Question and Hypothesis
 
-Đặt câu hỏi có thể kiểm chứng. Ví dụ: “Thay đổi cấu trúc chỉ mục có giảm p95 của truy vấn đọc trong tải hỗn hợp mà không làm tăng đáng kể độ trễ ghi hay không?” Câu hỏi này nêu rõ thao tác, chỉ số, loại tải và điều kiện đánh đổi.
+Formulate a testable question. For example: "Does changing the index structure cut p95 read query latency under mixed load without significantly raising write latency?" This states the operations, metric, load type, and trade-off condition.
 
-### Bước 2: Chọn phạm vi và chỉ số
+### Step 2: Choose Scope and Metrics
 
-Quyết định đo một thành phần hay toàn bộ đường xử lý. Chọn chỉ số gắn với mục tiêu: độ trễ cho trải nghiệm phản hồi, thông lượng cho năng lực xử lý, tỷ lệ lỗi cho độ tin cậy và tài nguyên cho khả năng mở rộng hoặc chi phí.
+Decide whether to measure one component or the whole path. Tie metrics to goals: latency for responsiveness, throughput for capacity, error rate for reliability, and resource usage for scalability or cost.
 
-### Bước 3: Mô tả tải
+### Step 3: Specify the Workload
 
-Ghi lại cơ cấu thao tác, kích thước và phân bố dữ liệu, tốc độ đến, mức đồng thời, trạng thái cache, thời lượng và các phụ thuộc. Nếu dùng tải tổng hợp, nêu rõ quy tắc sinh dữ liệu. Nếu dùng trace, mô tả cách lấy mẫu, khử dữ liệu nhạy cảm và phát lại.
+Document operation mix, data sizes and distributions, arrival rate, concurrency, cache state, duration, and dependencies. For synthetic loads, document generation rules. For traces, document sampling, sanitization, and replay rules.
 
-### Bước 4: Cố định và ghi nhận môi trường
+### Step 4: Fix and Record the Environment
 
-Ghi phiên bản ứng dụng, trình biên dịch hoặc runtime, hệ điều hành, cấu hình CPU/RAM/lưu trữ/mạng, cấu hình dịch vụ và các giới hạn tài nguyên. Giữ môi trường giữa các phiên bản so sánh càng nhất quán càng tốt. Nếu chạy trên máy ảo hoặc container, cần ghi cấu hình CPU, bộ nhớ, giới hạn I/O và cách cấp phát tài nguyên.
+Record application version, compiler or runtime, OS, CPU/RAM/storage/network specs, service configs, and resource limits. Hold environments across compared versions as identical as possible. In VMs or containers, document CPU, memory, I/O caps, and resource allocation modes.
 
-### Bước 5: Chạy thử, warm-up và lấy số liệu
+### Step 5: Pilot Run, Warm-Up, and Measurement
 
-Kiểm tra bộ tạo tải không bị nghẽn trước hệ thống cần đo. Chạy thử để phát hiện lỗi cấu hình, sau đó warm-up nếu runtime, cache hoặc dữ liệu cần thời gian ổn định. Tách giai đoạn khởi động khỏi khoảng thời gian lấy số liệu và bảo đảm thời gian thử đủ dài cho câu hỏi đang nghiên cứu.
+Verify the load generator does not bottleneck before the system under test. Run pilot tests to catch config errors, then warm up if runtimes, caches, or data need stabilization. Exclude startup phases from measurement windows and ensure run durations fit the question.
 
-### Bước 6: Lặp lại và phân tích
+### Step 6: Repeat and Analyze
 
-Thực hiện nhiều lượt đo độc lập. Khi có thể, thay đổi thứ tự chạy các phiên bản để giảm ảnh hưởng của nhiệt độ, tải nền hoặc trạng thái máy. Báo cáo trung vị, các phân vị, độ biến động, thông lượng, tỷ lệ lỗi và tài nguyên. So sánh cả mức tải đã gửi lẫn số công việc hoàn tất để phát hiện trường hợp hệ thống từ chối hoặc bỏ qua yêu cầu.
+Run multiple independent trials. Where possible, vary execution order between versions to reduce drift from thermals, background load, or machine state. Report median, percentiles, variability, throughput, error rate, and resource metrics. Compare offered load against completed work to catch silent drops or rejections.
 
-### Bước 7: Kết luận trong giới hạn bằng chứng
+### Step 7: Conclude Within the Bounds of Evidence
 
-Nêu điều kiện mà kết quả có hiệu lực, các yếu tố chưa mô phỏng và câu hỏi còn bỏ ngỏ. Nếu benchmark chỉ đo một thao tác nhỏ, không suy rộng trực tiếp thành tuyên bố về toàn hệ thống. Nếu kết quả chỉ đúng ở một mức tải, không khẳng định hệ thống sẽ giữ nguyên thứ hạng ở mọi mức tải.
+State the conditions under which results hold, unmodeled factors, and open questions. If a benchmark measured only a tiny operation, do not extrapolate directly into system-wide claims. If results hold at one load level, do not claim rankings remain identical at all loads.
 
-## 7. Ví dụ tổng hợp: tối ưu một API
+## 7. Comprehensive Example: Optimizing an API
 
-Một nhóm phát triển muốn giảm thời gian phản hồi của API trả về hồ sơ người dùng. Đường xử lý gồm nhận yêu cầu qua mạng, xác thực, đọc cache, truy vấn cơ sở dữ liệu khi cache miss, chuyển dữ liệu thành JSON và gửi phản hồi.
+An engineering team wants to cut response times on a user-profile API. The path involves receiving network requests, authenticating, checking cache, querying the database on cache misses, serializing data to JSON, and returning responses.
 
-Nhóm nghi ngờ bước tuần tự hóa JSON đang tốn CPU. Có thể thực hiện theo hai cấp độ:
+The team suspects JSON serialization burns too much CPU. They can evaluate at two levels:
 
-**Ở cấp vi mô**, đo thời gian tuần tự hóa các hồ sơ có kích thước và cấu trúc khác nhau. Cần kiểm tra cả hồ sơ nhỏ, hồ sơ lớn và các trường tùy chọn; chạy warm-up nếu runtime có JIT; bảo đảm đầu ra được sử dụng để tránh tối ưu hóa loại bỏ công việc. Kết quả giúp biết thư viện hoặc cách biểu diễn nào có chi phí tuần tự hóa thấp hơn.
+**At the micro level**, time serialization across profiles of varying sizes and structures. Test small profiles, large profiles, and optional fields; warm up if the runtime uses JIT; ensure output is consumed so optimizations cannot eliminate work. Results show which library or representation serializes cheapest.
 
-**Ở cấp hệ thống**, tạo tải API có tỷ lệ cache hit và cache miss, kích thước hồ sơ, tốc độ đến và mức đồng thời gần với tình huống mục tiêu. Đo thông lượng, p50, p95, p99, tỷ lệ lỗi, CPU, bộ nhớ, thời gian truy vấn cơ sở dữ liệu và thời gian chờ mạng. Nếu chỉ chạy các yêu cầu cache hit với hồ sơ nhỏ, thử nghiệm có thể bỏ qua đường xử lý chậm nhất.
+**At the system level**, drive API load with cache hit/miss ratios, profile sizes, arrival rates, and concurrency matching target conditions. Measure throughput, p50, p95, p99, error rate, CPU, memory, database query time, and network wait time. Running only cache-hit requests with tiny profiles would miss the slowest execution paths.
 
-Giả sử bước tuần tự hóa chỉ chiếm 5% thời gian xử lý và một thay đổi làm bước đó nhanh gấp đôi. Theo định luật Amdahl, mức tăng tốc toàn chương trình tối đa trong mô hình này là:
+Suppose serialization accounts for only 5% of processing time, and an optimization doubles serialization speed. By Amdahl's Law, the maximum program-wide speedup under this model is:
 
 \[
 S = \frac{1}{(1-p) + \frac{p}{s}}
 \]
 
-Trong đó \(p=0{,}05\) là phần thời gian được cải thiện và \(s=2\) là mức tăng tốc của phần đó. Khi thay số:
+Where \(p=0.05\) is the improved fraction and \(s=2\) is its speedup factor. Substituting numbers:
 
 \[
-S = \frac{1}{0{,}95 + \frac{0{,}05}{2}} \approx 1{,}026
+S = \frac{1}{0.95 + \frac{0.05}{2}} \approx 1.026
 \]
 
-Toàn bộ đường xử lý chỉ nhanh hơn khoảng 2,6% theo các giả định trên, dù riêng bước tuần tự hóa nhanh gấp đôi. Nếu benchmark hệ thống không cho thấy cải thiện, điều đó không nhất thiết có nghĩa benchmark vi mô sai; có thể phần được tối ưu chiếm tỷ trọng nhỏ, hoặc nút thắt đã chuyển sang cơ sở dữ liệu, mạng hay hàng đợi.
+The overall path speeds up by only about 2.6% under these assumptions, even though serialization itself became twice as fast. If the system benchmark shows negligible gain, the microbenchmark wasn't necessarily wrong; either the optimized part had small weight, or the bottleneck sits in the database, network, or queues.
 
-Nhóm cần đọc kết quả cùng số liệu tài nguyên. Nếu CPU giảm nhưng p99 không đổi, có thể độ trễ đang bị chi phối bởi một thành phần khác. Nếu thông lượng tăng nhưng tỷ lệ lỗi cũng tăng, thay đổi chưa chắc đáp ứng mục tiêu. Nếu chỉ tải nhỏ cải thiện, cần kiểm tra thêm ở mức đồng thời cao và tải có dữ liệu lớn.
+Read results alongside resource metrics. If CPU drops while p99 stays flat, latency is likely dominated by another stage. If throughput climbs while error rates climb too, the change may violate goals. If only light loads improve, test under high concurrency and large payloads.
 
-## 8. Cách trình bày kết quả benchmark
+## 8. Presenting Benchmark Results
 
-Một báo cáo đủ để người khác đánh giá hoặc lặp lại thử nghiệm nên có:
+A report detailed enough for others to evaluate or repeat an experiment should include:
 
-- **Mục tiêu:** câu hỏi, giả thuyết và quyết định mà kết quả hỗ trợ.
-- **Phạm vi:** thành phần hoặc đường xử lý được đo, mốc bắt đầu và kết thúc phép đo.
-- **Môi trường:** phần cứng, hệ điều hành, phiên bản phần mềm, cấu hình và giới hạn tài nguyên.
-- **Tải:** loại thao tác, cơ cấu yêu cầu, kích thước và phân bố dữ liệu, tốc độ đến, mức đồng thời, thời lượng và trạng thái cache.
-- **Phương pháp:** công cụ tạo tải, cách đo thời gian, warm-up, số lượt lặp và cách tính phân vị.
-- **Kết quả:** thông lượng, độ trễ theo phân vị, tỷ lệ lỗi, tài nguyên, số mẫu và độ biến động.
-- **Diễn giải:** khác biệt so với đường cơ sở, nút thắt quan sát được, giới hạn và điều kiện chưa được kiểm tra.
+- **Goal:** question, hypothesis, and decision supported by the results.
+- **Scope:** component or path measured, along with exact start and end boundaries.
+- **Environment:** hardware, OS, software versions, configs, and resource limits.
+- **Workload:** operation types, request mix, data sizes and distributions, arrival rates, concurrency, duration, and cache states.
+- **Methodology:** load generators, timing methods, warm-up, repetitions, and percentile formulas.
+- **Results:** throughput, latency percentiles, error rate, resource stats, sample counts, and dispersion.
+- **Interpretation:** differences vs. baseline, observed bottlenecks, limitations, and untested conditions.
 
-Khi so sánh hai phiên bản, cần dùng cùng định nghĩa chỉ số và cùng quy tắc tạo tải. Nếu có thay đổi môi trường, phải nêu rõ để người đọc đánh giá mức độ công bằng. Không nên chỉ công bố một điểm số cao nhất, bỏ qua các lần chạy thất bại hoặc chỉ chọn khoảng thời gian có kết quả thuận lợi.
+When comparing versions, use identical metric definitions and load-generation rules. If environments differ, disclose differences so readers can judge fairness. Never publish only a single peak score, hide failed runs, or cherry-pick favorable windows.
 
-## 9. Những lỗi diễn giải cần tránh
+## 9. Interpretation Errors to Avoid
 
-- **Đồng nhất benchmark vi mô với hiệu năng đầu cuối:** một hàm nhanh hơn không bảo đảm ứng dụng nhanh hơn nếu hàm đó không chiếm phần đáng kể thời gian xử lý.
-- **Chỉ dùng dữ liệu thuận lợi:** dữ liệu nhỏ, tuần tự hoặc có tính lặp lại cao có thể làm cache hoạt động tốt hơn nhiều so với tải thực tế.
-- **Chỉ báo cáo trung bình:** trung bình có thể che khuất độ trễ đuôi và một nhóm yêu cầu rất chậm.
-- **Bỏ qua tỷ lệ lỗi:** hệ thống có thể tăng thông lượng đo được bằng cách từ chối yêu cầu hoặc trả kết quả không hợp lệ.
-- **Không kiểm tra bộ tạo tải:** nếu máy phát tải hết CPU hoặc băng thông mạng, kết quả không phản ánh giới hạn của hệ thống đích.
-- **So sánh môi trường khác nhau:** thay đổi CPU, cấu hình bộ nhớ, phiên bản runtime hoặc giới hạn container có thể làm kết quả mất tính so sánh.
-- **Khái quát hóa từ một kịch bản:** không có một tải duy nhất đại diện cho mọi kiểu sử dụng; kết luận phải gắn với hồ sơ tải đã thử.
+- **Equating microbenchmarks with end-to-end performance:** a faster function does not guarantee a faster application if it accounts for a tiny fraction of total time.
+- **Testing only favorable inputs:** tiny, sequential, or repetitive data makes caches look far better than real loads.
+- **Reporting only averages:** averages mask tail latency and slow outliers.
+- **Ignoring error rates:** a system can boost apparent throughput by rejecting requests or returning invalid results.
+- **Failing to check the load generator:** if the generator maxes out CPU or network bandwidth, results reflect generator limits rather than the target system.
+- **Comparing across mismatched environments:** differing CPUs, memory setups, runtime versions, or container caps break comparability.
+- **Overgeneralizing from one scenario:** no single load fits all usage patterns; tie conclusions strictly to tested load profiles.
 
-## 10. Tự kiểm tra trước khi chấp nhận kết quả
+## 10. Pre-Acceptance Checklist
 
-- [ ] Câu hỏi và phạm vi benchmark đã được nêu rõ.
-- [ ] Tải thử nghiệm có mô tả thao tác, dữ liệu, tốc độ đến và mức đồng thời.
-- [ ] Các đặc trưng tải quan trọng đối với quyết định đã được kiểm tra về tính đại diện.
-- [ ] Môi trường, phiên bản và cấu hình được ghi lại.
-- [ ] Bộ tạo tải đủ năng lực và không phải nút thắt ngoài dự kiến.
-- [ ] Có warm-up khi cần và nhiều lượt đo độc lập.
-- [ ] Báo cáo cả độ trễ theo phân vị, thông lượng, tỷ lệ lỗi và tài nguyên phù hợp.
-- [ ] Kết luận không vượt quá phạm vi và điều kiện của phép thử.
+- [ ] Benchmark question and scope are clearly stated.
+- [ ] Test workload specifies operations, data, arrival rates, and concurrency.
+- [ ] Workload traits critical to the decision were checked for representativeness.
+- [ ] Environment, versions, and configurations are documented.
+- [ ] Load generator has ample capacity and is not an unintended bottleneck.
+- [ ] Warm-up was applied where needed, with multiple independent repetitions.
+- [ ] Percentiles, throughput, error rates, and relevant resource metrics are reported.
+- [ ] Conclusions stay within the scope and conditions of the test.
 
-## Kết luận
+## Conclusion
 
-Benchmark vi mô giúp hiểu chi phí của một thao tác hoặc thành phần; benchmark toàn hệ thống cho biết hiệu năng của đường xử lý khi các thành phần phối hợp dưới tải. Tải thử nghiệm quyết định kết quả có liên quan đến công việc thực tế hay không. Một đánh giá đáng tin cậy bắt đầu từ câu hỏi rõ ràng, mô tả tải có căn cứ, kiểm soát môi trường, đo nhiều chỉ số và trình bày giới hạn của kết quả. Khi kết hợp hai cấp độ benchmark, người phát triển có thể vừa tìm đúng nơi cần tối ưu vừa xác nhận thay đổi có cải thiện hiệu năng mà người dùng và hệ thống thực sự nhận được hay không.
+Microbenchmarks reveal the cost of an isolated operation or component; full-system benchmarks reveal how an entire path behaves as components interact under load. The test workload determines whether results apply to real work. Reliable evaluation begins with a clear question, grounded load modeling, controlled environments, multi-metric collection, and honest reporting of limitations. Combining both benchmark levels helps developers pinpoint what to optimize and verify whether changes actually improve user- and system-level performance.

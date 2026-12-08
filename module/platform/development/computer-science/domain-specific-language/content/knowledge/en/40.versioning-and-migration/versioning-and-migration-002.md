@@ -1,12 +1,12 @@
-# Tương thích cú pháp
+# Syntax Compatibility
 
-## 1. Tương thích cú pháp trong phiên bản và di trú DSL
+## 1. Syntax Compatibility in DSL Versioning and Migration
 
-Một ngôn ngữ miền chuyên biệt (Domain-Specific Language — DSL) thường được sử dụng lâu dài trong cấu hình, workflow, policy, rule, pipeline hoặc source code của nhiều nhóm. Khi ngôn ngữ phát triển, grammar có thể cần thêm keyword, operator, cấu trúc block hoặc cách viết mới. Những thay đổi đó có thể làm source cũ không còn parse được, hoặc khiến source từng hợp lệ được hiểu theo nghĩa khác. Vì vậy, **tương thích cú pháp (syntax compatibility)** là một phần quan trọng của chiến lược versioning và migration.
+A Domain-Specific Language (DSL) is often used long-term across configurations, workflows, policies, rules, pipelines, or source code maintained by many teams. As the language evolves, the grammar may need new keywords, operators, block structures, or syntactic forms. Those changes can prevent old source from parsing or cause previously valid source to be interpreted differently. Therefore, **syntax compatibility** is a critical part of any versioning and migration strategy.
 
-Tương thích cú pháp mô tả khả năng một phiên bản parser hoặc compiler tiếp tục chấp nhận và diễn giải source được viết theo phiên bản khác, trong phạm vi được xác định. Nó liên quan đến grammar, tokenization, precedence, reserved word, syntax form, default và cách parser xử lý construct cũ.
+Syntax compatibility describes the ability of a parser or compiler version to continue accepting and interpreting source written for another version within a defined scope. It involves grammar, tokenization, precedence, reserved words, syntactic forms, defaults, and how the parser handles legacy constructs.
 
-Ví dụ phiên bản đầu của DSL cho phép:
+For example, the initial version of a DSL might allow:
 
 ~~~text
 service payment {
@@ -14,7 +14,7 @@ service payment {
 }
 ~~~
 
-Phiên bản sau yêu cầu đơn vị thời gian rõ ràng:
+A later version requires explicit time units:
 
 ~~~text
 service payment {
@@ -22,55 +22,55 @@ service payment {
 }
 ~~~
 
-Nếu parser mới từ chối source cũ, đây là một thay đổi không tương thích về cú pháp. Nếu parser mới vẫn chấp nhận số nguyên và diễn giải là giây theo quy tắc cũ, nó có thể duy trì tương thích. Tuy nhiên, việc tự thêm đơn vị mặc định cũng cần được định nghĩa rõ vì nó ảnh hưởng semantics.
+If the new parser rejects the old source, this is a syntax-incompatible change. If the new parser still accepts bare integers and interprets them as seconds under the legacy rule, it can preserve compatibility. However, implicitly supplying a default unit must be clearly defined because it affects semantics.
 
-Tương thích cú pháp không chỉ là việc parser có parse thành công hay không. Parser có thể chấp nhận source cũ nhưng tạo AST hoặc semantics khác. Do đó cần xem xét cả syntax acceptance, AST shape, type checking và runtime behavior.
+Syntax compatibility is not merely whether the parser succeeds. A parser may accept old source yet produce a different AST or different semantics. Thus, syntax acceptance, AST shape, type checking, and runtime behavior must all be considered together.
 
-## 2. Các lớp tương thích
+## 2. Layers of Compatibility
 
-Khi nói về compatibility, cần xác định đang bảo đảm lớp nào.
+When discussing compatibility, you must specify which layer is guaranteed.
 
-### 2.1. Lexical compatibility
+### 2.1. Lexical Compatibility
 
-Token cũ tiếp tục được nhận diện như trước. Ví dụ identifier từng hợp lệ không bất ngờ trở thành keyword mới.
+Old tokens continue to be recognized as before. For instance, previously valid identifiers do not unexpectedly become new keywords.
 
-### 2.2. Grammar compatibility
+### 2.2. Grammar Compatibility
 
-Cấu trúc cú pháp cũ vẫn được parser chấp nhận và tạo ra cấu trúc tương ứng.
+Old syntactic structures remain accepted by the parser and yield corresponding AST structures.
 
-### 2.3. AST compatibility
+### 2.3. AST Compatibility
 
-Parser mới có thể tạo AST nội bộ khác nhưng các công cụ downstream vẫn nhận được biểu diễn tương thích hoặc có adapter.
+A new parser may produce a different internal AST, yet downstream tools still receive a compatible representation or work through an adapter.
 
-### 2.4. Semantic compatibility
+### 2.4. Semantic Compatibility
 
-Source cũ vẫn có cùng ý nghĩa nghiệp vụ, kiểu dữ liệu và hành vi runtime.
+Old source retains the same business meaning, data types, and runtime behavior.
 
-### 2.5. Diagnostic compatibility
+### 2.5. Diagnostic Compatibility
 
-Diagnostic code, severity, vị trí và nội dung thông báo có thể thay đổi. Nếu editor hoặc CI tiêu thụ diagnostic theo code ổn định, thay đổi format có thể phá integration dù grammar không đổi.
+Diagnostic codes, severities, locations, and message contents may change. If editors or CI consume diagnostics by stable codes, changing formats can break integrations even when the grammar has not changed.
 
-### 2.6. Tooling compatibility
+### 2.6. Tooling Compatibility
 
-Formatter, language server, linter, generator và migration tool vẫn xử lý source cũ.
+Formatters, language servers, linters, generators, and migration tools still process old source.
 
-### 2.7. Runtime compatibility
+### 2.7. Runtime Compatibility
 
-Artifact hoặc workflow đã biên dịch từ source cũ tiếp tục chạy đúng với runtime mới, nếu hệ thống cam kết hỗ trợ.
+Artifacts or workflows compiled from old source continue to execute correctly on a new runtime if the system promises support.
 
-### 2.8. Phân biệt syntax với behavior
+### 2.8. Distinguishing Syntax from Behavior
 
-Một source có thể vẫn parse được nhưng hành vi thay đổi do default mới hoặc operator precedence mới. Đó là semantic compatibility issue, dù syntax acceptance vẫn đạt.
+Source may still parse cleanly while behavior changes due to new defaults or updated operator precedence. That is a semantic compatibility issue even though syntax acceptance holds.
 
-## 3. Backward và forward compatibility
+## 3. Backward and Forward Compatibility
 
-Hai thuật ngữ này mô tả hướng tương thích giữa producer và consumer hoặc giữa source và parser.
+These two terms describe the direction of compatibility between producers and consumers or between source and parser.
 
-### 3.1. Backward compatibility
+### 3.1. Backward Compatibility
 
-Parser/compiler phiên bản mới chấp nhận source được viết cho phiên bản cũ và giữ semantics được cam kết.
+A new parser/compiler version accepts source written for an older version and preserves the promised semantics.
 
-Ví dụ source DSL v1 vẫn được parser v2 đọc:
+For example, DSL v1 source is still read by parser v2:
 
 ~~~text
 language_version = "1"
@@ -78,35 +78,35 @@ rule "eligible" when customer.age >= 18
 then outcome = APPROVE
 ~~~
 
-### 3.2. Forward compatibility
+### 3.2. Forward Compatibility
 
-Một parser hoặc tool cũ có thể xử lý source được tạo bởi phiên bản mới trong phạm vi được định nghĩa. Điều này khó hơn nếu source mới dùng syntax mà parser cũ không hiểu.
+An older parser or tool can process source produced for a newer version within a defined scope. This is harder if the new source uses syntax the old parser does not understand.
 
-Ví dụ một formatter cũ có thể giữ nguyên extension block chưa biết thay vì xóa nó, nhưng nó không nhất thiết có thể thực thi construct mới.
+For example, an old formatter might preserve an unknown extension block verbatim instead of deleting it, though it cannot necessarily execute the new construct.
 
-### 3.3. Full compatibility
+### 3.3. Full Compatibility
 
-Một số hệ thống schema dùng thuật ngữ full compatibility cho cả hai hướng. Với DSL source, cần định nghĩa cụ thể: parser nào đọc source nào, compiler nào tạo artifact nào và semantics nào được bảo đảm.
+Some schema systems use the term full compatibility for both directions. For DSL source, you must define specifics: which parser reads which source, which compiler builds which artifact, and which semantics are guaranteed.
 
-### 3.4. Compatibility matrix
+### 3.4. Compatibility Matrix
 
 | Source version | Parser v1 | Parser v2 | Parser v3 |
 |---|---|---|---|
-| v1 | Native | Backward-compatible | Backward-compatible nếu còn support |
-| v2 | Không hỗ trợ syntax mới | Native | Backward-compatible |
-| v3 | Không hỗ trợ | Có thể từ chối | Native |
+| v1 | Native | Backward-compatible | Backward-compatible if still supported |
+| v2 | New syntax unsupported | Native | Backward-compatible |
+| v3 | Unsupported | May reject | Native |
 
-Đây là ví dụ minh họa. Một dự án nên công bố ma trận thực tế cùng thời hạn hỗ trợ.
+This is an illustrative example. A real project should publish an actual matrix along with support timelines.
 
-### 3.5. Compatibility không tự động theo số version
+### 3.5. Compatibility Does Not Follow Automatically from Version Numbers
 
-Tăng major version thường báo hiệu có thể có breaking change, nhưng không phải mọi major đều phải phá cú pháp. Tăng minor version cũng không bảo đảm parser cũ hiểu syntax mới.
+Incrementing a major version usually signals potential breaking changes, though not every major version must break syntax. Incrementing a minor version does not guarantee an old parser understands new syntax either.
 
-## 4. Version declaration trong source DSL
+## 4. Version Declarations in DSL Source
 
-Một cách rõ ràng để quản lý cú pháp là cho source khai báo language version.
+A clear way to manage syntax is letting source declare its language version.
 
-### 4.1. File-level version
+### 4.1. File-Level Version
 
 ~~~text
 language_version = "2"
@@ -116,243 +116,243 @@ workflow "order-approval" {
 }
 ~~~
 
-Parser hoặc compiler dùng version này để chọn grammar và semantic rules phù hợp.
+The parser or compiler uses this version to select the appropriate grammar and semantic rules.
 
-### 4.2. Module-level version
+### 4.2. Module-Level Version
 
-Một project có thể có nhiều module dùng version khác nhau. Module manifest có thể xác định version mặc định, còn file riêng có thể override nếu policy cho phép.
+A project may contain multiple modules using different versions. A module manifest can define the default version, while individual files can override it if policy permits.
 
-### 4.3. Project-level version
+### 4.3. Project-Level Version
 
-Project manifest có thể pin DSL version để mọi file dùng cùng semantics, giúp build reproducible.
+The project manifest can pin the DSL version so all files share the same semantics, making builds reproducible.
 
-### 4.4. Version range
+### 4.4. Version Ranges
 
-Dependency hoặc plugin có thể khai báo dải version tương thích:
+Dependencies or plugins can declare compatible version ranges:
 
 ~~~text
 requires dsl >= "2.1" and < "3.0"
 ~~~
 
-### 4.5. Default version
+### 4.5. Default Version
 
-Nếu source không khai báo version, compiler cần một quy tắc: dùng version mặc định hiện hành, dùng version theo project metadata hoặc từ chối để tránh diễn giải mơ hồ.
+If source omits a version declaration, the compiler needs a rule: use the current default version, use the project metadata version, or reject the file to avoid ambiguous interpretation.
 
-### 4.6. Pinning và reproducibility
+### 4.6. Pinning and Reproducibility
 
-Build nên ghi lại DSL version, compiler version, plugin version và dependency version. Nếu chỉ dùng latest, source có thể được parse khác nhau theo thời điểm.
+Builds should record the DSL version, compiler version, plugin versions, and dependency versions. Relying only on `latest` can cause the same source to parse differently over time.
 
-### 4.7. Version syntax riêng với application version
+### 4.7. Separating Syntax Version from Application Version
 
-Version của DSL language khác version của ứng dụng, package hoặc workflow. Không nên dùng một số version chung cho mọi lớp nếu chúng có lifecycle khác nhau.
+The DSL language version differs from the application, package, or workflow version. Avoid sharing one version number across all layers when they have distinct lifecycles.
 
-## 5. Grammar evolution
+## 5. Grammar Evolution
 
-Grammar thay đổi theo nhu cầu ngôn ngữ, nhưng mỗi thay đổi cần được đánh giá tác động tới source hiện có.
+Grammars evolve to meet language needs, but every change must be evaluated for its impact on existing source.
 
-### 5.1. Additive syntax
+### 5.1. Additive Syntax
 
-Thêm một construct mới thường ít rủi ro hơn nếu không chiếm token hoặc chuỗi ký tự từng được dùng hợp lệ theo cách khác.
+Adding a new construct carries lower risk if it does not claim tokens or character sequences previously valid in another role.
 
-### 5.2. New keyword
+### 5.2. New Keywords
 
-Thêm keyword có thể làm identifier cũ không còn hợp lệ:
+Adding a keyword can invalidate old identifiers:
 
 ~~~text
 let policy = "standard"
 ~~~
 
-Nếu phiên bản mới dùng policy làm reserved word, source cũ có thể bị lỗi. Có thể dùng contextual keyword, escape identifier hoặc deprecation period.
+If the new version reserves `policy`, old source may fail. Contextual keywords, escaped identifiers, or a deprecation period can mitigate this.
 
-### 5.3. New operator
+### 5.3. New Operators
 
-Thêm operator có thể thay đổi tokenization hoặc precedence. Ví dụ chuỗi hai ký tự trước đây được hiểu thành hai token riêng có thể trở thành operator mới.
+Adding an operator can alter tokenization or precedence. For instance, a two-character sequence previously parsed as two separate tokens might become a single new operator.
 
-### 5.4. Precedence change
+### 5.4. Precedence Changes
 
-Đổi precedence có thể khiến cùng một expression tạo AST khác. Đây là breaking change về semantics dù grammar vẫn chấp nhận source.
+Changing precedence can cause the same expression to build a different AST. This is a semantic breaking change even though the grammar still accepts the source.
 
-### 5.5. Associativity change
+### 5.5. Associativity Changes
 
-Đổi cách kết hợp operator có thể làm biểu thức số học hoặc logic thay đổi kết quả.
+Changing operator associativity can alter the results of arithmetic or logical expressions.
 
-### 5.6. Optional thành required
+### 5.6. Optional Becoming Required
 
-Một field hoặc clause từng tùy chọn trở thành bắt buộc sẽ làm source cũ không còn hợp lệ.
+Making a previously optional field or clause mandatory invalidates existing source.
 
-### 5.7. Syntax removal
+### 5.7. Syntax Removal
 
-Xóa construct cũ là breaking change. Cần deprecation, migration guide và thời gian hỗ trợ.
+Removing an old construct is a breaking change. It requires deprecation, a migration guide, and a support window.
 
 ### 5.8. Ambiguity
 
-Thêm production có thể tạo ambiguity hoặc làm parser chọn nhánh khác. Cần kiểm tra grammar conflict và test các input gần ranh giới.
+Adding productions can introduce ambiguity or cause the parser to take a different branch. Check for grammar conflicts and test inputs near boundaries.
 
-## 6. Lexical compatibility và identifier
+## 6. Lexical Compatibility and Identifiers
 
-Thay đổi lexer đôi khi có ảnh hưởng rộng hơn thay đổi grammar.
+Lexer changes sometimes have broader impact than grammar changes.
 
-### 6.1. Reserved word
+### 6.1. Reserved Words
 
-Reserved word không được dùng làm identifier. Khi thêm keyword mới, cần tìm các identifier cũ có cùng spelling.
+Reserved words cannot be used as identifiers. Before introducing a new keyword, scan for existing identifiers with the same spelling.
 
-### 6.2. Contextual keyword
+### 6.2. Contextual Keywords
 
-Contextual keyword chỉ được xem là keyword trong một vị trí grammar nhất định. Cách này giảm nguy cơ phá identifier cũ nhưng làm lexer/parser cần phối hợp rõ.
+A contextual keyword is treated as a keyword only in specific grammar positions. This reduces the risk of breaking old identifiers, though it requires clear coordination between lexer and parser.
 
-### 6.3. Escaped identifier
+### 6.3. Escaped Identifiers
 
-DSL có thể cho phép escape keyword bằng một delimiter riêng:
+A DSL can allow escaping keywords using a dedicated delimiter:
 
 ~~~text
 let |policy| = "legacy-value"
 ~~~
 
-Syntax escape phải được định nghĩa ổn định và formatter cần giữ hoặc chuẩn hóa nhất quán.
+Escape syntax must be stably defined, and the formatter should preserve or normalize it consistently.
 
-### 6.4. Case sensitivity
+### 6.4. Case Sensitivity
 
-Đổi từ case-insensitive sang case-sensitive có thể làm identifier trước đây trùng nhau hoặc khác nhau. Đây thường là thay đổi breaking.
+Switching from case-insensitive to case-sensitive can cause previously identical identifiers to diverge or vice versa. This is typically a breaking change.
 
-### 6.5. Unicode normalization
+### 6.5. Unicode Normalization
 
-Hai identifier có thể nhìn giống nhau nhưng có code point khác nhau. Thay đổi normalization policy có thể làm symbol resolution thay đổi.
+Two identifiers may look identical while having different code points. Changing normalization policy can alter symbol resolution.
 
-### 6.6. Whitespace và comments
+### 6.6. Whitespace and Comments
 
-Thay quy tắc whitespace hoặc comment có thể khiến source cũ tokenize khác. Cần test newline, tab, Unicode whitespace và nested comment nếu hỗ trợ.
+Changing whitespace or comment rules can cause old source to tokenize differently. Test newlines, tabs, Unicode whitespace, and nested comments if supported.
 
-### 6.7. String và numeric literal
+### 6.7. String and Numeric Literals
 
-Thay escape sequence, separator, exponent hoặc đơn vị literal có thể làm dữ liệu cũ parse khác. Literal semantics cần được version hóa nếu thay đổi không tương thích.
+Changing escape sequences, separators, exponents, or literal units can alter how legacy data parses. Literal semantics must be versioned if changes are incompatible.
 
-## 7. AST evolution và parser adapter
+## 7. AST Evolution and Parser Adapters
 
-Parser có thể giữ grammar cũ nhưng AST internal model thay đổi theo thời gian.
+A parser may preserve old grammar while the internal AST model evolves over time.
 
-### 7.1. AST là contract nội bộ
+### 7.1. AST as an Internal Contract
 
-IDE, formatter, linter, code generator và plugin có thể phụ thuộc AST. Thay node type hoặc field có thể phá API của tooling.
+IDEs, formatters, linters, code generators, and plugins may depend on the AST. Changing node types or fields can break tooling APIs.
 
 ### 7.2. Canonical AST
 
-Có thể parse nhiều syntax version vào một canonical AST chung. Cách này giúp các phase downstream không phải xử lý mọi biến thể syntax.
+Multiple syntax versions can be parsed into a shared canonical AST. This prevents downstream phases from having to handle every syntax variant.
 
-### 7.3. Version-specific AST
+### 7.3. Version-Specific AST
 
-Trong một số hệ thống, AST khác nhau theo version rồi được normalize qua adapter. Điều này hữu ích khi semantics thực sự khác nhau.
+In some systems, ASTs differ by version and are normalized via adapters. This is useful when semantics genuinely differ.
 
-### 7.4. Preserve source syntax
+### 7.4. Preserving Source Syntax
 
-Formatter hoặc migration tool có thể cần biết construct gốc để giữ comment, whitespace và style. AST semantic thuần có thể không giữ đủ trivia.
+Formatters or migration tools may need the original construct to retain comments, whitespace, and style. A purely semantic AST may discard necessary trivia.
 
-### 7.5. Unknown node
+### 7.5. Unknown Nodes
 
-Tool cũ có thể giữ unknown syntax node như opaque source slice để tránh xóa dữ liệu khi chỉnh sửa một phần file. Nó không có nghĩa tool có thể hiểu hoặc thực thi node đó.
+An older tool might preserve an unknown syntax node as an opaque source slice to avoid deleting data when editing part of a file. This does not mean the tool understands or can execute that node.
 
-### 7.6. Source map
+### 7.6. Source Maps
 
-Sau khi normalize AST, cần giữ mapping từ node canonical về source span để diagnostics và refactoring trỏ đúng vị trí.
+After AST normalization, preserve mappings from canonical nodes back to source spans so diagnostics and refactorings point to the exact locations.
 
-## 8. Semantic compatibility
+## 8. Semantic Compatibility
 
-Một thay đổi cú pháp có thể giữ source hợp lệ nhưng làm thay đổi cách hiểu.
+A syntactic change can keep source valid while changing how it is interpreted.
 
-### 8.1. Default change
+### 8.1. Default Changes
 
-Ví dụ timeout không khai báo trước đây là vô hạn, phiên bản mới mặc định 30 giây. Source không đổi nhưng runtime behavior thay đổi.
+For example, an omitted timeout used to mean infinite, whereas the new version defaults to 30 seconds. Source is unchanged, yet runtime behavior changes.
 
-### 8.2. Operator precedence
+### 8.2. Operator Precedence
 
-Nếu precedence của AND và OR thay đổi, expression không có ngoặc có thể đổi kết quả.
+If the precedence of `AND` and `OR` changes, unparenthesized expressions can evaluate differently.
 
-### 8.3. Numeric semantics
+### 8.3. Numeric Semantics
 
-Đổi integer division, overflow behavior hoặc decimal rounding có thể làm rule tính toán khác.
+Changing integer division, overflow behavior, or decimal rounding can alter rule calculations.
 
-### 8.4. Null semantics
+### 8.4. Null Semantics
 
-Đổi cách xử lý null trong comparison hoặc coalescing operator có thể ảnh hưởng nhiều rule.
+Changing how `null` behaves in comparisons or coalescing operators can affect numerous rules.
 
-### 8.5. Evaluation order
+### 8.5. Evaluation Order
 
-Đổi từ left-to-right sang unspecified hoặc lazy evaluation có thể thay đổi side effect và exception behavior.
+Switching from left-to-right to unspecified or lazy evaluation can change side effects and exception behavior.
 
-### 8.6. Enum expansion
+### 8.6. Enum Expansion
 
-Thêm enum variant có thể làm pattern match cũ không còn exhaustive. Parser vẫn chấp nhận source nhưng semantic analysis có thể cần cảnh báo hoặc lỗi.
+Adding enum variants can make old pattern matches non-exhaustive. The parser still accepts the source, though semantic analysis may warn or error.
 
-### 8.7. Compatibility mode
+### 8.7. Compatibility Mode
 
-Compiler có thể chọn semantic profile theo language version, thay vì áp dụng một semantics duy nhất cho mọi source.
+The compiler can select a semantic profile based on the language version rather than applying one uniform semantics to all source.
 
-## 9. Deprecation và removal policy
+## 9. Deprecation and Removal Policy
 
-Deprecation cho người dùng thời gian chuyển đổi trước khi syntax bị loại bỏ.
+Deprecation gives users time to migrate before syntax is removed.
 
-### 9.1. Deprecation stages
+### 9.1. Deprecation Stages
 
-Một vòng đời thường gồm:
+A typical lifecycle includes:
 
-1. Introduced: syntax mới được thêm.
-2. Supported: syntax cũ và mới cùng được chấp nhận.
-3. Deprecated: syntax cũ vẫn chạy nhưng có warning.
-4. Restricted: syntax cũ cần compatibility flag.
-5. Removed: parser mới từ chối syntax cũ.
+1. Introduced: new syntax is added.
+2. Supported: both old and new syntax are accepted.
+3. Deprecated: old syntax still runs but emits a warning.
+4. Restricted: old syntax requires a compatibility flag.
+5. Removed: the new parser rejects old syntax.
 
-### 9.2. Warning quality
+### 9.2. Warning Quality
 
-Warning nên nêu construct cũ, lý do, construct thay thế và phiên bản dự kiến loại bỏ.
+Warnings should name the old construct, the reason, the replacement construct, and the planned removal version.
 
-### 9.3. Deprecation identifier
+### 9.3. Deprecation Identifiers
 
-Diagnostic code nên ổn định để CI hoặc editor có thể lọc và theo dõi.
+Diagnostic codes should remain stable so CI or editors can filter and track them.
 
-### 9.4. Sunset date
+### 9.4. Sunset Dates
 
-Thông báo thời điểm ngừng hỗ trợ giúp nhóm sở hữu source lên kế hoạch migration. Thời gian cần phù hợp với mức độ phổ biến và rủi ro của syntax.
+Announcing when support ends helps source owners plan migrations. The timeline should match the syntax's prevalence and risk.
 
-### 9.5. Compatibility flag
+### 9.5. Compatibility Flags
 
-Flag tạm thời có thể cho phép chạy source cũ trong giai đoạn chuyển tiếp. Cần có owner, ngày hết hạn và metric theo dõi mức sử dụng.
+Temporary flags can allow old source to run during transition periods. They require an owner, an expiration date, and usage metrics.
 
-### 9.6. Không deprecate quá lâu
+### 9.6. Do Not Deprecate Forever
 
-Giữ quá nhiều syntax cũ làm parser, documentation và test matrix phình lớn. Cần có policy rõ để quyết định giữ, chuyển hoặc loại.
+Keeping too much legacy syntax bloats parsers, documentation, and test matrices. Clear policies are needed to decide when to keep, migrate, or remove constructs.
 
-## 10. Versioned grammar và parser selection
+## 10. Versioned Grammar and Parser Selection
 
-Compiler có thể chọn grammar dựa trên language version.
+The compiler can select a grammar based on the language version.
 
-### 10.1. Separate grammar
+### 10.1. Separate Grammars
 
-Mỗi version có grammar riêng. Cách này dễ giữ semantics cũ nhưng tăng chi phí bảo trì và test.
+Each version maintains its own grammar. This makes preserving old semantics straightforward at the cost of higher maintenance and testing overhead.
 
-### 10.2. Shared grammar with feature gates
+### 10.2. Shared Grammar with Feature Gates
 
-Một grammar chung có điều kiện cho phép construct theo version. Cách này giảm duplicate nhưng có thể làm parser logic phức tạp.
+A single shared grammar enables or disables constructs conditionally by version. This reduces duplication but can complicate parser logic.
 
-### 10.3. Parse then validate
+### 10.3. Parse Then Validate
 
-Parser có thể chấp nhận một grammar superset, sau đó semantic validation kiểm tra construct có được phép ở version hiện tại hay không.
+The parser may accept a superset grammar, leaving semantic validation to check whether a construct is permitted in the current version.
 
-### 10.4. Version-specific parser facade
+### 10.4. Version-Specific Parser Facade
 
-Facade chọn parser tương ứng và trả về canonical AST. Phần còn lại của compiler làm việc với một API thống nhất.
+A facade picks the matching parser and returns a canonical AST. The rest of the compiler works against a unified API.
 
-### 10.5. Version negotiation
+### 10.5. Version Negotiation
 
->Nếu DSL được trao đổi qua API hoặc remote compiler, client và server cần thống nhất language version, feature set và compiler capability.
+>If DSL is exchanged over an API or remote compiler, client and server must agree on language version, feature set, and compiler capabilities.
 
-### 10.6. Unknown feature
+### 10.6. Unknown Features
 
-Nếu source yêu cầu feature mới mà compiler không hỗ trợ, báo lỗi có version và feature name rõ ràng thay vì parse sai một cách im lặng.
+If source requests a new feature unsupported by the compiler, report an error citing the version and feature name explicitly instead of silently misparsing.
 
-## 11. Feature flags và capability declarations
+## 11. Feature Flags and Capability Declarations
 
-Không phải mọi thay đổi đều cần tăng language version nếu hệ thống có cơ chế feature rõ ràng.
+Not every change needs a language version bump if the system has an explicit feature mechanism.
 
-### 11.1. Feature flag trong source
+### 11.1. Feature Flags in Source
 
 ~~~text
 features {
@@ -361,95 +361,95 @@ features {
 }
 ~~~
 
-### 11.2. Capability requirement
+### 11.2. Capability Requirements
 
-Source có thể khai báo yêu cầu compiler phải hỗ trợ một capability. Compiler kiểm tra capability trước khi phân tích hoặc thực thi.
+Source can declare that the compiler must support a given capability. The compiler checks capabilities prior to analysis or execution.
 
-### 11.3. Feature detection
+### 11.3. Feature Detection
 
-Compiler có thể cung cấp capability query để tooling biết construct nào được hỗ trợ mà không cần đoán từ version string.
+The compiler can expose a capability query so tooling knows which constructs are supported without guessing from version strings.
 
-### 11.4. Flag scope
+### 11.4. Flag Scope
 
-Flag có thể áp dụng toàn file, module hoặc block. Cần quy định precedence và cấm override ở nơi có thể làm semantics mơ hồ.
+Flags may apply to an entire file, module, or block. Precedence rules must be defined, and overrides disallowed wherever they would make semantics ambiguous.
 
-### 11.5. Feature flag không thay thế versioning
+### 11.5. Feature Flags Do Not Replace Versioning
 
-Feature flag phù hợp thử nghiệm hoặc rollout có kiểm soát. Version vẫn cần để tái lập build và xác định contract tổng thể.
+Feature flags suit experimentation or controlled rollouts. Versions are still required to reproduce builds and define the overall contract.
 
-### 11.6. Flag lifecycle
+### 11.6. Flag Lifecycle
 
-Mỗi flag cần trạng thái experimental, stable, deprecated hoặc removed. Tránh để flag thử nghiệm tồn tại vô thời hạn.
+Each flag needs a status: experimental, stable, deprecated, or removed. Avoid letting experimental flags linger indefinitely.
 
-## 12. Migration strategy
+## 12. Migration Strategy
 
-Migration chuyển source hoặc project từ một version DSL sang version khác.
+Migration transforms source or projects from one DSL version to another.
 
-### 12.1. Manual migration
+### 12.1. Manual Migration
 
-Developer đọc migration guide và sửa source. Cách này phù hợp khi thay đổi mang tính nghiệp vụ hoặc cần quyết định con người.
+Developers read the migration guide and update source by hand. This fits changes requiring business logic adjustments or human judgment.
 
-### 12.2. Automated migration
+### 12.2. Automated Migration
 
-Tool phân tích source cũ và biến đổi syntax sang dạng mới. Tự động hóa tốt với rename, syntax rewrite hoặc thêm annotation có quy tắc rõ.
+Tools analyze old source and transform syntax into the new form. Automation works well for renames, syntax rewrites, or rule-based annotations.
 
-### 12.3. In-place migration
+### 12.3. In-Place Migration
 
-Tool ghi trực tiếp file đã sửa. Cần backup, diff review và khả năng rollback.
+The tool writes modified files directly. This requires backups, diff review, and rollback capability.
 
-### 12.4. Non-destructive migration
+### 12.4. Non-Destructive Migration
 
-Tool tạo file hoặc branch mới để review trước khi thay thế source hiện tại.
+The tool writes new files or a separate branch for review before replacing existing source.
 
-### 12.5. Staged migration
+### 12.5. Staged Migration
 
-Project có thể nâng từng module, package hoặc workflow thay vì chuyển toàn bộ cùng lúc. Dependency giữa module cần có compatibility bridge.
+Projects can upgrade individual modules, packages, or workflows rather than switching everything at once. Cross-module dependencies require compatibility bridges.
 
-### 12.6. Migration manifest
+### 12.6. Migration Manifest
 
-Ghi source version, target version, migration tool version, thời điểm, file đã chuyển và warning còn lại. Manifest giúp tái lập và audit.
+Record source version, target version, migration tool version, timestamp, modified files, and remaining warnings. The manifest enables reproducibility and auditing.
 
-## 13. AST-based codemod
+## 13. AST-Based Codemods
 
-Codemod là chương trình biến đổi source có quy tắc. Với DSL, codemod nên làm việc trên AST hoặc syntax tree có giữ trivia thay vì thay chuỗi thuần túy.
+A codemod is a program that performs rule-based source transformations. For DSLs, codemods should operate on ASTs or syntax trees that preserve trivia rather than plain string replacement.
 
-### 13.1. Vì sao không chỉ dùng regex
+### 13.1. Why Regex Alone Is Insufficient
 
-Regex có thể sửa text đơn giản nhưng khó phân biệt keyword trong comment, string, identifier hoặc nested expression. AST-aware transformation hiểu cấu trúc cú pháp.
+Regex can handle simple text edits but struggles to distinguish keywords inside comments, strings, identifiers, or nested expressions. AST-aware transformations understand syntactic structure.
 
-### 13.2. Parse source cũ
+### 13.2. Parsing Old Source
 
-Codemod dùng parser đúng version nguồn để tạo syntax tree. Nếu parser mới không còn hỗ trợ cú pháp cũ, cần giữ parser legacy hoặc parser migration.
+The codemod uses the parser matching the source version to build a syntax tree. If the new parser no longer accepts old syntax, a legacy or migration parser must be retained.
 
-### 13.3. Rewrite node
+### 13.3. Rewriting Nodes
 
-Transformation tìm node cũ và thay bằng node mới, ví dụ đổi field name, thêm unit hoặc thay block syntax.
+Transformations locate old nodes and replace them with new nodes—for example, renaming fields, adding units, or changing block syntax.
 
-### 13.4. Preserve comments
+### 13.4. Preserving Comments
 
-Comment, whitespace và formatting có thể có giá trị cho người dùng. Concrete syntax tree hoặc trivia attachment giúp giữ chúng.
+Comments, whitespace, and formatting carry value for authors. Concrete syntax trees or trivia attachments help retain them.
 
-### 13.5. Reparse output
+### 13.5. Reparsing Output
 
-Sau khi rewrite, parse lại source mới bằng target parser để xác nhận cấu trúc có thể được đọc.
+After rewriting, reparse the new source with the target parser to verify structural validity.
 
-### 13.6. Semantic validation
+### 13.6. Semantic Validation
 
-Codemod cần chạy semantic analysis hoặc migration check để xác nhận việc rewrite giữ ý nghĩa dự kiến.
+The codemod should run semantic analysis or migration checks to verify that the rewrite preserves intended meaning.
 
-### 13.7. Idempotent codemod
+### 13.7. Idempotent Codemods
 
-Chạy migration hai lần không nên tiếp tục làm thay đổi source đã chuyển. Tính idempotent giúp migration an toàn khi chạy lại.
+Running a migration twice should not keep modifying already migrated source. Idempotency makes re-running migrations safe.
 
-## 14. Ví dụ migration cú pháp
+## 14. Syntax Migration Examples
 
-Giả sử version cũ dùng:
+Suppose the old version used:
 
 ~~~text
 retry = 3
 ~~~
 
-Version mới dùng block rõ ràng:
+The new version uses an explicit block:
 
 ~~~text
 retry {
@@ -458,281 +458,281 @@ retry {
 }
 ~~~
 
-Migration cần xác định retry = 3 trước đây có nghĩa tổng số attempt hay số lần thử lại thêm. Nếu semantics cũ không rõ, tool không nên tự động đoán; nó có thể phát warning và yêu cầu lựa chọn.
+The migration must determine whether `retry = 3` previously meant total attempts or extra retries. If old semantics are unclear, the tool must not guess automatically; it can emit a warning and ask for a choice.
 
-### 14.1. Rename field
+### 14.1. Field Renames
 
-Field endpoint đổi thành base_url có thể được rewrite tự động nếu mapping một-một và không có tên trùng khác.
+Renaming `endpoint` to `base_url` can be rewritten automatically if the mapping is one-to-one and no name collision exists.
 
-### 14.2. Add unit
+### 14.2. Adding Units
 
-Giá trị timeout = 5 có thể được đổi thành timeout = 5s nếu contract cũ xác định số đó là giây. Nếu đơn vị cũ phụ thuộc môi trường, cần manual review.
+`timeout = 5` can be rewritten to `timeout = 5s` if the old contract specified seconds. If the old unit depended on environment settings, manual review is needed.
 
-### 14.3. Replace keyword
+### 14.3. Replacing Keywords
 
-Keyword cũ có thể được thay bằng syntax mới nếu không xung đột với identifier hoặc string.
+Old keywords can be replaced with new syntax provided they do not collide with identifiers or strings.
 
-### 14.4. Restructure block
+### 14.4. Restructuring Blocks
 
->Một cấu trúc phẳng có thể được chuyển thành block lồng. Codemod cần giữ thứ tự khai báo nếu thứ tự có semantics.
+>A flat structure can be converted into a nested block. The codemod must preserve declaration order if order carries semantics.
 
-### 14.5. Preserve behavior
+### 14.5. Preserving Behavior
 
->Mỗi migration rule nên mô tả điều kiện áp dụng và lý do transformation giữ semantics. Với thay đổi không thể bảo toàn, report cần đánh dấu manual action.
+>Each migration rule should document its applicability conditions and why the transformation preserves semantics. For changes that cannot be preserved automatically, the report must flag manual action.
 
-## 15. Migration diagnostics
+## 15. Migration Diagnostics
 
-Compiler và migration tool cần thông báo rõ về syntax cũ.
+Compilers and migration tools need to report legacy syntax clearly.
 
-### 15.1. Deprecation warning
+### 15.1. Deprecation Warnings
 
-Warning chỉ ra construct cũ, version giới thiệu deprecation và replacement.
+Warnings point out the old construct, the version where deprecation started, and the replacement.
 
-### 15.2. Migration hint
+### 15.2. Migration Hints
 
-Hint có thể hiển thị bản rewrite dự kiến hoặc link tới tài liệu migration.
+Hints can show the expected rewrite or link to migration documentation.
 
-### 15.3. Unsupported syntax error
+### 15.3. Unsupported Syntax Errors
 
-Lỗi cần nêu language version hiện tại, version tối thiểu cần thiết và cách nâng version.
+Errors should state the current language version, minimum required version, and how to upgrade.
 
-### 15.4. Ambiguous migration
+### 15.4. Ambiguous Migrations
 
-Nếu một syntax cũ có nhiều cách hiểu ở version mới, tool cần báo ambiguity thay vì chọn tùy ý.
+If old syntax has multiple interpretations in the new version, the tool must report ambiguity rather than picking arbitrarily.
 
-### 15.5. Diagnostic stability
+### 15.5. Diagnostic Stability
 
-Diagnostic code nên ổn định qua minor releases nếu tooling bên ngoài dựa vào nó. Message có thể được cải thiện mà không đổi code.
+Diagnostic codes should remain stable across minor releases if external tooling relies on them. Messages can be refined without changing codes.
 
-### 15.6. Machine-readable report
+### 15.6. Machine-Readable Reports
 
-Migration report có thể cung cấp JSON hoặc structured format với file, range, rule ID, status và action required.
+Migration reports can output JSON or another structured format with file, range, rule ID, status, and required action.
 
-## 16. Tương thích formatter và language server
+## 16. Formatter and Language Server Compatibility
 
-Tooling thường tồn tại lâu hơn một lần compile và có thể gặp source nhiều version.
+Tooling often outlives a single compilation and must handle multi-version source.
 
-### 16.1. Formatter
+### 16.1. Formatters
 
-Formatter cần parse source version tương ứng và giữ semantics. Không nên tự chuyển syntax deprecated trừ khi người dùng bật rewrite mode.
+Formatters should parse the corresponding source version and preserve semantics. Do not rewrite deprecated syntax automatically unless the user enables rewrite mode.
 
-### 16.2. Language server
+### 16.2. Language Servers
 
-Language server cần biết language version của workspace hoặc file để completion, diagnostics và code action đúng.
+Language servers must know the language version of the workspace or file so completion, diagnostics, and code actions are accurate.
 
 ### 16.3. Completion
 
-Completion chỉ nên gợi ý keyword và syntax được hỗ trợ trong version hiện tại hoặc capability đã bật.
+Completion should suggest only keywords and syntax supported in the current version or enabled capabilities.
 
-### 16.4. Code action
+### 16.4. Code Actions
 
-Code action có thể cung cấp quick fix cho deprecated syntax. Quick fix nên giới hạn phạm vi thay đổi và hiển thị preview.
+Code actions can offer quick fixes for deprecated syntax. Quick fixes should scope changes narrowly and show a preview.
 
 ### 16.5. Refactoring
 
-Rename symbol phải hiểu identifier escaping và keyword status theo version để không tạo source sai.
+Symbol renaming must understand identifier escaping and keyword status per version so it does not generate invalid source.
 
-### 16.6. Mixed-version workspace
+### 16.6. Mixed-Version Workspaces
 
-Workspace có thể chứa module khác version. Language server cần giữ context theo module thay vì áp dụng một parser version toàn cục.
+Workspaces may contain modules on different versions. The language server must maintain per-module context rather than applying a global parser version.
 
-## 17. Package, module và dependency compatibility
+## 17. Package, Module, and Dependency Compatibility
 
-Source DSL có thể import package hoặc module do nhóm khác phát hành.
+DSL source may import packages or modules published by other teams.
 
-### 17.1. Module language version
+### 17.1. Module Language Version
 
-Mỗi module có thể khai báo version DSL mà nó dùng. Compiler cần kiểm tra module dependency có tương thích với compiler và consumer không.
+Each module can declare the DSL version it uses. The compiler must check whether module dependencies are compatible with the compiler and consumers.
 
-### 17.2. Import contract
+### 17.2. Import Contracts
 
-Import nên tham chiếu API hoặc exported symbol ổn định, không phụ thuộc syntax nội bộ của module.
+Imports should reference stable APIs or exported symbols rather than relying on a module's internal syntax.
 
-### 17.3. Version range
+### 17.3. Version Ranges
 
-Dependency có thể khai báo range hỗ trợ. Resolver chọn version đáp ứng cả constraint và compatibility policy.
+Dependencies can declare supported ranges. The resolver selects a version satisfying both constraints and compatibility policies.
 
-### 17.4. Lockfile
+### 17.4. Lockfiles
 
-Lockfile pin dependency version và digest để build không đổi theo thời gian.
+Lockfiles pin dependency versions and digests so builds do not shift over time.
 
-### 17.5. Compatibility bridge
+### 17.5. Compatibility Bridges
 
-Adapter hoặc facade có thể chuyển API cũ sang API mới trong thời gian migration.
+Adapters or facades can translate old APIs to new APIs during migration windows.
 
-### 17.6. Breaking dependency
+### 17.6. Breaking Dependencies
 
-Khi dependency bỏ syntax hoặc API cũ, consumer cần migration trước khi nâng version. Package manager có thể cảnh báo conflict.
+When a dependency drops old syntax or APIs, consumers must migrate before upgrading. The package manager can warn about conflicts.
 
-## 18. Build, artifact và runtime compatibility
+## 18. Build, Artifact, and Runtime Compatibility
 
-Source syntax chỉ là một phần của hệ thống versioning.
+Source syntax is only one part of the versioning system.
 
-### 18.1. Compile-time pinning
+### 18.1. Compile-Time Pinning
 
-Build record cần lưu language version và compiler version. Cùng source với compiler khác có thể tạo artifact khác nếu semantics hoặc optimization thay đổi.
+Build records must save the language version and compiler version. The same source compiled with a different compiler can yield a different artifact if semantics or optimizations changed.
 
-### 18.2. Artifact format
+### 18.2. Artifact Formats
 
-Compiled artifact cần có format version riêng. Runtime kiểm tra version trước khi load.
+Compiled artifacts need their own format version. The runtime checks this version before loading.
 
-### 18.3. Runtime compatibility
+### 18.3. Runtime Compatibility
 
-Runtime mới có thể hỗ trợ artifact cũ nếu có compatibility layer. Runtime cũ thường không thể chạy artifact mới nếu không hiểu instruction hoặc metadata mới.
+A new runtime can support old artifacts if a compatibility layer exists. Older runtimes usually cannot run newer artifacts if they do not understand new instructions or metadata.
 
 ### 18.4. Recompilation
 
-Một chiến lược là giữ source và compile lại bằng compiler mới. Cần bảo đảm migration và test xác nhận behavior.
+One strategy is keeping source and recompiling with the new compiler. Migrations and tests are needed to confirm behavior.
 
-### 18.5. Long-running workflow
+### 18.5. Long-Running Workflows
 
-Workflow đã chạy có thể cần tiếp tục bằng definition version ban đầu. Không tự động diễn giải state cũ bằng semantics mới nếu chưa có migration plan.
+Running workflows may need to continue with their original definition version. Never automatically reinterpret old state with new semantics without a migration plan.
 
 ### 18.6. Rollback
 
-Rollback ứng dụng có thể cần compiler/runtime cũ và artifact tương ứng. Giữ artifact provenance giúp xác định tổ hợp cần khôi phục.
+Rolling back an application may require the older compiler/runtime and matching artifacts. Keeping artifact provenance identifies the combination to restore.
 
-## 19. Compatibility testing
+## 19. Compatibility Testing
 
-Compatibility cần được kiểm tra có hệ thống thay vì dựa vào một vài ví dụ.
+Compatibility must be tested systematically rather than relying on a handful of examples.
 
-### 19.1. Golden corpus
+### 19.1. Golden Corpora
 
-Giữ tập source DSL đại diện cho các version đã hỗ trợ. Mỗi parser mới chạy trên corpus và so sánh acceptance, AST hoặc diagnostics theo contract.
+Maintain a corpus of representative DSL source across supported versions. Every new parser runs against the corpus and compares acceptance, ASTs, or diagnostics against contracts.
 
-### 19.2. Version matrix
+### 19.2. Version Matrices
 
-Chạy source version cũ trên parser mới và source version mới trên parser cũ trong các trường hợp được cam kết.
+Run old source versions on new parsers and new source versions on old parsers where promised.
 
-### 19.3. Semantic regression
+### 19.3. Semantic Regression
 
-Thực thi source cũ trên runtime mới và so sánh output, state transition hoặc decision result với baseline.
+Execute old source on new runtimes and compare outputs, state transitions, or decision results against baselines.
 
-### 19.4. Round-trip formatting
+### 19.4. Round-Trip Formatting
 
-Parse, format và parse lại; xác nhận semantics không đổi và syntax vẫn hợp lệ.
+Parse, format, and reparse; verify that semantics remain unchanged and syntax stays valid.
 
-### 19.5. Migration tests
+### 19.5. Migration Tests
 
-Chạy codemod trên fixture cũ, so sánh output mong đợi và chạy target parser/semantic checker.
+Run codemods on old fixtures, compare expected outputs, and run target parsers/semantic checkers.
 
-### 19.6. Property-based compatibility
+### 19.6. Property-Based Compatibility
 
->Sinh source hợp lệ theo grammar cũ rồi xác nhận parser mới chấp nhận và canonical AST giữ semantics tương ứng.
+>Generate valid source according to the old grammar, then verify that the new parser accepts it and the canonical AST preserves corresponding semantics.
 
-### 19.7. Negative compatibility tests
+### 19.7. Negative Compatibility Tests
 
-Xác nhận parser từ chối syntax mới khi version cũ không hỗ trợ, với diagnostic đúng thay vì parse sai hoặc im lặng.
+Verify that the parser rejects new syntax when an older version does not support it, producing proper diagnostics rather than misparsing or failing silently.
 
-### 19.8. Fuzzing version boundaries
+### 19.8. Fuzzing Version Boundaries
 
-Fuzz input gần các điểm grammar thay đổi như keyword, operator prefix, nested block và delimiter để phát hiện ambiguity.
+Fuzz inputs near grammar transition points such as keywords, operator prefixes, nested blocks, and delimiters to uncover ambiguities.
 
-## 20. Quản trị chính sách tương thích
+## 20. Governing Compatibility Policies
 
-Một chính sách công khai giúp người dùng biết source được hỗ trợ trong bao lâu.
+A public policy tells users how long source remains supported.
 
-### 20.1. Support window
+### 20.1. Support Windows
 
-Quy định các major/minor language version được hỗ trợ và thời gian bảo trì parser.
+Specify which major/minor language versions are supported and how long parsers are maintained.
 
-### 20.2. Breaking change policy
+### 20.2. Breaking Change Policies
 
-Liệt kê loại thay đổi cần major version, deprecation và migration guide.
+List which change types require major versions, deprecations, and migration guides.
 
-### 20.3. Compatibility review
+### 20.3. Compatibility Reviews
 
-Mỗi thay đổi grammar cần ghi tác động lên source hiện có, identifier, parser ambiguity, tooling và runtime semantics.
+Every grammar change should document its impact on existing source, identifiers, parser ambiguity, tooling, and runtime semantics.
 
-### 20.4. Feature owner
+### 20.4. Feature Owners
 
-Chỉ định owner cho syntax mới và deprecation để có người xử lý feedback và migration.
+Assign owners to new syntax and deprecations so someone handles feedback and migrations.
 
 ### 20.5. Telemetry
 
->Nếu được phép và bảo vệ quyền riêng tư, có thể thu thập aggregate usage của deprecated construct để ước lượng mức độ cần migration. Không thu source hoặc dữ liệu nhạy cảm không cần thiết.
+>Where permitted and privacy-preserving, aggregate usage of deprecated constructs can be collected to estimate migration scope. Do not collect unnecessary source or sensitive data.
 
 ### 20.6. Documentation
 
-Release note cần nêu syntax mới, syntax deprecated, syntax removed, compatibility mode và hướng dẫn nâng cấp.
+Release notes should list new syntax, deprecated syntax, removed syntax, compatibility modes, and upgrade instructions.
 
-## 21. Những sai lầm thường gặp
+## 21. Common Mistakes
 
-### 21.1. Chỉ kiểm tra parser có chấp nhận source
+### 21.1. Only Checking Whether the Parser Accepts Source
 
-Source có thể parse được nhưng semantics thay đổi. Cần kiểm tra AST, type, runtime và diagnostics theo cam kết.
+Source may parse yet change semantics. Check ASTs, types, runtime behavior, and diagnostics against commitments.
 
-### 21.2. Thêm keyword mà không kiểm tra identifier cũ
+### 21.2. Adding Keywords Without Checking Old Identifiers
 
-Keyword mới có thể làm source hợp lệ trước đây bị lỗi. Dùng contextual keyword hoặc escape strategy.
+New keywords can break previously valid source. Use contextual keywords or escape strategies.
 
-### 21.3. Đổi precedence mà không version hóa
+### 21.3. Changing Precedence Without Versioning
 
-Expression cũ có thể cho kết quả khác. Giữ precedence theo version hoặc yêu cầu ngoặc tường minh qua migration.
+Old expressions can produce different results. Version precedence or require explicit parentheses through migration.
 
-### 21.4. Dùng regex cho mọi migration
+### 21.4. Using Regex for Every Migration
 
-Regex không hiểu nested syntax, comment và string. Dùng parser và AST-aware codemod cho transformation cấu trúc.
+Regex does not understand nested syntax, comments, or strings. Use parsers and AST-aware codemods for structural transformations.
 
-### 21.5. Tự động migration khi semantics mơ hồ
+### 21.5. Auto-Migrating When Semantics Are Ambiguous
 
-Tool có thể thay đổi ý nghĩa nghiệp vụ. Báo manual action thay vì đoán.
+Tools can alter business meaning. Report manual action instead of guessing.
 
-### 21.6. Giữ compatibility flag vô thời hạn
+### 21.6. Keeping Compatibility Flags Indefinitely
 
-Quá nhiều flag làm tăng test matrix và độ phức tạp. Mỗi flag cần owner và sunset plan.
+Too many flags inflate test matrices and complexity. Every flag needs an owner and sunset plan.
 
-### 21.7. Không pin compiler version
+### 21.7. Not Pinning Compiler Versions
 
-Build có thể thay đổi theo compiler mới dù source không đổi. Ghi language/compiler version và lock dependency.
+Builds can shift under a new compiler even if source is unchanged. Record language/compiler versions and lock dependencies.
 
-### 21.8. Không hỗ trợ tooling cùng lúc
+### 21.8. Not Updating Tooling Concurrently
 
-Parser có thể đã hiểu syntax mới nhưng formatter hoặc language server vẫn làm hỏng source. Compatibility phải bao gồm toàn bộ toolchain.
+The parser may support new syntax while formatters or language servers still corrupt source. Compatibility must cover the entire toolchain.
 
-### 21.9. Không kiểm tra mixed-version workspace
+### 21.9. Failing to Test Mixed-Version Workspaces
 
-Module khác version có thể bị parse bằng một grammar toàn cục. Giữ version context theo file hoặc module.
+Modules on different versions may be parsed using a single global grammar. Maintain per-file or per-module version context.
 
-### 21.10. Xóa syntax cũ quá sớm
+### 21.10. Removing Old Syntax Too Early
 
-Consumer chưa có thời gian migration. Công bố deprecation và support window.
+Consumers lack time to migrate. Publish deprecations and support windows.
 
-## 22. Quy trình thiết kế thay đổi cú pháp
+## 22. Process for Designing a Syntax Change
 
-1. **Xác định lý do.** Nêu vấn đề mà syntax mới giải quyết và người dùng nào bị ảnh hưởng.
-2. **Phân loại thay đổi.** Additive, deprecation, rename, semantic change, precedence change hay removal.
-3. **Đánh giá lexical impact.** Kiểm tra keyword, identifier, operator, literal, whitespace và comment.
-4. **Đánh giá grammar impact.** Kiểm tra ambiguity, precedence, associativity và error recovery.
-5. **Đánh giá semantic impact.** Xác định default, type rule, evaluation order và runtime behavior.
-6. **Chọn version policy.** Quyết định language version, feature flag hoặc compatibility mode.
-7. **Thiết kế deprecation.** Thêm warning, replacement, sunset date và owner.
-8. **Cập nhật parser/tooling.** Parser, AST adapter, formatter, language server và code action.
-9. **Viết migration.** Dùng codemod khi có thể chứng minh transformation giữ semantics; đánh dấu manual case.
-10. **Kiểm thử compatibility.** Dùng corpus, version matrix, semantic regression và migration fixture.
-11. **Cập nhật tài liệu.** Release note, syntax reference, migration guide và support matrix.
-12. **Rollout có kiểm soát.** Theo dõi deprecated usage và lỗi parse trước khi loại syntax cũ.
-13. **Loại bỏ theo policy.** Chỉ remove khi support window kết thúc và migration đã có đường thực hiện.
+1. **Identify the rationale.** State the problem the new syntax solves and which users are affected.
+2. **Classify the change.** Additive, deprecation, rename, semantic change, precedence change, or removal.
+3. **Assess lexical impact.** Check keywords, identifiers, operators, literals, whitespace, and comments.
+4. **Assess grammar impact.** Check ambiguity, precedence, associativity, and error recovery.
+5. **Assess semantic impact.** Define defaults, type rules, evaluation order, and runtime behavior.
+6. **Choose a version policy.** Decide language version, feature flags, or compatibility mode.
+7. **Design deprecation.** Add warnings, replacements, sunset dates, and owners.
+8. **Update parser/tooling.** Parser, AST adapters, formatter, language server, and code actions.
+9. **Write migrations.** Use codemods where semantics preservation can be proven; flag manual cases.
+10. **Test compatibility.** Use corpora, version matrices, semantic regression, and migration fixtures.
+11. **Update documentation.** Release notes, syntax reference, migration guide, and support matrix.
+12. **Roll out carefully.** Monitor deprecated usage and parse errors before removing old syntax.
+13. **Remove per policy.** Remove only once the support window closes and a migration path is established.
 
-## 23. Câu hỏi tự kiểm tra
+## 23. Self-Check Questions
 
-1. Tương thích cú pháp là gì và khác tương thích ngữ nghĩa như thế nào?
-2. Phân biệt lexical, grammar, AST, semantic, diagnostic, tooling và runtime compatibility.
-3. Backward compatibility và forward compatibility được hiểu thế nào với source DSL?
-4. Vì sao cần compatibility matrix giữa source version và parser version?
-5. Version declaration nên đặt ở file, module hay project và có trade-off gì?
-6. Thêm keyword, operator hoặc đổi precedence có thể phá source cũ ra sao?
-7. Contextual keyword và escaped identifier giúp giảm breaking change như thế nào?
-8. Canonical AST và version-specific AST có ưu nhược điểm gì?
-9. Deprecation lifecycle nên có những giai đoạn nào?
-10. Feature flag khác language version ở điểm nào?
-11. Khi nào migration có thể tự động và khi nào cần manual review?
-12. Vì sao AST-based codemod an toàn hơn regex với syntax lồng nhau?
-13. Migration tool cần bảo toàn comment, source range và semantics ra sao?
-14. Formatter và language server cần xử lý mixed-version workspace như thế nào?
-15. Version của source DSL, compiler, artifact và runtime liên quan với nhau ra sao?
-16. Golden corpus, version matrix và semantic regression giúp kiểm tra compatibility thế nào?
-17. Vì sao cần kiểm tra cả trường hợp parser mới chấp nhận source cũ lẫn trường hợp từ chối syntax mới?
-18. Những thông tin nào nên có trong migration report và release note?
-19. Hãy thiết kế deprecation plan cho một keyword sẽ được thay thế trong major version kế tiếp.
-20. Hãy đề xuất quy trình chuyển một project từ DSL v1 sang v2, bao gồm parser, codemod, test và rollback.
+1. What is syntax compatibility, and how does it differ from semantic compatibility?
+2. Distinguish lexical, grammar, AST, semantic, diagnostic, tooling, and runtime compatibility.
+3. How are backward compatibility and forward compatibility understood for DSL source?
+4. Why is a compatibility matrix between source versions and parser versions needed?
+5. Should version declarations live at the file, module, or project level, and what are the trade-offs?
+6. How can adding keywords, adding operators, or changing precedence break old source?
+7. How do contextual keywords and escaped identifiers reduce breaking changes?
+8. What are the pros and cons of canonical ASTs versus version-specific ASTs?
+9. What stages should a deprecation lifecycle include?
+10. How do feature flags differ from language versions?
+11. When can migrations be automated, and when is manual review required?
+12. Why are AST-based codemods safer than regex for nested syntax?
+13. How should migration tools preserve comments, source ranges, and semantics?
+14. How should formatters and language servers handle mixed-version workspaces?
+15. How do DSL source, compiler, artifact, and runtime versions relate to one another?
+16. How do golden corpora, version matrices, and semantic regression suites verify compatibility?
+17. Why should you test both that the new parser accepts old source and that older versions reject new syntax?
+18. What information should be included in migration reports and release notes?
+19. Design a deprecation plan for a keyword being replaced in the next major version.
+20. Propose a workflow to migrate a project from DSL v1 to v2, covering parser, codemod, tests, and rollback.

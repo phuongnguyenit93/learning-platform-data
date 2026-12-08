@@ -1,16 +1,16 @@
-# Đầu ra giữa các mô-đun và tránh phụ thuộc vào đường dẫn thủ công
+# Outputs Between Modules and Avoiding Manual File Paths
 
-Trong một Gradle build nhiều mô-đun, một mô-đun thường tạo ra dữ liệu mà mô-đun khác cần sử dụng. Ví dụ, project **:domain** biên dịch thành thư viện để **:app** sử dụng; project **:schema** sinh mã Java để **:service** biên dịch; hoặc một task tạo file metadata để task khác kiểm tra.
+In a multi-module Gradle build, one module often produces data that another module needs to consume. For example, project **:domain** compiles into a library used by **:app**; project **:schema** generates Java sources for **:service** to compile; or one task produces a metadata file for another task to validate.
 
-Cách nối các mô-đun rất quan trọng. Nếu mô-đun tiêu thụ tự ghép đường dẫn như **../domain/build/libs/domain.jar**, build sẽ phụ thuộc vào cấu trúc thư mục, tên file và thời điểm task tạo output. Cách này dễ hỏng khi đổi thư mục build, đổi tên artifact, chạy build song song, dùng cache hoặc chuyển project sang một thư mục khác.
+How modules are wired together matters greatly. If the consuming module manually constructs a path such as **../domain/build/libs/domain.jar**, the build becomes coupled to directory structure, filenames, and task execution timing. That approach breaks easily when changing build directories, renaming artifacts, running parallel builds, using build caching, or moving a project to a different directory.
 
-Gradle có các cơ chế để mô tả quan hệ giữa **producer** (mô-đun tạo output) và **consumer** (mô-đun sử dụng output): project dependency, configuration/variant, task output, provider và file collection. Khi khai báo đúng quan hệ, Gradle có thể xác định output đến từ đâu, task nào phải chạy trước và file nào cần được truyền cho consumer.
+Gradle provides mechanisms to describe relationships between a **producer** (the module creating an output) and a **consumer** (the module using that output): project dependencies, configurations/variants, task outputs, providers, and file collections. When relationships are declared properly, Gradle knows where outputs come from, which tasks must run first, and which files need to be passed to consumers.
 
-## 1. Producer và consumer trong build nhiều mô-đun
+## 1. Producer and Consumer in a Multi-Module Build
 
-Một mô-đun là **producer** khi nó sở hữu công việc tạo ra artifact hoặc file. Một mô-đun là **consumer** khi nó khai báo nhu cầu sử dụng artifact hoặc file đó.
+A module is a **producer** when it owns the work of creating an artifact or file. A module is a **consumer** when it declares a need to use that artifact or file.
 
-Ví dụ:
+For example:
 
 ~~~text
 Gradle build
@@ -28,7 +28,7 @@ Gradle build
                  +--> uses :domain
 ~~~
 
-Trong ví dụ này, **:domain** sở hữu mã nguồn và output của thư viện domain. **:app** cần thư viện đó để biên dịch và chạy. Quan hệ giữa hai project nên được khai báo bằng project dependency:
+In this example, **:domain** owns the source code and outputs of the domain library. **:app** needs that library to compile and run. The relationship between the two projects should be declared with a project dependency:
 
 ~~~groovy
 // app/build.gradle
@@ -37,22 +37,22 @@ dependencies {
 }
 ~~~
 
-Gradle biết **:app** cần component do **:domain** cung cấp. Nó có thể lựa chọn variant phù hợp cho compile hoặc runtime, đồng thời nối các công việc cần thiết vào build graph.
+Gradle knows **:app** needs the component provided by **:domain**. It can select the matching variant for compile or runtime while wiring the necessary work into the build graph.
 
-Consumer không cần biết JAR nằm trong thư mục domain/build/libs, tên archive là gì hoặc project có thay đổi thư mục output hay không. Những chi tiết đó thuộc về producer và Gradle.
+The consumer does not need to know whether the JAR sits in `domain/build/libs`, what the archive filename is, or whether the project changed its output directory. Those details belong to the producer and Gradle.
 
-### Hai loại quan hệ thường bị nhầm
+### Two Types of Relationships Often Confused
 
-Cần phân biệt:
+Distinguish:
 
-- **Dependency giữa project/module**: mô tả consumer cần component nào từ producer.
-- **Dependency giữa task**: mô tả task nào cần chạy trước task nào hoặc cần output của task nào.
+- **Dependency between projects/modules**: describes which component a consumer needs from a producer.
+- **Dependency between tasks**: describes which task must run before another or needs another task's output.
 
-Project dependency thường tạo ra quan hệ build cần thiết giữa các project. Task output provider tạo ra quan hệ dữ liệu giữa các task. Chỉ khai báo thứ tự task không nhất thiết truyền dữ liệu; chỉ truyền một chuỗi đường dẫn cũng không nhất thiết làm Gradle biết task nào tạo ra file đó.
+Project dependencies typically create the necessary build relationships between projects. Task output providers create data relationships between tasks. Simply declaring task order does not necessarily transfer data; simply passing a path string does not necessarily tell Gradle which task creates that file.
 
-## 2. Vì sao đường dẫn thủ công dễ gây lỗi?
+## 2. Why Manual Paths Are Error-Prone
 
-Một cách làm dễ gặp là đọc file output của project khác bằng đường dẫn tương đối:
+A common mistake is reading another project's output file by relative path:
 
 ~~~groovy
 // app/build.gradle
@@ -61,7 +61,7 @@ dependencies {
 }
 ~~~
 
-Hoặc trong task:
+Or inside a task:
 
 ~~~groovy
 tasks.register('inspectDomain') {
@@ -72,35 +72,35 @@ tasks.register('inspectDomain') {
 }
 ~~~
 
-Các đoạn trên gắn consumer với một vị trí cụ thể trên filesystem. Chúng không mô tả đầy đủ quan hệ producer-consumer.
+The snippets above tie the consumer to a specific filesystem location. They do not fully describe the producer-consumer relationship.
 
-### Những vấn đề có thể xuất hiện
+### Problems That Can Arise
 
-| Vấn đề | Vì sao xảy ra |
+| Problem | Why it happens |
 |---|---|
-| Đổi tên project hoặc thư mục | Đường dẫn tương đối không còn trỏ đến vị trí cũ |
-| Đổi tên archive hoặc version | Consumer đang giả định tên file cố định |
-| Đổi thư mục build output | Đường dẫn không theo cấu hình output thực tế |
-| Chạy task trực tiếp ở consumer | Gradle không biết cần chạy task producer để tạo file |
-| Build song song | Consumer có thể đọc file trước khi producer tạo xong nếu thiếu task dependency |
-| Clean build | File output chưa tồn tại khi consumer bắt đầu |
-| Build cache | Gradle không có quan hệ producer rõ ràng để quản lý output đúng cách |
-| Chuyển sang CI hoặc checkout path khác | Đường dẫn phụ thuộc cấu trúc máy hoặc thư mục làm việc |
-| Thay artifact implementation | Consumer phải sửa theo tên file hoặc layout nội bộ của producer |
+| Renaming a project or directory | Relative paths no longer point to the old location |
+| Renaming an archive or changing version | Consumer assumes a fixed filename |
+| Changing build output directory | Path does not follow the actual output configuration |
+| Running a task directly on the consumer | Gradle does not know it needs to run the producer task to create the file |
+| Parallel builds | Consumer may read the file before the producer finishes if task dependencies are missing |
+| Clean builds | Output file does not exist yet when the consumer starts |
+| Build cache | Gradle lacks an explicit producer relationship to manage outputs properly |
+| Switching to CI or a different checkout path | Path depends on machine layout or working directory |
+| Changing artifact implementation | Consumer must be updated to match filenames or producer's internal layout |
 
-Một đường dẫn tương đối có thể chạy được trên máy lập trình viên vì output đã tồn tại từ lần build trước. Điều đó không chứng minh build graph đã được khai báo đúng. Khi chạy từ trạng thái sạch hoặc chỉ gọi task consumer, lỗi mới xuất hiện.
+A relative path may appear to work on a developer's machine because the output already exists from a previous build. That does not prove the build graph was declared correctly. When running from a clean state or invoking only the consumer task, failures appear.
 
-### Đường dẫn không phải contract giữa các mô-đun
+### Paths Are Not Contracts Between Modules
 
-Contract nên mô tả **thành phần nào được cung cấp và cách consumer sử dụng nó**. File path là chi tiết triển khai của producer hoặc của Gradle.
+A contract should describe **what component is provided and how the consumer uses it**. A file path is an implementation detail of the producer or of Gradle.
 
-Ví dụ, **:domain** có thể chuyển từ JAR sang variant khác, thay đổi thư mục output hoặc được cung cấp từ một included build. Nếu consumer phụ thuộc vào project component, Gradle có thể xử lý thay đổi đó qua metadata/variant. Nếu consumer phụ thuộc vào chuỗi đường dẫn cố định, mọi thay đổi layout có thể buộc phải sửa consumer.
+For example, **:domain** might switch from a JAR to another variant, change its output directory, or be supplied from an included build. If the consumer depends on a project component, Gradle handles those changes via metadata/variants. If the consumer depends on a hard-coded path string, any layout change can force edits to the consumer.
 
-## 3. Thiết lập build nhiều project bằng settings.gradle
+## 3. Setting Up a Multi-Project Build with settings.gradle
 
-Trước khi khai báo project dependency, các project cần được đưa vào build từ settings file.
+Before declaring project dependencies, projects must be included in the build via the settings file.
 
-Ví dụ cấu trúc:
+Example structure:
 
 ~~~text
 shop/
@@ -114,14 +114,14 @@ shop/
     src/main/java/...
 ~~~
 
-File settings.gradle:
+The `settings.gradle` file:
 
 ~~~groovy
 rootProject.name = 'shop'
 include 'domain', 'app'
 ~~~
 
-Sau đó, trong app/build.gradle:
+Then, in `app/build.gradle`:
 
 ~~~groovy
 plugins {
@@ -133,16 +133,16 @@ dependencies {
 }
 ~~~
 
-Project path **:domain** là định danh trong Gradle build. Nó không phải đường dẫn file tương đối được consumer tự ghép.
+The project path **:domain** is an identifier within the Gradle build. It is not a relative file path manually assembled by the consumer.
 
-Nếu thư mục vật lý khác với tên project, có thể ánh xạ trong settings:
+If the physical directory differs from the project name, map it in settings:
 
 ~~~groovy
 include 'domain'
 project(':domain').projectDir = file('modules/business-domain')
 ~~~
 
-Consumer vẫn khai báo:
+The consumer still declares:
 
 ~~~groovy
 dependencies {
@@ -150,24 +150,24 @@ dependencies {
 }
 ~~~
 
-Việc thay đổi vị trí vật lý được quản lý tại settings. Các consumer vẫn dùng project path ổn định.
+Changing physical locations is managed in settings. Consumers continue using stable project paths.
 
-### Project path và filesystem path có vai trò khác nhau
+### Project Paths and Filesystem Paths Have Different Roles
 
-| Định danh | Vai trò |
+| Identifier | Role |
 |---|---|
-| **:domain** | Định danh project trong Gradle build |
-| **modules/business-domain** | Vị trí thư mục được settings ánh xạ |
-| **project(':domain')** | Tham chiếu component của project |
-| **../domain/build/libs/domain.jar** | Đường dẫn file do consumer tự giả định |
+| **:domain** | Project identifier within the Gradle build |
+| **modules/business-domain** | Directory location mapped by settings |
+| **project(':domain')** | Reference to the project's component |
+| **../domain/build/libs/domain.jar** | File path assumed manually by the consumer |
 
-Khi cấu trúc repository thay đổi, chỉ phần ánh xạ project cần được điều chỉnh nếu project path vẫn giữ nguyên. Các consumer không cần tự tính lại đường dẫn.
+When repository layout changes, only the project mapping needs adjustment if the project path remains the same. Consumers do not have to recalculate paths.
 
-## 4. Dùng project dependency cho module Java
+## 4. Using Project Dependencies for Java Modules
 
-Với các mô-đun Java trong cùng Gradle build, project dependency thường là cách phù hợp để một mô-đun sử dụng thư viện do mô-đun khác tạo ra.
+For Java modules in the same Gradle build, a project dependency is usually the right way for one module to consume a library produced by another module.
 
-Ví dụ:
+For example:
 
 ~~~groovy
 // domain/build.gradle
@@ -192,13 +192,13 @@ dependencies {
 }
 ~~~
 
-Khi **:app** cần biên dịch hoặc chạy, Gradle sử dụng component/variant được **:domain** cung cấp. Java Library plugin phân biệt API variant và runtime variant, vì vậy consumer có thể nhận dependency phù hợp với mục đích sử dụng.
+When **:app** needs to compile or run, Gradle uses the component/variant provided by **:domain**. The Java Library plugin distinguishes API variants from runtime variants, allowing the consumer to receive dependencies suited to its usage.
 
-Không nên thay project dependency bằng cách thêm file JAR được tạo trong thư mục build/libs. Project dependency cung cấp cho Gradle thông tin về project producer, variant, artifact và các quan hệ build cần thiết.
+Do not replace a project dependency by adding the generated JAR file inside `build/libs`. A project dependency gives Gradle information about the producer project, variants, artifacts, and required build relationships.
 
-### Project dependency không có nghĩa consumer phải biết tên JAR
+### Project Dependencies Do Not Require the Consumer to Know the JAR Name
 
-Tên archive của producer có thể thay đổi qua cấu hình:
+The producer's archive name can change via configuration:
 
 ~~~groovy
 tasks.named('jar', Jar) {
@@ -207,7 +207,7 @@ tasks.named('jar', Jar) {
 }
 ~~~
 
-Consumer vẫn có thể dùng:
+The consumer can still use:
 
 ~~~groovy
 dependencies {
@@ -215,13 +215,13 @@ dependencies {
 }
 ~~~
 
-Gradle sử dụng metadata của project dependency để tìm artifact phù hợp. Consumer không cần sửa đường dẫn theo tên archive mới.
+Gradle uses project dependency metadata to locate the matching artifact. The consumer does not need to update paths when archive names change.
 
-### Chọn api hay implementation ở consumer
+### Choosing api or implementation in the Consumer
 
-Trong ứng dụng cuối cùng, dependency trực tiếp thường được khai báo bằng **implementation**. Nếu project consumer là thư viện và kiểu từ producer xuất hiện trong API công khai của consumer, cần xem xét **api** theo quy ước của Java Library plugin.
+In a final application, direct dependencies are typically declared with **implementation**. If the consuming project is a library and types from the producer appear in the consumer's public API, consider **api** per Java Library plugin conventions.
 
-Ví dụ:
+For example:
 
 ~~~groovy
 plugins {
@@ -234,26 +234,26 @@ dependencies {
 }
 ~~~
 
-**api** công khai dependency cho consumer tiếp theo trên compile API. **implementation** giữ dependency ở phía implementation của thư viện. Đây là quyết định về dependency visibility, không phải cách chọn file path.
+**api** exposes the dependency to downstream consumers on their compile API. **implementation** keeps the dependency on the library's implementation side. This is a decision about dependency visibility, not a way of picking file paths.
 
-## 5. Gradle variant và outgoing artifact
+## 5. Gradle Variants and Outgoing Artifacts
 
-Project có thể cung cấp nhiều variant. Một variant mô tả thành phần dành cho một mục đích sử dụng cụ thể, kèm attributes và artifacts.
+A project can provide multiple variants. A variant describes a component intended for a specific usage, complete with attributes and artifacts.
 
-Với Java Library plugin, các configuration tiêu biểu gồm:
+With the Java Library plugin, typical configurations include:
 
-| Configuration | Vai trò |
+| Configuration | Role |
 |---|---|
-| **apiElements** | Variant được consumer dùng cho compile API |
-| **runtimeElements** | Variant được consumer dùng cho runtime |
-| **implementation** | Nơi khai báo dependency nội bộ của producer |
-| **api** | Nơi khai báo dependency công khai của producer |
+| **apiElements** | Variant used by consumers for the compile API |
+| **runtimeElements** | Variant used by consumers for runtime |
+| **implementation** | Where the producer declares internal dependencies |
+| **api** | Where the producer declares public API dependencies |
 
-Các configuration như **apiElements** và **runtimeElements** là những outgoing variants có thể được project khác tiêu thụ. Chúng có attributes giúp Gradle chọn variant phù hợp.
+Configurations like **apiElements** and **runtimeElements** are outgoing variants consumable by other projects. They carry attributes that help Gradle select the right variant.
 
-Consumer thường không cần gọi trực tiếp apiElements hoặc runtimeElements. Khai báo project dependency thông thường cho phép Gradle tự chọn variant theo compile/runtime usage và các attributes khác.
+Consumers usually do not need to reference `apiElements` or `runtimeElements` directly. Declaring a standard project dependency lets Gradle select the variant matching compile/runtime usage and other attributes automatically.
 
-### Producer công bố component, consumer khai báo nhu cầu
+### Producer Publishes a Component, Consumer Declares a Need
 
 ~~~text
 :domain
@@ -271,37 +271,37 @@ Consumer thường không cần gọi trực tiếp apiElements hoặc runtimeEl
         requests compile/runtime usage
 ~~~
 
-Cách tổ chức này tách contract của producer khỏi layout file. Consumer mô tả nhu cầu; Gradle chọn variant và artifact tương thích.
+This organization decouples the producer's contract from file layout. The consumer describes its need; Gradle selects the compatible variant and artifact.
 
-### Attributes ảnh hưởng lựa chọn variant
+### Attributes Influence Variant Selection
 
-Variant có thể được mô tả bằng attributes như:
+Variants can be described by attributes such as:
 
-- Usage: compile hay runtime.
-- Category: library, platform hoặc documentation.
-- Library elements: dạng thành phần như JAR.
-- Target JVM version: phiên bản JVM mục tiêu.
-- Attributes do plugin hoặc build tự định nghĩa.
+- Usage: compile or runtime.
+- Category: library, platform, or documentation.
+- Library elements: component form such as JAR.
+- Target JVM version: targeted JVM version.
+- Attributes defined by plugins or the build itself.
 
-Nếu producer không có variant tương thích với yêu cầu consumer, Gradle có thể báo lỗi không tìm thấy variant phù hợp. Khi đó cần xem attributes và metadata, không nên sửa bằng cách hard-code một JAR path.
+If the producer has no variant compatible with the consumer's request, Gradle may report an error that no matching variant was found. In that case, inspect attributes and metadata rather than working around it by hard-coding a JAR path.
 
-## 6. Nối output của task bằng Provider
+## 6. Wiring Task Outputs with Providers
 
-Không phải mọi output đều là thư viện Java. Một task có thể sinh file schema, metadata, report, archive hoặc thư mục mã nguồn. Khi task khác cần output đó, hãy truyền provider của output thay vì tự ghép đường dẫn.
+Not every output is a Java library. A task can generate a schema file, metadata, a report, an archive, or a source directory. When another task needs that output, pass a provider of the output rather than manually constructing paths.
 
-Gradle có các property như:
+Gradle provides properties such as:
 
-- **RegularFileProperty**: đại diện cho một file.
-- **DirectoryProperty**: đại diện cho một thư mục.
-- **Property<T>**: đại diện cho một giá trị được Gradle quản lý.
-- **ConfigurableFileCollection**: đại diện cho tập file.
-- **Provider<T>**: đại diện cho một giá trị có thể được tính khi cần.
+- **RegularFileProperty**: represents a single file.
+- **DirectoryProperty**: represents a directory.
+- **Property\<T\>**: represents a Gradle-managed value.
+- **ConfigurableFileCollection**: represents a collection of files.
+- **Provider\<T\>**: represents a value computed lazily when needed.
 
-Provider từ task output có thể mang theo thông tin về task tạo ra output. Khi provider được nối vào input của task khác, Gradle có thể suy ra quan hệ dependency giữa producer và consumer.
+A provider obtained from a task output can carry information about the task that creates it. When that provider is wired into another task's input, Gradle can infer the dependency relationship between producer and consumer.
 
-### Ví dụ task producer tạo file
+### Example Producer Task Creating a File
 
-Giả sử task GenerateCatalog tạo file JSON:
+Suppose a `GenerateCatalog` task creates a JSON file:
 
 ~~~groovy
 import org.gradle.api.DefaultTask
@@ -326,11 +326,11 @@ def generateCatalog = tasks.register('generateCatalog', GenerateCatalog) {
 }
 ~~~
 
-Task khai báo output thông qua RegularFileProperty và @OutputFile. Đường dẫn được producer tạo từ layout.buildDirectory, nên nó đi theo build directory đã cấu hình của project.
+The task declares its output via `RegularFileProperty` and `@OutputFile`. The producer derives the path from `layout.buildDirectory`, so it automatically follows the project's configured build directory.
 
-### Ví dụ task consumer nhận output provider
+### Example Consumer Task Receiving the Output Provider
 
-Consumer task có input file:
+A consumer task with an input file:
 
 ~~~groovy
 import org.gradle.api.DefaultTask
@@ -355,43 +355,43 @@ tasks.register('inspectCatalog', InspectCatalog) {
 }
 ~~~
 
-Dòng quan trọng là:
+The key line is:
 
 ~~~groovy
 catalogFile.set(generateCatalog.flatMap { it.outputFile })
 ~~~
 
-Consumer lấy output property từ task provider. Gradle có thể nhận biết file này được tạo bởi generateCatalog, từ đó đưa producer task vào graph khi cần chạy consumer.
+The consumer obtains the output property from the task provider. Gradle recognizes that this file is produced by `generateCatalog` and adds the producer task to the graph whenever the consumer needs to run.
 
-Chạy:
+Run:
 
 ~~~shell
 ./gradlew inspectCatalog
 ~~~
 
-Gradle sẽ thực hiện producer trước consumer khi output cần được tạo. Người viết consumer không cần biết đường dẫn vật lý generated/catalog.json.
+Gradle runs the producer before the consumer whenever the output needs to be created. The consumer's author does not need to know the physical path `generated/catalog.json`.
 
-### Vì sao dùng flatMap?
+### Why Use flatMap?
 
-generateCatalog là TaskProvider của GenerateCatalog. Output outputFile là property của task. flatMap lấy provider của property bên trong task provider mà không buộc task phải được realize ngay trong lúc cấu hình.
+`generateCatalog` is a `TaskProvider` for `GenerateCatalog`. `outputFile` is a property on the task. `flatMap` extracts the property's provider from inside the task provider without forcing the task to be realized eagerly during configuration.
 
-Cách này giữ tính lazy của Gradle và giúp nối dữ liệu giữa task rõ ràng.
+This preserves Gradle's laziness and keeps data wiring between tasks explicit.
 
-### Provider cần gắn với output do task sở hữu
+### Providers Must Be Tied to a Task-Owned Output
 
-Nếu chỉ tạo một provider từ chuỗi path:
+If you only create a provider from a path string:
 
 ~~~groovy
 def catalogFile = layout.buildDirectory.file('generated/catalog.json')
 ~~~
 
-provider này biểu diễn vị trí file nhưng tự nó không nói rõ task nào tạo ra file. Nếu consumer chỉ dùng provider path đó, Gradle có thể không biết cần chạy producer.
+that provider represents a file location, but by itself it does not state which task produces the file. If a consumer only uses that path provider, Gradle may not know it needs to run the producer.
 
-Hãy truyền provider từ task output hoặc khai báo builtBy/dependency tương ứng khi sử dụng file collection. Quan hệ producer phải được mô tả rõ, không thể suy ra chỉ từ việc hai task tình cờ dùng cùng một đường dẫn.
+Pass the provider from a task output or declare `builtBy`/dependencies accordingly when using a file collection. Producer relationships must be described explicitly; they cannot be inferred merely from two tasks happening to reference the same path.
 
-## 7. Dùng task dependency và output provider đúng mục đích
+## 7. Using Task Dependencies and Output Providers for Their Intended Purpose
 
-Có thể khai báo dependency tường minh:
+You can declare an explicit dependency:
 
 ~~~groovy
 tasks.register('inspectCatalog') {
@@ -404,39 +404,39 @@ tasks.register('inspectCatalog') {
 }
 ~~~
 
-Đoạn này giúp Gradle biết producer phải chạy trước consumer. Tuy nhiên, consumer vẫn tự ghép đường dẫn output. Nếu producer đổi vị trí output, consumer phải được cập nhật theo.
+This tells Gradle that the producer must run before the consumer. However, the consumer still constructs the output path manually. If the producer changes its output location, the consumer must be updated to match.
 
-Tốt hơn là truyền output provider vào task input như ví dụ trước. Cách đó thể hiện cả hai thông tin:
+Passing the output provider into the task input as shown earlier is better. That expresses both pieces of information:
 
-1. Consumer cần file nào.
-2. Task nào tạo ra file đó.
+1. Which file the consumer needs.
+2. Which task produces that file.
 
-| Cách nối | Task dependency | Dữ liệu output |
+| Wiring Approach | Task dependency | Output data |
 |---|---|---|
-| Chỉ hard-code path | Không tự biết | Consumer tự tìm file |
-| dependsOn(producer) + hard-code path | Có | Consumer vẫn tự tìm file |
-| Truyền task output provider vào task input | Có thể suy ra từ provider | Dữ liệu được nối trực tiếp |
-| File collection có builtBy(producer) | Có metadata producer | Consumer nhận file collection |
+| Hard-coded path only | Not inferred | Consumer locates file itself |
+| `dependsOn(producer)` + hard-coded path | Yes | Consumer still locates file itself |
+| Passing task output provider to task input | Can be inferred from provider | Data is wired directly |
+| File collection with `builtBy(producer)` | Has producer metadata | Consumer receives file collection |
 
-### Khi nào dependsOn vẫn phù hợp?
+### When Is dependsOn Still Appropriate?
 
-dependsOn phù hợp khi consumer cần producer hoàn thành nhưng không trực tiếp nhận một output property, ví dụ task điều phối một bước kiểm tra hoặc task lifecycle.
+`dependsOn` is appropriate when the consumer needs the producer to finish without directly consuming an output property—for example, a task orchestrating a verification step or a lifecycle task.
 
-Nếu consumer cần file cụ thể, ưu tiên nối file vào input property. dependsOn chỉ mô tả thứ tự/dependency; nó không thay thế việc khai báo input.
+If the consumer needs a specific file, prefer wiring the file into an input property. `dependsOn` only describes execution ordering/dependency; it does not replace declaring inputs.
 
-### Không dùng mustRunAfter thay cho dependency dữ liệu
+### Do Not Use mustRunAfter Instead of a Data Dependency
 
-mustRunAfter chỉ ràng buộc thứ tự khi cả hai task đã được chọn vào graph. Nó không tự thêm producer vào graph và không truyền output cho consumer.
+`mustRunAfter` only constrains ordering when both tasks are already selected in the graph. It does not add the producer to the graph and does not pass outputs to the consumer.
 
-Nếu consumer cần file do producer tạo, dùng task output provider hoặc dependency phù hợp. Một quan hệ thứ tự đơn thuần không bảo đảm file tồn tại.
+If a consumer needs a file created by a producer, use a task output provider or an appropriate dependency. A pure ordering rule does not guarantee the file exists.
 
-## 8. Chia sẻ output giữa các project
+## 8. Sharing Outputs Across Projects
 
-Khi output được tạo trong một project và tiêu thụ từ project khác, cần chọn cơ chế theo loại output.
+When an output is created in one project and consumed from another, choose the mechanism based on the output type.
 
-### Trường hợp A: output là thư viện Java
+### Case A: Output Is a Java Library
 
-Dùng project dependency:
+Use a project dependency:
 
 ~~~groovy
 // app/build.gradle
@@ -445,13 +445,13 @@ dependencies {
 }
 ~~~
 
-Đây là cách thông thường cho source code của một project sử dụng class của project Java khác. Gradle xử lý compile/runtime variant và task dependency phù hợp.
+This is the standard approach when one project's source code uses classes from another Java project. Gradle handles compile/runtime variants and task dependencies automatically.
 
-### Trường hợp B: output là artifact tùy chỉnh
+### Case B: Output Is a Custom Artifact
 
-Ví dụ project schema tạo file schema đã chuẩn hóa và project service cần đọc file đó. Có thể công bố file thông qua outgoing configuration của producer và resolve từ consumer.
+Suppose project `schema` creates a normalized schema file and project `service` needs to read it. You can expose the file via an outgoing configuration on the producer and resolve it from the consumer.
 
-Producer schema/build.gradle:
+Producer `schema/build.gradle`:
 
 ~~~groovy
 import org.gradle.api.attributes.Usage
@@ -477,9 +477,9 @@ configurations {
 }
 ~~~
 
-Ví dụ này giả định GenerateSchemaTask là task type đã được định nghĩa trong build logic và có property outputFile kiểu RegularFileProperty được đánh dấu @OutputFile.
+This example assumes `GenerateSchemaTask` is a task type defined in build logic with an `outputFile` property of type `RegularFileProperty` annotated with `@OutputFile`.
 
-Consumer service/build.gradle:
+Consumer `service/build.gradle`:
 
 ~~~groovy
 import org.gradle.api.attributes.Usage
@@ -516,15 +516,15 @@ tasks.register('inspectSchema') {
 }
 ~~~
 
-Producer cung cấp file thông qua schemaElements. Consumer khai báo project dependency đến configuration đó. Khi resolve configuration, Gradle có thể lấy artifact do task producer tạo ra và theo dõi task dependency thông qua outgoing artifact provider.
+The producer exposes the file through `schemaElements`. The consumer declares a project dependency targeting that configuration. When resolving the configuration, Gradle obtains the artifact created by the producer task and tracks the task dependency via the outgoing artifact provider.
 
-Đây là ví dụ minh họa một contract artifact tùy chỉnh. Với hệ thống thực tế, cần thiết kế attributes phù hợp với loại dữ liệu và mục đích sử dụng, đồng thời có thể dùng type/attributes riêng nếu build cung cấp nhiều loại artifact. Không nên dùng một usage chung cho những artifact có ý nghĩa khác nhau nếu điều đó làm Gradle chọn nhầm variant.
+This illustrates a custom artifact contract. In a real system, design attributes suited to the data type and usage, and use dedicated types/attributes if the build supplies multiple kinds of artifacts. Do not reuse a single generic usage across artifacts with different meanings if that could cause Gradle to select the wrong variant.
 
-### Trường hợp C: output là tập file hoặc thư mục
+### Case C: Output Is a File Set or Directory
 
-Nếu producer cung cấp nhiều file hoặc một thư mục, có thể dùng ConfigurableFileCollection, DirectoryProperty hoặc artifact directory phù hợp. Cần khai báo rõ producer của các file đó.
+If the producer provides multiple files or a directory, you can use `ConfigurableFileCollection`, `DirectoryProperty`, or a suitable directory artifact. Declare the producer of those files clearly.
 
-Ví dụ trong cùng project:
+Example within the same project:
 
 ~~~groovy
 tasks.register('collectReports') {
@@ -536,13 +536,13 @@ tasks.register('collectReports') {
 }
 ~~~
 
-Trong task type dùng thật, nên khai báo input bằng property riêng thay vì đọc trực tiếp inputs.files nếu cần xử lý logic cụ thể. Mục đích của ví dụ là cho thấy consumer nhận output property từ producer thay vì tự đoán thư mục.
+In a real task type, declare inputs via dedicated properties rather than reading `inputs.files` directly if specific processing logic is needed. This example is meant to show the consumer receiving an output property from the producer instead of guessing a directory path.
 
-## 9. Generated source giữa các mô-đun
+## 9. Generated Sources Between Modules
 
-Một trường hợp phổ biến là mô-đun producer sinh mã Java, còn mô-đun consumer biên dịch mã đó.
+A common scenario is a producer module generating Java code and a consumer module compiling that code.
 
-Nếu code được sinh ra thuộc cùng project, có thể nối output directory của task generator vào source set:
+If the generated code belongs to the same project, you can attach the generator task's output directory to the source set:
 
 ~~~groovy
 def generateSources = tasks.register('generateSources', GenerateSourcesTask) {
@@ -556,27 +556,27 @@ sourceSets {
 }
 ~~~
 
-Provider từ output directory giúp Gradle biết thư mục source được tạo bởi task nào. Compile task có thể được nối với producer để chạy generator trước khi biên dịch.
+The output directory provider tells Gradle which task produces the source directory. The compile task is automatically wired to the producer so the generator runs before compilation.
 
-Với generated source do project khác cung cấp, nên công bố artifact/variant phù hợp từ producer. Consumer khai báo dependency vào variant đó và nối file/directory vào source set hoặc task input tương ứng.
+For generated sources supplied by another project, expose an appropriate artifact/variant from the producer. The consumer declares a dependency on that variant and attaches the file/directory to its source set or task input.
 
-### Tránh sinh mã vào src/main/java
+### Avoid Generating Code into src/main/java
 
-Không nên mặc định ghi mã nguồn sinh tự động vào thư mục source được quản lý bằng version control. Thư mục build/generated thường phù hợp hơn vì:
+Do not write generated source code into version-controlled source directories by default. The `build/generated` directory is usually more suitable because:
 
-- Output có thể được xóa và tạo lại.
-- Không làm lẫn mã nguồn viết tay với mã được sinh.
-- Gradle có thể quản lý output của task.
-- Build cache và up-to-date checking có thể hoạt động khi input/output được khai báo đúng.
-- Nhiều developer/CI có thể tạo output từ cùng một source tree.
+- Outputs can be deleted and regenerated cleanly.
+- Hand-written source code stays separated from generated code.
+- Gradle can manage task outputs.
+- Build caching and up-to-date checking work when inputs/outputs are declared properly.
+- Multiple developers/CI jobs can generate outputs from the same source tree.
 
-Nếu output cần được commit vì một lý do cụ thể, đó là quyết định riêng của quy trình repository. Không nên để task ghi đè source file tùy tiện.
+If generated output must be committed for a specific reason, that should be an explicit repository workflow decision. Do not let tasks overwrite source files casually.
 
-## 10. File collection và builtBy
+## 10. File Collections and builtBy
 
-Đôi khi producer cung cấp file collection không nằm trong một property đơn lẻ. Gradle hỗ trợ builtBy để gắn thông tin task tạo file với file collection.
+Sometimes a producer supplies a file collection that does not come from a single property. Gradle supports `builtBy` to attach producer task information to a file collection.
 
-Ví dụ:
+For example:
 
 ~~~groovy
 def generatedFiles = files(
@@ -594,32 +594,32 @@ tasks.register('consumeReport') {
 }
 ~~~
 
-builtBy khai báo task nào tạo ra các file trong collection. Khi collection được dùng làm input của task consumer, Gradle có thể đưa producer vào graph.
+`builtBy` declares which task creates the files in the collection. When the collection is used as a consumer task's input, Gradle can pull the producer into the graph.
 
-Tuy nhiên, nếu task đã có RegularFileProperty hoặc DirectoryProperty làm output, việc truyền trực tiếp provider từ task thường rõ ràng hơn. Dùng builtBy khi cần mô tả producer cho một file collection được tạo từ các file/path khác.
+However, if a task already exposes a `RegularFileProperty` or `DirectoryProperty` as its output, passing the provider directly from the task is usually clearer. Use `builtBy` when you need to describe a producer for a file collection built from other files/paths.
 
-### builtBy không tạo file
+### builtBy Does Not Create the File
 
-builtBy chỉ khai báo quan hệ build. Nó không thực hiện công việc ghi file và không thay thế output property của task producer. Producer vẫn cần có action tạo đúng file ở vị trí được khai báo.
+`builtBy` only declares a build relationship. It does not perform file writing and does not replace the producer task's output property. The producer must still have an action that creates the expected file at the declared location.
 
-Nếu task producer không tạo file như đã cam kết, consumer vẫn có thể thất bại khi đọc input.
+If the producer task fails to create the promised file, the consumer can still fail when reading the input.
 
-## 11. Tổ chức contract artifact bằng configuration
+## 11. Organizing Artifact Contracts with Configurations
 
-Khi một mô-đun cần cung cấp loại output không phải Java library, configuration consumable là một cách tạo contract giữa producer và consumer.
+When a module needs to provide a non-Java-library output, a consumable configuration is a clean way to create a contract between producer and consumer.
 
-Một configuration thường có các thuộc tính vai trò:
+A configuration typically has role attributes:
 
-| Thuộc tính | Ý nghĩa |
+| Attribute | Meaning |
 |---|---|
-| canBeConsumed | Project khác có thể lấy artifact từ configuration này không? |
-| canBeResolved | Configuration có thể được resolve thành file/dependency graph không? |
-| canBeDeclaredAgainst | Có thể khai báo dependency trực tiếp vào configuration này không? |
-| attributes | Mô tả variant để chọn đúng producer/consumer |
-| outgoing.artifact(...) | Công bố artifact mà producer cung cấp |
-| extendsFrom | Kế thừa dependency từ configuration khác |
+| `canBeConsumed` | Can other projects retrieve artifacts from this configuration? |
+| `canBeResolved` | Can the configuration be resolved into files/a dependency graph? |
+| `canBeDeclaredAgainst` | Can dependencies be declared directly against this configuration? |
+| `attributes` | Describes the variant to select the matching producer/consumer |
+| `outgoing.artifact(...)` | Exposes the artifact provided by the producer |
+| `extendsFrom` | Inherits dependencies from another configuration |
 
-Với configuration chỉ cung cấp artifact:
+For a configuration that only provides artifacts:
 
 ~~~groovy
 configurations {
@@ -630,7 +630,7 @@ configurations {
 }
 ~~~
 
-Với configuration chỉ resolve artifact từ project khác:
+For a configuration that only resolves artifacts from other projects:
 
 ~~~groovy
 configurations {
@@ -641,32 +641,32 @@ configurations {
 }
 ~~~
 
-Không nên dùng một configuration vừa khai báo dependency, vừa resolve và vừa công bố artifact cho mọi mục đích. Tách vai trò giúp build model dễ hiểu và giảm việc resolve nhầm configuration.
+Do not use a single configuration to declare dependencies, resolve them, and publish artifacts for every purpose. Separating roles keeps the build model understandable and prevents accidentally resolving the wrong configuration.
 
-### Attributes giúp phân biệt loại artifact
+### Attributes Distinguish Artifact Types
 
-Nếu producer cung cấp nhiều variant, consumer cần khai báo attributes phản ánh nhu cầu. Ví dụ, hai variant có thể cùng là file ZIP nhưng một variant là distribution để triển khai, còn variant kia là archive chứa test fixture. Chỉ dựa vào phần mở rộng .zip là không đủ để chọn đúng.
+If a producer supplies multiple variants, the consumer must declare attributes reflecting its needs. For example, two variants might both be ZIP files, where one is a deployable distribution and the other is an archive of test fixtures. Relying solely on the `.zip` extension is not enough to choose correctly.
 
-Có thể định nghĩa custom attribute cho một loại artifact riêng. Khi đó producer và consumer phải dùng cùng attribute name/type và giá trị tương thích. Việc chọn variant sẽ dựa trên metadata thay vì tên file hoặc vị trí thư mục.
+You can define a custom attribute for a dedicated artifact kind. Producer and consumer then use the same attribute name/type and compatible values. Variant selection will rely on metadata instead of filenames or directory locations.
 
-### Không dùng configuration nội bộ như API ổn định cho consumer
+### Do Not Expose Internal Configurations as Stable Consumer APIs
 
-Configuration có thể là implementation detail. Chỉ công bố configuration mà project khác thực sự cần tiêu thụ. Đặt tên thể hiện rõ nội dung/contract, mô tả attributes và giữ output ổn định về ý nghĩa.
+Configurations can be implementation details. Expose only configurations that other projects genuinely need to consume. Name them to describe their contents/contract clearly, specify attributes, and keep output semantics stable.
 
-## 12. Quan hệ giữa project dependency và task dependency
+## 12. Relationship Between Project Dependencies and Task Dependencies
 
-Hai loại dependency có thể kết nối nhau nhưng giải quyết câu hỏi khác nhau.
+The two dependency types can connect to each other, yet they answer different questions.
 
-| Câu hỏi | Cơ chế |
+| Question | Mechanism |
 |---|---|
-| :app cần thư viện do :domain cung cấp | Project dependency |
-| :domain cung cấp compile/runtime variant nào | Outgoing variants và attributes |
-| Task compileJava cần output nào | Task input/classpath |
-| Task generateSchema tạo file nào | Task output property |
-| Task inspectSchema cần file do generator tạo | Provider output nối vào task input |
-| Một task phải chạy sau task khác nhưng không dùng output trực tiếp | dependsOn hoặc ordering rule phù hợp |
+| `:app` needs the library provided by `:domain` | Project dependency |
+| Which compile/runtime variant does `:domain` provide | Outgoing variants and attributes |
+| Which outputs does `compileJava` need | Task inputs/classpath |
+| Which file does `generateSchema` create | Task output property |
+| `inspectSchema` needs the file generated by the generator | Output provider wired to task input |
+| One task must run after another without consuming its output directly | `dependsOn` or appropriate ordering rule |
 
-Ví dụ:
+For example:
 
 ~~~groovy
 dependencies {
@@ -674,7 +674,7 @@ dependencies {
 }
 ~~~
 
-mô tả dependency component. Còn:
+describes a component dependency. Whereas:
 
 ~~~groovy
 tasks.register('packageDomain') {
@@ -682,41 +682,41 @@ tasks.register('packageDomain') {
 }
 ~~~
 
-mô tả task dependency tường minh. Trong hầu hết trường hợp sử dụng thư viện Java, không cần tự nối jar như đoạn thứ hai; project dependency đã cho Gradle biết component cần được resolve và build.
+describes an explicit task dependency. In most cases where you consume a Java library, you do not need to manually wire `jar` like in the second snippet; a project dependency already tells Gradle which component needs to be resolved and built.
 
-Truy cập trực tiếp task của project khác để ghép workflow thường làm tăng coupling giữa các project. Hãy ưu tiên project dependency và variant nếu consumer cần component; dùng task output provider khi cần output cụ thể; chỉ dùng task dependency trực tiếp cho quan hệ điều phối có chủ đích.
+Directly accessing another project's tasks to stitch workflows together increases coupling between projects. Prefer project dependencies and variants when the consumer needs a component; use task output providers when a specific output is needed; use direct task dependencies only for deliberate orchestration relationships.
 
-## 13. Tránh truy cập task của project khác bằng đường dẫn và cấu hình chéo
+## 13. Avoid Accessing Another Project's Tasks by Path and Cross-Configuration
 
-Một anti-pattern khác là consumer truy cập model task của producer trong lúc cấu hình:
+Another anti-pattern is a consumer accessing a producer's task model during configuration:
 
 ~~~groovy
-// Ví dụ không nên dùng làm cách nối dữ liệu thông thường
+// Anti-pattern: avoid as a standard way to wire data
 def producerTask = project(':domain').tasks.named('generateMetadata')
 ~~~
 
-Việc truy cập task của project khác có thể làm cấu hình build phụ thuộc thứ tự project evaluation, tăng coupling và gây khó khăn cho configuration cache hoặc project isolation.
+Accessing another project's tasks can make build configuration depend on project evaluation order, increase coupling, and hinder the configuration cache or project isolation.
 
-Khi cần chia sẻ output qua ranh giới project, hãy công bố artifact qua outgoing configuration/variant và để consumer khai báo dependency. Producer sở hữu task và output; consumer chỉ sử dụng contract đã công bố.
+When sharing outputs across project boundaries, expose artifacts via an outgoing configuration/variant and let consumers declare dependencies. The producer owns its tasks and outputs; the consumer interacts only with the published contract.
 
-### Tránh afterEvaluate và evaluationDependsOn để sửa lỗi wiring
+### Avoid afterEvaluate and evaluationDependsOn to Fix Wiring Errors
 
-Các cách như afterEvaluate hoặc evaluationDependsOn đôi khi được thêm vào để buộc project khác được cấu hình trước. Chúng thường che giấu vấn đề về mô hình dependency hoặc provider.
+Workarounds such as `afterEvaluate` or `evaluationDependsOn` are sometimes added to force another project to configure first. They usually mask underlying issues in the dependency or provider model.
 
-Nếu consumer cần artifact của producer, project dependency hoặc configuration consumable thường diễn đạt đúng nhu cầu hơn. Nếu task cần output task khác, dùng provider output. Chỉ dùng điều khiển evaluation order khi có lý do đặc biệt và hiểu rõ ảnh hưởng đến cấu hình build.
+If a consumer needs an artifact from a producer, a project dependency or consumable configuration usually expresses the need properly. If one task needs another task's output, use an output provider. Only control evaluation order for special reasons when you understand the configuration impact.
 
-## 14. Build cache và up-to-date checking phụ thuộc input/output rõ ràng
+## 14. Build Cache and Up-to-Date Checking Depend on Explicit Inputs/Outputs
 
-Gradle chỉ có thể xác định một task có cần chạy lại hay không khi biết dữ liệu nào ảnh hưởng đến kết quả và output nào được tạo.
+Gradle can only determine whether a task needs to re-run when it knows which data affects the result and which outputs are produced.
 
-Một task producer nên khai báo:
+A producer task should declare:
 
-- Input file/directory/value ảnh hưởng đến kết quả.
-- Output file/directory được tạo.
-- Toolchain hoặc classpath cần thiết nếu chúng ảnh hưởng kết quả.
-- Những tham số môi trường có ảnh hưởng đến output theo cách phù hợp.
+- Input files/directories/values affecting the result.
+- Output files/directories produced.
+- Toolchains or classpaths if they affect the result.
+- Environment parameters affecting the output in an appropriate manner.
 
-Ví dụ:
+For example:
 
 ~~~groovy
 abstract class GenerateIndex extends DefaultTask {
@@ -742,27 +742,27 @@ abstract class GenerateIndex extends DefaultTask {
 }
 ~~~
 
-Consumer nhận indexFile qua provider. Khi source input thay đổi, Gradle có thể xác định producer cần chạy lại. Khi output vẫn hợp lệ, Gradle có thể đánh dấu task UP-TO-DATE hoặc khôi phục output từ build cache nếu task được cấu hình cacheable và đáp ứng các điều kiện liên quan.
+The consumer receives `indexFile` via a provider. When `sourceDirectory` changes, Gradle knows the producer must re-run. When outputs remain valid, Gradle can mark the task `UP-TO-DATE` or restore outputs from the build cache if the task is cacheable and meets the relevant conditions.
 
-Nếu consumer tự đọc một đường dẫn hard-code mà không khai báo input, Gradle có thể không biết file đó ảnh hưởng đến kết quả. Task có thể bị bỏ qua không đúng lúc hoặc cache output không an toàn.
+If a consumer reads a hard-coded path without declaring the input, Gradle may not know that file affects the result. The task may be skipped incorrectly or cache unsafe outputs.
 
-### Output cần ổn định và nằm trong vùng sở hữu
+### Outputs Should Be Stable and Stay Within Owned Areas
 
-Producer nên ghi output vào thư mục build của chính nó, trừ khi có lý do rõ ràng để công bố một vị trí khác. Không nên ghi vào thư mục build của project khác hoặc source tree của consumer.
+A producer should write outputs into its own build directory unless there is an explicit reason to publish elsewhere. Do not write into another project's build directory or a consumer's source tree.
 
-Quyền sở hữu rõ ràng giúp:
+Clear ownership ensures:
 
-- clean của producer quản lý đúng output.
-- Output không bị hai project ghi đè.
-- Task có thể chạy song song khi không có xung đột.
-- Cache có thể lưu/khôi phục output theo task.
-- Consumer chỉ nhận dữ liệu đã được producer công bố.
+- Producer `clean` manages outputs properly.
+- Two projects never overwrite the same output.
+- Tasks can run in parallel when there are no conflicts.
+- Cache entries store/restore outputs cleanly per task.
+- Consumers receive only data explicitly exposed by the producer.
 
-## 15. Đầu ra giữa các mô-đun trong CI
+## 15. Outputs Between Modules in CI
 
-Build local có thể vô tình thành công nhờ output cũ còn nằm trên disk. CI runner sạch thường làm lộ các dependency vào file path thủ công.
+Local builds can accidentally succeed because stale outputs still sit on disk. Clean CI runners routinely expose dependencies on manual file paths.
 
-Một pipeline nhiều mô-đun nên có thể build từ trạng thái checkout sạch:
+A multi-module pipeline should be able to build from a clean checkout:
 
 ~~~text
 CI checkout
@@ -786,53 +786,53 @@ Run tests
 Package artifacts
 ~~~
 
-Gradle có thể lập graph từ project dependency và task input/output. Nếu producer output được khai báo đúng, CI không cần chạy một lệnh thủ công trước chỉ để tạo file mà consumer tự tìm.
+Gradle can build the graph from project dependencies and task inputs/outputs. If producer outputs are declared properly, CI does not need to run an earlier manual command just to generate a file that a consumer looks up by path.
 
-### Kiểm tra bằng cách chạy consumer từ trạng thái sạch
+### Verifying by Running the Consumer from a Clean State
 
-Một cách kiểm tra hữu ích là xóa output của project theo quy trình build thông thường rồi gọi task consumer trực tiếp:
+A useful check is deleting project outputs using the normal build workflow and then invoking the consumer task directly:
 
 ~~~shell
 ./gradlew clean
 ./gradlew :app:compileJava
 ~~~
 
-Nếu :app cần :domain, Gradle phải xây dựng dependency cần thiết. Nếu consumer đọc một file được sinh từ project khác, task graph phải chứa producer task thông qua project dependency hoặc output provider/variant.
+If `:app` needs `:domain`, Gradle must build the required dependency. If a consumer reads a file generated from another project, the task graph must include the producer task via a project dependency or output provider/variant.
 
-Không cần chạy QA nội dung khi đang viết bài; đây là quy trình kỹ thuật mà maintainer có thể dùng để xác minh wiring trong repository thực tế.
+There is no need to run content QA while authoring; this is a technical procedure maintainers can use to verify wiring in a real repository.
 
-### Không phụ thuộc thứ tự lệnh CI bên ngoài nếu dependency thuộc build
+### Do Not Rely on External CI Command Order When Dependencies Belong in the Build
 
-Một pipeline có thể viết:
+A pipeline might write:
 
 ~~~shell
 ./gradlew :domain:generateMetadata
 ./gradlew :app:consumeMetadata
 ~~~
 
-Cách này có thể hoạt động, nhưng nó làm orchestration bên ngoài chịu trách nhiệm giữ đúng thứ tự. Nếu người khác gọi riêng :app:consumeMetadata, producer có thể chưa chạy.
+This may work, but it makes external orchestration responsible for preserving order. If someone invokes `:app:consumeMetadata` directly, the producer may not have run yet.
 
-Khi dependency là một phần của build model, hãy biểu diễn nó trong Gradle. CI chỉ cần gọi mục tiêu mong muốn; Gradle sẽ xây dựng graph phù hợp.
+When a dependency is part of the build model, express it in Gradle. CI only needs to invoke the desired target; Gradle constructs the proper graph.
 
-## 16. Included build và artifact từ build khác
+## 16. Included Builds and Artifacts from Other Builds
 
-Project dependency project(':domain') dùng cho các project thuộc cùng một Gradle build. Khi code được tổ chức thành một included build hoặc build độc lập, cách tiêu thụ có thể khác.
+Project dependency `project(':domain')` applies to projects belonging to the same Gradle build. When code is organized into an included build or an independent build, consumption works differently.
 
-### Included build
+### Included Builds
 
-Included build được kết nối trong settings:
+An included build is connected in settings:
 
 ~~~groovy
 includeBuild('build-logic')
 ~~~
 
-Included build vẫn là một build riêng có settings, project model và lifecycle riêng. Gradle có thể kết nối component giữa các build qua composite build substitution hoặc plugin management theo cấu hình.
+An included build remains a separate build with its own settings, project model, and lifecycle. Gradle can connect components across builds via composite build substitution or plugin management as configured.
 
-Không nên giả định project path của included build luôn giống project path của root build. Hãy sử dụng cơ chế composite build và dependency coordinates/variant mà Gradle hỗ trợ.
+Do not assume an included build's project paths always match the root build's project paths. Use Gradle's composite build mechanisms and dependency coordinates/variants.
 
-### Build độc lập và artifact từ repository
+### Independent Builds and Repository Artifacts
 
-Nếu producer và consumer được build độc lập, producer có thể publish artifact vào Maven/Ivy repository hoặc một repository nội bộ. Consumer khai báo module dependency theo tọa độ:
+If producer and consumer are built independently, the producer can publish artifacts to a Maven/Ivy repository or an internal repository. The consumer declares a module dependency by coordinates:
 
 ~~~groovy
 dependencies {
@@ -840,13 +840,13 @@ dependencies {
 }
 ~~~
 
-Gradle resolve artifact và metadata từ repository. Consumer không cần biết thư mục checkout của producer hoặc nơi producer đã chạy build.
+Gradle resolves artifacts and metadata from the repository. The consumer does not need to know the producer's checkout directory or where the producer ran its build.
 
-Đây là ranh giới phù hợp khi các mô-đun có vòng đời phát hành độc lập hoặc được dùng bởi nhiều repository.
+This is the appropriate boundary when modules have independent release lifecycles or are consumed across multiple repositories.
 
-## 17. Ví dụ tổng hợp: schema producer và service consumer
+## 17. End-to-End Example: Schema Producer and Service Consumer
 
-Giả sử repository có hai project:
+Suppose a repository has two projects:
 
 ~~~text
 platform/
@@ -859,11 +859,11 @@ platform/
     src/main/...
 ~~~
 
-**:schema** tạo file schema JSON. **:service** cần file đó để tạo code hoặc kiểm tra cấu hình.
+**:schema** creates a JSON schema file. **:service** needs that file to generate code or validate configuration.
 
-### Producer sở hữu task
+### Producer Owns the Task
 
-schema/build.gradle:
+`schema/build.gradle`:
 
 ~~~groovy
 def generateSchema = tasks.register('generateSchema', GenerateSchemaTask) {
@@ -872,9 +872,9 @@ def generateSchema = tasks.register('generateSchema', GenerateSchemaTask) {
 }
 ~~~
 
-Task type GenerateSchemaTask khai báo input directory và output file bằng managed properties.
+Task type `GenerateSchemaTask` declares an input directory and output file using managed properties.
 
-### Producer công bố artifact
+### Producer Exposes the Artifact
 
 ~~~groovy
 configurations {
@@ -886,11 +886,11 @@ configurations {
 }
 ~~~
 
-Nếu build có nhiều loại schema hoặc nhiều mục đích tiêu thụ, bổ sung attributes để phân biệt các variant.
+If the build has multiple schema kinds or consumption purposes, add attributes to distinguish variants.
 
-### Consumer khai báo dependency
+### Consumer Declares the Dependency
 
-service/build.gradle:
+`service/build.gradle`:
 
 ~~~groovy
 configurations {
@@ -908,7 +908,7 @@ dependencies {
 }
 ~~~
 
-Task consumer dùng configuration làm input:
+The consumer task uses the configuration as an input:
 
 ~~~groovy
 tasks.register('validateSchema') {
@@ -922,45 +922,45 @@ tasks.register('validateSchema') {
 }
 ~~~
 
-Khi validateSchema resolve schemaInput, Gradle có thể lấy artifact từ producer và thực hiện task tạo output cần thiết. Consumer không cần biết file nằm ở schema/build/generated/schema.json.
+When `validateSchema` resolves `schemaInput`, Gradle retrieves the artifact from the producer and runs the task that generates the required output. The consumer does not need to know the file sits at `schema/build/generated/schema.json`.
 
-Đây là ví dụ về custom artifact contract. Nếu schema chỉ được dùng bên trong cùng project, có thể nối task output provider trực tiếp. Nếu schema là API được nhiều project tiêu thụ, outgoing configuration với attributes tạo ranh giới rõ ràng hơn.
+This illustrates a custom artifact contract. If the schema is only used within the same project, you can wire the task output provider directly. If the schema is an API consumed by multiple projects, an outgoing configuration with attributes establishes a cleaner boundary.
 
-## 18. Những nhầm lẫn thường gặp
+## 18. Common Misconceptions
 
-| Dễ nhầm | Cách hiểu đúng |
+| Common misconception | Accurate understanding |
 |---|---|
-| Project dependency và đường dẫn đến JAR giống nhau | Project dependency cung cấp component, variant và quan hệ build; file path chỉ trỏ đến vị trí |
-| dependsOn tự truyền file output | Nó thiết lập dependency thực thi; consumer vẫn cần nhận file qua input/provider hoặc file collection |
-| mustRunAfter bảo đảm producer chạy | Nó chỉ sắp xếp thứ tự nếu cả hai task đã được chọn |
-| File tồn tại trên máy nghĩa task graph đúng | File có thể là output cũ từ lần build trước |
-| Tên JAR của producer là contract | Contract nên là project component hoặc outgoing artifact/variant |
-| project(':domain') phụ thuộc vào thư mục vật lý | Project path được settings ánh xạ đến project directory |
-| apiElements và runtimeElements là task | Đây là outgoing configurations/variants |
-| Mọi output đều phải là JAR | Output có thể là file, directory, archive, generated source hoặc metadata |
-| Provider chỉ là một cách viết path ngắn hơn | Provider có thể mang thông tin về producer và trì hoãn việc tính giá trị |
-| builtBy tạo ra output | Nó khai báo task tạo file; task action vẫn phải tạo file |
-| Đọc task của project khác là cách tốt nhất để chia sẻ output | Nên công bố component/variant hoặc nối task output theo contract |
-| Chạy producer trước consumer trong CI thay thế dependency model | Lệnh tuần tự bên ngoài không bảo đảm consumer tự build đúng khi được gọi riêng |
-| Build cache tự hiểu mọi file được đọc | Input/output phải được khai báo rõ ràng |
-| Gradle multi-project build và JPMS module là cùng một khái niệm | Gradle project là đơn vị build; JPMS module là đơn vị module Java |
+| A project dependency and a path to a JAR are the same | Project dependencies provide components, variants, and build relationships; a file path only points to a location |
+| `dependsOn` automatically transfers output files | It establishes execution dependency; the consumer still needs to receive the file via an input/provider or file collection |
+| `mustRunAfter` guarantees the producer runs | It only orders execution if both tasks are already selected |
+| File existing locally proves the task graph is right | The file could be a stale output from an earlier build |
+| Producer's JAR filename is the contract | The contract should be the project component or outgoing artifact/variant |
+| `project(':domain')` depends on physical directories | Project paths are mapped to project directories by settings |
+| `apiElements` and `runtimeElements` are tasks | They are outgoing configurations/variants |
+| Every output must be a JAR | Outputs can be single files, directories, archives, generated sources, or metadata |
+| A provider is just a shorter way to write a path | A provider can carry producer metadata and defer value computation |
+| `builtBy` creates the output | It declares which task creates the file; the task action must still write the file |
+| Reading another project's task is the best way to share outputs | Expose components/variants or wire task outputs via contracts |
+| Running producer before consumer in CI replaces the dependency model | External sequential commands do not ensure the consumer builds properly when invoked alone |
+| Build cache automatically knows every file read | Inputs/outputs must be declared explicitly |
+| Gradle multi-project builds and JPMS modules are the same thing | A Gradle project is a build unit; a JPMS module is a Java module unit |
 
-## 19. Quy trình thiết kế output giữa các mô-đun
+## 19. Workflow for Designing Outputs Between Modules
 
-Khi một mô-đun cần output từ mô-đun khác, hãy xác định theo thứ tự:
+When one module needs outputs from another module, determine in order:
 
-1. **Xác định producer**: project/task nào sở hữu dữ liệu và chịu trách nhiệm tạo output?
-2. **Xác định loại output**: Java library, JAR, file đơn, directory, generated source, report hay distribution?
-3. **Xác định consumer**: project/task nào cần output và dùng nó cho compile, runtime hay một thao tác build?
-4. **Chọn contract**:
-   - Java library trong cùng build: project dependency.
-   - Output task trong cùng project: nối task output provider vào task input.
-   - Artifact tùy chỉnh giữa các project: outgoing configuration/variant và project dependency.
-   - Artifact giữa các build độc lập: publish/consume qua repository.
-5. **Khai báo input/output**: producer đánh dấu output; consumer khai báo input với property/file collection phù hợp.
-6. **Nối dependency**: dùng provider có producer metadata, outgoing artifact hoặc builtBy khi phù hợp.
-7. **Tránh đường dẫn nội bộ**: không tự ghép ../other/build/... hoặc tên file archive do producer tạo.
-8. **Kiểm tra từ trạng thái sạch**: gọi trực tiếp task consumer và quan sát graph để xác nhận producer được đưa vào.
-9. **Xem xét cache và chạy song song**: bảo đảm output thuộc producer, input được khai báo và không có hai task cùng ghi một file.
+1. **Identify the producer**: which project/task owns the data and is responsible for generating the output?
+2. **Identify the output type**: Java library, JAR, single file, directory, generated source, report, or distribution?
+3. **Identify the consumer**: which project/task needs the output and uses it for compile, runtime, or a build step?
+4. **Choose the contract**:
+   - Java library in the same build: project dependency.
+   - Task output in the same project: wire task output provider to task input.
+   - Custom artifact across projects: outgoing configuration/variant and project dependency.
+   - Artifact across independent builds: publish/consume via repository.
+5. **Declare inputs/outputs**: producer marks outputs; consumer declares inputs with appropriate properties/file collections.
+6. **Wire dependencies**: use providers with producer metadata, outgoing artifacts, or `builtBy` when appropriate.
+7. **Avoid internal paths**: do not construct `../other/build/...` or producer archive filenames manually.
+8. **Verify from a clean state**: invoke the consumer task directly and inspect the graph to confirm the producer is included.
+9. **Account for caching and parallelism**: ensure outputs belong to the producer, inputs are declared, and no two tasks write to the same file.
 
-Một thiết kế tốt cho phép consumer chỉ nói rõ **nó cần loại dữ liệu nào**. Producer quyết định **tạo dữ liệu đó ra sao và ở đâu**. Gradle nối hai phía bằng project dependency, variant hoặc task output provider để build vẫn đúng khi đổi layout, tên artifact, thư mục build và môi trường chạy.
+A sound design lets the consumer state only **what kind of data it needs**. The producer decides **how and where that data is created**. Gradle connects the two sides via project dependencies, variants, or task output providers so the build remains valid even when directory layouts, artifact names, build directories, and execution environments change.

@@ -1,135 +1,135 @@
-# Quadtree, octree và phân chia không gian theo vùng
+# Quadtrees, Octrees, and Region-Based Space Partitioning
 
-Quadtree và octree là các cấu trúc cây chia miền không gian thành những vùng nhỏ hơn. **Quadtree** chia một ô hai chiều thành bốn ô con; **octree** chia một khối ba chiều thành tám khối con. Mỗi nút biểu diễn một vùng, còn dữ liệu được lưu tại lá hoặc tại nút phù hợp với quy ước của biến thể.
+Quadtrees and octrees are tree structures that partition a spatial domain into smaller regions. A **quadtree** divides a two-dimensional cell into four subcells; an **octree** divides a three-dimensional box into eight subboxes. Each node represents a region, while data is stored at leaves or at nodes appropriate to the rules of the variant.
 
-Ý tưởng quan trọng là chỉ chia sâu ở những vùng có nhiều dữ liệu. Những vùng trống hoặc thưa có thể giữ ở mức lớn, còn vùng đông điểm được chia nhỏ để giới hạn số đối tượng cần kiểm tra trong một ô. Cách phân chia thích nghi này giúp truy vấn theo vị trí hoặc hình chữ nhật thường hiệu quả trong dữ liệu không gian phân bố tương đối đều.
+The key idea is to subdivide deeply only in regions with dense data. Empty or sparse regions can remain coarse, whereas point-dense regions are subdivided to limit the number of objects that must be checked inside a cell. This adaptive partitioning makes positional or rectangular queries efficient in relatively well-distributed spatial data.
 
-Quadtree và octree không tự bảo đảm mọi truy vấn đều O(log n). Nếu nhiều điểm trùng tọa độ, tập trung trong một vùng nhỏ hoặc dữ liệu có hình dạng bất lợi, cây có thể sâu hoặc một lá vẫn chứa nhiều bản ghi. Vì vậy implementation thực tế cần quy tắc biên nhất quán, bucket capacity, giới hạn độ sâu và cách xử lý đối tượng cắt qua nhiều vùng.
+Quadtrees and octrees do not automatically guarantee O(log n) for every query. If many points share identical coordinates, cluster in a tiny region, or the data has an unfavorable shape, the tree can grow deep or a single leaf can still hold many records. Therefore, practical implementations need consistent boundary rules, bucket capacity, a depth limit, and a strategy for handling objects crossing multiple regions.
 
-Bài thuộc chương **Chỉ mục không gian** của học phần **COMPUTER_SCIENCE_DATA_STRUCTURES**. Học phần xây dựng nền tảng cấu trúc dữ liệu qua mảng, danh sách liên kết, stack, queue, bảng băm, cây, heap và đồ thị; trọng tâm là **bất biến, thao tác và độ phức tạp thời gian/bộ nhớ**. Bài này tập trung vào point-region quadtree dạng bucket, mở rộng ý tưởng sang octree, truy vấn vùng, tìm điểm gần nhất và các quyết định khi lập chỉ mục đối tượng có kích thước.
+This lesson belongs to the **Spatial Indexes** chapter of the **COMPUTER_SCIENCE_DATA_STRUCTURES** course. The course builds data-structure foundations through arrays, linked lists, stacks, queues, hash tables, trees, heaps, and graphs; the focus is on **invariants, operations, and time/space complexity**. This lesson focuses on bucket point-region quadtrees, extending the idea to octrees, range queries, nearest-neighbor search, and decisions when indexing objects with extent.
 
-## 1. Vì sao cần chia không gian thành vùng?
+## 1. Why Partition Space into Regions?
 
-Một danh sách điểm có thể trả lời truy vấn đơn giản bằng cách kiểm tra từng điểm. Ví dụ, để tìm mọi điểm trong hình chữ nhật R, ta quét toàn bộ n điểm và kiểm tra tọa độ:
+A list of points can answer simple queries by checking each point. For example, to find all points inside a rectangle R, we scan all n points and check their coordinates:
 
 \[
 O(n)
 \]
 
-Khi dữ liệu lớn và có nhiều truy vấn không gian, ta muốn loại bỏ nhanh các vùng chắc chắn không chứa kết quả. Một cây phân vùng không gian tổ chức điểm theo các ô:
+When data is large and spatial queries are frequent, we want to eliminate regions guaranteed to contain no results quickly. A space-partitioning tree organizes points by cells:
 
-- Nếu ô không giao truy vấn, bỏ qua toàn bộ cây con.
-- Nếu ô nằm hoàn toàn trong truy vấn, có thể lấy toàn bộ dữ liệu hoặc summary của ô.
-- Nếu ô giao một phần, tiếp tục xét các ô con.
+- If a cell does not intersect the query, skip the entire subtree.
+- If a cell lies completely inside the query, all data or a summary of the cell can be taken directly.
+- If a cell intersects partially, continue examining its child cells.
 
-Đây là nguyên tắc **spatial pruning**. Cấu trúc cây cung cấp các hộp giới hạn (bounding boxes) để biết nơi nào có thể chứa kết quả.
+This is the principle of **spatial pruning**. The tree structure provides bounding boxes to indicate where results could exist.
 
-### 1.1. Ví dụ trực quan
+### 1.1. Visual Example
 
-Giả sử một bản đồ hình vuông được chia thành bốn vùng:
+Suppose a square map is divided into four regions:
 
 ~~~text
 +-------------------+-------------------+
 |                   |                   |
-|     Tây Bắc       |      Đông Bắc     |
+|     Northwest     |     Northeast     |
 |                   |                   |
 +-------------------+-------------------+
 |                   |                   |
-|     Tây Nam       |      Đông Nam     |
+|     Southwest     |     Southeast     |
 |                   |                   |
 +-------------------+-------------------+
 ~~~
 
-Nếu một truy vấn chỉ quan tâm vùng Đông Bắc, ta không cần kiểm tra các điểm nằm trong ba vùng còn lại. Nếu vùng Đông Bắc có quá nhiều điểm, ta có thể tiếp tục chia riêng vùng đó thành bốn vùng nhỏ hơn.
+If a query only cares about the Northeast region, we do not need to check points in the remaining three regions. If the Northeast region has too many points, we can further subdivide that region alone into four smaller regions.
 
-## 2. Quadtree là gì?
+## 2. What Is a Quadtree?
 
-Quadtree là cây phân vùng miền hai chiều. Mỗi nút nội bộ có tối đa bốn con, thường tương ứng:
+A quadtree is a tree that partitions a two-dimensional domain. Each internal node has up to four children, typically corresponding to:
 
-1. Tây Nam (SW).
-2. Đông Nam (SE).
-3. Tây Bắc (NW).
-4. Đông Bắc (NE).
+1. Southwest (SW).
+2. Southeast (SE).
+3. Northwest (NW).
+4. Northeast (NE).
 
-Một nút lưu hình chữ nhật hoặc hình vuông biểu diễn vùng mà nó quản lý. Khi chia, ta lấy trung điểm theo trục x và y:
+A node stores a rectangle or square representing the region it manages. When splitting, we take the midpoint along the x and y axes:
 
 \[
 m_x=(x_{min}+x_{max})/2,\qquad
 m_y=(y_{min}+y_{max})/2.
 \]
 
-Bốn vùng con được tạo bằng cách kết hợp hai nửa trái/phải và hai nửa dưới/trên.
+The four subregions are formed by combining the left/right halves and the bottom/top halves.
 
-### 2.1. Point-region quadtree và bucket quadtree
+### 2.1. Point-Region Quadtree and Bucket Quadtree
 
-Có nhiều biến thể quadtree. Hai lựa chọn thường gặp:
+There are many quadtree variants. Two common choices are:
 
-- **Point-region quadtree (PR quadtree):** miền không gian được chia theo trung điểm hình học, độc lập với vị trí điểm cụ thể. Nút lá chứa điểm hoặc tham chiếu tới điểm.
-- **Bucket PR quadtree:** một lá giữ tối đa một số điểm cố định. Khi vượt sức chứa, lá được chia thành bốn con và các điểm được phân phối lại.
+- **Point-region quadtree (PR quadtree):** the spatial domain is split at the geometric midpoint, independent of specific point locations. Leaf nodes hold points or references to points.
+- **Bucket PR quadtree:** a leaf holds at most a fixed number of points. When capacity is exceeded, the leaf is split into four children and points are redistributed.
 
-Bài dùng bucket PR quadtree. Cách này tránh việc một nút nội bộ phải lưu một điểm làm pivot như point quadtree kiểu khác. Mọi điểm nằm ở lá; nút nội bộ chỉ điều hướng theo vùng.
+This lesson uses a bucket PR quadtree. This avoids requiring an internal node to store a point as a pivot like another style of point quadtree. All points reside in leaves; internal nodes only route by region.
 
-Một biến thể khác là **region quadtree** dùng để biểu diễn ảnh hoặc vùng có thuộc tính đồng nhất: một ô chỉ được chia khi nó chứa nhiều trạng thái khác nhau. Không nên nhầm biến thể này với cây bucket lưu tập điểm.
+Another variant is the **region quadtree**, used to represent images or regions with uniform attributes: a cell is split only when it contains multiple distinct states. Do not confuse that variant with a bucket tree storing a set of points.
 
-### 2.2. Khi nào một lá được chia?
+### 2.2. When Is a Leaf Split?
 
-Một lá thường được chia khi:
+A leaf is typically split when:
 
-- Số điểm vượt bucket_capacity.
-- Độ sâu chưa đạt max_depth.
-- Vùng còn đủ lớn để chia theo số học tọa độ.
+- The number of points exceeds bucket_capacity.
+- The depth has not reached max_depth.
+- The region is still large enough to split under coordinate arithmetic.
 
-Nếu nhiều điểm có cùng tọa độ, chúng luôn đi vào cùng một nhánh. Nếu không có giới hạn độ sâu, việc chia có thể tiếp tục mãi mà không tách được các điểm. max_depth giúp kết thúc quá trình; lá ở độ sâu tối đa có thể chứa nhiều hơn capacity.
+If many points share identical coordinates, they always follow the same branch. Without a depth limit, splitting could continue forever without separating the points. max_depth ensures termination; leaves at the maximum depth may hold more than capacity.
 
-Một số implementation còn dùng min_cell_size hoặc dừng khi trung điểm không còn phân biệt được hai biên do độ chính xác số thực.
+Some implementations also use min_cell_size or stop when the midpoint can no longer distinguish the two boundaries due to floating-point precision.
 
-## 3. Quy ước biên và phân phối điểm
+## 3. Boundary Conventions and Point Distribution
 
-Một điểm nằm đúng trên đường chia phải được đưa vào **chính xác một** ô con. Nếu không có quy tắc nhất quán, cùng một điểm có thể xuất hiện hai lần hoặc bị bỏ sót khi chia.
+A point lying directly on a split line must be routed into **exactly one** child cell. Without a consistent rule, the same point could appear twice or be missed during splitting.
 
-Bài dùng quy ước:
+This lesson uses the convention:
 
-- Nếu x < mx, điểm thuộc nửa trái; nếu x >= mx, thuộc nửa phải.
-- Nếu y < my, điểm thuộc nửa dưới; nếu y >= my, thuộc nửa trên.
+- If x < mx, the point belongs to the left half; if x >= mx, it belongs to the right half.
+- If y < my, the point belongs to the bottom half; if y >= my, it belongs to the top half.
 
-Do đó:
-- Điểm đúng trên đường dọc giữa được đưa sang phía phải.
-- Điểm đúng trên đường ngang giữa được đưa lên phía trên.
-- Điểm đúng tại giao hai đường giữa thuộc ô Đông Bắc.
+Therefore:
+- A point exactly on the vertical center line goes to the right side.
+- A point exactly on the horizontal center line goes to the top side.
+- A point exactly at the intersection of both center lines belongs to the Northeast cell.
 
-Vùng hình học của các ô con được ghi bằng các biên đóng để việc kiểm tra giao hình chữ nhật đơn giản. Các hộp con có thể chạm nhau tại đường biên, nhưng quy tắc định tuyến bảo đảm mỗi điểm chỉ được lưu trong một lá.
+The geometric bounds of child cells are recorded with closed boundaries to keep rectangle intersection checks simple. Adjacent child boxes may touch along boundaries, but the routing rule ensures each point is stored in only one leaf.
 
-### 3.1. Miền gốc và điểm nằm trên biên ngoài
+### 3.1. Root Domain and Points on Outer Boundaries
 
-Ta cần xác định miền gốc trước khi chèn. Bài dùng hộp:
+We must define the root domain before inserting. This lesson uses the box:
 
 \[
 [x_{min},x_{max}]\times[y_{min},y_{max}]
 \]
 
-và cho phép điểm nằm trên cả bốn biên ngoài. Điểm có tọa độ nằm ngoài miền gốc bị từ chối.
+and allows points on all four outer boundaries. Points with coordinates outside the root domain are rejected.
 
-Nếu hệ thống dùng miền nửa mở hoặc tọa độ địa lý đã chuẩn hóa, có thể chọn quy ước khác; điều quan trọng là chèn, tìm kiếm và kiểm tra vùng phải cùng một quy tắc.
+If a system uses a half-open domain or normalized geographic coordinates, a different convention can be chosen; what matters is that insertion, search, and region checks follow the exact same rule.
 
-## 4. Bất biến của bucket quadtree
+## 4. Invariants of a Bucket Quadtree
 
-Một bucket quadtree hợp lệ cần giữ:
+A valid bucket quadtree must maintain:
 
-1. Mỗi nút biểu diễn một hộp không gian hợp lệ.
-2. Lá có children = None và chứa các bản ghi điểm.
-3. Nút nội bộ có đúng bốn con và không chứa điểm trực tiếp trong implementation của bài.
-4. Hộp của bốn con khớp với phép chia trung điểm của hộp cha.
-5. Mỗi điểm nằm trong hộp của lá đang chứa nó.
-6. Mỗi điểm được định tuyến qua từng tổ tiên đúng theo quy tắc < midpoint ở trái/dưới và >= midpoint ở phải/trên.
-7. Mỗi bản ghi được lưu đúng một lần; hai bản ghi có tọa độ giống nhau vẫn có thể là hai đối tượng riêng.
-8. Lá không vượt capacity nếu vẫn còn khả năng chia và chưa đạt max_depth.
-9. Không có chu trình hoặc nút con được chia sẻ bởi nhiều cha.
+1. Every node represents a valid spatial box.
+2. Leaves have children = None and hold point records.
+3. Internal nodes have exactly four children and hold no points directly in this lesson's implementation.
+4. The boxes of the four children match the midpoint split of the parent box.
+5. Every point lies inside the box of the leaf containing it.
+6. Every point is routed through every ancestor according to the rule `< midpoint` for left/bottom and `>= midpoint` for right/top.
+7. Every record is stored exactly once; two records with identical coordinates can still be two separate objects.
+8. Leaves do not exceed capacity if splitting is still possible and max_depth has not been reached.
+9. There are no cycles or child nodes shared by multiple parents.
 
-Bất biến số 6 là điều kiện mạnh hơn việc chỉ kiểm tra điểm nằm trong hộp lá. Vì hộp hình học kề nhau cùng có thể chứa đường biên, validator cần kiểm tra điểm đã đi vào đúng nhánh theo quy tắc phân vùng.
+Invariant 6 is stronger than merely checking that a point lies inside its leaf box. Because adjacent geometric boxes can share boundaries, a validator must verify that the point entered the right branch according to the partitioning rule.
 
-## 5. Cấu trúc octree trong không gian ba chiều
+## 5. Octree Structure in Three-Dimensional Space
 
-Octree mở rộng quadtree sang ba chiều. Mỗi nút biểu diễn một khối hộp (thường là cube) và chia theo trung điểm của x, y, z:
+An octree extends the quadtree to three dimensions. Each node represents a box (often a cube) and splits at the midpoints of x, y, and z:
 
 \[
 m_x=(x_{min}+x_{max})/2,\quad
@@ -137,103 +137,103 @@ m_y=(y_{min}+y_{max})/2,\quad
 m_z=(z_{min}+z_{max})/2.
 \]
 
-Mỗi tọa độ có hai lựa chọn: thấp hơn midpoint hoặc lớn hơn/bằng midpoint. Tổng số vùng con là:
+Each coordinate has two choices: lower than midpoint or greater than/equal to midpoint. The total number of subregions is:
 
 \[
 2^3=8.
 \]
 
-Với d chiều, phép chia tương tự tạo tối đa 2^d vùng con.
+In d dimensions, the analogous split creates up to 2^d subregions.
 
-### 5.1. Tám octant
+### 5.1. Eight Octants
 
-Có thể đặt tên tám vùng bằng tổ hợp thấp/cao của ba trục:
+The eight regions can be named by the low/high combinations of the three axes:
 
 | Octant | x | y | z |
 | --- | --- | --- | --- |
-| 000 | thấp | thấp | thấp |
-| 001 | cao | thấp | thấp |
-| 010 | thấp | cao | thấp |
-| 011 | cao | cao | thấp |
-| 100 | thấp | thấp | cao |
-| 101 | cao | thấp | cao |
-| 110 | thấp | cao | cao |
-| 111 | cao | cao | cao |
+| 000 | low | low | low |
+| 001 | high | low | low |
+| 010 | low | high | low |
+| 011 | high | high | low |
+| 100 | low | low | high |
+| 101 | high | low | high |
+| 110 | low | high | high |
+| 111 | high | high | high |
 
-Một cách tính index là dùng bit:
-- Bit 0 biểu diễn phía cao theo x.
-- Bit 1 biểu diễn phía cao theo y.
-- Bit 2 biểu diễn phía cao theo z.
+One way to compute the index is using bits:
+- Bit 0 represents the high side along x.
+- Bit 1 represents the high side along y.
+- Bit 2 represents the high side along z.
 
-Nếu trục nằm đúng midpoint, quy tắc >= đưa điểm về phía cao trên trục đó.
+If a coordinate lies exactly on the midpoint, the `>=` rule sends the point to the high side on that axis.
 
-### 5.2. Quadtree và octree khác nhau ở đâu?
+### 5.2. How Do Quadtrees and Octrees Differ?
 
-| Đặc điểm | Quadtree | Octree |
+| Feature | Quadtree | Octree |
 | --- | --- | --- |
-| Số chiều | 2D | 3D |
-| Số vùng con tối đa | 4 | 8 |
-| Trung điểm | x, y | x, y, z |
-| Ví dụ dữ liệu | Bản đồ, ảnh, điểm 2D | Đám mây điểm, voxel, vật thể 3D |
-| Một cấp sâu hơn | Ô nhỏ hơn theo hai trục | Khối nhỏ hơn theo ba trục |
-| Nhánh mỗi nút | 4 | 8 |
+| Dimensions | 2D | 3D |
+| Max subregions | 4 | 8 |
+| Midpoints | x, y | x, y, z |
+| Example data | Maps, images, 2D points | Point clouds, voxels, 3D objects |
+| One level deeper | Smaller cell along two axes | Smaller box along three axes |
+| Children per node | 4 | 8 |
 
-Octree tăng số con trên mỗi nút và thường tăng bộ nhớ cho mỗi nút nội bộ. Nó phù hợp khi dữ liệu thật sự có chiều thứ ba; dùng octree cho dữ liệu phẳng có thể lãng phí nhiều vùng.
+An octree increases the number of children per node and usually increases memory per internal node. It is appropriate when data truly has a third dimension; using an octree for flat data can waste many regions.
 
-## 6. Tìm điểm và truy vấn vùng
+## 6. Point Location and Range Queries
 
-### 6.1. Point location
+### 6.1. Point Location
 
-Để tìm điểm có tọa độ (x,y):
+To locate a point with coordinates (x,y):
 
-1. Kiểm tra điểm nằm trong miền gốc.
-2. Tại mỗi nút nội bộ, tính midpoint và xác định một trong bốn con.
-3. Đi xuống cho tới lá.
-4. So sánh các điểm trong bucket của lá để tìm bản ghi trùng tọa độ.
+1. Check that the point lies inside the root domain.
+2. At each internal node, compute the midpoint and select one of the four children.
+3. Descend to a leaf.
+4. Compare points in the leaf's bucket to find records with matching coordinates.
 
-Chi phí là O(depth + bucket_size). Với bucket capacity nhỏ và cây có độ sâu phù hợp, thao tác thường nhanh. Nếu nhiều điểm trùng tọa độ hoặc dừng ở max_depth, bucket có thể lớn hơn capacity.
+The cost is O(depth + bucket_size). With a small bucket capacity and moderate tree depth, the operation is usually fast. If many points share coordinates or stop at max_depth, a bucket can grow larger than capacity.
 
-### 6.2. Range query
+### 6.2. Range Query
 
-Truy vấn hình chữ nhật:
+Rectangular query:
 
 \[
 Q=[q_{xmin},q_{xmax}]\times[q_{ymin},q_{ymax}].
 \]
 
-Với mỗi node:
-- Nếu hộp node không giao Q, bỏ qua.
-- Nếu là lá, kiểm tra từng điểm trong bucket.
-- Nếu là nút nội bộ, đệ quy vào các con có hộp giao Q.
+For each node:
+- If the node's box does not intersect Q, skip it.
+- If it is a leaf, check each point in the bucket.
+- If it is an internal node, recurse into children whose boxes intersect Q.
 
-Một điểm được trả về nếu:
+A point is returned if:
 
 \[
 q_{xmin}\le x\le q_{xmax}
-\quad\text{và}\quad
+\quad\text{and}\quad
 q_{ymin}\le y\le q_{ymax}.
 \]
 
-Nếu truy vấn chứa toàn bộ hộp của một node và ứng dụng chỉ cần count/sum, có thể lưu aggregate tại node để trả kết quả mà không đi xuống lá. Nếu cần liệt kê từng điểm, vẫn phải xuất các bản ghi bên dưới.
+If the query contains a node's entire box and the application only needs count/sum, aggregates can be stored at the node to return the result without descending to leaves. If individual points must be listed, the underlying records must still be emitted.
 
-### 6.3. Vì sao range query có thể nhanh?
+### 6.3. Why Can Range Queries Be Fast?
 
-Một truy vấn nhỏ trong vùng dữ liệu phân bố tương đối đều thường chỉ giao một phần nhỏ các ô. Những vùng nằm ngoài truy vấn bị loại bỏ sớm, thay vì quét toàn bộ n điểm.
+A small query in a relatively uniformly distributed dataset usually intersects only a small fraction of cells. Regions outside the query are eliminated early instead of scanning all n points.
 
-Tuy vậy, một truy vấn rất lớn, dữ liệu tập trung ở một vùng hoặc nhiều ô giao truy vấn có thể buộc thuật toán thăm phần lớn cây. Độ phức tạp phụ thuộc hình học, phân bố dữ liệu và hình dạng truy vấn.
+However, a very large query, clustered data in one region, or many cells intersecting the query can force the algorithm to visit most of the tree. Complexity depends on geometry, data distribution, and query shape.
 
-## 7. Truy vấn láng giềng gần nhất
+## 7. Nearest-Neighbor Queries
 
-Quadtree và octree có thể hỗ trợ tìm điểm gần nhất bằng **branch and bound**:
+Quadtrees and octrees can support nearest-neighbor search via **branch and bound**:
 
-1. Bắt đầu với một ứng viên tốt nhất và khoảng cách d_best.
-2. Tính cận dưới khoảng cách từ điểm truy vấn tới từng hộp node.
-3. Nếu cận dưới lớn hơn hoặc bằng d_best, node không thể chứa điểm tốt hơn; bỏ qua.
-4. Nếu node là lá, tính khoảng cách chính xác tới các điểm trong bucket.
-5. Nếu node nội bộ, xét các con theo thứ tự cận dưới tăng dần để nhanh tìm được ứng viên tốt.
-6. Cập nhật d_best khi tìm thấy điểm gần hơn.
+1. Start with a best candidate and distance d_best.
+2. Compute a distance lower bound from the query point to each node box.
+3. If the lower bound is greater than or equal to d_best, the node cannot contain a better point; skip it.
+4. If the node is a leaf, compute exact distances to points in the bucket.
+5. If the node is internal, visit children in increasing order of their lower bounds to find a good candidate quickly.
+6. Update d_best when a closer point is found.
 
-Với điểm q=(qx,qy) và hộp [xmin,xmax] × [ymin,ymax], khoảng cách Euclid bình phương tối thiểu từ q tới hộp được tính bằng:
+For point q=(qx,qy) and box [xmin,xmax] × [ymin,ymax], the minimum squared Euclidean distance from q to the box is computed by:
 
 \[
 dx=\max(xmin-qx,0,qx-xmax),
@@ -247,19 +247,19 @@ dy=\max(ymin-qy,0,qy-ymax),
 d_{min}^2=dx^2+dy^2.
 \]
 
-Dùng khoảng cách bình phương tránh phép căn bậc hai khi chỉ cần so sánh. Đây là cận dưới an toàn vì mọi điểm trong hộp có khoảng cách ít nhất bằng khoảng cách tới hộp.
+Using squared distances avoids square roots when only comparisons are needed. This is a safe lower bound because every point inside the box has a distance at least as large as the distance to the box.
 
-Quadtree không tự bảo đảm nearest-neighbor O(log n). Trong trường hợp xấu, thuật toán vẫn có thể phải kiểm tra O(n) điểm.
+A quadtree does not guarantee O(log n) nearest-neighbor search. In the worst case, the algorithm may still have to check O(n) points.
 
-## 8. Cài đặt Python: bucket point-region quadtree
+## 8. Python Implementation: Bucket Point-Region Quadtree
 
-Ví dụ sau xây dựng quadtree cho các điểm 2D:
+The following example builds a quadtree for 2D points:
 
-- Miền gốc là (xmin, ymin, xmax, ymax).
-- Mỗi lá giữ tối đa bucket_capacity điểm trước khi chia.
-- Điểm đúng midpoint được đưa sang nửa phải hoặc nửa trên.
-- Các điểm trùng tọa độ vẫn được lưu thành các bản ghi riêng.
-- max_depth giới hạn việc chia khi dữ liệu trùng hoặc quá gần nhau.
+- The root domain is (xmin, ymin, xmax, ymax).
+- Each leaf holds at most bucket_capacity points before splitting.
+- Points exactly on the midpoint go to the right or top half.
+- Points with duplicate coordinates are still stored as separate records.
+- max_depth bounds splitting when points coincide or lie too close together.
 
 ~~~python
 import math
@@ -279,19 +279,19 @@ class PointQuadtree:
         xmin, ymin, xmax, ymax = bounds
 
         if not (xmin < xmax and ymin < ymax):
-            raise ValueError("miền gốc phải có chiều rộng và cao dương")
+            raise ValueError("root domain must have positive width and height")
         if (
             not isinstance(bucket_capacity, int)
             or isinstance(bucket_capacity, bool)
             or bucket_capacity < 1
         ):
-            raise ValueError("bucket_capacity phải là số nguyên dương")
+            raise ValueError("bucket_capacity must be a positive integer")
         if (
             not isinstance(max_depth, int)
             or isinstance(max_depth, bool)
             or max_depth < 0
         ):
-            raise ValueError("max_depth phải là số nguyên không âm")
+            raise ValueError("max_depth must be a non-negative integer")
 
         self.root = QuadNode((xmin, ymin, xmax, ymax))
         self.bucket_capacity = bucket_capacity
@@ -310,7 +310,7 @@ class PointQuadtree:
         mx = (xmin + xmax) / 2
         my = (ymin + ymax) / 2
 
-        # Tránh chia khi số thực không tạo được midpoint bên trong.
+        # Avoid splitting when floating-point arithmetic cannot produce an interior midpoint.
         return xmin < mx < xmax and ymin < my < ymax
 
     @staticmethod
@@ -380,15 +380,15 @@ class PointQuadtree:
 
     def insert(self, point):
         if len(point) != 2:
-            raise ValueError("điểm phải có hai tọa độ")
+            raise ValueError("point must have two coordinates")
 
         x, y = point
         if not (math.isfinite(x) and math.isfinite(y)):
-            raise ValueError("tọa độ phải hữu hạn")
+            raise ValueError("coordinates must be finite")
 
         point = (x, y)
         if not self._point_in_bounds(point, self.root.bounds):
-            raise ValueError("điểm nằm ngoài miền gốc")
+            raise ValueError("point lies outside the root domain")
 
         self._insert(self.root, point, 0)
         self.size += 1
@@ -413,7 +413,7 @@ class PointQuadtree:
         qxmin, qymin, qxmax, qymax = query_bounds
 
         if qxmin > qxmax or qymin > qymax:
-            raise ValueError("hình chữ nhật truy vấn không hợp lệ")
+            raise ValueError("invalid query rectangle")
 
         result = []
         self._query(self.root, query_bounds, result)
@@ -472,20 +472,20 @@ class PointQuadtree:
         return counted is not None and counted == self.size
 ~~~
 
-### 8.1. Vì sao nút nội bộ không giữ điểm?
+### 8.1. Why Do Internal Nodes Hold No Points?
 
-Implementation chọn quy ước mọi điểm nằm ở lá. Khi một lá vượt capacity, nó được thay bằng bốn nút con và mọi điểm cũ được phân phối lại. Nhờ vậy:
-- Range query chỉ cần kiểm tra điểm tại lá.
-- Mỗi điểm có một vị trí duy nhất.
-- Nút nội bộ chỉ làm nhiệm vụ phân vùng và điều hướng.
+The implementation adopts the convention that all points reside in leaves. When a leaf exceeds capacity, it is replaced by four child nodes and all old points are redistributed. As a result:
+- Range queries only need to inspect points at leaves.
+- Each point has a unique location.
+- Internal nodes serve solely for partitioning and routing.
 
-Một số biến thể cho phép lưu đối tượng tại nút nội bộ, đặc biệt khi đối tượng cắt qua nhiều ô. Khi đó truy vấn phải kiểm tra cả đối tượng tại nút hiện tại lẫn các cây con.
+Some variants allow storing objects at internal nodes, especially when objects span multiple cells. In that case, queries must inspect both objects at the current node and the subtrees.
 
-### 8.2. Vì sao cần max_depth?
+### 8.2. Why Is max_depth Needed?
 
-Nếu có nhiều bản ghi cùng tọa độ, tất cả luôn đi vào cùng một con sau mỗi lần chia. Không có phép chia hình học nào tách được chúng. max_depth bảo đảm thuật toán kết thúc và giữ các bản ghi trùng trong bucket ở mức sâu nhất.
+If multiple records share identical coordinates, all of them always go into the same child after every split. No geometric split can separate them. max_depth ensures the algorithm terminates and keeps duplicate records in a bucket at the deepest level.
 
-## 9. Ví dụ chèn và truy vấn vùng
+## 9. Insertion and Range Query Example
 
 ~~~python
 points = [
@@ -494,7 +494,7 @@ points = [
     (10, 4),
     (14, 13),
     (8, 8),
-    (8, 8),  # Bản ghi trùng tọa độ vẫn được giữ riêng.
+    (8, 8),  # Duplicate-coordinate records are still kept separately.
 ]
 
 tree = PointQuadtree(
@@ -509,231 +509,231 @@ for point in points:
 assert tree.size == 6
 assert tree.validate()
 
-# Hình chữ nhật đóng [0,9] x [0,9].
+# Closed rectangle [0,9] x [0,9].
 found = tree.range_query((0, 0, 9, 9))
 assert len(found) == 3
 assert found.count((8, 8)) == 2
 
-# Chỉ lấy các điểm ở phía trên và bên phải.
+# Take only points in the upper-right area.
 upper_right = tree.range_query((8, 8, 16, 16))
 assert len(upper_right) == 3
 
-# Truy vấn nằm ngoài miền dữ liệu.
+# Query outside the data domain.
 assert tree.range_query((20, 20, 30, 30)) == []
 ~~~
 
-Điểm (8,8) nằm đúng hai đường chia trung tâm của miền gốc. Quy tắc >= midpoint đưa cả hai bản ghi vào ô Đông Bắc. Vì đây là hai bản ghi riêng, truy vấn trả về tọa độ đó hai lần.
+Point (8,8) lies directly on both center split lines of the root domain. The `>= midpoint` rule places both records into the Northeast cell. Because these are two separate records, the query returns that coordinate twice.
 
-Các hộp con trong code dùng biên đóng và chạm nhau tại midpoint. Truy vấn có thể thăm thêm một ô chỉ chạm biên, nhưng điểm vẫn chỉ nằm trong một lá nhờ quy tắc định tuyến. Đây là đánh đổi đơn giản để code kiểm tra giao vùng dễ hiểu.
+Child boxes in the code use closed bounds and touch at the midpoint. A query may visit an additional cell that only touches the boundary, yet a point still resides in only one leaf thanks to the routing rule. This is a simple trade-off to keep intersection-checking code easy to follow.
 
-## 10. Lập chỉ mục đối tượng có kích thước
+## 10. Indexing Objects with Extent
 
-Điểm có một tọa độ nên được định tuyến vào đúng một ô. Đối tượng hình học thường có kích thước: đoạn thẳng, hình chữ nhật, polygon hoặc bounding box có thể cắt qua nhiều ô.
+A point has a single coordinate so it is routed into exactly one cell. Geometric objects often have extent: line segments, rectangles, polygons, or bounding boxes can cross multiple cells.
 
-Có ba chiến lược phổ biến:
+There are three common strategies:
 
-### 10.1. Sao chép vào mọi ô giao đối tượng
+### 10.1. Replicate into Every Intersecting Cell
 
-Một đối tượng được lưu trong mọi leaf cell mà bounding box của nó giao nhau.
+An object is stored in every leaf cell that its bounding box intersects.
 
-Ưu điểm:
-- Truy vấn vùng có thể tìm thấy đối tượng từ các ô giao truy vấn.
-- Không cần đi lên tổ tiên để tìm đối tượng nằm vắt qua ranh giới.
+Advantages:
+- Range queries can find the object from the cells intersecting the query.
+- No need to walk up to ancestors to find objects straddling boundaries.
 
-Nhược điểm:
-- Một đối tượng lớn có thể được lưu lặp ở rất nhiều ô.
-- Kết quả truy vấn có thể chứa cùng object ID nhiều lần; cần deduplicate.
-- Cập nhật/xóa phải loại bản sao ở mọi ô.
+Disadvantages:
+- A large object may be stored redundantly in very many cells.
+- Query results may contain the same object ID multiple times; deduplication is required.
+- Updates/deletes must remove copies across all cells.
 
-### 10.2. Lưu tại tổ tiên nhỏ nhất chứa trọn đối tượng
+### 10.2. Store at the Smallest Ancestor Containing the Object
 
-Nếu đối tượng cắt qua ranh giới của các con, lưu nó tại node cha thay vì đẩy xuống một con. Đây là cách tổ chức thường gặp trong các biến thể MX-CIF quadtree.
+If an object crosses the boundary between children, store it at the parent node instead of pushing it down into a child. This organization is common in MX-CIF quadtree variants.
 
-Ưu điểm:
-- Mỗi đối tượng chỉ được lưu một lần.
-- Không nhân bản đối tượng qua nhiều lá.
+Advantages:
+- Each object is stored only once.
+- No duplication of objects across multiple leaves.
 
-Nhược điểm:
-- Truy vấn phải kiểm tra các đối tượng lưu tại những node nội bộ trên đường đi.
-- Một node có thể chứa nhiều đối tượng lớn, làm tăng chi phí kiểm tra.
+Disadvantages:
+- Queries must check objects stored at internal nodes along the path.
+- A single node may accumulate many large objects, increasing check cost.
 
-### 10.3. Loose quadtree
+### 10.3. Loose Quadtree
 
-Loose quadtree mở rộng hộp quản lý của mỗi cell để đối tượng có thể di chuyển trong một vùng rộng hơn mà không cần tái phân loại liên tục.
+A loose quadtree expands the management box of each cell so objects can move within a wider region without constant reclassification.
 
-Ưu điểm:
-- Hữu ích cho mô phỏng vật thể chuyển động và broad-phase collision detection.
-- Giảm số lần di chuyển đối tượng giữa các node.
+Advantages:
+- Useful for simulating moving objects and broad-phase collision detection.
+- Reduces how often objects move between nodes.
 
-Nhược điểm:
-- Hộp các node có thể chồng lấn.
-- Truy vấn cần xử lý nhiều ứng viên hơn.
-- Quy tắc tránh trùng lặp và tính đúng đắn phức tạp hơn point quadtree.
+Disadvantages:
+- Node boxes can overlap.
+- Queries must process more candidates.
+- Deduplication and correctness rules are more complex than in a point quadtree.
 
-Không nên dùng trực tiếp code point quadtree ở mục 8 cho polygon hoặc bounding box nếu chưa chọn rõ một trong các chiến lược này.
+Do not use the point quadtree code in Section 8 directly for polygons or bounding boxes without first explicitly choosing one of these strategies.
 
-## 11. Xóa điểm và gộp vùng
+## 11. Point Deletion and Region Collapse
 
-Khi xóa một điểm khỏi bucket leaf:
-1. Đi theo quy tắc midpoint tới lá chứa điểm.
-2. Xóa đúng một bản ghi khớp; nếu có bản ghi trùng tọa độ, cần ID hoặc chính sách xóa một bản ghi.
-3. Đi ngược lên các tổ tiên.
-4. Nếu tổng số điểm trong bốn cây con không vượt capacity, có thể thu thập chúng về node cha và biến node cha thành lá.
+When deleting a point from a bucket leaf:
+1. Follow the midpoint rule to the leaf containing the point.
+2. Delete exactly one matching record; if duplicate-coordinate records exist, an ID or a single-record deletion policy is needed.
+3. Walk back up through ancestors.
+4. If the total number of points across the four subtrees does not exceed capacity, gather them into the parent node and turn the parent node into a leaf.
 
-Bước cuối gọi là **collapse/merge**. Nó giúp cây co lại sau khi dữ liệu bị xóa nhiều.
+The final step is called **collapse/merge**. It allows the tree to shrink after heavy deletions.
 
-Để gộp đúng, phải:
-- Thu thập tất cả bản ghi từ bốn cây con.
-- Bảo đảm tổng số bản ghi <= bucket_capacity.
-- Chỉ sau đó mới giải phóng hoặc bỏ liên kết tới các node con.
-- Cập nhật size/count nếu node có metadata.
+To merge correctly, you must:
+- Collect all records from the four subtrees.
+- Ensure the total number of records is `<= bucket_capacity`.
+- Only then release or unlink the child nodes.
+- Update size/count if nodes carry metadata.
 
-Một implementation có object ID nên xóa theo ID để tránh xóa nhầm một bản ghi khác có cùng tọa độ.
+An implementation with object IDs should delete by ID to avoid accidentally deleting another record with the same coordinates.
 
-## 12. Độ phức tạp và giới hạn hiệu năng
+## 12. Complexity and Performance Limits
 
-Gọi:
-- n là số bản ghi.
-- h là độ sâu lớn nhất.
-- k là số kết quả truy vấn.
-- v là số node/vùng được thăm.
+Let:
+- n be the number of records.
+- h be the maximum depth.
+- k be the number of query results.
+- v be the number of visited nodes/regions.
 
-| Thao tác | Chi phí |
+| Operation | Cost |
 | --- | --- |
-| Tìm leaf chứa điểm | O(h + bucket_size) |
-| Chèn điểm | O(h) nếu không cần chia; khi chia còn phân phối lại tối đa một bucket trên mỗi mức |
-| Range query | O(v + p_v), với p_v là số điểm trong các lá được thăm |
-| Duyệt toàn bộ điểm | O(n + số node) |
-| Bộ nhớ | O(n + số node) |
+| Find leaf containing point | O(h + bucket_size) |
+| Insert point | O(h) if no split needed; when splitting, redistributes at most one bucket per level |
+| Range query | O(v + p_v), where p_v is the number of points in visited leaves |
+| Traverse all points | O(n + number of nodes) |
+| Space | O(n + number of nodes) |
 
-Nếu mọi lá được thăm đều bị chặn bởi bucket capacity C, thì p_v không vượt C lần số lá được thăm; với C cố định, chi phí truy vấn là O(v) cộng chi phí xuất kết quả. Trong code ở mục 8, lá tại max_depth có thể vượt capacity nên p_v là cách ghi tổng quát an toàn. Với phân bố tương đối đều và bucket capacity cố định, chiều sâu thường tăng theo log số điểm ở vùng đông, và truy vấn cục bộ thường loại bỏ phần lớn cây. Nhưng không có bảo đảm O(log n) worst-case cho quadtree cơ bản.
+If every visited leaf is bounded by bucket capacity C, then p_v does not exceed C times the number of visited leaves; for fixed C, query cost is O(v) plus result output cost. In the code in Section 8, leaves at max_depth can exceed capacity, so p_v is the safe general notation. Under relatively uniform distributions and fixed bucket capacity, depth typically grows logarithmically with point count in dense areas, and local queries usually prune most of the tree. However, there is no worst-case O(log n) guarantee for a basic quadtree.
 
-Worst-case có thể tiến gần O(n) khi:
-- Tất cả điểm trùng tọa độ.
-- Điểm tập trung dọc một đường hoặc trong một vùng rất nhỏ.
-- Truy vấn bao phủ gần toàn bộ miền.
-- Các bounding box lớn chồng lấn nhiều ô.
-- Độ sâu bị giới hạn sớm khiến bucket lá chứa nhiều điểm.
+The worst case can approach O(n) when:
+- All points share identical coordinates.
+- Points cluster along a line or within a very small region.
+- A query covers almost the entire domain.
+- Large bounding boxes overlap many cells.
+- Early depth limiting causes leaf buckets to hold many points.
 
-Vì vậy cần đo phân bố dữ liệu và workload thực tế trước khi chọn quadtree/octree.
+Therefore, measure actual data distribution and workload before choosing a quadtree/octree.
 
-## 13. Cải thiện và biến thể
+## 13. Improvements and Variants
 
-### 13.1. Lưu aggregate tại node
+### 13.1. Storing Aggregates at Nodes
 
-Nếu truy vấn thường hỏi số điểm, tổng trọng số hoặc một thống kê trên toàn bộ vùng, lưu summary tại mỗi node:
+If queries often ask for point counts, total weight, or a statistic over an entire region, store a summary at each node:
 
-- count: số bản ghi trong subtree.
-- sum_weight: tổng trọng số.
-- min/max thuộc tính.
-- bounding box của các đối tượng.
+- count: number of records in the subtree.
+- sum_weight: total weight.
+- min/max attributes.
+- bounding box of objects.
 
-Sau insert/delete, cập nhật metadata trên đường đi. Nếu truy vấn bao phủ toàn bộ cell, trả summary trong O(1) tại node đó.
+After insert/delete, update metadata along the path. If a query covers an entire cell, return the summary in O(1) at that node.
 
-### 13.2. Morton code / Z-order
+### 13.2. Morton Code / Z-Order
 
-Có thể mã hóa vị trí bằng cách xen kẽ bit của tọa độ x và y (hoặc x, y, z). Mã Morton biến một vị trí nhiều chiều thành khóa một chiều, giúp:
-- Sắp xếp điểm theo thứ tự không gian gần đúng.
-- Tạo index trên B-tree hoặc sorted array.
-- Xây dựng linear quadtree theo prefix của mã.
+Positions can be encoded by interleaving bits of x and y (or x, y, z) coordinates. Morton codes turn a multi-dimensional position into a one-dimensional key, enabling:
+- Sorting points in an approximate spatial order.
+- Indexing in a B-tree or sorted array.
+- Building a linear quadtree by code prefixes.
 
-Morton order bảo toàn tính cục bộ ở mức tương đối nhưng không biến mọi vùng hình chữ nhật thành một đoạn liên tục duy nhất; một range query có thể cần nhiều khoảng mã.
+Morton order preserves locality to a degree, though it does not map every rectangular region to a single contiguous interval; a range query may require multiple code intervals.
 
-### 13.3. Linear quadtree
+### 13.3. Linear Quadtree
 
-Thay vì tạo object node và bốn con trỏ, linear quadtree lưu mã đường đi hoặc mã Morton của các cell đang hoạt động trong mảng/bảng đã sắp xếp.
+Instead of creating node objects and four pointers, a linear quadtree stores path codes or Morton codes of active cells in a sorted array/table.
 
-Ưu điểm:
-- Ít overhead con trỏ.
-- Dễ lưu tuần tự và phân phối.
-- Có locality tốt khi quét.
+Advantages:
+- Low pointer overhead.
+- Easy to serialize and distribute.
+- Good locality when scanning.
 
-Nhược điểm:
-- Tìm cha/con và cập nhật cần thao tác trên mã.
-- Chèn/xóa có thể cần sắp xếp hoặc cập nhật nhiều phần tử.
-- Cần quy ước depth/prefix rõ ràng.
+Disadvantages:
+- Finding parents/children and updating require code manipulation.
+- Insertions/deletions may require sorting or updating many elements.
+- Clear depth/prefix conventions are required.
 
-### 13.4. So sánh với R-tree và k-d tree
+### 13.4. Comparison with R-Tree and k-d Tree
 
-- **R-tree:** phù hợp lập chỉ mục bounding box của đối tượng có kích thước; các node chứa nhiều hình chữ nhật giới hạn và có thể chồng lấn.
-- **k-d tree:** phân chia theo một trục tại mỗi mức, thường dùng cho điểm và nearest-neighbor.
-- **Quadtree/octree:** chia đồng thời các trục tại mỗi mức; vùng con có hình dạng đều, phù hợp dữ liệu raster, voxel và không gian phân cấp.
-- **Spatial hash/grid:** ánh xạ cell sang bucket bằng hash; đơn giản và nhanh khi cell size phù hợp nhưng không tự thích nghi theo mật độ như quadtree.
+- **R-tree:** suited for indexing bounding boxes of objects with extent; nodes hold multiple bounding rectangles that may overlap.
+- **k-d tree:** splits along one axis at each level, often used for points and nearest-neighbor search.
+- **Quadtree/octree:** splits axes simultaneously at each level; subregions have regular shapes, suited for raster, voxel, and hierarchical spatial data.
+- **Spatial hash/grid:** maps cells to buckets via hashing; simple and fast when cell size fits, but does not adapt to density like a quadtree.
 
-Không có cấu trúc tốt nhất cho mọi dữ liệu. Hãy chọn theo kích thước đối tượng, phân bố điểm, kiểu truy vấn, tần suất cập nhật và yêu cầu bộ nhớ.
+No single structure is best for all data. Choose based on object size, point distribution, query type, update frequency, and memory requirements.
 
-## 14. Những lỗi thường gặp
+## 14. Common Mistakes
 
-1. **Không định nghĩa miền gốc.** Điểm ngoài vùng có thể bị bỏ sót hoặc định tuyến không xác định.
-2. **Không thống nhất điểm trên midpoint.** Một điểm có thể rơi vào hai ô hoặc không vào ô nào.
-3. **Chia vô hạn khi nhiều điểm trùng tọa độ.** Cần max_depth hoặc min_cell_size.
-4. **Dùng quadtree điểm cho đối tượng có diện tích mà không có chiến lược.** Đối tượng cắt qua nhiều ô sẽ bị bỏ sót hoặc nhân bản.
-5. **Truy vấn không kiểm tra giao bounding box.** Phải prune vùng không thể chứa kết quả.
-6. **Giả định mọi lá luôn không vượt bucket capacity.** Ở max_depth hoặc vùng không thể chia, lá có thể vượt capacity.
-7. **Dùng hộp con chồng biên nhưng không có quy tắc định tuyến.** Hộp đóng có thể giao nhau ở midpoint; điểm vẫn phải thuộc một con duy nhất.
-8. **Không deduplicate khi đối tượng được sao chép qua nhiều ô.** Một object có thể xuất hiện nhiều lần trong kết quả.
-9. **Gộp node sau delete khi chưa đếm đủ bản ghi con.** Có thể làm mất dữ liệu.
-10. **Cho rằng quadtree luôn có chiều cao O(log n).** Dữ liệu lệch hoặc trùng có thể tạo nhánh sâu.
-11. **Dùng khoảng cách tới tâm cell làm cận dưới nearest-neighbor.** Cần khoảng cách tới hộp cell để cận dưới an toàn.
-12. **Nhầm octree có tám con với quadtree có bốn con.** Số vùng tăng theo 2^d.
-13. **Không kiểm tra NaN/infinity.** So sánh midpoint và biên có thể mất ý nghĩa.
-14. **Chỉ kiểm tra điểm nằm trong hộp lá mà không kiểm tra đường định tuyến.** Điểm có thể bị đặt sai nhánh nhưng vẫn nằm trên biên giao nhau.
-15. **Chọn cell size hoặc max_depth mà không đo workload.** Có thể tạo quá nhiều node hoặc bucket quá lớn.
+1. **Not defining the root domain.** Points outside the region may be missed or routed unpredictably.
+2. **Inconsistent handling of points on the midpoint.** A point may fall into two cells or none.
+3. **Infinite splitting when many points share coordinates.** max_depth or min_cell_size is required.
+4. **Using a point quadtree for area objects without a strategy.** Objects crossing multiple cells will be missed or duplicated.
+5. **Querying without checking bounding box intersection.** Regions that cannot contain results must be pruned.
+6. **Assuming every leaf never exceeds bucket capacity.** At max_depth or unsplittable regions, leaves can exceed capacity.
+7. **Using child boxes with overlapping edges without a routing rule.** Closed boxes may intersect at the midpoint; each point must still belong to a single child.
+8. **Not deduplicating when objects are replicated across cells.** An object may appear multiple times in results.
+9. **Collapsing nodes after delete without counting child records properly.** Data can be lost.
+10. **Assuming a quadtree always has O(log n) height.** Skewed or duplicate data can create deep branches.
+11. **Using distance to the cell center as a nearest-neighbor lower bound.** Distance to the cell box is required for a safe lower bound.
+12. **Confusing an eight-child octree with a four-child quadtree.** Region count scales as 2^d.
+13. **Not checking for NaN/infinity.** Midpoint and boundary comparisons become meaningless.
+14. **Checking only that a point lies in the leaf box without verifying the routing path.** A point can be placed in the wrong branch while still lying on a shared boundary.
+15. **Picking cell size or max_depth without measuring workload.** This can create too many nodes or overly large buckets.
 
-## 15. Bài tập tự luyện và gợi ý
+## 15. Practice Exercises and Hints
 
-**Bài 1.** Một quadtree chia một hình vuông thành bốn vùng. Mỗi vùng tiếp tục chia thêm một lần. Có tối đa bao nhiêu vùng ở mức thứ hai?
+**Exercise 1.** A quadtree splits a square into four regions. Each region splits once more. What is the maximum number of regions at the second level?
 
-*Gợi ý:* Mỗi vùng có bốn con, nên 4×4 = 16.
+*Hint:* Each region has four children, so 4×4 = 16.
 
-**Bài 2.** Với miền [0,16] × [0,16], midpoint là gì? Điểm (8,8) thuộc quadrant nào theo quy tắc bài?
+**Exercise 2.** For domain [0,16] × [0,16], what is the midpoint? Which quadrant does point (8,8) belong to under this lesson's rules?
 
-*Gợi ý:* Midpoint là (8,8); vì dùng >= cho phía phải/trên, điểm thuộc NE.
+*Hint:* The midpoint is (8,8); because `>=` is used for right/top, the point belongs to NE.
 
-**Bài 3.** Vì sao bucket quadtree cần max_depth?
+**Exercise 3.** Why does a bucket quadtree need max_depth?
 
-*Gợi ý:* Nhiều điểm trùng tọa độ có thể tiếp tục đi vào cùng một con ở mọi mức.
+*Hint:* Multiple points with identical coordinates will keep entering the same child at every level.
 
-**Bài 4.** Một truy vấn hình chữ nhật không giao bounding box của node. Thuật toán nên làm gì?
+**Exercise 4.** A rectangular query does not intersect a node's bounding box. What should the algorithm do?
 
-*Gợi ý:* Bỏ qua toàn bộ subtree đó.
+*Hint:* Skip that entire subtree.
 
-**Bài 5.** Octree có bao nhiêu vùng con tại mỗi node nội bộ tối đa?
+**Exercise 5.** What is the maximum number of subregions at each internal node of an octree?
 
-*Gợi ý:* Tám, tương ứng hai lựa chọn ở mỗi trong ba trục.
+*Hint:* Eight, corresponding to two choices along each of the three axes.
 
-**Bài 6.** Một polygon cắt qua ba ô con. Nếu lưu polygon trong mọi ô giao, truy vấn cần xử lý vấn đề gì?
+**Exercise 6.** A polygon crosses three child cells. If the polygon is stored in every intersecting cell, what issue must queries handle?
 
-*Gợi ý:* Cùng object ID có thể xuất hiện nhiều lần; cần deduplicate và xóa/cập nhật mọi bản sao.
+*Hint:* The same object ID may appear multiple times; deduplication and updating/deleting all copies are required.
 
-**Bài 7.** Vì sao range query quadtree không luôn O(log n)?
+**Exercise 7.** Why is a quadtree range query not always O(log n)?
 
-*Gợi ý:* Truy vấn có thể giao nhiều vùng hoặc dữ liệu tập trung, buộc thăm O(n) điểm/node.
+*Hint:* Queries may intersect many regions or data may cluster, forcing visits to O(n) points/nodes.
 
-**Bài 8.** Để tìm điểm gần nhất bằng branch and bound, vì sao dùng khoảng cách tới hộp thay vì tâm hộp?
+**Exercise 8.** For nearest-neighbor search via branch and bound, why use distance to the box instead of the box center?
 
-*Gợi ý:* Khoảng cách tới hộp là cận dưới an toàn cho mọi điểm bên trong; khoảng cách tới tâm không có tính chất đó.
+*Hint:* Distance to the box is a safe lower bound for every point inside; distance to the center does not have that property.
 
-**Bài 9.** Khi xóa điểm, điều kiện nào cho phép collapse bốn con thành một lá?
+**Exercise 9.** When deleting a point, what condition allows collapsing four children into one leaf?
 
-*Gợi ý:* Tổng bản ghi trong bốn cây con không vượt bucket capacity.
+*Hint:* Total records in the four subtrees do not exceed bucket capacity.
 
-**Bài 10.** Dữ liệu là hàng triệu bounding box lớn, chồng lấn mạnh. Có nên mặc định chọn quadtree không?
+**Exercise 10.** Data consists of millions of large, heavily overlapping bounding boxes. Should a quadtree be chosen by default?
 
-*Gợi ý:* Không. R-tree hoặc chiến lược lưu đối tượng tại tổ tiên có thể phù hợp hơn; cần xét mức chồng lấn và workload.
+*Hint:* No. An R-tree or an ancestor-storage strategy may be more appropriate; consider overlap level and workload.
 
-## 16. Ghi nhớ trọng tâm
+## 16. Core Takeaways
 
-- Quadtree chia miền 2D thành bốn vùng; octree chia miền 3D thành tám vùng.
-- Bucket PR quadtree chia vùng theo midpoint và giữ các điểm ở lá.
-- Mỗi điểm trên midpoint phải được định tuyến theo một quy tắc duy nhất; bài dùng < midpoint ở phía thấp và >= midpoint ở phía cao.
-- Bucket capacity quyết định khi nào chia; max_depth ngăn chia vô hạn khi điểm trùng hoặc quá gần nhau.
-- Range query prune node có bounding box không giao truy vấn; point location đi theo một nhánh đến lá.
-- Nearest-neighbor có thể dùng branch and bound với khoảng cách tối thiểu tới hộp node làm cận dưới.
-- Điểm được lưu ở một lá; đối tượng có kích thước cần chính sách nhân bản, lưu tại tổ tiên hoặc loose cells.
-- Sau delete có thể collapse node nếu tổng dữ liệu con vừa sức chứa bucket.
-- Quadtree/octree thường hữu ích cho dữ liệu phân bố tương đối đều nhưng không có bảo đảm O(log n) worst-case.
-- Validator cần kiểm tra hộp con, đường định tuyến, điểm trong lá, capacity/depth và không có node dùng chung.
-- R-tree, k-d tree, spatial hash/grid và linear quadtree là các lựa chọn khác tùy workload.
+- A quadtree splits a 2D domain into four regions; an octree splits a 3D domain into eight regions.
+- A bucket PR quadtree splits regions by midpoint and stores points at leaves.
+- Any point on a midpoint must be routed by a single rule; this lesson uses `< midpoint` for the low side and `>= midpoint` for the high side.
+- Bucket capacity decides when to split; max_depth prevents infinite splitting when points coincide or lie too close together.
+- Range queries prune nodes whose bounding boxes do not intersect the query; point location follows a single branch to a leaf.
+- Nearest-neighbor search can use branch and bound with the minimum distance to a node's box as a lower bound.
+- Points are stored in a single leaf; objects with extent require replication, ancestor storage, or loose-cell policies.
+- After delete, nodes can collapse if total child data fits within bucket capacity.
+- Quadtrees/octrees are typically useful for relatively well-distributed data but have no worst-case O(log n) guarantee.
+- A validator should check child boxes, routing paths, points in leaves, capacity/depth, and absence of shared nodes.
+- R-trees, k-d trees, spatial hashes/grids, and linear quadtrees are alternatives depending on workload.
 
-Quadtree và octree tăng tốc truy vấn không gian bằng cách tổ chức dữ liệu theo vùng và loại bỏ sớm những vùng không liên quan. Để cấu trúc đúng, hãy xác định miền gốc, quy tắc xử lý biên, điều kiện chia và cách lưu đối tượng cắt qua nhiều ô trước khi viết thuật toán.
+Quadtrees and octrees speed up spatial queries by organizing data by region and eliminating irrelevant regions early. To build them correctly, define the root domain, boundary rules, split conditions, and how multi-cell objects are stored before writing the algorithms.

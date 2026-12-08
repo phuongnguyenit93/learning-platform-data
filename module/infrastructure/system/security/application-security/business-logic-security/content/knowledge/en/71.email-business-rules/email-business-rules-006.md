@@ -1,166 +1,166 @@
-# Email bounce consequence — Hậu quả nghiệp vụ khi email bị trả lại
+# Email bounce consequence — Business Consequences When Email Bounces
 
-## 1. Bounce là tín hiệu giao nhận cần được chuyển thành quyết định có kiểm soát
+## 1. A Bounce Is a Delivery Signal Requiring Controlled Decisions
 
-Trong chương **Email Business Rules**, email bounce consequence là tập hợp hậu quả mà hệ thống áp dụng khi có bằng chứng một email gặp lỗi giao nhận. Hậu quả có thể là dừng retry một lần gửi, tạm chờ, chặn một phiên bản địa chỉ, yêu cầu cập nhật liên hệ hoặc chuyển một workflow sang trạng thái cần xử lý.
+In the **Email Business Rules** chapter, email bounce consequence is the set of effects a system applies when there is evidence an email encountered a delivery failure. Consequences may include halting retries for a send attempt, pausing temporarily, blocking an address version, requesting contact updates, or moving a workflow into an exception-handling state.
 
-Vấn đề bảo mật nằm ở bước chuyển từ tín hiệu kỹ thuật sang quyền và trạng thái nghiệp vụ. Một bounce không được tự biến thành lý do khóa toàn bộ tài khoản, bỏ qua phê duyệt, hủy nghĩa vụ nghiệp vụ hoặc gửi dữ liệu sang địa chỉ khác chưa được xác minh.
+The security challenge lies in transitioning from a technical signal to business permissions and state. A bounce must never become a reason to lock an entire account, bypass approvals, void business obligations, or send data to another unverified address.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân loại lỗi giao nhận theo ý nghĩa và contract của provider thay vì chỉ nhìn nhãn hard/soft.
-- Tách trạng thái lần gửi, khả năng liên hệ, xác minh email, preference và quyền tài khoản.
-- Ràng buộc feedback với đúng provider, tenant, message, người nhận và phiên bản địa chỉ.
-- Thiết kế retry, suppression, escalation và khôi phục có tính nguyên tử, idempotency và giới hạn rõ ràng.
-- Kiểm thử bounce giả, bounce cũ, callback trùng và các tình huống cạnh tranh để bảo vệ business invariants.
+- Classify delivery errors by semantics and provider contract rather than looking only at hard/soft labels.
+- Separate send-attempt status, route reachability, email verification, preferences, and account permissions.
+- Bind feedback to the exact provider, tenant, message, recipient, and address version.
+- Design retries, suppression, escalation, and recovery with atomicity, idempotency, and clear bounds.
+- Test spoofed bounces, stale bounces, duplicate callbacks, and concurrent scenarios to protect business invariants.
 
-Mã trạng thái, bảng dữ liệu và policy trong ví dụ là minh họa. Hệ thống thực tế phải đối chiếu profile của nhà cung cấp và yêu cầu nghiệp vụ; bài này không quy định một ngưỡng bounce hay hậu quả bắt buộc cho mọi sản phẩm.
+Status codes, data tables, and policies in the examples are illustrative. Production systems must verify provider profiles and business requirements; this lesson does not mandate a universal bounce threshold or consequence for all products.
 
-## 2. Đọc đúng ý nghĩa bounce trước khi quyết định hậu quả
+## 2. Read the Bounce Meaning Correctly Before Deciding Consequences
 
-### 2.1. Lỗi tạm thời, lỗi vĩnh viễn và phạm vi của lỗi
+### 2.1. Temporary Failures, Permanent Failures, and Error Scope
 
-Enhanced status code có dạng `class.subject.detail`. RFC 3463 phân biệt lớp `4.x.x` là lỗi tạm thời kéo dài và `5.x.x` là lỗi khó khắc phục chỉ bằng gửi lại nguyên trạng. Lớp `5` không tự chứng minh địa chỉ không tồn tại. [RFC 3463 — Enhanced Mail System Status Codes](https://www.rfc-editor.org/rfc/rfc3463.html).
+Enhanced status codes have the form `class.subject.detail`. RFC 3463 distinguishes class `4.x.x` as persistent transient failures and `5.x.x` as errors unlikely to succeed simply by resending unchanged. Class `5` does not automatically prove an address does not exist. [RFC 3463 — Enhanced Mail System Status Codes](https://www.rfc-editor.org/rfc/rfc3463.html).
 
-| Ví dụ | Ý nghĩa cần phân biệt |
+| Example | Meaning to Distinguish |
 | --- | --- |
-| `5.1.1` | Mailbox đích không tồn tại theo mã chuẩn |
-| `4.2.2` | Mailbox đầy, có thể thay đổi sau đó |
-| `5.2.3` | Message vượt giới hạn kích thước của mailbox |
-| `5.7.1` | Không được phép giao hoặc bị từ chối theo policy |
+| `5.1.1` | Target mailbox does not exist per standard code |
+| `4.2.2` | Mailbox full; may change later |
+| `5.2.3` | Message exceeds mailbox size limit |
+| `5.7.1` | Delivery not authorized or rejected by policy |
 
-Các mã và ý nghĩa trên là cơ sở diễn giải từ RFC; thông tin provider vẫn cần được kiểm tra theo contract. Không ánh xạ mọi `5xx` hoặc mọi nhãn `Permanent` thành “người dùng không còn tồn tại”.
+These codes and meanings provide an interpretation baseline from the RFC; provider-specific details must still be checked against the provider contract. Never map every `5xx` or every `Permanent` label to "the user no longer exists."
 
-Ví dụ, email có tệp đính kèm quá lớn cần xử lý nội dung hoặc phương thức cung cấp tài liệu. Nó không đủ chứng minh mailbox hỏng. Lỗi chính sách của máy chủ nhận có thể cần xử lý cấu hình hoặc uy tín gửi của bên gửi, thay vì bắt tất cả người dùng đổi địa chỉ.
+For instance, an email with an oversized attachment requires fixing the content or delivery method. It does not prove the mailbox is broken. Receiving-server policy rejections may require fixing sender configuration or reputation rather than forcing all users to change addresses.
 
-### 2.2. Delay, bounce, complaint và suppression là các sự kiện khác nhau
+### 2.2. Delay, Bounce, Complaint, and Suppression Are Distinct Events
 
-- **Delay:** việc giao đang chậm; provider có thể còn retry.
-- **Bounce:** provider báo một kết quả lỗi giao theo semantics của họ, có thể sau khi đã kết thúc retry.
-- **Complaint:** phản hồi về thư không mong muốn; không đồng nhất với địa chỉ không tồn tại.
-- **Suppression:** một lần gửi bị bỏ hoặc không được thử theo danh sách/policy chặn.
-- **Delivery:** một mốc giao nhận do provider định nghĩa; không phải bằng chứng người dùng đã đọc hoặc phê duyệt nghiệp vụ.
+- **Delay:** delivery is delayed; the provider may still be retrying.
+- **Bounce:** the provider reports a delivery failure per its semantics, possibly after exhausting retries.
+- **Complaint:** feedback about unwanted mail; not equivalent to a nonexistent address.
+- **Suppression:** a send is skipped or blocked by a suppression list/policy.
+- **Delivery:** a provider-defined delivery milestone; not proof the user read or approved a business action.
 
-Ví dụ, Amazon SES phân biệt `DeliveryDelay`, `Bounce`, `Complaint` và `Delivery`; bounce tạm thời có thể chỉ được thông báo khi SES không còn retry. Vì vậy, ứng dụng phải biết provider đang còn xử lý hay đã kết thúc lần gửi trước khi tự tạo retry mới. [Amazon SES — Monitoring sending activity](https://docs.aws.amazon.com/ses/latest/dg/monitor-sending-activity.html).
+For example, Amazon SES distinguishes `DeliveryDelay`, `Bounce`, `Complaint`, and `Delivery`; transient bounces may only be reported once SES stops retrying. Therefore, the application must know whether the provider is still processing or has finished the attempt before creating new retries. [Amazon SES — Monitoring sending activity](https://docs.aws.amazon.com/ses/latest/dg/monitor-sending-activity.html).
 
-Không dùng việc API gửi trả thành công làm bằng chứng email đã đến người nhận. Nó có thể mới là xác nhận nhận tác vụ. Tương tự, absence of bounce trong một khoảng thời gian không chứng minh quyền sở hữu địa chỉ hoặc sự đồng ý với thao tác nghiệp vụ.
+Never treat a successful send API return as proof the email reached the recipient. It may only be an acceptance acknowledgment. Likewise, the absence of a bounce over a window does not prove address ownership or consent to a business action.
 
-## 3. Ví dụ xuyên suốt và business invariants
+## 3. Running Example and Business Invariants
 
-Giả sử tenant A có lệnh chi `payout_701`, đang ở trạng thái `AWAITING_APPROVAL`. Hệ thống tạo một notification intent mời reviewer đã được cấp quyền xem và duyệt lệnh chi trong ứng dụng.
+Suppose tenant A has a payout order `payout_701` currently in `AWAITING_APPROVAL`. The system creates a notification intent inviting an authorized reviewer to view and approve the payout inside the application.
 
 ```text
 Tenant:                    tenant_A
-Lệnh chi:                  payout_701
-Trạng thái:                AWAITING_APPROVAL
+Payout order:              payout_701
+Status:                    AWAITING_APPROVAL
 Reviewer:                  reviewer_903
-Liên hệ email:             contact_42
-Phiên bản địa chỉ:         7
+Email contact:             contact_42
+Address version:           7
 Notification intent:       notify_821
 Delivery attempt:          attempt_114
 Provider message ID:       provider-message-882
 ```
 
-Nếu email bị trả lại, lệnh chi vẫn chưa được phê duyệt. Hệ thống có thể báo tuyến email không dùng được, hiển thị công việc trong inbox nội bộ và escalation đến vai trò có thẩm quyền. Nó không được tự duyệt lệnh chi vì reviewer “không nhận được thư”.
+If the email bounces, the payout remains unapproved. The system can flag the email route as unusable, surface the task in an internal inbox, and escalate to an authorized role. It must never auto-approve the payout because the reviewer "did not receive the email."
 
-Các bất biến minh họa:
+Illustrative invariants:
 
-| Mã | Bất biến | Nơi thực thi chính |
+| Code | Invariant | Primary Enforcement Point |
 | --- | --- | --- |
-| EB-01 | Chỉ feedback đã xác thực và khớp lần gửi nội bộ mới tạo hậu quả | Adapter, provider registry và binding |
-| EB-02 | Hậu quả chỉ tác động đúng tenant, recipient và phiên bản contact | Dữ liệu recipient attempt và cập nhật có điều kiện |
-| EB-03 | Bounce không thay thế authentication, authorization hoặc approval | Domain service và state machine nghiệp vụ |
-| EB-04 | Callback trùng không làm tăng bộ đếm, tạo ticket hoặc escalation nhiều lần | Inbox, unique consequence và transaction |
-| EB-05 | Delay không tạo bão retry hoặc tự biến thành địa chỉ sai | Retry ownership và policy phân loại |
-| EB-06 | Lỗi gửi không làm mất đường xử lý công việc quan trọng | Inbox nội bộ, trạng thái chờ và escalation |
-| EB-07 | Khôi phục liên hệ không phục hồi quyền/consent ngoài phạm vi | Quy trình xác minh và policy riêng |
-| EB-08 | Feedback cũ không ghi đè trạng thái địa chỉ mới | Version, causal binding và reducer theo contract |
+| EB-01 | Only authenticated feedback matching an internal dispatch creates consequences | Adapter, provider registry, and binding |
+| EB-02 | Consequences affect only the exact tenant, recipient, and contact version | Recipient attempt records and conditional updates |
+| EB-03 | Bounces never replace authentication, authorization, or approval | Domain service and business state machine |
+| EB-04 | Duplicate callbacks do not increment counters, create tickets, or escalate repeatedly | Inbox, unique consequences, and transactions |
+| EB-05 | Delays do not trigger retry storms or get treated as invalid addresses | Retry ownership and classification policy |
+| EB-06 | Send failures do not drop critical workflow handling paths | Internal inbox, pending state, and escalation |
+| EB-07 | Contact recovery does not restore out-of-scope permissions or consent | Dedicated verification flow and policy |
+| EB-08 | Stale feedback never overwrites a newer address state | Versioning, causal binding, and contract-aware reducer |
 
-Một cách lạm dụng cần ngăn: kẻ khác kích hoạt email đến nạn nhân rồi gửi callback bounce giả, khiến hệ thống khóa tài khoản nạn nhân. Cách khác là dùng bounce của địa chỉ cũ để chặn liên hệ mới sau khi người dùng đã cập nhật đúng quy trình.
+An abuse vector to prevent: an attacker triggers an email to a victim and then submits a spoofed bounce callback, causing the system to lock the victim's account. Another vector is using a bounce from an old address to block a new contact after the user legitimately updated it.
 
-## 4. Tách các trục trạng thái để hậu quả không lan quá rộng
+## 4. Separate State Axes so Consequences Do Not Over-Reach
 
-Không dùng một cờ `emailValid` cho mọi ý nghĩa. Ít nhất cần phân biệt:
+Never overload a single `emailValid` flag with every meaning. Separate at least:
 
-| Trục | Ví dụ trạng thái | Điều nó không tự quyết định |
+| Axis | Example States | What It Does Not Decide Alone |
 | --- | --- | --- |
-| Lần gửi đến recipient | Submitted, delayed, accepted by mail server, bounced | Quyền đăng nhập của tài khoản |
-| Khả năng dùng tuyến | Unknown, healthy, temporary failure, unreachable, policy blocked | Người dùng đã từng xác minh địa chỉ hay chưa |
-| Bằng chứng sở hữu | Pending verification, verified tại một phiên bản/thời điểm | Khả năng giao email hiện tại |
-| Preference/consent | Nhóm email được bật/tắt theo policy | Mailbox có tồn tại không |
-| Trạng thái tài khoản | Active, restricted, suspended | Có được suy ra chỉ từ một bounce hay không |
-| Trạng thái nghiệp vụ | Awaiting approval, approved, cancelled | Email có được giao hay chưa |
+| Recipient delivery attempt | Submitted, delayed, accepted by mail server, bounced | Account login eligibility |
+| Route reachability | Unknown, healthy, temporary failure, unreachable, policy blocked | Whether the user ever verified the address |
+| Ownership evidence | Pending verification, verified at a version/timestamp | Current email deliverability |
+| Preference/consent | Email categories enabled/disabled per policy | Whether the mailbox exists |
+| Account status | Active, restricted, suspended | Whether it can be inferred from a single bounce |
+| Business state | Awaiting approval, approved, cancelled | Whether an email was delivered |
 
-Ví dụ, một địa chỉ đã được xác minh có thể tạm đầy hộp thư. Giữ lịch sử xác minh và ghi nhận lỗi giao; không xóa bằng chứng sở hữu như thể người dùng chưa từng xác minh.
+For example, a verified address can temporarily have a full mailbox. Preserve verification history while recording the delivery failure; never erase ownership proof as if the user had never verified.
 
-Nếu ứng dụng yêu cầu kênh email khả dụng cho một thao tác rủi ro cao, có thể yêu cầu sửa liên hệ hoặc một cách xác thực khác đã được phê chuẩn. Đây phải là policy riêng cho thao tác đó, không phải `user.disabled=true` áp dụng tự động với mọi bounce.
+If an application requires a reachable email channel for a high-risk operation, it may require updating the contact or using another approved verification method. That must be a specific policy for that operation, not an automatic `user.disabled=true` applied to every bounce.
 
-Tương tự, cập nhật `deliveryState=HEALTHY` không được tự bật lại newsletter đã tắt. Việc chứng minh địa chỉ nhận được thư và việc cho phép gửi một nhóm nội dung là hai quyết định khác nhau.
+Similarly, setting `deliveryState=HEALTHY` must not automatically re-enable an opted-out newsletter. Proving an address can receive mail and permitting a content category to be sent are two separate decisions.
 
-## 5. Xác thực feedback trước khi tin các trường bên trong
+## 5. Authenticate Feedback Before Trusting Internal Fields
 
-Bounce có thể đến qua webhook, queue của provider hoặc email DSN. Mỗi đường cần cơ chế xác thực và giới hạn xử lý phù hợp.
+Bounces can arrive via webhooks, provider queues, or DSN emails. Each path requires appropriate authentication and processing bounds.
 
-### 5.1. Xác thực nguồn và môi trường
+### 5.1. Authenticating Source and Environment
 
-Với webhook/queue, kiểm tra cơ chế chữ ký hoặc danh tính được provider hỗ trợ, đồng thời đối chiếu integration account, môi trường, topic/nguồn được đăng ký và profile payload. Một thông điệp có chữ ký hợp lệ từ account provider khác không được cập nhật tenant của bạn.
+For webhooks/queues, validate provider-supported signatures or identities while matching the integration account, environment, subscribed topic/source, and payload profile. A validly signed message from another provider account must never update your tenant.
 
-Không tin `tenantId`, `userId` hoặc `providerId` trong body như bằng chứng về chủ thể. Adapter phải xác định integration từ cấu hình đã được phê chuẩn và cơ chế xác thực, sau đó mới resolve dữ liệu nội bộ.
+Do not trust `tenantId`, `userId`, or `providerId` in the body as evidence of the principal. The adapter must determine the integration from approved configuration and authentication, and only then resolve internal data.
 
-Nếu xác minh chữ ký cần chứng thư hoặc khóa từ URL, chỉ dùng quy trình và tập đích được profile cho phép. Payload chưa tin cậy không được tự chọn nơi tải khóa hoặc khiến backend gọi URL tùy ý.
+If signature verification fetches certificates or keys from URLs, use only flows and target allowlists permitted by the profile. Untrusted payloads must never choose where keys are loaded from or coerce the backend into calling arbitrary URLs.
 
-### 5.2. DSN không phải bằng chứng danh tính người dùng
+### 5.2. DSNs Are Not User Identity Proof
 
-RFC 3464 mô tả DSN theo từng recipient và thảo luận khả năng giả mạo báo cáo. Một email có `From: MAILER-DAEMON` hoặc có vẻ đúng định dạng DSN chưa đủ để áp hậu quả mạnh lên tài khoản. [RFC 3464 — Delivery Status Notifications, mục 2.3 và 4.1](https://www.rfc-editor.org/rfc/rfc3464.html).
+RFC 3464 defines per-recipient DSNs and discusses the possibility of forged reports. An email with `From: MAILER-DAEMON` or appearing to be a valid DSN is insufficient to apply severe consequences to an account. [RFC 3464 — Delivery Status Notifications, Sections 2.3 and 4.1](https://www.rfc-editor.org/rfc/rfc3464.html).
 
-Nếu tự vận hành đường nhận DSN, cần mapping về envelope/lần gửi đã lưu và đánh giá mức tin cậy của kênh báo cáo. Dữ liệu không đủ xác thực hoặc không thể đối chiếu phải được giữ để điều tra theo mức phù hợp, không cập nhật quyền tài khoản.
+If operating your own DSN intake path, correlate against stored envelopes/dispatches and evaluate the reporting channel's trustworthiness. Unauthenticated or uncorrelated data should be held for appropriate investigation rather than altering account permissions.
 
-### 5.3. Giới hạn parsing và ghi nhận bền vững
+### 5.3. Parsing Bounds and Durable Intake
 
-Giới hạn kích thước, số recipient, độ sâu và độ dài diagnostic text. Field mới không ảnh hưởng quyết định có thể được bỏ qua theo contract; loại sự kiện hoặc mã phân loại chưa biết không được mặc định thành “địa chỉ hỏng”.
+Limit payload size, recipient count, nesting depth, and diagnostic text length. Unknown non-decision fields may be ignored per contract; unknown event types or classification codes must not default to "broken address."
 
-Phản hồi xác nhận tiếp nhận nên theo contract của provider và chỉ sau khi dữ liệu cần thiết đã được ghi bền vững. Không trả thành công rồi bỏ sự kiện trong RAM; cũng không retry vô hạn payload độc hại. Tách lỗi không hợp lệ, lỗi tạm thời và vùng cần xử lý lại.
+Acknowledge receipt per the provider contract only after required data is durably persisted. Never return success and drop events in memory; nor retry malicious payloads infinitely. Separate invalid payloads, transient errors, and items requiring reprocessing.
 
-## 6. Binding với lần gửi, recipient và phiên bản địa chỉ
+## 6. Binding to Dispatch, Recipient, and Address Version
 
-Một feedback chỉ được tạo hậu quả sau khi đối chiếu chuỗi quan hệ:
+Feedback may produce consequences only after correlating the relationship chain:
 
 ```text
 provider integration + environment
   -> provider message ID
-  -> delivery attempt nội bộ
-  -> recipient attempt cụ thể
-  -> contact ID + address version tại lúc gửi
-  -> notification purpose + đối tượng nghiệp vụ
+  -> internal delivery attempt
+  -> specific recipient attempt
+  -> contact ID + address version at send time
+  -> notification purpose + business object
 ```
 
-Không tìm người dùng chỉ bằng `emailAddress` trong callback rồi khóa hoặc sửa hồ sơ đó. Cùng một địa chỉ có thể xuất hiện trong nhiều tenant hoặc nhiều vai trò; địa chỉ cũng có thể đã được thay thế sau lúc gửi.
+Never look up a user solely by `emailAddress` in a callback and lock or edit that profile. The same address can appear across multiple tenants or roles; the address may also have changed after dispatch.
 
-Định danh email cần được xử lý theo quy tắc đã công bố. Không tự loại dấu chấm, bỏ phần `+tag` hoặc lowercase toàn bộ để ghép các contact thành một nếu hệ thống chưa có cơ sở bảo đảm chúng là cùng đối tượng.
+Email identifiers must follow published rules. Do not strip dots, drop `+tag` parts, or lowercase everything to merge contacts unless the system has grounds guaranteeing they represent the same object.
 
-### 6.1. Một email có nhiều recipient
+### 6.1. One Email with Multiple Recipients
 
-Nếu thư gửi cho A, B và C mà chỉ B bounce, chỉ recipient attempt của B có hậu quả tương ứng. Không áp lỗi lên toàn bộ danh sách `To`, `Cc` hoặc mọi contact trong tenant.
+If an email goes to A, B, and C and only B bounces, only B's recipient attempt receives the consequence. Never apply errors across the whole `To`, `Cc`, or every contact in the tenant.
 
-Amazon SES có thể gom nhiều recipient trong một notification hoặc gửi riêng từng recipient và không bảo đảm thứ tự/batching. Adapter phải xử lý đúng tập recipient bị ảnh hưởng, không giả định một callback tương đương một người dùng. [Amazon SES — Notification contents](https://docs.aws.amazon.com/ses/latest/dg/notification-contents.html).
+Amazon SES may batch multiple recipients into one notification or emit per-recipient notifications, without ordering/batching guarantees. Adapters must handle the exact affected recipient subset rather than assuming one callback equals one user. [Amazon SES — Notification contents](https://docs.aws.amazon.com/ses/latest/dg/notification-contents.html).
 
-### 6.2. Bounce cũ và địa chỉ mới
+### 6.2. Stale Bounces vs. New Addresses
 
 ```text
-09:00 gửi attempt_114 đến contact_42, addressVersion=7
-09:05 người dùng hoàn tất cập nhật email, addressVersion=8
-09:10 nhận bounce cho attempt_114
+09:00 send attempt_114 to contact_42, addressVersion=7
+09:05 user completes email update, addressVersion=8
+09:10 receive bounce for attempt_114
 ```
 
-Bounce vẫn được lưu cho recipient attempt của version 7. Nó không được đặt version 8 thành `UNREACHABLE`, xóa xác minh mới hoặc làm mất yêu cầu gửi hợp lệ đến version 8.
+The bounce is still recorded on the recipient attempt for version 7. It must not mark version 8 as `UNREACHABLE`, wipe out new verification, or drop valid send requests to version 8.
 
-Nếu callback đến trước khi ứng dụng lưu provider message ID sau lời gọi gửi, giữ sự kiện ở trạng thái chờ đối chiếu và khôi phục mapping bằng định danh đã được thiết kế. Không fallback sang “tìm account theo email” chỉ vì mapping chưa có.
+If a callback arrives before the application saves the provider message ID after the send call, park the event in a pending-correlation state and recover the mapping using designed identifiers. Never fall back to "find account by email" merely because the mapping is missing yet.
 
-Nếu feedback không chứa ID sự kiện ổn định, adapter cần một chiến lược deduplication và hậu quả idempotent phù hợp contract. Không dùng thời điểm nhận HTTP làm định danh mới mỗi lần provider gửi lại.
+If feedback lacks a stable event ID, the adapter needs a contract-appropriate deduplication strategy and idempotent consequences. Never use HTTP arrival time as a fresh identifier on each provider redelivery.
 
-## 7. Decision table: hậu quả theo loại lỗi và mục đích email
+## 7. Decision Table: Consequences by Failure Type and Email Purpose
 
-Hậu quả là hàm của bằng chứng, scope, trạng thái hiện tại và policy:
+Consequences are a function of evidence, scope, current state, and policy:
 
 ```text
 consequence = policy(
@@ -173,81 +173,81 @@ consequence = policy(
 )
 ```
 
-| Kết quả đã đối chiếu | Hậu quả ở lớp gửi | Hậu quả liên hệ/nghiệp vụ trong ví dụ |
+| Correlated Result | Delivery-Layer Consequence | Contact/Business Consequence in Example |
 | --- | --- | --- |
-| Delay, provider còn retry | Ghi chậm; chưa tạo một lần gửi độc lập | Công việc vẫn chờ; theo dõi deadline |
-| Lỗi tạm thời đã kết thúc lần gửi | Dừng attempt cũ; xem xét retry có giới hạn | Không tự coi địa chỉ không tồn tại |
-| Xác nhận recipient không tồn tại | Dừng retry nguyên trạng đến phiên bản đó | Chặn gửi tự động phù hợp scope, yêu cầu cập nhật/xác minh |
-| Message quá lớn/nội dung bị từ chối | Không retry nguyên message vô hạn | Sửa nội dung hoặc phương thức cung cấp, không kết luận account sai |
-| Lỗi policy/sender | Khoanh vùng tuyến/cấu hình gửi | Điều tra bên gửi và provider; không buộc mọi người dùng đổi email |
-| Provider suppression | Ghi đúng lý do và trạng thái tuyến | Không coi là kiểm tra mailbox mới; không tự vượt danh sách chặn |
-| Loại lỗi chưa xác định | Giữ trạng thái cần phân loại/reconcile | Không áp hậu quả mạnh thiếu bằng chứng |
-| Feedback không xác thực/không khớp | Không dùng để cập nhật contact | Từ chối hoặc cách ly; ghi tín hiệu an toàn theo policy |
+| Delay, provider still retrying | Record delay; do not create a separate send | Task stays pending; monitor deadline |
+| Transient failure after attempt ended | Close old attempt; consider bounded retry | Do not treat address as nonexistent |
+| Confirmed nonexistent recipient | Stop retrying unchanged to that version | Block automatic sending in matching scope; request update/verification |
+| Message too large / content rejected | Do not retry unchanged message infinitely | Fix content or delivery method; do not conclude account is bad |
+| Policy / sender error | Isolate affected route/configuration | Investigate sender and provider; do not force all users to change email |
+| Provider suppression | Record exact reason and route status | Do not treat as fresh mailbox check; do not bypass blocklist |
+| Unclassified failure | Hold in classify/reconcile state | Avoid severe consequences without evidence |
+| Unauthenticated / mismatched feedback | Do not use to update contact | Reject or quarantine; log security signal per policy |
 
-Mục đích email quyết định đường tiếp theo:
+The email purpose determines the next path:
 
-| Mục đích | Khi email không giao được |
+| Purpose | When Email Cannot Be Delivered |
 | --- | --- |
-| Bản tin tùy chọn | Dừng/hoãn phù hợp loại lỗi và preference; không khóa tài khoản |
-| Biên nhận hoặc hóa đơn | Giữ trạng thái giao nhận riêng; cung cấp đường xem hợp lệ trong ứng dụng |
-| Yêu cầu phê duyệt | Giữ công việc chưa được duyệt; nhắc/escalate đến vai trò được cấp quyền |
-| Xác minh email mới | Không đánh dấu verified; cho sửa/retry qua luồng đã kiểm soát |
-| Reset mật khẩu | Không bypass token, MFA hoặc quy trình recovery vì email bounce |
-| Cảnh báo bảo mật | Giữ sự kiện nội bộ; dùng tuyến thay thế hợp lệ hoặc escalation đã phê chuẩn |
+| Optional newsletter | Pause/stop per failure type and preference; never lock account |
+| Receipt or invoice | Track delivery status separately; provide authorized in-app viewing path |
+| Approval request | Keep task unapproved; remind/escalate to authorized role |
+| New email verification | Do not mark verified; allow editing/retrying via controlled flow |
+| Password reset | Never bypass tokens, MFA, or recovery rules due to bounce |
+| Security alert | Retain event internally; use valid alternate route or approved escalation |
 
-Trong ví dụ lệnh chi, bounce không làm thay đổi `AWAITING_APPROVAL` thành `APPROVED`. Với hóa đơn, lỗi giao email không tự sửa số tiền, ghi nhận đã thanh toán, hoàn tiền hoặc hủy chứng từ; các chuyển trạng thái đó thuộc command và quy tắc riêng.
+In the payout example, a bounce never turns `AWAITING_APPROVAL` into `APPROVED`. For invoices, an email delivery failure never alters amounts, marks paid, refunds, or voids documents; those state transitions belong to separate commands and rules.
 
-## 8. Retry có chủ sở hữu, deadline và giới hạn
+## 8. Owned Retries, Deadlines, and Limits
 
-Trước khi retry, trả lời: **ai đang chịu trách nhiệm thử giao message này?** Nếu provider vẫn retry mà ứng dụng cũng tạo message mới, số bản gửi và feedback có thể tăng theo cấp số nhân.
+Before retrying, answer: **who owns retrying delivery for this message?** If the provider is still retrying while the application also creates new messages, sends and feedback can multiply exponentially.
 
-Tách ba trường hợp:
+Distinguish three cases:
 
-1. **Lời gọi gửi mất kết quả:** chưa biết provider đã nhận chưa; khôi phục cùng attempt và định danh theo contract.
-2. **Provider đang retry delivery:** quan sát trạng thái và deadline; không tạo message mới chỉ vì nhận delay.
-3. **Attempt đã kết thúc với lỗi có thể thử lại:** có thể tạo attempt mới trong cùng intent theo policy có giới hạn.
+1. **Lost send-call response:** unknown whether the provider accepted; recover using the same attempt and identifiers per contract.
+2. **Provider retrying delivery:** observe status and deadline; do not create a new message merely on receiving a delay notice.
+3. **Attempt ended with retryable failure:** may create a new attempt within the same intent under a bounded policy.
 
-Policy retry minh họa có thể quy định backoff, jitter, số attempt tối đa, deadline theo purpose và dừng khi contact đổi version. Các giá trị cụ thể phải phù hợp provider và nghiệp vụ; không lấy một lịch retry cố định làm chuẩn chung.
+An illustrative retry policy may specify backoff, jitter, max attempts, purpose-based deadlines, and stopping when the contact changes version. Exact values must fit the provider and business; never treat one fixed retry schedule as universal.
 
-Không retry nguyên trạng với recipient được xác nhận không tồn tại. Lỗi kích thước cần thay nội dung; lỗi sender/policy cần xử lý tuyến hoặc cấu hình trước khi gửi lại. Nhãn `Permanent` không xác định thay bạn phải thay đổi phần nào.
+Never retry unchanged for a confirmed nonexistent recipient. Size errors require changing content; sender/policy errors require fixing routes or configuration before resending. A `Permanent` label alone does not tell you which part must change.
 
-Deadline có ý nghĩa nghiệp vụ: email phê duyệt cho công việc đã hủy không còn được gửi như yêu cầu còn hiệu lực; reset link hết hạn không được phát lại như còn dùng được. Có thể cần tạo challenge mới qua luồng có quyền, không tự gia hạn token cũ trong worker.
+Deadlines carry business meaning: approval emails for cancelled tasks must not go out as active requests; expired reset links must not be replayed as usable. Issuing a fresh challenge requires an authorized flow rather than extending an old token inside a worker.
 
-Hết retry không đồng nghĩa công việc đã hoàn tất. Đưa intent sang trạng thái kết thúc không giao được và tạo hậu quả thích hợp như yêu cầu sửa liên hệ hoặc escalation. Không đánh dấu `SENT` để thoát hàng đợi.
+Exhausting retries does not mean the task succeeded. Move the intent to a terminal undeliverable state and emit appropriate consequences like requesting a contact fix or escalation. Never mark `SENT` just to clear the queue.
 
-Đặt hạn mức cho việc yêu cầu gửi lại để tránh một người kích hoạt bão email/bounce cho nạn nhân. Hạn mức theo actor, contact, purpose và tenant cần phối hợp với khả năng liên hệ; không để traffic bản tin làm mất đường xử lý email bảo mật.
+Rate-limit resend requests so one actor cannot trigger an email/bounce storm against a victim. Quotas per actor, contact, purpose, and tenant must align with reachability controls; never let newsletter traffic starve security emails.
 
-## 9. Mô hình sự kiện và transaction xử lý consequence
+## 9. Event Model and Consequence-Handling Transaction
 
-Luồng tổng thể:
+Overall flow:
 
 ```mermaid
 flowchart TD
-    P[Feedback từ provider] --> A[Xác thực nguồn và profile]
-    A --> B[Inbox bền vững và chống trùng]
+    P[Provider feedback] --> A[Authenticate source and profile]
+    A --> B[Durable inbox and deduplication]
     B --> C[Bind message, recipient, contact version]
-    C --> D[Lưu bằng chứng giao nhận]
-    D --> E[Phân loại theo semantics provider]
-    E --> F[Đánh giá consequence policy]
-    F --> G[Cập nhật đúng scope và version]
-    G --> H[Ghi consequence, audit và outbox]
-    H --> I[Retry, sửa liên hệ hoặc escalation]
+    C --> D[Store delivery evidence]
+    D --> E[Classify per provider semantics]
+    E --> F[Evaluate consequence policy]
+    F --> G[Update exact scope and version]
+    G --> H[Write consequence, audit, and outbox]
+    H --> I[Retry, fix contact, or escalate]
 ```
 
-Trong một transaction nội bộ, ghi nhận feedback đã xử lý, áp hậu quả cục bộ và tạo outbox liên quan phải commit/rollback nhất quán. Không ghi inbox là “xong” trước rồi dừng tiến trình khi chưa chặn tuyến hoặc chưa lưu escalation.
+Within an internal transaction, marking feedback processed, applying local consequences, and emitting related outbox entries must commit or roll back consistently. Never mark the inbox entry "done" first and risk stopping before blocking the route or saving escalation.
 
-Cần chống trùng ở hai lớp:
+Deduplication is needed at two layers:
 
-- Delivery của feedback: cùng sự kiện provider có thể được chuyển nhiều lần.
-- Hậu quả nghiệp vụ: nhiều sự kiện khác ID có thể cùng báo kết quả cuối cho một recipient attempt.
+- Feedback delivery: the same provider event can be delivered multiple times.
+- Business consequence: multiple events with distinct IDs can report the same terminal outcome for one recipient attempt.
 
-Ví dụ, hai callback về cùng một lần bounce không được làm bộ đếm số lần gửi thất bại tăng hai lần, tạo hai yêu cầu sửa email hoặc hai escalation. Một nhắc delay trước bounce cũng không nên được tính là hai message riêng biệt đã thất bại.
+For example, two callbacks for the same bounce must not increment failure counters twice, create two contact-fix prompts, or trigger two escalations. A delay notice before a bounce also must not be counted as two separate failed messages.
 
-Nếu có cập nhật downstream qua outbox, consumer cũng phải idempotent và kiểm tra lại version/purpose trước khi tạo tác động. Tính nguyên tử của producer không khiến side effect ở hệ thống khác tự động xảy ra đúng một lần.
+If downstream updates go through an outbox, consumers must also be idempotent and re-check versions/purposes before acting. Producer atomicity does not automatically make side effects in external systems happen once.
 
-## 10. Ví dụ Java: xử lý theo bằng chứng và recipient attempt
+## 10. Java Example: Evidence- and Recipient-Attempt-Driven Handling
 
-Payload sau là **mô hình chuẩn hóa nội bộ minh họa**, không phải schema nguyên văn của một provider:
+The following payload is an **illustrative internal normalized model**, not a verbatim schema of any provider:
 
 ```json
 {
@@ -263,9 +263,9 @@ Payload sau là **mô hình chuẩn hóa nội bộ minh họa**, không phải 
 }
 ```
 
-Adapter chỉ tạo đối tượng `VerifiedFeedback` sau khi xác thực nguồn và kiểm tra contract. Tên kiểu dữ liệu không tự bảo đảm tính đúng; cần giới hạn nơi khởi tạo và quyền ghi kho feedback.
+The adapter creates `VerifiedFeedback` only after authenticating the source and validating the contract. Type names do not guarantee correctness; restrict where instances can be constructed and who can write to the feedback store.
 
-Mã giả Java sau minh họa transaction áp hậu quả, không phải chương trình có thể biên dịch độc lập:
+The Java pseudocode below illustrates the consequence-applying transaction, not a standalone compilable program:
 
 ```java
 @Transactional
@@ -291,7 +291,7 @@ public void handleBounce(VerifiedFeedback feedback) {
     ConsequencePlan plan = consequences.decide(
         attempt.purpose(), recipient, evidence, deliveryView, clock.instant());
 
-    // Claim hậu quả nguyên tử; không tăng đếm hoặc phát ticket lần hai.
+    // Claim consequence atomically; never double-count or emit duplicate tickets.
     if (consequenceLedger.claimEffect(plan.causalKey(), plan.kind())) {
         contactHealth.applyToExpectedVersion(plan);
         consequenceLedger.recordDecision(plan);
@@ -302,24 +302,24 @@ public void handleBounce(VerifiedFeedback feedback) {
 }
 ```
 
-Những hợp đồng quan trọng phải được hiện thực:
+Key contracts that must be implemented:
 
-- Integration ID đến từ context đã xác thực và registry, không phải chọn tùy ý theo body.
-- `claimOrLoad` có uniqueness bền vững; cùng event key nhưng khác payload phải được xử lý như xung đột, không sửa lịch sử âm thầm.
-- `requireMatchingRecipient` lấy tenant/contact/version từ bản ghi gửi nội bộ và đối chiếu recipient bị ảnh hưởng.
-- `recordEvidence` và reducer giữ được nhiều sự kiện; không dùng “callback đến sau thắng”.
-- `causalKey` phân biệt lần gửi/recipient và loại hậu quả. Nó không chỉ dựa vào số lần callback HTTP.
-- `applyToExpectedVersion` chỉ cập nhật trạng thái contact phù hợp policy; bounce không trực tiếp đặt quyền đăng nhập hoặc approval.
-- Khi version không còn hiện hành, ghi kết quả không áp lên contact mới. Không đánh dấu đã cập nhật thành công nếu thực tế hậu quả đó bị bỏ vì stale version.
-- Lỗi trong transaction phải rollback các record liên quan. Consumer outbox cần có idempotency riêng khi tạo ticket/retry.
+- Integration ID comes from the authenticated context and registry, not arbitrarily from the body.
+- `claimOrLoad` enforces durable uniqueness; the same event key with a different payload must be treated as a conflict rather than silently rewriting history.
+- `requireMatchingRecipient` derives tenant/contact/version from the internal dispatch record and matches the affected recipient.
+- `recordEvidence` and the reducer preserve multiple events; never use "latest callback wins."
+- `causalKey` distinguishes dispatch/recipient and consequence kind. It is not based on HTTP callback counts.
+- `applyToExpectedVersion` updates contact state strictly per policy; bounces never directly set login or approval permissions.
+- When the version is no longer current, record the outcome without applying it to the new contact. Never mark an update successful if the consequence was skipped due to a stale version.
+- Errors inside the transaction must roll back related records. Outbox consumers need their own idempotency when creating tickets or retries.
 
-Nhánh chờ correlation phải có cơ chế xử lý lại và giới hạn lưu/chờ được giám sát. Không được trả khỏi method rồi quên feedback chưa bind được.
+The pending-correlation branch needs a reprocessing mechanism and monitored storage/wait limits. Never return from the method and forget unbound feedback.
 
-## 11. Constraint, version và feedback đến không theo thứ tự
+## 11. Constraints, Versions, and Out-of-Order Feedback
 
-### 11.1. Khóa duy nhất bảo vệ hậu quả
+### 11.1. Unique Keys Protecting Consequences
 
-Các constraint minh họa trên schema đã có:
+Illustrative constraints on existing schemas:
 
 ```sql
 ALTER TABLE provider_feedback_inbox
@@ -331,9 +331,9 @@ ADD CONSTRAINT uq_recipient_attempt_consequence
 UNIQUE (recipient_attempt_id, consequence_kind);
 ```
 
-Các cột khóa cần `NOT NULL`. Loại consequence phải được định nghĩa đủ rõ: “đã ghi nhận thất bại cuối của recipient attempt” khác “một mốc nhắc tiếp theo”. Nếu nhắc nhiều lần được phép, cần định danh mốc nhắc được policy cấp, không để caller tạo vô hạn kind/key mới.
+Key columns must be `NOT NULL`. Consequence kinds must be clearly defined: "recorded terminal failure for recipient attempt" differs from "next reminder milestone." If multiple reminders are allowed, use policy-issued milestone identifiers rather than letting callers invent infinite kinds/keys.
 
-Ví dụ cập nhật khả năng liên hệ khi đã có bằng chứng recipient không tồn tại và plan cho phép chặn:
+Example updating reachability when confirmed nonexistent recipient evidence exists and the plan authorizes blocking:
 
 ```sql
 UPDATE email_contact
@@ -346,167 +346,167 @@ WHERE tenant_id = :tenant_id
   AND health_version = :expected_health_version;
 ```
 
-Phải kiểm tra số row cập nhật. Kết quả `0` có thể do địa chỉ đã đổi hoặc có cập nhật sức khỏe tuyến cạnh tranh; đọc lại và giải quyết theo nguyên nhân. Không bỏ điều kiện version rồi ghi đè để “đảm bảo bounce được áp dụng”.
+Always check the updated row count. `0` rows may indicate the address changed or a concurrent health update occurred; re-read and resolve by cause. Never drop version conditions and overwrite just to "make sure the bounce applies."
 
-Câu SQL không thay `verifiedAt`, consent hoặc account status. Một policy khác muốn hạn chế thao tác phải tạo quyết định nghiệp vụ riêng với bằng chứng và phạm vi rõ ràng.
+This SQL does not change `verifiedAt`, consent, or account status. A separate policy wishing to restrict operations must issue its own business decision with clear evidence and scope.
 
-### 11.2. Delivery trước rồi bounce vẫn có thể hợp lệ
+### 11.2. Delivery Followed by Bounce Can Still Be Valid
 
-Một máy chủ nhận có thể nhận thư rồi sau đó phát hiện không giao được. Amazon SES mô tả khả năng cùng recipient có delivery notification rồi bounce notification riêng; các notification cũng không có bảo đảm thứ tự. Vì vậy, `DELIVERED_TO_MAIL_SERVER` không nên được coi là trạng thái thành công tuyệt đối không thể có bằng chứng lỗi tiếp theo. [Amazon SES — Notification contents](https://docs.aws.amazon.com/ses/latest/dg/notification-contents.html).
+A receiving mail server can accept a message and later discover it cannot deliver it. Amazon SES documents that the same recipient can emit a delivery notification followed by a separate bounce notification; notifications also lack ordering guarantees. Therefore, `DELIVERED_TO_MAIL_SERVER` should not be treated as an absolute success state immune to subsequent failure evidence. [Amazon SES — Notification contents](https://docs.aws.amazon.com/ses/latest/dg/notification-contents.html).
 
-Reducer cần hiểu loại mốc và semantics của provider, không sắp enum rồi chỉ giữ trạng thái có số lớn nhất. Feedback đến muộn của attempt cũ cũng không được tự phục hồi một contact đang bị chặn bởi bằng chứng mới hơn hoặc bởi quy trình khác.
+The reducer must understand milestone types and provider semantics rather than sorting enums and keeping the highest ordinal. Late feedback for an old attempt must never automatically un-block a contact blocked by newer evidence or another workflow.
 
-Lưu `observedAt`, `receivedAt`, message/recipient attempt và nguồn bằng chứng. Timestamp là dữ kiện hỗ trợ, không tự giải quyết mọi xung đột. Nếu không đủ cơ sở phân định, giữ trạng thái cần reconcile thay vì đoán theo thứ tự HTTP.
+Store `observedAt`, `receivedAt`, message/recipient attempt, and evidence source. Timestamps are supporting facts, not a cure-all for conflicts. If grounds are insufficient to arbitrate, hold for reconciliation instead of guessing by HTTP order.
 
-## 12. Hậu quả với workflow quan trọng và tuyến thay thế
+## 12. Consequences for Critical Workflows and Alternate Routes
 
-### 12.1. Yêu cầu phê duyệt không giao được
+### 12.1. Undeliverable Approval Requests
 
 ```mermaid
 stateDiagram-v2
-    AWAITING_APPROVAL --> AWAITING_APPROVAL: Email delayed hoặc bounced
-    AWAITING_APPROVAL --> REVIEW_ESCALATED: Đến hạn và có policy escalation
-    REVIEW_ESCALATED --> APPROVED: Reviewer đủ quyền phê duyệt đúng snapshot
-    AWAITING_APPROVAL --> APPROVED: Reviewer đủ quyền phê duyệt đúng snapshot
-    AWAITING_APPROVAL --> CANCELLED: Command hủy hợp lệ
+    AWAITING_APPROVAL --> AWAITING_APPROVAL: Email delayed or bounced
+    AWAITING_APPROVAL --> REVIEW_ESCALATED: Due and escalation policy applies
+    REVIEW_ESCALATED --> APPROVED: Authorized reviewer approves exact snapshot
+    AWAITING_APPROVAL --> APPROVED: Authorized reviewer approves exact snapshot
+    AWAITING_APPROVAL --> CANCELLED: Valid cancel command
 ```
 
-Escalation không phải approval. Chuyển reviewer phải tuân thủ quyền, phân tách nhiệm vụ và snapshot đang chờ. Không chọn người vừa tạo lệnh chi làm reviewer dự phòng nếu quy tắc cấm tự duyệt.
+Escalation is not approval. Reassigning reviewers must respect permissions, separation of duties, and the pending snapshot. Never pick the payout creator as backup reviewer when rules forbid self-approval.
 
-Đường phê duyệt trong ứng dụng cần kiểm tra danh tính và quyền hiện hành. Biết notification ID, bounce ID hoặc có một email được chuyển tiếp không tạo quyền duyệt lệnh chi.
+In-app approval paths must verify current identity and permissions. Knowing a notification ID, bounce ID, or holding a forwarded email creates no authority to approve payouts.
 
-### 12.2. Cảnh báo bảo mật không giao được
+### 12.2. Undeliverable Security Alerts
 
-Giữ sự kiện bảo mật trong kho/inbox có kiểm soát quyền và ghi rõ tuyến email thất bại. Tuyến thay thế phải được lấy từ registry liên hệ đã xác minh và policy cho purpose đó.
+Retain security events in an access-controlled store/inbox and record that the email route failed. Alternate routes must come from the verified contact registry and policy for that purpose.
 
-Không gửi nội dung nhạy cảm đến `fallbackEmail` do request hoặc callback cung cấp. Nếu không có tuyến an toàn, tạo trạng thái cần xử lý/escalation với dữ liệu tối thiểu thay vì cố gửi bằng mọi giá.
+Never send sensitive content to a `fallbackEmail` supplied by a request or callback. If no safe route exists, create a minimal-data action/escalation item rather than forcing delivery at any cost.
 
-### 12.3. Hóa đơn, biên nhận và trạng thái giao dịch
+### 12.3. Invoices, Receipts, and Transaction Status
 
-Giữ `invoiceEmailDeliveryState` hoặc trạng thái notification riêng với trạng thái hóa đơn/thanh toán. Bounce không phải bằng chứng tiền chưa đến, khách hàng không còn tài khoản hoặc đơn hàng đã bị hủy.
+Keep `invoiceEmailDeliveryState` or notification status separate from invoice/payment status. A bounce is not proof that money failed to arrive, the customer closed their account, or an order was cancelled.
 
-Nếu sản phẩm có rule cần một kênh liên hệ khả dụng trước thao tác tiếp theo, ghi rule đó rõ và kiểm tra tại command tương ứng. Không để webhook email tự cập nhật hàng loạt trạng thái tài chính hoặc tài nguyên không liên quan.
+If a product rule requires a reachable contact channel before a subsequent operation, state that rule explicitly and check it on the corresponding command. Never let email webhooks bulk-update unrelated financial or resource states.
 
-## 13. Khôi phục liên hệ mà không tạo đường bypass
+## 13. Recovering Contacts Without Creating Bypass Paths
 
-Khôi phục sau bounce cần phân biệt việc sửa địa chỉ, gỡ chặn tuyến và cấp lại quyền liên hệ.
+Post-bounce recovery must distinguish fixing an address, clearing a route block, and re-granting contact permissions.
 
-Một luồng minh họa:
+Illustrative flow:
 
-1. Người dùng hoặc người vận hành được xác thực mở yêu cầu sửa liên hệ trong đúng account/tenant.
-2. Hệ thống kiểm tra quyền và yêu cầu xác minh bổ sung theo mức rủi ro của thay đổi.
-3. Tạo phiên bản địa chỉ mới ở trạng thái chờ xác minh; không ghi đè mất lịch sử version cũ.
-4. Xác minh bằng challenge gắn với account, contact version, purpose và thời hạn.
-5. Cập nhật bằng chứng sở hữu/khả năng liên hệ theo kết quả thực tế và policy.
-6. Kiểm tra lại những công việc đang chờ trước khi lập kế hoạch gửi mới.
+1. Authenticated user or operator opens a contact-update request in the right account/tenant.
+2. System checks permissions and requires additional verification matching the change's risk.
+3. Create a new pending-verification address version; preserve old version history without overwriting.
+4. Verify via a challenge bound to account, contact version, purpose, and expiry.
+5. Update ownership/reachability evidence according to actual outcome and policy.
+6. Review pending tasks before scheduling new sends.
 
-Không dùng chính email đang không nhận được làm phương thức duy nhất để khóa mọi đường khôi phục, nhưng đường thay thế phải là cơ chế recovery đã được phê chuẩn. Bounce không cho phép help desk bỏ qua identity proof hoặc đổi email chỉ vì người gọi cung cấp một địa chỉ mới.
+Never use the unreachable email as the sole method that locks out all recovery, yet the alternate path must be an approved recovery mechanism. A bounce does not permit help desk staff to skip identity proof or change an email merely because a caller supplies a new address.
 
-Một delivery thành công hoặc challenge mới hoàn tất không tự gỡ complaint, bật lại marketing preference hoặc khôi phục mọi quyền đã bị giới hạn vì nguyên nhân khác. Mỗi trạng thái cần được chuyển bởi đúng policy.
+One successful delivery or completed new challenge does not automatically clear complaints, re-enable marketing preferences, or restore privileges restricted for other reasons. Each state must transition under its own policy.
 
-Nếu provider duy trì suppression list, quy trình gỡ chặn phải phù hợp chính sách và bằng chứng cần thiết của provider. Không đổi provider hoặc thêm biến thể địa chỉ chỉ để vượt chặn. Với địa chỉ không tồn tại, việc gửi probe lặp lại không phải một cơ chế xác minh an toàn.
+If the provider maintains a suppression list, removal procedures must follow provider policy and required evidence. Never switch providers or tweak address variants merely to evade blocks. For nonexistent addresses, repeated probe sends are not a safe verification mechanism.
 
-Khi contact được sửa, các action token cũ vẫn phải được kiểm tra theo purpose/version và quy tắc vô hiệu hóa. Không chuyển token reset hoặc link duyệt dành cho version cũ sang địa chỉ mới một cách tự động.
+When a contact is edited, old action tokens must still be checked against purpose, version, and invalidation rules. Never automatically transfer reset tokens or approval links meant for an old version to the new address.
 
-## 14. Quan sát hậu quả, danh tiếng gửi và audit trail
+## 14. Monitoring Consequences, Sending Reputation, and Audit Trails
 
-Bounce ảnh hưởng cả người nhận cụ thể lẫn năng lực gửi chung. Nếu nhiều tenant dùng cùng một sender/provider account, một tenant có dữ liệu người nhận kém có thể làm suy giảm khả năng gửi của các tenant khác. Scope kiểm soát trong ứng dụng phải được đối chiếu với scope suppression và giới hạn thực tế của provider.
+Bounces affect both individual recipients and shared sending capacity. If multiple tenants share one sender/provider account, one tenant with poor recipient hygiene can degrade deliverability for others. Application control scopes must align with provider suppression scopes and real limits.
 
-Theo dõi tối thiểu:
+Minimum monitoring:
 
-- Recipient attempt bị lỗi theo failure family và purpose.
-- Delay đang còn provider retry, lỗi cuối và trạng thái chưa rõ.
-- Feedback không khớp message/recipient hoặc đến từ nguồn không hợp lệ.
-- Bounce bị bỏ qua đối với contact hiện tại vì stale version.
-- Retry và escalation được tạo, đang chờ hoặc quá hạn.
-- Tình trạng tuyến gửi, template, domain đích và integration có biến động lỗi tập trung.
-- Sự kiện bảo mật/công việc quan trọng chưa có đường xử lý khi email thất bại.
+- Failed recipient attempts by failure family and purpose.
+- Delays still under provider retry, terminal failures, and unknown outcomes.
+- Feedback failing to match message/recipient or arriving from invalid sources.
+- Bounces skipped on the current contact due to stale versions.
+- Retries and escalations created, pending, or overdue.
+- Route health, templates, destination domains, and integrations showing concentrated error spikes.
+- Critical security events or tasks lacking a handling path when email fails.
 
-Phân biệt mẫu số. Số callback bounce không bằng số email thất bại: provider có thể gom recipient, gửi lại event hoặc phát nhiều mốc cho cùng message. Định nghĩa tỷ lệ theo recipient attempt, loại sự kiện và cửa sổ quan sát trước khi đặt ngưỡng.
+Mind the denominator. Bounce callback count does not equal failed email count: providers may batch recipients, redeliver events, or emit multiple milestones for one message. Define rates by recipient attempt, event type, and observation window before setting thresholds.
 
-Nếu lỗi tăng đồng loạt vì một template hoặc cấu hình sender, có thể cần dừng luồng gửi bị ảnh hưởng để điều tra. Không tự gắn mọi địa chỉ trong batch thành invalid. Nếu chỉ một tenant tạo nhiều lỗi, hạn chế đúng nguồn phát sinh trong phạm vi policy, tránh vô hiệu hóa cảnh báo quan trọng của cả hệ thống.
+If errors spike together due to a template or sender configuration, pause the affected flow to investigate. Never mark every address in the batch invalid. If one tenant causes excessive errors, throttle that source within policy without disabling critical system-wide alerts.
 
-Audit record nên chứa integration, event ID, message ID, recipient attempt, tenant/contact version, phân loại, consequence, policy version và kết quả áp dụng. Lưu nguyên nhân không áp do version cũ hoặc không đủ bằng chứng để giải thích việc contact vẫn hoạt động.
+Audit records should include integration, event ID, message ID, recipient attempt, tenant/contact version, classification, consequence, policy version, and application outcome. Record why a consequence was skipped due to stale version or insufficient evidence to explain why the contact remained active.
 
-Không ghi OTP, token reset, toàn bộ nội dung thư hoặc thông tin cá nhân không cần thiết vào log thường. Diagnostic text là đầu vào ngoài, cần giới hạn, xử lý an toàn khi hiển thị và tránh log injection. Quyền xử lý feedback không nên đồng thời cho phép xóa lịch sử hậu quả.
+Never log OTPs, reset tokens, full email bodies, or unnecessary personal data in regular logs. Diagnostic text is external input—bound it, sanitize for display, and guard against log injection. Permission to process feedback should not simultaneously grant permission to delete consequence history.
 
-## 15. Ma trận kiểm thử lạm dụng logic
+## 15. Logic-Abuse Test Matrix
 
-Các trường hợp sau là đặc tả kiểm thử đề xuất, chưa phải báo cáo kiểm thử đã chạy trên một triển khai thực tế.
+The following cases are proposed test specifications, not a report of tests executed on a live implementation.
 
-| Tình huống | Cách tạo điều kiện | Kết quả cần chứng minh |
+| Scenario | Test Condition | Result to Prove |
 | --- | --- | --- |
-| Bounce giả | Gửi payload không có cơ chế xác thực hợp lệ | Không thay contact, account hoặc workflow |
-| Nguồn khác | Feedback đúng chữ ký nhưng sai integration/môi trường | Không cập nhật tenant đang xét |
-| Giả account qua body | Chèn `userId` hoặc `tenantId` của nạn nhân | Resolve từ lần gửi nội bộ, không tin field để chọn nạn nhân |
-| Message không tồn tại | ID chưa bind hoặc không thuộc hệ thống | Chờ đối chiếu/cách ly phù hợp, không tìm user theo email rồi sửa |
-| Bounce một recipient | Message có ba người nhận, một người lỗi | Chỉ recipient attempt liên quan bị ảnh hưởng |
-| Mailbox đầy | Delay/lỗi tạm thời theo contract | Không xóa verified status hoặc khóa tài khoản |
-| Lỗi policy | Phản hồi từ chối nội dung/sender | Không đánh dấu mọi recipient là không tồn tại |
-| Provider còn retry | Nhận nhiều delay notification | Ứng dụng không tạo thêm message độc lập vô hạn |
-| Callback trùng | Cùng event được gửi lại đồng thời | Một hậu quả logic, không tăng đếm/tạo ticket nhiều lần |
-| Event khác ID cùng kết quả | Hai báo cáo cuối cho cùng recipient attempt | Không nhân đôi consequence theo cùng causal key |
-| Bounce cũ | Contact đổi version trước khi callback đến | Lưu lịch sử, không chặn version mới |
-| Delivery rồi bounce | Máy chủ nhận chấp nhận rồi báo lỗi tiếp | Reducer xử lý đúng semantics, giữ cả bằng chứng |
-| Callback đảo thứ tự | Delivery cũ đến sau bounce mới | Không tự phục hồi contact theo thứ tự HTTP |
-| Bounce thư duyệt | Email reviewer không giao được | Lệnh chi vẫn chưa duyệt; escalation không cấp quyền tự duyệt |
-| Bounce reset password | Kênh reset không dùng được | Không bỏ qua token, MFA hoặc recovery policy |
-| Chuyển tuyến không hợp lệ | Callback/request có `fallbackEmail` mới | Không gửi dữ liệu nhạy cảm đến địa chỉ tự khai |
-| Hóa đơn bị bounce | Email hóa đơn không đến | Không tự sửa thanh toán/số tiền/hủy nghiệp vụ |
-| Lỗi giữa các lần ghi | Dừng sau ghi inbox nhưng trước consequence/outbox | Khôi phục được hoặc rollback đầy đủ |
-| Retry sau mất response gửi | Provider có thể đã nhận email | Giữ trạng thái chưa rõ, không tạo intent mới tùy ý |
-| Gỡ chặn quá rộng | Xác minh một contact nhưng có complaint/preference khác | Không phục hồi consent/quyền ngoài phạm vi |
-| Bão lỗi sender | Nhiều recipient cùng bị chặn vì cấu hình | Khoanh vùng nguồn lỗi, không khóa hàng loạt tài khoản |
+| Spoofed bounce | Submit payload without valid authentication | Contact, account, and workflow unchanged |
+| Different source | Validly signed feedback from wrong integration/environment | Target tenant not updated |
+| Spoofed account via body | Inject victim's `userId` or `tenantId` | Resolved from internal dispatch; body fields not trusted to pick victim |
+| Nonexistent message | Unbound or foreign ID | Held for correlation/quarantine; never looks up user by email to edit |
+| Single-recipient bounce | Message has three recipients, one fails | Only affected recipient attempt suffers consequence |
+| Mailbox full | Delay/transient error per contract | Does not erase verified status or lock account |
+| Policy error | Content/sender rejection response | Does not mark all recipients nonexistent |
+| Provider still retrying | Receive multiple delay notifications | Application does not spawn infinite new messages |
+| Duplicate callback | Same event delivered concurrently | One logical consequence; no double-counting or duplicate tickets |
+| Different event IDs same outcome | Two terminal reports for same recipient attempt | Consequence not duplicated under same causal key |
+| Stale bounce | Contact changed version before callback arrived | History saved; new version not blocked |
+| Delivery then bounce | Receiving server accepts then fails | Reducer handles semantics properly, preserving both pieces of evidence |
+| Out-of-order callbacks | Old delivery arrives after newer bounce | Contact not auto-restored by HTTP order |
+| Approval email bounce | Reviewer email undeliverable | Payout stays unapproved; escalation grants no self-approval |
+| Password-reset bounce | Reset channel unusable | Does not bypass tokens, MFA, or recovery policy |
+| Invalid rerouting | Callback/request includes new `fallbackEmail` | Sensitive data not sent to self-asserted address |
+| Bounced invoice | Invoice email fails delivery | Does not alter payment/amount/cancel business record |
+| Mid-write failure | Stop after inbox write before consequence/outbox | Recoverable or fully rolled back |
+| Retry after lost send response | Provider may already have accepted email | Kept in unknown state; no arbitrary new intent |
+| Overbroad unblocking | Verifying contact with active complaint/other preference | Out-of-scope consent/permissions not restored |
+| Sender error storm | Many recipients blocked due to config | Fault isolated; accounts not bulk-locked |
 
-Với kiểm thử cạnh tranh, dùng các transaction/kết nối độc lập: một luồng xử lý bounce, một luồng đổi email hoặc xử lý feedback trùng. Đọc lại recipient attempt, contact version, consequence ledger, outbox và business state đã commit.
+For concurrency tests, use independent transactions/connections: one thread handling a bounce while another updates the email or processes duplicate feedback. Re-read committed recipient attempts, contact versions, consequence ledger, outbox, and business state.
 
-Một kiểm thử trọng tâm:
+A centerpiece test:
 
 ```text
-Given attempt_114 đã gửi đến contact_42 phiên bản 7
-And người dùng đã hoàn tất đổi contact_42 sang phiên bản 8
-When nhận bounce hợp lệ xác nhận recipient của attempt_114 không tồn tại
-Then recipient attempt của phiên bản 7 được ghi nhận lỗi
-And phiên bản 8 không bị đặt UNREACHABLE bởi bounce đó
-And không xóa bằng chứng xác minh mới
-And không khóa account hoặc tự thay đổi approval
-And audit ghi rõ hậu quả không áp lên contact hiện tại vì version đã đổi
+Given attempt_114 was sent to contact_42 version 7
+And the user completed updating contact_42 to version 8
+When a valid bounce confirms attempt_114's recipient does not exist
+Then version 7's recipient attempt records the failure
+And version 8 is not set to UNREACHABLE by that bounce
+And new verification evidence is not erased
+And the account is neither locked nor approval altered
+And audit clearly records the consequence was not applied to current contact due to version change
 ```
 
-Một kiểm thử khác cần làm provider trả lỗi chính sách cho toàn batch: trạng thái lần gửi được cập nhật đúng, nhưng không có quyết định hàng loạt “người dùng không tồn tại”.
+Another test should make the provider return a policy error for an entire batch: dispatch statuses update properly, with zero bulk "user does not exist" decisions.
 
-## 16. Những thiết kế dễ gây hậu quả sai và cách xử lý sự cố
+## 16. Designs Prone to Wrong Consequences and Incident Handling
 
-| Thiết kế | Rủi ro | Điều chỉnh cần có |
+| Design | Risk | Required Adjustment |
 | --- | --- | --- |
-| `onBounce -> user.disable()` | Bounce giả hoặc lỗi tạm thời gây từ chối dịch vụ tài khoản | Hậu quả giới hạn theo bằng chứng và thao tác |
-| Mọi `Permanent` đều là invalid recipient | Lỗi message/sender làm chặn nhầm địa chỉ | Phân loại có scope và subtype theo contract |
-| Tìm user bằng email callback | Nhầm tenant, version hoặc người nhận | Bind provider message và recipient attempt nội bộ |
-| Tăng bộ đếm trên mọi callback | Provider retry làm nhân hậu quả | Ledger/constraint theo causal key |
-| Bounce thư duyệt thì tự approve | Bỏ qua người có quyền phê duyệt | Giữ trạng thái chờ và escalation có kiểm soát |
-| Không gửi được thì chuyển sang email request cung cấp | Rò rỉ dữ liệu hoặc chiếm quyền recovery | Resolver tuyến đã xác minh và đúng purpose |
-| Delivery bất kỳ xóa mọi chặn | Callback cũ hoặc email khác phục hồi quyền sai | Policy khôi phục riêng và kiểm tra version |
-| Retry không có deadline/chủ sở hữu | Bão gửi, mất uy tín và queue quá tải | Một chủ sở hữu retry mỗi giai đoạn, giới hạn rõ |
-| Đổi địa chỉ rồi sửa record cũ | Không thể phân biệt bounce lịch sử | Version bất biến và mapping lần gửi |
+| `onBounce -> user.disable()` | Spoofed bounces or transient failures cause account DoS | Scope consequences to evidence and operation |
+| All `Permanent` mean invalid recipient | Message/sender errors falsely block addresses | Classify with scope and subtype per contract |
+| Look up user by callback email | Wrong tenant, version, or recipient | Bind provider message and internal recipient attempt |
+| Increment counter on every callback | Provider retries multiply consequences | Ledger/constraint keyed by causal key |
+| Bounce approval email -> auto-approve | Bypasses authorized approvers | Keep pending state and controlled escalation |
+| Undeliverable -> send to request-supplied email | Data leak or recovery takeover | Verified route resolver matching purpose |
+| Any delivery clears all blocks | Old callbacks or other emails restore wrong permissions | Dedicated recovery policy and version checks |
+| Retries without deadlines/ownership | Send storms, lost reputation, overloaded queues | One retry owner per stage with explicit limits |
+| Edit old record on address change | Cannot distinguish historical bounces | Immutable versions and dispatch mappings |
 
-Khi sự cố mapping bounce làm chặn sai hàng loạt contact, cần dừng đúng consequence consumer hoặc policy bị lỗi, tiếp tục giữ feedback bền vững, xác định phạm vi version/message liên quan và khôi phục theo bằng chứng. Không xóa toàn bộ bounce hoặc reset mọi trạng thái thành healthy để làm chỉ số đẹp hơn.
+When a bounce-mapping bug wrongly blocks many contacts, pause the faulty consequence consumer or policy, keep persisting feedback durably, identify affected versions/messages, and restore strictly by evidence. Never wipe all bounces or reset everything to healthy just to improve metrics.
 
-Khắc phục phải tách sửa code/config, xử lý dữ liệu đã bị cập nhật sai và kiểm thử lại các tình huống ban đầu. Các job retry hoặc escalation đã tạo nhầm cũng cần đối soát, vì sửa mapper không tự thu hồi những tác động đã phát ra.
+Remediation must separate code/config fixes, repairing wrongly updated data, and re-testing the original scenarios. Mistakenly created retry or escalation jobs also require reconciliation, because fixing a mapper does not recall emitted side effects.
 
-Khi thay provider hoặc profile feedback, kiểm tra lại enum, batching, thứ tự, phạm vi event ID, ý nghĩa trạng thái cuối và retry ownership. Một adapter cũ tiếp tục chạy với semantics mới có thể tạo hậu quả sai dù payload vẫn parse được.
+When changing providers or feedback profiles, re-verify enums, batching, ordering, event ID scopes, terminal state semantics, and retry ownership. An old adapter continuing to run under new semantics can apply wrong consequences even when payloads still parse cleanly.
 
-## 17. Bài tập thiết kế
+## 17. Design Exercise
 
-Thiết kế consequence policy cho ba loại email: bản tin, xác minh email mới và yêu cầu phê duyệt lệnh chi. Với mỗi loại, viết:
+Design a consequence policy for three email types: newsletters, new-email verification, and payout approval requests. For each type, specify:
 
-1. Bảng trạng thái lần gửi, contact, bằng chứng xác minh và nghiệp vụ cần giữ riêng.
-2. Decision table cho temporary failure, invalid recipient, sender policy failure, suppression và unknown.
-3. Chuỗi binding từ provider integration đến contact version.
-4. Khóa chống trùng ở lớp feedback và lớp hậu quả nghiệp vụ.
-5. Retry owner, deadline và đường escalation khi không giao được.
-6. Quy trình khôi phục không mở rộng consent hoặc bỏ qua identity proof.
-7. Ba kiểm thử cho callback giả, callback cũ và callback đồng thời.
+1. Separate state tables for send attempts, contacts, verification evidence, and business state.
+2. A decision table for transient failure, invalid recipient, sender policy failure, suppression, and unknown.
+3. The binding chain from provider integration to contact version.
+4. Deduplication keys at the feedback layer and the business-consequence layer.
+5. Retry owner, deadline, and escalation path when undeliverable.
+6. A recovery workflow that neither expands consent nor bypasses identity proof.
+7. Three tests covering spoofed callbacks, stale callbacks, and concurrent callbacks.
 
-Sau đó tự kiểm tra: với một bounce cụ thể, bạn có chỉ ra được lần gửi nào bị lỗi, hậu quả nào được phép áp, phiên bản liên hệ nào bị ảnh hưởng và trạng thái nghiệp vụ nào phải được giữ nguyên không?
+Then verify your design: given a concrete bounce, can you pinpoint which send failed, which consequence is permitted, which contact version is affected, and which business states must remain untouched?
 
-Hậu quả của email bounce phải được giới hạn bởi bằng chứng, phạm vi người nhận và quy tắc nghiệp vụ; lỗi giao nhận không được tự tạo quyền hoặc phá vỡ bước phê duyệt.
+The consequences of an email bounce must be bounded by evidence, recipient scope, and business rules; delivery failures must never create permissions or break approval gates.

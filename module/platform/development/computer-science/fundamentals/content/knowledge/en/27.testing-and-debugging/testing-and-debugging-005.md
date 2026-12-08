@@ -1,88 +1,88 @@
-# Kiểm thử theo thuộc tính, quan hệ biến đổi và kiểm thử ngẫu nhiên
+# Property-Based Testing, Metamorphic Testing, and Randomized Testing
 
-Trong kiểm thử phần mềm, cách quen thuộc là đưa một đầu vào cụ thể và so sánh kết quả thực tế với kết quả mong đợi. Chẳng hạn, kiểm tra hàm sắp xếp với đầu vào `[3, 1, 2]` và đầu ra `[1, 2, 3]`. Cách này cần thiết nhưng chưa đủ: một chương trình có thể vượt qua hàng chục ví dụ được chọn thủ công mà vẫn sai khi gặp giá trị trùng, danh sách rỗng, số âm, ký tự Unicode hoặc dữ liệu quá lớn.
+In software testing, the familiar approach is supplying a specific input and comparing the actual result against an expected result. For instance, testing a sorting function with input `[3, 1, 2]` and expected output `[1, 2, 3]`. This approach is necessary but insufficient: a program can pass dozens of hand-picked examples yet fail on duplicate values, empty lists, negative numbers, Unicode characters, or oversized inputs.
 
-Ba cách tiếp cận bổ sung cho nhau là **kiểm thử theo thuộc tính (property-based testing)**, **kiểm thử quan hệ biến đổi (metamorphic testing)** và **kiểm thử ngẫu nhiên/fuzzing (randomized testing/fuzz testing)**. Chúng giúp khảo sát nhiều đầu vào, khám phá trường hợp biên và kiểm tra các quy luật tổng quát của chương trình. Chúng đặc biệt hữu ích khi kết hợp kiến thức về **logic, thuật toán, cấu trúc dữ liệu, biểu diễn dữ liệu, cơ sở dữ liệu và hệ thống mạng** để phát biểu điều gì luôn phải đúng.
+Three complementary approaches are **property-based testing**, **metamorphic testing**, and **randomized/fuzz testing**. They help explore large input spaces, uncover edge cases, and verify general laws of a program. They are especially powerful when combining knowledge of **logic, algorithms, data structures, data representation, databases, and networking** to state what must always hold true.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt kiểm thử theo ví dụ, kiểm thử theo thuộc tính, kiểm thử quan hệ biến đổi và fuzzing.
-- Viết các **bất biến, tiền điều kiện và hậu điều kiện** có thể tự động kiểm tra cho một chức năng.
-- Xây dựng bộ sinh dữ liệu đại diện gồm trường hợp thường gặp, biên và dữ liệu không hợp lệ.
-- Hiểu cách **thu nhỏ phản ví dụ (shrinking)**, lưu seed và tái hiện lỗi.
-- Thiết kế quan hệ biến đổi khi khó tính chính xác kết quả đúng cho từng đầu vào.
-- Dùng dữ liệu ngẫu nhiên để kiểm tra parser hoặc API mà không vô tình che giấu lỗi.
-- Đánh giá giới hạn của các kỹ thuật và kết hợp chúng với kiểm thử đơn vị, tích hợp, hiệu năng, bảo mật.
+- Distinguish example-based testing, property-based testing, metamorphic testing, and fuzzing.
+- Write **invariants, preconditions, and postconditions** that can be automatically checked for a feature.
+- Build representative data generators covering typical cases, boundaries, and invalid data.
+- Understand **counterexample shrinking**, seed storage, and bug reproduction.
+- Design metamorphic relations when exact expected outputs for individual inputs are hard to compute.
+- Use randomized data to test parsers or APIs without accidentally hiding bugs.
+- Evaluate the limits of these techniques and combine them with unit, integration, performance, and security testing.
 
-## 2. Vấn đề của kiểm thử theo ví dụ: không gian đầu vào rất lớn
+## 2. The problem with example-based testing: a huge input space
 
-Giả sử hàm `sort_numbers(xs)` cần sắp xếp danh sách số nguyên tăng dần và **giữ nguyên các phần tử, kể cả phần tử lặp**.
+Suppose a function `sort_numbers(xs)` must sort a list of integers in ascending order and **preserve all elements, including duplicates**.
 
-Một kiểm thử theo ví dụ:
+An example-based test:
 
 ```python
 assert sort_numbers([3, 1, 2]) == [1, 2, 3]
 ```
 
-cho biết chương trình xử lý đúng **một trường hợp**. Nhưng hàm vẫn có thể mắc lỗi:
+shows that the program handles **one case** correctly. Yet the function could still fail by:
 
-- Bỏ mất phần tử trùng khi người lập trình vô tình chuyển danh sách sang `set`.
-- Trả sai với danh sách rỗng hoặc danh sách chỉ có một phần tử.
-- Sắp xếp số âm sai vì so sánh chuỗi thay vì so sánh số.
-- Hoạt động với dữ liệu nhỏ nhưng vượt bộ nhớ hoặc thời gian cho dữ liệu lớn.
-- Làm thay đổi danh sách đầu vào dù hợp đồng yêu cầu không sửa trực tiếp.
+- Dropping duplicate elements if the programmer accidentally converts the list into a `set`.
+- Returning wrong results for empty or single-element lists.
+- Misordering negative numbers due to string comparison instead of numeric comparison.
+- Working on small inputs while exhausting memory or time on large inputs.
+- Mutating the input list in place even though the contract forbids direct mutation.
 
-Nếu phần tử chỉ là số nguyên và độ dài danh sách không bị giới hạn, số đầu vào khả dĩ là vô hạn. Ngay cả khi giới hạn, thử hết tổ hợp thường không khả thi.
+If elements are integers and list length is unbounded, possible inputs are infinite. Even when bounded, exhaustive combinations are usually infeasible.
 
-**Bài toán tiên đoán kết quả (test oracle problem):** Với mỗi đầu vào mới, làm sao biết kết quả đúng? Một số hàm có đáp án dễ tính, chẳng hạn phép cộng hai số nhỏ. Với thuật toán tối ưu đường đi, mô hình học máy, bộ lập lịch hoặc hệ thống phân tán, tính đáp án đúng cho hàng nghìn trường hợp có thể tốn kém hoặc không có một kết quả duy nhất. Từ đây, các kỹ thuật dựa trên **quy luật phải thỏa** trở nên quan trọng.
+**The test oracle problem:** For each new input, how do we know the right result? Some functions have easily computed answers, such as adding two small numbers. For route-optimization algorithms, ML models, schedulers, or distributed systems, computing exact answers for thousands of cases can be costly or have no unique output. That is where techniques based on **laws that must hold** become essential.
 
-### 2.1. Nhìn nhanh các kỹ thuật
+### 2.1. Quick overview of techniques
 
-| Kỹ thuật | Ta tạo gì? | Ta kiểm tra gì? | Tình huống nổi bật |
+| Technique | What do we generate? | What do we check? | Notable use cases |
 | --- | --- | --- | --- |
-| **Theo ví dụ** | Một đầu vào và kết quả mong đợi đã biết | Đầu ra đúng chính xác với ví dụ | Quy tắc nghiệp vụ và lỗi hồi quy đã xác định |
-| **Theo thuộc tính** | Nhiều đầu vào thuộc miền hợp lệ | Bất biến/hậu điều kiện đúng với mọi đầu vào được thử | Thuật toán, cấu trúc dữ liệu, ràng buộc chung |
-| **Quan hệ biến đổi** | Đầu vào gốc và đầu vào được biến đổi theo quy tắc | Mối quan hệ giữa các kết quả được giữ đúng | Khi khó biết kết quả đúng độc lập |
-| **Ngẫu nhiên/fuzzing** | Nhiều đầu vào sinh ngẫu nhiên, biến đổi hoặc theo phản hồi chương trình | Crash, bất biến, hành vi an toàn và/hoặc độ bao phủ | Parser, giao thức, bộ giải mã, API có nhiều trường hợp biên |
+| **Example-based** | A specific input and known expected result | Output matches the example exactly | Business rules and confirmed regression bugs |
+| **Property-based** | Many inputs within the valid domain | Invariants/postconditions hold for all tried inputs | Algorithms, data structures, general constraints |
+| **Metamorphic** | Original input and rule-transformed input | Relationship between outputs holds | When independent exact answers are hard to know |
+| **Randomized/fuzzing** | Many randomly generated, mutated, or feedback-guided inputs | Crashes, invariants, safe failure, and/or coverage | Parsers, protocols, decoders, edge-heavy APIs |
 
-Các cách này **không loại trừ nhau**. Một bài kiểm thử thuộc tính có thể dùng bộ sinh ngẫu nhiên; một bộ fuzz có thể kiểm tra quan hệ biến đổi; cùng một lỗi thu được cần được lưu thành kiểm thử hồi quy cố định.
+These approaches are **not mutually exclusive**. A property-based test can use randomized generators; a fuzzer can check metamorphic relations; and any discovered bug should be saved as a fixed regression test.
 
-## 3. Kiểm thử theo thuộc tính: diễn đạt quy luật thay vì vài kết quả
+## 3. Property-based testing: expressing laws instead of a few outputs
 
-**Kiểm thử theo thuộc tính (PBT)** chọn hoặc sinh nhiều đầu vào rồi kiểm tra rằng một mệnh đề tổng quát về hành vi chương trình vẫn đúng. Một thuộc tính thường có dạng:
+**Property-based testing (PBT)** selects or generates many inputs and verifies that a general statement about program behavior holds. A property typically takes the form:
 
 ```text
-Với mọi x thỏa tiền điều kiện P(x):
-    kết quả y = f(x) phải thỏa hậu điều kiện Q(x, y)
+For all x satisfying precondition P(x):
+    result y = f(x) must satisfy postcondition Q(x, y)
 ```
 
-Cần phân biệt:
+Distinguish:
 
-- **Tiền điều kiện:** điều gì được phép giả định về đầu vào, ví dụ “danh sách chỉ chứa số nguyên”.
-- **Hậu điều kiện:** điều gì phải đúng sau khi chạy, ví dụ “đầu ra được sắp xếp và bảo toàn số lần xuất hiện”.
-- **Bất biến:** quy luật được duy trì xuyên suốt các trạng thái hoặc thao tác, ví dụ “số lượng tồn kho không âm” trong những điều kiện hệ thống cho phép.
+- **Precondition:** what may be assumed about the input, e.g., "the list contains only integers."
+- **Postcondition:** what must hold after execution, e.g., "output is sorted and preserves element counts."
+- **Invariant:** a rule maintained across states or operations, e.g., "inventory count is non-negative" under allowed system conditions.
 
-Thuộc tính phải xuất phát từ **đặc tả nghiệp vụ hoặc đặc tả thuật toán**. Một thuộc tính sai sẽ tạo cảnh báo giả; một thuộc tính quá yếu có thể bỏ lọt lỗi thực.
+Properties must come from **business or algorithmic specifications**. A wrong property triggers false alarms; an overly weak property lets real bugs slip through.
 
-### 3.1. Ví dụ: ba thuộc tính của thuật toán sắp xếp
+### 3.1. Example: three properties of a sorting algorithm
 
-Hàm sắp xếp đúng đối với danh sách số nguyên cần:
+A correct integer list sorting function must be:
 
-1. **Có thứ tự:** phần tử trước không lớn hơn phần tử sau.
-2. **Bảo toàn đa tập (multiset):** mỗi giá trị xuất hiện đúng số lần như trong đầu vào.
-3. **Không sửa đầu vào:** nếu đó là hợp đồng của hàm.
+1. **Ordered:** each element is no greater than the next.
+2. **Multiset-preserving:** each value appears the exact same number of times as in the input.
+3. **Non-mutating:** if part of the function's contract.
 
-Lưu ý: chỉ kiểm tra đầu ra có thứ tự **chưa đủ**. Hàm luôn trả về `[]` cũng cho kết quả có thứ tự, nhưng làm mất dữ liệu.
+Note: checking only that the output is ordered **is not enough**. A function that always returns `[]` also yields an ordered result, yet loses all data.
 
-Ví dụ với Python và thư viện **Hypothesis** (cần cài riêng, chẳng hạn `pip install hypothesis`):
+Example using Python and **Hypothesis** (installed separately, e.g., `pip install hypothesis`):
 
 ```python
 from collections import Counter
 from hypothesis import given, strategies as st
 
-# Có thể thay hàm này bằng thuật toán cần kiểm thử của dự án.
+# Replace this function with the project's algorithm under test.
 def sort_numbers(values):
     return sorted(values)
 
@@ -92,46 +92,46 @@ def test_sort_numbers_properties(values):
     before = values.copy()
     result = sort_numbers(values)
 
-    # 1. Không bị đảo thứ tự tăng dần.
+    # 1. Ascending order is never violated.
     assert all(a <= b for a, b in zip(result, result[1:]))
 
-    # 2. Không mất, thêm hoặc làm thay đổi số lần xuất hiện.
+    # 2. No elements lost, added, or changed in multiplicity.
     assert Counter(result) == Counter(before)
 
-    # 3. Hàm không thay đổi đầu vào.
+    # 3. Function does not mutate the input.
     assert values == before
 ```
 
-`Counter` đếm số lần xuất hiện của từng giá trị. Dùng `set` để so sánh sẽ bỏ sót lỗi xóa phần tử lặp. Bộ sinh `st.lists(st.integers(...))` tạo nhiều danh sách có độ dài và giá trị khác nhau, có thể bao gồm danh sách rỗng, phần tử trùng, số âm và giá trị biên.
+`Counter` counts occurrences of each value. Using `set` for comparison would miss duplicate-dropping bugs. The `st.lists(st.integers(...))` generator creates lists of varied lengths and values, potentially including empty lists, duplicates, negative numbers, and boundary values.
 
-### 3.2. Phản ví dụ nhỏ tiết lộ lỗi thật
+### 3.2. Small counterexamples expose real bugs
 
-Xem một phiên bản cố ý sai:
+Consider an intentionally buggy version:
 
 ```python
 def sort_numbers(values):
-    return sorted(set(values))  # Sai: loại bỏ phần tử lặp.
+    return sorted(set(values))  # Bug: removes duplicate elements.
 ```
 
-Kiểm thử `[3, 1, 2]` vẫn qua, nhưng `[2, 2]` phải cho `[2, 2]` chứ không phải `[2]`. Thuộc tính bảo toàn đa tập phát hiện lỗi. Công cụ PBT như Hypothesis thường cố **thu nhỏ trường hợp gây lỗi** về một ví dụ đơn giản hơn, chẳng hạn danh sách chứa hai phần tử giống nhau.
+Testing `[3, 1, 2]` still passes, whereas `[2, 2]` should yield `[2, 2]`, not `[2]`. The multiset-preservation property catches the bug. PBT tools like Hypothesis then try to **shrink the failing case** to a simpler example, such as a two-element list of identical numbers.
 
-**Shrinking không có nghĩa mọi lần chạy sẽ đưa ra đúng cùng một phản ví dụ**. Trường hợp cuối phụ thuộc chiến lược sinh, phiên bản thư viện, cách kiểm thử và điều kiện ràng buộc. Điều cốt yếu là đầu vào nhỏ giúp con người hiểu nguyên nhân nhanh hơn.
+**Shrinking does not guarantee every run produces the exact same counterexample.** The final example depends on generation strategies, library versions, checks, and constraints. What matters is that a small input helps humans pinpoint the cause faster.
 
-### 3.3. Những dạng thuộc tính thường gặp
+### 3.3. Common categories of properties
 
-| Dạng | Ví dụ | Lưu ý |
+| Category | Example | Note |
 | --- | --- | --- |
-| **Giới hạn miền giá trị** | Tỷ lệ hoàn thành nằm trong `[0, 1]` | Chỉ áp dụng khi nghiệp vụ định nghĩa tỷ lệ trong khoảng đó. |
-| **Bảo toàn** | Sắp xếp không thêm, bớt phần tử | Với dữ liệu trùng, dùng đa tập thay vì tập hợp. |
-| **Idempotency** | `normalize(normalize(x)) == normalize(x)` | Chỉ đúng nếu chuẩn hóa thực sự có tính idempotent. |
-| **Round trip** | `decode(encode(x)) == x` | Xác định rõ kiểu dữ liệu và điều kiện bảo toàn. |
-| **Tính đơn điệu** | Thêm một đáp án đúng không làm giảm tổng điểm | Chỉ đúng nếu không có phạt, giới hạn hoặc quy tắc mới làm giảm điểm. |
-| **Bất biến cấu trúc** | Mọi nút của cây nhị phân tìm kiếm thỏa quan hệ khóa | Xác định chính sách cho khóa trùng và bộ so sánh. |
-| **Mô hình tham chiếu** | Kết quả thuật toán tối ưu bằng thuật toán đơn giản với dữ liệu nhỏ | Hai bản cài đặt có thể cùng sai nếu dùng cùng giả định sai. |
+| **Range bounds** | Completion ratio lies in `[0, 1]` | Applies only when business rules define the ratio in that interval. |
+| **Conservation** | Sorting neither adds nor removes elements | With duplicates, use a multiset instead of a set. |
+| **Idempotency** | `normalize(normalize(x)) == normalize(x)` | Valid only if normalization is genuinely idempotent. |
+| **Round trip** | `decode(encode(x)) == x` | Clarify data types and preservation rules. |
+| **Monotonicity** | Adding a correct answer never lowers total score | Valid only without penalties, caps, or score-reducing rules. |
+| **Structural invariants** | Every BST node satisfies key-ordering invariants | Define policies for duplicate keys and comparators. |
+| **Reference model** | Optimized algorithm matches simple algorithm on small inputs | Both implementations may fail identically if sharing a wrong assumption. |
 
-#### Ví dụ: mã hóa và giải mã
+#### Example: encoding and decoding
 
-Một thuộc tính tự nhiên cho bộ mã hóa là:
+A natural property for an encoder is:
 
 ```python
 from hypothesis import given, strategies as st
@@ -142,13 +142,13 @@ def test_utf8_round_trip(text):
     assert data.decode("utf-8") == text
 ```
 
-Ví dụ này kiểm tra hợp đồng round trip của Unicode qua UTF-8 đối với chuỗi Python có thể mã hóa hợp lệ. Tuy nhiên, Python `st.text()` có khả năng sinh các ký tự surrogate nếu không giới hạn bảng chữ; surrogate đơn lẻ không được UTF-8 chuẩn mã hóa theo chế độ nghiêm ngặt. **Bộ sinh phải khớp tiền điều kiện**. Cách đúng hơn cho bài kiểm thử này là giới hạn các ký tự hợp lệ:
+This tests the UTF-8 round-trip contract for Python strings that can be validly encoded. However, Python's `st.text()` can generate surrogate characters unless the alphabet is constrained; lone surrogates cannot be strictly UTF-8 encoded. **Generators must match preconditions.** A more accurate version for this test restricts to valid scalar characters:
 
 ```python
 from hypothesis import given, strategies as st
 
 valid_scalar = st.characters(
-    blacklist_categories=("Cs",)  # Loại mã surrogate.
+    blacklist_categories=("Cs",)  # Exclude surrogate code points.
 )
 
 @given(st.text(alphabet=valid_scalar))
@@ -156,44 +156,44 @@ def test_utf8_round_trip(text):
     assert text.encode("utf-8").decode("utf-8") == text
 ```
 
-Điều này cho thấy **thiết kế miền dữ liệu** quan trọng không kém viết câu `assert`. Trong một API chấp nhận dữ liệu không hợp lệ, những trường hợp có surrogate cần được kiểm thử riêng với kỳ vọng báo lỗi rõ ràng, thay vì âm thầm loại hết khỏi mọi kiểm thử.
+This shows that **input-domain design** matters just as much as writing `assert` statements. In an API that accepts untrusted input, surrogate cases should be tested separately with explicit error expectations rather than silently filtered out of all tests.
 
-### 3.4. Sinh dữ liệu hiệu quả
+### 3.4. Effective data generation
 
-Một bộ sinh tốt bao phủ cả điều kiện thông thường lẫn những phần chương trình dễ lỗi:
+A good generator covers both ordinary conditions and error-prone parts of the program:
 
-- **Biên:** rỗng, một phần tử, cực tiểu/cực đại, độ dài gần giới hạn, số 0, số âm.
-- **Lặp lại:** khóa trùng, giá trị trùng, sự kiện gửi lại.
-- **Cấu trúc hợp lệ:** cây, đồ thị, JSON, thông điệp API tuân schema.
-- **Không hợp lệ:** thiếu trường bắt buộc, sai kiểu, chuỗi cắt cụt, mã hóa lỗi, số vượt giới hạn.
-- **Tương quan giữa các trường:** tổng tiền bằng số lượng nhân đơn giá, `start <= end`, khóa ngoại trỏ đến bản ghi có thật.
+- **Boundaries:** empty, single element, min/max, near length limits, zero, negative numbers.
+- **Repetitions:** duplicate keys, duplicate values, replayed events.
+- **Valid structures:** trees, graphs, JSON, schema-compliant API messages.
+- **Invalid inputs:** missing required fields, wrong types, truncated strings, bad encodings, out-of-range numbers.
+- **Correlated fields:** total equals quantity times unit price, `start <= end`, foreign keys pointing to real records.
 
-Nếu dùng `assume(...)` để loại quá nhiều dữ liệu, phần lớn mẫu sinh ra sẽ bị bỏ đi, làm bài kiểm thử chậm và mất khả năng khám phá. Hãy tạo dữ liệu đúng ràng buộc ngay từ chiến lược sinh khi có thể.
+If `assume(...)` discards too many samples, most generated cases are wasted, slowing down tests and reducing exploration. Build constraints directly into the generation strategy whenever possible.
 
-### 3.5. Chống các thuộc tính quá yếu hoặc tự xác nhận chính mình
+### 3.5. Guarding against weak or self-referential properties
 
-Ví dụ `assert sort_numbers(xs) == sort_numbers(xs)` luôn đúng với hàm thuần xác định và không chứng minh điều gì về sắp xếp. Tương tự, so sánh hai phương án dùng chung đoạn mã sai có thể bỏ lọt lỗi. Hãy kết hợp nhiều thuộc tính **độc lập**: tính thứ tự, bảo toàn đa tập và không sửa đầu vào.
+For instance, `assert sort_numbers(xs) == sort_numbers(xs)` always passes for pure deterministic functions and proves nothing about sorting. Similarly, comparing two approaches that share the same buggy helper misses defects. Combine multiple **independent** properties: ordering, multiset preservation, and input non-mutation.
 
-PBT chứng minh được rằng **các mẫu được thử** thỏa thuộc tính, không tự động chứng minh “mọi đầu vào trong toán học” đều đúng. Trừ khi có thêm chứng minh hình thức hoặc kiểm tra vét cạn trên miền hữu hạn, kết quả qua kiểm thử vẫn là bằng chứng thực nghiệm.
+PBT proves that **the sampled inputs** satisfy the properties, not automatically that "every mathematical input" is right. Unless paired with formal proofs or exhaustive finite-domain checks, passing tests remain empirical evidence.
 
-## 4. Kiểm thử quan hệ biến đổi: khi không biết sẵn câu trả lời chính xác
+## 4. Metamorphic testing: when exact answers are not known beforehand
 
-**Kiểm thử quan hệ biến đổi (metamorphic testing)** dùng một hoặc nhiều **phép biến đổi đầu vào** và kiểm tra một **quan hệ kỳ vọng giữa các đầu ra**. Ta không nhất thiết phải biết `f(x)` bằng bao nhiêu; chỉ cần biết việc thay đổi `x` theo cách xác định phải ảnh hưởng kết quả ra sao.
+**Metamorphic testing** applies one or more **input transformations** and verifies an **expected relationship between outputs**. We need not know the exact value of `f(x)`; we only need to know how changing `x` deterministically must affect the output.
 
-Viết dưới dạng tổng quát:
+Expressed generally:
 
 ```text
-Có phép biến đổi T và quan hệ kỳ vọng R.
-Từ x hợp lệ, tạo x' = T(x).
-Hệ thống cho y = f(x), y' = f(x').
-Kiểm tra R(x, x', y, y') là đúng.
+Given transformation T and expected relation R.
+From valid x, construct x' = T(x).
+The system yields y = f(x), y' = f(x').
+Verify R(x, x', y, y') holds.
 ```
 
-**Quan hệ biến đổi phải có cơ sở từ đặc tả**, không được đoán theo trực giác. Nếu chương trình có hiệu ứng phụ, dữ liệu thay đổi theo thời gian hoặc đầu ra không xác định, phải mô tả trạng thái và điều kiện thử cụ thể.
+**Metamorphic relations must come from specifications**, not intuition alone. If a program has side effects, time-varying state, or nondeterministic outputs, specify exact state and test conditions.
 
-### 4.1. Ví dụ 1: Đổi thứ tự dữ liệu không đổi kết quả đếm
+### 4.1. Example 1: Reordering input does not change occurrence counts
 
-Giả sử `count_occurrences(items, target)` trả về số lần `target` xuất hiện trong danh sách. Số lần xuất hiện không được phụ thuộc thứ tự của danh sách.
+Suppose `count_occurrences(items, target)` returns how many times `target` appears in a list. The count must not depend on list ordering.
 
 ```python
 from hypothesis import given, strategies as st
@@ -209,7 +209,7 @@ def test_count_ignores_input_order(items, target):
     assert reversed_order == original
 ```
 
-Ta không cần tự tính trước con số chính xác; chỉ cần quan hệ **đảo thứ tự đầu vào → kết quả đếm không đổi**. Để tăng sức mạnh, có thể kết hợp một quan hệ khác: thêm một phần tử đúng bằng `target` phải tăng kết quả đếm đúng một đơn vị.
+We do not have to precompute the exact number; we only check **reversing input order → count stays unchanged**. To strengthen it, combine another relation: appending an element equal to `target` must increment the count by exactly one.
 
 ```python
 @given(st.lists(st.integers(), max_size=100), st.integers())
@@ -220,70 +220,70 @@ def test_adding_match_adds_one(items, target):
     assert after == before + 1
 ```
 
-Cả hai quan hệ giúp phát hiện lỗi khác nhau, nhưng không bảo đảm bắt được mọi dạng sai.
+Both relations catch different bugs, though neither guarantees catching every possible defect.
 
-### 4.2. Ví dụ 2: Biến đổi trọng số đồ thị trong bài toán đường đi ngắn nhất
+### 4.2. Example 2: Scaling graph weights in shortest-path problems
 
-Giả sử đồ thị có trọng số cạnh **không âm**, thuật toán trả về tổng trọng số đường đi ngắn nhất từ `s` đến `t`. Nếu nhân **tất cả trọng số** với cùng hệ số dương `k > 0`, thì độ dài đường đi ngắn nhất cũng nhân `k`:
+Suppose a graph has **non-negative** edge weights and the algorithm returns the total weight of the shortest path from `s` to `t`. Multiplying **all weights** by the same positive factor `k > 0` scales the shortest-path distance by `k`:
 
 ```text
 distance(scale_all_edges(G, k), s, t)
     == k * distance(G, s, t)
 ```
 
-Điều này đúng vì mọi đường đi đều có tổng trọng số được nhân với `k`, nên thứ tự so sánh các đường đi được giữ nguyên. Chọn trọng số nguyên, hệ số nguyên dương giúp tránh vấn đề so sánh số thực. Nếu dùng số thực, cần cân nhắc sai số làm tròn; nếu không có đường đi, quan hệ phải xử lý giá trị “không tới được” riêng.
+This holds because every path's total weight is multiplied by `k`, preserving path-length comparisons. Using integer weights and positive integer factors avoids floating-point comparison issues. With floats, account for rounding error; if no path exists, handle the "unreachable" representation separately.
 
-Ta không cần biết trước đường đi ngắn nhất cụ thể của một đồ thị lớn để kiểm tra quan hệ này. Tuy nhiên, **không yêu cầu chuỗi các đỉnh của đường đi trả về giống hệt**, vì có thể tồn tại nhiều đường đi đồng hạng và thuật toán chọn cách rẽ khác nhau.
+We do not need to know the exact shortest path of a large graph beforehand to check this relation. However, **do not require the returned vertex sequence to be identical**, since multiple tied shortest paths may exist and the algorithm may break ties differently.
 
-### 4.3. Ví dụ 3: Xử lý ảnh, văn bản và nghiệp vụ
+### 4.3. Example 3: Image processing, text, and business logic
 
-Một số quan hệ biến đổi khác, **chỉ dùng khi hợp đồng đảm bảo**:
+Other metamorphic relations, **used only when guaranteed by contract**:
 
-| Hệ thống | Biến đổi đầu vào | Quan hệ đầu ra có thể kiểm tra | Điều kiện |
+| System | Input transformation | Checkable output relation | Condition |
 | --- | --- | --- | --- |
-| Sắp xếp | Đảo ngược thứ tự đầu vào | Danh sách kết quả không đổi | Cùng bộ so sánh, thuật toán trả về danh sách giá trị |
-| Hàm chuẩn hóa | Chuẩn hóa dữ liệu đã được chuẩn hóa | Kết quả không đổi | Đặc tả quy định chuẩn hóa idempotent |
-| Chuyển đổi đơn vị | Đổi mét → centimet → mét | Kết quả gần bằng giá trị đầu | Sai số cho phép nếu dùng số thực |
-| Thống kê tổng | Hoán vị tập dữ liệu | Tổng không đổi về mặt toán học | Với số thực, thứ tự cộng có thể gây sai số |
-| Đếm bản ghi phù hợp | Thêm bản ghi không phù hợp bộ lọc | Số bản ghi phù hợp giữ nguyên | Không có giới hạn trang hoặc cập nhật đồng thời |
-| Tìm kiếm văn bản | Đổi hoa/thường của từ khóa | Tập kết quả không đổi | Chỉ khi tìm kiếm được đặc tả là không phân biệt hoa/thường |
+| Sorting | Reverse input order | Output list unchanged | Same comparator; returns value list |
+| Normalization | Re-normalize already normalized data | Output unchanged | Spec defines normalization as idempotent |
+| Unit conversion | Meters → centimeters → meters | Result close to initial value | Tolerance allowed for floats |
+| Sum statistics | Permute dataset | Mathematical sum unchanged | For floats, summation order can introduce error |
+| Filtered count | Add records failing the filter | Matching record count unchanged | No pagination caps or concurrent writes |
+| Text search | Change query letter case | Result set unchanged | Only when search is specified as case-insensitive |
 
-Một phép biến đổi **không nhất thiết giữ nguyên đầu ra**: nhiều quan hệ mô tả đầu ra phải tăng, giảm hoặc đổi theo công thức. Việc ghi rõ miền áp dụng giúp tránh cảnh báo giả, ví dụ “thêm một sản phẩm không làm giảm tổng tiền” không còn đúng nếu hệ thống có chiết khấu theo giỏ hàng.
+A transformation **does not have to keep outputs equal**: many relations state that output must increase, decrease, or transform by a formula. Recording applicability bounds prevents false alarms—for example, "adding an item never decreases the total" breaks if cart-level discounts apply.
 
-### 4.4. Cách thiết kế kiểm thử biến đổi
+### 4.4. How to design metamorphic tests
 
-1. Chọn một **hành vi có quy luật** từ yêu cầu hoặc toán học.
-2. Xác định miền hợp lệ của đầu vào và các giả định về trạng thái.
-3. Chọn phép biến đổi `T` không làm dữ liệu rời miền hợp lệ.
-4. Viết quan hệ kiểm tra `R` giữa kết quả trước và sau biến đổi.
-5. Thử các biến thể đầu vào; ghi lại cả mẫu gốc và mẫu sau biến đổi khi lỗi xuất hiện.
-6. Kết hợp với kiểm thử kết quả chính xác ở các ví dụ nhỏ để phát hiện lỗi mà quan hệ có thể bỏ sót.
+1. Pick a **systematic behavior** from requirements or mathematics.
+2. Define the valid input domain and state assumptions.
+3. Choose a transformation `T` that keeps inputs inside the valid domain.
+4. Write the checkable relation `R` between pre- and post-transformation outputs.
+5. Try input variations; save both original and transformed samples when a bug appears.
+6. Combine with exact-output tests on small examples to catch bugs relations alone might miss.
 
-Một chương trình sai có thể vẫn thỏa một quan hệ: hàm luôn trả `0` thỏa tính bất biến theo hoán vị dữ liệu, nhưng không đếm đúng. Vì vậy nên sử dụng **nhiều quan hệ khác nhau và các trường hợp có đáp án đã biết**.
+A broken program can still satisfy a single relation: a function that always returns `0` satisfies permutation invariance yet counts wrongly. Therefore, use **multiple distinct relations alongside cases with known answers**.
 
-## 5. Kiểm thử ngẫu nhiên và fuzzing
+## 5. Randomized testing and fuzzing
 
-**Kiểm thử ngẫu nhiên (randomized testing)** sử dụng ngẫu nhiên để chọn đầu vào, chuỗi thao tác hoặc điều kiện thực thi. **Fuzzing** thường tập trung gửi một lượng lớn đầu vào được sinh hoặc biến đổi để tìm lỗi, nhất là crash, lỗi parser, hành vi không mong muốn và vấn đề an toàn. Fuzzing có thể kết hợp nhiều chiến lược, chứ không đơn thuần là chuỗi byte ngẫu nhiên.
+**Randomized testing** uses randomness to choose inputs, operation sequences, or execution conditions. **Fuzzing** usually focuses on sending large volumes of generated or mutated inputs to uncover bugs—especially crashes, parser flaws, unexpected behaviors, and security issues. Fuzzing can combine multiple strategies rather than relying only on random byte streams.
 
-### 5.1. Ba chiến lược sinh đầu vào
+### 5.1. Three input-generation strategies
 
-| Chiến lược | Cách hoạt động | Điểm mạnh và giới hạn |
+| Strategy | How it works | Strengths and limitations |
 | --- | --- | --- |
-| **Sinh ngẫu nhiên theo cấu trúc (generation-based)** | Tạo dữ liệu theo grammar, schema hoặc quy tắc sinh | Dễ đi sâu vào xử lý dữ liệu hợp lệ; cần mô hình miền dữ liệu tốt |
-| **Đột biến dữ liệu mẫu (mutation-based)** | Lấy đầu vào hợp lệ đã biết rồi xóa, lặp, thay byte/trường, cắt ngắn | Gần dữ liệu thật; phụ thuộc chất lượng mẫu gốc |
-| **Theo độ bao phủ (coverage-guided)** | Ưu tiên đầu vào kích hoạt nhánh/đường chạy chưa gặp | Có thể khám phá mã khó chạm; cần công cụ và tín hiệu coverage thích hợp |
+| **Generation-based** | Builds inputs from a grammar, schema, or generation rules | Reaches deep valid processing easily; requires a good domain model |
+| **Mutation-based** | Takes known valid inputs and deletes, repeats, swaps bytes/fields, or truncates | Close to real data; depends on seed corpus quality |
+| **Coverage-guided** | Prioritizes inputs triggering unseen branches/paths | Discovers hard-to-reach code; requires coverage instrumentation |
 
-Ví dụ, nếu fuzzing API JSON chỉ bằng chuỗi ký tự hoàn toàn ngẫu nhiên, phần lớn đầu vào bị từ chối ngay tại bước phân tích cú pháp. Điều này hữu ích để tìm lỗi parser, nhưng **ít kiểm tra được quy tắc nghiệp vụ sâu bên trong**. Do đó nên sinh cả JSON hợp lệ có trường hợp biên, thông điệp gần hợp lệ bị biến đổi, và thông điệp hoàn toàn không hợp lệ.
+For example, fuzzing a JSON API solely with completely random strings rejects most inputs at syntax parsing. That helps find parser bugs, yet **rarely exercises deeper business rules**. Combine valid edge-case JSON generation, mutated near-valid messages, and completely invalid inputs.
 
-### 5.2. Ví dụ: fuzz parser của thông điệp tiến độ học tập
+### 5.2. Example: fuzzing a learning-progress message parser
 
-Giả sử API nhận chuỗi JSON, yêu cầu đối tượng có `lesson_id` là số nguyên dương và `completed` là boolean. Chương trình phải:
+Suppose an API accepts a JSON string expecting an object with positive integer `lesson_id` and boolean `completed`. The program must:
 
-- Trả về cặp dữ liệu hợp lệ khi đầu vào đúng hợp đồng.
-- Từ chối đầu vào sai bằng ngoại lệ `InvalidPayload` được định nghĩa rõ.
-- Không để lỗi lập trình không mong đợi (như `TypeError`, `KeyError` hay `AttributeError`) thoát ra vì một thông điệp bất thường.
+- Return the valid pair when input matches the contract.
+- Reject invalid input with an explicitly defined `InvalidPayload` exception.
+- Never let unexpected programming errors (like `TypeError`, `KeyError`, or `AttributeError`) escape on malformed messages.
 
-Một bộ xử lý đơn giản để minh họa:
+A simple illustrative handler:
 
 ```python
 import json
@@ -303,7 +303,7 @@ def parse_progress(raw):
     lesson_id = value.get("lesson_id")
     completed = value.get("completed")
 
-    # type(x) is int để loại trường hợp True/False, vì bool kế thừa int.
+    # type(x) is int rejects True/False since bool subclasses int.
     if type(lesson_id) is not int or lesson_id <= 0:
         raise InvalidPayload("Invalid lesson_id")
     if type(completed) is not bool:
@@ -312,7 +312,7 @@ def parse_progress(raw):
     return lesson_id, completed
 ```
 
-Một vòng fuzz ngẫu nhiên có thể dùng bộ sinh số giả ngẫu nhiên với **seed cố định** để tái hiện:
+A random fuzz loop can use a pseudo-random generator with a **fixed seed** for reproducibility:
 
 ```python
 import random
@@ -327,189 +327,189 @@ for _ in range(5_000):
     try:
         lesson_id, completed = parse_progress(raw)
     except InvalidPayload:
-        continue  # Đây là từ chối đầu vào theo hợp đồng.
+        continue  # Expected input rejection per contract.
 
     assert type(lesson_id) is int and lesson_id > 0
     assert type(completed) is bool
 ```
 
-Bài kiểm thử này bảo vệ một phần thuộc tính “đầu vào rác không tạo dữ liệu trả về sai và không gây lỗi bất ngờ”. **Không bắt mọi ngoại lệ rồi bỏ qua**: nếu `IndexError` hoặc lỗi không mong đợi xảy ra, bài kiểm thử cần thất bại để nhóm điều tra.
+This test partially protects the property "junk inputs neither return bad data nor trigger unexpected errors." **Do not catch and ignore every exception**: if `IndexError` or an unexpected error occurs, the test must fail for investigation.
 
-Vì dữ liệu ở ví dụ đa phần là JSON không hợp lệ, nên bổ sung một bộ sinh chuyên tạo **đối tượng JSON hợp lệ** rồi thay đổi `lesson_id`, `completed`, thiếu trường, kiểu `null`, giá trị số cực lớn hoặc cấu trúc lồng nhau. Điều này giúp kiểm tra được nhiều nhánh xác thực hơn.
+Because most strings in this loop are invalid JSON, add a generator producing **valid JSON objects** and mutating `lesson_id`, `completed`, missing fields, `null` types, huge integers, or nested structures. That reaches deeper validation branches.
 
-### 5.3. Ngẫu nhiên có kiểm soát khác với kiểm thử thiếu kiểm soát
+### 5.3. Controlled randomness vs. uncontrolled testing
 
-Số giả ngẫu nhiên tạo chuỗi đầu vào từ seed. Cố định seed và phiên bản công cụ có thể giúp tái hiện, nhưng trình tự còn phụ thuộc mã sinh, chiến lược và môi trường. Khi phát hiện lỗi nên lưu **đầu vào gây lỗi cụ thể**, seed, phiên bản ứng dụng, tham số sinh và điều kiện chạy; đừng chỉ ghi “lỗi ngẫu nhiên”.
+Pseudo-random numbers generate inputs from a seed. Pinning seeds and tool versions aids reproducibility, though sequences also depend on generator code, strategies, and environments. When a bug surfaces, save the **specific failing input**, seed, app version, generation parameters, and run conditions; never report merely "random error."
 
-Một bộ kiểm thử tốt thường có:
+A well-run suite typically includes:
 
-- **Tập dữ liệu hồi quy cố định:** mọi lỗi từng được tìm ra được giữ thành một trường hợp lặp lại.
-- **Ngân sách thực thi:** số lần sinh, giới hạn kích thước, thời gian chạy cho CI và fuzzing dài hơn ngoài CI.
-- **Phân loại lỗi:** crash, timeout, vi phạm bất biến, lỗi logic, từ chối hợp lệ và chấp nhận không hợp lệ.
-- **Giới hạn tài nguyên:** chặn trường hợp dữ liệu sinh quá lớn làm kiểm thử vô tình tiêu hết RAM, CPU hoặc lưu trữ.
-- **Báo cáo tái hiện:** in hoặc lưu đầu vào tối giản, seed và ngữ cảnh cần thiết; không ghi dữ liệu bí mật.
+- **Fixed regression corpus:** every discovered failure becomes a repeatable case.
+- **Execution budgets:** sample counts, size caps, fast runs in CI, and longer fuzzing outside CI.
+- **Failure classification:** crashes, timeouts, invariant violations, logic errors, rejecting valid inputs, and accepting invalid ones.
+- **Resource limits:** prevent oversized generated inputs from exhausting RAM, CPU, or disk.
+- **Reproducible reporting:** print or store minimal inputs, seeds, and needed context without logging secrets.
 
-### 5.4. Fuzzing không đồng nghĩa đã kiểm thử an toàn toàn diện
+### 5.4. Fuzzing does not equal comprehensive security testing
 
-Fuzzer có thể phát hiện crash và một số lỗi bộ nhớ, nhưng chương trình **không crash** vẫn có thể trả sai, rò rỉ dữ liệu, vi phạm phân quyền hoặc cho phép thao tác bất hợp pháp. Với các hệ thống liên quan quyền truy cập, phải có thuộc tính và kiểm thử kiểm soát riêng, ví dụ “người học A không thể cập nhật tiến độ của B nếu không được cấp quyền”.
+Fuzzers catch crashes and certain memory bugs, yet a program that **does not crash** can still return wrong answers, leak data, violate authorization, or permit illegal actions. Access-control systems need dedicated properties and checks—such as "learner A cannot update B's progress without permission."
 
-Fuzzing cũng không tự động tạo các tình huống đua tranh hoặc lỗi mạng. Cần thiết kế chuỗi thao tác, giả lập lỗi, điều khiển lịch trình hoặc kiểm thử tích hợp phù hợp.
+Fuzzing also does not automatically expose race conditions or network failures. Design operation sequences, fault injection, controlled schedules, or integration tests accordingly.
 
-## 6. So sánh: thuộc tính, quan hệ biến đổi và fuzzing có liên quan thế nào?
+## 6. Comparison: how properties, metamorphic relations, and fuzzing connect
 
-Ba kỹ thuật thường được kết hợp trong một bài kiểm thử:
+The three techniques often combine within a single test workflow:
 
 ```mermaid
 flowchart TD
-    A[Đặc tả và các bất biến] --> B[Chọn miền đầu vào]
-    B --> C[Sinh dữ liệu có cấu trúc hoặc ngẫu nhiên]
-    C --> D[Chạy hệ thống được kiểm thử]
-    D --> E{Kiểm tra điều gì?}
-    E --> F[Thuộc tính của kết quả]
-    E --> G[Quan hệ giữa các lần chạy]
-    E --> H[Crash, timeout, lỗi bất thường]
-    F --> I{Phát hiện vi phạm?}
+    A[Specifications and invariants] --> B[Select input domain]
+    B --> C[Generate structured or random data]
+    C --> D[Run system under test]
+    D --> E{What to check?}
+    E --> F[Output properties]
+    E --> G[Cross-run relations]
+    E --> H[Crashes, timeouts, unexpected errors]
+    F --> I{Violation detected?}
     G --> I
     H --> I
-    I -- Có --> J[Thu nhỏ và tái hiện đầu vào]
-    J --> K[Sửa lỗi và lưu kiểm thử hồi quy]
-    I -- Chưa --> L[Mở rộng bộ sinh hoặc điều kiện thử]
+    I -- Yes --> J[Shrink and reproduce input]
+    J --> K[Fix bug and save regression test]
+    I -- No --> L[Expand generators or test conditions]
 ```
 
-Ví dụ một hệ thống nhận danh sách các bài học, tính số bài đã hoàn thành:
+Consider a system taking a list of lessons and counting completed ones:
 
-- **Thuộc tính:** số bài đã hoàn thành không âm và không vượt tổng số bài *nếu mỗi bài có một trạng thái hoàn thành duy nhất*.
-- **Quan hệ biến đổi:** đổi thứ tự danh sách bài không làm đổi số bài hoàn thành; thêm một bài chưa hoàn thành không làm tăng số bài hoàn thành.
-- **Fuzzing:** sinh danh sách dài, giá trị trùng, trạng thái lạ, trường thiếu, dữ liệu JSON hỏng hoặc chuỗi thao tác cập nhật bất thường để tìm crash và vi phạm thuộc tính.
-- **Theo ví dụ:** với ba bài và hai bài hoàn thành, kết quả phải bằng 2.
+- **Property:** completed count is non-negative and never exceeds total lessons *if each lesson has a single completion state*.
+- **Metamorphic relation:** reordering the lesson list leaves completed count unchanged; adding an incomplete lesson does not increase completed count.
+- **Fuzzing:** generate long lists, duplicate IDs, strange statuses, missing fields, malformed JSON, or unusual update sequences to uncover crashes and property violations.
+- **Example-based:** with three lessons and two completed, the result must equal 2.
 
-Không nên xem một kỹ thuật là “cấp cao hơn” thay thế các kỹ thuật còn lại. Kết quả kiểm thử tốt phụ thuộc **đặc tả đúng, dữ liệu đại diện và khả năng quan sát lỗi**.
+Avoid treating one technique as "superior" and discarding the others. Strong testing relies on **accurate specs, representative data, and observable failure signals**.
 
-## 7. Mở rộng sang các bài toán khoa học máy tính
+## 7. Extending to computer science problems
 
-### 7.1. Cấu trúc dữ liệu: hàng đợi và ngăn xếp
+### 7.1. Data structures: queues and stacks
 
-Với ngăn xếp `push`/`pop`, có thể kiểm tra một chuỗi thao tác được sinh ra, so sánh với mô hình đơn giản là danh sách. Sau khi `push(x)` rồi `pop()` ngay, kết quả phải là `x` khi không có thao tác khác xen vào. Nhưng thuộc tính “push rồi pop trả lại toàn bộ trạng thái cũ” cần xét các hiệu ứng phụ như bộ đếm thao tác, log hoặc phiên bản dữ liệu; chỉ áp dụng cho **trạng thái logic** được mô tả trong hợp đồng.
+For a `push`/`pop` stack, test generated operation sequences against a simple list model. Immediately executing `push(x)` then `pop()` must yield `x` with no intervening operations. However, checking "push then pop restores the entire old state" must account for side effects such as operation counters, logs, or version numbers; apply it only to the **logical state** described in the contract.
 
-Với hàng đợi FIFO, sinh chuỗi thêm và lấy phần tử nhưng phải quản lý trường hợp hàng đợi rỗng. Kiểm thử **stateful/model-based** thường phù hợp hơn việc sinh một danh sách đầu vào đơn giản.
+For a FIFO queue, generate enqueue/dequeue sequences while handling empty-queue behavior. **Stateful/model-based** testing usually works better than generating a single flat input list.
 
-### 7.2. Thuật toán: tổng tiền tố (prefix sum)
+### 7.2. Algorithms: prefix sums
 
-Cho dãy `a` gồm các số nguyên, định nghĩa `prefix[0] = 0` và `prefix[i+1] = prefix[i] + a[i]`. Các thuộc tính là:
+Given an integer array `a`, define `prefix[0] = 0` and `prefix[i+1] = prefix[i] + a[i]`. Properties are:
 
-- Độ dài mảng kết quả bằng độ dài đầu vào cộng một.
-- Phần tử đầu tiên bằng 0.
-- Với mọi `i` hợp lệ, `prefix[i+1] - prefix[i] == a[i]`.
-- Phần tử cuối bằng tổng tất cả phần tử đầu vào.
+- Output length equals input length plus one.
+- First element equals 0.
+- For all valid `i`, `prefix[i+1] - prefix[i] == a[i]`.
+- Last element equals the sum of all input elements.
 
-**Không được tự thêm thuộc tính “mảng prefix tăng dần”** khi đầu vào có số âm: thuộc tính đó chỉ đúng nếu mọi `a[i] >= 0`. Điều kiện toán học là một phần của đặc tả kiểm thử.
+**Never add "prefix array is non-decreasing"** when inputs can contain negative numbers: that property only holds if every `a[i] >= 0`. Mathematical conditions are part of the test specification.
 
-### 7.3. Cơ sở dữ liệu: bất biến, ràng buộc và giao dịch
+### 7.3. Databases: invariants, constraints, and transactions
 
-Hệ thống lưu tiến độ có thể yêu cầu mỗi cặp `(learner_id, lesson_id)` chỉ xuất hiện một lần. Thử sinh nhiều thao tác lưu lặp và xác nhận **ràng buộc duy nhất** được giữ sau mỗi giao dịch. Nếu hệ thống hỗ trợ retry, kiểm tra tác động idempotent theo ngữ nghĩa nghiệp vụ.
+A progress tracker may require each `(learner_id, lesson_id)` pair to appear at most once. Generate repeated save operations and verify the **uniqueness constraint** holds after each transaction. If retries are supported, verify business-semantic idempotency.
 
-PBT thuần túy chỉ chạy trong bộ nhớ **không đủ** để chứng minh hành vi giao dịch khi nhiều tiến trình tranh chấp. Cần thêm kiểm thử tích hợp trên cơ sở dữ liệu thật hoặc môi trường đại diện, với cạnh tranh, rollback và lỗi kết nối.
+Pure in-memory PBT **is insufficient** to prove transaction behavior under concurrent processes. Add integration tests against a real database or representative environment with contention, rollbacks, and connection failures.
 
-### 7.4. Mạng và hệ phân tán: thứ tự, trùng lặp và thời điểm
+### 7.4. Networking and distributed systems: ordering, duplicates, and timing
 
-Một dịch vụ nhận sự kiện qua mạng có thể gặp gửi lặp, trễ, đảo thứ tự hoặc mất kết nối. Bộ sinh trạng thái có thể tạo chuỗi sự kiện `create → update → retry → delete` rồi kiểm tra bất biến, chẳng hạn “không xác nhận một tiến độ thuộc tài khoản khác” và “gửi lại cùng khóa idempotency không tạo hai thao tác nghiệp vụ”.
+A networked event service may encounter duplicate deliveries, delays, reordering, or disconnects. Stateful generators can build sequences `create → update → retry → delete` and check invariants such as "never confirm progress belonging to another account" and "resending with the same idempotency key does not create two business operations."
 
-Một số kết quả phụ thuộc thứ tự hoặc thời gian theo chủ đích. Vì thế **không giả định hoán vị mọi sự kiện đều giữ nguyên trạng thái**. Chỉ sử dụng quan hệ đổi thứ tự khi các thao tác thực sự giao hoán hoặc đặc tả cho phép.
+Some outcomes intentionally depend on order or timing. Therefore, **never assume permuting every event preserves state**. Only use reordering relations when operations truly commute or the specification permits it.
 
-### 7.5. Số thực và biểu diễn thông tin
+### 7.5. Floating-point numbers and information representation
 
-Với số thực dấu phẩy động, tính kết hợp có thể không giữ chính xác:
-`(a + b) + c` có thể khác `a + (b + c)` do làm tròn. Khi kiểm thử công thức, nên xác định sai số tuyệt đối/tương đối, phạm vi số, cách xử lý `NaN`, vô cực và giá trị âm 0. Không áp dụng `math.isclose` tùy tiện cho tiền tệ nếu yêu cầu nghiệp vụ sử dụng số thập phân cố định và quy tắc làm tròn cụ thể.
+For binary floating-point numbers, associativity may not hold exactly:
+`(a + b) + c` can differ from `a + (b + c)` due to rounding. When testing formulas, specify absolute/relative tolerances, numeric bounds, `NaN`, infinity, and `-0.0` handling. Never apply `math.isclose` loosely to money when business rules require fixed decimals and explicit rounding modes.
 
-## 8. Quy trình thực hành từ đặc tả đến lỗi hồi quy
+## 8. Practical workflow from specification to regression test
 
-Một nhóm phát triển có thể tổ chức hoạt động như sau:
+A team can structure the workflow as follows:
 
-**Bước 1 — Chọn một hợp đồng quan trọng.** Ví dụ “hàm tính kết quả không làm mất phần tử”, “mã hóa giải mã được dữ liệu hợp lệ”, “API không cho phép truy cập tài nguyên không có quyền”.
+**Step 1 — Pick a critical contract.** E.g., "output preserves elements," "encoder/decoder round-trips valid data," "API denies unauthorized resource access."
 
-**Bước 2 — Chia miền đầu vào.** Ghi rõ đầu vào hợp lệ, không hợp lệ, trường hợp biên và trạng thái hệ thống. Phân biệt lỗi cần trả về với hành vi không xác định theo đặc tả.
+**Step 2 — Partition the input domain.** Document valid inputs, invalid inputs, edge cases, and system states. Distinguish expected rejection errors from undefined behavior per spec.
 
-**Bước 3 — Viết thuộc tính và quan hệ biến đổi.** Dùng công thức, ví dụ nhỏ và giải thích vì sao chúng đúng. Tìm ít nhất một lỗi giả định mà mỗi câu `assert` có thể bắt.
+**Step 3 — Write properties and metamorphic relations.** Use formulas, small examples, and explanations of why they hold. Identify at least one hypothetical bug each `assert` can catch.
 
-**Bước 4 — Thiết kế bộ sinh.** Trộn dữ liệu ngẫu nhiên, dữ liệu cấu trúc và trường hợp biên cố định; chú ý các trường tương quan và dữ liệu có tính lịch sử.
+**Step 4 — Design generators.** Mix random data, structured inputs, and fixed boundary cases; preserve correlated fields and stateful history.
 
-**Bước 5 — Chạy ở nhiều quy mô.** Kiểm thử ngắn trong quá trình phát triển; số mẫu lớn hơn hoặc fuzzing theo thời gian trong pipeline riêng. Giới hạn tài nguyên, ghi thông tin tái hiện và bảo vệ môi trường thử.
+**Step 5 — Run at multiple scales.** Short runs during local development; larger sample counts or timed fuzzing in dedicated pipelines. Bound resources, capture reproduction metadata, and protect test environments.
 
-**Bước 6 — Điều tra khi thất bại.** Thu nhỏ đầu vào, tái hiện trên đúng phiên bản, phân biệt lỗi chương trình với thuộc tính/quan hệ bị phát biểu sai. Khi lỗi liên quan trạng thái ngoài, ghi cả trình tự thao tác và cấu hình.
+**Step 6 — Investigate failures.** Shrink inputs, reproduce on the exact version, and distinguish code defects from misstated properties or relations. For external-state bugs, record action sequences and configurations.
 
-**Bước 7 — Sửa và lưu hồi quy.** Thêm trường hợp tối giản vào bộ kiểm thử cố định; giữ kiểm thử thuộc tính để ngăn các biến thể tương tự. Chỉ tăng số mẫu khi bộ sinh và kiểm tra thực sự giúp phát hiện lỗi.
+**Step 7 — Fix and save regressions.** Add minimal cases to the fixed test suite; keep property tests to guard against similar variants. Only increase sample counts when generators and checks actually help surface bugs.
 
-### 8.1. Những chỉ số nên theo dõi
+### 8.1. Metrics worth tracking
 
-| Chỉ số | Có ích để biết | Không chứng minh được |
+| Metric | Useful to know | Does not prove |
 | --- | --- | --- |
-| Số mẫu đã chạy | Ngân sách kiểm thử được dùng bao nhiêu | Mọi trường hợp đều đã được khám phá |
-| Độ bao phủ dòng/nhánh | Phần mã nào đã được thực thi | Mọi kết quả ở phần mã đó đều đúng |
-| Số lỗi độc lập tìm được | Có bao nhiêu nhóm lỗi được phát hiện | Hệ thống không còn lỗi khi chỉ số về 0 |
-| Tỷ lệ dữ liệu hợp lệ được chấp nhận | Bộ sinh có tới được nghiệp vụ sâu không | Các đường xử lý sâu có logic đúng |
-| Thời gian tái hiện và đầu vào tối giản | Mức độ dễ điều tra lỗi | Bản sửa đã bao phủ mọi biến thể |
-| Tỷ lệ thất bại không ổn định | Tính lặp lại của bộ kiểm thử | Lỗi không ổn định là vô hại |
+| Samples executed | How much test budget was spent | That all cases were explored |
+| Line/branch coverage | Which code executed | That outputs in that code are right |
+| Distinct bugs found | How many bug classes were caught | Zero bugs remain when count hits 0 |
+| Valid-input acceptance rate | Whether generators reach deep business logic | That deep branches are logically right |
+| Reproduction time and minimal input size | Ease of bug investigation | That the fix covers all variants |
+| Flaky failure rate | Repeatability of the test suite | That intermittent bugs are harmless |
 
-Một bộ fuzz sinh hàng triệu chuỗi không hợp lệ nhưng chỉ chạm một nhánh từ chối chưa chắc giá trị hơn một bộ sinh cấu trúc chạm được những kiểm tra sâu nhất. Khi xem chỉ số, luôn gắn với **phần hệ thống và rủi ro đang muốn kiểm tra**.
+A fuzzer generating millions of invalid strings that only hit an early rejection branch is not necessarily more valuable than a structured generator reaching deep checks. Always tie metrics to **the system component and risk under test**.
 
-## 9. Sai lầm thường gặp
+## 9. Common pitfalls
 
-| Sai lầm | Vì sao có hại | Cách cải thiện |
+| Pitfall | Why it is harmful | How to improve |
 | --- | --- | --- |
-| Kiểm tra thuộc tính quá hiển nhiên | Hàm sai vẫn dễ vượt qua | Dùng nhiều thuộc tính độc lập và một vài kết quả đúng đã biết |
-| Thuộc tính không có tiền điều kiện | Tạo thất bại giả với dữ liệu ngoài đặc tả | Ghi rõ miền hợp lệ; tạo dữ liệu đúng ràng buộc |
-| Sinh dữ liệu hoàn toàn ngẫu nhiên | Phần lớn mẫu không tới được nhánh xử lý quan trọng | Kết hợp sinh cấu trúc, mutation và biên |
-| Bắt mọi ngoại lệ rồi `pass` | Che giấu crash và lỗi logic | Chỉ bắt lỗi đầu vào được đặc tả; cho lỗi bất thường làm test fail |
-| Không lưu seed hoặc đầu vào gây lỗi | Lỗi khó tái hiện | Lưu dữ liệu gây lỗi, seed, phiên bản và môi trường |
-| Chỉ tăng số mẫu thay vì cải thiện oracle | Chạy lâu nhưng không phát hiện sai kết quả | Cải thiện thuộc tính và quan hệ có thể kiểm tra |
-| So sánh số thực bằng `==` bất chấp làm tròn | Báo lỗi giả hoặc phụ thuộc môi trường | Dùng tiêu chí sai số phù hợp với miền bài toán |
-| Coi coverage cao là chứng minh đúng | Có thể thực thi mọi nhánh mà không kiểm tra hành vi | Kết hợp coverage với bất biến và kết quả đúng |
-| Không thử dữ liệu lặp, Unicode, giới hạn | Bỏ qua các lỗi rất thường gặp | Khai báo và sinh có chủ ý các lớp biên |
-| Bỏ qua trạng thái và hiệu ứng phụ | Quan hệ biến đổi có thể sai do lịch sử thao tác | Xác định trạng thái ban đầu, thứ tự và ngữ nghĩa retry |
+| Checking overly trivial properties | Buggy functions easily pass | Combine independent properties and known exact outputs |
+| Properties lacking preconditions | False failures on out-of-spec inputs | State valid domain; generate constraint-satisfying data |
+| Purely random data generation | Most samples never reach deep logic | Combine structured generation, mutation, and boundaries |
+| Catching all exceptions with `pass` | Masks crashes and logic defects | Catch only spec-defined rejections; fail on unexpected errors |
+| Failing to save seeds or failing inputs | Bugs become hard to reproduce | Record failing data, seed, version, and environment |
+| Increasing sample count instead of improving oracles | Long runs that still miss wrong answers | Strengthen checkable properties and relations |
+| Using `==` on floats ignoring rounding | False failures or platform dependence | Use domain-appropriate error tolerances |
+| Treating high coverage as proof of correctness | Every branch can run without verifying behavior | Pair coverage with invariants and exact answers |
+| Skipping duplicates, Unicode, and limits | Misses very common defects | Deliberately declare and generate boundary classes |
+| Ignoring state and side effects | Relations break due to operation history | Specify initial state, order, and retry semantics |
 
-## 10. Bài tập thực hành
+## 10. Practice exercises
 
-### Bài tập A — Bộ xử lý danh sách bài học
+### Exercise A — Lesson list processor
 
-Một hàm `unique_lessons(ids)` nhận danh sách mã bài học nguyên dương, trả danh sách **không trùng và giữ thứ tự xuất hiện lần đầu**.
+A function `unique_lessons(ids)` takes a list of positive integer lesson IDs and returns a list **without duplicates while preserving first-appearance order**.
 
-1. Viết ít nhất bốn ví dụ cố định: danh sách rỗng, chỉ một mã, hai mã giống nhau, nhiều mã khác nhau xen lẫn trùng.
-2. Đề xuất ít nhất ba thuộc tính có thể chạy với nhiều danh sách được sinh. Hãy suy nghĩ về tính duy nhất, tập phần tử và thứ tự xuất hiện lần đầu.
-3. Đề xuất quan hệ biến đổi khi thêm vào cuối danh sách một mã **đã có trong danh sách**. Khi nào quan hệ đó đúng?
-4. Thử tạo một bản cài đặt sai bằng cách chuyển sang `set` rồi trả danh sách: thuộc tính nào phát hiện sai thứ tự?
+1. Write at least four fixed examples: empty list, single ID, two identical IDs, multiple distinct IDs mixed with duplicates.
+2. Propose at least three properties to run across many generated lists. Think about uniqueness, element set, and first-appearance order.
+3. Propose a metamorphic relation when appending an ID **already present in the list**. When does that relation hold?
+4. Try writing a buggy version by converting to a `set` and back to a list: which property catches the ordering bug?
 
-**Gợi ý:** Nếu `ids = [4, 7, 4, 3]` thì kết quả phải là `[4, 7, 3]`. Chỉ kiểm tra độ dài và tập phần tử không bắt được lỗi đổi thứ tự.
+**Hint:** If `ids = [4, 7, 4, 3]`, the result must be `[4, 7, 3]`. Checking only length and element set misses ordering bugs.
 
-### Bài tập B — Bộ giải mã thông điệp
+### Exercise B — Message decoder
 
-Một API nhận JSON chứa `student_id` nguyên dương, `lesson_id` nguyên dương và `completed` boolean.
+An API accepts JSON with positive integer `student_id`, positive integer `lesson_id`, and boolean `completed`.
 
-1. Chia đầu vào thành lớp hợp lệ, thiếu trường, sai kiểu, giá trị biên và JSON lỗi cú pháp.
-2. Viết một vòng fuzz có seed cố định; chỉ bỏ qua **ngoại lệ từ chối dữ liệu có chủ đích**.
-3. Thiết kế bộ sinh có cấu trúc để đi sâu vào nhánh xác thực thay vì chỉ sinh chuỗi rác.
-4. Nêu cách lưu một mẫu lỗi tối giản và bổ sung nó vào bộ kiểm thử hồi quy.
-5. Tách hai mệnh đề: “không crash với dữ liệu không hợp lệ” và “không chấp nhận dữ liệu không hợp lệ”; giải thích vì sao cả hai đều quan trọng.
+1. Partition inputs into valid, missing fields, wrong types, boundary values, and malformed JSON.
+2. Write a fixed-seed fuzz loop; ignore only **intentional input-rejection exceptions**.
+3. Design a structured generator to reach deep validation branches instead of generating only junk strings.
+4. Explain how to save a minimal failing sample and add it to the regression suite.
+5. Separate the two statements: "does not crash on invalid data" and "does not accept invalid data"; explain why both matter.
 
-### Bài tập C — Bài toán đường đi
+### Exercise C — Shortest-path problem
 
-Cho thuật toán đường đi ngắn nhất trong đồ thị có trọng số nguyên không âm.
+Given a shortest-path algorithm on graphs with non-negative integer edge weights:
 
-1. Thiết kế một quan hệ biến đổi khi nhân mọi trọng số với số nguyên dương.
-2. Nêu cách xử lý trường hợp không có đường đi.
-3. Vì sao không nên so sánh chính xác **chuỗi đỉnh của đường đi** khi có hai đường đi cùng độ dài?
-4. Với đồ thị rất nhỏ, hãy so sánh kết quả với một thuật toán tham chiếu độc lập để kiểm tra bổ sung.
+1. Design a metamorphic relation when multiplying all edge weights by a positive integer.
+2. State how to handle the case where no path exists.
+3. Why should you not compare exact **vertex sequences** when two paths tie in length?
+4. On very small graphs, compare outputs with an independent reference algorithm as an additional check.
 
-## 11. Danh sách kiểm tra trước khi hoàn thành kiểm thử
+## 11. Pre-completion checklist
 
-- [ ] Thuộc tính, quan hệ biến đổi và điều kiện đầu vào được rút ra từ đặc tả.
-- [ ] Có ví dụ cố định để xác nhận những hành vi quan trọng.
-- [ ] Bộ sinh bao phủ giá trị thường gặp, biên, trùng lặp và dữ liệu lỗi.
-- [ ] Dữ liệu được sinh thỏa các ràng buộc liên quan hoặc kiểm thử có chủ đích trường hợp vi phạm.
-- [ ] Có nhiều thuộc tính độc lập; không chỉ kiểm tra chương trình nhất quán với chính nó.
-- [ ] Khi gặp lỗi, công cụ báo được đầu vào, seed hoặc chuỗi thao tác để tái hiện.
-- [ ] Chỉ chấp nhận những ngoại lệ đã được hợp đồng quy định.
-- [ ] Có kiểm tra trạng thái, quyền truy cập và tính đúng đắn khi chức năng cần đến.
-- [ ] Có kiểm thử riêng cho những hành vi mà PBT hoặc fuzzing trong bộ nhớ không thể bao phủ.
-- [ ] Phản ví dụ tối giản đã trở thành kiểm thử hồi quy sau khi sửa lỗi.
+- [ ] Properties, metamorphic relations, and input conditions are derived from specifications.
+- [ ] Fixed examples exist to confirm key behaviors.
+- [ ] Generators cover normal values, boundaries, duplicates, and invalid inputs.
+- [ ] Generated data satisfies cross-field constraints or intentionally tests violations.
+- [ ] Multiple independent properties exist; not merely checking self-consistency.
+- [ ] On failure, tooling reports the input, seed, or operation sequence for reproduction.
+- [ ] Only contract-defined exceptions are accepted.
+- [ ] State, access control, and correctness are tested where required.
+- [ ] Dedicated tests cover behaviors that in-memory PBT or fuzzing cannot reach.
+- [ ] Minimized counterexamples become regression tests after fixing bugs.
 
-**Ghi nhớ:** Kiểm thử theo thuộc tính hỏi **“điều gì phải đúng với rất nhiều đầu vào?”**; kiểm thử quan hệ biến đổi hỏi **“khi thay đổi đầu vào một cách có quy tắc, đầu ra phải liên hệ thế nào?”**; fuzzing hỏi **“những đầu vào hay chuỗi thao tác nào có thể làm hệ thống gặp lỗi?”**. Kết hợp cả ba với đặc tả rõ ràng và kiểm thử theo ví dụ giúp khám phá những lỗi khó thấy, đồng thời khiến kết quả kiểm thử có thể giải thích và tái hiện.
+**Key takeaway:** Property-based testing asks **"what must hold across vast inputs?"**; metamorphic testing asks **"when transforming inputs systematically, how must outputs relate?"**; fuzzing asks **"which inputs or action sequences can break the system?"** Combining all three with clear specs and example-based tests uncovers subtle bugs while keeping test outcomes explainable and reproducible.

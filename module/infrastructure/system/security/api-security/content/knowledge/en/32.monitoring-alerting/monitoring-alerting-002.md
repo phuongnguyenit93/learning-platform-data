@@ -1,179 +1,179 @@
-# Phát hiện 401, 403, 404 và 429 bất thường
+# Detecting Abnormal 401, 403, 404, and 429 Activity
 
-## 1. Vì sao cần phát hiện bất thường theo HTTP status?
+## 1. Why Detect Anomalies by HTTP Status?
 
-Các mã HTTP 401, 403, 404 và 429 xuất hiện thường xuyên trong hoạt động bình thường của API. Một user nhập sai mật khẩu, một client gửi token hết hạn, một người dùng mở resource đã bị xóa hoặc một ứng dụng vượt quota đều có thể tạo response tương ứng.
+HTTP status codes 401, 403, 404, and 429 appear routinely during normal API operation. A user mistyping a password, a client sending an expired token, a user opening a deleted resource, or an application exceeding its quota all generate these responses.
 
-Tuy nhiên, thay đổi đột ngột về số lượng, tỷ lệ hoặc phân bố các status này có thể là tín hiệu sớm của tấn công hoặc lỗi cấu hình:
+However, sudden shifts in the volume, ratio, or distribution of these status codes can be early indicators of an attack or misconfiguration:
 
-- Nhiều 401 trong thời gian ngắn có thể là credential stuffing, password spraying, token replay hoặc client đang dùng secret cũ.
-- Nhiều 403 tập trung vào một tenant hoặc một nhóm object có thể là hành vi dò quyền, BOLA/IDOR probing hoặc policy bị cấu hình sai.
-- Nhiều 404 trên các route không tồn tại có thể là endpoint scanning; nhiều 404 trên object ID hợp lệ có thể là enumeration hoặc client stale.
-- Nhiều 429 có thể cho thấy abuse, bot traffic, retry storm hoặc rate limit quá thấp so với traffic thật.
+- Many 401s in a short window may indicate credential stuffing, password spraying, token replay, or a client using an outdated secret.
+- Many 403s concentrated on a single tenant or set of objects may indicate permission probing, BOLA/IDOR probing, or a misconfigured policy.
+- Many 404s on nonexistent routes may indicate endpoint scanning; many 404s on valid object paths may indicate enumeration or a stale client.
+- Many 429s may indicate abuse, bot traffic, a retry storm, or rate limits set too low for legitimate traffic.
 
-Chỉ đếm tổng số status code là chưa đủ. Một API có hàng triệu request mỗi phút có thể có hàng nghìn 401 bình thường; một API ít traffic có thể bị tấn công chỉ với vài chục request. Cần xem xét baseline, tỷ lệ, tốc độ tăng, danh tính caller, route, tenant, IP/network context, kết quả xác thực, thời điểm và tác động nghiệp vụ.
+Counting total status codes alone is insufficient. An API serving millions of requests per minute may see thousands of 401s normally; a low-traffic API may be under attack with just a few dozen requests. You need to evaluate baselines, ratios, rate of change, caller identity, route, tenant, IP/network context, authentication outcome, timing, and business impact.
 
-Trong phạm vi **SECURITY_API_SECURITY**, monitoring cần nối được quyết định authentication/authorization với endpoint, object và business flow. Mục tiêu là phát hiện tín hiệu có ý nghĩa, giảm false positive, bảo vệ dữ liệu trong telemetry và giúp đội vận hành phản ứng có bằng chứng.
+Within **SECURITY_API_SECURITY**, monitoring must connect authentication and authorization decisions to endpoints, objects, and business flows. The goal is to capture meaningful signals, reduce false positives, protect sensitive data in telemetry, and enable evidence-based operational response.
 
-Sau bài học này, người học có thể:
+After completing this lesson, learners will be able to:
 
-1. Diễn giải đúng ý nghĩa bảo mật của 401, 403, 404 và 429.
-2. Xây dựng baseline theo route, principal type, tenant và traffic pattern.
-3. Thiết kế metric, log và trace có thể phục vụ detection mà không lộ secret.
-4. Phát hiện credential abuse, permission probing, resource enumeration và rate-limit abuse.
-5. Kết hợp rate, ratio, cardinality, sequence và context để giảm cảnh báo sai.
-6. Viết alert có severity, owner, runbook và hành động rõ ràng.
-7. Điều tra, xử lý và xác minh một bất thường sau khi alert kích hoạt.
+1. Correctly interpret the security meaning of 401, 403, 404, and 429.
+2. Build baselines by route, principal type, tenant, and traffic pattern.
+3. Design metrics, logs, and traces that support detection without leaking secrets.
+4. Detect credential abuse, permission probing, resource enumeration, and rate-limit abuse.
+5. Combine rate, ratio, cardinality, sequence, and context to reduce false alerts.
+6. Author alerts with clear severity, owner, runbook, and actions.
+7. Investigate, contain, and verify an anomaly after an alert fires.
 
-## 2. Ý nghĩa bảo mật của bốn status code
+## 2. Security Meaning of the Four Status Codes
 
-Các status code này biểu thị những trạng thái khác nhau. Không nên gộp chúng thành một nhóm “request lỗi” vì mỗi loại phản ánh một điểm khác trong trust boundary.
+These status codes represent distinct states. Do not lump them into a single “failed requests” bucket because each reflects a different point along the trust boundary.
 
-| Status | Ý nghĩa HTTP | Tín hiệu cần quan sát |
+| Status | HTTP meaning | Signals to watch |
 |---|---|---|
-| 401 | Request thiếu credential hợp lệ hoặc credential không được chấp nhận | Token/key invalid, expired, missing; login failure; issuer/audience mismatch |
-| 403 | Server hiểu request nhưng từ chối thực hiện | Authenticated principal thiếu permission, scope, tenant hoặc policy |
-| 404 | Không tìm thấy resource hoặc server cố ý không tiết lộ resource tồn tại | Route scanning, object enumeration, stale client, hidden-resource behavior |
-| 429 | Caller gửi quá nhiều request trong một khoảng thời gian theo policy | Quota exhaustion, brute force, bot, retry storm hoặc rate-limit misconfiguration |
+| 401 | Request lacks valid credentials or credentials were rejected | Invalid, expired, or missing token/key; login failure; issuer/audience mismatch |
+| 403 | Server understands the request but refuses to authorize it | Authenticated principal lacks permission, scope, tenant access, or policy approval |
+| 404 | Resource not found or server intentionally conceals resource existence | Route scanning, object enumeration, stale client, hidden-resource behavior |
+| 429 | Caller sent too many requests within a policy window | Quota exhaustion, brute force, bots, retry storms, or rate-limit misconfiguration |
 
-### 2.1. 401 không đồng nghĩa user nhập sai mật khẩu
+### 2.1. 401 Does Not Always Mean a Wrong Password
 
-401 có thể xuất hiện khi:
+A 401 response can occur when:
 
-- Không có Authorization header ở endpoint yêu cầu authentication.
-- Bearer token sai chữ ký hoặc không nằm trong trust chain.
-- Token hết hạn hoặc chưa có hiệu lực.
-- Issuer, audience hoặc token type không phù hợp.
-- API key không tồn tại, đã revoke hoặc sai environment.
-- mTLS client certificate không hợp lệ hoặc mapping identity thất bại.
-- Session cookie thiếu hoặc hết hạn.
-- Client gửi credential theo format sai.
+- The Authorization header is missing on an endpoint requiring authentication.
+- A Bearer token has an invalid signature or falls outside the trust chain.
+- A token is expired or not yet valid.
+- The issuer, audience, or token type does not match.
+- An API key does not exist, has been revoked, or belongs to the wrong environment.
+- An mTLS client certificate is invalid or identity mapping fails.
+- A session cookie is missing or expired.
+- The client sends credentials in a malformed format.
 
-Nếu endpoint login dùng 401 cho thông tin đăng nhập không hợp lệ, telemetry cần phân biệt login failure với API token validation failure. Hai trường hợp có cách điều tra và phản ứng khác nhau.
+If a login endpoint returns 401 for invalid credentials, telemetry must distinguish login failures from API token validation failures. Those two cases require different investigations and responses.
 
-### 2.2. 403 phản ánh authorization decision
+### 2.2. 403 Reflects an Authorization Decision
 
-403 thường có nghĩa caller đã được xác thực hoặc request đã đến bước policy nhưng không có quyền thực hiện hành động. Các nguyên nhân có thể là:
+A 403 typically means the caller was authenticated or the request reached policy evaluation but lacks permission to perform the action. Causes include:
 
-- Thiếu role, scope hoặc permission.
-- Tenant context không khớp.
-- Không sở hữu object hoặc không thuộc quan hệ được phép.
-- Resource đang ở trạng thái không cho phép thao tác.
-- Policy engine từ chối.
-- Workload identity thiếu quyền gọi service.
-- Endpoint chỉ dành cho admin hoặc internal client.
+- Missing role, scope, or permission.
+- Tenant context mismatch.
+- Lack of object ownership or permitted relationship.
+- Resource state does not allow the operation.
+- Policy engine denial.
+- Workload identity lacks permission to call the service.
+- Endpoint is restricted to admins or internal clients.
 
-Không phải mọi 403 đều là tấn công. User thường xuyên truy cập chức năng không được cấp có thể là dấu hiệu UX hoặc role mapping lỗi. Tuy nhiên, một principal thử nhiều object/tenant hoặc nhiều action nhạy cảm có thể là permission probing.
+Not every 403 is an attack. Users repeatedly clicking features they cannot access may indicate a UX issue or faulty role mapping. However, a single principal probing many objects, tenants, or sensitive actions may be conducting permission probing.
 
-### 2.3. 404 có thể che giấu resource bị cấm
+### 2.3. 404 Can Conceal Forbidden Resources
 
-Một số API cố ý trả 404 thay vì 403 để không tiết lộ resource có tồn tại hay không. Ví dụ user A truy cập tài liệu của user B có thể nhận 404.
+Some APIs intentionally return 404 instead of 403 to avoid disclosing whether a resource exists. For example, user A requesting user B's document may receive a 404.
 
-Điều này có thể đúng về bảo mật, nhưng làm monitoring phức tạp: 404 có thể là typo, resource đã xóa, enumeration hoặc access concealment. Cần log nội bộ outcome cụ thể như RESOURCE_NOT_FOUND hoặc RESOURCE_HIDDEN_BY_POLICY, nhưng không nhất thiết expose lý do đó cho caller.
+While this can be sound security practice, it complicates monitoring: a 404 may represent a typo, a deleted resource, enumeration, or access concealment. Log specific internal outcomes such as `RESOURCE_NOT_FOUND` or `RESOURCE_HIDDEN_BY_POLICY`, without exposing those internal reasons to the caller.
 
-### 2.4. 429 có thể là bảo vệ đang hoạt động
+### 2.4. 429 Can Indicate Active Protection
 
-429 cho biết rate limit hoặc quota đã được áp dụng. Một đợt tăng 429 có thể chứng minh guardrail đang chặn tải, nhưng cũng có thể chỉ ra:
+A 429 shows that a rate limit or quota was enforced. A spike in 429s may confirm guardrails are shedding load, or it may indicate:
 
-- Caller đang bị abuse.
-- Một client mới có retry loop.
-- Một dependency chậm khiến request retry dồn dập.
-- Quota cấu hình thấp hơn nhu cầu thực.
-- Nhiều user hợp lệ chia sẻ cùng IP và bị limit theo IP.
-- Bot hoặc credential bị lạm dụng.
+- A caller is abusing the API.
+- A newly deployed client has a retry loop.
+- A slow dependency is triggering aggressive retries.
+- Quotas are configured below legitimate demand.
+- Multiple legitimate users share the same IP and hit an IP-based limit.
+- A bot or compromised credential is being abused.
 
-Theo dõi cả số request bị limit, tỷ lệ 429, key/tenant/route bị ảnh hưởng và trạng thái capacity. Đừng coi mọi 429 là sự cố bảo mật hoặc bỏ qua chúng vì “rate limiter đã chặn”.
+Track the count of limited requests, 429 ratio, affected keys/tenants/routes, and system capacity. Neither treat every 429 as a security incident nor ignore them simply because “the rate limiter blocked it.”
 
-## 3. Định nghĩa detection objective trước khi tạo alert
+## 3. Define the Detection Objective Before Creating an Alert
 
-Mỗi alert nên trả lời một câu hỏi bảo mật hoặc vận hành cụ thể. Ví dụ:
+Every alert should answer a specific security or operational question. For example:
 
-- Có phải một nguồn đang thử nhiều credential khác nhau?
-- Một principal có đang thử truy cập nhiều object không thuộc quyền của nó?
-- Có scanner đang dò nhiều route không tồn tại?
-- Một client đang retry quá nhanh sau 429?
-- Một tenant có tỷ lệ authorization deny tăng đột biến sau thay đổi policy?
-- Một đợt 401 đồng loạt có liên quan đến issuer/JWKS hoặc secret rotation?
-- Một endpoint có 404/403 bất thường sau deploy hoặc route migration?
+- Is a single source trying many different credentials?
+- Is a principal attempting to access many objects outside its authority?
+- Is a scanner probing nonexistent routes?
+- Is a client retrying too aggressively after receiving 429?
+- Did a tenant experience a sudden spike in authorization denials after a policy change?
+- Is a widespread 401 spike tied to an issuer/JWKS change or secret rotation?
+- Is an endpoint experiencing unusual 404/403 activity following a deployment or route migration?
 
-Tránh alert chỉ có tên “401 tăng cao” mà không có ngữ cảnh. Alert tốt xác định:
+Avoid alerts named simply “401 spike” without context. A well-designed alert defines:
 
-1. Đối tượng đo: service, route, principal type, tenant tier hoặc client.
-2. Điều kiện kích hoạt: count, rate, ratio, deviation hoặc sequence.
-3. Cửa sổ thời gian và cách so sánh baseline.
-4. Severity và mức tin cậy.
-5. Owner và runbook.
-6. Hành động an toàn khi xác minh.
+1. Target scope: service, route, principal type, tenant tier, or client.
+2. Trigger condition: count, rate, ratio, deviation, or sequence.
+3. Time window and baseline comparison method.
+4. Severity and confidence level.
+5. Owner and runbook.
+6. Safe verification actions.
 
-### 3.1. Phân biệt security signal và service health signal
+### 3.1. Distinguish Security Signals from Service Health Signals
 
-Một spike 401 có thể do attacker, nhưng cũng có thể do identity provider outage hoặc signing key rotation lỗi. Một spike 404 có thể do route deploy sai. Một spike 429 có thể do capacity hoặc quota config.
+A 401 spike can be caused by an attacker, or by an identity provider outage or botched signing key rotation. A 404 spike can be caused by misrouted deployments. A 429 spike can stem from capacity limits or quota configuration.
 
-Alert cần gợi ý cách phân biệt:
+Alerts should help differentiate:
 
-- Security signal: tập trung vào principal, IP, credential identifier, object/tenant probing hoặc sequence đáng ngờ.
-- Service health signal: nhiều user/tenant cùng bị ảnh hưởng, cùng thời điểm, cùng dependency hoặc cùng deployment.
-- Product/contract signal: client cũ gọi route/version đã thay đổi hoặc gửi token theo contract cũ.
+- Security signal: concentrated on a principal, IP, credential identifier, object/tenant probing, or suspicious sequence.
+- Service health signal: affects many users/tenants simultaneously, correlated with a dependency or deployment.
+- Product/contract signal: outdated clients calling changed routes/versions or sending tokens in a legacy format.
 
-Có thể tạo alert riêng cho security và reliability, nhưng dùng chung telemetry đã chuẩn hóa.
+You can maintain separate alerts for security and reliability while drawing from the same normalized telemetry.
 
-## 4. Xây dựng baseline có ngữ cảnh
+## 4. Building Context-Aware Baselines
 
-Baseline là hành vi bình thường của hệ thống trong điều kiện traffic và nghiệp vụ cụ thể. Không dùng một ngưỡng global cho mọi route.
+A baseline describes normal system behavior under specific traffic and business conditions. Do not apply a single global threshold across all routes.
 
-Các yếu tố ảnh hưởng baseline:
+Factors influencing baselines include:
 
-- Endpoint và HTTP method.
-- Giờ trong ngày, ngày trong tuần, kỳ thanh toán hoặc batch window.
+- Endpoint and HTTP method.
+- Time of day, day of week, billing cycle, or batch windows.
 - Principal type: human user, service account, API key, anonymous.
-- Tenant tier và quy mô tenant.
+- Tenant tier and tenant size.
 - Client/app version.
 - Authentication mechanism.
-- Public vs internal route.
-- Traffic volume và seasonality.
-- Số lượng resource hợp lệ và tỷ lệ resource đã bị xóa.
-- Thay đổi gần đây ở gateway, identity provider hoặc policy.
+- Public vs. internal route.
+- Traffic volume and seasonality.
+- Valid resource volume and deletion rate.
+- Recent changes in gateways, identity providers, or policies.
 
-Ví dụ login endpoint có 401 cao hơn endpoint đọc profile; một endpoint search có thể tạo 404 bình thường khi user tìm ID cũ; API tích hợp theo batch có traffic tăng vào cuối tháng.
+For example, a login endpoint naturally has higher 401 rates than a profile read endpoint; a search endpoint may normally generate 404s when users look up stale IDs; batch integration APIs often surge at month-end.
 
-### 4.1. Baseline theo route template
+### 4.1. Baselines by Route Template
 
-Dùng route template như /v1/orders/{orderId} thay vì raw path chứa object ID. Điều này giúp so sánh hành vi theo operation và tránh tạo metric label với cardinality rất cao.
+Use route templates like `/v1/orders/{orderId}` rather than raw paths containing object IDs. This enables consistent per-operation comparisons and avoids high-cardinality metric labels.
 
-Không gộp tất cả route vào một nhóm. Login, export, admin, object read và health endpoints có profile status khác nhau.
+Do not group all routes together. Login, export, admin, object read, and health endpoints each have distinct status profiles.
 
-### 4.2. Baseline theo principal type
+### 4.2. Baselines by Principal Type
 
-Một service account gọi một endpoint 10.000 lần/ngày có thể là bình thường; một human user gọi cùng endpoint với tốc độ đó có thể bất thường. Phân nhóm theo loại principal và client đã xác minh, không dựa vào header do caller tự khai.
+A service account calling an endpoint 10,000 times a day may be normal; a human user calling the same endpoint at that rate is likely anomalous. Group by verified principal type and client rather than relying on self-asserted caller headers.
 
-### 4.3. Baseline theo tenant
+### 4.3. Baselines by Tenant
 
-Tenant lớn và tenant nhỏ có volume khác nhau. Theo dõi tenant tier hoặc cohort phù hợp. Khi cần điều tra một tenant cụ thể, dùng log/event có kiểm soát thay vì đưa raw tenant ID vào mọi metric label.
+Large and small tenants have different traffic volumes. Track by tenant tier or appropriate cohort. When investigating a specific tenant, query controlled logs/events rather than putting raw tenant IDs into every metric label.
 
-### 4.4. Baseline phải thích nghi có kiểm soát
+### 4.4. Baselines Must Adapt Safely
 
-Rolling average, median, percentile, EWMA hoặc seasonal baseline có thể giúp phát hiện thay đổi. Tuy nhiên, không để model tự học một cuộc tấn công kéo dài như traffic bình thường.
+Rolling averages, medians, percentiles, EWMA, or seasonal baselines help detect shifts. However, do not allow models to learn an ongoing attack as normal traffic:
 
-- Dùng baseline từ khoảng thời gian được xem là sạch.
-- Có minimum traffic threshold.
-- Giới hạn tốc độ cập nhật baseline.
-- Đánh dấu maintenance, load test và deploy window.
-- Review drift định kỳ.
-- Giữ ngưỡng tuyệt đối cho các sự kiện rất rủi ro.
+- Derive baselines from periods verified to be clean.
+- Enforce a minimum traffic threshold.
+- Limit how quickly the baseline updates.
+- Annotate maintenance, load test, and deployment windows.
+- Review drift periodically.
+- Maintain absolute thresholds for high-risk events.
 
-## 5. Telemetry: metric, log và trace
+## 5. Telemetry: Metrics, Logs, and Traces
 
-Ba loại telemetry bổ sung nhau:
+These three telemetry types complement each other:
 
-| Loại | Dùng để | Không nên dùng để |
+| Type | Use for | Do not use for |
 |---|---|---|
-| Metric | Trend, rate, ratio, alert và capacity | Lưu raw user ID, token hoặc object ID làm label |
-| Log/event | Điều tra từng decision và principal cụ thể | Lưu raw secret, payload nhạy cảm hoặc dữ liệu không cần thiết |
-| Trace | Nối gateway, auth, policy, service và dependency | Là nguồn duy nhất vì sampling có thể bỏ sót request |
+| Metrics | Trends, rates, ratios, alerts, and capacity | Storing raw user IDs, tokens, or object IDs as labels |
+| Logs/events | Investigating individual decisions and specific principals | Storing raw secrets, sensitive payloads, or unnecessary data |
+| Traces | Connecting gateway, auth, policy, service, and dependencies | Acting as the sole source of truth, since sampling may drop requests |
 
-### 5.1. Event schema cho security decision
+### 5.1. Event Schema for Security Decisions
 
-Một event có thể gồm:
+An event might contain:
 
 ```json
 {
@@ -197,62 +197,62 @@ Một event có thể gồm:
 }
 ```
 
-Đây là schema minh họa. principal_ref và tenant_ref nên là identifier pseudonymous hoặc reference có kiểm soát; không ghi access token, API key, cookie, raw Authorization header hay nội dung resource.
+This is an illustrative schema. `principal_ref` and `tenant_ref` should be pseudonymous identifiers or controlled references; never log access tokens, API keys, cookies, raw Authorization headers, or resource contents.
 
-### 5.2. Chuẩn hóa outcome
+### 5.2. Standardize Outcomes
 
-Không chỉ dựa vào HTTP status. Một 404 có thể là ROUTE_NOT_FOUND, RESOURCE_NOT_FOUND hoặc RESOURCE_HIDDEN_BY_POLICY. Một 401 có thể là TOKEN_EXPIRED, API_KEY_REVOKED, MISSING_CREDENTIAL hoặc LOGIN_INVALID.
+Do not rely solely on HTTP status codes. A 404 could be `ROUTE_NOT_FOUND`, `RESOURCE_NOT_FOUND`, or `RESOURCE_HIDDEN_BY_POLICY`. A 401 could be `TOKEN_EXPIRED`, `API_KEY_REVOKED`, `MISSING_CREDENTIAL`, or `LOGIN_INVALID`.
 
-Dùng reason code ổn định ở telemetry nội bộ, nhưng tránh tiết lộ quá nhiều chi tiết cho public response vì có thể hỗ trợ attacker phân biệt trạng thái credential/resource.
+Use stable reason codes in internal telemetry, while avoiding overly detailed public responses that could help attackers distinguish credential or resource states.
 
-### 5.3. Ghi nhận cả request và decision
+### 5.3. Record Both Requests and Decisions
 
-Cần biết:
+You need to know:
 
-- Request đã đến gateway hay application?
-- Authentication có chạy không?
-- Principal nào được xác minh?
-- Authorization policy nào được đánh giá?
-- Decision là allow hay deny?
-- Business side effect có xảy ra không?
-- Response cuối do application, gateway hay WAF tạo?
+- Did the request reach the gateway or the application?
+- Did authentication execute?
+- Which principal was verified?
+- Which authorization policy was evaluated?
+- Was the decision allow or deny?
+- Did any business side effects occur?
+- Was the final response generated by the application, gateway, or WAF?
 
-Nếu gateway trả 429 trước application, application log có thể không thấy request. Nếu auth middleware trả 401 trước controller, controller log không đủ. Telemetry cần được thu ở đúng enforcement point và có correlation ID xuyên suốt.
+If the gateway returns 429 before reaching the application, application logs will not see the request. If auth middleware returns 401 before the controller, controller logs are insufficient. Collect telemetry at the actual enforcement points with an end-to-end correlation ID.
 
-## 6. Thiết kế metric với cardinality có kiểm soát
+## 6. Designing Metrics with Controlled Cardinality
 
-Metric nên dùng label có tập giá trị hữu hạn hoặc được quản lý.
+Metrics should use labels with bounded or managed value sets.
 
-Ví dụ label phù hợp:
+Suitable labels include:
 
-- service
-- environment
-- route_template
-- method
-- status_class hoặc status_code
-- principal_type
-- authn_method
-- outcome
-- reason_code
-- client_tier
-- region
+- `service`
+- `environment`
+- `route_template`
+- `method`
+- `status_class` or `status_code`
+- `principal_type`
+- `authn_method`
+- `outcome`
+- `reason_code`
+- `client_tier`
+- `region`
 
-Cần thận trọng với:
+Exercise caution with:
 
-- Raw user ID.
-- Raw tenant ID.
-- API key.
-- Token subject không giới hạn.
-- Raw path chứa object ID.
-- IP address làm label.
-- User-Agent đầy đủ.
-- Arbitrary query parameter.
+- Raw user IDs.
+- Raw tenant IDs.
+- API keys.
+- Unbounded token subjects.
+- Raw paths containing object IDs.
+- IP addresses as labels.
+- Full User-Agent strings.
+- Arbitrary query parameters.
 
-Các trường high-cardinality có thể lưu trong security event/log với access control và retention riêng.
+High-cardinality fields belong in security events/logs with dedicated access control and retention.
 
-### 6.1. Counter và histogram cơ bản
+### 6.1. Core Counters and Histograms
 
-Ví dụ Prometheus metrics:
+Example Prometheus metrics:
 
 ```text
 api_http_responses_total{
@@ -281,231 +281,231 @@ api_rate_limit_rejections_total{
 }
 ```
 
-Dùng counter cho số lần xảy ra; histogram cho latency hoặc payload size; gauge cho số upload/session/connection đang hoạt động. Đặt tên và label nhất quán giữa service.
+Use counters for occurrence counts, histograms for latency or payload sizes, and gauges for active uploads, sessions, or connections. Keep naming and labels consistent across services.
 
-### 6.2. Đếm status ở một điểm duy nhất
+### 6.2. Count Statuses at a Single Canonical Point
 
-Nếu gateway và application cùng emit response counter, có thể đếm một request hai lần. Chọn một nguồn canonical cho HTTP response metrics, hoặc phân biệt edge_response và application_response.
+If both the gateway and the application emit response counters, a single request may be double-counted. Pick a canonical source for HTTP response metrics, or explicitly separate `edge_response` and `application_response`.
 
-Khi phân tích 429, xác định status do WAF, gateway, application rate limiter hay downstream trả về. Mỗi lớp có owner và ý nghĩa khác nhau.
+When analyzing 429s, determine whether the status came from the WAF, gateway, application rate limiter, or a downstream service. Each layer has a different owner and meaning.
 
-## 7. Phát hiện 401 bất thường
+## 7. Detecting Abnormal 401 Activity
 
-401 tập trung có thể là dấu hiệu credential abuse hoặc lỗi identity integration.
+Concentrated 401s can indicate credential abuse or an identity integration failure.
 
-Các pattern cần quan sát:
+Patterns to monitor:
 
-- Nhiều username/account bị thử từ một nguồn.
-- Một account bị thử từ nhiều nguồn.
-- Một client ID hoặc API key ID tạo nhiều invalid token.
-- Một service account bắt đầu gửi credential hết hạn.
-- Một issuer/audience mismatch tăng trên nhiều route.
-- Tỷ lệ 401 tăng đồng loạt sau key rotation hoặc IdP/JWKS change.
-- Nhiều lần refresh token thất bại.
-- 401 tăng trước một chuỗi login success bất thường.
+- Many usernames/accounts attempted from one source.
+- One account attempted from many sources.
+- One client ID or API key ID generating many invalid tokens.
+- A service account starting to send expired credentials.
+- Increasing issuer/audience mismatches across multiple routes.
+- Synchronized 401 spikes after key rotation or IdP/JWKS changes.
+- High refresh token failure counts.
+- Rising 401s preceding an unusual login success sequence.
 
-### 7.1. Credential stuffing
+### 7.1. Credential Stuffing
 
-Credential stuffing dùng username/password bị lộ ở nơi khác để thử đăng nhập. Dấu hiệu có thể là:
+Credential stuffing uses username/password pairs leaked elsewhere to attempt logins. Indicators include:
 
-- Nhiều account khác nhau được thử với ít password/source pattern.
-- Một số account có success sau nhiều failure.
-- Request phân tán qua proxy hoặc botnet.
-- User-Agent hoặc client fingerprint lặp lại.
-- Tỷ lệ failure tăng ở login/token endpoint.
+- Many distinct accounts attempted with few passwords or consistent source patterns.
+- Some accounts succeeding after numerous failures.
+- Traffic distributed across proxies or botnets.
+- Repeated User-Agent strings or client fingerprints.
+- Elevated failure rates on login/token endpoints.
 
-Không chỉ group theo IP; attacker có thể phân tán IP. Cần xem account, client, device/risk signal và sequence success sau failure.
+Do not group solely by IP; attackers often distribute across IPs. Correlate accounts, clients, device/risk signals, and success-after-failure sequences.
 
-### 7.2. Password spraying
+### 7.2. Password Spraying
 
-Password spraying thử một hoặc vài password phổ biến trên nhiều account để tránh lockout theo một account. Theo dõi số account distinct được thử theo source/client trong cửa sổ thời gian và tỷ lệ 401 trên login endpoint.
+Password spraying tries one or a few common passwords across many accounts to evade per-account lockouts. Track the number of distinct accounts attempted per source/client in a time window alongside the 401 ratio on login endpoints.
 
-Alert cần có threshold theo volume và tỷ lệ; một công ty có SSO rollout hoặc password expiry campaign có thể tạo nhiều failure hợp lệ.
+Alerts need volume and ratio thresholds; an enterprise SSO rollout or password expiry campaign can generate legitimate failure bursts.
 
-### 7.3. Token/key misuse
+### 7.3. Token and Key Misuse
 
-Với API token, phát hiện:
+For API tokens, detect:
 
-- Token expired bất thường do client không refresh.
-- Token signature invalid tăng trên một client.
-- Token cùng subject xuất hiện từ vị trí/ASN/device khác thường.
-- API key ID revoked tiếp tục được thử.
-- Audience/scope sai trên nhiều resource server.
-- Một principal gửi token đến route mà trước đó chưa dùng.
+- Unusual token expirations caused by clients failing to refresh.
+- Increasing invalid token signatures for a specific client.
+- Tokens with the same subject appearing from unusual locations, ASNs, or devices.
+- Revoked API key IDs continuing to be attempted.
+- Audience/scope mismatches across multiple resource servers.
+- A principal sending tokens to routes it has not previously accessed.
 
-Không ghi raw token để làm fingerprint. Dùng token ID hoặc fingerprint một chiều được thiết kế an toàn, nếu cần và được policy cho phép.
+Never log raw tokens for fingerprinting. Use a token ID or a securely designed one-way fingerprint if needed and permitted by policy.
 
-### 7.4. IdP hoặc rotation incident
+### 7.4. IdP or Key Rotation Incidents
 
-Nếu nhiều service cùng báo 401, kiểm tra:
+If multiple services report 401s simultaneously, inspect:
 
-- IdP availability và issuer metadata.
-- JWKS refresh/cache.
-- Signing key rotation và key overlap.
+- IdP availability and issuer metadata.
+- JWKS refresh and caching.
+- Signing key rotation and key overlap windows.
 - Clock skew.
 - Audience configuration.
-- Secret rollout giữa các deployment.
-- Certificate/trust bundle.
+- Secret rollout across deployments.
+- Certificates and trust bundles.
 
-Một alert bảo mật không nên tự động khóa toàn bộ user khi nguyên nhân là IdP outage hoặc deploy sai.
+A security alert should not automatically lock out all users when the root cause is an IdP outage or a bad deployment.
 
-## 8. Phát hiện 403 bất thường
+## 8. Detecting Abnormal 403 Activity
 
-403 tăng có thể chỉ ra permission probing, privilege escalation attempt hoặc policy regression.
+Rising 403s can signal permission probing, privilege escalation attempts, or a policy regression.
 
-Pattern đáng chú ý:
+Notable patterns:
 
-- Một principal truy cập nhiều object thuộc owner/tenant khác.
-- Một user thử nhiều action admin hoặc write.
-- Một client đổi liên tục resource ID nhưng vẫn nhận deny.
-- Một service account gọi operation ngoài scope.
-- Nhiều deny từ cùng token sau khi role bị thu hồi.
-- 403 tăng đột ngột sau thay đổi RBAC/ABAC policy.
-- Nhiều user hợp lệ bị deny cùng route/tenant.
+- A principal accessing many objects belonging to other owners or tenants.
+- A user attempting multiple admin or write actions.
+- A client cycling through resource IDs while repeatedly receiving denials.
+- A service account calling operations outside its scope.
+- Repeated denials from the same token after a role is revoked.
+- Sudden 403 spikes following an RBAC/ABAC policy change.
+- Multiple legitimate users denied on the same route or tenant.
 
-### 8.1. BOLA/IDOR probing
+### 8.1. BOLA/IDOR Probing
 
-Một caller có thể thử lần lượt object ID hoặc tenant ID để tìm resource không thuộc quyền. Dấu hiệu:
+A caller may iterate through object IDs or tenant IDs to find unauthorized resources. Indicators:
 
-- Số object ID distinct lớn trong một cửa sổ ngắn.
-- Tỷ lệ 403/404 cao trên một route object.
-- Một principal thử nhiều owner/tenant context.
-- Request sequence có ID tăng dần hoặc pattern enumeration.
-- Nhiều deny sau một request thành công vào object của chính caller.
+- Large number of distinct object IDs in a short window.
+- High 403/404 ratio on an object-scoped route.
+- One principal probing multiple owner/tenant contexts.
+- Request sequences showing sequential IDs or enumeration patterns.
+- Multiple denials following a valid request to the caller's own object.
 
-Không dùng raw object ID làm metric label. Ghi event có principal reference, route template, reason code và object classification/owner mismatch đã được kiểm soát.
+Do not use raw object IDs as metric labels. Emit events containing a controlled principal reference, route template, reason code, and object classification/owner mismatch indicator.
 
-### 8.2. Privilege probing
+### 8.2. Privilege Probing
 
-Một user bình thường thử admin endpoint, role management, export hoặc policy configuration có thể là hành vi dò quyền. Theo dõi action nhạy cảm và số permission family bị deny theo principal.
+A regular user attempting admin endpoints, role management, exports, or policy configuration may be probing privileges. Track sensitive actions and the number of distinct permission families denied per principal.
 
-Cần phân biệt user click vào UI bị ẩn sai với request được tạo bằng script. User-agent không đủ để chứng minh intent; dùng context và sequence.
+Distinguish users clicking a mistakenly visible UI control from scripted requests. User-Agent alone does not prove intent; use context and request sequences.
 
-### 8.3. Authorization regression
+### 8.3. Authorization Regressions
 
-Nếu 403 tăng đồng loạt sau deploy, có thể policy mapping, role claim hoặc tenant context bị sai. So sánh theo release version, policy ID và route. Alert reliability nên kích hoạt khi nhiều user/tenant bị ảnh hưởng; security alert có thể ưu tiên khi chỉ một principal có pattern dò object.
+If 403s surge across users right after a deployment, policy mapping, role claims, or tenant context resolution may be broken. Compare by release version, policy ID, and route. Reliability alerts should fire when many users or tenants are impacted; security alerts can prioritize cases where a single principal exhibits object-probing patterns.
 
-### 8.4. Không log quá nhiều chi tiết cho caller
+### 8.4. Do Not Over-Disclose Details to Callers
 
-Response 403 nên có error code đủ cho client xử lý, nhưng không trả policy expression, role nội bộ, object owner hoặc danh sách quyền của user khác. Chi tiết để điều tra nằm trong security event được kiểm soát.
+A 403 response should carry enough of an error code for the client to handle, without returning policy expressions, internal roles, object owners, or other users' permissions. Investigation details belong in controlled security events.
 
-## 9. Phát hiện 404 bất thường
+## 9. Detecting Abnormal 404 Activity
 
-404 có hai nhóm lớn:
+404s fall into two broad categories:
 
-1. Route không tồn tại.
-2. Resource không tồn tại hoặc bị cố ý che giấu.
+1. Route does not exist.
+2. Resource does not exist or is intentionally hidden.
 
-Cần phân biệt trong telemetry để phát hiện endpoint scanning và object enumeration.
+Telemetry must separate these two to detect endpoint scanning versus object enumeration.
 
-### 9.1. Route scanning
+### 9.1. Route Scanning
 
-Dấu hiệu:
+Indicators:
 
-- Một source thử nhiều route template không tồn tại.
-- Nhiều path chứa tên admin/debug/backup/config phổ biến.
-- Method bất thường trên route.
-- Tỷ lệ 404 cao trên hostname hoặc service mới.
-- Nhiều request tới endpoint cũ đã retire.
-- Một client scan nhiều service trong cùng environment.
+- One source probing many nonexistent route templates.
+- Many paths containing common admin, debug, backup, or config names.
+- Unusual HTTP methods on existing routes.
+- High 404 rates on a new hostname or service.
+- High traffic targeting retired legacy endpoints.
+- One client scanning multiple services in the same environment.
 
-WAF có thể phát hiện một số pattern, nhưng application/gateway inventory mới biết route nào hợp lệ. So sánh path đã normalize với route registry.
+A WAF may catch some patterns, but only the application/gateway inventory knows which routes are valid. Compare normalized paths against the route registry.
 
-### 9.2. Object enumeration
+### 9.2. Object Enumeration
 
-Một caller thử nhiều ID trên một route hợp lệ có thể tạo 404 liên tục. Nếu hệ thống che giấu object không được phép bằng 404, cần reason code nội bộ để phân biệt RESOURCE_NOT_FOUND với RESOURCE_HIDDEN_BY_POLICY.
+A caller testing many IDs against a valid route generates repeated 404s. If the system hides unauthorized objects behind 404s, use internal reason codes to distinguish `RESOURCE_NOT_FOUND` from `RESOURCE_HIDDEN_BY_POLICY`.
 
-Theo dõi số object distinct, số tenant/owner mismatch và sequence. Không log nội dung resource hoặc ID nhạy cảm nếu không cần.
+Track distinct objects, tenant/owner mismatches, and request sequences. Avoid logging resource contents or sensitive IDs unnecessarily.
 
-### 9.3. Stale client và migration
+### 9.3. Stale Clients and Migrations
 
-404 tăng sau release có thể do frontend gọi route cũ, mobile app chưa nâng cấp hoặc SDK mismatch. Phân tích theo client version, route version và release window trước khi kết luận scanning.
+Post-release 404 spikes may stem from frontends calling removed routes, outdated mobile apps, or SDK mismatches. Analyze by client version, route version, and release window before concluding scanning is underway.
 
-Nếu API đã deprecated, 404/410 có thể là behavior dự kiến. Dùng lifecycle status và known client migration window để giảm false positive, nhưng vẫn theo dõi credential cũ gọi route đã sunset.
+If an API is deprecated, 404/410 responses may be expected. Use lifecycle status and known client migration windows to suppress false positives, while still monitoring old credentials hitting sunset routes.
 
-## 10. Phát hiện 429 bất thường
+## 10. Detecting Abnormal 429 Activity
 
-429 có thể phản ánh rate limit đang hoạt động hoặc một client gây tải bất thường.
+429s can reflect a properly functioning rate limiter or a client generating abnormal load.
 
-Pattern cần xem xét:
+Patterns to review:
 
-- Một principal hoặc API key bị limit liên tục.
-- Một IP/NAT lớn tạo nhiều 429 cho nhiều user.
-- Một tenant chiếm phần lớn quota.
-- Một client có retry loop sau 429.
-- Nhiều route cùng bị limit do shared quota.
-- 429 tăng sau khi giảm threshold hoặc thay đổi quota.
-- Request rate cao nhưng 429 thấp bất thường vì limiter bị bypass.
-- Rate limiter không phân biệt tenant/principal và gây noisy-neighbor.
+- A principal or API key hitting limits continuously.
+- A large IP/NAT generating 429s across many users.
+- One tenant consuming most of a shared quota.
+- A client caught in a retry loop after receiving 429.
+- Multiple routes throttled simultaneously by a shared quota.
+- 429s increasing after lowering thresholds or changing quotas.
+- High request rates with unusually low 429s because the limiter is bypassed.
+- Rate limiter failing to isolate tenants/principals and causing noisy-neighbor impact.
 
-### 10.1. Theo dõi Retry-After và retry behavior
+### 10.1. Monitor `Retry-After` and Retry Behavior
 
-Nếu server trả Retry-After, client nên tôn trọng thời gian đó và dùng backoff có jitter. Client retry ngay có thể tạo vòng lặp:
+When the server returns `Retry-After`, clients should honor it and apply backoff with jitter. Immediate retries create a loop:
 
-1. Request vượt limit.
-2. Server trả 429.
-3. Client retry tức thì.
-4. Retry tiếp tục vượt limit.
-5. Traffic tăng dù operation không thành công.
+1. Request exceeds limit.
+2. Server returns 429.
+3. Client retries immediately.
+4. Retries continue exceeding the limit.
+5. Traffic rises while no operations succeed.
 
-Theo dõi request sau 429 theo client/principal và correlation ID. Không coi retry là traffic mới không liên quan.
+Track requests following 429s by client/principal and correlation ID. Do not treat retries as unrelated new traffic.
 
-### 10.2. Phân biệt rate limit với capacity limit
+### 10.2. Distinguish Rate Limits from Capacity Limits
 
-429 thường là policy rate limiting; 503 thường thể hiện service tạm không thể xử lý. Một số hệ thống có thể dùng 429 cho quota hoặc 503 cho overload. Contract phải nhất quán.
+429 typically indicates policy rate limiting; 503 typically indicates a service is temporarily unable to handle load. Some systems use 429 for quotas and 503 for overload. Keep the contract consistent.
 
-Kiểm tra limiter dimension: per-IP, per-user, per-token, per-tenant, per-route hay global. Nếu một proxy/NAT đại diện nhiều user, per-IP-only limit có thể chặn nhầm.
+Check the limiter dimension: per-IP, per-user, per-token, per-tenant, per-route, or global. If a proxy or NAT serves many users, per-IP-only limits can unfairly block legitimate traffic.
 
-### 10.3. Abuse và legitimate burst
+### 10.3. Abuse vs. Legitimate Bursts
 
-Batch job, import, report generation và mobile reconnect có thể tạo burst hợp lệ. Cần quota theo business plan, endpoint cost và principal type; dùng concurrency limit hoặc queue khi phù hợp thay vì chỉ tăng threshold vô hạn.
+Batch jobs, imports, report generation, and mobile reconnects can create legitimate bursts. Set quotas according to business plans, endpoint cost, and principal types; use concurrency limits or queuing where appropriate rather than endlessly raising thresholds.
 
-## 11. Kết hợp rate, ratio và absolute count
+## 11. Combining Rate, Ratio, and Absolute Count
 
-Một alert vững chắc thường kết hợp nhiều tín hiệu.
+A robust alert usually combines multiple signals.
 
-### 11.1. Absolute count
+### 11.1. Absolute Count
 
-Đếm số 401/403/404/429 trong cửa sổ thời gian. Dễ hiểu nhưng phụ thuộc traffic volume.
+Counts 401/403/404/429 responses within a time window. Easy to understand, though dependent on overall traffic volume.
 
-### 11.2. Error ratio
+### 11.2. Error Ratio
 
-Tỷ lệ status trên tổng request cùng route hoặc operation:
+Proportion of a status over total requests for the same route or operation:
 
 \[
 \text{ratio}_{401} =
 \frac{\text{401 responses}}{\text{all responses}}
 \]
 
-Tỷ lệ cao với sample size rất nhỏ có thể không có ý nghĩa. Đặt minimum request volume trước khi alert theo ratio.
+A high ratio over a tiny sample size can be meaningless. Enforce a minimum request volume before alerting on ratios.
 
-### 11.3. Rate of change
+### 11.3. Rate of Change
 
-So sánh rate hiện tại với baseline cùng giờ/ngày hoặc rolling window. Ví dụ tăng 5 lần có thể đáng chú ý, nhưng nếu baseline gần 0 thì tỷ lệ tăng không ổn định; cần thêm absolute threshold.
+Compare the current rate against the baseline for the same hour/day or a rolling window. A 5x jump can be notable, though if the baseline is near zero, relative multipliers are unstable; add an absolute threshold.
 
-### 11.4. Distinct identities và targets
+### 11.4. Distinct Identities and Targets
 
-Với 401, xem số account/client distinct bị thử. Với 403/404, xem số object/tenant distinct được truy cập. Với 429, xem số principal bị limit và concentration theo tenant/client.
+For 401s, inspect the count of distinct accounts/clients attempted. For 403/404s, inspect distinct objects/tenants accessed. For 429s, inspect affected principals and concentration by tenant/client.
 
-Distinct count nên được tính ở hệ thống analytics/log query có kiểm soát, không tạo metric label cho từng identity hoặc object.
+Compute distinct counts in a controlled analytics/log query system rather than creating metric labels for every identity or object.
 
-### 11.5. Sequence và correlation
+### 11.5. Sequence and Correlation
 
-Một chuỗi có thể đáng ngờ hơn từng status riêng lẻ:
+A sequence is often far more suspicious than individual status codes:
 
-- Nhiều 401 rồi một login success từ cùng client/source.
-- Một 200 trên object hợp lệ rồi nhiều 403/404 trên object khác.
-- Nhiều 404 route scan rồi một request vào endpoint nhạy cảm.
-- Nhiều 429 rồi retry storm.
-- Một credential revoked tiếp tục thử nhiều endpoint.
+- Many 401s followed by a login success from the same client/source.
+- One 200 on a valid object followed by many 403/404s on other objects.
+- Many 404 route scans followed by a call to a sensitive endpoint.
+- Many 429s followed by a retry storm.
+- A revoked credential continuing to probe multiple endpoints.
 
-Correlation nên dùng request ID, principal reference, client ID và time window. Không ghép sự kiện chỉ dựa trên IP vì NAT, proxy và shared egress có thể gom nhiều user.
+Correlate using request IDs, principal references, client IDs, and time windows. Never correlate events solely by IP, as NATs, proxies, and shared egress points group multiple users together.
 
-## 12. Ví dụ PromQL cho monitoring
+## 12. PromQL Monitoring Examples
 
-Các truy vấn dưới đây minh họa cách xây dựng alert trên Prometheus. Tên metric/label phải khớp instrumentation thực tế.
+The queries below illustrate how to build Prometheus alerts. Metric and label names must match your actual instrumentation.
 
-### 12.1. Tỷ lệ 401 theo route
+### 12.1. 401 Ratio by Route
 
 ```promql
 sum by (service, route) (
@@ -520,9 +520,9 @@ clamp_min(
 )
 ```
 
-Kết quả là tỷ lệ 401 theo service/route. Alert thực tế cần thêm điều kiện request volume tối thiểu và baseline theo route.
+This yields the 401 ratio per service and route. Production alerts should include a minimum request volume condition and per-route baselines.
 
-### 12.2. 403 tăng đột biến
+### 12.2. 403 Spikes
 
 ```promql
 sum by (service, route) (
@@ -530,9 +530,9 @@ sum by (service, route) (
 )
 ```
 
-Đếm 403 trong 10 phút. Dùng với baseline hoặc absolute threshold; không áp một ngưỡng chung cho tất cả endpoint.
+Counts 403s over 10 minutes. Pair with a baseline or absolute threshold; do not apply one global threshold across every endpoint.
 
-### 12.3. 404 route scanning
+### 12.3. 404 Route Scanning
 
 ```promql
 sum by (service, route) (
@@ -543,9 +543,9 @@ sum by (service, route) (
 )
 ```
 
-Chỉ có thể dùng nếu route not found được phân loại riêng và label có cardinality thấp. Không đưa raw path vào label.
+Usable only if route-not-found is classified separately and labels remain low-cardinality. Never put raw paths into labels.
 
-### 12.4. 429 theo policy
+### 12.4. 429 by Policy
 
 ```promql
 sum by (service, route, policy) (
@@ -553,266 +553,266 @@ sum by (service, route, policy) (
 )
 ```
 
-Theo dõi policy dimension để biết limiter nào đang từ chối. Đối chiếu với total request rate, client retries và capacity.
+Track the `policy` dimension to identify which limiter is rejecting traffic. Cross-reference with total request rate, client retries, and capacity.
 
-### 12.5. Cẩn thận với phép chia khi không có traffic
+### 12.5. Guard Against Division with Zero Traffic
 
-Nếu denominator bằng 0 hoặc sample quá nhỏ, ratio có thể không có ý nghĩa. Dùng clamp_min, minimum volume gate và for duration phù hợp. Không để một request đơn lẻ tạo alert ratio 100% kéo dài.
+If the denominator is 0 or the sample is tiny, ratios become meaningless. Use `clamp_min`, minimum volume gates, and appropriate `for` durations. Do not let a single request trigger a sustained 100% ratio alert.
 
-## 13. Thiết kế alert rule và severity
+## 13. Designing Alert Rules and Severity
 
-Alert nên phản ánh mức độ rủi ro, độ tin cậy và phạm vi ảnh hưởng.
+Alerts should reflect risk, confidence, and blast radius.
 
-Ví dụ phân cấp:
+Example severity tiers:
 
-| Severity | Ví dụ | Hành động |
+| Severity | Example | Action |
 |---|---|---|
-| Critical | Nhiều account bị thử credential và có login success bất thường; revoked key tiếp tục được dùng trên nhiều resource | Incident response ngay, containment theo runbook |
-| High | Một principal dò nhiều object/tenant hoặc nhiều route nhạy cảm | Security triage khẩn, xem xét khóa/revoke có chọn lọc |
-| Medium | 401/403/404/429 tăng rõ nhưng chưa có bằng chứng compromise | Điều tra trong giờ làm việc hoặc theo SLA |
-| Low/Info | Một client stale hoặc quota burst có owner xác nhận | Theo dõi, sửa client/policy, không page on-call |
+| Critical | Multiple accounts targeted with credential attempts followed by unusual login success; revoked key actively hitting multiple resources | Immediate incident response, containment per runbook |
+| High | One principal probing multiple objects/tenants or sensitive routes | Urgent security triage, consider targeted revocation/blocking |
+| Medium | Clear 401/403/404/429 increase without evidence of compromise | Investigate during business hours or per SLA |
+| Low/Info | Stale client or expected quota burst with confirmed owner | Monitor, fix client/policy, do not page on-call |
 
-### 13.1. Ví dụ điều kiện alert
+### 13.1. Example Alert Conditions
 
-Một rule có thể kích hoạt khi đồng thời:
+A rule might trigger when all of the following hold:
 
-- 401 ratio vượt baseline theo route.
-- Absolute count vượt minimum threshold.
-- Số principal/account distinct vượt ngưỡng.
-- Tình trạng kéo dài qua một khoảng for.
-- Không trùng với maintenance hoặc IdP incident đã biết.
+- 401 ratio exceeds the per-route baseline.
+- Absolute count exceeds a minimum threshold.
+- Distinct principals/accounts exceed a threshold.
+- Condition persists for a `for` duration.
+- Does not coincide with known maintenance or an active IdP incident.
 
-Một alert BOLA probing có thể yêu cầu:
+A BOLA probing alert might require:
 
-- Cùng principal reference.
-- Một route object-sensitive.
-- Nhiều owner/tenant mismatch.
-- Nhiều object distinct trong một cửa sổ.
-- Tỷ lệ 403/404 cao.
-- Không phải service account batch đã đăng ký.
+- Same principal reference.
+- An object-sensitive route.
+- Multiple owner/tenant mismatches.
+- Multiple distinct objects within a window.
+- High 403/404 ratio.
+- Caller is not a registered batch service account.
 
-Các con số cụ thể phải được hiệu chỉnh theo traffic và risk appetite; ví dụ trong bài không phải production default.
+Exact numbers must be calibrated to traffic and risk appetite; numbers in these examples are not production defaults.
 
-### 13.2. Alert deduplication và grouping
+### 13.2. Alert Deduplication and Grouping
 
-Nếu 10.000 request cùng một cuộc tấn công tạo 10.000 alert, on-call sẽ bị quá tải. Group theo service, route, principal reference hoặc attack campaign phù hợp; giữ event count và sample evidence để điều tra.
+If 10,000 requests from one attack generate 10,000 alerts, on-call responders will be overwhelmed. Group by service, route, principal reference, or campaign as appropriate; preserve event counts and sample evidence for investigation.
 
-Không gộp các tenant khác nhau vào một alert nếu cần containment riêng. Cũng không group chỉ theo IP khi nhiều user hợp lệ dùng chung NAT.
+Do not merge unrelated tenants into one alert if they require separate containment. Likewise, do not group solely by IP when many legitimate users share a NAT.
 
-### 13.3. Alert có owner và runbook
+### 13.3. Every Alert Needs an Owner and Runbook
 
-Mỗi rule cần:
+Each rule should include:
 
-- Owner service/security.
+- Service or security owner.
 - Severity.
-- Description có câu hỏi cần trả lời.
-- Link dashboard.
+- Description stating the question to answer.
+- Dashboard link.
 - Runbook.
-- Query/evidence.
-- Điều kiện resolve.
+- Query and evidence.
+- Resolution criteria.
 - Escalation path.
-- Thời gian review và tuning.
+- Review and tuning schedule.
 
-## 14. Giảm false positive
+## 14. Reducing False Positives
 
-False positive xuất hiện khi traffic hợp lệ bị coi là tấn công. Một alert quá nhạy sẽ bị bỏ qua hoặc bị tắt.
+False positives occur when legitimate traffic is flagged as an attack. Overly sensitive alerts get ignored or muted.
 
-Nguồn false positive phổ biến:
+Common sources of false positives:
 
-- Login rollout, password expiry hoặc SSO outage.
-- Token refresh bug sau deploy.
-- Mobile client cũ gọi endpoint đã thay đổi.
-- User mở bookmark tới resource đã xóa.
-- Search workflow cố tình thử ID không tồn tại.
-- Tenant mới import dữ liệu lớn.
-- Batch job chạy theo lịch.
-- Shared NAT làm nhiều user trông như một source.
-- Rate limit threshold thay đổi.
-- WAF/gateway bắt đầu log thêm status trước đó không được instrument.
+- Login rollouts, password expirations, or SSO outages.
+- Post-deploy token refresh bugs.
+- Older mobile clients calling changed endpoints.
+- Users opening bookmarks to deleted resources.
+- Search workflows intentionally querying nonexistent IDs.
+- New tenants importing large datasets.
+- Scheduled batch jobs.
+- Shared NATs making multiple users look like one source.
+- Changes to rate limit thresholds.
+- WAF/gateway starting to log previously uninstrumented statuses.
 
-Cách giảm:
+Mitigation techniques:
 
-1. Baseline riêng theo route/principal type.
-2. Dùng absolute count cùng ratio.
-3. Yêu cầu minimum sample size.
-4. Dùng for duration để lọc spike ngắn.
-5. Correlate với deploy, IdP, gateway và policy changes.
-6. Allowlist có expiry cho known automation đã xác minh.
-7. Tạo alert riêng cho service health và security behavior.
-8. Review false positive theo chu kỳ.
+1. Maintain separate baselines by route and principal type.
+2. Combine absolute counts with ratios.
+3. Require a minimum sample size.
+4. Use `for` durations to filter brief spikes.
+5. Correlate with deployments, IdP, gateway, and policy changes.
+6. Use expiring allowlists for verified automation.
+7. Separate alerts for service health versus security behavior.
+8. Review false positives periodically.
 
-Không allowlist IP hoặc user agent rộng chỉ để làm dashboard sạch. Exception phải có owner, scope, lý do và expiry.
+Never broadly allowlist IPs or User-Agents just to keep dashboards clean. Exceptions must specify an owner, scope, reason, and expiration date.
 
-## 15. Dashboard cho security operations
+## 15. Security Operations Dashboards
 
-Dashboard nên giúp người trực trả lời “điều gì thay đổi, ở đâu, ai bị ảnh hưởng và có tác động gì?”.
+Dashboards should help responders answer: “What changed, where, who is affected, and what is the impact?”
 
-Các panel gợi ý:
+Recommended panels:
 
-- Tổng request và tỷ lệ 2xx/4xx/5xx.
-- 401 rate/ratio theo service và route.
-- 401 theo authentication method và reason.
-- 403 theo action/policy/reason code.
-- 404 phân biệt route not found và resource not found/hidden.
-- 429 theo limiter policy, route và client tier.
-- Top principal reference có deny/failure tăng cao trong log view có kiểm soát.
-- Distinct account/object/tenant trong cửa sổ thời gian.
-- Login success sau nhiều failure.
-- Retry sau 429.
-- Deploy, IdP, JWKS, gateway và policy change timeline.
-- Latency và dependency health để phân biệt outage.
+- Total requests and 2xx/4xx/5xx ratios.
+- 401 rate/ratio by service and route.
+- 401 breakdown by authentication method and reason.
+- 403 breakdown by action, policy, and reason code.
+- 404 breakdown distinguishing route-not-found from resource-not-found/hidden.
+- 429 breakdown by limiter policy, route, and client tier.
+- Top principal references with elevated denials/failures in an access-controlled log view.
+- Distinct accounts, objects, and tenants within the time window.
+- Login successes following multiple failures.
+- Retries following 429s.
+- Deployment, IdP, JWKS, gateway, and policy change timelines.
+- Latency and dependency health to rule out outages.
 
-### 15.1. Không hiển thị secret trong dashboard
+### 15.1. Do Not Display Secrets in Dashboards
 
-Dashboard cần tránh raw token, API key, cookie, email đầy đủ hoặc payload. Dùng pseudonymous identifier và drill-down có access control. Không đưa object ID nhạy cảm vào panel công khai.
+Dashboards must avoid raw tokens, API keys, cookies, full email addresses, or payloads. Use pseudonymous identifiers and access-controlled drill-downs. Do not display sensitive object IDs on public panels.
 
-### 15.2. Dashboard không thay alert
+### 15.2. Dashboards Do Not Replace Alerts
 
-Dashboard giúp con người khám phá; alert giúp gọi người đúng lúc. Một panel có số liệu đỏ nhưng không có owner hoặc action không phải detection workflow hoàn chỉnh.
+Dashboards support human exploration; alerts notify the right responder at the right time. A panel showing red numbers without an owner or defined action is not a complete detection workflow.
 
-## 16. Correlate với gateway, WAF, identity provider và application
+## 16. Correlating Gateway, WAF, Identity Provider, and Application
 
-Một request có thể bị từ chối ở nhiều lớp. Cần biết response cuối cùng đến từ đâu.
+A request may be rejected at several layers. You need to know where the final response originated.
 
-Ví dụ:
+For example:
 
-- WAF trả 403 do rule chặn.
-- API gateway trả 429 do quota.
-- Authentication middleware trả 401.
-- Authorization service trả 403.
-- Application trả 404 cho object không tồn tại.
-- Reverse proxy trả 404 vì route không được cấu hình.
+- WAF returns 403 due to a blocking rule.
+- API gateway returns 429 due to quota.
+- Authentication middleware returns 401.
+- Authorization service returns 403.
+- Application returns 404 for a nonexistent object.
+- Reverse proxy returns 404 because a route is unconfigured.
 
-Nếu tất cả được ghi chung thành http_status=403, detection không biết đó là WAF block hay business authorization deny.
+If everything is logged simply as `http_status=403`, detection cannot tell a WAF block from a business authorization denial.
 
-Chuẩn hóa thêm:
+Standardize additional fields:
 
-- response_origin: waf, gateway, auth middleware, application, upstream.
-- decision_stage: routing, authentication, authorization, business, rate_limit.
-- outcome và reason_code.
-- policy_id/rule_id.
-- deployment_version.
+- `response_origin`: `waf`, `gateway`, `auth_middleware`, `application`, `upstream`.
+- `decision_stage`: `routing`, `authentication`, `authorization`, `business`, `rate_limit`.
+- `outcome` and `reason_code`.
+- `policy_id` / `rule_id`.
+- `deployment_version`.
 
-Không tin header do client tự gửi để xác định source hoặc principal. Forwarded headers chỉ được tin từ proxy nằm trong trusted proxy chain.
+Never trust client-supplied headers to determine source or principal. Forwarded headers should only be trusted from proxies within a trusted proxy chain.
 
-## 17. Điều tra alert 401/403/404/429
+## 17. Investigating 401/403/404/429 Alerts
 
-Một quy trình triage nên đi từ phạm vi đến bằng chứng:
+A triage workflow should move systematically from scope to evidence:
 
-1. Xác nhận alert không phải duplicate hoặc metric instrumentation bug.
-2. Xác định service, route template, method và response origin.
-3. Xem thời điểm bắt đầu, duration, volume và baseline.
-4. Kiểm tra deploy, config, IdP, gateway, WAF và policy changes.
-5. Xác định principal/client/tenant bị ảnh hưởng bằng reference đã kiểm soát.
-6. Phân tích source network, client version và request sequence.
-7. Xem reason code và decision stage.
-8. Kiểm tra có request thành công hoặc business side effect sau các failure không.
-9. Xác định phạm vi dữ liệu/object có thể bị dò hoặc truy cập.
-10. Chọn containment có phạm vi nhỏ nhất phù hợp và lưu evidence.
+1. Confirm the alert is not a duplicate or metric instrumentation bug.
+2. Identify the service, route template, method, and response origin.
+3. Check start time, duration, volume, and baseline.
+4. Inspect recent deployments, config changes, IdP, gateway, WAF, and policy changes.
+5. Identify affected principals, clients, and tenants using controlled references.
+6. Analyze source networks, client versions, and request sequences.
+7. Inspect reason codes and decision stages.
+8. Check whether any requests succeeded or triggered business side effects after failures.
+9. Assess the scope of data or objects that may have been probed or accessed.
+10. Choose the narrowest appropriate containment and preserve evidence.
 
-### 17.1. Câu hỏi cho 401
+### 17.1. Questions for 401
 
-- Đây là login failure hay API token validation failure?
-- Credential ID nào được dùng?
-- Có nhiều account/client bị thử không?
-- Có success sau chuỗi failure không?
-- IdP/JWKS/clock skew có lỗi không?
-- Secret hoặc key vừa rotate/revoke không?
+- Is this a login failure or an API token validation failure?
+- Which credential ID was used?
+- Are multiple accounts/clients being attempted?
+- Were there successes after a sequence of failures?
+- Is there an IdP, JWKS, or clock skew error?
+- Was a secret or key recently rotated or revoked?
 
-### 17.2. Câu hỏi cho 403
+### 17.2. Questions for 403
 
-- Principal đã authenticated chưa?
-- Policy nào từ chối và vì sao?
-- Có object/tenant mismatch không?
-- Có nhiều object hoặc action nhạy cảm bị thử không?
-- Có deploy/policy regression không?
-- Request có gây side effect dù bị deny không? Nếu có, đây là vấn đề nghiêm trọng cần điều tra.
+- Was the principal authenticated?
+- Which policy denied the request and why?
+- Is there an object or tenant mismatch?
+- Were multiple objects or sensitive actions attempted?
+- Was there a deployment or policy regression?
+- Did the request cause any side effects despite being denied? If so, treat this as a critical finding requiring urgent investigation.
 
-### 17.3. Câu hỏi cho 404
+### 17.3. Questions for 404
 
-- Route không tồn tại hay object không tồn tại/được che?
-- Path đã normalize và match route registry chưa?
-- Có nhiều route khác nhau bị scan không?
-- Có ID enumeration trên một route object không?
-- Client version nào đang gọi?
-- Có endpoint cũ vừa sunset hoặc migration không?
+- Is the route missing, or is the object missing/hidden?
+- Was the path normalized and matched against the route registry?
+- Are many distinct routes being scanned?
+- Is there ID enumeration on a single object route?
+- Which client version is making the calls?
+- Was an old endpoint recently sunset or migrated?
 
-### 17.4. Câu hỏi cho 429
+### 17.4. Questions for 429
 
-- Limiter nào trả 429?
-- Dimension là IP, principal, client, tenant, route hay global?
-- Có retry loop và Retry-After bị bỏ qua không?
-- Một tenant có chiếm quota của tenant khác không?
-- Có capacity issue hoặc dependency chậm không?
-- Rate limit đang bảo vệ hệ thống hay đang chặn nhầm traffic hợp lệ?
+- Which limiter returned 429?
+- Is the dimension per-IP, per-principal, per-client, per-tenant, per-route, or global?
+- Is there a retry loop ignoring `Retry-After`?
+- Is one tenant exhausting quota shared with others?
+- Is there a capacity bottleneck or slow dependency?
+- Is the rate limit protecting the system or mistakenly blocking valid traffic?
 
-## 18. Response và containment
+## 18. Response and Containment
 
-Hành động phải dựa trên độ tin cậy và blast radius. Không tự động khóa account hoặc block IP chỉ từ một spike status.
+Actions must match confidence and blast radius. Never auto-lock accounts or block IPs solely on a raw status spike.
 
-Các biện pháp có thể cân nhắc:
+Measures to consider:
 
-- Revoke API key/token cụ thể đã xác minh bị lộ.
-- Thu hồi refresh token family hoặc session.
-- Tạm giảm scope hoặc disable client integration.
-- Step-up authentication hoặc yêu cầu re-auth.
-- Tăng rate limit protection theo principal/route có chọn lọc.
-- Chặn source network khi có bằng chứng và đánh giá NAT/shared-client impact.
-- Tắt endpoint hoặc feature flag nếu đang có exploit.
-- Tạm khóa object export hoặc operation nhạy cảm.
-- Rollback policy/deployment gây authorization regression.
-- Điều chỉnh retry/backoff của client gây 429 storm.
+- Revoke specific API keys/tokens confirmed to be compromised.
+- Revoke refresh token families or active sessions.
+- Temporarily reduce scopes or disable a client integration.
+- Trigger step-up authentication or require re-authentication.
+- Apply targeted rate limit protections per principal or route.
+- Block source networks only with evidence and after evaluating NAT/shared-client impact.
+- Disable an endpoint or feature flag if active exploitation is occurring.
+- Temporarily pause object exports or sensitive operations.
+- Roll back policies or deployments causing authorization regressions.
+- Fix client retry/backoff behavior causing a 429 storm.
 
-Mỗi action cần có owner, thời điểm, lý do, audit event và tiêu chí rollback. Giữ bằng chứng cần thiết theo retention/incident policy.
+Every action requires an owner, timestamp, rationale, audit event, and rollback criteria. Retain necessary evidence per retention and incident policies.
 
-### 18.1. Không để alert tự tạo denial of service
+### 18.1. Do Not Let Alerts Cause Self-Inflicted Denial of Service
 
-Auto-block sai có thể khóa user hợp lệ hoặc chặn NAT của cả tổ chức. Nếu tự động containment, bắt đầu với action có thể đảo ngược và scope hẹp: giảm tốc độ, revoke credential cụ thể hoặc challenge thêm. Với action ảnh hưởng lớn, cần confidence cao và approval theo incident runbook.
+Faulty auto-blocking can lock out legitimate users or block an entire organization's NAT gateway. If automating containment, start with reversible, narrow-scope actions: throttling rates, revoking a specific credential, or issuing additional challenges. High-impact actions require high confidence and approval per the incident runbook.
 
-### 18.2. Xác minh sau containment
+### 18.2. Post-Containment Verification
 
-Sau khi xử lý:
+After taking action:
 
-- Failure/deny rate có trở về baseline không?
-- Credential đã revoke còn được chấp nhận không?
-- Có request thành công đáng ngờ trước containment không?
-- Có side effect hoặc data exposure không?
-- Client hợp lệ có phục hồi không?
-- Rate limiter có đang gây collateral damage không?
-- Có cần rotation, patch, policy fix hoặc notification không?
+- Did failure/denial rates return to baseline?
+- Are revoked credentials still accepted anywhere?
+- Were there suspicious successful requests prior to containment?
+- Were there any unintended side effects or data exposures?
+- Have legitimate clients recovered?
+- Is the rate limiter causing collateral damage?
+- Are rotations, patches, policy fixes, or notifications required?
 
-## 19. Privacy, retention và integrity của telemetry
+## 19. Telemetry Privacy, Retention, and Integrity
 
-Security monitoring cần đủ dữ liệu để điều tra nhưng cũng tạo ra kho thông tin nhạy cảm.
+Security monitoring requires sufficient investigative data while creating a sensitive data store that must be protected.
 
-Nguyên tắc:
+Principles:
 
-- Không log raw password, access token, refresh token, API key, cookie hoặc private key.
-- Không log toàn bộ request body chỉ để phân tích status.
-- Pseudonymize principal/tenant/object reference khi có thể.
-- Giới hạn quyền truy cập log và dashboard.
-- Mã hóa khi truyền và lưu.
-- Đặt retention theo mục đích, quy định và incident needs.
-- Audit việc đọc/export telemetry.
-- Chống log injection bằng cách escape/control characters.
-- Đồng bộ clock và giữ timestamp đủ chính xác.
-- Bảo vệ log pipeline khỏi mất dữ liệu, sửa đổi hoặc drop event im lặng.
+- Never log raw passwords, access tokens, refresh tokens, API keys, cookies, or private keys.
+- Never log entire request bodies solely to analyze status codes.
+- Pseudonymize principal, tenant, and object references whenever possible.
+- Restrict access to logs and dashboards.
+- Encrypt telemetry in transit and at rest.
+- Set retention periods aligned with operational, regulatory, and incident needs.
+- Audit reads and exports of telemetry.
+- Prevent log injection by escaping or stripping control characters.
+- Synchronize clocks and preserve accurate timestamps.
+- Protect the log pipeline against data loss, tampering, or silent event drops.
 
-### 19.1. Không dùng IP như danh tính duy nhất
+### 19.1. Do Not Use IP as the Sole Identity
 
-IP có thể thay đổi, dùng chung qua NAT, proxy, VPN hoặc mobile carrier. Kết hợp IP/network context với authenticated principal, client ID, device/session reference và behavior. Không kết luận một người dùng chỉ từ IP.
+IP addresses change and are shared across NATs, proxies, VPNs, and mobile carriers. Combine IP/network context with authenticated principals, client IDs, device/session references, and behavioral patterns. Never attribute activity to a single user solely from an IP.
 
-### 19.2. Sampling có chủ đích
+### 19.2. Purposeful Sampling
 
-Sampling trace hoặc debug log có thể làm mất bằng chứng của một đợt tấn công ít request. Có thể giữ 100% security decision events với schema nhỏ và sampling có chọn lọc cho trace/payload. Không log payload nhạy cảm để bù cho sampling.
+Trace or debug log sampling can lose evidence of low-volume attacks. Retain 100% of security decision events using a compact schema while selectively sampling full traces or payloads. Never log sensitive payloads to compensate for sampling.
 
-### 19.3. Đảm bảo log failure không làm mất decision
+### 19.3. Ensure Log Failures Do Not Break Decisions
 
-Nếu security event là bắt buộc cho audit, cần thiết kế durable queue/outbox hoặc fallback phù hợp. Không để logging service lỗi làm request authorization fail-open. Quyết định allow/deny phải độc lập với khả năng ghi dashboard; nhưng các thao tác nhạy cảm có thể yêu cầu audit durability theo policy.
+If security events are mandatory for auditing, design durable queues, outboxes, or appropriate fallbacks. Never let a logging outage cause request authorization to fail open. Allow/deny decisions must remain independent of dashboard availability, though high-sensitivity operations may enforce audit durability by policy.
 
-## 20. Ví dụ cấu trúc event trong Java
+## 20. Java Event Structure Example
 
-Một record nội bộ có thể chuẩn hóa decision event:
+An internal record can standardize decision events:
 
 ```java
 public record ApiSecurityEvent(
@@ -834,63 +834,62 @@ public record ApiSecurityEvent(
 ) {}
 ```
 
-Tạo event sau khi đã có thông tin principal và decision đáng tin cậy. Không lấy principalRef từ header do caller tự khai. routeTemplate phải là route đã match, không phải raw path chứa ID.
+Construct the event after obtaining verified principal and decision details. Do not pull `principalRef` from caller-supplied headers. `routeTemplate` must be the matched route, not a raw path containing IDs.
 
-Có thể phát metric từ cùng event schema nhưng chỉ chọn các dimension cardinality thấp. Event đầy đủ được gửi vào log/security analytics với retention và access policy riêng.
+Metrics can be derived from the same event schema by extracting only low-cardinality dimensions. Full events are routed to security logs/analytics with dedicated retention and access policies.
 
-## 21. Những lỗi thiết kế thường gặp
+## 21. Common Design Mistakes
 
-1. **Alert theo count global.** Không xét route, traffic volume và principal type.
-2. **Chỉ alert theo ratio.** Một request lỗi trên một request tạo tỷ lệ 100% nhưng không có ý nghĩa.
-3. **Không có minimum volume.** Sample nhỏ tạo false positive.
-4. **Không phân biệt login 401 và token 401.** Khó xác định credential stuffing hay IdP issue.
-5. **Gộp mọi 403.** WAF block, policy deny và role misconfiguration bị trộn.
-6. **Gộp mọi 404.** Route scan và resource miss không thể phân biệt.
-7. **Coi mọi 429 là tấn công.** Quota burst và retry bug cũng tạo 429.
-8. **Chỉ group theo IP.** NAT và proxy làm nhiều caller hợp lệ bị gộp.
-9. **Dùng user/object ID làm metric label.** Cardinality bùng nổ và lộ dữ liệu.
-10. **Không correlate với deploy/IdP changes.** Incident cấu hình bị nhầm thành attack.
-11. **Không ghi response origin.** Không biết WAF, gateway hay application trả status.
-12. **Không ghi reason code nội bộ.** Điều tra phải suy đoán từ response công khai.
-13. **Chỉ dùng trace sampling.** Sự kiện bảo mật quan trọng có thể bị bỏ sót.
-14. **Alert không có owner/runbook.** On-call không biết hành động.
-15. **Auto-block quá rộng.** Có thể tạo denial of service cho user hợp lệ.
-16. **Không kiểm tra success sau failure.** Bỏ lỡ dấu hiệu credential compromise.
-17. **Không xem business side effect.** Có thể có data access dù status là deny.
-18. **Không review false positive.** Alert fatigue làm mất hiệu quả detection.
-19. **Không bảo vệ telemetry.** Log trở thành nơi lưu token, PII và object reference.
-20. **Không kiểm tra rate limiter dimension.** Shared IP hoặc shared quota gây collateral damage.
+1. **Alerting on global counts.** Ignores route, traffic volume, and principal type.
+2. **Alerting solely on ratios.** One failed request out of one creates a meaningless 100% rate.
+3. **No minimum volume gate.** Tiny samples produce false positives.
+4. **Failing to separate login 401s from token 401s.** Makes distinguishing credential stuffing from IdP issues difficult.
+5. **Lumping all 403s together.** Mixes WAF blocks, policy denials, and role misconfigurations.
+6. **Lumping all 404s together.** Prevents distinguishing route scans from missing resources.
+7. **Treating every 429 as an attack.** Quota bursts and retry bugs also produce 429s.
+8. **Grouping solely by IP.** NATs and proxies merge unrelated legitimate callers.
+9. **Using user/object IDs as metric labels.** Explodes cardinality and leaks data.
+10. **Not correlating with deploy/IdP changes.** Configuration incidents get mistaken for attacks.
+11. **Omitting response origin.** Leaves responders unsure whether the WAF, gateway, or application returned the status.
+12. **Omitting internal reason codes.** Forces investigators to guess from public responses.
+13. **Relying only on sampled traces.** Critical security events may be dropped.
+14. **Alerts without owners/runbooks.** On-call engineers lack clear next steps.
+15. **Overly broad auto-blocking.** Can cause denial of service for legitimate users.
+16. **Ignoring successes after failures.** Misses indicators of credential compromise.
+17. **Ignoring business side effects.** Data access may still occur despite a deny status.
+18. **Not reviewing false positives.** Alert fatigue undermines detection effectiveness.
+19. **Leaving telemetry unprotected.** Logs become a repository of tokens, PII, and object references.
+20. **Ignoring rate limiter dimensions.** Shared IPs or shared quotas cause collateral damage.
 
-## 22. Checklist thiết kế monitoring và alerting
+## 22. Monitoring and Alerting Design Checklist
 
-Trước khi đưa detection vào production, hãy xác nhận:
+Before deploying detections to production, verify:
 
-- [ ] 401, 403, 404 và 429 được định nghĩa rõ theo API contract.
-- [ ] Có phân loại login failure và API credential failure.
-- [ ] Có phân biệt route-not-found, resource-not-found và hidden-by-policy trong telemetry.
-- [ ] Có phân biệt rate-limit policy, quota và capacity response origin.
-- [ ] Baseline được chia theo route, principal type và traffic context.
-- [ ] Detection kết hợp absolute count, rate, ratio và minimum volume.
-- [ ] Có detection cho distinct identities, objects, tenants và sequence đáng ngờ.
-- [ ] Có correlation với deploy, IdP, JWKS, gateway, WAF và policy changes.
-- [ ] Metric labels có cardinality được kiểm soát.
-- [ ] Security event có principal/client reference và reason code đã xác minh.
-- [ ] Không log password, token, key, cookie hoặc payload nhạy cảm.
-- [ ] Gateway và application không đếm trùng response.
-- [ ] Alert có severity, owner, runbook, dashboard và resolve criteria.
-- [ ] Có deduplication/grouping để tránh alert storm.
-- [ ] False-positive exception có owner, scope và expiry.
-- [ ] Triage kiểm tra success sau failure và business side effect.
-- [ ] Containment có scope nhỏ, audit và rollback plan.
-- [ ] Log/event pipeline có retention, access control, integrity và loss monitoring.
-- [ ] Có test cho credential stuffing, password spraying, BOLA probing, route scan và retry storm.
-- [ ] Dashboard và alert được review sau deploy, thay đổi traffic và incident.
+- [ ] 401, 403, 404, and 429 are clearly defined in the API contract.
+- [ ] Login failures are separated from API credential failures.
+- [ ] Route-not-found, resource-not-found, and hidden-by-policy are separated in telemetry.
+- [ ] Rate-limit policy, quota, and capacity response origins are clearly distinguished.
+- [ ] Baselines are segmented by route, principal type, and traffic context.
+- [ ] Detections combine absolute counts, rates, ratios, and minimum volume gates.
+- [ ] Detections cover distinct identities, objects, tenants, and suspicious sequences.
+- [ ] Alerts correlate with deployment, IdP, JWKS, gateway, WAF, and policy changes.
+- [ ] Metric label cardinality is strictly bounded.
+- [ ] Security events include verified principal/client references and reason codes.
+- [ ] Passwords, tokens, keys, cookies, and sensitive payloads are never logged.
+- [ ] Gateway and application do not double-count responses.
+- [ ] Alerts define severity, owner, runbook, dashboard link, and resolution criteria.
+- [ ] Deduplication/grouping is configured to prevent alert storms.
+- [ ] False-positive exceptions have owners, scopes, and expiration dates.
+- [ ] Triage verifies successes after failures and business side effects.
+- [ ] Containment procedures use narrow scope, auditing, and rollback plans.
+- [ ] Log/event pipelines enforce retention, access control, integrity, and drop monitoring.
+- [ ] Tests cover credential stuffing, password spraying, BOLA probing, route scanning, and retry storms.
+- [ ] Dashboards and alerts are reviewed after deployments, traffic shifts, and incidents.
 
-## 23. Kết luận
+## 23. Conclusion
 
-401, 403, 404 và 429 là tín hiệu hữu ích khi được diễn giải theo đúng giai đoạn của request. 401 thường phản ánh authentication failure; 403 phản ánh authorization deny; 404 cần phân biệt route và resource behavior; 429 cho biết rate limit hoặc quota đang được áp dụng. Mỗi status đều có thể xuất hiện trong hoạt động bình thường và không tự chứng minh có tấn công.
+401, 403, 404, and 429 are valuable signals when interpreted at the right stage of request processing. 401 typically reflects authentication failure; 403 reflects authorization denial; 404 requires separating route versus resource behavior; 429 shows rate limiting or quota enforcement. Each status occurs during normal operation and does not prove an attack on its own.
 
-Detection hiệu quả cần baseline theo route, principal type, tenant và thời gian; kết hợp absolute count, rate, ratio, distinct identity/target và request sequence. Metric dùng label cardinality thấp, còn log/security event lưu reference đã kiểm soát, decision stage và reason code mà không ghi secret hoặc payload nhạy cảm.
+Effective detection requires baselines segmented by route, principal type, tenant, and time; combining absolute counts, rates, ratios, distinct identities/targets, and request sequences. Keep metric labels low-cardinality while storing controlled references, decision stages, and reason codes in logs and security events without recording secrets or sensitive payloads.
 
-Alert phải có owner, severity, runbook và cách phân biệt security behavior với lỗi IdP, deploy, gateway hoặc client. Khi triage, hãy kiểm tra request thành công sau failure, object/tenant scope và business side effect trước khi containment. Cách tiếp cận này giúp phát hiện credential abuse, permission probing, resource enumeration và rate-limit abuse sớm hơn mà vẫn hạn chế alert fatigue và tác động nhầm đến người dùng hợp lệ.
-
+Alerts must specify owners, severities, runbooks, and ways to distinguish security threats from IdP, deployment, gateway, or client failures. During triage, inspect successes after failures, object/tenant scope, and business side effects before taking containment actions. This approach catches credential abuse, permission probing, resource enumeration, and rate-limit abuse early while minimizing alert fatigue and collateral impact on legitimate users.

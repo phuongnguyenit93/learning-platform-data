@@ -1,118 +1,118 @@
-# Giao dịch và tính nhất quán
+# Transactions and Consistency
 
-## Đánh giá mức cô lập trong quy trình đọc, kiểm tra rồi cập nhật
+## Evaluating Isolation Levels in Read-Check-Update Workflows
 
-Trong module `SOFTWARE_DESIGN_ARCHITECTURE_ARCHITECTURAL_PATTERN_LAYERED` — **Học tổ chức phần mềm theo kiến trúc phân tầng** — một ca sử dụng thường đọc dữ liệu hiện tại, kiểm tra điều kiện nghiệp vụ rồi ghi thay đổi. Ví dụ: đọc số lượng hàng còn lại, kiểm tra đủ hàng và trừ kho; đọc số dư, kiểm tra đủ tiền rồi chuyển khoản; hoặc kiểm tra phòng còn trống trước khi xác nhận đặt chỗ.
+In the `SOFTWARE_DESIGN_ARCHITECTURE_ARCHITECTURAL_PATTERN_LAYERED` module — **Learning to organize software using layered architecture** — a use case often reads current data, checks a business condition, and then writes changes. Examples include reading remaining inventory, checking sufficient stock, and deducting inventory; reading a balance, verifying sufficient funds, and transferring money; or checking room availability before confirming a booking.
 
-Quy trình này có vẻ tuần tự trong một request, nhưng nhiều request có thể chạy đồng thời. Nếu hai giao dịch cùng đọc một trạng thái cũ, cả hai có thể cùng vượt qua bước kiểm tra rồi cập nhật theo những giả định không còn đúng. **Mức cô lập (isolation level)** quyết định những thay đổi đồng thời nào một giao dịch có thể quan sát và cách cơ sở dữ liệu xử lý xung đột. Chọn mức cô lập cần dựa trên bất biến nghiệp vụ, loại truy vấn và chi phí khóa hoặc thử lại.
+This workflow looks sequential within a single request, yet multiple requests can run concurrently. If two transactions both read the same stale state, both may pass the check and update based on assumptions that are no longer valid. The **isolation level** determines which concurrent changes a transaction can observe and how the database handles conflicts. Choosing an isolation level should be based on business invariants, query patterns, and the cost of locking or retrying.
 
-Bài học dùng ví dụ giữ chỗ hàng tồn kho trong Java/Spring và cơ sở dữ liệu quan hệ. Các mức cô lập có tên chuẩn SQL, nhưng chi tiết thực thi và mức mặc định có thể khác giữa PostgreSQL, MySQL/InnoDB, Oracle và các hệ quản trị khác.
+This lesson uses an inventory reservation example in Java/Spring and relational databases. Isolation levels have standard SQL names, but implementation details and default levels may differ across PostgreSQL, MySQL/InnoDB, Oracle, and other DBMS engines.
 
-## 1. Vì sao đọc rồi kiểm tra rồi cập nhật có thể sai?
+## 1. Why Can Read-Check-Update Go Wrong?
 
-Giả sử một sản phẩm chỉ còn một đơn vị hàng. Hai khách hàng gửi yêu cầu mua gần như cùng lúc. Mỗi request chạy trong một transaction riêng:
+Suppose a product has only one unit left. Two customers submit purchase requests nearly simultaneously. Each request runs in its own transaction:
 
 ```text
-Thời điểm     Transaction A                 Transaction B
+Time          Transaction A                 Transaction B
 -----------   ----------------------------  ----------------------------
 t1            BEGIN
 t2            SELECT available -> 1
 t3                                          BEGIN
 t4                                          SELECT available -> 1
-t5            Kiểm tra: 1 >= 1, đạt
-t6                                          Kiểm tra: 1 >= 1, đạt
+t5            Check: 1 >= 1, passes
+t6                                          Check: 1 >= 1, passes
 t7            UPDATE available = 0
 t8            COMMIT
 t9                                          UPDATE available = 0
 t10                                         COMMIT
 ```
 
-Hai transaction đều dựa trên giá trị `1` đã đọc. Nếu mỗi transaction ghi giá trị mới được tính từ bản sao cũ trong bộ nhớ, cả hai có thể hoàn tất dù chỉ có một đơn vị hàng. Đây là một dạng **lost update** (cập nhật bị ghi đè): thay đổi của transaction sau làm mất hiệu lực thay đổi trước. Tùy câu lệnh SQL và cơ chế khóa của hệ quản trị, biểu hiện cụ thể có thể khác; điểm cốt lõi là bước kiểm tra và bước ghi không được bảo vệ như một thao tác nguyên tử.
+Both transactions rely on the value `1` they read. If each transaction writes the new value computed from its stale in-memory copy, both may complete even though only one unit existed. This is a form of **lost update**: the later transaction's change invalidates the earlier change. Depending on the SQL statements and the DBMS locking mechanism, exact symptoms vary; the core issue is that the check and the write are not protected as an atomic operation.
 
-Một transaction không tự động khiến chuỗi `SELECT -> kiểm tra trong Java -> UPDATE` trở thành một thao tác không thể bị xen ngang. `@Transactional` xác định phạm vi giao dịch, còn isolation, khóa, version hoặc câu lệnh cập nhật có điều kiện mới quyết định cách xử lý cạnh tranh giữa các transaction.
+A transaction does not automatically make a `SELECT -> check in Java -> UPDATE` sequence uninterruptible. `@Transactional` defines the transaction scope, while isolation, locks, versions, or conditional update statements determine how concurrency between transactions is handled.
 
-### Bất biến cần bảo vệ
+### The Invariant to Protect
 
-Trước khi chọn isolation, hãy viết điều kiện nghiệp vụ dưới dạng một bất biến có thể kiểm tra. Với kho hàng:
+Before choosing isolation, express the business condition as a verifiable invariant. For inventory:
 
 \[
 available \geq 0
 \]
 
-Và một yêu cầu mua số lượng `q` chỉ được chấp nhận nếu:
+And a purchase request for quantity `q` may only be accepted if:
 
 \[
 available_{before} \geq q
 \]
 
-Sau khi chấp nhận, số lượng còn lại phải là:
+Once accepted, the remaining quantity must be:
 
 \[
 available_{after} = available_{before} - q
 \]
 
-Nếu bất biến chỉ liên quan đến một hàng dữ liệu, một câu lệnh cập nhật có điều kiện có thể bảo vệ nó rất hiệu quả. Nếu điều kiện phụ thuộc nhiều hàng hoặc tổng hợp nhiều bản ghi, cần xem xét khóa hoặc isolation mạnh hơn.
+If the invariant involves only a single row, a conditional update statement can protect it very effectively. If the condition depends on multiple rows or aggregates across records, stronger locking or isolation must be considered.
 
-## 2. Các hiện tượng đọc và ghi khi có cạnh tranh
+## 2. Read and Write Phenomena Under Concurrency
 
-Các thuật ngữ sau mô tả những vấn đề có thể xuất hiện khi nhiều transaction cùng truy cập dữ liệu:
+The following terms describe issues that can appear when multiple transactions access data concurrently:
 
-| Hiện tượng | Mô tả | Ví dụ |
+| Phenomenon | Description | Example |
 | --- | --- | --- |
-| Dirty read | Đọc dữ liệu mà transaction khác đã ghi nhưng chưa commit | A đọc số dư mới do B cập nhật; sau đó B rollback |
-| Non-repeatable read | Đọc lại cùng một hàng trong một transaction nhưng nhận giá trị khác do transaction khác commit thay đổi | A đọc số lượng là 5; B đổi thành 3 và commit; A đọc lại thấy 3 |
-| Phantom read | Chạy lại truy vấn theo một điều kiện và thấy tập hàng thỏa điều kiện thay đổi do transaction khác thêm/xóa hàng hoặc làm hàng bắt đầu/ngừng thỏa điều kiện | A đếm đơn `PENDING`; B thêm một đơn `PENDING`; A đếm lại thấy nhiều hơn |
-| Lost update | Một cập nhật dựa trên giá trị cũ ghi đè hoặc làm mất hiệu lực cập nhật đồng thời | Hai transaction cùng đọc 10, cùng tính giá trị mới 9 rồi lần lượt ghi 9 |
-| Write skew | Hai transaction đọc cùng một trạng thái tổng thể rồi sửa những hàng khác nhau; từng cập nhật không xung đột trực tiếp nhưng kết quả chung vi phạm bất biến | Hai bác sĩ cùng trực; mỗi người thấy người kia đang trực rồi tự rút ca, khiến không còn ai trực |
+| Dirty read | Reading uncommitted data written by another transaction | A reads a new balance updated by B; B later rolls back |
+| Non-repeatable read | Re-reading the same row in one transaction and getting a different value because another transaction committed changes | A reads quantity 5; B updates it to 3 and commits; A reads again and sees 3 |
+| Phantom read | Re-running a query with a predicate and seeing the set of matching rows change because another transaction inserted/deleted rows or caused rows to start/stop matching | A counts `PENDING` orders; B inserts a `PENDING` order; A recounts and sees more |
+| Lost update | An update based on a stale value overwrites or invalidates a concurrent update | Two transactions both read 10, both compute 9, and sequentially write 9 |
+| Write skew | Two transactions read the same overall state and then modify different rows; individual updates do not conflict directly, but the combined outcome violates an invariant | Two doctors are on call; each sees the other on call and drops off shift, leaving nobody on call |
 
-Dirty read, non-repeatable read và phantom read là các hiện tượng thường dùng để mô tả mức cô lập theo chuẩn SQL. Lost update và write skew giúp phân tích các xung đột thực tế mà chỉ nhìn vào ba hiện tượng đọc trên có thể chưa đủ. Không phải mọi hệ quản trị đều phân loại hoặc ngăn các hiện tượng này theo cùng một cơ chế.
+Dirty read, non-repeatable read, and phantom read are the phenomena traditionally used to define isolation levels in the SQL standard. Lost update and write skew help analyze practical conflicts where looking only at those three read phenomena is insufficient. Not every DBMS classifies or prevents these phenomena using the same mechanism.
 
-### Write skew trong điều kiện kiểm tra nhiều hàng
+### Write Skew in Multi-Row Checks
 
-Giả sử quy tắc là luôn phải có ít nhất một nhân viên trực. Hai transaction cùng đọc hai hàng trực và đều thấy cả hai nhân viên đang trực. Transaction A cập nhật nhân viên A thành nghỉ; transaction B cập nhật nhân viên B thành nghỉ. Vì hai transaction ghi hai hàng khác nhau, một số cơ chế cô lập dựa trên snapshot có thể cho cả hai commit, khiến tổng số người trực bằng không.
+Suppose a rule states that at least one staff member must always be on call. Two transactions both read both on-call rows and see both staff members on duty. Transaction A updates staff A to off-duty; transaction B updates staff B to off-duty. Because the two transactions write to different rows, some snapshot-based isolation mechanisms may allow both to commit, leaving zero staff on call.
 
-Đây không đơn thuần là lost update trên cùng một hàng. Muốn ngăn write skew, có thể khóa một hàng đại diện cho lịch trực, dùng một thiết kế dữ liệu có constraint phù hợp, hoặc dùng mức `SERIALIZABLE` và xử lý việc transaction bị từ chối. Khóa riêng từng hàng mà mỗi transaction sửa có thể không đủ nếu điều kiện nghiệp vụ nằm trên tập hàng.
+This is not merely a lost update on a single row. To prevent write skew, you can lock a representative row for the schedule, use a data design with appropriate constraints, or use `SERIALIZABLE` and handle rejected transactions. Locking only the individual row each transaction modifies may not suffice when the business condition spans a set of rows.
 
-## 3. Đánh giá các mức cô lập
+## 3. Evaluating Isolation Levels
 
-Chuẩn SQL định nghĩa các mức cô lập theo những hiện tượng đọc mà transaction phải ngăn. Bảng sau mô tả cách hiểu tổng quát theo chuẩn; không nên suy ra chính xác cơ chế khóa hay hành vi của mọi hệ quản trị chỉ từ tên mức.
+The SQL standard defines isolation levels by the read phenomena a transaction must prevent. The table below describes the general standard interpretation; do not infer exact locking mechanics or the behavior of every DBMS solely from the level name.
 
-| Mức cô lập | Dirty read | Non-repeatable read | Phantom read | Đặc điểm và chi phí |
+| Isolation Level | Dirty Read | Non-Repeatable Read | Phantom Read | Characteristics and Cost |
 | --- | --- | --- | --- | --- |
-| `READ UNCOMMITTED` | Có thể xảy ra | Có thể xảy ra | Có thể xảy ra | Mức yếu nhất; một số hệ quản trị không hỗ trợ thực sự và có thể xử lý như `READ COMMITTED` |
-| `READ COMMITTED` | Bị ngăn | Có thể xảy ra | Có thể xảy ra | Mỗi câu lệnh chỉ đọc dữ liệu đã commit theo quy tắc của hệ quản trị; thường cân bằng tốt cho CRUD |
-| `REPEATABLE READ` | Bị ngăn | Bị ngăn theo định nghĩa chuẩn | Chuẩn cho phép phantom | Giữ kết quả đọc lặp lại ổn định hơn; cách xử lý phantom và snapshot phụ thuộc hệ quản trị |
-| `SERIALIZABLE` | Bị ngăn | Bị ngăn | Bị ngăn | Kết quả tương đương một thứ tự chạy tuần tự hợp lệ; có thể khóa, chờ hoặc hủy transaction để tránh lịch thực thi không an toàn |
+| `READ UNCOMMITTED` | Possible | Possible | Possible | Weakest level; some DBMSs do not truly support it and treat it as `READ COMMITTED` |
+| `READ COMMITTED` | Prevented | Possible | Possible | Each statement reads only committed data per DBMS rules; often a good balance for CRUD |
+| `REPEATABLE READ` | Prevented | Prevented per standard definition | Standard allows phantoms | Keeps repeated reads more consistent; phantom and snapshot handling depend on DBMS |
+| `SERIALIZABLE` | Prevented | Prevented | Prevented | Outcome is equivalent to a valid serial execution order; may lock, wait, or abort transactions to avoid unsafe schedules |
 
-Ba cột hiện tượng đọc trong bảng không mô tả đầy đủ mọi dạng xung đột ghi. Đặc biệt, không thể chỉ nhìn tên `REPEATABLE READ` để kết luận lost update hoặc write skew luôn được ngăn; cần xem cơ chế của hệ quản trị, cách câu lệnh cập nhật và cách ứng dụng phát hiện xung đột.
+The three read-phenomenon columns in the table do not describe every kind of write conflict. In particular, you cannot look at the name `REPEATABLE READ` alone and conclude that lost updates or write skew are always prevented; examine the DBMS mechanism, how update statements are written, and how the application detects conflicts.
 
-`SERIALIZABLE` không có nghĩa các transaction bắt buộc chạy lần lượt hoàn toàn. Hệ quản trị có thể cho phép chạy đồng thời nếu kết quả tương đương một thứ tự tuần tự; khi phát hiện xung đột không thể sắp xếp an toàn, nó có thể từ chối một transaction. Ứng dụng cần sẵn sàng thử lại transaction bị lỗi serialization khi phù hợp.
+`SERIALIZABLE` does not mean transactions are forced to run strictly one after another. A DBMS may allow concurrent execution whenever the result is equivalent to a serial order; when it detects a conflict that cannot be safely ordered, it may reject one transaction. The application must be ready to retry transactions failing serialization when appropriate.
 
-### Tên mức giống nhau không bảo đảm hành vi giống nhau
+### The Same Level Name Does Not Guarantee Identical Behavior
 
-Isolation level là hợp đồng ở mức logic, còn cơ chế thực thi phụ thuộc hệ quản trị:
+An isolation level is a logical contract, while execution mechanics depend on the DBMS:
 
-- PostgreSQL dùng MVCC. `READ COMMITTED` tạo snapshot cho từng câu lệnh; `REPEATABLE READ` giữ snapshot ổn định trong transaction và ngăn phantom theo cách triển khai của PostgreSQL, nhưng vẫn có thể gặp serialization anomaly/write skew. `SERIALIZABLE` dùng Serializable Snapshot Isolation và có thể hủy transaction khi phát hiện nguy cơ.
-- MySQL/InnoDB thường mặc định `REPEATABLE READ`. Consistent read, locking read và gap/next-key lock có hành vi khác nhau; locking read như `SELECT ... FOR UPDATE` có thể khóa cả khoảng khóa để bảo vệ một số điều kiện truy vấn.
-- Oracle thường dùng `READ COMMITTED` làm mặc định và cung cấp `SERIALIZABLE` với hành vi cần được hiểu theo tài liệu của Oracle.
+- PostgreSQL uses MVCC. `READ COMMITTED` creates a snapshot per statement; `REPEATABLE READ` keeps a stable snapshot for the transaction and prevents phantoms in PostgreSQL's implementation, though serialization anomalies/write skew can still occur. `SERIALIZABLE` uses Serializable Snapshot Isolation and may abort a transaction when risk is detected.
+- MySQL/InnoDB defaults to `REPEATABLE READ`. Consistent reads, locking reads, and gap/next-key locks behave differently; locking reads like `SELECT ... FOR UPDATE` can lock key ranges to protect certain query conditions.
+- Oracle commonly defaults to `READ COMMITTED` and provides `SERIALIZABLE` with semantics that must be understood from Oracle's documentation.
 
-Vì vậy, hãy kiểm tra tài liệu và cấu hình của đúng hệ quản trị đang chạy. Không nên chọn `REPEATABLE READ` chỉ vì tên nghe có vẻ đủ mạnh; cần xác nhận nó bảo vệ được bất biến cụ thể trong mô hình dữ liệu và loại truy vấn đang dùng.
+Therefore, inspect the documentation and configuration of the exact DBMS in use. Do not pick `REPEATABLE READ` just because the name sounds strong enough; confirm it protects the specific invariant given your data model and query types.
 
-## 4. Khi nào READ COMMITTED là đủ?
+## 4. When Is READ COMMITTED Enough?
 
-`READ COMMITTED` thường phù hợp khi mỗi câu lệnh có thể chấp nhận nhìn thấy dữ liệu đã commit mới nhất tại thời điểm câu lệnh chạy và nghiệp vụ không cần một snapshot nhất quán xuyên suốt nhiều lần đọc. Nó ngăn dirty read nhưng không tự ngăn hai transaction cùng vượt qua một bước kiểm tra dựa trên dữ liệu cũ.
+`READ COMMITTED` is usually appropriate when each statement can tolerate seeing the latest committed data at statement execution time and the business does not need a consistent snapshot across multiple reads. It prevents dirty reads but does not by itself stop two transactions from passing a check based on stale data.
 
-Ví dụ, nếu màn hình hiển thị thông tin sản phẩm và mỗi truy vấn có thể phản ánh cập nhật mới, `READ COMMITTED` thường đủ. Nhưng nếu ứng dụng đọc tồn kho rồi kiểm tra trước khi trừ, cần thêm cơ chế bảo vệ bước cập nhật.
+For instance, if a screen displays product details and each query can reflect recent updates, `READ COMMITTED` is usually enough. However, if the application reads stock and checks it before deducting, an additional protection mechanism is needed for the update step.
 
-Không nên tăng isolation cho mọi transaction theo cảm tính. Isolation mạnh hơn có thể làm tăng thời gian chờ, tranh chấp khóa, deadlock hoặc số lần transaction bị hủy và phải thử lại. Hãy xác định chính xác điều gì phải luôn đúng sau khi các transaction kết thúc.
+Do not raise isolation for every transaction on gut instinct. Stronger isolation can increase wait times, lock contention, deadlocks, or transaction aborts requiring retries. Identify precisely what must always hold true after transactions complete.
 
-## 5. Bảo vệ quy trình đọc-kiểm tra-cập nhật
+## 5. Protecting the Read-Check-Update Workflow
 
-Có nhiều cách bảo vệ quy trình này. Lựa chọn phụ thuộc vào việc bất biến liên quan một hàng hay nhiều hàng, mức cạnh tranh, khả năng chờ và chi phí thử lại.
+There are several ways to protect this workflow. The choice depends on whether the invariant involves one row or multiple rows, contention levels, wait tolerance, and retry costs.
 
-### Cách 1: cập nhật có điều kiện trong một câu lệnh
+### Approach 1: Conditional Update in One Statement
 
-Nếu chỉ cần trừ số lượng của một sản phẩm, hãy gộp điều kiện và cập nhật vào cùng một câu SQL:
+If you only need to deduct quantity for a single product, combine the condition and update into a single SQL statement:
 
 ```sql
 UPDATE inventory
@@ -121,14 +121,14 @@ WHERE product_id = :productId
   AND available >= :quantity;
 ```
 
-Sau khi thực thi, kiểm tra số hàng bị ảnh hưởng:
+After execution, check the number of affected rows:
 
-- `1` hàng được cập nhật: điều kiện còn đủ hàng tại thời điểm ghi, thao tác trừ đã thành công.
-- `0` hàng được cập nhật: không tìm thấy sản phẩm hoặc không còn đủ hàng; ứng dụng xử lý theo hợp đồng nghiệp vụ.
+- `1` row updated: sufficient stock existed at write time; deduction succeeded.
+- `0` rows updated: product not found or insufficient stock; the application handles per business contract.
 
-Việc kiểm tra và thay đổi cùng nằm trong một câu lệnh nguyên tử ở cơ sở dữ liệu, nên hai transaction không thể cùng thành công dựa trên một giá trị cũ cho cùng điều kiện cập nhật đó. Câu lệnh vẫn cần chạy trong transaction phù hợp nếu nó là một phần của quy trình ghi nhiều dữ liệu liên quan.
+Because checking and modifying occur in a single atomic database statement, two transactions cannot both succeed based on a stale value for that same update condition. The statement still needs to run in an appropriate transaction if it is part of a workflow writing multiple related pieces of data.
 
-Ví dụ Spring Data JPA:
+Spring Data JPA example:
 
 ```java
 public interface InventoryJpaRepository
@@ -170,11 +170,11 @@ class ReserveInventoryService {
 }
 ```
 
-Đây là ví dụ rút gọn. Cần kiểm tra cách ORM xử lý bulk update, persistence context và việc đồng bộ entity đã được nạp trước đó. Nếu transaction tiếp tục dùng một entity đang được quản lý, có thể cần refresh hoặc clear phù hợp để tránh đọc trạng thái cũ trong bộ nhớ. Ngoài ra, nên có constraint ở database để bảo vệ `available >= 0` như một lớp phòng vệ bổ sung.
+This is a simplified example. Check how your ORM handles bulk updates, the persistence context, and synchronization with previously loaded entities. If the transaction continues using an already managed entity, refreshing or clearing may be required to avoid reading stale in-memory state. Additionally, add a database constraint enforcing `available >= 0` as an extra layer of defense.
 
-### Cách 2: khóa bi quan khi đọc
+### Approach 2: Pessimistic Locking on Read
 
-Khi cần đọc nhiều trường, kiểm tra quy tắc rồi cập nhật cùng một hàng, có thể khóa hàng trước khi kiểm tra. Transaction khác muốn khóa hoặc cập nhật hàng đó phải chờ hoặc thất bại tùy timeout và hệ quản trị.
+When you must read multiple fields, evaluate rules, and then update the same row, you can lock the row before checking. Other transactions wanting to lock or update that row must wait or fail depending on timeouts and the DBMS.
 
 ```java
 public interface InventoryJpaRepository
@@ -201,13 +201,13 @@ public void reserve(UUID productId, int quantity) {
 }
 ```
 
-Khóa phải được lấy trong transaction và giữ tới khi transaction kết thúc. Transaction thứ hai sẽ đọc/kiểm tra sau khi có thể lấy khóa, vì thế nó nhìn thấy trạng thái đã cập nhật theo cơ chế của hệ quản trị. Khóa bi quan phù hợp khi xung đột thường xuyên và việc chờ có thể chấp nhận, nhưng làm giảm concurrency và có nguy cơ deadlock. Giữ transaction ngắn, lấy nhiều khóa theo thứ tự nhất quán và cấu hình timeout phù hợp.
+The lock must be acquired inside the transaction and held until the transaction ends. The second transaction reads and checks after acquiring the lock, so it sees the updated state per the DBMS mechanism. Pessimistic locking fits when conflicts are frequent and waiting is acceptable, though it reduces concurrency and introduces deadlock risk. Keep transactions short, acquire multiple locks in a consistent order, and configure appropriate timeouts.
 
-Khóa một hàng không tự động bảo vệ điều kiện trên những hàng chưa tồn tại hoặc tổng hợp nhiều hàng. Khi truy vấn theo khoảng hoặc predicate, cần hiểu rõ row lock, gap lock, predicate lock hoặc cơ chế tương ứng của hệ quản trị.
+Locking one row does not automatically protect conditions over non-existent rows or multi-row aggregations. When querying by ranges or predicates, understand row locks, gap locks, predicate locks, or the equivalent DBMS mechanism.
 
-### Cách 3: khóa lạc quan với version
+### Approach 3: Optimistic Locking with Version
 
-Khi xung đột không thường xuyên, có thể dùng optimistic locking. Entity có trường version; khi cập nhật, ORM chỉ ghi nếu version trong database vẫn bằng version đã đọc. Nếu transaction khác đã cập nhật trước, thao tác của transaction hiện tại không cập nhật được và phát sinh lỗi xung đột.
+When conflicts are infrequent, optimistic locking can be used. The entity has a version field; when updating, the ORM writes only if the database version still equals the read version. If another transaction updated first, the current transaction's update affects zero rows and raises a conflict error.
 
 ```java
 @Entity
@@ -222,91 +222,90 @@ class InventoryRow {
 }
 ```
 
-Với JPA, lỗi thường xuất hiện dưới dạng `OptimisticLockException` hoặc ngoại lệ Spring bọc tương ứng như `ObjectOptimisticLockingFailureException`. Ứng dụng cần coi đây là xung đột đồng thời, không phải kết quả thành công. Có thể báo người dùng thử lại hoặc thực hiện retry có giới hạn nếu thao tác có tính idempotent và nghiệp vụ cho phép.
+With JPA, errors typically surface as `OptimisticLockException` or a corresponding Spring wrapper such as `ObjectOptimisticLockingFailureException`. The application must treat this as a concurrency conflict, not a success. You can prompt the user to try again or perform a bounded retry if the operation is idempotent and permitted by the business.
 
-Optimistic locking phù hợp khi đọc nhiều hơn ghi và xung đột hiếm. Nó bảo vệ cập nhật cạnh tranh trên entity có version; nó không tự động bảo vệ một bất biến phụ thuộc vào nhiều hàng độc lập nếu các hàng đó không được version/kiểm tra trong cùng một cơ chế.
+Optimistic locking fits read-heavy workloads with rare conflicts. It protects concurrent updates on the versioned entity; it does not automatically protect an invariant depending on multiple independent rows unless those rows are versioned/checked within the same mechanism.
 
-### Cách 4: SERIALIZABLE cho bất biến phức tạp
+### Approach 4: SERIALIZABLE for Complex Invariants
 
-Nếu điều kiện phụ thuộc một tập hàng, ví dụ tổng số phòng đã đặt không vượt quá sức chứa, hoặc luôn phải có ít nhất một nhân viên trực, có thể cần `SERIALIZABLE` nếu không thể diễn đạt bất biến bằng constraint, cập nhật nguyên tử hoặc khóa phù hợp.
+If a condition depends on a set of rows — for example, total booked rooms not exceeding capacity, or always keeping at least one staff member on call — `SERIALIZABLE` may be needed if the invariant cannot be expressed via constraints, atomic updates, or targeted locks.
 
 ```java
 @Transactional(isolation = Isolation.SERIALIZABLE)
 public void confirmBooking(BookingCommand command) {
-    // Đọc số chỗ đã dùng và giới hạn.
-    // Kiểm tra điều kiện nghiệp vụ.
-    // Ghi booking mới.
+    // Read used spots and limit.
+    // Check business condition.
+    // Write new booking.
 }
 ```
 
-Ở mức này, database có thể chặn, trì hoãn hoặc hủy một transaction để đảm bảo kết quả tương đương thứ tự tuần tự. Lỗi serialization hoặc deadlock có thể xảy ra dù code không có lỗi cú pháp. Nếu retry, phải chạy lại **toàn bộ transaction** từ đầu với dữ liệu mới; không chỉ lặp lại câu UPDATE cuối cùng.
+At this level, the database may block, delay, or abort a transaction to guarantee an outcome equivalent to a serial order. Serialization errors or deadlocks can occur even without syntax or code bugs. When retrying, you must re-run **the entire transaction** from the start with fresh data, not merely repeat the final UPDATE statement.
 
-`SERIALIZABLE` là công cụ mạnh nhưng không miễn phí. Chỉ dùng khi bất biến cần bảo vệ đòi hỏi nó và nhóm đã thiết kế xử lý retry, timeout cùng tác dụng phụ. Không gửi email, gọi cổng thanh toán hoặc phát thông điệp không thể thu hồi trước khi transaction commit thành công; có thể dùng transactional outbox cho thông điệp cần phát sau commit.
+`SERIALIZABLE` is a powerful tool, not a free one. Use it only when the invariant requires it and the team has designed retry, timeout, and side-effect handling. Do not send emails, call payment gateways, or publish irreversible messages before the transaction commits successfully; use a transactional outbox for messages that must be emitted post-commit.
 
-## 6. Chọn chiến lược theo dạng bất biến
+## 6. Choosing a Strategy by Invariant Type
 
-| Dạng điều kiện | Cách thường nên cân nhắc trước | Khi nào cần isolation/khóa mạnh hơn |
+| Condition Type | Approach to Consider First | When Stronger Isolation/Locking Is Needed |
 | --- | --- | --- |
-| Một hàng có điều kiện số học, như số lượng không âm | `UPDATE ... WHERE available >= :q` và kiểm tra số hàng cập nhật | Khi còn các thay đổi liên quan khác phải nhất quán cùng lúc |
-| Một entity được nhiều người sửa, xung đột hiếm | Optimistic locking với `@Version` | Khi xung đột thường xuyên hoặc phải chờ để đọc trạng thái mới nhất |
-| Một hàng phải được đọc rồi quyết định nhiều bước, xung đột cao | Pessimistic write lock | Khi khóa hàng không đủ bảo vệ điều kiện trên tập dữ liệu |
-| Bất biến liên quan nhiều hàng hoặc predicate | Constraint, thiết kế dữ liệu, khóa phạm vi phù hợp hoặc `SERIALIZABLE` | Khi không thể chứng minh các cách yếu hơn bảo vệ được bất biến |
-| Dữ liệu chỉ dùng để hiển thị và chấp nhận hơi cũ | `READ COMMITTED` hoặc mô hình đọc phù hợp | Khi dữ liệu được dùng để quyết định một ghi có tác động nghiệp vụ |
+| Single row with arithmetic condition, e.g., non-negative stock | `UPDATE ... WHERE available >= :q` and check affected row count | When other related changes must remain consistent simultaneously |
+| Single entity edited by multiple users, rare conflicts | Optimistic locking with `@Version` | When conflicts are frequent or waiting to read latest state is required |
+| Single row requiring multi-step read-then-decide, high contention | Pessimistic write lock | When row locks cannot protect conditions across a dataset |
+| Invariant spanning multiple rows or predicates | Constraints, data design, appropriate range locking, or `SERIALIZABLE` | When weaker approaches cannot be proven to preserve the invariant |
+| Display-only data where slight staleness is acceptable | `READ COMMITTED` or an appropriate read model | When data drives a write with business impact |
 
-Hãy chọn cơ chế nhỏ nhất có thể bảo vệ đầy đủ bất biến, rồi xác minh bằng kiểm thử cạnh tranh trên hệ quản trị thực tế. Một transaction có thể dùng isolation mặc định của hệ quản trị; một transaction khác cần mức mạnh hơn. Không nhất thiết tăng isolation cho toàn bộ ứng dụng.
+Choose the smallest mechanism that fully protects the invariant, then verify with concurrency tests against the real DBMS. One transaction may use the DBMS default isolation while another needs a stronger level. Raising isolation globally across the whole application is unnecessary.
 
-## 7. Cấu hình isolation trong Spring
+## 7. Configuring Isolation in Spring
 
-Spring cho phép khai báo isolation ở `@Transactional`:
+Spring lets you declare isolation on `@Transactional`:
 
 ```java
 @Transactional(isolation = Isolation.READ_COMMITTED)
 public OrderSummary getOrderSummary(OrderId id) {
-    // Đọc dữ liệu phục vụ truy vấn.
+    // Read data for query.
 }
 ```
 
 ```java
 @Transactional(isolation = Isolation.REPEATABLE_READ)
 public ReportSnapshot buildReport(ReportFilter filter) {
-    // Nhiều lần đọc cần snapshot nhất quán theo semantics của DB.
+    // Multiple reads needing a consistent snapshot per DB semantics.
 }
 ```
 
-`Isolation.DEFAULT` dùng mức mặc định của transaction manager/database. Do đó, cùng một cấu hình ứng dụng có thể có hành vi khác khi chuyển hệ quản trị hoặc thay đổi cấu hình server. `@Transactional` cũng thường được áp dụng qua proxy của Spring; gọi một phương thức transactional khác trong cùng object (self-invocation) không đi qua proxy theo cách thông thường. Hãy đặt ranh giới transaction ở bean/phương thức được gọi qua proxy hoặc cấu hình transaction rõ ràng.
+`Isolation.DEFAULT` uses the default level of the transaction manager/database. Therefore, the exact same application config can behave differently when switching DBMS engines or changing server settings. `@Transactional` is also commonly applied via Spring proxies; calling another transactional method on the same object (self-invocation) bypasses the proxy by default. Place transaction boundaries on beans/methods invoked through proxies or configure transactions explicitly.
 
-Nếu một phương thức tham gia transaction đã tồn tại, thuộc tính isolation của lời gọi lồng nhau không nhất thiết thay đổi isolation đang có. Cần hiểu propagation và transaction manager của ứng dụng; không giả định một annotation ở phương thức con sẽ nâng mức cô lập cho transaction cha.
+If a method joins an already active transaction, the isolation attribute of the nested call does not necessarily change the existing isolation level. Understand your application's propagation and transaction manager; do not assume an annotation on a child method upgrades the parent transaction's isolation.
 
-## 8. Retry, lỗi đồng thời và tác dụng phụ
+## 8. Retries, Concurrency Errors, and Side Effects
 
-Khi database báo optimistic conflict, serialization failure hoặc deadlock, ứng dụng cần phân loại lỗi và quyết định có thử lại hay không:
+When the database reports an optimistic conflict, serialization failure, or deadlock, the application must classify the error and decide whether to retry:
 
-- Chỉ retry lỗi có thể phục hồi và có giới hạn số lần, khoảng chờ hoặc backoff.
-- Retry toàn bộ đơn vị công việc trong transaction mới để đọc lại trạng thái mới nhất.
-- Đảm bảo thao tác có idempotency hoặc dùng idempotency key để không tạo đơn, thanh toán hay ghi nhận trùng.
-- Không retry lỗi nghiệp vụ ổn định như thiếu hàng hoặc không đủ số dư nếu không có dữ liệu mới làm điều kiện thay đổi.
-- Tránh thực hiện tác dụng phụ bên ngoài trước commit; dùng outbox hoặc quy trình bù trừ khi cần phối hợp nhiều hệ thống.
+- Only retry recoverable errors, with bounded attempts, delays, or backoff.
+- Retry the entire unit of work in a new transaction to read the freshest state.
+- Ensure the operation is idempotent or uses an idempotency key so orders, payments, or records are not duplicated.
+- Do not retry stable business failures such as out-of-stock or insufficient balance unless new data changes the condition.
+- Avoid external side effects before commit; use an outbox or compensating workflows when coordinating across systems.
 
-Không nên đặt vòng lặp retry bên trong transaction đã bị đánh dấu rollback-only rồi tiếp tục sử dụng transaction đó. Retry cần được thực hiện ở ranh giới có thể mở transaction mới, chẳng hạn một lớp điều phối bên ngoài hoặc cơ chế retry được cấu hình phù hợp với transaction interceptor.
+Do not put a retry loop inside a transaction already marked rollback-only and keep reusing that transaction. Retries must occur at a boundary capable of opening a new transaction, such as an outer orchestration layer or a retry mechanism configured cleanly with the transaction interceptor.
 
-## 9. Kiểm thử quy trình đồng thời
+## 9. Testing Concurrent Workflows
 
-Kiểm thử thông thường với một transaction đơn lẻ không thể chứng minh quy trình read-check-update an toàn. Cần tạo cạnh tranh thật:
+Standard tests running a single transaction cannot prove a read-check-update workflow is safe. Real contention is required:
 
-1. Dùng ít nhất hai connection/transaction độc lập tới loại database mà ứng dụng chạy.
-2. Dùng latch hoặc barrier để hai transaction cùng đọc trước khi cho phép cập nhật, qua đó tái tạo race có kiểm soát.
-3. Chạy nhiều request cùng giữ chỗ khi chỉ còn số lượng giới hạn.
-4. Xác nhận số lượng không âm, số yêu cầu thành công không vượt quá số lượng ban đầu và các request thất bại nhận đúng kết quả nghiệp vụ.
-5. Với optimistic locking hoặc `SERIALIZABLE`, xác nhận lỗi xung đột được phát hiện và retry không tạo tác dụng phụ trùng lặp.
+1. Use at least two independent connections/transactions against the same database type the application runs in production.
+2. Use a latch or barrier so both transactions read before allowing updates, creating a controlled race condition.
+3. Run multiple concurrent requests trying to reserve limited stock.
+4. Verify quantity remains non-negative, successful requests never exceed initial quantity, and failed requests receive the proper business error.
+5. With optimistic locking or `SERIALIZABLE`, verify conflict errors are detected and retries do not create duplicate side effects.
 
-Không nên chỉ dựa vào H2 hoặc database giả lập nếu hành vi khóa, snapshot và isolation khác hệ quản trị production. Với quy tắc quan trọng, hãy kiểm thử tích hợp trên cùng engine hoặc cấu hình tương thích. Kiểm thử cần xác nhận cả kết quả cuối cùng và cách ứng dụng xử lý lỗi đồng thời.
+Do not rely solely on H2 or mock databases if locking, snapshot, and isolation semantics differ from the production DBMS. For critical rules, run integration tests on the matching engine or compatible configuration. Tests must verify both final outcomes and how the application handles concurrency errors.
 
-## Tự kiểm tra
+## Self-Check
 
-1. Vì sao `@Transactional` ở mức mặc định không tự bảo vệ bước đọc, kiểm tra rồi cập nhật?
-2. `READ COMMITTED` ngăn hiện tượng nào nhưng vẫn cho phép những vấn đề nào trong một quy trình read-check-update?
-3. Khi nào một câu `UPDATE ... WHERE available >= :quantity` có thể bảo vệ bất biến tốt hơn việc đọc rồi cập nhật trong Java?
-4. Optimistic locking với `@Version` phát hiện xung đột ra sao và giới hạn của nó là gì?
-5. Vì sao write skew trên nhiều hàng có thể tồn tại dù hai transaction không cập nhật cùng một hàng?
-6. Khi database hủy transaction vì serialization failure, retry nên được thực hiện ở phạm vi nào?
-
+1. Why does `@Transactional` at the default level not automatically protect a read-check-update sequence?
+2. What does `READ COMMITTED` prevent, and what issues does it still allow in a read-check-update workflow?
+3. When can an `UPDATE ... WHERE available >= :quantity` statement protect an invariant better than reading and updating in Java?
+4. How does optimistic locking with `@Version` detect conflicts, and what are its limitations?
+5. Why can multi-row write skew still occur even when two transactions never update the same row?
+6. When the database aborts a transaction due to a serialization failure, at what scope should the retry happen?

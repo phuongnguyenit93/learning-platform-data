@@ -1,63 +1,63 @@
-# Batch size restriction: giới hạn kích thước lô theo chi phí và quy tắc nghiệp vụ
+# Batch size restriction: limiting batch size by cost and business rules
 
-Trong chương **Batch Operations**, batch size restriction là việc giới hạn lượng công việc mà một yêu cầu hoặc một tác vụ hàng loạt được phép đưa vào hệ thống. Kích thước không chỉ là số ID trong JSON; nó còn có thể là dung lượng đầu vào, số đối tượng thực sự bị tác động, số quan hệ mở rộng và chi phí gọi các hệ thống khác.
+In the **Batch Operations** chapter, batch size restriction is limiting the amount of work a single batch request or task is permitted to introduce into the system. Size is not just the count of IDs in JSON; it can also be input payload size, the number of objects actually affected, the number of expanded relationships, and the cost of calling other systems.
 
-Trong module bảo vệ logic nghiệp vụ, một lô quá lớn có thể làm cạn tài nguyên, giữ khóa lâu, chiếm quota hoặc khiến quy trình bỏ sót kiểm tra quyền và trạng thái. Chia một yêu cầu thành nhiều lô cũng có thể làm vượt giới hạn cộng dồn nếu hệ thống chỉ kiểm tra từng request riêng lẻ.
+In the Business Logic Security module, an oversized batch can exhaust resources, hold locks for too long, consume quotas, or cause a workflow to miss permission and state checks. Splitting one request into multiple batches can also exceed cumulative limits if the system only checks each individual request in isolation.
 
-Bài học sử dụng ví dụ duyệt hàng loạt đề nghị chi. Các con số giới hạn chỉ minh họa hợp đồng, không phải kết quả đo hiệu năng hoặc khuyến nghị áp dụng nguyên trạng cho mọi hệ thống.
+This lesson uses an expense-request batch approval example. Limit numbers are strictly illustrative of the contract, not performance benchmark results or recommendations to apply verbatim to every system.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt giới hạn số mục với giới hạn dung lượng, chi phí và quota nghiệp vụ.
-- Đặt kiểm tra ở đúng giai đoạn, trước khi cấp tài nguyên hoặc tạo hiệu ứng.
-- Giữ quyền theo từng đối tượng, version và snapshot trong một batch.
-- Xác định rõ atomicity khi chia chunk hoặc xử lý nền.
-- Thiết kế retry và idempotency không làm lặp các mục đã hoàn tất.
-- Kiểm thử lô trùng, lô trộn tenant, request đồng thời và giới hạn xuyên nhiều lô.
+- Distinguish item-count limits from payload size, processing cost, and business quota limits.
+- Place checks at the right stage, before allocating resources or creating effects.
+- Preserve per-object authorization, version, and snapshot checks within a batch.
+- Clearly define atomicity when splitting chunks or processing in the background.
+- Design retries and idempotency so completed items are not repeated.
+- Test duplicate batches, cross-tenant batches, concurrent requests, and limits spanning multiple batches.
 
-## 1. Batch hợp lệ về cú pháp vẫn có thể gây hậu quả lớn
+## 1. A syntactically valid batch can still cause major impact
 
-Giả sử endpoint nhận một mảng đề nghị cần duyệt. Mỗi mục chỉ có một ID và vài điều kiện phiên bản, nhưng một request có thể chứa hàng chục nghìn mục.
+Suppose an endpoint accepts an array of requests to approve. Each item has only an ID and a few version preconditions, yet one request could contain tens of thousands of items.
 
-Nếu hệ thống tải toàn bộ graph dữ liệu, kiểm tra quyền, giữ khóa và ghi audit trong một transaction dài, request đó có thể:
+If the system loads the entire data graph, checks permissions, holds locks, and writes audits in one long transaction, that request can:
 
-- Tiêu thụ nhiều bộ nhớ và kết nối cơ sở dữ liệu.
-- Giữ khóa khiến các thao tác hợp lệ khác phải chờ.
-- Gây nhiều lời gọi policy hoặc dịch vụ phụ thuộc.
-- Tạo số lượng lớn sự kiện, thông báo hoặc công việc tiếp theo.
-- Làm việc phục hồi, retry và giải thích kết quả trở nên khó kiểm soát.
+- Consume excessive memory and database connections.
+- Hold locks that force other valid operations to wait.
+- Trigger numerous calls to policy engines or dependent services.
+- Generate huge volumes of events, notifications, or follow-up jobs.
+- Make recovery, retries, and outcome explanation hard to control.
 
-Rủi ro nghiệp vụ cũng quan trọng. Một implementation có thể kiểm tra quyền cho mục đầu, bỏ qua mục không tìm thấy hoặc tiếp tục sau lỗi rồi báo cả lô thành công. Kích thước lớn thường làm những đường xử lý tắt này khó phát hiện hơn.
+Business risks are equally critical. An implementation might check permissions on the first item, skip not-found items, or continue after errors and still report the entire batch succeeded. Large batch sizes often make these shortcuts harder to detect.
 
-Giới hạn batch giúp ràng buộc phạm vi một lần thực thi. Nó không thay thế quyền từng mục, transaction hay quota tổng.
+Batch limits constrain the scope of a single execution. They do not replace per-item authorization, transactions, or aggregate quotas.
 
-## 2. Có nhiều loại giới hạn độc lập
+## 2. Multiple independent limit types exist
 
-| Giới hạn | Bảo vệ điều gì? | Ví dụ minh họa |
+| Limit | What does it protect? | Illustrative example |
 | --- | --- | --- |
-| Dung lượng request | Tài nguyên nhận và phân tích đầu vào | Body được giải mã không quá 64 KiB |
-| Số mục thô | Số phần tử phải tiếp nhận và kiểm tra | Từ 1 đến 50 mục |
-| Số đối tượng phân biệt | Phạm vi công việc nghiệp vụ thực sự | Không nhận hai mục cho cùng đề nghị trong lô |
-| Độ sâu và dữ liệu lồng nhau | Tài nguyên parser và graph xử lý | Chỉ nhận schema lệnh hẹp, có giới hạn cấu trúc |
-| Chi phí có trọng số | Công việc không đồng đều giữa các mục | Tổng chi phí dự kiến không vượt ngân sách xử lý |
-| Số lô đang chờ hoặc chạy | Công bằng và năng lực xử lý | Hạn mức theo actor, tenant và hệ thống |
-| Phạm vi toàn job | Tổng công việc dù được chia nhiều chunk | Job có số mục và thời hạn tối đa |
-| Quota nghiệp vụ | Giá trị hoặc tài nguyên được phép sử dụng | Tổng giá trị duyệt trong kỳ theo policy |
+| Request payload size | Input ingestion and parsing resources | Decoded body at most 64 KiB |
+| Raw item count | Number of elements to ingest and validate | From 1 to 50 items |
+| Distinct object count | Actual business work scope | Reject two items for the same request in a batch |
+| Depth and nested data | Parser and processing graph resources | Accept only narrow command schemas with structural bounds |
+| Weighted cost | Uneven work across items | Total estimated cost within processing budget |
+| Pending or running batch count | Fairness and processing capacity | Limits per actor, tenant, and system |
+| Whole-job scope | Total work even when split into chunks | Job has maximum item count and deadline |
+| Business quota | Permitted value or resource usage | Total approved amount in period per policy |
 
-Một body nhỏ vẫn có thể tham chiếu một đối tượng có rất nhiều phần tử con. Một lô chỉ có vài mục vẫn có thể dùng hết ngân sách nếu mỗi mục có giá trị lớn.
+A small body can still reference an object with a vast number of child elements. A batch with only a few items can still exhaust a budget if each item carries a large amount.
 
-Các giới hạn cần được đặt từ dữ liệu cấu hình có thẩm quyền. Client có thể đề xuất kích thước hoặc trang làm việc, nhưng không tự nâng trần bằng `limit`, `adminMode` hay `unlimited=true`.
+Limits must be set from authoritative configuration data. Clients may suggest batch or page sizes, but cannot raise the ceiling with `limit`, `adminMode`, or `unlimited=true`.
 
-## 3. Hợp đồng ví dụ cho duyệt hàng loạt
+## 3. Example contract for batch approval
 
-Giả sử endpoint chọn:
+Suppose the endpoint chooses:
 
-- Tối đa 50 mục cho một request.
-- Mỗi mục là một ý định duyệt trên một đề nghị và snapshot cụ thể.
-- Không cho lặp request ID hoặc client item ID trong cùng lô.
-- Actor phải có quyền và đủ điều kiện trên mọi đề nghị.
-- Lô này dùng ngữ nghĩa toàn bộ thành công hoặc không có quyết định duyệt nào được commit.
-- Những giới hạn về giá trị và quota vẫn được kiểm tra bằng dữ liệu máy chủ.
+- At most 50 items per request.
+- Each item is an approval intent on a specific request and snapshot.
+- Duplicate request IDs or client item IDs are disallowed within the same batch.
+- The actor must be authorized and eligible on every request.
+- This batch uses all-or-nothing semantics where either all succeed or no approval decision commits.
+- Value and quota limits are still checked using server-side data.
 
 ```http
 POST /expense-requests/batch-approve
@@ -82,39 +82,39 @@ Content-Type: application/json
 }
 ```
 
-Ví dụ HTTP dùng ID dễ đọc; code Java ở phần sau dùng UUID làm biểu diễn minh họa. Hợp đồng thực tế phải thống nhất một định dạng.
+The HTTP example uses readable IDs; the Java code later uses UUIDs as an illustrative representation. Real contracts must standardize on one format.
 
-Không nhận `itemCount` do client khai làm căn cứ duy nhất. Máy chủ đếm mảng thực tế. Không nhận trạng thái đích, người duyệt, số tiền hoặc hạn mức tùy ý trong từng mục.
+Do not trust a client-declared `itemCount` as the sole basis. The server counts the actual array. Do not accept target state, approver, arbitrary amount, or arbitrary limit inside each item.
 
-Giới hạn 50 mục của ví dụ không cho biết một transaction 50 mục luôn đủ nhanh. Cần đo với số truy vấn, quan hệ và hiệu ứng thực tế rồi điều chỉnh chính sách phù hợp.
+The example's 50-item limit does not guarantee a 50-item transaction is always fast enough. Measure with real query counts, relationships, and effects, then adjust policy accordingly.
 
-## 4. Kiểm tra sớm, nhưng không bỏ kiểm tra tại điểm thực thi
+## 4. Validate early, without skipping execution-time checks
 
-Một pipeline có thể là:
+A pipeline might look like:
 
 ```mermaid
 flowchart TD
-    A["Giới hạn kết nối và dung lượng đầu vào"] --> B["Parser có giới hạn cấu trúc và số mục"]
-    B --> C["Xác thực actor và tenant"]
-    C --> D["Kiểm tra số mục, trùng lặp và schema lệnh"]
-    D --> E["Kiểm tra admission và tài nguyên xử lý"]
-    E --> F["Tải dữ liệu có scope, đánh giá quyền từng mục"]
-    F --> G["Kiểm tra chi phí, trạng thái, quota và version"]
-    G --> H["Thực thi theo atomicity đã cam kết"]
-    H --> R["Kết quả bền vững, audit và retry an toàn"]
+    A["Connection and input size limits"] --> B["Parser with structure and item-count limits"]
+    B --> C["Authenticate actor and tenant"]
+    C --> D["Validate item count, duplicates, and command schema"]
+    D --> E["Admission and processing resource checks"]
+    E --> F["Load scoped data, evaluate per-item permissions"]
+    F --> G["Check cost, state, quota, and version"]
+    G --> H["Execute under promised atomicity"]
+    H --> R["Durable outcome, audit, and safe retry"]
 ```
 
-Header dung lượng có thể hỗ trợ từ chối sớm, nhưng cần giới hạn số byte thực sự đọc theo cơ chế HTTP của hệ thống. Không tin một giá trị khai nhỏ trong khi luồng dữ liệu tiếp tục vượt trần.
+Size headers can support early rejection, but actual bytes read must be bounded by the system's HTTP mechanism. Do not trust a small declared header value when the data stream continues past the ceiling.
 
-Nếu hỗ trợ nén, giới hạn kích thước trên đường truyền và sau giải nén cần được xem riêng. Giới hạn chỉ ở dữ liệu nén không bảo vệ parser khỏi một nội dung giải mã quá lớn.
+If compression is supported, wire size limits and post-decompression size limits must be enforced separately. Limiting only compressed bytes does not protect the parser from an oversized decompressed payload.
 
-Kiểm tra số mục sau khi đã dựng một mảng khổng lồ vẫn chặn được phần nghiệp vụ nhưng chưa bảo vệ giai đoạn parse. Cần trần body và giới hạn parser, hoặc xử lý có giới hạn khi đọc nếu nền tảng hỗ trợ.
+Checking item count after materializing a massive array still blocks business logic, but leaves the parsing stage unprotected. Enforce body caps and parser limits, or bounded streaming reads if supported by the platform.
 
-Ở tầng service vẫn kiểm tra lại hợp đồng batch. Một lời gọi từ worker, import hoặc test nội bộ có thể không đi qua đúng gateway HTTP, nên không dựa vào một lớp ngoài làm bảo đảm duy nhất.
+Re-check the batch contract at the service layer as well. Calls from workers, imports, or internal tests may bypass the HTTP gateway, so never rely on one outer layer as the sole safeguard.
 
-## 5. Minh họa Java: giới hạn số mục trước khi mở rộng công việc
+## 5. Java illustration: limiting item count before expanding work
 
-Đoạn mã dùng record của Java 16 trở lên. Nó chỉ kiểm tra cấu trúc batch đã được parser giới hạn; không thay thế trần dung lượng, quyền đối tượng hoặc transaction.
+The code uses Java 16+ records. It only validates the structure of a batch already bounded by the parser; it does not replace payload caps, object authorization, or transactions.
 
 ```java
 import java.util.ArrayList;
@@ -171,51 +171,51 @@ final class BatchApprovalInput {
 }
 ```
 
-Số phần tử thô được kiểm tra trước khi xây các tập ID. Nếu client gửi hàng nghìn bản sao cùng ID, việc chỉ đếm sau deduplicate sẽ không phản ánh chi phí tiếp nhận và kiểm tra đầu vào.
+The raw element count is checked before building ID sets. If a client sends thousands of copies of the same ID, counting only after deduplication will fail to reflect input ingestion and validation cost.
 
-Ví dụ giả định danh sách do parser của request tạo và không bị luồng khác sửa đồng thời. Khi đưa command sang xử lý nền, giữ bản sao bất biến và dữ liệu nhận diện ổn định thay vì chia sẻ một collection có thể tiếp tục bị thay đổi.
+The example assumes the list is produced by the request parser and not mutated concurrently by another thread. When handing the command off to background processing, keep immutable copies and stable identifiers rather than sharing a collection that can still be modified.
 
-`expectedVersion` và snapshot chỉ là tiền điều kiện được đề xuất. Chúng không chứng minh đề nghị thuộc tenant hoặc actor được phép duyệt. Các ngoại lệ minh họa cần được ánh xạ sang lỗi API đúng hợp đồng.
+`expectedVersion` and snapshot are only proposed preconditions. They do not prove the request belongs to the tenant or that the actor is allowed to approve it. The illustrative exceptions must be mapped to API errors per contract.
 
-## 6. Trùng lặp, mở rộng ngầm và chi phí có trọng số
+## 6. Duplicates, implicit expansion, and weighted cost
 
-Giới hạn số mục cần đi cùng một quy tắc về đối tượng thực sự bị tác động.
+Item-count limits must go hand in hand with rules on the objects actually affected.
 
-Ví dụ một mục có thể chứa:
+For example, a single item might contain:
 
 ```text
-customerId → toàn bộ hồ sơ của khách hàng
-folderId → mọi tài liệu bên trong
-filter = tất cả đề nghị đang chờ
+customerId → all records of the customer
+folderId → every document inside
+filter = all pending requests
 includeChildren = true
 ```
 
-Một mảng có 10 mục có thể dẫn tới hàng chục nghìn đối tượng. Nếu endpoint chỉ hỗ trợ ID cụ thể, schema phải từ chối những cơ chế mở rộng không được định nghĩa. Nếu nghiệp vụ cần chúng, phải giới hạn tập kết quả mở rộng và chi phí tương ứng.
+A 10-item array can expand into tens of thousands of objects. If the endpoint only supports explicit IDs, the schema must reject undefined expansion mechanisms. If the business requires them, bound the expanded result set and its corresponding cost.
 
-Có thể mô hình hóa:
+You can model this as:
 
 ```text
-cost(batch) = tổng estimatedCost(item)
+cost(batch) = sum of estimatedCost(item)
 cost(batch) <= processingBudget
 ```
 
-Chi phí được tính từ mô hình máy chủ, không từ `estimatedCost=1` do client khai. Nó có thể phản ánh số dòng, số quan hệ, số lần kiểm tra quyền hoặc lời gọi phụ thuộc.
+Cost is computed from a server-side model, not from a client-supplied `estimatedCost=1`. It can reflect row counts, relationships, permission checks, or dependent calls.
 
-Ước tính không phải bảo đảm chi phí thực tế. Cần trần mở rộng, số lời gọi và tài nguyên khi thực thi; nếu phải dừng, kết quả phải giữ đúng atomicity và trạng thái đã cam kết, không báo mọi mục đã xong.
+An estimate is not a guarantee of actual execution cost. Enforce expansion ceilings, call counts, and runtime resource caps; if forced to halt, outcomes must preserve atomicity and committed state rather than reporting everything finished.
 
-Với đối tượng con có thể tăng đồng thời, cần snapshot, version hoặc cơ chế đọc phù hợp để tập thực hiện không vượt khỏi tập đã được tính giới hạn ngoài ý muốn.
+When child objects can grow concurrently, use snapshots, versions, or appropriate read mechanisms so the execution set does not unexpectedly expand beyond the bounded set.
 
-## 7. Hạn chế kích thước không thay quyền từng mục
+## 7. Size limits do not replace per-item authorization
 
-Một batch nhỏ vẫn có thể chứa:
+Even a small batch can still contain:
 
-- Một đề nghị của tenant khác.
-- Một mục ngoài bộ phận được phép.
-- Đề nghị do chính reviewer tạo.
-- Một đối tượng đã bị hủy hoặc đã duyệt.
-- Snapshot không còn khớp nội dung hiện tại.
+- A request from another tenant.
+- An item outside the permitted department.
+- A request created by the reviewer themselves.
+- An already-canceled or already-decided object.
+- A snapshot that no longer matches current content.
 
-Các query tải dữ liệu phải giữ tenant và quan hệ phù hợp:
+Data-loading queries must preserve tenant and relationship bounds:
 
 ```sql
 SELECT id, department_id, requested_by_person_id,
@@ -225,129 +225,129 @@ WHERE tenant_id = :authorized_tenant_id
   AND id IN (:bound_request_ids);
 ```
 
-Danh sách ID cần được bind bằng cơ chế tham số phù hợp. Sau khi tải, kiểm tra từng đối tượng theo policy; không lấy quyền của mục đầu tiên áp dụng cho cả lô.
+The ID list must be bound using an appropriate parameterization mechanism. After loading, check each object against policy; never apply the first item's authorization to the entire batch.
 
-Nếu số bản ghi không khớp tập yêu cầu, không tự bỏ qua mục thiếu rồi báo thành công cả lô. Theo hợp đồng toàn bộ hoặc không gì cả của ví dụ, lô không được tạo quyết định khi còn mục chưa xác lập được thẩm quyền.
+If the record count does not match the requested set, do not silently skip missing items and report batch success. Under this example's all-or-nothing contract, the batch must produce no decisions when any item lacks established authority.
 
-Không truy vấn toàn cục để tiết lộ chính xác mục nào tồn tại ở tenant khác cho caller không được biết. Lỗi và kết quả từng mục nếu có phải giữ chính sách tiết lộ tài nguyên.
+Do not run global queries to disclose to an unauthorized caller exactly which items exist in another tenant. Any errors and per-item outcomes must follow the resource-disclosure policy.
 
-## 8. Chọn atomicity trước khi chia chunk
+## 8. Choose atomicity before chunking
 
-Có hai hợp đồng phổ biến:
+There are two common contracts:
 
-| Hợp đồng | Ý nghĩa | Điều cần bảo đảm |
+| Contract | Meaning | What must be ensured |
 | --- | --- | --- |
-| Toàn bộ hoặc không gì cả | Mọi mục hợp lệ và cùng được commit, hoặc không có thay đổi nghiệp vụ trong lô | Ranh giới transaction và dữ liệu bắt buộc phù hợp |
-| Thành công từng phần | Mỗi mục hoặc nhóm được commit độc lập theo hợp đồng | Kết quả bền vững từng mục và retry không lặp mục đã xong |
+| All or nothing | Either all items are valid and commit together, or no business changes occur in the batch | Appropriate transaction boundaries and required data |
+| Partial success | Each item or group commits independently per contract | Durable per-item outcomes and retries that do not repeat finished items |
 
-Với batch duyệt trong ví dụ:
+For the example approval batch:
 
 ```text
 BEGIN TRANSACTION
-  tải và bảo vệ tập đề nghị có scope theo thứ tự khóa thống nhất
-  xác minh đủ mọi mục, quyền, trạng thái, version và snapshot
-  kiểm tra giới hạn giá trị cùng quota liên quan
-  ghi các quyết định và cập nhật trạng thái có điều kiện
-  ghi audit, outbox và kết quả batch
+  load and protect scoped requests in consistent lock order
+  verify all items, permissions, state, version, and snapshot
+  check value limits and related quotas
+  write decisions and perform conditional status updates
+  write audit, outbox, and batch outcome
 COMMIT
 ```
 
-Nếu chia 1.000 mục thành 20 transaction rồi từng phần commit, kết quả không còn là một transaction toàn bộ hoặc không gì cả cho 1.000 mục. Một response cuối cùng không làm các commit trước đó tự rollback khi chunk sau lỗi.
+If 1,000 items are split into 20 transactions and committed piecewise, the result is no longer an all-or-nothing transaction for 1,000 items. A final error response does not automatically roll back earlier commits when a later chunk fails.
 
-Vì vậy, giới hạn nhỏ có thể giúp giữ một hợp đồng nguyên tử khả thi. Nếu cần tác vụ lớn, phải thiết kế hợp đồng job và kết quả từng phần rõ ràng, hoặc một cơ chế nghiệp vụ khác phù hợp.
+Therefore, small size limits help keep an atomic contract feasible. If large jobs are needed, design an explicit job and partial-outcome contract, or another appropriate business mechanism.
 
-Bù trừ cũng không đồng nghĩa rollback: một thông báo hoặc tác dụng bên ngoài đã xảy ra có thể không được thu hồi chỉ bằng cách đảo lại cột trạng thái.
+Compensation is also not equivalent to rollback: a notification or external effect that has already occurred may not be revocable simply by flipping a status column back.
 
-## 9. Chia nhiều lô không được đặt lại quota nghiệp vụ
+## 9. Splitting into multiple batches must not reset business quotas
 
-Chia một lô lớn thành nhiều lô nhỏ là cách sử dụng hợp lệ khi client cần tuân thủ giới hạn kỹ thuật. Nó trở thành đường vượt quy tắc nếu mỗi lô làm hệ thống quên một giới hạn đáng lẽ áp dụng xuyên nhiều lần gọi.
+Splitting one large batch into several smaller batches is legitimate usage when clients need to obey technical limits. It becomes a rule-bypass path if each batch makes the system forget a limit meant to span multiple calls.
 
-Ví dụ:
+For example:
 
 ```text
-mỗi request tối đa 50 mục
-khác với
-một actor chỉ được duyệt tổng giá trị nhất định trong kỳ
+max 50 items per request
+differs from
+an actor may only approve up to a certain total value per period
 ```
 
-Nếu chỉ kiểm tra tổng tiền trong từng batch, actor có thể gửi nhiều batch liên tiếp hoặc đồng thời để vượt mức cộng dồn. Số tiền phải lấy từ đề nghị và loại tiền được xác minh, không lấy tổng tự khai trong body.
+If only the sum within each batch is checked, an actor can send consecutive or concurrent batches to exceed the cumulative limit. Amounts must come from verified requests and currencies, never from a self-declared total in the body.
 
-Các giới hạn có thể cần ở nhiều cấp:
+Limits may be needed at multiple levels:
 
-- Số request hoặc công việc theo actor.
-- Công việc đang chờ và đang chạy theo tenant.
-- Tổng giá trị được xử lý trong kỳ theo policy.
-- Tài nguyên dùng chung như ngân sách, reservation hoặc quota tổ chức.
-- Các nhóm ý định liên quan nếu nghiệp vụ có quy tắc chống chia nhỏ giao dịch.
+- Requests or jobs per actor.
+- Pending and running jobs per tenant.
+- Total value processed within a period per policy.
+- Shared resources such as budgets, reservations, or organizational quotas.
+- Groups of related intents if business rules forbid transaction splitting (structuring).
 
-Việc kiểm tra và tiêu thụ giới hạn cần có cơ chế nhất quán giữa các request và instance. Hai batch cùng đọc “còn đủ quota” không được cùng vượt mức khi commit.
+Checking and consuming limits need a consistent mechanism across requests and instances. Two batches both reading "enough quota left" must not jointly exceed the limit at commit.
 
-Tách quota nghiệp vụ của hiệu ứng đã chấp nhận với giới hạn chống lạm dụng tính theo nỗ lực hoặc chi phí kiểm tra. Một lô toàn mục không hợp lệ có thể không tiêu thụ hạn mức duyệt nhưng vẫn cần giới hạn tần suất và tài nguyên xử lý.
+Separate business quotas for accepted effects from anti-abuse limits based on attempts or validation cost. A batch full of invalid items may consume no approval limit yet still require rate and processing-resource limits.
 
-## 10. Idempotency của batch và của từng mục
+## 10. Batch-level and item-level idempotency
 
-Nếu server commit nhưng client mất phản hồi, retry không được tạo thêm các quyết định hoặc tính lại quota như một batch mới.
+If the server commits and the client loses the response, a retry must not create additional decisions or re-charge quotas as a new batch.
 
-Phạm vi key có thể gồm tenant, actor và loại thao tác. Dấu vân tay phải ràng buộc tập mục, version, snapshot cùng những dữ liệu có ý nghĩa của lệnh.
+Key scope can include tenant, actor, and operation type. The fingerprint must bind the item set, versions, snapshots, and all meaningful command data.
 
-Thứ tự có thuộc ý định hay không cần được định nghĩa. Nếu các mục độc lập và thứ tự không có ý nghĩa, có thể chuẩn hóa theo một quy tắc ổn định. Nếu thứ tự quyết định phân bổ tài nguyên hoặc kết quả, không tự sắp xếp lại khi đối chiếu.
+Whether order is part of the intent must be defined. If items are independent and order is meaningless, normalization via a stable rule is possible. If order determines resource allocation or outcomes, never reorder when comparing.
 
-| Tình huống | Hành vi cần giữ |
+| Scenario | Behavior to uphold |
 | --- | --- |
-| Cùng key, cùng batch đã commit | Trả kết quả tương ứng theo quyền hiện tại, không chạy lại |
-| Cùng key nhưng đổi mục, snapshot hoặc atomicity có ý nghĩa | Từ chối tái sử dụng key cho ý định khác |
-| Key khác có các đối tượng đã được duyệt | State machine và ràng buộc quyết định ngăn hiệu ứng trùng |
-| Job thành công từng phần rồi restart | Nhận diện mục đã commit, không thực hiện lại phần đó |
-| Batch chưa commit và bị rollback | Không trả thành công từ một kết quả chưa có hiệu lực |
+| Same key, same committed batch | Return corresponding outcome per current permissions; do not re-run |
+| Same key, changed items, snapshot, or meaningful atomicity | Reject reusing the key for a different intent |
+| Different key containing already-approved objects | State machine and decision constraints prevent duplicate effects |
+| Partial-success job restarts | Identify committed items; do not re-execute those parts |
+| Uncommitted and rolled-back batch | Never return success from an ineffective outcome |
 
-Với xử lý từng phần, cần định danh và kết quả bền vững từng mục, thường liên kết qua batch ID và client item ID hoặc operation tương ứng. Chỉ lưu một cờ batch đã nhận không đủ để biết 15 mục đã commit trước khi worker dừng.
+With partial processing, durable per-item identifiers and outcomes are needed, usually linked via batch ID and client item ID or corresponding operation. Storing only a batch-accepted flag is not enough to know 15 items committed before a worker stopped.
 
-Idempotency key không cho phép vượt batch size hoặc quyền. Các ràng buộc lâu dài trên đối tượng vẫn phải giữ sau khi bản ghi key hết thời gian lưu.
+An idempotency key does not allow exceeding batch size or bypassing permissions. Long-term constraints on objects must still hold after the key record's retention expires.
 
-## 11. Job bất đồng bộ cần giới hạn toàn bộ công việc
+## 11. Asynchronous jobs must bound total work
 
-Đưa batch vào hàng đợi không làm chi phí biến mất. Nếu chỉ giới hạn chunk đang chạy mà không giới hạn tổng job, một actor vẫn có thể nạp một lượng công việc rất lớn.
+Putting a batch in a queue does not make the cost disappear. Bounding only the active chunk without bounding the whole job still lets an actor enqueue an unbounded amount of work.
 
-Một job cần quy định:
+A job must define:
 
 ```text
-tổng số mục hoặc phạm vi công việc được chấp nhận
-kích thước và mức song song của chunk
-thời gian sống hoặc deadline
-số job đang chờ và đang chạy
-ngân sách xử lý, số lần retry và điều kiện dừng
-quyền đọc kết quả, hủy hoặc tiếp tục
+total item count or accepted work scope
+chunk size and concurrency level
+time-to-live or deadline
+pending and running job limits
+processing budget, retry count, and stop conditions
+permissions to read results, cancel, or resume
 ```
 
-Nếu nhận file, cần giới hạn dung lượng và số dòng thực tế, kiểm tra cấu trúc và các định dạng giải nén được hỗ trợ. Muốn giữ hợp đồng toàn bộ hoặc không gì cả thì không được bắt đầu commit các dòng đầu trong khi chưa biết cuối file có vượt giới hạn hoặc không hợp lệ hay không, trừ khi đã có một thiết kế nguyên tử phù hợp khác.
+If accepting file uploads, limit both size and actual line count, validate structure, and restrict supported decompression formats. To uphold an all-or-nothing contract, do not start committing early lines before knowing whether the end of the file exceeds limits or is invalid, unless another appropriate atomic design is in place.
 
-Với lựa chọn bằng filter, cần xác định tập mục cố định hay động. Một job “mọi đề nghị đang chờ” có thể tiếp tục thu nhận dữ liệu mới ngoài dự kiến nếu query được chạy lại không có ranh giới.
+For filter-based selection, define whether the item set is static or dynamic. A job for "all pending requests" can keep pulling in unexpected new records if the query re-runs without boundaries.
 
-Có thể chốt một tập ID hoặc snapshot có giới hạn, đồng thời vẫn kiểm tra quyền và trạng thái theo ranh giới hiệu lực của job. Không để việc phân trang trở thành một cách xử lý vô hạn từ một request nhỏ.
+You can freeze a bounded set of IDs or snapshots while still checking permissions and state at the job's effective boundary. Never let pagination turn a small request into unbounded processing.
 
-`202 Accepted` chỉ cho biết công việc đã được tiếp nhận theo hợp đồng, không chứng minh mọi mục đã thành công. Job cần trạng thái và kết quả có thể truy vấn trong đúng scope.
+`202 Accepted` only indicates the work was accepted per contract, not that every item succeeded. Jobs need queryable states and outcomes within the proper scope.
 
-## 12. Fan-out và giới hạn của hệ thống phụ thuộc
+## 12. Fan-out and downstream dependency limits
 
-Một mục có thể tạo nhiều công việc tiếp theo: ghi audit, gửi thông báo, kiểm tra policy, tạo tài liệu hoặc gọi hệ thống ngoài. Cần tính cả fan-out đó khi chọn trần batch.
+One item can spawn many downstream tasks: writing audits, sending notifications, checking policies, generating documents, or calling external systems. Account for that fan-out when choosing batch ceilings.
 
-Không tạo một future hoặc thread không giới hạn cho mọi mục chỉ vì request đã qua kiểm tra số lượng. Mức song song cần có trần phù hợp với connection pool, worker và giới hạn bên nhận.
+Do not spawn unbounded futures or threads for every item simply because the request passed the item-count check. Concurrency must be capped to match connection pools, workers, and downstream limits.
 
-Các lớp kiểm soát có thể gồm:
+Control layers can include:
 
-- Giới hạn số lời gọi đang chạy cùng lúc.
-- Giới hạn công việc được xếp hàng cho mỗi tenant và toàn hệ thống.
-- Timeout và retry có kiểm soát theo loại phụ thuộc.
-- Cơ chế áp lực ngược để không tiếp nhận vượt năng lực đã cam kết.
-- Outbox và consumer có chống lặp cho hiệu ứng sau commit.
+- Limits on concurrent in-flight calls.
+- Queued work limits per tenant and system-wide.
+- Controlled timeouts and retries per dependency type.
+- Backpressure mechanisms to avoid accepting beyond committed capacity.
+- Outbox and deduplicating consumers for post-commit effects.
 
-Không giữ khóa cơ sở dữ liệu trong lúc chờ một loạt API ngoài trả lời. Nếu nghiệp vụ cần tác dụng phân tán, thiết kế operation và trạng thái trung gian thay vì giả định một transaction cục bộ bao trùm mọi hệ thống.
+Never hold database locks while waiting for a batch of external APIs to respond. If business logic requires distributed effects, design explicit operations and intermediate states instead of assuming a local transaction spans every system.
 
-Một timeout không chứng minh phía ngoài chưa thực hiện. Retry phải tiếp tục đúng operation và không nhân thêm tác dụng phụ chỉ vì batch được chia lại.
+A timeout does not prove the external side did not execute. Retries must resume the exact operation and never multiply side effects merely because the batch was re-partitioned.
 
-## 13. Phản hồi giới hạn và kết quả không được mơ hồ
+## 13. Limit responses and outcomes must not be ambiguous
 
-Với batch vượt số mục, có thể trả mã lỗi miền như:
+For a batch exceeding item count, a domain error code can be returned such as:
 
 ```json
 {
@@ -356,115 +356,115 @@ Với batch vượt số mục, có thể trả mã lỗi miền như:
 }
 ```
 
-Giới hạn số mục công khai trong hợp đồng có thể giúp client chia lô. Không cần tải đối tượng của tenant khác hoặc trả dữ liệu riêng tư để giải thích một lỗi kích thước.
+Publishing the item limit in the contract helps clients split batches. There is no need to load another tenant's objects or return private data to explain a size error.
 
-Phân biệt các loại lỗi:
+Distinguish error categories:
 
-| Loại | Ý nghĩa cần truyền đạt |
+| Category | Meaning to convey |
 | --- | --- |
-| Dung lượng quá lớn | HTTP `413` có thể phù hợp với hợp đồng payload |
-| Quá nhiều mục hoặc cấu trúc batch sai | Mã input hoặc mã miền nhất quán của API |
-| Vượt tần suất hoặc quota tiếp nhận | Kết quả giới hạn tương ứng, có hướng dẫn retry khi xác định được |
-| Mục không có quyền hoặc không tìm thấy trong scope | Không tiết lộ dữ liệu ngoài phạm vi |
-| Version hoặc trạng thái không phù hợp | Xung đột nghiệp vụ cần xử lý, không chỉ retry mù |
-| Lỗi tạm thời sau khi tiếp nhận | Có định danh để truy vấn hoặc retry cùng ý định |
+| Payload too large | HTTP `413` may fit the payload contract |
+| Too many items or invalid batch structure | Consistent API input or domain code |
+| Rate or admission quota exceeded | Corresponding limit response, with retry guidance when determinable |
+| Item unauthorized or not found in scope | Do not disclose out-of-scope data |
+| Incompatible version or state | Business conflict needing resolution, not blind retries |
+| Transient error after admission | Identifier to query or retry the same intent |
 
-Không âm thầm cắt còn 50 mục đầu rồi báo thành công cho toàn bộ input. Nếu endpoint hỗ trợ xử lý từng phần, phải có kết quả và định danh rõ cho từng mục theo hợp đồng.
+Never silently truncate to the first 50 items and report success for the entire input. If an endpoint supports partial processing, return explicit outcomes and identifiers for each item per contract.
 
-Số mục thành công, thất bại và còn chờ phải phản ánh đúng phần công việc đã được nhận và commit. Một lô bị từ chối ngay ở schema không cần giả tạo hàng trăm kết quả mục như thể đã kiểm tra quyền từng đối tượng.
+Succeeded, failed, and pending item counts must accurately reflect the work accepted and committed. A batch rejected at schema validation should not fabricate hundreds of item results as though per-object authorization had been evaluated.
 
-## 14. Cấu hình, đo chi phí và audit
+## 14. Configuration, cost measurement, and audit
 
-Giới hạn cần dựa trên công việc thực tế, không chỉ một con số thuận tiện trên giao diện. Đo với các trường hợp có số quan hệ, truy vấn và hiệu ứng cao trong phạm vi được hỗ trợ.
+Limits must be based on real work, not just a convenient UI number. Measure cases with high relationship counts, query counts, and effects within the supported scope.
 
-Các số liệu hữu ích:
+Useful metrics:
 
-- Số mục thô và số đối tượng phân biệt.
-- Byte nhận vào, byte sau giải mã và độ sâu dữ liệu nếu liên quan.
-- Số truy vấn, lời gọi phụ thuộc và công việc fan-out.
-- Thời gian chờ khóa, thời gian transaction và độ dài hàng đợi.
-- Batch bị từ chối, lô thành công từng phần và job quá deadline.
-- Chi phí theo actor, tenant và loại thao tác.
+- Raw item count and distinct object count.
+- Ingress bytes, post-decompression bytes, and data depth where relevant.
+- Query counts, dependency calls, and fan-out work items.
+- Lock wait duration, transaction duration, and queue depth.
+- Rejected batches, partially succeeded batches, and jobs exceeding deadlines.
+- Cost by actor, tenant, and operation type.
 
-Không lấy việc một lần thử 50 mục chạy nhanh làm bằng chứng cho mọi dữ liệu. Các mục có cùng hình dạng input có thể có chi phí xử lý rất khác nhau.
+Never take one fast 50-item test run as proof for all inputs. Items with identical input shapes can have vastly different processing costs.
 
-Nếu có mức giới hạn khác cho tenant hoặc công việc quản trị, lấy từ policy máy chủ và giữ trần tài nguyên hữu hạn. Không cho client tự khai role hoặc tier để tăng giới hạn.
+If limits vary by tenant or administrative job, read them from server policy and keep finite resource ceilings. Never let the client self-declare role or tier to raise limits.
 
-Audit nên nối được actor, tenant, batch ID, loại lệnh, số mục, chính sách giới hạn, từng operation và kết quả đã commit khi cần. Không log toàn bộ payload, credential hoặc dữ liệu đối tượng ngoài quyền chỉ để đếm batch.
+Audits should link actor, tenant, batch ID, command type, item count, limit policy, individual operations, and committed outcomes as needed. Never log full payloads, credentials, or out-of-scope object data just for batch counting.
 
-## 15. Kiểm thử giới hạn đầu vào và mở rộng công việc
+## 15. Testing input limits and work expansion
 
-| Ca kiểm thử | Kết quả cần giữ |
+| Test case | Result to uphold |
 | --- | --- |
-| Mảng rỗng | Từ chối theo hợp đồng, không tạo job vô nghĩa |
-| Một mục hợp lệ | Có ca đối chứng thực sự thành công |
-| Đúng mức tối đa | Xử lý đúng khi mọi điều kiện khác hợp lệ |
-| Vượt mức một mục | Từ chối trước phần công việc không được phép |
-| Nhiều bản sao cùng ID | Không giảm chi phí được tính chỉ nhờ deduplicate sau nhận |
-| Client item ID trùng nhưng request ID khác | Không làm kết quả hoặc retry ánh xạ nhầm |
-| Body nhỏ nhưng tham chiếu nhiều đối tượng con | Trần mở rộng hoặc chi phí vẫn có hiệu lực |
-| Body vượt dung lượng hoặc metadata khai thấp hơn thực tế | Không vượt trần đọc và parser của hệ thống |
-| Dữ liệu nén giải mã quá lớn nếu được hỗ trợ | Trần sau giải mã giữ được hiệu lực |
-| Payload sâu hoặc có trường mở rộng không hỗ trợ | Không tạo graph công việc ngoài schema |
-| Client gửi `limit` lớn hoặc cờ bỏ giới hạn | Không thay policy máy chủ |
-| Endpoint nhận filter thay danh sách ID | Phạm vi tổng job và dữ liệu mở rộng được kiểm soát |
+| Empty array | Reject per contract, create no meaningless job |
+| One valid item | Serve as a genuinely succeeding positive control |
+| Exactly at maximum | Process cleanly when all other conditions are valid |
+| Exceeding limit by one item | Reject before disallowed work begins |
+| Many copies of the same ID | Do not reduce accounted cost merely via post-ingestion deduplication |
+| Duplicate client item ID with different request IDs | Do not mis-map outcomes or retries |
+| Small body referencing many child objects | Expansion ceiling or cost cap remains effective |
+| Oversized body or declared metadata lower than reality | Does not exceed system read and parser ceilings |
+| Decompression bomb if compression supported | Post-decompression ceiling remains effective |
+| Deep payload or unsupported expansion fields | Does not build a work graph outside the schema |
+| Client sends large `limit` or bypass flag | Does not alter server policy |
+| Endpoint accepting filter instead of ID list | Total job scope and expanded data remain bounded |
 
-Quan sát việc parser, repository và worker đã thực hiện đến giai đoạn nào. Chỉ kiểm tra cuối cùng trả lỗi không chứng minh request quá lớn đã được chặn trước khi tiêu thụ tài nguyên không được phép.
+Observe how far the parser, repository, and worker actually ran. Merely asserting an error at the end does not prove an oversized request was blocked before consuming disallowed resources.
 
-Các kiểm thử về bộ nhớ hoặc thời gian cần tiêu chí phù hợp môi trường. Ưu tiên bằng chứng cấu trúc như trần byte, số mục, số lời gọi và mức song song; không dùng một ngưỡng thời gian ngẫu nhiên làm oracle duy nhất.
+Memory or timing tests need environment-appropriate criteria. Prefer structural evidence such as byte caps, item counts, call counts, and concurrency levels; do not rely on an arbitrary timing threshold as the sole oracle.
 
-## 16. Kiểm thử quyền, trạng thái và quota trên từng mục
+## 16. Testing per-item authorization, state, and quota
 
-Chuẩn bị một lô gồm các mục có trạng thái và quyền được kiểm soát độc lập:
+Prepare a batch containing items with independently controlled states and permissions:
 
-| Ca kiểm thử | Kết quả cần giữ |
+| Test case | Result to uphold |
 | --- | --- |
-| Mọi mục đúng tenant, đúng quyền, snapshot và version | Batch hợp lệ theo atomicity đã chọn |
-| Một mục ở tenant khác | Không xử lý mục đó hoặc làm lộ dữ liệu ngoài quyền |
-| Mục đầu hợp lệ, mục sau ngoài bộ phận | Không kế thừa quyền của mục đầu |
-| Một đề nghị do chính reviewer tạo | Quy tắc không tự duyệt vẫn áp dụng |
-| Một mục đã bị hủy hoặc đã được quyết định | Không bỏ qua rồi báo cả lô thành công |
-| Một snapshot không khớp | Không duyệt nội dung mới bằng bằng chứng cũ |
-| Tổng giá trị vượt quota dù từng mục dưới hạn mức | Chặn theo giới hạn tổng có thẩm quyền |
-| Chia thành nhiều batch dưới trần số mục | Quota xuyên batch không bị đặt lại |
-| Cùng actor qua nhiều thiết bị hoặc instance | Giới hạn cấp actor không bị nhân theo client |
-| Job lớn được chia thành nhiều chunk | Tổng phạm vi và atomicity phản ánh đúng hợp đồng |
+| All items valid tenant, permission, snapshot, and version | Batch valid under chosen atomicity |
+| One item in another tenant | Do not process that item or leak out-of-scope data |
+| First item valid, later item outside department | Does not inherit first item's permission |
+| One request created by the reviewer themselves | Non-self-approval rule still applies |
+| One item already canceled or decided | Do not skip it and report full batch success |
+| One snapshot mismatch | Do not approve new content using stale evidence |
+| Total value exceeds quota though each item is below limit | Blocked by authoritative aggregate limit |
+| Splitting into multiple batches below item-count ceiling | Cross-batch quota is not reset |
+| Same actor across multiple devices or instances | Actor-level limit is not multiplied per client |
+| Large job split into multiple chunks | Total scope and atomicity reflect the contract |
 
-Với lô toàn bộ hoặc không gì cả, xác minh mọi đối tượng và phần quota vẫn không đổi khi một điều kiện bắt buộc thất bại. Với lô từng phần, xác minh chính xác mục nào đã commit và phần nào có thể retry.
+For all-or-nothing batches, verify every object and quota remains unchanged when a mandatory condition fails. For partial batches, verify precisely which items committed and which can be retried.
 
-Expected phải dựa trên quy tắc nghiệp vụ và fixture độc lập, không chỉ đếm những gì production handler trả về rồi coi đó là kết quả đúng.
+Expectations must be grounded in business rules and independent fixtures, rather than merely counting what the production handler returned and treating it as correct.
 
-## 17. Kiểm thử concurrency, retry và lỗi giữa các bước
+## 17. Testing concurrency, retries, and mid-step failures
 
-| Kịch bản | Invariant hoặc hành vi cần giữ |
+| Scenario | Invariant or behavior to uphold |
 | --- | --- |
-| Hai batch cùng dùng phần quota còn lại | Tổng sử dụng không vượt mức sau commit |
-| Hai batch có các mục giao nhau | Không ghi hai quyết định trái invariant cho cùng nhiệm vụ |
-| Cùng key đến đồng thời | Chỉ một lần nhận quyền thực hiện cùng ý định |
-| Mất phản hồi sau commit | Replay không trừ quota hoặc tạo hiệu ứng thêm |
-| Worker dừng sau một số mục ở chế độ từng phần | Restart không thực hiện lại mục đã commit |
-| Lỗi giữa batch nguyên tử | Dữ liệu cục bộ bắt buộc rollback đầy đủ |
-| Lỗi gửi outbox hoặc thông báo sau commit | Retry phần gửi không chạy lại quyết định nghiệp vụ |
-| Quyền hoặc trạng thái thay đổi trong khi job chờ | Hành vi đúng ranh giới hiệu lực đã định |
-| Dữ liệu con tăng sau lúc tính chi phí | Không mở rộng công việc vượt hợp đồng mà không kiểm soát |
-| Nhiều job cùng được nhận trên nhiều instance | Trần công việc chờ và đang chạy vẫn đúng policy |
+| Two batches sharing remaining quota | Total consumption does not exceed limit after commit |
+| Two batches with overlapping items | Do not record two invariant-violating decisions for the same task |
+| Same key arriving concurrently | Only one execution authority granted for the same intent |
+| Lost response after commit | Replay does not deduct quota or create extra effects |
+| Worker stops partway in partial mode | Restart does not re-execute already-committed items |
+| Mid-batch failure in atomic batch | Local data must roll back completely |
+| Failure sending outbox or notification after commit | Retrying delivery does not re-run the business decision |
+| Permission or state changes while job waits | Behavior aligns with defined effective boundary |
+| Child data grows after cost calculation | Work does not expand beyond contract unchecked |
+| Multiple jobs accepted across instances | Pending and running job ceilings still obey policy |
 
-Oracle cần quan sát quyết định, trạng thái, version, sổ quota, reservation nếu có, job, từng item result, outbox và lời gọi tới fake provider. Một response lỗi không đủ nếu hiệu ứng đã xảy ra trước đó.
+Oracles must observe decisions, states, versions, quota ledgers, reservations if any, jobs, per-item results, outbox, and calls to fake providers. An error response is insufficient if an effect already occurred earlier.
 
-Dùng lịch thực thi có điểm đồng bộ và cơ chế lưu trữ phù hợp để tạo tranh chấp thật. Mock một số dư quota hoặc gọi hai batch tuần tự không chứng minh thao tác nhận quota là nguyên tử.
+Use execution schedules with synchronization points and appropriate storage to create real contention. Mocking a quota balance or calling two batches sequentially does not prove quota reservation is atomic.
 
-Phân biệt log của một lần thử bị từ chối với audit thành công. Không để số liệu tổng kết batch làm các mục chưa chạy trông như đã được xử lý hợp lệ.
+Distinguish logs of rejected attempts from success audits. Never let batch summary numbers make unrun items look validly processed.
 
-## 18. Cách đặt batch size restriction cho một thao tác
+## 18. How to establish batch size restrictions for an operation
 
-1. Xác định đơn vị công việc, đối tượng thực sự bị tác động và các đường mở rộng ngầm.
-2. Đặt trần dung lượng, parser, số mục thô, đối tượng phân biệt và dữ liệu lồng nhau.
-3. Định nghĩa chi phí xử lý, fan-out, mức song song và giới hạn toàn job.
-4. Chọn atomicity trước khi quyết định chia chunk hoặc đưa vào hàng đợi.
-5. Kiểm tra quyền, tenant, trạng thái, version và snapshot của từng mục.
-6. Bảo vệ quota nghiệp vụ xuyên request bằng dữ liệu có thẩm quyền và cơ chế nhất quán.
-7. Thiết kế key, item identity và kết quả bền vững để retry không chạy lại hiệu ứng.
-8. Trả lỗi hoặc trạng thái rõ ràng, không cắt lô hay bỏ mục âm thầm.
-9. Đo công việc thực tế, audit đủ phạm vi và kiểm thử ranh giới cùng các lịch chạy đồng thời.
+1. Identify the unit of work, actually affected objects, and implicit expansion paths.
+2. Set ceilings on payload size, parser, raw item count, distinct objects, and nested data.
+3. Define processing cost, fan-out, concurrency levels, and whole-job limits.
+4. Choose atomicity before deciding to chunk or enqueue.
+5. Verify per-item authorization, tenant, state, version, and snapshot.
+6. Protect business quotas across requests using authoritative data and consistent mechanisms.
+7. Design keys, item identities, and durable outcomes so retries never re-run effects.
+8. Return clear errors or statuses; never truncate batches or drop items silently.
+9. Measure real work, audit full scope, and test boundaries alongside concurrent schedules.
 
-Giới hạn batch có hiệu quả khi nó ràng buộc đúng lượng công việc và hậu quả nghiệp vụ, không chỉ độ dài một mảng. Các trần đầu vào, quyền từng mục, quota cộng dồn và ranh giới commit cần cùng giữ hiệu lực dù caller chia lô, retry hoặc chuyển công việc sang xử lý nền.
+Batch limits are effective when they bound actual workload and business consequences rather than merely the length of an array. Input ceilings, per-item authorization, cumulative quotas, and commit boundaries must hold together even if callers split batches, retry, or offload work to background processing.

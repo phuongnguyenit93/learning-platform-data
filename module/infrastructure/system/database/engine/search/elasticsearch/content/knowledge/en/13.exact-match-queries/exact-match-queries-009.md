@@ -1,27 +1,27 @@
-# Kiểm tra truy vấn bằng Validate API và tập dữ liệu đối chứng
+# Validating Queries with the Validate API and Golden Test Datasets
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Trong chương **Truy vấn chính xác** của module `DATABASE_ENGINE_SEARCH_ELASTICSEARCH`, một truy vấn có cú pháp hợp lệ chưa chắc trả về đúng document mà nghiệp vụ mong muốn. Khi xây dựng Query DSL, cần kiểm tra hai khía cạnh riêng:
+In the **Exact Match Queries** chapter of the `DATABASE_ENGINE_SEARCH_ELASTICSEARCH` module, a syntactically valid query does not guarantee it returns the right documents intended by business rules. When building Query DSL, two distinct aspects must be verified:
 
-- **Validate API** giúp xác nhận query có thể được Elasticsearch phân tích và kiểm tra theo mapping của index.
-- **Tập dữ liệu đối chứng** (*golden test dataset*) giúp xác nhận query thực sự trả về đúng tập document mong đợi, kể cả các trường hợp phải không khớp.
+- **Validate API** confirms that Elasticsearch can parse the query and check it against the index mapping.
+- **Golden test dataset** (*tập dữ liệu đối chứng*) confirms that the query actually returns the expected set of documents, including cases that must not match.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Gọi `_validate/query` để kiểm tra cấu trúc và khả năng thực thi của một Query DSL trước khi gửi search thật.
-2. Sử dụng `explain`, `rewrite` và `all_shards` để xem cách query được diễn giải và kiểm tra trên shard.
-3. Phân biệt **query hợp lệ** với **query đúng nghiệp vụ**, query trả kết quả với query trả đúng tập kết quả.
-4. Thiết kế tập dữ liệu đối chứng có positive cases, negative cases, giá trị biên và ID kết quả kỳ vọng.
-5. Viết các ca kiểm thử cho `term`, `terms`, `range`, `exists` và `bool`.
-6. So sánh ID thực tế với expected IDs, kiểm tra thứ tự, số lượng và các trường hợp hồi quy.
-7. Tổ chức quy trình kiểm tra Query DSL trong ứng dụng Java/Spring Data Elasticsearch và CI.
+1. Call `_validate/query` to check the structure and executability of Query DSL before running an actual search.
+2. Use `explain`, `rewrite`, and `all_shards` to inspect how a query is interpreted and checked across shards.
+3. Distinguish a **valid query** from a **business-correct query**, and a query returning results from a query returning the exact right result set.
+4. Design a golden dataset containing positive cases, negative cases, boundary values, and expected result IDs.
+5. Write test cases for `term`, `terms`, `range`, `exists`, and `bool`.
+6. Compare actual IDs against expected IDs, verifying order, counts, and regression cases.
+7. Organize a Query DSL verification workflow in Java/Spring Data Elasticsearch applications and CI.
 
-Các ví dụ sử dụng Elasticsearch REST API trong Kibana Dev Tools. Chi tiết phản hồi, khả năng rewrite và tham số hỗ trợ có thể khác theo phiên bản cluster; hãy kiểm tra API tương ứng với phiên bản đang vận hành.
+The examples use the Elasticsearch REST API in Kibana Dev Tools. Response details, rewrite behavior, and supported parameters may vary by cluster version; verify the API corresponding to your running version.
 
-## 1. Vì sao cần cả Validate API và dữ liệu đối chứng?
+## 1. Why Are Both the Validate API and a Golden Dataset Needed?
 
-Giả sử ứng dụng cần tìm sản phẩm thuộc danh mục `search`, có trạng thái `published` và giá không quá 300.000 VND.
+Suppose an application needs to find products in the `search` category, with status `published`, and price at most 300,000 VND.
 
 Query DSL:
 
@@ -39,30 +39,30 @@ Query DSL:
 }
 ```
 
-Có ít nhất ba câu hỏi cần trả lời:
+At least three questions must be answered:
 
-1. **Cú pháp có hợp lệ không?** JSON và Query DSL có được Elasticsearch chấp nhận không?
-2. **Mapping có tương thích không?** Các field có tồn tại, kiểu dữ liệu có hỗ trợ cách truy vấn đang dùng không?
-3. **Kết quả có đúng nghiệp vụ không?** Có trả đúng những sản phẩm được phép, và có loại đúng các sản phẩm không phù hợp không?
+1. **Is the syntax valid?** Do Elasticsearch parsers accept the JSON and Query DSL?
+2. **Is the mapping compatible?** Do the fields exist, and do their data types support the queries being used?
+3. **Are the results business-correct?** Does it return the permitted products and properly exclude ineligible ones?
 
-Validate API chủ yếu giải quyết câu hỏi thứ nhất và một phần câu hỏi thứ hai. Nó **không thực thi tìm kiếm để chứng minh tập hit đúng**. Câu hỏi thứ ba cần một tập dữ liệu có nhãn kỳ vọng và chạy Search API thật.
+The Validate API primarily addresses the first question and part of the second. It **does not execute a search to prove the hit set is right**. The third question requires a labeled dataset and running the real Search API.
 
-| Công cụ | Kiểm tra điều gì? | Không chứng minh được điều gì? |
+| Tool | What does it check? | What does it NOT prove? |
 |---|---|---|
-| `_validate/query` | Query có hợp lệ theo parser/mapping và có thể được rewrite hay không | Không chứng minh có hit hoặc hit đúng nghiệp vụ |
-| `_mapping` | Field type, analyzer và các thuộc tính mapping | Không chứng minh query builder tạo đúng điều kiện |
-| `_analyze` | Token được tạo bởi analyzer | Không chứng minh query cuối cùng trả đúng document |
-| Search API | Tập hit thực tế, tổng số, thứ tự, aggregation | Không tự biết tập kết quả nào là đúng theo nghiệp vụ |
-| Golden dataset + assertions | So sánh kết quả thực tế với kết quả được định nghĩa trước | Không thay thế kiểm tra hiệu năng ở quy mô production |
-| Integration test/CI | Kiểm tra hành vi query khi code hoặc mapping thay đổi | Không thay thế monitoring và đánh giá dữ liệu thật |
+| `_validate/query` | Whether the query is valid per parser/mapping and can be rewritten | Does not prove hits exist or are business-correct |
+| `_mapping` | Field types, analyzers, and mapping attributes | Does not prove the query builder emits the right conditions |
+| `_analyze` | Tokens emitted by an analyzer | Does not prove the final query returns the right documents |
+| Search API | Actual hit set, total count, ordering, aggregations | Does not know on its own which result set is business-correct |
+| Golden dataset + assertions | Compares actual results against predefined expectations | Does not replace performance testing at production scale |
+| Integration test/CI | Verifies query behavior when code or mappings change | Does not replace production monitoring and data evaluation |
 
-**Quy trình đúng:** validate cấu trúc query, chạy trên dữ liệu đối chứng, so sánh kết quả, sau đó mới đánh giá performance và triển khai.
+**Proper workflow:** validate query structure, run against a golden dataset, compare results, and only then evaluate performance and deploy.
 
-## 2. Validate API là gì?
+## 2. What Is the Validate API?
 
 ### 2.1. Endpoint
 
-Validate API có endpoint:
+The Validate API has the endpoint:
 
 ```http
 POST /products/_validate/query
@@ -75,9 +75,9 @@ POST /products/_validate/query
 }
 ```
 
-API kiểm tra query trong ngữ cảnh index được chỉ định. Có thể dùng nó trước khi gọi `_search` để phát hiện lỗi cấu trúc hoặc vấn đề liên quan mapping/query.
+The API validates the query in the context of the specified index. You can call it before `_search` to catch structural bugs or mapping/query mismatches.
 
-Một phản hồi thành công có thể có dạng:
+A successful response can look like:
 
 ```json
 {
@@ -90,17 +90,17 @@ Một phản hồi thành công có thể có dạng:
 }
 ```
 
-Các trường chi tiết phụ thuộc tham số request và phiên bản. Điểm cần quan sát là `valid`.
+Detailed fields depend on request parameters and version. The key field to inspect is `valid`.
 
-- `valid: true`: query được xác nhận hợp lệ theo phạm vi kiểm tra.
-- `valid: false`: query không hợp lệ trong ngữ cảnh được kiểm tra; xem `explanations` khi bật explain.
-- Lỗi HTTP/JSON hoặc lỗi phân tích request vẫn có thể được trả trực tiếp; cần đọc cả status code và response body.
+- `valid: true`: the query is confirmed valid within the checked scope.
+- `valid: false`: the query is invalid in the checked context; inspect `explanations` when `explain` is enabled.
+- HTTP/JSON errors or request parsing errors may still be returned directly; read both the status code and response body.
 
-**`valid: true` không có nghĩa query trả về document.** Một query tìm category không tồn tại vẫn có thể hợp lệ và trả zero hits.
+**`valid: true` does not mean the query returns documents.** A query looking up a non-existent category can still be valid and return zero hits.
 
-### 2.2. Validate API không chạy search để lấy hits
+### 2.2. Validate API Does Not Run Search to Fetch Hits
 
-Ví dụ:
+Example:
 
 ```http
 POST /products/_validate/query?explain=true
@@ -113,9 +113,9 @@ POST /products/_validate/query?explain=true
 }
 ```
 
-Query này có thể hợp lệ dù không có document nào mang category đó. Validate API không trả danh sách hit để chứng minh category có tồn tại.
+This query can be valid even when no document carries that category. The Validate API does not return a hit list to prove the category exists.
 
-Muốn biết dữ liệu có khớp hay không, cần chạy:
+To know whether data matches, run:
 
 ```http
 POST /products/_search
@@ -128,26 +128,26 @@ POST /products/_search
 }
 ```
 
-Search API mới trả `hits.total` và `hits.hits` để bạn so sánh với kỳ vọng.
+Only the Search API returns `hits.total` and `hits.hits` for you to compare against expectations.
 
-### 2.3. Validate API cũng không đánh giá relevance
+### 2.3. Validate API Does Not Evaluate Relevance Either
 
-Validate API không thay cho việc xem `_score`, thứ hạng hoặc chất lượng top-K. Query có thể hợp lệ nhưng:
+The Validate API is no substitute for inspecting `_score`, ranking, or top-K quality. A query can be valid yet:
 
-- Dùng sai field.
-- Dùng sai giá trị do khác chữ hoa/thường.
-- Bỏ quên một filter bắt buộc.
-- Dùng `should` nhưng cấu hình `minimum_should_match` không đúng.
-- Trả về nhiều document hơn hoặc ít hơn mong đợi.
-- Có query expansion làm thay đổi thứ hạng.
+- Use the wrong field.
+- Use the wrong value due to letter case differences.
+- Omit a mandatory filter.
+- Use `should` with an incorrect `minimum_should_match` setting.
+- Return more or fewer documents than expected.
+- Have query expansion that changes ranking.
 
-Những lỗi đó cần golden dataset và các phép assertion trên Search API.
+Those bugs require a golden dataset and assertions on the Search API.
 
-## 3. Các tham số hữu ích của Validate API
+## 3. Useful Validate API Parameters
 
 ### 3.1. `explain=true`
 
-Thêm `explain=true`:
+Add `explain=true`:
 
 ```http
 POST /products/_validate/query?explain=true
@@ -163,20 +163,20 @@ POST /products/_validate/query?explain=true
 }
 ```
 
-Response có thể bao gồm `explanations` cho biết query được diễn giải như thế nào ở shard được kiểm tra. Nội dung giải thích có thể hiển thị cấu trúc Lucene/query nội bộ sau khi chuyển đổi.
+The response can include `explanations` showing how the query is interpreted on the inspected shard. Explanations may display the internal Lucene/query structure after conversion.
 
-Sử dụng explain để:
+Use `explain` to:
 
-- Xác minh query clause có được nhận diện.
-- Quan sát cách query được chuyển đổi thành cấu trúc thực thi.
-- Phát hiện query bị rewrite theo cách không dự kiến.
-- Hỗ trợ debug khi mapping, field type hoặc query parser ảnh hưởng cách diễn giải.
+- Verify query clauses are recognized.
+- Observe how the query is converted into an executable structure.
+- Detect queries rewritten in unexpected ways.
+- Aid debugging when mappings, field types, or query parsers affect interpretation.
 
-Nội dung explanation là thông tin kỹ thuật để chẩn đoán; không nên phụ thuộc vào chuỗi nội bộ cụ thể như một API contract ổn định giữa các phiên bản.
+Explanation content is diagnostic technical output; do not depend on exact internal string formatting as a stable API contract across versions.
 
 ### 3.2. `rewrite=true`
 
-Thêm `rewrite=true` để yêu cầu Validate API hiển thị query sau khi rewrite:
+Add `rewrite=true` to ask the Validate API to show the query after rewriting:
 
 ```http
 POST /products/_validate/query?explain=true&rewrite=true
@@ -189,19 +189,19 @@ POST /products/_validate/query?explain=true&rewrite=true
 }
 ```
 
-Rewrite hữu ích khi query có thể được chuyển thành một dạng primitive hoặc cấu trúc cụ thể hơn trước khi thực thi. Ví dụ, các query dùng prefix, wildcard, fuzzy hoặc multi-term có thể được rewrite tùy loại query, cấu hình và mapping.
+Rewriting is helpful when a query can be lowered into a more primitive or specific structure before execution. For instance, queries using `prefix`, `wildcard`, `fuzzy`, or multi-term logic may be rewritten depending on query type, settings, and mapping.
 
-Cần phân biệt:
+Distinguish:
 
-- **Rewrite** là bước chuyển đổi biểu diễn query để thực thi.
-- **Search execution** là bước chạy query trên dữ liệu và thu thập hits.
-- **Scoring/explain của Search** là phân tích vì sao một document có điểm số nhất định.
+- **Rewrite** is the step transforming the query representation for execution.
+- **Search execution** is the step running the query over data and collecting hits.
+- **Search scoring/explain** analyzes why a document received a particular score.
 
-`rewrite=true` không phải lệnh trả về kết quả search và cũng không phải công cụ benchmark.
+`rewrite=true` does not return search results and is not a benchmarking tool.
 
 ### 3.3. `all_shards=true`
 
-Mặc định, Validate API thường chỉ kiểm tra trên một shard được chọn. Có thể yêu cầu kiểm tra tất cả shard:
+By default, the Validate API typically checks only a single selected shard. You can request checking across all shards:
 
 ```http
 POST /products/_validate/query?explain=true&all_shards=true
@@ -214,13 +214,13 @@ POST /products/_validate/query?explain=true&all_shards=true
 }
 ```
 
-Tham số này hữu ích khi target là alias hoặc tập index có nhiều mapping, hoặc khi cần quan sát kết quả validation trên nhiều shard. Response có thể có explanation tương ứng với shard/index được kiểm tra.
+This parameter is helpful when the target is an alias or index set with differing mappings, or when observing validation results across multiple shards. The response may contain explanations corresponding to inspected shards/indices.
 
-Không nên hiểu `all_shards=true` là kiểm thử toàn bộ dữ liệu nghiệp vụ. Nó mở rộng phạm vi **validation theo shard**, không thay thế chạy Search và so sánh expected IDs.
+Do not interpret `all_shards=true` as testing all business data. It widens the scope of **shard-level validation**, not a substitute for running Search and comparing expected IDs.
 
-### 3.4. Kết hợp các tham số
+### 3.4. Combining Parameters
 
-Ví dụ request kiểm tra kỹ hơn:
+Example of a more thorough validation request:
 
 ```http
 POST /products/_validate/query?explain=true&rewrite=true&all_shards=true
@@ -237,30 +237,30 @@ POST /products/_validate/query?explain=true&rewrite=true&all_shards=true
 }
 ```
 
-Đọc response theo trình tự:
+Read the response in order:
 
-1. HTTP status và lỗi request nếu có.
-2. `valid` tổng thể.
-3. `_shards.successful` và `_shards.failed`.
-4. `explanations[]` để xem cách từng shard diễn giải query.
-5. Nếu query hợp lệ, chạy cùng query qua `_search` trên dataset đối chứng.
+1. HTTP status and request errors if any.
+2. Overall `valid`.
+3. `_shards.successful` and `_shards.failed`.
+4. `explanations[]` to inspect how each shard interprets the query.
+5. If valid, run the exact same query through `_search` on the golden dataset.
 
-Nếu một shard validation thất bại, không nên bỏ qua chỉ vì những shard khác hợp lệ. Hãy kiểm tra mapping, trạng thái shard, target index/alias và lý do lỗi cụ thể.
+If one shard fails validation, do not ignore it just because other shards are valid. Inspect mappings, shard states, target indices/aliases, and the specific error reason.
 
-## 4. Validate API và các công cụ debug khác
+## 4. Validate API vs. Other Debugging Tools
 
-Elasticsearch có nhiều công cụ có tên gần giống nhau nhưng trả lời những câu hỏi khác nhau.
+Elasticsearch offers several tools with similar names that answer different questions.
 
-| Công cụ | Cách dùng | Câu hỏi |
+| Tool | How to call | Question |
 |---|---|---|
-| Validate API | `POST /index/_validate/query` | Query có hợp lệ theo ngữ cảnh index không? |
-| Search API `explain` | `POST /index/_search` với `"explain": true` | Vì sao một hit cụ thể có `_score` như vậy? |
-| Profile API | `"profile": true` trong Search request | Những phần nào của query tốn thời gian khi thực thi? |
-| Analyze API | `POST /index/_analyze` | Chuỗi được tách và chuẩn hóa thành token nào? |
-| Mapping API | `GET /index/_mapping` | Field có type và thuộc tính nào? |
-| Field capabilities | `_field_caps` | Một field có type/capability nhất quán giữa nhiều index không? |
+| Validate API | `POST /index/_validate/query` | Is the query valid in the index context? |
+| Search API `explain` | `POST /index/_search` with `"explain": true` | Why did a specific hit get that `_score`? |
+| Profile API | `"profile": true` in Search request | Which parts of the query spent execution time? |
+| Analyze API | `POST /index/_analyze` | Which tokens is a string split and normalized into? |
+| Mapping API | `GET /index/_mapping` | What types and attributes do fields have? |
+| Field capabilities | `_field_caps` | Does a field have consistent types/capabilities across multiple indices? |
 
-Ví dụ Search API giải thích điểm số:
+Example Search API score explanation:
 
 ```http
 POST /products/_search
@@ -274,9 +274,9 @@ POST /products/_search
 }
 ```
 
-`explain: true` ở Search response có thể kèm giải thích scoring theo từng hit. Đây **khác** với `explain=true` trong Validate API, vốn giải thích query ở cấp validation/rewrite.
+`explain: true` in a Search response can include per-hit scoring explanations. This **differs** from `explain=true` in the Validate API, which explains the query at validation/rewrite time.
 
-Ví dụ Profile API:
+Example Profile API:
 
 ```http
 POST /products/_search
@@ -290,65 +290,65 @@ POST /products/_search
 }
 ```
 
-Profile cung cấp thông tin thời gian thực thi chi tiết, nhưng bật profile có overhead và không nên mặc định bật cho mọi request production. Nó cũng không xác nhận query đúng về nghiệp vụ.
+Profile provides detailed execution timing, though enabling it incurs overhead and should not be on by default for all production requests. Nor does it verify business correctness of the query.
 
-## 5. Tập dữ liệu đối chứng là gì?
+## 5. What Is a Golden Test Dataset?
 
-### 5.1. Định nghĩa
+### 5.1. Definition
 
-Tập dữ liệu đối chứng là một tập document nhỏ, có cấu trúc và nội dung được kiểm soát để kiểm thử một truy vấn. Mỗi test case định nghĩa trước:
+A golden test dataset is a small, structured set of documents with controlled content used to test a query. Each test case predefines:
 
-- **Input query:** Query DSL cần kiểm tra.
-- **Expected IDs:** Danh sách document ID phải được trả về.
-- **Forbidden IDs:** ID không được xuất hiện.
-- **Expected count:** Tổng số hit kỳ vọng.
-- **Boundary cases:** Các giá trị ở đúng ngưỡng, ngay dưới/ngay trên ngưỡng.
-- **Reason:** Vì sao mỗi document phải khớp hoặc không khớp.
+- **Input query:** Query DSL under test.
+- **Expected IDs:** list of document IDs that must be returned.
+- **Forbidden IDs:** IDs that must not appear.
+- **Expected count:** expected total hit count.
+- **Boundary cases:** values right on the threshold, just below, and just above.
+- **Reason:** why each document must match or not match.
 
-Một golden dataset tốt không cần lớn. Nó cần **phân biệt được những lỗi query có khả năng xảy ra**.
+A good golden dataset does not need to be large. It needs to **distinguish the query bugs likely to occur**.
 
-Ví dụ, để kiểm tra filter `price_vnd <= 300000`, cần có:
+For example, to test the filter `price_vnd <= 300000`, you need:
 
-- Một document giá 300000: phải khớp.
-- Một document giá 299999: phải khớp.
-- Một document giá 300001: không được khớp.
-- Một document thiếu field giá: phải có hành vi được xác định rõ.
+- A document priced at 300000: must match.
+- A document priced at 299999: must match.
+- A document priced at 300001: must not match.
+- A document missing the price field: must have clearly defined behavior.
 
-Nếu chỉ có một document giá 100000, query dùng `lte`, `lt` hay thậm chí bỏ hẳn range vẫn có thể trả cùng kết quả. Dataset đó chưa đủ sức phân biệt lỗi.
+If you only had a single document priced at 100000, queries using `lte`, `lt`, or even omitting the range filter altogether would all return the same result. That dataset lacks discriminatory power to catch bugs.
 
-### 5.2. Positive và negative cases
+### 5.2. Positive and Negative Cases
 
-| Loại | Ý nghĩa | Ví dụ |
+| Type | Meaning | Example |
 |---|---|---|
-| Positive case | Document chắc chắn phải khớp | `category = search` trên sản phẩm thuộc search |
-| Negative case | Document không được khớp | `category = database` |
-| Boundary case | Giá trị đúng ngưỡng hoặc sát ngưỡng | `price_vnd = 300000` với `lte: 300000` |
-| Missing-field case | Field bị thiếu hoặc null | Document không có `published_at` |
-| Case-sensitivity case | Giá trị khác chữ hoa/thường | `Search` so với keyword `search` |
-| Combined-condition case | Phải thỏa nhiều filter cùng lúc | Category search AND status published |
-| Regression case | Kết quả đã từng đúng ở bản trước | Query được giữ lại sau khi sửa mapping |
+| Positive case | Document must definitely match | `category = search` on a search product |
+| Negative case | Document must not match | `category = database` |
+| Boundary case | Value at or adjacent to a threshold | `price_vnd = 300000` with `lte: 300000` |
+| Missing-field case | Field is absent or null | Document lacking `published_at` |
+| Case-sensitivity case | Value differing in letter case | `Search` vs. keyword `search` |
+| Combined-condition case | Must satisfy multiple filters simultaneously | Category `search` AND status `published` |
+| Regression case | Result that previously passed in an earlier version | Query preserved after a mapping fix |
 
-**Đừng chỉ kiểm tra document phải có mặt.** Kiểm tra document không được phép xuất hiện mới giúp phát hiện query thiếu điều kiện, dùng sai field hoặc mở rộng kết quả quá mức.
+**Do not test only documents that must be present.** Verifying documents that must be excluded catches missing filters, wrong fields, or overly broad results.
 
-### 5.3. Expected IDs phải ổn định
+### 5.3. Expected IDs Must Be Deterministic
 
-Nên sử dụng ID cố định trong dataset, ví dụ `p01` đến `p05`. Tránh dùng dữ liệu thay đổi theo thời gian như giá hiện tại, timestamp động hoặc random ID trong test cần kết quả lặp lại.
+Use fixed IDs in the dataset, such as `p01` through `p05`. Avoid time-varying data such as current prices, dynamic timestamps, or random IDs in tests requiring repeatable outcomes.
 
-Nếu kiểm tra thứ tự, cần khai báo sort rõ ràng. Không dựa vào thứ tự mặc định của Search API hoặc thứ tự tình cờ của shard.
+If checking order, declare an explicit sort. Never rely on default Search API ordering or incidental shard order.
 
-## 6. Thực hành: tạo golden dataset cho exact-match queries
+## 6. Hands-On Lab: Creating a Golden Dataset for Exact-Match Queries
 
-Bài lab sử dụng Kibana Dev Tools Console hoặc HTTP client tương đương. Index riêng là `es-lab-validate-009`. Bạn cần quyền tạo index, index document và chạy validate/search.
+This lab uses Kibana Dev Tools Console or an equivalent HTTP client. The dedicated index is `es-lab-validate-009`. You need permissions to create indices, index documents, and run validate/search.
 
-Kiểm tra trước khi tạo:
+Check before creating:
 
 ```http
 HEAD /es-lab-validate-009
 ```
 
-Nếu index đã tồn tại, chọn tên khác chưa sử dụng và thay thống nhất trong các request. Không xóa hoặc ghi đè index chứa dữ liệu khác.
+If the index already exists, pick an unused name and replace it consistently across requests. Never delete or overwrite indices holding other data.
 
-### Bước 1 — Tạo mapping có chủ đích
+### Step 1 — Create an Intentional Mapping
 
 ```http
 PUT /es-lab-validate-009
@@ -389,25 +389,25 @@ PUT /es-lab-validate-009
 }
 ```
 
-Mapping được chọn theo ngữ nghĩa:
+Mappings are chosen by semantics:
 
-- `sku`, `category`, `status`, `tags` là `keyword` cho exact match/aggregation.
-- `title` là `text` để dùng full-text query nếu cần; bài này không dùng nó cho exact-match assertions.
-- `price_vnd` là `long` để range/sort số.
-- `stock` là `integer`.
-- `published_at` là `date` với format xác định.
+- `sku`, `category`, `status`, `tags` are `keyword` for exact matches/aggregations.
+- `title` is `text` for full-text queries if needed; this lab does not use it for exact-match assertions.
+- `price_vnd` is `long` for numeric ranges/sorting.
+- `stock` is `integer`.
+- `published_at` is `date` with an explicit format.
 
-Kiểm tra mapping sau khi tạo:
+Verify the mapping after creation:
 
 ```http
 GET /es-lab-validate-009/_mapping
 ```
 
-Đừng tiếp tục nếu field type khác với dự kiến; khi đó các test sau có thể phản ánh mapping ngoài ý muốn.
+Do not proceed if field types differ from expectations; otherwise subsequent tests may reflect unintended mappings.
 
-### Bước 2 — Nạp năm document có ID cố định
+### Step 2 — Ingest Five Documents with Fixed IDs
 
-Dữ liệu được thiết kế để có kết quả positive, negative và boundary:
+Data is designed to provide positive, negative, and boundary outcomes:
 
 ```http
 POST /es-lab-validate-009/_bulk
@@ -424,20 +424,20 @@ POST /es-lab-validate-009/_bulk
 
 ```
 
-`_bulk` nhận NDJSON: mỗi dòng action đi kèm một dòng document và payload phải kết thúc bằng ký tự xuống dòng. HTTP 200 không đảm bảo tất cả item thành công; kiểm tra `errors: false` và từng `items[].index`. Nếu có lỗi, xem `items[].index.error` trước khi chạy test.
+`_bulk` accepts NDJSON: each action line is paired with a document line and the payload must end with a newline character. HTTP 200 does not guarantee all items succeeded; check `errors: false` and each `items[].index`. If there are errors, inspect `items[].index.error` before running tests.
 
-Refresh để Search thấy dữ liệu:
+Refresh so Search sees the data:
 
 ```http
 POST /es-lab-validate-009/_refresh
 GET /es-lab-validate-009/_count
 ```
 
-Kỳ vọng `count: 5`. Nếu không bằng 5, sửa nguyên nhân trước; không dùng một dataset thiếu document làm golden dataset.
+Expect `count: 5`. If it does not equal 5, fix the cause first; never use a dataset missing documents as a golden dataset.
 
-### Bước 3 — Lập bảng expected IDs trước khi chạy query
+### Step 3 — Build the Expected IDs Table Before Running Queries
 
-| Test | Điều kiện | Expected IDs | Forbidden IDs |
+| Test | Condition | Expected IDs | Forbidden IDs |
 |---|---|---|---|
 | T01 | `term category=search` | `p01, p02, p04` | `p03, p05` |
 | T02 | `terms status in [published, draft]` | `p01, p02, p03, p04` | `p05` |
@@ -445,14 +445,14 @@ Kỳ vọng `count: 5`. Nếu không bằng 5, sửa nguyên nhân trước; kh�
 | T04 | `price_vnd <= 300000` | `p01, p02, p03, p05` | `p04` |
 | T05 | Category search AND price ≤ 300000 AND stock > 0 | `p01` | `p02, p03, p04, p05` |
 | T06 | `exists(tags)` | `p01, p02, p03, p04` | `p05` |
-| T07 | `term category=Search` | Rỗng | Tất cả document |
+| T07 | `term category=Search` | Empty | All documents |
 | T08 | `published_at >= 2026-10-12` | `p03, p04, p05` | `p01, p02` |
 
-Bảng là **oracle** của bài lab: trước khi chạy truy vấn, đã xác định document nào đúng và vì sao. Nếu query trả tập ID khác, test phải thất bại dù query có `valid: true`.
+This table is the **oracle** of the lab: before executing queries, you have defined which documents are right and why. If a query returns a different ID set, the test must fail even if the query has `valid: true`.
 
-## 7. Kiểm tra query bằng Validate API
+## 7. Checking Queries with the Validate API
 
-### 7.1. T01 — Term query trên keyword
+### 7.1. T01 — Term Query on Keyword
 
 ```http
 POST /es-lab-validate-009/_validate/query?explain=true&rewrite=true
@@ -465,9 +465,9 @@ POST /es-lab-validate-009/_validate/query?explain=true&rewrite=true
 }
 ```
 
-Kỳ vọng `valid: true`. Explanation có thể hiển thị cách term query được diễn giải sau rewrite. Validate API chưa kiểm tra ba ID `p01`, `p02`, `p04`; bước đó sẽ được xác minh bằng Search API.
+Expect `valid: true`. The explanation can show how the term query is interpreted after rewriting. The Validate API has not checked the three IDs `p01`, `p02`, `p04` yet; that step will be verified with the Search API.
 
-### 7.2. T02 — Terms query
+### 7.2. T02 — Terms Query
 
 ```http
 POST /es-lab-validate-009/_validate/query?explain=true
@@ -480,9 +480,9 @@ POST /es-lab-validate-009/_validate/query?explain=true
 }
 ```
 
-Kỳ vọng query hợp lệ. `terms` khớp document có **ít nhất một** giá trị nằm trong danh sách đã cung cấp. Với field `status` đơn trị trong lab, kết quả là các document có trạng thái published hoặc draft.
+Expect a valid query. `terms` matches documents having **at least one** value from the provided list. For the single-valued `status` field in the lab, the result consists of documents in `published` or `draft` status.
 
-### 7.3. T03 — Bool filter nhiều điều kiện
+### 7.3. T03 — Bool Filter with Multiple Conditions
 
 ```http
 POST /es-lab-validate-009/_validate/query?explain=true&rewrite=true&all_shards=true
@@ -506,9 +506,9 @@ POST /es-lab-validate-009/_validate/query?explain=true&rewrite=true&all_shards=t
 }
 ```
 
-Kỳ vọng `valid: true`. `filter` có semantics AND: cả category và status phải cùng thỏa trên document cha.
+Expect `valid: true`. `filter` has AND semantics: both `category` and `status` must hold on the parent document.
 
-### 7.4. T04 — Range query trên field số
+### 7.4. T04 — Range Query on a Numeric Field
 
 ```http
 POST /es-lab-validate-009/_validate/query?explain=true
@@ -523,9 +523,9 @@ POST /es-lab-validate-009/_validate/query?explain=true
 }
 ```
 
-Kỳ vọng hợp lệ. Tuy nhiên, Validate API không chứng minh giá 300000 có được bao gồm đúng như ý định hay không; cần boundary case `p02` có giá đúng 300000 và `p04` có giá 450000 trong tập test.
+Expect valid. However, the Validate API does not prove whether 300000 is included as intended; you need boundary case `p02` priced at exact 300000 and `p04` priced at 450000 in the test set.
 
-### 7.5. T05 — Query kết hợp category, range và stock
+### 7.5. T05 — Query Combining Category, Range, and Stock
 
 ```http
 POST /es-lab-validate-009/_validate/query?explain=true
@@ -542,15 +542,15 @@ POST /es-lab-validate-009/_validate/query?explain=true
 }
 ```
 
-Kỳ vọng hợp lệ. Test dataset có:
+Expect valid. The test dataset has:
 
-- `p01`: search, giá 250000, stock 12 → khớp.
-- `p02`: search, giá 300000, stock 0 → không khớp vì hết hàng.
-- `p04`: search, giá 450000, stock 3 → không khớp vì vượt giá.
+- `p01`: search, price 250000, stock 12 → matches.
+- `p02`: search, price 300000, stock 0 → does not match because out of stock.
+- `p04`: search, price 450000, stock 3 → does not match because over price limit.
 
-Đây là ví dụ cho thấy một query đúng cú pháp vẫn cần **negative cases** để chứng minh tất cả điều kiện đã được đưa vào.
+This example shows why a syntactically valid query still needs **negative cases** to prove all conditions are included.
 
-### 7.6. T06 — Exists query
+### 7.6. T06 — Exists Query
 
 ```http
 POST /es-lab-validate-009/_validate/query?explain=true
@@ -563,9 +563,9 @@ POST /es-lab-validate-009/_validate/query?explain=true
 }
 ```
 
-Kỳ vọng hợp lệ. Query này sẽ kiểm tra indexed value của `tags`, không phải sự tồn tại key trong JSON theo nghĩa chung. Trong lab, `p05` không có field tags nên được dùng làm negative case.
+Expect valid. This query checks the indexed value of `tags`, not general JSON key presence. In the lab, `p05` lacks the `tags` field and serves as the negative case.
 
-### 7.7. T07 — Exact match khác chữ hoa/thường
+### 7.7. T07 — Exact Match with Mismatched Letter Case
 
 ```http
 POST /es-lab-validate-009/_validate/query?explain=true
@@ -578,13 +578,13 @@ POST /es-lab-validate-009/_validate/query?explain=true
 }
 ```
 
-Query vẫn **hợp lệ** dù giá trị viết hoa `S` không khớp với keyword `search` đã lập chỉ mục. Đây là ca quan trọng nhất để hiểu sự khác biệt giữa validation và semantics:
+The query is still **valid** even though uppercase `S` does not match the indexed keyword `search`. This is the most important test case for understanding the difference between validation and semantics:
 
-- `valid: true`: cú pháp và cách tham chiếu field được chấp nhận.
-- Search expected IDs: rỗng.
-- Nếu ứng dụng mong đợi không phân biệt hoa/thường, phải thiết kế normalizer/analyzer/mapping tương ứng thay vì chờ Validate API phát hiện.
+- `valid: true`: syntax and field reference are accepted.
+- Expected Search IDs: empty.
+- If the application expects case insensitivity, design the corresponding normalizer/analyzer/mapping rather than waiting for the Validate API to catch it.
 
-### 7.8. T08 — Range query trên date
+### 7.8. T08 — Range Query on Date
 
 ```http
 POST /es-lab-validate-009/_validate/query?explain=true
@@ -599,11 +599,11 @@ POST /es-lab-validate-009/_validate/query?explain=true
 }
 ```
 
-Kỳ vọng query hợp lệ. Search test sẽ xác minh các document `p03`, `p04` và `p05` được trả về. Nếu format ngày không tương thích mapping, Validate API có thể báo lỗi parse tùy query và phiên bản.
+Expect valid. Search testing will verify documents `p03`, `p04`, and `p05` are returned. If the date format is incompatible with the mapping, the Validate API may report a parse error depending on query and version.
 
-### 7.9. Kiểm tra query không hợp lệ
+### 7.9. Testing an Invalid Query
 
-Một query dùng tên query type không tồn tại:
+A query using a non-existent query type:
 
 ```http
 POST /es-lab-validate-009/_validate/query?explain=true
@@ -616,17 +616,17 @@ POST /es-lab-validate-009/_validate/query?explain=true
 }
 ```
 
-Request này được kỳ vọng **không được xác nhận hợp lệ**. Tùy phiên bản và dạng lỗi, API có thể trả `valid: false` kèm explanation hoặc trả lỗi HTTP/parser trực tiếp. Hãy đọc cả status code và response body; không giả định mọi lỗi đều có cùng một schema response.
+This request is expected **not to be validated as valid**. Depending on version and error type, the API may return `valid: false` with explanations or return an HTTP/parser error directly. Read both the status code and response body; do not assume all errors share a single response schema.
 
-Sau đó sửa query thành `term` hợp lệ và chạy lại. Một quy trình kiểm thử tốt phải chứng minh cả khả năng nhận diện query sai lẫn chấp nhận query đúng.
+Then fix the query to a valid `term` and re-run. A good verification workflow must demonstrate both catching invalid queries and accepting valid ones.
 
-## 8. Chạy Search API và đối chiếu expected IDs
+## 8. Running the Search API and Comparing Against Expected IDs
 
-Validate API đã xác nhận query có thể được diễn giải. Bây giờ gửi cùng query qua `_search` để kiểm tra dữ liệu thực tế.
+The Validate API has confirmed the queries can be interpreted. Now send the same queries via `_search` to check against actual data.
 
-Để thứ tự ổn định, các ví dụ dùng `sort` theo field `sku` kiểu `keyword`. Không dựa vào thứ tự mặc định của shard hoặc relevance khi bài test chỉ cần so sánh tập ID.
+For deterministic ordering, the examples use `sort` on the `keyword` field `sku`. Do not rely on default shard order or relevance when tests simply need to compare ID sets.
 
-### 8.1. T01 — Category search
+### 8.1. T01 — Category Search
 
 ```http
 POST /es-lab-validate-009/_search
@@ -644,9 +644,9 @@ POST /es-lab-validate-009/_search
 }
 ```
 
-Kỳ vọng ID theo thứ tự SKU: `p01`, `p02`, `p04`. Tổng số hit kỳ vọng: **3**.
+Expected IDs in SKU order: `p01`, `p02`, `p04`. Expected total hits: **3**.
 
-### 8.2. T02 — Status published hoặc draft
+### 8.2. T02 — Status Published or Draft
 
 ```http
 POST /es-lab-validate-009/_search
@@ -664,9 +664,9 @@ POST /es-lab-validate-009/_search
 }
 ```
 
-Kỳ vọng: `p01`, `p02`, `p03`, `p04`; tổng **4** hit. `p05` có status archived nên không được xuất hiện.
+Expected: `p01`, `p02`, `p03`, `p04`; total **4** hits. `p05` has status `archived` and must not appear.
 
-### 8.3. T03 — Category search và status published
+### 8.3. T03 — Category Search and Status Published
 
 ```http
 POST /es-lab-validate-009/_search
@@ -687,9 +687,9 @@ POST /es-lab-validate-009/_search
 }
 ```
 
-Kỳ vọng: **`p01` và `p04`**; tổng 2 hit. `p02` là draft nên bị loại, `p03` published nhưng category database nên bị loại.
+Expected: **`p01` and `p04`**; total 2 hits. `p02` is `draft` and excluded; `p03` is `published` yet in category `database`, so excluded.
 
-### 8.4. T04 — Giá không vượt 300000
+### 8.4. T04 — Price Not Exceeding 300000
 
 ```http
 POST /es-lab-validate-009/_search
@@ -709,9 +709,9 @@ POST /es-lab-validate-009/_search
 }
 ```
 
-Kỳ vọng: `p01`, `p02`, `p03`, `p05`; tổng 4 hit. `p02` chứng minh giá đúng 300000 được bao gồm bởi `lte`; `p04` với 450000 phải bị loại.
+Expected: `p01`, `p02`, `p03`, `p05`; total 4 hits. `p02` proves an exact price of 300000 is included by `lte`; `p04` at 450000 must be excluded.
 
-### 8.5. T05 — Search, giá hợp lệ và còn hàng
+### 8.5. T05 — Search, Eligible Price, and In Stock
 
 ```http
 POST /es-lab-validate-009/_search
@@ -733,9 +733,9 @@ POST /es-lab-validate-009/_search
 }
 ```
 
-Kỳ vọng duy nhất **`p01`**. `p02` bị loại do stock bằng 0; `p04` bị loại do giá vượt ngưỡng.
+Expected solely: **`p01`**. `p02` is excluded due to stock 0; `p04` is excluded due to exceeding the price limit.
 
-### 8.6. T06 — Document có tags
+### 8.6. T06 — Documents Having Tags
 
 ```http
 POST /es-lab-validate-009/_search
@@ -753,9 +753,9 @@ POST /es-lab-validate-009/_search
 }
 ```
 
-Kỳ vọng `p01`, `p02`, `p03`, `p04`; tổng 4 hit. `p05` không có tags.
+Expected: `p01`, `p02`, `p03`, `p04`; total 4 hits. `p05` has no `tags`.
 
-### 8.7. T07 — Sai case trên keyword nhưng query vẫn hợp lệ
+### 8.7. T07 — Wrong Case on Keyword Yet Query Still Valid
 
 ```http
 POST /es-lab-validate-009/_search
@@ -770,9 +770,9 @@ POST /es-lab-validate-009/_search
 }
 ```
 
-Kỳ vọng **0 hit**. Kết hợp với Validate API `valid: true` ở bước trước, đây là bằng chứng rõ rằng validation không kiểm tra kết quả nghiệp vụ.
+Expected: **0 hits**. Combined with Validate API `valid: true` in the previous step, this clearly demonstrates that validation does not verify business results.
 
-### 8.8. T08 — Ngày xuất bản từ 12/10/2026
+### 8.8. T08 — Published Date From 12/10/2026
 
 ```http
 POST /es-lab-validate-009/_search
@@ -792,47 +792,47 @@ POST /es-lab-validate-009/_search
 }
 ```
 
-Kỳ vọng `p03`, `p04`, `p05`; tổng 3 hit. `p01` và `p02` có ngày trước ngưỡng.
+Expected: `p03`, `p04`, `p05`; total 3 hits. `p01` and `p02` have dates before the threshold.
 
-## 9. Định nghĩa assertion cho tập đối chứng
+## 9. Defining Assertions for the Golden Dataset
 
-### 9.1. So sánh tập ID, không chỉ số hit
+### 9.1. Compare ID Sets, Not Just Hit Counts
 
-Một test chỉ kiểm tra `hits.total.value == 3` có thể vẫn bỏ sót lỗi: query trả `p01`, `p02`, `p03` thay vì `p01`, `p02`, `p04`. Số lượng bằng nhau nhưng nội dung sai.
+A test that only checks `hits.total.value == 3` can still miss bugs: the query might return `p01`, `p02`, `p03` instead of `p01`, `p02`, `p04`. The count matches, yet the content is wrong.
 
-Nên kiểm tra đồng thời:
+Verify all of these simultaneously:
 
-1. `valid == true` từ Validate API.
-2. `hits.total.value` bằng expected count.
-3. Tập `_id` trả về bằng expected IDs.
-4. Không có forbidden IDs.
-5. Nếu cần thứ tự, so sánh thứ tự theo một sort ổn định.
-6. Nếu có aggregation, so sánh bucket và count kỳ vọng.
+1. `valid == true` from Validate API.
+2. `hits.total.value` equals expected count.
+3. Returned `_id` set equals expected IDs.
+4. No forbidden IDs appear.
+5. If order matters, compare order against a deterministic sort.
+6. If aggregations are present, compare expected buckets and counts.
 
-Ví dụ test T01:
+Example test T01:
 
 ```text
 Expected IDs = {p01, p02, p04}
 Actual IDs   = {p01, p02, p04}
 
-PASS khi:
+PASS when:
 - Validate API valid = true
 - total hits = 3
 - Actual IDs == Expected IDs
-- Forbidden IDs {p03, p05} không xuất hiện
+- Forbidden IDs {p03, p05} do not appear
 ```
 
-### 9.2. Tập hợp và thứ tự là hai assertion khác nhau
+### 9.2. Set Membership and Order Are Two Separate Assertions
 
-Nếu yêu cầu chỉ là “tìm đúng những document này”, thứ tự hit có thể không quan trọng. Có thể so sánh hai tập hợp ID sau khi chuẩn hóa thứ tự ở phía test runner.
+If the requirement is merely “find these exact documents”, hit order may not matter. You can compare two ID sets after normalizing order in the test runner.
 
-Nếu yêu cầu là “sản phẩm rẻ nhất trước”, thứ tự là một phần của contract và cần kiểm tra chính xác. Khi đó query phải khai báo sort; test phải so sánh danh sách có thứ tự, không chuyển thành set rồi bỏ qua thứ tự.
+If the requirement is “cheapest product first”, order is part of the contract and must be verified strictly. In that case, the query must declare a sort, and the test must compare ordered lists rather than converting to sets and ignoring order.
 
-### 9.3. Test số lượng và tổng hit
+### 9.3. Testing Counts and Total Hits
 
-Với tập dữ liệu nhỏ, `hits.total` thường có thể so sánh trực tiếp. Trong môi trường thực, cần lưu ý cấu hình `track_total_hits` và quan hệ `eq`/`gte` trong response. Nếu chỉ cần biết có ít nhất một kết quả, không cần luôn yêu cầu đếm chính xác toàn bộ hit vì có thể tăng chi phí.
+With small datasets, `hits.total` can usually be compared directly. In real environments, note the `track_total_hits` setting and `eq`/`gte` relation in the response. If you only need to know at least one match exists, you do not always need to require exact total counting, as it can add cost.
 
-Đối với golden dataset, có thể đặt:
+For a small golden dataset, you can set:
 
 ```json
 {
@@ -841,32 +841,32 @@ Với tập dữ liệu nhỏ, `hits.total` thường có thể so sánh trực 
 }
 ```
 
-để nhận tổng hit chính xác cho bài test nhỏ. Đừng mặc định cấu hình này cần bật trong mọi truy vấn production.
+to receive an exact total hit count for small tests. Do not assume this setting must be enabled on every production query.
 
-### 9.4. Negative assertions
+### 9.4. Negative Assertions
 
-Với T05, không chỉ xác nhận `p01` có mặt; cần xác nhận:
+For T05, do not only assert that `p01` is present; also assert:
 
-- `p02` không xuất hiện vì `stock = 0`.
-- `p03` không xuất hiện vì category không phải search.
-- `p04` không xuất hiện vì giá vượt ngưỡng.
-- `p05` không xuất hiện vì category không phải search.
+- `p02` does not appear because `stock = 0`.
+- `p03` does not appear because `category` is not `search`.
+- `p04` does not appear because price exceeds the threshold.
+- `p05` does not appear because `category` is not `search`.
 
-Những negative assertions giúp phát hiện query bị thiếu một filter, dùng nhầm `should` hoặc vô tình thay đổi logic AND/OR.
+Negative assertions catch queries missing a filter, mistakenly using `should`, or accidentally changing AND/OR logic.
 
-## 10. Dùng Validate API khi target có nhiều shard/index
+## 10. Using the Validate API When Targets Span Multiple Shards/Indices
 
-### 10.1. Vì sao một shard có thể chưa đủ?
+### 10.1. Why Can One Shard Be Insufficient?
 
-Một index thông thường có mapping thống nhất trong toàn index, nhưng một alias có thể trỏ tới nhiều index được tạo ở các thời điểm khác nhau. Những index đó có thể có field cùng tên nhưng mapping không giống nhau.
+A single index normally has a uniform mapping across the whole index, yet an alias can point to multiple indices created at different times. Those indices can contain fields with the same name but differing mappings.
 
-Ví dụ:
+For example:
 
-- `catalog-v1` có `price_vnd` là `long`.
-- `catalog-v2` có `price_vnd` là `keyword` do mapping lịch sử.
-- Alias `catalog-read` trỏ tới cả hai.
+- `catalog-v1` has `price_vnd` as `long`.
+- `catalog-v2` has `price_vnd` as `keyword` due to a historical mapping.
+- Alias `catalog-read` points to both.
 
-Một query range trên `price_vnd` có thể được diễn giải khác nhau hoặc gặp lỗi trên một index/shard. Khi target có nhiều index, dùng `all_shards=true` để mở rộng phạm vi validation:
+A range query on `price_vnd` might be interpreted differently or fail on one index/shard. When a target spans multiple indices, use `all_shards=true` to widen the validation scope:
 
 ```http
 POST /catalog-read/_validate/query?explain=true&all_shards=true
@@ -881,34 +881,34 @@ POST /catalog-read/_validate/query?explain=true&all_shards=true
 }
 ```
 
-Kết quả cần được xem cùng mapping từng index. Validate API không thay thế việc thống nhất schema, dùng `_field_caps` hoặc thiết kế lại alias.
+Results should be examined alongside each index's mapping. The Validate API does not replace unifying schemas, using `_field_caps`, or redesigning aliases.
 
-### 10.2. Kiểm tra field capabilities
+### 10.2. Checking Field Capabilities
 
-Có thể xem capability của field trên nhiều index:
+You can inspect field capabilities across multiple indices:
 
 ```http
 POST /catalog-read/_field_caps?fields=price_vnd,category
 ```
 
-API này cho biết các kiểu/capability của field trong target. Nếu cùng tên field có nhiều type, cần giải quyết mapping conflict trước khi kỳ vọng một query thống nhất.
+This API reports the types/capabilities of fields in the target. If the same field name has multiple types, resolve mapping conflicts before expecting a uniform query to behave consistently.
 
-### 10.3. Giới hạn của `all_shards=true`
+### 10.3. Limitations of `all_shards=true`
 
-`all_shards=true` giúp xác nhận query trên mọi shard thuộc target theo Validate API, nhưng:
+`all_shards=true` verifies the query across all shards of the target under the Validate API, but:
 
-- Không chứng minh mọi document trên mọi shard được tìm thấy đúng.
-- Không thay thế test dữ liệu ở từng index có mapping khác nhau.
-- Không kiểm tra latency thực tế dưới tải.
-- Không đảm bảo alias/filter/routing của ứng dụng đã cấu hình đúng về nghiệp vụ.
+- Does not prove every document on every shard is matched accurately.
+- Does not replace testing data across each index with differing mappings.
+- Does not check real latency under load.
+- Does not guarantee application aliases/filters/routing are configured properly for business logic.
 
-Với alias nhiều index, nên có golden dataset đại diện cho từng schema/version và chạy Search API thật trên alias sau validation.
+For multi-index aliases, maintain a representative golden dataset for each schema/version and run the real Search API across the alias after validation.
 
-## 11. Tổ chức test suite cho Query DSL
+## 11. Organizing a Query DSL Test Suite
 
-### 11.1. Một test case nên chứa gì?
+### 11.1. What Should a Test Case Contain?
 
-Có thể lưu test case trong mã ứng dụng hoặc hệ thống kiểm thử với cấu trúc khái niệm:
+You can store test cases in application code or a test harness with a conceptual structure:
 
 ```json
 {
@@ -929,159 +929,159 @@ Có thể lưu test case trong mã ứng dụng hoặc hệ thống kiểm thử
 }
 ```
 
-Đây là cấu trúc dữ liệu test do ứng dụng định nghĩa, không phải schema chính thức của Elasticsearch. Mục đích là tách **query**, **kỳ vọng** và **mô tả nghiệp vụ** để reviewer có thể hiểu test đang bảo vệ điều gì.
+This is an application-defined test structure, not an official Elasticsearch schema. Its purpose is separating the **query**, **expectations**, and **business description** so reviewers understand what the test protects.
 
-### 11.2. Pipeline kiểm thử gợi ý
+### 11.2. Suggested Test Pipeline
 
 ```mermaid
 flowchart TD
-    A["Tạo index test với mapping cố định"] --> B["Nạp golden dataset"]
+    A["Create test index with fixed mapping"] --> B["Ingest golden dataset"]
     B --> C["Refresh index"]
-    C --> D["Validate API: query hợp lệ?"]
+    C --> D["Validate API: is query valid?"]
     D --> E{"valid = true?"}
-    E -->|Không| F["Đánh dấu test fail, lưu explanation"]
-    E -->|Có| G["Search API chạy query"]
-    G --> H["Lấy IDs, count, order, aggregations"]
-    H --> I["So sánh expected và forbidden"]
-    I --> J{"Tất cả assertion đạt?"}
-    J -->|Không| K["Fail, lưu request/response và test ID"]
-    J -->|Có| L["Pass"]
+    E -->|No| F["Mark test fail, save explanation"]
+    E -->|Yes| G["Run Search API query"]
+    G --> H["Collect IDs, count, order, aggregations"]
+    H --> I["Compare expected and forbidden"]
+    I --> J{"All assertions pass?"}
+    J -->|No| K["Fail, save request/response and test ID"]
+    J -->|Yes| L["Pass"]
 ```
 
-Nên giữ request và response đã rút gọn cùng mã test khi thất bại. Điều này giúp xác định lỗi nằm ở validation, mapping, dữ liệu fixture, query builder hay assertion.
+Retain condensed request and response payloads alongside the test ID on failure. This pinpoints whether the failure lies in validation, mapping, fixture data, query builder, or assertions.
 
-### 11.3. Test trước và sau khi thay mapping
+### 11.3. Testing Before and After Mapping Changes
 
-Khi thay đổi:
+When changing:
 
-- `keyword` sang `text` hoặc ngược lại.
-- Analyzer hoặc normalizer.
-- Field date/numeric.
-- Multi-field.
-- Nested path.
-- Alias hoặc index template.
+- `keyword` to `text` or vice versa.
+- Analyzers or normalizers.
+- Date/numeric fields.
+- Multi-fields.
+- Nested paths.
+- Aliases or index templates.
 
-Hãy chạy lại test suite vì query cũ có thể vẫn hợp lệ nhưng trả kết quả khác. Validate API chỉ phát hiện một phần thay đổi; expected IDs mới là hợp đồng hành vi của ứng dụng.
+Re-run the test suite because an old query can remain valid yet return different results. The Validate API catches only a subset of changes; expected IDs serve as the application's behavioral contract.
 
-### 11.4. Không để test phụ thuộc vào dữ liệu production thay đổi
+### 11.4. Do Not Let Tests Depend on Changing Production Data
 
-Golden dataset nên:
+A golden dataset should:
 
-- Được tạo riêng trong môi trường test hoặc index có tên cô lập.
-- Có ID cố định.
-- Có dữ liệu ngày/giá được cố định.
-- Được làm sạch/tạo lại theo quy trình rõ ràng.
-- Không dùng document thật chứa dữ liệu cá nhân hoặc bí mật.
-- Không chạy lệnh xóa index nếu target không được xác nhận là index test thuộc suite.
+- Be created in an isolated test environment or isolated test index name.
+- Have fixed IDs.
+- Have static date/price values.
+- Be cleaned up/recreated via an explicit process.
+- Never use real documents containing personal or confidential data.
+- Never run index deletion commands unless the target is confirmed to be a test index belonging to the suite.
 
-Một test lặp lại phải cho kết quả giống nhau khi cùng mapping, fixture và phiên bản cluster.
+A repeatable test must yield identical results given the same mapping, fixture, and cluster version.
 
-## 12. Lưu ý khi tích hợp Java / Spring Data Elasticsearch
+## 12. Notes on Java / Spring Data Elasticsearch Integration
 
-Trong ứng dụng Java, query thường được tạo từ Elasticsearch Java API Client, Spring Data Elasticsearch query abstraction hoặc repository method. Dù query được tạo theo cách nào, nên kiểm thử trên cluster với mapping tương ứng.
+In Java applications, queries are typically built using the Elasticsearch Java API Client, Spring Data Elasticsearch query abstractions, or repository methods. Regardless of how a query is constructed, test it on a cluster with the corresponding mapping.
 
-Một luồng test có thể gồm:
+A test flow can consist of:
 
-1. Tạo index test với mapping version được ứng dụng hỗ trợ.
-2. Nạp fixture bằng Bulk API.
-3. Chờ refresh hoặc chủ động refresh index test.
-4. Gửi query qua Validate API nếu cần xác minh cấu trúc.
-5. Gửi cùng query qua Search API.
-6. Chuyển hits thành tập ID và so sánh với expected IDs.
-7. Kiểm tra negative cases, count và sort order.
-8. Hủy fixture/index test bằng cơ chế cleanup an toàn của test environment.
+1. Creating a test index with the mapping version supported by the application.
+2. Loading fixtures via the Bulk API.
+3. Waiting for refresh or explicitly refreshing the test index.
+4. Sending the query through the Validate API to verify structure if needed.
+5. Sending the same query through the Search API.
+6. Extracting hit IDs as a set and comparing against expected IDs.
+7. Verifying negative cases, counts, and sort order.
+8. Tearing down the test index/fixtures using the test environment's safe cleanup mechanism.
 
-Các nguyên tắc:
+Principles:
 
-- **Không chỉ unit test object query**: query JSON có thể đúng hình dạng nhưng sai mapping hoặc semantics.
-- Unit test query builder vẫn hữu ích để kiểm tra code tạo đúng clause.
-- Integration test mới xác minh hành vi thực tế giữa client, mapping, analyzer và cluster.
-- Với repository method, xác nhận method phát sinh đúng loại query: `term`, `match`, `exists` hay `range`.
-- Không dùng Validate API để khẳng định kết quả đúng; phải chạy Search API và assertions.
-- Lưu ý version compatibility giữa Spring Data Elasticsearch, Elasticsearch Java Client và server cluster.
+- **Do not unit-test query objects alone:** query JSON can look right structurally yet violate mappings or semantics.
+- Unit tests for query builders are still helpful to verify the code builds the right clauses.
+- Integration tests are what verify real behavior across client, mapping, analyzer, and cluster.
+- For repository methods, verify the generated query type: `term`, `match`, `exists`, or `range`.
+- Never use the Validate API to claim results are right; run the Search API and assertions.
+- Watch version compatibility across Spring Data Elasticsearch, Elasticsearch Java Client, and the server cluster.
 
-Nếu query builder có nhiều nhánh điều kiện tùy input, cần tạo test cho từng trạng thái: filter không có giá trị, một giá trị, nhiều giá trị, danh sách rỗng, giá trị sai định dạng và điều kiện phủ định. Những trạng thái này thường làm lộ lỗi logic hơn một query mẫu duy nhất.
+If a query builder has multiple conditional branches depending on inputs, add tests for every state: no filters, single filter, multiple filters, empty list, malformed value, and negation conditions. Those states uncover logic bugs far better than a single sample query.
 
-## 13. Lỗi thường gặp và cách chẩn đoán
+## 13. Common Errors and Diagnostics
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Resolution |
 |---|---|---|
-| Validate trả valid true nhưng Search không có hit | Query hợp lệ nhưng không có document phù hợp hoặc giá trị không tồn tại | Chạy trên golden dataset, kiểm tra expected IDs và mapping |
-| Validate true nhưng kết quả sai nghiệp vụ | Thiếu filter, sai field/value, sai AND/OR | Thêm negative cases và assertions |
-| Validate trả false | Query syntax/type/mapping không hợp lệ trong target | Bật explain, đọc explanation, kiểm tra mapping |
-| Validate trả lỗi HTTP thay vì response valid false | Lỗi parse/request/endpoint hoặc lỗi theo phiên bản | Đọc status và body, sửa request trước khi kết luận |
-| Query chỉ hợp lệ trên một shard | Mapping/index target khác nhau hoặc shard có vấn đề | Dùng all_shards, kiểm tra mapping và shard status |
-| Explain khó hiểu | Query được rewrite thành cấu trúc Lucene nội bộ | Đối chiếu với DSL gốc, mapping và Search result |
-| Rewrite khác kỳ vọng | Multi-term query hoặc cấu hình rewrite ảnh hưởng cách mở rộng | Kiểm tra query type, field mapping và phiên bản |
-| Kết quả đúng số lượng nhưng sai ID | Chỉ assert count | So sánh tập IDs và forbidden IDs |
-| Thứ tự hit không ổn định | Không khai báo sort hoặc sort không duy nhất | Thêm sort ổn định và kiểm tra danh sách có thứ tự |
-| Boundary test sai | Dùng nhầm `lt`/`lte` hoặc `gt`/`gte` | Có fixture ngay tại ngưỡng và hai phía |
-| Test thất bại ngẫu nhiên | Fixture bị trùng, refresh chưa hoàn tất, dữ liệu dùng chung | Index cô lập, ID cố định, refresh rõ ràng |
-| Validate alias không kiểm tra toàn bộ target | Không bật all_shards hoặc hiểu sai phạm vi API | Dùng all_shards và kiểm tra từng index/mapping |
-| Query test chạy lâu | Query thực thi nặng hoặc fixture không đại diện | Dùng Profile API, benchmark riêng; Validate không phải performance test |
-| Integration test pass nhưng production sai | Dataset test thiếu trường hợp thực tế hoặc mapping production khác | Version hóa mapping, bổ sung edge cases và theo dõi production |
+| Validate returns `valid: true` but Search returns no hits | Query is valid but no documents match or value does not exist | Run against golden dataset, inspect expected IDs and mapping |
+| Validate `true` but wrong business results | Missing filter, wrong field/value, wrong AND/OR | Add negative cases and assertions |
+| Validate returns `false` | Invalid query syntax/type/mapping in target | Enable `explain`, read explanation, check mapping |
+| Validate returns HTTP error instead of `valid: false` | Request/parse/endpoint error or version-specific error | Read status and body, fix request before concluding |
+| Query only valid on one shard | Differing target mappings/indices or shard issue | Use `all_shards`, inspect mappings and shard state |
+| Explanation is hard to read | Query was rewritten into internal Lucene structures | Cross-reference with original DSL, mapping, and Search results |
+| Rewrite differs from expectation | Multi-term query or rewrite config affects expansion | Check query type, field mapping, and version |
+| Result count matches but IDs are wrong | Only asserted count | Compare ID sets and forbidden IDs |
+| Hit order is unstable | No sort declared or sort is non-unique | Add a deterministic sort and compare ordered lists |
+| Boundary test fails | Confused `lt`/`lte` or `gt`/`gte` | Include fixtures right on the threshold and both sides |
+| Flaky test failures | Overlapping fixtures, refresh incomplete, shared data | Isolated index, fixed IDs, explicit refresh |
+| Alias validation misses issues across targets | Forgot `all_shards` or misunderstood API scope | Use `all_shards` and inspect each index/mapping |
+| Test queries run slow | Heavy query or unrepresentative fixture | Use Profile API, dedicated benchmark; Validate is not a perf test |
+| Integration tests pass yet production fails | Test dataset lacks real edge cases or production mapping differs | Version mappings, add edge cases, and monitor production |
 
-### Checklist trước khi merge query builder
+### Pre-Merge Checklist for Query Builders
 
 ```text
-[ ] Query DSL được Validate API chấp nhận?
-[ ] Đã kiểm tra mapping của tất cả field được query?
-[ ] Đã có positive case?
-[ ] Đã có negative case?
-[ ] Đã có boundary case cho range?
-[ ] Expected IDs được ghi trước khi chạy test?
-[ ] So sánh tập IDs, không chỉ total hits?
-[ ] Nếu cần thứ tự, query có sort ổn định?
-[ ] Có kiểm tra alias/multi-index khi ứng dụng dùng alias?
-[ ] Có kiểm thử mapping/version thay đổi?
-[ ] Có kiểm tra latency bằng công cụ phù hợp nếu query phức tạp?
-[ ] Test fixture được cô lập và tái lập?
+[ ] Query DSL accepted by the Validate API?
+[ ] Mappings checked for all queried fields?
+[ ] Positive cases included?
+[ ] Negative cases included?
+[ ] Boundary cases included for ranges?
+[ ] Expected IDs recorded before running tests?
+[ ] Comparing ID sets, not just total hits?
+[ ] When order matters, does the query have a deterministic sort?
+[ ] Tested across aliases/multi-index if the app uses aliases?
+[ ] Tested across mapping/version changes?
+[ ] Checked latency with appropriate tools if query is complex?
+[ ] Test fixtures isolated and reproducible?
 ```
 
-## 14. Câu hỏi tự kiểm tra
+## 14. Self-Check Questions
 
-1. Validate API giải quyết câu hỏi nào và không giải quyết câu hỏi nào?
-2. Vì sao `valid: true` không chứng minh query trả về document?
-3. `explain=true` của Validate API khác `"explain": true` trong Search API ở điểm nào?
-4. `rewrite=true` cung cấp thông tin gì? Vì sao nó không thay thế Search API?
-5. Khi nào nên dùng `all_shards=true`?
-6. Vì sao query `term category=Search` có thể hợp lệ nhưng trả 0 hit khi field là keyword và dữ liệu lưu `search`?
-7. Tập dữ liệu đối chứng cần có những loại test case nào?
-8. Vì sao chỉ so sánh `hits.total.value` là chưa đủ?
-9. Với query `price_vnd <= 300000`, cần những boundary values nào?
-10. Vì sao phải có forbidden IDs trong test case?
-11. Khi nào cần kiểm tra thứ tự hit thay vì chỉ so sánh tập ID?
-12. `_analyze` và Validate API kiểm tra hai điều gì khác nhau?
-13. Nếu alias trỏ tới nhiều index có mapping khác nhau, nên phối hợp Validate API với công cụ nào?
-14. Vì sao integration test cần chạy trên mapping và cluster tương thích production?
-15. Một query builder nhận danh sách filter rỗng cần những test case nào?
-16. Nếu Validate API báo valid false trên một shard nhưng true trên shard khác, cần điều tra điều gì?
-17. Vì sao không dùng Validate API làm benchmark hiệu năng?
-18. Làm thế nào để giữ golden dataset ổn định và không phụ thuộc dữ liệu production?
+1. Which question does the Validate API answer, and which question does it not answer?
+2. Why does `valid: true` not prove a query returns documents?
+3. How does `explain=true` in the Validate API differ from `"explain": true` in the Search API?
+4. What information does `rewrite=true` provide? Why does it not replace the Search API?
+5. When should `all_shards=true` be used?
+6. Why can `term category=Search` be valid yet return 0 hits when the field is `keyword` and stored data is `search`?
+7. What types of test cases should a golden dataset include?
+8. Why is comparing `hits.total.value` alone insufficient?
+9. For `price_vnd <= 300000`, which boundary values are needed?
+10. Why must test cases include forbidden IDs?
+11. When should you verify hit ordering instead of only comparing ID sets?
+12. What two different things do `_analyze` and the Validate API inspect?
+13. If an alias points to multiple indices with different mappings, which tools should be paired with the Validate API?
+14. Why must integration tests run against mappings and clusters compatible with production?
+15. What test cases are needed for a query builder accepting an empty filter list?
+16. If the Validate API reports `valid: false` on one shard yet `true` on another, what should you investigate?
+17. Why should the Validate API not be used as a performance benchmark?
+18. How do you keep a golden dataset deterministic and independent of production data?
 
-**Đáp án định hướng:**
+**Suggested Answers:**
 
-1. Kiểm tra query có hợp lệ trong ngữ cảnh target hay không; không xác minh tập hit đúng.
-2. Query có thể hợp lệ nhưng giá trị không tồn tại hoặc điều kiện quá chặt.
-3. Validate explain giải thích query/rewrite; Search explain giải thích điểm số của hit.
-4. Query sau rewrite; nó không thực thi để trả danh sách hit.
-5. Khi cần validation trên tất cả shard của target, đặc biệt alias/multi-index.
-6. Keyword exact match phân biệt case; `Search` khác `search`.
-7. Positive, negative, boundary, missing-field, case-sensitivity, combined-condition và regression.
-8. Hai tập ID khác nhau có thể có cùng số lượng.
-9. 299999, 300000 và 300001; có thể thêm missing/null.
-10. Để phát hiện query trả thừa document.
-11. Khi thứ tự là một phần contract, ví dụ giá thấp nhất trước.
-12. `_analyze` xem token; Validate API xem query có hợp lệ/rewrite được không.
-13. Mapping API, `_field_caps` và Search API trên golden dataset từng schema.
-14. Vì client, mapping, analyzer và server version ảnh hưởng hành vi query.
-15. Không có filter, một filter, nhiều filter, danh sách rỗng, giá trị sai và trạng thái không được phép.
-16. Mapping từng index/shard, alias target, field type conflict và shard state.
-17. Vì nó không thực hiện toàn bộ search workload và không đo latency thực tế của Search.
-18. ID cố định, dữ liệu tĩnh, index cô lập, setup/cleanup rõ ràng và không lấy dữ liệu production biến động.
+1. Checks whether a query is valid within the target context; does not verify the hit set is right.
+2. A query can be valid while the value does not exist or conditions are too strict.
+3. Validate explain explains query/rewrite; Search explain explains a hit's score.
+4. The query after rewriting; it does not execute to return a hit list.
+5. When validation across every shard of the target is needed, especially aliases/multi-index targets.
+6. Keyword exact match is case-sensitive; `Search` differs from `search`.
+7. Positive, negative, boundary, missing-field, case-sensitivity, combined-condition, and regression.
+8. Two different ID sets can have the exact same count.
+9. 299999, 300000, and 300001; optionally missing/null as well.
+10. To catch queries that return extra unwanted documents.
+11. When order is part of the contract, such as lowest price first.
+12. `_analyze` inspects tokens; Validate API checks whether the query is valid/rewritable.
+13. Mapping API, `_field_caps`, and Search API on golden datasets for each schema.
+14. Because client, mapping, analyzer, and server version all affect query behavior.
+15. No filters, one filter, multiple filters, empty list, invalid value, and unauthorized states.
+16. Per-index/shard mappings, alias targets, field type conflicts, and shard state.
+17. Because it does not run the full search workload and does not measure real Search latency.
+18. Fixed IDs, static data, isolated indices, explicit setup/cleanup, and never copying mutable production data.
 
-## 15. Ghi nhớ
+## 15. Key Takeaways
 
-**Validate API kiểm tra query có hợp lệ; golden dataset kiểm tra query có đúng.** Hai bước bổ sung cho nhau: một query có thể hợp lệ nhưng không có hit, trả thừa document hoặc bỏ sót document cần thiết. Vì thế, đừng dừng lại ở `valid: true`.
+**The Validate API checks whether a query is valid; a golden dataset checks whether a query is accurate.** Both steps complement each other: a query can be valid yet return zero hits, extra documents, or miss required documents. Therefore, never stop at `valid: true`.
 
-Khi phát triển Query DSL, hãy xác định trước expected IDs, positive/negative cases và boundary values; validate query bằng `_validate/query`, sau đó chạy Search API trên tập dữ liệu đối chứng và so sánh ID, count, thứ tự cùng aggregation nếu có. Trong ứng dụng Java/Spring Data Elasticsearch, giữ những test này cùng query builder và mapping version để mỗi thay đổi không âm thầm làm sai hành vi tìm kiếm.
+When developing Query DSL, define expected IDs, positive/negative cases, and boundary values upfront; validate queries with `_validate/query`, then run the Search API against the golden dataset and compare IDs, counts, ordering, and aggregations if any. In Java/Spring Data Elasticsearch applications, keep these tests alongside your query builders and mapping versions so changes never silently break search behavior.

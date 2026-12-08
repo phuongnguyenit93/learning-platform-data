@@ -1,339 +1,339 @@
-# Cộng tác thường xuyên giữa người làm nghiệp vụ và người phát triển
+# Frequent Collaboration Between Business People and Developers
 
-Trong Agile, phần mềm tạo ra giá trị khi những người hiểu **vấn đề kinh doanh và nhu cầu người dùng** cùng làm việc với những người hiểu **cách thiết kế, xây dựng, kiểm thử và vận hành giải pháp**. Hai nhóm này cần trao đổi thường xuyên từ lúc xác định vấn đề cho đến khi quan sát kết quả sử dụng. Nếu chỉ bàn giao tài liệu yêu cầu ở đầu dự án rồi chờ sản phẩm hoàn tất, những hiểu lầm nhỏ có thể tích tụ thành phần mềm làm đúng đặc tả cũ nhưng chưa giải quyết đúng nhu cầu hiện tại.
+In Agile, software creates value when people who understand **business problems and user needs** work closely with people who understand **how to design, build, test, and operate solutions**. These two groups need regular exchange from problem definition through observing real-world usage. If a requirements document is simply handed off at project start and everyone waits for the finished product, small misunderstandings accumulate into software that matches an outdated spec without solving current needs.
 
-Nguyên tắc thứ tư của Tuyên ngôn Agile nhấn mạnh: **người làm nghiệp vụ và người phát triển phải làm việc cùng nhau hằng ngày trong suốt dự án**. Tinh thần cốt lõi là duy trì khả năng trao đổi, làm rõ và quyết định kịp thời. Điều này không bắt buộc mọi người phải tham dự một cuộc họp chung mỗi ngày; nó yêu cầu sự cộng tác liên tục, có trách nhiệm và đủ gần với công việc đang diễn ra để tránh những khoảng chờ kéo dài.
+The fourth principle of the Agile Manifesto emphasizes: **business people and developers must work together daily throughout the project**. The core spirit is maintaining timely dialogue, clarification, and decision-making. It does not force everyone into a shared daily meeting; it calls for continuous, accountable collaboration close enough to active work to avoid prolonged waiting.
 
-Bài học này thuộc phần **Nguyên tắc Agile** của mô-đun **AGILE_DEVELOPMENT**, liên hệ với user story, Product Backlog, Scrum, Kanban, XP và đo lường dòng công việc. Mục tiêu là hiểu vì sao cộng tác thường xuyên cần thiết, cách thực hiện mà không biến giao tiếp thành gánh nặng và cách biết việc phối hợp có tạo ra kết quả hay không.
+This lesson belongs to the **Agile Principles** chapter of the **AGILE_DEVELOPMENT** module, connecting with user stories, Product Backlogs, Scrum, Kanban, XP, and workflow metrics. Its goal is understanding why frequent collaboration is necessary, how to practice it without turning communication into overhead, and how to tell whether coordination produces real results.
 
-## 1. “Người làm nghiệp vụ” và “người phát triển” là ai?
+## 1. Who Are "Business People" and "Developers"?
 
-Đây là hai góc nhìn cần được kết nối, không nhất thiết là hai phòng ban tách biệt hoặc hai nhóm có mục tiêu đối lập.
+These are two perspectives that must be connected, not necessarily two separate departments or groups with opposing goals.
 
-| Góc nhìn | Người thường tham gia | Kiến thức và câu hỏi chủ yếu |
+| Perspective | Typical Participants | Core Knowledge and Questions |
 | --- | --- | --- |
-| **Nghiệp vụ và giá trị** | Người đại diện sản phẩm, Product Owner, chuyên gia nghiệp vụ, vận hành, bán hàng, chăm sóc khách hàng, người dùng hoặc đại diện người dùng | Ai đang gặp vấn đề? Quy tắc nghiệp vụ là gì? Kết quả nào có giá trị? Ưu tiên nào quan trọng hơn? |
-| **Phát triển và tính khả thi** | Lập trình viên, người kiểm thử, thiết kế trải nghiệm, kiến trúc sư, chuyên gia bảo mật, vận hành nền tảng và các thành viên tạo sản phẩm | Có thể xây dựng và kiểm chứng cách nào? Có phụ thuộc hay rủi ro gì? Điều kiện hoàn thành và vận hành an toàn là gì? |
+| **Business and value** | Product representative, Product Owner, subject-matter experts, operations, sales, customer support, users or user proxies | Who has the problem? What are the business rules? What outcome is valuable? Which priority matters more? |
+| **Development and feasibility** | Programmers, testers, UX designers, architects, security specialists, platform ops, and product builders | How can we build and verify this? What dependencies or risks exist? What are the conditions for completion and safe operation? |
 
-Một người có thể mang nhiều góc nhìn; một số nhóm có thành viên rất am hiểu cả sản phẩm lẫn kỹ thuật. Tuy vậy, không nên mặc định một cá nhân biết mọi chi tiết. **Cộng tác** là cùng đặt câu hỏi, chia sẻ bằng chứng và tìm quyết định có trách nhiệm; không phải một bên “ra lệnh” và bên kia chỉ “thực thi”.
+One person can carry multiple perspectives; some teams have members deeply versed in both product and engineering. Still, never assume a single individual knows every detail. **Collaboration** means jointly asking questions, sharing evidence, and making accountable decisions—not one side "issuing orders" while the other merely "executes."
 
-Trong Scrum, **Product Owner chịu trách nhiệm tối đa hóa giá trị sản phẩm và quản lý Product Backlog**; Developers chịu trách nhiệm tạo Increment có chất lượng mỗi Sprint. Người làm nghiệp vụ bên ngoài Scrum Team vẫn có thể cung cấp bối cảnh, phản hồi và tri thức chuyên môn. Việc trao đổi trực tiếp với chuyên gia nghiệp vụ cần phù hợp với cách Product Owner giữ Product Backlog minh bạch và có thứ tự.
+In Scrum, the **Product Owner is accountable for maximizing product value and managing the Product Backlog**; Developers are accountable for creating a quality Increment every Sprint. Business people outside the Scrum Team can still contribute context, feedback, and domain expertise. Direct exchanges with business experts should align with how the Product Owner keeps the Product Backlog transparent and ordered.
 
-## 2. Vì sao bàn giao yêu cầu một chiều thường không đủ?
+## 2. Why One-Way Requirements Handoffs Usually Fall Short
 
-Một tài liệu chi tiết vẫn là tập hợp hiểu biết tại thời điểm viết. Trong quá trình xây dựng, đội phát triển sẽ gặp các trường hợp biên, ràng buộc hệ thống và hành vi thực tế chưa được diễn đạt hết. Đồng thời, thị trường, chính sách và kỳ vọng người dùng có thể thay đổi.
+Even a detailed document captures only what was understood at the time it was written. During implementation, developers encounter edge cases, system constraints, and real-world behaviors not fully articulated upfront. Meanwhile, markets, policies, and user expectations evolve.
 
-Ví dụ, yêu cầu “khách hàng được áp mã giảm giá” nghe có vẻ đơn giản nhưng còn hàng loạt câu hỏi:
+For instance, "customers can apply a discount code" sounds simple, yet raises numerous questions:
 
-- Giảm giá tính trên tổng tiền hàng trước hay sau phí vận chuyển?
-- Một mã có được dùng cùng ưu đãi thành viên hay không?
-- Mã hết hạn theo múi giờ nào? Điều gì xảy ra khi khách bắt đầu thanh toán trước giờ hết hạn nhưng hoàn tất sau đó?
-- Nếu hai yêu cầu thanh toán dùng mã giới hạn lượt gần như đồng thời, hệ thống xử lý thế nào?
-- Khi dịch vụ kiểm tra mã không phản hồi, giao diện phải nói gì với người mua?
+- Is the discount calculated on merchandise subtotal before or after shipping fees?
+- Can a promo code stack with membership discounts?
+- Which time zone determines code expiration? What if a customer starts checkout before expiration and completes payment afterward?
+- If two checkouts redeem a limited-use code nearly simultaneously, how does the system handle it?
+- When the promo-validation service times out, what should the UI tell the buyer?
 
-Nếu nhóm kỹ thuật tự đoán, phần mềm có thể chạy đúng nhưng trái chính sách bán hàng. Nếu người làm nghiệp vụ mô tả cách cài đặt quá sớm, nhóm có thể bỏ lỡ một giải pháp đơn giản và đáng tin cậy hơn.
+If engineers guess silently, the software may run cleanly yet violate sales policy. If business people prescribe implementation details too early, the team may miss a simpler, more reliable solution.
 
-| Cách phối hợp theo bàn giao | Cách cộng tác theo Agile |
+| Handoff-Based Coordination | Agile Collaboration |
 | --- | --- |
-| Viết toàn bộ yêu cầu, ký duyệt, sau đó chuyển cho kỹ thuật | Chia sẻ mục tiêu, làm rõ dần các hạng mục sắp thực hiện |
-| Câu hỏi phát sinh đi qua nhiều tầng phê duyệt | Có người hiểu nghiệp vụ đủ gần để giải thích hoặc đưa ra quyết định |
-| Phát hiện hiểu sai khi nghiệm thu cuối kỳ dài | Xem các lát cắt sản phẩm nhỏ, nhận phản hồi sớm |
-| Thay đổi bị xem là thất bại của kế hoạch | Đánh giá thay đổi bằng bằng chứng, giá trị và chi phí |
-| Thành công được đo bằng số yêu cầu đã hoàn thành | Thành công xét cả chất lượng, khả năng sử dụng và kết quả người dùng |
+| Write all requirements, sign off, then pass to engineering | Share goals, progressively refine upcoming items |
+| Emerging questions route through multiple approval layers | Business knowledge is accessible enough to explain or decide promptly |
+| Misunderstandings surface during lengthy end-of-cycle UAT | Inspect small product slices and gather early feedback |
+| Change is treated as a plan failure | Evaluate changes using evidence, value, and cost |
+| Success measured by number of requirements completed | Success considers quality, usability, and user outcomes |
 
-Agile không phủ nhận tài liệu, hợp đồng hay trách nhiệm phê duyệt. Tài liệu và quy tắc rõ ràng vẫn quan trọng, nhất là trong lĩnh vực có yêu cầu kiểm soát cao. **Điều cần tránh là để tài liệu trở thành kênh trao đổi duy nhất**, khiến câu hỏi chưa rõ bị giữ nguyên cho đến lúc đã tốn nhiều công xây dựng.
+Agile does not reject documentation, contracts, or approval accountability. Clear docs and rules remain vital, especially in heavily regulated domains. **What must be avoided is letting documents become the sole communication channel**, leaving open questions unresolved until significant build effort has been spent.
 
-## 3. Cộng tác diễn ra qua toàn bộ chu trình làm sản phẩm
+## 3. Collaboration Spans the Entire Product Lifecycle
 
-Một vòng cộng tác có ích thường đi qua năm hoạt động:
+A productive collaboration loop typically moves through five activities:
 
 ~~~mermaid
 flowchart LR
-    A["Cùng hiểu vấn đề và người dùng"] --> B["Làm rõ giả định và ưu tiên"]
-    B --> C["Thiết kế lát cắt có thể kiểm chứng"]
-    C --> D["Xây dựng, kiểm thử và xem kết quả"]
-    D --> E["Học từ phản hồi và điều chỉnh backlog"]
+    A["Build shared understanding of problem and users"] --> B["Clarify assumptions and priorities"]
+    B --> C["Design a verifiable slice"]
+    C --> D["Build, test, and inspect results"]
+    D --> E["Learn from feedback and adjust backlog"]
     E --> A
 ~~~
 
-### 3.1. Cùng hiểu vấn đề trước khi chốt giải pháp
+### 3.1. Align on the Problem Before Locking In Solutions
 
-Người làm nghiệp vụ giải thích tình huống, tác động, chính sách và mục tiêu. Người phát triển đặt câu hỏi về khả năng quan sát, dữ liệu hiện có, trường hợp biên và chi phí kỹ thuật. Hai bên cùng xác định:
+Business people explain the context, impact, policies, and goals. Developers ask about observability, available data, edge cases, and technical cost. Together, both sides clarify:
 
-1. **Ai** gặp vấn đề và trong hoàn cảnh nào?
-2. **Vì sao** vấn đề đáng giải quyết ngay?
-3. **Kết quả nào** cho thấy vấn đề đã được cải thiện?
-4. **Giả định nào** đang thiếu bằng chứng?
-5. **Giới hạn nào** không được vi phạm: bảo mật, pháp lý, trải nghiệm hoặc độ ổn định?
+1. **Who** experiences the problem and under what circumstances?
+2. **Why** is the problem worth solving now?
+3. **What outcome** indicates the problem has improved?
+4. **Which assumptions** lack evidence?
+5. **Which boundaries** must not be violated: security, legal, UX, or stability?
 
-Thay vì nhận yêu cầu “cần thêm nút nhắc thanh toán”, nhóm có thể phát hiện nhu cầu thực sự là “người mua không biết giao dịch đang xử lý hay đã thất bại”. Một trạng thái giao dịch rõ ràng và thông báo phù hợp có thể giải quyết vấn đề tốt hơn.
+Instead of taking a request to "add a payment reminder button," the team might uncover the real need: "buyers do not know whether their transaction is still processing or has failed." Clear transaction status and messaging may solve the problem far better.
 
-### 3.2. Cùng làm rõ công việc sắp triển khai
+### 3.2. Refine Upcoming Work Together
 
-Trước khi đưa hạng mục vào thực hiện, nhóm thảo luận giá trị, phạm vi và điều kiện kiểm chứng. **Product Backlog refinement** là hoạt động liên tục để chia nhỏ, làm rõ và ước lượng khi cần; nó không nhất thiết phải là một buổi họp cố định. Một vài câu hỏi đúng lúc thường hiệu quả hơn nhiều tài liệu vẫn còn khoảng trống quan trọng.
+Before pulling an item into execution, the team discusses value, scope, and verification conditions. **Product Backlog refinement** is an ongoing activity to slice, clarify, and estimate when helpful; it does not have to be a rigid fixed meeting. A few timely questions often outperform thick documents full of unresolved gaps.
 
-Tại đây, người phát triển được quyền nêu rủi ro và đề xuất phương án. Người làm nghiệp vụ được quyền sửa giả định, cắt bớt phạm vi hoặc đổi ưu tiên khi đã hiểu đánh đổi.
+Here, developers have the right to raise risks and propose options. Business people have the right to revise assumptions, trim scope, or shift priorities once trade-offs are clear.
 
-### 3.3. Giải đáp trong khi phát triển
+### 3.3. Resolve Questions During Development
 
-Khi xuất hiện trường hợp chưa được mô tả, người liên quan cần dễ tiếp cận và có thời gian phản hồi phù hợp mức độ khẩn cấp. Những vấn đề quan trọng có thể trao đổi ngắn trực tiếp; câu hỏi đơn giản có thể xử lý trên công cụ quản lý công việc kèm kết luận rõ ràng.
+When an unspecified case arises, relevant people must be reachable with response times matching urgency. Important issues can get a brief live chat; straightforward questions can be handled in the work-tracking tool with clear recorded conclusions.
 
-Cộng tác không có nghĩa là lập trình viên bị ngắt quãng liên tục. Nhóm nên thống nhất **kênh liên hệ, đầu mối quyết định, cách ghi câu hỏi và thời gian phản hồi mục tiêu** để vừa duy trì dòng công việc, vừa bảo vệ thời gian tập trung.
+Collaboration does not mean constantly interrupting developers. Teams should agree on **contact channels, decision owners, how questions are logged, and target response times** to sustain flow while protecting focus time.
 
-### 3.4. Cùng kiểm chứng phần đã hoàn thành
+### 3.4. Validate Completed Work Together
 
-Khi có một Increment hoặc lát cắt chức năng hoạt động, người làm nghiệp vụ không chỉ trả lời “đúng yêu cầu chưa?” mà còn xem “điều này có giúp người dùng hoàn thành việc của họ không?”. Người phát triển trình bày điều có thể làm được, các giới hạn còn lại và rủi ro đã kiểm chứng.
+When a working Increment or slice exists, business people do not only ask "does this match the request?"—they check "does this help users get their job done?" Developers demonstrate what works, remaining limitations, and verified risks.
 
-Một buổi xem sản phẩm có ích thường bắt đầu bằng **tình huống người dùng**, để người tham dự thử luồng thao tác và đối chiếu với mục tiêu. Phần chưa rõ được đưa trở lại Product Backlog hoặc kế hoạch kiểm chứng tiếp theo.
+A useful product review often starts from a **user scenario**, letting participants try the flow and compare against the goal. Unresolved items go back into the Product Backlog or the next validation plan.
 
-### 3.5. Cùng quan sát kết quả sau bàn giao
+### 3.5. Observe Post-Delivery Outcomes Together
 
-Phần mềm đã triển khai vẫn có thể chưa mang lại giá trị như dự đoán. Người làm nghiệp vụ và người phát triển cùng đọc phản hồi hỗ trợ, quan sát chỉ số sử dụng, lỗi vận hành và mức đạt mục tiêu. Kết quả có thể dẫn tới việc tiếp tục, điều chỉnh hoặc dừng một hướng triển khai.
+Deployed software may still fail to deliver expected value. Business and development read support feedback, watch usage metrics, track operational errors, and assess goal attainment together. Findings may lead to continuing, adjusting, or stopping a direction.
 
-**Cộng tác xuyên suốt** nghĩa là người hiểu giá trị không biến mất sau lúc chốt yêu cầu, và người hiểu kỹ thuật không biến mất sau lúc viết xong mã.
+**Continuous collaboration** means people who understand value do not vanish once requirements are signed off, and people who understand technology do not vanish once code is written.
 
-## 4. Tạo ngôn ngữ chung bằng user story và tiêu chí chấp nhận
+## 4. Creating a Shared Language With User Stories and Acceptance Criteria
 
-Hai bên có thể dùng một **user story** để bắt đầu cuộc trò chuyện, nhưng user story không phải bản đặc tả hoàn chỉnh. Một cấu trúc thường dùng:
+Both sides can use a **user story** to open a conversation, though a user story is not a complete specification. A common format:
 
-> Là một **[vai trò người dùng]**, tôi muốn **[khả năng]**, để **[lợi ích hoặc mục tiêu]**.
+> As a **[user role]**, I want **[capability]**, so that **[benefit or goal]**.
 
-Giá trị của cấu trúc này là giữ cuộc trao đổi gắn với người dùng và mục đích. Tiếp theo, nhóm cùng làm rõ quy tắc nghiệp vụ, trường hợp ngoại lệ và **tiêu chí chấp nhận (acceptance criteria)**. Tiêu chí chấp nhận giúp xác định hành vi mong đợi của một hạng mục; **Definition of Done** là tiêu chuẩn chất lượng chung để Increment được coi là hoàn thành. Hai khái niệm bổ trợ nhau nhưng không thay thế nhau.
+This format keeps discussion anchored to user and purpose. Next, the team clarifies business rules, exception cases, and **acceptance criteria**. Acceptance criteria define expected behavior for an item; **Definition of Done** is the shared quality bar for an Increment to be considered complete. They complement rather than replace each other.
 
-### Ví dụ xuyên suốt: áp mã khuyến mãi khi thanh toán
+### Running Example: Applying Promo Codes at Checkout
 
-Giả sử một cửa hàng trực tuyến muốn khách áp mã khuyến mãi ngay trên trang thanh toán. Đây là tình huống **giả định để học**, với các quy tắc được nhóm thống nhất cho ví dụ, không phải chính sách của một doanh nghiệp có thật.
+Suppose an online store wants shoppers to apply promo codes on the checkout page. This is a **hypothetical learning scenario** with rules agreed for the example, not a specific real company's policy.
 
 **User story:**
 
-> Là người mua hàng, tôi muốn nhập mã khuyến mãi trước khi xác nhận thanh toán, để biết số tiền được giảm và tổng tiền phải trả.
+> As a shopper, I want to enter a promo code before confirming payment, so that I know the discount amount and total payable.
 
-Trong buổi trao đổi ban đầu, ba góc nhìn xuất hiện:
+During an initial conversation, three perspectives emerge:
 
-| Người tham gia | Điều quan tâm hoặc câu hỏi |
+| Participant | Concern or Question |
 | --- | --- |
-| Đại diện nghiệp vụ | Mã giảm 10% tiền hàng, tối đa 100.000 đồng; chỉ áp dụng khi tiền hàng từ 500.000 đồng; không cộng dồn mã khác |
-| Người phát triển | Ngưỡng được tính trước phí vận chuyển? Thời điểm kiểm tra mã? Có cần kiểm tra lại tại bước đặt đơn để tránh dùng dữ liệu cũ? |
-| Người kiểm thử / thiết kế trải nghiệm | Trạng thái mã không hợp lệ hiển thị ở đâu? Người mua có hiểu cách tính tổng tiền và giới hạn giảm giá không? |
+| Business representative | Code gives 10% off merchandise, capped at 100,000 VND; applies only when merchandise is at least 500,000 VND; cannot stack with other codes |
+| Developer | Is the threshold checked before shipping fee? When is the code validated? Must we revalidate on order submission to avoid stale data? |
+| Tester / UX designer | Where do invalid-code states appear? Do shoppers understand the total calculation and discount cap? |
 
-Nhóm thống nhất cho lát cắt đầu tiên:
+For the first slice, the team agrees:
 
-1. Điều kiện 500.000 đồng được tính trên **tiền hàng trước phí vận chuyển và trước giảm giá**.
-2. Giảm 10% tiền hàng, nhưng tối đa **100.000 đồng**.
-3. Một đơn hàng chỉ dùng **một mã khuyến mãi**.
-4. Hiển thị rõ tiền hàng, phí vận chuyển, tiền giảm và tổng dự kiến.
-5. Mã không hợp lệ hoặc hết hạn phải có thông báo dễ hiểu; hệ thống kiểm tra lại tính hợp lệ tại thời điểm xác nhận đơn.
-6. Các quy tắc khác như hoàn hàng, ưu đãi thành viên, thuế hoặc giới hạn lượt sử dụng sẽ phải được làm rõ trước khi triển khai những khả năng liên quan. Không tự suy luận chính sách còn thiếu.
+1. The 500,000 VND threshold applies to **merchandise subtotal before shipping and before discount**.
+2. 10% off merchandise, capped at **100,000 VND**.
+3. One order accepts **one promo code**.
+4. Clearly display merchandise subtotal, shipping fee, discount, and estimated total.
+5. Invalid or expired codes show an understandable message; the system revalidates at order confirmation.
+6. Other rules such as returns, member tiers, taxes, or usage caps must be clarified before building related capabilities. Do not guess missing policies.
 
-Các quy tắc đã chốt có thể biến thành ví dụ kiểm thử chấp nhận:
+Agreed rules can become acceptance test examples:
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected Outcome |
 | --- | --- |
-| Tiền hàng 400.000 đồng, nhập mã còn hiệu lực | Không áp dụng vì chưa đạt ngưỡng 500.000 đồng |
-| Tiền hàng 700.000 đồng, phí vận chuyển 30.000 đồng, mã hợp lệ | Giảm 70.000 đồng; tổng dự kiến là **660.000 đồng** |
-| Tiền hàng 1.500.000 đồng, mã hợp lệ | Giảm tối đa **100.000 đồng**, không giảm 150.000 đồng |
-| Mã hết hạn tại thời điểm xác nhận đơn | Từ chối áp dụng và yêu cầu người mua xác nhận lại tổng tiền |
-| Người mua đã áp một mã và thử mã thứ hai | Chỉ có một mã được áp dụng; hành vi thay thế phải được xác định rõ với người dùng |
+| Merchandise 400,000 VND, valid code entered | Not applied because 500,000 VND threshold not met |
+| Merchandise 700,000 VND, shipping 30,000 VND, valid code | 70,000 VND discount; estimated total is **660,000 VND** |
+| Merchandise 1,500,000 VND, valid code | Capped at **100,000 VND** discount, not 150,000 VND |
+| Code expires at order confirmation time | Reject application and ask shopper to reconfirm updated total |
+| Shopper already applied one code and tries a second | Only one code applies; replacement behavior must be explicit to the user |
 
-Ví dụ minh họa theo cách viết **Given–When–Then**, phù hợp để cả nghiệp vụ lẫn kỹ thuật đọc và thảo luận:
+Illustrative example in **Given–When–Then** style, easy for both business and engineering to read and discuss:
 
 ~~~gherkin
-Tính năng: Áp mã giảm giá trong giỏ hàng
+Feature: Apply discount code in cart
 
-  Kịch bản: Áp mã hợp lệ khi tiền hàng đủ ngưỡng
-    Cho giỏ hàng có tiền hàng là 700000 VND
-    Và phí vận chuyển là 30000 VND
-    Và mã đang còn hiệu lực, giảm 10% tối đa 100000 VND
-    Khi người mua áp mã khuyến mãi
-    Thì số tiền được giảm là 70000 VND
-    Và tổng tiền dự kiến là 660000 VND
+  Scenario: Valid code applied when merchandise meets threshold
+    Given a cart with merchandise subtotal of 700000 VND
+    And shipping fee of 30000 VND
+    And an active code giving 10% off up to 100000 VND
+    When the shopper applies the promo code
+    Then the discount amount is 70000 VND
+    And the estimated total is 660000 VND
 
-  Kịch bản: Tiền hàng chưa đạt ngưỡng
-    Cho giỏ hàng có tiền hàng là 400000 VND
-    Và mã yêu cầu tiền hàng tối thiểu 500000 VND
-    Khi người mua áp mã khuyến mãi
-    Thì hệ thống không áp dụng giảm giá
-    Và hiển thị lý do chưa đạt ngưỡng
+  Scenario: Merchandise below threshold
+    Given a cart with merchandise subtotal of 400000 VND
+    And a code requiring minimum merchandise of 500000 VND
+    When the shopper applies the promo code
+    Then the system does not apply the discount
+    And displays why the threshold was not met
 ~~~
 
-Ví dụ kiểm thử không tự quyết định thay nghiệp vụ. Chúng là **công cụ để phát hiện cách hiểu khác nhau** trước khi lập trình sâu. Khi chính sách thay đổi, nhóm cần cập nhật cả quyết định nghiệp vụ, tiêu chí chấp nhận và các kiểm thử liên quan.
+Test examples do not decide policy on behalf of business. They are **tools to expose differing interpretations** before deep implementation. When policy changes, the team updates business decisions, acceptance criteria, and related tests together.
 
-### Khi phát hiện vấn đề mới, hai bên cùng điều chỉnh
+### Adapting Together When New Issues Emerge
 
-Trong lúc phát triển, kỹ thuật phát hiện dịch vụ kiểm tra mã có thể phản hồi chậm. Nghiệp vụ muốn tránh trường hợp khách thấy một khoản giảm rồi đến lúc đặt đơn lại bị từ chối. Thay vì âm thầm chọn cách xử lý, nhóm thống nhất:
+During development, engineering discovers the promo validation service can respond slowly. Business wants to avoid buyers seeing a discount only to be rejected at final order placement. Rather than silently picking a workaround, the team agrees:
 
-- Giao diện có trạng thái “đang kiểm tra mã” và chỉ hiển thị giảm giá đã được xác nhận.
-- Nếu kiểm tra thất bại tạm thời, giao diện thông báo không thể xác nhận mã và cho phép thử lại.
-- Trước lúc đặt đơn, hệ thống kiểm tra lại; nếu tổng tiền thay đổi, khách cần thấy giá trị mới và xác nhận.
-- Nhóm đo lỗi xác nhận mã và phản hồi về mức dễ hiểu của thông báo sau khi phát hành có kiểm soát.
+- UI shows a "checking code" state and displays only confirmed discounts.
+- If validation temporarily fails, UI explains the code could not be verified and lets the user retry.
+- Before placing the order, the system rechecks; if total changes, the buyer must see the new amount and confirm.
+- The team tracks validation errors and feedback on message clarity after a controlled rollout.
 
-Kết quả không chỉ là tính năng hoạt động. **Nghiệp vụ hiểu rủi ro kỹ thuật, kỹ thuật hiểu tác động đến niềm tin của người mua**, và hai bên quyết định cách xử lý có thể kiểm chứng.
+The result is not just a working feature. **Business understands technical risk, engineering understands impact on buyer trust**, and both sides choose a verifiable way to handle it.
 
-## 5. Phối hợp thường xuyên nhưng không tạo thêm họp vô ích
+## 5. Coordinating Frequently Without Creating Useless Meetings
 
-“Làm việc cùng nhau hằng ngày” là nguyên tắc về **khả năng tiếp cận tri thức và phản hồi kịp thời**, không phải quy định buộc tất cả stakeholder tham dự Daily Scrum hoặc có một cuộc họp dài mỗi ngày.
+"Working together daily" is a principle about **access to knowledge and timely feedback**, not a rule forcing every stakeholder into the Daily Scrum or scheduling a long daily meeting.
 
-| Tình huống | Hình thức cộng tác gợi ý | Kết quả cần có |
+| Situation | Suggested Collaboration Form | Needed Output |
 | --- | --- | --- |
-| Vướng một quy tắc nghiệp vụ ảnh hưởng việc đang làm | Trao đổi ngắn giữa người liên quan, ghi quyết định vào story | Câu hỏi được giải đáp, nhóm tiếp tục được |
-| Hạng mục sắp bắt đầu còn nhiều cách hiểu | Trao đổi refinement với ví dụ cụ thể, cùng chia lát cắt | Phạm vi, giá trị và điều kiện chấp nhận rõ hơn |
-| Có một phần sản phẩm dùng thử được | Người nghiệp vụ và người dùng xem, thao tác, phản hồi | Bằng chứng và đề xuất điều chỉnh backlog |
-| Cần xử lý phụ thuộc nhiều bộ phận | Bảng công việc chung, người phụ trách rõ, thống nhất thời hạn phản hồi | Thấy nút thắt và người có thể gỡ |
-| Một quyết định có ảnh hưởng rộng hoặc dài hạn | Buổi thảo luận tập trung, ghi các phương án và đánh đổi | Quyết định, người chịu trách nhiệm, lý do và thời điểm xem lại |
-| Mọi người làm việc khác múi giờ | Câu hỏi bất đồng bộ kèm ngữ cảnh, ví dụ, hạn cần trả lời | Quyết định có thể tra cứu, giảm chờ đợi qua nhiều ca làm |
+| Blocked by a business rule affecting current work | Brief chat among relevant people; log decision on story | Question answered; team can proceed |
+| Upcoming item has multiple interpretations | Refinement discussion with concrete examples; slice together | Clearer scope, value, and acceptance conditions |
+| A usable product slice is ready | Business people and users try it, interact, give feedback | Evidence and backlog adjustment proposals |
+| Cross-team dependencies need handling | Shared work board, clear owners, agreed response deadlines | Visible bottlenecks and who can unblock them |
+| A broad or long-term impactful decision | Focused discussion documenting options and trade-offs | Decision, owner, rationale, and review date |
+| Members work across distant time zones | Asynchronous questions with full context, examples, and reply deadline | Searchable decision; fewer multi-shift delays |
 
-### Quy tắc thực hành để giảm gián đoạn
+### Practical Habits to Reduce Interruptions
 
-**Gửi câu hỏi đủ ngữ cảnh:** nêu story đang xử lý, tình huống cụ thể, phương án đã nghĩ tới, tác động nếu chờ và thời điểm cần quyết định. Câu hỏi “trường hợp khách dùng hai mã thì sao?” dễ trả lời hơn khi kèm ví dụ, màn hình và ràng buộc hiện tại.
+**Send questions with full context:** state the active story, concrete scenario, options considered, impact of waiting, and when a decision is needed. "What if a customer enters two codes?" is far easier to answer with an example, screen mockup, and current constraints.
 
-**Tạo một nguồn sự thật dễ tìm:** ghi kết luận tại user story, tiêu chí chấp nhận hoặc tài liệu quyết định ngắn; không để quyết định quan trọng chỉ nằm trong tin nhắn riêng hoặc trí nhớ người tham dự.
+**Maintain an easy-to-find single source of truth:** record conclusions on the user story, acceptance criteria, or a short decision note; never leave important decisions buried in private DMs or participants' memories.
 
-**Phân biệt giải thích và quyết định:** người có kinh nghiệm nghiệp vụ có thể giải thích quy tắc, nhưng thay đổi chính sách hoặc ưu tiên cần đúng người có quyền chấp thuận. Tương tự, thay đổi ảnh hưởng bảo mật, kiến trúc hoặc vận hành cần người có chuyên môn tham gia.
+**Distinguish explanation from decision:** experienced business staff can explain rules, but changing policy or priorities requires someone with approval authority. Likewise, changes affecting security, architecture, or operations require domain experts.
 
-**Đặt thời gian phản hồi phù hợp:** câu hỏi đang chặn một Increment cần được giải quyết sớm hơn ý tưởng cải tiến chưa đến kỳ. Mọi người có thể thống nhất khung giờ trao đổi, đầu mối thay thế và cách báo khi một câu hỏi bị chặn.
+**Set appropriate response times:** questions blocking an active Increment need faster resolution than future improvement ideas. Teams can agree on office hours, backup contacts, and escalation paths when a question blocks flow.
 
-**Ưu tiên ví dụ và phần mềm hoạt động:** khi có hai cách hiểu trái ngược, hãy mô tả tình huống, cho xem luồng thực tế hoặc thử bản mẫu. Những tranh luận trừu tượng thường được giải quyết nhanh hơn khi có ví dụ cụ thể.
+**Prefer examples and working software:** when two interpretations clash, walk through a scenario, show the live flow, or test a prototype. Abstract debates resolve much faster around concrete examples.
 
-## 6. Áp dụng nguyên tắc trong Scrum, Kanban và XP
+## 6. Applying the Principle in Scrum, Kanban, and XP
 
-Agile là tập hợp giá trị và nguyên tắc; Scrum, Kanban và XP cung cấp những cơ chế khác nhau để thực hành cộng tác.
+Agile is a set of values and principles; Scrum, Kanban, and XP provide different mechanisms to practice collaboration.
 
-### Scrum: cộng tác để kiểm tra và thích ứng sản phẩm
+### Scrum: Collaborating to Inspect and Adapt the Product
 
-- **Product Owner** làm rõ mục tiêu sản phẩm, sắp xếp Product Backlog và tạo điều kiện để đội hiểu giá trị của từng hướng triển khai. Product Owner là **một người chịu trách nhiệm**, dù có thể nhận đóng góp từ nhiều stakeholder.
-- **Sprint Planning** giúp Scrum Team thống nhất mục tiêu Sprint và chọn công việc khả thi dựa trên ưu tiên, năng lực và hiểu biết hiện tại.
-- **Trong Sprint**, Developers và Product Owner có thể trao đổi khi xuất hiện quy tắc mới, vấn đề kỹ thuật hay điều cần làm rõ; không cần chờ đến cuối Sprint.
-- **Sprint Review** là dịp Scrum Team và stakeholder cùng xem kết quả, thảo luận diễn biến thị trường hoặc nhu cầu và điều chỉnh hướng đi. Đây là hoạt động làm việc với sản phẩm, không chỉ là buổi trình diễn tiến độ.
-- **Sprint Retrospective** tập trung cải thiện cách nhóm làm việc, gồm cả cách gỡ phụ thuộc và nhận câu trả lời từ người liên quan.
+- **Product Owner** clarifies product goals, orders the Product Backlog, and helps the team understand the value of each direction. The Product Owner is **one accountable person**, though informed by input from many stakeholders.
+- **Sprint Planning** aligns the Scrum Team on the Sprint Goal and feasible work based on priorities, capacity, and current knowledge.
+- **During the Sprint**, Developers and the Product Owner collaborate whenever new rules, technical issues, or clarifications arise—without waiting for Sprint end.
+- **Sprint Review** brings the Scrum Team and stakeholders together to inspect outcomes, discuss market or need shifts, and adapt direction. It is a working session on the product, not merely a status slide deck.
+- **Sprint Retrospective** focuses on improving how the team works, including resolving dependencies and getting answers from stakeholders.
 
-**Lưu ý:** Daily Scrum theo Scrum Guide là sự kiện 15 phút dành cho **Developers của Scrum Team** để kiểm tra tiến độ hướng tới Sprint Goal và điều chỉnh kế hoạch. Không nên sử dụng nguyên tắc cộng tác hằng ngày làm lý do bắt tất cả người làm nghiệp vụ dự Daily Scrum. Hãy tạo kênh phối hợp thích hợp bên cạnh các sự kiện Scrum.
+**Note:** Daily Scrum per the Scrum Guide is a 15-minute event for the **Developers of the Scrum Team** to inspect progress toward the Sprint Goal and adapt the plan. Never invoke daily collaboration as a reason to force all business people into the Daily Scrum. Build proper coordination channels alongside Scrum events.
 
-### Kanban: nhìn rõ dòng công việc và chờ đợi
+### Kanban: Making Workflow and Waiting Visible
 
-Một nhóm vận hành nhiều yêu cầu đến liên tục có thể sử dụng bảng Kanban để nhìn thấy:
+A team handling continuous incoming requests can use a Kanban board to make flow visible:
 
 ~~~text
-Ý tưởng / Yêu cầu
+Idea / Request
       ↓
-Cần làm rõ nghiệp vụ
+Needs business clarification
       ↓
-Sẵn sàng thực hiện
+Ready for execution
       ↓
-Đang phát triển → Đang kiểm thử → Sẵn sàng bàn giao
+In development → In testing → Ready to deliver
       ↓
-Đã bàn giao và quan sát phản hồi
+Delivered and observing feedback
 ~~~
 
-Khi nhiều thẻ nằm ở “Cần làm rõ nghiệp vụ”, đó là tín hiệu nhóm cần điều chỉnh cách tiếp cận người ra quyết định hoặc cách mô tả công việc. **Giới hạn WIP** ở các trạng thái thực hiện giúp giảm đa nhiệm, tránh mở thêm nhiều hạng mục trong khi những hạng mục gần xong đang bị chặn. Tùy hệ thống, nhóm có thể ghi rõ trạng thái “Blocked” hoặc lý do bị chặn mà không làm mất khả năng nhìn tổng thể dòng công việc.
+When cards pile up in "Needs business clarification," it signals a need to adjust how decision-makers are engaged or how work is framed. **WIP limits** across active states curb multitasking and avoid starting more items while nearly finished ones sit blocked. Depending on the system, teams can mark "Blocked" status and reason explicitly without losing end-to-end flow visibility.
 
-Kanban khuyến khích **chính sách làm việc rõ ràng** và các vòng phản hồi phù hợp. Nhóm có thể đo thời gian chờ trả lời nghiệp vụ, cycle time hoặc thời gian từ lúc yêu cầu được đưa vào đến lúc bàn giao để thấy vấn đề phối hợp; không nên xem số cuộc họp là thước đo chính.
+Kanban encourages **explicit policies** and appropriate feedback loops. Teams can track wait time for business answers, cycle time, or time from intake to delivery to uncover coordination issues—rather than using meeting counts as a primary metric.
 
-### Extreme Programming (XP): đưa phản hồi nghiệp vụ đến gần việc xây dựng
+### Extreme Programming (XP): Bringing Business Feedback Close to Building
 
-XP đề cao trao đổi gần giữa người hiểu nhu cầu và người lập trình. Cách thực hành thường gắn với ý tưởng **khách hàng sẵn sàng trả lời** (on-site customer), ví dụ chấp nhận được và kiểm thử sớm. Những kỹ thuật như lập trình cặp, phát triển hướng kiểm thử (TDD), tích hợp liên tục và tái cấu trúc giúp nhóm kiểm chứng kỹ thuật nhanh, từ đó có thêm khả năng phản hồi khi hiểu biết nghiệp vụ thay đổi.
+XP emphasizes close dialogue between people who understand needs and programmers. Practices often center on an **available customer** (on-site customer), acceptance examples, and early testing. Techniques like pair programming, test-driven development (TDD), continuous integration, and refactoring speed up technical verification, giving the team more capacity to respond when business understanding shifts.
 
-“Khách hàng gần nhóm” không nhất thiết phải là người ngoài đến ngồi tại văn phòng mỗi ngày. Điều quan trọng là **có đại diện hiểu vấn đề đủ sẵn sàng và đủ thẩm quyền** để nhóm không phải suy đoán yêu cầu. Kiểm thử chấp nhận dựa trên ví dụ có thể là ngôn ngữ chung, giúp người nghiệp vụ và kỹ thuật cùng kiểm tra một kỳ vọng.
+An "available customer" does not have to be an external client sitting in an office all day. What matters is **a knowledgeable representative who is accessible and empowered enough** that the team does not have to guess requirements. Example-based acceptance tests can serve as a shared language so business and engineering verify the same expectations.
 
-Một nhóm có thể kết hợp Sprint Review của Scrum, bảng công việc Kanban và thực hành kiểm thử tự động của XP nếu chúng giúp giải quyết nhu cầu thực tế. Không nên đo độ “Agile” bằng số thực hành đã áp dụng.
+A team can combine Scrum's Sprint Review, Kanban's workflow board, and XP's automated testing if those solve real needs. Do not measure "Agileness" by counting practices adopted.
 
-## 7. Trách nhiệm rõ ràng giúp cộng tác nhanh hơn
+## 7. Clear Accountability Speeds Up Collaboration
 
-Cộng tác hiệu quả không có nghĩa là mọi người đồng ý với mọi quyết định. Mỗi vấn đề cần có người đóng góp tri thức và **đầu mối đưa ra quyết định** khi xảy ra bất đồng.
+Effective collaboration does not mean everyone agrees on every decision. Each issue needs knowledge contributors and a **clear decision-maker** when disagreement occurs.
 
-| Loại quyết định | Nguồn đóng góp quan trọng | Trách nhiệm ra quyết định cần làm rõ |
+| Decision Type | Key Contributors | Decision Accountability to Clarify |
 | --- | --- | --- |
-| Mục tiêu sản phẩm và thứ tự ưu tiên | Người dùng, stakeholder, dữ liệu kinh doanh, Developers | Product Owner với Product Backlog trong Scrum |
-| Chính sách nghiệp vụ, quyền lợi khách hàng | Chuyên gia nghiệp vụ, pháp chế hoặc bộ phận có thẩm quyền nếu liên quan | Người hoặc cấp được tổ chức giao quyền về chính sách |
-| Cách thực hiện kỹ thuật, ước lượng và chất lượng | Developers, kiểm thử, bảo mật, vận hành | Nhóm và người chịu trách nhiệm kỹ thuật theo cơ chế đã thống nhất |
-| Phạm vi một lát cắt bàn giao | Product Owner, Developers và các bên liên quan | Thống nhất mục tiêu và đánh đổi; tránh đơn phương áp yêu cầu vượt khả năng |
-| Chấp nhận rủi ro ảnh hưởng lớn | Người chịu trách nhiệm sản phẩm, chuyên gia kỹ thuật và các bên có quyền quyết định | Cấp có thẩm quyền theo phạm vi rủi ro |
+| Product goal and priority order | Users, stakeholders, business data, Developers | Product Owner for the Product Backlog in Scrum |
+| Business policy, customer entitlements | Business experts, legal, or authorized functions if relevant | Person or body empowered by the organization for policy |
+| Technical implementation, estimation, quality | Developers, QA, security, operations | Team and technical leads per agreed mechanism |
+| Scope of a delivery slice | Product Owner, Developers, and stakeholders | Agree on goal and trade-offs; avoid unilaterally imposing work beyond capacity |
+| Accepting high-impact risk | Product owner/lead, technical experts, authorized stakeholders | Appropriate authority matching risk scope |
 
-Khi có xung đột, hãy tách **mục tiêu** khỏi **phương án**. Chẳng hạn, “khách cần hoàn tất thanh toán nhanh” là mục tiêu; “phải bỏ mọi bước xác nhận” là phương án có thể tạo rủi ro. Cả hai phía nên trao đổi bằng dữ liệu, ví dụ thực tế và giới hạn bắt buộc.
+When conflict arises, separate **goal** from **proposed solution**. For example, "customers need fast checkout" is the goal; "remove all confirmation steps" is a risky solution. Both sides should converse using data, concrete examples, and mandatory constraints.
 
-Một quyết định ngắn có thể ghi:
+A short decision record can capture:
 
 ~~~text
-Vấn đề: Mã hết hạn giữa lúc người mua nhập thông tin thanh toán.
-Các lựa chọn: (A) Giữ giá cũ; (B) Kiểm tra lại khi xác nhận đơn.
-Ràng buộc: Phải tuân thủ chính sách thời hạn mã.
-Quyết định: Chọn B; hiển thị tổng mới và yêu cầu xác nhận lại.
-Người chốt: Người phụ trách chính sách khuyến mãi.
-Việc tiếp theo: Bổ sung tiêu chí chấp nhận và kiểm thử tình huống hết hạn.
+Issue: Promo code expires while buyer is entering payment details.
+Options: (A) Honor old price; (B) Revalidate upon order confirmation.
+Constraint: Must comply with code validity window policy.
+Decision: Choose B; display new total and require reconfirmation.
+Decider: Promotions policy owner.
+Next steps: Add acceptance criteria and test expiration scenario.
 ~~~
 
-Mẫu này không cần trở thành tài liệu nặng nề. Nó giúp nhóm hiểu **vì sao** đã chọn phương án đó, và biết phải trao đổi với ai khi hoàn cảnh thay đổi.
+This template need not become heavy bureaucracy. It helps the team see **why** an option was chosen and whom to contact if circumstances change.
 
-## 8. Đo chất lượng phối hợp bằng kết quả và dòng công việc
+## 8. Measuring Collaboration Quality Through Outcomes and Workflow
 
-Một nhóm có nhiều cuộc họp chưa chắc cộng tác tốt. Hãy xem sự phối hợp có làm **giảm việc chờ làm rõ, giảm hiểu sai và tăng tốc độ kiểm chứng giá trị** hay không.
+Holding many meetings does not mean collaborating well. Check whether coordination **reduces waiting for clarification, reduces misunderstandings, and speeds up value validation**.
 
-| Tín hiệu | Cách quan sát | Điều cần tránh khi diễn giải |
+| Signal | How to Observe | What to Avoid When Interpreting |
 | --- | --- | --- |
-| **Thời gian chờ trả lời nghiệp vụ** | Từ lúc có câu hỏi chặn việc đến lúc có quyết định sử dụng được | Thúc ép trả lời nhanh nhưng chưa đủ căn cứ |
-| **Công việc bị chặn vì thiếu quyết định** | Số hạng mục và thời gian bị chặn, phân theo nguyên nhân | Gán lỗi cho một cá nhân khi vấn đề nằm ở cơ chế phối hợp |
-| **Làm lại do hiểu sai yêu cầu** | Ghi nhận những thay đổi phải thực hiện lại vì khác cách hiểu | Đánh đồng mọi thay đổi học được với thất bại |
-| **Cycle time / lead time** | Theo dõi thời gian hạng mục đi qua dòng công việc với mốc thống nhất | Cải thiện con số bằng cách bỏ qua kiểm thử hoặc tách việc thiếu giá trị |
-| **Phản hồi sau mỗi phần bàn giao** | Bao lâu mới có nhận xét hoặc dữ liệu sử dụng đủ để quyết định? | Chỉ đếm số buổi demo mà không xem quyết định sau demo |
-| **Kết quả người dùng** | Tỷ lệ hoàn thành tác vụ, lỗi nghiệp vụ, phản hồi hỗ trợ hoặc chỉ số gắn mục tiêu | Mặc định số tính năng làm xong chính là giá trị |
+| **Wait time for business answers** | From blocking question raised to usable decision | Pressuring quick answers lacking evidence |
+| **Work blocked awaiting decisions** | Count and duration of blocked items by cause | Blaming individuals when the coordination mechanism is flawed |
+| **Rework from misunderstood requirements** | Track changes redone due to divergent interpretations | Equating every learned requirement change with failure |
+| **Cycle time / lead time** | Track item transit through workflow with agreed boundaries | Gaming numbers by skipping testing or splitting low-value tasks |
+| **Feedback after each delivery** | How long until comments or usage data inform a decision? | Counting demos without checking post-demo decisions |
+| **User outcomes** | Task completion rate, business defects, support feedback, goal metrics | Assuming completed features automatically equal value |
 
-Ví dụ, nhóm có thể phát hiện một story chỉ mất hai ngày lập trình nhưng chờ năm ngày để xác nhận chính sách. Việc rút ngắn **khoảng chờ quyết định** có thể cải thiện thời gian bàn giao rõ hơn so với yêu cầu lập trình nhanh hơn. Đây là một giả thuyết cải tiến cần được theo dõi qua nhiều hạng mục, không phải kết luận chỉ từ một trường hợp.
+For instance, a team may discover a story took two days of coding yet waited five days for policy confirmation. Shortening **decision wait time** may improve delivery speed far more than asking developers to code faster. Treat this as an improvement hypothesis tracked across many items, not a conclusion from a single case.
 
-Nên kiểm tra cả mặt định tính: người làm nghiệp vụ có hiểu được đánh đổi kỹ thuật không, Developers có hiểu người dùng cần đạt điều gì không, và các quyết định có dễ tra cứu khi thành viên mới tham gia không.
+Check qualitative signals too: do business people understand technical trade-offs, do Developers grasp what users need to achieve, and can new team members easily look up past decisions?
 
-## 9. Những phản mẫu thường gặp
+## 9. Common Anti-Patterns
 
-### “Nghiệp vụ đã ký tài liệu rồi, kỹ thuật cứ thế làm”
+### "Business signed the doc; engineering just builds it"
 
-**Vấn đề:** Khi chi tiết mới xuất hiện, nhóm có xu hướng tự suy đoán hoặc tạo thêm vòng phê duyệt dài.  
-**Cải thiện:** Ghi nhận câu hỏi gần với hạng mục đang làm, định rõ người trả lời, thống nhất ví dụ và cập nhật tiêu chí chấp nhận.
+**Problem:** When new details surface, teams tend to guess or trigger long re-approval loops.  
+**Improvement:** Log questions near active work, name responders, align on examples, and update acceptance criteria.
 
-### “Agile nghĩa là họp với tất cả mọi người mỗi ngày”
+### "Agile means meeting with everyone every day"
 
-**Vấn đề:** Giao tiếp dày đặc làm gián đoạn việc tập trung, trong khi các quyết định quan trọng vẫn chưa rõ.  
-**Cải thiện:** Dùng trao đổi ngắn theo nhu cầu, công cụ bất đồng bộ và các buổi xem sản phẩm có mục tiêu; chỉ mời người có thông tin hoặc quyền quyết định liên quan.
+**Problem:** Heavy meetings break focus while key decisions still stay unresolved.  
+**Improvement:** Use short on-demand chats, async tools, and purposeful product reviews; invite only those with relevant info or decision authority.
 
-### “Người làm nghiệp vụ phải đưa ra giải pháp kỹ thuật”
+### "Business people must specify technical solutions"
 
-**Vấn đề:** Cách cài đặt được chốt quá sớm trước khi hiểu chi phí, giới hạn hoặc phương án khác.  
-**Cải thiện:** Nghiệp vụ nêu vấn đề và kết quả cần đạt; kỹ thuật đề xuất khả năng thực hiện; hai bên cùng cân nhắc đánh đổi.
+**Problem:** Implementation gets locked too early before cost, limits, or alternatives are explored.  
+**Improvement:** Business states problems and target outcomes; engineering proposes feasible options; both weigh trade-offs together.
 
-### “Lập trình viên cứ hỏi cho tới khi không còn bất định”
+### "Developers keep asking until zero uncertainty remains"
 
-**Vấn đề:** Không thể biết mọi tình huống ngay từ đầu; phân tích vô hạn làm chậm học hỏi.  
-**Cải thiện:** Làm rõ đủ cho lát cắt nhỏ và an toàn, đánh dấu giả định còn lại, sau đó kiểm chứng bằng sản phẩm hoạt động và dữ liệu.
+**Problem:** Every edge case cannot be known upfront; endless analysis delays learning.  
+**Improvement:** Clarify enough for a small, safe slice, flag remaining assumptions, then validate with working software and data.
 
-### “Mọi góp ý của stakeholder đều thành hạng mục phải làm”
+### "Every stakeholder comment becomes a mandatory backlog item"
 
-**Vấn đề:** Backlog mất trọng tâm, ưu tiên bị đổi liên tục, nhóm khó hoàn thành công việc.  
-**Cải thiện:** Phân biệt phản hồi, nhu cầu và đề xuất giải pháp; đánh giá tác động, bằng chứng và chi phí trước khi quyết định thứ tự backlog.
+**Problem:** The backlog loses focus, priorities churn constantly, and the team struggles to finish work.  
+**Improvement:** Separate feedback, needs, and solution ideas; assess impact, evidence, and cost before ordering the backlog.
 
-### “Chờ Sprint Review mới báo vướng mắc”
+### "Wait until Sprint Review to raise blockers"
 
-**Vấn đề:** Câu hỏi đang chặn công việc bị tồn đọng đến cuối Sprint.  
-**Cải thiện:** Có kênh hỏi đáp và cơ chế xử lý trở ngại trong Sprint. Sprint Review dùng để xem kết quả và điều chỉnh hướng sản phẩm ở mức rộng hơn.
+**Problem:** Blocking questions sit idle until the end of the Sprint.  
+**Improvement:** Establish Q&A channels and impediment resolution during the Sprint. Sprint Review inspects broader outcomes and product direction.
 
-## 10. Bài tập thực hành: cải thiện cộng tác trong một Sprint
+## 10. Practice Exercise: Improving Collaboration in a Sprint
 
-Giả sử nhóm đang phát triển chức năng đặt lịch tư vấn trực tuyến. Người làm nghiệp vụ yêu cầu “chỉ cho khách chọn lịch trống”, nhưng chưa thống nhất lịch có được giữ chỗ khi khách đang điền thông tin hay không.
+Suppose a team is building online consultation booking. Business asks to "let customers choose only open slots," without agreeing whether a slot is held while the customer fills out the form.
 
-Hãy thực hành theo trình tự:
+Practice in sequence:
 
-1. **Viết vấn đề bằng ngôn ngữ người dùng:** “Khách cần thấy khung giờ có thể đặt và được xác nhận chính xác, không gặp tình trạng hai người cùng được hẹn vào một chỗ.”
-2. **Nêu câu hỏi có ảnh hưởng cao:** Một khung giờ có bao nhiêu chỗ? Đơn đang nhập thông tin có giữ chỗ không? Giữ trong bao lâu? Nếu hai yêu cầu cùng gửi thì xử lý thế nào?
-3. **Xác định người trả lời:** Người sở hữu quy tắc đặt lịch quyết định chính sách; Developers đề xuất cơ chế chống đặt trùng; người kiểm thử chuẩn bị ví dụ cạnh tranh đồng thời.
-4. **Chia lát cắt đầu tiên:** Cho khách chọn một khung giờ còn chỗ, gửi yêu cầu đặt và nhận kết quả xác nhận hoặc từ chối rõ ràng; các tính năng nhắc lịch hoặc đổi lịch có thể đến sau nếu không cần cho mục tiêu ban đầu.
-5. **Cùng xem phần dùng được:** Đại diện nghiệp vụ thử trường hợp chỗ cuối cùng bị hai khách chọn gần đồng thời, đối chiếu kết quả với quy tắc đã quyết định.
-6. **Ghi lại phản hồi và cập nhật backlog:** Nếu khách không hiểu vì sao bị từ chối, đưa ra cách cải thiện thông điệp; nếu số lần từ chối cao, xem lại cơ chế giữ chỗ với dữ liệu thực tế.
+1. **Frame the problem in user language:** "Customers need to see bookable slots and get accurate confirmation without two people getting booked into the same spot."
+2. **Raise high-impact questions:** How many seats per slot? Does filling the form reserve a hold? For how long? If two requests submit together, how is that resolved?
+3. **Identify responders:** Booking policy owner decides rules; Developers propose concurrency protection; QA prepares concurrent-conflict test cases.
+4. **Slice the first deliverable:** Let customers pick an open slot, submit a booking request, and receive clear confirmation or rejection; reminders or rescheduling wait if unnecessary for the initial goal.
+5. **Inspect usable software together:** Business representative tests two customers grabbing the last seat nearly simultaneously, verifying against agreed policy.
+6. **Log feedback and update backlog:** If customers do not understand rejection messages, improve copy; if rejections are high, revisit hold policy with real data.
 
-Trong một hoặc hai Sprint tiếp theo, nhóm có thể thử một cải tiến phối hợp: **mọi story đang bị chặn vì quy tắc nghiệp vụ phải có người trả lời và thời điểm cần quyết định rõ ràng**. Theo dõi thời gian chờ và số lần phải làm lại vì hiểu sai, rồi đánh giá xem cải tiến có giúp luồng công việc thông suốt hơn không.
+Over the next Sprint or two, try one coordination improvement: **every story blocked by a business rule must have an explicit responder and target decision time**. Track wait time and rework from misunderstandings, then evaluate whether the flow improved.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Vì sao một yêu cầu đã viết rất chi tiết vẫn cần trao đổi với người làm nghiệp vụ trong lúc phát triển?
-2. Nguyên tắc làm việc hằng ngày có bắt buộc mọi stakeholder dự Daily Scrum không? Vì sao?
-3. Trong ví dụ mã khuyến mãi, câu hỏi nào cần quyết định nghiệp vụ và câu hỏi nào cần phân tích kỹ thuật?
-4. User story, tiêu chí chấp nhận và Definition of Done hỗ trợ cuộc trao đổi theo những cách khác nhau như thế nào?
-5. Nếu một story thường xuyên chờ duyệt quy tắc, Kanban giúp nhìn ra vấn đề gì?
-6. Dấu hiệu nào cho thấy các cuộc trao đổi đang cải thiện kết quả người dùng thay vì chỉ tăng số buổi họp?
+1. Why does even a very detailed written requirement still need ongoing conversation with business people during development?
+2. Does the daily collaboration principle require all stakeholders to attend Daily Scrum? Why or why not?
+3. In the promo-code example, which questions require business decisions and which require technical analysis?
+4. How do user stories, acceptance criteria, and Definition of Done support conversations differently?
+5. If a story regularly stalls awaiting rule approval, what does Kanban help reveal?
+6. What signs show conversations are improving user outcomes rather than just increasing meeting volume?
 
-**Ghi nhớ:** Cộng tác thường xuyên trong Agile là năng lực **đưa tri thức nghiệp vụ và tri thức kỹ thuật vào cùng một quyết định đúng lúc**. Khi người làm nghiệp vụ và người phát triển cùng hiểu vấn đề, làm rõ bằng ví dụ, bàn giao phần nhỏ, quan sát phản hồi và điều chỉnh backlog, nhóm giảm hiểu sai, phát hiện rủi ro sớm và có cơ hội tạo giá trị thực tế qua từng Increment.
+**Takeaway:** Frequent collaboration in Agile is the capability to **bring business knowledge and technical knowledge into the same timely decisions**. When business people and developers align on problems, clarify with examples, deliver small slices, observe feedback, and adjust the backlog, teams reduce misunderstandings, catch risks early, and create real value Increment by Increment.

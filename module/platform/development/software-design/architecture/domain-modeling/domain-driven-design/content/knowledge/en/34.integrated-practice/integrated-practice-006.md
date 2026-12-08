@@ -1,95 +1,95 @@
-# Kiểm chứng cạnh tranh cập nhật và xung đột nghiệp vụ
+# Verifying Concurrent Updates and Business Conflicts
 
-Trong Domain-Driven Design, cạnh tranh cập nhật và xung đột nghiệp vụ xuất hiện khi nhiều tác nhân cùng tác động lên một mô hình trong khoảng thời gian gần nhau. Hai vấn đề có liên quan nhưng cần được nhận diện bằng hai ngôn ngữ khác nhau: **cạnh tranh cập nhật** là vấn đề đồng thời và tính toàn vẹn của lần ghi; **xung đột nghiệp vụ** là việc trạng thái mới không còn thỏa quy tắc nghiệp vụ tại thời điểm xử lý.
+In Domain-Driven Design, concurrent updates and business conflicts arise when multiple actors act on a model around the same time. The two issues are related yet must be identified in two different languages: **concurrent update** is a concurrency and write-integrity issue; **business conflict** means the new state no longer satisfies business rules at processing time.
 
-Bài thực hành này đặt hai vấn đề trong cùng một quy trình. Mục tiêu là xây dựng mô hình miền có ranh giới nhất quán rõ ràng, phát hiện thay đổi đồng thời ở điểm ghi, biểu diễn từ chối nghiệp vụ bằng ngôn ngữ miền và kiểm chứng bằng test có thể tái hiện. Trong module Domain-Driven Design, cách tiếp cận này nối tactical design với cách triển khai thực tế: Entity và Aggregate xác định trạng thái nào phải nhất quán cùng nhau; Repository kiểm soát việc lưu; Application Service điều phối use case; Domain Event công bố kết quả sau khi thay đổi hợp lệ.
+This practice places both issues in a single workflow. The goal is to build a domain model with clear consistency boundaries, detect concurrent modifications at the point of write, express business rejections in domain language, and verify behavior with reproducible tests. Within the Domain-Driven Design module, this approach bridges tactical design and practical implementation: Entities and Aggregates define which states must be consistent together; Repositories control persistence; Application Services orchestrate use cases; Domain Events publish outcomes after valid changes.
 
-## 1. Bắt đầu từ một tình huống có hai người cùng cập nhật
+## 1. Starting from a Scenario with Two Concurrent Updaters
 
-Giả sử có Aggregate `Order` với các trạng thái `DRAFT`, `CONFIRMED` và `CANCELLED`. Hai nhân viên cùng mở một đơn hàng đang ở phiên bản 7.
+Suppose there is an `Order` Aggregate with states `DRAFT`, `CONFIRMED`, and `CANCELLED`. Two staff members simultaneously open an order currently at version 7.
 
-Người A xác nhận đơn hàng. Người B đồng thời hủy đơn hàng.
+Person A confirms the order. Concurrently, Person B cancels the order.
 
-Nếu cả hai đọc phiên bản 7 rồi ghi toàn bộ bản ghi mà không có kiểm chứng cạnh tranh, lần ghi sau có thể vô tình ghi đè kết quả của lần ghi trước. Đây là **lost update**.
+If both read version 7 and write back the entire record without concurrency checks, the second write can unintentionally overwrite the first write's result. This is a **lost update**.
 
-Nếu hệ thống có kiểm soát phiên bản, lần ghi đầu tiên chuyển phiên bản 7 thành 8. Lần ghi thứ hai vẫn gửi `expectedVersion=7`, nên hệ thống phát hiện dữ liệu đã thay đổi. Đây là **concurrency conflict**.
+If the system uses version control, the first write advances version 7 to 8. The second write still sends `expectedVersion=7`, so the system detects that the data has changed. This is a **concurrency conflict**.
 
-Nhưng sau khi phát hiện phiên bản mới, hệ thống còn phải hỏi một câu khác: thao tác của người B có còn hợp lệ theo nghiệp vụ không? Nếu đơn hàng đã được xác nhận, quy tắc có thể cấm hủy sau khi giao cho vận chuyển. Khi đó kết quả là **business conflict** hoặc **business rule violation**, chứ không chỉ là lỗi kỹ thuật về phiên bản.
+However, after detecting the new version, the system must ask another question: is Person B's operation still valid according to business rules? If the order has already been confirmed, policy may forbid cancellation after handoff to shipping. In that case, the result is a **business conflict** or **business rule violation**, not merely a technical version error.
 
-| Tình huống | Câu hỏi cần trả lời | Loại vấn đề |
+| Situation | Question to Answer | Issue Type |
 |---|---|---|
-| Hai request cùng đọc version 7 | Lần ghi nào được phép thành công? | Cạnh tranh cập nhật |
-| Request gửi version 7 nhưng DB đã ở version 8 | Dữ liệu có bị ghi đè không? | Concurrency conflict |
-| Đơn hàng đã xác nhận nên không được hủy | Hành động còn hợp lệ theo miền không? | Xung đột nghiệp vụ |
-| Hai người cùng dùng một mã giảm giá cuối cùng | Quy tắc số lượng còn lại được giữ thế nào? | Cạnh tranh + invariant |
-| Hai request tạo cùng mã định danh duy nhất | Ai được tạo? | Constraint + cạnh tranh |
-| Context khác đã thay đổi nhưng read model chưa kịp nhận event | Quyết định có thể dựa trên dữ liệu nào? | Nhất quán liên context |
+| Two requests both read version 7 | Which write is allowed to succeed? | Concurrent update |
+| Request sends version 7 while DB is at version 8 | Will data be overwritten? | Concurrency conflict |
+| Order is already confirmed so cannot be cancelled | Is the action still valid in the domain? | Business conflict |
+| Two users both apply the last coupon code | How is the remaining-count rule preserved? | Concurrency + invariant |
+| Two requests create the same unique identifier | Who gets to create it? | Constraint + concurrency |
+| Another context changed, but read model hasn't received the event | What data can decisions rely on? | Cross-context consistency |
 
-Một hệ thống DDD tốt không cố biến tất cả các trường hợp thành một lỗi chung. Mỗi loại xung đột cần được biểu diễn ở lớp phù hợp để người gọi có thể xử lý đúng.
+A sound DDD system does not try to collapse all cases into one generic error. Each kind of conflict should be represented at the appropriate layer so callers can handle it properly.
 
-## 2. Phân biệt stale read, lost update và business conflict
+## 2. Distinguishing Stale Read, Lost Update, and Business Conflict
 
-Ba khái niệm thường bị trộn lẫn.
+These three concepts are often conflated.
 
-**Stale read** xảy ra khi một tác nhân đang cầm một biểu diễn cũ của Aggregate. Dữ liệu cũ tự nó chưa phải lỗi; nó chỉ trở thành vấn đề khi tác nhân dùng dữ liệu đó để đưa ra một thay đổi cần kiểm chứng.
+A **stale read** occurs when an actor holds an outdated representation of an Aggregate. Stale data by itself is not an error; it becomes a problem only when the actor uses that data to make a change requiring validation.
 
-**Lost update** xảy ra khi một lần ghi dựa trên trạng thái cũ ghi đè thay đổi đã được chấp nhận bởi tác nhân khác. Đây là lỗi toàn vẹn dữ liệu nếu hệ thống không kiểm soát cạnh tranh.
+A **lost update** occurs when a write based on old state overwrites a change already accepted from another actor. This is a data integrity bug if the system lacks concurrency control.
 
-**Business conflict** xảy ra khi hành động có thể được thực hiện về mặt kỹ thuật nhưng không còn hợp lệ theo quy tắc miền.
+A **business conflict** occurs when an action is technically executable yet no longer valid under domain rules.
 
-Ví dụ:
+For example:
 
-- A và B cùng đọc `quantity=1`.
-- A mua sản phẩm và ghi `quantity=0`.
-- B cũng ghi `quantity=0`.
+- A and B both read `quantity=1`.
+- A buys the product and writes `quantity=0`.
+- B also writes `quantity=0`.
 
-Nếu chỉ nhìn giá trị cuối cùng, hệ thống có thể không thấy dữ liệu bất thường. Nhưng hai lần bán đã cùng tiêu thụ một đơn vị tồn kho. Đây là lỗi về invariant, dù cột `quantity` vẫn có một giá trị hợp lệ.
+Looking solely at the final value, the system might not notice anything abnormal. Yet two sales consumed a single unit of inventory. This is an invariant violation, even though the `quantity` column still holds a valid value.
 
-Vì vậy, kiểm chứng cạnh tranh phải bảo vệ **sự chuyển đổi trạng thái**, không chỉ kiểm tra dữ liệu cuối cùng có trông hợp lệ hay không.
+Therefore, concurrency verification must protect **state transitions**, not just check whether the final data looks valid.
 
-## 3. Aggregate là ranh giới nhất quán của quyết định
+## 3. Aggregate as the Consistency Boundary of Decisions
 
-Aggregate là một trong những cơ chế quan trọng để giới hạn phạm vi mà một quyết định nghiệp vụ phải nhất quán ngay lập tức.
+The Aggregate is one of the primary mechanisms for bounding the scope where a business decision must be immediately consistent.
 
-Ví dụ, nếu `Order` cần bảo đảm:
+For example, if `Order` must guarantee that:
 
-- chỉ đơn hàng ở `DRAFT` mới được xác nhận;
-- tổng tiền phải khớp với các dòng hàng;
-- một đơn hàng chỉ có một lần chuyển sang `CONFIRMED`;
-- khi xác nhận phải phát ra `OrderConfirmed`;
+- only an order in `DRAFT` can be confirmed;
+- total amount must match line items;
+- an order transitions to `CONFIRMED` at most once;
+- confirming must emit `OrderConfirmed`;
 
-thì các quy tắc này nên được kiểm tra trong Aggregate `Order`.
+then these rules should be enforced inside the `Order` Aggregate.
 
-Một Aggregate nhỏ giúp mỗi lần ghi có phạm vi rõ ràng. Một Aggregate quá lớn làm tăng cạnh tranh vì nhiều thao tác không liên quan phải tranh cùng một version. Một Aggregate quá nhỏ lại đẩy invariant sang nhiều transaction hoặc nhiều context và khiến việc kiểm chứng khó hơn.
+A small Aggregate keeps each write's scope clear. An overly large Aggregate increases contention because unrelated operations fight over the same version. An overly small Aggregate pushes invariants across multiple transactions or contexts and makes verification harder.
 
-Có thể dùng câu hỏi sau khi xác định ranh giới:
+You can use these questions when determining boundaries:
 
-1. Quy tắc nào phải đúng ngay sau một lần commit?
-2. Những trạng thái nào phải được kiểm tra cùng nhau?
-3. Ai là chủ sở hữu của quyết định?
-4. Nếu hai command xảy ra đồng thời, Aggregate nào phải quyết định command thắng?
-5. Phần nào có thể nhất quán cuối cùng qua Domain Event?
+1. Which rules must hold true immediately after a single commit?
+2. Which states must be inspected together?
+3. Who owns the decision?
+4. If two commands occur concurrently, which Aggregate decides the winning command?
+5. Which parts can become eventually consistent via Domain Events?
 
-Ranh giới Aggregate nên xuất phát từ invariant và hành vi nghiệp vụ, sau đó mới chọn cơ chế khóa hoặc version phù hợp.
+Aggregate boundaries should derive from invariants and business behaviors first, and only then pick the appropriate locking or versioning mechanism.
 
-## 4. Optimistic concurrency control bằng version
+## 4. Optimistic Concurrency Control via Version
 
-Với nhiều hệ thống nghiệp vụ, optimistic concurrency control là lựa chọn thực tế khi cạnh tranh xảy ra nhưng không phải lúc nào cũng cao.
+For many business systems, optimistic concurrency control is a practical choice when conflicts happen occasionally rather than constantly.
 
-Mỗi Aggregate có một version. Khi client đọc Aggregate ở version 7, command giữ lại kỳ vọng rằng lần ghi đang thao tác trên version 7.
+Each Aggregate has a version. When a client reads the Aggregate at version 7, the command carries the expectation that the write operates on version 7.
 
-Quy trình cơ bản:
+Basic flow:
 
-1. Đọc Aggregate và version hiện tại.
-2. Xây dựng command từ ý định của người dùng.
-3. Load Aggregate theo identity.
-4. Kiểm tra command trong Aggregate.
-5. Lưu Aggregate với điều kiện version vẫn bằng version đã đọc.
-6. Nếu điều kiện đúng, thay đổi được commit và version tăng.
-7. Nếu điều kiện sai, trả về concurrency conflict.
-8. Chỉ sau khi commit thành công mới công bố Domain Event ra bên ngoài.
+1. Read the Aggregate and current version.
+2. Build a command from the user's intent.
+3. Load the Aggregate by identity.
+4. Validate the command inside the Aggregate.
+5. Save the Aggregate on condition that the version still equals the version read.
+6. If the condition holds, commit the change and increment the version.
+7. If the condition fails, return a concurrency conflict.
+8. Only after a successful commit, publish Domain Events externally.
 
-Có thể hình dung điều kiện ghi như sau:
+The write condition can be visualized as:
 
 ```text
 UPDATE orders
@@ -99,17 +99,17 @@ WHERE id = :orderId
   AND version = :expectedVersion
 ```
 
-Nếu số dòng bị ảnh hưởng là 1, lần ghi đã thắng.
+If affected rows equals 1, the write won.
 
-Nếu số dòng bị ảnh hưởng là 0, Aggregate đã thay đổi kể từ lúc đọc. Adapter persistence phải báo concurrency conflict thay vì tiếp tục ghi đè.
+If affected rows equals 0, the Aggregate changed since being read. The persistence adapter must raise a concurrency conflict instead of overwriting.
 
-Điểm quan trọng là `version` không phải một quy tắc nghiệp vụ. Nó là cơ chế kỹ thuật để bảo vệ việc áp dụng một quyết định nghiệp vụ lên đúng phiên bản mà quyết định đó đã quan sát.
+Critically, `version` is not a business rule. It is a technical mechanism protecting the application of a business decision against the exact version that decision observed.
 
-## 5. Đưa expected version vào Repository
+## 5. Putting Expected Version in the Repository
 
-Application Service có thể điều phối use case, nhưng Repository nên che giấu chi tiết persistence.
+The Application Service orchestrates the use case, while the Repository should hide persistence details.
 
-Một hợp đồng đơn giản có thể là:
+A simple contract might be:
 
 ~~~java
 public interface OrderRepository {
@@ -119,7 +119,7 @@ public interface OrderRepository {
 }
 ~~~
 
-Aggregate giữ version mà nó đã được load:
+The Aggregate carries the version it was loaded with:
 
 ~~~java
 public final class Order {
@@ -136,7 +136,7 @@ public final class Order {
     public void confirm() {
         if (state != OrderState.DRAFT) {
             throw new OrderBusinessConflict(
-                "Chỉ đơn hàng ở trạng thái DRAFT mới được xác nhận"
+                "Only orders in DRAFT state can be confirmed"
             );
         }
 
@@ -157,7 +157,7 @@ public final class Order {
 }
 ~~~
 
-Repository adapter có thể thực hiện kiểm tra version ở tầng persistence:
+The repository adapter can perform version checks at the persistence layer:
 
 ~~~java
 public final class JdbcOrderRepository implements OrderRepository {
@@ -178,22 +178,22 @@ public final class JdbcOrderRepository implements OrderRepository {
 
         if (updated == 0) {
             throw new ConcurrentAggregateUpdate(
-                "Order đã được thay đổi bởi transaction khác"
+                "Order was modified by another transaction"
             );
         }
     }
 }
 ~~~
 
-Trong ví dụ này, `ConcurrentAggregateUpdate` không phải lỗi nghiệp vụ. Nó cho application layer biết rằng command được xây dựng trên một phiên bản đã cũ.
+In this example, `ConcurrentAggregateUpdate` is not a business error. It informs the application layer that the command was constructed against a stale version.
 
-Nếu dùng JPA, `@Version` có thể cung cấp cơ chế optimistic locking ở persistence adapter. Domain model vẫn nên giữ ngôn ngữ nghiệp vụ của mình, còn mapping `@Version` thuộc về mô hình persistence khi kiến trúc cho phép tách hai mô hình.
+If using JPA, `@Version` can provide optimistic locking in the persistence adapter. The domain model should keep its own business language, while `@Version` mapping belongs to the persistence model when the architecture separates the two models.
 
-## 6. Command nên biểu diễn ý định, không mang theo một bản Aggregate hoàn chỉnh
+## 6. Commands Should Express Intent, Not Carry a Full Aggregate Snapshot
 
-Một API dễ gây nhầm lẫn là nhận toàn bộ trạng thái Aggregate từ client rồi ghi lại. Cách này làm tăng nguy cơ lost update vì client có thể gửi lại dữ liệu đã cũ.
+An error-prone API pattern accepts the entire Aggregate state from the client and saves it back. This raises the risk of lost updates because clients may resubmit outdated data.
 
-Thay vào đó, command nên biểu diễn ý định:
+Instead, commands should express intent:
 
 ~~~java
 public record ConfirmOrder(
@@ -221,15 +221,15 @@ public final class ConfirmOrderHandler {
 }
 ~~~
 
-Trong triển khai thực tế, việc phát event phải gắn với transaction hoặc transactional outbox để tránh trạng thái đã commit nhưng event bị mất. Mẫu cụ thể phụ thuộc hạ tầng, nhưng nguyên tắc DDD vẫn giữ nguyên: chỉ công bố kết quả đã được Aggregate chấp nhận và persistence đã xác nhận.
+In production implementations, event emission must be tied to the transaction or a transactional outbox to avoid committed state with lost events. The exact pattern depends on infrastructure, yet the DDD principle remains: publish only outcomes accepted by the Aggregate and confirmed by persistence.
 
-Có thể để Repository lấy expected version từ Aggregate đã load thay vì command. Khi đó cần bảo đảm request đã kiểm chứng rằng client đang thao tác trên version mong muốn. Cách chọn API là quyết định kiến trúc; điều cần giữ là không để persistence âm thầm ghi đè một phiên bản khác.
+You can alternatively let the Repository read the expected version from the loaded Aggregate instead of the command. When doing so, ensure the request has verified that the client is acting on the intended version. Which API shape to choose is an architectural decision; what must hold is never letting persistence silently overwrite a different version.
 
-## 7. HTTP API có thể dùng ETag để mang phiên bản
+## 7. HTTP APIs Can Use ETag to Carry Version
 
-Nếu UI đọc một đơn hàng rồi gửi command sau đó, HTTP có thể truyền version bằng ETag.
+If a UI reads an order and later sends a command, HTTP can carry the version via ETag.
 
-Ví dụ:
+Example:
 
 ~~~text
 GET /orders/42
@@ -237,7 +237,7 @@ GET /orders/42
 ETag: "order-42-v7"
 ~~~
 
-Khi người dùng xác nhận:
+When the user confirms:
 
 ~~~text
 POST /orders/42/confirmation
@@ -245,106 +245,106 @@ POST /orders/42/confirmation
 If-Match: "order-42-v7"
 ~~~
 
-Nếu version đã thành 8, API có thể trả `412 Precondition Failed` vì precondition của client không còn đúng.
+If the version has moved to 8, the API can return `412 Precondition Failed` because the client's precondition is no longer met.
 
-Một API khác có thể dùng `409 Conflict` để biểu diễn concurrency conflict ở mức nghiệp vụ ứng dụng. Điều quan trọng là contract phải nhất quán và client biết có thể làm gì tiếp theo.
+Another API might use `409 Conflict` to represent a concurrency conflict at the application business level. What matters is contract consistency so clients know what to do next.
 
-Có thể phân biệt:
+You can distinguish:
 
-| HTTP | Ý nghĩa thường gặp |
+| HTTP | Common Meaning |
 |---|---|
-| 400 | Command không hợp lệ về cấu trúc |
-| 404 | Aggregate không tồn tại |
-| 409 | Xung đột trạng thái hoặc concurrency cần xử lý |
-| 412 | Precondition như If-Match không còn đúng |
-| 422 | Dữ liệu hợp lệ về cú pháp nhưng không đáp ứng rule nghiệp vụ, nếu API chọn semantics này |
+| 400 | Structurally invalid command |
+| 404 | Aggregate does not exist |
+| 409 | State or concurrency conflict requiring handling |
+| 412 | Precondition such as `If-Match` no longer holds |
+| 422 | Syntactically valid data failing business rules, if API adopts this semantics |
 
-Không nên để client đoán loại lỗi từ message tự do. Nên có error code ổn định.
+Do not make clients guess error types from free-form messages. Provide stable error codes.
 
-Ví dụ:
+Example:
 
 ~~~json
 {
   "code": "CONCURRENT_UPDATE",
-  "message": "Đơn hàng đã thay đổi. Hãy tải lại trước khi xác nhận.",
+  "message": "The order has changed. Please reload before confirming.",
   "resource": "Order",
   "resourceId": "42"
 }
 ~~~
 
-Với business conflict:
+For business conflicts:
 
 ~~~json
 {
   "code": "ORDER_ALREADY_CONFIRMED",
-  "message": "Đơn hàng đã được xác nhận và không thể chuyển lại trạng thái.",
+  "message": "The order is already confirmed and cannot transition again.",
   "resource": "Order",
   "resourceId": "42"
 }
 ~~~
 
-## 8. Concurrency conflict và business conflict phải có đường xử lý riêng
+## 8. Concurrency Conflicts and Business Conflicts Must Have Separate Paths
 
-Giả sử người dùng gửi `ConfirmOrder` với version 7.
+Suppose a user submits `ConfirmOrder` with version 7.
 
-### Trường hợp A: version đã thành 8
+### Case A: Version Has Already Become 8
 
-Persistence từ chối update vì `expectedVersion=7`.
+Persistence rejects the update because `expectedVersion=7`.
 
-Kết quả:
+Outcome:
 
 ~~~text
 CONCURRENT_UPDATE
 ~~~
 
-Client nên đọc lại trạng thái mới và yêu cầu người dùng quyết định lại nếu thao tác không thể tự động hợp nhất.
+The client should reload the latest state and ask the user to decide again if the action cannot be automatically merged.
 
-### Trường hợp B: version vẫn là 7 nhưng trạng thái đã không cho phép xác nhận
+### Case B: Version Is Still 7, but State No Longer Permits Confirmation
 
-Aggregate có thể từ chối:
+The Aggregate can reject:
 
 ~~~text
 ORDER_CANNOT_BE_CONFIRMED
 ~~~
 
-Đây là business conflict.
+This is a business conflict.
 
-### Trường hợp C: version đã thành 8 và trạng thái mới cũng không cho phép xác nhận
+### Case C: Version Became 8 and the New State Also Disallows Confirmation
 
-Hai điều kiện đều có thể xuất hiện, nhưng nếu persistence chỉ phát hiện version trước khi Aggregate được áp dụng trên trạng thái mới, application layer cần quyết định chiến lược.
+Both conditions may apply, yet if persistence detects the version mismatch before the Aggregate evaluates against the new state, the application layer must decide its strategy.
 
-Một chiến lược an toàn là không tự động retry command nghiệp vụ khi có concurrency conflict. Có thể load lại Aggregate và cho người dùng hoặc policy nghiệp vụ quyết định có chạy lại ý định hay không.
+A safe strategy is not to automatically retry business commands on concurrency conflicts. You can reload the Aggregate and let the user or a business policy decide whether to re-run the intent.
 
-Điểm này rất quan trọng: **retry một command không phải lúc nào cũng an toàn**.
+This point is crucial: **retrying a command is not always safe**.
 
-Ví dụ `IncreaseQuantity(1)` có thể có nghĩa tương đối rõ ràng sau khi reload. Nhưng `SetPrice(100)` có thể ghi đè quyết định giá mới của người khác. `ConfirmOrder` có thể trở nên vô nghĩa sau khi đơn hàng đã bị hủy.
+For instance, `IncreaseQuantity(1)` may retain clear intent after a reload. However, `SetPrice(100)` could overwrite someone else's new pricing decision. `ConfirmOrder` could become nonsensical after the order was cancelled.
 
-## 9. Không dùng pre-check đơn độc để bảo vệ invariant
+## 9. Never Rely Solely on a Pre-Check to Protect an Invariant
 
-Một lỗi phổ biến là kiểm tra điều kiện trước khi ghi:
+A common mistake is checking a condition before writing:
 
 ~~~text
 if remainingSeats > 0
     create reservation
 ~~~
 
-Hai request có thể cùng đọc `remainingSeats = 1`.
+Two requests can simultaneously read `remainingSeats = 1`.
 
-Cả hai đều thấy điều kiện đúng.
+Both see the condition as true.
 
-Cả hai cùng tạo reservation.
+Both create a reservation.
 
-Pre-check đã đúng tại thời điểm đọc nhưng sai tại thời điểm commit.
+The pre-check was true at read time yet false at commit time.
 
-Invariant phải được bảo vệ ở ranh giới ghi.
+Invariants must be enforced at the write boundary.
 
-Có ba cách phổ biến:
+Three common ways:
 
-1. Gộp trạng thái và hành vi vào một Aggregate có optimistic concurrency.
-2. Dùng constraint hoặc atomic update ở persistence boundary.
-3. Dùng locking phù hợp nếu invariant yêu cầu cơ chế khóa chặt hơn.
+1. Group state and behavior inside one Aggregate with optimistic concurrency.
+2. Use constraints or atomic updates at the persistence boundary.
+3. Use appropriate locking if the invariant demands stricter locking.
 
-Ví dụ atomic update:
+Atomic update example:
 
 ~~~text
 UPDATE inventory
@@ -353,52 +353,52 @@ WHERE sku = :sku
   AND remaining > 0
 ~~~
 
-Nếu số dòng cập nhật là 0, request không thể lấy thêm một đơn vị. Đây là cơ chế persistence bảo vệ invariant kỹ thuật.
+If updated rows equals 0, the request cannot claim another unit. This is persistence protecting a technical invariant.
 
-Nếu quy tắc phức tạp hơn, cần xem lại Aggregate boundary thay vì thêm nhiều câu query kiểm tra rời rạc.
+If rules are more complex, revisit the Aggregate boundary instead of adding scattered check queries.
 
-## 10. Unique constraint là một phần của chiến lược chống cạnh tranh
+## 10. Unique Constraints Are Part of the Concurrency Strategy
 
-Giả sử nghiệp vụ yêu cầu `email` hoặc `externalReference` là duy nhất.
+Suppose the business requires `email` or `externalReference` to be unique.
 
-Kiểm tra:
+Checking:
 
 ~~~text
 SELECT COUNT(*) FROM customers WHERE email = :email
 ~~~
 
-rồi mới insert vẫn có race condition.
+and then inserting still has a race condition.
 
-Hai transaction đều có thể thấy chưa tồn tại.
+Both transactions can observe zero rows.
 
-Cách an toàn hơn là có unique constraint ở database và chuyển lỗi constraint thành error code có ý nghĩa ở adapter.
+A safer approach is adding a unique constraint in the database and translating constraint violations into meaningful error codes in the adapter.
 
 ~~~text
 CREATE UNIQUE INDEX ux_customer_email
 ON customer(email)
 ~~~
 
-Trong DDD, database constraint không thay thế domain model. Nó là hàng rào cuối cùng cho một invariant mà persistence có thể bảo vệ trực tiếp.
+In DDD, database constraints do not replace the domain model. They are the final guardrail for an invariant that persistence can enforce directly.
 
-Quy tắc phân lớp có thể là:
+A layered rule distribution might look like:
 
-| Quy tắc | Nơi kiểm tra chính |
+| Rule | Primary Enforcement Point |
 |---|---|
-| Trạng thái Order cho phép confirm | Aggregate |
-| Tổng tiền không âm | Value Object/Aggregate |
-| ID duy nhất trong toàn database | Persistence constraint |
-| Một reservation chỉ thuộc một order | Aggregate hoặc persistence tùy ownership |
-| Không vượt credit limit | Aggregate hoặc Domain Service có dữ liệu cần thiết |
-| Không đặt cùng slot khi đã có booking | Aggregate/persistence tùy mô hình |
-| Trạng thái của context khác đã thay đổi | Integration policy/read model/process |
+| Order status permits confirmation | Aggregate |
+| Total amount is non-negative | Value Object/Aggregate |
+| ID unique across entire database | Persistence constraint |
+| One reservation belongs to one order | Aggregate or persistence depending on ownership |
+| Does not exceed credit limit | Aggregate or Domain Service with needed data |
+| Do not double-book the same slot | Aggregate/persistence depending on model |
+| Another context's state changed | Integration policy/read model/process |
 
-## 11. Pessimistic locking chỉ phù hợp khi contention và chi phí retry đáng kể
+## 11. Pessimistic Locking Fits Only When Contention and Retry Costs Are High
 
-Optimistic concurrency phù hợp khi các transaction thường không đụng nhau.
+Optimistic concurrency works well when transactions rarely collide.
 
-Nếu một tài nguyên có contention rất cao, retry liên tục có thể tốn hơn việc giữ lock trong khoảng thời gian ngắn.
+If a resource experiences very high contention, continuous retries can cost more than holding a short-lived lock.
 
-Pessimistic locking có thể dùng:
+Pessimistic locking can use:
 
 ~~~text
 SELECT ...
@@ -407,54 +407,54 @@ WHERE sku = :sku
 FOR UPDATE
 ~~~
 
-Transaction giữ lock cho đến khi commit hoặc rollback.
+The transaction holds the lock until commit or rollback.
 
-Ưu điểm:
+Advantages:
 
-- Quyết định tuần tự rõ hơn ở vùng contention.
-- Giảm số lần transaction thất bại do cạnh tranh.
-- Hữu ích cho một số tài nguyên có số lượng nhỏ và tranh chấp cao.
+- Clearer serialization of decisions in high-contention spots.
+- Fewer transaction failures caused by conflicts.
+- Useful for scarce, heavily contested resources.
 
-Chi phí:
+Costs:
 
-- Lock lâu làm giảm throughput.
-- Deadlock có thể xảy ra.
-- Transaction giữ lock trong thời gian dài làm hệ thống dễ nghẽn.
-- Không phù hợp khi transaction phải chờ network hoặc gọi dịch vụ ngoài.
+- Long locks reduce throughput.
+- Deadlocks can occur.
+- Long-running locked transactions easily bottleneck the system.
+- Unsuitable when transactions must wait on networks or external service calls.
 
-Không nên giữ database lock trong lúc gọi API từ context khác. Nếu use case cần phối hợp nhiều context, nên xem xét process manager, Saga hoặc cơ chế eventual consistency thay vì kéo dài transaction.
+Never hold database locks while calling APIs from another context. If a use case coordinates multiple contexts, consider a process manager, Saga, or eventual consistency instead of stretching transactions.
 
-## 12. Đừng dùng distributed lock để che một Aggregate boundary chưa rõ
+## 12. Do Not Use Distributed Locks to Hide an Unclear Aggregate Boundary
 
-Khi nhiều service cùng sửa một tài nguyên, phản xạ phổ biến là thêm distributed lock.
+When multiple services edit the same resource, a common reflex is adding a distributed lock.
 
-Lock có thể hữu ích trong một số hạ tầng, nhưng nó không tự trả lời câu hỏi nghiệp vụ:
+Locks can help in certain infrastructure scenarios, but they do not answer the business question:
 
-> Ai là chủ sở hữu của invariant?
+> Who owns the invariant?
 
-Nếu `Order`, `Inventory` và `Payment` đều cần cùng một lock để một thao tác hoàn thành, có thể Aggregate boundary hoặc ranh giới bounded context đang chưa được mô hình hóa rõ.
+If `Order`, `Inventory`, and `Payment` all need the same lock for one operation to finish, the Aggregate boundaries or bounded context boundaries may not be clearly modeled yet.
 
-Ví dụ:
+For example:
 
-- Sales sở hữu quyết định order.
-- Inventory sở hữu available stock.
-- Payment sở hữu authorization.
+- Sales owns order decisions.
+- Inventory owns available stock.
+- Payment owns authorization.
 
-Một `ConfirmOrder` có thể phát event hoặc command để các context xử lý theo trách nhiệm riêng. Nếu nghiệp vụ yêu cầu rollback toàn bộ theo một transaction phân tán, cần chứng minh đó thực sự là invariant tức thời thay vì một quy trình có thể đạt kết quả cuối cùng.
+A `ConfirmOrder` action can emit events or commands so each context acts under its own responsibility. If the business requires rolling back everything as a single distributed transaction, prove that it is genuinely an immediate invariant rather than a workflow that can converge eventually.
 
-Distributed lock nên là lựa chọn có chủ đích, không phải cách thay thế cho mô hình miền.
+Distributed locks should be an intentional choice, not a substitute for a domain model.
 
-## 13. Business conflict nên xuất hiện trong ngôn ngữ của miền
+## 13. Business Conflicts Should Appear in Domain Language
 
-Không nên trả về một lỗi chung như:
+Never return a generic error like:
 
 ~~~text
 IllegalStateException
 ~~~
 
-rồi bắt UI đoán ý nghĩa.
+and force the UI to guess what it means.
 
-Có thể định nghĩa lỗi miền:
+Define domain errors:
 
 ~~~java
 public final class OrderBusinessConflict extends RuntimeException {
@@ -464,38 +464,38 @@ public final class OrderBusinessConflict extends RuntimeException {
 }
 ~~~
 
-Các loại conflict có thể có code ổn định:
+Conflict types can carry stable codes:
 
-| Code | Ý nghĩa |
+| Code | Meaning |
 |---|---|
-| `ORDER_ALREADY_CONFIRMED` | Order đã xác nhận |
-| `ORDER_ALREADY_CANCELLED` | Order đã hủy |
-| `ORDER_CANNOT_BE_CONFIRMED` | Trạng thái hiện tại không cho phép xác nhận |
-| `CREDIT_LIMIT_EXCEEDED` | Không đủ hạn mức |
-| `RESERVATION_UNAVAILABLE` | Tài nguyên không còn |
-| `PROMOTION_EXHAUSTED` | Khuyến mại đã hết quota |
-| `CONCURRENT_UPDATE` | Aggregate đã thay đổi từ version được quan sát |
+| `ORDER_ALREADY_CONFIRMED` | Order is already confirmed |
+| `ORDER_ALREADY_CANCELLED` | Order is already cancelled |
+| `ORDER_CANNOT_BE_CONFIRMED` | Current state does not permit confirmation |
+| `CREDIT_LIMIT_EXCEEDED` | Insufficient credit limit |
+| `RESERVATION_UNAVAILABLE` | Resource no longer available |
+| `PROMOTION_EXHAUSTED` | Promotion quota exhausted |
+| `CONCURRENT_UPDATE` | Aggregate changed since observed version |
 
-Điều này tạo ra Ubiquitous Language cho cả code, API và test.
+This establishes a Ubiquitous Language across code, APIs, and tests.
 
-## 14. Retry phải dựa trên tính chất của command
+## 14. Retries Must Depend on Command Semantics
 
-Không phải concurrency conflict nào cũng nên retry tự động.
+Not every concurrency conflict should be retried automatically.
 
-Có thể phân loại:
+You can categorize:
 
-| Command | Retry tự động sau reload | Lý do |
+| Command | Auto-Retry After Reload | Rationale |
 |---|---|---|
-| `IncrementCounter(1)` | Có thể | Ý định vẫn có thể giữ nguyên |
-| `AddLine(product, quantity)` | Có thể, nếu policy cho phép | Ý định tương đối độc lập |
-| `ConfirmOrder` | Thường không | Trạng thái mới có thể thay đổi quyết định |
-| `SetPrice(100)` | Thường không | Có nguy cơ ghi đè quyết định mới |
-| `CancelOrder` | Phụ thuộc rule | Có thể không còn hợp lệ |
-| `ReserveSlot(slotId)` | Không nên tự động | Slot có thể đã được người khác giữ |
+| `IncrementCounter(1)` | Possibly | Intent may still remain valid |
+| `AddLine(product, quantity)` | Possibly, if policy allows | Intent is relatively independent |
+| `ConfirmOrder` | Usually no | New state may change the decision |
+| `SetPrice(100)` | Usually no | Risks overwriting newer decisions |
+| `CancelOrder` | Depends on rules | May no longer be valid |
+| `ReserveSlot(slotId)` | Should not auto-retry | Slot may already be taken by someone else |
 
-Nếu retry, cần giới hạn số lần và tránh lặp side effect.
+If retrying, cap attempts and avoid repeating side effects.
 
-Một flow an toàn:
+A safe flow:
 
 ~~~text
 read version 7
@@ -519,39 +519,39 @@ event      evaluate policy
       retry        reject
 ~~~
 
-Retry chỉ nên là policy của application layer. Aggregate vẫn phải thực thi rule mỗi lần command được áp dụng.
+Retries should remain an application-layer policy. The Aggregate must still enforce rules every time a command is applied.
 
-## 15. Idempotency và concurrency giải quyết hai vấn đề khác nhau
+## 15. Idempotency and Concurrency Solve Two Different Problems
 
-Idempotency giúp xử lý việc cùng một command được gửi nhiều lần.
+Idempotency handles the same command being delivered multiple times.
 
-Concurrency control giúp ngăn hai thay đổi hợp lệ dựa trên cùng một phiên bản ghi đè nhau.
+Concurrency control prevents two valid updates based on the same version from overwriting each other.
 
-Ví dụ client gửi:
+For example, a client sends:
 
 ~~~text
 POST /payments
 Idempotency-Key: pay-7f31
 ~~~
 
-Request timeout khiến client gửi lại cùng key.
+A request timeout causes the client to resend with the same key.
 
-Nếu server đã xử lý request đầu tiên, request thứ hai nên trả lại kết quả đã lưu hoặc một kết quả tương đương theo contract.
+If the server already processed the first request, the second request should return the stored outcome or an equivalent result per contract.
 
-Nhưng nếu hai người dùng thực sự gửi hai command khác nhau, hai idempotency key khác nhau không giải quyết concurrency.
+However, if two users genuinely send two distinct commands, two different idempotency keys do not solve concurrency.
 
-Vì vậy một use case thanh toán có thể cần cả:
+Thus a payment use case may need all of:
 
-- idempotency key ở application/API boundary;
-- optimistic concurrency trên Payment Aggregate;
-- unique constraint cho provider transaction ID;
-- business rule ngăn capture vượt authorization.
+- idempotency key at the application/API boundary;
+- optimistic concurrency on the Payment Aggregate;
+- unique constraint on provider transaction ID;
+- business rule preventing capture from exceeding authorization.
 
-## 16. Kiểm chứng xung đột trong Aggregate
+## 16. Verifying Conflicts Inside the Aggregate
 
-Test đơn vị nên chứng minh invariant và chuyển trạng thái.
+Unit tests should prove invariants and state transitions.
 
-Ví dụ:
+Example:
 
 ~~~java
 class OrderTest {
@@ -565,7 +565,7 @@ class OrderTest {
 
         assertThatThrownBy(order::confirm)
             .isInstanceOf(OrderBusinessConflict.class)
-            .hasMessageContaining("không được xác nhận");
+            .hasMessageContaining("cannot be confirmed");
     }
 
     @Test
@@ -583,13 +583,13 @@ class OrderTest {
 }
 ~~~
 
-Test này không kiểm tra database. Nó chứng minh rule thuộc về Aggregate.
+This test does not touch a database. It proves the rule belongs to the Aggregate.
 
-## 17. Kiểm chứng optimistic concurrency ở Repository adapter
+## 17. Verifying Optimistic Concurrency in the Repository Adapter
 
-Test integration nên chứng minh hai transaction cùng version không thể cùng commit.
+Integration tests should prove two transactions on the same version cannot both commit.
 
-Có thể mô phỏng:
+You can simulate:
 
 ~~~java
 @Test
@@ -607,15 +607,15 @@ void second_update_with_stale_version_is_rejected() {
 }
 ~~~
 
-Test này cần persistence thật hoặc adapter test phù hợp để chứng minh điều kiện `WHERE version = expectedVersion` thực sự được thực thi.
+This test needs real persistence or a suitable adapter test to prove that `WHERE version = expectedVersion` is actually enforced.
 
-Nếu chỉ mock Repository rồi cấu hình mock ném exception, test không chứng minh cơ chế concurrency ở database.
+If you merely mock the Repository and configure the mock to throw an exception, the test does not verify database concurrency behavior.
 
-## 18. Kiểm chứng business conflict sau khi reload
+## 18. Verifying Business Conflicts After Reload
 
-Một test quan trọng là không tự động coi reload là đủ để thành công.
+An important test is ensuring reload is not blindly assumed to succeed.
 
-Ví dụ:
+Example:
 
 ~~~java
 @Test
@@ -636,11 +636,11 @@ void reload_after_concurrency_conflict_can_reveal_business_conflict() {
 }
 ~~~
 
-Trong thực tế, nếu `second` là command `CancelOrder`, kết quả reload có thể khác. Chính sách retry phải dựa trên **ý định** và trạng thái mới.
+In practice, if `second` were a `CancelOrder` command, the reload outcome might differ. Retry policies must depend on **intent** and the latest state.
 
-## 19. Dùng test cạnh tranh có hai transaction thay vì chỉ gọi tuần tự
+## 19. Using Concurrent Two-Transaction Tests Instead of Sequential Calls Only
 
-Một test tốt hơn có thể tạo hai transaction chạy đồng thời.
+A stronger test spawns two transactions running concurrently.
 
 ~~~java
 ExecutorService executor = Executors.newFixedThreadPool(2);
@@ -667,18 +667,18 @@ assertThat(results)
     .hasSize(1);
 ~~~
 
-Cần kiểm soát test để không phụ thuộc timing ngẫu nhiên quá mức. Mục tiêu là tạo một barrier rõ ràng: cả hai transaction đọc cùng version trước khi cho phép ghi.
+Control the test so it does not rely excessively on random timing. The aim is establishing a clear barrier: both transactions read the same version before either is allowed to write.
 
-Mẫu test có thể dùng latch:
+A test pattern can use latches:
 
 ~~~java
 CountDownLatch loaded = new CountDownLatch(2);
 CountDownLatch release = new CountDownLatch(1);
 ~~~
 
-Mỗi worker báo đã load version 7, sau đó cùng được release. Test trở nên có ý nghĩa hơn vì nó cố ý tái hiện race condition.
+Each worker signals that it loaded version 7, then both are released together. The test becomes much more meaningful because it deliberately reproduces the race condition.
 
-## 20. Sequence Diagram cho optimistic concurrency
+## 20. Sequence Diagram for Optimistic Concurrency
 
 ~~~mermaid
 sequenceDiagram
@@ -706,11 +706,11 @@ sequenceDiagram
     API-->>A: OrderConfirmed
 ~~~
 
-Sơ đồ cho thấy conflict được phát hiện tại điểm ghi. Không cần dự đoán trước request nào sẽ thắng; database hoặc persistence mechanism xác định transaction đầu tiên commit thành công.
+The diagram shows that conflicts are detected at the point of write. You do not have to predict beforehand which request wins; the database or persistence mechanism determines which transaction commits first.
 
-## 21. Khi nhiều Aggregate cùng tham gia một use case
+## 21. When Multiple Aggregates Participate in One Use Case
 
-Một use case có thể chạm nhiều Aggregate:
+A use case may touch multiple Aggregates:
 
 ~~~text
 PlaceOrder
@@ -720,17 +720,17 @@ PlaceOrder
   +-- CustomerCredit
 ~~~
 
-Không nên vì vậy mà gom tất cả thành một Aggregate lớn chỉ để tránh concurrency conflict.
+Do not merge everything into one big Aggregate just to avoid concurrency conflicts.
 
-Nếu Order phải xác nhận ngay khi:
+If `Order` can only be confirmed when:
 
-- Inventory có đủ hàng;
-- Credit còn hạn mức;
-- Payment được authorize;
+- Inventory has enough stock;
+- Credit has sufficient limit;
+- Payment is authorized;
 
-thì cần xác định phần nào là invariant tức thời của một Aggregate và phần nào là workflow giữa các context.
+determine which parts are immediate invariants of one Aggregate and which parts form a cross-context workflow.
 
-Một hướng có thể là:
+One direction could be:
 
 ~~~mermaid
 flowchart LR
@@ -745,30 +745,30 @@ flowchart LR
     W --> F[Order Fulfillment Ready]
 ~~~
 
-Ở đây, các context có thể đạt trạng thái cuối cùng theo event. Nếu một bước thất bại, policy có thể thực hiện compensation phù hợp.
+Here, contexts can reach final states via events. If a step fails, a policy can execute appropriate compensation.
 
-Điều này khác với việc dùng concurrency lock để ép ba Aggregate trở thành một transaction lớn.
+This differs from using concurrency locks to force three Aggregates into one large transaction.
 
-## 22. Business conflict giữa các Bounded Context cần có contract riêng
+## 22. Cross-Context Business Conflicts Need Dedicated Contracts
 
-Ví dụ Sales gửi yêu cầu giữ hàng cho Inventory.
+For example, Sales sends a stock reservation request to Inventory.
 
-Sales có thể biết:
+Sales may know:
 
 ~~~text
 OrderConfirmed
 ~~~
 
-Inventory có thể trả:
+Inventory may reply:
 
 ~~~text
 ReservationRejected
 reason=OUT_OF_STOCK
 ~~~
 
-Sales không nên đọc trực tiếp trạng thái nội bộ của Inventory rồi tự quyết định thay Inventory.
+Sales should not directly read Inventory's internal state and decide on Inventory's behalf.
 
-Contract nên dùng language ổn định của integration:
+Contracts should use stable integration language:
 
 ~~~json
 {
@@ -779,7 +779,7 @@ Contract nên dùng language ổn định của integration:
 }
 ~~~
 
-Sau đó Sales áp dụng policy riêng:
+Then Sales applies its own policy:
 
 ~~~text
 ReservationRejected
@@ -791,13 +791,13 @@ Order = WaitingForInventoryFailure
 Notify customer / cancel / manual review
 ~~~
 
-Xung đột của Inventory không biến thành exception xuyên context. Nó trở thành một kết quả nghiệp vụ được contract hóa.
+Inventory's conflict does not turn into a cross-context exception. It becomes a contracted business outcome.
 
-## 23. Cross-context consistency không thể giải quyết bằng một version duy nhất
+## 23. Cross-Context Consistency Cannot Be Solved with a Single Version
 
-Mỗi Aggregate có thể có version riêng.
+Each Aggregate can have its own version.
 
-Ví dụ:
+For example:
 
 ~~~text
 Order version = 12
@@ -805,9 +805,9 @@ InventoryReservation version = 4
 PaymentAuthorization version = 9
 ~~~
 
-Không có lý do để coi ba số này là một version toàn hệ thống.
+There is no reason to treat these three numbers as one system-wide version.
 
-Nếu cần theo dõi tiến trình của một workflow, có thể dùng process state:
+If you need to track workflow progress, use process state:
 
 ~~~text
 OrderFulfillmentProcess
@@ -817,27 +817,27 @@ OrderFulfillmentProcess
     fulfillmentStatus
 ~~~
 
-Process state biểu diễn tiến trình nghiệp vụ, còn version của từng Aggregate bảo vệ cạnh tranh ở ranh giới của Aggregate đó.
+Process state represents business progress, whereas each Aggregate's version protects concurrency at that Aggregate's boundary.
 
-Đây là hai khái niệm khác nhau và nên được đặt tên khác nhau trong code.
+These are two distinct concepts and should be named differently in code.
 
-## 24. Đừng coi version là thứ người dùng phải hiểu
+## 24. Do Not Treat Version as Something Users Must Understand
 
-Version là cơ chế kiểm soát cạnh tranh.
+Version is a concurrency control mechanism.
 
-UI có thể hiển thị:
-
-~~~text
-"Đơn hàng đã được cập nhật bởi một người khác. Hãy tải lại để xem thay đổi."
-~~~
-
-Không cần hiển thị:
+The UI can display:
 
 ~~~text
-"ExpectedVersion 7 không khớp ActualVersion 8"
+"This order was updated by someone else. Please reload to see the latest changes."
 ~~~
 
-Tuy nhiên log và telemetry nên giữ thông tin kỹ thuật:
+There is no need to display:
+
+~~~text
+"ExpectedVersion 7 did not match ActualVersion 8"
+~~~
+
+However, logs and telemetry should preserve technical details:
 
 ~~~text
 resource=Order
@@ -848,99 +848,99 @@ command=ConfirmOrder
 correlationId=...
 ~~~
 
-Điều này giúp điều tra contention mà không làm lộ chi tiết persistence vào domain language của người dùng.
+This helps investigate contention without leaking persistence details into the user's domain language.
 
-## 25. Theo dõi contention để phát hiện Aggregate boundary có vấn đề
+## 25. Monitoring Contention to Detect Aggregate Boundary Issues
 
-Concurrency conflict tăng cao có thể là tín hiệu mô hình cần xem lại.
+Rising concurrency conflicts can be a signal to revisit the model.
 
-Các metric hữu ích:
+Useful metrics:
 
-| Metric | Câu hỏi |
+| Metric | Question |
 |---|---|
-| Concurrency conflicts / Aggregate | Aggregate nào bị tranh chấp nhiều? |
-| Retry rate | Policy retry có quá mạnh? |
-| Business conflict rate | Rule nào thường xuyên từ chối? |
-| Transaction duration | Transaction có giữ tài nguyên quá lâu? |
-| Lock wait | Pessimistic lock có gây nghẽn? |
-| Unique constraint violation | Có race condition hoặc UX gây lặp? |
-| Event processing delay | Cross-context state có quá stale? |
+| Concurrency conflicts / Aggregate | Which Aggregate experiences high contention? |
+| Retry rate | Is the retry policy too aggressive? |
+| Business conflict rate | Which rule rejects most frequently? |
+| Transaction duration | Are transactions holding resources too long? |
+| Lock wait | Is pessimistic locking causing bottlenecks? |
+| Unique constraint violations | Is there a race condition or UX causing duplicates? |
+| Event processing delay | Is cross-context state too stale? |
 
-Nếu một Aggregate rất lớn có conflict rate cao, có thể nhiều use case không thực sự cần cùng một transaction boundary.
+If a very large Aggregate has a high conflict rate, multiple use cases may not truly need the same transaction boundary.
 
-Nếu conflict rate thấp nhưng business conflict cao, vấn đề có thể nằm ở workflow hoặc UX.
+If conflict rates are low while business conflicts are high, the issue may lie in the workflow or UX.
 
-Metric giúp phân biệt hai nguyên nhân.
+Metrics help separate the two root causes.
 
-## 26. Một quy trình kiểm chứng từ command đến persistence
+## 26. Verification Workflow from Command to Persistence
 
-Có thể dùng quy trình sau cho mỗi use case có nguy cơ cạnh tranh:
+You can apply the following steps for any use case with concurrency risk:
 
-### Bước 1: Viết invariant
+### Step 1: Write the Invariants
 
-Ví dụ:
+Example:
 
 ~~~text
-Một Order chỉ được Confirm một lần.
-Order đã Cancelled không thể Confirm.
+An Order can be Confirmed only once.
+A Cancelled Order cannot be Confirmed.
 ~~~
 
-### Bước 2: Xác định Aggregate owner
+### Step 2: Identify the Aggregate Owner
 
 ~~~text
 Order Aggregate
 ~~~
 
-### Bước 3: Xác định command
+### Step 3: Define the Command
 
 ~~~text
 ConfirmOrder(orderId, expectedVersion)
 ~~~
 
-### Bước 4: Kiểm tra domain rule
+### Step 4: Check Domain Rules
 
-Aggregate quyết định command có hợp lệ trên trạng thái đã load không.
+The Aggregate decides whether the command is valid on the loaded state.
 
-### Bước 5: Kiểm tra concurrency
+### Step 5: Check Concurrency
 
-Repository lưu với expected version.
+The Repository saves using the expected version.
 
-### Bước 6: Kiểm tra persistence constraint
+### Step 6: Check Persistence Constraints
 
-Nếu có unique invariant mà database có thể bảo vệ, tạo constraint.
+If there is a unique invariant that the database can protect, add a constraint.
 
-### Bước 7: Commit và phát event
+### Step 7: Commit and Emit Events
 
-Chỉ publish kết quả sau khi thay đổi đã được persistence xác nhận.
+Publish outcomes only after persistence confirms the change.
 
-### Bước 8: Kiểm tra failure path
+### Step 8: Test Failure Paths
 
-Test ít nhất:
+Test at least:
 
 - stale version;
 - invalid state;
-- duplicate request;
-- unique constraint race;
-- retry;
-- cross-context rejection nếu use case có integration.
+- duplicate requests;
+- unique constraint races;
+- retries;
+- cross-context rejections if the use case integrates externally.
 
-## 27. Bảng quyết định cho một use case
+## 27. Decision Table for a Use Case
 
-| Điều kiện | Hành động |
+| Condition | Action |
 |---|---|
-| Aggregate không tồn tại | Trả Not Found |
-| Version đúng + command hợp lệ | Commit |
-| Version sai | Concurrency Conflict |
-| Version đúng + business rule sai | Business Conflict |
-| Unique constraint thất bại | Chuyển thành conflict có code ổn định |
-| Timeout sau commit nhưng trước response | Dùng idempotency hoặc query trạng thái |
-| Event publish lỗi sau commit | Dùng outbox hoặc cơ chế reliable publication |
-| Context khác từ chối | Chuyển thành process state/event theo contract |
-| Retry command có thể đổi ý nghĩa | Không auto-retry; yêu cầu quyết định mới |
+| Aggregate does not exist | Return Not Found |
+| Matching version + valid command | Commit |
+| Version mismatch | Concurrency Conflict |
+| Matching version + invalid business rule | Business Conflict |
+| Unique constraint fails | Translate into conflict with stable code |
+| Timeout after commit before response | Use idempotency or status query |
+| Event publish fails after commit | Use outbox or reliable publication mechanism |
+| Other context rejects | Transition into process state/event per contract |
+| Retrying command could change intent | Do not auto-retry; ask for fresh decision |
 
-## 28. Ví dụ hoàn chỉnh: Confirm Order
+## 28. Complete Example: Confirm Order
 
-Một handler có thể có cấu trúc:
+A handler can be structured as:
 
 ~~~java
 public final class ConfirmOrderHandler {
@@ -967,7 +967,7 @@ public final class ConfirmOrderHandler {
 }
 ~~~
 
-Persistence adapter thực hiện optimistic check:
+The persistence adapter performs the optimistic check:
 
 ~~~java
 public int updateWithExpectedVersion(
@@ -987,7 +987,7 @@ public int updateWithExpectedVersion(
 }
 ~~~
 
-Nếu kết quả là 0:
+If the result is 0:
 
 ~~~java
 throw new ConcurrentAggregateUpdate(
@@ -996,7 +996,7 @@ throw new ConcurrentAggregateUpdate(
 );
 ~~~
 
-Nếu kết quả là 1:
+If the result is 1:
 
 ~~~text
 Order state changed
@@ -1005,11 +1005,11 @@ domain event stored
 transaction committed
 ~~~
 
-Cách này làm cho điểm kiểm chứng cạnh tranh trở nên rõ ràng và có thể kiểm thử.
+This makes the concurrency verification point explicit and testable.
 
-## 29. Tránh giữ transaction qua network
+## 29. Avoid Holding Transactions Across Network Calls
 
-Một flow nguy hiểm là:
+A dangerous flow is:
 
 ~~~text
 BEGIN DB TRANSACTION
@@ -1023,11 +1023,11 @@ BEGIN DB TRANSACTION
 COMMIT
 ~~~
 
-Transaction database có thể giữ lock trong toàn bộ thời gian network.
+The database transaction may hold locks for the entire network duration.
 
-Nếu Payment hoặc Inventory chậm, contention tăng.
+If Payment or Inventory slows down, contention rises.
 
-Một cách khác là chia workflow:
+An alternative is splitting the workflow:
 
 ~~~text
 ConfirmOrder
@@ -1049,157 +1049,157 @@ Process Policy
 Order -> Confirmed / Failed
 ~~~
 
-Thiết kế chính xác phụ thuộc yêu cầu nghiệp vụ. Nếu thực sự cần atomicity ngay lập tức, phải chứng minh các thay đổi thuộc cùng một consistency boundary và chấp nhận chi phí transaction tương ứng.
+The right design depends on business requirements. If immediate atomicity is genuinely needed, prove that the changes belong to the same consistency boundary and accept the corresponding transaction cost.
 
-## 30. Những sai lầm thường gặp
+## 30. Common Mistakes
 
-### 30.1 Chỉ kiểm tra version ở UI
+### 30.1 Checking Version Only in the UI
 
-UI có thể gửi version, nhưng persistence vẫn phải bảo vệ điều kiện ghi. Client không đáng tin cậy để bảo đảm concurrency.
+The UI can send the version, yet persistence must still enforce the write condition. Clients cannot be trusted to guarantee concurrency.
 
-### 30.2 Chỉ đọc rồi ghi toàn bộ row
+### 30.2 Simply Reading and Writing the Whole Row
 
-Cách này dễ tạo lost update nếu không có version hoặc atomic condition.
+This easily causes lost updates without a version or atomic condition.
 
-### 30.3 Tự retry mọi conflict
+### 30.3 Auto-Retrying Every Conflict
 
-Retry có thể biến một quyết định cũ thành một quyết định mới mà người dùng chưa từng chấp thuận.
+Retries can turn an old decision into a new decision the user never approved.
 
-### 30.4 Dùng exception kỹ thuật làm Ubiquitous Language
+### 30.4 Using Technical Exceptions as Ubiquitous Language
 
-`OptimisticLockException` có ý nghĩa với persistence adapter. `CONCURRENT_UPDATE` là contract phù hợp hơn cho application/API.
+`OptimisticLockException` makes sense to a persistence adapter. `CONCURRENT_UPDATE` is a better contract for the application/API layer.
 
-### 30.5 Gộp mọi Aggregate vào một transaction
+### 30.5 Pulling Every Aggregate into One Transaction
 
-Điều này làm Aggregate lớn hơn và tăng contention chỉ để né một vấn đề workflow.
+This bloats Aggregates and increases contention merely to avoid workflow modeling.
 
-### 30.6 Kiểm tra unique bằng SELECT rồi INSERT
+### 30.6 Checking Uniqueness via SELECT Then INSERT
 
-Race condition vẫn xảy ra. Nếu database có thể bảo vệ uniqueness, cần unique constraint.
+Race conditions still occur. If the database can protect uniqueness, use a unique constraint.
 
-### 30.7 Giữ lock trong lúc gọi service ngoài
+### 30.7 Holding Locks While Calling External Services
 
-Lock lâu tạo contention và có thể gây deadlock hoặc giảm throughput.
+Long locks raise contention and can cause deadlocks or lower throughput.
 
-### 30.8 Không test hai transaction thực sự
+### 30.8 Not Actually Testing Two Concurrent Transactions
 
-Test đơn vị có thể chứng minh domain rule nhưng không chứng minh database có ngăn lost update.
+Unit tests prove domain rules, not that the database prevents lost updates.
 
-### 30.9 Không có idempotency cho request dễ retry
+### 30.9 Lacking Idempotency on Retry-Prone Requests
 
-Timeout có thể khiến client gửi lại command và tạo side effect kép.
+Timeouts can cause clients to resend commands and trigger duplicate side effects.
 
-### 30.10 Để context khác quyết định invariant của context sở hữu
+### 30.10 Letting Another Context Decide the Owning Context's Invariants
 
-Sales không nên tự suy diễn nội bộ Inventory. Integration contract phải trả về kết quả mà context sở hữu cho phép công bố.
+Sales must not infer Inventory's internals on its own. Integration contracts must return outcomes authorized by the owning context.
 
-## 31. Checklist review
+## 31. Review Checklist
 
-### Domain model
+### Domain Model
 
-- [ ] Invariant đã được viết bằng ngôn ngữ nghiệp vụ chưa?
-- [ ] Aggregate owner của invariant đã rõ chưa?
-- [ ] Business conflict có error code ổn định chưa?
-- [ ] Command biểu diễn ý định thay vì bản Aggregate hoàn chỉnh chưa?
+- [ ] Are invariants written in business language?
+- [ ] Is the Aggregate owner of each invariant clear?
+- [ ] Do business conflicts carry stable error codes?
+- [ ] Do commands express intent rather than full Aggregate snapshots?
 
 ### Concurrency
 
-- [ ] Aggregate có version hoặc cơ chế tương đương chưa?
-- [ ] Save có kiểm tra expected version tại điểm ghi chưa?
-- [ ] Lost update có test không?
-- [ ] Retry policy có được định nghĩa cho từng command chưa?
-- [ ] Có cần idempotency không?
+- [ ] Does the Aggregate have a version or equivalent mechanism?
+- [ ] Does save check expected version at write time?
+- [ ] Are lost updates covered by tests?
+- [ ] Is a retry policy defined per command?
+- [ ] Has idempotency been evaluated?
 
 ### Persistence
 
-- [ ] Unique invariant có database constraint nếu phù hợp chưa?
-- [ ] Adapter có chuyển persistence conflict thành contract phù hợp chưa?
-- [ ] Có test integration chứng minh atomic update/optimistic lock chưa?
-- [ ] Transaction có giữ lock qua network không?
+- [ ] Do unique invariants have database constraints where appropriate?
+- [ ] Does the adapter translate persistence conflicts into proper contracts?
+- [ ] Are there integration tests proving atomic updates/optimistic locking?
+- [ ] Do transactions avoid holding locks across network calls?
 
-### Cross-context
+### Cross-Context
 
-- [ ] Mỗi context có owner rõ ràng cho invariant chưa?
-- [ ] Integration contract có language ổn định không?
-- [ ] Eventual consistency có được mô hình hóa như process state không?
-- [ ] Failure/compensation path đã được kiểm thử chưa?
+- [ ] Does each context have a clear owner for its invariants?
+- [ ] Do integration contracts use stable language?
+- [ ] Is eventual consistency modeled as process state?
+- [ ] Are failure/compensation paths tested?
 
-### API và vận hành
+### API and Operations
 
-- [ ] HTTP status và error code có nhất quán không?
-- [ ] UI có hướng dẫn người dùng xử lý stale data không?
-- [ ] Log có correlation ID và expected/actual version khi cần không?
-- [ ] Có metric về concurrency conflict và business conflict không?
+- [ ] Are HTTP statuses and error codes consistent?
+- [ ] Does the UI guide users on handling stale data?
+- [ ] Do logs capture correlation IDs and expected/actual versions where needed?
+- [ ] Are metrics tracked for concurrency conflicts and business conflicts?
 
-## 32. Cách chọn cơ chế theo loại xung đột
+## 32. Choosing Mechanisms by Conflict Type
 
-Có thể dùng bảng sau như một điểm khởi đầu:
+You can use the following table as a starting point:
 
-| Vấn đề | Cơ chế ưu tiên |
+| Problem | Preferred Mechanism |
 |---|---|
-| Hai command cùng sửa một Aggregate | Optimistic concurrency |
-| Một tài nguyên cực kỳ tranh chấp | Cân nhắc pessimistic locking |
-| Giá trị duy nhất | Database unique constraint |
-| Request có thể được gửi lại | Idempotency |
-| Workflow nhiều context | Domain Event + process policy |
-| Invariant trong cùng Aggregate | Aggregate method |
-| Invariant cần dữ liệu nhiều Aggregate | Xem lại boundary hoặc dùng Domain Service/process |
-| Side effect sau commit | Outbox hoặc reliable publication |
-| Dữ liệu đọc có thể stale | Version/ETag + policy xử lý stale state |
+| Two commands modifying the same Aggregate | Optimistic concurrency |
+| An extremely contested resource | Consider pessimistic locking |
+| Unique value | Database unique constraint |
+| Request may be resent | Idempotency |
+| Multi-context workflow | Domain Events + process policy |
+| Invariant within a single Aggregate | Aggregate method |
+| Invariant spanning multiple Aggregates | Revisit boundaries or use Domain Service/process |
+| Side effect after commit | Outbox or reliable publication |
+| Read data may be stale | Version/ETag + stale-state policy |
 
-Không có một cơ chế duy nhất giải quyết mọi dạng cạnh tranh. Mỗi cơ chế phải gắn với invariant hoặc failure mode mà nó bảo vệ.
+No single mechanism solves every form of concurrency. Every mechanism must tie back to the invariant or failure mode it protects.
 
-## 33. Bài tập thực hành
+## 33. Practice Exercise
 
-Hãy thiết kế use case `ReserveSeat` cho một hệ thống đặt chỗ.
+Design the `ReserveSeat` use case for a booking system.
 
-Giả định:
+Assumptions:
 
-- Một `Seat` chỉ có thể được giữ bởi một reservation đang hoạt động.
-- Hai người dùng có thể cùng nhìn thấy ghế còn trống.
-- Reservation hết hạn sau một khoảng thời gian.
-- Request có thể được gửi lại vì timeout.
-- Booking và Payment nằm ở các Bounded Context khác nhau.
+- A `Seat` can be held by only one active reservation.
+- Two users can both see the seat as available.
+- Reservations expire after a set duration.
+- Requests may be resent due to timeouts.
+- Booking and Payment reside in different Bounded Contexts.
 
-Hãy trả lời:
+Answer:
 
-1. Aggregate nào sở hữu invariant ghế không được giữ hai lần?
-2. Version được đặt ở đâu?
-3. Command có những field nào?
-4. Điều gì xảy ra khi expected version cũ?
-5. Unique constraint có cần không?
-6. Idempotency key bảo vệ điều gì?
-7. Payment thất bại sau khi seat đã được giữ thì workflow xử lý thế nào?
-8. Test nào chứng minh hai request đồng thời không cùng thắng?
-9. Error code nào biểu diễn `SEAT_ALREADY_RESERVED`?
-10. Có nên giữ database lock trong lúc gọi Payment không?
+1. Which Aggregate owns the invariant that a seat cannot be reserved twice?
+2. Where is the version placed?
+3. What fields does the command carry?
+4. What happens when expected version is stale?
+5. Is a unique constraint needed?
+6. What does the idempotency key protect?
+7. If payment fails after the seat is reserved, how does the workflow handle it?
+8. Which test proves two concurrent requests cannot both win?
+9. Which error code represents `SEAT_ALREADY_RESERVED`?
+10. Should a database lock be held while calling Payment?
 
-Một lời giải tốt phải giải thích **vì sao** cơ chế được chọn, không chỉ liệt kê công nghệ.
+A strong answer explains **why** each mechanism is chosen rather than merely listing technologies.
 
-## 34. Một mẫu mental model để review thay đổi
+## 34. A Mental Model for Reviewing Changes
 
-Khi review một command có nguy cơ cạnh tranh, đi theo chuỗi:
+When reviewing a command with concurrency risk, walk through the chain:
 
 ~~~text
-Ý định người dùng
+User Intent
       |
       v
 Command
       |
       v
-Aggregate owner
+Aggregate Owner
       |
       v
-Business invariant
+Business Invariant
       |
       v
-State transition
+State Transition
       |
       v
-Expected version
+Expected Version
       |
       v
-Atomic persistence check
+Atomic Persistence Check
       |
       v
 Commit
@@ -1208,20 +1208,15 @@ Commit
 Domain Event
       |
       v
-Cross-context policy
+Cross-Context Policy
 ~~~
 
-Nếu một bước không có câu trả lời rõ ràng, đó là dấu hiệu cần làm rõ mô hình trước khi thêm cơ chế lock hoặc retry.
+If any step lacks a clear answer, that signals a need to clarify the model before adding locks or retries.
 
-## Kết luận
+## Conclusion
 
-Kiểm chứng cạnh tranh cập nhật trong DDD bắt đầu từ việc xác định **quyết định nào cần nhất quán** và **Aggregate nào sở hữu quyết định đó**. Optimistic concurrency với version bảo vệ việc một command không ghi đè phiên bản mà nó chưa quan sát. Business conflict lại cần được Aggregate biểu diễn bằng ngôn ngữ nghiệp vụ.
+Verifying concurrent updates in DDD begins by identifying **which decisions require consistency** and **which Aggregate owns those decisions**. Optimistic concurrency with versions prevents a command from overwriting a version it never observed. Business conflicts, by contrast, must be expressed by the Aggregate in business language.
 
-Khi hai vấn đề được tách rõ, persistence có thể tập trung vào tính toàn vẹn của lần ghi, domain model tập trung vào invariant, application layer quyết định retry và idempotency, còn integration layer quản lý những kết quả diễn ra giữa các Bounded Context.
+When both problems are clearly separated, persistence focuses on write integrity, the domain model focuses on invariants, the application layer decides retries and idempotency, and the integration layer manages outcomes across Bounded Contexts.
 
-Một hệ thống được thiết kế tốt sẽ không cố loại bỏ mọi cạnh tranh. Nó làm cho cạnh tranh có thể phát hiện, có thể kiểm chứng và có đường xử lý rõ ràng đối với từng loại xung đột.
-
-
-
-
-
+A well-designed system does not try to eliminate all contention. It makes contention detectable, testable, and gives each conflict type a clear handling path.

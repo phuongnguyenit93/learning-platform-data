@@ -1,538 +1,539 @@
-# Lưu trữ kiến thức để hỗ trợ thành viên mới và người vắng mặt
+# Retaining Knowledge to Support New Members and Absent Teammates
 
-Một nhóm Agile phát triển nền tảng đăng ký workshop với thành viên làm việc ở nhiều địa điểm và múi giờ. Người hiểu rõ cơ chế giữ chỗ cuối cùng chuẩn bị nghỉ phép hai tuần. Đúng lúc đó, một Developer mới gia nhập, hệ thống đăng ký xuất hiện lỗi “đã xác nhận nhưng vẫn báo còn chỗ” và Product Owner cần đổi ưu tiên. Cả nhóm biết rằng các cuộc trao đổi quan trọng đã từng diễn ra, nhưng thông tin nằm rải rác trong tin nhắn riêng, cuộc họp không ghi quyết định, những đường dẫn cũ và trí nhớ của một người.
+An Agile team building a workshop registration platform has members across multiple locations and time zones. The person who best understands the final-seat reservation logic is about to take two weeks of leave. Right then, a new Developer joins, the registration system shows a bug where "confirmed yet still shows seats open," and the Product Owner needs to shift priorities. Everyone knows important discussions happened before, yet information sits scattered across private DMs, undocumented calls, outdated links, and one person's memory.
 
-Vấn đề không đơn thuần là **thiếu tài liệu**. Nhóm thiếu **khả năng chuyển giao ngữ cảnh có thể tìm thấy, đáng tin và đủ để hành động**. Một tài liệu dài nhưng lỗi thời hoặc không ai biết ở đâu cũng không giúp người mới tiến bộ hơn. Ngược lại, một bộ hướng dẫn ngắn, quyết định có lý do, bản đồ hệ thống và quy trình xử lý sự cố được kiểm tra định kỳ có thể giảm rất nhiều sự phụ thuộc vào cá nhân.
+The problem is not merely **a lack of documentation**. The team lacks **findable, trustworthy, actionable context transfer**. A long document that is stale or unfindable helps newcomers no more than no document at all. Conversely, a concise set of guides, reasoned decisions, system maps, and regularly tested incident runbooks dramatically cuts reliance on single individuals.
 
-Trong chương **Nhóm phân tán** thuộc module **AGILE_DEVELOPMENT**, bài này trình bày cách **lưu trữ và duy trì kiến thức như một phần của dòng công việc Agile**. Mục tiêu không phải viết mọi thứ thành một kho văn bản đồ sộ, mà là bảo đảm **thông tin quan trọng có thể được người khác tìm, hiểu, kiểm chứng và dùng để tiếp tục giao sản phẩm tăng dần**, ngay khi người sở hữu ban đầu chưa trực tuyến hoặc vắng mặt.
+Within the **Distributed Teams** chapter of **AGILE_DEVELOPMENT**, this lesson covers how to **retain and maintain knowledge as part of the Agile workflow**. The aim is not writing an encyclopedic wiki, but ensuring **critical knowledge can be found, understood, verified, and used to keep delivering incremental value**, even when original authors are offline or away.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **kiến thức ngầm, kiến thức được ghi lại và kiến thức cần được thực hành** trong nhóm phân tán.
-2. Nhận diện rủi ro khi quyết định, thao tác vận hành hoặc ngữ cảnh sản phẩm chỉ nằm trong tin nhắn/cuộc họp của một người.
-3. Tổ chức một **điểm bắt đầu dễ tìm** để thành viên mới xác định đúng tài liệu, môi trường, trách nhiệm và đường liên hệ.
-4. Biết khi nào nên dùng **README, hướng dẫn bắt đầu, sơ đồ hệ thống, ADR, runbook, decision log, FAQ và handoff note**.
-5. Viết một bản bàn giao bất đồng bộ giúp người vắng mặt có thể trở lại hoặc người thay thế tiếp tục công việc an toàn.
-6. Liên kết cập nhật kiến thức với **user story, Product Backlog, Definition of Done hoặc chính sách hoàn tất phù hợp**, mà không tạo quy trình quan liêu.
-7. Thiết kế cơ chế **quyền sở hữu, ngày xem lại, phiên bản và thông báo thay đổi** để giảm tài liệu lỗi thời.
-8. Bảo vệ thông tin nhạy cảm, phân quyền truy cập và tôn trọng việc nghỉ phép/ngoài giờ của đồng đội.
-9. Dùng những thử nghiệm nhỏ để xem kiến thức có thực sự giúp onboarding, giảm thời gian chờ và duy trì chất lượng hay không.
+1. Distinguish **tacit knowledge, explicit knowledge, and practice-verified knowledge** in distributed teams.
+2. Spot risks when decisions, operational steps, or product context reside only in one person's chats or calls.
+3. Organize an **easy-to-find entry point** so newcomers identify the right docs, environments, owners, and contact paths.
+4. Know when to use **READMEs, getting-started guides, system diagrams, ADRs, runbooks, decision logs, FAQs, and handoff notes**.
+5. Write an asynchronous handoff enabling an absent teammate to return smoothly or a backup to continue safely.
+6. Tie knowledge updates to **user stories, the Product Backlog, Definition of Done, or appropriate completion policies** without creating bureaucracy.
+7. Design **ownership, review triggers, versioning, and change notifications** to prevent stale docs.
+8. Protect sensitive information, manage access permissions, and respect teammates' leave and off-hours.
+9. Run small trials to test whether knowledge genuinely aids onboarding, cuts waiting, and sustains quality.
 
-## 2. Vì sao kiến thức dễ thất lạc trong nhóm phân tán?
+## 2. Why Does Knowledge Slip Away in Distributed Teams?
 
-Ở nhóm cùng địa điểm, một người có thể quay sang hỏi đồng nghiệp. Trong nhóm phân tán, sự khác biệt về **múi giờ, lịch làm việc, ngôn ngữ, kết nối mạng và khả năng tham gia họp** khiến câu hỏi “ai biết việc này?” có thể mất nhiều giờ hoặc nhiều ngày mới được trả lời.
+In co-located rooms, someone leans over to ask a neighbor. Remotely, differences in **time zones, schedules, languages, connectivity, and meeting attendance** can turn "who knows this?" into hours or days of delay.
 
-Các tình huống dễ xảy ra:
+Common scenarios:
 
-- **Người giữ ngữ cảnh đang ngủ:** Một thay đổi API được thống nhất trong cuộc họp ở múi giờ khác.
-- **Thành viên nghỉ phép:** Không ai biết vì sao giao dịch cần một ràng buộc dữ liệu đặc biệt.
-- **Người mới gia nhập:** Có nhiều tài liệu nhưng không rõ nên bắt đầu từ trang nào.
-- **Thay đổi sản phẩm nhanh:** Quyết định ưu tiên trong backlog đã đổi nhưng ghi chú onboarding chưa cập nhật.
-- **Kênh trao đổi phân mảnh:** Lý do thiết kế ở chat, mã nguồn ở Git, hướng dẫn deploy ở wiki, lỗi ở hệ thống ticket.
-- **Rủi ro phân quyền:** Người thay thế biết phải làm gì nhưng không có quyền xem log, mở runbook hoặc chạy quy trình khôi phục.
-- **Áp lực tiến độ:** Mọi người chỉ ghi “đã sửa” mà không lưu cách tái hiện, nguyên nhân và test để phòng lỗi quay lại.
+- **Context holder is asleep:** an API change was agreed in a call in another time zone.
+- **Member on leave:** nobody knows why a transaction requires a specific data constraint.
+- **Newcomer onboarding:** dozens of docs exist with no clue which page to start on.
+- **Fast product shifts:** backlog priorities changed while onboarding notes stayed stale.
+- **Fragmented channels:** design rationale in chat, code in Git, deploy steps in wiki, bugs in tickets.
+- **Access gaps:** the backup knows what to do yet lacks permission to view logs, open runbooks, or run recovery steps.
+- **Schedule pressure:** people log "fixed" without capturing repro steps, root cause, or regression tests.
 
-### 2.1. Tài liệu giúp loại bỏ độ trễ thông tin, không thay thế hợp tác
+### 2.1. Documentation Eliminates Information Latency, Not Collaboration
 
-Viết tài liệu không phải cách phủ nhận **“Individuals and interactions over processes and tools”** trong Agile Manifesto. Một ghi chú đúng chỗ có thể **nâng chất lượng tương tác**: đồng đội đọc trước, hỏi điều còn mơ hồ và dành thời gian trao đổi cho vấn đề mới thay vì hỏi lại những điều đã được trả lời.
+Writing docs does not reject **"Individuals and interactions over processes and tools"** in the Agile Manifesto. Well-placed notes **elevate interactions**: teammates read ahead, ask about real ambiguities, and spend live dialogue on new problems rather than re-asking already-answered questions.
 
-**Ưu tiên con người và tương tác** không có nghĩa mọi kiến thức phải truyền miệng. **Ưu tiên phần mềm hoạt động** cũng không có nghĩa bỏ hướng dẫn cần thiết để người khác xây, kiểm thử hoặc phục hồi hệ thống an toàn.
+**Valuing individuals and interactions** never meant every piece of knowledge must be oral folklore. **Valuing working software** never meant omitting instructions required for others to build, test, or recover the system safely.
 
-### 2.2. Ví dụ: cùng một câu hỏi, hai kết quả
+### 2.2. Example: Same Question, Two Outcomes
 
-| Cách làm | Tình huống khi người hiểu hệ thống vắng mặt | Hệ quả |
-| --- | --- | --- |
-| Quyết định chỉ trong chat cá nhân | Người mới hỏi “vì sao không retry thao tác giữ chỗ?” nhưng không có người trả lời | Chờ đợi hoặc thử giải pháp nguy hiểm |
-| Quyết định có ADR, test, liên kết mã | Người mới đọc lý do tránh xác nhận trùng, biết giả định và kiểm chứng | Có thể tiếp tục làm việc và hỏi đúng điểm còn chưa rõ |
-| Quy trình deploy chỉ nằm trong trí nhớ | Người trực thay không biết ngưỡng dừng | Tăng rủi ro khi phát hành |
-| Runbook có điều kiện, quyền, tác động và cách rollback | Người trực thay đánh giá đúng tình huống và biết khi nào escalates | Phản ứng an toàn, tránh thao tác đoán mò |
+| Practice | Situation When Expert Is Away | Outcome |
+|---|---|---|
+| Decision only in personal chat | Newcomer asks "why not retry seat reservation?" with nobody able to answer | Waiting or risking unsafe fixes |
+| Decision with ADR, tests, code links | Newcomer reads anti-duplicate rationale, sees assumptions and checks | Continues safely and asks targeted follow-ups |
+| Deploy steps only in memory | Backup responder does not know when to abort | Elevated release risk |
+| Runbook with preconditions, access, impact, rollback | Backup triages safely and knows when to escalate | Controlled response, no guesswork |
 
-## 3. Ba dạng kiến thức cần quan tâm
+## 3. Three Types of Knowledge to Address
 
-### 3.1. Kiến thức ngầm (*tacit knowledge*)
+### 3.1. Tacit Knowledge
 
-Là hiểu biết tích lũy qua kinh nghiệm: vì sao một hướng tiếp cận không hiệu quả, khi nào cần cảnh giác với một pattern lỗi, người dùng thực tế thường xử lý thế nào. Nó khó được chuyển đầy đủ chỉ bằng một văn bản.
+Experience-based judgment: why an approach fails, when to distrust an error pattern, how real users behave. It is hard to capture fully in prose alone.
 
-Ví dụ: một Developer nhiều kinh nghiệm nhận ra rằng lỗi đăng ký trùng thường phát sinh khi hai service cập nhật sức chứa với giả định sai về transaction.
+Example: a seasoned Developer senses duplicate registrations happen when two services check capacity under faulty transaction assumptions.
 
-### 3.2. Kiến thức đã được diễn đạt (*explicit knowledge*)
+### 3.2. Explicit Knowledge
 
-Là thông tin có thể ghi và tra cứu: quyết định kiến trúc, chính sách quyền, ví dụ nghiệp vụ, cách chạy test, các bước release và liên hệ trách nhiệm.
+Information writable and searchable: architecture decisions, permission policies, business examples, how to run tests, release steps, and ownership contacts.
 
-Ví dụ: ADR mô tả lựa chọn ràng buộc dữ liệu, bài test đồng thời và điều kiện để xem lại quyết định.
+Example: an ADR documenting the database constraint choice, concurrency test, and review triggers.
 
-### 3.3. Kiến thức được kiểm chứng trong thực hành
+### 3.3. Practice-Verified Knowledge
 
-Một người đọc runbook có thể hiểu mô tả, nhưng **chưa chắc làm đúng trong sự cố thật**. Kiến thức quan trọng cần **được thử trong môi trường phù hợp**, dùng pairing, game day hoặc thực hành có giám sát.
+Someone reading a runbook may grasp the text yet **still stumble during a live incident**. Critical knowledge must **be rehearsed in safe environments** via pairing, game days, or supervised drills.
 
-Ví dụ: trước kỳ nghỉ của người trực chính, người dự phòng thử quy trình chẩn đoán lỗi ở môi trường an toàn, kiểm tra quyền truy cập và xác nhận các bước không còn lỗi thời.
+Example: before the primary on-call goes on leave, the backup walks through fault diagnosis in staging, checks permissions, and verifies steps are not outdated.
 
-### 3.4. Không cố biến mọi kiến thức ngầm thành trang tài liệu
+### 3.4. Do Not Try to Force All Tacit Knowledge into Pages
 
-Kỹ năng phán đoán thiết kế, giao tiếp với stakeholder và xử lý tình huống mới vẫn cần:
+Design judgment, stakeholder communication, and handling novel situations still rely on:
 
-- Pair programming, review và shadowing.
-- Buổi trao đổi có ghi lại quyết định chính.
-- Luân phiên thực hiện những tác vụ có mức rủi ro phù hợp.
-- Phản hồi sau khi thử làm thật.
+- Pair programming, reviews, and shadowing.
+- Discussions capturing core decisions afterward.
+- Rotating tasks carrying manageable risk.
+- Feedback after trying real execution.
 
-**Kho kiến thức là một phần của hệ thống học hỏi**, không phải bản sao hoàn hảo của kinh nghiệm con người.
+**A knowledge base is part of a learning system**, not a complete substitute for human experience.
 
-## 4. Năm phẩm chất của kiến thức có thể sử dụng
+## 4. Five Qualities of Usable Knowledge
 
-Một trang “đã tồn tại” chưa chắc hữu ích. Khi đánh giá tài liệu, hãy hỏi:
+A page merely existing is not useful. Evaluate documentation by asking:
 
-| Phẩm chất | Câu hỏi kiểm tra | Dấu hiệu tốt |
-| --- | --- | --- |
-| **Dễ tìm (findable)** | Người chưa biết tên người sở hữu có tìm đúng nội dung được không? | Điểm vào rõ, tiêu đề tốt, từ khóa, liên kết từ repo/backlog |
-| **Đúng và có ngữ cảnh (trustworthy)** | Nội dung áp dụng cho phiên bản/môi trường nào? | Nguồn sự thật, owner, ngày kiểm tra, trạng thái hiệu lực |
-| **Đủ để hành động (actionable)** | Người đọc biết bước tiếp theo, điều kiện và giới hạn không? | Lệnh, điều kiện trước, tiêu chí thành công, cảnh báo và đường trợ giúp |
-| **Phù hợp người đọc (accessible)** | Người mới có hiểu thuật ngữ, quyền và bối cảnh không? | Giải thích ngắn, ví dụ, bố cục dễ quét, ngôn ngữ rõ |
-| **Duy trì được (maintainable)** | Khi hệ thống đổi, có ai cập nhật được không? | Chủ sở hữu, review qua PR, kiểm tra liên kết và lịch xem lại |
+| Quality | Check Question | Positive Sign |
+|---|---|---|
+| **Findable** | Can someone unfamiliar with the author's name find it? | Clear entry point, strong titles, keywords, links from repo/backlog |
+| **Trustworthy & contextual** | Which version/environment does this apply to? | Authoritative source, owner, review date, active status |
+| **Actionable** | Does the reader know next steps, preconditions, and limits? | Commands, prerequisites, success criteria, warnings, help path |
+| **Accessible to readers** | Can newcomers grasp terms, permissions, and context? | Brief explanations, examples, scannable layout, plain language |
+| **Maintainable** | When the system evolves, can anyone update it? | Named owner, PR reviews, link checks, review schedule |
 
-### 4.1. Tài liệu cần trả lời “vì sao” và “khi nào”, không chỉ “làm gì”
+### 4.1. Docs Must Answer "Why" and "When," Not Just "What"
 
-Một lệnh chạy database migration thiếu điều kiện **không đủ an toàn**. Người mới cần biết:
+A database migration command lacking preconditions **is unsafe**. Newcomers must know:
 
-- Lệnh dùng trên môi trường nào?
-- Khi nào **không** được chạy?
-- Cần quyền, backup hoặc phê duyệt nào?
-- Làm sao xác nhận thành công?
-- Nếu thất bại, ai có thẩm quyền quyết định khôi phục?
+- Which environment does the command target?
+- When must it **never** be run?
+- Which permissions, backups, or approvals are required?
+- How do we confirm success?
+- If it fails, who holds authority to decide recovery?
 
-### 4.2. “Càng nhiều trang càng tốt” là mục tiêu sai
+### 4.2. "More Pages" Is the Wrong Goal
 
-Nếu mỗi PR phải viết ba trang không ai đọc, tài liệu sẽ trở thành gánh nặng và lỗi thời. Thay vì đếm số trang, hãy đo **người cần kiến thức có tự tìm được câu trả lời đúng và thực hiện an toàn không**.
+If every PR requires writing three unread pages, docs turn into dead weight and rot. Instead of counting pages, measure **whether people needing knowledge can find accurate answers and execute safely**.
 
-## 5. Bản đồ dòng tri thức trong một nhóm Agile
+## 5. Mapping Knowledge Flow in an Agile Team
 
-Kiến thức hình thành từ phản hồi của người dùng, cuộc trao đổi backlog, quyết định kỹ thuật, kiểm thử và vận hành. Nó cần đi về nơi **người tiếp theo sẽ tìm**.
+Knowledge emerges from user feedback, backlog discussions, technical choices, testing, and operations. It must flow to where **the next person will look**.
 
 ~~~mermaid
 flowchart TD
-    A["Nhu cầu người dùng / Product Backlog"] --> B["Trao đổi và ví dụ chấp nhận"]
-    B --> C["Quyết định kiến trúc, quy tắc nghiệp vụ"]
-    C --> D["Mã nguồn, test, pipeline"]
-    D --> E["Increment / phát hành"]
-    E --> F["Phản hồi người dùng, Support và vận hành"]
-    F --> G["Bài học, ADR, runbook, backlog"]
+    A["User needs / Product Backlog"] --> B["Discussions & acceptance examples"]
+    B --> C["Architecture decisions, business rules"]
+    C --> D["Source code, tests, pipelines"]
+    D --> E["Increment / release"]
+    E --> F["User, Support & Ops feedback"]
+    F --> G["Lessons, ADRs, runbooks, backlog"]
     G --> B
-    G --> H["Điểm vào tài liệu / hướng dẫn người mới"]
-    H --> I["Thành viên mới hoặc người thay thế"]
+    G --> H["Doc entry point / onboarding guide"]
+    H --> I["New member or backup"]
     I --> B
 ~~~
 
-### 5.1. Đừng ghi lại mọi cuộc nói chuyện
+### 5.1. Do Not Transcribe Every Conversation
 
-Nhóm nên ghi **kết luận và ngữ cảnh quan trọng**:
+Record **conclusions and essential context**:
 
-1. **Điều gì đã quyết?**
-2. **Vì sao quyết như vậy và đã cân nhắc phương án nào?**
-3. **Điều kiện/giả định nào có thể khiến quyết định đổi?**
-4. **Nội dung ảnh hưởng mã, test, vận hành hoặc người dùng ở đâu?**
-5. **Ai cần biết, ai chịu trách nhiệm xem lại?**
+1. **What was decided?**
+2. **Why, and which options were weighed?**
+3. **Which conditions/assumptions could change the decision?**
+4. **Where does it impact code, tests, operations, or users?**
+5. **Who needs to know, and who owns reviewing it?**
 
-Ghi toàn bộ đoạn chat mà không có tóm tắt và liên kết ngược thường khiến người mới **phải tự làm lại công việc phân tích**.
+Dumping raw chat logs without summaries and back-links forces newcomers **to redo the analysis themselves**.
 
-## 6. Kiểm kê kiến thức quan trọng trước khi xây kho tài liệu
+## 6. Audit Critical Knowledge Before Building a Repository
 
-Không cần bắt đầu bằng việc viết một “bách khoa toàn thư” của sản phẩm. Hãy **xem những điểm mà người mới hoặc người dự phòng thường bị chặn**.
+Do not begin by writing a product "encyclopedia." Start by **checking where newcomers or backups regularly get stuck**.
 
-### 6.1. Câu hỏi kiểm kê
+### 6.1. Audit Questions
 
-- Nếu một người nghỉ hai tuần, **công việc nào dừng lại**?
-- Nếu có sự cố trong giờ thấp điểm, **ai biết cách chẩn đoán**?
-- Nếu một Developer mới nhận PBI, **điểm bắt đầu trong repo** ở đâu?
-- Nếu Product Owner vắng một ngày, **mục tiêu, ưu tiên và điều kiện chấp nhận** đã rõ chưa?
-- Nếu quyết định kiến trúc bị chất vấn, **lý do và phương án bị loại** nằm ở đâu?
-- Nếu một đối tác đổi API, **người nào theo dõi phụ thuộc và hợp đồng tích hợp**?
-- Nếu CI đỏ, **cách phân biệt lỗi code với hạ tầng** ở đâu?
-- Nếu người dùng báo sai trạng thái, **cách tìm phiên bản và log liên quan** ở đâu?
+- If someone takes two weeks off, **what work grinds to a halt**?
+- If an incident hits off-hours, **who knows how to diagnose it**?
+- If a new Developer picks up a PBI, **where do they start in the repo**?
+- If the Product Owner is out for a day, **are goals, priorities, and acceptance criteria clear**?
+- If an architectural choice is questioned, **where are rationale and rejected options**?
+- If a partner changes an API, **who tracks dependencies and integration contracts**?
+- If CI goes red, **where is how to tell code bugs from infra issues**?
+- If users report wrong statuses, **where is how to trace version and logs**?
 
-### 6.2. Lập bản đồ rủi ro tri thức
+### 6.2. Knowledge Risk Map
 
-| Lĩnh vực | Tri thức quan trọng | Rủi ro nếu thiếu | Đầu ra tối thiểu có ích |
-| --- | --- | --- | --- |
-| Sản phẩm | Product Goal, luồng người dùng, quy tắc đăng ký | Làm sai nhu cầu | Hướng dẫn miền nghiệp vụ và ví dụ |
-| Kiến trúc | Ranh giới service, luồng dữ liệu, quyết định đồng thời | Sửa sai cấu trúc | Sơ đồ khái quát + ADR |
-| Phát triển | Cách chạy build/test, cấu hình môi trường | Người mới bị chặn | README và quickstart |
-| Kiểm thử | Test quan trọng, dữ liệu thử, các rủi ro | Lỗi lọt khi thay đổi | Testing guide có liên kết suite |
-| Vận hành | Alert, cách chẩn đoán, khôi phục, rollback | Phản ứng chậm hoặc sai | Runbook theo tình huống |
-| Hợp tác | Ai quyết ưu tiên, ai review, ai thay thế | Chờ người vắng mặt | Working agreement và trách nhiệm |
-| Phụ thuộc | Chủ sở hữu API đối tác, giới hạn, đầu mối | Tắc tích hợp | Dependency map và điều kiện liên hệ |
+| Area | Critical Knowledge | Risk If Missing | Minimal Useful Artifact |
+|---|---|---|---|
+| Product | Product Goal, user flows, registration rules | Building wrong behavior | Domain guide with examples |
+| Architecture | Service boundaries, data flows, concurrency rules | Breaking structure | High-level diagram + ADRs |
+| Development | Build/test commands, environment setup | Newcomers blocked | README and quickstart |
+| Testing | Key suites, test data, risk areas | Regressions slip through | Testing guide linking suites |
+| Operations | Alerts, diagnostics, recovery, rollback | Slow or harmful response | Scenario-based runbooks |
+| Collaboration | Priority deciders, reviewers, backups | Stalled awaiting absentees | Working agreement & ownership |
+| Dependencies | Partner API owners, limits, contacts | Integration stalls | Dependency map & contact rules |
 
-### 6.3. Ưu tiên theo hậu quả, không theo số tài liệu
+### 6.3. Prioritize by Consequence, Not Page Count
 
-Nếu vừa thiếu runbook khôi phục dữ liệu vừa thiếu mô tả thiết kế một nút UI phụ, ưu tiên thường thuộc về **phần có thể gây hại hoặc chặn cả nhóm**. Một cách kiểm tra đơn giản:
+If both a data-recovery runbook and a minor UI button doc are missing, prioritize **what could cause harm or block the whole team**. A simple check:
 
-> **“Nếu ngày mai người duy nhất biết điều này không truy cập được, hậu quả có thể là gì?”**
+> **"If the sole person knowing this is unreachable tomorrow, what could go wrong?"**
 
-Rủi ro càng cao, càng nên có **tài liệu đủ dùng, người dự phòng và thực hành kiểm chứng**.
+The higher the risk, the stronger the need for **adequate docs, backups, and rehearsal**.
 
-## 7. Chọn một nguồn sự thật và những đường dẫn dễ tìm
+## 7. Pick One Source of Truth and Easy-to-Find Paths
 
-Nhóm thường dùng Git, công cụ backlog, wiki, chat và hệ thống ticket. Không nhất thiết gom mọi nội dung về **một ứng dụng duy nhất**, nhưng cần biết **nội dung nào có nơi cập nhật chính thức**.
+Teams juggle Git, backlog tools, wikis, chat, and ticket trackers. You need not cram everything into **one single app**, yet everyone must know **where each type of info has its official home**.
 
-### 7.1. “Single source of truth” nên hiểu thế nào?
+### 7.1. Understanding "Single Source of Truth"
 
-Một thông tin có thể được **liên kết hoặc tóm tắt** ở nhiều nơi, nhưng cần có nơi quản lý **phiên bản có hiệu lực**.
+Information may be **linked or summarized** in several spots while having one managed **authoritative version**.
 
-Ví dụ:
+Examples:
 
-| Thông tin | Nơi quản lý chính có thể phù hợp | Những nơi nên liên kết tới |
-| --- | --- | --- |
-| Cách build/test một repo | README hoặc tài liệu versioned cùng repo | Trang onboarding, ticket |
-| Quyết định kiến trúc | ADR trong repo tài liệu phù hợp | PR, sơ đồ hệ thống |
-| Product Backlog và thứ tự ưu tiên | Công cụ backlog được nhóm chọn | Sprint note, trang sản phẩm |
-| Sự cố và lịch sử ứng phó | Hệ thống incident/ticket có kiểm soát | Runbook, Retrospective action |
-| Bí mật/cấu hình nhạy cảm | Secret manager và cơ chế quản trị được phê duyệt | Tài liệu chỉ mô tả cách xin quyền, không copy secret |
-| Hướng dẫn người mới | Điểm vào tài liệu dễ truy cập | Repo, working agreement, đầu mối hỗ trợ |
-| Kênh hỗ trợ đối tác | Danh bạ trách nhiệm được cập nhật | Hướng dẫn tích hợp và runbook |
+| Information | Suitable Primary Home | Places That Should Link to It |
+|---|---|---|
+| How to build/test a repo | README or versioned docs with the repo | Onboarding page, tickets |
+| Architecture decisions | ADRs in an appropriate doc repo | PRs, system diagrams |
+| Product Backlog & priorities | Team's chosen backlog tool | Sprint notes, product page |
+| Incidents & response history | Controlled incident/ticket system | Runbooks, Retrospective actions |
+| Secrets/sensitive configs | Approved secret manager & governance | Docs explain how to request access, never copy secrets |
+| Newcomer onboarding | Easy-to-access doc entry page | Repo, working agreement, support contacts |
+| Partner support channels | Maintained responsibility directory | Integration guides and runbooks |
 
-**Nguồn sự thật không đồng nghĩa tài liệu nào cũng phải nằm trong Git**. Quyết định phụ thuộc đối tượng, nhu cầu truy cập, mức nhạy cảm và công cụ tổ chức.
+**Source of truth does not mean every doc belongs in Git.** Placement depends on audience, access needs, sensitivity, and org tooling.
 
-### 7.2. Cạm bẫy hai bản tài liệu “chính”
+### 7.2. Trap of Two "Official" Docs
 
-Wiki ghi “chạy JDK 17”, README ghi “JDK 21”. Người mới không thể biết bản nào đúng. Cách sửa:
+The wiki says "run JDK 17," while the README says "JDK 21." Newcomers cannot tell which is right. Fix:
 
-1. Xác định phiên bản/công cụ thực tế dựa trên nguồn được kiểm chứng.
-2. Chỉ định một nơi chịu trách nhiệm nội dung chính.
-3. Trang khác **liên kết hoặc tóm tắt có ghi nguồn**, tránh copy toàn bộ.
-4. Chặn hoặc thông báo khi hướng dẫn quan trọng đổi.
-5. Xem lại các liên kết bị lỗi và nội dung xung đột.
+1. Verify actual version/toolchain from tested reality.
+2. Designate one authoritative home.
+3. Other pages **link or summarize with attribution**, avoiding full duplication.
+4. Update or notify when key instructions shift.
+5. Periodically audit broken links and conflicting pages.
 
-### 7.3. Thiết kế thông tin để có thể tìm
+### 7.3. Design Information for Findability
 
-Điểm vào nên trả lời:
+Entry points should answer:
 
-- **Tôi là ai?** Người mới, người trực thay, người kiểm thử, Product Owner, bên hỗ trợ.
-- **Tôi cần làm gì?** Cài môi trường, hiểu hệ thống, xử lý sự cố, tra quyết định.
-- **Tôi nên bắt đầu đâu?** Một trang tổng quan hoặc README rõ.
-- **Tôi cần quyền nào?** Hướng dẫn xin quyền an toàn, không ghi thông tin bí mật.
-- **Khi trang này sai, báo cho ai?** Người/nhóm sở hữu và kênh phản hồi.
+- **Who am I?** Newcomer, backup on-call, tester, Product Owner, support.
+- **What do I need to do?** Set up env, grasp system, handle incident, check decisions.
+- **Where do I start?** One clear overview page or README.
+- **What access do I need?** Safe access-request steps—never secrets.
+- **When this page is wrong, whom do I tell?** Owner/group and feedback channel.
 
-## 8. Bộ tài liệu tối thiểu phục vụ nhóm phân tán
+## 8. Minimum Documentation Set for Distributed Teams
 
-| Loại tài liệu | Người đọc chính | Nội dung cần có | Thời điểm nên tạo/cập nhật |
-| --- | --- | --- | --- |
-| **README/Quickstart** | Người mới, Developer hỗ trợ | Mục đích repo, chuẩn bị môi trường, build/test, troubleshooting, liên kết | Khi tạo repo hoặc cách chạy thay đổi |
-| **Team working agreement** | Toàn nhóm | Giờ giao nhau, cách liên hệ, thời hạn phản hồi, mức khẩn, kênh quyết định | Khi nhóm hình thành, thay cách phối hợp |
-| **Product/domain guide** | Người mới, QA, Product | Mục tiêu người dùng, thuật ngữ, quy tắc trọng yếu | Khi phát hiện hiểu nhầm hoặc thay nghiệp vụ |
-| **Architecture overview** | Developer, người review/khôi phục | Ranh giới hệ thống, dữ liệu, dependency và luồng chính | Khi cấu trúc hoặc rủi ro thay đổi |
-| **ADR** | Người thiết kế và bảo trì | Quyết định, bối cảnh, phương án, hệ quả | Khi có quyết định khó đảo ngược hoặc gây ảnh hưởng lớn |
-| **Runbook** | Người vận hành/trực thay | Triệu chứng, kiểm tra, bước hành động, quyền, khôi phục, escalation | Khi có quy trình vận hành quan trọng |
-| **Testing guide** | Developer, QA, người review | Cách chạy test, fixture, môi trường, test rủi ro cao | Khi bổ sung suite hoặc thay cách kiểm chứng |
-| **Decision/meeting note** | Người vắng họp | Quyết định, lý do, việc tiếp, owner, thời hạn | Sau trao đổi có quyết định ảnh hưởng nhóm |
-| **Handoff note** | Người thay thế hoặc người trở lại | Trạng thái, việc chưa xong, rủi ro, liên kết, ưu tiên | Trước kỳ nghỉ, đổi người trực hoặc đổi trách nhiệm |
-| **FAQ/troubleshooting** | Người thường gặp vấn đề | Triệu chứng, cách xác định, nguồn tham khảo đáng tin | Khi câu hỏi/lỗi lặp lại |
-| **Onboarding path** | Người mới và người hỗ trợ | Trình tự học, quyền, ví dụ thực hành, cách nhận hỗ trợ | Khi có người mới hoặc phản hồi onboarding |
+| Document Type | Primary Readers | Essential Content | When to Create/Update |
+|---|---|---|---|
+| **README/Quickstart** | Newcomers, supporting Developers | Repo purpose, env setup, build/test, troubleshooting, links | When creating repo or changing run steps |
+| **Team working agreement** | Whole team | Overlap hours, contact rules, response targets, urgency, decision channels | When forming team or changing coordination |
+| **Product/domain guide** | Newcomers, QA, Product | User goals, glossary, core business rules | When misunderstandings appear or rules shift |
+| **Architecture overview** | Developers, reviewers/responders | System boundaries, data, dependencies, core flows | When structure or risks change |
+| **ADR** | Designers and maintainers | Decision, context, options, consequences | For hard-to-reverse or high-impact decisions |
+| **Runbook** | Operators / backup on-call | Symptoms, checks, allowed steps, permissions, recovery, escalation | For critical operational procedures |
+| **Testing guide** | Developers, QA, reviewers | How to run tests, fixtures, envs, high-risk suites | When adding suites or changing verification |
+| **Decision/meeting note** | Meeting absentees | Decision, rationale, next steps, owners, deadlines | After discussions producing team-affecting choices |
+| **Handoff note** | Backup or returning member | Status, unfinished work, risks, links, priorities | Before leave, on-call rotation, ownership shifts |
+| **FAQ/troubleshooting** | People hitting common issues | Symptoms, diagnosis, trusted references | When questions or errors repeat |
+| **Onboarding path** | Newcomers and buddies | Learning sequence, permissions, starter exercises, help paths | When onboarding someone or refining feedback |
 
-Đây là **danh mục để lựa chọn theo nhu cầu**, không phải danh sách giấy tờ mỗi Sprint đều bắt buộc phải tạo. Một nhóm nhỏ có thể gom nhiều loại vào vài trang có cấu trúc tốt.
+This is a **menu to pick from by need**, not paperwork mandated every Sprint. Small teams can combine several into a few well-structured pages.
 
-## 9. Onboarding: thiết kế hành trình tự phục vụ nhưng không cô lập người mới
+## 9. Onboarding: Self-Service Path Without Isolating Newcomers
 
-Một người mới không chỉ cần “đọc tài liệu”. Họ cần một lộ trình từ **hiểu sản phẩm** tới **thực hiện thay đổi nhỏ an toàn** cùng hỗ trợ phù hợp.
+Newcomers need more than "reading docs." They need a path from **understanding the product** to **making a safe small change** with proper support.
 
-### 9.1. Những mốc onboarding hữu ích
+### 9.1. Useful Onboarding Milestones
 
-| Mốc | Người mới cần đạt | Bằng chứng thực hành |
-| --- | --- | --- |
-| **Tiếp cận** | Biết nơi tìm tài liệu, môi trường và kênh trợ giúp | Tìm đúng repo, điểm vào, cách xin quyền |
-| **Hiểu ngữ cảnh** | Mô tả Product Goal, người dùng, luồng nghiệp vụ | Giải thích bằng lời hành trình đăng ký workshop |
-| **Chạy được** | Build/test trong môi trường được hỗ trợ | Chạy test mẫu hoặc xem pipeline tương ứng |
-| **Thay đổi nhỏ** | Hiểu cách đóng góp, kiểm tra và review | Hoàn tất một thay đổi có người hướng dẫn, đạt chính sách Done |
-| **Xử lý câu hỏi** | Biết phân loại lỗi/tài liệu sai và hỏi đúng nơi | Đề xuất sửa một trang hướng dẫn không còn đúng |
-| **Chủ động dần** | Có thể tham gia một lát cắt thực với feedback | Thực hiện PBI phù hợp và báo rủi ro sớm |
+| Milestone | What Newcomer Achieves | Practical Evidence |
+|---|---|---|
+| **Access** | Knows where docs, envs, and help channels live | Finds repo, entry page, access-request path |
+| **Context** | Explains Product Goal, users, business flows | Walks through workshop registration journey |
+| **Runnable** | Builds/tests in supported environment | Runs sample tests or inspects pipeline |
+| **Small change** | Understands contributing, checks, and reviews | Ships a guided change meeting Done policy |
+| **Question handling** | Triages bugs/stale docs and asks in right place | Proposes a fix to an outdated guide |
+| **Gradual ownership** | Delivers a real slice with feedback | Completes an appropriate PBI and flags risks early |
 
-### 9.2. Trang “Start here” mẫu
+### 9.2. Sample "Start Here" Page
 
 ~~~markdown
-# Bắt đầu với nhóm Workshop
+# Getting Started with the Workshop Team
 
-## Hiểu sản phẩm
-- Mục tiêu: học viên tìm và đăng ký workshop an toàn
-- Luồng chính: xem danh sách -> đăng ký -> kiểm tra trạng thái
-- Thuật ngữ nghiệp vụ: [Domain guide](./domain-guide.md)
+## Understand the Product
+- Goal: learners discover and register for workshops safely
+- Core flow: browse list -> register -> check status
+- Business glossary: [Domain guide](./domain-guide.md)
 
-## Làm việc với code
-- Nơi xem phiên bản JDK/build: [README repo](./README.md)
-- Cách chạy unit/integration test: [Testing guide](./testing.md)
-- Quy tắc review và hoàn tất: [Working agreement](./working-agreement.md)
+## Working with Code
+- JDK/build versions: [Repo README](./README.md)
+- Running unit/integration tests: [Testing guide](./testing.md)
+- Review and completion norms: [Working agreement](./working-agreement.md)
 
-## Khi bị chặn
-- Lỗi môi trường: mở issue theo mẫu và liên hệ kênh hỗ trợ nội bộ
-- Lỗi nghiệp vụ: trao đổi với Product Owner / người đại diện nghiệp vụ
-- Sự cố nghiêm trọng: theo runbook và quy trình incident được phê duyệt
+## When Blocked
+- Environment issues: open template issue and ping internal support channel
+- Business questions: check with Product Owner / business rep
+- Severe incidents: follow approved runbook and incident process
 
-## Việc thực hành đầu
-- Chạy bộ test mẫu trong môi trường an toàn
-- Đọc một ADR liên quan phần đang làm
-- Thực hiện một thay đổi nhỏ có người review
+## First Hands-On Tasks
+- Run sample test suite in safe environment
+- Read one ADR related to your work area
+- Deliver one small reviewed change
 
-## Khi tài liệu có lỗi
-- Đề xuất sửa ngay tại nguồn sở hữu tài liệu
-- Nếu khẩn hoặc ảnh hưởng an toàn, thông báo theo kênh thích hợp
+## If Documentation Is Wrong
+- Propose a fix directly in the doc's authoritative source
+- If urgent or safety-related, notify through the proper channel
 ~~~
 
-Đường dẫn là **ví dụ cấu trúc**, không khẳng định các tệp đó đã tồn tại trong một repo cụ thể.
+Paths above are **structural examples**, not claims that such files exist in any concrete repo.
 
-### 9.3. Không biến onboarding thành cuộc thi “tự tìm hiểu”
+### 9.3. Do Not Turn Onboarding into a "Figure It Out Yourself" Contest
 
-Người mới có thể cần **buddy, pairing, phiên hỏi đáp có thời gian rõ**. Tài liệu nên giúp giảm câu hỏi lặp, không khiến người mới ngại hỏi vì bị coi là thiếu độc lập.
+Newcomers still need **buddies, pairing, and scheduled Q&A windows**. Docs should cut repetitive questions—not make newcomers afraid to ask for fear of seeming dependent.
 
-Một phản hồi có ích sau onboarding:
+A valuable post-onboarding question:
 
-> “Chỗ nào bạn tìm hơn mười phút mà vẫn không biết đáp án? Bạn đã phải hỏi ai? Tài liệu nào nói một điều nhưng môi trường thật làm một điều khác?”
+> "Where did you search over ten minutes without finding an answer? Whom did you have to ask? Which doc said one thing while the real environment did another?"
 
-Chính những điểm vướng này giúp **sửa hệ thống kiến thức**.
+Those friction points reveal **how to fix the knowledge system**.
 
-## 10. Bàn giao khi thành viên vắng mặt
+## 10. Handoffs When Members Are Absent
 
-Vắng mặt có nhiều dạng: nghỉ phép có kế hoạch, nghỉ ốm bất ngờ, đổi múi giờ, chuyển vai trò hoặc mất kết nối tạm thời. Mỗi dạng có **độ chuẩn bị khác nhau**, nhưng nhóm có thể tạo sự linh hoạt bằng cách giảm phụ thuộc vào một người từ trước.
+Absences vary: planned leave, sudden sick leave, time-zone moves, role transitions, or temporary outages. Each allows **different prep time**, yet teams create resilience by reducing single-person dependencies ahead of time.
 
-### 10.1. Bàn giao khi biết trước lịch vắng mặt
+### 10.1. Handoff for Planned Absence
 
-Trước khi nghỉ, người phụ trách nên làm rõ:
+Before leaving, the owner clarifies:
 
-1. **Các hạng mục đang mở** và trạng thái đúng theo board/backlog.
-2. **Quyết định quan trọng** đã có, liên kết ADR hoặc decision log.
-3. **Rủi ro hoặc phụ thuộc chưa giải quyết**.
-4. **Điều kiện hoàn tất** và việc kiểm chứng còn lại.
-5. **Người/nhóm thay thế phù hợp** và thẩm quyền thực tế.
-6. **Sự kiện có thể xảy ra khi vắng mặt** như release, đối tác đổi API, gia hạn chứng chỉ.
-7. **Cách liên hệ và escalation chính thức**, không mặc định người nghỉ luôn sẵn sàng.
+1. **Open items** and honest board/backlog state.
+2. **Key decisions** made, linking ADRs or decision logs.
+3. **Unresolved risks or dependencies**.
+4. **Completion criteria** and remaining checks.
+5. **Qualified backup person/group** and actual authority.
+6. **Events likely while away** such as releases, partner API changes, cert renewals.
+7. **Formal contact and escalation rules**, never assuming the person on leave stays available.
 
-### 10.2. Mẫu handoff bất đồng bộ
+### 10.2. Async Handoff Template
 
 ~~~text
-TIEU DE: Ban giao luong dang ky workshop
-KHOANG VANG MAT: Ngay bat dau -> ngay ket thuc
-MUC TIEU / SPRINT GOAL LIEN QUAN:
+TITLE: Workshop registration flow handoff
+ABSENCE WINDOW: Start date -> end date
+RELATED GOAL / SPRINT GOAL:
 
-TRANG THAI THUC:
-- PBI A: Da dat Done; bang chung: <link>
-- PBI B: Dang test transaction, chua Done; PR: <link>
-- PBI C: Cho PO lam ro quy tac huy; backlog: <link>
+ACTUAL STATUS:
+- PBI A: Done; evidence: <link>
+- PBI B: Testing transaction, not Done; PR: <link>
+- PBI C: Awaiting PO clarification on cancel rule; backlog: <link>
 
-QUYET DINH QUAN TRONG:
-- Co che khong xac nhan vuot suc chua: ADR <link>
-- Dieu kien chot pham vi: <link>
+KEY DECISIONS:
+- Anti-overcapacity mechanism: ADR <link>
+- Scope-lock conditions: <link>
 
-RUI RO VA VIEC CAN THEO DOI:
-- API doi tac co the doi gioi han goi
-- Test concurrency dang chay tren moi truong X
-- Neu p95 tang bat thuong: xem runbook <link>
+RISKS AND ITEMS TO WATCH:
+- Partner API may change rate limits
+- Concurrency tests running on env X
+- If p95 spikes abnormally: check runbook <link>
 
-AI CO THE LAM GI:
-- Review thay doi du lieu: nhom ky thuat duoc uy quyen
-- Uu tien Product Backlog: PO hoac co che uy quyen phu hop
-- Xu ly incident: lich truc va quy trinh hien hanh
+WHO CAN DO WHAT:
+- Review data changes: authorized engineering group
+- Product Backlog order: PO or proper delegate
+- Incident handling: active on-call roster and process
 
-KHONG NEN LAM:
-- Khong chay script sua du lieu production bang cach doan
-- Khong merge PBI chua dat chinh sach Done
+DO NOT DO:
+- Do not run production data-fix scripts by guesswork
+- Do not merge PBIs failing Done policy
 
-KHI QUAY LAI:
-- Xem cac quyet dinh moi trong decision log
-- Xem thay doi ADR/runbook va tinh trang incident
-- Lam viec voi nguoi ban giao lai ve viec chua ro
+UPON RETURN:
+- Review new choices in decision log
+- Check ADR/runbook updates and incident status
+- Sync with backup on any unclear open threads
 ~~~
 
-Mẫu là **công cụ giao tiếp**, không yêu cầu ghi tên người, quyền hoặc đường dẫn nhạy cảm vào tài liệu công khai. Các liên kết phải tới nơi được phân quyền đúng.
+This template is a **communication aid**; never expose names, permissions, or sensitive URLs in open docs. Links must point to properly access-controlled locations.
 
-### 10.3. Khi vắng mặt đột xuất
+### 10.3. Unplanned Absences
 
-Không thể đòi người ốm hoặc mất kết nối phải tạo tài liệu ngay. Nhóm cần **kế hoạch dự phòng đã có**:
+You cannot demand someone sick or offline suddenly write docs. Teams rely on **pre-built resilience**:
 
-- Board và trạng thái PBI được cập nhật thường xuyên.
-- Những quyết định rủi ro cao đã có bản ghi.
-- Người dự phòng đã từng review hoặc pairing với phần quan trọng.
-- Runbook và cơ chế tiếp cận môi trường đủ rõ.
-- Quyền quyết định và kênh escalation không phụ thuộc một cá nhân duy nhất.
+- Boards and PBI statuses updated regularly.
+- High-risk decisions already recorded.
+- Backups previously reviewed or paired on critical areas.
+- Runbooks and environment access paths clearly documented.
+- Decision authority and escalation never trapped in one individual.
 
-**Khả năng vận hành khi người khác vắng mặt là đặc tính của nhóm**, không phải nghĩa vụ cá nhân phải trực tuyến trong kỳ nghỉ.
+**Operational continuity during absences is a team property**, not an individual duty to stay online during vacation.
 
-## 11. ADR: lưu lý do của quyết định kỹ thuật
+## 11. ADRs: Preserving the Rationale Behind Technical Decisions
 
-**Architecture Decision Record (ADR)** là bản ghi ngắn về một **quyết định thiết kế quan trọng trong bối cảnh cụ thể**. Nó đặc biệt hữu ích khi người tạo quyết định không còn trong dự án hoặc sau nhiều tháng lý do ban đầu bị quên.
+An **Architecture Decision Record (ADR)** briefly captures a **major design choice in its specific context**. It shines when original deciders leave or months pass and reasons fade.
 
-### 11.1. Khi nào đáng tạo ADR?
+### 11.1. When Is an ADR Worth Writing?
 
-- Chọn giữa hai phương án có ảnh hưởng lớn tới dữ liệu hoặc kiến trúc.
-- Quyết định khó đảo ngược hoặc sẽ bị người mới thắc mắc.
-- Chấp nhận một trade-off có rủi ro cần theo dõi.
-- Thay đổi contract, cách lưu trữ hoặc cơ chế đảm bảo nhất quán.
-- Có nhiều quan điểm và nhóm cần nhớ **vì sao đã chọn**.
+- Choosing between options with major data or architectural impact.
+- Hard-to-reverse choices or ones newcomers will question.
+- Accepting a risky trade-off requiring monitoring.
+- Changing contracts, storage models, or consistency guarantees.
+- Multiple viewpoints existed and the team must remember **why one won**.
 
-Không cần ADR cho từng tên biến hoặc chỉnh sửa nhỏ mang tính triển khai.
+Do not write ADRs for variable renames or minor implementation tweaks.
 
-### 11.2. Ví dụ ADR minh họa
+### 11.2. Illustrative ADR Example
 
 ~~~markdown
-# ADR-007: Kiểm soát xác nhận vượt sức chứa workshop
+# ADR-007: Preventing over-capacity workshop confirmations
 
-Trạng thái: Accepted
-Ngày quyết định: YYYY-MM-DD
-Chủ sở hữu: Nhóm phát triển luồng đăng ký
-Liên quan: User story đăng ký workshop, test đồng thời, schema dữ liệu
+Status: Accepted
+Decision date: YYYY-MM-DD
+Owner: Registration flow dev group
+Related: Workshop registration story, concurrency tests, DB schema
 
-## Bối cảnh
-Hai học viên có thể đăng ký gần như đồng thời khi workshop còn một chỗ.
-Nếu chỉ kiểm tra sức chứa ở ứng dụng rồi ghi riêng lẻ, có nguy cơ
-đưa ra nhiều xác nhận hơn sức chứa.
+## Context
+Two learners may register nearly simultaneously when one seat remains.
+Checking capacity only in app code before separate writes risks
+confirming more learners than workshop capacity.
 
-## Quyết định
-Việc xác nhận chỗ phải được thực thi bởi cơ chế giao dịch/ràng buộc
-dữ liệu phù hợp và có kiểm thử tích hợp trên cơ chế lưu trữ thực tế.
+## Decision
+Seat confirmation must be enforced via appropriate database
+transaction/constraint mechanisms and verified with integration tests
+against real storage behavior.
 
-## Phương án đã cân nhắc
-- Chỉ kiểm tra ở UI: loại vì không bảo vệ truy cập đồng thời.
-- Chỉ kiểm tra ở application memory: không đủ cho nhiều instance.
-- Cơ chế giao dịch/ràng buộc ở nguồn dữ liệu: chọn sau khi xác minh.
+## Options Considered
+- UI-only check: rejected; provides zero concurrency safety.
+- App-memory check only: insufficient across multiple instances.
+- Data-source transaction/constraint: selected after verification.
 
-## Hệ quả và rủi ro
-- Cần kiểm thử concurrency, xử lý lỗi và retry có kiểm soát.
-- Cần xem tác động hiệu năng dưới tải phù hợp.
+## Consequences and Risks
+- Requires concurrency testing, error handling, controlled retries.
+- Monitor performance impact under realistic load.
 
-## Điều kiện xem lại
-- Thay storage hoặc thay mô hình đăng ký.
-- Dữ liệu vận hành cho thấy contention vượt ngưỡng chấp nhận.
+## Review Triggers
+- Storage engine or registration model changes.
+- Operational metrics show lock contention above acceptable bounds.
 
-## Bằng chứng / liên kết
-- Thiết kế: <link>
+## Evidence / Links
+- Design doc: <link>
 - Integration tests: <link>
-- Runbook điều tra dữ liệu: <link>
+- Data investigation runbook: <link>
 ~~~
 
-**Đây là ví dụ lý luận**, không chứng minh một cơ chế database cụ thể tự bảo đảm đúng mọi trường hợp. Khi triển khai phải chọn transaction/constraint dựa trên công nghệ thực tế và kiểm chứng tương xứng.
+**This is conceptual reasoning**, not proof any specific DB feature automatically covers every case. Real implementation must pick transaction/constraint mechanisms suited to the actual stack and verify accordingly.
 
-### 11.3. ADR không cần bị sửa để “giả vờ luôn đúng”
+### 11.3. Do Not Edit Old ADRs to "Pretend Always Right"
 
-Khi đổi quyết định, có thể tạo ADR mới với trạng thái **supersedes/superseded** hoặc cách ghi tương tự, liên kết lại lịch sử. Mục tiêu là biết **điều gì đúng ở thời điểm nào**, không xóa bối cảnh quá khứ.
+When a choice changes, write a new ADR marking **supersedes/superseded** and link the history. Readers need to know **what held true when**, rather than erasing past context.
 
-## 12. Runbook: biến tri thức vận hành thành hành động có kiểm soát
+## 12. Runbooks: Turning Operational Knowledge into Controlled Action
 
-Runbook hướng dẫn **chẩn đoán và xử lý một tình huống vận hành cụ thể**. Nó không phải một bản chép lại mọi lệnh terminal từng dùng.
+Runbooks guide **diagnosing and handling concrete operational situations**. They are not raw dumps of every terminal command ever typed.
 
-### 12.1. Một runbook cần những gì?
+### 12.1. What Belongs in a Runbook?
 
-| Thành phần | Câu hỏi |
-| --- | --- |
-| **Phạm vi áp dụng** | Runbook dành cho dịch vụ, môi trường, phiên bản nào? |
-| **Tín hiệu kích hoạt** | Alert, biểu hiện người dùng hay điều kiện nào? |
-| **Tác động và mức nghiêm trọng** | Có nguy cơ dữ liệu, bảo mật hoặc gián đoạn lớn không? |
-| **Điều kiện trước** | Cần quyền, backup, môi trường và phê duyệt gì? |
-| **Bước chẩn đoán an toàn** | Xem dashboard/log/trace nào mà không làm thay đổi dữ liệu? |
-| **Hành động được phép** | Ai được thực hiện bước giảm thiểu hoặc phục hồi nào? |
-| **Tiêu chí thành công** | Làm sao biết hệ thống ổn và dữ liệu đúng? |
-| **Kế hoạch khi thất bại** | Khi nào dừng, rollback, escalate hoặc chuyển kênh sự cố? |
-| **Owner/ngày kiểm tra** | Ai chịu trách nhiệm cập nhật? Lần gần nhất kiểm chứng? |
+| Element | Question |
+|---|---|
+| **Scope** | Which service, environment, and version does it cover? |
+| **Triggers** | Which alert, user symptom, or condition points here? |
+| **Impact & severity** | Risk of data loss, security breach, or major outage? |
+| **Preconditions** | Required permissions, backups, envs, and approvals? |
+| **Safe diagnosis** | Read-only dashboards/logs/traces altering zero data? |
+| **Permitted actions** | Who may execute which mitigation or recovery steps? |
+| **Success criteria** | How to verify system health and data correctness? |
+| **Failure fallback** | When to stop, roll back, escalate, or switch to incident channel? |
+| **Owner / review date** | Who keeps it current? When was it last verified? |
 
-### 12.2. Ví dụ runbook điều tra timeout đăng ký
+### 12.2. Sample Runbook for Registration Timeouts
 
 ~~~text
-TEN: Dieu tra tang timeout o API dang ky workshop
-PHAM VI: Dich vu dang ky, moi truong production duoc uy quyen
-KICH HOAT: Alert do tre / ticket nguoi dung / ty le timeout tang
+TITLE: Investigate rising timeouts on workshop registration API
+SCOPE: Registration service, authorized production environment
+TRIGGER: Latency alert / user tickets / rising timeout rate
 
-TRUOC KHI THUC HIEN:
-- Xac nhan minh co quyen va dang dung moi truong
-- Khong thao tac sua du lieu neu chua co phuong an duoc phe duyet
-- Neu nghi ngo mat an toan du lieu: chuyen quy trinh incident
+BEFORE EXECUTING:
+- Confirm your access permissions and target environment
+- Never modify data without an approved plan
+- If data integrity/safety is suspected at risk: trigger incident process
 
-CHUAN DOAN KHONG PHA HUY:
-1. Kiem tra error rate va latency theo phien ban / dependency
-2. Doi chieu trace cua request bi anh huong
-3. Kiem tra trang thai giao dich tu nguon su that theo quyen cho phep
-4. Xac dinh co dang ghi nhan trung / vuot suc chua hay khong
+NON-DESTRUCTIVE DIAGNOSIS:
+1. Check error rate and latency by version / dependency
+2. Inspect traces for affected requests
+3. Verify transaction state in authoritative data store per allowed access
+4. Determine whether duplicate or over-capacity writes are occurring
 
-GIOI HAN QUYET DINH:
-- Neu co nguy co du lieu sai: bao incident lead, can nhac dung mo rong
-- Neu dependency giam chat luong: theo co che khac phuc da phe duyet
-- Khong tu chay script sua production khong duoc tham dinh
+DECISION BOUNDARIES:
+- If risk of corrupted data: alert incident lead; consider pausing rollout
+- If dependency degraded: apply pre-approved fallback mechanism
+- Never run unreviewed ad-hoc production fix scripts
 
-XAC MINH SAU CAN THIEP:
-- Error rate, timeout va luong dang ky duoc ghi dung
-- Nguoi dung bi anh huong duoc xem xet ho tro / doi soat neu can
+POST-INTERVENTION VERIFICATION:
+- Error rate, timeouts, and registration counts record accurately
+- Affected users reviewed for support / reconciliation if needed
 
-ESCALATION / OWNER: Theo so do truc duoc cap nhat
-LIEN KET: Dashboard <link>; ADR <link>; incident policy <link>
-NGAY KIEM TRA: YYYY-MM-DD
+ESCALATION / OWNER: Per current on-call rotation
+LINKS: Dashboard <link>; ADR <link>; incident policy <link>
+LAST VERIFIED: YYYY-MM-DD
 ~~~
 
-Runbook cố ý **không cung cấp một lệnh sửa dữ liệu trực tiếp thiếu ngữ cảnh**. Với thao tác có tác động production, nhóm cần quy trình được phê duyệt và thử trước trong môi trường phù hợp.
+Runbooks deliberately **omit context-free raw data-repair commands**. Production-altering steps require approved procedures rehearsed in safe environments.
 
-### 12.3. Kiểm tra runbook bằng thực hành
+### 12.3. Test Runbooks Through Practice
 
-Một người dự phòng có thể đọc thử và trả lời:
+A backup responder should read and answer:
 
-1. Tôi có biết alert nào đưa tôi tới runbook này không?
-2. Tôi có đủ quyền xem dashboard theo chính sách không?
-3. Tôi có biết bước nào chỉ đọc, bước nào thay đổi trạng thái?
-4. Tôi có biết khi nào **phải dừng** không?
-5. Tôi có liên hệ được người trực hoặc incident lead?
-6. Tôi có thể xác nhận trạng thái nghiệp vụ sau xử lý?
+1. Do I know which alert leads me to this runbook?
+2. Do I have policy-compliant permission to view dashboards?
+3. Can I tell read-only steps from state-changing steps?
+4. Do I know when I **must stop**?
+5. Can I reach the primary on-call or incident lead?
+6. Can I verify business-data consistency afterward?
 
-Nếu trả lời “không”, tài liệu chưa đủ hỗ trợ thay thế an toàn.
+If any answer is "no," the document cannot yet support safe handoffs.
 
-## 13. Decision log và ghi chú họp để người vắng mặt theo kịp
+## 13. Decision Logs and Meeting Notes So Absentees Keep Up
 
-Không cần ghi lại từng phút của cuộc họp; cần lưu **quyết định có tác động và điều cần làm tiếp**.
+No need to transcribe every minute of a call; capture **impactful decisions and next steps**.
 
-### 13.1. Bản ghi sau cuộc trao đổi
+### 13.1. Post-Discussion Record
 
 ~~~text
-NGAY / CHU DE:
-MUC TIEU HOAC CAU HOI:
-BOI CANH CAN THIET:
-QUYET DINH:
-LY DO / BANG CHUNG:
-PHUONG AN CHUA CHON:
-RUI RO VA DIEU KIEN XEM LAI:
-AI CO QUYEN QUYET:
-HANH DONG / OWNER / MOC:
-LINK PRODUCT BACKLOG / ADR / PR:
-DOI TUONG CAN DUOC THONG BAO:
+DATE / TOPIC:
+GOAL OR QUESTION:
+ESSENTIAL CONTEXT:
+DECISION:
+RATIONALE / EVIDENCE:
+OPTIONS NOT CHOSEN:
+RISKS AND REVIEW TRIGGERS:
+DECISION AUTHORITY:
+ACTIONS / OWNERS / MILESTONES:
+LINKS TO PRODUCT BACKLOG / ADR / PR:
+AUDIENCE TO NOTIFY:
 ~~~
 
-Một người không dự họp nên đọc được câu trả lời:
+An absentee should immediately learn:
 
-> **“Nhóm đã quyết điều gì; tại sao; có thay đổi phạm vi hoặc công việc của tôi không; tôi cần làm gì; hỏi ai khi có bằng chứng mới?”**
+> **"What did the team decide; why; does it shift my scope or work; what do I do next; whom do I ask if new evidence appears?"**
 
-### 13.2. Không gọi im lặng là đồng ý tuyệt đối
+### 13.2. Never Treat Silence as Absolute Consent
 
-Trong nhóm khác múi giờ, người không phản hồi ngay có thể **đang ngủ, chăm sóc gia đình, không có quyền truy cập hoặc đã nghỉ phép**. Đừng mặc định “không trả lời trong hai giờ thì coi như chấp thuận” cho mọi quyết định rủi ro.
+Across time zones, someone not replying quickly might be **asleep, caring for family, lacking access, or on leave**. Never default to "no reply in two hours equals approval" on risky choices.
 
-Thay vào đó:
+Instead:
 
-- Quy định **mức khẩn và khoảng phản hồi thực tế** theo working agreement.
-- Nêu rõ loại quyết định **cần đúng người có thẩm quyền**.
-- Cung cấp thời gian nhận phản biện hợp lý cho việc không khẩn.
-- Có người dự phòng đối với quyết định cần thực hiện khi một người vắng.
-- Với sự cố khẩn, dùng **quy trình incident riêng**, không đợi đồng thuận async vô hạn.
+- Define **urgency tiers and realistic response windows** in the working agreement.
+- State which decisions **require explicit authorized sign-off**.
+- Give fair review windows for non-urgent critique.
+- Name backups for decisions needed while someone is away.
+- For emergencies, use the **incident workflow**, never endless async polling.
 
-### 13.3. “Đã ghi biên bản” khác “đã thông báo”
+### 13.3. "Logged in Minutes" Differs from "Communicated"
 
-Một quyết định đổi API có thể được ghi đúng nhưng team khác không biết. Cần xác định **ai bị ảnh hưởng** và dùng kênh thông báo phù hợp, có liên kết nguồn chính để tránh sao chép nhiều bản mâu thuẫn.
+An API decision recorded accurately may still remain unknown to another team. Identify **who is impacted** and notify them via appropriate channels with links to the authoritative source, avoiding contradictory copies.
 
-## 14. Docs-as-code: đưa tài liệu thay đổi gần với mã
+## 14. Docs-as-Code: Keeping Documentation Moving Alongside Code
 
-**Docs-as-code** là cách quản lý tài liệu bằng các thực hành quen thuộc của phát triển: version control, review, pull request, kiểm tra tự động và phát hành cùng chu kỳ phù hợp.
+**Docs-as-code** manages documentation with familiar engineering practices: version control, reviews, pull requests, automated checks, and timely publication.
 
-### 14.1. Những loại tài liệu thường phù hợp gần repo
+### 14.1. Docs Well-Suited Near the Repo
 
-- Lệnh build/test và phiên bản toolchain.
-- API contract, schema và cách chạy môi trường cục bộ.
-- ADR và sơ đồ module quan trọng.
-- Quy tắc kỹ thuật hoặc checklist review.
-- Hướng dẫn chẩn đoán liên quan code/version.
-- Ví dụ fixture và cách tái hiện lỗi đã biết.
+- Build/test commands and toolchain versions.
+- API contracts, schemas, and local setup instructions.
+- ADRs and core module diagrams.
+- Technical conventions or review checklists.
+- Version-linked diagnostic guides.
+- Sample fixtures and known bug reproductions.
 
-Tài liệu quyền nhân sự, hợp đồng đối tác hoặc incident bảo mật có thể **không phù hợp để ở repo chia sẻ rộng**.
+HR permissions, partner legal contracts, or sensitive security incidents may **not belong in a broadly shared code repo**.
 
-### 14.2. Một cấu trúc minh họa
+### 14.2. Illustrative Structure
 
 ~~~text
 repo/
@@ -557,762 +558,762 @@ repo/
   tests/
 ~~~
 
-Đây là **sơ đồ ví dụ**, không phải cấu trúc hiện có của dự án và không yêu cầu mọi team phải tạo đúng tên thư mục.
+This is an **illustrative layout**, not an existing project structure or a mandate that teams use exact folder names.
 
-### 14.3. Review tài liệu theo rủi ro
+### 14.3. Review Docs Proportionate to Risk
 
-Một thay đổi tên lệnh build có thể yêu cầu cập nhật README cùng PR. Một thay đổi giao dịch quan trọng có thể cần cập nhật ADR, test và runbook. Nhưng không nên ép viết ADR cho mỗi sửa chính tả.
+Renaming a build script may require updating the README in the same PR. Changing a core transaction flow may require updating an ADR, tests, and runbooks. Never demand an ADR for typo fixes.
 
-### 14.4. Kiểm tra tự động cũng có giới hạn
+### 14.4. Automated Checks Have Limits Too
 
-Tùy công cụ, nhóm có thể tự động kiểm tra:
+Depending on tooling, teams can automate checking:
 
-- Liên kết nội bộ bị hỏng.
-- Markdown/YAML hợp lệ.
-- Tiêu đề và từ khóa có cấu trúc.
-- Mẫu trang yêu cầu owner hoặc trạng thái.
-- Những đoạn code/lệnh có thể chạy trong môi trường kiểm chứng an toàn.
+- Broken internal links.
+- Valid Markdown/YAML syntax.
+- Structured headings and tags.
+- Page templates requiring owner or status.
+- Safe executable command snippets in verification envs.
 
-**Link checker xanh không chứng minh nội dung vẫn đúng**, cũng như build xanh không chứng minh người dùng nhận giá trị. Cần người hiểu bối cảnh đọc và thử thực tế.
+**A green link checker does not prove content is accurate**, just as a green build does not prove users receive value. Context-aware human reading and real trials remain essential.
 
-## 15. Liên kết cập nhật kiến thức với công việc Agile
+## 15. Tying Knowledge Updates to Agile Work
 
-Một nguyên nhân tài liệu lỗi thời là xem cập nhật tài liệu như việc “làm khi rảnh”, không liên hệ với thay đổi đang được phát triển.
+Docs go stale when treated as "spare-time cleanup" disconnected from active development.
 
-### 15.1. Câu hỏi trong refinement và trước khi triển khai
+### 15.1. Questions During Refinement and Pre-Work
 
-- PBI thay đổi quy tắc nghiệp vụ nào?
-- Người mới hoặc người trực thay có cần biết điều này để làm đúng?
-- Một ADR hay runbook nào bị ảnh hưởng?
-- Có cần cập nhật test, ví dụ chấp nhận hoặc sơ đồ dữ liệu?
-- Quyết định có làm đổi đường liên hệ hoặc quyền vận hành?
-- Có thể gắn cập nhật tài liệu vào **cùng lát cắt** thay vì tạo việc không có owner?
+- Which business rule does this PBI alter?
+- Will newcomers or backup responders need to know this to act safely?
+- Is any ADR or runbook affected?
+- Must tests, acceptance examples, or data diagrams update?
+- Does this change contact paths or operational permissions?
+- Can doc updates ride inside **the same slice** instead of spawning ownerless chores?
 
-### 15.2. Ánh xạ loại thay đổi tới thông tin cần cập nhật
+### 15.2. Mapping Change Types to Doc Updates
 
-| Loại thay đổi | Thông tin nên xem lại | Vì sao |
-| --- | --- | --- |
-| Đổi cách chạy build | README/quickstart và pipeline | Người mới không bị kẹt |
-| Thêm API | Contract, testing guide, ví dụ gọi | Các team tích hợp đúng |
-| Đổi quy tắc đăng ký | Domain guide, acceptance examples, test | Không tạo hành vi không nhất quán |
-| Đổi mô hình giao dịch | ADR, integration tests, vận hành | Giữ lý do và rủi ro kỹ thuật |
-| Đổi cảnh báo hoặc recovery | Runbook, lịch trực, đường escalation | Người thay thế hành động an toàn |
-| Đổi quyền thao tác | Hướng dẫn xin quyền, threat model hoặc chính sách liên quan | Không mở lỗ hổng quyền |
-| Đổi Product Goal hoặc phạm vi quan trọng | Product Backlog, thông báo stakeholder | Người vắng mặt quay lại đúng hướng |
+| Change Type | Info to Revisit | Why |
+|---|---|---|
+| Build command changed | README/quickstart and pipeline | Prevent blocking newcomers |
+| API added | Contract, testing guide, usage examples | Consumer teams integrate accurately |
+| Registration rules changed | Domain guide, acceptance examples, tests | Avoid inconsistent behavior |
+| Transaction model changed | ADR, integration tests, ops notes | Preserve technical rationale and risks |
+| Alerts or recovery changed | Runbook, on-call schedule, escalation path | Backups respond safely |
+| Operational permissions changed | Access-request guide, threat model, policies | Prevent permission gaps |
+| Product Goal or major scope shifted | Product Backlog, stakeholder notices | Returning absentees stay aligned |
 
-### 15.3. Liên hệ với Definition of Done
+### 15.3. Relation to Definition of Done
 
-Trong Scrum, **Definition of Done (DoD)** mô tả trạng thái chất lượng cần thiết của Increment. Nếu một thay đổi cần hướng dẫn vận hành hoặc cập nhật tài liệu để sản phẩm **được sử dụng và duy trì an toàn**, nhóm có thể đưa những điều kiện phù hợp vào tiêu chuẩn hoàn tất hoặc tiêu chí chấp nhận của công việc.
+In Scrum, **Definition of Done (DoD)** defines the required quality state of an Increment. When a change needs operational guidance or doc updates for the product **to be used and maintained safely**, include fitting criteria in DoD or acceptance criteria.
 
-**Không nên tự gán rằng Scrum Guide bắt buộc mọi PBI phải có trang wiki riêng.** Mức tài liệu hợp lý phụ thuộc rủi ro và nhu cầu, nhưng không được biến “working software” thành cớ bỏ thông tin thiết yếu để chạy, kiểm thử hoặc khôi phục.
+**Never claim the Scrum Guide mandates a separate wiki page for every PBI.** Reasonable documentation scales with risk and need, yet "working software" never excuses omitting essentials required to run, test, or recover.
 
-### 15.4. Tài liệu cũng có thể là một backlog item có giá trị
+### 15.4. Docs Can Be Valuable Backlog Items Too
 
-Khi một việc giảm lệ thuộc cá nhân lớn — ví dụ **xây runbook phục hồi đăng ký an toàn** — nó có thể được ưu tiên như một hạng mục cải tiến kỹ thuật hoặc vận hành. Nên mô tả **rủi ro được giảm và cách kiểm chứng** thay vì chỉ ghi “viết tài liệu”.
+When reducing a big single-person dependency—such as **building a safe registration recovery runbook**—prioritize it as a technical or operational improvement item. Describe the **risk reduced and how to verify it** rather than just "write docs."
 
-## 16. Bảo mật, quyền riêng tư và truy cập trong kho kiến thức
+## 16. Security, Privacy, and Access in Knowledge Bases
 
-Tài liệu có thể gây hại nếu công khai credential, sơ đồ nhạy cảm, dữ liệu cá nhân hoặc quy trình có quyền cao. **Dễ tìm** không có nghĩa **ai cũng có quyền đọc mọi nội dung**.
+Docs cause real harm if they expose credentials, sensitive topologies, personal data, or privileged workflows. **Findable** never means **everyone may read everything**.
 
-### 16.1. Phân loại nội dung theo mức truy cập
+### 16.1. Content Classification by Access Level
 
-| Loại thông tin | Cách tiếp cận thường phù hợp | Điều cần tránh |
-| --- | --- | --- |
-| Hướng dẫn cài môi trường và coding convention | Chia sẻ cho người được làm việc với repo | Copy token hoặc password vào ví dụ |
-| Domain guide và quy tắc nghiệp vụ thường | Chia sẻ cho nhóm sản phẩm liên quan | Làm lộ dữ liệu thật khi minh họa |
-| Architecture/security-sensitive details | Phân quyền theo nhu cầu, theo chính sách | Đưa cấu hình nhạy cảm vào wiki công khai |
-| Credentials, private keys và tokens | Secret manager/quy trình quản lý bí mật | Lưu trong Markdown, issue hoặc chat |
-| Log, dữ liệu sản xuất | Truy cập tối thiểu, audit và làm mờ thông tin | Dùng bản ghi người dùng thật trong hướng dẫn công khai |
-| Incident bảo mật | Nơi lưu và quy trình hạn chế truy cập | Chia sẻ timeline nhạy cảm cho người không có quyền |
-| Thông tin cá nhân/nhân sự | Theo quy định dữ liệu và lao động phù hợp | Dùng tài liệu onboarding để lộ thông tin riêng |
+| Information Type | Suitable Approach | What to Avoid |
+|---|---|---|
+| Setup guides & coding conventions | Shared with repo contributors | Pasting tokens or passwords in examples |
+| Domain guides & normal business rules | Shared with relevant product group | Exposing real user data in examples |
+| Architecture/security-sensitive details | Need-to-know access per policy | Putting sensitive configs on public wikis |
+| Credentials, private keys, tokens | Secret managers / approved vaults | Storing in Markdown, issues, or chat |
+| Logs, production data | Least privilege, auditing, redaction | Using real user records in open guides |
+| Security incidents | Access-restricted storage & process | Sharing sensitive timelines broadly |
+| Personal/HR info | Compliant data & labor rules | Leaking private info in onboarding docs |
 
-### 16.2. Viết “cách xin quyền”, không viết “mật khẩu để dùng”
+### 16.2. Document "How to Request Access," Never "Shared Passwords"
 
-Một hướng dẫn tốt nói rõ:
+A good guide states:
 
-1. Vai trò nào cần quyền gì?
-2. Yêu cầu quyền qua quy trình nào?
-3. Ai phê duyệt và cách kiểm tra quyền?
-4. Làm sao thu hồi quyền khi chuyển dự án hoặc kết thúc hợp tác?
-5. Nếu cần truy cập khẩn, cơ chế **break-glass** được tổ chức phê duyệt là gì?
+1. Which role needs which permissions?
+2. Through which workflow are permissions requested?
+3. Who approves and how is access verified?
+4. How is access revoked upon role change or departure?
+5. For emergencies, what is the organization-approved **break-glass** mechanism?
 
-Đừng bày cách vượt phân quyền chỉ để onboarding “nhanh”. Một thành viên mới cần **đường cấp quyền đúng**, không cần tài khoản chia sẻ không kiểm soát.
+Never teach shortcuts bypassing access controls just to "onboard fast." Newcomers need **proper individual provisioning**, not shared uncontrolled accounts.
 
-### 16.3. Đừng mặc định bản ghi cuộc họp có thể chia sẻ rộng
+### 16.3. Do Not Assume Meeting Recordings Can Be Shared Broadly
 
-Ghi âm, transcript hoặc AI summary có thể chứa thông tin cá nhân, sự cố nhạy cảm hoặc ý kiến chưa được xác minh. Nhóm nên cân nhắc:
+Recordings, transcripts, or AI summaries may contain PII, sensitive incidents, or unverified remarks. Weigh:
 
-- Sự đồng ý/thông báo theo chính sách áp dụng.
-- Giới hạn lưu trữ và nơi chia sẻ.
-- Kiểm tra độ đúng của bản tóm tắt trước khi coi là quyết định chính thức.
-- Tách **kết luận được phê duyệt** khỏi ý kiến thảo luận.
-- Không đưa dữ liệu nhạy cảm vào công cụ không được tổ chức cho phép.
+- Consent and notices per applicable policy.
+- Storage limits and sharing permissions.
+- Accuracy checks before treating summaries as official decisions.
+- Separating **approved conclusions** from exploratory chatter.
+- Keeping sensitive data out of unauthorized tools.
 
-### 16.4. Không biến kho kiến thức thành công cụ giám sát cá nhân
+### 16.4. Never Turn Knowledge Bases into Individual Surveillance
 
-Mục tiêu là **giảm phụ thuộc và tăng khả năng hợp tác**, không phải đo số trang mỗi người viết hoặc thời điểm ai online. Đánh giá đóng góp cần xem **chất lượng kiến thức được dùng thật**, bối cảnh công việc và những đóng góp không thể quy về số lượng tài liệu.
+The goal is **cutting single-person bottlenecks and lifting collaboration**, not grading who wrote the most pages or logged hours online. Evaluate contributions by **usable knowledge impact**, work context, and efforts unmeasurable by page count.
 
-## 17. Quyền sở hữu, phiên bản và lịch xem lại: chống tài liệu chết
+## 17. Ownership, Versioning, and Review Cadence: Fighting Dead Docs
 
-Nhiều nhóm có kho kiến thức rất lớn nhưng gần như không ai tin vì nội dung đã lỗi thời. Để người mới có thể dùng, tài liệu cần **cơ chế xác nhận độ tin cậy**.
+Huge wikis fail when nobody trusts them because everything is stale. To serve newcomers reliably, docs need **trust-verification mechanics**.
 
-### 17.1. Metadata tối thiểu hữu ích
+### 17.1. Minimal Useful Metadata
 
 ~~~yaml
-title: "Hướng dẫn kiểm tra lỗi timeout đăng ký"
-owner: "Nhóm vận hành dịch vụ đăng ký"
+title: "Guide to investigating registration timeout errors"
+owner: "Registration service operations group"
 status: "active"
-applies_to: "Dịch vụ đăng ký, phiên bản đang được hỗ trợ"
+applies_to: "Registration service, currently supported versions"
 last_reviewed: "YYYY-MM-DD"
 review_trigger:
-  - "Thay đổi luồng đăng ký hoặc dependency"
-  - "Sau incident liên quan timeout"
-  - "Thay đổi quy trình trực và escalation"
-source_of_truth: "Liên kết tới runbook chính thức"
+  - "Registration flow or dependency changes"
+  - "After timeout-related incidents"
+  - "On-call or escalation workflow changes"
+source_of_truth: "Link to official runbook"
 ~~~
 
-Đây là **mẫu minh họa metadata** cho tài liệu giả định, không phải YAML của bài học và không yêu cầu bổ sung trường vào file metadata của module.
+This is an **illustrative metadata sample** for a fictional doc—not lesson YAML and not a request to add fields to module metadata files.
 
-### 17.2. Owner là trách nhiệm, không nhất thiết một người duy nhất
+### 17.2. Ownership Is Stewardship, Not One Person Alone
 
-Một nhóm hoặc vai trò được phân công có thể chịu trách nhiệm:
+An assigned group or role takes responsibility for:
 
-- Kiểm tra tài liệu còn đúng khi hệ thống thay đổi.
-- Tiếp nhận phản hồi từ người đọc.
-- Đảm bảo quyền truy cập phù hợp.
-- Điều phối review khi có quyết định mới.
-- Giữ liên kết tới nguồn sự thật.
+- Verifying accuracy as the system evolves.
+- Handling reader feedback.
+- Ensuring appropriate permissions.
+- Coordinating reviews upon new decisions.
+- Maintaining links to sources of truth.
 
-Tài liệu quan trọng nên có **kênh dự phòng** khi owner đang vắng mặt. Nếu chỉ một cá nhân có quyền sửa runbook, nhóm vẫn có điểm lỗi đơn.
+Critical docs need **backup maintainers** when the primary steward is away. If only one person has edit rights to a runbook, a single point of failure remains.
 
-### 17.3. Hai loại kích hoạt xem lại
+### 17.3. Two Types of Review Triggers
 
-**Theo sự kiện:**
+**Event-driven:**
 
-- Có thay đổi API, dependency, kiến trúc hoặc luồng vận hành.
-- Có sự cố cho thấy hướng dẫn không đủ hoặc sai.
-- Người mới báo không thể làm theo quickstart.
-- Quy trình cấp quyền hoặc công cụ thay đổi.
+- API, dependency, architecture, or operational flow changes.
+- Incident revealing missing or wrong steps.
+- Newcomer reporting quickstart failures.
+- Permission processes or tools changing.
 
-**Theo nhịp định kỳ:**
+**Periodic cadence:**
 
-- Xem lại những runbook rủi ro cao theo tần suất hợp lý.
-- Kiểm tra trang onboarding trước đợt có người mới.
-- Rà soát liên kết và các trang có nhiều lượt truy cập hoặc nhiều vấn đề.
+- Rehearse high-risk runbooks at a sensible frequency.
+- Check onboarding pages ahead of new joiner cohorts.
+- Audit broken links and high-traffic or high-complaint pages.
 
-Không có một tần suất xem lại chung cho mọi tài liệu. Hướng dẫn khôi phục production có thể cần kiểm tra thường xuyên hơn một trang giải thích khái niệm ít biến động.
+No single review interval fits all docs. Production recovery guides need tighter checks than stable conceptual overviews.
 
-### 17.4. Trạng thái tài liệu phải rõ
+### 17.4. Keep Document Status Explicit
 
-Có thể sử dụng các nhãn tùy hệ thống như **draft, active, deprecated, superseded, archived** để người đọc biết độ hiệu lực. Khi thay ADR, giữ đường dẫn tới quyết định mới; khi thay runbook, thông báo cho người trực liên quan.
+Use system labels like **draft, active, deprecated, superseded, archived** so readers know validity. When replacing an ADR, link forward to the new decision; when changing a runbook, notify relevant on-call teams.
 
-**Không xóa sạch lịch sử khi điều kiện đã đổi.** Lịch sử có thể cần để giải thích một incident cũ hoặc vì sao một bản release trước hành xử khác.
+**Do not wipe history when conditions change.** Past records explain old incidents or why earlier releases behaved differently.
 
-## 18. Giao tiếp bất đồng bộ: tài liệu là cầu nối, không phải hàng rào
+## 18. Asynchronous Communication: Docs Are Bridges, Not Walls
 
-**Asynchronous communication** cho phép thành viên trao đổi mà không nhất thiết có mặt cùng lúc. Nó đặc biệt có giá trị khi nhóm ở nhiều múi giờ hoặc có lịch tập trung khác nhau.
+**Asynchronous communication** lets members collaborate without simultaneous presence—especially vital across time zones or differing focus schedules.
 
-### 18.1. Một yêu cầu bất đồng bộ đủ ngữ cảnh
+### 18.1. Context-Complete Async Request
 
-Thay vì:
+Instead of:
 
-> “Có ai xem giúp bug này không? Gấp.”
+> "Can someone look at this bug? Urgent."
 
-Một yêu cầu có ích:
+A helpful request:
 
-> “Luồng đăng ký workshop trên môi trường thử phát sinh timeout khi hai yêu cầu đồng thời. Mục tiêu của tôi là xác minh một người chỉ được giữ chỗ cuối. Có log đã làm mờ dữ liệu ở liên kết X, PR Y và integration test Z. Tôi đã thử A/B, chưa xác định dependency nào gây chậm. Cần một người có kinh nghiệm transaction review trước buổi phối hợp ngày mai; nếu thấy rủi ro dữ liệu production, hãy dùng kênh incident thay vì chờ thread này.”
+> "Workshop registration on staging times out when two concurrent requests arrive. My goal is ensuring only one user claims the last seat. Redacted logs are at link X, PR Y, and integration test Z. I already tried A/B and haven't isolated which dependency slows down. Need a transaction-experienced reviewer before tomorrow's sync; if production data risk is spotted, trigger the incident channel instead of waiting on this thread."
 
-Thông điệp tốt có:
+Strong messages carry:
 
-- **Bối cảnh:** Sản phẩm, môi trường, phiên bản và mục tiêu.
-- **Hiện trạng:** Điều đã thử và kết quả.
-- **Câu hỏi cụ thể:** Cần review, quyết định hay dữ liệu nào?
-- **Đường dẫn chính:** PR, test, ADR, issue hoặc runbook.
-- **Mức khẩn hợp lý:** Thời điểm và hậu quả nếu không được phản hồi.
-- **Kênh escalation:** Khi nào chuyển sang xử lý đồng bộ/incident.
+- **Context:** product, env, version, goal.
+- **Current state:** what was tried and observed.
+- **Specific ask:** review, decision, or data needed?
+- **Primary links:** PR, test, ADR, issue, or runbook.
+- **Reasonable urgency:** deadline and consequence if delayed.
+- **Escalation path:** when to move to live sync or incident process.
 
-### 18.2. Cân bằng async và sync
+### 18.2. Balancing Async and Sync
 
-| Tình huống | Async thường phù hợp | Nên cân nhắc trao đổi đồng bộ |
-| --- | --- | --- |
-| Đọc cập nhật tiến độ thường ngày | Bản ghi ngắn liên kết board | Khi có xung đột cần gỡ ngay |
-| Review PR bình thường | Nhận xét có ngữ cảnh, thời hạn phù hợp | Khi tranh luận nhiều vòng mà vẫn không hiểu nhau |
-| Làm rõ ví dụ chấp nhận | Tài liệu có phản hồi và câu hỏi mở | Khi nghiệp vụ mơ hồ và quyết định ảnh hưởng lớn |
-| Báo kết quả thử nghiệm | Kết luận, bằng chứng, giới hạn | Khi cần chọn chiến lược mới giữa nhiều trade-off |
-| Sự cố bảo mật hoặc dữ liệu nghiêm trọng | Ghi timeline và bằng chứng sau/đồng thời | Kích hoạt kênh ứng phó tức thời đúng thẩm quyền |
-| Hỗ trợ người mới bị kẹt | Quickstart, issue, FAQ | Pairing hoặc walkthrough ngắn khi tài liệu chưa đủ |
+| Situation | Async Usually Fits | Consider Live Sync |
+|---|---|---|
+| Daily progress check-ins | Short board-linked notes | When conflicts need immediate unblocking |
+| Routine PR reviews | Contextual comments with fair deadline | After multiple confused comment rounds |
+| Clarifying acceptance examples | Annotated docs and open questions | When business ambiguity carries high impact |
+| Sharing experiment results | Conclusions, evidence, limits | When picking new strategy among big trade-offs |
+| Security or major data incidents | Parallel/post timeline and evidence | Immediate authorized emergency bridge |
+| Helping stuck newcomers | Quickstart, issues, FAQ | Short pairing or walkthrough when docs fall short |
 
-**Không phải mọi vấn đề đều cần họp**, nhưng không nên dùng “async-first” như lý do tránh một cuộc đối thoại trực tiếp có thể tháo bế tắc nhanh.
+**Not everything needs a meeting**, yet never use "async-first" to dodge a quick live talk that breaks an impasse fast.
 
-### 18.3. Đừng biến phản hồi ngoài giờ thành nghĩa vụ
+### 18.3. Never Turn After-Hours Replies into an Obligation
 
-Nhóm nên thỏa thuận **giờ giao nhau có thể thực hiện, kỳ vọng phản hồi theo loại việc, quyền ngắt kết nối và đường liên hệ khẩn cấp**. Người không trực on-call không mặc nhiên phải trả lời tin nhắn công việc lúc đang ngủ hoặc nghỉ phép.
+Align on **feasible overlap hours, work-tiered response expectations, right to disconnect, and emergency paths**. People not on call never default to answering routine work pings while asleep or on leave.
 
-## 19. Working agreement giúp kiến thức không kẹt ở múi giờ
+## 19. Working Agreements Prevent Knowledge Getting Stuck in One Time Zone
 
-Một **working agreement** là thỏa thuận cách hợp tác thực dụng, không phải bộ luật cố định mọi nhóm Agile đều phải giống nhau.
+A **working agreement** is a pragmatic collaboration pact, not a rigid code identical across every Agile team.
 
-### 19.1. Nội dung cần xác định
+### 19.1. Topics to Define
 
-| Chủ đề | Câu hỏi | Ví dụ chính sách có thể thảo luận |
-| --- | --- | --- |
-| **Giờ giao nhau** | Khoảng thời gian nào thực sự cùng trực tuyến? | Dành giờ chung cho việc cần đối thoại, hạn chế họp ngoài giờ |
-| **Kênh trao đổi** | Chat, issue, PR hay tài liệu dùng cho việc nào? | Quyết định bền vững ghi lại sau trao đổi |
-| **Kỳ vọng phản hồi** | Việc thường và việc khẩn khác nhau thế nào? | Không suy im lặng là chấp thuận cho quyết định quan trọng |
-| **Người dự phòng** | Khi owner vắng ai hỗ trợ? | Nhóm/kênh thay thế với quyền hạn rõ |
-| **Bàn giao cuối ngày** | Những thông tin tối thiểu nào cần ghi? | Trạng thái, blocker, việc tiếp, liên kết |
-| **Review** | Ai review loại thay đổi nào và theo chính sách? | Review thay đổi dữ liệu cần người đủ chuyên môn |
-| **Sự cố** | Phản ứng khi service ảnh hưởng người dùng? | Incident channel, escalation, runbook |
-| **Tài liệu** | Ai cập nhật nội dung, làm sao báo lỗi? | Sửa gần nguồn và review theo rủi ro |
+| Topic | Question | Policy Example to Discuss |
+|---|---|---|
+| **Overlap hours** | When are we genuinely online together? | Save shared hours for dialogue; limit off-hours calls |
+| **Channels** | What goes to chat, issues, PRs, or docs? | Durable choices recorded after discussions |
+| **Response expectations** | How do normal vs. urgent asks differ? | Never treat silence as consent on big decisions |
+| **Backups** | Who helps when an owner is out? | Clear backup group/channel and authority |
+| **End-of-day handoffs** | What minimum info gets logged? | Status, blockers, next step, links |
+| **Reviews** | Who reviews what per policy? | Data-altering changes require qualified review |
+| **Incidents** | How do we respond to user-impacting faults? | Incident channel, escalation, runbook |
+| **Documentation** | Who updates content and handles errors? | Fix near source and review by risk |
 
-### 19.2. Mẫu một cập nhật cuối ca
+### 19.2. Sample End-of-Shift Update
 
 ~~~text
-CAP NHAT LUONG DANG KY — YYYY-MM-DD
-MUC TIEU DANG THEO DOI:
+REGISTRATION FLOW UPDATE — YYYY-MM-DD
+GOAL TRACKED:
 
-DA HOAN TAT:
-- Integration test cho luong dang ky thong thuong: <link>
+COMPLETED:
+- Integration test for standard registration path: <link>
 
-DANG LAM / CHUA DONE:
-- Xu ly concurrent request: PR <link>
-- Test giao dich dang fail o moi truong X, log da an thong tin: <link>
+IN PROGRESS / NOT DONE:
+- Concurrent request handling: PR <link>
+- Transaction test failing on env X, redacted logs: <link>
 
 BLOCKER:
-- Can review cua nguoi co chuyen mon data transaction
-- Quan tam mot giao dich co the xac nhan sai du lieu
+- Need review from data-transaction specialist
+- Concerned one transaction path could over-confirm
 
-VIEC NGUOI TIEP THEO CO THE LAM:
-- Xem test fail va xac dinh buoc khoa/constraint chua dung
-- Neu tim thay van de production, kich hoat incident policy
+WHAT NEXT PERSON CAN DO:
+- Inspect failing test and check missing lock/constraint step
+- If production impact found, trigger incident policy
 
-QUYET DINH MOI:
-- Chua mo tinh nang cho nhom nguoi dung moi
-- Link decision record: <link>
+NEW DECISIONS:
+- Feature stays disabled for new cohorts
+- Decision record link: <link>
 
-THONG TIN KHAC:
-- Nguoi lien quan / kenh team duoc uy quyen
+OTHER INFO:
+- Relevant owners / authorized team channel
 ~~~
 
-Mẫu nên được điền **ngắn gọn, chỉ khi có điều có ích**. Một bản cập nhật không có quyết định và không có gì thay đổi có thể chỉ cần trỏ tới board, tránh tạo tiếng ồn.
+Keep updates **brief and only when meaningful**. If nothing changed and no decision occurred, simply point to the board to cut noise.
 
-## 20. Truyền đạt quyết định giữa các nhóm có phụ thuộc
+## 20. Sharing Decisions Across Dependent Teams
 
-Nhóm phân tán thường không chỉ phụ thuộc người trong cùng Scrum Team: có nhóm nền tảng, bảo mật, sản phẩm, vận hành, nhà cung cấp hoặc đội cùng tiêu thụ API.
+Distributed teams rarely depend only on one Scrum Team—platform, security, product, operations, vendors, or consumer teams are often involved.
 
-### 20.1. Những sự kiện cần thông báo có mục tiêu
+### 20.1. Changes Warranting Targeted Notices
 
-- Thay đổi API contract hoặc schema dữ liệu.
-- Thay chính sách xác thực/phân quyền.
-- Thay đổi tiêu chuẩn tương thích hoặc thời điểm ngừng API.
-- Đổi quy trình release, alert hoặc rollback.
-- Phát hiện lỗ hổng ảnh hưởng nhiều dịch vụ.
-- Thay ưu tiên Product Backlog có tác động tới phụ thuộc đã thỏa thuận.
-- Chuyển trách nhiệm vận hành hoặc người trực hỗ trợ.
+- API contract or data schema changes.
+- Authentication/authorization policy shifts.
+- Compatibility standards or API deprecation dates.
+- Release, alerting, or rollback process updates.
+- Vulnerabilities impacting multiple services.
+- Product Backlog priority shifts impacting agreed dependencies.
+- Operational ownership or on-call rotation transfers.
 
-### 20.2. Ví dụ thông báo thay đổi tích hợp
+### 20.2. Example Integration Change Notice
 
 ~~~text
-CHU DE: Thay doi trang thai dang ky workshop API
-PHAM VI ANH HUONG: API /registrations va service gui thong bao
-LY DO: Can phan biet "da nhan yeu cau" voi "da xac nhan cho"
-THAY DOI DU KIEN: Truong status va dieu kien chuyen trang thai
-TUONG THICH: Neu khong tuong thich, neu ro phien ban/ke hoach chuyen doi
-CAN NGUOI NHAN LAM GI: Review contract, kiem chung consumer tests
-MOC CAN PHAN HOI: Theo thoa thuan va muc do rui ro
-LINK: ADR <link>, contract <link>, PR <link>
-NGUOI PHOI HOP: Nhom quan ly API va cac consumer lien quan
-RUI RO / PHUONG AN NEU CHUA SAN SANG:
+SUBJECT: Workshop registration API status change
+IMPACT SCOPE: /registrations API and notification service
+REASON: Must distinguish "request received" from "seat confirmed"
+PLANNED CHANGE: status field and transition conditions
+COMPATIBILITY: If breaking, state version/migration plan
+ACTION NEEDED FROM RECIPIENTS: Review contract, verify consumer tests
+RESPONSE DEADLINE: Per agreement and risk level
+LINKS: ADR <link>, contract <link>, PR <link>
+COORDINATORS: API-owning team and affected consumers
+RISKS / FALLBACK IF UNREADY:
 ~~~
 
-Thông báo phải **nói rõ việc cần người nhận thực hiện**, không chỉ gửi một liên kết trống rồi xem như đã hoàn thành trách nhiệm tích hợp.
+Notices must **state clearly what recipients must do**, rather than dropping a bare link and assuming integration duty is done.
 
-### 20.3. Không thay thế giao tiếp bằng danh sách người được gắn thẻ
+### 20.3. Do Not Replace Ownership with Mention Lists
 
-Gắn thẻ 20 người trong chat có thể khiến ai cũng nghĩ người khác sẽ xử lý. Cần xác định **người/nhóm chịu trách nhiệm phản hồi và dấu hiệu đã hiểu yêu cầu**, trong khi vẫn tránh tạo quy trình phê duyệt không cần thiết.
+Tagging 20 people in chat encourages everyone to assume someone else will handle it. Identify **the accountable responder group and confirmation signal** while avoiding needless approval hoops.
 
-## 21. Kiểm chứng kho kiến thức bằng “bài thử của người đọc”
+## 21. Verifying the Knowledge Base Through "Reader Tests"
 
-Nếu một người mới không thể làm theo trang hướng dẫn, tài liệu có thể thiếu bước, sai phiên bản hoặc dùng thuật ngữ nội bộ mà chưa giải thích. Để biết **đủ dùng hay không**, hãy kiểm chứng bằng người chưa có toàn bộ ngữ cảnh.
+If a newcomer cannot follow a guide, the doc may be missing steps, referencing an old version, or hiding unexplained jargon. Test **usability** with someone lacking full insider context.
 
-### 21.1. Thử nghiệm onboarding nhỏ
+### 21.1. Small Onboarding Trial
 
-Đề xuất:
+Suggested steps:
 
-1. Chọn một tác vụ **không gây rủi ro**, ví dụ build repo trong môi trường thử và chạy một unit test.
-2. Cho người mới bắt đầu từ **điểm vào tài liệu** như một người dùng thực.
-3. Ghi các câu hỏi bị chặn, thời gian tìm đường dẫn, bước sai và tài liệu xung đột.
-4. Cung cấp hỗ trợ khi cần, không biến thử nghiệm thành bài thi khiến người mới sợ hỏi.
-5. Cùng sửa hướng dẫn và chạy lại trên môi trường thích hợp.
+1. Pick a **zero-risk task**, such as building the repo in a test env and running one unit test.
+2. Have a newcomer start strictly from the **doc entry point** like a real user.
+3. Log where they got stuck, time hunting links, wrong steps, and conflicting pages.
+4. Support them when needed—never turn it into a test making newcomers fear asking.
+5. Fix the guide together and re-verify in the proper environment.
 
-### 21.2. Thử nghiệm người trực dự phòng
+### 21.2. Backup On-Call Dry Run
 
-Trong môi trường an toàn:
+In a safe environment:
 
-- Người không viết runbook mô tả được tín hiệu alert.
-- Họ biết nơi xem metric/log đã cấp quyền.
-- Họ xác định được thao tác nào chỉ đọc, thao tác nào có tác động.
-- Họ chỉ ra điều kiện **không tự xử lý mà phải escalation**.
-- Họ trình bày được bước xác nhận an toàn sau hành động.
+- Someone who did not write the runbook identifies the trigger alert.
+- They locate permitted metrics/logs.
+- They separate read-only checks from state-changing actions.
+- They state conditions requiring **immediate escalation rather than solo action**.
+- They explain safe post-action verification steps.
 
-**Không tổ chức “diễn tập” bằng cách chủ động gây sự cố production hoặc thao tác dữ liệu thật khi chưa có kế hoạch và thẩm quyền an toàn phù hợp.**
+**Never run "drills" by intentionally breaking production or editing live data without an approved, safe safety plan.**
 
-### 21.3. Bài thử phát hiện vấn đề của thông tin, không chấm người đọc
+### 21.3. Tests Diagnose Info Gaps, Not Reader Competence
 
-Nếu người mới không hiểu một đoạn, hãy tìm cách **làm rõ nội dung hoặc cải thiện lộ trình**, thay vì kết luận người đó thiếu năng lực. Đồng thời, một số kỹ năng cần đào tạo trực tiếp; không nên kỳ vọng tài liệu thay hoàn toàn mentoring.
+When newcomers misunderstand a paragraph, **clarify the text or learning path** rather than blaming their skill. Also remember some skills require live coaching; never expect docs to replace mentoring completely.
 
-## 22. Đo khả năng chuyển giao kiến thức mà không xếp hạng người
+## 22. Measuring Knowledge Transfer Without Ranking People
 
-Đếm số trang wiki, số lần sửa tài liệu hoặc số từ mỗi người viết là các **proxy dễ bị tối ưu sai**. Một kho có 300 trang có thể kém hữu ích hơn 15 trang đúng và dễ tìm.
+Wiki page counts, edit counts, or word counts are **easily gamed proxies**. A 300-page dump often helps less than 15 accurate, findable pages.
 
-### 22.1. Những tín hiệu có ích
+### 22.1. Useful Signals
 
-| Câu hỏi | Bằng chứng có thể dùng | Lưu ý khi diễn giải |
-| --- | --- | --- |
-| Người mới tìm được thông tin không? | Thời gian tới câu trả lời đúng trong bài thử, số lần phải hỏi lại | Phụ thuộc tác vụ và kinh nghiệm |
-| Người mới làm được tác vụ đầu an toàn không? | Build/test, PR nhỏ đạt chính sách Done với hỗ trợ thích hợp | Không dùng làm KPI tốc độ người mới |
-| Nhóm phụ thuộc một người không? | Có người dự phòng, review chéo, khả năng thực hành runbook | Không chỉ đếm “hai tên trong bảng” |
-| Runbook còn đúng không? | Lần thực hành/kiểm tra, phát hiện sai bước hoặc quyền | Một lần chạy thành công chưa bảo đảm mọi sự cố |
-| Quyết định có tìm lại được không? | Bài thử tìm ADR/decision log từ PBI hoặc repo | Cần xem độ đúng và độ mới |
-| Thông tin có trở nên lỗi thời không? | Link hỏng, tài liệu bị báo sai, thiếu owner, độ trễ cập nhật | Nhiều báo lỗi tài liệu có thể là phản hồi tích cực |
-| Handoff có giúp giảm chờ không? | Work item age/blocked time khi owner vắng, phản hồi người dự phòng | Không gán mọi thay đổi cho tài liệu |
-| Chất lượng có được giữ không? | Lỗi sau release, rủi ro vận hành, DoD, incident | Tốc độ tăng nhưng lỗi tăng chưa phải thành công |
+| Question | Possible Evidence | Interpretation Caveat |
+|---|---|---|
+| Can newcomers find info? | Time to right answer in trials; repeat questions | Varies with task and background |
+| Can newcomers land a safe first task? | Build/test, small PR meeting Done with right support | Never use as a newcomer speed KPI |
+| Is the team overly reliant on one person? | Active backups, cross-reviews, rehearsed runbooks | Do not merely count "two names in a table" |
+| Are runbooks still accurate? | Drill runs catching wrong steps or permissions | One successful drill does not cover every failure |
+| Are decisions retrievable? | Trials tracing ADRs/decision logs from PBIs or repos | Check accuracy and freshness |
+| Is info going stale? | Broken links, flagged doc bugs, missing owners, update lag | High doc-bug reports can mean healthy engagement |
+| Do handoffs cut waiting? | Work item age/blocked time during absences; backup feedback | Do not credit docs alone for every change |
+| Does quality hold? | Post-release defects, ops incidents, DoD compliance | Faster shipping with more bugs is not success |
 
-### 22.2. Không dùng “bus factor” như nhãn cá nhân
+### 22.2. Never Weaponize "Bus Factor" Against Individuals
 
-**Bus factor** thường được dùng để nói tới số người quan trọng mà nếu không còn tham gia có thể khiến công việc bị ảnh hưởng nghiêm trọng. Đây chỉ là **cách diễn đạt rủi ro tập trung tri thức**, không phải chỉ số chuẩn đo cá nhân hay lý do gây áp lực một người phải luôn sẵn sàng.
+**Bus factor** describes knowledge concentration risk—how few people disappearing would stall work. It is a **risk indicator**, never a personal score or excuse to pressure one specialist into perpetual availability.
 
-Thay vì “Duy là người duy nhất biết phần giữ chỗ, phải hỗ trợ cả kỳ nghỉ”, hãy hỏi:
+Instead of "Duy is the only one who knows reservations so he must answer on vacation," ask:
 
-> “Rủi ro tập trung tri thức ở cơ chế giữ chỗ là gì? Chúng ta có thể cùng review, ghi ADR, kiểm thử và thực hành bàn giao thế nào để người khác tự xử lý an toàn?”
+> "What knowledge concentration risk sits in reservation logic? How can we co-review, write an ADR, add tests, and rehearse handoffs so others operate it safely?"
 
-### 22.3. Chọn chỉ số để thay đổi hệ thống
+### 22.3. Pick Metrics That Drive System Fixes
 
-Nếu người mới mất hai ngày vì thiếu quyền xem test logs, giải pháp có thể là **cải thiện quy trình cấp quyền và hướng dẫn**, không phải yêu cầu người mới “phải onboard trong một ngày”.
+If newcomers lose two days waiting on test-log permissions, fix **provisioning workflows and access guides**, rather than telling newcomers to "onboard in one day."
 
-Nếu một runbook bị lỗi thời, cần xem **điểm cập nhật tài liệu bị bỏ qua trong luồng thay đổi** và trách nhiệm review, không tìm người để phạt vì số trang ít.
+If a runbook goes stale, inspect **where doc updates were skipped in change workflows** and review habits—do not punish individuals for low page counts.
 
-## 23. Tình huống xuyên suốt: người phụ trách cơ chế giữ chỗ nghỉ phép
+## 23. End-to-End Scenario: Reservation Specialist Goes on Leave
 
-**Bối cảnh:** Một nhóm phát triển nền tảng workshop có Product Owner, các Developers, người có chuyên môn QA và vận hành làm việc ở nhiều địa điểm. Sprint Goal hướng tới luồng đăng ký đúng chỗ và có trạng thái đáng tin. Người hiểu nhất về transaction, tạm gọi là thành viên **A**, sẽ nghỉ hai tuần.
+**Context:** A workshop platform team has a Product Owner, Developers, QA, and operations across sites. The Sprint Goal targets accurate seat booking and trustworthy status. Specialist **A**, deepest on transactions, will take two weeks of leave.
 
-### 23.1. Trước khi cải tiến
+### 23.1. Before Improvement
 
-- Quy tắc “một chỗ cuối, hai yêu cầu gần đồng thời” được bàn trong cuộc họp, nhưng không có ADR.
-- Test concurrency có trên nhánh cá nhân, chưa được đưa vào kiểm chứng CI.
-- Một lệnh sửa dữ liệu cũ chỉ có trong lịch sử chat.
-- Người mới **B** biết tên service nhưng không biết chạy integration tests thế nào.
-- Runbook báo timeout dẫn tới dashboard đã đổi tên.
-- Product Owner định đưa tính năng email vào Sprint dù luồng đăng ký vẫn còn rủi ro.
+- The "last seat, two concurrent requests" rule was discussed in a call with no ADR.
+- Concurrency tests live on a personal branch, not yet in CI.
+- An old data-repair command sits buried in chat history.
+- Newcomer **B** knows the service name yet not how to run integration tests.
+- Timeout runbook links to a renamed dashboard.
+- Product Owner plans pulling an email feature while core booking risks remain open.
 
-Nếu A nghỉ ngay, nhóm có thể bị chặn **hoặc** vội làm theo ghi chú cũ không an toàn.
+If A leaves today, the team risks stalling **or** rushing unsafe stale commands.
 
-### 23.2. Phần cần chuẩn bị trước kỳ nghỉ
+### 23.2. Pre-Leave Preparation
 
-| Vấn đề | Hành động có thể làm | Bằng chứng sẵn sàng |
-| --- | --- | --- |
-| Quy tắc transaction khó hiểu | Cùng viết ADR với phương án và rủi ro | Người khác giải thích đúng quyết định |
-| Thiếu test concurrency trong luồng chung | Review và tích hợp test phù hợp | Pipeline chạy và kết quả có thể tái hiện |
-| Không biết đường khôi phục | Cập nhật runbook theo nguyên tắc an toàn | Người dự phòng thử chẩn đoán ở môi trường phù hợp |
-| Người mới không chạy test được | Sửa README/testing guide, pairing ngắn | B chạy test và hiểu kết quả |
-| Lệnh sửa dữ liệu không rõ | Không copy chạy bừa; xử lý quy trình được phê duyệt | Có đường escalation hoặc thao tác an toàn đã thẩm định |
-| Mục tiêu và ưu tiên không rõ | Làm rõ Sprint Goal, PBI và rủi ro với PO | Quyết định về email so với luồng cốt lõi được ghi |
-| Người dự phòng thiếu quyền | Xin quyền theo quy trình và kiểm tra trước | Có quyền đúng phạm vi, không dùng tài khoản của A |
+| Issue | Action to Take | Readiness Evidence |
+|---|---|---|
+| Tricky transaction rules | Co-author ADR with options and risks | Others accurately explain the decision |
+| Missing concurrency test in main flow | Review and integrate fitting tests | Pipeline runs reproducibly |
+| Unclear recovery steps | Update runbook safely | Backup rehearses diagnosis in safe env |
+| Newcomer cannot run tests | Fix README/testing guide, brief pairing | B runs tests and interprets results |
+| Unverified data-fix command | Never copy blindly; align on approved process | Clear escalation or vetted safe action |
+| Unclear goals/priorities | Align Sprint Goal, PBIs, and risks with PO | Decision on email vs. core flow logged |
+| Backup lacks permissions | Request access per policy and test beforehand | Scoped individual access verified—never share A's login |
 
-### 23.3. Kế hoạch thực hiện trong một tuần minh họa
+### 23.3. Illustrative One-Week Prep Plan
 
-| Ngày | Hoạt động | Giá trị kỳ vọng |
-| --- | --- | --- |
-| 1 | Kiểm kê chỗ nào chỉ A biết, chọn rủi ro lớn | Không mất thời gian ghi mọi chi tiết phụ |
-| 2 | A và B cùng review ADR, test và ranh giới dữ liệu | Chuyển được lý do kỹ thuật quan trọng |
-| 3 | B chạy test và thử chẩn đoán từ runbook | Phát hiện thiếu quyền hoặc bước sai |
-| 4 | Cập nhật tài liệu theo phản hồi, liên kết PR/backlog | Kiến thức đến đúng nơi người sau tìm |
-| 5 | Chốt handoff trạng thái, người dự phòng và escalation | Hỗ trợ kỳ nghỉ không cần A online |
+| Day | Activity | Expected Value |
+|---|---|---|
+| 1 | Audit what only A knows; pick top risks | Avoid wasting time on trivial details |
+| 2 | A and B co-review ADR, tests, data boundaries | Transfers key engineering rationale |
+| 3 | B runs tests and rehearses runbook diagnosis | Exposes missing permissions or broken steps |
+| 4 | Update docs from feedback; link PRs/backlog | Knowledge lands where future readers look |
+| 5 | Finalize status handoff, backups, escalation | Supports leave without A online |
 
-**Lịch này chỉ minh họa**, không phải cam kết mọi sự phụ thuộc sẽ được loại bỏ trong năm ngày. Với rủi ro lớn hoặc việc cần đào tạo lâu, nhóm phải chủ động ưu tiên và điều chỉnh phạm vi.
+**This schedule is illustrative**, not a promise every dependency clears in five days. Major risks or steep learning curves require adjusting priorities and scope early.
 
-### 23.4. Khi A đang vắng mặt
+### 23.4. While A Is Away
 
-Giả sử API đăng ký bắt đầu timeout. B:
+Suppose the registration API starts timing out. B:
 
-1. Tìm runbook qua điểm vào.
-2. Xác định alert, phiên bản và điều kiện áp dụng.
-3. Kiểm tra dashboard/log theo đúng quyền đã cấp.
-4. So với ADR và test về tính nhất quán dữ liệu.
-5. Nếu có dấu hiệu mất dữ liệu hoặc xác nhận vượt sức chứa, **kích hoạt quy trình incident**, không tự chạy script sửa dữ liệu.
-6. Ghi phát hiện, quyết định và thay đổi liên quan cho nhóm, để A khi trở lại nắm được.
+1. Opens the runbook from the entry page.
+2. Checks trigger alert, version, and applicability.
+3. Inspects dashboards/logs under authorized permissions.
+4. Cross-checks data-consistency ADR and tests.
+5. Upon seeing data-loss or over-capacity signs, **triggers the incident workflow** rather than running ad-hoc data scripts.
+6. Logs findings, decisions, and related updates so A catches up cleanly upon return.
 
-**Không gọi A khi đang nghỉ chỉ vì người khác không đọc tài liệu**, trừ khi có cơ chế ứng phó khẩn được thỏa thuận và hợp pháp, phù hợp trách nhiệm trực thực tế. Nhóm cần thiết kế để người nghỉ có thể thực sự nghỉ.
+**Never call A on vacation simply because others skipped reading docs**, unless covered by formal, legal on-call agreements. Design the team so people on leave truly rest.
 
-### 23.5. Sau khi A trở lại
+### 23.5. Upon A's Return
 
-A nên có một đường đọc ngắn:
+Give A a short catch-up path:
 
-- Decision log: những quyết định nào đã thay đổi?
-- Product Backlog: điều gì được ưu tiên lại và vì sao?
-- ADR/runbook: phần nào đã cập nhật?
-- Incident record: có sự cố, tác động và hành động phòng ngừa nào?
-- Các PR và test quan trọng: kiến thức kỹ thuật cần xem tiếp.
+- Decision log: which choices changed?
+- Product Backlog: what reordered and why?
+- ADRs/runbooks: what updated?
+- Incident records: any incidents, impacts, and preventive actions?
+- Key PRs and tests: technical changes to review next.
 
-Một cuộc sync ngắn có thể dành cho **vấn đề còn mơ hồ**, thay vì kể lại toàn bộ hai tuần bằng trí nhớ từng người.
+A brief sync handles **remaining ambiguities**, rather than reconstructing two weeks from memory.
 
-## 24. Tình huống thứ hai: thành viên mới ở múi giờ khác
+## 24. Second Scenario: New Member in Another Time Zone
 
-**Bối cảnh:** Thành viên B làm ở múi giờ khác và chỉ có hai giờ giao nhau với phần lớn đồng đội. Người hỗ trợ onboarding có nhiều cuộc họp. B cần hiểu luồng API đăng ký và thực hiện một sửa lỗi nhỏ.
+**Context:** New member B works in a different time zone with only two overlap hours with most peers. The onboarding buddy has heavy meetings. B must understand the registration API and land a small bug fix.
 
-### 24.1. Cách tiếp cận gây chậm
+### 24.1. Approach That Causes Delays
 
-1. B đọc một tài liệu onboarding không có điểm bắt đầu.
-2. Tài liệu ghi JDK khác với pipeline.
-3. B gửi câu hỏi trong chat, phải đợi qua đêm.
-4. Khi nhận câu trả lời, người hỗ trợ chỉ gửi một lệnh không giải thích.
-5. B lặp lại câu hỏi ở hạng mục tiếp theo vì chưa hiểu bối cảnh.
+1. B gets an onboarding doc with no clear start page.
+2. Doc lists a different JDK than the pipeline.
+3. B asks in chat and waits overnight.
+4. Buddy replies with one unexplained command.
+5. B repeats questions on the next item for lack of context.
 
-### 24.2. Cách tiếp cận cải tiến
+### 24.2. Improved Approach
 
-1. **Start here:** B tìm được repo, Product Goal và đường xin quyền.
-2. **Quickstart được thử:** B build/test trong môi trường được hỗ trợ.
-3. **Domain guide:** B hiểu ý nghĩa trạng thái “yêu cầu đã nhận” và “đã xác nhận”.
-4. **ADR/test:** B thấy vì sao phải bảo vệ transaction và cách kiểm chứng.
-5. **Async question tốt:** B ghi rõ lỗi, điều đã thử và link, người ở múi giờ khác có thể trả lời có ngữ cảnh.
-6. **Pairing trong giờ giao nhau:** Hai người xử lý phần còn mơ hồ và tạo một PR nhỏ.
-7. **Đóng vòng:** B cập nhật quickstart ở chỗ bị sai, để người sau không vướng lại.
+1. **Start here:** B finds repo, Product Goal, and access-request steps.
+2. **Verified quickstart:** B builds/tests in supported environment.
+3. **Domain guide:** B learns "request received" vs. "confirmed."
+4. **ADR/tests:** B sees why transactions are guarded and how to verify.
+5. **Strong async question:** B logs error, trials, and links so another time zone replies with context.
+6. **Overlap pairing:** Two members resolve remaining ambiguity and land a small PR.
+7. **Close the loop:** B fixes the stale quickstart section so future joiners avoid the snag.
 
-### 24.3. Đánh giá hiệu quả
+### 24.3. Evaluating Effectiveness
 
-Không hỏi “B onboard chậm hơn người khác bao nhiêu phần trăm?” mà hỏi:
+Never ask "how much slower did B onboard?" Ask instead:
 
-- B đã **tự tìm được nguồn đúng** chưa?
-- Câu hỏi nào vẫn phụ thuộc người đang ngủ?
-- Trang nào lỗi thời hoặc thiếu quyền?
-- Người hỗ trợ có thể dành thời gian cho kỹ năng và quyết định khó thay vì câu hỏi lặp?
-- B có thể thực hiện thay đổi nhỏ đạt kiểm chứng cùng đồng đội?
+- Could B **find authoritative sources independently**?
+- Which questions still depended on someone asleep?
+- Which pages were stale or lacked access info?
+- Could buddies focus on deeper skills and decisions instead of repeat questions?
+- Could B ship a small verified change alongside peers?
 
-**Độ độc lập tăng dần** không mâu thuẫn với việc được hỗ trợ; quá ít tương tác cũng có thể khiến hiểu lầm kéo dài.
+**Growing independence** pairs with support; too little interaction leaves misunderstandings festering.
 
-## 25. Tình huống thứ ba: thay đổi gấp khi người quyết định vắng mặt
+## 25. Third Scenario: Urgent Change While Decision Maker Is Away
 
-Một đối tác báo sẽ thay đổi giới hạn gọi API vào cuối tuần. Product Owner đang nghỉ, nhóm phát triển cần bảo đảm đăng ký workshop không bị lỗi hàng loạt.
+A partner announces weekend API rate-limit changes. The Product Owner is on leave; developers must keep workshop registration from failing en masse.
 
-### 25.1. Phân biệt ba loại quyết định
+### 25.1. Separate Three Decision Tiers
 
-| Loại | Ví dụ | Cách xử lý |
-| --- | --- | --- |
-| **Vận hành khẩn trong giới hạn đã ủy quyền** | Bật cơ chế giảm tải an toàn đã được phê duyệt | Thực hiện theo runbook, ghi timeline, thông báo phù hợp |
-| **Thay đổi kỹ thuật trong phạm vi nhóm** | Điều chỉnh timeout/retry theo kiểm chứng và chính sách | Review, test, CI, ghi quyết định có rủi ro |
-| **Thay đổi sản phẩm hoặc cam kết lớn** | Bỏ Must Have hoặc thay ngày giao bắt buộc | Đưa tới người có thẩm quyền hoặc cơ chế ủy quyền thay thế |
+| Tier | Example | Handling |
+|---|---|---|
+| **Urgent ops within delegated bounds** | Enable pre-approved safe load shedding | Execute per runbook, log timeline, notify appropriately |
+| **Technical change within team scope** | Tune timeout/retry with tests and policy | Review, test, CI, log risky choice |
+| **Major product or commitment shift** | Drop a Must Have or move hard launch date | Route to authorized executive or designated delegate |
 
-**Một runbook không tự tạo thêm quyền quyết định**. Nếu người trực thay chưa được ủy quyền sửa dữ liệu hoặc thay chính sách sản phẩm, tài liệu phải dẫn họ tới đúng cấp quyết định, không mô tả một phím tắt vượt quyền.
+**A runbook never grants extra decision authority.** If the backup lacks authorization to alter user data or product policy, the doc must point to the right authority rather than offering a rule-breaking shortcut.
 
-### 25.2. Sau khi quyết định
+### 25.2. After the Decision
 
-Nhóm lưu:
+Record:
 
-1. Bằng chứng đối tác thay đổi.
-2. Rủi ro và phương án đã cân nhắc.
-3. Quyết định với người có thẩm quyền.
-4. Các PR/config, kết quả test và hệ quả vận hành.
-5. Việc cần Product Owner hoặc người khác xem lại khi trở lại.
+1. Evidence of the partner change.
+2. Risks and options weighed.
+3. Decision with named authority.
+4. PRs/configs, test outcomes, and operational effects.
+5. Follow-up items for the Product Owner upon return.
 
-Như vậy **người vắng mặt có thể hiểu chuỗi quyết định**, không cần tin vào lời kể rời rạc.
+That lets **absent members trace the full decision chain** rather than relying on scattered stories.
 
-## 26. “Không có tài liệu” và “tài liệu sai” cần xử lý khác nhau
+## 26. "Missing Docs" vs. "Wrong Docs" Require Different Handling
 
-Một hướng dẫn thiếu thông tin khiến người đọc phải hỏi. Một hướng dẫn **sai nhưng trình bày rất tự tin** có thể nguy hiểm hơn, nhất là khi liên quan tới data migration, quyền hoặc khôi phục.
+Missing details make readers ask. **Wrong details written confidently** are far deadlier—especially around migrations, permissions, or recovery.
 
-### 26.1. Phân loại lỗi tài liệu
+### 26.1. Classifying Doc Bugs
 
-| Phát hiện | Mức quan tâm | Hành động |
-| --- | --- | --- |
-| Thiếu liên kết tới test | Có thể chặn onboarding | Bổ sung tại điểm vào, liên kết nguồn đúng |
-| Thuật ngữ mơ hồ | Có thể tạo hiểu sai nghiệp vụ | Thêm ví dụ và định nghĩa từ người có chuyên môn |
-| Lệnh build lỗi thời | Chặn nhiều người mới | Sửa và chạy thử trong môi trường sạch |
-| Sai đường dẫn dashboard | Chậm chẩn đoán | Cập nhật runbook, thử với người dự phòng |
-| Hướng dẫn thao tác production sai | Có thể gây sự cố, mất dữ liệu | **Ngừng áp dụng, đánh dấu không an toàn, báo đúng thẩm quyền, kiểm chứng lại** |
-| Link ADR cũ không chỉ sang quyết định mới | Có thể khiến áp dụng giải pháp lỗi thời | Ghi superseded, liên kết ADR mới và điều kiện áp dụng |
-| Tài liệu chứa secret | Rủi ro an toàn thông tin | Theo quy trình bảo mật, thu hồi/luân chuyển nếu đã lộ, hạn chế phân phối |
+| Finding | Concern Level | Action |
+|---|---|---|
+| Missing link to tests | Can stall onboarding | Add at entry page linking authoritative source |
+| Ambiguous jargon | Can cause business bugs | Add examples and specialist definitions |
+| Stale build command | Blocks multiple newcomers | Fix and verify in clean environment |
+| Wrong dashboard link | Slows incident triage | Update runbook; verify with backup |
+| Wrong production procedure | Can cause outage or data loss | **Halt use, mark unsafe, alert authority, re-verify** |
+| Old ADR lacking forward link | Risks applying retired design | Mark superseded, link new ADR and scope |
+| Doc containing secrets | Security breach risk | Follow security workflow: revoke/rotate if exposed, restrict distribution |
 
-### 26.2. Đừng giải quyết tài liệu lỗi bằng lời nhắc mơ hồ
+### 26.2. Do Not Fix Stale Docs with Vague Reminders
 
-“Mọi người cần cập nhật wiki thường xuyên hơn” không đủ. Hãy tìm:
+"Everyone needs to update the wiki more often" changes nothing. Ask:
 
-- Thay đổi nào tạo ra thông tin sai?
-- Vì sao cập nhật tài liệu không nằm trong review/DoD phù hợp?
-- Có quá nhiều bản sao không?
-- Owner có rõ và có quyền sửa không?
-- Có bài thử hoặc linter nào có thể phát hiện sớm?
-- Cần thông báo ai về thay đổi rủi ro cao?
+- Which change produced the drift?
+- Why weren't doc updates part of reviews/DoD?
+- Are there too many duplicate copies?
+- Is ownership clear with edit permissions?
+- Can tests or linters catch drift early?
+- Who must be alerted on high-risk changes?
 
-### 26.3. Khi chưa đủ bằng chứng, nêu rõ độ chắc chắn
+### 26.3. State Confidence Explicitly When Unrehearsed
 
-Nếu runbook mới chỉ được xem lại trên giấy, hãy ghi **“chưa diễn tập trên môi trường tương ứng”** thay vì “đã được kiểm chứng đầy đủ”. Khi bối cảnh sản phẩm đổi, cần biết phần nào đã thử, phần nào là giả định.
+If a new runbook was only reviewed on paper, mark **"not yet rehearsed in target environment"** instead of "fully verified." When products shift, readers must separate tested reality from assumptions.
 
-## 27. Tích hợp học hỏi sau sự cố và Retrospective vào kho kiến thức
+## 27. Feeding Incident and Retrospective Learnings into Knowledge
 
-Một sự cố có thể giúp nhóm học ra giới hạn hệ thống. Nhưng vòng học sẽ bị hở nếu kết luận chỉ nằm trong một cuộc họp postmortem rồi không thay đổi tài liệu, test hoặc cách làm.
+Incidents expose system limits, yet the learning loop breaks if conclusions remain in a postmortem meeting without updating docs, tests, or habits.
 
-### 27.1. Từ sự cố tới hành động có thể kiểm chứng
+### 27.1. From Incident to Verifiable Action
 
-Ví dụ sau timeout đăng ký:
+Example after registration timeouts:
 
-1. **Phát hiện:** Alert và Support ghi nhận lỗi.
-2. **Ứng phó:** Giảm tác động, bảo vệ dữ liệu và người dùng.
-3. **Điều tra:** Xác định service phụ thuộc làm tăng độ trễ; một bước retry có nguy cơ gây yêu cầu lặp.
-4. **Quyết định:** Điều chỉnh cách xử lý retry/idempotency theo thiết kế đã được kiểm chứng.
-5. **Cập nhật kiến thức:** ADR/rủi ro, runbook, testing guide, cảnh báo.
-6. **Tạo test:** Bổ sung kiểm chứng trường hợp timeout và retry.
-7. **Thực hành:** Người dự phòng thử chẩn đoán và nêu điều kiện escalation.
-8. **Xem lại:** Tình huống còn tái diễn không, thời gian phát hiện và tác động ra sao?
+1. **Detect:** alerts and Support log errors.
+2. **Respond:** mitigate impact, protect data and users.
+3. **Investigate:** pinpoint slow dependency; note retry step risked duplicates.
+4. **Decide:** adjust retry/idempotency per verified design.
+5. **Update knowledge:** ADR/risks, runbook, testing guide, alerts.
+6. **Add tests:** verify timeout and retry paths.
+7. **Rehearse:** backup practices diagnosis and states escalation rules.
+8. **Review:** did recurrence drop, and how did detection speed and impact shift?
 
-### 27.2. Sprint Retrospective là một điểm điều chỉnh cách làm
+### 27.2. Sprint Retrospective Adapts Knowledge Habits
 
-Scrum Team có thể hỏi:
+The Scrum Team can ask:
 
-- Kiến thức nào thường khiến PBI bị blocked?
-- Có quyết định nào bị lặp lại vì không tìm được bản ghi?
-- Người mới hoặc người nghỉ trở lại có gặp cùng trở ngại?
-- Ta nên **ngừng tạo loại tài liệu nào** vì ít giá trị?
-- Một thay đổi nhỏ nào sẽ giúp việc cập nhật tài liệu diễn ra cùng code/test?
+- Which missing knowledge regularly blocked PBIs?
+- Which decisions repeated because records weren't found?
+- Did newcomers or returning members hit identical snags?
+- Which doc type should we **stop maintaining** due to low value?
+- What small tweak keeps doc updates moving alongside code/tests?
 
-Không phải chờ Retrospective mới sửa runbook sai nguy hiểm. Những vấn đề tác động người dùng hoặc an toàn cần được xử lý **ngay khi phát hiện**.
+Never wait for Retrospective to fix a dangerous runbook. Safety and user-impacting doc errors require **immediate correction**.
 
-## 28. Cân bằng độ đầy đủ với khả năng duy trì
+## 28. Balancing Completeness with Maintainability
 
-Kiến thức có giá trị khi **người đọc hoàn thành tác vụ an toàn**. Một kho quá dài có thể làm người mới ngợp, còn một kho quá ngắn có thể giấu nguy cơ.
+Knowledge has value when **readers finish tasks safely**. Bloated wikis overwhelm newcomers; bare-bones ones hide traps.
 
-### 28.1. Tầng thông tin
+### 28.1. Layered Information
 
-Một cấu trúc hữu ích:
+A helpful structure:
 
-1. **Trang đầu 1–2 phút:** Mục tiêu, người dùng, điểm vào, các đường liên kết quan trọng.
-2. **Quickstart theo tác vụ:** Các bước có thể thực hiện ngay với điều kiện trước.
-3. **Giải thích ngữ cảnh:** ADR, domain guide, sơ đồ kiến trúc.
-4. **Thông tin chuyên sâu:** Test, contract, cảnh báo, cơ chế dữ liệu, postmortem.
-5. **Lịch sử:** Quyết định đã thay, tài liệu cũ có cảnh báo rõ.
+1. **1–2 minute landing page:** goals, users, entry points, key links.
+2. **Task quickstarts:** immediate actionable steps with prerequisites.
+3. **Contextual explanations:** ADRs, domain guides, architecture maps.
+4. **Deep reference:** tests, contracts, alerts, data internals, postmortems.
+5. **History:** superseded choices and retired docs with clear warnings.
 
-Người đọc có thể dừng ở đúng tầng cần thiết mà không phải duyệt toàn bộ kho.
+Readers stop at the depth they need without wading through the whole library.
 
-### 28.2. Không tự động hóa hình thức
+### 28.2. Do Not Automate Pure Formality
 
-Một trang tự sinh từ schema có thể rất chính xác về tên trường nhưng thiếu **ý nghĩa nghiệp vụ**. Một sơ đồ luôn tạo lại từ mã có thể đầy đủ kết nối nhưng không giúp hiểu **vì sao hệ thống được chia như vậy**.
+Schema-generated pages nail field names yet miss **business meaning**. Auto-generated code graphs capture every wire yet never explain **why services split that way**.
 
-Kết hợp:
+Blend:
 
-- **Generated reference** cho phần máy có thể trích xuất đúng.
-- **Human explanation** cho mục đích, trade-off và ngữ cảnh.
-- **Tests/examples** cho hành vi có thể kiểm chứng.
-- **Liên kết tới phiên bản** để tránh lẫn tài liệu của release khác.
+- **Generated reference** for what machines extract reliably.
+- **Human explanation** for intent, trade-offs, and context.
+- **Tests/examples** for verifiable behavior.
+- **Version links** so release docs stay accurate.
 
-### 28.3. “Đúng lúc” tốt hơn “viết cho mọi khả năng”
+### 28.3. "Just in Time" Beats "Document Every Hypothetical"
 
-Đừng yêu cầu mô tả hàng trăm trường hợp giả định chưa có nhu cầu. Nhưng với **những rủi ro đã biết như mất dữ liệu, phân quyền và khôi phục**, cần đủ thông tin trước khi chúng trở thành tình huống thật.
+Do not demand specs for hundreds of imaginary edge cases nobody needs yet. Still, for **known critical risks like data loss, authorization, and recovery**, ensure sufficient detail before real incidents hit.
 
-## 29. Những sai lầm thường gặp
+## 29. Common Mistakes
 
-| Sai lầm | Hậu quả | Cách điều chỉnh |
-| --- | --- | --- |
-| “Agile là không cần tài liệu” | Kiến thức chỉ trong trí nhớ người có kinh nghiệm | Tài liệu vừa đủ để hợp tác và vận hành |
-| “Càng nhiều trang wiki càng tốt” | Kho phình to, khó tìm và lỗi thời | Đo khả năng tự thực hiện tác vụ |
-| “Ghi toàn bộ chat là xong” | Không có kết luận và nguồn sự thật | Tóm tắt quyết định, lý do và liên kết |
-| “Có link nghĩa là người mới hiểu” | Link chết, thiếu quyền hoặc thiếu bối cảnh | Thử đọc và làm theo bằng người mới |
-| “Tài liệu thay thế mọi tương tác” | Người mới bị cô lập, sai lầm kéo dài | Mentoring, review và pairing theo nhu cầu |
-| “Hỏi người nghỉ phép là cách nhanh nhất” | Tăng phụ thuộc, không tôn trọng nghỉ ngơi | Handoff, người dự phòng và runbook |
-| “Nếu tác giả ADR nghỉ thì không ai được sửa” | Trách nhiệm kẹt ở một người | Owner theo nhóm và quy tắc superseding |
-| “Chỉ cần có runbook, không cần diễn tập” | Quyền/lệnh lỗi thời không được phát hiện | Kiểm tra trong môi trường an toàn |
-| “Chạy theo runbook được quyền làm mọi thứ” | Vượt thẩm quyền, nguy cơ dữ liệu | Điều kiện trước, quyền và escalation rõ |
-| “Bí mật để trong wiki nội bộ vẫn ổn” | Secret có thể lộ qua chia sẻ và lịch sử | Secret manager, quyền tối thiểu |
-| “Nguồn sự thật là copy vào mọi công cụ” | Các bản sao mâu thuẫn | Một bản chính, nơi khác liên kết |
-| “Meeting note càng chi tiết càng tốt” | Khó rút quyết định từ transcript dài | Nêu kết luận, owner, việc tiếp, giới hạn |
-| “Không trả lời async là đồng ý” | Người ngủ/vắng bị mất quyền tham gia | Kỳ vọng phản hồi và thẩm quyền rõ |
-| “Docs-as-code nghĩa là mọi tài liệu ở Git public” | Lộ thông tin nhạy cảm | Đặt nội dung theo nhu cầu truy cập |
-| “Link checker xanh chứng minh tài liệu đúng” | Nội dung có thể sai nghiệp vụ hoặc môi trường | Review và thử thực tế |
-| “Mọi PBI phải có ADR mới” | Quan liêu và tài liệu trùng lặp | Chọn theo tầm ảnh hưởng quyết định |
-| “Cập nhật tài liệu để Sprint sau” | Người nghỉ/trực thay dùng hướng dẫn cũ | Gắn cập nhật thiết yếu với thay đổi |
-| “Bus factor thấp nghĩa là người đó phải làm cả kỳ nghỉ” | Càng làm tăng rủi ro tập trung | Chia sẻ kiến thức, người dự phòng |
-| “Hướng dẫn một lần là người mới phải tự xử lý hết” | Che điểm thiếu của hệ thống onboarding | Buddy, thực hành và phản hồi |
-| “Dùng số trang viết để chấm Developer” | Tạo tài liệu dài ít ai dùng | Đo tính hữu ích cấp nhóm |
-| “Runbook copy lệnh sửa production là càng chi tiết càng tốt” | Có thể gây hại nếu thiếu điều kiện trước | Quyền, cảnh báo, kiểm chứng và phê duyệt |
-| “Người mới không hiểu tức người mới kém” | Không cải tiến tài liệu mơ hồ | Test khả năng sử dụng thông tin |
-| “Bỏ tài liệu cũ là mất mọi kiến thức thừa” | Không truy vết được quyết định lịch sử | Ghi deprecated/superseded và liên kết |
-| “Họp nhiều là đã chia sẻ tri thức” | Người vắng không biết kết quả | Bản ghi có quyết định, lý do và việc tiếp |
+| Mistake | Consequence | Adjustment |
+|---|---|---|
+| "Agile needs no documentation" | Knowledge trapped in veterans' heads | Keep just-enough docs for collaboration and ops |
+| "More wiki pages means better" | Bloated, unsearchable, stale | Measure task-completion ability |
+| "Saving whole chat logs is enough" | No clear conclusions or source of truth | Summarize decisions, rationale, and links |
+| "Having a link means newcomers understand" | Dead links, access gaps, missing context | Test readability with actual newcomers |
+| "Docs replace all human interaction" | Newcomers isolated; misconceptions linger | Pair, review, and mentor as needed |
+| "Pinging someone on leave is fastest" | Reinforces dependency; disrespects rest | Use handoffs, backups, and runbooks |
+| "If ADR author leaves, nobody may touch it" | Ownership stalls on one person | Group ownership and superseding rules |
+| "Having a runbook means no drills needed" | Broken commands/access stay hidden | Rehearse in safe environments |
+| "Following a runbook grants full authority" | Exceeds permissions; risks data | State preconditions, access limits, escalation |
+| "Secrets are fine in internal wikis" | Exposed via sharing and edit history | Secret managers and least privilege |
+| "Source of truth means copy into every tool" | Diverging copies | One authoritative home; link elsewhere |
+| "Longer meeting notes are better" | Decisions buried in raw transcripts | Highlight conclusions, owners, next steps, limits |
+| "No async reply means yes" | Sleeping/absent teammates lose voice | Explicit response rules and authority |
+| "Docs-as-code means all docs in public Git" | Leaks sensitive info | Store content matching access needs |
+| "Green link checker proves docs are right" | Business or env steps still wrong | Human review and hands-on testing |
+| "Every PBI needs a new ADR" | Bureaucracy and duplication | Trigger ADRs by decision impact |
+| "Save doc updates for next Sprint" | Backups and absentees hit stale guides | Keep essential updates attached to changes |
+| "Low bus factor means that person works on vacation" | Worsens single-point dependency | Share knowledge and train backups |
+| "One walkthrough means newcomer handles all" | Hides onboarding gaps | Buddies, hands-on practice, feedback |
+| "Judge Developers by wiki pages written" | Floods repo with useless prose | Measure team-level usefulness |
+| "Put every production fix command raw in runbooks" | Hazardous without preconditions | Add guards, checks, permissions, approvals |
+| "Newcomer confusion means weak newcomer" | Leaves bad docs broken | Test information usability |
+| "Deleting old docs removes clutter" | Loses history behind legacy behavior | Mark deprecated/superseded and link |
+| "More meetings mean shared knowledge" | Absentees still miss outcomes | Write crisp decisions, rationale, next steps |
 
-## 30. Bài tập 1 — Tìm điểm phụ thuộc tri thức nguy hiểm
+## 30. Exercise 1 — Spot Dangerous Knowledge Dependencies
 
-**Tình huống:** Một nhóm có sáu người phát triển dịch vụ đăng ký. A biết toàn bộ giao dịch và dữ liệu; B biết cách chạy CI; C quản lý tài liệu UI; D hiểu quy tắc nghiệp vụ; E trực vận hành; F mới gia nhập.
+**Scenario:** A six-person team maintains the registration service. A knows all transactions and data; B knows CI; C maintains UI docs; D knows business rules; E runs on-call ops; F just joined.
 
-Quan sát:
+Observations:
 
-- Chỉ A biết cách khôi phục dữ liệu khi có ghi trùng.
-- Runbook của E chứa dashboard cũ.
-- CI đã đổi JDK nhưng README do B viết chưa cập nhật.
-- Quy tắc hủy workshop do D giải thích trong họp nhưng không có ví dụ chấp nhận.
-- F phải hỏi ba người mới biết chạy test tích hợp.
-- C có tài liệu rõ nhưng chưa liên kết từ trang onboarding.
+- Only A knows how to repair data after duplicate writes.
+- E's runbook points to an old dashboard.
+- CI upgraded JDK, yet B's README still lags.
+- D explained workshop cancellation in a call with no written acceptance examples.
+- F asked three people just to run integration tests.
+- C wrote clear docs that are not linked from onboarding.
 
-### Câu hỏi
+### Questions
 
-1. Những rủi ro nào có thể **gây hại người dùng**, những rủi ro nào chủ yếu gây **chậm onboarding**?
-2. Chọn **ba việc ưu tiên đầu** và giải thích thứ tự.
-3. Với cơ chế khôi phục dữ liệu, cần ADR, runbook hay thực hành nào? Vì sao?
-4. Có nên copy lệnh sửa production từ chat của A vào README chung không?
-5. Sửa trang Start here có thể giảm bao nhiêu loại câu hỏi?
-6. Làm sao biết tài liệu sau sửa **thực sự sử dụng được**, không chỉ có thêm trang?
-7. Ai nên là owner của các tài liệu này khi người ban đầu vắng?
-8. Mẫu nào phù hợp để kiểm tra mức giảm phụ thuộc mà không xếp hạng cá nhân?
+1. Which risks could **harm users**, and which mainly **slow onboarding**?
+2. Pick the **top three priorities** and justify the order.
+3. For data recovery, what combination of ADR, runbook, or practice is needed? Why?
+4. Should A's production fix commands be pasted straight into the shared README?
+5. How many repeat questions would fixing the "Start here" page eliminate?
+6. How do you verify fixed docs **actually work**, not just add pages?
+7. Who should own these docs when original authors are away?
+8. What pattern tests reduced dependency without ranking individuals?
 
-### Gợi ý hướng giải
+### Suggested Solution Guide
 
-**Ưu tiên rủi ro mất dữ liệu và khả năng khôi phục**, vì hậu quả lớn và tri thức tập trung. A nên cùng người dự phòng xây runbook/kiểm chứng trong môi trường an toàn theo đúng thẩm quyền; ADR lưu lý do thiết kế giao dịch nếu cần. Tiếp theo, sửa runbook dashboard, cập nhật toolchain và đường chạy integration tests, gắn vào nguồn chính. Domain guide nên có ví dụ hủy để F và những người khác hiểu đúng nghiệp vụ.
+**Prioritize data-loss and recovery risks first**, given high impact and extreme concentration. A should partner with a backup to build an authorized, safe-env-tested runbook, plus an ADR capturing transaction design rationale if missing. Next, fix the dashboard runbook, update toolchain and integration-test instructions in authoritative homes, and link C's docs from Start Here. The domain guide needs concrete cancellation examples so F and peers align on business rules.
 
-**Không copy lệnh sửa production thiếu điều kiện trước** vào README công khai. Kiểm chứng bằng **người chưa quen quy trình thử từ điểm vào**, ghi bước bị chặn và sửa chỗ thiếu.
+**Never paste unguarded production repair commands** into open READMEs. Verify fixes by having **someone unfamiliar walk through from the entry point**, logging snags and closing gaps.
 
-## 31. Bài tập 2 — Viết handoff khi nghỉ phép
+## 31. Exercise 2 — Write a Leave Handoff
 
-**Đề bài:** Bạn chuẩn bị nghỉ hai tuần. PBI “Đăng ký chỗ cuối” đã có code nhưng chưa đạt DoD vì integration test đồng thời chưa chạy trên môi trường phù hợp. Một đối tác có thể đổi API ngày thứ Tư tuần sau. Người dự phòng có thể review backend nhưng chưa được cấp quyền xem một dashboard vận hành.
+**Prompt:** You are taking two weeks of leave. PBI "Last-seat registration" is coded yet fails DoD because concurrency integration tests have not run in the target env. A partner may alter an API next Wednesday. Your backup can review backend code yet lacks permission for one ops dashboard.
 
-### Yêu cầu
+### Requirements
 
-Viết một bản handoff với:
+Write a handoff covering:
 
-1. Mục tiêu Sprint/Product Goal có liên quan.
-2. **Trạng thái thực** của PBI, không gọi Done sai.
-3. Link PR, test, ADR hoặc tài liệu chính cần đọc.
-4. Rủi ro và mốc đối tác thay đổi.
-5. Quyền còn thiếu và cách yêu cầu quyền đúng.
-6. Người/nhóm dự phòng, giới hạn quyền quyết định.
-7. Tín hiệu cần kích hoạt quy trình incident.
-8. Bước kiểm chứng khi bạn trở lại.
-9. Cách bảo đảm không cần liên hệ bạn trong kỳ nghỉ cho việc thường.
+1. Related Sprint/Product Goal.
+2. **Honest status** of the PBI without falsely calling it Done.
+3. Links to PR, tests, ADR, or key docs.
+4. Partner-change risk and date.
+5. Missing permission and proper request workflow.
+6. Backup person/group and decision-authority bounds.
+7. Signals triggering the incident process.
+8. Verification steps upon your return.
+9. Safeguards ensuring routine issues do not contact you on leave.
 
-### Gợi ý cách làm
+### Approach Hint
 
-Không phải ghi lại toàn bộ lịch sử hai tuần trước; cần **trạng thái mới nhất, đường đi tới nguồn sự thật, người thay và quyết định mở**. Nếu quyền xem dashboard chưa được cấp, **không bàn giao giả định rằng người dự phòng đã có quyền**.
+Do not dump two weeks of narrative; supply **latest state, links to authoritative truth, backups, and open decisions**. Because dashboard access is not yet granted, **never hand off assuming the backup already has access**.
 
-## 32. Bài tập 3 — ADR, runbook hay FAQ?
+## 32. Exercise 3 — ADR, Runbook, or FAQ?
 
-Hãy chọn loại tài liệu phù hợp nhất cho mỗi tình huống và giải thích.
+Pick the best doc type for each scenario and explain why.
 
-| Tình huống | Loại thường phù hợp | Lý do |
-| --- | --- | --- |
-| Vì sao dùng transaction ở database để chống xác nhận vượt sức chứa | **ADR** | Cần lý do kiến trúc, phương án và hệ quả |
-| Alert timeout bất thường, người trực cần chẩn đoán an toàn | **Runbook** | Cần bước hành động, quyền, điều kiện dừng và escalation |
-| Người mới không biết chạy test tích hợp | **Testing guide/Quickstart** | Cần bước cấu hình và kiểm chứng có thể lặp |
-| Người dùng thường nhầm “đã gửi yêu cầu” với “đã xác nhận” | **Domain guide/FAQ + acceptance examples** | Cần định nghĩa nghiệp vụ và ví dụ |
-| Product Owner đổi thứ tự tính năng và có lý do từ phản hồi người dùng | **Product Backlog + decision note** | Cần quyết định có hiệu lực và đường truy vết |
-| Một ADR cũ không còn hiệu lực | **ADR mới/supersedes + liên kết lịch sử** | Không xóa ngữ cảnh đã có |
-| Nhà cung cấp đổi API, có nhiều consumer | **Contract/update note + targeted announcement** | Người bị ảnh hưởng cần biết thay đổi và việc cần làm |
+| Situation | Usually Best Fit | Rationale |
+|---|---|---|
+| Why DB transactions prevent over-capacity confirmations | **ADR** | Needs architecture rationale, options, consequences |
+| Abnormal timeout alert needing safe on-call diagnosis | **Runbook** | Needs steps, permissions, abort rules, escalation |
+| Newcomer cannot run integration tests | **Testing guide / Quickstart** | Needs repeatable setup and verification steps |
+| Users confuse "request submitted" with "confirmed" | **Domain guide / FAQ + examples** | Needs business definitions and examples |
+| Product Owner reorders features based on user feedback | **Product Backlog + decision note** | Needs active decision and traceability |
+| An old ADR is no longer valid | **New ADR/supersedes + history link** | Preserves existing context |
+| Vendor alters API with multiple consumers | **Contract/update note + targeted notice** | Affected parties learn changes and required actions |
 
-**Một tình huống có thể cần nhiều tài liệu bổ trợ**, nhưng không nên copy cùng nội dung dài sang bảy nơi rồi mỗi nơi được sửa một kiểu.
+**One situation may use supporting docs**, yet avoid copying long identical text across seven places where each diverges.
 
-## 33. Bài tập 4 — Thiết kế thử nghiệm giảm thời gian chờ người khác
+## 33. Exercise 4 — Design an Experiment to Cut Waiting on Others
 
-**Bối cảnh:** Nhóm phân tán nhận thấy trung bình mỗi tuần có nhiều câu hỏi lặp “Chạy integration test như thế nào?” và người trực thay thường chờ một ngày mới có đường dẫn dashboard. Không có dữ liệu đáng tin về thời gian tìm câu trả lời.
+**Context:** A distributed team sees repeat weekly questions asking "How do I run integration tests?" and backup on-call responders wait a day for dashboard links. No reliable baseline exists on time spent hunting answers.
 
-### Yêu cầu
+### Requirements
 
-1. Viết **giả thuyết cải tiến** có thể kiểm chứng trong hai Sprint.
-2. Chọn **hai công việc tài liệu nhỏ** có tác động trực tiếp.
-3. Xác định một bài thử người mới và một bài thử người dự phòng.
-4. Chọn dữ liệu về **thời gian chờ, câu hỏi lặp và tính đúng của hướng dẫn**.
-5. Nêu guardrail về **quyền truy cập, bảo mật và chất lượng**.
-6. Làm sao giảm thiên lệch khi chỉ chọn người quá quen repo để thử?
-7. Nếu thời gian tìm câu trả lời giảm nhưng lỗi production tăng, kết luận gì?
-8. Nên quyết định giữ, sửa hay bỏ thực hành mới bằng cách nào?
+1. Write a testable **improvement hypothesis** for two Sprints.
+2. Pick **two small doc updates** with direct leverage.
+3. Define one newcomer trial and one backup trial.
+4. Pick metrics covering **wait time, repeat questions, and guide accuracy**.
+5. State guardrails for **permissions, security, and quality**.
+6. How do you avoid bias from testing only with repo veterans?
+7. If lookup time drops yet production bugs rise, what do you conclude?
+8. How will you decide whether to keep, revise, or drop the practice?
 
-### Gợi ý hướng giải
+### Suggested Solution Guide
 
-**Giả thuyết:** Nếu có điểm vào rõ, quickstart đã được thử và runbook có người dự phòng được cấp quyền đúng, **thời gian bị chặn vì thông tin có thể giảm** mà không tăng sai thao tác.
+**Hypothesis:** With a clear entry point, tested quickstart, and permission-verified runbook for backups, **information-blocked wait time will decrease** without raising operational errors.
 
-**Thử nghiệm:** Một người chưa biết quy trình thực hiện nhiệm vụ với hướng dẫn; một người dự phòng thử chẩn đoán ở môi trường an toàn. Ghi chỗ bị chặn, số câu hỏi lặp và tình trạng link/quyền; không biến tốc độ của người thử thành KPI cá nhân.
+**Trials:** Have someone unfamiliar complete a task from the guide; have a backup rehearse diagnosis in a safe environment. Log friction points, repeat questions, and link/permission gaps—never turn trial speed into an individual KPI.
 
-**Guardrail:** Không tiết lộ secret, không cấp quyền quá mức, không bỏ test và không dùng runbook để thao tác production thiếu phê duyệt. Nếu lỗi tăng, cần kiểm tra **tính đúng, rủi ro và khả năng áp dụng thực tế của kiến thức**, không chỉ nhìn số trang tài liệu được đọc.
+**Guardrails:** Never expose secrets, over-provision access, skip tests, or run unapproved production edits. If bugs rise, inspect **accuracy, risk coverage, and practical usability of knowledge**, not page-read counts.
 
-## 34. Checklist tự đánh giá kho kiến thức của nhóm
+## 34. Team Knowledge-Base Self-Assessment Checklist
 
-Đây là mẫu **học tập và cải tiến**, không phải artifact bắt buộc của Scrum, Kanban hoặc XP.
+This is a **learning and improvement template**, not a mandatory Scrum, Kanban, or XP artifact.
 
 ~~~text
-DIEM VAO / TIM KIEM
-[ ] Co mot "Start here" de tim dung loai thong tin?
-[ ] Nguoi moi tim duoc repo, Product Goal, test va kenh ho tro?
-[ ] Cac noi tom tat co lien ket ve nguon chinh?
-[ ] ADR/runbook/tai lieu cu co canh bao khi khong con hieu luc?
+ENTRY POINT / SEARCH
+[ ] Is there a "Start here" pointing to each info type?
+[ ] Can newcomers find repos, Product Goal, tests, and support channels?
+[ ] Do summaries link back to authoritative primary sources?
+[ ] Do retired ADRs/runbooks/docs show clear deprecation warnings?
 
-NOI DUNG THIET YEU
-[ ] Quickstart co the thuc hien trong moi truong duoc ho tro?
-[ ] Domain guide co thuat ngu va vi du nghiep vu quan trong?
-[ ] ADR ghi duoc vi sao va khi nao can xem lai?
-[ ] Runbook co dieu kien, quyen, buoc an toan, thanh cong va escalation?
-[ ] Testing guide dan toi cac suite rui ro cao?
-[ ] Product Backlog va quyet dinh thay doi co duong truy vet?
+ESSENTIAL CONTENT
+[ ] Does the quickstart work end-to-end in supported environments?
+[ ] Does the domain guide include key glossary terms and examples?
+[ ] Do ADRs explain why and when to revisit decisions?
+[ ] Do runbooks list preconditions, access, safe steps, success, escalation?
+[ ] Does the testing guide point to high-risk suites?
+[ ] Are Product Backlog and priority changes traceable?
 
-NGUOI VANG MAT / ASYNC
-[ ] Work item dang mo co trang thai trung thuc?
-[ ] Handoff co rui ro, blocker, link va nguoi thay?
-[ ] Khong phu thuoc nguoi dang nghi de xu ly viec thuong?
-[ ] Working agreement noi ro gio giao nhau, do khan, kenh phan hoi?
-[ ] Quy trinh incident khong bi thay bang chat async thuong?
+ABSENCE / ASYNC
+[ ] Do open work items show honest statuses?
+[ ] Do handoffs include risks, blockers, links, and backups?
+[ ] Can routine work proceed without bothering people on leave?
+[ ] Does the working agreement clarify overlap, urgency, reply channels?
+[ ] Are incidents handled via incident processes, never casual chat?
 
-BAO MAT / QUYEN
-[ ] Khong copy mat khau, token, PII vao tai lieu?
-[ ] Co cach xin quyen dung thay vi tai khoan chia se?
-[ ] Tai lieu nhay cam duoc phan quyen phu hop?
-[ ] Nguoi du phong da kiem tra quyen truoc khi can?
-[ ] Khong co lenh gay tac dong production thieu dieu kien va tham quyen?
+SECURITY / PERMISSIONS
+[ ] Zero passwords, tokens, or PII copied into docs?
+[ ] Are access-request steps documented instead of shared logins?
+[ ] Are sensitive docs properly access-controlled?
+[ ] Have backups verified access ahead of needing it?
+[ ] No unguarded production-altering commands missing preconditions/approvals?
 
-DUY TRI / KIEM CHUNG
-[ ] Co owner hoac nhom chiu trach nhiem va nguoi thay?
-[ ] Co trigger cap nhat khi API, build, quy trinh van hanh doi?
-[ ] Co phan hoi khi tai lieu sai/hong lien ket?
-[ ] Nguoi moi/nguoi du phong da thu lam theo?
-[ ] Co thong bao toi nhom bi anh huong khi quyet dinh quan trong doi?
-[ ] Nhom xem lai tac dong toi flow, DoD, incident va chat luong?
+MAINTENANCE / VERIFICATION
+[ ] Clear steward group/role and backup?
+[ ] Update triggers linked to API, build, and operational changes?
+[ ] Easy feedback path for stale docs or broken links?
+[ ] Tested hands-on by newcomers and backups?
+[ ] Affected teams notified when major decisions shift?
+[ ] Impact inspected alongside flow, DoD, incidents, and quality?
 ~~~
 
-Đừng dùng checklist để yêu cầu mỗi Developer viết nhiều trang hơn. Nên chọn **một hoặc hai khoảng trống khiến người khác bị chặn rõ nhất** và thử cải thiện trong chu kỳ tiếp theo.
+Do not use this checklist to push Developers to write more pages. Pick **one or two gaps clearly blocking people** and test fixing them next cycle.
 
-## 35. Câu hỏi tự kiểm tra
+## 35. Self-Check Questions
 
-1. Vì sao nhóm phân tán dễ bị mất ngữ cảnh hơn khi người giữ thông tin vắng mặt?
-2. Kiến thức ngầm khác kiến thức đã được viết ra ở điểm nào?
-3. Vì sao một runbook chưa được người dự phòng thực hành vẫn có rủi ro?
-4. Một tài liệu dễ tìm nhưng sai phiên bản có thể gây hậu quả gì?
-5. Những loại tài liệu nào là tối thiểu có ích cho onboarding một repo mới?
-6. “Single source of truth” có yêu cầu tất cả nội dung phải ở cùng một công cụ không?
-7. ADR khác runbook và decision log như thế nào?
-8. Khi một ADR không còn đúng, tại sao nên giữ lịch sử và tạo đường dẫn tới quyết định mới?
-9. Trong bản handoff nghỉ phép, những trạng thái và rủi ro nào cần ghi rõ?
-10. Nếu thành viên đột ngột vắng mặt mà không thể bàn giao, nhóm nên dựa vào cấu trúc nào đã có?
-11. Vì sao “người không phản hồi trong hai giờ coi như đồng ý” có thể bất công hoặc không an toàn?
-12. Trường hợp nào cần kênh xử lý đồng bộ hoặc incident thay vì chờ trao đổi bất đồng bộ?
-13. Những nội dung nào tuyệt đối không nên đưa vào README hoặc wiki chia sẻ rộng?
-14. Làm sao bảo đảm người trực thay có quyền đúng mà không dùng tài khoản của đồng nghiệp?
-15. Tài liệu nào nên cập nhật khi thay đổi transaction giữ chỗ cuối của workshop?
-16. Vì sao có thể xem cập nhật kiến thức thiết yếu là một phần của hoàn tất PBI?
-17. Scrum có bắt buộc mọi PBI phải có ADR mới hoặc một trang wiki mới không?
-18. Làm sao kiểm tra tài liệu còn đúng ngoài việc chạy link checker?
-19. Vì sao số trang hoặc số lần chỉnh sửa wiki không phù hợp làm KPI cá nhân?
-20. Nêu hai tín hiệu cho biết người mới có thể tự phục vụ hiệu quả hơn.
-21. Giả sử tài liệu hướng dẫn sửa dữ liệu sai, thứ tự hành động an toàn là gì?
-22. Khi Support phát hiện hướng dẫn cũ khiến người dùng nhầm, thông tin nên đi theo đường nào?
-23. Một sự cố chỉ được thảo luận trong Retrospective nhưng không đổi test/runbook có được coi là đã học đầy đủ không?
-24. Làm sao kết hợp tài liệu với pairing, review và mentoring để tránh cả phụ thuộc cá nhân lẫn cô lập người mới?
+1. Why do distributed teams lose context faster when key knowledge holders are away?
+2. How does tacit knowledge differ from explicit written knowledge?
+3. Why is a runbook never rehearsed by a backup still risky?
+4. What harm can a findable yet wrong-version document cause?
+5. What minimal docs help onboard onto a new repo?
+6. Does "single source of truth" require putting everything into one tool?
+7. How do ADRs, runbooks, and decision logs differ?
+8. When an ADR stops holding true, why preserve history and link forward?
+9. In a leave handoff, which statuses and risks must be explicit?
+10. If someone disappears unexpectedly without handing off, what pre-existing structure does the team rely on?
+11. Why can "no reply in two hours equals yes" be unfair or unsafe?
+12. When should teams switch from async waiting to live sync or incident channels?
+13. What must never be put into READMEs or broadly shared wikis?
+14. How do you ensure backups hold proper access without sharing personal credentials?
+15. Which docs should update when workshop last-seat transaction logic changes?
+16. Why can essential knowledge updates count as part of finishing a PBI?
+17. Does Scrum require a new ADR or wiki page for every PBI?
+18. How do you verify doc accuracy beyond running a link checker?
+19. Why are wiki page counts or edit counts poor individual KPIs?
+20. Name two signals showing newcomers can self-serve more effectively.
+21. If a doc contains wrong data-repair steps, what is the safe action sequence?
+22. When Support spots outdated instructions confusing users, where should that feedback go?
+23. If an incident is discussed in Retrospective without changing tests or runbooks, is learning complete?
+24. How do you combine docs with pairing, reviews, and mentoring to prevent both single-person bottlenecks and newcomer isolation?
 
-## 36. Ghi nhớ và vận dụng
+## 36. Key Takeaways and Application
 
-**Lưu trữ kiến thức để hỗ trợ thành viên mới và người vắng mặt** không phải mục tiêu “viết nhiều tài liệu”. Đó là năng lực của một nhóm Agile phân tán để **tiếp tục phối hợp, đưa ra quyết định đúng và vận hành an toàn khi người nắm ngữ cảnh ban đầu không có mặt**.
+**Retaining knowledge for newcomers and absent teammates** is not about "writing lots of docs." It is a distributed Agile team's capability to **keep coordinating, making sound decisions, and operating safely when original context holders are away**.
 
-Những nguyên tắc cốt lõi:
+Core principles:
 
-1. **Bắt đầu từ rủi ro bị chặn hoặc gây hại:** Ưu tiên tri thức quan trọng tới chất lượng, dữ liệu, quyết định và vận hành.
-2. **Để người đọc tìm được nguồn đúng:** Có điểm vào, liên kết rõ và tránh nhiều bản chính mâu thuẫn.
-3. **Lưu cả lý do lẫn bước làm:** ADR cho trade-off, runbook cho hành động, domain guide cho quy tắc và handoff cho trạng thái.
-4. **Tài liệu cần được thử:** Người mới hoặc người dự phòng phải có thể làm theo trong môi trường an toàn và nhận hỗ trợ khi cần.
-5. **Gắn cập nhật tri thức với thay đổi:** Code, test, quy tắc nghiệp vụ và tài liệu thiết yếu nên cùng được xem xét khi PBI thay đổi.
-6. **Giữ trách nhiệm, phiên bản và đường escalation:** Người nghỉ được nghỉ, người thay thế có thẩm quyền và thông tin phù hợp.
-7. **Bảo vệ dữ liệu và quyền truy cập:** Tài liệu rõ không có nghĩa công khai secret hoặc bỏ kiểm soát production.
-8. **Đo tính hữu ích, không đếm số trang:** Quan sát thời gian chờ, khả năng hoàn tất an toàn, chất lượng và trải nghiệm người đọc.
-9. **Duy trì tương tác giữa con người:** Pairing, review và trao đổi chuyên môn vẫn cần thiết để truyền kiến thức ngầm.
-10. **Khép kín vòng học hỏi:** Phản hồi từ người mới, incident và retrospective phải dẫn tới quyết định, cập nhật và kiểm chứng lại.
+1. **Start from blocking or harm risks:** prioritize knowledge tied to quality, data, decisions, and operations.
+2. **Help readers reach the right source:** clear entry points, clean links, no conflicting "official" copies.
+3. **Keep both rationale and action:** ADRs for trade-offs, runbooks for execution, domain guides for rules, handoffs for status.
+4. **Verify docs through use:** newcomers and backups must test them safely with support available.
+5. **Tie updates to real changes:** review code, tests, business rules, and essential docs together as PBIs evolve.
+6. **Keep ownership, versions, and escalation clear:** people on leave rest; backups hold real authority and access.
+7. **Protect data and permissions:** clear docs never justify exposing secrets or bypassing production controls.
+8. **Measure usefulness, not page volume:** track wait times, safe task completion, quality, and reader experience.
+9. **Keep human interaction alive:** pairing, reviews, and technical dialogue remain vital for passing tacit knowledge.
+10. **Close the learning loop:** feedback from newcomers, incidents, and retrospectives must drive updates and re-verification.
 
-Trước khi kết thúc một ngày làm việc hoặc một Sprint, hãy hỏi: **“Nếu người đang hiểu rõ việc này vắng mặt từ ngày mai, đồng đội có tìm được trạng thái thật, lý do quyết định, cách kiểm chứng an toàn và người có thẩm quyền để tiếp tục không?”** Nếu chưa, đó là cơ hội cải tiến cụ thể để nhóm **giảm chờ, giữ chất lượng, giao Increment tăng dần và thích ứng thông qua phản hồi sớm**.
+Before ending a workday or Sprint, ask: **"If the person who knows this work best is absent tomorrow, can teammates locate true state, decision rationale, safe verification steps, and authorized contacts to keep going?"** If not, you have found a concrete improvement opportunity to **cut waiting, uphold quality, deliver Increments incrementally, and adapt through early feedback**.

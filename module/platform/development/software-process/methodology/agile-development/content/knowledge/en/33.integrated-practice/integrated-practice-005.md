@@ -1,1550 +1,1550 @@
-# Thực hành tổng hợp: Xây dựng backlog rồi điều chỉnh ưu tiên sau phản hồi
+# Integrated Practice: Building a Backlog and Reprioritizing After Feedback
 
-Một nhóm sản phẩm được giao xây cổng đăng ký workshop. Ban đầu, stakeholder cho rằng “người học cần email xác nhận thật đẹp”, còn nhóm kỹ thuật muốn làm trang quản trị để người tổ chức nhìn thấy danh sách đăng ký. Sau Increment đầu tiên, một số học viên lại hiểu nhầm trạng thái **PENDING** là “đã được giữ chỗ”; Support nhận nhiều câu hỏi, còn một lỗi timeout có nguy cơ khiến giao diện trình bày trạng thái cũ như kết quả mới. Nếu nhóm vẫn triển khai các ticket theo thứ tự ban đầu chỉ vì “Sprint/roadmap đã chốt”, họ có thể làm đúng kế hoạch mà **không cải thiện vấn đề quan trọng nhất của người dùng**.
+A product team is tasked with building a workshop registration portal. Initially, stakeholders claim "learners need a really pretty confirmation email," while the engineering group wants an admin dashboard showing the registration list. After the first Increment, however, some learners mistake the **PENDING** status for "seat already reserved"; Support receives many inquiries, and a timeout bug risks making the UI display stale state as a fresh result. If the team keeps executing tickets in the initial order simply because "the Sprint/roadmap was locked," they may follow the plan faithfully while **failing to fix the user's biggest problem**.
 
-Bài thực hành này mô phỏng **toàn bộ chu trình từ mục tiêu sản phẩm đến Product Backlog được sắp thứ tự, giao một lát cắt phần mềm, thu phản hồi, kiểm tra bằng chứng và điều chỉnh ưu tiên**. Người học sẽ tạo những đầu ra cụ thể: Product Goal, user stories, acceptance criteria, bảng backlog có lý do sắp thứ tự, giả thuyết cần kiểm, feedback log, backlog sau điều chỉnh, quyết định có trade-off, kế hoạch Increment tiếp theo và cách đo hiệu quả.
+This practice simulates **the full cycle from Product Goal to an ordered Product Backlog, delivering a small software slice, collecting feedback, checking evidence, and reprioritizing**. Learners will produce concrete deliverables: Product Goal, user stories, acceptance criteria, an ordered backlog with rationale, testable hypotheses, a feedback log, a reprioritized backlog, a decision record with trade-offs, a next Increment plan, and effectiveness metrics.
 
-Bài thuộc chương **Thực hành tổng hợp** của mô-đun **AGILE_DEVELOPMENT**. Phạm vi kết hợp giá trị và nguyên tắc Agile – phản hồi sớm, bàn giao tăng dần, thích ứng và cải tiến liên tục – với **user story, Product Backlog, Scrum, Kanban, XP và flow metrics**. Trọng tâm không phải thuộc một công thức chấm điểm ưu tiên, mà là **xây backlog đủ minh bạch để có thể đổi quyết định khi bằng chứng thay đổi**.
+This lesson belongs to the **Integrated Practice** chapter of the **AGILE_DEVELOPMENT** module. Its scope combines Agile values and principles—early feedback, incremental delivery, adaptation, and continuous improvement—with **user stories, Product Backlog, Scrum, Kanban, XP, and flow metrics**. The emphasis is not memorizing a prioritization formula, but **building a backlog transparent enough to change decisions when evidence changes**.
 
-**Lưu ý về bối cảnh:** mọi nhân vật, số liệu, chi phí, giá trị, giả thuyết và phản hồi trong bài là ví dụ giả định. Các phép tính minh họa cách ra quyết định, không phải dự báo chính xác cho dự án thật. Với sản phẩm có dữ liệu cá nhân, thanh toán hoặc an toàn, không được bỏ các yêu cầu kiểm soát chỉ vì một PBI được chấm điểm thấp.
+**Context note:** all characters, numbers, costs, values, hypotheses, and feedback in this lesson are hypothetical examples. Calculations illustrate decision-making, not exact forecasts for real projects. For products handling personal data, payments, or safety, never waive control requirements simply because a PBI scored low.
 
-## 1. Kết quả học tập và sản phẩm đầu ra
+## 1. Learning Outcomes and Deliverables
 
-Sau khi hoàn thành bài, bạn có thể:
+After completing this lesson, you can:
 
-1. Xác định **ranh giới sản phẩm, người dùng, Product Goal** và tiêu chí đánh giá kết quả.
-2. Phỏng vấn hoặc tổng hợp nhu cầu theo **vấn đề, ngữ cảnh, bằng chứng và giả định**, thay vì sao chép mọi yêu cầu thành solution ticket.
-3. Viết user story có **người dùng – nhu cầu – lợi ích**, acceptance criteria và liên kết mục tiêu.
-4. Chia story lớn thành **lát cắt dọc (vertical slice)** có thể kiểm chứng, tránh tách thuần frontend/backend/test rồi coi từng phần là giá trị hoàn tất.
-5. Tạo một Product Backlog có ID, tiêu đề, mô tả, giá trị/rủi ro, điều kiện Done, phụ thuộc, kích thước tương đối và **thứ tự duy nhất**.
-6. Phân biệt **sắp thứ tự Product Backlog** với Sprint Backlog, cam kết Sprint Goal và lịch giao hàng chắc chắn.
-7. Chọn một Increment nhỏ đạt Definition of Done và thiết kế **kênh phản hồi trước khi xây**.
-8. Phân loại dữ liệu sau giao thành quan sát, giả thuyết, sự cố, ý kiến và đề xuất giải pháp.
-9. **Thay đổi thứ tự backlog có lý do**: thêm, làm rõ, chia nhỏ, nâng/hạ ưu tiên, gộp hoặc bỏ PBI.
-10. Trình bày minh bạch **PBI nào dịch chuyển, vì sao và công việc nào phải chờ**.
-11. Xử lý ưu tiên mới khi đang trong Sprint theo trách nhiệm của Product Owner, Developers và Sprint Goal; vận dụng Kanban nếu không dùng Sprint.
-12. Đánh giá kết quả đổi ưu tiên bằng outcome, chất lượng, flow, độ bất định và khả năng học tiếp.
+1. Define **product boundaries, users, Product Goal**, and outcome evaluation criteria.
+2. Interview or synthesize needs around **problems, context, evidence, and assumptions**, rather than copying every request into solution tickets.
+3. Write user stories with **user – need – benefit**, acceptance criteria, and goal alignment.
+4. Split large stories into **vertical slices** capable of verification, avoiding pure frontend/backend/test splits reported individually as delivered value.
+5. Build a Product Backlog with ID, title, description, value/risk, Done criteria, dependencies, relative size, and a **unique ordering**.
+6. Distinguish **Product Backlog ordering** from Sprint Backlog, Sprint Goal commitments, and fixed delivery dates.
+7. Select a small Increment meeting Definition of Done and design **feedback channels before building**.
+8. Classify post-delivery data into observations, hypotheses, incidents, opinions, and solution proposals.
+9. **Reprioritize the backlog with rationale**: add, clarify, split, promote, demote, merge, or drop PBIs.
+10. Communicate transparently **which PBIs moved, why, and what work waits**.
+11. Handle new mid-Sprint priorities respecting Product Owner, Developers, and Sprint Goal accountabilities; apply Kanban when not using Sprints.
+12. Evaluate reprioritization outcomes across user outcomes, quality, flow, uncertainty, and further learning.
 
-**Bộ đầu ra cuối bài** gồm:
-- Phiếu Product Goal và giả thuyết giá trị.
-- Bản đồ hành trình đăng ký và khoảng cần học.
-- Bảng Product Backlog phiên bản V0.
-- Một PBI mẫu có user story, AC và kiểm thử.
-- Bản tóm tắt Increment đầu tiên cùng cách thu dữ liệu.
+**Final deliverable bundle** includes:
+- Product Goal and value hypothesis sheet.
+- Registration journey map and learning gaps.
+- Product Backlog version V0.
+- One sample PBI with user story, AC, and tests.
+- Summary of first Increment and data collection setup.
 - Feedback log F01–F04.
-- Bảng Product Backlog phiên bản V1 có thay đổi thứ tự.
-- Decision log, kế hoạch Sprint/luồng tiếp theo và bộ chỉ số kiểm chứng.
+- Reprioritized Product Backlog version V1.
+- Decision log, next Sprint/flow plan, and verification metrics.
 
-## 2. Sơ đồ toàn bộ bài thực hành
+## 2. Diagram of the Full Practice Cycle
 
 ~~~mermaid
 flowchart TD
-    A[1. Product Goal và hành trình người dùng] --> B[2. Thu nhu cầu và viết user stories]
-    B --> C[3. Chia vertical slices và đặt acceptance criteria]
-    C --> D[4. Product Backlog V0 có thứ tự và lý do]
-    D --> E[5. Chọn Increment nhỏ đạt DoD]
-    E --> F[6. Giao/thử có kiểm soát và thu feedback]
-    F --> G{7. Bằng chứng nói gì?}
-    G -->|Lỗi nghiêm trọng| H[Mitigation/incident theo policy]
-    G -->|Giả thuyết cần thử| I[Experiment/PBI nhỏ]
-    G -->|Giá trị hoặc nhu cầu đổi| J[Đổi thứ tự, gộp, tách, dừng PBI]
-    G -->|Chưa đủ dữ liệu| K[Đặt câu hỏi và tiếp tục quan sát]
-    H --> L[8. Product Backlog V1 và quyết định minh bạch]
+    A[1. Product Goal and user journey] --> B[2. Gather needs and write user stories]
+    B --> C[3. Vertical slices and acceptance criteria]
+    C --> D[4. Ordered Product Backlog V0 with rationale]
+    D --> E[5. Select small Increment meeting DoD]
+    E --> F[6. Controlled release/trial and gather feedback]
+    F --> G{7. What does evidence say?}
+    G -->|Critical bug| H[Mitigation / incident per policy]
+    G -->|Hypothesis to test| I[Small experiment / PBI]
+    G -->|Value or demand shifts| J[Reorder, merge, split, stop PBIs]
+    G -->|Insufficient data| K[Ask questions and keep observing]
+    H --> L[8. Product Backlog V1 and transparent decision]
     I --> L
     J --> L
     K --> L
-    L --> M[9. Thương lượng scope/capacity, triển khai]
-    M --> N[10. Kiểm chứng outcome/quality/flow]
+    L --> M[9. Negotiate scope/capacity, execute]
+    M --> N[10. Verify outcome / quality / flow]
     N --> A
 ~~~
 
-**Mỗi mũi tên phải tạo một đầu ra có thể quan sát**, không chỉ là một cuộc họp đã diễn ra. Vòng lặp không nhất thiết tuần tự cứng: lỗi bảo mật nghiêm trọng cần xử lý ngay; Product Backlog có thể được refined bất cứ khi nào có thông tin mới; nhóm có thể đo flow liên tục mà không đợi kết thúc Sprint.
+**Every arrow should yield an observable output**, not merely a meeting held. The loop need not run rigidly sequentially: critical security bugs demand immediate action; the Product Backlog can be refined whenever new info surfaces; teams can track flow continuously without waiting for Sprint end.
 
-## 3. Dự án mẫu: cổng đăng ký workshop
+## 3. Sample Project: Workshop Registration Portal
 
-### 3.1. Bối cảnh kinh doanh
+### 3.1. Business Context
 
-Một đơn vị tổ chức workshop trực tuyến và trực tiếp. Hiện nay học viên gửi thông tin qua biểu mẫu; nhân viên dùng bảng tính để kiểm tra sức chứa và gửi xác nhận thủ công. Hệ quả được nhóm **giả định cần kiểm chứng**:
-- Học viên không biết mình đã có chỗ hay chưa.
-- Người tổ chức mất thời gian tìm trạng thái mới nhất.
-- Có nguy cơ hai đăng ký tranh suất cuối.
-- Support phải giải thích trạng thái nhiều lần.
-- Bước xác nhận chậm có thể khiến người học bỏ cuộc.
+An organization hosts online and in-person workshops. Currently learners submit a form; staff check capacity in spreadsheets and send manual confirmations. Consequences the team **assumes and must verify**:
+- Learners do not know if they have a seat yet.
+- Organizers waste time hunting for the latest status.
+- Risk of two registrations taking the last seat.
+- Support explains statuses repeatedly.
+- Slow confirmation may cause learners to abandon.
 
-Nhóm được phép xây cổng đăng ký và kiểm tra một bộ học viên/nhà tổ chức nhỏ. Họ không được tự ý thu nhiều dữ liệu cá nhân hơn mức cần thiết; phải có chính sách quyền truy cập và xử lý sự cố phù hợp.
+The team is authorized to build a registration portal and trial it with a small group of learners and organizers. They must not collect excess personal data and must enforce proper access controls and incident procedures.
 
-### 3.2. Các vai trò và nhu cầu
+### 3.2. Roles and Needs
 
-| Vai trò | Việc muốn hoàn thành | Nỗi lo/rủi ro | Bằng chứng cần tìm |
+| Role | Job to Be Done | Worries / Risks | Evidence to Seek |
 | --- | --- | --- | --- |
-| **Học viên** | Gửi đăng ký và hiểu trạng thái | Tưởng PENDING là có chỗ, không nhận thông tin kịp | Quan sát tác vụ, câu hỏi Support, tỷ lệ hiểu đúng |
-| **Người tổ chức** | Quản lý sức chứa và quyết định xác nhận | Xác nhận vượt số chỗ, dữ liệu lệch | Log nghiệp vụ, test đồng thời, dữ liệu kiểm toán |
-| **Support** | Giải thích và hỗ trợ đăng ký | Không biết nguồn trạng thái đáng tin | Loại ticket, thời gian xử lý, câu hỏi lặp |
-| **Product Owner** | Tối đa hóa giá trị và định thứ tự backlog | Tập trung tính năng hấp dẫn nhưng không giải vấn đề | Product Goal, phản hồi, trade-off |
-| **Developers** | Tạo Increment Done, an toàn và thay đổi được | Hợp đồng trạng thái, timeout, test tích hợp | AC, DoD, CI, telemetry, incident |
-| **Stakeholders/leadership** | Đầu tư hợp lý, giảm rủi ro, đạt mục tiêu | Phát hành chậm hoặc dữ liệu không tin cậy | Outcome/flow/quality và báo cáo quyết định |
+| **Learner** | Submit registration and grasp status | Mistaking PENDING for seated; late updates | Task observation, Support questions, comprehension rate |
+| **Organizer** | Manage capacity and decide confirmations | Over-capacity confirmations, data mismatch | Business logs, concurrency tests, audit trails |
+| **Support** | Explain and assist registrations | Unclear which status source is trustworthy | Ticket categories, handling time, repeat questions |
+| **Product Owner** | Maximize value and order backlog | Focusing on flashy features over real issues | Product Goal, feedback, trade-offs |
+| **Developers** | Build Done, safe, changeable Increments | Status contracts, timeouts, integration tests | AC, DoD, CI, telemetry, incidents |
+| **Stakeholders / Leadership** | Sensible investment, lower risk, goal attainment | Late launch or untrustworthy data | Outcome/flow/quality and decision reports |
 
-### 3.3. Ngôn ngữ nghiệp vụ thống nhất
+### 3.3. Unified Business Language
 
-Trong bài này, trạng thái có nghĩa:
-- **PENDING:** hệ thống đã nhận **yêu cầu đăng ký**, nhưng **chưa giữ chỗ**; không được truyền đạt là đã xác nhận.
-- **CONFIRMED:** yêu cầu đã được chấp nhận, chỗ đã được giữ theo giao dịch có thẩm quyền; sức chứa được kiểm tra và cập nhật nhất quán.
-- **CANCELLED:** đăng ký bị hủy theo quy tắc và quyền hợp lệ; tác động tới chỗ trống phải đúng.
-- **UNKNOWN/ERROR trên client:** chưa xác minh được trạng thái mới; **không phải CONFIRMED**. Đây là trạng thái hiển thị lỗi, không nhất thiết là trạng thái nghiệp vụ được lưu.
+In this lesson, statuses mean:
+- **PENDING:** system received the **registration request**, yet **has not reserved a seat**; never communicate as confirmed.
+- **CONFIRMED:** request accepted and seat reserved via authoritative transaction; capacity checked and updated consistently.
+- **CANCELLED:** registration cancelled per valid rules and permissions; seat count impact must be accurate.
+- **UNKNOWN / ERROR on client:** latest status unverified; **not CONFIRMED**. This is a display/error state, not necessarily a stored business state.
 
-Định nghĩa này phải được dùng chung bởi người tổ chức, Product Owner, Developers, test và Support. Nếu mỗi nhóm hiểu PENDING khác nhau, backlog dù sắp thứ tự tốt vẫn dẫn tới sản phẩm sai.
+Organizers, Product Owner, Developers, testers, and Support must share these definitions. If groups interpret PENDING differently, even a well-ordered backlog builds the wrong product.
 
-### 3.4. Product Goal mẫu
+### 3.4. Sample Product Goal
 
-> **Trong giai đoạn đầu, học viên có thể gửi đăng ký workshop, tự xem trạng thái đúng và không bị hiểu nhầm rằng yêu cầu PENDING đã giữ chỗ; người tổ chức không xác nhận vượt sức chứa.**
+> **In the first phase, learners can submit workshop registrations, check accurate status themselves, and avoid misreading PENDING requests as reserved seats; organizers never confirm past capacity.**
 
-Đây là **mục tiêu định hướng**, chưa phải một metric hoàn chỉnh. Nhóm có thể kiểm:
-- Tỷ lệ học viên hiểu đúng trạng thái trong một tác vụ có ngữ cảnh.
-- Tỷ lệ đăng ký hợp lệ/hoàn tất theo định nghĩa.
-- Số câu hỏi Support về trạng thái trên một đơn vị đăng ký.
-- Không có vi phạm quy tắc sức chứa trong các test và giám sát cần thiết.
-- Khả năng phục hồi/không phát thông điệp xác nhận giả khi lỗi mạng.
+This is **directional intent**, not yet a complete metric. The team can track:
+- Share of learners interpreting statuses accurately in contextual tasks.
+- Valid/completed registration rate per definition.
+- Status inquiries to Support per unit of registrations.
+- Zero capacity-rule breaches across required tests and monitoring.
+- Resilience / zero false confirmation notices on network errors.
 
-Một Product Goal tốt tạo cơ sở **chọn và bỏ** tính năng. Email đẹp hoặc biểu đồ quản trị chỉ có giá trị tương đối khi xét mục tiêu này.
+A sharp Product Goal justifies **picking and dropping** features. Pretty emails or admin charts hold only relative value against this goal.
 
-## 4. Khám phá nhu cầu trước khi viết backlog
+## 4. Discovering Needs Before Writing the Backlog
 
-### 4.1. Thu tín hiệu từ nhiều nguồn
+### 4.1. Gathering Signals from Multiple Sources
 
-Nhóm giả định thực hiện:
-1. Phỏng vấn một số học viên vừa gửi đăng ký.
-2. Quan sát nhân viên Support trả lời câu hỏi phổ biến.
-3. Cùng người tổ chức vẽ quy trình xác nhận và sức chứa.
-4. Đọc một mẫu dữ liệu sự cố và sai lệch bảng tính.
-5. Phân tích sự khác nhau giữa đăng ký “đã gửi” và “đã được chấp nhận”.
-6. Xác định điều kiện dữ liệu cá nhân cần bảo vệ.
-7. Liệt kê các câu chưa biết có thể ảnh hưởng thứ tự công việc.
+Suppose the team conducts:
+1. Interviews with several learners who recently submitted.
+2. Shadowing Support answering common inquiries.
+3. Mapping confirmation and capacity workflows with organizers.
+4. Reviewing a sample of incidents and spreadsheet mismatches.
+5. Analyzing differences between "submitted" and "accepted" registrations.
+6. Identifying personal data needing protection.
+7. Listing unknowns likely to affect work ordering.
 
-Các cuộc phỏng vấn nhỏ **không tạo chân lý đại diện cho mọi người dùng**. Chúng giúp nhận diện câu hỏi cần kiểm bằng các nguồn khác.
+Small interviews **do not represent all users as absolute truth**. They reveal questions to cross-check via other sources.
 
-### 4.2. Tách nhu cầu khỏi giải pháp đề xuất
+### 4.2. Separating Needs from Proposed Solutions
 
-| Phát biểu nghe được | Nhu cầu có thể ở phía sau | Câu hỏi kiểm chứng |
+| Statement Heard | Possible Underlying Need | Verification Question |
 | --- | --- | --- |
-| “Hãy gửi SMS ngay.” | Muốn biết trạng thái kịp thời | Người dùng cần biết lúc nào, kênh nào thực sự hữu ích? |
-| “Làm dashboard trước.” | Người tổ chức muốn quyết định nhanh | Thông tin nào thiếu, hiện mất bao lâu tìm? |
-| “Nút Xác nhận phải xanh.” | Muốn tránh nhập nhằng kết quả | Học viên hiểu ý nghĩa trạng thái không? |
-| “Cho phép đăng ký dù hết chỗ.” | Không muốn mất người quan tâm | Có quy trình waitlist và kỳ vọng rõ không? |
-| “Xuất Excel là đủ.” | Cần báo cáo và đối chiếu | Ai dùng, dữ liệu nào, có chứa thông tin nhạy cảm không? |
+| "Send SMS immediately." | Wants timely status visibility | When do users need updates, and which channel truly helps? |
+| "Build the dashboard first." | Organizers want faster decisions | Which info is missing, and how long does lookup take now? |
+| "Confirm button must be green." | Wants unambiguous outcomes | Do learners understand what statuses mean? |
+| "Allow registration even when full." | Doesn't want to lose interested users | Is there a waitlist process and clear expectation? |
+| "Excel export is enough." | Needs reporting and reconciliation | Who uses it, what fields, any sensitive data? |
 
-**Không copy câu “Hãy gửi SMS” thành user story ngay** nếu chưa biết lợi ích và trạng thái nghiệp vụ. Giải pháp có thể là trang trạng thái, email có điều kiện, hoặc thông báo khi CONFIRMED – tất cả đều cần so rủi ro, chi phí và giá trị.
+**Do not copy "Send SMS" straight into a user story** before knowing benefits and business states. Solutions could be a status page, conditional email, or CONFIRMED-only alert—each weighed on risk, cost, and value.
 
-### 4.3. Bản đồ hành trình người dùng
+### 4.3. User Journey Map
 
 ~~~text
-Xem workshop -> Chọn phiên -> Gửi yêu cầu
-    -> Nhận mã tra cứu an toàn -> Xem PENDING
-    -> Chờ người tổ chức xử lý
-    -> Xem CONFIRMED hoặc trạng thái khác
-    -> Tham dự / hủy theo chính sách
+Browse workshops -> Pick session -> Submit request
+    -> Receive safe lookup code -> See PENDING
+    -> Wait for organizer action
+    -> See CONFIRMED or other status
+    -> Attend / cancel per policy
 ~~~
 
-Với mỗi bước, gắn:
-- **Mục tiêu người dùng.**
-- **Rủi ro nếu hiểu sai.**
-- **Nguồn dữ liệu có thẩm quyền.**
-- **Khả năng kiểm thử/giao lát cắt nhỏ.**
-- **Giả định cần đo.**
+To each step, attach:
+- **User goal.**
+- **Risk if misunderstood.**
+- **Authoritative data source.**
+- **Testability / small sliceability.**
+- **Assumptions to measure.**
 
-### 4.4. Example mapping cho một điểm quan trọng
+### 4.4. Example Mapping for a Critical Point
 
-**Câu hỏi nghiệp vụ:** “Đăng ký PENDING đã giữ chỗ chưa?”
+**Business question:** "Does a PENDING registration hold a seat?"
 
-| Thành phần | Nội dung |
+| Element | Content |
 | --- | --- |
-| **Rule** | PENDING chỉ xác nhận đã nhận yêu cầu, chưa giữ chỗ |
-| **Ví dụ bình thường** | Người học gửi form, nhận mã, trang hiển thị PENDING |
-| **Ví dụ đối lập** | Hai học viên đăng ký suất cuối; chỉ người được CONFIRMED theo giao dịch hợp lệ mới chiếm suất |
-| **Trường hợp lỗi** | API timeout; giao diện không hiển thị CONFIRMED từ suy đoán |
-| **Câu hỏi chưa rõ** | Khi hết chỗ thì CANCELLED, REJECTED hay WAITLISTED? Có cần kênh thông báo? |
-| **Đầu ra** | Acceptance criteria/test và PBI cần làm rõ |
+| **Rule** | PENDING confirms request receipt only, not a seat reservation |
+| **Normal example** | Learner submits form, gets code, page displays PENDING |
+| **Counter-example** | Two learners request last seat; only the validly CONFIRMED transaction claims it |
+| **Error case** | API times out; UI does not guess CONFIRMED |
+| **Open question** | When full, is status CANCELLED, REJECTED, or WAITLISTED? Are alert channels needed? |
+| **Output** | Acceptance criteria/tests and PBIs needing clarification |
 
-Khi câu hỏi chưa được giải, ghi là **open question với owner**; không tạo AC chắc chắn dựa trên giả định chưa được thống nhất.
+Leave unresolved questions as **open questions with owners**; never lock ACs around unagreed assumptions.
 
-## 5. Viết user stories có giá trị và có thể kiểm chứng
+## 5. Writing Valuable, Verifiable User Stories
 
-### 5.1. Mẫu user story
+### 5.1. User Story Template
 
-> Là **[đối tượng]**, tôi muốn **[khả năng hoặc nhu cầu]**, để **[lợi ích/kết quả]**.
+> As **[actor]**, I want **[capability or need]**, so that **[benefit/outcome]**.
 
-Đây là **một công cụ diễn đạt**, không phải định dạng bắt buộc của Scrum hay thay thế hội thoại và test. Một PBI có thể là lỗi, thử nghiệm, nợ kỹ thuật hoặc công việc rủi ro nếu phục vụ Product Goal.
+This is **an expression tool**, not a Scrum mandate or replacement for dialogue and tests. A PBI can be a bug, experiment, technical debt, or risk item if it serves the Product Goal.
 
-### 5.2. Bốn user stories ban đầu
+### 5.2. Four Initial User Stories
 
-**US-01 – Gửi yêu cầu đăng ký**
+**US-01 – Submit Registration Request**
 
-> Là học viên, tôi muốn gửi yêu cầu đăng ký workshop và nhận mã tra cứu, để biết yêu cầu đã đến hệ thống và có thể xem tiến triển mà không gửi lặp.
+> As a learner, I want to submit a workshop registration request and receive a lookup code so that I know my request landed and can check progress without resending.
 
-**US-02 – Xác nhận chỗ đúng sức chứa**
+**US-02 – Confirm Seats Within Capacity**
 
-> Là người tổ chức, tôi muốn xác nhận đăng ký theo số chỗ còn lại, để không giữ vượt sức chứa khi có các yêu cầu đồng thời.
+> As an organizer, I want to confirm registrations against remaining seats so that capacity is never exceeded under concurrent requests.
 
-**US-03 – Xem trạng thái đáng tin**
+**US-03 – View Trustworthy Status**
 
-> Là học viên, tôi muốn xem yêu cầu đang PENDING hay đã CONFIRMED, để quyết định có thể tham dự và không hiểu nhầm chỗ đã được giữ.
+> As a learner, I want to see whether my request is PENDING or CONFIRMED so that I can plan attendance and never mistakenly assume my seat is held.
 
-**US-04 – Nhận thông báo xác nhận**
+**US-04 – Receive Confirmation Alert**
 
-> Là học viên đã được xác nhận, tôi muốn nhận thông báo kết quả trên kênh thích hợp, để không cần liên tục kiểm tra trang trạng thái.
+> As a confirmed learner, I want to receive outcome notifications on a suitable channel so that I don't keep refreshing the status page.
 
-### 5.3. Stories chưa đủ tốt thường có triệu chứng nào?
+### 5.3. Common Symptoms of Weak Stories
 
-| Story chưa tốt | Vấn đề | Cách cải thiện |
+| Weak Story | Problem | How to Improve |
 | --- | --- | --- |
-| “Làm database đăng ký” | Là task kỹ thuật, không nói giá trị trực tiếp | Gắn với quy tắc xác nhận chỗ và test nghiệp vụ |
-| “Là admin tôi muốn dashboard thật đẹp” | Kết quả mơ hồ, AC không rõ | Hỏi quyết định cần hỗ trợ, thông tin nào bắt buộc |
-| “Là học viên tôi muốn mọi tính năng” | Quá lớn, không hoàn tất tăng dần | Chia theo hành trình và rủi ro |
-| “Gửi SMS mỗi lần PENDING” | Chọn giải pháp trước khi hiểu nhu cầu | Kiểm nhu cầu về thời điểm và ý nghĩa trạng thái |
-| “Hiển thị trạng thái đúng” | Chưa rõ đúng nghĩa gì | Đặt rule PENDING/CONFIRMED, timeout, quyền |
-| “Đã merge API là Done” | Phần kỹ thuật chưa phải Increment | Đo theo DoD và hành vi người dùng |
+| "Build registration database" | Technical task, states no direct value | Link to seat-confirmation rules and business tests |
+| "As admin I want a pretty dashboard" | Vague outcome, unclear AC | Ask which decisions need support and required data |
+| "As learner I want all features" | Oversized, not incrementally finishable | Slice by journey and risk |
+| "Send SMS on every PENDING" | Locks solution before understanding need | Check timing needs and status comprehension |
+| "Display accurate status" | Unclear what accurate means | Specify PENDING/CONFIRMED, timeout, permission rules |
+| "API merged is Done" | Technical piece is not an Increment | Measure by DoD and user behavior |
 
-### 5.4. Kiểm tra INVEST một cách thực dụng
+### 5.4. Checking INVEST Pragmatically
 
-INVEST thường gợi ý story nên **Independent, Negotiable, Valuable, Estimable, Small, Testable**. Đây là heuristic, không phải điều kiện cưỡng ép mọi PBI độc lập tuyệt đối. Ví dụ US-03 vẫn phụ thuộc nguồn dữ liệu trạng thái; mục tiêu là **làm rõ và giảm sự phụ thuộc gây chờ**, không giả định mỗi story sống tách hệ thống.
+INVEST suggests stories be **Independent, Negotiable, Valuable, Estimable, Small, Testable**. It is a heuristic, not a mandate making every PBI totally isolated. US-03 still depends on the status data source; the aim is **exposing and reducing wait-causing dependencies**, not pretending stories live outside a system.
 
-Khi chưa ước lượng được vì vấn đề quá mơ hồ, giải pháp tốt có thể là **một hoạt động khám phá có timebox** và đầu ra cần quyết, không tùy tiện gán point cao để che rủi ro.
+When estimation fails due to vagueness, try a **timeboxed discovery activity** with clear decision outputs rather than slapping high points onto unknown risk.
 
-## 6. Acceptance criteria, Definition of Done và bằng chứng sản phẩm
+## 6. Acceptance Criteria, Definition of Done, and Product Evidence
 
-### 6.1. Acceptance criteria của US-03
+### 6.1. Acceptance Criteria for US-03
 
-1. Nếu trạng thái nghiệp vụ là PENDING, giao diện hiển thị PENDING theo nội dung nhất quán; ở bản đầu có thể hiển thị “Đang chờ xác nhận”.
-2. Nếu CONFIRMED có thẩm quyền, giao diện hiển thị “Đã xác nhận” và thông tin phù hợp.
-3. Nếu API timeout hoặc lỗi, giao diện **không tự suy đoán** trạng thái mới là CONFIRMED.
-4. Học viên không xem được dữ liệu đăng ký của người khác.
-5. Các thông điệp không tiết lộ thông tin nhạy cảm.
-6. Test trạng thái, xử lý lỗi, quyền truy cập và tích hợp phù hợp phải đạt.
+1. If business status is PENDING, UI shows PENDING consistently; initial copy may say "Đang chờ xác nhận" ("Awaiting confirmation").
+2. If authoritatively CONFIRMED, UI shows "Đã xác nhận" ("Confirmed") and matching details.
+3. If the API times out or errors, UI **does not guess** the new status as CONFIRMED.
+4. Learners cannot view another person's registration data.
+5. Messages never disclose sensitive information.
+6. Relevant status, error-handling, access-control, and integration tests pass.
 
-Các AC ban đầu bảo vệ nghiệp vụ cơ bản nhưng **chưa kiểm trực tiếp mức hiểu của người học**. Khoảng trống này sẽ được phát hiện sau feedback và dẫn tới điều chỉnh backlog.
+Initial ACs guard basic business logic yet **do not directly test learner comprehension**. Feedback later exposes that gap and drives backlog updates.
 
-### 6.2. Ví dụ kịch bản kiểm chứng
+### 6.2. Verification Scenario Examples
 
 ~~~gherkin
-Tính năng: Học viên xem trạng thái đăng ký
+Feature: Learner views registration status
 
-  Tình huống: Đăng ký đang PENDING
-    Cho trước một đăng ký thuộc học viên hiện tại có trạng thái PENDING
-    Khi học viên mở trang trạng thái
-    Thì trang hiển thị "Đang chờ xác nhận"
-    Và không hiển thị nhãn "Đã xác nhận"
+  Scenario: Registration is PENDING
+    Given a registration belonging to the current learner with status PENDING
+    When the learner opens the status page
+    Then the page displays "Đang chờ xác nhận"
+    And does not display the label "Đã xác nhận"
 
-  Tình huống: Đăng ký đã được xác nhận
-    Cho trước một đăng ký thuộc học viên hiện tại có trạng thái CONFIRMED
-    Khi học viên mở trang trạng thái
-    Thì trang hiển thị "Đã xác nhận"
+  Scenario: Registration has been confirmed
+    Given a registration belonging to the current learner with status CONFIRMED
+    When the learner opens the status page
+    Then the page displays "Đã xác nhận"
 
-  Tình huống: API trả lỗi tạm thời
-    Cho trước yêu cầu lấy trạng thái mới gặp lỗi
-    Khi giao diện cập nhật
-    Thì giao diện thông báo chưa thể xác minh trạng thái mới
-    Và không tự xác nhận chỗ cho học viên
+  Scenario: API returns temporary error
+    Given the request to fetch latest status fails
+    When the UI refreshes
+    Then the UI states the latest status could not yet be verified
+    And does not self-confirm a seat for the learner
 
-  Tình huống: Không có quyền truy cập
-    Cho trước học viên B không sở hữu đăng ký của học viên A
-    Khi B yêu cầu xem trạng thái của A
-    Thì hệ thống không tiết lộ dữ liệu đăng ký của A
+  Scenario: Unauthorized access
+    Given learner B does not own learner A's registration
+    When B requests to view A's status
+    Then the system does not leak A's registration data
 ~~~
 
-Đây là **đặc tả minh họa**, chưa chứng minh hệ thống được triển khai an toàn. Test đồng thời, transaction, tích hợp, môi trường và chính sách dữ liệu vẫn cần được thiết kế.
+These are **illustrative specs**, not proof the system is safely built. Concurrency, transactions, integration, environments, and data policies still need design and testing.
 
-### 6.3. Acceptance criteria khác Definition of Done
+### 6.3. Acceptance Criteria Differ from Definition of Done
 
-- **Acceptance criteria:** điều kiện chấp nhận cụ thể của một PBI/user story.
-- **Definition of Done:** cam kết chất lượng chung để Increment được coi là Done, thường gồm tích hợp, kiểm thử thích hợp, review, an toàn và các yêu cầu khác của sản phẩm/tổ chức.
+- **Acceptance criteria:** specific acceptance conditions for one PBI/user story.
+- **Definition of Done:** shared quality commitment for an Increment to count as Done—typically integration, suitable testing, reviews, safety, and other product/org requirements.
 
-Một PBI đáp ứng AC về câu chữ nhưng còn lỗi quyền dữ liệu **chưa đạt Done**. Một PBI đã merge và có unit tests cũng **chưa tự đạt Done** nếu Definition of Done yêu cầu integration kiểm chứng.
+A PBI passing word-for-word AC while leaking data permissions **is not Done**. A merged PBI with unit tests alone **is not Done** if Definition of Done demands integration verification.
 
-### 6.4. Bằng chứng outcome còn khác cả hai
+### 6.4. Outcome Evidence Differs from Both
 
-AC và DoD trả lời “đã xây đúng điều đã thỏa thuận chưa?”. Outcome trả lời “**người dùng có nhận được giá trị như kỳ vọng không?**”.
+AC and DoD answer "did we build what was agreed right?" Outcome answers **"did users get expected value?"**
 
-Ví dụ AC ban đầu của trạng thái có thể đúng trong test, nhưng học viên vẫn nghĩ PENDING là đã giữ chỗ. Đó là **bằng chứng cần cập nhật hiểu biết về sản phẩm**, không phải lý do đổ lỗi cho người đã triển khai AC.
+Status AC may pass all tests while learners still misread PENDING as reserved. That is **evidence to update product understanding**, not a reason to blame whoever implemented AC.
 
-## 7. Chia nhỏ backlog để giao và học sớm
+## 7. Slicing the Backlog to Deliver and Learn Early
 
-### 7.1. Tránh chỉ chia theo tầng kỹ thuật
+### 7.1. Avoid Layer-Only Slicing
 
-Cách chia có rủi ro:
-- Ticket A: tạo database.
-- Ticket B: tạo REST API.
-- Ticket C: tạo màn hình.
-- Ticket D: viết test.
-- Ticket E: tích hợp.
+Risky split:
+- Ticket A: create database.
+- Ticket B: build REST API.
+- Ticket C: build screens.
+- Ticket D: write tests.
+- Ticket E: integrate.
 
-Nếu mỗi ticket “Done” riêng mà người dùng chưa làm được gì, **feedback sản phẩm đến muộn**.
+If each ticket hits local "Done" while users can do nothing, **product feedback arrives late**.
 
-Cách chia theo lát cắt:
-1. Gửi yêu cầu đăng ký và nhận mã tra cứu an toàn, trạng thái PENDING rõ theo định nghĩa.
-2. Người tổ chức xác nhận chỗ theo quy tắc sức chứa, có kiểm thử đồng thời.
-3. Học viên xem trạng thái từ nguồn đúng với quyền truy cập được bảo vệ.
-4. Làm rõ thông điệp khi chờ/timeout theo kết quả dùng thử.
-5. Thông báo CONFIRMED theo kênh phù hợp sau khi học được nhu cầu.
+Slice-oriented split:
+1. Submit registration request and get safe lookup code, with clear PENDING status per definition.
+2. Organizers confirm seats per capacity rules, with concurrency tests.
+3. Learners check status from authoritative source with protected permissions.
+4. Clarify wait/timeout messaging from trial feedback.
+5. Send CONFIRMED alerts via fitting channel once demand is learned.
 
-Một vertical slice có thể vẫn cần code ở nhiều tầng; khác biệt là **đầu ra có thể kiểm tra end-to-end**.
+A vertical slice still touches multiple layers; the difference is **outputs are testable end-to-end**.
 
-### 7.2. Giao tăng dần không có nghĩa phát hành sai nghiệp vụ
+### 7.2. Incremental Delivery Never Means Releasing Broken Business Logic
 
-Có thể dùng:
-- Môi trường demo với dữ liệu giả.
-- Feature flags/limited cohort có kiểm soát.
-- Mock API rõ tính chất để lấy phản hồi giao diện, nhưng không dùng kết quả mock làm bằng chứng nghiệp vụ production đã đúng.
-- Chế độ thử nội bộ trước khi chấp nhận đăng ký thật.
-- Bản release chỉ cho workshop giới hạn khi rủi ro đã được bảo vệ.
+Teams can use:
+- Demo environments with dummy data.
+- Feature flags / controlled limited cohorts.
+- Clearly scoped API mocks for UI feedback—never treating mock results as production correctness proof.
+- Internal dogfooding before accepting real registrations.
+- Releasing only for limited workshops once risks are guarded.
 
-**Không giao một luồng nhận đăng ký thật khi transaction sức chứa chưa an toàn**. Nếu chưa đủ guardrails, Increment có thể được kiểm nghiệm nội bộ thay vì công khai rộng.
+**Never ship a live registration flow while capacity transactions are unsafe.** Without guardrails, verify Increments internally rather than opening broadly.
 
-### 7.3. Dependency cần rõ nhưng không biến thành lời bào chữa
+### 7.3. Keep Dependencies Visible Without Turning Them into Excuses
 
-US-03 cần nguồn trạng thái hợp lệ. Nhóm có thể:
-- Thống nhất API contract sớm.
-- Dùng contract tests.
-- Pairing giữa người làm UI/API.
-- Tích hợp thường xuyên bằng CI.
-- Ghi blocker thay vì khởi động nhiều PBI khác.
-- Chọn một Sprint Goal tương ứng với lát cắt hoàn chỉnh.
+US-03 needs a valid status source. Teams can:
+- Align API contracts early.
+- Use contract tests.
+- Pair UI/API builders.
+- Integrate frequently via CI.
+- Expose blockers instead of starting more PBIs.
+- Pick a Sprint Goal matching a complete slice.
 
-Điều chỉnh backlog phải tính **khả năng hoàn tất** và risk; một item có giá trị cao nhưng hoàn toàn chưa rõ có thể cần một thí nghiệm khám phá trước.
+Backlog updates must weigh **finishability** and risk; high-value items full of unknowns may need discovery first.
 
-## 8. Tạo Product Backlog V0: bảng có thứ tự, không phải danh sách tùy ý
+## 8. Creating Product Backlog V0: An Ordered Table, Not a Wish List
 
-### 8.1. Những trường tối thiểu đủ để quyết định
+### 8.1. Minimum Fields for Decisions
 
-Một PBI có thể ghi:
-- **ID** và tên ngắn.
-- **Ai/giá trị hoặc rủi ro cần giải**.
-- **Kết quả/AC và liên kết Product Goal**.
-- **Trạng thái**: chưa bắt đầu, đang làm, Done; phân biệt khỏi thứ tự.
-- **Mức độ hiểu rõ/phụ thuộc chính**.
-- **Kích thước hoặc nỗ lực tương đối** (nếu cần để forecast).
-- **Thứ tự trong Product Backlog** và **rationale**.
-- **Nguồn bằng chứng, ngày xem lại** khi cần.
+A PBI can record:
+- **ID** and short title.
+- **Actor / value or risk addressed.**
+- **Outcome/AC and Product Goal link.**
+- **Status:** not started, in progress, Done—kept separate from ordering.
+- **Clarity / main dependencies.**
+- **Relative size or effort** (if forecasting requires it).
+- **Order in Product Backlog** and **rationale**.
+- **Evidence source, review date** as needed.
 
-Scrum Guide không yêu cầu mọi Product Backlog phải có đúng các cột này; các trường là **mẫu thực hành để tăng minh bạch**.
+The Scrum Guide does not mandate these exact columns; fields are **practical aids for transparency**.
 
-### 8.2. Product Backlog V0 (trước feedback)
+### 8.2. Product Backlog V0 (Pre-Feedback)
 
-Product Goal: học viên gửi đăng ký, hiểu trạng thái và không xác nhận vượt chỗ.
+Product Goal: learners submit registrations, understand status, and never confirm past capacity.
 
-| Thứ tự V0 | ID | PBI / mục tiêu | Giá trị hoặc rủi ro | Phụ thuộc chính | Trạng thái ban đầu |
+| V0 Order | ID | PBI / Objective | Value or Risk | Key Dependencies | Initial Status |
 | ---: | --- | --- | --- | --- | --- |
-| **1** | PB-01 | Gửi yêu cầu, nhận mã tra cứu, lưu PENDING | Có đầu vào cho hành trình | Quyền, định danh request | Ready |
-| **2** | PB-02 | Xác nhận chỗ với kiểm tra sức chứa nhất quán | Tránh giữ vượt chỗ | Transaction và rule nghiệp vụ | Ready |
-| **3** | PB-03 | Trang xem PENDING/CONFIRMED theo quyền | Học viên biết kết quả từ nguồn đúng | PB-01, PB-02, status API | Ready |
-| **4** | PB-04 | Email sau khi CONFIRMED | Giảm nhu cầu phải kiểm thủ công | PB-02, notification service | Refinement |
-| **5** | PB-05 | Trang nhà tổ chức xem danh sách và sức chứa | Hỗ trợ quản lý phiên | Quyền admin, dữ liệu đăng ký | Refinement |
-| **6** | PB-06 | Lọc và tìm workshop | Giúp chọn phiên phù hợp | Dữ liệu workshop | Candidate |
-| **7** | PB-07 | Học viên gửi yêu cầu hủy đăng ký | Hỗ trợ thay đổi kế hoạch | PB-01/02, rule giải phóng chỗ | Candidate |
-| **8** | PB-08 | Xuất danh sách đăng ký | Hỗ trợ báo cáo có kiểm soát | PB-05, quyền dữ liệu | Candidate |
-| **9** | PB-09 | Theo dõi lỗi trạng thái và thời gian phản hồi | Độ tin cậy, có bằng chứng lỗi | Logging/observability | Candidate |
-| **10** | PB-10 | Xử lý lỗi tải trạng thái và timeout đầy đủ | Tránh thông báo sai khi lỗi | PB-03, test lỗi mạng | Candidate |
+| **1** | PB-01 | Submit request, get lookup code, save PENDING | Entry point to journey | Permissions, request ID | Ready |
+| **2** | PB-02 | Confirm seat with consistent capacity check | Prevent overbooking | Transactions and business rules | Ready |
+| **3** | PB-03 | Authorized PENDING/CONFIRMED status page | Learners read truth from source | PB-01, PB-02, status API | Ready |
+| **4** | PB-04 | Email after CONFIRMED | Cut manual checking need | PB-02, notification service | Refinement |
+| **5** | PB-05 | Organizer view of roster and capacity | Support session management | Admin rights, registration data | Refinement |
+| **6** | PB-06 | Filter and search workshops | Help pick matching session | Workshop data | Candidate |
+| **7** | PB-07 | Learner cancellation request | Support plan changes | PB-01/02, seat-release rules | Candidate |
+| **8** | PB-08 | Export registration list | Controlled reporting | PB-05, data permissions | Candidate |
+| **9** | PB-09 | Track status errors and response latency | Reliability, error evidence | Logging/observability | Candidate |
+| **10** | PB-10 | Full status-load error and timeout handling | Prevent wrong alerts on errors | PB-03, network-error tests | Candidate |
 
-**V0 là bản đồ thứ tự giả định, không phải thứ tự tối ưu đã được chứng minh.** Lý do đặt PB-04 khá cao ban đầu là một giả định rằng email sẽ giảm Support; sau feedback giả định đó có thể không còn là ưu tiên tốt nhất.
+**V0 is a hypothetical ordering map, not proven optimal.** Placing PB-04 fairly high reflects an assumption that email cuts Support load; post-feedback that may no longer rank best.
 
-### 8.3. Phân biệt trạng thái với thứ tự
+### 8.3. Separate Status from Order
 
-- **Thứ tự 1** không có nghĩa PBI đã bắt đầu.
-- **Ready** không có nghĩa Product Owner đã cam kết ngày phát hành.
-- **Candidate** không có nghĩa kém quan trọng mãi mãi.
-- **Done** là kết quả đáp ứng DoD, không bị “xếp lại” như việc chưa làm.
-- Có thể giữ lịch sử PBI Done trong công cụ, còn **active backlog** chỉ hiển thị việc còn có thể lựa chọn.
-- Một PBI có thể **được chia, gộp, bỏ hoặc viết lại** khi học được điều mới.
+- **Order 1** does not mean work has started.
+- **Ready** does not mean the Product Owner promised a launch date.
+- **Candidate** does not mean permanently unimportant.
+- **Done** is a DoD-compliant result, not re-ordered like undone tasks.
+- Keep Done PBIs in history while keeping **active backlog** limited to selectable work.
+- PBIs can **split, merge, drop, or rewrite** as learning happens.
 
-### 8.4. Vì sao đây là Product Backlog chứ không phải Sprint Backlog?
+### 8.4. Why Is This the Product Backlog, Not the Sprint Backlog?
 
-Trong Scrum:
-- **Product Backlog** là danh sách có thứ tự nổi lên từ những điều cần làm để cải thiện sản phẩm; Product Owner chịu trách nhiệm hiệu quả quản lý và thứ tự.
-- **Sprint Backlog** gồm Sprint Goal, những PBI được chọn và kế hoạch của Developers để giao Increment trong Sprint.
-- Thay đổi thứ tự **Product Backlog** không cho phép một người ngoài nhóm tự động xóa/chèn task trong **Sprint Backlog** mà không xét Sprint Goal, trách nhiệm và thương lượng phạm vi.
+In Scrum:
+- **Product Backlog** is the emergent, ordered list of what improves the product; Product Owner is accountable for effective management and ordering.
+- **Sprint Backlog** comprises Sprint Goal, selected PBIs, and Developers' plan to deliver the Increment.
+- Re-ordering the **Product Backlog** does not let outsiders drop/inject tasks in the **Sprint Backlog** without considering the Sprint Goal, accountabilities, and scope negotiation.
 
-Điểm này đặc biệt quan trọng khi một feedback cấp thiết đến **giữa Sprint**.
+This distinction becomes critical when urgent feedback arrives **mid-Sprint**.
 
-## 9. Sắp thứ tự V0 bằng giá trị, rủi ro, phụ thuộc và khả năng học
+## 9. Ordering V0 by Value, Risk, Dependencies, and Learning
 
-### 9.1. Không có một công thức chấm điểm bắt buộc
+### 9.1. There Is No Mandatory Scoring Formula
 
-Các yếu tố cần xét:
-1. **Liên kết Product Goal:** giúp mục tiêu ra sao?
-2. **Giá trị cho người dùng:** tác vụ hoặc vấn đề thật nào được giải?
-3. **Mức nguy hại/rủi ro:** sai dữ liệu, bảo mật, nghĩa vụ bắt buộc?
-4. **Độ khẩn/cost of delay:** bỏ lỡ thời điểm nào khi chậm?
-5. **Cơ hội học:** PBI nào kiểm giả định ảnh hưởng lớn?
-6. **Kích thước/công sức:** có thể giao lát cắt nhỏ hơn không?
-7. **Phụ thuộc:** điều gì phải có trước và làm thế nào giảm chờ?
-8. **Độ tin cậy của bằng chứng:** quan sát thật hay yêu cầu của một người?
-9. **Chi phí dài hạn:** vận hành, CI, dữ liệu, quản lý thay đổi.
-10. **Guardrails:** có yêu cầu không được đánh đổi bằng điểm số?
+Factors to weigh:
+1. **Product Goal link:** how does it advance the goal?
+2. **User value:** which real task or problem is solved?
+3. **Harm / risk level:** bad data, security, mandatory obligations?
+4. **Urgency / cost of delay:** what window closes if delayed?
+5. **Learning opportunity:** which PBI tests high-impact assumptions?
+6. **Size / effort:** can a smaller slice ship?
+7. **Dependencies:** what prerequisites come first and how do we cut waits?
+8. **Evidence reliability:** real observations or one person's request?
+9. **Long-term cost:** operations, CI, data, change management.
+10. **Guardrails:** requirements that scores cannot trade off?
 
-### 9.2. Ví dụ chấm điểm chỉ để trao đổi
+### 9.2. Example Scoring for Discussion Only
 
-Giả sử nhóm tạm dùng thang 1–5 để **so mức giá trị theo Product Goal, độ khẩn và giảm rủi ro**, và dùng t-shirt size S/M/L để gợi ý độ lớn. Đây là thang **cục bộ minh họa**, không phải dự báo định lượng.
+Suppose the team temporarily uses a 1–5 scale for **Product Goal value, urgency, and risk reduction**, plus T-shirt sizes S/M/L for rough bulk. These are **illustrative local scales**, not quantitative forecasts.
 
-| ID | Giá trị 1–5 | Khẩn 1–5 | Giảm rủi ro 1–5 | Size | Nhận định |
+| ID | Value 1–5 | Urgency 1–5 | Risk Reduction 1–5 | Size | Assessment |
 | --- | ---: | ---: | ---: | --- | --- |
-| PB-01 | 5 | 5 | 3 | M | Cần có để học viên gửi yêu cầu |
-| PB-02 | 5 | 5 | 5 | M/L | Guardrail sức chứa, không được bỏ |
-| PB-03 | 5 | 4 | 4 | M | Tạo trạng thái tự phục vụ |
-| PB-04 | 4 | 3 | 1 | M | Giả định email giảm câu hỏi, chưa kiểm |
-| PB-05 | 3 | 2 | 2 | L | Quản trị cần rõ tác vụ trước |
-| PB-09 | 2 | 2 | 4 | S/M | Có thể tăng khi phát hiện lỗi thực |
-| PB-10 | 3 | 2 | 4 | S | Rủi ro timeout chưa được kiểm đủ |
+| PB-01 | 5 | 5 | 3 | M | Needed for learners to submit |
+| PB-02 | 5 | 5 | 5 | M/L | Capacity guardrail; non-negotiable |
+| PB-03 | 5 | 4 | 4 | M | Enables self-service status |
+| PB-04 | 4 | 3 | 1 | M | Assumes email cuts inquiries; untested |
+| PB-05 | 3 | 2 | 2 | L | Admin needs clear tasks first |
+| PB-09 | 2 | 2 | 4 | S/M | May rise if real errors surface |
+| PB-10 | 3 | 2 | 4 | S | Timeout risk under-tested |
 
-**Không cộng bừa các số để ra “điểm ưu tiên tuyệt đối”**. Ví dụ PB-02 phải đáp ứng bất biến an toàn, không thể bị đẩy xuống chỉ vì size lớn. Nếu dùng một công thức tỷ số (ví dụ weighted score/size), phải nêu rõ cách chuẩn hóa, độ bất định và trường hợp bắt buộc vượt xếp hạng.
+**Never sum numbers blindly into "absolute priority."** PB-02 enforces safety invariants and cannot sink just for being Large. If using ratios (e.g., weighted score/size), state normalization rules, uncertainty, and mandatory overrides.
 
-### 9.3. Phân biệt rủi ro và giá trị
+### 9.3. Distinguish Risk from Value
 
-Một PBI kỹ thuật như “test xử lý đồng thời suất cuối” có thể không trực tiếp tạo màn hình mới nhưng **bảo vệ giá trị và quyền lợi người dùng**. Hãy liên kết nó tới risk, DoD và Product Goal, không gán “giá trị bằng 0” chỉ vì người dùng không nhìn thấy một nút mới.
+A technical PBI like "last-seat concurrency tests" creates no visible screen yet **protects user value and rights**. Link it to risks, DoD, and Product Goal rather than assigning "0 value" just because users see no new button.
 
-### 9.4. Lý do thứ tự V0 phải truy vết được
+### 9.4. V0 Ordering Rationale Must Be Traceable
 
-| Quyết định V0 | Lý do | Giả định cần kiểm |
+| V0 Decision | Rationale | Assumption to Test |
 | --- | --- | --- |
-| PB-01/02/03 lên đầu | Tạo hành trình đăng ký và trạng thái đáng tin | Người dùng hiểu trạng thái nếu có trang tự xem |
-| PB-04 thứ 4 | Stakeholder tin email sẽ giảm câu hỏi | Học viên thực cần email hay lời giải thích ngay tại trang? |
-| PB-05 thứ 5 | Người tổ chức muốn thấy dữ liệu | Dashboard có giảm lỗi/quá tải đáng kể hơn cải tiến UI? |
-| PB-09/10 phía dưới | Chưa có dữ kiện đủ về tần suất lỗi | Hệ thống có vấn đề khi mất mạng/timeouts không? |
+| PB-01/02/03 at top | Creates registration flow and reliable status | Users understand status via self-lookup page |
+| PB-04 at 4 | Stakeholders believe email cuts inquiries | Do learners truly want email or clearer in-page copy? |
+| PB-05 at 5 | Organizers want data visibility | Does a dashboard reduce errors/load more than UI clarity? |
+| PB-09/10 lower | Insufficient data yet on error rates | Does the system struggle on network drops/timeouts? |
 
-Thứ tự tốt ban đầu là **phán đoán minh bạch có khả năng đổi**, không phải lời khẳng định “chúng ta đã dự báo tương lai đúng”.
+A solid initial order is a **transparent, changeable judgment**, never a claim "we predicted the future right."
 
-## 10. Thiết kế một Increment nhỏ và kế hoạch lấy phản hồi
+## 10. Designing a Small Increment and Feedback Plan
 
-### 10.1. Increment đầu tiên nên kiểm gì?
+### 10.1. What Should the First Increment Test?
 
-Trong một Sprint hoặc chu kỳ delivery giả định, nhóm chọn lát cắt đầu tiên từ PB-01, PB-02, PB-03 trong phạm vi **có khả năng hoàn tất**, thay vì nhận cả 10 PBI để giữ người bận.
+In a hypothetical Sprint or delivery cycle, the team picks a finishable first slice from PB-01, PB-02, PB-03 rather than pulling all 10 PBIs to look busy.
 
-**Sprint Goal mẫu:**
+**Sample Sprint Goal:**
 
-> “Học viên có thể gửi yêu cầu đăng ký và xem trạng thái đúng từ nguồn đáng tin, còn người tổ chức có thể xác nhận chỗ mà không vượt sức chứa trong phạm vi thử nghiệm.”
+> "Learners can submit registration requests and view accurate status from a trusted source, while organizers confirm seats without exceeding capacity in pilot scope."
 
-Developers cùng Product Owner làm rõ scope; Developers lập kế hoạch. Nếu các PBI quá lớn hoặc rủi ro cao, nhóm nên giảm phạm vi hoặc kéo dài quan sát thích hợp, **không hạ DoD**.
+Developers and Product Owner clarify scope; Developers plan. If PBIs prove too big or risky, trim scope or adjust observation windows—**never lower DoD**.
 
-### 10.2. Công việc kỹ thuật giúp Increment Done
+### 10.2. Technical Work Helping the Increment Reach Done
 
-- Thiết kế transaction xác nhận chỗ nhất quán.
-- Test các trạng thái PENDING/CONFIRMED.
-- Test hai request tranh suất cuối.
-- Xác thực và phân quyền đọc đăng ký.
-- Handling timeout không tự khẳng định có chỗ.
-- CI tự động chạy test phù hợp.
-- Logging không lưu dữ liệu nhạy cảm không cần thiết.
-- Khả năng rollback hoặc tắt tính năng theo rủi ro.
-- Giao diện hiển thị rõ ràng trong phạm vi AC V0.
+- Consistent seat-confirmation transaction design.
+- Tests for PENDING/CONFIRMED states.
+- Tests for two requests competing for last seat.
+- Authentication and authorization for status reads.
+- Timeout handling never self-claiming a seat.
+- Automated CI running appropriate tests.
+- Logging without unnecessary sensitive personal info.
+- Rollback or feature-kill switch proportional to risk.
+- Clear UI within V0 AC scope.
 
-### 10.3. Chuẩn bị feedback trước khi giao
+### 10.3. Preparing Feedback Before Shipping
 
-Trước khi triển khai cho cohort nhỏ, nhóm ghi:
+Before opening to a small cohort, the team documents:
 
-| Câu hỏi muốn học | Phương pháp | Thước đo hoặc bằng chứng | Guardrail |
+| Learning Question | Method | Metric or Evidence | Guardrail |
 | --- | --- | --- | --- |
-| Học viên có hiểu PENDING chưa giữ chỗ? | Quan sát 30 người giả định làm tác vụ, hỏi lại ý nghĩa | Tỷ lệ hiểu đúng theo kịch bản | Không hiển thị xác nhận sai |
-| Học viên cần email hay chỉ cần trang trạng thái? | Phỏng vấn và quan sát lựa chọn kênh | Nhu cầu theo tình huống, không chỉ bình chọn | Quyền riêng tư, chống spam |
-| Có sai chỗ khi xác nhận đồng thời? | Test concurrency + telemetry phù hợp | Không vi phạm bất biến trong test/giám sát | Dừng rollout nếu có dấu hiệu vượt sức chứa |
-| Trạng thái có vấn đề khi timeout? | Thử mạng lỗi trên môi trường an toàn | UI không suy đoán CONFIRMED | Không thông báo sai |
-| Các PBI có bị nghẽn ở đâu? | Work item age, cycle time, blocked reasons | Queue và thời gian chờ | Không chạy KPI bằng bỏ test |
+| Do learners grasp PENDING != reserved? | Observe 30 hypothetical users doing task; ask meaning | Comprehension rate per script | No false confirmations |
+| Do learners need email or just lookup? | Interviews and channel choice observation | Situational need, not polls alone | Privacy, anti-spam |
+| Any overbooking on concurrent confirm? | Concurrency tests + appropriate telemetry | Zero invariant breaches in tests/monitoring | Halt rollout on capacity breach signs |
+| Does status break on timeout? | Fault-injection on safe environment | UI never guesses CONFIRMED | No false alerts |
+| Where do PBIs stall? | Work item age, cycle time, blocked reasons | Queues and wait times | Don't game KPIs by skipping tests |
 
-Không thu số điện thoại thật nếu chỉ cần kiểm cách hiểu trạng thái. Nếu thử với người dùng thật, tuân thủ chính sách đồng ý, bảo vệ dữ liệu và giới hạn rollout phù hợp.
+Do not collect real phone numbers merely to test status comprehension. If testing with real users, follow consent, data-protection, and rollout limits.
 
-### 10.4. Thực hành kỹ thuật XP để phản hồi sớm
+### 10.4. XP Practices for Early Feedback
 
-- **Test-driven development (TDD):** viết test về các quy tắc quan trọng khi phù hợp.
-- **Pair programming:** phối hợp ở giao dịch xác nhận chỗ/contract khó.
-- **Continuous integration:** tích hợp nhỏ thường xuyên, tránh cuối Sprint mới ghép.
-- **Refactoring:** giữ mã dễ sửa khi feedback đổi yêu cầu.
-- **Small releases:** rút ngắn thời gian tới bằng chứng.
-- **Collective ownership phù hợp:** giảm một người duy nhất nắm kiến thức trọng yếu.
+- **Test-driven development (TDD):** test critical rules where fitting.
+- **Pair programming:** pair on tricky seat-confirmation transactions/contracts.
+- **Continuous integration:** small frequent integrations instead of Sprint-end merges.
+- **Refactoring:** keep code easy to adjust when feedback shifts requirements.
+- **Small releases:** shorten time to real evidence.
+- **Appropriate collective ownership:** avoid single-person bottlenecks on critical code.
 
-Những thực hành này không bảo đảm sản phẩm đúng nhu cầu, nhưng giúp **đổi backlog rồi đổi mã an toàn và nhanh hơn**.
+These practices do not guarantee product-market fit, yet let teams **adjust backlog and code faster and safer**.
 
-## 11. Kết thúc Increment đầu: đã giao gì, chưa biết gì?
+## 11. End of First Increment: Delivered vs. Unknown
 
-Giả sử PB-01, PB-02, PB-03 **thật sự đạt DoD** và được thử trong phạm vi an toàn. Chúng được lưu thành các PBI **Done**, không còn nằm trong danh sách active backlog cần ưu tiên tiếp.
+Suppose PB-01, PB-02, PB-03 **truly meet DoD** and run in a safe trial. They move to **Done** history, leaving the active prioritized backlog.
 
-Nhóm đã có:
-- Một yêu cầu đăng ký được lưu ở PENDING, không khẳng định giữ chỗ.
-- Xác nhận chỗ theo điều kiện sức chứa được kiểm.
-- Trang trạng thái dựa trên API có quyền truy cập đúng.
-- CI/test kỹ thuật cho các kịch bản đã mô tả.
-- Khả năng quan sát hành vi người dùng trong một luồng nhỏ.
+The team now has:
+- Registration requests stored as PENDING without claiming a seat.
+- Capacity-checked seat confirmation.
+- Status page backed by properly authorized APIs.
+- CI/technical tests covering described scenarios.
+- User behavior observability on a small flow.
 
-Nhóm **chưa được biết chắc**:
-- Người học có thực sự phân biệt PENDING và CONFIRMED?
-- Email có phải cách tốt nhất để giảm Support?
-- Giao diện giải thích được tình huống timeout chưa?
-- Nhu cầu dashboard quản trị có đáng ưu tiên hơn sửa cách hiểu trạng thái?
-- Những số liệu từ cohort đầu có đại diện đủ không?
+The team **still does not know for sure**:
+- Do learners truly distinguish PENDING from CONFIRMED?
+- Is email the best way to cut Support load?
+- Does the UI explain timeout scenarios clearly?
+- Does an admin dashboard beat fixing status comprehension?
+- Is the initial cohort representative enough?
 
-**Done của Increment và đúng của Product Goal là hai phép kiểm khác nhau.** Phần tiếp theo sử dụng phản hồi để thay thứ tự các PBI còn mở, không tô lại lịch sử PBI đã Done.
+**Increment Done and Product Goal correctness are two distinct checks.** Next, feedback drives re-ordering open PBIs rather than rewriting history on Done items.
 
-## 12. Thu phản hồi có thể dẫn tới quyết định
+## 12. Gathering Actionable Feedback
 
-### 12.1. Những kênh phù hợp với Increment đầu
+### 12.1. Channels Fitting the First Increment
 
-Trong phiên thử mẫu giả định, nhóm dùng:
-- **Quan sát tác vụ:** cho học viên gửi đăng ký và nói rõ họ nghĩ đã được giữ chỗ chưa, trước khi người nghiên cứu giải thích.
-- **Support feedback:** ghi số câu hỏi liên quan trạng thái so với lượng đăng ký, phân biệt liên hệ lặp.
-- **Fault-injection test:** mô phỏng timeout/lỗi mạng để xem UI phản hồi an toàn và có thể thao tác tiếp không.
-- **Nhật ký hệ thống:** kiểm trạng thái được xác định từ nguồn có thẩm quyền; không đưa dữ liệu cá nhân không cần thiết vào dashboard.
-- **Phỏng vấn người tổ chức:** tìm một quyết định cụ thể mà họ chưa có thông tin để thực hiện.
-- **Sprint Review:** cùng stakeholder kiểm Increment thật và xem các quan sát, không chỉ chiếu phần giao diện đẹp.
-- **Flow metrics:** xem các PBI hoàn tất tốn bao lâu, review có bị chặn không; không dùng để xếp hạng người.
+In the hypothetical pilot, the team uses:
+- **Task observation:** have learners submit and state whether they think a seat is held before facilitators explain.
+- **Support feedback:** log status-related inquiries against registration volume, separating repeat contacts.
+- **Fault-injection tests:** simulate timeouts/network failures to verify UI responds safely and stays recoverable.
+- **System logs:** verify statuses come from authoritative sources without dumping unneeded personal data in dashboards.
+- **Organizer interviews:** identify one concrete decision lacking information today.
+- **Sprint Review:** inspect the live Increment and observations with stakeholders, not just pretty slides.
+- **Flow metrics:** check how long Done PBIs took and whether reviews blocked—never to rank people.
 
-Mỗi kênh trả lời một câu hỏi khác nhau. Không thay thử nghiệm nghiệp vụ bằng biểu đồ số người mở trang; không thay quan sát hành vi bằng lời khen “demo trông ổn”.
+Each channel answers a different question. Never replace task tests with page-view charts, or behavior observation with "demo looked nice" praise.
 
-### 12.2. Feedback log F01–F05 (tất cả dữ liệu giả định)
+### 12.2. Feedback Log F01–F05 (All Hypothetical Data)
 
-| ID | Nguồn và quan sát | Loại | Tác động có thể có | Mức tin cậy hiện tại |
+| ID | Source & Observation | Type | Potential Impact | Current Confidence |
 | --- | --- | --- | --- | --- |
-| **F01** | Trong 30 lượt thử, 20 người hiểu đúng PENDING chưa giữ chỗ; 10 người hiểu sai | Outcome/trải nghiệm | Người học dễ có kỳ vọng sai | Mẫu nhỏ; đủ tín hiệu để điều tra |
-| **F02** | 100 lượt đăng ký tạo 18 liên hệ Support liên quan câu hỏi trạng thái | Nhu cầu/Support | Tăng công sức hỗ trợ và bối rối | Chưa biết các liên hệ có trùng người |
-| **F03** | Trong 20 lần mô phỏng lỗi mạng, 3 lần trang đứng ở spinner lâu, không có hướng dẫn thử lại | Chất lượng/khả dụng | Học viên không biết kết quả mới | Mô phỏng có thể khác production |
-| **F04** | Một người tổ chức yêu cầu dashboard nhiều biểu đồ màu | Ý kiến stakeholder | Có thể hỗ trợ quản trị, chưa rõ quyết định nào | Chỉ một quan điểm, thiếu tác vụ |
-| **F05** | Một số học viên nói muốn email hoặc SMS ngay sau gửi yêu cầu | Nhu cầu và đề xuất giải pháp | Cần giảm bất định trạng thái | Chưa rõ muốn receipt, PENDING hay CONFIRMED |
+| **F01** | Out of 30 trial runs, 20 grasped PENDING != reserved; 10 misread it | Outcome / UX | Learners form false expectations | Small sample; strong enough signal to probe |
+| **F02** | 100 registrations generated 18 Support contacts asking status | Demand / Support | Raises support load and confusion | Unknown if contacts repeat by user |
+| **F03** | In 20 simulated network failures, 3 stuck on long spinner without retry guidance | Quality / usability | Learners don't know latest status | Simulation may differ from production |
+| **F04** | One organizer wants a multi-chart colorful dashboard | Stakeholder opinion | May aid management; unclear which decision | Single viewpoint, lacks task grounding |
+| **F05** | Some learners want email or SMS right after submit | Need + solution pitch | Need to cut status uncertainty | Unclear if wanting receipt, PENDING, or CONFIRMED |
 
-**Phân biệt số liệu:** F02 là **18 lượt liên hệ/100 lượt đăng ký**, không được trình bày thành “18% học viên phàn nàn” nếu một người có thể gửi nhiều câu hỏi. F03 xảy ra trong **fault-injection test**, chưa khẳng định lỗi production phổ biến.
+**Reading numbers accurately:** F02 is **18 contacts / 100 registrations**, never "18% of learners complained" when one person can ask multiple times. F03 occurred in **fault-injection testing**, not proving widespread production errors.
 
-### 12.3. Tách quan sát khỏi giải pháp
+### 12.3. Separating Observations from Solutions
 
-Với F01:
-- **Quan sát:** 10/30 người trả lời sai câu hỏi liệu PENDING có giữ chỗ.
-- **Giả thuyết A:** nhãn “Đang chờ xác nhận” không đủ cụ thể.
-- **Giả thuyết B:** màn hình trước đã dùng chữ “Đăng ký thành công” gây hiểu sai.
-- **Giả thuyết C:** học viên không đọc đoạn giải thích vì vị trí hiển thị.
-- **Giải pháp đề xuất:** thêm “Chưa được giữ chỗ”, đổi nhãn nút, đặt trạng thái và next steps rõ hơn.
-- **Việc cần làm:** kiểm cách hiểu và điểm gây hiểu nhầm trước khi chọn một phương án lớn.
+For F01:
+- **Observation:** 10/30 answered wrongly whether PENDING holds a seat.
+- **Hypothesis A:** label "Đang chờ xác nhận" ("Awaiting confirmation") isn't explicit enough.
+- **Hypothesis B:** prior screen used "Đăng ký thành công" ("Submitted successfully"), misleading users.
+- **Hypothesis C:** learners skipped explanatory text due to placement.
+- **Proposed solution:** add "Chưa được giữ chỗ" ("Seat not yet reserved"), change button labels, highlight status and next steps.
+- **Next action:** test comprehension and pinpoint confusion before picking a heavy overhaul.
 
-Với F05, giải pháp “SMS ngay” có thể gây sai kỳ vọng nếu gửi văn bản xác nhận trước khi nghiệp vụ CONFIRMED. Trước hết cần phân biệt **thông báo đã nhận yêu cầu (PENDING)** với **thông báo đã được giữ chỗ (CONFIRMED)**.
+For F05, "instant SMS" risks wrong expectations if wording implies confirmation before CONFIRMED occurs. Separate **receipt alerts (PENDING)** from **seat-reserved alerts (CONFIRMED)**.
 
-### 12.4. Phát hiện rủi ro nghiêm trọng phải có đường xử lý riêng
+### 12.4. Critical Risks Need Their Own Escalation Path
 
-Giả sử thay vì spinner, nhóm phát hiện UI đang hiển thị “Đã xác nhận” khi API timeout dù nguồn dữ liệu chưa CONFIRMED. Đây là một **nguy cơ nghiệp vụ nghiêm trọng**; nếu xảy ra với người dùng thật, phải kích hoạt phân loại sự cố, mitigation và xác minh theo chính sách. Không nên đợi đủ một buổi refinement hoặc chấm điểm ưu tiên để hành động.
+Suppose instead of a spinner, the team finds UI displaying "Đã xác nhận" ("Confirmed") on API timeout before authoritative confirmation. That is a **severe business hazard**; if hitting real users, trigger incident triage, mitigation, and verification per policy—never wait for a refinement meeting or priority scoring.
 
-Bài thực hành chính dùng **F03 là vấn đề spinner và thiếu hướng dẫn**, trong khi ví dụ “xác nhận giả” được tách như **tình huống giả định cần escalation**. Không trộn chúng để thổi phồng dữ liệu.
+The main exercise treats **F03 as spinner and missing guidance**, keeping the "false confirmation" case as a **hypothetical escalation scenario** without inflating data.
 
-## 13. Tính và diễn giải tín hiệu ban đầu đúng cách
+## 13. Calculating and Interpreting Initial Signals Properly
 
-### 13.1. Tỷ lệ hiểu đúng PENDING
-
-~~~text
-Số người hiểu đúng: 20
-Số người được thử: 30
-
-Tỷ lệ hiểu đúng = 20 / 30 × 100% ≈ 66,7%
-Tỷ lệ hiểu sai = 10 / 30 × 100% ≈ 33,3%
-~~~
-
-Trong mẫu nhỏ này, khoảng một phần ba hiểu sai. Đó là **tín hiệu liên quan trực tiếp Product Goal**, đủ để nâng mức chú ý và kiểm chứng thêm, nhưng **không tự chứng minh** tỷ lệ hiểu sai của toàn bộ học viên cũng là 33,3%.
-
-### 13.2. Tần suất câu hỏi Support
+### 13.1. PENDING Comprehension Rate
 
 ~~~text
-Lượt liên hệ về trạng thái: 18
-Lượt đăng ký trong kỳ: 100
+Correctly understood: 20
+Tested: 30
 
-Tỷ số = 18 / 100 = 0,18 lượt liên hệ / lượt đăng ký
-      = 18 lượt liên hệ / 100 lượt đăng ký
+Comprehension rate = 20 / 30 × 100% ≈ 66.7%
+Misunderstood rate = 10 / 30 × 100% ≈ 33.3%
 ~~~
 
-Đây là **tỷ số lượt liên hệ trên lượt đăng ký**, không phải xác suất một học viên gặp vấn đề. Nếu 5 người mỗi người liên hệ nhiều lần, số 18 có ý nghĩa khác với 18 người liên hệ một lần.
+In this small sample, roughly one-third misread it. That **directly affects the Product Goal**, justifying heightened priority and testing, yet **does not prove** 33.3% of all learners everywhere misunderstand.
 
-### 13.3. Kết quả mô phỏng lỗi mạng
+### 13.2. Support Inquiry Rate
 
 ~~~text
-3 / 20 lần mô phỏng có spinner quá lâu = 15% trong mẫu mô phỏng
+Status-inquiry contacts: 18
+Registrations in period: 100
+
+Ratio = 18 / 100 = 0.18 contacts / registration
+      = 18 contacts / 100 registrations
 ~~~
 
-Kết quả này giúp nhóm xem lại xử lý trạng thái lỗi và thông điệp thử lại. Không dùng 15% như tỷ lệ lỗi thực của production; phương pháp fault-injection có chủ đích làm xuất hiện lỗi mạng.
+This is a **contact-to-registration ratio**, not the probability one learner hits an issue. Five people calling repeatedly means something different from 18 people calling once.
 
-### 13.4. Một phép tính không thể thay thế quyết định
+### 13.3. Network Fault-Injection Results
 
-Nếu chỉ lấy số người bầu chọn tính năng, email hoặc dashboard có thể nhận nhiều phiếu hơn. Nhưng F01 nói trực tiếp về **khả năng hiểu trạng thái**, còn PB-02 liên quan **bất biến sức chứa**. Quyết định tốt phải xét **mục tiêu, độ rủi ro, độ tin cậy và cơ hội học**, không chỉ đếm số phiếu.
+~~~text
+3 / 20 fault simulations stuck on long spinner = 15% in test sample
+~~~
 
-## 14. Triage feedback: bước trung gian trước khi sửa backlog
+This guides fixing error states and retry copy. Never cite 15% as real production failure rates; fault injection intentionally induces network errors.
 
-### 14.1. Một luồng triage minh bạch
+### 13.4. A Formula Cannot Replace Decisions
+
+If relying strictly on feature votes, email or dashboards might win more votes. Yet F01 speaks directly to **status comprehension**, and PB-02 protects **capacity invariants**. Good decisions weigh **goals, risk, reliability, and learning**, not vote counts alone.
+
+## 14. Feedback Triage: The Bridge Before Editing the Backlog
+
+### 14.1. A Transparent Triage Flow
 
 ~~~mermaid
 flowchart TD
-    A[Feedback F01-F05] --> B[Phân loại: incident, bug, outcome, nhu cầu, đề xuất]
-    B --> C{Có gây hại nghiêm trọng đang diễn ra?}
-    C -->|Có| D[Incident/mitigation theo policy]
-    C -->|Không| E[Đối chiếu Product Goal và bằng chứng]
-    E --> F{Cần quyết định nào?}
-    F -->|Thử nhỏ| G[Tạo experiment PBI với giả thuyết]
-    F -->|Điều chỉnh sản phẩm| H[Thêm/chỉnh/tách PBI và AC]
-    F -->|Làm rõ chất lượng| I[Nâng/thay PBI technical và test]
-    F -->|Chưa phù hợp| J[Giữ nguồn, ghi lý do/tín hiệu kiểm lại]
-    D --> K[Backlog/incident record minh bạch]
+    A[Feedback F01-F05] --> B[Classify: incident, bug, outcome, need, proposal]
+    B --> C{Active severe harm occurring?}
+    C -->|Yes| D[Incident / mitigation per policy]
+    C -->|No| E[Check against Product Goal and evidence]
+    E --> F{What decision is needed?}
+    F -->|Small trial| G[Create experiment PBI with hypothesis]
+    F -->|Product tweak| H[Add / edit / split PBI and AC]
+    F -->|Quality gap| I[Elevate / update tech & test PBI]
+    F -->|Not fitting yet| J[Keep source, log rationale / revisit trigger]
+    D --> K[Transparent backlog / incident record]
     G --> K
     H --> K
     I --> K
     J --> K
-    K --> L[Product Owner cân nhắc thứ tự việc còn mở]
+    K --> L[Product Owner weighs order of open items]
 ~~~
 
-**Triage không tự động đưa tất cả ý kiến vào Top 1.** Một feedback có thể được:
-- Chuyển thành bug cần xử lý.
-- Chuyển thành PBI cải tiến.
-- Dùng để làm rõ acceptance criteria PBI đã có.
-- Tách thành experiment nhỏ nếu thiếu bằng chứng.
-- Gộp với yêu cầu trùng.
-- Để lại với lý do và mốc xem lại.
-- Chuyển sang chính sách incident nếu đang gây hại.
+**Triage does not shove every comment to #1.** Feedback may turn into:
+- A bug to fix.
+- An improvement PBI.
+- Clarified acceptance criteria on an existing PBI.
+- A small experiment if evidence is thin.
+- Merged with an existing duplicate request.
+- Parked with rationale and revisit criteria.
+- Routed to incident policy if actively causing harm.
 
-### 14.2. Quyết định triage cụ thể
+### 14.2. Concrete Triage Decisions
 
-| Feedback | Quyết định được đề xuất | Tác động lên backlog | Người chịu trách nhiệm |
+| Feedback | Recommended Decision | Backlog Impact | Owner |
 | --- | --- | --- | --- |
-| **F01** hiểu sai PENDING | Kiểm và sửa cách diễn đạt cho rõ “chưa giữ chỗ” | **Tạo PB-11** có test/experiment | Product Owner quyết thứ tự; Developers triển khai |
-| **F02** câu hỏi Support cao | Kết hợp F01, tìm nguyên nhân trong hành trình | Tăng lý do ưu tiên PB-11; không tạo PBI trùng | Product Owner + Support + Developers |
-| **F03** spinner khi lỗi mạng | Làm rõ cách thoát lỗi, retry và trạng thái cũ | **Nâng PB-10** và bổ sung AC | Developers đề xuất kỹ thuật; PO cân nhắc backlog |
-| **F04** yêu cầu dashboard màu | Hỏi tác vụ và quyết định cần hỗ trợ | **PB-05 chưa được nâng**, cần discovery | Product Owner với người tổ chức |
-| **F05** muốn email/SMS | Kiểm nhu cầu kênh và thời điểm thông báo | **Tạo PB-12** discovery; chưa xây SMS ngay | Product Owner với người dùng/Developers |
+| **F01** PENDING misunderstood | Test and clarify copy stating "seat not reserved" | **Create PB-11** with tests/experiment | PO decides order; Developers implement |
+| **F02** High Support questions | Pair with F01; find journey confusion point | Strengthens PB-11 priority; avoid duplicate PBI | PO + Support + Developers |
+| **F03** Spinner on network error | Clarify error exit, retry, stale status | **Promote PB-10** and add ACs | Developers propose tech; PO orders backlog |
+| **F04** Colorful dashboard request | Probe supported tasks and decisions | **Do not promote PB-05**; needs discovery | PO with organizers |
+| **F05** Email/SMS wishes | Test channel and timing demand | **Create PB-12** discovery; don't build SMS yet | PO with users/Developers |
 
-### 14.3. Tại sao không tạo năm ticket tương ứng năm feedback?
+### 14.3. Why Not Create Five Tickets for Five Feedbacks?
 
-F01 và F02 có thể chung nguyên nhân; tách thành hai task giống nhau làm backlog phình to mà không tăng giá trị. F04 chỉ là một ý kiến về giải pháp; chưa đủ để chiếm capacity lớn. F05 cần phân biệt thông báo receipt với xác nhận. **Backlog mô tả những lựa chọn cải thiện sản phẩm**, không phải kho sao chép từng tin nhắn.
+F01 and F02 likely share a root cause; creating two matching tasks bloats the backlog without adding value. F04 is just a solution opinion lacking basis for big capacity. F05 must separate receipt alerts from confirmations. **Backlogs describe product-improvement choices**, not message copy-pastes.
 
-### 14.4. Ai có quyền chốt?
+### 14.4. Who Has Final Say?
 
-Trong Scrum, **Product Owner chịu trách nhiệm về việc quản lý hiệu quả Product Backlog, gồm thứ tự và tính minh bạch**. Họ có thể ủy quyền hoạt động refinement hay thu dữ liệu nhưng vẫn chịu trách nhiệm cuối. Developers cung cấp ước lượng, phân tích phụ thuộc và rủi ro kỹ thuật, giữ DoD; stakeholder cung cấp nhu cầu và ràng buộc. **Không yêu cầu Product Owner tự giải quyết các chi tiết kỹ thuật không thuộc chuyên môn** và không để ai tự tạo “Top Priority” song song mà nhóm không biết.
+In Scrum, the **Product Owner is accountable for effective Product Backlog management, including ordering and transparency**. They may delegate refinement or data gathering while retaining accountability. Developers supply estimates, dependency/risk analysis, and DoD; stakeholders supply needs and constraints. **Never force the PO to solve non-domain technical details**, nor let anyone create a shadow "Top Priority" list hidden from the team.
 
-## 15. Làm rõ các PBI mới và PBI được điều chỉnh
+## 15. Refining New and Updated PBIs
 
-### 15.1. PB-11 – giải thích PENDING để tránh hiểu nhầm
+### 15.1. PB-11 – Explaining PENDING to Prevent Misunderstanding
 
 **User story PB-11:**
 
-> Là học viên đã gửi yêu cầu đăng ký, tôi muốn biết rõ rằng trạng thái PENDING **chưa có nghĩa được giữ chỗ** và việc gì sẽ xảy ra tiếp theo, để không sắp lịch dựa trên một xác nhận chưa có.
+> As a learner who submitted a registration request, I want it clearly stated that PENDING **does not yet reserve a seat** and what happens next, so that I don't schedule around an unconfirmed spot.
 
-**Acceptance criteria V1 đề xuất:**
-1. Với PENDING, giao diện hiển thị ngôn ngữ tương đương **“Đang chờ xác nhận – chưa được giữ chỗ”**.
-2. Với CONFIRMED, chỉ hiển thị xác nhận khi dữ liệu nghiệp vụ có thẩm quyền cho biết chỗ đã được giữ hợp lệ.
-3. Nội dung phân biệt **“Đã nhận yêu cầu”** với **“Đã xác nhận chỗ”**, kể cả ở bước gửi form thành công.
-4. Thông báo có khả năng truy cập phù hợp, không chỉ phân biệt bằng màu.
-5. Trong một buổi thử có kịch bản nhất quán, đo tỷ lệ người dùng trả lời đúng “Tôi đã có chỗ chưa?”.
-6. Không làm suy giảm test quyền truy cập, tính nhất quán dữ liệu, timeout và DoD.
+**Proposed V1 Acceptance Criteria:**
+1. On PENDING, UI shows wording equivalent to **"Awaiting confirmation – seat not yet reserved"**.
+2. On CONFIRMED, show confirmed only when authoritative business data states a seat is validly held.
+3. Copy distinguishes **"Request received"** from **"Seat confirmed"**, including right after form submission.
+4. Messaging meets accessibility standards, not relying on color alone.
+5. In a scripted trial, measure the share of users correctly answering "Do I have a seat yet?"
+6. Never degrade access-control tests, data consistency, timeout handling, or DoD.
 
-Nếu chưa rõ lời giải thích nào tốt nhất, PB-11 có thể được **chia thành một thử nghiệm copy/flow nhỏ** và một PBI triển khai sau khi có bằng chứng.
+If best phrasing is unclear, PB-11 can **split into a tiny copy/flow trial** and an implementation PBI once evidence lands.
 
-### 15.2. PB-10 – xử lý lỗi trạng thái/timeout
+### 15.2. PB-10 – Status Error and Timeout Handling
 
-PB-10 vốn nằm thứ 10 ở V0, chưa được ưu tiên đủ vì chưa có dữ liệu.
+PB-10 sat at rank 10 in V0, deprioritized earlier for lack of data.
 
-Sau F03, bổ sung AC:
-1. Khi lấy trạng thái thất bại, hiển thị **“Chưa thể cập nhật trạng thái – hãy thử lại”** hoặc thông điệp rõ tương đương.
-2. Không hiển thị trạng thái mới như thể vừa được xác nhận nếu request lỗi.
-3. Nếu hiển thị dữ liệu cache, phải nói rõ **đó là kết quả cũ/chưa được xác minh mới**, phù hợp chính sách nghiệp vụ.
-4. Có thao tác thử lại an toàn, không gửi lại yêu cầu đăng ký khi chỉ refresh trạng thái.
-5. Có test lỗi mạng, timeout và xử lý retry/idempotency phù hợp.
-6. Không log/tiết lộ dữ liệu cá nhân quá cần thiết.
+After F03, add ACs:
+1. When fetching status fails, display **"Unable to refresh status – please retry"** or equally clear message.
+2. Never present stale state as freshly confirmed if the request failed.
+3. If displaying cached data, explicitly mark it **stale/unverified latest status** per business policy.
+4. Provide safe retry that refreshes status without re-submitting a new registration request.
+5. Include network-error, timeout, and retry/idempotency tests.
+6. Never log or expose excess personal data.
 
-**Lý do nâng thứ tự:** nhóm đã có bằng chứng fault-injection về trải nghiệm lỗi, liên quan trực tiếp mục tiêu trạng thái đáng tin. Nếu phát hiện xác nhận giả thực trên production, phải phân loại incident và can thiệp ngay, không chỉ sửa điểm trong backlog.
+**Reason for promotion:** fault-injection proved broken error UX, tied directly to trustworthy status. If false confirmations occur in production, classify as an incident and intervene immediately rather than leaving it in regular backlog flow.
 
-### 15.3. PB-09 – quan sát độ tin cậy ở nơi có ý nghĩa
+### 15.3. PB-09 – Meaningful Reliability Observability
 
-PB-09 được làm rõ:
-- Ghi event thao tác lấy trạng thái thành công/thất bại với trường dữ liệu an toàn.
-- Phân biệt timeout, lỗi quyền, lỗi server và kết quả nghiệp vụ.
-- Có chỉ số với mẫu số (ví dụ request lỗi trên request hợp lệ).
-- Thiết lập tín hiệu cảnh báo phù hợp với mức rủi ro.
-- Có cách xác minh sau rollout mà không thu dữ liệu cá nhân không cần thiết.
+PB-09 clarified:
+- Log status-fetch success/failure events with safe fields.
+- Distinguish timeouts, permission errors, server errors, and business outcomes.
+- Define denominator-backed metrics (e.g., failed requests over valid requests).
+- Set alerts proportional to risk.
+- Enable post-rollout verification without collecting excess personal info.
 
-**Không đặt telemetry chỉ để “có thêm dashboard”**. Phải giúp nhóm phát hiện sai trạng thái, đo quality hoặc biết người dùng bị ảnh hưởng bao nhiêu.
+**Never add telemetry just for "another dashboard."** It must surface wrong statuses, measure quality, or quantify user impact.
 
-### 15.4. PB-12 – tìm kênh thông báo phù hợp trước khi xây SMS
+### 15.4. PB-12 – Finding the Right Notification Channel Before Building SMS
 
 **Experiment PBI:**
 
-> Kiểm nhu cầu thông báo ở các trạng thái PENDING/CONFIRMED, thời điểm cần tin và khả năng tự tra cứu; so lựa chọn trang trạng thái, email hoặc kênh khác dưới ràng buộc chi phí và quyền riêng tư.
+> Test notification needs across PENDING/CONFIRMED states, timing, and self-lookup effectiveness; compare status page, email, and other channels under cost and privacy constraints.
 
-**Đầu ra** là bằng chứng và quyết định:
-- Câu hỏi nghiên cứu, nhóm người dùng, kịch bản.
-- Điều kiện cần gửi email sau CONFIRMED.
-- Rủi ro khi gửi receipt PENDING bị hiểu là giữ chỗ.
-- Ước chi phí/kênh, khả năng tiếp cận, cách cho phép tắt nếu cần.
-- Product Owner quyết giữ, tách hoặc hạ PB-04; không làm một SMS service vội.
+**Output** is evidence and a decision:
+- Research questions, user groups, scenarios.
+- Rules for sending email after CONFIRMED.
+- Risk that PENDING receipts get misread as seat holds.
+- Channel cost estimates, accessibility, opt-out controls.
+- Product Owner decides to keep, split, or demote PB-04 without rushing an SMS service.
 
-### 15.5. Lịch sử PB-01/02/03 không bị xóa
+### 15.5. PB-01/02/03 History Is Not Erased
 
-PB-01/02/03 đã đạt DoD trong Increment đầu. Chúng nằm trong **lịch sử Done**. PB-11 và PB-10 là **cải tiến/khắc phục mới dựa trên feedback**, không được giả vờ PB-03 “chưa từng Done” chỉ vì sản phẩm cần học thêm. Nếu phát hiện PB-03 thực tế **không đáp ứng DoD tại thời điểm báo**, cần sửa tình trạng và xử lý chất lượng trung thực – đó là trường hợp khác với cải tiến theo bằng chứng mới.
+PB-01/02/03 met DoD in the first Increment. They stay in **Done history**. PB-11 and PB-10 are **new improvements/fixes driven by feedback**—never pretend PB-03 "was never Done" just because the product needed more learning. If PB-03 actually **failed DoD when reported**, fix the status and quality gap honestly—that differs from iterating on new evidence.
 
-## 16. Product Backlog V1: bảng thứ tự sau khi kiểm feedback
+## 16. Product Backlog V1: Reprioritized Table After Inspecting Feedback
 
-### 16.1. Active backlog trước và sau
+### 16.1. Active Backlog Before and After
 
-Ngay sau Increment đầu, PB-01/02/03 đã Done. Các thứ tự V0 còn mở là **4 đến 10**. Khi cập nhật V1, Product Owner đưa các PBI mới vào thứ tự theo mục tiêu, rủi ro và mức độ hiểu rõ:
+Right after the first Increment, PB-01/02/03 are Done. Remaining V0 items were **4 through 10**. Updating to V1, the Product Owner slots new PBIs by goal, risk, and clarity:
 
-| Thứ tự V1 trong active backlog | ID | Thứ tự V0 ban đầu | Điều thay đổi | Lý do sau feedback |
+| V1 Active Order | ID | Initial V0 Order | What Changed | Rationale After Feedback |
 | ---: | --- | ---: | --- | --- |
-| **1** | **PB-11** | Mới | Bổ sung thông điệp PENDING và thử khả năng hiểu | F01 + F02 đánh trực tiếp Product Goal |
-| **2** | **PB-10** | 10 | Nâng lên, bổ sung handling lỗi và retry | F03 cho thấy hành vi lỗi khó hiểu |
-| **3** | **PB-09** | 9 | Nâng lên, làm rõ telemetry rủi ro | Cần phát hiện và kiểm tác động trạng thái |
-| **4** | **PB-12** | Mới | Thử nghiệm nhu cầu kênh thông báo | F05 chưa đủ bằng chứng để xây SMS |
-| **5** | **PB-04** | 4 | Hạ sau các cải tiến trạng thái | Email hữu ích nhưng chưa giải nhầm PENDING |
-| **6** | **PB-07** | 7 | Giữ tương đối, bổ sung rule hủy | Nhu cầu có thể thực nhưng chưa phải điểm nghẽn đầu |
-| **7** | **PB-05** | 5 | Hạ, cần xác định tác vụ dashboard | F04 là mong muốn giải pháp, chưa có bằng chứng mạnh |
-| **8** | **PB-06** | 6 | Hạ theo trade-off | Tìm workshop chưa là vấn đề lớn nhất của giai đoạn |
-| **9** | **PB-08** | 8 | Hạ và chờ làm rõ quyền dữ liệu | Xuất dữ liệu cần kiểm rủi ro và người dùng thực |
+| **1** | **PB-11** | New | Clarify PENDING copy and test comprehension | F01 + F02 hit Product Goal directly |
+| **2** | **PB-10** | 10 | Promoted; added error/retry ACs | F03 revealed confusing failure behavior |
+| **3** | **PB-09** | 9 | Promoted; clarified risk telemetry | Need to detect and verify status impact |
+| **4** | **PB-12** | New | Trial notification-channel demand | F05 lacks basis to build SMS yet |
+| **5** | **PB-04** | 4 | Demoted behind status fixes | Email helps, yet doesn't fix PENDING confusion |
+| **6** | **PB-07** | 7 | Relatively stable; added cancel rules | Real possible need, not top bottleneck yet |
+| **7** | **PB-05** | 5 | Demoted; must define dashboard tasks | F04 is a solution wish lacking strong evidence |
+| **8** | **PB-06** | 6 | Demoted via trade-off | Workshop search isn't top friction right now |
+| **9** | **PB-08** | 8 | Demoted awaiting data-permission clarity | Exports need risk and real-user review |
 
-**Đọc bảng cẩn thận:**
-- PB-01/02/03 không xuất hiện vì đã **Done**, không phải bị xóa khỏi lịch sử.
-- Số 10 ở PB-10 là **thứ tự trong V0 đầy đủ**, số 2 là thứ tự trong **active V1**; không nên trừ các thứ tự này để suy “giá trị tăng tám bậc” theo số học.
-- PB-09 có thể được làm **một phần trong chính PB-10 hoặc DoD** nếu đó là điều bắt buộc cho chất lượng; việc để thành PBI riêng chỉ là một mô hình minh họa cần refinement.
-- Thứ tự là **lựa chọn có bối cảnh**, không phải lời hứa giao đủ chín item trong chu kỳ tới.
+**Read carefully:**
+- PB-01/02/03 do not appear because they are **Done**, not deleted from history.
+- Rank 10 for PB-10 was in **full V0**, while rank 2 is in **active V1**; do not subtract them to claim "jumped 8 spots" mathematically.
+- PB-09 might fold **partly into PB-10 or DoD** if quality requires it; keeping it separate here models refinement discussion.
+- Ordering reflects **contextual choice**, not a promise to deliver all nine items next cycle.
 
-### 16.2. V0 vs V1: những quyết định có thể giải thích
+### 16.2. V0 vs V1: Explainable Decisions
 
 ~~~text
-V0 sau khi loại PBI Done:
+V0 after removing Done PBIs:
 PB-04 -> PB-05 -> PB-06 -> PB-07 -> PB-08 -> PB-09 -> PB-10
 
 V1 active:
 PB-11 -> PB-10 -> PB-09 -> PB-12 -> PB-04 -> PB-07 -> PB-05 -> PB-06 -> PB-08
 ~~~
 
-Đây là **thay đổi có chủ đích**:
-- Thêm **PB-11** vì hiểu nhầm trạng thái đã được quan sát.
-- Nâng **PB-10** vì xử lý timeout là phần trải nghiệm và độ tin cậy.
-- Nâng **PB-09** vì cần phát hiện tác dụng phụ/đo kiểm an toàn.
-- Thêm **PB-12** để học trước khi xây thông báo mới.
-- Hạ **PB-04** chứ không xóa, vì email sau xác nhận có thể vẫn có giá trị.
-- Hạ **PB-05** vì đề xuất biểu đồ chưa gắn tác vụ rõ.
-- Trì hoãn lọc, xuất danh sách và hủy khi rủi ro/giá trị hiện tại chưa đủ ưu tiên; **nếu có nghĩa vụ pháp lý hoặc vận hành bắt buộc đối với hủy, thứ tự cần đánh giá lại ngay**.
+These are **deliberate shifts**:
+- Added **PB-11** due to observed status misunderstanding.
+- Promoted **PB-10** because timeout handling drives UX and reliability.
+- Promoted **PB-09** to safely detect side effects and verify behavior.
+- Added **PB-12** to learn before building new alert channels.
+- Demoted **PB-04** rather than deleting, as post-confirmation email may remain valuable.
+- Demoted **PB-05** because chart wishes lacked clear tasks.
+- Deferred search, export, and cancellation where current risk/value trails; **if legal or operational rules mandate cancellation, revisit ordering immediately**.
 
-### 16.3. Không nên “điểm số hóa” một nghĩa vụ bắt buộc
+### 16.3. Do Not "Score Away" Mandatory Obligations
 
-Giả sử PB-08 xuất dữ liệu có rủi ro quyền riêng tư. Một tập con công việc về quyền xóa/truy cập dữ liệu có thể là **nghĩa vụ bắt buộc**, không được hạ vì “không tạo doanh thu”. Khi phân loại, tách:
-- Hạng mục **bắt buộc để hoạt động hợp lệ/an toàn**.
-- Hạng mục **đầu tư để tăng giá trị người dùng**.
-- Hạng mục **thử nghiệm học trước khi mở rộng**.
-- Hạng mục **chưa phù hợp cần giữ rationale**.
+Suppose PB-08 data export carries privacy risks. A subset of work covering data deletion/access rights may be **mandatory**, never demoted for "lacking revenue." Separate:
+- Items **mandatory to operate legally/safely**.
+- Items **investing in higher user value**.
+- Items **experimenting to learn before scaling**.
+- Items **unsuitable now, kept with rationale**.
 
-Điều chỉnh ưu tiên có trách nhiệm **không bỏ tuân thủ, bảo mật, tính đúng hoặc DoD**.
+Responsible reprioritization **never drops compliance, security, correctness, or DoD**.
 
-## 17. Một cách so sánh lựa chọn có cân nhắc độ tin cậy
+## 17. Comparing Options While Weighing Evidence Confidence
 
-### 17.1. Ma trận thảo luận quyết định V1
+### 17.1. V1 Decision Discussion Matrix
 
-| Tiêu chí | PB-11 rõ PENDING | PB-10 lỗi timeout | PB-04 email | PB-05 dashboard |
+| Criterion | PB-11 Clear PENDING | PB-10 Timeout Errors | PB-04 Email | PB-05 Dashboard |
 | --- | --- | --- | --- | --- |
-| **Liên kết Product Goal** | Rất trực tiếp | Rất trực tiếp | Có thể hỗ trợ | Phụ thuộc nhu cầu tổ chức |
-| **Bằng chứng hiện có** | F01/F02 | F03 mô phỏng | F05 còn mơ hồ | F04 một ý kiến |
-| **Rủi ro bỏ qua** | Kỳ vọng sai của học viên | Không biết trạng thái khi lỗi | Ít tiện hơn | Quản trị chưa tối ưu |
-| **Có thể thử nhỏ?** | Có, nội dung/trình bày | Có, trạng thái lỗi + retry | Có, khám phá nhu cầu | Có, quan sát tác vụ nhà tổ chức |
-| **Phụ thuộc** | UI/API, test hiểu đúng | UI/network và handling lỗi | Notification service, PB-02 | Quyền, dữ liệu, UI |
-| **Quyết định** | Làm/kiểm sớm | Làm/kiểm sớm | Chờ PB-12 hoặc discovery | Chưa cấp capacity lớn |
+| **Product Goal alignment** | Very direct | Very direct | Potentially supportive | Depends on org needs |
+| **Current evidence** | F01/F02 | F03 simulation | F05 still vague | F04 single opinion |
+| **Risk if ignored** | Learner false expectations | Unknown status on errors | Less convenience | Suboptimal management |
+| **Small testable slice?** | Yes, copy/presentation | Yes, error state + retry | Yes, demand discovery | Yes, observe organizer tasks |
+| **Dependencies** | UI/API, comprehension test | UI/network & error handling | Notification service, PB-02 | Permissions, data, UI |
+| **Decision** | Build/test early | Build/test early | Await PB-12 discovery | Don't spend heavy capacity yet |
 
-Không có số “100 điểm” thần kỳ. Ma trận làm hiện **lý do và điều chưa biết**, đặc biệt khi stakeholder bất đồng.
+There is no magic "100-point" score. Matrices expose **rationale and unknowns**, especially when stakeholders disagree.
 
-### 17.2. Cost of delay là giá trị bị mất, không chỉ số ngày chờ
+### 17.2. Cost of Delay Is Lost Value, Not Just Wait Days
 
-Với PB-11, chậm thêm có thể kéo dài hiểu nhầm, ảnh hưởng trải nghiệm và Support. Với PB-10, chậm làm tăng rủi ro khi mạng lỗi. Với PB-04, việc chờ có thể ít tác động nếu người dùng vẫn xem trạng thái được. Nhưng **không tự quy mọi ngày chờ thành tiền** khi chưa có dữ liệu về hành vi và giá trị.
+Delaying PB-11 prolongs confusion, hurting experience and Support. Delaying PB-10 leaves network-error risk open. Delaying PB-04 hurts less if users can self-check status. Still, **never convert wait days into dollars** without behavioral and value data.
 
-### 17.3. Quy tắc quyết định gần với thông tin
+### 17.3. Keep Decision Rules Close to Information
 
-- Product Owner chịu trách nhiệm **thứ tự Product Backlog** và minh bạch quyết định.
-- Developers cung cấp phân tích phụ thuộc, nỗ lực, khả năng giao, chất lượng.
-- Support đem câu hỏi thật thay vì yêu cầu một giải pháp cố định.
-- Người tổ chức cho biết quyết định vận hành bị ảnh hưởng.
-- Những người chịu trách nhiệm an toàn/dữ liệu xác định ràng buộc bắt buộc.
-- Nếu có xung đột vượt quyền nhóm hoặc sản phẩm, dùng đường escalation rõ, tránh “ai cũng được sửa thứ tự backlog”.
+- Product Owner owns **Product Backlog ordering** and decision transparency.
+- Developers supply dependency analysis, effort, delivery feasibility, quality.
+- Support brings real customer questions rather than demanding fixed solutions.
+- Organizers identify impacted operational decisions.
+- Safety/data owners define mandatory constraints.
+- For conflicts exceeding team/product bounds, escalate cleanly—avoid "anyone edits backlog order."
 
-### 17.4. Decision log minh họa
+### 17.4. Illustrative Decision Log
 
 ~~~text
-Decision ID: D-2026-01 (mã giả định)
-Product Goal: Đăng ký đúng và trạng thái đáng tin
-Evidence: F01 20/30 hiểu đúng; F02 18 lượt hỏi/100 đăng ký;
-          F03 3/20 lần fault-injection UI spinner không rõ cách thử lại
-Assumptions: Nội dung trang và phản hồi lỗi có thể gây hiểu nhầm
+Decision ID: D-2026-01 (hypothetical code)
+Product Goal: Accurate registration and trustworthy status
+Evidence: F01 20/30 understood; F02 18 inquiries/100 registrations;
+          F03 3/20 fault-injections stuck on spinner lacking retry path
+Assumptions: Page copy and error feedback drive misunderstanding
 Options:
-  A. Tiếp tục PB-04 email và PB-05 dashboard như V0
-  B. Ưu tiên PB-11/PB-10, sau đó PB-09; thử PB-12 trước khi xây kênh mới
-Decision: Chọn B trong phạm vi và guardrails đã thảo luận
-Rationale: Liên kết trực tiếp hơn tới Product Goal và có bằng chứng mới
-Trade-off: Email/dashboard được dời; cần thông báo stakeholder
-Owner quyết thứ tự: Product Owner
-Owner triển khai: Developers theo Sprint/flow plan
-Guardrails: Không xác nhận vượt chỗ, không lộ dữ liệu, giữ DoD
-Review trigger: Kết quả dùng thử tiếp, lỗi mới, thay đổi nghĩa vụ kinh doanh
-Next checkpoint: Sprint Review tiếp theo / flow review theo cadence phù hợp
+  A. Continue PB-04 email and PB-05 dashboard as in V0
+  B. Prioritize PB-11/PB-10, then PB-09; test PB-12 before building new channels
+Decision: Choose B within discussed scope and guardrails
+Rationale: Stronger link to Product Goal backed by new evidence
+Trade-off: Email/dashboard deferred; stakeholders must be informed
+Ordering owner: Product Owner
+Execution owners: Developers per Sprint/flow plan
+Guardrails: No overbooking, no data leaks, uphold DoD
+Review triggers: Next trial results, new bugs, business obligation shifts
+Next checkpoint: Next Sprint Review / flow review per cadence
 ~~~
 
-Đây là **mẫu ghi quyết định**, không phải bắt buộc mọi PBI phải có một tài liệu dài.
+This is a **decision-logging template**; not every tiny PBI requires a long document.
 
-## 18. Nếu phản hồi đến giữa Sprint thì sao?
+## 18. What If Feedback Arrives Mid-Sprint?
 
-### 18.1. Product Backlog có thể đổi, nhưng Sprint Goal không phải danh sách tùy ý
+### 18.1. The Product Backlog Can Change, Yet the Sprint Goal Is Not Arbitrary
 
-Theo Scrum Guide 2020:
-- Product Owner tiếp tục quản lý và sắp thứ tự Product Backlog.
-- Developers quản lý Sprint Backlog và điều chỉnh kế hoạch mỗi ngày hướng Sprint Goal.
-- Khi có điều mới, phạm vi có thể được **làm rõ/thương lượng với Product Owner** khi học thêm, nhưng **không được thay đổi làm nguy hại Sprint Goal**.
-- Nếu Sprint Goal trở nên lỗi thời vì hoàn cảnh thay đổi, **Product Owner có quyền hủy Sprint**; đó là trường hợp có điều kiện, không phải phản xạ sau mọi feedback.
+Per Scrum Guide 2020:
+- Product Owner continues managing and ordering the Product Backlog.
+- Developers manage the Sprint Backlog and adapt daily toward the Sprint Goal.
+- As new insight arrives, scope may be **clarified/negotiated with the Product Owner**, yet **never changed in ways endangering the Sprint Goal**.
+- If the Sprint Goal becomes obsolete due to shifting context, **the Product Owner has authority to cancel the Sprint**—a conditional exception, not a knee-jerk reaction to every feedback item.
 
-Giả sử giữa Sprint nhóm đang làm PB-04 email và PB-05 dashboard, còn F01 đến:
-1. Product Owner phân loại F01 và cập nhật thứ tự Product Backlog ngay khi có căn cứ.
-2. Developers kiểm phần hiện có, Sprint Goal và khả năng hoàn tất.
-3. Nếu một phần PB-11 phù hợp Sprint Goal, nhóm có thể thương lượng phạm vi/cách thực hiện.
-4. Nếu không phù hợp và không khẩn, đưa PB-11 lên đầu **cho lựa chọn tiếp theo** mà không âm thầm xóa kế hoạch của Developers.
-5. Nếu phát hiện nguy cơ dữ liệu/confirmation giả đang gây hại, kích hoạt incident response theo policy trước, rồi cập nhật Sprint impact minh bạch.
+Suppose mid-Sprint the team works on PB-04 email and PB-05 dashboard when F01 arrives:
+1. Product Owner triages F01 and updates Product Backlog ordering once grounded.
+2. Developers inspect current work, Sprint Goal, and finishability.
+3. If part of PB-11 supports the Sprint Goal, negotiate scope/execution together.
+4. If unfitting and non-urgent, place PB-11 at the top **for next selection** without silently wiping Developers' plan.
+5. If harmful data/false-confirmation risks emerge, run incident response per policy first, then expose Sprint impact transparently.
 
-### 18.2. Ví dụ quyết định trong Sprint
+### 18.2. Example Mid-Sprint Decisions
 
-**Sprint Goal hiện tại:** “Học viên nhận biết trạng thái đăng ký đáng tin trong phạm vi thử nghiệm.”
+**Current Sprint Goal:** "Learners see trustworthy registration status within trial scope."
 
-- PB-11 rõ PENDING có thể **hỗ trợ Sprint Goal**, nếu phù hợp capacity và thỏa thuận của nhóm.
-- PB-05 biểu đồ quản trị có thể **lùi sau** khi chưa bắt đầu để dành năng lực.
-- PB-04 email nếu đang làm dở: cần xem effort đã có, khả năng hoàn tất, WIP và tác động bỏ dở; không mặc định “feedback mới thì dừng mọi việc”.
-- PB-10 nếu tìm thấy bug nghiệp vụ nghiêm trọng: xử lý theo chính sách rủi ro, không chỉ bàn điểm ưu tiên.
+- PB-11 clarifying PENDING likely **supports the Sprint Goal**, if capacity and team alignment fit.
+- PB-05 admin charts can **wait** if unstarted, freeing capacity.
+- PB-04 email if mid-build: weigh sunk effort, finishability, WIP, and abandonment risk—never assume "new feedback halts everything."
+- PB-10 if exposing a critical business bug: handle by risk policy rather than just arguing priority points.
 
-**Sprint Backlog không bị đổi bởi một câu nhắn của stakeholder tới cá nhân Developers.** Việc điều chỉnh phải có bối cảnh, quyền và truyền thông.
+**Never let a stakeholder message alter the Sprint Backlog via one Developer privately.** Adjustments need context, authority, and transparent communication.
 
-### 18.3. Nếu một PBI đang làm dở thì đổi ưu tiên thế nào?
+### 18.3. How to Reprioritize an In-Progress PBI
 
-Một PBI đang thực hiện có:
-- WIP đang tiêu tốn capacity.
-- Context đã hình thành.
-- Có thể liên quan test/integration khác.
-- Có rủi ro nếu dừng giữa một migration.
-- Có giá trị còn lại nếu hoàn tất nhỏ gọn.
+An active PBI carries:
+- WIP consuming capacity.
+- Accumulated context.
+- Possible links to other tests/integrations.
+- Risk if stopped mid-migration.
+- Remaining value if finished cleanly and small.
 
-Cần quyết:
-- Hoàn tất lát cắt nhỏ hiện tại hay dừng an toàn?
-- Có thể chia phần chưa làm vào backlog sau?
-- Nếu dừng, code/feature flag có ở trạng thái an toàn không?
-- Có làm giảm khả năng đạt Sprint Goal không?
-- Ai chịu trách nhiệm thông báo ảnh hưởng forecast?
+Decide:
+- Finish the tiny current slice or stop safely?
+- Split unfinished parts back to backlog?
+- If paused, are code and feature flags in a safe state?
+- Does it threaten Sprint Goal attainment?
+- Who communicates forecast impacts?
 
-**Reprioritize không có nghĩa tạo thêm WIP vô hạn.**
+**Reprioritizing never justifies infinite WIP.**
 
-## 19. Nếu nhóm dùng Kanban thay vì Sprint
+## 19. If the Team Uses Kanban Instead of Sprints
 
-### 19.1. Sắp lại hàng Ready và giữ ranh giới workflow
+### 19.1. Re-Order Ready and Protect Workflow Boundaries
 
-Một Definition of Workflow minh họa:
+Illustrative Definition of Workflow:
 
 ~~~text
 Intake -> Ready -> Doing -> Review -> Verify -> Done
                    ^ STARTED                 ^ FINISHED
 ~~~
 
-Với một hệ thống pull:
-- Product Owner/người có trách nhiệm sản phẩm giữ thứ tự work items còn **chưa Started** theo chính sách.
-- Nhóm chỉ kéo item mới khi WIP cho phép.
-- Item đã Started không tự biến mất khỏi WIP vì bị hạ ưu tiên.
-- Nếu phát hiện rủi ro khẩn, chính sách expedite ghi ai được kích hoạt, item nào tạm ngừng và guardrails.
-- Cần nhìn **work item age**, throughput, cycle time distribution và blocked reasons để nhận biết tác động thay đổi.
+In a pull system:
+- Product Owner / product lead keeps items **not yet Started** ordered per policy.
+- Team pulls new items only when WIP slots allow.
+- Started items do not vanish from WIP merely because priority fell.
+- For urgent risks, expedite policies define who triggers them, which items pause, and guardrails.
+- Watch **work item age**, throughput, cycle time distribution, and blocked reasons to judge impact.
 
-### 19.2. Ví dụ giới hạn WIP
+### 19.2. WIP Limit Example
 
-Giả sử:
-- Doing: 3 item.
-- Review: 2 item.
+Suppose:
+- Doing: 3 items.
+- Review: 2 items.
 - Verify: 1 item.
-- Tổng WIP từ Started đến Finished: **6 item**.
+- Total WIP Started to Finished: **6 items**.
 
-Nếu chính sách WIP tối đa là **6**, nhóm không nên kéo PB-11 vào Doing ngay chỉ vì được đặt Top 1 khi sáu item khác đang Started, trừ khi có cơ chế ngoại lệ hợp lý và trade-off rõ. Có thể **hỗ trợ hoàn tất** một item hoặc dừng một item ở trạng thái an toàn theo chính sách. Feedback làm đổi **thứ tự sắp tới**, không tự tạo thêm capacity.
+If max WIP is **6**, do not pull PB-11 into Doing right away just because it jumped to #1 while six items stay Started—unless justified exception rules and trade-offs apply. Instead, **help finish** an active item or safely pause one per policy. Feedback re-orders **upcoming work**; it does not magically create extra capacity.
 
-### 19.3. Khác Scrum ở nhịp lựa chọn, giống ở vòng học
+### 19.3. Different Selection Cadence, Same Learning Loop
 
-- Scrum dùng Sprint Goal và các sự kiện kiểm tra/thích ứng trong Sprint.
-- Kanban tập trung trực quan hóa/định nghĩa dòng công việc, quản lý WIP và đo flow liên tục.
-- Cả hai đều có thể đưa phản hồi khách hàng vào ưu tiên tiếp theo, bảo vệ chất lượng, và dùng thử nghiệm cải tiến.
-- Không cần bắt một nhóm Kanban tạo Sprint giả chỉ để “đủ Agile”; không được gọi một bảng thẻ có cột là Kanban trưởng thành nếu không có chính sách dòng công việc.
+- Scrum uses Sprint Goals and inspect/adapt events within Sprints.
+- Kanban visualizes/defines workflow, limits WIP, and tracks continuous flow.
+- Both fold customer feedback into next priorities, guard quality, and run improvement experiments.
+- Never force Kanban teams into fake Sprints just to "look Agile"; never call a column board mature Kanban without workflow policies.
 
-## 20. Đo xem việc đổi thứ tự có thật tạo giá trị hay không
+## 20. Measuring Whether Reprioritization Actually Delivered Value
 
-### 20.1. Outcome, quality, flow và learning cùng có mặt
+### 20.1. Outcomes, Quality, Flow, and Learning Together
 
-| Góc nhìn | Tín hiệu | Câu hỏi cần hỏi |
+| Perspective | Signals | Question to Ask |
 | --- | --- | --- |
-| **Outcome** | Tỷ lệ hiểu đúng PENDING, câu hỏi Support theo lượt đăng ký | Người học bớt hiểu nhầm chưa? |
-| **Quality** | Lỗi xác nhận chỗ, bảo mật, timeout, incidents | Có an toàn và đúng nghiệp vụ không? |
-| **Flow** | WIP, work item age, throughput, cycle time | Lựa chọn mới có làm nghẽn hệ thống không? |
-| **Learning** | Giả thuyết được kiểm, quyết định thay từ feedback | Có giảm được điều chưa biết quan trọng? |
-| **Cost/capacity** | Nỗ lực phát triển/duy trì, opportunity cost | Có hợp lý khi dời email/dashboard? |
-| **Sustainability** | Bị ngắt việc, phụ thuộc một chuyên gia, làm quá giờ | Nhóm có thể duy trì thay đổi không? |
+| **Outcome** | PENDING comprehension rate, Support inquiries per registration | Are learners less confused? |
+| **Quality** | Seat-confirmation bugs, security, timeouts, incidents | Is it safe and business-accurate? |
+| **Flow** | WIP, work item age, throughput, cycle time | Did new choices congest the system? |
+| **Learning** | Tested hypotheses, decisions changed from feedback | Did key uncertainties shrink? |
+| **Cost / capacity** | Build/maintenance effort, opportunity cost | Was deferring email/dashboard worthwhile? |
+| **Sustainability** | Interruptions, single-expert bottlenecks, overtime | Can the team sustain this pace? |
 
-Không dùng chỉ số số lần thay thứ tự backlog như thước đo thành công. **Thay đổi nhiều không nhất thiết tốt; thay đổi đúng theo bằng chứng mới là mục tiêu.**
+Never measure success by how often the backlog changed. **Changing often isn't good by itself; changing right on evidence is.**
 
-### 20.2. Mô phỏng một lần kiểm lại sau PB-11/PB-10
+### 20.2. Simulating a Post-PB-11/PB-10 Check
 
-Giả sử sau khi triển khai có kiểm soát, nhóm thử **một mẫu khác gồm 30 học viên** và quan sát trong kỳ:
+Suppose after controlled rollout, the team tests **another sample of 30 learners** and observes the period:
 
-| Tín hiệu | Trước thay | Sau thay giả định |
+| Signal | Before Change | Hypothetical After |
 | --- | ---: | ---: |
-| Hiểu đúng PENDING trong bài thử | 20/30 | 26/30 |
-| Tỷ lệ hiểu đúng | 66,7% | 86,7% |
-| Lượt hỏi Support về trạng thái /100 lượt đăng ký | 18 | 10 |
-| Fault-injection còn spinner khó thoát /20 lượt thử | 3 | 0 |
-| Vi phạm sức chứa được quan sát trong kiểm thử/giám sát | 0 | 0 |
+| Understood PENDING in trial task | 20/30 | 26/30 |
+| Comprehension rate | 66.7% | 86.7% |
+| Status Support inquiries / 100 registrations | 18 | 10 |
+| Fault-injections stuck on spinner / 20 tries | 3 | 0 |
+| Observed capacity breaches in tests/monitoring | 0 | 0 |
 
-Phép tính:
+Calculations:
 
 ~~~text
-Hiểu đúng trước = 20/30 × 100% ≈ 66,7%
-Hiểu đúng sau  = 26/30 × 100% ≈ 86,7%
-Tăng tuyệt đối = 86,7 − 66,7 = 20,0 điểm phần trăm
-Tăng tương đối = (26/20) − 1 = 30%
+Comprehension before = 20/30 × 100% ≈ 66.7%
+Comprehension after  = 26/30 × 100% ≈ 86.7%
+Absolute gain = 86.7 − 66.7 = 20.0 percentage points
+Relative gain = (26/20) − 1 = 30%
 
-Tỷ số lượt hỏi Support:
-Trước = 18 lượt /100 lượt đăng ký
-Sau   = 10 lượt /100 lượt đăng ký
-Giảm = 8 lượt /100 lượt đăng ký
-Giảm tương đối = (18−10)/18 ≈ 44,4% trong hai kỳ minh họa
+Support contact ratio:
+Before = 18 contacts / 100 registrations
+After  = 10 contacts / 100 registrations
+Drop = 8 contacts / 100 registrations
+Relative drop = (18−10)/18 ≈ 44.4% across two illustrative windows
 ~~~
 
-**Không kết luận PB-11/PB-10 gây ra đúng 20 điểm phần trăm cải thiện hoặc giảm Support 44,4%.** Có thể hai mẫu học viên khác nhau, người tham gia đã từng xem giao diện cũ, hỗ trợ được cải thiện, số workshop khác hoặc cách ghi ticket thay đổi. Số 0 lỗi được quan sát **không chứng minh rủi ro bằng 0**.
+**Never conclude PB-11/PB-10 alone caused exactly 20 percentage points improvement or 44.4% fewer Support contacts.** Learner samples differed, repeat visitors may have learned the old UI, Support may have improved scripts, workshop counts shifted, or ticket logging changed. Zero observed bugs **never proves zero risk**.
 
-### 20.3. Khi kết quả không như kỳ vọng
+### 20.3. When Results Fall Short of Expectations
 
-Giả sử sau PB-11, tỷ lệ hiểu đúng chỉ lên 21/30, hoặc support questions không giảm. Quyết định hợp lý có thể là:
-- Phỏng vấn người trả lời sai, xem thứ tự các màn hình.
-- Kiểm lại điều kiện và cách hỏi.
-- Thử thay đổi nhỏ hơn ở trang trước khi gửi.
-- Kiểm một cohort khác.
-- Tạm dừng mở rộng nếu có tác dụng phụ.
-- Đánh giá lại giả thuyết, không cố “chứng minh PB-11 đã thành công”.
+Suppose after PB-11, comprehension edges only to 21/30, or support inquiries stay flat. Sensible decisions:
+- Interview people who answered wrongly; check screen sequence.
+- Re-check trial conditions and phrasing of test questions.
+- Trial smaller pre-submit page adjustments.
+- Test another cohort.
+- Pause expansion if side effects appear.
+- Revisit the hypothesis rather than trying to "prove PB-11 worked."
 
-**Một thí nghiệm không đạt giả thuyết vẫn có giá trị nếu giúp tránh đầu tư sai và làm rõ nhu cầu.**
+**A disproven experiment still brings value if it prevents bad investment and sharpens understanding.**
 
-### 20.4. Đánh giá flow mà không che công việc bị bỏ dở
+### 20.4. Evaluating Flow Without Hiding Paused Work
 
-Nếu thay thứ tự khiến PB-04 email đang làm dở nằm chờ nhiều tuần, dashboard của các item Done có thể trông nhanh nhưng **aging WIP vẫn xấu**. Cần:
-- Theo dõi item đã Started chưa Finished.
-- Ghi quyết định dừng/tách theo trạng thái an toàn.
-- Không đổi ranh giới Started/Finished để làm đẹp biểu đồ.
-- Xem throughput, cycle time distribution và blocked reasons.
-- Ghi chất lượng và lỗi tích hợp của các thay đổi ưu tiên mới.
+If reprioritizing leaves mid-built PB-04 email sitting for weeks, Done items may look fast while **aging WIP worsens**. Do:
+- Track Started, unfinished items.
+- Log pause/split decisions in safe states.
+- Keep Started/Finished boundaries fixed rather than gaming charts.
+- Watch throughput, cycle time distributions, and blocked reasons.
+- Log quality and integration bugs on newly promoted items.
 
-### 20.5. Khi nào xem lại thứ tự?
+### 20.5. When to Revisit Ordering
 
-Các trigger có thể là:
-- Người dùng không hiểu đúng hoặc tác vụ không hoàn tất.
-- Incident/bảo mật/tuân thủ có rủi ro cao.
-- Một PBI/chủ đề cần thiết đã hoàn thành và có dữ liệu mới.
-- Nhu cầu kinh doanh hoặc điều kiện thị trường đổi.
-- Một experiment đã cho kết quả đủ để chọn hướng.
-- Phụ thuộc/kỹ thuật khiến forecast không còn hợp lý.
-- Product Goal hoàn thành hoặc không còn phù hợp.
+Triggers include:
+- Users misunderstand or fail tasks.
+- High-risk incidents, security, or compliance issues.
+- A key PBI/theme finishes and yields fresh data.
+- Business needs or market conditions shift.
+- An experiment returns conclusive directional evidence.
+- Technical dependencies break existing forecasts.
+- Product Goal is met or invalidated.
 
-Không nhất thiết đổi backlog theo giờ hoặc đợi cuối quý. **Cadence và trigger phải phục vụ việc học và ra quyết định**, không phải tạo thêm một nghi thức cứng.
+No need to shuffle the backlog hourly or wait until quarter-end. **Cadence and triggers serve learning and decisions**, not another rigid ceremony.
 
-## 21. Thương lượng với stakeholder khi ưu tiên thay đổi
+## 21. Negotiating with Stakeholders When Priorities Shift
 
-### 21.1. Vì sao thay backlog dễ gây xung đột?
+### 21.1. Why Backlog Changes Spark Friction
 
-Khi PB-04 email từ vị trí cao ở V0 xuống thứ 5 của active V1, stakeholder đã đề xuất email có thể lo:
-- “Chúng tôi đã hứa với người tổ chức.”
-- “Nhóm làm trái roadmap.”
-- “Chúng ta cứ thay đổi mãi, bao giờ mới xong?”
-- “Tại sao trang giải thích lại được ưu tiên hơn dashboard?”
-- “Các Developers có đang tự chọn việc dễ?”
+When PB-04 email drops from V0 top 4 to rank 5 in active V1, email proponents may worry:
+- "We promised organizers."
+- "The team is violating the roadmap."
+- "If we keep changing, when will anything finish?"
+- "Why do explanation copy tweaks beat a dashboard?"
+- "Are Developers just picking easy work?"
 
-Một Product Owner có trách nhiệm không nên chỉ trả lời “Agile thì phải linh hoạt”. Cần **cho thấy bằng chứng, rủi ro, cơ hội mất đi, lý do và mốc quyết định tiếp**.
+A responsible Product Owner never answers merely "Agile means being flexible." Show **evidence, risks, opportunity costs, rationale, and the next decision checkpoint**.
 
-### 21.2. Mẫu trao đổi ngắn, có thể kiểm
+### 21.2. Concise, Verifiable Communication Template
 
-> “Ở phiên thử đầu, 10 trong 30 học viên hiểu sai PENDING là đã có chỗ, và trong 100 đăng ký có 18 lượt hỏi Support về trạng thái. Chúng ta vẫn chưa đủ dữ liệu để nói email sẽ giải vấn đề trước xác nhận. Vì vậy thứ tự backlog mới đặt PB-11 giải thích PENDING, PB-10 xử lý lỗi mạng và PB-09 quan sát chất lượng lên trước PB-04. Email không bị hủy; chúng ta sẽ kiểm nhu cầu kênh qua PB-12, rồi quyết định tiếp tại Sprint Review sau. Quy tắc không vượt sức chứa, quyền dữ liệu và Definition of Done giữ nguyên.”
+> "In our first trial, 10 of 30 learners mistook PENDING for a reserved seat, and 100 registrations generated 18 Support status inquiries. We lack evidence that emails would fix pre-confirmation confusion. Therefore, our updated backlog prioritizes PB-11 (clarify PENDING), PB-10 (network-error handling), and PB-09 (quality observability) ahead of PB-04. Email is not cancelled; we will test channel demand via PB-12 and revisit at next Sprint Review. Capacity protection, data permissions, and Definition of Done remain unchanged."
 
-Thông điệp nêu rõ:
-- **Quan sát** với mẫu số.
-- **Giả thuyết** cần kiểm.
-- **Phương án được ưu tiên** và trade-off.
-- **Điều không bị đánh đổi**.
-- **Ngày/điều kiện xem lại**.
-- **Trách nhiệm Product Owner và Developers**.
+This states clearly:
+- **Observations** with denominators.
+- **Hypotheses** being tested.
+- **Prioritized options** and trade-offs.
+- **Non-negotiables**.
+- **Review date/conditions**.
+- **PO and Developer accountabilities**.
 
-### 21.3. Khi có sự bất đồng thật
+### 21.3. Handling Genuine Disagreements
 
-| Ý kiến | Câu hỏi giúp ra quyết định |
+| Viewpoint | Decision-Clarifying Questions |
 | --- | --- |
-| Sales cần email ngay để ký hợp đồng | Có nghĩa vụ/điều kiện hợp đồng cụ thể? Loại email nào và hạn chót nào? |
-| Support muốn trạng thái rõ ngay | Có bao nhiêu câu hỏi, người dùng bị ảnh hưởng thế nào? |
-| Engineering muốn sửa timeout trước | Nguy cơ gây xác nhận giả, không thể retry hay chỉ là spinner? |
-| Operations cần thêm observability | Không thấy lỗi nào, ảnh hưởng tới mức rủi ro nào? |
-| Người tổ chức cần dashboard | Quyết định vận hành nào chưa thể đưa ra, có giải pháp tạm an toàn? |
-| Lãnh đạo muốn giữ ngày release cố định | Có thể giảm scope hoặc chia Increment mà vẫn giữ DoD không? |
+| Sales needs email now to close deals | Is there a specific contract clause? Which email type and real deadline? |
+| Support wants clear status now | How many inquiries, and how are users impacted? |
+| Engineering wants timeout fixed first | Does it risk false confirmations, block retries, or merely spin? |
+| Operations needs more observability | Which blind spots affect what risk level? |
+| Organizers want a dashboard | Which operational decision is blocked; is there a safe interim workaround? |
+| Leadership wants fixed launch date | Can scope narrow or Increments split while upholding DoD? |
 
-Khi nhiều mục tiêu cạnh tranh, cần nói **cái gì bị lùi** nếu ưu tiên một việc. Không thể “tất cả đều Top 1” mà không đổi capacity, phạm vi hoặc thời hạn.
+When goals compete, name **what gets deferred** when promoting something else. Not everything can be Priority #1 without shifting capacity, scope, or dates.
 
-### 21.4. Product Goal là bộ lọc, không phải lá chắn chống mọi nghĩa vụ
+### 21.4. Product Goal Is a Filter, Not a Shield Against Obligations
 
-Có những việc phải xử lý dù không trực tiếp tăng tỷ lệ hiểu đúng:
-- Khắc phục lỗi bảo mật.
-- Đáp ứng nghĩa vụ dữ liệu hoặc tiếp cận.
-- Vá lỗi gây hại đang xảy ra.
-- Chăm sóc hệ thống vận hành và phục hồi.
-- Sửa quy tắc thanh toán/sức chứa sai.
+Some work must happen even without directly boosting comprehension:
+- Patching security flaws.
+- Meeting data or accessibility obligations.
+- Fixing active harmful bugs.
+- Maintaining operational health and recoverability.
+- Fixing broken billing/capacity rules.
 
-Không nên dùng “không liên quan Product Goal hiện tại” để từ chối nghĩa vụ bắt buộc. **Tách bắt buộc khỏi tối ưu tùy chọn**, rồi quản lý capacity và kỳ vọng minh bạch.
+Never cite "unrelated to current Product Goal" to dodge mandatory duties. **Separate obligations from optional optimizations**, then manage capacity and expectations transparently.
 
-## 22. Thực hành mô phỏng hai vòng phản hồi
+## 22. Two-Cycle Feedback Simulation Exercise
 
-### 22.1. Vòng 0: tạo backlog ban đầu
+### 22.1. Cycle 0: Build Initial Backlog
 
-Nhóm học chia vai:
+Study group roles:
 - Product Owner.
-- Developers: frontend, backend, test/operations (là kỹ năng, không mặc định ba team riêng).
-- Học viên.
-- Người tổ chức.
+- Developers: frontend, backend, test/ops (capabilities, not implying three separate teams).
+- Learners.
+- Organizers.
 - Support.
-- Observer ghi bằng chứng, assumption và quyết định.
+- Observer logging evidence, assumptions, and decisions.
 
-**Đầu bài:**
-- Workshop có sức chứa giới hạn.
-- Học viên gửi yêu cầu trước khi được người tổ chức xác nhận.
-- API có thể timeout.
-- Trạng thái đúng quan trọng hơn thông báo đẹp.
-- Nhu cầu email và dashboard còn bất định.
+**Brief:**
+- Workshops have finite capacity.
+- Learners submit requests before organizer confirmation.
+- API can timeout.
+- Accurate status beats pretty notifications.
+- Email and dashboard demand remain uncertain.
 
-**Các bước:**
-1. Viết một Product Goal và tối đa ba outcome quan trọng.
-2. Vẽ một hành trình người dùng có điểm PENDING/CONFIRMED.
-3. Tạo ít nhất sáu PBI, gồm công việc chất lượng có liên kết mục tiêu.
-4. Viết AC cho ba PBI trên cùng.
-5. Sắp thứ tự V0 với lý do, phụ thuộc và mức tin cậy.
-6. Chọn một lát cắt có thể Done, nêu guardrails.
-7. Đặt hai câu hỏi feedback và phương pháp quan sát trước khi xây.
+**Steps:**
+1. Write one Product Goal and up to three key outcomes.
+2. Draw a user journey marking PENDING/CONFIRMED.
+3. Draft at least six PBIs, including goal-linked quality work.
+4. Write ACs for the top three PBIs.
+5. Order V0 with rationale, dependencies, and confidence levels.
+6. Pick a DoD-achievable first slice, stating guardrails.
+7. Set two feedback questions and observation methods before building.
 
-**Đầu ra nộp:** Product Goal + bảng V0 + một PBI chi tiết + kế hoạch feedback.
+**Submission:** Product Goal + V0 table + one detailed PBI + feedback plan.
 
-### 22.2. Vòng 1: nhóm nhận feedback bất lợi
+### 22.2. Cycle 1: Team Receives Adverse Feedback
 
-Giảng viên/observer đưa dữ kiện F01–F05:
-- F01: chỉ 20/30 người hiểu đúng PENDING.
-- F02: 18 lượt liên hệ trạng thái trên 100 đăng ký.
-- F03: 3/20 lần mô phỏng lỗi mạng có spinner khó thoát.
-- F04: một stakeholder đề xuất dashboard.
-- F05: một số người muốn thông báo nhưng chưa rõ lúc nào.
+Instructor/observer feeds data F01–F05:
+- F01: only 20/30 grasp PENDING.
+- F02: 18 status contacts per 100 registrations.
+- F03: 3/20 fault simulations stuck on spinner.
+- F04: one stakeholder proposes a dashboard.
+- F05: some users want alerts, timing unclear.
 
-Người học cần:
-1. Phân loại **quan sát, ý kiến, giả thuyết và rủi ro**.
-2. Xác định phản hồi nào liên quan trực tiếp Product Goal.
-3. Gộp feedback trùng và ghi điều còn chưa biết.
-4. Tạo/chỉnh PBIs với AC.
-5. Sắp lại active backlog có thứ tự duy nhất.
-6. Nêu rõ ba PBI được nâng, hai PBI bị dời, một PBI cần thử trước khi xây.
-7. Viết một decision log có trade-off và quyền quyết.
-8. Gửi một thông điệp giải thích tới stakeholder.
+Learners must:
+1. Classify **observations, opinions, hypotheses, and risks**.
+2. Spot which feedback hits the Product Goal directly.
+3. Merge duplicate feedback and list unknowns.
+4. Create/edit PBIs with ACs.
+5. Re-order active backlog uniquely.
+6. State three PBIs promoted, two deferred, one tested before building.
+7. Draft a decision log with trade-offs and authorities.
+8. Send an explanatory stakeholder message.
 
-**Đầu ra nộp:** feedback log + V1 + decision log + thông điệp.
+**Submission:** feedback log + V1 + decision log + message.
 
-### 22.3. Vòng 2: kiểm chứng kết quả và chọn hướng tiếp
+### 22.3. Cycle 2: Verify Outcomes and Pick Next Steps
 
-Giảng viên đưa dữ kiện sau sửa giả định:
-- 26/30 người hiểu đúng PENDING.
-- 10 lượt hỏi Support trên 100 đăng ký.
-- 0/20 lượt fault-injection có spinner không thoát được.
-- Không quan sát vi phạm sức chứa trong mẫu, nhưng chưa chứng minh rủi ro bằng 0.
-- PB-04 vẫn chưa được triển khai.
+Instructor feeds post-fix data:
+- 26/30 grasp PENDING.
+- 10 Support inquiries per 100 registrations.
+- 0/20 fault simulations stuck on spinner.
+- Zero capacity breaches observed in sample, yet zero risk unproven.
+- PB-04 still unbuilt.
 
-Nhóm phải:
-1. Tính chênh lệch theo **điểm phần trăm** và tỷ số.
-2. Nêu **ít nhất ba biến gây nhiễu**.
-3. Giữ guardrails nào và cần monitor điều gì tiếp?
-4. Quyết định tiếp tục PB-12 khám phá kênh hay chuyển PB-04 lên cao hơn?
-5. Nêu điều kiện nếu kết quả sau sửa lại xấu.
-6. Ghi thêm một learning item giúp giảm bất định tiếp theo.
+Team must:
+1. Calculate differences in **percentage points** and ratios.
+2. List **at least three confounders**.
+3. State which guardrails stay and what to monitor next.
+4. Decide whether to continue PB-12 discovery or promote PB-04.
+5. State triggers if post-fix numbers worsen.
+6. Log one more learning item cutting remaining uncertainty.
 
-**Đầu ra nộp:** báo cáo V1 result + một quyết định V2 có lý do.
+**Submission:** V1 results report + reasoned V2 decision.
 
-### 22.4. Phân vai để luyện xung đột ưu tiên
+### 22.4. Role-Play to Practice Priority Conflicts
 
-- **Product Owner:** ưu tiên theo giá trị, bảo vệ một Product Backlog.
-- **Developers:** xem việc nào khả thi, AC/DoD, dependencies, test, WIP.
-- **Support:** nêu dữ liệu thật, không tự ra lệnh làm tính năng.
-- **Stakeholder:** bảo vệ nhu cầu kinh doanh, chỉ rõ ràng buộc.
-- **Observer:** kiểm xem những quyết định nào dựa trên dữ liệu/giả định, item nào bị lùi.
-- **Facilitator/Scrum Master nếu nhóm dùng Scrum:** giúp trao đổi hiệu quả, không quyết backlog thay Product Owner.
+- **Product Owner:** orders by value, protects one Product Backlog.
+- **Developers:** judge feasibility, AC/DoD, dependencies, tests, WIP.
+- **Support:** brings real data without dictating features.
+- **Stakeholder:** advocates business needs, clarifies constraints.
+- **Observer:** flags which decisions rest on data vs. assumptions, and what slipped.
+- **Facilitator / Scrum Master:** fosters effective dialogue without overriding the PO on backlog order.
 
-**Tiêu chí đạt:** không cần mọi bên đồng ý tuyệt đối, nhưng có **quyền quyết rõ, lý do và bước kiểm tiếp**.
+**Passing standard:** total agreement isn't required, yet **clear decision rights, rationale, and next verification steps** are.
 
-## 23. Các sai lầm khi tạo rồi đổi backlog
+## 23. Common Mistakes When Building and Changing Backlogs
 
-| Sai lầm | Hậu quả | Cách điều chỉnh |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Viết backlog từ danh sách feature một người đề xuất | Không thấy vấn đề người dùng | Discovery và Product Goal |
-| Không có Product Goal | Mỗi stakeholder dùng tiêu chí khác | Mục tiêu sản phẩm có thể kiểm |
-| User story chỉ là task kỹ thuật | Khó biết giá trị hoàn tất | Vertical slices và outcome |
-| Story quá lớn | Feedback đến muộn | Chia theo hành trình/rủi ro |
-| Chỉ viết user story, bỏ acceptance criteria | Hiểu khác nhau, rework | Rule, examples và test |
-| Coi PENDING là đã được giữ chỗ | Hại người dùng | Thống nhất trạng thái nghiệp vụ |
-| Coi Done là đã merge | Không có Increment an toàn | DoD và integration |
-| Chỉ định thứ tự bằng ý kiến senior nhất | Bỏ phản hồi khách hàng | Minh bạch bằng chứng và trade-off |
-| Chấm mọi PBI theo một điểm số máy móc | Đẩy rủi ro bắt buộc xuống thấp | Tách nghĩa vụ an toàn/tuân thủ |
-| Chọn backlog order nhưng không ghi lý do | Sau feedback khó hiểu vì sao đổi | Rationale và assumption |
-| Giữ cứng roadmap dù có bằng chứng mới | Xây sai nhu cầu lâu hơn | Product Backlog thích ứng |
-| Đổi backlog theo mọi lời bình | WIP/phân tán tăng | Triage và kiểm độ tin cậy |
-| Sao chép một feedback thành một ticket | Trùng lặp và backlog phình | Gộp theo vấn đề/giả thuyết |
-| Xem mỗi đề xuất giải pháp là nhu cầu | Xây SMS không giải trạng thái | Tìm nhu cầu cơ bản |
-| Chỉ thu phản hồi tích cực | Thiên lệch | Quan sát tác vụ và kịch bản lỗi |
-| Chỉ đo completion của ticket | Không biết người dùng hiểu đúng | Outcome/quality/flow |
-| Đếm Support contact thành số người gặp lỗi | Sai mẫu số và ý nghĩa | Định nghĩa contact/unique user |
-| Bỏ AC test khi đổi PBI | Lỗi không được phòng ngừa | Cập nhật test và DoD |
-| Đổi thứ tự không nói việc gì bị dời | Stakeholder mất lòng tin | Truyền thông trade-off |
-| Người ngoài team sửa Sprint Backlog ngầm | Sprint Goal bị phá | Thương lượng theo trách nhiệm |
-| Để PO tự ép Developers cam kết vô hạn | Mất khả thi và chất lượng | Dự báo theo capacity/flow |
-| Giải feedback bằng cách kéo thêm WIP | Cycle time dài hơn | Pull, WIP policy |
-| Đưa bug dữ liệu nghiêm trọng vào refinement thường | Kéo dài nguy cơ | Incident/mitigation đúng policy |
-| Coi không thấy lỗi trong mẫu nhỏ là an toàn tuyệt đối | Rủi ro không được bảo vệ | Test, monitoring và guardrails |
-| Dùng story points như tiền/giá trị | Ưu tiên sai | Giá trị thực, rủi ro và outcome |
-| Bỏ dữ liệu nhạy cảm vào dashboard công khai | Nguy cơ riêng tư | Phân quyền và tối thiểu dữ liệu |
-| Không theo dõi PBI Done lịch sử | Khó truy trace vì sao lại làm | Giữ lịch sử và PBI cải tiến mới |
-| Giữ backlog chứa mọi ý tưởng vĩnh viễn | Mất trọng tâm | Gộp, đóng, hủy có lý do |
-| Chỉ đo các item Done | Bỏ item đang già | Aging WIP và blocked time |
-| Không đọc lại kết quả sau đổi thứ tự | Thiếu vòng học | Thử, đo, giữ/chỉnh/dừng |
-| Khẳng định nhân quả từ hai mẫu 30 người | Quyết định quá tự tin | Công bố confounders, thử tiếp |
-| Biến refinement thành cuộc họp bắt buộc dài | Tốn thời gian, chưa rõ quyết định | Refinement liên tục đúng nhu cầu |
-| Giao dashboard đẹp trước tính đúng | Giá trị bị trì hoãn | Liên kết Product Goal và bất biến |
+| Building backlog from one person's feature list | Misses real user problems | Discovery and Product Goal |
+| No Product Goal | Every stakeholder applies different criteria | Measurable product goal |
+| User stories are just tech tasks | Unclear delivered value | Vertical slices and outcomes |
+| Stories too big | Feedback arrives late | Split by journey/risk |
+| User story written without ACs | Divergent views, rework | Rules, examples, tests |
+| Treating PENDING as seat reserved | Harms users | Unified business status meanings |
+| Treating merged code as Done | No safe Increment | DoD and integration |
+| Ordering by highest-paid opinion | Ignores user feedback | Transparent evidence and trade-offs |
+| Scoring every PBI mechanically | Pushes mandatory risks downward | Separate safety/compliance duties |
+| Ordering without rationale | Hard to explain changes post-feedback | Log rationale and assumptions |
+| Freezing roadmap despite new evidence | Builds wrong product longer | Adaptive Product Backlog |
+| Flipping backlog on every casual remark | Spikes WIP and thrashing | Triage and check reliability |
+| Copying every message into a ticket | Duplicates and backlog bloat | Group by problem/hypothesis |
+| Treating solution pitches as needs | Builds SMS without fixing status | Probe root need |
+| Collecting only positive feedback | Bias | Observe tasks and failure scenarios |
+| Measuring only ticket completion | Misses whether users understood | Outcomes/quality/flow |
+| Counting Support contacts as broken users | Wrong denominator and meaning | Define contacts/unique users |
+| Dropping AC tests when PBIs shift | Regressions slip through | Update tests and DoD |
+| Reordering silently without noting deferrals | Erodes stakeholder trust | Communicate trade-offs |
+| Outsiders secretly altering Sprint Backlog | Breaks Sprint Goal | Negotiate per accountabilities |
+| PO forcing unlimited Developer commitments | Breaks feasibility and quality | Forecast by capacity/flow |
+| Answering feedback by piling on WIP | Lengthens cycle time | Pull and WIP limits |
+| Putting severe data bugs in slow refinement | Extends user harm | Incident/mitigation per policy |
+| Assuming zero bugs in tiny sample = 100% safe | Leaves risks unguarded | Tests, monitoring, guardrails |
+| Treating story points as money/value | Misorders priorities | Real value, risk, outcomes |
+| Dumping sensitive data on public boards | Privacy risk | Access controls and minimization |
+| Deleting Done PBI history | Loses traceability of decisions | Keep history; open new improvement PBIs |
+| Keeping every idea forever in backlog | Loses focus | Merge, close, drop with rationale |
+| Measuring Done items only | Ignores stale stuck work | Track aging WIP and blocked time |
+| Never inspecting post-change outcomes | Missing learning loop | Trial, measure, keep/adjust/stop |
+| Claiming causation from two 30-person samples | Overconfident decisions | Disclose confounders; keep testing |
+| Turning refinement into long mandatory meetings | Wastes time without clear choices | Continuous targeted refinement |
+| Shipping pretty dashboards before correctness | Delays real value | Tie to Product Goal and invariants |
 
-## 24. Bài thực hành có đáp án/hướng dẫn
+## 24. Guided Practice Exercises
 
-### 24.1. Bài A – Tạo Product Goal và outcome (10 phút)
+### Exercise A – Draft Product Goal and Outcomes (10 min)
 
-Một nhóm chỉ được giao yêu cầu: “Xây cổng đăng ký workshop có đăng nhập, email, dashboard, tìm kiếm, xuất dữ liệu”.
+A team gets only the request: "Build a workshop portal with login, email, dashboard, search, and export."
 
-Hãy viết:
-1. Một Product Goal tập trung người dùng.
-2. Hai outcome cần đo.
-3. Hai guardrails.
-4. Một câu hỏi discovery trước khi chọn giải pháp.
+Write:
+1. One user-centered Product Goal.
+2. Two outcomes to measure.
+3. Two guardrails.
+4. One discovery question before picking solutions.
 
-**Đáp án định hướng:** mục tiêu có thể là đăng ký và hiểu trạng thái đúng, không vượt chỗ. Outcome là hiểu đúng PENDING và ít liên hệ Support về trạng thái. Guardrails: quyền dữ liệu và tính nhất quán sức chứa. Discovery: “Học viên cần biết lúc nào đã giữ chỗ?” thay vì “Muốn SMS hay email?”.
+**Guided answer:** Goal may be valid registration and clear status without overbooking. Outcomes: PENDING comprehension and fewer Support status inquiries. Guardrails: data permissions and capacity consistency. Discovery: "When do learners need to know a seat is held?" rather than "Prefer SMS or email?"
 
-### 24.2. Bài B – Viết story có ích (15 phút)
+### Exercise B – Write Useful Stories (15 min)
 
-Chuyển ba task:
-- “Thêm cột status vào database”.
-- “Làm trang trạng thái”.
-- “Gửi email tự động”.
+Convert three tasks:
+- "Add status column to database."
+- "Build status page."
+- "Send automated email."
 
-thành user stories hoặc PBIs liên kết Product Goal. Với mỗi item ghi:
-- Ai cần?
-- Việc hoặc vấn đề gì?
-- Lợi ích là gì?
-- Cách kiểm chứng?
-- Có phụ thuộc nào?
+into user stories or PBIs tied to the Product Goal. For each, note:
+- Who needs it?
+- What task or problem?
+- What benefit?
+- How to verify?
+- Any dependencies?
 
-**Đáp án định hướng:** không coi database column là giá trị hoàn chỉnh; đặt dưới khả năng xem trạng thái đúng, làm rõ PENDING/CONFIRMED và điều kiện gửi email.
+**Guided answer:** never treat a database column as complete value; anchor it in viewing accurate status, clarifying PENDING/CONFIRMED and email trigger conditions.
 
-### 24.3. Bài C – Viết acceptance criteria và guardrails (15 phút)
+### Exercise C – Write Acceptance Criteria and Guardrails (15 min)
 
-Với PB-03 trạng thái, bổ sung:
-1. AC cho PENDING.
-2. AC cho CONFIRMED.
-3. AC khi timeout.
-4. AC về phân quyền.
-5. Một cách kiểm mức hiểu của người dùng sau giao.
+For PB-03 status display, add:
+1. AC for PENDING.
+2. AC for CONFIRMED.
+3. AC for timeout.
+4. AC for permissions.
+5. A post-delivery way to test user comprehension.
 
-**Đáp án:** PENDING chưa giữ chỗ, CONFIRMED chỉ từ nguồn có thẩm quyền; lỗi mạng không suy đoán xác nhận; không xem đăng ký người khác; thử người dùng trong tác vụ thật.
+**Answer:** PENDING never holds a seat; CONFIRMED requires authoritative source; network error never guesses confirmation; block viewing others' registrations; test real tasks with users.
 
-### 24.4. Bài D – Tạo backlog V0 sáu item (20 phút)
+### Exercise D – Build a Six-Item V0 Backlog (20 min)
 
-Chọn tối thiểu sáu hạng mục từ:
-- Gửi đăng ký.
-- Xác nhận chỗ.
-- Xem trạng thái.
+Pick at least six items from:
+- Submit registration.
+- Confirm seat.
+- View status.
 - Email.
 - Dashboard.
-- Tìm kiếm.
-- Test sức chứa.
-- Xử lý timeout.
-- Quan sát lỗi.
-- Hủy đăng ký.
+- Search.
+- Capacity tests.
+- Timeout handling.
+- Error observability.
+- Cancel registration.
 
-Sắp thành thứ tự 1–6, có **Product Goal, lý do, phụ thuộc và điều chưa biết**. Không được dùng một score duy nhất để hạ test bất biến sức chứa.
+Order 1–6 with **Product Goal, rationale, dependencies, and unknowns**. Never use a single score to demote capacity-invariant testing.
 
-**Gợi ý:** lát cắt đăng ký/trạng thái an toàn lên đầu; email/dashboard là lựa chọn cần chứng minh.
+**Hint:** safe registration/status slice first; email/dashboard remain options needing proof.
 
-### 24.5. Bài E – Phân loại feedback (15 phút)
+### Exercise E – Classify Feedback (15 min)
 
-Phản hồi:
-- 10/30 hiểu sai PENDING.
-- 18 contact Support trên 100 đăng ký.
-- 3/20 fault tests spinner không thoát.
-- Một stakeholder muốn dashboard.
-- Một số học viên muốn SMS.
+Feedback:
+- 10/30 misread PENDING.
+- 18 Support contacts per 100 registrations.
+- 3/20 fault tests stuck on spinner.
+- One stakeholder wants a dashboard.
+- Some learners want SMS.
 
-Hãy phân thành **outcome, support, quality, opinion, proposal**; chỉ ra:
-- Cái nào là quan sát?
-- Cái nào cần thêm bằng chứng?
-- Điều gì có thể cùng nguyên nhân?
-- Có nguy cơ nào phải escalated ngay nếu xuất hiện production?
+Classify into **outcome, support, quality, opinion, proposal**; identify:
+- Which are observations?
+- Which need more evidence?
+- Which may share a root cause?
+- Which hazard needs immediate escalation if hitting production?
 
-**Đáp án:** F01/F02 có thể cùng vấn đề hiểu trạng thái; F03 cần sửa handling lỗi; F04/F05 chưa tự chứng minh giải pháp. “CONFIRMED giả” gây hại phải xử lý theo incident policy nếu xảy ra.
+**Answer:** F01/F02 may share status comprehension; F03 needs error-handling fixes; F04/F05 don't prove solutions yet. Harmful "false CONFIRMED" demands immediate incident policy if live.
 
-### 24.6. Bài F – Tính kết quả trước feedback (10 phút)
+### Exercise F – Calculate Pre-Feedback Figures (10 min)
 
-Có 20/30 học viên hiểu đúng, 18 lượt hỏi trên 100 đăng ký, 3/20 lượt fault tests gặp spinner.
+20/30 learners understood, 18 inquiries per 100 registrations, 3/20 fault tests hit spinner.
 
-1. Tỷ lệ hiểu đúng?
-2. Tỷ lệ hiểu sai trong mẫu?
-3. Tỷ số contact Support được mô tả đúng thế nào?
-4. Tỷ lệ spinner trong fault tests?
-5. Điều **không thể** suy ra?
+1. Comprehension rate?
+2. Misunderstanding rate in sample?
+3. Correct phrasing for Support contact ratio?
+4. Spinner rate in fault tests?
+5. What **cannot** be inferred?
 
-**Đáp án:**
-- **20/30 ≈ 66,7%** hiểu đúng.
-- **10/30 ≈ 33,3%** hiểu sai.
-- **18 lượt liên hệ /100 lượt đăng ký**, không phải 18% học viên.
-- **3/20 = 15%** trong fault tests.
-- Không suy tỷ lệ lỗi production, xác suất trên toàn bộ người dùng hoặc nguyên nhân chắc chắn.
+**Answer:**
+- **20/30 ≈ 66.7%** understood.
+- **10/30 ≈ 33.3%** misunderstood.
+- **18 contacts / 100 registrations**, not 18% of learners.
+- **3/20 = 15%** in fault tests.
+- Cannot infer production error rates, platform-wide probabilities, or certain causation.
 
-### 24.7. Bài G – Xây backlog V1 có trace (20 phút)
+### Exercise G – Build a Traceable V1 Backlog (20 min)
 
-Sau khi PB-01/02/03 Done, những item còn lại là PB-04 đến PB-10. Bổ sung PB-11 và PB-12 theo feedback.
+After PB-01/02/03 are Done, PB-04 through PB-10 remain. Add PB-11 and PB-12 from feedback.
 
-Yêu cầu:
-1. Lập thứ tự V1 cho chín item đang mở.
-2. Nêu ít nhất ba vị trí thay đổi.
-3. Tạo AC cho PB-11.
-4. Bổ sung AC xử lý timeout cho PB-10.
-5. Ghi một PBI không thực hiện ngay và lý do.
-6. Bảo vệ các nghĩa vụ bắt buộc.
+Tasks:
+1. Order V1 across the nine open items.
+2. Name at least three rank shifts.
+3. Draft AC for PB-11.
+4. Add timeout ACs to PB-10.
+5. Note one deferred PBI and rationale.
+6. Protect mandatory obligations.
 
-**Đáp án tham khảo:** PB-11 → PB-10 → PB-09 → PB-12 → PB-04 → PB-07 → PB-05 → PB-06 → PB-08, có thể khác nếu giả định/ràng buộc khác; phải **giải thích bằng chứng, không chỉ chép bảng**.
+**Reference answer:** PB-11 → PB-10 → PB-09 → PB-12 → PB-04 → PB-07 → PB-05 → PB-06 → PB-08, varying if assumptions/constraints shift; **justify with evidence rather than copying the table**.
 
-### 24.8. Bài H – Đổi thứ tự giữa Sprint (15 phút)
+### Exercise H – Mid-Sprint Reprioritization (15 min)
 
-Sprint Goal là “người học biết trạng thái đáng tin”, nhóm đang làm PB-04 và PB-05. F01 đến giữa Sprint.
+Sprint Goal is "learners see trustworthy status," team works on PB-04 and PB-05. F01 lands mid-Sprint.
 
-Hãy:
-- Chỉ ra Product Owner có thể đổi gì ngay.
-- Developers phải xem điều gì trong Sprint Backlog.
-- Khi nào điều chỉnh scope?
-- Khi nào chờ Sprint kế tiếp?
-- Khi nào kích hoạt incident?
-- Làm sao thông báo trade-off?
+Identify:
+- What the PO can change immediately.
+- What Developers check in the Sprint Backlog.
+- When to adjust scope.
+- When to wait for next Sprint.
+- When to trigger an incident.
+- How to communicate trade-offs.
 
-**Đáp án:** PO có thể sắp Product Backlog, Developers điều chỉnh kế hoạch hướng Sprint Goal; phạm vi thương lượng, không làm suy giảm Sprint Goal. Rủi ro xác nhận sai production cần incident. Không để stakeholder giao riêng PB-11 cho một Developers và âm thầm giữ mọi cam kết.
+**Answer:** PO orders Product Backlog; Developers adapt plans toward Sprint Goal; negotiate scope without harming Sprint Goal. False production confirmations trigger incident response. Never let stakeholders slip PB-11 to one Developer while pretending prior commitments stay intact.
 
-### 24.9. Bài I – Kanban và WIP (10 phút)
+### Exercise I – Kanban and WIP (10 min)
 
-Doing = 3, Review = 2, Verify = 1, total WIP limit = 6; PB-11 vừa lên Top 1 và chưa Started.
+Doing = 3, Review = 2, Verify = 1, total WIP limit = 6; PB-11 just jumped to #1 while unstarted.
 
-1. WIP hiện tại?
-2. Có tự kéo thêm PB-11 không?
-3. Nếu xuất hiện bug nghiêm trọng, thay chính sách thế nào?
-4. Nếu một item bị blocked, có tính WIP không?
-5. Nhóm xem metric nào để biết thay đổi tốt hơn?
+1. Current WIP?
+2. Auto-pull PB-11?
+3. If a severe bug hits, how does policy adapt?
+4. Does a blocked item count in WIP?
+5. Which metrics evaluate improvement?
 
-**Đáp án:** WIP = **6**; chưa kéo thường lệ nếu limit = 6. Bug có đường expedite/incident theo rủi ro và trade-off rõ; blocked sau Started vẫn là WIP; xem age, throughput, cycle time, chất lượng.
+**Answer:** WIP = **6**; don't pull normally at limit 6. Bugs follow risk-based expedite/incident policy with explicit trade-offs; blocked post-Start stays in WIP; track age, throughput, cycle time, quality.
 
-### 24.10. Bài J – Kết quả sau thay đổi (10 phút)
+### Exercise J – Post-Change Results (10 min)
 
-Trước: 20/30 hiểu đúng, 18 contact/100 đăng ký. Sau: 26/30 hiểu đúng, 10 contact/100 đăng ký.
+Before: 20/30 understood, 18 contacts/100 registrations. After: 26/30 understood, 10 contacts/100 registrations.
 
-1. Tính tỷ lệ trước/sau.
-2. Chênh lệch điểm phần trăm?
-3. Mức tăng tương đối trong tỷ lệ hiểu đúng?
-4. Mức giảm contact trên 100 đăng ký?
-5. Nêu ba lý do không tuyên bố quan hệ nhân quả chắc chắn.
+1. Before/after rates?
+2. Percentage-point change?
+3. Relative gain in comprehension?
+4. Drop in contacts per 100 registrations?
+5. Three reasons not to claim certain causation?
 
-**Đáp án:** 66,7% → 86,7%, tăng **20 điểm phần trăm**, tăng tương đối **30%** theo 20 → 26; 18 → 10 contact/100, giảm **8 contact/100**, tương đương 44,4% so với 18. Hai mẫu nhỏ và khác bối cảnh, đo lường có thể thay, có can thiệp khác.
+**Answer:** 66.7% → 86.7%, up **20 percentage points**, **30% relative increase** (20 → 26); 18 → 10 contacts/100, down **8 contacts/100**, or 44.4% relative to 18. Small differing samples, possible measurement shifts, concurrent interventions.
 
-### 24.11. Bài K – Nêu một quyết định không làm (15 phút)
+### Exercise K – Stating a "Not Doing" Decision (15 min)
 
-Stakeholder yêu cầu:
-- Email cho PENDING có dòng “Bạn đã đăng ký thành công”.
-- SMS cho mọi trạng thái mỗi năm phút.
-- Dashboard với năm biểu đồ.
-- Xuất đầy đủ email/số điện thoại mọi học viên.
+Stakeholders ask for:
+- PENDING emails reading "Registration successful."
+- SMS on every status every five minutes.
+- Dashboard with five charts.
+- Full export of all learner emails/phones.
 
-Hãy chọn:
-1. Một yêu cầu cần từ chối hoặc thay cách diễn đạt vì dễ gây sai.
-2. Một yêu cầu nên kiểm nhu cầu trước.
-3. Một yêu cầu có rủi ro dữ liệu phải xem quyền/chính sách.
-4. Một cách thông báo từ chối có lý do, không đổ lỗi stakeholder.
+Choose:
+1. One request to reject or reword because it misleads.
+2. One request to validate demand first.
+3. One request carrying data risks needing permission/policy review.
+4. A blame-free explanation of refusal.
 
-**Gợi ý:** PENDING không có nghĩa chỗ đã được giữ; thông báo tần suất cao có chi phí và nguy cơ spam; xuất dữ liệu cá nhân cần kiểm soát; dashboard cần gắn quyết định vận hành.
+**Hint:** PENDING never holds a seat; high-frequency alerts cost money and spam users; personal exports need strict controls; dashboards must tie to operational decisions.
 
-### 24.12. Bài L – Lập quyết định V2 nếu dữ liệu xấu đi (20 phút)
+### Exercise L – Deciding V2 If Data Worsens (20 min)
 
-Sau khi ưu tiên PB-11, tỷ lệ hiểu đúng không cải thiện, support contact tăng và PB-04 đang dở dang. Viết decision log:
-- Điều biết chắc và chưa biết.
-- Những dữ liệu cần kiểm lại.
-- Việc đang Started xử lý an toàn ra sao.
-- Phương án tiếp: giữ, đổi, thử, dừng.
-- Đo outcome/quality/flow thế nào.
-- Ai quyết và thời điểm review.
+After prioritizing PB-11, comprehension stalls, Support contacts rise, and PB-04 sits unfinished. Write a decision log:
+- Knowns and unknowns.
+- Data needing verification.
+- Safe handling of Started work.
+- Next option: keep, change, test, stop.
+- Outcome/quality/flow measures.
+- Decision authority and review date.
 
-**Gợi ý:** không tăng lại email chỉ vì “cần làm gì đó”; kiểm giả định về điểm gây hiểu nhầm và rủi ro. Không xóa work in progress khỏi flow chỉ để báo cáo đẹp.
+**Hint:** don't blindly bounce back to email just "to do something"; test hypotheses on where misunderstanding and risk lie. Never delete active WIP from flow charts to polish reports.
 
-### 24.13. Bài M – Diễn tập Product Owner và stakeholder (20 phút)
+### Exercise M – PO and Stakeholder Role-Play (20 min)
 
-Một người đóng Product Owner, một người đóng Support, một người đóng lãnh đạo, hai người đóng Developers.
+One PO, one Support, one executive, two Developers.
 
-Nhiệm vụ:
-- Support đưa F01/F02.
-- Lãnh đạo yêu cầu email đúng kế hoạch.
-- Developers mô tả PB-10 có rủi ro lỗi và PB-11 có thể giao nhỏ.
-- Product Owner chọn thứ tự, điều kiện kiểm và trade-off.
-- Observer ghi câu nào là evidence và câu nào là assumption.
+Tasks:
+- Support presents F01/F02.
+- Executive demands email on original schedule.
+- Developers note PB-10 bug risk and PB-11 small sliceability.
+- PO chooses ordering, tests, and trade-offs.
+- Observer flags evidence vs. assumptions.
 
-**Tiêu chí đạt:** có quyết định rõ, lắng nghe ý kiến, bảo vệ DoD, không coi mọi đề xuất đều là mệnh lệnh.
+**Passing standard:** clear decision, active listening, protected DoD, not treating every request as an order.
 
-### 24.14. Bài N – Tạo bộ artifact hoàn chỉnh (30–45 phút)
+### Exercise N – Complete Artifact Set (30–45 min)
 
-Từ một sản phẩm khác (đặt lịch khám, mượn thiết bị, đặt phòng học hoặc đăng ký khóa học), hãy nộp:
-- Product Goal và hai outcome.
-- Bản đồ người dùng/hành trình.
-- 8–12 PBI ban đầu có thứ tự.
-- Hai user stories có AC.
-- Increment thử đầu và phương pháp feedback.
-- Ba phản hồi khác nguồn.
-- Backlog V1 sau đổi (gạch rõ PBI nào được nâng/hạ).
+Pick another product (clinic booking, gear lending, room booking, or course enrollment) and submit:
+- Product Goal and two outcomes.
+- User/journey map.
+- 8–12 ordered initial PBIs.
+- Two user stories with ACs.
+- First trial Increment and feedback method.
+- Three multi-source feedback items.
+- Reprioritized Backlog V1 (highlighting promotions/demotions).
 - Decision log.
-- Một thử nghiệm đo tiếp và guardrails.
-- Thông điệp stakeholder 150–250 từ.
+- Follow-up measurement trial and guardrails.
+- 150–250 word stakeholder message.
 
-Không bắt buộc backlog V1 phải khác hoàn toàn V0; **điểm chấm là lý do và bằng chứng**.
+V1 need not differ drastically from V0; **grading focuses on rationale and evidence**.
 
-### 24.15. Thang tự đánh giá
+### 24.15. Self-Assessment Rubric
 
-| Tiêu chí | Chưa đạt | Đạt | Vững |
+| Criterion | Not Yet | Meets | Strong |
 | --- | --- | --- | --- |
-| **Product Goal** | Danh sách feature | Mục tiêu người dùng và ràng buộc | Outcome, bất định và guardrails |
-| **Story/AC** | Task kỹ thuật, mơ hồ | Story có giá trị và AC kiểm được | Vertical slice, lỗi/ngoại lệ và DoD |
-| **V0** | Danh sách không lý do | Có thứ tự và trade-off | Có nguồn/giả định, phụ thuộc và risk |
-| **Feedback** | Chỉ nghe ý kiến | Quan sát có nguồn, mẫu số | Phân biệt nguyên nhân, đề xuất và độ tin cậy |
-| **V1** | Đổi vì người yêu cầu lớn tiếng | Có PBI mới/chỉnh/đổi thứ tự | Trace F→PBI→Decision→Experiment |
-| **Scrum/Kanban** | Thay kế hoạch vô tội vạ | Đúng quyền, Sprint Goal/WIP | Quản lý capacity, risk và flow |
-| **Đo kết quả** | Chỉ nhìn số Done | Outcome + quality + flow | Hiểu điểm %, confounders và học tiếp |
-| **Phối hợp** | Không giải thích việc bị dời | Thông báo trade-off | Có quyền quyết, mốc xem lại, tin cậy |
+| **Product Goal** | Feature list | User goal and constraints | Outcomes, uncertainty, guardrails |
+| **Story / AC** | Vague tech tasks | Valuable story and testable AC | Vertical slice, errors/exceptions, DoD |
+| **V0** | Unreasoned list | Ordered with trade-offs | Sourced assumptions, dependencies, risks |
+| **Feedback** | Opinions only | Sourced observations, denominators | Separates causes, pitches, confidence |
+| **V1** | Changed for loudest voice | New/edited/reordered PBIs | Traces F → PBI → Decision → Experiment |
+| **Scrum / Kanban** | Reckless plan flips | Right authority, Sprint Goal/WIP | Manages capacity, risk, flow |
+| **Measurement** | Done count only | Outcome + quality + flow | Grasps %-points, confounders, next learning |
+| **Alignment** | Hides deferrals | Explains trade-offs | Clear owners, checkpoints, trust |
 
-## 25. Các biểu mẫu dùng ngay trong dự án
+## 25. Project-Ready Templates
 
-### 25.1. Phiếu Product Goal và giả thuyết
+### 25.1. Product Goal and Hypothesis Sheet
 
 ~~~text
 Product:
-Người dùng chính:
-Vấn đề quan sát:
+Primary users:
+Observed problem:
 Product Goal:
-Bằng chứng hiện tại:
-Giả định quan trọng:
-Outcome cần đo (mẫu số, thời gian):
+Current evidence:
+Key assumptions:
+Outcomes to measure (denominator, window):
 Quality/security/business guardrails:
-Ranh giới MVP/Increment thử:
-Điều chưa biết:
-Thời điểm xem lại mục tiêu:
+MVP / trial Increment bounds:
+Unknowns:
+Goal review checkpoint:
 ~~~
 
-### 25.2. Phiếu user story và acceptance criteria
+### 25.2. User Story and Acceptance Criteria Sheet
 
 ~~~text
 PBI ID:
-Tên:
-Là [ai], tôi muốn [nhu cầu], để [lợi ích]:
-Liên kết Product Goal:
-Quy tắc nghiệp vụ và ví dụ:
+Title:
+As [who], I want [need], so that [benefit]:
+Product Goal link:
+Business rules and examples:
 Acceptance criteria:
 - Given / When / Then:
-- Trường hợp lỗi:
-- Trường hợp quyền dữ liệu:
-Definition of Done áp dụng:
-Phụ thuộc/contract:
-Giả định chưa rõ:
-Kích thước tương đối nếu có:
-Nguồn feedback và owner:
+- Error cases:
+- Data-permission cases:
+Applicable Definition of Done:
+Dependencies / contracts:
+Open assumptions:
+Relative size if used:
+Feedback source and owner:
 ~~~
 
-### 25.3. Product Backlog V0/V1 table
+### 25.3. Product Backlog V0/V1 Table
 
 ~~~text
 Version:
-Ngày/điều kiện tạo snapshot:
+Snapshot date / condition:
 Product Goal:
 Order | ID | PBI | Outcome/Risk | Evidence | Dependency | Size | Status | Rationale
 ...
-Các PBI Done giữ lịch sử ở đâu:
-Các item gộp/tách/xóa có trace thế nào:
-Cơ chế quyền chỉnh thứ tự:
+Where Done PBIs keep history:
+How merged/split/dropped items trace:
+Ordering change authority:
 Review trigger:
 ~~~
 
-### 25.4. Feedback log có phân loại
+### 25.4. Categorized Feedback Log
 
 ~~~text
 Feedback ID:
-Nguồn/kênh:
-Ngày và phạm vi mẫu:
-Quan sát nguyên văn (đã bảo vệ dữ liệu cá nhân):
-Loại: outcome / technical / flow / opinion / proposal / incident
-Mẫu số/định nghĩa:
-Điều đã biết:
-Giả thuyết/nguyên nhân có thể:
-Mức rủi ro và độ khẩn:
-Điều cần kiểm tiếp:
-PBI/incident liên quan:
+Source / channel:
+Date and sample scope:
+Verbatim observation (PII-protected):
+Type: outcome / technical / flow / opinion / proposal / incident
+Denominator / definition:
+Known facts:
+Hypotheses / possible causes:
+Risk level and urgency:
+What to verify next:
+Related PBI / incident:
 Decision owner:
-Quyết định và mốc xem lại:
-Kết quả phản hồi lại người gửi:
+Decision and review milestone:
+Reply sent to submitter:
 ~~~
 
-### 25.5. Decision log sau khi sắp lại thứ tự
+### 25.5. Post-Reprioritization Decision Log
 
 ~~~text
 Decision ID:
 Product Goal:
-Version trước / Version sau:
-Feedback/evidence liên quan:
-Những điều còn bất định:
-Các phương án:
-Rủi ro và cost of delay:
-PBI được thêm/chỉnh/gộp/bỏ:
-PBI được nâng ưu tiên:
-PBI được hạ và opportunity cost:
-Quyết định:
-Người có quyền quyết:
-Ý kiến Developers/stakeholders:
-Guardrails và nghĩa vụ bắt buộc:
-Ảnh hưởng Sprint Goal hoặc WIP:
-Người thực hiện:
-Bằng chứng cần thu:
-Điều kiện giữ/chỉnh/dừng:
-Ngày kiểm lại:
+Prior version / New version:
+Related feedback / evidence:
+Remaining uncertainties:
+Options:
+Risks and cost of delay:
+PBIs added/edited/merged/dropped:
+PBIs promoted:
+PBIs demoted and opportunity cost:
+Decision:
+Authorized decision-maker:
+Developer / stakeholder input:
+Guardrails and mandatory obligations:
+Impact on Sprint Goal or WIP:
+Implementers:
+Evidence to collect:
+Keep/adjust/stop conditions:
+Review date:
 ~~~
 
-### 25.6. Kế hoạch feedback/experiment nhỏ
+### 25.6. Small Feedback / Experiment Plan
 
 ~~~text
-Experiment ID và PBI:
-Product Goal/hypothesis:
-Đối tượng và tác vụ:
-Can thiệp nhỏ:
-Cách chọn mẫu/cohort:
-Metric chính, định nghĩa, mẫu số:
+Experiment ID and PBI:
+Product Goal / hypothesis:
+Target cohort and task:
+Small intervention:
+Sampling / cohort selection:
+Primary metric, definition, denominator:
 Baseline:
-Thời gian/cỡ mẫu mong muốn:
-Thước đo phụ:
+Target duration / sample size:
+Supporting measures:
 Quality, privacy, security guardrails:
-Owner đo và owner quyết:
-Confounders và rủi ro diễn giải:
-Tiêu chí giữ/chỉnh/dừng:
-Cách thông báo kết quả:
+Measurement owner and decision owner:
+Confounders and interpretation risks:
+Keep/adjust/stop criteria:
+How results will be shared:
 ~~~
 
-### 25.7. Phiếu kế hoạch Sprint/flow sau reprioritization
+### 25.7. Post-Reprioritization Sprint / Flow Plan Sheet
 
 ~~~text
 Product Backlog version:
-Sprint Goal hoặc flow goal:
-Những PBI Ready phù hợp mục tiêu:
-Capacity/WIP/đơn vị đo:
-Những item đang Started và nguy cơ:
-Dependencies cần giải:
+Sprint Goal or flow goal:
+Ready PBIs fitting the goal:
+Capacity / WIP / measurement unit:
+Started items and risks:
+Dependencies to resolve:
 Definition of Done:
-Incident/expedite policy:
-Nếu feedback mới đến thì ai quyết:
-Điều gì bị lùi và cần thông báo:
+Incident / expedite policy:
+Who decides if new feedback lands:
+What is deferred and needs communicating:
 Checkpoints:
-Cách đo throughput/cycle time/age/quality:
+How throughput / cycle time / age / quality are tracked:
 ~~~
 
-### 25.8. Báo cáo học và quyết định kế tiếp
+### 25.8. Learning and Next-Decision Report
 
 ~~~text
 Product Goal:
-Increment mới đã thật sự Done:
-Feedback mới và nguồn:
-Outcome trước/sau:
-Quality và incidents:
+New Increment truly Done:
+New feedback and source:
+Outcome before / after:
+Quality and incidents:
 WIP, throughput, cycle time, aging WIP:
-Giả thuyết được hỗ trợ/bác bỏ/chưa rõ:
-Confounders và giới hạn:
-Chi phí/đánh đổi:
-Product Backlog V2 đề xuất:
-Quyết định: giữ / chỉnh / thử tiếp / dừng
-Owner và mốc kiểm tiếp:
-Stakeholders đã được thông báo:
+Hypotheses supported / disproven / unclear:
+Confounders and limits:
+Cost / trade-offs:
+Proposed Product Backlog V2:
+Decision: keep / adjust / test more / stop
+Owner and next checkpoint:
+Stakeholders notified:
 ~~~
 
-**Không biến các biểu mẫu thành tám cổng phê duyệt bắt buộc.** Có thể lưu các thông tin quan trọng ngay trong công cụ backlog, issue hoặc decision log của nhóm. Điều cốt lõi là **truy vết được từ phản hồi đến lý do và hành động**, không phải có thêm tài liệu.
+**Do not turn these templates into eight mandatory sign-off gates.** Store vital info inside existing backlog tools, issues, or decision logs. What matters is **traceability from feedback to rationale and action**, not extra paperwork.
 
-## 26. Checklist hoàn thành bài thực hành
+## 26. Practice Completion Checklist
 
-**Mục tiêu và khám phá**
+**Goals and Discovery**
 
-- [ ] Đã xác định ranh giới sản phẩm và đối tượng người dùng.
-- [ ] Product Goal mô tả kết quả có ý nghĩa, không chỉ danh sách tính năng.
-- [ ] Đã tách nhu cầu người dùng khỏi giải pháp stakeholder đề xuất.
-- [ ] Có giả định và điều chưa biết quan trọng cần kiểm.
-- [ ] Các guardrails bảo mật/dữ liệu/đúng nghiệp vụ được ghi.
-- [ ] Đã chọn một lát cắt nhỏ để giao và học sớm.
+- [ ] Defined product boundaries and target users.
+- [ ] Product Goal states meaningful outcomes, not just a feature list.
+- [ ] Separated user needs from stakeholder-proposed solutions.
+- [ ] Logged critical assumptions and unknowns to test.
+- [ ] Documented security, data, and business-correctness guardrails.
+- [ ] Picked a small slice to ship and learn early.
 
 **Backlog V0**
 
-- [ ] Mỗi PBI quan trọng có ID, tên, mục tiêu và nguồn.
-- [ ] Có ít nhất một user story đầy đủ người dùng–nhu cầu–lợi ích.
-- [ ] Acceptance criteria có tình huống bình thường và lỗi.
-- [ ] Definition of Done được phân biệt khỏi AC riêng của PBI.
-- [ ] Có thứ tự Product Backlog duy nhất, không phải tất cả “cao”.
-- [ ] Thứ tự có lý do theo giá trị, rủi ro, phụ thuộc và khả năng học.
-- [ ] Story lớn được chia theo lát cắt có thể kiểm chứng.
-- [ ] PBI kỹ thuật cần thiết có liên kết chất lượng và Product Goal.
+- [ ] Key PBIs hold ID, title, goal link, and source.
+- [ ] At least one full user–need–benefit story exists.
+- [ ] Acceptance criteria cover normal and error cases.
+- [ ] Definition of Done separated from individual PBI ACs.
+- [ ] Product Backlog has unique ordering, not everything "High."
+- [ ] Ordering cites value, risk, dependencies, and learning.
+- [ ] Large stories sliced into verifiable increments.
+- [ ] Needed technical PBIs link to quality and Product Goal.
 
-**Increment và phản hồi**
+**Increment and Feedback**
 
-- [ ] Một Increment đã thực sự đạt DoD trước khi gọi là Done.
-- [ ] Phương thức thu feedback được thiết kế trước release/thử nghiệm.
-- [ ] Quan sát người dùng có kịch bản và mẫu số phù hợp.
-- [ ] Test an toàn nghiệp vụ, timeout và quyền dữ liệu không bị bỏ.
-- [ ] Phân biệt outcome, technical feedback và flow feedback.
-- [ ] Feedback quan trọng có nguồn, thời điểm, phạm vi và owner.
-- [ ] Phân biệt sự kiện, giả thuyết, ý kiến và giải pháp.
-- [ ] Không nói tỷ số contact là tỷ lệ người gặp lỗi khi mẫu không cho phép.
+- [ ] Increment truly met DoD before declaring Done.
+- [ ] Feedback method designed before release/trial.
+- [ ] User observation uses clear scripts and denominators.
+- [ ] Business safety, timeout, and data-permission tests kept intact.
+- [ ] Distinguished outcome, technical, and flow feedback.
+- [ ] Key feedback cites source, timestamp, scope, and owner.
+- [ ] Separated facts, hypotheses, opinions, and solutions.
+- [ ] Avoided calling contact ratios affected-user rates without basis.
 
-**Backlog V1 và trade-off**
+**Backlog V1 and Trade-Offs**
 
-- [ ] Đã phân loại, gộp hoặc tách feedback tránh trùng PBI.
-- [ ] Có PBI mới hoặc AC được chỉnh dựa trên bằng chứng thật.
-- [ ] Đã ghi rõ thứ tự active backlog sau feedback.
-- [ ] PBI Done được giữ lịch sử, không xóa vì học được điều mới.
-- [ ] Nêu PBI nào được nâng và vì sao.
-- [ ] Nêu PBI nào bị dời và cơ hội/chi phí tương ứng.
-- [ ] Các nghĩa vụ an toàn/tuân thủ không bị hạ bằng điểm số.
-- [ ] Product Owner hoặc người được phân quyền phù hợp chịu trách nhiệm thứ tự.
-- [ ] Stakeholders nhận được lý do và mốc kiểm tiếp.
+- [ ] Classified, merged, or split feedback to avoid duplicate PBIs.
+- [ ] Added new PBIs or refined ACs from real evidence.
+- [ ] Documented updated active backlog order post-feedback.
+- [ ] Preserved Done PBIs in history rather than erasing on new learning.
+- [ ] Stated which PBIs rose and why.
+- [ ] Stated which PBIs deferred and their opportunity costs.
+- [ ] Safety/compliance duties never ranked down by numeric scores.
+- [ ] Product Owner or authorized role owns ordering.
+- [ ] Stakeholders received rationale and next review checkpoint.
 
-**Thực thi theo phương pháp phù hợp**
+**Method-Appropriate Execution**
 
-- [ ] Nếu Scrum, việc đổi Product Backlog không âm thầm phá Sprint Goal.
-- [ ] Developers được tham gia thương lượng phạm vi và kế hoạch.
-- [ ] Nếu Kanban, WIP và chính sách pull được tôn trọng.
-- [ ] Item đang Started/blocked không bị xóa để làm đẹp flow.
-- [ ] Rủi ro nghiêm trọng có đường incident/mitigation riêng.
-- [ ] CI, test và DoD tiếp tục bảo vệ chất lượng Increment.
-- [ ] Có quyết định về việc nào không làm ngay và lý do.
+- [ ] In Scrum, Product Backlog changes never silently break the Sprint Goal.
+- [ ] Developers engage in negotiating scope and plans.
+- [ ] In Kanban, WIP limits and pull policies are honored.
+- [ ] Started/blocked items never hidden to pretty up flow metrics.
+- [ ] Severe risks follow dedicated incident/mitigation paths.
+- [ ] CI, tests, and DoD keep guarding Increment quality.
+- [ ] Explicit "not doing now" choices logged with reasons.
 
-**Đo lại, học và cải tiến**
+**Re-Measure, Learn, and Improve**
 
-- [ ] Có metric outcome với định nghĩa và mẫu số.
-- [ ] Có quality guardrails và cách phát hiện tác dụng phụ.
-- [ ] Có WIP/age/throughput/cycle time để xem tác động flow.
-- [ ] Chênh lệch phần trăm và điểm phần trăm được dùng đúng.
-- [ ] Kết luận không khẳng định nhân quả từ mẫu nhỏ trước/sau.
-- [ ] Có mốc và điều kiện giữ, chỉnh, dừng hoặc thử tiếp.
-- [ ] Bản quyết định V1/V2 có thể truy vết tới feedback.
-- [ ] Nhóm giải thích được **điều đã học khiến thứ tự thay đổi**.
+- [ ] Outcome metric has clean definition and denominator.
+- [ ] Quality guardrails and side-effect checks active.
+- [ ] WIP/age/throughput/cycle time monitor flow impact.
+- [ ] Percentages and percentage points distinguished accurately.
+- [ ] Conclusions avoid proving causation from small before/after samples.
+- [ ] Clear triggers exist to keep, adjust, stop, or continue testing.
+- [ ] V1/V2 decisions trace directly to feedback.
+- [ ] Team can explain **what learning drove the priority shift**.
 
-## 27. Tổng kết: backlog sống nhờ bằng chứng và quyết định
+## 27. Summary: A Living Backlog Runs on Evidence and Decisions
 
-Bài thực hành đã đi qua một chu trình hoàn chỉnh:
+This practice walked through a complete cycle:
 
-1. **Khởi đầu từ Product Goal**, không từ danh sách tính năng ai đó muốn xây.
-2. **Diễn đạt nhu cầu thành user stories và PBI có thể kiểm**, với acceptance criteria, DoD, risk và phụ thuộc.
-3. **Sắp thứ tự Product Backlog V0** theo giá trị, an toàn và cơ hội học, đồng thời ghi giả định chưa chắc.
-4. **Giao Increment nhỏ đạt Done** để có phản hồi sớm thay vì chỉ hoàn tất task cục bộ.
-5. **Thu feedback có mẫu số và bối cảnh**, phân biệt việc người dùng hiểu sai, lỗi kỹ thuật, nhu cầu chưa rõ và ý kiến giải pháp.
-6. **Triage và điều chỉnh backlog V1**: PB-11, PB-10 và PB-09 được ưu tiên vì dữ liệu mới; PB-04 và PB-05 được dời có lý do; PB-12 giúp học trước khi đầu tư vào kênh thông báo.
-7. **Thương lượng cách thực hiện** theo Sprint Goal hoặc WIP, không chèn việc vô hạn và không bỏ guardrails.
-8. **Đo lại outcome, chất lượng và flow**, rồi tiếp tục giữ, chỉnh, thử hoặc dừng theo bằng chứng.
+1. **Start from the Product Goal**, not a wish list of features someone wants built.
+2. **Frame needs into testable user stories and PBIs** with acceptance criteria, DoD, risks, and dependencies.
+3. **Order Product Backlog V0** by value, safety, and learning while logging open assumptions.
+4. **Ship a small Increment meeting Done** for early feedback instead of closing siloed tasks.
+5. **Gather feedback with denominators and context**, separating user confusion, technical bugs, unclear demand, and solution pitches.
+6. **Triage and update Backlog V1:** PB-11, PB-10, and PB-09 rose on fresh data; PB-04 and PB-05 deferred with reasons; PB-12 tests before investing in alert channels.
+7. **Negotiate execution** within Sprint Goals or WIP without stuffing unlimited work or dropping guardrails.
+8. **Re-measure outcomes, quality, and flow**, then keep, adjust, trial further, or stop based on evidence.
 
-**Product Backlog không phải hợp đồng đóng băng thứ tự công việc; nó là công cụ minh bạch những lựa chọn cải thiện sản phẩm.** Việc điều chỉnh ưu tiên có trách nhiệm không phải thay đổi cho thật nhiều, mà là giúp nhóm giao phần mềm có giá trị và chất lượng, **tìm ra giả định sai sớm, giảm rủi ro và thích ứng với phản hồi thật**.
+**A Product Backlog is not a frozen contract of work order; it is a transparent tool for product-improvement choices.** Responsible reprioritization is not changing for the sake of change, but helping teams deliver valuable, quality software—**spotting wrong assumptions early, cutting risk, and adapting to real feedback**.

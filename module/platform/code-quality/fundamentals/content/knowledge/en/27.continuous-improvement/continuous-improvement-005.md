@@ -1,680 +1,680 @@
-# Thử nghiệm trên một phạm vi nhỏ
+# Experimenting on a Small Scope
 
-Nhóm phát triển nhận thấy pull request thường chờ CI lâu, nhiều lỗi hồi quy chỉ được phát hiện sau khi merge và mọi người đang tranh luận xem có nên bật thêm quality gate hay không. Một đề xuất là bật toàn bộ static analysis và test nghiêm ngặt cho cả repository. Đề xuất khác là chỉ thêm một vài kiểm tra vào module đang thay đổi nhiều nhất. Nếu triển khai đồng loạt, nhóm khó biết kiểm tra nào tạo giá trị, kiểm tra nào gây nhiễu và vì sao thời gian phản hồi tăng.
+The engineering team notices pull requests often wait long on CI, many regressions are caught only after merge, and people are debating whether to turn on stricter quality gates. One proposal is to enable full static analysis and strict testing across the entire repository. Another is to add only a few checks to the most frequently modified module. Rolling out everywhere at once makes it hard to tell which check adds value, which creates noise, and why feedback slows down.
 
-**Thử nghiệm trên một phạm vi nhỏ** giúp nhóm kiểm tra một giả thuyết cải thiện trong điều kiện có thể quan sát, giới hạn rủi ro và học trước khi mở rộng. Thay vì thay đổi toàn bộ quy trình cùng lúc, nhóm chọn một module, một luồng công việc hoặc một nhóm người dùng; đo hiện trạng; thử thay đổi; đánh giá kết quả; rồi quyết định bước tiếp theo.
+**Experimenting on a small scope** lets a team test an improvement hypothesis under observable conditions, limit risk, and learn before scaling. Instead of changing the whole process at once, the team selects one module, one workflow, or one user group; measures baseline; tests the change; evaluates outcomes; and decides the next step.
 
-Trong chương **Cải thiện liên tục** của **CODE_QUALITY_FUNDAMENTALS**, bài học này tập trung vào cách thiết kế và thực hiện một thử nghiệm nhỏ. Điều đó hỗ trợ mục tiêu module: hiểu những thuộc tính quyết định mã nguồn có **đáng tin cậy, dễ hiểu và dễ thay đổi hay không**.
+In the **Continuous Improvement** chapter of **CODE_QUALITY_FUNDAMENTALS**, this lesson focuses on designing and running a small experiment. That supports the module goal: understanding the properties that determine whether source code is **reliable, understandable, and easy to change**.
 
-Thử nghiệm nhỏ không phải là làm qua loa. Nó cần một câu hỏi rõ, phạm vi có ranh giới, bằng chứng trước và sau, điều kiện dừng và người chịu trách nhiệm. Giá trị của thử nghiệm nằm ở **khả năng học được điều gì từ thay đổi**, kể cả khi kết quả không như mong đợi.
+A small experiment is not sloppy work. It needs a clear question, bounded scope, before-and-after evidence, stop conditions, and an accountable owner. An experiment's value lies in **what can be learned from the change**, even when outcomes defy expectations.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Chuyển một ý tưởng cải thiện thành giả thuyết có thể kiểm tra.
-2. Chọn phạm vi pilot đủ nhỏ để kiểm soát nhưng đủ đại diện để học.
-3. Thu thập baseline và chọn chỉ số phản ánh cả lợi ích lẫn chi phí.
-4. Thiết kế cách so sánh trước/sau hoặc giữa các phạm vi mà không kết luận quá mức.
-5. Thực hiện thử nghiệm theo vòng Plan–Do–Study–Act (PDSA).
-6. Đặt guardrail, điều kiện dừng và kế hoạch rollback trước khi bắt đầu.
-7. Quyết định mở rộng, điều chỉnh, thử lại hoặc dừng dựa trên bằng chứng.
-8. Chuyển kết quả thành quy trình có owner và tiếp tục theo dõi sau khi mở rộng.
+1. Turn an improvement idea into a testable hypothesis.
+2. Select a pilot scope small enough to control yet representative enough to learn from.
+3. Collect a baseline and choose metrics reflecting both benefits and costs.
+4. Design before/after or cross-scope comparisons without overclaiming results.
+5. Run an experiment using the Plan–Do–Study–Act (PDSA) cycle.
+6. Define guardrails, stop conditions, and rollback plans before starting.
+7. Decide to adopt, adapt, repeat, or abandon based on evidence.
+8. Turn results into an owned process and keep monitoring after scaling.
 
-## 1. Vì sao nên thử nghiệm trước khi mở rộng?
+## 1. Why Experiment Before Scaling?
 
-Một thay đổi cải thiện chất lượng thường có cả lợi ích và chi phí:
+A quality improvement change typically carries both benefits and costs:
 
-- Thêm test có thể phát hiện regression sớm nhưng làm CI lâu hơn.
-- Bật static analysis có thể tìm lỗi mới nhưng cũng tạo false positive.
-- Chia module có thể giảm coupling nhưng cần thời gian di trú và cập nhật build.
-- Thay cách review có thể làm comment rõ hơn nhưng ban đầu cần hướng dẫn nhóm.
-- Thêm bước kiểm tra dependency có thể giảm rủi ro nhưng cần người điều tra cảnh báo.
+- Adding tests can catch regressions early yet lengthen CI runs.
+- Enabling static analysis can uncover new bugs yet generate false positives.
+- Splitting modules can lower coupling yet requires migration time and build updates.
+- Changing review workflows can sharpen comments yet requires upfront team guidance.
+- Adding dependency checks can lower risk yet requires triage effort for alerts.
 
-Nếu triển khai trên toàn hệ thống cùng lúc, khi kết quả thay đổi ta khó xác định **thay đổi nào tạo tác động**. Một pilot giới hạn giúp quan sát gần hơn, sửa thiết kế trước khi chi phí nhân rộng tăng lên.
+Rolling out system-wide at once makes it hard to isolate **which change drove which effect**. A bounded pilot enables closer observation and design refinement before scaling costs multiply.
 
-### Thử nghiệm nhỏ khác với triển khai nhỏ
+### Small Experiment vs. Small Rollout
 
-Triển khai một tính năng cho một nhóm người dùng có thể chỉ là rollout theo giai đoạn. Một thử nghiệm có chủ đích còn cần:
+Deploying a feature to a subset of users may simply be a phased rollout. A deliberate experiment also requires:
 
-1. Câu hỏi hoặc giả thuyết được viết trước.
-2. Baseline để biết hiện trạng.
-3. Chỉ số và cách thu thập đã xác định.
-4. Phạm vi thử và thời gian quan sát.
-5. Guardrail để bảo vệ người dùng và hệ thống.
-6. Tiêu chí quyết định sau thử nghiệm.
+1. A hypothesis or question written upfront.
+2. A baseline showing the current state.
+3. Defined metrics and collection methods.
+4. Pilot scope and observation window.
+5. Guardrails protecting users and the system.
+6. Post-experiment decision criteria.
 
-Nếu nhóm chỉ bật một cấu hình ở một module rồi kết luận “có vẻ tốt”, đó là một thay đổi nhỏ, nhưng chưa chắc là một thử nghiệm có bằng chứng.
+If a team simply enables a config in one module and concludes "looks good," that is a small change, not necessarily an evidence-backed experiment.
 
-### Thử nghiệm không thay thế các yêu cầu bắt buộc
+### Experiments Do Not Replace Mandatory Requirements
 
-Không được dùng pilot để trì hoãn một bản vá bảo mật khẩn cấp, bỏ qua yêu cầu pháp lý hoặc thử một thay đổi có nguy cơ gây mất dữ liệu không kiểm soát. Những yêu cầu bắt buộc vẫn phải được đáp ứng trong toàn bộ phạm vi áp dụng. Thử nghiệm phù hợp với những lựa chọn cải thiện có thể đánh giá và triển khai an toàn theo từng bước.
+Never use a pilot to delay an urgent security patch, bypass regulatory mandates, or test a change posing uncontrolled data-loss risk. Mandatory requirements must still hold across the entire applicable scope. Experimentation fits improvement options that can be safely evaluated and rolled out incrementally.
 
-## 2. Viết giả thuyết trước khi chọn giải pháp
+## 2. Write a Hypothesis Before Picking a Solution
 
-Một ý tưởng thường bắt đầu bằng lời nhận xét:
+An idea often starts as a remark:
 
-> “CI đang chậm, cần tối ưu pipeline.”
+> "CI is slow, we need to optimize the pipeline."
 
-Nhận xét này chưa nói rõ nguyên nhân, mục tiêu hoặc cách xác nhận thành công. Có thể chuyển thành giả thuyết:
+This remark does not state cause, goal, or success verification. Turn it into a hypothesis:
 
-> “Nếu chạy unit test nhanh và kiểm tra finding mới có độ tin cậy cao ở stage đầu cho module billing-core, nhóm sẽ nhận phản hồi sớm hơn mà không làm tăng lỗi nghiêm trọng lọt qua gate.”
+> "If we run fast unit tests and check high-confidence new findings in an early stage for the `billing-core` module, the team will get earlier feedback without increasing serious defects escaping past the gate."
 
-Giả thuyết tốt có thể bị bác bỏ bởi kết quả. Nếu bất kỳ kết quả nào cũng được diễn giải là thành công, nhóm chưa có giả thuyết kiểm chứng được.
+A good hypothesis can be disproved by results. If any outcome can be spun as success, the team does not yet have a testable hypothesis.
 
-### Mẫu giả thuyết
-
-```text
-Trong [phạm vi / nhóm / quy trình],
-nếu chúng ta [thay đổi cụ thể],
-thì [kết quả có thể quan sát] sẽ thay đổi theo [hướng / mức kỳ vọng],
-vì [cơ chế hoặc nguyên nhân được cho là đúng].
-
-Chúng ta sẽ đánh giá bằng [chỉ số và nguồn dữ liệu],
-trong [khoảng thời gian / số lần chạy],
-và dừng nếu [điều kiện guardrail].
-```
-
-Ví dụ:
+### Hypothesis Template
 
 ```text
-Trong module billing-core,
-nếu thêm test cho điều kiện biên và chạy unit test của module
-trước các stage integration dài,
-thì thời gian phát hiện lỗi logic trong PR sẽ giảm
-mà tỷ lệ lỗi nghiêm trọng sau merge không tăng,
-vì những lỗi có thể kiểm tra nhanh được phát hiện gần nơi sửa.
+Within [scope / team / workflow],
+if we [specific change],
+then [observable outcome] will shift in [expected direction / magnitude],
+because [believed causal mechanism].
 
-Đánh giá bằng thời gian từ lúc mở PR đến kết quả test đầu tiên,
-tỷ lệ test flaky, finding mới và bug hồi quy.
-Dừng hoặc điều chỉnh nếu CI vượt ngân sách thời gian
-hoặc phát sinh lỗi dữ liệu/thanh toán.
+We will evaluate using [metrics and data sources],
+over [timeframe / run count],
+and stop if [guardrail condition].
 ```
 
-Đây là giả thuyết minh họa, chưa phải kết quả đã được chứng minh. Khi viết giả thuyết, hãy tránh dùng mục tiêu mơ hồ như “code sạch hơn”, “developer vui hơn” nếu chưa xác định cách quan sát hoặc thu thập phản hồi.
+Example:
 
-### Phân biệt mục tiêu, giải pháp và giả thuyết
+```text
+Within the billing-core module,
+if we add boundary-condition tests and run module unit tests
+before long integration stages,
+then time to detect logic bugs in PRs will decrease
+without increasing post-merge severe defect rates,
+because fast-checkable bugs are caught closer to where edits happen.
 
-| Thành phần | Ví dụ |
+Evaluate by time from PR open to first test result,
+flaky test rate, new findings, and regression bugs.
+Stop or adjust if CI exceeds time budget
+or data/payment defects occur.
+```
+
+This is an illustrative hypothesis, not a proven result. When writing hypotheses, avoid vague goals like "cleaner code" or "happier developers" unless you define how to observe or collect feedback.
+
+### Distinguish Goal, Solution, and Hypothesis
+
+| Component | Example |
 | --- | --- |
-| **Vấn đề** | Lỗi điều kiện biên chỉ được phát hiện sau khi merge. |
-| **Mục tiêu** | Phát hiện lỗi sớm hơn trong vòng đời PR. |
-| **Giải pháp thử** | Thêm unit test biên và chạy chúng ở stage nhanh. |
-| **Giả thuyết** | Stage nhanh sẽ phát hiện nhóm lỗi này trước khi chạy integration test. |
-| **Bằng chứng** | Thời gian phản hồi, lỗi được phát hiện ở từng stage và bug sau merge. |
+| **Problem** | Boundary-condition bugs are caught only after merge. |
+| **Goal** | Catch bugs earlier in the PR lifecycle. |
+| **Tested solution** | Add boundary unit tests and run them in a fast stage. |
+| **Hypothesis** | The fast stage will catch this bug class before integration tests run. |
+| **Evidence** | Feedback duration, bugs caught per stage, and post-merge defects. |
 
-Không nên bắt đầu bằng cách yêu thích một công cụ rồi tìm lý do để dùng nó. Hãy bắt đầu từ vấn đề và chọn thay đổi có khả năng giải quyết nguyên nhân.
+Do not start by falling in love with a tool and hunting for reasons to adopt it. Start from the problem and pick a change likely to address its cause.
 
-## 3. Chọn phạm vi pilot phù hợp
+## 3. Choose an Appropriate Pilot Scope
 
-Phạm vi quá rộng làm thử nghiệm khó kiểm soát; phạm vi quá nhỏ hoặc quá đặc thù có thể không đại diện cho nơi sẽ áp dụng sau này.
+Too wide a scope makes the experiment hard to control; too narrow or atypical a scope may fail to represent where it will later apply.
 
-### Tiêu chí chọn phạm vi
+### Scope Selection Criteria
 
-Một phạm vi pilot phù hợp thường có:
+A good pilot scope typically has:
 
-1. **Ranh giới rõ:** module, package, pipeline stage, nhóm PR hoặc một luồng nghiệp vụ.
-2. **Owner sẵn sàng:** có người chịu trách nhiệm triển khai, hỗ trợ và giải thích kết quả.
-3. **Mức rủi ro có thể quản lý:** thử nghiệm không đặt dữ liệu hoặc người dùng vào nguy cơ không chấp nhận được.
-4. **Khả năng đo:** có thể thu thập baseline và dữ liệu sau thay đổi.
-5. **Đại diện cho vấn đề:** phạm vi có biểu hiện mà nhóm muốn cải thiện.
-6. **Khả năng rollback:** có thể quay lại cấu hình hoặc quy trình trước nếu guardrail bị vi phạm.
-7. **Quy mô đủ học:** có đủ lần sử dụng hoặc thay đổi để quan sát, không chỉ một trường hợp đơn lẻ.
+1. **Clear boundaries:** a module, package, pipeline stage, PR group, or business flow.
+2. **Available owner:** someone accountable for rollout, support, and interpreting results.
+3. **Manageable risk:** the trial does not expose data or users to unacceptable harm.
+4. **Measurability:** baseline and post-change data can be collected.
+5. **Problem representativeness:** the scope exhibits the issue the team wants to improve.
+6. **Rollback capability:** previous config or workflow can be restored if guardrails trip.
+7. **Sufficient learning volume:** enough uses or changes to observe, not just a single isolated case.
 
-### Ví dụ chọn phạm vi
+### Example Scope Choices
 
-| Phạm vi có thể chọn | Ưu điểm | Rủi ro / giới hạn |
+| Candidate scope | Advantages | Risks / limitations |
 | --- | --- | --- |
-| Một class có test độc lập | Rất dễ kiểm soát và tái hiện. | Có thể không phản ánh thời gian CI hay tương tác module. |
-| Một package nghiệp vụ | Có nhiều test và caller gần nhau. | Có thể còn phụ thuộc module khác. |
-| Một module có owner | Có ranh giới build, test và trách nhiệm tương đối rõ. | Kết quả có thể không đại diện cho module khác. |
-| Một nhóm PR của một team | Phản ánh cách làm thực tế. | Khó so sánh nếu loại công việc khác nhau. |
-| Toàn repository | Phản ánh toàn hệ thống. | Thường quá rộng cho lần thử đầu và khó quy nguyên nhân. |
+| One standalone class with tests | Very easy to control and reproduce. | May not reflect CI duration or module interactions. |
+| One business package | Tests and callers sit close together. | May still depend on other modules. |
+| One owned module | Build, test, and ownership boundaries are fairly clear. | Results may not generalize to other modules. |
+| One team's PR stream | Reflects real-world workflow. | Hard to compare if work types vary widely. |
+| Entire repository | Reflects whole system. | Usually too broad for initial trial; hard to attribute causes. |
 
-**Chọn phạm vi theo câu hỏi đang kiểm tra.** Nếu thử một test seam, một service có phụ thuộc thời gian có thể đủ. Nếu thử thời gian CI, cần một module có đủ PR và pipeline run. Nếu thử quy trình review, cần quan sát cả người viết lẫn reviewer.
+**Pick scope to match the question under test.** Testing a test seam might only require one service with a time dependency. Testing CI duration needs a module with enough PRs and pipeline runs. Testing a review workflow requires observing both authors and reviewers.
 
-### Pilot, canary và rollout không hoàn toàn giống nhau
+### Pilot, Canary, and Phased Rollout Are Not Identical
 
-- **Pilot** kiểm tra cách làm trong phạm vi nhỏ để học về tính phù hợp, chi phí và tác động.
-- **Canary** đưa một phiên bản/thay đổi đến một phần lưu lượng hoặc instance để quan sát rủi ro vận hành trước khi mở rộng.
-- **Rollout theo giai đoạn** là quá trình tăng dần phạm vi triển khai sau khi có quyết định.
+- **Pilot** trials an approach in a small scope to learn about fit, cost, and impact.
+- **Canary** routes a release/change to a fraction of traffic or instances to monitor operational risk before scaling.
+- **Phased rollout** gradually expands deployment scope once a decision is made.
 
-Một pilot có thể dùng canary như kỹ thuật triển khai, nhưng không phải mọi canary đều là một thử nghiệm cải tiến đầy đủ. Pilot cần câu hỏi, baseline và tiêu chí đánh giá.
+A pilot can use canary as a deployment technique, yet not every canary is a full improvement experiment. A pilot requires a question, baseline, and evaluation criteria.
 
-## 4. Thu thập baseline trước khi thay đổi
+## 4. Collect Baseline Before Changing Anything
 
-Baseline là dữ liệu mô tả hiện trạng trong phạm vi và khoảng thời gian xác định. Nó giúp trả lời: **nếu không thử thay đổi, tình hình thường như thế nào?**
+Baseline describes the current state within a defined scope and timeframe. It answers: **without trying this change, how do things normally look?**
 
-Ví dụ khi muốn cải thiện phản hồi CI, baseline có thể gồm:
+For example, when improving CI feedback, baseline might include:
 
-- Thời gian từ lúc mở PR đến kết quả kiểm tra đầu tiên.
-- Tổng thời gian pipeline và thời gian từng stage.
-- Tỷ lệ test flaky hoặc số lần retry.
-- Finding mới theo severity.
-- Số bug được phát hiện sau merge có liên quan đến phạm vi.
-- Số lần developer phải chạy lại pipeline.
+- Time from PR open to first check result.
+- Total pipeline time and per-stage durations.
+- Flaky test rate or retry count.
+- New findings by severity.
+- Post-merge bugs linked to the scope.
+- Developer-triggered pipeline reruns.
 
-### Ghi rõ cách đo
+### Document Measurement Definitions
 
-Một chỉ số chỉ hữu ích khi biết:
+A metric is useful only when you know:
 
-| Thành phần | Cần ghi |
+| Element | What to record |
 | --- | --- |
-| **Định nghĩa** | Chính xác đang đo khoảng thời gian hoặc sự kiện nào? |
-| **Đơn vị** | Giây, phút, phần trăm, số lần hay số bug? |
-| **Nguồn** | CI, issue tracker, test report, incident system hay khảo sát? |
-| **Phạm vi** | Module, nhánh, nhóm, loại PR nào? |
-| **Khoảng thời gian** | Dữ liệu được lấy từ ngày nào đến ngày nào? |
-| **Cách tổng hợp** | Median, percentile, tỷ lệ hay tổng số? |
-| **Giới hạn** | Thiếu dữ liệu, sampling hoặc thay đổi cấu hình nào ảnh hưởng kết quả? |
+| **Definition** | Which exact time span or event is measured? |
+| **Unit** | Seconds, minutes, percent, counts, or bugs? |
+| **Source** | CI, issue tracker, test reports, incident system, or survey? |
+| **Scope** | Which module, branch, team, or PR type? |
+| **Timeframe** | Start date through end date? |
+| **Aggregation** | Median, percentile, rate, or total count? |
+| **Limitations** | Missing data, sampling, or config changes affecting results? |
 
-Với thời gian CI, median thường ít bị một pipeline bất thường chi phối hơn mean; p90/p95 giúp nhìn phần trải nghiệm chậm. Không nên chỉ dùng trung bình nếu phân phối có đuôi dài.
+For CI duration, median resists skew from a single anomalous run better than mean; p90/p95 exposes slow tail experiences. Never rely on mean alone for skewed distributions.
 
-### Baseline phải đủ đại diện
+### Baseline Must Be Representative
 
-Một ngày có ít PR không đủ mô tả quy trình thường lệ. Hãy chọn khoảng quan sát có:
+A quiet day with few PRs does not represent normal workflow. Pick an observation window covering:
 
-- Các ngày làm việc và lịch release thường gặp.
-- Đủ số lần chạy để nhìn biến động.
-- Loại PR tương tự phạm vi pilot.
-- Cấu hình CI và tài nguyên tương đối ổn định.
+- Typical workdays and release schedules.
+- Enough runs to see normal variance.
+- PR types matching pilot scope.
+- Reasonably stable CI configuration and resources.
 
-Không có một số ngày hoặc số mẫu chung cho mọi thử nghiệm. Nếu số mẫu nhỏ, hãy ghi rõ mức bất định và tránh kết luận mạnh.
+No universal day count or sample count fits every experiment. If sample size is small, explicitly note uncertainty and avoid strong claims.
 
-### Ghi nhận thay đổi đồng thời
+### Log Concurrent Changes
 
-Trong thời gian pilot, có thể đồng thời nâng JDK, thay runner CI hoặc tăng số người trong team. Những yếu tố này làm kết quả trước/sau khó so sánh. Hãy ghi các thay đổi có khả năng ảnh hưởng và nếu có thể, tránh gộp nhiều cải tiến lớn vào cùng một thử nghiệm.
+During a pilot, someone might upgrade the JDK, change CI runners, or grow team headcount. These factors complicate before/after comparison. Record potentially confounding changes and avoid bundling multiple major improvements into one trial if possible.
 
-## 5. Chọn chỉ số cân bằng
+## 5. Choose Balanced Metrics
 
-Một cải tiến có thể làm một chỉ số tốt lên nhưng gây hại ở nơi khác. Ví dụ pipeline nhanh hơn vì bỏ integration test; tốc độ tăng nhưng độ tin cậy giảm.
+An improvement can boost one metric while harming another. For instance, dropping integration tests makes pipelines faster; speed rises while reliability drops.
 
-Nên theo dõi ít nhất ba nhóm:
+Track at least three groups:
 
-### Chỉ số kết quả (outcome)
+### Outcome Metrics
 
-Đo mục tiêu cuối cùng:
+Measure the ultimate goal:
 
-- Số bug hồi quy lọt sau merge.
-- Tỷ lệ incident thuộc phạm vi.
-- Thời gian hoàn thành một thay đổi.
-- Thời gian khôi phục khi lỗi.
-- Tỷ lệ thay đổi được triển khai thành công.
+- Post-merge regression bugs.
+- In-scope incident rate.
+- Time to complete a change.
+- Recovery time on failure.
+- Change deployment success rate.
 
-### Chỉ số dẫn dắt (leading)
+### Leading Indicators
 
-Cho biết cơ chế cải thiện có đang hoạt động:
+Show whether the improvement mechanism is working:
 
-- Thời gian đến kết quả test đầu tiên.
-- Tỷ lệ PR có test cho nhánh mới.
-- Tỷ lệ finding mới được phát hiện trước merge.
-- Số lần test flaky/retry.
-- Thời gian review hoặc số vòng trao đổi để làm rõ hợp đồng.
+- Time to first test result.
+- Share of PRs adding tests for new branches.
+- Share of new findings caught before merge.
+- Flaky test / retry count.
+- Review time or clarification rounds on contracts.
 
-### Guardrail
+### Guardrails
 
-Phát hiện tác động phụ không được phép:
+Catch unacceptable side effects:
 
-- Không tăng lỗi nghiêm trọng sau merge.
-- Không làm vượt ngân sách CI đã thống nhất.
-- Không giảm kiểm tra bảo mật bắt buộc.
-- Không gây tăng lỗi dữ liệu hoặc giao dịch.
-- Không tạo thêm quá nhiều false positive hoặc waiver quá hạn.
-- Không làm tăng thời gian chờ của nhóm vượt mức chấp nhận.
+- No increase in severe post-merge defects.
+- CI stays within agreed budget.
+- Mandatory security checks remain intact.
+- No rise in data or transaction errors.
+- No excessive false positives or overdue waivers.
+- Team waiting times stay within acceptable bounds.
 
-### Ví dụ bảng chỉ số
+### Example Metric Table
 
-| Nhóm | Chỉ số | Cách diễn giải |
+| Category | Metric | Interpretation |
 | --- | --- | --- |
-| Outcome | Bug hồi quy sau merge trong module | Có cải thiện độ tin cậy không? |
-| Leading | Thời gian đến kết quả unit test đầu tiên | Nhóm có nhận phản hồi sớm hơn không? |
-| Leading | Tỷ lệ test flaky | Kết quả gate có đáng tin không? |
-| Guardrail | Finding nghiêm trọng lọt qua gate | Thay đổi có làm giảm bảo vệ không? |
-| Guardrail | Thời gian pipeline p90 | Nhóm có phải chờ quá lâu không? |
-| Guardrail | Waiver/exception mới | Gate có tạo nhiễu hoặc đường vòng không? |
+| Outcome | Post-merge regression bugs in module | Did reliability improve? |
+| Leading | Time to first unit-test feedback | Does the team get earlier signals? |
+| Leading | Flaky test rate | Are gate results trustworthy? |
+| Guardrail | Severe findings escaping gate | Did the change weaken protection? |
+| Guardrail | p90 pipeline duration | Is the team waiting too long? |
+| Guardrail | New waivers/exceptions | Is the gate creating noise or workarounds? |
 
-Không nên tối ưu một chỉ số đơn lẻ. Nếu số bug sau merge giảm nhưng thời gian CI tăng gấp đôi, cần xem lợi ích có đáng chi phí và có cách tối ưu khác không.
+Do not optimize a single metric. If post-merge bugs fall while CI time doubles, assess whether benefits justify costs and whether a better design exists.
 
-## 6. Thiết kế cách so sánh
+## 6. Design the Comparison
 
-Sau khi có baseline, nhóm cần cách xác định thay đổi có liên quan đến kết quả hay không.
+Once baseline exists, the team needs a way to assess whether the change relates to observed outcomes.
 
-### So sánh trước và sau
+### Before-and-After Comparison
 
-Đây là cách đơn giản:
+The simplest design:
 
-1. Đo phạm vi trong một khoảng thời gian trước pilot.
-2. Áp dụng thay đổi.
-3. Đo cùng chỉ số trong khoảng thời gian sau pilot.
-4. So sánh với định nghĩa và phạm vi nhất quán.
+1. Measure the scope for a window before the pilot.
+2. Apply the change.
+3. Measure the same metrics for a window during/after the pilot.
+4. Compare with consistent definitions and scope.
 
-Ưu điểm là dễ thực hiện. Hạn chế là kết quả có thể bị ảnh hưởng bởi seasonality, loại PR, thay đổi nhân sự, tải CI hoặc release.
+Advantage: easy to run. Limitation: results can be confounded by seasonality, PR mix, staffing changes, CI load, or releases.
 
-### So sánh với phạm vi tương tự
+### Comparing with a Similar Scope
 
-Nếu có hai module hoặc nhóm tương đối tương đồng, một bên có thể thử trước, bên còn lại tiếp tục quy trình hiện tại trong thời gian ngắn. Nhóm so sánh giúp nhìn xu hướng chung, nhưng chỉ có giá trị nếu hai phạm vi đủ giống về độ phức tạp, tải và loại thay đổi.
+If two modules or teams are reasonably alike, one can pilot first while the other continues the existing workflow briefly. The comparison group illuminates broader trends, yet helps only if both scopes share similar complexity, load, and change mix.
 
-Không nên cố tình giữ một nhóm không được hưởng biện pháp an toàn hoặc chất lượng bắt buộc chỉ để tạo đối chứng. Những yêu cầu nền tảng áp dụng cho tất cả vẫn phải được giữ.
+Never deliberately withhold mandatory safety or quality safeguards from a group just to create a control. Foundational requirements applying to everyone must remain intact.
 
-### Chọn thiết kế phù hợp với khả năng
+### Match Comparison Design to Capability
 
-| Cách so sánh | Khi phù hợp | Điểm yếu |
+| Comparison method | When suitable | Weakness |
 | --- | --- | --- |
-| Trước/sau trong cùng phạm vi | Không có nhóm so sánh phù hợp. | Dễ bị yếu tố thời gian khác gây nhiễu. |
-| Pilot và phạm vi tương tự | Có hai module/nhóm có đặc tính gần nhau. | Khó bảo đảm hai phạm vi thực sự tương đồng. |
-| Rollout theo đợt | Có thể mở rộng dần và quan sát theo từng nhóm. | Xu hướng thời gian và thay đổi giữa các đợt có thể ảnh hưởng. |
-| Thử nghiệm ngẫu nhiên | Có đủ mẫu, có thể phân nhóm công bằng và rủi ro thấp. | Không phù hợp với mọi thay đổi kỹ thuật hoặc yêu cầu bắt buộc. |
+| Before/after in same scope | No comparable peer group exists. | Vulnerable to time-based confounders. |
+| Pilot vs. similar scope | Two modules/teams share close traits. | Hard to ensure true equivalence. |
+| Phased rollout | Can expand gradually and observe per wave. | Time trends and cross-wave shifts can interfere. |
+| Randomized trial | Large sample, fair splitting possible, low risk. | Unsuitable for many engineering or mandatory changes. |
 
-Trong cải thiện kỹ thuật nội bộ, thường không cần thiết kế thí nghiệm thống kê phức tạp. Nhưng nhóm vẫn cần ghi **điều gì được thay đổi, phạm vi nào chịu tác động và giới hạn của phép so sánh**.
+In internal engineering improvements, complex statistical experimental designs are rarely required. Still, record **what changed, what scope was affected, and comparison limitations**.
 
-### Tránh kết luận nhân quả quá mức
+### Avoid Overclaiming Causality
 
-Nếu thời gian CI giảm sau khi thêm cache, chưa chắc cache là nguyên nhân duy nhất. Có thể runner vừa được nâng CPU hoặc số PR trong kỳ thấp hơn. Hãy viết:
+If CI drops after adding caching, caching may not be the sole cause. Runners might also have received faster CPUs or PR volume might have been lower. Write:
 
-> “Trong pilot, median thời gian phản hồi giảm; kết quả phù hợp với giả thuyết nhưng runner cũng được nâng cấp trong cùng giai đoạn nên chưa thể quy toàn bộ cải thiện cho cache.”
+> "During the pilot, median feedback time fell; results align with the hypothesis, though runners were also upgraded during the same period, so we cannot attribute the entire gain to caching."
 
-Cách diễn đạt này hữu ích hơn “cache đã làm CI nhanh hơn 40%” nếu thiết kế không tách được các yếu tố.
+This phrasing is far more useful than "caching made CI 40% faster" when factors were not isolated.
 
-## 7. Ví dụ xuyên suốt: thử quality gate ở một module
+## 7. End-to-End Example: Piloting a Quality Gate in One Module
 
-Giả sử nhóm có repository Java gồm nhiều module. Module `billing-core` thường xuyên thay đổi và có owner rõ. Nhóm muốn cải thiện việc phát hiện lỗi mới mà không chặn toàn repository vì các finding legacy.
+Suppose a team has a multi-module Java repository. The `billing-core` module changes frequently and has a clear owner. The team wants to catch new bugs earlier without blocking the whole repository over legacy findings.
 
-### Vấn đề quan sát
+### Observed Problems
 
-- Một số lỗi điều kiện biên được phát hiện sau merge.
-- Static analysis đã có nhưng report quá rộng, chứa nhiều finding cũ.
-- Developer phải chờ integration test mới biết lỗi logic thuần.
-- Nhóm chưa biết thêm gate sẽ ảnh hưởng thời gian PR thế nào.
+- Some boundary-condition bugs are caught only after merge.
+- Static analysis exists, yet reports are noisy with legacy findings.
+- Developers must wait on integration tests to catch pure logic errors.
+- The team does not yet know how an extra gate will affect PR turnaround.
 
-### Giả thuyết pilot
+### Pilot Hypothesis
 
 ```text
-Trong module billing-core,
-nếu chạy unit tests nhanh và static analysis
-cho finding mới thuộc nhóm rule có độ tin cậy cao ở PR stage,
-thì nhóm sẽ phát hiện vấn đề sớm hơn mà không làm p90 thời gian
-phản hồi vượt ngân sách CI và không giảm các kiểm tra hiện có.
+In module billing-core,
+if we run fast unit tests and static analysis
+for new findings from a high-confidence rule subset at the PR stage,
+then the team will catch issues earlier without pushing p90 feedback
+past the CI budget and without reducing existing checks.
 ```
 
-### Phạm vi thử
+### Pilot Scope
 
-| Thành phần | Quyết định |
+| Element | Decision |
 | --- | --- |
 | Module | `billing-core`. |
-| Nhóm tham gia | Owner module và các developer thường xuyên sửa module. |
-| Thay đổi | Thêm stage unit test nhanh và gate finding mới cho một tập rule đã chọn. |
-| Không thay đổi | Các gate bảo mật bắt buộc và integration test hiện tại vẫn giữ. |
-| Baseline | PR/pipeline runs trong giai đoạn trước pilot. |
-| Thời gian | Một chu kỳ quan sát đủ số PR đại diện; xác định trước ngày đánh giá. |
-| Rollback | Tắt stage pilot hoặc chuyển rule sang report-only theo quy trình, giữ nguyên gate bắt buộc. |
+| Participants | Module owners and developers frequently modifying the module. |
+| Change | Add fast unit-test stage and gate new findings on a chosen rule subset. |
+| Unchanged | Existing mandatory security gates and integration tests remain active. |
+| Baseline | PR/pipeline runs during the pre-pilot period. |
+| Duration | One observation cycle with enough representative PRs; pre-set evaluation date. |
+| Rollback | Disable pilot stage or switch rules to report-only via workflow, keeping mandatory gates. |
 | Owner | Module owner. |
 
-### Chọn rule
+### Rule Selection
 
-Không bật toàn bộ rule ngay. Nhóm có thể bắt đầu với:
+Do not turn on all rules at once. Start with:
 
-- Finding có độ tin cậy cao và tác động correctness rõ.
-- Null dereference hoặc resource leak nếu analyzer phù hợp framework.
-- Dependency finding mới thuộc policy đã thống nhất.
+- High-confidence findings with clear correctness impact.
+- Null dereferences or resource leaks if the analyzer fits the framework.
+- New dependency findings covered by agreed policy.
 
-Những rule có nhiều false positive được chạy ở chế độ report-only để phân loại trước. Không miễn trừ hoặc hạ severity chỉ để đạt mục tiêu pilot.
+Rules prone to false positives run in report-only mode for triage first. Never waive or downgrade severities just to hit pilot metrics.
 
-### Quy tắc gate
+### Gate Rules
 
-1. Unit test của module phải pass.
-2. Finding mới thuộc tập rule đã chọn phải được xử lý hoặc có waiver hợp lệ theo policy.
-3. Baseline cũ được theo dõi riêng; finding nghiêm trọng vẫn phải xử lý theo quy trình bắt buộc.
-4. Integration test và các kiểm tra bảo mật hiện có không bị bỏ.
-5. Pipeline ghi nhận thời gian từng stage, retry và kết quả finding.
+1. Module unit tests must pass.
+2. New findings from the chosen rule subset must be fixed or carry a valid policy waiver.
+3. Legacy baselines are tracked separately; critical findings still follow mandatory workflows.
+4. Existing integration tests and security checks remain enforced.
+5. Pipeline logs per-stage durations, retries, and finding outcomes.
 
-Đây là ví dụ chính sách cho một pilot, không phải cấu hình áp dụng cho mọi dự án. Danh sách rule, severity và điều kiện release phải được owner xác nhận.
+This is a policy example for a pilot, not a universal template for all projects. Rule lists, severities, and release criteria must be confirmed by owners.
 
-## 8. Lập experiment charter trước khi chạy
+## 8. Draft an Experiment Charter Before Running
 
-Một bản kế hoạch ngắn giúp tất cả người tham gia hiểu cùng một thử nghiệm.
+A brief plan aligns everyone on the same experiment.
 
 ```markdown
-# Pilot charter: Quality gate cho billing-core
+# Pilot charter: Quality gate for billing-core
 
-## Vấn đề
-Lỗi mới ở module đôi khi chỉ được phát hiện sau merge;
-report static analysis đang lẫn finding legacy.
+## Problem
+New bugs in the module are occasionally caught only after merge;
+static analysis reports mix legacy findings with new ones.
 
-## Giả thuyết
-Unit tests nhanh và gate finding mới có độ tin cậy cao
-sẽ phát hiện vấn đề sớm hơn, trong ngân sách CI đã thống nhất.
+## Hypothesis
+Fast unit tests and gating high-confidence new findings
+will detect issues earlier within the agreed CI budget.
 
-## Phạm vi
+## Scope
 - Module: billing-core
-- Pull request thay đổi module
+- PRs modifying the module
 - Owner: billing-core maintainers
 
-## Thay đổi
-- Thêm unit-test stage sớm
-- Gate finding mới thuộc rule set đã chọn
-- Giữ nguyên integration/security gates hiện hành
+## Changes
+- Add early unit-test stage
+- Gate new findings from selected rule set
+- Keep current integration/security gates intact
 
-## Baseline và chỉ số
-- PR feedback time: median và p90
-- Unit-test duration và flaky rate
-- Finding mới theo severity
-- Bug hồi quy sau merge
-- Waiver và false-positive count
+## Baseline and Metrics
+- PR feedback time: median and p90
+- Unit-test duration and flaky rate
+- New findings by severity
+- Post-merge regression bugs
+- Waiver and false-positive counts
 
 ## Guardrails
-- Không bỏ gate bảo mật bắt buộc
-- Không tăng lỗi nghiêm trọng sau merge
-- p90 CI không vượt ngân sách đã duyệt
+- Never skip mandatory security gates
+- No increase in severe post-merge defects
+- CI p90 stays within approved budget
 
-## Thời gian và quyết định
-Đánh giá vào ngày đã thống nhất sau khi có đủ PR đại diện.
-Quyết định: mở rộng / điều chỉnh / thử lại / dừng.
+## Timeline and Decision
+Evaluate on agreed date after sufficient representative PRs.
+Decision: adopt / adapt / repeat / abandon.
 
 ## Rollback
-Có thể chuyển rule pilot về report-only hoặc gỡ stage thử;
-các gate bắt buộc vẫn giữ.
+Switch pilot rules back to report-only or remove pilot stage;
+mandatory gates stay active.
 ```
 
-Charter này cần được hoàn thiện với baseline thực tế, ngân sách CI, ngày đánh giá và người phê duyệt trước khi bắt đầu. Không dùng các mục tiêu số tùy ý nếu nhóm chưa có dữ liệu.
+Finalize this charter with real baseline data, CI budget, evaluation date, and approver before starting. Avoid arbitrary numeric targets if data does not yet exist.
 
-## 9. Thực hiện theo vòng Plan–Do–Study–Act
+## 9. Execute Using the Plan–Do–Study–Act Cycle
 
-PDSA là một vòng cải tiến ngắn:
+PDSA is a short learning loop:
 
 ```mermaid
 flowchart LR
-    P["Plan: đặt giả thuyết, phạm vi, chỉ số"] --> D["Do: thử thay đổi có kiểm soát"]
-    D --> S["Study: so sánh và học từ dữ liệu"]
-    S --> A["Act: chuẩn hóa, điều chỉnh hoặc dừng"]
+    P["Plan: state hypothesis, scope, metrics"] --> D["Do: test change under control"]
+    D --> S["Study: compare and learn from data"]
+    S --> A["Act: standardize, adjust, or stop"]
     A --> P
 ```
 
-### Plan — Lập kế hoạch
+### Plan
 
-- Nêu vấn đề và nguyên nhân giả định.
-- Viết giả thuyết có thể bị bác bỏ.
-- Chọn phạm vi và owner.
-- Thu thập baseline.
-- Chọn chỉ số outcome, leading và guardrail.
-- Xác định cách so sánh, khoảng thời gian và số mẫu tối thiểu hợp lý.
-- Xác định điều kiện dừng và rollback.
+- State the problem and hypothesized cause.
+- Write a falsifiable hypothesis.
+- Pick scope and owner.
+- Collect baseline.
+- Choose outcome, leading, and guardrail metrics.
+- Define comparison method, duration, and reasonable minimum sample size.
+- Set stop and rollback conditions.
 
-### Do — Thực hiện
+### Do
 
-- Triển khai đúng phạm vi đã chọn.
-- Ghi lại phiên bản, cấu hình và thời điểm thay đổi.
-- Theo dõi lỗi, false positive, thời gian CI và phản hồi người dùng.
-- Không thay nhiều yếu tố ngoài kế hoạch nếu không cần thiết.
-- Nếu phải thay đổi giả thuyết hoặc phạm vi, ghi lại để tránh trộn kết quả.
+- Deploy strictly within chosen scope.
+- Log versions, configs, and change timestamps.
+- Monitor errors, false positives, CI durations, and participant feedback.
+- Avoid making unplanned changes unless necessary.
+- If hypothesis or scope must change, log it to avoid muddying results.
 
-### Study — Phân tích
+### Study
 
-- So sánh với baseline theo cùng định nghĩa.
-- Kiểm tra dữ liệu thiếu, outlier và thay đổi môi trường.
-- Đánh giá cả lợi ích, chi phí và guardrail.
-- Đọc phản hồi định tính từ người tham gia.
-- Xác định điều gì được chứng minh, điều gì mới chỉ là giả thuyết.
+- Compare against baseline using identical definitions.
+- Check for missing data, outliers, and environment shifts.
+- Review benefits, costs, and guardrails together.
+- Read qualitative feedback from participants.
+- Separate what is demonstrated from what remains hypothetical.
 
-### Act — Quyết định
+### Act
 
-Chọn một trong các hướng:
+Pick one direction:
 
-1. **Adopt:** chuẩn hóa và mở rộng nếu kết quả đủ tốt, rủi ro được kiểm soát.
-2. **Adapt:** điều chỉnh rule, stage, phạm vi hoặc cách đo rồi thử vòng tiếp theo.
-3. **Repeat:** chưa đủ mẫu hoặc có yếu tố gây nhiễu; cần thử lại với thiết kế tốt hơn.
-4. **Abandon:** giả thuyết không được hỗ trợ hoặc chi phí/rủi ro lớn hơn lợi ích.
+1. **Adopt:** standardize and expand if results are solid and risks controlled.
+2. **Adapt:** refine rules, stages, scope, or measurement, then run another cycle.
+3. **Repeat:** sample insufficient or confounders interfered; re-run with cleaner design.
+4. **Abandon:** hypothesis unsupported or costs/risks outweigh benefits.
 
-“Không mở rộng” không có nghĩa thử nghiệm thất bại vô ích. Nếu nhóm phát hiện một giải pháp làm CI chậm hơn mà không giảm lỗi, đó là tri thức giúp tránh triển khai rộng.
+"Not scaling" does not mean a failed experiment. Discovering that a change slows CI without reducing bugs is valuable knowledge preventing wasted broad rollout.
 
-## 10. Theo dõi trong khi thử nghiệm
+## 10. Monitor While the Experiment Runs
 
-Không chờ đến ngày kết thúc mới phát hiện guardrail đã bị vi phạm. Nên theo dõi theo chu kỳ phù hợp với tốc độ và rủi ro.
+Do not wait until the end date to discover a guardrail broke. Monitor on a cadence matched to pace and risk.
 
-### Bảng quan sát pilot
+### Pilot Observation Table
 
-| Thời điểm | Cần xem | Hành động có thể có |
+| Moment | What to check | Possible action |
 | --- | --- | --- |
-| Trước bật | Baseline, config, owner, rollback đã sẵn sàng? | Chưa đủ điều kiện thì chưa bắt đầu. |
-| Sau lần chạy đầu | Stage có chạy đúng, report có hiểu được? | Sửa wiring hoặc rule sai phạm vi. |
-| Trong pilot | Thời gian, flaky, finding mới, false positive. | Điều tra nếu xu hướng bất thường. |
-| Khi có guardrail breach | Lỗi nghiêm trọng, dữ liệu sai, CI quá tải. | Dừng hoặc rollback theo charter. |
-| Cuối kỳ | Chỉ số, phản hồi, chi phí và giới hạn dữ liệu. | Quyết định adopt/adapt/repeat/abandon. |
+| Pre-enable | Are baseline, config, owner, and rollback ready? | Delay launch until prerequisites are met. |
+| After first run | Does stage trigger properly; are reports readable? | Fix wiring or mis-scoped rules. |
+| During pilot | Duration, flakiness, new findings, false positives. | Investigate unusual trends. |
+| On guardrail breach | Severe bugs, bad data, CI overload. | Stop or roll back per charter. |
+| End of window | Metrics, feedback, costs, data limits. | Decide adopt/adapt/repeat/abandon. |
 
-### Ghi nhận cả dữ liệu định lượng và định tính
+### Capture Both Quantitative and Qualitative Data
 
-Số liệu cho biết điều gì thay đổi; phản hồi giúp hiểu vì sao:
+Metrics reveal what changed; feedback reveals why:
 
-- Developer có hiểu thông báo fail không?
-- Reviewer có nhận được bằng chứng hữu ích hơn không?
-- False positive có làm mọi người bỏ qua cảnh báo?
-- Test mới có dễ bảo trì hay phụ thuộc quá nhiều vào mock?
-- Có nhóm nào phải làm thêm thao tác thủ công?
+- Do developers understand failure messages?
+- Do reviewers receive more useful evidence?
+- Do false positives cause people to ignore alerts?
+- Are new tests maintainable or overly tied to mocks?
+- Did any team inherit extra manual steps?
 
-Phản hồi định tính nên được ghi theo chủ đề, không biến một ý kiến đơn lẻ thành kết luận chung. Có thể dùng khảo sát ngắn hoặc phỏng vấn vài người tham gia nếu phù hợp.
+Group qualitative feedback into themes rather than elevating a single anecdote into a broad conclusion. Use short surveys or brief interviews when helpful.
 
-## 11. Đặt điều kiện dừng và rollback từ trước
+## 11. Set Stop Conditions and Rollback Plans Upfront
 
-Một thử nghiệm nhỏ vẫn có thể ảnh hưởng người dùng, dữ liệu hoặc nhịp phát triển. Trước khi bắt đầu, cần biết **khi nào phải dừng**.
+Even a small experiment can disrupt users, data, or development flow. Before starting, know **when to stop**.
 
-### Ví dụ guardrail
+### Example Guardrails
 
-- Có lỗi nghiêm trọng mới lọt qua gate do phạm vi test bị cắt.
-- Dữ liệu hoặc giao dịch bị sai.
-- Stage pilot làm pipeline vượt ngân sách thời gian trong nhiều lần chạy liên tiếp.
-- Flaky test tăng đến mức kết quả CI không còn đáng tin.
-- Scanner tạo quá nhiều false positive khiến finding quan trọng bị bỏ qua.
-- Người chịu trách nhiệm không còn khả năng hỗ trợ pilot.
+- New severe defect escapes gate because test scope was trimmed.
+- Data corruption or incorrect transactions occur.
+- Pilot stage pushes pipeline over time budget on consecutive runs.
+- Flaky tests climb until CI results lose trust.
+- Scanner produces enough false positives that critical findings get ignored.
+- Accountable owner can no longer support the pilot.
 
-Điều kiện cụ thể phải được xác định theo hệ thống. Không nên đợi sự cố nghiêm trọng rồi mới quyết định thế nào là “quá rủi ro”.
+Define concrete thresholds per system. Never wait for an outage to decide what counts as "too risky."
 
-### Rollback không đồng nghĩa xóa bằng chứng
+### Rollback Does Not Mean Deleting Evidence
 
-Khi dừng:
+When stopping:
 
-1. Khôi phục cấu hình hoặc quy trình ổn định trước đó.
-2. Giữ lại log, metric và finding của thử nghiệm.
-3. Ghi lý do dừng và tác động đã quan sát.
-4. Xác định có cần khắc phục dữ liệu/trạng thái phát sinh không.
-5. Ghi điều đã học và quyết định có thử lại với thiết kế khác không.
+1. Restore the prior stable configuration or workflow.
+2. Preserve experiment logs, metrics, and findings.
+3. Document stop reasons and observed impact.
+4. Check whether generated data or state needs remediation.
+5. Capture lessons learned and decide whether to retry with a revised design.
 
-Nếu thử nghiệm liên quan schema hoặc dữ liệu bền vững, rollback ứng dụng có thể không đủ; cần phương án migration ngược hoặc forward-fix đã được thiết kế. Đừng coi mọi thay đổi đều có thể hoàn tác bằng một lệnh revert.
+If the trial touches schemas or persistent data, code rollback alone may fail; design backward migrations or forward fixes beforehand. Never assume every change reverts with a single command.
 
-## 12. Đọc kết quả mà không tự đánh lừa mình
+## 12. Read Results Without Fooling Yourself
 
-Khi pilot kết thúc, thường có xu hướng tìm dữ liệu xác nhận điều nhóm mong muốn. Hãy kiểm tra các khả năng khác.
+When a pilot ends, teams naturally look for data confirming what they hoped. Test alternative explanations.
 
-### Một số câu hỏi phân tích
+### Analytical Questions
 
-1. Chỉ số thay đổi theo hướng nào và mức độ bao nhiêu?
-2. Số mẫu có đủ để quan sát xu hướng không?
-3. Có thay đổi môi trường, nhân sự hoặc loại PR nào cùng lúc?
-4. Kết quả có nhất quán giữa các tuần hoặc loại thay đổi không?
-5. Chỉ số outcome có thay đổi hay chỉ leading indicator?
-6. Có tác động phụ nào không được dự kiến?
-7. Người tham gia có thay đổi hành vi vì biết mình đang được quan sát không?
-8. Kết quả có thể áp dụng cho module khác không, hay chỉ đúng với pilot?
+1. In what direction and by how much did metrics shift?
+2. Is sample size large enough to observe a real pattern?
+3. Did environment, staffing, or PR mix shift concurrently?
+4. Were results consistent across weeks or change types?
+5. Did outcome metrics move, or only leading indicators?
+6. Were there unexpected side effects?
+7. Did participants alter behavior because they knew they were observed?
+8. Do results apply to other modules, or only to the pilot?
 
-### Ví dụ bảng kết quả minh họa
+### Illustrative Results Table
 
-Giả sử sau pilot, nhóm ghi nhận:
+Suppose post-pilot data shows:
 
-| Chỉ số | Trước pilot | Trong pilot | Nhận xét |
+| Metric | Pre-pilot | During pilot | Notes |
 | --- | ---: | ---: | --- |
-| Median đến unit-test feedback | 9 phút | 4 phút | Phản hồi sớm hơn. |
-| p90 tổng CI | 24 phút | 26 phút | Đuôi chậm tăng nhẹ, cần tìm nguyên nhân. |
-| Flaky retry rate | 3% | 5% | Guardrail có thể bị ảnh hưởng. |
-| Finding mới high trước merge | 2 | 5 | Phát hiện nhiều hơn, cần xem chất lượng finding. |
-| Bug hồi quy sau merge | 1 | 1 | Chưa đủ dữ liệu để kết luận giảm. |
+| Median to unit-test feedback | 9 minutes | 4 minutes | Faster feedback. |
+| p90 total CI | 24 minutes | 26 minutes | Slow tail edged up; needs investigation. |
+| Flaky retry rate | 3% | 5% | Guardrail potentially affected. |
+| High new findings pre-merge | 2 | 5 | More caught; inspect finding quality. |
+| Post-merge regressions | 1 | 1 | Too little data to claim reduction. |
 
-Các con số là **ví dụ giả định**, không phải kết quả đo từ một repository thật. Cách đọc hợp lý:
+Numbers are **hypothetical examples**, not actual repository measurements. Sound reading:
 
-- Stage unit test giúp phản hồi sớm hơn theo chỉ số đã đo.
-- p90 và flaky rate cho thấy chi phí/độ ổn định cần điều tra.
-- Finding phát hiện trước merge tăng có thể là tín hiệu tốt, nhưng phải xem false positive và mức độ thực tế.
-- Bug hồi quy không đổi trong khoảng quan sát; chưa thể tuyên bố outcome cuối đã cải thiện.
+- The unit-test stage sped up early feedback as measured.
+- p90 and flake rate flag cost/stability issues needing investigation.
+- More pre-merge findings can be positive, provided false positives and severity are verified.
+- Post-merge regressions stayed flat over the window; cannot yet claim outcome improvement.
 
-Quyết định phù hợp có thể là **adapt**: điều tra flaky test và p90 trước, giữ stage nhanh trong pilot hoặc thử thêm một chu kỳ. Không nên mở rộng ngay chỉ vì một chỉ số đã tốt lên.
+An appropriate decision is **adapt**: investigate flaky tests and p90 first while keeping the fast stage in pilot or extending one more cycle. Do not expand immediately just because one metric improved.
 
-### Phân biệt “không thấy lỗi” với “đã chứng minh an toàn”
+### Distinguish "Observed Zero Bugs" from "Proven Safe"
 
-Một pilot nhỏ có thể không gặp incident vì thời gian quan sát ngắn hoặc lưu lượng thấp. Điều đó không chứng minh rủi ro bằng không. Với các thuộc tính quan trọng, cần test có chủ đích, phân tích đường đi, guardrail và rollout có kiểm soát; không chỉ dựa vào việc chưa có ai báo lỗi.
+A small pilot may see zero incidents simply due to short duration or low traffic. That does not prove zero risk. For critical properties, rely on targeted tests, path analysis, guardrails, and controlled rollouts—not just the absence of bug reports.
 
-## 13. Khi nào nên mở rộng?
+## 13. When Should You Expand?
 
-Một pilot có thể được mở rộng khi:
+A pilot is ready to expand when:
 
-- Giả thuyết được hỗ trợ bởi bằng chứng đủ phù hợp.
-- Guardrail không bị vi phạm hoặc vấn đề đã được xử lý.
-- Chi phí vận hành nằm trong mức chấp nhận.
-- Cách triển khai có thể lặp lại ở phạm vi mới.
-- Có owner, tài liệu và hỗ trợ cho các nhóm tiếp theo.
-- Đã xác định những khác biệt giữa pilot và phạm vi mới.
+- Evidence sufficiently supports the hypothesis.
+- Guardrails held or flagged issues were resolved.
+- Operating costs are acceptable.
+- Implementation is repeatable in the next scope.
+- Owners, docs, and support exist for incoming teams.
+- Differences between pilot and target scopes are identified.
 
-### Mở rộng theo từng nấc
+### Scale Step by Step
 
-Ví dụ:
+Example:
 
 ```text
 1. billing-core (pilot)
-2. customer-profile (module tương tự, có owner)
-3. các module nghiệp vụ còn lại
-4. toàn repository theo policy phù hợp
+2. customer-profile (similar module with owner)
+3. remaining business modules
+4. entire repository under tailored policies
 ```
 
-Không nhất thiết áp cùng cấu hình cho mọi module. Module có build khác, test chậm hoặc ranh giới dữ liệu khác có thể cần điều chỉnh. **Mở rộng nguyên tắc và cách đo**, không sao chép máy móc mọi chi tiết.
+Not every module needs identical configs. Modules with different builds, slow tests, or different data boundaries may require tuning. **Scale principles and measurement**, not blind copy-paste of every detail.
 
-### Chuyển pilot thành tiêu chuẩn vận hành
+### Turn the Pilot into an Operational Standard
 
-Khi đã quyết định adopt:
+Once adopting:
 
-1. Cập nhật template CI, guideline hoặc policy chính thức.
-2. Ghi rõ module/phạm vi nào áp dụng và từ thời điểm nào.
-3. Đào tạo owner về cách đọc finding và xử lý lỗi.
-4. Chuyển các waiver/pending issue thành backlog có trách nhiệm.
-5. Thiết lập dashboard và chu kỳ xem lại.
-6. Xác định khi nào cần thay đổi hoặc ngừng tiêu chuẩn.
+1. Update CI templates, guidelines, or official policies.
+2. State which modules/scopes apply and from what date.
+3. Train owners on reading findings and triaging failures.
+4. Move remaining waivers/pending issues into owned backlogs.
+5. Set up dashboards and review cadences.
+6. Define triggers for updating or retiring the standard.
 
-Một thử nghiệm thành công không kết thúc ở buổi tổng kết. Nó cần được chuyển thành cách làm có thể duy trì.
+A successful experiment does not end at the summary meeting. It must transition into a sustainable practice.
 
-## 14. Khi nào nên thử lại hoặc dừng?
+## 14. When Should You Repeat or Abandon?
 
-Không phải kết quả không rõ ràng nào cũng cần mở rộng.
+Not every ambiguous result merits expansion.
 
-### Repeat — Thử lại
+### Repeat
 
-Phù hợp khi:
+Appropriate when:
 
-- Số mẫu chưa đủ.
-- Dữ liệu bị thiếu hoặc có sự cố đo lường.
-- Một thay đổi môi trường làm kết quả khó so sánh.
-- Pilot chưa chạy đúng cấu hình dự kiến.
-- Có giả thuyết mới hợp lý cần kiểm tra.
+- Sample size was too small.
+- Data was missing or measurement failed.
+- Environmental shifts made comparison invalid.
+- Pilot did not run in the intended configuration.
+- A plausible new hypothesis needs testing.
 
-Khi thử lại, ghi rõ điều gì được thay đổi trong thiết kế. Không gộp hai vòng như thể đó là cùng một thí nghiệm.
+When repeating, document what changed in the design. Do not merge two cycles as if they were one experiment.
 
-### Adapt — Điều chỉnh
+### Adapt
 
-Phù hợp khi cơ chế có giá trị nhưng phạm vi hoặc cách thực hiện chưa hợp lý. Ví dụ giữ unit test nhanh nhưng tách một rule static analysis nhiều false positive sang chế độ report-only để cải thiện model.
+Appropriate when the mechanism works yet scope or execution needs tuning—e.g., keeping fast unit tests while moving a noisy static-analysis rule to report-only for refinement.
 
-### Abandon — Dừng
+### Abandon
 
-Phù hợp khi:
+Appropriate when:
 
-- Không có bằng chứng hỗ trợ giả thuyết sau một phép thử đủ tốt.
-- Chi phí hoặc rủi ro lớn hơn lợi ích.
-- Có giải pháp khác giải quyết nguyên nhân tốt hơn.
-- Phạm vi không đủ đại diện và không thể mở rộng an toàn.
-- Yêu cầu ban đầu đã thay đổi.
+- No evidence supports the hypothesis after a fair trial.
+- Costs or risks exceed benefits.
+- Another solution addresses the root cause better.
+- Pilot scope proved unrepresentative and cannot scale safely.
+- Original requirements changed.
 
-Dừng một thử nghiệm là một quyết định kỹ thuật có trách nhiệm khi nhóm ghi lại lý do và giữ bài học. Không nên tiếp tục chỉ vì đã đầu tư thời gian.
+Stopping an experiment is a responsible engineering call when the team records the rationale and retains lessons. Never continue merely because time was already invested.
 
-## 15. Những sai lầm thường gặp
+## 15. Common Mistakes
 
-**Thay đổi quá nhiều yếu tố cùng lúc.** Khi kết quả khác đi, không biết yếu tố nào tạo ra tác động. Chọn một thay đổi chính hoặc ghi rõ các yếu tố đồng thời.
+**Changing too many things at once.** When outcomes shift, nobody knows which change caused what. Pick one main change or track concurrent factors explicitly.
 
-**Không đo baseline.** Không biết hiện trạng thì không thể đánh giá cải thiện đáng tin.
+**Skipping the baseline.** Without knowing the starting state, improvement cannot be credibly judged.
 
-**Chọn phạm vi quá đặc thù.** Kết quả tốt ở một class đơn giản có thể không áp dụng cho module có DB, network và nhiều consumer.
+**Picking an overly atypical scope.** Results from a trivial class may not transfer to modules with DBs, networks, and multiple consumers.
 
-**Chọn phạm vi quá rộng.** Khó kiểm soát rủi ro và xác định nguyên nhân; chi phí rollback lớn.
+**Picking an overly broad scope.** Hard to contain risk or isolate causes; rollback costs soar.
 
-**Chỉ đo chỉ số thuận lợi.** CI nhanh hơn nhưng test flaky tăng; cần theo dõi guardrail.
+**Measuring only favorable metrics.** CI speeds up while flakiness climbs; always monitor guardrails.
 
-**Đặt mục tiêu sau khi đã thấy kết quả.** Dễ điều chỉnh tiêu chí để hợp thức hóa kết luận. Hãy viết giả thuyết và tiêu chí trước.
+**Setting targets after seeing results.** Tempting to adjust criteria post hoc to declare victory. Write hypotheses and criteria upfront.
 
-**Kết luận nhân quả từ một phép so sánh yếu.** Trước/sau có thể bị runner, tải hoặc loại PR khác nhau ảnh hưởng.
+**Inferring causality from weak comparisons.** Before/after differences may stem from runners, load, or PR mix.
 
-**Kéo dài pilot không có ngày đánh giá.** Thử nghiệm biến thành trạng thái tạm thời vô thời hạn.
+**Letting pilots drag indefinitely without evaluation dates.** Experiments turn into permanent limbo.
 
-**Không có rollback hoặc điều kiện dừng.** Khi có tác động xấu, nhóm không biết ai quyết định và khôi phục thế nào.
+**Skipping rollback or stop conditions.** When harm occurs, nobody knows who decides or how to recover.
 
-**Coi một pilot thành công là bằng chứng mọi nơi đều phù hợp.** Các module có đặc điểm và rủi ro khác nhau; cần mở rộng từng nấc.
+**Treating one successful pilot as universal proof.** Modules differ in traits and risks; scale incrementally.
 
-**Không chia sẻ kết quả âm.** Nhóm khác có thể lặp lại cùng thử nghiệm và cùng chi phí.
+**Not sharing negative results.** Other teams may repeat the exact same trial and cost.
 
-**Đóng thử nghiệm khi có báo cáo, chưa có thay đổi vận hành.** Nếu quyết định adopt mà không cập nhật template, owner và tài liệu, cải tiến khó duy trì.
+**Closing the trial upon reporting without operational handoff.** Adopting without updating templates, owners, and docs causes improvements to fade.
 
-## 16. Checklist thiết kế một thử nghiệm nhỏ
+## 16. Checklist for Designing a Small Experiment
 
-Trước khi bắt đầu:
+Before starting:
 
-1. **Vấn đề:** Có mô tả bằng dữ liệu hoặc ví dụ cụ thể không?
-2. **Giả thuyết:** Có thể kiểm tra và bác bỏ không?
-3. **Cơ chế:** Vì sao thay đổi được kỳ vọng tạo ra kết quả?
-4. **Phạm vi:** Ranh giới và owner có rõ không?
-5. **Baseline:** Có dữ liệu trước thay đổi theo cùng định nghĩa không?
-6. **Chỉ số:** Có outcome, leading và guardrail không?
-7. **Thiết kế so sánh:** Có hiểu các yếu tố gây nhiễu không?
-8. **Thời gian/mẫu:** Có đủ quan sát để học mà không kéo dài vô hạn không?
-9. **An toàn:** Có yêu cầu bắt buộc nào không được phép thử giảm không?
-10. **Rollback:** Có thể khôi phục và xử lý dữ liệu phát sinh không?
-11. **Owner:** Ai thực hiện, theo dõi và ra quyết định?
-12. **Tiêu chí:** Khi nào adopt, adapt, repeat hoặc abandon?
-13. **Chia sẻ:** Kết quả sẽ được ghi và phổ biến ở đâu?
-14. **Duy trì:** Nếu adopt, ai sở hữu quy trình sau pilot?
+1. **Problem:** described with data or concrete examples?
+2. **Hypothesis:** testable and falsifiable?
+3. **Mechanism:** why is the change expected to produce the outcome?
+4. **Scope:** clear boundaries and owner?
+5. **Baseline:** pre-change data under identical definitions?
+6. **Metrics:** outcome, leading indicators, and guardrails included?
+7. **Comparison design:** confounders understood?
+8. **Window/sample:** long enough to learn without dragging indefinitely?
+9. **Safety:** mandatory requirements remain uncompromised?
+10. **Rollback:** reversible, including generated data/state?
+11. **Owner:** who executes, monitors, and decides?
+12. **Criteria:** clear rules for adopt, adapt, repeat, or abandon?
+13. **Sharing:** where will findings be recorded and shared?
+14. **Sustaining:** if adopted, who owns the workflow post-pilot?
 
-## 17. Câu hỏi tự kiểm tra
+## 17. Self-Check Questions
 
-**Câu 1.** Một nhóm bật static analysis cho toàn repository và thấy 1.500 finding. Vì sao đây chưa phải cách thử nghiệm tốt?
+**Question 1.** A team turns on static analysis for the whole repository and gets 1,500 findings. Why is this not a good experiment?
 
-*Gợi ý:* Phạm vi quá rộng, không có baseline/phân loại và khó đánh giá false positive, chi phí cũng như tác động. Chọn module có owner, giả thuyết và tập rule có thể quản lý.
+*Hint:* Scope is too wide, there is no baseline/triage, and false positives, cost, and impact are hard to evaluate. Pick an owned module, a hypothesis, and a manageable rule subset.
 
-**Câu 2.** Vì sao cần viết giả thuyết trước khi bắt đầu?
+**Question 2.** Why write the hypothesis before starting?
 
-*Gợi ý:* Nó xác định kết quả mong đợi, cơ chế, chỉ số và điều kiện bác bỏ; tránh diễn giải mọi kết quả thành thành công sau khi đã thấy dữ liệu.
+*Hint:* It locks expected outcome, mechanism, metrics, and falsification conditions, preventing post-hoc rationalization of any outcome as success.
 
-**Câu 3.** Pilot làm CI nhanh hơn nhưng flaky rate tăng. Có nên mở rộng ngay không?
+**Question 3.** A pilot speeds up CI, yet the flake rate rises. Should you expand immediately?
 
-*Gợi ý:* Không. Flaky rate là guardrail; cần tìm nguyên nhân và cân bằng lợi ích tốc độ với độ tin cậy trước khi quyết định.
+*Hint:* No. Flake rate is a guardrail; investigate causes and weigh speed gains against reliability before deciding.
 
-**Câu 4.** Baseline trước và sau khác nhau về loại PR và runner CI. Có thể kết luận cải tiến đã làm pipeline nhanh hơn không?
+**Question 4.** Pre- and post-pilot periods differ in PR types and CI runners. Can you conclude the improvement made the pipeline faster?
 
-*Gợi ý:* Chưa đủ. Các yếu tố gây nhiễu làm so sánh yếu; cần chuẩn hóa phạm vi hoặc ghi rõ giới hạn và thử lại.
+*Hint:* Not yet. Confounders weaken comparison; normalize scope or note limitations and repeat.
 
-**Câu 5.** Một pilot ở module nhỏ thành công. Có nên áp nguyên cấu hình sang module xử lý dữ liệu khác không?
+**Question 5.** A pilot succeeds in a small module. Should you copy the exact config to a data-processing module?
 
-*Gợi ý:* Không tự động. Xác định khác biệt build, dependency, dữ liệu, rủi ro và owner; mở rộng theo từng nấc.
+*Hint:* Not automatically. Identify build, dependency, data, risk, and ownership differences; expand in stages.
 
-**Câu 6.** Khi nào nên dừng một thử nghiệm?
+**Question 6.** When should an experiment be stopped?
 
-*Gợi ý:* Khi guardrail bị vi phạm, rủi ro không thể chấp nhận, giả thuyết không được hỗ trợ hoặc chi phí lớn hơn lợi ích. Ghi lại dữ liệu và lý do dừng.
+*Hint:* When guardrails trip, risks turn unacceptable, evidence disproves the hypothesis, or costs outweigh benefits. Record data and stop reasons.
 
-**Câu 7.** Vì sao “không có incident trong hai tuần” chưa chứng minh thay đổi an toàn?
+**Question 7.** Why doesn't "zero incidents in two weeks" prove a change is safe?
 
-*Gợi ý:* Thời gian và số mẫu có thể quá ít; lưu lượng hoặc điều kiện lỗi chưa xuất hiện. Cần test có chủ đích, metric và đánh giá rủi ro.
+*Hint:* Time and sample size may be too small; traffic or failure triggers may not have appeared. Use targeted tests, metrics, and risk assessment.
 
-**Câu 8.** Sau khi pilot được adopt, nhóm cần làm gì để cải tiến không biến mất?
+**Question 8.** Once a pilot is adopted, what must the team do so improvements stick?
 
-*Gợi ý:* Chuẩn hóa policy/template, giao owner, cập nhật tài liệu, dashboard và chu kỳ xem lại; chuyển nợ còn lại thành backlog có trách nhiệm.
+*Hint:* Standardize policies/templates, assign owners, update docs, set dashboards and review cadences, and move remaining debt into owned backlogs.
 
-## Ghi nhớ
+## Key Takeaways
 
-- **Thử nghiệm nhỏ là một vòng học có kiểm soát**, không chỉ là triển khai một thay đổi ở phạm vi hẹp.
-- **Viết giả thuyết và tiêu chí trước khi thử.** Điều đó giúp nhóm biết mình đang kiểm tra điều gì và khi nào phải bác bỏ ý tưởng.
-- **Chọn phạm vi có owner, đủ đại diện và có thể rollback.** Phạm vi phải phù hợp câu hỏi đang kiểm tra.
-- **Đo baseline và chỉ số cân bằng:** outcome, leading indicators và guardrails; không tối ưu một con số đơn lẻ.
-- **Theo dõi yếu tố gây nhiễu và giới hạn bằng chứng.** Trước/sau không tự chứng minh quan hệ nhân quả.
-- **Dùng PDSA để quyết định adopt, adapt, repeat hoặc abandon.** Kết quả âm vẫn có thể tạo tri thức hữu ích.
-- **Chỉ mở rộng khi có bằng chứng và năng lực duy trì.** Pilot thành công cần được chuyển thành quy trình có owner và được xem lại.
+- **A small experiment is a controlled learning loop**, not merely deploying a change to a narrow scope.
+- **Write hypotheses and criteria before testing.** This clarifies what is tested and when to reject an idea.
+- **Choose an owned, representative, reversible scope.** Scope must fit the question under test.
+- **Measure baseline and balanced metrics:** outcome, leading indicators, and guardrails; never optimize one number alone.
+- **Track confounders and evidence limits.** Before/after does not prove causality by itself.
+- **Use PDSA to adopt, adapt, repeat, or abandon.** Negative outcomes still generate valuable knowledge.
+- **Expand only with evidence and maintenance capacity.** Successful pilots must become owned, periodically reviewed workflows.
 
-**Câu hỏi trước khi mở rộng một cải tiến:** “Điều gì đã được kiểm chứng trong phạm vi thử, guardrail nào đã được giữ, giới hạn nào còn tồn tại và điều gì cần xác minh thêm ở phạm vi kế tiếp?”
+**Question before scaling an improvement:** "What was verified in the pilot scope, which guardrails held, what limitations remain, and what must be checked next in the expanded scope?"

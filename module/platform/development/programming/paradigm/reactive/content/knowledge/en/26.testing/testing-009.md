@@ -1,24 +1,24 @@
-# Kiểm thử nguồn nóng, đăng ký muộn và phát lại dữ liệu
+# Testing Hot Sources, Late Subscriptions, and Data Replay
 
-## Vì sao thời điểm đăng ký là một phần của kết quả?
+## Why Subscription Timing Is Part of the Result
 
-Với publisher cold, mỗi subscription thường khởi tạo một lần thực thi nguồn mới. Subscriber đến trước hay sau không làm thay đổi dữ liệu mà lần thực thi riêng của nó nhận được. Ngược lại, publisher hot phát tín hiệu theo một dòng sự kiện đang diễn ra; subscriber chỉ nhận những tín hiệu được phát trong khoảng thời gian nó đang tham gia, trừ khi nguồn có cơ chế lưu và phát lại lịch sử.
+With a cold publisher, each subscription typically starts a fresh source execution. Whether a subscriber arrives earlier or later does not alter the data received by its own execution. In contrast, a hot publisher emits signals along an ongoing stream of events; a subscriber receives only signals emitted while it is participating, unless the source stores and replays history.
 
-Sự khác biệt này rất quan trọng khi kiểm thử event bus, WebSocket, SSE, cảm biến, message stream hoặc một pipeline đã được chia sẻ giữa nhiều subscriber. Một test chỉ kiểm tra chuỗi giá trị có thể vẫn sai nếu nó không kiểm soát thời điểm subscribe, lúc nguồn bắt đầu phát và thời điểm subscriber hủy.
+This distinction matters greatly when testing event buses, WebSockets, SSE, sensors, message streams, or a pipeline shared across multiple subscribers. A test that checks only the sequence of values can still be wrong if it fails to control when subscription happens, when the source begins emitting, and when subscribers cancel.
 
-Trong `REACTIVE_PROGRAMMING`, `Mono` và `Flux` mô tả dữ liệu bất đồng bộ, còn Reactive Streams quy định vòng đời subscription, demand và cancellation. Khi kiểm thử nguồn nóng, cần xác nhận cả ba yếu tố: subscriber nào đang hoạt động lúc sự kiện phát ra, subscriber đến muộn có nhận lịch sử hay không và nguồn kết thúc hoặc được hủy như thế nào.
+In `REACTIVE_PROGRAMMING`, `Mono` and `Flux` represent asynchronous data, while Reactive Streams defines subscription lifecycle, demand, and cancellation. When testing hot sources, confirm all three factors: which subscribers are active when events fire, whether late subscribers receive history, and how the source terminates or is cancelled.
 
-## Phân biệt nguồn cold, hot và replay
+## Distinguishing Cold, Hot, and Replay Sources
 
-| Loại nguồn | Hành vi khi có subscriber mới | Ví dụ thường gặp |
+| Source Type | Behavior on New Subscriber | Common Examples |
 |---|---|---|
-| Cold | Mỗi subscriber khởi chạy một lần thực thi riêng và nhận chuỗi dữ liệu của lần đó | `Flux.range`, `Mono.fromCallable`, truy vấn reactive được đăng ký lại |
-| Hot | Nguồn phát độc lập với subscriber; subscriber mới chỉ nhận sự kiện từ lúc tham gia | Event listener, cảm biến, luồng giá thị trường, nguồn multicast live |
-| Replay | Nguồn phát sự kiện và giữ một phần hoặc toàn bộ lịch sử để subscriber đến muộn nhận lại | `Sinks.many().replay()`, `ConnectableFlux.replay()`, cache |
+| Cold | Each subscriber starts a separate execution and receives that run's data sequence | `Flux.range`, `Mono.fromCallable`, re-subscribed reactive queries |
+| Hot | Source emits independently of subscribers; new subscribers receive only events from the moment they join | Event listeners, sensors, market price feeds, live multicast sources |
+| Replay | Source emits events and retains partial or full history for late subscribers to receive | `Sinks.many().replay()`, `ConnectableFlux.replay()`, cache |
 
-Cold/hot nói về quan hệ giữa việc đăng ký và quá trình phát. Replay nói về chính sách lịch sử của nguồn. Một nguồn hot có thể không replay gì, replay một số phần tử gần nhất hoặc cache toàn bộ tín hiệu. Không nên chỉ dựa vào kiểu `Flux<T>` để kết luận nguồn thuộc loại nào; cần xem cách publisher được tạo và các toán tử chia sẻ được dùng.
+Cold/hot describes the relationship between subscription and emission. Replay describes the source's history policy. A hot source may replay nothing, replay a number of recent elements, or cache all signals. Do not judge source type by the `Flux<T>` return type alone; inspect how the publisher is created and which sharing operators are applied.
 
-Ví dụ cold đơn giản:
+Simple cold example:
 
 ```java
 import reactor.core.publisher.Flux;
@@ -29,15 +29,15 @@ cold.subscribe(value -> System.out.println("A: " + value));
 cold.subscribe(value -> System.out.println("B: " + value));
 ```
 
-Mỗi subscription chạy `range` riêng và nhận `1, 2, 3`. Nếu nguồn là `Mono.fromCallable`, callable cũng được gọi lại theo từng subscription. Lưu ý `Mono.just(value)` đánh giá `value` ngay khi dựng publisher; nó phát lại cùng giá trị đã được tạo, chứ không gọi lại biểu thức tạo giá trị.
+Each subscription runs its own `range` and receives `1, 2, 3`. If the source is `Mono.fromCallable`, the callable is also re-invoked per subscription. Note that `Mono.just(value)` evaluates `value` eagerly when constructing the publisher; it replays the same already-created value rather than re-evaluating the expression.
 
-Một nguồn hot có thể phát sự kiện ngay cả khi không có subscriber. Nếu nguồn không lưu lịch sử, subscriber đăng ký sau sẽ không nhận những sự kiện đã trôi qua. Đây là hành vi cần kiểm thử tường minh, nhất là khi subscriber được khởi tạo sau khi ứng dụng đã kết nối với nguồn.
+A hot source can emit events even with no subscribers. If the source stores no history, a subscriber registering later misses earlier events. This behavior must be tested explicitly, especially when subscribers initialize after the application has already connected to the source.
 
-## Kiểm soát thời điểm bằng TestPublisher
+## Controlling Timing with TestPublisher
 
-Reactor Test cung cấp `TestPublisher` để chủ động phát `onNext`, `onComplete` và `onError` trong test. `TestPublisher.create()` tạo publisher nóng: nó gửi tín hiệu đến subscriber đang đăng ký và không phát lại các phần tử cũ cho subscriber đến sau. `TestPublisher.createCold()` phù hợp khi cần một nguồn kiểm thử có hành vi phát lại chuỗi tín hiệu cho mỗi subscriber.
+Reactor Test provides `TestPublisher` to actively emit `onNext`, `onComplete`, and `onError` in tests. `TestPublisher.create()` creates a hot publisher: it sends signals to currently subscribed subscribers and does not replay old elements to later subscribers. `TestPublisher.createCold()` is appropriate when you need a test source that replays the signal sequence for each subscriber.
 
-Ví dụ sau cho thấy subscriber đầu nhận sự kiện đầu tiên, còn subscriber đăng ký sau chỉ nhận sự kiện mới:
+The following example shows the first subscriber receiving the first event, while a later subscriber receives only new events:
 
 ```java
 import reactor.core.publisher.Flux;
@@ -60,13 +60,13 @@ StepVerifier.create(hotEvents)
     .verify();
 ```
 
-Test thứ hai không nhận `event-1`, vì phần tử đó được phát trước khi subscription thứ hai được tạo. `then(...)` thực hiện thao tác phát sau khi StepVerifier đã subscribe, nhờ đó test kiểm soát được thứ tự sự kiện và đăng ký. Mỗi verifier hủy subscription của mình sau khi xác nhận sự kiện; `TestPublisher` vẫn có thể được dùng để kiểm soát lần đăng ký tiếp theo.
+The second test does not receive `event-1`, because that element was emitted before the second subscription was created. `then(...)` runs the emission after StepVerifier has subscribed, letting the test control event and subscription ordering. Each verifier cancels its subscription after verifying its event; `TestPublisher` can still be used to drive subsequent subscriptions.
 
-Không dùng `TestPublisher.createCold()` để kiểm tra hành vi mất lịch sử của nguồn hot. Nguồn cold sẽ phát lại dữ liệu cho subscriber mới và có thể khiến test che giấu lỗi timing thực tế. Chọn loại test publisher tương ứng với hợp đồng của nguồn trong production.
+Do not use `TestPublisher.createCold()` to test history-loss behavior of a hot source. A cold source replays data to new subscribers and can mask real timing bugs. Choose the test publisher type matching the production source's contract.
 
-### Kiểm tra subscriber đến muộn khi subscriber đầu vẫn hoạt động
+### Testing Late Subscribers While the First Subscriber Remains Active
 
-Trong một số tình huống, cần xác nhận hai subscriber cùng nghe một nguồn live nhưng subscriber thứ hai không nhận sự kiện đã phát trước thời điểm nó tham gia. Có thể giữ subscriber đầu hoạt động bằng một publisher kiểm thử điều khiển thủ công, hoặc dùng `Sinks.Many` để phát sự kiện sau khi từng subscription đã được thiết lập.
+In some scenarios, you need to confirm that two subscribers listen to the same live source simultaneously, yet the second subscriber does not receive events emitted before it joined. You can keep the first subscriber active via a manually controlled test subscriber, or use `Sinks.Many` to emit events after each subscription is established.
 
 ```java
 import reactor.core.publisher.Flux;
@@ -92,11 +92,11 @@ StepVerifier.create(hot)
     .verify();
 ```
 
-Subscriber thứ hai chỉ nhận `2`. `multicast().onBackpressureBuffer()` chia sẻ các sự kiện mới cho subscriber đang tham gia; nó không giữ lịch sử đã phát để replay. Buffer trong sink phục vụ điều tiết subscriber hiện tại, không phải một kho lịch sử cho subscriber đến muộn.
+The second subscriber receives only `2`. `multicast().onBackpressureBuffer()` shares new events among participating subscribers; it does not keep emitted history for replay. The buffer in the sink regulates active subscribers, not as a history store for late subscribers.
 
-Nếu muốn kiểm thử hai subscriber cùng hoạt động, có thể dùng hai verifier điều khiển bởi cùng một nguồn test trong một test fixture hoặc dùng `StepVerifier` kết hợp `PublisherProbe`/các assertion của `TestPublisher`. Điều quan trọng là phát sự kiện sau khi cả hai subscription đã được đăng ký, rồi phát một sự kiện khác sau khi subscriber thứ hai tham gia để so sánh những gì mỗi bên nhận.
+If you want to test two active subscribers at once, you can use two verifiers driven by the same test source in a test fixture, or use `StepVerifier` together with `PublisherProbe`/`TestPublisher` assertions. What matters is emitting an event after both subscriptions are registered, or emitting one before and another after the second subscriber joins to compare what each side receives.
 
-Ví dụ dưới đây giữ subscriber đầu hoạt động bằng `BaseSubscriber`, sau đó đăng ký subscriber thứ hai bằng `StepVerifier`:
+The example below keeps the first subscriber active with `BaseSubscriber`, then subscribes a second subscriber with `StepVerifier`:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -141,11 +141,11 @@ assertEquals(Arrays.asList(
 first.dispose();
 ```
 
-Subscriber đầu nhận cả hai sự kiện. Subscriber thứ hai chỉ nhận sự kiện được phát sau khi nó đăng ký. Danh sách `firstReceived` chỉ được ghi bởi subscriber đầu trong test tuần tự này; nếu callback có thể chạy đồng thời, hãy dùng cấu trúc thread-safe hoặc đồng bộ hóa phù hợp.
+The first subscriber receives both events. The second subscriber receives only the event emitted after it subscribed. The `firstReceived` list is written only by the first subscriber in this sequential test; if callbacks can execute concurrently, use a thread-safe structure or proper synchronization.
 
-## Kiểm tra replay có giới hạn bằng Sinks
+## Testing Bounded Replay with Sinks
 
-Khi nguồn cần phát lại dữ liệu cho subscriber đến muộn, `Sinks.many().replay()` cung cấp các biến thể lưu lịch sử. `limit(n)` chỉ giữ lại tối đa `n` phần tử gần nhất; subscriber mới nhận phần lịch sử còn được giữ, sau đó tiếp tục nhận tín hiệu mới nếu nguồn còn hoạt động.
+When a source must replay data for late subscribers, `Sinks.many().replay()` provides variants that store history. `limit(n)` retains at most the `n` most recent elements; a new subscriber receives the retained history and then continues receiving new signals if the source is still active.
 
 ```java
 import reactor.core.publisher.Flux;
@@ -170,30 +170,30 @@ StepVerifier.create(replayed)
     .verifyComplete();
 ```
 
-Subscriber đầu đang hoạt động nên nhận cả ba phần tử. Sink chỉ giữ hai phần tử gần nhất trong lịch sử; subscriber thứ hai đăng ký sau khi nguồn hoàn tất nhận `20`, `30` rồi `onComplete`. Đây là cách kiểm tra chính sách replay có giới hạn và terminal signal được phát lại.
+The first subscriber is active throughout and receives all three elements. The sink keeps only the two most recent elements in history; the second subscriber, subscribing after the source completed, receives `20`, `30`, and then `onComplete`. This tests a bounded replay policy as well as replayed terminal signals.
 
-Replay không đồng nghĩa lưu trữ bền vững. Dữ liệu của sink nằm trong bộ nhớ tiến trình và mất khi ứng dụng dừng. Nếu cần phát lại message sau restart, xác nhận offset hoặc bảo đảm giao nhận, hãy dùng broker hoặc kho lưu trữ có persistence phù hợp.
+Replay does not mean durable storage. Sink data lives in process memory and is lost when the application stops. If you need message replay after restarts, offset confirmation, or delivery guarantees, use an appropriate broker or persistent store.
 
-## Phân biệt multicast, replay và cache
+## Distinguishing Multicast, Replay, and Cache
 
-Các cơ chế chia sẻ trong Reactor có hành vi khác nhau:
+Sharing mechanisms in Reactor have different behaviors:
 
-| Cơ chế | Chia sẻ subscription upstream | Subscriber đến muộn | Điều cần kiểm thử |
+| Mechanism | Shares Upstream Subscription | Late Subscriber | What to Test |
 |---|---|---|---|
-| `publish().refCount(1)` / `share()` | Có trong thời gian kết nối được chia sẻ | Chỉ nhận tín hiệu từ lúc tham gia, không nhận lịch sử đã phát | Ngưỡng kết nối, subscriber rời đi và kết nối lại |
-| `publish().autoConnect(n)` | Kết nối khi đủ `n` subscriber | Không replay tín hiệu trước thời điểm tham gia | Thời điểm bắt đầu nguồn và số subscriber kích hoạt |
-| `publish()` + `connect()` | Kết nối do ứng dụng điều khiển | Subscriber đến sau chỉ nhận phần còn lại | Subscriber nào đã đăng ký trước `connect()` và ai dispose connection |
-| `replay().limit(n)` | Chia sẻ một nguồn và lưu `n` phần tử gần nhất | Nhận lịch sử còn trong giới hạn | Giới hạn lịch sử, thứ tự replay và terminal signal |
-| `cache()` | Chia sẻ và lưu tín hiệu đã phát | Có thể nhận lại giá trị, empty hoặc error đã cache | TTL, cache lỗi/empty và phạm vi dữ liệu được chia sẻ |
-| `Sinks.many().multicast()` | Nhiều subscriber nhận sự kiện mới từ cùng sink | Không replay lịch sử | Hành vi khi không có subscriber, demand và overflow |
+| `publish().refCount(1)` / `share()` | Yes, while connection is shared | Receives signals only from join time, no past history | Connection threshold, subscriber departure, and reconnection |
+| `publish().autoConnect(n)` | Connects once `n` subscribers arrive | Does not replay pre-join signals | When source starts and subscriber trigger count |
+| `publish()` + `connect()` | Connection controlled by application | Later subscribers receive only remaining signals | Which subscribers registered before `connect()` and who disposes connection |
+| `replay().limit(n)` | Shares one source and stores latest `n` elements | Receives history within the limit | History bound, replay order, and terminal signals |
+| `cache()` | Shares and stores emitted signals | Can receive cached values, empty, or error | TTL, error/empty caching, and shared data scope |
+| `Sinks.many().multicast()` | Multiple subscribers receive new events from same sink | Does not replay history | Zero-subscriber behavior, demand, and overflow |
 
-`share()` là cách viết tiện dụng cho publisher chia sẻ theo subscriber đang tham gia; nó không phải cache. Khi tất cả subscriber rời đi, kết nối upstream có thể bị hủy; một nhóm subscriber mới có thể kích hoạt lần thực thi mới. Với nguồn đã hoàn tất, hành vi khi subscribe lại còn phụ thuộc trạng thái và cách publisher được tạo; hãy viết test theo semantics cần có thay vì giả định `share()` lưu kết quả.
+`share()` is a convenience shorthand for a publisher shared across active subscribers; it is not a cache. When all subscribers leave, the upstream connection may be cancelled; a new group of subscribers may trigger a new execution. For already-completed sources, re-subscription behavior depends on state and how the publisher was constructed; write tests for the exact semantics needed rather than assuming `share()` caches results.
 
-`autoConnect(n)` bắt đầu kết nối khi đủ số subscriber nhưng không tự ngắt nguồn chỉ vì subscriber giảm xuống dưới ngưỡng. `refCount(n)` theo dõi số subscriber và có thể hủy kết nối khi số lượng xuống dưới ngưỡng. Nếu quản lý kết nối thủ công bằng `connect()`, giữ `Disposable` trả về để có thể dừng nguồn khi ứng dụng không còn cần nó.
+`autoConnect(n)` starts connecting once enough subscribers join, yet does not automatically disconnect when subscriber count drops below the threshold. `refCount(n)` tracks subscriber count and can cancel the connection when count drops below the threshold. If managing connections manually via `connect()`, retain the returned `Disposable` so the source can be stopped when the application no longer needs it.
 
-## Kiểm thử ConnectableFlux và thời điểm connect
+## Testing ConnectableFlux and Connection Timing
 
-`publish()` tạo `ConnectableFlux`, cho phép đăng ký subscriber trước rồi mới bắt đầu upstream bằng `connect()`. Đây là cách hữu ích khi cần bảo đảm nhiều consumer đã sẵn sàng trước khi nguồn phát:
+`publish()` produces a `ConnectableFlux`, letting subscribers register first before starting upstream with `connect()`. This is useful when multiple consumers must be ready before the source emits:
 
 ```java
 import java.time.Duration;
@@ -221,11 +221,11 @@ StepVerifier.withVirtualTime(() -> {
 connectionRef.get().dispose();
 ```
 
-Ví dụ tạo `ConnectableFlux` bên trong supplier để virtual scheduler được cài trước khi `interval` được dựng. StepVerifier subscribe trước, gọi `connect()` trong `then`, rồi tiến virtual clock ba giây. `connectionRef` giữ handle để test có thể dispose sau khi hoàn tất; trong ứng dụng dài hạn, handle này phải thuộc về thành phần quản lý vòng đời nguồn. Tránh dùng `Thread.sleep`, vì test sẽ chậm và dễ chập chờn theo tải máy.
+The example constructs `ConnectableFlux` inside the supplier so the virtual scheduler is installed before `interval` is built. StepVerifier subscribes first, calls `connect()` inside `then`, and then advances the virtual clock by three seconds. `connectionRef` holds the handle so the test can dispose it afterward; in long-lived applications, this handle must belong to a component managing the source lifecycle. Avoid `Thread.sleep`, which makes tests slow and flaky under machine load.
 
-## Kiểm thử đăng ký muộn với replay và không replay
+## Testing Late Subscriptions With and Without Replay
 
-Một test hữu ích nên nêu rõ kỳ vọng của subscriber đầu và subscriber đến sau. Với nguồn không replay, subscriber thứ hai không được nhận các sự kiện cũ. Với nguồn replay có giới hạn, subscriber thứ hai phải nhận đúng phần lịch sử còn được lưu.
+A useful test should clearly express expectations for both the first subscriber and late subscribers. For non-replaying sources, the second subscriber must not receive old events. For bounded-replay sources, the second subscriber must receive the exact retained history.
 
 ```java
 import reactor.core.publisher.Sinks;
@@ -254,30 +254,30 @@ StepVerifier.create(history.asFlux())
     .verify();
 ```
 
-Hai trường hợp có hợp đồng khác nhau: `live` chỉ phát tín hiệu mới, còn `history` giữ một phần tử gần nhất. Khi test nguồn dài hạn chưa hoàn tất, dùng `thenCancel()` để kết thúc verifier và xác nhận subscriber có thể rời luồng. Nếu test cần kiểm tra nguồn hoàn tất, hãy phát `emitComplete` hoặc `emitError` rồi dùng `verifyComplete`/`expectError`.
+The two cases have different contracts: `live` emits only new signals, whereas `history` retains one recent element. When testing long-lived sources that have not completed, use `thenCancel()` to finish the verifier and confirm the subscriber can leave the stream. If the test needs to check source completion, emit `emitComplete` or `emitError` and use `verifyComplete`/`expectError`.
 
-## Kiểm tra terminal signal và cancellation
+## Testing Terminal Signals and Cancellation
 
-Nguồn hot có thể tiếp tục hoạt động sau khi một subscriber hủy nếu còn subscriber khác hoặc nếu nguồn có vòng đời độc lập. Vì vậy, test cần phân biệt hủy một subscription với dừng toàn bộ nguồn.
+A hot source may keep running after one subscriber cancels if other subscribers remain or if the source has an independent lifecycle. Therefore, tests must distinguish cancelling one subscription from stopping the entire source.
 
-Với `Sinks.Many` multicast, có thể xác nhận một subscriber hủy mà subscriber khác vẫn nhận sự kiện mới bằng cách điều khiển hai subscription độc lập. Với `ConnectableFlux`, cần xác nhận liệu kết nối upstream còn hoạt động khi subscriber giảm xuống dưới ngưỡng `refCount`, hay vẫn chạy khi dùng `autoConnect`.
+With multicast `Sinks.Many`, you can verify one subscriber cancels while another keeps receiving new events by driving two independent subscriptions. With `ConnectableFlux`, verify whether the upstream connection stays active when subscriber count drops below `refCount`, or keeps running when using `autoConnect`.
 
-Các trường hợp nên kiểm tra:
+Cases worth testing:
 
-- Subscriber đăng ký trước khi nguồn phát nhận được sự kiện tương ứng.
-- Subscriber đăng ký sau một sự kiện không replay không nhận sự kiện cũ.
-- Subscriber đăng ký muộn với replay nhận đúng số phần tử lịch sử được cấu hình.
-- Subscriber mới sau `onComplete` hoặc `onError` nhận terminal signal và phần lịch sử đúng theo loại sink/cache.
-- Một subscriber cancel không vô tình dừng nguồn đang được subscriber khác sử dụng.
-- Khi không còn subscriber, nguồn được dừng hoặc tiếp tục đúng với semantics `refCount`, `autoConnect` hay kết nối thủ công.
-- Nguồn phát nhanh hơn demand tuân theo chính sách buffer, drop, latest hoặc overflow đã chọn.
-- Subscriber đến muộn không nhận dữ liệu của tenant/request khác nếu nguồn chia sẻ có phân vùng ngữ cảnh.
+- A subscriber registering before emission receives the corresponding events.
+- A subscriber registering after a non-replaying event does not receive old events.
+- A late subscriber on a replay source receives the configured count of historical elements.
+- A new subscriber after `onComplete` or `onError` receives the terminal signal and history matching the sink/cache type.
+- One subscriber cancelling does not accidentally stop a source still used by other subscribers.
+- When no subscribers remain, the source stops or continues according to `refCount`, `autoConnect`, or manual connection semantics.
+- A source emitting faster than demand obeys the chosen buffer, drop, latest, or overflow policy.
+- Late subscribers do not receive data from another tenant/request if a shared source partitions by context.
 
-`TestPublisher` có thể xác nhận subscriber count, cancellation và request; `StepVerifier` xác nhận chuỗi tín hiệu quan sát được. Kết hợp hai công cụ giúp test không chỉ kiểm tra giá trị mà còn kiểm tra trạng thái subscription và demand.
+`TestPublisher` can assert subscriber count, cancellation, and requests; `StepVerifier` verifies the observed signal sequence. Combining both tools lets tests verify not only values but also subscription and demand state.
 
-## Kiểm thử demand và overflow của nguồn nóng
+## Testing Demand and Overflow of Hot Sources
 
-Một nguồn hot có thể phát độc lập với tốc độ downstream. Khi test, hãy kiểm tra điều gì xảy ra nếu subscriber ban đầu yêu cầu ít hoặc chưa yêu cầu dữ liệu. Với `TestPublisher`, có thể kiểm tra request được gửi đến nguồn; với `Sinks.Many`, chọn loại sink và overflow policy tương ứng.
+A hot source can emit independently of downstream speed. When testing, check what happens if a subscriber initially requests little or no data yet. With `TestPublisher`, you can verify requests sent to the source; with `Sinks.Many`, pick the corresponding sink type and overflow policy.
 
 ```java
 import reactor.core.publisher.Sinks;
@@ -298,27 +298,27 @@ StepVerifier.create(replay.asFlux(), 0)
     .verify();
 ```
 
-Verifier bắt đầu với demand bằng không. Sink giữ lịch sử theo giới hạn đã chọn, còn subscriber chỉ quan sát phần tử khi yêu cầu demand. Đây là test phối hợp giữa replay và backpressure; nó không có nghĩa mọi nguồn hot bên ngoài đều có thể bị dừng bằng request. Nếu nguồn gốc là push-only, cần kiểm tra buffer và overflow riêng.
+The verifier starts with zero demand. The sink retains history per its configured limit, while the subscriber observes elements only when requesting demand. This tests the interaction between replay and backpressure; it does not mean every external hot source can be paused by requests. If the root source is push-only, test buffering and overflow separately.
 
-Với overflow strategy, hãy tạo tình huống nguồn phát nhanh hơn subscriber rồi xác nhận chính sách. Ví dụ, với snapshot có thể chấp nhận giá trị mới nhất, test `onBackpressureLatest()` bằng cách chỉ yêu cầu một phần tử, phát nhiều giá trị, rồi yêu cầu thêm và xác nhận phần tử được giữ theo semantics mong muốn. Với audit event, test buffer hữu hạn phải xác nhận overflow phát lỗi hoặc kích hoạt handler; không chỉ kiểm tra trường hợp tải bình thường.
+For overflow strategies, create a scenario where the source emits faster than the subscriber and verify the policy. For example, for snapshots where the latest value is acceptable, test `onBackpressureLatest()` by requesting only one element, emitting multiple values, requesting again, and confirming the retained element matches expected semantics. For audit events, a bounded-buffer test must confirm overflow emits an error or triggers a handler, rather than testing normal load only.
 
-## Những lỗi thường gặp khi test nguồn nóng
+## Common Mistakes When Testing Hot Sources
 
-- **Phát dữ liệu trước khi subscriber được thiết lập:** test bỏ lỡ sự kiện vì nguồn hot không replay. Đặt thao tác phát trong `then(...)` sau khi StepVerifier subscribe.
-- **Dùng nguồn cold để mô phỏng event bus:** subscriber đến muộn nhận lại toàn bộ chuỗi và che giấu lỗi timing. Dùng `TestPublisher.create()` hoặc sink multicast.
-- **Cho rằng `share()` lưu lịch sử:** subscriber mới chỉ nhận tín hiệu từ thời điểm tham gia; dùng replay/cache nếu cần lịch sử.
-- **Nhầm buffer với replay:** buffer giữ phần tử đang chờ demand của subscriber hiện tại; replay lưu lịch sử cho subscriber đến sau.
-- **Không kiểm tra terminal signal:** subscriber có thể nhận dữ liệu đúng nhưng nguồn không hoàn tất hoặc lỗi như hợp đồng yêu cầu.
-- **Không kiểm tra cancellation:** listener hoặc connection upstream có thể tiếp tục chạy sau khi không còn subscriber.
-- **Dùng `Thread.sleep` để tạo timing:** test phụ thuộc tốc độ máy và dễ flaky; dùng `StepVerifier.then`, `thenAwait` và virtual time.
-- **Dựng publisher thời gian trước `withVirtualTime`:** scheduler ảo không kiểm soát được toán tử đã được tạo trước; tạo publisher bên trong supplier.
-- **Replay không giới hạn:** test nhỏ vẫn qua nhưng production có thể giữ lịch sử lớn trong heap; xác định giới hạn hoặc TTL.
-- **Bỏ qua lỗi emission của Sinks:** `tryEmitNext`/`emitNext` có thể báo thất bại khi sink đã kết thúc, không có subscriber hoặc emission không được tuần tự hóa; kiểm tra kết quả theo chính sách.
+- **Emitting data before the subscriber is established:** the test misses events because hot sources do not replay. Place emissions inside `then(...)` after StepVerifier subscribes.
+- **Using a cold source to simulate an event bus:** late subscribers receive the entire sequence again and hide timing bugs. Use `TestPublisher.create()` or a multicast sink.
+- **Assuming `share()` stores history:** new subscribers receive signals only from the moment they join; use replay/cache if history is needed.
+- **Confusing buffer with replay:** a buffer holds elements awaiting the current subscriber's demand; replay stores history for later subscribers.
+- **Not checking terminal signals:** subscribers might receive the right data while the source fails to complete or error per contract.
+- **Not checking cancellation:** upstream listeners or connections might keep running after no subscribers remain.
+- **Using `Thread.sleep` for timing:** tests depend on machine speed and become flaky; use `StepVerifier.then`, `thenAwait`, and virtual time.
+- **Constructing time publishers before `withVirtualTime`:** the virtual scheduler cannot control operators created earlier; construct publishers inside the supplier.
+- **Unbounded replay:** small tests still pass while production can retain huge history in heap; set a limit or TTL.
+- **Ignoring Sink emission failures:** `tryEmitNext`/`emitNext` can fail when a sink is terminated, has no subscribers, or emissions are not serialized; check the result per policy.
 
-## Quy trình kiểm thử nguồn nóng và subscriber đến muộn
+## Workflow for Testing Hot Sources and Late Subscriptions
 
-Trước tiên, mô tả hợp đồng nguồn: cold hay hot, có replay hay không, subscriber mới bắt đầu nhận từ thời điểm nào, nguồn kết thúc ra sao và cancellation của một subscriber có ảnh hưởng đến nguồn hoặc subscriber khác không. Chọn `TestPublisher` để điều khiển tín hiệu, `Sinks.Many` để kiểm tra hành vi sink và `ConnectableFlux` để kiểm tra thời điểm connect/refCount.
+First, describe the source contract: cold or hot, replay or no replay, when new subscribers start receiving, how the source terminates, and whether one subscriber's cancellation affects the source or other subscribers. Choose `TestPublisher` to drive signals, `Sinks.Many` to test sink behavior, and `ConnectableFlux` to test connect/refCount timing.
 
-Tiếp theo, viết test với các mốc subscribe và emit rõ ràng. Xác nhận subscriber đầu, subscriber đến muộn, lịch sử replay, terminal signal, demand và cancellation. Dùng virtual time cho nguồn có timer hoặc khoảng thời gian; không dùng sleep để đồng bộ test. Với replay, đặt giới hạn lịch sử và kiểm tra cả trường hợp subscriber đến sau khi nguồn đã hoàn tất.
+Next, write tests with explicit subscribe and emit milestones. Verify the first subscriber, late subscribers, replay history, terminal signals, demand, and cancellation. Use virtual time for sources with timers or intervals; never use sleep to synchronize tests. With replay, bound the history and also test subscribers arriving after the source has completed.
 
-Cuối cùng, kiểm tra hành vi quá tải và vòng đời nguồn: buffer có đầy không, dữ liệu bị drop/latest theo đúng nghiệp vụ không, subscriber hủy có giải phóng tài nguyên không và subscriber còn lại có tiếp tục nhận sự kiện không. Kiểm thử đúng timing và chính sách replay giúp phát hiện các lỗi chỉ xuất hiện khi nhiều thành phần cùng nghe một luồng sự kiện trong môi trường thực tế.
+Finally, test overload behavior and source lifecycle: whether buffers fill up, whether data is dropped/replaced with latest per business rules, whether cancelling a subscriber releases resources, and whether remaining subscribers continue receiving events. Testing timing and replay policies accurately uncovers bugs that surface only when multiple components listen to a shared event stream in production.

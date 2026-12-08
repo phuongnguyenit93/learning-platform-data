@@ -1,60 +1,60 @@
-# Giữ dữ liệu người dùng đã nhập khi báo lỗi
+# Preserving User-Entered Data on Error
 
-Khi người dùng gửi một biểu mẫu web, họ kỳ vọng ứng dụng giữ lại những thông tin đã nhập nếu có lỗi. Nếu biểu mẫu bị xóa trắng sau khi một trường sai định dạng hoặc một quy tắc không được đáp ứng, người dùng phải nhập lại từ đầu. Với biểu mẫu dài như đăng ký tài khoản, tạo đơn hàng hoặc cập nhật hồ sơ, điều này gây khó chịu và làm tăng nguy cơ nhập sai.
+When users submit a web form, they expect the application to keep what they already entered if an error occurs. If the form clears completely when one field has an invalid format or a rule is not met, the user must start over from scratch. For long forms—such as account registration, checkout, or profile updates—this creates frustration and increases the chance of new mistakes.
 
-Trong mô hình **Model–View–Controller (MVC)**, việc giữ dữ liệu biểu mẫu là một phần của luồng request và phản hồi. Controller tiếp nhận dữ liệu, thực hiện binding và validation, sau đó trả lại View cùng dữ liệu đã nhập và thông báo lỗi phù hợp. Khi hợp lệ, Controller gọi nghiệp vụ và chuyển sang bước tiếp theo.
+In the **Model–View–Controller (MVC)** pattern, preserving form data is part of the request–response flow. The Controller receives the data, performs binding and validation, and returns the View along with the entered values and appropriate error messages. When valid, the Controller invokes business logic and moves to the next step.
 
-Giữ lại dữ liệu không có nghĩa là tin tưởng hoặc lưu mọi giá trị client gửi lên. Ứng dụng cần phân biệt dữ liệu được phép hiển thị lại, dữ liệu nhạy cảm phải xóa, dữ liệu tham chiếu cần tải lại và dữ liệu chỉ được ghi vào Model nghiệp vụ sau khi đã được kiểm tra.
+Preserving data does not mean trusting or storing every value sent by the client. The application must distinguish between data allowed to be re-displayed, sensitive data that must be cleared, reference data that must be reloaded, and data written to the business Model only after verification.
 
-## 1. Vì sao cần giữ dữ liệu khi biểu mẫu có lỗi?
+## 1. Why Preserve Data When a Form Has Errors?
 
-Hãy xem một biểu mẫu tạo tài khoản gồm họ tên, email, ngày sinh và mật khẩu. Người dùng nhập đầy đủ rồi gửi. Máy chủ phát hiện email đã được sử dụng. Nếu trang trả về một biểu mẫu trống, người dùng phải nhập lại họ tên, ngày sinh và các trường khác dù chúng không có lỗi.
+Consider an account creation form with full name, email, date of birth, and password. The user fills out all fields and submits. The server discovers the email is already in use. If the page renders an empty form, the user has to retype their full name, date of birth, and other fields even though those had no errors.
 
-Giữ lại dữ liệu đã nhập giúp:
+Preserving entered data ensures:
 
-- Người dùng chỉ cần sửa trường có lỗi.
-- Các giá trị hợp lệ không bị mất khi một trường khác sai.
-- Thông báo lỗi có thể được hiển thị ngay cạnh trường tương ứng.
-- Trải nghiệm nhất quán hơn giữa các biểu mẫu dài hoặc nhiều bước.
-- Giảm việc gửi lại request chỉ để phục hồi dữ liệu đã mất.
+- Users only need to fix the erroneous field.
+- Valid values are not lost when another field fails.
+- Error messages can appear directly next to their corresponding fields.
+- A more consistent experience across long or multi-step forms.
+- Fewer repeated requests just to recover lost input.
 
-Đối với ứng dụng MVC render HTML ở máy chủ, dữ liệu biểu mẫu có thể được giữ trong đối tượng form hoặc request model rồi đưa lại cho View. Với API, máy chủ thường trả chi tiết lỗi theo hợp đồng JSON; client giữ trạng thái biểu mẫu hiện tại và hiển thị lỗi theo trường.
+For server-rendered HTML MVC applications, form data can be kept in the form object or request model and passed back to the View. For APIs, the server typically returns error details per a JSON contract; the client retains the current form state and displays field-level errors.
 
-## 2. Luồng xử lý biểu mẫu trong MVC
+## 2. Form Processing Flow in MVC
 
-Một luồng phổ biến khi người dùng gửi biểu mẫu là:
+A common flow when a user submits a form is:
 
-1. View hiển thị biểu mẫu và các giá trị ban đầu.
-2. Người dùng nhập dữ liệu rồi gửi request POST.
-3. Controller tiếp nhận request và binding dữ liệu vào đối tượng đầu vào.
-4. Ứng dụng kiểm tra kiểu dữ liệu, định dạng và các ràng buộc đầu vào.
-5. Nếu có lỗi, Controller trả lại View cùng đối tượng đã nhập và danh sách lỗi.
-6. View hiển thị lại các giá trị có thể giữ, đồng thời đánh dấu trường sai và giải thích cách sửa.
-7. Nếu dữ liệu hợp lệ, Controller gọi use case hoặc dịch vụ nghiệp vụ.
-8. Khi thao tác thành công, ứng dụng chuyển hướng hoặc trả kết quả phù hợp.
+1. The View displays the form and initial values.
+2. The user enters data and sends a POST request.
+3. The Controller receives the request and binds data into an input object.
+4. The application checks data types, formats, and input constraints.
+5. If errors exist, the Controller returns the View along with the entered object and error list.
+6. The View re-displays preservable values while highlighting invalid fields and explaining how to fix them.
+7. If data is valid, the Controller invokes the use case or business service.
+8. When the operation succeeds, the application redirects or returns an appropriate result.
 
 ~~~mermaid
 flowchart TD
-    U[Người dùng nhập biểu mẫu] --> V[View gửi POST]
-    V --> C[Controller tiếp nhận request]
-    C --> B[Binding và validation]
-    B -->|Có lỗi| E[Giữ form data và lỗi]
-    E --> R[Render lại View]
+    U[User fills out form] --> V[View sends POST]
+    V --> C[Controller receives request]
+    C --> B[Binding and validation]
+    B -->|Has errors| E[Keep form data and errors]
+    E --> R[Re-render View]
     R --> U
-    B -->|Hợp lệ| A[Gọi use case / Model]
-    A -->|Thành công| S[Redirect hoặc response thành công]
-    A -->|Lỗi nghiệp vụ có thể sửa| E
+    B -->|Valid| A[Invoke use case / Model]
+    A -->|Success| S[Redirect or success response]
+    A -->|Fixable business error| E
 ~~~
 
-Controller chịu trách nhiệm điều phối phản hồi. Quy tắc nghiệp vụ vẫn được kiểm tra ở Model hoặc dịch vụ nghiệp vụ. Ví dụ, binding có thể xác nhận số lượng là số nguyên dương, nhưng Model vẫn phải kiểm tra số lượng có thể cung cấp.
+The Controller coordinates the response. Business rules are still verified in the Model or business service. For instance, binding may confirm that quantity is a positive integer, while the Model must still verify whether that quantity can be supplied.
 
-## 3. Dùng đối tượng form riêng cho dữ liệu đầu vào
+## 3. Using a Dedicated Form Object for Input Data
 
-Không nên mặc định bind mọi trường request trực tiếp vào entity hoặc đối tượng lưu trữ. Một entity có thể chứa trạng thái, quyền sở hữu, giá, mã nội bộ hoặc các trường mà client không được phép thay đổi.
+Do not bind all request fields directly into a persistence entity by default. An entity may contain status, ownership, prices, internal IDs, or fields the client must not modify.
 
-Hãy tạo một form object hoặc request DTO chỉ gồm những trường người dùng được phép gửi.
+Create a form object or request DTO containing only the fields users are allowed to submit.
 
-Ví dụ biểu mẫu đăng ký:
+Example registration form:
 
 ~~~java
 public class RegistrationForm {
@@ -75,27 +75,27 @@ public class RegistrationForm {
     @Size(min = 12, max = 100)
     private String password;
 
-    // Getter và setter
+    // Getters and setters
 }
 ~~~
 
-Các annotation minh họa ràng buộc định dạng đầu vào. Quy tắc thực tế về tuổi tối thiểu, độ dài mật khẩu, miền email hoặc chính sách tài khoản cần được xác định theo yêu cầu sản phẩm và có thể được kiểm tra thêm ở nghiệp vụ.
+These annotations illustrate input format constraints. Actual rules for minimum age, password length, email domains, or account policies must reflect product requirements and may be checked further in business logic.
 
-Form object có một số lợi ích:
+A form object offers several benefits:
 
-- Nêu rõ các trường client được phép gửi.
-- Tách hợp đồng biểu mẫu khỏi cấu trúc entity.
-- Hỗ trợ binding và validation theo từng trường.
-- Dễ giữ lại dữ liệu đã nhập khi trả về View.
-- Giảm nguy cơ mass assignment, tức client gửi thêm trường ngoài ý muốn để sửa trạng thái nội bộ.
+- Explicitly states which fields the client is allowed to submit.
+- Decouples the form contract from the entity structure.
+- Supports field-by-field binding and validation.
+- Easily retains entered values when returning to the View.
+- Reduces mass assignment risk, where clients send extra fields to alter internal state.
 
-Với Spring MVC, có thể giới hạn các trường được bind bằng cấu hình binder khi cần. Dù dùng DTO riêng, vẫn phải xác định rõ trường nào được phép nhận từ client; không nên xem DTO là cơ chế phân quyền tự động.
+With Spring MVC, bindable fields can be restricted via binder configuration when needed. Even when using a dedicated DTO, define clearly which fields may come from the client; do not treat a DTO as an automatic authorization mechanism.
 
-## 4. Binding và validation trong Spring MVC
+## 4. Binding and Validation in Spring MVC
 
-Spring MVC hỗ trợ binding tham số request vào đối tượng form và lưu lỗi binding/validation trong BindingResult.
+Spring MVC binds request parameters into a form object and stores binding/validation errors in `BindingResult`.
 
-Ví dụ Controller:
+Controller example:
 
 ~~~java
 @Controller
@@ -120,7 +120,7 @@ public class RegistrationController {
             Model model
     ) {
         if (bindingResult.hasErrors()) {
-            // Không giữ bí mật xác thực trong dữ liệu dùng để render lại.
+            // Do not keep authentication secrets in data used for re-rendering.
             form.setPassword(null);
             loadReferenceData(model);
             return "registrations/new";
@@ -141,7 +141,7 @@ public class RegistrationController {
             bindingResult.rejectValue(
                     "email",
                     "email.alreadyRegistered",
-                    "Email này đã được sử dụng."
+                    "This email is already in use."
             );
             loadReferenceData(model);
             return "registrations/new";
@@ -154,7 +154,7 @@ public class RegistrationController {
 }
 ~~~
 
-Use case nhận một command có cấu trúc riêng thay vì phụ thuộc trực tiếp vào form object của tầng web:
+The use case accepts a dedicated command structure instead of depending directly on the web-layer form object:
 
 ~~~java
 public record RegistrationCommand(
@@ -165,20 +165,20 @@ public record RegistrationCommand(
 ) {}
 ~~~
 
-Có một chi tiết quan trọng: tham số BindingResult phải đặt ngay sau tham số được kiểm tra bằng @Valid hoặc @Validated. Nhờ đó, Controller nhận được lỗi binding và validation tương ứng.
+One important detail: the `BindingResult` parameter must immediately follow the parameter validated with `@Valid` or `@Validated`. That way, the Controller receives the corresponding binding and validation errors.
 
-Khi có lỗi, phương thức trả trực tiếp tên View. Form object và BindingResult vẫn thuộc request hiện tại, nên View có thể đọc lại các giá trị người dùng đã nhập cùng lỗi của từng trường. Không cần tạo một form object mới trong nhánh lỗi vì thao tác đó sẽ làm mất dữ liệu đã bind.
+When errors occur, the method returns the View name directly. The form object and `BindingResult` stay in the current request, allowing the View to read the entered values and per-field errors. Do not instantiate a new form object in the error branch, as doing so wipes out bound data.
 
-Trong ví dụ, Controller cũng tải lại danh sách quốc gia. Những dữ liệu tham chiếu như danh sách lựa chọn, danh mục hoặc tùy chọn dropdown thường cần được nạp lại mỗi khi render biểu mẫu, kể cả khi có lỗi.
+In the example, the Controller also reloads the country list. Reference data such as selection lists, categories, or dropdown options generally must be reloaded whenever rendering the form, including on error.
 
-## 5. Hiển thị lại giá trị và lỗi trong View
+## 5. Re-Displaying Values and Errors in the View
 
-Với Thymeleaf, có thể liên kết form object bằng th:object, liên kết từng trường bằng th:field và hiển thị lỗi bằng th:errors.
+With Thymeleaf, bind the form object via `th:object`, individual fields via `th:field`, and errors via `th:errors`.
 
 ~~~html
 <form th:action="@{/registrations}" th:object="${form}" method="post">
     <div>
-        <label for="fullName">Họ và tên</label>
+        <label for="fullName">Full Name</label>
         <input id="fullName" type="text" th:field="*{fullName}">
         <small th:if="${#fields.hasErrors('fullName')}"
                th:errors="*{fullName}"></small>
@@ -192,68 +192,68 @@ Với Thymeleaf, có thể liên kết form object bằng th:object, liên kết
     </div>
 
     <div>
-        <label for="birthDate">Ngày sinh</label>
+        <label for="birthDate">Birth Date</label>
         <input id="birthDate" type="date" th:field="*{birthDate}">
         <small th:if="${#fields.hasErrors('birthDate')}"
                th:errors="*{birthDate}"></small>
     </div>
 
     <div>
-        <label for="password">Mật khẩu</label>
+        <label for="password">Password</label>
         <input id="password" name="password" type="password">
         <small th:if="${#fields.hasErrors('password')}"
                th:errors="*{password}"></small>
     </div>
 
-    <button type="submit">Tạo tài khoản</button>
+    <button type="submit">Create Account</button>
 </form>
 ~~~
 
-Thymeleaf dùng BindingResult để lấy giá trị đã bind và giá trị bị từ chối khi chuyển kiểu thất bại. Vì vậy, nếu người dùng nhập một chuỗi không chuyển được thành số hoặc ngày, thông tin lỗi binding có thể được hiển thị cùng dữ liệu phù hợp để họ sửa. Riêng trường mật khẩu được render bằng input không có thuộc tính value; cách này giữ thông báo lỗi nhưng không đưa rejected value trở lại HTML.
+Thymeleaf uses `BindingResult` to retrieve bound values and rejected values when type conversion fails. Thus, if a user enters a string that cannot convert to a number or date, binding error info can be shown alongside the value so they can fix it. The password field is rendered using an input without a `value` attribute; this preserves the error message without reflecting the rejected value back into HTML.
 
-Với trường văn bản thông thường, th:field giúp giữ lại giá trị. Với select, checkbox hoặc radio, cần liên kết đúng kiểu dữ liệu và cung cấp danh sách lựa chọn để View xác định phần tử nào được chọn. Không nên tự tạo HTML từ chuỗi dữ liệu người dùng mà bỏ qua cơ chế escape của template engine.
+For plain text fields, `th:field` retains the entered value. For select, checkbox, or radio inputs, bind the right data type and supply the choice list so the View knows which item is selected. Never build HTML manually from user-submitted strings while bypassing the template engine's escaping mechanism.
 
-## 6. Phân biệt lỗi binding, validation và lỗi nghiệp vụ
+## 6. Distinguishing Binding, Validation, and Business Errors
 
-Không phải mọi lỗi đều xuất hiện ở cùng một bước. Phân biệt chúng giúp quyết định dữ liệu nào cần giữ và cách hiển thị phù hợp.
+Not all errors arise at the same step. Distinguishing them helps decide what data to keep and how to display it.
 
-| Loại lỗi | Ví dụ | Nơi phát hiện | Cách phản hồi |
+| Error Type | Example | Where Detected | How to Respond |
 |---|---|---|---|
-| Binding/conversion | Ngày nhập không đúng định dạng; số lượng là chữ | Bộ binding của MVC | Giữ giá trị bị từ chối và hiển thị lỗi theo trường |
-| Validation đầu vào | Email trống, tên quá dài, ngày sinh không hợp lệ | Validator trên form DTO | Trả lại form cùng các lỗi |
-| Quy tắc nghiệp vụ | Email đã đăng ký; mã khuyến mãi hết hạn; sản phẩm ngừng bán | Model hoặc dịch vụ nghiệp vụ | Gắn lỗi phù hợp vào trường hoặc thông báo chung |
-| Lỗi kỹ thuật | Cơ sở dữ liệu không khả dụng | Hạ tầng | Thông báo an toàn; ghi log và mã tương quan |
+| Binding/conversion | Malformed date; text in quantity field | MVC binding layer | Keep rejected value and display field error |
+| Input validation | Blank email, name too long, invalid birth date | Validator on form DTO | Return form with errors |
+| Business rule | Email already registered; promo code expired; product discontinued | Model or business service | Attach appropriate field error or global message |
+| Technical error | Database unavailable | Infrastructure | Safe message; log details and correlation ID |
 
-Binding và validation thường có thể được sửa ngay trên biểu mẫu. Lỗi nghiệp vụ cũng có thể được trình bày để người dùng điều chỉnh, nhưng không phải lúc nào cũng gắn với một trường cụ thể. Ví dụ, đơn hàng không thể tạo vì sản phẩm vừa hết hàng có thể cần thông báo chung ở đầu biểu mẫu.
+Binding and validation errors can usually be fixed directly on the form. Business errors can also be presented for the user to adjust, though not always tied to a single field. For instance, an order that cannot be created because an item just went out of stock may need a global banner at the top of the form.
 
-Lỗi kỹ thuật như mất kết nối cơ sở dữ liệu không nên hiển thị stack trace hoặc chi tiết hạ tầng cho người dùng. Có thể giữ lại dữ liệu không nhạy cảm trong một biểu mẫu khi lỗi tạm thời xảy ra, nhưng cần thiết kế cẩn thận để không vô tình giữ dữ liệu bí mật hoặc lặp lại thao tác ghi.
+Technical errors like a lost database connection should never expose stack traces or infrastructure details to users. Non-sensitive form data can still be preserved during transient failures, but design carefully so you never accidentally retain secrets or repeat write operations.
 
-## 7. Giữ dữ liệu khi có lỗi nghiệp vụ
+## 7. Preserving Data on Business Errors
 
-Một biểu mẫu có thể vượt qua validation đầu vào nhưng thất bại khi thực hiện nghiệp vụ. Ví dụ email có định dạng hợp lệ nhưng đã được tài khoản khác sử dụng.
+A form may pass input validation yet fail during business execution. For example, an email is properly formatted but already used by another account.
 
-Controller có thể thêm lỗi vào BindingResult:
+The Controller can add an error to `BindingResult`:
 
 ~~~java
 bindingResult.rejectValue(
         "email",
         "email.alreadyRegistered",
-        "Email này đã được sử dụng."
+        "This email is already in use."
 );
 return "registrations/new";
 ~~~
 
-Hoặc thêm lỗi chung cho toàn biểu mẫu:
+Or add a global error for the entire form:
 
 ~~~java
 bindingResult.reject(
         "registration.notAvailable",
-        "Hiện chưa thể tạo tài khoản. Vui lòng kiểm tra lại thông tin."
+        "Unable to create account right now. Please review your information."
 );
 return "registrations/new";
 ~~~
 
-View có thể hiển thị lỗi chung:
+The View can render global errors:
 
 ~~~html
 <div th:if="${#fields.hasGlobalErrors()}">
@@ -262,15 +262,15 @@ View có thể hiển thị lỗi chung:
 </div>
 ~~~
 
-Lỗi nghiệp vụ nên được ánh xạ sang mã lỗi hoặc thông điệp có ý nghĩa ổn định. Không nên để View tự suy luận từ chuỗi exception kỹ thuật. Trong hệ thống đa ngôn ngữ, mã lỗi có thể được ánh xạ sang thông điệp theo locale.
+Business errors should be mapped to stable error codes or meaningful messages. Do not let the View infer meaning from raw technical exception strings. In multilingual systems, error codes can be resolved to locale-specific messages.
 
-## 8. Khi nào trả lại View trực tiếp, khi nào dùng Redirect?
+## 8. When to Return the View Directly vs. Redirect?
 
-Đây là điểm quan trọng khi muốn giữ dữ liệu biểu mẫu.
+This distinction is crucial when preserving form data.
 
-### 8.1. Khi validation thất bại: thường trả lại View trực tiếp
+### 8.1. When Validation Fails: Typically Return the View Directly
 
-Sau một POST có lỗi binding hoặc validation, Controller thường render lại View ngay trong request hiện tại:
+After a POST with binding or validation errors, the Controller usually re-renders the View within the current request:
 
 ~~~java
 if (bindingResult.hasErrors()) {
@@ -278,24 +278,24 @@ if (bindingResult.hasErrors()) {
 }
 ~~~
 
-Cách này giữ được form object, BindingResult và giá trị bị từ chối. Nếu chuyển hướng ngay, request mới sẽ không tự mang theo những dữ liệu này.
+This retains the form object, `BindingResult`, and rejected values. Redirecting immediately starts a new request that will not automatically carry this data.
 
-### 8.2. Khi thao tác thành công: dùng Post/Redirect/Get
+### 8.2. When the Operation Succeeds: Use Post/Redirect/Get
 
-Sau khi ghi dữ liệu thành công, ứng dụng thường redirect đến trang kết quả:
+After successfully persisting data, the application usually redirects to a result page:
 
 ~~~java
 registrationService.register(form);
 return "redirect:/registrations/success";
 ~~~
 
-Mẫu Post/Redirect/Get (PRG) giúp việc tải lại trang kết quả không gửi lại biểu mẫu POST, từ đó giảm nguy cơ tạo thao tác lặp do refresh.
+The Post/Redirect/Get (PRG) pattern ensures refreshing the result page reloads the GET request rather than resubmitting the POST form, reducing duplicate submissions caused by refresh.
 
-### 8.3. Nếu bắt buộc redirect khi có lỗi
+### 8.3. If Redirecting on Error Is Unavoidable
 
-Trong một số thiết kế, có thể cần redirect sau POST ngay cả khi lỗi. Khi đó phải chủ động chuyển dữ liệu cần thiết sang request kế tiếp, thường bằng flash attributes hoặc một draft được lưu ở phía máy chủ.
+In some designs, redirecting after POST may be required even on error. In that case, you must explicitly carry the necessary data into the next request, usually via flash attributes or a server-side draft.
 
-Với Spring MVC, có thể dùng RedirectAttributes:
+With Spring MVC, `RedirectAttributes` can be used:
 
 ~~~java
 redirectAttributes.addFlashAttribute("form", form);
@@ -306,45 +306,45 @@ redirectAttributes.addFlashAttribute(
 return "redirect:/registrations/new";
 ~~~
 
-Flash attribute thường được lưu tạm để dùng trong request kế tiếp rồi bị loại bỏ. Tuy nhiên, nó không tự tái tạo đầy đủ BindingResult nếu ứng dụng cần hiển thị chính xác lỗi theo trường và rejected value. Muốn giữ lỗi binding, cần lưu và phục hồi cả thông tin lỗi tương ứng, hoặc dùng một mô hình lỗi riêng có cấu trúc.
+Flash attributes are stored temporarily for the next request and then discarded. However, they do not automatically reconstruct a full `BindingResult` if the application needs exact field errors and rejected values. To preserve binding errors, you must store and restore the corresponding error information as well, or use a dedicated structured error model.
 
-Không nên đưa toàn bộ dữ liệu biểu mẫu nhạy cảm vào URL query string. URL có thể xuất hiện trong lịch sử trình duyệt, log máy chủ, analytics hoặc header referrer.
+Do not place sensitive or full form data into URL query strings. URLs can appear in browser history, server logs, analytics, and referrer headers.
 
-## 9. Các trường không nên điền lại
+## 9. Fields That Should Not Be Pre-Filled
 
-Giữ dữ liệu người dùng đã nhập không đồng nghĩa với việc điền lại mọi trường. Một số dữ liệu cần được xóa hoặc yêu cầu nhập lại vì lý do bảo mật.
+Preserving user input does not mean pre-filling every field. Certain data must be cleared or re-entered for security reasons.
 
-| Loại trường | Có nên điền lại? | Lý do |
+| Field Type | Should Re-Fill? | Reason |
 |---|---|---|
-| Họ tên, địa chỉ, ghi chú | Thường có | Không phải bí mật xác thực; giúp tránh nhập lại |
-| Email, số điện thoại | Thường có | Người dùng cần sửa giá trị sai hoặc xác nhận |
-| Mật khẩu và xác nhận mật khẩu | Không | Không lưu hoặc phản chiếu bí mật xác thực vào HTML |
-| Mã OTP, mã khôi phục | Không | Mã ngắn hạn, nhạy cảm và có thể đã hết hiệu lực |
-| Số thẻ, CVV hoặc thông tin thanh toán bí mật | Không | Dữ liệu tài chính nhạy cảm; tuân thủ quy trình của cổng thanh toán |
-| Token CSRF, session hoặc access token | Không đưa vào form object | Được quản lý bởi cơ chế bảo mật riêng |
-| File upload | Không thể tự điền lại | Trình duyệt không cho phép đặt lại giá trị file input bằng HTML |
+| Full name, address, notes | Usually yes | Not authentication secrets; avoids retyping |
+| Email, phone number | Usually yes | User needs to fix typos or confirm |
+| Password and password confirmation | No | Never store or reflect authentication secrets into HTML |
+| OTP codes, recovery codes | No | Short-lived, sensitive, and possibly expired |
+| Card number, CVV, or secret payment info | No | Sensitive financial data; follow payment gateway procedures |
+| CSRF, session, or access tokens | Never put in form object | Managed by dedicated security mechanisms |
+| File uploads | Cannot pre-fill | Browsers forbid setting file input values via HTML |
 
-Đặc biệt, không ghi mật khẩu hoặc OTP vào flash attribute, log, session draft hay thông báo lỗi. Trong ví dụ Controller, mật khẩu được xóa khỏi form object trước khi render lại biểu mẫu có lỗi; View cũng để trường password trống. Khi use case thành công, mật khẩu thô cần được xử lý theo chính sách xác thực của ứng dụng (chẳng hạn băm bằng thuật toán dành cho mật khẩu) và không được lưu ở dạng rõ. Nếu người dùng nhập sai một trường nhạy cảm, yêu cầu họ nhập lại trường đó.
+Specifically, never write passwords or OTPs into flash attributes, logs, session drafts, or error messages. In the Controller example, the password is cleared from the form object before re-rendering the error form; the View also leaves the password input blank. When the use case succeeds, raw passwords must follow the application's authentication policy (e.g. hashing with a password-hashing algorithm) and never be stored in plaintext. If the user enters a sensitive field incorrectly, prompt them to re-enter it.
 
-## 10. Bảo vệ dữ liệu khi render lại biểu mẫu
+## 10. Protecting Data When Re-Rendering Forms
 
-Giữ dữ liệu cũng cần bảo đảm dữ liệu không trở thành nội dung thực thi trong trình duyệt.
+Preserving data also requires ensuring that user input cannot become executable content in the browser.
 
-### 10.1. Escape đầu ra
+### 10.1. Output Escaping
 
-Nếu người dùng nhập chuỗi chứa HTML hoặc JavaScript, View phải escape theo đúng ngữ cảnh. Ví dụ tên hiển thị chứa chuỗi thẻ HTML phải được coi là văn bản, không được render như markup tùy ý.
+If a user enters a string containing HTML or JavaScript, the View must escape it appropriately for the output context. For example, a display name containing HTML tags must be treated as plain text, not rendered as arbitrary markup.
 
-Với Thymeleaf, dùng th:text cho văn bản thông thường thay vì th:utext nếu không có nhu cầu hiển thị HTML đã được làm sạch và kiểm soát. Cơ chế escape giúp giảm nguy cơ cross-site scripting (XSS).
+With Thymeleaf, use `th:text` for normal text rather than `th:utext` unless displaying sanitized, controlled HTML is specifically needed. Proper escaping mitigates cross-site scripting (XSS).
 
-### 10.2. Không tin hidden field
+### 10.2. Do Not Trust Hidden Fields
 
-Hidden field có thể giữ một giá trị như mã bản nháp hoặc return path, nhưng người dùng vẫn có thể sửa nó. Không dùng hidden field làm nguồn sự thật cho giá, vai trò, chủ sở hữu, trạng thái đơn hàng hoặc quyền hạn.
+A hidden field can hold a value such as a draft ID or return path, yet users can still modify it. Never use hidden fields as the source of truth for prices, roles, owners, order statuses, or permissions.
 
-Nếu cần giữ một định danh, máy chủ phải xác thực rằng người dùng hiện tại được phép thao tác với tài nguyên đó.
+If an identifier must be preserved, the server must verify that the current user is authorized to act on that resource.
 
-### 10.3. Giới hạn trường được bind
+### 10.3. Restricting Bindable Fields
 
-Form DTO riêng là lớp bảo vệ đầu tiên. Với Spring MVC, có thể dùng WebDataBinder để giới hạn các trường được phép bind:
+A dedicated Form DTO is the first line of defense. In Spring MVC, `WebDataBinder` can further restrict allowed fields:
 
 ~~~java
 @InitBinder("form")
@@ -358,21 +358,21 @@ public void configureBinder(WebDataBinder binder) {
 }
 ~~~
 
-Tên object trong @InitBinder phải khớp với tên được dùng trong @ModelAttribute. Cần kiểm tra hành vi binding của framework và không xem danh sách allowed fields là thay thế cho authorization hoặc quy tắc nghiệp vụ.
+The object name in `@InitBinder` must match the name used in `@ModelAttribute`. Verify framework binding behavior and do not treat allowed-field lists as a substitute for authorization or business rules.
 
-### 10.4. Giữ token CSRF bằng cơ chế bảo mật
+### 10.4. Keeping CSRF Tokens via Security Mechanisms
 
-Biểu mẫu POST cần gửi token CSRF nếu ứng dụng sử dụng cơ chế này. Framework thường cung cấp token qua model hoặc tích hợp tự động với template. Không lưu token vào DTO nghiệp vụ hoặc flash data chỉ để phục hồi biểu mẫu; hãy để cơ chế bảo mật phát hành và xác minh token theo đúng vòng đời.
+POST forms must submit a CSRF token if the application uses CSRF protection. Frameworks typically expose the token via the model or integrate automatically with templates. Do not store tokens in business DTOs or flash data solely to recover forms; let the security layer issue and verify tokens according to their lifecycle.
 
-## 11. Select, checkbox, radio và dữ liệu tham chiếu
+## 11. Select, Checkbox, Radio, and Reference Data
 
-Các trường lựa chọn cần được render với cả giá trị đã gửi và danh sách lựa chọn hiện hành.
+Selection fields must be rendered with both the submitted value and the current list of available options.
 
-Ví dụ, biểu mẫu chọn quốc gia:
+Example country selection form:
 
 ~~~html
 <select th:field="*{countryCode}">
-    <option value="">-- Chọn quốc gia --</option>
+    <option value="">-- Select country --</option>
     <option th:each="country : ${countries}"
             th:value="${country.code}"
             th:text="${country.name}">
@@ -382,140 +382,140 @@ Ví dụ, biểu mẫu chọn quốc gia:
        th:errors="*{countryCode}"></small>
 ~~~
 
-Controller cần nạp lại countries khi render biểu mẫu có lỗi. Nếu danh sách lựa chọn không có trong model, View có thể không hiển thị được lựa chọn cũ dù form object vẫn còn giá trị.
+The Controller must reload `countries` when rendering an error form. If the choice list is missing from the model, the View cannot show the previously selected option even though the form object still holds the value.
 
-Với checkbox nhiều lựa chọn, cần thống nhất kiểu dữ liệu là danh sách mã, tập hợp hay một giá trị boolean. Với radio, mỗi lựa chọn cần có cùng tên trường và giá trị ổn định. Không nên lưu nhãn đã dịch làm giá trị gửi lên; hãy dùng mã ổn định rồi ánh xạ sang nhãn hiển thị.
+For multi-select checkboxes, align the data type as a list of codes, a set, or a boolean. For radio buttons, each choice must share the same field name and use a stable value. Do not submit translated display labels as values; submit stable codes and map them to display labels.
 
-## 12. File upload và biểu mẫu nhiều bước
+## 12. File Uploads and Multi-Step Forms
 
-### 12.1. File upload
+### 12.1. File Uploads
 
-Trình duyệt không cho phép máy chủ tự điền lại giá trị của input type=file. Nếu một biểu mẫu upload ảnh có lỗi ở trường mô tả, người dùng có thể phải chọn lại file.
+Browsers do not allow servers to pre-fill `input type=file` values. If an image upload form fails validation on a description field, the user may have to re-select the file.
 
-Một số cách giảm bất tiện:
+Ways to reduce inconvenience:
 
-- Hiển thị rõ file nào đã được chọn nếu request đã tải lên vùng tạm an toàn.
-- Giữ file tạm bằng mã định danh ngẫu nhiên gắn với phiên hoặc người dùng đã xác thực.
-- Áp dụng giới hạn kích thước, loại nội dung và thời hạn lưu file tạm.
-- Xóa file tạm khi hoàn tất, hết hạn hoặc người dùng hủy biểu mẫu.
-- Không tin tên file, phần mở rộng hoặc content type do client tự khai báo.
+- Clearly display which file was already chosen if the request uploaded it to a secure temporary area.
+- Track temporary files via a random identifier bound to the authenticated session or user.
+- Enforce size limits, content-type restrictions, and retention lifetimes on temporary files.
+- Delete temporary files upon completion, expiration, or user cancellation.
+- Never trust client-declared filenames, extensions, or content types.
 
-Nếu dùng upload tạm, mã định danh file phải được kiểm tra quyền sở hữu và không được cho phép truy cập file của người khác.
+If temporary uploads are used, file identifiers must be ownership-checked and must never allow another user to access the file.
 
-### 12.2. Biểu mẫu nhiều bước
+### 12.2. Multi-Step Forms
 
-Một quy trình như đặt hàng có thể gồm địa chỉ giao hàng, phương thức vận chuyển và thanh toán. Nếu mỗi bước là một request riêng, dữ liệu chưa hoàn tất có thể được giữ trong draft phía máy chủ hoặc kho lưu trữ tạm.
+A workflow such as checkout may span shipping address, delivery method, and payment. When each step is a separate request, incomplete data can be kept in a server-side draft or temporary store.
 
-Các nguyên tắc cần áp dụng:
+Guidelines to apply:
 
-- Gắn draft với người dùng hoặc session đã xác thực.
-- Có thời hạn hết hiệu lực và cơ chế xóa dữ liệu không còn cần thiết.
-- Kiểm tra lại dữ liệu ở từng bước và trước khi xác nhận cuối cùng.
-- Không lưu thông tin bí mật như CVV hoặc OTP trong draft.
-- Không tin các trường hidden mà client gửi lại; đối chiếu với draft phía máy chủ.
-- Chỉ tạo hoặc cập nhật trạng thái nghiệp vụ chính thức khi use case xác nhận thành công.
+- Bind the draft to the authenticated user or session.
+- Enforce an expiration time and clean up stale data.
+- Re-validate data at each step and before final confirmation.
+- Never store secrets like CVVs or OTPs in drafts.
+- Never trust hidden fields sent back by the client; verify against the server-side draft.
+- Create or update official business state only when the final use case confirms successfully.
 
-Với dữ liệu nhạy cảm, nên dùng token hoặc reference do hệ thống thanh toán cấp thay vì giữ trực tiếp dữ liệu thẻ.
+For sensitive payment data, use tokens or references issued by the payment system instead of holding raw card details directly.
 
-## 13. Giữ dữ liệu khi dùng JSON API
+## 13. Preserving Data When Using JSON APIs
 
-Với API, máy chủ không render HTML nhưng vẫn cần trả lỗi có cấu trúc để client biết trường nào không hợp lệ.
+With APIs, the server does not render HTML, yet it still needs to return structured errors so the client knows which fields are invalid.
 
-Ví dụ response validation:
+Example validation response:
 
 ~~~json
 {
   "type": "validation_error",
-  "message": "Vui lòng kiểm tra lại thông tin.",
+  "message": "Please review your information.",
   "fieldErrors": {
-    "email": "Email này đã được sử dụng.",
-    "birthDate": "Ngày sinh không hợp lệ."
+    "email": "This email is already in use.",
+    "birthDate": "Birth date is invalid."
   }
 }
 ~~~
 
-Client giữ form state hiện tại, đánh dấu các trường trong fieldErrors và cho phép người dùng sửa. Máy chủ không cần gửi lại toàn bộ dữ liệu nhạy cảm mà client đã gửi.
+The client retains its current form state, highlights fields listed in `fieldErrors`, and lets the user make corrections. The server does not need to echo back all sensitive data submitted by the client.
 
-Hợp đồng lỗi API nên có mã ổn định, tên trường nhất quán và thông điệp phù hợp. Không nên yêu cầu client phân tích chuỗi exception hoặc stack trace để xác định lỗi.
+API error contracts should have stable codes, consistent field names, and helpful messages. Never require clients to parse exception strings or stack traces to identify errors.
 
-## 14. Kiểm thử việc giữ dữ liệu biểu mẫu
+## 14. Testing Form Data Preservation
 
-Kiểm thử nên xác minh cả lỗi và dữ liệu được giữ lại, không chỉ kiểm tra status code.
+Tests should verify both the errors and the preserved data, rather than checking only the HTTP status code.
 
-### Kiểm thử Controller
+### Testing the Controller
 
-- Khi email sai định dạng, Controller trả lại đúng View.
-- Form object vẫn chứa các trường hợp lệ đã nhập.
-- BindingResult có lỗi ở đúng trường.
-- Lỗi nghiệp vụ được gắn đúng field hoặc global error.
-- Các danh sách tham chiếu như countries được nạp lại.
-- Khi thành công, Controller chuyển hướng theo PRG.
+- When email is malformed, the Controller returns the expected View.
+- The form object still holds valid entered fields.
+- `BindingResult` contains an error on the expected field.
+- Business errors are attached to the right field or as global errors.
+- Reference lists like `countries` are reloaded.
+- On success, the Controller redirects per PRG.
 
-### Kiểm thử View
+### Testing the View
 
-- Trường văn bản hiển thị lại giá trị đã nhập.
-- Select, checkbox và radio giữ đúng lựa chọn.
-- Lỗi được hiển thị cạnh trường hoặc ở đầu biểu mẫu.
-- Giá trị người dùng nhập được escape.
-- Mật khẩu, OTP và dữ liệu thanh toán bí mật không xuất hiện trong HTML.
+- Text fields re-display entered values.
+- Selects, checkboxes, and radio buttons retain selections.
+- Errors appear beside the field or at the top of the form.
+- User-entered values are properly escaped.
+- Passwords, OTPs, and secret payment data do not appear in HTML.
 
-### Kiểm thử bảo mật
+### Security Testing
 
-- Trường ngoài allowlist không thể bind vào đối tượng đầu vào.
-- Hidden field bị sửa không vượt qua kiểm tra quyền hoặc quy tắc.
-- Token CSRF được xử lý theo cấu hình bảo mật.
-- File tạm không thể được truy cập bởi người dùng khác.
+- Fields outside the allowlist cannot bind into the input object.
+- Modified hidden fields do not bypass permission or rule checks.
+- CSRF tokens are enforced per security configuration.
+- Temporary files cannot be accessed by other users.
 
-### Kiểm thử tích hợp
+### Integration Testing
 
-Gửi một request có nhiều trường hợp lệ và một trường sai, sau đó kiểm tra phản hồi HTML hoặc JSON. Xác minh dữ liệu hợp lệ được giữ, dữ liệu nhạy cảm không bị phản chiếu và thao tác ghi nghiệp vụ chưa được thực hiện khi validation thất bại.
+Submit a request with several valid fields and one invalid field, then inspect the HTML or JSON response. Verify valid data is preserved, sensitive data is not echoed, and mutating business logic is not executed when validation fails.
 
-## 15. Những lỗi thiết kế thường gặp
+## 15. Common Design Mistakes
 
-### Tạo form object mới khi có lỗi
+### Instantiating a New Form Object on Error
 
-Nếu Controller khởi tạo một đối tượng trống trước khi trả lại View, dữ liệu đã bind có thể bị mất. Hãy dùng lại đối tượng nhận từ request và BindingResult tương ứng.
+If the Controller creates an empty object before returning the View, bound data is lost. Reuse the object received from the request and its `BindingResult`.
 
-### Redirect ngay sau validation lỗi mà không chuyển dữ liệu
+### Redirecting Immediately on Validation Error Without Carrying Data
 
-Redirect tạo request mới. Form object và BindingResult của request POST không tự tồn tại trong request GET. Chỉ dùng redirect nếu có cơ chế flash hoặc draft được thiết kế rõ.
+A redirect creates a new request. The POST request's form object and `BindingResult` do not automatically exist in the GET request. Only redirect when a clear flash or draft mechanism is implemented.
 
-### Chỉ giữ giá trị mà quên nạp danh sách lựa chọn
+### Preserving Values While Forgetting to Reload Choice Lists
 
-Form object có thể còn countryCode nhưng View không có danh sách countries để render. Hãy chuẩn bị lại dữ liệu tham chiếu mỗi lần trả biểu mẫu.
+The form object may still hold `countryCode`, yet the View lacks the `countries` list to render. Reload reference data every time the form is returned.
 
-### Bind trực tiếp entity
+### Binding Directly to Entities
 
-Client có thể gửi thêm các trường ngoài giao diện như status, ownerId hoặc price. Hãy dùng form DTO giới hạn trường và kiểm tra quyền ở máy chủ.
+Clients can submit extra fields absent from the UI such as `status`, `ownerId`, or `price`. Use a field-restricted form DTO and verify permissions on the server.
 
-### Điền lại trường bí mật
+### Re-Populating Secret Fields
 
-Không đưa mật khẩu, OTP, CVV hoặc token vào HTML, log, flash data hay draft. Yêu cầu nhập lại khi cần.
+Never put passwords, OTPs, CVVs, or tokens into HTML, logs, flash data, or drafts. Prompt the user to re-enter them when needed.
 
-### Dùng chuỗi lỗi kỹ thuật trực tiếp trong View
+### Rendering Raw Technical Error Strings in the View
 
-Exception có thể chứa thông tin nội bộ hoặc không thân thiện với người dùng. Hãy ánh xạ sang mã lỗi và thông điệp phù hợp.
+Exceptions may expose internal details or confuse users. Map them to appropriate error codes and messages.
 
-### Lưu dữ liệu chưa xác nhận thành trạng thái nghiệp vụ
+### Treating Unvalidated Form Data as Official Business State
 
-Giữ dữ liệu biểu mẫu trong request hoặc draft không đồng nghĩa với việc đã chấp nhận dữ liệu đó vào Model nghiệp vụ. Chỉ cập nhật trạng thái chính thức sau khi use case xác nhận hợp lệ.
+Holding form data in a request or draft does not mean it has been accepted into the business Model. Only update official state after the use case confirms validity.
 
-## 16. Checklist review biểu mẫu
+## 16. Form Review Checklist
 
-- [ ] Biểu mẫu bind vào form object hoặc DTO có trường được phép gửi.
-- [ ] Controller giữ lại form object và BindingResult khi có lỗi.
-- [ ] BindingResult đặt ngay sau tham số có @Valid hoặc @Validated.
-- [ ] View liên kết trường bằng cơ chế binding phù hợp và hiển thị lỗi theo trường.
-- [ ] Các danh sách lựa chọn được nạp lại khi render lỗi.
-- [ ] Lỗi binding, validation, nghiệp vụ và kỹ thuật được phân biệt.
-- [ ] Redirect chỉ được dùng khi có cơ chế chuyển dữ liệu/lỗi phù hợp.
-- [ ] PRG được áp dụng sau thao tác thành công khi phù hợp.
-- [ ] Mật khẩu, OTP, CVV và token không được điền lại hoặc ghi log.
-- [ ] Dữ liệu động được escape khi render.
-- [ ] Hidden field và dữ liệu client gửi lên vẫn được kiểm tra ở máy chủ.
-- [ ] File upload và draft nhiều bước có quyền truy cập, thời hạn và cơ chế dọn dẹp.
-- [ ] Có kiểm thử xác minh cả giá trị được giữ và dữ liệu không được phép phản chiếu.
+- [ ] Form binds to a form object or DTO with allowed fields.
+- [ ] Controller preserves the form object and `BindingResult` on error.
+- [ ] `BindingResult` immediately follows the `@Valid` or `@Validated` parameter.
+- [ ] View binds fields using the appropriate binding mechanism and displays per-field errors.
+- [ ] Reference option lists are reloaded when rendering errors.
+- [ ] Binding, validation, business, and technical errors are distinguished.
+- [ ] Redirects are used on error only when a proper data/error transfer mechanism exists.
+- [ ] PRG is applied after successful operations where appropriate.
+- [ ] Passwords, OTPs, CVVs, and tokens are neither re-filled nor logged.
+- [ ] Dynamic data is escaped on render.
+- [ ] Hidden fields and client-submitted data are still verified server-side.
+- [ ] File uploads and multi-step drafts enforce access control, expiration, and cleanup.
+- [ ] Tests verify both preserved values and non-echoed sensitive data.
 
-## Kết luận
+## Conclusion
 
-Giữ dữ liệu người dùng đã nhập khi báo lỗi giúp biểu mẫu dễ sửa và giảm thao tác lặp. Trong MVC, Controller nên giữ form object cùng lỗi binding/validation và trả lại View trong request hiện tại; View liên kết trường để hiển thị giá trị cũ và lỗi tương ứng. Khi thao tác thành công, PRG giúp tránh gửi lại POST khi tải lại trang. Việc giữ dữ liệu cần có giới hạn: dùng DTO riêng, nạp lại dữ liệu tham chiếu, escape đầu ra, không điền lại trường bí mật và kiểm tra mọi giá trị ở phía máy chủ trước khi cập nhật Model nghiệp vụ.
+Preserving user-entered data when reporting errors makes forms easier to fix and reduces repetitive typing. In MVC, the Controller should retain the form object with binding/validation errors and return the View within the current request; the View binds fields to display previous values and corresponding errors. On success, PRG prevents duplicate POST submissions on page refresh. Preserving data requires clear boundaries: use dedicated DTOs, reload reference data, escape output, never pre-fill secret fields, and validate all values server-side before updating the business Model.

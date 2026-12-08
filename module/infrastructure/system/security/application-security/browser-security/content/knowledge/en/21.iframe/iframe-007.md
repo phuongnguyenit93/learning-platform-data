@@ -1,312 +1,312 @@
 # Credentialless iframe
 
-**Credentialless iframe** là cơ chế cho phép tải tài liệu trong một iframe bằng một **ngữ cảnh tạm thời (ephemeral context)**, tách khỏi cookie, network state và storage thông thường của origin được nhúng. Iframe không dùng lại trạng thái đăng nhập hoặc dữ liệu lưu trữ đã có của origin đó. Ngữ cảnh tạm thời tồn tại trong vòng đời của tài liệu top-level đang nhúng nó; khi người dùng rời trang hoặc tải lại trang top-level, ngữ cảnh cũ không còn được dùng.
+A **credentialless iframe** is a mechanism that allows loading a document in an iframe using an **ephemeral context**, isolated from the normal cookies, network state, and storage of the embedded origin. The iframe does not reuse existing login state or stored data of that origin. The ephemeral context persists for the lifetime of the embedding top-level document; when the user navigates away or reloads the top-level page, the old context is no longer used.
 
-Cơ chế này đặc biệt hữu ích khi một trang đã bật **Cross-Origin Embedder Policy (COEP)** cần nhúng nội dung cross-origin từ bên thứ ba chưa tự triển khai COEP. Khi đặt thuộc tính **credentialless** trên iframe, browser có thể nới quy tắc COEP cho chính iframe đó và tải tài liệu trong ngữ cảnh không dùng credential/storage thông thường. Đổi lại, iframe thường chỉ hiển thị phiên bản công khai hoặc mặc định của nội dung.
+This mechanism is especially useful when a page with **Cross-Origin Embedder Policy (COEP)** enabled needs to embed third-party cross-origin content that has not yet deployed COEP itself. Placing the **credentialless** attribute on the iframe lets the browser relax COEP rules for that specific iframe and load the document in a context without normal credentials/storage. In exchange, the iframe typically displays only the public or default version of the content.
 
-Credentialless iframe không biến tài liệu thành cùng-origin với trang cha, không cho phép đọc DOM cross-origin và không phải cơ chế sandbox tổng quát. Nó cũng không phù hợp với nội dung cần đăng nhập, dữ liệu cá nhân, OAuth popup hoặc trạng thái phải tồn tại qua lần tải trang.
+A credentialless iframe does not make the document same-origin with the parent page, does not permit cross-origin DOM reading, and is not a general sandbox mechanism. Nor is it suitable for content requiring sign-in, personal data, OAuth popups, or state that must persist across page loads.
 
-Bài học thuộc chương **Iframe** trong module **Browser Security** (SECURITY_APPLICATION_SECURITY_BROWSER_SECURITY). Nội dung phân tích ranh giới browser, origin, cookie và ứng dụng web; tập trung vào credentialless iframe, COOP/COEP, storage isolation, SOP và cách kiểm chứng hành vi thực tế.
+This lesson belongs to the **Iframe** chapter in the **Browser Security** module (SECURITY_APPLICATION_SECURITY_BROWSER_SECURITY). It analyzes browser boundaries, origins, cookies, and web applications; focusing on credentialless iframes, COOP/COEP, storage isolation, SOP, and verifying real-world behavior.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Giải thích credentialless iframe và lý do cơ chế này tạo một ephemeral context.
-2. Phân biệt cookie/storage thông thường của origin với trạng thái tạm thời trong credentialless context.
-3. Mô tả cách credentialless iframe hỗ trợ trang đã bật COEP nhúng tài liệu cross-origin chưa opt-in COEP.
-4. Phân biệt thuộc tính iframe credentialless với response header Cross-Origin-Embedder-Policy: credentialless.
-5. Giải thích những gì credentialless iframe không thay đổi: origin, SOP, quyền đọc DOM, CSP, sandbox và authorization.
-6. Nhận diện các giới hạn như popup, OAuth, autofill, password manager và dữ liệu lưu trữ mất sau khi rời trang.
-7. Dùng feature detection và kiểm tra window.credentialless để xác định hành vi browser.
-8. Thực hành so sánh iframe thông thường với credentialless iframe bằng Node.js và DevTools.
+1. Explain credentialless iframes and why this mechanism creates an ephemeral context.
+2. Distinguish an origin's normal cookies/storage from temporary state inside a credentialless context.
+3. Describe how credentialless iframes help COEP-enabled pages embed cross-origin documents that have not opted into COEP.
+4. Distinguish the iframe credentialless attribute from the Cross-Origin-Embedder-Policy: credentialless response header.
+5. Explain what credentialless iframes do not change: origin, SOP, DOM read permissions, CSP, sandbox, and authorization.
+6. Identify limitations such as popups, OAuth, autofill, password managers, and state loss upon leaving the page.
+7. Use feature detection and check window.credentialless to determine browser behavior.
+8. Practice comparing regular iframes and credentialless iframes using Node.js and DevTools.
 
-## 2. Vì sao cần credentialless iframe?
+## 2. Why are credentialless iframes needed?
 
-Một số Web API có quyền năng cao hơn, ví dụ SharedArrayBuffer và các phép đo thời gian có độ phân giải cao. Các API này có thể làm tăng rủi ro side-channel như Spectre, vì vậy browser yêu cầu trang chủ động bật **cross-origin isolation** trước khi sử dụng trong nhiều tình huống.
+Certain higher-privilege Web APIs, such as SharedArrayBuffer and high-resolution timers, can increase side-channel risks like Spectre, so browsers require pages to explicitly enable **cross-origin isolation** before using them in many scenarios.
 
-Một cấu hình phổ biến để trang top-level đạt cross-origin isolation là:
+A common configuration for a top-level page to achieve cross-origin isolation is:
 
 ~~~http
 Cross-Origin-Opener-Policy: same-origin
 Cross-Origin-Embedder-Policy: require-corp
 ~~~
 
-COOP: same-origin tách browsing context của trang khỏi các cửa sổ cross-origin không cùng chính sách. COEP: require-corp yêu cầu tài nguyên cross-origin được nhúng phải cho phép việc sử dụng qua CORS hoặc Cross-Origin-Resource-Policy (CORP), tùy loại request và tài nguyên.
+COOP: same-origin separates the page's browsing context from cross-origin windows not sharing the same policy. COEP: require-corp requires embedded cross-origin resources to permit usage via CORS or Cross-Origin-Resource-Policy (CORP), depending on the request and resource type.
 
-Điều này có thể gây khó khăn khi trang cần nhúng một widget hoặc tài liệu bên thứ ba không gửi COEP/CORP phù hợp. Ví dụ:
+This can cause difficulties when a page needs to embed a third-party widget or document that does not send appropriate COEP/CORP headers. For example:
 
-- Một trang hướng dẫn công khai từ nhà cung cấp khác.
-- Widget bản đồ hoặc biểu đồ chỉ hiển thị dữ liệu công khai.
-- Một tài liệu demo không cần biết người dùng đang đăng nhập ở website của nhà cung cấp.
+- A public guide page from another provider.
+- A map or chart widget displaying only public data.
+- A demo document that does not need to know whether the user is signed into the provider's website.
 
-Nếu nội dung đó không cần cookie, tài khoản hoặc storage đã có của origin bên thứ ba, có thể tải nó trong credentialless iframe. Browser tạo ngữ cảnh tạm thời và nới điều kiện COEP cho iframe đó.
+If that content does not require the third-party origin's existing cookies, account, or storage, it can be loaded inside a credentialless iframe. The browser creates an ephemeral context and relaxes COEP requirements for that iframe.
 
-### 2.1. Luồng hoạt động
+### 2.1. Workflow
 
 ~~~mermaid
 flowchart TD
-    A["Trang top-level"] --> B["COOP: same-origin"]
+    A["Top-level page"] --> B["COOP: same-origin"]
     B --> C["COEP: require-corp"]
-    C --> D{"Nhúng tài liệu cross-origin"}
-    D -->|Tài liệu có COEP/CORP/CORS phù hợp| E["Nhúng theo quy tắc COEP thông thường"]
-    D -->|Tài liệu bên thứ ba chưa opt-in COEP| F{"Nội dung có cần credential/storage thật?"}
-    F -->|Có| G["Thiết kế tích hợp khác<br/>hoặc yêu cầu bên thứ ba opt-in"]
-    F -->|Không| H["Đặt credentialless trên iframe"]
-    H --> I["Tạo ephemeral context"]
-    I --> J["Không dùng lại cookie/network state<br/>và storage thông thường của origin"]
-    J --> K["Tài liệu được nhúng trong COEP page"]
+    C --> D{"Embed cross-origin document"}
+    D -->|Document has matching COEP/CORP/CORS| E["Embed under standard COEP rules"]
+    D -->|Third-party document has not opted into COEP| F{"Does content need real credentials/storage?"}
+    F -->|Yes| G["Use another integration design<br/>or ask third party to opt in"]
+    F -->|No| H["Set credentialless on iframe"]
+    H --> I["Create ephemeral context"]
+    I --> J["Do not reuse normal cookies/network state<br/>and storage of the origin"]
+    J --> K["Document embedded in COEP page"]
 ~~~
 
-Credentialless là một lựa chọn có chủ đích cho nội dung không cần trạng thái cá nhân. Không nên bật nó cho mọi iframe chỉ để làm biến mất lỗi COEP.
+Credentialless is an intentional choice for content that does not need personal state. Do not enable it on every iframe just to make COEP errors disappear.
 
-## 3. Credentialless iframe là gì?
+## 3. What is a credentialless iframe?
 
-Một iframe thông thường tải tài liệu trong browsing context của nó và có thể sử dụng credential/storage phù hợp với origin, cookie policy và các cơ chế phân vùng của browser. Khi iframe có thuộc tính credentialless, browser tải tài liệu trong một context mới, tạm thời và không truy cập trạng thái thông thường của origin đó.
+A normal iframe loads a document in its browsing context and can use credentials/storage according to origin, cookie policy, and browser partitioning mechanisms. When an iframe has the credentialless attribute, the browser loads the document in a new, temporary context without accessing that origin's normal state.
 
-Ví dụ:
+Example:
 
 ~~~html
 <iframe
   src="https://widget.example.com/public/embed"
   credentialless
-  title="Widget công khai"
+  title="Public widget"
   width="640"
   height="360"></iframe>
 ~~~
 
-Trong browser hỗ trợ, tài liệu bên trong iframe:
+In supported browsers, the document inside the iframe:
 
-- Không dùng cookie thông thường đã lưu cho origin của tài liệu.
-- Không truy cập localStorage, IndexedDB và storage thông thường của origin đó.
-- Sử dụng storage/network context tạm thời riêng, gắn với vòng đời tài liệu top-level đang nhúng.
-- Có thể tạo trạng thái tạm thời trong context này; trạng thái đó có thể được chia sẻ với credentialless iframe cùng origin nằm dưới cùng top-level document theo quy tắc của cơ chế.
-- Mất context khi top-level document bị tải lại hoặc người dùng rời khỏi trang.
+- Does not use normal cookies already stored for the document's origin.
+- Does not access normal localStorage, IndexedDB, or storage of that origin.
+- Uses a separate ephemeral storage/network context tied to the lifetime of the embedding top-level document.
+- Can create temporary state inside this context; that state may be shared with other credentialless iframes of the same origin under the same top-level document according to the mechanism's rules.
+- Loses the context when the top-level document reloads or the user navigates away.
 
-Điều này khác với việc xóa cookie hoặc mở cửa sổ ẩn danh. Browser tạo một context phục vụ riêng cho iframe trong trang hiện tại; không thay đổi dữ liệu profile thông thường của người dùng.
+This differs from clearing cookies or opening an incognito window. The browser creates a dedicated context for the iframe within the current page; it does not alter the user's normal profile data.
 
-### 3.1. Credentialless không có nghĩa là không có trạng thái nào
+### 3.1. Credentialless does not mean stateless
 
-Từ credentialless dễ khiến người học nghĩ iframe hoàn toàn không có cookie hay storage. Cách hiểu chính xác hơn là iframe không dùng lại **trạng thái thông thường gắn với origin**. Ngữ cảnh tạm thời vẫn có thể có storage riêng trong thời gian sống của top-level document.
+The word credentialless can make learners assume the iframe has no cookies or storage at all. A more accurate understanding is that the iframe does not reuse **normal origin-bound state**. The ephemeral context can still hold its own storage for the lifetime of the top-level document.
 
-Ví dụ, một credentialless iframe có thể ghi một giá trị vào localStorage tạm thời. Nếu một credentialless iframe cùng origin khác nằm trong cùng cây top-level document, nó có thể dùng chung context tạm thời đó. Khi tải lại trang top-level, context mới được tạo và giá trị cũ không còn.
+For example, a credentialless iframe can write a value to temporary localStorage. If another same-origin credentialless iframe sits in the same top-level document tree, it can share that ephemeral context. When the top-level page reloads, a new context is created and the old value is gone.
 
-Nếu một tài liệu credentialless tạo iframe con, chế độ credentialless được kế thừa trong cây iframe con đó, kể cả khi iframe lồng bên trong không tự khai báo thuộc tính. Vì vậy, khi tích hợp widget nhiều lớp, cần đánh giá cả các iframe lồng nhau thay vì chỉ kiểm tra element đầu tiên.
+If a credentialless document creates a child iframe, credentialless mode is inherited throughout that child iframe subtree, even if the nested iframe does not declare the attribute itself. Therefore, when integrating multi-layer widgets, evaluate nested iframes rather than checking only the first element.
 
-### 3.2. Trạng thái được chia sẻ trong phạm vi nào?
+### 3.2. Within what scope is state shared?
 
-| Tình huống | Trạng thái thông thường của origin | Ephemeral context |
+| Scenario | Origin's normal state | Ephemeral context |
 | --- | --- | --- |
-| Mở trang origin đó trực tiếp | Có thể truy cập theo cookie/storage policy | Không phải credentialless context |
-| Iframe thường của origin đó | Có thể dùng credential/storage nếu browser policy cho phép | Không |
-| Credentialless iframe | Không dùng lại trạng thái thông thường | Có context tạm thời |
-| Credentialless iframe cùng origin, cùng top-level document | Không truy cập storage thông thường | Có thể chia sẻ ephemeral context |
-| Credentialless iframe sau khi top-level reload | Trạng thái thông thường vẫn theo policy | Context mới; dữ liệu tạm cũ không còn |
-| Credentialless iframe sau khi rời trang | Trạng thái thông thường vẫn theo policy | Context cũ kết thúc theo vòng đời của top-level document |
+| Opening that origin's page directly | Accessible per cookie/storage policy | Not a credentialless context |
+| Regular iframe of that origin | Can use credentials/storage if browser policy permits | No |
+| Credentialless iframe | Does not reuse normal state | Has ephemeral context |
+| Same-origin credentialless iframes, same top-level document | No access to normal storage | Can share ephemeral context |
+| Credentialless iframe after top-level reload | Normal state remains per policy | New context; old temporary data is gone |
+| Credentialless iframe after leaving page | Normal state remains per policy | Old context ends with the top-level document lifecycle |
 
-Không dùng ephemeral storage làm nơi lưu dữ liệu cần tồn tại lâu dài, đồng bộ giữa thiết bị hoặc khôi phục sau reload.
+Do not use ephemeral storage to save data that must persist long-term, sync across devices, or survive a reload.
 
-## 4. Tác động tới cookie, network và storage
+## 4. Impact on cookies, network, and storage
 
-### 4.1. Cookie
+### 4.1. Cookies
 
-Iframe credentialless không gửi cookie thông thường của origin được nhúng như một iframe có trạng thái đăng nhập. Vì vậy tài liệu bên thứ ba không tự nhận được phiên đăng nhập sẵn có của người dùng ở website đó.
+A credentialless iframe does not send normal cookies of the embedded origin like a signed-in iframe. Thus, third-party documents do not automatically receive the user's existing login session on that website.
 
-Hệ quả:
+Consequences:
 
-- Widget có thể hiển thị phiên bản công khai thay vì dashboard cá nhân.
-- Trang yêu cầu đăng nhập có thể chuyển sang trang login hoặc trả nội dung chưa xác thực.
-- Cookie được tạo trong ephemeral context không trở thành cookie thông thường của profile.
-- Không thể dùng credentialless iframe như cách đăng nhập ẩn danh vào một tài khoản đã có.
+- A widget may show a public version instead of a personal dashboard.
+- A page requiring login may redirect to a login screen or return unauthenticated content.
+- Cookies created in the ephemeral context do not become normal profile cookies.
+- A credentialless iframe cannot be used as an anonymous way to log into an existing account.
 
-Cookie do tài liệu tạo trong ephemeral context chỉ thuộc context tạm thời theo cơ chế của browser. Nó không làm thay đổi cookie jar thông thường của origin.
+Cookies created by the document in the ephemeral context belong only to that temporary context per browser mechanics. They do not modify the origin's normal cookie jar.
 
-### 4.2. Network request
+### 4.2. Network requests
 
-Các request từ credentialless context không dùng lại credential/network state thông thường của origin. Server bên thứ ba có thể nhận request không có cookie phiên vốn có, nên phản hồi thường là nội dung công khai.
+Requests from a credentialless context do not reuse the origin's normal credential/network state. Third-party servers may receive requests without existing session cookies, so responses are typically public content.
 
-Credentialless không làm request biến mất khỏi mạng. Server vẫn có thể nhận:
+Credentialless does not make network requests invisible. Servers can still receive:
 
-- URL và path được yêu cầu.
-- Địa chỉ IP và metadata kết nối mà browser/network cung cấp.
-- User-Agent hoặc Client Hints theo chính sách browser.
-- Referer nếu Referrer-Policy cho phép gửi.
-- Dữ liệu được truyền tường minh trong URL, form, message hoặc request body.
+- Requested URL and path.
+- IP address and connection metadata provided by the browser/network.
+- User-Agent or Client Hints per browser policy.
+- Referer if Referrer-Policy permits sending it.
+- Data explicitly passed in the URL, forms, messages, or request body.
 
-Do đó, credentialless iframe **không phải công cụ ẩn danh** và không tự loại bỏ việc theo dõi dựa trên IP, URL hoặc fingerprinting.
+Therefore, a credentialless iframe **is not an anonymity tool** and does not by itself eliminate tracking based on IP, URL, or fingerprinting.
 
-### 4.3. Web Storage và IndexedDB
+### 4.3. Web Storage and IndexedDB
 
-Iframe credentialless không truy cập storage thông thường của origin:
+A credentialless iframe does not access the origin's normal storage:
 
 - localStorage
 - sessionStorage
 - IndexedDB
-- Các storage API khác theo context và browser implementation
+- Other storage APIs per context and browser implementation
 
-Browser tạo trạng thái tạm thời riêng cho context. Không nên dựa vào việc ephemeral storage tồn tại qua lần tải lại top-level hoặc qua lần điều hướng sang trang khác.
+The browser creates separate temporary state for the context. Do not rely on ephemeral storage surviving a top-level reload or navigation to another page.
 
-### 4.4. Cache và dữ liệu lưu khác
+### 4.4. Cache and other stored data
 
-Credentialless tập trung vào credential/network state và storage của browsing context. Không nên suy ra rằng mọi dấu vết mạng hoặc cache ở mọi tầng đều bị xóa ngay lập tức. Cache HTTP, cache của service worker, DNS cache và cache ở proxy/CDN có quy tắc riêng. Khi đánh giá riêng tư hoặc dữ liệu nhạy cảm, cần xem xét các lớp cache và chính sách cache response độc lập.
+Credentialless focuses on browsing context credential/network state and storage. Do not infer that every network trace or cache at every layer is cleared immediately. HTTP caches, service worker caches, DNS caches, and proxy/CDN caches follow their own rules. When evaluating privacy or sensitive data, inspect cache layers and response caching policies independently.
 
-## 5. Quan hệ với COOP, COEP và cross-origin isolation
+## 5. Relationship to COOP, COEP, and cross-origin isolation
 
-Credentialless iframe được thiết kế để giải quyết một tình huống triển khai COEP: trang chủ đã opt-in vào cross-origin isolation nhưng muốn nhúng tài liệu cross-origin chưa tự gửi COEP.
+Credentialless iframes were designed to address a COEP deployment scenario: a host page has opted into cross-origin isolation yet wants to embed cross-origin documents that have not yet sent COEP.
 
 ### 5.1. COOP
 
-Cross-Origin-Opener-Policy kiểm soát việc tài liệu chia sẻ browsing context group và mối quan hệ opener với cửa sổ cross-origin. Một giá trị thường dùng để đạt cross-origin isolation là:
+Cross-Origin-Opener-Policy controls whether a document shares a browsing context group and opener relationships with cross-origin windows. A common value used to achieve cross-origin isolation is:
 
 ~~~http
 Cross-Origin-Opener-Policy: same-origin
 ~~~
 
-COOP không tạo ephemeral storage cho iframe. Nó xử lý ranh giới giữa các browsing context/window.
+COOP does not create ephemeral storage for iframes. It governs boundaries between browsing contexts/windows.
 
 ### 5.2. COEP
 
-Cross-Origin-Embedder-Policy quy định điều kiện để tài liệu tải và nhúng tài nguyên cross-origin. Hai giá trị thường gặp:
+Cross-Origin-Embedder-Policy specifies conditions for a document to load and embed cross-origin resources. Two common values:
 
-| Giá trị | Ý nghĩa khái quát |
+| Value | General meaning |
 | --- | --- |
-| require-corp | Tài nguyên cross-origin cần được cho phép qua CORS hoặc CORP theo loại request |
-| credentialless | Với một số request cross-origin ở chế độ no-CORS, browser bỏ credential và không yêu cầu CORP theo cùng cách; request có credential vẫn cần quyền rõ ràng phù hợp |
+| require-corp | Cross-origin resources must be permitted via CORS or CORP depending on request type |
+| credentialless | For certain cross-origin requests in no-CORS mode, the browser omits credentials and does not require CORP in the same way; credentialed requests still require explicit permission |
 
-COEP có thể được dùng cùng COOP để đạt cross-origin isolation. Tùy ứng dụng, các tài nguyên cross-origin khác vẫn cần được kiểm tra và cấu hình đúng.
+COEP can be paired with COOP to achieve cross-origin isolation. Depending on the application, other cross-origin resources still need to be inspected and configured properly.
 
-### 5.3. Credentialless iframe giải quyết phần nào?
+### 5.3. What part does credentialless iframe solve?
 
-Khi trang top-level có COEP, thuộc tính credentialless trên iframe cho phép browser tải tài liệu cross-origin trong ephemeral context và nới điều kiện COEP cho chính iframe đó. Tài liệu con không cần triển khai COEP chỉ để được nhúng theo luồng này.
+When a top-level page has COEP, the credentialless attribute on an iframe allows the browser to load the cross-origin document in an ephemeral context and relax COEP conditions for that iframe. The child document does not need to deploy COEP just to be embedded in this flow.
 
-Điều đó **không** có nghĩa:
+That does **not** mean:
 
-- Toàn bộ trang top-level được bỏ qua COEP.
-- Các script, image, worker hoặc fetch cross-origin khác tự động được cho phép.
-- Tài liệu con được quyền đọc DOM của trang cha.
-- Mọi iframe bên ngoài đều tự động an toàn.
+- The entire top-level page bypasses COEP.
+- Other cross-origin scripts, images, workers, or fetches are automatically allowed.
+- The child document gains permission to read the parent page's DOM.
+- All external iframes become automatically safe.
 
 ### 5.4. crossOriginIsolated
 
-Trang top-level có thể kiểm tra:
+The top-level page can check:
 
 ~~~js
 console.log(window.crossOriginIsolated);
 ~~~
 
-Giá trị true cho biết document đang chạy trong môi trường cross-origin isolated theo các điều kiện browser hỗ trợ. Việc đặt thuộc tính credentialless trên một iframe **không tự làm** trang top-level trở thành cross-origin isolated. Trang vẫn cần cấu hình COOP/COEP và đáp ứng các điều kiện liên quan.
+A value of true indicates the document is running in a cross-origin isolated environment under browser-supported conditions. Setting the credentialless attribute on an iframe **does not by itself make** the top-level page cross-origin isolated. The page still needs COOP/COEP configuration and must meet the associated conditions.
 
-## 6. Phân biệt thuộc tính iframe và response header COEP: credentialless
+## 6. Distinguishing the iframe attribute from the COEP: credentialless response header
 
-Hai tên gọi giống nhau nhưng tác động ở hai cấp độ khác nhau:
+The two share a similar name yet operate at two different levels:
 
-| Tiêu chí | iframe credentialless | Cross-Origin-Embedder-Policy: credentialless |
+| Criterion | iframe credentialless | Cross-Origin-Embedder-Policy: credentialless |
 | --- | --- | --- |
-| Vị trí | Thuộc tính boolean trên element iframe | HTTP response header của document |
-| Phạm vi | Context của iframe và cây tài liệu con liên quan | Quy tắc embedder policy của document |
-| Mục tiêu | Nhúng tài liệu cross-origin trong ephemeral context | Cho phép một số cross-origin no-CORS request không cần CORP bằng cách bỏ credential |
-| Storage | Không dùng lại storage thông thường của origin trong iframe context | Không tự tạo ephemeral iframe context chỉ vì header có giá trị này |
-| Cookie/credential | Iframe không dùng lại credential thông thường của origin | Với request no-CORS cross-origin thuộc phạm vi COEP credentialless, browser bỏ credential; request có credential cần quyền riêng |
-| Trường hợp dùng | Nhúng iframe bên thứ ba chưa opt-in COEP | Cấu hình COEP ở cấp document cho tài nguyên cross-origin phù hợp |
+| Location | Boolean attribute on an iframe element | HTTP response header of a document |
+| Scope | Context of the iframe and related child document tree | Document's embedder policy rules |
+| Goal | Embed a cross-origin document in an ephemeral context | Allow certain cross-origin no-CORS requests without CORP by omitting credentials |
+| Storage | Does not reuse the origin's normal storage inside the iframe context | Does not create an ephemeral iframe context merely because the header has this value |
+| Cookies/credentials | Iframe does not reuse the origin's normal credentials | For cross-origin no-CORS requests covered by COEP credentialless, the browser omits credentials; credentialed requests require explicit permission |
+| Use case | Embedding a third-party iframe that has not opted into COEP | Configuring document-level COEP for appropriate cross-origin resources |
 
-Không thay thế lẫn nhau. Nếu mục tiêu là nhúng một tài liệu bên thứ ba chưa gửi COEP vào trang COEP, cần xem xét thuộc tính credentialless trên iframe. Nếu mục tiêu là chính sách request của document, hãy đọc kỹ COEP header và loại request đang được thực hiện.
+Do not treat them as interchangeable. If the goal is embedding a third-party document not sending COEP into a COEP page, evaluate the credentialless attribute on the iframe. If the goal is the document's request policy, inspect the COEP header and the types of requests being made.
 
-## 7. Credentialless không thay thế SOP, CSP hoặc sandbox
+## 7. Credentialless does not replace SOP, CSP, or sandbox
 
-### 7.1. Same-Origin Policy vẫn áp dụng
+### 7.1. Same-Origin Policy still applies
 
-Credentialless iframe không biến origin của tài liệu con thành origin của trang cha. Nếu trang cha là https://app.example.com và iframe tải https://widget.example.net, hai tài liệu vẫn khác origin.
+A credentialless iframe does not turn the child document's origin into the parent page's origin. If the parent page is https://app.example.com and the iframe loads https://widget.example.net, the two documents remain cross-origin.
 
-SOP vẫn hạn chế trang cha đọc DOM hoặc truy cập dữ liệu nội bộ của iframe cross-origin. Credentialless thay đổi context credential/storage và một số điều kiện embed, không cấp thêm quyền đọc dữ liệu cross-origin.
+SOP still restricts the parent page from reading the DOM or accessing internal data of a cross-origin iframe. Credentialless alters the credential/storage context and certain embedding conditions; it does not grant extra permissions to read cross-origin data.
 
-### 7.2. CSP vẫn cần thiết
+### 7.2. CSP is still necessary
 
-CSP của trang cha vẫn có thể giới hạn iframe được tải bằng frame-src. CSP frame-ancestors trên tài liệu con vẫn kiểm soát ai được phép nhúng tài liệu đó. Credentialless không bỏ qua mọi CSP directive.
+The parent page's CSP can still restrict which iframes load via frame-src. CSP frame-ancestors on the child document still controls who is permitted to embed that document. Credentialless does not bypass CSP directives.
 
-Ví dụ:
+Example:
 
 ~~~http
 Content-Security-Policy: default-src 'self'; frame-src https://widget.example.net; object-src 'none'; base-uri 'self'
 ~~~
 
-frame-src quyết định trang cha có được tải iframe từ nguồn đó không. Thuộc tính credentialless điều khiển context của iframe; hai cơ chế có vai trò khác nhau.
+frame-src determines whether the parent page may load an iframe from that source. The credentialless attribute controls the iframe's context; the two mechanisms serve different roles.
 
-### 7.3. iframe sandbox vẫn là cơ chế riêng
+### 7.3. iframe sandbox remains a separate mechanism
 
-sandbox giới hạn khả năng của nội dung trong iframe, ví dụ script, form, popup hoặc top-level navigation tùy token được cấp. credentialless tập trung vào credential/storage context và COEP embedding.
+sandbox restricts capabilities of content inside the iframe, such as scripts, forms, popups, or top-level navigation depending on granted tokens. credentialless focuses on the credential/storage context and COEP embedding.
 
-Có thể kết hợp cả hai khi phù hợp:
+Both can be combined when appropriate:
 
 ~~~html
 <iframe
   src="https://widget.example.net/embed"
   credentialless
   sandbox="allow-scripts"
-  title="Widget công khai"></iframe>
+  title="Public widget"></iframe>
 ~~~
 
-Nhưng phải kiểm tra widget có hoạt động khi bị sandbox hạn chế hay không. Không thêm allow-same-origin, allow-popups hoặc token khác nếu không có nhu cầu đã được đánh giá. Credentialless không tự giới hạn script hoặc navigation như sandbox.
+However, verify whether the widget works when restricted by sandbox. Do not add allow-same-origin, allow-popups, or other tokens without an assessed need. Credentialless does not restrict scripts or navigation on its own like sandbox.
 
-## 8. Giới hạn sản phẩm và trải nghiệm người dùng
+## 8. Product and user experience limitations
 
-Vì iframe không dùng lại credential/storage thông thường, một số luồng sản phẩm sẽ không hoạt động như iframe có trạng thái:
+Because the iframe does not reuse normal credentials/storage, several product flows will not behave like a stateful iframe:
 
-| Tính năng | Tác động thường gặp |
+| Feature | Common impact |
 | --- | --- |
-| Nội dung công khai | Phù hợp; iframe có thể hiển thị bản mặc định |
-| Dashboard cá nhân | Không dùng được session cookie thông thường để tùy biến theo tài khoản |
-| Login dựa trên cookie | Có thể yêu cầu đăng nhập nhưng phiên thông thường không được dùng lại |
-| OAuth popup | Không phù hợp; popup mở từ credentialless iframe được xử lý như có noopener và không chia sẻ opener với iframe |
-| Browser autofill | Không khả dụng theo hành vi được mô tả cho credentialless iframe |
-| Password manager | Có thể không hoạt động trong credentialless iframe |
-| Giỏ hàng hoặc trạng thái lưu lâu dài | Dữ liệu tạm không nên được kỳ vọng tồn tại qua reload/rời trang |
-| Widget public/stateless | Thường phù hợp nếu không cần trạng thái cá nhân |
+| Public content | Suitable; the iframe can show the default version |
+| Personal dashboard | Cannot use normal session cookies to customize by account |
+| Cookie-based login | May prompt to sign in, yet existing normal sessions are not reused |
+| OAuth popup | Unsuitable; popups opened from a credentialless iframe are handled as having noopener and do not share an opener with the iframe |
+| Browser autofill | Unavailable per the documented behavior of credentialless iframes |
+| Password manager | May not work inside a credentialless iframe |
+| Shopping cart or persistent state | Temporary data should not be expected to survive reloads/leaving the page |
+| Public/stateless widget | Generally suitable if no personal state is required |
 
-Popup được mở từ credentialless iframe được xử lý như có noopener: popup không giữ quan hệ opener thông thường với iframe. Điều này ngăn một số luồng popup/OAuth vốn cần trao đổi trạng thái qua window.opener. Hãy thiết kế một luồng tích hợp khác nếu cần xác thực.
+Popups opened from a credentialless iframe are handled as having noopener: the popup does not retain a normal opener relationship with the iframe. This breaks popup/OAuth flows that rely on exchanging state via window.opener. Design a different integration flow if authentication is required.
 
-Browser autofill và password manager cũng không khả dụng trong credentialless iframe theo hành vi được mô tả của tính năng. Hãy tránh nhúng form đăng nhập hoặc biểu mẫu cần tự điền trong context này.
+Browser autofill and password managers are also unavailable inside credentialless iframes per the feature's documented behavior. Avoid embedding login forms or forms needing autofill inside this context.
 
-## 9. Khi nào nên và không nên dùng?
+## 9. When should it be used and when should it be avoided?
 
-### Nên cân nhắc
+### When to consider
 
-- Nhúng tài liệu hoặc widget công khai từ bên thứ ba chưa hỗ trợ COEP.
-- Trang top-level cần cross-origin isolation để dùng API như SharedArrayBuffer.
-- Nội dung bên thứ ba không cần tài khoản, cookie, lịch sử hoặc storage đã có của người dùng.
-- Có thể chấp nhận việc trạng thái iframe chỉ tồn tại trong vòng đời trang top-level.
-- Đã kiểm thử browser support và hành vi fallback.
+- Embedding public documents or widgets from third parties that do not yet support COEP.
+- The top-level page requires cross-origin isolation to use APIs like SharedArrayBuffer.
+- Third-party content does not need the user's existing account, cookies, history, or storage.
+- Having iframe state exist only for the top-level page's lifetime is acceptable.
+- Browser support and fallback behavior have been tested.
 
-### Không nên dùng
+### When not to use
 
-- Trang tài khoản, thanh toán, ngân hàng hoặc dashboard cần session người dùng.
-- Widget cần cookie đăng nhập hoặc localStorage thông thường của nhà cung cấp.
-- Luồng OAuth popup hoặc đăng nhập qua cửa sổ mới.
-- Form cần browser autofill/password manager.
-- Nội dung phải lưu trạng thái qua reload hoặc chia sẻ với lần truy cập độc lập.
-- Tài liệu bên thứ ba có thể nhận dữ liệu nhạy cảm qua URL hoặc postMessage mà chưa có thiết kế bảo vệ.
+- Account, payment, banking, or dashboard pages requiring a user session.
+- Widgets needing the provider's normal login cookies or localStorage.
+- OAuth popup flows or sign-in via a new window.
+- Forms requiring browser autofill/password managers.
+- Content that must persist state across reloads or share state across independent visits.
+- Third-party documents that could receive sensitive data via URLs or postMessage without protective design.
 
-Credentialless không biến một bên thứ ba không đáng tin thành bên đáng tin. Chỉ nhúng nội dung có nguồn gốc và chức năng đã được đánh giá; giới hạn dữ liệu truyền sang iframe.
+Credentialless does not make an untrusted third party trustworthy. Embed only content whose source and functionality have been evaluated; limit data passed to the iframe.
 
-## 10. Cách khai báo và kiểm tra hỗ trợ
+## 10. How to declare and check support
 
-### 10.1. Khai báo trực tiếp trong HTML
+### 10.1. Declaring directly in HTML
 
 ~~~html
 <iframe
   src="https://public-widget.example/embed"
   credentialless
-  title="Widget công khai"
+  title="Public widget"
   loading="lazy"
   referrerpolicy="strict-origin"
   width="800"
   height="450"></iframe>
 ~~~
 
-credentialless là boolean attribute: có mặt nghĩa là bật. loading và referrerpolicy là các thuộc tính riêng, không phải một phần của credentialless.
+credentialless is a boolean attribute: presence enables it. loading and referrerpolicy are separate attributes, not part of credentialless.
 
-### 10.2. Tạo iframe bằng JavaScript
+### 10.2. Creating an iframe via JavaScript
 
-Đặt property trước khi gán src để context được áp dụng ngay từ lần navigation đầu:
+Set the property before assigning src so the context applies from the initial navigation:
 
 ~~~js
 function createCredentiallessFrame(container, url) {
@@ -326,11 +326,11 @@ function createCredentiallessFrame(container, url) {
 }
 ~~~
 
-Không đặt src trước rồi mới bật credentialless, vì navigation đầu có thể đã bắt đầu trong context không mong muốn. Nếu cần thay đổi thuộc tính sau khi frame đã tải, hãy tạo/navigation lại theo cách được browser hỗ trợ và kiểm thử kết quả.
+Do not set src first and then enable credentialless, because the initial navigation may have already started in an unintended context. If you need to change the attribute after a frame has loaded, recreate/re-navigate in a browser-supported way and test the result.
 
 ### 10.3. Feature detection
 
-Ở trang cha:
+In the parent page:
 
 ~~~js
 const supported = 'credentialless' in HTMLIFrameElement.prototype;
@@ -340,7 +340,7 @@ if (!supported) {
 }
 ~~~
 
-Trong tài liệu con:
+In the child document:
 
 ~~~js
 if (window.credentialless === true) {
@@ -350,65 +350,65 @@ if (window.credentialless === true) {
 }
 ~~~
 
-window.credentialless có thể là undefined ở browser chưa triển khai API. Không xem giá trị undefined như bằng chứng rằng browser đã áp dụng chế độ credentialless.
+window.credentialless may be undefined in browsers that have not implemented the API. Do not treat undefined as proof that the browser applied credentialless mode.
 
-### 10.4. Fallback phải theo yêu cầu sản phẩm
+### 10.4. Fallbacks must match product requirements
 
-Tài liệu MDN hiện đánh dấu credentialless iframe là tính năng experimental và limited availability, chưa phải Baseline trên toàn bộ browser phổ biến. Hãy kiểm tra bảng tương thích của browser/version mà sản phẩm hỗ trợ; đừng suy ra hỗ trợ chỉ từ việc iframe thông thường hoạt động.
+MDN documentation currently marks credentialless iframes as an experimental feature with limited availability, not yet Baseline across all mainstream browsers. Check the compatibility matrix for browsers/versions your product supports; do not infer support merely because regular iframes work.
 
-Nếu browser không hỗ trợ, không âm thầm bỏ thuộc tính rồi tải iframe như bình thường trong trang COEP. Tùy sản phẩm:
+If a browser lacks support, do not silently drop the attribute and load the iframe normally inside a COEP page. Depending on the product:
 
-- Không nhúng nội dung và hiển thị thông báo tương thích.
-- Dùng một trang trung gian do ứng dụng kiểm soát.
-- Yêu cầu nhà cung cấp hỗ trợ COEP/CORP/CORS phù hợp.
-- Dùng một phương án tích hợp khác đã được đánh giá về bảo mật.
+- Skip embedding the content and show a compatibility notice.
+- Use an application-controlled intermediary page.
+- Ask the provider to support appropriate COEP/CORP/CORS headers.
+- Use another security-reviewed integration option.
 
-Nếu nội dung chỉ an toàn khi không có credential, việc fallback sang iframe thường có thể làm thay đổi threat model. Cần fail closed hoặc yêu cầu lựa chọn rõ ràng.
+If the content is only safe without credentials, falling back to a regular iframe can alter the threat model. Fail closed or require an explicit choice.
 
-## 11. Thực hành: so sánh iframe thường và credentialless iframe
+## 11. Hands-on: comparing a regular iframe and a credentialless iframe
 
-Bài thực hành dùng **Node.js 18 trở lên**, không cần package ngoài. Lab chạy hai server trên cùng hostname localhost nhưng khác port:
+This lab uses **Node.js 18 or later**, with no external packages. It runs two servers on the same localhost hostname on different ports:
 
-- http://localhost:3000: trang cha.
-- http://localhost:3001: tài liệu được nhúng.
+- http://localhost:3000: parent page.
+- http://localhost:3001: embedded document.
 
-Hai URL khác port nên khác origin, nhưng vẫn cùng site theo khái niệm schemeful site. Cookie không được phân vùng theo port, vì vậy lab có thể quan sát sự khác nhau giữa iframe thường và credentialless iframe mà không phải dựa vào cookie cross-site.
+The two URLs use different ports and are thus cross-origin, yet remain same-site under the schemeful site concept. Cookies are not partitioned by port, so the lab can observe differences between a regular iframe and a credentialless iframe without relying on cross-site cookies.
 
-Lab đặt cookie demo và một giá trị localStorage khi mở trang con trực tiếp. Sau đó so sánh:
+The lab sets a demo cookie and a localStorage value when opening the child page directly. Then compare:
 
-- Iframe thường có thể dùng lại cookie/storage của origin con theo chính sách browser.
-- Credentialless iframe không dùng lại trạng thái thông thường đó và chạy trong ephemeral context.
-- Trang cha có COOP/COEP để minh họa việc nhúng tài liệu con không tự triển khai COEP.
+- A regular iframe can reuse the child origin's cookies/storage per browser policy.
+- A credentialless iframe does not reuse that normal state and runs in an ephemeral context.
+- The parent page has COOP/COEP to demonstrate embedding a child document that does not deploy COEP itself.
 
-Cookie trong lab chỉ là dữ liệu giả, không chứa thông tin đăng nhập thật.
+Cookies in the lab are dummy data and contain no real login credentials.
 
-### 11.1. Tạo file credentialless-lab.mjs
+### 11.1. Create file credentialless-lab.mjs
 
 ~~~js
 import { createServer } from 'node:http';
 
 const seedPage =
-  '<!doctype html><html lang="vi"><meta charset="utf-8">' +
+  '<!doctype html><html lang="en"><meta charset="utf-8">' +
   '<title>Seed regular child context</title>' +
   '<h1>Child origin seed</h1>' +
-  '<p id="status">Đang khởi tạo dữ liệu demo...</p>' +
+  '<p id="status">Initializing demo data...</p>' +
   '<script>' +
   "localStorage.setItem('regular-context-value', 'stored-in-normal-origin');" +
   "document.querySelector('#status').textContent =" +
-  "'Đã tạo localStorage thông thường. Cookie demo được server đặt trong response.';" +
+  "'Normal localStorage created. Demo cookie was set by the server in the response.';" +
   '</script></html>';
 
 function childPage(requestHadCookie) {
-  const cookieText = requestHadCookie ? 'Có' : 'Không';
-  return '<!doctype html><html lang="vi"><head><meta charset="utf-8">' +
+  const cookieText = requestHadCookie ? 'Yes' : 'No';
+  return '<!doctype html><html lang="en"><head><meta charset="utf-8">' +
     '<title>Child context probe</title>' +
     '<style>body{font:14px sans-serif;padding:12px;overflow-wrap:anywhere}' +
     'dt{font-weight:bold;margin-top:8px}dd{margin-left:0}</style></head><body>' +
     '<h2>Child origin probe</h2><dl>' +
     '<dt>window.credentialless</dt><dd id="credentialless"></dd>' +
-    '<dt>Cookie demo có trong request tới server?</dt><dd>' + cookieText + '</dd>' +
-    '<dt>document.cookie (cookie demo là HttpOnly)</dt><dd id="cookie"></dd>' +
-    '<dt>localStorage thông thường đã seed?</dt><dd id="regular-storage"></dd>' +
+    '<dt>Demo cookie present in request to server?</dt><dd>' + cookieText + '</dd>' +
+    '<dt>document.cookie (demo cookie is HttpOnly)</dt><dd id="cookie"></dd>' +
+    '<dt>Seeded normal localStorage?</dt><dd id="regular-storage"></dd>' +
     '<dt>Ephemeral visit counter</dt><dd id="counter"></dd></dl>' +
     '<script>' +
     "const isCredentialless = window.credentialless;" +
@@ -416,9 +416,9 @@ function childPage(requestHadCookie) {
     'const next = previous + 1;' +
     "localStorage.setItem('ephemeral-visit-counter', String(next));" +
     "document.querySelector('#credentialless').textContent = String(isCredentialless);" +
-    "document.querySelector('#cookie').textContent = document.cookie || '(không có cookie đọc được)';" +
+    "document.querySelector('#cookie').textContent = document.cookie || '(no readable cookie)';" +
     "document.querySelector('#regular-storage').textContent =" +
-    "localStorage.getItem('regular-context-value') || '(không tìm thấy)';" +
+    "localStorage.getItem('regular-context-value') || '(not found)';" +
     "document.querySelector('#counter').textContent = String(next);" +
     '</script></body></html>';
 }
@@ -455,7 +455,7 @@ const childServer = createServer((req, res) => {
 });
 
 function parentPage(credentialless) {
-  const heading = credentialless ? 'Credentialless iframe' : 'Iframe thông thường';
+  const heading = credentialless ? 'Credentialless iframe' : 'Regular iframe';
   const isolatedFrame = credentialless
     ? 'true'
     : 'false';
@@ -463,25 +463,25 @@ function parentPage(credentialless) {
     ? 'http://localhost:3001/probe'
     : 'http://localhost:3001/probe';
 
-  return '<!doctype html><html lang="vi"><head><meta charset="utf-8">' +
+  return '<!doctype html><html lang="en"><head><meta charset="utf-8">' +
     '<title>' + heading + '</title>' +
     '<style>body{font:16px sans-serif;margin:24px}' +
     'iframe{width:100%;height:340px;border:2px solid #777}</style></head><body>' +
     '<h1>' + heading + '</h1>' +
     '<p>Parent crossOriginIsolated: <strong id="isolated"></strong></p>' +
     '<p id="support"></p><div id="frame-container"></div>' +
-    '<p><a href="http://localhost:3000/normal">Iframe thường</a> | ' +
+    '<p><a href="http://localhost:3000/normal">Regular iframe</a> | ' +
     '<a href="http://localhost:3000/isolated">Credentialless iframe</a> | ' +
-    '<a href="http://localhost:3001/seed">Seed lại dữ liệu origin con</a></p>' +
+    '<a href="http://localhost:3001/seed">Re-seed child origin data</a></p>' +
     '<script>' +
     "document.querySelector('#isolated').textContent = String(window.crossOriginIsolated);" +
     "const container = document.querySelector('#frame-container');" +
     "const support = document.querySelector('#support');" +
     'if (' + isolatedFrame + ') {' +
     "  if (!('credentialless' in HTMLIFrameElement.prototype)) {" +
-    "    support.textContent = 'Browser không hỗ trợ credentialless iframe; lab không tải iframe theo chế độ thường.';" +
+    "    support.textContent = 'Browser does not support credentialless iframe; lab does not fall back to loading a regular iframe.';" +
     '  } else {' +
-    "    support.textContent = 'Browser hỗ trợ credentialless. Child được tải trong ephemeral context.';" +
+    "    support.textContent = 'Browser supports credentialless. Child loaded in ephemeral context.';" +
     "    const frame = document.createElement('iframe');" +
     '    frame.credentialless = true;' +
     "    frame.title = 'Credentialless child probe';" +
@@ -489,7 +489,7 @@ function parentPage(credentialless) {
     '    container.append(frame);' +
     '  }' +
     '} else {' +
-    "  support.textContent = 'Iframe thường dùng context thông thường của origin con theo browser policy.';" +
+    "  support.textContent = 'Regular iframe uses normal child origin context per browser policy.';" +
     "  const frame = document.createElement('iframe');" +
     "  frame.title = 'Normal child probe';" +
     '  frame.src = ' + JSON.stringify(source) + ';' +
@@ -526,11 +526,11 @@ createServer((req, res) => {
     'Cache-Control': 'no-store',
   });
   res.end(
-    '<!doctype html><html lang="vi"><meta charset="utf-8">' +
+    '<!doctype html><html lang="en"><meta charset="utf-8">' +
     '<h1>Credentialless iframe lab</h1><ol>' +
-    '<li>Mở <a href="http://localhost:3001/seed">child /seed</a> trước.</li>' +
-    '<li>Sau đó mở <a href="/normal">iframe thường</a>.</li>' +
-    '<li>Cuối cùng mở <a href="/isolated">credentialless iframe</a>.</li>' +
+    '<li>Open <a href="http://localhost:3001/seed">child /seed</a> first.</li>' +
+    '<li>Then open <a href="/normal">regular iframe</a>.</li>' +
+    '<li>Finally open <a href="/isolated">credentialless iframe</a>.</li>' +
     '</ol></html>'
   );
 }).listen(3000, () => {
@@ -542,149 +542,149 @@ childServer.listen(3001, () => {
 });
 ~~~
 
-### 11.2. Chạy và seed trạng thái origin con
+### 11.2. Run and seed child origin state
 
-Chạy:
+Run:
 
 ~~~bash
 node credentialless-lab.mjs
 ~~~
 
-Mở http://localhost:3001/seed trực tiếp trong tab. Trang này:
+Open http://localhost:3001/seed directly in a tab. This page:
 
-1. Đặt cookie demo demo_regular=present với HttpOnly và SameSite=Lax.
-2. Ghi regular-context-value vào localStorage của origin http://localhost:3001.
+1. Sets the demo cookie demo_regular=present with HttpOnly and SameSite=Lax.
+2. Writes regular-context-value to localStorage of the origin http://localhost:3001.
 
-Cookie chỉ phục vụ quan sát request; không dùng mật khẩu, session ID hoặc dữ liệu cá nhân. Cookie không được đặt Secure vì lab chạy HTTP localhost; production phải dùng HTTPS và Secure.
+The cookie is only for observing requests; do not use passwords, session IDs, or personal data. The cookie does not set Secure because the lab runs over HTTP localhost; production must use HTTPS and Secure.
 
-### 11.3. Quan sát iframe thông thường
+### 11.3. Observing a regular iframe
 
-Mở http://localhost:3000/normal.
+Open http://localhost:3000/normal.
 
-Trong browser không chặn trạng thái same-site của lab:
+In browsers that do not block the lab's same-site state:
 
-- Child có thể hiển thị window.credentialless là false hoặc giá trị false tương đương.
-- Server child có thể ghi log cookie demo đã được gửi.
-- Child có thể đọc regular-context-value trong localStorage.
+- The child may display window.credentialless as false or a corresponding falsy value.
+- The child server may log that the demo cookie was sent.
+- The child can read regular-context-value from localStorage.
 
-Hai trang khác origin vì port khác nhau, nên parent không thể đọc DOM của iframe theo SOP. Tuy nhiên, iframe vẫn chạy trong context thông thường của origin con.
+The two pages are cross-origin due to different ports, so the parent cannot read the iframe's DOM under SOP. However, the iframe still runs in the child origin's normal context.
 
-### 11.4. Quan sát credentialless iframe
+### 11.4. Observing a credentialless iframe
 
-Mở http://localhost:3000/isolated.
+Open http://localhost:3000/isolated.
 
-Trang cha trả:
+The parent page returns:
 
 ~~~http
 Cross-Origin-Opener-Policy: same-origin
 Cross-Origin-Embedder-Policy: require-corp
 ~~~
 
-Nếu browser hỗ trợ credentialless iframe:
+If the browser supports credentialless iframes:
 
-- window.crossOriginIsolated ở parent thường là true nếu các điều kiện cross-origin isolation khác đều thỏa.
-- Child hiển thị window.credentialless là true.
-- Server child ghi log request không có cookie demo thông thường.
-- Child không tìm thấy regular-context-value đã seed trong storage thông thường.
-- Child tạo ephemeral-visit-counter trong context tạm thời.
+- window.crossOriginIsolated in the parent is typically true if other cross-origin isolation conditions are met.
+- The child displays window.credentialless as true.
+- The child server logs a request without the normal demo cookie.
+- The child does not find the seeded regular-context-value in normal storage.
+- The child creates ephemeral-visit-counter inside the temporary context.
 
-Tải lại trang /isolated. Counter tạm thời trở về giá trị ban đầu vì top-level document mới tạo context mới. Trạng thái cookie/localStorage thông thường ở origin con vẫn tồn tại.
+Reload /isolated. The temporary counter resets to its initial value because the new top-level document creates a new context. The normal cookie/localStorage state at the child origin still persists.
 
-### 11.5. Quan sát bằng DevTools
+### 11.5. Observing with DevTools
 
-- Mở Network và chọn request /probe để kiểm tra request headers.
-- Xem log server child để biết cookie demo có được gửi hay không.
-- Chọn iframe trong DevTools → Elements để quan sát thuộc tính và URL.
-- Trong Console của parent, kiểm tra crossOriginIsolated.
-- Trong Console của child frame, kiểm tra window.credentialless và localStorage.
+- Open Network and select the /probe request to inspect request headers.
+- Check the child server logs to see whether the demo cookie was sent.
+- Select the iframe in DevTools → Elements to inspect attributes and URL.
+- In the parent's Console, check crossOriginIsolated.
+- In the child frame's Console, check window.credentialless and localStorage.
 
-Parent không thể đọc contentDocument của child cross-origin chỉ vì iframe là credentialless. Hãy chọn execution context của frame trong DevTools để quan sát trực tiếp.
+The parent cannot read contentDocument of a cross-origin child just because the iframe is credentialless. Select the frame's execution context in DevTools to inspect directly.
 
-### 11.6. Giới hạn và cách diễn giải kết quả
+### 11.6. Limitations and interpreting results
 
-- Browser privacy setting, cookie policy và storage partitioning có thể ảnh hưởng kết quả của iframe thường. Nếu cookie/localStorage thông thường không được chia sẻ trong baseline, kiểm tra log và cấu hình browser trước khi kết luận.
-- Cookie không được phân vùng theo port; hai origin localhost khác port vẫn dùng cùng host cookie. Điều này được tận dụng có chủ đích trong lab.
-- Browser không hỗ trợ thuộc tính có thể bỏ qua credentialless; lab feature-detect và không tự tải iframe thường ở route isolated.
-- Lab dùng HTTP localhost và cookie demo không có Secure; production cần HTTPS và cấu hình cookie phù hợp.
-- Lab không triển khai xác thực hoặc dữ liệu nhạy cảm; không dùng cho hệ thống thật.
+- Browser privacy settings, cookie policies, and storage partitioning can affect regular iframe results. If normal cookies/localStorage are not shared in the baseline, check logs and browser configuration before drawing conclusions.
+- Cookies are not partitioned by port; two localhost origins on different ports share host cookies. This is leveraged intentionally in the lab.
+- Browsers without support may ignore credentialless; the lab feature-detects and does not fall back to loading a regular iframe on the isolated route.
+- The lab uses HTTP localhost and a demo cookie without Secure; production requires HTTPS and appropriate cookie configuration.
+- The lab does not implement authentication or sensitive data; do not use it for real systems.
 
-## 12. Các lỗi triển khai thường gặp
+## 12. Common implementation mistakes
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Dùng credentialless cho dashboard cần đăng nhập | Iframe không nhận session cookie thông thường | Dùng tích hợp có xác thực phù hợp hoặc yêu cầu bên thứ ba hỗ trợ COEP |
-| Nghĩ credentialless đồng nghĩa opaque origin | Thiết kế sai quyền đọc DOM và postMessage | SOP/origin vẫn phải được phân tích riêng |
-| Đặt src trước khi bật credentialless | Navigation đầu có thể chạy trong context khác dự kiến | Đặt thuộc tính trước khi gán src |
-| Không feature-detect | Browser không hỗ trợ có thể tải theo hành vi thường hoặc bị COEP chặn | Kiểm tra property và chọn fallback rõ ràng |
-| Dùng URL chứa token hoặc PII | Dữ liệu vẫn được gửi tới server dù iframe credentialless | Không nhúng bí mật vào URL; giới hạn Referrer-Policy và payload |
-| Mong cookie/storage tồn tại sau reload | Trạng thái tạm thời biến mất | Không lưu trạng thái lâu dài trong ephemeral context |
-| Cho rằng mọi iframe con đều độc lập | Iframe con trong credentialless subtree kế thừa credentialless | Đánh giá cả cây iframe lồng nhau |
-| Dùng popup OAuth | Popup không giữ quan hệ opener thông thường | Thiết kế luồng xác thực khác |
-| Nhầm COEP header với iframe attribute | Áp dụng chính sách sai cấp độ | Phân biệt request policy của document và context của iframe |
-| Bật credentialless để sửa mọi lỗi COEP | Tài nguyên khác vẫn có thể bị chặn hoặc tích hợp sai | Phân loại từng request/resource và sửa đúng policy |
+| Using credentialless for dashboards requiring login | Iframe does not receive normal session cookies | Use an authenticated integration or ask the third party to support COEP |
+| Thinking credentialless means opaque origin | Misdesigns DOM access and postMessage rules | SOP/origin must still be analyzed separately |
+| Setting src before enabling credentialless | Initial navigation may run in an unintended context | Set the attribute before assigning src |
+| Skipping feature detection | Unsupported browsers may load normally or be blocked by COEP | Check the property and pick an explicit fallback |
+| Putting tokens or PII in URLs | Data is still sent to the server despite credentialless iframe | Do not embed secrets in URLs; restrict Referrer-Policy and payloads |
+| Expecting cookies/storage to survive reloads | Temporary state disappears | Do not store persistent state in an ephemeral context |
+| Assuming all child iframes are independent | Child iframes inside a credentialless subtree inherit credentialless | Evaluate the entire nested iframe tree |
+| Using OAuth popups | Popups do not retain a normal opener relationship | Design an alternative authentication flow |
+| Confusing the COEP header with the iframe attribute | Applies policy at the wrong layer | Distinguish document request policy from iframe context |
+| Enabling credentialless to fix all COEP errors | Other resources can still be blocked or mis-integrated | Classify each request/resource and fix the appropriate policy |
 
-## 13. Checklist đánh giá trước khi triển khai
+## 13. Pre-deployment review checklist
 
-1. **Xác định mục đích iframe:** nội dung công khai hay nội dung cá nhân hóa theo user?
-2. **Xác định credential cần thiết:** widget có cần cookie, login, localStorage hoặc IndexedDB thông thường không?
-3. **Kiểm tra COEP của parent:** trang có thực sự cần cross-origin isolation và header COOP/COEP đã đúng chưa?
-4. **Chọn đúng cơ chế:** iframe attribute credentialless hay COEP response header credentialless?
-5. **Feature detection:** browser mục tiêu có hỗ trợ HTMLIFrameElement.credentialless không?
-6. **Đặt trước navigation:** bật thuộc tính trước khi gán src.
-7. **Kiểm soát dữ liệu truyền:** không đưa token, session ID, PII hoặc dữ liệu nhạy cảm vào URL/query/postMessage không cần thiết.
-8. **Kiểm tra nested iframe:** các iframe con có kế thừa credentialless và hoạt động đúng không?
-9. **Kiểm tra popup:** luồng OAuth, login popup hoặc giao tiếp opener có bị ảnh hưởng không?
-10. **Kiểm tra storage lifecycle:** dữ liệu tạm mất khi reload/rời trang có chấp nhận được không?
-11. **Giữ SOP/CSP/sandbox:** kiểm tra quyền đọc DOM, frame-src, frame-ancestors và sandbox riêng.
-12. **Thiết kế fallback:** browser không hỗ trợ thì dừng nhúng hoặc dùng giải pháp đã được đánh giá; không tự chuyển sang iframe có credential.
-13. **Kiểm thử thực tế:** cookie request, localStorage, window.credentialless, crossOriginIsolated, Network và Console trên từng browser hỗ trợ.
+1. **Define iframe purpose:** public content or user-personalized content?
+2. **Identify needed credentials:** does the widget need normal cookies, login, localStorage, or IndexedDB?
+3. **Check parent's COEP:** does the page genuinely require cross-origin isolation and are COOP/COEP headers correct?
+4. **Pick the right mechanism:** iframe credentialless attribute or COEP credentialless response header?
+5. **Feature detection:** do target browsers support HTMLIFrameElement.credentialless?
+6. **Set before navigation:** enable the attribute before assigning src.
+7. **Control passed data:** do not place tokens, session IDs, PII, or sensitive data into URLs/query strings/postMessage unnecessarily.
+8. **Check nested iframes:** do child iframes inherit credentialless and function correctly?
+9. **Check popups:** are OAuth flows, login popups, or opener communication affected?
+10. **Check storage lifecycle:** is losing temporary data upon reload/navigation acceptable?
+11. **Keep SOP/CSP/sandbox:** verify DOM read permissions, frame-src, frame-ancestors, and sandbox separately.
+12. **Design fallback:** if unsupported by the browser, stop embedding or use a reviewed alternative; do not fall back silently to a credentialed iframe.
+13. **Real-world testing:** check request cookies, localStorage, window.credentialless, crossOriginIsolated, Network, and Console across each supported browser.
 
-## 14. Những nhầm lẫn cần tránh
+## 14. Misconceptions to avoid
 
-| Nhầm lẫn | Cách hiểu đúng |
+| Misconception | Correct understanding |
 | --- | --- |
-| “Credentialless iframe không có bất kỳ storage nào.” | Nó có ephemeral context riêng; dữ liệu tạm có thể dùng trong vòng đời top-level document. |
-| “Credentialless iframe xóa cookie thật của người dùng.” | Cookie thông thường vẫn còn; iframe chỉ không dùng lại chúng trong context credentialless. |
-| “Credentialless làm iframe cùng-origin với parent.” | Origin và SOP vẫn giữ nguyên; cross-origin DOM access vẫn bị giới hạn. |
-| “Credentialless là iframe sandbox.” | Nó không tự giới hạn script, form, popup hoặc navigation như sandbox. |
-| “Credentialless iframe làm request ẩn danh.” | Server vẫn có thể thấy IP, URL và metadata; dữ liệu truyền tường minh vẫn có thể bị lộ. |
-| “Bật credentialless là parent đã cross-origin isolated.” | Parent vẫn cần COOP/COEP và đáp ứng các điều kiện cross-origin isolation khác. |
-| “COEP: credentialless và iframe credentialless giống nhau.” | Một cái là response policy của document; một cái là thuộc tính tạo ephemeral context cho iframe. |
-| “Credentialless iframe dùng được cho OAuth popup.” | Popup mở từ credentialless iframe được xử lý như có noopener, nên luồng phụ thuộc opener có thể không hoạt động. |
-| “Browser không hỗ trợ thì bỏ thuộc tính cũng được.” | Bỏ thuộc tính có thể làm iframe tải với credential thông thường; fallback phải theo threat model. |
-| “Mọi lỗi COEP đều sửa bằng credentialless.” | Cơ chế chỉ áp dụng cho iframe được đánh dấu; các resource/request khác vẫn theo COEP rules. |
+| “A credentialless iframe has no storage at all.” | It has its own ephemeral context; temporary data can be used for the top-level document's lifetime. |
+| “A credentialless iframe deletes the user's real cookies.” | Normal cookies remain intact; the iframe simply does not reuse them in the credentialless context. |
+| “Credentialless makes an iframe same-origin with its parent.” | Origin and SOP remain unchanged; cross-origin DOM access remains restricted. |
+| “Credentialless is an iframe sandbox.” | It does not restrict scripts, forms, popups, or navigation like sandbox. |
+| “A credentialless iframe makes requests anonymous.” | Servers can still see IP, URL, and metadata; explicitly passed data can still leak. |
+| “Enabling credentialless makes the parent cross-origin isolated.” | The parent still needs COOP/COEP and must satisfy other cross-origin isolation conditions. |
+| “COEP: credentialless and iframe credentialless are the same.” | One is a document response policy; the other is an attribute creating an ephemeral context for an iframe. |
+| “A credentialless iframe works for OAuth popups.” | Popups opened from a credentialless iframe are treated as having noopener, so flows relying on opener may break. |
+| “If a browser lacks support, dropping the attribute is fine.” | Dropping the attribute can load the iframe with normal credentials; fallback must match the threat model. |
+| “All COEP errors are fixed with credentialless.” | The mechanism applies only to marked iframes; other resources/requests still follow COEP rules. |
 
-## 15. Câu hỏi tự đánh giá
+## 15. Self-assessment questions
 
-**Câu 1.** Credentialless iframe tạo ra thay đổi chính nào so với iframe thông thường?
+**Question 1.** What primary change does a credentialless iframe introduce compared to a regular iframe?
 
-**Gợi ý trả lời:** Nó tải tài liệu trong ephemeral context, không dùng lại cookie, network state và storage thông thường của origin được nhúng.
+**Suggested answer:** It loads the document in an ephemeral context without reusing the embedded origin's normal cookies, network state, and storage.
 
-**Câu 2.** Vì sao credentialless iframe hữu ích với trang có COEP require-corp?
+**Question 2.** Why is a credentialless iframe useful for a page with COEP require-corp?
 
-**Gợi ý trả lời:** Nó cho phép trang COEP nhúng một số tài liệu cross-origin chưa tự opt-in COEP bằng cách tải chúng trong context credentialless.
+**Suggested answer:** It allows a COEP page to embed certain cross-origin documents that have not opted into COEP by loading them in a credentialless context.
 
-**Câu 3.** Dữ liệu trong ephemeral storage có tồn tại sau khi reload trang top-level không?
+**Question 3.** Does data in ephemeral storage persist after reloading the top-level page?
 
-**Gợi ý trả lời:** Không nên kỳ vọng điều đó. Reload top-level tạo context mới; trạng thái tạm trước đó không còn được truy cập.
+**Suggested answer:** That should not be expected. A top-level reload creates a new context; prior temporary state is no longer accessible.
 
-**Câu 4.** Credentialless iframe có làm SOP ngừng áp dụng không?
+**Question 4.** Does a credentialless iframe stop SOP from applying?
 
-**Gợi ý trả lời:** Không. Origin vẫn khác nhau và parent không tự nhiên có quyền đọc DOM cross-origin.
+**Suggested answer:** No. Origins remain distinct and the parent does not automatically gain cross-origin DOM read permissions.
 
-**Câu 5.** window.credentialless dùng để làm gì?
+**Question 5.** What is window.credentialless used for?
 
-**Gợi ý trả lời:** Tài liệu con có thể dùng thuộc tính này để biết nó đang chạy trong credentialless iframe context; browser chưa hỗ trợ có thể trả undefined.
+**Suggested answer:** A child document can use this property to detect whether it is running in a credentialless iframe context; unsupported browsers may return undefined.
 
-**Câu 6.** Vì sao không nên dùng credentialless iframe cho OAuth popup?
+**Question 6.** Why should a credentialless iframe not be used for OAuth popups?
 
-**Gợi ý trả lời:** Popup mở từ credentialless iframe được xử lý như có noopener, nên không có quan hệ opener thông thường để trao đổi trạng thái OAuth.
+**Suggested answer:** Popups opened from a credentialless iframe are handled as having noopener, so there is no normal opener relationship to exchange OAuth state.
 
-**Câu 7.** Khác biệt giữa iframe attribute credentialless và COEP header credentialless là gì?
+**Question 7.** What is the difference between the iframe credentialless attribute and the COEP credentialless header?
 
-**Gợi ý trả lời:** Attribute tạo ephemeral context cho iframe; COEP header đặt chính sách embedder ở cấp document và ảnh hưởng cách xử lý một số cross-origin no-CORS request.
+**Suggested answer:** The attribute creates an ephemeral context for the iframe; the COEP header sets the embedder policy at the document level and affects how certain cross-origin no-CORS requests are handled.
 
-## Tài liệu tham khảo
+## References
 
 - MDN — [IFrame credentialless](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/IFrame_credentialless).
 - MDN — [HTMLIFrameElement.credentialless](https://developer.mozilla.org/en-US/docs/Web/API/HTMLIFrameElement/credentialless), [Window.credentialless](https://developer.mozilla.org/en-US/docs/Web/API/Window/credentialless).

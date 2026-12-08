@@ -1,8 +1,8 @@
-# Cấu trúc `libs.versions.toml`: `versions`, `libraries`, `bundles` và `plugins`
+# Structure of `libs.versions.toml`: `versions`, `libraries`, `bundles`, and `plugins`
 
-## 1. Version Catalog giải quyết vấn đề gì?
+## 1. What Problem Does a Version Catalog Solve?
 
-Trong dự án Gradle Java, bạn có thể viết trực tiếp dependency ở nhiều `build.gradle`:
+In a Gradle Java project, you can write dependencies directly in multiple `build.gradle` files:
 
 ~~~groovy
 dependencies {
@@ -12,9 +12,9 @@ dependencies {
 }
 ~~~
 
-Khi có nhiều subprojects, việc lặp lại tọa độ và version làm khó bảo trì: dễ đánh sai `group:name`, quên nâng version ở một module, thiếu liên kết giữa plugin và library versions. **Gradle Version Catalog** cho phép đặt danh mục các dependency coordinates, version identifiers, bundles và plugin IDs tại một nơi, rồi truy cập bằng các accessor được Gradle sinh.
+When there are many subprojects, repeating coordinates and versions hurts maintainability: it is easy to mistype `group:name`, forget to bump a version in one module, or lose alignment between plugin and library versions. **Gradle Version Catalog** lets you place a catalog of dependency coordinates, version identifiers, bundles, and plugin IDs in one place, then access them via Gradle-generated accessors.
 
-File chuẩn của Gradle build là **`gradle/libs.versions.toml`**. Khi file này có đúng vị trí dưới root build, Gradle tự import thành catalog tên **`libs`** và cung cấp type-safe accessors trong project build scripts.
+The standard file of a Gradle build is **`gradle/libs.versions.toml`**. When this file is in the right location under the root build, Gradle automatically imports it as a catalog named **`libs`** and provides type-safe accessors in project build scripts.
 
 ~~~text
 gradle/libs.versions.toml
@@ -25,21 +25,21 @@ gradle/libs.versions.toml
     +-- [plugins]   -----> libs.plugins.<alias>
 ~~~
 
-Các phần có mục đích khác nhau:
-- **`[versions]`:** định nghĩa version keys, có thể dùng lại ở nhiều library/plugin aliases.
-- **`[libraries]`:** ánh xạ alias đến tọa độ external module (`group:name[:version]`).
-- **`[bundles]`:** gom những aliases thuộc `[libraries]` thành một nhóm dependency.
-- **`[plugins]`:** khai Gradle plugin ID và version để dùng trong `plugins { alias(...) }`.
+The sections have distinct purposes:
+- **`[versions]`:** defines version keys, reusable across multiple library/plugin aliases.
+- **`[libraries]`:** maps aliases to external module coordinates (`group:name[:version]`).
+- **`[bundles]`:** groups aliases from `[libraries]` into a dependency bundle.
+- **`[plugins]`:** declares Gradle plugin IDs and versions for use in `plugins { alias(...) }`.
 
-**Giới hạn quan trọng:** Version catalog chứa **version được yêu cầu**, không phải khóa version cuối cùng sau conflict resolution. Nó cũng không tự chọn repository, không tự tải artifact, không tự thêm mọi library vào classpath và không thay thế BOM/platform hay dependency locking.
+**Important limits:** A version catalog contains **requested versions**, not locked final versions after conflict resolution. It also does not select repositories, download artifacts on its own, add every library to the classpath automatically, or replace a BOM/platform or dependency locking.
 
-Mục tiêu cuối bài: viết được TOML hợp lệ, dùng đúng alias Groovy DSL, xây một ứng dụng Java 17 và JUnit test từ catalog, phân biệt catalog với platform/BOM và biết chẩn đoán lỗi TOML, version ref, alias, plugin scope.
+End-of-lesson goal: write valid TOML, use Groovy DSL aliases properly, build a Java 17 app and JUnit test from a catalog, distinguish catalogs from platforms/BOMs, and know how to diagnose TOML, version ref, alias, and plugin scope errors.
 
-**Môi trường:** ví dụ dùng Gradle **Groovy DSL** (`build.gradle`/`settings.gradle`), Gradle Wrapper, JDK 17+. Linux/macOS chạy `./gradlew`; Windows PowerShell chạy `.\gradlew.bat`. Các versions minh họa được cố định để dễ kiểm chứng; không được hiểu là phiên bản mới nhất.
+**Environment:** examples use Gradle **Groovy DSL** (`build.gradle`/`settings.gradle`), Gradle Wrapper, JDK 17+. On Linux/macOS run `./gradlew`; on Windows PowerShell run `.\gradlew.bat`. Illustrative versions are pinned for reproducibility and should not be assumed to be the latest.
 
-## 2. File TOML được nạp ở đâu và khi nào?
+## 2. Where and When Is the TOML File Loaded?
 
-Cấu trúc:
+Structure:
 
 ~~~text
 catalog-lab/
@@ -54,9 +54,9 @@ catalog-lab/
 └── gradlew.bat
 ~~~
 
-`libs.versions.toml` nằm trong **`gradle/` của root build**. Đó là convention quan trọng: nếu đặt `libs.versions.toml` cạnh `build.gradle` hoặc đổi tên `catalog.versions.toml` mà không import rõ ràng, Gradle **không tự tạo đúng catalog `libs`** từ file ấy.
+`libs.versions.toml` resides in **`gradle/` of the root build**. That is an important convention: if you place `libs.versions.toml` next to `build.gradle` or rename it `catalog.versions.toml` without explicit import, Gradle **will not automatically create the `libs` catalog** from that file.
 
-Mẫu tổng hợp:
+Combined template:
 
 ~~~toml
 [versions]
@@ -75,7 +75,7 @@ test-api = ["junit-jupiter-api"]
 dependency-updates = { id = "com.github.ben-manes.versions", version.ref = "pluginUpdates" }
 ~~~
 
-Trong Groovy DSL, một project có thể sử dụng:
+In Groovy DSL, a project can use:
 
 ~~~groovy
 dependencies {
@@ -84,7 +84,7 @@ dependencies {
 }
 ~~~
 
-Để áp plugin alias, dùng **`plugins {}` trong project script**:
+To apply a plugin alias, use **`plugins {}` in the project script**:
 
 ~~~groovy
 plugins {
@@ -92,9 +92,9 @@ plugins {
 }
 ~~~
 
-Hai đoạn trên là **snippets minh họa cách dùng catalog**, chưa phải project chạy độc lập: cần plugin để tạo `implementation`/`testImplementation` và repository/Java code tương ứng. Phần 8 cung cấp **project hoàn chỉnh** có thể chạy và kiểm thử.
+The two snippets above are **illustrative snippets showing catalog usage**, not a standalone runnable project: plugins are needed to create `implementation`/`testImplementation`, along with repositories and matching Java code. Section 8 provides a **complete project** that can be run and tested.
 
-### 2.1. TOML khác Groovy thế nào?
+### 2.1. How Is TOML Different From Groovy?
 
 ~~~toml
 [versions]
@@ -107,19 +107,19 @@ commons-lang3 = { group = "org.apache.commons", name = "commons-lang3", version.
 text = ["commons-lang3"]
 ~~~
 
-- Section name đứng trong `[ ]`.
-- `key = value` dùng để khai báo dữ liệu.
-- Object inline có dấu `{ ... }`, các cặp ngăn bởi dấu phẩy.
-- List có dấu `[ ... ]`.
-- `#` là comment.
-- `version.ref = "lang"` là **TOML dotted key**, không phải lệnh chạy Gradle.
-- Không đặt lệnh Groovy như `implementation libs.commons.lang3` bên trong TOML.
+- Section names sit inside `[ ]`.
+- `key = value` declares data.
+- Inline objects use `{ ... }` with comma-separated pairs.
+- Lists use `[ ... ]`.
+- `#` starts a comment.
+- `version.ref = "lang"` is a **TOML dotted key**, not a Gradle command.
+- Do not put Groovy statements like `implementation libs.commons.lang3` inside TOML.
 
-Gradle đọc file TOML và tạo các type-safe accessors. IDE có thể gợi ý tên alias và phát hiện typo. Nếu TOML sai cú pháp, build có thể thất bại ngay khi configuration, trước khi task Java chạy.
+Gradle parses the TOML file and generates type-safe accessors. IDEs can suggest alias names and catch typos. If TOML syntax is invalid, the build can fail during configuration before any Java task runs.
 
-## 3. `[versions]`: đặt tên và dùng lại version
+## 3. `[versions]`: Naming and Reusing Versions
 
-### 3.1. Khai version string
+### 3.1. Declaring Version Strings
 
 ~~~toml
 [versions]
@@ -129,7 +129,7 @@ junitPlatform = "1.11.4"
 myPlugin = "0.52.0"
 ~~~
 
-Dòng `junit = "5.11.4"` **không** tự thêm JUnit vào test classpath. Nó tạo một version alias. Các module cụ thể sẽ tham chiếu bằng `version.ref`:
+The line `junit = "5.11.4"` **does not** automatically add JUnit to the test classpath. It creates a version alias. Specific modules reference it via `version.ref`:
 
 ~~~toml
 [libraries]
@@ -137,11 +137,11 @@ junit-jupiter-api = { module = "org.junit.jupiter:junit-jupiter-api", version.re
 junit-jupiter-engine = { module = "org.junit.jupiter:junit-jupiter-engine", version.ref = "junit" }
 ~~~
 
-Đổi một `junit` version key sẽ cập nhật các **version requests** của những alias tham chiếu nó. Nhưng khi Gradle chọn selected version cuối cùng, dependency conflicts/constraints/platform vẫn có thể ảnh hưởng.
+Changing one `junit` version key updates the **version requests** of aliases referencing it. However, when Gradle picks the final selected version, dependency conflicts/constraints/platforms can still influence the outcome.
 
-### 3.2. Required và rich version
+### 3.2. Required and Rich Versions
 
-Một version string thông thường được Gradle xem là required version (theo ngữ nghĩa constraint), không phải `strictly`. Rich versions có thể khai như sau:
+A regular version string is treated by Gradle as a required version (constraint semantics), not `strictly`. Rich versions can be declared as follows:
 
 ~~~toml
 [versions]
@@ -151,40 +151,40 @@ stableLine = { strictly = "[3.12,4.0[", prefer = "3.17.0" }
 text-core = { module = "org.apache.commons:commons-lang3", version.ref = "stableLine" }
 ~~~
 
-Các member thường dùng:
-- `require`: yêu cầu version hoặc range; Gradle vẫn cần giải các constraints trong graph.
-- `strictly`: giới hạn nghiêm ngặt; selected version không được ngoài tập hợp ấy.
-- `prefer`: ưu tiên một version khi có thể.
-- `reject`: loại các version trong danh sách.
-- `rejectAll`: từ chối mọi candidate theo ngữ nghĩa rich version.
+Common members:
+- `require`: requires a version or range; Gradle still resolves all constraints in the graph.
+- `strictly`: strict bound; the selected version cannot fall outside that set.
+- `prefer`: prefers a version when possible.
+- `reject`: excludes versions in the list.
+- `rejectAll`: rejects all candidates per rich version semantics.
 
-Ví dụ khác:
+Another example:
 
 ~~~toml
 [versions]
 safeLine = { require = "[1.4,2.0[", reject = ["1.6.0", "1.6.1"] }
 ~~~
 
-Đây là ví dụ ngữ pháp constraint, không phải lựa chọn version đề xuất cho một artifact cụ thể. Khi constraints xung đột, Gradle có thể thất bại khi resolve thay vì âm thầm chọn version tùy ý.
+This is an example of constraint syntax, not a recommended version choice for a specific artifact. When constraints conflict, Gradle can fail resolution rather than silently picking an arbitrary version.
 
-**Không dùng `strictly` khắp nơi để “khóa mọi thứ”.** Version locking và platform/BOM có trách nhiệm riêng; strict constraints dùng khi có ranh giới compatibility thật sự cần áp.
+**Do not use `strictly` everywhere to “lock everything”.** Version locking and platforms/BOMs have their own responsibilities; strict constraints are for cases where a real compatibility boundary must be enforced.
 
-### 3.3. Dùng version accessor trong Groovy DSL
+### 3.3. Using Version Accessors in Groovy DSL
 
-Nếu catalog có `commons = "3.17.0"`:
+If the catalog has `commons = "3.17.0"`:
 
 ~~~groovy
 def requestedVersion = libs.versions.commons.get()
-println "Version khai trong catalog: " + requestedVersion
+println "Version declared in catalog: " + requestedVersion
 ~~~
 
-Kết quả chuỗi ở đây là **version được khai**. Nó không chứng minh `runtimeClasspath` thật sự resolve đúng version ấy: để biết selected version, dùng `dependencyInsight`.
+The resulting string here is the **declared version**. It does not prove `runtimeClasspath` actually resolved to that version: to see the selected version, use `dependencyInsight`.
 
-Các accessor version là Provider-based; giữ Provider nếu API tiếp nhận mà không cần resolve ngay. Đừng dùng `.get()` sớm ở top-level chỉ để biến catalog thành một loạt global strings nếu có cách nối lazily.
+Version accessors are Provider-based; keep them as Providers if an API accepts them without needing eager resolution. Avoid calling `.get()` eagerly at the top level just to turn the catalog into a pile of global strings when lazy wiring is possible.
 
-## 4. `[libraries]`: các cách khai dependency coordinate
+## 4. `[libraries]`: Ways to Declare Dependency Coordinates
 
-### 4.1. Ba biểu diễn cho một module
+### 4.1. Three Representations for One Module
 
 ~~~toml
 [libraries]
@@ -193,9 +193,9 @@ commons-as-module = { module = "org.apache.commons:commons-lang3", version = "3.
 commons-as-parts = { group = "org.apache.commons", name = "commons-lang3", version = "3.17.0" }
 ~~~
 
-Đây là **ba alias cùng trỏ một module**, chỉ để học cú pháp. Trong project thật, nên có một alias rõ ràng, không tạo ba đường truy cập trùng nhau.
+These are **three aliases pointing to the same module**, strictly for learning syntax. In a real project, you should have one clear alias rather than three redundant access paths.
 
-Cách khuyên dùng khi version chia sẻ:
+Recommended style when versions are shared:
 
 ~~~toml
 [versions]
@@ -205,7 +205,7 @@ commons = "3.17.0"
 commons-lang3 = { module = "org.apache.commons:commons-lang3", version.ref = "commons" }
 ~~~
 
-Trên Gradle Groovy DSL:
+In Gradle Groovy DSL:
 
 ~~~groovy
 repositories {
@@ -217,48 +217,48 @@ dependencies {
 }
 ~~~
 
-Tên `commons-lang3` trong TOML thành `libs.commons.lang3`. Nó cung cấp tọa độ/phiên bản yêu cầu như `implementation 'org.apache.commons:commons-lang3:3.17.0'`, nhưng việc Gradle chọn bản cuối và artifact thực tế vẫn theo cơ chế dependency resolution.
+The name `commons-lang3` in TOML becomes `libs.commons.lang3`. It supplies the coordinate/requested version just like `implementation 'org.apache.commons:commons-lang3:3.17.0'`, while Gradle's final selection and actual artifact still follow dependency resolution rules.
 
-### 4.2. Library alias trả về Provider
+### 4.2. Library Aliases Return a Provider
 
-`libs.commons.lang3` là kiểu tương đương `Provider<MinimalExternalModuleDependency>`. Bạn có thể dùng cả Groovy DSL:
+`libs.commons.lang3` has a type equivalent to `Provider<MinimalExternalModuleDependency>`. In Groovy DSL you can use either:
 
 ~~~groovy
 dependencies {
     implementation libs.commons.lang3
-    // hoặc: implementation(libs.commons.lang3)
+    // or: implementation(libs.commons.lang3)
 }
 ~~~
 
-Không cần `.get()` để thêm dependency vào `implementation`. Nếu gọi `libs.commons.lang3.get()`, bạn lấy đối tượng dependency được unwrap, **không** có nghĩa Gradle đã tải JAR hoặc resolve tất cả transitive modules.
+There is no need to call `.get()` to add a dependency to `implementation`. Calling `libs.commons.lang3.get()` unwraps the dependency object; it **does not** mean Gradle has downloaded the JAR or resolved all transitive modules.
 
-### 4.3. Library không ghi version
+### 4.3. Libraries Without a Version
 
-TOML cho phép module không version:
+TOML allows versionless modules:
 
 ~~~toml
 [libraries]
 junit-jupiter = { module = "org.junit.jupiter:junit-jupiter" }
 ~~~
 
-Cấu hình này có ý nghĩa khi version đến từ **BOM/platform hoặc constraint khác**. Nếu không có thông tin nào để chọn version, module có thể resolve lỗi. Catalog không tự đoán latest version.
+This configuration makes sense when the version comes from a **BOM/platform or another constraint**. If nothing provides a version, the module will fail to resolve. A catalog does not guess the latest version.
 
-### 4.4. Những gì không lưu trong `[libraries]`
+### 4.4. What Is Not Stored in `[libraries]`
 
-TOML version catalog chủ ý mô tả module coordinates và versions. Nó **không trực tiếp biểu diễn**:
-- Repository URL, credentials, mirrors.
-- Exclusion của một transitive module.
-- Classifier, artifact type (`@aar`/`@zip`).
+A TOML version catalog intentionally describes module coordinates and versions. It **does not directly express**:
+- Repository URLs, credentials, mirrors.
+- Exclusions of a transitive module.
+- Classifiers, artifact types (`@aar`/`@zip`).
 - Custom capability selection.
-- Local `project(':core')` dependency.
-- Java toolchain hoặc compiler flags.
-- Task actions hay execution order.
+- Local `project(':core')` dependencies.
+- Java toolchains or compiler flags.
+- Task actions or execution order.
 
-Những nhu cầu trên được cấu hình ở Gradle build script hoặc các plugin/API tương ứng. Nếu cần classifier, Gradle hỗ trợ pattern `variantOf(libs.my.lib) { classifier('...') }` tại nơi khai dependency; không tự viết field `classifier` giả trong TOML.
+Those needs are configured in the Gradle build script or corresponding plugins/APIs. If you need a classifier, Gradle supports the `variantOf(libs.my.lib) { classifier('...') }` pattern at the dependency declaration site; do not invent a fake `classifier` field in TOML.
 
-## 5. `[bundles]`: gom nhiều library aliases
+## 5. `[bundles]`: Grouping Multiple Library Aliases
 
-Bundle tạo một **nhóm dependency requests**, không tạo artifact mới:
+A bundle creates a **group of dependency requests**, not a new artifact:
 
 ~~~toml
 [versions]
@@ -280,7 +280,7 @@ dependencies {
 }
 ~~~
 
-Tương đương thêm hai alias vào cùng một dependency scope:
+Equivalent to adding both aliases to the same dependency scope:
 
 ~~~groovy
 dependencies {
@@ -289,27 +289,27 @@ dependencies {
 }
 ~~~
 
-**Bundle không:**
-- Tạo một JAR hợp nhất.
-- Tự trở thành Maven BOM hay Gradle platform.
-- Tự ép các versions trong graph, kể cả khi entries có cùng version ref.
-- Tự chọn `api`/`implementation`/`runtimeOnly`. Scope bạn truyền bundle vào mới quyết định.
-- Tự bật JUnit Platform, đăng ký Test task hoặc áp plugin.
-- Chứa các plugin aliases từ `[plugins]` như một library bundle.
+**A bundle does not:**
+- Create a merged JAR.
+- Automatically act as a Maven BOM or Gradle platform.
+- Force versions across the graph to match, even when entries share a version ref.
+- Choose `api`/`implementation`/`runtimeOnly` on its own. The configuration you pass the bundle into decides.
+- Enable JUnit Platform, register a Test task, or apply plugins.
+- Accept plugin aliases from `[plugins]` as a library bundle.
 
-Ví dụ thực tế, bundle testing có thể gom các libraries thường dùng cùng nhau; nhưng nếu một module chỉ cần API, gom thêm engine/runtime vào compile classpath không phải lúc nào cũng tối ưu. Đừng biến bundle thành tập “toàn bộ phụ thuộc của công ty”.
+In practice, a testing bundle can group libraries commonly used together; however, if a module only needs the API, pulling engine/runtime onto the compile classpath is not always optimal. Do not turn a bundle into a “whole company's dependencies” bucket.
 
-### 5.1. Bẫy bundle và BOM
+### 5.1. The Bundle and BOM Trap
 
-Nếu TOML có aliases `junit-bom` và `junit-jupiter`, bundle gồm cả hai **không tự biến** phần tử BOM thành `platform(libs.junit.bom)`. Gradle chỉ nhận dependency notation do bundle cung cấp. Để BOM thực thi constraints, hãy khai rõ `platform(...)` bên trong dependency declarations.
+If TOML has aliases `junit-bom` and `junit-jupiter`, a bundle containing both **does not automatically wrap** the BOM item in `platform(libs.junit.bom)`. Gradle simply receives the dependency notations provided by the bundle. To have a BOM enforce constraints, declare `platform(...)` explicitly in your dependency declarations.
 
-### 5.2. Kiểu dữ liệu accessor
+### 5.2. Accessor Data Types
 
-`libs.bundles.junit` là một Provider cho `ExternalModuleDependencyBundle`. Nó là tập library dependencies; `libs.junit.jupiter.api` là Provider cho một library. Cả hai đều là các abstraction khác với một **resolved file collection** hoặc JAR.
+`libs.bundles.junit` is a Provider for `ExternalModuleDependencyBundle`. It represents a set of library dependencies; `libs.junit.jupiter.api` is a Provider for one library. Both are different abstractions from a **resolved file collection** or JAR.
 
-## 6. `[plugins]`: plugin ID và version
+## 6. `[plugins]`: Plugin ID and Version
 
-Plugin alias thuộc namespace riêng:
+Plugin aliases belong to their own namespace:
 
 ~~~toml
 [versions]
@@ -319,7 +319,7 @@ pluginUpdates = "0.52.0"
 dependency-updates = { id = "com.github.ben-manes.versions", version.ref = "pluginUpdates" }
 ~~~
 
-Trong **`build.gradle` của project**:
+In the **project's `build.gradle`**:
 
 ~~~groovy
 plugins {
@@ -327,18 +327,18 @@ plugins {
 }
 ~~~
 
-`alias(...)` đưa một plugin requirement vào Gradle **plugins DSL**. Plugin được resolve qua plugin repository (Gradle Plugin Portal hoặc repositories được khai trong `settings.gradle -> pluginManagement.repositories`), không phải do `implementation` của Java app.
+`alias(...)` passes a plugin requirement into Gradle's **plugins DSL**. The plugin is resolved via plugin repositories (Gradle Plugin Portal or repositories declared in `settings.gradle -> pluginManagement.repositories`), not by the Java app's `implementation`.
 
-- `libs.plugins.dependency.updates` biểu diễn `PluginDependency` qua Provider.
-- `libs.commons.lang3` biểu diễn library dependency qua Provider.
-- Không đặt `implementation libs.plugins.dependency.updates` để biến Gradle plugin thành library runtime.
-- Các core plugins như `java-library` hoặc `application` thường dùng trực tiếp `id 'java-library'`, không cần version alias.
+- `libs.plugins.dependency.updates` represents a `PluginDependency` via Provider.
+- `libs.commons.lang3` represents a library dependency via Provider.
+- Do not write `implementation libs.plugins.dependency.updates` to turn a Gradle plugin into a runtime library.
+- Core plugins like `java-library` or `application` are usually applied directly with `id 'java-library'`, needing no version alias.
 
-**Lưu ý:** Plugin `com.github.ben-manes.versions` và version `0.52.0` chỉ là ví dụ cú pháp; nếu không cần kiểm tra dependency updates, không bắt buộc cài plugin này. Dự án chạy đầy đủ ở phần 8 không áp plugin cộng đồng.
+**Note:** Plugin `com.github.ben-manes.versions` and version `0.52.0` are just syntax examples; if you do not need to check dependency updates, installing this plugin is not required. The complete runnable project in section 8 does not apply any community plugin.
 
-### 6.1. Root `apply false` và subprojects
+### 6.1. Root `apply false` and Subprojects
 
-Trong một multi-project build, có thể dùng:
+In a multi-project build, you can use:
 
 **Root `build.gradle` snippet:**
 
@@ -356,36 +356,36 @@ plugins {
 }
 ~~~
 
-`apply false` trong root khai plugin requirement nhưng không áp plugin ngay vào root. Plugin version còn chịu các quy tắc classpath/plugin resolution; đừng trộn version declarations khác nhau ở root/subprojects và buildscript legacy khi chưa có thiết kế rõ.
+`apply false` in root declares the plugin requirement without applying the plugin to root immediately; subprojects can still apply the plugin when needed. Plugin versions are also subject to classpath/plugin resolution rules; do not mix differing version declarations across root/subprojects and legacy buildscript blocks without a clear design.
 
-### 6.2. Catalog plugin alias không dùng trong `settings.gradle`
+### 6.2. Catalog Plugin Aliases Cannot Be Used in `settings.gradle`
 
-Gradle không hỗ trợ dùng một `[plugins]` alias được sinh từ version catalog trong **settings file hoặc settings plugin** theo cùng cách với project `plugins {}`. Nếu cần plugin ở settings level, hãy cấu hình `pluginManagement`/settings plugins theo API phù hợp, đừng copy `alias(libs.plugins...)` từ build script rồi mong chạy được.
+Gradle does not support using a `[plugins]` alias generated from a version catalog inside **settings files or settings plugins** in the same way as project `plugins {}`. If you need a plugin at the settings level, configure `pluginManagement`/settings plugins via the appropriate API rather than copying `alias(libs.plugins...)` from a build script and expecting it to work.
 
-### 6.3. Plugin version khác library version
+### 6.3. Plugin Versions Differ From Library Versions
 
-Một plugin và library có tên tương tự không tự cùng release train. Dùng một `version.ref` chung chỉ khi tài liệu chính thức của hệ sinh thái yêu cầu. Với plugin aliases, Gradle hiện hành dùng required plugin version; rich plugin version specs kiểu `strictly`/`prefer`/`reject` đã có cảnh báo/deprecation trong tài liệu mới.
+A plugin and a library with similar names do not automatically share a release train. Share a `version.ref` only when the ecosystem's official documentation calls for it. For plugin aliases, current Gradle uses the required plugin version; rich plugin version specs like `strictly`/`prefer`/`reject` carry deprecation/warnings in newer documentation.
 
-## 7. Alias normalization và các lỗi đặt tên
+## 7. Alias Normalization and Naming Pitfalls
 
-Tên `junit-jupiter-api` trong TOML được chuyển thành accessor `libs.junit.jupiter.api`. Đó là quy tắc thực tế, không phải do plugin Java định nghĩa.
+The name `junit-jupiter-api` in TOML becomes accessor `libs.junit.jupiter.api`. That is an actual rule, not something defined by the Java plugin.
 
-| TOML alias | Type-safe accessor trong Groovy DSL |
+| TOML alias | Type-safe accessor in Groovy DSL |
 | --- | --- |
 | `commons-lang3` | `libs.commons.lang3` |
 | `junit-jupiter-api` | `libs.junit.jupiter.api` |
 | `junit-platform-launcher` | `libs.junit.platform.launcher` |
 | `ktor-client-core` | `libs.ktor.client.core` |
 | `guava` | `libs.guava` |
-| `dependency-updates` trong `[plugins]` | `libs.plugins.dependency.updates` |
-| `junit` trong `[bundles]` | `libs.bundles.junit` |
-| `commons` trong `[versions]` | `libs.versions.commons` |
+| `dependency-updates` in `[plugins]` | `libs.plugins.dependency.updates` |
+| `junit` in `[bundles]` | `libs.bundles.junit` |
+| `commons` in `[versions]` | `libs.versions.commons` |
 
-Dấu `-` hoặc `_` có thể tạo đường accessor phân cấp; tên dạng camelCase giúp tránh một số subgroup clashes.
+Hyphens `-` or underscores `_` create hierarchical accessor paths; camelCase names help avoid certain subgroup clashes.
 
-### 7.1. Hai alias tạo cùng accessor
+### 7.1. Two Aliases Generating the Same Accessor
 
-Ví dụ hai tên gần giống:
+For example, two similar names:
 
 ~~~toml
 [libraries]
@@ -393,23 +393,23 @@ someAlias = { module = "org.example:a", version = "1.0" }
 some-alias = { module = "org.example:b", version = "1.0" }
 ~~~
 
-Gradle có thể báo accessor name clash khi chúng normalize về cùng đường truy cập. Đổi alias thành hai tên rõ ràng như `firstAlias` và `secondAlias`. Đừng chỉ đổi dấu gạch nối mà vẫn tạo cùng accessor.
+Gradle may report an accessor name clash when they normalize to the same access path. Rename the aliases to two distinct names like `firstAlias` and `secondAlias`. Do not merely swap hyphens and still end up with the same accessor.
 
-### 7.2. Parent-child accessor
+### 7.2. Parent-Child Accessors
 
-Ví dụ `[versions]` có cả `jackson` và `jackson-databind`, node `libs.versions.jackson` có thể trở thành subgroup accessor. Tài liệu Gradle cho phép dùng `libs.versions.jackson.asProvider()` để lấy version ở node cha nếu bạn không thể đổi alias. Trong catalog do chính bạn quản lý, tên tránh xung đột thường dễ bảo trì hơn.
+For example, if `[versions]` has both `jackson` and `jackson-databind`, the `libs.versions.jackson` node can become a subgroup accessor. Gradle documentation permits calling `libs.versions.jackson.asProvider()` to retrieve the parent node's version if you cannot rename the alias. In a catalog you maintain yourself, collision-free names are usually easier to maintain.
 
-### 7.3. Tên reserved
+### 7.3. Reserved Names
 
-Một số tên như `extensions`, `class` và `convention` là reserved. Với **library alias**, `bundles`, `versions`, `plugins` không được dùng làm first subgroup. Ví dụ `versions-dependency` là tên không hợp lệ; `dependency-versions` hoặc `versionsDependency` là hướng đặt tên khác.
+Certain names such as `extensions`, `class`, and `convention` are reserved. For **library aliases**, `bundles`, `versions`, and `plugins` cannot be used as the first subgroup. For instance, `versions-dependency` is invalid; `dependency-versions` or `versionsDependency` are alternative naming choices.
 
-Hãy dùng tên nhất quán, có ý nghĩa (ecosystem + artifact), ví dụ `junit-jupiter-api` và `commons-lang3`, thay vì `util` hoặc `latest`.
+Use consistent, meaningful names (ecosystem + artifact), such as `junit-jupiter-api` and `commons-lang3`, rather than `util` or `latest`.
 
-## 8. Bài thực hành hoàn chỉnh: Java 17, Commons Lang và JUnit
+## 8. Complete Lab: Java 17, Commons Lang, and JUnit
 
-Bài thực hành này khai cả bốn TOML sections, dùng library alias và bundle trong một ứng dụng Java 17 chạy thật. Plugin alias được **khai nhưng không áp dụng** trong phần chạy chính, vì Java core plugin đủ cho ví dụ.
+This lab declares all four TOML sections and uses library aliases and a bundle in a real runnable Java 17 application. The plugin alias is **declared but not applied** in the main execution path, because core Java plugins suffice for the example.
 
-### 8.1. Cấu trúc dự án
+### 8.1. Project Structure
 
 ~~~text
 gradle-catalog-lab/
@@ -427,7 +427,7 @@ gradle-catalog-lab/
     └── test/java/demo/AppTest.java
 ~~~
 
-Điều kiện: Gradle Wrapper tương thích với Java 17, máy có JDK 17 hoặc toolchain provisioning phù hợp, mạng hoặc cache Maven Central để tải thư viện. Nếu chưa có Wrapper, dùng Gradle đã cài để chạy `gradle wrapper` rồi commit các file Wrapper.
+Prerequisites: a Gradle Wrapper compatible with Java 17, a JDK 17 installed or suitable toolchain provisioning, and internet access or Maven Central cache to download libraries. If the Wrapper is absent, use an installed Gradle to run `gradle wrapper` and commit the Wrapper files.
 
 ### 8.2. `settings.gradle`
 
@@ -435,9 +435,9 @@ gradle-catalog-lab/
 rootProject.name = 'gradle-catalog-lab'
 ~~~
 
-Không import TOML thủ công vì Gradle tự phát hiện `gradle/libs.versions.toml`.
+No manual TOML import is needed because Gradle auto-discovers `gradle/libs.versions.toml`.
 
-### 8.3. `gradle/libs.versions.toml` — toàn bộ
+### 8.3. `gradle/libs.versions.toml` — Complete
 
 ~~~toml
 [versions]
@@ -460,15 +460,15 @@ junit = ["junit-jupiter-api", "junit-jupiter-engine"]
 dependency-updates = { id = "com.github.ben-manes.versions", version.ref = "pluginUpdates" }
 ~~~
 
-Ở đây:
-- `commons` được dùng bởi library `commons-lang3`.
-- `junit` dùng chung cho Jupiter API và engine.
-- `junitPlatform` cấp version Launcher tương thích với JUnit 5.11.4.
-- Bundle `junit` dùng hai aliases trong `[libraries]`.
-- Plugin alias `dependency-updates` đã tồn tại nhưng **không tự bật plugin**.
-- Repository không được khai trong TOML; sẽ có trong `build.gradle`.
+Here:
+- `commons` is used by library `commons-lang3`.
+- `junit` is shared between Jupiter API and engine.
+- `junitPlatform` supplies a Launcher version compatible with JUnit 5.11.4.
+- Bundle `junit` uses two aliases from `[libraries]`.
+- Plugin alias `dependency-updates` exists but **does not enable the plugin automatically**.
+- Repositories are not declared in TOML; they go in `build.gradle`.
 
-### 8.4. `build.gradle` — toàn bộ
+### 8.4. `build.gradle` — Complete
 
 ~~~groovy
 plugins {
@@ -501,14 +501,14 @@ tasks.named('test', Test) {
 }
 ~~~
 
-Lý do từng phần:
-1. `application` tạo Java project/run task, không cần external plugin.
-2. `mavenCentral()` là **nguồn tải** libraries. Catalog không chứa URL.
-3. Java toolchain yêu cầu JDK 17.
-4. `libs.commons.lang3` thêm Commons Lang vào main classpath.
-5. `libs.bundles.junit` thêm Jupiter API và engine vào test dependencies.
-6. `libs.junit.platform.launcher` cấp JUnit Platform launcher lúc test runtime.
-7. `useJUnitPlatform()` chọn JUnit Platform để thực thi `@Test`.
+Rationale for each part:
+1. `application` sets up the Java project and `run` task without external plugins.
+2. `mavenCentral()` is the **download source** for libraries. Catalogs do not hold URLs.
+3. The Java toolchain requires JDK 17.
+4. `libs.commons.lang3` adds Commons Lang to the main classpath.
+5. `libs.bundles.junit` adds Jupiter API and engine to test dependencies.
+6. `libs.junit.platform.launcher` supplies the JUnit Platform launcher at test runtime.
+7. `useJUnitPlatform()` selects JUnit Platform to execute `@Test`.
 
 ### 8.5. `src/main/java/demo/App.java`
 
@@ -531,7 +531,7 @@ public final class App {
 }
 ~~~
 
-`App.java`/package trùng đường dẫn. `StringUtils.capitalize("gradle")` tạo `"Gradle"`, vì vậy stdout chương trình có thể xác định trước.
+`App.java`/package matches the directory path. `StringUtils.capitalize("gradle")` produces `"Gradle"`, so program stdout is predictable.
 
 ### 8.6. `src/test/java/demo/AppTest.java`
 
@@ -550,9 +550,9 @@ public final class AppTest {
 }
 ~~~
 
-Đây là một JUnit 5 test có `@Test` thật, không phải method không được runner phát hiện. `testImplementation` chứa API/engine, `testRuntimeOnly` chứa Launcher, còn Test task được cấu hình JUnit Platform.
+This is a real JUnit 5 test with `@Test`, not a method missed by the runner. `testImplementation` holds API/engine, `testRuntimeOnly` holds the Launcher, and the Test task is configured for JUnit Platform.
 
-### 8.7. Chạy bài thực hành
+### 8.7. Running the Lab
 
 ~~~bash
 ./gradlew run --quiet
@@ -562,19 +562,19 @@ public final class AppTest {
 ./gradlew dependencyInsight --configuration runtimeClasspath --dependency commons-lang3
 ~~~
 
-**Stdout chính xác của Java application khi `run --quiet` (bỏ qua log khác của Gradle nếu môi trường có):**
+**Exact stdout of the Java application with `run --quiet` (ignoring other Gradle logs if present in your environment):**
 
 ~~~text
 Catalog OK: Gradle
 ~~~
 
-`./gradlew test` phải hoàn thành thành công nếu môi trường và thư viện/Gradle tương thích. **Không có stdout từ JUnit test cố định**, vì Gradle hiển thị task states/progress theo phiên bản và có thể báo `UP-TO-DATE`. Muốn xem test report hãy xem output báo cáo do Test task tạo.
+`./gradlew test` should finish successfully if the environment and libraries/Gradle are compatible. **There is no fixed stdout from JUnit tests**, because Gradle renders task states/progress depending on its version and may report `UP-TO-DATE`. To inspect test results, check the report generated by the Test task.
 
-`dependencies` cho bạn đồ thị theo **resolvable configuration**, giúp kiểm tra `runtimeClasspath` của app và `testRuntimeClasspath`. `dependencyInsight` cho biết version cuối và nguyên nhân chọn một module, thay vì chỉ nhìn version ref.
+`dependencies` shows the graph for a **resolvable configuration**, letting you verify the app's `runtimeClasspath` and `testRuntimeClasspath`. `dependencyInsight` shows the final version and selection reason for a module instead of looking only at the version ref.
 
-### 8.8. Áp dụng plugin alias (mở rộng tùy chọn)
+### 8.8. Applying the Plugin Alias (Optional Extension)
 
-Sau khi chạy lab thành công, thay block `plugins` bằng:
+After running the lab successfully, replace the `plugins` block with:
 
 ~~~groovy
 plugins {
@@ -583,17 +583,17 @@ plugins {
 }
 ~~~
 
-Sau đó thử:
+Then try:
 
 ~~~bash
 ./gradlew tasks --all
 ~~~
 
-Plugin alias mới cần được resolve qua plugin repositories; nếu Plugin Portal hoặc plugin version không truy cập được trong môi trường, bước tùy chọn này có thể thất bại. Nó **không cần thiết** cho Java app và JUnit test của bài lab.
+The new plugin alias must be resolved via plugin repositories; if the Plugin Portal or plugin version is unreachable in your environment, this optional step may fail. It is **not required** for the Java app and JUnit test of the lab.
 
-## 9. Một catalog dùng cho nhiều subprojects
+## 9. One Catalog Used Across Multiple Subprojects
 
-Giả sử:
+Suppose:
 
 ~~~text
 multi-project/
@@ -610,7 +610,7 @@ rootProject.name = 'multi-project'
 include 'core', 'app'
 ~~~
 
-Nếu file TOML nằm đúng default location, cả `:core` và `:app` đều có thể dùng `libs`.
+If the TOML file is in the default location, both `:core` and `:app` can use `libs`.
 
 **`core/build.gradle` snippet:**
 
@@ -637,13 +637,13 @@ dependencies {
 }
 ~~~
 
-Đây chỉ là snippets giải thích phạm vi catalog; để chạy phải thêm repositories ở phạm vi phù hợp, Java sources và `application.mainClass`.
+These are only snippets explaining catalog scope; to run them, add repositories in the proper scope, Java sources, and `application.mainClass`.
 
-**Phân biệt:** Catalog dùng chung **tên và coordinates**, không tự thêm Commons Lang vào mọi subproject. Mỗi project quyết định có gọi `api`/`implementation`/`testImplementation` hay không. `api`/`implementation` do Java Library plugin quyết định khả năng lộ dependency sang consumer compile/runtime; catalog không quyết định API exposure.
+**Distinction:** A catalog shares **names and coordinates**; it does not automatically add Commons Lang to every subproject. Each project decides whether to call `api`/`implementation`/`testImplementation`. `api`/`implementation` is determined by the Java Library plugin for exposing dependencies to consumer compile/runtime; the catalog does not control API exposure.
 
-### 9.1. Dùng repositories tập trung
+### 9.1. Using Centralized Repositories
 
-Trong `settings.gradle` có thể cấu hình:
+In `settings.gradle`, you can configure:
 
 ~~~groovy
 import org.gradle.api.initialization.resolve.RepositoriesMode
@@ -656,34 +656,34 @@ dependencyResolutionManagement {
 }
 ~~~
 
-Nếu bật `FAIL_ON_PROJECT_REPOS`, không khai `repositories { mavenCentral() }` trong các `build.gradle` dự án vì policy có thể từ chối. Đây là **cơ chế repository management**, không phải một phần của bốn TOML sections.
+If `FAIL_ON_PROJECT_REPOS` is enabled, do not declare `repositories { mavenCentral() }` in project `build.gradle` files because the policy will reject it. This is a **repository management mechanism**, not part of the four TOML sections.
 
-### 9.2. Không nhầm plugin repository với library repository
+### 9.2. Do Not Confuse Plugin Repositories With Library Repositories
 
-- `pluginManagement.repositories` trong settings: nguồn resolve plugin IDs/markers.
-- `dependencyResolutionManagement.repositories` hoặc project `repositories`: nguồn resolve libraries.
-- `publishing.repositories`: nơi upload artifact, không phải nơi tải dependency cho compilation.
+- `pluginManagement.repositories` in settings: source for resolving plugin IDs/markers.
+- `dependencyResolutionManagement.repositories` or project `repositories`: source for resolving libraries.
+- `publishing.repositories`: upload destination for artifacts, not where dependencies are downloaded for compilation.
 
-Catalog aliases không thay thế ba phạm vi này.
+Catalog aliases do not replace these three scopes.
 
-## 10. Catalog khác BOM/platform: hai cơ chế bổ sung cho nhau
+## 10. Catalogs Differ From BOMs/Platforms: Two Complementary Mechanisms
 
-Bối cảnh module là **Catalog và platform**, nên phải phân biệt hai khái niệm:
+The module context is **Catalogs and platforms**, so we must distinguish the two concepts:
 
-| Tiêu chí | Version Catalog | BOM / Gradle platform |
+| Criterion | Version Catalog | BOM / Gradle Platform |
 | --- | --- | --- |
-| Nội dung | Dependency aliases, version requests, bundles, plugin IDs | Constraints/version alignment cho modules |
-| Cách dùng | `libs.<alias>`, `libs.bundles.*`, `libs.plugins.*` | `platform(...)`, `enforcedPlatform(...)` |
-| Có quyết định selected version chắc chắn? | Không; conflict resolution có thể chọn khác | Constraints tác động resolution; enforced platform có ngữ nghĩa mạnh hơn |
-| Có tự mang code vào classpath? | Không; cần declaration trên configuration | Thông thường platform cung cấp constraints, không phải JAR |
-| Có gom nhiều libraries? | `[bundles]` gom aliases | BOM quản lý version constraints, không phải bundle các JAR |
-| Có là Gradle plugin alias? | Có, `[plugins]` | Không thay thế plugin declaration |
+| Contents | Dependency aliases, version requests, bundles, plugin IDs | Constraints/version alignment for modules |
+| Usage | `libs.<alias>`, `libs.bundles.*`, `libs.plugins.*` | `platform(...)`, `enforcedPlatform(...)` |
+| Guarantees selected version? | No; conflict resolution can pick another | Constraints influence resolution; enforced platform has stronger semantics |
+| Brings code onto classpath itself? | No; requires declaration on a configuration | Typically a platform provides constraints, not JARs |
+| Groups multiple libraries? | `[bundles]` groups aliases | A BOM manages version constraints, not a bundle of JARs |
+| Serves as Gradle plugin alias? | Yes, `[plugins]` | Does not replace plugin declarations |
 
-**Catalog là danh bạ. Platform/BOM là tập quy tắc version cho graph. Dependency locking ghi lại selected versions để tăng khả năng tái lập.**
+**A catalog is an address book. A platform/BOM is a set of version rules for the graph. Dependency locking records selected versions to improve reproducibility.**
 
-### 10.1. BOM với library alias không có version
+### 10.1. BOM With Versionless Library Aliases
 
-Có thể viết TOML:
+You can write TOML:
 
 ~~~toml
 [versions]
@@ -694,7 +694,7 @@ junit-bom = { module = "org.junit:junit-bom", version.ref = "junit" }
 junit-jupiter = { module = "org.junit.jupiter:junit-jupiter" }
 ~~~
 
-Trong project có Maven Central:
+In a project with Maven Central:
 
 ~~~groovy
 dependencies {
@@ -707,42 +707,42 @@ tasks.named('test', Test) {
 }
 ~~~
 
-Giải thích:
-- `libs.junit.bom` chỉ cung cấp Maven coordinate của BOM; phải dùng `platform(...)` để áp constraints.
-- `libs.junit.jupiter` không có version. Khi BOM được import trên cùng dependency resolution context, constraints từ BOM có thể cung cấp version cho module.
-- Phần snippet minh họa chưa bao gồm Test launcher nếu Gradle/JUnit setup cần; đây không phải bản thay thế hoàn chỉnh cho lab phần 8.
-- Một bundle có chứa `junit-bom` **không tự wrap** dependency ấy bằng `platform(...)`.
+Explanation:
+- `libs.junit.bom` only supplies the BOM's Maven coordinate; you must use `platform(...)` to apply constraints.
+- `libs.junit.jupiter` has no version. When the BOM is imported in the same dependency resolution context, constraints from the BOM can provide the version for the module.
+- This illustrative snippet omits the Test launcher if your Gradle/JUnit setup needs it; it is not a complete replacement for the lab in section 8.
+- A bundle containing `junit-bom` **does not automatically wrap** that dependency with `platform(...)`.
 
-### 10.2. Catalog version không ép kết quả conflict resolution
+### 10.2. A Catalog Version Does Not Force Conflict Resolution
 
-Giả sử trong catalog có `example-core = ...:1.2.0`, nhưng một module khác yêu cầu `...:core:1.5.0`. Gradle có thể chọn `1.5.0` nếu graph constraints/version selection cho phép. Vì vậy `libs.versions.example.get()` chỉ cho biết value được khai, không phải selected version.
+Suppose the catalog has `example-core = ...:1.2.0`, while another module requests `...:core:1.5.0`. Gradle can pick `1.5.0` if graph constraints/version selection allow it. Thus `libs.versions.example.get()` only tells you the declared value, not the selected version.
 
-Nếu dự án cần reproducibility:
-- Chọn BOM/platform constraints khi dependencies đi theo release train.
-- Dùng dependency locking khi cần ghi lại resolved versions.
-- Dùng rich version constraints khi có version bị cấm hoặc compatibility boundary.
-- Dùng dependency verification và repository policy cho trust/integrity.
+If the project requires reproducibility:
+- Choose BOM/platform constraints when dependencies follow a release train.
+- Use dependency locking when resolved versions must be recorded.
+- Use rich version constraints when specific versions are banned or compatibility boundaries exist.
+- Use dependency verification and repository policies for trust/integrity.
 
-Không dùng một bundle hoặc một dòng catalog version như lời hứa “mọi machine chắc chắn resolve đúng version đó”.
+Never treat a bundle or a catalog version line as a promise that “every machine is guaranteed to resolve that exact version”.
 
-## 11. Nâng cấp versions và cách kiểm tra thực tế
+## 11. Upgrading Versions and Checking Actual Results
 
-Một thay đổi version catalog cần xét cả ảnh hưởng compile/runtime/test:
+A version catalog change requires checking impacts across compile/runtime/test:
 
-1. Kiểm tra phiên bản mới tương thích Gradle Wrapper, JDK và plugin ecosystem.
-2. Đổi đúng một `[versions]` key, hoặc version trong library alias.
-3. Chạy `./gradlew test` và các integration tasks của dự án.
-4. Xem `dependencies` / `dependencyInsight` của configuration liên quan.
-5. Nếu dùng locks, cập nhật lock state theo quy trình của build.
-6. Kiểm tra runtime behavior và release notes trước khi phát hành.
+1. Verify the new version is compatible with the Gradle Wrapper, JDK, and plugin ecosystem.
+2. Update the exact `[versions]` key or the version inside the library alias.
+3. Run `./gradlew test` and the project's integration tasks.
+4. Inspect `dependencies` / `dependencyInsight` for the relevant configurations.
+5. If locks are used, update lock state according to the build's workflow.
+6. Check runtime behavior and release notes before releasing.
 
-**Đừng chỉ sửa phiên bản trong TOML rồi kết luận đã nâng dependency.** Nếu library alias không được một project sử dụng, nó không ảnh hưởng classpath. Nếu selected version do platform/constraint mạnh hơn quyết định, kết quả cũng có thể khác version trong TOML.
+**Never simply edit the version in TOML and conclude the dependency has been upgraded.** If a library alias is unused by a project, it does not affect the classpath. If a stronger platform/constraint determines the selected version, the result can also differ from the version in TOML.
 
-## 12. Đặt catalogs khác ngoài file mặc định
+## 12. Defining Additional Catalogs Outside the Default File
 
-Một build có thể có nhiều version catalogs theo mục đích, nhưng phần lớn dự án nên bắt đầu với **một `libs.versions.toml`** để tránh số lượng accessors/versions bị phân tán.
+A build can have multiple version catalogs by purpose, though most projects should start with **one `libs.versions.toml`** to avoid scattering accessors/versions.
 
-Giả sử:
+Suppose:
 
 ~~~text
 gradle/
@@ -751,7 +751,7 @@ gradle/
 └── test-libs.versions.toml
 ~~~
 
-Trong **`settings.gradle`**:
+In **`settings.gradle`**:
 
 ~~~groovy
 dependencyResolutionManagement {
@@ -766,11 +766,11 @@ dependencyResolutionManagement {
 }
 ~~~
 
-Kết quả có thêm `tools` và `testLibs` accessors trong các project; `libs` mặc định vẫn đến từ file default.
+As a result, projects gain `tools` and `testLibs` accessors; the default `libs` still comes from the default file.
 
-**Lỗi:** gọi `from(...)` hai lần cho cùng catalog. Một `VersionCatalogBuilder` chỉ nhận một nguồn import bằng `from(...)`. Muốn bổ sung dữ liệu, dùng method builder như `version(...)`, `library(...)` hoặc một catalog khác, không gộp hai `from` vào cùng catalog.
+**Error:** calling `from(...)` twice for the same catalog. A `VersionCatalogBuilder` accepts only one import source via `from(...)`. To add entries, use builder methods like `version(...)`, `library(...)`, or a separate catalog—do not combine two `from` calls into the same catalog.
 
-Ví dụ override version sau import:
+Example of overriding a version after import:
 
 ~~~groovy
 dependencyResolutionManagement {
@@ -783,11 +783,11 @@ dependencyResolutionManagement {
 }
 ~~~
 
-Snippet này cần file `gradle/shared.versions.toml` tồn tại và catalog đó chứa alias/ref có ý nghĩa. Project sẽ gọi `sharedLibs.<alias>`, không tự đổi thành `libs.<alias>`.
+This snippet requires `gradle/shared.versions.toml` to exist and contain the relevant alias/ref. Projects will call `sharedLibs.<alias>`; it does not automatically become `libs.<alias>`.
 
-### 12.1. `buildSrc` là build riêng
+### 12.1. `buildSrc` Is a Separate Build
 
-`buildSrc` **không tự kế thừa** catalog của main build. Nếu muốn dùng `libs` trong `buildSrc/build.gradle`, import tại `buildSrc/settings.gradle`:
+`buildSrc` **does not automatically inherit** the main build's catalog. To use `libs` inside `buildSrc/build.gradle`, import it in `buildSrc/settings.gradle`:
 
 ~~~groovy
 dependencyResolutionManagement {
@@ -799,22 +799,22 @@ dependencyResolutionManagement {
 }
 ~~~
 
-Đường dẫn tương đối ở ví dụ giả định `buildSrc/` nằm cạnh `gradle/` tại root. Nếu cấu trúc khác, phải điều chỉnh. Included builds cũng có catalog/settings context riêng.
+The relative path in the example assumes `buildSrc/` sits alongside `gradle/` at the root. If the layout differs, adjust accordingly. Included builds also have their own catalog/settings contexts.
 
-Trong **precompiled script plugins** thuộc buildSrc, không thể luôn gọi trực tiếp `alias(libs.plugins.somePlugin)` trong `plugins {}` như ở normal project; build logic có những quy tắc plugin classpath riêng. Hãy đọc tài liệu build logic khi triển khai convention plugins.
+In **precompiled script plugins** inside `buildSrc`, you cannot always call `alias(libs.plugins.somePlugin)` directly inside `plugins {}` as in a normal project; build logic has its own plugin classpath rules. Consult the build-logic documentation when implementing convention plugins.
 
-## 13. Công dụng nâng cao và giới hạn của TOML
+## 13. Advanced Uses and Limitations of TOML
 
 ### 13.1. Classifier
 
-Trong TOML:
+In TOML:
 
 ~~~toml
 [libraries]
 my-lib = { module = "com.example:my-lib", version = "1.0.0" }
 ~~~
 
-Nếu cần classifier của một module, ví dụ artifact native:
+If a classifier of a module is needed, such as a native artifact:
 
 ~~~groovy
 dependencies {
@@ -824,9 +824,9 @@ dependencies {
 }
 ~~~
 
-Đây là snippet minh họa; yêu cầu artifact có classifier thật trên repository. Không tự thêm `classifier = ...` vào `[libraries]` vì catalog không hỗ trợ field ấy. Với Gradle Module Metadata variant-aware, cân nhắc chọn variant bằng attributes/capabilities thay vì classifier khi phù hợp.
+This is an illustrative snippet; the artifact with that classifier must actually exist in the repository. Do not add `classifier = ...` in `[libraries]`, because catalogs do not support that field. With variant-aware Gradle Module Metadata, prefer selecting variants via attributes/capabilities instead of classifiers when appropriate.
 
-### 13.2. Excluding transitive dependency
+### 13.2. Excluding a Transitive Dependency
 
 ~~~groovy
 dependencies {
@@ -836,38 +836,38 @@ dependencies {
 }
 ~~~
 
-Đây chỉ minh họa syntax exclude, **không khẳng định Commons Lang thực sự kéo module `legacy-helper`**. Exclusion thuộc dependency declaration, không phải TOML library alias. Chỉ exclude sau khi kiểm tra graph, tránh runtime failure vì bỏ một dependency cần thiết.
+This only illustrates exclude syntax and **does not claim Commons Lang actually pulls in `legacy-helper`**. Exclusions belong to the dependency declaration, not the TOML library alias. Only exclude after inspecting the graph, avoiding runtime failures from dropping a needed dependency.
 
-### 13.3. Không lưu secrets
+### 13.3. Do Not Store Secrets
 
-Version catalog thường được commit lên Git. Đừng lưu repository password, API key, signing key hoặc token CI trong TOML. Những dữ liệu đó thuộc Gradle credentials APIs/Provider/env/secret store với quyền truy cập thích hợp.
+Version catalogs are usually committed to Git. Never store repository passwords, API keys, signing keys, or CI tokens in TOML. Such data belongs in Gradle credentials APIs/Providers/env/secret stores with proper access control.
 
-### 13.4. Không dùng catalog như policy bảo mật
+### 13.4. Do Not Treat a Catalog as a Security Policy
 
-Catalog không tự xác thực artifact checksum/signature, không cấm repository không tin cậy và không đảm bảo transitive dependencies an toàn. Kết hợp với dependency verification, repository content filtering, dependency locking và CI tests nếu dự án có yêu cầu supply-chain security.
+A catalog does not verify artifact checksums/signatures, block untrusted repositories, or guarantee transitive dependencies are safe. Combine it with dependency verification, repository content filtering, dependency locking, and CI tests if your project has supply-chain security requirements.
 
-## 14. Chẩn đoán lỗi version catalog
+## 14. Diagnosing Version Catalog Errors
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| `libs` không tồn tại | File sai đường dẫn hoặc build logic thuộc build riêng | Dùng `gradle/libs.versions.toml`; import riêng ở buildSrc |
-| Không có `libs.commons.lang3` | Alias TOML không phải `commons-lang3` hoặc accessor mismatch | Đọc alias và quy tắc normalize |
-| `version.ref` trỏ khóa không tồn tại | Thiếu `[versions]` key | Khai version key hoặc sửa ref |
-| Bundle báo thiếu alias | `[bundles]` tham chiếu tên không có trong `[libraries]` | Sửa danh sách aliases |
-| Plugin alias không resolve | ID/version hoặc `pluginManagement.repositories` sai | Kiểm tra plugin marker và plugin repositories |
-| Dùng plugin alias trong settings báo lỗi | Catalog plugin aliases không dùng như project plugins tại settings | Dùng settings/pluginManagement API phù hợp |
-| `libs.versions.*` in A nhưng dependency graph chọn B | Catalog chỉ định requested version; conflict/constraints chọn khác | Kiểm tra `dependencyInsight` |
-| Bundle không chạy JUnit 5 | Chưa có engine/launcher hoặc `useJUnitPlatform()` | Khai đủ test deps và test task |
-| Versionless module không resolve | Không có BOM/platform hoặc constraint | Thêm version hoặc import platform |
-| TOML duplicate key | Hai aliases cùng key trong một section | Đổi tên/hợp nhất |
-| Accessor name clash | Hai aliases normalize thành một đường | Chọn tên khác thực sự |
-| Reserved alias name | `class`, `extensions`, `convention`, first subgroup `versions`/`bundles`/`plugins` | Đổi tên hợp lệ |
-| `from(...)` dùng nhiều lần | Một catalog builder chỉ nhận một import source | Dùng một source hoặc nhiều catalogs |
-| `libs` không có ở `buildSrc` | Build khác scope | Import ở `buildSrc/settings.gradle` |
-| Thêm library alias nhưng compiler không thấy class | Chưa dùng `implementation`/`api` trong project, hoặc thiếu repo | Thêm dependency declaration và repository |
-| TOML có `plugins` nhưng plugin không được áp dụng | Khai trong catalog không đồng nghĩa áp dụng plugin | Gọi `alias(libs.plugins...)` trong `plugins {}` của project |
+| `libs` does not exist | File at wrong path or build logic belongs to separate build | Use `gradle/libs.versions.toml`; import separately in buildSrc |
+| Missing `libs.commons.lang3` | TOML alias is not `commons-lang3` or accessor mismatch | Check alias and normalization rules |
+| `version.ref` points to nonexistent key | Missing `[versions]` key | Declare the version key or fix the ref |
+| Bundle reports missing alias | `[bundles]` references a name absent from `[libraries]` | Fix the alias list |
+| Plugin alias fails to resolve | Wrong ID/version or `pluginManagement.repositories` | Check plugin marker and plugin repositories |
+| Using plugin alias in settings fails | Catalog plugin aliases cannot be used like project plugins in settings | Use appropriate settings/pluginManagement APIs |
+| `libs.versions.*` prints A but dependency graph picks B | Catalog only specifies requested version; conflict/constraints pick another | Check `dependencyInsight` |
+| Bundle does not run JUnit 5 | Missing engine/launcher or `useJUnitPlatform()` | Declare complete test deps and configure test task |
+| Versionless module fails to resolve | No BOM/platform or constraint | Add version or import platform |
+| TOML duplicate key | Two aliases with the same key in one section | Rename or merge |
+| Accessor name clash | Two aliases normalize to the same path | Choose genuinely distinct names |
+| Reserved alias name | `class`, `extensions`, `convention`, first subgroup `versions`/`bundles`/`plugins` | Rename to a valid identifier |
+| `from(...)` used multiple times | One catalog builder accepts only one import source | Use one source or multiple catalogs |
+| `libs` missing in `buildSrc` | Different build scope | Import in `buildSrc/settings.gradle` |
+| Added library alias but compiler cannot find class | Not used in `implementation`/`api` in project, or missing repo | Add dependency declaration and repository |
+| TOML has `plugins` but plugin is not applied | Declaring in catalog does not apply the plugin | Call `alias(libs.plugins...)` in project's `plugins {}` |
 
-### 14.1. Bộ lệnh kiểm chứng
+### 14.1. Verification Command Set
 
 ~~~bash
 ./gradlew help
@@ -878,28 +878,28 @@ Catalog không tự xác thực artifact checksum/signature, không cấm reposi
 ./gradlew test --info
 ~~~
 
-- `help` là kiểm tra nhanh lỗi parse TOML/alias/accessor khi Gradle cấu hình build.
-- `dependencies` hiển thị graph của configuration được yêu cầu, không phải JAR list cố định cho mọi task.
-- `dependencyInsight` cho selected versions và các lý do resolution.
-- `--info` giúp chẩn đoán nhưng có thể chứa thông tin môi trường; tránh chia sẻ logs chứa credentials.
+- `help` is a quick check for TOML/alias/accessor parsing errors when Gradle configures the build.
+- `dependencies` displays the graph of the requested configuration, not a fixed JAR list for every task.
+- `dependencyInsight` provides selected versions and resolution reasons.
+- `--info` helps diagnosis but may include environment details; avoid sharing logs containing credentials.
 
-**Quy trình sửa:** kiểm tra file path → TOML syntax → section của alias → accessor mapping → repository scope → selected version → task/test runtime. Không xóa Gradle caches như phản xạ đầu tiên: điều đó không sửa alias/`version.ref` sai.
+**Troubleshooting flow:** check file path → TOML syntax → alias section → accessor mapping → repository scope → selected version → task/test runtime. Do not wipe Gradle caches as a knee-jerk first reaction: that will not fix a wrong alias/`version.ref`.
 
-## 15. Bài tập có đáp án
+## 15. Exercises With Answers
 
-### Bài 1 — Nhớ bốn sections
+### Exercise 1 — Remembering the Four Sections
 
-Hỏi: `[versions]`, `[libraries]`, `[bundles]`, `[plugins]` dùng cho những dữ liệu nào?
+Question: What data do `[versions]`, `[libraries]`, `[bundles]`, and `[plugins]` store?
 
-**Đáp án:** Version keys/rich constraints; module coordinates; nhóm library aliases; Gradle plugin IDs/versions.
+**Answer:** Version keys/rich constraints; module coordinates; groups of library aliases; Gradle plugin IDs/versions.
 
-### Bài 2 — Tên accessor
+### Exercise 2 — Accessor Names
 
-TOML có `commons-lang3` và `junit-jupiter-api` trong `[libraries]`. Cách gọi ở Groovy DSL?
+TOML has `commons-lang3` and `junit-jupiter-api` in `[libraries]`. How are they referenced in Groovy DSL?
 
-**Đáp án:** `libs.commons.lang3` và `libs.junit.jupiter.api`.
+**Answer:** `libs.commons.lang3` and `libs.junit.jupiter.api`.
 
-### Bài 3 — Ref sai
+### Exercise 3 — Broken Ref
 
 ~~~toml
 [versions]
@@ -909,87 +909,87 @@ jupiter = "5.11.4"
 junit-api = { module = "org.junit.jupiter:junit-jupiter-api", version.ref = "junit" }
 ~~~
 
-**Đáp án:** `version.ref` trỏ đến `junit` nhưng chỉ có `jupiter`. Sửa version key hoặc ref.
+**Answer:** `version.ref` points to `junit`, but only `jupiter` exists. Fix the version key or the ref.
 
-### Bài 4 — Bundle là gì?
+### Exercise 4 — What Is a Bundle?
 
-`[bundles] junit = ["junit-jupiter-api", "junit-jupiter-engine"]` có tải một artifact `junit-bundle.jar` không?
+Does `[bundles] junit = ["junit-jupiter-api", "junit-jupiter-engine"]` download an artifact named `junit-bundle.jar`?
 
-**Đáp án:** Không. Nó thêm hai dependency declarations khi dùng `libs.bundles.junit` trên một configuration. Nó không phải JAR hoặc BOM.
+**Answer:** No. It adds two dependency declarations when `libs.bundles.junit` is used on a configuration. It is neither a JAR nor a BOM.
 
-### Bài 5 — Plugin alias
+### Exercise 5 — Plugin Alias
 
-Có `[plugins] dependency-updates = ...`. Dùng ở đâu?
+Given `[plugins] dependency-updates = ...`. Where is it used?
 
-**Đáp án:** `plugins { alias(libs.plugins.dependency.updates) }` trong project `build.gradle`. Không dùng như `implementation libs.plugins...` hoặc mặc định trong settings plugin.
+**Answer:** `plugins { alias(libs.plugins.dependency.updates) }` in project `build.gradle`. Not used as `implementation libs.plugins...` or by default in settings plugins.
 
-### Bài 6 — Java runtime
+### Exercise 6 — Java Runtime
 
-Dựa trên lab, lệnh `./gradlew run --quiet` in gì?
+Based on the lab, what does `./gradlew run --quiet` print?
 
-**Đáp án:** `Catalog OK: Gradle`. App dùng Commons Lang qua `libs.commons.lang3`. Test kiểm tra chuỗi đó qua JUnit.
+**Answer:** `Catalog OK: Gradle`. The app uses Commons Lang via `libs.commons.lang3`. The test verifies that string via JUnit.
 
-### Bài 7 — Platform vs catalog
+### Exercise 7 — Platform vs Catalog
 
-Có `libs.junit.bom` (BOM coordinate) và `libs.junit.jupiter` (versionless). Muốn dùng version constraints của BOM, viết gì?
+Given `libs.junit.bom` (BOM coordinate) and `libs.junit.jupiter` (versionless). To use the BOM's version constraints, what do you write?
 
-**Đáp án:** `testImplementation platform(libs.junit.bom)` rồi `testImplementation libs.junit.jupiter` trong configuration phù hợp.
+**Answer:** `testImplementation platform(libs.junit.bom)` followed by `testImplementation libs.junit.jupiter` in the appropriate configuration.
 
-### Bài 8 — Catalog được chia sẻ như thế nào?
+### Exercise 8 — How Is a Catalog Shared?
 
-Root có `gradle/libs.versions.toml`, hai subprojects `:app` và `:core`. Chúng có tự thêm mọi library trong catalog không?
+Root has `gradle/libs.versions.toml`, and two subprojects `:app` and `:core`. Do they automatically add every library in the catalog?
 
-**Đáp án:** Không. Cả hai có accessors `libs` nhưng chỉ module nào khai `implementation`/`api`/`testImplementation` thì dependency đó mới tham gia graph.
+**Answer:** No. Both have the `libs` accessors, but only modules declaring `implementation`/`api`/`testImplementation` bring that dependency into their graph.
 
-### Bài 9 — buildSrc
+### Exercise 9 — buildSrc
 
-Vì sao `buildSrc/build.gradle` không thấy `libs` dù root project thấy?
+Why does `buildSrc/build.gradle` not see `libs` even though the root project does?
 
-**Đáp án:** buildSrc là build riêng; cần import TOML vào `buildSrc/settings.gradle`.
+**Answer:** `buildSrc` is a separate build; the TOML must be imported in `buildSrc/settings.gradle`.
 
-### Bài 10 — Version khác
+### Exercise 10 — Different Version
 
-Catalog yêu cầu `commons-lang3:3.17.0` nhưng `runtimeClasspath` báo selected version khác. Có phải Gradle bỏ qua TOML?
+The catalog requests `commons-lang3:3.17.0`, but `runtimeClasspath` reports a different selected version. Did Gradle ignore TOML?
 
-**Đáp án:** Không nhất thiết. TOML đã tạo version request; dependency graph conflicts/platform/constraints có thể chọn version khác. Dùng `dependencyInsight` kiểm chứng.
+**Answer:** Not necessarily. TOML created the version request; dependency graph conflicts/platforms/constraints can select another version. Use `dependencyInsight` to verify.
 
-### Bài 11 — Plugin chưa được tải
+### Exercise 11 — Unloaded Plugin
 
-`[plugins]` khai một alias nhưng `build.gradle` chỉ có `plugins { id 'application' }`. Plugin ngoài có được áp tự động không?
+`[plugins]` declares an alias, but `build.gradle` only has `plugins { id 'application' }`. Is the external plugin applied automatically?
 
-**Đáp án:** Không. Khai alias chỉ tạo danh mục; phải gọi `alias(libs.plugins.<alias>)` ở project script tương ứng.
+**Answer:** No. Declaring an alias only populates the catalog; you must call `alias(libs.plugins.<alias>)` in the corresponding project script.
 
-### Bài 12 — Một bài tự làm
+### Exercise 12 — Hands-On Task
 
-Hãy thêm một library `guava` vào `[libraries]` và chọn version có sẵn trên Maven Central. Dùng `implementation libs.guava` để thêm dependency, chạy `dependencies --configuration runtimeClasspath`, rồi giải thích vì sao selected version có thể khác version bạn vừa nhập nếu graph có constraint cạnh tranh.
+Add a `guava` library to `[libraries]` and pick a version available on Maven Central. Use `implementation libs.guava` to add the dependency, run `dependencies --configuration runtimeClasspath`, and explain why the selected version can differ from the version you entered if the graph has a competing constraint.
 
-**Tiêu chí đạt:** Bạn tạo được TOML đủ bốn sections, dùng library/bundle/plugin aliases đúng chỗ, tự chạy Java 17/JUnit lab, giải thích requested vs selected versions và hiểu khi nào phải kết hợp BOM/platform/locking.
+**Pass criteria:** You can create a valid TOML with all four sections, use library/bundle/plugin aliases in the right places, run the Java 17/JUnit lab yourself, explain requested vs selected versions, and understand when to combine with BOM/platform/locking.
 
-## 16. Checklist áp dụng
+## 16. Adoption Checklist
 
-- [ ] `gradle/libs.versions.toml` nằm đúng root Gradle build.
-- [ ] TOML có sections hợp lệ, aliases duy nhất, version refs trỏ đúng khóa.
-- [ ] Các library aliases phản ánh đúng group:name.
-- [ ] Bundle chỉ chứa library aliases có ý nghĩa dùng cùng nhau.
-- [ ] Plugin aliases chứa plugin IDs/versions, dùng ở đúng project `plugins {}`.
-- [ ] Có repositories thực tế cho project dependencies và plugin resolution.
-- [ ] Không nhầm `api`/`implementation`/`testImplementation` với catalog sections.
-- [ ] Không coi catalog version là enforced selected version.
-- [ ] BOM được import bằng `platform(...)`, không kỳ vọng bundle tự làm BOM.
-- [ ] Không dùng rich strict versions nếu chưa xác định compatibility policy.
-- [ ] buildSrc/included builds nhận catalog riêng khi cần.
-- [ ] Không lưu credentials/token trong catalog.
-- [ ] Chạy Gradle `help`, `run`, `test` và dependencyInsight sau khi đổi versions.
+- [ ] `gradle/libs.versions.toml` is placed properly at the root Gradle build.
+- [ ] TOML has valid sections, unique aliases, and version refs pointing to existing keys.
+- [ ] Library aliases accurately reflect `group:name`.
+- [ ] Bundles contain only library aliases meant to be used together.
+- [ ] Plugin aliases contain plugin IDs/versions and are used in the proper project `plugins {}`.
+- [ ] Real repositories exist for project dependencies and plugin resolution.
+- [ ] `api`/`implementation`/`testImplementation` are not confused with catalog sections.
+- [ ] Catalog versions are not treated as enforced selected versions.
+- [ ] BOMs are imported using `platform(...)`, without expecting bundles to act as BOMs.
+- [ ] Rich strict versions are not used unless a compatibility policy has been established.
+- [ ] `buildSrc`/included builds receive their own catalog import when needed.
+- [ ] No credentials/tokens are stored in the catalog.
+- [ ] Gradle `help`, `run`, `test`, and `dependencyInsight` are run after changing versions.
 
-## 17. Tài liệu chính thức
+## 17. Official Documentation
 
-- [Gradle — Version Catalogs](https://docs.gradle.org/current/userguide/version_catalogs.html): TOML sections, aliases/accessors, rich versions, bundles, plugins và import.
-- [Gradle — Troubleshoot Version Catalog Problems](https://docs.gradle.org/current/userguide/how_to_fix_version_catalog_problems.html): reserved names, clashes và lỗi catalog.
-- [Gradle — Dependency Management Basics](https://docs.gradle.org/current/userguide/dependency_management_basics.html): module coordinates, repositories và version catalog.
-- [Gradle — Platforms](https://docs.gradle.org/current/userguide/platforms.html): BOM/platform constraints, khác bundle.
-- [Gradle — Centralizing Repository Declarations](https://docs.gradle.org/current/userguide/centralizing_repositories.html): dependencyResolutionManagement và repositories mode.
+- [Gradle — Version Catalogs](https://docs.gradle.org/current/userguide/version_catalogs.html): TOML sections, aliases/accessors, rich versions, bundles, plugins, and imports.
+- [Gradle — Troubleshoot Version Catalog Problems](https://docs.gradle.org/current/userguide/how_to_fix_version_catalog_problems.html): reserved names, clashes, and catalog errors.
+- [Gradle — Dependency Management Basics](https://docs.gradle.org/current/userguide/dependency_management_basics.html): module coordinates, repositories, and version catalogs.
+- [Gradle — Platforms](https://docs.gradle.org/current/userguide/platforms.html): BOM/platform constraints, contrasted with bundles.
+- [Gradle — Centralizing Repository Declarations](https://docs.gradle.org/current/userguide/centralizing_repositories.html): dependencyResolutionManagement and repositories mode.
 - [Gradle — Declaring Dependency Versions](https://docs.gradle.org/current/userguide/declaring_dependency_versions.html): rich versions, conflicts/constraints.
-- [Gradle — Dependency Locking](https://docs.gradle.org/current/userguide/dependency_locking.html): kiểm soát resolved versions.
+- [Gradle — Dependency Locking](https://docs.gradle.org/current/userguide/dependency_locking.html): controlling resolved versions.
 - [Gradle — Dependency Verification](https://docs.gradle.org/current/userguide/dependency_verification.html): artifact verification.
 - [Gradle — Viewing and Debugging Dependencies](https://docs.gradle.org/current/userguide/viewing_debugging_dependencies.html): dependency reports, dependencyInsight.
-- [Gradle — Working with Plugins](https://docs.gradle.org/current/userguide/plugins_intermediate.html): plugin IDs, pluginManagement và plugin resolution.
+- [Gradle — Working with Plugins](https://docs.gradle.org/current/userguide/plugins_intermediate.html): plugin IDs, pluginManagement, and plugin resolution.

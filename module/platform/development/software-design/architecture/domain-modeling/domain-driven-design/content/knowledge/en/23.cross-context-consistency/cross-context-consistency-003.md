@@ -1,127 +1,127 @@
-# Điều phối tiến trình dài hạn bằng Process Manager khi có nhu cầu
+# Coordinating Long-Running Processes with a Process Manager When Needed
 
-Trong một hệ thống DDD gồm nhiều bounded context, một quy trình nghiệp vụ có thể kéo dài qua nhiều phút, giờ hoặc ngày. Đặt hàng có thể cần giữ tồn kho, xác thực thanh toán, đóng gói và bàn giao vận chuyển. Mở tài khoản tín dụng có thể cần thẩm định, phê duyệt, ký hợp đồng và kích hoạt hạn mức. Mỗi bước thuộc một aggregate hoặc bounded context có quy tắc và vòng đời riêng.
+In a DDD system with multiple bounded contexts, a business workflow may span minutes, hours, or days. Order fulfillment may require reserving inventory, authorizing payment, packing, and handing off to shipping. Opening a credit account may require due diligence, approval, contract signing, and activating credit limits. Each step belongs to an aggregate or bounded context with its own rules and lifecycle.
 
-Không thể giả định rằng toàn bộ quy trình sẽ nằm trong một transaction database duy nhất. Các bước có thể chạy bất đồng bộ, phản hồi đến trễ, được gửi lại hoặc thất bại sau khi một bước trước đã hoàn tất. Hệ thống cần nhớ quy trình đang ở đâu, sự kiện nào đã xảy ra, bước tiếp theo cần làm gì và khi nào phải xử lý timeout hoặc bù trừ.
+You cannot assume the entire workflow will fit inside a single database transaction. Steps may run asynchronously, responses may arrive late, messages may be redelivered, or a step may fail after a preceding step has completed. The system must remember where the workflow stands, which events have occurred, what command comes next, and when to handle timeouts or compensation.
 
-**Process Manager** là một thành phần điều phối có trạng thái, theo dõi tiến trình nghiệp vụ qua nhiều bước và quyết định command tiếp theo dựa trên event hoặc kết quả nhận được. Nó lưu trạng thái của chính quy trình để có thể tiếp tục sau khi ứng dụng khởi động lại, xử lý sự kiện đến trễ và điều phối các bounded context độc lập.
+A **Process Manager** is a stateful coordination component that tracks a business process across multiple steps and decides the next command based on received events or outcomes. It persists the state of the process itself so it can resume after application restarts, handle late-arriving events, and coordinate independent bounded contexts.
 
-Process Manager hữu ích khi luồng có nhiều bước, có nhánh, có thời gian chờ hoặc cần xử lý lỗi và bù trừ. Không phải quy trình nào cũng cần nó. Với một phản ứng đơn giản trước một event, một event handler hoặc policy có thể đủ. Bài học này trình bày cách nhận diện nhu cầu, mô hình hóa trạng thái, định danh tiến trình, gửi command, xử lý timeout/retry, bù trừ và kiểm thử một Process Manager.
+A Process Manager is useful when a flow has multiple steps, branching, waiting periods, or requires error handling and compensation. Not every workflow needs one. For a simple reaction to an event, an event handler or policy may suffice. This lesson explains how to recognize the need, model state, identify process instances, dispatch commands, handle timeouts/retries, compensate, and test a Process Manager.
 
-## 1. Vì sao quy trình dài hạn cần được điều phối?
+## 1. Why Do Long-Running Workflows Need Coordination?
 
-Hãy xét quy trình hoàn tất một đơn hàng trực tuyến:
+Consider an online order fulfillment workflow:
 
-1. Khách gửi yêu cầu đặt hàng.
-2. Bán hàng xác nhận đơn ở trạng thái chờ xử lý.
-3. Kho kiểm tra và giữ hàng.
-4. Thanh toán ủy quyền hoặc thu tiền.
-5. Kho chuẩn bị kiện hàng.
-6. Vận chuyển nhận kiện và lên lịch giao.
-7. Đơn được đánh dấu sẵn sàng hoặc hoàn tất theo quy trình.
+1. Customer submits an order request.
+2. Sales accepts the order in a pending state.
+3. Inventory checks and reserves stock.
+4. Payment authorizes or captures funds.
+5. Warehouse prepares the package.
+6. Shipping accepts the parcel and schedules delivery.
+7. The order is marked ready or completed according to the workflow.
 
-Mỗi bước có thể thuộc một bounded context khác nhau. Kho không nên sửa trực tiếp aggregate `Order`; thanh toán không nên cập nhật bảng đơn hàng; vận chuyển không cần biết cấu trúc nội bộ của aggregate bán hàng. Các context trao đổi bằng command và event theo hợp đồng đã xác định.
+Each step may belong to a different bounded context. Inventory should not directly modify the `Order` aggregate; Payment should not update the orders table; Shipping does not need to know the internal structure of the sales aggregate. Contexts communicate via commands and events according to defined contracts.
 
-Nếu chỉ nối các event handler đơn lẻ, luồng có thể khó hiểu khi có nhánh lỗi. Ví dụ:
+If you only string together isolated event handlers, the flow can become hard to understand once error branches arise. For example:
 
-- Kho hết hàng: cần từ chối đơn và có thể giải phóng các giữ chỗ khác.
-- Thanh toán bị từ chối sau khi kho đã giữ hàng: cần yêu cầu kho giải phóng hàng.
-- Thanh toán đã thu tiền nhưng vận chuyển không thể nhận kiện: có thể cần hoàn tiền hoặc chuyển sang xử lý thủ công.
-- Một phản hồi không đến trước thời hạn: quy trình cần timeout, thử lại hoặc chuyển sang trạng thái chờ can thiệp.
-- Một event được gửi lại: hệ thống không được thu tiền hoặc gửi yêu cầu giao hàng nhiều lần ngoài ý muốn.
+- Out of stock: the order must be rejected and other holds may need to be released.
+- Payment declined after inventory reserved stock: inventory must be asked to release the stock.
+- Payment captured but shipping cannot accept the parcel: a refund or manual intervention may be required.
+- A response does not arrive before a deadline: the process must time out, retry, or transition to a state awaiting intervention.
+- An event is redelivered: the system must not charge funds or request shipment multiple times unintentionally.
 
-Quy trình cần một nơi theo dõi tiến độ và điều phối các bước tiếp theo. Đó là vấn đề mà Process Manager giải quyết.
+The workflow needs a place to track progress and coordinate subsequent steps. That is the problem a Process Manager solves.
 
-## 2. Process Manager là gì?
+## 2. What Is a Process Manager?
 
-**Process Manager** là thành phần điều phối một tiến trình nghiệp vụ gồm nhiều bước, thường tương tác với nhiều aggregate hoặc bounded context. Nó nhận event hoặc kết quả từ các bước, cập nhật trạng thái tiến trình và phát command tiếp theo.
+A **Process Manager** is a component that coordinates a multi-step business process, typically interacting with multiple aggregates or bounded contexts. It receives events or outcomes from steps, updates process state, and emits the next command.
 
-Một Process Manager thường có:
+A Process Manager typically has:
 
-- **Process identity:** định danh riêng cho một lần chạy quy trình.
-- **State:** trạng thái hiện tại, dữ liệu cần thiết và kết quả các bước đã hoàn tất.
-- **Event handlers:** tiếp nhận những event liên quan đến tiến trình.
-- **Decision logic:** quyết định bước tiếp theo dựa trên trạng thái và event.
-- **Commands:** yêu cầu các aggregate hoặc context khác thực hiện hành vi.
-- **Timeout/deadline:** giới hạn thời gian chờ cho một bước nếu nghiệp vụ cần.
-- **Persistence:** lưu tiến trình để tiếp tục sau restart và xử lý message bất đồng bộ.
+- **Process identity:** a dedicated identifier for one execution of the process.
+- **State:** current status, necessary data, and outcomes of completed steps.
+- **Event handlers:** receive events relevant to the process.
+- **Decision logic:** decides the next step based on current state and the incoming event.
+- **Commands:** request other aggregates or contexts to perform behaviors.
+- **Timeout/deadline:** waiting time limits for a step if required by the business.
+- **Persistence:** saves progress so it can resume after restarts and handle asynchronous messages.
 
-Process Manager không sở hữu dữ liệu nghiệp vụ của mọi context. Nó sở hữu **trạng thái điều phối**: tiến trình nào đang chạy, bước nào đã xong, đang chờ điều gì và phải làm gì tiếp theo. Aggregate `InventoryItem` vẫn sở hữu số lượng tồn; aggregate `Payment` vẫn sở hữu trạng thái giao dịch; aggregate `Order` vẫn sở hữu trạng thái đơn.
+The Process Manager does not own the business data of every context. It owns **coordination state**: which process is running, which steps are done, what it is waiting on, and what to do next. The `InventoryItem` aggregate still owns stock quantities; the `Payment` aggregate still owns transaction state; the `Order` aggregate still owns order state.
 
-### 2.1. Process Manager không phải một service gọi tuần tự mọi hệ thống
+### 2.1. A Process Manager Is Not a Service Calling Every System Sequentially
 
-Một lớp có tên `OrderWorkflowService` gọi HTTP đến kho, thanh toán và vận chuyển theo một chuỗi đồng bộ chưa chắc là Process Manager. Nếu nó giữ request mở trong suốt quy trình, không lưu trạng thái chờ và không thể phục hồi sau khi process chết, nó chưa giải quyết được bài toán dài hạn.
+A class named `OrderWorkflowService` that makes synchronous HTTP calls to inventory, payment, and shipping in sequence is not necessarily a Process Manager. If it holds the request open throughout the workflow, does not persist waiting state, and cannot recover after a process crash, it has not solved the long-running coordination problem.
 
-Process Manager cần có khả năng ghi nhận tiến trình, nhận kết quả ở thời điểm sau và tiếp tục từ trạng thái đã lưu. Nó thường hoạt động qua message/event bất đồng bộ và mỗi lần xử lý chỉ thực hiện một bước ngắn trong transaction riêng.
+A Process Manager must be able to record progress, receive outcomes at a later time, and resume from persisted state. It typically operates via asynchronous messages/events, with each handler execution performing a short step in its own transaction.
 
-### 2.2. Process Manager có trạng thái, nhưng không thay thế aggregate nghiệp vụ
+### 2.2. A Process Manager Is Stateful, but Does Not Replace Business Aggregates
 
-Process Manager có thể được lưu như một process instance hoặc một aggregate điều phối. Tuy nhiên, nó không nên trở thành nơi chứa tất cả invariant của đơn hàng, kho và thanh toán. Nó quyết định gửi command nào; aggregate nhận command sẽ tự kiểm tra invariant của mình.
+A Process Manager can be stored as a process instance or a coordinating aggregate. However, it should not become a container for all invariants of orders, inventory, and payments. It decides which command to send; the receiving aggregate enforces its own invariants.
 
-## 3. Process Manager, Saga và Choreography
+## 3. Process Manager, Saga, and Choreography
 
-Các thuật ngữ này có liên quan và đôi khi được dùng khác nhau giữa các tài liệu hoặc nền tảng. Trong bài học này, Process Manager được dùng để chỉ thành phần điều phối có trạng thái; **Saga orchestration** là cách tổ chức một saga trong đó một orchestrator/process manager quyết định bước tiếp theo. **Choreography** là cách các participant phản ứng với event của nhau mà không có một bộ điều phối trung tâm quyết định toàn bộ luồng.
+These terms are related and are sometimes used differently across literature or platforms. In this lesson, Process Manager refers to the stateful coordination component; **Saga orchestration** is a way of organizing a saga where an orchestrator/process manager decides the next step. **Choreography** is an approach where participants react to each other's events without a central coordinator directing the entire flow.
 
-| Cách tiếp cận | Cách hoạt động | Phù hợp khi | Rủi ro cần lưu ý |
+| Approach | How It Works | Suitable When | Risks to Watch |
 | --- | --- | --- | --- |
-| Event handler đơn giản | Một event kích hoạt một hành động độc lập | Một phản ứng ngắn, ít nhánh và không cần theo dõi tiến trình | Nhiều handler nối tiếp có thể khiến luồng khó nhìn thấy |
-| Choreography | Mỗi context phát event và context khác tự phản ứng | Luồng ít bước, quan hệ phản ứng đơn giản và các participant ít phụ thuộc | Luồng tổng thể bị phân tán, khó xác định ai chịu trách nhiệm tiến trình |
-| Process Manager / Saga orchestration | Một process instance lưu state và phát command theo kết quả | Nhiều bước, nhánh, timeout, retry hoặc bù trừ | Orchestrator có thể phình to nếu ôm logic của mọi context |
+| Simple event handler | One event triggers one independent action | A short reaction with few branches and no progress tracking needed | Chained handlers can obscure the overall flow |
+| Choreography | Each context emits events and others react independently | Few steps, simple reactive relationships, and loosely coupled participants | Overall flow is scattered, making progress ownership unclear |
+| Process Manager / Saga orchestration | A process instance persists state and emits commands based on outcomes | Multiple steps, branches, timeouts, retries, or compensation | Orchestrator may bloat if it absorbs logic belonging to other contexts |
 
 ### 3.1. Choreography
 
-Trong choreography, context kho nhận `OrderPlaced`, giữ hàng rồi phát `StockReserved`. Context thanh toán nhận `StockReserved`, xử lý thanh toán rồi phát `PaymentAuthorized`. Context vận chuyển nhận `PaymentAuthorized` và tiếp tục.
+In choreography, the inventory context receives `OrderPlaced`, reserves stock, and emits `StockReserved`. The payment context receives `StockReserved`, processes payment, and emits `PaymentAuthorized`. The shipping context receives `PaymentAuthorized` and proceeds.
 
-Cách này ít thành phần điều phối trung tâm. Tuy nhiên, khi có nhiều nhánh lỗi, retry, timeout và bù trừ, quan hệ giữa các handler có thể trở nên khó theo dõi. Không có một nơi rõ ràng trả lời câu hỏi “tiến trình đặt hàng này đang chờ bước nào?”.
+This approach has no central coordinator. However, when error branches, retries, timeouts, and compensations multiply, relationships between handlers become hard to trace. There is no clear single place to answer "which step is this order workflow waiting on?"
 
-### 3.2. Orchestration với Process Manager
+### 3.2. Orchestration with a Process Manager
 
-Process Manager nhận `OrderPlaced`, tạo process instance và gửi `ReserveStock`. Khi nhận `StockReserved`, nó gửi `AuthorizePayment`. Khi nhận `PaymentAuthorized`, nó gửi `ArrangeShipment`. Nếu có `StockReservationRejected` hoặc `PaymentDeclined`, nó chọn nhánh xử lý phù hợp.
+The Process Manager receives `OrderPlaced`, creates a process instance, and sends `ReserveStock`. Upon receiving `StockReserved`, it sends `AuthorizePayment`. Upon receiving `PaymentAuthorized`, it sends `ArrangeShipment`. If `StockReservationRejected` or `PaymentDeclined` occurs, it selects the appropriate handling branch.
 
-Luồng tổng thể được thể hiện trong một mô hình có trạng thái. Các participant vẫn sở hữu quy tắc riêng và chỉ nhận command theo hợp đồng.
+The overall flow is represented in a stateful model. Participants still own their rules and simply receive commands according to contracts.
 
-### 3.3. Không có lựa chọn luôn tốt hơn
+### 3.3. Neither Option Is Universally Better
 
-Một quy trình ba bước đơn giản, không có nhánh hoặc thời gian chờ dài có thể dùng choreography. Một quy trình phê duyệt kéo dài nhiều ngày, có nhiều lần bổ sung hồ sơ và thời hạn phản hồi thường cần Process Manager. Chọn theo độ phức tạp điều phối thực tế, không chọn chỉ vì kiến trúc đang dùng message broker.
+A simple three-step workflow without branching or long waits can use choreography. An approval workflow spanning multiple days with repeated document submissions and response deadlines usually needs a Process Manager. Choose based on actual coordination complexity, not simply because the architecture uses a message broker.
 
-## 4. Khi nào nên dùng Process Manager?
+## 4. When Should You Use a Process Manager?
 
-Process Manager thường có giá trị khi một hoặc nhiều dấu hiệu sau xuất hiện:
+A Process Manager is usually valuable when one or more of the following signs appear:
 
-- Quy trình gồm nhiều bước thuộc các aggregate hoặc bounded context khác nhau.
-- Bước sau chỉ được thực hiện khi nhận kết quả của bước trước.
-- Có nhánh thành công, từ chối, hết hạn hoặc cần xử lý thủ công.
-- Quy trình có thể kéo dài lâu và phải tiếp tục sau khi ứng dụng restart.
-- Cần theo dõi tiến trình theo một process ID.
-- Có timeout, retry, lịch nhắc hoặc deadline nghiệp vụ.
-- Cần thực hiện hành động bù khi một bước sau thất bại.
-- Cần trả lời rõ tiến trình đang chờ điều gì và ai chịu trách nhiệm bước tiếp theo.
+- A workflow involves multiple steps across different aggregates or bounded contexts.
+- A subsequent step can only run after receiving the outcome of a preceding step.
+- There are success, rejection, expiration, or manual handling branches.
+- The workflow can run for a long time and must resume after application restarts.
+- Progress needs to be tracked by a process ID.
+- There are timeouts, retries, reminder schedules, or business deadlines.
+- Compensating actions are needed when a later step fails.
+- You need to clearly answer what the process is waiting for and who is responsible for the next step.
 
-Ví dụ phù hợp:
+Suitable examples:
 
-- Hoàn tất đơn hàng qua kho, thanh toán và vận chuyển.
-- Mở tài khoản qua xác minh danh tính, đánh giá rủi ro, phê duyệt và kích hoạt.
-- Xử lý yêu cầu bồi thường qua tiếp nhận, thẩm định, phê duyệt và chi trả.
-- Onboarding đối tác qua ký hợp đồng, xác minh, cấp quyền và đồng bộ dữ liệu.
-- Hoàn tiền qua kiểm tra điều kiện, thu hồi giao dịch và xác nhận từ cổng thanh toán.
+- Order fulfillment across inventory, payment, and shipping.
+- Account opening across identity verification, risk assessment, approval, and activation.
+- Claims processing across intake, assessment, approval, and payout.
+- Partner onboarding across contract signing, verification, provisioning, and data sync.
+- Refunds across eligibility checks, transaction reversal, and payment gateway confirmation.
 
-### 4.1. Khi chưa cần Process Manager
+### 4.1. When a Process Manager Is Not Yet Needed
 
-Không nhất thiết tạo Process Manager khi:
+You do not necessarily need a Process Manager when:
 
-- Một command thay đổi một aggregate và hoàn tất trong một transaction.
-- Một event chỉ cần kích hoạt một hành động độc lập.
-- Không cần lưu tiến trình hoặc tiếp tục sau một khoảng chờ.
-- Không có nhánh, deadline hoặc hành động bù đáng kể.
-- Một application service ngắn có thể điều phối rõ ràng trong cùng một use case đồng bộ.
+- One command updates one aggregate and completes within one transaction.
+- One event only needs to trigger a single independent action.
+- There is no need to persist progress or resume after a waiting period.
+- There are no significant branches, deadlines, or compensating actions.
+- A short application service can coordinate clearly within a single synchronous use case.
 
-Thêm Process Manager quá sớm làm tăng số bảng, event, trạng thái và cơ chế vận hành mà không tạo giá trị tương xứng.
+Introducing a Process Manager too early adds tables, events, states, and operational overhead without commensurate value.
 
-## 5. Mô hình hóa tiến trình như một state machine
+## 5. Modeling the Process as a State Machine
 
-Process Manager nên được mô tả bằng các trạng thái và chuyển trạng thái rõ ràng. Mỗi event được chấp nhận trong một trạng thái sẽ tạo ra kết quả xác định: cập nhật state, phát command, đặt deadline hoặc kết thúc tiến trình.
+A Process Manager should be described with explicit states and transitions. Each event accepted in a given state produces a deterministic outcome: updating state, emitting commands, setting deadlines, or ending the process.
 
-Ví dụ process hoàn tất đơn hàng:
+Example order fulfillment process:
 
 ```mermaid
 stateDiagram-v2
@@ -140,92 +140,92 @@ stateDiagram-v2
     Failed --> [*]
 ```
 
-Đây là state machine minh họa. Trạng thái và thứ tự bù trừ thực tế phải theo chính sách của doanh nghiệp. Ví dụ, nếu thanh toán mới chỉ được ủy quyền thì có thể void; nếu đã capture thì có thể phải refund. Không nên dùng một trạng thái chung `PaymentFailed` để che giấu các kết quả khác nhau.
+This is an illustrative state machine. Actual states and compensation order must follow business policy. For instance, if payment is only authorized it can be voided; if already captured, it may require a refund. Do not use a generic `PaymentFailed` state that hides distinct outcomes.
 
-### 5.1. Trạng thái phải mô tả điều đang chờ
+### 5.1. States Must Describe What Is Being Awaited
 
-Tên trạng thái như `PROCESSING` quá chung. Các trạng thái như `AWAITING_STOCK`, `AWAITING_PAYMENT`, `AWAITING_SHIPMENT` cho biết tiến trình đang chờ kết quả gì. Điều này hữu ích cho vận hành, timeout và hỗ trợ khách hàng.
+A state name like `PROCESSING` is too generic. States such as `AWAITING_STOCK`, `AWAITING_PAYMENT`, and `AWAITING_SHIPMENT` indicate what outcome the process is waiting for. This helps operations, timeout handling, and customer support.
 
-Không cần tạo trạng thái cho mọi dòng code. Hãy lưu những trạng thái có ý nghĩa khi process tạm dừng, chờ bên ngoài hoặc cần được tiếp tục sau restart.
+You do not need a state for every line of code. Persist states that matter when the process pauses, waits for external systems, or must resume after a restart.
 
-### 5.2. Event hợp lệ phụ thuộc trạng thái
+### 5.2. Valid Events Depend on State
 
-`PaymentAuthorized` chỉ nên được chấp nhận nếu tiến trình đang chờ thanh toán hoặc một trạng thái tương thích đã được định nghĩa. Nếu event đến sau khi tiến trình đã bị hủy, Process Manager cần xác định đó là event đến muộn, event trùng hay một tình huống cần bù trừ.
+`PaymentAuthorized` should only be accepted if the process is awaiting payment or in another defined compatible state. If the event arrives after the process was cancelled, the Process Manager must determine whether it is a late event, a duplicate event, or a situation requiring compensation.
 
-Không nên xử lý mọi event chỉ bằng cách cập nhật trạng thái cuối cùng theo event đến sau cùng. Cần kiểm tra state transition và sequence/version nếu thứ tự quan trọng.
+Do not handle every event by simply overwriting the latest status with whatever event arrived last. Check state transitions and sequence/version when ordering matters.
 
-## 6. Định danh tiến trình và tương quan message
+## 6. Process Identity and Message Correlation
 
-Một quy trình có thể phát sinh nhiều command và event, nhiều aggregate ID và nhiều message ID. Cần một định danh riêng cho lần chạy quy trình, thường gọi là `processId` hoặc `sagaId`.
+A workflow may produce many commands and events, multiple aggregate IDs, and multiple message IDs. A dedicated identifier is needed for the workflow execution, commonly called `processId` or `sagaId`.
 
-Các định danh có vai trò khác nhau:
+Identifiers serve distinct roles:
 
-| Định danh | Ý nghĩa |
+| Identifier | Meaning |
 | --- | --- |
-| `processId` / `sagaId` | Một lần chạy tiến trình dài hạn |
-| `orderId` | Aggregate đơn hàng |
-| `paymentId` | Aggregate hoặc giao dịch thanh toán |
-| `eventId` | Một event cụ thể |
-| `commandId` | Một command cụ thể |
-| `correlationId` | Nhóm các message thuộc cùng luồng nghiệp vụ cấp cao |
-| `causationId` | Message trực tiếp gây ra message hiện tại |
+| `processId` / `sagaId` | A single execution of a long-running process |
+| `orderId` | Order aggregate |
+| `paymentId` | Payment aggregate or transaction |
+| `eventId` | A specific event |
+| `commandId` | A specific command |
+| `correlationId` | Groups messages belonging to the same high-level business flow |
+| `causationId` | The message that directly caused the current message |
 
-Không dùng `orderId` làm `processId` nếu một đơn có thể khởi chạy nhiều tiến trình khác nhau, chẳng hạn một tiến trình fulfillment và một tiến trình refund. Nếu mỗi đơn chỉ có đúng một lần chạy loại quy trình đó, có thể dùng một khóa tự nhiên kết hợp loại process, nhưng semantics phải rõ.
+Do not use `orderId` as `processId` if a single order can launch multiple distinct processes—such as a fulfillment process and a refund process. If each order has strictly one execution of that process type, a natural key combining process type may be used, provided the semantics are clear.
 
-### 6.1. Gắn process ID vào command và event
+### 6.1. Attaching Process ID to Commands and Events
 
-Khi Process Manager gửi `ReserveStock`, command nên mang `processId` để context kho đưa ID đó vào kết quả `StockReserved` hoặc `StockReservationRejected`. Nhờ vậy, Process Manager có thể tìm đúng process instance khi event quay về.
+When the Process Manager sends `ReserveStock`, the command should carry `processId` so the inventory context includes that ID in the resulting `StockReserved` or `StockReservationRejected` event. That allows the Process Manager to look up the right process instance when the event returns.
 
-Không nên chỉ tương quan bằng một trường tùy chọn như `orderId` nếu có thể có nhiều process cùng theo dõi một đơn. Dùng correlation key đủ chính xác và có ràng buộc duy nhất phù hợp.
+Do not correlate solely by an optional field like `orderId` if multiple processes can track the same order. Use a sufficiently precise correlation key with appropriate uniqueness constraints.
 
-### 6.2. Tách correlation khỏi business identity
+### 6.2. Separating Correlation from Business Identity
 
-Correlation ID phục vụ liên kết luồng message, không thay thế identity của aggregate. Một correlation có thể chứa nhiều aggregate và nhiều event. Consumer vẫn cần lưu các ID nghiệp vụ để biết đối tượng nào cần được tác động.
+A Correlation ID links message flows; it does not replace aggregate identity. One correlation may contain multiple aggregates and multiple events. Consumers still need business IDs to know which domain object to act upon.
 
-## 7. Trạng thái nào cần được Process Manager lưu?
+## 7. What State Should the Process Manager Persist?
 
-Process Manager cần lưu đủ dữ liệu để tiếp tục tiến trình mà không phải suy đoán từ các hệ thống khác. Một process instance có thể chứa:
+A Process Manager must store enough data to resume the process without guessing from other systems. A process instance may contain:
 
-- Process ID và loại tiến trình.
-- Aggregate/business IDs liên quan.
-- Trạng thái hiện tại.
-- Những bước đã hoàn thành và kết quả cần thiết.
-- Các command hoặc action đang chờ phản hồi.
-- Thời điểm bắt đầu, cập nhật, deadline và kết thúc.
+- Process ID and process type.
+- Related aggregate/business IDs.
+- Current status.
+- Completed steps and necessary outcomes.
+- Commands or actions awaiting response.
+- Start, update, deadline, and completion timestamps.
 - Correlation/causation metadata.
-- Version để kiểm soát cập nhật đồng thời.
-- Lý do thất bại hoặc thông tin cần cho xử lý thủ công.
+- Version for concurrency control.
+- Failure reason or information needed for manual handling.
 
-Không nhất thiết lưu toàn bộ payload của mọi event. Chỉ giữ dữ liệu cần để quyết định bước tiếp theo, xử lý retry, giải thích trạng thái hoặc đáp ứng yêu cầu audit. Những dữ liệu lớn hoặc nhạy cảm có thể được tham chiếu bằng ID hoặc lưu ở kho có chính sách truy cập riêng.
+It is unnecessary to store the full payload of every event. Keep only the data needed to decide the next step, handle retries, explain status, or meet audit requirements. Large or sensitive data can be referenced by ID or stored in a datastore with separate access policies.
 
-### 7.1. Process state không phải bản sao của mọi aggregate
+### 7.1. Process State Is Not a Replica of Every Aggregate
 
-Process Manager có thể lưu `orderId`, `reservationId`, `paymentId` và `shipmentId`, nhưng không nên sao chép toàn bộ trạng thái tồn kho, số dư thanh toán và chi tiết đơn hàng. Các aggregate sở hữu dữ liệu đó và cung cấp kết quả qua event hoặc query phù hợp.
+The Process Manager may store `orderId`, `reservationId`, `paymentId`, and `shipmentId`, but should not copy all stock quantities, payment balances, and order details. The owning aggregates own that data and expose outcomes through events or appropriate queries.
 
-### 7.2. Lưu kết quả bước để tránh truy vấn lại không cần thiết
+### 7.2. Store Step Outcomes to Avoid Unnecessary Re-Querying
 
-Nếu quyết định bước tiếp theo phụ thuộc vào kết quả đã được xác nhận, có thể lưu snapshot tối thiểu như `reservationId`, `authorizedAmount` hoặc `shipmentReference`. Không truy vấn lại trạng thái hiện tại rồi giả định nó phản ánh chính xác kết quả tại thời điểm event nếu dữ liệu có thể thay đổi.
+If the next step's decision depends on a confirmed outcome, store minimal snapshots such as `reservationId`, `authorizedAmount`, or `shipmentReference`. Do not re-query current state and assume it reflects the exact outcome at the time of the event if the data could have changed.
 
-## 8. Ví dụ quy trình: hoàn tất đơn hàng
+## 8. Workflow Example: Order Fulfillment
 
-Giả sử quy trình có các participant:
+Suppose the workflow has the following participants:
 
-- **Sales:** sở hữu aggregate `Order`.
-- **Inventory:** sở hữu tồn kho và reservation.
-- **Billing:** sở hữu payment transaction.
-- **Shipping:** sở hữu shipment.
-- **Order Fulfillment Process Manager:** điều phối tiến trình giữa các participant.
+- **Sales:** owns the `Order` aggregate.
+- **Inventory:** owns stock and reservations.
+- **Billing:** owns payment transactions.
+- **Shipping:** owns shipments.
+- **Order Fulfillment Process Manager:** coordinates the workflow among participants.
 
-Luồng thành công:
+Happy path:
 
-1. Sales phát `OrderPlaced` sau khi đơn được ghi nhận.
-2. Process Manager tạo `FulfillmentProcess` ở trạng thái `AWAITING_STOCK` và gửi `ReserveStock`.
-3. Inventory xử lý command và phát `StockReserved` cùng reservation reference.
-4. Process Manager lưu kết quả giữ hàng, chuyển sang `AWAITING_PAYMENT` và gửi `AuthorizePayment`.
-5. Billing xử lý và phát `PaymentAuthorized` cùng payment reference.
-6. Process Manager chuyển sang `AWAITING_SHIPMENT` và gửi `ArrangeShipment`.
-7. Shipping phát `ShipmentScheduled`.
-8. Process Manager chuyển sang `COMPLETED` và gửi command cập nhật trạng thái fulfillment của đơn nếu use case yêu cầu.
+1. Sales emits `OrderPlaced` after recording the order.
+2. Process Manager creates `FulfillmentProcess` in `AWAITING_STOCK` and sends `ReserveStock`.
+3. Inventory processes the command and emits `StockReserved` with the reservation reference.
+4. Process Manager stores the reservation outcome, transitions to `AWAITING_PAYMENT`, and sends `AuthorizePayment`.
+5. Billing processes it and emits `PaymentAuthorized` with the payment reference.
+6. Process Manager transitions to `AWAITING_SHIPMENT` and sends `ArrangeShipment`.
+7. Shipping emits `ShipmentScheduled`.
+8. Process Manager transitions to `COMPLETED` and sends a command to update the order's fulfillment status if required by the use case.
 
 ```mermaid
 sequenceDiagram
@@ -245,36 +245,36 @@ sequenceDiagram
     PM->>S: MarkFulfillmentReady(orderId)
 ```
 
-Process Manager không tự giữ hàng, thu tiền hoặc tạo shipment bằng cách sửa database của participant. Nó gửi command; participant kiểm tra điều kiện và thực thi hành vi thuộc quyền sở hữu của mình.
+The Process Manager does not reserve stock, capture funds, or create shipments by modifying participant databases directly. It sends commands; participants validate conditions and execute behaviors under their ownership.
 
-## 9. Mô hình hóa command và event giữa các context
+## 9. Modeling Commands and Events Between Contexts
 
-Command diễn đạt yêu cầu thực hiện một hành động; event diễn đạt kết quả hoặc fact đã xảy ra. Process Manager sử dụng cả hai:
+A command expresses a request to perform an action; an event expresses an outcome or fact that has occurred. A Process Manager uses both:
 
-| Command do Process Manager gửi | Event participant trả về |
+| Command Sent by Process Manager | Event Returned by Participant |
 | --- | --- |
-| `ReserveStock` | `StockReserved` hoặc `StockReservationRejected` |
-| `AuthorizePayment` | `PaymentAuthorized` hoặc `PaymentDeclined` |
-| `ArrangeShipment` | `ShipmentScheduled` hoặc `ShipmentRejected` |
-| `ReleaseStock` | `StockReleased` hoặc `StockReleaseFailed` |
-| `VoidPayment` | `PaymentVoided` hoặc `PaymentVoidFailed` |
-| `RefundPayment` | `PaymentRefunded` hoặc `PaymentRefundFailed` |
+| `ReserveStock` | `StockReserved` or `StockReservationRejected` |
+| `AuthorizePayment` | `PaymentAuthorized` or `PaymentDeclined` |
+| `ArrangeShipment` | `ShipmentScheduled` or `ShipmentRejected` |
+| `ReleaseStock` | `StockReleased` or `StockReleaseFailed` |
+| `VoidPayment` | `PaymentVoided` or `PaymentVoidFailed` |
+| `RefundPayment` | `PaymentRefunded` or `PaymentRefundFailed` |
 
-### 9.1. Command cần đủ dữ liệu và correlation
+### 9.1. Commands Need Sufficient Data and Correlation
 
-Command nên có command ID, process ID, business ID liên quan và dữ liệu cần thiết để participant xử lý. Không nên gửi cả process state hoặc object graph nội bộ sang participant.
+A command should include command ID, process ID, relevant business IDs, and the data needed for the participant to process it. Do not send the entire process state or internal object graph to participants.
 
-### 9.2. Event cần chỉ ra kết quả và nguồn
+### 9.2. Events Need to Indicate Outcome and Source
 
-Event phản hồi cần có event ID, process/correlation ID, aggregate identity của participant và dữ liệu kết quả cần thiết. Ví dụ `StockReserved` nên cho biết reservation nào đã được tạo và cho yêu cầu nào.
+A response event needs event ID, process/correlation ID, participant aggregate identity, and necessary outcome data. For instance, `StockReserved` should indicate which reservation was created and for which request.
 
-### 9.3. Không gửi command đến một context khác bằng cách gọi repository của nó
+### 9.3. Do Not Send Commands to Another Context by Calling Its Repository
 
-Process Manager không nên truy cập trực tiếp `InventoryRepository` hoặc `PaymentRepository` nếu các repository đó thuộc context khác. Hãy dùng message/port hoặc application contract của participant. Điều này giữ quyền sở hữu và invariant tại đúng bounded context.
+A Process Manager should not directly access `InventoryRepository` or `PaymentRepository` if those repositories belong to other contexts. Use messages/ports or participant application contracts. This keeps ownership and invariants inside the proper bounded contexts.
 
-## 10. Ví dụ Java: process state và quyết định chuyển trạng thái
+## 10. Java Example: Process State and Transition Decisions
 
-Có thể mô hình hóa process state như một kiểu dữ liệu riêng. Ví dụ sau minh họa logic quyết định, không gắn với một message broker hoặc framework cụ thể.
+Process state can be modeled as a dedicated data type. The following example illustrates decision logic without tying to a specific message broker or framework.
 
 ```java
 public enum FulfillmentStatus {
@@ -345,235 +345,235 @@ public final class FulfillmentProcess {
 }
 ```
 
-Các kiểu command/event được lược bớt để tập trung vào state transition. Trong triển khai thực tế, cần định nghĩa cách xử lý duplicate, event đến muộn, timeout, trạng thái terminal, lỗi bù trừ, version và transaction. Không nên để exception chung làm message bị retry vô hạn nếu event không hợp lệ do tiến trình đã kết thúc.
+Command/event types are abbreviated to focus on state transitions. In a real implementation, you must define how to handle duplicates, late-arriving events, timeouts, terminal states, compensation errors, versions, and transactions. Do not let a generic exception cause messages to retry infinitely if an event is invalid because the process has already ended.
 
-### 10.1. Tách quyết định khỏi gửi message
+### 10.1. Separating Decisions from Message Sending
 
-Phương thức `on(event)` có thể trả về command hoặc danh sách hành động cần thực hiện. Application/worker layer chịu trách nhiệm lưu state và ghi command vào outbox. Cách tách này giúp kiểm thử quyết định một cách thuần túy và tránh gửi message trước khi state được commit.
+The `on(event)` method can return a command or a list of actions to execute. The application/worker layer is responsible for saving state and writing commands to the outbox. This separation enables pure testing of decisions and avoids sending messages before state is committed.
 
-### 10.2. Có thể phát nhiều command
+### 10.2. Multiple Commands Can Be Emitted
 
-Một event có thể yêu cầu nhiều hành động độc lập, ví dụ `OrderCancelled` khiến process manager gửi `ReleaseStock` và `VoidPayment`. Nếu các hành động có phụ thuộc thứ tự, hãy biểu diễn chúng thành trạng thái và bước riêng thay vì phát đồng thời một cách tùy tiện.
+One event may require multiple independent actions—for example, `OrderCancelled` causing the process manager to emit `ReleaseStock` and `VoidPayment`. If actions have ordering dependencies, model them as separate states and steps rather than emitting them concurrently without coordination.
 
-## 11. Compensation: bù trừ không phải rollback
+## 11. Compensation: Compensation Is Not Rollback
 
-Một quy trình dài hạn không thể thường xuyên giữ một database transaction mở trong suốt nhiều bước. Khi một bước đã commit, bước sau thất bại, hệ thống không thể rollback transaction trước đó như thể mọi thao tác nằm trong cùng một transaction ACID.
+A long-running workflow cannot generally keep a database transaction open across multiple steps. When one step commits and a later step fails, the system cannot roll back the earlier transaction as if all operations were inside a single ACID transaction.
 
-Thay vào đó, quy trình có thể thực hiện **compensating action (hành động bù trừ)** để đưa nghiệp vụ về một trạng thái chấp nhận được.
+Instead, the workflow can execute a **compensating action** to bring the business to an acceptable state.
 
-Ví dụ:
+Examples:
 
-- Hàng đã được giữ nhưng thanh toán bị từ chối: gửi `ReleaseStock`.
-- Thanh toán đã được ủy quyền nhưng không thể tạo shipment: gửi `VoidPayment` nếu giao dịch chưa capture.
-- Thanh toán đã được capture nhưng giao hàng không thể tiếp tục: có thể gửi `RefundPayment` theo chính sách.
-- Một phần hồ sơ đã được tạo nhưng phê duyệt cuối cùng bị từ chối: đóng hoặc thu hồi những phần đã tạo theo quy trình.
+- Stock was reserved, but payment was declined: send `ReleaseStock`.
+- Payment was authorized, but shipment cannot be created: send `VoidPayment` if the transaction has not been captured.
+- Payment was captured, but delivery cannot proceed: send `RefundPayment` per policy.
+- Part of a record was created, but final approval was rejected: close or revoke the created parts according to the workflow.
 
-### 11.1. Bù trừ là hành vi nghiệp vụ mới
+### 11.1. Compensation Is a New Business Behavior
 
-Compensation không xóa lịch sử bước trước. `StockReserved` vẫn là fact đã xảy ra; sau đó `StockReleased` ghi nhận việc giải phóng reservation. `PaymentCaptured` vẫn tồn tại; `PaymentRefunded` ghi nhận khoản tiền được hoàn.
+Compensation does not erase the history of the previous step. `StockReserved` remains a fact that occurred; subsequently `StockReleased` records releasing the reservation. `PaymentCaptured` still exists; `PaymentRefunded` records the refunded amount.
 
-Vì vậy, bù trừ cần command, event, quyền hạn và kết quả riêng. Nó có thể thất bại hoặc chỉ hoàn tất một phần. Process Manager phải theo dõi cả trạng thái bù trừ.
+Therefore, compensation needs its own commands, events, permissions, and outcomes. It can fail or complete only partially. The Process Manager must track compensation states as well.
 
-### 11.2. Không phải mọi lỗi đều cần bù trừ
+### 11.2. Not Every Failure Requires Compensation
 
-Một số lỗi có thể retry cùng bước, một số lỗi cần chuyển sang xử lý thủ công, một số lỗi có thể tiếp tục theo nhánh thay thế. Chỉ bù trừ khi nghiệp vụ yêu cầu hủy hoặc đảo ngược tác động trước đó.
+Some errors can retry the same step, some require routing to manual handling, and some can proceed along an alternative branch. Compensate only when the business requires cancelling or reversing prior effects.
 
-### 11.3. Compensation không nhất thiết khôi phục đúng trạng thái ban đầu
+### 11.3. Compensation Does Not Necessarily Restore the Exact Initial State
 
-Một lệnh hoàn tiền có thể phát sinh phí, thời gian chờ hoặc một giao dịch mới. Việc giải phóng hàng có thể không đảm bảo sản phẩm vẫn còn. Compensation đưa quy trình đến trạng thái được nghiệp vụ chấp nhận, không phải lúc nào cũng đảo ngược mọi tác động vật lý.
+A refund may incur fees, waiting times, or create a new transaction. Releasing stock might not guarantee the product is still available. Compensation brings the workflow to a business-acceptable state; it does not always undo every physical effect.
 
-## 12. Timeout và deadline cho bước đang chờ
+## 12. Timeouts and Deadlines for Pending Steps
 
-Trong quy trình dài hạn, một event có thể không bao giờ đến. Ví dụ, kho không phản hồi giữ hàng trong thời hạn cho phép hoặc đối tác thanh toán không trả kết quả.
+In a long-running workflow, an expected event may never arrive. For example, inventory may not respond to a reservation within the allowed time, or a payment partner may fail to return an outcome.
 
-Process Manager có thể lưu deadline của bước hiện tại và yêu cầu một scheduler hoặc delayed-message mechanism phát `StepTimedOut` khi hết hạn.
+The Process Manager can store the current step's deadline and rely on a scheduler or delayed-message mechanism to emit `StepTimedOut` upon expiration.
 
-Ví dụ:
+Examples:
 
-| Trạng thái | Đang chờ | Deadline | Hành động khi timeout |
+| State | Waiting On | Deadline | Action on Timeout |
 | --- | --- | --- | --- |
-| `AWAITING_STOCK` | Kết quả giữ hàng | 2 phút | Retry theo chính sách hoặc hủy yêu cầu giữ |
-| `AWAITING_PAYMENT` | Kết quả thanh toán | 5 phút | Đối soát trạng thái giao dịch trước khi thử lại |
-| `AWAITING_SHIPMENT` | Xác nhận nhận kiện | 30 phút | Gửi lại yêu cầu hoặc chuyển xử lý thủ công |
+| `AWAITING_STOCK` | Stock reservation result | 2 minutes | Retry per policy or cancel hold request |
+| `AWAITING_PAYMENT` | Payment outcome | 5 minutes | Reconcile transaction status before retrying |
+| `AWAITING_SHIPMENT` | Parcel pickup confirmation | 30 minutes | Resend request or route to manual handling |
 
-Các thời hạn chỉ là ví dụ. Thời gian thực tế phải dựa trên SLA và chính sách nghiệp vụ.
+These deadlines are examples only. Actual durations must be based on SLAs and business policies.
 
-### 12.1. Timeout không chứng minh thao tác đã thất bại
+### 12.1. A Timeout Does Not Prove the Operation Failed
 
-Một request timeout có thể xảy ra sau khi participant đã thực hiện thành công nhưng phản hồi bị mất. Nếu Process Manager gửi lại command một cách mù quáng, có thể tạo reservation hoặc giao dịch thanh toán trùng.
+A request timeout can occur after the participant succeeded while the response was lost. If the Process Manager blindly resends a command, it could create duplicate reservations or payment transactions.
 
-Khi timeout, cần xác định bước đó có idempotent không, có thể truy vấn trạng thái bằng operation ID không, hoặc cần gửi một command đối soát. Với thanh toán, không nên thử charge lại chỉ vì không nhận được response; cần kiểm tra giao dịch đã được provider ghi nhận chưa.
+On timeout, determine whether the step is idempotent, whether status can be queried by operation ID, or whether a reconciliation command is needed. For payments, do not attempt to charge again merely because no response was received; check whether the transaction was already recorded by the provider.
 
-### 12.2. Dùng timer bền vững
+### 12.2. Use Durable Timers
 
-Không dùng `Thread.sleep()` hoặc timer trong bộ nhớ làm cơ chế timeout cho tiến trình dài hạn. Process có thể restart, instance có thể bị thay thế hoặc message có thể được xử lý ở node khác. Deadline cần được lưu bền vững hoặc quản lý bởi một scheduler có khả năng phục hồi.
+Do not use `Thread.sleep()` or in-memory timers as timeout mechanisms for long-running processes. Processes can restart, instances can be replaced, or messages may be processed on another node. Deadlines must be durably persisted or managed by a recoverable scheduler.
 
-## 13. Retry, idempotency và message trùng
+## 13. Retries, Idempotency, and Duplicate Messages
 
-Hệ thống message thường có thể giao một event nhiều lần, nhất là khi consumer đã xử lý nhưng chưa kịp acknowledge. Process Manager phải chịu được việc nhận trùng.
+Messaging systems can often deliver an event multiple times, especially when a consumer finishes processing before acknowledging. A Process Manager must tolerate duplicate delivery.
 
-Một thiết kế thường dùng:
+A common design:
 
-- Mỗi event có `eventId` ổn định.
-- Consumer lưu event ID đã xử lý trong inbox hoặc bảng deduplication.
-- Cập nhật process state và ghi nhận event đã xử lý trong cùng transaction.
-- Command gửi ra có command ID hoặc idempotency key ổn định.
-- Participant xử lý command trùng theo semantics idempotent hoặc trả lại kết quả đã có.
+- Each event has a stable `eventId`.
+- The consumer stores processed event IDs in an inbox or deduplication table.
+- Update process state and record the processed event in the same transaction.
+- Outgoing commands have a stable command ID or idempotency key.
+- Participants handle duplicate commands with idempotent semantics or return the existing result.
 
-### 13.1. Idempotent event handler
+### 13.1. Idempotent Event Handlers
 
-Nếu `StockReserved` được gửi lại, Process Manager không nên gửi `AuthorizePayment` lần nữa nếu bước thanh toán đã được tạo. Nó có thể nhận ra event ID đã xử lý hoặc nhận ra trạng thái hiện tại đã vượt qua bước đó.
+If `StockReserved` is redelivered, the Process Manager must not send `AuthorizePayment` again if the payment step was already created. It can recognize the event ID as processed or recognize that the current state has moved past that step.
 
-Không nên chỉ bỏ qua mọi event khi process không ở trạng thái mong đợi. Có thể event đó là phản hồi hợp lệ đến muộn cần hành động bù, ví dụ `PaymentAuthorized` đến sau khi tiến trình đã bị hủy. Cần phân biệt duplicate với late event.
+Do not simply ignore every event when the process is not in the expected state. The event might be a valid late-arriving response requiring compensation—for example, `PaymentAuthorized` arriving after the process was cancelled. Distinguish duplicates from late events.
 
-### 13.2. Retry có giới hạn
+### 13.2. Bounded Retries
 
-Retry nên có số lần tối đa, backoff và phân loại lỗi. Lỗi tạm thời như network unavailable có thể retry; lỗi nghiệp vụ như insufficient stock thường không nên retry cùng command vô hạn.
+Retries should have a maximum attempt count, backoff, and error classification. Transient errors such as network unavailability can be retried; business errors such as insufficient stock should generally not retry the same command indefinitely.
 
-Khi vượt giới hạn, process cần chuyển sang trạng thái rõ như `REQUIRES_MANUAL_REVIEW` hoặc `FAILED`, lưu nguyên nhân và tạo cảnh báo vận hành.
+When the limit is exceeded, the process should transition to an explicit state such as `REQUIRES_MANUAL_REVIEW` or `FAILED`, store the reason, and trigger an operational alert.
 
-## 14. Transactional Outbox và Inbox
+## 14. Transactional Outbox and Inbox
 
-Process Manager thường vừa cập nhật process state vừa cần gửi command. Nếu commit state thành công nhưng gửi message thất bại, tiến trình có thể bị kẹt. Nếu gửi message thành công nhưng transaction lưu state rollback, participant có thể thực hiện một bước mà Process Manager không ghi nhận.
+A Process Manager frequently updates process state and needs to emit commands at the same time. If committing state succeeds but sending the message fails, the workflow can get stuck. If sending the message succeeds but the transaction saving state rolls back, a participant may execute a step that the Process Manager never recorded.
 
-**Transactional Outbox** giải quyết vấn đề ghi state và message bằng cách lưu cả hai trong cùng transaction database:
+**Transactional Outbox** solves the state-and-message write issue by storing both in the same database transaction:
 
-1. Nhận event và bắt đầu transaction.
-2. Kiểm tra duplicate và tải process instance.
-3. Cập nhật process state.
-4. Ghi command/event cần gửi vào outbox.
+1. Receive event and begin transaction.
+2. Check for duplicates and load process instance.
+3. Update process state.
+4. Write outgoing commands/events into the outbox.
 5. Commit transaction.
-6. Publisher riêng đọc outbox và gửi message.
-7. Đánh dấu message đã gửi hoặc retry khi cần.
+6. A separate publisher reads the outbox and sends messages.
+7. Mark messages sent or retry as needed.
 
-**Inbox** giúp consumer ghi nhận message đã nhận/xử lý. Việc lưu inbox record và cập nhật process state trong cùng transaction làm giảm nguy cơ xử lý cùng message nhiều lần.
+**Inbox** helps consumers record received/processed messages. Storing the inbox record and updating process state in the same transaction reduces the risk of processing the same message multiple times.
 
-Outbox không bảo đảm consumer chỉ nhận đúng một lần. Publisher có thể gửi lại nếu không biết lần gửi trước đã thành công hay chưa. Consumer vẫn cần idempotency.
+Outbox does not guarantee the consumer receives a message only once. The publisher may resend if it does not know whether the previous send succeeded. Consumers still need idempotency.
 
-## 15. Cạnh tranh cập nhật trên cùng process instance
+## 15. Concurrent Updates on the Same Process Instance
 
-Một process instance có thể nhận hai event gần như đồng thời. Ví dụ, `PaymentAuthorized` và `ShipmentRejected` có thể đến sát nhau; hoặc hai bản sao của cùng một event được xử lý trên hai consumer instance.
+A process instance may receive two events nearly simultaneously. For example, `PaymentAuthorized` and `ShipmentRejected` may arrive close together; or two copies of the same event may be processed on two consumer instances.
 
-Nếu cả hai cùng đọc process version 5, mỗi bên có thể tính ra state mới khác nhau rồi ghi đè nhau. Vì vậy, process state cũng cần concurrency control.
+If both read process version 5, each may compute a different new state and overwrite the other. Therefore, process state also requires concurrency control.
 
-Các cách thường dùng:
+Common approaches:
 
-- Optimistic locking bằng version trên process instance.
-- Partition message theo `processId` để cùng một tiến trình được xử lý tuần tự ở consumer phù hợp.
-- Pessimistic lock ngắn trong transaction khi cần.
-- Inbox unique constraint để ngăn cùng event được áp dụng nhiều lần.
+- Optimistic locking using a version column on the process instance.
+- Partitioning messages by `processId` so the same process is handled sequentially on the assigned consumer.
+- Short pessimistic locks inside the transaction when needed.
+- Inbox unique constraints to prevent the same event from being applied multiple times.
 
-Có thể kết hợp các cơ chế. Partitioning giúp giảm cạnh tranh nhưng không thay thế version check nếu cùng process vẫn có thể bị xử lý ở nhiều node hoặc từ nhiều nguồn.
+Mechanisms can be combined. Partitioning reduces contention but does not replace version checks if the same process can still be handled across multiple nodes or from multiple sources.
 
-### 15.1. Event đến sai thứ tự
+### 15.1. Out-of-Order Events
 
-Nếu process đang `AWAITING_PAYMENT` nhưng nhận `StockReserved` lần nữa, đó có thể là duplicate. Nếu đang `COMPLETED` mà nhận `ShipmentScheduled` trùng, có thể bỏ qua sau khi xác minh. Nhưng nếu process đã `CANCELLED` mà nhận `PaymentAuthorized`, cần có quy tắc bù hoặc đối soát.
+If the process is `AWAITING_PAYMENT` and receives `StockReserved` again, it may be a duplicate. If `COMPLETED` and a duplicate `ShipmentScheduled` arrives, it can be ignored after verification. However, if the process is already `CANCELLED` and `PaymentAuthorized` arrives, rules for compensation or reconciliation are required.
 
-State machine nên định nghĩa rõ event nào được chấp nhận, bỏ qua, lưu chờ hoặc chuyển sang xử lý lỗi ở từng trạng thái.
+The state machine should clearly define which events are accepted, ignored, buffered, or routed to error handling in each state.
 
-## 16. Lưu trữ, khôi phục và vòng đời Process Manager
+## 16. Persistence, Recovery, and Process Manager Lifecycle
 
-Process Manager phải tồn tại lâu hơn một request hoặc một instance ứng dụng. Process state cần được lưu bền vững để hệ thống có thể tiếp tục sau restart.
+A Process Manager must outlive a single request or application instance. Process state must be persisted durably so the system can resume after restarts.
 
-Một bảng process instance có thể có các trường:
+A process instance table may have these fields:
 
-| Trường | Mục đích |
+| Field | Purpose |
 | --- | --- |
-| `process_id` | Định danh tiến trình |
-| `process_type` | Loại quy trình |
-| `business_reference` | Đối tượng nghiệp vụ chính, ví dụ order ID |
-| `status` | Trạng thái hiện tại |
-| `state_data` | Các ID/kết quả tối thiểu cần cho bước tiếp theo |
-| `deadline_at` | Deadline của bước đang chờ |
+| `process_id` | Process identifier |
+| `process_type` | Workflow type |
+| `business_reference` | Main business object, e.g., order ID |
+| `status` | Current state |
+| `state_data` | Minimal IDs/outcomes needed for the next step |
+| `deadline_at` | Deadline of the pending step |
 | `version` | Optimistic concurrency version |
-| `started_at` | Thời điểm bắt đầu |
-| `updated_at` | Thời điểm cập nhật gần nhất |
-| `completed_at` | Thời điểm kết thúc nếu có |
-| `failure_code` | Lý do lỗi có cấu trúc nếu cần |
+| `started_at` | Start timestamp |
+| `updated_at` | Most recent update timestamp |
+| `completed_at` | Completion timestamp if applicable |
+| `failure_code` | Structured failure reason if needed |
 
-`state_data` có thể được lưu dạng cột hoặc JSON tùy nhu cầu. Không nên biến nó thành một kho lưu trữ tùy tiện chứa mọi dữ liệu từ các context.
+`state_data` can be stored as columns or JSON depending on needs. Do not turn it into an arbitrary dumping ground containing all data from other contexts.
 
-### 16.1. Trạng thái terminal
+### 16.1. Terminal States
 
-Các trạng thái như `COMPLETED`, `REJECTED`, `CANCELLED` hoặc `FAILED` có thể là terminal state. Khi process đã terminal, event mới cần được xử lý theo quy tắc late-event, không tự động mở lại tiến trình.
+States such as `COMPLETED`, `REJECTED`, `CANCELLED`, or `FAILED` may be terminal states. Once a process is terminal, new events must be handled according to late-event rules rather than automatically reopening the process.
 
-Một số quy trình có thể được mở lại bằng một process instance mới hoặc một hành vi nghiệp vụ riêng. Không nên âm thầm chuyển process cũ từ terminal về trạng thái đang chạy.
+Some workflows may be reopened via a new process instance or a dedicated business behavior. Do not silently move an old process from a terminal state back to a running state.
 
-### 16.2. Lưu lịch sử chuyển trạng thái khi cần
+### 16.2. Storing Transition History When Needed
 
-Chỉ lưu trạng thái hiện tại có thể đủ cho quy trình đơn giản. Nếu cần audit hoặc điều tra, có thể lưu process history gồm event đầu vào, trạng thái trước/sau, command phát ra và kết quả. Cần cân nhắc dung lượng, retention và dữ liệu nhạy cảm.
+Storing only the current state may suffice for simple workflows. If auditing or investigation is needed, store process history including incoming events, before/after states, emitted commands, and outcomes. Consider storage size, retention, and sensitive data.
 
-## 17. Lỗi, dead-letter và can thiệp thủ công
+## 17. Failures, Dead-Letters, and Manual Intervention
 
-Không phải mọi bước đều có thể tự phục hồi. Một đối tác có thể ngừng hoạt động, một khoản hoàn tiền có thể bị từ chối hoặc dữ liệu tham chiếu có thể không còn hợp lệ.
+Not every step can self-recover. A partner may go down, a refund may be rejected, or reference data may no longer be valid.
 
-Process Manager cần phân biệt:
+The Process Manager must distinguish:
 
-- **Lỗi tạm thời:** có thể retry theo backoff.
-- **Lỗi nghiệp vụ:** điều kiện không được đáp ứng, cần nhánh từ chối hoặc bù trừ.
-- **Lỗi không xác định:** timeout khiến chưa biết participant đã thực hiện hay chưa; cần đối soát.
-- **Lỗi vận hành:** vượt giới hạn retry, message vào dead-letter queue hoặc cần người có thẩm quyền can thiệp.
+- **Transient failures:** can retry with backoff.
+- **Business rejections:** conditions unmet; requires rejection or compensation branch.
+- **Unknown outcomes:** timeout leaves it uncertain whether the participant executed; requires reconciliation.
+- **Operational failures:** retry limit exceeded; message moves to dead-letter queue or requires authorized human intervention.
 
-Một trạng thái `REQUIRES_MANUAL_REVIEW` có thể phù hợp nếu quy trình cần người vận hành kiểm tra. Giao diện vận hành nên hiển thị process ID, business reference, bước đang chờ, lần thử gần nhất, lỗi và hành động được phép.
+A `REQUIRES_MANUAL_REVIEW` status may be appropriate if an operator needs to inspect the workflow. Operational UIs should display the process ID, business reference, pending step, last attempt, error, and allowed actions.
 
-Không nên cho phép nhân viên sửa trực tiếp cột `status` trong database để “gỡ kẹt”. Cần command vận hành có audit, quyền hạn và kiểm tra invariant, ví dụ `ResumeProcess`, `RetryPaymentReconciliation` hoặc `ApproveManualContinuation`.
+Do not allow staff to directly edit the `status` column in the database to "unstick" a process. Use audited, authorized operational commands with invariant checks, such as `ResumeProcess`, `RetryPaymentReconciliation`, or `ApproveManualContinuation`.
 
-## 18. Quan sát và truy vết tiến trình
+## 18. Process Observability and Tracing
 
-Khi quy trình trải qua nhiều context, log riêng lẻ của từng service không đủ để hiểu toàn bộ luồng. Cần mang `processId`, `correlationId`, `causationId` và business ID qua command/event.
+When a workflow spans multiple contexts, individual service logs are insufficient to understand the entire flow. Carry `processId`, `correlationId`, `causationId`, and business IDs across commands and events.
 
-Các thông tin hữu ích để theo dõi:
+Useful tracking details:
 
-- Process ID và loại quy trình.
-- Aggregate ID liên quan.
-- Trạng thái hiện tại và thời điểm chuyển trạng thái.
-- Command đã gửi, số lần retry và kết quả.
-- Event đã nhận và event ID.
-- Deadline, thời gian chờ và thời gian hoàn tất.
-- Lý do chuyển sang failed hoặc manual review.
+- Process ID and process type.
+- Related aggregate IDs.
+- Current state and transition timestamps.
+- Commands sent, retry counts, and outcomes.
+- Events received and event IDs.
+- Deadlines, wait durations, and completion times.
+- Reason for transitioning to failed or manual review.
 
-Metrics có thể gồm số process đang chờ theo trạng thái, thời gian trung bình ở mỗi bước, số timeout, số retry, tỷ lệ bù trừ thất bại và số process quá hạn. Không ghi payload nhạy cảm hoặc token vào log.
+Metrics can include active processes per state, average time per step, timeout counts, retry counts, compensation failure rates, and overdue processes. Avoid logging sensitive payloads or tokens.
 
-## 19. Bảo mật và quyền sở hữu dữ liệu
+## 19. Security and Data Ownership
 
-Process Manager thường điều phối dữ liệu từ nhiều context, nhưng điều đó không có nghĩa nó được phép truy cập mọi dữ liệu. Nó chỉ nên lưu những ID và kết quả tối thiểu cần cho điều phối.
+A Process Manager often coordinates data across multiple contexts, but that does not grant it unrestricted access to all data. It should store only the minimal IDs and outcomes needed for coordination.
 
-Hãy xác định:
+Determine:
 
-- Context nào sở hữu từng dữ liệu và quyết định.
-- Process Manager được phép lưu snapshot nào.
-- Ai được quyền khởi tạo, hủy hoặc can thiệp tiến trình.
-- Event/command nào có thể chứa thông tin cá nhân hoặc tài chính.
-- Dữ liệu process được giữ bao lâu và có cần ẩn danh không.
-- Các thao tác vận hành có được audit hay không.
+- Which context owns each piece of data and decision.
+- Which snapshots the Process Manager is allowed to store.
+- Who is authorized to initiate, cancel, or intervene in a process.
+- Which events/commands may contain personal or financial data.
+- How long process data is retained and whether anonymization is required.
+- Whether operational actions are audited.
 
-Nếu process state lưu thông tin cá nhân, yêu cầu retention và erasure cần được áp dụng cho cả bản ghi process, message, outbox, inbox và log theo chính sách đã xác nhận.
+If process state stores personal data, retention and erasure requirements must apply across process records, messages, outbox, inbox, and logs according to confirmed policy.
 
-## 20. Tiến hóa quy trình đang chạy
+## 20. Evolving In-Flight Processes
 
-Process Manager có thể tồn tại qua nhiều lần deploy. Một số process đã được tạo bởi phiên bản logic cũ nhưng vẫn đang chờ event. Nếu deploy phiên bản mới với state machine khác, tiến trình cũ có thể không còn được diễn giải đúng.
+A Process Manager can live across multiple deployments. Some processes created under an older version of logic may still be waiting for events. If a new version with a different state machine is deployed, older processes may no longer be interpreted correctly.
 
-Ví dụ, phiên bản 1 có trạng thái `AWAITING_PAYMENT`; phiên bản 2 tách thành `AWAITING_AUTHORIZATION` và `AWAITING_CAPTURE`. Các process cũ vẫn có thể đang lưu trạng thái cũ.
+For instance, version 1 had state `AWAITING_PAYMENT`; version 2 splits it into `AWAITING_AUTHORIZATION` and `AWAITING_CAPTURE`. Old processes may still store the old state.
 
-Nhóm cần xác định chiến lược:
+The team needs a strategy:
 
-- Lưu `processVersion` hoặc `workflowVersion` khi tạo instance.
-- Tiếp tục xử lý process cũ bằng logic tương thích cho đến khi kết thúc.
-- Migrate state cũ sang state mới bằng migration có kiểm tra.
-- Chạy nhiều handler/version song song trong giai đoạn chuyển tiếp.
-- Không thay đổi semantics của event hoặc command cũ một cách âm thầm.
+- Persist `processVersion` or `workflowVersion` when creating an instance.
+- Continue handling old processes with compatible logic until completion.
+- Migrate old states to new states using validated migrations.
+- Run multiple handlers/versions in parallel during transition periods.
+- Do not silently change the semantics of old events or commands.
 
-Nếu cần migrate process đang chạy, hãy kiểm thử các trạng thái trung gian và event đến muộn. Đây là một dạng schema/workflow evolution, không chỉ là đổi enum trong code.
+If in-flight processes must be migrated, test intermediate states and late-arriving events. This is schema/workflow evolution, not merely changing an enum in code.
 
-## 21. Kiểm thử Process Manager
+## 21. Testing a Process Manager
 
-Process Manager có logic chuyển trạng thái và phát command, vì vậy có thể kiểm thử ở nhiều mức.
+A Process Manager contains state transition and command emission logic, so it can be tested at multiple levels.
 
-### 21.1. Unit test state transition
+### 21.1. Unit Testing State Transitions
 
-Với mỗi trạng thái, kiểm thử event hợp lệ và command/kết quả mong đợi. Ví dụ:
+For each state, test valid events and expected commands/outcomes. For example:
 
-| Trạng thái trước | Event nhận được | Trạng thái sau | Command |
+| Previous State | Event Received | Next State | Command |
 | --- | --- | --- | --- |
 | `AWAITING_STOCK` | `StockReserved` | `AWAITING_PAYMENT` | `AuthorizePayment` |
 | `AWAITING_STOCK` | `StockReservationRejected` | `REJECTED` | `RejectOrder` |
@@ -581,128 +581,128 @@ Với mỗi trạng thái, kiểm thử event hợp lệ và command/kết quả
 | `AWAITING_PAYMENT` | `PaymentDeclined` | `COMPENSATING_STOCK` | `ReleaseStock` |
 | `AWAITING_SHIPMENT` | `ShipmentScheduled` | `COMPLETED` | `MarkFulfillmentReady` |
 
-### 21.2. Kiểm thử duplicate và late event
+### 21.2. Testing Duplicate and Late Events
 
-Kiểm thử cùng event ID được gửi nhiều lần, event đến sai thứ tự, event đến sau terminal state và phản hồi đến sau timeout. Xác nhận không tạo tác dụng phụ trùng và không làm process quay về trạng thái sai.
+Test the same event ID delivered multiple times, out-of-order events, events arriving after terminal states, and responses arriving after timeouts. Verify no duplicate side effects occur and the process does not revert to invalid states.
 
-### 21.3. Kiểm thử compensation
+### 21.3. Testing Compensation
 
-Kiểm thử cả đường bù thành công và bù thất bại. Ví dụ, thanh toán bị từ chối thì giải phóng hàng; nếu giải phóng hàng lỗi, process cần giữ trạng thái bù trừ hoặc chuyển manual review.
+Test both successful and failed compensation paths. For example, if payment is declined, release stock; if releasing stock fails, the process must stay in compensation status or route to manual review.
 
-### 21.4. Kiểm thử timeout và retry
+### 21.4. Testing Timeouts and Retries
 
-Kiểm thử deadline hết hạn, retry trong giới hạn, hết giới hạn retry và trường hợp timeout nhưng participant thực tế đã xử lý thành công.
+Test deadline expiration, retries within limits, exhausted retry limits, and timeout scenarios where the participant actually succeeded.
 
-### 21.5. Kiểm thử persistence và concurrency
+### 21.5. Testing Persistence and Concurrency
 
-Khởi tạo process, lưu state, restart worker rồi xử lý event tiếp theo. Chạy hai event đồng thời trên cùng process ID để xác nhận version/inbox/partition bảo vệ state.
+Start a process, persist state, restart the worker, and handle the next event. Send two concurrent events for the same process ID to confirm versions/inbox/partitions protect state.
 
-### 21.6. Integration test với participant
+### 21.6. Integration Testing with Participants
 
-Kiểm tra command/event contract, correlation ID, idempotency và hành vi participant. Có thể dùng test broker hoặc môi trường tích hợp phù hợp. Không chỉ kiểm thử happy path.
+Verify command/event contracts, correlation IDs, idempotency, and participant behavior. Use test brokers or appropriate integration environments. Do not test only the happy path.
 
-## 22. Những sai lầm thường gặp
+## 22. Common Mistakes
 
-| Sai lầm | Hệ quả | Cách cải thiện |
+| Mistake | Consequence | Improvement |
 | --- | --- | --- |
-| Dùng Process Manager cho mọi event | Tăng độ phức tạp không cần thiết | Chỉ dùng khi có tiến trình nhiều bước cần lưu trạng thái |
-| Process Manager sửa trực tiếp database của context khác | Phá ownership và invariant của bounded context | Gửi command qua hợp đồng của participant |
-| Không lưu process state | Không thể tiếp tục tin cậy sau restart | Persist process instance và version |
-| Dùng một trạng thái `PROCESSING` chung | Không biết đang chờ bước nào và timeout ở đâu | Mô hình hóa trạng thái có ý nghĩa |
-| Dùng business ID làm process ID trong mọi trường hợp | Nhiều tiến trình trên cùng business object có thể bị nhập nhằng | Tạo process identity riêng hoặc khóa kết hợp có semantics rõ |
-| Xem compensation là rollback | Mất lịch sử hoặc không xử lý được tác dụng phụ đã xảy ra | Ghi nhận hành động bù như một hành vi mới |
-| Retry command không có idempotency | Tạo reservation, charge hoặc shipment trùng | Dùng command ID/idempotency key và participant idempotent |
-| Xem timeout là bằng chứng thất bại | Thực hiện lại thao tác đã thành công nhưng phản hồi bị mất | Đối soát bằng operation reference trước khi retry |
-| Giữ transaction mở suốt quy trình | Khóa lâu, timeout và khó mở rộng | Transaction ngắn cho từng lần xử lý event/command |
-| Bỏ qua event đến muộn | Trạng thái hoặc tác dụng phụ không được xử lý đúng | Định nghĩa late-event và compensation policy |
-| Không kiểm soát cạnh tranh trên process instance | Hai event cùng ghi đè state | Version, partition, lock ngắn và inbox |
-| Để orchestrator chứa quy tắc của mọi context | Process Manager phình to và vi phạm ranh giới | Participant tự bảo vệ invariant; orchestrator chỉ điều phối |
-| Không theo dõi process quá hạn | Quy trình có thể kẹt mà không ai biết | Metrics, deadline, alert và manual review |
-| Deploy state machine mới mà không xử lý process cũ | Instance đang chạy không thể tiếp tục | Version hóa workflow và có chiến lược migration |
+| Using a Process Manager for every event | Adds unnecessary complexity | Use only when multi-step workflows require persisted state |
+| Process Manager directly modifies another context's database | Breaks bounded context ownership and invariants | Send commands through the participant's contract |
+| Not persisting process state | Cannot reliably resume after restarts | Persist process instances and versions |
+| Using a generic `PROCESSING` state | Unclear which step is awaited or where timeouts occur | Model meaningful states |
+| Using business ID as process ID in all cases | Multiple processes on the same business object collide | Create dedicated process identity or composite keys with clear semantics |
+| Treating compensation as rollback | Loses history or fails to handle committed side effects | Record compensating actions as new behaviors |
+| Retrying commands without idempotency | Creates duplicate reservations, charges, or shipments | Use command IDs/idempotency keys and idempotent participants |
+| Treating timeout as proof of failure | Re-executes operations that succeeded but lost their response | Reconcile by operation reference before retrying |
+| Keeping a transaction open across the workflow | Long locks, timeouts, and poor scalability | Short transactions for each event/command handling |
+| Ignoring late-arriving events | State or side effects are left mishandled | Define late-event and compensation policies |
+| Not controlling concurrency on process instances | Two events overwrite state simultaneously | Versions, partitions, short locks, and inbox |
+| Putting every context's rules into the orchestrator | Process Manager bloats and violates boundaries | Participants protect their invariants; orchestrator only coordinates |
+| Not monitoring overdue processes | Workflows stall silently without anyone noticing | Metrics, deadlines, alerts, and manual review |
+| Deploying a new state machine without handling old processes | In-flight instances cannot continue | Version workflows and plan migrations |
 
-## 23. Quy trình thiết kế Process Manager
+## 23. Process Manager Design Process
 
-Khi một quy trình cần điều phối nhiều bước, nhóm có thể thực hiện theo các bước sau.
+When a workflow requires coordinating multiple steps, the team can follow these steps.
 
-### Bước 1: Mô tả mục tiêu và ranh giới quy trình
+### Step 1: Describe Process Goal and Boundaries
 
-Xác định sự kiện khởi đầu, kết quả thành công, kết quả thất bại, chủ thể yêu cầu và bounded context tham gia. Không gom các quy trình có vòng đời khác nhau vào cùng một process chỉ vì chúng dùng chung một entity.
+Define the triggering event, success outcome, failure outcomes, requesting actor, and participating bounded contexts. Do not lump processes with distinct lifecycles into a single process merely because they share an entity.
 
-### Bước 2: Liệt kê participant và quyền sở hữu
+### Step 2: List Participants and Ownership
 
-Với mỗi bước, xác định aggregate/context nào sở hữu dữ liệu và invariant. Process Manager chỉ điều phối qua command/event, không chiếm quyền sở hữu.
+For each step, identify which aggregate/context owns the data and invariants. The Process Manager only coordinates via commands/events without assuming ownership.
 
-### Bước 3: Vẽ happy path và các nhánh lỗi
+### Step 3: Map Happy Paths and Failure Branches
 
-Liệt kê event, command, kết quả từ chối, timeout, retry, bù trừ và can thiệp thủ công. Đừng chỉ thiết kế luồng thành công.
+List events, commands, rejections, timeouts, retries, compensations, and manual interventions. Do not design only the success path.
 
-### Bước 4: Định nghĩa state machine
+### Step 4: Define the State Machine
 
-Chọn các trạng thái có ý nghĩa khi process chờ hoặc cần được tiếp tục. Định nghĩa event hợp lệ, chuyển trạng thái và trạng thái terminal.
+Select meaningful states where the process waits or must resume. Define valid events, transitions, and terminal states.
 
-### Bước 5: Xác định process identity và correlation
+### Step 5: Define Process Identity and Correlation
 
-Tạo process ID riêng, xác định business reference, correlation/causation và cách participant trả ID trong event.
+Create a dedicated process ID, define business references, correlation/causation, and how participants return IDs in events.
 
-### Bước 6: Xác định process state cần lưu
+### Step 6: Define Process State to Persist
 
-Chỉ lưu dữ liệu cần cho quyết định tiếp theo, đối soát và vận hành. Tránh sao chép toàn bộ aggregate của các context.
+Store only data needed for the next decision, reconciliation, and operations. Avoid copying entire aggregates from other contexts.
 
-### Bước 7: Định nghĩa command/event contract
+### Step 7: Define Command/Event Contracts
 
-Mỗi command nêu rõ hành động được yêu cầu; mỗi event nêu rõ kết quả đã xảy ra. Định nghĩa ID, schema, version và idempotency.
+Each command states the requested action; each event states the outcome that occurred. Define IDs, schemas, versions, and idempotency.
 
-### Bước 8: Thiết kế timeout, retry và compensation
+### Step 8: Design Timeouts, Retries, and Compensation
 
-Với mỗi bước đang chờ, xác định deadline, số lần retry, lỗi tạm thời/lỗi nghiệp vụ và hành động bù. Phân biệt trạng thái chưa rõ do timeout với thất bại đã được xác nhận.
+For each waiting step, define deadlines, retry limits, transient vs. business errors, and compensating actions. Distinguish unknown outcomes caused by timeouts from confirmed failures.
 
-### Bước 9: Thiết kế persistence và concurrency
+### Step 9: Design Persistence and Concurrency
 
-Lưu process state bền vững, dùng version hoặc cơ chế tuần tự hóa phù hợp, inbox để deduplicate và outbox để gửi command/event đáng tin cậy.
+Persist process state durably, use versioning or appropriate serialization, inbox for deduplication, and outbox for reliable command/event emission.
 
-### Bước 10: Thiết kế quan sát và vận hành
+### Step 10: Design Observability and Operations
 
-Định nghĩa log/trace/metrics, trạng thái quá hạn, dead-letter, manual review và command vận hành có audit.
+Define logs/traces/metrics, overdue states, dead-letters, manual review, and audited operational commands.
 
-### Bước 11: Kiểm thử mọi nhánh quan trọng
+### Step 11: Test All Important Branches
 
-Kiểm thử happy path, từ chối, duplicate, late event, timeout, retry, compensation, process restart, concurrency và contract với participant.
+Test happy paths, rejections, duplicates, late events, timeouts, retries, compensations, process restarts, concurrency, and participant contracts.
 
-### Bước 12: Lập kế hoạch tiến hóa
+### Step 12: Plan for Evolution
 
-Xác định cách xử lý process đang chạy khi state machine hoặc schema thay đổi. Version hóa process và duy trì logic tương thích hoặc migration có kiểm soát.
+Define how running processes are handled when state machines or schemas change. Version processes and maintain compatible logic or controlled migrations.
 
-## 24. Nguyên tắc thực hành
+## 24. Practical Principles
 
-Khi sử dụng Process Manager để điều phối tiến trình dài hạn, nhóm nên nhớ:
+When using a Process Manager to coordinate long-running workflows, keep in mind:
 
-- **Chỉ dùng khi cần điều phối có trạng thái.** Một event handler đơn giản có thể đủ cho luồng ngắn.
-- **Process Manager sở hữu process state.** Các aggregate vẫn sở hữu dữ liệu và invariant nghiệp vụ của chúng.
-- **Mô hình hóa state machine rõ ràng.** Mỗi trạng thái cho biết process đang chờ hoặc đã hoàn tất điều gì.
-- **Dùng process identity riêng.** Không nhầm process ID với aggregate ID, event ID hoặc correlation ID.
-- **Gửi command, nhận event.** Participant tự quyết định có thực hiện được hành vi hay không.
-- **Giữ transaction ngắn và bền vững.** Lưu state cùng outbox/inbox phù hợp để tiếp tục sau restart.
-- **Xem compensation là hành vi mới.** Không giả định có thể rollback toàn bộ hệ thống phân tán.
-- **Thiết kế timeout và retry có hiểu biết.** Timeout không chứng minh participant đã thất bại; cần idempotency và đối soát.
-- **Xử lý duplicate, late và out-of-order event.** Định nghĩa rõ semantics ở từng trạng thái.
-- **Bảo vệ process state trước concurrency.** Dùng version, partition hoặc lock ngắn phù hợp.
-- **Theo dõi tiến trình.** Có metrics, deadline, alert và đường can thiệp thủ công.
-- **Version hóa workflow.** Process đang chạy có thể tồn tại qua nhiều lần deploy.
-- **Giữ ranh giới bounded context.** Orchestrator điều phối, participant thực thi quy tắc của mình.
+- **Use only when stateful coordination is needed.** A simple event handler may suffice for short flows.
+- **Process Manager owns process state.** Aggregates still own their business data and invariants.
+- **Model the state machine explicitly.** Each state indicates what the process is awaiting or has completed.
+- **Use a dedicated process identity.** Do not confuse process ID with aggregate ID, event ID, or correlation ID.
+- **Send commands, receive events.** Participants decide themselves whether they can execute the requested behavior.
+- **Keep transactions short and durable.** Persist state alongside appropriate outbox/inbox records to resume after restarts.
+- **Treat compensation as a new behavior.** Never assume an entire distributed system can be rolled back.
+- **Design timeouts and retries knowingly.** A timeout does not prove the participant failed; use idempotency and reconciliation.
+- **Handle duplicate, late, and out-of-order events.** Define clear semantics in every state.
+- **Protect process state against concurrency.** Use versions, partitions, or short locks appropriately.
+- **Track progress.** Have metrics, deadlines, alerts, and manual intervention paths.
+- **Version workflows.** Running processes can span multiple deployments.
+- **Preserve bounded context boundaries.** The orchestrator coordinates; participants enforce their own rules.
 
-Process Manager cung cấp một nơi có trạng thái để theo dõi và điều phối quy trình nghiệp vụ kéo dài qua nhiều aggregate hoặc bounded context. Khi state machine, process identity, command/event contract, timeout, retry và compensation được thiết kế rõ, hệ thống có thể tiếp tục tiến trình qua các lần restart và xử lý thất bại mà không cần một transaction xuyên suốt mọi dịch vụ. Giá trị của Process Manager nằm ở khả năng làm cho quy trình tổng thể có thể quan sát, phục hồi và giải thích được; nó chỉ nên được đưa vào khi độ phức tạp điều phối thực sự cần đến.
+A Process Manager provides a stateful place to track and coordinate business workflows spanning multiple aggregates or bounded contexts. When state machines, process identity, command/event contracts, timeouts, retries, and compensation are clearly designed, the system can resume progress across restarts and handle failures without needing a single transaction spanning all services. The value of a Process Manager lies in making the overall workflow observable, recoverable, and explainable; introduce it only when coordination complexity genuinely demands it.
 
-## 25. Câu hỏi tự kiểm tra
+## 25. Self-Check Questions
 
-1. Process Manager giải quyết vấn đề gì trong một quy trình nghiệp vụ kéo dài qua nhiều bounded context?
-2. Phân biệt Process Manager, Saga orchestration và choreography theo cách dùng trong bài.
-3. Những dấu hiệu nào cho thấy một quy trình cần Process Manager thay vì event handler đơn giản?
-4. Vì sao Process Manager lưu process state nhưng không sở hữu invariant của Inventory, Payment hoặc Order?
-5. Phân biệt process ID, aggregate ID, event ID, command ID và correlation ID.
-6. State machine giúp xử lý event đến sai thứ tự hoặc đến sau terminal state như thế nào?
-7. Vì sao compensation không giống rollback của một database transaction?
-8. Khi thanh toán timeout, vì sao không nên lập tức gửi lại lệnh charge mà chưa đối soát?
-9. Inbox và Outbox giải quyết những rủi ro nào khi cập nhật process state và gửi message?
-10. Những cơ chế nào giúp bảo vệ một process instance khi hai event đến đồng thời?
-11. Vì sao cần version hóa workflow khi process instance có thể chạy qua nhiều lần deploy?
-12. Hãy thiết kế Process Manager cho một quy trình mở tài khoản hoặc xử lý bồi thường: xác định participant, trạng thái, event/command, timeout, compensation và cách kiểm thử.
+1. What problem does a Process Manager solve in a business workflow spanning multiple bounded contexts?
+2. Distinguish Process Manager, Saga orchestration, and choreography as used in this lesson.
+3. What signs indicate a workflow needs a Process Manager instead of simple event handlers?
+4. Why does a Process Manager persist process state without owning the invariants of Inventory, Payment, or Order?
+5. Distinguish process ID, aggregate ID, event ID, command ID, and correlation ID.
+6. How does a state machine help handle out-of-order events or events arriving after terminal states?
+7. Why is compensation not the same as a database transaction rollback?
+8. When a payment times out, why shouldn't you immediately resend the charge command without reconciling?
+9. What risks do Inbox and Outbox solve when updating process state and sending messages?
+10. What mechanisms help protect a process instance when two events arrive concurrently?
+11. Why must workflows be versioned when process instances can run across multiple deployments?
+12. Design a Process Manager for an account opening or claims processing workflow: identify participants, states, events/commands, timeouts, compensations, and testing approach.

@@ -1,24 +1,24 @@
-# Phân biệt JAR, WAR và POM ở cấp mô hình dự án Maven
+# Distinguishing JAR, WAR, and POM at the Maven Project Model Level
 
-## 1. Ba giá trị packaging nói lên điều gì?
+## 1. What Do the Three Packaging Values Indicate?
 
-Trong một dự án Maven, tệp `pom.xml` mô tả **mô hình dự án**: tọa độ (`groupId`, `artifactId`, `version`), dependency, plugin, cấu hình build và cách đóng gói. Phần tử `<packaging>` là một lựa chọn quan trọng: nó quyết định **loại artifact chính** của dự án và các **plugin goal được Maven gắn mặc định vào từng pha build**.
+In a Maven project, `pom.xml` describes the **project model**: coordinates (`groupId`, `artifactId`, `version`), dependencies, plugins, build configuration, and packaging method. The `<packaging>` element is an important choice: it determines the **main artifact type** of the project and the **plugin goals Maven binds by default to each build phase**.
 
-Ba loại thường gặp:
+Three common types:
 
-| `<packaging>` | Artifact chính thường thu được | Mục đích tiêu biểu | Goal tại pha `package` theo binding mặc định |
+| `<packaging>` | Typical Main Artifact Produced | Typical Purpose | Goal at `package` Phase by Default Binding |
 | --- | --- | --- | --- |
-| `jar` | `<artifactId>-<version>.jar` | Thư viện Java, ứng dụng Java hoặc module chứa lớp và tài nguyên | `jar:jar` |
-| `war` | `<artifactId>-<version>.war` | Ứng dụng web theo mô hình Servlet, thường triển khai lên servlet container | `war:war` |
-| `pom` | Tài liệu mô hình POM (artifact dạng `.pom` khi cài đặt/phát hành) | Parent POM, aggregator nhiều module, BOM hoặc dự án cung cấp metadata | Không có goal tạo JAR/WAR mặc định ở `package` |
+| `jar` | `<artifactId>-<version>.jar` | Java library, Java application, or module containing classes and resources | `jar:jar` |
+| `war` | `<artifactId>-<version>.war` | Servlet-based web application, usually deployed to a servlet container | `war:war` |
+| `pom` | POM model document (`.pom` artifact when installed/published) | Parent POM, multi-module aggregator, BOM, or metadata-providing project | No default JAR/WAR creation goal at `package` |
 
-**Cần phân biệt ba khái niệm:** (1) `pom.xml` là **tệp cấu hình** mà mọi dự án Maven đều cần; (2) `<packaging>pom</packaging>` là **kiểu đóng gói của chính dự án**; (3) artifact `.pom` là **mô hình dự án được lưu vào Maven repository** khi cài đặt hoặc phát hành. Tên giống nhau nhưng vai trò khác nhau.
+**Distinguish three concepts:** (1) `pom.xml` is the **configuration file** every Maven project needs; (2) `<packaging>pom</packaging>` is the **packaging type of the project itself**; (3) the `.pom` artifact is the **project model stored in a Maven repository** when installed or published. Same name, different roles.
 
-Nếu không khai báo `<packaging>`, Maven mặc định dùng **`jar`**. Việc đổi `packaging` không đơn thuần là đổi đuôi tệp: nó làm thay đổi các goal mặc định của lifecycle và cách thu gom nội dung để đóng gói.
+If `<packaging>` is omitted, Maven defaults to **`jar`**. Changing `packaging` is not merely changing a file extension: it changes default lifecycle goals and how content is gathered for packaging.
 
-## 2. `packaging` gắn với tọa độ artifact như thế nào?
+## 2. How Does `packaging` Tie to Artifact Coordinates?
 
-Một dự án tối thiểu có thể khai báo:
+A minimal project might declare:
 
 ```xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -32,17 +32,17 @@ Một dự án tối thiểu có thể khai báo:
 </project>
 ```
 
-`groupId:artifactId:version` là ba thành phần tọa độ cơ bản xác định dự án, ở ví dụ là `dev.acme:catalog-core:1.0.0`. `packaging` mô tả **dạng artifact**, thường ảnh hưởng tới phần mở rộng của artifact chính. Các dependency còn có `type`, `classifier` và scope khi cần phân biệt variant; với dependency Java bình thường, Maven giả định `type=jar`.
+`groupId:artifactId:version` are the three core coordinate components identifying the project—in this example, `dev.acme:catalog-core:1.0.0`. `packaging` describes the **artifact format**, usually affecting the main artifact's extension. Dependencies can also specify `type`, `classifier`, and scope to distinguish variants; for normal Java dependencies, Maven assumes `type=jar`.
 
-Giữ nguyên `groupId`, `artifactId`, `version` nhưng đổi từ `jar` sang `war` sẽ khiến `mvn package` hướng tới tạo `catalog-core-1.0.0.war` theo cách đóng gói web. Đây là **thay đổi mô hình dự án**, không phải thao tác an toàn chỉ vì tên tệp đầu ra khác. Bạn phải kiểm tra cấu trúc nguồn, dependency và plugin phù hợp với loại mới.
+Keeping the same `groupId`, `artifactId`, `version` while changing from `jar` to `war` causes `mvn package` to aim for creating `catalog-core-1.0.0.war` using web packaging. This is a **project model change**, not a safe operation merely because the output filename differs. You must verify source layout, dependencies, and plugins appropriate for the new type.
 
-Tên file artifact theo mặc định dựa trên `artifactId` và `version`; `finalName`/plugin configuration có thể đổi tên file trong `target/`, nhưng không tự đổi tọa độ dependency. Không lấy tên file trên ổ đĩa làm nguồn duy nhất để suy ra GAV.
+Artifact filenames default based on `artifactId` and `version`; `finalName`/plugin configuration can rename files inside `target/`, without changing dependency coordinates themselves. Do not rely solely on a filename on disk to deduce GAV.
 
-## 3. JAR: module Java và thư viện
+## 3. JAR: Java Module and Library
 
-**JAR (Java ARchive)** là tệp ZIP theo quy ước Java, thường gồm `.class` và tài nguyên. Với `packaging=jar`, Maven mặc định gắn `maven-jar-plugin:jar` vào pha `package`. Tệp thường nằm ở `target/<artifactId>-<version>.jar`.
+**JAR (Java ARchive)** is a ZIP file following Java conventions, usually containing `.class` files and resources. With `packaging=jar`, Maven binds `maven-jar-plugin:jar` to the `package` phase by default. The file usually sits at `target/<artifactId>-<version>.jar`.
 
-Cấu trúc dự án JAR điển hình:
+Typical JAR project structure:
 
 ```text
 catalog-core/
@@ -53,7 +53,7 @@ catalog-core/
         └── resources/application.properties
 ```
 
-Đoạn `pom.xml` thể hiện ý chính:
+`pom.xml` snippet conveying the essentials:
 
 ```xml
 <groupId>dev.acme</groupId>
@@ -62,9 +62,9 @@ catalog-core/
 <packaging>jar</packaging>
 ```
 
-Đoạn trên **chỉ là một phần bên trong `<project>`**, không phải tệp POM XML độc lập; hãy đặt nó vào cấu trúc POM đầy đủ như ở mục 2.
+The snippet above **is only a fragment inside `<project>`**, not a standalone POM XML file; place it inside a complete POM structure as in section 2.
 
-Ví dụ Java 17, tệp `src/main/java/dev/acme/catalog/Greeter.java`:
+Java 17 example, file `src/main/java/dev/acme/catalog/Greeter.java`:
 
 ```java
 package dev.acme.catalog;
@@ -83,7 +83,7 @@ public final class Greeter {
 }
 ```
 
-Để biên dịch trên Java 17, hãy chọn một phiên bản Maven Compiler Plugin hỗ trợ `release=17` và đặt `maven.compiler.release=17` trong `<properties>`. Một phần cấu hình phù hợp là:
+To compile on Java 17, choose a Maven Compiler Plugin version supporting `release=17` and set `maven.compiler.release=17` in `<properties>`. An appropriate configuration snippet is:
 
 ```xml
 <properties>
@@ -101,54 +101,54 @@ public final class Greeter {
 </build>
 ```
 
-Đây cũng là **đoạn nằm trong `<project>`**. Khi dự án đã có cấu hình Java và plugin thích hợp, chạy từ thư mục chứa POM:
+This is also a **snippet placed inside `<project>`**. Once the project has appropriate Java and plugin configuration, run from the directory containing the POM:
 
 ```bash
 mvn -B -ntp clean package
 java -cp target/catalog-core-1.0.0.jar dev.acme.catalog.Greeter
 ```
 
-Chương trình in:
+The program prints:
 
 ```text
 Hello from JAR
 ```
 
-`java -cp` hoạt động với JAR ví dụ vì lớp `Greeter` có `main` và không cần dependency bên ngoài. **Không phải mọi JAR đều chạy được bằng `java -jar`**: lệnh đó cần `Main-Class` phù hợp trong manifest (hoặc cơ chế đóng gói chuyên biệt). Một JAR thư viện thông thường không cần `main`. JAR mặc định cũng không tự gom toàn bộ dependency bên ngoài vào một “fat JAR”; nếu muốn tạo executable/uber JAR cần cấu hình tương ứng (ví dụ plugin đóng gói hoặc repackage).
+`java -cp` works with the example JAR because `Greeter` has `main` and requires no external dependencies. **Not every JAR can run with `java -jar`**: that command requires an appropriate `Main-Class` in the manifest (or a specialized packaging mechanism). A typical library JAR needs no `main`. The default JAR also does not bundle external dependencies into a "fat JAR"; creating an executable/uber JAR requires appropriate configuration (such as a packaging or repackaging plugin).
 
-**Khi chọn `jar`?** Khi module cung cấp mã Java dùng lại, thư viện API/logic, thành phần hạ tầng hoặc ứng dụng Java có cách khởi động phù hợp. Dùng `jar` không buộc dự án phải là ứng dụng dòng lệnh; nó là loại artifact, không phải “kiểu giao diện”.
+**When to choose `jar`?** When a module provides reusable Java code, API/logic libraries, infrastructure components, or a Java application with an appropriate startup mechanism. Using `jar` does not force a project to be a command-line app; it is an artifact type, not a "UI type".
 
-## 4. WAR: gói ứng dụng web cho servlet container
+## 4. WAR: Packaging a Web Application for a Servlet Container
 
-**WAR (Web Application Archive)** là tệp đóng gói ứng dụng web Java theo cấu trúc mà servlet container hiểu. Với `packaging=war`, Maven gắn goal `maven-war-plugin:war` vào pha `package` theo mặc định. Ứng dụng web truyền thống triển khai WAR lên servlet container tương thích như Tomcat.
+**WAR (Web Application Archive)** is a Java web application package structured for a servlet container to understand. With `packaging=war`, Maven binds the `maven-war-plugin:war` goal to the `package` phase by default. Traditional web applications deploy the WAR onto a compatible servlet container such as Tomcat.
 
-Dự án web có thể có cấu trúc:
+A web project can have the structure:
 
 ```text
 catalog-web/
 ├── pom.xml
 └── src/
     └── main/
-        ├── java/                  # Servlet/controller nếu có
-        ├── resources/             # Tài nguyên của classpath
+        ├── java/                  # Servlets/controllers if any
+        ├── resources/             # Classpath resources
         └── webapp/
-            ├── index.html         # Ví dụ trang tĩnh
-            └── WEB-INF/           # Có thể chứa web.xml, tùy ứng dụng
+            ├── index.html         # Example static page
+            └── WEB-INF/           # May contain web.xml, depending on app
 ```
 
-WAR sau khi build có các vị trí đặc trưng:
+The built WAR has characteristic paths:
 
 ```text
 catalog-web-1.0.0.war
 ├── index.html
 └── WEB-INF/
-    ├── classes/                   # Lớp đã biên dịch và tài nguyên classpath, nếu có
-    └── lib/                       # Các JAR dependency cần đóng gói, nếu có
+    ├── classes/                   # Compiled classes and classpath resources, if any
+    └── lib/                       # Dependency JARs to package, if any
 ```
 
-Nội dung thực tế phụ thuộc nguồn và dependency; các thư mục không có file có thể không xuất hiện. `src/main/webapp` cung cấp tài nguyên web (HTML, JSP, CSS, ảnh...), còn `src/main/java` là nguồn Java nếu ứng dụng có Servlet hoặc mã web. WAR thường đặt dependency ở `WEB-INF/lib`, trong khi các API do container cung cấp thường được khai báo scope `provided` để tránh đóng bản trùng.
+Actual contents depend on sources and dependencies; empty directories may be omitted. `src/main/webapp` provides web resources (HTML, JSP, CSS, images...), while `src/main/java` holds Java sources if the app has Servlets or web code. WARs typically place dependencies in `WEB-INF/lib`, whereas container-provided APIs are usually declared with scope `provided` to avoid bundling duplicates.
 
-Mẫu `pom.xml` đầy đủ cho ứng dụng web **chỉ có một trang tĩnh** (đủ để học cách đóng WAR; không cần biên dịch Servlet):
+Complete `pom.xml` template for a web app **with only a static page** (sufficient to learn WAR packaging; no Servlet compilation needed):
 
 ```xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -176,55 +176,55 @@ Mẫu `pom.xml` đầy đủ cho ứng dụng web **chỉ có một trang tĩnh*
 </project>
 ```
 
-Tạo tệp `src/main/webapp/index.html`:
+Create the file `src/main/webapp/index.html`:
 
 ```html
 <!doctype html>
-<html lang="vi">
+<html lang="en">
 <head>
     <meta charset="utf-8">
     <title>Catalog Web</title>
 </head>
 <body>
-    <h1>Chào từ WAR</h1>
+    <h1>Hello from WAR</h1>
 </body>
 </html>
 ```
 
-Chạy:
+Run:
 
 ```bash
 mvn -B -ntp clean package
 ```
 
-Với cấu hình trên và Maven tương thích (Maven 3.6.3+ đáp ứng yêu cầu của Maven WAR Plugin 3.5.1), kỳ vọng tạo `target/catalog-web-1.0.0.war`. Có thể xem nội dung bằng `jar tf target/catalog-web-1.0.0.war`; tên entry sẽ phản ánh cấu trúc webapp. Không có lệnh `java` chạy class nào trong ví dụ này vì ứng dụng chỉ chứa một trang HTML.
+With the configuration above and a compatible Maven version (Maven 3.6.3+ meets Maven WAR Plugin 3.5.1 requirements), `target/catalog-web-1.0.0.war` is expected to be generated. You can inspect its contents using `jar tf target/catalog-web-1.0.0.war`; entry names will reflect the webapp structure. There is no `java` command running a class in this example because the app only contains an HTML page.
 
-**Lưu ý:** `<failOnMissingWebXml>false</failOnMissingWebXml>` cho phép ví dụ đóng gói khi không có `WEB-INF/web.xml`; ứng dụng thực tế phải đáp ứng hợp đồng triển khai của Servlet/container và framework đang dùng. Bản WAR thông thường **không mặc nhiên là executable JAR**. Một số framework như Spring Boot có thể tạo WAR có thể thực thi riêng khi cấu hình plugin/phần khởi động thích hợp, nhưng đó là trường hợp bổ sung, không phải hành vi mặc định của `packaging=war`.
+**Note:** `<failOnMissingWebXml>false</failOnMissingWebXml>` allows the example to package without `WEB-INF/web.xml`; real applications must satisfy the deployment contract of the Servlet/container and framework in use. A standard WAR **is not automatically an executable JAR**. Some frameworks like Spring Boot can produce a separate executable WAR when appropriate plugins/launchers are configured, but that is an add-on capability, not default behavior of `packaging=war`.
 
-**Khi chọn `war`?** Khi sản phẩm là ứng dụng web theo mô hình Servlet và hạ tầng triển khai cần artifact WAR. Với dịch vụ chạy bằng embedded server, dự án có thể chọn JAR hoặc WAR tùy chiến lược triển khai; không suy ra “web app bắt buộc là WAR”.
+**When to choose `war`?** When the deliverable is a Servlet-based web application and deployment infrastructure expects a WAR artifact. For services running with an embedded server, a project can choose JAR or WAR depending on deployment strategy; do not conclude "web apps must be WAR".
 
-## 5. POM: mô hình, parent và aggregator thay vì binary ứng dụng
+## 5. POM: Model, Parent, and Aggregator Instead of Application Binary
 
-**POM** là viết tắt của *Project Object Model*. Mọi dự án Maven đều có POM, thường ở `pom.xml`; nhưng một dự án với `<packaging>pom</packaging>` có **vai trò chính là cung cấp metadata/cấu hình**, chẳng hạn:
+**POM** stands for *Project Object Model*. Every Maven project has a POM, normally in `pom.xml`; however, a project with `<packaging>pom</packaging>` has the **primary role of providing metadata/configuration**, such as:
 
-- **Parent POM:** cung cấp cấu hình hoặc version dùng chung để các POM con kế thừa qua phần tử `<parent>`.
-- **Aggregator:** khai báo `<modules>` để Maven Reactor thu thập và build nhiều module trong một lần chạy.
-- **BOM:** dự án POM mô tả danh sách phiên bản dependency thống nhất trong `<dependencyManagement>`, có thể được import bằng dependency `type=pom`, `scope=import` tại `<dependencyManagement>`.
+- **Parent POM:** provides shared configuration or versions for child POMs to inherit via `<parent>`.
+- **Aggregator:** declares `<modules>` so the Maven Reactor collects and builds multiple modules in one run.
+- **BOM:** a POM project describing a unified list of dependency versions in `<dependencyManagement>`, which can be imported via a dependency with `type=pom`, `scope=import` inside `<dependencyManagement>`.
 
-Tại pha `package`, loại `pom` **không có goal JAR/WAR mặc định**. Lệnh `mvn package` trên một POM chỉ đóng vai trò parent/metadata không tự tạo `target/*.jar` hay `target/*.war` cho chính project đó. Khi `mvn install` hoặc `mvn deploy`, mô hình POM có thể được cài vào repository cục bộ hoặc phát hành lên repository từ xa dưới artifact có phần mở rộng `.pom`.
+At the `package` phase, type `pom` **has no default JAR/WAR goal**. Running `mvn package` on a POM serving solely as parent/metadata does not create `target/*.jar` or `target/*.war` for that project itself. During `mvn install` or `mvn deploy`, the POM model can be installed into the local repository or published to a remote repository as an artifact with the `.pom` extension.
 
-Một POM con vẫn có `pom.xml` dù `packaging` của con là `jar` hoặc `war`. Vì vậy, **POM không đối lập với việc có POM**: sự so sánh ở đây là **ba loại packaging** `jar`, `war`, `pom`.
+A child POM still has `pom.xml` even when the child's `packaging` is `jar` or `war`. Thus, **POM packaging does not conflict with having a POM file**: the comparison here is among **three packaging types**: `jar`, `war`, and `pom`.
 
-### Parent và aggregator là hai vai trò khác nhau
+### Parent and Aggregator Are Two Distinct Roles
 
-- **Kế thừa (inheritance):** POM con khai báo `<parent>`, nhận thông tin/cấu hình được phép kế thừa như version, properties, dependency management, plugin management. Chỉ khai báo parent **không tự** buộc Maven build tất cả module.
-- **Tổng hợp (aggregation):** POM aggregator khai báo `<modules>`, giúp lệnh chạy ở gốc kích hoạt build các module được liệt kê. Chỉ khai báo modules **không có nghĩa** mọi module phải kế thừa cấu hình từ POM đó.
+- **Inheritance:** a child POM declares `<parent>`, receiving inheritable info/configuration such as version, properties, dependency management, and plugin management. Simply declaring a parent **does not automatically** force Maven to build all modules.
+- **Aggregation:** an aggregator POM declares `<modules>`, allowing commands run at the root to trigger building the listed modules. Simply declaring modules **does not mean** every module inherits configuration from that POM.
 
-Một POM gốc thường đảm nhiệm **cả hai vai trò**. Tuy nhiên, chúng không đồng nghĩa: có thể có parent bên ngoài reactor; cũng có thể aggregator liệt kê các module có parent khác. Đừng nhìn `<packaging>pom</packaging>` rồi mặc định chắc chắn phải có `<modules>`.
+A root POM often handles **both roles**. However, they are not synonymous: a parent can exist outside the reactor; an aggregator can also list modules that have a different parent. Do not look at `<packaging>pom</packaging>` and assume `<modules>` must be present.
 
-## 6. Ví dụ đầy đủ: một POM gốc, một module JAR và một module WAR
+## 6. Complete Example: One Root POM, One JAR Module, and One WAR Module
 
-Ví dụ này minh họa **ba loại packaging trong cùng một Maven Reactor**. Cây thư mục:
+This example illustrates **all three packaging types within a single Maven Reactor**. Directory tree:
 
 ```text
 training-suite/
@@ -237,7 +237,7 @@ training-suite/
     └── src/main/webapp/index.html
 ```
 
-### 6.1. `training-suite/pom.xml`: gốc `pom`
+### 6.1. `training-suite/pom.xml`: Root `pom`
 
 ```xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -262,9 +262,9 @@ training-suite/
 </project>
 ```
 
-POM này nhận nhiệm vụ điều phối các module và cung cấp properties cho các POM con khai báo `<parent>`. `maven.compiler.release` sẽ hữu ích khi plugin compiler có phiên bản hỗ trợ `release`. **Bản thân** `training-suite` không đóng gói Java archive ở pha `package`.
+This POM coordinates the modules and supplies properties to child POMs that declare `<parent>`. `maven.compiler.release` takes effect when a compiler plugin version supporting `release` is used. `training-suite` **itself** does not package a Java archive at the `package` phase.
 
-### 6.2. `toolkit/pom.xml`: module `jar`
+### 6.2. `toolkit/pom.xml`: `jar` Module
 
 ```xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -293,7 +293,7 @@ POM này nhận nhiệm vụ điều phối các module và cung cấp propertie
 </project>
 ```
 
-Module con kế thừa `groupId`, `version` và `properties` từ parent (vì không khai báo lại hai tọa độ đó). Tạo `toolkit/src/main/java/dev/acme/Greeter.java`:
+The child module inherits `groupId`, `version`, and `properties` from the parent (since those two coordinates are not redeclared). Create `toolkit/src/main/java/dev/acme/Greeter.java`:
 
 ```java
 package dev.acme;
@@ -312,9 +312,9 @@ public final class Greeter {
 }
 ```
 
-Khi chạy `package`, module tạo `toolkit/target/toolkit-1.0.0.jar`. Lớp Java 17 trên chạy được bằng `java -cp toolkit/target/toolkit-1.0.0.jar dev.acme.Greeter`.
+When running `package`, the module generates `toolkit/target/toolkit-1.0.0.jar`. The Java 17 class above can run via `java -cp toolkit/target/toolkit-1.0.0.jar dev.acme.Greeter`.
 
-### 6.3. `website/pom.xml`: module `war`
+### 6.3. `website/pom.xml`: `war` Module
 
 ```xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -354,23 +354,23 @@ Khi chạy `package`, module tạo `toolkit/target/toolkit-1.0.0.jar`. Lớp Jav
 </project>
 ```
 
-Tạo `website/src/main/webapp/index.html`:
+Create `website/src/main/webapp/index.html`:
 
 ```html
 <!doctype html>
-<html lang="vi">
+<html lang="en">
 <head><meta charset="utf-8"><title>Website</title></head>
-<body><h1>Trang web demo</h1></body>
+<body><h1>Demo Web Page</h1></body>
 </html>
 ```
 
-Từ **thư mục gốc `training-suite`**, chạy:
+From the **root directory `training-suite`**, run:
 
 ```bash
 mvn -B -ntp clean package
 ```
 
-Maven Reactor tự xác định thứ tự thỏa quan hệ dependency: `toolkit` cần được build trước `website` vì `website` khai báo dependency vào `toolkit`. Kết quả dự kiến:
+Maven Reactor automatically determines the build order to satisfy dependency relationships: `toolkit` must be built before `website` because `website` declares a dependency on `toolkit`. Expected outputs:
 
 ```text
 training-suite/pom.xml
@@ -378,95 +378,95 @@ toolkit/target/toolkit-1.0.0.jar
 website/target/website-1.0.0.war
 ```
 
-`training-suite/pom.xml` là **tệp mô hình** của module gốc, không phải artifact JAR/WAR được tạo trong `target/`. Với Maven `install`, POM gốc và các module được cài vào local repository theo tọa độ của từng project, ví dụ POM gốc là `~/.m2/repository/dev/acme/training-suite/1.0.0/training-suite-1.0.0.pom`.
+`training-suite/pom.xml` is the **model file** of the root module, not a JAR/WAR artifact built in `target/`. With Maven `install`, the root POM and modules are installed into the local repository by each project's coordinates, e.g., the root POM at `~/.m2/repository/dev/acme/training-suite/1.0.0/training-suite-1.0.0.pom`.
 
-Bởi `website` phụ thuộc `toolkit` theo scope mặc định `compile`, WAR sẽ thường chứa JAR đó trong `WEB-INF/lib/toolkit-1.0.0.jar`. Thay đổi scope (như `provided`) hoặc cấu hình WAR Plugin có thể thay đổi thành phần được đóng vào WAR.
+Because `website` depends on `toolkit` with the default `compile` scope, the WAR will normally contain that JAR at `WEB-INF/lib/toolkit-1.0.0.jar`. Changing the scope (such as `provided`) or WAR Plugin configuration can change what gets packaged into the WAR.
 
-Chạy chương trình Java minh họa từ thư mục gốc sau khi build:
+Run the demo Java program from the root directory after building:
 
 ```bash
 java -cp toolkit/target/toolkit-1.0.0.jar dev.acme.Greeter
 ```
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ```text
 Hello from toolkit
 ```
 
-Lệnh trên chạy lớp `Greeter` trong JAR; nó **không** chạy servlet container hay mở WAR. Để mở website thực sự, cần triển khai `website-1.0.0.war` trên servlet container phù hợp.
+The command above runs the `Greeter` class inside the JAR; it **does not** start a servlet container or open the WAR. To actually run the website, deploy `website-1.0.0.war` to a suitable servlet container.
 
-**Tự kiểm chứng kết quả:** tại gốc dự án, dùng `jar tf toolkit/target/toolkit-1.0.0.jar` để thấy `dev/acme/Greeter.class`; dùng `jar tf website/target/website-1.0.0.war` để thấy `index.html` và `WEB-INF/lib/toolkit-1.0.0.jar`. `jar tf` có trong công cụ JDK, chỉ liệt kê nội dung archive chứ không chạy ứng dụng.
+**Self-verification:** at the project root, use `jar tf toolkit/target/toolkit-1.0.0.jar` to see `dev/acme/Greeter.class`; use `jar tf website/target/website-1.0.0.war` to see `index.html` and `WEB-INF/lib/toolkit-1.0.0.jar`. `jar tf` is part of the JDK tools and only lists archive contents rather than running the application.
 
-## 7. Packaging điều khiển lifecycle, không thay thế dependency và plugin configuration
+## 7. Packaging Controls the Lifecycle, Does Not Replace Dependencies and Plugin Configuration
 
-Tất cả các dự án Maven đều có vòng đời `clean`, `default` và `site`, nhưng **goal được gắn mặc định vào các pha của `default` phụ thuộc `packaging`**. Theo binding chuẩn:
+All Maven projects have `clean`, `default`, and `site` lifecycles, yet **goals bound by default to phases of `default` depend on `packaging`**. Under standard bindings:
 
-| Pha | `jar` | `war` | `pom` |
+| Phase | `jar` | `war` | `pom` |
 | --- | --- | --- | --- |
-| `compile` | `compiler:compile` | `compiler:compile` | Không có goal compile mặc định |
-| `test` | `surefire:test` | `surefire:test` | Không có goal test mặc định |
-| `package` | `jar:jar` | `war:war` | Không có goal đóng gói mặc định |
-| `install` | `install:install` | `install:install` | `install:install` cho POM |
-| `deploy` | `deploy:deploy` | `deploy:deploy` | `deploy:deploy` cho POM |
+| `compile` | `compiler:compile` | `compiler:compile` | No default compile goal |
+| `test` | `surefire:test` | `surefire:test` | No default test goal |
+| `package` | `jar:jar` | `war:war` | No default packaging goal |
+| `install` | `install:install` | `install:install` | `install:install` for POM |
+| `deploy` | `deploy:deploy` | `deploy:deploy` | `deploy:deploy` for POM |
 
-Các goal về resources và test compilation vẫn được gắn vào những pha khác đối với JAR/WAR. Plugin và execution do người dùng thêm vào POM có thể **bổ sung hoặc thay đổi hành vi** nên bảng mô tả *mặc định*, không phải quy tắc cấm các project `pom` thực hiện bất kỳ goal nào.
+Goals for resources and test compilation are also bound to other phases for JAR/WAR. Plugins and executions added by users in the POM can **supplement or change behavior**, so the table describes *defaults*, not a rule forbidding `pom` projects from running any goal.
 
-- `mvn package` chạy tới pha `package`, gồm các pha trước đó; `mvn install` đi xa hơn và đưa artifact/POM vào local Maven repository.
-- `mvn deploy` nhằm phát hành lên repository từ xa đã cấu hình; khác với triển khai WAR lên servlet container. Từ **deploy** trong Maven lifecycle không có nghĩa “khởi động trang web”.
-- `mvn -N package` từ gốc multi-module chạy **chỉ project gốc**; nếu gốc có `packaging=pom`, bạn có thể thấy `BUILD SUCCESS` mà không có JAR/WAR của các module, vì `-N` tắt đệ quy vào module.
-- Có thể gọi trực tiếp goal như `mvn jar:jar`, nhưng goal đó không thay thế mọi pha chuẩn bị của `package`. Học `mvn package` trước để Maven chạy lifecycle đúng thứ tự.
+- `mvn package` runs through the `package` phase, including preceding phases; `mvn install` goes further and places the artifact/POM in the local Maven repository.
+- `mvn deploy` aims to publish to a configured remote repository; it differs from deploying a WAR onto a servlet container. The word **deploy** in the Maven lifecycle does not mean "start the website".
+- `mvn -N package` from a multi-module root runs **only the root project**; if the root has `packaging=pom`, you may see `BUILD SUCCESS` with no JAR/WAR from modules, because `-N` disables recursion into modules.
+- You can invoke a goal directly such as `mvn jar:jar`, but that goal does not replace all preparatory phases of `package`. Learn `mvn package` first so Maven runs the lifecycle in proper order.
 
-Quan hệ **dependency** cũng cần hiểu độc lập với packaging: một dự án `war` có thể phụ thuộc vào `jar`; một project `jar` có thể là thư viện cho nhiều module; một POM dạng BOM cung cấp phiên bản quản lý nhưng **không được đưa vào runtime classpath như JAR**. Một ứng dụng web có thể chạy theo mô hình JAR có embedded server, nên loại đóng gói không tự quyết định toàn bộ kiến trúc triển khai.
+**Dependency** relationships must also be understood independently from packaging: a `war` project can depend on a `jar`; a `jar` project can serve as a library for multiple modules; a BOM POM provides managed versions but **is not added onto the runtime classpath like a JAR**. A web app can run using a JAR model with an embedded server, so packaging type alone does not dictate the entire deployment architecture.
 
-## 8. Những nhầm lẫn phổ biến
+## 8. Common Misconceptions
 
-**Nhầm 1 — “Dự án có `pom.xml` thì packaging là `pom`.”** Sai. Mọi Maven project có POM; nếu không ghi `<packaging>` thì mặc định là `jar`.
+**Misconception 1 — "A project with `pom.xml` has packaging `pom`."** False. Every Maven project has a POM; if `<packaging>` is omitted, the default is `jar`.
 
-**Nhầm 2 — “Chọn `war` chỉ cần đổi tên `.jar` thành `.war`.”** Sai. WAR có cấu trúc triển khai web và goal đóng gói riêng. Đổi phần mở rộng file không tạo đúng `WEB-INF/classes`, `WEB-INF/lib` hay web resources.
+**Misconception 2 — "Choosing `war` just means renaming `.jar` to `.war`."** False. A WAR has a web deployment layout and its own packaging goal. Changing the file extension does not create proper `WEB-INF/classes`, `WEB-INF/lib`, or web resources.
 
-**Nhầm 3 — “JAR luôn chạy được với `java -jar`.”** Sai. JAR thư viện không cần main class; executable JAR đòi manifest/cơ chế khởi động phù hợp và đôi khi cách đóng dependency riêng.
+**Misconception 3 — "A JAR can always run with `java -jar`."** False. Library JARs need no main class; an executable JAR requires an appropriate manifest/launcher mechanism and sometimes dedicated dependency packaging.
 
-**Nhầm 4 — “WAR luôn cần server cài ngoài, JAR không thể là ứng dụng web.”** Quá tuyệt đối. WAR truyền thống thường triển khai lên servlet container; framework hiện đại có thể tạo JAR với embedded web server hoặc WAR thực thi được theo cấu hình. Phân biệt theo yêu cầu triển khai và plugin thực tế.
+**Misconception 4 — "WAR always needs an external server, and JAR cannot be a web app."** Too absolute. Traditional WARs usually deploy onto a servlet container; modern frameworks can create JARs with an embedded web server or executable WARs depending on configuration. Distinguish based on actual deployment requirements and plugins.
 
-**Nhầm 5 — “`packaging=pom` tạo một JAR rỗng cho parent.”** Sai theo mặc định. Parent POM cung cấp metadata; khi `install`, Maven lưu POM vào repository với phần mở rộng `.pom`, không sinh `.jar` mặc định.
+**Misconception 5 — "`packaging=pom` creates an empty JAR for the parent."** False by default. A parent POM provides metadata; during `install`, Maven stores the POM in the repository with a `.pom` extension and does not generate a `.jar` by default.
 
-**Nhầm 6 — “Khai báo `<modules>` đồng nghĩa các module đều kế thừa parent.”** Sai. Aggregation qua `<modules>` và inheritance qua `<parent>` là hai quan hệ độc lập. Ví dụ ở mục 6 sử dụng cả hai.
+**Misconception 6 — "Declaring `<modules>` means modules inherit from the parent."** False. Aggregation via `<modules>` and inheritance via `<parent>` are two independent relationships. The example in section 6 uses both.
 
-**Nhầm 7 — “Maven `deploy` sẽ deploy WAR lên Tomcat.”** Sai. Pha `deploy` của Maven thông thường đưa artifact lên **artifact repository**; triển khai ứng dụng lên container là bước riêng theo hạ tầng/plugin.
+**Misconception 7 — "Maven `deploy` will deploy the WAR onto Tomcat."** False. Maven's normal `deploy` phase uploads the artifact to an **artifact repository**; deploying the application to a container is a separate step handled by infrastructure/plugins.
 
-**Nhầm 8 — “Cứ `BUILD SUCCESS` ở POM gốc là tất cả module được đóng gói.”** Chưa chắc. Kiểm tra lệnh có `-N` không, danh sách module được Reactor chọn, và báo cáo `Reactor Summary` của từng module. Nếu chạy ở gốc đúng reactor mà có lỗi module thì thường toàn lượt build thất bại, nhưng `BUILD SUCCESS` chỉ phản ánh tập project/goal đã thực sự chạy.
+**Misconception 8 — "`BUILD SUCCESS` at the root POM guarantees every module was packaged."** Not necessarily. Check if the command used `-N`, which modules Reactor selected, and each module's `Reactor Summary` entry. If running at the root of a full reactor and a module fails, the whole build usually fails, yet `BUILD SUCCESS` only reflects the set of projects/goals that actually ran.
 
-## 9. Chọn loại packaging khi thiết kế dự án
+## 9. Choosing Packaging Type When Designing a Project
 
-| Câu hỏi thiết kế | Chọn thường phù hợp | Lý do |
+| Design Question | Usually Suitable Choice | Reason |
 | --- | --- | --- |
-| Module cung cấp lớp Java/tài nguyên cho module khác? | `jar` | JAR phù hợp sử dụng làm dependency. |
-| Ứng dụng web cần triển khai như một servlet web application archive? | `war` | WAR mang bố cục webapp và dependency theo hợp đồng của container. |
-| Muốn định nghĩa dependency/plugin/version chung cho nhiều module? | `pom` cho parent | Các POM con có thể kế thừa cấu hình qua `<parent>`. |
-| Muốn một lệnh build toàn bộ module theo thứ tự dependency? | `pom` cho aggregator + `<modules>` | Reactor thu thập và sắp thứ tự build. |
-| Muốn công bố danh mục phiên bản dependency cho nhiều dự án? | `pom` cho BOM | Cung cấp metadata trong `dependencyManagement`; không phải binary runtime. |
-| Muốn chạy web service với embedded server? | Phụ thuộc plugin/framework và môi trường | Nhiều dự án chọn executable JAR; cũng có cấu hình executable WAR. |
+| Does the module provide Java classes/resources for other modules? | `jar` | JAR is suited for use as a dependency. |
+| Is it a web app deployed as a servlet web application archive? | `war` | WAR carries webapp layout and dependencies per container contract. |
+| Want to define shared dependencies/plugins/versions for multiple modules? | `pom` for parent | Child POMs can inherit configuration via `<parent>`. |
+| Want one command to build all modules in dependency order? | `pom` for aggregator + `<modules>` | Reactor collects and orders the build. |
+| Want to publish a dependency version catalog for multiple projects? | `pom` for BOM | Provides metadata in `dependencyManagement`; not a runtime binary. |
+| Want to run a web service with an embedded server? | Depends on plugins/framework and environment | Many projects choose executable JAR; executable WAR configs also exist. |
 
-Nên bắt đầu từ **vai trò của module và cách hệ thống phân phối/triển khai sản phẩm**, sau đó mới chọn `packaging`, cấu hình plugin, dependency và cấu trúc nguồn. Trong dự án nhiều module, gốc `pom`, thư viện `jar`, ứng dụng web `war` là một bố cục phổ biến, nhưng không bắt buộc cho mọi hệ thống.
+Start from the **role of the module and how the system distributes/deploys the deliverable**, then choose `packaging`, plugin configurations, dependencies, and source structure. In multi-module projects, a `pom` root, `jar` libraries, and `war` web apps form a common layout, though not mandatory for every system.
 
-## 10. Câu hỏi tự kiểm tra
+## 10. Self-Check Questions
 
-1. **POM không khai báo `<packaging>`.** Maven chọn loại nào? **`jar`** theo mặc định.
-2. **Dự án `catalog-web` khai báo `<packaging>war</packaging>`.** Pha `package` mặc định gọi goal nào? **`war:war`**.
-3. **Một POM gốc có `<packaging>pom</packaging>` và `<modules>`.** Gốc có tự sinh `target/*.jar` không? **Không theo binding mặc định**; các module con có thể tự sinh artifact riêng.
-4. **Module A dùng `<parent>`, nhưng không có trong `<modules>` của parent.** Chỉ build từ parent có tự build A không? **Không chỉ vì inheritance**. Phải được chọn vào reactor hoặc build riêng.
-5. **Một JAR thư viện thiếu `Main-Class`.** Có phải artifact lỗi? **Không**; thư viện không bắt buộc khởi chạy bằng `java -jar`.
-6. **`mvn install` ở parent packaging `pom` đưa gì vào local repo?** **POM artifact** của parent và artifact của các module được build nếu reactor bao gồm chúng.
-7. **Chạy `mvn -N package` từ gốc multi-module và thấy SUCCESS nhưng không có WAR.** Vì sao? **`-N` không đi vào module**; project gốc `pom` không có goal đóng WAR mặc định.
-8. **Một ứng dụng Spring Boot có thể chạy như executable JAR dù phục vụ HTTP không?** **Có** khi plugin/khởi động embedded server được cấu hình; loại artifact và kiến trúc chạy được xác định bởi cấu hình thực tế.
+1. **A POM omits `<packaging>`.** Which type does Maven pick? **`jar`** by default.
+2. **Project `catalog-web` declares `<packaging>war</packaging>`.** Which goal does the `package` phase invoke by default? **`war:war`**.
+3. **A root POM has `<packaging>pom</packaging>` and `<modules>`.** Does the root automatically generate `target/*.jar`? **Not by default bindings**; child modules can generate their own artifacts.
+4. **Module A uses `<parent>`, but is absent from the parent's `<modules>`.** Does building from the parent automatically build A? **Not just because of inheritance.** It must be included in the reactor or built separately.
+5. **A library JAR lacks `Main-Class`.** Is it a broken artifact? **No**; libraries are not required to launch via `java -jar`.
+6. **What does `mvn install` on a `pom`-packaged parent put into the local repo?** The parent's **POM artifact** and the artifacts of built modules if the reactor includes them.
+7. **Running `mvn -N package` from a multi-module root shows SUCCESS but no WAR.** Why? **`-N` does not enter modules**; the `pom`-packaged root project has no default WAR-packaging goal.
+8. **Can a Spring Boot app run as an executable JAR even while serving HTTP?** **Yes**, when the embedded server plugin/launcher is configured; artifact type and runtime architecture are determined by actual configuration.
 
-## Tài liệu chính thức để đối chiếu
+## Official Documentation for Reference
 
-- [Apache Maven — Introduction to the Build Lifecycle](https://maven.apache.org/guides/introduction/introduction-to-the-lifecycle.html): packaging mặc định, các goal được bind vào lifecycle của `jar`, `war`, `pom`.
-- [Apache Maven — Introduction to the POM](https://maven.apache.org/guides/introduction/introduction-to-the-pom.html): Project Object Model, parent inheritance và aggregation.
-- [Apache Maven — Guide to Working with Multiple Modules](https://maven.apache.org/guides/mini/guide-multiple-modules.html): Reactor, thứ tự build và tùy chọn `-N`, `-pl`.
-- [Apache Maven WAR Plugin — Usage](https://maven.apache.org/plugins/maven-war-plugin/usage.html): `war:war`, cấu trúc webapp và cách đóng gói WAR.
-- [Apache Maven WAR Plugin — Goal war:war](https://maven.apache.org/plugins/maven-war-plugin/war-mojo.html): tham số và quy ước của WAR Plugin.
+- [Apache Maven — Introduction to the Build Lifecycle](https://maven.apache.org/guides/introduction/introduction-to-the-lifecycle.html): default packaging and goals bound to the lifecycles of `jar`, `war`, and `pom`.
+- [Apache Maven — Introduction to the POM](https://maven.apache.org/guides/introduction/introduction-to-the-pom.html): Project Object Model, parent inheritance, and aggregation.
+- [Apache Maven — Guide to Working with Multiple Modules](https://maven.apache.org/guides/mini/guide-multiple-modules.html): Reactor, build order, and `-N`, `-pl` options.
+- [Apache Maven WAR Plugin — Usage](https://maven.apache.org/plugins/maven-war-plugin/usage.html): `war:war`, webapp structure, and WAR packaging.
+- [Apache Maven WAR Plugin — Goal war:war](https://maven.apache.org/plugins/maven-war-plugin/war-mojo.html): parameters and conventions of the WAR Plugin.
 
-**Điểm cần nhớ:** `<packaging>` thuộc về **mô hình Maven của từng project**: `jar` đóng gói mã/tài nguyên Java, `war` đóng gói ứng dụng web Servlet, còn `pom` cung cấp mô hình và điều phối/cấu hình. Cả ba vẫn dùng `pom.xml`; mục đích của module và các goal được bind vào lifecycle mới quyết định sản phẩm của lần build.
+**Key point:** `<packaging>` belongs to **each project's Maven model**: `jar` packages Java code/resources, `war` packages Servlet web apps, and `pom` provides model and orchestration/configuration. All three still use `pom.xml`; the module's purpose and the goals bound to the lifecycle determine what a build produces.

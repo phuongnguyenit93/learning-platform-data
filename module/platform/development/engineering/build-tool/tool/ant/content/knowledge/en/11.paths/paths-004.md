@@ -1,24 +1,24 @@
-# Phân biệt classpath của Ant, trình biên dịch, ứng dụng và kiểm thử
+# Distinguishing Ant, compiler, application, and test classpaths
 
-Trong một dự án Java dùng Apache Ant, từ “classpath” xuất hiện ở nhiều nơi nhưng không phải lúc nào cũng chỉ cùng một danh sách thư viện. Ant có classpath để nạp chính Ant và các task mở rộng; trình biên dịch cần classpath để tìm các lớp mà mã nguồn tham chiếu; ứng dụng cần classpath khi chạy; còn mã kiểm thử cần thêm các lớp kiểm thử và thư viện test.
+In a Java project using Apache Ant, the term "classpath" appears in many places, but it does not always refer to the same list of libraries. Ant has a classpath for loading Ant itself and extension tasks; the compiler needs a classpath to locate classes referenced by source code; the application needs a classpath at runtime; and test code additionally needs test classes and testing libraries.
 
-Nếu trộn các classpath này vào một danh sách duy nhất, build có thể vô tình dùng thư viện nội bộ của Ant để biên dịch ứng dụng, chạy được trên máy phát triển nhưng thiếu dependency khi triển khai, hoặc đưa JUnit vào artifact sản phẩm. Cách tổ chức tốt là xác định classpath theo đúng giai đoạn và mục đích sử dụng.
+If these classpaths are mixed into a single list, the build may accidentally use Ant's internal libraries to compile the application, work on a developer's machine but miss dependencies upon deployment, or package JUnit into the production artifact. Good organization means defining classpaths according to the exact stage and purpose they serve.
 
-## 1. Bốn loại classpath cần phân biệt
+## 1. Four types of classpaths to distinguish
 
-| Loại classpath | Ai sử dụng? | Chứa những gì? | Mục đích |
+| Classpath type | Who uses it? | What does it contain? | Purpose |
 |---|---|---|---|
-| Ant runtime classpath | JVM đang chạy Ant và bộ nạp lớp của Ant | Ant core, task mở rộng, thư viện cần để nạp task/type | Giúp Ant khởi động và nhận biết các task, data type, listener |
-| Compiler classpath | Trình biên dịch Java được task javac gọi | Lớp đã biên dịch và JAR mà mã nguồn cần tham chiếu | Giúp compiler tìm kiểu dữ liệu và API bên ngoài khi biên dịch |
-| Application runtime classpath | JVM chạy ứng dụng | Thư mục class đã biên dịch và dependency cần khi ứng dụng thực thi | Giúp JVM nạp các lớp mà ứng dụng sử dụng lúc chạy |
-| Test classpath | Compiler và test runner | Lớp ứng dụng, lớp test, dependency ứng dụng và thư viện kiểm thử | Giúp biên dịch và thực thi test trong đúng môi trường |
+| Ant runtime classpath | The JVM running Ant and Ant's class loader | Ant core, extension tasks, libraries needed to load tasks/types | Helps Ant start up and recognize tasks, data types, and listeners |
+| Compiler classpath | The Java compiler invoked by the javac task | Compiled classes and JARs referenced by source code | Helps the compiler locate external data types and APIs during compilation |
+| Application runtime classpath | The JVM running the application | Compiled class directories and dependencies needed when the application executes | Helps the JVM load classes used by the application at runtime |
+| Test classpath | Compiler and test runner | Application classes, test classes, application dependencies, and testing libraries | Helps compile and execute tests in the right environment |
 
-Các danh sách này có thể chứa một số JAR giống nhau, nhưng chúng không có cùng phạm vi. Ví dụ, một thư viện logging có thể cần ở cả compiler classpath và application runtime classpath; JUnit thường chỉ cần trong test classpath; thư viện Ant custom task cần trong Ant runtime classpath.
+These lists may share some of the same JARs, but they do not have the same scope. For example, a logging library may be needed on both the compiler classpath and the application runtime classpath; JUnit is typically only needed on the test classpath; an Ant custom task library is needed on the Ant runtime classpath.
 
-Sơ đồ khái quát:
+Overview diagram:
 
 ```text
-JVM khởi chạy Ant
+JVM launching Ant
     |
     +-- Ant runtime classpath
     |      +-- Ant core
@@ -44,33 +44,33 @@ JVM khởi chạy Ant
                   +-- application and test libraries
 ```
 
-Điểm quan trọng là Ant điều phối các giai đoạn này, nhưng mỗi công cụ hoặc tiến trình có quy tắc nạp lớp riêng.
+The important point is that Ant orchestrates these stages, yet each tool or process has its own class-loading rules.
 
 ## 2. Ant runtime classpath
 
-### 2.1. Dùng để nạp Ant và các thành phần mở rộng
+### 2.1. Used to load Ant and extensions
 
-Ant được chạy bên trong một JVM. JVM đó cần tìm được các lớp của Ant core và những thư viện cần thiết để khởi động Ant. Khi build sử dụng task mở rộng hoặc custom task, các lớp triển khai task đó cũng phải được bộ nạp lớp của Ant tìm thấy.
+Ant runs inside a JVM. That JVM needs to find Ant core classes and the libraries required to start Ant. When a build uses optional tasks or custom tasks, the classes implementing those tasks must also be found by Ant's class loader.
 
-Ví dụ, một dự án sử dụng task tùy chọn JUnit của Ant. Thành phần triển khai task JUnit (thường là thư viện ant-junit phù hợp với bản Ant đang dùng) phải có mặt trong môi trường nạp task của Ant. JUnit framework mà test cần chạy lại là dependency của test runner. Hai thư viện có thể liên quan nhưng có vai trò khác nhau.
+For example, suppose a project uses Ant's optional JUnit task. The JUnit task implementation (usually the ant-junit library matching the Ant version in use) must be present in Ant's task-loading environment. The JUnit framework that the tests run against is a dependency of the test runner. The two libraries may be related, but they play different roles.
 
-Một số cách bổ sung thư viện vào Ant runtime classpath:
+Some ways to add libraries to the Ant runtime classpath:
 
-- Đặt thư viện mở rộng vào thư mục lib của bản cài Ant, nếu đó là cách quản lý được dự án lựa chọn.
-- Dùng tùy chọn dòng lệnh `-lib` để thêm thư mục hoặc JAR vào classpath của Ant trong lần chạy.
-- Khai báo classpath riêng cho task/type bằng cấu hình của chính task, ví dụ thuộc tính classpath của taskdef khi nạp custom task.
+- Place extension libraries in the lib directory of the Ant installation, if that is the management approach chosen by the project.
+- Use the `-lib` command-line option to add a directory or JAR to Ant's classpath for that run.
+- Declare a dedicated classpath for a task/type using the task's own configuration, such as the classpath attribute on taskdef when loading a custom task.
 
-Ví dụ chạy Ant với một thư viện custom task:
+Example running Ant with a custom task library:
 
 ```text
 ant -lib tools/ant-tasks/custom-task.jar build
 ```
 
-Tùy chọn `-lib` tác động đến môi trường nạp lớp của Ant. Nó không tự động thêm JAR đó vào classpath mà task javac dùng để biên dịch ứng dụng, cũng không tự động đưa JAR đó vào classpath của JVM chạy ứng dụng.
+The `-lib` option affects Ant's class-loading environment. It does not automatically add that JAR to the classpath used by javac to compile the application, nor does it automatically add that JAR to the classpath of the JVM running the application.
 
-### 2.2. Nạp custom task bằng taskdef
+### 2.2. Loading a custom task with taskdef
 
-Một custom task có thể được khai báo trong build file bằng taskdef. Ví dụ minh họa:
+A custom task can be declared in the build file using taskdef. Illustrative example:
 
 ```xml
 <taskdef name="custom-check"
@@ -82,9 +82,9 @@ Một custom task có thể được khai báo trong build file bằng taskdef. 
 </target>
 ```
 
-Thuộc tính classpath ở đây giúp Ant tìm lớp triển khai task. Đây là classpath phục vụ việc nạp task, không phải classpath của mã nguồn ứng dụng.
+The classpath attribute here helps Ant find the task implementation class. This is a classpath for loading the task, not the classpath of the application source code.
 
-Nếu custom task còn phụ thuộc vào các thư viện khác, những thư viện đó cũng phải có thể được nạp cùng task. Có thể dùng một path được định nghĩa trước và tham chiếu vào taskdef nếu cấu hình hỗ trợ:
+If the custom task also depends on other libraries, those libraries must also be loadable alongside the task. You can use a predefined path and reference it in taskdef if the configuration supports it:
 
 ```xml
 <path id="custom.task.path">
@@ -97,13 +97,13 @@ Nếu custom task còn phụ thuộc vào các thư viện khác, những thư v
          classpathref="custom.task.path" />
 ```
 
-Cần kiểm tra cú pháp theo phiên bản Ant và taskdef đang dùng. Với taskdef, thuộc tính classpathref tham chiếu một path đã định nghĩa; nó có ý nghĩa trong việc nạp task.
+Check the syntax according to the version of Ant and taskdef in use. With taskdef, the classpathref attribute references a defined path; it applies to loading the task.
 
-### 2.3. Không đưa thư viện Ant vào ứng dụng chỉ vì Ant đã nạp được
+### 2.3. Do not include Ant libraries in the application just because Ant loaded them
 
-Một lỗi thường gặp là cho rằng nếu Ant tìm thấy một JAR thì ứng dụng cũng sẽ tìm thấy JAR đó. Điều này không đúng. Ant runtime classpath chỉ phục vụ tiến trình Ant và các task chạy trong môi trường đó.
+A common mistake is assuming that if Ant can find a JAR, the application will also find that JAR. This is incorrect. The Ant runtime classpath only serves the Ant process and tasks running within that environment.
 
-Task javac có thuộc tính includeantruntime để điều khiển việc đưa thư viện runtime của Ant vào classpath biên dịch. Thuộc tính này mặc định là true trong task javac; với ứng dụng thông thường, nên đặt:
+The javac task has the includeantruntime attribute to control whether Ant's runtime libraries are included on the compilation classpath. This attribute defaults to true in the javac task; for typical applications, you should set:
 
 ```xml
 <javac srcdir="src/main/java"
@@ -111,13 +111,13 @@ Task javac có thuộc tính includeantruntime để điều khiển việc đư
        includeantruntime="false" />
 ```
 
-Việc tắt includeantruntime giúp tránh để mã ứng dụng vô tình phụ thuộc vào lớp của Ant. Nếu ứng dụng thực sự cần một thư viện nào đó, hãy khai báo thư viện đó trong compiler classpath và application runtime classpath tương ứng.
+Disabling includeantruntime helps prevent application code from accidentally depending on Ant classes. If the application genuinely needs a library, declare that library in the compiler classpath and application runtime classpath accordingly.
 
 ## 3. Compiler classpath
 
-### 3.1. Compiler cần classpath để làm gì?
+### 3.1. What does the compiler need a classpath for?
 
-Khi biên dịch một lớp Java, javac phải phân giải các kiểu mà mã nguồn sử dụng. Ví dụ:
+When compiling a Java class, javac must resolve the types used by the source code. For example:
 
 ```java
 import org.apache.commons.lang3.StringUtils;
@@ -129,9 +129,9 @@ public class GreetingService {
 }
 ```
 
-Nếu mã nguồn dùng thư viện Commons Lang, compiler phải tìm được lớp StringUtils trong classpath. Nếu JAR không có trong compiler classpath, quá trình biên dịch có thể báo lỗi package hoặc symbol không tồn tại.
+If the source code uses the Commons Lang library, the compiler must find the StringUtils class on the classpath. If the JAR is missing from the compiler classpath, compilation may fail with an error stating that the package or symbol does not exist.
 
-Trong Ant, compiler classpath thường được khai báo bên trong task javac:
+In Ant, the compiler classpath is usually declared inside the javac task:
 
 ```xml
 <path id="app.compile.classpath">
@@ -150,13 +150,13 @@ Trong Ant, compiler classpath thường được khai báo bên trong task javac
 </target>
 ```
 
-Ở đây, path app.compile.classpath chứa các JAR cần khi biên dịch. Task javac sử dụng path đó để tìm các lớp được mã nguồn tham chiếu.
+Here, the path app.compile.classpath contains the JARs needed during compilation. The javac task uses that path to locate classes referenced by the source code.
 
-### 3.2. Compiler classpath không phải sourcepath
+### 3.2. Compiler classpath is not sourcepath
 
-Classpath thường chứa các lớp đã biên dịch và thư viện JAR. Sourcepath chỉ các thư mục chứa mã nguồn mà compiler có thể tìm thêm khi cần phân giải kiểu.
+A classpath typically contains compiled classes and JAR libraries. Sourcepath indicates directories containing source code that the compiler can additionally search when resolving types.
 
-Trong Ant, task javac có thể khai báo sourcepath riêng:
+In Ant, the javac task can declare a separate sourcepath:
 
 ```xml
 <javac srcdir="src/main/java"
@@ -169,11 +169,11 @@ Trong Ant, task javac có thể khai báo sourcepath riêng:
 </javac>
 ```
 
-Không nên dùng sourcepath để thay thế thư viện JAR trong classpath. Nếu một kiểu chỉ có trong thư viện đã biên dịch, cần đưa thư viện đó vào classpath. Nếu một kiểu được cung cấp dưới dạng mã nguồn bổ sung, sourcepath có thể giúp compiler tìm mã nguồn đó.
+Do not use sourcepath as a replacement for JAR libraries on the classpath. If a type exists only in a compiled library, that library must be put on the classpath. If a type is provided as additional source code, sourcepath can help the compiler locate that source code.
 
-### 3.3. Kết quả biên dịch cũng có thể là đầu vào của lần biên dịch sau
+### 3.3. Compilation output can also be input to a subsequent compilation
 
-Trong dự án nhiều module hoặc nhiều nhóm mã nguồn, output của module nền có thể là dependency của module khác. Ví dụ, khi biên dịch phần adapter cần dùng các lớp đã có trong build/classes:
+In a multi-module project or a project with multiple source groups, the output of a base module can be a dependency of another module. For example, when compiling an adapter module that needs classes already compiled in build/classes:
 
 ```xml
 <path id="adapter.compile.classpath">
@@ -190,23 +190,23 @@ Trong dự án nhiều module hoặc nhiều nhóm mã nguồn, output của mod
 </target>
 ```
 
-Classpath này gồm output của phần nền và các dependency bên ngoài. Nếu module adapter được biên dịch trước module nền, build cần khai báo dependency giữa các target để bảo đảm output đã tồn tại.
+This classpath includes the output of the base module and external dependencies. If the adapter module is compiled before the base module, the build must declare target dependencies to ensure the output already exists.
 
-### 3.4. Chỉ đưa dependency biên dịch cần thiết
+### 3.4. Include only necessary compile dependencies
 
-Không phải mọi thư viện có trên máy đều cần đưa vào compiler classpath. Chỉ thêm các dependency mà mã nguồn thực sự tham chiếu hoặc compiler cần để xử lý cấu hình tương ứng.
+Not every library present on the machine needs to be put on the compiler classpath. Only add dependencies that the source code actually references or that the compiler needs to process corresponding configurations.
 
-Một số dependency chỉ cần khi chạy, ví dụ driver hoặc provider được nạp động bằng tên lớp. Ngược lại, annotation processor hoặc thư viện được dùng trong mã nguồn có thể cần xuất hiện ở compiler classpath hoặc processor path tùy cấu hình compiler. Hãy phân biệt dependency được tham chiếu trực tiếp với dependency được nạp động.
+Some dependencies are only needed at runtime, such as drivers or providers loaded dynamically by class name. Conversely, annotation processors or libraries used in source code may need to appear on the compiler classpath or processor path depending on compiler configuration. Distinguish directly referenced dependencies from dynamically loaded dependencies.
 
 ## 4. Application runtime classpath
 
-### 4.1. JVM cần classpath khi chạy ứng dụng
+### 4.1. The JVM needs a classpath when running the application
 
-Biên dịch thành công chỉ chứng minh compiler tìm được các kiểu cần thiết trong quá trình biên dịch. Khi ứng dụng chạy, JVM phải tìm được mọi lớp cần nạp tại thời điểm thực thi.
+Successful compilation only proves that the compiler found the required types during compilation. When the application runs, the JVM must find every class that needs to be loaded at execution time.
 
-Ví dụ, lớp GreetingService đã biên dịch nhưng khi chạy ứng dụng lại thiếu JAR chứa StringUtils, JVM có thể báo NoClassDefFoundError hoặc ClassNotFoundException tùy thời điểm và cách nạp lớp.
+For example, if GreetingService compiled cleanly, yet at runtime the JAR containing StringUtils is missing, the JVM may report NoClassDefFoundError or ClassNotFoundException depending on timing and how the class is loaded.
 
-Trong Ant, task java có thể nhận classpath dành cho ứng dụng:
+In Ant, the java task can receive a classpath for the application:
 
 ```xml
 <path id="app.runtime.classpath">
@@ -221,43 +221,43 @@ Trong Ant, task java có thể nhận classpath dành cho ứng dụng:
 </target>
 ```
 
-Với fork="true", Ant khởi chạy một JVM riêng cho ứng dụng. Classpath được khai báo trong task java sẽ được dùng cho tiến trình đó. Đây là cách dễ quan sát và kiểm soát khi cần chạy ứng dụng với runtime classpath độc lập với Ant.
+With fork="true", Ant launches a separate JVM for the application. The classpath declared in the java task will be used for that process. This is an observable and controllable way to run the application with a runtime classpath independent of Ant.
 
-### 4.2. Compiler classpath và runtime classpath có thể khác nhau
+### 4.2. Compiler classpath and runtime classpath can differ
 
-Một thư viện có thể cần khi biên dịch và cũng cần khi chạy. Nhưng có những thư viện chỉ phục vụ biên dịch hoặc chỉ được nạp ở runtime. Vì vậy, không nên mặc định hai classpath phải giống nhau hoàn toàn.
+A library may be needed at compile time and also needed at runtime. However, there are libraries that serve only compilation or are only loaded at runtime. Therefore, do not assume the two classpaths must be completely identical.
 
-Ví dụ:
+Example:
 
-| Loại dependency | Compiler classpath | Application runtime classpath |
+| Dependency type | Compiler classpath | Application runtime classpath |
 |---|---:|---:|
-| API mà mã nguồn import và dùng trực tiếp | Có | Thường có |
-| Thư viện triển khai được gọi trực tiếp khi chạy | Có nếu mã nguồn cần kiểu của nó | Có |
-| Thư viện được nạp động qua ServiceLoader/reflection | Có thể không cần nếu không tham chiếu trực tiếp | Có nếu ứng dụng cần provider |
-| Công cụ chỉ dùng để tạo mã hoặc kiểm tra build | Có thể có ở compiler/tool path riêng | Không |
-| Thư viện Ant custom task | Không | Không |
+| API directly imported and used by source code | Yes | Usually yes |
+| Implementation library called directly at runtime | Yes if source needs its types | Yes |
+| Library loaded dynamically via ServiceLoader/reflection | May not be needed if not directly referenced | Yes if application needs the provider |
+| Tool used only for code generation or build checks | May be on a separate compiler/tool path | No |
+| Ant custom task library | No | No |
 
-Một ví dụ phổ biến là thư viện API compile-time và implementation được cung cấp lúc chạy. Khi đó, compiler chỉ cần API để biên dịch, còn JVM cần implementation tương ứng khi thực thi. Cách tổ chức chính xác phụ thuộc thiết kế thư viện và cách ứng dụng nạp nó.
+A common example is a compile-time API library with an implementation provided at runtime. In that case, the compiler only needs the API to compile, while the JVM needs the corresponding implementation during execution. The exact organization depends on library design and how the application loads it.
 
-### 4.3. Khi chạy ứng dụng từ JAR
+### 4.3. When running an application from a JAR
 
-Nếu ứng dụng được chạy bằng lệnh java với class name, có thể truyền classpath rõ ràng:
+If the application is run via the java command with a class name, you can pass the classpath explicitly:
 
 ```text
 java -cp "build/classes;lib/runtime/*" com.example.Main
 ```
 
-Trên Linux hoặc macOS, dấu phân cách các mục classpath thường là dấu hai chấm:
+On Linux or macOS, the classpath entry separator is typically a colon:
 
 ```text
 java -cp "build/classes:lib/runtime/*" com.example.Main
 ```
 
-Trong Ant, nên dùng data type path thay vì tự nối dấu phân cách theo hệ điều hành. Ant sẽ chuyển đổi đường dẫn phù hợp với nền tảng đang chạy.
+In Ant, use the path data type rather than manually concatenating OS-specific separators. Ant converts paths appropriately for the running platform.
 
-Nếu chạy ứng dụng bằng java -jar, JVM dùng manifest của JAR để xác định lớp chính và có thể dùng thuộc tính Class-Path trong manifest để tham chiếu các JAR dependency bên ngoài. Không nên cho rằng có thể kết hợp tùy ý -jar và -cp để thêm classpath bên ngoài: khi dùng -jar, classpath người dùng truyền bằng -cp bị bỏ qua theo quy tắc khởi chạy Java.
+If running the application with java -jar, the JVM uses the JAR's manifest to determine the main class and can use the Class-Path attribute in the manifest to reference external JAR dependencies. Do not assume you can freely combine -jar and -cp to add external classpaths: when using -jar, a user-supplied classpath via -cp is ignored according to Java launch rules.
 
-Một ứng dụng phát hành theo dạng thư mục có thể được tổ chức như sau:
+An application distributed as a directory might be organized as follows:
 
 ```text
 dist/
@@ -267,27 +267,27 @@ dist/
     └── logging-api.jar
 ```
 
-Nếu dùng manifest Class-Path, các đường dẫn thường được ghi tương đối từ vị trí JAR chính, ví dụ lib/commons-lang3.jar. Cần kiểm tra manifest và cấu trúc thư mục thực tế trong gói phát hành.
+If using the manifest Class-Path, paths are usually written relative to the main JAR's location, such as lib/commons-lang3.jar. Verify the manifest and actual directory structure in the distribution package.
 
 ## 5. Test classpath
 
-### 5.1. Test cần nhiều thành phần hơn application classpath
+### 5.1. Tests require more components than the application classpath
 
-Test thường tham chiếu trực tiếp các lớp ứng dụng, các lớp test và thư viện test framework. Khi thực thi test, test runner còn cần các dependency ứng dụng mà mã được kiểm thử sử dụng.
+Tests typically directly reference application classes, test classes, and test framework libraries. When executing tests, the test runner also needs the application dependencies used by the code under test.
 
-Một test classpath điển hình gồm:
+A typical test classpath includes:
 
-- build/classes: các lớp chính đã biên dịch.
-- build/test-classes: các lớp test đã biên dịch.
-- Các thư viện runtime của ứng dụng.
-- Các thư viện test framework và test utilities.
-- Tài nguyên test đã được sao chép vào test output hoặc thư mục tài nguyên riêng.
+- build/classes: compiled main classes.
+- build/test-classes: compiled test classes.
+- Application runtime libraries.
+- Test framework and test utility libraries.
+- Test resources copied to test output or a separate resources directory.
 
-Không đưa các lớp test hoặc JUnit vào application runtime classpath của sản phẩm nếu ứng dụng không cần chúng khi chạy thực tế.
+Do not include test classes or JUnit in the production application runtime classpath if the application does not need them in actual execution.
 
-### 5.2. Tách compiler classpath của test
+### 5.2. Separating the test compiler classpath
 
-Khi biên dịch test, compiler cần nhìn thấy lớp ứng dụng và các thư viện mà mã test tham chiếu. Ví dụ:
+When compiling tests, the compiler needs to see application classes and the libraries referenced by test code. For example:
 
 ```xml
 <path id="test.compile.classpath">
@@ -308,11 +308,11 @@ Khi biên dịch test, compiler cần nhìn thấy lớp ứng dụng và các t
 </target>
 ```
 
-Trong ví dụ, test.compile.classpath chứa output ứng dụng, dependency ứng dụng và thư viện test. Nếu mã test dùng JUnit, JUnit API phải có mặt ở đây để compiler phân giải các annotation và assertion mà test sử dụng.
+In this example, test.compile.classpath contains the application output, application dependencies, and test libraries. If test code uses JUnit, the JUnit API must be present here for the compiler to resolve the annotations and assertions used by the tests.
 
-### 5.3. Tách runtime classpath của test
+### 5.3. Separating the test runtime classpath
 
-Khi chạy test, test runner cần cả lớp chính lẫn lớp test:
+When running tests, the test runner needs both main classes and test classes:
 
 ```xml
 <path id="test.runtime.classpath">
@@ -323,7 +323,7 @@ Khi chạy test, test runner cần cả lớp chính lẫn lớp test:
 </path>
 ```
 
-Với Ant JUnit task, có thể tham chiếu classpath này:
+With the Ant JUnit task, you can reference this classpath:
 
 ```xml
 <target name="test" depends="compile-test">
@@ -338,13 +338,13 @@ Với Ant JUnit task, có thể tham chiếu classpath này:
 </target>
 ```
 
-Đây là ví dụ cho test runner tương thích với Ant JUnit task. Dự án phải có task Ant JUnit phù hợp và thư viện JUnit tương ứng. Thành phần Ant JUnit cần được Ant nạp trong Ant runtime classpath; JUnit framework và các thư viện test cần có trong test runtime classpath của tiến trình test. Hai vị trí này có thể chứa các JAR khác nhau và không nên nhầm lẫn.
+This is an example for a test runner compatible with the Ant JUnit task. The project must have the appropriate Ant JUnit task and corresponding JUnit library. The Ant JUnit component must be loaded by Ant in the Ant runtime classpath; the JUnit framework and test libraries must be present in the test process's test runtime classpath. These two places may contain different JARs and should not be confused.
 
-Với test framework hoặc runner khác, cấu hình task và classpath có thể khác. Nguyên tắc vẫn giống nhau: test runner phải tìm được lớp test, lớp ứng dụng và mọi dependency cần thiết khi thực thi.
+With other test frameworks or runners, task and classpath configuration may differ. The principle remains the same: the test runner must find test classes, application classes, and all dependencies needed at execution time.
 
-### 5.4. Tài nguyên test cũng cần được đưa vào test runtime
+### 5.4. Test resources also need to be included in test runtime
 
-Nếu test đọc tệp trong src/test/resources, build phải sao chép các tệp đó vào output mà test runner sử dụng. Ví dụ:
+If tests read files in src/test/resources, the build must copy those files into the output used by the test runner. For example:
 
 ```xml
 <target name="process-test-resources">
@@ -364,11 +364,11 @@ Nếu test đọc tệp trong src/test/resources, build phải sao chép các t�
 </target>
 ```
 
-Sau khi copy, test có thể nạp tài nguyên qua classpath nếu dùng đường dẫn tương đối phù hợp. Tài nguyên test không nên bị đưa vào JAR ứng dụng.
+After copying, tests can load resources via the classpath if using appropriate relative paths. Test resources should not be included in the application JAR.
 
-## 6. Tổ chức các path riêng trong build.xml
+## 6. Organizing separate paths in build.xml
 
-Một build file dễ bảo trì thường định nghĩa các path theo mục đích thay vì một path chung tên classpath. Ví dụ:
+A maintainable build file typically defines paths by purpose rather than a single generic path named classpath. For example:
 
 ```xml
 <project name="classpath-example" default="test" basedir=".">
@@ -377,30 +377,30 @@ Một build file dễ bảo trì thường định nghĩa các path theo mục �
     <property name="main.classes" location="${build.dir}/classes" />
     <property name="test.classes" location="${build.dir}/test-classes" />
 
-    <!-- Dependency ứng dụng có thể cần ở cả compile và runtime. -->
+    <!-- Application dependencies that may be needed at both compile and runtime. -->
     <path id="app.dependencies">
         <fileset dir="${basedir}/lib/application" includes="*.jar" />
     </path>
 
-    <!-- Compiler cần các dependency ứng dụng. -->
+    <!-- Compiler needs application dependencies. -->
     <path id="app.compile.classpath">
         <path refid="app.dependencies" />
     </path>
 
-    <!-- JVM ứng dụng cần output chính và dependency runtime. -->
+    <!-- Application JVM needs main output and runtime dependencies. -->
     <path id="app.runtime.classpath">
         <pathelement location="${main.classes}" />
         <path refid="app.dependencies" />
     </path>
 
-    <!-- Compiler test cần lớp chính và thư viện test. -->
+    <!-- Test compiler needs main classes and test libraries. -->
     <path id="test.compile.classpath">
         <pathelement location="${main.classes}" />
         <path refid="app.dependencies" />
         <fileset dir="${basedir}/lib/test" includes="*.jar" />
     </path>
 
-    <!-- Test runner cần cả lớp chính, lớp test và dependency test. -->
+    <!-- Test runner needs main classes, test classes, and test dependencies. -->
     <path id="test.runtime.classpath">
         <pathelement location="${main.classes}" />
         <pathelement location="${test.classes}" />
@@ -441,7 +441,7 @@ Một build file dễ bảo trì thường định nghĩa các path theo mục �
         </javac>
     </target>
 
-    <!-- Cấu hình test runner được bổ sung theo framework của dự án. -->
+    <!-- Test runner configuration is added according to the project's framework. -->
     <target name="test" depends="compile-test">
         <echo message="Run tests with test.runtime.classpath" />
     </target>
@@ -449,31 +449,31 @@ Một build file dễ bảo trì thường định nghĩa các path theo mục �
 </project>
 ```
 
-Các path có trách nhiệm riêng:
+Each path has a distinct responsibility:
 
-- app.dependencies là tập dependency dùng chung của ứng dụng.
-- app.compile.classpath phục vụ compiler.
-- app.runtime.classpath phục vụ JVM chạy ứng dụng.
-- test.compile.classpath phục vụ compiler biên dịch test.
-- test.runtime.classpath phục vụ test runner.
+- app.dependencies is the application's shared set of dependencies.
+- app.compile.classpath serves the compiler.
+- app.runtime.classpath serves the JVM running the application.
+- test.compile.classpath serves the compiler compiling tests.
+- test.runtime.classpath serves the test runner.
 
-Ví dụ để target test in thông báo thay vì chạy framework cụ thể, nhằm giữ phần cấu hình runner độc lập với JUnit hoặc framework khác. Khi tích hợp test runner, hãy dùng test.runtime.classpath ở đúng phần tử classpath mà runner hỗ trợ.
+The example has the test target print a message instead of running a specific framework, keeping the runner configuration independent of JUnit or another framework. When integrating a test runner, use test.runtime.classpath in the classpath element supported by the runner.
 
-Nếu thư viện ứng dụng chỉ cần lúc chạy mà mã nguồn không tham chiếu trực tiếp, có thể chỉ đưa nó vào app.runtime.classpath. Nếu mã nguồn cần API của thư viện đó, thêm nó vào app.compile.classpath. Tránh đưa toàn bộ thư viện test vào app.dependencies vì như vậy sẽ làm classpath ứng dụng bị lẫn dependency chỉ dành cho test.
+If an application library is only needed at runtime and is not directly referenced by source code, it can be placed only in app.runtime.classpath. If source code needs the library's API, add it to app.compile.classpath. Avoid putting all test libraries into app.dependencies, because doing so pollutes the application classpath with test-only dependencies.
 
-## 7. Classpath khi đóng gói và triển khai
+## 7. Classpaths during packaging and deployment
 
-Classpath trong build không tự động được giữ lại sau khi đóng gói. Khi tạo JAR, task jar thường đóng gói các lớp và tài nguyên được chỉ định; nó không tự nhúng mọi JAR trong compiler classpath vào artifact.
+The classpath in the build is not automatically preserved after packaging. When creating a JAR, the jar task generally packages the specified classes and resources; it does not automatically embed every JAR from the compiler classpath into the artifact.
 
-Có ba cách triển khai dependency phổ biến:
+There are three common ways to deploy dependencies:
 
-1. Phát hành JAR ứng dụng cùng thư mục lib chứa dependency và chạy bằng classpath rõ ràng.
-2. Ghi các dependency tương đối vào manifest Class-Path của JAR và giữ nguyên cấu trúc thư mục phát hành.
-3. Tạo một JAR tổng hợp chứa lớp ứng dụng và dependency (fat/uber JAR) bằng một quy trình đóng gói chuyên biệt, có xử lý tài nguyên và metadata trùng lặp.
+1. Distribute the application JAR alongside a lib directory containing dependencies and run with an explicit classpath.
+2. Record relative dependencies in the JAR's manifest Class-Path and preserve the distribution directory structure.
+3. Build a single composite JAR containing application classes and dependencies (fat/uber JAR) using a specialized packaging process that handles duplicate resources and metadata.
 
-Không nên nhầm compiler classpath với danh sách thư viện sẽ được đóng gói. Nếu build thành công nhưng gói phát hành thiếu JAR runtime, ứng dụng vẫn có thể lỗi khi chạy trên máy khác.
+Do not confuse the compiler classpath with the list of libraries to be packaged. If the build succeeds yet the distribution package is missing runtime JARs, the application can still fail when run on another machine.
 
-Với gói thư mục, có thể đặt JAR ứng dụng và thư viện cạnh nhau:
+With a directory package, the application JAR and libraries can be placed side by side:
 
 ```text
 dist/
@@ -483,42 +483,42 @@ dist/
     └── dependency-b.jar
 ```
 
-Script khởi chạy cần tạo runtime classpath trỏ tới app.jar và các JAR trong lib. Nếu dùng manifest Class-Path, đường dẫn trong manifest phải khớp vị trí thực tế trong gói.
+The launch script must construct a runtime classpath pointing to app.jar and the JARs in lib. If using the manifest Class-Path, paths in the manifest must match their actual locations in the package.
 
-## 8. Classpath và module-path của Java
+## 8. Java classpath and module-path
 
-Classpath là cơ chế truyền thống để JVM và compiler tìm các lớp thuộc unnamed module. Với dự án Java modular sử dụng module-info.java, có thể cần module-path thay vì chỉ classpath.
+The classpath is the traditional mechanism for the JVM and compiler to locate classes belonging to the unnamed module. For modular Java projects using module-info.java, a module-path may be needed instead of only a classpath.
 
-Trong task javac, Ant có các thuộc tính/phần tử hỗ trợ module path tùy phiên bản Ant và JDK. Khi làm việc với module system, cần phân biệt:
+In the javac task, Ant has attributes/elements supporting the module path depending on the Ant and JDK versions. When working with the module system, distinguish:
 
-- classpath: các lớp và JAR trên classpath, thường thuộc unnamed module.
-- module-path: các module được định danh và phân giải theo module system.
-- processor path: đường dẫn riêng cho annotation processor nếu cấu hình compiler yêu cầu.
+- classpath: classes and JARs on the classpath, typically belonging to the unnamed module.
+- module-path: named modules resolved according to the module system.
+- processor path: a separate path for annotation processors if required by compiler configuration.
 
-Không nên chuyển JAR giữa classpath và module-path một cách tùy tiện. Cách phân giải module, khả năng truy cập package và cách khai báo dependency khác nhau. Nếu dự án chưa dùng module-info.java, classpath vẫn là cơ chế thông dụng; nếu đã modular hóa, hãy thiết kế và kiểm tra module-path theo cấu trúc module của dự án.
+Do not move JARs arbitrarily between classpath and module-path. Module resolution, package accessibility, and dependency declarations differ. If a project does not use module-info.java yet, classpath remains the standard mechanism; if already modularized, design and verify the module-path according to the project's module structure.
 
-## 9. Chẩn đoán lỗi classpath
+## 9. Diagnosing classpath errors
 
-| Biểu hiện | Nguyên nhân có thể xảy ra | Classpath cần kiểm tra |
+| Symptom | Possible cause | Classpath to check |
 |---|---|---|
-| Ant báo không tìm thấy custom task | Thiếu JAR task mở rộng hoặc dependency của task | Ant runtime classpath, taskdef classpath |
-| javac báo package hoặc symbol không tồn tại | Thiếu thư viện mà mã nguồn tham chiếu | Compiler classpath |
-| Biên dịch thành công nhưng chạy báo NoClassDefFoundError | Dependency có lúc biên dịch nhưng thiếu lúc chạy | Application runtime classpath |
-| Chạy test báo không tìm thấy lớp test | Test output chưa được tạo hoặc không có trong classpath runner | Test runtime classpath |
-| Test không nhận ra annotation hoặc assertion | JUnit API thiếu khi biên dịch test | Test compiler classpath |
-| Test khởi chạy nhưng thiếu thư viện ứng dụng | Test runner chưa có dependency runtime của ứng dụng | Test runtime classpath |
-| Ứng dụng chạy trên máy phát triển nhưng lỗi trên máy khác | Máy phát triển có JAR ngoài build hoặc runtime classpath phát hành thiếu dependency | Application runtime classpath trong gói triển khai |
-| Ứng dụng thấy lớp của Ant ngoài dự kiến | includeantruntime bật hoặc classpath dùng chung chứa thư viện Ant | Compiler classpath và Ant runtime leakage |
+| Ant reports custom task not found | Missing extension task JAR or task dependency | Ant runtime classpath, taskdef classpath |
+| javac reports package or symbol does not exist | Missing library referenced by source code | Compiler classpath |
+| Compilation succeeds but runtime throws NoClassDefFoundError | Dependency present at compile time but missing at runtime | Application runtime classpath |
+| Test run reports test class not found | Test output not created or missing from runner classpath | Test runtime classpath |
+| Tests do not recognize annotations or assertions | JUnit API missing when compiling tests | Test compiler classpath |
+| Tests start but are missing application libraries | Test runner lacks the application's runtime dependencies | Test runtime classpath |
+| Application works on developer machine but fails elsewhere | Developer machine has extra JARs outside the build, or distribution runtime classpath lacks dependencies | Application runtime classpath in the deployment package |
+| Application unexpectedly sees Ant classes | includeantruntime enabled or shared classpath contains Ant libraries | Compiler classpath and Ant runtime leakage |
 
-Một số lệnh và cách kiểm tra hữu ích:
+Some helpful commands and checks:
 
-- Chạy Ant với `-verbose` để xem task và quá trình build chi tiết hơn.
-- In đường dẫn đã cấu hình bằng pathconvert và echo.
-- Kiểm tra nội dung JAR bằng lệnh jar tf.
-- Chạy JVM với tùy chọn `-verbose:class` khi cần quan sát lớp được nạp; chỉ dùng khi JVM được fork và có thể truyền JVM argument.
-- So sánh classpath trong build với cấu trúc thư mục thực tế của gói phát hành.
+- Run Ant with `-verbose` to inspect tasks and the build process in greater detail.
+- Print configured paths using pathconvert and echo.
+- Inspect JAR contents using the jar tf command.
+- Run the JVM with `-verbose:class` when needing to observe loaded classes; only applicable when the JVM is forked and JVM arguments can be passed.
+- Compare the classpath in the build against the actual directory structure of the distribution package.
 
-Ví dụ in một path ra log Ant:
+Example printing a path to the Ant log:
 
 ```xml
 <pathconvert property="app.runtime.classpath.text">
@@ -528,19 +528,18 @@ Ví dụ in một path ra log Ant:
 <echo message="Application runtime classpath: ${app.runtime.classpath.text}" />
 ```
 
-Pathconvert giúp xem các mục path sau khi Ant chuyển chúng thành chuỗi đường dẫn của hệ điều hành. Khi cần kiểm tra chính xác một classpath, hãy in đúng path được task sử dụng thay vì in một path khác có tên gần giống.
+Pathconvert lets you inspect path entries after Ant converts them into an operating system path string. When verifying a specific classpath, print the exact path used by the task rather than printing a different path with a similar name.
 
-## 10. Nguyên tắc tổ chức classpath
+## 10. Principles for organizing classpaths
 
-- Dùng tên riêng cho từng mục đích: ant task path, app compile path, app runtime path, test compile path và test runtime path.
-- Không đưa thư viện Ant vào classpath ứng dụng chỉ để sửa lỗi thiếu dependency.
-- Đặt includeantruntime="false" cho javac của ứng dụng thông thường, rồi khai báo rõ các thư viện cần thiết.
-- Đưa output ứng dụng vào classpath test để test có thể truy cập các lớp chính.
-- Đưa output test và thư viện test vào test runtime classpath, không đưa chúng vào artifact ứng dụng.
-- Xác nhận runtime dependencies được phát hành cùng ứng dụng hoặc được tham chiếu đúng trong manifest.
-- Dùng path và refid để tái sử dụng danh sách đường dẫn mà không nối chuỗi thủ công.
-- Nếu dùng module-info.java, kiểm tra cả module-path thay vì chỉ nhìn classpath.
-- Kiểm tra classpath trong môi trường CI và trên gói phát hành, không chỉ trên máy phát triển.
+- Use separate names for each purpose: ant task path, app compile path, app runtime path, test compile path, and test runtime path.
+- Do not add Ant libraries to the application classpath just to fix missing dependency errors.
+- Set includeantruntime="false" for regular application javac tasks, then explicitly declare the required libraries.
+- Include application output in the test classpath so tests can access main classes.
+- Include test output and test libraries in the test runtime classpath, not in the application artifact.
+- Verify that runtime dependencies are distributed with the application or properly referenced in the manifest.
+- Use path and refid to reuse path lists without manual string concatenation.
+- If using module-info.java, check the module-path as well instead of looking only at the classpath.
+- Verify classpaths in the CI environment and on the distribution package, not only on the developer machine.
 
-Khi phân biệt rõ classpath của Ant, compiler, ứng dụng và kiểm thử, mỗi giai đoạn sẽ nhận đúng thư viện mà nó cần. Điều này giúp build ít phụ thuộc vào môi trường máy cá nhân, tránh rò rỉ thư viện công cụ vào sản phẩm và làm cho lỗi thiếu dependency dễ xác định hơn.
-
+When the classpaths for Ant, the compiler, the application, and tests are clearly separated, each stage receives the exact libraries it needs. This makes builds less dependent on personal machine environments, prevents tool libraries from leaking into the product, and makes missing dependency errors easier to pinpoint.

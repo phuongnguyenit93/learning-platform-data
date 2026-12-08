@@ -1,371 +1,372 @@
-# Tài liệu sử dụng, tài liệu thiết kế và ví dụ có thể kiểm chứng
+# User Documentation, Design Documentation, and Verifiable Examples
 
-Một chương trình có thể chạy đúng trên máy của tác giả nhưng vẫn rất khó sử dụng, bàn giao và bảo trì. Người dùng không biết cần cài phiên bản nào, lệnh nào cần chạy hoặc xử lý lỗi ra sao. Người phát triển khác không biết vì sao hệ thống chọn một cấu trúc dữ liệu, API hay giao dịch cụ thể. Người kiểm thử không thể xác nhận một ví dụ trong tài liệu có thực sự chạy được. **Tài liệu phần mềm** giải quyết khoảng trống ấy khi được viết cho đúng người đọc và gắn với những bằng chứng có thể kiểm tra.
+A program may run properly on its author's machine yet still be very hard to use, hand over, and maintain. Users do not know which version to install, which commands to run, or how to recover from errors. Other developers do not know why the system chose a particular data structure, API, or transaction design. Testers cannot confirm whether an example in documentation actually executes. **Software documentation** closes those gaps when written for the right audience and anchored in verifiable evidence.
 
-Xét ứng dụng giả định *TaskBox* dùng để thêm, xem và hoàn thành công việc. Một người mới hỏi: “Làm sao tạo task đầu tiên?”. Người bảo trì hỏi: “Vì sao ID phải duy nhất, dữ liệu được lưu thế nào và nếu hai tiến trình cùng sửa thì sao?”. Người kiểm thử hỏi: “Ví dụ thêm task có thể được thực thi và đối chiếu kết quả không?”. Cả ba đều nói về TaskBox nhưng cần **ba sản phẩm tài liệu khác nhau**.
+Consider a hypothetical application *TaskBox* for adding, viewing, and completing tasks. A newcomer asks: "How do I create my first task?" A maintainer asks: "Why must IDs be unique, how is data stored, and what happens if two processes write concurrently?" A tester asks: "Can the add-task example be executed and checked against expected outcomes?" All three are talking about TaskBox, yet they need **three distinct documentation artifacts**.
 
 ~~~text
-                     Hệ thống phần mềm
+                     Software System
                             |
            +----------------+----------------+
            |                |                |
            v                v                v
-    Tài liệu sử dụng  Tài liệu thiết kế  Ví dụ kiểm chứng
-      (Làm thế nào?)   (Vì sao như vậy?) (Đúng thế nào?)
+      User Docs        Design Docs    Verifiable Examples
+      (How to?)        (Why this?)      (How proven?)
            |                |                |
-        Các bước       Kiến trúc, dữ liệu   Input → run
-        và kết quả     bất biến, đánh đổi   → assertion
+         Steps         Architecture,     Input -> run
+      and results     data, invariants,  -> assertion
+                         trade-offs
            |                |                |
            +----------------+----------------+
                             |
-               Đều phải khớp phiên bản,
-                môi trường và hành vi code
+               All must match version,
+               environment, and code behavior
 ~~~
 
-Bài **“Tài liệu sử dụng, tài liệu thiết kế và ví dụ có thể kiểm chứng”** thuộc chương **Phát triển phần mềm** của học phần **COMPUTER_SCIENCE_FUNDAMENTALS**. Bài liên hệ tư duy đặc tả, logic, thuật toán, cấu trúc dữ liệu, độ phức tạp, hệ điều hành, mạng và cơ sở dữ liệu với việc phát triển, kiểm thử và vận hành phần mềm thực tế. Không có ghi chú bổ sung ngoài phạm vi học phần đã được cung cấp.
+This lesson **"User Documentation, Design Documentation, and Verifiable Examples"** belongs to the **Software Development** chapter of the **COMPUTER_SCIENCE_FUNDAMENTALS** course. It links specification thinking, logic, algorithms, data structures, complexity, operating systems, networking, and databases to real-world software development, testing, and operations. No additional notes outside the course scope are assumed.
 
-Các ví dụ sau dùng Python chuẩn và câu lệnh minh họa. Bài luôn phân biệt **đoạn chạy được với đoạn giả mã/định dạng đề xuất**; ví dụ minh họa không được xem là bằng chứng ứng dụng TaskBox giả định đã triển khai thực tế.
+The following examples use standard Python and illustrative commands. The lesson consistently distinguishes **runnable code from pseudocode or proposed formats**; illustrative examples must not be taken as proof that the hypothetical TaskBox app is already deployed in reality.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Giải thích tài liệu như một **phần của giao diện và hợp đồng phần mềm**.
-2. Phân biệt mục tiêu, người đọc và cấu trúc của **user docs, design docs, API reference** và ví dụ có thể kiểm chứng.
-3. Chọn loại nội dung **tutorial, how-to, reference, explanation** theo câu hỏi cần trả lời.
-4. Viết hướng dẫn gồm **tiền điều kiện, bước làm, đầu ra, tiêu chí thành công và lỗi thường gặp**.
-5. Mô tả lệnh CLI/API bằng tham số, đơn vị, điều kiện hợp lệ, kết quả và trạng thái lỗi.
-6. Trình bày kiến trúc qua thành phần, interface, luồng dữ liệu, ranh giới tin cậy và ràng buộc.
-7. Viết quyết định kiến trúc (*Architecture Decision Record* — ADR) có ngữ cảnh, lựa chọn, lý do, đánh đổi và hệ quả.
-8. Phân biệt **giả định thiết kế, tính chất đã kiểm tra, yêu cầu và công việc dự định**.
-9. Tạo ví dụ có thể tái lập với **môi trường, input, lệnh chạy và expected output**.
-10. Diễn đạt điều kiện tiền đề, hậu điều kiện và bất biến bằng **assertion** hoặc test.
-11. Dùng **doctest, unit test, integration test và contract test** ở phạm vi phù hợp.
-12. Phân biệt **ví dụ đúng cú pháp** với **ví dụ đúng ngữ nghĩa và có kiểm chứng**.
-13. Xử lý khác biệt OS, phiên bản runtime, dữ liệu ban đầu, thời gian và network để tăng tính tái lập.
-14. Phối hợp mock/fake, fixtures, seed và isolation khi ví dụ phụ thuộc hệ ngoài.
-15. Gắn snippets/docs vào quy trình **CI hoặc docs-as-code** phù hợp.
-16. Viết nội dung bảo mật và quyền riêng tư, không đưa mật khẩu thật hoặc lệnh phá dữ liệu không kiểm soát vào hướng dẫn.
-17. Tổ chức tài liệu dễ tìm, dễ đọc, có khả năng tiếp cận và hỗ trợ người mới.
-18. Kiểm soát **version, ownership, review, release, deprecation** và vòng đời bảo trì.
-19. Đánh giá tài liệu bằng tính đúng, độ mới, độ bao phủ tác vụ, khả năng sử dụng và tính kiểm chứng.
-20. Nhận ra lỗi thường gặp như lời hứa API mơ hồ, sơ đồ lỗi thời, snippet không import đủ thư viện hoặc output được viết theo cảm giác.
-21. Biết cách thiết kế **tài liệu giúp người khác sửa đổi an toàn**, không chỉ mô tả hiện trạng.
-22. Hoàn thành bài luyện tập xây dựng ba loại tài liệu trên cùng một sản phẩm nhỏ.
+1. Explain documentation as **part of a software system's interface and contract**.
+2. Distinguish the goals, audiences, and structures of **user docs, design docs, API references**, and verifiable examples.
+3. Select **tutorial, how-to, reference, or explanation** formats matching the question being answered.
+4. Write guides containing **preconditions, steps, outputs, success criteria, and common errors**.
+5. Document CLI/API commands with parameters, units, validity rules, outputs, and error states.
+6. Present architecture through components, interfaces, data flows, trust boundaries, and constraints.
+7. Write an *Architecture Decision Record* (ADR) with context, alternatives, rationale, trade-offs, and consequences.
+8. Distinguish **design assumptions, verified properties, requirements, and planned work**.
+9. Create reproducible examples specifying **environment, inputs, execution commands, and expected output**.
+10. Express preconditions, postconditions, and invariants using **assertions** or tests.
+11. Apply **doctests, unit tests, integration tests, and contract tests** within appropriate scopes.
+12. Distinguish **syntactically valid examples** from **semantically accurate, verified examples**.
+13. Handle OS differences, runtime versions, initial data state, time, and networking to improve reproducibility.
+14. Combine mocks/fakes, fixtures, seeds, and isolation when examples depend on external systems.
+15. Integrate snippets/docs into appropriate **CI or docs-as-code** workflows.
+16. Write security- and privacy-conscious content without embedding real secrets or uncontrolled destructive commands.
+17. Organize documentation for searchability, readability, accessibility, and newcomer onboarding.
+18. Govern **versioning, ownership, review, release, deprecation**, and maintenance lifecycles.
+19. Evaluate documentation by accuracy, freshness, task coverage, usability, and verifiability.
+20. Spot common pitfalls such as vague API promises, outdated diagrams, snippets missing imports, or fabricated outputs.
+21. Design **documentation that enables others to make changes safely**, rather than merely describing the status quo.
+22. Complete practice exercises building all three documentation types for one small product.
 
-## 2. Vai trò của tài liệu trong kỹ nghệ phần mềm
+## 2. The role of documentation in software engineering
 
-### 2.1. Chuyển kiến thức ngầm thành tri thức dùng chung
+### 2.1. Turning tacit knowledge into shared knowledge
 
-Tác giả chương trình có thể ngầm biết lệnh phải chạy tại thư mục nào, định dạng dữ liệu ra sao, quyền filesystem cần gì và hệ thống phản hồi thế nào khi mất mạng. Người dùng khác không có những thông tin đó.
+A program's author may implicitly know which directory a command must run from, how input data is formatted, which filesystem permissions are needed, or how the system behaves offline. Other readers lack that hidden context.
 
-Tài liệu hữu ích làm rõ: **ai cần biết điều gì, để làm gì, ở môi trường và phiên bản nào?** Chất lượng không được đo chỉ bằng số trang. Một quick start 20 dòng nhưng có bước kiểm chứng rõ có thể hữu ích hơn một trăm trang chứa mô tả chung chung.
+Useful documentation clarifies: **who needs to know what, to accomplish what, in which environment and version?** Quality is not measured by page count. A 20-line quick start with clear verification steps can outperform a hundred pages of vague prose.
 
-### 2.2. Tài liệu là một phần hợp đồng giao diện
+### 2.2. Documentation is part of the interface contract
 
-Một API gồm nhiều hơn tên endpoint: còn có input, output, quy tắc xác thực, trạng thái lỗi, idempotency, phiên bản, giới hạn và ngữ nghĩa thời điểm hoàn tất. Nếu tài liệu nói request timeout nghĩa là chưa xử lý, nhưng server có thể commit rồi mất response, tài liệu đang **mô tả sai hệ thống**.
+An API is more than endpoint names: it includes inputs, outputs, auth rules, error states, idempotency, versioning, limits, and completion semantics. If documentation claims a request timeout means nothing was processed, yet the server can commit before losing the response, the documentation **misrepresents the system**.
 
-Tương tự, tài liệu CLI nói flag chỉ “xem thử” nhưng lệnh lại xóa file thật là lỗi nghiêm trọng trong giao diện người dùng.
+Similarly, CLI documentation claiming a flag is "dry-run only" when the command actually deletes real files is a severe user-interface defect.
 
-### 2.3. Tài liệu không thay code hoặc kiểm thử
+### 2.3. Documentation does not replace code or tests
 
-Một trang ghi “lệnh luôn hoạt động” không làm lệnh thành đúng. Một sơ đồ kiến trúc đẹp cũng không chứng minh ràng buộc dữ liệu được enforce. Tài liệu phải có **đường kiểm tra bằng code, test, mô hình hoặc quan sát thực tế**. Khi code và tài liệu mâu thuẫn, cần điều tra rồi sửa nguồn sai, không tự cho một phía luôn đúng.
+A page stating "this command always works" does not make the command correct. A polished architecture diagram does not prove data constraints are enforced. Documentation needs a **verification path via code, tests, models, or empirical observation**. When code and documentation conflict, investigate and fix the wrong source rather than assuming one side is always right.
 
-### 2.4. Tài liệu phục vụ cả sử dụng và thay đổi
+### 2.4. Documentation serves both usage and change
 
-User docs giúp hoàn thành tác vụ hôm nay. Design docs giúp quyết định sửa gì ngày mai mà không phá những bất biến quan trọng. Ví dụ được kiểm chứng đóng vai trò như **bằng chứng có thể chạy lại** khi refactor, đổi phiên bản hoặc sửa lỗi.
+User docs help complete tasks today. Design docs guide what can change tomorrow without breaking key invariants. Verified examples act as **re-runnable evidence** during refactoring, upgrades, or bug fixes.
 
-### 2.5. Đối tượng đọc thay đổi yêu cầu
+### 2.5. Audience dictates requirements
 
-| Đối tượng | Điều họ thường cần | Điều không nên ép họ đọc |
+| Audience | What they typically need | What not to force them to read |
 |---|---|---|
-| Người mới | Cài, chạy và thấy thành công đầu tiên | Toàn bộ lịch sử kiến trúc |
-| Người dùng thường xuyên | Các thao tác chuẩn, lỗi và mẹo | Giải thích thuật toán nội bộ không cần thiết |
-| Người tích hợp | API contract, schema, auth, mẫu request/response | Câu chuyện UI không liên quan |
-| Developer bảo trì | Module, dữ liệu, invariants, ADR, trade-offs | Hướng dẫn click từng nút giao diện |
-| Operator/SRE | Deploy, backup, rollback, giám sát, xử lý sự cố | Giả định môi trường dev luôn giống production |
-| Reviewer/QA | Yêu cầu đo được, tiêu chí chấp nhận, tests | Khẳng định “đã thử” mà không có phương pháp |
+| Newcomer | Install, run, and achieve first success | Full architectural history |
+| Regular user | Standard workflows, error codes, practical tips | Unnecessary internal algorithm details |
+| Integrator | API contracts, schemas, auth, request/response samples | Irrelevant UI walkthroughs |
+| Maintainer developer | Modules, data models, invariants, ADRs, trade-offs | Step-by-step UI button clicks |
+| Operator/SRE | Deployment, backup, rollback, monitoring, troubleshooting | Assumptions that dev always mirrors production |
+| Reviewer/QA | Measurable requirements, acceptance criteria, tests | Claims of "tested" without methodology |
 
-Một tài liệu có thể liên kết tới tài liệu khác, không phải sao chép tất cả thông tin cho mọi đối tượng.
+One document can link to others rather than duplicating every detail for every audience.
 
-## 3. Phân biệt ba loại nội dung
+## 3. Distinguishing three types of content
 
-### 3.1. Tài liệu sử dụng (*user documentation*)
+### 3.1. User documentation
 
-Trả lời: **Làm thế nào để tôi đạt mục tiêu?**
+Answers: **How do I achieve my goal?**
 
-Ví dụ TaskBox: cài công cụ, thêm task, xem danh sách, hoàn thành task, sửa lỗi “không ghi được file”. Cấu trúc thường gồm tiền điều kiện, thao tác, output mong đợi và khắc phục sự cố.
+TaskBox example: installing the tool, adding a task, listing tasks, completing a task, resolving "cannot write file" errors. Structure typically covers preconditions, steps, expected output, and troubleshooting.
 
-User docs không cần mô tả toàn bộ cấu trúc index hay thuật toán, trừ khi điều đó ảnh hưởng trực tiếp tới cách dùng.
+User docs do not need to explain full index structures or algorithms unless doing so directly affects usage.
 
-### 3.2. Tài liệu thiết kế (*design documentation*)
+### 3.2. Design documentation
 
-Trả lời: **Hệ thống được tổ chức ra sao, vì sao chọn như vậy, cần giữ những bất biến gì khi sửa?**
+Answers: **How is the system structured, why was it chosen, and what invariants must hold when editing?**
 
-Ví dụ TaskBox: vì sao dữ liệu ban đầu lưu trong JSON thay vì SQL? ID có khóa duy nhất thế nào? Có hỗ trợ hai tiến trình ghi đồng thời hay không? Khi nào cần migration? Nếu đổi định dạng file, tương thích ngược ra sao?
+TaskBox example: why was initial storage JSON instead of SQL? How are unique IDs guaranteed? Are two concurrent writer processes supported? When are migrations required? If the file format changes, how is backward compatibility handled?
 
-Tài liệu này hướng tới developer, reviewer, người triển khai và vận hành. Nó nên ghi rõ **hiện trạng đã triển khai, thiết kế đề xuất hoặc quyết định đã chấp nhận**.
+This targets developers, reviewers, implementers, and operators. It should clearly mark **current implemented state, proposed design, or accepted decisions**.
 
-### 3.3. Ví dụ có thể kiểm chứng (*verifiable example*)
+### 3.3. Verifiable examples
 
-Trả lời: **Làm sao xác nhận chính xác hành vi được mô tả?**
+Answers: **How can the described behavior be confirmed accurately?**
 
 ~~~text
-Input: danh sách task rỗng
-Action: thêm task "Học SQL"
-Expected: danh sách có một task, completed=False, ID duy nhất
-Verification: chạy test với assertion và kiểm mã thoát
+Input: empty task list
+Action: add task "Learn SQL"
+Expected: list has one task, completed=False, unique ID
+Verification: run test with assertions and verify exit code
 ~~~
 
-Một code block đẹp không đủ: cần **môi trường, input xác định, cách thực thi, expected output/hậu điều kiện**. Nếu đoạn chỉ là giả mã, phải gọi đúng tên.
+A pretty code block is insufficient: it requires **environment, concrete inputs, execution method, and expected output/postconditions**. If a snippet is pseudocode, label it explicitly as such.
 
-### 3.4. Bốn hướng tổ chức: tutorial, how-to, reference, explanation
+### 3.4. Four organizational modes: tutorial, how-to, reference, explanation
 
-| Dạng | Câu hỏi chính | Thành phần thường có |
+| Mode | Core question | Typical elements |
 |---|---|---|
-| **Tutorial** | Dẫn tôi học qua một hành trình nhỏ | Từng bước có thứ tự, thành công đầu tiên |
-| **How-to guide** | Làm tác vụ cụ thể X ra sao? | Bước thực hiện, điều kiện, xử lý lỗi |
-| **Reference** | Trường/tham số/lệnh chính xác có nghĩa gì? | Bảng ký hiệu, giá trị, lỗi, giới hạn |
-| **Explanation** | Vì sao cơ chế hay quyết định ấy được chọn? | Nguyên lý, ràng buộc và trade-off |
+| **Tutorial** | Guide me through a small learning journey | Ordered steps, guaranteed first success |
+| **How-to guide** | How do I accomplish specific task X? | Steps, prerequisites, error handling |
+| **Reference** | What do exact fields/parameters/commands mean? | Symbol tables, values, errors, limits |
+| **Explanation** | Why was this mechanism or decision chosen? | Principles, constraints, and trade-offs |
 
-Hướng dẫn thực hành và giải thích có thể bổ trợ nhau; đừng khiến người mới phải đọc toàn bộ ADR trước khi chạy được lệnh đầu tiên.
+Practical guides and explanations complement each other; do not force newcomers to read every ADR before running their first command.
 
-### 3.5. Bảng so sánh
+### 3.5. Comparison table
 
-| Tiêu chí | Tài liệu sử dụng | Tài liệu thiết kế | Ví dụ kiểm chứng |
+| Criterion | User documentation | Design documentation | Verifiable example |
 |---|---|---|---|
-| Đối tượng | Người dùng/tích hợp/vận hành | Developer/reviewer/maintainer | Người học/QA/CI |
-| Mục đích | Hoàn thành tác vụ | Bảo vệ kiến trúc và quyết định | Xác nhận hành vi |
-| Chất liệu | Lệnh, UI, config, lỗi | Sơ đồ, data flow, ADR, invariants | Setup, input, output, assertions |
-| Dấu hiệu đạt | Người mới tự làm được | Người mới biết cách sửa an toàn | Test/trình tự quan sát đạt |
-| Rủi ro | Thiếu bước hoặc lệnh sai version | Thiếu bối cảnh và lý do | Snippet thiếu phụ thuộc hoặc output bịa |
+| Audience | Users/integrators/operators | Developers/reviewers/maintainers | Learners/QA/CI |
+| Purpose | Complete tasks | Protect architecture and decisions | Confirm behavior |
+| Material | Commands, UI, config, errors | Diagrams, data flows, ADRs, invariants | Setup, inputs, outputs, assertions |
+| Sign of success | Newcomer succeeds independently | Maintainer knows how to edit safely | Tests/observable checks pass |
+| Risk | Missing steps or wrong-version flags | Missing context and rationale | Missing dependencies or fabricated output |
 
-### 3.6. Không nhầm dự định với hiện trạng
+### 3.6. Never confuse intent with current state
 
-Một trang có status *Proposed* chỉ là phương án đang xem xét; status *Implemented* nói về giải pháp đã được triển khai và xác minh. Một design doc không ghi status/version có thể khiến operator nhầm sơ đồ dự kiến với sản phẩm đang chạy.
+A page with status *Proposed* is only an option under review; status *Implemented* describes a built and verified solution. Design docs lacking status or version can mislead operators into treating future diagrams as running production systems.
 
-### 3.7. Tài liệu tham chiếu API là một giao diện riêng
+### 3.7. API reference is its own interface
 
-API reference cần mức chính xác cao về signature, kiểu, đơn vị, errors, validation và auth. Có thể sinh một phần từ schema/code, nhưng nội dung giải thích hành vi và giới hạn nghiệp vụ vẫn cần được review.
+API references demand high accuracy in signatures, types, units, errors, validation, and authentication. Parts can be generated from schemas/code, yet explanations of behavior and business limits still require human review.
 
-## 4. Xác định người đọc, tác vụ và tiêu chí thành công
+## 4. Defining readers, tasks, and success criteria
 
-### 4.1. Người đọc biết gì?
+### 4.1. What do readers already know?
 
-Cần xác định trình độ với terminal, Git, JSON, HTTP, hệ điều hành, quyền cài phần mềm và dữ liệu thử. Cùng một thao tác restart ở laptop cá nhân và ở production có yêu cầu an toàn khác nhau.
+Determine familiarity with terminals, Git, JSON, HTTP, operating systems, install permissions, and test data. Restarting a process on a personal laptop carries vastly different safety requirements than doing so in production.
 
-### 4.2. Viết mục tiêu đo được
+### 4.2. Writing measurable goals
 
-**Mơ hồ:** “Học quản lý công việc dễ dàng.”
+**Vague:** "Learn task management easily."
 
-**Đo được:** “Trong môi trường TaskBox demo, sau ba thao tác, người đọc tạo task ‘Học SQL’, thấy task trong danh sách và hoàn thành nó mà không tạo thêm bản sao.”
+**Measurable:** "In the TaskBox demo environment, in three actions, the reader creates task 'Learn SQL', observes it in the list, and completes it without creating duplicates."
 
-Mục tiêu này xác định được điều gì là thành công.
+This goal defines what success looks like.
 
-### 4.3. Phân biệt tiền điều kiện và thao tác
+### 4.3. Distinguishing preconditions from actions
 
-**Tiền điều kiện:** phiên bản runtime đã cài, đang ở thư mục dự án, có quyền ghi vào thư mục demo, không dùng dữ liệu production, các dependency cần thiết đã sẵn sàng.
+**Preconditions:** installed runtime version, current working directory, write permissions in demo folder, no production data, required dependencies ready.
 
-**Thao tác:** chạy lệnh hoặc gọi API cụ thể.
+**Action:** running a specific command or calling an API.
 
-**Hậu điều kiện:** đầu ra/mã thoát/trạng thái dữ liệu nào phải thay đổi.
+**Postconditions:** which output, exit code, or data state must change.
 
-### 4.4. Nêu đơn vị và thời gian
+### 4.4. Specifying units and time
 
-Thời gian chờ 30 là 30 giây hay mili giây? Dung lượng 5 là 5 MB hay MiB? Nếu có timestamp, lưu UTC hay offset? Những đơn vị mơ hồ gây lỗi khi người đọc làm theo đúng chữ nhưng sai ý.
+Is timeout `30` in seconds or milliseconds? Is size `5` in MB or MiB? If timestamps exist, are they UTC or offset-based? Ambiguous units cause failures when readers follow instructions literally yet miss the intended unit.
 
-### 4.5. Bước nào cũng nên có phép kiểm
+### 4.5. Every step should have a check
 
 ~~~text
-Bước: tạo công việc tên "Học SQL"
-Kỳ vọng: lệnh trả ID không rỗng
-Kiểm tra: list hiển thị đúng một công việc mang ID vừa tạo
-Nếu lỗi: kiểm thư mục dữ liệu, quyền ghi và cú pháp lệnh
+Step: create task named "Learn SQL"
+Expected: command outputs a non-empty ID
+Check: list displays exactly one task carrying the created ID
+On error: check data directory, write permissions, and command syntax
 ~~~
 
-“Đã thiết lập thành công” không có giá trị kiểm chứng nếu không biết quan sát gì.
+"Set up successfully" has no verification value if readers do not know what to observe.
 
-### 4.6. Không biến dữ liệu thử thành rủi ro
+### 4.6. Do not turn demo data into a hazard
 
-Ví dụ nên dùng namespace demo, file tạm, ID giả và endpoint sandbox. Không đưa token thật, password thật hay lệnh xóa dữ liệu không có cảnh báo/backup. Khi trình bày lệnh nguy hiểm, cần ghi rõ tác dụng, tiền điều kiện và cách đảo ngược nếu có.
+Examples should use demo namespaces, temporary files, dummy IDs, and sandbox endpoints. Never include real tokens, real passwords, or unguarded data-deletion commands. When documenting dangerous commands, state effects, preconditions, and reversibility if any.
 
-## 5. Cấu trúc một hướng dẫn sử dụng tốt
+## 5. Structure of a good user guide
 
-### 5.1. Khung nội dung
+### 5.1. Content template
 
 ~~~markdown
-# Hoàn thành công việc đầu tiên
+# Completing your first task
 
-**Áp dụng cho:** TaskBox v1.x, Python 3.11+.
-**Đối tượng:** Người mới dùng CLI.
-**Kết quả:** Tạo, kiểm tra, hoàn thành một task demo.
+**Applies to:** TaskBox v1.x, Python 3.11+.
+**Audience:** CLI newcomers.
+**Outcome:** Create, inspect, and complete one demo task.
 
-## Trước khi bắt đầu
-- Python đã cài, có quyền ghi thư mục demo.
-- Không dùng dữ liệu nhạy cảm.
+## Before you begin
+- Python installed, write permission to a demo directory.
+- Do not use sensitive data.
 
-## Các bước
-1. Kiểm tra phiên bản/cài đặt.
-2. Thêm một task có tên mẫu.
-3. Liệt kê để lấy ID và kiểm tra trạng thái.
-4. Đánh dấu hoàn tất.
-5. Liệt kê lần nữa.
+## Steps
+1. Verify version/installation.
+2. Add a task with a sample title.
+3. List tasks to get the ID and inspect status.
+4. Mark completed.
+5. List tasks again.
 
-## Kết quả mong đợi
-Task có completed=true và không có bản ghi trùng.
+## Expected result
+The task shows completed=true with no duplicate records.
 
-## Nếu gặp lỗi
-- ID sai: xem lại danh sách.
-- Permission denied: chọn thư mục có quyền ghi.
+## Troubleshooting
+- Invalid ID: re-check the task list.
+- Permission denied: choose a writable directory.
 
-## Tiếp theo
-Tài liệu tham chiếu CLI và quy trình sao lưu.
+## Next steps
+CLI reference and backup procedures.
 ~~~
 
-Đây là **mẫu bố cục**, chưa phải chứng cứ các lệnh TaskBox thật tồn tại. Một hướng dẫn triển khai phải thay bước tổng quát bằng lệnh thực tế đã được thử.
+This is a **layout template**, not evidence that real TaskBox commands exist. An actual guide replaces general steps with tested real commands.
 
-### 5.2. Thành công đầu tiên nên gần đầu trang
+### 5.2. Put the first win near the top
 
-Một quick start cho người mới không nên yêu cầu đọc hết kiến trúc hoặc thiết lập một cluster lớn nếu phần mềm có cách chạy thử đơn giản. Ưu tiên kết quả nhỏ nhưng **có thể quan sát**.
+A quick start for newcomers should not demand reading full architecture or standing up a large cluster if a simple local trial exists. Prioritize a small yet **observable** result.
 
-### 5.3. Mỗi bước chỉ diễn đạt một mục đích
+### 5.3. Express one purpose per step
 
-“Cấu hình mọi thứ rồi tạo task” không phải một bước. Hãy tách: kiểm version, tạo data dir, chạy lệnh, đối chiếu output. Nếu dùng biến môi trường, giải thích nơi khai báo và khi nào nó có hiệu lực.
+"Configure everything and create a task" is not one step. Split it: check version, create data directory, run command, verify output. If environment variables are used, explain where they are set and when they take effect.
 
-### 5.4. Lệnh và mã lỗi
+### 5.4. Commands and error codes
 
-Tài liệu CLI nên nêu flag bắt buộc, default, cách quote đường dẫn có khoảng trắng, exit code và thông báo lỗi. Với HTTP/API cần nêu method, endpoint, authentication, request body, response schema và ý nghĩa mã trạng thái.
+CLI docs should list required flags, defaults, quoting paths with spaces, exit codes, and error messages. HTTP/API docs need methods, endpoints, authentication, request bodies, response schemas, and status code semantics.
 
-### 5.5. Môi trường có thể khác nhau
+### 5.5. Environments can differ
 
-Lệnh POSIX shell không nhất thiết chạy được nguyên văn trên PowerShell. Cần ghi rõ môi trường hoặc cung cấp phiên bản đã được kiểm chứng tương ứng. Trong container, đường dẫn storage và quyền volume khác máy host.
+POSIX shell commands do not necessarily run verbatim on PowerShell. Explicitly state the target shell or provide verified equivalents per environment. Inside containers, storage paths and volume permissions differ from host machines.
 
-### 5.6. Trợ giúp khi lỗi phải có hành động
+### 5.6. Error guidance must be actionable
 
-**Kém:** “Lệnh thất bại, thử lại.”
+**Weak:** "Command failed, try again."
 
-**Tốt hơn:** “Không ghi được dữ liệu demo: kiểm quyền của thư mục, dung lượng trống và đường dẫn cấu hình; không chạy lệnh xóa dữ liệu hiện có để chữa lỗi chưa được chẩn đoán.”
+**Better:** "Unable to write demo data: check directory permissions, free disk space, and config path; do not run existing-data deletion commands to fix an undiagnosed error."
 
-### 5.7. Dễ tìm và dễ tiếp cận
+### 5.7. Searchability and accessibility
 
-Tiêu đề rõ như “Xuất dữ liệu” hoặc “Lỗi không có quyền ghi” có giá trị tìm kiếm hơn “Một số vấn đề”. Dùng heading theo cấp, bảng có header, hình có chú thích bằng chữ và không dùng màu sắc làm tín hiệu duy nhất.
+Clear headings like "Exporting data" or "Write permission denied" aid search better than "Some issues." Use hierarchical headings, tables with headers, text captions for diagrams, and never rely solely on color as a signal.
 
-### 5.8. Không dựa vào screenshot duy nhất
+### 5.8. Do not rely on screenshots alone
 
-Ảnh chụp UI có thể cũ và khó tra cứu. Hãy mô tả bằng chữ tên nút, vị trí theo khu vực chức năng và trạng thái kết quả. Trên màn hình nhỏ, UI có thể sắp xếp lại.
+UI screenshots go stale and are hard to search. Describe button labels, functional regions, and result states in text. On narrow screens, UI layouts may reflow.
 
-### 5.9. Cần biết tài liệu thuộc phiên bản nào
+### 5.9. Make document version explicit
 
-Một flag từng có ở v1 nhưng bị thay ở v2 cần được ghi trạng thái deprecation và đường dẫn migration. Một trang không ghi version dễ khiến kết quả tìm kiếm dẫn người dùng mới tới lệnh cũ.
+A flag that existed in v1 but changed in v2 needs deprecation status and a migration path. Undated pages lead search-engine visitors straight to obsolete commands.
 
-## 6. Tài liệu thiết kế: giải thích hệ thống và bảo vệ quyết định
+## 6. Design documentation: explaining the system and defending decisions
 
-Tài liệu thiết kế không chỉ là danh sách tên lớp hoặc một bức sơ đồ. Nó làm rõ **vấn đề, yêu cầu, ranh giới, phương án, bất biến, các lựa chọn bị loại và cách chứng minh giải pháp phù hợp**.
+Design docs are more than class lists or pretty diagrams. They clarify **problems, requirements, boundaries, alternatives, invariants, rejected options, and how suitability is proven**.
 
-### 6.1. Bắt đầu từ vấn đề và phạm vi
+### 6.1. Start from problem and scope
 
-Ví dụ TaskBox phiên bản đầu:
+TaskBox v1 example:
 
-> Hệ thống cho một người dùng quản lý tối đa vài trăm task tại một máy, hoạt động offline. Chưa hỗ trợ đồng bộ giữa nhiều thiết bị hoặc hai process ghi đồng thời. Cần giữ dữ liệu sau khi thoát chương trình.
+> The system allows one user to manage up to a few hundred tasks on a single machine, working offline. Multi-device sync and concurrent multi-process writes are not yet supported. Data must persist after program exit.
 
-Những câu này có giá trị vì chúng **giới hạn phạm vi**. Nếu về sau thêm multi-user hoặc cloud sync, người bảo trì biết phải đánh giá lại giả định nào.
+Such statements are valuable because they **bound scope**. When multi-user or cloud sync is later added, maintainers know which assumptions must be re-evaluated.
 
-### 6.2. Yêu cầu chức năng và phi chức năng
+### 6.2. Functional and non-functional requirements
 
-**Chức năng:**
+**Functional:**
 
-- Thêm task với nội dung không rỗng.
-- Liệt kê task theo ID.
-- Chuyển một task từ chưa hoàn thành sang hoàn thành.
-- Lưu và đọc dữ liệu.
+- Add a task with non-empty content.
+- List tasks by ID.
+- Transition a task from incomplete to completed.
+- Save and load data.
 
-**Phi chức năng và ràng buộc:**
+**Non-functional and constraints:**
 
-- Không yêu cầu mạng cho phiên bản offline.
-- Dữ liệu của một lần ghi thành công phải tồn tại sau khi restart theo hợp đồng lưu bền.
-- Task ID không trùng trong một kho dữ liệu.
-- Có giới hạn kích thước file/tên task để tránh dùng bộ nhớ không kiểm soát.
-- Trả lỗi rõ nếu file không đọc/ghi được.
+- No network required for offline mode.
+- A successful write must survive process restart per durability contract.
+- Task IDs are unique within one data store.
+- Enforce file/title size limits to prevent unbounded memory consumption.
+- Return clear errors if files cannot be read or written.
 
-Không viết “hiệu năng cao” như một yêu cầu đủ kiểm chứng. Nếu cần hiệu năng, nêu ngưỡng/tải/môi trường và cách đo, ví dụ “p95 thời gian liệt kê 1.000 task trên máy cấu hình X nhỏ hơn Y ms”, với X/Y được đo/duyệt chứ không tự bịa.
+Never write "high performance" as a verifiable requirement. If performance matters, state thresholds, workload, environment, and measurement method—e.g., "p95 latency listing 1,000 tasks on machine config X is under Y ms," with X/Y measured or approved rather than invented.
 
-### 6.3. Cấu trúc một design document
+### 6.3. Structure of a design document
 
 ~~~markdown
-# Design: lưu dữ liệu TaskBox v1
+# Design: TaskBox v1 data persistence
 
 Status: Proposed / Accepted / Implemented
-Owner: nhóm chịu trách nhiệm
+Owner: responsible team
 Applies to: TaskBox v1.x
 
-## Vấn đề và mục tiêu
-## Ngoài phạm vi (Non-goals)
-## Giả định và ràng buộc
-## Yêu cầu chức năng/phi chức năng
-## Mô hình thành phần và luồng dữ liệu
-## Mô hình dữ liệu, API và invariants
-## Phương án được cân nhắc
-## Phương án chọn và lý do
-## Failure modes, bảo mật, vận hành
-## Di trú và tương thích
-## Kiểm thử và tiêu chí chấp nhận
-## Rủi ro còn lại/câu hỏi chưa giải đáp
+## Problem and goals
+## Non-goals
+## Assumptions and constraints
+## Functional/non-functional requirements
+## Component model and data flow
+## Data model, API, and invariants
+## Alternatives considered
+## Chosen option and rationale
+## Failure modes, security, operations
+## Migration and compatibility
+## Testing and acceptance criteria
+## Remaining risks / open questions
 ~~~
 
-Không phải dự án nào cũng cần đủ mọi heading, nhưng mọi tài liệu thiết kế quan trọng nên có **bối cảnh và cách đánh giá đúng sai**, không chỉ kết luận.
+Not every project requires every heading, yet every major design doc needs **context and pass/fail evaluation criteria**, not conclusions alone.
 
-### 6.4. Thành phần và trách nhiệm
+### 6.4. Components and responsibilities
 
 ~~~text
-              +---------------------+
-CLI / UI ---> | Task Application    |
-              | - kiểm input        |
-              | - điều phối usecase |
-              +----------+----------+
+              +----------------------+
+CLI / UI ---> | Task Application     |
+              | - validate input     |
+              | - orchestrate flow   |
+              +----------+-----------+
                          |
                          v
-              +---------------------+
-              | Task Repository     |
-              | - read/write        |
-              | - kiểm schema       |
-              +----------+----------+
+              +----------------------+
+              | Task Repository      |
+              | - read/write         |
+              | - validate schema    |
+              +----------+-----------+
                          |
                          v
-              +---------------------+
-              | Storage Adapter     |
-              | JSON file / DB      |
-              +---------------------+
+              +----------------------+
+              | Storage Adapter      |
+              | JSON file / DB       |
+              +----------------------+
 ~~~
 
-**Đây là sơ đồ phương án**, không phải bằng chứng code hiện hành có đúng các lớp này. Nếu tài liệu ghi status Implemented, cần kiểm lại implementation và tên interface thực tế.
+**This is a proposed architecture diagram**, not evidence that current code uses these exact classes. If marked `Implemented`, verify against actual implementation and interface names.
 
-Tách lớp không nhằm có nhiều lớp cho đẹp; mục tiêu là cô lập nghiệp vụ khỏi cách lưu. Nếu bộ lưu thay JSON bằng database, UI và validation không phải đổi toàn bộ.
+Layering is not meant to multiply classes for aesthetics; it isolates business rules from storage mechanics. Swapping JSON for a database does not force rewriting UI and validation entirely.
 
-### 6.5. Mô hình dữ liệu và invariants
+### 6.5. Data model and invariants
 
-Một task có thể biểu diễn:
+A task may be represented as:
 
 ~~~json
 {
   "id": 7,
-  "title": "Học SQL",
+  "title": "Learn SQL",
   "completed": false
 }
 ~~~
 
-Các bất biến ví dụ:
+Example invariants:
 
-1. `id` là số nguyên dương, duy nhất trong kho dữ liệu.
-2. `title` sau chuẩn hóa whitespace không rỗng và dưới giới hạn đã thống nhất.
-3. `completed` là boolean, không phải chuỗi `"false"`.
-4. Một request đánh dấu hoàn thành task chưa tồn tại trả lỗi, không lặng lẽ tạo task mới.
-5. Ghi dữ liệu thất bại không được làm file trở thành trạng thái không thể phục hồi theo durability policy.
+1. `id` is a positive integer, unique within the store.
+2. `title` after whitespace normalization is non-empty and under the agreed length limit.
+3. `completed` is a boolean, never the string `"false"`.
+4. Requesting completion of a non-existent task returns an error instead of silently creating one.
+5. Failed writes must never leave the file unrecoverable under the durability policy.
 
-Đó là các tính chất cần phản ánh trong code, test và reference. Không coi JSON ví dụ đủ để định nghĩa toàn bộ schema.
+These properties must be reflected in code, tests, and references. A sample JSON snippet alone does not specify an entire schema.
 
-### 6.6. Luồng dữ liệu và failure modes
+### 6.6. Data flow and failure modes
 
-Một thao tác lưu:
+A save operation:
 
 ~~~text
 User action
@@ -383,183 +384,183 @@ Persist result
 Return confirmation / error
 ~~~
 
-Các điểm có thể lỗi: file không tồn tại, schema sai, permission denied, thiếu dung lượng, crash giữa chừng, dữ liệu bị người khác sửa. Với hệ chỉ hỗ trợ một process, cần nêu rõ **concurrent writes là ngoài phạm vi** thay vì hứa tránh mất cập nhật khi chưa thiết kế transaction/lock.
+Potential failure points: missing file, invalid schema, permission denied, disk full, mid-write crash, concurrent external modification. For single-process systems, explicitly state **concurrent writes are out of scope** instead of promising lost-update protection without transactions or locks.
 
-### 6.7. Quyết định lưu dữ liệu: tệp hay DB?
+### 6.7. Storage decision: flat file or DB?
 
-| Phương án | Ưu điểm | Giới hạn và rủi ro |
+| Option | Strengths | Limitations and risks |
 |---|---|---|
-| JSON file | Dễ đọc, offline, không cần server | Tệp lớn, ghi đồng thời, crash consistency |
-| SQLite | Transaction, ràng buộc, truy vấn | Migration/schema, locking và vận hành file |
-| DB server | Nhiều client, vận hành tập trung | Network, credentials, server/cost, recovery |
-| In-memory only | Đơn giản cho demo | Mất dữ liệu sau khi thoát |
+| JSON file | Readable, offline, no server | Large files, concurrent writes, crash consistency |
+| SQLite | Transactions, constraints, queries | Schema migrations, locking, file operations |
+| DB server | Multi-client, centralized ops | Network, credentials, server/cost, recovery |
+| In-memory only | Simple for demos | Data lost on exit |
 
-Chọn phương án phải dựa vào **đối tượng dùng, kích thước, đồng thời, độ bền và kế hoạch mở rộng**, không kết luận “cơ sở dữ liệu luôn tốt hơn” hoặc “JSON luôn đủ”.
+Base choices on **audience, size, concurrency, durability, and growth plans**, rather than concluding "a database is always better" or "JSON is always enough."
 
-### 6.8. Những điều chưa chứng minh
+### 6.8. What remains unproven
 
-Trong design doc nên phân biệt:
+Design docs should distinguish:
 
-- **Đã đo:** kết quả benchmark với điều kiện/môi trường nêu rõ.
-- **Đã kiểm:** test nào xác nhận behavior nào.
-- **Giả định:** dự báo workload hoặc yêu cầu chưa được xác minh.
-- **Quyết định:** phương án được chọn theo đánh đổi.
-- **Đề xuất:** thay đổi chưa triển khai.
-- **Rủi ro còn lại:** tình huống chưa xử lý.
+- **Measured:** benchmark results with stated conditions and environment.
+- **Tested:** which tests verify which behaviors.
+- **Assumed:** workload forecasts or unverified requirements.
+- **Decided:** chosen option under trade-offs.
+- **Proposed:** unimplemented changes.
+- **Remaining risk:** unhandled scenarios.
 
-Một quyết định “dùng JSON vì chỉ một người dùng” không chứng minh “một người dùng không bao giờ chạy hai process”. Phải ghi giới hạn cụ thể.
+A decision to "use JSON because there is one user" does not prove "one user will never launch two processes." Record explicit boundaries.
 
-### 6.9. Thiết kế ở đúng mức chi tiết
+### 6.9. Designing at the right level of detail
 
-Phần khó sửa và có nhiều phụ thuộc cần mô tả sâu: schema migration, ownership dữ liệu, consistency, security boundary, error policy. Các helper nội bộ đơn giản có thể đủ tên và chữ ký. Mục tiêu là **giảm chi phí quyết định và sửa đổi tương lai**, không sao chép từng dòng code vào Markdown.
+Hard-to-change areas with broad dependencies deserve deep coverage: schema migrations, data ownership, consistency, security boundaries, and error policies. Simple internal helpers may need only names and signatures. The goal is **reducing future decision and change costs**, not copying every line of code into Markdown.
 
-## 7. Architecture Decision Record (ADR)
+## 7. Architecture Decision Records (ADRs)
 
-**ADR** là tài liệu ngắn ghi **một quyết định kiến trúc quan trọng** cùng bối cảnh và đánh đổi. Khi thiết kế thay đổi, ADR giúp người sau biết vì sao hệ thống chọn phương án cũ trước khi sửa.
+An **ADR** is a concise document recording **one significant architectural decision** with its context and trade-offs. When designs change, ADRs let future engineers understand why the old choice existed before altering it.
 
-### 7.1. Những trường nên có
+### 7.1. Fields to include
 
-- ID hoặc tên ổn định.
-- Ngày/ngữ cảnh phiên bản.
-- Status: Proposed, Accepted, Superseded, Rejected... theo quy ước.
-- Vấn đề và ràng buộc.
-- Các lựa chọn khả thi.
-- Quyết định và lý do.
-- Trade-offs/hệ quả tích cực và tiêu cực.
-- Tác động migration/compatibility.
-- Cách kiểm chứng hoặc tiêu chí xem xét lại.
-- Liên kết tới ADR thay thế nếu bị supersede.
+- Stable ID or title.
+- Date/version context.
+- Status: `Proposed`, `Accepted`, `Superseded`, `Rejected`, etc., per convention.
+- Problem and constraints.
+- Viable alternatives.
+- Decision and rationale.
+- Trade-offs/positive and negative consequences.
+- Migration/compatibility impact.
+- Verification method or revisit criteria.
+- Link to the superseding ADR if replaced.
 
-### 7.2. Ví dụ ADR cho TaskBox
+### 7.2. Example ADR for TaskBox
 
 ~~~markdown
-# ADR-001: Lưu task bằng JSON file trong bản thử nghiệm
+# ADR-001: Store tasks in a JSON file for the prototype
 
 Status: Accepted
-Context: TaskBox v1 phục vụ một người dùng, offline,
-dữ liệu nhỏ, chưa hỗ trợ hai process ghi đồng thời.
+Context: TaskBox v1 serves one user, offline, small data,
+without multi-process concurrent write support.
 
 Options:
-A. JSON file trong thư mục người dùng
+A. JSON file in user directory
 B. SQLite database
-C. Chỉ lưu trong RAM
+C. In-memory only
 
 Decision:
-Chọn A cho v1 để giảm yêu cầu cài đặt.
+Choose A for v1 to minimize setup requirements.
 
 Consequences:
-- Dễ sao lưu và đọc file.
-- Phải validate schema khi load.
-- Không tuyên bố an toàn khi có concurrent writers.
-- Cần kiểm tra hành vi ghi khi mất điện/crash.
-- Khi workload hoặc đồng thời tăng, đánh giá lại B.
+- Easy to back up and inspect.
+- Must validate schema on load.
+- Does not claim safety under concurrent writers.
+- Must inspect write behavior during power loss/crash.
+- Re-evaluate B when workload or concurrency increases.
 
 Verification:
-- Unit test serialize/deserialize.
-- Test dữ liệu rỗng, lỗi schema và lỗi I/O.
-- Integration test lưu rồi nạp lại sau restart.
+- Unit tests for serialize/deserialize.
+- Tests for empty data, schema errors, and I/O failures.
+- Integration test saving and reloading after restart.
 ~~~
 
-Đây là một **ADR mẫu**, không phải bằng chứng về ứng dụng thật. Một ADR có giá trị khi câu “vì sao” và các điều kiện để xem xét lại quyết định được nêu rõ.
+This is a **sample ADR**, not evidence of a real deployed app. An ADR earns its keep when "why" and re-evaluation triggers are clear.
 
-### 7.3. Không chỉ ghi phương án thắng
+### 7.3. Do not record only the winning option
 
-“Chọn SQLite vì tốt hơn JSON” không giúp reviewer. Cần đánh giá theo tiêu chí: transaction, schema integrity, quy mô, độ phức tạp triển khai, concurrency và backup. Có thể công nhận JSON là lựa chọn hợp lý cho một phạm vi hẹp.
+"Chose SQLite because it is better than JSON" offers no help to reviewers. Evaluate across criteria: transactions, schema integrity, scale, deployment complexity, concurrency, and backups. Acknowledging why JSON fits a narrow scope is perfectly valid.
 
-### 7.4. Quyết định không bất biến
+### 7.4. Decisions are not permanent
 
-Khi thêm multi-user hoặc phải cập nhật từ nhiều process, ADR cũ có thể bị superseded. Không xóa lịch sử lý do; tạo ADR mới với liên kết và mô tả migration. Điều này tạo **dòng quyết định có thể truy vết**, không phải đống file kết luận mâu thuẫn.
+When multi-user or multi-process updates arrive, old ADRs can become `Superseded`. Never erase rationale history; add a new ADR with links and migration notes. This builds a **traceable decision log** rather than conflicting conclusion files.
 
-### 7.5. ADR không thay mọi thiết kế chi tiết
+### 7.5. ADRs do not replace all detailed design
 
-ADR giải thích quyết định. API reference nêu hành vi chính xác. Design doc lớn nêu luồng, components và test plan. Một ADR ngắn không thể thay toàn bộ threat model hoặc data migration runbook khi hệ thống phức tạp.
+ADRs explain decisions. API references specify exact interfaces. Larger design docs detail flows, components, and test plans. One short ADR cannot replace a full threat model or data-migration runbook on complex systems.
 
-## 8. Tài liệu API, CLI và hợp đồng có thể kiểm tra
+## 8. Verifiable API, CLI, and contract documentation
 
-### 8.1. Tài liệu lệnh CLI
+### 8.1. CLI command documentation
 
-Một lệnh demo có thể được mô tả:
+A demo command can be specified as:
 
 ~~~text
 taskbox add --title <string>
-  Purpose: tạo công việc mới
-  Required: --title không rỗng
-  Success: in ID mới, exit code 0
-  Failure: trả code khác 0 và thông báo không chứa bí mật
-  Side effect: ghi dữ liệu vào kho TaskBox được chọn
+  Purpose: create a new task
+  Required: --title non-empty
+  Success: print new ID, exit code 0
+  Failure: return non-zero exit code and secret-free error message
+  Side effect: persist data to the selected TaskBox store
 ~~~
 
-Nếu công cụ chưa triển khai, đây là **đặc tả đề xuất**, không phải transcript chạy thật. Khi CLI đã có, có thể kiểm chứng cú pháp bằng công cụ help/contract tests.
+If the tool is unimplemented, this is a **proposed specification**, not a live run transcript. Once implemented, syntax can be verified via help output and contract tests.
 
-### 8.2. Hợp đồng request và response
+### 8.2. Request and response contracts
 
-API giả định:
+Hypothetical API:
 
 ~~~http
 POST /v1/tasks
 Content-Type: application/json
 Authorization: Bearer <demo-token>
 
-{"title":"Học SQL"}
+{"title":"Learn SQL"}
 ~~~
 
-Phản hồi thành công *theo thiết kế đề xuất*:
+Success response *per proposed design*:
 
 ~~~http
 HTTP/1.1 201 Created
 Content-Type: application/json
 
-{"id":7,"title":"Học SQL","completed":false}
+{"id":7,"title":"Learn SQL","completed":false}
 ~~~
 
-Phải ghi rõ đây là **cú pháp minh họa** và ID tự sinh có thể khác. Không để token thật trong bài học; chuỗi trên là placeholder không dùng để xác thực.
+State clearly that this is **illustrative syntax** and generated IDs may vary. Never embed real tokens in lessons; `<demo-token>` is a placeholder unusable for real auth.
 
-### 8.3. Các trường cần có trong API reference
+### 8.3. Fields needed in API references
 
-| Trường | Câu hỏi cần trả lời |
+| Field | Question to answer |
 |---|---|
-| Method/path | Endpoint nào và phiên bản nào? |
-| Authentication | Ai có quyền gọi, token nào cần dùng? |
-| Request schema | Trường nào required/optional, kiểu, đơn vị, max length? |
-| Response schema | Trường nào luôn có, giá trị thay đổi khi nào? |
-| Error model | Mã lỗi và ý nghĩa phân biệt ra sao? |
-| Side effects | DB/queue/email nào có thể được thay đổi? |
-| Retry/idempotency | Timeout có thể đã commit không? Dùng key nào để retry? |
-| Pagination/ordering | Giới hạn và tính ổn định thứ tự? |
-| Version/deprecation | Trường nào bị thay, tới bao giờ còn hỗ trợ? |
-| Rate limits | Quota, đơn vị và hướng xử lý khi quá giới hạn? |
+| Method/path | Which endpoint and version? |
+| Authentication | Who may call it, which token is required? |
+| Request schema | Which fields are required/optional, types, units, max lengths? |
+| Response schema | Which fields are always present, when do values change? |
+| Error model | Error codes and distinct meanings? |
+| Side effects | Which DBs, queues, or emails may be affected? |
+| Retry/idempotency | Could a timeout have committed? Which key enables safe retries? |
+| Pagination/ordering | Limits and ordering stability? |
+| Version/deprecation | Which fields changed, until when are old ones supported? |
+| Rate limits | Quotas, units, and behavior when exceeded? |
 
-### 8.4. Tính đúng dữ liệu trả về
+### 8.4. Accuracy of returned data
 
-Nếu request thêm task thành công, response có thể trả ID do server sinh. Không nên viết expected response luôn có `id=7` nếu môi trường có dữ liệu khác. Có thể dùng ký hiệu `<generated-id>` và test **tính chất** (ID dương, task tồn tại, không trùng) thay vì so khớp literal quá chặt.
+If creating a task returns a server-generated ID, avoid writing that expected responses always return `id=7` when environment data differs. Use placeholders like `<generated-id>` and verify **properties** (positive ID, task exists, unique) instead of brittle literal matching.
 
-### 8.5. Lỗi được tài liệu hóa như một phần hành vi
+### 8.5. Document errors as part of behavior
 
-Không chỉ có 201. Cần định nghĩa 400/422 khi title không hợp lệ, 401/403 cho xác thực và phân quyền, 404 cho task không tồn tại, 409 cho xung đột nếu có, 429 khi rate limited, và 5xx cho lỗi phía server theo contract sản phẩm. **Không giả định mọi API dùng các mã giống hệt nhau**; phải khớp code và tiêu chuẩn triển khai thực tế.
+Do not show only `201`. Document `400`/`422` for invalid titles, `401`/`403` for authentication and authorization, `404` for missing tasks, `409` for conflicts if applicable, `429` for rate limiting, and `5xx` for server errors per product contract. **Never assume every API uses identical status codes**; align with real code and published standards.
 
-### 8.6. Lặp yêu cầu và trạng thái chưa rõ
+### 8.6. Retries and uncertain states
 
-Nếu client gửi POST rồi timeout, server có thể đã commit task. Tài liệu không nên nói “chỉ gửi lại là chắc chắn không tạo trùng” khi thiếu idempotency. Nếu hỗ trợ, mô tả **idempotency key, phạm vi duy nhất, thời hạn và hành vi khi gửi lại payload khác**.
+If a client sends `POST` and times out, the server may have committed the task. Documentation must not claim "just resend and it won't duplicate" if idempotency is absent. If supported, describe **idempotency key, uniqueness scope, lifetime, and behavior when resending a different payload**.
 
-### 8.7. Hợp đồng schema không chỉ là JSON đúng cú pháp
+### 8.7. Schema contracts go beyond valid JSON syntax
 
-Chuỗi title có thể là valid JSON nhưng vi phạm max length. ID số có thể dương nhưng không tồn tại. Một request có thể đúng schema nhưng người gửi không có quyền. Phải phân biệt **syntax validation, semantic validation và authorization**.
+A title string may be valid JSON yet violate max length. A numeric ID may be positive yet non-existent. A request may pass schema checks yet fail caller permissions. Distinguish **syntax validation, semantic validation, and authorization**.
 
-### 8.8. Hợp đồng thời gian và consistency
+### 8.8. Timing and consistency contracts
 
-Một API trả 202 Accepted có thể chỉ chấp nhận xử lý bất đồng bộ; không nói công việc đã hoàn tất. Reference cần nêu cách theo dõi trạng thái, deadline hoặc retry. Nếu dữ liệu đọc từ replica có độ trễ, người dùng cần biết trường hợp ngay sau khi ghi đọc lại chưa thấy kết quả.
+An API returning `202 Accepted` may merely queue asynchronous work; do not claim the work is finished. References must explain status polling, deadlines, or retries. If reads hit replicas with replication lag, readers must know immediate post-write reads might not reflect updates yet.
 
-### 8.9. Tài liệu của code package
+### 8.9. Code package documentation
 
-Với thư viện lập trình, reference nên có: signature, kiểu trả về, exceptions, side effects, complexity khi quan trọng, thread-safety, ownership, lifecycle và ví dụ. Chẳng hạn một hàm trả iterator cần ghi rõ **khi nào iterator bị invalidated** nếu loại container có quy tắc đó.
+For programming libraries, references should state: signatures, return types, exceptions, side effects, complexity where relevant, thread-safety, ownership, lifecycle, and examples. For instance, functions returning iterators must document **when iterators are invalidated** if container rules require it.
 
-## 9. Sơ đồ thiết kế: dùng đúng cấp trừu tượng
+## 9. Design diagrams: using the right abstraction level
 
-### 9.1. Sơ đồ không chứng minh hệ thống chạy đúng
+### 9.1. Diagrams do not prove the system works
 
-Sơ đồ truyền tải các quan hệ có ý nghĩa, nhưng không phải một test. Nếu muốn dùng làm bằng chứng implementation, cần có đường xác minh: code modules, config hiện tại, trace hoặc integration tests.
+Diagrams convey meaningful relationships, not tests. To count as implementation evidence, back them with verification paths: code modules, live config, traces, or integration tests.
 
-### 9.2. Sơ đồ ngữ cảnh
+### 9.2. Context diagrams
 
 ~~~text
 User/CLI → TaskBox Application → Local Data Store
@@ -567,9 +568,9 @@ User/CLI → TaskBox Application → Local Data Store
                          +→ Error/Diagnostics output
 ~~~
 
-Giúp người đọc xác định ranh giới hệ thống và nguồn data. Nếu sau này có cloud sync, phải cập nhật sơ đồ/ADR và threat model.
+Helps readers locate system boundaries and data sources. When adding cloud sync later, update diagrams, ADRs, and threat models.
 
-### 9.3. Sơ đồ trình tự
+### 9.3. Sequence diagrams
 
 ~~~text
 User           Application       Repository       Storage
@@ -582,9 +583,9 @@ User           Application       Repository       Storage
  |<--new ID--------|                 |               |
 ~~~
 
-Sơ đồ mô tả thứ tự các thao tác **theo phương án thiết kế**. Cần ghi nơi transaction/commit thật xảy ra nếu yêu cầu dữ liệu bền vững. Nếu storage dùng file mà không fsync hoặc atomic replace, không tự hứa dữ liệu vẫn tồn tại qua mất điện.
+Sequence diagrams describe operation ordering **per design intent**. Mark where real transactions/commits occur if durability is claimed. If file storage lacks `fsync` or atomic replacement, do not promise crash-safe persistence.
 
-### 9.4. Sơ đồ trạng thái
+### 9.4. State diagrams
 
 ~~~text
       +--------+
@@ -602,11 +603,11 @@ Sơ đồ mô tả thứ tự các thao tác **theo phương án thiết kế**.
       +-----------+
 ~~~
 
-Một state diagram cần nêu **chuyển trạng thái nào bị cấm** và tác dụng của từng transition. Nếu TaskBox chỉ có boolean completed, việc bổ sung NEW/ACTIVE là một **mô hình dự kiến**, không khẳng định code hiện tại có đủ các trạng thái.
+State diagrams must note **forbidden transitions** and transition effects. If TaskBox only stores a `completed` boolean, introducing `NEW`/`ACTIVE` is a **proposed model**, not a claim that current code implements all those states.
 
-### 9.5. Sơ đồ dữ liệu
+### 9.5. Data diagrams
 
-Nếu lưu bằng database:
+If stored in a database:
 
 ~~~text
 tasks(
@@ -617,80 +618,80 @@ tasks(
 )
 ~~~
 
-Đây là định hướng lược đồ. Khi tài liệu được gắn nhãn Implemented, phải kiểm tra migration thật, kiểu timestamp, uniqueness, constraints và chính sách xóa.
+This outlines intended schema. Once marked `Implemented`, verify actual migrations, timestamp types, uniqueness, constraints, and deletion policies.
 
-### 9.6. Kèm chữ để bảo vệ ý nghĩa
+### 9.6. Pair diagrams with prose to protect meaning
 
-Một sơ đồ chỉ có hình mũi tên mà không giải thích “gọi đồng bộ hay phát event”, “bản ghi bền vững ở bước nào” hay “lỗi của bên nào” dễ gây hiểu nhầm. Nên ghi assumptions và failure cases ngay dưới sơ đồ.
+A diagram of arrows without stating "synchronous call vs. emitted event," "where records become durable," or "whose error occurs" invites misinterpretation. Record assumptions and failure modes directly below diagrams.
 
-### 9.7. Kiến trúc và sự thật hiện hành
+### 9.7. Architecture vs. present reality
 
-Sơ đồ phải có **version, owner và status** nếu hệ thống thay đổi liên tục. Sơ đồ cũ có thể vẫn hữu ích như lịch sử quyết định, nhưng cần ghi rõ nếu không còn là kiến trúc hiện tại.
+Diagrams require **version, owner, and status** when systems evolve continuously. Outdated diagrams can stay useful as decision history if clearly labeled as no longer current architecture.
 
-## 10. Chuyển yêu cầu và bất biến thành tiêu chí chấp nhận
+## 10. Turning requirements and invariants into acceptance criteria
 
-### 10.1. Từ câu mô tả tới đặc tả có thể kiểm
+### 10.1. From prose to verifiable specification
 
-**Mơ hồ:** “Chương trình không bao giờ tạo task trùng.”
+**Vague:** "The program never creates duplicate tasks."
 
-“Trùng” có thể nghĩa là cùng title hay cùng ID? Hai task cùng title có hợp lệ không? Đặc tả tốt hơn:
+Does "duplicate" mean identical title or identical ID? Are two tasks with the same title valid? Better specification:
 
-> Trong một kho dữ liệu, mỗi task có ID duy nhất. Hai task có thể cùng title nếu sản phẩm cho phép. Khi thêm task thành công, ID mới không trùng với ID hiện có.
+> Within one data store, every task has a unique ID. Two tasks may share the same title if the product permits. When adding a task succeeds, the new ID does not collide with any existing ID.
 
-Câu này cho phép viết test rõ.
+This allows writing unambiguous tests.
 
-### 10.2. Tiền điều kiện và hậu điều kiện
+### 10.2. Preconditions and postconditions
 
-Ví dụ một hàm `add_task(tasks, title)`:
+Example function `add_task(tasks, title)`:
 
-- Tiền điều kiện: `tasks` là dữ liệu có schema hợp lệ; `title` sau trim không rỗng và không quá độ dài quy định.
-- Hậu điều kiện khi thành công: số task tăng 1; ID mới duy nhất; title được chuẩn hóa; completed=false; các task cũ không bị sửa.
-- Hậu điều kiện khi input sai: trả lỗi xác định; danh sách ban đầu không bị thay đổi.
+- Preconditions: `tasks` conforms to valid schema; `title` after trimming is non-empty and within length limits.
+- Success postconditions: task count increases by 1; new ID is unique; title is normalized; `completed=false`; existing tasks remain unmodified.
+- Invalid-input postconditions: raises a defined error; original list remains unchanged.
 
-Các điều kiện này xác định **cần test gì**, thay vì chỉ nêu “hàm thêm task”.
+These conditions specify **what to test**, rather than merely saying "a function that adds tasks."
 
-### 10.3. Bất biến và trạng thái
+### 10.3. Invariants and state
 
-Bất biến như “ID duy nhất” phải đúng sau mọi thao tác hợp lệ. Một thiết kế đơn luồng dùng ID bằng max+1 có thể giữ bất biến trong process, nhưng khi hai process ghi DB cần **constraint/transaction** để bảo vệ. Tài liệu phải gắn bất biến với mô hình đồng thời thật.
+Invariants like "unique IDs" must hold after every valid operation. A single-threaded design picking `max+1` keeps the invariant in-process, yet two processes writing to a DB require **constraints/transactions** to enforce it. Docs must align invariants with actual concurrency models.
 
-### 10.4. Complexity khi có ý nghĩa
+### 10.4. Complexity where meaningful
 
-Nếu tìm task theo ID phải quét danh sách n phần tử, chi phí có thể là \(O(n)\) trong mô hình phù hợp. Nếu dùng hash map và hash tốt, tra cứu trung bình có thể gần \(O(1)\), nhưng phải xét chi phí bộ nhớ và hành vi xấu. Đừng viết “mọi thao tác O(1)” khi không phân biệt worst-case, average-case, storage và workload.
+If finding a task by ID scans an \(n\)-element list, cost may be \(O(n)\) in the standard model. With a hash map and good hashing, average lookup approaches \(O(1)\), though memory cost and worst-case behavior still matter. Avoid claiming "every operation is O(1)" without distinguishing worst-case, average-case, storage, and workload.
 
-### 10.5. Test không thay spec, spec không thay test
+### 10.5. Tests do not replace specs; specs do not replace tests
 
-Spec nêu **điều phải đúng**; test kiểm một số trường hợp thực thi. Một test suite hữu hạn không chứng minh mọi đầu vào đều đúng, còn spec không tự kiểm tra code. Kết hợp contract, proof reasoning khi cần, unit/integration tests và quan sát vận hành.
+Specs state **what must hold**; tests check finite executions. A finite test suite cannot prove all inputs work, while a spec does not execute code. Combine contracts, proof reasoning where warranted, unit/integration tests, and operational observability.
 
-### 10.6. Bằng chứng phải tương ứng lời khẳng định
+### 10.6. Evidence must match the claim
 
-Nếu một trang viết “an toàn khi retry”, kiểm thử chỉ gọi một lần không đủ. Nếu viết “không mất dữ liệu khi crash”, unit test serialize/deserialize không đủ. Phải kiểm **mức độ bằng chứng**: test concurrency, fault injection, durable writes, contract/provider integration tùy lời hứa.
+If docs claim "retry-safe," calling once in a test is insufficient. If claiming "crash-safe," serialization unit tests are insufficient. Match **evidence rigor** to promises: concurrency tests, fault injection, durable writes, or provider integration tests.
 
-### 10.7. Ranh giới của giả định
+### 10.7. Assumption boundaries
 
-“Ứng dụng chỉ có một process ghi” nên được ghi trong **Assumptions/Non-goals**. Nếu đây không phải yêu cầu dài hạn, cần một trigger để xem lại, ví dụ thêm đồng bộ cloud hoặc mở API multi-client.
+"Only one writer process runs at a time" belongs in **Assumptions/Non-goals**. If not permanent, attach a review trigger such as adding cloud sync or multi-client APIs.
 
-### 10.8. Người đọc cần biết cách kiểm bằng mắt và bằng máy
+### 10.8. Visual checks and automated checks
 
-Không phải mọi tài liệu đều có automated test. Với tác vụ UI có thể dùng hình minh họa và checklist người dùng thực hiện, nhưng nên có **dấu hiệu quan sát khách quan**: một trạng thái hiển thị, file được tạo, record tồn tại hoặc API trả schema. Những chỗ có thể kiểm tự động nên cân nhắc biến thành assertions để chống drift.
+Not all docs can have automated tests. UI tasks may use diagrams and user checklists, yet still specify **objective observables**: displayed state, created file, persisted record, or API schema response. Automate assertions wherever feasible to curb drift.
 
-## 11. Ví dụ có thể kiểm chứng cần những thành phần nào?
+## 11. What elements belong in a verifiable example?
 
-Một ví dụ kiểm chứng tốt phải tạo đủ điều kiện để người khác **lặp lại phép kiểm và biết khi nào nó thất bại**. Một lời khẳng định “đã chạy trên máy tác giả” thiếu input, môi trường và kết quả không tạo được bằng chứng tái lập.
+A good verifiable example gives readers everything needed to **repeat the check and recognize failure**. Claiming "ran on the author's laptop" without inputs, environment, or expected results is not reproducible evidence.
 
-### 11.1. Sáu thành phần cơ bản
+### 11.1. Six core components
 
-1. **Mục tiêu:** kiểm hành vi gì? Ví dụ “thêm task giữ ID duy nhất”.
-2. **Môi trường:** phiên bản Python/OS/dependency và cách chuẩn bị.
-3. **Dữ liệu đầu vào:** fixture, file, tham số hoặc trạng thái ban đầu.
-4. **Thao tác thực thi:** lệnh, endpoint hoặc hàm được gọi.
-5. **Kết quả mong đợi:** output, trạng thái mới, exception và mã thoát.
-6. **Cách xác nhận:** assertion, test command, so sánh dữ liệu hoặc dấu hiệu quan sát có thể kiểm.
+1. **Goal:** which behavior is checked? E.g., "adding a task preserves unique IDs."
+2. **Environment:** Python/OS/dependency versions and setup steps.
+3. **Input data:** fixtures, files, arguments, or initial state.
+4. **Execution step:** command, endpoint, or function invoked.
+5. **Expected outcome:** output, new state, exception, and exit code.
+6. **Verification method:** assertions, test command, data comparisons, or observable signs.
 
-Một ví dụ dùng network còn phải mô tả quyền/API sandbox, credentials giả, timeout và khả năng dịch vụ thay đổi.
+Networked examples must also document sandbox permissions/APIs, dummy credentials, timeouts, and external service variability.
 
-### 11.2. Ví dụ chạy được khác đoạn giả mã
+### 11.2. Runnable examples vs. pseudocode
 
-**Giả mã** hữu ích khi truyền thuật toán:
+**Pseudocode** helps convey algorithms:
 
 ~~~text
 FUNCTION add_task(tasks, title):
@@ -700,21 +701,21 @@ FUNCTION add_task(tasks, title):
     return new task list
 ~~~
 
-Nó không có syntax của một ngôn ngữ cụ thể để chạy trực tiếp. Hãy ghi **pseudocode**, không đặt trong trang như “copy và chạy bằng Python”.
+It lacks concrete language syntax for direct execution. Label it **pseudocode** rather than telling readers "copy and run in Python."
 
-**Code chạy được** cần import, scope, kiểu, dữ liệu ban đầu và output/hậu điều kiện nhất quán. Nếu snippet phụ thuộc file khác, chỉ rõ file nào và cung cấp nội dung/cách lấy đã kiểm.
+**Runnable code** needs imports, scope, types, initial data, and consistent outputs/postconditions. If snippets depend on other files, name them and provide verified contents or setup instructions.
 
-### 11.3. Đầu ra ổn định và đầu ra biến đổi
+### 11.3. Stable outputs vs. varying outputs
 
-Dữ liệu như timestamp, generated UUID, đường dẫn tạm, process ID, port hoặc thứ tự từ xử lý đồng thời có thể thay đổi giữa các lần chạy.
+Timestamps, generated UUIDs, temp paths, process IDs, ports, or concurrent ordering can vary between runs.
 
-Đừng viết:
+Do not write:
 
 ~~~text
-Mỗi lần chạy chắc chắn trả id = 5271
+Every run is guaranteed to return id = 5271
 ~~~
 
-nếu ID phụ thuộc database đã có bao nhiêu bản ghi. Thay vào đó kiểm **tính chất**:
+if IDs depend on existing database rows. Instead assert **properties**:
 
 ~~~python
 assert isinstance(new_task["id"], int)
@@ -722,70 +723,70 @@ assert new_task["id"] > 0
 assert new_task["completed"] is False
 ~~~
 
-Hoặc tạo fixture mới hoàn toàn để ID được xác định bởi dữ liệu đã quy định, nếu hệ cho phép.
+Or initialize a fresh fixture so IDs become deterministic under controlled data when appropriate.
 
-### 11.4. Môi trường cô lập
+### 11.4. Isolated environments
 
-Một ví dụ nên tránh sửa dữ liệu người dùng thật. Có thể dùng:
+Examples should avoid touching real user data. Use:
 
-- Hàm thuần hoặc kho dữ liệu in-memory.
-- Thư mục tạm riêng.
-- Database thử nghiệm được tạo mới và xóa theo policy.
-- Docker/container sandbox được cấu hình đúng.
-- Mock/fake cho API ngoài khi đang dạy hành vi cục bộ.
+- Pure functions or in-memory stores.
+- Dedicated temporary directories.
+- Ephemeral test databases created and torn down by policy.
+- Properly configured Docker/container sandboxes.
+- Mocks/fakes for external APIs when teaching local behavior.
 
-Cô lập giúp tái lập và giảm rủi ro; nhưng test bằng fake **không chứng minh** hệ ngoài thật có cùng hành vi.
+Isolation makes examples repeatable and safe, though tests using fakes **do not prove** real external systems behave identically.
 
-### 11.5. Ví dụ phải kiểm cả đường sai
+### 11.5. Examples must test error paths too
 
-Nếu hàm yêu cầu title không rỗng, cần test cả “Học SQL” và title chỉ có whitespace. Nếu hàm đánh dấu task theo ID, test ID tồn tại và ID không tồn tại. Một example chỉ chạy happy path dễ che **hợp đồng đầu vào** quan trọng.
+If a function requires non-empty titles, test both `"Learn SQL"` and whitespace-only titles. If marking tasks by ID, test existing and non-existent IDs. Happy-path-only examples hide vital **input contracts**.
 
-### 11.6. Tính xác định và tính thực tế
+### 11.6. Determinism vs. realism
 
-Để có output lặp lại, có thể seed random, dùng fake clock, timezone rõ, dữ liệu cố định. Nhưng nếu software thật phụ thuộc network hoặc concurrency, ví dụ cần nói rõ **những giả định đang được thay thế**, tránh nhầm unit test với cam kết end-to-end.
+To make outputs repeatable, seed randomness, inject fake clocks, specify timezones, and fix datasets. Yet when real software relies on networks or concurrency, explicitly note **which assumptions are substituted**, avoiding confusing unit tests with end-to-end guarantees.
 
-### 11.7. Bằng chứng đến từ đâu?
+### 11.7. Where does evidence come from?
 
-Có ít nhất ba cấp:
+At least three levels exist:
 
-- **Có thể đọc để tự suy luận:** code/logic và expected result rõ; chưa có bằng chứng chạy máy.
-- **Có thể thực thi:** snippet, fixtures, lệnh test đã nêu đầy đủ, người đọc có thể chạy.
-- **Đã được kiểm chứng trong pipeline:** một CI job chạy ở môi trường xác định và ghi kết quả, gắn với commit/version.
+- **Inspectable by reading:** clear code/logic and expected outcomes; not yet machine-verified.
+- **Executable:** full snippets, fixtures, and test commands provided for readers to run.
+- **Pipeline-verified:** a CI job ran in a defined environment and recorded results tied to a commit/version.
 
-Bài học có thể đưa một ví dụ **được thiết kế để chạy** mà không khẳng định nó đã được CI chạy trong môi trường hiện tại. Ngôn từ ấy giúp tài liệu trung thực.
+A lesson can provide an example **designed to be runnable** without claiming CI has already executed it in the current context. That phrasing keeps documentation honest.
 
-## 12. Xây một ví dụ Python tự chứa cho TaskBox
+## 12. Building a self-contained Python example for TaskBox
 
-Ta xây **lõi xử lý trong bộ nhớ**, không có CLI, database, network hoặc filesystem. Tách phần này khỏi lưu bền giúp tập trung vào hợp đồng dữ liệu và kiểm thử xác định.
+We build an **in-memory processing core**, with no CLI, database, network, or filesystem. Separating this from durable persistence lets us focus on data contracts and deterministic testing.
 
-### 12.1. Đặc tả hàm
+### 12.1. Function specifications
 
-Dữ liệu đầu vào là danh sách task đã hợp lệ:
+Input data is an already valid list of tasks:
 
 ~~~text
 Task:
-  id         số nguyên dương, duy nhất
-  title      chuỗi không rỗng, dài tối đa 120 ký tự sau trim
+  id         positive integer, unique
+  title      non-empty string, max 120 characters after trim
   completed  boolean
 
 add_task(tasks, title):
-  -> một danh sách mới gồm các task cũ và task mới
-  -> title được trim, ID = max(ID hiện có) + 1
-  -> title trắng/rỗng hoặc >120 ký tự: ValueError
-  -> không thay đổi danh sách input
+  -> a new list containing prior tasks plus the new task
+  -> title is trimmed, ID = max(existing IDs) + 1
+  -> blank/empty title or >120 characters: ValueError
+  -> does not mutate the input list
 
 complete_task(tasks, task_id):
-  -> một danh sách mới với task tương ứng completed=True
-  -> task_id không phải int dương: ValueError
-  -> ID không tồn tại: KeyError
-  -> không thay đổi danh sách input
+  -> a new list with the matching task set to completed=True
+  -> task_id not a positive int: ValueError
+  -> ID does not exist: KeyError
+  -> does not mutate the input list
 ~~~
 
-Đây là hợp đồng **chỉ dành cho môi trường đơn luồng/in-memory**, giả định danh sách ban đầu có schema và ID đúng. ID max+1 không phù hợp để nhiều tiến trình ghi cùng DB nếu không có transaction/uniqueness được đảm bảo tại storage.
+This contract is **for single-threaded/in-memory environments only**, assuming the initial list already satisfies valid schema and IDs. `max+1` IDs are unsuitable for multi-process DB writes lacking storage-level transactions and uniqueness guarantees.
 
-### 12.2. File nguồn hoàn chỉnh: task_core.py
+### 12.2. Complete source file: `task_core.py`
 
-Người học có thể tạo **file demo riêng** tên `task_core.py` với đoạn sau:
+Learners can create a **separate demo file** named `task_core.py` with the following code:
 
 ~~~python
 from typing import TypedDict
@@ -799,10 +800,10 @@ class Task(TypedDict):
 
 def add_task(tasks: list[Task], title: str) -> list[Task]:
     """
-    Tạo danh sách mới chứa một task chưa hoàn thành.
+    Create a new list containing one incomplete task.
 
-    >>> add_task([], "  Học SQL  ")
-    [{'id': 1, 'title': 'Học SQL', 'completed': False}]
+    >>> add_task([], "  Learn SQL  ")
+    [{'id': 1, 'title': 'Learn SQL', 'completed': False}]
     >>> add_task([{'id': 4, 'title': 'A', 'completed': True}], 'B')
     [{'id': 4, 'title': 'A', 'completed': True}, {'id': 5, 'title': 'B', 'completed': False}]
     >>> add_task([], '  ')
@@ -821,7 +822,7 @@ def add_task(tasks: list[Task], title: str) -> list[Task]:
 
     next_id = max((task["id"] for task in tasks), default=0) + 1
 
-    # Sao chép để caller không thấy input bị thay đổi.
+    # Copy so the caller does not see the input mutated.
     result = [dict(task) for task in tasks]
     result.append({
         "id": next_id,
@@ -833,10 +834,10 @@ def add_task(tasks: list[Task], title: str) -> list[Task]:
 
 def complete_task(tasks: list[Task], task_id: int) -> list[Task]:
     """
-    Đánh dấu một task hoàn thành mà không sửa input.
+    Mark a task completed without mutating the input.
 
-    >>> complete_task([{'id': 1, 'title': 'Học SQL', 'completed': False}], 1)
-    [{'id': 1, 'title': 'Học SQL', 'completed': True}]
+    >>> complete_task([{'id': 1, 'title': 'Learn SQL', 'completed': False}], 1)
+    [{'id': 1, 'title': 'Learn SQL', 'completed': True}]
     >>> complete_task([], 99)
     Traceback (most recent call last):
     ...
@@ -855,121 +856,121 @@ def complete_task(tasks: list[Task], task_id: int) -> list[Task]:
     ]
 ~~~
 
-Cú pháp typing dùng Python 3.9+ cho `list[Task]`; ở đây chọn **Python 3.11+** làm môi trường tài liệu để nhất quán với ví dụ. Code không ghi file nên lời hứa dữ liệu “bền qua restart” **không thuộc phạm vi** ví dụ này.
+Typing syntax uses Python 3.9+ `list[Task]`; here **Python 3.11+** is chosen as the documentation baseline for consistency across examples. Because the code performs no file writes, "surviving restarts" durability promises **are outside the scope** of this example.
 
-### 12.3. Input và expected output xác định
+### 12.3. Deterministic input and expected output
 
 ~~~python
 from task_core import add_task, complete_task
 
 initial = []
-after_add = add_task(initial, "  Học SQL  ")
+after_add = add_task(initial, "  Learn SQL  ")
 after_done = complete_task(after_add, 1)
 
 assert initial == []
 assert after_add == [
-    {"id": 1, "title": "Học SQL", "completed": False}
+    {"id": 1, "title": "Learn SQL", "completed": False}
 ]
 assert after_done == [
-    {"id": 1, "title": "Học SQL", "completed": True}
+    {"id": 1, "title": "Learn SQL", "completed": True}
 ]
 
 print(after_done)
 ~~~
 
-Kết quả dự kiến:
+Expected result:
 
 ~~~text
-[{'id': 1, 'title': 'Học SQL', 'completed': True}]
+[{'id': 1, 'title': 'Learn SQL', 'completed': True}]
 ~~~
 
-Đây là ví dụ tự chứa ở mức logic nếu file `task_core.py` ở cùng thư mục import. Không yêu cầu database hoặc internet; nếu chạy trong thư mục khác cần cấu hình đường import phù hợp.
+This example is self-contained at the logic level when `task_core.py` resides in the import directory. It requires no database or internet; if run from another directory, configure the import path accordingly.
 
-### 12.4. Những điều đoạn code cố ý không xử lý
+### 12.4. What the code intentionally omits
 
-- Danh sách input ban đầu bị sai schema hoặc trùng ID.
-- Overflow số nguyên trên nền lưu trữ giới hạn kiểu ID.
-- Đồng thời hoặc nhiều tiến trình.
-- Lưu dữ liệu và crash recovery.
-- Định dạng JSON trên đĩa.
-- Phân quyền người dùng.
-- Hiệu năng khi danh sách rất lớn.
-- Chuẩn Unicode/locale cho phép đếm “120 ký tự”.
+- Input lists starting with invalid schemas or duplicate IDs.
+- Integer overflow on storage engines with bounded ID types.
+- Concurrency or multiple processes.
+- Persistence and crash recovery.
+- JSON on-disk formatting.
+- User authorization.
+- Performance on very large task lists.
+- Unicode/locale normalization conventions for counting "120 characters."
 
-Đặt **Non-goals** rõ để người đọc không suy snippet demo thành thiết kế production.
+State **Non-goals** clearly so readers do not mistake demo snippets for production designs.
 
-### 12.5. Độ phức tạp của ví dụ
+### 12.5. Complexity of the example
 
-`add_task` tìm max ID và sao chép danh sách n phần tử nên có chi phí \(O(n)\) thời gian và \(O(n)\) bộ nhớ bổ sung theo mô hình thông thường. `complete_task` kiểm tồn tại rồi sao chép n phần tử, cũng là \(O(n)\) thời gian/bộ nhớ.
+`add_task` scans for the max ID and copies an \(n\)-element list, costing \(O(n)\) time and \(O(n)\) extra space under the standard model. `complete_task` checks existence and copies \(n\) elements, also \(O(n)\) time and space.
 
-Nếu hệ có hàng triệu task và nhiều thao tác theo ID, có thể chọn map/index hoặc database để đáp ứng workload; **đừng đặt chữ “nhanh” trong reference nếu không định nghĩa miền và phép đo**.
+If a system holds millions of tasks with frequent ID lookups, maps/indexes or a database can satisfy the workload; **never write "fast" in a reference without defining domain size and measurement**.
 
-### 12.6. Bất biến và ranh giới hàm thuần
+### 12.6. Invariants and pure-function boundaries
 
-Các hàm trên trả danh sách mới và **không mutate input** theo cấu trúc dữ liệu task đã giả định. Điều này giúp dễ so sánh before/after trong test. Tuy nhiên dùng shallow copy trên dictionary chỉ đảm bảo an toàn cho schema có các giá trị primitive hiện tại; nếu sau này thêm nested mutable objects, cần xét copy semantics.
+These functions return a new list and **do not mutate input** under the assumed task structure. That simplifies before/after comparisons in tests. However, shallow-copying dicts stays safe only for the current primitive-valued fields; if nested mutable objects are added later, revisit copy semantics.
 
-### 12.7. Khi yêu cầu thay đổi
+### 12.7. When requirements change
 
-Nếu sản phẩm muốn task có nhiều lần thử, task ID UUID, soft delete hoặc người dùng riêng, code và **đặc tả, ví dụ và test** phải đổi đồng bộ. Một design doc tốt ghi rõ thay đổi ảnh hưởng hợp đồng hiện hành ở đâu.
+If the product adds multiple study attempts, UUID task IDs, soft deletes, or per-user ownership, code along with **specifications, examples, and tests** must update together. Good design docs trace where changes impact active contracts.
 
-## 13. Doctest: tài liệu hàm có thể chạy như bài kiểm
+## 13. Doctest: executable function docs acting as checks
 
-**Doctest** trong thư viện chuẩn Python đọc một số ví dụ tương tác trong docstring hoặc tệp văn bản rồi so sánh output thực với expected output.
+**Doctest** in the Python standard library parses interactive examples inside docstrings or text files and compares actual outputs against expected outputs.
 
-### 13.1. Ví dụ trong docstring
+### 13.1. Examples inside docstrings
 
-Ở `add_task`, các dòng bắt đầu bằng `>>>` mô phỏng Python interactive prompt:
+In `add_task`, lines beginning with `>>>` mimic the Python interactive prompt:
 
 ~~~python
->>> add_task([], "  Học SQL  ")
-[{'id': 1, 'title': 'Học SQL', 'completed': False}]
+>>> add_task([], "  Learn SQL  ")
+[{'id': 1, 'title': 'Learn SQL', 'completed': False}]
 ~~~
 
-Doctest thực thi biểu thức và so sánh output dạng text theo quy tắc của doctest. Khi biểu thức ném exception, doctest có thể kiểm tên exception và phần thông báo phù hợp, với dấu `...` ở traceback được xử lý theo quy tắc nhận diện traceback của nó.
+Doctest evaluates expressions and compares textual output per doctest rules. When expressions raise exceptions, doctest can check the exception type and matching message, handling `...` in tracebacks per its traceback matching rules.
 
-### 13.2. Lệnh chạy
+### 13.2. Execution command
 
-Sau khi lưu đoạn code ở phần 12 vào `task_core.py`:
+After saving the code from section 12 into `task_core.py`:
 
 ~~~bash
 python -m doctest -v task_core.py
 ~~~
 
-Kỳ vọng khi mọi ví dụ khớp: doctest báo các ví dụ được thử đều pass và tiến trình có exit code thành công. Số lượng test và format báo cáo có thể phụ thuộc phiên bản Python, nên tài liệu nên kiểm **status thành công** thay vì hardcode toàn bộ transcript của tool nếu không cần.
+Expected when all examples match: doctest reports every tried example passed and the process exits with a zero status code. Exact test counts and formatting can vary across Python versions, so docs should verify **success status** rather than hardcoding full tool transcripts unnecessarily.
 
-### 13.3. Vì sao doctest giúp chống tài liệu lỗi thời?
+### 13.3. Why doctests prevent stale docs
 
-Khi signature hoặc output đổi, ví dụ cũ có thể fail trong pipeline. Thay vì tồn tại một đoạn docstring minh họa sai nhiều tháng, CI có thể báo ngay ở commit khiến hành vi thay đổi.
+When signatures or outputs change, old examples can fail in the pipeline. Rather than letting misleading docstrings sit stale for months, CI alerts on the exact commit that altered behavior.
 
-### 13.4. Giới hạn của doctest
+### 13.4. Limitations of doctests
 
-- So khớp text có thể nhạy với whitespace, thứ tự hiển thị và representation.
-- Ví dụ có random/time/network khó ổn định nếu không cố định môi trường.
-- Doctest chỉ chạy những đường được viết trong ví dụ.
-- Một ví dụ pass không chứng minh tất cả inputs hoặc concurrency đúng.
-- Side effects có thể làm test phụ thuộc thứ tự nếu không reset trạng thái.
+- Text matching is sensitive to whitespace, display ordering, and representations.
+- Examples involving randomness/time/networking are hard to stabilize without pinning environments.
+- Doctests exercise only the paths written into examples.
+- Passing examples do not prove all inputs or concurrency work.
+- Side effects can introduce order dependence unless state is reset.
 
-Với logic phức tạp, nên có **unit/property/integration tests** và dùng doctest cho ví dụ nhỏ, xác định, hỗ trợ học và tra cứu.
+For complex logic, rely on **unit/property/integration tests** and keep doctests for small, deterministic examples supporting learning and quick reference.
 
-### 13.5. Không chỉnh output chỉ để “cho test xanh”
+### 13.5. Never tweak output just to "turn tests green"
 
-Nếu implementation trả hành vi ngoài hợp đồng, cần xem **code sai hay đặc tả phải đổi**. Việc cập nhật expected output để khớp bất cứ kết quả hiện tại nào mà không review semantics có thể hợp thức hóa một regression.
+If implementation diverges from the contract, investigate whether **code is wrong or the spec changed**. Updating expected outputs to match arbitrary current behavior without semantic review legitimizes regressions.
 
-### 13.6. Cẩn thận với snippet không có đầy đủ phạm vi
+### 13.6. Beware of incomplete-scope snippets
 
-Một doctest viết `add_task(...)` trong docstring sẽ chạy được nếu hàm tồn tại trong namespace của module theo cách doctest sử dụng. Một snippet trong Markdown dùng tên không import/chưa định nghĩa sẽ thất bại nếu copy độc lập; tài liệu phải nêu rõ import/setup.
+A doctest calling `add_task(...)` inside a docstring runs because the function exists in the module namespace as loaded by doctest. A Markdown snippet referencing unimported/undefined names fails if copied standalone; documentation must specify imports and setup.
 
-### 13.7. Cái gì không nên là doctest?
+### 13.7. What should not be a doctest?
 
-Không nên nhúng một quy trình deploy production, xóa DB hay gọi API thanh toán thật vào doctest chỉ vì có thể gắn prompt `>>>`. Những thao tác ấy cần môi trường và quyền kiểm soát riêng, dùng integration/system tests trong sandbox thích hợp.
+Never embed production deploys, database drops, or live payment API calls in doctests merely because `>>>` prompts work. Those operations require dedicated environments and authorization controls via integration/system tests in proper sandboxes.
 
-## 14. Unit tests và kiểm chứng bất biến
+## 14. Unit tests and verifying invariants
 
-Doctest thích hợp cho các minh họa ngắn; unit tests thường dễ tổ chức kiểm **tập trường hợp và invariant** lớn hơn.
+Doctests suit brief illustrations; unit tests organize larger **case matrices and invariants** more cleanly.
 
-### 14.1. File test_task_core.py hoàn chỉnh
+### 14.1. Complete `test_task_core.py` file
 
-Sau khi tạo `task_core.py` như phần 12, tạo một file test trong thư mục demo:
+After creating `task_core.py` from section 12, create a test file in the demo folder:
 
 ~~~python
 import unittest
@@ -980,21 +981,21 @@ from task_core import add_task, complete_task
 class TaskCoreTests(unittest.TestCase):
     def test_add_to_empty_list(self):
         original = []
-        result = add_task(original, "  Học SQL  ")
+        result = add_task(original, "  Learn SQL  ")
         self.assertEqual(original, [])
         self.assertEqual(result, [{
             "id": 1,
-            "title": "Học SQL",
+            "title": "Learn SQL",
             "completed": False,
         }])
 
     def test_id_uses_max_existing_id(self):
         original = [{
             "id": 9,
-            "title": "Cũ",
+            "title": "Old",
             "completed": True,
         }]
-        result = add_task(original, "Mới")
+        result = add_task(original, "New")
         self.assertEqual(result[-1]["id"], 10)
         self.assertEqual(len(result), 2)
 
@@ -1010,7 +1011,7 @@ class TaskCoreTests(unittest.TestCase):
             add_task([], "X" * 121)
 
     def test_complete_is_idempotent_for_same_id(self):
-        tasks = add_task([], "Học SQL")
+        tasks = add_task([], "Learn SQL")
         once = complete_task(tasks, 1)
         twice = complete_task(once, 1)
         self.assertEqual(once, twice)
@@ -1035,107 +1036,107 @@ if __name__ == "__main__":
     unittest.main()
 ~~~
 
-### 14.2. Lệnh kiểm
+### 14.2. Verification command
 
 ~~~bash
 python -m unittest -v test_task_core.py
 ~~~
 
-Kỳ vọng khi code/test theo các đoạn đã cung cấp: tất cả test được báo pass và exit code thành công. **Bài học mô tả cách chạy; ở quy trình tạo tài liệu này không thực thi lệnh trên máy người dùng**, nên không tuyên bố một bản CI đã chạy.
+Expected when code and tests match the provided snippets: all tests report pass and exit code is zero. **This lesson explains how to run them; no commands were executed on a user machine while authoring this text**, so no CI run is claimed.
 
-### 14.3. Test hàm không đột biến input
+### 14.3. Testing non-mutation of inputs
 
-Test `original == []` sau khi thêm là một phép kiểm cụ thể cho lời hứa “trả danh sách mới”. Nếu chỉ kiểm result, một implementation thay input rồi trả lại có thể vô tình pass nhiều trường hợp.
+Checking `original == []` after addition explicitly verifies the "returns a new list" promise. Checking only `result` lets an implementation mutate inputs and still pass accidentally in many cases.
 
-### 14.4. Test hành vi lặp
+### 14.4. Testing repeated operations
 
-Hoàn thành cùng task hai lần là idempotent theo **trạng thái completed** trong ví dụ:
+Completing the same task twice is idempotent with respect to **completed status** here:
 
 \[
 complete(complete(tasks,id),id)=complete(tasks,id).
 \]
 
-Bài toán thực với side effects như gửi email hoặc trừ kho cần idempotency riêng; không suy từ việc boolean đã true rằng **mọi công việc liên quan** có thể chạy lại an toàn.
+Real problems with side effects like sending emails or deducting inventory require dedicated idempotency; never assume from a true boolean that **all related side effects** can rerun safely.
 
-### 14.5. Test đường lỗi và type conversion
+### 14.5. Testing error paths and type semantics
 
-Python coi `bool` là subclass của `int`; vì vậy kiểm `isinstance(True,int)` là true. Hàm dùng `type(task_id) is int` để từ chối `True` khi contract yêu cầu ID là số nguyên, không phải boolean. Đây là ví dụ **test ngữ nghĩa kiểu**, không chỉ test cú pháp.
+Python treats `bool` as a subclass of `int`; hence `isinstance(True, int)` is true. The function uses `type(task_id) is int` to reject `True` when the contract requires an integer ID rather than a boolean. This exemplifies **semantic type testing**, not just syntax checks.
 
-### 14.6. Tránh khẳng định quá mức về coverage
+### 14.6. Avoiding overclaiming coverage
 
-Tám unit tests chỉ kiểm các trường hợp được viết. Chúng không chứng minh:
+Eight unit tests check only the eight written scenarios. They do not prove:
 
-- Input list ban đầu không hợp lệ được xử lý đúng.
-- Tính duy nhất khi hai process cùng tạo ID.
-- Dữ liệu được lưu bền qua crash.
-- Tính đúng nếu bộ nhớ hết.
-- Hành vi của mọi chuỗi Unicode.
-- Quyền truy cập và bảo mật.
+- Invalid initial input lists are handled safely.
+- Uniqueness when two processes allocate IDs concurrently.
+- Persistence across crashes.
+- Correctness under out-of-memory conditions.
+- Behavior for all Unicode strings.
+- Access control and security.
 
-Một test suite có coverage cao vẫn cần review **chất lượng assertions** và những tình huống chưa xét.
+Even high-coverage suites require reviewing **assertion quality** and uncovered scenarios.
 
-### 14.7. Kết nối code và tài liệu
+### 14.7. Connecting code and documentation
 
-Khi đổi giới hạn title từ 120 thành 200, cần cập nhật ít nhất:
+Changing the title limit from 120 to 200 requires updating at least:
 
-- Đặc tả user/reference.
+- User/reference specifications.
 - Validation code.
-- Unit tests tại các biên 200/201.
-- Ví dụ input nếu dùng giới hạn cũ.
-- Release/migration notes nếu thay đổi hợp đồng.
+- Unit tests at boundaries `200`/`201`.
+- Sample inputs if relying on the old limit.
+- Release/migration notes if contracts shift.
 
-Đây chính là vai trò của ví dụ có thể kiểm chứng: làm giảm khả năng **code thay đổi nhưng người dùng tiếp tục học hành vi cũ**.
+This is the role of verifiable examples: lowering the odds that **code evolves while users keep learning outdated behavior**.
 
-## 15. Các cấp kiểm chứng: unit, integration, contract và end-to-end
+## 15. Verification tiers: unit, integration, contract, and end-to-end
 
-### 15.1. Unit test
+### 15.1. Unit tests
 
-Kiểm một đơn vị nhỏ trong cô lập tương đối: hàm trim title, tạo ID, chuyển completed. Chạy nhanh, phù hợp giải thích thuật toán và bất biến.
+Verify small units in relative isolation: trimming titles, generating IDs, toggling `completed`. Fast execution, well-suited for explaining algorithms and invariants.
 
-### 15.2. Integration test
+### 15.2. Integration tests
 
-Kiểm nhiều thành phần kết nối thật: TaskBox với SQLite, filesystem hoặc một service phụ thuộc được kiểm soát. Ví dụ thêm task, commit DB, đóng connection, mở lại và đọc được bản ghi. Đây là loại bằng chứng cho **lưu bền ở mức đã thử**, khác unit test in-memory.
+Verify connected real components: TaskBox with SQLite, filesystems, or controlled dependent services. Example: add task, commit DB, close connection, reopen, and read back the record. This provides evidence for **persistence at the tested tier**, unlike in-memory unit tests.
 
-### 15.3. Contract test
+### 15.3. Contract tests
 
-Kiểm producer/consumer hoặc client/server cùng tuân theo **giao diện đã công bố**: schema, field bắt buộc, response code, version và error semantics. Có thể sinh test từ API schema hoặc viết expectations tiêu biểu; vẫn cần kiểm ngữ nghĩa nghiệp vụ quan trọng.
+Verify producers/consumers or clients/servers agree on the **published interface**: schemas, required fields, response codes, versioning, and error semantics. Tests can derive from API schemas or representative expectations; business semantics still need verification.
 
-### 15.4. End-to-end test
+### 15.4. End-to-end tests
 
-Kiểm hành trình người dùng từ UI/CLI qua nhiều thành phần tới kết quả. Dùng được cho các tác vụ sống còn nhưng thường chậm, dễ bị ảnh hưởng bởi network, thời gian và dữ liệu chia sẻ. Không nên ép mọi chi tiết nhỏ vào E2E nếu unit/integration test phù hợp hơn.
+Verify user journeys from UI/CLI across components to final outputs. Useful for critical flows, yet typically slow and sensitive to networks, timing, and shared data. Avoid cramming every minor edge case into E2E when unit/integration tests fit better.
 
-### 15.5. Property-based test
+### 15.5. Property-based tests
 
-Thay vì chỉ vài input, sinh nhiều chuỗi title hợp lệ và kiểm bất biến: đầu vào không thay đổi, ID mới lớn hơn max cũ, kết quả có thêm một task chưa hoàn tất. Thuộc tính cần đúng với hợp đồng; nếu giả định input tasks đã hợp lệ, generator cũng phải tôn trọng điều đó.
+Rather than hand-picking a few inputs, generate many valid title strings and assert invariants: input stays unchanged, new ID exceeds previous max, output adds one incomplete task. Properties must reflect the contract; if input tasks are assumed valid, generators must respect that precondition.
 
-### 15.6. Golden file và snapshot test
+### 15.6. Golden file and snapshot tests
 
-Một hệ có thể lưu output kỳ vọng vào file rồi so sánh với output mới. Hữu ích cho CLI, compiler diagnostics hoặc dữ liệu có định dạng ổn định. Rủi ro là reviewer **cập nhật snapshot một cách máy móc** khiến regression được chấp nhận. Phải review semantic diff và chuẩn hóa các trường biến động được phép.
+Systems can store expected outputs in files and diff against new runs. Handy for CLI output, compiler diagnostics, or stable formats. The risk is reviewers **updating snapshots mechanically** and accepting regressions. Inspect semantic diffs and normalize permitted dynamic fields.
 
 ### 15.7. Manual verification
 
-Với UI accessibility, workflow hỗ trợ hoặc tính dễ hiểu cho người mới, có thể cần người thật thực hiện checklist. Đây cũng là một phép kiểm hợp lệ khi quy trình, môi trường và tiêu chí quan sát được ghi rõ; không được ghi “đã test” nếu chỉ dự định.
+For UI accessibility, support workflows, or newcomer clarity, human checklist runs may be needed. This counts as valid verification when steps, environment, and observation criteria are documented; never mark "tested" when merely intended.
 
-### 15.8. Mỗi lời hứa cần đúng cấp test
+### 15.8. Match every claim to the right test tier
 
-| Lời hứa trong tài liệu | Bằng chứng phù hợp hơn |
+| Claim in documentation | More appropriate evidence |
 |---|---|
-| Hàm trim title và không sửa input | Unit test/doctest |
-| API trả schema đúng | Contract/integration test |
-| Task còn sau restart | Integration test persistence |
-| Hai client cùng ghi không trùng ID | Concurrency test + DB unique constraint |
-| Retry request không tạo hai task | Idempotency/integration tests |
-| Người mới dùng được UI | Usability test có đối tượng thật |
-| Không mất dữ liệu khi máy tắt bất ngờ | Durability/fault-injection theo nền tảng |
-| Release tương thích bản cũ | Migration/compatibility test |
+| Function trims titles and preserves input | Unit tests/doctests |
+| API returns valid schema | Contract/integration tests |
+| Tasks survive restarts | Persistence integration tests |
+| Concurrent writers never collide on IDs | Concurrency tests + DB unique constraints |
+| Retried requests never duplicate tasks | Idempotency/integration tests |
+| Newcomers can use the UI | Usability tests with real participants |
+| Zero data loss on unexpected power off | Platform-specific durability/fault-injection tests |
+| Release stays compatible with older builds | Migration/compatibility tests |
 
-**Không dùng bằng chứng ở mức yếu hơn để chứng minh một lời hứa mạnh hơn.**
+**Never use weaker evidence to back a stronger promise.**
 
-## 16. Docs-as-code: tài liệu tham gia quy trình phát triển
+## 16. Docs-as-code: bringing documentation into the development workflow
 
-**Docs-as-code** là cách quản lý tài liệu với một phần thực hành tương tự mã nguồn: lưu trong version control, review qua pull request, kiểm tra tự động và xuất bản có kiểm soát.
+**Docs-as-code** manages documentation using many source-code practices: version control, pull request reviews, automated checks, and controlled publishing.
 
-### 16.1. Một cấu trúc tham khảo
+### 16.1. A reference structure
 
 ~~~text
 project/
@@ -1150,108 +1151,108 @@ project/
     architecture.md
     decisions/
       001-storage.md
-  pyproject.toml / cấu hình build tương ứng
+  pyproject.toml / matching build config
 ~~~
 
-Cây thư mục là **ví dụ cấu trúc**, không phải yêu cầu tạo những file này trong công việc hiện tại. Tên file và vị trí có thể thay theo công nghệ, miễn người đọc tìm được thông tin và code/Docs có phiên bản tương ứng.
+This tree is an **illustrative layout**, not an instruction to create these files here. Filenames and locations vary by stack, provided readers can locate info and code/docs share aligned versions.
 
-### 16.2. Một thay đổi code kéo theo thay đổi tài liệu
+### 16.2. A code change pulls documentation updates along
 
-Giả sử PR đổi `add_task` để giới hạn title ở 200 thay vì 120 ký tự:
+Suppose a PR changes `add_task` to allow 200-character titles instead of 120:
 
 ~~~text
 Change request
   |
-  +-- đổi validation trong code
-  +-- đổi unit tests biên 120/121 → 200/201
-  +-- cập nhật CLI/API reference
-  +-- cập nhật tutorial nếu nhắc giới hạn cũ
-  +-- xác định tương thích với dữ liệu cũ
-  +-- review bởi người sở hữu hành vi
+  +-- update validation in code
+  +-- update boundary unit tests 120/121 -> 200/201
+  +-- update CLI/API reference
+  +-- update tutorials mentioning the old limit
+  +-- check compatibility with existing data
+  +-- review by behavior owner
   |
   v
-CI + review + merge + release docs cùng phiên bản
+CI + review + merge + release docs with same version
 ~~~
 
-Nếu thiếu một mắt xích, tài liệu có thể lệch code mà không ai nhận ra cho tới khi người dùng báo lỗi.
+Break one link in this chain and documentation drifts out of sync until users hit errors.
 
-### 16.3. Những kiểm tra CI phổ biến
+### 16.3. Common CI checks
 
-| Loại kiểm | Phát hiện | Giới hạn |
+| Check type | Catches | Limitations |
 |---|---|---|
-| Markdown lint | Cấu trúc heading, bảng, code fence | Không chứng minh nội dung đúng |
-| Spell/terminology check | Chính tả, thuật ngữ không nhất quán | Có false positive tên riêng |
-| Link check | Liên kết hỏng, anchor lỗi | Site ngoài có thể chặn hoặc không ổn định |
-| Snippet execution | Code block được chỉ định có chạy | Không tự kiểm mọi giả định |
-| Doctest | Output trong docstring khớp code | Nhạy output text |
-| Unit/integration test | Hành vi và bất biến cụ thể | Chỉ các ca được viết |
-| API/schema validation | Contract fields/methods | Có thể không kiểm logic nghiệp vụ |
-| Docs build | Site sinh được, menu/link nội bộ | Chưa chứng minh dễ hiểu |
-| Accessibility checks | Một số vấn đề accessibility tự động | Cần kiểm thủ công bổ sung |
+| Markdown lint | Heading structure, tables, code fences | Does not prove content accuracy |
+| Spell/terminology check | Typos, inconsistent terms | False positives on proper nouns |
+| Link check | Broken links, bad anchors | External sites may block or flake |
+| Snippet execution | Marked code blocks actually run | Does not verify every assumption |
+| Doctest | Docstring outputs match code | Sensitive to text formatting |
+| Unit/integration tests | Specific behaviors and invariants | Covers only written cases |
+| API/schema validation | Contract fields/methods | May miss business logic |
+| Docs build | Site compiles, menus/internal links work | Does not prove readability |
+| Accessibility checks | Automated accessibility issues | Needs supplemental manual checks |
 
-### 16.4. Vì sao chỉ lint không đủ?
+### 16.4. Why linting alone is insufficient
 
-Một Markdown đẹp không làm code snippet đúng. Một code snippet chạy được cũng có thể hướng dẫn người dùng làm việc nguy hiểm. **Kiểm tra hình thức, hành vi và nghiệp vụ là ba lớp khác nhau**.
+Clean Markdown does not make code snippets valid. Runnable code snippets can still instruct users to run dangerous commands. **Structural checks, behavioral checks, and business checks are three distinct layers.**
 
-### 16.5. Phân biệt lệnh kiểm với lệnh có side effect
+### 16.5. Separate check commands from side-effect commands
 
-Một số tài liệu chứa:
+Some docs show:
 
 ~~~bash
 python -m doctest -v task_core.py
 python -m unittest -v test_task_core.py
 ~~~
 
-Đây là lệnh tương đối an toàn với ví dụ in-memory, nếu file người đọc đã tạo theo bài. Nhưng docs thực có thể chứa `rm -rf`, lệnh migration hoặc deploy production; không tự trích mọi code block rồi thực thi trong CI. Cần **đánh dấu snippet nào được phép test**, chạy trong sandbox và dùng allowlist.
+These are relatively safe for in-memory demos once readers create the files. Real docs, however, may include `rm -rf`, migrations, or production deploys; never extract and run every code block blindly in CI. **Tag runnable snippets explicitly**, execute in sandboxes, and enforce allowlists.
 
-### 16.6. Nguồn duy nhất cho code snippet khi có thể
+### 16.6. Single source of truth for snippets where practical
 
-Một đoạn code có thể được:
+Code snippets can be:
 
-1. **Viết tay trong Markdown** rồi đồng bộ bằng review/test; đơn giản nhưng dễ lệch.
-2. **Trích từ file test/source thật** bằng công cụ docs hỗ trợ; ít duplication nhưng cần bảo đảm phần trích vẫn có context.
-3. **Sinh reference từ schema/type signatures**; dễ cập nhật hình thức nhưng thiếu diễn giải “vì sao”.
-4. **Dùng doctest** để kết hợp chú giải và ví dụ chạy ngay trong docstring.
+1. **Written inline in Markdown** and synced by review/tests; simple yet prone to drift.
+2. **Included from real test/source files** via doc tooling; cuts duplication while requiring preserved context.
+3. **Generated for references from schemas/type signatures**; stays structurally current yet lacks "why" prose.
+4. **Embedded via doctests** pairing explanations with runnable docstring checks.
 
-Không có một cách đúng mọi lúc. Mục tiêu là có **owner và đường phát hiện drift**.
+No single method fits every case. The goal is clear **ownership and drift detection**.
 
-### 16.7. Code fences không tự chạy
+### 16.7. Code fences do not execute themselves
 
-Khối:
+A block like:
 
 ~~~~markdown
 ~~~python
-print("xin chào")
+print("hello")
 ~~~
 ~~~~
 
-là biểu diễn source, không phải một phép kiểm tự động chỉ vì Markdown renderer tô màu cú pháp. Muốn chạy cần test runner/extractor có kiểm soát, hoặc dẫn tới file có tests. Ví dụ có lệnh minh họa không phải bằng chứng nó đã được thực thi.
+is source presentation, not an automated check merely because a Markdown renderer highlights syntax. Execution requires a controlled runner/extractor or links to test files. Illustrative commands are not proof they were run.
 
-### 16.8. Không biến mọi file tài liệu thành kiểm tra nặng
+### 16.8. Do not turn every doc file into heavy checks
 
-Quick start chủ yếu cần xác thực lệnh và kết quả. Design doc có thể cần review kiến trúc/ADR và integration evidence hơn là chạy mọi bảng Markdown như code. Độ tự động hóa nên theo **mức rủi ro và khả năng kiểm chứng**, không phải mục tiêu “100% tài liệu đều có lệnh chạy”.
+Quick starts primarily need command and output validation. Design docs need architectural/ADR review and integration evidence rather than executing every Markdown table as code. Automation should match **risk and verifiability**, not chase "100% executable docs."
 
-### 16.9. Pipeline phải xét môi trường
+### 16.9. Pipelines must account for environments
 
-Test code snippet Linux shell không nên được tuyên bố hỗ trợ Windows nếu chưa có pipeline tương ứng. Nếu môi trường bắt buộc Docker/Postgres, cần version image, seed, cleanup và thời gian chạy hợp lý; network-based checks cần phân biệt lỗi hệ ngoài với lỗi tài liệu.
+Testing Linux shell snippets does not prove Windows support without a matching runner. If examples require Docker/Postgres, manage image versions, seeds, cleanup, and runtime budgets; network checks must separate external outages from doc bugs.
 
-### 16.10. Không che thất bại CI
+### 16.10. Never mask CI failures
 
-Nếu code example không còn chạy vì API đổi, cần sửa code hoặc docs có review. Bỏ qua lỗi bằng “continue-on-error” vĩnh viễn có thể khiến CI xanh trong khi tài liệu sai. Có thể tạm phân loại **known issue** với owner/deadline nếu cần, nhưng không gọi nó là pass.
+If an example breaks because an API changed, update code or docs under review. Suppressing failures permanently via "continue-on-error" turns CI green while docs stay wrong. Temporary **known issues** may carry owners and deadlines, never a passing label.
 
-## 17. Tái lập ví dụ trong các môi trường khác nhau
+## 17. Reproducing examples across environments
 
-### 17.1. Xác định phiên bản chính xác
+### 17.1. Specify exact versions
 
-“Cài Python” chưa đủ nếu code dùng syntax khác nhau giữa phiên bản. Hãy nêu baseline được hỗ trợ (ví dụ Python 3.11+) và ghi rõ dependency nếu có. Với ví dụ chỉ dùng standard library, nói vậy để người đọc không tự cài thêm package vô ích.
+"Install Python" is insufficient if code relies on version-specific syntax. State supported baselines (e.g., Python 3.11+) and declare external dependencies if any. For standard-library-only examples, state that explicitly so readers skip unnecessary installs.
 
-### 17.2. Kích thước đầu vào và trạng thái khởi tạo
+### 17.2. Input size and initial state
 
-Một bài nói “task mới có ID=1” chỉ xác định nếu kho dữ liệu **ban đầu rỗng** và thuật toán cấp ID được quy định. Nếu dùng database thật, test nên tạo namespace/tables riêng và xóa theo policy sau khi xong; không dùng production DB giả định rỗng.
+Saying "a new task gets ID=1" holds only if the store **starts empty** and the ID algorithm is fixed. Against real databases, tests should create dedicated namespaces/tables and clean up per policy rather than assuming production DBs are empty.
 
-### 17.3. Random seed
+### 17.3. Random seeds
 
-Với ví dụ random:
+For randomized examples:
 
 ~~~python
 import random
@@ -1262,11 +1263,11 @@ assert len(values) == 4
 assert all(1 <= x <= 10 for x in values)
 ~~~
 
-Seed cố định giúp lặp lại một luồng pseudo-random trong môi trường tương thích, nhưng **không biến random thành cơ chế mật mã**, và không nhất thiết bảo đảm output ổn định giữa mọi thuật toán/thư viện/version. Nếu mục đích là test property, thường nên assert miền giá trị thay vì hardcode một danh sách tùy ý.
+Fixed seeds replay a pseudorandom sequence in compatible environments, yet **do not make `random` cryptographically secure** nor guarantee identical lists across all algorithms/libraries/versions. For property tests, prefer asserting value bounds rather than hardcoding an arbitrary literal list.
 
-### 17.4. Clock cố định
+### 17.4. Fixed clocks
 
-Code tạo timestamp bằng đồng hồ hiện tại có output khác nhau mỗi lần chạy. Có thể **inject clock** vào hàm:
+Code generating timestamps from the live system clock produces changing outputs on every run. **Inject a clock** into functions:
 
 ~~~python
 from datetime import datetime, timezone
@@ -1283,15 +1284,15 @@ def fixed_clock():
 assert create_timestamp(fixed_clock) == "2026-01-01T00:00:00+00:00"
 ~~~
 
-Như vậy ví dụ có expected output xác định. Với hệ thật, cần quy định timezone, clock skew và thời điểm ghi nhận đúng nghiệp vụ.
+This yields deterministic expected outputs. Real systems still need explicit timezones, clock-skew policies, and business-valid recording instants.
 
-### 17.5. Network và dependency bên ngoài
+### 17.5. Networks and external dependencies
 
-Một ví dụ gọi một API công cộng có thể fail do DNS, auth, network policy hoặc service thay đổi. Nếu mục tiêu dạy format request, có thể dùng mock hoặc sample response **gắn nhãn minh họa**. Nếu muốn chứng minh tích hợp thật, chạy test với sandbox được cấp quyền và ghi môi trường/timestamp/phiên bản.
+Examples calling public APIs can fail due to DNS, auth, network policies, or upstream changes. When teaching request formats, mocks or sample responses **labeled illustrative** work well. To prove live integration, test against authorized sandboxes and record environment, timestamp, and versions.
 
-### 17.6. Filesystem và đường dẫn
+### 17.6. Filesystems and paths
 
-Ví dụ tạo file nên dùng thư mục tạm, không ghi đè file hiện có:
+File-creating examples should use temp directories and avoid overwriting existing files:
 
 ~~~python
 from pathlib import Path
@@ -1299,410 +1300,410 @@ from tempfile import TemporaryDirectory
 
 with TemporaryDirectory() as directory:
     target = Path(directory) / "task_demo.txt"
-    target.write_text("Học SQL\n", encoding="utf-8")
-    assert target.read_text(encoding="utf-8") == "Học SQL\n"
+    target.write_text("Learn SQL\n", encoding="utf-8")
+    assert target.read_text(encoding="utf-8") == "Learn SQL\n"
 ~~~
 
-Ví dụ này minh họa filesystem với cleanup khi thoát context. Nó không chứng minh an toàn qua crash/mất điện hoặc nhiều tiến trình ghi đồng thời.
+This demonstrates filesystem I/O with automatic context cleanup. It does not prove crash/power-loss safety or multi-process concurrent writes.
 
-### 17.7. OS và shell khác nhau
+### 17.7. Differing OSes and shells
 
-Trên PowerShell, cách khai báo biến môi trường và một số cú pháp pipe/quote khác POSIX. Một tài liệu hỗ trợ đa hệ phải **nêu rõ shell đang dùng** hoặc cung cấp các bản lệnh đã được thử, thay vì lẫn cú pháp rồi kết luận “copy vào terminal bất kỳ”.
+In PowerShell, environment variable syntax and certain piping/quoting rules differ from POSIX shells. Cross-platform docs must **name the shell** or provide tested per-shell variants rather than mixing syntax and telling readers to "paste into any terminal."
 
-### 17.8. Locale, encoding và byte order
+### 17.8. Locale, encoding, and byte order
 
-Output có dấu tiếng Việt cần kiểm encoding UTF-8. Số thập phân, ngày tháng và dấu phân cách phụ thuộc locale nếu dùng formatting theo hệ. Ví dụ nhị phân cần nêu endian và đơn vị bytes; không được so screenshot khiến parser sai vẫn “trông giống”.
+Outputs with Vietnamese diacritics require checking UTF-8 encoding. Decimal numbers, dates, and separators depend on locale when using system formatting. Binary examples must state endianness and byte units; never compare screenshots in a way that lets broken parsers "look similar."
 
-### 17.9. Concurrency và dữ liệu bất định
+### 17.9. Concurrency and non-deterministic data
 
-Nếu tác vụ chạy song song, thứ tự output có thể biến đổi hợp lệ. Thay vì assert một thứ tự ngẫu nhiên, test **tập kết quả hoặc ordering contract thật**. Nếu đã hứa FIFO trong một phạm vi, cần thiết kế test thể hiện phạm vi đó, không chỉ chạy một worker.
+When tasks run concurrently, output ordering can legitimately vary. Instead of asserting one accidental order, assert **result sets or true ordering contracts**. If FIFO is promised within a scope, design tests exercising that scope rather than running one worker.
 
-### 17.10. Bảng nguồn gây không tái lập
+### 17.10. Table of non-reproducibility sources
 
-| Nguồn | Vấn đề | Kỹ thuật giảm |
+| Source | Issue | Mitigation |
 |---|---|---|
-| Phiên bản runtime | Syntax/API khác | Nêu baseline và test matrix |
-| Dữ liệu cũ | ID thay đổi | Seed/isolated database |
-| Đồng hồ hệ thống | Timestamp thay đổi | Inject/freeze clock |
-| Randomness | Output thay | Fixed seed/property assertion |
-| Mạng/API | Timeout và version | Mock hoặc sandbox integration test |
-| Filesystem | Quyền/đường dẫn | TemporaryDirectory, path rõ |
-| Locale/encoding | Ngày và văn bản khác | UTF-8, format cụ thể |
-| Nhiều thread | Thứ tự bất định | Assertions theo invariant |
-| Secrets/quyền | Thiếu credentials | Sandbox credentials qua secret management |
-| Cache | Kết quả cũ | Reset hoặc scope cache rõ |
+| Runtime version | Syntax/API differences | State baseline and test matrix |
+| Leftover data | Shifting IDs | Seeds/isolated databases |
+| System clock | Changing timestamps | Inject/freeze clock |
+| Randomness | Varying outputs | Fixed seed/property assertions |
+| Network/API | Timeouts and versioning | Mocks or sandbox integration tests |
+| Filesystem | Permissions/paths | `TemporaryDirectory`, explicit paths |
+| Locale/encoding | Differing dates and text | UTF-8, explicit formats |
+| Multiple threads | Non-deterministic ordering | Assertions on invariants |
+| Secrets/permissions | Missing credentials | Sandbox credentials via secret management |
+| Caches | Stale outputs | Reset or explicitly scope caches |
 
-## 18. Bảo mật và quyền riêng tư trong tài liệu
+## 18. Security and privacy in documentation
 
-### 18.1. Tài liệu có thể tạo rủi ro thật
+### 18.1. Documentation can create real risks
 
-Một lệnh trong tài liệu có thể được người đọc copy trên máy production; một token mẫu vô tình là credential thật; một screenshot hiển thị email khách hàng. Do đó **nội dung hướng dẫn là một phần của bề mặt vận hành và bảo mật**.
+A documented command may be pasted onto a production host; a sample token might accidentally be a live credential; a screenshot might expose customer emails. Thus **doc content is part of the operational and security surface**.
 
-### 18.2. Không đặt secret thật vào code block
+### 18.2. Never put real secrets in code blocks
 
-Dùng placeholder rõ:
+Use clear placeholders:
 
 ~~~http
 Authorization: Bearer <sandbox-token>
 ~~~
 
-Không sao chép API key từ log production vào tài liệu hay issue. Nếu chương trình yêu cầu secret, hướng dẫn lấy qua công cụ được tổ chức cho phép hoặc biến môi trường/secret manager thích hợp, và cảnh báo không commit secret vào Git.
+Never copy API keys from production logs into docs or issues. If setup requires a secret, instruct readers to retrieve it via authorized tools, environment variables, or secret managers, and warn against committing secrets to Git.
 
-### 18.3. Lệnh phá hủy cần điều kiện rõ
+### 18.3. Destructive commands require explicit preconditions
 
-Không viết “dọn môi trường bằng cách xóa toàn bộ thư mục” nếu người đọc có thể đang ở nơi chứa dữ liệu thật. Với migration hay thao tác xóa, nêu:
+Never write "clean up by deleting the whole directory" when readers might be in a directory holding real data. For migrations or deletions, state:
 
-- Phạm vi ảnh hưởng.
-- Cách preview/dry-run khi có.
-- Backup và restore.
-- Quyền cần thiết.
-- Thời điểm phù hợp, downtime và rủi ro.
-- Điều kiện xác nhận kết quả.
+- Scope of impact.
+- Preview/dry-run options where supported.
+- Backup and restore steps.
+- Required permissions.
+- Appropriate timing, downtime, and risks.
+- Result verification criteria.
 
-Nếu không thể đảm bảo an toàn, nên đặt lệnh trong runbook có phê duyệt, không trong tutorial công cộng.
+If safety cannot be assured, keep commands inside approved runbooks rather than public tutorials.
 
-### 18.4. Dữ liệu mẫu phải giả
+### 18.4. Sample data must be synthetic
 
-Sử dụng miền ví dụ như `example.test`, tên/ID không đại diện cho cá nhân thật, dữ liệu tài chính không thật, account sandbox. Khi copy payload từ hệ thật để debug, cần ẩn dữ liệu cá nhân và secrets trước khi đưa vào tài liệu.
+Use reserved example domains like `example.test`, non-real names/IDs, synthetic financial values, and sandbox accounts. When copying payloads from live systems for debugging, redact personal data and secrets beforehand.
 
-### 18.5. Phân quyền không được suy từ ví dụ thành công
+### 18.5. Never infer permissions from a happy-path example
 
-Một ví dụ API trả 200 với token admin không chứng minh người dùng thường có quyền tương tự. Tài liệu cần ghi **vai trò/permission** cho từng thao tác và kết quả khi thiếu quyền, tránh khuyến nghị cấp quyền rộng không cần thiết.
+An API example returning `200` with an admin token does not prove ordinary users share that access. Docs must specify **roles/permissions** per operation and unauthorized responses, avoiding recommending overly broad privileges.
 
-### 18.6. Giới hạn độ chính xác của sơ đồ bảo mật
+### 18.6. Accuracy limits of security diagrams
 
-Một sơ đồ mạng không ghi ranh giới tin cậy, luồng dữ liệu nhạy cảm hoặc mã hóa có thể gây ảo giác an toàn. Design doc của tính năng quan trọng nên có **threat model, data classification, trust boundaries, logging/retention** ở mức phù hợp.
+Network diagrams omitting trust boundaries, sensitive data flows, or encryption boundaries create a false sense of security. Design docs for critical features need **threat models, data classification, trust boundaries, and logging/retention** at fitting depth.
 
-### 18.7. Code example cũng có thể sai về bảo mật
+### 18.7. Code examples can also be insecure
 
-Một snippet nói “để đơn giản, bỏ qua certificate validation” hoặc ghi token ra log có thể bị sao chép vào production. Nên ưu tiên mẫu **safe by default**, hoặc ghi rất rõ điều kiện demo không được dùng trong thực tế. Không dạy người mới bỏ qua cơ chế bảo vệ chỉ để lệnh “chạy được”.
+Snippets saying "for simplicity, disable certificate validation" or logging tokens get pasted straight into production. Prefer **safe-by-default** samples, or clearly flag demo shortcuts prohibited in production. Never teach newcomers to bypass protections just to "make it run."
 
-### 18.8. Kiểm thử không có nghĩa được gọi hệ thật tùy ý
+### 18.8. Testing does not authorize hitting live external systems
 
-Một integration test nên chạy trên môi trường thử được cấp quyền, không gọi dịch vụ của bên thứ ba hoặc khách hàng khi chưa được phép. CI cần giới hạn side effects, dữ liệu và quyền của test credentials.
+Integration tests belong in authorized test environments—never call third-party or customer systems without permission. CI should bound side effects, data scope, and test credential privileges.
 
-## 19. Khả năng tiếp cận, ngôn ngữ và thiết kế thông tin
+## 19. Accessibility, language, and information design
 
-### 19.1. Hệ thống heading theo cấu trúc
+### 19.1. Structural headings
 
-Dùng một H1 cho tiêu đề bài và các H2/H3 theo thứ bậc. Trình đọc màn hình và mục lục cần cấu trúc này. Đừng dùng số lượng dấu # chỉ để làm chữ to/nhỏ; bố cục là một phần của semantics.
+Use one `H1` for the document title and hierarchical `H2`/`H3` headings. Screen readers and tables of contents depend on this structure. Never pick `#` counts just for font sizing; structure carries semantics.
 
-### 19.2. Mỗi hình cần giải thích bằng chữ
+### 19.2. Explain every diagram in text
 
-Một sơ đồ hệ thống có thể có mũi tên và màu sắc; người không nhìn được hình vẫn cần đoạn văn mô tả thành phần/luồng quan trọng. Nếu sơ đồ là nguồn chính của một quyết định, có thể thêm bảng trạng thái, tiền điều kiện và failure modes.
+System diagrams use arrows and colors; readers who cannot see images still need prose explaining key components and flows. Where diagrams govern decisions, pair them with state tables, preconditions, and failure modes.
 
-### 19.3. Tránh liên kết mơ hồ
+### 19.3. Avoid vague links
 
-“Xem tại đây” không nói đích. “Xem tài liệu tham chiếu lệnh TaskBox” hữu ích hơn cho tìm kiếm và screen reader. Với link nội bộ, check anchor khi đổi heading để tránh 404.
+"Click here" hides the destination. "See the TaskBox CLI reference" aids search and screen readers. When renaming headings, check internal anchor links to prevent broken links.
 
-### 19.4. Thuật ngữ nhất quán
+### 19.4. Consistent terminology
 
-Một khái niệm như “công việc”/“task”, “hoàn tất”/“completed”, “mã định danh”/“ID” nên được chọn và dùng nhất quán. Có thể giới thiệu tiếng Anh lần đầu trong ngoặc để giúp người học tra cứu.
+Choose terms consistently across prose (e.g., "task," "completed," "ID"). When helpful, note alternative/original terms on first mention to aid lookups.
 
-### 19.5. Viết văn bản có thể quét nhanh
+### 19.5. Write scannable prose
 
-Đặt kết luận hoặc tác vụ gần đầu mục, dùng heading mô tả, bảng cho dữ liệu so sánh, code block cho lệnh và callout cảnh báo khi thực sự có rủi ro. Không cần làm mọi câu thành bullet; ưu tiên đoạn văn ngắn và cấu trúc giúp định hướng.
+Place conclusions or actions near the start of sections, use descriptive headings, tables for comparisons, code blocks for commands, and warning callouts only for genuine risks. Not every sentence needs a bullet; favor short paragraphs and orienting structure.
 
-### 19.6. Tài liệu đa ngôn ngữ
+### 19.6. Multilingual documentation
 
-Nếu hỗ trợ tiếng Việt và tiếng Anh, phải xác định **nguồn sự thật**, version và người chịu trách nhiệm đồng bộ. Không dịch tên flag hoặc JSON field tùy ý; dịch phần giải thích nhưng giữ cú pháp API/CLI nguyên văn.
+When supporting multiple languages like Vietnamese and English, establish the **source of truth**, versioning, and sync owners. Never translate CLI flags or JSON field names arbitrarily; translate explanations while preserving API/CLI tokens verbatim.
 
-### 19.7. Accessibility của code block
+### 19.7. Code block accessibility
 
-Nêu ngôn ngữ code đúng để tô cú pháp, không thêm prompt vào nội dung cần copy nếu không cần, tránh dòng quá dài, và ghi rõ khi output chỉ là mẫu. Không chỉ biểu diễn lỗi bằng chữ màu đỏ; hãy có mã và thông điệp để người đọc hiểu qua văn bản.
+Tag code languages for syntax highlighting, omit shell prompts when copying is expected, avoid overly long lines, and mark sample outputs clearly. Never convey errors solely with red text; include codes and clear text messages.
 
-## 20. Bảo trì tài liệu: owner, version, review và vòng đời
+## 20. Document maintenance: ownership, versioning, review, and lifecycle
 
-### 20.1. Tài liệu là một phần của thay đổi
+### 20.1. Documentation is part of the change
 
-Khi code thay signature, thông báo lỗi, điều kiện mặc định hoặc quyền, cần cập nhật docs và tests trong cùng luồng review. Không để tài liệu “sẽ cập nhật sau” kéo dài mà không có owner.
+When code alters signatures, error messages, defaults, or permissions, update docs and tests within the same review flow. Avoid letting "will update docs later" linger indefinitely without an owner.
 
-### 20.2. Owner rõ ràng
+### 20.2. Clear ownership
 
-Một trang cần có nhóm/người chịu trách nhiệm theo quy ước dự án, không nhất thiết phải ghi thông tin cá nhân công khai. Reviewer nên biết ai xác nhận API semantics, kiến trúc và vận hành.
+Each page needs an owning team or role per project convention, without necessarily publishing personal details. Reviewers should know who signs off on API semantics, architecture, and operations.
 
 ### 20.3. Versioning
 
-Có hai chiến lược phổ biến:
+Two common strategies:
 
-- **Docs theo release:** tài liệu v1, v2 tách rõ để người dùng phiên bản cũ không bị hướng dẫn sai.
-- **Docs theo nhánh hiện tại:** cập nhật liên tục cho sản phẩm luôn triển khai một phiên bản chính.
+- **Versioned by release:** separate v1, v2 docs so older-version users are not misled.
+- **Rolling current branch:** continuously updated for single-version live SaaS products.
 
-Có thể kết hợp: giữ archive các phiên bản được hỗ trợ, còn trang mặc định trỏ latest. Cần tránh link cũ tự động chuyển sang nội dung không tương thích.
+Teams can combine them: archive supported releases while pointing the default URL to latest. Avoid redirecting legacy links silently to incompatible content.
 
 ### 20.4. Deprecation
 
-Khi một lệnh/API bị thay, thông báo cần ghi:
+When replacing a command/API, notices should state:
 
-- Phiên bản bắt đầu deprecate.
-- Phương án thay thế.
-- Hành vi cũ sẽ còn hỗ trợ đến khi nào (nếu đã quyết định).
-- Hướng migration.
-- Kết quả/lỗi của lệnh cũ ở các phiên bản liên quan.
+- Version where deprecation starts.
+- Recommended replacement.
+- How long legacy behavior remains supported (if decided).
+- Migration path.
+- Behavior/errors of the legacy command across affected versions.
 
-Không tự bịa ngày ngừng hỗ trợ khi chưa có quyết định.
+Never invent end-of-support dates before a decision is made.
 
-### 20.5. Review theo hai chiều
+### 20.5. Two-sided review
 
-**Technical review:** hành vi/syntax/schema/architecture/limits đúng không?
+**Technical review:** are behavior, syntax, schemas, architecture, and limits accurate?
 
-**User review:** người đọc mục tiêu có tìm thấy, hiểu và tự làm được không?
+**User review:** can target readers find, understand, and complete the steps independently?
 
-Một kỹ sư hiểu code có thể bỏ qua nhiều bước “hiển nhiên” mà người mới không biết; usability review hoặc thử nghiệm với người mới giúp tìm khoảng trống ấy.
+Engineers deeply familiar with code often skip "obvious" prerequisites newcomers lack; usability reviews or newcomer trials catch those blind spots.
 
-### 20.6. Dữ liệu kiểm chứng gắn với commit
+### 20.6. Tie verification records to commits
 
-Nếu một CI job đã chạy doctest/unittest, có thể lưu report gắn với commit hash và môi trường. Đừng tuyên bố “đã được kiểm chứng” chỉ vì có code block; cần **bằng chứng thực thi hoặc quy trình kiểm thực tế**. Một bản report cũ không chứng minh release mới còn khớp.
+If CI ran doctests/unittests, store reports linked to commit hashes and environments. Never claim "verified" merely because code blocks exist; require **execution records or real testing processes**. Old reports do not prove newer releases match.
 
-### 20.7. Nội dung lỗi thời cần được nhận diện
+### 20.7. Handling outdated content
 
-Một trang không còn đúng có thể được:
+Outdated pages can be:
 
-- Cập nhật.
-- Đánh dấu obsolete/superseded, liên kết tới phương án mới.
-- Archive có cảnh báo phiên bản.
-- Loại khỏi điều hướng mặc định khi không còn áp dụng.
+- Updated.
+- Marked obsolete/superseded, linking to replacements.
+- Archived with version warnings.
+- Removed from primary navigation when retired.
 
-Không âm thầm xóa ADR lịch sử quan trọng khi hệ thống thay đổi, vì nó giữ lý do quyết định.
+Never silently delete important historical ADRs as systems evolve, since they preserve decision rationale.
 
-### 20.8. Quy trình tài liệu khi xảy ra incident
+### 20.8. Updating docs after incidents
 
-Sau sự cố, runbook/troubleshooting cần được cập nhật theo sự thật đã xác minh: triệu chứng, dấu hiệu quan sát, cách giảm tác động và điều không nên làm. Không viết runbook dựa trên giả thuyết chưa kiểm mà thiếu nhãn.
+Post-incident, update runbooks and troubleshooting with verified facts: symptoms, observable indicators, safe mitigations, and actions to avoid. Never write unverified guesses into runbooks without labeling them.
 
-### 20.9. Đo chất lượng thực tế
+### 20.9. Measuring practical doc quality
 
-Các chỉ số tham khảo:
+Reference metrics:
 
-- Người mới hoàn thành quick start với tỷ lệ và thời gian nào.
-- Tỷ lệ failed snippets/link checks.
-- Số support tickets do thiếu hướng dẫn.
-- Tuổi kể từ lần review cuối cho trang quan trọng.
-- Độ phủ của lỗi phổ biến trong troubleshooting.
-- Số thay đổi API không có cập nhật docs.
-- Tỷ lệ điều kiện đã hứa có test/verification tương ứng.
+- Newcomer quick-start completion rate and time.
+- Failed snippet/link check rates.
+- Support tickets caused by missing guidance.
+- Time since last review on critical pages.
+- Coverage of common errors in troubleshooting.
+- API changes shipped without doc updates.
+- Share of documented promises backed by tests/evidence.
 
-Không dùng riêng độ dài trang hoặc số page views làm thước đo độ đúng. Một trang nhiều lượt xem có thể vì **người đọc liên tục gặp lỗi**.
+Never judge accuracy by page length or raw page views alone. High views can mean **readers keep hitting the same failure**.
 
-### 20.10. Quy trình review gợi ý
+### 20.10. Suggested review workflow
 
 ~~~text
-Phát hiện nhu cầu thay đổi
+Identify need for change
      |
-Định nghĩa người đọc và mục tiêu
+Define reader and goal
      |
-Chỉnh code, spec và docs liên quan
+Update code, specs, and related docs
      |
-Tạo/cập nhật ví dụ và tests
+Create/update examples and tests
      |
-Chạy kiểm tự động theo phạm vi
+Run scoped automated checks
      |
 Technical + usability review
      |
-Merge/release theo version
+Merge/release by version
      |
-Đo lỗi/feedback và cập nhật
+Measure errors/feedback and update
 ~~~
 
-Đây là vòng lặp phát triển có bằng chứng, không phải nhiệm vụ viết Markdown chỉ một lần.
+This is an evidence-driven development loop, not a one-off Markdown chore.
 
-## 21. Case study: bộ tài liệu cho TaskBox từ góc nhìn ba đối tượng
+## 21. Case study: TaskBox documentation suite across three audiences
 
-Ta gom những ý tưởng đã học thành một **gói tài liệu nhỏ**. TaskBox ở đây vẫn là sản phẩm **giả định**, còn lõi Python ở phần 12 là đoạn có thể tự sao chép ra file demo.
+We combine these concepts into a **small documentation suite**. TaskBox remains a **hypothetical product**, while the Python core from section 12 can be copied into a demo file.
 
-### 21.1. User story và acceptance criteria
+### 21.1. User story and acceptance criteria
 
-**User story:** “Là người dùng mới, tôi muốn thêm một công việc và đánh dấu hoàn thành để tự theo dõi việc học hằng ngày.”
+**User story:** "As a new user, I want to add a task and mark it complete so I can track my daily study."
 
 **Acceptance criteria:**
 
-1. Nhập title hợp lệ tạo ra một task có ID dương, completed=false.
-2. Title được trim hai đầu trước khi lưu.
-3. Title rỗng hoặc chỉ whitespace bị từ chối.
-4. Yêu cầu hoàn thành ID tồn tại trả task có completed=true.
-5. ID không tồn tại trả lỗi, không tạo task mới.
-6. Các tác vụ trước đó không bị thay đổi ngoài phần được yêu cầu.
+1. Entering a valid title creates a task with a positive ID and `completed=false`.
+2. Titles are trimmed at both ends before storing.
+3. Empty or whitespace-only titles are rejected.
+4. Requesting completion of an existing ID returns the task with `completed=true`.
+5. Non-existent IDs return an error without creating a new task.
+6. Prior tasks remain unchanged beyond the requested update.
 
-Các điều kiện này thuộc **lõi xử lý in-memory**; yêu cầu lưu bền qua restart phải có phần thiết kế/test khác.
+These criteria cover the **in-memory core**; surviving restarts requires separate persistence design and tests.
 
-### 21.2. Trang hướng dẫn sử dụng: quick start
+### 21.2. User guide page: quick start
 
 ~~~markdown
-# Bắt đầu với lõi TaskBox
+# Getting started with TaskBox core
 
-Áp dụng cho ví dụ Python 3.11+ trong thư mục demo riêng.
+Applies to the Python 3.11+ example in a dedicated demo directory.
 
-## Chuẩn bị
+## Preparation
 
-Tạo task_core.py từ đoạn mã được cung cấp trong hướng dẫn.
-Không dùng dữ liệu thật hoặc thông tin nhạy cảm.
+Create task_core.py from the code provided in the guide.
+Do not use real data or sensitive information.
 
-## Thực hiện
+## Execution
 
-Mở Python trong cùng thư mục và chạy:
+Launch Python in the same directory and run:
 
     from task_core import add_task, complete_task
-    tasks = add_task([], "Học SQL")
+    tasks = add_task([], "Learn SQL")
     print(tasks)
     done = complete_task(tasks, 1)
     print(done)
 
-## Kết quả mong đợi
+## Expected output
 
-- tasks chứa một task có id=1, completed=False.
-- done chứa cùng task, completed=True.
-- tasks ban đầu không bị sửa.
+- tasks contains one task with id=1, completed=False.
+- done contains the same task with completed=True.
+- original tasks remains unmodified.
 
-## Nếu gặp lỗi
+## Troubleshooting
 
-- ModuleNotFoundError: kiểm thư mục chứa task_core.py.
-- ValueError title: dùng chuỗi không chỉ có khoảng trắng.
-- KeyError ID: kiểm ID thật tồn tại trong danh sách.
+- ModuleNotFoundError: verify the directory containing task_core.py.
+- ValueError title: pass a string with non-whitespace characters.
+- KeyError ID: check which IDs actually exist in the list.
 ~~~
 
-Đây là **nội dung hướng dẫn minh họa** có thể được gắn với source/fixtures, không phải tài liệu CLI mà TaskBox đã triển khai.
+This is **illustrative guide content** attachable to source/fixtures, not documentation of a deployed TaskBox CLI.
 
-### 21.3. Trang thiết kế: logic nghiệp vụ và storage adapter
+### 21.3. Design page: business logic and storage adapter
 
 ~~~markdown
-# Design: TaskBox core và lưu dữ liệu
+# Design: TaskBox core and data persistence
 
-Status: Proposed cho application hoàn chỉnh.
-Implemented trong ví dụ: hai hàm thuần in-memory.
+Status: Proposed for full application.
+Implemented in example: two pure in-memory functions.
 
 Goals:
-- Lõi xử lý nhận danh sách task và trả bản mới.
-- Validation title và ID được tách khỏi I/O.
+- Processing core takes a task list and returns a new list.
+- Title and ID validation are decoupled from I/O.
 
-Non-goals của ví dụ:
-- Persist file/DB, đa người dùng, đồng thời, auth.
+Example non-goals:
+- File/DB persistence, multi-user, concurrency, auth.
 
 Invariants:
-- ID của task mới lớn hơn ID hiện có.
-- completed là boolean.
-- Input được giữ nguyên theo dữ liệu primitive hiện tại.
+- New task ID exceeds existing IDs.
+- completed is a boolean.
+- Input stays unchanged for current primitive data.
 
-Options cho storage tương lai:
-- JSON file: phù hợp demo nhỏ offline.
-- SQLite: phù hợp khi cần transaction/query.
+Future storage options:
+- JSON file: fits small offline demos.
+- SQLite: fits when transactions/queries are needed.
 
-Risk:
-- max(ID)+1 không đủ an toàn cho concurrent writes.
-- Nếu nested mutable data xuất hiện, shallow copy cần xem lại.
+Risks:
+- max(ID)+1 is unsafe for concurrent writers.
+- If nested mutable data is introduced, revisit shallow copying.
 ~~~
 
-Đoạn này giúp maintainer không suy “đã kiểm chứng lưu bền” từ unit tests in-memory.
+This prevents maintainers from inferring "persistence is verified" from in-memory unit tests.
 
-### 21.4. Trang ví dụ kiểm chứng
+### 21.4. Verifiable example page
 
 ~~~text
 Preconditions:
-  Python 3.11+; tạo task_core.py và test_task_core.py theo bài.
+  Python 3.11+; create task_core.py and test_task_core.py per lesson.
 
 Action:
   python -m doctest -v task_core.py
   python -m unittest -v test_task_core.py
 
 Expected:
-  các doctest và unit tests đạt, exit code 0.
+  doctests and unit tests pass, exit code 0.
 
-Assertions đáng chú ý:
-  add_task không mutate input;
-  ID mới là max+1 trong phạm vi demo;
-  title trắng bị reject;
-  complete_task cùng ID lặp lại cho cùng trạng thái;
-  KeyError khi ID không có.
+Notable assertions:
+  add_task does not mutate input;
+  new ID is max+1 within demo scope;
+  blank titles are rejected;
+  repeating complete_task on the same ID yields identical state;
+  KeyError on missing ID.
 
-Limit:
-  không kiểm persistence, API server, multi-process hoặc security.
+Limits:
+  does not verify persistence, API servers, multi-process writes, or security.
 ~~~
 
-Đây là hướng dẫn **cách kiểm**, không phải báo cáo đã chạy trong môi trường xây dựng bài viết. Khi pipeline có log test gắn commit, mới có thêm bằng chứng chạy.
+This explains **how to verify**, rather than reporting an already executed run from this authoring environment. Once a pipeline stores commit-linked test logs, execution evidence exists.
 
-### 21.5. Một bảng truy vết requirement → design → evidence
+### 21.5. Requirement → design → evidence traceability table
 
-| Yêu cầu | Tài liệu sử dụng | Quyết định/thiết kế | Bằng chứng |
+| Requirement | User documentation | Design/decision | Evidence |
 |---|---|---|---|
-| Thêm task | Quick start hướng dẫn call add_task | Core API và title normalization | doctest + test_add_to_empty_list |
-| Không sửa input | Mô tả danh sách mới | Immutable-style transformation | test kiểm original vẫn rỗng |
-| ID hợp lệ | Tài liệu nêu ID của task mới | max ID + 1 trong phạm vi demo | test_id_uses_max_existing_id |
-| Reject title trắng | Hướng dẫn lỗi ValueError | Điều kiện clean_title không rỗng | test_blank_title_rejected_without_mutation |
-| Complete task | Hướng dẫn complete_task | Đổi completed ở bản copy | test_complete_is_idempotent_for_same_id |
-| Lưu qua restart | Chưa được tuyên bố trong quick start | Storage adapter mới chỉ đề xuất | Chưa có integration test; phải làm trước khi hứa |
+| Add task | Quick start shows calling `add_task` | Core API and title normalization | doctest + `test_add_to_empty_list` |
+| Preserve input | Notes new list returned | Immutable-style transformation | test asserts `original` stays empty |
+| Valid ID | Docs describe new task IDs | `max ID + 1` within demo scope | `test_id_uses_max_existing_id` |
+| Reject blank title | Docs explain `ValueError` | `clean_title` non-empty check | `test_blank_title_rejected_without_mutation` |
+| Complete task | Guide for `complete_task` | Set `completed` on copy | `test_complete_is_idempotent_for_same_id` |
+| Survive restart | Not claimed in quick start | Storage adapter only proposed | No integration test yet; required before promising |
 
-Bảng này giúp phân biệt **đã hỗ trợ, đang đề xuất và chưa có chứng cứ**. Đây là cách làm tài liệu có thể bảo vệ khi review.
+This table separates **supported, proposed, and unproven** items—defensible during reviews.
 
-### 21.6. Khi hệ thống phát triển lên multi-user
+### 21.6. When the system grows to multi-user
 
-Giả sử TaskBox v2 thêm web API và database, các thay đổi cần phản ánh:
+Suppose TaskBox v2 adds a web API and database; docs must reflect:
 
-- User docs: xác thực, URL, request, retry, xử lý lỗi, điều kiện hoàn tất.
-- Design docs: mô hình multi-tenant, transaction, ID generation, consistency, phân quyền.
-- ADR: vì sao chuyển storage, cách migration dữ liệu v1 và rủi ro rollback.
-- Examples: API sandbox và contract tests; không dùng token thật.
-- CI: test concurrency/DB/permissions đúng mức.
-- Release notes: đường chuyển đổi và thay đổi phá tương thích.
+- User docs: authentication, URLs, requests, retries, error handling, completion conditions.
+- Design docs: multi-tenant model, transactions, ID generation, consistency, authorization.
+- ADRs: why storage switched, v1 data migration, rollback risks.
+- Examples: sandbox APIs and contract tests; never real tokens.
+- CI: concurrency/DB/permission tests at fitting depth.
+- Release notes: transition paths and breaking changes.
 
-Không thể chỉ cập nhật screenshot UI mà bỏ qua mô hình dữ liệu và API semantics.
+You cannot merely refresh UI screenshots while ignoring data models and API semantics.
 
-### 21.7. Trường hợp khác biệt giữa tài liệu và code
+### 21.7. When documentation and code disagree
 
-Nếu docs nói `complete_task` trả về chính danh sách input đã mutate nhưng code thật trả **danh sách mới**, người dùng có thể làm:
+If docs say `complete_task` mutates and returns the input list yet real code returns a **new list**, users might write:
 
 ~~~python
 tasks = add_task([], "A")
-complete_task(tasks, 1)  # Giá trị trả về bị bỏ qua.
+complete_task(tasks, 1)  # Return value ignored.
 assert tasks[0]["completed"] is False
 ~~~
 
-Kết quả này đúng theo **hợp đồng không mutate** của code; tài liệu cũ là sai. Cần sửa docs hoặc thay contract có review, không xóa assertion để che sự khác biệt.
+That result matches the code's **non-mutating contract**; the old docs are wrong. Fix docs or change the contract under review—never delete assertions to hide discrepancies.
 
-### 21.8. Sửa một ví dụ mà không sửa design doc có thể vẫn sai
+### 21.8. Updating an example without updating design docs can still leave errors
 
-Nếu code đổi sang `add_task` tạo UUID và unit test cập nhật, một ADR vẫn nói “ID=max+1” sẽ trở thành thông tin sai cho maintainer. Vì vậy code examples, reference, design rationale và release docs cần có **đường truy vết ảnh hưởng**.
+If code switches `add_task` to UUIDs and unit tests update, an ADR still claiming "ID=max+1" misleads maintainers. Code examples, references, design rationale, and release docs need **impact traceability**.
 
-### 21.9. Sơ đồ vòng đời tài liệu theo tính năng
+### 21.9. Documentation lifecycle aligned with feature lifecycle
 
 ~~~text
 Requirement
     |
-    +--> User task → How-to / tutorial
+    +--> User task -> How-to / tutorial
     |
-    +--> Design constraints → ADR / architecture / API spec
+    +--> Design constraints -> ADR / architecture / API spec
     |
-    +--> Acceptance criteria → Tests / examples
+    +--> Acceptance criteria -> Tests / examples
     |
     v
-Implement → Review → Verify → Release → Observe → Change
+Implement -> Review -> Verify -> Release -> Observe -> Change
     ^                                             |
     +---------------------------------------------+
 ~~~
 
-Không phải mọi tài liệu sinh ra cùng lúc, nhưng khi tính năng đi vào sử dụng, những lời hứa quan trọng phải có nơi **được diễn đạt, kiểm tra và cập nhật**.
+Not every doc appears simultaneously, yet as features enter service, important promises need a clear home to be **stated, verified, and updated**.
 
-## 22. Bằng chứng kiểm chứng: phân biệt mức độ chắc chắn
+## 22. Verification evidence: distinguishing levels of certainty
 
-### 22.1. “Có ví dụ” không tương đương “đã thử”
+### 22.1. "Has an example" does not equal "tested"
 
-Một trang code có thể không chạy do thiếu import; một output có thể chỉ được tác giả viết theo tưởng tượng. Cần đánh dấu rõ:
+A code block may fail for missing imports; printed output may be imagined by the author. Label clearly:
 
-- **Ví dụ minh họa:** mô tả cách dùng/ý tưởng, chưa kiểm chạy.
-- **Ví dụ có thể chạy:** cung cấp đầy đủ code, phụ thuộc, cách chạy và expected behavior.
-- **Ví dụ đã chạy và ghi nhận:** có bằng chứng thực thi theo commit/version/môi trường.
-- **Tính chất được chứng minh bằng lập luận:** có tiền đề và chuỗi suy luận, khác test thực nghiệm.
+- **Illustrative example:** conveys usage/ideas, not verified by execution.
+- **Runnable example:** provides full code, dependencies, run command, and expected behavior.
+- **Executed and recorded example:** backed by execution logs tied to commit/version/environment.
+- **Proven property by reasoning:** grounded in preconditions and logical derivation, distinct from empirical testing.
 
-### 22.2. Ví dụ nào phù hợp với kiểm toán?
+### 22.2. What evidence suits audits?
 
-Nếu cần chứng minh một cấu hình bảo mật được bật, snippet cấu hình là chưa đủ; phải kiểm **trạng thái triển khai thật**, version, log hoặc cơ chế test phù hợp. Nếu cần chứng minh một API không trả dữ liệu của user khác, phải có **authorization tests và review trust boundaries**, không chỉ một response mẫu.
+To prove a security setting is enabled, a config snippet is insufficient; inspect **actual deployed state**, version, logs, or suitable checks. To prove an API blocks cross-user reads, require **authorization tests and trust-boundary reviews**, not a single sample response.
 
-### 22.3. Mối quan hệ giữa spec và oracle
+### 22.3. Relationship between specs and test oracles
 
-**Test oracle** là cách xác định expected result. Nó có thể đến từ đặc tả, công thức, model độc lập, dữ liệu đã kiểm duyệt, invariant hoặc human review.
+A **test oracle** determines expected outcomes—from specs, formulas, independent models, curated datasets, invariants, or human review.
 
-Nếu expected output được copy trực tiếp từ **hành vi lỗi hiện tại**, test có thể hợp thức hóa regression. Cần giữ nguồn của expected behavior tách khỏi implementation khi thích hợp.
+Copying expected output directly from **current buggy behavior** risks cementing regressions. Keep sources of expected behavior independent of implementation where appropriate.
 
-### 22.4. Expected output biến đổi
+### 22.4. Variable expected outputs
 
-Với output có ID/time/random, nên kiểm đúng invariant thay vì literal không ổn định. Ví dụ:
+For outputs with dynamic IDs/times/randomness, check invariants instead of brittle literals. Example:
 
 ~~~python
 tasks = add_task([], "A")
@@ -1711,435 +1712,435 @@ assert tasks[0]["completed"] is False
 assert tasks[0]["id"] > 0
 ~~~
 
-Tài liệu có thể ghi “giá trị ID minh họa là 1 khi danh sách ban đầu rỗng”; không tuyên bố mọi cơ sở dữ liệu và mọi phiên bản đều phát ID đó.
+Docs can note "the illustrative ID is `1` when starting from an empty list," without claiming every database and version emits `1`.
 
-### 22.5. Lời hứa vượt mức test
+### 22.5. Promises exceeding test scope
 
-Một unit test add_task trong memory không chứng minh dữ liệu bền sau crash; một successful API call không chứng minh 99.99% availability; một diagram không chứng minh encryption hoạt động. **Mức chứng cứ phải tỷ lệ với lời khẳng định**, và tài liệu phải ghi giới hạn.
+An in-memory `add_task` unit test does not prove crash durability; one successful API call does not prove 99.99% availability; a diagram does not prove encryption is active. **Match evidence strength to the claim**, and state limits explicitly.
 
-### 22.6. Khi test fail
+### 22.6. When tests fail
 
-Một test fail có thể do:
+Failures can arise from:
 
-- Code sai.
-- Expected output trong tài liệu sai.
-- Môi trường/version không đúng.
-- Fixture bẩn hoặc test không cô lập.
-- Dependency ngoài tạm lỗi.
-- Test giả định thứ tự/thời gian không ổn định.
+- Buggy code.
+- Wrong expected output in docs.
+- Mismatched environment/version.
+- Dirty fixtures or unisolated tests.
+- Transient external dependency failures.
+- Tests assuming unstable ordering or timing.
 
-Nên phân loại nguyên nhân thay vì sửa expected output theo hướng làm test xanh bằng mọi giá.
+Diagnose root causes rather than editing expected outputs merely to get green builds.
 
-### 22.7. Ví dụ trong tài liệu là một regression guard
+### 22.7. Documentation examples as regression guards
 
-Nếu ví dụ API tạo task được thực thi trong CI, một breaking change sẽ khiến nó thất bại. Tuy nhiên **bản thân test fail chưa quyết định** code phải giữ hành vi cũ hay tài liệu phải cập nhật; cần xét versioning/compatibility và quyết định đã duyệt.
+When API task-creation examples execute in CI, breaking changes fail the build. Yet **a failing test alone does not decide** whether code must keep old behavior or docs should update; check versioning/compatibility policies and approved decisions.
 
-### 22.8. Khi nào cần proof reasoning?
+### 22.8. When is proof reasoning needed?
 
-Những thuật toán có bất biến chặt như binary search, parser length, giao dịch hoặc độ phức tạp có thể được giải thích bằng **chứng minh tiền đề → hậu đề**. Test giúp tìm lỗi, còn lập luận chứng minh giúp hiểu vì sao thuật toán đúng trong miền giả định. Hai loại bằng chứng bổ sung nhau.
+Algorithms with tight invariants—binary search, length parsers, transactions, complexity bounds—benefit from **precondition → postcondition reasoning**. Tests find bugs; proofs explain why algorithms hold across assumed domains. Both forms of evidence reinforce one another.
 
-## 23. Những ngộ nhận và sai lầm thường gặp
+## 23. Common misconceptions and mistakes
 
-| Ngộ nhận | Điều đúng cần nhớ |
+| Misconception | Correct understanding |
 |---|---|
-| “Code tốt không cần tài liệu” | Người dùng và maintainer vẫn cần contract, setup và lý do thiết kế |
-| “Tài liệu chỉ viết khi dự án xong” | Quyết định và ví dụ cần cập nhật cùng code |
-| “Tài liệu càng dài càng tốt” | Giá trị phụ thuộc đúng người đọc và tác vụ |
-| “README là đủ cho mọi đối tượng” | User docs, architecture, reference và ops có mục đích khác |
-| “Quick start phải giải thích toàn bộ kiến trúc” | Thành công đầu tiên nên xuất hiện sớm |
-| “Design doc chỉ cần sơ đồ đẹp” | Cần bối cảnh, bất biến, lựa chọn, trade-off |
-| “ADR chỉ cần ghi phương án chọn” | Thiếu lý do và phương án bị loại thì khó xem xét lại |
-| “Đã viết ‘Implemented’ nghĩa đã kiểm code” | Cần đối chiếu nguồn hiện hành |
-| “Một code block là bằng chứng code chạy” | Code block có thể không có import/fixtures |
-| “Output trong Markdown chắc là output thật” | Phải có cách test hoặc ghi rõ minh họa |
-| “Doctest pass nghĩa mọi input đều đúng” | Test chỉ kiểm những trường hợp đã nêu |
-| “Unit test chứng minh không mất dữ liệu khi crash” | Cần test persistence/fault injection |
-| “Mock trả kết quả đúng chứng minh API ngoài đúng” | Mock chỉ kiểm giả định hợp đồng, không thay integration |
-| “Một successful HTTP request chứng minh API hoàn toàn đúng” | Cần lỗi, phân quyền, retry và contract tests |
-| “Mọi response phải có ID giống ví dụ” | ID có thể phụ thuộc trạng thái; dùng invariant |
-| “Chỉ fix expected output để CI xanh” | Có thể che regression; cần review semantics |
-| “Tài liệu ‘đã kiểm chứng’ không cần phiên bản” | Bằng chứng gắn commit/env và có thể cũ |
-| “API reference sinh tự động là đủ” | Ngữ nghĩa, side effect và trade-off vẫn cần diễn giải |
-| “Hệ có status Proposed có thể dùng như runbook production” | Đề xuất không phải hiện trạng triển khai |
-| “Diagrams luôn phản ánh code hiện tại” | Sơ đồ có thể lỗi thời, cần owner/version |
-| “Title không rỗng nghĩa mọi Unicode đều có cùng độ dài” | Cần contract đơn vị và normalization |
-| “ID=max+1 đủ cho mọi hệ nhiều người dùng” | Concurrency cần constraint/transaction khác |
-| “Có idempotent boolean nghĩa mọi side effect idempotent” | Mỗi tác dụng cần contract riêng |
-| “CI lint Markdown chứng minh nội dung đúng” | Lint hình thức không thay kiểm hành vi/nghiệp vụ |
-| “Chạy mọi code block trong CI là tốt” | Có lệnh xóa dữ liệu, deploy, gọi API ngoài |
-| “Lệnh dùng được Linux sẽ dùng được PowerShell” | Shell và môi trường có thể khác |
-| “Seed random biến chương trình thành bảo mật” | Pseudorandom seed chỉ giúp tái lập test, không thay crypto |
-| “Time trong output luôn cố định” | Cần fake clock hoặc assert thuộc tính |
-| “Network test fail luôn do docs sai” | Có thể do dependency ngoài/cấu hình |
-| “Chỉ viết happy path là đủ” | Error behavior là một phần contract |
-| “Lỗi 500 nên nói người dùng chỉ retry vô hạn” | Cần deadline/idempotency/diagnostics |
-| “Cứ dùng admin token trong ví dụ cho tiện” | Vi phạm least privilege và dễ copy vào production |
-| “Placeholder token có thể là secret thật” | Dùng dữ liệu giả rõ, không commit secrets |
-| “Chụp screenshot là đủ hướng dẫn” | Cần văn bản, version và accessibility |
-| “Một dòng ‘see here’ là link dễ hiểu” | Link text nên mô tả đích |
-| “Mọi bản dịch có thể đổi tên API fields” | Cú pháp contract cần giữ nguyên |
-| “Viết tài liệu xong là không cần owner” | Tài liệu phải được bảo trì qua versions |
-| “Dùng bản snapshot mới nhất để sửa mọi ví dụ” | Expected output phải được review, không chấp nhận regression |
-| “Xóa ADR cũ thì hệ thống gọn hơn” | Có thể làm mất lịch sử quyết định; nên supersede |
-| “Không có ticket hỗ trợ nghĩa tài liệu tốt” | Có thể người dùng bỏ cuộc; cần đo task completion |
-| “Nhóm developer hiểu nhanh nghĩa người mới sẽ hiểu” | Cần thử với người đọc mục tiêu |
-| “Đưa lệnh nguy hiểm vào docs không gây hậu quả” | Người đọc có thể copy trên hệ thật; phải cảnh báo và cô lập |
-| “Một ví dụ không chạy có thể vẫn gọi là đã kiểm chứng” | Cần phân biệt minh họa, có thể chạy, đã chạy và proof |
+| "Good code needs no docs" | Users and maintainers still need contracts, setup, and design rationale |
+| "Write docs only after the project finishes" | Decisions and examples must stay current alongside code |
+| "Longer docs are better" | Value depends on audience fit and task clarity |
+| "A README fits every reader" | User docs, architecture, reference, and ops serve distinct purposes |
+| "Quick starts must explain full architecture" | Put first working results upfront |
+| "Design docs only need nice diagrams" | Include context, invariants, options, and trade-offs |
+| "ADRs only need the chosen option" | Without rejected options and reasons, revisiting decisions is hard |
+| "Writing 'Implemented' means code was checked" | Verify against current source |
+| "A code block proves the code runs" | Blocks often omit imports or fixtures |
+| "Outputs in Markdown are real runs" | Provide test commands or label illustrative |
+| "Passing doctests prove all inputs work" | Tests cover only written examples |
+| "Unit tests prove zero data loss on crash" | Persistence/fault-injection tests are required |
+| "Passing mocks prove external APIs work" | Mocks verify only assumed contracts, not live integration |
+| "One 200 HTTP response proves the API" | Check errors, auth, retries, and contracts |
+| "Every response ID matches the sample" | IDs vary with state; assert invariants |
+| "Edit expected output to keep CI green" | Can hide regressions; review semantics |
+| "'Verified' docs never go stale" | Evidence ties to specific commits and environments |
+| "Auto-generated API refs are enough" | Semantics, side effects, and trade-offs need human prose |
+| "A Proposed doc works as a production runbook" | Proposals are not deployed reality |
+| "Diagrams always match current code" | Diagrams go stale; attach owners and versions |
+| "Non-empty title means uniform length across Unicode" | Specify counting units and normalization |
+| "ID=max+1 works for any multi-user system" | Concurrency requires DB constraints/transactions |
+| "Idempotent boolean means all side effects are idempotent" | Each side effect needs its own contract |
+| "Green Markdown lint proves doc accuracy" | Style checks do not verify behavior or business rules |
+| "Running every Markdown block in CI is great" | Docs can contain destructive deletes, deploys, or live calls |
+| "Linux commands work verbatim in PowerShell" | Shells and environments differ |
+| "Random seeds make programs secure" | PRNG seeds only aid test repeatability, never crypto |
+| "Timestamps in outputs stay constant" | Use fake clocks or property checks |
+| "Network test failure always means doc bugs" | External dependencies or configs can fail |
+| "Documenting the happy path suffices" | Error behavior is part of the contract |
+| "On 500 errors, tell users to retry forever" | Need deadlines, idempotency, diagnostics |
+| "Using admin tokens in examples is convenient" | Violates least privilege and gets pasted to production |
+| "Placeholder tokens can be real secrets" | Use obvious fake values; never commit secrets |
+| "Screenshots alone suffice as guides" | Provide text, versions, and accessibility |
+| "A 'see here' link is clear enough" | Link text should name the destination |
+| "Translations can rename API fields" | Preserve contract syntax verbatim |
+| "Finished docs need no owner" | Maintain docs across versions |
+| "Always update examples from latest snapshots" | Review expected outputs to catch regressions |
+| "Deleting old ADRs tidies the repo" | Erases decision context; mark superseded instead |
+| "Zero support tickets means great docs" | Users may simply give up; measure task completion |
+| "Devs understand it, so newcomers will too" | Test with target readers |
+| "Dangerous commands in docs have no real impact" | Readers copy commands onto live systems; warn and isolate |
+| "Unrun examples still count as verified" | Separate illustrative, runnable, executed, and proven |
 
-## 24. Bài luyện tập có lời giải định hướng
+## 24. Practice exercises with guided solutions
 
-Mỗi bài tập dùng một tình huống giao tiếp hoặc kiểm chứng phần mềm. Hãy tự trả lời trước khi xem hướng giải, ưu tiên **người đọc, contract, version, preconditions, evidence và giới hạn chưa được bảo đảm**.
+Each exercise examines software communication or verification. Attempt your answer before checking the solution, prioritizing **audience, contracts, versions, preconditions, evidence, and unverified limits**.
 
-### Bài 1 — Chọn đúng loại tài liệu
+### Exercise 1 — Pick the right doc type
 
-Một người dùng hỏi “làm sao xuất báo cáo CSV?”, còn người bảo trì hỏi “vì sao báo cáo được kết xuất bất đồng bộ?”.
+A user asks "how do I export a CSV report?", while a maintainer asks "why are reports rendered asynchronously?"
 
-**Yêu cầu:** Nên mở loại tài liệu nào cho mỗi người?
+**Question:** Which document type suits each reader?
 
-**Hướng giải:** Người dùng cần **how-to guide** xuất CSV gồm bước, quyền, output và lỗi. Người bảo trì cần **design/explanation/ADR** về queue, thời gian xử lý, trạng thái và trade-off. Có thể liên kết hai trang nhưng không trộn mọi nội dung trong một trang khó dùng.
+**Solution:** The user needs a CSV export **how-to guide** covering steps, permissions, outputs, and errors. The maintainer needs **design/explanation/ADR** docs explaining queues, timing, states, and trade-offs. Link the pages without cramming everything into one confusing page.
 
-### Bài 2 — Quick start quá dài
+### Exercise 2 — Quick start too long
 
-Trang bắt đầu bằng 12 trang mô tả kiến trúc trước khi có lệnh chạy đầu tiên.
+A guide opens with 12 pages of architecture before the first runnable command.
 
-**Yêu cầu:** Cải tiến thứ tự nội dung.
+**Question:** Improve the ordering.
 
-**Hướng giải:** Đưa **tiền điều kiện tối thiểu, lệnh tạo kết quả và phép kiểm** lên đầu; liên kết tới kiến trúc và ADR sau. Người mới cần thành công đầu tiên trước khi hiểu mọi thành phần.
+**Solution:** Put **minimal prerequisites, the command producing an outcome, and verification checks** first; link architecture and ADRs afterward. Newcomers need a first win before grasping every component.
 
-### Bài 3 — Mục tiêu mơ hồ
+### Exercise 3 — Vague goal
 
-Tài liệu mở đầu: “Sau bài này, bạn hiểu công cụ rất tốt.”
+A doc opens: "After this lesson, you will understand the tool very well."
 
-**Yêu cầu:** Viết mục tiêu đo được.
+**Question:** Write a measurable goal.
 
-**Hướng giải:** Ví dụ “trên bản demo, bạn tạo một task, xem task trong danh sách và đánh dấu hoàn thành, đồng thời xác nhận trạng thái đổi từ false sang true”. Mục tiêu cho phép kiểm bằng quan sát.
+**Solution:** E.g., "In the demo environment, you create a task, list it, mark it complete, and observe status changing from `false` to `true`." This goal is verifiable by observation.
 
-### Bài 4 — Tiền điều kiện bị ẩn
+### Exercise 4 — Hidden precondition
 
-Hướng dẫn có lệnh dùng Python 3.11 nhưng không ghi phiên bản, khi chạy Python cũ báo syntax error.
+A tutorial uses Python 3.11 syntax without stating the version, causing syntax errors on older Python installs.
 
-**Yêu cầu:** Tài liệu thiếu phần nào?
+**Question:** What is missing?
 
-**Hướng giải:** Thiếu **môi trường hỗ trợ**. Nêu Python 3.11+ hoặc phiên bản tối thiểu thật sự được kiểm chứng; có cách kiểm phiên bản và hướng xử lý nếu không tương thích.
+**Solution:** Supported **environment prerequisites**. State Python 3.11+ or the lowest tested version, how to check versions, and what to do if incompatible.
 
-### Bài 5 — Lệnh có tác dụng phụ
+### Exercise 5 — Commands with side effects
 
-Một trang hướng dẫn dùng lệnh xóa cả thư mục dữ liệu để “làm sạch” trước khi chạy.
+A guide instructs deleting the entire data directory to "reset cleanly" before running.
 
-**Yêu cầu:** Vì sao nguy hiểm và cách sửa?
+**Question:** Why is this dangerous and how to fix it?
 
-**Hướng giải:** Người dùng có thể chạy trên dữ liệu thật, mất dữ liệu không phục hồi. Chỉ dùng **thư mục demo/tạm**, giải thích phạm vi và điều kiện, cung cấp backup/preview hoặc tránh lệnh phá dữ liệu khi không cần.
+**Solution:** Readers might wipe real data irreversibly. Target **dedicated demo/temp folders**, explain scope and conditions, offer preview/backup steps, or avoid destructive commands unnecessarily.
 
-### Bài 6 — Lỗi CLI không thể hành động
+### Exercise 6 — Unactionable CLI errors
 
-Thông báo: “Failed (error 7)”.
+Output says: "Failed (error 7)."
 
-**Yêu cầu:** Bổ sung hướng dẫn troubleshooting có ích.
+**Question:** Provide useful troubleshooting guidance.
 
-**Hướng giải:** Nêu ngữ nghĩa error 7 theo contract thật, cách kiểm thư mục/quyền/input, log không chứa secret và bước tiếp theo an toàn. Không gán nguyên nhân cụ thể nếu error 7 chưa được xác nhận.
+**Solution:** Document error 7's true meaning per contract, how to check directory/permissions/inputs, secret-free logs, and safe next steps. Do not guess causes if error 7 is unconfirmed.
 
-### Bài 7 — User docs hay design docs?
+### Exercise 7 — User docs vs. design docs
 
-Tài liệu mô tả chi tiết hash map, index, transaction nhưng không có lệnh tạo task.
+A page details hash maps, indexes, and transactions yet omits how to create a task.
 
-**Yêu cầu:** Có phù hợp làm user guide cho người mới không?
+**Question:** Does it work as a newcomer user guide?
 
-**Hướng giải:** Chưa. Nó có thể là design/explanation tốt nhưng thiếu **tác vụ, bước, đầu ra và xử lý lỗi**. Tạo một quick start riêng, liên kết khi người đọc muốn tìm hiểu nội bộ.
+**Solution:** No. It may be fine design/explanation material, yet lacks **tasks, steps, outputs, and error handling**. Write a separate quick start and link internals for curious readers.
 
-### Bài 8 — ADR chỉ có kết luận
+### Exercise 8 — ADR with only a conclusion
 
-Một ADR ghi: “Chọn SQLite vì đó là phương án tối ưu.”
+An ADR reads: "Chose SQLite because it is the optimal option."
 
-**Yêu cầu:** Thiếu những phần gì?
+**Question:** What is missing?
 
-**Hướng giải:** Context, phạm vi người dùng, lựa chọn khác, tiêu chí quyết định, trade-offs (đồng thời, deploy, backup), rủi ro, cách kiểm và thời điểm xem lại. Từ “tối ưu” thiếu mục tiêu đo được nên chưa thuyết phục.
+**Solution:** Context, user scope, alternatives, decision criteria, trade-offs (concurrency, deployment, backups), risks, verification methods, and review triggers. "Optimal" without measurable criteria is unconvincing.
 
-### Bài 9 — Proposed bị nhầm là Implemented
+### Exercise 9 — Proposed mistaken for Implemented
 
-Một trang thiết kế future-state được gắn link ở runbook production mà không có status.
+A future-state design page is linked from a production runbook without any status label.
 
-**Yêu cầu:** Rủi ro và cách xử lý?
+**Question:** What is the risk and fix?
 
-**Hướng giải:** Operator có thể dựa vào thành phần chưa tồn tại. Ghi **Proposed** và version rõ, liên kết hiện trạng Implemented riêng; chỉ dùng runbook đã kiểm với môi trường thực.
+**Solution:** Operators may rely on nonexistent components. Label **Proposed** and versions clearly, link current `Implemented` docs separately, and keep runbooks verified against live systems.
 
-### Bài 10 — API reference thiếu error behavior
+### Exercise 10 — API reference missing error behavior
 
-Một endpoint POST chỉ có ví dụ 201 Created, không ghi gì về input title rỗng và unauthorized request.
+A `POST` endpoint shows only `201 Created`, omitting blank-title and unauthorized cases.
 
-**Yêu cầu:** Bổ sung các trường quan trọng.
+**Question:** Add key missing elements.
 
-**Hướng giải:** Request schema (required, kiểu, min/max, normalization), auth/permission, error codes/body, idempotency/retry, side effects và version. Mã HTTP cụ thể phải xác nhận theo API thật, không tự suy.
+**Solution:** Request schema (required, types, min/max, normalization), auth/permissions, error codes/bodies, idempotency/retries, side effects, and versioning. Verify exact HTTP status codes against the real API rather than guessing.
 
-### Bài 11 — ID trong ví dụ không xác định
+### Exercise 11 — Non-deterministic ID in examples
 
-Tài liệu ghi mọi POST tạo task đều trả `id: 7`.
+Docs state every `POST` task creation returns `id: 7`.
 
-**Yêu cầu:** Có nên giữ kỳ vọng literal này không?
+**Question:** Keep this literal expectation?
 
-**Hướng giải:** Chỉ khi fixture ban đầu và thuật toán ID được cố định. Nếu ID là generated value từ DB, dùng placeholder hoặc assertion **ID hợp lệ/duy nhất**, không hardcode ID cho mọi môi trường.
+**Solution:** Only when initial fixtures and ID generation are locked. For DB-generated IDs, use placeholders or assert **valid/unique ID** properties rather than hardcoding literals across environments.
 
-### Bài 12 — Timeout rồi retry
+### Exercise 12 — Timeout then retry
 
-Client gửi POST, server có thể commit nhưng response bị mất. Docs nói “cứ gửi lại chắc không trùng”.
+Clients send `POST`, the server may commit, yet the response drops. Docs claim "just resend, it will never duplicate."
 
-**Yêu cầu:** Điều gì chưa được chứng minh?
+**Question:** What remains unproven?
 
-**Hướng giải:** Chưa có **idempotency semantics**. Cần key ổn định, uniqueness/transaction hoặc contract kiểm trạng thái sau timeout; nếu chưa hỗ trợ, không được hứa retry không tạo bản ghi trùng.
+**Solution:** Missing **idempotency semantics**. Need stable keys, uniqueness/transactions, or post-timeout lookup contracts; without them, never promise retry deduplication.
 
-### Bài 13 — Reference không có đơn vị
+### Exercise 13 — Reference missing units
 
-Một API field tên `timeout=1200`.
+An API field says `timeout=1200`.
 
-**Yêu cầu:** Thiếu gì?
+**Question:** What is missing?
 
-**Hướng giải:** Thiếu đơn vị, default, giới hạn, hành vi khi quá hạn và thời điểm bắt đầu đếm. 1.200 ms khác 1.200 giây; ambiguity có thể gây lỗi vận hành.
+**Solution:** Units, defaults, limits, expiration behavior, and when the timer starts. `1,200` ms differs drastically from `1,200` seconds; ambiguity triggers operational failures.
 
-### Bài 14 — Mệnh đề không kiểm chứng
+### Exercise 14 — Unverifiable claim
 
-Design doc ghi: “Ứng dụng phản hồi rất nhanh trong mọi điều kiện.”
+A design doc states: "The app responds very fast under all conditions."
 
-**Yêu cầu:** Viết lại thành yêu cầu có thể đo.
+**Question:** Rewrite measurably.
 
-**Hướng giải:** Xác định workload, môi trường, percentile và ngưỡng thời gian được duyệt, ví dụ “với 1.000 task trên cấu hình X, p95 của list nhỏ hơn Y ms”. X/Y phải đến từ requirement/benchmark thật, không bịa.
+**Solution:** Specify workload, environment, percentile, and approved threshold—e.g., "with 1,000 tasks on config X, list p95 is under Y ms." X and Y must derive from real requirements/benchmarks, not invention.
 
-### Bài 15 — Một test chỉ kiểm kết quả trả về
+### Exercise 15 — Testing only the return value
 
-Code `add_task` có thể mutate input list, nhưng unit test chỉ kiểm danh sách trả về có task mới.
+`add_task` might mutate the input list while unit tests check only the returned list contains the new task.
 
-**Yêu cầu:** Thiếu assertion nào nếu contract hứa không mutate?
+**Question:** Which assertion is missing if the contract promises no mutation?
 
-**Hướng giải:** Lưu input ban đầu và assert sau call input **không đổi**, ngoài test result. Ví dụ `original=[]; result=add_task(original,"A"); assert original==[]`.
+**Solution:** Save original input and assert post-call input **remains unchanged** alongside checking the result: e.g., `original=[]; result=add_task(original,"A"); assert original==[]`.
 
-### Bài 16 — Doctest không import đủ
+### Exercise 16 — Doctest missing imports
 
-Một Markdown snippet gọi `complete_task(...)` mà không có import hoặc không nói nằm trong module nào.
+A Markdown snippet calls `complete_task(...)` without imports or module context.
 
-**Yêu cầu:** Làm sao để ví dụ tái lập?
+**Question:** How to make the example reproducible?
 
-**Hướng giải:** Cung cấp file nguồn hoặc import đúng, phiên bản Python, dữ liệu đầu vào, lệnh chạy và expected output. Nếu doctest nằm trong docstring module thì ghi rõ namespace; nếu trong Markdown thì cần runner/fixture riêng.
+**Solution:** Provide source file or exact imports, Python version, inputs, execution command, and expected outputs. Note module namespace for docstring doctests, or runners/fixtures for Markdown snippets.
 
-### Bài 17 — Kết quả có timestamp động
+### Exercise 17 — Dynamic timestamps in output
 
-Một test so expected timestamp với thời gian cố định nhưng code gọi đồng hồ thực.
+A test compares timestamps against a fixed value while code reads the live system clock.
 
-**Yêu cầu:** Sửa test bằng cách nào?
+**Question:** How to fix the test?
 
-**Hướng giải:** Inject/freeze clock và dùng timezone xác định; hoặc assert timestamp thuộc phạm vi và format hợp lệ nếu real clock là một phần yêu cầu. Không hardcode ngày hôm nay làm expected cố định cho mọi lần chạy.
+**Solution:** Inject/freeze the clock with explicit timezone; or assert format and valid time bounds if live clocks are required. Never hardcode today's date as a permanent literal.
 
-### Bài 18 — Random seed
+### Exercise 18 — Random seeds
 
-Một ví dụ hướng dẫn tạo 4 số ngẫu nhiên rồi khẳng định đúng một list literal trên mọi Python/runtime.
+A guide generates 4 random numbers and asserts one exact literal list across all Python runtimes.
 
-**Yêu cầu:** Khi nào khẳng định này có thể quá mức?
+**Question:** When is this over-claiming?
 
-**Hướng giải:** Nếu algorithm/implementation khác hoặc seed không được cố định, output có thể khác. Với mục đích dạy contract, assert số lượng và miền giá trị; với test deterministic cụ thể, pin version/seed và nêu phạm vi.
+**Solution:** Differing algorithms/implementations or unpinned seeds can alter outputs. For teaching contracts, assert count and value bounds; for strict deterministic tests, pin versions/seeds and state scope.
 
-### Bài 19 — Mock và integration
+### Exercise 19 — Mocks vs. integration
 
-Unit test dùng fake Email API trả thành công.
+Unit tests use a fake Email API returning success.
 
-**Yêu cầu:** Có chứng minh email thật đã gửi không?
+**Question:** Does this prove real emails were sent?
 
-**Hướng giải:** Không. Nó chỉ kiểm consumer xử lý theo **giả định fake**. Cần integration/sandbox test với provider theo quyền, và kiểm status/idempotency theo contract khi có side effect ngoài.
+**Solution:** No. It checks only consumer handling under **fake assumptions**. Run authorized sandbox integration tests and verify status/idempotency contracts for external side effects.
 
-### Bài 20 — Ghi dữ liệu bền
+### Exercise 20 — Durable persistence
 
-Code in-memory có unit tests pass; tài liệu ghi task vẫn tồn tại sau khi process restart.
+In-memory code passes unit tests; docs claim tasks survive process restarts.
 
-**Yêu cầu:** Bằng chứng nào còn thiếu?
+**Question:** What evidence is missing?
 
-**Hướng giải:** Một storage implementation thật, integration test lưu–đóng–mở–đọc, xử lý lỗi I/O và nếu hứa crash durability thì fault injection theo OS/DBMS. Unit tests in-memory không chứng minh persistence.
+**Solution:** A real storage implementation, save–close–reopen–read integration tests, I/O error handling, and OS/DBMS fault injection if claiming crash durability. In-memory unit tests do not prove persistence.
 
-### Bài 21 — Concurrency và khóa ID
+### Exercise 21 — Concurrency and ID collisions
 
-Hai process cùng đọc max ID=100 rồi cùng tạo task mới với ID=101.
+Two processes read `max ID=100` concurrently and both create task ID `101`.
 
-**Yêu cầu:** Vì sao design doc nên nêu concurrency scope?
+**Question:** Why should design docs state concurrency scope?
 
-**Hướng giải:** ID max+1 an toàn trong demo tuần tự nhưng không đủ cho multi-writer. Cần unique constraint/transaction/ID allocator phù hợp ở storage; design doc ghi **giả định và điểm kích hoạt xem lại**.
+**Solution:** `max+1` works in sequential demos yet fails under concurrent writers. Storage requires unique constraints, transactions, or ID allocators; design docs must capture **assumptions and revisit triggers**.
 
-### Bài 22 — Markdown lint xanh
+### Exercise 22 — Green Markdown lint
 
-CI chạy Markdown linter, tất cả headings và code fences đều đúng.
+CI runs Markdown linting, and all headings and code fences pass.
 
-**Yêu cầu:** Có thể tuyên bố snippets chạy đúng không?
+**Question:** Can we claim snippets run properly?
 
-**Hướng giải:** Không. Lint chỉ kiểm hình thức/cú pháp tài liệu. Cần doctest/snippet runner/unit/integration tests phù hợp để kiểm behavior, và review ngữ nghĩa.
+**Solution:** No. Linting verifies formatting/syntax only. Run doctests, snippet runners, unit/integration tests, and semantic reviews.
 
-### Bài 23 — Doctest pass nhưng nghiệp vụ sai
+### Exercise 23 — Passing doctests with wrong business behavior
 
-Doctest expected output được sửa để khớp behavior mới, dù behavior ấy phá yêu cầu cũ.
+Doctest expected output was updated to match new behavior even though that behavior breaks old requirements.
 
-**Yêu cầu:** Vấn đề ở đâu?
+**Question:** Where is the issue?
 
-**Hướng giải:** Expected result bị “điều chỉnh cho xanh” mà không review spec. Cần xác định contract/compatibility trước; chỉ đổi test nếu **yêu cầu hoặc quyết định đã thay hợp lệ**.
+**Solution:** Expected outputs were "adjusted to pass" without reviewing specs. Verify contracts/compatibility first; update tests only when **requirements or decisions validly changed**.
 
-### Bài 24 — Snippet có lệnh deploy
+### Exercise 24 — Snippet containing deploy commands
 
-Một hệ thống tự động thu tất cả code blocks trong Markdown rồi chạy trong CI, gồm cả lệnh xóa DB demo và lệnh deploy.
+Automation extracts every Markdown code block and runs them in CI, including demo DB drops and deploy scripts.
 
-**Yêu cầu:** Thiết kế lại thế nào?
+**Question:** Redesign this.
 
-**Hướng giải:** Chỉ chạy **snippets được đánh dấu/allowlisted**, sandbox cô lập, không dùng credentials production, có quotas. Runbook nguy hiểm cần quy trình riêng, không đánh đồng snippet với test an toàn.
+**Solution:** Execute only **explicitly tagged/allowlisted snippets** inside isolated sandboxes with no production credentials and strict quotas. Dangerous runbooks follow separate workflows, never mixed with safe snippet tests.
 
-### Bài 25 — Code change làm docs lệch
+### Exercise 25 — Code changes causing doc drift
 
-PR đổi title limit từ 120 sang 200, unit tests được sửa nhưng reference vẫn nói tối đa 120.
+A PR raises the title limit from 120 to 200, updates unit tests, yet the reference still states 120 max.
 
-**Yêu cầu:** Cần thay đổi gì trong quy trình?
+**Question:** What process change is needed?
 
-**Hướng giải:** Gắn docs review với code PR; cập nhật validation, reference, examples và tests biên 200/201; nếu có breaking change hay migration, thêm release notes. Owner xác nhận nội dung trước merge.
+**Solution:** Couple doc reviews with code PRs; update validation, references, examples, and `200`/`201` boundary tests; add release notes for breaking changes or migrations. Owners sign off before merge.
 
-### Bài 26 — Dịch thuật API field
+### Exercise 26 — Translating API fields
 
-Bản tiếng Việt đổi JSON field `completed` thành `hoan_tat` để “tự nhiên hơn” trong request mẫu, nhưng server chỉ chấp nhận `completed`.
+A translation turns JSON field `completed` into `hoan_tat` to sound "more natural" in sample requests, while the server expects `completed`.
 
-**Yêu cầu:** Sửa ra sao?
+**Question:** How to fix?
 
-**Hướng giải:** Giữ tên field/cú pháp API chính xác; dịch **phần mô tả**, không dịch token của contract nếu server không hỗ trợ. Nếu API thật có alias thì phải nêu version và kiểm bằng contract test.
+**Solution:** Keep API field names and syntax exact; translate **explanations**, never contract tokens unless the server genuinely supports them. If aliases exist, document versions and contract-test them.
 
-### Bài 27 — Screenshot làm nguồn duy nhất
+### Exercise 27 — Screenshots as single source
 
-Một trang chỉ có ảnh chụp UI với nút xanh góc phải; trên điện thoại giao diện khác.
+A guide relies solely on a screenshot showing a green button on the right; mobile layouts rearrange it.
 
-**Yêu cầu:** Nên bổ sung gì?
+**Question:** What should be added?
 
-**Hướng giải:** Tên thao tác/nút bằng văn bản, thứ tự các bước, trạng thái mong đợi, caption/alt phù hợp, version UI và xử lý responsive. Không chỉ dùng màu/vị trí tuyệt đối để hướng dẫn.
+**Solution:** Text button labels, step order, expected states, accessible alt text/captions, UI version, and responsive handling. Never rely solely on color or absolute screen position.
 
-### Bài 28 — ADR bị thay thế
+### Exercise 28 — Superseded ADRs
 
-TaskBox v2 chuyển từ JSON file sang SQLite, ADR cũ bị xóa.
+TaskBox v2 moves from JSON files to SQLite, and the old ADR is deleted.
 
-**Yêu cầu:** Có nên xóa lịch sử đó không?
+**Question:** Should history be deleted?
 
-**Hướng giải:** Nên giữ ADR cũ với status **Superseded** và liên kết ADR mới, giải thích vì sao yêu cầu đồng thời/transaction thay đổi. Xóa bối cảnh cũ làm người mới khó hiểu lý do migration.
+**Solution:** Keep the old ADR marked **Superseded** linking to the new ADR explaining why concurrency/transaction requirements changed. Deleting context obscures migration rationale for newcomers.
 
-### Bài 29 — Security trong ví dụ
+### Exercise 29 — Security in examples
 
-Hướng dẫn dùng token admin thật và bảo người dùng bỏ qua kiểm chứng TLS để call API dễ hơn.
+A tutorial uses a real admin token and tells readers to disable TLS verification for convenience.
 
-**Yêu cầu:** Đề xuất sửa.
+**Question:** Propose fixes.
 
-**Hướng giải:** Dùng sandbox token giả hoặc hướng dẫn lấy credentials an toàn, cấp quyền tối thiểu, không tắt xác thực TLS. Giải thích lỗi chứng chỉ và cách sửa trust/config đúng; không làm ví dụ “chạy được” bằng cách hạ an toàn mặc định.
+**Solution:** Use fake sandbox tokens or secure credential instructions, least privilege, and keep TLS verification enabled. Explain certificate errors and proper trust config; never make demos "work" by lowering default security.
 
-### Bài 30 — Bài toán tổng hợp bộ tài liệu
+### Exercise 30 — Comprehensive documentation suite problem
 
-Một đội phát triển TaskBox web với API, DB và worker nền. Người mới không chạy được quick start; reviewer không biết vì sao chọn queue; snippet API dùng field cũ; CI chỉ lint Markdown; support liên tục nhận lỗi timeout/retry.
+A team builds web TaskBox with API, DB, and background worker. Newcomers fail the quick start; reviewers do not know why a queue was chosen; API snippets use old fields; CI only lints Markdown; support keeps fielding timeout/retry bugs.
 
-**Yêu cầu:** Đề xuất kế hoạch cải tiến ít nhất tám mục và cách đánh giá thành công.
+**Question:** Propose an improvement plan with at least eight items and success metrics.
 
-**Hướng giải:** (1) Phân nhóm user/developer/operator và tác vụ; (2) quick start có environment, input, bước và expected output; (3) reference API đúng schema/error/auth/retry/idempotency; (4) ADR về queue vs sync, phạm vi ordering và consistency; (5) design doc dữ liệu/giao dịch/failure modes; (6) examples executable với fixture, version, sandbox và assert; (7) CI chạy doctest/unit/contract/integration ở cấp phù hợp ngoài lint; (8) PR checklist yêu cầu cập nhật docs khi đổi behavior; (9) docs versioning/deprecation và owner; (10) review accessibility/security, không dùng secret thật; (11) đo task completion của người mới, lỗi link/snippet, tickets hỗ trợ; (12) kiểm chứng timeout/retry ở API bằng idempotency/reconciliation tests. Không gọi **đã hoàn thành** khi chỉ có kế hoạch; cần bằng chứng PR/tests và người đọc thử được hướng dẫn.
+**Solution:** (1) Segment users/developers/operators and tasks; (2) quick start with environment, inputs, steps, and expected outputs; (3) API reference covering schemas/errors/auth/retries/idempotency; (4) ADR on queue vs. sync, ordering, and consistency scope; (5) design doc for data/transactions/failure modes; (6) runnable examples with fixtures, versions, sandboxes, and assertions; (7) CI running doctests/unit/contract/integration checks beyond linting; (8) PR checklist requiring doc updates on behavior changes; (9) doc versioning/deprecation and ownership; (10) accessibility/security review removing real secrets; (11) measure newcomer task completion, broken link/snippet rates, and support tickets; (12) verify API timeouts/retries with idempotency/reconciliation tests. Never call it **done** at the planning stage; require merged PRs, passing tests, and real reader trials.
 
-## 25. Tổng kết và checklist tài liệu có thể kiểm chứng
+## 25. Summary and checklist for verifiable documentation
 
-### 25.1. Cây quyết định khi bắt đầu viết
+### 25.1. Decision tree when starting to write
 
 ~~~text
-                    Có một câu hỏi về phần mềm?
+                    Have a question about software?
                                 |
                   +-------------+-------------+
                   |             |             |
                   v             v             v
-            Làm tác vụ X?  Vì sao như vậy?  Đúng theo hợp đồng?
+            Do task X?     Why is it so?  Honors contract?
                   |             |             |
                   v             v             v
-              User docs     Design docs     Verifiable example
+              User docs     Design docs   Verifiable example
                   |             |             |
-        Tiền điều kiện,   Context, ADR,     Setup, input,
-        lệnh, output,     invariants,       expected result,
-        lỗi và cách sửa   trade-offs        assertion/tests
+         Preconditions,   Context, ADR,   Setup, inputs,
+         commands, output, invariants,    expected result,
+         errors and fixes  trade-offs     assertions/tests
                   |             |             |
                   +-------------+-------------+
                                 |
-                         Phiên bản, owner,
-                         kiểm tra và bảo trì
+                         Version, owner,
+                         verify and maintain
 ~~~
 
-Người đọc có thể cần nhiều nhánh. Ví dụ một developer hỏi cách gọi API cần reference và snippet; khi hỏi vì sao API trả 202 cần explanation/design; khi lo retry tạo trùng cần contract và integration evidence.
+Readers often span branches. A developer calling an API needs reference plus snippets; wondering why it returns `202` needs explanation/design; worrying about retry duplicates needs contract and integration evidence.
 
-### 25.2. Checklist tài liệu sử dụng
+### 25.2. User documentation checklist
 
-- [ ] Trang có **đối tượng và mục tiêu rõ**, không chỉ giới thiệu chung?
-- [ ] Ghi phiên bản sản phẩm/runtime/OS hoặc môi trường hỗ trợ?
-- [ ] Nêu đủ tiền điều kiện, quyền và dữ liệu demo?
-- [ ] Người mới có thể đạt **kết quả đầu tiên** mà không phải đọc toàn bộ kiến trúc?
-- [ ] Các bước theo đúng thứ tự, lệnh có thể sao chép an toàn?
-- [ ] Mỗi bước quan trọng có output hoặc trạng thái để đối chiếu?
-- [ ] Có giải thích tham số, default, đơn vị và tùy chọn ảnh hưởng dữ liệu?
-- [ ] Có hướng dẫn cho input sai, thiếu quyền hoặc lỗi thường gặp?
-- [ ] Không có secret thật/lệnh phá dữ liệu không cảnh báo?
-- [ ] Có liên kết tới reference/troubleshooting và đường phản hồi khi sai?
-- [ ] Cú pháp shell/UI được kiểm trên môi trường được ghi?
-- [ ] Trang có cấu trúc heading, link, bảng và hình dễ tiếp cận?
+- [ ] Page has **clear audience and goal**, not generic intro prose?
+- [ ] States product/runtime/OS versions or supported environments?
+- [ ] Covers prerequisites, permissions, and demo data?
+- [ ] Newcomers reach **first working result** without reading full architecture?
+- [ ] Steps are ordered and commands safe to copy?
+- [ ] Important steps state outputs or states to verify?
+- [ ] Parameters, defaults, units, and data-altering flags explained?
+- [ ] Guidance included for bad inputs, missing permissions, or common errors?
+- [ ] Free of real secrets and unwarned destructive commands?
+- [ ] Links to reference/troubleshooting and feedback channels?
+- [ ] Shell/UI syntax tested on documented environments?
+- [ ] Accessible heading hierarchy, links, tables, and diagrams?
 
-### 25.3. Checklist tài liệu thiết kế
+### 25.3. Design documentation checklist
 
-- [ ] Vấn đề, mục tiêu và **non-goals** được nêu?
-- [ ] Có status (Proposed/Accepted/Implemented/Superseded), owner và phiên bản?
-- [ ] Các thành phần, ranh giới và trách nhiệm được mô tả?
-- [ ] Mô hình dữ liệu, constraints, API và state transition rõ ràng?
-- [ ] Những bất biến quan trọng có cách được enforce/kiểm chứng?
-- [ ] Có đề cập khả năng lỗi, concurrency, security, privacy và resource limits theo phạm vi?
-- [ ] Các phương án thay thế và tiêu chí lựa chọn được phân tích?
-- [ ] ADR giải thích **vì sao chọn** chứ không chỉ ghi kết luận?
-- [ ] Những giả định chưa kiểm chứng được ghi là giả định?
-- [ ] Có kế hoạch migration, compatibility và rollback khi cần?
-- [ ] Có tiêu chí chấp nhận và loại test phù hợp với từng lời hứa?
-- [ ] Sơ đồ khớp implementation hoặc ghi rõ chỉ là phương án đề xuất?
+- [ ] Problem, goals, and **non-goals** stated?
+- [ ] Status (`Proposed`/`Accepted`/`Implemented`/`Superseded`), owner, and version included?
+- [ ] Components, boundaries, and responsibilities described?
+- [ ] Data model, constraints, APIs, and state transitions explicit?
+- [ ] Key invariants have enforcement/verification mechanisms?
+- [ ] Failure modes, concurrency, security, privacy, and resource limits addressed per scope?
+- [ ] Alternatives and selection criteria analyzed?
+- [ ] ADRs explain **why chosen**, not merely the conclusion?
+- [ ] Unverified assumptions explicitly labeled as assumptions?
+- [ ] Migration, compatibility, and rollback plans included where needed?
+- [ ] Acceptance criteria and test tiers matched to every promise?
+- [ ] Diagrams match implementation or are clearly marked proposed?
 
-### 25.4. Checklist ví dụ có thể kiểm chứng
+### 25.4. Verifiable example checklist
 
-- [ ] Đã nói rõ đây là **giả mã, ví dụ có thể chạy hay bằng chứng đã chạy**?
-- [ ] Code có import/khai báo cần thiết và phiên bản phù hợp?
-- [ ] Input/fixture và trạng thái ban đầu xác định?
-- [ ] Có lệnh thực thi/test runner hoặc phương pháp quan sát cụ thể?
-- [ ] Expected result hoặc property được diễn đạt rõ?
-- [ ] Có assertions xác nhận hậu điều kiện, không chỉ in output?
-- [ ] Test kiểm cả đường lỗi/biên quan trọng?
-- [ ] Ví dụ không dùng dữ liệu production, secret hoặc external side effect không được phép?
-- [ ] Randomness/clock/network/filesystem được cô lập hoặc mô tả điều kiện biến đổi?
-- [ ] Code snippets quan trọng có thể được kiểm lại khi version thay đổi?
-- [ ] Bằng chứng CI nếu có gắn commit, runtime và môi trường?
-- [ ] Không dùng test đơn vị để hứa bảo đảm mạnh hơn như crash durability hoặc exactly-once ngoài hệ?
+- [ ] Explicitly labeled as **pseudocode, runnable example, or recorded run evidence**?
+- [ ] Code includes required imports/declarations and target version?
+- [ ] Inputs/fixtures and initial state defined?
+- [ ] Execution command/test runner or observation method specified?
+- [ ] Expected result or property clearly stated?
+- [ ] Assertions verify postconditions rather than merely printing output?
+- [ ] Tests cover key error and boundary paths?
+- [ ] Examples avoid production data, secrets, or unauthorized external side effects?
+- [ ] Randomness/clock/network/filesystem isolated or variation documented?
+- [ ] Critical code snippets re-verified across version changes?
+- [ ] Any CI evidence linked to commit, runtime, and environment?
+- [ ] Unit tests never used to promise stronger guarantees like crash durability or external exactly-once?
 
-### 25.5. Checklist vận hành tài liệu
+### 25.5. Documentation operations checklist
 
-- [ ] Có owner chịu trách nhiệm khi nội dung lệch code?
-- [ ] PR thay đổi API/CLI/schema có kiểm ảnh hưởng docs?
-- [ ] Có lint/link check/build test phù hợp?
-- [ ] Snippet runner chỉ chạy các ví dụ **được cho phép** trong sandbox?
-- [ ] Có review kỹ thuật lẫn thử nghiệm người đọc mục tiêu?
-- [ ] Docs version phù hợp release, có deprecation/migration notes?
-- [ ] ADR lịch sử được supersede, không xóa bối cảnh quyết định cần giữ?
-- [ ] Trang lỗi thời được cập nhật/đánh dấu/ẩn khỏi điều hướng đúng cách?
-- [ ] Support tickets và feedback được dùng để tìm khoảng trống?
-- [ ] Những lời hứa quan trọng có bảng truy vết tới test hoặc bằng chứng phù hợp?
+- [ ] Clear owner accountable when docs drift from code?
+- [ ] PRs changing API/CLI/schema check doc impacts?
+- [ ] Appropriate linting, link checking, and build tests active?
+- [ ] Snippet runners execute only **allowlisted** examples in sandboxes?
+- [ ] Both technical reviews and target-reader trials performed?
+- [ ] Docs versions align with releases, with deprecation/migration notes?
+- [ ] Historical ADRs marked superseded rather than deleted when context matters?
+- [ ] Outdated pages updated, flagged, or retired from navigation properly?
+- [ ] Support tickets and feedback mined to spot doc gaps?
+- [ ] Major promises traced to tests or suitable evidence?
 
-### 25.6. Bảng kết nối ba loại tài liệu
+### 25.6. Connecting all three documentation types
 
-| Khi thay đổi... | Tài liệu sử dụng cần xét | Tài liệu thiết kế cần xét | Ví dụ/tests cần xét |
+| When changing... | User docs to inspect | Design docs to inspect | Examples/tests to inspect |
 |---|---|---|---|
-| Cú pháp lệnh | Quick start, reference | Contract/backward compatibility | CLI smoke tests |
-| Kiểu dữ liệu | Input/output, lỗi validation | Schema, constraints, migration | Unit/contract tests |
-| Thuật toán | Hành vi và giới hạn nếu ảnh hưởng người dùng | Complexity, invariant, trade-off | Edge/property tests |
-| Cách lưu dữ liệu | Backup, restore, data path | ADR storage, concurrency, durability | Persistence/crash tests |
-| Quyền truy cập | Roles và thao tác bị cấm | Trust boundary, policy | Authorization tests |
-| Timeout/retry | Khi nào retry an toàn | Idempotency, consistency | Integration/fault tests |
-| Phiên bản API | Migration/how-to | Schema evolution, deprecation | Compatibility tests |
-| UI/layout | Các bước và screenshot | Flow và semantics nếu đổi | Usability/accessibility checks |
-| Dependency | Setup và lỗi cài đặt | Risk, version, ABI | Reproducible build/integration |
+| Command syntax | Quick start, reference | Contract/backward compatibility | CLI smoke tests |
+| Data types | Inputs/outputs, validation errors | Schema, constraints, migrations | Unit/contract tests |
+| Algorithms | Behavior and limits if user-facing | Complexity, invariants, trade-offs | Edge/property tests |
+| Data persistence | Backups, restores, data paths | Storage ADR, concurrency, durability | Persistence/crash tests |
+| Access control | Roles and forbidden actions | Trust boundaries, policies | Authorization tests |
+| Timeouts/retries | When retrying is safe | Idempotency, consistency | Integration/fault tests |
+| API versions | Migration/how-to | Schema evolution, deprecation | Compatibility tests |
+| UI/layout | Steps and screenshots | Flows and semantics if altered | Usability/accessibility checks |
+| Dependencies | Setup and install troubleshooting | Risk, versions, ABI | Reproducible build/integration |
 
-### 25.7. Mười điều cần nhớ
+### 25.7. Ten things to remember
 
-1. **Tài liệu phải trả lời đúng câu hỏi của đúng người đọc**, không chỉ diễn đạt điều tác giả muốn kể.
-2. **Tài liệu sử dụng** hướng dẫn đạt mục tiêu và xử lý lỗi; **tài liệu thiết kế** giải thích cấu trúc, lý do, bất biến và đánh đổi.
-3. **Ví dụ có thể kiểm chứng** cần input, môi trường, thao tác, expected result và cách xác nhận; một code block tự nó chưa là bằng chứng.
-4. **Tutorial, how-to, reference và explanation** có mục tiêu khác nhau, nên tổ chức và liên kết thay vì nhồi tất cả vào một trang.
-5. **Đặc tả, quyết định và hiện trạng** phải được phân biệt bằng status/version để người đọc không dùng giải pháp dự kiến như sản phẩm đã triển khai.
-6. **Doctest, unit, integration, contract và end-to-end tests** kiểm những phạm vi khác nhau; không dùng test yếu để chứng minh lời hứa mạnh.
-7. **Tính tái lập** đòi môi trường, fixtures, clock, randomness, encoding, quyền và các phụ thuộc được quản lý.
-8. **Docs-as-code và CI** giúp phát hiện drift, nhưng lint/check tự động không thay review ngữ nghĩa, usability và security.
-9. **Tài liệu có vòng đời**: owner, version, review, deprecation, migration và phản hồi là phần của chất lượng.
-10. **Một tài liệu đáng tin cậy trung thực về giới hạn bằng chứng**, không tuyên bố đã kiểm chứng khi chỉ mới viết ví dụ hoặc dự định kiểm thử.
+1. **Documentation must answer the right reader's exact question**, not just recount what the author wants to say.
+2. **User docs** guide achieving goals and fixing errors; **design docs** explain structure, rationale, invariants, and trade-offs.
+3. **Verifiable examples** need inputs, environment, actions, expected results, and verification checks; a code block alone is not proof.
+4. **Tutorials, how-tos, references, and explanations** serve distinct aims—organize and link them instead of stuffing everything onto one page.
+5. **Specs, decisions, and current reality** must be separated by status/version so readers never mistake proposals for deployed features.
+6. **Doctests, unit, integration, contract, and end-to-end tests** cover distinct scopes; never back strong claims with weak tests.
+7. **Reproducibility** requires managing environments, fixtures, clocks, randomness, encoding, permissions, and dependencies.
+8. **Docs-as-code and CI** detect drift, yet automated checks never replace semantic, usability, and security reviews.
+9. **Documentation has a lifecycle**: ownership, versioning, reviews, deprecation, migrations, and feedback are part of quality.
+10. **Trustworthy docs are honest about evidence limits**, never claiming verified status for unrun drafts or future plans.
 
-**Kết luận:** Phát triển phần mềm không kết thúc ở việc chương trình chạy trên máy tác giả. Một sản phẩm bền vững cần được **dùng đúng, sửa đúng và kiểm chứng đúng** bởi những người khác. Tài liệu sử dụng chuyển nhu cầu thành các bước có thể làm; tài liệu thiết kế chuyển quyết định thành bối cảnh và bất biến có thể bảo vệ; ví dụ có thể kiểm chứng chuyển một lời giải thích thành điều kiện quan sát và phép kiểm. Khi ba loại này cùng khớp code, phiên bản, môi trường và quy trình thay đổi, tài liệu không còn là phụ lục dễ lỗi thời mà trở thành **một phần thực chất của chất lượng và khả năng bảo trì phần mềm**.
+**Conclusion:** Software development does not end when a program runs on its author's machine. A sustainable product must be **used properly, modified safely, and verified accurately** by others. User documentation turns needs into actionable steps; design documentation turns decisions into defensible context and invariants; verifiable examples turn explanations into observable conditions and checks. When all three align with code, versions, environments, and change workflows, documentation stops being a stale afterthought and becomes an **integral part of software quality and maintainability**.

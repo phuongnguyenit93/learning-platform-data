@@ -1,38 +1,38 @@
-# Đồng bộ, bất đồng bộ và các yêu cầu về thời gian trong hợp đồng
+# Synchronous, Asynchronous, and Timing Requirements in Contracts
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Đọc chữ ký Java để phân biệt hợp đồng **đồng bộ** và **bất đồng bộ**, đồng thời chỉ ra những bảo đảm về thời gian mà chữ ký chưa thể hiện.
-- Nêu rõ ý nghĩa của việc một lời gọi **trả về**, một tác vụ **hoàn thành**, một yêu cầu được **tiếp nhận** và một tác động bên ngoài thực sự **xảy ra**.
-- Định nghĩa cách báo lỗi, timeout, deadline, hủy và thử lại trong hợp đồng giữa consumer và dependency.
-- Dùng **constructor injection**, **composition root** và Java thuần để thay implementation mà không thay đổi ý nghĩa hợp đồng.
-- Viết phép kiểm thử bất đồng bộ có kiểm soát bằng `CompletableFuture`, không dựa vào `Thread.sleep(...)` hay thời điểm chạy ngẫu nhiên.
+- Read Java signatures to distinguish **synchronous** and **asynchronous** contracts, while spotting timing guarantees that signatures do not express.
+- State clearly what it means when a call **returns**, a task **completes**, a request is **accepted**, and an external effect actually **occurs**.
+- Define error reporting, timeouts, deadlines, cancellation, and retries in contracts between consumers and dependencies.
+- Use **constructor injection**, a **composition root**, and pure Java to swap implementations without altering contract meaning.
+- Write deterministic asynchronous tests using `CompletableFuture`, without relying on `Thread.sleep(...)` or arbitrary execution timing.
 
-Bài thuộc chương **Hợp đồng phụ thuộc** trong chủ đề **Dependency Injection (DI)** và **Inversion of Control (IoC)**. DI tách việc *sử dụng* một phụ thuộc khỏi việc *tạo và lắp ghép* nó, nhưng chỉ tách được an toàn khi những implementation có thể thay thế đều tuân thủ **cùng một hợp đồng hành vi và thời gian**.
+This lesson belongs to the **Dependency Contracts** chapter under **Dependency Injection (DI)** and **Inversion of Control (IoC)**. DI separates *using* a dependency from *creating and wiring* it, yet swapping implementations safely works only when substitutable implementations uphold **the same behavioral and timing contract**.
 
-## 1. Hợp đồng phụ thuộc không chỉ gồm tên phương thức
+## 1. Dependency Contracts Are More Than Method Names
 
-Một interface xác định tập phương thức mà consumer có thể gọi. Tuy nhiên, những điều consumer cần biết thường rộng hơn kiểu tham số và kiểu trả về:
+An interface defines the set of methods a consumer can invoke. However, what the consumer needs to know usually goes beyond parameter and return types:
 
-| Thành phần hợp đồng | Câu hỏi cần trả lời |
+| Contract element | Question to answer |
 | --- | --- |
-| **Đầu vào / đầu ra** | Điều kiện hợp lệ của tham số là gì? Kết quả có ý nghĩa gì? |
-| **Hoàn thành** | Khi phương thức trả về, tác vụ đã xong hay chỉ mới được lên lịch? Khi future hoàn thành, điều gì đã được bảo đảm? |
-| **Thời gian** | Có giới hạn chờ, deadline của nghiệp vụ hoặc cam kết độ trễ nào? |
-| **Thất bại** | Lỗi nào xuất hiện ngay khi gọi? Lỗi nào đến qua future? Có kết quả một phần không? |
-| **Hủy / timeout** | Dừng chờ có dừng công việc nền không? Công việc có thể vẫn tạo tác dụng phụ không? |
-| **Thử lại** | Có an toàn nếu gọi lại? Cần khóa chống trùng hoặc idempotency key không? |
-| **Đồng thời / vòng đời** | Có thể gọi từ nhiều luồng không? Dependency có được dùng sau khi consumer trả về không? Ai đóng tài nguyên? |
+| **Inputs / outputs** | What are valid argument conditions? What do returned values mean? |
+| **Completion** | When the method returns, is the work done or merely scheduled? When a future completes, what is guaranteed? |
+| **Timing** | Are there wait limits, business deadlines, or latency commitments? |
+| **Failures** | Which errors surface immediately upon calling? Which arrive through the future? Can partial results occur? |
+| **Cancellation / timeout** | Does stopping waiting stop background work? Can background work still cause side effects? |
+| **Retries** | Is calling again safe? Are deduplication or idempotency keys required? |
+| **Concurrency / lifecycle** | Can it be called from multiple threads? Can the dependency still run after the consumer returns? Who closes resources? |
 
-Ví dụ, cùng một chữ ký `send(String recipient, String message)` có thể có các nghĩa rất khác nhau: gửi xong qua mạng trước khi trả về, chỉ ghi yêu cầu vào hàng đợi, hoặc khởi động một luồng nền rồi trả về. Nếu không nói rõ, consumer có thể hiểu sai trạng thái thực tế của tác vụ.
+For example, the exact same signature `send(String recipient, String message)` can mean very different things: sent over the network before returning, merely enqueued, or spawned onto a background thread before returning. If unstated, the consumer can misinterpret the actual task state.
 
-**Nguyên tắc:** hợp đồng phải mô tả điều gì *đã chắc chắn xảy ra* tại mỗi thời điểm quan sát được. Việc implementation sử dụng thread hay thư viện nào là chi tiết nội bộ, trừ khi nó ảnh hưởng trực tiếp đến cách consumer phải gọi.
+**Principle:** a contract must describe what *has definitely happened* at every observable milestone. Which threads or libraries an implementation uses is an internal detail, unless it directly affects how the consumer must invoke it.
 
-## 2. Đồng bộ và bất đồng bộ khác nhau thế nào?
+## 2. How Do Synchronous and Asynchronous Contracts Differ?
 
-### 2.1. Hợp đồng đồng bộ
+### 2.1. Synchronous Contracts
 
 ```java
 interface TaxCalculator {
@@ -40,21 +40,21 @@ interface TaxCalculator {
 }
 ```
 
-Một hợp đồng đồng bộ như trên có thể quy định: **trước khi `calculateTax(...)` trả về bình thường, giá trị thuế đã được tính xong**. Nếu đầu vào không hợp lệ, phương thức có thể ném ngoại lệ ngay trong lời gọi. Consumer nhận được kết quả trực tiếp và tiếp tục xử lý.
+A synchronous contract like the one above can stipulate: **before `calculateTax(...)` returns normally, the tax value has been computed**. If inputs are invalid, the method can throw an exception immediately during the call. The consumer receives the direct result and continues processing.
 
 ```mermaid
 sequenceDiagram
     participant C as Consumer
     participant D as TaxCalculator
     C->>D: calculateTax(amount)
-    Note over C,D: Consumer chờ lời gọi hoàn tất
-    D-->>C: tax hoặc exception
-    Note over C: Có kết quả để xử lý tiếp
+    Note over C,D: Consumer waits for call completion
+    D-->>C: tax or exception
+    Note over C: Result is available to continue
 ```
 
-Không phải mọi hàm đồng bộ đều nhanh. Nó vẫn có thể chặn luồng nếu implementation làm I/O hoặc đợi khóa. Vì vậy, **kiểu trả về trực tiếp không chứng minh lời gọi có độ trễ nhỏ**; cần thêm hợp đồng thời gian khi điều đó quan trọng.
+Not every synchronous method is fast. It can still block the thread if the implementation performs I/O or waits on a lock. Thus, **a direct return type does not prove low latency**; add timing commitments when that matters.
 
-### 2.2. Hợp đồng bất đồng bộ
+### 2.2. Asynchronous Contracts
 
 ```java
 import java.util.concurrent.CompletionStage;
@@ -64,7 +64,7 @@ interface NotificationGateway {
 }
 ```
 
-Ở đây, lời gọi trả về một `CompletionStage` biểu diễn **kết quả sẽ có sau**. Consumer có thể đăng ký bước xử lý tiếp theo bằng `thenApply`, `thenCompose` hoặc xử lý lỗi bằng `exceptionally`/`handle`, mà không phải đợi ngay tại điểm gọi.
+Here, the call returns a `CompletionStage` representing **a result that will arrive later**. The consumer can attach downstream steps via `thenApply`, `thenCompose`, or handle failures via `exceptionally`/`handle`, without blocking immediately at the call site.
 
 ```mermaid
 sequenceDiagram
@@ -72,71 +72,71 @@ sequenceDiagram
     participant D as NotificationGateway
     C->>D: submitAsync(request)
     D-->>C: CompletionStage<DeliveryAck>
-    Note over C: Consumer có thể tiếp tục công việc khác
-    D-->>C: stage hoàn thành hoặc hoàn thành với lỗi
-    Note over C: Logic tiếp theo nhận kết quả khi sẵn sàng
+    Note over C: Consumer can continue other work
+    D-->>C: stage completes normally or exceptionally
+    Note over C: Downstream logic receives result when ready
 ```
 
-**Có future chưa đủ để gọi là “không chặn” trong mọi trường hợp.** Implementation vẫn có thể chặn trước khi trả về future; consumer cũng có thể tự chặn nếu gọi `get()` hoặc `join()`. Hợp đồng cần nói rõ phần nào được thực hiện trước khi trả về và liệu phương thức được phép làm I/O chặn ngay trên luồng gọi hay không.
+**Returning a future is not enough to call a method "non-blocking" in all cases.** The implementation might still block before returning the future; the consumer might also block itself by calling `get()` or `join()`. The contract must clarify what runs before returning and whether the method is allowed to perform blocking I/O on the calling thread.
 
-### 2.3. Bảng so sánh
+### 2.3. Comparison Table
 
-| Tiêu chí | Đồng bộ | Bất đồng bộ |
+| Criterion | Synchronous | Asynchronous |
 | --- | --- | --- |
-| Giá trị trả về | Kết quả cuối của lời gọi hoặc ngoại lệ | Đối tượng đại diện cho kết quả trong tương lai |
-| Sau khi phương thức trả về | Công việc theo hợp đồng đồng bộ đã hoàn tất | Công việc có thể đang chờ hoặc đang chạy |
-| Báo lỗi chính | Ném ngoại lệ tại lời gọi | Thường hoàn thành stage với lỗi; lỗi đầu vào có thể xuất hiện ngay |
-| Kết hợp nhiều bước | Gọi lần lượt trong cùng luồng điều khiển | `thenApply`, `thenCompose`, `handle`, `allOf`... |
-| Chờ kết quả | Người gọi chờ trực tiếp | Có thể không chờ; hoặc chủ động chờ tại ranh giới cần kết quả |
-| Quan tâm thêm | Độ trễ chặn luồng | Luồng thực thi, completion, timeout, tác vụ còn chạy, vòng đời tài nguyên |
+| Return value | Final outcome of the call or an exception | An object representing a future result |
+| After method returns | Work per synchronous contract is finished | Work may still be queued or running |
+| Primary error reporting | Throws exception at call site | Usually completes stage exceptionally; input validation errors may surface immediately |
+| Chaining steps | Sequential calls in the same control flow | `thenApply`, `thenCompose`, `handle`, `allOf`, etc. |
+| Waiting for result | Caller waits directly | Can avoid waiting; or explicitly wait at a boundary needing the result |
+| Extra concerns | Thread-blocking latency | Execution threads, completion milestones, timeouts, in-flight tasks, resource lifecycles |
 
-Không có quy tắc “bất đồng bộ luôn nhanh hơn”. Async có chi phí lên lịch và phối hợp; nó hữu ích khi cần chờ I/O, xử lý đồng thời hoặc không muốn khóa luồng yêu cầu trong thời gian chờ.
+There is no rule that "asynchronous is always faster." Async adds scheduling and coordination overhead; it is helpful when awaiting I/O, handling concurrent tasks, or avoiding blocking request threads during waits.
 
-## 3. Điều quan trọng nhất: định nghĩa **khi nào là hoàn thành**
+## 3. Most Important: Define **What Completion Means**
 
-Xét thao tác gửi thông báo, có ít nhất ba mốc:
+Consider sending a notification; there are at least three milestones:
 
-1. **Submitted:** ứng dụng gọi `submitAsync(...)` và nhận future.
-2. **Accepted:** gateway xác nhận đã tiếp nhận yêu cầu để xử lý.
-3. **Delivered:** hệ thống đích xác nhận thông báo đã được giao theo tiêu chí đã thống nhất.
+1. **Submitted:** the application calls `submitAsync(...)` and receives a future.
+2. **Accepted:** the gateway confirms it has accepted the request for processing.
+3. **Delivered:** the target system confirms the notification was delivered according to agreed criteria.
 
 ```mermaid
 flowchart LR
-    S["Submitted<br/>đã gửi yêu cầu"] --> A["Accepted<br/>đã tiếp nhận"]
-    A --> D["Delivered<br/>đã giao"]
-    A --> F["Delivery failed<br/>giao thất bại"]
+    S["Submitted<br/>request sent"] --> A["Accepted<br/>request accepted"]
+    A --> D["Delivered<br/>delivered"]
+    A --> F["Delivery failed<br/>delivery failed"]
 ```
 
-Nếu interface trả `CompletionStage<DeliveryAck>` và tài liệu quy định **stage hoàn thành khi gateway tiếp nhận**, consumer chỉ được kết luận **Accepted**. Nó chưa thể kết luận **Delivered**, vì việc giao có thể xảy ra sau đó hoặc thất bại.
+If the interface returns `CompletionStage<DeliveryAck>` and documentation stipulates **the stage completes when the gateway accepts the request**, the consumer may only conclude **Accepted**. It cannot conclude **Delivered**, because actual delivery may happen later or fail.
 
-Đổi implementation từ email sang message queue mà vẫn giữ interface là hợp lệ **chỉ khi cả hai giữ nguyên ý nghĩa của completion**. Ví dụ, nếu implementation cũ hoàn thành sau khi gửi đến người nhận còn implementation mới hoàn thành ngay khi đưa vào queue, consumer có thể báo “đã giao” quá sớm dù chữ ký Java không đổi.
+Swapping an email implementation for a message queue implementation while keeping the same interface is valid **only if both preserve the same meaning of completion**. For example, if the old implementation completed after delivering to the recipient while the new one completes as soon as it enqueues the message, the consumer might report "delivered" prematurely even though the Java signature did not change.
 
-Khi cần theo dõi giao hàng cuối cùng, hãy thiết kế **hợp đồng khác**: event/callback tra cứu trạng thái, status query, hoặc một stage có cam kết chờ đến Delivered. Đừng dùng tên `sendAsync` như lời bảo đảm mặc định rằng thông báo đã tới nơi.
+When final delivery tracking is needed, design **a different contract**: status lookup callbacks/events, status queries, or a stage explicitly committed to waiting until Delivered. Do not treat the name `sendAsync` as an implicit guarantee that the notification reached the recipient.
 
-## 4. Đặc tả hợp đồng cho ví dụ gửi xác nhận đơn hàng
+## 4. Contract Specification for the Order Confirmation Example
 
-Ta chọn phạm vi vừa đủ để học DI bằng Java thuần:
+Let's pick a right-sized scope for learning DI with pure Java:
 
-> `NotificationGateway.submitAsync(request)` nhận một yêu cầu hợp lệ và trả về `CompletionStage<DeliveryAck>`. Stage **hoàn thành bình thường khi cổng thông báo đã tiếp nhận yêu cầu** (Accepted); hoàn thành với lỗi nếu không thể tiếp nhận. Phương thức không thực hiện I/O mạng chặn luồng gọi. Việc Delivered không nằm trong phạm vi hợp đồng này.
+> `NotificationGateway.submitAsync(request)` takes a valid request and returns `CompletionStage<DeliveryAck>`. The stage **completes normally once the notification gateway has accepted the request** (Accepted); it completes exceptionally if it cannot accept the request. The method does not perform blocking network I/O on the calling thread. Delivered status is outside this contract's scope.
 
-Quy ước chi tiết:
+Detailed rules:
 
-| Điều kiện | Cam kết của hợp đồng |
+| Condition | Contract commitment |
 | --- | --- |
-| `request == null` hoặc các trường bắt buộc không hợp lệ | Có thể từ chối bằng lỗi kiểm tra đầu vào ngay tại lời gọi, trước khi nhận xử lý. |
-| Yêu cầu hợp lệ và gateway tiếp nhận thành công | Stage hoàn thành bình thường với `DeliveryAck` mang mã tiếp nhận. |
-| Gateway không thể tiếp nhận | Stage hoàn thành *exceptionally* với nguyên nhân lỗi. |
-| Caller có giới hạn chờ | Caller có thể timeout khi đợi; **timeout chưa chứng minh gateway đã dừng**. |
-| Có gọi lại cùng request | Cần quy định idempotency và xử lý trùng riêng; ví dụ demo **không thực thi chống trùng**. |
-| Nhiều lời gọi đồng thời | Implementation phải đáp ứng chính sách đồng thời đã mô tả; đối tượng giả lập trong bài chỉ in console và sử dụng executor do nơi lắp ghép quản lý. |
+| `request == null` or required fields invalid | May be rejected with an input validation exception immediately at the call site before processing. |
+| Valid request and gateway accepts | Stage completes normally with a `DeliveryAck` carrying an acceptance ID. |
+| Gateway cannot accept | Stage completes *exceptionally* with the failure cause. |
+| Caller has a wait limit | Caller may time out while waiting; **a timeout does not prove the gateway stopped**. |
+| Same request called again | Requires explicit idempotency and deduplication rules; this demo **does not implement deduplication**. |
+| Concurrent calls | Implementations must meet the documented concurrency policy; the simulated adapter prints to console and uses an executor managed by the wiring layer. |
 
-Phân biệt **quy tắc đầu vào** và **lỗi tác vụ** là cần thiết: một lỗi `IllegalArgumentException` do dữ liệu rỗng xảy ra trước khi có yêu cầu bất đồng bộ; sự cố khi gateway xử lý một yêu cầu hợp lệ thường phải đi qua stage để consumer xử lý thống nhất. Khi thiết kế API cho dự án thật, nên ghi rõ chính xác loại lỗi nào đi theo đường nào.
+Distinguishing **input validation rules** from **task failures** is essential: an `IllegalArgumentException` caused by blank data occurs before any async request exists; failures while the gateway processes a valid request should normally flow through the stage so the consumer handles them uniformly. When designing APIs for real projects, state precisely which error types take which path.
 
-## 5. Ví dụ Java hoàn chỉnh: constructor injection với gateway bất đồng bộ
+## 5. Complete Java Example: Constructor Injection with an Async Gateway
 
-Ví dụ sau dùng `ExecutorService` để mô phỏng cổng tiếp nhận thông báo. Không gửi email hay gọi dịch vụ bên ngoài. **`Main` là composition root**, tạo executor, chọn implementation và đưa gateway vào consumer qua constructor.
+The following example uses an `ExecutorService` to simulate a notification acceptance gateway. It sends no real emails and calls no external services. **`Main` is the composition root**, creating the executor, choosing the implementation, and passing the gateway into the consumer via constructor.
 
-Lưu toàn bộ vào **`Main.java`** (JDK 8 trở lên):
+Save everything into **`Main.java`** (JDK 8 or later):
 
 ```java
 import java.util.Objects;
@@ -167,7 +167,7 @@ final class NotificationRequest {
     }
 }
 
-// Xác nhận gateway đã tiếp nhận; không phải bằng chứng đã giao email.
+// Confirmation that the gateway accepted the request; not proof of email delivery.
 final class DeliveryAck {
     final String acceptanceId;
 
@@ -180,7 +180,7 @@ interface NotificationGateway {
     CompletionStage<DeliveryAck> submitAsync(NotificationRequest request);
 }
 
-// Implementation giả lập: thực hiện xử lý trên executor được tiêm vào.
+// Simulated implementation: runs work on the injected executor.
 final class DemoNotificationGateway implements NotificationGateway {
     private final Executor executor;
 
@@ -192,14 +192,14 @@ final class DemoNotificationGateway implements NotificationGateway {
     public CompletionStage<DeliveryAck> submitAsync(NotificationRequest request) {
         Objects.requireNonNull(request, "request");
         return CompletableFuture.supplyAsync(() -> {
-            System.out.println("[DEMO] Tiếp nhận yêu cầu cho " + request.orderId);
-            // Mã tiếp nhận chỉ là dữ liệu giả lập.
+            System.out.println("[DEMO] Accepted request for " + request.orderId);
+            // Acceptance ID is simulated placeholder data.
             return new DeliveryAck("accepted-" + request.orderId);
         }, executor);
     }
 }
 
-// Consumer dựa vào hợp đồng; không biết executor hoặc cách gửi thực tế.
+// Consumer relies on the contract; unaware of the executor or actual sending mechanism.
 final class OrderConfirmationService {
     private final NotificationGateway gateway;
 
@@ -212,10 +212,10 @@ final class OrderConfirmationService {
         NotificationRequest request =
                 new NotificationRequest(orderId, recipient, idempotencyKey);
 
-        // Kết hợp bước bất đồng bộ, không gọi get()/join() tại đây.
+        // Compose async step without calling get()/join() here.
         return gateway.submitAsync(request)
-                .thenApply(ack -> "Đã tiếp nhận " + orderId
-                        + ", mã=" + ack.acceptanceId);
+                .thenApply(ack -> "Accepted " + orderId
+                        + ", id=" + ack.acceptanceId);
     }
 }
 
@@ -227,14 +227,14 @@ public class Main {
             OrderConfirmationService service = new OrderConfirmationService(gateway);
 
             CompletionStage<String> result = service.confirmAsync(
-                    "DH-42", "khach@example.com", "notify-DH-42");
+                    "DH-42", "customer@example.com", "notify-DH-42");
 
-            // Chờ có giới hạn chỉ tại ranh giới của ứng dụng demo.
+            // Bounded wait only at the demo application boundary.
             String accepted = result.toCompletableFuture()
                     .get(2, TimeUnit.SECONDS);
             System.out.println(accepted);
         } finally {
-            // Main tạo executor nên Main có trách nhiệm kết thúc nó.
+            // Main created the executor, so Main is responsible for shutting it down.
             executor.shutdown();
             if (!executor.awaitTermination(2, TimeUnit.SECONDS)) {
                 executor.shutdownNow();
@@ -244,80 +244,80 @@ public class Main {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac -encoding UTF-8 Main.java
 java Main
 ```
 
-Đầu ra minh họa:
+Illustrative output:
 
 ```text
-[DEMO] Tiếp nhận yêu cầu cho DH-42
-Đã tiếp nhận DH-42, mã=accepted-DH-42
+[DEMO] Accepted request for DH-42
+Accepted DH-42, id=accepted-DH-42
 ```
 
-Các trách nhiệm được phân chia như sau:
+Responsibilities are divided as follows:
 
-| Thành phần | Vai trò | Trách nhiệm về thời gian và vòng đời |
+| Component | Role | Timing and lifecycle responsibilities |
 | --- | --- | --- |
-| `OrderConfirmationService` | **Consumer** của `NotificationGateway` | Trả stage cho caller và kết hợp kết quả bằng `thenApply`; không tự chặn, tạo thread hay đóng executor. |
-| `NotificationGateway` | **Hợp đồng phụ thuộc** | Xác định khi nào stage hoàn thành và ý nghĩa `DeliveryAck`. |
-| `DemoNotificationGateway` | **Provider / implementation** | Lên lịch công việc bằng executor, hoàn thành stage sau khi giả lập tiếp nhận. |
-| `Main` | **Composition root** | Tạo executor và gateway, truyền gateway vào service, chờ ở điểm cuối rồi đóng executor. |
+| `OrderConfirmationService` | **Consumer** of `NotificationGateway` | Returns a stage to the caller and transforms results via `thenApply`; does not block, spawn threads, or shut down executors. |
+| `NotificationGateway` | **Dependency contract** | Defines when the stage completes and what `DeliveryAck` means. |
+| `DemoNotificationGateway` | **Provider / implementation** | Schedules work using the executor and completes the stage after simulating acceptance. |
+| `Main` | **Composition root** | Creates the executor and gateway, passes the gateway into the service, waits at the entry boundary, and shuts down the executor. |
 
-Vì executor được **tiêm vào `DemoNotificationGateway`**, implementation không tự tạo một pool ẩn và cũng không được tự ý `shutdown()` pool đang thuộc quyền sở hữu của `Main`. Đây là lợi ích của DI cả với **đối tượng phục vụ thực thi bất đồng bộ**, không chỉ với repository hay logger.
+Because the executor is **injected into `DemoNotificationGateway`**, the implementation neither creates a hidden pool nor arbitrarily calls `shutdown()` on a pool owned by `Main`. This is a DI benefit even for **asynchronous execution collaborators**, not just repositories or loggers.
 
-Một chi tiết của `CompletionStage`: callback như `thenApply` có thể chạy trên luồng hoàn thành stage hoặc luồng đang đăng ký callback, tùy trạng thái và implementation. Nếu callback thực hiện thao tác nặng/chặn, cần cân nhắc `thenApplyAsync(..., executor)` và chính sách executor riêng. Đừng mặc định mọi callback chạy trên một thread mới.
+One detail of `CompletionStage`: callbacks like `thenApply` may execute on the thread completing the stage or the thread registering the callback, depending on completion state and implementation. If a callback runs heavy or blocking work, consider `thenApplyAsync(..., executor)` with an explicit executor policy. Do not assume every callback runs on a fresh thread.
 
-## 6. Yêu cầu về thời gian: latency, timeout, deadline
+## 6. Timing Requirements: Latency, Timeouts, Deadlines
 
-### 6.1. Phân biệt các thuật ngữ
+### 6.1. Distinguish the Terms
 
-| Thuật ngữ | Ý nghĩa | Ví dụ |
+| Term | Meaning | Example |
 | --- | --- | --- |
-| **Latency** | Thời gian quan sát được để một thao tác đạt mốc hoàn thành đã định nghĩa. | 120 ms từ lúc `submitAsync` đến khi Accepted. |
-| **Timeout** | Khoảng chờ tối đa của một người đợi; hết hạn thì người đợi ngừng chờ hoặc báo lỗi. | Caller đợi tối đa 700 ms để có Ack. |
-| **Deadline** | Thời điểm hạn chót cho toàn bộ luồng hoặc một bước đã được quy định. | Phải có kết quả trước khi request hết hạn. |
-| **SLO** | Mục tiêu đo lường độ trễ/độ tin cậy trong vận hành, không mặc nhiên là bảo đảm tuyệt đối cho mỗi lời gọi. | 99% yêu cầu Accepted trong một ngưỡng đã thỏa thuận. |
+| **Latency** | Observed time for an operation to reach a defined completion milestone. | 120 ms from `submitAsync` until Accepted. |
+| **Timeout** | Maximum wait duration of a waiter; upon expiration, the waiter stops waiting or reports failure. | Caller waits at most 700 ms for an Ack. |
+| **Deadline** | Hard cutoff timestamp for an entire flow or a defined step. | Must produce a result before the request expires. |
+| **SLO** | Operational target measuring latency/reliability, not automatically a per-call hard guarantee. | 99% of requests Accepted within an agreed threshold. |
 
-**Timeout không phải cơ chế hủy mặc định.** Trong chương trình, `get(2, TimeUnit.SECONDS)` chỉ giới hạn thời gian mà `Main` chờ kết quả. Nếu hết 2 giây, `get` ném `TimeoutException`, nhưng công việc đã giao cho executor có thể vẫn đang chạy và sau đó hoàn thành.
+**A timeout is not an automatic cancellation mechanism.** In our program, `get(2, TimeUnit.SECONDS)` only bounds how long `Main` waits for the result. If 2 seconds elapse, `get` throws `TimeoutException`, yet the task submitted to the executor may still be running and complete afterward.
 
 ```java
-// Minh họa tại điểm chờ kết quả ở caller:
+// Illustrative code at the caller's wait boundary:
 try {
     String result = stage.toCompletableFuture()
             .get(700, java.util.concurrent.TimeUnit.MILLISECONDS);
     System.out.println(result);
 } catch (java.util.concurrent.TimeoutException timeout) {
-    System.out.println("Hết thời gian chờ kết quả tiếp nhận");
-    // Không được kết luận yêu cầu chắc chắn đã bị hủy.
+    System.out.println("Timed out waiting for acceptance result");
+    // Do not conclude the request was definitely canceled.
 }
 ```
 
-Trong đoạn minh họa, `stage` là một `CompletionStage<String>` đã có từ trước; các ngoại lệ kiểm tra khác như `InterruptedException` và `ExecutionException` cần được caller xử lý hoặc khai báo `throws` theo ngữ cảnh phương thức chứa đoạn mã.
+In this snippet, `stage` is a pre-existing `CompletionStage<String>`; other checked exceptions such as `InterruptedException` and `ExecutionException` must be handled or declared with `throws` according to the enclosing method context.
 
-Nếu cần giới hạn chính **công việc nền**, hợp đồng gateway phải hỗ trợ deadline/cancellation và implementation phải áp dụng giới hạn ở lớp I/O. Chỉ giới hạn thời gian `get(...)` của caller chưa đủ để kiểm soát socket, hàng đợi hoặc thao tác gửi bên ngoài.
+If you need to bound the **background work itself**, the gateway contract must support deadlines/cancellation and the implementation must enforce limits at the I/O layer. Timing out only `get(...)` on the caller side is not enough to control sockets, queues, or external sends.
 
-### 6.2. Deadline cho nhiều bước
+### 6.2. Deadlines Across Multiple Steps
 
-Một luồng xử lý có thể gọi nhiều phụ thuộc:
+A workflow may call multiple dependencies:
 
 ```text
-Người dùng gửi request
-    -> kiểm tra tồn kho
-    -> tính phí
-    -> tiếp nhận thông báo
-    -> trả response
+User sends request
+    -> check inventory
+    -> charge payment
+    -> accept notification
+    -> return response
 ```
 
-Giả sử toàn bộ luồng có **ngân sách 1.000 ms**. Sau bước tồn kho hết 400 ms, các bước còn lại chỉ còn khoảng 600 ms, chứ không có thêm 1.000 ms cho *mỗi* bước. Nếu mỗi dependency tự đặt timeout 1.000 ms, tổng thời gian có thể vượt hạn chót nghiệp vụ.
+Suppose the entire workflow has a **1,000 ms budget**. After the inventory step takes 400 ms, the remaining steps only have about 600 ms left, not a fresh 1,000 ms for *each* step. If every dependency sets its own 1,000 ms timeout, total duration can exceed the business deadline.
 
-Cách thiết kế thường dùng là truyền một **deadline hoặc ngân sách thời gian còn lại** qua ranh giới lời gọi. Với thời gian trôi qua *trong cùng một tiến trình*, `System.nanoTime()` thích hợp để đo khoảng thời gian đơn điệu; với deadline phải truyền qua mạng, cần mô tả rõ chuẩn thời gian, sai lệch đồng hồ và cách phía nhận tính lại ngân sách.
+A common design pattern is passing a **deadline or remaining time budget** across call boundaries. For elapsed time *within a single process*, `System.nanoTime()` is suited for monotonic duration measurement; for deadlines propagated over a network, clearly specify the time standard, clock skew tolerances, and how the receiver recalculates remaining budget.
 
 ```java
-// Ý tưởng API: deadline là một phần hợp đồng nếu thao tác phải tuân thủ hạn.
+// API idea: deadline is part of the contract if the operation must obey a limit.
 interface DeadlineAwareGateway {
     CompletionStage<DeliveryAck> submitAsync(
             NotificationRequest request,
@@ -325,53 +325,53 @@ interface DeadlineAwareGateway {
 }
 ```
 
-Đây chỉ là **phác thảo API**, chưa có implementation. `Duration` được truyền vào phải biểu diễn ngân sách còn lại tại thời điểm gọi; dependency phải định nghĩa hành vi khi ngân sách bằng không hoặc đã hết. Không nên giả định rằng chỉ thêm tham số `Duration` thì mọi triển khai đã biết cách hủy hoặc hoàn tác công việc.
+This is an **API sketch only**, without an implementation. The passed `Duration` represents remaining budget at invocation time; the dependency must define behavior when the budget is zero or already expired. Do not assume merely adding a `Duration` parameter teaches implementations how to cancel or roll back work.
 
-### 6.3. `orTimeout` và giới hạn chờ
+### 6.3. `orTimeout` and Wait Limits
 
-Với Java 9+, `CompletableFuture.orTimeout(...)` hoàn thành **chính future đó** với `TimeoutException` nếu quá hạn. Nó hữu ích khi muốn biểu diễn timeout trong chuỗi xử lý bất đồng bộ, nhưng **không tự động dừng I/O hoặc thu hồi tác vụ bên dưới**. Khi dùng future chia sẻ giữa nhiều consumer, cần lưu ý `orTimeout` làm thay đổi trạng thái của future được gọi; không nên vô tình áp thời gian chờ riêng của một consumer lên kết quả chung cho các consumer khác.
+In Java 9+, `CompletableFuture.orTimeout(...)` completes **that specific future** with `TimeoutException` if it expires. It is useful for expressing timeouts inside async pipelines, yet **does not automatically stop I/O or reclaim underlying tasks**. When sharing a future among multiple consumers, note that `orTimeout` mutates the state of the target future; avoid accidentally imposing one consumer's private wait limit onto a shared result used by other consumers.
 
-## 7. Hợp đồng lỗi, hủy, thử lại và tác động phụ
+## 7. Failure, Cancellation, Retry, and Side-Effect Contracts
 
-### 7.1. Hai đường báo lỗi
+### 7.1. Two Error-Reporting Paths
 
-Trong ví dụ:
+In the example:
 
-- `new NotificationRequest(...)` có thể ném ngoại lệ **ngay** nếu giá trị bắt buộc thiếu hoặc rỗng.
-- `gateway.submitAsync(request)` trả một stage; lỗi khi xử lý yêu cầu hợp lệ sẽ được biểu diễn bằng **stage hoàn thành exceptionally**.
+- `new NotificationRequest(...)` can throw an exception **immediately** if required values are missing or blank.
+- `gateway.submitAsync(request)` returns a stage; failures while processing a valid request are represented by **a stage completing exceptionally**.
 
-Consumer phải xử lý phù hợp với cả hai đường. Nếu gọi `join()` trên stage lỗi, Java có thể ném `CompletionException` chứa nguyên nhân gốc; khi gọi `get()`, lỗi thường được bọc trong `ExecutionException`. Không nên bắt các loại ngoại lệ bọc này rồi bỏ qua nguyên nhân thực.
+Consumers must handle both paths appropriately. Calling `join()` on a failed stage can throw `CompletionException` wrapping the root cause; calling `get()` typically wraps the failure in `ExecutionException`. Do not catch these wrapper exceptions and ignore the underlying cause.
 
-Ví dụ xử lý kết quả thành một giá trị hiển thị, **không coi lỗi là đã gửi thành công**:
+Example transforming failure into a display value, **without treating failure as sent**:
 
 ```java
 CompletionStage<String> view = service
-        .confirmAsync("DH-42", "khach@example.com", "notify-DH-42")
-        .exceptionally(error -> "Không thể xác nhận đã tiếp nhận: "
+        .confirmAsync("DH-42", "customer@example.com", "notify-DH-42")
+        .exceptionally(error -> "Could not confirm acceptance: "
                 + error.getMessage());
 ```
 
-`exceptionally` là cơ chế chuyển lỗi thành giá trị dự phòng khi yêu cầu nghiệp vụ cho phép. Nếu caller cần biết đã thất bại để thử lại, ghi log hoặc cảnh báo, hãy giữ thông tin lỗi ở dạng cấu trúc thay vì thay mọi lỗi bằng một chuỗi thành công giả.
+`exceptionally` converts a failure into a fallback value when business rules permit. If the caller needs to know about the failure for retries, logging, or alerting, preserve structured error information instead of replacing every failure with a fake success string.
 
-### 7.2. Hủy không đồng nghĩa hoàn tác
+### 7.2. Cancellation Does Not Mean Rollback
 
-Giả sử caller mất kết nối sau khi gửi yêu cầu lên gateway. Tác vụ nền có thể đã ghi vào queue dù caller ngừng chờ. `CompletableFuture.cancel(...)` thể hiện trạng thái hủy của future, nhưng không bảo đảm dừng ngay công việc đang chạy hay hoàn tác tác dụng phụ. Trong nhiều trường hợp, `cancel(true)` **không làm gián đoạn** tác vụ do `CompletableFuture.supplyAsync(...)` đã lên lịch.
+Suppose a caller loses connection after submitting a request to the gateway. The background task may have already enqueued the message even after the caller stops waiting. `CompletableFuture.cancel(...)` sets the future's canceled state, yet does not guarantee immediately halting running work or undoing side effects. In many cases, `cancel(true)` **does not interrupt** a task already scheduled via `CompletableFuture.supplyAsync(...)`.
 
-Vì thế hợp đồng phải trả lời: hủy có được hỗ trợ không, có nghĩa là *ngừng chờ*, *cố gắng ngừng xử lý*, hay *đảm bảo chưa thực hiện tác động phụ*? Mức bảo đảm cuối là mạnh và thường không thể hứa chỉ dựa trên một cờ hủy.
+Therefore the contract must answer: is cancellation supported, and does it mean *stop waiting*, *best-effort stop processing*, or *guarantee no side effects occurred*? The last guarantee is strong and usually cannot be promised from a cancellation flag alone.
 
-### 7.3. Retry phải đi với idempotency
+### 7.3. Retries Must Pair with Idempotency
 
-Nếu timeout xảy ra **sau khi gateway đã tiếp nhận** nhưng **trước khi caller thấy Ack**, việc gửi lại cùng thông báo có thể tạo bản ghi trùng. Một trường `idempotencyKey` giúp các implementation có khả năng chống trùng nhận ra hai lần yêu cầu cùng một tác vụ logic, nhưng **chỉ có field chưa tự tạo ra tính idempotent**: nhà cung cấp phải thực thi chính sách lưu/tra khóa, thời hạn khóa và kết quả trả lại.
+If a timeout occurs **after the gateway accepted** yet **before the caller received the Ack**, resending the same notification can create duplicate records. An `idempotencyKey` field helps deduplication-capable implementations recognize two requests for the same logical operation, yet **having the field alone does not create idempotency**: the provider must enforce key storage/lookup, key expiration, and returned responses.
 
-Trong ví dụ Java, `NotificationRequest.idempotencyKey` được truyền đi để minh họa giao diện, còn `DemoNotificationGateway` **không có cơ chế khử trùng**. Không nên gọi lại với giả định nó tự bảo đảm gửi một lần duy nhất.
+In our Java example, `NotificationRequest.idempotencyKey` is passed to illustrate the interface, while `DemoNotificationGateway` **has no deduplication mechanism**. Do not retry calls assuming it guarantees once-only delivery.
 
-Khi thiết kế retry thực tế, cần quy định: lỗi nào được thử lại, số lần thử, thời gian giãn cách, deadline còn lại, khóa idempotency và cách xử lý trạng thái **không biết đã thành công hay chưa**. Với thao tác có tác động phụ, “thử lại cho đến khi được” có thể tạo hành vi sai nghiêm trọng.
+When designing real retries, specify: which errors are retryable, retry count, backoff intervals, remaining deadline, idempotency keys, and how to handle **unknown completion status**. For operations with side effects, "retry until it works" can cause severe misbehavior.
 
-## 8. Kiểm thử hợp đồng bất đồng bộ bằng Java thuần
+## 8. Testing Asynchronous Contracts in Pure Java
 
-Kiểm thử thời gian thường dễ bị không ổn định nếu dùng `Thread.sleep(...)` rồi đoán công việc đã chạy xong. Ta có thể **chủ động điều khiển thời điểm hoàn thành** bằng một `CompletableFuture` chưa được complete. Cách này kiểm tra chính xác consumer không giả định kết quả đã có ngay.
+Timing tests often become flaky when using `Thread.sleep(...)` and guessing whether work finished. We can **deterministically control completion timing** using an uncompleted `CompletableFuture`. This precisely verifies the consumer does not assume results arrive synchronously.
 
-Lưu tệp **`AsyncContractCheck.java`** bên cạnh `Main.java`:
+Save **`AsyncContractCheck.java`** alongside `Main.java`:
 
 ```java
 import java.util.concurrent.CompletableFuture;
@@ -393,7 +393,7 @@ public class AsyncContractCheck {
     }
 
     public static void main(String[] args) {
-        // Thành công: quyết định thời điểm Ack xuất hiện.
+        // Success: control exactly when the Ack arrives.
         ControlledGateway acceptedGateway = new ControlledGateway();
         OrderConfirmationService service =
                 new OrderConfirmationService(acceptedGateway);
@@ -404,16 +404,16 @@ public class AsyncContractCheck {
         if (acceptedGateway.calls != 1
                 || !"idem-T1".equals(acceptedGateway.captured.idempotencyKey)
                 || result.toCompletableFuture().isDone()) {
-            throw new AssertionError("Sai lời gọi hoặc đã hoàn thành quá sớm");
+            throw new AssertionError("Wrong call or completed prematurely");
         }
 
         acceptedGateway.pending.complete(new DeliveryAck("ack-001"));
-        if (!"Đã tiếp nhận DH-T1, mã=ack-001"
+        if (!"Accepted DH-T1, id=ack-001"
                 .equals(result.toCompletableFuture().join())) {
-            throw new AssertionError("Consumer diễn giải Ack sai");
+            throw new AssertionError("Consumer misinterpreted Ack");
         }
 
-        // Thất bại: lỗi tác vụ đi qua stage.
+        // Failure: task error flows through the stage.
         ControlledGateway failingGateway = new ControlledGateway();
         OrderConfirmationService failingService =
                 new OrderConfirmationService(failingGateway);
@@ -424,85 +424,85 @@ public class AsyncContractCheck {
                 new IllegalStateException("gateway unavailable"));
         try {
             failed.toCompletableFuture().join();
-            throw new AssertionError("Phải hoàn thành với lỗi");
+            throw new AssertionError("Must complete exceptionally");
         } catch (CompletionException error) {
             if (!(error.getCause() instanceof IllegalStateException)) {
                 throw error;
             }
         }
 
-        System.out.println("PASS: completion và lỗi tuân thủ hợp đồng");
+        System.out.println("PASS: completion and errors obey contract");
     }
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac -encoding UTF-8 Main.java AsyncContractCheck.java
 java AsyncContractCheck
 ```
 
-Trong phép kiểm tra này, `OrderConfirmationService` **không biết** nó đang dùng `DemoNotificationGateway` hay `ControlledGateway`. Nơi lắp ghép chọn implementation, còn consumer chỉ dựa vào `NotificationGateway`. Hai kiểm tra quan trọng:
+In this check, `OrderConfirmationService` **does not know** whether it uses `DemoNotificationGateway` or `ControlledGateway`. The wiring code selects the implementation, while the consumer relies solely on `NotificationGateway`. Two key checks:
 
-1. Khi gateway **chưa complete**, kết quả của consumer vẫn **chưa hoàn thành**; chỉ sau khi `pending.complete(...)` mới có Ack.
-2. Khi gateway **completeExceptionally(...)**, consumer không biến lỗi thành xác nhận tiếp nhận thành công.
+1. While the gateway has **not completed**, the consumer's result remains **incomplete**; only after `pending.complete(...)` does the Ack appear.
+2. When the gateway calls **completeExceptionally(...)**, the consumer does not turn the failure into a successful acceptance message.
 
-Đây là kiểm thử **ngữ nghĩa completion** có thể lặp lại ổn định. Nó không đo tốc độ mạng, không bảo đảm thời gian thực thi của một executor ngoài đời và không kiểm tra tác vụ thật có được hủy khi timeout; những yêu cầu đó cần kiểm thử riêng ở tầng integration hoặc hệ thống.
+This tests **completion semantics** repeatably and deterministically. It does not measure network speed, guarantee execution times of a real-world executor, or verify whether real tasks cancel on timeout; those requirements need separate integration or system tests.
 
-## 9. Vòng đời và scope của dependency bất đồng bộ
+## 9. Lifecycle and Scope of Asynchronous Dependencies
 
-Một lời gọi trả về trước khi công việc nền hoàn tất làm xuất hiện **quan hệ thời gian dài hơn stack của phương thức**. Vì vậy cần phân biệt:
+A call returning before background work finishes introduces **lifetimes extending beyond the method's call stack**. Therefore distinguish:
 
-| Đối tượng | Vòng đời điển hình | Ai chịu trách nhiệm? |
+| Object | Typical lifecycle | Who is responsible? |
 | --- | --- | --- |
-| `OrderConfirmationService` | Có thể dùng lại cho nhiều request | Composition root hoặc container tạo và quản lý. |
-| `NotificationGateway` | Có thể dùng chung nếu implementation hỗ trợ gọi đồng thời an toàn | Nơi lắp ghép chọn scope; provider bảo đảm thread safety theo hợp đồng. |
-| `ExecutorService` | Thường sống đủ lâu để xử lý các tác vụ đã nhận | Nơi **tạo** executor trong ví dụ (`Main`) quản lý shutdown; gateway được tiêm không tự đóng pool dùng chung. |
-| `NotificationRequest` | Dữ liệu riêng của một lần gửi | Không giữ dữ liệu request vào field thay đổi của service dùng chung. |
-| Kết quả `CompletionStage` | Có thể tiếp tục tồn tại sau khi method đã trả về | Consumer/caller quyết định callback và thời điểm đợi; implementation quyết định cách hoàn thành. |
-| Client/connection/stream | Theo hợp đồng tài nguyên: có thể chia sẻ hoặc mở riêng mỗi thao tác | Phải biết bên nào sở hữu và khi nào được `close`. |
+| `OrderConfirmationService` | Reusable across many requests | Composition root or container creates and manages it. |
+| `NotificationGateway` | Shareable if implementation safely supports concurrent calls | Wiring layer chooses scope; provider ensures thread safety per contract. |
+| `ExecutorService` | Lives long enough to process accepted tasks | Whoever **creates** the executor (`Main` in the example) manages shutdown; injected gateways do not close shared pools. |
+| `NotificationRequest` | Data belonging to a single send | Do not store request data in mutable fields of a shared service. |
+| `CompletionStage` result | May outlive the method return | Consumer/caller decides callbacks and wait points; implementation decides completion. |
+| Client/connection/stream | Follows resource contract: shared or opened per operation | Must be clear who owns it and when `close` is called. |
 
-Nếu một request bị kết thúc nhưng tác vụ async vẫn đang chạy, **không được giả định mọi dependency scope theo request vẫn còn hợp lệ**. Chẳng hạn, không nên đóng một stream trong `try-with-resources` ngay sau khi lên lịch gửi dữ liệu trên luồng nền, nếu callback sau đó mới sử dụng stream. Cần mở/đóng tài nguyên bên trong phạm vi tác vụ hoặc chuyển dữ liệu cần thiết thành giá trị độc lập trước khi rời request.
+If a request ends while an async task is still running, **do not assume every request-scoped dependency remains valid**. For instance, do not close a stream in `try-with-resources` right after scheduling a background send if a later callback reads that stream. Open and close resources inside the task scope or copy needed data into independent values before leaving the request.
 
-Khi truyền correlation ID, thông tin xác thực được phép dùng hoặc context quan sát vào công việc async, nên làm rõ cách chúng được chuyển tiếp. Không nên dựa vào `ThreadLocal` của luồng gọi nếu tác vụ có thể chuyển sang executor khác, trừ khi hạ tầng đã có cơ chế lan truyền context được xác nhận.
+When propagating correlation IDs, permitted authentication info, or observability context into async work, make forwarding explicit. Do not rely on `ThreadLocal` from the calling thread if work can hop onto another executor, unless the infrastructure has verified context-propagation support.
 
-Đây cũng là lý do việc quản lý **scope và vòng đời** trong DI container cần được học sau khi hiểu hợp đồng: container có thể tạo đối tượng đúng scope, nhưng **không tự thay thế** các quyết định nghiệp vụ về completion, deadline, cancellation và quyền sở hữu tài nguyên.
+This is also why **scope and lifecycle** management in a DI container should be learned after understanding contracts: a container can instantiate objects with the right scope, yet **cannot replace** business decisions about completion, deadlines, cancellation, and resource ownership.
 
-## 10. Những sai lầm hay gặp khi viết hợp đồng thời gian
+## 10. Common Mistakes When Writing Timing Contracts
 
-| Nhận định sai | Cách hiểu đúng |
+| Misconception | Accurate understanding |
 | --- | --- |
-| “Phương thức có tên `Async` thì không bao giờ chặn.” | Implementation có thể làm việc chặn trước khi trả future; phải quy định rõ. |
-| “Future hoàn thành nghĩa là email đến tay người nhận.” | Phụ thuộc vào **mốc completion được tài liệu hóa**; trong bài này chỉ là Accepted. |
-| “Timeout sẽ hủy công việc.” | Timeout có thể chỉ kết thúc việc chờ; tác vụ và tác động phụ vẫn có thể tiếp diễn. |
-| “`cancel(true)` chắc chắn dừng tác vụ.” | `CompletableFuture` không bảo đảm ngắt tác vụ đã chạy; hủy phải có hợp đồng riêng. |
-| “Retry là an toàn vì request có `idempotencyKey`.” | Implementation phải **thực thi** cơ chế chống trùng, không chỉ nhận một chuỗi khóa. |
-| “Có thể gọi `join()` trong mọi method async.” | `join()` chặn caller; nên kết hợp các stage khi muốn giữ luồng bất đồng bộ. |
-| “Đã truyền executor qua constructor thì gateway có thể đóng nó.” | Quyền đóng thuộc bên sở hữu theo hợp đồng; trong ví dụ `Main` là nơi tạo và đóng executor. |
-| “Thay implementation không đổi chữ ký thì chắc chắn an toàn.” | Còn phải giữ nguyên cam kết completion, lỗi, timeout, đồng thời và tác động phụ. |
+| "A method named `Async` never blocks." | Implementations can still do blocking work before returning the future; specify explicitly. |
+| "Future completion means the email reached the recipient." | Depends on the **documented completion milestone**; in this lesson it is only Accepted. |
+| "Timeout cancels the work." | Timeout may only end waiting; background tasks and side effects can continue. |
+| "`cancel(true)` always stops the task." | `CompletableFuture` does not guarantee interrupting running work; cancellation needs its own contract. |
+| "Retries are safe because the request has `idempotencyKey`." | The implementation must **enforce** deduplication, not just accept a key string. |
+| "You can call `join()` in any async method." | `join()` blocks the caller; compose stages when keeping the flow asynchronous. |
+| "Once an executor is injected via constructor, the gateway can close it." | Closing belongs to the owner per contract; in this example `Main` creates and shuts down the executor. |
+| "Swapping implementations without changing signatures is always safe." | Commitments around completion, errors, timeouts, concurrency, and side effects must also hold. |
 
-## 11. Checklist thiết kế và bài tập vận dụng
+## 11. Design Checklist and Applied Exercise
 
-Khi thêm một dependency vào consumer, hãy hoàn thành các câu sau **trước khi chọn implementation**:
+When adding a dependency to a consumer, answer these questions **before selecting an implementation**:
 
-1. Consumer gọi phương thức này để lấy **kết quả cuối** hay để **gửi một yêu cầu xử lý**?
-2. Tại thời điểm phương thức trả về, điều gì được bảo đảm đã xảy ra?
-3. Nếu trả future, stage hoàn thành khi **Accepted**, **Processed**, **Delivered** hay một mốc cụ thể khác?
-4. Kiểu lỗi nào xuất hiện ngay tại lời gọi, kiểu lỗi nào hoàn thành stage exceptionally?
-5. Timeout là giới hạn **chờ** hay giới hạn **thực thi**? Có deadline tổng của nghiệp vụ không?
-6. Hủy có nghĩa gì, và có thể vẫn còn tác động phụ sau khi hủy không?
-7. Có được retry? Nếu có, implementation xử lý request trùng như thế nào?
-8. Có bao nhiêu lời gọi đồng thời? Callback chạy ở đâu? Ai sở hữu và đóng executor hoặc connection?
-9. Có thể tạo implementation giả để tự điều khiển completion và lỗi trong kiểm thử bằng Java thuần không?
+1. Does the consumer call this method for a **final result** or to **submit a processing request**?
+2. At the moment the method returns, what is guaranteed to have happened?
+3. If returning a future, does the stage complete at **Accepted**, **Processed**, **Delivered**, or another specific milestone?
+4. Which errors surface immediately at call time, and which complete the stage exceptionally?
+5. Is the timeout a **wait** limit or an **execution** limit? Is there an overall business deadline?
+6. What does cancellation mean, and can side effects still happen after cancellation?
+7. Are retries allowed? If so, how does the implementation handle duplicate requests?
+8. How much concurrency occurs? Where do callbacks run? Who owns and closes executors or connections?
+9. Can a fake implementation be written to control completion and errors in pure Java tests?
 
-### Bài tập: đổi cổng thông báo sang hàng đợi
+### Exercise: Switching the Notification Gateway to a Queue
 
-Một đội muốn thay `DemoNotificationGateway` bằng `QueueNotificationGateway`. Implementation mới ghi message vào queue rồi complete stage; một worker khác có thể gửi email sau vài phút. Hãy phân tích:
+A team wants to replace `DemoNotificationGateway` with `QueueNotificationGateway`. The new implementation writes a message to a queue and completes the stage; a separate worker may send the email several minutes later. Analyze:
 
-- **Có thay được interface không?** Có, nếu cả hai implementation giữ hợp đồng stage hoàn thành tại mốc **Accepted**. Không được đổi nghĩa thành Delivered trong thông báo cho người dùng.
-- **Nếu timeout lúc ghi queue thì retry ngay có chắc an toàn?** Không. Message có thể đã vào queue trước khi caller mất Ack; cần cơ chế idempotency và xác định lỗi nào cho phép retry.
-- **Ai quản lý client kết nối queue?** Composition root/container tạo và quản lý theo scope phù hợp; implementation dùng client theo hợp đồng và không tự đóng một client dùng chung ngoài quyền sở hữu.
-- **Nếu nghiệp vụ bắt buộc có email giao thành công trước deadline?** Cần một hợp đồng khác phản ánh mốc **Delivered** và theo dõi trạng thái đến hạn, không chỉ đợi Ack ghi queue.
+- **Can the interface be swapped without changing it?** Yes, if both implementations uphold the contract that the stage completes at **Accepted**. Do not misrepresent that as Delivered in user-facing messages.
+- **If a timeout happens while writing to the queue, is an immediate retry guaranteed safe?** No. The message may have entered the queue right before the caller missed the Ack; an idempotency mechanism and rules on retryable errors are needed.
+- **Who manages the queue connection client?** The composition root/container creates and manages it under the right scope; the implementation uses the client per contract and does not close a shared client outside its ownership.
+- **What if business rules require email delivery to succeed before a deadline?** A different contract is needed that reflects the **Delivered** milestone and tracks status up to the deadline, not merely waiting on queue-write Ack.
 
-Khi học mở rộng sang DI container, ta có thể tự động hóa quá trình tạo và nối các thành phần, nhưng **hợp đồng đồng bộ/bất đồng bộ và cam kết về thời gian vẫn phải được thiết kế rõ**. Đó là điều giúp consumer thực sự thay được dependency mà không đổi ý nghĩa nghiệp vụ.
+When scaling up to a DI container, we can automate creating and wiring components, yet **synchronous/asynchronous contracts and timing commitments must still be explicitly designed**. That is what lets consumers safely swap dependencies without altering business meaning.

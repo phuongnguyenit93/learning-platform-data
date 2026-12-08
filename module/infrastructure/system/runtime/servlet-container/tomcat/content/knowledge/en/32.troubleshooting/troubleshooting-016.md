@@ -1,310 +1,310 @@
-# Lập báo cáo nguyên nhân gốc và xác minh biện pháp sửa
+# Writing Root Cause Analysis Reports and Verifying Remediation
 
-Sau một sự cố Apache Tomcat, việc khởi động lại service và thấy HTTP 200 trở lại chỉ chứng minh hệ thống đã phục hồi ở thời điểm kiểm tra. Nó **không chứng minh đã tìm đúng nguyên nhân**, không chứng minh biện pháp sửa có hiệu quả lâu dài và cũng không trả lời vì sao giám sát, quy trình triển khai hoặc thiết kế hệ thống không ngăn được sự cố. Nếu chỉ ghi “Tomcat bị treo, restart là hết”, cùng lỗi có thể lặp lại khi tải tăng, node khác được rollout hoặc JDK/config thay đổi.
+After an Apache Tomcat incident, restarting the service and seeing HTTP 200 return only proves the system recovered at the moment of that check. It **does not prove you found the root cause**, does not prove any fix will hold long-term, and does not answer why monitoring, deployment pipelines, or system design failed to prevent the outage. If you only write “Tomcat hung, restart fixed it,” the exact same failure will recur when traffic rises, another node rolls out, or JDK/configs change.
 
-**Root Cause Analysis (RCA)** là quá trình tái dựng sự kiện từ bằng chứng, xác định điều kiện và cơ chế gây tác động, đánh giá các yếu tố góp phần, sau đó đề xuất biện pháp có thể kiểm chứng. Trong môi trường Tomcat, RCA có thể liên quan đến JVM/GC, Connector/Executor, classloader, WAR deployment, session, JNDI/DataSource, TLS, file permissions, database, reverse proxy, container orchestration hoặc pipeline logging. Báo cáo tốt phải nối được **triệu chứng → timeline → bằng chứng → cơ chế lỗi → tác động → hành động khắc phục → tiêu chí xác minh**.
+**Root Cause Analysis (RCA)** reconstructs events from evidence, identifies the conditions and mechanisms that caused impact, evaluates contributing factors, and defines verifiable corrective actions. In Tomcat environments, an RCA may span JVM/GC, Connector/Executor, classloaders, WAR deployment, sessions, JNDI/DataSources, TLS, file permissions, databases, reverse proxies, container orchestration, or logging pipelines. A strong report connects **symptoms → timeline → evidence → failure mechanism → impact → corrective actions → verification criteria**.
 
-Bài học thuộc chương **Chẩn đoán sự cố** của module **RUNTIME_SERVLET_CONTAINER_TOMCAT**. Module đào sâu kiến trúc và vận hành Apache Tomcat như servlet container cho ứng dụng web Java, từ connector, vòng đời servlet, classloader và triển khai WAR đến session/JNDI, TLS, logging, giám sát, hiệu năng và xử lý sự cố production. Bài này hướng dẫn lập RCA có thể dùng trong post-incident review, change review và kiểm soát tái diễn.
+This lesson belongs to the **Troubleshooting** chapter of the **RUNTIME_SERVLET_CONTAINER_TOMCAT** module. The module explores Apache Tomcat architecture and operations as a servlet container for Java web applications, from connectors, servlet lifecycles, classloaders, and WAR deployment to sessions/JNDI, TLS, logging, monitoring, performance, and production incident response. This lesson teaches how to author RCAs suitable for post-incident reviews, change reviews, and recurrence prevention.
 
-**Một báo cáo RCA không phải bản tường thuật ai đã thao tác gì để quy lỗi.** Mục tiêu là giải thích hệ thống đã thất bại theo cơ chế nào, vì sao các lớp phòng vệ không chặn hoặc giảm tác động, và tổ chức sẽ thay đổi điều gì để giảm xác suất/tác động tái diễn. Báo cáo cần trung thực về mức độ chắc chắn; không biến giả thuyết chưa kiểm chứng thành “root cause”.
+**An RCA report is not a narrative assigning blame for who ran what command.** Its purpose is to explain the mechanism by which the system failed, why defense layers did not block or contain the impact, and what organizational changes reduce future probability and blast radius. Reports must remain honest about certainty levels; never promote an unverified hypothesis into a “root cause.”
 
-## 1. RCA bắt đầu từ một câu hỏi có thể kiểm chứng
+## 1. An RCA Begins with a Testable Question
 
-Một mô tả như “Tomcat chậm” quá rộng để làm RCA. Cần chuyển thành một **sự kiện có ranh giới thời gian, thành phần, người dùng và tín hiệu**:
+A vague note like “Tomcat was slow” is too broad for an RCA. Convert it into an **event bounded by time, components, users, and signals**:
 
-> Từ 09:12 đến 09:34 UTC ngày 28/11, 3 trong 8 Tomcat instances của dịch vụ checkout tăng HTTP p99 từ 350 ms lên 8,2 s; tỷ lệ 5xx tăng từ 0,2% lên 14%. Access logs và thread dumps cho thấy nhiều request worker chờ lấy connection từ HikariCP; pool đạt 30/30 và pending connections tăng. Các instances còn lại vẫn phục vụ bình thường.
+> From 09:12 to 09:34 UTC on November 28, 3 of 8 Tomcat instances in the checkout service saw HTTP p99 jump from 350 ms to 8.2 s; 5xx error rate climbed from 0.2% to 14%. Access logs and thread dumps showed request workers waiting for HikariCP connections; the pool hit 30/30 active with rising pending acquisitions. The remaining instances stayed healthy.
 
-Đây là ví dụ giả lập. Nó xác định được:
+This is a simulated example. It establishes:
 
-- **Khi nào:** khoảng thời gian có tác động.
-- **Ở đâu:** dịch vụ, số instance, lớp Tomcat/application.
-- **Điều gì xảy ra:** latency và error rate thay đổi định lượng.
-- **Ai bị ảnh hưởng:** requests checkout và phạm vi người dùng.
-- **Bằng chứng ban đầu:** thread state và pool metrics.
+- **When:** exact impact window.
+- **Where:** service, instance count, Tomcat/application layer.
+- **What happened:** quantitative shift in latency and error rate.
+- **Who was affected:** checkout requests and user scope.
+- **Initial evidence:** thread states and pool metrics.
 
-### Phân biệt các khái niệm
+### Distinguishing Key Concepts
 
-| Khái niệm | Ý nghĩa | Ví dụ Tomcat |
+| Concept | Meaning | Tomcat example |
 |---|---|---|
-| **Symptom (triệu chứng)** | Điều người dùng/monitor quan sát được | HTTP 503, timeout, login loop |
-| **Failure mode (dạng hỏng)** | Cách thành phần biểu hiện khi lỗi | Connector hết worker threads |
-| **Trigger (tác nhân kích hoạt)** | Sự kiện làm điều kiện tiềm ẩn bộc lộ | Một report query chạy đồng thời sau deploy |
-| **Root cause (nguyên nhân gốc)** | Cơ chế/điều kiện nền có thể giải thích sự cố và có thể tác động | Query không có timeout giữ connection lâu; pool không có headroom dưới concurrency thực |
-| **Contributing factor (yếu tố góp phần)** | Làm tăng xác suất, phạm vi hoặc thời gian phục hồi | Readiness không phản ánh pool saturation; alert trễ |
-| **Detection gap (khoảng trống phát hiện)** | Lý do không nhận ra sớm hoặc không đủ thông tin | Không có pending connection metric hoặc trace DB wait |
-| **Recovery action (hành động phục hồi)** | Giảm tác động ngay lúc xảy ra | Drain một instance, dừng job gây tải |
-| **Corrective action (biện pháp sửa)** | Thay đổi để xử lý cơ chế lỗi | Tối ưu query, timeout, concurrency limit, pool sizing có tính toán |
+| **Symptom** | What users or monitors observe | HTTP 503, timeouts, login loops |
+| **Failure mode** | How a component manifests failure | Connector exhausts worker threads |
+| **Trigger** | Event exposing a latent condition | Concurrent report queries running post-deploy |
+| **Root cause** | Underlying mechanism/condition explaining the outage that can be fixed | Untimed query held connections too long; pool lacked headroom under real concurrency |
+| **Contributing factor** | Increases probability, blast radius, or recovery time | Readiness ignored pool saturation; alerts fired late |
+| **Detection gap** | Why early detection or diagnostic visibility failed | Missing pending-connection metric or DB wait trace |
+| **Recovery action** | Immediate mitigation during the outage | Drain an instance, stop the load-inducing job |
+| **Corrective action** | Change addressing the underlying failure mechanism | Optimize query, add timeouts, limit concurrency, size pool analytically |
 
-Restart Tomcat là **recovery action**, không tự nó là root cause hay corrective action.
+Restarting Tomcat is a **recovery action**, never a root cause or corrective action on its own.
 
-## 2. Phạm vi RCA: từ incident tới hệ thống
+## 2. RCA Scope: From Single Incident to Systemic Behavior
 
-RCA nên xác định rõ cái gì đang được phân tích:
+An RCA should state clearly what is being analyzed:
 
-1. **Incident:** một lần gián đoạn cụ thể, có thời gian bắt đầu/kết thúc.
-2. **Recurring problem:** một nhóm incident có cùng failure mode hoặc cơ chế chung.
-3. **Change-related failure:** sự cố có liên hệ tới một release/config/infra change.
-4. **Capacity/performance degradation:** dịch vụ chưa down nhưng SLO bị vi phạm.
-5. **Security/data integrity incident:** truy cập trái phép, mất dữ liệu, state sai hoặc secret bị lộ.
+1. **Incident:** a specific outage with start and end times.
+2. **Recurring problem:** a cluster of incidents sharing a failure mode or mechanism.
+3. **Change-related failure:** a failure linked to a release, config, or infrastructure change.
+4. **Capacity/performance degradation:** service stayed up yet breached SLOs.
+5. **Security/data integrity incident:** unauthorized access, data loss, corrupted state, or secret exposure.
 
-Không gộp nhiều incident chỉ vì tất cả đều trả HTTP 502. 502 có thể do Connector không LISTEN, upstream reset, proxy timeout, DNS, TLS hoặc một Context chưa ready. Nếu các cơ chế khác nhau, cần các RCA riêng hoặc một problem review có các nhánh nguyên nhân được chứng minh.
+Do not merge unrelated incidents solely because both returned HTTP 502. A 502 can stem from an unlistening Connector, upstream resets, proxy timeouts, DNS, TLS, or an unready Context. Where mechanisms differ, write separate RCAs or a problem review with distinct verified causal branches.
 
-### Khi nào cần một RCA chính thức?
+### When Is a Formal RCA Needed?
 
-| Tình huống | Mức phân tích phù hợp |
+| Situation | Appropriate depth |
 |---|---|
-| Một node restart ngắn, không có user impact, tự hồi phục | Ghi event/mini-review và theo dõi pattern |
-| Vi phạm SLO, nhiều users, mất giao dịch hoặc downtime | RCA chính thức có timeline, impact, actions |
-| Sự cố lặp lại dù đã “restart là hết” | Problem investigation theo nhóm incidents |
-| Mất dữ liệu, security/privacy, nghi compromise | Quy trình incident/security RCA và evidence preservation |
-| Thay đổi lớn có rollback, ảnh hưởng nhiều dịch vụ | Change review kết hợp RCA nếu có failure |
+| Brief single-node restart, zero user impact, self-recovered | Log event/mini-review and track patterns |
+| SLO breach, broad user impact, lost transactions, or downtime | Formal RCA with timeline, impact, and tracked actions |
+| Recurring outages “fixed by restart” | Problem investigation spanning the incident cluster |
+| Data loss, security/privacy impact, suspected compromise | Incident/security RCA process with evidence preservation |
+| Major change rolled back impacting multiple services | Change review paired with RCA if failure occurred |
 
-Quy định nội bộ/khách hàng có thể yêu cầu RCA ngay cả khi tác động nhỏ. Tuân thủ thời hạn báo cáo, retention, legal hold và quy trình bảo mật của tổ chức.
+Internal policies or customer SLAs may mandate an RCA even for minor impact. Follow your organization's reporting deadlines, retention, legal hold, and security procedures.
 
-## 3. Cấu trúc của một báo cáo RCA có thể review
+## 3. Structure of a Reviewable RCA Report
 
-Một báo cáo đầy đủ thường gồm các phần sau:
+A complete report typically covers:
 
-| Phần | Câu hỏi cần trả lời | Bằng chứng đầu ra |
+| Section | Question answered | Output evidence |
 |---|---|---|
-| Executive summary | Chuyện gì xảy ra, tác động và trạng thái hiện tại? | 3–6 câu ngắn, không suy đoán |
-| Incident metadata | Incident ID, owner, dịch vụ, version, thời gian, severity | Nguồn incident/change |
-| Impact | Ai/cái gì bị ảnh hưởng, bao lâu, dữ liệu có mất không? | SLO, request/business counts |
-| Timeline | Các mốc phát hiện, thay đổi, lỗi, mitigation, recovery | UTC timestamps + source |
-| Detection/response | Phát hiện thế nào, response có hiệu quả không? | Alerts, acknowledgements, actions |
-| Technical analysis | Cơ chế failure và chuỗi nhân quả? | Logs, metrics, traces, dumps, config |
-| Root cause | Điều kiện nền và bằng chứng chứng minh? | Hypothesis → test → conclusion |
-| Contributing factors | Điều gì làm lỗi lan rộng/kéo dài? | Control gaps, topology |
-| Resolution | Điều gì đã được làm để phục hồi? | Change record, verification |
-| Corrective actions | Làm gì để giảm tái diễn, ai sở hữu, hạn nào? | Action tracker |
-| Validation | Tiêu chí PASS/FAIL, test và thời gian quan sát? | Test/monitoring evidence |
-| Lessons learned | Cơ chế phòng vệ/quy trình cần cải thiện? | Review findings |
+| Executive summary | What happened, impact, and current status? | 3–6 concise sentences, no speculation |
+| Incident metadata | Incident ID, owner, service, version, timestamps, severity | Incident/change source |
+| Impact | Who/what was affected, duration, any data loss? | SLOs, request/business counts |
+| Timeline | Detection, changes, errors, mitigation, recovery milestones | UTC timestamps + sources |
+| Detection/response | How was it caught, and how effective was response? | Alerts, acks, actions |
+| Technical analysis | Failure mechanism and causal chain? | Logs, metrics, traces, dumps, configs |
+| Root cause | Underlying conditions and proving evidence? | Hypothesis → test → conclusion |
+| Contributing factors | What widened or prolonged the outage? | Control gaps, topology |
+| Resolution | What restored service? | Change records, verification |
+| Corrective actions | How do we reduce recurrence, who owns it, by when? | Action tracker |
+| Validation | Pass/fail criteria, tests, and observation window? | Test and monitoring evidence |
+| Lessons learned | Which safeguards or processes need improvement? | Review findings |
 
-Một RCA có thể có phụ lục chứa stack traces, graphs, config diffs và queries đã redact. **Không nhúng credentials, session IDs, access tokens, private keys hoặc dữ liệu cá nhân** vào báo cáo.
+An RCA may include appendices with redacted stack traces, graphs, config diffs, and queries. **Never embed credentials, session IDs, access tokens, private keys, or personal data** inside reports.
 
-## 4. Xác định incident window và impact window
+## 4. Defining Incident Window vs. Impact Window
 
-Hai mốc này không nhất thiết trùng:
+These two windows do not always match:
 
-- **Incident window:** từ lúc hệ thống bắt đầu có bất thường tới lúc sự cố được đóng/ổn định.
-- **Impact window:** thời gian người dùng hoặc nghiệp vụ thực sự chịu ảnh hưởng.
+- **Incident window:** from when system anomalies began until stability/closure.
+- **Impact window:** when users or business operations actually experienced degradation.
 
-Ví dụ: Tomcat restart lúc 09:10, readiness phục hồi 09:12, nhưng một số requests đã fail từ 09:08 do DB connection pool cạn. Incident window có thể bắt đầu 09:08 chứ không phải lúc restart.
+For example, Tomcat restarted at 09:10 and readiness recovered at 09:12, yet requests were already failing at 09:08 due to DB pool exhaustion. The incident window started at 09:08, not at the restart.
 
-### Xác định thời gian bằng nhiều nguồn
+### Establishing Timestamps Across Sources
 
-| Nguồn | Dùng để xác định | Sai lệch cần chú ý |
+| Source | Used to determine | Skew/caveats to watch |
 |---|---|---|
-| LB/Ingress access logs | Request đầu tiên lỗi, traffic phục hồi | UTC/timezone, buffering, retry |
-| Tomcat access logs | Status/duration theo backend | %D unit thay theo Tomcat version |
-| Catalina/JULI logs | Lifecycle, Connector, Context events | Log rotation, async handler, clock skew |
-| Application logs | Exception, business failure | Queue delay, multiline parse |
-| Prometheus/metrics | Error rate, p95/p99, threads, pools | Scrape interval, counter reset |
-| Tracing | Downstream latency, DB spans | Sampling và missing spans |
-| Kubernetes/systemd | Restart, OOM, node/Pod events | Event retention, time precision |
-| Change/CI/CD history | Deploy/config/secret rotation | Pipeline timestamp khác lúc thực thi |
-| Support/customer reports | Impact thực tế và UX | Report trễ, sample bias |
+| LB/Ingress access logs | First failing request, traffic recovery | UTC/timezone, buffering, retries |
+| Tomcat access logs | Backend status and duration | `%D` units vary across Tomcat versions |
+| Catalina/JULI logs | Lifecycle, Connector, Context events | Rotation, async handlers, clock skew |
+| Application logs | Exceptions, business failures | Queue delay, multiline parsing |
+| Prometheus/metrics | Error rates, p95/p99, threads, pools | Scrape interval, counter resets |
+| Tracing | Downstream latency, DB spans | Sampling and dropped spans |
+| Kubernetes/systemd | Restarts, OOM, node/Pod events | Event retention, time precision |
+| Change/CI/CD history | Deploys, config edits, secret rotations | Pipeline timestamp vs. actual rollout time |
+| Support/customer reports | Real-world UX impact | Delayed reports, sample bias |
 
-Chuẩn hóa timeline về **UTC**, lưu timezone gốc nếu cần. Nếu clocks lệch giữa node/proxy/database, ghi sai lệch đã biết và không sắp thứ tự event dựa trên millisecond timestamp tuyệt đối một cách mù quáng.
+Normalize timelines to **UTC**, keeping original timezones if needed. If clocks drift across nodes, proxies, or databases, note the known skew rather than blindly ordering millisecond timestamps.
 
-### Không chọn start time theo alert đầu tiên
+### Never Define Start Time by the First Alert
 
-Alert có thể firing trễ vì evaluation window, scrape interval hoặc threshold. Cần tìm dữ liệu đầu tiên cho thấy SLI bắt đầu lệch, ví dụ 5xx tăng hoặc request latency vượt SLO. Alert time là một mốc trong timeline, không mặc định là lúc incident bắt đầu.
+Alerts fire late due to evaluation windows, scrape intervals, or thresholds. Locate the earliest metric or log showing the SLI diverging—such as rising 5xx or latency crossing SLO. Alert fire time is a timeline milestone, not the incident start time.
 
-## 5. Đo tác động: kỹ thuật và nghiệp vụ
+## 5. Measuring Technical and Business Impact
 
-RCA cần trả lời **người dùng mất gì**, không chỉ JVM có bao nhiêu thread:
+An RCA must quantify **what users lost**, not merely how many threads the JVM held:
 
-| Chiều tác động | Chỉ số ví dụ |
+| Impact dimension | Example metrics |
 |---|---|
-| Availability | % requests thành công, phút vi phạm SLO, số backend unavailable |
-| Latency | p50/p95/p99 theo endpoint, số requests timeout |
-| Throughput | RPS trước/trong/sau, queue backlog |
-| User impact | Số users/sessions/tenants bị ảnh hưởng, login failures |
-| Business impact | Số checkout fail, đơn tạo trùng, giao dịch pending |
-| Data integrity | Bản ghi thiếu/sai/duplicate, RPO, phục hồi dữ liệu |
-| Security/privacy | Loại dữ liệu bị lộ, phạm vi truy cập, key rotation |
-| Operational cost | On-call time, recovery duration, compute/storage cost |
+| Availability | % successful requests, SLO breach minutes, unavailable backends |
+| Latency | Per-endpoint p50/p95/p99, timed-out requests |
+| Throughput | RPS before/during/after, queue backlog |
+| User impact | Affected users/sessions/tenants, login failures |
+| Business impact | Failed checkouts, duplicate orders, pending transactions |
+| Data integrity | Missing/corrupt/duplicate records, RPO, data recovery |
+| Security/privacy | Exposed data types, access scope, key rotations |
+| Operational cost | On-call hours, recovery duration, compute/storage cost |
 
-### Ví dụ tính error rate
+### Error Rate Calculation Example
 
-Giả sử trong impact window có 120.000 requests, trong đó 16.800 requests trả 5xx hoặc timeout theo định nghĩa SLI:
+Suppose 120,000 logical requests arrived during the impact window, and 16,800 returned 5xx or timed out under the SLI definition:
 
 \[
 \text{Error rate}=\frac{16.800}{120.000}\times100=14\%
 \]
 
-Nếu chỉ có 9.000 HTTP 5xx trong access logs, cần kiểm tra thêm client-side timeouts, LB failures và requests không tới Tomcat. **Mẫu số phải có cùng scope với tử số**; không cộng proxy retry và backend attempt thành số user requests mà không phân biệt.
+If access logs show only 9,000 HTTP 5xx entries, check client-side timeouts, LB failures, and requests that never reached Tomcat. **Denominator scope must match numerator scope**; never mix proxy retries and backend attempts into user-request counts without distinguishing them.
 
-### Phân biệt attempt và logical request
+### Distinguishing Attempts from Logical Requests
 
-Một logical request từ client có thể tạo nhiều attempts do retry ở browser, gateway, service mesh hoặc client SDK. RCA nên báo cáo rõ:
+A single logical client request can spawn multiple attempts via browser, gateway, service mesh, or SDK retries. An RCA should report separately:
 
-- User-visible requests/logical operations.
-- Backend attempts/connector requests.
-- Retry count và retry origin.
-- Business transactions đã commit thành công.
+- User-visible requests / logical operations.
+- Backend attempts / connector requests.
+- Retry counts and retry sources.
+- Business transactions committed successfully.
 
-Nếu Tomcat trả response timeout sau khi DB đã commit order, “request failed” không đồng nghĩa “order chưa tạo”. Kiểm tra authoritative business store và idempotency key trước khi kết luận data loss/duplicate.
+If Tomcat times out sending the response after the DB already committed an order, “request failed” does not mean “no order was created.” Check authoritative business stores and idempotency keys before claiming data loss or duplicates.
 
-## 6. Bảo toàn bằng chứng và quản lý dữ liệu nhạy cảm
+## 6. Preserving Evidence and Handling Sensitive Data
 
-Trước khi cleanup, restart hoặc rotate:
+Before cleaning up, restarting, or rotating logs:
 
-- Lưu logs theo incident window từ LB, Tomcat, application, JVM, DB, OS/container.
-- Lưu metric snapshots/dashboards và trace samples có liên quan.
-- Ghi release/image digest, JDK/Tomcat versions, config revision, deployment history.
-- Thu thread dump/JFR/heap dump chỉ khi có lý do, quyền và storage bảo mật.
-- Ghi lại lệnh/queries đã chạy, actor/role và thời điểm.
-- Giữ bản config trước/sau và hash artifacts.
+- Archive logs covering the incident window from LB, Tomcat, application, JVM, DB, and OS/containers.
+- Save relevant metric snapshots/dashboards and trace samples.
+- Record release/image digests, JDK/Tomcat versions, config revisions, and deploy history.
+- Take thread dumps/JFR/heap dumps only when justified, authorized, and stored securely.
+- Log all diagnostic commands/queries executed, actor/role, and timestamps.
+- Retain before/after configs and artifact hashes.
 
-### Bằng chứng không đồng nghĩa copy mọi dữ liệu
+### Preserving Evidence Does Not Mean Copying Everything Raw
 
-Heap dump, thread dump, access logs và session stores có thể chứa:
+Heap dumps, thread dumps, access logs, and session stores can contain:
 
-- HTTP Authorization headers, cookies, JSESSIONID.
-- User/tenant IDs, email, request bodies.
-- Database URLs, usernames, tokens và secret values.
+- HTTP `Authorization` headers, cookies, `JSESSIONID`.
+- User/tenant IDs, emails, request bodies.
+- Database URLs, usernames, tokens, and secrets.
 - Query parameters, signed URLs, payment metadata.
-- Nội dung session và object graphs.
+- Session contents and object graphs.
 
-Chỉ thu phần tối thiểu cần thiết; lưu trong nơi hạn chế quyền, mã hóa, retention và audit phù hợp. Redact trước khi đưa vào ticket hoặc chia sẻ ngoài nhóm được phép. Nếu cần giữ forensic evidence, theo quy trình security/legal hold.
+Collect only what is needed; store under restricted ACLs, encryption, retention limits, and auditing. Redact before placing into tickets or sharing outside authorized responders. Where forensic integrity is required, follow security/legal hold procedures.
 
-### Integrity và chain of custody
+### Integrity and Chain of Custody
 
-Đối với sự cố có yêu cầu audit/security, ghi:
+For security or audit-grade incidents, record:
 
-- Nguồn file/event, node/pod/container ID, timestamp và cách thu.
-- Người thu, thời điểm thu, công cụ/command/version.
-- SHA-256 hash của artifact snapshot khi phù hợp.
-- Nơi lưu, ACL và mọi lần sao chép/chuyển giao.
+- Source file/event, node/pod/container ID, timestamp, and collection method.
+- Collector identity, collection time, tool/command/version.
+- SHA-256 hashes of artifact snapshots where appropriate.
+- Storage location, ACLs, and every copy/transfer.
 
-Không chỉnh sửa file log gốc để làm sạch dữ liệu. Tạo bản copy đã redact cho phân tích và giữ bản gốc theo chính sách bảo mật/retention.
+Never edit raw log files in place to redact them. Make redacted copies for analysis while retaining originals per security and retention policies.
 
-## 7. Xây dựng timeline sự kiện có thể tái dựng
+## 7. Building a Reproducible Event Timeline
 
-Timeline là xương sống của RCA. Mỗi mốc nên chứa **thời gian UTC, sự kiện, nguồn, độ tin cậy và tác động**:
+The timeline is the backbone of the RCA. Every entry should specify **UTC time, event, source, confidence, and impact**:
 
-| UTC | Sự kiện | Nguồn | Mức chắc chắn |
+| UTC | Event | Source | Confidence |
 |---|---|---|---|
-| 08:55:00 | Release R2 bắt đầu trên 2/8 nodes | CI/CD deployment event | Cao |
-| 09:03:14 | Job export báo cáo bắt đầu, concurrency tăng | Scheduler/application log | Cao |
-| 09:08:20 | DB pool active đạt 30/30, pending tăng | Micrometer/Hikari metrics | Cao |
-| 09:09:10 | HTTP p99 vượt 2 s | Prometheus | Cao |
-| 09:10:02 | Alert checkout latency firing | Alert manager | Cao |
-| 09:12:40 | On-call drain node A và dừng job | Change/command audit | Cao |
-| 09:16:00 | Pool pending giảm, p99 phục hồi | Metrics | Cao |
-| 09:34:00 | Error budget burn trở về baseline | SLO dashboard | Trung bình/Cao |
+| 08:55:00 | Release R2 starts on 2/8 nodes | CI/CD deployment event | High |
+| 09:03:14 | Report export job starts; concurrency climbs | Scheduler/application logs | High |
+| 09:08:20 | DB pool active hits 30/30, pending climbs | Micrometer/Hikari metrics | High |
+| 09:09:10 | HTTP p99 exceeds 2 s | Prometheus | High |
+| 09:10:02 | Checkout latency alert fires | Alert manager | High |
+| 09:12:40 | On-call drains node A and stops export job | Change/command audit | High |
+| 09:16:00 | Pool pending drops, p99 recovers | Metrics | High |
+| 09:34:00 | Error budget burn returns to baseline | SLO dashboard | Medium/High |
 
-Đây là timeline giả lập. Trong thực tế, các mốc có thể có khoảng sai số do scrape intervals, queueing và clock skew. Nếu không chắc event xảy ra đúng 09:03:14, ghi `~09:03 UTC` hoặc một time range thay vì tạo độ chính xác giả.
+This timeline is simulated. Real milestones carry uncertainty from scrape intervals, queueing, and clock skew. If you cannot verify an event down to `09:03:14`, write `~09:03 UTC` or a time range rather than inventing false precision.
 
-### Quy tắc lập timeline
+### Timeline Rules
 
-1. Bắt đầu từ **dữ liệu máy** có timestamp, sau đó thêm các hành động con người.
-2. Giữ event gốc và link/ref tới nguồn; không chỉ copy một đoạn log vào spreadsheet.
-3. Ghi mốc bắt đầu/kết thúc deploy, drain, restart, failover và config changes.
-4. Ghi cả sự kiện không xảy ra nhưng lẽ ra phải xảy ra, ví dụ không có readiness transition.
-5. Phân biệt timestamp event với timestamp collector nhận.
-6. Gắn độ tin cậy hoặc chú thích khi các nguồn mâu thuẫn.
-7. Đưa mốc business impact vào timeline, không chỉ lifecycle Tomcat.
+1. Start with **machine-timestamped data**, then layer human actions.
+2. Preserve original event references/links rather than pasting isolated lines into spreadsheets.
+3. Include start/end times for deploys, drains, restarts, failovers, and config edits.
+4. Record expected events that *failed* to happen—such as a missing readiness transition.
+5. Distinguish event timestamp from collector-ingestion timestamp.
+6. Flag confidence levels or notes whenever sources conflict.
+7. Include business-impact milestones, not solely Tomcat lifecycle events.
 
-### Phân biệt tương quan thời gian với quan hệ nhân quả
+### Separating Temporal Correlation from Causation
 
-Việc deploy R2 xảy ra trước HTTP 500 **không tự chứng minh deploy gây lỗi**. Có thể DB đã chậm trước đó, một scheduled job trùng thời điểm hoặc một network partition độc lập. Để xác định causal link, cần chứng minh:
+Release R2 deploying right before HTTP 500s **does not prove R2 caused the outage**. The DB might already have degraded, a scheduled job may have coincided, or an independent network partition occurred. Establishing causation requires showing:
 
-- R2 thay đổi một behavior/config cụ thể liên quan failure.
-- Failure xuất hiện ở instances/version chịu thay đổi và không/ít xuất hiện ở control group phù hợp.
-- Có một cơ chế kỹ thuật giải thích đường đi từ change đến symptom.
-- Rollback/fix hoặc reproduction có kết quả dự đoán được, nếu thử nghiệm an toàn.
+- R2 altered a specific behavior or config linked to the failure.
+- Failures occurred on changed instances/versions and not (or far less) on an equivalent control group.
+- A technical mechanism explains the chain from change to symptom.
+- Rollback/fix or reproduction yields predictable results when safely tested.
 
-Nếu không có đủ bằng chứng, ghi “sự cố bắt đầu sau rollout; quan hệ nhân quả chưa được chứng minh” và tiếp tục điều tra.
+Without sufficient evidence, state “incident began post-rollout; causal link not yet proven” and keep investigating.
 
-## 8. Tạo causal graph thay vì chỉ liệt kê các lỗi
+## 8. Building a Causal Graph Instead of Listing Faults
 
-Một RCA nên diễn tả **chuỗi điều kiện và tác động**:
+An RCA should illustrate the **chain of conditions and effects**:
 
 ~~~mermaid
 flowchart TD
-    A["Scheduled export chạy đồng thời trên nhiều nodes"] --> B["DB query giữ connection lâu"]
-    B --> C["Hikari pool đạt 30/30"]
-    C --> D["Tomcat request threads chờ connection"]
-    D --> E["Busy threads tăng, queue/latency tăng"]
-    E --> F["HTTP timeout và 5xx"]
-    G["Readiness chỉ kiểm tra Spring context"] --> H["Node vẫn được LB route dù pool bão hòa"]
+    A["Scheduled export runs concurrently across nodes"] --> B["DB query holds connections long"]
+    B --> C["Hikari pool hits 30/30"]
+    C --> D["Tomcat request threads wait for connections"]
+    D --> E["Busy threads climb, queue/latency spikes"]
+    E --> F["HTTP timeouts and 5xx"]
+    G["Readiness checks only Spring context"] --> H["LB keeps routing to nodes despite saturated pool"]
     H --> F
-    I["Không có alert pending DB connections"] --> J["Phát hiện muộn"]
-    J --> K["Impact window kéo dài"]
+    I["No alert on pending DB connections"] --> J["Late detection"]
+    J --> K["Prolonged impact window"]
     F --> K
 ~~~
 
-Đây là ví dụ giả lập. Graph tách:
+This is a simulated example. The graph separates:
 
-- **Initiating event:** scheduler/export workload tăng.
-- **Technical mechanism:** query giữ connection và worker threads.
-- **Service failure:** latency/5xx.
-- **Control gap:** readiness/alerts không nhận diện overload.
-- **Impact amplifier:** phát hiện/mitigation muộn.
+- **Initiating event:** scheduler/export workload spike.
+- **Technical mechanism:** queries tying up connections and worker threads.
+- **Service failure:** latency and 5xx errors.
+- **Control gap:** readiness/alerts missing overload.
+- **Impact amplifier:** delayed detection and mitigation.
 
-Không phải mọi node trong graph đều là “root cause”. Một RCA có thể có **nhiều nguyên nhân gốc** ở các lớp khác nhau (ví dụ query thiếu timeout và concurrency không giới hạn), hoặc một nguyên nhân chính với nhiều contributing factors.
+Not every node in the graph is a “root cause.” An RCA can have **multiple root causes** across layers (e.g. untimed query plus unbounded job concurrency) or one primary cause amplified by contributing factors.
 
-### Phân biệt root cause và contributing factor
+### Root Cause vs. Contributing Factor
 
-Hãy hỏi: nếu bỏ yếu tố này đi nhưng giữ các yếu tố khác, sự cố có còn xảy ra hoặc tác động còn nghiêm trọng không?
+Ask: if you removed this single factor while keeping everything else identical, would the outage still happen or remain just as severe?
 
-| Yếu tố | Vai trò có thể | Cách kiểm chứng |
+| Factor | Possible role | How to verify |
 |---|---|---|
-| Query không có timeout và scan lớn | Cơ chế giữ connection | Query plan, DB wait, reproduction |
-| Pool max 30 | Giới hạn capacity | Load test với concurrency và connection hold time |
-| Scheduler chạy đồng thời ở mọi node | Trigger/concurrency amplifier | Scheduler logs, cluster lock config |
-| Readiness không kiểm tra overload | Detection/traffic control gap | Health group config, probe output |
-| Alert chỉ theo 5xx 10 phút | Detection delay | Alert rules và firing history |
-| On-call restart toàn cluster | Recovery decision làm tăng blast radius | Command audit, node restart timeline |
+| Untimed query doing large table scan | Mechanism holding connections | Query plan, DB waits, reproduction |
+| Pool max 30 | Capacity ceiling | Load test with concurrency and hold times |
+| Scheduler firing simultaneously on all nodes | Trigger / concurrency amplifier | Scheduler logs, cluster lock config |
+| Readiness ignores overload | Detection / traffic-control gap | Health group config, probe responses |
+| Alert triggers only after 10 min of 5xx | Detection delay | Alert rules and firing history |
+| On-call restarts whole cluster | Recovery choice widening blast radius | Command audit, node restart timeline |
 
-Nếu chỉ ghi “thiếu monitoring” mà không mô tả metric nào thiếu, ngưỡng nào cần thiết và quyết định vận hành nào thay đổi, action đó không thể xác minh.
+Writing “missing monitoring” without naming the missing metric, threshold, and operational decision change yields an unverifiable action.
 
-## 9. Dùng 5 Whys có giới hạn và dựa trên bằng chứng
+## 9. Using 5 Whys Bounded by Evidence
 
-5 Whys giúp đi từ triệu chứng tới điều kiện nền bằng cách hỏi “vì sao?” nhiều lần. **Không bắt buộc đúng năm câu**; dừng khi tìm được cơ chế có thể kiểm tra và có hành động hệ thống cụ thể. Không ép một chuỗi tuyến tính nếu thực tế có nhiều nhánh.
+5 Whys traces from symptoms to underlying conditions by asking “why?” iteratively. **You do not need exactly five steps**; stop once you reach a testable mechanism paired with an actionable systemic fix. Do not force a single linear chain when reality branches.
 
-### Ví dụ: HTTP 503 do Tomcat worker saturation
+### Example: HTTP 503 from Tomcat Worker Saturation
 
-| Vì sao? | Trả lời dựa trên bằng chứng |
+| Why? | Evidence-backed answer |
 |---|---|
-| 1. Vì sao người dùng nhận 503/timeout? | Các Tomcat workers không xử lý request trong deadline; LB đánh backend unhealthy/timeout. |
-| 2. Vì sao workers không xử lý kịp? | Thread dumps cho thấy nhiều threads chờ connection từ DB pool. |
-| 3. Vì sao DB pool bị giữ hết? | Query export dài và được chạy đồng thời trên nhiều nodes; connection hold time tăng mạnh. |
-| 4. Vì sao workload này có thể chạy đồng thời không giới hạn? | Scheduler không có cluster-wide single-owner/lease hoặc concurrency cap. |
-| 5. Vì sao rollout/load test không phát hiện? | Test không mô phỏng số nodes và scheduled workload đồng thời; không có alert pending connections/connection acquisition time. |
+| 1. Why did users see 503/timeouts? | Tomcat workers failed to finish requests within deadline; LB marked backends unhealthy/timed out. |
+| 2. Why couldn't workers keep up? | Thread dumps showed workers blocked waiting for DB pool connections. |
+| 3. Why was the DB pool exhausted? | Export queries ran slowly and concurrently across nodes, inflating connection hold times. |
+| 4. Why could the workload run concurrently unbounded? | The scheduler lacked cluster-wide single-owner leasing or concurrency caps. |
+| 5. Why didn't rollout or load tests catch it? | Tests did not simulate multi-node concurrent schedules; no alerts tracked pending connections or acquisition times. |
 
-Kết luận không nên là “developer quên tối ưu SQL”. Các nguyên nhân có thể gồm:
+The conclusion should not be “developer forgot to tune SQL.” Actionable causes include:
 
-- Job không có concurrency guard toàn cụm.
-- Query thiếu index/timeout hoặc batch strategy phù hợp.
-- Capacity test không phản ánh production topology.
-- Observability không theo dõi pool wait/threads blocking.
+- Job lacked cluster-wide concurrency guards.
+- Query lacked indexes, timeouts, or batching.
+- Capacity tests failed to mirror production topology.
+- Observability missed pool waits and thread blocking.
 
-Các nhánh phải được kiểm chứng riêng bằng DB query plan, scheduler configuration, pool metrics và test tái hiện.
+Verify each branch independently via DB query plans, scheduler configs, pool metrics, and reproduction tests.
 
-### Các câu hỏi phản biện
+### Stress-Testing Questions
 
-- Nếu query nhanh hơn nhưng scheduler vẫn chạy đồng thời, lỗi có thể tái diễn không?
-- Nếu pool tăng từ 30 lên 60 nhưng DB max connections không đổi, hậu quả gì?
-- Nếu readiness chuyển 503 khi pool đầy, các node khác có đủ capacity không?
-- Nếu restart Tomcat, job có tự chạy lại và tạo cùng overload không?
-- Nếu có distributed lock nhưng lock lease hết hạn khi job đang chạy, có thể có hai owner không?
+- If the query runs faster while the scheduler still runs on every node, can this recur?
+- If the pool grows from 30 to 60 while DB `max_connections` stays fixed, what breaks?
+- If readiness returns 503 when the pool saturates, do peer nodes have spare capacity?
+- If Tomcat restarts, does the job auto-trigger again and recreate the overload?
+- If using a distributed lock whose lease expires mid-job, can two owners run concurrently?
 
-5 Whys hữu ích khi mỗi câu có evidence. Nếu chuỗi đi tới “vì con người không chú ý”, dừng lại và hỏi hệ thống/quy trình đã khiến lỗi dễ xảy ra hoặc khó phát hiện thế nào.
+5 Whys works when every step cites evidence. If a chain lands on “human error,” stop and ask how systems and guardrails made the mistake easy to make or hard to detect.
 
-## 10. Fault tree và kiểm tra các giả thuyết cạnh tranh
+## 10. Fault Trees and Testing Competing Hypotheses
 
-Với lỗi “Tomcat không phục vụ HTTP”, có nhiều nhánh:
+For “Tomcat stops serving HTTP,” multiple branches exist:
 
 ~~~mermaid
 flowchart TD
-    T["Backend không phục vụ request"] --> P["Process/JVM không chạy"]
-    T --> C["Connector không LISTEN/accept"]
-    T --> W["Context/WAR không ready"]
-    T --> N["Network/proxy không tới được backend"]
+    T["Backend stops serving requests"] --> P["Process/JVM not running"]
+    T --> C["Connector not LISTENING/accepting"]
+    T --> W["Context/WAR not ready"]
+    T --> N["Network/proxy cannot reach backend"]
     P --> P1["Java path/VM flags/memory"]
     P --> P2["Catalina bootstrap/XML"]
     C --> C1["Port conflict/bind address"]
@@ -315,59 +315,59 @@ flowchart TD
     N --> N2["LB health/Host/SNI"]
 ~~~
 
-Một RCA không nên chọn nhánh đầu tiên khớp triệu chứng. Tạo **bảng giả thuyết** và đặt phép thử có thể phân biệt:
+An RCA must not stop at the first branch matching symptoms. Build a **hypothesis table** with discriminating tests:
 
-| Giả thuyết | Bằng chứng ủng hộ | Bằng chứng phản bác | Phép thử tiếp theo |
+| Hypothesis | Supporting evidence | Contradicting evidence | Next check |
 |---|---|---|---|
-| JVM crash do OOM | Exit 137/OOMKilled, cgroup event | Process không restart, memory thấp trong impact window | Đối chiếu cgroup/GC logs và node events |
-| Connector hết threads | Busy threads sát max, request queue tăng | Connector có headroom, latency chủ yếu ở proxy | Thread dump, JMX/metrics, direct backend test |
-| DB pool exhaustion | Active=max, pending tăng, stack chờ connection | DB pool có idle và acquire time thấp | Trace DB spans, pool metrics, query diagnostics |
-| TLS handshake failure | SSL exception, handshake errors | HTTP backend direct hoạt động, LB không có TLS errors | Kiểm tra cert/SNI/trust/protocol |
-| WAR Context fail | Context startup failed, app route 404 | Context ready và app route trực tiếp thành công | Catalina/localhost logs, app bootstrap |
-| LB routing lỗi | Direct backend 200, LB 502 | Direct backend cũng fail cùng thời điểm | Proxy logs, route/health check/ACL |
+| JVM crash from OOM | Exit 137 / `OOMKilled`, cgroup event | Process stayed up, low memory during window | Check cgroup/GC logs and node events |
+| Connector out of threads | Busy threads near max, queue growing | Connector has headroom, latency at proxy | Thread dumps, JMX/metrics, direct test |
+| DB pool exhaustion | Active=max, pending rising, connection wait stacks | Pool has idle capacity and low acquire time | Trace DB spans, pool metrics, query stats |
+| TLS handshake failure | SSL exceptions, handshake errors | Direct HTTP backend works, LB shows TLS errors | Check cert/SNI/trust/protocols |
+| WAR Context failed | `Context startup failed`, app route 404 | Context ready and direct app route succeeds | Catalina/localhost logs, app bootstrap |
+| LB routing error | Direct backend 200, LB 502 | Direct backend also fails simultaneously | Proxy logs, routes/health checks/ACLs |
 
-### Chọn phép thử có sức phân biệt
+### Picking Discriminating Checks
 
-Một phép thử tốt làm hai giả thuyết dự đoán **kết quả khác nhau**. Ví dụ:
+Good checks force competing hypotheses to predict **opposite outcomes**. For instance:
 
-- Nếu lỗi do Tomcat Connector, request direct vào node thường có biểu hiện tương ứng.
-- Nếu chỉ LB sai Host/SNI, direct request với Host/SNI đúng có thể thành công.
-- Nếu app Context không deploy, một WAR khác trên cùng Tomcat có thể vẫn trả response.
-- Nếu JVM OOM, có evidence từ cgroup/exit reason/GC, không chỉ HTTP 503.
+- If Tomcat's Connector is broken, direct node requests fail identically.
+- If only the LB sent wrong Host/SNI, direct requests with right Host/SNI pass.
+- If one app Context failed to deploy, a sibling WAR on the same Tomcat can still respond.
+- If the JVM hit OOM, cgroups/exit codes/GC show it rather than just HTTP 503.
 
-Không thực hiện destructive tests trên production để chứng minh giả thuyết. Reproduction/fault injection nên ở staging hoặc một node đã cách ly, có giới hạn tác động và rollback.
+Never run destructive tests in production to prove hypotheses. Reproduction and fault injection belong in staging or an isolated node with strict blast-radius caps and rollback.
 
-## 11. Đọc evidence theo từng lớp Tomcat
+## 11. Reading Evidence Across Every Tomcat Layer
 
-| Lớp | Nguồn evidence | RCA có thể trả lời |
+| Layer | Evidence sources | Questions the RCA can answer |
 |---|---|---|
-| OS/container | systemd journal, kernel OOM, cgroup, disk/inodes, SELinux/AppArmor | Process bị kill? quyền/mount nào chặn? |
-| JVM | GC logs, JFR, heap/threads, exit code, native memory | GC pause, OOM, deadlock, classloading? |
-| Catalina lifecycle | Catalina/JULI logs, lifecycle events | Server/Service/Host/Context start tới đâu? |
-| Connector/Executor | JMX/Micrometer, access logs, thread dumps | Port/threads/connections/queue bị bão hòa? |
-| Web application | app logs, Spring events, traces | Filter/Servlet/Bean/route nào lỗi? |
-| Session/security | session Manager/store metrics, auth logs | Session mất, serialization fail, login/CSRF sai? |
-| JNDI/database | pool metrics, DB logs/query plans, JDBC traces | Name binding, auth, connection wait, lock? |
-| Proxy/LB/network | access logs, health checks, TLS/DNS/firewall | Request tới Tomcat hay fail ở edge? |
-| Release/config | Git diff, artifact checksum, CI/CD audit | Thay đổi nào có mặt trên node bị ảnh hưởng? |
+| OS / container | systemd journal, kernel OOM, cgroups, disk/inodes, SELinux/AppArmor | Was the process killed? Which permission/mount blocked it? |
+| JVM | GC logs, JFR, heap/threads, exit codes, native memory | GC pauses, OOM, deadlocks, classloading? |
+| Catalina lifecycle | Catalina/JULI logs, lifecycle events | How far did Server/Service/Host/Context start? |
+| Connector / Executor | JMX/Micrometer, access logs, thread dumps | Were ports, threads, connections, or queues saturated? |
+| Web application | App logs, Spring events, traces | Which Filter, Servlet, Bean, or route failed? |
+| Session / security | Session Manager/store metrics, auth logs | Lost sessions, serialization bugs, login/CSRF errors? |
+| JNDI / database | Pool metrics, DB logs/query plans, JDBC traces | Binding, auth, connection waits, locks? |
+| Proxy / LB / network | Access logs, health checks, TLS/DNS/firewalls | Did traffic reach Tomcat or fail at the edge? |
+| Release / config | Git diffs, artifact checksums, CI/CD audits | Which changes were live on affected nodes? |
 
-### Lưu ý scope của Tomcat logs
+### Understanding Tomcat Log Scopes
 
-- `catalina.*.log` thường ghi lifecycle/container events theo JULI.
-- `localhost.*.log` có thể chứa Host/Context/application lifecycle errors tùy logger configuration.
-- Access logs cho biết request/status/duration nhưng không chứa toàn bộ stacktrace.
-- Application logs có business exception và dependency context.
-- Reverse proxy logs có thể cho thấy request bị chặn trước Tomcat.
+- `catalina.*.log` records JULI container/lifecycle events.
+- `localhost.*.log` holds Host/Context/app lifecycle errors per logger config.
+- Access logs show requests, statuses, and durations without full stack traces.
+- Application logs hold business exceptions and dependency context.
+- Reverse proxy logs show requests blocked before reaching Tomcat.
 
-Nếu chỉ đọc `catalina.out` mà bỏ access logs, có thể không biết request nào thất bại. Nếu chỉ đọc access logs mà bỏ application logs, có thể thấy 500 nhưng không hiểu code path.
+Reading only `catalina.out` while ignoring access logs hides which requests failed. Reading only access logs while ignoring app logs shows 500s without code paths.
 
-## 12. Ví dụ RCA: Connector hết worker threads vì downstream chậm
+## 12. Example RCA: Connector Out of Worker Threads Due to Slow Downstream
 
-### Tình huống giả lập
+### Simulated Scenario
 
-Một Tomcat 11 phục vụ `/api/orders` có HTTP Connector NIO và Executor giới hạn 200 worker threads. Một dịch vụ downstream bắt đầu trả response chậm; mỗi request giữ một worker trong khi chờ HTTP client synchronous. Request arrival rate không giảm, số busy workers tăng lên 200, p99 tăng và LB bắt đầu timeout.
+A Tomcat 11 instance serving `/api/orders` runs an HTTP NIO Connector and Executor capped at 200 worker threads. A downstream service slows down; each request blocks one worker on a synchronous HTTP client call. Arrival rate stays steady, busy workers hit 200, p99 climbs, and the LB begins timing out.
 
-### Bằng chứng
+### Evidence
 
 ~~~text
 tomcat.threads.busy       = 200
@@ -379,497 +379,497 @@ GC pause p99             = 80 ms
 HTTP 5xx                 = 11.5%
 ~~~
 
-Giả định metrics thực tế đã được đăng ký đúng; các số là minh họa. Thread dump cho thấy phần lớn request threads nằm trong socket read của HTTP client. Điều này ủng hộ **blocking downstream wait** hơn là CPU saturation hoặc GC pause.
+Assuming real metrics are properly wired, these numbers are illustrative. Thread dumps show most request threads inside HTTP client socket reads—pointing to **blocking downstream waits** rather than CPU saturation or GC pauses.
 
-### Phân tích nhân quả
+### Causal Analysis
 
 ~~~mermaid
 flowchart TD
-    D["Downstream API latency tăng"] --> W["Tomcat request workers block khi chờ"]
-    W --> B["Busy threads chạm max"]
-    B --> Q["Requests mới chờ queue/timeout"]
-    Q --> E["HTTP 5xx và p99 tăng"]
+    D["Downstream API latency rises"] --> W["Tomcat request workers block waiting"]
+    W --> B["Busy threads hit max"]
+    B --> Q["New requests queue / time out"]
+    Q --> E["HTTP 5xx and p99 climb"]
     R["HTTP client timeout > request deadline"] --> W
-    C["Không có bulkhead/concurrency cap"] --> B
-    M["Alert chỉ theo CPU/GC"] --> A["Phát hiện chậm"]
-    A --> I["Impact window dài hơn"]
+    C["No bulkhead / concurrency cap"] --> B
+    M["Alerts watch CPU/GC only"] --> A["Slow detection"]
+    A --> I["Longer impact window"]
     E --> I
 ~~~
 
-### Root cause và contributing factors
+### Root Cause and Contributing Factors
 
-**Root cause có thể xác định:** đường xử lý đồng bộ giữ Tomcat request worker trong lúc đợi downstream; timeout/deadline và concurrency controls không giới hạn tổng số requests có thể đồng thời chờ downstream. Khi latency downstream tăng vượt budget, worker pool cạn và Tomcat không còn headroom xử lý request mới.
+**Identifiable root cause:** synchronous request processing tied up Tomcat worker threads while awaiting downstream responses, without timeouts/deadlines or concurrency caps bounding total concurrent downstream waits. Once downstream latency exceeded the budget, the worker pool exhausted and Tomcat lost headroom for new traffic.
 
 **Contributing factors:**
 
-- HTTP client timeout lớn hơn request deadline của caller.
-- Không có bulkhead/circuit breaker phù hợp.
-- Alert không theo dõi busy/max threads và downstream latency.
-- Load test không mô phỏng downstream degradation.
-- LB timeout và app timeout không được phối hợp.
+- HTTP client timeout exceeded caller request deadlines.
+- No bulkhead or circuit breaker isolation.
+- Alerts omitted busy/max threads and downstream latency.
+- Load tests did not simulate downstream degradation.
+- LB timeouts and app timeouts were uncoordinated.
 
-### Hành động sửa
+### Corrective Actions
 
-1. Đặt connect/read/overall deadlines nhất quán với end-to-end request budget.
-2. Giới hạn concurrency tới downstream bằng bulkhead/connection pool.
-3. Thêm circuit breaker/fallback nếu business semantics cho phép.
-4. Đánh giá asynchronous processing cho workload phù hợp, không đổi sync sang async mà không kiểm soát queue.
-5. Theo dõi busy threads, downstream latency, pool pending, request p99.
-6. Load test với downstream latency/timeout và xác minh N-1 capacity.
+1. Align connect, read, and overall deadlines with the end-to-end request budget.
+2. Cap downstream concurrency via bulkheads and connection pools.
+3. Add circuit breakers and fallbacks where business semantics allow.
+4. Evaluate async processing for suitable workloads without introducing unbounded queues.
+5. Alert on busy threads, downstream latency, pool pending, and route p99.
+6. Load-test under downstream latency/timeouts and verify N-1 capacity.
 
-### Xác minh
+### Verification
 
-- Khi downstream p99 tăng có kiểm soát, busy threads không tăng vô hạn.
-- Request timeout kết thúc trong budget đã định.
-- Circuit breaker/bulkhead phản ứng đúng và phục hồi sau khi downstream khỏe.
-- HTTP p99/5xx giữ trong ngưỡng SLO hoặc fallback contract.
-- Không làm tăng lỗi nghiệp vụ hoặc retry storm.
+- Under controlled downstream p99 spikes, busy threads remain bounded.
+- Timed-out requests terminate cleanly within the budget.
+- Circuit breakers/bulkheads trip and recover cleanly once downstream heals.
+- HTTP p99 and 5xx remain inside SLO or fallback contract.
+- No spike in business errors or retry storms.
 
-Chỉ tăng `maxThreads` không được coi là fix hoàn chỉnh: nó có thể tăng số request đồng thời chờ cùng downstream và làm hệ thống phụ thuộc tệ hơn.
+Simply raising `maxThreads` does not qualify as a complete fix: it allows more concurrent requests to pile onto the degraded downstream and can worsen failures.
 
-## 13. Ví dụ RCA: Session mất sau rolling deployment
+## 13. Example RCA: Session Loss After Rolling Deployment
 
-### Triệu chứng
+### Symptom
 
-Sau khi deploy WAR R2, một phần người dùng bị logout hoặc giỏ hàng trở về rỗng. Tomcat health/readiness vẫn UP, Connector hoạt động và error rate HTTP thấp. Hệ thống có hai releases R1/R2 cùng dùng external session store.
+After deploying WAR R2, a portion of users are logged out or see empty shopping carts. Tomcat health/readiness stays UP, Connectors work, and HTTP error rates stay low. Both R1 and R2 share an external session store.
 
-### Bằng chứng giả lập
+### Simulated Evidence
 
-- R1 lưu session attribute `cart` là `com.example.CartV1`.
-- R2 đổi field/package hoặc serializer nhưng giữ cùng key `cart`.
-- Session deserialization errors tăng trên R2, hoặc R2 deserialize thành công nhưng field mới nhận default null.
-- R2 rollout cùng thời điểm thay đổi session namespace/serializer.
-- Người dùng bị ảnh hưởng tập trung ở những session được tạo trước rollout.
+- R1 stored session attribute `cart` as `com.example.CartV1`.
+- R2 changed fields, package, or serializer while keeping the same `cart` key.
+- Session deserialization errors spiked on R2, or R2 deserialized with new fields defaulting to `null`.
+- R2 rollout coincided with a session namespace/serializer change.
+- Affected users clustered around sessions created prior to rollout.
 
-### Causal graph
+### Causal Graph
 
 ~~~mermaid
 flowchart TD
-    A["R2 thay đổi serialized session contract"] --> B["R2 không đọc được/đọc sai R1 state"]
-    B --> C["Session attribute cart null hoặc bị invalidated"]
-    C --> D["User thấy cart rỗng / logout"]
-    E["Canary test chỉ tạo session ở R2"] --> F["Không phát hiện R1→R2 incompatibility"]
+    A["R2 alters serialized session contract"] --> B["R2 cannot read or misreads R1 state"]
+    B --> C["Session attribute cart becomes null or invalidated"]
+    C --> D["Users see empty carts / forced logouts"]
+    E["Canary tests only create sessions on R2"] --> F["Misses R1->R2 incompatibility"]
     F --> A
-    G["Rollback R1 không đọc R2 writes"] --> H["Risk tăng nếu rollback binary mù"]
+    G["Rollback R1 cannot read R2 writes"] --> H["Risk climbs on blind binary rollback"]
 ~~~
 
-### Root cause
+### Root Cause
 
-R2 thay đổi representation của session attribute đang tồn tại mà không cung cấp reader/migration tương thích cho dữ liệu do R1 tạo. Release gate không có test **new code reads old session** và rollback window không có test **old code reads new state**.
+R2 changed the representation of an existing session attribute without backward-compatible deserialization or migration for R1-created sessions. Release gates lacked a **new code reads old session** test, and rollback readiness lacked an **old code reads new state** check.
 
-### Biện pháp
+### Corrective Actions
 
-- Giữ session DTO/key ổn định hoặc dùng schema version và dual-read migration.
-- Đưa business-critical state vào authoritative database, session chỉ giữ ID.
-- Kiểm thử hai chiều R1→R2 và R2→R1 trên fixture được tạo bởi artifacts thật.
-- Giữ old reader tới hết TTL/sliding expiration/rollback window.
-- Theo dõi deserialization failures, forced re-login, cart integrity.
+- Keep session DTOs/keys stable or introduce schema versioning and dual-read migration.
+- Move business-critical state into an authoritative database so sessions store only IDs.
+- Test bidirectional compatibility (R1→R2 and R2→R1) using fixtures generated by real release artifacts.
+- Keep old readers intact through TTL, sliding expiration, and rollback windows.
+- Monitor deserialization errors, forced re-logins, and cart integrity.
 
-### Xác minh
+### Verification
 
-1. Tạo session fixture bằng R1.
-2. Deploy R2 canary và đọc/ghi fixture; kiểm tra business invariants.
-3. Chuyển về R1 đọc dữ liệu R2 vừa ghi nếu rollback là yêu cầu.
-4. Thử failover node và session expiration.
-5. Xác minh user/cart/authorization không sai, không chỉ HTTP 200.
+1. Generate session fixtures using R1.
+2. Deploy R2 canary to read/write fixtures and assert business invariants.
+3. Verify R1 can read R2-written state if rollback is supported.
+4. Test node failover and session expiration.
+5. Verify user/cart/auth correctness, not merely HTTP 200.
 
-Không kết luận “session store lỗi” nếu chưa chứng minh bytes/key/TTL/availability. Store có thể khỏe hoàn toàn trong khi application schema incompatibility gây mất session.
+Never blame “the session store failed” without proving byte/key/TTL/availability issues. The store can be perfectly healthy while app schema incompatibility destroys sessions.
 
-## 14. Ví dụ RCA: HTTPS Connector không khởi động sau khi rotate certificate
+## 14. Example RCA: HTTPS Connector Fails to Start After Certificate Rotation
 
-### Triệu chứng
+### Symptom
 
-Sau khi rotate TLS certificate, HTTP Connector 8080 vẫn LISTEN nhưng HTTPS 8443 không LISTEN; load balancer đánh backend unhealthy và người dùng qua HTTPS nhận 502/503. Các log Catalina ghi `LifecycleException` của Connector; nested cause là `AccessDeniedException` khi mở keystore.
+After rotating a TLS certificate, HTTP Connector 8080 listens normally while HTTPS 8443 does not; the LB marks backends unhealthy and HTTPS users see 502/503. Catalina logs record a Connector `LifecycleException` whose nested cause is `AccessDeniedException` opening the keystore.
 
-### Bằng chứng cần thu
+### Evidence to Capture
 
-- Hash/revision của secret hoặc keystore version trước/sau, không lưu private key vào báo cáo.
-- Service UID/GID và permissions của file cùng mọi thư mục cha.
-- Mount path trên đúng host/container, không chỉ path trong deployment repository.
-- SELinux/AppArmor audit denials và volume mount mode.
-- Connector startup log, port LISTEN state, TLS handshake sau khi sửa.
-- Change record của secret rotation và rollout.
+- Before/after hashes or revisions of the secret/keystore, without putting private keys in reports.
+- Service UID/GID and permissions on the file plus every parent directory.
+- Mount paths on the actual host/container, not merely paths in deployment manifests.
+- SELinux/AppArmor audit denials and volume mount modes.
+- Connector startup logs, port `LISTEN` states, and post-fix TLS handshakes.
+- Secret rotation and rollout change records.
 
-### Root cause có thể kết luận
+### Verifiable Root Cause
 
-Secret rotation đã thay file keystore ở một mount path/quyền sở hữu không tương thích với service identity Tomcat. Process chạy non-root không đọc được file; TLS Connector fail initialization. Đây là lỗi **configuration/permissions contract trong quy trình rotate**, không phải lỗi của certificate chain nếu chưa có bằng chứng chain sai.
+Secret rotation wrote the updated keystore under a mount path or ownership incompatible with Tomcat's service identity. The non-root process could not read the file, failing TLS Connector initialization. This is a **permissions/mount contract failure in the rotation workflow**, not a certificate-chain bug unless chain evidence shows otherwise.
 
-### Contributing factors
+### Contributing Factors
 
-- Change pipeline kiểm tra secret tồn tại nhưng không test khả năng đọc bằng UID của Tomcat.
-- Health check chỉ kiểm tra HTTP 8080, không kiểm tra HTTPS 8443.
-- Một Connector fail nhưng lifecycle policy cho phép process vẫn sống, khiến dashboard process-level báo healthy.
+- Pipeline checked secret existence rather than testing readability under Tomcat's UID.
+- Health checks tested HTTP 8080 only, missing HTTPS 8443.
+- Lifecycle policy let the process remain alive after one Connector failed, making process-level dashboards look green.
 
-### Biện pháp và xác minh
+### Remediation and Verification
 
-1. Sửa mount/ACL/owner đúng service identity; không mở private key cho mọi user.
-2. Thêm preflight test file readable trong container securityContext thực tế.
-3. Canary một instance, xác nhận Connector 8443 LISTEN và TLS handshake có CA/SNI/hostname verification.
-4. Bổ sung readiness/monitor cho HTTPS listener và alert khi Connector mất.
-5. Test secret rotation lần tiếp theo trong staging, bao gồm rollback và expiration.
+1. Fix mounts, ACLs, and ownership for the exact service identity without making private keys world-readable.
+2. Add a preflight check verifying file readability inside the real container `securityContext`.
+3. Canary one instance; confirm Connector 8443 is in `LISTEN` and verify TLS handshakes with CA/SNI/hostname checks.
+4. Add readiness/monitoring specifically for the HTTPS listener and alert on missing Connectors.
+5. Rehearse the next secret rotation in staging, including rollback and expiration.
 
-## 15. Ví dụ RCA: Context fail sau khi đổi JDK hoặc dependency
+## 15. Example RCA: Context Fails After JDK or Dependency Change
 
-### Triệu chứng
+### Symptom
 
-Tomcat process vẫn chạy và các ứng dụng khác bình thường, nhưng Context `/legacy` không deploy sau khi thay WAR. Logs có `UnsupportedClassVersionError` hoặc `NoClassDefFoundError` trong một listener.
+Tomcat keeps running and sibling apps work, yet Context `/legacy` fails to deploy after updating its WAR. Logs show `UnsupportedClassVersionError` or `NoClassDefFoundError` inside a listener.
 
-### Phân tích
+### Analysis
 
-Không được kết luận “Tomcat không tương thích Java” chỉ từ một lỗi class. Phải xác định:
+Never conclude “Tomcat is incompatible with Java” from a single class error. Determine:
 
-- Class nào lỗi, nằm trong WAR hay Tomcat shared libraries?
-- WAR được build bằng Java target nào?
-- Tomcat JVM thực tế chạy JDK nào?
-- Servlet namespace là `javax.servlet` hay `jakarta.servlet`?
-- Dependency có `provided` scope đúng không, có duplicate API jars không?
-- Chỉ một Context hay mọi Context cùng fail?
+- Which class failed, and whether it sits in the WAR or Tomcat shared libraries?
+- Which Java target compiled the WAR?
+- Which JDK actually runs the Tomcat service?
+- Does the app use `javax.servlet` or `jakarta.servlet`?
+- Are `provided` scopes clean, or are duplicate API JARs packaged?
+- Did one Context fail or all Contexts?
 
-### Root cause mẫu
+### Sample Root Cause
 
-Một dependency của WAR được build cho Java 21 trong khi Tomcat service chạy Java 17. Context listener nạp class đó trong startup và JVM ném `UnsupportedClassVersionError`. Tomcat runtime vẫn hoạt động; chỉ Context ứng dụng fail.
+A WAR dependency was compiled for Java 21 while the Tomcat service runs Java 17. The context listener loaded that class during startup and the JVM threw `UnsupportedClassVersionError`. Tomcat runtime stayed healthy; only that application Context failed.
 
-### Corrective actions
+### Corrective Actions
 
-- Build artifact theo Java target được hỗ trợ của runtime hoặc nâng JDK theo compatibility matrix.
-- Thêm CI gate kiểm tra class-file version/dependency compatibility.
-- Test deploy WAR trên đúng Tomcat/JDK image trước production.
-- Thêm readiness per Context và alert cho failed deployment, không chỉ process liveness.
-- Giữ artifact cũ và rollback procedure; kiểm tra DB/session compatibility trước rollback.
+- Build artifacts targeting the runtime's supported Java version, or upgrade the JDK per the compatibility matrix.
+- Add a CI gate verifying class-file bytecode targets and dependency compatibility.
+- Test WAR deployment on the exact target Tomcat/JDK image prior to production.
+- Add per-Context readiness and deployment-failure alerts rather than relying on process liveness.
+- Retain known-good artifacts and rollback procedures after verifying DB/session compatibility.
 
-## 16. Ví dụ RCA: Disk/inode đầy khiến Tomcat và ứng dụng lỗi dây chuyền
+## 16. Example RCA: Full Disk / Inodes Causing Cascading Tomcat and App Errors
 
-### Triệu chứng
+### Symptom
 
-Một Tomcat instance bắt đầu ghi lỗi `No space left on device`, access logs ngừng cập nhật, JSP compile fail và application upload trả 500. Process chưa chết nhưng readiness dao động.
+A Tomcat instance starts logging `No space left on device`, access logs freeze, JSP compilation fails, and uploads return 500. The process has not exited yet readiness flaps.
 
-### Không chỉ nhìn `df -h`
+### Look Beyond `df -h`
 
-| Khả năng | Dấu hiệu |
+| Possibility | Clue |
 |---|---|
-| Disk blocks hết | `df -h` gần 100% |
-| Inodes hết | `df -i` 100% dù còn bytes |
-| Log file bị giữ bởi deleted-open descriptor | File đã xóa nhưng `lsof +L1` cho thấy process giữ dung lượng |
-| Quota đầy | Filesystem còn chỗ nhưng user/project quota hết |
-| Read-only remount | Kernel/filesystem logs báo read-only |
-| Collector/rotation hỏng | File logs tăng, rotation không chạy hoặc agent không đọc |
+| Disk blocks full | `df -h` near 100% |
+| Inodes exhausted | `df -i` at 100% despite free bytes |
+| Deleted-open file descriptors | Files unlinked yet `lsof +L1` shows process still holding space |
+| Quota reached | Filesystem has space, user/project quota hit |
+| Read-only remount | Kernel/filesystem logs report read-only |
+| Broken rotation / collector | Log files grow, rotation stops, or agent stops reading |
 
-### Causal graph mẫu
+### Sample Causal Graph
 
 ~~~mermaid
 flowchart TD
-    A["Debug log level bật quá rộng"] --> B["Log volume tăng nhiều lần"]
-    B --> C["Disk/inodes đầy"]
-    C --> D["JULI/access log và temp/work không ghi được"]
+    A["Debug log level enabled too broadly"] --> B["Log volume multiplies"]
+    B --> C["Disk / inodes fill up"]
+    C --> D["JULI/access logs and temp/work cannot write"]
     D --> E["JSP/upload/request errors"]
-    E --> F["Readiness fail, LB giảm backend"]
-    G["Không có disk/inode alerts"] --> H["Phát hiện muộn"]
+    E --> F["Readiness fails, LB drops backend"]
+    G["No disk/inode alerts"] --> H["Late detection"]
     H --> F
 ~~~
 
-### Biện pháp và xác minh
+### Remediation and Verification
 
-- Xác định directory/file owner, dung lượng, inode, quota và deleted-open files.
-- Khôi phục rotation/retention theo owner; không xóa tùy tiện files đang mở hoặc legal-hold logs.
-- Giảm logger verbosity về mức đã duyệt, giữ đủ error/audit events.
-- Đặt quota/rotation/buffer cho Tomcat logs, container runtime và collector.
-- Alert disk/inode usage và growth rate, kiểm tra end-to-end ingestion.
-- Load test log volume dự kiến và mô phỏng backend collector outage.
+- Identify directory/file owners, space, inodes, quotas, and deleted-open descriptors.
+- Restore rotation/retention per owner; never delete open files or legal-hold logs blindly.
+- Return logger verbosity to approved baselines while keeping error/audit events intact.
+- Configure quotas, rotation, and buffering across Tomcat logs, container runtimes, and collectors.
+- Alert on disk/inode usage and growth rates; verify end-to-end log ingestion.
+- Load-test expected log volume and simulate collector outages.
 
-Không kết luận “Tomcat memory leak” chỉ vì request lỗi cùng lúc disk đầy; phải xác minh từng tài nguyên.
+Never blame a “Tomcat memory leak” simply because requests started failing at the same time disk filled up; verify each resource separately.
 
-## 17. Ví dụ RCA: Tomcat restart do liveness probe sai
+## 17. Example RCA: Tomcat Restart Loops from Bad Liveness Probes
 
-### Triệu chứng
+### Symptom
 
-Trong rollout, Kubernetes liên tục restart các Pod; mỗi lần startup mất 70 giây, service capacity giảm và 503 tăng. `kubectl describe pod` cho thấy `Liveness probe failed` trước khi ứng dụng hoàn tất startup.
+During rollouts, Kubernetes keeps restarting Pods; cold startup takes 70 seconds, capacity drops, and 503s climb. `kubectl describe pod` shows `Liveness probe failed` before startup finishes.
 
-### Bằng chứng
+### Evidence
 
-- Startup duration p95/p99 và application ready event.
-- `startupProbe`/`livenessProbe` path, period, timeout, failureThreshold.
-- Pod events, restart count, container exit reason.
-- Logs cho thấy JVM/Tomcat vẫn đang bootstrap khi kubelet kill.
-- Context path/management port của WAR hoặc embedded app.
+- Startup p95/p99 duration and application ready events.
+- `startupProbe`/`livenessProbe` paths, periods, timeouts, and `failureThreshold`.
+- Pod events, restart counts, and container exit reasons.
+- Logs showing JVM/Tomcat still bootstrapping when kubelet killed the container.
+- Context path and management port of the WAR or embedded app.
 
-### Root cause mẫu
+### Sample Root Cause
 
-Liveness probe chạy trên endpoint không phù hợp và không có startup allowance đủ dài. Một lần cold start hợp lệ vượt quá budget của probe; kubelet restart process trước khi Context sẵn sàng, tạo restart loop.
+The liveness probe hit an unsuitable endpoint without a sufficient startup budget. Legitimate cold starts exceeded the probe's budget, causing kubelet to restart the process before the Context became ready and locking Pods into a restart loop.
 
-### Biện pháp
+### Corrective Actions
 
-- Dùng `startupProbe` cho cold-start budget đã đo.
-- Tách `liveness` khỏi readiness và external dependency checks.
-- Đặt đúng main port/context path; không trả 200 giả để che lỗi.
-- Kiểm tra termination grace, rollout surge và N-1 capacity.
-- Test cold start dưới CPU/memory pressure và khi dependencies chậm.
+- Use `startupProbe` sized to measured cold-start budgets.
+- Separate `liveness` from readiness and external dependency checks.
+- Configure the exact main port and context path; never return fake 200s to pass probes.
+- Verify termination grace, rollout surge, and N-1 capacity.
+- Test cold starts under CPU/memory pressure and slow dependencies.
 
-### Xác minh
+### Verification
 
-- Startup p99 vẫn nằm trong startupProbe budget có headroom.
-- Không restart khi app đang bootstrap hợp lệ.
-- Liveness vẫn fail khi tạo lỗi nội bộ không tự phục hồi theo test.
-- Readiness chỉ chuyển true khi Context thực sự có thể phục vụ.
+- Cold-start p99 stays within `startupProbe` budget with headroom.
+- Zero restarts occur during valid bootstraps.
+- Liveness still fails during controlled unrecoverable hang tests.
+- Readiness flips true only once the Context can genuinely serve requests.
 
-## 18. Kết luận root cause ở mức cơ chế, không ở mức nhãn
+## 18. Concluding Root Causes at the Mechanism Level, Not Labels
 
-Một số câu kết luận quá mơ hồ:
+Common vague conclusions to avoid:
 
-| Câu ghi không đạt | Vấn đề | Cách viết có thể kiểm chứng |
+| Weak statement | Flaw | Verifiable alternative |
 |---|---|---|
-| “Tomcat bị treo” | Không nói component/failure mode | “HTTP NIO Executor đạt 200/200 busy threads; thread dumps cho thấy 86% request workers chờ synchronous downstream socket reads.” |
-| “Database lỗi” | Không chỉ rõ DB hay caller | “Connection acquisition time p99 vượt 5 s; pool active=30/30 và query X giữ connection trung vị 8 s trong workload Y.” |
-| “Do deploy” | Tương quan chưa phải nhân quả | “R2 đổi serializer key/type; R1 fixtures không deserialize trên R2; lỗi chỉ xuất hiện ở sessions tạo trước release.” |
-| “Thiếu monitoring” | Không chỉ ra control gap | “Không có alert cho connector busy/max hoặc pool pending; alert đầu tiên chỉ firing sau 10 phút 5xx vượt threshold.” |
-| “Do quyền” | Không xác định identity/path/policy | “UID 10001 của Tomcat không traverse được thư mục cha `/etc/tomcat/tls`; audit log ghi AVC denial cho keystore read.” |
-| “Con người thao tác sai” | Đổ lỗi, không giải thích guardrails | “Change pipeline cho phép rotate secret mà không có permission/handshake preflight chạy dưới service UID.” |
+| “Tomcat hung” | Names neither component nor failure mode | “HTTP NIO Executor reached 200/200 busy threads; thread dumps showed 86% of workers blocked on synchronous downstream socket reads.” |
+| “Database error” | Unclear whether DB or caller failed | “Connection acquire p99 exceeded 5 s; pool held 30/30 active while query X averaged 8 s under workload Y.” |
+| “Caused by deploy” | Temporal correlation is not causation | “R2 altered serializer key/type; R1 fixtures failed deserialization on R2; failures impacted only pre-release sessions.” |
+| “Missing monitoring” | Identifies no concrete control gap | “No alerts monitored connector busy/max or pool pending; the first alert fired only after 10 minutes of 5xx breach.” |
+| “Permission error” | Names no identity, path, or policy | “Tomcat UID 10001 lacked traverse rights on `/etc/tomcat/tls`; audit logs recorded AVC denials on keystore read.” |
+| “Human error” | Assigns blame without explaining missing guardrails | “Change pipeline allowed secret rotation without a service-UID readability/handshake preflight.” |
 
-### Một root cause tốt có bốn thuộc tính
+### Four Properties of a Strong Root Cause
 
-1. **Specific:** nêu thành phần, điều kiện và cơ chế.
-2. **Evidence-backed:** có logs/metrics/config/test hỗ trợ.
-3. **Actionable:** có thay đổi cụ thể tác động vào cơ chế.
-4. **Falsifiable:** có phép thử/quan sát có thể chứng minh kết luận sai nếu dự đoán không xảy ra.
+1. **Specific:** names components, conditions, and mechanism.
+2. **Evidence-backed:** supported by logs, metrics, configs, or tests.
+3. **Actionable:** points to concrete changes that alter the mechanism.
+4. **Falsifiable:** testable checks exist that would disprove the conclusion if predictions failed.
 
-Nếu thiếu một trong bốn, ghi mức độ chưa chắc chắn và phần cần điều tra thêm thay vì khẳng định quá mức.
+If any of the four is missing, document the uncertainty and remaining checks instead of overclaiming.
 
-## 19. Thiết kế corrective actions: sửa cơ chế, không chỉ đóng incident
+## 19. Designing Corrective Actions: Fix Mechanisms, Not Just Incidents
 
-Mỗi hành động nên liên kết trực tiếp với root cause hoặc contributing factor. Một action tốt phải có **owner, deadline, deliverable, acceptance criteria và cách xác minh**.
+Each action should trace straight back to a root cause or contributing factor, specifying **owner, deadline, deliverable, acceptance criteria, and verification method**.
 
-| Thành phần | Câu hỏi | Ví dụ |
+| Field | Question | Example |
 |---|---|---|
-| Action | Thay đổi cụ thể là gì? | Thêm query timeout và concurrency cap cho export job |
-| Rationale | Nó tác động vào cơ chế nào? | Giới hạn thời gian giữ connection và số job đồng thời |
-| Owner | Ai chịu trách nhiệm kết quả? | Team sở hữu export service |
-| Due date | Khi nào hoàn tất? | Ngày được thống nhất trong tracker |
-| Priority | Mức độ khẩn? | P0/P1/P2 theo impact/risk nội bộ |
-| Acceptance criteria | Điều kiện PASS định lượng? | Pool pending không vượt ngưỡng trong load test đã định |
-| Verification | Ai/đâu xác minh? | Performance test report + dashboard sau rollout |
-| Rollback | Nếu action làm xấu đi thì làm gì? | Feature flag/rollback config/version |
+| Action | What specific change will happen? | Add query timeout and cluster concurrency cap to export job |
+| Rationale | Which mechanism does it address? | Limits connection hold time and concurrent export jobs |
+| Owner | Who owns delivery? | Export service engineering team |
+| Due date | When is it due? | Date tracked in issue tracker |
+| Priority | Urgency? | P0/P1/P2 per internal risk matrix |
+| Acceptance criteria | Quantitative pass check? | Pool pending stays below threshold under target load test |
+| Verification | Who/what confirms? | Load test report + post-rollout dashboard |
+| Rollback | What if the change degrades things? | Feature flag / config or version rollback |
 
-### Ví dụ action chưa đạt và cách viết lại
+### Rewriting Weak Actions into Verifiable Actions
 
-| Chưa đạt | Vì sao chưa đạt | Action có thể kiểm chứng |
+| Weak | Why it fails | Verifiable action |
 |---|---|---|
-| “Tăng monitoring” | Không có metric, alert, owner | “Expose Hikari pending/acquire-time và Tomcat busy/max; alert khi vượt ngưỡng trong 5 phút, có runbook xác minh DB wait.” |
-| “Tối ưu Tomcat” | Không rõ thành phần hoặc outcome | “Load test 2× peak RPS với downstream latency 1 s; xác nhận p99 dưới SLO và busy workers còn headroom.” |
-| “Nhắc dev cẩn thận” | Không thay đổi guardrail | “CI chạy `configtest`, deploy WAR trên target Tomcat/JDK và assert readiness trước promote.” |
-| “Không để deploy lỗi nữa” | Không có điều kiện release gate | “Canary synthetic session R1→R2 và rollback R2→R1 phải PASS trước tăng traffic.” |
-| “Sửa quyền file” | Không chỉ ra UID/path/mode | “Preflight chạy dưới UID 10001 kiểm tra keystore readable và logs/work writable; private key không world-readable.” |
-| “Theo dõi log” | Không có retention/collector objective | “Alert khi oldest log event age vượt 2 phút hoặc dropped records >0; test exporter outage và backfill.” |
+| “Improve monitoring” | No metric, threshold, or owner | “Expose Hikari pending/acquire-time and Tomcat busy/max; alert above threshold for 5 min with runbook checking DB waits.” |
+| “Tune Tomcat” | Unclear component or target | “Load-test 2× peak RPS with 1 s downstream latency; confirm p99 meets SLO and busy workers keep headroom.” |
+| “Tell devs to be careful” | Adds zero guardrails | “Run `configtest` in CI, deploy WAR to target Tomcat/JDK image, and assert readiness prior to promotion.” |
+| “Prevent bad deploys” | No concrete release gate | “Canary synthetic R1→R2 and rollback R2→R1 session checks must pass before traffic ramp.” |
+| “Fix file permissions” | No UID, path, or mode specified | “Run preflight as UID 10001 verifying keystore readable and logs/work writable; ensure private keys are not world-readable.” |
+| “Watch logs” | No retention or collector SLA | “Alert when oldest log event age exceeds 2 min or dropped records > 0; test exporter outage and backfill.” |
 
-### Phân loại action theo lớp phòng vệ
+### Classifying Actions by Defense Layer
 
-1. **Prevention:** ngăn trigger hoặc điều kiện lỗi (timeouts, schema compatibility, config validation).
-2. **Containment:** giới hạn blast radius (bulkhead, per-context isolation, canary, rate limit).
-3. **Detection:** phát hiện trước khi user impact lớn (metrics, SLO alert, synthetic tests).
-4. **Recovery:** giảm thời gian phục hồi (known-good artifact, rollback automation, runbook).
-5. **Learning:** cập nhật tests, documentation, ownership và change process.
+1. **Prevention:** block the trigger or fault condition (timeouts, schema compatibility, config validation).
+2. **Containment:** shrink blast radius (bulkheads, per-context isolation, canaries, rate limits).
+3. **Detection:** catch early before major user impact (metrics, SLO alerts, synthetic probes).
+4. **Recovery:** speed restoration (known-good artifacts, automated rollback, runbooks).
+5. **Learning:** strengthen tests, docs, ownership, and change processes.
 
-Không phải incident nào cũng cần năm action. Chọn các hành động có tác động lớn nhất và khả thi; tránh tạo danh sách 30 việc chung chung rồi không ai hoàn thành.
+Not every incident needs all five layers. Pick high-leverage, achievable actions rather than generating 30 vague tasks nobody finishes.
 
-## 20. Phân tích ưu tiên theo rủi ro và blast radius
+## 20. Prioritizing by Risk and Blast Radius
 
-Thứ tự action nên dựa trên:
+Order actions by:
 
-- Mức độ user/business impact nếu lỗi lặp lại.
-- Xác suất tái diễn và mức độ điều kiện kích hoạt còn tồn tại.
-- Blast radius theo số nodes/Context/tenants.
-- Khả năng phát hiện sớm và thời gian phục hồi hiện tại.
-- Chi phí/rủi ro của chính biện pháp sửa.
+- User/business severity if the failure recurs.
+- Probability of recurrence and whether triggers still exist.
+- Blast radius across nodes, Contexts, and tenants.
+- Current detection speed and recovery time.
+- Cost and risk of the corrective change itself.
 
-### Ma trận ưu tiên ví dụ
+### Example Priority Matrix
 
-| Ưu tiên | Đặc điểm | Ví dụ |
+| Priority | Characteristics | Example |
 |---|---|---|
-| **P0 — Immediate risk** | Đang có rủi ro bảo mật/mất dữ liệu hoặc outage còn tiếp diễn | Private key lộ, data corruption chưa được ngăn |
-| **P1 — High** | Lỗi dễ tái diễn, tác động lớn hoặc guardrail quan trọng thiếu | Không có rollback-safe session schema trong rollout |
-| **P2 — Medium** | Giảm detection/recovery time hoặc giảm xác suất lỗi vừa | Thiếu alert Tomcat busy threads/pool pending |
-| **P3 — Improvement** | Cải thiện maintainability/diagnostics không ảnh hưởng trực tiếp hiện tại | Chuẩn hóa naming của dashboard/log fields |
+| **P0 — Immediate risk** | Active security/data-loss exposure or ongoing outage | Exposed private key; unmitigated data corruption |
+| **P1 — High** | High recurrence likelihood, large impact, or missing critical guardrail | No rollback-safe session schema during rollouts |
+| **P2 — Medium** | Shrinks detection/recovery time or reduces moderate failure risk | Missing Tomcat busy-thread / pool-pending alerts |
+| **P3 — Improvement** | Maintainability or diagnostic polish with no immediate risk | Standardizing dashboard/log field names |
 
-Tên và tiêu chí P0–P3 là ví dụ; dùng severity/priority taxonomy của tổ chức. Không tự hạ ưu tiên một security/data integrity action vì incident đã “hết”.
+P0–P3 definitions are illustrative; use your organization's taxonomy. Never downgrade a security or data-integrity fix simply because the outage itself ended.
 
-### Chọn action có hiệu quả lớn hơn một tuning đơn lẻ
+### Choosing Combined Actions Over Single-Knob Tweaks
 
-Ví dụ pool connection exhaustion:
+Example for connection pool exhaustion:
 
-- Chỉ tăng pool size có thể đẩy áp lực sang database.
-- Chỉ tăng Tomcat `maxThreads` có thể tăng số requests chờ DB.
-- Chỉ restart định kỳ che triệu chứng và tạo cold-start load.
-- **Tối ưu query + timeout + concurrency/bulkhead + pool sizing theo DB capacity + alert/verification** xử lý nhiều lớp cùng lúc.
+- Raising pool size alone pushes load onto the database.
+- Raising Tomcat `maxThreads` alone queues more threads against DB waits.
+- Periodic restarts hide symptoms while inducing cold-start spikes.
+- **Query optimization + timeouts + concurrency/bulkhead caps + DB-aligned pool sizing + alerts/verification** addresses multiple layers safely.
 
-Action phải có mô hình capacity rõ: nếu 8 Tomcat instances, mỗi instance pool 30, database có 150 connections dành cho workload này, tổng pool potential là 240. Cần tính các clients khác, failover surge, migration jobs và reserved admin connections; không chỉ xem một node.
+Always model end-to-end capacity: 8 Tomcat instances × pool 30 = 240 potential connections against a database budget of 150 connections. Account for peer clients, failover surges, migration jobs, and reserved admin slots—never size for one node in isolation.
 
-## 21. Xác minh biện pháp sửa: từ unit test tới production observation
+## 21. Verifying Fixes: From Unit Tests to Production Observation
 
-Một corrective action chỉ được coi là hoàn thành khi **đã có bằng chứng nó ngăn hoặc giảm cơ chế lỗi trong điều kiện liên quan**.
+A corrective action is complete only when **evidence proves it prevents or mitigates the failure mechanism under relevant conditions**.
 
-| Cấp xác minh | Mục đích | Ví dụ Tomcat |
+| Verification tier | Purpose | Tomcat example |
 |---|---|---|
-| Static/config validation | Phát hiện sai cấu hình trước runtime | XML parse/configtest, secret/permission preflight |
-| Unit test | Đảm bảo logic mới | Timeout policy, schema migration converter |
-| Integration test | Xác nhận các thành phần kết hợp | WAR deploy, JNDI datasource, TLS connector |
-| Failure injection | Thử điều kiện lỗi có kiểm soát | DB chậm, downstream reset, disk quota |
-| Load/stress test | Xác nhận behavior dưới tải | busy threads, pool wait, p99, N-1 |
-| Canary/rolling | Xác nhận trên traffic thực có blast radius nhỏ | R1/R2 session compatibility, health checks |
-| Production monitoring | Xác nhận sau rollout | SLO, errors, GC, sessions, alerts |
-| Regression gate | Ngăn lỗi quay lại | CI tests, release checks, policy rules |
+| Static / config validation | Catch misconfigurations before runtime | XML parse/`configtest`, secret/permission preflights |
+| Unit tests | Validate new logic | Timeout policy, schema migration converters |
+| Integration tests | Validate integrated components | WAR deploy, JNDI datasource, TLS connector |
+| Failure injection | Exercise fault conditions safely | Slow DB, downstream resets, disk quotas |
+| Load / stress tests | Confirm behavior under load | Busy threads, pool waits, p99, N-1 capacity |
+| Canary / rolling | Validate on live traffic with bounded blast radius | R1/R2 session compatibility, health checks |
+| Production monitoring | Confirm post-rollout health | SLOs, error rates, GC, sessions, alerts |
+| Regression gate | Prevent the bug from returning | CI checks, release gates, policy rules |
 
-### Tiêu chí phải định lượng
+### Quantitative Pass Criteria
 
-Không viết `verify: Tomcat chạy ổn định`. Thay bằng:
+Avoid writing `verify: Tomcat runs fine`. Instead specify:
 
-- Tất cả required Connectors LISTEN đúng address/port trong thời gian quy định.
-- WAR Context startup success, readiness 200 sau khi dependencies bắt buộc sẵn sàng.
-- Load test ở mức RPS/concurrency/downstream latency đã định; p95/p99/5xx nằm trong SLO.
-- Busy threads và DB pool pending có headroom; không có queue tăng không giới hạn.
-- Session fixtures qua R1→R2 và R2→R1 giữ nguyên business invariants.
-- TLS handshake xác minh chain, SAN, SNI, expiry và protocol.
-- Collector không drop logs trong outage window nằm trong recovery budget.
-- Disk/inode usage tăng dưới ngưỡng dự báo, rotation hoạt động.
+- Every required Connector enters `LISTEN` on expected address/port within budget.
+- WAR Context boots cleanly; readiness returns 200 only after required dependencies are ready.
+- Load tests at target RPS/concurrency/downstream latency meet p95/p99/5xx SLOs.
+- Busy threads and DB pool pending maintain headroom with bounded queues.
+- Session fixtures across R1→R2 and R2→R1 preserve all business invariants.
+- TLS handshakes validate chain, SAN, SNI, expiry, and protocols.
+- Log collectors drop zero records across recovery-budget outage windows.
+- Disk/inode growth stays under forecast with rotation working.
 
-### Verification phải khớp failure mode
+### Match Verification to the Failure Mode
 
-| Root cause | Verification đúng |
+| Root cause | Right verification |
 |---|---|
-| JVM flag sai | Start bằng JDK thật của service và cùng flags |
-| `server.xml` invalid | `configtest` + startup thật + kiểm tra Connectors |
-| Port collision | Test bind trên network namespace và kiểm tra owner socket |
-| TLS keystore permission | Đọc/handshake dưới đúng UID/container identity |
-| WAR namespace mismatch | Deploy artifact trên đúng Tomcat/JDK, smoke tests Context |
-| DB pool exhaustion | Load test với query/latency/concurrency tương tự production |
-| Session incompatibility | Two-way serialization/store compatibility tests |
-| Disk/inode full | Controlled growth/rotation/quota tests và collector lag |
-| Liveness restart loop | Cold-start tests, startup/readiness/liveness failure injection |
+| Bad JVM flag | Boot with the service's actual JDK and flags |
+| Invalid `server.xml` | `configtest` + live startup + Connector checks |
+| Port collision | Test binding inside target network namespace and inspect socket owners |
+| TLS keystore permissions | Test readability and handshakes under the actual service UID/container identity |
+| WAR namespace mismatch | Deploy artifact onto target Tomcat/JDK and smoke-test the Context |
+| DB pool exhaustion | Load-test with production-like queries, latency, and concurrency |
+| Session incompatibility | Bidirectional serialization/store compatibility tests |
+| Disk / inodes full | Controlled growth/rotation/quota tests and collector lag checks |
+| Liveness restart loop | Cold-start tests plus startup/readiness/liveness fault injection |
 
-Chạy lại một request đơn lẻ sau restart **không xác minh** capacity, failover, concurrency hoặc security policy.
+Re-running a single request after restart **does not verify** capacity, failover, concurrency, or security policy.
 
-## 22. Thiết kế regression tests và release gates
+## 22. Designing Regression Tests and Release Gates
 
-RCA có giá trị lâu dài khi biến kết luận thành **kiểm tra tự động** ở nơi phù hợp:
+RCAs pay lasting dividends when findings turn into **automated checks** at the right gate:
 
-| Loại lỗi | Gate trong CI/CD |
+| Failure category | CI/CD gate |
 |---|---|
-| Java version không phù hợp | Kiểm tra JDK/Tomcat matrix, class-file target |
-| JVM option cũ | Startup smoke test với đúng JDK/container image |
-| XML/config error | Chạy `catalina.sh configtest` trong environment tương đương |
-| Connector bind/TLS | Integration test port, keystore readable, TLS handshake |
-| WAR Context fail | Deploy artifact vào Tomcat target và gọi health/smoke endpoints |
-| JNDI/JDBC fail | Integration test resource binding, driver và connectivity |
-| Permissions fail | Run container dưới non-root UID với read-only filesystem như production |
-| Session schema mismatch | Cross-version fixture tests R1→R2 và rollback R2→R1 |
-| Logging pipeline drop/duplicate | Synthetic event end-to-end, parser, collector outage/restart |
-| Liveness false positive | Cold-start tests và failure injection |
+| Java version mismatch | JDK/Tomcat matrix and class-file target checks |
+| Obsolete JVM options | Startup smoke test on exact JDK/container image |
+| XML/config errors | `catalina.sh configtest` in an equivalent environment |
+| Connector bind / TLS | Port bind, keystore readability, and TLS handshake integration tests |
+| WAR Context failure | Deploy artifact into target Tomcat and hit health/smoke endpoints |
+| JNDI / JDBC failure | Integration tests for resource binding, drivers, and connectivity |
+| Permission failure | Run container under non-root UID with read-only root filesystem matching production |
+| Session schema mismatch | Cross-version fixture tests R1→R2 and rollback R2→R1 |
+| Logging pipeline drops/duplicates | End-to-end synthetic events, parser checks, collector outage/restart tests |
+| Liveness false positives | Cold-start tests and failure injection |
 
-### Đặt release gate ở đúng layer
+### Place Release Gates at the Right Layer
 
 - **Build gate:** dependency compatibility, Java target, unit tests.
-- **Image gate:** image scan, non-root, paths/permissions, startup.
-- **Deploy gate:** config validation, TLS, Connector, Context, readiness.
+- **Image gate:** image scan, non-root UID, paths/permissions, startup.
+- **Deploy gate:** config validation, TLS, Connectors, Context, readiness.
 - **Canary gate:** SLO/metrics, session/auth/business correctness.
 - **Promotion gate:** N-1 capacity, rollback compatibility, logs/traces.
 
-Không nhồi tất cả checks vào một liveness endpoint. CI/deployment pipeline phù hợp hơn cho validation nặng; readiness chỉ phản ánh điều kiện nhận traffic tại runtime.
+Never cram heavy validation into liveness endpoints. CI/deployment pipelines belong to heavy verification; runtime readiness should reflect only traffic-serving readiness.
 
-### Tránh regression test giả
+### Avoid Sham Regression Tests
 
-Một test chạy cùng class R2 để serialize rồi deserialize cũng bằng R2 **không kiểm tra** R1/R2 compatibility. Cần fixtures/artifacts được tạo bởi phiên bản cũ và mới thực sự, cùng serialization framework/configuration mà production dùng. Tương tự, test XML parser không chứng minh keystore đọc được; test keystore file bằng root không chứng minh service UID đọc được.
+Serializing and deserializing using the same R2 class **does not test** R1/R2 compatibility. You need real fixtures/artifacts produced by actual old and new releases using production's serializer/config. Similarly, XML linting does not prove keystore readability, and testing file access as root does not prove the service UID can read it.
 
-## 23. Xác minh hiệu quả sau khi triển khai action
+## 23. Verifying Effectiveness After Action Deployment
 
-Có ba lớp xác minh:
+Verify across three tiers:
 
-1. **Technical acceptance:** action đã triển khai đúng và test pass.
-2. **Operational acceptance:** metrics/alerts/runbook phản ánh hệ thống và on-call biết xử lý.
-3. **Outcome validation:** qua một khoảng quan sát đủ đại diện, failure mode giảm/không tái diễn và SLO được giữ.
+1. **Technical acceptance:** the action shipped properly and tests pass.
+2. **Operational acceptance:** metrics, alerts, and runbooks reflect the change and on-call knows how to use them.
+3. **Outcome validation:** over a representative observation window, the failure mode stays gone and SLOs hold.
 
-### Chọn observation window
+### Choosing the Observation Window
 
-Không chọn “24 giờ” theo thói quen. Window phải bao phủ:
+Do not pick “24 hours” by habit. The window must span:
 
-- Peak traffic và traffic patterns theo ngày/tuần.
-- Scheduled jobs, batch exports, backups và certificate rotation nếu liên quan.
-- Rolling deployments/restarts và session TTL nếu liên quan.
-- Failover/scale-in/scale-out conditions có thể tái hiện.
-- Thời gian cần để counter/alert có đủ sample.
+- Peak traffic and daily/weekly traffic patterns.
+- Scheduled jobs, batch exports, backups, and certificate rotations if relevant.
+- Rolling deployments/restarts and session TTLs if relevant.
+- Reproducible failover and scale-in/out conditions.
+- Enough time for counters and alerts to gather valid samples.
 
-Ví dụ lỗi xảy ra mỗi thứ Hai lúc batch chạy thì quan sát 30 phút sau deploy không chứng minh fix bền. Ghi rõ **cần quan sát tới lần batch tiếp theo** hoặc tạo load/failure test tương đương trong staging.
+If an incident triggers every Monday during batch runs, observing 30 minutes post-deploy proves nothing. Specify **observe through the next scheduled batch** or run equivalent load/failure tests in staging.
 
-### Định nghĩa điều kiện đóng action
+### Action Closure Criteria
 
-| Trạng thái | Tiêu chí |
+| Status | Criteria |
 |---|---|
-| Open | Chưa có implementation hoặc chưa có owner/deadline |
-| In progress | Đang code/config/rollout |
-| Implemented | Đã thay đổi production/staging theo scope |
-| Verified | Acceptance tests và evidence đã PASS |
-| Monitoring | Đang theo dõi outcome qua observation window |
-| Closed | Owner/reviewer chấp nhận evidence và không còn blocker |
-| Deferred/Accepted risk | Có lý do, owner phê duyệt, expiry/review date và compensating control |
+| Open | Not yet implemented or missing owner/deadline |
+| In progress | Implementation, config, or rollout underway |
+| Implemented | Shipped to staging/production per scope |
+| Verified | Acceptance tests and evidence passed |
+| Monitoring | Undergoing outcome observation window |
+| Closed | Owner/reviewer signed off on evidence with zero blockers |
+| Deferred / Accepted risk | Documented rationale, owner approval, review date, and compensating controls |
 
-“Merged” hoặc “deployed” không đồng nghĩa “verified”. Action chưa thể hoàn tất do phụ thuộc cần ghi rõ dependency và người chịu trách nhiệm.
+“Merged” or “deployed” does not equal “verified.” Actions blocked on external dependencies should list both the blocker and responsible owner.
 
-## 24. Định nghĩa SLI/SLO và guardrails sau RCA
+## 24. Defining SLIs, SLOs, and Guardrails Post-RCA
 
-RCA cần kết nối technical cause với service objective:
+Connect technical mechanisms to service objectives:
 
-- **SLI (Service Level Indicator):** phép đo chất lượng dịch vụ, ví dụ tỷ lệ checkout requests thành công.
-- **SLO (Service Level Objective):** mục tiêu nội bộ cho SLI trong một time window.
-- **Error budget:** phần mức lỗi được cho phép theo SLO.
-- **Guardrail:** điều kiện kỹ thuật/nghiệp vụ để release/scale/route traffic an toàn.
+- **SLI (Service Level Indicator):** quantitative measure of service quality, e.g. ratio of successful checkout requests.
+- **SLO (Service Level Objective):** internal target for an SLI over a rolling window.
+- **Error budget:** allowable unreliability under the SLO.
+- **Guardrail:** technical or business rule governing safe releases, scaling, or routing.
 
-### Ví dụ SLI cho Tomcat service
+### Example SLIs for a Tomcat Service
 
-| SLI | Định nghĩa ví dụ | Lưu ý |
+| SLI | Example definition | Notes |
 |---|---|---|
-| Availability | Successful eligible requests / total eligible requests | Định nghĩa eligible và loại probe rõ |
-| Latency | p95/p99 của request duration | Theo route/operation, histogram phù hợp |
-| Correctness | Transactions hoàn tất đúng invariant / transactions đã nhận | Không chỉ HTTP 2xx |
-| Session continuity | Sessions giữ được state hợp lệ qua rollout/failover | Phân biệt session loss với re-auth policy |
-| Deployment health | Healthy ready replicas / desired replicas | Không chứng minh business correctness |
-| Log delivery | Events được ingest đúng / events phát ra theo contract | Có thể cần event IDs/synthetic probes |
+| Availability | Successful eligible requests / total eligible requests | Define eligibility and probe exclusions clearly |
+| Latency | Request duration p95/p99 | Scoped by route/operation with proper histograms |
+| Correctness | Invariant-valid transactions / accepted transactions | Goes beyond HTTP 2xx |
+| Session continuity | Valid sessions preserved across rollout/failover | Separate unintended loss from re-auth policy |
+| Deployment health | Ready replicas / desired replicas | Does not prove business correctness |
+| Log delivery | Events ingested / events emitted per contract | May require event IDs / synthetic probes |
 
-Ví dụ SLO giả định: 99,9% eligible checkout requests thành công theo rolling 30 ngày, p99 dưới 1 giây trong giờ tải bình thường. Con số này **không phải khuyến nghị chung**; phải do service owner/product/SRE thống nhất dựa trên user expectations và khả năng hệ thống.
+Hypothetical SLO: 99.9% eligible checkout requests succeed over rolling 30 days, p99 under 1 second during normal peak hours. This is **not a universal recommendation**; service owners, product, and SRE must agree on targets grounded in user expectations and system capacity.
 
-### Guardrails nên phản ánh cơ chế RCA
+### Guardrails Reflecting RCA Mechanisms
 
-Nếu RCA phát hiện connector saturation:
+When RCA reveals connector saturation:
 
-- Không promote release nếu load test ở peak + failure scenario vượt busy-thread headroom.
-- Alert khi busy threads/max duy trì cao **cùng** p99 tăng.
-- Có downstream timeout/concurrency cap và N-1 capacity.
+- Block release promotion if peak + failure load tests breach busy-thread headroom.
+- Alert when busy threads/max stay high **alongside** rising p99.
+- Enforce downstream timeouts, concurrency caps, and N-1 capacity.
 
-Nếu RCA phát hiện session compatibility:
+When RCA reveals session incompatibility:
 
-- Release gate bắt buộc old-session fixtures đọc được bởi new code.
-- Rollback gate kiểm tra new state đọc được bởi old code hoặc có plan chuyển đổi.
-- Không contract legacy schema trước session TTL/rollback window.
+- Release gates require new code to read old-session fixtures.
+- Rollback gates verify old code reads new state or execute a documented transition plan.
+- Never retire legacy schemas before session TTL and rollback windows expire.
 
-Nếu RCA phát hiện TLS rotation:
+When RCA reveals TLS rotation failures:
 
-- Cert expiry monitor và rotation preflight theo service UID.
-- Health check cho đúng HTTPS listener/SNI/chain.
-- Canary rotation và rollback.
+- Monitor cert expiry and run service-UID rotation preflights.
+- Health-check the exact HTTPS listener, SNI, and chain.
+- Canary rotations with rollback readiness.
 
-## 25. Phân tích chất lượng monitoring và detection gap
+## 25. Auditing Monitoring Quality and Detection Gaps
 
-Monitoring chỉ có giá trị khi tín hiệu tạo ra **quyết định đúng vào đúng thời điểm**. Một dashboard có 100 graphs không tự động giảm MTTR.
+Monitoring creates value only when signals drive **the right decision at the right time**. A dashboard with 100 charts does not automatically lower MTTR.
 
-### Các câu hỏi đánh giá
+### Evaluation Questions
 
-1. SLI đầu tiên lệch từ thời điểm nào?
-2. Alert đầu tiên firing khi nào? Delay so với impact onset?
-3. Alert đi tới đúng team/on-call và có runbook không?
-4. Alert có phân biệt symptom với likely cause không?
-5. Có cảnh báo false positive gây alert fatigue không?
-6. Có metric/trace/log nào cần thiết nhưng không tồn tại hoặc bị sampling/rotation mất?
-7. Readiness/liveness phản ánh đúng failure mode không?
-8. Có phát hiện một node lỗi nhưng tổng cluster dashboard che khuất không?
-9. Log collector/Prometheus chính nó có monitoring độc lập không?
-10. Sau khi action triển khai, tín hiệu mới có được kiểm thử bằng failure injection không?
+1. When did the first SLI begin drifting?
+2. When did the first alert fire, and how far behind impact onset was it?
+3. Did the alert reach the right on-call team with a usable runbook?
+4. Did alerts distinguish symptoms from likely causes?
+5. Do noisy false-positive alerts cause alert fatigue?
+6. Were critical metrics, traces, or logs missing or lost to sampling/rotation?
+7. Do readiness/liveness probes reflect actual failure modes?
+8. Could a single failing node hide behind cluster-wide averages?
+9. Do log collectors and Prometheus themselves have independent monitoring?
+10. Were newly added signals tested via failure injection post-implementation?
 
-### Ví dụ detection gap có thể định lượng
+### Quantifying a Detection Gap
 
 ~~~text
 Impact begins             09:08 UTC
@@ -880,87 +880,87 @@ Mitigation starts         09:25 UTC
 Service stable            09:34 UTC
 ~~~
 
-Trong ví dụ, detection delay từ SLI breach đến alert là 9 phút; response acknowledgement thêm 3 phút; mitigation bắt đầu sau đó 4 phút. Không kết luận on-call chậm nếu paging policy, alert routing, runbook hoặc thiếu tín hiệu là nguyên nhân. Hãy phân tích riêng **time to detect, time to acknowledge, time to mitigate, time to recover**.
+Here, detection lag from SLI breach to alert was 9 minutes; acknowledgement added 3 minutes; mitigation started 4 minutes later. Never blame on-call speed when paging policies, alert routing, runbooks, or missing telemetry caused the lag. Analyze **time to detect, time to acknowledge, time to mitigate, and time to recover** separately.
 
-### Metrics không nên dùng riêng lẻ
+### Signals Never to Trust Alone
 
-- CPU thấp không chứng minh Tomcat còn thread headroom.
-- Heap thấp không chứng minh process không OOM vì native/cgroup memory.
-- Process alive không chứng minh Context ready.
-- `/actuator/health=UP` không chứng minh mọi Connector/TLS endpoint hoạt động.
-- HTTP 200 không chứng minh transaction đúng.
-- Không có ERROR logs không chứng minh không có lỗi nếu pipeline mất events.
-- Một counter reset sau restart không có nghĩa workload giảm.
+- Low CPU does not prove Tomcat has thread headroom.
+- Low heap does not prove the process avoided native/cgroup OOM.
+- Process alive does not prove the Context is ready.
+- `/actuator/health=UP` does not prove every Connector/TLS endpoint works.
+- HTTP 200 does not prove business transactions succeeded.
+- Absence of `ERROR` logs does not prove zero errors if log pipelines dropped events.
+- A counter dropping after restart does not mean traffic dropped.
 
-RCA nên nêu **tín hiệu đã có, tín hiệu thiếu, và quyết định bị ảnh hưởng**, thay vì chỉ liệt kê metric mới cần thêm.
+RCAs should document **which signals existed, which were missing, and which decisions suffered**—not merely list generic metrics to add.
 
-## 26. Blameless review và cách phỏng vấn người tham gia
+## 26. Blameless Reviews and Participant Interviews
 
-RCA hiệu quả dựa trên sự thật và hiểu hệ thống, không phải tìm cá nhân để quy trách nhiệm. Trong incident, mọi người thường đưa ra quyết định với thông tin không đầy đủ, áp lực thời gian và guardrails hiện hữu.
+Effective RCAs uncover facts and system dynamics rather than hunting for individuals to blame. During incidents, people make decisions with incomplete visibility, time pressure, and existing guardrails.
 
-### Cách đặt câu hỏi
+### Framing Questions
 
-| Câu hỏi gây đổ lỗi | Câu hỏi tìm hiểu hệ thống |
+| Blaming question | System-focused question |
 |---|---|
-| “Ai deploy sai?” | “Change nào đã được áp dụng, gate nào cho phép nó đi qua?” |
-| “Tại sao không restart sớm?” | “On-call nhìn thấy tín hiệu gì và runbook khuyến nghị hành động nào?” |
-| “Ai quên cấu hình alert?” | “Metric/alert ownership và review process được định nghĩa ra sao?” |
-| “Tại sao không test?” | “Test environment có khác production ở JDK, data, traffic, topology hoặc permissions nào?” |
-| “Sao lại tăng maxThreads?” | “Giả thuyết nào dẫn tới tuning, evidence khi đó là gì và hậu quả đã được đánh giá ra sao?” |
+| “Who deployed the broken build?” | “Which change shipped, and which release gate allowed it through?” |
+| “Why didn't you restart earlier?” | “What signals did on-call see, and what did the runbook recommend?” |
+| “Who forgot the alert?” | “How are metric/alert ownership and reviews defined?” |
+| “Why wasn't this tested?” | “Where did staging differ from production in JDK, data, load, topology, or permissions?” |
+| “Why did you bump `maxThreads`?” | “What hypothesis drove that change, what evidence existed then, and how were trade-offs assessed?” |
 
-### Kỹ thuật interview
+### Interview Practices
 
-- Phỏng vấn từng người trong thời lượng ngắn, ghi nhận mốc thời gian và quyết định.
-- Hỏi họ biết gì **tại thời điểm đó**, không dùng kiến thức hậu nghiệm để đánh giá.
-- Xin link evidence: alert, dashboard, command output, change, runbook.
-- Tách sự kiện quan sát được khỏi suy luận cá nhân.
-- Cho người được phỏng vấn xem lại câu trích dẫn quan trọng nếu báo cáo cần ghi.
-- Không thu thập credential/PII không cần thiết.
+- Hold brief individual interviews to capture timelines and decision points.
+- Ask what responders knew **at that exact moment**, avoiding hindsight bias.
+- Collect links to alerts, dashboards, command outputs, changes, and runbooks.
+- Separate direct observations from personal inferences.
+- Let interviewees review quoted excerpts before publishing.
+- Never collect unnecessary credentials or PII.
 
-Blameless không có nghĩa bỏ qua trách nhiệm. **Ownership rõ ràng, change approval và action follow-through vẫn cần thiết**; chỉ tránh biến lỗi hệ thống thành kết luận đạo đức về cá nhân.
+Blameless never means zero accountability. **Clear ownership, change approvals, and action follow-through remain essential**; the goal is simply avoiding turning systemic flaws into personal moral judgments.
 
-## 27. Tổ chức post-incident review hiệu quả
+## 27. Running an Effective Post-Incident Review
 
-Một cuộc review tốt giúp các nhóm thống nhất cơ chế, độ chắc chắn và hành động:
+A good review aligns teams on mechanism, confidence, and follow-up actions:
 
-### Chuẩn bị trước cuộc họp
+### Pre-Meeting Preparation
 
-1. Gửi executive summary, timeline, impact metrics và causal graph bản nháp.
-2. Gắn nguồn evidence để reviewer có thể kiểm tra.
-3. Đánh dấu rõ phần fact, inference, unknown và giả thuyết cạnh tranh.
-4. Liệt kê corrective actions dự thảo, owner/dependencies và acceptance criteria.
-5. Chia sẻ trong phạm vi quyền truy cập; redact secrets/PII.
+1. Share draft executive summary, timeline, impact metrics, and causal graph beforehand.
+2. Link raw evidence sources so reviewers can verify facts.
+3. Explicitly label facts, inferences, unknowns, and competing hypotheses.
+4. Draft corrective actions with proposed owners, dependencies, and acceptance criteria.
+5. Share within authorized access boundaries with secrets/PII redacted.
 
-### Agenda 45–60 phút (ví dụ)
+### Example 45–60 Minute Agenda
 
-| Thời lượng | Nội dung | Kết quả cần đạt |
+| Duration | Topic | Target outcome |
 |---|---|---|
-| 5 phút | Impact và executive summary | Mọi người hiểu phạm vi |
-| 10 phút | Timeline và detection/response | Đồng thuận các mốc |
-| 15 phút | Technical causal analysis | Xác nhận/điều chỉnh root cause |
-| 10 phút | Contributing factors/control gaps | Chọn điểm cải thiện có giá trị |
-| 10 phút | Actions, owners, acceptance | Cam kết cụ thể |
-| 5 phút | Unknowns và follow-up | Ghi rõ điều chưa kết luận |
+| 5 min | Impact and executive summary | Shared understanding of scope |
+| 10 min | Timeline and detection/response | Consensus on milestones |
+| 15 min | Technical causal analysis | Confirm or refine root cause |
+| 10 min | Contributing factors and control gaps | Pick high-leverage improvements |
+| 10 min | Actions, owners, acceptance criteria | Concrete commitments |
+| 5 min | Unknowns and follow-ups | Explicitly track open questions |
 
-Không dùng buổi review để debug trực tiếp từ đầu nếu chưa chuẩn bị evidence. Khi còn tranh luận về root cause, ghi các giả thuyết và lên phép thử có chủ sở hữu thay vì ép nhóm chọn một kết luận để kịp kết thúc họp.
+Do not use review meetings to debug an incident live from scratch without prep. When root cause remains disputed, record competing hypotheses and assign verification tests rather than forcing consensus just to wrap up on time.
 
-### Người tham gia phù hợp
+### Right Attendees
 
-- Incident commander/on-call.
-- Tomcat/platform owner.
-- Application/service owner.
-- Database/network/security/SRE tùy failure domain.
-- Release/change owner nếu incident liên quan deploy.
-- Product/support nếu cần xác định user/business impact.
+- Incident commander / on-call responder.
+- Tomcat / platform owner.
+- Application / service owner.
+- Database, network, security, or SRE depending on failure domain.
+- Release/change owner if deploy-related.
+- Product/support when user/business impact needs clarification.
 
-Không mời rộng toàn tổ chức nếu thông tin nhạy cảm; chia sẻ summary phù hợp với đối tượng.
+Avoid broadcasting sensitive details company-wide unnecessarily; tailor summaries to each audience.
 
-## 28. Mẫu báo cáo RCA có thể sao chép
+## 28. Copyable RCA Report Template
 
-Mẫu dưới đây là **khung nội dung**, không phải báo cáo incident thật. Các placeholder cần được thay bằng dữ liệu đã xác minh; không điền phỏng đoán.
+This template is a **structural skeleton**, not a real incident report. Replace placeholders strictly with verified facts; never insert guesses.
 
 ~~~markdown
-# Root Cause Analysis: [Tên incident]
+# Root Cause Analysis: [Incident Title]
 
 ## 1. Metadata
 - Incident ID:
@@ -974,7 +974,7 @@ Mẫu dưới đây là **khung nội dung**, không phải báo cáo incident t
 - Change references:
 
 ## 2. Executive summary
-[Chuyện gì xảy ra, user impact, trạng thái hiện tại và root cause đã xác minh.]
+[What happened, user impact, current status, and verified root cause.]
 
 ## 3. Customer and business impact
 - Users / tenants affected:
@@ -1040,203 +1040,203 @@ Mẫu dưới đây là **khung nội dung**, không phải báo cáo incident t
 - Follow-up review date:
 ~~~
 
-### Quy tắc dùng template
+### Rules for Using the Template
 
-- Ghi `Unknown` hoặc `Not measured` khi thiếu bằng chứng; không để trống theo cách dễ bị hiểu là zero.
-- Chỉ gọi root cause là **confirmed** khi cơ chế và evidence đủ; nếu không, ghi provisional/likely.
-- Đưa hành động vào tracker có owner/due date, không chỉ để trong Markdown.
-- Gắn link tới evidence đã redact và được kiểm soát quyền.
-- Không ghi thông tin nhạy cảm vào trường free-text nếu không cần.
+- Record `Unknown` or `Not measured` whenever evidence is missing; never leave fields blank where they look like zero.
+- Label a root cause **confirmed** only with sufficient mechanism and evidence; otherwise mark it provisional/likely.
+- Track all actions in an owned issue tracker with due dates, not solely inside Markdown.
+- Link to redacted, access-controlled evidence.
+- Keep sensitive details out of free-text fields unless necessary.
 
-## 29. Ví dụ báo cáo RCA rút gọn đã điền
+## 29. Completed Abbreviated RCA Example
 
-Ví dụ giả lập về pool exhaustion, nhằm minh họa cách nối evidence và actions:
+Simulated pool-exhaustion example showing how evidence links to actions:
 
-### Executive summary
+### Executive Summary
 
-Ngày 28/11, dịch vụ checkout có p99 tăng và 5xx vượt SLO trong 26 phút. Ba trong tám Tomcat instances chịu ảnh hưởng. Bằng chứng thread dumps và Hikari metrics cho thấy request workers chờ DB connections; một export job chạy đồng thời trên nhiều nodes làm connection hold time tăng. Dừng job và drain node khôi phục dịch vụ. Root cause đã xác minh là **concurrency của job không được giới hạn ở cấp cụm kết hợp query giữ connection lâu**, trong khi capacity/alerts không bảo vệ workload này.
+On November 28, the checkout service breached SLOs for p99 latency and 5xx errors for 26 minutes. Three of eight Tomcat instances were affected. Thread dumps and Hikari metrics showed request workers waiting on DB connections while an export job ran concurrently across multiple nodes, inflating connection hold times. Halting the job and draining nodes restored service. The verified root cause was **unbounded cluster-wide job concurrency combined with long connection-holding queries**, alongside missing capacity protections and alerts.
 
 ### Impact
 
-- 120.000 logical requests trong impact window.
-- 16.800 requests fail/timeout theo SLI: error rate 14%.
-- Checkout p99 tăng từ 350 ms lên 8,2 s.
-- Chưa xác nhận đơn hàng bị mất; business reconciliation không tìm thấy duplicate trong mẫu đã kiểm tra. Phạm vi reconciliation và confidence phải ghi cụ thể trong báo cáo thực tế.
+- 120,000 logical requests during the impact window.
+- 16,800 requests failed/timed out per SLI: 14% error rate.
+- Checkout p99 rose from 350 ms to 8.2 s.
+- No confirmed lost orders; business reconciliation found zero duplicates in the sampled window. Real reports must state exact reconciliation scope and confidence.
 
 ### Timeline (UTC)
 
 | Time | Event | Source |
 |---|---|---|
-| 09:03 | Export job bắt đầu trên nhiều nodes | Scheduler logs |
-| 09:08 | DB pool active đạt max, pending tăng | Hikari metrics |
-| 09:09 | p99 vượt SLO | Prometheus |
-| 09:10 | Checkout alert firing | Alert manager |
-| 09:12 | On-call drain một node, dừng export | Change/audit logs |
-| 09:16 | Pool pending và latency giảm | Metrics |
-| 09:34 | Error rate trở về baseline | SLI dashboard |
+| 09:03 | Export job starts across multiple nodes | Scheduler logs |
+| 09:08 | DB pool active hits max, pending rises | Hikari metrics |
+| 09:09 | p99 crosses SLO | Prometheus |
+| 09:10 | Checkout alert fires | Alert manager |
+| 09:12 | On-call drains one node, stops export | Change/audit logs |
+| 09:16 | Pool pending and latency drop | Metrics |
+| 09:34 | Error rate returns to baseline | SLI dashboard |
 
-### Root cause và contributing factors
+### Root Cause and Contributing Factors
 
-**Root cause:** scheduled export không có cluster-wide concurrency limit; query giữ connection lâu hơn request workload budget. Khi các jobs chạy đồng thời, DB pool ở một số instances cạn và request threads bị block chờ connection.
+**Root cause:** scheduled export jobs lacked cluster-wide concurrency limits, and queries held connections beyond the request workload budget. Concurrent runs exhausted DB pools on multiple instances and blocked request workers waiting for connections.
 
-**Contributing factors:** load test không mô phỏng batch đồng thời; alert không theo dõi pending/acquire-time; readiness không phản ánh overload; runbook chưa có bước kiểm tra DB pool và scheduled jobs.
+**Contributing factors:** load tests omitted concurrent batch runs; alerts omitted pool pending/acquire-time; readiness ignored pool saturation; runbooks lacked DB pool and scheduled-job checks.
 
-### Actions và xác minh
+### Actions and Verification
 
 | Action | Owner | Acceptance criteria |
 |---|---|---|
-| Giới hạn một export owner trong cụm và đặt concurrency cap | Batch service team | Test 8 nodes, không chạy trùng job; lease/failover được kiểm thử |
-| Tối ưu query và đặt timeout | Database/application team | Query p95/p99 đạt budget ở dataset đại diện |
-| Thêm DB pool wait/pending và Tomcat busy alerts | SRE | Failure injection tạo alert trước khi SLO burn vượt threshold |
-| Thêm batch workload vào load test | Performance team | Peak RPS + export concurrency vẫn giữ p99/SLO |
+| Enforce single cluster export owner and concurrency cap | Batch service team | Tested across 8 nodes with zero duplicate runs; lease/failover verified |
+| Optimize query and enforce timeouts | Database / app teams | Query p95/p99 meets budget on representative dataset |
+| Add DB pool wait/pending and Tomcat busy alerts | SRE | Fault injection triggers alerts before SLO burn exceeds threshold |
+| Add batch workload to load tests | Performance team | Peak RPS + export concurrency meets p99/SLO |
 
-**Trạng thái minh họa:** chưa coi action nào là verified cho tới khi có kết quả test và production observation. Không dùng báo cáo ví dụ này làm bằng chứng rằng một fix đã được triển khai.
+**Illustrative caveat:** treat zero actions as verified until test and production observation evidence exists. Never cite this sample report as proof any real fix shipped.
 
-## 30. Các lỗi thường gặp khi viết RCA
+## 30. Common Mistakes When Writing RCAs
 
-| Anti-pattern | Vì sao làm báo cáo yếu | Cách cải thiện |
+| Anti-pattern | Why it weakens the report | How to improve |
 |---|---|---|
-| Bắt đầu từ một log duy nhất | Log có thể là symptom hoặc hậu quả | Ghép logs, metrics, traces, config và timeline |
-| Chọn change gần nhất làm root cause | Tương quan thời gian không chứng minh causality | So control group, reproduction, rollback/fix prediction |
-| Chỉ mô tả cách restart | Ghi recovery action, bỏ qua cơ chế tái diễn | Xác định failure mode và điều kiện nền |
-| Dùng 5 Whys để tìm một người | Đổ lỗi, bỏ qua system controls | Hỏi về design, guardrails, visibility và workload |
-| Liệt kê mọi thứ trong hệ thống | Không có causal relevance, khó review | Giữ evidence liên quan, đưa phần khác vào appendix |
-| Không đo business impact | Không biết mức độ nghiêm trọng thực | Dùng logical requests/transactions và reconciliation |
-| Ghi “không mất dữ liệu” khi chưa kiểm tra | Tạo kết luận sai về integrity | Ghi “chưa xác minh”, xác định authoritative store/reconciliation |
-| Đề xuất tăng threads/pool ngay | Có thể chuyển bottleneck và tăng overload | Tính capacity end-to-end, timeout và backpressure |
-| Action không có owner/deadline | Không ai chịu trách nhiệm hoàn thành | Đưa vào tracker với owner và acceptance criteria |
-| Gọi action đã deploy là verified | Không có evidence về outcome | Chạy test, canary và observation window |
-| Không ghi uncertainty | Người đọc tưởng giả thuyết là fact | Gắn confidence và open questions |
-| Không bảo vệ evidence | Lộ secrets/PII hoặc mất forensic data | Redact, access control, hash và retention |
-| Đóng RCA khi chưa review actions | Báo cáo không tạo thay đổi hệ thống | Theo dõi action đến Verified/Closed |
+| Starting from a single log line | One line may be a symptom or downstream effect | Combine logs, metrics, traces, configs, and timelines |
+| Picking the latest deploy as root cause | Temporal correlation does not prove causality | Compare control groups, reproduction, and rollback behavior |
+| Describing only how you restarted | Documents recovery while ignoring recurrence mechanisms | Identify the failure mode and underlying conditions |
+| Using 5 Whys to blame a person | Assigns blame and misses systemic controls | Examine design, guardrails, visibility, and workloads |
+| Dumping everything in the system | Obscures causal relevance during review | Keep causal evidence central; move extras to appendices |
+| Omitting business impact | Hides real customer severity | Quantify logical requests/transactions and reconciliation |
+| Writing “no data lost” unchecked | Creates false integrity claims | Write “unverified” until checked against authoritative stores |
+| Recommending immediate thread/pool bumps | Often shifts bottlenecks and worsens overload | Model end-to-end capacity, timeouts, and backpressure |
+| Actions without owners/deadlines | Guarantees follow-ups stall | Track every action with an owner and acceptance criteria |
+| Calling deployed actions verified | Lacks outcome proof | Run tests, canaries, and observation windows |
+| Hiding uncertainty | Readers mistake hypotheses for facts | State confidence levels and open questions |
+| Leaving evidence unredacted | Leaks secrets/PII or corrupts forensics | Redact, restrict access, hash, and enforce retention |
+| Closing RCAs before action review | Report drives zero systemic change | Track actions through Verified and Closed |
 
-### Mức độ tin cậy của kết luận
+### Confidence Taxonomy
 
-Có thể dùng một taxonomy đơn giản:
+A simple taxonomy works well:
 
-- **Confirmed:** có evidence trực tiếp và test/quan sát phù hợp chứng minh cơ chế.
-- **High confidence:** nhiều nguồn độc lập ủng hộ, còn một số chi tiết không quan sát được.
-- **Likely:** giả thuyết giải thích phần lớn dữ liệu nhưng chưa có test phân biệt cuối cùng.
-- **Possible:** phù hợp với một phần symptom, còn giả thuyết cạnh tranh.
-- **Unknown:** chưa đủ bằng chứng.
+- **Confirmed:** direct evidence plus matching tests/observations prove the mechanism.
+- **High confidence:** multiple independent sources agree, with minor unobserved details.
+- **Likely:** explains most observations yet lacks a final discriminating test.
+- **Possible:** fits part of the symptoms while competing hypotheses remain.
+- **Unknown:** insufficient evidence.
 
-Đây là nhãn mô tả, không phải xác suất thống kê. Nếu tổ chức có confidence scale riêng, dùng chuẩn nội bộ. Ghi **unknown** là hành vi kỹ thuật tốt hơn bịa một câu trả lời.
+These are descriptive labels, not statistical probabilities. Use your organization's confidence scale if one exists. Recording **unknown** is far better engineering than fabricating an answer.
 
-### Khi RCA cần mở lại
+### When an RCA Should Be Reopened
 
-Mở lại review khi:
+Reopen the review if:
 
-- Xuất hiện incident mới với failure mode tương tự nhưng root cause trước không giải thích được.
-- Bằng chứng mới bác bỏ giả thuyết cũ.
-- Corrective action không đạt acceptance hoặc đã bị rollback.
-- Action được đánh dấu verified nhưng metrics cho thấy failure condition vẫn tồn tại.
-- Một thay đổi kiến trúc làm invalid assumptions của RCA cũ.
+- A new incident exhibits the same failure mode unexplained by the prior root cause.
+- New evidence disproves earlier hypotheses.
+- A corrective action fails acceptance or gets rolled back.
+- Metrics show the failure condition persists despite “verified” actions.
+- Architectural changes invalidate the previous RCA's assumptions.
 
-RCA là một kết luận dựa trên evidence tại thời điểm review, không phải tuyên bố bất biến.
+An RCA captures evidence-based conclusions at review time, not immutable dogma.
 
-## 31. Checklist hoàn tất một RCA cho Tomcat
+## 31. Completion Checklist for a Tomcat RCA
 
-### Phạm vi và impact
+### Scope and Impact
 
-- [ ] Có incident ID, service, environment, node/Pod/Context và severity.
-- [ ] Có incident window và impact window theo UTC.
-- [ ] Xác định user/business operations và số liệu bị ảnh hưởng.
-- [ ] Phân biệt logical requests với backend retries/attempts.
-- [ ] Kiểm tra data loss, duplicate transactions, session state và security/privacy impact.
-- [ ] Ghi SLI/SLO/error budget impact, không chỉ số lần restart.
+- [ ] Includes incident ID, service, environment, node/Pod/Context, and severity.
+- [ ] Defines incident window and impact window in UTC.
+- [ ] Quantifies impacted user/business operations and counts.
+- [ ] Separates logical requests from backend retries/attempts.
+- [ ] Checks data loss, duplicate transactions, session state, and security/privacy impact.
+- [ ] Records SLI/SLO/error budget impact rather than just restart counts.
 
-### Evidence và timeline
+### Evidence and Timeline
 
-- [ ] Có timeline nhiều nguồn: LB, Tomcat, app, JVM, DB, OS/container, CI/CD.
-- [ ] Timestamp/timezone/clock skew đã được đánh giá.
-- [ ] Có release/image digest, JDK/Tomcat version và config revision.
-- [ ] Có Catalina/JULI, application/access logs và proxy logs phù hợp.
-- [ ] Có Connector/Executor, JVM/GC, DB pool và business metrics liên quan.
-- [ ] Thread dump/JFR/heap dump chỉ thu khi cần và lưu an toàn.
-- [ ] Evidence gốc được giữ theo retention/legal/security policy; bản chia sẻ đã redact.
-- [ ] Có hash/chain of custody khi incident yêu cầu forensic integrity.
+- [ ] Multi-source timeline: LB, Tomcat, app, JVM, DB, OS/container, CI/CD.
+- [ ] Timestamps, timezones, and clock skew assessed.
+- [ ] Release/image digests, JDK/Tomcat versions, and config revisions captured.
+- [ ] Relevant Catalina/JULI, application/access logs, and proxy logs preserved.
+- [ ] Relevant Connector/Executor, JVM/GC, DB pool, and business metrics saved.
+- [ ] Thread dumps/JFR/heap dumps collected only when justified and stored securely.
+- [ ] Raw evidence retained per policy; shared copies properly redacted.
+- [ ] Hashes and chain of custody documented when forensic integrity is needed.
 
-### Causal analysis
+### Causal Analysis
 
-- [ ] Tách symptom, failure mode, trigger, root cause và contributing factors.
-- [ ] Có causal graph hoặc fault tree dễ review.
-- [ ] Đã kiểm tra giả thuyết cạnh tranh và ghi lý do loại trừ.
-- [ ] 5 Whys/fault tree dựa trên bằng chứng, không kết luận blame.
-- [ ] Phân tích các lớp OS/JVM/Catalina/Connector/Context/session/JNDI/DB/LB phù hợp.
-- [ ] Root cause nêu cơ chế specific, actionable và falsifiable.
-- [ ] Confidence/unknowns được ghi rõ.
+- [ ] Separates symptom, failure mode, trigger, root cause, and contributing factors.
+- [ ] Includes a reviewable causal graph or fault tree.
+- [ ] Competing hypotheses tested and exclusion reasons documented.
+- [ ] 5 Whys / fault trees rest on evidence rather than blame.
+- [ ] Evaluates OS/JVM/Catalina/Connector/Context/session/JNDI/DB/LB layers as relevant.
+- [ ] Root cause describes a specific, actionable, and falsifiable mechanism.
+- [ ] Confidence levels and unknowns explicitly noted.
 
-### Resolution và corrective actions
+### Resolution and Corrective Actions
 
-- [ ] Tách immediate mitigation khỏi permanent fix.
-- [ ] Đánh giá rollback/roll-forward, database/session compatibility.
-- [ ] Mỗi action có owner, due date, priority và rationale.
-- [ ] Acceptance criteria định lượng và phù hợp failure mode.
-- [ ] Có rollback plan cho chính action.
-- [ ] Có prevention, containment, detection và recovery controls cần thiết.
-- [ ] Action được đưa vào tracker và có người theo dõi.
+- [ ] Immediate mitigation separated from permanent fixes.
+- [ ] Rollback/roll-forward assessed alongside DB/session compatibility.
+- [ ] Every action has owner, due date, priority, and rationale.
+- [ ] Acceptance criteria are quantitative and matched to the failure mode.
+- [ ] Each action has its own rollback plan.
+- [ ] Covers prevention, containment, detection, and recovery controls where needed.
+- [ ] Actions entered into a tracked system with active follow-up.
 
-### Verification và learning
+### Verification and Learning
 
-- [ ] Có unit/integration/config tests phù hợp.
-- [ ] Có failure injection/load/canary tests nếu cần.
-- [ ] Đã kiểm tra readiness, Connectors, Context, TLS, JNDI, session và business correctness liên quan.
-- [ ] Có production observation window bao phủ workload/trigger đại diện.
-- [ ] Dashboard/alerts/runbook đã cập nhật và được test.
-- [ ] Action được đánh dấu Verified chỉ sau khi evidence PASS.
-- [ ] Post-incident review có đúng owners/stakeholders và cách tiếp cận blameless.
-- [ ] Unknowns/deferred risks có owner, review date và compensating controls.
-- [ ] Báo cáo được redact và chia sẻ theo quyền truy cập.
+- [ ] Unit, integration, and config tests added where appropriate.
+- [ ] Failure injection, load, and canary tests run where needed.
+- [ ] Readiness, Connectors, Context, TLS, JNDI, sessions, and business invariants verified.
+- [ ] Production observation window spans representative load and triggers.
+- [ ] Dashboards, alerts, and runbooks updated and tested.
+- [ ] Actions marked Verified only after passing evidence.
+- [ ] Post-incident review included right owners/stakeholders in a blameless format.
+- [ ] Unknowns and deferred risks carry owners, review dates, and compensating controls.
+- [ ] Report redacted and shared strictly within authorized access controls.
 
-## 32. Câu hỏi tự kiểm tra
+## 32. Self-Check Questions
 
-**1. Tomcat restart và HTTP 200 trở lại có chứng minh RCA hoàn tất không?**
+**1. Tomcat restarted and HTTP 200 returned—does that mean the RCA is done?**
 
-Không. Đó là evidence của recovery tại thời điểm test. Cần xác định cơ chế gây lỗi, tác động, contributing factors và xác minh corrective action trong điều kiện liên quan.
+No. That only confirms recovery at test time. You still must identify the failure mechanism, impact, contributing factors, and verify corrective actions under relevant conditions.
 
-**2. Deploy xảy ra trước lỗi 2 phút. Có thể kết luận deploy là root cause không?**
+**2. A deploy finished 2 minutes before errors started. Can we conclude the deploy is the root cause?**
 
-Chưa. Cần xác định thay đổi cụ thể, cơ chế gây lỗi, phạm vi versions bị ảnh hưởng và test/rollback có dự đoán phù hợp. Timestamp chỉ chứng minh thứ tự, không chứng minh causality.
+Not yet. You must identify the specific change, failure mechanism, affected version scope, and check whether tests or rollbacks behave as predicted. Timestamps prove sequence, not causation.
 
-**3. Tomcat busy threads đạt max và DB pool cũng full. Điều gì cần làm tiếp?**
+**3. Tomcat busy threads hit max and the DB pool is full. What next?**
 
-So thread dumps/traces với connection acquisition/wait metrics, query plans và scheduled jobs. Xác định request threads đang chờ DB hay một nguyên nhân khác; kiểm tra concurrent workload và DB capacity.
+Cross-check thread dumps/traces with connection acquire/wait metrics, query plans, and scheduled jobs. Confirm whether request threads wait on DB or elsewhere, and inspect concurrent load vs. DB capacity.
 
-**4. Một RCA có thể có nhiều root causes không?**
+**4. Can an RCA have multiple root causes?**
 
-Có. Ví dụ query giữ connection lâu và scheduler không giới hạn concurrency có thể cùng cần thiết để tạo pool exhaustion. Causal graph giúp thể hiện các nhánh tương tác.
+Yes. For example, a long connection-holding query plus an unbounded concurrent scheduler may both be required to trigger pool exhaustion. Causal graphs capture interacting branches clearly.
 
-**5. Vì sao không ghi “developer quên kiểm thử” làm root cause?**
+**5. Why shouldn't “developer forgot to test” be listed as a root cause?**
 
-Nó không mô tả điều kiện hệ thống cho phép thay đổi lỗi đi qua. Cần xác định thiếu release gate nào, môi trường test khác production ở đâu và test cụ thể nào có thể phát hiện failure mode.
+It describes no systemic condition that let the faulty change ship. Identify which release gate was missing, how staging diverged from production, and which concrete test catches that failure mode.
 
-**6. Làm sao xác minh fix session compatibility?**
+**6. How do you verify a session-compatibility fix?**
 
-Dùng artifacts/fixtures thật của R1 và R2, kiểm tra R2 đọc state R1, và R1 đọc state R2 nếu rollback yêu cầu; xác minh user/cart/auth/business invariants, không chỉ deserialize hoặc HTTP 200.
+Generate real fixtures from R1 and R2 artifacts; verify R2 reads R1 state, and R1 reads R2 state if rollback is supported; assert user/cart/auth/business invariants rather than just deserialization or HTTP 200.
 
-**7. Vì sao tăng Tomcat maxThreads có thể làm sự cố nặng hơn?**
+**7. Why can raising Tomcat `maxThreads` make an outage worse?**
 
-Nếu workers block chờ DB/downstream, tăng số threads làm tăng concurrency và số requests chờ dependency, có thể vượt capacity backend và kéo dài queue. Cần timeout, bulkhead/backpressure và end-to-end capacity.
+When workers block waiting on DB or downstream calls, adding threads raises concurrency and queues more requests against the degraded dependency, exceeding backend capacity. Use timeouts, bulkheads/backpressure, and end-to-end capacity sizing instead.
 
-**8. Khi nào action được đánh dấu Verified?**
+**8. When should an action be marked Verified?**
 
-Sau khi implementation đúng, test/acceptance criteria PASS và có evidence ở môi trường phù hợp. Nếu cần quan sát qua batch/peak/failover window, action ở trạng thái Monitoring cho tới khi có đủ dữ liệu.
+After implementation ships, acceptance tests pass, and evidence confirms success in the target environment. While awaiting batch, peak, or failover observation, keep it in `Monitoring` until sufficient data arrives.
 
-**9. Nếu chưa xác định được root cause thì báo cáo thế nào?**
+**9. How should you report when the root cause remains unknown?**
 
-Ghi giả thuyết, evidence ủng hộ/phản bác, confidence hiện tại và phép thử tiếp theo có owner. Không ép một kết luận chỉ để đóng báo cáo.
+Document active hypotheses, supporting/contradicting evidence, current confidence, and the assigned next check with an owner. Never force a tidy conclusion just to close the report.
 
-**10. RCA blameless có bỏ qua ownership không?**
+**10. Does a blameless RCA remove accountability?**
 
-Không. Mỗi corrective action vẫn cần owner, deadline, acceptance criteria và review. Blameless chỉ tránh quy lỗi cá nhân thay cho phân tích cơ chế và guardrails.
+No. Every corrective action still requires an owner, deadline, acceptance criteria, and review. Blameless simply avoids blaming individuals in place of fixing mechanisms and guardrails.
 
-## Kết luận
+## Conclusion
 
-Một RCA có giá trị cho vận hành Tomcat phải giải thích được **điều gì đã xảy ra, ai/cái gì bị ảnh hưởng, cơ chế nào gây failure, bằng chứng nào chứng minh kết luận và biện pháp sửa đã được xác minh ra sao**. Chỉ ghi restart/redeploy/scale đã khôi phục dịch vụ không đủ để ngăn incident tái diễn. Phân biệt symptom, trigger, root cause và contributing factors; tái dựng timeline UTC từ nhiều nguồn; kiểm tra giả thuyết cạnh tranh; đánh giá impact ở cả HTTP và business; giữ evidence an toàn; rồi thiết kế actions có owner và tiêu chí PASS.
+A valuable RCA for Tomcat operations explains **what happened, who/what was impacted, which mechanism caused failure, what evidence proves it, and how fixes were verified**. Simply noting that a restart, redeploy, or scale-out restored service does not prevent future outages. Separate symptoms, triggers, root causes, and contributing factors; build a multi-source UTC timeline; test competing hypotheses; measure both HTTP and business impact; safeguard sensitive evidence; and drive tracked actions with clear owners and pass criteria.
 
-Với Apache Tomcat, RCA cần nhìn qua toàn stack: OS/container và quyền truy cập; JDK/JVM/GC; Catalina lifecycle; Connector/Executor; WAR/Servlet/classloader; session/security; JNDI/database; reverse proxy/LB và logging/monitoring. Một process sống không chứng minh Context ready, một HTTP 200 không chứng minh transaction đúng, và một dashboard xanh không chứng minh log/metrics pipeline đang thu đủ. Biện pháp sửa chỉ thực sự hoàn tất khi **test đúng failure mode, canary/production evidence và observation window** xác nhận cơ chế đã được kiểm soát mà không tạo rủi ro mới.
+With Apache Tomcat, an RCA must examine the full stack: OS/containers and permissions; JDK/JVM/GC; Catalina lifecycle; Connectors/Executors; WAR/Servlets/classloaders; sessions/security; JNDI/databases; reverse proxies/LBs; and logging/monitoring. A live process does not prove Context readiness, HTTP 200 does not prove transaction correctness, and a green dashboard does not prove logs or metrics pipelines are intact. Remediation is truly finished only when **failure-mode tests, canary/production evidence, and observation windows** confirm the mechanism is controlled without introducing new risk.
 
-## Tài liệu tham khảo
+## References
 
 - [Google SRE Book — Postmortem Culture: Learning from Failure](https://sre.google/sre-book/postmortem-culture/)
 - [Google SRE Workbook — Postmortem](https://sre.google/workbook/postmortem/)

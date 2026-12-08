@@ -1,21 +1,21 @@
-# src/test/java, src/test/resources và sự tách biệt mã kiểm thử trong dự án Maven
+# `src/test/java`, `src/test/resources`, and Test Code Separation in Maven Projects
 
-## 1. Vì sao Maven tách mã sản phẩm và mã kiểm thử?
+## 1. Why Does Maven Separate Production Code and Test Code?
 
-Trong một dự án Java dùng Maven, **mã chạy trong sản phẩm** và **mã dùng để xác nhận sản phẩm hoạt động đúng** có mục đích khác nhau. Maven quy ước tách hai nhóm ngay trong cấu trúc thư mục:
+In a Java project using Maven, **code that runs in production** and **code used to verify that the product works properly** serve different purposes. Maven defines a convention separating the two directly in the directory structure:
 
-- **src/main/java**: mã nguồn Java của ứng dụng hoặc thư viện.
-- **src/main/resources**: tài nguyên của ứng dụng hoặc thư viện, ví dụ cấu hình mặc định, mẫu văn bản, template.
-- **src/test/java**: mã Java dùng để kiểm thử, chẳng hạn JUnit tests, helper test, fake/stub.
-- **src/test/resources**: dữ liệu thử nghiệm: JSON, CSV, XML, properties, payload giả, file đầu vào, kết quả kỳ vọng.
+- **src/main/java**: Java source code for the application or library.
+- **src/main/resources**: resources for the application or library, such as default configurations, text snippets, and templates.
+- **src/test/java**: Java code used for testing, such as JUnit tests, test helpers, and fakes/stubs.
+- **src/test/resources**: test data: JSON, CSV, XML, properties, mock payloads, input files, and expected outputs.
 
-Sự tách biệt này giúp **đóng gói đúng thứ cần bàn giao**, **cung cấp dependency riêng cho test**, **giữ dữ liệu thử nghiệm ngoài sản phẩm**, và **chạy test với classpath phù hợp**. Một file nằm trong **src/test/** không tự động trở thành một phần của JAR/WAR sản phẩm, nhưng Maven vẫn biên dịch hoặc sao chép nó để chạy kiểm thử khi đến đúng pha.
+This separation helps **package only what needs to be delivered**, **provide test-specific dependencies**, **keep test data out of the deliverable**, and **run tests with the proper classpath**. A file located in **src/test/** does not automatically become part of the production JAR/WAR, yet Maven still compiles or copies it to execute tests during the appropriate phase.
 
-Trong bài này, “test” chủ yếu chỉ **unit test và các test do Maven Surefire chạy ở pha test**. Kiểm thử tích hợp có thể cần môi trường, naming convention và plugin khác; ta sẽ phân biệt ở phần sau.
+In this article, "test" primarily refers to **unit tests and tests executed by Maven Surefire in the `test` phase**. Integration tests may require different environments, naming conventions, and plugins; we will distinguish them later.
 
-## 2. Bốn thư mục tiêu chuẩn và nơi xuất hiện sau build
+## 2. The Four Standard Directories and Where They Appear After Build
 
-Ví dụ cấu trúc dự án:
+Example project structure:
 
 ~~~text
 sample-service/
@@ -35,28 +35,28 @@ sample-service/
 │       └── resources/
 │           └── fixtures/
 │               └── person.txt
-└── target/                      # chỉ xuất hiện sau khi build
+└── target/                      # appears only after building
     ├── classes/
     ├── test-classes/
-    └── surefire-reports/        # khi chạy kiểm thử qua Surefire
+    └── surefire-reports/        # when running tests via Surefire
 ~~~
 
-Đây là layout mặc định; Maven có thể cấu hình khác trong **pom.xml**, nhưng tuân theo chuẩn sẽ dễ bảo trì và ít cần tùy chỉnh hơn.
+This is the default layout; Maven can be configured differently in **pom.xml**, though following the standard makes maintenance easier and reduces custom configuration.
 
-| Nguồn | Nội dung | Bước Maven xử lý | Đích mặc định | Có vào JAR chính theo mặc định? |
+| Source | Contents | Maven processing step | Default destination | Included in main JAR by default? |
 | --- | --- | --- | --- | --- |
-| **src/main/java/** | Mã Java sản phẩm | **compile** | **target/classes/**, dưới dạng **.class** | **Có** |
-| **src/main/resources/** | Resource sản phẩm | **process-resources** | **target/classes/** | **Có** |
-| **src/test/java/** | Mã test và helper test | **test-compile** | **target/test-classes/**, dưới dạng **.class** | **Không** |
-| **src/test/resources/** | Fixtures và resource test | **process-test-resources** | **target/test-classes/** | **Không** |
+| **src/main/java/** | Production Java code | **compile** | **target/classes/**, as **.class** files | **Yes** |
+| **src/main/resources/** | Production resources | **process-resources** | **target/classes/** | **Yes** |
+| **src/test/java/** | Test code and test helpers | **test-compile** | **target/test-classes/**, as **.class** files | **No** |
+| **src/test/resources/** | Test fixtures and test resources | **process-test-resources** | **target/test-classes/** | **No** |
 
-Với packaging **jar** mặc định, Maven JAR Plugin lấy nội dung chính từ **target/classes/** để đóng gói; **target/test-classes/** không được tự động đưa vào JAR sản phẩm. Với packaging khác hoặc plugin đóng gói tùy chỉnh, cần xem cấu hình thực tế.
+With the default **jar** packaging, the Maven JAR Plugin takes its main contents from **target/classes/**; **target/test-classes/** is not automatically included in the production JAR. For other packaging types or custom packaging plugins, check the actual configuration.
 
-Đường dẫn source có từ **java** nhưng bên dưới phải phản ánh **package Java**. Ví dụ class **com.example.sample.GreetingServiceTest** đặt trong **src/test/java/com/example/sample/GreetingServiceTest.java**. Thư mục **resources** không đòi hỏi cấu trúc package, nhưng đường dẫn bên dưới nó quyết định vị trí file trong classpath.
+Source paths start from **java**, and the subdirectories beneath must reflect the **Java package**. For example, the class **com.example.sample.GreetingServiceTest** is placed in **src/test/java/com/example/sample/GreetingServiceTest.java**. The **resources** directory does not require package structure, though paths underneath it determine where files sit on the classpath.
 
-## 3. Maven xử lý test theo vòng đời như thế nào?
+## 3. How Does Maven Process Tests in the Lifecycle?
 
-Maven có default lifecycle; khi gọi một pha, Maven thực hiện các pha trước nó trong cùng lifecycle. Với dự án Java thông thường:
+Maven has a default lifecycle; when invoking a phase, Maven executes all preceding phases in the same lifecycle. For a typical Java project:
 
 ~~~text
 src/main/resources   --process-resources----> target/classes/
@@ -71,46 +71,46 @@ src/test/java        --test-compile---------> target/test-classes/
                               package (JAR/WAR)
 ~~~
 
-Các pha và tác dụng chính:
+Key phases and their effects:
 
-1. **process-resources**: sao chép hoặc xử lý các resources thuộc **main**.
-2. **compile**: biên dịch các Java sources thuộc **main**.
-3. **process-test-resources**: sao chép resources thuộc **test**.
-4. **test-compile**: biên dịch test Java sources; lúc này class của **main** và các dependency thuộc test scope có thể được dùng.
-5. **test**: plugin kiểm thử, thường là **maven-surefire-plugin**, khám phá và chạy test.
-6. **package**: tạo artifact theo **packaging**; phần source và test đã được xử lý bởi các pha đi trước, trừ khi cấu hình bỏ qua hoặc thay đổi chúng.
+1. **process-resources**: copies or processes resources belonging to **main**.
+2. **compile**: compiles Java sources belonging to **main**.
+3. **process-test-resources**: copies resources belonging to **test**.
+4. **test-compile**: compiles test Java sources; at this point **main** classes and test-scoped dependencies are available.
+5. **test**: the test plugin, typically **maven-surefire-plugin**, discovers and runs tests.
+6. **package**: builds the artifact according to **packaging**; sources and tests have already been processed by preceding phases unless configuration skips or alters them.
 
-Lệnh thường dùng:
+Common commands:
 
 ~~~bash
 mvn clean test
 mvn clean package
 ~~~
 
-**mvn clean test** thực hiện quá trình đủ để biên dịch và chạy test; nó **không yêu cầu tạo JAR cuối cùng**. **mvn clean package** thường chạy test trước khi tạo JAR. **clean** thuộc một lifecycle riêng, được gọi trước **test/package** để loại bỏ đầu ra cũ.
+**mvn clean test** executes enough of the lifecycle to compile and run tests; it **does not require creating the final JAR**. **mvn clean package** normally runs tests before creating the JAR. **clean** belongs to a separate lifecycle, invoked before **test/package** to remove stale outputs.
 
-**mvn test** không bảo đảm tất cả các loại kiểm thử trong dự án đều chạy. Những kiểm thử tích hợp được cấu hình cho **maven-failsafe-plugin**, chẳng hạn, thường chạy ở các pha **integration-test** và **verify** khi gọi **mvn verify**, với cấu hình Failsafe thích hợp.
+**mvn test** does not guarantee that every kind of test in a project will run. Integration tests configured for **maven-failsafe-plugin**, for example, normally run in the **integration-test** and **verify** phases when invoking **mvn verify**, with appropriate Failsafe configuration.
 
-## 4. Classpath của main và classpath của test khác nhau
+## 4. Main Classpath vs. Test Classpath
 
-**Classpath** là tập vị trí mà Java/JUnit có thể tìm class và resources khi biên dịch hoặc chạy.
+The **classpath** is the set of locations where Java/JUnit looks for classes and resources when compiling or running.
 
-Trong mô hình Maven tiêu chuẩn:
+In the standard Maven model:
 
-- **Main compile/runtime classpath** gồm class/resources chính và các dependency phù hợp với scope đang xét. Không mặc nhiên có **target/test-classes/** hoặc các dependency **test**.
-- **Test classpath** có thêm **target/test-classes/**, **target/classes/** và các dependency cần cho kiểm thử. Vì vậy test có thể gọi class của sản phẩm và dùng JUnit.
-- Resource **src/test/resources/fixtures/person.txt** được sao chép thành **target/test-classes/fixtures/person.txt**, từ đó test có thể đọc bằng API tải resource trên classpath.
-- Khi chỉ chạy ứng dụng được đóng gói bình thường, **target/test-classes/** và JUnit không còn là bộ phận của classpath sản phẩm, trừ khi người vận hành cố ý cấu hình thêm.
+- **Main compile/runtime classpath** consists of main classes/resources and dependencies matching the applicable scope. It does not by default include **target/test-classes/** or **test**-scoped dependencies.
+- **Test classpath** additionally includes **target/test-classes/**, **target/classes/**, and dependencies needed for testing. Thus, tests can call production classes and use JUnit.
+- The resource **src/test/resources/fixtures/person.txt** is copied to **target/test-classes/fixtures/person.txt**, from which tests can read it via classpath resource-loading APIs.
+- When running the normally packaged application alone, **target/test-classes/** and JUnit are no longer part of the production classpath unless the operator explicitly adds them.
 
-Trong nhiều runner Maven thông thường, test classpath đặt **target/test-classes** trước **target/classes**. Nếu có resource **cùng tên và cùng đường dẫn** ở cả **main** và **test**, resource test có thể che resource main trong test. Tránh dựa vào hiện tượng này một cách ngầm định: đặt fixtures vào thư mục **fixtures/** riêng, hoặc nêu rõ mục đích override trong test.
+In many standard Maven runners, the test classpath places **target/test-classes** before **target/classes**. If a resource exists with the **exact same name and path** in both **main** and **test**, the test resource can shadow the main resource during tests. Avoid relying on this implicitly: place fixtures in a dedicated **fixtures/** directory, or clearly document intentional overrides in tests.
 
-**Test có thể phụ thuộc vào mã main; mã main không được thiết kế để phụ thuộc vào class chỉ có trong test.** Nếu class của **src/main/java** import JUnit hoặc một helper chỉ tồn tại trong **src/test/java**, quá trình build main thường không biên dịch được hoặc bị ràng buộc sai vào môi trường kiểm thử.
+**Tests can depend on main code; main code must never be designed to depend on classes that exist only in tests.** If a class in **src/main/java** imports JUnit or a helper that only exists in **src/test/java**, the main build will fail to compile or become improperly coupled to the test environment.
 
-## 5. Ví dụ hoàn chỉnh: Java 17 + JUnit Jupiter + fixture
+## 5. Complete Example: Java 17 + JUnit Jupiter + Fixture
 
-Ví dụ dưới đây có mã ứng dụng, class kiểm thử và resource test. Có thể tạo lại các file trong dự án Maven mới rồi chạy đúng lệnh; **không cần đổi cấu hình thư mục mặc định**.
+The example below includes application code, a test class, and a test resource. You can recreate the files in a new Maven project and run the exact commands; **no default directory overrides are needed**.
 
-### 5.1. Tệp pom.xml
+### 5.1. The `pom.xml` File
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -155,19 +155,19 @@ Ví dụ dưới đây có mã ứng dụng, class kiểm thử và resource tes
 </project>
 ~~~
 
-**Giải thích cấu hình:**
+**Configuration explanation:**
 
-- **maven.compiler.release=17**: yêu cầu compiler tạo mã tương thích API/bytecode Java 17, với JDK hỗ trợ cờ release 17.
-- **junit-jupiter**: đưa API và engine JUnit Jupiter lên test classpath.
-- **scope=test**: Maven chỉ cung cấp dependency này cho các giai đoạn kiểm thử phù hợp; JUnit không trở thành dependency khi compile/chạy ứng dụng chính theo cách mặc định.
-- **maven-surefire-plugin**: chạy các test ở pha **test**; phiên bản 3.5.2 hỗ trợ JUnit Platform/Jupiter.
-- **packaging=jar**: đóng gói mã và resources chính vào JAR; không đưa test classes/fixtures vào JAR này theo mặc định.
+- **maven.compiler.release=17**: asks the compiler to emit code compatible with Java 17 API/bytecode, using a JDK supporting the release 17 flag.
+- **junit-jupiter**: brings the JUnit Jupiter API and engine onto the test classpath.
+- **scope=test**: Maven only provides this dependency to appropriate testing phases; JUnit does not become a compile/runtime dependency of the main released artifact by default.
+- **maven-surefire-plugin**: runs tests in the **test** phase; version 3.5.2 supports JUnit Platform/Jupiter.
+- **packaging=jar**: packages main code and resources into a JAR; excludes test classes/fixtures from this JAR by default.
 
-Các phiên bản trên được cố định để ví dụ có tính lặp lại. Nếu dự án thực tế đã dùng **parent POM/BOM/pluginManagement**, hãy thống nhất phiên bản theo chính sách dự án.
+The versions above are pinned so the example is reproducible. If a real project already uses a **parent POM/BOM/pluginManagement**, align versions with the project policy.
 
-### 5.2. Mã sản phẩm trong src/main/java
+### 5.2. Production Code in `src/main/java`
 
-Tạo **src/main/java/com/example/sample/GreetingService.java**:
+Create **src/main/java/com/example/sample/GreetingService.java**:
 
 ~~~java
 package com.example.sample;
@@ -182,9 +182,9 @@ public final class GreetingService {
 }
 ~~~
 
-Đây là class sản phẩm; nó không import JUnit và không biết sự tồn tại của fixture hay test.
+This is a production class; it does not import JUnit and has no knowledge of fixtures or tests.
 
-Tạo **src/main/java/com/example/sample/App.java**:
+Create **src/main/java/com/example/sample/App.java**:
 
 ~~~java
 package com.example.sample;
@@ -199,23 +199,23 @@ public final class App {
 }
 ~~~
 
-Class **App** dùng để chạy thử logic của sản phẩm độc lập với JUnit.
+The **App** class is used to test-run production logic independently of JUnit.
 
-### 5.3. Resource thử nghiệm trong src/test/resources
+### 5.3. Test Resource in `src/test/resources`
 
-Tạo file **src/test/resources/fixtures/person.txt** với nội dung UTF-8:
+Create the file **src/test/resources/fixtures/person.txt** with UTF-8 content:
 
 ~~~text
 An
 ~~~
 
-Đây là một **fixture**: dữ liệu đầu vào cố định để test đọc và so sánh kết quả. File này không phải cấu hình ứng dụng cho môi trường production. Sau pha **process-test-resources**, nó nằm tại **target/test-classes/fixtures/person.txt**.
+This is a **fixture**: fixed input data for tests to read and compare results against. This file is not application configuration for a production environment. After the **process-test-resources** phase, it resides at **target/test-classes/fixtures/person.txt**.
 
-Có thể có thêm các file test JSON, XML, CSV, certificate giả hoặc mẫu HTTP payload trong cùng thư mục. Với dữ liệu liên quan riêng một test, đặt đường dẫn rõ nghĩa, tránh nhét tất cả vào thư mục gốc của resources.
+You can also have test JSON, XML, CSV files, mock certificates, or sample HTTP payloads in the same directory. For data tied to a specific test, use meaningful paths rather than dumping everything into the root of resources.
 
-### 5.4. Test trong src/test/java
+### 5.4. Tests in `src/test/java`
 
-Tạo **src/test/java/com/example/sample/GreetingServiceTest.java**:
+Create **src/test/java/com/example/sample/GreetingServiceTest.java**:
 
 ~~~java
 package com.example.sample;
@@ -259,49 +259,49 @@ class GreetingServiceTest {
 }
 ~~~
 
-**Vì sao ví dụ đúng về phạm vi?**
+**Why is this example properly scoped?**
 
-- Test đặt trong **src/test/java** và đặt tên **GreetingServiceTest**, thuộc các tên mà Surefire mặc định tìm kiếm.
-- **@Test**, **assertEquals**, **assertThrows** thuộc JUnit trong **test** scope.
-- Test sử dụng **GreetingService** là mã từ **src/main/java** đã biên dịch.
-- **getResourceAsStream("/fixtures/person.txt")** tìm resource từ gốc classpath. Dấu **/** đầu đường dẫn là quan trọng khi gọi **Class.getResourceAsStream**: thiếu nó thì đường dẫn sẽ tương đối với package của class.
-- **assertNotNull** cho lỗi rõ khi fixture không tồn tại, tránh gặp **NullPointerException** khó hiểu ở bước **readAllBytes**.
-- **try-with-resources** đóng input stream khi test xong.
-- **StandardCharsets.UTF_8** tránh phụ thuộc charset mặc định của hệ thống.
-- Test đo giá trị trả về và exception thay vì phụ thuộc vào log ngẫu nhiên hoặc dịch vụ ngoài.
+- The test is placed in **src/test/java** and named **GreetingServiceTest**, matching the naming conventions Surefire discovers by default.
+- **@Test**, **assertEquals**, and **assertThrows** come from JUnit in **test** scope.
+- The test uses **GreetingService**, which is compiled code from **src/main/java**.
+- **getResourceAsStream("/fixtures/person.txt")** locates the resource from the classpath root. The leading **/** is important when calling **Class.getResourceAsStream**: without it, the path is resolved relative to the class's package.
+- **assertNotNull** produces a clear error if the fixture is missing, avoiding a confusing **NullPointerException** at **readAllBytes**.
+- **try-with-resources** closes the input stream when the test finishes.
+- **StandardCharsets.UTF_8** avoids depending on the system's default charset.
+- The tests assert return values and exceptions rather than relying on incidental logs or external services.
 
-### 5.5. Chạy và kiểm tra kết quả
+### 5.5. Running and Verifying Results
 
-Điều kiện: Maven 3.9+ và JDK 17+ khả dụng, chạy lệnh trong thư mục chứa **pom.xml**. Nếu dự án có Maven Wrapper được commit, có thể thay **mvn** bằng **./mvnw** (Unix-like) hoặc **.\mvnw.cmd** (PowerShell).
+Prerequisites: Maven 3.9+ and JDK 17+ available; run commands in the directory containing **pom.xml**. If the project has a committed Maven Wrapper, you can replace **mvn** with **./mvnw** (Unix-like) or **.\mvnw.cmd** (PowerShell).
 
 ~~~bash
 mvn -version
 mvn clean test
 ~~~
 
-Nếu mọi dependency/plugin tải được, Maven sẽ biên dịch main rồi test, copy fixture và chạy hai phương thức test. Kết quả quan trọng là test run thành công với **2 tests** và **0 failures, 0 errors**; dòng log cụ thể có thể khác tùy phiên bản plugin, JDK và thiết lập log.
+If all dependencies/plugins resolve, Maven compiles main then tests, copies the fixture, and runs the two test methods. The important result is a successful test run with **2 tests** and **0 failures, 0 errors**; exact log lines may vary depending on plugin version, JDK, and log settings.
 
-Để chạy riêng một lớp test:
+To run a single test class:
 
 ~~~bash
 mvn -Dtest=GreetingServiceTest test
 ~~~
 
-Để quan sát ứng dụng **không sử dụng test classpath** sau khi đã biên dịch:
+To observe the application **without using the test classpath** after compilation:
 
 ~~~bash
 java -cp target/classes com.example.sample.App
 ~~~
 
-Với console hiển thị UTF-8, stdout của lệnh **java** là:
+On a UTF-8 console, stdout from the **java** command is:
 
 ~~~text
 Xin chào, Mai!
 ~~~
 
-Ứng dụng không cần JUnit hoặc file **fixtures/person.txt** để chạy lệnh này.
+The application does not need JUnit or **fixtures/person.txt** to run this command.
 
-Để tạo JAR sản phẩm và kiểm tra nội dung:
+To build the production JAR and inspect its contents:
 
 ~~~bash
 mvn clean package
@@ -309,48 +309,48 @@ jar tf target/test-separation-1.0.0.jar
 java -cp target/test-separation-1.0.0.jar com.example.sample.App
 ~~~
 
-Lệnh **jar tf** phải liệt kê các class sản phẩm như **com/example/sample/GreetingService.class** và **com/example/sample/App.class**. Với cấu hình mặc định trong ví dụ, nó **không được có** **com/example/sample/GreetingServiceTest.class** hay **fixtures/person.txt**. Lệnh **java -cp** cuối cùng in:
+The **jar tf** command should list production classes such as **com/example/sample/GreetingService.class** and **com/example/sample/App.class**. With the default configuration in this example, it **must not contain** **com/example/sample/GreetingServiceTest.class** or **fixtures/person.txt**. The final **java -cp** command prints:
 
 ~~~text
 Xin chào, Mai!
 ~~~
 
-Ví dụ không cấu hình **Main-Class** trong manifest nên **không giả định** có thể dùng **java -jar**. Việc đóng gói class test và resource test ra khỏi JAR độc lập với việc JAR có executable manifest hay không.
+The example does not configure **Main-Class** in the manifest, so **do not assume** you can run **java -jar**. Excluding test classes and test resources from the JAR is independent of whether the JAR has an executable manifest.
 
-## 6. Phân biệt resource main và resource test khi đọc bằng Java
+## 6. Distinguishing Main Resources and Test Resources When Reading in Java
 
-**src/main/resources** và **src/test/resources** đều là cây resources để truy cập qua classpath, nhưng chúng phục vụ các mục đích khác nhau.
+**src/main/resources** and **src/test/resources** are both resource trees accessed via the classpath, but they serve different purposes.
 
-| Tình huống | Đặt ở đâu? | Ai cần nó? | Có trong JAR chính mặc định? |
+| Scenario | Where to place it? | Who needs it? | Included in main JAR by default? |
 | --- | --- | --- | --- |
-| Template email dùng bởi ứng dụng | **src/main/resources/templates/** | Mã ứng dụng trong production | Có |
-| Cấu hình mặc định không chứa secret | **src/main/resources/** | Ứng dụng, thư viện | Có |
-| Input JSON giả để test parser | **src/test/resources/fixtures/** | Test parser | Không |
-| Expected output CSV của test | **src/test/resources/expected/** | Test so sánh | Không |
-| Properties chỉ bật chế độ giả lập trong test | **src/test/resources/** | Test hoặc framework test | Không |
-| File credential thực tế của CI | **Không commit vào resources** | CI secret manager / environment | Không nên đóng gói vào bất kỳ JAR nào |
+| Email template used by the app | **src/main/resources/templates/** | Production application code | Yes |
+| Default config containing no secrets | **src/main/resources/** | Application, library | Yes |
+| Mock JSON input for testing a parser | **src/test/resources/fixtures/** | Parser tests | No |
+| Expected CSV output for tests | **src/test/resources/expected/** | Comparison tests | No |
+| Properties enabling mock mode only in tests | **src/test/resources/** | Tests or test framework | No |
+| Real CI credential file | **Do not commit to resources** | CI secret manager / environment | Should not be packaged into any JAR |
 
-Không nên mở file test resource theo đường dẫn filesystem như **src/test/resources/fixtures/person.txt** trong mã test nếu mục tiêu là test hoạt động trên cả IDE và Maven CI. Khi test chạy từ thư mục khác, đường dẫn tương đối filesystem có thể sai. Truy cập **resource trên classpath** sẽ ổn định hơn:
+Do not open test resource files using filesystem paths such as **src/test/resources/fixtures/person.txt** in test code if tests need to run reliably across both IDEs and Maven CI. When tests run from a different directory, relative filesystem paths can break. Accessing **resources via the classpath** is much more reliable:
 
 ~~~java
 try (InputStream input =
          GreetingServiceTest.class.getResourceAsStream("/fixtures/person.txt")) {
-    // xử lý input; ví dụ đầy đủ ở phần trên
+    // process input; full example shown above
 }
 ~~~
 
-Đoạn trên chỉ minh họa API lấy resource; nó không phải một chương trình Java độc lập và cần được đặt trong một phương thức có xử lý ngoại lệ thích hợp.
+The snippet above only illustrates the resource-loading API; it is not a standalone Java program and must be placed inside a method with proper exception handling.
 
-Lưu ý **Class.getResourceAsStream** và **ClassLoader.getResourceAsStream** dùng quy tắc đường dẫn hơi khác:
+Note that **Class.getResourceAsStream** and **ClassLoader.getResourceAsStream** use slightly different path conventions:
 
-- **SomeClass.class.getResourceAsStream("/fixtures/person.txt")**: đường dẫn tuyệt đối từ classpath root nhờ dấu **/**.
-- **SomeClass.class.getClassLoader().getResourceAsStream("fixtures/person.txt")**: đường dẫn từ classpath root, thường **không thêm /**.
+- **SomeClass.class.getResourceAsStream("/fixtures/person.txt")**: absolute path from the classpath root thanks to the leading **/**.
+- **SomeClass.class.getClassLoader().getResourceAsStream("fixtures/person.txt")**: path from the classpath root, normally **without a leading /**.
 
-Test có thể đọc resource main vì **target/classes** cũng nằm trên test classpath. Ngược lại, mã main chạy độc lập không nên yêu cầu resource chỉ có ở **target/test-classes**.
+Tests can read main resources because **target/classes** is also on the test classpath. Conversely, standalone main code should never require a resource that only exists in **target/test-classes**.
 
-## 7. Scope test trong pom.xml và ranh giới dependency
+## 7. `scope=test` in `pom.xml` and Dependency Boundaries
 
-Các thư viện dùng trong test thường được khai báo trong **dependencies** với **scope=test**, chẳng hạn JUnit, Mockito hoặc các thư viện tạo dữ liệu giả (tùy nhu cầu).
+Libraries used in tests are usually declared in **dependencies** with **scope=test**, such as JUnit, Mockito, or fake data generation libraries (as needed).
 
 ~~~xml
 <dependency>
@@ -361,28 +361,28 @@ Các thư viện dùng trong test thường được khai báo trong **dependenc
 </dependency>
 ~~~
 
-Điều này không làm JUnit “biến mất” khỏi máy; Maven vẫn tải nó về local repository để biên dịch/chạy test. Tuy nhiên, **scope=test** nghĩa là JUnit không tham gia main compile classpath và không được khai báo như dependency runtime/compile của artifact phát hành theo cách thông thường.
+This does not make JUnit "disappear" from the machine; Maven still downloads it to the local repository to compile and run tests. However, **scope=test** means JUnit does not participate in the main compile classpath and is not normally declared as a compile/runtime dependency of the published artifact.
 
-Quy tắc thiết kế thực tế:
+Practical design rules:
 
-- Class ở **src/main/java** được phép phụ thuộc vào các thư viện thuộc scope phù hợp với sản phẩm, và không nên phụ thuộc vào JUnit/helper test.
-- Class ở **src/test/java** được phép dùng class ở **src/main/java** và thư viện test.
-- Nếu nhiều module cần tái sử dụng helper test, cân nhắc module test utilities hoặc artifact **test-jar** được xuất bản chủ ý; đừng tự copy **target/test-classes** vào JAR production.
-- Nếu dependency test bị khai báo nhầm **compile** hoặc **runtime**, hãy kiểm tra lại POM; việc này có thể kéo thư viện test vào graph dependency của sản phẩm một cách không cần thiết.
+- Classes in **src/main/java** may depend on libraries in production-appropriate scopes, and must not depend on JUnit/test helpers.
+- Classes in **src/test/java** may use classes in **src/main/java** and test libraries.
+- If multiple modules need to reuse test helpers, consider a test-utilities module or an intentionally published **test-jar** artifact; do not manually copy **target/test-classes** into a production JAR.
+- If a test dependency was mistakenly declared as **compile** or **runtime**, review the POM; doing so can unnecessarily pull test libraries into the product's dependency graph.
 
-Dùng **mvn dependency:tree** có thể kiểm tra cây dependency; với plugin tương ứng, **-Dscope=test** hỗ trợ lọc phạm vi hiển thị để phục vụ chẩn đoán. Đọc effective POM nếu parent hoặc dependency management làm phiên bản/scope khó đoán.
+Running **mvn dependency:tree** lets you inspect the dependency tree; with the corresponding plugin, **-Dscope=test** helps filter the displayed scope for diagnostics. Inspect the effective POM if parent POMs or dependency management obscure versions or scopes.
 
-## 8. Mã test, test helper và fixture nên được tổ chức thế nào?
+## 8. How Should Test Code, Test Helpers, and Fixtures Be Organized?
 
-Thực tế, không phải mọi file trong **src/test/java** đều cần có phương thức **@Test**. Có thể đặt helper thuần Java, factory tạo object, fake implementation hoặc custom assertion ở đó vì chúng chỉ phục vụ kiểm thử.
+In practice, not every file in **src/test/java** needs to contain a **@Test** method. You can place plain Java helpers, object factories, fake implementations, or custom assertions there because they serve testing exclusively.
 
-Ví dụ:
+Example:
 
 ~~~text
 src/test/
 ├── java/com/example/sample/
-│   ├── GreetingServiceTest.java     # test được Surefire phát hiện
-│   └── FixtureLoader.java           # helper, không phải test độc lập
+│   ├── GreetingServiceTest.java     # test discovered by Surefire
+│   └── FixtureLoader.java           # helper, not a standalone test
 └── resources/
     ├── fixtures/
     │   ├── person.txt
@@ -391,90 +391,90 @@ src/test/
         └── response.json
 ~~~
 
-Nguyên tắc đáng áp dụng:
+Recommended principles:
 
-1. **Test độc lập:** mỗi test tự tạo điều kiện đầu vào cần thiết; không phụ thuộc vào thứ tự chạy test khác.
-2. **Fixture nhỏ, rõ nghĩa:** dữ liệu cố định, dễ đọc, có tên gợi trường hợp nghiệp vụ; không đẩy toàn bộ dữ liệu production vào repository.
-3. **Không chứa secret:** password, token thật và khóa riêng phải được quản lý bằng công cụ secrets của CI.
-4. **Không sửa resource trong thư mục nguồn khi test chạy:** nếu cần ghi file, dùng thư mục tạm và dọn sau test; tránh làm Git bẩn hoặc gây xung đột khi chạy song song.
-5. **Khớp package:** test thường đặt trong cùng package với class được test để hiểu chức năng và, khi phù hợp, truy cập package-private API; không nhất thiết phải cùng đường dẫn nếu có lý do tổ chức khác.
-6. **Không nhập nhằng tên resource:** đặt test fixture dưới **fixtures/**, trừ khi test chủ đích kiểm tra việc override cấu hình main.
-7. **Tách test lâu/chậm:** test cần database thực, network hoặc container có thể yêu cầu cấu hình integration test rõ ràng thay vì gộp hết vào unit test nhanh.
+1. **Independent tests:** each test sets up its own preconditions; never depend on the execution order of other tests.
+2. **Small, meaningful fixtures:** fixed, readable data named after business scenarios; do not dump entire production datasets into the repository.
+3. **No secrets:** real passwords, tokens, and private keys must be managed by CI secrets tools.
+4. **Do not modify resources in source directories during test runs:** if tests must write files, use temporary directories and clean up afterward; avoid dirtying Git or causing parallel run conflicts.
+5. **Match packages:** tests are usually placed in the same package as the class under test to understand functionality and, when appropriate, access package-private APIs; matching paths is not strictly required if another organization makes sense.
+6. **Avoid ambiguous resource names:** put test fixtures under **fixtures/** unless a test intentionally verifies overriding a main configuration.
+7. **Separate slow/long-running tests:** tests needing real databases, networks, or containers may require explicit integration-test configuration rather than mixing everything into fast unit tests.
 
-Việc **src/test/resources** được đưa lên test classpath không có nghĩa mọi thư mục bên trong sẽ tự được JUnit hiểu như test case. Plugin/framework chỉ tự chạy những test class phù hợp với cơ chế discovery của nó; file JSON/CSV chỉ là dữ liệu cho test khai thác.
+Having **src/test/resources** on the test classpath does not mean JUnit treats files inside it as test cases. Plugins and frameworks only run test classes matching their discovery mechanism; JSON/CSV files are simply data consumed by tests.
 
-## 9. Surefire khám phá test thế nào và khi nào dùng Failsafe?
+## 9. How Does Surefire Discover Tests and When Should Failsafe Be Used?
 
-Với Maven Surefire Plugin, các tên test class thường được phát hiện theo quy ước mặc định:
+With the Maven Surefire Plugin, test class names are normally discovered by default conventions:
 
 - **Test*.java**
 - **\*Test.java**
 - **\*Tests.java**
 - **\*TestCase.java**
 
-Ví dụ **GreetingServiceTest** ở phần trên khớp **\*Test.java**. Một class chỉ có tên **GreetingServiceCheck** có thể không được chạy nếu không chỉnh cấu hình include/exclude. Cũng cần framework test phù hợp (ví dụ JUnit Jupiter engine trên test classpath); có file tên **\*Test.java** nhưng không có test hợp lệ không đồng nghĩa test thực sự được thực thi.
+For example, **GreetingServiceTest** above matches **\*Test.java**. A class simply named **GreetingServiceCheck** may not run unless include/exclude patterns are customized. An appropriate test framework is also required (such as the JUnit Jupiter engine on the test classpath); having a file named **\*Test.java** without valid tests does not mean tests are actually executed.
 
-**maven-surefire-plugin** thường chạy unit test trong pha **test**:
+**maven-surefire-plugin** typically runs unit tests in the **test** phase:
 
 ~~~bash
 mvn test
 mvn -Dtest=GreetingServiceTest test
 ~~~
 
-**maven-failsafe-plugin** thường được cấu hình để chạy integration tests ở các pha **integration-test/verify** và dùng quy ước tên như **\*IT**, **IT\*** theo cấu hình. Không nên kết luận một lớp test trong **src/test/java** chắc chắn chạy ở pha **test** chỉ dựa vào tên thư mục; việc khám phá còn phụ thuộc plugin, tên class và cấu hình chạy.
+**maven-failsafe-plugin** is typically configured to run integration tests in the **integration-test/verify** phases and uses naming conventions such as **\*IT** and **IT\*** as configured. Do not assume a test class in **src/test/java** will definitely run in the **test** phase based solely on its directory; discovery also depends on the plugin, class name, and execution configuration.
 
-Lưu ý: **src/test/java** có thể chứa cả unit test và integration test trong một dự án đơn giản. Với dự án lớn, nhóm có thể tổ chức các source set/plugin riêng để phân biệt môi trường và thời điểm chạy. Đó là quyết định cấu hình thêm, không thay đổi ý nghĩa mặc định của **src/test/resources**.
+Note: **src/test/java** can hold both unit tests and integration tests in a simple project. In larger projects, teams may configure separate source sets or plugins to distinguish environments and execution timing. That is an additional configuration choice and does not change the default meaning of **src/test/resources**.
 
-## 10. Những thao tác Maven dễ gây hiểu nhầm
+## 10. Maven Commands That Often Cause Confusion
 
-| Lệnh / cấu hình | Điều thường diễn ra | Hiểu nhầm cần tránh |
+| Command / Configuration | What normally happens | Misconception to avoid |
 | --- | --- | --- |
-| **mvn compile** | Xử lý main resources và biên dịch main sources | Không tự biên dịch/chạy test ở pha test |
-| **mvn test-compile** | Xử lý các pha tới test-compile, gồm copy test resources và biên dịch test sources | Không yêu cầu chạy test |
-| **mvn test** | Biên dịch các phần cần thiết rồi chạy test qua Surefire | Không tạo JAR cuối cùng |
-| **mvn package** | Chạy các pha trước rồi đóng gói artifact | Không mặc định đưa test classes/fixtures vào JAR chính |
-| **mvn verify** | Chạy tới verify; có thể gồm integration checks khi Failsafe/plug-in khác được cấu hình | Không mặc định mọi integration test ngoài hệ Maven đều được chạy |
-| **mvn -DskipTests package** | Với các plugin chuẩn, bỏ qua chạy test nhưng thường vẫn compile test sources | Bỏ chạy test không đồng nghĩa bỏ test-compile |
-| **mvn -Dmaven.test.skip=true package** | Với các plugin hỗ trợ, bỏ cả việc compile và chạy test | Không dùng như cách xác nhận mã đã pass test |
+| **mvn compile** | Processes main resources and compiles main sources | Does not compile or run tests in the test phase |
+| **mvn test-compile** | Runs phases up to test-compile, including copying test resources and compiling test sources | Does not execute tests |
+| **mvn test** | Compiles required parts and runs tests via Surefire | Does not create the final JAR |
+| **mvn package** | Runs preceding phases and packages the artifact | Does not include test classes/fixtures in the main JAR by default |
+| **mvn verify** | Runs up to verify; may include integration checks when Failsafe/other plugins are configured | Does not automatically run every integration test outside Maven's setup |
+| **mvn -DskipTests package** | With standard plugins, skips running tests while usually still compiling test sources | Skipping test execution does not mean skipping test-compile |
+| **mvn -Dmaven.test.skip=true package** | With supporting plugins, skips both compiling and running tests | Must not be used to claim code passed tests |
 
-Chỉ nên bỏ qua test khi có lý do rõ ràng trong workflow. Một bản build tạo JAR thành công với **-DskipTests** không chứng minh các test vừa pass.
+Tests should only be skipped for a clear workflow reason. A build producing a JAR with **-DskipTests** does not prove that tests pass.
 
-## 11. Sai lầm thường gặp và cách xử lý
+## 11. Common Mistakes and How to Fix Them
 
-**Lỗi 1 — Đặt class test trong src/main/java.** Dẫn đến source sản phẩm import JUnit khi main compile không có dependency scope test, hoặc buộc người phát triển thêm JUnit vào main dependency sai mục đích. **Cách sửa:** chuyển test sang **src/test/java**, giữ các import framework test chỉ ở phía test.
+**Mistake 1 — Putting test classes in `src/main/java`.** Causes production sources to import JUnit when main compile lacks test-scoped dependencies, or forces developers to misuse main dependencies by adding JUnit to them. **Fix:** move tests to **src/test/java** and keep test framework imports strictly on the test side.
 
-**Lỗi 2 — Đặt fixture trong src/main/resources cho tiện.** File fixture có thể được đóng gói vào JAR sản phẩm không cần thiết, thậm chí lộ dữ liệu. **Cách sửa:** dùng **src/test/resources**, truy cập qua classpath trong test.
+**Mistake 2 — Putting fixtures in `src/main/resources` for convenience.** Fixture files can be needlessly packaged into the production JAR, even leaking data. **Fix:** use **src/test/resources** and access via the classpath in tests.
 
-**Lỗi 3 — Dùng filesystem path cố định trong test.** Test pass khi chạy từ IDE nhưng fail trên CI do working directory khác. **Cách sửa:** dùng **getResourceAsStream** với đường dẫn từ classpath root.
+**Mistake 3 — Using hardcoded filesystem paths in tests.** Tests pass in the IDE but fail in CI due to a different working directory. **Fix:** use **getResourceAsStream** with paths relative to the classpath root.
 
-**Lỗi 4 — Test đọc nhầm resource cùng tên với main.** Classpath test có thể ưu tiên bản ở **target/test-classes** làm test pass nhưng hành vi production khác. **Cách sửa:** đặt đường dẫn riêng hoặc viết test kiểm tra rõ tài nguyên nào được dùng.
+**Mistake 4 — Tests accidentally reading a resource with the same name as main.** The test classpath may prioritize **target/test-classes**, making tests pass while production behavior differs. **Fix:** use distinct paths or write tests that explicitly verify which resource is loaded.
 
-**Lỗi 5 — Test class được biên dịch nhưng không chạy.** Tên không khớp Surefire discovery hoặc thiếu JUnit engine/provider phù hợp. **Cách sửa:** kiểm tra naming, POM và báo cáo ở **target/surefire-reports/**; đừng chỉ dựa vào thông báo build success.
+**Mistake 5 — Test classes compile but do not run.** Class names do not match Surefire discovery or the proper JUnit engine/provider is missing. **Fix:** check naming, POM, and reports in **target/surefire-reports/**; do not rely solely on `BUILD SUCCESS`.
 
-**Lỗi 6 — Chạy lại test với dữ liệu cũ trong target/test-classes.** Kết quả có thể gây khó hiểu khi có thay đổi cấu hình resource hoặc artifact cũ. **Cách sửa:** tái tạo bằng **mvn clean test** trong môi trường thử nghiệm, kiểm tra file nguồn và đường dẫn resource.
+**Mistake 6 — Re-running tests against stale data in `target/test-classes`.** Results can be confusing after resource configuration changes or stale artifacts. **Fix:** rebuild with **mvn clean test** in a test environment and inspect source files and resource paths.
 
-**Lỗi 7 — Tin rằng scope=test làm mọi class test “không thể chạy” ngoài Maven.** Thực tế JVM vẫn có thể chạy nếu tự cung cấp classpath test/JUnit, nhưng điều đó không thuộc cách đóng gói sản phẩm mặc định. **Cách hiểu đúng:** scope và source layout kiểm soát classpath/lifecycle của Maven, không phải cơ chế bảo mật chống chạy class.
+**Mistake 7 — Believing `scope=test` makes test classes "impossible to run" outside Maven.** The JVM can still run them if given a classpath with test classes and JUnit, though that is outside default product packaging. **Correct understanding:** scope and source layout control Maven's classpaths and lifecycle, not a runtime security barrier against running classes.
 
-**Lỗi 8 — Đưa test JAR hoặc test fixtures vào artifact sản phẩm khi cần chia sẻ helper.** Có thể làm tăng rủi ro rò rỉ fixture, giả định sai về runtime. **Cách sửa:** thiết kế artifact test riêng có mục đích rõ, ví dụ test-jar có classifier, và chỉ publish cho đối tượng cần dùng.
+**Mistake 8 — Including test JARs or test fixtures inside production artifacts when sharing helpers.** Can increase risk of fixture leaks and flawed runtime assumptions. **Fix:** design a dedicated test artifact intentionally, such as a classified `test-jar`, and publish it only for consumers that need it.
 
-**Lỗi 9 — Đặt cấu hình bí mật trong test resources rồi commit Git.** Test resource không vào JAR chính nhưng vẫn nằm trong repository, artifact lưu trữ và CI logs. **Cách sửa:** dùng dữ liệu giả; secret thật lấy từ secret manager hoặc biến môi trường được quản lý.
+**Mistake 9 — Placing sensitive configs in test resources and committing to Git.** Test resources stay out of the main JAR but still remain in the repository, stored artifacts, and CI logs. **Fix:** use dummy data; retrieve real secrets from a secret manager or managed environment variables.
 
-## 12. Kiểm tra nhanh sau khi tạo cấu trúc dự án
+## 12. Quick Verification After Creating Project Structure
 
-Lần đầu thiết lập dự án nên xác minh tuần tự:
+When setting up a project initially, verify sequentially:
 
-1. Mở **pom.xml**: dependency test có **scope=test**, plugin kiểm thử hiện diện và tương thích phiên bản Java/framework.
-2. Kiểm tra package/cấu trúc **src/main/java** và **src/test/java** khớp.
-3. Đặt fixture tại **src/test/resources/fixtures/** và dùng đường dẫn classpath trong test.
-4. Chạy **mvn clean test**; xác nhận test được phát hiện và **test count** đúng, không chỉ có BUILD SUCCESS.
-5. Kiểm tra **target/classes/** chỉ chứa main class/resources, **target/test-classes/** có test class/fixtures.
-6. Chạy **mvn clean package** và dùng **jar tf** để xác minh JAR chính không mang test fixture/test class.
-7. Chạy ứng dụng từ **target/classes** hoặc JAR đúng cách; bảo đảm ứng dụng không phụ thuộc vào test classpath.
-8. Đưa source chính, test sources, fixture giả, POM và hướng dẫn chạy test vào Git; thường bỏ qua **target/**.
+1. Open **pom.xml**: test dependencies have **scope=test**, test plugins are present and compatible with Java and framework versions.
+2. Verify package/directory alignment between **src/main/java** and **src/test/java**.
+3. Place fixtures in **src/test/resources/fixtures/** and use classpath paths in tests.
+4. Run **mvn clean test**; confirm tests are discovered and the **test count** is accurate, not just `BUILD SUCCESS`.
+5. Inspect **target/classes/** (only main classes/resources) and **target/test-classes/** (test classes/fixtures).
+6. Run **mvn clean package** and use **jar tf** to verify the main JAR contains no test fixtures or test classes.
+7. Run the application from **target/classes** or the JAR properly; ensure the application does not rely on the test classpath.
+8. Commit main sources, test sources, dummy fixtures, POM, and test instructions to Git; normally ignore **target/**.
 
-Tự kiểm tra bằng ba câu hỏi: **Mã này có phục vụ runtime sản phẩm không?** Nếu có, cân nhắc **src/main/**. **Nó chỉ phục vụ phép thử hay dữ liệu kỳ vọng?** Đặt trong **src/test/**. **Nó có xuất hiện trong artifact chính không?** Kiểm tra kết quả đóng gói thật thay vì suy đoán từ tên thư mục.
+Check yourself with three questions: **Does this code serve production runtime?** If yes, consider **src/main/**. **Does it only serve testing or expected test data?** Place it in **src/test/**. **Does it appear in the main artifact?** Inspect the actual packaged output rather than guessing from folder names.
 
-## Tài liệu tham khảo
+## References
 
 - [Apache Maven — Introduction to the Standard Directory Layout](https://maven.apache.org/guides/introduction/introduction-to-the-standard-directory-layout)
 - [Apache Maven — Introduction to the Build Lifecycle](https://maven.apache.org/guides/introduction/introduction-to-the-lifecycle.html)

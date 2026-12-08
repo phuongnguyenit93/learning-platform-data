@@ -1,243 +1,243 @@
-# Deprecated API vẫn còn credential hoặc dữ liệu
+# Deprecated APIs Retaining Credentials or Data
 
-## 1. Vì sao API deprecated vẫn là rủi ro bảo mật?
+## 1. Why is a deprecated API still a security risk?
 
-Một API được đánh dấu deprecated thường vẫn tiếp tục hoạt động trong một khoảng thời gian để client có thể chuyển đổi. Tuy nhiên, nếu endpoint cũ vẫn truy cập được, credential cũ vẫn hợp lệ hoặc dữ liệu cũ vẫn được trả về, bề mặt tấn công của hệ thống vẫn còn tồn tại.
+An API marked as deprecated typically continues operating for a transition period so clients can migrate. However, if the old endpoint remains reachable, old credentials remain valid, or old data continues to be returned, the system's attack surface still persists.
 
-Một API có thể đã biến mất khỏi tài liệu công khai nhưng vẫn được sử dụng bởi mobile app cũ, batch job, đối tác, script vận hành hoặc một service nội bộ ít được biết đến. Một API version cũ cũng có thể dùng chung database, object storage, cache hoặc credential với phiên bản mới. Vì vậy, xóa route khỏi source code hoặc thêm nhãn deprecated không chứng minh API đã được loại bỏ an toàn.
+An API may have vanished from public documentation yet still be used by legacy mobile apps, batch jobs, partners, operational scripts, or a little-known internal service. An older API version may also share databases, object storage, caches, or credentials with the newer version. Consequently, deleting a route from source code or adding a deprecated label does not prove the API has been safely removed.
 
-Các tình huống thường gặp:
+Common scenarios include:
 
-- Endpoint cũ vẫn được expose qua gateway, ingress hoặc một hostname khác.
-- API key, OAuth client secret, refresh token hoặc certificate cũ chưa bị thu hồi.
-- Token đã cấp trước đây vẫn có audience và scope cho API cũ.
-- Service account cũ vẫn có quyền đọc dữ liệu hoặc gọi service nội bộ.
-- Dữ liệu nhạy cảm vẫn tồn tại trong database, cache, search index, object storage, queue, log hoặc backup.
-- Client không còn owner vẫn tiếp tục gọi API bằng credential dùng chung.
-- API mới đã được bảo vệ tốt hơn nhưng API cũ vẫn bỏ qua authorization, validation hoặc audit mới.
-- Endpoint cũ còn được dùng như đường vòng để truy cập dữ liệu mà API mới đã hạn chế.
+- Old endpoints remain exposed via a gateway, ingress, or alternate hostname.
+- Old API keys, OAuth client secrets, refresh tokens, or certificates have not been revoked.
+- Previously issued tokens still carry audiences and scopes for the old API.
+- Old service accounts still hold permissions to read data or call internal services.
+- Sensitive data still persists in databases, caches, search indices, object storage, queues, logs, or backups.
+- Ownerless clients continue calling the API using shared credentials.
+- The new API is better protected, while the old API bypasses newer authorization, validation, or auditing.
+- The old endpoint is exploited as a backdoor to access data that the new API restricts.
 
-Trong phạm vi **SECURITY_API_SECURITY**, inventory và discovery không dừng ở việc liệt kê endpoint. Đội ngũ cần theo dõi cả credential, principal, data store, consumer và đường đi mạng gắn với từng API. Việc retire API phải đóng được quyền truy cập và xử lý dữ liệu theo policy, đồng thời chứng minh không còn consumer hợp lệ phụ thuộc vào phiên bản cũ.
+Within the scope of **SECURITY_API_SECURITY**, inventory and discovery do not stop at listing endpoints. Teams must track the credentials, principals, data stores, consumers, and network paths associated with each API. Retiring an API must close access paths and handle data per policy while proving no legitimate consumers still depend on the old version.
 
-Sau bài học này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Phân biệt deprecated, sunset và shutdown.
-2. Tìm API cũ đang hoạt động từ nhiều nguồn inventory và runtime.
-3. Liên kết API với owner, consumer, credential, scope và dữ liệu.
-4. Lập kế hoạch thu hồi API key, OAuth client, token, certificate và service account.
-5. Phát hiện dữ liệu còn sót trong cache, queue, log, backup và bản sao.
-6. Thực hiện deprecation, migration, shutdown và verification có kiểm soát.
-7. Xử lý trường hợp API cũ hoặc credential cũ vẫn được sử dụng sau ngày sunset.
+1. Distinguish between deprecated, sunset, and shutdown.
+2. Locate active legacy APIs from multiple inventory and runtime sources.
+3. Link APIs to owners, consumers, credentials, scopes, and data.
+4. Plan the revocation of API keys, OAuth clients, tokens, certificates, and service accounts.
+5. Detect leftover data in caches, queues, logs, backups, and replicas.
+6. Execute controlled deprecation, migration, shutdown, and verification.
+7. Handle cases where old APIs or old credentials are still used after the sunset date.
 
-## 2. Phân biệt deprecated, sunset và shutdown
+## 2. Distinguishing deprecated, sunset, and shutdown
 
-Ba trạng thái này có ý nghĩa khác nhau và cần được quản lý riêng.
+These three states carry different meanings and must be managed separately.
 
-| Trạng thái | Ý nghĩa | Hành vi |
+| State | Meaning | Behavior |
 |---|---|---|
-| Active | API đang được hỗ trợ | Tiếp tục phục vụ theo contract hiện hành |
-| Deprecated | API đã được thông báo sẽ ngừng hỗ trợ | Vẫn có thể hoạt động trong thời gian chuyển đổi; cần cảnh báo và theo dõi |
-| Sunset scheduled | Đã công bố thời điểm ngừng phục vụ | Consumer phải chuyển đổi trước deadline |
-| Disabled/Shutdown | API không còn nhận request nghiệp vụ | Request bị từ chối hoặc route không còn tồn tại |
-| Retired | Credential, quyền, route và phụ thuộc đã được xử lý theo quy trình | Không còn đường truy cập hợp lệ ngoài ngoại lệ được phê duyệt |
+| Active | API is currently supported | Continues serving per current contract |
+| Deprecated | API is announced for end-of-support | May continue operating during transition; requires warnings and monitoring |
+| Sunset scheduled | End-of-service date has been announced | Consumers must migrate before the deadline |
+| Disabled/Shutdown | API no longer accepts business requests | Requests are rejected or the route no longer exists |
+| Retired | Credentials, permissions, routes, and dependencies have been processed per procedure | No valid access paths remain outside approved exceptions |
 
-Deprecated không có nghĩa là vô hiệu hóa. Nếu API chỉ được đánh dấu trong OpenAPI hoặc tài liệu nhưng server vẫn xử lý request bình thường, API vẫn là một phần của attack surface.
+Deprecated does not mean disabled. If an API is only marked in OpenAPI or documentation while the server still processes requests normally, the API remains part of the attack surface.
 
-Shutdown cũng chưa chắc đã hoàn tất retirement. Route có thể bị tắt nhưng API key vẫn dùng được ở một endpoint khác; dữ liệu vẫn có thể nằm trong export hoặc backup; certificate cũ vẫn được trust bởi service khác.
+Shutdown does not necessarily complete retirement either. A route may be turned off while an API key still works on another endpoint; data may still sit in exports or backups; an old certificate may still be trusted by another service.
 
-Một quy trình hoàn chỉnh cần quản lý riêng:
+A complete process must manage separately:
 
-- API lifecycle: route và implementation còn hoạt động hay không.
-- Credential lifecycle: key, token, client, certificate và service account còn hiệu lực không.
-- Authorization lifecycle: principal còn scope, role hoặc data binding nào không.
-- Data lifecycle: dữ liệu còn tồn tại ở đâu, ai được đọc và khi nào được xóa.
-- Consumer lifecycle: client, job, SDK và tích hợp đã chuyển đổi hay chưa.
+- API lifecycle: whether routes and implementations are still running.
+- Credential lifecycle: whether keys, tokens, clients, certificates, and service accounts remain valid.
+- Authorization lifecycle: whether principals still hold scopes, roles, or data bindings.
+- Data lifecycle: where data still resides, who may read it, and when it is deleted.
+- Consumer lifecycle: whether clients, jobs, SDKs, and integrations have migrated.
 
-## 3. Vì sao inventory API thường bỏ sót phiên bản cũ?
+## 3. Why do API inventories often miss older versions?
 
-Inventory có thể không đầy đủ vì endpoint tồn tại ở nhiều lớp và nhiều repository.
+Inventories can be incomplete because endpoints exist across multiple layers and repositories.
 
-Ví dụ một hệ thống có:
+For example, a system might have:
 
-- `/v1/orders` trong application.
-- `/legacy/orders` được gateway route tới một service cũ.
-- `api-old.example.com` trỏ tới ingress khác.
-- Một mobile app cũ gọi trực tiếp hostname cũ.
-- Một scheduled job gọi private endpoint.
-- Một đối tác gọi API qua VPN hoặc allowlisted IP.
-- Một bản triển khai cũ còn tồn tại ở region phụ hoặc cluster disaster recovery.
+- `/v1/orders` inside the application.
+- `/legacy/orders` routed by the gateway to an older service.
+- `api-old.example.com` pointing to a separate ingress.
+- An old mobile app calling the old hostname directly.
+- A scheduled job calling a private endpoint.
+- A partner calling the API over a VPN or allowlisted IP.
+- An older deployment still running in a secondary region or disaster recovery cluster.
 
-Tài liệu API thường phản ánh thiết kế dự kiến, trong khi runtime traffic phản ánh những gì thực sự đang được gọi. Source code thể hiện route có thể tồn tại, còn gateway, DNS, service mesh và network configuration cho biết route có thực sự được expose hay không.
+API documentation typically reflects intended design, whereas runtime traffic reflects what is actually being called. Source code shows routes that may exist, while gateways, DNS, service meshes, and network configs show whether routes are actually exposed.
 
-Không nên kết luận API không còn được dùng chỉ vì không thấy trong OpenAPI, repository chính hoặc dashboard traffic của một gateway. Cần đối chiếu nhiều nguồn và xác định phạm vi quan sát của từng nguồn.
+Do not conclude an API is unused merely because it is absent from OpenAPI, the main repository, or a single gateway traffic dashboard. Cross-check multiple sources and determine each source's visibility scope.
 
-## 4. Khám phá API cũ từ nhiều nguồn
+## 4. Discovering legacy APIs from multiple sources
 
-Một quy trình inventory đáng tin cậy kết hợp dữ liệu tĩnh và dữ liệu runtime.
+A reliable inventory process combines static data and runtime data.
 
-| Nguồn | Có thể phát hiện | Hạn chế |
+| Source | What it can detect | Limitations |
 |---|---|---|
-| API gateway/ingress | Route, hostname, version, policy và traffic | Có thể bỏ sót endpoint đi vòng gateway |
-| DNS và certificate inventory | Hostname, alias, certificate còn hiệu lực | Không chứng minh hostname có API đang hoạt động |
-| Source repository | Controller, route, version và middleware | Code có thể không được deploy hoặc deploy ở nơi khác |
-| OpenAPI/GraphQL schema | Contract, operation và version được công bố | Tài liệu có thể cũ hoặc thiếu |
-| Service mesh | Service-to-service calls và workload identity | Không nhất thiết thấy traffic ngoài mesh |
-| Load balancer/firewall | Kết nối, listener, port và source | Không biết đầy đủ semantics của API |
-| Application access log | Endpoint, status, caller metadata | Có thể thiếu, đã sampling hoặc retention ngắn |
-| APM/distributed tracing | Dependency và luồng gọi | Không phải mọi request đều được trace |
-| CI/CD và deployment inventory | Version, image, cluster, region | Có thể còn deployment thủ công ngoài pipeline |
-| Client SDK/mobile inventory | Consumer và version đang phát hành | Khó xác định app đã cài nhưng không hoạt động |
-| Partner/contract register | Tích hợp bên ngoài và owner | Có thể thiếu tích hợp phát sinh ngoài quy trình |
-| Job scheduler/event broker | Batch, consumer và background workload | Consumer có thể không tạo HTTP access log thông thường |
+| API gateway/ingress | Routes, hostnames, versions, policies, and traffic | May miss endpoints bypassing the gateway |
+| DNS and certificate inventory | Hostnames, aliases, active certificates | Does not prove a hostname has an active API |
+| Source repositories | Controllers, routes, versions, and middleware | Code may not be deployed or may be deployed elsewhere |
+| OpenAPI/GraphQL schemas | Published contracts, operations, and versions | Documentation may be stale or incomplete |
+| Service mesh | Service-to-service calls and workload identities | May not see traffic outside the mesh |
+| Load balancers/firewalls | Connections, listeners, ports, and sources | Lacks full API semantics |
+| Application access logs | Endpoints, statuses, caller metadata | May be incomplete, sampled, or short-retention |
+| APM/distributed tracing | Dependencies and call flows | Not every request is traced |
+| CI/CD and deployment inventory | Versions, images, clusters, regions | Manual deployments outside pipelines may persist |
+| Client SDK/mobile inventory | Released consumers and versions | Hard to measure installed apps that are inactive |
+| Partner/contract register | External integrations and owners | May miss out-of-process integrations |
+| Job schedulers/event brokers | Batches, consumers, and background workloads | Consumers may not generate standard HTTP access logs |
 
-### 4.1. Đối chiếu route trong source với route runtime
+### 4.1. Reconciling source routes with runtime routes
 
-Tìm route trong source code là bước khởi đầu, không phải kết luận. Cần so sánh:
+Finding routes in source code is a starting point, not a conclusion. Compare:
 
-- Route được định nghĩa trong ứng dụng.
-- Route được cấu hình ở gateway/ingress.
-- Hostname và listener có thể đưa traffic đến ứng dụng.
-- Version artifact đang chạy trong từng môi trường.
-- Traffic quan sát được theo endpoint, method và caller.
-- Quy tắc firewall hoặc private network cho phép kết nối.
+- Routes defined in the application.
+- Routes configured at the gateway/ingress.
+- Hostnames and listeners capable of routing traffic to the application.
+- Artifact versions running in each environment.
+- Observed traffic by endpoint, method, and caller.
+- Firewall or private network rules permitting connections.
 
-Nếu route có trong source nhưng không có deployment, ghi nhận là code-only hoặc dormant. Nếu route không có trong source mới nhưng gateway vẫn route đến service cũ, đó là một exposure cần xử lý.
+If a route exists in source code without a deployment, mark it code-only or dormant. If a route is absent from newer source code yet the gateway still routes to an old service, that is an exposure requiring action.
 
-### 4.2. Dùng traffic history đủ dài
+### 4.2. Using sufficiently long traffic history
 
-Không có request trong vài ngày không chứng minh API đã hết consumer. Một API có thể chỉ được gọi vào cuối tháng, cuối quý, khi đối soát hoặc trong tình huống khôi phục thảm họa.
+Having zero requests for a few days does not prove an API has no remaining consumers. An API might only be called at month-end, quarter-end, during reconciliation, or in disaster recovery scenarios.
 
-Thời gian quan sát nên bao phủ chu kỳ nghiệp vụ phù hợp. Với job định kỳ, cần biết lịch chạy; với consumer hiếm khi hoạt động, cần xác minh owner và cấu hình thay vì chỉ dựa vào traffic.
+The observation window should span an appropriate business cycle. For periodic jobs, know the run schedule; for rarely active consumers, verify owners and configurations instead of relying solely on traffic.
 
-### 4.3. Phát hiện hostname và alias cũ
+### 4.3. Finding legacy hostnames and aliases
 
-API có thể được gọi qua nhiều hostname, CNAME hoặc private DNS zone. Khi retire, cần tìm:
+APIs can be called via multiple hostnames, CNAMEs, or private DNS zones. When retiring, look for:
 
-- Hostname public và private.
-- Alias cũ và vanity domain.
-- Listener ở region hoặc cluster khác.
-- Route qua VPN, peering hoặc private link.
-- Certificate còn được gắn với hostname cũ.
-- Redirect hoặc proxy route dẫn tới endpoint cũ.
+- Public and private hostnames.
+- Old aliases and vanity domains.
+- Listeners in other regions or clusters.
+- Routes over VPN, peering, or private links.
+- Certificates still bound to old hostnames.
+- Redirects or proxy routes leading to old endpoints.
 
-Xóa DNS record không phải là cơ chế thu hồi credential. DNS cache, client cấu hình IP tĩnh hoặc đường private khác vẫn có thể tiếp cận service.
+Deleting a DNS record is not a credential revocation mechanism. DNS caches, static IP client configs, or alternate private paths can still reach the service.
 
-## 5. Xây dựng bản ghi inventory có thể hành động
+## 5. Building an actionable inventory record
 
-Một bản ghi API chỉ có tên và URL chưa đủ để quản lý retirement. Nên lưu các trường hỗ trợ owner, risk và dependency mapping.
+An API record with only a name and URL is insufficient for managing retirement. Store fields supporting owner, risk, and dependency mapping.
 
-| Trường | Mục đích |
+| Field | Purpose |
 |---|---|
-| API ID | Định danh ổn định của API |
-| Service/owner | Nhóm chịu trách nhiệm kỹ thuật và nghiệp vụ |
-| Environment/region | Nơi API đang chạy |
-| Hostname/route/method | Cách truy cập cụ thể |
-| API version | Version hoặc contract |
+| API ID | Stable identifier for the API |
+| Service/owner | Technical and business teams accountable |
+| Environment/region | Where the API is running |
+| Hostname/route/method | Exact access path |
+| API version | Version or contract |
 | Lifecycle status | Active, deprecated, sunset, disabled, retired |
-| Data classification | Loại dữ liệu được xử lý |
-| Authentication | API key, OAuth, mTLS, session hoặc cơ chế khác |
-| Principal/client | Consumer hoặc workload được xác minh |
-| Credential reference | Tham chiếu tới key/certificate/secret record, không lưu plaintext |
-| Scopes/permissions | Quyền được cấp |
-| Tenant/data scope | Phạm vi dữ liệu |
-| Consumer/owner contact | Ai đang phụ thuộc và ai cần thông báo |
-| Last seen | Lần sử dụng gần nhất và nguồn đo |
-| Sunset date | Deadline đã công bố |
-| Dependencies | Database, queue, storage và downstream service |
-| Evidence | Link ticket, dashboard, contract hoặc approval |
-| Retirement state | Các bước đã hoàn tất và bằng chứng xác minh |
+| Data classification | Types of data processed |
+| Authentication | API key, OAuth, mTLS, session, or other mechanism |
+| Principal/client | Verified consumer or workload |
+| Credential reference | Reference to key/certificate/secret record; never store plaintext |
+| Scopes/permissions | Granted permissions |
+| Tenant/data scope | Data boundary |
+| Consumer/owner contact | Who depends on it and who must be notified |
+| Last seen | Most recent usage timestamp and measurement source |
+| Sunset date | Announced deadline |
+| Dependencies | Databases, queues, storage, and downstream services |
+| Evidence | Links to tickets, dashboards, contracts, or approvals |
+| Retirement state | Completed steps and verification evidence |
 
-Không lưu API secret, private key hoặc raw token vào inventory. Chỉ lưu reference hoặc identifier an toàn để nhóm vận hành biết credential nào cần rà soát.
+Do not store API secrets, private keys, or raw tokens in the inventory. Store only safe references or identifiers so operations teams know which credentials to review.
 
-### 5.1. Gắn owner cho cả API và consumer
+### 5.1. Assigning owners to both APIs and consumers
 
-Một API có thể do team A vận hành nhưng được nhiều team khác sử dụng. Cần owner của API và owner của từng consumer. Nếu chỉ có một owner chung, sẽ khó xác định ai cần migrate hoặc ai có quyền phê duyệt ngoại lệ.
+An API may be operated by team A while consumed by many other teams. Both the API owner and each consumer owner are required. With only a generic owner, it becomes hard to determine who must migrate or who holds authority to approve exceptions.
 
-Consumer có thể là:
+Consumers may include:
 
-- Frontend hoặc mobile application.
-- Internal service hoặc microservice.
-- Scheduled job, batch hoặc worker.
-- Đối tác bên ngoài.
-- Data pipeline hoặc analytics job.
-- Support tool hoặc admin console.
-- Test automation và operational script.
+- Frontend or mobile applications.
+- Internal services or microservices.
+- Scheduled jobs, batches, or workers.
+- External partners.
+- Data pipelines or analytics jobs.
+- Support tools or admin consoles.
+- Test automation and operational scripts.
 
-Nếu consumer không có owner, ghi rõ trạng thái unknown và xử lý như một rủi ro cần điều tra. Không tự động giả định traffic lạ là attacker hoặc traffic ít là vô hại.
+If a consumer has no owner, explicitly mark it unknown and treat it as a risk to investigate. Do not automatically assume unfamiliar traffic is an attacker or low-volume traffic is harmless.
 
-## 6. Phân loại mức rủi ro của API deprecated
+## 6. Classifying risk levels of deprecated APIs
 
-Không phải mọi API cũ có cùng mức rủi ro. Ưu tiên theo khả năng bị truy cập, dữ liệu và quyền mà credential còn nắm giữ.
+Not all legacy APIs carry the same risk. Prioritize by reachability, data sensitivity, and permissions the remaining credentials still hold.
 
-Các yếu tố nên đánh giá:
+Factors to evaluate:
 
-- API có public internet exposure hay chỉ internal?
-- Có authentication hay anonymous access?
-- Credential có còn active và được dùng bởi nhiều consumer không?
-- API có dữ liệu cá nhân, tài chính, bí mật kinh doanh hoặc dữ liệu nhạy cảm không?
-- API có quyền ghi, xóa, export hoặc quản trị không?
-- Authorization có object/tenant check hay chỉ dựa vào role rộng?
-- Có audit log đầy đủ không?
-- Consumer có owner và migration plan không?
-- API có dùng chung credential với version mới không?
-- Có bản triển khai cũ hoặc region không được quản lý không?
+- Does the API have public Internet exposure or is it internal-only?
+- Is there authentication or anonymous access?
+- Are credentials still active and used by multiple consumers?
+- Does the API hold personal, financial, trade secret, or sensitive data?
+- Does the API have write, delete, export, or administrative permissions?
+- Does authorization enforce object/tenant checks or rely solely on broad roles?
+- Are audit logs complete?
+- Do consumers have an owner and a migration plan?
+- Does the API share credentials with a newer version?
+- Are there unmanaged old deployments or regions?
 
-Ví dụ ma trận ưu tiên:
+Example priority matrix:
 
-| Mức | Đặc điểm | Hành động |
+| Level | Characteristics | Action |
 |---|---|---|
-| Critical | Public, không auth hoặc credential dùng chung có quyền cao; truy cập dữ liệu nhạy cảm | Cô lập/thu hồi khẩn cấp theo incident process |
-| High | Credential còn active, quyền rộng hoặc dữ liệu quan trọng | Đặt sunset gần, giảm quyền và giám sát chặt |
-| Medium | Có consumer xác định, quyền giới hạn, dữ liệu ít nhạy cảm | Lập migration và retirement có deadline |
-| Low | Không có route runtime, không có credential active và đã có bằng chứng | Hoàn tất verification và đóng inventory |
+| Critical | Public, unauthenticated, or shared high-privilege credentials; accesses sensitive data | Isolate/revoke urgently per incident process |
+| High | Active credentials, broad permissions, or critical data | Set near-term sunset, reduce privileges, and monitor closely |
+| Medium | Identified consumers, bounded permissions, lower-sensitivity data | Plan migration and retirement with a deadline |
+| Low | No runtime route, no active credentials, and verified evidence | Complete verification and close the inventory record |
 
-Mức rủi ro phải dựa trên bằng chứng. Không đánh dấu low chỉ vì dashboard không có traffic nếu dashboard thiếu coverage hoặc log đã hết retention.
+Risk ratings must be evidence-based. Do not mark low solely because a dashboard shows zero traffic if the dashboard lacks coverage or logs have aged out of retention.
 
-## 7. Credential nào có thể còn hiệu lực sau khi API deprecated?
+## 7. Which credentials can remain valid after an API is deprecated?
 
-Credential không tự hết hiệu lực khi route bị đánh dấu deprecated. Cần lập danh sách credential liên quan đến API và xác định chúng có được dùng ở nơi khác không.
+Credentials do not automatically expire when a route is marked deprecated. Compile a list of credentials tied to the API and verify whether they are used elsewhere.
 
-| Credential | Rủi ro còn sót | Cách xử lý |
+| Credential | Residual risk | Handling |
 |---|---|---|
-| API key | Key cũ vẫn xác thực được hoặc được dùng chung nhiều API | Map key ID tới client, scope và endpoint; thu hồi hoặc giảm quyền |
-| OAuth client secret | Client cũ vẫn lấy token mới | Disable client hoặc rotate secret theo migration |
-| Access token | Token đã cấp vẫn còn hạn và được resource server chấp nhận | Thu hẹp audience, giảm TTL, introspection/denylist nếu cần |
-| Refresh token | Có thể tiếp tục mint access token | Revoke token family/grant theo khả năng của authorization server |
-| mTLS certificate | Certificate cũ vẫn được trust | Revoke/expire, cập nhật trust bundle và mapping identity |
-| JWT signing key | Public key cũ vẫn được tin để xác minh token | Quản lý key rotation, overlap và loại bỏ key sau thời hạn token |
-| Service account | Principal vẫn có quyền gọi API hoặc đọc dữ liệu | Disable account, remove bindings và rotate secret |
-| Basic auth/password | Credential cũ vẫn có thể đăng nhập | Rotate/revoke và tìm nơi lưu trữ |
-| Webhook signing secret | Secret cũ vẫn xác minh hoặc ký message | Rotate, xác định thời gian overlap và retire secret cũ |
+| API key | Old key still authenticates or is shared across multiple APIs | Map key ID to client, scopes, and endpoints; revoke or narrow privileges |
+| OAuth client secret | Old client still obtains new tokens | Disable client or rotate secret per migration |
+| Access token | Previously issued tokens remain valid and accepted by resource servers | Narrow audience, shorten TTL, use introspection/denylist if needed |
+| Refresh token | Can continue minting access tokens | Revoke token family/grants per authorization server capabilities |
+| mTLS certificate | Old certificate remains trusted | Revoke/expire, update trust bundles and identity mappings |
+| JWT signing key | Old public key remains trusted to verify tokens | Manage key rotation, overlap, and remove key after token lifetime |
+| Service account | Principal retains permission to call APIs or read data | Disable account, remove bindings, and rotate secrets |
+| Basic auth/password | Old credentials can still log in | Rotate/revoke and locate storage places |
+| Webhook signing secret | Old secret still verifies or signs messages | Rotate, define overlap window, and retire old secret |
 
-### 7.1. Credential có thể dùng chung nhiều API
+### 7.1. Credentials shared across multiple APIs
 
-Nếu một API key được cấp cho toàn bộ integration thay vì một endpoint, thu hồi key có thể làm hỏng API mới. Ngược lại, giữ key để API mới hoạt động có thể vô tình giữ đường truy cập API cũ.
+If an API key was issued for an entire integration rather than a single endpoint, revoking the key may break the new API. Conversely, keeping the key so the new API stays working may inadvertently keep access open to the old API.
 
-Cần tách quyền theo client, resource, audience và scope. Khi có thể, cấp credential mới cho API mới với scope rõ; sau đó chuyển consumer và thu hồi credential cũ. Không giữ một key có quyền rộng chỉ để tránh thay đổi cấu hình.
+Separate permissions by client, resource, audience, and scope. Whenever possible, issue new credentials for the new API with explicit scopes; then migrate consumers and revoke the old credentials. Never retain an overly broad key just to avoid configuration changes.
 
-### 7.2. Phân biệt client registration và credential instance
+### 7.2. Distinguishing client registration from credential instances
 
-Một OAuth client có thể có nhiều secret, certificate hoặc token grant. Disable một secret chưa chắc đã vô hiệu hóa client; rotate một certificate chưa chắc đã thu hồi token đã cấp trước đó.
+An OAuth client can have multiple secrets, certificates, or token grants. Disabling one secret may not disable the client; rotating a certificate may not revoke previously issued tokens.
 
-Inventory cần liên kết:
+The inventory should link:
 
 - Client ID.
 - Credential version/identifier.
-- Token grants và refresh token family nếu có.
-- Audience và scope.
+- Token grants and refresh token families if applicable.
+- Audience and scopes.
 - Service principal/owner.
-- Thời điểm tạo, expiry và revoke.
-- Các API/resource server chấp nhận credential.
+- Creation, expiration, and revocation timestamps.
+- APIs/resource servers accepting the credential.
 
-### 7.3. Không đưa secret vào ticket hoặc inventory
+### 7.3. Never put secrets into tickets or inventories
 
-Khi tìm credential cũ, không copy raw key vào spreadsheet, issue, chat hoặc log. Dùng key ID, certificate fingerprint, secret reference hoặc một fingerprint an toàn được thiết kế cho việc đối chiếu.
+When hunting down old credentials, never copy raw keys into spreadsheets, issues, chats, or logs. Use key IDs, certificate fingerprints, secret references, or safe fingerprints designed for reconciliation.
 
-Nếu phát hiện plaintext secret trong repository, artifact hoặc log, coi đó là một exposure cần xử lý bằng rotation/revocation. Xóa file ở commit mới không làm credential đã lộ mất hiệu lực.
+If a plaintext secret is found in a repository, artifact, or log, treat it as an exposure requiring rotation/revocation. Deleting a file in a new commit does not invalidate an already leaked credential.
 
-## 8. Lập bản đồ credential tới API và consumer
+## 8. Mapping credentials to APIs and consumers
 
-Cần biết credential nào có thể gọi API nào và do ai sử dụng. Một quan hệ đơn giản:
+Know which credentials can call which APIs and who uses them. A simple relationship:
 
 ```mermaid
 flowchart TD
@@ -251,489 +251,489 @@ flowchart TD
     I --> J["Current data service"]
 ```
 
-Khi API v1 được retire, cần xác minh từng nhánh:
+When API v1 is retired, verify every branch:
 
-- Consumer cũ đã chuyển sang v2 hoặc đã ngừng hoạt động.
-- Credential cũ không còn được chấp nhận cho v1.
-- Nếu credential được dùng chung, scope của v1 đã bị loại bỏ.
-- Database view hoặc service cũ không còn quyền truy cập không cần thiết.
-- Export bucket và dữ liệu cũ có retention/deletion decision.
-- API v2 vẫn hoạt động với credential mới và quyền đúng.
+- Legacy consumers have migrated to v2 or stopped running.
+- Old credentials are no longer accepted for v1.
+- If credentials are shared, v1 scopes have been stripped.
+- Old database views or services no longer retain unnecessary access.
+- Export buckets and old data have retention/deletion decisions.
+- API v2 continues operating with new credentials and proper permissions.
 
-Không chỉ xóa node API v1 trong sơ đồ. Các nhánh credential, data store và consumer mới là nơi thường còn quyền truy cập sau retirement.
+Do not merely delete the API v1 node from the diagram. The credential, data store, and new consumer branches are where residual access often lingers after retirement.
 
-## 9. Quy trình deprecation có thời hạn
+## 9. Time-bound deprecation process
 
-Deprecation cần một timeline rõ, có owner và tiêu chí hoàn tất.
+Deprecation needs a clear timeline, an owner, and completion criteria.
 
-### 9.1. Giai đoạn 1: Announce
+### 9.1. Phase 1: Announce
 
-- Công bố API/version bị deprecated.
-- Nêu lý do, phạm vi endpoint và phiên bản thay thế.
-- Công bố ngày sunset và hành vi sau ngày đó.
-- Liệt kê thay đổi contract, authentication, scope và data semantics.
-- Thông báo tới owner của consumer đã biết.
-- Cung cấp migration guide và môi trường kiểm thử.
+- Announce the deprecated API/version.
+- State the reason, endpoint scope, and replacement version.
+- Announce the sunset date and post-sunset behavior.
+- List changes to contracts, authentication, scopes, and data semantics.
+- Notify owners of known consumers.
+- Provide a migration guide and test environment.
 
-Nếu API xử lý dữ liệu nhạy cảm hoặc có lỗ hổng nghiêm trọng, timeline có thể cần rút ngắn và áp dụng biện pháp bảo vệ tạm thời.
+If the API processes sensitive data or carries a critical vulnerability, timelines may need shortening alongside temporary compensating protections.
 
-### 9.2. Giai đoạn 2: Observe
+### 9.2. Phase 2: Observe
 
-Trong thời gian chuyển đổi:
+During the transition window:
 
-- Ghi nhận traffic theo API version, route, client/key ID và tenant.
-- Xác định consumer chưa migrate.
-- Theo dõi lỗi, latency và tỷ lệ request bị từ chối.
-- Kiểm tra credential cũ có đang được dùng ở API khác không.
-- Kiểm tra job định kỳ và chu kỳ nghiệp vụ dài.
-- Gửi cảnh báo cho owner khi gần sunset.
+- Track traffic by API version, route, client/key ID, and tenant.
+- Identify unmigrated consumers.
+- Monitor errors, latency, and rejected request rates.
+- Check whether old credentials are being used on other APIs.
+- Check periodic jobs and long business cycles.
+- Send warnings to owners as sunset approaches.
 
-Không ghi raw credential để nhận diện consumer. Dùng principal/client/key identifier đã xác minh.
+Do not log raw credentials to identify consumers. Use verified principal, client, or key identifiers.
 
-### 9.3. Giai đoạn 3: Migrate và reduce privilege
+### 9.3. Phase 3: Migrate and reduce privilege
 
-- Consumer chuyển sang API mới.
-- Cấp credential riêng hoặc scope mới phù hợp.
-- Giảm quyền của credential cũ theo từng bước.
-- Tách tenant/data scope nếu trước đây quá rộng.
-- Xác nhận API mới có authorization, validation và audit tương đương hoặc tốt hơn.
-- Xác minh kết quả nghiệp vụ trước khi tắt API cũ.
+- Consumers transition to the new API.
+- Issue dedicated credentials or appropriate new scopes.
+- Progressively reduce permissions of old credentials.
+- Isolate tenant/data scopes if previously overly broad.
+- Confirm the new API enforces equivalent or stronger authorization, validation, and auditing.
+- Verify business outcomes before shutting down the old API.
 
-### 9.4. Giai đoạn 4: Sunset và shutdown
+### 9.4. Phase 4: Sunset and shutdown
 
-Đến deadline:
+At the deadline:
 
-- Từ chối request tới API cũ.
-- Thu hồi credential chỉ phục vụ API cũ.
-- Loại bỏ scope/resource permission của API cũ khỏi credential dùng chung.
-- Gỡ route, deployment, ingress và listener không còn cần.
-- Chặn network path cũ.
-- Xử lý dữ liệu theo retention policy.
-- Lưu bằng chứng shutdown và kết quả verification.
+- Reject requests to the old API.
+- Revoke credentials dedicated solely to the old API.
+- Remove scopes/resource permissions for the old API from shared credentials.
+- Remove unnecessary routes, deployments, ingresses, and listeners.
+- Block old network paths.
+- Handle data according to retention policies.
+- Archive shutdown evidence and verification results.
 
-### 9.5. Giai đoạn 5: Verify và retire
+### 9.5. Phase 5: Verify and retire
 
-Sau shutdown, theo dõi một khoảng thời gian phù hợp để xác nhận không còn consumer hợp lệ. Kiểm tra các nguồn runtime, credential registry, gateway, service mesh, database access và storage. Chỉ đóng trạng thái retired khi có owner xác nhận và bằng chứng cho từng hạng mục.
+Post-shutdown, monitor for an appropriate period to confirm no legitimate consumers remain. Check runtime sources, credential registries, gateways, service meshes, database access, and storage. Mark the status retired only after owner confirmation and evidence for every item.
 
-## 10. Thu hồi API key và credential cũ
+## 10. Revoking old API keys and credentials
 
-### 10.1. API key
+### 10.1. API keys
 
-Với API key riêng cho API cũ:
+For API keys dedicated to the old API:
 
-1. Xác định key ID, client ID, owner và scope.
-2. Kiểm tra key còn được sử dụng ở đâu.
-3. Chuyển consumer sang key mới nếu cần.
-4. Đánh dấu key cũ revoked.
-5. Xác minh mọi API liên quan từ chối key cũ.
-6. Ghi audit event và thời điểm thu hồi.
+1. Identify key ID, client ID, owner, and scopes.
+2. Check where the key is still used.
+3. Migrate consumers to a new key if needed.
+4. Mark the old key revoked.
+5. Verify all relevant APIs reject the old key.
+6. Record an audit event and revocation timestamp.
 
-Nếu key dùng chung cho nhiều API, loại bỏ quyền tới API cũ ở policy layer hoặc cấp key mới có scope phù hợp trước khi thu hồi key cũ. Không chỉ đổi trạng thái route mà giữ nguyên key có quyền rộng.
+If a key is shared across multiple APIs, strip permissions to the old API at the policy layer or issue a new appropriately scoped key before revoking the old key. Never change only the route status while leaving an overly broad key intact.
 
-### 10.2. OAuth client, access token và refresh token
+### 10.2. OAuth clients, access tokens, and refresh tokens
 
-Tắt client hoặc rotate client secret không nhất thiết thu hồi mọi access token đã phát hành. Cần xem xét:
+Disabling a client or rotating a client secret does not necessarily revoke all already-issued access tokens. Consider:
 
-- Access token là opaque hay JWT tự chứa.
-- Resource server kiểm tra introspection hay chỉ xác minh chữ ký và expiry.
-- Refresh token có rotation/reuse detection không.
-- Có token family/grant revocation không.
-- Audience của token có chỉ dành cho API cũ hay còn dùng ở resource khác.
-- Thời gian tối đa token cũ còn có thể được chấp nhận.
+- Whether access tokens are opaque or self-contained JWTs.
+- Whether resource servers check introspection or only verify signature and expiration.
+- Whether refresh tokens enforce rotation and reuse detection.
+- Whether token family/grant revocation is supported.
+- Whether the token audience is scoped solely to the old API or valid on other resources.
+- The maximum window during which old tokens can still be accepted.
 
-Với JWT tự chứa, resource server có thể tiếp tục chấp nhận token đến khi hết hạn nếu không có denylist, introspection hoặc trạng thái revocation được kiểm tra. Khi cần shutdown nhanh, giảm TTL từ trước, thu hồi grant và dùng cơ chế chặn phù hợp ở resource server.
+For self-contained JWTs, resource servers may continue accepting tokens until expiration unless a denylist, introspection, or revocation state check is enforced. When rapid shutdown is needed, reduce TTLs in advance, revoke grants, and apply appropriate blocking at resource servers.
 
-### 10.3. Certificate và mTLS
+### 10.3. Certificates and mTLS
 
-Certificate cũ có thể còn được trust trong trust store hoặc service mesh. Cần:
+Old certificates may remain trusted in trust stores or service meshes. You must:
 
-- Map fingerprint/subject/SAN tới workload và API.
-- Cập nhật certificate mapping và trust bundle.
-- Revoke hoặc loại certificate theo quy trình PKI.
-- Xoay credential ở consumer.
-- Kiểm tra connection đã mở có tiếp tục được chấp nhận hay không.
-- Xác minh certificate cũ không còn xác thực được sau thời điểm hiệu lực.
+- Map fingerprints/subjects/SANs to workloads and APIs.
+- Update certificate mappings and trust bundles.
+- Revoke or expire certificates per PKI procedures.
+- Rotate credentials on consumers.
+- Check whether already-open connections continue to be accepted.
+- Verify old certificates can no longer authenticate after the effective cutoff.
 
-Chỉ xóa certificate khỏi một repository không đồng nghĩa mọi verifier đã ngừng trust nó.
+Simply deleting a certificate from one repository does not mean every verifier has stopped trusting it.
 
-### 10.4. Signing key và JWKS
+### 10.4. Signing keys and JWKS
 
-Nếu API cũ chấp nhận JWT được ký bởi một key đã dùng chung, không xóa public key ngay khi bắt đầu rotation nếu token hợp lệ vẫn cần được xác minh ở API mới.
+If an old API accepted JWTs signed by a shared key, do not remove the public key immediately when starting rotation if valid tokens still need verification on the new API.
 
-Quy trình cần xác định:
+The process must determine:
 
-- Key ID (kid) nào ký token cho API cũ.
-- Audience và thời hạn token.
-- Có thể tách signing key theo issuer/audience hay không.
-- Thời gian overlap cần thiết.
-- Khi nào mọi token cũ đã hết hạn hoặc bị revoke.
-- Khi nào public key cũ được loại khỏi JWKS/trust configuration.
+- Which Key ID (`kid`) signed tokens for the old API.
+- Token audiences and lifetimes.
+- Whether signing keys can be separated by issuer/audience.
+- Required overlap duration.
+- When all old tokens have expired or been revoked.
+- When the old public key is removed from JWKS/trust configurations.
 
-Không loại bỏ key đang được API mới sử dụng. Cũng không giữ key cũ vô thời hạn chỉ vì chưa biết còn consumer nào.
+Do not remove a key actively used by the new API. Likewise, do not keep an old key indefinitely merely because remaining consumers are unknown.
 
-## 11. Dữ liệu nào có thể còn sau khi API ngừng hoạt động?
+## 11. What data can remain after an API shuts down?
 
-API cũ có thể đã ghi hoặc trả dữ liệu ra nhiều hệ thống. Tắt endpoint không xóa các bản sao.
+An old API may have written or returned data across multiple systems. Turning off an endpoint does not delete copies.
 
-| Vị trí | Dữ liệu có thể còn | Cần rà soát |
+| Location | Possible residual data | What to review |
 |---|---|---|
-| Primary database | Row, table, view, stored procedure | Owner, access grants, retention |
-| Read replica | Bản sao dữ liệu cũ | Replication và quyền truy cập |
-| Object storage | File export, upload, snapshot | Bucket policy, object lifecycle, signed URL |
-| Cache/CDN | Response, object cache, stale copy | TTL, purge và cache key |
-| Search index | Document đã index | Index retention và deletion propagation |
-| Message queue | Message chưa xử lý | Queue, retry, dead-letter queue |
-| Data lake/warehouse | Bản trích xuất và bản tổng hợp | Lineage, retention, access policy |
-| Logs/traces | Header, payload, identifier | Redaction, retention và quyền đọc |
-| Backup/snapshot | Bản sao database/file | Retention, encryption, restore controls |
-| Client device | Offline cache, local database, export | App lifecycle và hướng dẫn xóa |
-| Report/download | File đã tải về | Owner, access link và retention |
-| Test/staging | Dữ liệu production copy | Masking, isolation và deletion |
+| Primary database | Rows, tables, views, stored procedures | Owner, access grants, retention |
+| Read replicas | Copies of old data | Replication and access permissions |
+| Object storage | Export files, uploads, snapshots | Bucket policies, object lifecycles, signed URLs |
+| Cache/CDN | Responses, cached objects, stale copies | TTLs, purging, and cache keys |
+| Search index | Indexed documents | Index retention and deletion propagation |
+| Message queues | Unprocessed messages | Queues, retries, dead-letter queues |
+| Data lake/warehouse | Extracts and aggregations | Lineage, retention, access policies |
+| Logs/traces | Headers, payloads, identifiers | Redaction, retention, and read permissions |
+| Backups/snapshots | Database/file copies | Retention, encryption, restore controls |
+| Client devices | Offline caches, local databases, exports | App lifecycles and deletion guidance |
+| Reports/downloads | Downloaded files | Owners, access links, and retention |
+| Test/staging | Production data copies | Masking, isolation, and deletion |
 
-### 11.1. Xác định data lineage
+### 11.1. Identifying data lineage
 
-Với mỗi endpoint cũ, xác định:
+For each legacy endpoint, determine:
 
-- API đọc hoặc ghi dữ liệu nào?
-- Data owner là ai?
-- Dữ liệu được tạo ra từ nguồn nào?
-- Có được sao chép sang cache, search index hoặc warehouse không?
-- Có được export cho consumer hoặc đối tác không?
-- Có retention hoặc legal hold nào áp dụng không?
-- Cơ chế xóa có lan truyền tới replica và downstream store không?
+- Which data does the API read or write?
+- Who is the data owner?
+- From which source was the data created?
+- Was it replicated to caches, search indices, or warehouses?
+- Was it exported to consumers or partners?
+- Do retention rules or legal holds apply?
+- Does deletion propagate to replicas and downstream stores?
 
-Nếu không có data lineage, nhóm vận hành có thể xóa dữ liệu ở database chính nhưng bỏ sót export, cache hoặc bản sao downstream.
+Without data lineage, operations teams may delete data from the primary database while missing exports, caches, or downstream copies.
 
-### 11.2. Phân biệt dữ liệu nguồn và dữ liệu dẫn xuất
+### 11.2. Distinguishing source data from derived data
 
-Một API cũ có thể trả dữ liệu được tổng hợp từ nhiều nguồn. Khi retire, cần xác định dữ liệu nào là source of truth, dữ liệu nào là derived copy và ai có quyền xóa.
+An old API may return data aggregated from multiple sources. When retiring, determine which data is the source of truth, which data is a derived copy, and who has authority to delete it.
 
-Không xóa dữ liệu nguồn chỉ vì một API không còn hoạt động nếu dữ liệu đó vẫn phục vụ nghiệp vụ khác. Thay vào đó, loại bỏ quyền truy cập của API cũ, giữ dữ liệu theo retention policy và xử lý bản sao không còn mục đích.
+Do not delete source data simply because one API stops operating if that data still serves other business functions. Instead, remove the old API's access permissions, retain data per retention policy, and dispose of copies no longer serving a purpose.
 
-### 11.3. Signed URL và download link
+### 11.3. Signed URLs and download links
 
-File đã được cấp signed URL có thể tiếp tục tải được cho đến khi URL hết hạn hoặc quyền bị thu hồi. Cần kiểm tra thời hạn URL, object ACL, bucket policy và khả năng revoke. Nếu link không thể thu hồi riêng, có thể cần rotate signing key hoặc thay đổi object access theo quy trình có đánh giá tác động.
+Files granted signed URLs can continue being downloaded until the URL expires or permissions are revoked. Check URL lifetimes, object ACLs, bucket policies, and revocation capabilities. If links cannot be revoked individually, rotating signing keys or changing object access via an impact-assessed procedure may be required.
 
-Không coi việc xóa API download route là đủ nếu file URL vẫn truy cập trực tiếp được.
+Do not treat removing an API download route as sufficient if file URLs remain directly reachable.
 
-## 12. Xử lý cache, CDN và response cũ
+## 12. Handling caches, CDNs, and stale responses
 
-Cache có thể tiếp tục phục vụ dữ liệu sau khi API đã bị shutdown hoặc authorization đã thay đổi.
+Caches can continue serving data after an API has shut down or authorization has changed.
 
-Các điểm cần kiểm tra:
+Items to check:
 
-- Browser cache và mobile offline cache.
-- Reverse proxy và API gateway cache.
-- CDN cache.
-- Application cache/Redis.
-- Search result cache.
-- Cache của service downstream.
-- Cache key có chứa tenant/user context hay không.
-- Response có bị cache công khai dù chứa dữ liệu riêng tư không?
+- Browser caches and mobile offline caches.
+- Reverse proxy and API gateway caches.
+- CDN caches.
+- Application caches/Redis.
+- Search result caches.
+- Downstream service caches.
+- Whether cache keys include tenant/user context.
+- Whether responses containing private data were publicly cached.
 
-### 12.1. Purge và invalidate
+### 12.1. Purging and invalidation
 
-Khi dữ liệu hoặc quyền truy cập cần bị thu hồi, xác định cache nào có thể purge/invalidate. TTL ngắn giúp giảm thời gian tồn tại nhưng không thay thế revoke khi dữ liệu nhạy cảm bị lộ.
+When data or access must be revoked, identify which caches can be purged/invalidated. Short TTLs limit persistence windows but do not substitute for revocation when sensitive data is exposed.
 
-Nếu cache key không phân biệt tenant hoặc principal, dữ liệu của một người dùng có thể đã bị cache và trả cho người khác. Đây là lỗi authorization/cache isolation cần điều tra riêng, không chỉ là vấn đề retirement.
+If cache keys do not separate tenants or principals, one user's data may have been cached and served to someone else. This is an authorization/cache isolation bug requiring separate investigation, not merely a retirement issue.
 
-### 12.2. Stale cache và shutdown
+### 12.2. Stale caches and shutdown
 
-Một gateway có thể tiếp tục trả response cache dù upstream API đã bị tắt. Kiểm thử cả cache hit và cache miss. Nếu endpoint bị shutdown vì lỗ hổng bảo mật, cần xem xét purge cache và tắt cache route ngay, không chờ TTL tự hết.
+A gateway may continue serving cached responses even when the upstream API is turned off. Test both cache hits and cache misses. If an endpoint is shut down due to a security vulnerability, consider purging caches and disabling cached routes immediately rather than waiting for TTLs to expire.
 
-### 12.3. Không cache credential hoặc response nhạy cảm
+### 12.3. Do not cache credentials or sensitive responses
 
-Credential, token, session và response chứa dữ liệu nhạy cảm cần policy cache rõ ràng. Sử dụng Cache-Control phù hợp và cấu hình gateway/CDN theo semantics thực tế. Không giả định header ở application luôn được mọi proxy tôn trọng.
+Credentials, tokens, sessions, and responses containing sensitive data require explicit cache policies. Use appropriate `Cache-Control` headers and configure gateways/CDNs per actual semantics. Never assume application headers are always honored by every proxy.
 
-## 13. Queue, event và background job còn phụ thuộc API cũ
+## 13. Queues, events, and background jobs still depending on legacy APIs
 
-Tắt API đồng bộ không dừng các tác vụ đã được enqueue hoặc consumer đang retry.
+Stopping a synchronous API does not halt already-enqueued tasks or retrying consumers.
 
-Cần rà soát:
+Review:
 
-- Message chưa xử lý trong queue.
-- Retry topic hoặc delayed queue.
-- Dead-letter queue (DLQ).
-- Scheduled job gọi endpoint cũ.
-- Worker đang chạy phiên bản cũ.
-- Event schema phụ thuộc API version cũ.
-- Consumer offset và replay mechanism.
-- Webhook callback còn trỏ tới hostname cũ.
+- Unprocessed messages in queues.
+- Retry topics or delayed queues.
+- Dead-letter queues (DLQs).
+- Scheduled jobs calling old endpoints.
+- Workers running older versions.
+- Event schemas tied to older API versions.
+- Consumer offsets and replay mechanisms.
+- Webhook callbacks still pointing to old hostnames.
 
-Nếu message chứa dữ liệu nhạy cảm hoặc credential, retention và access policy của queue phải được xem xét. Không đưa raw API key hoặc bearer token vào message chỉ để worker có thể tiếp tục gọi API.
+If messages contain sensitive data or credentials, queue retention and access policies must be reviewed. Never embed raw API keys or bearer tokens inside messages just so workers can continue calling APIs.
 
-### 13.1. Dừng producer và consumer theo đúng thứ tự
+### 13.1. Stopping producers and consumers in the right order
 
-Một quy trình thường gồm:
+A typical sequence includes:
 
-1. Xác định producer, consumer và owner.
-2. Chặn việc tạo message mới cho workflow cũ.
-3. Cho consumer xử lý hoặc quarantine message còn lại theo policy.
-4. Cập nhật consumer sang contract mới.
-5. Xử lý DLQ và replay permission.
-6. Thu hồi credential cũ.
-7. Xác minh không còn job hoặc consumer gọi API cũ.
+1. Identify producers, consumers, and owners.
+2. Block creation of new messages for the old workflow.
+3. Let consumers process or quarantine remaining messages per policy.
+4. Update consumers to the new contract.
+5. Handle DLQs and replay permissions.
+6. Revoke old credentials.
+7. Verify no jobs or consumers still call the old API.
 
-Không xóa queue ngay nếu còn message nghiệp vụ cần xử lý hoặc có yêu cầu audit. Quyết định drain, migrate hay purge cần được data owner và owner nghiệp vụ xác nhận.
+Do not delete a queue immediately if business messages remain to be processed or audit requirements apply. Decisions to drain, migrate, or purge must be confirmed by the data owner and business owner.
 
-## 14. Log, trace và bản sao dữ liệu
+## 14. Logs, traces, and data copies
 
-Log và tracing thường sống lâu hơn API. Nếu API cũ từng ghi Authorization header, request body hoặc dữ liệu nhạy cảm, thông tin đó có thể còn trong hệ thống observability.
+Logs and traces typically outlive APIs. If an old API ever logged Authorization headers, request bodies, or sensitive data, that information may persist inside observability platforms.
 
-Rà soát:
+Review:
 
-- API gateway access log.
-- Application log và exception.
+- API gateway access logs.
+- Application logs and exceptions.
 - Distributed trace/span attributes.
 - APM transaction samples.
-- SIEM/security event.
-- Audit log.
-- CI/CD output và test report.
-- Support ticket, incident attachment và export.
-- Backup của hệ thống log.
+- SIEM/security events.
+- Audit logs.
+- CI/CD outputs and test reports.
+- Support tickets, incident attachments, and exports.
+- Backups of logging systems.
 
-Không xóa audit log bắt buộc chỉ để làm sạch dấu vết API cũ. Thay vào đó, kiểm soát quyền đọc, retention, masking và legal hold. Nếu log chứa credential còn hiệu lực, thu hồi credential trước và xử lý bản sao theo incident/data policy.
+Do not delete mandatory audit logs solely to scrub traces of an old API. Instead, govern read access, retention, masking, and legal holds. If logs contain still-valid credentials, revoke the credentials first and handle copies under incident/data policies.
 
 ### 14.1. Secret redaction
 
-Nếu log từng ghi raw API key, access token, cookie hoặc webhook secret, việc bật redaction hôm nay không tự sửa log lịch sử. Cần:
+If logs previously captured raw API keys, access tokens, cookies, or webhook secrets, enabling redaction today does not retroactively fix historical logs. You must:
 
-1. Thu hồi/rotate secret bị lộ.
-2. Xác định hệ thống log và khoảng thời gian bị ảnh hưởng.
-3. Hạn chế quyền truy cập ngay.
-4. Áp dụng redaction/deletion theo policy và legal requirement.
-5. Ghi nhận bằng chứng xử lý.
-6. Kiểm tra pipeline để không tiếp tục ghi secret mới.
+1. Revoke/rotate the exposed secrets.
+2. Identify affected logging systems and timeframes.
+3. Restrict access immediately.
+4. Apply redaction/deletion per policy and legal requirements.
+5. Document remediation evidence.
+6. Verify pipelines do not continue logging new secrets.
 
-## 15. Retention, deletion và legal hold
+## 15. Retention, deletion, and legal holds
 
-Không phải mọi dữ liệu cũ đều được xóa ngay khi API bị retire. Quyết định cần dựa trên mục đích, data owner, hợp đồng, quy định và retention policy.
+Not all old data should be deleted immediately when an API retires. Decisions must be grounded in purpose, data owners, contracts, regulations, and retention policies.
 
-Phân loại:
+Categories:
 
-- **Operational data:** dữ liệu không còn cần cho service đã retire; có thể xóa hoặc archive sau khi owner xác nhận.
-- **Business records:** dữ liệu phải giữ theo quy trình nghiệp vụ hoặc quy định.
-- **Security/audit records:** cần giữ để điều tra và chứng minh hoạt động; phải hạn chế truy cập.
-- **Backups:** bản sao theo lịch retention; có thể không hỗ trợ xóa từng record ngay.
-- **Legal hold:** dữ liệu bị yêu cầu bảo toàn cho điều tra hoặc tranh chấp.
+- **Operational data:** data no longer needed by the retired service; can be deleted or archived upon owner confirmation.
+- **Business records:** data required to be kept by business processes or regulations.
+- **Security/audit records:** needed for investigations and operational proof; access must be restricted.
+- **Backups:** scheduled retention copies; may not support immediate per-record deletion.
+- **Legal hold:** data required to be preserved for investigations or disputes.
 
-Một quyết định deletion nên ghi:
+A deletion decision should record:
 
-- Data owner và approver.
-- Dataset/object/store liên quan.
-- Lý do giữ hoặc xóa.
-- Thời hạn retention.
-- Cách xóa hoặc archive.
-- Ảnh hưởng tới replica, index, cache và backup.
-- Bằng chứng hoàn tất.
-- Ngoại lệ và ngày review lại.
+- Data owner and approver.
+- Affected datasets, objects, and stores.
+- Reason for retention or deletion.
+- Retention period.
+- Deletion or archival method.
+- Impact on replicas, indices, caches, and backups.
+- Completion evidence.
+- Exceptions and next review date.
 
-Không tự ý xóa backup hoặc audit trail. Nếu backup không hỗ trợ selective deletion, tài liệu hóa retention và bảo đảm dữ liệu không thể được truy cập qua hệ thống production; khi restore, áp dụng deletion tombstone hoặc cleanup process trước khi mở lại dữ liệu.
+Do not arbitrarily delete backups or audit trails. If backups do not support selective deletion, document retention and ensure data cannot be accessed through production systems; upon restore, apply deletion tombstones or cleanup processes before re-exposing data.
 
-## 16. API mới không được kế thừa quyền yếu của API cũ
+## 16. New APIs must not inherit weak permissions from old APIs
 
-Migration không chỉ thay URL. API mới cần kiểm tra lại contract và security controls.
+Migration is not merely swapping URLs. The new API must undergo a review of contracts and security controls.
 
-Đối chiếu:
+Compare:
 
-| Thành phần | API cũ | API mới cần xác nhận |
+| Component | Old API | New API must verify |
 |---|---|---|
-| Authentication | API key dùng chung? | Principal riêng và credential có owner |
-| Authorization | Role rộng hoặc thiếu object check? | Scope, object, tenant và property check |
-| Validation | Parser permissive? | Schema, size và content type rõ |
-| Data access | Truy cập database trực tiếp? | Data service có policy và audit |
-| Rate limit | Không có hoặc chỉ theo IP? | Theo identity, key, client, tenant và cost |
-| Logging | Có raw token/payload? | Redaction và audit an toàn |
-| Transport | TLS cũ hoặc trust yếu? | TLS và service identity theo policy |
-| Egress | Gọi URL tùy ý? | Destination allowlist và network policy |
-| Error handling | Stack trace hoặc detail nội bộ? | Error contract ổn định và không rò rỉ |
-| Monitoring | Không có owner/metric? | Traffic, deny, quota và anomaly alert |
+| Authentication | Shared API key? | Dedicated principals and owned credentials |
+| Authorization | Broad roles or missing object checks? | Scope, object, tenant, and property checks |
+| Validation | Permissive parser? | Explicit schemas, sizes, and content types |
+| Data access | Direct database access? | Data service with policies and auditing |
+| Rate limits | None or IP-only? | Keyed by identity, key, client, tenant, and cost |
+| Logging | Contains raw tokens/payloads? | Redaction and safe auditing |
+| Transport | Legacy TLS or weak trust? | Policy-compliant TLS and service identity |
+| Egress | Calls arbitrary URLs? | Destination allowlists and network policies |
+| Error handling | Stack traces or internal details? | Stable, non-leaking error contracts |
+| Monitoring | Lacks owner/metrics? | Traffic, deny, quota, and anomaly alerts |
 
-Không sao chép toàn bộ hành vi của API cũ sang API mới mà không review. Migration là thời điểm tốt để bỏ quyền không còn cần, sửa BOLA/IDOR, tenant isolation và các validation thiếu.
+Do not blindly replicate all behavior from the old API into the new API without review. Migration is an ideal moment to strip unneeded permissions and fix BOLA/IDOR, tenant isolation, and missing validations.
 
-## 17. Chặn API cũ ở nhiều lớp
+## 17. Blocking old APIs at multiple layers
 
-Để shutdown đáng tin cậy, cần gỡ đường truy cập ở tất cả nơi có thể nhận request.
+For a reliable shutdown, remove access paths everywhere requests could arrive.
 
-### 17.1. Gateway và ingress
+### 17.1. Gateway and ingress
 
-- Xóa hoặc disable route cũ.
-- Gỡ hostname/virtual host không còn dùng.
-- Xóa policy exception và allowlist IP không còn cần.
-- Kiểm tra gateway cache và rewrite rule.
-- Xác minh route không được tạo lại bởi config cũ hoặc pipeline khác.
+- Delete or disable old routes.
+- Remove unused hostnames/virtual hosts.
+- Delete obsolete policy exceptions and IP allowlists.
+- Check gateway caches and rewrite rules.
+- Ensure the route is not recreated by old configs or another pipeline.
 
-### 17.2. Application và service runtime
+### 17.2. Application and service runtime
 
-- Disable controller/handler hoặc deploy version đã loại bỏ endpoint.
-- Gỡ feature flag và fallback route cũ.
-- Xóa service account hoặc binding không còn dùng.
-- Thu hẹp database permission.
-- Dừng worker/job cũ.
-- Kiểm tra mọi region, cluster và disaster recovery environment.
+- Disable controllers/handlers or deploy a version with the endpoint removed.
+- Remove old feature flags and fallback routes.
+- Delete unused service accounts or role bindings.
+- Narrow database permissions.
+- Stop old workers/jobs.
+- Check all regions, clusters, and disaster recovery environments.
 
-### 17.3. Network và DNS
+### 17.3. Network and DNS
 
-- Thu hẹp listener và firewall rule.
-- Chặn đường private/direct còn tồn tại.
-- Xóa DNS record sau khi xác nhận không còn dependency.
-- Kiểm tra certificate và alias.
-- Không dựa vào DNS deletion để thu hồi credential hoặc chặn truy cập IP trực tiếp.
+- Narrow listeners and firewall rules.
+- Block remaining private/direct paths.
+- Delete DNS records after confirming no dependencies remain.
+- Inspect certificates and aliases.
+- Do not rely on DNS deletion to revoke credentials or block direct IP access.
 
-### 17.4. Response sau shutdown
+### 17.4. Post-shutdown responses
 
-Có thể trả 410 Gone khi muốn công bố rõ resource/API đã bị loại bỏ. 404 Not Found có thể phù hợp nếu không muốn tiết lộ route tồn tại hoặc theo contract chung. 401/403 không phải lựa chọn thay thế mặc định cho shutdown vì chúng có nghĩa về authentication/authorization khác.
+`410 Gone` can be returned when explicitly communicating that a resource/API has been permanently removed. `404 Not Found` may be appropriate if avoiding revealing route existence or matching general contracts. `401`/`403` are not default substitutes for shutdown because they convey different authentication/authorization semantics.
 
-Response cần nhất quán và không tiết lộ thông tin nội bộ. Không trả lời request bằng nội dung dữ liệu cũ chỉ để hỗ trợ client chưa migrate.
+Responses must be consistent and leak no internal details. Never answer requests with stale data payloads just to appease unmigrated clients.
 
-## 18. Xử lý credential cũ còn được sử dụng sau sunset
+## 18. Handling old credentials still used after sunset
 
-Nếu sau ngày sunset vẫn thấy request bằng credential cũ, cần xác định đó là consumer chưa migrate, credential bị lộ hay traffic giả mạo.
+If requests using old credentials are still observed after the sunset date, determine whether they come from an unmigrated consumer, leaked credentials, or spoofed traffic.
 
-Quy trình:
+Procedure:
 
-1. Xác định API route, credential ID, client/service principal và tenant.
-2. Xác minh request đi qua gateway nào và môi trường nào.
-3. Tìm owner của consumer theo inventory.
-4. Phân loại traffic hợp lệ, lỗi cấu hình hoặc hành vi đáng ngờ.
-5. Nếu credential chỉ dành cho API cũ, revoke theo incident/retirement policy.
-6. Nếu credential dùng chung, remove quyền tới API cũ và đánh giá việc cấp credential mới.
-7. Điều tra dữ liệu đã đọc/ghi và downstream side effect.
-8. Cập nhật inventory, audit và incident record.
+1. Identify the API route, credential ID, client/service principal, and tenant.
+2. Verify which gateway and environment the request passed through.
+3. Locate the consumer owner via the inventory.
+4. Classify as legitimate traffic, misconfiguration, or suspicious behavior.
+5. If the credential is dedicated solely to the old API, revoke it per incident/retirement policy.
+6. If the credential is shared, remove permissions to the old API and evaluate issuing a new credential.
+7. Investigate data read/written and downstream side effects.
+8. Update inventory, audit, and incident records.
 
-Không log raw credential để điều tra. Dùng key ID, client ID, certificate fingerprint hoặc principal đã xác minh.
+Do not log raw credentials while investigating. Use key IDs, client IDs, certificate fingerprints, or verified principals.
 
-Nếu có bằng chứng credential bị lộ, không chờ consumer xác nhận migration mới thu hồi. Cần ưu tiên containment và dùng credential mới theo quy trình incident response.
+If there is evidence a credential was leaked, do not wait for consumer migration confirmation before revoking it. Prioritize containment and issue new credentials per incident response procedures.
 
-## 19. Kịch bản retirement end-to-end
+## 19. End-to-end retirement scenario
 
-Ví dụ một API GET /v1/customer-export được thay bằng POST /v2/exports.
+Example: an API `GET /v1/customer-export` is replaced by `POST /v2/exports`.
 
 ```mermaid
 flowchart TD
-    A["Inventory API v1"] --> B["Map consumer, owner và credential"]
-    B --> C["Map dữ liệu, cache, queue và storage"]
-    C --> D["Announce sunset và migration plan"]
-    D --> E["Consumer chuyển sang API v2"]
-    E --> F["Quan sát traffic và xác minh kết quả"]
-    F --> G{"Còn consumer hợp lệ dùng v1?"}
-    G -->|Có| H["Owner xử lý migration/ngoại lệ có deadline"]
+    A["Inventory API v1"] --> B["Map consumers, owners, and credentials"]
+    B --> C["Map data, caches, queues, and storage"]
+    C --> D["Announce sunset and migration plan"]
+    D --> E["Consumers migrate to API v2"]
+    E --> F["Observe traffic and verify outcomes"]
+    F --> G{"Legitimate consumers still using v1?"}
+    G -->|Yes| H["Owners handle migration or time-bound exceptions"]
     H --> F
-    G -->|Không| I["Disable route v1"]
-    I --> J["Revoke key/scope/token/certificate cũ"]
-    J --> K["Gỡ deployment, job và network path"]
-    K --> L["Xử lý cache, export, queue và data retention"]
-    L --> M["Test deny, kiểm tra runtime và audit"]
-    M --> N["Đóng inventory: retired"]
+    G -->|No| I["Disable v1 route"]
+    I --> J["Revoke old keys/scopes/tokens/certificates"]
+    J --> K["Remove deployments, jobs, and network paths"]
+    K --> L["Handle caches, exports, queues, and data retention"]
+    L --> M["Test deny behavior, check runtime and audits"]
+    M --> N["Close inventory: retired"]
 ```
 
-Một ví dụ lịch trình:
+An illustrative timeline:
 
-| Giai đoạn | Hoạt động | Bằng chứng cần có |
+| Phase | Activity | Required evidence |
 |---|---|---|
-| T-60 ngày | Công bố deprecated và sunset | Notice, owner, migration guide |
-| T-30 ngày | Theo dõi consumer và giảm quyền | Traffic report, credential mapping |
-| T-14 ngày | Nhắc consumer chưa migrate | Danh sách owner và exception |
-| T-7 ngày | Kiểm tra readiness | Test API mới, rollback plan |
-| T0 | Disable route và revoke quyền cũ | Gateway config, revoke event |
-| T+1 đến T+30 | Verify không còn truy cập | Deny logs, inventory scan, owner sign-off |
+| T-60 days | Announce deprecation and sunset | Notice, owner, migration guide |
+| T-30 days | Monitor consumers and narrow privileges | Traffic report, credential mapping |
+| T-14 days | Remind unmigrated consumers | List of owners and exceptions |
+| T-7 days | Check readiness | New API tests, rollback plan |
+| T0 | Disable route and revoke old permissions | Gateway config, revocation events |
+| T+1 to T+30 | Verify zero remaining access | Deny logs, inventory scan, owner sign-off |
 
-Thời gian là ví dụ; API có rủi ro cao có thể cần xử lý sớm hơn. Không kéo dài sunset vô hạn vì một consumer không có owner hoặc không phản hồi.
+Timelines are illustrative; high-risk APIs may require faster execution. Do not extend sunset indefinitely because one consumer lacks an owner or fails to respond.
 
-## 20. Kiểm thử retirement và credential revocation
+## 20. Testing retirement and credential revocation
 
-Không chỉ kiểm tra API mới hoạt động. Cần chứng minh API cũ và credential cũ bị từ chối.
+Do not test only that the new API works. Prove that the old API and old credentials are rejected.
 
-### 20.1. Kiểm thử route
+### 20.1. Route testing
 
-- Gọi endpoint cũ qua hostname chính.
-- Gọi endpoint cũ qua alias và private hostname.
-- Gọi qua gateway/ingress khác.
-- Gọi trực tiếp service nếu network path cho phép.
-- Gọi bằng method khác và path variant.
-- Kiểm tra cache hit và cache miss.
-- Kiểm tra mọi region/cluster/environment liên quan.
+- Call the old endpoint via the primary hostname.
+- Call the old endpoint via aliases and private hostnames.
+- Call via alternate gateways/ingresses.
+- Call the service directly if network paths allow.
+- Call using different HTTP methods and path variants.
+- Test both cache hits and cache misses.
+- Check all relevant regions, clusters, and environments.
 
-### 20.2. Kiểm thử credential
+### 20.2. Credential testing
 
-- API key cũ bị từ chối.
-- OAuth client cũ không lấy được token mới.
-- Access token cũ bị từ chối sau thời hạn/revocation policy.
-- Refresh token cũ không mint được access token.
-- Certificate cũ không xác thực được workload.
-- Service account cũ không còn quyền.
-- Credential dùng chung không còn scope tới API cũ.
-- Signing key cũ chỉ được giữ trong thời gian overlap đã định và bị loại đúng lúc.
+- Old API keys are rejected.
+- Old OAuth clients cannot obtain new tokens.
+- Old access tokens are rejected per expiration/revocation policy.
+- Old refresh tokens cannot mint access tokens.
+- Old certificates cannot authenticate workloads.
+- Old service accounts retain zero permissions.
+- Shared credentials no longer carry scopes for the old API.
+- Old signing keys are retained only during the defined overlap window and removed on schedule.
 
-### 20.3. Kiểm thử dữ liệu
+### 20.3. Data testing
 
-- Export link cũ không còn truy cập trái phép.
-- Cache cũ không trả dữ liệu sau purge hoặc expiry policy.
-- Search index không giữ record đã được yêu cầu xóa.
-- Queue/DLQ không chứa credential hoặc dữ liệu ngoài retention.
-- Database permission cũ đã được thu hẹp.
-- Backup restore có cleanup/tombstone phù hợp.
-- Client không còn lấy dữ liệu qua endpoint cũ.
+- Old export links no longer permit unauthorized access.
+- Old caches do not return data after purge or expiry policies.
+- Search indices do not retain records requested for deletion.
+- Queues/DLQs contain no credentials or out-of-retention data.
+- Old database permissions have been narrowed.
+- Backup restores execute appropriate cleanup/tombstone steps.
+- Clients can no longer retrieve data via old endpoints.
 
-### 20.4. Kiểm thử không ảnh hưởng API mới
+### 20.4. Testing zero impact on the new API
 
-- Credential mới vẫn hoạt động.
-- API mới giữ đúng audience/scope.
-- Consumer đã migrate vẫn hoàn thành nghiệp vụ.
-- Rate limit và audit áp dụng đúng.
-- Tenant isolation không bị thay đổi.
-- Error response và retry behavior đúng contract.
+- New credentials continue working.
+- New API retains accurate audiences/scopes.
+- Migrated consumers complete business workflows.
+- Rate limits and auditing apply accurately.
+- Tenant isolation remains intact.
+- Error responses and retry behaviors match the contract.
 
-## 21. Monitoring và bằng chứng retirement
+## 21. Monitoring and retirement evidence
 
-Sau khi shutdown, tiếp tục giám sát để phát hiện route hoặc credential cũ xuất hiện trở lại.
+Post-shutdown, continue monitoring to catch old routes or credentials resurfacing.
 
-Các tín hiệu hữu ích:
+Useful signals:
 
-- Request tới route/version deprecated.
-- 401/403/404/410 theo API cũ.
-- Key ID hoặc client ID đã revoke vẫn bị thử.
-- Certificate fingerprint cũ xuất hiện trong mTLS logs.
-- DNS query hoặc connection tới hostname/IP cũ.
-- Worker hoặc scheduled job cũ tiếp tục chạy.
-- Access vào database view/table chỉ phục vụ API cũ.
-- Request tới object storage/export link cũ.
-- Cache hit từ namespace hoặc key cũ.
-- Credential cũ xuất hiện trong repository, CI log hoặc secret scan.
+- Requests to deprecated routes/versions.
+- `401`/`403`/`404`/`410` responses on old APIs.
+- Revoked key IDs or client IDs still being attempted.
+- Old certificate fingerprints appearing in mTLS logs.
+- DNS queries or connections to old hostnames/IPs.
+- Old workers or scheduled jobs continuing to run.
+- Access to database views/tables serving only the old API.
+- Requests to old object storage or export links.
+- Cache hits from old namespaces or keys.
+- Old credentials appearing in repositories, CI logs, or secret scans.
 
-### 21.1. Đo lường mức độ hoàn tất
+### 21.1. Measuring completion
 
-Có thể dùng các chỉ số:
+Useful metrics include:
 
-- Tỷ lệ API deprecated có owner.
-- Tỷ lệ API có consumer mapping.
-- Số credential active gắn với API deprecated.
-- Số consumer chưa xác nhận migration.
-- Số route cũ còn public/internal exposure.
-- Số data store chưa có retention decision.
-- Số API đã shutdown nhưng vẫn có request.
-- Số ngoại lệ quá hạn.
-- Thời gian từ sunset tới khi mọi credential liên quan bị revoke.
+- Percentage of deprecated APIs with an owner.
+- Percentage of APIs with consumer mappings.
+- Count of active credentials tied to deprecated APIs.
+- Count of consumers yet to confirm migration.
+- Count of legacy routes retaining public/internal exposure.
+- Count of data stores lacking retention decisions.
+- Count of shutdown APIs still receiving requests.
+- Count of overdue exceptions.
+- Time from sunset until all associated credentials are revoked.
 
-Không dùng một chỉ số tổng hợp duy nhất để kết luận an toàn. Ví dụ 100% route bị disable vẫn chưa đủ nếu key cũ còn quyền trên API khác hoặc dữ liệu cũ vẫn public trong object storage.
+Never rely on a single aggregate metric to declare safety. For example, 100% of routes disabled is still insufficient if an old key holds privileges on another API or old data remains public in object storage.
 
-### 21.2. Bằng chứng cần lưu
+### 21.2. Evidence to retain
 
-Một retirement record nên có:
+A retirement record should contain:
 
-- API ID/version và route đã retire.
-- Owner và người phê duyệt.
-- Danh sách consumer và trạng thái migration.
-- Credential IDs và revoke evidence.
-- Gateway, deployment, DNS và network change.
-- Data stores và retention/deletion decision.
-- Test result cho route và credential cũ.
-- Monitoring window và traffic result.
-- Ngoại lệ còn tồn tại cùng owner/deadline.
+- Retired API ID/version and routes.
+- Owner and approver.
+- Consumer list and migration status.
+- Credential IDs and revocation evidence.
+- Gateway, deployment, DNS, and network changes.
+- Data stores and retention/deletion decisions.
+- Test results for old routes and credentials.
+- Monitoring window and traffic results.
+- Remaining exceptions with owners and deadlines.
 
-## 22. Ví dụ kiểm soát trạng thái API trong ứng dụng
+## 22. Example of API lifecycle enforcement inside an application
 
-Một ứng dụng có thể giữ metadata lifecycle cho route, nhưng metadata này chỉ là một phần của enforcement. Ví dụ Java minh họa:
+An application may hold lifecycle metadata for routes, though this metadata is only one layer of enforcement. Illustrative Java example:
 
 ```java
 public enum ApiLifecycle {
@@ -763,68 +763,67 @@ public void enforceLifecycle(ApiRoutePolicy policy, Clock clock) {
 }
 ```
 
-Đây là ví dụ minh họa. Trong thực tế, lifecycle policy cần được enforce tại gateway và application để tránh một đường truy cập bypass. ApiGoneException cần được ánh xạ sang response contract phù hợp. Không dựa vào kiểm tra ngày ở một controller duy nhất để thay thế route removal, credential revocation và network enforcement.
+This is an illustrative example. In practice, lifecycle policies must be enforced at both the gateway and application to prevent bypass paths. `ApiGoneException` must map to an appropriate response contract. Never rely on a date check in a single controller as a substitute for route removal, credential revocation, and network enforcement.
 
-### 22.1. Không chỉ kiểm tra ngày sunset
+### 22.1. Do not rely solely on sunset dates
 
-Ngày sunset có thể thay đổi do ngoại lệ được phê duyệt hoặc sự cố bảo mật cần shutdown sớm. Policy nên có trạng thái rõ, audit thay đổi và quyền quản trị hạn chế. Nếu nhiều instance cache lifecycle config, cần xác định propagation và thời gian tối đa để trạng thái disabled có hiệu lực.
+Sunset dates may shift due to approved exceptions or security incidents requiring early shutdown. Policies should maintain explicit states, change audits, and restricted administrative permissions. When multiple instances cache lifecycle configs, define propagation and maximum staleness windows for disabled states to take effect.
 
-### 22.2. Credential và route là hai lớp riêng
+### 22.2. Credentials and routes are separate layers
 
-Ngay cả khi application trả 410, credential cũ vẫn có thể hợp lệ cho route khác. Ngược lại, revoke credential có thể không chặn anonymous endpoint cũ. Vì vậy, retirement cần kiểm tra cả route exposure lẫn credential registry.
+Even if an application returns `410`, old credentials may still work on another route. Conversely, revoking credentials may not block an old anonymous endpoint. Retirement must therefore inspect both route exposure and credential registries.
 
-## 23. Những lỗi thiết kế thường gặp
+## 23. Common design mistakes
 
-1. **Chỉ gắn nhãn deprecated.** API vẫn hoạt động và tiếp tục nhận credential.
-2. **Chỉ xóa tài liệu.** Route và deployment vẫn tồn tại.
-3. **Chỉ xóa route gateway.** Hostname hoặc đường private khác vẫn tới service.
-4. **Chỉ revoke API key riêng lẻ.** OAuth client, token, certificate hoặc service account vẫn có quyền.
-5. **Rotate secret nhưng giữ client cũ và scope rộng.** Credential mới vẫn có thể truy cập API không cần thiết.
-6. **Giữ access token tự chứa không có revocation strategy.** Token cũ tiếp tục được chấp nhận đến expiry.
-7. **Xóa DNS record rồi coi API đã an toàn.** DNS cache hoặc IP trực tiếp vẫn có thể truy cập.
-8. **Không tìm consumer theo chu kỳ nghiệp vụ.** Batch cuối tháng bị bỏ sót.
-9. **Chỉ nhìn traffic một gateway.** Private API hoặc direct route không được quan sát.
-10. **Không map credential tới API và consumer.** Không biết revoke credential nào mà không làm hỏng hệ thống khác.
-11. **Chỉ xóa dữ liệu database chính.** Cache, export, index, queue và backup vẫn còn bản sao.
-12. **Purge cache nhưng quên signed URL.** File vẫn truy cập trực tiếp.
-13. **Xóa queue ngay.** Có thể làm mất giao dịch cần xử lý hoặc audit.
-14. **Không xem xét legal hold và retention.** Dữ liệu bị xóa sai hoặc giữ quá lâu.
-15. **Copy security weakness sang API mới.** Migration giữ nguyên quyền rộng và validation yếu.
-16. **Không kiểm thử route alias và region phụ.** Một deployment cũ tiếp tục bị truy cập.
-17. **Không theo dõi sau shutdown.** API hoặc credential cũ có thể xuất hiện trở lại.
-18. **Không lưu bằng chứng retirement.** Không thể chứng minh quyền và dữ liệu đã được xử lý.
+1. **Only adding a deprecated label.** The API remains live and continues accepting credentials.
+2. **Only deleting documentation.** Routes and deployments still exist.
+3. **Only deleting the gateway route.** Other hostnames or private paths still reach the service.
+4. **Only revoking individual API keys.** OAuth clients, tokens, certificates, or service accounts retain access.
+5. **Rotating secrets while keeping old clients and broad scopes.** New credentials can still access unnecessary APIs.
+6. **Keeping self-contained access tokens without a revocation strategy.** Old tokens remain accepted until expiry.
+7. **Deleting DNS records and assuming the API is safe.** DNS caches or direct IPs remain reachable.
+8. **Failing to identify consumers across business cycles.** Month-end batch jobs get overlooked.
+9. **Observing traffic from only one gateway.** Private APIs or direct routes go unobserved.
+10. **Failing to map credentials to APIs and consumers.** Unclear which credentials can be revoked without breaking other systems.
+11. **Deleting data only in the primary database.** Caches, exports, indices, queues, and backups retain copies.
+12. **Purging caches while forgetting signed URLs.** Files remain directly downloadable.
+13. **Deleting queues immediately.** Can lose in-flight transactions needed for processing or auditing.
+14. **Ignoring legal holds and retention.** Data gets deleted improperly or retained too long.
+15. **Copying security weaknesses into the new API.** Migration preserves broad permissions and weak validation.
+16. **Failing to test route aliases and secondary regions.** An old deployment continues serving traffic.
+17. **Failing to monitor post-shutdown.** Old APIs or credentials can reappear.
+18. **Failing to archive retirement evidence.** Unable to prove permissions and data were handled.
 
-## 24. Checklist retirement API an toàn
+## 24. Safe API retirement checklist
 
-Trước khi đánh dấu API là retired, hãy xác nhận:
+Before marking an API retired, confirm:
 
-- [ ] API được phát hiện từ source, gateway, DNS, deployment và runtime.
-- [ ] Có API ID, owner, environment, route, version và data classification.
-- [ ] Đã xác định consumer nội bộ, đối tác, mobile app, job và data pipeline.
-- [ ] Traffic history bao phủ chu kỳ nghiệp vụ phù hợp.
-- [ ] Credential được map bằng ID/reference, không lưu plaintext.
-- [ ] API key, OAuth client, access/refresh token, certificate và service account đã được rà soát.
-- [ ] Credential dùng chung đã được tách scope hoặc thay thế an toàn.
-- [ ] API mới có authentication, authorization, object/tenant checks và validation phù hợp.
-- [ ] Consumer đã migrate hoặc có ngoại lệ được phê duyệt với deadline.
-- [ ] Route đã bị disable ở gateway, ingress và application.
-- [ ] Hostname, alias, region, cluster và private route đã được kiểm tra.
-- [ ] Network path và service account không còn quyền không cần thiết.
-- [ ] Cache, CDN, search index và signed URL đã được xử lý.
-- [ ] Queue, retry, DLQ, scheduled job và webhook callback đã được rà soát.
-- [ ] Log, trace, export, backup và client copy có retention/deletion decision.
-- [ ] Legal hold và yêu cầu lưu trữ được tôn trọng.
-- [ ] Test xác nhận API cũ và credential cũ bị từ chối.
-- [ ] Test xác nhận API mới và consumer đã migrate vẫn hoạt động.
-- [ ] Monitoring không còn request hợp lệ tới API cũ trong thời gian xác minh.
-- [ ] Có bằng chứng revoke, shutdown, data handling và owner sign-off.
-- [ ] Inventory được cập nhật trạng thái retired và lưu ngoại lệ còn lại.
+- [ ] The API was discovered across source, gateways, DNS, deployments, and runtime.
+- [ ] API ID, owner, environment, route, version, and data classification exist.
+- [ ] Internal consumers, partners, mobile apps, jobs, and data pipelines have been identified.
+- [ ] Traffic history covers an appropriate business cycle.
+- [ ] Credentials are mapped by ID/reference without storing plaintext.
+- [ ] API keys, OAuth clients, access/refresh tokens, certificates, and service accounts have been reviewed.
+- [ ] Shared credentials have had scopes separated or been safely replaced.
+- [ ] The new API enforces proper authentication, authorization, object/tenant checks, and validation.
+- [ ] Consumers have migrated or hold an approved exception with a deadline.
+- [ ] Routes are disabled at gateways, ingresses, and applications.
+- [ ] Hostnames, aliases, regions, clusters, and private routes have been checked.
+- [ ] Network paths and service accounts no longer hold unnecessary permissions.
+- [ ] Caches, CDNs, search indices, and signed URLs have been handled.
+- [ ] Queues, retries, DLQs, scheduled jobs, and webhook callbacks have been reviewed.
+- [ ] Logs, traces, exports, backups, and client copies have retention/deletion decisions.
+- [ ] Legal holds and archival requirements are respected.
+- [ ] Tests confirm the old API and old credentials are rejected.
+- [ ] Tests confirm the new API and migrated consumers continue working.
+- [ ] Monitoring sees zero legitimate requests to the old API during verification.
+- [ ] Evidence exists for revocation, shutdown, data handling, and owner sign-off.
+- [ ] Inventory is updated to retired with any remaining exceptions recorded.
 
-## 25. Kết luận
+## 25. Conclusion
 
-API deprecated vẫn là một phần của attack surface nếu route còn truy cập được, credential còn hiệu lực hoặc dữ liệu vẫn có thể được đọc qua các bản sao. Đánh dấu deprecated chỉ bắt đầu quá trình chuyển đổi; nó không tự tắt API, thu hồi key/token/certificate hay xóa dữ liệu.
+A deprecated API remains part of the attack surface if routes stay reachable, credentials remain valid, or data can still be read via copies. Marking an API deprecated only initiates the transition; it does not turn off the API, revoke keys/tokens/certificates, or delete data.
 
-Một quy trình retirement an toàn cần inventory cả API, consumer, principal, credential, data store và network path. Sau khi thông báo và migrate consumer, hệ thống phải disable route ở các lớp, thu hồi quyền/credential phù hợp, xử lý cache, queue, export, log và backup theo retention policy, rồi kiểm thử rằng đường cũ bị từ chối còn đường mới vẫn hoạt động.
+A safe retirement workflow must inventory APIs, consumers, principals, credentials, data stores, and network paths. After notifying and migrating consumers, systems must disable routes across layers, revoke appropriate permissions/credentials, handle caches, queues, exports, logs, and backups per retention policies, and verify through testing that old paths fail while new paths work.
 
-Chỉ đánh dấu retired khi có bằng chứng về shutdown, credential revocation, data handling và monitoring. Cách làm này giúp tránh một API cũ trở thành đường vòng ít được giám sát để truy cập dữ liệu hoặc sử dụng quyền mà hệ thống hiện tại đã không còn chủ định cấp.
-
+Mark an API retired only when backed by evidence of shutdown, credential revocation, data handling, and monitoring. This discipline prevents an old API from becoming an unmonitored backdoor for accessing data or exercising privileges the current system no longer intends to grant.

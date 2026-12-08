@@ -1,310 +1,310 @@
-# So sánh máy vật lý, máy ảo và container theo ranh giới thực thi
+# Comparing Physical Machines, Virtual Machines, and Containers by Execution Boundary
 
-Một ứng dụng có thể chạy trực tiếp trên máy chủ, trong một máy ảo hoặc trong container. Cả ba cách đều cung cấp CPU, bộ nhớ, lưu trữ và mạng cho chương trình, nhưng chúng tạo ranh giới thực thi ở những lớp khác nhau. Máy ảo mô phỏng một máy tính phần cứng để chạy hệ điều hành khách riêng. Container cô lập các tiến trình ở cấp hệ điều hành và thường dùng chung kernel với máy chủ. Máy vật lý cung cấp tài nguyên phần cứng thật, trên đó có thể chạy hệ điều hành trực tiếp hoặc một hypervisor.
+An application can run directly on a server, inside a virtual machine, or inside a container. All three approaches provide CPU, memory, storage, and networking to programs, yet they draw execution boundaries at different layers. A virtual machine emulates a hardware computer to run a separate guest operating system. A container isolates processes at the operating system level and typically shares the host's kernel. A physical machine provides real hardware resources, on top of which either an operating system or a hypervisor can run directly.
 
-Hiểu ranh giới này giúp giải thích vì sao máy ảo thường cô lập hệ điều hành tốt hơn container, vì sao container khởi động nhanh và có mật độ triển khai cao, cũng như vì sao một lỗi kernel có thể ảnh hưởng tới nhiều container cùng lúc. Đây là kiến thức nền tảng để lựa chọn cách triển khai, phân bổ tài nguyên, thiết kế bảo mật và chẩn đoán hiệu năng trong hệ thống hiện đại.
+Understanding these boundaries explains why virtual machines generally isolate operating systems stronger than containers, why containers start fast and achieve higher deployment density, and why a kernel bug can affect multiple containers simultaneously. This is foundational knowledge for choosing deployment models, allocating resources, designing security, and diagnosing performance in modern systems.
 
-## 1. Ba khái niệm và ranh giới thực thi
+## 1. Three Concepts and Execution Boundaries
 
-### Máy vật lý
+### Physical Machine
 
-Máy vật lý (physical machine hoặc bare metal) là máy tính có CPU, RAM, thiết bị lưu trữ, bộ điều khiển mạng và các thiết bị phần cứng thật. Hệ điều hành chạy trên máy quản lý tiến trình, bộ nhớ, thiết bị và quyền truy cập tài nguyên. Ứng dụng chạy như tiến trình của hệ điều hành đó.
+A physical machine (bare metal) is a computer with real CPUs, RAM, storage devices, network controllers, and physical hardware. The operating system running on the machine manages processes, memory, devices, and resource access permissions. Applications run as processes of that operating system.
 
-Nếu máy vật lý chạy Linux trực tiếp, các tiến trình ứng dụng sử dụng syscall của kernel Linux. Kernel điều phối CPU, ánh xạ bộ nhớ ảo sang bộ nhớ vật lý, quản lý file system và điều khiển thiết bị qua driver. Ứng dụng không nhất thiết truy cập phần cứng trực tiếp; hệ điều hành vẫn là lớp quản lý và bảo vệ chính.
+If a physical machine runs Linux directly, application processes invoke Linux kernel syscalls. The kernel schedules CPUs, maps virtual memory to physical memory, manages filesystems, and drives devices through drivers. Applications do not necessarily access hardware directly; the operating system remains the primary management and protection layer.
 
-Máy vật lý cũng có thể chạy một hypervisor trên phần cứng. Khi đó, phần cứng là nền tảng cho nhiều máy ảo. Vì vậy, “máy vật lý” mô tả nền tảng phần cứng, còn “máy ảo” và “container” mô tả các môi trường thực thi được tạo trên nền tảng đó.
+A physical machine can also run a hypervisor directly on hardware. In that setup, hardware serves as the foundation for multiple virtual machines. Thus, "physical machine" describes the hardware foundation, whereas "virtual machine" and "container" describe execution environments built atop that foundation.
 
-### Máy ảo
+### Virtual Machine
 
-Máy ảo (virtual machine — VM) là một môi trường máy tính được hypervisor cung cấp. Mỗi VM nhìn thấy một tập phần cứng ảo như CPU ảo (vCPU), RAM ảo, ổ đĩa ảo, card mạng ảo và firmware ảo. Bên trong VM có một hệ điều hành khách (guest OS) với kernel riêng.
+A virtual machine (VM) is a computing environment provided by a hypervisor. Each VM sees a set of virtual hardware such as virtual CPUs (vCPUs), virtual RAM, virtual disks, virtual network cards, and virtual firmware. Inside a VM runs a guest operating system (guest OS) with its own kernel.
 
-Khi ứng dụng trong VM gọi syscall, syscall được xử lý bởi kernel của guest OS. Hypervisor phân chia hoặc ánh xạ tài nguyên phần cứng thật cho các VM và xử lý những thao tác cần ảo hóa. Một VM có thể chạy hệ điều hành khác với hệ điều hành quản lý của máy chủ, miễn là kiến trúc CPU và hypervisor hỗ trợ.
+When an application in a VM invokes a syscall, the syscall is handled by the guest OS kernel. The hypervisor partitions or maps real hardware resources across VMs and handles operations requiring virtualization. A VM can run a different operating system from the host's management OS, provided the CPU architecture and hypervisor support it.
 
 ### Container
 
-Container là một môi trường chạy tiến trình được cô lập bằng các cơ chế của kernel hệ điều hành. Trên Linux, các cơ chế quan trọng gồm namespaces để tạo góc nhìn riêng về tiến trình, mạng, mount, IPC và người dùng; cgroups để theo dõi và giới hạn mức dùng CPU, bộ nhớ, I/O và số tiến trình.
+A container is a process execution environment isolated using operating system kernel mechanisms. On Linux, key mechanisms include namespaces to give separate views of processes, networking, mounts, IPC, and users; and cgroups to monitor and limit CPU, memory, I/O, and process counts.
 
-Container thường có filesystem root riêng và bộ thư viện, chương trình riêng, nhưng các tiến trình bên trong vẫn dùng kernel của máy chủ. Container không chứa một kernel Linux độc lập theo cách VM chứa guest OS. Vì thế, container image có thể đóng gói user space của ứng dụng nhưng vẫn cần kernel tương thích trên host.
+A container typically has its own root filesystem, libraries, and binaries, yet processes inside still use the host's kernel. Containers do not contain an independent Linux kernel the way VMs contain a guest OS. Consequently, a container image packages an application's user space while still needing a compatible kernel on the host.
 
-### Sơ đồ các lớp
+### Layer Diagrams
 
 ```text
-Máy vật lý chạy ứng dụng trực tiếp
+Physical machine running applications directly
 +--------------------------------------------------+
-| Ứng dụng A        Ứng dụng B                      |
-| Tiến trình        Tiến trình                      |
-|------------------- Hệ điều hành / kernel ---------|
-| CPU, RAM, ổ đĩa, thiết bị mạng thật               |
-+--------------------------------------------------+
-
-Máy vật lý chạy hypervisor và các VM
-+--------------------------------------------------+
-| VM 1                       | VM 2                 |
-| Ứng dụng                   | Ứng dụng              |
-| Guest OS + kernel riêng    | Guest OS + kernel riêng|
-|----------------------------+----------------------|
-|              Hypervisor / VMM                     |
-| CPU, RAM, ổ đĩa, thiết bị mạng thật               |
+| Application A      Application B                 |
+| Process            Process                       |
+|------------------- Operating System / Kernel ----|
+| Real CPU, RAM, disks, network devices            |
 +--------------------------------------------------+
 
-Máy vật lý chạy các container
+Physical machine running hypervisor and VMs
++--------------------------------------------------+
+| VM 1                       | VM 2                |
+| Application                | Application         |
+| Guest OS + own kernel      | Guest OS + own kernel|
+|----------------------------+---------------------|
+|              Hypervisor / VMM                    |
+| Real CPU, RAM, disks, network devices            |
++--------------------------------------------------+
+
+Physical machine running containers
 +--------------------------------------------------+
 | Container A              | Container B           |
-| Ứng dụng + user space    | Ứng dụng + user space |
+| Application + user space | Application + user space|
 | Namespace / cgroup       | Namespace / cgroup    |
-|-------------------------- Kernel host -------------|
-| CPU, RAM, ổ đĩa, thiết bị mạng thật               |
+|-------------------------- Host Kernel -----------|
+| Real CPU, RAM, disks, network devices            |
 +--------------------------------------------------+
 ```
 
-Sơ đồ đơn giản hóa kiến trúc. Trong triển khai thực tế, máy chủ có thể chạy nhiều lớp cùng lúc, chẳng hạn container nằm bên trong VM, hoặc một hypervisor có tiến trình quản lý chạy trong hệ điều hành host.
+The diagrams simplify the architecture. In real deployments, a server may stack multiple layers at once—such as containers running inside VMs, or a hypervisor with management processes running inside a host operating system.
 
-## 2. Hypervisor tạo và quản lý máy ảo
+## 2. Hypervisors Create and Manage Virtual Machines
 
-Hypervisor, còn gọi là virtual machine monitor (VMM), tạo môi trường phần cứng ảo và phân phối tài nguyên vật lý cho VM. Có hai kiểu kiến trúc thường được nhắc đến:
+A hypervisor, also called a virtual machine monitor (VMM), creates virtual hardware environments and distributes physical resources across VMs. Two common architectural types are recognized:
 
-- **Type 1 (bare-metal):** hypervisor chạy trực tiếp trên phần cứng hoặc chiếm vai trò lớp quản lý nền tảng. Ví dụ triển khai gồm VMware ESXi và Microsoft Hyper-V. KVM được tích hợp sâu vào kernel Linux và thường được vận hành như nền tảng hypervisor Type 1.
-- **Type 2 (hosted):** hypervisor chạy như phần mềm trên một hệ điều hành host thông thường. Ví dụ gồm VirtualBox và VMware Workstation.
+- **Type 1 (bare-metal):** the hypervisor runs directly on hardware or acts as the foundational management layer. Deployment examples include VMware ESXi and Microsoft Hyper-V. KVM is deeply integrated into the Linux kernel and is typically operated as a Type 1 hypervisor platform.
+- **Type 2 (hosted):** the hypervisor runs as software on a regular host operating system. Examples include VirtualBox and VMware Workstation.
 
-Sự phân loại Type 1/Type 2 mô tả kiến trúc triển khai. Trong thực tế, một số sản phẩm có thành phần quản lý hoặc driver chạy ở nhiều lớp, nên không nên chỉ dựa vào tên sản phẩm để suy ra toàn bộ đường đi của I/O.
+The Type 1/Type 2 classification describes deployment architecture. In practice, some products have management components or drivers spanning multiple layers, so do not infer the entire I/O path solely from a product name.
 
-### CPU ảo
+### Virtual CPU
 
-Hypervisor cấp một hoặc nhiều vCPU cho mỗi VM. Bộ lập lịch của hypervisor ánh xạ vCPU lên các CPU logic của máy thật. Một VM có 4 vCPU không có nghĩa nó sở hữu độc quyền 4 lõi vật lý; nhiều VM có thể tranh chấp CPU nếu tổng nhu cầu vượt năng lực host.
+The hypervisor allocates one or more vCPUs to each VM. The hypervisor scheduler maps vCPUs onto the physical machine's logical CPUs. A 4-vCPU VM does not exclusively own 4 physical cores; multiple VMs can contend for CPU if total demand exceeds host capacity.
 
-Các phần mở rộng ảo hóa của CPU như Intel VT-x và AMD-V giúp guest chạy nhiều lệnh trực tiếp trên CPU trong khi hypervisor vẫn kiểm soát các thao tác nhạy cảm. Điều này làm giảm chi phí mô phỏng phần cứng bằng phần mềm. Tuy nhiên, hiệu năng vẫn phụ thuộc số vCPU, mức tranh chấp, lịch chạy, cache và cách ứng dụng sử dụng CPU.
+CPU virtualization extensions such as Intel VT-x and AMD-V allow guests to run many instructions directly on the CPU while the hypervisor keeps control over sensitive operations. This avoids emulating hardware purely in software. However, performance still depends on vCPU count, contention, scheduling, caches, and how applications use the CPU.
 
-### Bộ nhớ ảo
+### Virtual Memory
 
-Guest OS quản lý không gian địa chỉ ảo của tiến trình và ánh xạ chúng tới địa chỉ vật lý mà guest nhìn thấy. Hypervisor tiếp tục ánh xạ bộ nhớ vật lý của guest sang RAM thật của host. Phần cứng hỗ trợ dịch địa chỉ hai cấp, ví dụ EPT trên Intel hoặc NPT trên AMD, để giảm chi phí của quá trình này.
+The guest OS manages process virtual address spaces and maps them to physical addresses seen by the guest. The hypervisor then maps guest physical memory to real host RAM. Hardware supports two-level address translation, such as EPT on Intel or NPT on AMD, to reduce the cost of this process.
 
-Host có thể cấp phát RAM cho VM theo cấu hình cố định hoặc dùng các kỹ thuật như ballooning và overcommit. Overcommit cho phép tổng RAM cấu hình cho các VM lớn hơn RAM vật lý, dựa trên giả định rằng không phải VM nào cũng sử dụng tối đa cùng lúc. Nếu giả định sai, host có thể phải thu hồi bộ nhớ, swap hoặc gặp áp lực bộ nhớ nghiêm trọng.
+Hosts can allocate RAM to VMs statically or use techniques like ballooning and overcommit. Overcommit lets total configured VM RAM exceed physical RAM, assuming VMs do not hit peak usage simultaneously. If that assumption fails, the host may have to reclaim memory, swap, or endure severe memory pressure.
 
-### Thiết bị và I/O ảo
+### Virtual Devices and I/O
 
-Ổ đĩa VM thường là file hoặc vùng block được hypervisor trình bày như ổ đĩa ảo. Card mạng ảo kết nối VM tới virtual switch hoặc bridge. Driver paravirtualized như virtio cho phép guest trao đổi I/O với hypervisor qua giao diện tối ưu hơn thiết bị giả lập phần cứng cũ.
+VM disks are typically files or block regions presented as virtual drives by the hypervisor. Virtual network cards attach VMs to virtual switches or bridges. Paravirtualized drivers such as virtio let guests exchange I/O with the hypervisor via a more optimized interface than legacy emulated hardware.
 
-Trong một số trường hợp, thiết bị PCI có thể được chuyển trực tiếp cho VM qua cơ chế passthrough và IOMMU. Cách này giảm một số lớp xử lý I/O, nhưng có thể làm giảm tính linh hoạt khi di chuyển VM và cần cấu hình phần cứng, driver cùng nhóm cô lập DMA phù hợp.
+In some cases, PCI devices can be passed directly to a VM via passthrough and an IOMMU. This removes several I/O processing layers, though it can reduce VM migration flexibility and requires compatible hardware, drivers, and DMA isolation groups.
 
-## 3. Container cô lập tiến trình ở cấp hệ điều hành
+## 3. Containers Isolate Processes at the OS Level
 
-Container không cần khởi động một kernel riêng cho mỗi môi trường. Runtime tạo các tiến trình với namespace, cgroup, filesystem và chính sách bảo mật thích hợp. Trên Linux, một số thành phần chính là:
+Containers do not boot a separate kernel for each environment. The runtime creates processes configured with appropriate namespaces, cgroups, filesystems, and security policies. On Linux, key components include:
 
-| Cơ chế | Vai trò |
+| Mechanism | Role |
 |---|---|
-| PID namespace | Tạo góc nhìn riêng về cây tiến trình và PID |
-| Network namespace | Tạo ngăn xếp mạng, interface, route và bảng cổng riêng |
-| Mount namespace | Cô lập các điểm mount và góc nhìn filesystem |
-| IPC namespace | Cô lập một số đối tượng giao tiếp liên tiến trình |
-| UTS namespace | Cho phép tên host và domain name riêng |
-| User namespace | Ánh xạ UID/GID trong container sang UID/GID trên host |
-| cgroups | Theo dõi và giới hạn CPU, bộ nhớ, I/O và số tiến trình |
-| Capabilities | Chia nhỏ quyền quản trị của tiến trình thay vì cấp toàn bộ quyền root |
-| seccomp và LSM | Giới hạn syscall và áp dụng chính sách bảo mật như AppArmor hoặc SELinux |
+| PID namespace | Provides an isolated view of the process tree and PIDs |
+| Network namespace | Creates isolated network stack, interfaces, routes, and port tables |
+| Mount namespace | Isolates mount points and filesystem views |
+| IPC namespace | Isolates certain inter-process communication objects |
+| UTS namespace | Allows separate hostname and domain name |
+| User namespace | Maps UID/GID inside the container to UID/GID on the host |
+| cgroups | Tracks and limits CPU, memory, I/O, and process counts |
+| Capabilities | Partitions process administrative privileges instead of granting full root |
+| seccomp and LSM | Restricts syscalls and enforces security policies like AppArmor or SELinux |
 
-Namespaces thay đổi những gì tiến trình nhìn thấy; cgroups kiểm soát lượng tài nguyên mà nhóm tiến trình có thể sử dụng. Hai cơ chế này bổ sung cho nhau. Chỉ tạo namespace không tự động giới hạn CPU hoặc RAM, và chỉ đặt cgroup không tạo ra góc nhìn tiến trình hay mạng riêng.
+Namespaces change what processes can see; cgroups control how much resource a process group can consume. These mechanisms complement each other. Creating namespaces alone does not cap CPU or RAM, and setting cgroups alone does not create isolated process or network views.
 
-### Image, container và runtime
+### Images, Containers, and Runtimes
 
-Container image là mẫu filesystem bất biến gồm các lớp (layer), thường chứa chương trình, thư viện và cấu hình mặc định. Khi khởi chạy image, runtime tạo container với lớp ghi riêng và cấu hình cô lập. Thay đổi trong lớp ghi của container thường mất khi container bị xóa; dữ liệu cần tồn tại lâu dài nên được lưu ở volume hoặc hệ thống lưu trữ bên ngoài.
+A container image is an immutable layered filesystem template typically containing binaries, libraries, and default configuration. When launching an image, the runtime creates a container with a writable layer and isolation settings. Changes in the container's writable layer are usually lost when the container is removed; persistent data should be stored in volumes or external storage systems.
 
-Trong hệ sinh thái OCI, image format mô tả cách đóng gói image và runtime specification mô tả cấu hình thực thi. Công cụ như Docker thường cung cấp giao diện xây dựng, phân phối và chạy container; containerd quản lý vòng đời container; runc là một runtime cấp thấp có thể tạo tiến trình container theo cấu hình OCI. Các thành phần có thể khác nhau tùy nền tảng và phiên bản.
+In the OCI ecosystem, the image format specifies how images are packaged and the runtime specification defines execution settings. Tools like Docker typically provide build, distribution, and run interfaces; `containerd` manages container lifecycles; `runc` is a low-level runtime that spawns container processes per OCI specs. Components can vary by platform and version.
 
 ```text
 Container image
-  - ứng dụng
-  - thư viện user space
-  - cấu hình và metadata
+  - application
+  - user-space libraries
+  - config and metadata
           |
           v
 Container runtime
-  - tạo filesystem root
-  - thiết lập namespace và cgroup
-  - áp dụng capability / seccomp / LSM
+  - set up root filesystem
+  - configure namespaces and cgroups
+  - apply capabilities / seccomp / LSM
           |
           v
-Tiến trình container dùng kernel host
+Container process using host kernel
 ```
 
-Container không phải một máy tính nhỏ có BIOS và kernel riêng. Về bản chất, nó là một hoặc nhiều tiến trình được hệ điều hành chạy với một tập ranh giới và chính sách riêng.
+A container is not a tiny computer with its own BIOS and kernel. Fundamentally, it is one or more processes executed by the operating system under a specific set of boundaries and policies.
 
-## 4. So sánh ranh giới thực thi và mức cô lập
+## 4. Comparing Execution Boundaries and Isolation Levels
 
-Ranh giới cô lập quyết định thành phần nào được tách riêng và thành phần nào còn dùng chung. Đây là khác biệt quan trọng nhất khi so sánh ba mô hình.
+Isolation boundaries dictate which components are separated and which remain shared. This is the single most important difference among the three models.
 
-| Thành phần | Máy vật lý chạy trực tiếp | Máy ảo | Container |
+| Component | Physical Machine (Direct) | Virtual Machine | Container |
 |---|---|---|---|
-| Phần cứng | Phần cứng thật của máy | Phần cứng ảo do hypervisor trình bày | Phần cứng của host được kernel host quản lý |
-| Kernel | Kernel của OS trên máy | Mỗi VM có guest kernel riêng | Dùng chung kernel host |
-| User space | Cài trên OS của máy | User space riêng trong guest OS | User space riêng theo image/root filesystem |
-| Tiến trình | Tiến trình của OS host | Tiến trình của guest OS | Tiến trình host được đặt trong namespace/cgroup |
-| Ranh giới chính | OS và phần cứng của máy | Hypervisor và guest OS | Cơ chế cô lập của kernel host |
-| Khởi động môi trường | Khởi động máy/OS | Khởi động guest OS | Tạo và khởi chạy tiến trình |
-| Kernel khác nhau giữa workload | Có thể bằng cách cài OS khác khi khởi động máy | Có thể giữa các VM trên cùng host | Không theo cách độc lập trên cùng host |
+| Hardware | Real machine hardware | Virtual hardware presented by hypervisor | Host hardware managed by host kernel |
+| Kernel | OS kernel on the machine | Each VM has its own guest kernel | Shares the host kernel |
+| User space | Installed on machine OS | Separate user space inside guest OS | Separate user space per image/root filesystem |
+| Processes | Host OS processes | Guest OS processes | Host processes placed inside namespaces/cgroups |
+| Primary boundary | Machine OS and hardware | Hypervisor and guest OS | Host kernel isolation mechanisms |
+| Environment startup | Boot machine/OS | Boot guest OS | Create and start processes |
+| Different kernels across workloads | Possible by installing different OS on machine boot | Possible across VMs on the same host | Not independently on the same host |
 
-Máy ảo tạo ranh giới ở lớp phần cứng ảo và hệ điều hành khách. Nếu một tiến trình trong VM làm hỏng guest kernel, các VM khác thường vẫn hoạt động vì chúng có kernel và bộ nhớ guest riêng, dù lỗi hypervisor hoặc phần cứng host vẫn có thể ảnh hưởng tất cả.
+Virtual machines establish boundaries at the virtual hardware and guest OS layers. If a process crashes a guest kernel, other VMs usually keep running because they have separate kernels and guest memory—though hypervisor or host hardware failures can still impact all VMs.
 
-Container tạo ranh giới trong cùng một kernel. Nếu một tiến trình container bị lỗi, các tiến trình khác thường vẫn tiếp tục chạy. Nhưng lỗ hổng nghiêm trọng trong kernel host có thể vượt qua ranh giới container và ảnh hưởng các container khác hoặc host. Do đó, container thường cung cấp mức cô lập nhẹ hơn VM khi xét đến ranh giới kernel.
+Containers establish boundaries within a single kernel. If a container process crashes, other processes usually continue running. However, a severe host kernel vulnerability can bypass container boundaries and affect other containers or the host. Consequently, containers generally offer lighter isolation than VMs with respect to the kernel boundary.
 
-Máy vật lý chạy ứng dụng trực tiếp tránh lớp hypervisor cho workload đó, nhưng không có nghĩa mọi ứng dụng trên máy được cô lập mạnh. Các tiến trình vẫn phụ thuộc chính sách quyền, user, filesystem, network và kernel của cùng hệ điều hành. Nếu cần chia tách workload trên một máy vật lý, vẫn có thể kết hợp VM hoặc container.
+Running applications directly on a physical machine avoids the hypervisor layer for that workload, yet does not automatically strongly isolate applications on the machine. Processes still rely on user permissions, filesystems, networking, and a shared OS kernel. If workload separation is needed on a physical machine, VMs or containers can still be layered on top.
 
-## 5. Hiệu năng, mật độ và thời gian khởi động
+## 5. Performance, Density, and Startup Time
 
-Không có một thứ tự hiệu năng đúng cho mọi ứng dụng. Chi phí phụ thuộc CPU, bộ nhớ, I/O, driver, cấu hình và mức tranh chấp tài nguyên.
+No single performance ranking holds across all applications. Costs depend on CPU, memory, I/O, drivers, configuration, and resource contention.
 
 ### CPU
 
-Ứng dụng chạy trực tiếp trên OS thường tránh được lớp lập lịch vCPU của hypervisor. VM hiện đại có thể đạt hiệu năng CPU gần native nhờ hỗ trợ ảo hóa phần cứng. Container thường có chi phí CPU nhỏ vì syscall đi vào kernel host và không phải chuyển qua một guest kernel khác. Tuy nhiên, giới hạn CPU của cgroup và mức tranh chấp trên host vẫn ảnh hưởng thông lượng và độ trễ.
+Applications running directly on the OS avoid hypervisor vCPU scheduling. Modern VMs can reach near-native CPU performance thanks to hardware virtualization support. Containers typically incur minimal CPU overhead because syscalls enter the host kernel without passing through a guest kernel. However, cgroup CPU limits and host contention still affect throughput and latency.
 
-### Bộ nhớ
+### Memory
 
-VM cần RAM cho guest OS, kernel, dịch vụ nền và ứng dụng. Một số bộ nhớ có thể được chia sẻ hoặc thu hồi tùy nền tảng, nhưng mỗi VM vẫn có chi phí vận hành hệ điều hành riêng. Container dùng chung kernel nên thường có mật độ cao hơn khi nhiều workload có nhu cầu vừa phải. Dù vậy, mỗi container vẫn tiêu thụ bộ nhớ cho tiến trình, page cache, filesystem và buffer; đặt giới hạn quá thấp có thể khiến tiến trình bị OOM kill.
+VMs require RAM for the guest OS, kernel, background services, and applications. Some memory may be shared or reclaimed depending on the platform, yet every VM still carries OS operational overhead. Because containers share a kernel, they usually achieve higher density when running many modest workloads. Even so, each container still consumes memory for processes, page caches, filesystems, and buffers; setting limits too low can trigger OOM kills.
 
-### I/O và mạng
+### I/O and Networking
 
-VM có thể chịu chi phí qua virtual device, virtual switch và đường xử lý I/O của hypervisor. Driver paravirtualized, offload và passthrough có thể giảm chi phí. Container thường dùng trực tiếp các đường I/O của kernel host, nhưng overlay filesystem, network namespace, virtual Ethernet pair, bridge hoặc overlay network vẫn có chi phí riêng.
+VMs can incur overhead through virtual devices, virtual switches, and hypervisor I/O paths. Paravirtualized drivers, offloads, and passthrough can reduce that cost. Containers typically use host kernel I/O paths directly, though overlay filesystems, network namespaces, virtual Ethernet pairs, bridges, or overlay networks carry their own costs.
 
-### Khởi động và mật độ
+### Startup and Density
 
-Container thường khởi chạy nhanh vì runtime tạo tiến trình thay vì boot một hệ điều hành đầy đủ. VM phải khởi động firmware ảo, kernel guest và các dịch vụ hệ điều hành, nên thường mất nhiều thời gian và RAM hơn. Thời gian thực tế phụ thuộc image, ứng dụng, cache và nền tảng; không nên xem các con số benchmark của một môi trường là quy luật chung.
+Containers usually launch quickly because the runtime spawns processes rather than booting a full OS. VMs must initialize virtual firmware, guest kernels, and OS services, generally taking more time and RAM. Actual timings depend on images, applications, caches, and platforms; never treat one environment's benchmarks as universal rules.
 
-Máy vật lý chạy trực tiếp có thể đạt hiệu năng cao và tránh overhead ảo hóa, nhưng thường khó chia sẻ linh hoạt giữa nhiều workload độc lập. VM tạo ranh giới mạnh và hỗ trợ cấp phát tài nguyên theo máy. Container cho mật độ cao và triển khai nhanh, phù hợp với nhiều dịch vụ nhỏ hoặc workload cần co giãn nhanh.
+Running directly on physical hardware delivers high performance and skips virtualization overhead, yet is harder to share flexibly across independent workloads. VMs build strong boundaries and support per-machine resource allocation. Containers offer high density and rapid deployment, fitting microservices or fast-scaling workloads.
 
-## 6. Tính tương thích và khả năng di chuyển
+## 6. Compatibility and Portability
 
-VM đóng gói một hệ điều hành khách cùng ổ đĩa ảo và cấu hình phần cứng ảo. Điều này cho phép chuyển một VM giữa các máy chủ có hypervisor và kiến trúc tương thích. Live migration có thể chuyển trạng thái của VM đang chạy giữa các host, nhưng cần điều kiện phù hợp về CPU, mạng, lưu trữ và cấu hình hypervisor.
+A VM packages a guest operating system along with virtual disks and virtual hardware configuration. This allows moving a VM between servers with compatible hypervisors and architectures. Live migration can transfer a running VM's state across hosts, subject to CPU, network, storage, and hypervisor compatibility requirements.
 
-Container image đóng gói user space của ứng dụng, không đóng gói kernel host. Vì vậy, image có tính di động cao giữa các host có runtime tương thích và kernel đáp ứng yêu cầu của ứng dụng. Một image Linux cần kernel Linux phù hợp; không thể mặc nhiên chạy native trên kernel Windows chỉ vì image được đóng gói theo OCI. Nền tảng desktop có thể dùng VM Linux bên dưới để chạy Linux container.
+A container image packages application user space rather than a host kernel. Thus, images are highly portable across hosts with compatible runtimes and kernels meeting application requirements. A Linux image needs a suitable Linux kernel; it cannot natively run directly on a Windows kernel merely because it follows OCI packaging. Desktop platforms often run a hidden Linux VM underneath to host Linux containers.
 
-Một số giới hạn tương thích cần lưu ý:
+Compatibility caveats to note:
 
-- Kiến trúc CPU phải tương thích hoặc có cơ chế giả lập phù hợp, ví dụ image `amd64` và host `arm64` không tự động tương đương.
-- Ứng dụng container có thể phụ thuộc syscall, tính năng kernel hoặc module mà host không hỗ trợ.
-- Ứng dụng cần kernel riêng, module kernel riêng hoặc quyền truy cập thiết bị đặc biệt thường phù hợp hơn khi đặt trong VM hoặc máy vật lý.
-- VM có thể chạy nhiều bản phân phối hoặc phiên bản kernel khác nhau trên cùng host, miễn là hypervisor hỗ trợ guest đó.
+- CPU architectures must match or use emulation—for instance, an `amd64` image and an `arm64` host are not natively equivalent.
+- Containerized apps may depend on syscalls, kernel features, or modules unsupported by the host.
+- Applications requiring custom kernels, custom kernel modules, or specialized device access fit better inside VMs or physical machines.
+- VMs can run different Linux distributions or kernel versions concurrently on one host, provided the hypervisor supports those guests.
 
-## 7. Mạng và lưu trữ trong từng mô hình
+## 7. Networking and Storage in Each Model
 
-### Mạng
+### Networking
 
-Trên máy vật lý, ứng dụng sử dụng interface mạng mà hệ điều hành quản lý. Trong VM, card mạng ảo thường nối với virtual switch; hypervisor chuyển frame giữa VM, mạng ngoài và các VM khác theo cấu hình. Trong container, network namespace tạo interface và bảng route riêng. Runtime có thể nối container vào bridge qua cặp veth, gán địa chỉ IP, ánh xạ cổng hoặc tham gia overlay network.
+On a physical machine, applications use OS-managed network interfaces. Inside a VM, virtual NICs attach to a virtual switch; the hypervisor forwards frames between VMs, external networks, and other VMs per configuration. Inside a container, network namespaces create isolated interfaces and routing tables. Runtimes can attach containers to bridges via `veth` pairs, assign IPs, map ports, or join overlay networks.
 
-Ví dụ, hai container có thể có cùng số cổng nội bộ vì chúng ở các network namespace khác nhau. Để truy cập từ bên ngoài, runtime hoặc nền tảng điều phối cần ánh xạ cổng host tới cổng container. Với VM, mỗi guest thường có địa chỉ MAC/IP của vNIC và chính sách mạng riêng trên virtual switch.
+For example, two containers can bind the same internal port number because they sit in separate network namespaces. For external access, the runtime or orchestrator maps host ports to container ports. With VMs, each guest typically has its own vNIC MAC/IP address and virtual switch policies.
 
-### Lưu trữ
+### Storage
 
-Máy vật lý có thể dùng filesystem hoặc block device do OS quản lý. VM nhìn thấy ổ đĩa ảo; dữ liệu có thể nằm trong file image, logical volume hoặc storage backend từ xa. Snapshot VM ghi lại trạng thái đĩa tại một thời điểm, nhưng không mặc nhiên thay thế backup nhất quán với ứng dụng.
+Physical machines use OS-managed filesystems or block devices. VMs see virtual disks backed by image files, logical volumes, or remote storage backends. VM snapshots capture point-in-time disk state, though they do not automatically replace application-consistent backups.
 
-Container image thường bất biến trong lúc triển khai. Lớp ghi của container có vòng đời gắn với container, vì vậy dữ liệu quan trọng cần lưu ở volume, bind mount hoặc dịch vụ lưu trữ bên ngoài. Khi container được thay thế trong quá trình cập nhật, dữ liệu ngoài container vẫn có thể tồn tại nếu volume được quản lý đúng.
+Container images are generally immutable during deployment. A container's writable layer has a lifecycle tied to the container, so important data should live in volumes, bind mounts, or external storage services. When a container is replaced during updates, external data survives if volumes are managed properly.
 
-## 8. Bảo mật và phạm vi ảnh hưởng khi có sự cố
+## 8. Security and Failure Blast Radius
 
-Ranh giới thực thi cũng là một phần của mô hình đe dọa. Không mô hình nào tự động bảo đảm an toàn nếu cấu hình quyền, mạng, cập nhật và quản trị không phù hợp.
+Execution boundaries form part of the threat model. No model automatically guarantees security if permissions, networking, patching, and administration are misconfigured.
 
-### Máy vật lý
+### Physical Machines
 
-Máy vật lý cung cấp khả năng kiểm soát phần cứng trực tiếp và có thể phù hợp với workload cần thiết bị đặc thù. Nhưng nếu nhiều ứng dụng dùng chung một OS, lỗ hổng kernel, quyền quản trị bị chiếm hoặc cấu hình sai có thể ảnh hưởng toàn bộ workload trên máy. Phân quyền người dùng, sandbox, MAC, cập nhật kernel và tách mạng vẫn rất quan trọng.
+Physical machines offer direct hardware control and fit workloads needing specialized devices. Yet if multiple apps share one OS, a kernel vulnerability, compromised root account, or misconfiguration can impact every workload on the machine. User isolation, sandboxing, MAC, kernel patching, and network segmentation remain essential.
 
-### Máy ảo
+### Virtual Machines
 
-VM tách guest kernel và không gian bộ nhớ của từng máy. Một tiến trình có quyền root trong guest thông thường chỉ có quyền quản trị trong VM đó, không tự động có quyền root trên host. Tuy vậy, hypervisor là thành phần có đặc quyền cao; lỗ hổng escape, cấu hình passthrough sai hoặc chia sẻ thư mục/clipboard không an toàn có thể phá vỡ ranh giới dự kiến.
+VMs separate guest kernels and memory spaces. A root process inside a guest normally holds administrative privileges only inside that VM, not automatically on the host. However, the hypervisor is highly privileged; escape vulnerabilities, misconfigured passthrough, or insecure shared folders/clipboards can breach intended boundaries.
 
-### Container
+### Containers
 
-Container có thể chạy với user không đặc quyền, bỏ Linux capabilities không cần thiết, dùng seccomp, AppArmor/SELinux, filesystem read-only, giới hạn tài nguyên và mạng. Tránh chạy container với `--privileged`, mount socket điều khiển runtime hoặc bind mount các thư mục nhạy cảm của host nếu không thật sự cần. Nếu tiến trình trong container có quyền quá rộng, ranh giới namespace không đủ để bù lại cấu hình đó.
+Containers can run as unprivileged users, drop unnecessary Linux capabilities, enforce seccomp, AppArmor/SELinux, read-only root filesystems, and resource/network limits. Avoid running containers with `--privileged`, mounting the runtime control socket, or bind-mounting sensitive host directories unless strictly needed. If a container process has excessive privileges, namespaces cannot compensate for that configuration.
 
-Container chia sẻ kernel nên kernel host là một miền tin cậy chung. Với workload không tin cậy hoặc nhiều tenant có mức tin cậy khác nhau, có thể đặt container trong VM để tạo thêm một lớp ranh giới. Các nền tảng như microVM hoặc sandbox runtime cũng nhằm tăng cô lập trong khi giữ trải nghiệm triển khai dạng container.
+Because containers share a kernel, the host kernel is a shared trust domain. For untrusted workloads or mixed-trust tenants, running containers inside VMs adds an extra boundary layer. Platforms such as microVMs or sandboxed runtimes also strengthen isolation while preserving container-style deployment workflows.
 
-### Phạm vi ảnh hưởng
+### Blast Radius Comparison
 
-| Sự cố | Máy vật lý chạy trực tiếp | Máy ảo | Container |
+| Incident | Physical Machine (Direct) | Virtual Machine | Container |
 |---|---|---|---|
-| Ứng dụng bị crash | Tiến trình hoặc dịch vụ liên quan | Tiến trình trong guest | Tiến trình/container liên quan |
-| Guest/host kernel crash | Kernel của máy dừng, ảnh hưởng workload trên máy | Guest kernel crash thường giới hạn trong VM đó | Kernel host crash có thể ảnh hưởng mọi container trên host |
-| Hypervisor crash | Không có hypervisor nếu chạy trực tiếp | Có thể ảnh hưởng tất cả VM trên host | Nếu container chạy bên trong VM, có thể ảnh hưởng các container trong VM đó |
-| Máy chủ vật lý mất điện | Workload trên máy dừng | Tất cả VM trên host dừng | Tất cả container trên host dừng |
+| Application crashes | Affected process or service | Process inside guest | Affected process/container |
+| Guest/host kernel crashes | Machine kernel halts, affecting workloads on machine | Guest kernel crash is generally contained to that VM | Host kernel crash can affect all containers on host |
+| Hypervisor crashes | No hypervisor if running directly | Can affect all VMs on host | If containers run inside a VM, affects containers in that VM |
+| Physical server loses power | Workloads on machine stop | All VMs on host stop | All containers on host stop |
 
-Phân tách bằng VM không loại bỏ lỗi phần cứng hoặc hypervisor dùng chung. Phân tách bằng container không loại bỏ lỗi kernel dùng chung. Muốn chịu lỗi ở cấp máy, cần nhiều host, nhân bản dịch vụ, lưu trữ và mạng có khả năng chịu lỗi, cùng cơ chế phục hồi ở tầng ứng dụng.
+VM isolation does not eliminate shared hardware or hypervisor failures. Container isolation does not eliminate shared kernel failures. Achieving machine-level fault tolerance requires multiple hosts, service replication, resilient storage and networking, and application-level recovery mechanisms.
 
-## 9. Kết hợp VM và container
+## 9. Combining VMs and Containers
 
-VM và container không loại trừ nhau. Một mô hình triển khai phổ biến là chạy một hypervisor trên máy vật lý, tạo VM cho từng miền quản trị hoặc tenant, sau đó chạy container bên trong từng VM.
+VMs and containers are not mutually exclusive. A common architecture runs a hypervisor on physical servers, provisions VMs per administrative domain or tenant, and runs containers inside each VM.
 
 ```text
-Máy chủ vật lý
+Physical server
   |
   +-- Hypervisor
         |
         +-- VM A: Linux guest kernel
-        |     +-- Container dịch vụ API
-        |     +-- Container worker
+        |     +-- API service container
+        |     +-- Worker container
         |
         +-- VM B: Linux guest kernel
-              +-- Container cơ sở dữ liệu
-              +-- Container giám sát
+              +-- Database container
+              +-- Monitoring container
 ```
 
-Cách kết hợp này dùng VM để tách kernel và miền tin cậy, còn container để đóng gói ứng dụng, triển khai lặp lại và co giãn workload. VM có thể là đơn vị phân bổ tài nguyên và bảo vệ tenant; container là đơn vị triển khai dịch vụ.
+This combination uses VMs to isolate kernels and trust domains, while containers package applications, enable repeatable deployments, and scale workloads. VMs act as units of resource allocation and tenant protection; containers act as service deployment units.
 
-Trong môi trường cloud, máy ảo thường là đơn vị cấp phát cho khách hàng, còn dịch vụ container hoặc Kubernetes điều phối container bên trong các VM worker. Kubernetes quản lý lịch chạy, trạng thái mong muốn, mạng dịch vụ và thay thế container khi lỗi; bản thân Kubernetes không phải hypervisor và không tạo một kernel riêng cho mỗi container.
+In cloud environments, VMs are typically the provisioning unit given to customers, while container platforms or Kubernetes orchestrate containers inside worker VMs. Kubernetes manages scheduling, desired state, service networking, and replacing failed containers; Kubernetes itself is not a hypervisor and does not give each container its own kernel.
 
-## 10. Chọn mô hình theo yêu cầu
+## 10. Choosing a Model by Requirements
 
-Việc chọn mô hình nên bắt đầu từ yêu cầu về ranh giới tin cậy, kernel, thiết bị, hiệu năng, mật độ và vận hành.
+Model selection should start from requirements for trust boundaries, kernels, devices, performance, density, and operations.
 
-| Yêu cầu | Mô hình thường phù hợp | Lý do |
+| Requirement | Usually Suitable Model | Reason |
 |---|---|---|
-| Cần kiểm soát thiết bị vật lý hoặc hiệu năng I/O đặc thù | Máy vật lý | Có thể truy cập và cấu hình phần cứng trực tiếp |
-| Cần chạy nhiều hệ điều hành hoặc kernel khác nhau trên một host | Máy ảo | Mỗi VM có guest OS và kernel riêng |
-| Cần cô lập workload giữa các miền tin cậy | Máy ảo, có thể kết hợp container | Ranh giới guest kernel độc lập hơn |
-| Cần đóng gói dịch vụ và triển khai nhanh với mật độ cao | Container | Chia sẻ kernel, image nhẹ và khởi chạy tiến trình nhanh |
-| Cần co giãn nhiều bản sao dịch vụ stateless | Container cùng bộ điều phối | Dễ thay thế, nhân bản và quản lý trạng thái mong muốn |
-| Cần môi trường phát triển gần giống production | Container hoặc VM tùy kernel/phần cứng | Image hoặc VM template giúp chuẩn hóa môi trường |
-| Cần chạy workload không tin cậy | VM hoặc sandbox tăng cường cô lập | Giảm phụ thuộc vào kernel dùng chung giữa tenant |
+| Direct physical device control or specialized I/O performance | Physical machine | Direct access to and configuration of physical hardware |
+| Running multiple distinct OSes or kernel versions on one host | Virtual machine | Each VM has its own guest OS and kernel |
+| Isolating workloads across trust domains | Virtual machine, optionally combined with containers | Independent guest kernel boundary |
+| Packaging services and deploying rapidly at high density | Container | Shared kernel, lightweight images, fast process launch |
+| Scaling many replicas of stateless services | Container with orchestrator | Easy replacement, replication, and desired-state management |
+| Dev environments close to production | Container or VM depending on kernel/hardware | Images or VM templates standardize environments |
+| Running untrusted workloads | VM or hardened isolation sandbox | Reduces reliance on a shared multi-tenant kernel |
 
-Một quy trình ra quyết định thực tế:
+A practical decision workflow:
 
-1. Xác định workload có cần kernel, module hoặc hệ điều hành riêng không. Nếu có, ưu tiên VM hoặc máy vật lý.
-2. Xác định các workload có cùng mức tin cậy và có thể dùng chung kernel không. Nếu không, tạo ranh giới VM hoặc sandbox mạnh hơn.
-3. Xác định yêu cầu thiết bị, độ trễ I/O và khả năng truy cập phần cứng. Nếu cần truy cập trực tiếp, xem xét bare metal hoặc passthrough có kiểm soát.
-4. Đánh giá mật độ, tốc độ khởi chạy và khả năng triển khai lặp lại. Nếu cần nhiều dịch vụ nhỏ, container thường thuận tiện.
-5. Xác định cách lưu dữ liệu, sao lưu, giám sát, cập nhật và phục hồi. Ranh giới thực thi không thay thế thiết kế vận hành.
+1. Determine whether the workload needs a dedicated kernel, custom modules, or distinct OS. If yes, favor VMs or physical machines.
+2. Determine whether co-located workloads share the same trust level and can share a kernel. If not, establish a VM boundary or stronger sandbox.
+3. Determine device, I/O latency, and direct hardware access needs. If direct access is needed, consider bare metal or controlled passthrough.
+4. Evaluate density, startup speed, and repeatable deployment needs. For many small services, containers are usually convenient.
+5. Define data persistence, backups, monitoring, patching, and recovery. Execution boundaries do not replace operational design.
 
-## 11. Các ngộ nhận thường gặp
+## 11. Common Misconceptions
 
-| Ngộ nhận | Cách hiểu chính xác |
+| Misconception | Accurate Understanding |
 |---|---|
-| Container là một VM nhỏ | Container thường là tiến trình được cô lập ở cấp OS và dùng chung kernel host |
-| Mỗi VM sở hữu lõi CPU vật lý riêng | vCPU thường được hypervisor lập lịch lên CPU logic dùng chung |
-| Container không có overhead | Container vẫn dùng bộ nhớ, filesystem, network stack và cơ chế giới hạn tài nguyên |
-| VM luôn chậm hơn container rất nhiều | VM hiện đại có thể gần native; khác biệt tùy workload và cấu hình |
-| Container image chứa kernel | Image thông thường chứa user space; kernel đến từ host hoặc VM đang chạy container |
-| Xóa container sẽ xóa mọi dữ liệu liên quan | Volume hoặc storage ngoài container có thể tồn tại độc lập |
-| Kubernetes là công nghệ ảo hóa phần cứng | Kubernetes điều phối container và workload; hypervisor mới tạo VM |
-| VM bảo đảm an toàn tuyệt đối | Hypervisor, thiết bị passthrough, mạng và cấu hình quản trị vẫn có thể tạo đường vượt ranh giới |
+| A container is a small VM | Containers are typically OS-isolated processes sharing the host kernel |
+| Every VM owns dedicated physical CPU cores | vCPUs are typically scheduled by the hypervisor onto shared logical CPUs |
+| Containers have zero overhead | Containers still consume memory, filesystems, network stacks, and resource-limiting overhead |
+| VMs are always vastly slower than containers | Modern VMs can run near native; differences depend on workload and configuration |
+| Container images include a kernel | Typical images contain user space; the kernel comes from the host or underlying VM |
+| Deleting a container deletes all associated data | External volumes or storage can persist independently |
+| Kubernetes is a hardware virtualization technology | Kubernetes orchestrates containers and workloads; hypervisors create VMs |
+| VMs guarantee absolute security | Hypervisors, passthrough devices, networking, and admin misconfigurations can still breach boundaries |
 
-## 12. Quan sát và chẩn đoán tài nguyên
+## 12. Observing and Diagnosing Resources
 
-Khi một workload chậm hoặc bị dừng, cần quan sát đúng lớp tạo ranh giới:
+When a workload slows down or stops, inspect the exact layer creating the boundary:
 
-- **Máy vật lý:** kiểm tra CPU, RAM, swap, I/O, nhiệt độ, lỗi thiết bị, driver và trạng thái kernel. Trên Linux có thể dùng `top`, `free`, `vmstat`, `iostat`, `dmesg` và công cụ giám sát phần cứng.
-- **Máy ảo:** kiểm tra tài nguyên từ bên trong guest và từ hypervisor. Một VM có thể thấy CPU rảnh trong guest nhưng vẫn bị chờ vì host tranh chấp CPU; RAM guest còn trống không đồng nghĩa host còn đủ RAM để cấp phát. Theo dõi vCPU ready/steal time, ballooning, storage latency và network drops.
-- **Container:** kiểm tra giới hạn và mức dùng thực tế của cgroup, trạng thái OOM, số tiến trình, filesystem layer và network namespace. Các lệnh như `docker stats`, `docker inspect` hoặc đọc thông tin cgroup trên Linux giúp xác định container bị giới hạn ở đâu.
+- **Physical machine:** inspect CPU, RAM, swap, I/O, temperatures, hardware errors, drivers, and kernel state. On Linux, tools like `top`, `free`, `vmstat`, `iostat`, `dmesg`, and hardware monitors help.
+- **Virtual machine:** inspect resources from both inside the guest and the hypervisor. A VM may show idle CPU inside the guest yet still stall due to host CPU contention; free guest RAM does not guarantee host RAM availability. Track vCPU ready/steal time, ballooning, storage latency, and network drops.
+- **Container:** inspect cgroup limits and actual usage, OOM status, process counts, filesystem layers, and network namespaces. Commands like `docker stats`, `docker inspect`, or reading Linux cgroup files pinpoint where a container is constrained.
 
-Ví dụ, nếu một container liên tục bị OOM kill, hãy kiểm tra giới hạn memory và mức dùng của tiến trình trong cgroup. Tăng RAM của máy vật lý không chắc giải quyết được nếu container vẫn có memory limit thấp. Tương tự, tăng vCPU của VM không chắc cải thiện hiệu năng nếu host đang quá tải hoặc workload bị nghẽn I/O.
+For example, if a container keeps getting OOM-killed, check its cgroup memory limit and process memory usage. Adding RAM to the physical machine will not fix it if the container keeps a low memory limit. Similarly, adding vCPUs to a VM will not necessarily improve performance if the host is overloaded or the workload is I/O-bound.
 
-## 13. Tình huống tổng hợp
+## 13. Comprehensive Scenario
 
-Một nhóm phát triển có ba workload: dịch vụ web, hệ thống phân tích cần kernel tùy biến và môi trường chạy mã do người dùng tải lên.
+A development team has three workloads: a web service, an analytics system needing a custom kernel, and an execution environment for user-uploaded code.
 
-- Dịch vụ web gồm nhiều thành phần stateless, cần triển khai thường xuyên và tự động tăng/giảm số bản sao. Container trên một cụm VM worker là lựa chọn hợp lý: image giúp tái lập môi trường, bộ điều phối thay thế instance lỗi và VM cung cấp miền kernel riêng cho từng worker host.
-- Hệ thống phân tích cần module kernel hoặc cấu hình kernel riêng. Đặt workload trong VM có guest OS phù hợp giúp nhóm tự quản lý kernel mà không thay đổi kernel host của các dịch vụ khác.
-- Mã do người dùng tải lên có thể không đáng tin cậy. Chạy nó với quyền hạn chế trong container đơn thuần có thể chưa đủ nếu các tenant dùng chung kernel. Một VM hoặc sandbox tăng cường cô lập, giới hạn mạng và tài nguyên, cùng cơ chế hủy môi trường sau khi chạy sẽ tạo ranh giới phù hợp hơn.
+- The web service consists of stateless components needing frequent deployments and automatic scaling. Containers on a cluster of worker VMs fit well: images ensure reproducible environments, an orchestrator replaces failed instances, and VMs establish separate kernel domains per worker host.
+- The analytics system requires custom kernel modules or kernel tuning. Placing it in a VM with a suitable guest OS lets the team manage its kernel without changing the host kernel shared by other services.
+- User-uploaded code may be untrusted. Running it merely with restricted permissions in a plain container may be insufficient if tenants share a kernel. A VM or hardened sandbox with strict network/resource limits and post-run environment teardown provides a more suitable boundary.
 
-Ba workload có thể cùng chạy trên một hạ tầng vật lý nhưng cần các ranh giới khác nhau. Quyết định kiến trúc không chỉ dựa vào tốc độ khởi động hay kích thước image; nó phải tính đến kernel, mức tin cậy, quyền truy cập thiết bị, phạm vi ảnh hưởng khi có lỗi và cách vận hành lâu dài.
+All three workloads can run on the same physical infrastructure yet require different boundaries. Architectural decisions depend not only on startup speed or image size, but also on kernels, trust levels, device access, failure blast radius, and long-term operations.
 
-## Kết luận
+## Conclusion
 
-Máy vật lý là nền tảng phần cứng thật. Máy ảo dùng hypervisor để tạo phần cứng ảo và chạy guest OS với kernel riêng. Container dùng các cơ chế cô lập của hệ điều hành để chạy tiến trình với user space riêng nhưng thường chia sẻ kernel host. Khác biệt về ranh giới thực thi giải thích sự khác nhau về mức cô lập, tính tương thích, mật độ, hiệu năng và phạm vi ảnh hưởng khi có sự cố.
+A physical machine provides real hardware. A virtual machine uses a hypervisor to create virtual hardware and run a guest OS with its own kernel. A container uses operating system isolation mechanisms to run processes with separate user spaces while generally sharing the host kernel. Differences in execution boundaries explain differences in isolation strength, compatibility, density, performance, and incident blast radius.
 
-Hãy chọn máy vật lý khi cần kiểm soát phần cứng trực tiếp; chọn VM khi cần kernel và miền tin cậy riêng; chọn container khi cần đóng gói, triển khai nhanh và chia sẻ kernel là phù hợp. Trong nhiều hệ thống, kết hợp VM và container đem lại cân bằng giữa cô lập và hiệu quả vận hành.
+Choose physical machines when direct hardware control is required; choose VMs when dedicated kernels and separate trust domains are needed; choose containers when fast packaging, rapid deployment, and kernel sharing are appropriate. In many systems, combining VMs and containers strikes a balance between isolation and operational efficiency.

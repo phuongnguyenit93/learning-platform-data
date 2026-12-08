@@ -1,51 +1,51 @@
-# Xác minh consumer hoạt động với cả source build lẫn artifact đã phát hành trong Gradle
+# Verifying That a Consumer Works with Both Source Builds and Published Artifacts in Gradle
 
-## 1. Vì sao phải kiểm tra hai đường tiêu thụ?
+## 1. Why Verify Both Consumption Paths?
 
-Một thư viện Java do nhóm A phát triển được nhóm B sử dụng qua tọa độ Maven, ví dụ `dev.example:greeting-lib:1.0.0`. Khi hai nhóm cùng sửa code, Gradle **composite build** giúp consumer thử ngay library ở local source mà không phải publish trung gian. Điều này rất tiện, nhưng có một rủi ro quan trọng:
+A Java library developed by team A is consumed by team B via Maven coordinates, such as `dev.example:greeting-lib:1.0.0`. While both teams edit code together, Gradle **composite builds** let the consumer immediately test against the library's local source without intermediate publishing. That is very convenient, yet carries an important risk:
 
-> **Consumer chạy tốt với source build chưa chứng minh consumer chạy tốt với artifact đã phát hành.**
+> **A consumer succeeding against a source build does not prove the consumer works against the published artifact.**
 
-Ở source mode, Gradle có thể thay dependency module bằng **project từ included build**. Ở binary mode, Gradle giải quyết **JAR, POM và Gradle Module Metadata** từ repository. Hai đường có thể khác nhau về classes, resource đóng gói, outgoing variants, API/runtime dependencies, artifact classifier, publication customizations, bytecode target và version thực tế.
+In source mode, Gradle replaces the module dependency with a **project from the included build**. In binary mode, Gradle resolves **JAR, POM, and Gradle Module Metadata** from a repository. The two paths can differ in packaged classes, resources, outgoing variants, API/runtime dependencies, artifact classifiers, publication customizations, bytecode targets, and effective versions.
 
-Một số tình huống hay gặp:
+Common real-world scenarios:
 
-- Consumer compile/run thành công khi `includeBuild("../producer")` nhưng thất bại khi tải published JAR: file JAR thiếu class/resource.
-- Source code mới nhất đã sửa một method, nhưng artifact `1.0.0` trong repository vẫn là phiên bản cũ.
-- Publication POM vô tình thiếu một transitively required dependency dù project-to-project dependency hoạt động.
-- Binary JAR có bytecode Java 21 nhưng consumer production cần Java 17.
-- Plugin/custom publication tạo khác artifact so với `default` project variant mà composite build dùng.
-- Consumer test đang chạy local source vì dependency substitution dù developer tưởng đã kiểm bản published.
-- Một dependency version được ghi `1.0.0` nhưng included source project là code `1.1.0-SNAPSHOT`: mặc định substitution dựa vào group/name, không chứng minh source đúng release tag.
+- Consumer compiles and runs cleanly with `includeBuild("../producer")`, yet fails when fetching the published JAR because the JAR is missing a class or resource.
+- Latest source code fixed a method, yet the `1.0.0` artifact in the repository is still an older build.
+- The published POM accidentally omits a transitively required dependency even though project-to-project dependency resolution works.
+- The binary JAR contains Java 21 bytecode while production consumers require Java 17.
+- A plugin or custom publication produces a different artifact from the `default` project variant used by composite builds.
+- Consumer tests appear to test the published binary while actually running local source due to active dependency substitution.
+- A dependency version is written as `1.0.0` while the included source project contains `1.1.0-SNAPSHOT` code: default substitution matches by group/name and does not prove the source matches the release tag.
 
-**Mục tiêu:** kiểm chứng một consumer Java hoạt động ở **cả hai chế độ độc lập**, xác nhận mode thực tế được sử dụng và so sánh contract/metadata trước khi ra quyết định phát hành.
+**Goal:** verify a Java consumer works in **both independent modes**, confirm which mode was actually resolved, and compare contracts/metadata before making a release decision.
 
-Bài thuộc nhóm **Composite build** của module **Build Tool Gradle**. Ví dụ xuyên suốt sử dụng **Java 17**, Gradle Kotlin DSL, một producer `greeting-lib`, một consumer `consumer-app` và một **Maven repository local riêng** nằm trong workspace; không cần tài khoản Maven Central.
+This lesson belongs to the **Composite build** group of module **Build Tool Gradle**. Throughout, examples use **Java 17**, Gradle Kotlin DSL, a producer `greeting-lib`, a consumer `consumer-app`, and an **isolated local Maven repository** inside the workspace; no Maven Central account is required.
 
-### 1.1. Kết quả học tập
+### 1.1. Learning Outcomes
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt root build, included build, project dependency và published module dependency.
-2. Giải thích Gradle dependency substitution mặc định theo `group:name`.
-3. Dựng producer Java library có `java-library`, `maven-publish` và artifact `1.0.0`.
-4. Tạo consumer dùng **cùng một dependency notation** trong cả source và published mode.
-5. Điều khiển mode bằng `-PsourceMode=true/false` ở `settings.gradle.kts`.
-6. Publish producer vào repository local và chạy consumer bằng binary dependency thật.
-7. Include source producer vào composite rồi chạy đúng consumer bằng substituted project.
-8. Dùng `dependencies` và `dependencyInsight` để chứng minh Gradle đang chọn file published hay included project.
-9. Viết smoke/contract test có stdout cố định và exit status khác 0 nếu kết quả sai.
-10. Xây release gate trên CI gồm source consumer test, binary consumer test, metadata/bytecode verification.
-11. Phát hiện trường hợp composite pass nhưng publication fail, và trường hợp binary pass nhưng source fail.
-12. Hiểu giới hạn của composite: publication-specific variants, POM customization, classifiers, version semantics.
-13. Cấu hình explicit substitution hoặc tắt global substitution rules cho một configuration khi cần.
-14. Tránh cache/repository/CI settings khiến bài kiểm tra binary chỉ là source test ngụy trang.
+1. Distinguish root build, included build, project dependency, and published module dependency.
+2. Explain default Gradle dependency substitution by `group:name`.
+3. Set up a Java library producer with `java-library`, `maven-publish`, and artifact `1.0.0`.
+4. Build a consumer using the **exact same dependency notation** in both source and published modes.
+5. Toggle modes using `-PsourceMode=true/false` in `settings.gradle.kts`.
+6. Publish the producer to a local repository and run the consumer against the real binary dependency.
+7. Include the producer source in a composite and run the exact same consumer against the substituted project.
+8. Use `dependencies` and `dependencyInsight` to prove whether Gradle selected the published file or the included project.
+9. Write smoke/contract tests with deterministic stdout and non-zero exit status on mismatch.
+10. Build a CI release gate combining source consumer tests, binary consumer tests, and metadata/bytecode verification.
+11. Detect cases where composite passes yet publication fails, and where binary passes yet source fails.
+12. Understand composite limitations: publication-specific variants, POM customization, classifiers, and version semantics.
+13. Configure explicit substitution or disable global substitution rules for a configuration when needed.
+14. Avoid cache/repository/CI settings that turn a binary test into a disguised source test.
 
-## 2. Hai chế độ kiểm thử khác nhau ở đâu?
+## 2. How Do the Two Verification Modes Differ?
 
-### 2.1. Source mode qua composite build
+### 2.1. Source Mode via Composite Build
 
-Ví dụ consumer khai báo:
+For example, the consumer declares:
 
 ~~~kotlin
 dependencies {
@@ -59,13 +59,13 @@ Settings:
 includeBuild("../producer")
 ~~~
 
-Nếu included build cung cấp project có `group=dev.example` và `name=greeting-lib`, Gradle mặc định thay module dependency bằng project từ source build. Gradle biên dịch producer theo task graph và đưa output vào compile/runtime classpaths của consumer.
+If the included build provides a project with `group=dev.example` and `name=greeting-lib`, Gradle substitutes the module dependency with the project from the source build by default. Gradle compiles the producer via the task graph and adds its outputs to the consumer's compile/runtime classpaths.
 
-Điều này hữu ích khi phát triển song song, debug source code mới nhất, không phải publish từng lần sửa. Nó **không tự kiểm tra POM/JAR trong Maven repository**.
+This is great for parallel development and debugging latest source without publishing after every edit. It **does not automatically verify the POM/JAR in a Maven repository**.
 
-### 2.2. Binary/published mode
+### 2.2. Binary/Published Mode
 
-Cùng consumer dependency:
+Same consumer dependency:
 
 ~~~kotlin
 dependencies {
@@ -73,7 +73,7 @@ dependencies {
 }
 ~~~
 
-Nhưng consumer **không include producer build** hoặc có configuration tắt global composite substitution. Gradle giải quyết module từ repository:
+Yet the consumer **does not include the producer build** (or uses a configuration disabling global composite substitution). Gradle resolves the module from a repository:
 
 ~~~text
 dev/example/greeting-lib/1.0.0/
@@ -82,36 +82,36 @@ dev/example/greeting-lib/1.0.0/
 └── greeting-lib-1.0.0.module
 ~~~
 
-Thư mục trên mô tả các **đầu ra chính** của Maven Publish khi module metadata được xuất bản; có thể còn files `.sha1`, `.sha256` và sources JAR. Test này kiểm đúng artifacts/metadata mà một consumer bên ngoài nhận.
+The directory above shows the **primary outputs** of Maven Publish when module metadata is published; `.sha1`, `.sha256`, and sources JAR files may also be present. This test exercises the exact artifacts and metadata an external consumer receives.
 
-### 2.3. Bảng so sánh
+### 2.3. Comparison Table
 
-| Tiêu chí | Source mode (composite) | Binary mode (published) |
+| Criterion | Source mode (composite) | Binary mode (published) |
 | --- | --- | --- |
 | Dependency declaration | `group:name:version` | `group:name:version` |
-| Source resolved from | Included build project | Maven/Ivy repository |
-| Compile input | Producer project output/variants | Published JAR và module metadata |
-| Source changes local | Có thể áp ngay sau rebuild | Không tác động tới bản đã publish |
-| Publication POM được dùng | Thông thường không | Có, tùy Gradle metadata selection |
-| Version string bảo đảm tag trùng? | Không | Trỏ module version cụ thể |
-| Khả năng phát hiện missing publication resource | Có thể bỏ sót | Có thể phát hiện bằng runtime test |
-| Khả năng phát hiện source regression chưa publish | Có | Không nếu binary không đổi |
-| Tốc độ inner-loop | Thuận tiện, không cần publish | Cần có artifact sẵn |
-| Dùng làm release gate | Một nửa của kiểm chứng | Nửa còn lại bắt buộc |
+| Resolved from | Included build project | Maven/Ivy repository |
+| Compile input | Producer project outputs/variants | Published JAR and module metadata |
+| Local source edits | Applied immediately on rebuild | No effect on already-published binary |
+| Publication POM used? | Typically no | Yes, depending on Gradle metadata selection |
+| Version string guarantees matching tag? | No | Targets exact module version |
+| Catches missing publication resources? | Can miss them | Catches via runtime tests |
+| Catches unpublished source regressions? | Yes | No if binary is unchanged |
+| Inner-loop speed | Convenient, no publish needed | Requires artifact already published |
+| Role in release gate | Half of verification | Mandatory other half |
 
-**Kết luận quan trọng:** Không cho rằng source và binary tương đương chỉ vì cùng tọa độ dependency trong build script.
+**Important takeaway:** Never assume source and binary are equivalent merely because the dependency coordinates in the build script are identical.
 
-## 3. Composite build khác multi-project build
+## 3. Composite Builds vs. Multi-Project Builds
 
-### 3.1. Multi-project build
+### 3.1. Multi-Project Build
 
-Trong một build có:
+In a build with:
 
 ~~~kotlin
 include(":api", ":app")
 ~~~
 
-consumer có thể dùng:
+the consumer can use:
 
 ~~~kotlin
 dependencies {
@@ -119,17 +119,17 @@ dependencies {
 }
 ~~~
 
-Đây là project dependency **trong cùng build**.
+This is a project dependency **within the same build**.
 
-### 3.2. Composite build
+### 3.2. Composite Build
 
-Trong consumer settings:
+In consumer settings:
 
 ~~~kotlin
 includeBuild("../producer")
 ~~~
 
-`producer` là **một build độc lập**, có `settings.gradle.kts`/`build.gradle.kts` riêng. Trong consumer build, **không** sử dụng `project(":producer")` để tham chiếu một project thuộc included build. Đúng là:
+`producer` is an **independent build** with its own `settings.gradle.kts`/`build.gradle.kts`. In the consumer build, **do not** use `project(":producer")` to refer to a project inside the included build. The right way is:
 
 ~~~kotlin
 dependencies {
@@ -137,71 +137,71 @@ dependencies {
 }
 ~~~
 
-Gradle đối chiếu external module coordinates với projects do included build cung cấp rồi thực hiện substitution.
+Gradle matches external module coordinates against projects supplied by the included build and performs substitution.
 
-### 3.3. included build không tự chia sẻ mọi cấu hình
+### 3.3. Included Builds Do Not Automatically Share Configuration
 
-Producer build và consumer build có thể có:
+Producer and consumer builds can have:
 
-- Repositories khác nhau.
-- Version catalogs khác nhau.
-- `gradle.properties` riêng.
-- Plugins, source sets và toolchains riêng.
-- Task paths, group/name/version và CI policies riêng.
+- Different repositories.
+- Different version catalogs.
+- Separate `gradle.properties`.
+- Separate plugins, source sets, and toolchains.
+- Separate task paths, groups/names/versions, and CI policies.
 
-Dù chạy cùng Gradle invocation trong composite, chúng vẫn là **các builds riêng**. Đừng giả định root consumer `repositories { ... }` đã thêm repository cho included producer build. CLI project properties có cơ chế truyền vào cả build tree theo Gradle, nhưng file `gradle.properties` của một build không phải cấu hình dùng chung vô điều kiện cho các build khác.
+Even when running in the same Gradle invocation under a composite, they remain **separate builds**. Never assume root consumer `repositories { ... }` added a repository for the included producer build. CLI project properties propagate across the build tree per Gradle rules, whereas one build's `gradle.properties` file is not an unconditionally shared configuration for other builds.
 
-## 4. Điều kiện để default dependency substitution hoạt động
+## 4. Conditions for Default Dependency Substitution to Work
 
-Gradle composite build mặc định phát hiện project theo:
+By default, Gradle composite builds match projects by:
 
 ~~~text
 project.group + ":" + project.name
 ~~~
 
-Nếu consumer yêu cầu:
+If the consumer requests:
 
 ~~~text
 dev.example:greeting-lib:1.0.0
 ~~~
 
-thì producer phải cung cấp project có:
+then the producer must supply a project with:
 
 ~~~text
 group = dev.example
 project name = greeting-lib
 ~~~
 
-**Mặc định Gradle chọn theo group:name, không yêu cầu source project.version bằng dependency version**. Đây là một điểm cực kỳ dễ gây hiểu nhầm khi kiểm release.
+**By default, Gradle matches on group:name without requiring source `project.version` to equal the dependency version**. This is a critical point easily misunderstood during release verification.
 
-### 4.1. Tên thư mục không nhất thiết là project name
+### 4.1. Directory Name Is Not Necessarily Project Name
 
-Producer có thư mục `producer/` nhưng settings khai:
+The producer lives in `producer/`, yet settings declares:
 
 ~~~kotlin
 rootProject.name = "greeting-lib"
 ~~~
 
-Project name là `greeting-lib`, dù directory name là `producer`. Nếu bỏ tên này và Gradle lấy mặc định `producer`, dependency `dev.example:greeting-lib` có thể không được auto-substitute.
+The project name is `greeting-lib`, even though the directory name is `producer`. If you omit this line and let Gradle default to `producer`, dependency `dev.example:greeting-lib` will not auto-substitute.
 
-### 4.2. Group phải đúng
+### 4.2. Group Must Match
 
-Trong producer:
+In the producer:
 
 ~~~kotlin
 group = "dev.example"
 version = "1.0.0"
 ~~~
 
-Nếu để group mặc định `unspecified`/`undefined`, composite có thể không tìm được match dự kiến. Kiểm `group`, `project.name` và publication coordinates thực tế.
+If left at default `unspecified`/`undefined`, the composite will not find the expected match. Check `group`, `project.name`, and actual publication coordinates.
 
-### 4.3. Publication coordinates có thể khác project identity
+### 4.3. Publication Coordinates Can Differ from Project Identity
 
-Nếu publication đặt `artifactId = "greeting-api"` còn project name là `greeting-lib`, default substitution theo group:name **không tự match** artifact mới. Khi đó có thể cần explicit substitution, hoặc đổi identity để nhất quán. Đây là lý do phải test **đúng publication**.
+If a publication sets `artifactId = "greeting-api"` while the project name is `greeting-lib`, default substitution by group:name **will not match** the new artifact automatically. You will need explicit substitution or aligned identities. This is another reason to test the **exact publication**.
 
-## 5. Project thực hành: hai builds, một Maven repository local
+## 5. Practice Project: Two Builds, One Local Maven Repository
 
-Cây thư mục:
+Directory tree:
 
 ~~~text
 consumer-source-binary-lab/
@@ -214,36 +214,36 @@ consumer-source-binary-lab/
 │   ├── build.gradle.kts
 │   └── src/main/java/dev/example/consumer/Main.java
 └── repo/
-    └── (Maven publication được tạo khi publish)
+    └── (Maven publication created on publish)
 ~~~
 
-Ở đây:
+Here:
 
-- `producer` là **source build** của library.
-- `consumer` là **application build**.
-- `repo` là **file-based Maven repository** tách khỏi `~/.m2`, Maven Central và Gradle cache.
-- `producer` publish module `dev.example:greeting-lib:1.0.0` vào `repo`.
-- `consumer` dùng đúng module notation ở cả hai mode.
-- `consumer/settings.gradle.kts` chỉ include source producer khi `sourceMode=true`.
-- Một Java program kiểm tra contract ở runtime, thất bại bằng exception nếu library trả kết quả sai.
-- Java 17 toolchain và `--release 17` được khai báo cho cả producer và consumer.
-- Không cần external dependencies hay JUnit để làm bài lab cơ bản.
+- `producer` is the library's **source build**.
+- `consumer` is the **application build**.
+- `repo` is a **file-based Maven repository** isolated from `~/.m2`, Maven Central, and Gradle caches.
+- `producer` publishes module `dev.example:greeting-lib:1.0.0` to `repo`.
+- `consumer` uses the exact same module notation in both modes.
+- `consumer/settings.gradle.kts` includes the producer source only when `sourceMode=true`.
+- A Java program checks the contract at runtime, throwing an exception if the library returns the wrong result.
+- Java 17 toolchain and `--release 17` are configured for both producer and consumer.
+- No external dependencies or JUnit are required for the baseline lab.
 
-**Yêu cầu môi trường:** JDK 17, bản Gradle có hỗ trợ chạy trên JDK tương ứng (ví dụ Gradle 8.5/9.x phù hợp), Internet/caches để có Gradle distribution nếu chưa cài. Bài chỉ dùng core plugins `java-library`, `application`, `maven-publish`, không tải library ngoài.
+**Environment requirements:** JDK 17, a Gradle version supporting that JDK (e.g., compatible Gradle 8.5/9.x), and internet/caches for the Gradle distribution if not yet installed. The lab uses only core plugins `java-library`, `application`, and `maven-publish`, fetching no external libraries.
 
-## 6. Producer: settings.gradle.kts
+## 6. Producer: `settings.gradle.kts`
 
-Tạo `producer/settings.gradle.kts`:
+Create `producer/settings.gradle.kts`:
 
 ~~~kotlin
 rootProject.name = "greeting-lib"
 ~~~
 
-Tên này là một phần quan trọng của default composite substitution. Nếu producer là một multi-project build thì phải kiểm group/name **của đúng subproject cung cấp artifact**, không chỉ root.
+This name is vital for default composite substitution. If the producer is a multi-project build, verify group/name **of the specific subproject supplying the artifact**, not just the root.
 
-## 7. Producer: build.gradle.kts đầy đủ
+## 7. Producer: Complete `build.gradle.kts`
 
-Tạo `producer/build.gradle.kts`:
+Create `producer/build.gradle.kts`:
 
 ~~~kotlin
 import org.gradle.api.publish.maven.MavenPublication
@@ -285,32 +285,32 @@ publishing {
 }
 ~~~
 
-**Giải thích từng phần:**
+**Part-by-part explanation:**
 
-1. `java-library` cung cấp Java API/implementation separation và `jar`.
-2. `maven-publish` tạo các tasks xuất bản Maven artifacts/metadata.
-3. `group=dev.example` + `rootProject.name=greeting-lib` tạo module identity khớp consumer.
-4. `version=1.0.0` là release version của publication trong lab.
-5. Toolchain 17 chọn javac phù hợp; `options.release=17` tạo bytecode Java 17 và giới hạn Java platform APIs.
-6. `withSourcesJar()` bổ sung sources archive cho consumers; không bắt buộc để chạy demo.
-7. `create<MavenPublication>("lib")` đặt **publication name là `lib`**, vì vậy task publish có tên gắn với `LibPublication`.
-8. `from(components["java"])` publish Java component; metadata chứa API/runtime variants tương ứng.
-9. `name="lab"` đặt **repository name là `lab`**, sinh task có hậu tố `LabRepository`.
-10. `url=uri("../repo")` trỏ tới thư mục `repo` cùng cấp với `producer`. Đây là **sandbox local** cho bài thực hành, không phải Internet repository.
+1. `java-library` provides Java API/implementation separation and `jar`.
+2. `maven-publish` creates tasks to publish Maven artifacts/metadata.
+3. `group=dev.example` + `rootProject.name=greeting-lib` produces a module identity matching the consumer.
+4. `version=1.0.0` is the lab publication's release version.
+5. Toolchain 17 picks an appropriate javac; `options.release=17` emits Java 17 bytecode and restricts Java platform APIs.
+6. `withSourcesJar()` attaches a sources archive for consumers; optional for running the demo.
+7. `create<MavenPublication>("lib")` sets the **publication name to `lib`**, so the publish task name includes `LibPublication`.
+8. `from(components["java"])` publishes the Java component; metadata includes API/runtime variants.
+9. `name="lab"` sets the **repository name to `lab`**, generating a task ending in `LabRepository`.
+10. `url=uri("../repo")` points to the `repo` directory sibling to `producer`. This is a **local sandbox** for the lab, not an internet repository.
 
-**Task để publish:**
+**Publish task:**
 
 ~~~bash
 gradle -p producer publishLibPublicationToLabRepository
 ~~~
 
-Đây là task được Maven Publish plugin sinh từ publication `lib` và repository `lab`. Nếu đổi tên publication/repository, task name sẽ đổi theo.
+This task is generated by the Maven Publish plugin from publication `lib` and repository `lab`. Changing publication/repository names changes the task name accordingly.
 
-**Chú ý về bảo mật:** Không thêm credentials/token vào file build cho repo local. Khi publish lên Maven Central/Artifactory/Nexus trong dự án thật, dùng secret store và quy trình promotion riêng.
+**Security note:** Do not place credentials/tokens into build files for local repos. When publishing to Maven Central/Artifactory/Nexus in real projects, use secret stores and dedicated promotion workflows.
 
-## 8. Producer: Java source đầy đủ
+## 8. Producer: Complete Java Source
 
-Tạo `producer/src/main/java/dev/example/greeting/GreetingService.java`:
+Create `producer/src/main/java/dev/example/greeting/GreetingService.java`:
 
 ~~~java
 package dev.example.greeting;
@@ -325,13 +325,13 @@ public final class GreetingService {
 }
 ~~~
 
-Không có dependency ngoài. Method `greet(String)` là **public static API** mà consumer sẽ compile và thực thi.
+No external dependencies. Method `greet(String)` is the **public static API** that the consumer compiles against and executes.
 
-Với JDK 17, class file thông thường tạo ra có **major version 61**. Nếu consumer runtime Java 17 nhưng library publish bằng Java 21 target (**major 65**), Gradle source-mode test trên JDK 21 có thể pass trong khi runtime Java 17 bị `UnsupportedClassVersionError`. Vì vậy release verification cần xét cả toolchain, bytecode và runtime.
+With JDK 17, normal class files have **major version 61**. If the consumer runtime is Java 17 while the library was published with a Java 21 target (**major 65**), a Gradle source-mode test on JDK 21 might pass while Java 17 runtime throws `UnsupportedClassVersionError`. Release verification must therefore check toolchains, bytecode, and runtime.
 
-## 9. Consumer: settings.gradle.kts bật/tắt source substitution
+## 9. Consumer: `settings.gradle.kts` Toggling Source Substitution
 
-Tạo `consumer/settings.gradle.kts`:
+Create `consumer/settings.gradle.kts`:
 
 ~~~kotlin
 rootProject.name = "consumer-app"
@@ -345,20 +345,20 @@ if (sourceMode) {
 }
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-- `-PsourceMode=true`: consumer tạo composite build với producer source, Gradle có thể substitute `dev.example:greeting-lib`.
-- `-PsourceMode=false` hoặc không truyền property: **không include** producer; dependency phải resolve từ repository.
-- `providers.gradleProperty(...)` đọc project property được truyền qua CLI.
-- `includeBuild("../producer")` là đường **tương đối với consumer settings directory**, không phụ thuộc directory bạn đang đứng khi chạy Gradle.
-- Không dùng `pluginManagement.includeBuild` vì producer ở đây cung cấp **Java library dependency**, không phải Gradle plugin.
-- Không dùng `project(":producer")`: included build không phải subproject của consumer.
+- `-PsourceMode=true`: consumer forms a composite build with the producer source, allowing Gradle to substitute `dev.example:greeting-lib`.
+- `-PsourceMode=false` or omitted: **does not include** the producer; the dependency must resolve from a repository.
+- `providers.gradleProperty(...)` reads the project property passed via CLI.
+- `includeBuild("../producer")` is **relative to the consumer settings directory**, independent of where your terminal runs Gradle.
+- Do not use `pluginManagement.includeBuild` because here the producer supplies a **Java library dependency**, not a Gradle plugin.
+- Do not use `project(":producer")`: an included build is not a consumer subproject.
 
-**Không nên dùng `includeBuild("../producer")` vô điều kiện** nếu mục tiêu là thử published JAR. Nếu include trong cả hai mode, bài test tưởng là binary có thể bị substitution mà không báo rõ.
+**Never use `includeBuild("../producer")` unconditionally** if the goal is testing the published JAR. Including it in both modes can silently substitute the supposed binary test.
 
-## 10. Consumer: build.gradle.kts đầy đủ
+## 10. Consumer: Complete `build.gradle.kts`
 
-Tạo `consumer/build.gradle.kts`:
+Create `consumer/build.gradle.kts`:
 
 ~~~kotlin
 import org.gradle.api.tasks.compile.JavaCompile
@@ -393,19 +393,19 @@ application {
 }
 ~~~
 
-**Điểm đáng chú ý nhất:** Cả source mode và binary mode **đều dùng chính dòng dependency**:
+**Most notable point:** Both source mode and binary mode **use the exact same dependency line**:
 
 ~~~kotlin
 implementation("dev.example:greeting-lib:1.0.0")
 ~~~
 
-Không sửa dependency thành `project(":producer")` trong source mode. Gradle thực hiện module-to-project substitution khi producer included. Nhờ vậy consumer build script phản ánh đúng **public dependency contract** và phép so sánh hai mode có giá trị.
+Do not edit the dependency to `project(":producer")` in source mode. Gradle performs module-to-project substitution when the producer is included. Consequently, the consumer build script reflects the real **public dependency contract**, making the two-mode comparison valid.
 
-`repositories { maven { url = uri("../repo") } }` cho biết local Maven repository được consumer đọc ở binary mode. Khi source mode và substitution match, Gradle không cần lấy module library này từ repo; tuy nhiên build khác/dependencies khác vẫn có thể cần repositories.
+`repositories { maven { url = uri("../repo") } }` configures the local Maven repository read by the consumer in binary mode. In source mode when substitution matches, Gradle does not need to fetch this library module from the repo; other builds/dependencies might still need repositories.
 
-## 11. Consumer: Java source có contract assertion
+## 11. Consumer: Java Source with Contract Assertion
 
-Tạo `consumer/src/main/java/dev/example/consumer/Main.java`:
+Create `consumer/src/main/java/dev/example/consumer/Main.java`:
 
 ~~~java
 package dev.example.consumer;
@@ -431,33 +431,33 @@ public final class Main {
 }
 ~~~
 
-Đây là một **consumer contract smoke test không cần JUnit**:
+This is a **JUnit-free consumer contract smoke test**:
 
-- Compiler phải tìm được `GreetingService` và method `greet(String)`.
-- JVM phải nạp được class và runtime dependencies.
-- Hành vi phải trả đúng chuỗi expected.
-- Nếu output khác, ném `IllegalStateException`, Gradle `run` trả trạng thái failure.
-- Nếu pass, in đúng **một dòng** do chương trình Java phát ra.
+- Compiler must find `GreetingService` and method `greet(String)`.
+- JVM must load the class and runtime dependencies.
+- Behavior must return the expected string.
+- On mismatch, throws `IllegalStateException`, causing Gradle `run` to exit with failure.
+- On pass, prints **one exact line** emitted by the Java program.
 
-Stdout Java dự kiến ở cả hai mode:
+Expected Java stdout in both modes:
 
 ~~~text
 CONTRACT_OK=Hello, consumer!
 ~~~
 
-**Không nhầm:** Gradle task logs có thể hiện thêm `> Task ...`, warning và `BUILD SUCCESSFUL` tùy log level. Dòng trên là payload từ `Main.main`, không phải full Gradle output.
+**Do not confuse:** Gradle task logs may also show `> Task ...`, warnings, and `BUILD SUCCESSFUL` depending on log level. The line above is the payload from `Main.main`, not full Gradle output.
 
-## 12. Chạy thử binary/published mode đúng cách
+## 12. Running Binary/Published Mode Properly
 
-Đứng tại thư mục cha `consumer-source-binary-lab` chứa `producer/` và `consumer/`.
+Stand in the parent directory `consumer-source-binary-lab` containing `producer/` and `consumer/`.
 
-### 12.1. Publish artifact vào Maven repository local
+### 12.1. Publish the Artifact to the Local Maven Repository
 
 ~~~bash
 gradle -p producer publishLibPublicationToLabRepository
 ~~~
 
-Sau khi task pass, repository local chứa tối thiểu các artifacts/metadata chính theo layout Maven, ví dụ:
+After the task passes, the local repository contains at minimum the primary artifacts/metadata under Maven layout, e.g.:
 
 ~~~text
 repo/dev/example/greeting-lib/1.0.0/
@@ -467,63 +467,63 @@ repo/dev/example/greeting-lib/1.0.0/
 └── greeting-lib-1.0.0-sources.jar
 ~~~
 
-Có thể có checksum files, Maven metadata và khác biệt nhỏ theo Gradle version. Không dùng cây trên như bằng chứng rằng task đã chạy: **kiểm file thật**.
+Checksum files, Maven metadata, and minor variations by Gradle version may also exist. Do not treat the tree above as proof the task ran: **inspect the actual files**.
 
-### 12.2. Chạy consumer với sourceMode=false
+### 12.2. Run the Consumer with `sourceMode=false`
 
 ~~~bash
 gradle -p consumer -PsourceMode=false clean run --quiet
 ~~~
 
-Ở chế độ này consumer settings không `includeBuild("../producer")`, nên Gradle phải resolve `dev.example:greeting-lib:1.0.0` từ `repo`. Khi artifact vừa publish như dự kiến, stdout của Java program là:
+In this mode, consumer settings does not call `includeBuild("../producer")`, so Gradle must resolve `dev.example:greeting-lib:1.0.0` from `repo`. When the freshly published artifact matches expectations, the Java program prints:
 
 ~~~text
 CONTRACT_OK=Hello, consumer!
 ~~~
 
-Nếu chưa publish, có thể gặp:
+If not yet published, Gradle reports:
 
 ~~~text
 Could not find dev.example:greeting-lib:1.0.0
 ~~~
 
-Đây là **dấu hiệu đúng** rằng binary mode đang cần artifact repository. Đừng “sửa” bằng cách bật source substitution: điều đó làm phép kiểm artifact mất ý nghĩa.
+This is the **right signal** that binary mode actually requires the repository artifact. Never “fix” it by turning on source substitution: that defeats the artifact check.
 
-### 12.3. Chạy chỉ binary compile trước
+### 12.3. Run Binary Compile Only First
 
 ~~~bash
 gradle -p consumer -PsourceMode=false clean compileJava
 ~~~
 
-Lệnh kiểm consumer public API compile được khi chỉ có published library. Sau đó `run` kiểm runtime behavior.
+Verifies the consumer's public API compiles against the published library alone. Then `run` verifies runtime behavior.
 
-### 12.4. Dùng file repository riêng để tránh ngộ nhận
+### 12.4. Using an Isolated File Repository Prevents False Positives
 
-Bài lab **không** khai báo `mavenLocal()` hay `mavenCentral()` trong consumer. Điều này có lợi:
+The lab **does not** declare `mavenLocal()` or `mavenCentral()` in the consumer. Benefits:
 
-- Không lấy nhầm module cùng tọa độ từ cache của repository khác.
-- Không dùng snapshot cũ trong `~/.m2/repository`.
-- Dễ xem published POM/module/JAR trực tiếp.
-- Không cần quyền upload Internet.
+- Avoids accidentally picking up a matching module from another repository's cache.
+- Avoids stale snapshots lingering in `~/.m2/repository`.
+- Makes inspecting published POM/module/JAR files straightforward.
+- Needs no internet upload permissions.
 
-Gradle vẫn có dependency caches và execution caches. Nhưng khi không include build và repository chỉ trỏ local `repo`, module có nguồn resolution xác định hơn; dùng `dependencyInsight` để xác thực khi có nghi ngờ.
+Gradle still maintains dependency and execution caches. Still, with no included build and the repository pointing solely to local `repo`, the resolution source is far more deterministic; run `dependencyInsight` to confirm whenever in doubt.
 
-## 13. Chạy thử source/composite mode
+## 13. Running Source/Composite Mode
 
-Không cần publish lại source mỗi lần sửa.
+No need to republish source after edits.
 
 ~~~bash
 gradle -p consumer -PsourceMode=true clean run --quiet
 ~~~
 
-Settings sẽ include producer build. Gradle phát hiện project:
+Settings includes the producer build. Gradle detects the project:
 
 ~~~text
 group = dev.example
 project name = greeting-lib
 ~~~
 
-và substitute module dependency:
+and substitutes the module dependency:
 
 ~~~text
 dev.example:greeting-lib:1.0.0
@@ -532,51 +532,51 @@ dev.example:greeting-lib:1.0.0
 included build :producer / project : (greeting-lib)
 ~~~
 
-Đây là **sơ đồ logic**, không phải output của lệnh Gradle. Gradle lập task graph để build producer khi consumer cần classes/artifact, rồi chạy app.
+This is a **logical diagram**, not Gradle command output. Gradle builds the producer in the task graph whenever the consumer needs classes/artifacts, then runs the app.
 
-Stdout Java của consumer vẫn:
+Consumer Java stdout remains:
 
 ~~~text
 CONTRACT_OK=Hello, consumer!
 ~~~
 
-**Quan trọng:** Hai chế độ cho cùng stdout không chứng minh chúng tải cùng file JAR. Để xác minh mode, xem dependency graph và selection reason (mục 14) hoặc thực hiện negative-control experiment (mục 16).
+**Important:** Both modes printing identical stdout does not prove they loaded the same JAR file. To verify which mode ran, inspect the dependency graph and selection reason (section 14) or run the negative-control experiment (section 16).
 
-### 13.1. Vì sao dependency version không bảo vệ source mode?
+### 13.1. Why Doesn't the Dependency Version Protect Source Mode?
 
-Trong dependency string consumer có `:1.0.0`, nhưng default composite substitution chủ yếu match **group:name**. Nếu working tree của producer thực ra chứa code đang phát triển cho `1.1.0`, source test vẫn có thể chạy với code mới.
+The consumer's dependency string specifies `:1.0.0`, yet default composite substitution matches primarily by **group:name**. If the producer's working tree actually holds code in development for `1.1.0`, the source test will still run against the new code.
 
-Do đó source mode kiểm **source checkout hiện tại**, không kiểm release `1.0.0`. Muốn đánh giá release candidate, pin đúng commit/tag và kiểm cả binary mode sau publish.
+Therefore, source mode verifies the **current source checkout**, not release `1.0.0`. To evaluate a release candidate, pin the exact commit/tag and test binary mode after publishing.
 
-## 14. Chứng minh từng mode dùng đúng dependency
+## 14. Proving Each Mode Used the Intended Dependency
 
-Một phép thử chỉ đáng tin nếu bạn có bằng chứng **đường resolution thực tế**.
+A test is only trustworthy if you have evidence of the **actual resolution path**.
 
-### 14.1. Dependency graph trong binary mode
+### 14.1. Dependency Graph in Binary Mode
 
 ~~~bash
 gradle -p consumer -PsourceMode=false \
     dependencies --configuration runtimeClasspath
 ~~~
 
-Gradle report sẽ liệt kê module dependency đã resolve. Bạn mong đợi:
+The Gradle report lists the resolved module dependency. You expect:
 
 ~~~text
 dev.example:greeting-lib:1.0.0
 ~~~
 
-Trích đoạn này chỉ minh họa, Gradle thực tế có tree markers, variants và các dòng phụ khác.
+This excerpt is illustrative; real Gradle output includes tree markers, variants, and extra lines.
 
-### 14.2. Dependency graph trong source mode
+### 14.2. Dependency Graph in Source Mode
 
 ~~~bash
 gradle -p consumer -PsourceMode=true \
     dependencies --configuration runtimeClasspath
 ~~~
 
-Lúc này bạn mong thấy dependency được thay thế bằng **project từ included build**, thường report thể hiện `project :producer` hoặc build-tree project path tương ứng. Cách diễn đạt chính xác thay đổi theo Gradle release.
+Now you expect to see the dependency replaced by the **project from the included build**, typically shown as `project :producer` or the corresponding build-tree project path. Exact phrasing varies across Gradle releases.
 
-### 14.3. dependencyInsight cho selection reason
+### 14.3. `dependencyInsight` for Selection Reason
 
 ~~~bash
 gradle -p consumer -PsourceMode=false \
@@ -588,11 +588,11 @@ gradle -p consumer -PsourceMode=true \
     --configuration runtimeClasspath
 ~~~
 
-Trong source mode, hãy tìm dấu hiệu **composite build substitution** / project selection. Trong binary mode, hãy xác nhận module `dev.example:greeting-lib:1.0.0` từ repository, không phải project.
+In source mode, look for indicators of **composite build substitution** / project selection. In binary mode, confirm module `dev.example:greeting-lib:1.0.0` resolved from the repository, not a project.
 
-**Không suy đoán mode chỉ dựa vào output của Java application.** Library source và binary có thể có behavior giống nhau dù Gradle chọn đầu vào khác.
+**Never infer mode solely from Java application output.** Source and binary libraries can behave identically even though Gradle selected different inputs.
 
-### 14.4. Kiểm tra đúng file được published
+### 14.4. Inspecting the Exact Published File
 
 Linux/macOS:
 
@@ -601,7 +601,7 @@ jar --list --file \
     repo/dev/example/greeting-lib/1.0.0/greeting-lib-1.0.0.jar
 ~~~
 
-Tìm class:
+Find the class:
 
 ~~~text
 dev/example/greeting/GreetingService.class
@@ -615,36 +615,36 @@ javap -verbose \
     dev.example.greeting.GreetingService
 ~~~
 
-Tìm:
+Look for:
 
 ~~~text
 minor version: 0
 major version: 61
 ~~~
 
-Đây là **trích đoạn kiểm tra**; `javap -verbose` in thêm constant pool, methods và annotations.
+This is an **inspection excerpt**; `javap -verbose` also prints the constant pool, methods, and annotations.
 
-### 14.5. Đọc Maven POM/Module Metadata
+### 14.5. Reading Maven POM / Module Metadata
 
-Trên Linux/macOS:
+On Linux/macOS:
 
 ~~~bash
 cat repo/dev/example/greeting-lib/1.0.0/greeting-lib-1.0.0.pom
 cat repo/dev/example/greeting-lib/1.0.0/greeting-lib-1.0.0.module
 ~~~
 
-Trên Windows PowerShell:
+On Windows PowerShell:
 
 ~~~powershell
 Get-Content .\repo\dev\example\greeting-lib\1.0.0\greeting-lib-1.0.0.pom
 Get-Content .\repo\dev\example\greeting-lib\1.0.0\greeting-lib-1.0.0.module
 ~~~
 
-Kiểm `groupId`/`artifactId`/`version`, dependency scopes, variants, JVM target và artifacts. Một JAR tồn tại **không tự chứng minh metadata cho consumer là đúng**.
+Verify `groupId`/`artifactId`/`version`, dependency scopes, variants, JVM target, and artifacts. A JAR existing **does not automatically prove consumer metadata is right**.
 
-## 15. Chạy kiểm thử nhị phân và source tự động bằng Bash
+## 15. Automating Both Binary and Source Checks with Bash
 
-Khi làm release gate, **một lệnh test phải fail nếu một mode fail**, không chỉ chạy tuần tự rồi xem logs thủ công. Trong thư mục cha của `producer` và `consumer`, Bash script:
+For a release gate, **a single test command must fail if either mode fails**, rather than running sequentially and reading logs manually. In the parent directory of `producer` and `consumer`, Bash script:
 
 ~~~bash
 #!/usr/bin/env bash
@@ -652,10 +652,10 @@ set -euo pipefail
 
 expected="CONTRACT_OK=Hello, consumer!"
 
-# Bước 1: tạo published binary vào repository kiểm thử.
+# Step 1: produce published binary in test repository.
 gradle -p producer publishLibPublicationToLabRepository
 
-# Bước 2: chạy consumer trên binary.
+# Step 2: run consumer against binary.
 binary_output="$(
   gradle -q -p consumer -PsourceMode=false --rerun-tasks run
 )"
@@ -664,7 +664,7 @@ if [ "$binary_output" != "$expected" ]; then
   exit 1
 fi
 
-# Bước 3: chạy consumer trên source included build.
+# Step 3: run consumer against included source build.
 source_output="$(
   gradle -q -p consumer -PsourceMode=true --rerun-tasks run
 )"
@@ -677,30 +677,30 @@ printf 'BINARY_MODE=PASS\n'
 printf 'SOURCE_MODE=PASS\n'
 ~~~
 
-**Stdout của ba dòng cuối khi cả hai pass:**
+**Last two stdout lines when both pass:**
 
 ~~~text
 BINARY_MODE=PASS
 SOURCE_MODE=PASS
 ~~~
 
-Gradle publish task có logs riêng trước đó; hai dòng cuối là của script. `--rerun-tasks` giúp chạy lại các tasks liên quan thay vì chỉ thấy `UP-TO-DATE`, phù hợp bài kiểm tra behavior có chủ đích. Nó có thể tốn thời gian; CI thực tế chọn task cache strategy hợp lý theo mục tiêu.
+The Gradle publish task prints its own logs beforehand; the final two lines belong to the script. `--rerun-tasks` forces relevant tasks to re-execute instead of reporting `UP-TO-DATE`, useful for intentional behavioral checks. It takes extra time; real CI chooses an appropriate task cache strategy.
 
-**Không hard-code** script này cho production repository nếu release đã immutable; bài lab publish vào local `repo` và có thể chủ động thay file. Pipeline thực tế cần stage artifact theo version/commit và không overwrite cùng release tọa độ.
+**Do not hardcode** this script against a production repository where releases are immutable; the lab publishes into local `repo` and freely overwrites files. Real pipelines must stage artifacts per version/commit and never overwrite published release coordinates.
 
-## 16. Negative controls: chứng minh hai đường thực sự độc lập
+## 16. Negative Controls: Proving Both Paths Are Truly Independent
 
-Một test dễ bị “pass giả” nếu luôn dùng source. Negative-control experiment làm khác biệt trở nên quan sát được.
+Tests can easily produce a “false pass” if they silently use source. A negative-control experiment makes the difference observable.
 
-### 16.1. Phát hành trước khi sửa source
+### 16.1. Publish Before Editing Source
 
-1. Giữ `GreetingService.greet` trả `"Hello, " + name + "!"`.
-2. Chạy `gradle -p producer publishLibPublicationToLabRepository`.
-3. Chạy consumer binary, xác nhận `CONTRACT_OK=Hello, consumer!`.
+1. Keep `GreetingService.greet` returning `"Hello, " + name + "!"`.
+2. Run `gradle -p producer publishLibPublicationToLabRepository`.
+3. Run consumer binary mode; confirm `CONTRACT_OK=Hello, consumer!`.
 
-### 16.2. Cố tình thay producer source, KHÔNG publish lại
+### 16.2. Intentionally Break Producer Source WITHOUT Republishing
 
-Trong producer source, đổi method:
+In producer source, change the method:
 
 ~~~java
 public static String greet(String name) {
@@ -708,48 +708,48 @@ public static String greet(String name) {
 }
 ~~~
 
-Đây là **đoạn sửa tạm thời, cố tình làm contract sai**; không phải source cuối của project.
+This is a **temporary edit intentionally breaking the contract**; not the project's final source.
 
-### 16.3. Consumer source mode sẽ fail
+### 16.3. Consumer Source Mode Fails
 
 ~~~bash
 gradle -p consumer -PsourceMode=true --rerun-tasks run
 ~~~
 
-App vẫn expected `Hello, consumer!` nhưng local source trả `Hi, consumer!`; vì vậy nó ném:
+The app still expects `Hello, consumer!` while local source returns `Hi, consumer!`, so it throws:
 
 ~~~text
 java.lang.IllegalStateException:
 Contract mismatch: expected=Hello, consumer!, actual=Hi, consumer!
 ~~~
 
-Trên Gradle có thể thêm task failure wrapper và stacktrace; message trên là **nội dung exception quan trọng**, không phải toàn bộ stderr.
+Gradle adds a task failure wrapper and stacktrace; the message above is the **core exception detail**, not full stderr.
 
-### 16.4. Consumer binary mode vẫn pass
+### 16.4. Consumer Binary Mode Still Passes
 
 ~~~bash
 gradle -p consumer -PsourceMode=false --rerun-tasks run --quiet
 ~~~
 
-Vì repo vẫn chứa artifact đã publish **trước khi sửa source**, stdout Java vẫn:
+Because `repo` still holds the artifact published **before the source edit**, Java stdout remains:
 
 ~~~text
 CONTRACT_OK=Hello, consumer!
 ~~~
 
-Nếu binary cũng fail cùng contract mới, kiểm mode setting, selection reason và việc local `repo` có bị publish lại/overwrite không. **Khôi phục producer source** về bản `Hello` sau thí nghiệm.
+If binary mode also fails with the new contract, check mode settings, selection reason, and whether local `repo` was overwritten by a re-publish. **Restore producer source** back to `Hello` after the experiment.
 
-### 16.5. Bài học rút ra
+### 16.5. Lessons Learned
 
-- Source mode thực sự phản ánh working tree.
-- Binary mode thực sự phản ánh published bytes.
-- Cùng dependency coordinates không buộc source working tree giống binary release.
-- Test “hai chế độ đều pass” nên kết hợp dependency graph và artifact identity/checksum, không chỉ nhìn console.
-- Không dùng negative-control sửa source trong production branch; chạy trong sandbox/temporary checkout rồi revert.
+- Source mode genuinely reflects the working tree.
+- Binary mode genuinely reflects published bytes.
+- Identical dependency coordinates do not force the source working tree to match the binary release.
+- A “both modes passed” check should combine dependency graph and artifact identity/checksum inspection, not just console output.
+- Never apply negative-control source edits on a production branch; run them in a sandbox/temporary checkout and revert.
 
-## 17. PowerShell: kiểm cả hai mode trên Windows
+## 17. PowerShell: Verifying Both Modes on Windows
 
-Khi có Gradle trong PATH và đang đứng ở thư mục cha:
+With Gradle on PATH and standing in the parent directory:
 
 ~~~powershell
 $expected = "CONTRACT_OK=Hello, consumer!"
@@ -775,17 +775,17 @@ Write-Output "BINARY_MODE=PASS"
 Write-Output "SOURCE_MODE=PASS"
 ~~~
 
-Trong PowerShell 5.1, `Out-String` giúp thu output ở dạng chuỗi; `Trim()` loại newline cuối. Đừng dùng riêng phép so output mà bỏ kiểm `$LASTEXITCODE`: Gradle có thể fail nhưng để lại một dòng stdout trùng expected trong trường hợp bất thường.
+In PowerShell 5.1, `Out-String` captures output as a single string; `Trim()` removes trailing newlines. Never rely solely on string comparison without checking `$LASTEXITCODE`: in unusual failures Gradle might fail while leaving an expected line on stdout.
 
-Windows classpath separator khi chạy Java trực tiếp là `;` thay vì dấu `:` trên Unix. Bài lab dùng Gradle Application task nên Gradle tự dựng classpath thích hợp.
+Windows classpath separator when running Java directly is `;` instead of `:` on Unix. The lab uses Gradle's Application task, so Gradle constructs the appropriate classpath automatically.
 
-## 18. Java 17 chạy độc lập với javac/java
+## 18. Standalone Java 17 with `javac`/`java`
 
-Để tách vấn đề Gradle config khỏi Java source, bạn có thể compile hai classes trực tiếp bằng JDK17.
+To separate Gradle configuration issues from Java source issues, compile both classes directly using JDK 17.
 
 ### 18.1. Linux/macOS
 
-Từ thư mục cha:
+From the parent directory:
 
 ~~~bash
 mkdir -p out/producer out/consumer
@@ -799,7 +799,7 @@ javac --release 17 -cp out/producer -d out/consumer \
 java -cp out/producer:out/consumer dev.example.consumer.Main
 ~~~
 
-Stdout chính xác:
+Exact stdout:
 
 ~~~text
 CONTRACT_OK=Hello, consumer!
@@ -818,93 +818,93 @@ javac --release 17 -cp out\producer -d out\consumer consumer\src\main\java\dev\e
 java -cp "out\producer;out\consumer" dev.example.consumer.Main
 ~~~
 
-Stdout giống trên.
+Stdout matches above.
 
-**Giới hạn:** Các lệnh `javac/java` chỉ xác minh source contract khi library class đến từ source file; **không chứng minh** POM/Module Metadata hoặc published artifact. Phải làm bài `gradle -p consumer -PsourceMode=false run` để kiểm binary thật.
+**Boundary:** `javac/java` commands only verify the source contract when library classes come from source files; **they do not prove** POM/Module Metadata or published artifacts. You must run `gradle -p consumer -PsourceMode=false run` to verify the real binary.
 
-## 19. Khi source mode pass nhưng binary mode fail
+## 19. When Source Mode Passes Yet Binary Mode Fails
 
-Đây là trường hợp cốt lõi của bài.
+This is the core scenario of the lesson.
 
-### 19.1. Publication chưa được tạo
+### 19.1. Publication Not Yet Created
 
 ~~~text
 Could not find dev.example:greeting-lib:1.0.0
 ~~~
 
-Kiểm:
+Check:
 
-- Đã chạy `publishLibPublicationToLabRepository` đúng build?
-- Local repo URL của producer và consumer có cùng trỏ thư mục `repo`?
-- group/artifactId/version được publish đúng?
-- Build trên CI đang tìm repository ở workspace khác?
-- Module có bị policy repositories/filter/credentials chặn không?
+- Did you run `publishLibPublicationToLabRepository` on the right build?
+- Do both producer and consumer local repo URLs point to the same `repo` directory?
+- Were group/artifactId/version published accurately?
+- Is CI looking for the repository in a different workspace?
+- Is the module blocked by repository policies/filters/credentials?
 
-**Không** bật sourceMode=true để làm binary test pass; nó bỏ qua artifact.
+**Never** flip `sourceMode=true` to make a binary test pass; that bypasses the artifact.
 
-### 19.2. Published JAR thiếu class
+### 19.2. Published JAR Missing Classes
 
-Producer source có `GreetingService.java`, composite build biên dịch được; publication custom artifact trỏ nhầm JAR thiếu class. Binary consumer compile fail:
+Producer source contains `GreetingService.java`, so composite compiles; a custom publication artifact points to the wrong JAR missing the class. Binary consumer compilation fails:
 
 ~~~text
 package dev.example.greeting does not exist
 ~~~
 
-Kiểm `jar tf`, `publishing { from(components["java"]) }` và publication primary artifact. Nếu một custom `artifact(...)` thay primary JAR, verify đúng producer.
+Inspect `jar tf`, `publishing { from(components["java"]) }`, and the publication's primary artifact. If a custom `artifact(...)` replaced the primary JAR, verify the producer carefully.
 
-### 19.3. Published JAR thiếu resource
+### 19.3. Published JAR Missing Resources
 
-Source build có resource trong `processResources` hoặc classpath, nhưng archive publish bị exclude. Source mode có thể chạy; binary runtime ném `null`/`IOException` vì resource không tồn tại.
+The source build includes resources via `processResources` or classpath, yet the published archive excludes them. Source mode runs fine; binary runtime throws `null`/`IOException` because the resource is missing.
 
-Kiểm:
+Check:
 
 ~~~bash
 jar --list --file repo/dev/example/greeting-lib/1.0.0/greeting-lib-1.0.0.jar
 ~~~
 
-và chạy consumer binary để thực sự nạp resource. Cần release validator ở producer, không chỉ unit test trên source tree.
+and run the binary consumer so it actually loads the resource. You need a release validator on the producer, not just unit tests on the source tree.
 
-### 19.4. Metadata API/runtime dependencies sai
+### 19.4. Wrong API/Runtime Dependency Metadata
 
-Project source có `api(project(...))`/`implementation(...)` đúng; publication POM hoặc Module Metadata bị custom sai khiến external consumer thiếu transitive dependency.
+The source project has `api(project(...))`/`implementation(...)` right; customized POM or Module Metadata broke transitive dependencies for external consumers.
 
-Kiểm generated metadata:
+Inspect generated metadata:
 
 ~~~bash
 gradle -p producer generatePomFileForLibPublication
 gradle -p producer generateMetadataFileForLibPublication
 ~~~
 
-Sau đó inspect `producer/build/publications/lib/pom-default.xml` và `module.json`. Tạo consumer test độc lập để compile/use public API và chạy runtime. Dependency resolution trong source mode và published mode có thể chọn variants khác.
+Then inspect `producer/build/publications/lib/pom-default.xml` and `module.json`. Write an independent consumer test that compiles/uses the public API and runs at runtime. Dependency resolution in source mode and published mode can choose different variants.
 
-### 19.5. Published bytecode target cao hơn
+### 19.5. Higher Published Bytecode Target
 
-Java17 consumer runtime nạp class major65 và lỗi `UnsupportedClassVersionError`. Kiểm `javap -verbose` trên JAR published, đừng chỉ nhìn Java source toolchain. `--release 17` ở consumer **không hạ** bytecode library đã publish.
+A Java 17 consumer runtime loads a major 65 class and fails with `UnsupportedClassVersionError`. Check `javap -verbose` on the published JAR rather than looking only at Java source toolchains. `--release 17` in the consumer **does not downgrade** already-published library bytecode.
 
-### 19.6. POM customization làm behavior khác default project
+### 19.6. POM Customization Causes Behavior Diverging from Project Defaults
 
-Composite substitution nhìn các project variants/default configuration; published module có thể chứa Maven POM/Gradle Module Metadata custom không mirror source project defaults. Khi metadata/artifacts khác, đây là **giới hạn được Gradle ghi nhận**: source mode có thể không phản ánh publication.
+Composite substitution inspects project variants/default configurations; the published module may have customized Maven POM/Gradle Module Metadata that does not mirror source project defaults. When metadata/artifacts differ, this is a **documented Gradle limitation**: source mode may not reflect the publication.
 
-**Không chữa bằng cách ép Gradle luôn substitute rồi tuyên bố artifact pass.** Kiểm binary từ repo và sửa producer publication.
+**Never fix this by forcing Gradle to always substitute and declaring the artifact good.** Verify the binary from the repository and fix the producer publication.
 
-## 20. Khi binary mode pass nhưng source mode fail
+## 20. When Binary Mode Passes Yet Source Mode Fails
 
-Đây cũng là thông tin hữu ích, không có nghĩa release đang lỗi.
+This is also valuable signal, not a sign the release is broken.
 
-- Consumer đang dùng local source với breaking API change chưa publish.
-- Included build cần JDK/plugin/repository riêng chưa có trên máy consumer.
-- Included build không tự nhận version catalog/repository credentials từ consumer.
-- Source working tree ở commit khác release artifact.
-- Producer source module chưa build được, nhưng published `1.0.0` từ trước vẫn tốt.
-- Group/name không match khiến substitution không xảy ra (nếu repo có binary, source mode **có thể pass giả** thay vì fail).
+- Consumer runs against local source containing an unpublished breaking API change.
+- Included build needs its own JDK/plugin/repository missing on the consumer machine.
+- Included build does not automatically inherit version catalogs or repository credentials from the consumer.
+- Source working tree is on a different commit than the released artifact.
+- Producer source module does not compile yet, while previously published `1.0.0` remains healthy.
+- Group/name mismatch prevents substitution from engaging (if the repo has the binary, source mode **may falsely pass** instead of failing).
 
-**Cách xử lý:** phân tách tính hợp lệ của release binary và tính tương thích của source candidate. Xem source compile error, plugin resolution và `dependencyInsight` để biết Gradle có thực sự substitute không. Không thay đổi release metadata chỉ để local source pass.
+**How to handle:** separate validity of the released binary from compatibility of the source candidate. Inspect source compile errors, plugin resolution, and `dependencyInsight` to confirm whether Gradle actually substituted. Never alter release metadata solely to make local source pass.
 
-## 21. Explicit substitution khi coordinates không khớp
+## 21. Explicit Substitution When Coordinates Do Not Match
 
-Giả sử producer project name là `greeting-project`, nhưng publication artifactId là `greeting-lib`. Default substitution theo group/project.name không match.
+Suppose the producer project name is `greeting-project` while its publication artifactId is `greeting-lib`. Default substitution by group/`project.name` does not match.
 
-Trong `consumer/settings.gradle.kts`, khi bật sourceMode, thay block `includeBuild` bằng:
+In `consumer/settings.gradle.kts`, when `sourceMode` is enabled, replace the `includeBuild` block with:
 
 ~~~kotlin
 if (sourceMode) {
@@ -917,38 +917,38 @@ if (sourceMode) {
 }
 ~~~
 
-Đây là **snippet thay thế** cho đoạn `if (sourceMode) { includeBuild("../producer") }` trong mục 9; không thêm cả hai lần `includeBuild`. Nó yêu cầu Gradle map external module `dev.example:greeting-lib` tới **root project `:` của included producer build**.
+This is a **replacement snippet** for `if (sourceMode) { includeBuild("../producer") }` in section 9; do not include `includeBuild` twice. It tells Gradle to map external module `dev.example:greeting-lib` to **root project `:` of the included producer build**.
 
-### 21.1. Không viết project(":greeting-lib") tùy tiện
+### 21.1. Do Not Arbitrarily Write `project(":greeting-lib")`
 
-Trong một **single-project included build**, project path của root là `:`, ngay cả khi `rootProject.name="greeting-lib"`. Với multi-project producer, đường thích hợp có thể là `:lib`. Phải kiểm settings của included build để biết đúng project path.
+In a **single-project included build**, the root project path is `:`, even if `rootProject.name="greeting-lib"`. For a multi-project producer, the right path might be `:lib`. Check the included build's settings to get the exact project path.
 
-### 21.2. Substitution không đối chiếu published version mặc định
+### 21.2. Substitution Does Not Check Published Versions by Default
 
-Explicit mapping `module("dev.example:greeting-lib")` không gắn điều kiện version. Consumer request `1.0.0` có thể nhận source checkout khác version. Đối với release parity, cần thêm gate kiểm commit/tag, group/name/version và published checksum/metadata.
+Explicit mapping `module("dev.example:greeting-lib")` places no constraint on version. A consumer requesting `1.0.0` can receive a source checkout at a different version. For release parity, add gates checking commit/tag, group/name/version, and published checksums/metadata.
 
-### 21.3. Khi nào không nên explicit substitute?
+### 21.3. When Should You Avoid Explicit Substitution?
 
-Nếu group/name của producer đã match module notation, để Gradle tự đăng ký default substitution thường đơn giản hơn. Explicit rules hữu ích khi:
+If the producer's group/name already matches module notation, letting Gradle register default substitution is simpler. Explicit rules are useful when:
 
-- Publication artifactId khác project.name.
-- Có module coordinates legacy cần chuyển sang source project mới.
-- Một build cung cấp module từ subproject với tên không khớp.
-- Muốn giới hạn/mapping rõ dependency substitutions khi composite build lớn.
+- Publication artifactId differs from `project.name`.
+- Legacy module coordinates must redirect to a renamed source project.
+- A build provides a module from a differently named subproject.
+- You want to scope/map dependency substitutions explicitly in a large composite build.
 
-Không thêm mapping “cho chắc” mà không kiểm nó có thay dependency nào khác ngoài chủ đích.
+Never add mappings “just in case” without checking whether they substitute unintended dependencies.
 
-## 22. Muốn thử published artifact trong cùng một composite build
+## 22. Testing the Published Artifact Inside the Same Composite Build
 
-Cách chính trong lab là **không include source producer ở binary mode**. Nhưng có tình huống build lớn luôn include producer và bạn vẫn muốn resolve published module cho một configuration riêng.
+The primary approach in this lab is **not including the producer source in binary mode**. However, in large builds that always include the producer, you may still want to resolve the published module for a specific configuration.
 
-Gradle cung cấp:
+Gradle provides:
 
 ~~~kotlin
 resolutionStrategy.useGlobalDependencySubstitutionRules = false
 ~~~
 
-Ví dụ Kotlin DSL **fragment nâng cao**, ở consumer đã áp `java`/`application`:
+Example **advanced Kotlin DSL fragment**, inside a consumer with `java`/`application` applied:
 
 ~~~kotlin
 import org.gradle.api.attributes.Usage
@@ -968,70 +968,70 @@ val publishedRuntimeClasspath by configurations.creating {
 }
 ~~~
 
-`publishedRuntimeClasspath` thừa hưởng declarations từ runtimeClasspath, nhưng **không áp các global composite substitution rules** vào resolution của configuration mới. Vì vậy nó có thể chọn binary từ Maven repository, trong khi `runtimeClasspath` thông thường vẫn chọn included project.
+`publishedRuntimeClasspath` inherits declarations from runtimeClasspath, yet **does not apply global composite substitution rules** during resolution of this new configuration. Thus it can pick up the binary from the Maven repository while regular `runtimeClasspath` still picks the included project.
 
-**Giới hạn quan trọng:**
+**Important limitations:**
 
-- Đây là fragment minh họa, không phải thay thế `settings.gradle.kts` trong project runnable.
-- Cần có Maven repository chứa artifact đúng.
-- Phải đảm bảo attributes/variant selection đúng runtime expectations của project.
-- Một configuration **không tự biến app `run` task thành published mode**. Để chạy trên configuration riêng, cần task JavaExec/Test launcher với classpath tương ứng và app classes phù hợp, đồng thời tránh compile-time project substitution làm test sai mục đích.
-- Vì vậy **hai Gradle invocations với sourceMode=true/false** của bài lab dễ hiểu và ít nhầm hơn cho release pipeline.
+- This is an illustrative fragment, not a replacement for `settings.gradle.kts` in the runnable project.
+- Requires a Maven repository holding the right artifact.
+- Must ensure attributes/variant selection match the project's runtime expectations.
+- A configuration **does not automatically switch the app's `run` task into published mode**. To run against the separate configuration, you need a JavaExec/Test launcher using that classpath alongside proper app classes, while preventing compile-time project substitution from invalidating the test.
+- Thus, the lab's **two Gradle invocations with `sourceMode=true/false`** are easier to understand and less error-prone for release pipelines.
 
-Đây là cơ chế chính thức hữu ích khi xây advanced consumer tests nhưng không nên thêm complexity khi dùng hai modes ở settings đã đủ.
+This official mechanism is valuable for advanced consumer tests, yet avoid adding that complexity when two modes in settings suffice.
 
-## 23. Phân biệt source compatibility, binary compatibility và publication compatibility
+## 23. Distinguishing Source Compatibility, Binary Compatibility, and Publication Compatibility
 
-### 23.1. Source compatibility
+### 23.1. Source Compatibility
 
-Consumer Java source có thể compile với producer source đang checkout. Ví dụ method `greet(String)` tồn tại trong source module.
+Consumer Java source compiles against the checked-out producer source. For example, method `greet(String)` exists in the source module.
 
-### 23.2. Binary compatibility
+### 23.2. Binary Compatibility
 
-Một consumer đã compile trước đó có thể nạp và gọi method trên published JAR mà không gặp `NoSuchMethodError`, `NoClassDefFoundError` hay `IllegalAccessError`. Source compile success không luôn chứng minh ABI compatibility.
+A previously compiled consumer can load and invoke the method on the published JAR without throwing `NoSuchMethodError`, `NoClassDefFoundError`, or `IllegalAccessError`. Source compile success does not always prove ABI compatibility.
 
-Một kiểm chứng mạnh gồm:
+A thorough check includes:
 
-1. Compile consumer với version cũ đã phát hành.
-2. Chạy compiled consumer class với candidate JAR mới theo chính sách binary compatibility.
-3. Dùng binary compatibility analyzer nếu library có nhiều public APIs.
-4. Chạy smoke/integration tests trên supported JDKs.
+1. Compile the consumer against the older released version.
+2. Run the compiled consumer classes against the new candidate JAR per binary compatibility policy.
+3. Run a binary compatibility analyzer if the library has a broad public API.
+4. Run smoke/integration tests across supported JDKs.
 
-Đây là bài test **bổ sung**: yêu cầu khác với “cùng consumer source compile/run với cả source và published candidate”.
+This is an **additional test**: its requirements differ from “compiling and running the same consumer source against both source and published candidate.”
 
-### 23.3. Publication compatibility
+### 23.3. Publication Compatibility
 
-Những gì external consumer thấy là JAR + POM + Gradle Module Metadata, không chỉ compiled classes. Các metadata có thể xác định:
+What external consumers actually see is JAR + POM + Gradle Module Metadata, not just compiled classes. Metadata defines:
 
-- API vs runtime dependencies.
+- API vs. runtime dependencies.
 - JVM target attributes.
-- Capabilities và variant attributes.
+- Capabilities and variant attributes.
 - Optional/runtimeOnly dependencies.
 - Dependency constraints/platforms.
 - Sources/Javadoc artifacts.
-- Publication coordinates và exclusions.
+- Publication coordinates and exclusions.
 
-Một included source project không đảm bảo mọi publication-specific customization được mô phỏng chính xác. Do đó phải có binary consumer test từ staging repository.
+An included source project does not guarantee every publication-specific customization is accurately simulated. Therefore, binary consumer tests from a staging repository are essential.
 
-## 24. Phân biệt các loại kiểm thử consumer
+## 24. Distinguishing Types of Consumer Tests
 
-| Loại test | Phát hiện chính | Không thay thế |
+| Test Type | Primary Catch | Does Not Replace |
 | --- | --- | --- |
-| Unit tests trong producer | Logic producer ở source | Publication metadata/artifact |
+| Producer unit tests | Producer logic in source | Publication metadata/artifact |
 | Producer JAR inspection | Contents, manifest, bytecode | Consumer integration behavior |
-| Source composite consumer test | Integration với latest source | Published binary |
+| Source composite consumer test | Integration with latest source | Published binary |
 | Published consumer compile test | Public API, metadata, transitive compile deps | Runtime behavior |
-| Published consumer runtime test | Runtime classpath, classloading, behavior | Binary ABI full surface |
-| Consumer chạy trên min JDK | Java compatibility | Version/metadata trust |
-| Binary compatibility comparison | ABI regressions | Behavior semantic tests |
+| Published consumer runtime test | Runtime classpath, classloading, behavior | Full binary ABI surface |
+| Consumer running on min JDK | Java compatibility | Version/metadata trust |
+| Binary compatibility comparison | ABI regressions | Behavioral semantic tests |
 | SBOM/license/security gate | Supply chain policy | Functional compatibility |
-| SHA-256/signature verification | Integrity/authenticity theo trust model | Correctness/functionality |
+| SHA-256/signature verification | Integrity/authenticity per trust model | Correctness/functionality |
 
-**Không nên** chỉ thêm `includeBuild("../producer")` rồi coi đã có consumer integration test đủ để release library. Đó mới là source integration test.
+**Never** merely add `includeBuild("../producer")` and assume you have sufficient consumer integration tests to release a library. That is only a source integration test.
 
-## 25. Kiểm tra transitive dependencies: bài toán thật
+## 25. Checking Transitive Dependencies: The Real-World Problem
 
-Project lab cố ý không có external deps để chạy ngay. Trong dự án thật, producer có thể khai báo:
+The lab project intentionally has no external deps so it runs immediately. In real projects, a producer might declare:
 
 ~~~kotlin
 plugins {
@@ -1045,17 +1045,17 @@ dependencies {
 }
 ~~~
 
-Các tọa độ `org.example:...` trên **chỉ minh họa**, không phải modules phải tải khi chạy lab.
+The coordinates `org.example:...` above **are illustrative only**, not modules to download when running the lab.
 
-Điểm cần kiểm:
+Things to check:
 
-- `api` dependencies được consumer nhìn thấy ở compile classpath nếu public API cần.
-- `implementation` thường không xuất hiện trên compile classpath của external consumer nhưng có thể nằm trong runtime graph.
-- `runtimeOnly` phải được publish/resolve đúng theo Java component runtime variant.
-- Maven POM scopes và Gradle Module Metadata có thể biểu đạt model khác nhau; consumer Gradle chọn metadata theo rules của nó.
-- Nếu plugin custom publication sai POM/module.json, source mode vẫn có thể chạy do project variants nhưng binary mode fail.
+- `api` dependencies appear on the consumer's compile classpath if needed by the public API.
+- `implementation` normally stays off external consumers' compile classpaths while remaining in the runtime graph.
+- `runtimeOnly` must publish/resolve properly via the Java component's runtime variant.
+- Maven POM scopes and Gradle Module Metadata can express different models; Gradle consumers select metadata per Gradle rules.
+- If a custom publishing plugin corrupts POM/`module.json`, source mode may pass via project variants while binary mode fails.
 
-### 25.1. Dependency report cho từng mode
+### 25.1. Dependency Reports for Both Modes
 
 ~~~bash
 gradle -p consumer -PsourceMode=false \
@@ -1071,32 +1071,32 @@ gradle -p consumer -PsourceMode=true \
     dependencies --configuration runtimeClasspath
 ~~~
 
-So module names, versions, capabilities và selected variants. Đừng chỉ xem `implementation` declarations; cần xem resolved graph đúng configuration.
+Compare module names, versions, capabilities, and selected variants. Never inspect just `implementation` declarations; examine the resolved graph for each exact configuration.
 
-### 25.2. Consumer độc lập chứng minh điều gì?
+### 25.2. What Does an Independent Consumer Prove?
 
-Với published mode consumer ở **một build khác**:
+With published mode running the consumer in **a separate build**:
 
-- Không có `project(":producer")`.
-- Không nhận repositories/version catalogs của source producer build.
-- Không đọc source/output directories của producer.
-- Phải resolve published metadata từ repository.
-- Phải compile/run trên JDK target của consumer.
-- Kiểm được public contract mà một downstream project thực sự gặp.
+- No `project(":producer")`.
+- Inherits no repositories or version catalogs from the source producer build.
+- Reads no source/output directories of the producer.
+- Must resolve published metadata from a repository.
+- Must compile and run on the consumer's target JDK.
+- Tests the exact public contract experienced by downstream projects.
 
-Vì vậy independent consumer test có sức phát hiện lỗi publication tốt hơn việc chỉ chạy `producer:test`.
+Thus, an independent consumer test catches publication bugs far better than running `producer:test` alone.
 
-## 26. Version alignment và release candidate
+## 26. Version Alignment and Release Candidates
 
-### 26.1. group:name đúng nhưng version sai
+### 26.1. Right `group:name`, Wrong Version
 
-Ví dụ consumer khai:
+Suppose the consumer declares:
 
 ~~~text
 dev.example:greeting-lib:1.0.0
 ~~~
 
-và producer working tree có:
+and the producer working tree has:
 
 ~~~text
 group=dev.example
@@ -1104,41 +1104,41 @@ project.name=greeting-lib
 project.version=1.1.0-SNAPSHOT
 ~~~
 
-Gradle source substitution vẫn có thể map vào current project vì match group:name. Test source pass **không chứng minh** version 1.0.0 trong repo tương đương source 1.1.0-SNAPSHOT.
+Gradle source substitution still maps to the current project because group:name matches. Passing source tests **does not prove** version 1.0.0 in the repo equals source 1.1.0-SNAPSHOT.
 
-**Release QA cần pin:**
+**Release QA must pin:**
 
-- Producer Git commit/tag ứng với release candidate.
+- Producer Git commit/tag corresponding to the release candidate.
 - `group`/`artifactId`/`version`.
-- Toolchain, Gradle Wrapper, dependency versions/locks.
-- Published artifact checksum sau build.
-- Consumer modes test cùng contract trên đúng release candidate.
+- Toolchains, Gradle Wrapper, dependency versions/locks.
+- Published artifact checksum after build.
+- Consumer modes testing the same contract on the exact release candidate.
 
-### 26.2. Đừng overwrite immutable release
+### 26.2. Never Overwrite Immutable Releases
 
-Bài lab dùng file repository local để thuận tiện thử nghiệm. Production Maven releases thường nên **immutable**. Không upload lại cùng `1.0.0` với bytes khác chỉ để làm một test pass; downstream caches có thể giữ phiên bản cũ và dẫn đến không tái lập.
+The lab uses a local file repository for convenience. Production Maven releases should normally be **immutable**. Never re-upload `1.0.0` with altered bytes just to make a test pass; downstream caches may retain old copies and cause irreproducible builds.
 
-Nên publish candidate vào **staging repository** hoặc version candidate riêng, test consumer binary từ staging, rồi promote chính artifact đó.
+Publish candidates to a **staging repository** or distinct candidate version, test the binary consumer from staging, and then promote that exact artifact.
 
-### 26.3. Snapshot/caches có thể làm méo kết quả
+### 26.3. Snapshots/Caches Can Distort Results
 
-Nếu dependency version đang thay đổi và Gradle caches giữ metadata/artifacts, test binary có thể dùng bytes không phải bản kỳ vọng.
+If dependency versions change while Gradle caches retain metadata/artifacts, binary tests may resolve stale bytes.
 
-Hướng chẩn đoán:
+Diagnostic practices:
 
-- Dùng immutable version/staging repository khi có thể.
-- Kiểm checksum artifact từ staging và file đã resolve.
-- Dùng `--refresh-dependencies` khi có lý do thực sự cần làm mới resolution.
-- Đừng lấy `--refresh-dependencies` làm cách chữa logic sai; nó không tắt composite substitution.
-- Với `changing`/dynamic modules, kiểm caching policy và lockfiles.
+- Use immutable versions / staging repositories whenever possible.
+- Compare artifact checksums between staging and the resolved file.
+- Use `--refresh-dependencies` when there is a real need to refresh resolution.
+- Never treat `--refresh-dependencies` as a fix for broken logic; it does not disable composite substitution.
+- For `changing`/dynamic modules, review caching policies and lockfiles.
 
-### 26.4. Gradle Module Metadata có thể được ưu tiên
+### 26.4. Gradle Module Metadata Can Take Precedence
 
-Gradle có thể dùng `.module` metadata cho Gradle consumers; Maven consumers dùng POM. Khi cả hai tồn tại, kiểm **cả hai** theo release policy. Một POM nhìn đúng nhưng Gradle module variants sai vẫn có thể làm Gradle consumer fail. Đó là lý do bài lab đọc `.pom` và `.module` ở mục 14.
+Gradle uses `.module` metadata for Gradle consumers, while Maven consumers use the POM. When both exist, verify **both** per release policy. A valid-looking POM paired with broken Gradle module variants will still fail Gradle consumers. That is why the lab inspects both `.pom` and `.module` in section 14.
 
-## 27. CI pipeline hai lane: source và binary
+## 27. Two-Lane CI Pipeline: Source and Binary
 
-Một release pipeline có thể được tổ chức:
+A release pipeline can be structured as:
 
 ~~~text
 Producer commit / release candidate
@@ -1172,32 +1172,32 @@ Producer commit / release candidate
                Promote release
 ~~~
 
-### 27.1. Lane A: source
+### 27.1. Lane A: Source
 
-- Checkout candidate source.
+- Check out candidate source.
 - Consumer includes producer source.
 - Compile public APIs, run contract smoke/integration tests.
-- Confirm dependencyInsight shows project substitution.
-- Phát hiện breaking changes trong code mới chưa publish.
+- Confirm `dependencyInsight` shows project substitution.
+- Catches breaking changes in new unpublished code.
 
-### 27.2. Lane B: published
+### 27.2. Lane B: Published
 
-- Build/publish candidate artifact vào staging.
-- Consumer **không include source producer**, hoặc tắt substitution đúng configuration.
-- Resolve version từ staging repository; ưu tiên clean isolated consumer workspace.
-- Compile và run contract tests trên minimum supported JDK.
-- Kiểm POM/module metadata, transitive dependencies và artifact contents.
-- Confirm dependencyInsight shows module resolution.
+- Build/publish candidate artifact to staging.
+- Consumer **does not include producer source** (or disables substitution on the proper configuration).
+- Resolve version from staging repository; prefer a clean isolated consumer workspace.
+- Compile and run contract tests on the minimum supported JDK.
+- Inspect POM/module metadata, transitive dependencies, and artifact contents.
+- Confirm `dependencyInsight` shows module resolution.
 
-### 27.3. So sánh đầu ra
+### 27.3. Comparing Outputs
 
-Cả hai lanes phải đạt cùng **contract** (trong lab: `CONTRACT_OK=Hello, consumer!`). Với real projects, contract có thể gồm API compile, JSON responses, serialization formats, database migrations, CLI exit codes, file output schemas và integration interactions.
+Both lanes must satisfy the same **contract** (in the lab: `CONTRACT_OK=Hello, consumer!`). In real projects, contracts cover API compilation, JSON responses, serialization formats, database migrations, CLI exit codes, file output schemas, and integration behavior.
 
-Không đòi source và binary nhất thiết có **cùng hash JAR** nếu build inputs hoặc packaging khác. Khi mục tiêu là reproducible same-commit build, phải kiểm bytes riêng với policies/toolchains khớp.
+Do not require source and binary to produce **identical JAR hashes** if build inputs or packaging differ. When reproducible same-commit builds are a goal, verify bytes separately with matching policies/toolchains.
 
-### 27.4. Release gate phải fail khi một lane fail
+### 27.4. Release Gate Must Fail If Either Lane Fails
 
-Một kết quả đúng:
+A passing summary:
 
 ~~~text
 SOURCE_MODE=PASS
@@ -1207,29 +1207,29 @@ RUNTIME_TARGET=PASS
 CHECKSUM=PASS
 ~~~
 
-Đây là **mẫu báo cáo CI**, không phải output tự động của Gradle lab. Khi thiếu lane nào, **không promote release**.
+This is an **illustrative CI report template**, not automatic output from the Gradle lab. If any lane is missing or fails, **do not promote the release**.
 
-### 27.5. Tách build tree nếu cần để tránh accidental substitution
+### 27.5. Separate Build Trees If Needed to Prevent Accidental Substitution
 
-Không chạy published consumer test trong composite settings vô điều kiện. Dùng:
+Never run published consumer tests inside an unconditional composite settings file. Use:
 
-- Settings flag `sourceMode=false` như lab.
-- Một consumer build độc lập không include source.
-- Hoặc configuration `useGlobalDependencySubstitutionRules=false` khi thiết kế nâng cao.
+- Settings flag `sourceMode=false` as in the lab.
+- A standalone consumer build that does not include source.
+- Or configuration `useGlobalDependencySubstitutionRules=false` for advanced designs.
 
-Đồng thời kiểm `dependencyInsight`; đừng chỉ tin tên task như `testPublished`.
+Also verify `dependencyInsight`; never trust just a task name like `testPublished`.
 
-## 28. Groovy DSL tương đương
+## 28. Groovy DSL Equivalent
 
-Nếu nhóm dùng `build.gradle`/`settings.gradle`, có thể tạo cùng mô hình.
+If your team uses `build.gradle`/`settings.gradle`, the same setup applies.
 
-### 28.1. Producer settings.gradle
+### 28.1. Producer `settings.gradle`
 
 ~~~groovy
 rootProject.name = 'greeting-lib'
 ~~~
 
-### 28.2. Producer build.gradle
+### 28.2. Producer `build.gradle`
 
 ~~~groovy
 plugins {
@@ -1267,7 +1267,7 @@ publishing {
 }
 ~~~
 
-### 28.3. Consumer settings.gradle
+### 28.3. Consumer `settings.gradle`
 
 ~~~groovy
 rootProject.name = 'consumer-app'
@@ -1281,7 +1281,7 @@ if (sourceMode) {
 }
 ~~~
 
-### 28.4. Consumer build.gradle
+### 28.4. Consumer `build.gradle`
 
 ~~~groovy
 plugins {
@@ -1314,303 +1314,303 @@ application {
 }
 ~~~
 
-Java sources ở mục 8 và 11 không đổi. Đây là **phương án Groovy DSL thay thế** cho Kotlin DSL, không trộn hai build scripts trong cùng project. Nếu dùng Groovy, tên task Maven publication/repository vẫn dựa trên `lib` và `lab` theo cùng convention.
+Java sources from sections 8 and 11 stay unchanged. This is a **Groovy DSL alternative** to Kotlin DSL; do not mix both build scripts in the same project. With Groovy, Maven publication/repository task names still derive from `lib` and `lab` by the same convention.
 
-## 29. Những lỗi phổ biến nhất và cách xử lý
+## 29. Most Common Errors and Fixes
 
-### Lỗi 1. Consumer tưởng thử binary nhưng settings luôn include producer
+### Error 1. Consumer intends to test binary, yet settings always includes producer
 
 ~~~kotlin
 includeBuild("../producer")
 ~~~
 
-được viết vô điều kiện. Gradle thay module bằng project source.
+is declared unconditionally. Gradle replaces the module with the source project.
 
-**Sửa:** tách modes qua settings flag/independent consumer, xác nhận `dependencyInsight`.
+**Fix:** separate modes via a settings flag or independent consumer, and confirm via `dependencyInsight`.
 
-### Lỗi 2. Dùng project(":producer") trong composite
+### Error 2. Using `project(":producer")` in a composite
 
-Producer là included build, không phải subproject.
+Producer is an included build, not a subproject.
 
-**Sửa:** consumer khai `implementation("dev.example:greeting-lib:1.0.0")` và Gradle substitution theo coordinates.
+**Fix:** consumer declares `implementation("dev.example:greeting-lib:1.0.0")` and Gradle substitutes by coordinates.
 
-### Lỗi 3. Project name khác artifactId
+### Error 3. Project name differs from `artifactId`
 
-Producer root tên `producer` nhưng consumer yêu cầu `greeting-lib`, source substitution không match.
+Producer root is named `producer` while consumer requests `greeting-lib`; source substitution does not match.
 
-**Sửa:** thống nhất `rootProject.name` với published identity hoặc explicit substitution.
+**Fix:** align `rootProject.name` with published identity or use explicit substitution.
 
-### Lỗi 4. group không được đặt
+### Error 4. `group` left unset
 
-Producer group mặc định không match `dev.example`.
+Producer's default group fails to match `dev.example`.
 
-**Sửa:** đặt `group="dev.example"` cho project cung cấp module.
+**Fix:** set `group="dev.example"` on the project providing the module.
 
-### Lỗi 5. Version 1.0.0 trong consumer nhưng source là 1.1.0
+### Error 5. Version `1.0.0` in consumer while source is `1.1.0`
 
-**Sửa:** hiểu default substitution dựa group/name; pin producer commit/tag và kiểm binary release riêng.
+**Fix:** understand default substitution matches group/name; pin producer commit/tag and test binary release separately.
 
-### Lỗi 6. Binary test chưa publish repo
+### Error 6. Binary test ran without publishing to repo
 
-Consumer binary báo `Could not find`.
+Binary consumer reports `Could not find`.
 
-**Sửa:** publish đúng task tới local/staging repository, kiểm GAV và repo path, không bật source mode để lấp lỗi.
+**Fix:** run the publish task to the local/staging repository, verify GAV and repo path, and never turn on source mode to mask the error.
 
-### Lỗi 7. Producer publish sai JAR
+### Error 7. Producer published the wrong JAR
 
-Source compile pass nhưng binary thiếu class/resource.
+Source compiles, yet the binary lacks classes/resources.
 
-**Sửa:** inspect primary publication artifact, `jar tf` và metadata, thêm producer artifact validation gate.
+**Fix:** inspect the primary publication artifact, `jar tf`, and metadata; add a producer artifact validation gate.
 
-### Lỗi 8. POM customization khác project variant
+### Error 8. POM customization differs from project variants
 
-Source mode pass, published mode fail.
+Source mode passes, published mode fails.
 
-**Sửa:** đọc `pom-default.xml`/`module.json`, test independent consumer và sửa publication config.
+**Fix:** inspect `pom-default.xml`/`module.json`, test an independent consumer, and fix publication config.
 
-### Lỗi 9. Runtime dependency không được publish
+### Error 9. Runtime dependency omitted from publication
 
-Consumer compile pass nhưng `run` ném `NoClassDefFoundError`.
+Consumer compiles, yet `run` throws `NoClassDefFoundError`.
 
-**Sửa:** kiểm `api/implementation/runtimeOnly` mapping và runtimeClasspath trong binary mode.
+**Fix:** check `api/implementation/runtimeOnly` mappings and `runtimeClasspath` in binary mode.
 
-### Lỗi 10. Dùng Maven Local mơ hồ
+### Error 10. Ambiguous Maven Local usage
 
-Có nhiều module trùng tọa độ ở `~/.m2` hoặc repository khác.
+Multiple matching modules linger in `~/.m2` or other repositories.
 
-**Sửa:** dùng staging/file repository rõ như lab, hạn chế repository order ambiguity, xem dependencyInsight.
+**Fix:** use an explicit staging/file repository like the lab, avoid repository order ambiguity, and inspect `dependencyInsight`.
 
-### Lỗi 11. Chỉ kiểm `gradle help`
+### Error 11. Only checking `gradle help`
 
-`help` pass không chứng minh dependency compile/run được.
+`help` passing does not prove dependencies compile or run.
 
-**Sửa:** chạy `compileJava`, `run`, integration tests và quan sát actual graph.
+**Fix:** run `compileJava`, `run`, integration tests, and inspect the actual graph.
 
-### Lỗi 12. Chỉ chạy source test trên JDK mới
+### Error 12. Only running source tests on a newer JDK
 
-Production consumer dùng JDK17, library binary chứa class.major65.
+Production consumer uses JDK 17 while library binary contains major 65 classes.
 
-**Sửa:** `--release 17` trong producer, kiểm `javap` trên published JAR và chạy binary consumer trên Java17.
+**Fix:** set `--release 17` in producer, check `javap` on the published JAR, and run the binary consumer on Java 17.
 
-### Lỗi 13. Không xác minh mode bằng dependencyInsight
+### Error 13. Failing to verify mode with `dependencyInsight`
 
-Hai mode in giống nhau nên tưởng chắc chắn là hai nguồn.
+Both modes print identical output, creating false confidence they tested two sources.
 
-**Sửa:** đọc graph/selection reason; negative control ở mục 16 cho thấy source/binary độc lập.
+**Fix:** inspect graph/selection reason; the negative control in section 16 demonstrates source/binary independence.
 
-### Lỗi 14. Dùng --refresh-dependencies để tắt composite
+### Error 14. Using `--refresh-dependencies` to turn off composite
 
-Refresh chỉ tác động dependency resolution caches, không tự tắt global source substitution.
+Refresh affects dependency resolution caches; it does not disable global source substitution.
 
-**Sửa:** gỡ includeBuild hoặc dùng `useGlobalDependencySubstitutionRules=false` đúng configuration.
+**Fix:** remove `includeBuild` or set `useGlobalDependencySubstitutionRules=false` on the target configuration.
 
-### Lỗi 15. Dùng --offline khi repo chưa sẵn
+### Error 15. Using `--offline` before the repo is populated
 
-Producer publish chưa tạo artifacts; consumer binary không thể resolve.
+Producer publication has not written artifacts yet; binary consumer fails to resolve.
 
-**Sửa:** publish trước; offline chỉ dùng khi dependencies/caches/repository sẵn và toolchain/plugins không cần network.
+**Fix:** publish first; only use offline when dependencies/caches/repositories are ready and toolchains/plugins need no network.
 
-### Lỗi 16. Cùng release version bị overwrite
+### Error 16. Overwriting the same release version
 
-CI test lúc file cũ, deploy file mới.
+CI tested one file, deployed another.
 
-**Sửa:** immutable candidate artifact, SHA-256 và staging promotion; không rebuild/overwrite sau QA.
+**Fix:** immutable candidate artifacts, SHA-256, and staging promotion; never rebuild/overwrite after QA.
 
-### Lỗi 17. Đọc wrong build.gradle.kts
+### Error 17. Reading the wrong `build.gradle.kts`
 
-Producer/consumer có settings, repositories và catalogs riêng; root consumer không cấu hình giúp producer.
+Producer/consumer have separate settings, repositories, and catalogs; root consumer does not configure the producer.
 
-**Sửa:** kiểm từng build boundary và đúng path `producer/`, `consumer/`.
+**Fix:** check each build boundary and exact paths `producer/`, `consumer/`.
 
-### Lỗi 18. Explicit substitution nhầm project path
+### Error 18. Wrong project path in explicit substitution
 
-Root project của included build có path `:`, không phải `:greeting-lib`.
+Root project of an included build has path `:`, not `:greeting-lib`.
 
-**Sửa:** dùng `project(":")` cho single-project producer hoặc subproject path đúng.
+**Fix:** use `project(":")` for single-project producers or the exact subproject path.
 
-### Lỗi 19. Consumer source test pass nhưng published API binary break
+### Error 19. Consumer source test passes yet published binary API breaks
 
-Compile consumer source với new library pass, nhưng compiled consumer cũ có thể cần method descriptor đã bị xóa.
+Compiling consumer source against the new library passes, yet an older compiled consumer expects a removed method descriptor.
 
-**Sửa:** thêm ABI compatibility test và runtime binary linkage verification.
+**Fix:** add ABI compatibility tests and runtime binary linkage checks.
 
-### Lỗi 20. Cho rằng publication khác source là lỗi Gradle
+### Error 20. Assuming publication differing from source is a Gradle bug
 
-Composite sử dụng project/default configurations, còn published metadata có thể được custom khác.
+Composites use project/default configurations, while published metadata can be customized differently.
 
-**Sửa:** hiểu giới hạn được tài liệu Gradle công bố, test published consumer riêng và điều chỉnh publication contracts.
+**Fix:** understand Gradle's documented limitations, test the published consumer separately, and adjust publication contracts.
 
-### Lỗi 21. Dùng snapshot changing dependency và hiểu sai caches
+### Error 21. Using changing/snapshot dependencies and misreading caches
 
-Artifact mới đã publish nhưng consumer vẫn resolve version cached.
+A newly published artifact is ignored as the consumer resolves a cached version.
 
-**Sửa:** policy immutable versions, chọn đúng staging version, kiểm checksum, dùng refresh khi có căn cứ.
+**Fix:** enforce immutable versions, pick unique staging versions, verify checksums, and refresh deliberately when justified.
 
-### Lỗi 22. Test binary trong same composite với runtimeClasspath vẫn bị substitution
+### Error 22. Testing binary inside the same composite where `runtimeClasspath` is still substituted
 
-**Sửa:** dùng separate sourceMode=false build hoặc configuration tắt global substitutions, xác minh selected components.
+**Fix:** use a separate `sourceMode=false` build or a configuration disabling global substitutions, and verify selected components.
 
-## 30. Bài tập có đáp án
+## 30. Practice Exercises with Answers
 
-### Bài 1. Composite substitution theo khóa nào?
+### Exercise 1. On Which Key Does Composite Substitution Match?
 
-Producer `group=dev.example` và `rootProject.name=greeting-lib`. Consumer yêu cầu `dev.example:greeting-lib:1.0.0`.
+Producer has `group=dev.example` and `rootProject.name=greeting-lib`. Consumer requests `dev.example:greeting-lib:1.0.0`.
 
-**Đáp án:** Default Gradle substitution match `dev.example:greeting-lib`; version không là bằng chứng source project đúng release1.0.0.
+**Answer:** Default Gradle substitution matches `dev.example:greeting-lib`; version does not prove the source project matches release 1.0.0.
 
-### Bài 2. Vì sao không dùng project(":producer")?
+### Exercise 2. Why Not Use `project(":producer")`?
 
-**Đáp án:** Producer là included build, không thuộc project hierarchy của consumer. Dùng external module coordinates và includeBuild để thay bằng source.
+**Answer:** Producer is an included build, outside the consumer's project hierarchy. Use external module coordinates and `includeBuild` to substitute with source.
 
-### Bài 3. Nhìn vào dependency declaration
+### Exercise 3. Looking at the Dependency Declaration
 
-Hai modes dùng cùng:
+Both modes use:
 
 ~~~kotlin
 implementation("dev.example:greeting-lib:1.0.0")
 ~~~
 
-**Hỏi:** Vậy làm sao đổi nguồn?
+**Question:** How then does it switch sources?
 
-**Đáp án:** Consumer settings bật/tắt `includeBuild("../producer")` qua `-PsourceMode=true/false`; không sửa dependency notation.
+**Answer:** Consumer settings toggles `includeBuild("../producer")` via `-PsourceMode=true/false`; the dependency notation stays untouched.
 
-### Bài 4. Producer root name sai
+### Exercise 4. Wrong Producer Root Name
 
-Producer settings đặt `rootProject.name="producer"`.
+Producer settings sets `rootProject.name="producer"`.
 
-**Đáp án:** Default substitution không match `greeting-lib`. Đổi rootProject.name hoặc khai explicit module-to-project substitution.
+**Answer:** Default substitution fails to match `greeting-lib`. Rename `rootProject.name` or declare explicit module-to-project substitution.
 
-### Bài 5. Chưa publish
+### Exercise 5. Not Published Yet
 
-Chạy `gradle -p consumer -PsourceMode=false run` và báo `Could not find dev.example:greeting-lib:1.0.0`.
+Running `gradle -p consumer -PsourceMode=false run` reports `Could not find dev.example:greeting-lib:1.0.0`.
 
-**Đáp án:** Binary mode thiếu artifact repository; chạy `gradle -p producer publishLibPublicationToLabRepository` và kiểm repo.
+**Answer:** Binary mode lacks the artifact in the repository; run `gradle -p producer publishLibPublicationToLabRepository` and inspect `repo`.
 
-### Bài 6. Stdout của consumer
+### Exercise 6. Consumer Stdout
 
-Với source/binary đúng như project lab:
+With valid source/binary matching the lab project:
 
 ~~~bash
 gradle -p consumer -PsourceMode=true run --quiet
 ~~~
 
-**Đáp án:**
+**Answer:**
 
 ~~~text
 CONTRACT_OK=Hello, consumer!
 ~~~
 
-### Bài 7. Trước khi release có nên chỉ chạy source mode?
+### Exercise 7. Before Release, Should You Run Only Source Mode?
 
-**Đáp án:** Không. Source mode không kiểm file JAR/POM/module metadata đã publish; cần binary consumer test từ staging.
+**Answer:** No. Source mode does not verify published JAR/POM/module metadata; you need binary consumer tests from staging.
 
-### Bài 8. Negative control
+### Exercise 8. Negative Control
 
-Publish producer `Hello` rồi sửa local source thành `Hi` mà chưa publish lại.
+Publish producer `Hello`, then edit local source to `Hi` without republishing.
 
-**Đáp án:** Source mode sẽ fail contract, binary mode vẫn pass từ repo, chứng minh hai nguồn độc lập.
+**Answer:** Source mode fails the contract, while binary mode still passes from the repo, proving both sources are independent.
 
-### Bài 9. Sai dependency graph
+### Exercise 9. Wrong Dependency Graph
 
-Source mode output vẫn hiện external module và không có project substitution.
+Source mode output still shows an external module with no project substitution.
 
-**Đáp án:** Kiểm settings sourceMode, included path, producer group/name và dependencyInsight; không đánh dấu source test pass khi chưa xác minh mode.
+**Answer:** Check settings `sourceMode`, included path, producer group/name, and `dependencyInsight`; never mark source tests as passing before verifying the mode.
 
-### Bài 10. Publication artifactId khác project.name
+### Exercise 10. Publication `artifactId` Differs from `project.name`
 
-**Đáp án:** Dùng explicit substitution hoặc align identity nếu hợp lý, sau đó xác minh mapping đúng project.
+**Answer:** Use explicit substitution or align identities if reasonable, then verify the mapping targets the right project.
 
-### Bài 11. Java bytecode
+### Exercise 11. Java Bytecode
 
-Published class major65, Java17 consumer.
+Published class is major 65, consumer runs Java 17.
 
-**Đáp án:** Không chạy được; Java17 hỗ trợ major61, cần target release17 hoặc nâng runtime contract có chủ đích.
+**Answer:** Fails to run; Java 17 supports major 61, so target release 17 or intentionally bump the runtime contract.
 
-### Bài 12. POM và module.json khác source variants
+### Exercise 12. POM and `module.json` Differ from Source Variants
 
-**Đáp án:** Composite không chứng minh publication metadata. Inspect generated files và binary consumer từ repository.
+**Answer:** Composite does not prove publication metadata. Inspect generated files and run a binary consumer from the repository.
 
-### Bài 13. ABI compatibility
+### Exercise 13. ABI Compatibility
 
-Consumer source mới compile với candidate library, nhưng consumer binary cũ dùng method đã bị xóa.
+New consumer source compiles against the candidate library, yet an old binary consumer calls a deleted method.
 
-**Đáp án:** Cần runtime binary compatibility/ABI test với precompiled consumer, source compile test không đủ.
+**Answer:** You need runtime binary compatibility/ABI tests against a precompiled consumer; source compile tests are not enough.
 
-### Bài 14. useGlobalDependencySubstitutionRules
+### Exercise 14. `useGlobalDependencySubstitutionRules`
 
-Trong composite bạn muốn resolve published artifact cho một configuration riêng.
+Inside a composite, you want to resolve the published artifact for one dedicated configuration.
 
-**Đáp án:** Dùng `resolutionStrategy.useGlobalDependencySubstitutionRules = false` trên configuration cần resolve published module, đảm bảo variants/attributes và launcher dùng đúng classpath.
+**Answer:** Set `resolutionStrategy.useGlobalDependencySubstitutionRules = false` on the configuration resolving the published module, ensuring variants/attributes and launchers use that exact classpath.
 
-### Bài 15. Version drift
+### Exercise 15. Version Drift
 
-Consumer request1.0.0, included producer version1.1.0-SNAPSHOT.
+Consumer requests 1.0.0 while included producer has version 1.1.0-SNAPSHOT.
 
-**Đáp án:** Source mode có thể chọn producer vì match group/name; phải pin release candidate commit/tag và test binary1.0.0 riêng.
+**Answer:** Source mode can select the producer via group/name match; pin the release candidate commit/tag and test binary 1.0.0 separately.
 
-### Bài 16. Repositories không dùng chung
+### Exercise 16. Unshared Repositories
 
-Producer có Maven Central, consumer chỉ có local repo; source producer có external deps.
+Producer has Maven Central, consumer only has local repo; source producer has external deps.
 
-**Đáp án:** Included build giữ repository configuration riêng; phải giải quyết dependencies của producer ở producer build, không giả root consumer tự cung cấp repos.
+**Answer:** Included builds maintain separate repository configurations; resolve producer's dependencies inside the producer build rather than assuming root consumer supplies repos.
 
-### Bài 17. Gradle TestKit có thay consumer binary test?
+### Exercise 17. Does Gradle TestKit Replace Consumer Binary Tests?
 
-**Đáp án:** Không. TestKit dùng để kiểm Gradle plugins/build logic; binary consumer test vẫn cần giải quyết published artifact và chạy application/library contract.
+**Answer:** No. TestKit tests Gradle plugins/build logic; binary consumer tests still must resolve published artifacts and run application/library contracts.
 
-### Bài 18. SHA sau publish khác trước QA
+### Exercise 18. SHA After Publish Differs from Before QA
 
-**Đáp án:** Dừng promote, xác minh file upload đúng bytes hoặc có rebuild/overwrite. Release gate cần immutable staged artifacts.
+**Answer:** Halt promotion; check whether the upload modified bytes or a rebuild/overwrite happened. Release gates require immutable staged artifacts.
 
-### Bài 19. Consumer run thành công, tests chỉ Java 21
+### Exercise 19. Consumer `run` Succeeds, Tests Only Ran on Java 21
 
-Production yêu cầu Java17, có đủ evidence chưa?
+Production requires Java 17; is there enough evidence?
 
-**Đáp án:** Chưa. Run binary consumer trên Java17 và kiểm class majors/transitive deps, không chỉ build trên Java21.
+**Answer:** No. Run the binary consumer on Java 17 and inspect class major versions and transitive deps, not only building on Java 21.
 
-### Bài 20. CI hai lane
+### Exercise 20. Two-Lane CI
 
-Source consumer pass, binary consumer fail vì missing resource.
+Source consumer passes, binary consumer fails due to a missing resource.
 
-**Đáp án:** Release fail; sửa packaging/artifact policy, publish candidate mới vào staging và chạy lại cả hai lanes.
+**Answer:** Release fails; fix packaging/artifact policy, publish a new candidate to staging, and rerun both lanes.
 
-## 31. Checklist đưa vào pull request / release pipeline
+## 31. Pull Request / Release Pipeline Checklist
 
-| Mục tiêu | Tiêu chí đạt |
+| Goal | Passing Criterion |
 | --- | --- |
-| Producer identity | `group`, project name, artifactId, version được kiểm rõ |
-| Source build | Included build path hợp lệ, Java toolchain/plugin build đúng |
-| Dependency notation | Consumer giữ `group:name:version` giống external consumers |
-| Source mode | `includeBuild` bật có chủ đích; dependencyInsight xác nhận project substitution |
-| Binary mode | `includeBuild` tắt hoặc substitution disabled; dependencyInsight xác nhận published module |
-| Repository | Local/staging repository riêng, exact GAV có artifacts |
-| Publication | Primary JAR đúng, POM + Gradle Module Metadata hợp lệ |
-| Compile contract | Consumer compile được trên source và binary |
-| Runtime contract | Consumer run/integration tests pass ở cả hai modes |
-| Bytecode/JDK | Published class target phù hợp supported Java runtime thấp nhất |
-| Transitives | API/runtime dependencies được resolve đúng từ publication |
-| Version identity | Source checkout/commit/tag đúng candidate, không nhầm version do substitution |
-| Caches | Snapshot/changing dependency/refresh policy được kiểm soát |
-| ABI | Binary compatibility có test riêng nếu thư viện cam kết backward compatibility |
-| Integrity | SHA-256 của candidate artifact cố định, verify sau publish |
-| CI gate | Chỉ promote khi cả source lane và binary lane pass |
-| Regression | Negative control hoặc periodic check chứng minh modes độc lập |
-| Không ảnh hưởng repo thật | Lab publish local; production dùng staging và immutable release |
+| Producer identity | `group`, project name, artifactId, version clearly verified |
+| Source build | Valid included build path, proper Java toolchain/plugins |
+| Dependency notation | Consumer preserves `group:name:version` just like external consumers |
+| Source mode | `includeBuild` intentionally enabled; `dependencyInsight` confirms project substitution |
+| Binary mode | `includeBuild` disabled or substitution off; `dependencyInsight` confirms published module |
+| Repository | Isolated local/staging repository; exact GAV holds artifacts |
+| Publication | Primary JAR complete, POM + Gradle Module Metadata valid |
+| Compile contract | Consumer compiles against both source and binary |
+| Runtime contract | Consumer run/integration tests pass in both modes |
+| Bytecode/JDK | Published class target matches lowest supported Java runtime |
+| Transitives | API/runtime dependencies resolve cleanly from publication |
+| Version identity | Source checkout/commit/tag matches candidate without substitution illusion |
+| Caches | Snapshot/changing dependency/refresh policies controlled |
+| ABI | Separate binary compatibility checks if library promises backward compatibility |
+| Integrity | Candidate artifact SHA-256 recorded and verified after publish |
+| CI gate | Promote only when both source lane and binary lane pass |
+| Regression | Negative control or periodic check proves modes remain independent |
+| Production safety | Lab publishes locally; production uses staging and immutable releases |
 
-**Kết luận:** Composite build giải quyết rất tốt nhu cầu **consumer và library cùng phát triển từ source** nhờ dependency substitution, nhưng **không đại diện đầy đủ cho artifact đã phát hành**. Để xác minh release, hãy dùng **cùng consumer dependency coordinates** trong hai chế độ: một lần include producer source, một lần thực sự resolve published JAR/POM/Module Metadata từ repository. Kiểm selection reason để tránh “binary test” vẫn bị substitute, chạy compile + runtime contract trên JDK mục tiêu, kiểm publication metadata/bytecode và chỉ promote **chính artifact** đã qua QA.
+**Conclusion:** Composite builds solve **co-developing a consumer and library from source** wonderfully via dependency substitution, yet they **do not fully represent the published artifact**. To verify a release, keep the **same consumer dependency coordinates** across two modes: once including the producer source, and once genuinely resolving the published JAR/POM/Module Metadata from a repository. Inspect selection reasons so a “binary test” isn't silently substituted, run compile + runtime contracts on the target JDK, check publication metadata/bytecode, and promote only **the exact artifact** that passed QA.
 
-## 32. Tài liệu tham khảo chính thức
+## 32. Official References
 
-- [Gradle — Composite Builds](https://docs.gradle.org/current/userguide/composite_builds.html) — included builds, source substitution, module-to-project mapping, tắt global rules cho configuration, giới hạn publication/default variants.
-- [Gradle — Dependency Substitution](https://docs.gradle.org/current/userguide/resolution_rules.html#sec:dependency_substitution_rules) — quy tắc thay module/project dependencies.
+- [Gradle — Composite Builds](https://docs.gradle.org/current/userguide/composite_builds.html) — included builds, source substitution, module-to-project mapping, disabling global rules per configuration, publication/default variant limitations.
+- [Gradle — Dependency Substitution](https://docs.gradle.org/current/userguide/resolution_rules.html#sec:dependency_substitution_rules) — rules for substituting module/project dependencies.
 - [Gradle — Declaring Dependencies](https://docs.gradle.org/current/userguide/declaring_dependencies.html) — `group:name:version`, configurations, external modules.
 - [Gradle — Viewing and Debugging Dependencies](https://docs.gradle.org/current/userguide/viewing_debugging_dependencies.html) — `dependencies`, `dependencyInsight`.
-- [Gradle — Maven Publish Plugin](https://docs.gradle.org/current/userguide/publishing_maven.html) — MavenPublication, repositories, POM/module metadata và generated publish tasks.
+- [Gradle — Maven Publish Plugin](https://docs.gradle.org/current/userguide/publishing_maven.html) — MavenPublication, repositories, POM/module metadata, and generated publish tasks.
 - [Gradle — The Java Library Plugin](https://docs.gradle.org/current/userguide/java_library_plugin.html) — API/implementation separation, outgoing compile/runtime variants.
-- [Gradle — Variant-Aware Resolution](https://docs.gradle.org/current/userguide/variant_aware_resolution.html) — consumer attributes và selected variants.
-- [Gradle — Toolchains for JVM Projects](https://docs.gradle.org/current/userguide/toolchains.html) — Java compiler/toolchain release, Test/JavaExec launchers.
-- [Gradle — Dependency Verification](https://docs.gradle.org/current/userguide/dependency_verification.html) — kiểm downloaded artifact checksums/signatures.
-- [Gradle — Dependency Locking](https://docs.gradle.org/current/userguide/dependency_locking.html) — quản lý resolved versions.
-- [Gradle — Java Application Plugin](https://docs.gradle.org/current/userguide/application_plugin.html) — `run` và runtime classpath.
-- [Oracle javac](https://docs.oracle.com/en/java/javase/17/docs/specs/man/javac.html) — `--release` và Java 17 compile.
+- [Gradle — Variant-Aware Resolution](https://docs.gradle.org/current/userguide/variant_aware_resolution.html) — consumer attributes and selected variants.
+- [Gradle — Toolchains for JVM Projects](https://docs.gradle.org/current/userguide/toolchains.html) — Java compiler/toolchain releases, Test/JavaExec launchers.
+- [Gradle — Dependency Verification](https://docs.gradle.org/current/userguide/dependency_verification.html) — verifying downloaded artifact checksums/signatures.
+- [Gradle — Dependency Locking](https://docs.gradle.org/current/userguide/dependency_locking.html) — managing resolved versions.
+- [Gradle — Java Application Plugin](https://docs.gradle.org/current/userguide/application_plugin.html) — `run` and runtime classpath.
+- [Oracle javac](https://docs.oracle.com/en/java/javase/17/docs/specs/man/javac.html) — `--release` and Java 17 compilation.
 - [Oracle javap](https://docs.oracle.com/en/java/javase/17/docs/specs/man/javap.html) — class-file major/minor, `-verbose`.

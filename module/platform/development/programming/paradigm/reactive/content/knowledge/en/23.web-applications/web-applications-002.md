@@ -1,12 +1,12 @@
-# Controller và handler trả về Mono hoặc Flux
+# Controllers and Handlers Returning Mono or Flux
 
-Trong ứng dụng Spring WebFlux, controller hoặc handler thường trả về `Mono<T>` hay `Flux<T>` thay vì chờ một đối tượng rồi trả ngay. Publisher trở thành phần thân của quá trình xử lý HTTP: framework đăng ký subscription, nhận tín hiệu dữ liệu, ghi response và quản lý việc hủy khi client ngắt kết nối. Cách thiết kế này giúp request đi qua một pipeline reactive thống nhất từ tầng web tới service và repository.
+In a Spring WebFlux application, controllers or handlers typically return `Mono<T>` or `Flux<T>` instead of waiting for an object and returning it immediately. The Publisher becomes the core of HTTP processing: the framework registers the subscription, receives data signals, writes the response, and manages cancellation when the client disconnects. This design keeps a request flowing through a unified reactive pipeline from the web layer to services and repositories.
 
-`Mono` phù hợp với response có tối đa một kết quả hoặc chỉ biểu diễn hoàn tất. `Flux` phù hợp với nhiều phần tử, đặc biệt khi muốn phát dữ liệu theo luồng. Tuy nhiên, kiểu trả về chỉ mô tả số phần tử; nó không tự quyết định status HTTP, content type, cách mã hóa body hay việc response có được stream hay không. Controller cần kết hợp publisher với hợp đồng HTTP một cách rõ ràng.
+`Mono` fits responses with at most one result or representing completion only. `Flux` fits multiple elements, especially when streaming data. However, the return type only describes element cardinality; it does not automatically decide the HTTP status, content type, body encoding, or whether the response is streamed. The controller must explicitly combine the publisher with the HTTP contract.
 
-## 1. Controller trả Mono cho một kết quả
+## 1. Controllers Returning Mono for a Single Result
 
-Một endpoint đọc theo ID thường trả tối đa một đối tượng:
+An endpoint reading by ID typically returns at most one object:
 
 ```java
 @RestController
@@ -28,9 +28,9 @@ class OrderController {
 }
 ```
 
-Service trả `Mono<Order>`. Controller chuyển payload thành `OrderView`, bọc thành HTTP 200 và ánh xạ trường hợp publisher hoàn tất rỗng thành HTTP 404. Framework subscribe vào publisher khi xử lý request; controller không cần gọi `subscribe()`.
+The service returns `Mono<Order>`. The controller transforms the payload into `OrderView`, wraps it in HTTP 200, and maps an empty completion to HTTP 404. The framework subscribes to the publisher when handling the request; the controller does not need to call `subscribe()`.
 
-Một endpoint tạo tài nguyên có thể trả `Mono<ResponseEntity<OrderView>>` để xác định status và header sau khi có kết quả:
+A resource creation endpoint can return `Mono<ResponseEntity<OrderView>>` to determine the status and headers after obtaining the result:
 
 ```java
 @PostMapping
@@ -44,21 +44,21 @@ Mono<ResponseEntity<OrderView>> create(@RequestBody Mono<CreateOrder> body) {
 }
 ```
 
-Body request cũng là publisher. Dùng `flatMap` để nối dữ liệu request với thao tác tạo đơn hàng; toàn bộ quy trình chỉ được thực thi trong subscription do framework quản lý. Nếu request body không hợp lệ hoặc service phát lỗi, lỗi được chuyển tới cơ chế xử lý lỗi của WebFlux.
+The request body is also a publisher. Use `flatMap` to connect the request data to the order creation operation; the entire workflow executes only within the subscription managed by the framework. If the request body is invalid or the service emits an error, the error is routed to WebFlux's error-handling mechanism.
 
-## 2. Khi nào dùng Mono, Flux và Mono<Void>?
+## 2. When to Use Mono, Flux, and Mono<Void>?
 
-Chọn kiểu publisher theo hợp đồng dữ liệu của endpoint:
+Choose the publisher type based on the endpoint's data contract:
 
-| Kiểu trả về | Ý nghĩa thường gặp | Ví dụ HTTP |
+| Return Type | Common Meaning | HTTP Example |
 | --- | --- | --- |
-| `Mono<T>` | Tối đa một payload | Lấy một đơn hàng hoặc một hồ sơ |
-| `Mono<Void>` | Chỉ báo hoàn tất hoặc lỗi, không có payload | Xóa tài nguyên hoặc ghi nhận một thao tác |
-| `Flux<T>` | Không, một hoặc nhiều payload | Danh sách, feed hoặc luồng sự kiện |
-| `Mono<ResponseEntity<T>>` | Một payload cùng status/header được quyết định bất đồng bộ | 200, 201, 404 tùy kết quả |
-| `ResponseEntity<Flux<T>>` | Status/header có sẵn, body là một luồng nhiều phần tử | Streaming endpoint với metadata cố định |
+| `Mono<T>` | At most one payload | Fetching a single order or profile |
+| `Mono<Void>` | Signals completion or error only, no payload | Deleting a resource or recording an action |
+| `Flux<T>` | Zero, one, or many payloads | Lists, feeds, or event streams |
+| `Mono<ResponseEntity<T>>` | One payload with status/headers decided asynchronously | 200, 201, or 404 depending on the result |
+| `ResponseEntity<Flux<T>>` | Status/headers known upfront, body is a multi-element stream | Streaming endpoint with fixed metadata |
 
-Ví dụ xóa tài nguyên:
+Example of deleting a resource:
 
 ```java
 @DeleteMapping("/{id}")
@@ -68,11 +68,11 @@ Mono<Void> delete(@PathVariable String id) {
 }
 ```
 
-`Mono<Void>` hoàn tất bình thường thì WebFlux trả HTTP 204 theo `@ResponseStatus`; nếu publisher phát lỗi, cơ chế xử lý lỗi sẽ quyết định response phù hợp. Không dùng `map` để tạo body từ `Mono<Void>` vì nguồn không phát `onNext`. Nếu cần trả một payload xác nhận, dùng `thenReturn` hoặc trả một kiểu kết quả cụ thể.
+When `Mono<Void>` completes normally, WebFlux returns HTTP 204 per `@ResponseStatus`; if the publisher emits an error, the error-handling mechanism decides the appropriate response. Do not use `map` to create a body from `Mono<Void>` because the source emits no `onNext`. If an acknowledgment payload is needed, use `thenReturn` or return a concrete result type.
 
-## 3. Phân biệt empty completion với lỗi HTTP
+## 3. Distinguishing Empty Completion from HTTP Errors
 
-`Mono.empty()` là hoàn tất bình thường không có payload. Nó không tự động có nghĩa là 404. Controller hoặc handler phải quyết định empty biểu diễn điều gì trong hợp đồng HTTP:
+`Mono.empty()` is a normal completion with no payload. It does not automatically mean 404. The controller or handler must decide what empty represents in the HTTP contract:
 
 ```java
 @GetMapping("/{id}/summary")
@@ -84,13 +84,13 @@ Mono<ResponseEntity<SummaryView>> summary(@PathVariable String id) {
 }
 ```
 
-Nếu empty có nghĩa tài nguyên không tồn tại, ánh xạ sang 404 là hợp lý. Nếu empty có nghĩa truy vấn thành công nhưng không có nội dung, endpoint có thể dùng 204 hoặc một response rỗng theo hợp đồng. Nếu nguồn phát `onError`, hãy chuyển lỗi thành status phù hợp qua `@ExceptionHandler`, `@RestControllerAdvice` hoặc `onErrorMap` ở tầng nghiệp vụ.
+If empty means the resource does not exist, mapping to 404 makes sense. If empty means the query succeeded with no content, the endpoint may use 204 or an empty response per contract. If the source emits `onError`, translate the error into an appropriate status via `@ExceptionHandler`, `@RestControllerAdvice`, or `onErrorMap` in the business layer.
 
-Không dùng `onErrorResume(error -> Mono.empty())` một cách tổng quát để biến lỗi thành 404. Làm vậy che mất lỗi hệ thống như timeout hoặc database unavailable và khiến client hiểu nhầm rằng tài nguyên không tồn tại. Chỉ chuyển một loại lỗi cụ thể khi nghiệp vụ xác định rõ cách ánh xạ.
+Do not use `onErrorResume(error -> Mono.empty())` broadly to turn errors into 404. Doing so hides system failures such as timeouts or database unavailability and misleads the client into thinking the resource does not exist. Only convert a specific error type when the business domain clearly defines that mapping.
 
-## 4. Controller trả Flux cho nhiều phần tử
+## 4. Controllers Returning Flux for Multiple Elements
 
-Một endpoint danh sách có thể trả `Flux<T>` trực tiếp:
+A list endpoint can return `Flux<T>` directly:
 
 ```java
 @GetMapping
@@ -100,13 +100,13 @@ Flux<OrderView> findRecent() {
 }
 ```
 
-Framework tiêu thụ các phần tử của `Flux` và ghi response theo content negotiation cùng codec được chọn. Với nguồn hữu hạn, response có thể được mã hóa thành JSON array. Với nguồn dài hạn hoặc cần gửi từng phần tử khi có dữ liệu, hãy chọn media type hỗ trợ streaming như NDJSON hoặc Server-Sent Events.
+The framework consumes the `Flux` elements and writes the response according to content negotiation and the selected codec. For finite sources, the response may be encoded as a JSON array. For long-lived sources or when sending elements as soon as data arrives, choose a streaming media type such as NDJSON or Server-Sent Events.
 
-Không nên gọi `collectList()` chỉ để biến mọi `Flux` thành một danh sách trước khi trả response. Việc thu thập buộc ứng dụng giữ toàn bộ phần tử cho tới khi nguồn hoàn tất, làm tăng bộ nhớ và trì hoãn byte đầu tiên. Chỉ thu thập khi endpoint thực sự có hợp đồng trả một collection hữu hạn và kích thước đã được giới hạn hợp lý.
+Do not call `collectList()` just to turn every `Flux` into a list before returning the response. Collecting forces the application to retain all elements until the source completes, increasing memory usage and delaying the first byte. Only collect when the endpoint genuinely contracts to return a finite collection with a reasonably bounded size.
 
-## 5. Streaming bằng NDJSON hoặc Server-Sent Events
+## 5. Streaming with NDJSON or Server-Sent Events
 
-NDJSON gửi mỗi đối tượng JSON trên một dòng. Đây là lựa chọn phù hợp cho feed dữ liệu một chiều:
+NDJSON sends each JSON object on its own line. This is a suitable choice for unidirectional data feeds:
 
 ```java
 @GetMapping(value = "/events", produces = MediaType.APPLICATION_NDJSON_VALUE)
@@ -116,7 +116,7 @@ Flux<EventView> events() {
 }
 ```
 
-Server-Sent Events (SSE) gửi các sự kiện theo định dạng SSE qua HTTP. Có thể trả `Flux<ServerSentEvent<T>>`:
+Server-Sent Events (SSE) push events in SSE format over HTTP. You can return `Flux<ServerSentEvent<T>>`:
 
 ```java
 @GetMapping(value = "/notifications", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
@@ -130,23 +130,23 @@ Flux<ServerSentEvent<NotificationView>> notifications() {
 }
 ```
 
-`text/event-stream` cho client biết response là luồng sự kiện. Có thể thêm `id`, `event`, `retry` hoặc comment heartbeat theo nhu cầu. Với nguồn không kết thúc như stream notification, kết nối HTTP có thể được giữ mở lâu; cần xác định timeout, heartbeat, xác thực, giới hạn kết nối và cách client reconnect.
+`text/event-stream` informs the client that the response is an event stream. You can add `id`, `event`, `retry`, or heartbeat comments as needed. With non-terminating sources like a notification stream, the HTTP connection may stay open for a long time; define timeouts, heartbeats, authentication, connection limits, and client reconnection behavior.
 
-`Flux<T>` không tự bảo đảm dữ liệu được gửi từng phần ngay lập tức. Cách encode và flush phụ thuộc media type, codec và server adapter. Dùng NDJSON hoặc SSE khi muốn hợp đồng streaming rõ ràng; kiểm thử bằng client thực tế để xác minh từng phần tử đến trước khi nguồn hoàn tất.
+`Flux<T>` does not by itself guarantee that data is sent incrementally right away. Encoding and flushing depend on the media type, codec, and server adapter. Use NDJSON or SSE when you want an explicit streaming contract; test with a real client to verify that individual elements arrive before the source completes.
 
-## 6. ResponseEntity và thời điểm commit response
+## 6. ResponseEntity and Response Commit Timing
 
-Có hai kiểu tổ chức response thường gặp:
+There are two common ways to structure responses:
 
 ```java
-// Chờ publisher tạo metadata và body trước khi tạo ResponseEntity.
+// Wait for the publisher to produce metadata and body before building ResponseEntity.
 Mono<ResponseEntity<OrderView>> oneOrder(String id) {
     return service.findById(id)
         .map(order -> ResponseEntity.ok(OrderView.from(order)))
         .defaultIfEmpty(ResponseEntity.notFound().build());
 }
 
-// Metadata được xác định trước; body tiếp tục phát nhiều phần tử.
+// Metadata is known upfront; the body continues emitting multiple elements.
 ResponseEntity<Flux<EventView>> eventFeed() {
     Flux<EventView> body = eventService.stream().map(EventView::from);
     return ResponseEntity.ok()
@@ -155,13 +155,13 @@ ResponseEntity<Flux<EventView>> eventFeed() {
 }
 ```
 
-Với `Mono<ResponseEntity<T>>`, status và header có thể phụ thuộc vào kết quả publisher trước khi response được tạo. Với `ResponseEntity<Flux<T>>`, metadata được xác định ngay, còn body tiếp tục được subscribe và ghi sau đó.
+With `Mono<ResponseEntity<T>>`, the status and headers can depend on the publisher result before the response is created. With `ResponseEntity<Flux<T>>`, metadata is determined immediately while the body is subscribed to and written afterward.
 
-Khi body đã bắt đầu được gửi và response đã commit, lỗi xảy ra ở giữa luồng thường không thể đổi status HTTP thành 500 hoặc gửi một response JSON lỗi mới. Kết nối có thể bị đóng hoặc stream kết thúc theo cách transport hỗ trợ. Vì vậy, hãy xác thực và thực hiện các bước có thể thất bại trước khi commit response nếu cần trả lỗi HTTP chuẩn; với stream dài hạn, xác định giao thức biểu diễn lỗi trong chính luồng hoặc yêu cầu client reconnect.
+Once the body has started being sent and the response is committed, an error occurring mid-stream usually cannot change the HTTP status to 500 or send a new JSON error response. The connection may be closed or the stream terminated as supported by the transport. Therefore, validate and perform steps that can fail before committing the response if a standard HTTP error must be returned; for long-lived streams, define a protocol to represent errors within the stream itself or require the client to reconnect.
 
-## 7. Functional endpoints cũng trả publisher
+## 7. Functional Endpoints Also Return Publishers
 
-Spring WebFlux hỗ trợ functional routing với `RouterFunction` và `HandlerFunction`. Handler trả `Mono<ServerResponse>`; body có thể là `Mono<T>` hoặc `Flux<T>`:
+Spring WebFlux supports functional routing with `RouterFunction` and `HandlerFunction`. Handlers return `Mono<ServerResponse>`; the body can be `Mono<T>` or `Flux<T>`:
 
 ```java
 @Bean
@@ -198,11 +198,11 @@ class OrderHandler {
 }
 ```
 
-Functional endpoint vẫn dùng cùng nguyên tắc: handler trả publisher cho framework; không tự subscribe. `ServerResponse` mô tả status, header và body. `bodyValue` phù hợp với một giá trị đã có; `body(publisher, elementClass)` phù hợp với body reactive.
+Functional endpoints follow the same principle: the handler returns a publisher to the framework and does not subscribe itself. `ServerResponse` describes status, headers, and body. `bodyValue` fits an already-materialized value; `body(publisher, elementClass)` fits a reactive body.
 
-## 8. Giữ controller mỏng và compose ở tầng service
+## 8. Keep Controllers Thin and Compose in the Service Layer
 
-Controller nên tập trung vào HTTP: đọc path/query/header/body, gọi service, ánh xạ DTO và chọn status/content type. Quy tắc nghiệp vụ, phối hợp nhiều nguồn và xử lý lỗi miền nên nằm trong service để có thể tái sử dụng và kiểm thử độc lập.
+Controllers should focus on HTTP: reading path/query/header/body inputs, calling services, mapping DTOs, and choosing status/content types. Business rules, multi-source coordination, and domain error handling belong in the service layer so they can be reused and tested independently.
 
 ```java
 @GetMapping("/{id}/details")
@@ -214,13 +214,13 @@ Mono<ResponseEntity<OrderDetailsView>> details(@PathVariable String id) {
 }
 ```
 
-Service có thể dùng `Mono.zip`, `flatMap`, timeout hoặc fallback để tổng hợp dữ liệu. Controller không cần biết các bước nội bộ đó. Nếu service trả `Mono<Void>`, controller có thể gắn `@ResponseStatus` hoặc chuyển thành `ResponseEntity<Void>` nếu status/header phụ thuộc vào kết quả.
+Services can use `Mono.zip`, `flatMap`, timeouts, or fallbacks to aggregate data. The controller does not need to know about those internal steps. If a service returns `Mono<Void>`, the controller can annotate with `@ResponseStatus` or convert it to `ResponseEntity<Void>` if status/headers depend on the outcome.
 
-Không tạo subscription mới trong controller bằng `subscribe()`. Khi controller tự subscribe, framework không thể chờ kết quả, quản lý lỗi, gắn response với vòng đời publisher hoặc truyền cancellation khi client ngắt kết nối. Luôn trả publisher cho framework.
+Do not create a new subscription inside a controller via `subscribe()`. When a controller subscribes on its own, the framework cannot await the result, manage errors, tie the response to the publisher's lifecycle, or propagate cancellation when the client disconnects. Always return the publisher to the framework.
 
-## 9. Xử lý lỗi tập trung
+## 9. Centralized Error Handling
 
-Có thể ánh xạ lỗi miền nghiệp vụ thành response bằng `@RestControllerAdvice`:
+Domain business errors can be mapped to responses with `@RestControllerAdvice`:
 
 ```java
 @RestControllerAdvice
@@ -239,13 +239,13 @@ class ApiErrorHandler {
 }
 ```
 
-WebFlux hỗ trợ exception handler đồng bộ và reactive. Nếu cần thực hiện thêm công việc reactive để tạo response lỗi, handler có thể trả `Mono<ResponseEntity<ApiError>>`. Hãy ánh xạ loại lỗi cụ thể và tránh để chi tiết nội bộ như SQL, token hoặc stack trace lộ ra response công khai.
+WebFlux supports both synchronous and reactive exception handlers. If additional reactive work is needed to build the error response, the handler can return `Mono<ResponseEntity<ApiError>>`. Map specific error types and avoid exposing internal details such as SQL, tokens, or stack traces in public responses.
 
-Lỗi xảy ra trước khi response commit có thể được ánh xạ thành status và body theo cơ chế exception handling. Lỗi phát sinh khi đang stream body cần được xử lý riêng vì header/status có thể đã gửi. Với SSE, một số ứng dụng có thể biểu diễn lỗi miền nghiệp vụ thành một event có kiểu rõ ràng trước khi kết thúc stream; lỗi transport hoặc lỗi không phục hồi vẫn có thể đóng kết nối.
+Errors occurring before the response is committed can be mapped to status and body through exception handling. Errors arising while streaming the body require separate handling because headers/status may already have been sent. With SSE, some applications represent a domain error as a typed event before ending the stream; transport or unrecoverable errors may still close the connection.
 
-## 10. Validation và body request reactive
+## 10. Validation and Reactive Request Bodies
 
-Body request có thể được nhận dưới dạng một đối tượng hoặc publisher. Khi dùng `Mono<CreateOrder>`, có thể nối validation và service bằng `flatMap`:
+A request body can be received as a plain object or a publisher. When using `Mono<CreateOrder>`, validation and service invocation can be chained via `flatMap`:
 
 ```java
 @PostMapping
@@ -260,17 +260,17 @@ Mono<ResponseEntity<OrderView>> create(
 }
 ```
 
-Codec giải mã body thành đối tượng và lỗi giải mã/validation được chuyển thành tín hiệu lỗi theo cấu hình WebFlux. Với request body lớn hoặc dạng streaming, có thể nhận `Flux<T>` nếu định dạng và codec hỗ trợ; cần xác định giới hạn kích thước, cách xử lý phần tử lỗi và việc có chấp nhận xử lý từng phần trước khi toàn body hợp lệ hay không.
+The codec decodes the body into an object, and decoding/validation errors are turned into error signals according to WebFlux configuration. For large or streaming request bodies, you can accept `Flux<T>` if the format and codec support it; define size limits, how invalid elements are handled, and whether partial processing is acceptable before the entire body is validated.
 
-Không dùng `collectList()` cho body streaming lớn chỉ để thuận tiện nếu nghiệp vụ không cần toàn bộ collection cùng lúc. Việc gom toàn bộ body làm tăng bộ nhớ và có thể tạo điểm nghẽn. Nếu phải xác thực toàn bộ trước khi tạo tác dụng phụ, hãy dùng giới hạn kích thước rõ ràng hoặc cơ chế staging phù hợp.
+Do not call `collectList()` on a large streaming body merely for convenience if the business logic does not require the entire collection at once. Buffering the full body increases memory usage and can create bottlenecks. If the entire payload must be validated before producing side effects, use explicit size limits or an appropriate staging mechanism.
 
-## 11. Cancellation gắn với vòng đời HTTP request
+## 11. Cancellation Tied to the HTTP Request Lifecycle
 
-Khi client ngắt kết nối hoặc framework không còn cần body, subscription của response có thể bị hủy. Cancellation truyền qua pipeline tới publisher nguồn và các inner publisher theo khả năng hỗ trợ của chúng. Đây là lý do controller nên trả publisher thay vì tự subscribe: framework có thể gắn vòng đời xử lý với request.
+When the client disconnects or the framework no longer needs the body, the response subscription can be cancelled. Cancellation propagates through the pipeline to the source publisher and inner publishers according to their capabilities. This is why controllers should return publishers instead of subscribing themselves: the framework can bind processing lifecycles to the request.
 
-Cancellation không bảo đảm mọi công việc bên dưới dừng tức thời. Một API blocking không hỗ trợ interrupt có thể tiếp tục chạy trên worker thread; một dịch vụ ngoài có thể đã nhận request trước khi cancellation đến. Với streaming, hãy giải phóng listener, cursor hoặc subscription tới broker khi downstream cancel. Với tác vụ blocking, cấu hình timeout ở chính client và cô lập trên scheduler phù hợp.
+Cancellation does not guarantee that all underlying work stops instantaneously. A blocking API that does not support interruption may keep running on a worker thread; an external service may have already received the request before cancellation arrives. For streaming, release listeners, cursors, or broker subscriptions when downstream cancels. For blocking tasks, configure timeouts on the client itself and isolate them on an appropriate scheduler.
 
-Có thể dùng `doFinally` để ghi nhận kết thúc subscription:
+`doFinally` can be used to record subscription termination:
 
 ```java
 @GetMapping(value = "/events", produces = MediaType.APPLICATION_NDJSON_VALUE)
@@ -281,18 +281,18 @@ Flux<EventView> events() {
 }
 ```
 
-Hook này phù hợp cho metric/log complete, error hoặc cancel. Nếu cần giải phóng tài nguyên, hãy bảo đảm nguồn hoặc service dùng cơ chế cleanup như `using`/`usingWhen`; không dùng hook quan sát thay cho cleanup bất đồng bộ.
+This hook is suitable for complete, error, or cancel metrics and logging. If resources need to be released, ensure the source or service uses cleanup mechanisms such as `using`/`usingWhen`; do not rely on observation hooks in place of asynchronous cleanup.
 
-## 12. Không chặn event loop
+## 12. Do Not Block the Event Loop
 
-Controller WebFlux nên giữ các bước xử lý non-blocking. Không gọi `.block()`, JDBC đồng bộ hoặc thư viện blocking trực tiếp trên event-loop thread:
+WebFlux controllers should keep processing steps non-blocking. Do not call `.block()`, synchronous JDBC, or blocking libraries directly on an event-loop thread:
 
 ```java
-// Tránh gọi trực tiếp trong controller WebFlux.
+// Avoid calling directly inside a WebFlux controller.
 Order order = blockingJdbcRepository.findById(id);
 ```
 
-Nếu chưa thể thay thư viện blocking, bọc lời gọi bằng `Mono.fromCallable` và chuyển nguồn sang `boundedElastic` ở tầng adapter:
+If a blocking library cannot yet be replaced, wrap the call in `Mono.fromCallable` and offload the source to `boundedElastic` in the adapter layer:
 
 ```java
 Mono<Order> findBlocking(String id) {
@@ -301,11 +301,11 @@ Mono<Order> findBlocking(String id) {
 }
 ```
 
-Controller chỉ gọi service reactive như bình thường. Hãy giới hạn concurrency và cấu hình timeout cho thư viện blocking; `boundedElastic` cô lập thread bị chặn chứ không biến API đồng bộ thành non-blocking.
+The controller calls the reactive service as usual. Limit concurrency and configure timeouts for blocking libraries; `boundedElastic` isolates blocked threads rather than making synchronous APIs non-blocking.
 
-## 13. Kiểm thử controller bằng WebTestClient
+## 13. Testing Controllers with WebTestClient
 
-`WebTestClient` kiểm thử hợp đồng HTTP của WebFlux mà không cần tự subscribe vào publisher của controller:
+`WebTestClient` tests WebFlux's HTTP contract without manually subscribing to the controller's publisher:
 
 ```java
 @WebFluxTest(OrderController.class)
@@ -342,19 +342,19 @@ class OrderControllerTest {
 }
 ```
 
-Với streaming endpoint, kiểm tra content type và nhiều phần tử body. Nếu cần xác minh dữ liệu được gửi từng phần trước khi nguồn hoàn tất, dùng nguồn test điều khiển được thời điểm phát và tiêu thụ response theo streaming API của `WebTestClient`; chỉ kiểm tra một JSON array cuối cùng chưa chứng minh response thực sự stream.
+For streaming endpoints, verify the content type and multiple body elements. If you need to verify that data is sent incrementally before the source completes, use a test source whose emission timing you control and consume the response via `WebTestClient`'s streaming API; checking only a final JSON array does not prove the response actually streams.
 
-Ở tầng service, dùng `StepVerifier` để kiểm tra `Mono`/`Flux` về giá trị, lỗi, complete và cancellation. Kết hợp test service với test HTTP giúp phân biệt lỗi trong pipeline nghiệp vụ với lỗi ánh xạ status, header hoặc codec.
+At the service layer, use `StepVerifier` to test `Mono`/`Flux` values, errors, completion, and cancellation. Combining service tests with HTTP tests helps distinguish bugs in the business pipeline from bugs in status, header, or codec mapping.
 
-## 14. Chọn kiểu trả về theo hợp đồng HTTP
+## 14. Choosing the Return Type by HTTP Contract
 
-| Yêu cầu endpoint | Kiểu trả về gợi ý | Điều cần quyết định |
+| Endpoint Requirement | Suggested Return Type | Decisions to Make |
 | --- | --- | --- |
-| Tìm một tài nguyên | `Mono<T>` hoặc `Mono<ResponseEntity<T>>` | Empty là 404, 204 hay response khác? |
-| Tạo tài nguyên | `Mono<ResponseEntity<T>>` | Status 201, `Location` và body |
-| Xóa hoặc thao tác không payload | `Mono<Void>` | Status thành công và cách ánh xạ lỗi |
-| Trả danh sách hữu hạn | `Flux<T>` hoặc `Mono<List<T>>` | Stream phần tử hay cố ý gom thành collection? |
-| Feed sự kiện liên tục | `Flux<T>` với NDJSON/SSE | Reconnect, timeout, heartbeat và cancellation |
-| Functional endpoint | `Mono<ServerResponse>` | Status, header và body publisher |
+| Look up a single resource | `Mono<T>` or `Mono<ResponseEntity<T>>` | Is empty 404, 204, or another response? |
+| Create a resource | `Mono<ResponseEntity<T>>` | Status 201, `Location`, and body |
+| Delete or payload-less action | `Mono<Void>` | Success status and error mapping |
+| Return a finite list | `Flux<T>` or `Mono<List<T>>` | Stream elements or intentionally collect into a collection? |
+| Continuous event feed | `Flux<T>` with NDJSON/SSE | Reconnect, timeout, heartbeat, and cancellation |
+| Functional endpoint | `Mono<ServerResponse>` | Status, headers, and body publisher |
 
-Hãy để controller hoặc handler mô tả hợp đồng HTTP và trả publisher cho framework sở hữu subscription. Dùng `Mono` cho một kết quả hoặc completion-only, `Flux` cho nhiều phần tử; chọn media type và codec để xác định cách body được gửi; ánh xạ empty và error theo ý nghĩa nghiệp vụ; và giữ các thao tác blocking ở adapter có scheduler phù hợp. Khi response, subscription và vòng đời request được nối với nhau đúng cách, ứng dụng WebFlux có thể xử lý I/O bất đồng bộ mà vẫn giữ status, lỗi, cancellation và backpressure trong một pipeline nhất quán.
+Let the controller or handler describe the HTTP contract and return the publisher so the framework owns the subscription. Use `Mono` for a single result or completion-only, `Flux` for multiple elements; choose media types and codecs to define how the body is sent; map empty and error signals according to business semantics; and keep blocking operations in adapters with appropriate schedulers. When the response, subscription, and request lifecycle are properly connected, a WebFlux application can handle asynchronous I/O while keeping statuses, errors, cancellation, and backpressure in one consistent pipeline.

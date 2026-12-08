@@ -1,99 +1,99 @@
-# Lộ trình học Alibaba Cloud dành cho lập trình viên Java
+# Alibaba Cloud Learning Path for Java Developers
 
-> **Chương:** Tổng quan Alibaba Cloud  
-> **Mô-đun:** `CLOUD_PROVIDERS_ALIBABA`  
-> **Định hướng:** Học cách xây dựng và vận hành ứng dụng Java/Spring Boot trên Alibaba Cloud, từ tài khoản, phân quyền, mạng, máy chủ, lưu trữ và cơ sở dữ liệu đến container, serverless, sự kiện, giám sát, bảo mật và chi phí.
+> **Chapter:** Alibaba Cloud Overview  
+> **Module:** `CLOUD_PROVIDERS_ALIBABA`  
+> **Focus:** Learn how to build and operate Java/Spring Boot applications on Alibaba Cloud, from accounts, permissions, networking, servers, storage, and databases to containers, serverless, events, monitoring, security, and costs.
 
-## 1. Mục tiêu và phạm vi
+## 1. Objectives and Scope
 
-Một lập trình viên Java thường đã biết viết REST API, thao tác cơ sở dữ liệu và đóng gói ứng dụng. Khi triển khai lên cloud, câu hỏi thay đổi: **ứng dụng chạy ở đâu, giao tiếp qua mạng nào, truy cập dữ liệu bằng danh tính gì, phục hồi thế nào khi có lỗi, và chi phí được tính ra sao?** Lộ trình này biến một dịch vụ Spring Boot chạy trên máy cá nhân thành hệ thống có thể triển khai, giám sát và vận hành trên Alibaba Cloud.
+A Java developer typically already knows how to write REST APIs, work with databases, and package applications. When deploying to the cloud, the questions shift: **where does the application run, over which network does it communicate, with what identity does it access data, how does it recover from failures, and how are costs calculated?** This learning path turns a Spring Boot service running on a local machine into a system that can be deployed, monitored, and operated on Alibaba Cloud.
 
-Sau khi hoàn thành, người học có thể:
+Upon completion, learners can:
 
-1. Giải thích vai trò của **Region, Zone, RAM, VPC, vSwitch, Security Group**, và chọn cách cô lập tài nguyên.
-2. Triển khai API Spring Boot trên **Elastic Compute Service (ECS)**, kết nối an toàn tới **ApsaraDB RDS** và lưu tệp trên **Object Storage Service (OSS)**.
-3. Phân biệt khi nào dùng **ECS**, **Serverless App Engine (SAE)**, **Container Service for Kubernetes (ACK)** hoặc **Function Compute (FC)**.
-4. Tích hợp tác vụ bất đồng bộ bằng dịch vụ hàng đợi/sự kiện, tránh phụ thuộc vào một lời gọi HTTP kéo dài.
-5. Tổ chức log, metric, trace, cảnh báo, sao lưu, quản lý bí mật và kiểm soát quyền theo nguyên tắc tối thiểu.
-6. Tự đánh giá một kiến trúc theo khả năng mở rộng, khả năng phục hồi, độ an toàn và **tổng chi phí vận hành**, thay vì chỉ kiểm tra API trả HTTP 200.
+1. Explain the roles of **Region, Zone, RAM, VPC, vSwitch, Security Group**, and choose how to isolate resources.
+2. Deploy a Spring Boot API on **Elastic Compute Service (ECS)**, connect securely to **ApsaraDB RDS**, and store files on **Object Storage Service (OSS)**.
+3. Distinguish when to use **ECS**, **Serverless App Engine (SAE)**, **Container Service for Kubernetes (ACK)**, or **Function Compute (FC)**.
+4. Integrate asynchronous tasks using queuing/event services, avoiding reliance on long-running HTTP calls.
+5. Organize logs, metrics, traces, alerts, backups, secrets management, and least-privilege access control.
+6. Self-evaluate an architecture by scalability, resilience, security, and **total operating cost**, rather than only checking that an API returns HTTP 200.
 
-**Kiến thức đầu vào:** Java 17/21, Spring Boot, Maven/Gradle, SQL, HTTP/REST, Linux cơ bản, Git, Docker cơ bản. Có thể học Docker song song nếu chưa quen; kiến thức Kubernetes chỉ cần khi chọn nhánh ACK. Các ví dụ dùng một ứng dụng giả định tên **`order-service`**, phục vụ API quản lý đơn hàng và tệp đính kèm.
+**Prerequisites:** Java 17/21, Spring Boot, Maven/Gradle, SQL, HTTP/REST, basic Linux, Git, basic Docker. Docker can be learned in parallel if unfamiliar; Kubernetes knowledge is only needed when choosing the ACK branch. Examples use a hypothetical application named **`order-service`**, serving APIs to manage orders and attachments.
 
-**Phạm vi thực hành:** Một tài khoản cloud phục vụ lab, tối thiểu một môi trường phát triển, ngân sách hữu hạn. Bảng giá, tính năng và Region/Zone hỗ trợ từng dịch vụ có thể thay đổi; luôn xác minh trên tài liệu và bảng giá chính thức tại thời điểm triển khai.
+**Lab scope:** One cloud account for labs, at least one development environment, and a finite budget. Pricing, features, and supported Regions/Zones per service can change; always verify against official documentation and pricing pages at deployment time.
 
-## 2. Bản đồ công nghệ từ ứng dụng Java đến Alibaba Cloud
+## 2. Technology Map from Java Applications to Alibaba Cloud
 
-| Nhu cầu thực tế của ứng dụng | Dịch vụ hoặc khái niệm cần biết | Điều cần học |
+| Real Application Need | Service or Concept to Know | What to Learn |
 | --- | --- | --- |
-| Tài khoản, danh tính và quyền | Alibaba Cloud Account, **Resource Access Management (RAM)**, STS | Xác thực, vai trò, chính sách quyền, thông tin đăng nhập tạm thời |
-| Chọn vị trí đặt tài nguyên | Region, Zone | Độ trễ, khả dụng, nơi lưu dữ liệu, dịch vụ hỗ trợ |
-| Mạng nội bộ và kết nối | **Virtual Private Cloud (VPC)**, vSwitch, route table, Security Group, NAT Gateway, EIP | Luồng vào/ra, IP riêng/công cộng, quy tắc cổng |
-| Điểm vào HTTP/HTTPS | **Application Load Balancer (ALB)**, DNS, chứng chỉ TLS | Phân phối lưu lượng, kiểm tra sức khỏe, kết thúc TLS |
-| Máy chủ ảo | **Elastic Compute Service (ECS)** | Hệ điều hành, kích thước instance, disk, triển khai và cập nhật |
-| Chạy container | **Container Registry (ACR)**, **ACK**, **SAE** | Image, cấu hình triển khai, scaling, rollout, rollback |
-| Hàm xử lý theo sự kiện | **Function Compute** | Invocation, timeout, tính không trạng thái, idempotency |
-| Cơ sở dữ liệu quan hệ | **ApsaraDB RDS** (ví dụ MySQL), **PolarDB** | Kết nối riêng tư, pool, backup, migration và khả năng mở rộng |
-| Cache | **Tair** (tương thích Redis theo cấu hình/phiên bản) | TTL, cache-aside, xử lý dữ liệu hết hạn |
-| Lưu ảnh/tệp | **Object Storage Service (OSS)** | Bucket, object, URL ký hạn sử dụng, vòng đời và quyền đọc |
-| Tác vụ bất đồng bộ | **Message Queue for Apache RocketMQ**, EventBridge | Producer, consumer, retry, DLQ, sự kiện |
-| Log và theo dõi vận hành | **Simple Log Service (SLS)**, CloudMonitor, ActionTrail | Log có cấu trúc, metric, cảnh báo, nhật ký hoạt động quản trị |
-| Hạ tầng khai báo | Terraform/provider Alibaba Cloud hoặc giải pháp IaC tương thích | Môi trường tái lập, review thay đổi, quản lý state |
+| Account, identity, and permissions | Alibaba Cloud Account, **Resource Access Management (RAM)**, STS | Authentication, roles, permission policies, temporary credentials |
+| Choosing where to place resources | Region, Zone | Latency, availability, data residency, supported services |
+| Internal networking and connectivity | **Virtual Private Cloud (VPC)**, vSwitch, route tables, Security Groups, NAT Gateway, EIP | Inbound/outbound flows, private/public IPs, port rules |
+| HTTP/HTTPS entry point | **Application Load Balancer (ALB)**, DNS, TLS certificates | Traffic distribution, health checks, TLS termination |
+| Virtual servers | **Elastic Compute Service (ECS)** | OS, instance sizing, disks, deployment and updates |
+| Running containers | **Container Registry (ACR)**, **ACK**, **SAE** | Images, deployment configs, scaling, rollouts, rollbacks |
+| Event-driven functions | **Function Compute** | Invocations, timeouts, statelessness, idempotency |
+| Relational databases | **ApsaraDB RDS** (e.g., MySQL), **PolarDB** | Private connectivity, pooling, backups, migrations, and scaling |
+| Cache | **Tair** (Redis-compatible depending on config/edition) | TTL, cache-aside, handling expired data |
+| Storing images/files | **Object Storage Service (OSS)** | Buckets, objects, time-limited signed URLs, lifecycle, read permissions |
+| Asynchronous tasks | **Message Queue for Apache RocketMQ**, EventBridge | Producers, consumers, retries, DLQs, events |
+| Logs and operational monitoring | **Simple Log Service (SLS)**, CloudMonitor, ActionTrail | Structured logs, metrics, alerts, administrative activity logs |
+| Declarative infrastructure | Terraform/Alibaba Cloud provider or compatible IaC solution | Reproducible environments, change reviews, state management |
 
-Tên sản phẩm trong bảng phản ánh **vai trò kỹ thuật**. Đừng học thuộc tên dịch vụ tách khỏi nhu cầu: hãy bắt đầu từ một vấn đề của `order-service` và chọn công cụ giải quyết vấn đề đó. Ví dụ, OSS dùng cho ảnh và tài liệu, còn RDS lưu bản ghi đơn hàng và metadata của tệp.
+Product names in the table reflect **technical roles**. Do not memorize service names detached from needs: start from a problem in `order-service` and choose the tool that solves it. For example, OSS stores images and documents, while RDS stores order records and file metadata.
 
-## 3. Kiến trúc đích của bài thực hành
+## 3. Target Lab Architecture
 
 ```mermaid
 flowchart LR
-    U[Người dùng / Client] --> HTTPS[DNS + HTTPS]
+    U[Users / Clients] --> HTTPS[DNS + HTTPS]
     HTTPS --> ALB[Application Load Balancer]
-    subgraph VPC["VPC - mạng riêng"]
+    subgraph VPC["VPC - private network"]
       ALB --> APP["Spring Boot API\nECS / SAE / ACK"]
       APP --> DB[("RDS MySQL")]
-      APP --> CACHE[("Tair - tùy chọn")]
-      APP --> MQ["Message Queue\nRocketMQ - tùy chọn"]
-      MQ --> WORKER["Worker Java / Function Compute"]
+      APP --> CACHE[("Tair - optional")]
+      APP --> MQ["Message Queue\nRocketMQ - optional"]
+      MQ --> WORKER["Java Worker / Function Compute"]
     end
-    APP --> OSS[("OSS - bucket riêng tư")]
-    APP -. "log / metric" .-> OBS["SLS + CloudMonitor"]
-    WORKER -. "log / metric" .-> OBS
+    APP --> OSS[("OSS - private bucket")]
+    APP -. "logs / metrics" .-> OBS["SLS + CloudMonitor"]
+    WORKER -. "logs / metrics" .-> OBS
 ```
 
-Một thiết kế thực tế cần bổ sung các lớp sau:
+A practical design needs these additional layers:
 
-- **Lớp định danh:** RAM role/policy cho người, pipeline và workload; khóa truy cập dài hạn chỉ dùng khi thật cần, được quản lý như bí mật và có quy trình thay vòng đời.
-- **Lớp mạng:** ứng dụng và RDS dùng kết nối riêng trong VPC khi dịch vụ hỗ trợ; ALB tiếp nhận truy cập bên ngoài, không mở trực tiếp cổng RDS ra Internet.
-- **Lớp triển khai:** mã Java đóng gói thành JAR/image; cấu hình khác nhau giữa development/staging/production được truyền qua môi trường hoặc hệ thống quản lý cấu hình.
-- **Lớp dữ liệu:** tách transaction trong RDS, binary file trong OSS, dữ liệu cache có thể tái tạo, và event cho xử lý nền.
-- **Lớp vận hành:** health check, log có correlation ID, metric, cảnh báo, sao lưu, khôi phục, dashboard chi phí và quy trình rollback.
+- **Identity layer:** RAM roles/policies for people, pipelines, and workloads; long-lived access keys used only when strictly needed, managed as secrets with rotation procedures.
+- **Network layer:** application and RDS use private VPC connectivity when supported by the service; ALB receives external traffic without exposing RDS ports directly to the Internet.
+- **Deployment layer:** Java code packaged as JAR/image; configuration differences across development/staging/production injected via environment variables or a configuration manager.
+- **Data layer:** separate transactions in RDS, binary files in OSS, regenerable data in cache, and events for background processing.
+- **Operations layer:** health checks, logs with correlation IDs, metrics, alerts, backups, recovery, cost dashboards, and rollback procedures.
 
-Sơ đồ là **kiến trúc tham chiếu**, không yêu cầu bật tất cả sản phẩm trong một lab. Ở giai đoạn đầu, `ALB → một ECS Spring Boot → RDS` và một bucket OSS là đủ. Khi đã nắm được luồng mạng, quyền và chi phí, mới bổ sung container, cache và sự kiện.
+The diagram is a **reference architecture** and does not require turning on every product in a single lab. Early on, `ALB → one Spring Boot ECS → RDS` and one OSS bucket suffice. Only after mastering network flows, permissions, and costs should you add containers, caching, and events.
 
-## 4. Lộ trình đề xuất theo giai đoạn
+## 4. Suggested Phased Roadmap
 
-Nếu dành khoảng **6–8 giờ mỗi tuần**, có thể đi qua các cột mốc trong 8–10 tuần. Thời lượng chỉ là gợi ý; phần ACK và hạ tầng tự động thường cần nhiều thời gian hơn.
+Spending around **6–8 hours per week**, learners can progress through these milestones in 8–10 weeks. Durations are indicative; ACK and automated infrastructure sections typically require more time.
 
-| Giai đoạn | Chủ đề chính | Bài thực hành bắt buộc | Sản phẩm bàn giao |
+| Phase | Main Topics | Mandatory Lab | Deliverable |
 | --- | --- | --- | --- |
-| **0. Chuẩn bị** | Spring Boot, CLI, Git, ngân sách lab | Chạy `order-service` ở local, thêm health endpoint | Repo có hướng dẫn chạy và test |
-| **1. Danh tính** | Account, RAM, MFA, chính sách quyền, billing | Tạo danh tính dùng cho lab với quyền tối thiểu, bật cảnh báo chi phí | Sơ đồ vai trò và giới hạn quyền |
-| **2. Mạng** | Region/Zone, VPC, vSwitch, Security Group, ALB | Thiết kế luồng Internet → API → RDS | Sơ đồ mạng và ma trận cổng |
-| **3. Compute** | ECS, disk, Linux, JDK, dịch vụ hệ thống | Triển khai JAR, khởi động lại có kiểm soát, health check | URL HTTPS truy cập API |
-| **4. Dữ liệu** | RDS, OSS, backup, migration | API tạo đơn hàng và upload tệp an toàn | Dữ liệu trong RDS; object trong OSS |
-| **5. Đóng gói/vận hành** | Docker, ACR, SAE **hoặc** ACK | Build image, triển khai, rollout/rollback | Pipeline triển khai có phiên bản |
-| **6. Tác vụ bất đồng bộ** | RocketMQ/EventBridge/Function Compute | Xử lý tác vụ phát sinh từ đơn hàng, có retry | Luồng event quan sát và kiểm thử được |
-| **7. Tin cậy và chi phí** | SLS, CloudMonitor, bảo mật, autoscaling, cost | Cảnh báo lỗi, diễn tập sự cố, đo chi phí | Dashboard, runbook và bảng ngân sách |
-| **8. Tái lập hạ tầng** | IaC, backup/restore, kiến trúc tổng hợp | Tái tạo môi trường bằng cấu hình, kiểm thử khôi phục | Demo capstone và tài liệu vận hành |
+| **0. Preparation** | Spring Boot, CLI, Git, lab budget | Run `order-service` locally, add health endpoint | Repo with run and test instructions |
+| **1. Identity** | Account, RAM, MFA, permission policies, billing | Create a least-privilege lab identity, enable cost alerts | Role diagram and permission boundaries |
+| **2. Networking** | Region/Zone, VPC, vSwitch, Security Group, ALB | Design Internet → API → RDS flow | Network diagram and port matrix |
+| **3. Compute** | ECS, disks, Linux, JDK, system services | Deploy JAR, controlled restarts, health check | HTTPS URL accessing the API |
+| **4. Data** | RDS, OSS, backups, migrations | Order creation and secure file upload APIs | Data in RDS; objects in OSS |
+| **5. Packaging/Ops** | Docker, ACR, SAE **or** ACK | Build image, deploy, rollout/rollback | Versioned deployment pipeline |
+| **6. Async tasks** | RocketMQ/EventBridge/Function Compute | Process order-generated tasks with retries | Observable and testable event flow |
+| **7. Reliability & Cost** | SLS, CloudMonitor, security, autoscaling, cost | Error alerts, incident drills, cost measurement | Dashboards, runbooks, and budget sheet |
+| **8. Reproducible Infra** | IaC, backup/restore, integrated architecture | Recreate environment from config, test recovery | Capstone demo and ops docs |
 
-Các giai đoạn đầu nên hoàn thành theo thứ tự; sau giai đoạn 4, có thể học sâu một trong hai nhánh: **backend thiên ứng dụng** (SAE/FC, tích hợp dịch vụ) hoặc **backend thiên nền tảng** (ACK/Kubernetes, IaC, network và vận hành). Không cần dùng ACK để chứng minh một ứng dụng Java nhỏ đã sẵn sàng chạy cloud.
+Early phases should be completed in order; after Phase 4, you can specialize in either track: **application-focused backend** (SAE/FC, service integration) or **platform-focused backend** (ACK/Kubernetes, IaC, networking, and operations). You do not need ACK to prove a small Java application is cloud-ready.
 
-## 5. Giai đoạn 0–2: Chuẩn bị, danh tính và mạng
+## 5. Phases 0–2: Preparation, Identity, and Networking
 
-### 5.1. Chuẩn bị ứng dụng Java có thể triển khai
+### 5.1. Preparing a Deployable Java Application
 
-Tạo một ứng dụng Spring Boot nhỏ, ít nhất có `GET /api/ping`, `POST /api/orders`, `GET /api/orders/{id}` và `GET /actuator/health`. Chọn phiên bản Java/Spring Boot đang được dự án hỗ trợ, thêm Spring Web, Spring Data JPA, MySQL driver và Actuator; dùng Flyway hoặc Liquibase cho thay đổi schema.
+Create a small Spring Boot app with at least `GET /api/ping`, `POST /api/orders`, `GET /api/orders/{id}`, and `GET /actuator/health`. Choose a supported Java/Spring Boot version, add Spring Web, Spring Data JPA, MySQL driver, and Actuator; use Flyway or Liquibase for schema changes.
 
-Ví dụ một endpoint kiểm tra liveness của tầng HTTP:
+Example HTTP-layer liveness endpoint:
 
 ```java
 import java.util.Map;
@@ -111,7 +111,7 @@ class PingController {
 }
 ```
 
-Cấu hình Spring Boot cần được bên ngoài hóa. Ví dụ `application.properties`:
+Spring Boot configuration must be externalized. Example `application.properties`:
 
 ```properties
 spring.datasource.url=${DB_JDBC_URL}
@@ -126,62 +126,62 @@ server.shutdown=graceful
 spring.lifecycle.timeout-per-shutdown-phase=30s
 ```
 
-Không đưa URL có mật khẩu, access key, token hoặc bí mật thật vào Git. `ddl-auto=validate` giúp phát hiện lệch schema khi khởi động; tạo bảng bằng migration có kiểm soát. Phân biệt **liveness** (process còn hoạt động) với **readiness** (ứng dụng có thể nhận traffic); health check không nên vô tình làm lộ thông tin cấu hình nhạy cảm.
+Never commit URLs with passwords, access keys, tokens, or real secrets to Git. `ddl-auto=validate` detects schema drift on startup; create tables via controlled migrations. Distinguish **liveness** (process is alive) from **readiness** (app can receive traffic); health checks must not inadvertently expose sensitive config details.
 
-Trước khi sử dụng cloud, kiểm tra:
+Before using the cloud, verify:
 
-1. Build và chạy được ứng dụng trên máy cá nhân.
-2. Unit/integration test quan trọng chạy thành công, ít nhất với luồng tạo và tra cứu đơn hàng.
-3. Ứng dụng chịu được restart; state quan trọng nằm ở database/object storage, không phụ thuộc file tạm của máy chạy.
-4. Có cách xác định version triển khai (commit SHA, build version) và cách rollback.
+1. The application builds and runs on your local machine.
+2. Key unit/integration tests pass, at least for order creation and lookup flows.
+3. The application survives restarts; important state lives in the database/object storage rather than temporary files on the host machine.
+4. There is a way to identify deployed versions (commit SHA, build version) and roll back.
 
-### 5.2. Thiết lập tài khoản và RAM
+### 5.2. Account and RAM Setup
 
-Trong lab, bắt đầu từ mô hình đơn giản:
+In the lab, start with a simple model:
 
-- **Chủ tài khoản:** cấu hình bảo mật, thanh toán, MFA; hạn chế dùng danh tính này cho công việc thường nhật.
-- **Người học/quản trị lab:** danh tính RAM có quyền đúng phạm vi thực hành; dùng MFA khi hỗ trợ và tránh cấp toàn quyền ngoài nhu cầu.
-- **Ứng dụng Spring Boot:** sử dụng RAM role hoặc cơ chế cấp **thông tin đăng nhập tạm thời** phù hợp với môi trường ECS/SAE/ACK; chỉ được thao tác bucket/path và dịch vụ thật sự cần.
-- **CI/CD:** danh tính riêng có quyền tạo artifact và triển khai trong môi trường được giao, không mặc nhiên có quyền xóa toàn bộ hạ tầng.
+- **Account owner:** configure security, billing, MFA; avoid using this identity for daily work.
+- **Learner/lab admin:** RAM identity scoped to lab duties; use MFA when supported and avoid granting full permissions beyond what is needed.
+- **Spring Boot app:** use a RAM role or **temporary credentials** mechanism appropriate to ECS/SAE/ACK; allow access only to required buckets/paths and services.
+- **CI/CD:** dedicated identity with permissions to build artifacts and deploy to assigned environments, without default permission to delete all infrastructure.
 
-Thực hành kiểm chứng quyền bằng hai tình huống: thao tác hợp lệ được chấp nhận, thao tác ngoài phạm vi bị từ chối. Cần hiểu **permission denied** là vấn đề chính sách hoặc scope, không phải lý do để gán quyền administrator lâu dài.
+Verify permissions with two test cases: valid actions succeed, out-of-scope actions are denied. Understand that **permission denied** is a policy or scope issue, not a reason to assign long-lived administrator rights.
 
-**Tiêu chí hoàn thành:** giải thích được ai có quyền vào Alibaba Cloud Console, ai có quyền gọi API cloud và tại sao workload Java không nên chứa cặp AccessKey cứng trong `application.yml`.
+**Completion criteria:** able to explain who can log into the Alibaba Cloud Console, who can call cloud APIs, and why Java workloads should not contain hardcoded AccessKey pairs in `application.yml`.
 
-### 5.3. VPC và các luồng kết nối
+### 5.3. VPC and Connectivity Flows
 
-Chọn một Region đáp ứng yêu cầu độ trễ, vị trí dữ liệu, hỗ trợ dịch vụ và chi phí. Một VPC có thể gồm các vSwitch ở một hoặc nhiều Zone. Security Group kiểm soát traffic vào/ra của tài nguyên phù hợp; route table xác định tuyến; NAT Gateway/EIP phục vụ nhu cầu egress/Internet theo thiết kế.
+Select a Region satisfying latency, data residency, service support, and cost requirements. One VPC can span vSwitches across one or more Zones. Security Groups control inbound/outbound traffic on eligible resources; route tables define routing; NAT Gateway/EIP serve outbound/Internet needs per design.
 
-Ví dụ ma trận kết nối cần vẽ **trước** khi tạo tài nguyên:
+Example connectivity matrix to draw **before** creating resources:
 
-| Nguồn | Đích | Cổng/protocol ví dụ | Nguyên tắc |
+| Source | Destination | Example Port/Protocol | Principle |
 | --- | --- | --- | --- |
-| Trình duyệt/người dùng | ALB public listener | TCP 443 | Cho phép HTTPS từ Internet |
-| ALB | Spring Boot instance/pod | TCP 8080 hoặc cổng backend | Chỉ cho phép từ nguồn ALB theo cơ chế kiểm soát phù hợp |
-| Spring Boot | RDS MySQL | TCP 3306 | Kết nối riêng, giới hạn nguồn ứng dụng |
-| Spring Boot | OSS API | HTTPS 443 | Cấp quyền RAM đúng bucket/object |
-| Spring Boot | Dịch vụ log/metric | HTTPS/TLS hoặc agent | Chỉ đẩy dữ liệu cần quan sát |
+| Browser/users | ALB public listener | TCP 443 | Allow HTTPS from the Internet |
+| ALB | Spring Boot instance/pod | TCP 8080 or backend port | Allow only from ALB source via appropriate controls |
+| Spring Boot | RDS MySQL | TCP 3306 | Private connectivity, restricted to app sources |
+| Spring Boot | OSS API | HTTPS 443 | Grant RAM permissions for exact bucket/objects |
+| Spring Boot | Log/metric services | HTTPS/TLS or agent | Push only required observability data |
 
-Các con số cổng là **ví dụ**, có thể đổi theo cấu hình. Mục tiêu là lý giải được toàn bộ đường đi của một request và phân biệt lỗi **DNS**, **route**, **Security Group**, **TLS**, **quyền RAM** với lỗi **ứng dụng Java**.
+Port numbers are **examples** and can change per configuration. The goal is explaining the full path of a request and separating **DNS**, **routing**, **Security Group**, **TLS**, and **RAM permission** errors from **Java application** errors.
 
-**Bài lab:** vẽ hai phương án `ECS có IP public` và `ECS private sau ALB`, giải thích vì sao phương án sau thường dễ kiểm soát mặt tấn công hơn cho workload sản xuất; chạy một yêu cầu từ client vào API, chứng minh RDS không có endpoint mở công khai cho khách truy cập.
+**Lab exercise:** sketch `ECS with public IP` vs. `private ECS behind ALB`, explain why the latter makes it easier to control the attack surface for production workloads; send a client request to the API and prove RDS has no publicly exposed endpoint for visitors.
 
-## 6. Giai đoạn 3–4: Triển khai Spring Boot và quản lý dữ liệu
+## 6. Phases 3–4: Deploying Spring Boot and Managing Data
 
-### 6.1. Chạy JAR trên ECS
+### 6.1. Running a JAR on ECS
 
-ECS là điểm học tốt vì thấy rõ các trách nhiệm của máy chủ: cấu hình CPU/RAM, hệ điều hành, JDK, volume, firewall, deploy, restart, vá lỗi và theo dõi tài nguyên.
+ECS is a great learning step because server responsibilities are clear: CPU/RAM sizing, OS, JDK, volumes, firewall, deployment, restarts, patching, and resource monitoring.
 
-Quy trình lab:
+Lab procedure:
 
-1. Tạo ECS đúng Region/VPC/vSwitch và Security Group đã thiết kế.
-2. Cài runtime Java phù hợp, tạo tài khoản chạy ứng dụng có quyền hạn chế; không chạy service thường xuyên bằng root.
-3. Build JAR và đưa artifact lên máy qua kênh an toàn; chạy bằng `systemd` hoặc bộ quản lý service tương đương.
-4. Cấu hình biến môi trường/bí mật theo cách phù hợp, giới hạn quyền đọc file cấu hình.
-5. Dùng ALB/HTTPS để truy cập ứng dụng và gắn health check tới endpoint thích hợp.
-6. Thực hiện restart hoặc triển khai phiên bản mới; ghi lại cách phát hiện lỗi và khôi phục phiên bản trước.
+1. Create ECS in the designed Region/VPC/vSwitch and Security Group.
+2. Install an appropriate Java runtime and create a limited-privilege service account; do not run the service routinely as root.
+3. Build the JAR and transfer the artifact securely; run it via `systemd` or an equivalent service manager.
+4. Configure environment variables/secrets properly and restrict read permissions on config files.
+5. Use ALB/HTTPS to access the app and wire health checks to the appropriate endpoint.
+6. Perform a restart or new-version deployment; record how errors are detected and how to revert to the previous version.
 
-Ví dụ lệnh chạy thủ công để kiểm tra artifact trước khi cấu hình service:
+Example manual command to test the artifact before configuring a service:
 
 ```bash
 java -version
@@ -189,64 +189,64 @@ java -jar order-service.jar
 curl -fsS http://127.0.0.1:8080/actuator/health
 ```
 
-Lệnh trên giả định JAR đã được copy và ứng dụng lắng nghe ở cổng 8080. Trong môi trường dài hạn, sử dụng service manager, giới hạn quyền, restart policy và cơ chế thu thập log.
+The commands above assume the JAR has been copied and the app listens on port 8080. For long-running setups, use a service manager, privilege restrictions, restart policies, and log collection.
 
-**Câu hỏi kiểm tra:** Nếu API dùng 100% CPU hoặc OutOfMemoryError, làm sao nhận biết từ metric, JVM log và ứng dụng? Tăng kích thước ECS giải quyết tạm thời được vấn đề nào, và vấn đề nào vẫn cần sửa code hoặc cấu hình JVM/pool?
+**Check question:** If the API hits 100% CPU or throws `OutOfMemoryError`, how do you diagnose it from metrics, JVM logs, and app logs? Which issues does upsizing ECS temporarily relieve, and which still require code, JVM, or pool tuning?
 
-### 6.2. Kết nối ApsaraDB RDS
+### 6.2. Connecting ApsaraDB RDS
 
-Mô hình hợp lý cho đơn hàng: MySQL lưu `orders`, `order_items` và `attachments` (chỉ metadata). RDS vận hành database engine, nhưng nhóm phát triển vẫn chịu trách nhiệm schema, index, query, transaction, cấu hình kết nối, backup policy và thử phục hồi.
+A sound model for orders: MySQL stores `orders`, `order_items`, and `attachments` (metadata only). RDS operates the database engine, while the development team owns schemas, indexes, queries, transactions, connection settings, backup policies, and restore testing.
 
-Các bước:
+Steps:
 
-1. Tạo RDS ở vị trí mạng có thể kết nối riêng với runtime Java; kiểm tra allowlist/Security Group theo loại RDS đang sử dụng.
-2. Tạo database và tài khoản ứng dụng với quyền cần thiết; tài khoản migration có thể tách khỏi tài khoản runtime.
-3. Dùng cấu hình kết nối từ biến môi trường hoặc secret manager; bật TLS giữa ứng dụng và DB khi môi trường/driver hỗ trợ và yêu cầu.
-4. Chạy migration có version. Tạo đơn hàng và đọc lại dữ liệu sau khi restart API.
-5. Kiểm tra giới hạn connection pool và timeout. Không tạo một connection mới cho mỗi request nếu có thể dùng pool.
-6. Tạo hoặc xác minh chính sách backup; thực hành khôi phục vào môi trường thử nghiệm.
+1. Create RDS in a network location privately reachable from the Java runtime; check allowlists/Security Groups per the RDS type used.
+2. Create the database and an app account with necessary privileges; the migration account can be separated from the runtime account.
+3. Supply connection details via environment variables or a secrets manager; enable TLS between app and DB when supported and required by environment/driver.
+4. Run versioned migrations. Create orders and read them back after restarting the API.
+5. Verify connection pool limits and timeouts. Never open a new connection per request when pooling can be used.
+6. Configure or verify backup policies; practice restoring into a test environment.
 
-**Bài tập dữ liệu:** gửi hai request tạo cùng một đơn hàng với cùng `idempotency key`. Nếu nghiệp vụ yêu cầu duy nhất, API phải đảm bảo không tạo bản ghi trùng; transaction và unique constraint thường quan trọng hơn retry ở tầng mạng.
+**Data exercise:** send two requests creating the same order with the same `idempotency key`. If business rules require uniqueness, the API must prevent duplicate records; database transactions and unique constraints often matter more than network-layer retries.
 
-### 6.3. Lưu tệp trên OSS theo quyền tối thiểu
+### 6.3. Storing Files on OSS with Least Privilege
 
-OSS lưu dữ liệu object, không thay thế database quan hệ. Với một tệp đính kèm, RDS có thể lưu `order_id`, `object_key`, `content_type` và trạng thái xử lý; nội dung tệp được lưu trong OSS.
+OSS stores object data and does not replace a relational database. For an attachment, RDS can store `order_id`, `object_key`, `content_type`, and processing status; the file content resides in OSS.
 
-Luồng upload phù hợp cho ứng dụng web/mobile:
+Suitable upload flow for web/mobile apps:
 
 ```mermaid
 sequenceDiagram
     participant Client
     participant API as Spring Boot API
-    participant OSS as OSS bucket private
+    participant OSS as Private OSS bucket
     participant DB as RDS
-    Client->>API: Yêu cầu tạo upload (metadata)
-    API->>API: Kiểm tra người dùng, kích thước, loại tệp
-    API-->>Client: URL ký ngắn hạn + object key
-    Client->>OSS: Upload trực tiếp theo URL đã ký
-    OSS-->>Client: Kết quả upload
-    Client->>API: Xác nhận hoàn tất
-    API->>OSS: Kiểm tra object/metadata nếu cần
-    API->>DB: Lưu metadata và trạng thái
-    API-->>Client: Hoàn tất
+    Client->>API: Request upload (metadata)
+    API->>API: Validate user, size, file type
+    API-->>Client: Short-lived signed URL + object key
+    Client->>OSS: Direct upload via signed URL
+    OSS-->>Client: Upload result
+    Client->>API: Confirm completion
+    API->>OSS: Verify object/metadata if needed
+    API->>DB: Save metadata and status
+    API-->>Client: Done
 ```
 
-Đây là một **mẫu thiết kế**, cần hiện thực bằng SDK/API ký URL tương thích phiên bản OSS đang dùng. URL ký phải có thời hạn ngắn, phạm vi hành động phù hợp và object key do server kiểm soát. Không công khai bucket chỉ để client upload dễ hơn; luôn giới hạn dung lượng, loại tệp, quyền truy cập và xử lý trường hợp upload thất bại hoặc client bỏ dở.
+This is a **design pattern**, implemented using URL-signing SDK/APIs compatible with your OSS version. Signed URLs must have short lifetimes, scoped actions, and server-controlled object keys. Never make a bucket public just to simplify client uploads; always enforce size limits, file-type checks, access permissions, and handle failed or abandoned uploads.
 
-Khi viết code Java cho OSS:
+When writing Java code for OSS:
 
-- Đóng gói thao tác `put/get/delete/presign` sau một interface trong ứng dụng để logic nghiệp vụ độc lập với SDK cụ thể.
-- Dùng credential provider theo RAM role hoặc thông tin đăng nhập tạm thời của runtime; tránh hardcode AccessKey.
-- Đặt timeout, retry có giới hạn, ghi log request ID và xử lý các lỗi như `403 AccessDenied`, `404 NoSuchKey`, timeout, sai Region/endpoint.
-- Cân nhắc encryption, lifecycle rule, versioning và chính sách giữ dữ liệu tùy giá trị của tệp.
+- Encapsulate `put/get/delete/presign` behind an application interface so business logic stays decoupled from the specific SDK.
+- Use a credential provider backed by a RAM role or runtime temporary credentials; avoid hardcoded AccessKeys.
+- Configure timeouts, bounded retries, request ID logging, and handling for errors such as `403 AccessDenied`, `404 NoSuchKey`, timeouts, and wrong Region/endpoint.
+- Consider encryption, lifecycle rules, versioning, and retention policies based on file value.
 
-**Tiêu chí hoàn thành:** một order có thể đính kèm object, API xác minh quyền đọc của người gọi, người lạ không lấy được object nếu không được phép, và việc restart API không làm mất tệp.
+**Completion criteria:** an order can attach an object, the API verifies caller read permissions, unauthorized users cannot fetch the object, and restarting the API does not lose files.
 
-## 7. Giai đoạn 5: Từ JAR trên ECS sang container và nền tảng chạy
+## 7. Phase 5: From JAR on ECS to Containers and App Platforms
 
-Container giúp đóng gói runtime nhất quán, nhưng không tự động giải quyết database migration, secret, phân quyền và giám sát. Đóng gói ứng dụng sau khi luồng ECS + RDS + OSS đã ổn định.
+Containers package runtimes consistently, yet do not automatically solve database migrations, secrets, authorization, or monitoring. Containerize the application once the ECS + RDS + OSS flow is stable.
 
-Ví dụ Dockerfile tối giản cho JAR Java 21 (đổi phiên bản theo ứng dụng):
+Minimal Dockerfile example for a Java 21 JAR (adjust versions for your app):
 
 ```dockerfile
 FROM eclipse-temurin:21-jre
@@ -257,34 +257,34 @@ EXPOSE 8080
 ENTRYPOINT ["java", "-jar", "/app/order-service.jar"]
 ```
 
-Image cần được build, kiểm tra lỗ hổng và lưu trong **Container Registry (ACR)**; tag bằng version hoặc commit SHA thay vì chỉ dựa vào `latest`. Không sao chép file chứa secret vào image. Với container, cần xem xét memory limit và cấu hình JVM, shutdown hook, readiness probe và log ra stdout/stderr.
+Images must be built, vulnerability-scanned, and stored in **Container Registry (ACR)**; tag with versions or commit SHAs instead of relying only on `latest`. Never copy secret files into images. For containers, evaluate memory limits and JVM sizing, shutdown hooks, readiness probes, and logging to stdout/stderr.
 
-### 7.1. Chọn ECS, SAE, ACK hay FC
+### 7.1. Choosing ECS, SAE, ACK, or FC
 
-| Tiêu chí | ECS | SAE | ACK | Function Compute |
+| Criterion | ECS | SAE | ACK | Function Compute |
 | --- | --- | --- | --- | --- |
-| Hình thức | VM tự quản lý | Nền tảng triển khai ứng dụng | Kubernetes được quản lý | Hàm/chức năng theo sự kiện hoặc yêu cầu |
-| Người học cần quản lý | OS, runtime, service | Ứng dụng và cấu hình triển khai | Deployment, pod, service, cluster và vận hành K8s | Handler, cấu hình runtime, trigger và giới hạn thực thi |
-| Phù hợp | Học nền tảng, workload đặc thù | Team muốn vận hành ứng dụng ít hơn | Nhiều dịch vụ, nhu cầu kiểm soát orchestration | Tác vụ ngắn, không trạng thái, luồng sự kiện |
-| Điểm cần kiểm chứng | Vá OS, HA, scaling | Giới hạn môi trường và tích hợp | Chi phí/độ phức tạp cluster | Timeout, cold start, concurrency và kết nối phụ thuộc |
+| Form | Self-managed VM | Application deployment platform | Managed Kubernetes | Event- or request-driven functions |
+| Learner manages | OS, runtime, services | App and deployment config | Deployments, pods, services, cluster, and K8s ops | Handlers, runtime config, triggers, and execution limits |
+| Best suited for | Learning fundamentals, specialized workloads | Teams wanting less app ops overhead | Multiple services, orchestration control needs | Short, stateless tasks, event flows |
+| Must verify | OS patching, HA, scaling | Platform limits and integrations | Cluster cost/complexity | Timeouts, cold starts, concurrency, and downstream connectivity |
 
-**Quy tắc chọn nhánh:** nếu mục tiêu là backend Java giao sản phẩm nhanh, thử **SAE** trước; nếu cần học deployment Kubernetes, ingress, autoscaling và vận hành nhiều microservice, chọn **ACK**. Function Compute thường hợp cho xử lý nền hoặc tác vụ rời rạc hơn là thay mọi thành phần bằng function.
+**Track selection rule:** if the goal is delivering a Java backend quickly, try **SAE** first; if you need to learn Kubernetes deployments, ingress, autoscaling, and multi-microservice operations, choose **ACK**. Function Compute generally fits background processing or discrete tasks better than replacing every component with functions.
 
-Thực hành một pipeline cơ bản: `Git push → test → build JAR → build image → scan → push ACR → deploy staging → smoke test → promote production`. Cấu hình rollback theo phiên bản artifact; với thay đổi schema, sử dụng migration tương thích ngược trong giai đoạn chuyển tiếp.
+Practice a basic pipeline: `Git push → test → build JAR → build image → scan → push ACR → deploy staging → smoke test → promote production`. Configure artifact-versioned rollbacks; for schema changes, use backward-compatible migrations during transitions.
 
-### 7.2. Các điều kiện phải kiểm tra khi rollout
+### 7.2. Conditions to Check During Rollouts
 
-- **Readiness:** instance/pod mới chỉ nhận request khi cấu hình, DB và các dependency trọng yếu sẵn sàng.
-- **Graceful shutdown:** request đang xử lý được kết thúc trong giới hạn hợp lý trước khi process bị dừng.
-- **Horizontal scaling:** nhiều bản sao không dùng state chỉ tồn tại trong memory; session/cache có phương án chia sẻ khi cần.
-- **Backward compatibility:** bản API cũ và mới có thể chạy song song trong quá trình rollout nếu hệ thống yêu cầu.
-- **Rollback:** có cách trở về artifact và cấu hình trước, bao gồm xử lý migration đã chạy.
+- **Readiness:** new instances/pods receive traffic only when configuration, DB, and critical dependencies are ready.
+- **Graceful shutdown:** in-flight requests complete within a reasonable window before the process exits.
+- **Horizontal scaling:** multiple replicas hold no memory-only state; share sessions/caches when needed.
+- **Backward compatibility:** old and new API versions can run side by side during rollout if required by the system.
+- **Rollback:** a path exists to revert to the prior artifact and config, including handling executed migrations.
 
-## 8. Giai đoạn 6: Tích hợp event-driven và serverless
+## 8. Phase 6: Event-Driven and Serverless Integration
 
-Ứng dụng Java thường phải gửi email, tạo hóa đơn, xử lý ảnh hoặc đồng bộ hệ thống thứ ba sau khi đặt hàng. Nếu toàn bộ nằm trong request HTTP, latency và mức độ phụ thuộc tăng. Chuyển những tác vụ thích hợp sang hàng đợi giúp tách producer và consumer.
+Java applications often send emails, generate invoices, process images, or sync third-party systems after order placement. Keeping everything inside the HTTP request increases latency and coupling. Offloading suitable tasks to a queue decouples producers and consumers.
 
-Ví dụ:
+Example:
 
 ```mermaid
 sequenceDiagram
@@ -294,44 +294,44 @@ sequenceDiagram
     participant MQ as RocketMQ
     participant Worker as Java Worker / FC
     User->>API: POST /orders
-    API->>DB: Lưu giao dịch đơn hàng
+    API->>DB: Save order transaction
     API-->>User: 201 Created
-    API->>MQ: Xuất bản OrderCreated (theo cơ chế tin cậy)
-    MQ->>Worker: Nhận sự kiện
-    Worker->>Worker: Xử lý idempotent
-    Worker-->>MQ: ACK / kết quả xử lý
+    API->>MQ: Publish OrderCreated (reliably)
+    MQ->>Worker: Receive event
+    Worker->>Worker: Process idempotently
+    Worker-->>MQ: ACK / processing result
 ```
 
-Sơ đồ cố ý nhấn mạnh chữ **“theo cơ chế tin cậy”**: nếu ghi DB thành công nhưng publish message thất bại, dữ liệu và sự kiện có thể lệch. Với workflow quan trọng, tìm hiểu **transactional outbox** hoặc cơ chế đảm bảo nhất quán tương ứng. Consumer phải xử lý được redelivery, retry và dữ liệu trùng; phân biệt lỗi tạm thời với lỗi không thể khôi phục, có chiến lược dead-letter queue khi hệ thống hỗ trợ.
+The diagram deliberately emphasizes **“reliably”**: if the DB commit succeeds yet publishing the message fails, data and events can diverge. For critical workflows, study the **transactional outbox** pattern or equivalent consistency mechanisms. Consumers must handle redelivery, retries, and duplicate events; distinguish transient errors from unrecoverable ones, with a dead-letter queue strategy when supported.
 
-Bài lab gợi ý:
+Suggested lab:
 
-1. Tạo đơn hàng và ghi sự kiện `OrderCreated`.
-2. Worker Java nhận event, sinh bản ghi tác vụ hoặc chạy một xử lý giả lập.
-3. Gửi trùng event, chứng minh kết quả nghiệp vụ không bị nhân đôi.
-4. Giả lập timeout của phụ thuộc, quan sát retry, backoff và cảnh báo.
-5. Đo độ trễ từ tạo đơn tới hoàn thành xử lý nền.
+1. Create an order and record an `OrderCreated` event.
+2. Have a Java worker consume the event, insert a task record, or run a simulated job.
+3. Send duplicate events and prove business outcomes are not duplicated.
+4. Simulate a downstream timeout; observe retries, backoff, and alerts.
+5. Measure latency from order creation to background completion.
 
-**EventBridge** có thể hữu ích khi cần định tuyến sự kiện từ nguồn này sang đích khác theo mô hình hỗ trợ; **Function Compute** hữu ích cho xử lý theo trigger. Chọn tích hợp dựa trên khả năng sẵn có của dịch vụ trong Region và yêu cầu retry/độ bền/chi phí, không mặc nhiên coi mọi nguồn event có cùng semantics.
+**EventBridge** can help route events from sources to targets under supported models; **Function Compute** fits trigger-based execution. Choose integrations based on regional service availability and retry/durability/cost requirements—never assume all event sources share identical semantics.
 
-## 9. Giai đoạn 7: Quan sát, bảo mật, hiệu năng và chi phí
+## 9. Phase 7: Observability, Security, Performance, and Cost
 
-### 9.1. Quan sát từ góc nhìn người dùng đến JVM
+### 9.1. Observability from User Perspective to JVM
 
-Tập tối thiểu nên có:
+Minimum signal set to collect:
 
-| Loại tín hiệu | Cần theo dõi | Phản ứng khi bất thường |
+| Signal Type | What to Monitor | Response When Abnormal |
 | --- | --- | --- |
-| HTTP | Request rate, latency p95/p99, tỷ lệ 4xx/5xx | Kiểm tra thay đổi phiên bản, downstream, quá tải |
-| JVM | Heap, GC pause, thread, CPU, container memory | Tìm memory leak, pool nghẽn, cấu hình JVM |
-| Database | Connection usage, slow query, deadlock, CPU/storage | Kiểm tra index, transaction và pool |
-| Event processing | Queue backlog, age of oldest message, retry/DLQ | Tìm consumer lỗi hoặc thiếu năng lực xử lý |
-| Hạ tầng | ECS/pod health, network, disk, ALB target health | Xác định hỏng instance, tuyến mạng hoặc triển khai |
-| Chi phí | Compute, RDS, OSS, traffic, log retention | Kiểm tra tài nguyên bỏ quên hoặc lưu lượng tăng bất thường |
+| HTTP | Request rate, p95/p99 latency, 4xx/5xx rates | Check version changes, downstreams, overload |
+| JVM | Heap, GC pauses, threads, CPU, container memory | Look for memory leaks, pool contention, JVM settings |
+| Database | Connection usage, slow queries, deadlocks, CPU/storage | Inspect indexes, transactions, and pools |
+| Event processing | Queue backlog, age of oldest message, retries/DLQ | Find failing consumers or insufficient throughput |
+| Infrastructure | ECS/pod health, network, disk, ALB target health | Identify failed instances, network paths, or deployments |
+| Cost | Compute, RDS, OSS, traffic, log retention | Check forgotten resources or unexpected traffic spikes |
 
-Có thể đưa log ứng dụng vào **SLS**, metric/cảnh báo qua **CloudMonitor** và tích hợp tracing theo stack observability của hệ thống. Log nên có timestamp, level, service, environment, version, request/correlation ID, thời lượng và mã lỗi. Không ghi password, token, nội dung cá nhân nhạy cảm hoặc toàn bộ request body tùy tiện.
+Application logs can flow into **SLS**, metrics/alerts through **CloudMonitor**, and tracing according to your observability stack. Logs should include timestamp, level, service, environment, version, request/correlation ID, duration, and error code. Never log passwords, tokens, sensitive personal data, or raw request bodies arbitrarily.
 
-Ví dụ log có cấu trúc ở tầng ứng dụng:
+Example of structured application logging:
 
 ```json
 {
@@ -345,132 +345,132 @@ Ví dụ log có cấu trúc ở tầng ứng dụng:
 }
 ```
 
-Dữ liệu trên chỉ là mẫu. Trong thực tế, hạn chế hoặc ẩn `orderId` nếu nó có thể liên kết tới thông tin cá nhân theo chính sách xử lý dữ liệu của sản phẩm.
+The data above is only a sample. In practice, mask or omit `orderId` if it can link to personal information under the product's data handling policy.
 
-**Lab sự cố:** tạm làm sai một cấu hình DB ở staging, quan sát readiness fail, tỉ lệ lỗi tăng, thông báo cảnh báo, log nguyên nhân và quy trình rollback. Viết lại chuỗi bằng chứng theo thứ tự: `triệu chứng → tín hiệu → nguyên nhân → khắc phục → ngăn tái diễn`.
+**Incident lab:** intentionally misconfigure a DB setting in staging; observe readiness failures, rising error rates, alert notifications, root-cause logs, and rollback steps. Write down the evidence chain in order: `symptom → signal → root cause → remediation → prevention`.
 
-### 9.2. Bảo mật theo từng ranh giới
+### 9.2. Security by Boundary
 
-Bảo mật cloud là trách nhiệm kết hợp giữa dịch vụ được quản lý và cấu hình/ứng dụng của nhóm phát triển:
+Cloud security is a joint responsibility between managed services and the development team's configurations/applications:
 
-- **Danh tính:** RAM least privilege, MFA, vai trò cho workload, vòng đời credential, tách quyền CI/CD khỏi quyền người dùng.
-- **Mạng:** Security Group theo đường giao tiếp thực tế, RDS/instance private khi có thể, HTTPS/TLS, kiểm soát egress và endpoint.
-- **Dữ liệu:** mã hóa khi truyền/lưu theo yêu cầu, phân quyền OSS, sao lưu và xác minh khả năng phục hồi.
-- **Ứng dụng:** xác thực/phân quyền ở API, kiểm tra input, chống SQL injection bằng query tham số hóa, giới hạn upload, tránh SSRF khi xử lý URL.
-- **Vận hành:** theo dõi thay đổi cấu hình/quyền qua nhật ký quản trị như ActionTrail, kiểm tra bản vá, quét image/dependency, diễn tập xử lý sự cố.
+- **Identity:** least-privilege RAM, MFA, workload roles, credential lifecycle, separating CI/CD permissions from user permissions.
+- **Network:** Security Groups matching real communication paths, private RDS/instances whenever possible, HTTPS/TLS, egress and endpoint control.
+- **Data:** encryption in transit/at rest per requirements, OSS authorization, backups, and restore verification.
+- **Application:** API authentication/authorization, input validation, parameterized queries against SQL injection, upload limits, preventing SSRF when handling URLs.
+- **Operations:** monitor config/permission changes via administrative logs like ActionTrail, track patches, scan images/dependencies, run incident drills.
 
-Không mặc định rằng việc đặt dịch vụ trong VPC đã đủ để bảo mật. Một ứng dụng có `*` quyền truy cập OSS vẫn có nguy cơ rò rỉ dữ liệu khi bị chiếm quyền, dù database không public.
+Do not assume putting services inside a VPC provides complete security. An application holding `*` OSS permissions can still leak data if compromised, even when the database is private.
 
-### 9.3. Tính chi phí trước khi mở rộng
+### 9.3. Calculating Costs Before Scaling
 
-Để tránh học xong rồi quên xóa tài nguyên, dự trù chi phí ngay từ đầu. Công thức lập ngân sách minh họa:
+To avoid finishing labs and forgetting to delete resources, budget from day one. Illustrative budgeting formula:
 
 ```text
-Tổng chi phí kỳ =
+Total period cost =
   compute (ECS / SAE / ACK / FC)
-+ database và backup
-+ object storage và request
-+ băng thông ra Internet / ALB / EIP / NAT
-+ message / log / giám sát
-+ các dịch vụ bổ sung và thuế/phí áp dụng
++ database and backups
++ object storage and requests
++ Internet egress / ALB / EIP / NAT
++ messaging / logs / monitoring
++ add-on services and applicable taxes/fees
 ```
 
-Lập một bảng theo ngày hoặc tháng với **số lượng**, **đơn giá thực tế tại Region**, **thời gian sử dụng** và **chi phí dự kiến**. Phải kiểm tra mô hình tính phí của từng dịch vụ: có tài nguyên tính theo giờ, dung lượng, request, lưu lượng hoặc mức cam kết. Tối ưu bằng cách dùng tài nguyên nhỏ vừa đủ trong lab, giảm thời gian bật ECS không cần thiết, đặt retention hợp lý cho log, cấu hình lifecycle cho OSS và xóa tài nguyên thử nghiệm sau khi xác minh không còn phụ thuộc.
+Build a daily or monthly sheet with **quantities**, **actual Regional unit prices**, **usage duration**, and **estimated cost**. Verify each service's billing model: resources may charge by hour, capacity, requests, traffic, or commitments. Optimize by using right-sized minimal lab resources, reducing idle ECS uptime, setting reasonable log retention, configuring OSS lifecycle rules, and deleting test resources after confirming no dependencies remain.
 
-**Bài thực hành FinOps:** so sánh hai phương án cùng tải (ECS + RDS với một bản sao; nền tảng triển khai ứng dụng được quản lý + RDS). Ghi rõ giả định traffic, số request, dữ liệu lưu, outbound traffic, thời gian sử dụng, chi phí và công sức vận hành. Không suy rằng một dịch vụ “serverless” luôn rẻ hơn trong mọi tải.
+**FinOps exercise:** compare two options under identical load (ECS + RDS single replica vs. managed app platform + RDS). Document traffic assumptions, request volume, stored data, outbound traffic, uptime, cost, and human operational effort. Never assume a “serverless” service is always cheaper at every traffic profile.
 
-## 10. Giai đoạn 8: Hạ tầng khai báo, kiểm thử khả năng phục hồi
+## 10. Phase 8: Declarative Infrastructure and Resilience Testing
 
-Khi hiểu tài nguyên vận hành thủ công, chuyển sang Infrastructure as Code (IaC) để môi trường có thể review và tái tạo. Dù dùng Terraform với provider Alibaba Cloud hay công cụ IaC phù hợp, nên tổ chức biến riêng cho Region, CIDR, môi trường, kích thước instance và nhãn tài nguyên.
+Once manual resource operation is understood, transition to Infrastructure as Code (IaC) so environments can be reviewed and reproduced. Whether using Terraform with the Alibaba Cloud provider or another suitable IaC tool, organize separate variables for Region, CIDR, environment, instance sizes, and resource tags.
 
-Quy trình khuyến nghị:
+Recommended workflow:
 
-1. Khai báo network, runtime, database, bucket, policy cần thiết dưới dạng code.
-2. Đưa thay đổi IaC vào pull request, xem trước plan và đánh giá tác động trước apply.
-3. Lưu **state** ở vị trí có kiểm soát truy cập và cơ chế chống ghi đồng thời; không commit state chứa thông tin nhạy cảm.
-4. Tách development/staging/production bằng cấu hình có kiểm soát; tránh copy thủ công tài nguyên khiến môi trường lệch nhau.
-5. Thực hiện backup/restore drill: khôi phục dữ liệu thử nghiệm, chạy smoke test, ghi lại thời gian khôi phục.
-6. Viết runbook cho sự cố deployment, DB connection, 5xx tăng, queue backlog và bí mật bị lộ.
+1. Declare required networks, runtimes, databases, buckets, and policies as code.
+2. Submit IaC changes via pull requests, preview plans, and review impact before applying.
+3. Store **state** in an access-controlled location with concurrency locking; never commit state containing sensitive data.
+4. Separate development/staging/production through controlled configurations; avoid manual copying that causes environment drift.
+5. Run backup/restore drills: restore test data, run smoke tests, and record restoration duration.
+6. Write runbooks for deployment failures, DB connection issues, 5xx spikes, queue backlogs, and leaked secrets.
 
-Phân biệt hai mục tiêu phục hồi:
+Distinguish two recovery objectives:
 
-- **RPO (Recovery Point Objective):** mức mất dữ liệu tối đa có thể chấp nhận, thường tính bằng thời gian.
-- **RTO (Recovery Time Objective):** thời gian tối đa mong muốn để khôi phục dịch vụ sau gián đoạn.
+- **RPO (Recovery Point Objective):** maximum acceptable data loss, typically measured in time.
+- **RTO (Recovery Time Objective):** maximum desired time to restore service after disruption.
 
-Việc chọn single-zone hay multi-zone, backup frequency và số bản sao phải dựa trên RPO/RTO, yêu cầu kinh doanh và chi phí. Không thể tuyên bố high availability chỉ vì đã tạo nhiều VM nếu các VM cùng phụ thuộc một điểm lỗi.
+Choosing single-zone vs. multi-zone, backup frequency, and replica count must be grounded in RPO/RTO, business requirements, and cost. You cannot claim high availability merely by creating multiple VMs if all VMs share a single point of failure.
 
-## 11. Đồ án tổng hợp: Order API trên Alibaba Cloud
+## 11. Capstone Project: Order API on Alibaba Cloud
 
-**Bối cảnh:** nhóm phát triển có `order-service` viết bằng Spring Boot. Người dùng cần tạo đơn, tra cứu trạng thái và tải tệp đính kèm. Sau khi tạo đơn, hệ thống gửi sự kiện để một worker tạo thông báo giả lập. Nhóm cần một bản triển khai có quy trình rollback và có thể giải thích chi phí.
+**Context:** A development team has `order-service` written in Spring Boot. Users need to create orders, look up status, and upload attachments. After order creation, the system emits an event so a worker generates a simulated notification. The team needs a deployment with rollback procedures and explainable costs.
 
-**Yêu cầu chức năng**
+**Functional requirements**
 
-- `POST /api/orders` tạo đơn hàng; `GET /api/orders/{id}` lấy đơn hàng; các request được kiểm tra dữ liệu đầu vào.
-- RDS lưu dữ liệu quan hệ; OSS lưu tệp; API chỉ trả URL truy cập tệp khi người dùng được phép.
-- Khi đơn hàng được tạo, sự kiện được xử lý bất đồng bộ; gửi sự kiện trùng không tạo kết quả trùng.
-- Spring Boot cung cấp health endpoint và log có correlation ID.
+- `POST /api/orders` creates an order; `GET /api/orders/{id}` fetches an order; requests validate inputs.
+- RDS stores relational data; OSS stores files; the API returns file access URLs only when the user is authorized.
+- When an order is created, an event is processed asynchronously; duplicate event delivery does not create duplicate outcomes.
+- Spring Boot exposes health endpoints and logs with correlation IDs.
 
-**Yêu cầu phi chức năng**
+**Non-functional requirements**
 
-- Chỉ ALB/điểm vào được chỉ định nhận traffic từ Internet; đường tới RDS được giới hạn.
-- Runtime ứng dụng dùng RAM role hoặc credential tạm phù hợp; không có AccessKey trong source hoặc container image.
-- Pipeline có test, build, version và khả năng rollback; thử restart/rollout mà không mất dữ liệu.
-- Có dashboard tối thiểu cho HTTP latency/error, JVM, DB, hàng đợi và cảnh báo lỗi.
-- Có bảng ước lượng chi phí và kế hoạch dọn dẹp lab; có ghi chú về backup và thử phục hồi.
+- Only ALB/designated entry points receive Internet traffic; paths to RDS are restricted.
+- Application runtime uses a RAM role or appropriate temporary credentials; no AccessKeys in source code or container images.
+- Pipeline includes tests, builds, versioning, and rollback; test restarts/rollouts without losing data.
+- Minimal dashboard exists for HTTP latency/errors, JVM, DB, queues, and error alerts.
+- Cost estimates and a lab cleanup plan exist, along with notes on backups and restore testing.
 
-**Thực nghiệm chấp nhận**
+**Acceptance tests**
 
-| Thử nghiệm | Kết quả mong đợi |
+| Test | Expected Outcome |
 | --- | --- |
-| Khởi tạo order, restart app, đọc lại | Dữ liệu vẫn còn trong RDS |
-| Upload, tải có quyền, tải không có quyền | Người được phép truy cập được; người khác bị từ chối |
-| Dừng một instance/pod trong cấu hình nhiều bản sao | Kiểm tra đường đi request và thời gian phục hồi |
-| Sai mật khẩu DB hoặc giới hạn kết nối ở staging | Có log/metric/cảnh báo; phát hiện và sửa được |
-| Nhận cùng event nhiều lần | Tác vụ nghiệp vụ không bị thực thi trùng ngoài ý muốn |
-| Deploy phiên bản có lỗi | Có tín hiệu nhận biết và rollback theo runbook |
-| Đối chiếu tài nguyên cuối lab | Tài nguyên không cần thiết đã được giải phóng |
+| Create order, restart app, read back | Data remains in RDS |
+| Upload, authorized download, unauthorized download | Authorized user succeeds; others are denied |
+| Stop one instance/pod in a multi-replica setup | Verify request routing and recovery time |
+| Wrong DB password or connection limit in staging | Logs/metrics/alerts appear; issue detected and fixed |
+| Receive same event multiple times | Business task is not executed twice unintentionally |
+| Deploy a faulty version | Signals detect it and rollback follows the runbook |
+| Reconcile resources at end of lab | Unneeded resources have been released |
 
-**Thang đánh giá gợi ý (100 điểm):** mạng và IAM 20; ứng dụng Java + RDS/OSS 25; triển khai và rollback 20; observability/bảo mật 20; chi phí, backup và tài liệu 15. Điểm chỉ có ý nghĩa nếu nhóm trình bày được *bằng chứng kiểm thử* (response, dashboard, log, sơ đồ, bản ghi khôi phục), không chỉ ảnh chụp màn hình các dịch vụ đã tạo.
+**Suggested grading rubric (100 points):** networking and IAM 20; Java app + RDS/OSS 25; deployment and rollback 20; observability/security 20; cost, backups, and docs 15. Points count only if the team presents *verification evidence* (responses, dashboards, logs, diagrams, restore records), not merely screenshots of created services.
 
-## 12. Những lỗi điển hình khi chuyển từ Java local lên cloud
+## 12. Typical Errors When Moving Local Java Apps to the Cloud
 
-| Triệu chứng | Nguyên nhân nên kiểm tra đầu tiên | Hướng điều tra |
+| Symptom | First Causes to Check | Investigation Path |
 | --- | --- | --- |
-| API timeout nhưng process vẫn chạy | SG/route/ALB target health, downstream chậm | Theo dõi request qua ALB → ứng dụng → DB |
-| `Communications link failure` khi kết nối MySQL | Endpoint, VPC, allowlist/SG, DNS, TLS, port | Kiểm tra kết nối từ runtime tới RDS |
-| OSS trả `403` | RAM policy, bucket policy, endpoint, chữ ký, thời gian hết hạn | Kiểm tra principal, scope và request ID |
-| Sau scale có mất session hoặc upload lỗi | State lưu trên máy hoặc request phụ thuộc instance | Đưa state dùng chung ra dịch vụ phù hợp |
-| Đơn hàng tạo hai lần | Retry không idempotent, thiếu unique constraint | Áp dụng idempotency key, transaction và ràng buộc dữ liệu |
-| Có message nhưng worker không xử lý | Subscription, quyền, consumer crash, retry/DLQ | Đo backlog, đọc log consumer và mô phỏng redelivery |
-| Chi phí tăng dù traffic thấp | ECS/RDS chạy liên tục, NAT/egress, lưu log dài hạn | Xem breakdown theo sản phẩm và tài nguyên |
-| Chỉ xảy ra lỗi sau deploy | Sai biến môi trường/secret, migration, health probe | So sánh revision, log, kiểm tra rollback |
+| API times out while process runs | SG/route/ALB target health, slow downstream | Trace request through ALB → app → DB |
+| `Communications link failure` on MySQL connect | Endpoint, VPC, allowlist/SG, DNS, TLS, port | Test connectivity from runtime to RDS |
+| OSS returns `403` | RAM policy, bucket policy, endpoint, signature, expiration | Inspect principal, scope, and request ID |
+| Sessions lost or uploads fail after scaling | Local machine state or instance-sticky requests | Move shared state to an appropriate service |
+| Orders created twice | Non-idempotent retries, missing unique constraint | Apply idempotency keys, transactions, and data constraints |
+| Messages exist yet worker stays idle | Subscriptions, permissions, consumer crash, retries/DLQ | Check backlog, inspect consumer logs, simulate redelivery |
+| Costs rise despite low traffic | Always-on ECS/RDS, NAT/egress, long log retention | Review breakdown by product and resource |
+| Errors appear only after deployment | Bad env vars/secrets, migrations, health probes | Compare revisions, logs, check rollback |
 
-Trong mọi tình huống, phân tách điều tra theo **ứng dụng → runtime → mạng → dịch vụ cloud → quyền truy cập**. Một thông báo `AccessDenied` từ API cloud thường cần đọc policy và danh tính đang sử dụng; tăng timeout HTTP không giải quyết được nó.
+In every scenario, isolate investigation along **application → runtime → network → cloud service → access permissions**. An `AccessDenied` message from a cloud API usually requires reading policies and the active identity; increasing HTTP timeouts will not fix it.
 
-## 13. Tự kiểm tra kiến thức và tiêu chí hoàn thành lộ trình
+## 13. Knowledge Self-Check and Path Completion Criteria
 
-Hãy tự trả lời các câu hỏi sau bằng sơ đồ hoặc demo chạy được:
+Answer the following questions using diagrams or working demos:
 
-1. Region và Zone ảnh hưởng thế nào tới latency, khả dụng và chi phí? Khi nào cần đặt tài nguyên ở nhiều Zone?
-2. Một request từ Internet tới Spring Boot đi qua những thành phần mạng nào? Nếu ALB báo backend unhealthy, bạn kiểm tra gì trước?
-3. RAM user khác RAM role thế nào trong bài toán ứng dụng đang chạy trên ECS hoặc container? Credential tạm giảm rủi ro nào?
-4. Vì sao nên lưu metadata trong RDS và nội dung file trong OSS? URL ký có lợi ích và rủi ro gì?
-5. Khi nào chọn ECS, SAE, ACK hoặc FC? Chi phí vận hành của con người thay đổi thế nào?
-6. Làm sao tránh xử lý hai lần một sự kiện khi message được giao lại? Làm sao xử lý chuyện DB commit thành công nhưng publish thất bại?
-7. Bạn cần metric, log và cảnh báo nào để biết người dùng không thể tạo đơn dù server vẫn chạy?
-8. RPO, RTO được xác minh như thế nào bằng một bài thử restore cụ thể?
-9. Khi traffic tăng gấp mười, bottleneck có thể xuất hiện ở JVM, pool, DB, queue hay băng thông như thế nào?
-10. Nếu phải đóng toàn bộ môi trường lab trong ngày, bạn biết tài nguyên nào cần xóa, tài nguyên nào cần giữ lại và dữ liệu nào phải sao lưu không?
+1. How do Region and Zone impact latency, availability, and cost? When should resources span multiple Zones?
+2. Which network components does a request from the Internet to Spring Boot pass through? If ALB reports an unhealthy backend, what do you check first?
+3. How does a RAM user differ from a RAM role for an app running on ECS or containers? Which risks do temporary credentials mitigate?
+4. Why store metadata in RDS and file contents in OSS? What are the benefits and risks of signed URLs?
+5. When do you choose ECS, SAE, ACK, or FC? How does human operational cost change?
+6. How do you avoid processing an event twice upon message redelivery? How do you handle DB commit succeeding while publish fails?
+7. Which metrics, logs, and alerts tell you users cannot place orders even though the server is running?
+8. How are RPO and RTO verified via a concrete restore test?
+9. When traffic grows 10x, how might bottlenecks emerge in the JVM, pools, DB, queues, or bandwidth?
+10. If the entire lab environment had to close today, do you know which resources to delete, which to keep, and which data to back up?
 
-**Hoàn thành lộ trình** khi người học tự triển khai được một API Java có dữ liệu bền vững, truy cập đúng quyền, health/log/metric, quy trình release–rollback, ước lượng chi phí và tài liệu phục hồi. Quan trọng hơn, người học phải giải thích được *vì sao* chọn từng dịch vụ và chứng minh phương án đó đáp ứng nhu cầu hiện tại.
+**The learning path is complete** when learners independently deploy a Java API with persistent data, proper access permissions, health/logs/metrics, release–rollback workflows, cost estimates, and recovery documentation. More importantly, learners must explain *why* each service was chosen and prove the approach fits current requirements.
 
-## 14. Cách học tiếp sau đồ án
+## 14. How to Continue Learning After the Capstone
 
-Sau bài tổng quan, có thể đào sâu theo mục tiêu nghề nghiệp:
+After this overview, deepen skills according to career goals:
 
-- **Java backend chuyên nghiệp:** connection pooling, transactional outbox, cache consistency, circuit breaker, idempotency, distributed tracing, tối ưu ORM/SQL và kiểm thử tích hợp.
-- **Cloud-native Java:** ACR, ACK, Kubernetes deployment/service/ingress, autoscaling, rolling update, resource request/limit, OpenTelemetry và GitOps.
-- **Platform/DevOps:** Terraform/IaC, networking nâng cao, IAM governance, CI/CD an toàn, disaster recovery, SLO và quản trị chi phí đa môi trường.
-- **Serverless/event-driven:** Function Compute, EventBridge, RocketMQ, trigger, retry semantics, xử lý dữ liệu không trạng thái và kiểm soát concurrency.
+- **Senior Java backend:** connection pooling, transactional outbox, cache consistency, circuit breakers, idempotency, distributed tracing, ORM/SQL tuning, and integration testing.
+- **Cloud-native Java:** ACR, ACK, Kubernetes deployments/services/ingress, autoscaling, rolling updates, resource requests/limits, OpenTelemetry, and GitOps.
+- **Platform/DevOps:** Terraform/IaC, advanced networking, IAM governance, secure CI/CD, disaster recovery, SLOs, and multi-environment cost management.
+- **Serverless/event-driven:** Function Compute, EventBridge, RocketMQ, triggers, retry semantics, stateless processing, and concurrency control.
 
-Khi tra cứu tài liệu chính thức, ưu tiên theo thứ tự: **hướng dẫn sản phẩm tại Region đang sử dụng → yêu cầu SDK/runtime tương ứng → giới hạn/quota → cơ chế bảo mật → cách tính phí**. Một ví dụ từ blog cũ có thể vẫn dạy đúng ý tưởng nhưng đã khác tên API, cấu hình hoặc chính sách bảo mật hiện hành.
+When consulting official documentation, prioritize in this order: **product guide for your active Region → corresponding SDK/runtime requirements → limits/quotas → security mechanisms → billing rules**. An old blog example may teach the right concept yet use outdated API names, configurations, or security policies.

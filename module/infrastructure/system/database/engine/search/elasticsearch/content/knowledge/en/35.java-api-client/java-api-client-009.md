@@ -1,16 +1,16 @@
-# BulkIngester, lỗi từng phần tử và kiểm soát backpressure
+# BulkIngester, Per-Item Failures, and Backpressure Control
 
-Khi ứng dụng phải ghi hàng nghìn hoặc hàng triệu document, gửi từng request index riêng lẻ tạo nhiều chi phí HTTP, serialization và điều phối shard. Bulk API gom nhiều thao tác index, create, update hoặc delete vào một request để tăng hiệu suất. Tuy nhiên, Bulk API không bảo đảm mọi thao tác trong request cùng thành công: một response có thể chứa hàng thành công xen lẫn hàng thất bại.
+When an application must write thousands or millions of documents, sending individual index requests incurs heavy HTTP, serialization, and shard-coordination overhead. The Bulk API batches multiple index, create, update, or delete operations into one request to boost throughput. However, the Bulk API does not guarantee all operations in a request succeed together: a single response can contain successful items mixed with failed items.
 
-Java API Client cung cấp BulkIngester để gom thao tác theo số lượng, dung lượng và thời gian, tự gửi request, giới hạn số request đồng thời và tạo backpressure khi Elasticsearch xử lý chậm. Ứng dụng vẫn phải nhận diện lỗi ở từng item, quyết định thao tác nào được retry, lưu những lỗi cần xử lý thủ công và bảo đảm dữ liệu không bị ghi trùng hoặc ghi đè sai thứ tự.
+The Java API Client provides `BulkIngester` to batch operations by count, byte size, and time interval, automatically dispatch requests, cap concurrent in-flight requests, and apply backpressure when Elasticsearch slows down. The application must still detect per-item errors, decide which operations may be retried, persist items needing manual intervention, and ensure data is not duplicated or overwritten out of order.
 
-Bài học này tập trung vào ba năng lực vận hành: cấu hình BulkIngester, xử lý đúng lỗi request-level và item-level, và điều tiết tốc độ ingest theo sức chịu tải thực tế của cluster.
+This lesson focuses on three operational capabilities: configuring `BulkIngester`, properly handling request-level and item-level errors, and throttling ingestion rate to match the cluster's actual capacity.
 
-## 1. Bulk API và vì sao response có thể thành công một phần
+## 1. The Bulk API and Why Responses Can Partially Succeed
 
-Bulk API nhận nhiều thao tác trong một request. Mỗi thao tác gồm một dòng metadata mô tả hành động và, tùy loại hành động, một dòng source hoặc payload tiếp theo. Định dạng truyền là NDJSON: mỗi JSON object nằm trên một dòng riêng, không pretty-print và dòng cuối cùng phải có newline.
+The Bulk API accepts multiple operations in one request. Each operation consists of a metadata line describing the action and, depending on the action type, a subsequent source or payload line. The wire format is NDJSON: each JSON object sits on its own single line without pretty-printing, and the final line must end with a newline.
 
-Ví dụ:
+Example:
 
 ~~~http
 POST /orders-write/_bulk
@@ -23,18 +23,18 @@ Content-Type: application/x-ndjson
 { "delete": { "_id": "order-1003" } }
 ~~~
 
-Bulk API hỗ trợ bốn hành động chính:
+The Bulk API supports four primary actions:
 
-| Hành động | Ý nghĩa | Dòng payload tiếp theo |
+| Action | Meaning | Subsequent payload line |
 |---|---|---|
-| index | Tạo document hoặc thay thế document cùng ID | Có |
-| create | Chỉ tạo nếu ID chưa tồn tại | Có |
-| update | Cập nhật một phần hoặc chạy script trên document | Có |
-| delete | Xóa document theo ID | Không |
+| `index` | Creates a document or replaces one with the same ID | Yes |
+| `create` | Creates only if the ID does not already exist | Yes |
+| `update` | Partially updates or runs a script on a document | Yes |
+| `delete` | Deletes a document by ID | No |
 
-Bulk request không phải một transaction. Nếu một item lỗi mapping, item khác vẫn có thể ghi thành công. Response chứa errors và danh sách items theo cùng thứ tự với các thao tác gửi lên. Mỗi phần tử có status riêng; item thất bại có error mô tả loại lỗi và nguyên nhân.
+A bulk request is not a transaction. If one item fails mapping validation, other items can still succeed. The response contains `errors` and an `items` list in the same order as the submitted operations. Each element has its own status; failed items carry an `error` describing the error type and reason.
 
-Ví dụ response có một item thành công và một item lỗi:
+Example response with one succeeded item and one failed item:
 
 ~~~json
 {
@@ -64,78 +64,78 @@ Ví dụ response có một item thành công và một item lỗi:
 }
 ~~~
 
-HTTP request đã được Elasticsearch xử lý và trả response, nhưng ứng dụng vẫn phải kiểm tra errors và từng items. Không được coi HTTP 200 là bằng chứng mọi document đều đã được ghi thành công.
+The HTTP request was processed and answered by Elasticsearch, yet the application must still inspect `errors` and individual `items`. Never treat HTTP 200 as proof that every document was written successfully.
 
-## 2. Hai loại lỗi phải phân biệt
+## 2. Two Types of Failures to Distinguish
 
 ### 2.1. Request-level failure
 
-Request-level failure xảy ra khi Bulk request không thể được gửi hoặc không nhận được response hợp lệ. Ví dụ:
+A request-level failure occurs when the Bulk request cannot be delivered or no valid response is received. For example:
 
-- Kết nối TCP bị đóng, DNS lỗi hoặc TLS handshake thất bại.
-- Request timeout ở client hoặc gateway.
-- Cluster trả lỗi toàn request như HTTP 429, HTTP 413 hoặc lỗi xác thực.
-- Response không thể deserialize do lỗi giao thức hoặc dữ liệu trả về không hợp lệ.
+- TCP connection closed, DNS resolution failed, or TLS handshake failed.
+- Client or gateway request timeout.
+- Cluster returns a whole-request error such as HTTP 429, HTTP 413, or authentication errors.
+- Response cannot be deserialized due to protocol errors or malformed data.
 
-Với request-level failure, ứng dụng có thể không biết Elasticsearch đã nhận và xử lý được bao nhiêu thao tác. Nếu kết nối bị đứt sau khi server đã thực hiện một phần request, retry toàn bộ request có thể gửi lại những thao tác đã thành công.
+With a request-level failure, the application may not know how many operations Elasticsearch received and executed. If the connection drops after the server executed part of the request, retrying the entire request can resend operations that already succeeded.
 
-Trong Java API Client, BulkListener.afterBulk(..., Throwable failure) được gọi khi bulk request không thể gửi thành công. Callback này không có BulkResponse để xác định item nào đã ghi; hãy xem đây là tình huống có kết quả chưa chắc chắn và áp dụng chiến lược idempotency.
+In the Java API Client, `BulkListener.afterBulk(..., Throwable failure)` is called when a bulk request could not be sent successfully. This callback has no `BulkResponse` to identify which items were written; treat this as an uncertain outcome and apply an idempotency strategy.
 
 ### 2.2. Item-level failure
 
-Item-level failure xảy ra khi request được xử lý và có response, nhưng một hoặc nhiều thao tác riêng lẻ thất bại. Ví dụ:
+An item-level failure occurs when the request was processed and produced a response, yet one or more individual operations failed. For example:
 
-- mapper_parsing_exception: giá trị document không phù hợp mapping.
-- version_conflict_engine_exception: optimistic concurrency hoặc version conflict.
-- document_missing_exception: update yêu cầu document không tồn tại.
-- es_rejected_execution_exception: node từ chối công việc do quá tải.
-- security_exception: user/API key thiếu quyền.
+- `mapper_parsing_exception`: document value does not match the mapping.
+- `version_conflict_engine_exception`: optimistic concurrency or version conflict.
+- `document_missing_exception`: update targeted a non-existent document.
+- `es_rejected_execution_exception`: node rejected work due to overload.
+- `security_exception`: user/API key lacks permissions.
 
-Trong trường hợp này, response cho biết item nào thành công và item nào thất bại. Chỉ đưa những item phù hợp vào retry queue; không gửi lại toàn bộ bulk một cách mù quáng.
+In this case, the response shows exactly which items succeeded and which failed. Send only eligible failed items to a retry queue; never blindly resend the entire bulk batch.
 
-### 2.3. Bảng phân loại nhanh
+### 2.3. Quick classification table
 
-| Dấu hiệu | Phạm vi | Hướng xử lý |
+| Symptom | Scope | Resolution |
 |---|---|---|
-| HTTP 200, errors=false | Request và mọi item thành công | Xác nhận batch hoàn tất |
-| HTTP 200, errors=true | Một hoặc nhiều item thất bại | Duyệt items, phân loại từng lỗi |
-| HTTP 429 toàn request | Server từ chối request do quá tải | Giảm tốc độ và retry có backoff |
-| Item status 429 | Một thao tác bị từ chối do quá tải | Retry riêng item đó theo backoff |
-| HTTP 400 toàn request | Request sai cú pháp hoặc payload không hợp lệ | Sửa request; không retry nguyên trạng |
-| HTTP 413 | Request quá lớn | Chia nhỏ batch, kiểm tra document lớn |
-| HTTP 401/403 | Xác thực hoặc phân quyền thất bại | Sửa credential/privilege |
-| Timeout hoặc connection reset | Kết quả có thể chưa xác định | Retry có kiểm soát và bảo đảm idempotency |
+| HTTP 200, `errors=false` | Request and all items succeeded | Mark batch complete |
+| HTTP 200, `errors=true` | One or more items failed | Iterate `items`, classify each error |
+| Whole-request HTTP 429 | Server rejected request due to overload | Slow down and retry with backoff |
+| Item status 429 | Individual operation rejected due to overload | Retry that item individually with backoff |
+| Whole-request HTTP 400 | Malformed request syntax or invalid payload | Fix request; do not retry as-is |
+| HTTP 413 | Request too large | Shrink batch size, inspect oversized documents |
+| HTTP 401/403 | Authentication or authorization failed | Fix credentials/privileges |
+| Timeout or connection reset | Outcome may be uncertain | Controlled retry ensuring idempotency |
 
-## 3. BulkIngester giải quyết việc gì?
+## 3. What Does BulkIngester Solve?
 
-BulkIngester thuộc package co.elastic.clients.elasticsearch._helpers.bulk của Java API Client. Nó nhận từng BulkOperation qua add(), lưu tạm thao tác, rồi tự tạo Bulk request khi một trong các ngưỡng được thỏa mãn.
+`BulkIngester` belongs to the `co.elastic.clients.elasticsearch._helpers.bulk` package of the Java API Client. It accepts individual `BulkOperation` items via `add()`, buffers them temporarily, and automatically dispatches Bulk requests when any configured threshold is met.
 
-Các điều kiện flush chính:
+Primary flush conditions:
 
-1. Số operation trong buffer đạt maxOperations.
-2. Kích thước request tích lũy vượt maxSize.
-3. Khoảng thời gian flushInterval đã hết.
-4. Ứng dụng gọi flush() hoặc đóng ingester bằng close().
+1. Number of buffered operations reaches `maxOperations`.
+2. Accumulated request size exceeds `maxSize`.
+3. The `flushInterval` timer elapses.
+4. The application calls `flush()` or closes the ingester with `close()`.
 
-Các giá trị mặc định được tài liệu Java API Client hiện hành mô tả:
+Default values described in current Java API Client documentation:
 
-| Cấu hình | Mặc định | Tác dụng |
+| Setting | Default | Effect |
 |---|---:|---|
-| maxOperations | 1.000 | Số thao tác tối đa trước khi flush theo số lượng |
-| maxSize | 5 MiB | Ngưỡng dung lượng request trước khi flush |
-| maxConcurrentRequests | 1 | Số Bulk request tối đa đang được gửi đồng thời |
-| flushInterval | Không đặt | Không tự flush theo thời gian nếu chưa cấu hình |
-| backoffPolicy | Không retry theo policy được cấu hình | Có thể bật retry cho item lỗi 429 ở phiên bản hỗ trợ |
+| `maxOperations` | 1,000 | Maximum operations before flushing by count |
+| `maxSize` | 5 MiB | Request byte-size threshold before flushing |
+| `maxConcurrentRequests` | 1 | Maximum concurrent in-flight Bulk requests |
+| `flushInterval` | Unset | Does not auto-flush by time unless configured |
+| `backoffPolicy` | No configured retry policy | Can enable retries for 429 item errors in supported versions |
 
-maxSize là ngưỡng kích hoạt flush, không phải cơ chế giới hạn cứng cho một document riêng lẻ. Một document rất lớn vẫn có thể làm request vượt xa ngưỡng dự kiến. Bulk API có giới hạn kích thước HTTP request ở server; không thiết kế batch sát giới hạn đó.
+`maxSize` is a flush trigger threshold, not a hard limit on an individual document. A very large document can still push a request well past the target threshold. The Bulk API has a server-side HTTP request size limit; do not size batches right up against that ceiling.
 
-BulkIngester phù hợp với luồng ingest liên tục vì ứng dụng không cần tự quản lý danh sách request đang chờ. Nó không thay thế việc giám sát item failure, retry policy hoặc lưu trạng thái nguồn dữ liệu.
+`BulkIngester` fits continuous ingestion streams because the application does not have to manage pending request lists manually. It does not replace monitoring item failures, retry policies, or source checkpointing.
 
-Phạm vi ví dụ trong bài là helper của Java API Client, có package bắt đầu bằng co.elastic.clients.elasticsearch._helpers.bulk. Spring Data Elasticsearch cũng có abstraction BulkIngester riêng trong package org.springframework.data.elasticsearch.core.bulk; API options, listener và lifecycle của abstraction đó thuộc phiên bản Spring Data tương ứng. Không trộn hai loại import hoặc giả định các method giống nhau.
+The examples in this lesson cover the Java API Client helper under `co.elastic.clients.elasticsearch._helpers.bulk`. Spring Data Elasticsearch also provides its own `BulkIngester` abstraction in `org.springframework.data.elasticsearch.core.bulk`; options, listeners, and lifecycles for that abstraction belong to its Spring Data version. Do not mix imports from the two or assume identical methods.
 
-## 4. Cấu hình BulkIngester cơ bản
+## 4. Basic BulkIngester Configuration
 
-Ví dụ dưới đây dùng Java API Client và một index alias ghi dữ liệu. Các ngưỡng chỉ là điểm khởi đầu để benchmark, không phải thông số tối ưu cho mọi cluster.
+The example below uses the Java API Client and a write index alias. These thresholds are starting points for benchmarking, not universal optimal settings for every cluster.
 
 ~~~java
 import co.elastic.clients.elasticsearch._helpers.bulk.BulkIngester;
@@ -162,18 +162,18 @@ for (OrderEvent event : events) {
 ingester.close();
 ~~~
 
-Ý nghĩa:
+Explanation:
 
-- client(esClient) gắn Elasticsearch client dùng để gửi request.
-- maxOperations(500) flush khi buffer đạt ngưỡng số thao tác.
-- maxSize(...) flush theo dung lượng.
-- maxConcurrentRequests(2) cho phép tối đa hai Bulk request in-flight.
-- flushInterval(1, TimeUnit.SECONDS) tránh giữ batch nhỏ quá lâu khi tốc độ đầu vào thấp.
-- close() flush thao tác còn lại rồi đóng ingester.
+- `client(esClient)` binds the Elasticsearch client used to send requests.
+- `maxOperations(500)` flushes when the buffer reaches the operation count threshold.
+- `maxSize(...)` flushes by byte size.
+- `maxConcurrentRequests(2)` allows up to two in-flight Bulk requests.
+- `flushInterval(1, TimeUnit.SECONDS)` prevents small batches from sitting too long when input rate is low.
+- `close()` flushes remaining operations and closes the ingester.
 
-close() không đóng Elasticsearch client hoặc transport được truyền vào. Client thường có vòng đời dài hơn ingester và được quản lý ở tầng ứng dụng.
+`close()` does not close the passed-in Elasticsearch client or transport. The client typically outlives the ingester and is managed at the application layer.
 
-Với ứng dụng có lifecycle rõ ràng, dùng try-with-resources để bảo đảm đóng ingester khi kết thúc:
+For applications with a clear lifecycle, use try-with-resources to guarantee the ingester is closed upon completion:
 
 ~~~java
 try (BulkIngester<Void> ingester = BulkIngester.of(b -> b
@@ -195,54 +195,54 @@ try (BulkIngester<Void> ingester = BulkIngester.of(b -> b
 }
 ~~~
 
-Không tạo và đóng một ingester cho từng document. Giữ một instance sống trong phạm vi batch/job hoặc service ingest, rồi đóng khi hoàn tất lifecycle của luồng đó.
+Do not create and close an ingester per document. Keep a single instance alive for the duration of a batch/job or ingestion service, and close it when that stream's lifecycle ends.
 
-## 5. Chọn ngưỡng batch theo workload
+## 5. Choosing Batch Thresholds by Workload
 
-Không có một con số maxOperations phù hợp cho mọi dữ liệu. 500 document nhỏ có thể nhẹ hơn 100 document chứa payload lớn hoặc nhiều nested fields. Hãy benchmark theo byte và độ trễ, không chỉ đếm document.
+No single `maxOperations` value fits all data. 500 tiny documents may be lighter than 100 documents carrying large payloads or deep nested fields. Benchmark by byte volume and latency, not just document count.
 
-Một quy trình đo đơn giản:
+A simple measurement procedure:
 
-1. Bắt đầu với khoảng 100 operation mỗi request.
-2. Tăng dần 200, 400, 800, 1.000 operation.
-3. Ghi throughput, p50/p95 request latency, CPU, heap, disk I/O và rejection.
-4. Khi throughput gần như không tăng nhưng latency hoặc rejection tăng, dừng tăng batch.
-5. Lặp lại với các mức concurrency khác nhau.
+1. Start around 100 operations per request.
+2. Step up to 200, 400, 800, 1,000 operations.
+3. Record throughput, p50/p95 request latency, CPU, heap, disk I/O, and rejections.
+4. When throughput stops improving while latency or rejections climb, stop increasing batch size.
+5. Repeat across different concurrency levels.
 
-Tài liệu Elastic khuyến nghị tăng dần kích thước bulk và tránh request quá lớn. Các request lớn có thể làm tăng áp lực bộ nhớ khi nhiều request cùng được gửi. Với workload production, nên ưu tiên batch vừa phải và ổn định hơn là một request rất lớn.
+Elastic documentation recommends ramping up bulk size gradually and avoiding oversized requests. Large requests raise memory pressure when multiple requests are in flight simultaneously. For production workloads, favor moderate, steady batches over huge single requests.
 
-### 5.1. Batch nhỏ và batch lớn
+### 5.1. Small batches vs. large batches
 
-| Batch nhỏ | Batch lớn |
+| Small batches | Large batches |
 |---|---|
-| Độ trễ mỗi lần flush thấp hơn | Giảm số HTTP request |
-| Ít memory giữ trong client hơn | Tăng hiệu quả serialization/network ở một số workload |
-| Có thể làm tăng overhead request | Có thể làm tăng heap, network burst và indexing pressure |
-| Hữu ích cho event cần độ trễ thấp | Hữu ích cho backfill hoặc import theo lô |
+| Lower per-flush latency | Fewer HTTP requests |
+| Less memory held in client buffers | Higher serialization/network efficiency for some workloads |
+| Can increase per-request overhead | Can increase heap usage, network bursts, and indexing pressure |
+| Useful for low-latency events | Useful for backfills or batch imports |
 
-### 5.2. Chọn flush interval
+### 5.2. Choosing flush interval
 
-flushInterval đặt giới hạn thời gian chờ khi buffer chưa đủ số lượng hoặc dung lượng. Với luồng ít traffic, interval ngắn giúp dữ liệu được gửi đều. Với batch import tốc độ cao, flush theo size/operation thường xảy ra trước interval.
+`flushInterval` caps how long operations wait when the buffer has not reached count or byte thresholds. For low-traffic streams, a short interval keeps data flowing steadily. For high-speed batch imports, size/operation flushes usually fire before the interval.
 
-Interval quá ngắn có thể tạo nhiều request nhỏ. Interval quá dài làm tăng thời gian dữ liệu nằm trong bộ nhớ client và độ trễ ghi. Hãy chọn dựa trên yêu cầu latency và tốc độ phát sinh event.
+Too short an interval creates many tiny requests. Too long an interval keeps data buffered in client memory and increases write delay. Pick it based on latency requirements and event arrival rates.
 
-### 5.3. Document lớn và mapping phức tạp
+### 5.3. Large documents and complex mappings
 
-Một số yếu tố làm kích thước thực tế của bulk tăng:
+Factors that inflate actual bulk size:
 
-- JSON có nhiều field, nested object hoặc array dài.
-- Chuỗi message, stack trace hoặc payload được nhúng trực tiếp.
-- Ingest pipeline thêm field hoặc tạo bản sao dữ liệu.
-- Update request có script và partial document.
-- Metadata của từng action trong NDJSON cũng chiếm byte.
+- JSON with many fields, nested objects, or long arrays.
+- Embedded log messages, stack traces, or large payloads.
+- Ingest pipelines adding fields or duplicating data.
+- Update requests carrying scripts and partial documents.
+- NDJSON action metadata lines themselves consuming bytes.
 
-Đo kích thước payload đã serialize gần với dữ liệu thực tế. Nếu document lớn bất thường, cân nhắc lưu binary hoặc nội dung thô ở object storage rồi chỉ index metadata và URI trong Elasticsearch.
+Measure serialized payload sizes close to production data. If documents are unusually large, consider storing raw binaries or large text in object storage and indexing only metadata and URIs in Elasticsearch.
 
-## 6. Context: liên kết item với dữ liệu nguồn
+## 6. Context: Correlating Items with Source Data
 
-BulkIngester hỗ trợ generic context. Khi gọi add(operation, context), context được chuyển tới listener cùng Bulk request. Đây là cách liên kết response item với event ID, file nguồn, Kafka partition/offset hoặc mã batch.
+`BulkIngester` supports a generic context. When calling `add(operation, context)`, the context is passed to the listener alongside the Bulk request. This lets you correlate response items with event IDs, source files, Kafka partitions/offsets, or batch IDs.
 
-Ví dụ context là ID của event:
+Example using event ID as context:
 
 ~~~java
 BulkIngester<String> ingester = BulkIngester.of(b -> b
@@ -264,19 +264,19 @@ for (OrderEvent event : events) {
 }
 ~~~
 
-Khi listener nhận contexts và response.items(), các phần tử được đối chiếu theo cùng thứ tự của thao tác trong Bulk request. Vì vậy, contexts.get(i) tương ứng với response.items().get(i).
+When the listener receives `contexts` and `response.items()`, elements align in the exact order of operations in the Bulk request. Thus, `contexts.get(i)` corresponds to `response.items().get(i)`.
 
-Context nên nhỏ, bất biến và không chứa payload nhạy cảm. Dùng ID hoặc source offset để tìm lại dữ liệu trong durable store khi cần retry.
+Contexts should be small, immutable, and free of sensitive payloads. Store IDs or source offsets to look up the full data from durable storage when a retry is required.
 
-## 7. BulkListener: theo dõi request và từng item
+## 7. BulkListener: Tracking Requests and Individual Items
 
-BulkListener có ba callback:
+`BulkListener` has three callbacks:
 
-- beforeBulk: chạy trước khi gửi request, nhận execution ID, request và contexts.
-- afterBulk(..., BulkResponse): chạy khi Elasticsearch trả response; response có thể chứa cả item thành công và item thất bại.
-- afterBulk(..., Throwable): chạy khi request không thể gửi thành công.
+- `beforeBulk`: runs before sending the request, receiving execution ID, request, and contexts.
+- `afterBulk(..., BulkResponse)`: runs when Elasticsearch returns a response; the response may contain both succeeded and failed items.
+- `afterBulk(..., Throwable)`: runs when the request could not be sent successfully.
 
-Ví dụ listener phân loại item lỗi:
+Example listener classifying failed items:
 
 ~~~java
 import co.elastic.clients.elasticsearch._helpers.bulk.BulkListener;
@@ -335,22 +335,22 @@ BulkListener<String> listener = new BulkListener<>() {
 };
 ~~~
 
-Đoạn code tập trung vào quan sát và ghi nhận lỗi. Trong ứng dụng thực tế, thay System.out bằng metrics/logging có cấu trúc và đưa retry hoặc dead-letter work sang một component có queue riêng.
+This snippet focuses on observing and recording errors. In real applications, replace `System.out` with structured logging/metrics and offload retries or dead-letter handling to a dedicated component with its own bounded queue.
 
-Nếu cho phép nhiều request đồng thời, các callback có thể được thực thi đồng thời. Listener cần thread-safe: không dùng ArrayList hoặc counter mutable không đồng bộ giữa các callback. Tránh thực hiện công việc blocking kéo dài trong callback vì nó làm chậm tiến trình xử lý listener. Nếu cần ghi database, gửi message hoặc thực hiện nghiệp vụ nặng, hãy đẩy công việc sang executor có giới hạn.
+When multiple concurrent requests are allowed, callbacks may run concurrently. Listeners must be thread-safe: do not use unsynchronized `ArrayList` instances or mutable counters across callbacks. Avoid long blocking work inside callbacks because it stalls listener processing. If you must write to a database, publish messages, or perform heavy business work, offload it to a bounded executor.
 
-## 8. Kiểm tra BulkResponse đúng cách
+## 8. Inspecting BulkResponse Properly
 
-Trong Java API Client:
+In the Java API Client:
 
-- BulkResponse.errors() cho biết response có ít nhất một item thất bại hay không.
-- BulkResponse.items() chứa kết quả từng thao tác.
-- BulkResponseItem.status() là HTTP status của item.
-- BulkResponseItem.error() khác null khi item thất bại.
-- BulkResponseItem.error().type() và reason() giúp phân loại nguyên nhân.
-- BulkResponseItem.id() và index() xác định document đích.
+- `BulkResponse.errors()` indicates whether at least one item failed.
+- `BulkResponse.items()` holds the result for each operation.
+- `BulkResponseItem.status()` is the HTTP status of that item.
+- `BulkResponseItem.error()` is non-null when the item failed.
+- `BulkResponseItem.error().type()` and `reason()` help classify the cause.
+- `BulkResponseItem.id()` and `index()` identify the target document.
 
-Ví dụ với Bulk API đồng bộ:
+Example with the synchronous Bulk API:
 
 ~~~java
 BulkResponse response = esClient.bulk(bulkRequest);
@@ -371,32 +371,32 @@ if (response.errors()) {
 }
 ~~~
 
-Không chỉ kiểm tra errors(). Hãy lưu đủ index, ID, action, status, error type, reason và mã nguồn của event để điều tra hoặc retry. Tránh log toàn bộ document nếu payload có thông tin cá nhân, token hoặc dữ liệu bí mật.
+Do not check only `errors()`. Record enough context—index, ID, action, status, error type, reason, and source event key—to investigate or retry. Avoid logging full documents if payloads contain personal data, tokens, or secrets.
 
-## 9. Phân loại lỗi và quyết định retry
+## 9. Classifying Errors and Deciding on Retries
 
-Retry chỉ hữu ích khi lỗi có khả năng tự phục hồi. Nếu gửi lại dữ liệu sai mapping hoặc thiếu quyền, hệ thống sẽ tiếp tục thất bại và tiêu thụ thêm tài nguyên.
+Retries help only when an error is potentially transient. Resending data with bad mappings or missing permissions will continue failing while wasting resources.
 
-| Status / error type | Nguyên nhân | Retry? | Hành động |
+| Status / error type | Cause | Retry? | Action |
 |---|---|---|---|
-| 429, es_rejected_execution_exception | Node quá tải, queue hoặc indexing pressure | Có, có giới hạn | Backoff, giảm concurrency/batch, theo dõi rejection |
-| 400, mapper_parsing_exception | Giá trị không đúng mapping | Không retry nguyên trạng | Sửa dữ liệu hoặc mapping, đưa vào DLQ |
-| 400, illegal_argument_exception | Request hoặc field không hợp lệ | Không retry nguyên trạng | Sửa payload hoặc cấu hình |
-| 401, security_exception | Credential không hợp lệ | Không | Sửa xác thực |
-| 403, security_exception | Thiếu privilege | Không | Cấp đúng quyền tối thiểu |
-| 404, document_missing_exception | Update document không tồn tại hoặc index sai | Thường không | Xác minh logic create/update và đích |
-| 409, version conflict | Document thay đổi đồng thời hoặc create ID đã tồn tại | Không retry mù quáng | Đọc lại, merge hoặc áp dụng business rule |
-| 413, request too large | Bulk body hoặc document quá lớn | Không retry cùng payload | Chia batch, tách document |
-| 502/503/504 hoặc connection reset | Proxy, node hoặc mạng không ổn định | Có thể | Retry có backoff và idempotency |
-| Timeout không có response | Không rõ server đã xử lý tới đâu | Có điều kiện | Đối soát và retry thao tác idempotent |
+| 429, `es_rejected_execution_exception` | Node overloaded, queue or indexing pressure | Yes, bounded | Backoff, reduce concurrency/batch size, monitor rejections |
+| 400, `mapper_parsing_exception` | Value does not match mapping | Do not retry as-is | Fix data or mapping; route to DLQ |
+| 400, `illegal_argument_exception` | Invalid request or field | Do not retry as-is | Fix payload or configuration |
+| 401, `security_exception` | Invalid credentials | No | Fix authentication |
+| 403, `security_exception` | Missing privileges | No | Grant least-privilege permissions |
+| 404, `document_missing_exception` | Update targeted missing document or wrong index | Usually no | Verify create/update logic and target |
+| 409, version conflict | Concurrent modification or create ID already exists | Do not retry blindly | Re-read, merge, or apply business rules |
+| 413, request too large | Bulk body or document exceeds limit | Do not retry same payload | Split batch, split oversized documents |
+| 502/503/504 or connection reset | Unstable proxy, node, or network | Maybe | Retry with backoff and idempotency |
+| Timeout without response | Unclear how far the server progressed | Conditionally | Reconcile and retry idempotent operations |
 
-429 là tín hiệu backpressure từ server. Retry ngay lập tức và liên tục có thể làm cluster quá tải lâu hơn. Hãy chờ theo backoff, giảm tốc độ đầu vào và chỉ tăng tải trở lại khi rejection giảm.
+429 is a backpressure signal from the server. Retrying immediately and continuously keeps the cluster overloaded longer. Wait using backoff, throttle the input rate, and ramp load back up only after rejections subside.
 
-## 10. Retry 429 với BackoffPolicy tích hợp
+## 10. Retrying 429 with Built-in BackoffPolicy
 
-Ở các phiên bản Java API Client có hỗ trợ BulkIngester.Builder.backoffPolicy, có thể cấu hình retry cho item bị từ chối với HTTP 429. Release highlights của Java API Client 8.19 và 9.0 mô tả retry policy này; Javadoc 9.2 cũng có phương thức backoffPolicy. Hãy kiểm tra Javadoc đúng version dependency của ứng dụng.
+In Java API Client versions supporting `BulkIngester.Builder.backoffPolicy`, you can configure retries for items rejected with HTTP 429. Java API Client 8.19 and 9.0 release highlights describe this retry policy, and Javadoc 9.2 also documents the `backoffPolicy` method. Verify the Javadoc for your exact dependency version.
 
-Ví dụ dùng exponential backoff:
+Example using exponential backoff:
 
 ~~~java
 import co.elastic.clients.transport.BackoffPolicy;
@@ -411,21 +411,21 @@ BulkIngester<Void> ingester = BulkIngester.of(b -> b
 );
 ~~~
 
-BackoffPolicy.exponentialBackoff(50L, 8) bắt đầu với khoảng chờ 50 ms và cho phép tối đa 8 lần retry theo policy. Exponential backoff tăng thời gian chờ giữa các lần thử để giảm áp lực lên server.
+`BackoffPolicy.exponentialBackoff(50L, 8)` starts with a 50 ms delay and permits up to 8 retries under the policy. Exponential backoff stretches intervals between attempts to relieve server pressure.
 
-Một số điểm cần nhớ:
+Key points:
 
-- Policy tích hợp này xử lý item bị trả về với lỗi 429; nó không sửa lỗi mapping, authentication hoặc version conflict.
-- Retry có giới hạn. Khi hết retry budget, ứng dụng vẫn cần ghi nhận item chưa thành công.
-- Không đặt retry vô hạn. Một cluster đang quá tải cần giảm nguồn phát sinh tải.
-- Retry policy không thay thế xử lý request-level failure trong callback Throwable.
-- Với phiên bản client cũ không có backoffPolicy, phải tự xây dựng retry queue hoặc nâng cấp client theo compatibility policy của dự án.
+- This built-in policy handles items returned with 429 errors; it does not fix mapping, authentication, or version conflict errors.
+- Retries are finite. Once the retry budget is exhausted, the application must still record uncompleted items.
+- Never configure infinite retries. An overloaded cluster needs load reduction at the source.
+- The retry policy does not replace handling request-level failures in the `Throwable` callback.
+- On older client versions lacking `backoffPolicy`, build your own retry queue or upgrade the client per project compatibility policy.
 
-Nếu cần thêm jitter, giới hạn retry theo thời gian hoặc điều phối nhiều nguồn ingest, hãy dùng retry coordinator ở tầng ứng dụng thay vì tạo nhiều vòng retry lồng nhau.
+If you need jitter, time-bounded retry budgets, or coordination across multiple ingestion sources, use an application-level retry coordinator rather than stacking multiple nested retry loops.
 
-## 11. Retry item-level bằng queue riêng
+## 11. Item-Level Retries via a Dedicated Queue
 
-Một retry queue cho phép chỉ gửi lại item có khả năng phục hồi. Ví dụ pseudocode:
+A dedicated retry queue lets you resend only recoverable items. Pseudocode example:
 
 ~~~java
 for (BulkResponseItem item : response.items()) {
@@ -446,38 +446,38 @@ for (BulkResponseItem item : response.items()) {
 }
 ~~~
 
-Đây là pseudocode để minh họa quyết định; markSourceRecordSucceeded, FailureRecord và queue là thành phần do ứng dụng triển khai. Không gọi ingester.add() vô hạn ngay trong callback: nếu retry queue không có giới hạn, ứng dụng có thể tự tạo một backlog lớn hơn.
+This pseudocode illustrates the decision logic; `markSourceRecordSucceeded`, `FailureRecord`, and queues are application components. Do not call `ingester.add()` unboundedly right inside the callback: if the retry queue has no bounds, the application can accumulate an even larger backlog.
 
-### 11.1. Retry queue cần lưu gì?
+### 11.1. What should the retry queue store?
 
-- Document ID và index/alias đích.
-- Loại thao tác: index, create, update hoặc delete.
-- Payload hoặc khóa để lấy lại payload từ durable source.
-- Error type, status, reason và thời điểm thất bại.
-- Số lần thử, thời điểm retry tiếp theo và thời hạn xử lý.
-- Correlation ID, source partition/offset hoặc batch ID.
+- Document ID and target index/alias.
+- Operation type: `index`, `create`, `update`, or `delete`.
+- Payload or a key to reload the payload from durable storage.
+- Error type, status, reason, and failure timestamp.
+- Attempt count, next retry timestamp, and processing deadline.
+- Correlation ID, source partition/offset, or batch ID.
 
-Không chỉ lưu thông báo lỗi. Cần đủ thông tin để tái tạo thao tác và kiểm tra tính đúng đắn trước khi retry.
+Do not store only the error message. Store enough data to reconstruct the operation and verify correctness before retrying.
 
 ### 11.2. Dead-letter queue (DLQ)
 
-Đưa item vào DLQ khi:
+Route items to the DLQ when:
 
-- Lỗi dữ liệu cần con người hoặc quy trình sửa chữa.
-- Hết retry budget.
-- Lỗi không có khả năng tự phục hồi.
-- Event vượt quá thời hạn nghiệp vụ.
-- Request-level failure không thể xác định kết quả và cần đối soát.
+- Data errors require human or pipeline remediation.
+- The retry budget is exhausted.
+- The error is non-recoverable.
+- The event exceeds its business expiration deadline.
+- A request-level failure left an indeterminate outcome requiring reconciliation.
 
-DLQ phải có cảnh báo, retention và quy trình replay. Nếu DLQ không được giám sát, lỗi item-level có thể trở thành mất dữ liệu âm thầm.
+The DLQ must have alerting, retention, and a replay workflow. Without DLQ monitoring, item-level errors become silent data loss.
 
-## 12. Idempotency và tránh ghi trùng
+## 12. Idempotency and Preventing Duplicate Writes
 
-Retry có thể gửi lại thao tác đã thành công nếu response bị mất hoặc client timeout. Vì vậy, cần xác định thao tác có thể chạy nhiều lần mà không làm sai trạng thái hay không.
+Retries can resend an operation that already succeeded if the response was lost or the client timed out. Therefore, determine whether operations can run multiple times without corrupting state.
 
-### 12.1. Dùng deterministic document ID
+### 12.1. Using deterministic document IDs
 
-Với dữ liệu event có khóa ổn định, dùng ID được xác định từ business key:
+For event data with a stable key, derive the ID from the business key:
 
 ~~~java
 ingester.add(op -> op
@@ -490,15 +490,15 @@ ingester.add(op -> op
 );
 ~~~
 
-Gửi lại cùng thao tác index với cùng ID thường ghi đè document đó, giúp tránh tạo nhiều document trùng ID. Tuy nhiên, nếu event cũ được gửi lại sau event mới, nó có thể ghi đè dữ liệu mới hơn. Deterministic ID giải quyết trùng document, nhưng không tự giải quyết thứ tự sự kiện.
+Resending the same `index` operation with the same ID normally overwrites that document, avoiding duplicate documents. However, if an older event is retried after a newer event, it can overwrite newer data. Deterministic IDs prevent duplicate documents, but do not automatically enforce event ordering.
 
-### 12.2. Cẩn thận với create
+### 12.2. Be careful with create
 
-create chỉ thành công nếu ID chưa tồn tại. Retry một thao tác create đã thành công nhưng response bị mất có thể trả 409 vì document đã được tạo. Đây có thể là kết quả đúng theo semantics của create, không phải lý do để retry vô hạn.
+`create` succeeds only if the ID does not yet exist. Retrying a `create` operation that succeeded before a lost response may return `409` because the document already exists. This can be the expected result of `create` semantics, not a reason to retry endlessly.
 
-### 12.3. Update bằng script không luôn idempotent
+### 12.3. Scripted updates are not always idempotent
 
-Script tăng counter hoặc cộng tiền có thể tạo kết quả khác nếu chạy hai lần:
+Scripts that increment counters or add amounts can produce different results if run twice:
 
 ~~~json
 {
@@ -511,117 +511,117 @@ Script tăng counter hoặc cộng tiền có thể tạo kết quả khác nế
 }
 ~~~
 
-Nếu request bị timeout sau khi server thực hiện update, gửi lại có thể tăng counter lần thứ hai. Hãy dùng event ID đã xử lý, version, sequence hoặc một cơ chế deduplication ở tầng nghiệp vụ.
+If a request times out after the server applied the update, retrying could increment the counter a second time. Track processed event IDs, versions, sequences, or business-level deduplication.
 
-### 12.4. Bảo vệ thứ tự sự kiện
+### 12.4. Protecting event ordering
 
-Với event có thứ tự, lưu sequence/version từ nguồn và chỉ cho phép phiên bản mới hơn cập nhật document. Có thể dùng external versioning hoặc optimistic concurrency control với _seq_no và _primary_term tùy mô hình. Không dùng retry để ghi đè một event mới hơn bằng dữ liệu cũ.
+For ordered events, store the source sequence/version and allow only newer versions to update the document. Use external versioning or optimistic concurrency control with `_seq_no` and `_primary_term` depending on your model. Never let retries overwrite newer events with stale data.
 
-## 13. Backpressure là gì?
+## 13. What is Backpressure?
 
-Backpressure là cơ chế làm chậm producer khi consumer hoặc hệ thống đích không xử lý kịp. Trong ingest pipeline:
+Backpressure is the mechanism of slowing down a producer when the consumer or destination cannot keep pace. In an ingestion pipeline:
 
-- Producer tạo event.
-- Java API Client gom event vào BulkIngester.
-- Elasticsearch xử lý bulk request qua coordinating, primary và replica stages.
-- Nếu tốc độ producer lớn hơn tốc độ cluster xử lý, buffer và request in-flight tăng.
-- Khi đạt giới hạn concurrency và buffer, add() có thể block để truyền áp lực ngược về producer.
+- The producer emits events.
+- The Java API Client buffers events into `BulkIngester`.
+- Elasticsearch processes bulk requests across coordinating, primary, and replica stages.
+- If producer speed exceeds cluster processing speed, buffers and in-flight requests grow.
+- Once concurrency and buffer limits are reached, `add()` can block to push pressure back to the producer.
 
-BulkIngester giới hạn số request đồng thời. Khi đạt mức maxConcurrentRequests và buffer đã đầy, lời gọi add() mới sẽ block cho đến khi có request hoàn tất và chỗ trống được giải phóng. Đây là backpressure ở client, giúp tránh việc tạo một hàng đợi request không giới hạn.
+`BulkIngester` caps concurrent requests. When `maxConcurrentRequests` is reached and the buffer is full, new `add()` calls block until an in-flight request completes and frees space. This provides client-side backpressure, preventing an unbounded request backlog.
 
 ~~~mermaid
 flowchart LR
     P[Producer] --> Q[Bounded input queue]
     Q --> B[BulkIngester buffer]
     B --> C{In-flight limit}
-    C -->|Còn slot| E[Elasticsearch]
-    C -->|Đã đầy| W[add() chờ]
+    C -->|Slot available| E[Elasticsearch]
+    C -->|Full| W[add() blocks]
     E --> R[Bulk response]
     R --> B
     W --> B
 ~~~
 
-Nếu producer đọc từ Kafka, database CDC hoặc file stream, backpressure nên lan tới nguồn: giảm poll rate, pause partition, giới hạn số record đang xử lý hoặc chỉ commit offset sau khi item đã được xác nhận thành công theo semantics của ứng dụng.
+If the producer reads from Kafka, database CDC, or file streams, propagate backpressure to the source: reduce poll rates, pause partitions, limit in-flight records, or commit offsets only after items are confirmed according to application semantics.
 
-## 14. Tránh làm nghẽn thread khi add() block
+## 14. Avoiding Thread Starvation When `add()` Blocks
 
-BulkIngester.add() có thể block khi backpressure được kích hoạt. Vì vậy:
+`BulkIngester.add()` can block when backpressure engages. Therefore:
 
-- Không gọi add() trên event loop của reactive framework.
-- Không gọi từ Netty event loop, callback UI hoặc thread quản lý heartbeat.
-- Dùng worker pool có giới hạn hoặc producer thread có thể chờ.
-- Không tạo một thread mới cho mỗi document.
-- Không đẩy toàn bộ backlog vào unbounded executor queue.
-- Theo dõi thời gian chờ của add() như một chỉ số backpressure.
+- Do not call `add()` on a reactive framework event loop.
+- Do not call it from a Netty event loop, UI callback, or heartbeat thread.
+- Use a bounded worker pool or producer threads that are allowed to block.
+- Do not spawn a new thread per document.
+- Do not dump the entire backlog into an unbounded executor queue.
+- Track `add()` wait time as a backpressure signal.
 
-Với Spring WebFlux, không gọi add() trực tiếp trên event loop. Hãy chuyển thao tác sang bounded scheduler hoặc dùng một ingestion worker chuyên trách. Nếu ứng dụng dùng Spring MVC với request thread pool, tránh để request của người dùng bị block lâu do bulk ingestion; tốt hơn là đưa dữ liệu vào queue bền vững và xử lý nền.
+With Spring WebFlux, never call `add()` directly on the event loop. Offload to a bounded scheduler or use a dedicated ingestion worker. In Spring MVC with a request thread pool, avoid blocking user request threads on bulk ingestion; enqueue data into a durable queue and process it in the background.
 
-### 14.1. Queue đầu vào cũng phải có giới hạn
+### 14.1. Input queues must also be bounded
 
-Backpressure ở BulkIngester không bảo vệ ứng dụng nếu producer vẫn ghi vô hạn vào một queue không giới hạn trước đó. Thiết kế nên có:
+Backpressure in `BulkIngester` will not protect the application if an upstream producer keeps pushing into an unbounded queue ahead of it. Design for:
 
-- Capacity tối đa theo số item hoặc byte.
-- Chính sách khi queue đầy: pause source, trả lỗi tạm thời, hoặc ghi vào durable broker.
-- Timeout khi chờ slot.
-- Metrics queue depth và tuổi của item cũ nhất.
-- Cảnh báo khi backlog tăng liên tục.
+- Maximum capacity by item count or byte size.
+- Full-queue policy: pause source, return transient busy error, or persist to a durable broker.
+- Timeout when waiting for a slot.
+- Metrics for queue depth and oldest item age.
+- Alerts when backlog grows continuously.
 
-## 15. Chọn concurrency và kiểm soát tải cluster
+## 15. Choosing Concurrency and Controlling Cluster Load
 
-maxConcurrentRequests cho phép nhiều bulk request chạy đồng thời. Tăng concurrency có thể tăng throughput khi cluster còn tài nguyên, nhưng cũng làm tăng số request và byte đang in-flight.
+`maxConcurrentRequests` allows multiple bulk requests to execute simultaneously. Raising concurrency can boost throughput while the cluster has spare capacity, but also increases in-flight requests and bytes.
 
-Một cách tune an toàn:
+A safe tuning approach:
 
-1. Bắt đầu với maxConcurrentRequests(1).
-2. Đo throughput và latency khi cluster ổn định.
-3. Tăng lên 2, 4, 6... theo từng bước nhỏ.
-4. Theo dõi CPU, heap, disk, indexing pressure, write thread pool và tỷ lệ 429.
-5. Nếu 429 hoặc p95 latency tăng nhanh, giảm concurrency hoặc batch size.
-6. Duy trì một khoảng dự phòng cho search, recovery, merge và các tác vụ khác.
+1. Start with `maxConcurrentRequests(1)`.
+2. Measure throughput and latency on a stable cluster.
+3. Increase to 2, 4, 6... in small steps.
+4. Watch CPU, heap, disk, indexing pressure, write thread pool, and 429 rate.
+5. If 429s or p95 latency rise sharply, lower concurrency or batch size.
+6. Preserve headroom for searches, recoveries, merges, and background tasks.
 
-Không tăng concurrency chỉ vì add() đang block. Block có thể là dấu hiệu backpressure đang bảo vệ cluster. Trước khi tăng, hãy xác minh server còn khả năng xử lý thêm.
+Do not increase concurrency merely because `add()` is blocking. Blocking can be backpressure doing its job protecting the cluster. Before raising concurrency, verify the server actually has capacity to handle more load.
 
-### 15.1. Những yếu tố làm cluster bão hòa
+### 15.1. Factors that saturate a cluster
 
-- CPU bận do ingest pipeline, analyzer, script hoặc mapping phức tạp.
-- Heap và indexing pressure tăng.
-- Disk I/O hoặc merge backlog.
-- Shard quá nhiều hoặc phân bố không đều.
-- Một số shard nhận quá nhiều thao tác do routing skew.
-- Replica hoặc node không theo kịp.
-- Bulk body lớn kết hợp nhiều request đồng thời.
+- High CPU from ingest pipelines, analyzers, scripts, or complex mappings.
+- Rising heap and indexing pressure.
+- Disk I/O or merge backlogs.
+- Too many shards or uneven shard distribution.
+- Hot shards caused by routing skew.
+- Replicas or nodes falling behind.
+- Large bulk bodies combined with high request concurrency.
 
-### 15.2. Không sửa server setting để che lỗi producer
+### 15.2. Do not tweak server settings to mask producer overload
 
-Khi gặp 429, trước hết giảm batch/concurrency và xác định node bị quá tải. Không vội tăng queue size, heap hoặc indexing_pressure.memory.limit để tiếp tục đẩy tải. Các giới hạn phía server bảo vệ cluster khỏi cạn tài nguyên; thay đổi chúng cần đo đạc và đánh giá riêng.
+When encountering 429s, first lower batch size/concurrency and identify overloaded nodes. Do not rush to increase queue sizes, heap, or `indexing_pressure.memory.limit` just to keep pushing load. Server-side limits protect the cluster from exhausting resources; changing them requires separate measurement and evaluation.
 
-## 16. Refresh và tác động đến tốc độ indexing
+## 16. Refresh and Its Impact on Indexing Speed
 
-Bulk indexing không đồng nghĩa document lập tức xuất hiện trong search. Refresh làm segment mới có thể được tìm kiếm. Gửi nhiều bulk request với refresh=true tạo thêm chi phí và có thể giảm throughput.
+Bulk indexing does not make documents immediately searchable. Refresh makes new segments searchable. Sending frequent bulk requests with `refresh=true` adds overhead and can degrade throughput.
 
-Nguyên tắc:
+Guidelines:
 
-- Giữ refresh mặc định cho ingest liên tục nếu không cần đọc ngay.
-- Không đặt refresh=true cho từng bulk request.
-- Nếu cần đọc sau khi một batch hoàn tất, cân nhắc refresh=wait_for ở ranh giới batch phù hợp.
-- Với backfill lớn, có thể tạm điều chỉnh index.refresh_interval theo kế hoạch vận hành rồi khôi phục sau import.
-- Không tắt refresh lâu trên index đang phục vụ search nếu chưa đánh giá tác động.
+- Keep the default refresh behavior for continuous ingestion when immediate searchability is not required.
+- Do not set `refresh=true` on every bulk request.
+- If searchability is needed right after a batch finishes, consider `refresh=wait_for` at appropriate batch boundaries.
+- For large backfills, you can temporarily adjust `index.refresh_interval` under an operational plan and restore it afterward.
+- Do not disable refresh for long periods on search-serving indices without evaluating the impact.
 
-## 17. Theo dõi BulkIngester và đo backpressure
+## 17. Monitoring BulkIngester and Measuring Backpressure
 
-BulkIngester cung cấp các thống kê để quan sát buffer và contention:
+`BulkIngester` exposes statistics to observe buffers and contention:
 
-| Metric/API | Ý nghĩa | Cách diễn giải |
+| Metric/API | Meaning | Interpretation |
 |---|---|---|
-| operationsCount() | Tổng operation đã add | Tổng đầu vào ingester |
-| requestCount() | Tổng Bulk request đã tạo | Dùng tính trung bình item/request |
-| pendingOperations() | Operation đang chờ trong buffer | Tăng liên tục có thể là backlog |
-| pendingOperationsSize() | Byte đang buffer | Theo dõi áp lực bộ nhớ client |
-| pendingRequests() | Request đang in-flight | So với maxConcurrentRequests |
-| operationContentionsCount() | Số lần add phải chờ vì buffer đầy và request đạt giới hạn | Tín hiệu backpressure ở producer |
-| requestContentionsCount() | Số request không gửi được ngay vì concurrency đã đầy | Tín hiệu giới hạn request in-flight |
+| `operationsCount()` | Total operations added | Total ingester input |
+| `requestCount()` | Total Bulk requests created | Used to compute average items/request |
+| `pendingOperations()` | Operations waiting in buffer | Steady growth signals backlog |
+| `pendingOperationsSize()` | Buffered bytes | Tracks client memory pressure |
+| `pendingRequests()` | In-flight requests | Compare against `maxConcurrentRequests` |
+| `operationContentionsCount()` | Times `add` waited because buffer was full and concurrency maxed out | Producer backpressure signal |
+| `requestContentionsCount()` | Requests delayed because concurrency limit was full | In-flight request limit signal |
 
-Có thể xuất các metric này vào Micrometer hoặc hệ thống telemetry:
+You can export these metrics to Micrometer or a telemetry system:
 
 ~~~java
 gaugeRegistry.gauge(
@@ -643,11 +643,11 @@ gaugeRegistry.gauge(
 );
 ~~~
 
-Đoạn trên minh họa cách đăng ký gauge; gaugeRegistry là MeterRegistry do ứng dụng cấu hình. Các counter như operationsCount, requestCount, operationContentionsCount và requestContentionsCount nên được lấy theo chu kỳ, rồi tính delta/rate trong hệ thống metrics.
+The snippet illustrates gauge registration; `gaugeRegistry` is an application-configured `MeterRegistry`. Cumulative counters such as `operationsCount`, `requestCount`, `operationContentionsCount`, and `requestContentionsCount` should be sampled periodically and converted to deltas/rates in your metrics system.
 
-### 17.1. Metrics ở Elasticsearch
+### 17.1. Elasticsearch-side metrics
 
-Khi throughput giảm hoặc 429 tăng, kiểm tra các API:
+When throughput drops or 429s climb, check these APIs:
 
 ~~~http
 GET /_cat/thread_pool?v=true&h=node_name,name,active,queue,rejected,completed
@@ -656,78 +656,78 @@ GET /_cat/nodes?v=true&h=name,cpu,heap.percent,ram.percent,disk.used_percent
 GET /_cat/shards?v=true&h=index,shard,prirep,state,node
 ~~~
 
-Ở các phiên bản mới, bulk coordination và write work có thể được thể hiện qua thread pool khác nhau. Đọc đúng thread pool settings của phiên bản đang chạy; không giả định mọi bản phát hành đều dùng cùng tên hoặc cùng cách phân chia pool.
+In newer versions, bulk coordination and write work may appear across different thread pools. Read the thread pool documentation for your running version; do not assume all releases use the exact same pool names or splits.
 
-Đối với indexing pressure, xem nodes.*.indexing_pressure trong Node Stats. Đây là thống kê tích lũy từ lúc node khởi động; khi phân tích tốc độ tăng, hãy lấy hai mẫu và tính delta thay vì chỉ đọc một con số tổng.
+For indexing pressure, inspect `nodes.*.indexing_pressure` in Node Stats. These are cumulative stats since node startup; when analyzing growth rate, take two samples and compute the delta rather than reading a single total.
 
-## 18. Quy trình xử lý khi 429 tăng
+## 18. Playbook When 429s Spike
 
-Khi ứng dụng nhận nhiều lỗi 429:
+When the application receives elevated 429 errors:
 
-1. Ghi nhận thời điểm, index/alias, execution ID và số item thất bại.
-2. Xác định lỗi là HTTP 429 toàn request hay item status 429.
-3. Kiểm tra queue, in-flight requests và contention của BulkIngester.
-4. Kiểm tra write thread pool, indexing pressure, CPU, heap, disk và shard allocation.
-5. Giảm concurrency hoặc batch size; tạm pause producer nếu backlog tiếp tục tăng.
-6. Bật retry có giới hạn với exponential backoff cho 429.
-7. Theo dõi tỷ lệ thành công và latency trước khi tăng tải lại.
-8. Nếu 429 không giảm, tìm nguyên nhân tại cluster: node nóng, shard skew, merge, pipeline hoặc capacity.
-9. Đảm bảo item chưa thành công được giữ trong retry queue/DLQ và không bị mất khi restart ứng dụng.
+1. Record the timestamp, index/alias, execution ID, and failed item count.
+2. Determine whether the error is a whole-request HTTP 429 or item status 429.
+3. Inspect `BulkIngester` queues, in-flight requests, and contention counters.
+4. Check write thread pool, indexing pressure, CPU, heap, disk, and shard allocation.
+5. Lower concurrency or batch size; pause the producer temporarily if the backlog keeps growing.
+6. Enable bounded retries with exponential backoff for 429s.
+7. Monitor success rates and latency before ramping load back up.
+8. If 429s persist, investigate cluster bottlenecks: hot nodes, shard skew, merges, pipelines, or capacity.
+9. Ensure uncompleted items are retained in a retry queue/DLQ and are not lost on application restart.
 
-Không retry đồng thời ở nhiều tầng mà không có một retry budget chung. Ví dụ, HTTP transport retry, BulkIngester retry và ứng dụng retry 10 lần mỗi tầng có thể nhân số request lên rất lớn.
+Do not retry across multiple layers simultaneously without a shared retry budget. For instance, 10 retries each at HTTP transport, `BulkIngester`, and the application layer can multiply request volume dramatically.
 
-## 19. Kiểm soát lỗi dữ liệu và mapping
+## 19. Controlling Data and Mapping Errors
 
-Mapping failure thường không tự biến mất sau vài giây. Nếu field amount được map là long nhưng event gửi chuỗi unknown, retry nguyên payload chỉ làm tốn thêm tài nguyên.
+Mapping failures rarely clear up by themselves a few seconds later. If `amount` is mapped as `long` while an event sends `"unknown"`, retrying the raw payload only wastes resources.
 
-Quy trình xử lý:
+Handling steps:
 
-- Ghi error type và field gây lỗi.
-- Lấy document từ source theo event ID.
-- Chuẩn hóa dữ liệu hoặc sửa mapping theo quyết định schema.
-- Đưa vào DLQ và replay sau khi kiểm tra tương thích.
-- Theo dõi tỷ lệ lỗi mapping để phát hiện producer gửi sai contract.
+- Record the error type and offending field.
+- Retrieve the document from the source by event ID.
+- Normalize the data or update the mapping per schema governance.
+- Route to the DLQ and replay after verifying compatibility.
+- Monitor mapping error rates to catch producers violating data contracts.
 
-Không tự động chuyển mọi lỗi 400 thành retry. Một số lỗi có thể cần sửa dữ liệu, index template, ingest pipeline hoặc phiên bản producer.
+Do not automatically turn every 400 error into a retry. Some errors require fixing data, index templates, ingest pipelines, or producer versions.
 
-## 20. Bài toán thứ tự và nhiều producer
+## 20. Ordering Problems and Multiple Producers
 
-BulkIngester có thể gửi nhiều request đồng thời. Khi hai producer ghi cùng document ID, thứ tự hoàn tất request có thể khác thứ tự phát sinh event.
+`BulkIngester` can send multiple requests concurrently. When two producers write the same document ID, request completion order may differ from event emission order.
 
-Ví dụ:
+For example:
 
-1. Event version 10 được add trước.
-2. Event version 11 được add sau.
-3. Request chứa version 11 hoàn tất trước.
-4. Request version 10 hoàn tất sau và ghi đè dữ liệu mới hơn nếu dùng index operation thông thường.
+1. Event version 10 is added first.
+2. Event version 11 is added second.
+3. The request containing version 11 completes first.
+4. The request containing version 10 completes later and overwrites newer data if using a normal `index` operation.
 
-Để kiểm soát:
+To control this:
 
-- Dùng external versioning nếu nguồn có version đơn điệu và semantics phù hợp.
-- Dùng optimistic concurrency control khi cần điều kiện _seq_no/_primary_term.
-- Partition theo business key để giữ thứ tự trong producer.
-- Không tăng concurrency vượt khả năng kiểm soát thứ tự nếu dữ liệu yêu cầu strict ordering.
-- Xây dựng reconciliation job để phát hiện event bị thiếu hoặc ghi đè sai.
+- Use external versioning if the source provides monotonic versions and matching semantics.
+- Use optimistic concurrency control when `_seq_no`/`_primary_term` checks are needed.
+- Partition by business key to preserve ordering within producers.
+- Do not raise concurrency beyond what ordering guarantees can tolerate if strict ordering is required.
+- Build reconciliation jobs to detect missing or out-of-order overwritten events.
 
-## 21. Thiết kế ingestion bền vững với Kafka hoặc CDC
+## 21. Designing Durable Ingestion with Kafka or CDC
 
-Với nguồn có offset hoặc transaction log, không commit tiến độ chỉ vì BulkIngester.add() đã trả về. add() xác nhận operation được nhận vào ingester, không chứng minh Elasticsearch đã ghi thành công.
+For sources with offsets or transaction logs, never commit progress just because `BulkIngester.add()` returned. `add()` confirms the operation entered the ingester buffer, not that Elasticsearch wrote it successfully.
 
-Một luồng xử lý an toàn:
+A safe processing flow:
 
-1. Đọc event và lưu source identity (topic, partition, offset hoặc CDC LSN).
-2. Add operation vào BulkIngester cùng context.
-3. Listener nhận kết quả từng item.
-4. Chỉ đánh dấu offset hoàn tất khi item thành công hoặc đã được xử lý theo chính sách nghiệp vụ.
-5. Với item lỗi tạm thời, đưa vào retry queue có durable storage.
-6. Với item lỗi dữ liệu, đưa vào DLQ và ghi nhận offset theo quy trình không làm mất khả năng replay.
-7. Commit offset theo thứ tự an toàn của từng partition.
+1. Read events and preserve source identity (topic, partition, offset, or CDC LSN).
+2. Add operations to `BulkIngester` along with context.
+3. The listener receives per-item outcomes.
+4. Mark an offset eligible for commit only when the item succeeds or is handled per business policy.
+5. For transient item failures, send to a durably stored retry queue.
+6. For data errors, route to the DLQ and track the offset in a way that preserves replayability.
+7. Commit offsets safely in order per partition.
 
-Nếu một bulk request có nhiều partition, kết quả hoàn tất không nhất thiết theo thứ tự offset. Hãy dùng per-partition completion tracker; không commit offset cao hơn khi các offset thấp hơn vẫn chưa được xác nhận.
+If one bulk request spans multiple partitions, completions may arrive out of offset order. Use a per-partition completion tracker; never commit a higher offset while lower offsets remain unconfirmed.
 
-## 22. Ví dụ tổng hợp: listener, retry và backpressure
+## 22. End-to-End Example: Listener, Retries, and Backpressure
 
-Ví dụ sau ghép context, listener, retry policy và cấu hình giới hạn concurrency. Mã dùng Java API Client có hỗ trợ backoffPolicy:
+The example below combines context, a listener, a retry policy, and concurrency limits. The code targets a Java API Client version supporting `backoffPolicy`:
 
 ~~~java
 import co.elastic.clients.elasticsearch._helpers.bulk.BulkIngester;
@@ -810,100 +810,100 @@ try (BulkIngester<String> ingester = BulkIngester.of(b -> b
 }
 ~~~
 
-metrics và retryCoordinator là service minh họa do ứng dụng cung cấp. retryCoordinator cần có queue giới hạn, durable storage, idempotency và retry budget. Listener không tự commit source offset ngay khi add() được gọi.
+`metrics` and `retryCoordinator` are illustrative application-supplied services. `retryCoordinator` needs bounded queues, durable storage, idempotency, and a retry budget. The listener must not commit source offsets immediately when `add()` is called.
 
-## 23. Anti-patterns cần tránh
+## 23. Anti-Patterns to Avoid
 
-- Chỉ kiểm tra HTTP status: bỏ qua BulkResponse.errors() và items.
-- Retry toàn bộ request khi một item lỗi: gửi lại cả item đã thành công, gây ghi lặp hoặc sai thứ tự.
-- Retry 429 ngay lập tức: làm tăng áp lực lên cluster.
-- Retry mapping error: gửi lại payload sai mà không sửa nguyên nhân.
-- Tăng concurrency vô hạn: làm queue, heap và indexing pressure tăng.
-- Dùng queue không giới hạn: chuyển backlog từ BulkIngester sang heap ứng dụng.
-- Gọi add trên event loop: có thể block luồng xử lý reactive.
-- Đóng ingester sau mỗi document: mất lợi ích gom batch và tạo nhiều scheduler/request.
-- Commit offset ngay sau add(): có thể mất dữ liệu nếu item thất bại sau đó.
-- Không có DLQ: lỗi vĩnh viễn bị mất hoặc lặp lại liên tục.
-- Không có deterministic ID: retry có thể tạo document trùng.
-- Refresh từng bulk: làm giảm throughput không cần thiết.
-- Log toàn bộ payload: có thể lộ PII, token hoặc thông tin nghiệp vụ nhạy cảm.
+- Checking only HTTP status: ignoring `BulkResponse.errors()` and `items`.
+- Retrying the entire request when one item fails: resends already succeeded items, causing duplicate writes or ordering bugs.
+- Retrying 429s immediately: amplifies pressure on the cluster.
+- Retrying mapping errors: resends malformed payloads without fixing the root cause.
+- Raising concurrency unboundedly: inflates queues, heap usage, and indexing pressure.
+- Using unbounded queues: shifts the backlog from `BulkIngester` onto application heap.
+- Calling `add` on an event loop: can block reactive execution threads.
+- Closing the ingester after every document: loses batching benefits and churns schedulers/requests.
+- Committing offsets right after `add()`: risks data loss if items fail later.
+- Lacking a DLQ: permanent failures get dropped or loop forever.
+- Lacking deterministic IDs: retries can create duplicate documents.
+- Refreshing on every bulk request: unnecessarily degrades throughput.
+- Logging full payloads: risks leaking PII, tokens, or confidential business data.
 
-## 24. Checklist production
+## 24. Production Checklist
 
-**Batch và concurrency**
+**Batching and concurrency**
 
-- [ ] Đã benchmark maxOperations và maxSize trên payload thật.
-- [ ] Đã đặt flushInterval theo yêu cầu latency.
-- [ ] Đã giới hạn maxConcurrentRequests.
-- [ ] Đã kiểm tra document lớn và request vượt ngưỡng.
-- [ ] Đã giữ bounded queue ở phía producer.
+- [ ] Benchmarked `maxOperations` and `maxSize` on realistic payloads.
+- [ ] Configured `flushInterval` per latency requirements.
+- [ ] Bounded `maxConcurrentRequests`.
+- [ ] Checked oversized documents and requests exceeding limits.
+- [ ] Kept producer-side input queues bounded.
 
-**Kết quả và retry**
+**Outcomes and retries**
 
-- [ ] Listener kiểm tra từng item trong response.
-- [ ] Request-level failure được phân biệt với item-level failure.
-- [ ] Retry chỉ áp dụng cho lỗi tạm thời.
-- [ ] 429 dùng exponential backoff và retry budget hữu hạn.
-- [ ] Mapping, auth, privilege và version conflict có quy trình riêng.
-- [ ] Có DLQ, durable retry queue và replay procedure.
-- [ ] Operation có idempotency key hoặc deterministic document ID.
+- [ ] Listener inspects every item in the response.
+- [ ] Request-level failures are distinguished from item-level failures.
+- [ ] Retries apply only to transient failures.
+- [ ] 429 uses exponential backoff and a finite retry budget.
+- [ ] Mapping, auth, privilege, and version conflict errors have dedicated handling.
+- [ ] DLQ, durable retry queue, and replay procedures exist.
+- [ ] Operations use idempotency keys or deterministic document IDs.
 
-**Backpressure và quan sát**
+**Backpressure and observability**
 
-- [ ] Không gọi add trên event loop hoặc thread không được phép block.
-- [ ] Theo dõi pending operations/bytes/requests và contention.
-- [ ] Theo dõi 429, item failure rate và request failure rate.
-- [ ] Theo dõi CPU, heap, disk, indexing pressure và write thread pool.
-- [ ] Có cảnh báo backlog tăng và tuổi item cũ nhất.
-- [ ] Đã kiểm tra refresh policy và thứ tự event.
+- [ ] Never call `add` on event loops or non-blocking threads.
+- [ ] Track pending operations/bytes/requests and contention counters.
+- [ ] Track 429s, item failure rate, and request failure rate.
+- [ ] Track CPU, heap, disk, indexing pressure, and write thread pools.
+- [ ] Alerts exist for rising backlogs and oldest item age.
+- [ ] Checked refresh policy and event ordering guarantees.
 
-**Vận hành**
+**Operations**
 
-- [ ] Ingester được đóng đúng lifecycle; Elasticsearch client được quản lý riêng.
-- [ ] Có xử lý shutdown và flush phần buffer còn lại.
-- [ ] Có kiểm soát source offset/CDC checkpoint.
-- [ ] Có quy trình điều chỉnh tải khi cluster quá tải.
-- [ ] Có kiểm thử lỗi mạng, 429, mapping failure và process restart.
+- [ ] Ingester is closed per lifecycle; the Elasticsearch client is managed separately.
+- [ ] Shutdown handling flushes remaining buffered operations.
+- [ ] Source offsets/CDC checkpoints are controlled.
+- [ ] Runbook exists for throttling load when the cluster is overloaded.
+- [ ] Tested network failures, 429s, mapping failures, and process restarts.
 
-## 25. Bài tập thực hành
+## 25. Hands-On Exercises
 
-**Bài 1 — Gửi bulk với context**
+**Exercise 1 — Bulk send with context**
 
-Tạo 1.000 OrderEvent, dùng BulkIngester<String> với context là order ID. Ghi lại execution ID và số item trong mỗi request.
+Generate 1,000 `OrderEvent` instances and use `BulkIngester<String>` with the order ID as context. Log execution ID and item count per request.
 
-**Bài 2 — Tạo item-level failure**
+**Exercise 2 — Induce an item-level failure**
 
-Gửi một document có giá trị sai kiểu mapping xen giữa các document hợp lệ. Xác nhận response có thể chứa item thành công và thất bại trong cùng bulk request.
+Send a document with a field value violating the mapping mixed among valid documents. Verify that a single bulk response can contain both succeeded and failed items.
 
-**Bài 3 — Thử backpressure**
+**Exercise 3 — Test backpressure**
 
-Đặt maxConcurrentRequests(1), tạo tốc độ producer cao hơn khả năng xử lý của cluster và quan sát thời gian add() chờ cùng operationContentionsCount().
+Set `maxConcurrentRequests(1)`, drive the producer faster than the cluster can process, and observe `add()` wait time alongside `operationContentionsCount()`.
 
-**Bài 4 — Thử 429**
+**Exercise 4 — Test 429s**
 
-Trong môi trường test được kiểm soát, tăng ingest đến khi có rejection. Bật backoff policy và so sánh retry count, throughput, latency trước/sau khi giảm concurrency.
+In a controlled test environment, ramp ingestion until rejections occur. Enable a backoff policy and compare retry counts, throughput, and latency before and after lowering concurrency.
 
-**Bài 5 — Kiểm tra idempotency**
+**Exercise 5 — Verify idempotency**
 
-Gửi cùng event ID hai lần với operation index. So sánh kết quả với operation create, rồi giải thích vì sao retry create có thể nhận 409.
+Send the same event ID twice with the `index` operation. Compare the result with the `create` operation, and explain why retrying `create` can return 409.
 
-**Bài 6 — Phục hồi từ DLQ**
+**Exercise 6 — Recover from DLQ**
 
-Đưa item mapping failure vào DLQ, sửa dữ liệu và replay. Xác nhận item đã thành công không bị gửi lại.
+Route a mapping failure item into the DLQ, fix the data, and replay it. Verify already-succeeded items are not resent.
 
-**Bài 7 — Theo dõi nguồn Kafka**
+**Exercise 7 — Track a Kafka source**
 
-Mô phỏng nhiều partition. Chỉ commit offset khi item tương ứng đã được xác nhận; kiểm tra trường hợp offset hoàn tất không theo thứ tự.
+Simulate multiple partitions. Commit offsets only once corresponding items are confirmed; test the case where offsets complete out of order.
 
-## 26. Kết luận
+## 26. Conclusion
 
-BulkIngester giúp ứng dụng gom thao tác và điều tiết số request đang gửi đến Elasticsearch. Ba ngưỡng chính là số operation, dung lượng và thời gian flush; maxConcurrentRequests giới hạn request in-flight và tạo backpressure bằng cách làm add() chờ khi hệ thống đã đầy.
+`BulkIngester` helps applications batch operations and throttle requests sent to Elasticsearch. The three main thresholds are operation count, byte size, and flush interval; `maxConcurrentRequests` caps in-flight requests and applies backpressure by making `add()` block when full.
 
-Bulk response có thể thành công một phần. Ứng dụng phải duyệt từng item, phân biệt lỗi tạm thời với lỗi dữ liệu hoặc quyền truy cập, rồi chỉ retry thao tác phù hợp. Retry 429 cần backoff và giới hạn; request-level failure cần idempotency vì kết quả có thể chưa xác định. Context, retry queue, DLQ, source checkpoint và metrics giúp luồng ingest không mất dữ liệu khi có sự cố.
+Bulk responses can partially succeed. Applications must inspect every item, distinguish transient failures from data or permission errors, and retry only eligible operations. Retrying 429s needs bounded backoff; request-level failures require idempotency because outcomes may be uncertain. Contexts, retry queues, DLQs, source checkpoints, and metrics prevent data loss during incidents.
 
-Hãy benchmark batch size và concurrency trên workload thật, theo dõi áp lực ở cả client lẫn cluster, và giữ queue hữu hạn. Khi backpressure xuất hiện, điều tiết producer là một phần của thiết kế ingest, không phải một lỗi cần loại bỏ bằng cách tăng tải vô hạn.
+Benchmark batch sizes and concurrency on real workloads, monitor pressure on both client and cluster, and keep queues bounded. When backpressure appears, throttling the producer is an intentional feature of ingestion design, not a bug to eliminate by pushing unbounded load.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
 - [Bulk: indexing multiple documents with the Java API Client](https://www.elastic.co/docs/reference/elasticsearch/clients/java/usage/indexing-bulk)
 - [BulkIngester API](https://artifacts.elastic.co/javadoc/co/elastic/clients/elasticsearch-java/9.2.0/co/elastic/clients/elasticsearch/_helpers/bulk/BulkIngester.html)

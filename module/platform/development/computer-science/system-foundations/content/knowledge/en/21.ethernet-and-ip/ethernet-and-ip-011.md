@@ -1,296 +1,296 @@
-# VLAN, miền quảng bá và phân đoạn mạng
+# VLANs, Broadcast Domains, and Network Segmentation
 
-Trong mạng Ethernet, switch chuyển tiếp frame dựa trên địa chỉ MAC. Khi một thiết bị gửi frame quảng bá (broadcast), switch cần phân phối frame đó đến các cổng thuộc cùng miền quảng bá. Nếu toàn bộ thiết bị trong một mạng LAN lớn cùng nằm trong một miền quảng bá, các thông điệp như ARP và một số loại lưu lượng khám phá dịch vụ có thể lan đến rất nhiều thiết bị, đồng thời các nhóm người dùng khác nhau cùng chia sẻ một miền lớp 2.
+In an Ethernet network, switches forward frames based on MAC addresses. When a device transmits a broadcast frame, the switch must distribute that frame to ports belonging to the same broadcast domain. If every device in a large LAN sits in a single broadcast domain, messages such as ARP and certain service-discovery traffic reach a vast number of devices, while disparate user groups share a single Layer 2 domain.
 
-**VLAN (Virtual LAN)** cho phép chia một hạ tầng chuyển mạch vật lý thành nhiều mạng LAN logic ở lớp liên kết dữ liệu. Mỗi VLAN tạo một miền quảng bá riêng. Các thiết bị thuộc cùng VLAN có thể trao đổi frame ở lớp 2 thông qua các switch, kể cả khi chúng kết nối vào những switch vật lý khác nhau. Frame của VLAN này không được switch chuyển sang VLAN khác nếu không có thiết bị lớp 3 thực hiện định tuyến.
+**VLANs (Virtual LANs)** allow a physical switched infrastructure to be partitioned into multiple logical LANs at the Data Link layer. Each VLAN creates its own broadcast domain. Devices in the same VLAN can exchange Layer 2 frames across switches, even when connected to different physical switches. Frames from one VLAN are not forwarded by switches to another VLAN unless a Layer 3 device performs routing.
 
-VLAN là một công cụ quan trọng để tổ chức và phân đoạn mạng. Tuy nhiên, việc tạo VLAN mới chỉ thiết lập ranh giới lớp 2. Để kiểm soát thiết bị nào được phép liên lạc qua ranh giới đó, mạng còn cần định tuyến liên VLAN, ACL, firewall và các chính sách bảo mật phù hợp.
+VLANs are an essential tool for organizing and segmenting networks. However, creating VLANs establishes only Layer 2 boundaries. Controlling which devices can communicate across those boundaries still requires inter-VLAN routing, ACLs, firewalls, and appropriate security policies.
 
-## 1. Miền quảng bá trong Ethernet
+## 1. Broadcast Domains in Ethernet
 
-**Miền quảng bá (broadcast domain)** là tập hợp các thiết bị lớp 2 có thể nhận frame broadcast được phát ra trong miền đó. Trong Ethernet, frame broadcast sử dụng địa chỉ MAC đích **FF:FF:FF:FF:FF:FF**. Switch sẽ chuyển tiếp frame broadcast ra các cổng phù hợp trong cùng miền lớp 2, ngoại trừ cổng nhận frame.
+A **broadcast domain** is the set of Layer 2 devices that can receive broadcast frames transmitted within that domain. In Ethernet, broadcast frames use destination MAC address **FF:FF:FF:FF:FF:FF**. Switches forward broadcast frames out eligible ports in the same Layer 2 domain, excluding the ingress port.
 
-Một số loại lưu lượng thường gắn với miền quảng bá:
+Traffic types commonly scoped to a broadcast domain include:
 
-- **ARP trong IPv4:** máy gửi ARP Request để tìm địa chỉ MAC tương ứng với địa chỉ IPv4 cùng mạng cục bộ. Request thường được phát broadcast.
-- **DHCP ban đầu:** thiết bị chưa có địa chỉ IP có thể gửi DHCP Discover broadcast để tìm máy chủ DHCP.
-- **Một số giao thức khám phá hoặc điều khiển lớp 2:** có thể sử dụng broadcast hoặc multicast trong phạm vi liên kết.
+- **ARP in IPv4:** hosts send ARP Requests to find the MAC address matching an IPv4 address on the same local network. Requests are typically broadcast.
+- **Initial DHCP:** a device without an IP address can send a broadcast DHCP Discover to locate a DHCP server.
+- **Certain Layer 2 discovery or control protocols:** may use link-scoped broadcast or multicast.
 
-Switch lớp 2 không mặc định chuyển tiếp broadcast Ethernet sang mọi mạng khác. Router hoặc thiết bị lớp 3 tạo ranh giới giữa các mạng IP và thường không chuyển tiếp broadcast lớp 2. Một số dịch vụ như DHCP có thể vượt ranh giới này thông qua DHCP relay, tức thiết bị lớp 3 nhận yêu cầu trong một mạng rồi chuyển tiếp thông tin đến máy chủ DHCP ở mạng khác.
+Layer 2 switches do not by default forward Ethernet broadcasts to unrelated networks. Routers or Layer 3 devices form boundaries between IP networks and typically do not forward Layer 2 broadcasts. Certain services such as DHCP can cross this boundary via a DHCP relay, where the Layer 3 device receives requests in one network and forwards them to a DHCP server in another.
 
-Ngoài broadcast, switch còn có thể flood frame unicast chưa biết địa chỉ đích (unknown unicast) hoặc một số frame multicast theo cấu hình. Việc flood này thường cũng được giới hạn trong VLAN tương ứng. Vì vậy, VLAN xác định phạm vi chuyển tiếp lớp 2 mà switch áp dụng cho các frame.
+In addition to broadcasts, switches can also flood unknown-unicast frames or certain multicast frames depending on configuration. This flooding is likewise generally constrained to the corresponding VLAN. Thus, VLANs define the Layer 2 forwarding scope that switches apply to frames.
 
-### 1.1. VLAN tạo miền quảng bá riêng
+### 1.1. VLANs create separate broadcast domains
 
-Khi các cổng switch được gán vào các VLAN khác nhau, switch duy trì trạng thái chuyển tiếp riêng theo từng VLAN. Có thể hình dung bảng MAC của switch được tra cứu theo cả VLAN và địa chỉ MAC, vì cùng một địa chỉ MAC có thể xuất hiện trong những miền lớp 2 độc lập.
+When switch ports are assigned to different VLANs, switches maintain separate forwarding state per VLAN. You can think of a switch's MAC table as keyed by both VLAN and MAC address, since the same MAC address can appear in independent Layer 2 domains.
 
-Ví dụ, một switch có ba VLAN:
+For example, a switch has three VLANs:
 
-| VLAN | Nhóm thiết bị | Miền quảng bá |
+| VLAN | Device group | Broadcast domain |
 |---|---|---|
-| VLAN 10 | Máy trạm nhân viên | Riêng VLAN 10 |
-| VLAN 20 | Máy chủ nội bộ | Riêng VLAN 20 |
-| VLAN 30 | Thiết bị khách | Riêng VLAN 30 |
+| VLAN 10 | Employee workstations | Isolated to VLAN 10 |
+| VLAN 20 | Internal servers | Isolated to VLAN 20 |
+| VLAN 30 | Guest devices | Isolated to VLAN 30 |
 
-Nếu máy trạm trong VLAN 10 gửi ARP Request, switch chỉ flood frame trong VLAN 10. Các cổng thuộc VLAN 20 và VLAN 30 không nhận broadcast đó. Thiết bị ở VLAN khác muốn liên lạc với máy trạm phải gửi gói IP đến gateway và được định tuyến theo chính sách lớp 3.
+If a workstation in VLAN 10 sends an ARP Request, the switch floods the frame only within VLAN 10. Ports in VLAN 20 and VLAN 30 do not receive that broadcast. A device in another VLAN wishing to communicate with the workstation must send IP packets to a gateway and be routed under Layer 3 policy.
 
-VLAN là một phân đoạn logic. Nhiều VLAN có thể cùng tồn tại trên một switch vật lý, và một VLAN có thể trải qua nhiều switch nếu các liên kết giữa chúng mang lưu lượng của VLAN đó.
+A VLAN is a logical partition. Multiple VLANs can coexist on a single physical switch, and one VLAN can span multiple switches if links between them carry that VLAN's traffic.
 
-### 1.2. Phân biệt VLAN, subnet và mạng vật lý
+### 1.2. Distinguishing VLANs, subnets, and physical networks
 
-Ba khái niệm này liên quan nhưng không đồng nghĩa:
+These three concepts are related but not synonymous:
 
-| Khái niệm | Lớp hoạt động | Vai trò |
+| Concept | Operating layer | Role |
 |---|---|---|
-| Mạng vật lý | Hạ tầng kết nối | Cáp, cổng, switch, router và thiết bị thực tế |
-| VLAN | Lớp 2 | Chia miền chuyển tiếp Ethernet thành các mạng LAN logic |
-| Subnet IP | Lớp 3 | Chia không gian địa chỉ IP và xác định phạm vi định tuyến |
+| Physical network | Connectivity infrastructure | Cables, ports, switches, routers, and physical devices |
+| VLAN | Layer 2 | Divides Ethernet forwarding domains into logical LANs |
+| IP subnet | Layer 3 | Divides IP address space and defines routing scope |
 
-Trong thiết kế doanh nghiệp, người ta thường ánh xạ một VLAN người dùng với một subnet IP và một gateway lớp 3 tương ứng. Cách tổ chức này giúp quản trị rõ ràng, nhưng VLAN và subnet vẫn là hai khái niệm khác nhau: VLAN xác định miền lớp 2, còn subnet xác định phạm vi địa chỉ và định tuyến IP.
+In enterprise designs, one user VLAN is commonly mapped to one IP subnet and a corresponding Layer 3 gateway. This organization keeps administration clean, yet VLAN and subnet remain distinct concepts: a VLAN defines a Layer 2 domain, while a subnet defines IP addressing and routing scope.
 
-Ví dụ, hai máy có thể ở cùng VLAN nhưng được cấu hình sai địa chỉ IP khiến chúng không giao tiếp IP bình thường. Ngược lại, hai máy thuộc hai VLAN khác nhau có thể sử dụng các subnet khác nhau và liên lạc qua router hoặc switch lớp 3 nếu có tuyến đường và chính sách cho phép.
+For instance, two machines can sit in the same VLAN yet have misconfigured IP addresses that prevent normal IP communication. Conversely, two machines in different VLANs can use different subnets and communicate via a router or Layer 3 switch when routes and policies permit.
 
-## 2. VLAN hoạt động với thẻ IEEE 802.1Q
+## 2. How VLANs Work with IEEE 802.1Q Tags
 
-Một switch cần biết frame đi qua liên kết nào thuộc VLAN nào. Trên một liên kết chỉ mang một VLAN, switch có thể suy ra VLAN từ cấu hình cổng. Trên liên kết mang nhiều VLAN, frame cần mang thông tin nhận diện VLAN. Cơ chế phổ biến là gắn thẻ VLAN theo chuẩn **IEEE 802.1Q**.
+A switch must know which VLAN a frame traversing a link belongs to. On a link carrying only one VLAN, the switch can infer the VLAN from port configuration. On a link carrying multiple VLANs, frames must carry VLAN identification. The standard mechanism is VLAN tagging per **IEEE 802.1Q**.
 
-Thẻ 802.1Q dài 4 byte được chèn vào frame Ethernet sau địa chỉ MAC nguồn và trước trường EtherType/Length. Thẻ gồm hai phần 16 bit:
+An 802.1Q tag is 4 bytes long, inserted into the Ethernet frame after the source MAC address and before the EtherType/Length field. The tag consists of two 16-bit parts:
 
-- **TPID (Tag Protocol Identifier):** thường có giá trị **0x8100** để nhận diện thẻ 802.1Q.
-- **TCI (Tag Control Information):** chứa các trường điều khiển và VLAN ID.
+- **TPID (Tag Protocol Identifier):** typically **0x8100** to identify an 802.1Q tag.
+- **TCI (Tag Control Information):** holds control fields and the VLAN ID.
 
-Trong TCI có:
+Inside TCI are:
 
-- **PCP (Priority Code Point), 3 bit:** biểu thị mức ưu tiên lớp 2, có thể được dùng cho QoS.
-- **DEI (Drop Eligible Indicator), 1 bit:** chỉ báo mức độ có thể bị loại khi mạng tắc nghẽn.
-- **VID (VLAN Identifier), 12 bit:** xác định VLAN mà frame thuộc về.
+- **PCP (Priority Code Point), 3 bits:** represents Layer 2 priority, usable for QoS.
+- **DEI (Drop Eligible Indicator), 1 bit:** indicates drop eligibility under congestion.
+- **VID (VLAN Identifier), 12 bits:** identifies the VLAN the frame belongs to.
 
-12 bit VID biểu diễn 4096 giá trị. VID 0 được dùng cho frame chỉ mang thông tin ưu tiên (priority-tagged) và không chỉ định một VLAN thông thường; VID 4095 được dành riêng. Vì vậy, dải VID thông thường có thể cấu hình là 1 đến 4094, nhưng thiết bị và nền tảng cụ thể có thể dành riêng một số ID cho mục đích hệ thống.
+The 12-bit VID represents 4,096 values. VID 0 is reserved for priority-tagged frames and does not designate a normal VLAN; VID 4095 is reserved. Thus, the normal configurable VID range is 1 to 4094, though specific devices and platforms may reserve certain IDs for internal system use.
 
-Khi switch nhận frame có thẻ, nó đọc VID để xác định VLAN. Khi frame rời cổng trunk, switch thường giữ thẻ để switch kế tiếp tiếp tục phân loại đúng VLAN. Khi frame đi ra cổng access, switch thường bỏ thẻ để thiết bị đầu cuối nhận frame Ethernet thông thường.
+When a switch receives a tagged frame, it reads the VID to identify the VLAN. When a frame leaves a trunk port, the switch normally keeps the tag so the next switch classifies the VLAN properly. When a frame leaves an access port, the switch normally strips the tag so the endpoint receives a standard Ethernet frame.
 
-### 2.1. Cổng access và cổng trunk
+### 2.1. Access ports and trunk ports
 
-Hai kiểu cổng thường gặp trong mạng VLAN là access và trunk.
+Two port modes are common in VLAN networks: access and trunk.
 
-**Cổng access** thường kết nối máy tính, máy in hoặc thiết bị đầu cuối chỉ tham gia một VLAN dữ liệu. Switch gán cổng vào một VLAN cụ thể. Thiết bị đầu cuối thường gửi và nhận frame không gắn thẻ; switch phân loại frame nhận được vào VLAN của cổng và gửi frame ra theo dạng không thẻ.
+An **access port** typically connects PCs, printers, or endpoints participating in a single data VLAN. The switch assigns the port to a specific VLAN. Endpoints normally send and receive untagged frames; the switch classifies incoming frames into the port's VLAN and transmits outgoing frames untagged.
 
-**Cổng trunk** thường kết nối switch với switch khác, router, access point hoặc máy chủ ảo hóa cần mang lưu lượng của nhiều VLAN. Trên trunk, frame thường được gắn thẻ 802.1Q để phía nhận xác định VLAN. Danh sách VLAN được phép đi qua trunk nên được cấu hình rõ ràng.
+A **trunk port** typically connects switches to other switches, routers, access points, or virtualization hosts that need to carry traffic for multiple VLANs. On a trunk, frames are usually 802.1Q-tagged so the receiver can identify the VLAN. The list of VLANs allowed across a trunk should be configured explicitly.
 
-| Đặc điểm | Access port | Trunk port |
+| Characteristic | Access port | Trunk port |
 |---|---|---|
-| VLAN được mang | Thường một VLAN dữ liệu | Nhiều VLAN |
-| Frame từ thiết bị đầu cuối | Thường không gắn thẻ | Thường có thẻ VLAN |
-| Đối tượng kết nối phổ biến | PC, máy in, thiết bị đầu cuối | Switch, router, AP, hypervisor |
-| Cách xác định VLAN | Cấu hình VLAN trên cổng | VID trong thẻ, cùng quy tắc xử lý frame không thẻ |
+| VLANs carried | Usually one data VLAN | Multiple VLANs |
+| Frames from endpoint | Usually untagged | Usually VLAN-tagged |
+| Common connected devices | PCs, printers, endpoints | Switches, routers, APs, hypervisors |
+| How VLAN is determined | Port VLAN configuration | VID in tag, plus rules for untagged frames |
 
-Một số thiết bị hỗ trợ voice VLAN hoặc nhiều loại lưu lượng trên cùng cổng access. Khi đó, cổng có thể phân loại frame có thẻ và không thẻ theo cấu hình riêng. Cần xem đúng khả năng của thiết bị thay vì giả định mọi cổng access chỉ xử lý một loại frame.
+Some devices support a voice VLAN or multiple traffic types on a single access port. In that setup, the port classifies tagged and untagged frames per device settings. Check the device's actual capabilities rather than assuming every access port handles only one frame type.
 
-### 2.2. Native VLAN và frame không gắn thẻ trên trunk
+### 2.2. Native VLAN and untagged frames on trunks
 
-Trên nhiều hệ thống, trunk có một VLAN được gọi là **native VLAN** hoặc VLAN mặc định cho frame không thẻ. Frame không gắn thẻ đi vào trunk được gán vào VLAN này; trong một số cấu hình phổ biến, frame của native VLAN khi đi ra trunk cũng được gửi không thẻ. Cách xử lý cụ thể phụ thuộc chuẩn, nền tảng và cấu hình thiết bị.
+On many systems, a trunk has a designated **native VLAN** or default VLAN for untagged frames. Untagged frames entering a trunk are assigned to this VLAN; in some common configurations, frames belonging to the native VLAN are also sent untagged when leaving the trunk. Exact behavior depends on standard, platform, and configuration.
 
-Hai đầu của một trunk cần thống nhất cách xử lý frame không thẻ và native VLAN. Nếu hai đầu cấu hình khác nhau, frame có thể bị phân loại vào VLAN sai, gây lỗi kết nối khó chẩn đoán hoặc tạo rủi ro bảo mật.
+Both ends of a trunk must agree on untagged-frame handling and the native VLAN. If the two ends are configured differently, frames can be misclassified into the wrong VLAN, causing hard-to-diagnose connectivity bugs or security vulnerabilities.
 
-Trong mạng doanh nghiệp, thường nên dành một VLAN không dùng cho người dùng làm native VLAN, không sử dụng VLAN mặc định cho lưu lượng người dùng và chỉ cho phép những VLAN cần thiết đi qua trunk. Một số thiết bị hỗ trợ gắn thẻ cả native VLAN; nếu dùng tính năng này, cần cấu hình nhất quán ở hai đầu.
+In enterprise networks, it is good practice to assign an unused non-user VLAN as the native VLAN, avoid using the default VLAN for user traffic, and allow only required VLANs on the trunk. Some devices support tagging even the native VLAN; if used, configure it consistently on both ends.
 
-### 2.3. Ví dụ frame đi qua hai switch
+### 2.3. Example of a frame crossing two switches
 
-Giả sử máy A thuộc VLAN 10 kết nối vào Switch 1, máy B thuộc VLAN 10 kết nối vào Switch 2. Hai switch được nối với nhau bằng trunk cho phép VLAN 10 và VLAN 20.
+Suppose Host A in VLAN 10 connects to Switch 1, and Host B in VLAN 10 connects to Switch 2. The two switches are linked via a trunk allowing VLAN 10 and VLAN 20.
 
-1. Máy A gửi frame broadcast hoặc frame unicast đến máy B qua cổng access của Switch 1.
-2. Switch 1 phân loại frame vào VLAN 10.
-3. Khi chuyển frame qua trunk, Switch 1 gắn thẻ VLAN 10.
-4. Switch 2 đọc VID 10 và xử lý frame trong VLAN 10.
-5. Nếu frame được chuyển đến máy B qua cổng access, Switch 2 bỏ thẻ trước khi gửi ra cổng đó.
+1. Host A sends a broadcast or unicast frame to Host B through Switch 1's access port.
+2. Switch 1 classifies the frame into VLAN 10.
+3. When forwarding over the trunk, Switch 1 inserts a VLAN 10 tag.
+4. Switch 2 reads VID 10 and processes the frame within VLAN 10.
+5. When delivering the frame to Host B out its access port, Switch 2 strips the tag before sending.
 
-Nếu trunk không cho phép VLAN 10, lưu lượng VLAN 10 sẽ không đi qua liên kết giữa hai switch, dù cả hai cổng đầu cuối đều được gán đúng VLAN 10.
+If the trunk does not allow VLAN 10, VLAN 10 traffic will not cross the link between the switches, even though both endpoint ports are properly assigned to VLAN 10.
 
-## 3. Giao tiếp giữa các VLAN: định tuyến liên VLAN
+## 3. Inter-VLAN Communication: Inter-VLAN Routing
 
-VLAN tạo ra các miền lớp 2 riêng biệt. Một switch lớp 2 không chuyển tiếp frame trực tiếp từ VLAN 10 sang VLAN 20. Khi hai thiết bị thuộc các subnet khác nhau cần liên lạc, gói IP phải đi qua thiết bị định tuyến lớp 3.
+VLANs create separate Layer 2 domains. A Layer 2 switch does not forward frames directly from VLAN 10 to VLAN 20. When two devices in different subnets need to communicate, IP packets must pass through a Layer 3 routing device.
 
-Quá trình đó được gọi là **định tuyến liên VLAN (inter-VLAN routing)**. Thiết bị định tuyến có thể là router hoặc switch lớp 3.
+That process is called **inter-VLAN routing**. The routing device can be a router or a Layer 3 switch.
 
-Hai mô hình phổ biến:
+Two common models:
 
-- **Router-on-a-stick:** một cổng vật lý của router kết nối với trunk. Router tạo nhiều subinterface logic, mỗi subinterface gắn với một VLAN và thường có một địa chỉ IP gateway cho subnet đó.
-- **Switch lớp 3 với SVI:** switch tạo giao diện VLAN (Switched Virtual Interface) cho từng VLAN cần định tuyến. Mỗi SVI có thể làm default gateway cho các thiết bị trong subnet tương ứng.
+- **Router-on-a-stick:** a single physical router port connects to a trunk. The router creates multiple logical subinterfaces, each bound to a VLAN and usually holding a gateway IP for that subnet.
+- **Layer 3 switch with SVIs:** the switch creates a Switched Virtual Interface (SVI) for each routed VLAN. Each SVI acts as the default gateway for devices in the corresponding subnet.
 
 ~~~mermaid
 flowchart TB
-    A["PC A - VLAN 10"] --> S1["Switch lớp 2"]
+    A["PC A - VLAN 10"] --> S1["Layer 2 Switch"]
     B["PC B - VLAN 20"] --> S1
-    S1 -->|"Trunk 802.1Q"| L3["Router hoặc switch lớp 3"]
+    S1 -->|"802.1Q Trunk"| L3["Router or Layer 3 Switch"]
     L3 --> G10["Gateway / SVI VLAN 10"]
     L3 --> G20["Gateway / SVI VLAN 20"]
-    G10 <-->|"Định tuyến lớp 3"| G20
+    G10 <-->|"Layer 3 Routing"| G20
 ~~~
 
-Sơ đồ minh họa hai VLAN được nối với cùng một thiết bị lớp 3. Khi PC A gửi gói đến PC B ở subnet khác, PC A gửi frame đến địa chỉ MAC của default gateway VLAN 10. Thiết bị lớp 3 nhận frame, kiểm tra gói IP, tra bảng định tuyến và chuyển tiếp gói ra giao diện VLAN 20 nếu có tuyến và chính sách cho phép. Frame mới được tạo với địa chỉ MAC phù hợp cho chặng tiếp theo.
+The diagram illustrates two VLANs connected to the same Layer 3 device. When PC A sends a packet to PC B in another subnet, PC A sends the frame to the MAC address of VLAN 10's default gateway. The Layer 3 device receives the frame, inspects the IP packet, looks up its routing table, and forwards the packet out the VLAN 20 interface if routes and policies allow. A new frame is constructed with appropriate MAC addresses for the next hop.
 
-Định tuyến liên VLAN không đồng nghĩa mọi VLAN được phép truy cập lẫn nhau. ACL hoặc firewall có thể giới hạn giao thức, cổng dịch vụ, nguồn và đích. Ví dụ, VLAN khách có thể được phép truy cập Internet nhưng bị chặn truy cập subnet máy chủ nội bộ.
+Inter-VLAN routing does not imply every VLAN is permitted to reach every other VLAN. ACLs or firewalls can restrict protocols, service ports, sources, and destinations. For instance, a guest VLAN might be allowed to reach the Internet while blocked from reaching internal server subnets.
 
-### 3.1. Gateway, subnet và DHCP
+### 3.1. Gateways, subnets, and DHCP
 
-Trong một thiết kế phổ biến, mỗi VLAN người dùng có một subnet IP riêng và một default gateway thuộc subnet đó. Ví dụ minh họa:
+In a typical design, each user VLAN has its own IP subnet and a default gateway inside that subnet. Illustrative example:
 
 | VLAN | Subnet | Gateway |
 |---|---|---|
-| VLAN 10 — Nhân viên | 10.20.10.0/24 | 10.20.10.1 |
-| VLAN 20 — Máy chủ | 10.20.20.0/24 | 10.20.20.1 |
-| VLAN 30 — Khách | 10.20.30.0/24 | 10.20.30.1 |
+| VLAN 10 — Employees | 10.20.10.0/24 | 10.20.10.1 |
+| VLAN 20 — Servers | 10.20.20.0/24 | 10.20.20.1 |
+| VLAN 30 — Guests | 10.20.30.0/24 | 10.20.30.1 |
 
-Khi máy khách chưa có địa chỉ IP, DHCP Discover có thể được gửi broadcast trong VLAN của máy. Nếu máy chủ DHCP nằm ở VLAN khác, router hoặc switch lớp 3 có thể dùng DHCP relay để chuyển tiếp yêu cầu đến máy chủ. Relay giúp dịch vụ DHCP hoạt động qua ranh giới broadcast mà không cần kéo một miền lớp 2 rộng khắp mạng.
+When a client lacks an IP address, DHCP Discover is broadcast within the client's VLAN. If the DHCP server sits in a different VLAN, the router or Layer 3 switch can use a DHCP relay to forward requests to the server. Relays allow DHCP to operate across broadcast boundaries without stretching one huge Layer 2 domain across the entire network.
 
-Với IPv6, Neighbor Discovery sử dụng multicast theo phạm vi liên kết thay vì ARP broadcast. VLAN vẫn tạo ranh giới lớp 2; các thông điệp multicast liên kết cục bộ không được router chuyển tiếp như lưu lượng IP thông thường.
+In IPv6, Neighbor Discovery uses link-scoped multicast instead of ARP broadcasts. VLANs still establish Layer 2 boundaries; link-local multicast messages are not forwarded across routers like ordinary routed IP traffic.
 
-## 4. Phân đoạn mạng bằng VLAN
+## 4. Network Segmentation with VLANs
 
-**Phân đoạn mạng (network segmentation)** là cách chia mạng thành các vùng có phạm vi kết nối và chính sách riêng. VLAN là một phương tiện phân đoạn ở lớp 2. Một tổ chức có thể chia thiết bị theo vai trò, chức năng, mức độ tin cậy hoặc loại dịch vụ.
+**Network segmentation** divides a network into zones with distinct connectivity scopes and policies. VLANs are a Layer 2 segmentation tool. An organization can group devices by role, function, trust level, or service type.
 
-Ví dụ:
+Example:
 
-| Phân đoạn | Mục đích | Chính sách truy cập điển hình |
+| Segment | Purpose | Typical access policy |
 |---|---|---|
-| Người dùng nội bộ | Máy tính nhân viên | Truy cập các dịch vụ công việc theo quyền |
-| Máy chủ | Ứng dụng và cơ sở dữ liệu | Chỉ nhận kết nối từ các nhóm cần thiết |
-| Thoại IP | Điện thoại và hệ thống thoại | Ưu tiên lưu lượng thoại, giới hạn truy cập quản trị |
-| Khách | Thiết bị khách hoặc BYOD | Truy cập Internet, hạn chế vào mạng nội bộ |
-| Quản trị | Giao diện quản trị switch, router và máy chủ | Chỉ cho phép từ máy hoặc nhóm quản trị được ủy quyền |
+| Internal users | Employee computers | Access work services per authorization |
+| Servers | Applications and databases | Accept connections only from required groups |
+| IP Voice | Phones and voice systems | Prioritize voice traffic, restrict admin access |
+| Guest | Visitor or BYOD devices | Internet access only, restricted from internal network |
+| Management | Admin interfaces of switches, routers, and servers | Allowed only from authorized admin hosts or groups |
 
-### 4.1. Lợi ích
+### 4.1. Benefits
 
-- **Giới hạn broadcast:** broadcast của một VLAN không lan sang VLAN khác, giúp giảm phạm vi lưu lượng quảng bá.
-- **Tổ chức theo chức năng:** nhóm thiết bị theo vai trò có thể được duy trì dù chúng kết nối ở các vị trí vật lý khác nhau.
-- **Hỗ trợ chính sách bảo mật:** ranh giới VLAN tạo điểm rõ ràng để áp dụng ACL, firewall và kiểm soát truy cập giữa các vùng.
-- **Quản lý dịch vụ:** có thể áp dụng QoS hoặc quy tắc vận hành khác nhau cho thoại, máy chủ, khách và thiết bị quản trị.
-- **Tách biệt lỗi và thay đổi:** một số sự cố hoặc thay đổi ở một miền lớp 2 có thể được giới hạn trong VLAN tương ứng.
+- **Limiting broadcasts:** broadcasts in one VLAN do not spread to other VLANs, keeping broadcast scopes contained.
+- **Functional organization:** role-based device groups can be maintained even across different physical locations.
+- **Supporting security policy:** VLAN boundaries provide clear enforcement points for ACLs, firewalls, and inter-zone access control.
+- **Service management:** distinct QoS or operational rules can be applied to voice, servers, guests, and management devices.
+- **Fault and change isolation:** certain Layer 2 faults or changes can be contained within their VLAN.
 
-### 4.2. Giới hạn bảo mật của VLAN
+### 4.2. Security limitations of VLANs
 
-VLAN tự nó không mã hóa frame và cũng không xác thực danh tính người dùng. Các thiết bị trong cùng VLAN vẫn có thể giao tiếp ở lớp 2 theo chính sách chuyển mạch. Nếu một thiết bị bị xâm nhập, kẻ tấn công có thể tìm cách liên lạc với các thiết bị khác trong cùng miền hoặc lợi dụng cấu hình sai ở ranh giới VLAN.
+VLANs by themselves do not encrypt frames or authenticate user identities. Devices in the same VLAN can still communicate at Layer 2 according to switch policy. If a device is compromised, an attacker can attempt to contact other devices in the same domain or exploit misconfigurations at VLAN boundaries.
 
-VLAN cũng không thay thế firewall hay kiểm soát truy cập. Để phân đoạn có ý nghĩa bảo mật, cần kết hợp:
+VLANs also do not replace firewalls or access control. For segmentation to provide real security, combine:
 
-- ACL hoặc firewall để giới hạn luồng liên lạc giữa các VLAN.
-- Kiểm soát truy cập mạng để xác định thiết bị hoặc người dùng được phép kết nối.
-- Bảo vệ cổng switch, xác thực quản trị và cập nhật firmware.
-- Giám sát lưu lượng, ghi log và cảnh báo hành vi bất thường.
-- Phân tách mạng quản trị khỏi mạng người dùng và giới hạn nguồn được phép truy cập giao diện quản trị.
+- ACLs or firewalls to restrict communication flows between VLANs.
+- Network access control to verify which devices or users may connect.
+- Switch port security, admin authentication, and firmware updates.
+- Traffic monitoring, logging, and alerting on anomalous behavior.
+- Separating management networks from user networks and restricting sources allowed to reach management interfaces.
 
-Một số kiểu cấu hình trunk không an toàn có thể mở đường cho VLAN hopping, tức thiết bị gửi frame nhằm khiến lưu lượng đi vào VLAN khác ngoài VLAN được phép. Các nguyên nhân thường liên quan đến cổng tự động thương lượng trunk, native VLAN không nhất quán hoặc cho phép VLAN không cần thiết trên trunk. Có thể giảm rủi ro bằng cách cấu hình access/trunk tĩnh, tắt thương lượng trunk không cần thiết, giới hạn danh sách VLAN trên trunk, dùng native VLAN không dành cho người dùng và đồng bộ cấu hình hai đầu.
+Insecure trunk setups can expose paths for VLAN hopping, where a device crafts frames to inject traffic into an unauthorized VLAN. Common causes include automatic trunk negotiation, inconsistent native VLANs, or allowing unnecessary VLANs on trunks. Mitigate risks by statically configuring access/trunk ports, disabling unnecessary trunk negotiation, pruning trunk VLAN lists, using a non-user native VLAN, and keeping both ends synchronized.
 
-Phân đoạn VLAN nên được xem là một lớp trong mô hình phòng thủ nhiều lớp. Với yêu cầu cô lập cao, tổ chức có thể cần firewall, VRF, mạng vật lý riêng hoặc các cơ chế phân đoạn sâu hơn.
+VLAN segmentation should be treated as one layer in defense in depth. High-isolation environments may require firewalls, VRFs, physically separate networks, or deeper segmentation mechanisms.
 
-## 5. Thiết kế VLAN có kiểm soát
+## 5. Disciplined VLAN Design
 
-Một thiết kế VLAN tốt bắt đầu từ nhu cầu liên lạc và chính sách, sau đó mới chọn VLAN ID và cấu hình cổng. Việc tạo quá nhiều VLAN mà không xác định rõ mục tiêu sẽ làm tăng độ phức tạp vận hành.
+Good VLAN design starts from communication requirements and policies, then selects VLAN IDs and port configs. Creating too many VLANs without clear goals increases operational complexity.
 
-Một quy trình thiết kế có thể gồm:
+A design workflow might include:
 
-1. **Xác định nhóm thiết bị và mức độ tin cậy.** Phân loại người dùng, máy chủ, thiết bị khách, thiết bị IoT, thoại và hệ thống quản trị.
-2. **Vẽ luồng giao tiếp cần thiết.** Xác định nhóm nào cần truy cập dịch vụ nào, giao thức và cổng nào cần mở, luồng nào phải bị chặn.
-3. **Xác định ranh giới lớp 2.** Quyết định thiết bị nào cùng VLAN, VLAN nào được phép trải qua các switch và vị trí nào cần định tuyến.
-4. **Lập kế hoạch địa chỉ IP.** Thường gán một subnet cho mỗi VLAN người dùng, chọn gateway, DHCP scope, DNS và địa chỉ tĩnh cần thiết.
-5. **Lập danh sách VLAN được phép trên trunk.** Chỉ đưa các VLAN cần đi qua liên kết đó vào allowed VLAN list.
-6. **Cấu hình chính sách lớp 3.** Áp dụng ACL hoặc firewall theo nguyên tắc chỉ mở những luồng cần thiết.
-7. **Kiểm thử và giám sát.** Xác minh broadcast được giới hạn, thiết bị nhận đúng địa chỉ IP, gateway hoạt động và các luồng bị cấm thực sự bị chặn.
+1. **Identify device groups and trust levels.** Classify users, servers, guests, IoT devices, voice, and management systems.
+2. **Map required communication flows.** Determine which groups need which services, which protocols/ports must open, and which flows must be blocked.
+3. **Define Layer 2 boundaries.** Decide which devices share a VLAN, which VLANs span switches, and where routing occurs.
+4. **Plan IP addressing.** Typically assign one subnet per user VLAN, choosing gateways, DHCP scopes, DNS, and needed static addresses.
+5. **Define allowed VLAN lists on trunks.** Include only VLANs that actually need to traverse each link.
+6. **Configure Layer 3 policies.** Apply ACLs or firewalls following least-privilege rules.
+7. **Test and monitor.** Verify broadcasts are contained, devices get proper IPs, gateways work, and forbidden flows are actually blocked.
 
-Một số nguyên tắc vận hành hữu ích:
+Helpful operational practices:
 
-- Đặt tên VLAN dễ hiểu và thống nhất giữa các switch.
-- Duy trì tài liệu ánh xạ VLAN ID, subnet, gateway, DHCP scope và mục đích sử dụng.
-- Tránh dùng VLAN mặc định cho lưu lượng người dùng nếu nền tảng cho phép tổ chức VLAN riêng.
-- Giới hạn VLAN trên trunk thay vì cho phép tất cả VLAN đi qua mọi liên kết.
-- Tắt hoặc đưa các cổng không sử dụng vào trạng thái không hoạt động theo quy trình vận hành.
-- Bảo vệ VLAN quản trị, không cho người dùng thông thường truy cập giao diện quản trị thiết bị.
-- Kiểm tra tính nhất quán của native VLAN, danh sách VLAN trunk và cấu hình spanning tree.
+- Use clear, consistent VLAN names across switches.
+- Maintain documentation mapping VLAN IDs, subnets, gateways, DHCP scopes, and purposes.
+- Avoid using the default VLAN for user traffic when the platform permits dedicated VLANs.
+- Restrict VLANs on trunks instead of permitting all VLANs across every link.
+- Shut down or isolate unused ports according to operational procedures.
+- Protect management VLANs so ordinary users cannot access device management interfaces.
+- Audit consistency of native VLANs, trunk allowed lists, and spanning tree settings.
 
-### 5.1. Ví dụ thiết kế cho một văn phòng
+### 5.1. Example design for an office
 
-Một văn phòng có máy trạm nhân viên, máy chủ ứng dụng, điện thoại IP và mạng khách. Có thể phân chia như sau:
+An office has employee workstations, application servers, IP phones, and a guest network. It can be partitioned as follows:
 
-| VLAN ID | Tên | Subnet minh họa | Gateway | Mục đích |
+| VLAN ID | Name | Example subnet | Gateway | Purpose |
 |---:|---|---|---|---|
-| 10 | USERS | 10.20.10.0/24 | 10.20.10.1 | Máy trạm nhân viên |
-| 20 | SERVERS | 10.20.20.0/24 | 10.20.20.1 | Máy chủ ứng dụng |
-| 30 | VOICE | 10.20.30.0/24 | 10.20.30.1 | Điện thoại IP |
-| 40 | GUEST | 10.20.40.0/24 | 10.20.40.1 | Thiết bị khách |
-| 99 | MGMT | 10.20.99.0/24 | 10.20.99.1 | Quản trị hạ tầng |
-| 998 | PARKING | Không cấp subnet người dùng | Không dùng làm gateway người dùng | VLAN cách ly cổng chưa sử dụng |
-| 999 | NATIVE | Không cấp subnet người dùng | Không dùng làm gateway người dùng | VLAN native trên trunk theo chính sách |
+| 10 | USERS | 10.20.10.0/24 | 10.20.10.1 | Employee workstations |
+| 20 | SERVERS | 10.20.20.0/24 | 10.20.20.1 | Application servers |
+| 30 | VOICE | 10.20.30.0/24 | 10.20.30.1 | IP phones |
+| 40 | GUEST | 10.20.40.0/24 | 10.20.40.1 | Guest devices |
+| 99 | MGMT | 10.20.99.0/24 | 10.20.99.1 | Infrastructure management |
+| 998 | PARKING | No user subnet | No user gateway | Isolates unused ports |
+| 999 | NATIVE | No user subnet | No user gateway | Native VLAN on trunks per policy |
 
-Đây chỉ là phương án minh họa. VLAN 998 và VLAN 999 không tự động trở thành vùng an toàn chỉ vì có số ID cao; cần bảo đảm cổng không sử dụng được vô hiệu hóa hoặc cách ly đúng cách, không gán cổng người dùng vào VLAN native và cấu hình native VLAN nhất quán.
+This is an illustrative layout. VLAN 998 and VLAN 999 do not automatically become secure simply by having high IDs; ensure unused ports are shut down or properly isolated, user ports are never placed in the native VLAN, and native VLANs match on both ends.
 
-Chính sách liên lạc có thể đặt như sau:
+Communication policy might be set as:
 
-- USERS được truy cập các dịch vụ ứng dụng cần thiết trong SERVERS.
-- GUEST chỉ được truy cập Internet và dịch vụ hạ tầng tối thiểu như DHCP, DNS theo thiết kế.
-- VOICE được phép liên lạc với hệ thống tổng đài và các dịch vụ thoại.
-- MGMT chỉ cho phép máy quản trị đã được xác thực truy cập thiết bị mạng.
-- SERVERS chỉ mở dịch vụ đến các nguồn được phê duyệt.
+- USERS may access required application services in SERVERS.
+- GUEST may reach only the Internet and minimal infrastructure services such as DHCP and DNS per design.
+- VOICE may communicate with the PBX/call system and voice services.
+- MGMT permits only authenticated admin hosts to access network equipment.
+- SERVERS expose services only to approved sources.
 
-VLAN tạo các vùng lớp 2. ACL hoặc firewall trên thiết bị lớp 3 mới thực thi các quy tắc giao tiếp giữa các vùng.
+VLANs create Layer 2 zones. ACLs or firewalls on Layer 3 devices enforce the communication rules between zones.
 
-## 6. Theo dõi đường đi của frame và gói tin
+## 6. Tracing Frame and Packet Paths
 
-Phân biệt rõ frame lớp 2 và gói IP lớp 3 giúp hiểu tại sao hai thiết bị cùng VLAN có thể giao tiếp trực tiếp, còn hai thiết bị khác VLAN phải qua gateway.
+Clearly distinguishing Layer 2 frames from Layer 3 IP packets explains why two devices in the same VLAN communicate directly while two devices in different VLANs go through a gateway.
 
-### 6.1. Hai thiết bị cùng VLAN
+### 6.1. Two devices in the same VLAN
 
-Giả sử PC A và PC B cùng thuộc VLAN 10 và cùng subnet IP:
+Suppose PC A and PC B are both in VLAN 10 and the same IP subnet:
 
-1. PC A kiểm tra địa chỉ IP đích và xác định PC B nằm trong subnet cục bộ.
-2. Nếu chưa biết MAC của PC B, PC A phát ARP Request broadcast trong VLAN 10.
-3. Switch flood ARP Request đến các cổng thuộc VLAN 10 và các trunk đang mang VLAN 10.
-4. PC B nhận yêu cầu và trả lời bằng ARP Reply.
-5. PC A gửi frame unicast đến MAC của PC B. Switch chuyển tiếp frame dựa trên bảng MAC của VLAN 10.
+1. PC A checks the destination IP and determines PC B lies in the local subnet.
+2. Without PC B's MAC cached, PC A broadcasts an ARP Request in VLAN 10.
+3. The switch floods the ARP Request to ports in VLAN 10 and trunks carrying VLAN 10.
+4. PC B receives the request and replies with an ARP Reply.
+5. PC A sends a unicast frame to PC B's MAC. The switch forwards the frame using VLAN 10's MAC table.
 
-Gói IP không cần đi qua router vì hai thiết bị ở cùng mạng IP và có thể trao đổi trực tiếp ở lớp 2.
+The IP packet does not need to pass through a router because both devices are in the same IP network and can exchange traffic directly at Layer 2.
 
-### 6.2. Hai thiết bị khác VLAN
+### 6.2. Two devices in different VLANs
 
-Giả sử PC A thuộc VLAN 10, PC B thuộc VLAN 20 và hai VLAN có subnet khác nhau:
+Suppose PC A is in VLAN 10, PC B is in VLAN 20, and the two VLANs use different subnets:
 
-1. PC A so sánh địa chỉ IP đích với subnet mask và nhận ra PC B ở mạng khác.
-2. PC A tìm MAC của default gateway VLAN 10 bằng ARP.
-3. PC A gửi frame đến MAC gateway; địa chỉ IP nguồn và đích trong gói IP vẫn là PC A và PC B.
-4. Router hoặc switch lớp 3 nhận frame, xử lý gói IP và tra bảng định tuyến.
-5. Nếu được phép, thiết bị lớp 3 chuyển gói ra VLAN 20, đóng gói vào frame Ethernet mới phù hợp với chặng tiếp theo.
-6. Switch VLAN 20 chuyển frame đến PC B.
+1. PC A compares the destination IP with its subnet mask and recognizes PC B is on another network.
+2. PC A resolves the MAC of VLAN 10's default gateway via ARP.
+3. PC A sends a frame to the gateway's MAC; source and destination IPs inside the IP packet remain PC A and PC B.
+4. The router or Layer 3 switch receives the frame, processes the IP packet, and checks its routing table.
+5. If permitted, the Layer 3 device forwards the packet out VLAN 20, encapsulating it in a new Ethernet frame suitable for the next hop.
+6. The VLAN 20 switch delivers the frame to PC B.
 
-Địa chỉ MAC thay đổi theo từng chặng Ethernet được định tuyến, trong khi địa chỉ IP nguồn và đích thường được giữ nguyên nếu không có NAT. ACL hoặc firewall có thể chặn gói ở thiết bị lớp 3 trước khi nó đến VLAN đích.
+MAC addresses change at each routed Ethernet hop, while source and destination IP addresses generally remain unchanged if no NAT is present. ACLs or firewalls can drop packets at the Layer 3 device before they reach the destination VLAN.
 
-## 7. Chẩn đoán sự cố VLAN và phân đoạn mạng
+## 7. Troubleshooting VLANs and Segmentation Issues
 
-Khi một thiết bị không thể liên lạc, cần kiểm tra lần lượt từ cấu hình cổng, VLAN, trunk đến định tuyến và chính sách.
+When a device cannot communicate, check systematically from port settings, VLANs, and trunks up to routing and policies.
 
-| Triệu chứng | Nguyên nhân có thể | Hướng kiểm tra |
+| Symptom | Possible cause | What to check |
 |---|---|---|
-| Hai thiết bị cùng nhóm không thấy nhau | Cổng access gán sai VLAN, VLAN chưa được tạo hoặc bảng MAC học sai | Kiểm tra VLAN của cổng, trạng thái link và MAC table theo VLAN |
-| Thiết bị ở switch khác không liên lạc được dù cùng VLAN | VLAN bị thiếu trong allowed list của trunk hoặc trunk không hoạt động | Kiểm tra trạng thái trunk, danh sách VLAN được phép và cấu hình hai đầu |
-| Một số frame bị phân loại sai | Native VLAN/PVID không nhất quán hoặc frame không thẻ được xử lý khác dự kiến | Kiểm tra cấu hình native VLAN và cách xử lý frame untagged |
-| Cùng VLAN liên lạc được nhưng khác VLAN không được | Thiếu gateway, SVI/subinterface chưa hoạt động, thiếu route hoặc ACL chặn | Kiểm tra địa chỉ IP, default gateway, giao diện lớp 3, bảng định tuyến và ACL |
-| Máy không nhận được địa chỉ DHCP | DHCP scope sai, VLAN không có relay hoặc trunk không mang VLAN | Kiểm tra DHCP server, relay, VLAN và đường đi broadcast/relay |
-| Mạng có broadcast hoặc mất gói bất thường | Vòng lặp lớp 2, storm broadcast hoặc cấu hình spanning tree không phù hợp | Kiểm tra STP, trạng thái cổng, lưu lượng broadcast và log switch |
+| Two devices in same group cannot see each other | Access port in wrong VLAN, VLAN not created, or MAC table learned wrong | Check port VLAN, link status, and per-VLAN MAC table |
+| Devices on different switches cannot communicate despite same VLAN | VLAN missing from trunk allowed list or trunk down | Check trunk status, allowed VLAN list, and config on both ends |
+| Some frames misclassified | Mismatched native VLAN/PVID or unexpected untagged frame handling | Check native VLAN config and untagged frame rules |
+| Same-VLAN works, inter-VLAN fails | Missing gateway, SVI/subinterface down, missing route, or ACL blocking | Check IP, default gateway, Layer 3 interfaces, routing table, and ACLs |
+| Hosts fail to get DHCP address | Wrong DHCP scope, missing relay for VLAN, or trunk missing VLAN | Check DHCP server, relay, VLAN, and broadcast/relay path |
+| Network has abnormal broadcasts or packet loss | Layer 2 loop, broadcast storm, or misconfigured spanning tree | Check STP, port states, broadcast counters, and switch logs |
 
-Một quy trình kiểm tra thực tế:
+A practical verification sequence:
 
-1. Xác nhận cáp, trạng thái link và tốc độ/duplex của cổng.
-2. Xác nhận thiết bị đầu cuối nhận đúng VLAN và địa chỉ IP/subnet.
-3. Kiểm tra default gateway có hoạt động và thiết bị có thể ARP gateway hay không.
-4. Kiểm tra trunk giữa các switch có mang VLAN cần thiết và hai đầu có thống nhất cấu hình hay không.
-5. Kiểm tra SVI hoặc subinterface, bảng định tuyến và ACL/firewall nếu lưu lượng đi qua VLAN khác.
-6. Kiểm tra DHCP relay, DNS và các dịch vụ phụ thuộc nếu kết nối IP cơ bản đã hoạt động.
-7. Đối chiếu log, bảng MAC, bảng ARP, thống kê broadcast và trạng thái spanning tree để tìm nguyên nhân ở lớp 2.
+1. Verify cabling, link state, and port speed/duplex.
+2. Confirm the endpoint receives the intended VLAN and IP/subnet.
+3. Check that the default gateway is active and the device can ARP the gateway.
+4. Check that trunks between switches carry the required VLAN and match on both ends.
+5. Check SVIs or subinterfaces, routing tables, and ACLs/firewalls if traffic crosses VLANs.
+6. Check DHCP relay, DNS, and dependent services once basic IP connectivity works.
+7. Review logs, MAC tables, ARP tables, broadcast stats, and spanning tree state for Layer 2 root causes.
 
-Các lệnh quan sát tùy hệ điều hành và hãng thiết bị. Những thông tin cần thu thập thường gồm danh sách VLAN, chế độ switchport, trạng thái trunk và VLAN được phép, MAC address table theo VLAN, trạng thái SVI, bảng định tuyến, bảng ARP/Neighbor và trạng thái spanning tree.
+Inspection commands vary by OS and vendor. Collected data normally includes VLAN lists, switchport modes, trunk status and allowed VLANs, per-VLAN MAC tables, SVI states, routing tables, ARP/neighbor tables, and spanning tree status.
 
-## Kết luận
+## Conclusion
 
-Miền quảng bá xác định phạm vi các frame broadcast được chuyển tiếp trong mạng lớp 2. VLAN chia hạ tầng Ethernet thành nhiều miền quảng bá logic, cho phép nhóm thiết bị theo chức năng và giới hạn phạm vi lưu lượng lớp 2. Thẻ IEEE 802.1Q giúp nhận diện VLAN trên các liên kết trunk mang nhiều VLAN, còn cổng access thường kết nối thiết bị đầu cuối vào một VLAN cụ thể.
+Broadcast domains define the scope within which broadcast frames are forwarded in a Layer 2 network. VLANs partition an Ethernet infrastructure into multiple logical broadcast domains, allowing devices to be grouped by function and limiting Layer 2 traffic scope. IEEE 802.1Q tags identify VLANs across multi-VLAN trunks, while access ports usually connect endpoints to a single VLAN.
 
-Các VLAN giao tiếp với nhau thông qua định tuyến lớp 3. Đây là vị trí thích hợp để áp dụng ACL, firewall và chính sách kiểm soát luồng dữ liệu. VLAN giúp tổ chức và phân đoạn mạng, nhưng không tự cung cấp mã hóa hay bảo đảm an toàn tuyệt đối. Một thiết kế tốt cần kết hợp VLAN, subnet, gateway, danh sách VLAN trên trunk, kiểm soát truy cập và giám sát vận hành.
+VLANs communicate with each other via Layer 3 routing. This is the right boundary to enforce ACLs, firewalls, and traffic control policies. VLANs organize and segment networks, though they do not provide encryption or absolute security on their own. Strong network design combines VLANs, subnets, gateways, trunk VLAN lists, access control, and operational monitoring.
 
-Khi phân tích một mạng, hãy lần theo frame trong VLAN, xác định ranh giới broadcast, kiểm tra thẻ 802.1Q trên trunk và xác định nơi gói IP được định tuyến giữa các VLAN. Cách nhìn theo từng lớp giúp giải thích rõ vì sao một lưu lượng được chuyển tiếp, bị giới hạn hoặc bị chặn trong hệ thống Ethernet và IP.
+When analyzing a network, trace frames within their VLAN, identify broadcast boundaries, verify 802.1Q tags on trunks, and locate where IP packets are routed between VLANs. This layered perspective clearly explains why traffic is forwarded, restricted, or blocked across Ethernet and IP systems.

@@ -1,49 +1,49 @@
-# Phép rút gọn song song và yêu cầu tính kết hợp
+# Parallel Reduction and the Associativity Requirement
 
-**Phép rút gọn song song (parallel reduction)** biến một dãy phần tử thành **một kết quả tổng hợp** bằng cách cho nhiều tác vụ xử lý các phần dữ liệu độc lập rồi **kết hợp các kết quả trung gian**. Các ví dụ gồm tổng, tích, giá trị nhỏ nhất/lớn nhất, đếm số phần tử, tổng hợp thống kê và nhân một dãy ma trận theo đúng thứ tự.
+**Parallel reduction** transforms a sequence of elements into **a single aggregated result** by having multiple tasks process independent slices of data and then **combining the intermediate results**. Common examples include sum, product, minimum/maximum, element counting, summary statistics, and multiplying a sequence of matrices in order.
 
-Điều kiện toán học quan trọng nhất để **tự do thay đổi cách đặt ngoặc** khi rút gọn là **tính kết hợp (associativity)** của phép toán. Khi dùng các kết quả cục bộ bắt đầu từ một giá trị khởi tạo, ta còn cần **phần tử đơn vị (identity)** phù hợp. Nếu thuật toán được phép **đổi thứ tự các phần tử**, chỉ tính kết hợp **chưa đủ**: phép toán còn cần **tính giao hoán (commutativity)** hoặc hệ thống phải giữ thứ tự ban đầu. Với số thực dấu phẩy động, ngay cả phép cộng cũng **không hoàn toàn kết hợp** theo ngữ nghĩa IEEE 754 vì phép làm tròn.
+The most important mathematical condition for **freely regrouping parentheses** during reduction is the **associativity** of the operator. When local results start from an initial value, we also need an appropriate **identity element**. If the algorithm is allowed to **reorder elements**, associativity alone is **not enough**: the operator must also be **commutative**, or the system must preserve the original order. For floating-point numbers, even addition is **not strictly associative** under IEEE 754 semantics due to rounding.
 
-Bài thuộc nhóm **Thuật toán song song** của Computer Science Algorithms, với đề bài **“Phép rút gọn song song và yêu cầu tính kết hợp”**. Nội dung đi từ mô hình reduce tuần tự và cây rút gọn, nêu điều kiện chính xác để đổi nhóm hoặc đổi thứ tự, chứng minh tính đúng, phân biệt `reduce`/`scan`/`collect`, phân tích work–span và chi phí fork/join, minh họa với Java 17+ và những phản ví dụ dễ sai. Phần cuối có bộ kiểm thử thuộc tính và bài tập có lời giải.
+This lesson belongs to the **Parallel Algorithms** group in Computer Science Algorithms, titled **"Parallel Reduction and the Associativity Requirement"**. It progresses from sequential fold and reduction trees, states exact conditions for regrouping or reordering, proves correctness, distinguishes `reduce`/`scan`/`collect`, analyzes work–span and fork/join overhead, demonstrates concepts with Java 17+, and illustrates easy-to-hit counterexamples. The end includes property tests and exercises with solutions.
 
-## 1. Rút gọn nghĩa là gì?
+## 1. What Does Reduction Mean?
 
-Cho dãy có thứ tự:
+Given an ordered sequence:
 
 \[
 x_0,x_1,\ldots,x_{n-1}
 \]
 
-và phép toán nhị phân \(\otimes\). Một phép rút gọn thường có dạng:
+and a binary operator \(\otimes\). A reduction typically computes:
 
 \[
 x_0\otimes x_1\otimes\cdots\otimes x_{n-1}.
 \]
 
-Nếu có phần tử đơn vị \(e\), rút gọn của dãy rỗng được định nghĩa là \(e\).
+If an identity element \(e\) exists, the reduction of an empty sequence is defined as \(e\).
 
-**Ví dụ:**
+**Examples:**
 
-| Dữ liệu | Phép toán | Phần tử đơn vị | Kết quả |
+| Data | Operator | Identity element | Result |
 | --- | --- | --- | --- |
-| [3,−2,7,4] | Cộng chính xác | 0 | 12 |
-| [2,3,4] | Nhân chính xác | 1 | 24 |
-| ["An"," ","Binh","!"] | Nối chuỗi theo thứ tự | Chuỗi rỗng | "An Binh!" |
-| [5,2,7] | Minimum | \(+\infty\) theo miền phù hợp | 2 |
-| [5,2,7] | Maximum | \(-\infty\) theo miền phù hợp | 7 |
-| Các bản ghi | Hợp nhất (count,sum,min,max) | Thống kê rỗng | Một bản ghi thống kê |
+| [3,−2,7,4] | Exact addition | 0 | 12 |
+| [2,3,4] | Exact multiplication | 1 | 24 |
+| ["An"," ","Binh","!"] | Ordered string concatenation | Empty string | "An Binh!" |
+| [5,2,7] | Minimum | \(+\infty\) on the appropriate domain | 2 |
+| [5,2,7] | Maximum | \(-\infty\) on the appropriate domain | 7 |
+| Records | Merge (count,sum,min,max) | Empty summary | One summary record |
 
-Có thể rút gọn dữ liệu bằng nhiều luồng, nhiều lõi CPU, nhiều nút phân tán hay GPU. Tuy nhiên **chia việc được** chưa đồng nghĩa **gộp kết quả được đúng**. Phép toán gộp phải thỏa những điều kiện cụ thể.
+Data can be reduced across multiple threads, CPU cores, distributed nodes, or GPUs. However, **being able to split work** does not automatically imply **being able to combine results correctly**. The combining operator must satisfy specific algebraic conditions.
 
-### Tại sao cần nhìn từ góc đại số?
+### Why View This Algebraically?
 
-Một đoạn dữ liệu có thể được xử lý thành một kết quả tạm \(a\), đoạn tiếp theo thành \(b\). Để hợp nhất hai đoạn, ta cần phép `combine(a,b)` cho ra đúng kết quả của toàn bộ dãy ghép lại.
+One slice of data can be reduced to an intermediate value \(a\), and the next slice to \(b\). To combine the two slices, we need `combine(a,b)` to produce the exact result of the concatenated sequence.
 
-Nếu phép toán này sai khi thay đổi vị trí đặt ngoặc, kết quả sẽ phụ thuộc lịch chạy của các tác vụ hoặc hình dạng cây rút gọn. Khi đó có thể cho ra giá trị khác kết quả tuần tự, dù không có race condition.
+If the operator breaks when parentheses shift, the output will depend on task scheduling or the reduction tree shape. It can then differ from the sequential result even without any race condition.
 
-## 2. Rút gọn tuần tự (sequential fold)
+## 2. Sequential Reduction (Sequential Fold)
 
-Với phép toán \(\otimes\) và giá trị khởi đầu \(e\), vòng lặp trái là:
+Given operator \(\otimes\) and initial value \(e\), a left fold is:
 
 ~~~text
 acc = e
@@ -52,45 +52,45 @@ for x in input in original order:
 return acc
 ~~~
 
-Nó tương ứng với:
+This corresponds to:
 
 \[
 (((e\otimes x_0)\otimes x_1)\otimes\cdots)
 \otimes x_{n-1}.
 \]
 
-Ví dụ cộng các số 3,−2,7,4 từ e=0:
+For example, summing 3, −2, 7, 4 starting from e=0:
 
 \[
 ((((0+3)+(-2))+7)+4)=12.
 \]
 
-Độ phức tạp với phép gộp O(1):
+Complexity with an O(1) combining operator:
 
-- **Work**: \(\Theta(n)\) phép gộp.
-- **Span/critical path**: \(\Theta(n)\), vì phép tính tiếp theo phải đợi accumulator trước.
-- **Bộ nhớ phụ**: O(1) nếu accumulator là giá trị kích thước cố định.
+- **Work**: \(\Theta(n)\) combinations.
+- **Span/critical path**: \(\Theta(n)\), since each step waits for the previous accumulator.
+- **Auxiliary space**: O(1) if the accumulator has fixed size.
 
-Cách này dễ hiểu, dễ debug và có thể nhanh hơn parallel reduction đối với dữ liệu nhỏ vì **không phải tạo task, fork, join, đồng bộ và chia khối**.
+This approach is simple, easy to debug, and often faster than parallel reduction on small inputs because it avoids **task creation, forking, joining, synchronization, and chunking**.
 
-## 3. Rút gọn theo cây (tree reduction)
+## 3. Tree Reduction
 
-Chia dãy thành **hai đoạn liên tiếp**:
+Split the sequence into **two contiguous segments**:
 
 \[
 X=L\mathbin{\|}R.
 \]
 
-Rút gọn L và R **độc lập**, rồi kết hợp kết quả:
+Reduce L and R **independently**, then combine the results:
 
 \[
 \operatorname{reduce}(X)=
 \operatorname{reduce}(L)\otimes\operatorname{reduce}(R).
 \]
 
-Hai nửa có thể chạy trên hai worker khác nhau. Đệ quy tới đoạn ngắn rồi thực hiện fold tuần tự cho mỗi đoạn lá.
+The two halves can run on different workers. Recurse down to short segments and run a sequential fold on each leaf segment.
 
-Ví dụ với dữ liệu `[3,−2,7,4]` và phép cộng:
+For example, with data `[3,−2,7,4]` and addition:
 
 ~~~text
              12
@@ -100,27 +100,27 @@ Ví dụ với dữ liệu `[3,−2,7,4]` và phép cộng:
         3  -2  7    4
 ~~~
 
-Dạng toán học:
+Mathematically:
 
 \[
 (3+(-2))+(7+4)=1+11=12.
 \]
 
-Cách đặt ngoặc đã khác vòng lặp tuần tự, nhưng phép cộng số nguyên chính xác **có tính kết hợp** nên kết quả không đổi.
+The parenthesization differs from the sequential loop, yet exact integer addition **is associative**, so the result is unchanged.
 
-### Giữ thứ tự trái–phải
+### Preserving Left-to-Right Order
 
-Trong cây trên, **nửa trái phải đứng trước nửa phải** trong phép gộp. Nếu một task phải hoàn thành sau, việc nó **chạy chậm hơn không cho phép** đổi `combine(right,left)` thành công thức chung.
+In the tree above, **the left half must precede the right half** in the combination. Even if one task finishes later, running slower **does not allow** replacing the formula with `combine(right,left)`.
 
-Khi cố định thứ tự `combine(leftResult,rightResult)`, ta có thể hỗ trợ cả phép toán **kết hợp nhưng không giao hoán**, ví dụ nối chuỗi hoặc nhân ma trận.
+By fixing the order `combine(leftResult,rightResult)`, we can support operators that are **associative but non-commutative**, such as string concatenation or matrix multiplication.
 
-### Rút gọn không phải sắp xếp
+### Reduction Is Not Sorting
 
-Rút gọn không thay đổi vị trí các phần tử trong dãy, cũng không trả một dãy đã sắp. Nó tính ra **một kết quả**. Việc đưa dữ liệu vào các task không có nghĩa ta được đảo thứ tự nếu phép gộp không giao hoán.
+Reduction neither permutes elements in the sequence nor returns a sorted array. It computes **a single value**. Distributing data across tasks does not grant permission to reorder elements when the combining operator is non-commutative.
 
-## 4. Tính kết hợp (associativity)
+## 4. Associativity
 
-Một phép toán \(\otimes\) là **kết hợp** trên miền S khi:
+An operator \(\otimes\) is **associative** over domain S when:
 
 \[
 \forall a,b,c\in S:\quad
@@ -128,138 +128,138 @@ Một phép toán \(\otimes\) là **kết hợp** trên miền S khi:
 =a\otimes(b\otimes c).
 \]
 
-Đây là điều kiện cho phép **thay đổi vị trí ngoặc**.
+This is the condition that allows **re-parenthesization**.
 
-Với dãy dài, có thể chuyển từ fold trái sang cây nhị phân cân bằng thông qua các phép đổi ngoặc liên tiếp, nhưng vẫn giữ thứ tự các phần tử.
+For a long sequence, one can transform a left fold into a balanced binary tree via successive re-parenthesizations while preserving element order.
 
-### Phép toán có tính kết hợp
+### Associative Operators
 
-- **Cộng số nguyên toán học**: \((a+b)+c=a+(b+c)\).
-- **Nhân số nguyên toán học**: \((ab)c=a(bc)\).
-- **Min/max** trên một miền được định nghĩa nhất quán.
-- **Nối chuỗi**: `("a"+"b")+"c" == "a"+("b"+"c")`; thứ tự ký tự không đổi.
-- **Nhân ma trận** cùng kích thước phù hợp: \((AB)C=A(BC)\), nhưng thường \(AB\ne BA\).
-- **Hợp nhất các tập hợp** bằng union: kết hợp, giao hoán, có tập rỗng làm đơn vị.
-- **Tổng hợp (count,sum,min,max)** bằng phép gộp các thành phần đúng cách.
+- **Mathematical integer addition**: \((a+b)+c=a+(b+c)\).
+- **Mathematical integer multiplication**: \((ab)c=a(bc)\).
+- **Min/max** over a consistently defined domain.
+- **String concatenation**: `("a"+"b")+"c" == "a"+("b"+"c")`; character order is preserved.
+- **Matrix multiplication** for compatible sizes: \((AB)C=A(BC)\), though in general \(AB\ne BA\).
+- **Set union**: associative, commutative, with empty set as identity.
+- **Summary (count, sum, min, max)** by merging components properly.
 
-### Các phép toán không kết hợp
+### Non-Associative Operators
 
-**Phép trừ:**
+**Subtraction:**
 
 \[
 (20-5)-2=13,\quad
 20-(5-2)=17.
 \]
 
-**Phép chia:**
+**Division:**
 
 \[
 (24/6)/2=2,\quad
 24/(6/2)=8.
 \]
 
-**Trung bình cộng của hai số:**
+**Two-number average:**
 
 \[
 \operatorname{avg}(\operatorname{avg}(1,3),9)=5.5,
 \]
 
-nhưng:
+whereas:
 
 \[
 \operatorname{avg}(1,\operatorname{avg}(3,9))=3.5.
 \]
 
-Vì phép `avg(a,b)=(a+b)/2` không kết hợp, **không thể** tùy ý lấy “trung bình của hai trung bình” nếu hai nhóm có quy mô khác nhau.
+Because `avg(a,b)=(a+b)/2` is not associative, you **cannot** arbitrarily take the "average of two averages" when groups have different sizes.
 
-**Cách đúng** là mỗi đoạn trả về `(sum,count)`; gộp bằng:
+**The right way** is for each segment to return `(sum,count)` and merge via:
 
 \[
 (s_1,c_1)\oplus(s_2,c_2)
 =(s_1+s_2,c_1+c_2),
 \]
 
-rồi cuối cùng tính `mean=sum/count` nếu count>0.
+then finally compute `mean=sum/count` if count>0.
 
-## 5. Phần tử đơn vị (identity) và cấu trúc monoid
+## 5. Identity Element and Monoid Structure
 
-Một giá trị \(e\in S\) là **đơn vị hai phía** của \(\otimes\) nếu:
+An element \(e\in S\) is a **two-sided identity** of \(\otimes\) if:
 
 \[
 e\otimes x=x\otimes e=x
 \quad\forall x\in S.
 \]
 
-Nếu miền S đóng với phép toán, phép toán kết hợp và có đơn vị hai phía, cặp \((S,\otimes,e)\) là một **monoid**.
+If S is closed under the operator, the operator is associative, and a two-sided identity exists, the tuple \((S,\otimes,e)\) forms a **monoid**.
 
-Monoid đặc biệt hữu ích cho parallel reduction vì mỗi đoạn con có thể trả về identity khi rỗng. Gộp các đoạn không bị thay đổi bởi những đoạn rỗng.
+Monoids are especially convenient for parallel reduction because any empty sub-segment can return the identity. Combining segments is unaffected by empty segments.
 
-| Phép toán | Đơn vị hợp lệ | Lý do |
+| Operator | Valid identity | Reason |
 | --- | --- | --- |
-| Cộng | 0 | 0+x=x+0=x |
-| Nhân | 1 | 1×x=x×1=x |
-| Nối chuỗi | "" | ""+s=s+""=s |
-| Min | \(+\infty\) hoặc sentinel an toàn | min(+∞,x)=x |
-| Max | \(-\infty\) hoặc sentinel an toàn | max(−∞,x)=x |
-| Hợp các tập | Tập rỗng | ∅∪X=X∪∅=X |
-| Nhân ma trận vuông | Ma trận đơn vị I | IA=AI=A |
-| Thống kê đếm/tổng | (count=0,sum=0) | Cộng từng thành phần |
+| Addition | 0 | 0+x=x+0=x |
+| Multiplication | 1 | 1×x=x×1=x |
+| String concatenation | "" | ""+s=s+""=s |
+| Min | \(+\infty\) or safe sentinel | min(+∞,x)=x |
+| Max | \(-\infty\) or safe sentinel | max(−∞,x)=x |
+| Set union | Empty set | ∅∪X=X∪∅=X |
+| Square matrix multiplication | Identity matrix I | IA=AI=A |
+| Count/sum statistics | (count=0,sum=0) | Componentwise addition |
 
-**Lưu ý:** identity của phép nhân **không phải 0**. Nếu mỗi task khởi tạo tích từ 0, mọi tích cục bộ sẽ thành 0, bất kể input.
+**Note:** the identity of multiplication is **not 0**. If every task initializes its product to 0, all local products become 0 regardless of input.
 
-### Ví dụ empty reduction
+### Empty Reduction Examples
 
-- Reduce tổng của [] → 0.
-- Reduce tích của [] → 1.
-- Reduce nối chuỗi của [] → "".
-- Reduce thống kê của [] → count=0, sum=0, min/max **không có giá trị thực tế**.
+- Sum reduction of `[]` → 0.
+- Product reduction of `[]` → 1.
+- String concatenation reduction of `[]` → `""`.
+- Summary statistics reduction of `[]` → `count=0, sum=0`, with min/max **having no real data value**.
 
-Với min trên `long` trong Java có thể dùng `Long.MAX_VALUE` làm sentinel, nhưng khi không có phần tử, nên kèm **count=0** để biểu thị rõ “min không tồn tại” thay vì trưng sentinel như một kết quả nghiệp vụ.
+For `min` over `long` in Java, `Long.MAX_VALUE` can serve as a technical sentinel, but when no elements exist, pair it with **count=0** to explicitly represent "no min exists" instead of exposing the sentinel as a business value.
 
-### Tại sao phải cần identity ở cả bên trái và bên phải?
+### Why Must Identity Hold on Both Left and Right?
 
-Trong chia để trị, một đoạn con có thể rỗng. Khi hợp nhất kết quả:
+In divide-and-conquer, a sub-segment may be empty. When combining results:
 
 \[
 \operatorname{reduce}(L)\otimes
 \operatorname{reduce}(\varnothing)
 \]
 
-phải bằng reduce(L); ở chiều ngược lại cũng vậy. Một giá trị chỉ là **đơn vị trái** chưa chắc đủ cho mọi cách nhóm và ghép.
+must equal `reduce(L)`; and symmetrically on the other side. A value that is only a **left identity** may not suffice for arbitrary grouping and merging.
 
-## 6. Tính giao hoán (commutativity) khác tính kết hợp
+## 6. Commutativity Differs from Associativity
 
-Phép toán giao hoán nếu:
+An operator is commutative if:
 
 \[
 a\otimes b=b\otimes a.
 \]
 
-Hai thuộc tính **độc lập về ý nghĩa**:
+The two properties are **conceptually independent**:
 
-- **Kết hợp**: đổi **ngoặc**.
-- **Giao hoán**: đổi **vị trí phần tử**.
+- **Associativity**: changing **parentheses**.
+- **Commutativity**: changing **operand order**.
 
-Phép cộng số nguyên chính xác vừa kết hợp vừa giao hoán. **Nối chuỗi** kết hợp nhưng **không giao hoán**:
+Exact integer addition is both associative and commutative. **String concatenation** is associative but **not commutative**:
 
-`"ab"+"CD" = "abCD"`, trong khi `"CD"+"ab" = "CDab"`.
+`"ab"+"CD" = "abCD"`, whereas `"CD"+"ab" = "CDab"`.
 
-**Nhân ma trận** kết hợp nhưng không giao hoán.
+**Matrix multiplication** is associative but not commutative.
 
-### Quy tắc thiết kế song song
+### Parallel Design Rule
 
-Nếu bạn chỉ chia **các đoạn liên tiếp** và khi ghép luôn giữ kết quả **trái trước, phải sau**, **associativity + identity** là đủ để đổi ngoặc mà vẫn giữ kết quả.
+If you split only into **contiguous segments** and always merge **left before right**, **associativity + identity** suffices to regroup parentheses while preserving the result.
 
-Nếu các worker có thể trả về theo bất kỳ thứ tự và hệ thống gộp “ai xong trước gộp trước”, bạn cần:
+If workers can return in any order and the system merges "first-finished first," you need:
 
-1. Phép toán vừa kết hợp vừa giao hoán; **hoặc**
-2. Một cơ chế bảo toàn **encounter order**, số thứ tự khối và thứ tự gộp.
+1. An operator that is both associative and commutative; **or**
+2. A mechanism preserving **encounter order**, block sequence numbers, and merge order.
 
-**Ví dụ:** ghép các chuỗi `["An"," ","Binh","!"]`. Hình dạng cây cân bằng hợp lệ trả `"An Binh!"`. Nếu gộp nửa phải trước nửa trái, kết quả có thể là `"Binh!An "`, dù `String::concat` có tính kết hợp.
+**Example:** concatenating `["An"," ","Binh","!"]`. A valid balanced tree yields `"An Binh!"`. Merging the right half before the left half can yield `"Binh!An "`, even though `String::concat` is associative.
 
-## 7. Chứng minh parallel reduction đúng
+## 7. Proof of Correctness for Parallel Reduction
 
-Giả sử \((S,\otimes,e)\) là monoid và thuật toán chia dãy thành **những đoạn liên tiếp**, luôn gọi:
+Suppose \((S,\otimes,e)\) is a monoid and the algorithm splits the sequence into **contiguous segments**, always calling:
 
 \[
 \operatorname{combine}(
@@ -267,122 +267,122 @@ Giả sử \((S,\otimes,e)\) là monoid và thuật toán chia dãy thành **nh�
 \operatorname{reduce}(R))
 \]
 
-theo đúng thứ tự L rồi R.
+in exact order L then R.
 
-**Cơ sở:** đoạn rỗng trả e; đoạn một phần tử x có fold `e⊗x=x`, nên đúng.
+**Base case:** an empty segment returns e; a single-element segment x folds to `e⊗x=x`, which is correct.
 
-**Bước quy nạp:** giả sử mỗi nửa L và R được rút gọn đúng thành kết quả của các phần tử trong nửa đó **theo thứ tự ban đầu**. Do kết hợp, ta có thể bỏ đi hoặc đổi ngoặc giữa kết quả của hai nửa mà không thay đổi giá trị của dãy ghép L∥R. Gộp trái rồi phải cho đúng kết quả toàn đoạn.
+**Inductive step:** assume each half L and R reduces accurately to the reduction of its elements **in original order**. By associativity, parentheses between the two halves' results can be removed or regrouped without altering the value of the concatenated sequence L∥R. Combining left then right produces the exact result for the entire segment.
 
-**Kết luận:** với mọi kích thước dãy, mọi cách chia đoạn liên tiếp và ghép đúng trái–phải, parallel reduction cho cùng kết quả đại số như fold tuần tự.
+**Conclusion:** for any sequence length, any contiguous split, and left-to-right combination, parallel reduction yields the same algebraic result as sequential fold.
 
-**Giới hạn của chứng minh:** nó giả định phép toán thực sự kết hợp, identity đúng, xử lý phần tử không làm hỏng trạng thái dùng chung, và các lời gọi `combine` hoạt động như một hàm theo giá trị. Với phép toán có side effect hoặc số thực làm tròn, phải phân tích lại.
+**Scope of the proof:** it assumes the operator is genuinely associative, the identity is valid, element processing mutates no shared state, and calls to `combine` behave as pure value functions. Operators with side effects or floating-point rounding require separate analysis.
 
-## 8. Phép trừ: kết quả thay đổi dù không có race
+## 8. Subtraction: Results Change Even Without Races
 
-Xét:
+Consider:
 
-`[20,5,2,1]` và identity giả định 0 với phép trừ `a−b`.
+`[20,5,2,1]` and a putative identity 0 with subtraction `a−b`.
 
-Fold tuần tự:
+Sequential fold:
 
 \[
 (((0-20)-5)-2)-1=-28.
 \]
 
-Một cây chia thành hai lá, mỗi lá tự bắt đầu từ 0:
+A tree split into two leaves, each starting from 0:
 
-- Lá trái [20,5] → `(0−20)−5=−25`.
-- Lá phải [2,1] → `(0−2)−1=−3`.
-- Ghép hai kết quả → `−25−(−3)=−22`.
+- Left leaf `[20,5]` → `(0−20)−5=−25`.
+- Right leaf `[2,1]` → `(0−2)−1=−3`.
+- Combine both results → `−25−(−3)=−22`.
 
-Hai kết quả **−28 và −22 khác nhau**, mặc dù các task chỉ đọc input và không chia sẻ accumulator.
+The two results **−28 and −22 differ**, even though tasks only read input and share no accumulator.
 
-Thực tế 0 **không phải đơn vị hai phía của phép trừ** vì `0−x≠x` nói chung. Phép trừ cũng không kết hợp, nên ví dụ vi phạm **cả hai** tiền đề của monoid.
+In fact, 0 is **not a two-sided identity for subtraction** since `0−x≠x` in general. Subtraction is also non-associative, so the example violates **both** monoid axioms.
 
-**Không sửa bằng cách chỉ đặt threshold=1**: khi đổi cây hoặc đổi cách chia, kết quả vẫn không được bảo đảm. Nếu thật sự cần một biểu thức “trừ tuần tự”, hãy giữ thứ tự và cách ngoặc; nếu nghiệp vụ là `x₀−x₁−⋯`, có thể biểu diễn bằng tổng với dấu phù hợp sau khi định nghĩa chính xác phép biến đổi, thay vì đem phép trừ thô đi reduce tùy ý.
+**Do not "fix" this merely by setting threshold=1**: changing tree shape or splitting still breaks guarantees. If you truly need a "sequential subtraction" expression, preserve order and grouping; if the semantics are `x₀−x₁−⋯`, express it as a signed sum after formally defining the transformation rather than feeding raw subtraction into an arbitrary reduction.
 
-## 9. Số thực IEEE 754: cộng cũng có thể không kết hợp
+## 9. IEEE 754 Floating-Point: Addition Can Also Be Non-Associative
 
-Trên số thực toán học, phép cộng kết hợp. Nhưng Java `double` thực hiện các phép làm tròn và không bảo đảm:
+Over mathematical real numbers, addition is associative. However, Java `double` performs rounding and does not guarantee:
 
 \[
 (a+b)+c=a+(b+c)
 \]
 
-cho mọi a,b,c dưới IEEE 754.
+for all a, b, c under IEEE 754.
 
-Ví dụ:
+Example:
 
 `a=1e16`, `b=−1e16`, `c=1.0`.
 
-Theo cách nhóm:
+One grouping gives:
 
 \[
 (1e16+(-1e16))+1=1.0.
 \]
 
-Nhưng:
+Whereas:
 
 \[
 1e16+((-1e16)+1)=0.0,
 \]
 
-vì `(-1e16)+1` bị làm tròn trở lại gần `−1e16` ở độ chính xác double.
+because `(-1e16)+1` rounds back to `−1e16` in `double` precision.
 
-Vì vậy:
+Therefore:
 
-- Fold tuần tự [1e16,−1e16,1.0] với accumulator 0.0 trả **1.0**.
-- Cây chia nửa trái [1e16], nửa phải [−1e16,1.0] có thể trả **0.0**.
+- Sequential fold of `[1e16,−1e16,1.0]` from accumulator 0.0 returns **1.0**.
+- A tree splitting left `[1e16]` and right `[−1e16,1.0]` can return **0.0**.
 
-Đây là **khác biệt số học có hệ thống**, không phải race condition. Dùng `Double::sum` không tự biến double thành monoid cộng chính xác.
+This is a **systematic numerical discrepancy**, not a race condition. Using `Double::sum` does not magically turn `double` addition into an exact monoid.
 
-### Cách ứng xử thực tế
+### Practical Guidelines
 
-1. Chấp nhận sai số làm tròn có kiểm soát và kiểm thử với tolerance hợp lý cho miền dữ liệu.
-2. Nếu yêu cầu **kết quả byte-for-byte tái lập**, cố định hình dạng cây, thứ tự dữ liệu, thuật toán và môi trường số học; đừng phụ thuộc một thứ tự gộp không được bảo đảm.
-3. Với số tiền hoặc số nguyên cần cộng chính xác, dùng `BigInteger`/`BigDecimal` với chính sách scale và MathContext rõ ràng, phù hợp nghiệp vụ.
-4. Với khoa học số, cân nhắc pairwise summation, compensated summation/Kahan, binned/superaccumulator, nhưng không khẳng định chúng luôn giống fold trái hoặc làm phép cộng double trở thành kết hợp.
-5. Lưu ý `NaN`, `+∞`, `−∞` và `+0.0/−0.0` có thể làm định nghĩa min/max, equality và identity phức tạp; phát biểu rõ miền input.
+1. Accept bounded rounding error and test against a domain-appropriate tolerance.
+2. If **byte-for-byte reproducibility** is required, fix tree shape, data order, algorithm, and arithmetic environment; do not rely on an unspecified merge order.
+3. For currency or exact integers, use `BigInteger`/`BigDecimal` with explicit scale and `MathContext` policies suited to the domain.
+4. For numerical computing, consider pairwise summation, compensated/Kahan summation, or binned/superaccumulators—without claiming they always match left fold or make `double` addition associative.
+5. Watch out for `NaN`, `+∞`, `−∞`, and `+0.0/−0.0`, which complicate min/max, equality, and identity definitions; specify the input domain explicitly.
 
-**Một kết quả khác không nhất thiết là “lỗi đồng bộ”; một kết quả giống nhau trên vài test cũng không chứng minh associativity.**
+**Different answers do not automatically mean a synchronization bug; matching answers on a few tests do not prove associativity.**
 
-## 10. Tổng số nguyên: tràn số và ngữ nghĩa mong muốn
+## 10. Integer Sums: Overflow and Intended Semantics
 
-Trong toán học, cộng các số nguyên là kết hợp. Với Java `long`, phép cộng có thể **tràn và vòng lại theo hai bù (two's complement)**. Phép cộng modulo \(2^{64}\) vẫn kết hợp, nên các cách nhóm thường cho cùng **bit pattern**, nhưng kết quả có thể **không còn là tổng toán học đúng**.
+Mathematically, integer addition is associative. In Java `long`, addition can **overflow and wrap around in two's complement**. Addition modulo \(2^{64}\) remains associative, so different groupings usually produce the same **bit pattern**, yet that result may **no longer equal the true mathematical sum**.
 
-Ví dụ:
+Example:
 
-`Long.MAX_VALUE + 1` không cho số nguyên toán học \(2^{63}\); nó vòng thành `Long.MIN_VALUE`.
+`Long.MAX_VALUE + 1` does not produce \(2^{63}\); it wraps to `Long.MIN_VALUE`.
 
-Nếu nghiệp vụ cần tổng chính xác, dùng `BigInteger::add` (như trong demo) hoặc chứng minh tổng nằm trong miền long. Nếu dùng `Math.addExact`, một cây khác có thể kiểm tra overflow ở các bước trung gian khác, dẫn đến việc có nhánh ném ngoại lệ trong khi cách nhóm khác có thể có tổng cuối hợp lệ; hãy quy định rõ chính sách overflow.
+If the domain needs exact sums, use `BigInteger::add` (as in the demo) or prove the sum fits in `long`. If using `Math.addExact`, different trees check intermediate overflow at different points, so one grouping might throw an exception while another yields a valid final sum; specify your overflow policy explicitly.
 
-**Tính kết hợp theo một đại số cụ thể** không thay thế việc kiểm tra yêu cầu chính xác của sản phẩm.
+**Associativity in a particular algebra** does not replace checking product-level correctness requirements.
 
-## 11. Hàm kết hợp phải thuần (pure) và thread-safe
+## 11. Combining Functions Must Be Pure and Thread-Safe
 
-Một phép `combine(a,b)` lý tưởng:
+An ideal `combine(a,b)`:
 
-- Không sửa `a`, `b` hoặc dữ liệu input.
-- Không chạm trạng thái dùng chung mà không đồng bộ.
-- Trả kết quả chỉ phụ thuộc hai đối số.
-- Tuân thủ associativity và identity.
-- Có cùng ý nghĩa khi gọi trên thread khác nhau.
+- Does not mutate `a`, `b`, or input data.
+- Does not touch shared state without synchronization.
+- Returns a result depending solely on its two arguments.
+- Satisfies associativity and identity.
+- Has identical semantics regardless of which thread executes it.
 
-**Hợp lệ:** `BigInteger::add`, `String::concat`, record `Summary.merge` không sửa đối số, phép nhân ma trận bất biến trong ví dụ nhỏ.
+**Valid:** `BigInteger::add`, `String::concat`, immutable `Summary.merge` records, and immutable matrix multiplication in small examples.
 
-**Không an toàn khi dùng như reduce accumulator chia sẻ:** một `ArrayList` mutable được tạo làm identity rồi `add` trực tiếp trong accumulator; nhiều task có thể cùng sửa object ấy. Dù `List.addAll` có vẻ kết hợp về mặt ý tưởng, một **object mutable dùng chung** không phải một giá trị đơn vị độc lập cho mỗi nhánh.
+**Unsafe as a shared reduce accumulator:** creating one mutable `ArrayList` as the identity and calling `add` directly inside the accumulator; multiple tasks may mutate the same object concurrently. Even though `List.addAll` is conceptually associative, a **single shared mutable object** is not an independent identity value per branch.
 
-Nếu cần gom tập hợp/list lớn, cân nhắc `Collector` với supplier tạo container **riêng cho mỗi worker**, accumulator và combiner có hợp đồng phù hợp; không dùng một container identity duy nhất cho mọi nhánh rồi mặc định nó thread-safe.
+To collect large lists or sets, consider a `Collector` whose supplier creates **per-worker containers**, with properly contracted accumulator and combiner functions; never pass one shared mutable identity container to every branch assuming thread safety.
 
-### Side effect và external I/O
+### Side Effects and External I/O
 
-Nếu `combine` gửi email, ghi file hay cập nhật counter toàn cục, thay cây reduce có thể thay **số lần hoặc thứ tự hiệu ứng**. Ngay cả khi giá trị trả về đúng, hệ thống có thể sai nghiệp vụ. Nên tách **tính tổng hợp thuần** khỏi **thực thi side effects**.
+If `combine` sends emails, writes files, or increments global counters, changing the reduction tree can alter **the count or order of side effects**. Even if the return value is correct, system behavior may violate business rules. Separate **pure aggregation** from **side-effect execution**.
 
-Với hệ thống phân tán, retry và at-least-once delivery còn có thể xử lý **cùng input hai lần**. Associativity **không đồng nghĩa idempotence**: `x+x≠x` nói chung. Một bộ đếm kết hợp bằng cộng vẫn bị đếm trùng nếu sự kiện bị phát lại. Cần đảm bảo exactly-once hoặc khử trùng thích hợp.
+In distributed systems, retries and at-least-once delivery can process **the same input twice**. Associativity **does not imply idempotence**: `x+x≠x` in general. An associative sum counter still double-counts replayed events. Ensure exactly-once semantics or proper deduplication.
 
-## 12. Ví dụ kết hợp nhưng không giao hoán: nhân ma trận
+## 12. Associative Yet Non-Commutative Example: Matrix Multiplication
 
-Xét hai ma trận 2×2:
+Consider two 2×2 matrices:
 
 \[
 A=\begin{pmatrix}1&2\\0&1\end{pmatrix},
@@ -390,7 +390,7 @@ A=\begin{pmatrix}1&2\\0&1\end{pmatrix},
 B=\begin{pmatrix}1&0\\3&1\end{pmatrix}.
 \]
 
-Khi đó:
+Then:
 
 \[
 AB=\begin{pmatrix}7&2\\3&1\end{pmatrix},
@@ -398,156 +398,156 @@ AB=\begin{pmatrix}7&2\\3&1\end{pmatrix},
 BA=\begin{pmatrix}1&2\\3&7\end{pmatrix}.
 \]
 
-Rõ ràng \(AB\ne BA\); phép nhân ma trận **không giao hoán**.
+Clearly \(AB\ne BA\); matrix multiplication is **not commutative**.
 
-Nhưng nó **kết hợp**:
+Yet it is **associative**:
 
 \[
 (AB)A=A(BA)=
 \begin{pmatrix}7&16\\3&7\end{pmatrix}.
 \]
 
-Vì vậy rút gọn dãy [A,B,A] có thể chia:
+Hence reducing `[A,B,A]` can split as:
 
-- Trái [A], phải [B,A] rồi nhân trái×phải; **hoặc**
-- Trái [A,B], phải [A] rồi nhân trái×phải.
+- Left `[A]`, right `[B,A]` and multiply left×right; **or**
+- Left `[A,B]`, right `[A]` and multiply left×right.
 
-Cả hai trả kết quả như nhau, miễn giữ **A rồi B rồi A**. Đổi thứ tự thành [B,A,A] không được chứng minh hợp lệ.
+Both yield the same result, provided the sequence stays **A then B then A**. Reordering to `[B,A,A]` is not proven valid.
 
-Identity của phép nhân ma trận là:
+The identity of matrix multiplication is:
 
 \[
 I=\begin{pmatrix}1&0\\0&1\end{pmatrix}.
 \]
 
-Bài học quan trọng: **cây chia để trị không bắt buộc phép gộp giao hoán**; yêu cầu giao hoán chỉ phát sinh nếu thuật toán hoặc API **được phép hoán vị input hoặc trộn kết quả không theo thứ tự nguồn**.
+Key takeaway: **divide-and-conquer trees do not require a commutative merge**; commutativity is only needed if the algorithm or API **is allowed to permute inputs or combine results out of source order**.
 
-## 13. Rút gọn nhiều chỉ số thống kê cùng lúc
+## 13. Reducing Multiple Statistics Simultaneously
 
-Một tình huống thực tế: với mỗi đoạn số, tính:
+A practical scenario: for each numeric segment, compute:
 
-- `count`: số phần tử;
-- `sum`: tổng chính xác;
-- `min`: nhỏ nhất;
-- `max`: lớn nhất.
+- `count`: number of elements;
+- `sum`: exact sum;
+- `min`: minimum;
+- `max`: maximum.
 
-Tạo kiểu dữ liệu bất biến:
+Define an immutable record:
 
 `Summary(count,sum,min,max)`.
 
-Phần tử đơn vị:
+Identity element:
 
 `Summary(0,0,+∞,−∞)`.
 
-Một giá trị x được map thành:
+A single value x maps to:
 
 `Summary(1,x,x,x)`.
 
-Gộp:
+Combine:
 
 \[
 (c_1,s_1,m_1,M_1)\oplus(c_2,s_2,m_2,M_2)
 =(c_1+c_2,s_1+s_2,\min(m_1,m_2),\max(M_1,M_2)).
 \]
 
-Cộng count và sum, min và max đều kết hợp trong miền được chọn, nên phép gộp Summary cũng kết hợp. Phép gộp có identity nói trên; vì vậy cả Summary tạo thành monoid.
+Count addition, sum addition, min, and max are all associative on the chosen domain, so merging `Summary` values is associative. With the identity above, `Summary` forms a monoid.
 
-Sau rút gọn, nếu count>0 có thể tính trung bình:
+After reduction, if count>0 we can compute the mean:
 
 \[
 \mathrm{mean}=\frac{\mathrm{sum}}{\mathrm{count}}.
 \]
 
-Nếu count=0, **không chia cho 0** và **không in min/max sentinel như giá trị thật**.
+If count=0, **do not divide by 0** and **do not print min/max sentinels as real values**.
 
-Với dãy [3,−2,7,4], kết quả:
+For `[3,−2,7,4]`, the result is:
 
 `count=4, sum=12, min=−2, max=7`.
 
-Đây là cách đúng để tính nhiều thống kê song song thay vì liên tục tính “average of averages” mà không biết kích thước từng nhóm.
+This is the proper way to compute multiple statistics in parallel instead of taking unweighted "averages of averages."
 
-## 14. Work, span và khả năng tăng tốc
+## 14. Work, Span, and Speedup Potential
 
-Giả sử mỗi phép gộp có chi phí O(1), input có n phần tử, mỗi lá xử lý tuần tự nhiều nhất t phần tử và cây chia cân bằng.
+Suppose each combination costs O(1), input has n elements, each leaf sequentially processes at most t elements, and the split tree is balanced.
 
 ### Work W(n)
 
-Tổng số thao tác phần tử vẫn là:
+Total element operations remain:
 
 \[
 W(n)=\Theta(n),
 \]
 
-cộng overhead tạo task và gộp nhánh cỡ \(O(n/t)\). Nếu t là hằng số dương, tổng work vẫn \(\Theta(n)\).
+plus task-creation and branch-combining overhead of roughly \(O(n/t)\). For any positive constant t, total work remains \(\Theta(n)\).
 
-**Parallel reduction không làm mất việc tính tổng các phần tử**: nó thay đổi cách phân chia việc lên nhiều worker để rút đường phụ thuộc.
+**Parallel reduction does not eliminate the work of summing elements**: it reorganizes the work across multiple workers to shorten the dependency chain.
 
 ### Span S(n)
 
-Lá tốn O(t), mỗi tầng cây cần một lần gộp sau khi hai nửa xong. Số tầng cỡ \(\log_2(n/t)\), nên với n>t:
+Leaves take O(t), and each tree level performs one combine after both halves complete. With roughly \(\log_2(n/t)\) levels, for n>t:
 
 \[
 S(n)=O(t+\log(n/t)).
 \]
 
-Nếu t=1 và n lớn, span khoảng O(log n) thay vì O(n). Đây là phần **parallelism** có thể khai thác.
+When t=1 and n is large, span is roughly O(log n) instead of O(n). This represents the exploitable **parallelism**.
 
-### Trên p processor
+### On p Processors
 
-Với mô hình scheduling lý tưởng và overhead hạn chế, cận kiểu work–span/Brent gợi ý:
+Under ideal scheduling and bounded overhead, a work–span/Brent bound suggests:
 
 \[
 T_p=O(W/p+S).
 \]
 
-Không có nghĩa runtime thực tế luôn bằng công thức: fork/join, cấp phát object, cache misses, scheduler, memory bandwidth, NUMA và GC có thể chiếm phần lớn thời gian.
+This does not mean real runtime always equals the formula: fork/join, object allocation, cache misses, scheduler overhead, memory bandwidth, NUMA, and GC can dominate execution time.
 
-**Work efficiency:** phép gộp dữ liệu dạng BigInteger/string/matrix có chi phí không nhất thiết O(1). Với `String::concat`, mỗi lần nối có thể sao chép dữ liệu; tổng work theo cây có thể tăng theo kích thước output. Đối với chuỗi lớn, nên dùng cấu trúc dữ liệu/collector phù hợp thay vì cộng rất nhiều chuỗi bằng một biểu thức reduce đơn giản.
+**Work efficiency:** combining `BigInteger`, strings, or matrices does not necessarily cost O(1). With `String::concat`, each concatenation copies characters; total tree work can grow with output size. For large strings, use an appropriate builder/collector rather than concatenating many strings with a naive reduction.
 
-### Vì sao chọn threshold?
+### Why Choose a Threshold?
 
-- t quá nhỏ: tạo nhiều task, nhiều fork/join và object.
-- t quá lớn: ít task, không sử dụng đủ lõi.
-- Giá trị tối ưu phụ thuộc kích cỡ input, chi phí combine, số lõi và phần cứng.
+- t too small: many tasks, heavy fork/join and object overhead.
+- t too large: too few tasks, underutilizing cores.
+- Optimal values depend on input size, combine cost, core count, and hardware.
 
-Để đánh giá hiệu năng, so cùng dữ liệu, cùng JVM warmup, cùng số thread, đo thời gian xử lý và GC trên nhiều lượt; không tuyên bố “parallel luôn nhanh hơn sequential”.
+To evaluate performance, compare on identical data, identical JVM warmup, and fixed thread counts, measuring elapsed time and GC across multiple runs; never claim "parallel is always faster than sequential."
 
-## 15. Java 17: ForkJoinPool và RecursiveTask
+## 15. Java 17: ForkJoinPool and RecursiveTask
 
-Để nhìn rõ cây rút gọn và thứ tự ghép, chương trình **`ParallelReductionDemo.java`** tự xây `RecursiveTask<T>`:
+To make the reduction tree and merge order explicit, **`ParallelReductionDemo.java`** implements a custom `RecursiveTask<T>`:
 
-1. Nếu đoạn [lo,hi) có độ dài ≤threshold, dùng fold tuần tự từ identity.
-2. Nếu lớn hơn, chia tại mid thành [lo,mid) và [mid,hi).
-3. Fork nhánh trái, tính nhánh phải, rồi join nhánh trái.
-4. Trả về **`op.apply(leftResult,rightResult)`**, không đổi thứ tự theo nhánh nào hoàn thành trước.
+1. If `[lo,hi)` has length ≤threshold, sequentially fold from identity.
+2. Otherwise, split at `mid` into `[lo,mid)` and `[mid,hi)`.
+3. Fork the left branch, compute the right branch, then join the left branch.
+4. Return **`op.apply(leftResult,rightResult)`**, never reversing order based on which branch finished first.
 
-Tất cả task chỉ đọc `List<T>` không bị thay đổi trong suốt quá trình, accumulator là giá trị **bất biến**. `ForkJoinPool` được chia sẻ cho nhiều lượt kiểm thử, thay vì tạo pool mới trong mỗi thao tác.
+All tasks only read an unmodified `List<T>`, and accumulators are **immutable** values. The `ForkJoinPool` is shared across checks rather than recreating a pool per operation.
 
-### Vì sao fork một nhánh và compute một nhánh?
+### Why Fork One Branch and Compute the Other?
 
-Nếu fork cả hai nhánh cho mọi nút, số task được đưa vào hàng đợi có thể tăng mạnh. Mẫu `left.fork(); right.compute(); left.join()` cho worker hiện tại tham gia làm việc trên nhánh phải, nhánh trái có thể được thread khác đánh cắp. Điều này **không** ảnh hưởng thứ tự ghép cuối vì code luôn gọi `combine(left,right)`.
+Forking both branches at every node inflates the number of queued tasks. The pattern `left.fork(); right.compute(); left.join()` keeps the current worker busy on the right branch while allowing other workers to steal the left branch. This **does not** affect final combine order because code explicitly calls `combine(left,right)`.
 
-### Hai cách Java API cần phân biệt
+### Distinguishing Two Java API Patterns
 
-- `Stream.reduce(identity, accumulator)`: phù hợp với phép giảm dùng toán tử kết hợp, identity đúng, không side effect.
-- `Stream.collect(supplier, accumulator, combiner)`: phù hợp khi cần xây container mutable độc lập cho các tác vụ. Phải tuân thủ contract của Collector.
+- `Stream.reduce(identity, accumulator)`: suited for reductions using an associative operator, valid identity, and no side effects.
+- `Stream.collect(supplier, accumulator, combiner)`: suited for building independent mutable containers per task. Must obey the `Collector` contract.
 
-Đặc biệt, `parallelStream().forEach(...)` không bảo đảm thứ tự gọi trên các phần tử. Nếu cần encounter order, dùng API thích hợp hoặc tự bảo đảm thứ tự của cây; không giả định vì phép toán kết hợp nên mọi hoán vị đều đúng.
+In particular, `parallelStream().forEach(...)` does not preserve element encounter order. If encounter order matters, use an appropriate API or enforce tree order explicitly; never assume associativity permits arbitrary permutations.
 
-## 16. Chương trình Java 17+ hoàn chỉnh
+## 16. Complete Java 17+ Program
 
-File **`ParallelReductionDemo.java`** sau dùng chỉ thư viện JDK. Nó thực hiện:
+The file **`ParallelReductionDemo.java`** below uses only the JDK standard library. It performs:
 
-- Reduce tổng `BigInteger` chính xác và đối chiếu fold tuần tự cùng `parallelStream().reduce`.
-- Reduce tích với identity đúng là 1.
-- Reduce nối chuỗi có tính kết hợp nhưng không giao hoán, giữ thứ tự nguồn.
-- Reduce nhân ma trận 2×2, biểu diễn bằng record bất biến.
-- Reduce Summary(count,sum,min,max) và kiểm input rỗng.
-- **Cố ý** minh họa phép trừ và cộng double có thể lệch kết quả giữa fold trái và cây chia.
-- Kiểm thử 500 trường hợp ngẫu nhiên với oracle độc lập cho tổng, nối chuỗi, Summary và ma trận, nhiều kích thước input và threshold.
-- Từ chối threshold không hợp lệ.
+- Exact `BigInteger` sum reduction compared against sequential fold and `parallelStream().reduce`.
+- Product reduction with proper identity 1.
+- Associative yet non-commutative string concatenation reduction preserving source order.
+- 2×2 matrix multiplication reduction represented with an immutable record.
+- `Summary(count,sum,min,max)` reduction including empty-input verification.
+- **Deliberate** demonstrations showing subtraction and `double` addition diverging between left fold and tree splits.
+- 500 randomized property tests against an independent oracle for sums, string concatenation, `Summary`, and matrices across varying input sizes and thresholds.
+- Rejection of invalid thresholds.
 
-### Mã nguồn
+### Source Code
 
 ~~~java
 import java.math.BigInteger;
@@ -879,14 +879,14 @@ public class ParallelReductionDemo {
 }
 ~~~
 
-### Biên dịch và chạy
+### Compile and Run
 
 ~~~bash
 javac -encoding UTF-8 ParallelReductionDemo.java
 java ParallelReductionDemo
 ~~~
 
-### Đầu ra dự kiến
+### Expected Output
 
 ~~~text
 input=[3, -2, 7, 4]
@@ -902,291 +902,291 @@ invalidThreshold=rejected
 randomProperties=PASS (500 cases)
 ~~~
 
-### Giải thích đầu ra
+### Explaining the Output
 
-**sum:** fold tuần tự, cây ForkJoin và `parallelStream().reduce` đều dùng phép cộng `BigInteger` chính xác với identity 0, nên cùng trả 12.
+**sum:** sequential fold, ForkJoin tree, and `parallelStream().reduce` all use exact `BigInteger` addition with identity 0, so all return 12.
 
-**product:** dùng `BigInteger.ONE` thay vì ZERO, kết quả 2×3×4=24.
+**product:** uses `BigInteger.ONE` rather than `ZERO`, giving 2×3×4=24.
 
-**text:** nối chuỗi có tính kết hợp nhưng không giao hoán. Vì cây chia **đoạn liên tiếp** và gộp trái trước phải, kết quả vẫn là `An Binh!`.
+**text:** string concatenation is associative but non-commutative. Because the tree splits **contiguous segments** and combines left before right, the result stays `An Binh!`.
 
-**matrix:** \(AB\ne BA\), nhưng kết quả \(ABA\) khớp giữa các cách đặt ngoặc. Việc chạy song song không cho phép tráo đổi A và B.
+**matrix:** \(AB\ne BA\), yet \(ABA\) matches across parenthesizations. Running in parallel does not allow swapping A and B.
 
-**summary:** các phép count/sum/min/max được gộp theo monoid, trả count=4,sum=12,min=−2,max=7.
+**summary:** count/sum/min/max combine as a monoid, returning `count=4, sum=12, min=−2, max=7`.
 
-**empty:** các identity vẫn đúng cho input rỗng. Không in sentinel min/max như một thống kê có nghĩa; in `empty`.
+**empty:** identities remain valid for empty inputs. Min/max sentinels are not printed as meaningful statistics; `empty` is printed instead.
 
-**subtraction:** biểu diễn sai monoid cho ra −28 với fold trái nhưng −22 khi chia cây. Đây là **phản ví dụ có chủ đích**, không phải kết quả mong muốn của một phép reduction đúng.
+**subtraction:** an invalid monoid yields −28 for left fold versus −22 for the split tree. This is a **deliberate counterexample**, not a desired output of a valid reduction.
 
-**floating:** cách đặt ngoặc thay đổi làm tròn double, nên fold trái ra 1.0 còn cây cân bằng ra 0.0. Không suy kết quả double phải luôn giống từng bit giữa các hình dạng cây.
+**floating:** re-parenthesizing alters `double` rounding, so left fold yields 1.0 while the balanced tree yields 0.0. Never assume `double` results match bit-for-bit across tree shapes.
 
-**invalidThreshold:** threshold phải ít nhất 1; hàm từ chối giá trị 0 trước khi fork task.
+**invalidThreshold:** threshold must be at least 1; the function rejects 0 before forking any tasks.
 
-**randomProperties:** 500 input được tạo với seed cố định, có kích thước 0..64 và threshold 1..8. Đối chiếu tổng với phép cộng tuần tự chính xác, nối chuỗi với `StringBuilder`, thống kê với vòng lặp trực tiếp, ma trận với phép nhân tuần tự theo thứ tự phần tử. Các property này giúp phát hiện sai sót cài đặt, nhưng **không thay thế chứng minh đại số cho mọi input**.
+**randomProperties:** 500 seeded inputs of length 0..64 and threshold 1..8. Compares sums against exact sequential addition, concatenation against `StringBuilder`, summary against a direct loop, and matrices against ordered sequential multiplication. These properties catch implementation bugs, but **do not replace algebraic proofs for all inputs**.
 
-## 17. Kiểm thử thuộc tính kết hợp và identity
+## 17. Testing Associativity and Identity Properties
 
-Một bộ kiểm thử parallel reduce nên chia thành **hai lớp**:
+A parallel-reduce test suite should have **two layers**:
 
-### 17.1. Kiểm tra luật đại số
+### 17.1. Testing Algebraic Laws
 
-Với nhiều bộ ba giá trị trong miền S:
+Over many triples in domain S:
 
 \[
 \operatorname{op}(\operatorname{op}(a,b),c)
 =\operatorname{op}(a,\operatorname{op}(b,c)).
 \]
 
-Kiểm identity:
+Check identity:
 
 \[
 \operatorname{op}(e,a)=a,\quad
 \operatorname{op}(a,e)=a.
 \]
 
-Nếu không đúng, **đừng** cho rằng đổi cây giảm sẽ giữ kết quả.
+If either fails, **do not** assume changing the reduction tree preserves results.
 
-Ví dụ:
+Examples:
 
-- Cộng `BigInteger` luôn thỏa theo toán học.
-- Nối chuỗi thỏa kết hợp và identity rỗng nhưng không thỏa giao hoán.
-- Nhân ma trận vuông thỏa kết hợp, identity I nhưng không giao hoán.
-- Trừ và chia không thỏa kết hợp.
-- Cộng double chỉ “gần kết hợp” về sai số trong một số miền, không thỏa đẳng thức bitwise nói chung.
+- `BigInteger` addition always holds mathematically.
+- String concatenation satisfies associativity and empty-string identity, but not commutativity.
+- Square matrix multiplication satisfies associativity and identity I, but not commutativity.
+- Subtraction and division fail associativity.
+- `double` addition is only "nearly associative" within rounding error in certain ranges, not bitwise equal in general.
 
-**Kiểm thử hữu hạn không thể chứng minh một luật với vô số giá trị**, nhưng một phản ví dụ đã đủ bác bỏ tính đúng tổng quát.
+**Finite testing cannot prove a law for infinitely many values**, yet a single counterexample suffices to disprove general correctness.
 
-### 17.2. Kiểm tra reduction với oracle độc lập
+### 17.2. Testing Reduction Against an Independent Oracle
 
-Với mỗi dãy ngắn và nhiều giá trị threshold:
+For short sequences and multiple thresholds:
 
-1. Tính kết quả mong đợi bằng một thủ tục tuần tự rõ ràng hoặc công thức chính xác độc lập.
-2. Chạy cây reduce với threshold=1,2,3,... để thay hình dạng cây.
-3. Kiểm dãy rỗng, một phần tử, số phần tử lẻ, trùng giá trị, giá trị âm/cực trị.
-4. Kiểm output và đảm bảo input không bị sửa.
-5. Kiểm operator có side effect/race thông qua thiết kế (pure, immutable), không chỉ bằng test.
+1. Compute the expected result via a clear sequential procedure or independent exact formula.
+2. Run the reduction tree with threshold=1, 2, 3, ... to vary tree shapes.
+3. Test empty, single-element, odd-length, duplicate-filled, negative, and extreme values.
+4. Check outputs and ensure the input is unmodified.
+5. Guard against side effects or races in the operator by design (pure, immutable), not by tests alone.
 
-Nếu API chạy với nhiều worker, có thể lặp lại cùng input để kiểm **tính tái lập**, nhưng với floating point phải phân biệt việc khác kết quả giữa các kiểu nhóm với data race.
+If an API runs with multiple workers, repeat the same input to check **reproducibility**, distinguishing floating-point grouping differences from data races.
 
-**Không đồng nhất** “same result in many random runs” với “mathematically associative”. Cần giải thích bằng luật đại số và tài liệu kiểu dữ liệu.
+**Do not equate** "same result in many random runs" with "mathematically associative." Justify via algebraic laws and data-type specifications.
 
-## 18. Reduce, map-reduce, scan và collect khác nhau ở đâu?
+## 18. How Do Reduce, Map-Reduce, Scan, and Collect Differ?
 
 ### Reduce
 
-Từ n phần tử tạo **một giá trị**:
+Turns n elements into **one value**:
 
 `[3,−2,7,4] → 12`.
 
-### Map rồi reduce
+### Map Then Reduce
 
-Chuyển từng phần tử thành một giá trị trung gian, rồi gộp:
+Transforms each element into an intermediate value, then combines them:
 
-`x → Summary(1,x,x,x)`, sau đó reduce bằng `Summary.merge`.
+`x → Summary(1,x,x,x)`, then reduce using `Summary.merge`.
 
-Cách này phù hợp cho thống kê, histogram và nhiều bài xử lý dữ liệu. Phép map phải có tính độc lập thích hợp nếu muốn chạy trên các phần tử song song.
+This suits statistics, histograms, and many data-processing pipelines. The map step must be suitably independent to run across elements in parallel.
 
-### Scan (prefix reduction)
+### Scan (Prefix Reduction)
 
-Scan trả **mọi kết quả tiền tố**, không chỉ kết quả cuối:
+Scan returns **all prefix results**, not just the final value:
 
 `[3,−2,7,4] → [3,1,8,12]`
 
-với phép cộng và kiểu exclusive/inclusive được định nghĩa rõ. Thuật toán scan song song thường gồm nhiều pha (upsweep/downsweep hoặc biến thể) và xử lý chi tiết vị trí output; **không phải** chỉ đổi tên reduce.
+under addition with clearly defined exclusive/inclusive semantics. Parallel scan algorithms typically have multiple phases (upsweep/downsweep or variants) and manage output indices carefully; scan is **not** just a renamed reduce.
 
 ### Collect
 
-Thu thập các phần tử thành một container mutable, ví dụ list, map hoặc bảng đếm. Java `Collector` định nghĩa supplier, accumulator và combiner. Đừng nhét một `ArrayList` dùng chung vào `Stream.reduce` rồi sửa nó từ các worker.
+Gathers elements into a mutable container such as a list, map, or frequency table. Java's `Collector` defines supplier, accumulator, and combiner. Never pass a single shared `ArrayList` into `Stream.reduce` and mutate it from workers.
 
-### All-reduce trong hệ phân tán
+### All-Reduce in Distributed Systems
 
-All-reduce không chỉ tính một giá trị tổng hợp mà còn **phân phối kết quả tới các participant**. Về mặt đại số vẫn cần operator phù hợp, nhưng còn có chi phí mạng, đồng bộ và lỗi nút. Một thuật toán tree reduce nội bộ JVM không tự bao hàm tính đúng của cơ chế retry trong hệ phân tán.
+All-reduce not only computes an aggregate but **distributes the result back to all participants**. Algebraically it still requires a suitable operator, plus network, synchronization, and node-failure handling. An intra-JVM tree reduce does not cover retry correctness in distributed deployments.
 
-## 19. Cách thiết kế phép gộp đúng từ bài toán
+## 19. Designing a Correct Combining Operator from Problem Requirements
 
-Trước khi chọn `parallelStream` hoặc `ForkJoinPool`, hãy viết rõ:
+Before choosing `parallelStream` or `ForkJoinPool`, write down explicitly:
 
-1. **Miền S** của kết quả từng đoạn là gì?
-2. **Identity e** là gì, có đúng ở hai phía không?
-3. **Combine op** có kết hợp không?
-4. Có bắt buộc giữ **thứ tự input** không?
-5. Nếu có phép map từ input thành S, map có xử lý độc lập được không?
-6. Phép toán có **side effect** hoặc sửa object đầu vào không?
-7. Dữ liệu rỗng xử lý ra sao?
-8. Kết quả yêu cầu chính xác toán học hay chỉ gần đúng trong sai số?
-9. Nếu chạy phân tán hoặc GPU, engine có thể hoán vị phần tử không?
-10. Chi phí combine có hằng số không hay tỷ lệ với kích thước dữ liệu?
+1. What is the **domain S** of segment results?
+2. What is the **identity e**, and does it hold on both sides?
+3. Is the **combine operator** genuinely associative?
+4. Must **input order** be preserved?
+5. If mapping inputs into S, can the map run independently?
+6. Does the operation have **side effects** or mutate input objects?
+7. How is the empty sequence handled?
+8. Does the result require mathematical exactness or bounded approximation?
+9. When running distributed or on GPU, might the engine permute elements?
+10. Is combine cost constant or proportional to data size?
 
-### Ví dụ: trung bình và phương sai
+### Example: Mean and Variance
 
-**Trung bình** không nên gộp bằng avg(avg(a),avg(b)) nếu số lượng phần tử mỗi nhóm khác nhau. Dùng `(sum,count)` rồi chia cuối.
+**Mean** should not be combined as `avg(avg(a),avg(b))` when group sizes differ. Use `(sum,count)` and divide at the end.
 
-**Phương sai** cũng cần một trạng thái tổng hợp có luật kết hợp đúng, ví dụ giữ `(count,sum,sumSquares)` khi miền số học và độ ổn định số cho phép, hoặc dùng phép gộp thống kê trực tuyến có trọng số như thuật toán Chan–Golub–LeVeque với phân tích làm tròn phù hợp. Không tự gộp hai phương sai bằng trung bình cộng đơn giản nếu nhóm có kích thước/mean khác nhau.
+**Variance** also needs an associative summary state, such as maintaining `(count,sum,sumSquares)` when numeric range and stability permit, or using a weighted online merge like the Chan–Golub–LeVeque algorithm with appropriate rounding analysis. Never merge two variances by a simple unweighted average when group sizes or means differ.
 
-### Ví dụ: top-k
+### Example: Top-k
 
-Một trạng thái đoạn có thể là danh sách k phần tử lớn nhất; combiner lấy top-k của hợp hai danh sách. Có thể xây luật kết hợp nếu **thứ tự ưu tiên và xử lý tie được xác định nhất quán**, nhưng chi phí combine là O(k log k) hay O(k) tùy cách cài, không phải O(1).
+A segment state can be a list of the k largest items; the combiner keeps the top-k from the union of two lists. This can be made associative if **priority order and tie-breaking are defined consistently**, though combine costs O(k log k) or O(k) depending on implementation, not O(1).
 
-### Ví dụ: boolean
+### Example: Boolean
 
-Phép AND có identity `true`, OR có identity `false`; cả hai kết hợp và giao hoán. Trong một số chương trình, short-circuit và side effects có thể khiến “evaluate every operand in parallel” khác hành vi tuần tự mặc dù **giá trị boolean cuối** như nhau. Điều kiện đúng về **giá trị** không tự đảm bảo số lần thực thi mọi hiệu ứng phụ.
+AND has identity `true`; OR has identity `false`; both are associative and commutative. In some programs, short-circuiting and side effects make "evaluate every operand in parallel" differ from sequential behavior even when the **final boolean value** matches. Value correctness alone does not preserve how many times side effects execute.
 
-## 20. Các lỗi thường gặp
+## 20. Common Mistakes
 
-1. Gọi phép trừ là kết hợp vì nó là phép toán nhị phân.
-2. Dùng identity=0 cho tích thay vì identity=1.
-3. Dùng identity không thỏa cả bên trái và bên phải.
-4. Quên xử lý dãy rỗng.
-5. Nhầm associativity với commutativity.
-6. Gộp nửa phải trước nửa trái khi dùng phép nối chuỗi.
-7. Gộp theo thứ tự task hoàn thành dù operator không giao hoán.
-8. Giả định `String::concat` giao hoán.
-9. Giả định nhân ma trận giao hoán.
-10. Tính trung bình bằng trung bình hai trung bình mà bỏ qua trọng số.
-11. Dùng state mutable chia sẻ giữa nhiều worker làm accumulator.
-12. Sửa input từ combine mà không đồng bộ.
-13. Cho side effect vào combine, rồi ngạc nhiên khi số lần gọi/thứ tự thay đổi.
-14. Từ kết quả thử vài lần suy ra phép toán kết hợp cho mọi input.
-15. Dùng phép cộng double và yêu cầu luôn giống fold trái từng bit.
-16. Không xét NaN, Infinity và ±0 khi làm reduction số thực.
-17. Dùng long cho tổng vượt miền nhưng báo “tổng chính xác toán học”.
-18. Cho `Math.addExact` vào cây nhưng không phân tích overflow ở bước trung gian.
-19. Dùng `parallelStream().forEach` rồi giả định nó giữ encounter order.
-20. Gọi reduce tạo một output là prefix scan.
-21. Dùng `Stream.reduce` để xây một `ArrayList` mutable identity dùng chung.
-22. Kết hợp hai accumulator có cùng tham chiếu mà tưởng là hai giá trị độc lập.
-23. Chia task quá nhỏ, để overhead vượt thời gian tính hữu ích.
-24. Chia quá ít task, không khai thác được nhiều lõi.
-25. Đo speedup không có warmup, đo lệch vì JIT/GC.
-26. Chỉ đo CPU mà bỏ memory bandwidth, cache misses và allocation.
-27. Dùng phép nối chuỗi tốn O(length) nhưng tính span theo phép gộp O(1).
-28. Cho rằng parallel reduction làm work giảm xuống O(log n).
-29. Không kiểm chứng lại thứ tự ghép sau khi thay scheduler.
-30. Không có oracle độc lập cho kết quả nhóm khác.
-31. Không thử input kích thước 0,1,2 và kích thước lẻ.
-32. Trong hệ phân tán, cho rằng associativity cũng bảo đảm không đếm trùng sau retry.
-33. Không định nghĩa rõ kiểu/miền mà phép toán thực sự kết hợp.
-34. Đổi cách nhóm làm số thực lệch rồi vội kết luận có race.
-35. Dùng một kết quả benchmark làm bảo đảm nhanh hơn cho mọi máy.
-36. Không ghi rõ threshold, số worker và kiểu accumulator khi so sánh kết quả.
+1. Calling subtraction associative just because it is a binary operator.
+2. Using identity=0 for multiplication instead of identity=1.
+3. Using an identity that fails on either the left or the right.
+4. Forgetting to handle empty sequences.
+5. Confusing associativity with commutativity.
+6. Merging the right half before the left half during string concatenation.
+7. Combining in task completion order when the operator is non-commutative.
+8. Assuming `String::concat` is commutative.
+9. Assuming matrix multiplication is commutative.
+10. Computing averages by averaging two averages without weights.
+11. Sharing mutable accumulator state across workers.
+12. Mutating inputs inside `combine` without synchronization.
+13. Putting side effects inside `combine` and being surprised when call counts or order change.
+14. Inferring general associativity from a handful of successful test runs.
+15. Using `double` addition and demanding bitwise equality with left fold.
+16. Ignoring `NaN`, `Infinity`, and `±0` in floating-point reductions.
+17. Using `long` for overflowing sums while claiming "exact mathematical sum."
+18. Adding `Math.addExact` to a tree without analyzing intermediate overflows.
+19. Using `parallelStream().forEach` and assuming it preserves encounter order.
+20. Calling a single-output reduction a prefix scan.
+21. Passing a shared mutable `ArrayList` identity to `Stream.reduce`.
+22. Combining two accumulators that alias the same reference while assuming independence.
+23. Making tasks too small so overhead exceeds useful work.
+24. Creating too few tasks, underutilizing cores.
+25. Measuring speedup without warm-up, skewing numbers with JIT/GC.
+26. Measuring CPU alone while ignoring memory bandwidth, cache misses, and allocation.
+27. Using O(length) string concatenation while assuming O(1) combine span.
+28. Claiming parallel reduction lowers total work to O(log n).
+29. Failing to re-verify merge order after changing schedulers.
+30. Lacking an independent oracle for alternative groupings.
+31. Skipping inputs of size 0, 1, 2, and odd lengths.
+32. Assuming associativity prevents double-counting on retries in distributed systems.
+33. Leaving the domain/type where the operator is associative undefined.
+34. Blaming a floating-point grouping difference on a race condition.
+35. Treating a single benchmark result as a universal speed guarantee across machines.
+36. Omitting threshold, worker count, and accumulator type when comparing results.
 
-## 21. Bài tập có lời giải
+## 21. Exercises with Solutions
 
-**Bài 1.** Reduce làm gì? **Đáp án:** gộp dãy nhiều phần tử thành một kết quả tổng hợp.
+**Exercise 1.** What does reduce do? **Answer:** combines a sequence of elements into one aggregated result.
 
-**Bài 2.** Fold tuần tự khác tree reduction ở điểm nào? **Đáp án:** fold có chuỗi phụ thuộc tuyến tính, tree có thể tính hai nửa độc lập rồi gộp.
+**Exercise 2.** How does sequential fold differ from tree reduction? **Answer:** fold has a linear dependency chain; a tree computes halves independently and combines them.
 
-**Bài 3.** Tính kết hợp có công thức gì? **Đáp án:** `(a⊗b)⊗c=a⊗(b⊗c)`.
+**Exercise 3.** What is the associativity equation? **Answer:** `(a⊗b)⊗c=a⊗(b⊗c)`.
 
-**Bài 4.** Giao hoán có công thức gì? **Đáp án:** `a⊗b=b⊗a`.
+**Exercise 4.** What is the commutativity equation? **Answer:** `a⊗b=b⊗a`.
 
-**Bài 5.** Cần giao hoán để đổi vị trí hai phần tử không? **Đáp án:** cần, hoặc phải chứng minh một đặc tính khác bảo toàn kết quả.
+**Exercise 5.** Is commutativity needed to swap two elements' positions? **Answer:** yes, unless another property is proven to preserve the result.
 
-**Bài 6.** Chia dãy thành hai đoạn liên tiếp, ghép trái trước phải, có bắt buộc giao hoán không? **Đáp án:** không; kết hợp với identity đủ cho đổi nhóm.
+**Exercise 6.** Splitting a sequence into two contiguous segments and merging left-before-right—is commutativity required? **Answer:** no; associativity and identity suffice for re-parenthesization.
 
-**Bài 7.** Identity cho phép cộng? **Đáp án:** 0.
+**Exercise 7.** Identity for addition? **Answer:** 0.
 
-**Bài 8.** Identity cho phép nhân? **Đáp án:** 1.
+**Exercise 8.** Identity for multiplication? **Answer:** 1.
 
-**Bài 9.** Identity cho nối chuỗi? **Đáp án:** chuỗi rỗng.
+**Exercise 9.** Identity for string concatenation? **Answer:** the empty string `""`.
 
-**Bài 10.** Identity của nhân ma trận vuông? **Đáp án:** ma trận đơn vị I.
+**Exercise 10.** Identity for square matrix multiplication? **Answer:** the identity matrix I.
 
-**Bài 11.** Một monoid cần điều kiện nào? **Đáp án:** miền đóng, operator kết hợp, tồn tại identity hai phía.
+**Exercise 11.** What conditions define a monoid? **Answer:** closed domain, associative operator, and a two-sided identity.
 
-**Bài 12.** Kết quả reduce tổng của []? **Đáp án:** 0.
+**Exercise 12.** Sum reduction of `[]`? **Answer:** 0.
 
-**Bài 13.** Kết quả reduce tích của []? **Đáp án:** 1.
+**Exercise 13.** Product reduction of `[]`? **Answer:** 1.
 
-**Bài 14.** Vì sao min của [] không được in như một giá trị thật? **Đáp án:** không có phần tử nhỏ nhất; sentinel chỉ là identity kỹ thuật.
+**Exercise 14.** Why must min of `[]` not be printed as a real value? **Answer:** there is no minimum element; the sentinel is purely a technical identity.
 
-**Bài 15.** Tổng [3,−2,7,4]? **Đáp án:** 12.
+**Exercise 15.** Sum of `[3,−2,7,4]`? **Answer:** 12.
 
-**Bài 16.** Tích [2,3,4]? **Đáp án:** 24.
+**Exercise 16.** Product of `[2,3,4]`? **Answer:** 24.
 
-**Bài 17.** Rút gọn nối ["An"," ","Binh","!"] giữ thứ tự? **Đáp án:** "An Binh!".
+**Exercise 17.** Ordered concatenation reduction of `["An"," ","Binh","!"]`? **Answer:** `"An Binh!"`.
 
-**Bài 18.** Nối chuỗi có kết hợp không? **Đáp án:** có, nếu giữ thứ tự.
+**Exercise 18.** Is string concatenation associative? **Answer:** yes, when order is preserved.
 
-**Bài 19.** Nối chuỗi có giao hoán không? **Đáp án:** không.
+**Exercise 19.** Is string concatenation commutative? **Answer:** no.
 
-**Bài 20.** `(20−5)−2` bằng bao nhiêu? **Đáp án:** 13.
+**Exercise 20.** What is `(20−5)−2`? **Answer:** 13.
 
-**Bài 21.** `20−(5−2)` bằng bao nhiêu? **Đáp án:** 17.
+**Exercise 21.** What is `20−(5−2)`? **Answer:** 17.
 
-**Bài 22.** Fold từ 0 phép trừ trên [20,5,2,1]? **Đáp án:** −28.
+**Exercise 22.** Left fold of subtraction from 0 on `[20,5,2,1]`? **Answer:** −28.
 
-**Bài 23.** Cây hai lá [20,5] và [2,1] với identity giả 0 và phép trừ? **Đáp án:** −22, minh họa sai điều kiện reduce.
+**Exercise 23.** Two-leaf tree `[20,5]` and `[2,1]` with bogus identity 0 and subtraction? **Answer:** −22, illustrating violated reduction preconditions.
 
-**Bài 24.** Cách đúng để parallelize average? **Đáp án:** reduce (sum,count), chia sau khi gộp và kiểm count>0.
+**Exercise 24.** Proper way to parallelize an average? **Answer:** reduce `(sum,count)`, divide after merging, and check count>0.
 
-**Bài 25.** `avg(avg(1,3),9)` bằng gì? **Đáp án:** 5.5, khác avg thật của [1,3,9] là 13/3.
+**Exercise 25.** What is `avg(avg(1,3),9)`? **Answer:** 5.5, different from the true average of `[1,3,9]`, which is 13/3.
 
-**Bài 26.** Nguyên nhân `1e16+(-1e16+1)` khác cách nhóm trái? **Đáp án:** mất 1 do làm tròn double ở nhánh trong.
+**Exercise 26.** Why does `1e16+(-1e16+1)` differ from left grouping? **Answer:** 1 is lost to `double` rounding in the inner addition.
 
-**Bài 27.** Fold trái double [1e16,−1e16,1.0] thường cho gì trên Java? **Đáp án:** 1.0.
+**Exercise 27.** What does left fold of `double` `[1e16,−1e16,1.0]` typically give in Java? **Answer:** 1.0.
 
-**Bài 28.** Cây chia nửa như demo cho gì? **Đáp án:** 0.0.
+**Exercise 28.** What does the half-splitting tree in the demo give? **Answer:** 0.0.
 
-**Bài 29.** `BigInteger::add` hữu ích ở điểm nào? **Đáp án:** tổng số nguyên không overflow theo miền BigInteger, nên associativity toán học được giữ.
+**Exercise 29.** Why is `BigInteger::add` helpful here? **Answer:** integer sums do not overflow within `BigInteger`'s arbitrary precision, preserving mathematical associativity.
 
-**Bài 30.** Long overflow có làm phép cộng Java không kết hợp về bit pattern không? **Đáp án:** không; phép cộng modulo \(2^{64}\) vẫn kết hợp, nhưng có thể sai tổng toán học mong muốn.
+**Exercise 30.** Does `long` overflow make Java addition non-associative in bit patterns? **Answer:** no; addition modulo \(2^{64}\) stays associative, though it may fail the intended mathematical sum.
 
-**Bài 31.** Với A=[[1,2],[0,1]] và B=[[1,0],[3,1]], AB là gì? **Đáp án:** [[7,2],[3,1]].
+**Exercise 31.** For A=[[1,2],[0,1]] and B=[[1,0],[3,1]], what is AB? **Answer:** [[7,2],[3,1]].
 
-**Bài 32.** BA là gì? **Đáp án:** [[1,2],[3,7]]; AB≠BA.
+**Exercise 32.** What is BA? **Answer:** [[1,2],[3,7]]; AB≠BA.
 
-**Bài 33.** ABA là gì? **Đáp án:** [[7,16],[3,7]].
+**Exercise 33.** What is ABA? **Answer:** [[7,16],[3,7]].
 
-**Bài 34.** Summary của [3,−2,7,4]? **Đáp án:** count4,sum12,min−2,max7.
+**Exercise 34.** Summary of `[3,−2,7,4]`? **Answer:** count 4, sum 12, min −2, max 7.
 
-**Bài 35.** Summary empty có count? **Đáp án:** 0, cần phân biệt min/max sentinel với dữ liệu thật.
+**Exercise 35.** What count does an empty Summary have? **Answer:** 0; sentinels for min/max must be distinguished from real data.
 
-**Bài 36.** Với n lớn, mỗi combine O(1), work của balanced reduction? **Đáp án:** Θ(n).
+**Exercise 36.** For large n and O(1) combine, what is the work of balanced reduction? **Answer:** \(\Theta(n)\).
 
-**Bài 37.** Span lý tưởng của tree reduction với leaf size1? **Đáp án:** Θ(log n).
+**Exercise 37.** Ideal span of tree reduction with leaf size 1? **Answer:** \(\Theta(\log n)\).
 
-**Bài 38.** Với leaf threshold t, span lý tưởng cỡ gì? **Đáp án:** O(t+log(n/t)) khi n>t.
+**Exercise 38.** Ideal span with leaf threshold t? **Answer:** O(t+log(n/t)) when n>t.
 
-**Bài 39.** Vì sao nhiều task chưa chắc nhanh hơn? **Đáp án:** overhead fork/join, allocation, contention và memory bandwidth.
+**Exercise 39.** Why might more tasks not run faster? **Answer:** fork/join, allocation, contention, and memory bandwidth overhead.
 
-**Bài 40.** `reduce` và `scan` khác nhau thế nào? **Đáp án:** reduce cho một aggregate; scan trả các aggregate tiền tố.
+**Exercise 40.** How do `reduce` and `scan` differ? **Answer:** `reduce` produces one aggregate; `scan` returns all prefix aggregates.
 
-**Bài 41.** `parallelStream().forEach` có bảo đảm encounter order? **Đáp án:** không.
+**Exercise 41.** Does `parallelStream().forEach` guarantee encounter order? **Answer:** no.
 
-**Bài 42.** Có nên dùng cùng một mutable ArrayList identity cho parallel reduce? **Đáp án:** không; có nguy cơ aliasing, race và vi phạm identity.
+**Exercise 42.** Should one shared mutable `ArrayList` identity be used in parallel reduce? **Answer:** no; aliasing, races, and identity violations can occur.
 
-**Bài 43.** Associativity có loại trùng sự kiện khi retry trong hệ phân tán không? **Đáp án:** không; cần idempotence/dedup/exactly-once riêng.
+**Exercise 43.** Does associativity eliminate duplicate event counts on retries in distributed systems? **Answer:** no; idempotence, deduplication, or exactly-once mechanisms are required separately.
 
-**Bài 44.** Kiểm thử 500 input chứng minh operator kết hợp cho mọi giá trị chưa? **Đáp án:** chưa; phải chứng minh luật hoặc nêu phạm vi bảo đảm.
+**Exercise 44.** Does testing 500 inputs prove an operator is associative for all values? **Answer:** no; you must prove the law or state the guaranteed domain.
 
-## 22. Checklist trước khi triển khai parallel reduction
+## 22. Pre-Implementation Checklist for Parallel Reduction
 
-1. Đã xác định chính xác miền giá trị S và phép gộp chưa?
-2. Phép gộp có đóng trên S và kết hợp thật sự không?
-3. Identity e có đúng ở **cả bên trái và bên phải**?
-4. Dãy rỗng và dãy một phần tử có kết quả đúng?
-5. Có cần giữ **encounter order** của input?
-6. Nếu không giữ thứ tự, phép toán có giao hoán không?
-7. Mọi task có chỉ đọc input bất biến trong lúc chạy?
-8. Accumulator và kết quả cục bộ có độc lập, không bị chia sẻ mutable object?
-9. Combine có pure/thread-safe, không side effect ngoài ý muốn?
-10. Đã tách average ra thành `(sum,count)` hay một summary kết hợp đúng?
-11. Có xử lý min/max rỗng mà không lộ sentinel giả?
-12. Có hiểu giới hạn associativity của double/float IEEE 754?
-13. Có chính sách rõ về NaN, ±∞ và ±0?
-14. Tổng có thể overflow kiểu số nguyên đang dùng không?
-15. Nếu yêu cầu chính xác, đã dùng BigInteger/BigDecimal hoặc chứng minh giới hạn?
-16. Cây có ghép **trái trước phải** khi phép toán không giao hoán?
-17. Threshold có ≥1 và tránh tạo quá nhiều task nhỏ?
-18. Có kiểm tra fork/join không deadlock hoặc giữ tham chiếu mutable?
-19. Có kiểm thử với oracle độc lập và nhiều threshold?
-20. Có test input rỗng, số lẻ, số âm, cực trị và các thứ tự xấu?
-21. Có tách unit test đại số khỏi benchmark hiệu năng?
-22. Có so work, span, overhead thực tế thay vì chỉ đếm task?
-23. Nếu chạy Java Stream, đã dùng đúng contract reduce/collect?
-24. Nếu chạy phân tán, đã tính đến lỗi nút, retry, duplicate và thứ tự merge?
-25. Đã phân biệt reduce một giá trị với scan prefix nhiều giá trị?
-26. Có mô tả rõ khi nào kết quả chỉ gần đúng do floating point?
+1. Have you precisely defined the value domain S and combining operator?
+2. Is the combining operator closed on S and genuinely associative?
+3. Does identity e hold on **both the left and the right**?
+4. Do empty and single-element sequences produce valid results?
+5. Must **encounter order** of inputs be preserved?
+6. If order is not preserved, is the operator commutative?
+7. Do all tasks only read immutable input during execution?
+8. Are accumulators and local results independent, with no shared mutable objects?
+9. Is `combine` pure/thread-safe without unintended side effects?
+10. Have averages been split into `(sum,count)` or an associative summary?
+11. Are empty min/max handled without exposing bogus sentinels?
+12. Are IEEE 754 `double`/`float` associativity limits understood?
+13. Is there an explicit policy for `NaN`, `±∞`, and `±0`?
+14. Can sums overflow the chosen integer type?
+15. If exactness is required, is `BigInteger`/`BigDecimal` used or bounds proven?
+16. Does the tree merge **left before right** when the operator is non-commutative?
+17. Is threshold ≥1 and large enough to avoid excessive tiny tasks?
+18. Have fork/join paths been checked against deadlocks or shared mutable references?
+19. Is the implementation tested against an independent oracle across multiple thresholds?
+20. Are empty, odd-length, negative, extreme, and adversarial-order inputs tested?
+21. Are algebraic unit tests separated from performance benchmarks?
+22. Are work, span, and practical overhead compared rather than just counting tasks?
+23. If using Java Streams, are `reduce`/`collect` contracts obeyed?
+24. If distributed, are node failures, retries, duplicates, and merge order addressed?
+25. Is single-value reduction distinguished from multi-value prefix scan?
+26. Is it documented when floating-point results are approximate?
 
-**Kết luận:** parallel reduction có thể đổi một chuỗi phụ thuộc tuyến tính thành cây có span \(O(\log n)\) khi combine O(1) và các lá đủ nhỏ. Điều kiện đảm bảo tính đúng theo phép đổi ngoặc là **tính kết hợp**, cùng **identity hai phía** để xử lý nhánh rỗng. **Giao hoán chỉ cần khi cho phép đổi thứ tự phần tử**; nếu ghép đúng trái–phải thì nối chuỗi và nhân ma trận vẫn có thể rút gọn song song. Phép trừ, trung bình hai nhóm không có trọng số và phép cộng double làm tròn là những cảnh báo điển hình. Cần thiết kế operator theo đại số, tách side effect, dùng oracle để test và đo hiệu năng thực tế trước khi kết luận về speedup.
+**Conclusion:** parallel reduction can turn a linear dependency chain into a tree with \(O(\log n)\) span when combine is O(1) and leaves are bounded. Correctness under re-parenthesization requires **associativity**, plus a **two-sided identity** to handle empty branches. **Commutativity is needed only when element reordering is allowed**; merging left-before-right still allows string concatenation and matrix multiplication to be reduced in parallel. Subtraction, unweighted averages of averages, and rounding `double` addition are classic pitfalls. Design operators algebraically, isolate side effects, test against oracles, and benchmark in reality before claiming speedup.

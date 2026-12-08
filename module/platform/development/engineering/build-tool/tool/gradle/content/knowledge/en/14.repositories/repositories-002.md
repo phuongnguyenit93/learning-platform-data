@@ -1,21 +1,21 @@
-# Cấu hình repositories và pluginManagement.repositories trong Gradle
+# Configuring `repositories` and `pluginManagement.repositories` in Gradle
 
-Khi khai báo một thư viện Java bằng `implementation 'com.google.guava:guava:33.2.1-jre'`, Gradle cần một **repository chứa thư viện** để tìm metadata và JAR. Khi áp dụng plugin ngoài bằng `plugins { id 'com.gradleup.shadow' version '8.3.4' }`, Gradle cần một **repository để giải quyết plugin**. Hai việc đều gọi là “tìm dependency”, nhưng được thực hiện bằng **hai phạm vi kho khác nhau**. Chỉ thêm `mavenCentral()` vào `repositories {}` không có nghĩa plugin được tìm ở đó; chỉ thêm `gradlePluginPortal()` vào `pluginManagement.repositories {}` cũng không cung cấp repository cho `implementation` của ứng dụng.
+When declaring a Java library with `implementation 'com.google.guava:guava:33.2.1-jre'`, Gradle needs a **library repository** to locate metadata and the JAR. When applying an external plugin with `plugins { id 'com.gradleup.shadow' version '8.3.4' }`, Gradle needs a **plugin resolution repository**. Both actions are casually called "finding dependencies", yet they are performed using **two different repository scopes**. Simply adding `mavenCentral()` to `repositories {}` does not mean plugins will be searched there; simply adding `gradlePluginPortal()` to `pluginManagement.repositories {}` does not provide a repository for the application's `implementation` dependencies either.
 
-Bài học thuộc nhóm **Kho thư viện** của Gradle, tập trung vào:
+This lesson belongs to Gradle's **Repositories** group, focusing on:
 
-1. Phân biệt `repositories {}` trong `build.gradle(.kts)`, `dependencyResolutionManagement.repositories {}` trong settings và `pluginManagement.repositories {}`.
-2. Hiểu cách Gradle tìm plugin theo plugin ID/version, plugin marker artifact, nguồn plugin mặc định và cách cấu hình kho riêng.
-3. Biết ảnh hưởng của thứ tự repository, repository mode, multi-project và kho chỉ dành cho buildscript/publishing.
-4. Cấu hình Maven Central, Gradle Plugin Portal, Google Maven, Maven/Ivy hoặc kho nội bộ; dùng thông tin xác thực và bộ lọc an toàn.
-5. Chạy một dự án Java 17 có **plugin ngoài** và **dependency thư viện ngoài** để thấy hai phạm vi hoạt động độc lập.
-6. Chẩn đoán các lỗi “Plugin not found”, “Could not find dependency”, mã 401/403, lỗi cấu hình do `FAIL_ON_PROJECT_REPOS`.
+1. Distinguishing `repositories {}` in `build.gradle(.kts)`, `dependencyResolutionManagement.repositories {}` in settings, and `pluginManagement.repositories {}`.
+2. Understanding how Gradle looks up plugins by plugin ID/version, plugin marker artifacts, default plugin sources, and configuring private repositories.
+3. Knowing the impact of repository order, repository modes, multi-project setups, and repositories dedicated only to buildscript/publishing.
+4. Configuring Maven Central, Gradle Plugin Portal, Google Maven, Maven/Ivy, or internal repositories; using credentials and safe filters.
+5. Running a Java 17 project with an **external plugin** and an **external library dependency** to observe the two scopes operating independently.
+6. Diagnosing "Plugin not found", "Could not find dependency", 401/403 status codes, and configuration errors caused by `FAIL_ON_PROJECT_REPOS`.
 
-Các ví dụ dùng Gradle Wrapper. Cú pháp Groovy DSL (`settings.gradle`, `build.gradle`) được ưu tiên; phần Kotlin DSL (`.kts`) được trình bày riêng. Khi dự án dùng một phiên bản Gradle cố định, hãy đối chiếu tài liệu theo phiên bản Wrapper với `./gradlew --version`.
+The examples use the Gradle Wrapper. Groovy DSL syntax (`settings.gradle`, `build.gradle`) is shown first; Kotlin DSL (`.kts`) equivalents are presented separately. When a project uses a fixed Gradle version, check the documentation matching the Wrapper version via `./gradlew --version`.
 
-## 1. Repository là gì? Vì sao phải khai báo?
+## 1. What Is a Repository? Why Must It Be Declared?
 
-**Repository (kho artifact)** là nơi Gradle tìm metadata và các file của module: JAR, AAR, POM, Ivy descriptor, plugin marker hoặc plugin implementation. Khi khai báo:
+A **repository (artifact repository)** is where Gradle looks for module metadata and files: JAR, AAR, POM, Ivy descriptor, plugin marker, or plugin implementation. When declaring:
 
 ```groovy
 dependencies {
@@ -23,7 +23,7 @@ dependencies {
 }
 ```
 
-đoạn trên mô tả **tọa độ module** `group:name:version`, không chỉ rõ tải ở đâu. Repository cung cấp vị trí để Gradle tra cứu module đó:
+the snippet above describes the **module coordinates** `group:name:version`, without specifying where to download them. Repositories provide the locations where Gradle looks up that module:
 
 ```groovy
 repositories {
@@ -31,23 +31,23 @@ repositories {
 }
 ```
 
-Gradle **không tự thêm một project dependency repository** cho mọi project. Nếu không có repository phù hợp, `implementation` có thể được khai báo thành công ở configuration time nhưng fail lúc cấu hình dependency được giải quyết, như khi chạy `compileJava`.
+Gradle **does not automatically add a project dependency repository** for every project. Without an appropriate repository, `implementation` may be declared successfully at configuration time but fail when the dependency configuration is resolved, such as when running `compileJava`.
 
-Các kiểu kho thường gặp:
+Common repository types:
 
-| Khai báo | Dùng khi nào? | Lưu ý |
+| Declaration | When to Use | Notes |
 | --- | --- | --- |
-| `mavenCentral()` | Thư viện Java/JVM phát hành trên Maven Central | Không thay thế toàn bộ kho plugin. |
-| `gradlePluginPortal()` | Plugin được phát hành trên Gradle Plugin Portal | Thường đặt trong `pluginManagement.repositories`. |
-| `google()` | Android Gradle Plugin và thư viện Android/Google phát hành trên Google Maven | Thường đi cùng Maven Central, ở **cả phạm vi plugin và thư viện** khi cần. |
-| `maven { url = uri('https://...') }` | Kho Maven tùy chỉnh/nội bộ, mirror doanh nghiệp | Cần kiểm soát URL, credentials, content filtering. |
-| `ivy { ... }` | Kho dùng layout/metadata Ivy | Phải hiểu cách định tuyến pattern và module metadata. |
-| `mavenLocal()` | Thử artifact đã publish vào Maven Local | Hạn chế cho build tái lập; có thể vô tình dùng artifact stale từ máy cá nhân. |
-| `flatDir { dirs 'libs' }` | Trường hợp di sản với file JAR cục bộ | Ít metadata/transitive dependency; không nên là lựa chọn chính cho dependency management. |
+| `mavenCentral()` | Java/JVM libraries published to Maven Central | Does not replace all plugin repositories. |
+| `gradlePluginPortal()` | Plugins published on the Gradle Plugin Portal | Usually placed in `pluginManagement.repositories`. |
+| `google()` | Android Gradle Plugin and Android/Google libraries published on Google Maven | Often paired with Maven Central, in **both plugin and library scopes** when needed. |
+| `maven { url = uri('https://...') }` | Custom/internal Maven repositories, corporate mirrors | Requires control over URL, credentials, and content filtering. |
+| `ivy { ... }` | Repositories using Ivy layout/metadata | Must understand pattern routing and module metadata. |
+| `mavenLocal()` | Testing artifacts published to Maven Local | Unsuitable for reproducible builds; may accidentally pick up stale artifacts from a personal machine. |
+| `flatDir { dirs 'libs' }` | Legacy cases with local JAR files | Lacks metadata/transitive dependencies; should not be the primary choice for dependency management. |
 
-**Repository là nguồn tải/đọc artifact, không phải nơi khai báo tọa độ module.** Tọa độ module thuộc `dependencies {}`; danh sách kho thuộc `repositories {}` phù hợp với loại dependency.
+**A repository is a source for downloading/reading artifacts, not a place to declare module coordinates.** Module coordinates belong in `dependencies {}`; repository lists belong in the `repositories {}` block appropriate for that dependency type.
 
-## 2. Ba phạm vi repository quan trọng nhất
+## 2. The Three Most Important Repository Scopes
 
 ```mermaid
 flowchart TD
@@ -58,32 +58,32 @@ flowchart TD
     PM --> P
     DRM --> D
     PR["Project repositories { ... }"] --> D
-    PM -. "Không tự cấp kho cho implementation" .-> D
+    PM -. "Does not automatically provide repos for implementation" .-> D
 ```
 
-Đọc sơ đồ theo **vai trò**, không coi một mũi tên là mô tả toàn bộ thứ tự tính toán nội bộ:
+Read the diagram by **role**, rather than treating a single arrow as a complete description of internal evaluation order:
 
-- **`pluginManagement.repositories`**: dùng để giải quyết yêu cầu plugin qua `plugins {}` của settings/build script. Thông thường plugin ngoài có ID/version, đi qua marker artifact.
-- **`dependencyResolutionManagement.repositories`**: khai báo **repository cho dependency của các project** ở settings, có thể quản trị tập trung cho multi-project.
-- **`repositories {}` ở project**: cũng là repository cho **dependency của project**. Quyền ưu tiên so với settings tùy `repositoriesMode`.
-- **`buildscript.repositories {}`**: một phạm vi khác nữa: resolve artifact trên classpath của **chính build script**, thường gặp ở cú pháp plugin legacy.
-- **`publishing.repositories {}`**: nơi **đẩy artifact lên** khi publish; không phải nguồn mặc định để tải dependency.
+- **`pluginManagement.repositories`**: used to resolve plugin requests via `plugins {}` in settings/build scripts. Typically external plugins have an ID/version and go through a marker artifact.
+- **`dependencyResolutionManagement.repositories`**: declares **repositories for project dependencies** in settings, allowing centralized governance across multi-project builds.
+- **Project `repositories {}`**: also a repository for **project dependencies**. Precedence relative to settings depends on `repositoriesMode`.
+- **`buildscript.repositories {}`**: yet another scope: resolves artifacts on the **build script's own classpath**, commonly seen with legacy plugin syntax.
+- **`publishing.repositories {}`**: where artifacts are **uploaded** when publishing; not a default source for downloading dependencies.
 
-### Bảng so sánh
+### Comparison Table
 
-| Được khai báo ở đâu? | Tác động chủ yếu | Không nên suy luận |
+| Where Declared | Primary Effect | Do Not Infer |
 | --- | --- | --- |
-| `settings.gradle(.kts) → pluginManagement { repositories { ... } }` | Plugin resolution của `plugins {}` | Không tự cấp Maven Central cho `implementation`. |
-| `settings.gradle(.kts) → dependencyResolutionManagement { repositories { ... } }` | Dependency resolution cấp project | Không tự thay kho plugin của `plugins {}`. |
-| `build.gradle(.kts) → repositories { ... }` | Dependency resolution của project tương ứng | Không phải nơi chính để tìm plugin ngoài của `plugins {}`. |
-| `build.gradle(.kts) → buildscript { repositories { ... } }` | Dependency của buildscript classpath | Không đồng nghĩa kho của `implementation` và không thay `pluginManagement`. |
-| `publishing { repositories { ... } }` | Đích upload khi publish | Không phải danh sách kho để resolve application dependencies. |
+| `settings.gradle(.kts) -> pluginManagement { repositories { ... } }` | Plugin resolution for `plugins {}` | Does not automatically grant Maven Central to `implementation`. |
+| `settings.gradle(.kts) -> dependencyResolutionManagement { repositories { ... } }` | Project-level dependency resolution | Does not automatically replace plugin repositories for `plugins {}`. |
+| `build.gradle(.kts) -> repositories { ... }` | Dependency resolution for the corresponding project | Not the primary place to find external plugins for `plugins {}`. |
+| `build.gradle(.kts) -> buildscript { repositories { ... } }` | Buildscript classpath dependencies | Not equivalent to `implementation` repositories and does not replace `pluginManagement`. |
+| `publishing { repositories { ... } }` | Upload destination when publishing | Not a repository list for resolving application dependencies. |
 
-**Nguyên tắc:** trước khi sửa lỗi, hãy xác định Gradle đang thiếu **plugin**, **library**, **classpath buildscript** hay **publishing destination**.
+**Rule of thumb:** before fixing an error, determine whether Gradle is missing a **plugin**, a **library**, a **buildscript classpath** entry, or a **publishing destination**.
 
-## 3. `repositories {}` trong `build.gradle`: kho cho thư viện của Project
+## 3. `repositories {}` in `build.gradle`: Repository for Project Libraries
 
-Mẫu Groovy DSL một project:
+Single-project Groovy DSL pattern:
 
 ```groovy
 plugins {
@@ -100,14 +100,14 @@ dependencies {
 }
 ```
 
-Ở đây:
+Here:
 
-1. Plugin `java` là **core plugin** đi kèm Gradle nên không cần tải từ Gradle Plugin Portal.
-2. `repositories { mavenCentral() }` áp dụng cho thư viện project như Guava và JUnit.
-3. Khai báo `implementation` / `testImplementation` không tự tải JAR ngay trong lúc viết script; Gradle sẽ giải quyết khi configuration/task phù hợp cần classpath.
-4. Nếu bạn dùng plugin `application`, `java-library` hoặc Kotlin JVM, configuration name có thể khác theo plugin đã áp dụng.
+1. The `java` plugin is a **core plugin** bundled with Gradle, so it does not need to be downloaded from the Gradle Plugin Portal.
+2. `repositories { mavenCentral() }` applies to project libraries like Guava and JUnit.
+3. Declaring `implementation` / `testImplementation` does not immediately download JARs while authoring the script; Gradle resolves them when the relevant configuration/task needs the classpath.
+4. If you use `application`, `java-library`, or Kotlin JVM plugins, configuration names may vary depending on the applied plugin.
 
-Tương đương Kotlin DSL:
+Kotlin DSL equivalent:
 
 ```kotlin
 plugins {
@@ -124,11 +124,11 @@ dependencies {
 }
 ```
 
-`mavenCentral()` là API tạo repository có địa chỉ đã biết; bản thân nó **không khai báo** Guava hay JUnit. Tương tự, `dependencies {}` không thay thế việc chọn nguồn.
+`mavenCentral()` is an API that creates a repository with a well-known address; by itself, it **does not declare** Guava or JUnit. Similarly, `dependencies {}` does not replace choosing a source.
 
-### Khi nào không nên khai báo `repositories` trong từng project?
+### When Should You Avoid Declaring `repositories` in Each Project?
 
-Với multi-project build, nếu mỗi module tự ghi:
+In a multi-project build, if each module writes its own:
 
 ```groovy
 repositories {
@@ -136,19 +136,19 @@ repositories {
 }
 ```
 
-thì bạn dễ gặp:
+you can easily run into:
 
-- Lặp cấu hình ở hàng chục file.
-- Một module vô tình thêm kho không được duyệt.
-- Thứ tự repository khác nhau giữa modules.
-- Khó kiểm soát liệu một artifact nội bộ có được tải từ public repository.
-- Khó bảo đảm CI và local dùng đúng một chính sách repository.
+- Duplicated configuration across dozens of files.
+- One module accidentally adding an unapproved repository.
+- Different repository orders across modules.
+- Difficulty controlling whether an internal artifact could be fetched from a public repository.
+- Difficulty ensuring CI and local machines use the exact same repository policy.
 
-Giải pháp Gradle hiện hành là **khai báo tập trung** bằng `dependencyResolutionManagement` trong settings, kèm `repositoriesMode` phù hợp.
+The current Gradle solution is **centralized declaration** using `dependencyResolutionManagement` in settings, paired with an appropriate `repositoriesMode`.
 
-## 4. `pluginManagement.repositories {}`: kho cho plugin DSL
+## 4. `pluginManagement.repositories {}`: Repository for the Plugins DSL
 
-Đặt `pluginManagement` **ở đầu `settings.gradle` hoặc `settings.gradle.kts`**, trước `rootProject.name`, `include`, `dependencyResolutionManagement` và các logic cấu hình khác. Đó là nơi Gradle cần đọc sớm để biết **cách tìm plugin**.
+Place `pluginManagement` **at the top of `settings.gradle` or `settings.gradle.kts`**, before `rootProject.name`, `include`, `dependencyResolutionManagement`, and other configuration logic. That is where Gradle needs to read early to know **how to locate plugins**.
 
 **`settings.gradle` — Groovy DSL:**
 
@@ -174,7 +174,7 @@ pluginManagement {
 rootProject.name = "plugin-demo"
 ```
 
-Sau đó trong `build.gradle`:
+Then in `build.gradle`:
 
 ```groovy
 plugins {
@@ -183,15 +183,15 @@ plugins {
 }
 ```
 
-Giải thích:
+Explanation:
 
-- `java` là core plugin, được cung cấp bởi Gradle distribution.
-- `com.gradleup.shadow` là plugin ngoài, Gradle cần tìm bằng ID/version; phiên bản `8.3.4` được phát hành trên Plugin Portal.
-- `pluginManagement.repositories` quyết định danh sách kho để tìm plugin ngoài.
-- Không có nghĩa mọi `implementation 'group:artifact:version'` sẽ tìm qua Plugin Portal; để resolve application dependency bạn còn cần project/dependency-management repositories.
-- Với Plugin DSL, `pluginManagement` mặc định dùng **Gradle Plugin Portal** nếu bạn không chỉ định danh sách repository. Khi bạn **chủ động chỉ định** danh sách, muốn giữ Portal thì **phải khai báo `gradlePluginPortal()` rõ ràng**.
+- `java` is a core plugin, provided by the Gradle distribution.
+- `com.gradleup.shadow` is an external plugin that Gradle must look up by ID/version; version `8.3.4` is published on the Plugin Portal.
+- `pluginManagement.repositories` determines the list of repositories searched for external plugins.
+- This does not mean every `implementation 'group:artifact:version'` will be searched on the Plugin Portal; to resolve application dependencies, you still need project/dependency-management repositories.
+- With the plugins DSL, `pluginManagement` defaults to the **Gradle Plugin Portal** if you do not specify a repository list. Once you **explicitly specify** a list, if you want to keep the Portal, you **must declare `gradlePluginPortal()` explicitly**.
 
-Một cấu hình thường dùng khi tổ chức có kho plugin riêng:
+A common configuration when an organization has a private plugin repository:
 
 ```groovy
 pluginManagement {
@@ -204,9 +204,9 @@ pluginManagement {
 }
 ```
 
-Đây là **mẫu minh họa**, URL `.invalid` không phải kho đang hoạt động. Gradle sẽ thử kho tùy chỉnh theo thứ tự khai báo trước rồi mới dùng Plugin Portal khi kho trước không cung cấp module/metadata phù hợp. Đừng copy URL minh họa vào dự án thật; phải thay bằng endpoint được tổ chức cấp quyền.
+This is an **illustrative example**; the `.invalid` URL is not an active repository. Gradle will try the custom repository first in declaration order and only fall back to the Plugin Portal when the earlier repository does not provide the matching module/metadata. Do not copy illustrative URLs into real projects; replace them with endpoints authorized by your organization.
 
-### `pluginManagement` là cấu hình giải quyết plugin, không phải lệnh áp dụng plugin
+### `pluginManagement` Configures Plugin Resolution, Not Plugin Application
 
 ```groovy
 pluginManagement {
@@ -216,11 +216,11 @@ pluginManagement {
 }
 ```
 
-**Không làm plugin Shadow, Spring Boot, Kotlin hay plugin khác tự động được áp dụng.** Project cần khai báo plugin phù hợp trong `plugins {}` hoặc dùng cơ chế apply thích hợp; còn `pluginManagement.repositories` chỉ chỉ ra **cách tìm plugin được yêu cầu**.
+**Does not automatically apply Shadow, Spring Boot, Kotlin, or any other plugin.** A project must declare the appropriate plugins in `plugins {}` or use an appropriate application mechanism; `pluginManagement.repositories` only specifies **how to find requested plugins**.
 
-## 5. Vì sao plugin ngoài cần “plugin marker artifact”?
+## 5. Why Do External Plugins Need a "Plugin Marker Artifact"?
 
-Plugin DSL nhận yêu cầu dạng:
+The plugins DSL accepts requests of the form:
 
 ```groovy
 plugins {
@@ -228,28 +228,28 @@ plugins {
 }
 ```
 
-Yêu cầu trên đưa ra **plugin ID + version**, chưa phải tọa độ JAR implementation. Gradle cần một cách ánh xạ từ ID/version sang module chứa plugin implementation. Với plugin phát hành theo chuẩn, nó tìm **plugin marker artifact**, thường mang tọa độ:
+The request above specifies a **plugin ID + version**, not the implementation JAR coordinates. Gradle needs a way to map from the ID/version to the module containing the plugin implementation. For standard published plugins, it looks for a **plugin marker artifact**, typically with the coordinates:
 
 ```text
 <plugin-id>:<plugin-id>.gradle.plugin:<version>
 ```
 
-Với ví dụ:
+For the example:
 
 ```text
 com.gradleup.shadow:com.gradleup.shadow.gradle.plugin:8.3.4
 ```
 
-Marker trỏ đến module implementation; sau đó Gradle tải plugin và các dependency cần thiết theo repository đã cấu hình. Gradle Plugin Development Plugin (`java-gradle-plugin`) cùng plugin publishing thường hỗ trợ tạo marker khi publish plugin chuẩn.
+The marker points to the implementation module; Gradle then downloads the plugin and its required dependencies from the configured repositories. The Gradle Plugin Development Plugin (`java-gradle-plugin`) and plugin publishing typically handle generating the marker during standard plugin publishing.
 
-Vì vậy một kho Maven có file implementation JAR **chưa chắc dùng được với `plugins { id ... }`** nếu không chứa marker tương ứng hoặc không có resolution rule đặc biệt.
+Therefore, a Maven repository containing an implementation JAR **may not work with `plugins { id ... }`** if it lacks the corresponding marker or a special resolution rule.
 
-### Khi kho riêng không có plugin marker
+### When a Private Repository Lacks a Plugin Marker
 
-Trong settings có thể cấu hình **plugin resolution strategy** để thay ánh xạ mặc định:
+In settings, you can configure a **plugin resolution strategy** to override the default mapping:
 
 ```groovy
-// settings.gradle — minh họa, artifact nội bộ phải tồn tại thật.
+// settings.gradle — illustrative; internal artifact must actually exist.
 pluginManagement {
     repositories {
         maven {
@@ -267,13 +267,13 @@ pluginManagement {
 }
 ```
 
-Đây là **mảnh cấu hình minh họa**; `com.example.build:quality-plugin:1.2.0` và URL `.invalid` không phải artifact có thật. Nếu tổ chức publish implementation nhưng không publish marker, `useModule` cho Gradle biết module implementation cần dùng cho plugin ID đó. Bạn phải đảm bảo artifact chứa class plugin được đăng ký đúng ID và tồn tại trong repository cho plugin.
+This is an **illustrative configuration snippet**; `com.example.build:quality-plugin:1.2.0` and the `.invalid` URL are not real artifacts. If your organization publishes the implementation without publishing a marker, `useModule` tells Gradle which implementation module to use for that plugin ID. You must ensure the artifact contains the plugin class registered under that exact ID and exists in the plugin repository.
 
-**Không dùng `resolutionStrategy.eachPlugin` như một bản vá tùy tiện** mỗi khi thiếu plugin: trước tiên kiểm tra plugin ID/version chính xác, kho có marker không, quyền truy cập và cách publish plugin.
+**Do not use `resolutionStrategy.eachPlugin` as an arbitrary workaround** whenever a plugin is missing: first verify the exact plugin ID/version, whether the repository has a marker, access permissions, and how the plugin was published.
 
-## 6. Quản lý phiên bản plugin tập trung trong `pluginManagement.plugins {}`
+## 6. Centralizing Plugin Versions in `pluginManagement.plugins {}`
 
-Ngoài repositories, `pluginManagement` còn hỗ trợ khai báo phiên bản mặc định cho plugin trong cùng build:
+Besides repositories, `pluginManagement` also supports declaring default versions for plugins within the same build:
 
 **`settings.gradle`:**
 
@@ -298,20 +298,20 @@ plugins {
 }
 ```
 
-Khi version được quản lý ở settings, project có thể yêu cầu plugin theo ID mà không lặp version. Bạn vẫn phải khai báo plugin trong project mới áp dụng nó. Nếu build dùng version catalog cho plugin aliases, cần hiểu đó là **cơ chế tổ chức phiên bản/yêu cầu plugin** khác với danh sách repository; plugin alias cũng phải được resolve qua hệ thống kho plugin tương ứng.
+When versions are managed in settings, projects can request a plugin by ID without repeating the version. You still must declare the plugin in the project to apply it. If the build uses a version catalog for plugin aliases, understand that it is a **mechanism for organizing plugin versions/requests**, distinct from the repository list; plugin aliases must still be resolved through the corresponding plugin repository system.
 
-Cần phân biệt:
+Distinguish between:
 
-- `pluginManagement.plugins`: **phiên bản mặc định** cho plugin requests.
-- `pluginManagement.repositories`: **nơi tải plugin**.
-- `plugins {}` trong project: **plugin thực sự được yêu cầu/áp dụng**.
-- `dependencies {}`: **thư viện cho source/task**, không dùng để trực tiếp áp dụng plugin.
+- `pluginManagement.plugins`: **default versions** for plugin requests.
+- `pluginManagement.repositories`: **where to download plugins**.
+- `plugins {}` in a project: **the plugins actually requested/applied**.
+- `dependencies {}`: **libraries for source/tasks**, not used to directly apply plugins.
 
-Nếu nhiều module cùng dùng Shadow, Spring Boot hoặc plugin code quality, quản lý phiên bản ở một nơi giúp giảm lệch version giữa modules. Vẫn nên biết version nào được một module dùng khi nó ghi version tường minh hoặc nhận plugin theo cơ chế khác.
+If multiple modules share Shadow, Spring Boot, or a code quality plugin, managing versions in one place helps prevent version drift across modules. You should still know which version a module gets if it specifies an explicit version or receives a plugin through another mechanism.
 
-## 7. Repository cho dependency ở cấp settings: `dependencyResolutionManagement`
+## 7. Settings-Level Dependency Repositories: `dependencyResolutionManagement`
 
-Đây là điểm thường bị nhầm với `pluginManagement`:
+This is often confused with `pluginManagement`:
 
 ```groovy
 // settings.gradle
@@ -330,24 +330,24 @@ dependencyResolutionManagement {
 rootProject.name = 'centralized-repos'
 ```
 
-Hai block **song song**:
+Two **parallel** blocks:
 
-1. `pluginManagement.repositories` tìm plugin ngoài yêu cầu bởi `plugins {}`.
-2. `dependencyResolutionManagement.repositories` cung cấp kho cho `dependencies { implementation ... }` của các project.
+1. `pluginManagement.repositories` locates external plugins requested by `plugins {}`.
+2. `dependencyResolutionManagement.repositories` provides repositories for `dependencies { implementation ... }` across projects.
 
-Một project có thể không có block `repositories {}` trong `build.gradle` mà vẫn resolve Guava khi settings đã cung cấp `mavenCentral()`.
+A project can omit `repositories {}` in `build.gradle` and still resolve Guava when settings provides `mavenCentral()`.
 
-### `repositoriesMode`: ai có quyền quyết định repository của project?
+### `repositoriesMode`: Who Decides a Project's Repositories?
 
-Gradle có ba chế độ (áp dụng cho **project dependency repositories**, không phải `pluginManagement.repositories`):
+Gradle has three modes (applying to **project dependency repositories**, not `pluginManagement.repositories`):
 
-| Chế độ | Tác động khi một Project hoặc plugin khai báo repository | Khi nào phù hợp |
+| Mode | Effect When a Project or Plugin Declares a Repository | When Appropriate |
 | --- | --- | --- |
-| `RepositoriesMode.PREFER_PROJECT` | **Mặc định:** repository do project khai báo có ưu tiên so với tập settings; có thể làm settings repositories bị bỏ qua cho project đó. | Dự án cần module tự quyết kho, hoặc chuyển đổi từng phần. |
-| `RepositoriesMode.PREFER_SETTINGS` | Ưu tiên repository ở settings; repository do project/plugin khai báo bị bỏ qua và Gradle cảnh báo. | Muốn chính sách tập trung nhưng chưa khóa tuyệt đối bằng lỗi. |
-| `RepositoriesMode.FAIL_ON_PROJECT_REPOS` | Nếu project hoặc plugin khai báo repository ở cấp project, build **báo lỗi**. | CI/doanh nghiệp cần chỉ cho phép kho đã được duyệt ở settings. |
+| `RepositoriesMode.PREFER_PROJECT` | **Default:** project-declared repositories take precedence over the settings list; may cause settings repositories to be ignored for that project. | Projects where modules need to choose their own repos, or gradual migration. |
+| `RepositoriesMode.PREFER_SETTINGS` | Settings repositories take precedence; repositories declared by a project/plugin are ignored and Gradle emits a warning. | Want centralized policy without immediately breaking the build with an error. |
+| `RepositoriesMode.FAIL_ON_PROJECT_REPOS` | If a project or plugin declares a project-level repository, the build **fails with an error**. | CI/enterprises requiring only approved repositories from settings. |
 
-Cấu hình Groovy DSL:
+Groovy DSL configuration:
 
 ```groovy
 dependencyResolutionManagement {
@@ -369,22 +369,22 @@ dependencyResolutionManagement {
 }
 ```
 
-**Hệ quả thực tế:** nếu settings đã đặt `FAIL_ON_PROJECT_REPOS`, không được thêm tiếp:
+**Practical consequence:** if settings sets `FAIL_ON_PROJECT_REPOS`, do not also add:
 
 ```groovy
-// build.gradle — sẽ xung đột với FAIL_ON_PROJECT_REPOS
+// build.gradle — will conflict with FAIL_ON_PROJECT_REPOS
 repositories {
     mavenCentral()
 }
 ```
 
-Ngay cả khi là **cùng `mavenCentral()`**, lỗi vẫn có thể xảy ra vì chế độ nghiêm cấm **khai báo ở project**, không chỉ cấm URL khác. Nếu một plugin tự thêm repository, chế độ này cũng có thể báo lỗi; khi đó cần thay đổi cấu hình plugin hoặc điều chỉnh chính sách có kiểm soát.
+Even if it is the **same `mavenCentral()`**, an error can still occur because the mode forbids **project-level declarations**, not just different URLs. If a plugin adds a repository on its own, this mode can also fail the build; in that case, adjust the plugin configuration or revise the policy in a controlled way.
 
-`pluginManagement.repositories` **không có một `repositoriesMode` tương tự**. Plugin repositories của Plugin DSL được quyết định trong settings, không do từng subproject thêm `plugins.repositories`.
+`pluginManagement.repositories` **does not have a comparable `repositoriesMode`**. Plugin repositories for the plugins DSL are decided in settings, not by individual subprojects adding `plugins.repositories`.
 
-## 8. Thứ tự repository và quy tắc chọn artifact
+## 8. Repository Order and Artifact Selection Rules
 
-Giả sử project có hai repository:
+Suppose a project has two repositories:
 
 ```groovy
 repositories {
@@ -395,42 +395,42 @@ repositories {
 }
 ```
 
-Đây là ví dụ để giải thích thứ tự; URL nội bộ được thay bằng endpoint thật nếu dùng trong dự án.
+This example explains ordering; internal URLs should be replaced with real endpoints if used in a project.
 
-Gradle **xem repository theo thứ tự đã khai báo** khi tìm module/metadata. Nếu một module có metadata ở một kho, Gradle thường tiếp tục lấy những artifact của module đó từ **cùng kho**, thay vì tự động pha trộn POM của kho A với JAR cùng tọa độ của kho B. Điều này thường được gọi là tính **repository stickiness**.
+Gradle **inspects repositories in declared order** when searching for a module/metadata. If a module has metadata in one repository, Gradle generally continues fetching the module's artifacts from **that same repository**, rather than automatically mixing a POM from repo A with a JAR of the same coordinates from repo B. This is commonly referred to as **repository stickiness**.
 
-Hệ quả:
+Consequences:
 
-- Kho đứng đầu có thể chi phối module trùng tọa độ khi nó chứa metadata phù hợp.
-- Nếu kho đầu trả metadata cho module nhưng thiếu JAR, Gradle có thể thất bại tại kho đó thay vì âm thầm lấy JAR ở kho sau.
-- Một mirror trả dữ liệu stale có thể gây kết quả khác môi trường dù cùng version.
-- Việc thêm `mavenLocal()` ở đầu có thể làm một máy dùng artifact vừa publish local trong khi CI dùng artifact trên Maven Central.
-- Danh sách repo của **plugin** có thứ tự riêng; không lấy thứ tự `pluginManagement.repositories` để suy luận thứ tự resolution của `implementation`.
+- The first repository can dominate overlapping coordinates when it contains matching metadata.
+- If the first repository returns metadata for a module but is missing the JAR, Gradle may fail at that repository instead of silently pulling the JAR from a later repository.
+- A mirror serving stale data can cause different results across environments despite the same version.
+- Placing `mavenLocal()` first can cause one machine to pick up a locally published artifact while CI uses the artifact on Maven Central.
+- The **plugin** repository list has its own ordering; do not use `pluginManagement.repositories` order to infer resolution order for `implementation`.
 
-Một cách đọc đúng là: **thứ tự có ý nghĩa trong từng tập repo**, nhưng **không tồn tại một danh sách ưu tiên chung** giữa `pluginManagement`, project repository và `buildscript.repositories`.
+The right mental model is: **order matters within each repository set**, but **there is no single shared precedence list** spanning `pluginManagement`, project repositories, and `buildscript.repositories`.
 
-### Vì sao không nên thêm 10 repository “để chắc ăn”?
+### Why Shouldn't You Add 10 Repositories "Just to Be Safe"?
 
-Mỗi kho được thêm có thể:
+Every added repository can:
 
-- Tăng số yêu cầu mạng, độ trễ và rủi ro dependency resolution.
-- Gây xung đột module có cùng tọa độ ở nhiều nơi.
-- Mở thêm nguồn supply-chain không được kiểm soát.
-- Làm lỗi 401/403 khó xác định hơn khi một kho private xuất hiện không cần thiết.
-- Gây tình huống metadata từ một kho, artifact bị kỳ vọng ở kho khác.
+- Increase network requests, latency, and dependency resolution risk.
+- Cause conflicts when modules share the same coordinates across multiple locations.
+- Expose additional unvetted supply-chain sources.
+- Make 401/403 errors harder to diagnose when a private repository is queried unnecessarily.
+- Trigger scenarios where metadata comes from one repository while the artifact is expected in another.
 
-Chỉ khai báo các kho thực sự cần thiết, theo chính sách tổ chức và phạm vi artifact rõ ràng.
+Only declare the repositories genuinely needed, following organizational policy and clear artifact scoping.
 
-## 9. Ví dụ đầy đủ chạy được: một plugin ngoài + một thư viện ngoài
+## 9. Complete Runnable Example: One External Plugin + One External Library
 
-Ví dụ này cố ý dùng **hai repository khác nhau**, để chứng minh plugin và library có vòng đời resolution độc lập.
+This example deliberately uses **two different repositories** to demonstrate that plugins and libraries have independent resolution lifecycles.
 
-Điều kiện:
+Prerequisites:
 
-- Có JDK 17 và Gradle Wrapper 8.10.2 (hoặc bản Gradle tương thích với Java 17 và Shadow 8.3.4).
-- Có mạng tới **Gradle Plugin Portal** và **Maven Central**, trừ khi các artifact đã được cache.
-- Cài Java toolchain 17 hoặc cung cấp JDK 17 cho Gradle.
-- Tạo các file như sau.
+- JDK 17 and Gradle Wrapper 8.10.2 (or a Gradle version compatible with Java 17 and Shadow 8.3.4).
+- Network access to **Gradle Plugin Portal** and **Maven Central**, unless the artifacts are already cached.
+- Java 17 toolchain installed or available to Gradle.
+- Create the following files.
 
 ```text
 repositories-lab/
@@ -449,19 +449,19 @@ repositories-lab/
                 └── Main.java
 ```
 
-Nếu máy mới chỉ có Gradle cài toàn hệ thống, trong project root có thể chạy `gradle wrapper --gradle-version 8.10.2` để tạo Wrapper một lần; đưa các file Wrapper vào version control. Từ đó dùng `./gradlew` trên Linux/macOS, hoặc `gradlew.bat` trên Windows. Không thay file Wrapper bằng phiên bản ngẫu nhiên khi dự án của nhóm đã chốt version.
+If the machine only has a system-wide Gradle installation, you can run `gradle wrapper --gradle-version 8.10.2` in the project root once to generate the Wrapper; commit the Wrapper files to version control. From then on, use `./gradlew` on Linux/macOS, or `gradlew.bat` on Windows. Do not swap Wrapper files to a random version when your team has pinned a version.
 
 **`settings.gradle`:**
 
 ```groovy
-// Plugin repositories: giải quyết plugin ngoài trong plugins {}.
+// Plugin repositories: resolves external plugins in plugins {}.
 pluginManagement {
     repositories {
         gradlePluginPortal()
     }
 }
 
-// Project dependency repositories: giải quyết implementation/testImplementation.
+// Project dependency repositories: resolves implementation/testImplementation.
 dependencyResolutionManagement {
     repositoriesMode = RepositoriesMode.FAIL_ON_PROJECT_REPOS
     repositories {
@@ -490,8 +490,8 @@ application {
     mainClass = 'demo.Main'
 }
 
-// Không thêm repositories ở đây:
-// settings.gradle dùng FAIL_ON_PROJECT_REPOS.
+// Do not add repositories here:
+// settings.gradle uses FAIL_ON_PROJECT_REPOS.
 dependencies {
     implementation 'com.google.guava:guava:33.2.1-jre'
 }
@@ -515,30 +515,30 @@ public final class Main {
 }
 ```
 
-**Chạy thử từ root:**
+**Run from root:**
 
 ```bash
 ./gradlew --version
 ./gradlew -q run
 ```
 
-Khi Gradle tải được plugin và dependency, dùng Java 17 đúng cách, dòng stdout **do ứng dụng Java in** là:
+When Gradle successfully downloads the plugin and dependency and runs with Java 17, the stdout line **printed by the Java application** is:
 
 ```text
 Repositories: plugin, library
 ```
 
-Phân tích từng đường đi:
+Path breakdown:
 
-1. Gradle đọc `settings.gradle`, cấu hình `pluginManagement.repositories` trước khi giải quyết plugin ngoài.
-2. `com.gradleup.shadow:8.3.4` được tìm qua **Gradle Plugin Portal** (dựa trên plugin marker và module implementation).
-3. `application` là core plugin, không cần tìm marker trên Portal.
-4. Gradle thấy `dependencyResolutionManagement.repositories` dùng **Maven Central** cho library dependency.
-5. `com.google.guava:guava:33.2.1-jre` và các dependency cần thiết được giải quyết cho classpath Java.
-6. Task `run` của Application plugin chạy `demo.Main`; `Joiner` đến từ Guava.
-7. Plugin Shadow có thể cung cấp các task đóng gói bổ sung nhưng **chỉ áp dụng plugin không có nghĩa task tạo fat JAR đã chạy**.
+1. Gradle reads `settings.gradle`, configuring `pluginManagement.repositories` before resolving external plugins.
+2. `com.gradleup.shadow:8.3.4` is located via **Gradle Plugin Portal** (using the plugin marker and implementation module).
+3. `application` is a core plugin and needs no marker lookup on the Portal.
+4. Gradle sees `dependencyResolutionManagement.repositories` using **Maven Central** for library dependencies.
+5. `com.google.guava:guava:33.2.1-jre` and any required dependencies are resolved for the Java classpath.
+6. The `run` task from the Application plugin runs `demo.Main`; `Joiner` comes from Guava.
+7. The Shadow plugin provides additional packaging tasks, though **merely applying the plugin does not run the fat JAR task**.
 
-Có thể kiểm tra thêm:
+You can inspect further:
 
 ```bash
 ./gradlew tasks --all
@@ -547,20 +547,20 @@ Có thể kiểm tra thêm:
 ./gradlew shadowJar
 ```
 
-`dependencies` / `dependencyInsight` cho thấy **đồ thị dependency của project**, không phải một danh sách đầy đủ các plugin implementation được Gradle tải. `shadowJar` (do Shadow plugin cung cấp) là ví dụ về task chỉ tồn tại sau khi plugin ngoài được áp dụng; không cần gọi task đó để minh chứng rằng Guava đã được resolve cho `run`. Tên/đường dẫn artifact Shadow thực tế phụ thuộc cấu hình dự án.
+`dependencies` / `dependencyInsight` show the **project dependency graph**, not a complete list of plugin implementations downloaded by Gradle. `shadowJar` (provided by the Shadow plugin) is an example of a task that only exists after the external plugin is applied; you do not need to invoke it to prove Guava was resolved for `run`. Actual Shadow artifact names/paths depend on project configuration.
 
-### Tại sao ví dụ này là minh chứng tốt?
+### Why Is This Example a Good Demonstration?
 
-- Nếu **xóa `mavenCentral()` khỏi `dependencyResolutionManagement.repositories`** mà không còn kho library phù hợp, Plugin Shadow có thể vẫn resolve được, nhưng Guava sẽ thất bại khi Gradle cần runtime/compile classpath.
-- Nếu **bỏ `gradlePluginPortal()` khỏi danh sách plugin repositories đã khai báo** và không có kho thay thế chứa plugin Shadow, việc apply Shadow sẽ thất bại trước khi task Java chạy; Maven Central của project không tự cứu được plugin request.
-- Nếu **thêm `repositories { mavenCentral() }` vào `build.gradle`**, với `FAIL_ON_PROJECT_REPOS` trong settings, Gradle có thể báo lỗi **ngay cả khi URL trùng**.
-- Nếu **bỏ plugin ngoài** khỏi `plugins {}` nhưng giữ `application`, ứng dụng có thể vẫn chạy nếu có Maven Central, bởi core plugin và Guava đủ cho ví dụ; lúc đó **không còn đang kiểm tra plugin repository** nữa.
+- If you **remove `mavenCentral()` from `dependencyResolutionManagement.repositories`** without another suitable library repository, the Shadow plugin may still resolve, but Guava will fail when Gradle needs the runtime/compile classpath.
+- If you **omit `gradlePluginPortal()` from the declared plugin repositories** and have no alternative repository containing the Shadow plugin, applying Shadow will fail before any Java task runs; the project's Maven Central cannot rescue the plugin request.
+- If you **add `repositories { mavenCentral() }` to `build.gradle`** with `FAIL_ON_PROJECT_REPOS` in settings, Gradle can report an error **even though the URL matches**.
+- If you **remove the external plugin** from `plugins {}` while keeping `application`, the app can still run with Maven Central because the core plugin and Guava suffice for the example; at that point you are **no longer testing the plugin repository**.
 
-Các phép thử thay đổi chỉ nên thực hiện trong project lab, không sửa repository đang dùng chung mà không kiểm tra tác động.
+Experiments with changes should only be run in the lab project; do not modify shared repositories without checking impact.
 
-## 10. Bản tương đương Kotlin DSL của project lab
+## 10. Kotlin DSL Equivalent of the Lab Project
 
-Nếu dùng `.kts`, **thay thế** các file Groovy ở mục 9, không giữ hai bản để mong chúng tự cộng dồn.
+If using `.kts`, **replace** the Groovy files in Section 9; do not keep both sets expecting them to merge.
 
 **`settings.gradle.kts`:**
 
@@ -599,24 +599,24 @@ application {
     mainClass.set("demo.Main")
 }
 
-// Project dependencies vẫn dùng kho ở settings.
+// Project dependencies still use the repositories in settings.
 dependencies {
     implementation("com.google.guava:guava:33.2.1-jre")
 }
 ```
 
-Java source `Main.java` giữ nguyên. Trên môi trường tương thích, `./gradlew -q run` vẫn in `Repositories: plugin, library`.
+The Java source `Main.java` remains unchanged. In a compatible environment, `./gradlew -q run` still prints `Repositories: plugin, library`.
 
-Không nhầm:
+Do not confuse:
 
-- `id '...'` là **Groovy DSL**; `id("...")` là **Kotlin DSL**.
-- `repositoriesMode = ...` là cú pháp Groovy; `repositoriesMode.set(...)` là Kotlin.
-- `mainClass = 'demo.Main'` ở Groovy DSL và `mainClass.set("demo.Main")` ở Kotlin DSL đều cấu hình application main class.
-- Chức năng repo **không đổi** chỉ vì đổi DSL.
+- `id '...'` is **Groovy DSL**; `id("...")` is **Kotlin DSL**.
+- `repositoriesMode = ...` is Groovy syntax; `repositoriesMode.set(...)` is Kotlin.
+- `mainClass = 'demo.Main'` in Groovy DSL and `mainClass.set("demo.Main")` in Kotlin DSL both configure the application main class.
+- Repository behavior **does not change** simply by switching DSLs.
 
-## 11. Multi-project: một settings dùng cho nhiều project
+## 11. Multi-Project: One Settings File Serving Multiple Projects
 
-Ví dụ:
+Example:
 
 ```text
 team-build/
@@ -646,10 +646,10 @@ rootProject.name = 'team-build'
 include 'core', 'app'
 ```
 
-Các module có thể khai báo:
+Modules can declare:
 
 ```groovy
-// core/build.gradle — mảnh minh họa
+// core/build.gradle — illustrative snippet
 plugins {
     id 'java-library'
 }
@@ -660,7 +660,7 @@ dependencies {
 ```
 
 ```groovy
-// app/build.gradle — mảnh minh họa
+// app/build.gradle — illustrative snippet
 plugins {
     id 'application'
 }
@@ -670,18 +670,18 @@ dependencies {
 }
 ```
 
-Hai file module **không cần lặp `repositories {}`**. Maven Central được cung cấp tập trung; các core plugin `java-library` và `application` đến từ Gradle.
+Neither module file **needs to repeat `repositories {}`**. Maven Central is provided centrally; the core `java-library` and `application` plugins come from Gradle.
 
-Lưu ý: đoạn `app/build.gradle` trên chưa khai báo `mainClass` hoặc Java source nên **chưa phải một ứng dụng runnable hoàn chỉnh**; nó chỉ minh họa repository policy và project dependency. `implementation project(':core')` là **project dependency**, không phải module cần được tải từ Maven Central; chỉ thư viện bên ngoài như Guava mới cần external repository.
+Note: the `app/build.gradle` snippet above has not declared `mainClass` or Java sources, so it is **not yet a complete runnable application**; it only illustrates repository policy and project dependencies. `implementation project(':core')` is a **project dependency**, not a module that needs to be downloaded from Maven Central; only external libraries like Guava require an external repository.
 
-Khi thêm plugin ngoài vào `app`, chính `pluginManagement.repositories` ở **settings của build** sẽ được sử dụng. Đối với một **included build** hoặc build độc lập khác, mỗi build có settings/quy tắc repository riêng nếu không có cơ chế chia sẻ bên ngoài.
+When adding an external plugin to `app`, the `pluginManagement.repositories` in **the build's settings** will be used. For an **included build** or another standalone build, each build has its own settings/repository rules unless an external sharing mechanism is used.
 
-## 12. Android và repository Google: khai báo đúng cả hai phạm vi
+## 12. Android and the Google Repository: Declaring Both Scopes Properly
 
-Với Android Gradle Plugin, nhiều dự án dùng:
+With the Android Gradle Plugin, many projects use:
 
 ```groovy
-// settings.gradle — mẫu repository, chưa đủ để build Android.
+// settings.gradle — repository template, not yet sufficient to build Android.
 pluginManagement {
     repositories {
         google()
@@ -701,21 +701,21 @@ dependencyResolutionManagement {
 rootProject.name = 'android-example'
 ```
 
-Ở đây:
+Here:
 
-- `google()` trong `pluginManagement.repositories` cho Gradle tìm những plugin/marker/module cần thiết từ Google Maven, chẳng hạn Android Gradle Plugin.
-- `google()` trong `dependencyResolutionManagement.repositories` phục vụ **thư viện Android/Google** của project.
-- `mavenCentral()` đáp ứng nhiều thư viện Java/JVM công khai.
-- `gradlePluginPortal()` đáp ứng nhiều plugin cộng đồng.
-- Thứ tự và danh sách nên theo hướng dẫn của **plugin/framework đang dùng**, chính sách mirror của tổ chức và mô hình supply-chain.
+- `google()` in `pluginManagement.repositories` lets Gradle find required plugins/markers/modules from Google Maven, such as the Android Gradle Plugin.
+- `google()` in `dependencyResolutionManagement.repositories` serves **Android/Google libraries** for the project.
+- `mavenCentral()` serves many public Java/JVM libraries.
+- `gradlePluginPortal()` serves many community plugins.
+- Order and list contents should follow the **guidelines of the plugin/framework in use**, organizational mirror policy, and supply-chain model.
 
-**Đừng hiểu rằng chỉ thêm `google()` ở một block là đủ cho mọi plugin và mọi thư viện Android.** Hai tập repository được dùng cho hai vai trò khác nhau. Mẫu này chỉ cấu hình repository; để build Android thực tế còn cần Android plugin đúng version, SDK và các settings khác.
+**Do not assume adding `google()` to only one block covers all Android plugins and libraries.** The two repository sets serve two different roles. This template only configures repositories; actually building Android also requires the right Android plugin version, SDK, and other settings.
 
-## 13. Kho Maven nội bộ: URL, xác thực và không để lộ mật khẩu
+## 13. Internal Maven Repositories: URLs, Authentication, and Not Exposing Passwords
 
-Một doanh nghiệp có thể có kho riêng cho plugin build nội bộ và kho khác cho library nội bộ. Khi đó hãy khai báo **đúng phạm vi**.
+An enterprise may have a private repository for internal build plugins and another for internal libraries. In that case, declare each in **the right scope**.
 
-Ví dụ minh họa của **`settings.gradle`**:
+Illustrative **`settings.gradle`** example:
 
 ```groovy
 pluginManagement {
@@ -748,17 +748,17 @@ dependencyResolutionManagement {
 }
 ```
 
-Đây là **mẫu mô phỏng cho doanh nghiệp**, hai URL `.invalid` không dùng được và hai group là giả định. Nó minh họa:
+This is an **enterprise simulation template**; the two `.invalid` URLs do not work and both groups are hypothetical. It illustrates:
 
-- Plugin trong group `com.example.build` tìm qua **companyPlugins** (hoặc những repository plugin khác theo chính sách).
-- Library trong group `com.example.lib` tìm qua **companyLibraries**.
-- Mỗi Maven repository có tên riêng để quản lý credentials.
-- `content { includeGroup ... }` giúp giảm những module không cần được hỏi ở một kho. **Content filter thường không bảo đảm tính độc quyền**: để cấm module nội bộ bị giải quyết ở kho công khai, xem `exclusiveContent`.
-- Repo cấu hình trong `pluginManagement` không tự “chuyển tiếp” qua `dependencyResolutionManagement` hoặc ngược lại.
+- Plugins in group `com.example.build` are looked up via **companyPlugins** (or other plugin repositories per policy).
+- Libraries in group `com.example.lib` are looked up via **companyLibraries**.
+- Each Maven repository has a distinct name for managing credentials.
+- `content { includeGroup ... }` reduces unnecessary queries for modules to a repository. **Content filters generally do not guarantee exclusivity**: to forbid internal modules from being resolved from public repositories, see `exclusiveContent`.
+- Repositories configured in `pluginManagement` do not "carry over" into `dependencyResolutionManagement` or vice versa.
 
-### Gradle có thể nhận credentials thế nào?
+### How Can Gradle Receive Credentials?
 
-Với một named repository và `credentials(PasswordCredentials)`, Gradle hỗ trợ nhận credentials theo tên repository qua các Gradle properties tương ứng, chẳng hạn:
+With a named repository and `credentials(PasswordCredentials)`, Gradle supports resolving credentials by repository name via corresponding Gradle properties, such as:
 
 ```text
 companyPluginsUsername
@@ -767,13 +767,13 @@ companyLibrariesUsername
 companyLibrariesPassword
 ```
 
-Đặt các giá trị thật trong **cơ chế secrets của CI** hoặc file User Home `gradle.properties` được bảo vệ, **không commit token/password** vào repository. Không đưa secret vào bài mẫu, log, screenshot hoặc output của `./gradlew properties`. Việc dùng khóa tự động theo repository name phải phù hợp loại credentials và cơ chế Gradle phiên bản đang chạy.
+Store real values in your **CI secrets mechanism** or a protected User Home `gradle.properties` file; **never commit tokens/passwords** to the repository. Never put secrets in sample articles, logs, screenshots, or `./gradlew properties` output. Using automatic property keys derived from the repository name must match the credential type and the Gradle version in use.
 
-Một cách khác là dùng Provider API:
+Another approach is using the Provider API:
 
 ```groovy
-// Mảnh cấu hình Maven repository có thông tin xác thực.
-// Cần đặt repoUser và repoPassword trong nguồn an toàn.
+// Maven repository snippet with credentials.
+// repoUser and repoPassword must be placed in a secure source.
 maven {
     url = uri('https://repo.example.invalid/maven')
     credentials {
@@ -783,21 +783,22 @@ maven {
 }
 ```
 
-Đây là **snippet**, không phải settings file đầy đủ, và URL không tồn tại. Nếu credentials không được cấp, Gradle có thể báo lỗi hoặc server trả 401. Đừng “giải quyết” bằng cách hard-code mật khẩu.
+This is a **snippet**, not a full settings file, and the URL does not exist. If credentials are not provided, Gradle may fail or the server may return 401. Do not "fix" it by hardcoding passwords.
 
-**Ưu tiên HTTPS.** Gradle có chính sách từ chối HTTP không an toàn theo mặc định trong các phiên bản hiện đại trừ khi cấu hình cho phép không an toàn một cách tường minh; đây không phải hướng nên dùng cho repository credentials.
+**Prefer HTTPS.** Modern Gradle versions reject insecure HTTP by default unless explicitly opted in; insecure HTTP is not the approach to use with repository credentials.
 
-## 14. Bộ lọc repository và `exclusiveContent`: ngăn lấy nhầm artifact
+## 14. Repository Filters and `exclusiveContent`: Preventing Accidental Artifact Resolution
 
-Đôi khi module nội bộ tên `com.example.lib:payment-sdk` tồn tại trong kho tổ chức nhưng một artifact cùng tọa độ có thể bị đưa lên kho công khai. Lúc này chỉ ưu tiên private repo ở đầu danh sách có thể **chưa đủ cho chính sách bảo mật** nếu metadata vắng mặt hoặc mirror thay đổi.
+Sometimes an internal module named `com.example.lib:payment-sdk` exists in the organization's repository, while an artifact with the same coordinates might be uploaded to a public repository. Simply placing the private repo first in the list may **not be enough for security policy** if metadata is absent or mirrors change.
 
-Gradle hỗ trợ lọc phạm vi artifact bằng `content` và cấu hình **exclusive content** để quy định nhóm module chỉ được lấy từ một nguồn được chỉ định.
+Gradle supports filtering artifact scope using `content` and configuring **exclusive content** to specify that a set of modules can only come from a designated source.
 
-**Ví dụ minh họa ở settings:**
+**Illustrative settings example:**
 
 ```groovy
 dependencyResolutionManagement {
     repositoriesMode = RepositoriesMode.FAIL_ON_PROJECT_REPOS
+
     repositories {
         exclusiveContent {
             forRepository {
@@ -817,22 +818,22 @@ dependencyResolutionManagement {
 }
 ```
 
-Quy tắc này nói rằng các module trong group **`com.example.internal`** được giải quyết **độc quyền từ `internalArtifacts`**, không fallback sang Maven Central. Nếu nội bộ bị thiếu artifact cần thiết, build thất bại là đúng với chính sách: không tự ý “cứu” bằng kho public.
+This rule states that modules in the **`com.example.internal`** group are resolved **exclusively from `internalArtifacts`**, without falling back to Maven Central. If the internal repo is missing a required artifact, the build failing is the intended policy behavior: do not automatically "rescue" it from a public repository.
 
-Phân biệt:
+Distinguish:
 
-- `content { includeGroup 'com.example.internal' }` ở repository: chỉ nói repository này quan tâm group đó.
-- `exclusiveContent`: áp quy tắc **module thuộc group đó không được tìm ở repo khác** trong phạm vi cấu hình.
+- `content { includeGroup 'com.example.internal' }` on a repository: only says this repository is interested in that group.
+- `exclusiveContent`: enforces the rule that **modules in that group must not be searched in other repositories** within the configuration scope.
 
-Với group có các subgroups như `com.example.internal.tools`, cần cân nhắc `includeGroupAndSubgroups` theo phiên bản Gradle API, thay vì tưởng `includeGroup` đã tự khớp mọi nhánh.
+For groups with subgroups like `com.example.internal.tools`, consider `includeGroupAndSubgroups` according to your Gradle API version, rather than assuming `includeGroup` automatically matches every branch.
 
-Lưu ý nâng cao: `exclusiveContent` trong `pluginManagement` có tương tác đặc biệt với việc thêm repository vào `buildscript.repositories`; tài liệu Gradle cảnh báo việc này có thể khiến build không thể bổ sung kho buildscript. Chỉ dùng sau khi hiểu rõ tất cả nguồn plugin/buildscript classpath của dự án.
+Advanced note: `exclusiveContent` in `pluginManagement` has a special interaction with adding repositories to `buildscript.repositories`; Gradle documentation warns that this can prevent the build from adding buildscript repositories. Use it only after understanding all plugin/buildscript classpath sources in the project.
 
-## 15. `buildscript.repositories {}`: trường hợp legacy, không phải Project repositories
+## 15. `buildscript.repositories {}`: Legacy Case, Not Project Repositories
 
-Trước khi Plugin DSL phổ biến, plugin ngoài thường được thêm lên classpath buildscript và áp dụng bằng `apply plugin`.
+Before the plugins DSL became standard, external plugins were commonly added to the buildscript classpath and applied via `apply plugin`.
 
-Ví dụ **cú pháp legacy**, không dùng cùng lúc với cùng plugin trong `plugins {}`:
+Example of **legacy syntax**—do not use simultaneously with the same plugin in `plugins {}`:
 
 ```groovy
 buildscript {
@@ -847,23 +848,23 @@ buildscript {
 apply plugin: 'com.gradleup.shadow'
 ```
 
-Ở đây:
+Here:
 
-- `buildscript.repositories` tìm **dependency cho classpath của build script**.
-- `buildscript.dependencies.classpath` nêu module được tải vào classpath.
-- `apply plugin:` áp dụng plugin từ classpath đó.
-- Đây **không phải** cơ chế `plugins { id ... version ... }` sử dụng `pluginManagement.repositories`.
-- `repositories {}` ở cấp project vẫn là kho riêng cho `implementation`.
-- `dependencyResolutionManagement.repositories` ở settings vẫn điều khiển repository cho dependency của project theo mode đã chọn, không tự động biến thành buildscript classpath repo.
+- `buildscript.repositories` resolves **dependencies for the build script's classpath**.
+- `buildscript.dependencies.classpath` specifies the module loaded onto that classpath.
+- `apply plugin:` applies the plugin from that classpath.
+- This is **not** the `plugins { id ... version ... }` mechanism that uses `pluginManagement.repositories`.
+- Project-level `repositories {}` remains the separate repository list for `implementation`.
+- `dependencyResolutionManagement.repositories` in settings still controls project dependency repositories per the selected mode; it does not automatically become the buildscript classpath repo.
 
-**Khuyến nghị:** ưu tiên `plugins {}` và `pluginManagement.repositories` cho plugin hiện đại. Khi phải giữ legacy vì plugin cũ, tách bạch hai hệ thống để không “sửa lỗi Plugin Portal” ở nhầm nơi.
+**Recommendation:** prefer `plugins {}` and `pluginManagement.repositories` for modern plugins. When legacy syntax must be kept for older plugins, keep the two systems separate so you do not try to "fix Plugin Portal errors" in the wrong place.
 
-## 16. `publishing.repositories {}` và kho tải dependency là hai chiều khác nhau
+## 16. `publishing.repositories {}` and Dependency Download Repositories Are Opposite Directions
 
-Khi phát triển thư viện nội bộ, có thể bạn cần **publish** nó lên Maven repository:
+When developing an internal library, you may need to **publish** it to a Maven repository:
 
 ```groovy
-// Snippet — yêu cầu plugin maven-publish và các publication phù hợp.
+// Snippet — requires the maven-publish plugin and appropriate publications.
 publishing {
     repositories {
         maven {
@@ -873,16 +874,16 @@ publishing {
 }
 ```
 
-Đây là **đích viết artifact**, không phải repository Gradle tự dùng để tìm Guava hoặc plugin cho build này. Để **consumer** đọc artifact đã publish, consumer phải khai báo repository tương ứng tại `dependencyResolutionManagement.repositories` hoặc project `repositories` tùy chính sách.
+This is an **artifact write destination**, not a repository Gradle automatically uses to find Guava or plugins for this build. For a **consumer** to read the published artifact, the consumer must declare the corresponding repository in `dependencyResolutionManagement.repositories` or project `repositories` depending on policy.
 
-Đừng sửa `publishing.repositories` khi lỗi là `Could not find com.example:my-lib:1.0` trong một project đang compile. Bạn cần kiểm tra phía **resolution** của consumer, artifact coordinates và metadata được publish.
+Do not edit `publishing.repositories` when the error is `Could not find com.example:my-lib:1.0` in a compiling project. You need to inspect the consumer's **resolution** configuration, artifact coordinates, and published metadata.
 
-## 17. Dùng plugin được phát triển ngay trong build: `includeBuild`
+## 17. Using Plugins Developed Inside the Build: `includeBuild`
 
-Không phải plugin nào cũng cần tải từ remote repository. Nếu dự án có một build logic riêng chứa **plugin được khai báo đúng chuẩn**, settings có thể đưa nó vào plugin resolution:
+Not every plugin needs to be downloaded from a remote repository. If a project has dedicated build logic containing **properly declared plugins**, settings can include it in plugin resolution:
 
 ```groovy
-// settings.gradle — snippet, cần có build-logic hợp lệ.
+// settings.gradle — snippet; requires a valid build-logic build.
 pluginManagement {
     includeBuild('build-logic')
 
@@ -892,34 +893,34 @@ pluginManagement {
 }
 ```
 
-Gradle có thể giải quyết plugin được công bố bởi included build `build-logic` mà không cần publish marker ra Maven repository công khai, nếu build-logic được cấu hình đúng để cung cấp plugin.
+Gradle can resolve plugins exposed by the `build-logic` included build without publishing markers to a public Maven repository, provided `build-logic` is properly configured to supply plugins.
 
-**Không nhầm `includeBuild('build-logic')` với `include 'build-logic'`:** cách đầu tạo composite/included build có vai trò cung cấp build logic, cách sau khai báo subproject bình thường. Hai mô hình có scope và lifecycle khác nhau.
+**Do not confuse `includeBuild('build-logic')` with `include 'build-logic'`:** the former creates a composite/included build that provides build logic, while the latter declares a regular subproject. The two models have different scopes and lifecycles.
 
-Cấu hình `pluginManagement.includeBuild` không tự cấp Guava/JUnit cho project; project dependencies vẫn do settings/project repositories giải quyết.
+Configuring `pluginManagement.includeBuild` does not automatically supply Guava/JUnit to the project; project dependencies are still resolved by settings/project repositories.
 
-## 18. Chẩn đoán “Plugin not found” theo thứ tự hợp lý
+## 18. Diagnosing "Plugin not found" in a Logical Order
 
-Giả sử lỗi có dạng:
+Suppose the error looks like:
 
 ```text
 Plugin [id: 'com.example.quality', version: '1.2.0'] was not found ...
 ```
 
-Đầu tiên phân loại: đây là lỗi **plugin resolution**, không phải lỗi Java source hay Maven Central của `implementation`.
+First classify it: this is a **plugin resolution** error, not a Java source error or a Maven Central issue for `implementation`.
 
-Kiểm tra:
+Check:
 
-1. **Plugin ID có đúng không?** ID Gradle plugin khác tên artifact JAR; ví dụ Shadow hiện dùng `com.gradleup.shadow`, không suy ra từ tên module Maven một cách máy móc.
-2. **Phiên bản plugin có thật không?** Kiểm tra tài liệu hoặc Plugin Portal, không tùy tiện thêm `latest.release` để che lỗi.
-3. **`pluginManagement.repositories` có đúng ở đầu settings?** Nếu custom repositories đã được liệt kê, bạn còn khai báo `gradlePluginPortal()` khi cần không?
-4. **Plugin nằm trên kho khác không?** Một plugin nội bộ có thể nằm ở Maven/Ivy riêng hoặc được cung cấp từ included build.
-5. **Kho có marker artifact không?** Nếu thiếu marker, cấu hình `resolutionStrategy.eachPlugin { useModule(...) }` chỉ khi biết module implementation thực sự.
-6. **Mạng/credentials có hoạt động không?** 401/403 là vấn đề xác thực/phân quyền, không phải bằng chứng plugin ID sai.
-7. **Có chính sách mirror, proxy, firewall hoặc `--offline` không?** Gradle có thể không truy cập được kho mặc dù tọa độ hợp lệ.
-8. **Plugin có tương thích Gradle/JDK đang dùng không?** Một lỗi plugin tải được nhưng thất bại khi apply có thể là lỗi phiên bản, khác “not found”.
+1. **Is the plugin ID correct?** A Gradle plugin ID differs from a JAR artifact name; for example, Shadow currently uses `com.gradleup.shadow`—do not mechanically guess from a Maven module name.
+2. **Does the plugin version exist?** Check documentation or the Plugin Portal; do not arbitrarily add `latest.release` to mask the error.
+3. **Is `pluginManagement.repositories` properly placed at the top of settings?** If custom repositories are listed, did you still declare `gradlePluginPortal()` if needed?
+4. **Is the plugin hosted in another repository?** An internal plugin might live in a private Maven/Ivy repository or be supplied by an included build.
+5. **Does the repository have the marker artifact?** If the marker is missing, configure `resolutionStrategy.eachPlugin { useModule(...) }` only when you know the actual implementation module.
+6. **Do network and credentials work?** 401/403 indicates authentication/authorization issues, not proof that the plugin ID is wrong.
+7. **Is there a mirror, proxy, firewall, or `--offline` policy?** Gradle may be unable to reach the repository even though coordinates are valid.
+8. **Is the plugin compatible with the Gradle/JDK version in use?** An error where a plugin downloads but fails during application is a version/compatibility issue, different from "not found".
 
-Các lệnh hữu ích:
+Useful commands:
 
 ```bash
 ./gradlew --version
@@ -928,30 +929,30 @@ Các lệnh hữu ích:
 ./gradlew help --refresh-dependencies
 ```
 
-`--info` giúp quan sát quá trình resolve, `--stacktrace` chỉ đường lỗi, `--refresh-dependencies` yêu cầu Gradle kiểm tra lại trạng thái dependency/metadata thay vì dựa hoàn toàn vào cache hiện tại. **Không lạm dụng** `--refresh-dependencies` trong CI nếu không cần; nó không sửa sai tọa độ, repository hoặc credentials.
+`--info` helps observe the resolution process, `--stacktrace` points to the error path, and `--refresh-dependencies` asks Gradle to re-verify dependency/metadata state instead of relying solely on the current cache. **Do not overuse** `--refresh-dependencies` in CI unnecessarily; it will not fix wrong coordinates, repositories, or credentials.
 
-Nếu trong project lab ở mục 9 bỏ `gradlePluginPortal()` và tạo danh sách repository plugin rỗng/không chứa Shadow, Gradle sẽ thất bại trước khi chạy `Main.java`. Trường hợp đó được sửa ở **`pluginManagement.repositories`**, không phải bằng cách thêm Maven Central vào `build.gradle`.
+If in the lab project from Section 9 you remove `gradlePluginPortal()` and leave the plugin repository list empty or lacking Shadow, Gradle will fail before running `Main.java`. That case is fixed in **`pluginManagement.repositories`**, not by adding Maven Central to `build.gradle`.
 
-## 19. Chẩn đoán “Could not find group:name:version”
+## 19. Diagnosing "Could not find group:name:version"
 
-Ví dụ lỗi:
+Example error:
 
 ```text
 Could not find com.google.guava:guava:33.2.1-jre.
 ```
 
-Trước tiên xem nó đến từ **project dependency resolution** (ví dụ compile/runtime classpath) hay từ classpath plugin/buildscript. Nếu là dependency project:
+First check whether it comes from **project dependency resolution** (such as compile/runtime classpath) or from a plugin/buildscript classpath. If it is a project dependency:
 
-1. Xác nhận module `group:name:version` đúng; không nhầm một plugin ID với library GAV.
-2. Nếu dùng `dependencyResolutionManagement`, kiểm tra **settings.repositories** và `repositoriesMode`.
-3. Nếu dùng project `repositories {}`, kiểm tra nó có được phép theo mode không.
-4. Kiểm tra kho Maven Central/Google/private có artifact; không phải module nào cũng có ở mọi kho.
-5. Nếu có nhiều kho, kiểm tra thứ tự và vấn đề metadata/artifact thiếu ở repo đứng trước.
-6. Nếu dùng `content` hoặc `exclusiveContent`, xác nhận filter cho phép nhóm/module đó ở nơi bạn định lấy.
-7. Kiểm tra credentials 401/403, DNS, proxy, SSL certificate, `--offline`, cache.
-8. Nếu một module chỉ lỗi ở CI, kiểm tra env, User Home, init scripts và proxy/mirror; không mặc định máy cá nhân và runner có cùng repo policy.
+1. Verify the `group:name:version` coordinates are right; do not confuse a plugin ID with a library GAV.
+2. If using `dependencyResolutionManagement`, check **settings.repositories** and `repositoriesMode`.
+3. If using project `repositories {}`, check whether it is permitted under the active mode.
+4. Verify Maven Central/Google/private repo actually hosts the artifact; not every module exists in every repository.
+5. With multiple repositories, check ordering and missing metadata/artifacts in earlier repositories.
+6. If using `content` or `exclusiveContent`, confirm the filter allows that group/module in the intended repository.
+7. Check credentials (401/403), DNS, proxy, SSL certificates, `--offline`, and cache.
+8. If a module only fails in CI, inspect env vars, User Home, init scripts, and proxies/mirrors; do not assume personal laptops and CI runners share the same repo policy.
 
-Trong project Java/JVM:
+In a Java/JVM project:
 
 ```bash
 ./gradlew dependencies --configuration compileClasspath
@@ -959,26 +960,26 @@ Trong project Java/JVM:
 ./gradlew dependencyInsight --dependency guava --configuration runtimeClasspath
 ```
 
-Các lệnh này giúp xem graph/trạng thái resolution cho configuration cụ thể, **không đảm bảo sửa** repository thiếu. Nếu Gradle không thể resolve, chính các lệnh này cũng có thể thất bại và chỉ ra module/kho liên quan.
+These commands show the graph/resolution state for a specific configuration, **they do not fix** a missing repository. If Gradle cannot resolve, these commands themselves may fail and indicate the affected module/repository.
 
-### Bảng lỗi và hướng sửa
+### Error and Remediation Table
 
-| Triệu chứng | Phạm vi cần kiểm tra | Hành động |
+| Symptom | Scope to Check | Action |
 | --- | --- | --- |
-| `Plugin ... was not found` | `pluginManagement.repositories`, marker, plugin ID/version | Bổ sung kho plugin đúng, sửa ID/version, marker hoặc resolution rule có căn cứ. |
-| `Could not find ...` trong `compileClasspath` | Project repositories / `dependencyResolutionManagement` | Thêm nguồn library đúng và kiểm tra group/version. |
-| `RepositoriesMode.FAIL_ON_PROJECT_REPOS` báo lỗi | Project/plugin khai báo repo trái policy | Xóa/chuyển khai báo repo về settings hoặc sửa plugin/policy có chủ đích. |
-| `401 Unauthorized` | Credentials của repo phù hợp | Kiểm tra token/user/password, tên repo, secret injection; không in secret. |
-| `403 Forbidden` | Quyền truy cập repo, URL, group/path | Xác nhận permission và repository endpoint; khác lỗi không có artifact. |
-| `Could not GET... PKIX path building failed` | TLS/trust store/certificate | Kiểm tra proxy/certificate doanh nghiệp; không tắt kiểm tra TLS để chữa tạm. |
-| Gradle dùng artifact cũ từ một repo khác | Thứ tự, cache, repo stickiness, mavenLocal | Kiểm tra nguồn và metadata; làm sạch cấu hình chứ không mặc định chỉ xóa cache. |
-| Đã khai báo `mavenCentral()` nhưng plugin ngoài fail | Đặt repo sai phạm vi | Kiểm tra block `pluginManagement.repositories`, không chỉ project repositories. |
-| `buildscript classpath` thiếu artifact | `buildscript.repositories` | Kiểm tra kho riêng cho buildscript và cơ chế apply legacy. |
-| Publish thành công nhưng consumer không đọc được | `publishing.repositories` khác consumer resolution | Kiểm tra consumer repositories, tọa độ/module metadata và quyền đọc. |
+| `Plugin ... was not found` | `pluginManagement.repositories`, marker, plugin ID/version | Add the right plugin repository, fix ID/version, marker, or justified resolution rule. |
+| `Could not find ...` in `compileClasspath` | Project repositories / `dependencyResolutionManagement` | Add the right library source and verify group/version. |
+| `RepositoriesMode.FAIL_ON_PROJECT_REPOS` reports error | Project/plugin declaring repo against policy | Remove/move repo declaration to settings or intentionally fix plugin/policy. |
+| `401 Unauthorized` | Credentials for the corresponding repository | Check token/user/password, repo name, secret injection; never print secrets. |
+| `403 Forbidden` | Repository access permissions, URL, group/path | Confirm permissions and repository endpoint; distinct from missing artifact. |
+| `Could not GET... PKIX path building failed` | TLS/truststore/certificate | Inspect proxy/corporate certificates; do not disable TLS checks as a workaround. |
+| Gradle uses a stale artifact from another repo | Order, cache, repo stickiness, `mavenLocal` | Check source and metadata; clean up configuration rather than blindly wiping cache. |
+| `mavenCentral()` declared, yet external plugin fails | Repository placed in wrong scope | Check `pluginManagement.repositories`, not just project repositories. |
+| `buildscript classpath` missing artifact | `buildscript.repositories` | Check the dedicated buildscript repository and legacy apply mechanism. |
+| Publish succeeds, but consumer cannot read it | `publishing.repositories` differs from consumer resolution | Check consumer repositories, coordinates/module metadata, and read permissions. |
 
-## 20. Những sai lầm làm build thiếu tính tái lập hoặc kém an toàn
+## 20. Mistakes That Make Builds Non-Reproducible or Insecure
 
-### Sai lầm 1 — Chỉ thêm `gradlePluginPortal()` ở project repositories
+### Mistake 1 — Only Adding `gradlePluginPortal()` in Project Repositories
 
 ```groovy
 repositories {
@@ -986,9 +987,9 @@ repositories {
 }
 ```
 
-Đây là repository của **project dependencies**; không phải cấu hình `pluginManagement` cho Plugin DSL. Nó cũng không diễn đạt rõ vì sao library Java phải lấy từ Plugin Portal thay vì Maven Central. Hãy đặt kho đúng phạm vi.
+This is a **project dependencies** repository; it is not the `pluginManagement` configuration for the plugins DSL. It also does not clearly express why Java libraries should come from the Plugin Portal instead of Maven Central. Place repositories in their proper scope.
 
-### Sai lầm 2 — Chỉ thêm `mavenCentral()` trong `pluginManagement.repositories`
+### Mistake 2 — Only Adding `mavenCentral()` in `pluginManagement.repositories`
 
 ```groovy
 pluginManagement {
@@ -998,33 +999,33 @@ pluginManagement {
 }
 ```
 
-Điều này làm **kho plugin** trỏ đến Maven Central; nó **không** đặt Maven Central cho `implementation`. Plugin ngoài trên Plugin Portal còn có thể không tìm thấy nếu Maven Central không chứa marker cần thiết. Nếu muốn cả hai, phải khai báo ở đúng hai namespace.
+This points the **plugin repository** to Maven Central; it does **not** set Maven Central for `implementation`. External plugins on the Plugin Portal may also not be found if Maven Central lacks the necessary markers. If you want both, declare them in both namespaces.
 
-### Sai lầm 3 — Mặc định settings sẽ luôn thắng project
+### Mistake 3 — Assuming Settings Always Overrides the Project
 
-Khi `dependencyResolutionManagement.repositories` tồn tại mà không set mode, **mặc định là `PREFER_PROJECT`**. Một module tự thêm repository có thể khiến tập settings không được ưu tiên như mong đợi. Nếu cần cưỡng chế, dùng `FAIL_ON_PROJECT_REPOS` có lý do rõ và kiểm tra plugin của toàn build.
+When `dependencyResolutionManagement.repositories` exists without setting a mode, **the default is `PREFER_PROJECT`**. A module adding its own repository can cause settings repositories to be bypassed unexpectedly. If enforcement is required, use `FAIL_ON_PROJECT_REPOS` deliberately and audit plugins across the build.
 
-### Sai lầm 4 — Thêm `mavenLocal()` để mọi thứ “chạy trên máy tôi”
+### Mistake 4 — Adding `mavenLocal()` So Everything "Works on My Machine"
 
-Artifact local có thể là phiên bản cũ hoặc nội dung không trùng release thật. CI thường không có bản local đó, nên lỗi quay lại. Với build dùng chung, phụ thuộc vào nguồn có version/metadata đáng tin và được quản lý; `mavenLocal()` chỉ nên được dùng cho workflow phát triển được kiểm soát.
+Local artifacts may be outdated versions or have contents that differ from true releases. CI usually lacks that local artifact, so failures return. For shared builds, rely on managed sources with trustworthy versions/metadata; `mavenLocal()` should only be used for controlled development workflows.
 
-### Sai lầm 5 — Đặt credentials trực tiếp trong `settings.gradle`
+### Mistake 5 — Putting Credentials Directly in `settings.gradle`
 
 ```groovy
-// Không dùng cách này: ví dụ minh họa anti-pattern.
+// Do not use this approach: illustrative anti-pattern.
 credentials {
     username = 'actual-user'
     password = 'plaintext-password'
 }
 ```
 
-Không commit mật khẩu plaintext. Dùng Gradle properties ở nơi an toàn hoặc CI secrets; không log kết quả Provider chứa token. Nếu kho bắt buộc HTTPS, không hạ cấp giao thức để “cho qua” lỗi TLS.
+Do not commit plaintext passwords. Use Gradle properties in a secure location or CI secrets; do not log Provider values containing tokens. If a repository requires HTTPS, do not downgrade the protocol to "bypass" TLS errors.
 
-### Sai lầm 6 — Trùng module trong kho private/public mà không có quy tắc rõ
+### Mistake 6 — Overlapping Modules in Private/Public Repos Without Clear Rules
 
-Chỉ xếp kho nội bộ lên trên chưa phải cam kết nội bộ là **nguồn duy nhất** cho module. Xem `exclusiveContent` khi có ràng buộc supply-chain hoặc yêu cầu audit.
+Simply placing the internal repo first is not a guarantee that the internal repo is the **sole source** for a module. Use `exclusiveContent` when supply-chain constraints or audit requirements apply.
 
-### Sai lầm 7 — Nhầm plugin với dependency của source Java
+### Mistake 7 — Confusing Plugins with Java Source Dependencies
 
 ```groovy
 plugins {
@@ -1035,108 +1036,108 @@ dependencies {
 }
 ```
 
-Guava được thêm vào classpath Java theo configuration `implementation`. Nó không cung cấp task Gradle như một plugin. Ngược lại, Shadow là plugin build, không phải thư viện mà source code Java cần import trực tiếp để dùng `Joiner`.
+Guava is added to the Java classpath under the `implementation` configuration. It does not provide Gradle tasks like a plugin. Conversely, Shadow is a build plugin, not a library that Java source code imports directly to use `Joiner`.
 
-### Sai lầm 8 — Dựa vào cache để che một repository thiếu
+### Mistake 8 — Relying on Cache to Mask a Missing Repository
 
-Lệnh có thể thành công khi file đã có trong Gradle dependency cache và thất bại trên CI sạch. Chạy kiểm chứng trong môi trường sạch khi cần, đặc biệt trước release. **Đừng xóa toàn bộ cache như một phản xạ**; hãy xác định chính xác repository, version, marker và nguồn đang thiếu.
+A command may succeed when files are already in the Gradle dependency cache and fail on clean CI. Verify in a clean environment when needed, especially before releases. **Do not wipe the entire cache as a knee-jerk reaction**; identify the exact missing repository, version, marker, and source.
 
-### Sai lầm 9 — Dùng `--offline` rồi kết luận server không chứa artifact
+### Mistake 9 — Using `--offline` and Concluding the Server Lacks the Artifact
 
-`--offline` cấm Gradle truy cập mạng để giải quyết artifact mới. Nếu version chưa cache, lệnh có thể fail dù server có artifact. Tách lỗi **offline/cache** khỏi lỗi **tọa độ/repo** bằng kiểm tra có mạng và quyền phù hợp.
+`--offline` forbids Gradle from accessing the network to resolve new artifacts. If a version is not cached, the command may fail even though the server has the artifact. Separate **offline/cache** issues from **coordinate/repository** issues by testing with network access and proper permissions.
 
-### Sai lầm 10 — Sửa `publishing.repositories` để chữa lỗi compiler dependency
+### Mistake 10 — Editing `publishing.repositories` to Fix a Compiler Dependency Error
 
-Đây là hai hướng dữ liệu khác nhau: publishing là nơi **ghi**, project repositories là nơi **đọc**. Hãy xem thông báo lỗi chỉ về task/plugin nào rồi sửa đúng nơi.
+These are two opposite data directions: publishing is for **writing**, while project repositories are for **reading**. Check which task/plugin the error message points to and fix the right place.
 
-## 21. Quy trình triển khai repository policy cho dự án nhóm
+## 21. Workflow for Rolling Out a Repository Policy for a Team Project
 
-Một chiến lược thực tế:
+A practical strategy:
 
-1. **Liệt kê các nguồn artifact thực sự dùng**: Maven Central, Google Maven, Gradle Plugin Portal, nội bộ và mirrors.
-2. **Tách hai tầng plugin và library**: khai báo `pluginManagement.repositories` cho plugin, `dependencyResolutionManagement.repositories` cho project dependencies.
-3. **Khai báo `pluginManagement` ở đầu settings**: bảo đảm nó có hiệu lực trong plugin resolution.
-4. **Chọn repositoriesMode có chủ đích**: `PREFER_PROJECT` khi chuyển đổi, `PREFER_SETTINGS` khi muốn cảnh báo/bỏ qua project repo, hoặc `FAIL_ON_PROJECT_REPOS` để bắt buộc thống nhất.
-5. **Đặt thứ tự phù hợp và filter**: chỉ hỏi kho nội bộ cho nhóm module phù hợp; dùng `exclusiveContent` nếu phải cấm fallback ra kho công khai.
-6. **Bảo vệ thông tin xác thực**: không lưu secret trong repo; dùng CI secret store hoặc Gradle User Home được quản lý an toàn.
-7. **Khóa phiên bản quan trọng**: dùng version catalog / pluginManagement.plugins / dependency constraints hoặc locking nếu phù hợp; không dựa vào `+` hoặc release động trong môi trường cần tái lập.
-8. **Thử trên build sạch**: kiểm tra `./gradlew help` để thử plugin, `./gradlew compileJava` hoặc `./gradlew test` cho library, `./gradlew dependencies` cho dependency graph.
-9. **Chạy trên CI có cấu hình repository chính thức**: kiểm tra proxy/mirror/CA certificate trước khi thay đổi policy.
-10. **Ghi lại quyết định**: vì sao chọn kho, vai trò của từng kho và nơi quản lý credentials, để người mới không thêm repo không được duyệt chỉ vì một lần build fail.
+1. **Inventory all artifact sources actually used**: Maven Central, Google Maven, Gradle Plugin Portal, internal repos, and mirrors.
+2. **Separate the plugin and library layers**: declare `pluginManagement.repositories` for plugins, `dependencyResolutionManagement.repositories` for project dependencies.
+3. **Place `pluginManagement` at the top of settings**: ensure it takes effect during plugin resolution.
+4. **Choose `repositoriesMode` intentionally**: `PREFER_PROJECT` during transition, `PREFER_SETTINGS` to warn/ignore project repos, or `FAIL_ON_PROJECT_REPOS` to enforce uniformity.
+5. **Set appropriate order and filters**: query internal repos only for appropriate module groups; use `exclusiveContent` if fallback to public repos must be forbidden.
+6. **Protect credentials**: never store secrets in the repo; use a CI secret store or securely managed Gradle User Home.
+7. **Lock critical versions**: use version catalogs / `pluginManagement.plugins` / dependency constraints or locking as appropriate; avoid `+` or dynamic releases in environments requiring reproducibility.
+8. **Test on a clean build**: run `./gradlew help` to test plugins, `./gradlew compileJava` or `./gradlew test` for libraries, and `./gradlew dependencies` for the dependency graph.
+9. **Run on CI with the official repository configuration**: verify proxies/mirrors/CA certificates before rolling out policy changes.
+10. **Document decisions**: why each repository was chosen, its role, and where credentials are managed, so newcomers do not add unapproved repos just because a build failed once.
 
-Chính sách phù hợp phải **dễ kiểm toán, ít nguồn hơn, không có sự khác biệt ngầm giữa modules và không phụ thuộc vào file local của một lập trình viên**.
+An appropriate policy should be **easy to audit, have fewer sources, have no hidden differences between modules, and not depend on local files on one developer's machine**.
 
-## 22. Bài tập tự kiểm tra có đáp án
+## 22. Self-Check Exercises with Answers
 
-**Câu 1.** `plugins { id 'com.gradleup.shadow' version '8.3.4' }` không tìm thấy plugin. Chỉ thêm `mavenCentral()` vào `build.gradle → repositories` có đủ không?
+**Q1.** `plugins { id 'com.gradleup.shadow' version '8.3.4' }` cannot find the plugin. Is simply adding `mavenCentral()` to `build.gradle -> repositories` enough?
 
-**Đáp án:** Không. Đối với Plugin DSL, kiểm tra `pluginManagement.repositories` trong settings, plugin ID/version, marker/implementation và quyền truy cập kho plugin.
+**Answer:** No. For the plugins DSL, check `pluginManagement.repositories` in settings, plugin ID/version, marker/implementation, and plugin repository access permissions.
 
-**Câu 2.** `implementation 'com.google.guava:guava:33.2.1-jre'` không resolve. Chỉ thêm `gradlePluginPortal()` trong `pluginManagement` có đủ không?
+**Q2.** `implementation 'com.google.guava:guava:33.2.1-jre'` fails to resolve. Is simply adding `gradlePluginPortal()` in `pluginManagement` enough?
 
-**Đáp án:** Không. Project dependency cần kho từ `repositories` cấp Project hoặc `dependencyResolutionManagement.repositories` như Maven Central.
+**Answer:** No. Project dependencies require a repository from Project `repositories` or `dependencyResolutionManagement.repositories`, such as Maven Central.
 
-**Câu 3.** Khi `repositoriesMode = RepositoriesMode.FAIL_ON_PROJECT_REPOS`, module có thể thêm `repositories { mavenCentral() }` dù settings đã có đúng Maven Central không?
+**Q3.** With `repositoriesMode = RepositoriesMode.FAIL_ON_PROJECT_REPOS`, can a module add `repositories { mavenCentral() }` even though settings already has the exact same Maven Central?
 
-**Đáp án:** Không. Chính sách cấm khai báo project repo, kể cả khi URL giống nhau; cần giữ khai báo ở settings.
+**Answer:** No. The policy forbids project-level repository declarations, even when the URL matches; keep the declaration in settings.
 
-**Câu 4.** Core Gradle plugin `java` có cần tải plugin marker trên Plugin Portal không?
+**Q4.** Does the core Gradle `java` plugin need to download a plugin marker from the Plugin Portal?
 
-**Đáp án:** Không. Core plugin được cung cấp trong Gradle distribution.
+**Answer:** No. Core plugins are provided within the Gradle distribution.
 
-**Câu 5.** Plugin DSL dùng plugin ID/version. Nếu Maven private repo chỉ có implementation JAR mà không có plugin marker, nên kiểm tra gì?
+**Q5.** The plugins DSL uses plugin ID/version. If a private Maven repo only contains the implementation JAR without a plugin marker, what should you check?
 
-**Đáp án:** Kiểm tra quy trình publish marker. Nếu cần custom mapping, cân nhắc `pluginManagement.resolutionStrategy.eachPlugin { useModule(...) }` và bảo đảm module implementation thật sự chứa plugin ID đó.
+**Answer:** Check the marker publishing process. If custom mapping is required, consider `pluginManagement.resolutionStrategy.eachPlugin { useModule(...) }` and verify the implementation module actually contains that plugin ID.
 
-**Câu 6.** Settings có `dependencyResolutionManagement.repositories { mavenCentral() }` nhưng không cấu hình mode. Một project thêm repository riêng có thể thay danh sách settings không?
+**Q6.** Settings has `dependencyResolutionManagement.repositories { mavenCentral() }` without a mode configured. Can a project adding its own repository override the settings list?
 
-**Đáp án:** Có. Mặc định `PREFER_PROJECT`; cần chọn mode tường minh nếu muốn cưỡng chế chính sách.
+**Answer:** Yes. The default is `PREFER_PROJECT`; set an explicit mode if you want to enforce the policy.
 
-**Câu 7.** Kho nào được dùng cho thư viện trên classpath của **buildscript legacy** khi cấu hình `buildscript { dependencies { classpath(...) } }`?
+**Q7.** Which repository is used for libraries on the **legacy buildscript** classpath when configuring `buildscript { dependencies { classpath(...) } }`?
 
-**Đáp án:** `buildscript.repositories`, không tự động là `pluginManagement.repositories` hoặc project `repositories`.
+**Answer:** `buildscript.repositories`, not automatically `pluginManagement.repositories` or project `repositories`.
 
-**Câu 8.** Thứ tự repo trong `pluginManagement` có tự quyết định kho nào cấp `implementation` không?
+**Q8.** Does repository order in `pluginManagement` automatically decide which repository supplies `implementation`?
 
-**Đáp án:** Không. Plugin và project libraries có repository set riêng; thứ tự có ý nghĩa trong từng tập.
+**Answer:** No. Plugins and project libraries have separate repository sets; order applies within each set.
 
-**Câu 9.** Tại sao metadata ở một repo đứng trước có thể khiến Gradle không tải artifact cùng tọa độ từ repo đứng sau?
+**Q9.** Why can metadata in an earlier repository prevent Gradle from downloading the artifact of the same coordinates from a later repository?
 
-**Đáp án:** Gradle duy trì tính nhất quán nguồn metadata/artifact của module (repository stickiness), nên không tùy tiện trộn file từ nhiều kho khi một module đã được gắn nguồn.
+**Answer:** Gradle maintains consistency between a module's metadata and artifact source (repository stickiness), so it does not arbitrarily mix files from different repositories once a module has been bound to a source.
 
-**Câu 10.** Muốn bảo đảm `com.example.internal` chỉ lấy từ kho nội bộ và không fallback ra Maven Central, chỉ `content { includeGroup ... }` có đủ không?
+**Q10.** To guarantee `com.example.internal` is only fetched from an internal repository and never falls back to Maven Central, is `content { includeGroup ... }` alone sufficient?
 
-**Đáp án:** Không nhất thiết. `exclusiveContent` là lựa chọn mạnh hơn để ràng buộc module thuộc group chỉ được resolve từ repository chỉ định.
+**Answer:** Not necessarily. `exclusiveContent` is the stronger option to constrain modules in a group to resolve only from designated repositories.
 
-**Câu 11.** `publishing.repositories` có thể sửa `Could not find ...` của project consumer không?
+**Q11.** Can `publishing.repositories` fix `Could not find ...` in a consumer project?
 
-**Đáp án:** Không trực tiếp. Publishing là đích upload; consumer cần cấu hình repository để đọc cùng tọa độ artifact đã publish.
+**Answer:** Not directly. Publishing is an upload destination; the consumer needs to configure a repository to read the same published artifact coordinates.
 
-**Câu 12.** Vì sao một build có thể chạy trên máy cá nhân nhưng fail ở CI sạch dù settings giống nhau?
+**Q12.** Why can a build succeed on a personal machine but fail on clean CI even with identical settings?
 
-**Đáp án:** Có thể khác cache, `mavenLocal()`, mirror/proxy, credentials, env và quyền truy cập; phải kiểm tra đúng nguồn thay vì mặc định lỗi nằm ở plugin ID.
+**Answer:** Differences in cache, `mavenLocal()`, mirrors/proxies, credentials, env vars, and access permissions; verify the actual cause rather than assuming the fault lies in the plugin ID.
 
-**Câu 13.** Một build có `pluginManagement.repositories { mavenCentral(); gradlePluginPortal() }`. Điều đó có đảm bảo plugin đầu tiên luôn được lấy từ Maven Central không?
+**Q13.** A build has `pluginManagement.repositories { mavenCentral(); gradlePluginPortal() }`. Does that guarantee the first plugin is always fetched from Maven Central?
 
-**Đáp án:** Không. Gradle tìm theo thứ tự nhưng module/marker phải thực sự có tại repo đó; nếu không, Gradle xét nguồn tiếp theo theo chính sách resolution/cache.
+**Answer:** No. Gradle searches in order, but the module/marker must actually exist in that repository; otherwise, Gradle checks the next source per resolution/cache policy.
 
-**Câu 14.** Muốn đổi version mặc định của plugin trong nhiều modules mà không sửa mỗi file, block nào hỗ trợ?
+**Q14.** Which block helps change the default version of a plugin across multiple modules without editing every file?
 
-**Đáp án:** `pluginManagement.plugins` trong settings hoặc cơ chế quản lý version tập trung khác như version catalog. Đây là chính sách version, độc lập với danh sách repo.
+**Answer:** `pluginManagement.plugins` in settings, or another centralized version management mechanism like a version catalog. This is a version policy, independent of the repository list.
 
-**Câu 15.** Trong ví dụ chạy Java 17 ở mục 9, plugin Shadow đến từ đâu và Guava đến từ đâu?
+**Q15.** In the runnable Java 17 example in Section 9, where does the Shadow plugin come from and where does Guava come from?
 
-**Đáp án:** Plugin Shadow được resolve qua Gradle Plugin Portal của `pluginManagement.repositories`; Guava được resolve qua Maven Central của `dependencyResolutionManagement.repositories`.
+**Answer:** The Shadow plugin is resolved via Gradle Plugin Portal in `pluginManagement.repositories`; Guava is resolved via Maven Central in `dependencyResolutionManagement.repositories`.
 
-## 23. Tài liệu tham khảo
+## 23. References
 
-- [Gradle — Declaring Repositories Basics](https://docs.gradle.org/current/userguide/declaring_repositories_basics.html): sự khác biệt plugin repository và project dependency repository.
-- [Gradle — Declaring Repositories](https://docs.gradle.org/current/userguide/declaring_repositories.html): Maven Central, Google Maven, Maven/Ivy và custom repository.
-- [Gradle — Working with Plugins](https://docs.gradle.org/current/userguide/plugins_intermediate.html): `pluginManagement`, `plugins {}`, plugin marker, version management, `resolutionStrategy.eachPlugin`.
+- [Gradle — Declaring Repositories Basics](https://docs.gradle.org/current/userguide/declaring_repositories_basics.html): differences between plugin repositories and project dependency repositories.
+- [Gradle — Declaring Repositories](https://docs.gradle.org/current/userguide/declaring_repositories.html): Maven Central, Google Maven, Maven/Ivy, and custom repositories.
+- [Gradle — Working with Plugins](https://docs.gradle.org/current/userguide/plugins_intermediate.html): `pluginManagement`, `plugins {}`, plugin markers, version management, `resolutionStrategy.eachPlugin`.
 - [Gradle — Centralizing Repository Declarations](https://docs.gradle.org/current/userguide/centralizing_repositories.html): `dependencyResolutionManagement`, `PREFER_PROJECT`, `PREFER_SETTINGS`, `FAIL_ON_PROJECT_REPOS`.
-- [Gradle — Securing Repositories](https://docs.gradle.org/current/userguide/securing_repositories.html): content filters, `exclusiveContent`, khuyến nghị bảo mật và chính sách kho nội bộ.
-- [Gradle — Supported Repository Protocols](https://docs.gradle.org/current/userguide/supported_repository_protocols.html): xác thực, credentials, HTTP(S) và thông số Gradle properties liên quan.
-- [Gradle Plugin Portal — Shadow 8.3.4](https://plugins.gradle.org/plugin/com.gradleup.shadow/8.3.4): plugin ID/version công khai của ví dụ thực hành.
-- [Gradle — Dependency Management Basics](https://docs.gradle.org/current/userguide/dependency_management_basics.html): khai báo và chẩn đoán dependencies của Project.
+- [Gradle — Securing Repositories](https://docs.gradle.org/current/userguide/securing_repositories.html): content filters, `exclusiveContent`, security recommendations, and internal repository policies.
+- [Gradle — Supported Repository Protocols](https://docs.gradle.org/current/userguide/supported_repository_protocols.html): authentication, credentials, HTTP(S), and related Gradle properties.
+- [Gradle Plugin Portal — Shadow 8.3.4](https://plugins.gradle.org/plugin/com.gradleup.shadow/8.3.4): public plugin ID/version used in the practical example.
+- [Gradle — Dependency Management Basics](https://docs.gradle.org/current/userguide/dependency_management_basics.html): declaring and diagnosing project dependencies.
 
-**Ghi nhớ:** `pluginManagement.repositories` trả lời **“Gradle tải plugin của `plugins {}` từ đâu?”**; `dependencyResolutionManagement.repositories` hoặc project `repositories {}` trả lời **“Gradle tải các thư viện của `dependencies {}` từ đâu?”**. `buildscript.repositories` phục vụ classpath buildscript kiểu legacy, còn `publishing.repositories` là đích phát hành artifact. Phân biệt đúng **phạm vi repository, thứ tự tra cứu và chính sách quyền truy cập** là chìa khóa cho build Gradle tái lập, dễ sửa lỗi và an toàn.
+**Key takeaway:** `pluginManagement.repositories` answers **"Where does Gradle download plugins in `plugins {}` from?"**; `dependencyResolutionManagement.repositories` or project `repositories {}` answers **"Where does Gradle download libraries in `dependencies {}` from?"**. `buildscript.repositories` serves the legacy buildscript classpath, while `publishing.repositories` is the artifact publishing destination. Properly distinguishing **repository scope, lookup order, and access policies** is the key to reproducible, easy-to-debug, and secure Gradle builds.

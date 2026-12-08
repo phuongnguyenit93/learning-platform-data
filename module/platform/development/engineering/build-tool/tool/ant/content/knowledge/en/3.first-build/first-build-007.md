@@ -1,24 +1,24 @@
-# Đọc kết quả BUILD SUCCESSFUL, BUILD FAILED và mã thoát
+# Reading BUILD SUCCESSFUL, BUILD FAILED, and Exit Codes
 
-Khi chạy một lệnh Ant, terminal hiển thị nhiều dòng thông tin: target đang chạy, task đang thực hiện, thông báo biên dịch, cảnh báo và cuối cùng là kết quả của toàn bộ lượt build. Để biết quy trình đã hoàn thành hay thất bại, người phát triển cần đọc cả phần kết quả Ant in ra lẫn **mã thoát (exit code)** mà tiến trình trả về cho hệ điều hành.
+When running an Ant command, the terminal prints many lines of information: the target currently running, tasks being executed, compiler messages, warnings, and finally the outcome of the entire build run. To tell whether the workflow succeeded or failed, developers need to read both the summary output Ant prints and the **exit code** the process returns to the operating system.
 
-Hai dòng thường được chú ý nhất là `BUILD SUCCESSFUL` và `BUILD FAILED`. Chúng cho biết Ant đánh giá lượt thực thi build như thế nào. Mã thoát bổ sung một tín hiệu máy có thể xử lý: quy ước thông dụng là `0` biểu thị thành công, còn giá trị khác `0` biểu thị có lỗi. Các hệ thống CI/CD dựa vào tín hiệu này để quyết định một bước build có được xem là thành công hay không.
+The two most prominent lines are `BUILD SUCCESSFUL` and `BUILD FAILED`. They indicate how Ant evaluated the build execution. The exit code adds a machine-readable signal: the standard convention is that `0` indicates success, while any non-zero value indicates an error. CI/CD systems rely on this signal to decide whether a build step should be considered successful.
 
-## 1. Kết quả Ant gồm những phần nào?
+## 1. What Sections Make Up Ant's Output?
 
-Khi chạy một lệnh như:
+When running a command such as:
 
 ```bash
 ant clean jar
 ```
 
-Ant đọc file build, xác định các target được yêu cầu cùng những target phụ thuộc, thực hiện các task rồi in thông tin tổng kết. Một lượt chạy thường có thể được đọc theo ba phần:
+Ant reads the build file, determines the requested targets along with their dependent targets, executes the tasks, and prints summary information. A run can typically be read in three parts:
 
-1. **Thông tin khởi động:** file build nào được đọc, project nào đang chạy và các target được gọi.
-2. **Thông tin thực thi:** target, task, thông báo biên dịch, sao chép, đóng gói, cảnh báo hoặc lỗi.
-3. **Kết quả cuối:** `BUILD SUCCESSFUL` hoặc `BUILD FAILED`, thường kèm tổng thời gian thực hiện.
+1. **Startup information:** which build file is being read, which project is running, and which targets were invoked.
+2. **Execution information:** targets, tasks, compilation, copying, packaging messages, warnings, or errors.
+3. **Final result:** `BUILD SUCCESSFUL` or `BUILD FAILED`, usually accompanied by total elapsed time.
 
-Ví dụ minh họa một lượt build thành công:
+Illustrative example of a successful build run:
 
 ```text
 Buildfile: C:\projects\hello-ant\build.xml
@@ -39,15 +39,15 @@ BUILD SUCCESSFUL
 Total time: 1 second
 ```
 
-Tên target, nội dung log, đường dẫn và thời gian trong ví dụ chỉ mang tính minh họa. Dự án thực tế có thể có nhiều target và task hơn, hoặc cách trình bày khác tùy logger và cấu hình Ant.
+Target names, log lines, paths, and timings in this example are illustrative. Real projects may have more targets and tasks, or different formatting depending on the Ant logger and configuration.
 
-Khi đọc log, hãy nối phần thực thi với phần tổng kết. Một dòng `[javac]` cho biết task biên dịch đã chạy; dòng `[jar]` cho biết task đóng gói đã chạy. Dòng `BUILD SUCCESSFUL` cho biết Ant kết thúc lượt build mà không ghi nhận lỗi build chưa được xử lý theo cấu hình hiện tại.
+When reading logs, connect the execution details with the summary. A `[javac]` line shows that the compile task ran; a `[jar]` line shows that the packaging task ran. The `BUILD SUCCESSFUL` line indicates that Ant finished the build run without recording an unhandled build failure under the current configuration.
 
-## 2. Ý nghĩa của BUILD SUCCESSFUL
+## 2. Meaning of BUILD SUCCESSFUL
 
-`BUILD SUCCESSFUL` là thông báo tổng kết cho biết Ant đã hoàn thành lượt thực thi được yêu cầu mà không gặp lỗi khiến build bị đánh dấu thất bại.
+`BUILD SUCCESSFUL` is the summary message indicating that Ant completed the requested execution without encountering an error that caused the build to be marked as failed.
 
-Ví dụ:
+For example:
 
 ```text
 compile:
@@ -60,35 +60,35 @@ BUILD SUCCESSFUL
 Total time: 2 seconds
 ```
 
-Trong ví dụ này, Ant đã thực hiện target `compile`, sau đó thực hiện target `jar` và kết thúc thành công. Nếu mục tiêu của người dùng là tạo file JAR, đây là dấu hiệu tốt cho thấy quy trình đã chạy đến bước đóng gói.
+In this example, Ant executed the `compile` target, then executed the `jar` target, and finished successfully. If the user's goal is to generate a JAR file, this is a good sign that the workflow reached the packaging step.
 
-### 2.1. Điều gì có thể kết luận?
+### 2.1. What Can Be Concluded?
 
-Khi thấy `BUILD SUCCESSFUL`, có thể kết luận rằng:
+When seeing `BUILD SUCCESSFUL`, you can conclude that:
 
-- Ant đã hoàn thành các target được yêu cầu và các target phụ thuộc mà nó thực sự phải thực hiện.
-- Các task bắt buộc trong lượt chạy không làm Ant ghi nhận một lỗi build chưa được xử lý.
-- Tiến trình Ant kết thúc theo nhánh thành công; thông thường tiến trình trả mã thoát `0`.
-- Nếu target đóng gói đã được gọi và chạy thành công, task đóng gói đã hoàn thành theo cấu hình của nó.
+- Ant completed the requested targets and the dependent targets it actually had to execute.
+- Required tasks in the run did not cause Ant to record an unhandled build failure.
+- The Ant process exited along the success path; normally the process returns exit code `0`.
+- If the packaging target was invoked and ran successfully, the packaging task completed according to its configuration.
 
-### 2.2. Điều gì chưa thể kết luận?
+### 2.2. What Cannot Be Concluded Yet?
 
-`BUILD SUCCESSFUL` không tự chứng minh rằng:
+`BUILD SUCCESSFUL` alone does not prove that:
 
-- Ứng dụng chạy đúng nghiệp vụ hoặc không có lỗi runtime.
-- Tất cả test đều đã chạy. Điều đó chỉ đúng khi target được gọi thực sự bao gồm các test cần thiết và các lỗi test không bị bỏ qua.
-- File JAR nằm đúng thư mục mà người dùng mong đợi nếu cấu hình đầu ra khác dự kiến.
-- Mọi cảnh báo đã được xử lý.
-- Kết quả có thể chạy trên mọi máy hoặc tương thích với mọi phiên bản Java.
-- Các task bên ngoài đã hoàn thành công việc theo đúng ý nghĩa nghiệp vụ nếu task được cấu hình cho phép bỏ qua lỗi.
+- The application behaves correctly according to business logic or has no runtime bugs.
+- All tests ran. That is only true if the invoked target actually includes the necessary tests and test failures are not ignored.
+- The JAR file is in the directory the user expects if output configuration differs from assumptions.
+- All warnings have been addressed.
+- The artifact will run on every machine or is compatible with every Java version.
+- External tasks succeeded in a business sense if the task is configured to ignore errors.
 
-Ví dụ, nếu chỉ chạy `ant compile`, Ant có thể in `BUILD SUCCESSFUL` dù target `test` và `jar` chưa được gọi. Nếu task `exec` được cấu hình `failonerror="false"`, một lệnh bên ngoài có thể trả lỗi nhưng task không làm toàn bộ build thất bại. Vì vậy, cần xem target và cấu hình thực tế trước khi kết luận sản phẩm đã được kiểm thử hoặc phát hành đầy đủ.
+For example, running only `ant compile` can cause Ant to print `BUILD SUCCESSFUL` even though the `test` and `jar` targets were never invoked. If an `exec` task is configured with `failonerror="false"`, an external command may return an error without the task failing the overall build. Therefore, check the actual targets and configuration before concluding the product has been thoroughly tested or released.
 
-## 3. Ý nghĩa của BUILD FAILED
+## 3. Meaning of BUILD FAILED
 
-`BUILD FAILED` cho biết Ant đã ghi nhận lỗi khiến lượt build được đánh dấu thất bại. Lỗi có thể xảy ra trong lúc đọc file build, chuẩn bị cấu hình, thực hiện một task hoặc xử lý một điều kiện bắt buộc.
+`BUILD FAILED` indicates that Ant recorded an error causing the build run to be marked as failed. Errors can occur while parsing the build file, preparing configuration, running a task, or evaluating a required condition.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ```text
 Buildfile: C:\projects\hello-ant\build.xml
@@ -106,108 +106,108 @@ C:\projects\hello-ant\build.xml:35: Compile failed; see the compiler error outpu
 Total time: 1 second
 ```
 
-Trong ví dụ này, thông báo quan trọng đầu tiên là lỗi compiler không tìm thấy `MissingService`. Dòng `build.xml:35` cho biết task hoặc cấu hình gây ra lỗi nằm ở dòng 35 của file build. Dòng `BUILD FAILED` là kết quả tổng kết của toàn bộ lượt chạy.
+In this example, the first critical message is the compiler error stating it cannot find `MissingService`. The line `build.xml:35` indicates that the task or configuration causing the error is at line 35 of the build file. The `BUILD FAILED` line is the summary outcome of the entire run.
 
-### 3.1. Đọc lỗi từ nguyên nhân gần nhất
+### 3.1. Reading Errors from the Nearest Root Cause
 
-Khi build thất bại, đừng chỉ nhìn dòng cuối cùng. Hãy đọc log từ trên xuống và xác định lỗi cụ thể xuất hiện đầu tiên trong chuỗi thông báo có liên quan.
+When a build fails, do not look only at the very last line. Read the log from top to bottom and identify the first specific error appearing in the relevant sequence of messages.
 
-Một cách đọc hữu ích:
+A useful reading order:
 
-1. Tìm `BUILD FAILED` để xác nhận lượt build đã thất bại.
-2. Đọc phần ngay phía trên để tìm thông báo lỗi của task, compiler hoặc chương trình bên ngoài.
-3. Tìm đường dẫn file và số dòng nếu Ant chỉ ra vị trí trong `build.xml`.
-4. Đối chiếu target đang chạy với các target phụ thuộc để biết lỗi phát sinh ở giai đoạn nào.
-5. Sửa nguyên nhân gốc rồi chạy lại đúng target cần xác minh.
+1. Find `BUILD FAILED` to confirm the build run failed.
+2. Read immediately above it to find the error message from the task, compiler, or external program.
+3. Look for the file path and line number if Ant points to a location in `build.xml`.
+4. Cross-reference the active target with its dependent targets to know which stage produced the error.
+5. Fix the root cause and re-run the exact target you need to verify.
 
-Thông báo tổng kết như `Compile failed` đôi khi chỉ là mô tả chung. Nguyên nhân cụ thể có thể nằm trong các dòng compiler output phía trước, chẳng hạn thiếu class, lỗi cú pháp, sai kiểu dữ liệu hoặc không tìm thấy thư viện.
+A summary message like `Compile failed` is sometimes just a generic description. The specific cause may be in the preceding compiler output lines, such as a missing class, syntax error, type mismatch, or missing library.
 
-### 3.2. Các nhóm nguyên nhân thường gặp
+### 3.2. Common Cause Categories
 
-| Nhóm lỗi | Ví dụ dấu hiệu | Hướng điều tra |
+| Error Category | Example Symptoms | Investigation Direction |
 |---|---|---|
-| Cấu hình build | Không đọc được XML, target hoặc property không hợp lệ | Kiểm tra file `build.xml`, tên target, thuộc tính và phần tử XML |
-| Môi trường | Không tìm thấy Java, compiler hoặc executable ngoài | Kiểm tra `JAVA_HOME`, `PATH`, JDK và đường dẫn công cụ |
-| Mã nguồn | `cannot find symbol`, lỗi cú pháp hoặc kiểu dữ liệu | Đọc compiler output và sửa mã nguồn liên quan |
-| Dependency/classpath | Không tìm thấy package hoặc class từ thư viện | Kiểm tra file JAR, `path`, `fileset` và classpath của task |
-| File và thư mục | Không tìm thấy đầu vào hoặc không ghi được đầu ra | Kiểm tra đường dẫn, quyền truy cập và thư mục làm việc |
-| Kiểm thử | Test thất bại hoặc assertion không đúng | Xem báo cáo test và xác định test đầu tiên thất bại |
-| Công cụ bên ngoài | Lệnh được gọi trả lỗi hoặc không khởi động được | Kiểm tra executable, tham số, môi trường và mã thoát của lệnh con |
+| Build configuration | Cannot parse XML, invalid target or property | Check `build.xml`, target names, attributes, and XML elements |
+| Environment | Cannot find Java, compiler, or external executable | Check `JAVA_HOME`, `PATH`, JDK, and tool paths |
+| Source code | `cannot find symbol`, syntax or type errors | Read compiler output and fix the relevant source code |
+| Dependencies/classpath | Package or class from library not found | Check JAR files, `path`, `fileset`, and task classpath |
+| Files and directories | Input not found or output cannot be written | Check paths, permissions, and working directory |
+| Testing | Test failed or assertion mismatch | Inspect test reports and identify the first failing test |
+| External tools | Invoked command returns error or fails to start | Check executable, arguments, environment, and child process exit code |
 
-Không phải mọi lỗi đều bắt nguồn từ Ant. Ant điều phối các task; lỗi có thể nằm trong Java compiler, mã nguồn, thư viện, công cụ bên ngoài hoặc môi trường hệ điều hành.
+Not all errors originate from Ant itself. Ant orchestrates tasks; errors may lie in the Java compiler, source code, libraries, external tools, or OS environment.
 
-## 4. Phân biệt cảnh báo và lỗi
+## 4. Distinguishing Warnings from Errors
 
-Trong log build, có thể thấy các từ như `warning`, `error`, `failed` hoặc thông báo về việc một số file đã cũ. Chúng không có cùng ý nghĩa.
+In build logs, you may see words like `warning`, `error`, `failed`, or notices that some files are outdated. They do not mean the same thing.
 
-- **Warning (cảnh báo):** cho biết có điều đáng chú ý nhưng task vẫn có thể tiếp tục. Cảnh báo thường không làm build thất bại nếu cấu hình không yêu cầu coi cảnh báo là lỗi.
-- **Error (lỗi):** cho biết một thao tác không thể hoàn thành đúng yêu cầu. Nếu lỗi được truyền lên Ant như một build failure, lượt chạy sẽ kết thúc với `BUILD FAILED`.
-- **Skipped (bỏ qua):** một target hoặc task có thể không chạy vì điều kiện, thuộc tính hoặc logic cấu hình. Build vẫn có thể thành công nếu việc bỏ qua là hợp lệ theo thiết kế.
-- **Up-to-date (đã cập nhật):** một số task có thể không cần xử lý lại đầu vào vì kết quả hiện tại được xem là còn hợp lệ. Đây không phải lỗi.
+- **Warning:** indicates something noteworthy, but the task can still continue. Warnings usually do not fail the build unless configuration treats warnings as errors.
+- **Error:** indicates an operation could not complete as required. If the error is propagated to Ant as a build failure, the run finishes with `BUILD FAILED`.
+- **Skipped:** a target or task may not run due to conditions, properties, or configuration logic. The build can still succeed if skipping is valid by design.
+- **Up-to-date:** some tasks may not need to reprocess inputs because current outputs are considered valid. This is not an error.
 
-Ví dụ, compiler có thể phát cảnh báo về API đã deprecated nhưng vẫn tạo được bytecode. Ant vẫn có thể in `BUILD SUCCESSFUL`. Nếu dự án bật tùy chọn coi warning là lỗi, kết quả có thể thay đổi. Cần đọc cấu hình compiler và log cụ thể thay vì chỉ dựa vào từ `warning`.
+For example, the compiler might emit warnings about deprecated APIs while still generating bytecode. Ant can still print `BUILD SUCCESSFUL`. If the project enables an option treating warnings as errors, the outcome may change. Read the specific compiler configuration and logs rather than relying only on the word `warning`.
 
-## 5. Mã thoát (exit code) là gì?
+## 5. What is an Exit Code?
 
-Mã thoát là một giá trị số mà tiến trình trả về cho hệ điều hành khi kết thúc. Shell hoặc chương trình gọi có thể đọc giá trị này để biết lệnh vừa chạy có được xem là thành công hay không.
+An exit code is a numeric value that a process returns to the operating system upon termination. The calling shell or parent program can read this value to determine whether the command that just ran should be considered successful.
 
-Quy ước thông dụng của các chương trình dòng lệnh là:
+The standard convention for command-line programs is:
 
-| Mã thoát | Ý nghĩa thông dụng |
+| Exit Code | Common Meaning |
 |---:|---|
-| `0` | Tiến trình kết thúc thành công |
-| Khác `0` | Tiến trình kết thúc với lỗi hoặc trạng thái không thành công |
+| `0` | Process terminated successfully |
+| Non-`0` | Process terminated with an error or unsuccessful status |
 
-Với Ant, khi lượt build hoàn thành bình thường, launcher thường trả mã `0`. Khi Ant đánh dấu build thất bại, launcher trả mã khác `0` để shell và CI nhận biết. Giá trị khác `0` cụ thể có thể phụ thuộc loại lỗi, launcher hoặc lớp công cụ bọc bên ngoài; trong script tự động hóa, nên dựa vào điều kiện bằng `0` hay khác `0`, không nên giả định mọi lỗi luôn có cùng một số.
+For Ant, when a build run completes normally, the launcher typically returns `0`. When Ant marks a build as failed, the launcher returns a non-zero code so the shell and CI recognize the failure. The exact non-zero number may depend on the error type, launcher, or an external wrapper tool; in automation scripts, check for equal to `0` or not equal to `0`, rather than assuming every failure always produces the same number.
 
-Ví dụ về mối liên hệ giữa thông báo và mã thoát:
+Example relationship between message and exit code:
 
 ```text
 BUILD SUCCESSFUL  -> exit code 0
-BUILD FAILED      -> exit code khác 0
+BUILD FAILED      -> non-zero exit code
 ```
 
-Đây là cách diễn giải thông dụng khi Ant kết thúc bình thường. Nếu tiến trình bị người dùng ngắt, JVM bị dừng, máy hết tài nguyên hoặc shell không tìm thấy lệnh, kết quả có thể không có dòng tổng kết như trên; khi đó mã thoát và thông báo của shell vẫn cần được xem xét.
+This is the common interpretation when Ant finishes normally. If the process is interrupted by the user, the JVM crashes, the machine runs out of resources, or the shell cannot find the command, the output may lack these summary lines; in those cases, the exit code and shell messages still need to be examined.
 
-### 5.1. Vì sao CI/CD cần mã thoát?
+### 5.1. Why Does CI/CD Need Exit Codes?
 
-Con người có thể đọc log và nhận ra dòng `BUILD FAILED`, nhưng hệ thống CI/CD cần một tín hiệu máy có thể xử lý để quyết định bước tiếp theo.
+Humans can read logs and spot the `BUILD FAILED` line, but CI/CD systems need a machine-processable signal to decide the next step.
 
-Một pipeline có thể hoạt động như sau:
+A pipeline can operate as follows:
 
 ```mermaid
 flowchart TD
-    A["CI gọi ant clean jar"] --> B["Ant thực hiện các target"]
+    A["CI invokes ant clean jar"] --> B["Ant executes targets"]
     B --> C{"Exit code = 0?"}
-    C -->|"Có"| D["Đánh dấu bước build thành công"]
-    D --> E["Cho phép bước tiếp theo theo pipeline"]
-    C -->|"Không"| F["Đánh dấu bước build thất bại"]
-    F --> G["Dừng hoặc chuyển sang xử lý lỗi theo cấu hình"]
+    C -->|"Yes"| D["Mark build step as successful"]
+    D --> E["Allow next step according to pipeline"]
+    C -->|"No"| F["Mark build step as failed"]
+    F --> G["Stop or route to error handling per configuration"]
 ```
 
-Nếu chỉ in `BUILD SUCCESSFUL` ra màn hình nhưng script bên ngoài vô tình che mất mã thoát, CI có thể đưa ra trạng thái sai. Ngược lại, nếu build thất bại nhưng script vẫn kết thúc bằng một lệnh thành công, CI có thể đánh dấu job xanh dù Ant đã trả lỗi.
+If `BUILD SUCCESSFUL` is printed to the screen but a wrapper script accidentally masks the exit code, CI may report the wrong status. Conversely, if the build fails yet the script still ends with a succeeding command, CI may mark the job green even though Ant returned an error.
 
-Vì vậy, log và exit code bổ sung cho nhau: log giúp con người hiểu điều gì xảy ra; exit code giúp công cụ tự động quyết định kết quả.
+Thus, logs and exit codes complement each other: logs help humans understand what happened; exit codes allow automated tools to determine the outcome.
 
-## 6. Đọc và lưu mã thoát trong từng shell
+## 6. Reading and Capturing Exit Codes in Each Shell
 
-Mỗi shell có cách đọc mã thoát của lệnh vừa chạy khác nhau. Điều quan trọng là phải lấy mã ngay sau lệnh Ant, trước khi chạy một lệnh khác có thể thay đổi trạng thái đó.
+Each shell has a different way of reading the exit code of the command that just ran. Crucially, you must capture the code immediately after the Ant command, before running another command that could overwrite that state.
 
-### 6.1. Linux và macOS (Bash/Zsh)
+### 6.1. Linux and macOS (Bash/Zsh)
 
-Sau khi chạy lệnh:
+After running the command:
 
 ```bash
 ant clean jar
 ```
 
-Đọc mã thoát ngay sau đó bằng:
+Read the exit code immediately afterward with:
 
 ```bash
 echo $?
 ```
 
-Hoặc lưu vào biến:
+Or store it in a variable:
 
 ```bash
 ant clean jar
@@ -221,9 +221,9 @@ else
 fi
 ```
 
-`$?` chứa trạng thái thoát của lệnh vừa thực hiện. Nếu chạy `echo` hoặc một lệnh khác trước khi lưu, `$?` sẽ phản ánh lệnh mới chứ không còn là kết quả của Ant.
+`$?` holds the exit status of the most recently executed command. If you run `echo` or another command before saving it, `$?` will reflect the new command rather than Ant's result.
 
-Có thể viết gọn bằng cấu trúc điều kiện:
+You can write this concisely using a conditional statement:
 
 ```bash
 if ant clean jar; then
@@ -234,11 +234,11 @@ else
 fi
 ```
 
-Trong nhánh `else`, `$?` là mã thất bại của lệnh điều kiện `ant clean jar`.
+In the `else` branch, `$?` is the failure code of the conditional command `ant clean jar`.
 
 ### 6.2. Windows PowerShell
 
-Trong PowerShell, khi gọi một chương trình native như `ant.bat`, dùng biến `$LASTEXITCODE` để lấy mã thoát của tiến trình:
+In PowerShell, when calling a native program like `ant.bat`, use the `$LASTEXITCODE` variable to get the process exit code:
 
 ```powershell
 ant clean jar
@@ -253,9 +253,9 @@ if ($antExitCode -eq 0) {
 }
 ```
 
-Không nên nhầm `$LASTEXITCODE` với `$?`. Trong PowerShell, `$?` là trạng thái thành công dạng Boolean của thao tác gần nhất; `$LASTEXITCODE` lưu mã thoát số của chương trình native gần nhất. Khi cần truyền trạng thái Ant cho script khác hoặc CI, mã số trong `$LASTEXITCODE` là thông tin cần dùng.
+Do not confuse `$LASTEXITCODE` with `$?`. In PowerShell, `$?` is the Boolean success status of the most recent operation; `$LASTEXITCODE` stores the numeric exit code of the most recent native program. When passing Ant's status to another script or CI, the numeric code in `$LASTEXITCODE` is what you need.
 
-Nếu muốn lưu log:
+If you want to save the log:
 
 ```powershell
 ant clean jar > build.log 2>&1
@@ -264,18 +264,18 @@ Get-Content build.log
 Write-Host "Ant exit code: $antExitCode"
 ```
 
-Hãy lưu `$LASTEXITCODE` ngay sau lệnh Ant. Các thao tác PowerShell tiếp theo không nên được dùng thay cho mã thoát của tiến trình Ant.
+Save `$LASTEXITCODE` immediately after the Ant command. Subsequent PowerShell operations should not be used in place of the Ant process exit code.
 
 ### 6.3. Windows Command Prompt (cmd.exe)
 
-Trong Command Prompt, biến `%ERRORLEVEL%` chứa mã thoát của chương trình vừa chạy:
+In Command Prompt, the `%ERRORLEVEL%` variable holds the exit code of the program that just ran:
 
 ```bat
 ant clean jar
 echo Ant exit code: %ERRORLEVEL%
 ```
 
-Nếu cần lưu giá trị để sử dụng tiếp:
+If you need to save the value for further use:
 
 ```bat
 ant clean jar
@@ -285,28 +285,28 @@ echo Ant exit code: %ANT_EXIT_CODE%
 if not "%ANT_EXIT_CODE%"=="0" exit /b %ANT_EXIT_CODE%
 ```
 
-Trong một file `.bat`, đoạn trên giả định các lệnh nằm trên các dòng riêng, không đặt việc mở rộng `%ERRORLEVEL%` bên trong một khối ngoặc đã được phân tích trước. Nếu cần dùng biến trong khối `(...)`, hãy hiểu cơ chế delayed expansion và cân nhắc dùng `!ERRORLEVEL!` sau khi bật `setlocal EnableDelayedExpansion`.
+In a `.bat` file, the snippet above assumes commands are on separate lines rather than expanding `%ERRORLEVEL%` inside an already-parsed parenthesized block. If you need to use variables inside a `(...)` block, understand delayed expansion and consider `!ERRORLEVEL!` after enabling `setlocal EnableDelayedExpansion`.
 
-`exit /b` trả mã thoát từ batch file về chương trình gọi. Điều này quan trọng khi batch file được CI gọi: nếu Ant thất bại, script cần trả lại trạng thái thất bại thay vì tiếp tục rồi kết thúc bằng mã `0` của một lệnh khác.
+`exit /b` returns the exit code from the batch file to the calling program. This is important when a batch file is called by CI: if Ant fails, the script needs to return the failure status instead of continuing and exiting with code `0` from another command.
 
-## 7. Cẩn thận khi chuyển hướng log hoặc dùng pipeline
+## 7. Being Careful When Redirecting Logs or Using Pipelines
 
-Khi ghi log, cần bảo toàn mã thoát của Ant. Cách đơn giản là chuyển hướng đầu ra trực tiếp vào file:
+When recording logs, preserve Ant's exit code. A simple approach is redirecting output directly to a file:
 
 ```bash
 ant clean jar > build.log 2>&1
 ant_status=$?
 ```
 
-`2>&1` gộp luồng lỗi chuẩn vào luồng đầu ra chuẩn để cả hai cùng được ghi vào file. Lưu mã thoát ngay sau lệnh chuyển hướng vẫn lấy được trạng thái của Ant.
+`2>&1` merges standard error into standard output so both are written to the file. Capturing the exit code right after the redirection command still obtains Ant's status.
 
-Nếu dùng pipeline để vừa hiển thị vừa lưu log:
+If using a pipeline to both display and save logs:
 
 ```bash
 ant clean jar 2>&1 | tee build.log
 ```
 
-Trong Bash, nếu không bật `pipefail`, mã thoát mặc định của pipeline thường là mã của lệnh cuối cùng (`tee`). Khi Ant thất bại nhưng `tee` ghi file thành công, pipeline có thể trả `0`. Có thể dùng:
+In Bash, without `pipefail` enabled, a pipeline's default exit code is typically the code of the last command (`tee`). When Ant fails but `tee` writes the file successfully, the pipeline can return `0`. You can use:
 
 ```bash
 set -o pipefail
@@ -314,7 +314,7 @@ ant clean jar 2>&1 | tee build.log
 pipeline_status=$?
 ```
 
-`pipefail` làm pipeline trả trạng thái khác `0` nếu một lệnh trong pipeline thất bại. Nếu cần lấy riêng mã thoát của Ant trong Bash, hãy lưu mảng `PIPESTATUS` ngay sau pipeline:
+`pipefail` makes the pipeline return a non-zero status if any command in the pipeline fails. If you need Ant's own exit code separately in Bash, save the `PIPESTATUS` array right after the pipeline:
 
 ```bash
 ant clean jar 2>&1 | tee build.log
@@ -324,77 +324,77 @@ tee_status=${pipeline_statuses[1]}
 printf 'Ant: %s, tee: %s\n' "$ant_status" "$tee_status"
 ```
 
-Đây là điểm quan trọng trong script CI: một pipeline có thể làm mất trạng thái của lệnh build nếu người viết không chủ động bảo toàn mã thoát.
+This is a critical point in CI scripts: a pipeline can discard a build command's status if the author does not explicitly preserve the exit code.
 
-## 8. Vì sao BUILD FAILED nhưng vẫn có log phía sau?
+## 8. Why Can BUILD FAILED Still Have Subsequent Logs?
 
-Trong một số trường hợp, Ant có thể tiếp tục thực hiện những target độc lập sau khi một target thất bại, nếu người dùng bật tùy chọn `-keep-going`:
+In some cases, Ant can continue executing independent targets after one target fails if the user enables the `-keep-going` option:
 
 ```bash
 ant -keep-going build-all
 ```
 
-Tùy chọn này cho phép Ant tiếp tục các target không phụ thuộc vào target đã thất bại, để thu thập thêm thông tin về những lỗi khác. Tuy nhiên, nếu có lỗi build, kết quả tổng thể vẫn là thất bại. Việc nhìn thấy thêm log sau một lỗi không có nghĩa lượt build đã phục hồi thành công.
+This option allows Ant to proceed with targets that do not depend on the failed target in order to gather more information about other errors. However, if a build error occurred, the overall result is still a failure. Seeing more log lines after an error does not mean the build recovered and succeeded.
 
-Ngoài ra, một target có thể gọi chương trình bên ngoài. Ví dụ task `exec` có thuộc tính `failonerror="false"`; khi đó lệnh con trả mã khác `0` nhưng task không nhất thiết làm Ant đánh dấu build thất bại. Điều này có thể được dùng có chủ ý, nhưng nếu cấu hình sai, build có thể in `BUILD SUCCESSFUL` dù một thao tác phụ đã thất bại.
+In addition, a target may call an external program. For example, an `exec` task with `failonerror="false"` lets a child command return a non-zero code without necessarily making the task fail the Ant build. This can be used intentionally, but if misconfigured, the build may print `BUILD SUCCESSFUL` even though a secondary operation failed.
 
-Khi cần xác minh một bước bên ngoài có thực sự thành công, hãy xem cách task xử lý mã thoát của chương trình con, không chỉ nhìn dòng tổng kết của Ant.
+When verifying whether an external step truly succeeded, inspect how the task handles the child program's exit code rather than looking only at Ant's summary line.
 
-## 9. Một số tình huống dễ đọc nhầm
+## 9. Commonly Misread Situations
 
-| Tình huống | Cách hiểu đúng |
+| Situation | Correct Interpretation |
 |---|---|
-| Có warning nhưng `BUILD SUCCESSFUL` | Cảnh báo không nhất thiết làm build thất bại; xem cấu hình compiler và yêu cầu dự án |
-| Có dòng lỗi trong log rồi `BUILD FAILED` | Xác định lỗi gốc ở phía trên và target/task gây lỗi |
-| Có log task sau một lỗi | Có thể Ant đang dùng `-keep-going` hoặc task xử lý lỗi theo cấu hình |
-| `BUILD SUCCESSFUL` nhưng không thấy file JAR | Có thể đã chạy target không đóng gói, đầu ra ở vị trí khác hoặc task được cấu hình bỏ qua lỗi |
-| Terminal hiển thị `BUILD FAILED` nhưng CI vẫn xanh | Script có thể đã ghi đè hoặc không truyền tiếp mã thoát của Ant |
-| Không có `BUILD SUCCESSFUL` cũng không có `BUILD FAILED` | Có thể tiến trình bị ngắt, JVM/shell gặp lỗi hoặc launcher chưa chạy được; xem mã thoát và thông báo shell |
-| Ant trả mã khác `0` nhưng log không rõ | Lưu log đầy đủ, chạy lại với mức thông tin phù hợp và kiểm tra lỗi khởi động hoặc lỗi từ công cụ bên ngoài |
+| Warnings present, yet `BUILD SUCCESSFUL` | Warnings do not necessarily fail the build; check compiler configuration and project requirements |
+| Error line in log followed by `BUILD FAILED` | Identify the root error above and the failing target/task |
+| Task logs appear after an error | Ant may be using `-keep-going`, or a task handles errors according to its configuration |
+| `BUILD SUCCESSFUL` yet no JAR file found | A non-packaging target may have run, output may be elsewhere, or a task is configured to ignore errors |
+| Terminal shows `BUILD FAILED` yet CI stays green | Script may have overwritten or failed to propagate Ant's exit code |
+| Neither `BUILD SUCCESSFUL` nor `BUILD FAILED` appears | Process may have been interrupted, JVM/shell crashed, or launcher failed to start; check exit code and shell messages |
+| Ant returns non-`0` yet log is unclear | Capture full logs, re-run at an appropriate verbosity level, and check startup or external tool errors |
 
-Không nên viết script tìm chuỗi `BUILD SUCCESSFUL` trong log để thay thế mã thoát. Dòng chữ chỉ phục vụ người đọc; mã thoát là tín hiệu chính mà shell và CI dùng để đánh giá tiến trình.
+Do not write scripts that search for the string `BUILD SUCCESSFUL` in logs as a substitute for exit codes. The text is for human readers; the exit code is the primary signal shells and CI use to evaluate the process.
 
-## 10. Tăng thông tin khi điều tra lỗi
+## 10. Increasing Detail When Investigating Failures
 
-Nếu log mặc định chưa đủ để xác định lỗi, có thể yêu cầu Ant in thêm thông tin:
+If default logs are insufficient to pinpoint an error, you can ask Ant to print more information:
 
 ```bash
-# In thông tin chi tiết hơn về các bước thực thi
+# Print more detailed information about execution steps
 ant -verbose clean jar
 
-# In thông tin debug sâu hơn
+# Print deeper debug information
 ant -debug clean jar
 
-# Ghi log Ant vào file được chỉ định
+# Write Ant log to a specified file
 ant -logfile build.log clean jar
 ```
 
-`-verbose` và `-debug` giúp quan sát thêm hoạt động của Ant. `-logfile` yêu cầu Ant ghi log vào file. Tùy phiên bản và logger, nội dung hiển thị có thể khác nhau; hãy chọn mức thông tin vừa đủ để tìm nguyên nhân và tránh làm log quá khó đọc.
+`-verbose` and `-debug` help observe more of Ant's behavior. `-logfile` tells Ant to write logs to a file. Depending on the Ant version and logger, displayed content may vary; pick just enough verbosity to find the cause without making the log unreadable.
 
-Khi chia sẻ log với người khác, hãy kiểm tra xem có đường dẫn cá nhân, tên người dùng, thông tin môi trường hoặc tham số nhạy cảm hay không. Chỉ gửi những phần cần thiết để giải thích lỗi.
+When sharing logs with others, check whether they contain personal paths, usernames, environment details, or sensitive parameters. Only send the portions necessary to explain the error.
 
-## 11. Quy trình đọc kết quả build trong thực tế
+## 11. Practical Workflow for Reading Build Results
 
-Khi một lượt Ant kết thúc, có thể làm theo thứ tự sau:
+When an Ant run completes, you can follow this order:
 
-1. Xác định lệnh và target đã gọi, ví dụ `ant clean jar`.
-2. Tìm dòng tổng kết `BUILD SUCCESSFUL` hoặc `BUILD FAILED`.
-3. Đọc các target/task đã chạy để biết phạm vi công việc thực tế.
-4. Nếu thất bại, tìm thông báo lỗi cụ thể gần nơi task thất bại và xác định nguyên nhân gốc.
-5. Đọc mã thoát ngay sau lệnh Ant trong shell.
-6. Nếu build thành công, kiểm tra đầu ra mong đợi có tồn tại ở đúng vị trí và thực hiện các bước kiểm thử cần thiết.
-7. Nếu chạy trong CI, xác nhận script giữ nguyên mã thoát thất bại và pipeline phản ánh đúng trạng thái.
+1. Identify the command and targets invoked, such as `ant clean jar`.
+2. Locate the summary line `BUILD SUCCESSFUL` or `BUILD FAILED`.
+3. Read the targets/tasks that ran to know the actual scope of work performed.
+4. If failed, locate the specific error message near the failing task and determine the root cause.
+5. Read the exit code immediately after the Ant command in the shell.
+6. If the build succeeded, verify expected outputs exist in the right locations and run any necessary tests.
+7. If running in CI, verify the script preserves failure exit codes and the pipeline reflects the true status.
 
-Ví dụ, với mục tiêu tạo JAR:
+For example, when aiming to produce a JAR:
 
 ```bash
 ant clean jar
 ```
 
-Nếu log kết thúc bằng `BUILD SUCCESSFUL`, kiểm tra file JAR trong thư mục `dist` hoặc đường dẫn mà thuộc tính `destfile` của task `jar` đã cấu hình. Nếu kết quả là `BUILD FAILED`, tìm lỗi đầu tiên từ compiler hoặc task đóng gói, sửa nguyên nhân rồi chạy lại. Nếu mã thoát là `0` nhưng file không tồn tại, cần kiểm tra target thực sự đã chạy và cấu hình đầu ra; không nên chỉ dựa vào mã thoát để kết luận file mong đợi đã được tạo.
+If the log ends with `BUILD SUCCESSFUL`, check for the JAR file in `dist` or at the path configured in the `jar` task's `destfile` attribute. If the result is `BUILD FAILED`, locate the first error from the compiler or packaging task, fix the cause, and re-run. If the exit code is `0` yet the file does not exist, inspect which targets actually ran and the output configuration; do not rely on the exit code alone to conclude the expected file was created.
 
-## 12. Kết luận
+## 12. Conclusion
 
-`BUILD SUCCESSFUL` và `BUILD FAILED` là thông báo tổng kết giúp con người nhận biết kết quả lượt chạy Ant. Mã thoát là tín hiệu số mà shell và hệ thống CI/CD dùng để tự động phân biệt thành công với thất bại: `0` thường là thành công, khác `0` là không thành công.
+`BUILD SUCCESSFUL` and `BUILD FAILED` are summary messages helping humans recognize the outcome of an Ant run. The exit code is the numeric signal shells and CI/CD systems use to automatically distinguish success from failure: `0` typically means success, while non-zero means unsuccessful.
 
-Khi đọc kết quả build, hãy kết hợp ba thông tin: target/task thực sự đã chạy, log lỗi hoặc cảnh báo và mã thoát của tiến trình. Cách đọc này giúp xác định chính xác Ant đã hoàn thành công việc nào, lỗi xuất hiện ở đâu và hệ thống tự động hóa có đang nhận đúng kết quả hay không.
+When reading build results, combine three pieces of information: the targets/tasks that actually ran, error or warning logs, and the process exit code. This reading approach determines accurately what work Ant completed, where an error occurred, and whether automation systems are receiving the right result.

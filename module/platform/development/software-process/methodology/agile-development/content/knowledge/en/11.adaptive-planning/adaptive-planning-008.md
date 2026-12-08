@@ -1,502 +1,502 @@
-# Xử lý phụ thuộc mà vẫn bảo toàn khả năng đổi hướng
+# Handling Dependencies Without Losing the Ability to Pivot
 
-## 1. Vấn đề cốt lõi của lập kế hoạch thích ứng
+## 1. The Core Challenge of Adaptive Planning
 
-Trong phát triển phần mềm theo **Agile**, nhóm cần lập kế hoạch đủ rõ để phối hợp và bàn giao giá trị, nhưng cũng phải có khả năng điều chỉnh khi phản hồi người dùng, điều kiện kỹ thuật hoặc ưu tiên kinh doanh thay đổi. Điều đó trở nên khó khăn khi một công việc chỉ có thể hoàn thành nếu một công việc, hệ thống hoặc quyết định khác đã sẵn sàng.
+In **Agile** software development, a team needs plans clear enough to coordinate and deliver value, yet flexible enough to adapt when user feedback, technical conditions, or business priorities change. That becomes difficult when one piece of work can finish only after another task, system, or decision is ready.
 
-Ví dụ, nhóm phát triển chức năng thanh toán trực tuyến cho ứng dụng bán hàng cần tích hợp với cổng thanh toán, biết trạng thái tồn kho và làm rõ chính sách xử lý giao dịch thất bại. Nếu một dịch vụ bên ngoài chưa sẵn sàng, nhóm có thể bị chặn dù phần mã của mình đã hoàn thành. Nếu nhóm vội cam kết toàn bộ chức năng cho một ngày cố định, mọi thay đổi ở cổng thanh toán có nguy cơ kéo theo trì hoãn dây chuyền.
+For example, a team building online checkout for a retail app must integrate with a payment gateway, check inventory status, and clarify failed-transaction policies. If an external service is unready, the team can be blocked even after finishing its own code. If the team rushes to commit the whole feature to a fixed date, any delay at the payment gateway threatens a chain reaction of slippage.
 
-**Phụ thuộc (dependency)** là mối quan hệ trong đó khả năng bắt đầu, tiến hành, kiểm tra hoặc hoàn thành một công việc chịu ảnh hưởng bởi một đầu vào, kết quả hoặc quyết định khác. Phụ thuộc không mặc nhiên là xấu: hệ thống phần mềm cần cộng tác và tích hợp. Vấn đề là **phụ thuộc không được nhìn thấy, không có người điều phối hoặc bị biến thành cam kết cứng khi mức bất định còn cao**.
+A **dependency** is a relationship where the ability to start, progress, verify, or complete one piece of work relies on another input, output, or decision. Dependencies are not inherently bad: software systems require collaboration and integration. The problem is **hidden dependencies, unowned coordination, or locking rigid commitments around high-uncertainty links**.
 
-Bài học này thuộc chủ đề **Kế hoạch thích ứng** của module **AGILE_DEVELOPMENT**. Mục tiêu là dùng phản hồi sớm, chia nhỏ việc và cải tiến dòng công việc để **xử lý phụ thuộc mà không đánh mất lựa chọn thay đổi ưu tiên hoặc giải pháp**. Không phải cứ loại bỏ mọi phụ thuộc mới là Agile; cần hiểu phụ thuộc nào bắt buộc, phụ thuộc nào có thể giảm và cách quản lý những phụ thuộc còn lại.
+This lesson belongs to the **Adaptive Planning** topic of the **AGILE_DEVELOPMENT** module. The goal is using early feedback, small work slices, and workflow improvements to **handle dependencies without sacrificing the option to reprioritize or change solutions**. Being Agile does not require eliminating every dependency; it means knowing which dependencies are mandatory, which can be reduced, and how to manage the rest.
 
-### Kết quả học tập
+### Learning Outcomes
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Phân loại phụ thuộc giữa hạng mục, nhóm, kỹ thuật, hệ thống ngoài và quyết định nghiệp vụ.
-2. Vẽ bản đồ phụ thuộc, phân biệt đường đi cần thiết với giả định có thể thay đổi.
-3. Chọn cách giảm hoặc quản lý phụ thuộc: chia lát giá trị, hợp đồng giao tiếp, mock/stub, kiểm thử hợp đồng, feature flag, quyết định theo thời điểm phù hợp.
-4. Lập kế hoạch theo nhiều mức thời gian, kèm rủi ro, tín hiệu cảnh báo, người phụ trách và phương án dự phòng.
-5. Ứng dụng cách phối hợp phù hợp với Scrum, Kanban và các thực hành XP, đồng thời đo tác động lên dòng công việc.
+1. Classify dependencies across items, teams, tech, external systems, and business decisions.
+2. Map dependencies, distinguishing necessary paths from changeable assumptions.
+3. Choose techniques to cut or manage dependencies: value slicing, interface contracts, mocks/stubs, contract testing, feature flags, and timely decisions.
+4. Plan across multiple time horizons with risks, warning signals, owners, and fallbacks.
+5. Apply coordination patterns suited to Scrum, Kanban, and XP practices while measuring workflow impact.
 
-## 2. Nhận diện các loại phụ thuộc
+## 2. Identifying Dependency Types
 
-Không nên gom mọi nguyên nhân chờ đợi vào một nhãn “bị phụ thuộc”. Cách xử lý phụ thuộc kỹ thuật khác với phụ thuộc vào phê duyệt pháp lý hay quyết định ưu tiên.
+Never lump every cause of waiting under a single "blocked by dependency" label. Handling a technical dependency differs from handling a legal sign-off or priority decision.
 
-| Loại phụ thuộc | Dấu hiệu điển hình | Ví dụ | Hướng xử lý thường phù hợp |
-|---|---|---|---|
-| **Thứ tự công việc** | Hạng mục B cần đầu ra của A. | Muốn đối soát hoàn tiền phải có sự kiện hoàn tiền được ghi nhận. | Xem có thể chia nhỏ, đảo thứ tự hoặc thực hiện một phần độc lập không. |
-| **Dữ liệu** | Chưa có hoặc chưa rõ cấu trúc, chất lượng dữ liệu. | Không biết trạng thái tồn kho cập nhật theo quy tắc nào. | Thống nhất hợp đồng dữ liệu, dùng mẫu đại diện, kiểm tra dữ liệu sớm. |
-| **Tích hợp kỹ thuật** | Cần API, hệ thống hoặc môi trường khác. | Cổng thanh toán chưa cung cấp sandbox ổn định. | Xác minh hợp đồng, dùng mô phỏng có giới hạn, kiểm thử tích hợp thật sớm. |
-| **Giữa nhóm** | Cần người của nhóm khác phát triển hoặc phê duyệt. | Nhóm thanh toán cần đội nền tảng mở quyền truy cập. | Thống nhất đầu ra, người phụ trách, thời điểm cần, ưu tiên chung. |
-| **Năng lực/chuyên môn** | Một người hoặc kỹ năng hiếm là nút thắt. | Chỉ một kỹ sư biết hệ thống đối soát cũ. | Chia sẻ tri thức, làm cặp, xoay vòng công việc, chuẩn bị hỗ trợ. |
-| **Nghiệp vụ/quyết định** | Quy tắc hoặc người có thẩm quyền chưa xác nhận. | Chưa chốt khi nào giữ tiền và khi nào hoàn tiền. | Nêu rõ các phương án, tác động và người ra quyết định. |
-| **Nhà cung cấp/bên ngoài** | Thời điểm hoặc chất lượng đầu ra ngoài kiểm soát trực tiếp. | Đối tác xác thực tài khoản chưa có ngày bàn giao chắc chắn. | Theo dõi cam kết và bằng chứng, thương lượng giao theo phần, chuẩn bị fallback. |
-| **Tuân thủ và vận hành** | Cần kiểm định, đánh giá bảo mật hoặc sẵn sàng phát hành. | Quy trình lưu vết giao dịch cần được kiểm tra trước khi mở rộng. | Đưa kiểm soát vào sớm, định nghĩa tiêu chuẩn, không coi an toàn là việc cuối. |
+| Dependency Type | Typical Sign | Example | Often Suitable Handling |
+| --- | --- | --- | --- |
+| **Work sequence** | Item B needs output from A. | Reconciling refunds requires refund events to be logged first. | Check if work can be split, reordered, or partially executed independently. |
+| **Data** | Data schema or quality missing or unclear. | Unknown rules for how inventory status updates. | Agree on data contracts, use representative samples, inspect data early. |
+| **Technical integration** | Requires another API, system, or environment. | Payment gateway has not provided a stable sandbox. | Verify contracts, use bounded simulation, run real integration tests early. |
+| **Cross-team** | Needs another team to build or approve something. | Checkout team needs platform team to grant access permissions. | Align on outputs, owners, target timing, and shared priorities. |
+| **Skill / expertise** | One person or scarce skill forms a bottleneck. | Only one engineer knows the legacy reconciliation system. | Pair work, share knowledge, rotate tasks, arrange backup. |
+| **Business / decision** | Policy or authority has not confirmed rules. | Undecided when to hold funds vs. refund. | Lay out options, impacts, and name the decision-maker. |
+| **Vendor / external** | Timing or output quality sits outside direct control. | Account-verification partner lacks a firm delivery date. | Track commitments and evidence, negotiate phased delivery, build fallbacks. |
+| **Compliance & ops** | Needs certification, security review, or release readiness. | Transaction audit trail must be inspected before scaling. | Bake controls in early, define standards, never leave safety for last. |
 
-Một hạng mục có thể có **nhiều loại phụ thuộc đồng thời**. Ví dụ tích hợp thanh toán vừa cần tài liệu API, quyền truy cập sandbox, người nghiệp vụ chốt quy tắc hoàn tiền và đội bảo mật xem xét cách lưu dữ liệu. Vì thế, chỉ ghi “blocked by payment API” có thể chưa đủ để nhóm hành động.
+A single item can carry **multiple dependency types at once**. Payment integration, for example, may need API docs, sandbox credentials, business sign-off on refund rules, and a security review of data storage. Writing only "blocked by payment API" leaves the team unable to act effectively.
 
-### 2.1. Phụ thuộc bắt buộc và phụ thuộc do cách tổ chức tạo ra
+### 2.1. Mandatory vs. Self-Inflicted Organizational Dependencies
 
-Nên phân biệt hai nhóm nguyên nhân:
+Distinguish two sources:
 
-- **Bắt buộc về nghiệp vụ hoặc kỹ thuật:** không được xác nhận thanh toán khi hệ thống chưa có thông tin đáng tin về giao dịch; không được phát hành khi chưa đáp ứng nghĩa vụ an toàn bắt buộc.
-- **Phát sinh từ thiết kế hoặc quy trình hiện tại:** mọi thay đổi giao diện phải chờ nhóm API hoàn tất cả một phân hệ; mọi quyết định phải qua nhiều cấp duyệt dù chỉ ảnh hưởng một chức năng nhỏ.
+- **Business or technically mandatory:** cannot confirm payment before reliable transaction data exists; cannot release while violating mandatory safety obligations.
+- **Arising from current design or process:** every UI change must wait for the API team to finish an entire subsystem; every minor decision passes through multiple approval layers.
 
-Loại thứ nhất cần quản lý cẩn thận; loại thứ hai thường có cơ hội **thiết kế lại cách phối hợp, chia việc hoặc phân quyền quyết định**. Trước khi chấp nhận một phụ thuộc là bất biến, nhóm nên hỏi: “Điều gì thực sự phải có trước?”, “Có phần nào có thể thử nghiệm an toàn trước?”, “Ai cần quyết định và vì sao?”.
+The first category must be managed carefully; the second often creates opportunities to **redesign coordination, work splitting, or decision authority**. Before accepting a dependency as immutable, ask: "What truly must come first?", "Can part be safely tested earlier?", and "Who needs to decide and why?"
 
-### 2.2. Phụ thuộc không đồng nghĩa với blocker
+### 2.2. Dependency Does Not Equal Blocker
 
-**Dependency** là quan hệ ảnh hưởng; **blocker** là trở ngại đang làm công việc không thể tiến theo kế hoạch hiện tại. Một dịch vụ ngoài chưa bàn giao có thể là phụ thuộc được biết trước nhưng chưa chặn công việc nếu nhóm vẫn đang làm phần giao diện và kiểm thử hợp đồng. Khi đến bước tích hợp thật mà dịch vụ vẫn chưa sẵn sàng, phụ thuộc đó trở thành blocker.
+A **dependency** is an influencing relationship; a **blocker** is an obstacle stopping work from advancing under the current plan. An unready external service may be a known dependency yet not block work while the team builds UI and contract tests. Once real integration arrives and the service is still unready, that dependency turns into a blocker.
 
-Phân biệt này giúp nhóm hành động sớm. Chờ đến khi công việc bị chặn mới ghi nhận phụ thuộc thường là quá muộn để đổi hướng với chi phí thấp.
+Distinguishing them helps teams act early. Waiting until work stalls to log a dependency is usually too late to pivot cheaply.
 
-## 3. Mô hình hóa phụ thuộc thay vì chỉ ghi trong đầu
+## 3. Modeling Dependencies Instead of Keeping Them in Your Head
 
-Bản đồ phụ thuộc (dependency map) giúp nhóm nhìn thấy các quan hệ quan trọng, đường đi tạo ra giá trị và những điểm có thể thay thế. Không cần một sơ đồ phức tạp cho mọi story; chỉ nên trực quan hóa đủ để hỗ trợ quyết định.
+A dependency map lets the team see critical relationships, value paths, and alternative routes. You do not need complex diagrams for every story; visualize just enough to support decisions.
 
-Giả sử mục tiêu là **khách có thể đặt một đơn hàng và thanh toán bằng một phương thức trực tuyến**. Các hạng mục minh họa:
+Suppose the goal is **customers place an order and pay with one online method**. Illustrative items:
 
-| Mã | Đầu ra | Quan hệ quan trọng |
-|---|---|---|
-| A | Xem tổng tiền và xác nhận đơn | Cần quy tắc tính tổng tiền đã rõ. |
-| B | Tạo đơn ở trạng thái chờ thanh toán | Cần quy tắc đặt hàng và dữ liệu sản phẩm tối thiểu. |
-| C | Tạo yêu cầu thanh toán với đối tác | Cần hợp đồng API và quyền truy cập sandbox. |
-| D | Nhận, xác minh kết quả thanh toán | Cần các kịch bản trạng thái và cơ chế chống xử lý lặp. |
-| E | Hiển thị trạng thái đơn và thông báo cho khách | Cần trạng thái giao dịch đáng tin cậy; giao diện có thể được thử trước với dữ liệu mô phỏng. |
-| F | Phát hành giới hạn cho nhóm người dùng đầu tiên | Cần luồng A–E đạt tiêu chí chất lượng và kiểm soát rủi ro cần thiết. |
+| Code | Output | Key Relationships |
+| --- | --- | --- |
+| A | View total amount and confirm order | Needs clear pricing/total calculation rules. |
+| B | Create order in pending-payment state | Needs order rules and minimum product data. |
+| C | Initiate payment request with partner | Needs API contract and sandbox access. |
+| D | Receive and verify payment result | Needs status scenarios and duplicate-handling logic. |
+| E | Display order status and notify customer | Needs reliable transaction status; UI can test earlier with simulated data. |
+| F | Limited release to initial user group | Needs flow A–E meeting quality criteria and required risk controls. |
 
 ~~~mermaid
 flowchart LR
-    A["A: Tổng tiền"] --> B["B: Tạo đơn"]
-    B --> C["C: Khởi tạo thanh toán"]
-    C --> D["D: Xác minh kết quả"]
-    D --> F["F: Phát hành giới hạn"]
-    B --> E["E: Trạng thái đơn"]
+    A["A: Order total"] --> B["B: Create order"]
+    B --> C["C: Initiate payment"]
+    C --> D["D: Verify result"]
+    D --> F["F: Limited release"]
+    B --> E["E: Order status"]
     D --> E
     E --> F
-    X["Hợp đồng API và sandbox"] -.-> C
-    Y["Quy tắc xử lý giao dịch"] -.-> D
-    Z["Kiểm soát bảo mật và vận hành"] -.-> F
+    X["API contract & sandbox"] -.-> C
+    Y["Transaction handling rules"] -.-> D
+    Z["Security & ops controls"] -.-> F
 ~~~
 
-**Ý nghĩa của sơ đồ:** nhóm có thể phát triển bản xem tổng tiền, tạo đơn và thử giao diện trạng thái trước khi tích hợp thật. Nhưng **không được coi thanh toán đã thành công chỉ vì mock trả về thành công**. Đường dẫn tới phát hành nhận tiền thật vẫn cần kết quả tích hợp và kiểm soát an toàn.
+**What the map shows:** the team can build total preview, order creation, and status UI trials before real integration. However, **you must not declare payment working just because a mock returns success**. The path to releasing real-money transactions still requires real integration evidence and safety checks.
 
-### 3.1. Cách ghi một phụ thuộc có thể hành động
+### 3.1. Writing an Actionable Dependency Record
 
-Một bản ghi hữu ích cần nhiều hơn “chờ nhóm khác”:
+A useful record goes beyond "waiting on another team":
 
 ~~~text
 ID: DEP-PAY-01
-Hạng mục cần đầu vào: D - Xác minh kết quả thanh toán
-Nguồn phụ thuộc: Đội tích hợp cổng thanh toán
-Đầu ra cần nhận: Hợp đồng callback, chữ ký xác thực, ví dụ giao dịch lỗi/lặp
-Người điều phối: Đại diện nhóm phát triển sản phẩm
-Người/nhóm cung cấp: Nhóm tích hợp thanh toán
-Ngày cần để giữ mốc hiện tại: Mốc đã thỏa thuận trong kế hoạch
-Trạng thái: Đang làm rõ; chưa có bằng chứng tích hợp thật
-Rủi ro: Không xác minh được giao dịch hoặc ghi nhận trạng thái sai
-Việc có thể làm trong lúc chờ: Thiết kế bộ trạng thái và contract tests
-Tín hiệu cần đổi kế hoạch: API không ổn định trước thời điểm tích hợp đã thống nhất
-Phương án thay thế: Chỉ phát hành luồng tạo đơn chờ thanh toán, chưa nhận tiền thật
+Item needing input: D - Verify payment result
+Dependency source: Payment gateway integration team
+Expected output: Callback contract, signature verification, error/retry examples
+Coordinator: Product engineering representative
+Provider: Payment integration team
+Date needed for current plan: Agreed plan milestone
+Status: Clarifying; no real integration evidence yet
+Risk: Unable to verify transaction or recording wrong status
+Work possible while waiting: Design state machine and contract tests
+Trigger to replan: API unstable prior to agreed integration checkpoint
+Fallback: Release pending-payment order flow only, without taking real payments yet
 ~~~
 
-Mốc thời gian trong bản ghi là **mốc điều phối và tín hiệu ra quyết định**, không phải lời khẳng định rằng nhà cung cấp chắc chắn giao đúng ngày. Nếu thời điểm chưa đáng tin, nhóm phải ghi rõ mức bất định.
+The date inside the record is a **coordination milestone and decision trigger**, not a guarantee the vendor will deliver on time. If timing is unreliable, note the uncertainty explicitly.
 
-### 3.2. Đừng nhầm sơ đồ phụ thuộc với sơ đồ phân công
+### 3.2. Do Not Confuse a Dependency Map with an Org Chart
 
-“Nhóm Frontend làm A, nhóm Backend làm B” chưa cho biết **kết quả nào chặn kết quả nào**. Thực tế, hai nhóm có thể làm song song nếu đã thống nhất hợp đồng API. Ngược lại, hai công việc trong cùng một nhóm vẫn có thể phụ thuộc nghiêm trọng nếu chia theo lớp kỹ thuật không tạo được phần mềm có thể kiểm chứng.
+"Frontend does A, Backend does B" does not show **which output blocks which output**. In reality, two teams can work in parallel once an API contract is aligned. Conversely, two tasks inside one team can suffer severe blocking if split along technical layers that yield no testable software.
 
-Nên vẽ quan hệ giữa **đầu ra và điều kiện cần**, không chỉ nối tên nhóm bằng mũi tên.
+Draw arrows between **outputs and preconditions**, not merely between team names.
 
-## 4. Tác động của phụ thuộc lên kế hoạch và khả năng đổi hướng
+## 4. How Dependencies Impact Plans and Pivot Ability
 
-Phụ thuộc không được quản lý thường gây bốn hệ quả:
+Unmanaged dependencies commonly trigger four consequences:
 
-1. **Tăng thời gian chờ:** công việc dừng lại dù người thực hiện sẵn sàng.
-2. **Tăng WIP và chuyển ngữ cảnh:** thay vì hoàn thành việc đang làm, các thành viên bắt đầu nhiều việc khác.
-3. **Dồn tích hợp về cuối:** các phần được phát triển riêng nhưng chỉ phát hiện sai lệch khi kết nối thật.
-4. **Giảm lựa chọn thay đổi:** kế hoạch đã dựa vào một công nghệ, một nhà cung cấp hoặc một mốc bàn giao quá sớm, khiến việc điều chỉnh trở nên đắt đỏ.
+1. **Longer wait times:** work stops even when builders are ready.
+2. **Higher WIP and context switching:** instead of finishing active items, members start more items.
+3. **End-loaded integration:** parts built in isolation expose mismatches only when wired together late.
+4. **Lost pivot options:** plans commit too early to a specific tech, vendor, or handoff date, making adjustments costly.
 
-### 4.1. Độ bất định lan truyền
+### 4.1. Propagating Uncertainty
 
-Nếu chức năng B chỉ bắt đầu được sau A, chức năng C chỉ hoàn thành khi B ổn định, một thay đổi ở A có thể tác động toàn bộ chuỗi. Đây là lý do nhóm cần xem **đường phụ thuộc có rủi ro cao**, không chỉ ước lượng từng story riêng lẻ.
+If feature B starts only after A, and C finishes only once B stabilizes, a shift in A ripples down the chain. That is why teams must inspect **high-risk dependency chains**, not only individual story estimates.
 
-Không nên tính ngày giao cuối cùng bằng cách cộng tất cả ước lượng rồi coi đó là cam kết chắc chắn. Cần xét công việc có thể làm song song, thời gian chờ, mức dao động, sự cố và những giả định có thể không đúng.
+Never compute a final delivery date simply by summing estimates and calling it a firm commitment. Account for parallelizable work, wait times, variability, incidents, and assumptions that may fail.
 
-### 4.2. Đường găng hữu ích nhưng không đủ
+### 4.2. Critical Path Helps, Yet Is Not Enough
 
-Trong kế hoạch có quan hệ trước–sau, khái niệm **critical path (đường găng)** giúp xác định chuỗi công việc có thể quyết định thời điểm hoàn thành một mục tiêu với các giả định hiện tại. Tuy nhiên, phát triển phần mềm có nhiều thay đổi về phạm vi, độ khó và phản hồi. Vì vậy, đường găng là **ảnh chụp dự báo tại một thời điểm**, không phải lý do khóa mọi quyết định kiến trúc hoặc ưu tiên.
+In plans with precedence links, **critical path** identifies the task chain governing total completion time under current assumptions. However, software development faces frequent shifts in scope, complexity, and feedback. Thus, critical path is a **forecast snapshot at a point in time**, not a reason to lock all architecture or priorities.
 
-Khi phụ thuộc hoặc giá trị thay đổi, nhóm phải tính lại kế hoạch hoặc chọn mục tiêu nhỏ hơn có thể mang lại giá trị sớm hơn.
+When dependencies or value shift, recalculate the plan or choose a smaller goal delivering value sooner.
 
-### 4.3. Chi phí trì hoãn và chi phí cam kết sớm
+### 4.3. Cost of Delay vs. Cost of Premature Commitment
 
-Hai loại chi phí cần xem cùng lúc:
+Weigh both costs together:
 
-- **Chi phí trì hoãn:** nếu chờ quá lâu, người dùng không nhận được giá trị, cơ hội kinh doanh mất đi hoặc rủi ro vận hành tiếp tục tồn tại.
-- **Chi phí cam kết sớm:** nếu chốt công nghệ, hợp đồng tích hợp hoặc phạm vi khi còn ít bằng chứng, thay đổi sau đó có thể rất tốn kém.
+- **Cost of delay:** waiting too long keeps value from users, loses business opportunities, or leaves operational risks open.
+- **Cost of premature commitment:** locking tech choices, integration contracts, or scope with sparse evidence makes later changes expensive.
 
-Lập kế hoạch thích ứng tìm sự cân bằng: **quyết định sớm những điều bắt buộc hoặc có rủi ro lớn**, giữ mở những lựa chọn chưa cần chốt và thường xuyên cập nhật dự báo khi có thông tin mới.
+Adaptive planning seeks balance: **decide early on mandatory or high-risk elements**, keep unready options open, and refresh forecasts frequently as new facts arrive.
 
-## 5. Kế hoạch nhiều mức thời gian: rõ việc gần, mở việc xa
+## 5. Multi-Horizon Planning: Concrete Near, Flexible Far
 
-**Rolling-wave planning (lập kế hoạch cuốn chiếu)** là cách lập kế hoạch chi tiết hơn cho phần việc gần, còn phần việc xa duy trì ở mức mục tiêu, lựa chọn và giả định cho đến khi có thêm thông tin. Trong Agile, cách tư duy này phù hợp với việc ưu tiên backlog và lặp lại vòng phản hồi.
+**Rolling-wave planning** specifies near-term work in greater detail while keeping distant work at goal, option, and assumption levels until more info arrives. In Agile, this pairs naturally with backlog prioritization and short feedback loops.
 
-| Mức | Cần rõ đến đâu? | Cách phản ánh phụ thuộc |
-|---|---|---|
-| **Tầm nhìn / mục tiêu sản phẩm** | Nhóm người dùng, vấn đề, outcome và ràng buộc lớn. | Phụ thuộc chiến lược, nghĩa vụ bắt buộc, đối tác và năng lực chính. |
-| **Kế hoạch phát hành / giai đoạn** | Các khả năng dự kiến, chuỗi giá trị, phạm vi tối thiểu và lựa chọn thay thế. | Các mốc tích hợp, rủi ro, nhóm cung cấp đầu vào, điều kiện thay đổi kế hoạch. |
-| **Những tuần hoặc Sprint gần** | Hạng mục đủ nhỏ, ví dụ, tiêu chí chấp nhận, năng lực và thứ tự. | Đầu vào cần ngay, môi trường kiểm thử, người trả lời, blocker thực tế. |
-| **Hằng ngày** | Công việc nào đang tiến, bị chặn, cần phối hợp. | Xử lý blocker, hỗ trợ nhau hoàn thành trước khi mở thêm việc. |
+| Horizon | How Clear Should It Be? | How Dependencies Appear |
+| --- | --- | --- |
+| **Vision / product goal** | Target users, problem, outcomes, major boundaries. | Strategic dependencies, mandatory obligations, key partners and capabilities. |
+| **Release / phase plan** | Projected capabilities, value sequence, minimum scope, alternatives. | Integration milestones, risks, input-providing teams, replanning triggers. |
+| **Near-term weeks or Sprint** | Small items, examples, acceptance criteria, capacity, order. | Immediate inputs, test environments, decision contacts, active blockers. |
+| **Daily** | What is advancing, blocked, needing coordination. | Clearing blockers, helping finish active work before starting new items. |
 
-Một roadmap thích ứng nên truyền đạt **hướng đi, thứ tự tương đối, mức tin cậy và điều kiện thay đổi**, thay vì trình bày mọi tính năng tương lai như một hợp đồng ngày-tháng bất biến.
+An adaptive roadmap communicates **direction, relative sequence, confidence, and change triggers**, rather than presenting every future feature as an immutable date contract.
 
-### 5.1. Ghi dự báo cùng giả định
+### 5.1. State Forecasts Alongside Assumptions
 
-Thay vì:
+Instead of:
 
-> “Ngày 15 phải hoàn thành thanh toán, dù đối tác chưa cung cấp sandbox.”
+> "Checkout must finish on the 15th, even though the partner hasn't provided sandbox access."
 
-Nhóm có thể diễn đạt:
+Express it as:
 
-> “Mục tiêu là thử nghiệm thanh toán ở phạm vi giới hạn khi hợp đồng API, kiểm tra tích hợp và quy trình xử lý lỗi đã được xác nhận. Nếu sandbox chưa sẵn sàng trước mốc kiểm tra đã thống nhất, nhóm sẽ chuyển sang hoàn thành luồng đặt đơn chờ thanh toán và cập nhật thời điểm thử thanh toán thật.”
+> "Our goal is trialing checkout in a limited scope once the API contract, integration tests, and error flows are confirmed. If sandbox access is unavailable by the agreed checkpoint, we will complete the pending-payment order flow and update timing for live payment trials."
 
-Cách diễn đạt thứ hai **không phải né cam kết**: nó làm rõ kết quả mục tiêu, điều kiện, rủi ro và hành động khi giả định sai. Với thời hạn pháp lý hoặc cam kết bên ngoài không thể đổi, nhóm càng phải làm rõ sớm phần giá trị bắt buộc và phương án giảm phạm vi được phép, không được hy sinh kiểm soát thiết yếu.
+The second phrasing **does not dodge commitment**: it makes explicit the target outcome, conditions, risks, and action if assumptions fail. With legal deadlines or immovable external obligations, clarifying minimum mandatory value and allowed scope cuts early is even more critical—never sacrifice essential controls.
 
-## 6. Giảm phụ thuộc bằng cách chia nhỏ theo lát giá trị
+## 6. Reducing Dependencies by Slicing for Value
 
-Một nguồn phụ thuộc phổ biến là chia backlog theo tầng kỹ thuật: “xây toàn bộ database”, “xây toàn bộ API”, rồi “xây toàn bộ giao diện”. Cách này có thể khiến mọi phần phải chờ nhau và chỉ nhận được phản hồi của người dùng rất muộn.
+A common source of dependencies is slicing backlogs by technical layer: "build full database," "build full API," then "build full UI." This forces layers to wait for one another and delays user feedback.
 
-**Chia lát dọc (vertical slicing)** nhằm tạo một đường đi xuyên qua những thành phần cần thiết cho một kết quả người dùng, dù phạm vi ban đầu còn nhỏ. Chẳng hạn:
+**Vertical slicing** creates a thin path across all components needed for one user outcome, even if initial scope is small. For example:
 
-| Cách chia theo bộ phận | Cách chia theo lát giá trị |
-|---|---|
-| Sprint 1: toàn bộ schema đơn hàng | Lát 1: khách thấy tổng tiền và tạo được một đơn chờ thanh toán hợp lệ. |
-| Sprint 2: toàn bộ API thanh toán | Lát 2: khách được dẫn tới một phương thức thanh toán hỗ trợ trong phạm vi thử nghiệm. |
-| Sprint 3: giao diện, báo cáo và thông báo | Lát 3: khách thấy trạng thái giao dịch được xác minh, kể cả thất bại hoặc đang xử lý. |
-| Sprint 4: tích hợp và kiểm thử | Mỗi lát đều được tích hợp và kiểm tra sớm, chỉ mở cho người dùng thật khi đạt yêu cầu an toàn. |
+| Layer-Based Split | Value-Slice Split |
+| --- | --- |
+| Sprint 1: full order database schema | Slice 1: customer sees total and creates a valid pending-payment order. |
+| Sprint 2: full payment API | Slice 2: customer is routed to one supported payment method in trial scope. |
+| Sprint 3: UI, reports, and notifications | Slice 3: customer sees verified transaction status, including failure or pending. |
+| Sprint 4: integration and testing | Every slice is integrated and verified early, opened to real users only when safety criteria pass. |
 
-Chia lát không có nghĩa bỏ qua thiết kế kiến trúc hoặc ép mọi thứ thành một tính năng dùng được trong vài giờ. Đôi khi cần một spike, cải tiến nền tảng hoặc chuẩn bị bảo mật trước. Điều quan trọng là **giảm thời gian giữa lúc đặt giả thuyết và lúc có thể kiểm tra kết quả**.
+Vertical slicing does not mean skipping architecture or forcing everything into a few-hour feature. Sometimes a spike, platform prep, or security groundwork comes first. What matters is **shortening the gap between forming a hypothesis and testing results**.
 
-### 6.1. Các cách chia lát hữu ích
+### 6.1. Helpful Slicing Patterns
 
-- **Theo trường hợp nghiệp vụ:** đơn trả tiền khi nhận hàng trước, rồi đến thanh toán qua một cổng tích hợp.
-- **Theo nhóm người dùng:** thử với nhân viên nội bộ hoặc nhóm khách hàng thí điểm có kiểm soát trước khi mở rộng.
-- **Theo biến thể quy tắc:** xử lý một loại hoàn tiền trước, rồi thêm trường hợp phức tạp hơn.
-- **Theo hành trình:** đầu tiên xem trạng thái, sau đó nhận thông báo, rồi bổ sung thay đổi hoặc hủy.
-- **Theo rủi ro:** kiểm tra trước luồng có nguy cơ sai tiền, sai quyền truy cập hoặc dữ liệu không nhất quán.
+- **By business case:** cash-on-delivery orders first, then one online gateway.
+- **By user group:** trial with internal staff or controlled pilot customers before expanding.
+- **By rule variation:** handle one refund type first, then complex edge cases.
+- **By journey step:** view status first, then notifications, then edits or cancellations.
+- **By risk:** validate flows risking money errors, permission leaks, or data corruption early.
 
-Mỗi lát cần được kiểm tra xem **có giá trị hoặc giảm bất định rõ ràng**, và có đạt tiêu chuẩn hoàn thành tương ứng hay không. Một màn hình giả lập giao dịch thành công không phải thanh toán thật đã hoàn tất.
+Check whether each slice **delivers clear value or lowers uncertainty** and meets corresponding completion bars. A screen simulating fake payment success is not finished live checkout.
 
-## 7. Giảm phụ thuộc tích hợp mà không tạo cảm giác an toàn giả
+## 7. Reducing Integration Dependencies Without False Safety
 
-Phụ thuộc vào API, hệ thống cũ hoặc nhà cung cấp bên ngoài thường không thể xóa hoàn toàn. Nhóm có thể giảm thời gian chờ và phát hiện rủi ro bằng những kỹ thuật dưới đây.
+Dependencies on APIs, legacy systems, or third-party vendors often cannot be erased completely. Teams can cut wait times and surface risks using the techniques below.
 
-### 7.1. Thống nhất hợp đồng giao tiếp sớm
+### 7.1. Align on Interface Contracts Early
 
-**API contract** làm rõ yêu cầu, phản hồi, mã lỗi, định dạng dữ liệu, quyền truy cập và cách thay đổi phiên bản. Hai nhóm có thể đồng thuận về hợp đồng rồi làm việc song song, thay vì chờ một bên hoàn thành toàn bộ chức năng.
+An **API contract** defines requests, responses, error codes, schemas, permissions, and versioning rules. Two teams can agree on the contract and work in parallel instead of waiting for one side to finish everything.
 
-Ví dụ với dịch vụ xác nhận thanh toán, cần làm rõ:
+For a payment verification service, clarify:
 
-- Mã giao dịch và mã đơn liên kết thế nào?
-- Những trạng thái nào có thể xảy ra: chờ xử lý, thành công, thất bại, hoàn tiền?
-- Một callback có thể được gửi lặp hoặc đến sai thứ tự không?
-- Cách xác minh nguồn callback và chống giả mạo là gì?
-- Khi lỗi mạng xảy ra, hai phía khôi phục trạng thái nhất quán bằng cách nào?
+- How do transaction IDs and order IDs link?
+- Which states can occur: pending, succeeded, failed, refunded?
+- Can callbacks arrive multiple times or out of order?
+- How are callbacks authenticated and protected against spoofing?
+- When network errors hit, how do both sides recover consistent state?
 
-Chỉ có tài liệu trường dữ liệu chưa đủ; **hành vi và trường hợp lỗi** cũng là một phần quan trọng của hợp đồng.
+Listing payload fields alone is insufficient; **behaviors and failure modes** belong in the contract too.
 
-### 7.2. Mock và stub để phát triển song song
+### 7.2. Mocks and Stubs for Parallel Development
 
-**Mock/stub** có thể tạo phản hồi mô phỏng từ hệ thống chưa sẵn sàng, giúp nhóm phát triển giao diện, kiểm thử quy tắc và chuẩn bị tình huống lỗi. Ví dụ, khi đối tác chưa cấp sandbox, nhóm có thể mô phỏng phản hồi “đang xử lý”, “thất bại” và “thành công” để kiểm tra luồng hiển thị.
+**Mocks/stubs** simulate responses from an unready system, letting teams build UI, test rules, and handle error flows. For instance, while waiting on a vendor sandbox, the team can simulate "pending," "failed," and "succeeded" states to verify display logic.
 
-Tuy nhiên:
+However:
 
-> **Mô phỏng giúp giảm thời gian chờ nhưng không chứng minh tích hợp thật hoạt động.**
+> **Simulation reduces wait time but never proves real integration works.**
 
-Nhóm phải lên kế hoạch kiểm thử với dịch vụ thật hoặc môi trường tích hợp đáng tin, đặc biệt cho xác thực, idempotency, giao dịch lỗi và khôi phục. Cần quản lý sự lệch giữa mock và hợp đồng thật.
+Teams must plan testing against the real service or a reliable integration environment, especially for authentication, idempotency, failed transactions, and recovery. Actively manage drift between mocks and real contracts.
 
-### 7.3. Kiểm thử hợp đồng và tích hợp liên tục
+### 7.3. Contract Testing and Continuous Integration
 
-**Contract testing** hỗ trợ kiểm tra các bên có tuân theo những kỳ vọng giao tiếp đã thống nhất hay không. **Continuous Integration (CI)** giúp kiểm tra mã được tích hợp thường xuyên để phát hiện lỗi sớm.
+**Contract testing** checks whether providers and consumers adhere to agreed communication expectations. **Continuous Integration (CI)** verifies code integrated frequently to spot defects early.
 
-Khi có điều kiện, nhóm nên:
+Where feasible, teams should:
 
-1. Chốt kỳ vọng API tối thiểu cho lát công việc gần nhất.
-2. Kiểm tra cả trường hợp thành công và thất bại.
-3. Cập nhật test khi hợp đồng thay đổi; thông báo bên liên quan về phiên bản.
-4. Chạy kiểm thử tích hợp thật theo nhịp phù hợp, không dồn đến ngày phát hành.
-5. Giám sát kết quả sau triển khai để phát hiện sai lệch mà môi trường thử không thể mô phỏng.
+1. Lock minimal API expectations for the nearest slice.
+2. Test both success and failure scenarios.
+3. Update tests when contracts evolve; notify affected teams of versions.
+4. Run real integration tests on a regular cadence, never saving them for release day.
+5. Monitor post-deployment behavior to catch discrepancies test environments cannot mimic.
 
-Không phải mọi hệ thống cần cùng một bộ công cụ; chọn thực hành theo nguy cơ và năng lực hiện tại.
+Not every system needs identical tooling; pick practices matching risk and current capability.
 
-### 7.4. Feature flag và khả năng phát hành từng phần
+### 7.4. Feature Flags and Partial Releases
 
-**Feature flag** cho phép triển khai mã mới trong khi chỉ mở hành vi cho một phạm vi được kiểm soát. Ví dụ, phần giao diện thanh toán mới có thể được triển khai nhưng chưa bật cho khách hàng cho tới khi xác minh tích hợp thật và điều kiện bảo mật.
+**Feature flags** let teams deploy new code while exposing behavior only to a controlled scope. For example, checkout UI can deploy behind a flag, kept hidden from customers until live integration and security checks pass.
 
-Flag giúp **tách thời điểm triển khai kỹ thuật khỏi thời điểm bật tính năng**, qua đó giữ lựa chọn phát hành theo từng bước. Dù vậy, flag mang theo chi phí quản lý trạng thái, kiểm thử các tổ hợp, xóa flag cũ và quan sát sau bật. Nó không được dùng để đi vòng những kiểm soát cần thiết cho tiền bạc, dữ liệu hoặc an toàn.
+Flags **decouple technical deployment from feature activation**, preserving incremental rollout options. Yet flags introduce management cost—testing flag combinations, cleaning up stale flags, and monitoring after enabling. Never use flags to bypass required controls for money, data, or safety.
 
-### 7.5. Trì hoãn quyết định khó đảo ngược, nhưng không trì hoãn việc học
+### 7.5. Defer Hard-to-Reverse Decisions Without Deferring Learning
 
-Một quyết định công nghệ khó đảo ngược có thể được giữ mở đến khi nhóm thu được đủ bằng chứng. Song **hoãn cam kết không đồng nghĩa hoãn tìm hiểu**. Với lựa chọn nhà cung cấp thanh toán, nhóm có thể sớm đánh giá hợp đồng, mức hỗ trợ hoàn tiền, rủi ro vận hành và chi phí trước khi ký cam kết dài hạn.
+A hard-to-reverse tech choice can remain open until enough evidence arrives. Yet **deferring commitment never means deferring investigation**. When choosing a payment vendor, teams can early on evaluate contracts, refund support, operational risks, and fees before signing long-term deals.
 
-Nếu xây một lớp trừu tượng giúp thay nhà cung cấp dễ hơn với chi phí chấp nhận được, đó có thể là khoản đầu tư hợp lý. Nếu cố tạo một nền tảng hỗ trợ hàng chục nhà cung cấp chưa từng được yêu cầu, nhóm lại có nguy cơ **thiết kế quá mức** và chậm nhận phản hồi.
+Building a thin abstraction making vendor swaps cheaper at reasonable cost can be smart. Building a mega-platform supporting ten unrequested providers risks **over-engineering** and slower feedback.
 
-## 8. Giảm phụ thuộc giữa nhóm và phụ thuộc vào quyết định
+## 8. Reducing Cross-Team and Decision Dependencies
 
-Kỹ thuật tốt chưa đủ nếu mọi vấn đề vẫn phải qua nhiều hàng chờ tổ chức. Phụ thuộc giữa nhóm cần có **đầu ra cụ thể, người điều phối và ưu tiên tương thích**.
+Strong engineering is not enough if work still sits in organizational queues. Cross-team dependencies need **concrete outputs, coordinators, and compatible priorities**.
 
-### 8.1. Lập cam kết theo đầu ra, không chỉ theo ngày
+### 8.1. Commit to Outputs, Not Just Dates
 
-Thay vì yêu cầu “nhóm nền tảng xong phần thanh toán trong Sprint tới”, hãy thỏa thuận:
+Instead of asking "Platform team finishes payment work next Sprint," agree on:
 
-- API hoặc đầu ra cụ thể nào phải có?
-- Mẫu giao dịch và kịch bản lỗi tối thiểu là gì?
-- Có thể giao từng phần nào trước để nhóm tiêu thụ bắt đầu kiểm tra?
-- Ai xác nhận kết quả đạt yêu cầu?
-- Tín hiệu nào cho thấy thời điểm hoặc nội dung thỏa thuận phải thay đổi?
+- Which concrete API or output must exist?
+- What are the minimum sample transactions and error scenarios?
+- Which piece can ship early so the consuming team can start testing?
+- Who confirms the output meets requirements?
+- What signals trigger updating agreed timing or content?
 
-Một cuộc trao đổi ngắn giữa nhóm cung cấp và nhóm tiêu thụ thường có giá trị hơn việc mỗi nhóm tự lên lịch rồi hy vọng các mốc khớp nhau.
+A short sync between providing and consuming teams usually beats each team scheduling separately and hoping dates align.
 
-### 8.2. Gỡ nút thắt chuyên môn
+### 8.2. Clearing Expertise Bottlenecks
 
-Khi chỉ một kỹ sư hiểu hệ thống cũ, mọi hạng mục liên quan dễ chờ người đó. Nhóm có thể:
+When only one engineer understands a legacy module, related items queue behind that person. The team can:
 
-- Làm cặp ở hạng mục rủi ro cao để chia sẻ kiến thức.
-- Ghi quyết định và quy trình vận hành tối thiểu, dễ tìm.
-- Đưa người thứ hai tham gia kiểm thử và điều tra sự cố.
-- Tách việc chuẩn bị dữ liệu, kiểm tra hợp đồng hoặc tài liệu để người khác hỗ trợ.
-- Tránh xếp nhiều yêu cầu có hạn chót trùng nhau vào cùng một chuyên gia.
+- Pair on high-risk items to spread knowledge.
+- Write minimal, findable decision notes and runbooks.
+- Involve a second person in testing and incident investigation.
+- Split off data prep, contract checks, or docs so teammates can help.
+- Avoid stacking overlapping deadlines onto the same specialist.
 
-Các biện pháp ban đầu có thể tốn thêm thời gian nhưng giảm rủi ro phụ thuộc dài hạn.
+These steps cost a bit upfront yet cut long-term dependency risk.
 
-### 8.3. Có đường ra quyết định minh bạch
+### 8.3. Make Decision Paths Transparent
 
-Một phụ thuộc nghiệp vụ thường bị mô tả là “chờ xác nhận” mà không ai biết cần xác nhận **điều gì**. Nhóm nên ghi:
+A business dependency is often labeled "pending confirmation" without anyone knowing **what** needs confirming. Record:
 
-| Thông tin | Ví dụ |
-|---|---|
-| Câu hỏi cần quyết định | Có giữ đơn trong bao lâu khi thanh toán đang chờ? |
-| Lựa chọn hiện có | Giữ chỗ trong giới hạn ngắn; không giữ chỗ; hoặc chỉ giữ khi có trạng thái xác minh. |
-| Tác động của từng lựa chọn | Trải nghiệm người dùng, nguy cơ hết hàng, độ phức tạp và số trường hợp ngoại lệ. |
-| Người có thẩm quyền | Product Owner và đại diện vận hành kho theo phạm vi trách nhiệm. |
-| Mốc cần trả lời | Trước khi hoàn thiện quy tắc giữ tồn kho cho lát thanh toán đầu tiên. |
-| Xử lý tạm | Không tự giả định thời hạn giữ tồn; tiếp tục làm các phần không phụ thuộc quyết định này. |
+| Info | Example |
+| --- | --- |
+| Question to decide | How long should inventory stay reserved while payment is pending? |
+| Available options | Hold briefly; no hold; or hold only with verified pending state. |
+| Impact of each option | UX, overselling risk, complexity, and edge-case volume. |
+| Accountable owner | Product Owner and warehouse ops rep within respective scope. |
+| Needed-by point | Before finalizing inventory-hold rules for the first payment slice. |
+| Interim handling | Do not guess hold duration; continue work independent of this rule. |
 
-Việc làm rõ **quyền quyết định** giúp tránh cả hai cực đoan: thành viên tự ý đặt chính sách nghiệp vụ hoặc không ai dám quyết định dù thông tin đã đủ.
+Clarifying **decision authority** avoids two extremes: engineers inventing business policy, or nobody deciding despite sufficient facts.
 
-## 9. Quản lý rủi ro phụ thuộc: khi nào cần đổi kế hoạch?
+## 9. Dependency Risk Management: When Must Plans Change?
 
-Một kế hoạch thích ứng không chỉ liệt kê phụ thuộc mà còn có **ngưỡng và tín hiệu cần hành động**. Nếu không có điều kiện đổi hướng, bảng rủi ro dễ trở thành danh sách đọc cho biết.
+An adaptive plan does more than list dependencies—it defines **thresholds and action triggers**. Without pivot conditions, a risk table becomes passive reading.
 
-| Rủi ro | Dấu hiệu sớm | Giảm nguy cơ | Phương án khi xảy ra |
-|---|---|---|---|
-| Sandbox thanh toán chậm bàn giao | Chưa có tài khoản hoặc phản hồi thử tại mốc chuẩn bị tích hợp. | Yêu cầu đầu ra tối thiểu, làm contract tests, kiểm tra tiến độ thường xuyên. | Giao luồng đặt đơn chờ thanh toán; chưa mở giao dịch thật. |
-| Quy tắc hoàn tiền chưa rõ | Nghiệp vụ đưa câu trả lời khác nhau cho cùng ví dụ. | Dùng bảng ví dụ và người quyết định rõ ràng. | Chưa triển khai hoàn tiền phức tạp; giữ phạm vi đã xác nhận. |
-| API thay đổi không tương thích | Schema hoặc mã lỗi không khớp hợp đồng đã thống nhất. | Kiểm thử hợp đồng và quản lý phiên bản. | Lùi tích hợp phần bị ảnh hưởng hoặc dùng phương án tương thích được xác minh. |
-| Một chuyên gia bị quá tải | Nhiều story cùng chờ duy nhất một người. | Ghép cặp, chia tri thức, giới hạn WIP và sắp ưu tiên. | Chuyển năng lực hỗ trợ hoặc chọn lát khác không phụ thuộc chuyên gia. |
-| Kiểm thử tích hợp dồn về cuối | Nhiều thành phần “xong code” nhưng chưa kiểm tra cùng nhau. | Tích hợp thường xuyên, môi trường thử sớm, DoD phù hợp. | Giảm phạm vi phát hành, ưu tiên ổn định và xử lý lỗi cốt lõi. |
-| Phê duyệt bảo mật mất nhiều thời gian | Chưa rõ bằng chứng hoặc tiêu chuẩn cần nộp. | Mời chuyên gia sớm, chuẩn bị tài liệu và kiểm tra theo phần. | Hoãn phần không đạt yêu cầu; không bỏ qua kiểm soát bắt buộc. |
+| Risk | Early Signal | Risk Reduction | Contingency Action |
+| --- | --- | --- | --- |
+| Payment sandbox delayed | No credentials or test responses by integration prep milestone. | Request minimal output, write contract tests, check status often. | Deliver pending-payment order flow; keep live transactions off. |
+| Refund rules unclear | Business gives conflicting answers on identical examples. | Use concrete example tables and a named decision-maker. | Defer complex refunds; keep confirmed scope only. |
+| Breaking API change | Schema or error codes diverge from agreed contract. | Contract tests and versioning discipline. | Delay integrating affected part or use verified compatible path. |
+| Single specialist overloaded | Multiple stories waiting on one person. | Pairing, knowledge sharing, WIP limits, reprioritization. | Shift support capacity or pick slices independent of that specialist. |
+| Integration testing piled at end | Components "code-complete" yet untested together. | Frequent integration, early test environments, solid DoD. | Narrow release scope; prioritize stability and core bug fixes. |
+| Security approval takes long | Unclear required evidence or standards. | Engage security early; prepare docs and check incrementally. | Defer non-compliant parts; never skip mandatory controls. |
 
-### 9.1. Điểm kiểm tra lại (replanning trigger)
+### 9.1. Replanning Triggers
 
-Nhóm có thể đặt các **điểm kiểm tra** theo điều kiện, ví dụ:
+Set conditional **checkpoints**, such as:
 
-- Sau một lần thử tích hợp đầu tiên, nếu luồng cơ bản chưa chạy được, xem lại phạm vi Sprint hoặc mục tiêu phát hành.
-- Nếu một hạng mục đã bị chặn vượt mức nhóm thống nhất, chủ động điều phối thay vì chờ họp định kỳ.
-- Nếu dữ liệu phản hồi bác bỏ giả thuyết giá trị, dừng bổ sung các tính năng dựa trên giả thuyết đó và xem lại Product Backlog.
-- Nếu phát hiện rủi ro bảo mật nghiêm trọng, tạm dừng phát hành phần liên quan để xử lý theo chính sách phù hợp.
+- After the first integration attempt, if the basic flow fails, revisit Sprint scope or release goals.
+- If an item stays blocked past the team's agreed threshold, escalate coordination rather than waiting for scheduled meetings.
+- If feedback disproves a value hypothesis, stop adding features built on it and revisit the Product Backlog.
+- If a severe security risk surfaces, pause releasing affected features and follow security policy.
 
-Không có một số ngày chờ hay ngưỡng WIP chuẩn dùng cho mọi nhóm. Các ngưỡng cần được xây từ bối cảnh, dữ liệu dòng công việc, mức nghiêm trọng và mục tiêu dịch vụ.
+No universal day count or WIP cap fits every team. Tune thresholds to context, flow data, severity, and service goals.
 
-### 9.2. Dự phòng không đồng nghĩa với thời gian trống vô nghĩa
+### 9.2. Reserve Is Not Idle Filler
 
-Nhóm có thể bảo vệ một phần năng lực cho sự cố, làm rõ phụ thuộc hoặc cải tiến kỹ thuật. Khoảng dự phòng phải được **thảo luận minh bạch** thay vì bị tự động lấp bằng các cam kết tính năng mới. Nếu rủi ro không xảy ra, nhóm có thể hoàn thành công việc ưu tiên tiếp theo; nếu rủi ro xảy ra, nhóm có khả năng phản ứng mà không buộc phải dựa vào tăng ca kéo dài.
+Teams can protect part of their capacity for incidents, clarifying dependencies, or technical improvements. Reserves must be **discussed openly** rather than silently filled with new feature promises. If risks do not materialize, pull the next prioritized work; if risks hit, the team responds without defaulting to sustained overtime.
 
-## 10. Xử lý phụ thuộc trong Scrum, Kanban và XP
+## 10. Handling Dependencies in Scrum, Kanban, and XP
 
-### 10.1. Scrum: bảo vệ Sprint Goal, thương lượng phạm vi
+### 10.1. Scrum: Protect the Sprint Goal, Negotiate Scope
 
-Trong Scrum, **Product Backlog** được làm rõ và sắp xếp theo giá trị; **Sprint Planning** giúp Developers lựa chọn phần có thể làm để hướng tới **Sprint Goal**. Khi cân nhắc công việc, nhóm cần thấy được những phụ thuộc quan trọng có thể ảnh hưởng khả năng tạo Increment đạt **Definition of Done**.
+In Scrum, the **Product Backlog** is refined and ordered by value; **Sprint Planning** lets Developers pick feasible work toward the **Sprint Goal**. When selecting items, inspect key dependencies threatening the ability to create a Done Increment meeting the **Definition of Done**.
 
-Các thực hành hữu ích:
+Useful practices:
 
-1. **Product Backlog refinement:** mời nhóm liên quan khi cần xác nhận hợp đồng, quy tắc và đầu vào; chia hạng mục lớn hoặc rủi ro.
-2. **Sprint Planning:** đặt mục tiêu có ý nghĩa, kiểm tra năng lực thực tế và phụ thuộc gần, tránh chọn toàn những hạng mục đang chờ một đội khác.
-3. **Daily Scrum:** kiểm tra tiến độ tới Sprint Goal, làm rõ blocker và phối hợp gỡ chặn trong ngày.
-4. **Sprint Review:** cùng các bên xem kết quả đã tích hợp và điều chỉnh backlog theo phản hồi, không chỉ báo cáo trạng thái.
-5. **Sprint Retrospective:** kiểm tra xu hướng chờ đợi, làm lại và phương pháp phối hợp giữa nhóm.
+1. **Product Backlog refinement:** invite collaborating teams when confirming contracts, rules, and inputs; split big or risky items.
+2. **Sprint Planning:** craft a meaningful goal, check real capacity and near-term dependencies, and avoid filling the Sprint solely with items waiting on another team.
+3. **Daily Scrum:** inspect progress toward the Sprint Goal, surface blockers, and coordinate unblocking that day.
+4. **Sprint Review:** inspect integrated results with stakeholders and adapt the backlog from feedback, rather than merely reporting status.
+5. **Sprint Retrospective:** examine wait trends, rework, and cross-team coordination patterns.
 
-**Khi phụ thuộc thay đổi giữa Sprint**, Developers và Product Owner có thể làm rõ hoặc thương lượng phạm vi để bảo vệ Sprint Goal. Không nên mặc định giữ nguyên mọi story bằng cách tăng ca hoặc hạ tiêu chuẩn chất lượng. Nếu Sprint Goal không còn giá trị, Scrum có cơ chế hủy Sprint trong trường hợp thích hợp; đây là quyết định của Product Owner, không phải biện pháp thường ngày cho mọi blocker.
+**When dependencies shift mid-Sprint**, Developers and the Product Owner clarify or negotiate scope to protect the Sprint Goal. Do not keep every story unchanged via overtime or lowered quality. If the Sprint Goal loses value, Scrum allows Sprint cancellation where warranted—a Product Owner decision, not a routine response to every blocker.
 
-Một nhóm Scrum không cần mở thêm “Sprint phụ thuộc” riêng hoặc chờ buổi Review mới nói với nhóm khác về API bị lỗi. Trao đổi kịp thời giúp giảm thời gian chờ và duy trì nhịp phản hồi.
+A Scrum team does not need a separate "dependency Sprint" or wait until Review to tell another team about a broken API. Timely communication cuts wait time and keeps feedback loops intact.
 
-### 10.2. Kanban: nhìn thấy blocker và quản lý dòng công việc
+### 10.2. Kanban: Make Blockers Visible and Manage Workflow
 
-Kanban giúp nhóm trực quan hóa các trạng thái, xác định chính sách luồng công việc và **giới hạn WIP** để tránh bắt đầu quá nhiều hạng mục cùng lúc.
+Kanban visualizes states, defines workflow policies, and uses **WIP limits** to keep from starting too many items at once.
 
 ~~~text
-Sẵn sàng -> Đang xử lý -> Chờ tích hợp -> Đang kiểm tra -> Hoàn thành
-              WIP: 3         WIP: 2           WIP: 2
+Ready -> In Progress -> Waiting Integration -> Testing -> Done
+           WIP: 3             WIP: 2           WIP: 2
 ~~~
 
-Giới hạn trong sơ đồ là **ví dụ**, không phải quy định. Nếu cột “Chờ tích hợp” đã đầy, nhóm nên ưu tiên gỡ chặn, mời người cung cấp đầu vào hoặc điều chỉnh cách chia việc trước khi kéo thêm nhiều hạng mục mới vào “Đang xử lý”.
+Limits in the diagram are **illustrative**, not rules. If "Waiting Integration" fills up, prioritize unblocking, engaging input providers, or adjusting slicing before pulling more items into "In Progress."
 
-Những thông tin nên được hiển thị:
+Make visible:
 
-- Hạng mục nào bị chặn, từ khi nào, bởi đầu ra gì.
-- Người điều phối và người cung cấp đầu vào.
-- Hành động tiếp theo và tín hiệu cần tăng mức ưu tiên giải quyết.
-- Công việc nào còn tiến được độc lập mà không tạo thêm rủi ro tích hợp.
+- Which item is blocked, since when, and by what missing input.
+- Coordinator and input provider.
+- Next action and escalation trigger.
+- What independent work can proceed without inflating integration risk.
 
-Kanban không bắt buộc Sprint để có kế hoạch thích ứng. Nhóm vẫn có thể định kỳ xem lại ưu tiên, phân tích flow metrics và đổi chính sách luồng công việc.
+Kanban does not require Sprints for adaptive planning. Teams can still periodically review priorities, analyze flow metrics, and evolve workflow policies.
 
-### 10.3. XP: giữ thay đổi nhỏ và tích hợp an toàn
+### 10.3. XP: Keep Changes Small and Integration Safe
 
-Các thực hành **Extreme Programming (XP)** như TDD, lập trình cặp, tích hợp liên tục, thiết kế đơn giản và tái cấu trúc có thể giúp giảm chi phí khi một hợp đồng hoặc quy tắc thay đổi.
+**Extreme Programming (XP)** practices like TDD, pair programming, continuous integration, simple design, and refactoring lower the cost when a contract or rule changes.
 
-Ví dụ, khi API thanh toán đổi cách biểu diễn trạng thái “đang xử lý”, bộ kiểm thử tích hợp và các thử nghiệm theo quy tắc nghiệp vụ giúp phát hiện sai lệch sớm. Thiết kế module có trách nhiệm rõ và thử nghiệm nhỏ giúp nhóm sửa một phần thay vì phải thay toàn bộ hệ thống.
+For instance, if the payment API changes how "pending" is represented, integration and business-rule tests catch mismatches early. Well-modularized design and small increments let teams swap one piece rather than rewriting the whole system.
 
-XP không xóa phụ thuộc vào đối tác hay nghiệp vụ, nhưng có thể **giảm độ khó của việc điều chỉnh phần mềm** khi các phụ thuộc ấy thay đổi.
+XP does not remove partner or business dependencies, yet **makes adapting software far easier** when those dependencies shift.
 
-## 11. Đo lường tác động của phụ thuộc lên dòng công việc
+## 11. Measuring Dependency Impact on Workflow
 
-Không có một chỉ số duy nhất cho biết mức độ phụ thuộc của nhóm có “tốt” hay không. Nên kết hợp **thời gian chờ, dòng công việc, chất lượng và mức đạt giá trị**.
+No single metric shows whether a team handles dependencies well. Combine **wait times, workflow, quality, and value outcomes**.
 
-| Chỉ số/tín hiệu | Định nghĩa thực dụng | Cách sử dụng |
-|---|---|---|
-| **Blocked time** | Tổng thời gian một hạng mục thực sự không thể tiến do phụ thuộc đã ghi nhận. | Tìm nguồn chờ đợi có tác động lớn nhất để giảm hoặc điều phối. |
-| **Blocker age** | Thời gian từ lúc blocker hiện tại được ghi nhận đến lúc xem xét. | Phát hiện blocker có nguy cơ bị bỏ quên trước khi gây chậm kéo dài. |
-| **WIP** | Số hạng mục đang thực hiện theo chính sách nhóm. | WIP tăng trong lúc nhiều việc chờ có thể báo hiệu mở việc quá nhiều. |
-| **Cycle time** | Thời gian từ lúc bắt đầu công việc đến lúc hoàn thành theo định nghĩa nhóm. | Quan sát mức biến động và tác động của việc chờ đầu vào. |
-| **Throughput** | Số hạng mục hoàn thành trong một khoảng thời gian. | Xem xu hướng cùng kích thước công việc, không biến thành chỉ tiêu cá nhân. |
-| **Work item age** | Thời gian hạng mục đang mở đã nằm trong luồng xử lý. | Xác định việc có nguy cơ trễ ngay cả khi chưa hoàn thành. |
-| **Lỗi tích hợp/làm lại** | Số lỗi hoặc lượng làm lại do hiểu sai hợp đồng và tích hợp muộn. | Đánh giá hiệu quả của chia nhỏ, contract tests và trao đổi sớm. |
-| **Outcome sản phẩm** | Thay đổi có ý nghĩa đối với người dùng sau bàn giao. | Kiểm tra việc gỡ phụ thuộc có tạo giá trị thật, không chỉ tạo thêm output. |
+| Metric / Signal | Pragmatic Definition | How to Use |
+| --- | --- | --- |
+| **Blocked time** | Total time an item genuinely cannot advance due to a logged dependency. | Find biggest wait sources to reduce or coordinate. |
+| **Blocker age** | Time since the active blocker was flagged until inspected. | Catch forgotten blockers before causing long delays. |
+| **WIP** | Active items in flight per team policy. | Rising WIP alongside many waiting items signals starting too much. |
+| **Cycle time** | Time from starting work to completion per team definition. | Watch variability and input-wait impacts. |
+| **Throughput** | Items finished per time unit. | Watch trends on comparable work sizes; never turn into personal quotas. |
+| **Work item age** | How long an open item has sat in the workflow. | Spot items risking delay even before completion. |
+| **Integration defects / rework** | Bugs or rework from misunderstood contracts and late integration. | Assess effectiveness of slicing, contract tests, and early syncs. |
+| **Product outcome** | Meaningful user change post-delivery. | Check whether clearing dependencies yielded real value, not just output. |
 
-**Lead time** cũng hữu ích khi định nghĩa điểm bắt đầu và kết thúc rõ, ví dụ từ lúc tiếp nhận yêu cầu đến lúc bàn giao. Khi phân tích phụ thuộc, nên phân biệt thời gian chờ **trước khi bắt đầu**, thời gian bị chặn **sau khi bắt đầu** và thời gian xử lý thực tế.
+**Lead time** also helps when start/end milestones are explicit, such as request intake to delivery. When analyzing dependencies, separate wait time **before starting**, blocked time **after starting**, and active work time.
 
-### 11.1. Ví dụ đọc số liệu
+### 11.1. Example: Reading the Metrics
 
-Giả sử nhóm ghi nhận trong ba chu kỳ minh họa:
+Suppose a team logs three illustrative cycles:
 
-| Quan sát | Chu kỳ 1 | Chu kỳ 2 | Chu kỳ 3 |
-|---|---:|---:|---:|
-| WIP trung bình | 6 | 9 | 12 |
-| Cycle time trung vị (ngày) | 5 | 8 | 11 |
-| Throughput (hạng mục/chu kỳ) | 10 | 10 | 9 |
-| Hạng mục từng bị chặn vì tích hợp | 2 | 5 | 7 |
+| Observation | Cycle 1 | Cycle 2 | Cycle 3 |
+| --- | ---: | ---: | ---: |
+| Average WIP | 6 | 9 | 12 |
+| Median cycle time (days) | 5 | 8 | 11 |
+| Throughput (items/cycle) | 10 | 10 | 9 |
+| Items blocked on integration | 2 | 5 | 7 |
 
-Đây là **dữ liệu giả định để học cách phân tích**, không phải số đo chuẩn của một đội Agile. Mô hình gợi ý số việc đang mở và thời gian hoàn thành tăng trong khi thông lượng không cải thiện. Nhóm nên tìm hiểu chỗ chờ tích hợp, giảm WIP, thương lượng đầu ra nhỏ với nhóm liên quan và kiểm tra hiệu quả sau thử nghiệm.
+This is **hypothetical data for learning analysis**, not a standard Agile team benchmark. The pattern suggests open work and completion duration are rising while throughput stagnates. The team should inspect integration waits, cut WIP, negotiate smaller outputs with partner teams, and test if things improve.
 
-Khi theo dõi thay đổi, cần giữ định nghĩa chỉ số nhất quán. Một đợt có nhiều hạng mục lớn hơn hoặc cố ý đầu tư vào hạ tầng cũng có thể làm cycle time tăng tạm thời. Không nên rút kết luận từ một con số mà bỏ qua bối cảnh.
+Keep metric definitions consistent over time. A cycle with larger items or deliberate platform work can temporarily raise cycle time too. Never draw conclusions from one metric stripped of context.
 
-## 12. Case study minh họa: thay đổi kế hoạch khi cổng thanh toán bị chậm
+## 12. Illustrative Case Study: Pivoting When the Payment Gateway Slips
 
-**Tình huống dưới đây hoàn toàn giả định.** Một nhóm sáu người đang xây tính năng đặt hàng trực tuyến cho doanh nghiệp bán lẻ. Mục tiêu phát hành ban đầu là “khách đặt và thanh toán thành công bằng một phương thức mới”. Nhóm cần tích hợp với cổng thanh toán của đối tác và lấy trạng thái giữ hàng từ hệ thống kho.
+**The scenario below is strictly hypothetical.** A six-person team is building online ordering for a retail business. Initial release goal is "customers order and pay successfully using one new method." The team must integrate a partner payment gateway and pull inventory hold status from the warehouse system.
 
-### 12.1. Kế hoạch ban đầu và phụ thuộc chưa được nhìn thấy
+### 12.1. Initial Plan and Hidden Dependencies
 
-Nhóm ban đầu chia việc:
+Initially, the team split work as:
 
-| Nhóm/công việc | Kế hoạch ban đầu | Vấn đề |
-|---|---|---|
-| Giao diện | Làm toàn bộ trang thanh toán | Chưa biết trạng thái giao dịch và lỗi API để thiết kế thông báo. |
-| Backend | Viết toàn bộ tích hợp đối tác | Chưa có sandbox và chưa rõ callback có thể đến lặp không. |
-| Kiểm thử | Kiểm tra toàn bộ luồng cuối giai đoạn | Lỗi hợp đồng và dữ liệu sẽ chỉ lộ muộn. |
-| Vận hành | Chuẩn bị phát hành sát ngày mục tiêu | Chưa có quy trình đối soát, ghi log phù hợp và kiểm soát bật tính năng. |
+| Group / Work | Initial Plan | Problem |
+| --- | --- | --- |
+| Frontend | Build entire checkout UI | Does not yet know API transaction states and errors to design messages. |
+| Backend | Write full partner integration | No sandbox yet and unclear if callbacks can repeat. |
+| Testing | Test full flow at phase end | Contract and data bugs surface too late. |
+| Operations | Prep release right before target date | Lacks reconciliation, proper logging, and feature toggle controls. |
 
-Rủi ro lớn nhất không nằm ở số dòng mã của trang thanh toán. **Đường phụ thuộc tích hợp và kiểm chứng giao dịch** chưa được mô hình hóa, còn kế hoạch đang dựa vào giả định đối tác giao sandbox đúng hạn.
+The biggest risk is not lines of code on the checkout page. **The integration and transaction-verification dependency chain** was left unmapped, while the plan assumed the partner would deliver sandbox access on time.
 
-### 12.2. Nhóm lập lại bản đồ phụ thuộc và mục tiêu tối thiểu
+### 12.2. Remapping Dependencies and Minimum Goal
 
-Sau cuộc trao đổi giữa nghiệp vụ, phát triển, kiểm thử và đại diện tích hợp, nhóm xác định:
+After aligning business, dev, QA, and integration leads, the team decides:
 
-1. Có thể giao trước **tổng tiền và tạo đơn ở trạng thái chờ thanh toán**, với quy tắc tồn kho tối thiểu được xác nhận.
-2. Có thể dùng **hợp đồng dự thảo và phản hồi mô phỏng** để kiểm tra giao diện xử lý trạng thái, nhưng phải đánh dấu rõ chưa tích hợp thật.
-3. Phải kiểm tra thật **callback, xử lý lặp, xác thực nguồn, ghi nhận trạng thái và trường hợp lỗi** trước khi nhận tiền.
-4. Phải có **người chịu trách nhiệm xác nhận quy tắc giữ hàng** khi thanh toán chờ.
-5. Nếu đối tác chưa sẵn sàng tại điểm kiểm tra, nhóm sẽ **không bật thanh toán thật**; thay vào đó trình diễn phần đặt hàng có thể kiểm chứng và cập nhật dự báo.
+1. Deliver **order total and pending-payment order creation** first, with confirmed minimum inventory rules.
+2. Use **draft contracts and simulated responses** to test status UI logic, clearly marking it as unintegrated.
+3. Verify real **callbacks, duplicate handling, source authentication, status logging, and failures** before taking money.
+4. Assign a **named owner confirming inventory-hold rules** while payment is pending.
+5. If the partner is unready at the checkpoint, **keep live payment off**; instead demo verifiable order placement and update forecasts.
 
-Thay vì coi cả tính năng thanh toán là một khối, nhóm lựa chọn các lát và thước đo rõ ràng.
+Instead of treating all of checkout as one monolith, the team picks clear slices and checks.
 
-### 12.3. Kế hoạch điều chỉnh
+### 12.3. Adjusted Plan
 
-| Lát công việc | Đầu ra có thể kiểm tra | Phụ thuộc quan trọng | Điều kiện tiếp tục |
-|---|---|---|---|
-| **Lát 1 — Xác nhận đơn** | Khách nhìn tổng tiền và tạo được đơn chờ thanh toán. | Quy tắc giá, tồn kho tối thiểu. | Tiêu chí chấp nhận và kiểm tra dữ liệu đạt yêu cầu. |
-| **Lát 2 — Chuẩn bị tích hợp** | Luồng trạng thái thanh toán và kiểm thử hợp đồng với mô phỏng. | API contract, dữ liệu mẫu, quyết định nghiệp vụ. | Các trạng thái chính và lỗi được mô tả, test có thể chạy. |
-| **Lát 3 — Kiểm tra thật** | Xác minh giao dịch thật trong môi trường được phép, xử lý callback lặp/lỗi. | Sandbox, bảo mật, đội thanh toán, hệ thống kho. | Có bằng chứng kiểm thử tích hợp và các kiểm soát cần thiết. |
-| **Lát 4 — Mở thử giới hạn** | Một nhóm người dùng được dùng phương thức thanh toán mới. | Điều kiện vận hành, giám sát, quy trình khôi phục. | Outcome và guardrail được theo dõi; có cơ chế dừng khi cần. |
+| Work Slice | Verifiable Output | Key Dependencies | Gate to Proceed |
+| --- | --- | --- | --- |
+| **Slice 1 — Order confirmation** | Customer sees total and creates pending-payment order. | Pricing rules, minimum inventory. | Acceptance criteria and data checks pass. |
+| **Slice 2 — Integration prep** | Payment status flow and contract tests with mocks. | API contract, sample payloads, business rules. | Main states and errors modeled; tests run. |
+| **Slice 3 — Live verification** | Verify real transactions in permitted environment, handle duplicate/error callbacks. | Sandbox, security, payment team, warehouse system. | Integration test evidence and required controls pass. |
+| **Slice 4 — Limited trial** | A pilot user group accesses the new payment method. | Ops readiness, monitoring, rollback procedure. | Outcomes and guardrails monitored; kill switch ready. |
 
-Khi sandbox đến muộn, nhóm vẫn có thể **hoàn thành lát 1 và một phần của lát 2**, nhờ đó nhận phản hồi sớm về tổng tiền và thao tác đặt đơn. Lát 3–4 được điều chỉnh dựa trên bằng chứng mới, không lấy kết quả từ mock làm bằng chứng sẵn sàng nhận thanh toán thật.
+When sandbox slips, the team can still **finish Slice 1 and part of Slice 2**, gaining early feedback on totals and order placement. Slices 3–4 adjust on new evidence, never mistaking mock results for live payment readiness.
 
-### 12.4. Cuộc trao đổi khi phát sinh sự cố phụ thuộc
+### 12.4. Conversation When a Dependency Slips
 
-Ví dụ, ngày kiểm tra đến nhưng đối tác chưa cấp sandbox:
+Suppose checkpoint day arrives without partner sandbox access:
 
-| Vai trò | Câu hỏi/quyết định |
-|---|---|
-| **Product Owner / nghiệp vụ** | “Giá trị nào có thể bàn giao an toàn trước? Có chấp nhận phát hành luồng đơn chờ thanh toán cho nhóm nội bộ không?” |
-| **Developers** | “Phần nào đã kiểm chứng độc lập? Phần nào chỉ dùng mock? Phạm vi tích hợp thật còn rủi ro gì?” |
-| **Người có góc nhìn kiểm thử** | “Những hành vi nào đã có bằng chứng, những hành vi nào chưa thể xác minh? Guardrail nào bắt buộc trước khi mở?” |
-| **Nhóm tích hợp đối tác** | “Thời điểm có môi trường hoặc các trường hợp thử tối thiểu nào có thể xác nhận? Có phương án hỗ trợ kỹ thuật nào khác?” |
-| **Vận hành và bảo mật** | “Cần điều kiện gì để nhận giao dịch thật, giám sát và xử lý lỗi an toàn?” |
+| Role | Question / Decision |
+| --- | --- |
+| **Product Owner / business** | "What value can ship safely first? Would we release pending-payment orders for internal users?" |
+| **Developers** | "What was verified independently? What used mocks only? What risks remain in real integration?" |
+| **Testing perspective** | "Which behaviors have evidence, which cannot yet be verified? Which guardrails are mandatory before enabling?" |
+| **Partner integration team** | "When is the environment ready or what minimal test cases can be confirmed? Any alternative technical support?" |
+| **Ops and security** | "What conditions are needed to process live money, monitor, and handle errors safely?" |
 
-Kết quả của trao đổi không nên chỉ là “chuyển deadline thêm một tuần” nếu chưa có bằng chứng. Nhóm cần cập nhật **phạm vi, mốc kiểm tra, giả định, độ tin cậy của dự báo và điều kiện phát hành**.
+The conversation should not conclude with merely "push deadline one week" without evidence. Update **scope, checkpoints, assumptions, forecast confidence, and release conditions**.
 
-### 12.5. Điều gì được bảo toàn khi đổi hướng?
+### 12.5. What Is Preserved When Pivoting?
 
-Nhóm không vứt bỏ toàn bộ công việc đã làm. Họ giữ được:
+The team does not throw away prior work. They keep:
 
-- Luồng đặt đơn và tính tổng tiền có thể được đánh giá.
-- Kiến thức về quy tắc, dữ liệu, hợp đồng và tình huống lỗi.
-- Bộ kiểm thử cho những hành vi đã rõ.
-- Khả năng mở một phần phạm vi an toàn mà không phụ thuộc hoàn toàn vào đối tác.
-- Các phương án lựa chọn khi thông tin mới đến.
+- Order placement and total calculation flows ready for evaluation.
+- Knowledge of rules, schemas, contracts, and failure modes.
+- Test suites for clarified behaviors.
+- Ability to safely expose partial scope independent of the partner.
+- Ready options when new facts arrive.
 
-Đây chính là **khả năng đổi hướng**: thay đổi thứ tự hoặc phạm vi bàn giao trên cơ sở bằng chứng, trong khi vẫn giữ chất lượng và mục tiêu giá trị đã thống nhất.
+That is **the ability to pivot**: changing delivery order or scope based on evidence while preserving quality and agreed value goals.
 
-## 13. Những cách xử lý phụ thuộc phản tác dụng
+## 13. Counterproductive Ways to Handle Dependencies
 
-| Cách làm | Vì sao nguy hiểm? | Cách cải thiện |
-|---|---|---|
-| Coi mọi phụ thuộc là lý do để không bắt đầu bất kỳ việc gì. | Trì hoãn cả phần có thể học hoặc bàn giao độc lập. | Tìm lát giá trị, spike hoặc chuẩn bị kiểm thử không phụ thuộc. |
-| Giấu phụ thuộc cho đến khi công việc bị chặn. | Không còn thời gian thương lượng hoặc đổi phạm vi. | Ghi đầu ra cần thiết và mốc kiểm tra sớm khi làm rõ backlog. |
-| Lập kế hoạch theo ngày cứng mà không ghi giả định. | Tạo sự chắc chắn giả, khiến trì hoãn lan truyền. | Dự báo theo bằng chứng và điều kiện; cập nhật khi rủi ro đổi. |
-| Tách nhóm theo tầng kỹ thuật rồi chỉ tích hợp cuối dự án. | Tăng thời gian chờ và phát hiện lỗi muộn. | Chia lát dọc, hợp đồng rõ, tích hợp thường xuyên. |
-| Dùng mock rồi coi là đã tích hợp xong. | Sai lệch hợp đồng và lỗi thực tế chưa được kiểm chứng. | Lên kế hoạch kiểm thử thật; tách trạng thái “mô phỏng” và “đạt tích hợp”. |
-| Bắt đầu thêm nhiều story khi một story bị chặn. | WIP tăng, chuyển ngữ cảnh và công việc dở dang nhiều hơn. | Ưu tiên gỡ chặn, hỗ trợ tích hợp và giới hạn WIP. |
-| Dùng feature flag để bỏ qua kiểm soát bảo mật/chất lượng. | Rủi ro vẫn tồn tại khi bật tính năng. | Chỉ mở cho phạm vi đã đủ điều kiện, có giám sát và rollback phù hợp. |
-| Tạo quá nhiều abstraction để “phòng mọi thay đổi”. | Chi phí thiết kế và bảo trì vượt lợi ích thực tế. | Chỉ đầu tư vào điểm linh hoạt có giá trị hoặc rủi ro rõ. |
-| Mỗi nhóm tối ưu lịch riêng, không đồng thuận đầu ra. | Cam kết xung đột, không tạo dòng giá trị hoàn chỉnh. | Thống nhất mục tiêu và tiêu chí giao nhận xuyên nhóm. |
-| Coi tăng ca là kế hoạch dự phòng mặc định. | Tốc độ ngắn hạn khó duy trì, chất lượng và khả năng phản hồi giảm. | Điều chỉnh phạm vi, năng lực và thứ tự ưu tiên một cách minh bạch. |
+| Practice | Why Risky? | How to Improve |
+| --- | --- | --- |
+| Using any dependency as an excuse to start nothing. | Delays work that could teach or deliver value independently. | Find value slices, spikes, or independent test prep. |
+| Hiding dependencies until work is blocked. | Leaves no time to negotiate or trim scope. | Log needed outputs and early checkpoints during backlog refinement. |
+| Planning to hard dates without assumptions. | Creates false certainty causing cascading delays. | Forecast from evidence and conditions; update as risks change. |
+| Splitting teams by technical layer and integrating late. | Increases wait time and late defect discovery. | Slice vertically, align contracts, integrate often. |
+| Treating mocks as proof integration is finished. | Contract drift and real bugs remain untested. | Plan real integration tests; separate "mocked" from "integrated." |
+| Starting many extra stories when one is blocked. | Raises WIP, context switching, and unfinished work. | Prioritize unblocking, support integration, limit WIP. |
+| Using feature flags to skip security/quality checks. | Risks remain live once toggled on. | Enable only for qualified scope with monitoring and rollback. |
+| Over-building abstractions to "future-proof everything." | Design and maintenance costs exceed real payoff. | Invest in flexibility only at clear value or risk points. |
+| Each team optimizes its own schedule without aligning outputs. | Clashing commitments fail to yield an end-to-end flow. | Align shared goals and cross-team handoff criteria. |
+| Relying on overtime as the default backup plan. | Short-term pace fails to sustain; quality and responsiveness drop. | Transparently adjust scope, capacity, and priority order. |
 
-## 14. Checklist áp dụng cho một hạng mục có phụ thuộc
+## 14. Checklist for Work Items with Dependencies
 
-Trước khi đưa một hạng mục vào kế hoạch gần, nhóm có thể kiểm tra:
+Before pulling an item with dependencies into a near-term plan:
 
-- [ ] Mục tiêu người dùng và giá trị mong muốn đã được làm rõ chưa?
-- [ ] Có liệt kê các phụ thuộc **thật sự cần thiết**, không chỉ liệt kê tên nhóm liên quan chưa?
-- [ ] Biết **đầu ra cụ thể**, người cung cấp và người điều phối cho từng phụ thuộc trọng yếu chưa?
-- [ ] Có phân biệt phụ thuộc đã biết, blocker hiện tại và giả định cần kiểm tra chưa?
-- [ ] Có thể chia lát dọc, giảm phạm vi hoặc kiểm chứng một phần sớm hơn không?
-- [ ] Với tích hợp, hợp đồng API, trạng thái lỗi, dữ liệu mẫu và kế hoạch kiểm thử thật đã đủ rõ chưa?
-- [ ] Có quyết định kiến trúc hoặc nghiệp vụ nào nên giữ mở đến khi có thêm bằng chứng không?
-- [ ] Những kiểm soát bảo mật, quyền riêng tư, chất lượng và vận hành bắt buộc đã được nhận diện chưa?
-- [ ] Có **tín hiệu cần đổi kế hoạch** và phương án dự phòng không?
-- [ ] Các bên liên quan biết điều gì đã được xác minh và điều gì mới chỉ là mô phỏng chưa?
-- [ ] Phần việc có thể hoàn thành theo **Definition of Done** và nhận phản hồi trong nhịp phù hợp chưa?
-- [ ] Có cách theo dõi blocker, thời gian chờ và ảnh hưởng tới outcome sau bàn giao chưa?
+- [ ] Are the user goal and desired value clear?
+- [ ] Are **genuinely required dependencies** listed, not just names of other teams?
+- [ ] Are **concrete outputs**, providers, and coordinators known for each critical dependency?
+- [ ] Are known dependencies, active blockers, and testable assumptions distinguished?
+- [ ] Can we slice vertically, trim scope, or verify a piece sooner?
+- [ ] For integrations, are API contracts, error states, sample data, and real test plans clear enough?
+- [ ] Should any architectural or business decisions stay open until more evidence arrives?
+- [ ] Are mandatory security, privacy, quality, and operational controls identified?
+- [ ] Do **replanning triggers** and fallback options exist?
+- [ ] Do stakeholders know what is verified versus simulated?
+- [ ] Can the work reach the **Definition of Done** and gather feedback at a suitable cadence?
+- [ ] Is there a way to track blockers, wait times, and post-delivery outcome impact?
 
-Checklist là công cụ hỗ trợ thảo luận, **không phải cổng phê duyệt cố định**. Với hạng mục khám phá, chính mục tiêu có thể là làm rõ một phụ thuộc chưa biết; khi đó cần thống nhất kết quả học hỏi và giới hạn thực hiện thay vì đòi mọi câu trả lời có sẵn.
+This checklist guides conversation, **not a rigid approval gate**. For discovery items, the goal itself may be clarifying an unknown dependency; align on learning outcomes and time limits rather than demanding all answers upfront.
 
-## 15. Tóm tắt
+## 15. Summary
 
-**Xử lý phụ thuộc trong kế hoạch Agile** không có nghĩa xóa tất cả quan hệ giữa công việc, nhóm và hệ thống. Điều quan trọng là **biến những phụ thuộc còn ẩn thành thông tin có thể hành động**, làm rõ đầu ra, người điều phối, mức rủi ro, thời điểm kiểm tra và lựa chọn thay thế.
+**Handling dependencies in Agile planning** does not mean deleting every link among tasks, teams, and systems. What matters is **turning hidden dependencies into actionable facts**—clarifying outputs, coordinators, risk levels, checkpoints, and alternatives.
 
-Khả năng đổi hướng được bảo toàn khi nhóm lập kế hoạch chi tiết cho việc gần nhưng giữ linh hoạt cho việc xa, chia nhỏ theo lát giá trị, dùng phản hồi và tích hợp sớm, ghi nhận giả định, hạn chế WIP và liên tục điều chỉnh dự báo. Scrum hỗ trợ mục tiêu và các vòng kiểm tra–thích ứng; Kanban hỗ trợ quản lý dòng công việc và blocker; XP giúp thay đổi phần mềm an toàn khi đầu vào hoặc hợp đồng thay đổi.
+The ability to pivot stays intact when teams plan near-term work in detail while keeping distant work flexible, slice for value, use early feedback and integration, log assumptions, limit WIP, and continually refresh forecasts. Scrum supports goals and inspect-and-adapt cycles; Kanban supports workflow visibility and blocker management; XP keeps code safe to change when inputs or contracts shift.
 
-Một kế hoạch tốt không phải kế hoạch **không bao giờ đổi**. Đó là kế hoạch giúp nhóm **biết cần đạt giá trị gì, điều gì đang giới hạn lựa chọn và sẽ hành động ra sao khi có thông tin mới**, để tiếp tục giao phần mềm hữu ích mà không đánh đổi chất lượng thiết yếu.
+A good plan is not one that **never changes**. It is a plan showing **what value to achieve, what bounds choices, and how the team will act when new facts emerge**, continuing to ship useful software without sacrificing essential quality.

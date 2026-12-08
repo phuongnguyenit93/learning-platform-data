@@ -1,37 +1,37 @@
-# Plugin<Project>, Plugin<Settings> và phạm vi áp dụng trong Gradle
+# Plugin<Project>, Plugin<Settings>, and Application Scope in Gradle
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Một **Gradle plugin** là mã build logic tái sử dụng được. Điểm quan trọng khi phát triển plugin không chỉ là **plugin ID** hoặc file JAR, mà còn là **đối tượng Gradle mà plugin được áp dụng lên**. Hai loại plugin thường gặp là:
+A **Gradle plugin** is reusable build logic code. When developing a plugin, what matters is not only the **plugin ID** or JAR file, but also **the Gradle target object to which the plugin is applied**. Two common plugin types are:
 
-- **Plugin<Project>**: nhận một **Project**, cấu hình task, source sets, dependencies, extensions, Java toolchain và conventions **của project đó**.
-- **Plugin<Settings>**: nhận một **Settings**, cấu hình **cấu trúc build** và những thiết lập thuộc giai đoạn initialization, như include project, quản lý repository/dependency resolution, plugin resolution và các chính sách ở mức settings.
+- **Plugin<Project>**: receives a **Project**, configuring tasks, source sets, dependencies, extensions, Java toolchains, and conventions **for that project**.
+- **Plugin<Settings>**: receives a **Settings**, configuring **build structure** and initialization-phase settings such as including projects, managing repository/dependency resolution, plugin resolution, and settings-level policies.
 
-Cả hai cùng triển khai interface **org.gradle.api.Plugin<T>** và method **void apply(T target)**, nhưng **T khác nhau dẫn đến phạm vi và thời điểm áp dụng khác nhau**. Một Project plugin không trở thành Settings plugin chỉ vì người dùng đặt plugin ID ấy trong settings.gradle; và Settings plugin không có task container của một Project để tự đăng ký task.
+Both implement the **org.gradle.api.Plugin<T>** interface and the **void apply(T target)** method, but **different T types lead to different scopes and application timings**. A Project plugin does not become a Settings plugin just because a user puts its plugin ID in settings.gradle; and a Settings plugin has no Project task container to register tasks on directly.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **Project**, **Settings** và **Gradle** là ba plugin targets có vòng đời khác nhau.
-2. Giải thích **settings.gradle(.kts)** khác **build.gradle(.kts)** về đối tượng nhận plugin.
-3. Chọn **Plugin<Project>** cho cấu hình project và **Plugin<Settings>** cho cấu hình build-wide sớm.
-4. Tạo **hai binary Gradle plugins bằng Java 17**, đăng ký chúng với **java-gradle-plugin**, và áp dụng từng plugin vào đúng target.
-5. Dùng **pluginManagement { includeBuild('plugin-build') }** để settings plugin local có mặt đủ sớm.
-6. Hiểu **Plugin ID**, **implementationClass**, **plugin descriptors**, **plugin marker artifacts** và khi nào cần publish.
-7. Chạy một lab độc lập, có task type an toàn với Gradle Provider API và stdout dự đoán được.
-8. Phân biệt hành động trong **apply()** ở configuration phase với **@TaskAction** ở execution phase.
-9. Biết project plugin chỉ ảnh hưởng project được áp, không tự lan sang subprojects hoặc included builds.
-10. Thử các tình huống áp plugin sai target, sai plugin path hoặc thiếu repository/marker và chẩn đoán chính xác.
-11. Viết một functional test bằng **Gradle TestKit** cho cả Settings plugin và Project plugin.
-12. Hiểu lựa chọn **precompiled script plugin**, **binary plugin**, và giới hạn của việc trộn hai scopes vào một plugin.
-13. Áp dụng policy thiết kế plugin an toàn cho CI, configuration cache, isolated projects và nâng cấp Gradle.
+1. Distinguish **Project**, **Settings**, and **Gradle** as three plugin targets with different lifecycles.
+2. Explain how **settings.gradle(.kts)** differs from **build.gradle(.kts)** regarding the object receiving the plugin.
+3. Choose **Plugin<Project>** for project configuration and **Plugin<Settings>** for early build-wide configuration.
+4. Create **two binary Gradle plugins in Java 17**, register them with **java-gradle-plugin**, and apply each to the correct target.
+5. Use **pluginManagement { includeBuild('plugin-build') }** so a local settings plugin is available early enough.
+6. Understand **Plugin ID**, **implementationClass**, **plugin descriptors**, **plugin marker artifacts**, and when publishing is needed.
+7. Run a standalone lab with a task type safe for the Gradle Provider API and predictable stdout.
+8. Distinguish actions inside **apply()** during the configuration phase from **@TaskAction** during the execution phase.
+9. Recognize that a project plugin only affects the project to which it is applied, without automatically propagating to subprojects or included builds.
+10. Test scenarios of applying plugins to the wrong target, wrong plugin path, or missing repositories/markers and diagnose them accurately.
+11. Write a functional test using **Gradle TestKit** for both a Settings plugin and a Project plugin.
+12. Understand choosing between **precompiled script plugins**, **binary plugins**, and the limitations of mixing both scopes in a single plugin.
+13. Apply safe plugin design policies for CI, configuration cache, isolated projects, and Gradle upgrades.
 
-Bài thực hành dùng **Java 17+** và **Groovy DSL**, kèm Kotlin DSL tương đương. Cần Gradle Wrapper tương thích với JDK đang chạy; dùng Gradle 8.5+ hoặc Gradle 9.x phù hợp chính sách dự án. Lab chính chỉ dùng core plugin **java-gradle-plugin**, không tải thư viện Java bên ngoài. Phần TestKit/JUnit là mở rộng và cần dependency repository như Maven Central hoặc mirror/cache.
+The hands-on lab uses **Java 17+** and the **Groovy DSL**, accompanied by Kotlin DSL equivalents. A Gradle Wrapper compatible with the running JDK is required; use Gradle 8.5+ or Gradle 9.x according to project policy. The main lab uses only the core **java-gradle-plugin** without downloading external Java libraries. The TestKit/JUnit section is an extension and requires a dependency repository such as Maven Central or a mirror/cache.
 
 ---
 
-## 1. Plugin<T> là hợp đồng chung
+## 1. Plugin<T> is the common contract
 
-Trong Java, interface gốc có dạng khái niệm:
+In Java, the root interface conceptually looks like:
 
 ~~~java
 package org.gradle.api;
@@ -41,9 +41,9 @@ public interface Plugin<T> {
 }
 ~~~
 
-Đây là **chữ ký khái niệm**, không phải file bạn phải tạo trong project. Interface thật đã có trong Gradle API. Kiểu **T** quyết định loại target được truyền cho method apply.
+This is a **conceptual signature**, not a file you have to create in your project. The real interface already exists in the Gradle API. The type **T** determines the kind of target passed to the apply method.
 
-Ví dụ Project plugin:
+Example Project plugin:
 
 ~~~java
 import org.gradle.api.Plugin;
@@ -52,12 +52,12 @@ import org.gradle.api.Project;
 public class ExampleProjectPlugin implements Plugin<Project> {
     @Override
     public void apply(Project project) {
-        // Build logic dành cho Project được áp plugin.
+        // Build logic for the Project receiving the plugin.
     }
 }
 ~~~
 
-Ví dụ Settings plugin:
+Example Settings plugin:
 
 ~~~java
 import org.gradle.api.Plugin;
@@ -66,36 +66,36 @@ import org.gradle.api.initialization.Settings;
 public class ExampleSettingsPlugin implements Plugin<Settings> {
     @Override
     public void apply(Settings settings) {
-        // Build logic dành cho Settings đang được cấu hình.
+        // Build logic for the Settings being configured.
     }
 }
 ~~~
 
-Hai đoạn trên chỉ minh họa chữ ký, không phải những Java source files đầy đủ trong lab vì thiếu package và chưa có hành vi hữu ích. Lab hoàn chỉnh nằm ở mục 6.
+The two snippets above only illustrate signatures and are not complete Java source files in the lab since they lack a package and useful behavior. The complete lab is in section 6.
 
-### 1.1. Gradle có ba plugin scopes chính
+### 1.1. Gradle has three main plugin scopes
 
-| Plugin target | Java interface | Điểm áp dụng điển hình | Công việc phù hợp |
+| Plugin target | Java interface | Typical application site | Suitable responsibilities |
 | --- | --- | --- | --- |
-| **Project** | Plugin<Project> | **build.gradle(.kts)** | Task, extensions, dependency configurations, source sets, Java compilation, reporting |
-| **Settings** | Plugin<Settings> | **settings.gradle(.kts)** | include project/build, plugin management, repository management, build structure |
-| **Gradle** | Plugin<Gradle> | Init script / Gradle runtime | Initialization/global tooling, build-wide hooks cần đặc biệt cân nhắc |
+| **Project** | Plugin<Project> | **build.gradle(.kts)** | Tasks, extensions, dependency configurations, source sets, Java compilation, reporting |
+| **Settings** | Plugin<Settings> | **settings.gradle(.kts)** | Include projects/builds, plugin management, repository management, build structure |
+| **Gradle** | Plugin<Gradle> | Init script / Gradle runtime | Initialization/global tooling, build-wide hooks requiring special care |
 
-**Plugin<Gradle>** được nhắc để hiểu toàn cảnh, nhưng bài này chỉ thực hành Project và Settings plugins. Một plugin dùng target Gradle không đương nhiên thay thế Settings hoặc Project plugin.
+**Plugin<Gradle>** is mentioned for completeness, but this lesson only practices Project and Settings plugins. A plugin targeting Gradle does not automatically substitute for a Settings or Project plugin.
 
-### 1.2. Plugin<Project> có quyền gì?
+### 1.2. What does Plugin<Project> have access to?
 
-Đối tượng **Project** cho plugin tiếp cận:
+The **Project** object gives the plugin access to:
 
-- **project.getTasks()**: TaskContainer; đăng ký task bằng **tasks.register(...)**.
+- **project.getTasks()**: TaskContainer; register tasks with **tasks.register(...)**.
 - **project.getConfigurations()**: dependency configurations.
-- **project.getDependencies()**: khai báo dependencies.
-- **project.getExtensions()**: tạo extension DSL.
-- **project.getPlugins() / getPluginManager()**: phối hợp với plugins khác.
+- **project.getDependencies()**: declaring dependencies.
+- **project.getExtensions()**: creating DSL extensions.
+- **project.getPlugins() / getPluginManager()**: coordinating with other plugins.
 - **project.getLayout()**, **project.getProviders()**: lazy locations/providers.
-- **project.getPath()**, **getName()**, **getProjectDir()**: identity và vị trí project.
+- **project.getPath()**, **getName()**, **getProjectDir()**: project identity and location.
 
-Ví dụ phù hợp:
+Appropriate example:
 
 ~~~groovy
 plugins {
@@ -104,21 +104,21 @@ plugins {
 }
 ~~~
 
-Dòng này nằm trong **build.gradle**, nên Gradle áp project plugin vào **Project tương ứng**. Nếu được khai báo ở root build.gradle, scope mặc định là root project, không tự động vào mọi subproject.
+This block sits in **build.gradle**, so Gradle applies the project plugin to the **corresponding Project**. If declared in the root build.gradle, its default scope is the root project, not automatically every subproject.
 
-### 1.3. Plugin<Settings> có quyền gì?
+### 1.3. What does Plugin<Settings> have access to?
 
-Đối tượng **Settings** cho plugin tiếp cận:
+The **Settings** object gives the plugin access to:
 
-- **settings.include(...)** để định nghĩa subprojects.
-- **settings.includeBuild(...)** để định nghĩa included builds.
-- **settings.getRootProject()** trả **ProjectDescriptor**, không phải Project object đã cấu hình.
-- **settings.getPluginManagement()** và **getDependencyResolutionManagement()** cho những chính sách phù hợp ở settings.
-- **settings.getExtensions()** để tạo extensions/properties của Settings.
-- **settings.getSettingsDir()**, **getRootDir()** và settings-level providers.
-- **settings.getGradle()** nếu cần truy cập Gradle build invocation theo API được hỗ trợ.
+- **settings.include(...)** to define subprojects.
+- **settings.includeBuild(...)** to define included builds.
+- **settings.getRootProject()** returns a **ProjectDescriptor**, not an already-configured Project object.
+- **settings.getPluginManagement()** and **getDependencyResolutionManagement()** for appropriate settings-level policies.
+- **settings.getExtensions()** to create Settings extensions/properties.
+- **settings.getSettingsDir()**, **getRootDir()**, and settings-level providers.
+- **settings.getGradle()** if access to the Gradle build invocation is needed via supported APIs.
 
-Ví dụ trong **settings.gradle**:
+Example in **settings.gradle**:
 
 ~~~groovy
 pluginManagement {
@@ -132,25 +132,25 @@ plugins {
 rootProject.name = 'hello-app'
 ~~~
 
-Plugin trong block **plugins** của settings được áp vào **Settings**. Nó không tạo một Project task bằng cú pháp project.getTasks(), vì đối tượng Project chưa phải target đang được cung cấp cho apply.
+A plugin inside settings' **plugins** block is applied to **Settings**. It does not create a Project task using project.getTasks(), because a Project object is not the target supplied to apply.
 
-### 1.4. Không đánh đồng scope với nơi lưu mã plugin
+### 1.4. Do not equate scope with where plugin code is stored
 
-Một plugin implementation ở **plugin-build/src/main/java** có thể là Project plugin hoặc Settings plugin tùy generic type và cách áp dụng. Cùng một JAR có thể công bố **hai plugin IDs** với hai implementation classes khác target.
+A plugin implementation in **plugin-build/src/main/java** can be a Project plugin or a Settings plugin depending on its generic type and how it is applied. The same JAR can expose **two plugin IDs** backed by two implementation classes with different targets.
 
-Vị trí mã ở included build, buildSrc hoặc repository chỉ quyết định **plugin được tìm thấy bằng cách nào**. Nó không tự đổi target type.
+Where the code sits—an included build, buildSrc, or a repository—only determines **how the plugin is found**. It does not change the target type.
 
 ---
 
-## 2. Vòng đời Gradle: Settings chạy trước Project
+## 2. Gradle lifecycle: Settings runs before Project
 
-Gradle có các pha chính:
+Gradle has major phases:
 
-1. **Initialization**: tìm settings.gradle(.kts), tạo Settings, xử lý plugin management, áp settings plugins, xác định danh sách projects và included builds.
-2. **Configuration**: tạo và cấu hình Project objects, đọc build.gradle(.kts), áp project plugins, đăng ký tasks/configurations/extensions.
-3. **Execution**: xây task graph theo yêu cầu và thực thi các tasks cần thiết.
+1. **Initialization**: locates settings.gradle(.kts), creates Settings, processes plugin management, applies settings plugins, and determines the list of projects and included builds.
+2. **Configuration**: creates and configures Project objects, evaluates build.gradle(.kts), applies project plugins, and registers tasks/configurations/extensions.
+3. **Execution**: constructs the requested task graph and executes the required tasks.
 
-### 2.1. Dòng thời gian rút gọn
+### 2.1. Abbreviated timeline
 
 ~~~text
 Gradle invocation
@@ -175,11 +175,11 @@ Execution
   @TaskAction, doLast, compiler/Test actions
 ~~~
 
-Gradle có thể thực hiện lazy configuration và configuration cache; sơ đồ này diễn tả **phạm vi trách nhiệm** chứ không cam kết từng task được realized theo thứ tự nhất định.
+Gradle may perform lazy configuration and configuration caching; this diagram expresses **scope of responsibility** rather than promising that every task is realized in a fixed order.
 
-### 2.2. Plugin.apply không phải task action
+### 2.2. Plugin.apply is not a task action
 
-Khi Project plugin có:
+When a Project plugin has:
 
 ~~~java
 @Override
@@ -188,44 +188,44 @@ public void apply(Project project) {
 }
 ~~~
 
-**apply() chạy khi plugin được áp trong configuration**; nó đăng ký task. Nội dung **@TaskAction** chỉ chạy khi Gradle quyết định task ấy nằm trong execution graph, và không bị SKIPPED/UP-TO-DATE theo logic thực tế.
+**apply() runs when the plugin is applied during configuration**; it registers the task. The **@TaskAction** body runs only when Gradle decides that task is in the execution graph and not SKIPPED/UP-TO-DATE per actual logic.
 
-Vì vậy chạy **./gradlew help** có thể áp Project plugin nhưng **không chạy helloProject**. Một plugin không nên tạo file build output hoặc gọi process bên ngoài ngay trong apply() chỉ để mô phỏng task execution.
+Therefore, running **./gradlew help** may apply the Project plugin yet **not execute helloProject**. A plugin should not create build output files or launch external processes directly inside apply() just to simulate task execution.
 
-### 2.3. Settings plugin hoạt động sớm
+### 2.3. Settings plugins act early
 
-Settings plugin được áp trong giai đoạn initialization, khi Gradle đang quyết định có những projects nào trong build. Vì vậy nó là nơi tự nhiên để thực hiện:
+A Settings plugin is applied during initialization, while Gradle is deciding which projects belong to the build. Thus it is the natural place to perform:
 
 ~~~groovy
 include 'app', 'domain'
 ~~~
 
-hoặc thiết lập dependency repositories ở cấp settings.
+or set up settings-level dependency repositories.
 
-**Project plugin không thể giả định nó còn đủ sớm để thay đổi danh sách projects**. Khi build.gradle được đọc, danh sách project hierarchy đã được xác định.
+**A Project plugin cannot assume it is early enough to alter the list of projects**. By the time build.gradle is evaluated, the project hierarchy has already been determined.
 
-### 2.4. Không đọc Project từ Settings khi chưa đến lúc
+### 2.4. Do not read Project from Settings prematurely
 
-Trong Settings phase, **settings.rootProject** là **ProjectDescriptor** của root project; nó mô tả tên/path/projectDir, không phải Project instance với TaskContainer.
+During the Settings phase, **settings.rootProject** is a **ProjectDescriptor** for the root project; it describes name/path/projectDir, not a Project instance with a TaskContainer.
 
-Không viết:
+Do not write:
 
 ~~~java
-// SAI VỀ KIẾN TRÚC:
+// ARCHITECTURALLY WRONG:
 settings.getRootProject().getTasks().register("hello");
 ~~~
 
-**ProjectDescriptor** không có getTasks() như Project. Muốn đăng ký project tasks, hãy tạo Plugin<Project> riêng và áp nó ở project phase.
+**ProjectDescriptor** has no getTasks() like Project. To register project tasks, create a separate Plugin<Project> and apply it in the project phase.
 
-### 2.5. Không tự động chia sẻ scope giữa included builds
+### 2.5. Scope is not automatically shared across included builds
 
-Mỗi included build có settings và projects riêng. Settings plugin đã được áp cho including build **không có nghĩa** nó tự áp cho tất cả included builds. Muốn chính sách giống nhau, cần distribution/convention rõ cho từng build.
+Each included build has its own settings and projects. A Settings plugin applied to the including build **does not mean** it automatically applies to all included builds. To apply the same policy, distribute/apply conventions explicitly to each build.
 
 ---
 
-## 3. Các file được áp plugin và cú pháp plugins DSL
+## 3. Files where plugins are applied and plugins DSL syntax
 
-### 3.1. Settings plugin tại settings.gradle
+### 3.1. Settings plugin in settings.gradle
 
 ~~~groovy
 pluginManagement {
@@ -239,9 +239,9 @@ plugins {
 }
 ~~~
 
-Đây là ví dụ **khi plugin đã publish và có plugin marker trong repository được cấu hình**. Plugin ID/version là ví dụ, không khẳng định artifact này đã tồn tại trên Plugin Portal.
+This is an example **when the plugin is already published and has a plugin marker in the configured repository**. The plugin ID/version are examples and do not assert that this artifact exists on the Plugin Portal.
 
-### 3.2. Project plugin tại build.gradle
+### 3.2. Project plugin in build.gradle
 
 ~~~groovy
 plugins {
@@ -249,11 +249,11 @@ plugins {
 }
 ~~~
 
-Project plugin nhận **Project của script này**, không nhận Settings, và không tự bao phủ tất cả các project khác.
+The Project plugin receives **this script's Project**, not Settings, and does not automatically cover all other projects.
 
-### 3.3. pluginManagement phải đặt đúng giai đoạn
+### 3.3. pluginManagement must be placed at the right phase
 
-**pluginManagement** trong settings phải xuất hiện đủ sớm, trước plugins block cần resolve plugin. Trong lab local:
+**pluginManagement** in settings must appear early enough, before the plugins block that needs to resolve the plugin. In the local lab:
 
 ~~~groovy
 pluginManagement {
@@ -265,13 +265,13 @@ plugins {
 }
 ~~~
 
-Gradle biết plugin build local ngay tại plugin resolution. Nếu chỉ đưa **includeBuild 'plugin-build'** xuống cuối settings.gradle sau khi **plugins { ... }** đã resolve settings plugin, có thể là **quá muộn để tìm plugin đó**.
+Gradle becomes aware of the local plugin build right at plugin resolution. Putting **includeBuild 'plugin-build'** at the bottom of settings.gradle after **plugins { ... }** has already resolved the settings plugin can be **too late to find that plugin**.
 
-Đây là lý do Gradle docs yêu cầu **pluginManagement.includeBuild** đối với Settings plugins từ included plugin builds.
+This is why Gradle docs require **pluginManagement.includeBuild** for Settings plugins from included plugin builds.
 
-### 3.4. pluginManagement.repositories khác dependencyResolutionManagement.repositories
+### 3.4. pluginManagement.repositories vs. dependencyResolutionManagement.repositories
 
-Trong settings:
+In settings:
 
 ~~~groovy
 pluginManagement {
@@ -287,78 +287,78 @@ dependencyResolutionManagement {
 }
 ~~~
 
-Hai repository groups khác nhau:
-- **pluginManagement.repositories** phục vụ phân giải plugins theo plugin IDs/markers.
-- **dependencyResolutionManagement.repositories** phục vụ phân giải các module dependencies của projects.
+These are two distinct repository groups:
+- **pluginManagement.repositories** resolves plugins by plugin IDs/markers.
+- **dependencyResolutionManagement.repositories** resolves project module dependencies.
 
-Nếu thêm Maven Central chỉ ở dependencyResolutionManagement, điều đó **không bảo đảm** một custom Settings plugin được tìm thấy theo plugins DSL. Ngược lại, gradlePluginPortal không tự là repository của toàn bộ project libraries.
+Adding Maven Central only in dependencyResolutionManagement **does not guarantee** a custom Settings plugin will be found via the plugins DSL. Conversely, gradlePluginPortal is not automatically the repository for all project libraries.
 
-### 3.5. apply plugin: ... khác plugins DSL
+### 3.5. apply plugin: ... vs. the plugins DSL
 
-Trong Groovy, cú pháp cũ:
+In Groovy, the legacy syntax:
 
 ~~~groovy
 apply plugin: 'dev.example.project-greeting'
 ~~~
 
-có thể áp plugin khi implementation đã có trên script classpath hoặc được resolve phù hợp. Tuy nhiên, trong project mới, **plugins { id '...' }** thường rõ ràng và dễ quản lý plugin resolution/versioning hơn.
+can apply a plugin when its implementation is already on the script classpath or resolved appropriately. However, in new projects, **plugins { id '...' }** is usually clearer and easier to manage for plugin resolution/versioning.
 
-Trong settings plugin tương tự cần đảm bảo target đúng. Không dùng legacy apply để cố né lỗi target mismatch: một implementation của Plugin<Project> vẫn không phù hợp với Settings.
+Similarly for settings plugins, ensure the target matches. Do not use legacy apply to work around a target mismatch error: an implementation of Plugin<Project> is still incompatible with Settings.
 
 ---
 
-## 4. Bảng so sánh Project plugin và Settings plugin
+## 4. Comparison table: Project plugin vs. Settings plugin
 
-| Câu hỏi | Plugin<Project> | Plugin<Settings> |
+| Question | Plugin<Project> | Plugin<Settings> |
 | --- | --- | --- |
 | Generic type | **Project** | **Settings** |
-| Method apply | **apply(Project project)** | **apply(Settings settings)** |
-| Vị trí áp dụng thông thường | **build.gradle(.kts)** | **settings.gradle(.kts)** |
-| Thời điểm chính | Configuration | Initialization |
-| TaskContainer của project | Truy cập trực tiếp qua project.tasks | Không có TaskContainer trực tiếp trên Settings |
-| Đăng ký JavaCompile/Test tasks | Phù hợp | Không phải nhiệm vụ trực tiếp |
-| Tạo extension DSL | Có, trên Project | Có, trên Settings |
-| include subprojects | Không phải scope chính | Có, **settings.include** |
-| includeBuild composite | Không phải scope chính | Có, **settings.includeBuild** |
-| Plugin repository policy | Thông thường do settings quy định | Có thể cấu hình ở Settings |
-| Project dependency declarations | Có, qua Project | Không trực tiếp thay dependencies của mọi project |
-| Áp dụng rộng tới nhiều modules | Cần áp plugin ở từng Project | Một Settings plugin cho một build |
-| Tự chạy tasks khi apply | Không | Không |
-| Áp từ plugin JAR | Có | Có |
-| Có thể cùng nằm trong một JAR | Có | Có |
-| Nhận sai target type | Lỗi plugin application | Lỗi plugin application |
+| apply method | **apply(Project project)** | **apply(Settings settings)** |
+| Typical application site | **build.gradle(.kts)** | **settings.gradle(.kts)** |
+| Primary timing | Configuration | Initialization |
+| Project TaskContainer | Direct access via project.tasks | No direct TaskContainer on Settings |
+| Registering JavaCompile/Test tasks | Appropriate | Not a direct responsibility |
+| Creating a DSL extension | Yes, on Project | Yes, on Settings |
+| include subprojects | Not primary scope | Yes, **settings.include** |
+| includeBuild composite | Not primary scope | Yes, **settings.includeBuild** |
+| Plugin repository policy | Typically governed by settings | Can be configured in Settings |
+| Project dependency declarations | Yes, via Project | Cannot directly mutate dependencies of every project |
+| Broad application across modules | Must apply plugin per Project | One Settings plugin per build |
+| Auto-runs tasks during apply | No | No |
+| Applied from plugin JAR | Yes | Yes |
+| Can coexist in one JAR | Yes | Yes |
+| Receiving wrong target type | Plugin application error | Plugin application error |
 
-Điểm then chốt: **Một Settings plugin dùng cho toàn build không đồng nghĩa nó trực tiếp cấu hình mọi Project**. Nó cấu hình Settings và những policies/build layout thuộc Settings. Các task/dependency settings của từng Project nên để Project plugins xử lý.
+Key point: **A Settings plugin serving the whole build does not mean it directly configures every Project**. It configures Settings and Settings-owned policies/build layout. Per-Project task/dependency settings should be handled by Project plugins.
 
 ---
 
-## 5. Thiết kế lab: hai plugin IDs, hai target types
+## 5. Lab design: two plugin IDs, two target types
 
-Chúng ta tạo hai Java binary plugins trong một included build **plugin-build**:
+We create two Java binary plugins in an included build **plugin-build**:
 
 1. **dev.example.settings-greeting** → **SettingsGreetingPlugin implements Plugin<Settings>**.
 2. **dev.example.project-greeting** → **ProjectGreetingPlugin implements Plugin<Project>**.
 
-Settings plugin đặt một extra property tên **dev.example.scope** trên Settings. Sau khi áp nó, settings.gradle sẽ in marker.
+The Settings plugin sets an extra property named **dev.example.scope** on Settings. After applying it, settings.gradle prints the marker.
 
-Project plugin đăng ký một task **helloProject** kiểu **GreetingTask** (DefaultTask subclass), dùng Gradle Property<String> và @TaskAction để in tên project path.
+The Project plugin registers a task **helloProject** of type **GreetingTask** (DefaultTask subclass), using a Gradle Property<String> and @TaskAction to print the project path.
 
-Khi chạy từ root lab:
+When run from the lab root:
 
 ~~~bash
 ./gradlew -q helloProject
 ~~~
 
-stdout đáng tin là:
+Reliable stdout is:
 
 ~~~text
 SETTINGS_PLUGIN_MARKER=settings
 PROJECT_PLUGIN_OK path=:
 ~~~
 
-**Hai dòng là output do settings script và task action in**. Dòng đầu xuất hiện trong initialization; dòng sau trong task execution. Điều kiện: đã tạo đúng các files bên dưới, Gradle Wrapper và JDK tương thích, không có plugin khác thêm output hoặc lỗi trước execution.
+**The two lines are output printed by the settings script and the task action**. The first line appears during initialization; the second during task execution. Conditions: the files below are created properly, Gradle Wrapper and JDK are compatible, and no other plugin adds output or fails prior to execution.
 
-### 5.1. Cấu trúc thư mục đầy đủ
+### 5.1. Complete directory structure
 
 ~~~text
 gradle-plugin-scope-lab/
@@ -379,7 +379,7 @@ gradle-plugin-scope-lab/
         └── SettingsGreetingPlugin.java
 ~~~
 
-**Wrapper** phải được Gradle tạo hoặc lấy từ nguồn tin cậy; đoạn văn này không tạo file JAR bằng tay. Java source phải lưu đúng tên file và package để compiler tìm được class.
+**The Wrapper** must be generated by Gradle or obtained from a trusted source; this text does not create the JAR file manually. Java sources must be saved with matching file names and packages so the compiler can find the classes.
 
 ### 5.2. plugin-build/settings.gradle
 
@@ -387,7 +387,7 @@ gradle-plugin-scope-lab/
 rootProject.name = 'plugin-build'
 ~~~
 
-Đây là **settings của included plugin build**, khác settings của consuming build. Nó độc lập và có thể compile riêng khi dùng Gradle Wrapper/cài đặt Gradle phù hợp.
+This is the **settings of the included plugin build**, separate from the consuming build's settings. It is independent and can be compiled on its own using a suitable Gradle Wrapper/Gradle installation.
 
 ### 5.3. plugin-build/build.gradle
 
@@ -427,14 +427,14 @@ gradlePlugin {
 }
 ~~~
 
-**java-gradle-plugin** là core Gradle Plugin Development Plugin. Nó:
-- Áp Java Library conventions cho plugin implementation.
-- Thêm Gradle API dependency cần thiết để compile **Plugin**, **Project**, **Settings**, **DefaultTask**.
-- Tạo plugin descriptors trong plugin JAR theo **gradlePlugin.plugins**.
-- Cung cấp **validatePlugins** và TestKit integration.
-- Khi kết hợp publishing plugins, hỗ trợ plugin marker publications.
+**java-gradle-plugin** is the core Gradle Plugin Development Plugin. It:
+- Applies Java Library conventions for the plugin implementation.
+- Adds the Gradle API dependency required to compile **Plugin**, **Project**, **Settings**, and **DefaultTask**.
+- Generates plugin descriptors in the plugin JAR according to **gradlePlugin.plugins**.
+- Provides **validatePlugins** and TestKit integration.
+- When combined with publishing plugins, supports plugin marker publications.
 
-Bạn **không phải** tự viết implementation artifact coordinates hoặc META-INF plugin descriptors trong lab. **gradlePlugin** đăng ký cả hai plugin IDs và implementationClass tương ứng.
+You **do not** have to manually write implementation artifact coordinates or META-INF plugin descriptors in the lab. **gradlePlugin** registers both plugin IDs and their corresponding implementationClass values.
 
 ### 5.4. plugin-build/src/main/java/dev/example/plugins/GreetingTask.java
 
@@ -457,9 +457,9 @@ public abstract class GreetingTask extends DefaultTask {
 }
 ~~~
 
-Đây là Java 17 hợp lệ sử dụng **Gradle-managed abstract Property<String>**. **@Input** giúp Gradle biết task input; **@TaskAction** đánh dấu method execution.
+This is valid Java 17 using a **Gradle-managed abstract Property<String>**. **@Input** informs Gradle of the task input; **@TaskAction** marks the execution method.
 
-**GreetingTask không cần tự có constructor**. Gradle tạo managed task type, cung cấp implementation của abstract property. Đặt input bằng Provider API trong plugin giúp tách configuration và execution rõ ràng.
+**GreetingTask does not need its own constructor**. Gradle generates the managed task type and provides the abstract property implementation. Setting inputs with the Provider API inside the plugin keeps configuration and execution cleanly separated.
 
 ### 5.5. plugin-build/src/main/java/dev/example/plugins/ProjectGreetingPlugin.java
 
@@ -493,9 +493,9 @@ public final class ProjectGreetingPlugin
 }
 ~~~
 
-**projectPath** được lấy khi plugin apply trong configuration phase và ghi thành input string. Task action ở GreetingTask chỉ đọc Property, không truy cập Project object lúc execution, tốt hơn cho configuration cache và isolated task logic so với closure bắt giữ Project rồi đọc tùy ý trong doLast.
+**projectPath** is read when the plugin applies during the configuration phase and recorded as an input string. The task action in GreetingTask only reads the Property, without accessing the Project object at execution time, which is better for the configuration cache and isolated task logic than a closure capturing Project and reading arbitrarily inside doLast.
 
-Vì plugin áp ở root project, **project.getPath() = ":"**. Nếu áp ở subproject :app, path sẽ là **:app** và task được đăng ký trong subproject đó.
+Because the plugin is applied to the root project, **project.getPath() = ":"**. If applied to subproject :app, the path will be **:app** and the task is registered in that subproject.
 
 ### 5.6. plugin-build/src/main/java/dev/example/plugins/SettingsGreetingPlugin.java
 
@@ -517,9 +517,9 @@ public final class SettingsGreetingPlugin
 }
 ~~~
 
-**Settings extends ExtensionAware**, nên có **getExtensions()**. Ở đây plugin chỉ đặt một property trên **Settings** để chứng minh target đúng. Nó **không đăng ký Task** và không giả định đã có một Project object cấu hình xong.
+**Settings extends ExtensionAware**, so it has **getExtensions()**. Here the plugin only sets a property on **Settings** to prove the target is correct. It **registers no Task** and does not assume an already-configured Project object exists.
 
-Ở dự án thực, Settings plugin có thể thay hành vi này bằng policies ở settings, cấu trúc projects, repositories hoặc plugin resolution theo APIs tương ứng.
+In real projects, a Settings plugin can replace this behavior with settings-level policies, project structure, repositories, or plugin resolution via the respective APIs.
 
 ### 5.7. gradle-plugin-scope-lab/settings.gradle
 
@@ -538,14 +538,14 @@ println 'SETTINGS_PLUGIN_MARKER=' +
         extensions.extraProperties.get('dev.example.scope')
 ~~~
 
-Chú ý **thứ tự**:
+Note the **order**:
 
-1. **pluginManagement.includeBuild** làm plugin implementations khả dụng trong quá trình plugin resolution.
-2. **plugins** yêu cầu settings plugin ID, Gradle gọi **apply(Settings)**.
-3. **rootProject.name** đặt tên root project.
-4. **println** đọc extra property đã được Settings plugin đặt.
+1. **pluginManagement.includeBuild** makes plugin implementations available during plugin resolution.
+2. **plugins** requests the settings plugin ID, and Gradle invokes **apply(Settings)**.
+3. **rootProject.name** sets the root project name.
+4. **println** reads the extra property set by the Settings plugin.
 
-Chúng ta cố ý in trong settings script thay vì trong apply() để dễ xác nhận plugin thực sự ảnh hưởng **Settings object**.
+We intentionally print in the settings script instead of inside apply() to easily confirm the plugin actually affected the **Settings object**.
 
 ### 5.8. gradle-plugin-scope-lab/build.gradle
 
@@ -555,9 +555,9 @@ plugins {
 }
 ~~~
 
-Đây là root **Project** build script. Plugin ID thứ hai nhận target Project và đăng ký task **helloProject**. Không cần thêm buildscript classpath hoặc version khi local plugin build đã được đưa vào pluginManagement.
+This is the root **Project** build script. The second plugin ID receives the Project target and registers the **helloProject** task. No extra buildscript classpath or version is needed when the local plugin build has been included via pluginManagement.
 
-### 5.9. Chạy lab trên Linux/macOS
+### 5.9. Running the lab on Linux/macOS
 
 ~~~bash
 ./gradlew -q helloProject
@@ -570,36 +570,36 @@ SETTINGS_PLUGIN_MARKER=settings
 PROJECT_PLUGIN_OK path=:
 ~~~
 
-Chạy chỉ **help**:
+Running only **help**:
 
 ~~~bash
 ./gradlew -q help
 ~~~
 
-Stdout do lab in:
+Lab-printed stdout:
 
 ~~~text
 SETTINGS_PLUGIN_MARKER=settings
 ~~~
 
-**helloProject không tự chạy khi gọi help**. Settings plugin vẫn áp vào mỗi configuration invocation thông thường; task do Project plugin đăng ký không phải lúc nào cũng được chọn để execute.
+**helloProject does not run automatically when invoking help**. The Settings plugin still applies on every normal configuration invocation; tasks registered by the Project plugin are not always selected for execution.
 
-### 5.10. Chạy lab trên Windows PowerShell
+### 5.10. Running the lab on Windows PowerShell
 
 ~~~powershell
 .\gradlew.bat -q helloProject
 .\gradlew.bat -q help
 ~~~
 
-Hai lệnh dùng cùng Gradle scripts và Java code. Nếu báo không tìm thấy Java 17 toolchain, kiểm tra:
+Both commands use the same Gradle scripts and Java code. If it reports Java 17 toolchain not found, check:
 
 ~~~powershell
 .\gradlew.bat -q javaToolchains
 ~~~
 
-**Lưu ý:** tại build chưa có task javaToolchains từ Java toolchain configuration plugin, lệnh có thể khác theo Gradle; cách phổ biến được tài liệu Gradle nêu là **./gradlew -q javaToolchains** khi toolchain tooling được áp. Nếu task không tồn tại, dùng **java -version**, **./gradlew --version** và kiểm tra JDK installation trong Gradle settings.
+**Note:** in a build without the javaToolchains task from the Java toolchain configuration plugin, the command may vary by Gradle; the common approach noted in Gradle docs is **./gradlew -q javaToolchains** when toolchain tooling is applied. If the task does not exist, use **java -version**, **./gradlew --version**, and check JDK installations in Gradle settings.
 
-### 5.11. Quan sát task và plugin metadata
+### 5.11. Inspecting tasks and plugin metadata
 
 ~~~bash
 ./gradlew tasks --all
@@ -608,20 +608,20 @@ Hai lệnh dùng cùng Gradle scripts và Java code. Nếu báo không tìm th�
 ./gradlew :plugin-build:jar
 ~~~
 
-**plugin-build** là included plugin build, nên từ composite root có thể gọi những tasks của nó qua build-tree paths. Tên build path phụ thuộc included build identity; lab dùng plugin-build.
+**plugin-build** is an included plugin build, so from the composite root you can invoke its tasks via build-tree paths. The build path name depends on the included build identity; the lab uses plugin-build.
 
-Plugin JAR có thể chứa descriptors kiểu:
+The plugin JAR may contain descriptors like:
 
 ~~~text
 META-INF/gradle-plugins/dev.example.project-greeting.properties
 META-INF/gradle-plugins/dev.example.settings-greeting.properties
 ~~~
 
-Các descriptors liên kết plugin ID với implementationClass. Đó là metadata giúp Gradle gọi đúng class khi plugin được apply.
+Descriptors map a plugin ID to its implementationClass. That metadata enables Gradle to invoke the right class when the plugin is applied.
 
-### 5.12. Mã Java 17 tối giản để hiểu type safety ngoài Gradle
+### 5.12. Minimal Java 17 code to understand type safety outside Gradle
 
-Đây là **chương trình Java độc lập**, không cần Gradle API, minh họa generic Plugin<T> bằng interface tự định nghĩa khác tên:
+This is a **standalone Java program**, requiring no Gradle API, illustrating generic Plugin<T> using a custom interface with a different name:
 
 File **ScopeDemo.java**:
 
@@ -660,34 +660,34 @@ public final class ScopeDemo {
 }
 ~~~
 
-Biên dịch/chạy:
+Compile/run:
 
 ~~~bash
 javac --release 17 ScopeDemo.java
 java ScopeDemo
 ~~~
 
-Stdout chính xác:
+Exact stdout:
 
 ~~~text
 PROJECT project
 SETTINGS settings
 ~~~
 
-Đây **không phải implementation Gradle plugin**, chỉ minh họa type parameter. Bạn không thể truyền SettingsScope cho projectAction ở compile-time nếu dùng types đúng, tương tự lý do nên chọn đúng Plugin<Project> hoặc Plugin<Settings>.
+This is **not a Gradle plugin implementation**; it only illustrates the type parameter. You cannot pass SettingsScope to projectAction at compile time when using proper types, for the same reason you should choose the right Plugin<Project> or Plugin<Settings>.
 
 ---
 
-## 6. Vì sao một JAR có thể chứa hai plugin?
+## 6. Why can a single JAR contain two plugins?
 
-Gradle **plugin artifact** và **plugin application** là hai khái niệm:
+Gradle **plugin artifact** and **plugin application** are two concepts:
 
-- Artifact: JAR chứa classes, plugin descriptors và resources.
-- Plugin ID: tên định danh logic để người tiêu thụ yêu cầu plugin.
-- Implementation class: class thực hiện một Plugin<T> cụ thể.
-- Application target: đối tượng thật mà Gradle truyền vào apply().
+- Artifact: the JAR containing classes, plugin descriptors, and resources.
+- Plugin ID: the logical identifier consumers request.
+- Implementation class: the class implementing a specific Plugin<T>.
+- Application target: the real object Gradle passes into apply().
 
-Trong lab:
+In the lab:
 
 ~~~text
 plugin-build.jar
@@ -699,31 +699,31 @@ plugin-build.jar
        └── dev.example.settings-greeting.properties
 ~~~
 
-**Một JAR** nhưng **hai IDs**:
+**One JAR** but **two IDs**:
 
 | ID | Implementation | Target |
 | --- | --- | --- |
 | dev.example.project-greeting | ProjectGreetingPlugin | Project |
 | dev.example.settings-greeting | SettingsGreetingPlugin | Settings |
 
-Khi settings.gradle yêu cầu settings-greeting, Gradle không tự chạy project-greeting dù chúng ở cùng JAR. Muốn dùng cả hai, áp rõ chúng ở đúng script contexts.
+When settings.gradle requests settings-greeting, Gradle does not automatically run project-greeting even though they share the same JAR. To use both, apply them explicitly in their proper script contexts.
 
-### 6.1. Tại sao không dùng một Plugin<Object> cho cả hai?
+### 6.1. Why not use a single Plugin<Object> for both?
 
-Bạn có thể cố viết một plugin nhận **Object** rồi kiểm tra instanceof Settings/Project. Nhưng cách này:
-- Mất kiểu target rõ và IDE/static type safety.
-- Tăng branch logic cho hai lifecycle khác nhau.
-- Dễ gọi API khi target chưa sẵn sàng.
-- Làm plugin contract khó hiểu cho người dùng.
-- Gây khó khăn khi viết functional tests và error messages.
+You might try writing one plugin taking **Object** and checking instanceof Settings/Project. However, this approach:
+- Loses explicit target typing and IDE/static type safety.
+- Increases branching logic across two different lifecycles.
+- Easily calls APIs when a target is not ready.
+- Makes the plugin contract confusing for users.
+- Makes functional tests and error messages harder to write.
 
-Khi thật sự cần hai scopes, **hai plugin implementation classes** có thể chia sẻ utility classes nội bộ mà vẫn giữ target types đúng.
+When two scopes are genuinely needed, **two plugin implementation classes** can share internal utility classes while preserving accurate target types.
 
-### 6.2. Có thể implement cả Plugin<Project> và Plugin<Settings> trên một class?
+### 6.2. Can one class implement both Plugin<Project> and Plugin<Settings>?
 
-Java không cho một class trực tiếp implement hai instantiations khác nhau của cùng generic interface theo cách đơn giản vì **type erasure** và xung đột inherited interfaces. Đừng tìm workaround bằng raw Plugin hoặc reflection chỉ để dùng một plugin ID. Tách classes theo mục đích.
+Java does not let a class directly implement two different instantiations of the same generic interface straightforwardly due to **type erasure** and conflicting inherited interfaces. Do not work around this with raw Plugin or reflection just to use a single plugin ID. Separate classes by purpose.
 
-### 6.3. Phân biệt plugin ID và tên class
+### 6.3. Distinguishing plugin ID and class name
 
 ~~~groovy
 gradlePlugin {
@@ -737,13 +737,13 @@ gradlePlugin {
 }
 ~~~
 
-**settingsGreeting** là tên entry trong container gradlePlugin.plugins. **dev.example.settings-greeting** là ID consumer áp. **dev.example.plugins.SettingsGreetingPlugin** là fully qualified Java class name phải tồn tại trong compiled artifact. Không hoán đổi ba khái niệm.
+**settingsGreeting** is the entry name in the gradlePlugin.plugins container. **dev.example.settings-greeting** is the ID consumers apply. **dev.example.plugins.SettingsGreetingPlugin** is the fully qualified Java class name that must exist in the compiled artifact. Do not swap the three concepts.
 
 ---
 
-## 7. Áp sai target và lỗi thường gặp
+## 7. Wrong-target application and common errors
 
-### 7.1. Sai: Project plugin trong settings.gradle
+### 7.1. Wrong: Project plugin in settings.gradle
 
 ~~~groovy
 plugins {
@@ -751,11 +751,11 @@ plugins {
 }
 ~~~
 
-Nếu đặt block này trong **settings.gradle**, plugin implementation cần **Plugin<Project>** nhưng Gradle cung cấp **Settings**. Kết quả là **plugin application failure**; thông điệp có thể biểu hiện ClassCastException hoặc lỗi target-type tương ứng tùy Gradle version.
+If placed in **settings.gradle**, the plugin implementation expects **Plugin<Project>**, but Gradle supplies **Settings**. The result is a **plugin application failure**; the message may surface as ClassCastException or a corresponding target-type error depending on the Gradle version.
 
-**Không chữa bằng cách thêm project('...') vào settings.** Chuyển plugin ID sang **build.gradle** của Project cần áp.
+**Do not fix this by adding project('...') in settings.** Move the plugin ID to the **build.gradle** of the Project that needs it.
 
-### 7.2. Sai: Settings plugin trong build.gradle
+### 7.2. Wrong: Settings plugin in build.gradle
 
 ~~~groovy
 plugins {
@@ -763,45 +763,45 @@ plugins {
 }
 ~~~
 
-Nếu đặt trong **build.gradle**, Gradle áp vào **Project** nhưng implementation yêu cầu **Settings**. Chuyển vào settings.gradle, hoặc tạo Project plugin riêng nếu công việc thật sự thuộc Project.
+If placed in **build.gradle**, Gradle applies it to **Project**, yet the implementation requires **Settings**. Move it to settings.gradle, or create a separate Project plugin if the work truly belongs to a Project.
 
-### 7.3. Sai: Dùng apply để giải quyết target mismatch
+### 7.3. Wrong: Using apply to solve a target mismatch
 
 ~~~groovy
 apply plugin: 'dev.example.settings-greeting'
 ~~~
 
-đặt trong build.gradle vẫn là apply vào Project. **apply plugin:** không phải lệnh ép target thành Settings.
+placed in build.gradle still applies to Project. **apply plugin:** is not a command to coerce the target into Settings.
 
-### 7.4. Sai: Project plugin muốn include subproject muộn
+### 7.4. Wrong: Project plugin trying to include a subproject late
 
 ~~~java
-// Concept sai về phạm vi:
+// Incorrect scope concept:
 public void apply(Project project) {
-    // Không có project.include(...) như Settings.
+    // There is no project.include(...) like Settings.
 }
 ~~~
 
-Hãy dùng Settings plugin hoặc chính settings.gradle để **include(...)** khi định nghĩa build layout. Đừng dùng callbacks cấu hình chéo để cố thay cấu trúc sau khi projects đã tạo.
+Use a Settings plugin or settings.gradle itself to call **include(...)** when defining the build layout. Do not use cross-project callbacks to try to alter structure after projects have been created.
 
-### 7.5. Sai: Settings plugin muốn đăng ký tasks trực tiếp
+### 7.5. Wrong: Settings plugin trying to register tasks directly
 
 ~~~java
-// Không hợp lệ:
+// Invalid:
 settings.getTasks().register("hello");
 ~~~
 
-Settings không cung cấp **TaskContainer** của Project như vậy. Tạo Project plugin cho task.
+Settings does not provide a Project **TaskContainer** like that. Create a Project plugin for tasks.
 
-### 7.6. Sai: plugin class đúng nhưng descriptor khai báo nhầm implementation
+### 7.6. Wrong: valid plugin class, but descriptor declares the wrong implementation
 
-Nếu **settingsGreeting** trỏ tới **ProjectGreetingPlugin**, settings application sẽ nhận sai target. Vì vậy test cả **plugin ID → implementation class → target type**. Plugin class compile được không có nghĩa runtime application đúng.
+If **settingsGreeting** points to **ProjectGreetingPlugin**, settings application will receive the wrong target. Hence test the whole chain **plugin ID → implementation class → target type**. A plugin class compiling does not guarantee runtime application is right.
 
 ---
 
-## 8. Project plugin chỉ có scope của Project được áp
+## 8. A Project plugin is scoped only to the Project it is applied to
 
-### 8.1. Root project không đồng nghĩa mọi subproject
+### 8.1. Root project does not mean every subproject
 
 Root settings:
 
@@ -818,9 +818,9 @@ plugins {
 }
 ~~~
 
-Điều này đăng ký **:helloProject** trên root, **không tự tạo :api:helloProject** và **:service:helloProject**.
+This registers **:helloProject** on the root, **without automatically creating :api:helloProject** and **:service:helloProject**.
 
-Nếu muốn **api** cũng có task, áp plugin trong **api/build.gradle**:
+If you want **api** to also have the task, apply the plugin in **api/build.gradle**:
 
 ~~~groovy
 plugins {
@@ -828,38 +828,38 @@ plugins {
 }
 ~~~
 
-### 8.2. Convention plugin có thể áp vào từng module
+### 8.2. A convention plugin can be applied per module
 
-Với đa module, một cách rõ là khai báo plugin ID trong build.gradle của mỗi module tương ứng. Nếu cùng muốn Java rules, plugin<Project> có thể:
+In multi-module builds, a clear approach is declaring the plugin ID in each corresponding module's build.gradle. If Java rules are also desired, Plugin<Project> can do:
 
 ~~~java
 @Override
 public void apply(Project project) {
     project.getPluginManager().apply("java-library");
-    // Cấu hình convention Java trong Project này.
+    // Configure Java conventions in this Project.
 }
 ~~~
 
-Đây chỉ là fragment, chưa phải Java source độc lập. Nó thể hiện **Project plugin** có thể apply core Java plugin cho chính Project của nó.
+This is only a fragment, not a standalone Java source file. It shows a **Project plugin** can apply the core Java plugin for its own Project.
 
-Không cần root dùng **subprojects { ... }** để áp plugin khắp nơi nếu mỗi module có build.gradle rõ ràng. Các patterns cấu hình chéo có thể làm configuration cache/isolated projects khó xử lý.
+There is no need for the root to use **subprojects { ... }** to spray plugins everywhere if each module has an explicit build.gradle. Cross-configuration patterns can make configuration cache/isolated projects harder to handle.
 
-### 8.3. Khi muốn áp ở mọi project
+### 8.3. When you want it applied across every project
 
-Có những cách:
-- Mỗi project khai báo convention plugin ID của mình.
-- Convention plugin được gói trong build-logic included build.
-- Repository scaffold/module generator tạo build scripts nhất quán.
+Options include:
+- Each project declares its convention plugin ID.
+- Convention plugins are packaged in an included build `build-logic`.
+- Repository scaffolding/module generators produce consistent build scripts.
 
-Chọn cách mang tính **opt-in/ownership** phù hợp. Đừng nói rằng một Plugin<Settings> là giải pháp để tự thêm tất cả Java tasks vào mọi project; Settings plugin không quản lý TaskContainer trực tiếp.
+Choose an appropriate **opt-in/ownership** approach. Do not claim a Plugin<Settings> is the solution to automatically add all Java tasks to every project; a Settings plugin does not manage TaskContainer directly.
 
-### 8.4. Plugin.apply không tự chạy tasks của subproject
+### 8.4. Plugin.apply does not automatically run subproject tasks
 
-Ngay cả khi áp plugin vào ba projects, task **helloProject** được đăng ký tại ba TaskContainers khác nhau. Lệnh **./gradlew :api:helloProject** chạy riêng task của :api. Với root **:helloProject**, Gradle chỉ chạy task root trừ khi task graph được cấu hình phụ thuộc các tasks khác.
+Even when applied to three projects, the **helloProject** task is registered in three separate TaskContainers. Running **./gradlew :api:helloProject** executes only `:api`'s task. For root **:helloProject**, Gradle runs only the root task unless the task graph is configured to depend on the other tasks.
 
 ### 8.5. Configuration avoidance
 
-Ưu tiên:
+Prefer:
 
 ~~~java
 project.getTasks().register(
@@ -869,15 +869,15 @@ project.getTasks().register(
 );
 ~~~
 
-hơn việc eager **create(...)** và cấu hình sớm mọi task. **tasks.register** trả TaskProvider; task được realized khi cần. Đây là thói quen tốt cho plugin performance, especially multi-project builds.
+over eager **create(...)** and configuring every task up front. **tasks.register** returns a TaskProvider; the task is realized when needed. This is a good habit for plugin performance, especially in multi-project builds.
 
 ---
 
-## 9. Settings plugin dùng để quản lý cấu trúc và chính sách
+## 9. Settings plugins are for managing structure and policies
 
-### 9.1. Include project theo cấu hình
+### 9.1. Including projects based on configuration
 
-Ví dụ Settings plugin muốn thêm một module đã có thư mục nguồn:
+Example of a Settings plugin adding a module whose source directory already exists:
 
 ~~~java
 @Override
@@ -886,23 +886,23 @@ public void apply(Settings settings) {
 }
 ~~~
 
-Đây là fragment mang tính mô hình; chỉ chạy khi thư mục **shared/** thật sự tồn tại và có cấu hình hợp lệ. Nó minh họa công việc phù hợp với Settings target.
+This is a conceptual fragment; run it only when the **shared/** directory actually exists and has valid configuration. It illustrates work suited to the Settings target.
 
-**Không** làm việc này trong Project plugin rồi kỳ vọng build layout thay đổi.
+**Do not** do this in a Project plugin and expect the build layout to change.
 
-### 9.2. Settings.getRootProject là ProjectDescriptor
+### 9.2. Settings.getRootProject is a ProjectDescriptor
 
-Ví dụ:
+Example:
 
 ~~~java
 settings.getRootProject().setName("company-platform");
 ~~~
 
-Dòng này cấu hình tên root project descriptor; nó không tương đương **Project.setName** trên một Project đã cấu hình. Settings quản lý project hierarchy trước khi Project objects được cấu hình.
+This configures the root project descriptor's name; it is not equivalent to **Project.setName** on an already-configured Project. Settings manages the project hierarchy before Project objects are configured.
 
-### 9.3. Repository policy ở Settings
+### 9.3. Repository policy in Settings
 
-Trong **settings.gradle**:
+In **settings.gradle**:
 
 ~~~groovy
 dependencyResolutionManagement {
@@ -912,15 +912,15 @@ dependencyResolutionManagement {
 }
 ~~~
 
-Tương tự, Settings plugin có thể sử dụng typed Settings API để thiết lập repository policy và rules khi thời điểm phù hợp. Trong tổ chức có dependency governance, nên centralize và review policies.
+Similarly, a Settings plugin can use the typed Settings API to set repository policies and rules at the right time. In organizations with dependency governance, policies should be centralized and reviewed.
 
-**Phân biệt:** pluginManagement repositories tìm plugin implementations; dependencyResolutionManagement repositories tìm project module dependencies.
+**Distinction:** pluginManagement repositories resolve plugin implementations; dependencyResolutionManagement repositories resolve project module dependencies.
 
-### 9.4. Đừng ép pluginManagement muộn
+### 9.4. Do not force pluginManagement too late
 
-Plugin resolution phải biết repositories/versions/build-logic đủ sớm. Một Settings plugin đã được resolve không thể “quay ngược thời gian” để giúp bản thân nó được tìm thấy bằng repository vừa cấu hình ở cuối settings.
+Plugin resolution must know repositories/versions/build-logic early enough. A Settings plugin that has already been resolved cannot "go back in time" to help itself be found via a repository configured at the end of settings.
 
-Với plugin local dùng trong chính settings script, pattern rõ nhất là:
+For a local plugin used in the settings script itself, the clearest pattern is:
 
 ~~~groovy
 pluginManagement {
@@ -932,26 +932,26 @@ plugins {
 }
 ~~~
 
-### 9.5. Cân nhắc hiệu suất của early build logic
+### 9.5. Performance considerations of early build logic
 
-Settings plugin build cần sẵn sàng trước khi Settings được đánh giá. Nếu nhét tất cả các Project convention plugins nặng vào cùng một included build dùng cho Settings, Gradle có thể phải chuẩn bị nhiều build logic hơn từ rất sớm. Gradle best practices khuyến nghị cân nhắc **một minimal included build cho Settings plugins**, tách khỏi những project convention plugins phức tạp nếu performance đáng kể.
+A Settings plugin build must be ready before Settings is evaluated. Packing all heavy Project convention plugins into the same included build used for Settings forces Gradle to prepare much more build logic very early. Gradle best practices recommend considering **a minimal included build for Settings plugins**, separate from complex project convention plugins if performance impact is significant.
 
-Lab gói chung hai plugins để dễ học, nhưng repository lớn có thể chọn:
+The lab bundles both plugins together for ease of learning, whereas large repositories may choose:
 
 ~~~text
-build-logic-settings/    # Plugin<Settings>, nhỏ và khởi động sớm
+build-logic-settings/    # Plugin<Settings>, small and initialized early
 build-logic-projects/    # Plugin<Project> / convention plugins
 ~~~
 
-Đây là khuyến nghị kiến trúc theo nhu cầu, không phải bắt buộc mọi build phải chia đôi.
+This is an architectural recommendation based on need, not a requirement that every build split in two.
 
 ---
 
-## 10. Binary plugins, precompiled script plugins và script plugins
+## 10. Binary plugins, precompiled script plugins, and script plugins
 
-### 10.1. Binary plugin bằng Java
+### 10.1. Binary plugin in Java
 
-Lab đang dùng Java class:
+The lab uses Java classes:
 
 ~~~java
 public final class ProjectGreetingPlugin
@@ -963,64 +963,64 @@ public final class ProjectGreetingPlugin
 }
 ~~~
 
-Ưu điểm:
-- Target type rõ.
-- Compiler kiểm tra API.
-- Có thể đóng JAR/publish.
-- Unit/functional tests thuận tiện.
-- Phù hợp build logic có xử lý phức tạp.
+Advantages:
+- Explicit target type.
+- Compiler verifies API usage.
+- Can be packaged into a JAR/published.
+- Convenient for unit/functional tests.
+- Suitable for build logic with complex processing.
 
 ### 10.2. Precompiled script plugin
 
-Gradle cho phép precompiled script plugins trong **buildSrc** hoặc included build. File suffix quyết định target:
+Gradle supports precompiled script plugins in **buildSrc** or an included build. The file suffix determines the target:
 
-| File precompiled script | Plugin scope |
+| Precompiled script file | Plugin scope |
 | --- | --- |
 | **name.gradle(.kts)** | Project plugin |
 | **name.settings.gradle(.kts)** | Settings plugin |
 | **name.init.gradle(.kts)** | Gradle/init plugin |
 
-Ví dụ Kotlin DSL files:
+Example Kotlin DSL files:
 
 ~~~text
 src/main/kotlin/company-java.gradle.kts
 src/main/kotlin/company-settings.settings.gradle.kts
 ~~~
 
-Chúng phải nằm trong plugin build được cấu hình bằng plugin phát triển precompiled scripts phù hợp. **File suffix quan trọng**: một file **company-java.gradle.kts** không tự trở thành Settings plugin chỉ vì bạn đưa ID của nó vào settings.plugins.
+They must reside in a plugin build configured with the appropriate precompiled scripts development plugin. **The file suffix matters**: a **company-java.gradle.kts** file does not become a Settings plugin merely because you put its ID into settings.plugins.
 
-Tên plugin ID phát sinh còn liên quan package/name convention; xem tài liệu Gradle của đúng plugin build version khi dùng precompiled script plugins.
+Generated plugin IDs also depend on package/name conventions; consult Gradle documentation for the exact plugin build version when using precompiled script plugins.
 
 ### 10.3. Script plugin
 
-Script plugins đơn giản có thể dùng **apply from:**:
+Simple script plugins can use **apply from:**:
 
 ~~~groovy
 apply from: 'gradle/legacy-conventions.gradle'
 ~~~
 
-Nhưng chúng thường khó tái sử dụng/test/kiểm soát API hơn. Gradle docs khuyến khích dùng precompiled script hoặc binary plugins cho build logic production. Script plugin không phải giải pháp thay target type mismatch.
+However, they are generally harder to reuse/test/control APIs for. Gradle docs encourage using precompiled script or binary plugins for production build logic. Script plugins are not a workaround for target type mismatches.
 
-### 10.4. Lựa chọn theo độ phức tạp
+### 10.4. Choosing by complexity
 
-| Nhu cầu | Phương án thích hợp |
+| Need | Suitable option |
 | --- | --- |
-| Một đoạn cấu hình thử nghiệm ngắn | Inline script trong build/settings |
-| Bộ conventions Java lặp giữa modules | Precompiled Project convention plugin |
-| Build initialization/repository policy chung | Precompiled Settings plugin hoặc Plugin<Settings> |
-| Logic Java phức tạp, custom task type | Binary Plugin<Project> |
-| Cấu trúc settings đặc biệt, plugin resolution logic | Binary Plugin<Settings> |
-| Tooling toàn máy, init scripts | Plugin<Gradle> khi thật sự cần |
+| Short experimental configuration snippet | Inline script in build/settings |
+| Repeated set of Java conventions across modules | Precompiled Project convention plugin |
+| Shared build initialization/repository policy | Precompiled Settings plugin or Plugin<Settings> |
+| Complex Java logic, custom task types | Binary Plugin<Project> |
+| Special settings structure, plugin resolution logic | Binary Plugin<Settings> |
+| Machine-wide tooling, init scripts | Plugin<Gradle> when truly needed |
 
-Đừng cố ép mọi công việc vào **Plugin<Settings>** chỉ vì muốn “áp một lần cho cả build”. Một Plugin<Project> được áp có chủ đích ở từng module thường là thiết kế rõ hơn.
+Do not try to force everything into **Plugin<Settings>** just to "apply once for the whole build." A Plugin<Project> intentionally applied to each module is usually a cleaner design.
 
 ---
 
-## 11. Thêm khả năng cấu hình bằng extension đúng scope
+## 11. Adding configurability with an extension in the right scope
 
 ### 11.1. Project extension
 
-Một Project plugin có thể đăng ký extension:
+A Project plugin can register an extension:
 
 ~~~java
 project.getExtensions().create(
@@ -1029,70 +1029,70 @@ project.getExtensions().create(
 );
 ~~~
 
-Sau đó consumer cấu hình:
+Consumers then configure:
 
 ~~~groovy
 greeting {
-    // Các properties của Project extension.
+    // Properties of the Project extension.
 }
 ~~~
 
-Đây là fragment; để runnable cần class **GreetingExtension** với managed properties phù hợp. Nếu muốn task dùng configuration ấy, task nên đọc **Provider** thay vì giá trị tùy tiện tại execution.
+This is a fragment; to be runnable it requires a **GreetingExtension** class with appropriate managed properties. If a task uses that configuration, the task should read a **Provider** rather than an arbitrary value at execution time.
 
 ### 11.2. Settings extension
 
-Một Settings plugin cũng có **settings.getExtensions()**. Extension được thêm vào **Settings object**, nên người dùng cấu hình trong **settings.gradle**, không phải **build.gradle**:
+A Settings plugin also has **settings.getExtensions()**. The extension is added to the **Settings object**, so users configure it in **settings.gradle**, not **build.gradle**:
 
 ~~~groovy
 settingsGreetingPolicy {
-    // Cấu hình extension nếu Settings plugin công bố nó.
+    // Configure the extension if the Settings plugin exposes it.
 }
 ~~~
 
-Đoạn trên minh họa vị trí cấu hình, không phải phần của lab vì lab chỉ đặt một ExtraProperty marker thay vì định nghĩa settingsGreetingPolicy.
+The snippet above illustrates where configuration goes, not part of the lab since the lab only sets an ExtraProperty marker instead of defining settingsGreetingPolicy.
 
-### 11.3. Tên extension giống nhau không làm chia sẻ trạng thái
+### 11.3. Identical extension names do not share state
 
-Nếu Settings và Project đều có extension tên **greeting**, chúng vẫn là hai objects khác nhau trên hai plugin targets khác nhau. Một value đặt ở Settings extension không tự xuất hiện trong Project extension.
+If both Settings and Project have an extension named **greeting**, they are still two distinct objects on two different plugin targets. A value set on the Settings extension does not automatically appear in the Project extension.
 
-Nếu project build logic cần một policy thiết lập từ Settings, hãy thiết kế một hợp đồng rõ hoặc convention distribution phù hợp, tránh đọc ngầm Settings.extraProperties từ Project task actions.
+If project build logic needs a policy established in Settings, design a clear contract or appropriate convention distribution rather than implicitly reading Settings.extraProperties from Project task actions.
 
 ### 11.4. Provider API
 
-Trên Task:
+On the Task:
 
 ~~~java
 @Input
 public abstract Property<String> getGreeting();
 ~~~
 
-và ở plugin:
+and in the plugin:
 
 ~~~java
 task.getGreeting().set("PROJECT_PLUGIN_OK path=" + projectPath);
 ~~~
 
-Đây là cách biểu diễn input rõ, có thể được Gradle snapshot để hỗ trợ up-to-date checks/configuration cache. Không lưu global mutable static settings rồi đọc từ TaskAction nếu muốn build cô lập/tái lập.
+This is an explicit way to represent an input that Gradle can snapshot to support up-to-date checks/configuration cache. Do not store global mutable static settings and read them from TaskAction if you want isolated/reproducible builds.
 
 ---
 
-## 12. Publishing và plugin marker artifacts
+## 12. Publishing and plugin marker artifacts
 
-### 12.1. Plugin ID và binary coordinates
+### 12.1. Plugin ID and binary coordinates
 
-Với plugins DSL, Gradle có thể tìm **plugin marker artifact** theo convention:
+With the plugins DSL, Gradle can look up a **plugin marker artifact** by convention:
 
 ~~~text
 plugin.id : plugin.id.gradle.plugin : plugin.version
 ~~~
 
-Marker artifact dẫn Gradle tới implementation artifact. **java-gradle-plugin** tự sinh descriptors và hỗ trợ cấu hình marker publications khi áp publishing plugins phù hợp.
+The marker artifact directs Gradle to the implementation artifact. **java-gradle-plugin** automatically generates descriptors and helps configure marker publications when appropriate publishing plugins are applied.
 
-Trong lab, **pluginManagement.includeBuild('plugin-build')** dùng plugin implementation từ included build local. Bạn không cần publish marker lên remote repository.
+In the lab, **pluginManagement.includeBuild('plugin-build')** uses the plugin implementation from the local included build. You do not need to publish a marker to a remote repository.
 
-### 12.2. Khi publish ra Maven repository
+### 12.2. When publishing to a Maven repository
 
-Trong plugin-build/build.gradle có thể thêm plugin:
+In `plugin-build/build.gradle`, you can add the plugin:
 
 ~~~groovy
 plugins {
@@ -1101,7 +1101,7 @@ plugins {
 }
 ~~~
 
-Và cấu hình:
+And configure:
 
 ~~~groovy
 publishing {
@@ -1113,17 +1113,17 @@ publishing {
 }
 ~~~
 
-Đây là **fragment** cần ghép với full gradlePlugin/group/version từ lab. Nó cho phép publish metadata vào repository local để kiểm nghiệm. Không tự upload lên Plugin Portal; muốn publish Portal cần plugin/cấu hình/credentials và quy trình duyệt tương ứng.
+This is a **fragment** to be combined with the full gradlePlugin/group/version from the lab. It lets you publish metadata to a local repository for verification. It does not upload to the Plugin Portal; publishing to the Portal requires the corresponding plugin/configuration/credentials and review process.
 
-### 12.3. Plugin marker thiếu thì chuyện gì xảy ra?
+### 12.3. What happens if the plugin marker is missing?
 
-Nếu tự publish chỉ implementation JAR mà không có marker cho ID, consumer dùng **plugins { id ... version ... }** có thể không resolve theo plugin ID. Cách sửa là publish marker qua java-gradle-plugin/maven-publish hoặc cấu hình **pluginManagement.resolutionStrategy** tương ứng khi có lý do.
+If you manually publish only the implementation JAR without a marker for the ID, consumers using **plugins { id ... version ... }** may fail to resolve by plugin ID. The fix is to publish markers via java-gradle-plugin/maven-publish or configure **pluginManagement.resolutionStrategy** deliberately when justified.
 
-Không đổi target type để chữa missing marker. Đây là hai lỗi khác nhau: plugin resolution và plugin application.
+Do not change the target type to cure a missing marker. These are two separate errors: plugin resolution and plugin application.
 
-### 12.4. Version trong local included build
+### 12.4. Versions in a local included build
 
-Khi apply plugin local qua **includeBuild trong pluginManagement**, plugin IDs được tìm trong included build mà không cần version trong consumer plugins block:
+When applying a local plugin via **includeBuild inside pluginManagement**, plugin IDs are found in the included build without needing a version in the consumer plugins block:
 
 ~~~groovy
 plugins {
@@ -1131,7 +1131,7 @@ plugins {
 }
 ~~~
 
-Nếu plugin được publish vào repository, người dùng thường pin version:
+If the plugin is published to a repository, users normally pin a version:
 
 ~~~groovy
 plugins {
@@ -1139,28 +1139,28 @@ plugins {
 }
 ~~~
 
-Ví dụ version này chỉ minh họa cách viết, không ngụ ý plugin công khai tồn tại. Với production, dùng plugin version catalog/policy hoặc pluginManagement versions theo tiêu chuẩn team.
+This example version only illustrates syntax and does not imply a public plugin exists. In production, use a plugin version catalog/policy or pluginManagement versions per team standards.
 
 ---
 
-## 13. Functional testing với Gradle TestKit
+## 13. Functional testing with Gradle TestKit
 
-Lý tưởng nhất, plugin cần tests không chỉ kiểm tra apply() trả về, mà còn phải chạy một Gradle build thật để xác nhận đúng target và plugin resolution.
+Ideally, a plugin needs tests that do not merely check that apply() returns, but actually run a real Gradle build to verify the right target and plugin resolution.
 
-### 13.1. Vì sao cần TestKit?
+### 13.1. Why is TestKit needed?
 
-**ProjectBuilder** có thể hỗ trợ một số tests tại configuration level nhưng không mô phỏng trọn đời thực Gradle build. **GradleRunner** của **Gradle TestKit** chạy một build thực trong thư mục tạm, có thể:
+**ProjectBuilder** can assist with some configuration-level tests but does not simulate a full real-world Gradle build. **Gradle TestKit**'s **GradleRunner** executes a real build in a temporary directory, capable of:
 
-- Tạo settings.gradle và build.gradle fixtures.
-- Áp Settings plugin trong Settings phase.
-- Áp Project plugin trong Project phase.
-- Chạy helloProject.
-- Assert đúng output và task result.
-- Kiểm tra trường hợp apply sai target có build failure đúng.
+- Creating settings.gradle and build.gradle fixtures.
+- Applying the Settings plugin in the Settings phase.
+- Applying the Project plugin in the Project phase.
+- Running helloProject.
+- Asserting exact output and task results.
+- Verifying that wrong-target application produces a proper build failure.
 
-### 13.2. Thêm JUnit Jupiter cho plugin-build tests
+### 13.2. Adding JUnit Jupiter for plugin-build tests
 
-Trong **plugin-build/build.gradle**, thêm:
+In **plugin-build/build.gradle**, add:
 
 ~~~groovy
 repositories {
@@ -1177,11 +1177,11 @@ tasks.named('test', Test) {
 }
 ~~~
 
-**java-gradle-plugin** tự thêm dependency TestKit cho test source set mặc định; JUnit framework vẫn cần khai báo. Fragment này cần được chèn vào file plugin-build/build.gradle ở lab, không phải file standalone.
+**java-gradle-plugin** automatically adds the TestKit dependency for the default test source set; the JUnit framework still needs to be declared. This fragment must be inserted into the lab's plugin-build/build.gradle file, not used as a standalone file.
 
-### 13.3. Test Java 17 đầy đủ: PluginScopeFunctionalTest.java
+### 13.3. Full Java 17 test: PluginScopeFunctionalTest.java
 
-Tạo **plugin-build/src/test/java/dev/example/plugins/PluginScopeFunctionalTest.java**:
+Create **plugin-build/src/test/java/dev/example/plugins/PluginScopeFunctionalTest.java**:
 
 ~~~java
 package dev.example.plugins;
@@ -1239,20 +1239,20 @@ public final class PluginScopeFunctionalTest {
 }
 ~~~
 
-**Vì sao runnable?**
-- JUnit Jupiter được khai báo ở testImplementation.
-- Gradle TestKit classpath được Plugin Development Plugin tích hợp.
-- **withPluginClasspath()** thêm plugin under test vào build fixture.
-- Fixture settings.gradle áp đúng Settings plugin.
-- Fixture build.gradle áp đúng Project plugin.
-- Task **helloProject** in marker từ Java task class.
-- Test kiểm tra các markers nhưng không phụ thuộc toàn bộ Gradle console logs.
+**Why is this runnable?**
+- JUnit Jupiter is declared in testImplementation.
+- Gradle TestKit classpath is integrated by the Plugin Development Plugin.
+- **withPluginClasspath()** adds the plugin under test to the fixture build.
+- Fixture settings.gradle applies the Settings plugin properly.
+- Fixture build.gradle applies the Project plugin properly.
+- The **helloProject** task prints the marker from the Java task class.
+- The test checks the markers without depending on the full Gradle console logs.
 
-**Lưu ý:** GradleRunner là một build riêng chạy qua Gradle Tooling API. Nó không tự dùng settings.gradle của plugin-build hay root composite lab. Với TestKit automatic classpath injection, cách áp plugin ở fixture dùng plugins DSL như ví dụ. Nếu plugin under test có compileOnly dependency vào API của plugin ngoài, TestKit classpath có thể thiếu; khi đó cần test fixture repository/publishing setup riêng theo docs.
+**Note:** GradleRunner is a separate build executed via the Gradle Tooling API. It does not automatically use the settings.gradle of plugin-build or the root composite lab. With TestKit's automatic classpath injection, the fixture applies plugins using the plugins DSL as shown. If the plugin under test has a compileOnly dependency on an external plugin's API, the TestKit classpath may lack it; in that case, set up a test fixture repository/publishing per docs.
 
-### 13.4. Chạy test
+### 13.4. Running the test
 
-Linux/macOS, từ root lab:
+Linux/macOS, from the lab root:
 
 ~~~bash
 ./gradlew :plugin-build:test
@@ -1264,58 +1264,58 @@ Windows PowerShell:
 .\gradlew.bat :plugin-build:test
 ~~~
 
-**Kết quả kỳ vọng:** Gradle TestKit test không fail assertion, task :plugin-build:test thành công. Log task Test có thể ghi XML/HTML report trong plugin-build/build/reports/tests/test/ tùy Gradle version.
+**Expected result:** The Gradle TestKit test passes without assertion failure, and the :plugin-build:test task succeeds. The Test task may write XML/HTML reports in plugin-build/build/reports/tests/test/ depending on the Gradle version.
 
-### 13.5. Test trường hợp sai target
+### 13.5. Testing the wrong-target case
 
-Một functional test bổ sung có thể tạo fixture:
+An additional functional test can create a fixture:
 
 ~~~groovy
-// settings.gradle - CỐ Ý SAI:
+// settings.gradle - INTENTIONALLY WRONG:
 plugins {
     id 'dev.example.project-greeting'
 }
 ~~~
 
-và gọi **GradleRunner.buildAndFail()** để xác nhận plugin application thất bại. Tương tự áp settings plugin trong build.gradle để kiểm tra lỗi sai target. Không assert nguyên văn stacktrace vì thông điệp có thể thay đổi theo Gradle version; assert dấu hiệu lỗi target và plugin ID/class khi có thể.
+and call **GradleRunner.buildAndFail()** to confirm plugin application fails. Similarly, apply the settings plugin in build.gradle to verify the wrong-target error. Do not assert the verbatim stacktrace because messages can change across Gradle versions; assert indicators of the target error and plugin ID/class where possible.
 
-### 13.6. Kiểm tra validatePlugins
+### 13.6. Checking validatePlugins
 
 ~~~bash
 ./gradlew :plugin-build:validatePlugins
 ~~~
 
-Task này kiểm tra task property annotations/Gradle API patterns như **@Input**, **@OutputFile**, **@Internal** khi thích hợp. **validatePlugins PASS không thay thế TestKit**: plugin descriptor có thể hợp lệ nhưng người dùng vẫn áp sai target.
+This task checks task property annotations/Gradle API patterns such as **@Input**, **@OutputFile**, and **@Internal** as appropriate. **validatePlugins PASS does not replace TestKit**: a plugin descriptor may be valid while users still apply it to the wrong target.
 
-### 13.7. Tách test fixtures giữa hai scope
+### 13.7. Separating test fixtures between the two scopes
 
-Với dự án plugin lớn, tạo hai nhóm tests:
-- **SettingsPluginFunctionalTest**: fixture settings.gradle, include/repository policy, plugin resolution.
-- **ProjectPluginFunctionalTest**: fixture build.gradle, task registration, Provider inputs, Java task graph.
+For large plugin projects, create two groups of tests:
+- **SettingsPluginFunctionalTest**: settings.gradle fixtures, include/repository policies, plugin resolution.
+- **ProjectPluginFunctionalTest**: build.gradle fixtures, task registration, Provider inputs, Java task graph.
 
-Mỗi nhóm kiểm tra đúng lifecycle mình sở hữu. Một test chạy mọi thứ có thể che lỗi nhờ fixtures tình cờ cấu hình sẵn.
+Each group tests the exact lifecycle it owns. A single test running everything can mask bugs due to accidentally preconfigured fixtures.
 
 ---
 
-## 14. Những tình huống kiến trúc thực tế
+## 14. Real-world architectural scenarios
 
-### 14.1. Thiết lập Java toolchain mặc định cho một module
+### 14.1. Setting a default Java toolchain for a module
 
-**Plugin<Project>** phù hợp:
+**Plugin<Project>** is suitable:
 
 ~~~java
 @Override
 public void apply(Project project) {
     project.getPluginManager().apply("java");
-    // Cấu hình JavaPluginExtension của Project này.
+    // Configure this Project's JavaPluginExtension.
 }
 ~~~
 
-Fragment này cho thấy plugin tự áp Java plugin rồi cấu hình toolchain/compile tasks của Project. Nó không phù hợp với Plugin<Settings> vì Settings không phải Project target và không có JavaPluginExtension của mọi subproject.
+This fragment shows the plugin applying the Java plugin itself and configuring the Project's toolchain/compile tasks. It does not fit Plugin<Settings> because Settings is not a Project target and does not have every subproject's JavaPluginExtension.
 
-### 14.2. Tự include các module theo cấu trúc repository
+### 14.2. Automatically including modules by repository layout
 
-**Plugin<Settings>** phù hợp:
+**Plugin<Settings>** is suitable:
 
 ~~~java
 @Override
@@ -1324,39 +1324,39 @@ public void apply(Settings settings) {
 }
 ~~~
 
-Cần có đúng project directories. Nếu repository thay cấu trúc, Settings plugin phải quản lý project descriptors minh bạch. Không tự scan filesystem không kiểm soát rồi thay build layout mà team không biết.
+The corresponding project directories must exist. If the repository layout changes, the Settings plugin must manage project descriptors transparently. Do not perform uncontrolled filesystem scanning that alters the build layout without the team's knowledge.
 
-### 14.3. Cấu hình repository policy tập trung
+### 14.3. Centralizing repository policy
 
-**Plugin<Settings>** phù hợp để cấu hình dependencyResolutionManagement, pluginManagement hoặc repositoriesMode theo Settings API và policy tổ chức.
+**Plugin<Settings>** is suitable for configuring dependencyResolutionManagement, pluginManagement, or repositoriesMode via the Settings API and organizational policy.
 
-Một Project plugin có thể cấu hình repositories của Project, nhưng không thể thay thế hoàn toàn repository policy tại initialization, đặc biệt khi team dùng FAIL_ON_PROJECT_REPOS để ngăn repository khai báo rải rác.
+A Project plugin can configure a Project's repositories, but it cannot completely replace initialization-time repository policy, especially when the team uses FAIL_ON_PROJECT_REPOS to prevent scattered repository declarations.
 
-### 14.4. Tạo task kiểm tra kiến trúc dependency
+### 14.4. Creating a dependency architecture check task
 
-**Plugin<Project>** có thể đăng ký custom verification task, lấy project dependency metadata qua providers/tasks khi cần, và nối vào check lifecycle nếu Java/base plugin hiện hữu. Settings plugin có thể chọn các projects nào xuất hiện, nhưng task logic nên nằm trong Project plugin.
+**Plugin<Project>** can register a custom verification task, obtain project dependency metadata via providers/tasks when needed, and wire into the check lifecycle if the Java/base plugin is present. A Settings plugin can select which projects appear, but task logic should reside in a Project plugin.
 
-### 14.5. Cấu hình composite build
+### 14.5. Configuring a composite build
 
-**Settings** có API includeBuild và pluginManagement.includeBuild. Plugin<Project> trong app/build.gradle không thích hợp để “lúc này mới add included build rồi resolve plugin trong settings”.
+**Settings** has the includeBuild and pluginManagement.includeBuild APIs. A Plugin<Project> in app/build.gradle is not appropriate for "adding an included build now and then resolving plugins in settings."
 
-### 14.6. Build scans và enterprise policies
+### 14.6. Build scans and enterprise policies
 
-Plugin dùng cho tooling toàn build có thể có target Settings hoặc Gradle tùy API và giai đoạn cần hook, không mặc nhiên là Project. Đọc interface plugin thực tế thay vì đoán chỉ từ tên “enterprise” hay “build”.
+Plugins used for build-wide tooling may target Settings or Gradle depending on the API and phase to hook, rather than automatically being Project plugins. Read the actual plugin interface instead of guessing solely from names like "enterprise" or "build".
 
-### 14.7. Plugin cần áp cả settings và project behavior
+### 14.7. A plugin needing both settings and project behavior
 
-Một thiết kế tốt có thể dùng **hai IDs**:
-- **company.settings-policy**: Plugin<Settings>, đặt repositories/project include policy.
-- **company.java-conventions**: Plugin<Project>, đặt Java toolchain, tasks, dependencies.
+A good design can use **two IDs**:
+- **company.settings-policy**: Plugin<Settings>, sets repositories/project include policy.
+- **company.java-conventions**: Plugin<Project>, sets Java toolchain, tasks, and dependencies.
 
-Cả hai có thể publish chung hoặc riêng, nhưng consumer cần áp đúng nơi. Không cố làm Plugin<Settings> gọi Project tasks trực tiếp ở initialization.
+Both can be published together or separately, but consumers must apply each in the proper place. Do not try to make Plugin<Settings> invoke Project tasks directly at initialization.
 
 ---
 
-## 15. Kotlin DSL áp dụng tương đương
+## 15. Equivalent Kotlin DSL usage
 
-Java implementation classes **không thay đổi** khi consuming build chuyển từ Groovy sang Kotlin DSL. Chỉ cú pháp các Gradle script files thay đổi.
+Java implementation classes **do not change** when the consuming build switches from Groovy to Kotlin DSL. Only the syntax of the Gradle script files changes.
 
 ### 15.1. plugin-build/build.gradle.kts
 
@@ -1423,22 +1423,22 @@ plugins {
 }
 ~~~
 
-Lệnh chạy:
+Run command:
 
 ~~~bash
 ./gradlew -q helloProject
 ~~~
 
-Stdout như Groovy lab:
+Stdout matches the Groovy lab:
 
 ~~~text
 SETTINGS_PLUGIN_MARKER=settings
 PROJECT_PLUGIN_OK path=:
 ~~~
 
-### 15.4. Kotlin với subprojects
+### 15.4. Kotlin with subprojects
 
-Trong **api/build.gradle.kts**:
+In **api/build.gradle.kts**:
 
 ~~~kotlin
 plugins {
@@ -1446,7 +1446,7 @@ plugins {
 }
 ~~~
 
-Project path của task là **:api** nếu settings đã include api; khi chạy:
+The task's project path is **:api** if settings included api; when running:
 
 ~~~bash
 ./gradlew -q :api:helloProject
@@ -1458,11 +1458,11 @@ Task line:
 PROJECT_PLUGIN_OK path=:api
 ~~~
 
-Nếu settings vẫn có println marker, console còn có SETTINGS_PLUGIN_MARKER=settings trước đó; đây là một biến thể mở rộng, không phải file layout cơ bản của mục 5.
+If settings still has the println marker, the console also prints SETTINGS_PLUGIN_MARKER=settings beforehand; this is an extended variant, not the basic file layout of section 5.
 
-### 15.5. Kotlin plugin scope không thay đổi
+### 15.5. Kotlin plugin scope does not change
 
-Cú pháp:
+The syntax:
 
 ~~~kotlin
 plugins {
@@ -1470,33 +1470,33 @@ plugins {
 }
 ~~~
 
-**vẫn sai** nếu đặt trong build.gradle.kts. Kotlin DSL có type-safe accessors nhưng plugin application target được quyết định bởi script context, không phải bởi kiểu chuỗi id.
+**is still wrong** if placed in build.gradle.kts. The Kotlin DSL provides type-safe accessors, yet the plugin application target is determined by the script context, not by string id syntax.
 
 ---
 
-## 16. Configuration cache và hiệu năng
+## 16. Configuration cache and performance
 
-### 16.1. Không làm việc nặng trong apply()
+### 16.1. Avoid heavy work inside apply()
 
-Tránh:
-- Ghi output file vào buildDirectory trong apply.
-- Chạy Java compiler hoặc process bên ngoài trong apply.
-- Duyệt toàn bộ file tree rồi tự load nội dung vào global mutable state.
-- Kết nối network mỗi khi plugin được apply.
-- Cấu hình eager hàng ngàn tasks mà không cần.
+Avoid:
+- Writing output files into buildDirectory during apply.
+- Running the Java compiler or external processes during apply.
+- Traversing the entire file tree and loading contents into global mutable state.
+- Making network connections whenever the plugin is applied.
+- Eagerly configuring thousands of tasks needlessly.
 
-Thay vào đó, đăng ký tasks/Providers ở configuration, để task actions thực hiện công việc khi được Gradle chọn.
+Instead, register tasks/Providers during configuration, letting task actions perform the work when selected by Gradle.
 
-### 16.2. Task type với Property và @Input
+### 16.2. Task type with Property and @Input
 
-Lab dùng:
+The lab uses:
 
 ~~~java
 @Input
 public abstract Property<String> getGreeting();
 ~~~
 
-và:
+and:
 
 ~~~java
 @TaskAction
@@ -1505,113 +1505,113 @@ public void sayGreeting() {
 }
 ~~~
 
-TaskAction đọc một Gradle-managed Property thay vì đọc Project mutable model. Đây là pattern phù hợp với configuration cache hơn kiểu closure doLast bắt giữ Project/Gradle. Muốn cacheable task outputs, cần khai báo output properties và bảo đảm reproducibility, chứ không chỉ có @Input là auto cacheable.
+TaskAction reads a Gradle-managed Property instead of reading the mutable Project model. This pattern is far more compatible with the configuration cache than a doLast closure capturing Project/Gradle. To make task outputs cacheable, you must declare output properties and ensure reproducibility, rather than assuming @Input alone makes a task auto-cacheable.
 
-### 16.3. Project plugin chỉ đăng ký task cần thiết
+### 16.3. Project plugin only registers necessary tasks
 
 ~~~java
 project.getTasks().register("helloProject", GreetingTask.class, ...);
 ~~~
 
-**register** là lazy API. Đừng gọi **get()** hoặc **tasks.all** sớm chỉ vì muốn đảm bảo task xuất hiện trong danh sách. Với nhiều modules, eager configuration có thể làm chậm configuration phase.
+**register** is a lazy API. Do not call **get()** or **tasks.all** early just to ensure a task appears in the list. With many modules, eager configuration can slow down the configuration phase.
 
-### 16.4. Settings plugin tối giản
+### 16.4. Keep Settings plugins minimal
 
-Settings plugin chạy rất sớm. Một Settings plugin phụ thuộc nhiều project convention plugins nặng có thể tăng chi phí startup/build logic. Tách minimal settings plugin build khi cần và kiểm tra hiệu năng bằng profiler/build scans theo policy.
+Settings plugins run very early. A Settings plugin depending on many heavy project convention plugins can increase startup/build logic overhead. Split out a minimal settings plugin build when needed and measure performance using a profiler/build scans per policy.
 
-### 16.5. Không truy cập rootProject mutable model từ TaskAction
+### 16.5. Do not access rootProject mutable model from TaskAction
 
-Trong Project plugin, đọc **project.getPath()** trong apply và set thành input như lab. Không nên:
+In the Project plugin, read **project.getPath()** inside apply and set it as an input as in the lab. Do not do:
 
 ~~~java
-// ANTI-PATTERN - chỉ minh họa:
+// ANTI-PATTERN - illustrative only:
 task.doLast(t ->
         System.out.println(project.getPath())
 );
 ~~~
 
-khi mục tiêu là task có thể cô lập và cache configuration; nó bắt giữ Project trong execution action và dễ vi phạm configuration cache requirements.
+when the goal is an isolated, configuration-cacheable task; this captures Project in the execution action and easily violates configuration cache requirements.
 
-### 16.6. Plugin.apply nhiều lần?
+### 16.6. Plugin.apply invoked multiple times?
 
-Gradle PluginManager thường tránh apply lại cùng plugin ID vào cùng target sau khi nó đã được áp. Tuy nhiên, **mỗi Project** là một target riêng; plugin có thể chạy apply cho :api và :service riêng biệt. Đừng dùng static flag để chặn toàn bộ các Project cùng dùng plugin.
+Gradle's PluginManager normally avoids re-applying the same plugin ID to the same target once applied. However, **each Project** is a separate target; a plugin may run apply for :api and :service separately. Do not use a static flag to block other Projects from using the plugin.
 
-### 16.7. Cấu hình chéo và isolated projects
+### 16.7. Cross-configuration and isolated projects
 
-Modern Gradle hướng tới project isolation, tránh code từ plugin<Project> của root trực tiếp cấu hình các Project objects khác theo cách không hỗ trợ. Dùng convention plugins áp tại từng project và APIs với lifecycle rõ.
+Modern Gradle moves toward project isolation, avoiding code in a root Plugin<Project> that directly mutates other Project objects in unsupported ways. Use convention plugins applied per project and APIs with clear lifecycles.
 
-Settings plugin là nơi sở hữu build layout/policies chứ không phải nơi chứa một loạt Project object mutations không kiểm soát.
+A Settings plugin owns build layout/policies, not a series of uncontrolled Project object mutations.
 
 ---
 
-## 17. Bảo mật, publishing và version compatibility
+## 17. Security, publishing, and version compatibility
 
-### 17.1. Plugin là mã thực thi trong build
+### 17.1. A plugin is executable code within the build
 
-Một custom plugin có thể đăng ký tasks, đọc environment/repositories, thay compiler flags và thực thi code trong build process. **Plugin resolution không phải sandbox bảo mật**.
+A custom plugin can register tasks, read environment/repositories, alter compiler flags, and execute code inside the build process. **Plugin resolution is not a security sandbox**.
 
-Chỉ include plugin builds tin cậy, kiểm tra source/commit và pin plugin versions khi lấy từ bên ngoài. Không đưa secrets vào stdout của settings hoặc project plugins.
+Only include trusted plugin builds, review sources/commits, and pin plugin versions when fetched externally. Never print secrets to stdout from settings or project plugins.
 
-### 17.2. Settings plugin có ảnh hưởng lớn
+### 17.2. Settings plugins have wide blast radius
 
-Settings plugin có thể thay:
-- Các modules được include.
-- Repositories và resolution rules.
+A Settings plugin can alter:
+- Included modules.
+- Repositories and resolution rules.
 - Plugin resolution policies.
-- Build cache/settings governance (khi sử dụng APIs phù hợp).
+- Build cache/settings governance (when using appropriate APIs).
 
-Sai sót ở Settings plugin có thể khiến toàn build không cấu hình được, khác với một Project plugin chỉ gây lỗi ở module được áp. Vì thế settings plugin cần tests cho clean setup và khả năng recovery.
+Mistakes in a Settings plugin can prevent the entire build from configuring, unlike a Project plugin that only breaks the module where it is applied. Thus settings plugins need tests for clean setups and recovery.
 
-### 17.3. Plugin binary compatibility với Gradle API
+### 17.3. Plugin binary compatibility with the Gradle API
 
-Một plugin compile theo Gradle API version cũ có thể dùng APIs deprecated/removed trong Gradle mới. Một plugin compile thành bytecode Java21 không chạy được nếu Gradle daemon đang chạy trên Java17.
+A plugin compiled against an old Gradle API version may call APIs deprecated/removed in newer Gradle. A plugin compiled to Java 21 bytecode will not run if the Gradle daemon runs on Java 17.
 
-Dùng Gradle Wrapper, compatibility matrix, Java toolchain/release policy và TestKit matrix nếu tổ chức hỗ trợ nhiều Gradle versions.
+Use the Gradle Wrapper, a compatibility matrix, Java toolchain/release policy, and a TestKit matrix if the organization supports multiple Gradle versions.
 
-### 17.4. Plugin IDs phải duy nhất
+### 17.4. Plugin IDs must be unique
 
-Plugin ID là hợp đồng cho consumers. Tránh tên mơ hồ hoặc xung đột với core plugins. Đặt namespace tổ chức, ví dụ **dev.example.settings-greeting** và **dev.example.project-greeting** trong lab.
+A plugin ID is a contract for consumers. Avoid ambiguous names or collisions with core plugins. Use an organizational namespace, such as **dev.example.settings-greeting** and **dev.example.project-greeting** in the lab.
 
-Nếu đổi implementationClass, giữ plugin ID có thể là một thay đổi nội bộ; nhưng nếu đổi target type từ Project sang Settings dưới cùng ID, đó thường là **breaking change** vì người dùng phải đổi script áp plugin.
+If you change `implementationClass`, keeping the plugin ID can be an internal change; however, changing the target type from Project to Settings under the same ID is usually a **breaking change** because users must move where the plugin is applied.
 
-### 17.5. Publishing không tự bằng việc khai báo gradlePlugin
+### 17.5. Publishing is not automatic from declaring gradlePlugin
 
-Block **gradlePlugin.plugins** tạo metadata/descriptors và publication support. Nó không tự đẩy JAR lên Plugin Portal hoặc Maven registry. Publishing cần plugin, repository, credentials và task invocation phù hợp, ví dụ **publish** hoặc **publishPlugins** theo cơ chế được chọn.
+The **gradlePlugin.plugins** block generates metadata/descriptors and publication support. It does not automatically push the JAR to the Plugin Portal or a Maven registry. Publishing requires the appropriate plugin, repository, credentials, and task invocation, such as **publish** or **publishPlugins** depending on the chosen mechanism.
 
 ---
 
-## 18. Troubleshooting các lỗi điển hình
+## 18. Troubleshooting typical errors
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common cause | Resolution |
 | --- | --- | --- |
-| **Plugin not found** trong settings | pluginManagement thiếu includeBuild hoặc repo/marker | Đưa includeBuild vào pluginManagement, kiểm tra plugin ID |
-| **Plugin not found** trong build.gradle | Plugin build chưa được resolve/publish | Kiểm tra pluginManagement và marker/version |
-| **Failed to apply plugin** kèm target mismatch | Plugin<Project> áp vào Settings hoặc ngược lại | Áp đúng script target |
-| **ClassCastException** trong apply | Implementation type không khớp target | Kiểm tra Plugin<T> và gradlePlugin.implementationClass |
-| **UnknownPluginException** | Plugin ID sai hoặc marker không có | Kiểm tra gradlePlugin.plugins IDs và repositories |
-| **ClassNotFoundException implementationClass** | Sai package/class hoặc descriptor | Kiểm tra Java source file path và pluginDescriptors/JAR |
-| Settings extra property không tìm thấy | Settings plugin chưa áp hoặc key sai | Kiểm tra plugins block trong settings và property key |
-| Task **helloProject** không tồn tại | Project plugin chưa áp vào Project cần gọi | Kiểm tra build.gradle đúng module |
-| Task chỉ có ở root, không có ở subprojects | Project scope không tự lan | Áp plugin ở từng subproject |
-| Settings plugin không tạo helloProject | Settings không có TaskContainer như Project | Tách Project plugin |
-| Project plugin không tạo module mới | Include project thuộc Settings phase | Dùng Settings.include trong settings plugin |
-| **pluginManagement not first** | Có logic/block đứng trước pluginManagement | Đưa pluginManagement lên đầu settings |
-| Settings plugin includeBuild quá muộn | includeBuild đặt ngoài pluginManagement | Chuyển vào pluginManagement |
-| Plugin class build được nhưng apply fail | gradlePlugin entry trỏ class target sai | Sửa implementationClass mapping |
-| JDK toolchain missing | Plugin build yêu cầu Java17 nhưng máy không có | Cài JDK hoặc cấu hình provisioning phù hợp |
-| Java class file version error | Java bytecode mới hơn JVM chạy Gradle | Align release/JDK theo compatibility matrix |
-| validatePlugins PASS nhưng runtime fail | Validation không kiểm thử target application | Thêm TestKit functional tests |
-| TestKit Plugin not found | withPluginClasspath hoặc manifest thiếu | Dùng java-gradle-plugin và withPluginClasspath |
-| TestKit JUnit lỗi | Chưa khai báo JUnit Jupiter engine/launcher | Thêm dependencies và useJUnitPlatform |
-| TestKit compileOnly plugin API thiếu | Plugin TestKit classpath không có external plugin | Dùng publication/repository fixture theo docs |
-| Project plugin gọi Project trong TaskAction, config cache fail | Task action bắt giữ mutable Project | Dùng Property inputs/Providers và custom Task type |
-| Settings policy không tác động included build | Included builds có settings độc lập | Áp policy ở từng build hoặc chia sẻ settings plugin |
-| Settings plugin quá chậm | Early build logic quá nặng | Tách minimal settings plugin build |
-| Plugin ID có nhưng task không chạy khi gọi help | apply đăng ký task chứ không execute | Gọi task helloProject |
-| build.gradle plugins block đặt settings-greeting | Sai application target | Chuyển vào settings.gradle |
-| settings.gradle plugins block đặt project-greeting | Sai application target | Chuyển vào build.gradle |
+| **Plugin not found** in settings | `pluginManagement` missing `includeBuild` or repo/marker | Put `includeBuild` inside `pluginManagement`, check plugin ID |
+| **Plugin not found** in build.gradle | Plugin build not resolved/published | Check `pluginManagement` and marker/version |
+| **Failed to apply plugin** with target mismatch | `Plugin<Project>` applied to `Settings` or vice versa | Apply to the right script target |
+| **ClassCastException** in apply | Implementation type mismatches target | Check `Plugin<T>` and `gradlePlugin.implementationClass` |
+| **UnknownPluginException** | Wrong plugin ID or missing marker | Check `gradlePlugin.plugins` IDs and repositories |
+| **ClassNotFoundException implementationClass** | Wrong package/class or descriptor | Check Java source file path and `pluginDescriptors`/JAR |
+| Settings extra property not found | Settings plugin not applied or wrong key | Check `plugins` block in settings and property key |
+| Task **helloProject** does not exist | Project plugin not applied to the target Project | Check `build.gradle` in the right module |
+| Task exists only on root, missing on subprojects | Project scope does not propagate automatically | Apply plugin in each subproject |
+| Settings plugin does not create helloProject | Settings has no `TaskContainer` like Project | Split out a Project plugin |
+| Project plugin does not create new module | Including projects belongs to Settings phase | Use `Settings.include` in a settings plugin |
+| **pluginManagement not first** | Logic/blocks appear before `pluginManagement` | Move `pluginManagement` to the top of settings |
+| Settings plugin `includeBuild` too late | `includeBuild` placed outside `pluginManagement` | Move inside `pluginManagement` |
+| Plugin class builds but apply fails | `gradlePlugin` entry points to wrong target class | Fix `implementationClass` mapping |
+| JDK toolchain missing | Plugin build requires Java 17 but machine lacks it | Install JDK or configure appropriate provisioning |
+| Java class file version error | Java bytecode newer than JVM running Gradle | Align release/JDK per compatibility matrix |
+| `validatePlugins` PASSES but runtime fails | Validation does not test target application | Add TestKit functional tests |
+| TestKit Plugin not found | Missing `withPluginClasspath` or manifest | Use `java-gradle-plugin` and `withPluginClasspath` |
+| TestKit JUnit error | JUnit Jupiter engine/launcher not declared | Add dependencies and `useJUnitPlatform` |
+| TestKit `compileOnly` plugin API missing | Plugin TestKit classpath lacks external plugin | Use publication/repository fixture per docs |
+| Project plugin calls Project in TaskAction, config cache fails | Task action captures mutable Project | Use Property inputs/Providers and custom Task type |
+| Settings policy does not affect included build | Included builds have independent settings | Apply policy per build or share a settings plugin |
+| Settings plugin too slow | Early build logic is too heavy | Split out a minimal settings plugin build |
+| Plugin ID present but task does not run on `help` | `apply` registers the task rather than executing it | Invoke task `helloProject` |
+| `build.gradle` plugins block places `settings-greeting` | Wrong application target | Move to `settings.gradle` |
+| `settings.gradle` plugins block places `project-greeting` | Wrong application target | Move to `build.gradle` |
 
-### 18.1. Lệnh debug hữu ích
+### 18.1. Useful debugging commands
 
 ~~~bash
 ./gradlew projects
@@ -1624,181 +1624,181 @@ Block **gradlePlugin.plugins** tạo metadata/descriptors và publication suppor
 ./gradlew :plugin-build:test
 ~~~
 
-**projects** cho biết build structure, **tasks --all** cho biết task được đăng ký, **pluginDescriptors** xác minh plugin ID mapping, **validatePlugins** kiểm tra metadata/task property annotations, **test** thực thi TestKit nếu đã thêm JUnit tests.
+**projects** shows the build structure, **tasks --all** shows registered tasks, **pluginDescriptors** verifies plugin ID mapping, **validatePlugins** checks metadata/task property annotations, and **test** runs TestKit if JUnit tests were added.
 
-### 18.2. Phân biệt failure stages
+### 18.2. Distinguishing failure stages
 
-- **Plugin resolution failure**: không tìm được plugin ID/version/implementation artifact.
-- **Plugin application failure**: đã tìm thấy nhưng apply target sai hoặc code trong apply ném exception.
-- **Project configuration failure**: plugin apply được nhưng task/configuration thiết lập sai.
-- **Task execution failure**: plugin được cấu hình hợp lệ, task action thực thi bị lỗi.
-- **Functional test failure**: fixture/GradleRunner/assertions sai hoặc plugin thực sự hoạt động sai.
+- **Plugin resolution failure**: unable to locate plugin ID/version/implementation artifact.
+- **Plugin application failure**: located, but wrong apply target or code inside `apply` throws an exception.
+- **Project configuration failure**: plugin applied, but task/configuration setup failed.
+- **Task execution failure**: plugin configured validly, task action fails during execution.
+- **Functional test failure**: fixture/GradleRunner/assertions are wrong, or the plugin truly misbehaves.
 
-Phân tầng lỗi giúp tránh chữa nhầm: một project plugin không chạy task không phải vì Settings plugin tự động nhận wrong type; một missing plugin marker cũng không phải vì Java task @TaskAction chưa có.
-
----
-
-## 19. Bài tập tự kiểm tra có đáp án
-
-### Bài 1 — Plugin<Project> nhận gì?
-
-**Đáp án:** nhận **Project** qua apply(Project project), dùng để cấu hình tasks, configurations và conventions của Project đó.
-
-### Bài 2 — Plugin<Settings> nhận gì?
-
-**Đáp án:** nhận **Settings** qua apply(Settings settings), dùng để cấu hình build layout, include subprojects, repository/plugin policies thuộc Settings.
-
-### Bài 3 — Plugin<Project> ở root có tự áp vào :api?
-
-**Đáp án:** không. Cần áp plugin vào **:api** hoặc một convention apply có chủ đích đúng scope.
-
-### Bài 4 — Vì sao Settings plugin không thể gọi settings.getTasks()?
-
-**Đáp án:** Settings không có TaskContainer như Project. Task creation thuộc Project/Task API; nên tách Project plugin.
-
-### Bài 5 — settings.rootProject là gì?
-
-**Đáp án:** ProjectDescriptor, không phải Project object đã cấu hình xong.
-
-### Bài 6 — Khi nào Plugin.apply được gọi?
-
-**Đáp án:** khi plugin được apply vào target trong phase phù hợp; Project plugin thường trong configuration, Settings plugin trong initialization. Nó không chờ task được chọn mới chạy.
-
-### Bài 7 — @TaskAction chạy khi nào?
-
-**Đáp án:** trong execution phase khi task có trong graph và cần execute. Không đồng nghĩa với apply().
-
-### Bài 8 — Hai plugins có cùng JAR nhưng khác target được không?
-
-**Đáp án:** được. Đăng ký hai plugin IDs/implementationClass khác nhau trong gradlePlugin.plugins. Mỗi ID được apply riêng trên target tương ứng.
-
-### Bài 9 — Plugin ID lấy từ tên Java class?
-
-**Đáp án:** không nhất thiết. Plugin ID là giá trị id trong gradlePlugin entry, implementationClass là Java fully qualified name; container registration name cũng khác.
-
-### Bài 10 — pluginManagement.includeBuild dùng khi nào?
-
-**Đáp án:** khi cần resolve plugin từ local included plugin build đủ sớm, nhất là một Settings plugin được áp trong chính settings.gradle.
-
-### Bài 11 — Settings plugin từ plugin-build áp vào đâu?
-
-**Đáp án:** trong settings.gradle(.kts) plugins block, không phải build.gradle của root.
-
-### Bài 12 — Project plugin áp vào đâu?
-
-**Đáp án:** build.gradle(.kts) của Project tương ứng.
-
-### Bài 13 — Thêm apply plugin vào build.gradle để dùng Settings plugin?
-
-**Đáp án:** không giải quyết target mismatch; build script vẫn có Project target.
-
-### Bài 14 — Vì sao dùng tasks.register thay tasks.create?
-
-**Đáp án:** lazy task registration giảm eager realization và hỗ trợ configuration avoidance trong build lớn.
-
-### Bài 15 — Lab helloProject chạy root trả gì?
-
-**Đáp án:** stdout task **PROJECT_PLUGIN_OK path=:**, và settings script in **SETTINGS_PLUGIN_MARKER=settings** trước đó.
-
-### Bài 16 — Chạy help có execute helloProject không?
-
-**Đáp án:** không. Plugin Project được apply, task được đăng ký nhưng không được chọn. Settings marker vẫn có thể in vì nằm trong settings script body.
-
-### Bài 17 — Java property nào được task sử dụng?
-
-**Đáp án:** **Property<String> getGreeting()** annotated @Input; @TaskAction đọc getGreeting().get().
-
-### Bài 18 — Vì sao không đọc Project object trong doLast?
-
-**Đáp án:** capture mutable model có thể gây lỗi configuration cache/isolated project behavior; dùng Providers/typed task properties sẽ rõ inputs và dễ tái lập hơn.
-
-### Bài 19 — Làm sao test Settings plugin thật?
-
-**Đáp án:** dùng TestKit GradleRunner với fixture settings.gradle áp Settings plugin, assert settings behavior, ví dụ extra property marker/include/selected repositories.
-
-### Bài 20 — java-gradle-plugin tạo gì?
-
-**Đáp án:** Java library convention, Gradle API compile dependency, plugin descriptors, plugin validation và TestKit integration; phối hợp publishing plugins tạo marker artifacts.
-
-### Bài 21 — Plugin marker dùng để làm gì?
-
-**Đáp án:** liên kết plugin ID/version trong plugins DSL với plugin implementation artifact, hỗ trợ resolution từ repositories.
-
-### Bài 22 — Plugin<Project> có thể đổi project hierarchy sau settings phase?
-
-**Đáp án:** không phải nhiệm vụ của Project plugin. Include belongs to Settings initialization; thiết kế plugin Settings nếu cần thay build layout.
-
-### Bài 23 — Settings plugin có tự lan sang included builds không?
-
-**Đáp án:** không. Mỗi included build có Settings và lifecycle riêng, cần policy áp dụng riêng nếu muốn thống nhất.
-
-### Bài 24 — Suffix .settings.gradle.kts trong precompiled plugin nói lên điều gì?
-
-**Đáp án:** xác định đó là precompiled **Settings** script plugin, khác precompiled Project script plugin có suffix .gradle.kts.
-
-### Bài 25 — Có thể dùng Plugin<Object> cho cả hai scopes?
-
-**Đáp án:** có thể thử nhưng không nên vì target contract mơ hồ, dễ lỗi lifecycle và mất type safety. Dùng hai plugin IDs/classes rõ ràng.
-
-### Bài 26 — Kết quả validatePlugins PASS có chắc plugin apply đúng target không?
-
-**Đáp án:** không. Cần functional tests apply plugin vào đúng Settings/Project contexts và chạy tasks thật.
-
-### Bài 27 — Khi plugin build compile bằng Java21 nhưng Gradle daemon chạy Java17?
-
-**Đáp án:** có thể lỗi UnsupportedClassVersionError hoặc class file version mismatch. Chọn release/JDK tương thích với supported Gradle runtimes.
-
-### Bài 28 — Nếu phải publish cả Settings và Project plugins?
-
-**Đáp án:** có thể publish chung artifact với hai markers/IDs, hoặc tách artifacts; version/support policy rõ, kiểm tra cả hai targets trong TestKit.
+Stratifying errors prevents wrong fixes: a project plugin not running its task is not because the Settings plugin auto-received the wrong type; a missing plugin marker is not because a Java task lacks `@TaskAction`.
 
 ---
 
-## 20. Checklist triển khai plugin trong dự án thực tế
+## 19. Self-check exercises with answers
 
-- [ ] Đã xác định plugin giải quyết vấn đề thuộc **Project** hay **Settings**?
-- [ ] Target generic type của implementation khớp script áp plugin?
-- [ ] Plugin<Project> chỉ đăng ký/configure tasks/dependencies của Project được áp?
-- [ ] Plugin<Settings> không gọi TaskContainer hoặc Project objects quá sớm?
-- [ ] Dùng **pluginManagement** ở đầu settings khi cần settings plugin local?
-- [ ] Phân biệt **pluginManagement.repositories** với **dependencyResolutionManagement.repositories**?
-- [ ] Included plugin build có settings.gradle/build.gradle riêng và build được?
-- [ ] **java-gradle-plugin** khai báo plugin IDs/implementationClass chính xác?
-- [ ] Java source files/package names khớp implementationClass?
-- [ ] Đã kiểm tra **pluginDescriptors**, **validatePlugins**, **jar**?
-- [ ] Gradle Wrapper/JDK phù hợp bytecode target của plugin?
-- [ ] Project tasks dùng **tasks.register** và Provider API khi phù hợp?
-- [ ] @Input/@OutputFile/@Internal annotations đúng cho custom task properties?
-- [ ] @TaskAction không phụ thuộc Project mutable model bị capture?
-- [ ] Task execution không bị thực hiện ngay trong apply()?
-- [ ] Settings plugin chạy sớm và đủ tối giản cho initialization performance?
-- [ ] Plugin áp ở root không bị hiểu nhầm đã áp vào mọi subproject?
-- [ ] Included builds không bị giả định chia sẻ Settings policy tự động?
-- [ ] Thay đổi build layout sử dụng Settings APIs trong phase phù hợp?
-- [ ] Các extensions được định nghĩa trên đúng target object?
-- [ ] Java/toolchain conventions nằm trong Project plugin khi phù hợp?
-- [ ] Plugin ID/version/repository policy minh bạch cho consumer?
-- [ ] Plugin publish có marker artifacts khi dùng plugins DSL từ remote repository?
-- [ ] TestKit có ít nhất một fixture Settings plugin và một fixture Project plugin?
-- [ ] Thử failure do áp sai target để phát hiện regression?
-- [ ] Khi nâng Gradle/JDK, chạy validatePlugins và functional tests theo matrix?
-- [ ] Không in secrets/credentials từ Settings/Project plugin?
-- [ ] Không dựa vào root build.gradle để quyết định plugin resolution quá muộn?
-- [ ] Code review xác nhận không cấu hình chéo projects hoặc thực hiện I/O nặng trong apply()?
+### Exercise 1 — What does Plugin<Project> receive?
 
-## Tài liệu tham khảo chính thức
+**Answer:** receives a **Project** via `apply(Project project)`, used to configure tasks, configurations, and conventions of that Project.
 
-- [Gradle — Introduction to Plugins](https://docs.gradle.org/current/userguide/plugins.html): plugin interface, types Project/Settings/Gradle, scope và precompiled script plugin suffix.
-- [Gradle — Custom Plugins](https://docs.gradle.org/current/userguide/custom_plugins.html): script, precompiled script, binary plugin, plugin IDs và implementation patterns.
+### Exercise 2 — What does Plugin<Settings> receive?
+
+**Answer:** receives **Settings** via `apply(Settings settings)`, used to configure build layout, include subprojects, and Settings-owned repository/plugin policies.
+
+### Exercise 3 — Does Plugin<Project> at root auto-apply to :api?
+
+**Answer:** no. The plugin must be applied to **:api** or via intentional convention application in the proper scope.
+
+### Exercise 4 — Why can't a Settings plugin call settings.getTasks()?
+
+**Answer:** Settings has no TaskContainer like Project. Task creation belongs to the Project/Task API; split out a Project plugin.
+
+### Exercise 5 — What is settings.rootProject?
+
+**Answer:** A ProjectDescriptor, not a fully configured Project object.
+
+### Exercise 6 — When is Plugin.apply called?
+
+**Answer:** when the plugin is applied to its target in the corresponding phase; Project plugins normally in configuration, Settings plugins in initialization. It does not wait for a task to be selected.
+
+### Exercise 7 — When does @TaskAction run?
+
+**Answer:** in the execution phase when the task is in the graph and needs to execute. It is not synonymous with `apply()`.
+
+### Exercise 8 — Can two plugins share the same JAR with different targets?
+
+**Answer:** yes. Register two different plugin IDs/`implementationClass` entries in `gradlePlugin.plugins`. Each ID is applied separately to its matching target.
+
+### Exercise 9 — Is the plugin ID derived from the Java class name?
+
+**Answer:** not necessarily. The plugin ID is the `id` value in the `gradlePlugin` entry, `implementationClass` is the Java fully qualified name, and the container registration name is also distinct.
+
+### Exercise 10 — When is pluginManagement.includeBuild used?
+
+**Answer:** when a plugin needs to be resolved early enough from a local included plugin build, especially a Settings plugin applied inside `settings.gradle` itself.
+
+### Exercise 11 — Where is the Settings plugin from plugin-build applied?
+
+**Answer:** in the `settings.gradle(.kts)` plugins block, not in the root `build.gradle`.
+
+### Exercise 12 — Where is a Project plugin applied?
+
+**Answer:** the `build.gradle(.kts)` of the corresponding Project.
+
+### Exercise 13 — Adding `apply plugin` in build.gradle to use a Settings plugin?
+
+**Answer:** does not solve the target mismatch; the build script still has a Project target.
+
+### Exercise 14 — Why use tasks.register instead of tasks.create?
+
+**Answer:** lazy task registration reduces eager realization and supports configuration avoidance in large builds.
+
+### Exercise 15 — What does running root helloProject in the lab return?
+
+**Answer:** task stdout **PROJECT_PLUGIN_OK path=:**, preceded by the settings script printing **SETTINGS_PLUGIN_MARKER=settings**.
+
+### Exercise 16 — Does running help execute helloProject?
+
+**Answer:** no. The Project plugin is applied and the task is registered, but not selected. The Settings marker can still print because it resides in the settings script body.
+
+### Exercise 17 — Which Java property does the task use?
+
+**Answer:** **Property<String> getGreeting()** annotated with `@Input`; `@TaskAction` reads `getGreeting().get()`.
+
+### Exercise 18 — Why not read the Project object inside doLast?
+
+**Answer:** capturing mutable model state can break configuration cache/isolated project behavior; using Providers/typed task properties makes inputs explicit and reproducible.
+
+### Exercise 19 — How do you test a real Settings plugin?
+
+**Answer:** use TestKit `GradleRunner` with a `settings.gradle` fixture applying the Settings plugin, asserting settings behavior such as extra property markers/includes/selected repositories.
+
+### Exercise 20 — What does java-gradle-plugin create?
+
+**Answer:** Java library conventions, the Gradle API compile dependency, plugin descriptors, plugin validation, and TestKit integration; combined with publishing plugins it creates marker artifacts.
+
+### Exercise 21 — What is a plugin marker used for?
+
+**Answer:** links a plugin ID/version in the plugins DSL to the plugin implementation artifact, supporting resolution from repositories.
+
+### Exercise 22 — Can Plugin<Project> change the project hierarchy after the settings phase?
+
+**Answer:** not a Project plugin's responsibility. Including projects belongs to Settings initialization; design a Settings plugin if build layout must change.
+
+### Exercise 23 — Does a Settings plugin automatically propagate to included builds?
+
+**Answer:** no. Each included build has its own Settings and lifecycle and needs its own policy application if uniformity is desired.
+
+### Exercise 24 — What does the .settings.gradle.kts suffix in a precompiled plugin indicate?
+
+**Answer:** identifies it as a precompiled **Settings** script plugin, distinct from a precompiled Project script plugin ending in `.gradle.kts`.
+
+### Exercise 25 — Can Plugin<Object> be used for both scopes?
+
+**Answer:** technically possible to try, but inadvisable because the target contract is vague, prone to lifecycle bugs, and loses type safety. Use two distinct plugin IDs/classes.
+
+### Exercise 26 — Does validatePlugins PASS guarantee the plugin applies to the right target?
+
+**Answer:** no. Functional tests applying the plugins in real Settings/Project contexts and executing real tasks are still required.
+
+### Exercise 27 — What if the plugin build compiles with Java 21 while the Gradle daemon runs Java 17?
+
+**Answer:** may fail with `UnsupportedClassVersionError` or class file version mismatch. Choose a release/JDK compatible with supported Gradle runtimes.
+
+### Exercise 28 — What if both Settings and Project plugins must be published?
+
+**Answer:** they can be published in a shared artifact with two markers/IDs or split into separate artifacts; keep version/support policies clear and test both targets in TestKit.
+
+---
+
+## 20. Real-world plugin deployment checklist
+
+- [ ] Identified whether the problem solved by the plugin belongs to **Project** or **Settings**?
+- [ ] Implementation's target generic type matches the script applying the plugin?
+- [ ] `Plugin<Project>` only registers/configures tasks/dependencies of the Project to which it is applied?
+- [ ] `Plugin<Settings>` does not call TaskContainer or Project objects prematurely?
+- [ ] Uses **pluginManagement** at the top of settings when a local settings plugin is needed?
+- [ ] Distinguishes **pluginManagement.repositories** from **dependencyResolutionManagement.repositories**?
+- [ ] Included plugin build has its own `settings.gradle`/`build.gradle` and builds cleanly?
+- [ ] **java-gradle-plugin** declares plugin IDs/`implementationClass` accurately?
+- [ ] Java source files/package names match `implementationClass`?
+- [ ] Verified **pluginDescriptors**, **validatePlugins**, and **jar**?
+- [ ] Gradle Wrapper/JDK matches the plugin's bytecode target?
+- [ ] Project tasks use **tasks.register** and the Provider API where appropriate?
+- [ ] `@Input`/`@OutputFile`/`@Internal` annotations are accurate for custom task properties?
+- [ ] `@TaskAction` does not depend on a captured mutable Project model?
+- [ ] Task execution is not performed directly inside `apply()`?
+- [ ] Settings plugin runs early and stays minimal for initialization performance?
+- [ ] Plugin applied at root is not mistakenly assumed to apply to all subprojects?
+- [ ] Included builds are not assumed to automatically share Settings policies?
+- [ ] Build layout changes use Settings APIs in the proper phase?
+- [ ] Extensions are defined on the right target object?
+- [ ] Java/toolchain conventions reside in a Project plugin where appropriate?
+- [ ] Plugin ID/version/repository policy is transparent to consumers?
+- [ ] Published plugin includes marker artifacts when consumed via the plugins DSL from a remote repository?
+- [ ] TestKit has at least one Settings plugin fixture and one Project plugin fixture?
+- [ ] Tested wrong-target application failures to catch regressions?
+- [ ] When upgrading Gradle/JDK, ran `validatePlugins` and functional tests across the matrix?
+- [ ] No secrets/credentials printed from Settings/Project plugins?
+- [ ] Not relying on root `build.gradle` to decide plugin resolution too late?
+- [ ] Code review confirms no cross-project configuration or heavy I/O inside `apply()`?
+
+## Official References
+
+- [Gradle — Introduction to Plugins](https://docs.gradle.org/current/userguide/plugins.html): plugin interface, Project/Settings/Gradle types, scope, and precompiled script plugin suffixes.
+- [Gradle — Custom Plugins](https://docs.gradle.org/current/userguide/custom_plugins.html): script, precompiled script, binary plugins, plugin IDs, and implementation patterns.
 - [Gradle — Build Lifecycle](https://docs.gradle.org/current/userguide/build_lifecycle.html): pluginManagement, settings plugins, initialization/configuration/execution.
-- [Gradle — Composite Builds](https://docs.gradle.org/current/userguide/composite_builds.html): pluginManagement.includeBuild, đặc biệt cho Settings plugins.
-- [Gradle — Java Gradle Plugin Development Plugin](https://docs.gradle.org/current/userguide/java_gradle_plugin.html): gradlePlugin DSL, descriptors, validation và TestKit integration.
-- [Gradle — Testing Plugins](https://docs.gradle.org/current/userguide/testing_gradle_plugins.html): functional testing và GradleRunner.
+- [Gradle — Composite Builds](https://docs.gradle.org/current/userguide/composite_builds.html): pluginManagement.includeBuild, especially for Settings plugins.
+- [Gradle — Java Gradle Plugin Development Plugin](https://docs.gradle.org/current/userguide/java_gradle_plugin.html): gradlePlugin DSL, descriptors, validation, and TestKit integration.
+- [Gradle — Testing Plugins](https://docs.gradle.org/current/userguide/testing_gradle_plugins.html): functional testing and GradleRunner.
 - [Gradle — TestKit](https://docs.gradle.org/current/userguide/test_kit.html): withPluginClasspath, GradleRunner, plugin functional tests.
-- [Gradle — Working with Plugins](https://docs.gradle.org/current/userguide/plugins_intermediate.html): plugin marker artifacts, plugin resolution và publishing.
-- [Gradle — Settings API](https://docs.gradle.org/current/javadoc/org/gradle/api/initialization/Settings.html): include, includeBuild, Settings extensions và ProjectDescriptor.
+- [Gradle — Working with Plugins](https://docs.gradle.org/current/userguide/plugins_intermediate.html): plugin marker artifacts, plugin resolution, and publishing.
+- [Gradle — Settings API](https://docs.gradle.org/current/javadoc/org/gradle/api/initialization/Settings.html): include, includeBuild, Settings extensions, and ProjectDescriptor.
 - [Gradle — Plugin API](https://docs.gradle.org/current/javadoc/org/gradle/api/Plugin.html): generic apply(T target).
-- [Gradle — Best Practices for Structuring Builds](https://docs.gradle.org/current/userguide/best_practices_structuring_builds.html): included build build-logic, Settings plugin early build-logic costs.
-- [Gradle — Compatibility Matrix](https://docs.gradle.org/current/userguide/compatibility.html): Gradle daemon JDK và toolchain support.
+- [Gradle — Best Practices for Structuring Builds](https://docs.gradle.org/current/userguide/best_practices_structuring_builds.html): included build `build-logic`, early build-logic costs for Settings plugins.
+- [Gradle — Compatibility Matrix](https://docs.gradle.org/current/userguide/compatibility.html): Gradle daemon JDK and toolchain support.
 
-**Kết luận:** **Plugin<Project>** và **Plugin<Settings>** cùng tuân theo **Plugin<T>**, nhưng giải quyết hai vấn đề khác thời điểm và khác phạm vi. Project plugin cấu hình **một Project** (task, dependency, Java convention), còn Settings plugin cấu hình **build structure và policies ở initialization**. Java plugin implementation có thể đóng chung JAR, nhưng mỗi plugin ID phải trỏ đúng implementation class và được áp vào đúng target. Dùng **pluginManagement.includeBuild** khi settings plugin local cần khả dụng sớm, **java-gradle-plugin** để quản lý descriptors/TestKit, và kiểm tra cả configuration lẫn task execution thay vì coi việc plugin compile thành công là đủ.
+**Conclusion:** **Plugin<Project>** and **Plugin<Settings>** both follow **Plugin<T>**, yet solve problems at different timings and scopes. A Project plugin configures **a single Project** (tasks, dependencies, Java conventions), while a Settings plugin configures **build structure and initialization-time policies**. Java plugin implementations can share a JAR, but each plugin ID must point to the right implementation class and be applied to the right target. Use **pluginManagement.includeBuild** when a local settings plugin must be available early, **java-gradle-plugin** to manage descriptors/TestKit, and verify both configuration and task execution rather than assuming compilation alone is enough.

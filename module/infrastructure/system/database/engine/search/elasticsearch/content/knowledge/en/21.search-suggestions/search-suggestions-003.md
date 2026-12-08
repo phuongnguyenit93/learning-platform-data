@@ -1,25 +1,25 @@
-# Context suggester theo danh mục và vị trí trong Elasticsearch
+# Context Suggester by Category and Location in Elasticsearch
 
-## 1. Bài toán gợi ý tìm kiếm có ngữ cảnh
+## 1. The Context-Aware Search Suggestion Problem
 
-Một ô tìm kiếm địa điểm thường phải phản hồi ngay khi người dùng mới nhập vài ký tự. Nếu người dùng gõ `ca`, ứng dụng có thể gợi ý quán cà phê, cửa hàng tiện lợi, cây ATM hoặc địa điểm du lịch. Danh sách phù hợp còn phụ thuộc vào vị trí hiện tại: người ở Quận 1 cần thấy những địa điểm gần đó trước, trong khi người ở Thủ Đức cần một danh sách khác.
+A location search box often needs to respond immediately when the user has typed only a few characters. If a user types `ca`, the application might suggest coffee shops, convenience stores, ATMs, or tourist attractions. The appropriate list also depends on the user's current location: someone in District 1 needs to see nearby places first, whereas someone in Thu Duc needs a different list.
 
-Autocomplete thông thường chỉ xét tiền tố văn bản. Nó không tự hiểu danh mục nghiệp vụ hoặc vị trí của người dùng. Elasticsearch cung cấp **Context Suggester**, một khả năng mở rộng của `completion` suggester, để gắn ngữ cảnh vào từng gợi ý rồi lọc hoặc tăng điểm gợi ý dựa trên ngữ cảnh được gửi khi truy vấn.
+Standard autocomplete only evaluates the text prefix. It does not inherently understand business categories or the user's location. Elasticsearch provides the **Context Suggester**, an extension of the `completion` suggester, to attach context to each suggestion and then filter or boost suggestions based on the context sent at query time.
 
-Bài học này tập trung vào hai loại context:
+This lesson focuses on two context types:
 
-- **Category context**: gắn gợi ý với danh mục như `cafe`, `restaurant`, `hospital`, `atm`.
-- **Geo context**: gắn gợi ý với một hoặc nhiều vị trí địa lý, sau đó truy vấn theo vùng geohash quanh một điểm.
+- **Category context**: associates suggestions with categories such as `cafe`, `restaurant`, `hospital`, `atm`.
+- **Geo context**: associates suggestions with one or more geographic locations, then queries by geohash area around a point.
 
-Nội dung thuộc chương **Gợi ý tìm kiếm** của module **DATABASE_ENGINE_SEARCH_ELASTICSEARCH**. Module hướng dẫn lập chỉ mục và tìm kiếm toàn văn trên document, mapping, analyzer, Query DSL, relevance scoring, aggregation, vector search, quản trị shard, tối ưu truy vấn, bảo mật, sao lưu và tích hợp Java hoặc Spring Data Elasticsearch. Context Suggester là một kỹ thuật phục vụ autocomplete theo ngữ cảnh trong luồng tìm kiếm đó.
+This content belongs to the **Search Suggestions** chapter of the **DATABASE_ENGINE_SEARCH_ELASTICSEARCH** module. The module covers full-text indexing and document search, mappings, analyzers, Query DSL, relevance scoring, aggregations, vector search, shard management, query optimization, security, backups, and Java or Spring Data Elasticsearch integration. The Context Suggester is a technique for context-aware autocomplete within that search flow.
 
-Sau bài học, bạn có thể khai báo context mapping, index dữ liệu gợi ý, truy vấn theo category và location, điều chỉnh boost, đọc kết quả và xác định khi nào cần dùng truy vấn tìm kiếm thông thường thay cho completion suggester.
+After this lesson, you will be able to declare context mappings, index suggestion data, query by category and location, tune boosts, read responses, and decide when to use regular search queries instead of the completion suggester.
 
-## 2. Completion suggester và Context Suggester
+## 2. Completion Suggester and Context Suggester
 
-`completion` suggester được thiết kế cho chức năng autocomplete và search-as-you-type. Nó tối ưu tra cứu tiền tố bằng cấu trúc dữ liệu chuyên biệt được lưu trong bộ nhớ. Cấu trúc này giúp tra cứu nhanh nhưng cần tài nguyên để xây dựng và lưu giữ.
+The `completion` suggester is designed for autocomplete and search-as-you-type functionality. It optimizes prefix lookups using a specialized in-memory data structure. This structure enables fast lookups but requires resources to build and retain.
 
-Ví dụ một document có thể cung cấp các input:
+For example, a document can supply these inputs:
 
 ```json
 {
@@ -34,65 +34,65 @@ Ví dụ một document có thể cung cấp các input:
 }
 ```
 
-Khi người dùng nhập `cof`, completion suggester có thể trả về các input bắt đầu bằng tiền tố tương ứng. `weight` giúp ưu tiên gợi ý có giá trị cao hơn trong thứ tự kết quả.
+When a user types `cof`, the completion suggester can return inputs starting with that prefix. `weight` helps prioritize higher-value suggestions in the result order.
 
-Context Suggester bổ sung điều kiện ngữ cảnh cho completion field:
+The Context Suggester adds context conditions to a `completion` field:
 
-| Khả năng | Completion suggester | Context Suggester |
+| Capability | Completion suggester | Context Suggester |
 |---|---|---|
-| Gợi ý theo tiền tố | Có | Có |
-| Điểm trọng số của input | Có | Có |
-| Lọc theo danh mục | Không có context | Có, qua `category` |
-| Lọc/tăng điểm theo vị trí | Không có context | Có, qua `geo` |
-| Cấu trúc dữ liệu | Completion | Completion kèm context mapping |
+| Prefix-based suggestions | Yes | Yes |
+| Input weight score | Yes | Yes |
+| Category filtering | No contexts | Yes, via `category` |
+| Location filtering/boosting | No contexts | Yes, via `geo` |
+| Data structure | `completion` | `completion` with context mapping |
 
-Context Suggester không phải một loại field độc lập. Bạn vẫn khai báo field kiểu `completion`, sau đó cấu hình các context mapping dưới thuộc tính `contexts`.
+The Context Suggester is not a standalone field type. You still declare a field of type `completion`, and then configure context mappings under the `contexts` property.
 
-Không nên nhầm completion suggester với term hoặc phrase suggester. Completion phục vụ điều hướng và autocomplete theo tiền tố. Term và phrase suggester phù hợp hơn cho đề xuất sửa lỗi chính tả hoặc cụm từ gần giống.
+Do not confuse the completion suggester with term or phrase suggesters. Completion serves navigation and prefix autocomplete. Term and phrase suggesters are better suited for spell-correction suggestions or similar phrases.
 
-## 3. Mô hình hoạt động
+## 3. Operational Model
 
-Một luồng gợi ý theo danh mục và vị trí gồm bốn bước:
+A category- and location-aware suggestion flow has four steps:
 
-1. Ứng dụng lưu input gợi ý cùng category và location của document.
-2. Elasticsearch xây dựng completion index và gắn các context đã khai báo với từng input.
-3. Khi người dùng nhập tiền tố, ứng dụng gửi prefix cùng các context muốn áp dụng.
-4. Elasticsearch trả về các option phù hợp với prefix và context, kèm điểm gợi ý.
+1. The application stores suggestion inputs alongside the document's category and location.
+2. Elasticsearch builds the completion index and associates the declared contexts with each input.
+3. When the user types a prefix, the application sends the prefix along with the contexts to apply.
+4. Elasticsearch returns options matching the prefix and contexts, accompanied by suggestion scores.
 
 ```mermaid
 flowchart TD
-    A["Document địa điểm"] --> B["Completion input"]
+    A["Place document"] --> B["Completion input"]
     A --> C["Category context"]
     A --> D["Geo context"]
     B --> E["Completion index"]
     C --> E
     D --> E
-    F["Prefix từ người dùng"] --> H["Context suggester"]
-    G["Danh mục và vị trí hiện tại"] --> H
+    F["Prefix from user"] --> H["Context suggester"]
+    G["Current category and location"] --> H
     E --> H
-    H --> I["Danh sách gợi ý"]
+    H --> I["Suggestion list"]
 ```
 
-Ví dụ document một quán cà phê có input `Coffee House`, category `cafe` và tọa độ của quán. Khi người dùng gõ `cof`, ứng dụng có thể yêu cầu các gợi ý thuộc danh mục quán cà phê và gần vị trí người dùng.
+For example, a coffee shop document has input `Coffee House`, category `cafe`, and the shop's coordinates. When a user types `cof`, the application can request suggestions belonging to the cafe category near the user's location.
 
-Context được gắn với completion input tại thời điểm lập chỉ mục. Nếu category hoặc vị trí của địa điểm thay đổi, cần cập nhật document để completion index phản ánh context mới.
+Contexts are attached to completion inputs at index time. If a place's category or location changes, the document must be updated so the completion index reflects the new context.
 
-## 4. Hai loại context được hỗ trợ
+## 4. Two Supported Context Types
 
-Mỗi context mapping có một tên duy nhất và một kiểu:
+Each context mapping has a unique name and a type:
 
-| Type | Giá trị context | Mục đích |
+| Type | Context value | Purpose |
 |---|---|---|
-| `category` | Chuỗi hoặc danh sách chuỗi | Phân loại gợi ý theo loại địa điểm, nhãn, thương hiệu hoặc nhóm nghiệp vụ. |
-| `geo` | Geo point hoặc geohash | Gắn gợi ý với vị trí và truy vấn theo vùng geohash quanh một tọa độ. |
+| `category` | String or list of strings | Classifies suggestions by place type, tag, brand, or business group. |
+| `geo` | Geo point or geohash | Associates suggestions with locations and queries by geohash cell around a coordinate. |
 
-Một completion field có thể khai báo nhiều context mapping. Elasticsearch giới hạn tối đa 10 context mapping cho một completion field. Mỗi mapping cần có tên riêng để có thể gửi giá trị tương ứng khi index và query.
+A `completion` field can declare multiple context mappings. Elasticsearch limits a single `completion` field to at most 10 context mappings. Each mapping needs a distinct name so corresponding values can be passed at index and query time.
 
-Với context-enabled completion field, context là thành phần bắt buộc trong thao tác index và query. Hãy thiết kế schema và payload ngay từ đầu để tránh trường hợp document không có đủ dữ liệu ngữ cảnh.
+For a context-enabled `completion` field, contexts are mandatory in index and query operations. Design your schema and payloads up front to avoid documents lacking required context data.
 
-## 5. Khai báo mapping cho category và geo context
+## 5. Declaring Mappings for Category and Geo Contexts
 
-Ví dụ dưới đây tạo index `places-suggest-003`. Mỗi địa điểm có tên, danh mục, vị trí và completion field `suggest`.
+The example below creates the `places-suggest-003` index. Each place has a name, category, location, and `completion` field `suggest`.
 
 ```http
 PUT /places-suggest-003
@@ -137,27 +137,27 @@ PUT /places-suggest-003
 }
 ```
 
-Giải thích:
+Explanation:
 
-- `suggest` là field completion dùng để tạo các input autocomplete.
-- Context `place_type` đọc giá trị từ field `category`.
-- Context `location` đọc tọa độ từ field `location`.
-- `location` có kiểu `geo_point`, phù hợp với context địa lý.
-- `precision` cấu hình độ phân giải geohash ở thời điểm index.
+- `suggest` is the `completion` field used to generate autocomplete inputs.
+- Context `place_type` reads its values from the `category` field.
+- Context `location` reads coordinates from the `location` field.
+- `location` has type `geo_point`, matching the geo context.
+- `precision` configures the index-time geohash resolution.
 
-Khi khai báo `path`, Elasticsearch lấy context từ field tương ứng trong document. Cách này giúp ứng dụng tránh lặp lại category và tọa độ bên trong mỗi đối tượng suggest.
+When `path` is declared, Elasticsearch reads contexts from the corresponding document fields. This avoids repeating categories and coordinates inside every `suggest` object.
 
-Kiểm tra mapping sau khi tạo:
+Inspect the mapping after creation:
 
 ```http
 GET /places-suggest-003/_mapping
 ```
 
-Lưu ý: mapping của field đã tồn tại không thể tùy ý đổi từ kiểu dữ liệu cũ sang một cấu trúc context khác. Nếu cần thay đổi cách khai báo context, hãy tạo index mới, index lại dữ liệu và chuyển alias theo quy trình triển khai của ứng dụng.
+Note: an existing field's mapping cannot be arbitrarily changed from an old data type to a different context configuration. If you need to change context declarations, create a new index, reindex the data, and switch aliases following your application's deployment process.
 
-## 6. Index document có category và location
+## 6. Indexing Documents with Category and Location
 
-Với mapping dùng `path`, document có thể được index như sau:
+With a mapping using `path`, documents can be indexed as follows:
 
 ```http
 PUT /places-suggest-003/_doc/cafe-001?refresh=wait_for
@@ -180,7 +180,7 @@ PUT /places-suggest-003/_doc/cafe-001?refresh=wait_for
 }
 ```
 
-Một document nhà hàng:
+A restaurant document:
 
 ```http
 PUT /places-suggest-003/_doc/restaurant-001?refresh=wait_for
@@ -202,7 +202,7 @@ PUT /places-suggest-003/_doc/restaurant-001?refresh=wait_for
 }
 ```
 
-Một document bệnh viện:
+A hospital document:
 
 ```http
 PUT /places-suggest-003/_doc/hospital-001?refresh=wait_for
@@ -224,11 +224,11 @@ PUT /places-suggest-003/_doc/hospital-001?refresh=wait_for
 }
 ```
 
-Các tọa độ chỉ dùng làm dữ liệu minh họa cho lab, không đại diện ranh giới hoặc địa chỉ chính thức.
+These coordinates are solely illustrative lab data and do not represent official boundaries or addresses.
 
-Do mapping đã khai báo `path`, Elasticsearch lấy `category` và `location` để gắn context cho suggest input. Khi document có nhiều category, các giá trị đó đều được liên kết với gợi ý.
+Because the mapping specifies `path`, Elasticsearch pulls `category` and `location` to attach contexts to the suggest inputs. When a document has multiple categories, all of those values are associated with the suggestion.
 
-Kiểm tra document đã index:
+Verify indexed documents:
 
 ```http
 GET /places-suggest-003/_search
@@ -239,11 +239,11 @@ GET /places-suggest-003/_search
 }
 ```
 
-## 7. Category context: lọc theo danh mục
+## 7. Category Context: Filtering by Category
 
-Category context gắn một hoặc nhiều chuỗi danh mục với suggestion. Khi truy vấn, bạn có thể yêu cầu gợi ý thuộc một hoặc nhiều category.
+Category context associates one or more category strings with a suggestion. At query time, you can request suggestions belonging to one or more categories.
 
-Ví dụ tìm địa điểm có tiền tố `cof` thuộc nhóm `cafe`:
+Example finding places with prefix `cof` in the `cafe` group:
 
 ```http
 POST /places-suggest-003/_search
@@ -264,14 +264,14 @@ POST /places-suggest-003/_search
 }
 ```
 
-Trong truy vấn:
+In the query:
 
-- `prefix` là phần văn bản người dùng đã nhập.
-- `field` chỉ completion field.
-- `size` là số gợi ý tối đa.
-- `contexts.place_type` cung cấp danh mục dùng để lọc hoặc tăng điểm.
+- `prefix` is the text fragment the user entered.
+- `field` specifies the `completion` field.
+- `size` is the maximum number of suggestions.
+- `contexts.place_type` provides the category used for filtering or boosting.
 
-Có thể truyền nhiều category:
+Multiple categories can be passed:
 
 ```json
 {
@@ -279,11 +279,11 @@ Có thể truyền nhiều category:
 }
 ```
 
-Các category được truyền trong cùng một category context được gộp theo phép OR (disjunction). Nghĩa là suggestion có ít nhất một giá trị category phù hợp có thể được xét. Nếu muốn tìm suggestion thuộc một trong các nhóm `cafe` hoặc `restaurant`, cách khai báo này phù hợp.
+Categories passed within the same category context are combined with OR (disjunction). This means a suggestion with at least one matching category value can be considered. If you want suggestions belonging to either `cafe` or `restaurant`, this declaration fits.
 
-### 7.1. Category prefix
+### 7.1. Category Prefix
 
-Category context hỗ trợ tùy chọn `prefix` trong một context clause. Khi bật, giá trị category được xem như tiền tố. Ví dụ:
+Category context supports the `prefix` option inside a context clause. When enabled, the category value is treated as a prefix. Example:
 
 ```http
 POST /places-suggest-003/_search
@@ -308,13 +308,13 @@ POST /places-suggest-003/_search
 }
 ```
 
-Tùy chọn này hữu ích khi taxonomy có các nhãn cùng tiền tố. Không nên dùng category prefix như một giải pháp thay thế cho việc chuẩn hóa danh mục; giá trị context vẫn cần được quản lý nhất quán.
+This option is useful when a taxonomy shares prefixes across labels. Do not use category prefix as a substitute for normalizing categories; context values should still be managed consistently.
 
-## 8. Geo context: lọc theo vị trí
+## 8. Geo Context: Filtering by Location
 
-Geo context liên kết suggestion với một hoặc nhiều vị trí. Elasticsearch mã hóa tọa độ thành geohash ở độ phân giải đã cấu hình. Khi query, tọa độ người dùng được mã hóa tương tự để tìm các suggestion nằm trong vùng geohash tương ứng.
+Geo context links suggestions with one or more locations. Elasticsearch encodes coordinates into geohashes at the configured precision. At query time, the user's coordinates are similarly encoded to locate suggestions falling within the corresponding geohash region.
 
-Ví dụ tìm địa điểm có tiền tố `cof` quanh vị trí người dùng:
+Example finding places with prefix `cof` near the user's location:
 
 ```http
 POST /places-suggest-003/_search
@@ -338,13 +338,13 @@ POST /places-suggest-003/_search
 }
 ```
 
-Context `location` lấy vị trí hiện tại của người dùng. Elasticsearch dùng geohash để xác định vùng cần xét, thay vì tính khoảng cách chính xác từ từng địa điểm đến người dùng.
+The `location` context takes the user's current coordinates. Elasticsearch uses geohashes to determine the target region rather than computing exact distances from each place to the user.
 
-Geo context có thể nhận một geo point hoặc geohash string. Với geo point, cấu trúc thường dùng là `lat` và `lon`. Thứ tự này khác mảng GeoJSON vốn dùng `[longitude, latitude]`; hãy chú ý định dạng ở từng API.
+Geo context can accept a geo point or a geohash string. For geo points, the typical structure uses `lat` and `lon`. This order differs from GeoJSON arrays, which use `[longitude, latitude]`; pay close attention to each API's format.
 
-### 8.1. Index nhiều vị trí cho một suggestion
+### 8.1. Indexing Multiple Locations for One Suggestion
 
-Một suggestion có thể được gắn với nhiều vị trí. Ví dụ một dịch vụ có nhiều chi nhánh hoặc một thương hiệu có nhiều điểm bán:
+A single suggestion can be associated with multiple locations—for instance, a service with multiple branches or a brand with multiple outlets:
 
 ```json
 {
@@ -366,11 +366,11 @@ Một suggestion có thể được gắn với nhiều vị trí. Ví dụ mộ
 }
 ```
 
-Khi dùng cách index context tường minh như trên, mapping không khai báo `path` cho context `location`. Nếu đã cấu hình `path`, Elasticsearch có thể lấy context từ field nguồn; không nên vô tình gửi thêm context trùng lặp mà không hiểu cách chúng được hợp nhất.
+When indexing contexts explicitly like this, the mapping does not declare `path` for the `location` context. If `path` is configured, Elasticsearch can pull contexts from the source field; avoid accidentally passing duplicate explicit contexts without understanding how they combine.
 
-## 9. Kết hợp category và geo context
+## 9. Combining Category and Geo Contexts
 
-Một completion field có thể có cả context danh mục và context địa lý. Truy vấn minh họa:
+A `completion` field can have both category and geo contexts. Illustrative query:
 
 ```http
 POST /places-suggest-003/_search
@@ -396,23 +396,23 @@ POST /places-suggest-003/_search
 }
 ```
 
-Truy vấn cung cấp hai context theo hai tên mapping đã khai báo. Đây là cách tích hợp category và geo context trong cùng completion request.
+The query supplies both contexts under their declared mapping names. This integrates category and geo contexts in a single completion request.
 
-**Điểm cần thiết kế cẩn thận:** Context Suggester không phải một biểu thức `bool.filter` tổng quát. Nhiều category trong cùng một context được gộp theo OR; các context được thêm vào completion index cũng mang tính cộng dồn. Không nên giả định rằng việc gửi hai context mapping khác tên luôn biểu diễn điều kiện AND nghiêm ngặt như “phải vừa thuộc category cafe vừa nằm trong vùng địa lý”. Hãy xác minh hành vi với bộ dữ liệu nhỏ trên đúng phiên bản Elasticsearch đang chạy.
+**Design point requiring care:** the Context Suggester is not a general-purpose `bool.filter` expression. Multiple categories within one context combine via OR; contexts added to a completion index are also additive. Do not assume that sending two differently named context mappings always expresses a strict AND condition such as “must both belong to category `cafe` AND lie within the geographic area”. Verify behavior with a small dataset on your exact Elasticsearch version.
 
-Nếu nghiệp vụ yêu cầu tất cả điều kiện phải đúng, có thể chọn một trong các cách sau:
+If the business logic requires all conditions to hold simultaneously, choose one of these approaches:
 
-- Tạo một context category tổng hợp tại thời điểm index, chẳng hạn `cafe|district-1`, rồi query theo khóa tổng hợp. Cách này phù hợp khi các tổ hợp danh mục và vùng được xác định trước.
-- Dùng completion suggester để lấy candidate pool, sau đó áp dụng kiểm tra nghiệp vụ ở tầng ứng dụng. Cần lấy đủ candidate và chấp nhận rằng lọc sau có thể khiến danh sách cuối ít hơn `size`.
-- Dùng truy vấn `_search` thông thường với `bool.filter` kết hợp prefix search và `geo_distance` khi cần điều kiện AND chính xác hoặc bán kính thật.
+- Create a composite category context at index time, such as `cafe|district-1`, and query by that composite key. This works well when category and region combinations are known in advance.
+- Use the completion suggester to retrieve a candidate pool, then enforce business checks at the application layer. Fetch enough candidates and accept that post-filtering may yield fewer than `size` final items.
+- Use a standard `_search` query with `bool.filter` combining prefix search and `geo_distance` when exact AND semantics or true radius checks are required.
 
-Với bài toán “quán cà phê gần người dùng”, nếu chỉ cần ưu tiên autocomplete theo vùng geohash thì Context Suggester phù hợp. Nếu yêu cầu “category phải là cafe AND cách người dùng không quá 2 km AND tenant phải khớp”, hãy mô hình hóa điều kiện chặt chẽ bằng truy vấn/filter thích hợp.
+For “coffee shops near the user”, if you only need autocomplete prioritized by geohash region, Context Suggester fits well. If the requirement is “category must be `cafe` AND distance at most 2 km AND tenant must match”, model strict conditions with appropriate queries/filters.
 
-## 10. Boost gợi ý theo category và geo context
+## 10. Boosting Suggestions by Category and Geo Context
 
-Context query có thể dùng `boost` để tăng điểm suggestion phù hợp. Điểm cuối được tính dựa trên weight của suggestion và boost của context khớp. Mặc định boost bằng `1`.
+Context queries can use `boost` to raise the score of matching suggestions. The final score is calculated from the suggestion's `weight` and the matching context's `boost`. The default boost is `1`.
 
-Ví dụ ưu tiên quán cà phê hơn nhà hàng:
+Example prioritizing coffee shops over restaurants:
 
 ```http
 POST /places-suggest-003/_search
@@ -441,7 +441,7 @@ POST /places-suggest-003/_search
 }
 ```
 
-Một ví dụ geo context dùng boost:
+A geo context example using boost:
 
 ```http
 POST /places-suggest-003/_search
@@ -469,13 +469,13 @@ POST /places-suggest-003/_search
 }
 ```
 
-Boost là hệ số nhân điểm, không phải khoảng cách. Nếu một suggestion khớp nhiều context, điểm cuối được tính theo điểm lớn nhất được tạo ra bởi các context khớp; không nên mặc định các boost sẽ cộng dồn.
+Boost is a score multiplier, not a distance. If a suggestion matches multiple contexts, the final score uses the maximum score produced by any matching context; do not assume boosts add together.
 
-Có thể dùng `weight` khi index để biểu diễn mức ưu tiên nền, sau đó dùng `boost` khi query để thay đổi ưu tiên theo người dùng hoặc ngữ cảnh phiên tìm kiếm.
+You can use `weight` at index time to represent baseline priority, and `boost` at query time to adjust priority per user or search session context.
 
-## 11. Category context tổng hợp khi cần điều kiện AND
+## 11. Composite Category Contexts When AND Semantics Are Needed
 
-Nếu yêu cầu nghiệp vụ cần một tổ hợp cụ thể, có thể tạo category context tổng hợp. Ví dụ thay vì lưu category riêng là `cafe` và khu vực riêng là `district-1`, ứng dụng tạo một khóa như `cafe|district-1`.
+If business logic requires a specific combination, you can construct a composite category context. For instance, instead of storing category `cafe` and area `district-1` separately, the application builds a key like `cafe|district-1`.
 
 Mapping:
 
@@ -538,38 +538,38 @@ POST /places-composite-suggest/_search
 }
 ```
 
-Cách này biến nhiều điều kiện đã biết thành một khóa category duy nhất. Tuy nhiên, nếu vị trí thay đổi liên tục và vùng được tính động theo geohash, số lượng tổ hợp có thể tăng nhanh. Hãy cân nhắc cardinality, chi phí index và tần suất cập nhật trước khi chọn mô hình tổng hợp.
+This turns multiple known conditions into a single category key. However, if locations change continuously and regions are computed dynamically by geohash, the number of combinations can grow rapidly. Weigh cardinality, index cost, and update frequency before adopting a composite model.
 
-## 12. Geo precision và giới hạn của geohash
+## 12. Geo Precision and Geohash Limitations
 
-Tham số `precision` xác định độ phân giải geohash. Có thể cấu hình bằng:
+The `precision` parameter defines geohash resolution. It can be configured as:
 
-- Một số nguyên từ `1` đến `12` biểu diễn độ dài geohash.
-- Một khoảng cách như `5m`, `1km`, `10km`, được quy đổi thành mức precision tương ứng.
+- An integer from `1` to `12` representing geohash length.
+- A distance such as `5m`, `1km`, or `10km`, converted into the corresponding precision level.
 
-Precision càng cao thì ô geohash càng nhỏ. Precision thấp tạo ô lớn hơn và có thể bao phủ khu vực rộng hơn.
+Higher precision produces smaller geohash cells. Lower precision creates larger cells covering wider areas.
 
-Có hai nơi cấu hình precision:
+Precision can be configured in two places:
 
-- **Index-time precision** trong context mapping: giới hạn mức precision tối đa mà query có thể sử dụng.
-- **Query-time precision** trong geo context clause: chọn mức precision để mã hóa điểm truy vấn.
+- **Index-time precision** in the context mapping: caps the maximum precision a query can use.
+- **Query-time precision** in the geo context clause: chooses the precision to encode the query point.
 
-Precision ở query không thể vượt quá mức tối đa được khai báo lúc index. Nếu không chỉ định precision khi query, Elasticsearch dùng mức precision của index-time mapping.
+Query-time precision cannot exceed the maximum declared at index time. If precision is omitted at query time, Elasticsearch uses the index-time mapping precision.
 
-Điều rất quan trọng: `precision: "10km"` không có nghĩa là “lọc chính xác các địa điểm cách điểm truy vấn tối đa 10 km”. Nó chọn độ phân giải ô geohash đại diện cho kích thước gần mức đó. Một địa điểm ở ngoài ô nhưng rất gần điểm truy vấn vẫn có thể không được khớp; một địa điểm ở trong ô có thể cách điểm truy vấn xa hơn bán kính mà người dùng nghĩ tới.
+Crucially, `precision: "10km"` does not mean “filter strictly for places within 10 km of the query point”. It selects the geohash cell resolution corresponding roughly to that scale. A place outside the cell yet very close to the query point can still miss the match; a place inside the cell can be farther from the query point than the radius a user imagines.
 
-Do đó:
+Therefore:
 
-- Dùng geo context để lọc/boost gợi ý theo vùng địa lý xấp xỉ.
-- Dùng `geo_distance` khi cần kiểm tra bán kính thực.
-- Điều chỉnh precision và kiểm thử ở ranh giới giữa các ô.
-- Không trình bày precision như một cam kết khoảng cách chính xác cho người dùng.
+- Use geo context to filter/boost suggestions by approximate geographic region.
+- Use `geo_distance` when true radius checks are needed.
+- Tune precision and test along cell boundaries.
+- Do not present `precision` as an exact distance guarantee to users.
 
-### 12.1. Neighbour geohashes
+### 12.1. Neighbour Geohashes
 
-Geo context hỗ trợ `neighbours` để xét các geohash lân cận ở những precision được chỉ định. Cơ chế này giúp giảm trường hợp điểm gần nhau nhưng nằm hai phía của ranh giới ô geohash.
+Geo context supports `neighbours` to examine adjacent geohash cells at specified precisions. This reduces the edge case where two nearby points lie on opposite sides of a geohash boundary.
 
-Ví dụ:
+Example:
 
 ```json
 {
@@ -586,18 +586,18 @@ Ví dụ:
 }
 ```
 
-Neighbour có thể làm phạm vi match rộng hơn và tăng số candidate. Hãy cân bằng giữa khả năng bao phủ, độ chính xác cảm nhận và số lượng kết quả. Không nên thêm mọi neighbour ở mọi precision nếu chưa đo hiệu quả.
+Neighbours widen the match area and increase candidate counts. Balance coverage, perceived accuracy, and result volume. Avoid adding all neighbours at every precision without measuring impact.
 
-## 13. Lấy context từ field hay gửi context tường minh?
+## 13. Reading Context from a Field vs. Sending Context Explicitly
 
-Có hai cách gắn context cho suggestion.
+There are two ways to attach contexts to suggestions.
 
-| Cách | Mapping | Index document | Phù hợp khi |
+| Approach | Mapping | Document indexing | Suitable when |
 |---|---|---|---|
-| Dùng `path` | Context khai báo `path` trỏ tới field nguồn | Chỉ gửi input/weight; context đọc từ document | Category và location đã có sẵn trong document. |
-| Gửi tường minh | Context không khai báo `path` | Gửi thêm `contexts` bên trong suggest object | Context là metadata riêng của từng suggestion input. |
+| Using `path` | Context declares `path` pointing to source field | Send only input/weight; context is read from the document | Category and location already exist in the document. |
+| Explicit contexts | Context omits `path` | Send `contexts` inside the `suggest` object | Context is metadata specific to individual suggestion inputs. |
 
-Ví dụ mapping tường minh:
+Explicit mapping example:
 
 ```json
 {
@@ -618,7 +618,7 @@ Ví dụ mapping tường minh:
 }
 ```
 
-Ví dụ index tường minh:
+Explicit indexing example:
 
 ```json
 {
@@ -638,13 +638,13 @@ Ví dụ index tường minh:
 }
 ```
 
-Nếu context mapping tham chiếu một field bằng `path` mà request index cũng truyền context tường minh, Elasticsearch có thể index suggestion với cả hai tập giá trị. Chỉ sử dụng cách kết hợp này khi chủ động muốn hành vi đó.
+If a context mapping references a field via `path` and the indexing request also passes explicit contexts, Elasticsearch can index the suggestion with both sets of values. Use this combination only when you intentionally want that behavior.
 
-## 14. Đọc response và tối ưu payload
+## 14. Reading Responses and Optimizing Payloads
 
-Response completion suggester có cấu trúc trong khóa `suggest`. Mỗi suggestion entry chứa văn bản prefix, offset, length và danh sách `options`.
+The completion suggester response sits under the `suggest` key. Each suggestion entry contains the prefix text, offset, length, and an `options` array.
 
-Ví dụ response rút gọn:
+Abbreviated response example:
 
 ```json
 {
@@ -668,14 +668,14 @@ Ví dụ response rút gọn:
 }
 ```
 
-Các trường đáng chú ý:
+Notable fields:
 
-- `text`: input gợi ý đã khớp.
-- `_index`, `_id`: index và document tạo ra option.
-- `_score`: điểm gợi ý sau khi áp dụng weight và context boost.
-- `_source`: dữ liệu document có thể được trả về mặc định.
+- `text`: the matched suggestion input.
+- `_index`, `_id`: the index and document producing the option.
+- `_score`: suggestion score after applying `weight` and context `boost`.
+- `_source`: document data, which may be returned by default.
 
-Khi dùng `_search`, có thể lọc source để giảm dữ liệu trả về:
+When using `_search`, filter `_source` to shrink returned payloads:
 
 ```http
 POST /places-suggest-003/_search
@@ -697,13 +697,13 @@ POST /places-suggest-003/_search
 }
 ```
 
-`skip_duplicates` loại các suggestion trùng văn bản trong kết quả. Tùy chọn này hữu ích khi nhiều document cùng cung cấp một input. Nếu dùng endpoint `_suggest`, source filtering không được hỗ trợ theo cách như `_search`; dùng suggest trong search API khi cần kiểm soát source payload.
+`skip_duplicates` removes suggestions with duplicate text from the results. This option helps when multiple documents share an input. If using the `_suggest` endpoint, source filtering is not supported the same way as `_search`; use `suggest` inside the Search API when controlling source payloads.
 
-## 15. Phân biệt gợi ý địa lý với truy vấn khoảng cách
+## 15. Distinguishing Geo Suggestions from Distance Queries
 
-Geo context hoạt động trên geohash và vùng được mã hóa. Nó không phải phép tính khoảng cách chính xác theo mét. Khi yêu cầu nghiệp vụ cần giới hạn bán kính, hãy dùng truy vấn địa lý thông thường.
+Geo context operates on geohashes and encoded cells. It is not an exact meter-based distance calculation. When business requirements mandate a radius limit, use regular geo queries.
 
-Ví dụ tìm địa điểm trong bán kính 2 km và thuộc danh mục cafe:
+Example finding places within a 2 km radius in category `cafe`:
 
 ```http
 POST /places-suggest-003/_search
@@ -731,60 +731,60 @@ POST /places-suggest-003/_search
 }
 ```
 
-Truy vấn này có semantics rõ ràng hơn cho yêu cầu category AND bán kính. Để tạo autocomplete bằng truy vấn thông thường, có thể kết hợp prefix query trên field phù hợp, `search_as_you_type` hoặc `match_phrase_prefix` tùy cấu trúc dữ liệu và chất lượng cần đạt.
+This query has clearer semantics for `category AND radius` requirements. To build autocomplete with regular queries, you can combine a prefix query on an appropriate field, `search_as_you_type`, or `match_phrase_prefix` depending on data structure and quality requirements.
 
-| Nhu cầu | Hướng triển khai |
+| Need | Implementation approach |
 |---|---|
-| Autocomplete rất nhanh theo tiền tố | Completion suggester |
-| Autocomplete theo category hoặc vùng geohash | Context Suggester |
-| Khoảng cách chính xác theo bán kính | `geo_distance` |
-| Nhiều điều kiện AND/OR phức tạp | `bool.filter` và truy vấn search thông thường |
-| Sửa lỗi chính tả | Term hoặc phrase suggester |
-| Tìm kiếm toàn văn có relevance | Query DSL trên field text |
+| Very fast prefix autocomplete | Completion suggester |
+| Autocomplete by category or geohash region | Context Suggester |
+| Exact distance within a radius | `geo_distance` |
+| Multiple complex AND/OR conditions | `bool.filter` and regular search queries |
+| Spell correction | Term or phrase suggester |
+| Relevance-ranked full-text search | Query DSL on `text` fields |
 
-## 16. Hiệu năng và thiết kế dữ liệu
+## 16. Performance and Data Design
 
-Completion index được lưu trong bộ nhớ để tra cứu nhanh. Vì vậy, số lượng input, số context mapping, cardinality của context và số shard đều ảnh hưởng đến chi phí tài nguyên.
+The completion index is stored in memory for fast lookups. Consequently, input count, context mapping count, context cardinality, and shard count all affect resource costs.
 
-Một số nguyên tắc:
+Key principles:
 
-- **Chỉ index input có giá trị**: không đưa mô tả dài, nội dung SEO hoặc toàn bộ địa chỉ nhiều biến thể vào completion field nếu không cần.
-- **Giới hạn số input**: mỗi input bổ sung làm tăng kích thước cấu trúc completion.
-- **Chuẩn hóa category**: dùng mã category ổn định như `cafe`, `restaurant`, tránh nhiều biến thể chữ hoa/thường hoặc cách viết.
-- **Kiểm soát cardinality**: context có quá nhiều giá trị duy nhất làm tăng kích thước index.
-- **Chọn precision có chủ đích**: geohash quá chi tiết có thể tạo nhiều context; geohash quá thô trả về vùng quá rộng.
-- **Đo heap và index stats**: theo dõi tài nguyên completion index sau khi nạp dữ liệu thật.
-- **Tối ưu số shard dựa trên tải**: completion query qua nhiều shard có thêm giai đoạn tổng hợp và fetch. Một shard có thể nhanh hơn cho completion, nhưng nếu heap trên shard quá cao thì vẫn cần chia shard theo quy mô index.
-- **Đặt size vừa đủ**: trả hàng trăm suggestion cho một lần gõ thường làm tăng chi phí xử lý phía server và client.
+- **Index only valuable inputs**: avoid dumping long descriptions, SEO text, or exhaustive address variants into `completion` fields unnecessarily.
+- **Limit input counts**: each extra input enlarges the completion structure.
+- **Normalize categories**: use stable category codes like `cafe`, `restaurant`, avoiding casing or spelling variants.
+- **Control cardinality**: contexts with too many unique values bloat the index.
+- **Choose precision deliberately**: overly fine geohashes create many contexts; overly coarse geohashes return overly broad regions.
+- **Measure heap and index stats**: monitor completion index resources after loading real data.
+- **Optimize shard count based on load**: completion queries across many shards add a gather and fetch phase. A single shard can be faster for completion, though if per-shard heap grows too high you must split shards based on index scale.
+- **Set an adequate `size`**: returning hundreds of suggestions per keystroke inflates server and client processing costs.
 
-Có thể xem thống kê index:
+Inspect index stats with:
 
 ```http
 GET /places-suggest-003/_stats/completion
 ```
 
-Hãy đo latency ở các prefix ngắn và phổ biến, vì những prefix như `a`, `ca` thường có nhiều candidate hơn các prefix dài. Benchmark cả trường hợp có category context, geo context và nhiều context cùng lúc.
+Measure latency on short, common prefixes, because prefixes like `a` or `ca` match far more candidates than longer prefixes. Benchmark with category context, geo context, and combined contexts.
 
-## 17. Bảo mật và phân vùng dữ liệu
+## 17. Security and Data Partitioning
 
-Context Suggester giúp lọc hoặc boost suggestion theo metadata, nhưng không thay thế cơ chế phân quyền và kiểm soát truy cập của ứng dụng.
+The Context Suggester filters or boosts suggestions by metadata, but it does not replace application authorization and access control.
 
-Với hệ thống nhiều tenant:
+For multi-tenant systems:
 
-- Xác thực người dùng trước khi tạo suggest request.
-- Xác định tenant từ session hoặc token phía server, không tin tenant do client tự gửi.
-- Nếu dùng tenant làm context, hãy thiết kế context mapping và query bắt buộc phù hợp.
-- Không trả source chứa dữ liệu nhạy cảm nếu UI chỉ cần tên và mã địa điểm.
-- Kiểm thử trường hợp thiếu context, sai context và truy cập chéo tenant.
-- Giới hạn quyền đọc index theo vai trò ứng dụng.
+- Authenticate users before issuing suggest requests.
+- Derive the tenant from the server-side session or token; never trust a client-supplied tenant.
+- If using tenant as a context, design mandatory context mappings and queries carefully.
+- Do not return `_source` containing sensitive fields if the UI only needs place name and ID.
+- Test missing context, wrong context, and cross-tenant access cases.
+- Restrict index read permissions by application role.
 
-Không coi context là ranh giới bảo mật duy nhất. Nếu dữ liệu phải được cô lập nghiêm ngặt, hãy cân nhắc index/alias theo tenant hoặc truy vấn thông thường có filter và quyền truy cập được kiểm soát ở server.
+Do not treat contexts as your sole security boundary. If strict data isolation is required, consider per-tenant indices/aliases or regular queries with server-enforced filters and permissions.
 
-## 18. Cập nhật và xóa suggestion
+## 18. Updating and Deleting Suggestions
 
-Completion suggestions được cập nhật gần thời gian thực. Document mới hoặc document đã sửa cần được refresh trước khi gợi ý mới xuất hiện trong search.
+Completion suggestions update in near real-time. New or modified documents must be refreshed before updated suggestions appear in search.
 
-Cập nhật category hoặc vị trí:
+Updating category or location:
 
 ```http
 POST /places-suggest-003/_update/cafe-001?refresh=wait_for
@@ -799,80 +799,79 @@ POST /places-suggest-003/_update/cafe-001?refresh=wait_for
 }
 ```
 
-Nếu field context lấy từ `path`, cập nhật field nguồn sẽ làm context của document được tái tạo khi document được index lại qua update.
+If a context pulls from `path`, updating the source field rebuilds the document's contexts when the document is reindexed by the update.
 
-Xóa địa điểm:
+Deleting a place:
 
 ```http
 DELETE /places-suggest-003/_doc/cafe-001?refresh=wait_for
 ```
 
-Sau khi xóa, suggestion của document không còn xuất hiện khi completion index được refresh. Nếu một input giống nhau vẫn được index trong document khác, nó có thể tiếp tục xuất hiện.
+Once deleted, the document's suggestions disappear after the completion index refreshes. If another document indexes the same input, it may still appear.
 
-## 19. Lỗi thường gặp và cách xử lý
+## 19. Common Errors and Troubleshooting
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Fix |
 |---|---|---|
-| Suggest query báo thiếu context | Completion field có context mapping nhưng index/query không cung cấp context cần thiết. | Kiểm tra mọi context name trong mapping và payload. |
-| Không có gợi ý dù prefix đúng | Context query không khớp, sai tên mapping hoặc document chưa refresh. | Kiểm tra mapping, context đã index và trạng thái refresh. |
-| Gợi ý không lọc theo danh mục mong đợi | Dùng sai category value hoặc hiểu nhầm OR thành AND. | Chuẩn hóa taxonomy; dùng composite context hoặc bool filter khi cần AND. |
-| Gợi ý địa lý bỏ sót điểm rất gần | Hai điểm nằm ở hai geohash cell khác nhau. | Điều chỉnh precision hoặc neighbours và kiểm thử ranh giới ô. |
-| Gợi ý địa lý có điểm xa hơn bán kính mong muốn | Precision đại diện ô geohash, không phải khoảng cách chính xác. | Dùng geo_distance cho yêu cầu bán kính. |
-| Heap tăng sau khi thêm context | Context mapping làm completion index lớn hơn. | Giảm input, cardinality, context mapping và đo lại. |
-| Kết quả trùng tên | Nhiều document có cùng input. | Bật `skip_duplicates` hoặc xử lý hợp nhất ở ứng dụng. |
-| Source response quá lớn | Suggestion trả full `_source` mặc định. | Dùng `_search` và source filtering. |
-| Địa điểm cũ vẫn xuất hiện | Document chưa refresh hoặc cùng input tồn tại ở document khác. | Refresh, kiểm tra document và xóa/cập nhật dữ liệu liên quan. |
+| Suggest query reports missing context | `completion` field has context mapping, but index/query omits required context | Verify every context name in mapping and payload. |
+| No suggestions despite matching prefix | Mismatched query context, wrong mapping name, or unrefreshed document | Check mapping, indexed contexts, and refresh state. |
+| Suggestions not filtered by expected category | Wrong category value or mistaking OR for AND | Normalize taxonomy; use composite context or `bool` filter when AND is needed. |
+| Geo suggestions miss a very close point | Two points fall in adjacent geohash cells | Adjust `precision` or `neighbours` and test cell boundaries. |
+| Geo suggestions include points outside desired radius | `precision` represents a geohash cell, not exact distance | Use `geo_distance` for radius requirements. |
+| Heap grows after adding contexts | Context mappings enlarge the completion index | Reduce inputs, cardinality, context mappings, and re-measure. |
+| Duplicate names in results | Multiple documents share an input | Enable `skip_duplicates` or deduplicate in the application. |
+| Source response too large | Suggestions return full `_source` by default | Use `_search` with source filtering. |
+| Old place still appears | Document not refreshed or another document holds the same input | Refresh, inspect documents, and update/delete affected records. |
 
-## 20. Bài tập thực hành
+## 20. Practice Exercises
 
-Dùng index `places-suggest-003` trong lab.
+Use the `places-suggest-003` index from the lab.
 
-**Bài 1 — Mapping.** Vì sao field `suggest` phải dùng kiểu `completion`?
+**Exercise 1 — Mapping.** Why must the `suggest` field use type `completion`?
 
-*Đáp án:* Context Suggester mở rộng completion suggester. Field completion tạo cấu trúc dữ liệu phục vụ tra cứu tiền tố nhanh.
+*Answer:* The Context Suggester extends the completion suggester. The `completion` field builds the data structure for fast prefix lookups.
 
-**Bài 2 — Category context.** Một document có `category: ["cafe", "food"]`. Query chỉ truyền `place_type: ["cafe"]`. Document có thể được gợi ý không?
+**Exercise 2 — Category context.** A document has `category: ["cafe", "food"]`. The query passes only `place_type: ["cafe"]`. Can the document be suggested?
 
-*Đáp án:* Có, nếu prefix khớp và các điều kiện khác phù hợp, vì document đã gắn category `cafe`.
+*Answer:* Yes, if the prefix matches and other conditions fit, because the document is tagged with category `cafe`.
 
-**Bài 3 — Geo context.** Context mapping dùng `path: "location"`. Field `location` nên có kiểu gì?
+**Exercise 3 — Geo context.** A context mapping uses `path: "location"`. What type should the `location` field have?
 
-*Đáp án:* `geo_point`.
+*Answer:* `geo_point`.
 
-**Bài 4 — Precision.** `precision: "10km"` có bảo đảm kết quả cách người dùng không quá 10 km không?
+**Exercise 4 — Precision.** Does `precision: "10km"` guarantee results are at most 10 km from the user?
 
-*Đáp án:* Không. Đây là mức phân giải geohash tương ứng với ô có kích thước gần mức đó, không phải phép đo bán kính chính xác.
+*Answer:* No. It sets a geohash resolution corresponding to cells roughly around that size, not an exact radius measurement.
 
-**Bài 5 — Boost.** Một context query có `boost: 3`. Điều này có nghĩa gì?
+**Exercise 5 — Boost.** A context query specifies `boost: 3`. What does this mean?
 
-*Đáp án:* Điểm của suggestion khớp context được nhân với hệ số boost theo cơ chế chấm điểm của suggester; đây không phải khoảng cách hoặc số lượng kết quả.
+*Answer:* The score of suggestions matching that context is multiplied by the boost factor per the suggester's scoring mechanism; it is neither distance nor result count.
 
-**Bài 6 — AND.** Nghiệp vụ yêu cầu document phải vừa thuộc category cafe vừa nằm trong bán kính 2 km. Có nên coi hai context mapping là một biểu thức AND tùy ý không?
+**Exercise 6 — AND.** Business logic requires a document to belong to category `cafe` AND be within a 2 km radius. Should two context mappings be treated as an arbitrary AND expression?
 
-*Đáp án:* Không. Context Suggester không phải bool query tổng quát. Dùng composite context nếu tổ hợp được xác định trước hoặc dùng `bool.filter` với `geo_distance` khi cần điều kiện AND chính xác.
+*Answer:* No. The Context Suggester is not a general `bool` query. Use a composite context if combinations are predefined, or `bool.filter` with `geo_distance` when exact AND semantics are required.
 
-**Bài 7 — Nhiều chi nhánh.** Một thương hiệu có ba chi nhánh và muốn gợi ý gần bất kỳ chi nhánh nào. Cần làm gì?
+**Exercise 7 — Multiple branches.** A brand has three branches and wants suggestions near any branch. What should you do?
 
-*Đáp án:* Gắn nhiều geo context location với suggestion hoặc mô hình hóa mỗi chi nhánh thành document riêng tùy cách quản lý và hiển thị kết quả.
+*Answer:* Attach multiple `location` geo contexts to the suggestion or model each branch as a separate document depending on how results are managed and displayed.
 
-**Bài 8 — Trùng gợi ý.** Nhiều document có input `Coffee House`. Tùy chọn nào có thể loại các suggestion trùng văn bản trong response?
+**Exercise 8 — Duplicate suggestions.** Multiple documents share input `Coffee House`. Which option removes duplicate suggestion text in the response?
 
-*Đáp án:* `skip_duplicates: true`.
+*Answer:* `skip_duplicates: true`.
 
-**Bài 9 — Tài nguyên.** Vì sao thêm nhiều context có thể làm tăng heap?
+**Exercise 9 — Resources.** Why can adding many contexts increase heap usage?
 
-*Đáp án:* Completion index và các biến thể context được lưu trong cấu trúc phục vụ tra cứu trong bộ nhớ; nhiều input và context làm cấu trúc lớn hơn.
+*Answer:* The completion index and context variants are stored in in-memory lookup structures; more inputs and contexts enlarge those structures.
 
-**Bài 10 — Chọn kỹ thuật.** Khi cần autocomplete gần vị trí người dùng nhưng bắt buộc bán kính 500 m chính xác, nên dùng gì?
+**Exercise 10 — Choosing a technique.** When you need autocomplete near the user's location with a strict 500 m radius, what should you use?
 
-*Đáp án:* Truy vấn thông thường kết hợp prefix search và `geo_distance`; không dùng geo context như một cam kết bán kính chính xác.
+*Answer:* A regular search query combining prefix search and `geo_distance`; do not rely on geo context as an exact radius guarantee.
 
-## 21. Tài liệu tham khảo
+## 21. References
 
-- [Elastic — Suggester examples, Context suggester](https://www.elastic.co/docs/reference/elasticsearch/rest-apis/search-suggesters): mapping context, category context, geo context, query, boost, precision và neighbours.
-- [Elastic — Completion suggester](https://www.elastic.co/docs/reference/elasticsearch/rest-apis/search-suggesters#completion-suggester): completion field, input, weight, querying, response và skip duplicates.
-- [Elastic — Geo-point field type](https://www.elastic.co/docs/reference/elasticsearch/mapping-reference/geo-point): mapping và định dạng tọa độ `geo_point`.
-- [Elastic — Geo-distance query](https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-geo-distance-query): truy vấn khoảng cách địa lý chính xác theo đơn vị khoảng cách được khai báo.
+- [Elastic — Suggester examples, Context suggester](https://www.elastic.co/docs/reference/elasticsearch/rest-apis/search-suggesters): context mappings, category context, geo context, queries, boost, precision, and neighbours.
+- [Elastic — Completion suggester](https://www.elastic.co/docs/reference/elasticsearch/rest-apis/search-suggesters#completion-suggester): `completion` field, input, weight, querying, response, and `skip_duplicates`.
+- [Elastic — Geo-point field type](https://www.elastic.co/docs/reference/elasticsearch/mapping-reference/geo-point): `geo_point` mapping and coordinate formats.
+- [Elastic — Geo-distance query](https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-geo-distance-query): exact geographic distance queries in declared distance units.
 
-**Ghi nhớ:** Context Suggester là completion suggester có thêm context mapping. Dùng `category` để lọc hoặc boost theo danh mục và `geo` để lọc hoặc boost theo vùng geohash. Context giúp autocomplete thích nghi với người dùng, nhưng geo precision không phải bán kính chính xác và context không thay thế biểu thức `bool.filter` khi nghiệp vụ yêu cầu nhiều điều kiện AND chặt chẽ.
-
+**Takeaway:** The Context Suggester is the completion suggester extended with context mappings. Use `category` to filter or boost by category and `geo` to filter or boost by geohash cell. Contexts make autocomplete adapt to users, but geo `precision` is not an exact radius and contexts do not replace `bool.filter` when business logic requires strict multi-condition AND filtering.

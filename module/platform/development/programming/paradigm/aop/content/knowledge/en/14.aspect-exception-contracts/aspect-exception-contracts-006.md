@@ -1,176 +1,176 @@
-# Tác dụng phụ và tính nguyên tử của thao tác
+# Side Effects and Atomicity of Operations
 
-## 1. Mục tiêu: một lời gọi thất bại không có nghĩa mọi thay đổi được hoàn tác
+## 1. Goal: A Failed Call Does Not Mean All Changes Are Undone
 
-Trong **lập trình hướng khía cạnh (Aspect-Oriented Programming — AOP)**, **pointcut** chọn những *join point* thuộc mô hình mà công cụ hỗ trợ, còn **advice** bổ sung hành vi như audit, logging, đo lường, kiểm quyền, retry hoặc caching. Một aspect có thể ảnh hưởng không chỉ kết quả trả về, mà còn **các tác dụng phụ** trước, trong và sau lần thực thi target.
+In **Aspect-Oriented Programming (AOP)**, a **pointcut** selects *join points* supported by the tool's model, and **advice** adds behaviors such as auditing, logging, measurement, authorization, retry, or caching. An aspect can affect not only the return value, but also **side effects** before, during, and after the target's execution.
 
-Ví dụ:
+Example:
 
 ~~~text
 Caller -> AuditBefore -> Target
            |              |
-        ghi sự kiện     tăng số dư
+        logs event     increases balance
                           |
-                          +-> ném ngoại lệ
+                          +-> throws exception
                   |
-Caller nhận ngoại lệ, nhưng audit và số dư đã thay đổi
+Caller receives exception, yet audit and balance have changed
 ~~~
 
-**Java exception không tự rollback state.** Một `catch` nhìn thấy lỗi không chứng minh rằng nghiệp vụ chưa thực hiện thao tác ghi. Một `after-returning` chạy cũng không chứng minh mọi thay đổi đã commit bền vững, bởi giao dịch có thể nằm ở lớp bao ngoài hoặc tác vụ bất đồng bộ còn tiếp tục sau khi method return.
+**Java exceptions do not automatically roll back state.** A `catch` seeing an error does not prove the business logic performed no writes. An `after-returning` running also does not prove all changes committed durably, because a transaction may sit at an outer layer or asynchronous work may continue after the method returns.
 
-Bài này tập trung vào ba câu hỏi:
+This lesson focuses on three questions:
 
-1. **Tác dụng phụ nào đã xảy ra?** DB update, cache, file, network request, event delivery, metrics, field mutable?
-2. **Ai có trách nhiệm đảm bảo tính nguyên tử?** Advice, tài nguyên giao dịch, domain service hay workflow phối hợp nhiều hệ thống?
-3. **Caller thực sự được hứa điều gì?** Trả result, ném exception, trạng thái sau lỗi, khả năng retry, idempotency và quyền quan sát?
+1. **Which side effects occurred?** DB updates, caches, files, network requests, event deliveries, metrics, mutable fields?
+2. **Who is responsible for atomicity?** Advice, transactional resources, domain services, or multi-system coordination workflows?
+3. **What is the caller actually promised?** Return value, thrown exception, post-failure state, retryability, idempotency, and observability?
 
-Không có một “atomicity mặc định của AOP”. Around advice có thể đặt ranh giới transaction hoặc điều phối bù trừ, nhưng phải có **cơ chế tài nguyên thực sự** để đảm bảo thuộc tính được tuyên bố.
+There is no "default AOP atomicity". Around advice can establish a transaction boundary or orchestrate compensation, yet there must be a **real resource mechanism** guaranteeing the claimed property.
 
-## 2. Các thuật ngữ cốt lõi
+## 2. Core Terminology
 
-| Thuật ngữ | Diễn giải |
+| Term | Interpretation |
 | --- | --- |
-| **Side effect** | Thay đổi quan sát được ngoài giá trị trả về thuần của hàm |
-| **Join point** | Vị trí/sự kiện chương trình mà mô hình AOP cho phép can thiệp |
-| **Advice** | Hành vi trước, sau, khi lỗi hoặc bao quanh một điểm được chọn |
-| **Proceed** | Thao tác chuyển tiếp từ around advice sang lớp bên trong/target, theo API của engine |
-| **Atomicity** | Một tập thay đổi nằm trong ranh giới được áp dụng như một đơn vị theo bảo đảm đã xác định |
-| **Commit** | Thời điểm cơ chế lưu trữ/giao dịch xác nhận trạng thái đã được ghi nhận |
-| **Rollback** | Hủy thay đổi chưa được commit trong phạm vi giao dịch hỗ trợ |
-| **Compensation** | Một thao tác nghiệp vụ mới bù lại tác dụng đã xảy ra |
-| **Idempotency** | Lặp lại cùng logical request không nhân đôi hiệu quả đã được định nghĩa |
-| **Unknown outcome** | Caller chưa xác định được commit đã xảy ra hay chưa |
-| **Transactional outbox** | Ghi ý định phát event cùng transaction với thay đổi dữ liệu tại một DB |
-| **Audit event** | Sự kiện quan sát có nghĩa cụ thể như attempted, committed, delivered |
-| **Exception safety** | Mức bảo toàn trạng thái/invariant khi thao tác ném lỗi |
+| **Side effect** | Observable change beyond a function's pure return value |
+| **Join point** | Program location/event where the AOP model allows interception |
+| **Advice** | Behavior running before, after, on error, or around a selected point |
+| **Proceed** | Forwarding action from around advice to the inner layer/target, per engine API |
+| **Atomicity** | A set of changes within a boundary applied as a single unit under a defined guarantee |
+| **Commit** | Moment the storage/transaction mechanism confirms changes are recorded |
+| **Rollback** | Discarding uncommitted changes within a supporting transaction's scope |
+| **Compensation** | A new business action offsetting effects that already occurred |
+| **Idempotency** | Repeating the same logical request does not duplicate its defined effect |
+| **Unknown outcome** | Caller cannot determine whether a commit occurred or not |
+| **Transactional outbox** | Recording event-publish intent in the same DB transaction as data changes |
+| **Audit event** | Observation event with specific meaning such as attempted, committed, delivered |
+| **Exception safety** | Level of state/invariant preservation when an operation throws |
 
-**Tác dụng phụ không nhất thiết có hại**: ghi audit, cập nhật giao dịch và gửi thông báo là nhu cầu thật. Rủi ro đến từ việc gắn sai **thời điểm và phạm vi** cho một hiệu quả, rồi diễn giải `return/throw` thành lời bảo đảm không tồn tại.
+**Side effects are not inherently harmful**: writing audits, updating transactions, and sending notifications are real needs. The risk comes from attaching the wrong **timing and scope** to an effect, and then interpreting `return/throw` as a guarantee that does not exist.
 
-### 2.1. Các loại tác dụng phụ điển hình
+### 2.1. Typical Categories of Side Effects
 
-- **Trong heap:** tăng counter, sửa field, thêm vào collection, cập nhật static cache.
-- **Tài nguyên local:** ghi file, đóng/mở socket, khóa, thread, subscription.
-- **Lưu trữ nghiệp vụ:** insert/update/delete bản ghi, đổi số dư, đặt trạng thái đơn.
-- **Hệ thống khác:** HTTP call, gửi email/SMS, cổng thanh toán, message broker.
-- **Quan sát:** ghi log, audit, metrics, trace, phát thông báo.
-- **Điều khiển luồng:** retry khiến mục tiêu chạy nhiều lần, cache không gọi target, fallback biến lỗi thành return thành công.
+- **In-heap:** incrementing counters, mutating fields, adding to collections, updating static caches.
+- **Local resources:** writing files, opening/closing sockets, locks, threads, subscriptions.
+- **Business storage:** inserting/updating/deleting records, changing balances, setting order states.
+- **External systems:** HTTP calls, emails/SMS, payment gateways, message brokers.
+- **Observability:** logs, audits, metrics, traces, notifications.
+- **Control flow:** retries causing multiple target runs, caches skipping the target, fallbacks turning errors into success returns.
 
-Tác dụng phụ cuối cùng cũng có thể được tạo bởi chính **advice**, không chỉ target.
+These final side effects can also be produced by the **advice itself**, not just the target.
 
-## 3. Atomicity không giống isolation, durability hay idempotency
+## 3. Atomicity Is Not Isolation, Durability, or Idempotency
 
-Không được gọi tất cả các phẩm chất sau bằng từ “nguyên tử”:
+Do not lump all of the following properties under the word "atomic":
 
-| Thuộc tính | Hợp đồng | Không chứng minh |
+| Property | Contract | What It Does Not Prove |
 | --- | --- | --- |
-| **Atomicity** | Các thay đổi trong phạm vi commit cùng nhau hoặc không thay đổi theo contract | Không tự bao các resource bên ngoài phạm vi |
-| **Consistency** | Invariant miền vẫn hợp lệ | Không thay thế validation đúng |
-| **Isolation** | Các thao tác đồng thời không tạo quan sát trái mức cô lập đã hứa | Atomic commit chưa chắc serializable |
-| **Durability** | Thay đổi đã commit tồn tại qua những sự cố được bảo đảm | State RAM và Java lock không tự bền vững |
-| **Idempotency** | Lặp logical request không nhân đôi kết quả được định nghĩa | Không có nghĩa operation thực thi vật lý đúng một lần |
-| **Compensation** | Thêm một nghiệp vụ bù trạng thái | Không tương đương undo atomically/invisibly |
+| **Atomicity** | Changes inside the commit scope succeed together or none apply per contract | Does not automatically include out-of-scope resources |
+| **Consistency** | Domain invariants remain valid | Does not replace proper validation |
+| **Isolation** | Concurrent operations do not expose observations violating the promised isolation level | Atomic commit is not necessarily serializable |
+| **Durability** | Committed changes survive guaranteed failures | RAM state and Java locks are not durable |
+| **Idempotency** | Repeating a logical request does not duplicate the defined result | Does not mean the operation physically ran only once |
+| **Compensation** | Adding a business action that offsets state | Not equivalent to undoing atomically/invisibly |
 
-Một `synchronized` method giúp nhiều thread vào cùng object theo một thứ tự có kiểm soát, nhưng **không tạo transaction database, không rollback ghi trước đó khi throw và không bảo vệ nhiều node**.
+A `synchronized` method coordinates multiple threads entering the same object, yet **does not create a database transaction, does not roll back prior writes on throw, and does not protect across multiple nodes**.
 
-Nếu nói “cập nhật số dư và audit là atomic”, phải hỏi **chúng nằm cùng database transaction nào, cùng object snapshot nào, hay chỉ cùng một Java call stack?** Chỉ trường hợp có cơ chế liên kết thực sự mới có bảo đảm.
+If someone claims "updating balance and audit is atomic", ask **which database transaction they share, which object snapshot they share, or whether they merely share a Java call stack?** Only an actual binding mechanism delivers a guarantee.
 
-## 4. Ngoại lệ qua advice không tự undo tác dụng phụ
+## 4. Exceptions Across Advice Do Not Undo Side Effects
 
-Một chuỗi minh họa:
+Illustrative chain:
 
 ~~~text
 Caller
   |
-  +-> BEFORE: ghi "attempted"
+  +-> BEFORE: record "attempted"
        |
-       +-> AROUND: mở scope
+       +-> AROUND: open scope
              |
              +-> TARGET: mutate state
                    |
                    +-> throw error
              |
-             +-> AFTER_THROWING: ghi failure
+             +-> AFTER_THROWING: record failure
        |
   +-> FINALLY: close scope
 Caller <- exception
 ~~~
 
-Trong chuỗi này có thể tồn tại ít nhất **ba tác dụng phụ**: audit attempted, mutation của target và event failure. Nếu target ném lỗi, chúng **không tự biến mất**.
+In this chain, at least **three side effects** may exist: `attempted` audit, target mutation, and `failure` event. When the target throws, they **do not vanish automatically**.
 
-**After-throwing** có thể biết exceptional completion ở một ranh giới, nhưng không có cơ chế thần kỳ để đảo ngược DB write, external HTTP call hay email đã gửi.
+**After-throwing** can learn of exceptional completion at a boundary, yet has no magic mechanism to reverse DB writes, external HTTP calls, or sent emails.
 
-**Finally** thường phù hợp để giải phóng lock, restore ThreadLocal hoặc đóng resource. Nó cũng **không tự là rollback**. Nếu `close()` tự ném lỗi, caller có thể thấy lỗi cleanup thay vì nguyên nhân từ nghiệp vụ.
+**Finally** is generally suited for releasing locks, restoring `ThreadLocal`, or closing resources. It is also **not automatically a rollback**. If `close()` itself throws, the caller may see the cleanup error instead of the business root cause.
 
-### 4.1. Before advice gây tác dụng phụ
+### 4.1. Before Advice Producing Side Effects
 
-Nếu `before` ghi `ORDER_SUCCESS` trước khi mục tiêu chạy, event không phản ánh sự thật khi target throw. Nếu nó ghi `ORDER_ATTEMPTED`, ý nghĩa có thể đúng. **Tên và phase của event phải phản ánh thời điểm xảy ra**, không suy diễn từ dự đoán outcome.
+If `before` records `ORDER_SUCCESS` before the target runs, the event is false when the target throws. If it records `ORDER_ATTEMPTED`, the meaning may be accurate. **Event names and phases must reflect when the event occurs**, not assume a predicted outcome.
 
-### 4.2. After-returning chưa chắc là sau commit
+### 4.2. After-Returning Is Not Necessarily Post-Commit
 
-Một target return result bình thường nhưng outer transaction wrapper chưa commit. Nếu after-returning advice ghi `BUSINESS_COMMITTED` trước outer commit, event có thể bị sai nếu commit thất bại.
+A target returns a normal result while an outer transaction wrapper has not committed yet. If an after-returning advice logs `BUSINESS_COMMITTED` before the outer commit, the event will be false if the commit fails.
 
-Ngược lại, một advice nằm **ngoài** transaction wrapper có thể chạy sau commit; nếu nó gửi external audit và lỗi, caller nhìn thấy exception **sau khi nghiệp vụ đã commit**.
+Conversely, an advice **outside** the transaction wrapper runs after commit; if it sends an external audit and fails, the caller sees an exception **after business state has committed**.
 
-### 4.3. After-throwing chưa chắc luôn được vào
+### 4.3. After-Throwing Is Not Guaranteed to Be Reached
 
-Inner around advice có thể catch target exception và return fallback, khiến outer advice thấy normal return. Do đó một outer after-throwing không nhất thiết chạy dù target đã thất bại; điều này phụ thuộc **ranh giới quan sát**.
+An inner around advice can catch the target's exception and return a fallback, making outer advice see a normal return. Thus an outer after-throwing does not necessarily run even though the target failed; this depends on the **observation boundary**.
 
-### 4.4. Return trong finally rất nguy hiểm
+### 4.4. `return` Inside `finally` Is Very Dangerous
 
 ~~~java
 try {
     throw new IllegalStateException("business failed");
 } finally {
-    // Không trả result ở đây: return sẽ che lỗi trước đó.
+    // Do not return a result here: returning will mask the earlier error.
 }
 ~~~
 
-Đây là fragment minh họa chưa phải chương trình độc lập. Nếu `finally` có `return` hoặc ném exception mới, kết quả caller nhận có thể khác hẳn lỗi gốc.
+This is an illustrative fragment, not a standalone program. If `finally` executes a `return` or throws a new exception, the result the caller receives can diverge completely from the original error.
 
-## 5. Các mức bảo đảm an toàn khi ném ngoại lệ
+## 5. Exception-Safety Guarantee Levels
 
-Có thể mô tả bốn mức:
+Four levels can be described:
 
-1. **No guarantee:** khi lỗi, state có thể không hợp lệ hoặc không biết đã xảy ra những gì.
-2. **Basic guarantee:** invariant tối thiểu và ownership còn hợp lệ; state có thể thay đổi.
-3. **Strong guarantee:** trong phạm vi xác định, thao tác lỗi không để lại thay đổi quan sát; tương tự một “commit hoặc không gì cả” ở phạm vi ấy.
-4. **No-throw guarantee:** thao tác không để exception thoát ra theo hợp đồng của nó.
+1. **No guarantee:** on error, state may be invalid or what happened may be unknown.
+2. **Basic guarantee:** minimal invariants and ownership remain valid; state may have changed.
+3. **Strong guarantee:** within a defined scope, a failed operation leaves no observable state changes; like an "all or nothing" within that scope.
+4. **No-throw guarantee:** the operation does not let exceptions escape per its contract.
 
-Không tự gán bất cứ mức nào cho một AOP engine. Mỗi advice phải được thiết kế:
+Never ascribe any of these levels automatically to an AOP engine. Every advice must be designed:
 
-- Một metrics observer có thể đặt mục tiêu **không ảnh hưởng kết quả nghiệp vụ** khi sink metrics lỗi.
-- Một authorization advice có thể chọn **fail-closed** khi không xác thực được.
-- Một transaction advice có thể cung cấp rollback cho tài nguyên được **enlist** đúng, không cho tất cả side effects ngoài transaction.
-- Một around retry có thể làm target chạy nhiều lần: strong guarantee cho mỗi attempt **không tự đủ** nếu retry lặp external side effects.
+- A metrics observer may aim **not to affect the business outcome** when the metrics sink fails.
+- An authorization advice may choose **fail-closed** when permissions cannot be verified.
+- A transaction advice can provide rollback for properly **enlisted** resources, not for all non-transactional side effects.
+- A retry around advice can run the target multiple times: a per-attempt strong guarantee is **not enough** if retries repeat external side effects.
 
-Một invariant cơ bản cho advice chỉ quan sát là: **caller result/exception và business execution count vẫn theo hợp đồng**, trừ những side effects quan sát có chủ đích.
+A baseline invariant for observation-only advice is: **caller result/exception and business execution count still follow the contract**, aside from intentional observational side effects.
 
-## 6. Nhìn theo vị trí phát sinh lỗi
+## 6. Looking by Where the Failure Occurs
 
-| Vị trí lỗi | Target có thể đã chạy? | Side effects có thể tồn tại? |
+| Failure Point | Could Target Have Run? | Could Side Effects Exist? |
 | --- | --- | --- |
-| Trước `proceed` | Chưa, nếu around chưa chuyển tiếp | Có thể từ before advice |
-| Trong target trước mutation | Có | Có thể từ outer advice |
-| Trong target sau mutation | Có | Rất có thể cả business mutation |
-| Inner around ném sau target return | Đã có thể chạy thành công | Có thể target đã commit |
-| Outer audit sink ném sau commit | Có thể đã commit | Business effect và audit intent có thể tồn tại |
-| `finally` close ném | Tùy đường trước đó | Cleanup exception có thể che outcome |
-| Network timeout khi commit | Không chắc caller biết | Có thể đã commit hoặc chưa |
-| Future completes exceptionally sau method return | Method đã return | Async side effects có thể đã xảy ra một phần |
+| Before `proceed` | Not yet, if around has not forwarded | Possibly from before advice |
+| Inside target before mutation | Yes | Possibly from outer advice |
+| Inside target after mutation | Yes | Very likely including business mutation |
+| Inner around throws after target return | Already ran successfully | Target may have committed |
+| Outer audit sink throws after commit | May have committed | Business effect and audit intent may exist |
+| `finally` close throws | Depends on prior path | Cleanup exception may mask outcome |
+| Network timeout on commit | Caller uncertain | May or may not have committed |
+| Future completes exceptionally after method return | Method already returned | Async side effects may have partially occurred |
 
-Không thể viết logic `catch (Exception e) { retry(); }` an toàn nếu không phân loại **lỗi và thời điểm commit**.
+You cannot safely write `catch (Exception e) { retry(); }` without classifying **the error and the commit point**.
 
-## 7. Around advice và `proceed()` thay đổi số lần tác dụng phụ
+## 7. Around Advice and `proceed()` Alter Side-Effect Counts
 
-Một around advice có thể:
+An around advice can:
 
-- Gọi `proceed` **một lần**: thông thường target chạy một lần nếu không có wrapper bên trong điều khiển thêm.
-- **Không gọi**: cache hit, authorization deny hoặc circuit breaker short-circuit, target có thể không chạy.
-- Gọi **nhiều lần**: retry/fan-out hoặc bug có thể làm side effects lặp.
-- Catch rồi return fallback: caller có vẻ thành công dù target trước đó có thể đã sửa state rồi throw.
-- Transform exception/result: thay hợp đồng mà caller quan sát.
+- Call `proceed` **once**: normally the target runs once unless an inner wrapper controls otherwise.
+- **Skip calling it**: cache hit, authorization deny, or circuit-breaker short-circuit; the target may not run.
+- Call **multiple times**: retry/fan-out or bugs can repeat side effects.
+- Catch and return a fallback: caller appears to succeed even though the target may have mutated state before throwing.
+- Transform exception/result: changes the contract observed by the caller.
 
-Ví dụ:
+Example:
 
 ~~~text
 RETRY around
@@ -178,9 +178,9 @@ RETRY around
   attempt #2 -> TARGET commits again?
 ~~~
 
-Nếu operation không idempotent, số lần gọi `proceed` có thể gây trùng thanh toán hoặc trùng bản ghi. Retry không phải một thao tác “chỉ thêm log”; nó thay luồng chạy và cần kiểm tra idempotency.
+If the operation is not idempotent, calling `proceed` multiple times can cause duplicate charges or duplicate records. Retry is not "just adding logging"; it alters execution flow and requires checking idempotency.
 
-### 7.1. Transaction wrapper giả định
+### 7.1. Hypothetical Transaction Wrapper
 
 ~~~text
 beginTransaction
@@ -195,28 +195,28 @@ finally:
     releaseResources
 ~~~
 
-Đây là **pseudocode**, không phải API hoặc recipe đúng cho mọi bộ máy giao dịch. Cần xét những trường hợp:
+This is **pseudocode**, not a valid API or recipe for every transaction engine. Consider these cases:
 
-- Target có dùng **cùng connection/transaction** hay không.
-- Commit thất bại làm state unknown.
-- Rollback cũng có thể thất bại.
-- Nested transactions hoặc savepoints có semantic nào.
-- Side effects ngoài transaction đã xảy ra chưa.
-- Advice order khiến audit trong hay ngoài transaction.
+- Whether the target uses the **same connection/transaction**.
+- Commit failure leaves state unknown.
+- Rollback itself can also fail.
+- Semantics of nested transactions or savepoints.
+- Whether non-transactional side effects already happened.
+- Whether advice ordering puts audit inside or outside the transaction.
 
-Chỉ vì mã trông như `begin/proceed/commit` không có nghĩa atomicity đã tồn tại.
+Code looking like `begin/proceed/commit` does not prove atomicity exists.
 
-## 8. Ví dụ Java 17: khẳng định lỗi không tự rollback
+## 8. Java 17 Example: Demonstrating Exceptions Do Not Auto-Rollback
 
-Ví dụ bên dưới là chương trình **chạy độc lập bằng Java 17** không cần thư viện ngoài và **không mô phỏng rằng nó đã weave bytecode**. Nó kiểm thử ba cấp độ khác nhau:
+The example below is a **standalone Java 17** program with no external libraries and **does not pretend to perform bytecode weaving**. It tests three different levels:
 
-1. **Unsafe mutation:** state thay đổi rồi target ném exception; caller thấy lỗi nhưng tác dụng phụ còn.
-2. **In-memory snapshot publication:** chuẩn bị state mới rồi công bố cùng lúc `balance`, `idempotency keys` và `audit events` của một object dưới lock; lỗi trước publication không thay state.
-3. **External side effect ngoài commit:** external audit sink lỗi sau khi Ledger đã cập nhật nội bộ; caller nhận lỗi nhưng dữ liệu nghiệp vụ vẫn ở trạng thái đã commit **trong RAM**.
+1. **Unsafe mutation:** state mutates and then the target throws an exception; the caller sees an error yet side effects remain.
+2. **In-memory snapshot publication:** prepares new state and publishes `balance`, `idempotency keys`, and `audit events` of one object together under a lock; errors prior to publication do not alter state.
+3. **External side effect outside commit:** an external audit sink fails after `Ledger` updated internally; the caller receives an error while business data remains committed **in RAM**.
 
-**Ranh giới chính xác:** snapshot trên heap và `synchronized` minh họa atomic publication với những người quan sát qua object Ledger; không bảo đảm **durability sau khi process crash**, không bảo đảm **distributed atomicity** với remote sink và không phải database transaction.
+**Exact boundary:** heap snapshots and `synchronized` demonstrate atomic publication to observers reading through the `Ledger` object; they do **not** guarantee **durability across process crashes**, **distributed atomicity** with remote sinks, or database transactions.
 
-Tạo file `AdviceAtomicityDemo.java`:
+Create the file `AdviceAtomicityDemo.java`:
 
 ~~~java
 import java.util.ArrayList;
@@ -340,14 +340,14 @@ public final class AdviceAtomicityDemo {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac --release 17 -encoding UTF-8 AdviceAtomicityDemo.java
 java AdviceAtomicityDemo
 ~~~
 
-Đầu ra **đã kiểm chứng bằng biên dịch và chạy thực**:
+Output **verified by compiling and running**:
 
 ~~~text
 UNSAFE balance=10 audit=1 after exception
@@ -361,68 +361,68 @@ RETRY duplicate:B-2 balance=15 internalAudit=2
 ALL ASSERTIONS PASSED
 ~~~
 
-### 8.1. Nhánh unsafe: exception nhưng state đã đổi
+### 8.1. Unsafe Branch: Exception Yet State Changed
 
-`UnsafeState.runThenFail()` ghi audit và tăng balance trước khi ném `IllegalStateException`. Caller bắt đúng lỗi nhưng balance vẫn là `10`. Đây là bằng chứng thực tế rằng **throw không tự rollback**.
+`UnsafeState.runThenFail()` records the audit and increases `balance` before throwing `IllegalStateException`. The caller catches the expected error, yet `balance` remains `10`. This is concrete proof that **throwing does not auto-rollback**.
 
-### 8.2. Lỗi trước commit giả lập
+### 8.2. Simulated Pre-Commit Failure
 
-`Ledger.submit("A-1",10,true)` kiểm validation, sau đó ném `planned failure` **trước khi xây và công bố snapshot mới**. Vì thế `balance=0` và audit events trống.
+`Ledger.submit("A-1",10,true)` checks validation, then throws `planned failure` **before building and publishing the new snapshot**. Therefore `balance=0` and audit events are empty.
 
-Đây là một bảo đảm strong ở **phạm vi state của Ledger** cho kịch bản đã xét. Nếu code đã gọi network hoặc sửa một resource khác trước thời điểm đó, snapshot commit không đảo ngược chúng.
+This is a strong guarantee **within `Ledger`'s state scope** for the tested scenario. If code had made a network call or modified another resource beforehand, the snapshot commit would not undo those.
 
-### 8.3. Công bố `balance` và audit trong một snapshot
+### 8.3. Publishing `balance` and Audit in One Snapshot
 
-`Ledger.submit` tạo hai copies `Map` và `List`, rồi đặt chúng cùng `balance` vào một `Snapshot`. Sự gán `state = new Snapshot(...)` xảy ra **một lần dưới synchronized monitor**; `view()` cũng dùng cùng monitor.
+`Ledger.submit` creates copies of `Map` and `List`, then places them along with `balance` into a single `Snapshot`. Assigning `state = new Snapshot(...)` happens **once under the `synchronized` monitor**; `view()` uses the same monitor.
 
-Bởi vậy caller đọc qua `Ledger.view()` sẽ thấy toàn bộ snapshot trước hoặc sau, chứ không thấy một balance mới kết hợp với danh sách audit cũ của cùng object. Điều này minh họa **atomic publication in-memory**, không phải disk durability hay DB ACID transaction.
+Consequently, callers reading via `Ledger.view()` see either the entire prior snapshot or the entire subsequent snapshot, never a new balance paired with an old audit list on the same object. This illustrates **in-memory atomic publication**, not disk durability or DB ACID transactions.
 
-### 8.4. Idempotency đơn giản
+### 8.4. Simple Idempotency
 
-Khi `A-1` được gửi lần hai với amount bằng `10`, Ledger trả `duplicate:A-1`, không tăng balance và không thêm audit. Với cùng key `A-1` nhưng amount `11`, Ledger trả lỗi `idempotency key conflict`.
+When `A-1` is submitted a second time with amount `10`, `Ledger` returns `duplicate:A-1`, does not increment `balance`, and adds no audit entry. With the same key `A-1` yet amount `11`, `Ledger` throws `idempotency key conflict`.
 
-Trong hệ thống thật, key phải được gắn với **logical operation, tenant/actor scope, request fingerprint và vòng đời lưu key**. Một map in-memory của một process không đủ cho restart hay nhiều node.
+In real systems, keys must be scoped to **logical operation, tenant/actor scope, request fingerprint, and key retention lifetime**. A single-process in-memory map does not suffice across restarts or multiple nodes.
 
-### 8.5. External audit failure sau commit
+### 8.5. External Audit Failure After Commit
 
-`Ledger.submit("B-2",5,false)` đã cập nhật state nội bộ; tiếp đó `sendToExternalAudit` cố tình ném `IllegalStateException`. Caller thấy lỗi external sink **sau khi balance là 15**.
+`Ledger.submit("B-2",5,false)` already updated internal state; next `sendToExternalAudit` intentionally throws `IllegalStateException`. The caller sees the external sink error **after `balance` is already 15**.
 
-Retry `B-2` với cùng key không cộng balance nữa, nhưng external event vẫn chưa được gửi thành công. Muốn tin cậy phải có cơ chế xử lý delivery độc lập như **durable outbox + publisher + consumer idempotency**, không chỉ bảo vệ phần nghiệp vụ.
+Retrying `B-2` with the same key does not add to `balance` again, yet the external event still has not been delivered. Reliability requires an independent delivery mechanism such as **durable outbox + publisher + consumer idempotency**, not merely protecting the business operation.
 
-### 8.6. Giới hạn ví dụ cần nhớ
+### 8.6. Example Limitations to Remember
 
-- Dữ liệu trong RAM **mất khi process chết**; `Snapshot` không thay thế database.
-- `synchronized` chỉ bảo vệ các lời gọi qua cùng object và monitor; không bao external sink.
-- `Map.copyOf`/`List.copyOf` tạo collection không cho sửa trực tiếp ở đây; kiểu `record` không bảo đảm mọi object graph luôn deep immutable.
-- Số dư kiểu `int` chỉ phục vụ minh họa; production cần domain money type, kiểm overflow và định dạng chính xác.
-- Test dùng một luồng, không kiểm throughput hay race đa node.
-- Hàm remote sink trong demo cố tình luôn lỗi để cho thấy post-commit failure; không phải client thật.
+- In-RAM data **is lost on process crash**; `Snapshot` does not replace a database.
+- `synchronized` protects only calls through the same object and monitor; it does not cover external sinks.
+- `Map.copyOf`/`List.copyOf` create collections unmodifiable at this level; a `record` does not guarantee every object graph is deeply immutable.
+- `int` balances are for illustration only; production needs domain money types, overflow checks, and exact formatting.
+- The test is single-threaded and does not test throughput or multi-node races.
+- The remote sink function in the demo intentionally always fails to show post-commit failures; it is not a real client.
 
-## 9. Tại sao bố trí advice liên quan transaction lại khó?
+## 9. Why Is Placing Transaction-Related Advice Hard?
 
-So hai thứ tự:
+Compare two orderings:
 
 ~~~text
 A: TRANSACTION( AUDIT( TARGET ) )
 B: AUDIT( TRANSACTION( TARGET ) )
 ~~~
 
-Trong A, audit nằm **bên trong wrapper transaction về mặt call stack**, nhưng chỉ thực sự tham gia transaction nếu nó dùng cùng resource/session/connection hoặc cơ chế enlistment được hỗ trợ. Trong B, audit bao ngoài transaction; code after của audit có thể chạy sau khi inner transaction đã commit.
+In A, audit sits **inside the transaction wrapper on the call stack**, yet participates in the transaction only if it uses the same resource/session/connection or a supported enlistment mechanism. In B, audit wraps the transaction; audit's after code can run after the inner transaction has committed.
 
-Do đó **nested precedence** rất quan trọng nhưng chưa đủ. Cần trả lời:
+Hence **nested precedence** matters but is not enough. You must answer:
 
-- Transaction thật được mở ở đâu?
-- Commit thực xảy ra ở đâu?
-- Audit ghi vào cùng cơ sở dữ liệu hay gửi HTTP khác?
-- Nếu audit ở trong transaction wrapper, có dùng đúng transaction context không?
-- Nếu audit gửi message trước commit, consumer có nhận một sự kiện chưa commit?
-- Nếu audit chạy sau commit và lỗi, caller nhận outcome gì?
-- Nếu retry bao ngoài transaction, có tạo mỗi attempt một transaction riêng không?
-- Nếu transaction bao ngoài retry, các attempts có share một transaction bị đánh dấu rollback-only không?
+- Where is the real transaction opened?
+- Where does the real commit happen?
+- Does audit write to the same database or send a separate HTTP request?
+- If audit is inside the transaction wrapper, does it use the right transaction context?
+- If audit sends a message before commit, might consumers see an uncommitted event?
+- If audit runs after commit and fails, what outcome does the caller receive?
+- If retry wraps transaction, does each attempt get its own transaction?
+- If transaction wraps retry, do attempts share a transaction marked rollback-only?
 
-Đừng áp một sơ đồ duy nhất cho mọi backend. Engine AOP chỉ quyết định đường can thiệp; semantics transaction nằm ở tài nguyên thực.
+Do not apply a single diagram to every backend. The AOP engine decides only interception paths; transaction semantics live in the actual resources.
 
-### 9.1. Một vòng lifecycle ý niệm
+### 9.1. A Conceptual Lifecycle Loop
 
 ~~~text
 begin unit of work
@@ -431,23 +431,23 @@ begin unit of work
   insert audit/outbox row in same transaction
 commit
   |
-  +-> publisher gửi event sau commit
+  +-> publisher sends event post-commit
 ~~~
 
-Đây là **mẫu kiến trúc**, không phải câu lệnh của một công nghệ cụ thể. Nếu business rows và outbox row cùng một transaction thực, chúng có thể commit/rollback cùng nhau theo bảo đảm của DB. Nhưng delivery tới broker/email **không nằm trong transaction DB** nếu không có cơ chế phối hợp riêng.
+This is an **architectural pattern**, not syntax of any specific technology. If business rows and the outbox row share a real transaction, they can commit/roll back together under the DB's guarantees. Still, delivery to a broker or email **is outside the DB transaction** without a dedicated coordination mechanism.
 
-## 10. Transactional outbox giải quyết điều gì?
+## 10. What Does the Transactional Outbox Solve?
 
-**Dual-write problem** xảy ra khi một operation phải vừa cập nhật database vừa phát event sang một hệ thống khác:
+The **dual-write problem** occurs when an operation must both update a database and emit an event to another system:
 
 ~~~text
 write DB
 publish message
 ~~~
 
-Nếu DB commit rồi publish lỗi, DB đã đổi nhưng message thiếu. Nếu publish trước commit, consumer có thể thấy event của dữ liệu cuối cùng rollback. Chỉ dùng `try/catch` không loại bỏ được cả hai rủi ro.
+If the DB commits and publishing fails, the DB changed while the message is missing. If publishing occurs before commit, consumers may observe events for data that ultimately rolls back. Simply using `try/catch` eliminates neither risk.
 
-Một phương án là:
+One approach is:
 
 ~~~text
 BEGIN DB TRANSACTION
@@ -461,46 +461,46 @@ INDEPENDENT PUBLISHER:
    record/ack delivery progress
 ~~~
 
-Điểm mạnh: **business data và ý định publish được commit cùng một DB transaction**, nếu thật sự cùng phạm vi. Nhưng:
+Strength: **business data and publishing intent commit in the same DB transaction**, if truly within the same scope. However:
 
-- Publisher có thể crash sau khi gửi nhưng trước khi ghi ACK; sẽ **gửi lại**.
-- Consumer cần xử lý idempotent theo event ID hoặc business key thích hợp.
-- Event đã lưu ở outbox chưa có nghĩa remote effect đã diễn ra.
-- Cần theo dõi backlog, retry policy, dead letters, ordering và poison messages.
-- Không tự tuyên bố exactly-once end-to-end chỉ vì có outbox.
-- Giao dịch có thể có **unknown commit outcome**, cần kiểm chứng qua key/state trước khi retry.
-- Một notification đã gửi khó “hoàn tác” chỉ bằng rollback DB.
+- The publisher may crash after sending yet before recording ACK; it will **re-send**.
+- Consumers must handle idempotency by event ID or appropriate business key.
+- An event stored in the outbox does not mean the remote effect has occurred yet.
+- Backlogs, retry policies, dead letters, ordering, and poison messages must be monitored.
+- Do not claim end-to-end exactly-once merely because an outbox exists.
+- Transactions can have an **unknown commit outcome**, requiring key/state verification before retrying.
+- A sent notification cannot easily be "undone" merely via a DB rollback.
 
-Nếu một audit là điều kiện bắt buộc của commit, việc ghi **audit intent** cùng transaction là lựa chọn cần cân nhắc. Việc gửi external audit thực có thể là **eventual delivery**, với độ trễ và đường khôi phục được thiết kế.
+If an audit is a mandatory condition of commit, persisting **audit intent** in the same transaction is worth considering. Actual external audit delivery can be **eventual delivery**, with designed latency and recovery paths.
 
-## 11. Compensation khác rollback
+## 11. Compensation Differs from Rollback
 
-Rollback thông thường đảo/hủy **các thay đổi chưa được commit trong cùng transaction hỗ trợ**. **Compensation** là một hành động nghiệp vụ mới nhằm bù hậu quả **đã xảy ra**.
+Normal rollback cancels/discards **uncommitted changes within a supporting transaction**. **Compensation** is a new business action designed to offset consequences **that already happened**.
 
-Ví dụ:
+Example:
 
 ~~~text
-reserve inventory  -> thành công
-charge account     -> thất bại
+reserve inventory  -> succeeded
+charge account     -> failed
 release inventory  -> compensation
 ~~~
 
-Trong khoảng giữa hai việc, hàng hóa có thể đã được giữ chỗ. `release inventory` có thể lỗi, cần retry hoặc đối soát. Nó không phải “quay về quá khứ”: audit/log và tác động lên bên ngoài có thể đã xảy ra.
+In between the two steps, inventory may have been held. `release inventory` itself can fail, requiring retries or reconciliation. It is not "rewinding time": audits/logs and external effects may already have occurred.
 
-Một `after-throwing` advice có thể kích hoạt compensation, nhưng phải quản lý:
+An `after-throwing` advice can trigger compensation, yet must manage:
 
-- Biết bước nào đã commit thành công.
-- Idempotency của action và compensation.
-- Số lần retry/bộ đếm/timeout.
-- Trạng thái `PENDING_COMPENSATION` hoặc `MANUAL_REVIEW` khi bù thất bại.
-- Giữ lại causal chain của exception gốc và lỗi bù.
-- Không tuyên bố toàn workflow đã atomic chỉ vì gọi một hàm `undo`.
+- Knowing which steps actually committed.
+- Idempotency of both actions and compensations.
+- Retry counts, counters, and timeouts.
+- States like `PENDING_COMPENSATION` or `MANUAL_REVIEW` when compensation fails.
+- Preserving the causal chain of the original exception and compensation errors.
+- Avoiding claiming the whole workflow was atomic merely by calling an `undo` function.
 
-Đặc biệt với thanh toán, “refund” có thể là giao dịch mới với thời gian xử lý và phí, không tương đương giao dịch chưa từng xảy ra.
+Especially in payments, a "refund" can be a separate transaction with its own settlement timing and fees, not equivalent to the original transaction never having occurred.
 
-## 12. Retry và lỗi “không biết đã commit hay chưa”
+## 12. Retries and "Unknown Whether Committed" Errors
 
-Một request remote có thể commit nhưng client nhận timeout **trước khi ACK về**:
+A remote request can commit while the client times out **before receiving the ACK**:
 
 ~~~text
 Client          Remote service
@@ -512,60 +512,60 @@ Client          Remote service
    |<--- timeout -----|
 ~~~
 
-Nếu around advice retry mù, remote service có thể thực hiện **hai lần** cùng một logical operation.
+If an around advice retries blindly, the remote service may execute the same logical operation **twice**.
 
-Các chiến lược:
+Strategies:
 
-1. Tạo **idempotency key** nhất quán trước mọi attempt của cùng logical operation.
-2. Tại nơi commit, lưu key và outcome cùng transaction đủ mạnh, dùng uniqueness/concurrency control.
-3. Nếu ACK mất, truy vấn trạng thái/outcome theo key hoặc retry idempotently.
-4. Phân biệt cùng key **cùng payload** với cùng key **khác payload**.
-5. Không retry validation/authorization failure như transient server error.
-6. Giới hạn attempts, backoff và deadline.
-7. Đối với external audit delivery, retry delivery **độc lập với business operation** khi phù hợp.
+1. Generate a consistent **idempotency key** before all attempts of the same logical operation.
+2. At the commit point, store the key and outcome in a sufficiently strong transaction using uniqueness/concurrency controls.
+3. If the ACK is lost, query status/outcome by key or retry idempotently.
+4. Distinguish same key **same payload** from same key **different payload**.
+5. Do not retry validation/authorization failures as transient server errors.
+6. Enforce attempt limits, backoff, and deadlines.
+7. For external audit delivery, retry delivery **independently of the business operation** when appropriate.
 
-### 12.1. Cần xác định key scope
+### 12.1. Scope the Key Properly
 
-Ví dụ một key đơn giản `request-123` có thể va chạm giữa hai tenants nếu không namespace phù hợp. Trong production, nên xét `tenant`, `actor/authority`, `operationType`, fingerprint/payload hash, trạng thái pending/committed và thời hạn giữ key.
+For instance, a simple key `request-123` can collide between two tenants unless properly namespaced. In production, consider `tenant`, `actor/authority`, `operationType`, payload fingerprint/hash, pending/committed state, and key retention duration.
 
-Với hai requests đồng thời mang cùng key, chỉ kiểm key trong một `HashMap` trên từng JVM là chưa đủ nếu ứng dụng chạy nhiều nodes. Có thể cần database unique constraint, compare-and-set hoặc cơ chế phối hợp có hợp đồng cụ thể.
+With two concurrent requests sharing the same key, checking a per-JVM `HashMap` is insufficient if the application runs across multiple nodes. A database unique constraint, compare-and-set, or coordination mechanism with an explicit contract may be required.
 
-### 12.2. Không đánh đồng retry với double weaving
+### 12.2. Do Not Confuse Retry with Double Weaving
 
-Một lời around advice có thể được vào một lần nhưng gọi `proceed` nhiều lần; target chạy nhiều attempts. Đây không nhất thiết là double instrumentation. Dùng các counters độc lập: `logicalRequests`, `attempts`, `businessExecutions`, `businessCommits`, `adviceEntries`.
+An around advice can be entered once and call `proceed` multiple times; the target executes multiple attempts. This is not necessarily double instrumentation. Maintain separate counters: `logicalRequests`, `attempts`, `businessExecutions`, `businessCommits`, `adviceEntries`.
 
-## 13. Short-circuit, cache và side effects
+## 13. Short-Circuiting, Caching, and Side Effects
 
-Một cache advice có thể return mà **không gọi `proceed`**. Do đó target không chạy trên đường ấy, nhưng advice ngoài cache vẫn có thể ghi audit/metrics.
+A cache advice may return **without calling `proceed`**. Thus the target does not run on that path, yet advices outside the cache can still record audits/metrics.
 
-Cần định nghĩa event:
+Define events precisely:
 
-| Tên sự kiện | Ý nghĩa đúng |
+| Event Name | Accurate Meaning |
 | --- | --- |
-| `REQUEST_ATTEMPTED` | Caller thử thực hiện thao tác |
-| `REQUEST_DENIED` | Policy từ chối |
-| `CACHE_HIT` | Phục vụ dữ liệu từ cache, không nhất thiết chạy target |
-| `TARGET_RETURNED` | Method target hoàn tất bình thường |
-| `BUSINESS_COMMITTED` | Hiệu quả nghiệp vụ đã commit ở ranh giới xác định |
-| `DELIVERY_ENQUEUED` | Ý định gửi đã lưu, chưa hứa remote nhận |
-| `DELIVERY_CONFIRMED` | Đã có ACK theo hợp đồng bên nhận, chưa tự đủ để chứng minh exactly-once side effects |
+| `REQUEST_ATTEMPTED` | Caller attempted the operation |
+| `REQUEST_DENIED` | Policy rejected it |
+| `CACHE_HIT` | Served from cache, target not necessarily invoked |
+| `TARGET_RETURNED` | Target method completed normally |
+| `BUSINESS_COMMITTED` | Business effect committed at the defined boundary |
+| `DELIVERY_ENQUEUED` | Delivery intent saved; remote receipt not yet promised |
+| `DELIVERY_CONFIRMED` | ACK received per receiver contract; insufficient alone to prove exactly-once side effects |
 
-Nếu audit cần ghi **mỗi API request**, nên đặt sao cho cache hit vẫn được quan sát. Nếu audit cần ghi **mỗi business commit**, đừng ghi lại commit event chỉ vì cache trả kết quả cũ.
+If auditing must record **every API request**, place it so cache hits are observed. If auditing must record **every business commit**, do not emit a commit event just because the cache returned stale/cached data.
 
-Tương tự, authorization cần bao mọi đường truy cập dữ liệu quan trọng: cache hit không được bypass quyền chỉ vì cache nằm ngoài lớp kiểm soát.
+Similarly, authorization must cover every critical data-access path: a cache hit must not bypass permissions simply because the cache sits outside the authorization guard.
 
-## 14. Async: method return không bằng task completion
+## 14. Async: Method Return Does Not Equal Task Completion
 
-Một method Java có thể trả một `CompletableFuture` chưa hoàn tất. Advice `after-returning` ở ranh giới method có thể chạy **trước** khi task commit hoặc throw.
+A Java method can return an incomplete `CompletableFuture`. An `after-returning` advice at the method boundary may execute **before** the task commits or throws.
 
 ~~~java
 CompletableFuture<String> future = startAsync();
 return future;
 ~~~
 
-Đoạn này là ví dụ không độc lập vì `startAsync()` chưa được định nghĩa.
+This snippet is non-standalone because `startAsync()` is undefined.
 
-Nếu audit cần biết **completion của tác vụ**, phải gắn vào lifecycle của Future/task:
+If auditing needs **task completion**, attach to the lifecycle of the Future/task:
 
 ~~~java
 future.whenComplete((value, error) -> {
@@ -574,89 +574,89 @@ future.whenComplete((value, error) -> {
 });
 ~~~
 
-Hai hàm `recordCompletion` và `recordFailure` là pseudocode chưa được định nghĩa. Cần xem semantics callback, cancellation, exceptional completion, thread switching và lỗi của chính callback.
+`recordCompletion` and `recordFailure` are undefined pseudocode functions. Account for callback semantics, cancellation, exceptional completion, thread switching, and errors thrown by the callback itself.
 
-**Đặc biệt:** task có thể đã phát external side effect rồi caller cancel Future, vì cancellation không phải phép undo mọi network operation. Một advice dùng `finally` khi method return cũng **không** kéo dài transaction tự động đến khi task thật hoàn tất.
+**In particular:** the task may already have issued external side effects before the caller cancels the Future, because cancellation does not undo all network operations. Using `finally` in advice upon method return also **does not** automatically extend a transaction until the task truly completes.
 
-## 15. Concurrency và phạm vi isolation
+## 15. Concurrency and Isolation Scopes
 
-Một `synchronized` quanh thao tác đọc/cập nhật trong **một object** có thể giúp đồng bộ đúng giữa các thread gọi cùng object. Nhưng:
+A `synchronized` block around reads/updates on **one object** can properly synchronize threads invoking that same object. However:
 
-- Nó không đồng bộ các JVM/process khác.
-- Nó không tạo tính bền vững qua crash.
-- Nó không bảo vệ network calls hoặc database transaction ở tài nguyên khác.
-- Một ThreadLocal transaction context **không tự lan truyền qua mọi executor/async callback**.
-- Nếu target dùng connection khác không enlist, outer transaction có thể không bao được ghi của target.
+- It does not synchronize across other JVMs/processes.
+- It does not provide crash durability.
+- It does not protect network calls or database transactions on other resources.
+- A `ThreadLocal` transaction context **does not automatically propagate across all executors/async callbacks**.
+- If the target uses another non-enlisted connection, an outer transaction may not encompass the target's writes.
 
-Các lỗi concurrency cần test:
+Concurrency bugs to test for:
 
-- **Lost update** khi read-modify-write trên shared state.
-- **Duplicate key race** khi hai request cùng idempotency key tới đồng thời.
-- **Cache stampede** khi nhiều threads cùng miss một key và gọi target nhiều lần.
-- **Write skew** nếu ràng buộc dữ liệu trải nhiều rows dưới isolation không phù hợp.
-- **Deadlock** nếu hai advices khóa resources theo thứ tự ngược.
-- **Duplicate event delivery** nếu publisher retry sau khi ACK thất lạc.
-- **Context leak** khi ThreadLocal không được restore/remove trong finally.
+- **Lost updates** during read-modify-write on shared state.
+- **Duplicate key races** when two requests with the same idempotency key arrive concurrently.
+- **Cache stampedes** when many threads miss a key simultaneously and invoke the target repeatedly.
+- **Write skew** if data constraints span multiple rows under insufficient isolation.
+- **Deadlocks** if two advices lock resources in opposite order.
+- **Duplicate event delivery** if a publisher retries after a lost ACK.
+- **Context leaks** when `ThreadLocal` is not restored/removed in `finally`.
 
-Không dùng test chỉ với một thread để kết luận hệ thống chịu tải đồng thời an toàn.
+Never conclude a system is safe under concurrent load from single-threaded tests alone.
 
-## 16. Exception propagation và lỗi advice có thể che lỗi gốc
+## 16. Exception Propagation and Advice Errors Masking Root Errors
 
-Nếu target ném `E1`, inner advice catch rồi ném `E2`, outer advice/caller có thể nhìn thấy `E2`. Nếu `E2` là lỗi sink metrics không liên quan, việc thay thế này có thể làm mất tín hiệu rollback/retry quan trọng.
+If the target throws `E1` and an inner advice catches it and throws `E2`, outer advices/callers may see `E2`. If `E2` is an unrelated metrics sink error, that substitution can drop critical rollback/retry signals.
 
-Các nguyên tắc:
+Principles:
 
-1. Advice chỉ quan sát nên ưu tiên **không làm đổi lỗi/result nghiệp vụ** trừ khi policy bắt buộc.
-2. Nếu chuyển exception, giữ causal chain khi phù hợp.
-3. Nếu cleanup cũng lỗi, đảm bảo hiểu primary/suppressed exception.
-4. Không `return` từ `finally` vì có thể che lỗi/result.
-5. Không catch mọi `Throwable` rồi im lặng bỏ qua các lỗi nghiêm trọng.
-6. Không ghi `BUSINESS_FAILED` chỉ vì metrics sink lỗi sau commit; phải phân biệt **target outcome** và **observation outcome**.
-7. Nếu transaction commit lỗi với outcome chưa rõ, ghi trạng thái **unknown/pending reconciliation** thay vì khẳng định rollback.
+1. Observation-only advice should prefer **not altering business errors or results** unless policy requires it.
+2. If translating exceptions, preserve the causal chain when appropriate.
+3. If cleanup also fails, ensure primary/suppressed exception semantics are understood.
+4. Never `return` from `finally`, as it can mask errors or results.
+5. Never catch all `Throwable` and silently ignore severe failures.
+6. Do not record `BUSINESS_FAILED` simply because a metrics sink failed post-commit; separate **target outcome** from **observation outcome**.
+7. If transaction commit fails with an uncertain outcome, record **unknown/pending reconciliation** rather than claiming rollback.
 
-### 16.1. Fail-open hay fail-closed?
+### 16.1. Fail-Open or Fail-Closed?
 
-| Concern | Phương án có thể phù hợp | Điều kiện |
+| Concern | Potentially Suitable Approach | Conditions |
 | --- | --- | --- |
-| Metrics/tracing best-effort | Lỗi sink không phá nghiệp vụ | Cần buffer/drop policy và giám sát |
-| Authorization bắt buộc | Lỗi kiểm quyền có thể deny | Không để target chạy khi policy không xác minh được |
-| Audit compliance bắt buộc | Ghi audit intent trong transaction hoặc chặn trước mutation | Định nghĩa đúng durability và trạng thái commit |
-| Email notification | Queue để gửi sau commit | Chấp nhận eventual delivery và retry |
-| Cache | Cache lỗi có thể bỏ cache rồi gọi target | Phải giữ auth/consistency |
-| Retry | Chỉ retry những lỗi cho phép | Idempotency và giới hạn attempts |
+| Best-effort metrics/tracing | Sink failure does not break business logic | Requires buffer/drop policy and monitoring |
+| Mandatory authorization | Verification failure may deny | Do not let target run when policy cannot be verified |
+| Mandatory compliance audit | Write audit intent in transaction or block before mutation | Define durability and commit state properly |
+| Email notification | Queue to send post-commit | Accept eventual delivery and retries |
+| Cache | Cache failure can fall back to target | Must preserve auth/consistency |
+| Retry | Retry only permitted errors | Idempotency and attempt limits |
 
-Không có một lựa chọn chung cho mọi hệ thống. Nếu audit bắt buộc fail-closed mà code chỉ ném lỗi **sau khi target đã commit**, đó không phải “chặn toàn bộ giao dịch”.
+There is no single choice for every system. If mandatory auditing is supposed to fail-closed, yet code only throws **after the target already committed**, it is not "blocking the entire transaction".
 
-## 17. Kiểm thử tích hợp các side effects và tính nguyên tử
+## 17. Integration Testing Side Effects and Atomicity
 
-Một unit test `AuditAdvice.afterThrowing()` có thể chứng minh hàm ghi đúng log khi được gọi. Nhưng nó chưa chứng minh **đường gọi thật**, thứ tự advice, transaction boundary hay việc caller nhìn thấy gì.
+A unit test on `AuditAdvice.afterThrowing()` can prove the function writes the right log when invoked directly. Yet it does not prove the **real call path**, advice ordering, transaction boundary, or what the caller observes.
 
-### 17.1. Ma trận tình huống
+### 17.1. Scenario Matrix
 
-| Tình huống | Cần kiểm chứng |
+| Scenario | What to Verify |
 | --- | --- |
-| Validation error trước mutate | Không có business commit |
-| Lỗi sau mutation nhưng trước commit | Rollback/strong guarantee theo contract |
-| Success commit | Business state và audit/outbox intent nhất quán |
-| Before advice throw | Target không chạy; effects của before được tính |
-| After advice throw | Caller outcome và state commit có thể khác |
-| Cleanup throw | Primary exception và suppressed errors đúng |
-| Retry cùng key/payload | Không nhân đôi committed business effect |
-| Retry cùng key nhưng payload khác | Reject conflict |
-| Commit outcome unknown | Reconcile/idempotency, không blind retry |
-| Cache hit | Target không chạy; audit đúng đơn vị |
-| Short-circuit deny | Target không chạy và không có side effect trái quyền |
-| Retry nhiều attempts | Counts của target, commit, audit được tách biệt |
-| Concurrent same key | Chống duplicate commit theo contract |
-| Publisher crash sau publish trước ACK | Consumer idempotent hoặc dedup |
-| Async task fails sau method return | Không ghi committed khi chỉ mới trả Future |
-| Multi-resource workflow | Compensation/recovery nếu resource không có chung transaction |
-| Agent/proxy bypass | Xác minh advice chạy tại join point thực sự |
-| Restart/redeploy | Kiểm tra durability và recovery bằng hạ tầng thích hợp |
+| Validation error before mutate | No business commit |
+| Error after mutation yet before commit | Rollback/strong guarantee per contract |
+| Successful commit | Business state and audit/outbox intent are consistent |
+| Before advice throws | Target does not run; before's effects accounted for |
+| After advice throws | Caller outcome and committed state may differ |
+| Cleanup throws | Primary exception and suppressed errors are right |
+| Retry same key/payload | Does not duplicate committed business effect |
+| Retry same key, different payload | Rejects conflict |
+| Unknown commit outcome | Reconcile/idempotency, no blind retry |
+| Cache hit | Target does not run; audit counts accurately |
+| Short-circuit deny | Target does not run and no unauthorized side effects occur |
+| Multiple retry attempts | Target, commit, and audit counts separated |
+| Concurrent same key | Prevents duplicate commit per contract |
+| Publisher crashes post-publish pre-ACK | Consumer idempotent or deduplicates |
+| Async task fails after method return | Not logged as committed merely on Future return |
+| Multi-resource workflow | Compensation/recovery when resources lack a shared transaction |
+| Agent/proxy bypass | Verify advice runs at real join points |
+| Restart/redeploy | Test durability and recovery with real infrastructure |
 
-### 17.2. Fault injection vào đúng thời điểm
+### 17.2. Fault Injection at Exact Timing Points
 
-Một test mạnh nên cố ý tạo lỗi tại:
+Strong tests intentionally inject faults:
 
 ~~~text
 before any business effect
@@ -670,123 +670,123 @@ during compensation
 during resource cleanup
 ~~~
 
-Với mỗi điểm, phải nêu expected **caller outcome, state lưu trữ, audit/outbox, side effects remote, khả năng retry**. Chỉ assert exception type không đủ.
+For each point, state the expected **caller outcome, persisted state, audit/outbox, remote side effects, and retryability**. Asserting only the exception type is insufficient.
 
-### 17.3. Đếm nhiều tầng
+### 17.3. Multi-Layer Counting
 
-Phân biệt:
+Distinguish:
 
-- `adviceEntries`: số lần một advice được vào.
-- `businessExecutions`: số lần target chạy.
-- `businessCommits`: số lần hiệu quả nghiệp vụ được commit.
-- `outboxInsertions`: số event intents được lưu.
-- `deliveryAttempts`: số lần gửi event.
-- `consumerEffects`: số side effects tại consumer.
+- `adviceEntries`: how many times an advice was entered.
+- `businessExecutions`: how many times the target ran.
+- `businessCommits`: how many times the business effect committed.
+- `outboxInsertions`: how many event intents were persisted.
+- `deliveryAttempts`: how many times event delivery was attempted.
+- `consumerEffects`: how many side effects occurred at the consumer.
 
-Một request có thể có hai delivery attempts nhưng một business commit; hoặc hai advice entries nhưng target chỉ thực thi một lần. Không dùng chung một metric `count` không rõ nghĩa.
+One request might have two delivery attempts yet one business commit; or two advice entries while the target ran once. Do not lump them into a single ambiguous `count` metric.
 
-## 18. Kiểm thử thật qua proxy/weaving
+## 18. Real Testing Through Proxies/Weaving
 
-Trong AOP, còn một bước khác trước khi xem transaction correctness: **advice có thật sự được gắn vào đúng join point không?**
+In AOP, there is another prerequisite before examining transaction correctness: **was the advice actually attached to the right join point?**
 
-- Với **interface proxy**, caller phải giữ proxy. Gọi thẳng target có thể bỏ qua advice.
-- Với **subclass proxy**, method `final`/`private` không thể override như method bình thường.
-- Với **bytecode weaving**, phải kiểm tra class/pointcut đã được dệt vào artifact thực.
-- Với **load-time weaving**, agent/transformer phải chạy đúng lúc, classloader scope phải đúng; không mặc định mọi class đã load đều được instrument.
-- Với **nhiều aspect**, precedence quyết định transaction nằm ngoài hay trong audit/retry.
+- For **interface proxies**, callers must hold the proxy. Calling the raw target directly can bypass advice.
+- For **subclass proxies**, `final`/`private` methods cannot be overridden like ordinary methods.
+- For **bytecode weaving**, verify classes/pointcuts were woven into the actual artifact.
+- For **load-time weaving**, the agent/transformer must start at the right time with the right classloader scope; do not assume already-loaded classes are instrumented.
+- For **multiple aspects**, precedence determines whether transaction wraps outside or inside audit/retry.
 
-Một test gọi trực tiếp `advice.handle()` rồi thấy PASS **không phải integration test của AOP**. Cần test đường caller thật, cả negative coverage, return/exception và side effect counts.
+A test directly invoking `advice.handle()` and passing **is not an AOP integration test**. Test the real caller path, negative coverage, return/exception outcomes, and side-effect counts.
 
-**Kết nối với ví dụ Java ở mục 8:** chương trình đó minh họa nguyên lý state/commit và retry, **không thực hiện bytecode weaving hoặc dynamic proxy**, nên không thể dùng riêng nó để chứng minh một pointcut hay transaction aspect thực tế đã được áp dụng.
+**Connection to the Java example in section 8:** that program illustrates state/commit principles and retry; it **does not perform bytecode weaving or dynamic proxying**, so it cannot by itself prove a real pointcut or transaction aspect was applied.
 
-## 19. Quy trình thiết kế thực tế
+## 19. Practical Design Workflow
 
-1. **Liệt kê side effects** của tất cả target và advice: heap, DB, network, audit, cache, message.
-2. **Định nghĩa ranh giới atomicity**: những effects nào phải cùng commit/rollback?
-3. **Vẽ chain outer→inner**: auth, retry, transaction, cache, audit và business nằm ở đâu?
-4. **Xác định commit point thực**: before/after returning xảy ra trước hay sau commit?
-5. **Chọn failure policy**: metrics fail-open, auth fail-closed, audit durable hay eventual?
-6. **Chọn cơ chế resource**: transaction DB, staged state, outbox, compensation.
-7. **Đặt idempotency key** theo logical request; kiểm same key/different payload và concurrency.
-8. **Phân biệt attempts và commits**; không tính success chỉ theo normal method return.
-9. **Dự trù unknown outcome** khi remote timeout và response lost.
-10. **Thiết kế retry riêng cho event delivery** nếu business đã commit.
-11. **Xử lý cleanup/finally** mà không che lỗi gốc.
-12. **Đối với async**, quản lý completion và context propagation, không chỉ method return.
-13. **Viết fault-injection tests** trước/sau commit, publish/ACK, rollback và compensation.
-14. **Integration test trên artifact thật**, đúng proxy/weaver, pointcut scope và precedence.
-15. **Giám sát vận hành**: outbox backlog, duplicate keys, failed compensation, unknown commits và event delivery lag.
+1. **List side effects** of every target and advice: heap, DB, network, audit, cache, messages.
+2. **Define atomicity boundaries**: which effects must commit/roll back together?
+3. **Draw the outer -> inner chain**: where do auth, retry, transaction, cache, audit, and business sit?
+4. **Identify the real commit point**: do before/after-returning fire before or after commit?
+5. **Choose failure policies**: metrics fail-open, auth fail-closed, audit durable or eventual?
+6. **Select resource mechanisms**: DB transaction, staged state, outbox, compensation.
+7. **Assign idempotency keys** per logical request; handle same-key/different-payload and concurrency.
+8. **Distinguish attempts from commits**; do not infer success solely from normal method return.
+9. **Plan for unknown outcomes** on remote timeouts and lost responses.
+10. **Design separate retries for event delivery** once business state has committed.
+11. **Handle cleanup/`finally`** without masking root errors.
+12. **For async**, manage completion and context propagation, not just method return.
+13. **Write fault-injection tests** pre/post-commit, publish/ACK, rollback, and compensation.
+14. **Integration-test on the real artifact**, verifying proxy/weaver, pointcut scope, and precedence.
+15. **Monitor operations**: outbox backlog, duplicate keys, failed compensations, unknown commits, and event delivery lag.
 
-## 20. Những sai lầm phổ biến
+## 20. Common Mistakes
 
-1. **“Target throw là tất cả side effects đã được rollback.”** Sai nếu không có mechanism thực.
-2. **“Một around advice tự làm mọi thao tác atomic.”** Sai: cần transaction/resource boundary.
-3. **“`synchronized` = ACID database transaction.”** Không; lock chỉ có phạm vi JVM/object.
-4. **“Audit success trong before advice là đủ.”** Sai nếu target có thể thất bại.
-5. **“After-returning là chắc chắn sau commit.”** Không nếu commit ở outer layer.
-6. **“After-throwing tự bù được mọi thay đổi.”** Không đối với external side effects đã xảy ra.
-7. **“Finally rollback được email đã gửi.”** Không.
-8. **“Publish event trong DB transaction sẽ rollback theo DB.”** Không nếu broker không cùng transaction.
-9. **“Commit timeout = chắc chắn chưa commit.”** Không; có thể lost ACK.
-10. **“Retry mọi exception là an toàn.”** Không: business side effects có thể lặp.
-11. **“Dùng cùng key khác payload thì cứ coi duplicate.”** Phải phát hiện conflict.
-12. **“Map idempotency trong RAM đủ cho nhiều nodes.”** Không.
-13. **“Outbox tự bảo đảm consumer chạy exactly-once.”** Không; cần dedup/idempotency downstream.
-14. **“Compensation tương đương undo nguyên tử.”** Không; đó là business effect mới.
-15. **“Chỉ test return value là đủ.”** Không; phải test committed state và side effects.
-16. **“Advice chạy cùng call stack thì các resource cùng transaction.”** Không.
-17. **“Cùng exception đồng nghĩa state chưa đổi.”** Không.
-18. **“Cache hit là một lần target commit.”** Không nhất thiết target có chạy.
-19. **“Future return bình thường chứng minh task thành công.”** Không.
-20. **“Catch mọi Throwable giúp tăng ổn định.”** Có thể che lỗi nghiêm trọng.
-21. **“Logging/metrics là hoàn toàn side-effect-free.”** Chúng có I/O, có thể block, throw hoặc lộ dữ liệu.
-22. **“Đổi order các aspects chỉ đổi thứ tự log.”** Có thể đổi transaction scope và bảo mật.
-23. **“ThreadLocal transaction tự theo mọi async thread.”** Không.
-24. **“Một Java lock bảo vệ hệ thống phân tán.”** Không.
-25. **“Lỗi audit sau commit nghĩa là business thất bại.”** Không nhất thiết; cần phân biệt outcome.
-26. **“Rollback hoặc cleanup không bao giờ throw.”** Thực tế phải test cả lỗi thứ cấp.
-27. **“Điểm `after-returning` là điểm ghi BUSINESS_COMMITTED mặc định.”** Chỉ đúng nếu contract thực sự đặt sau commit.
+1. **"Target threw, so all side effects were rolled back."** False without an actual mechanism.
+2. **"An around advice makes everything atomic by itself."** False: a transaction/resource boundary is required.
+3. **"`synchronized` = ACID database transaction."** No; locks are scoped to a JVM/object.
+4. **"Logging success in before advice is good enough."** False if the target can fail.
+5. **"After-returning is guaranteed to be post-commit."** Not if commit sits in an outer layer.
+6. **"After-throwing automatically compensates every change."** Not for external side effects already executed.
+7. **"`finally` can roll back a sent email."** No.
+8. **"Publishing an event inside a DB transaction rolls back with the DB."** Not if the broker is not in the same transaction.
+9. **"Commit timeout = definitely not committed."** No; the ACK may have been lost.
+10. **"Retrying every exception is safe."** No: business side effects can repeat.
+11. **"Same key with different payload can just be treated as duplicate."** Conflicts must be detected.
+12. **"An in-RAM idempotency map works across multiple nodes."** No.
+13. **"Outbox automatically guarantees consumers run exactly-once."** No; downstream dedup/idempotency is required.
+14. **"Compensation equals atomic undo."** No; it is a new business effect.
+15. **"Testing the return value alone suffices."** No; committed state and side effects must be tested.
+16. **"Advice running on the same call stack means resources share one transaction."** No.
+17. **"Same exception means state did not change."** No.
+18. **"Cache hit counts as a target commit."** The target did not necessarily run.
+19. **"A Future returning normally proves the task succeeded."** No.
+20. **"Catching every `Throwable` increases stability."** It can hide critical errors.
+21. **"Logging/metrics are completely side-effect-free."** They perform I/O, can block, throw, or leak data.
+22. **"Changing aspect order only changes log order."** It can alter transaction scopes and security.
+23. **"`ThreadLocal` transactions automatically follow every async thread."** No.
+24. **"A Java lock protects a distributed system."** No.
+25. **"Audit failure post-commit means business failed."** Not necessarily; outcomes must be distinguished.
+26. **"Rollback or cleanup never throws."** Secondary failures must be tested too.
+27. **"`after-returning` is the default spot to log `BUSINESS_COMMITTED`."** Only true if the contract actually places it post-commit.
 
-## 21. Câu hỏi tự kiểm tra
+## 21. Self-Check Questions
 
-**Câu 1.** Target thay đổi `balance` rồi throw. Caller catch exception. Balance có tự quay về không?  
-**Đáp án:** Không. Phải có rollback/undo/transaction thực sự bao thay đổi ấy.
+**Q1.** The target mutates `balance` and then throws. The caller catches the exception. Does `balance` revert automatically?  
+**A:** No. An actual rollback, undo, or transaction must enclose that mutation.
 
-**Câu 2.** `synchronized` quanh Ledger bảo đảm gì và không bảo đảm gì?  
-**Đáp án:** Bảo vệ các truy cập đi qua cùng monitor trong process; không đảm bảo durability, database atomicity hoặc multi-node consistency.
+**Q2.** What does `synchronized` around `Ledger` guarantee, and what does it not guarantee?  
+**A:** It protects accesses passing through the same monitor within one process; it does not guarantee durability, database atomicity, or multi-node consistency.
 
-**Câu 3.** Tại sao một external audit failure sau commit nguy hiểm?  
-**Đáp án:** Caller có thể nhận exception dù business đã commit rồi retry gây side effects trùng nếu không idempotent.
+**Q3.** Why is an external audit failure after commit dangerous?  
+**A:** The caller may receive an exception despite business state having committed and retry, causing duplicate side effects if not idempotent.
 
-**Câu 4.** Có thể lưu business row cùng outbox record trong một DB transaction để làm gì?  
-**Đáp án:** Để commit cả state nghiệp vụ và ý định publish cùng một ranh giới, không tự bảo đảm delivery downstream exactly-once.
+**Q4.** Why store a business row together with an outbox record in one DB transaction?  
+**A:** To commit both business state and publish intent at the same boundary, without by itself guaranteeing downstream exactly-once delivery.
 
-**Câu 5.** Khi publisher đã gửi event nhưng ACK thất lạc, có thể xảy ra gì?  
-**Đáp án:** Publisher có thể gửi lại; consumer cần dedup/idempotency phù hợp.
+**Q5.** When a publisher sends an event yet the ACK is lost, what can happen?  
+**A:** The publisher may resend; the consumer needs appropriate deduplication/idempotency.
 
-**Câu 6.** Compensation khác rollback ở chỗ nào?  
-**Đáp án:** Compensation là nghiệp vụ mới bù hậu quả đã xảy ra, có thể thất bại và cần retry; rollback hủy changes trong phạm vi transaction hỗ trợ.
+**Q6.** How does compensation differ from rollback?  
+**A:** Compensation is a new business operation offsetting consequences that already occurred, which can itself fail and require retries; rollback discards changes within a supporting transaction's scope.
 
-**Câu 7.** Tại sao `after-returning` chưa chắc là sau business commit?  
-**Đáp án:** Vì transaction có thể do wrapper ngoài kiểm soát hoặc công việc async chưa xong.
+**Q7.** Why might `after-returning` not be post-business-commit?  
+**A:** Because an outer wrapper may control the transaction, or async work may still be pending.
 
-**Câu 8.** Retry cùng idempotency key nhưng amount khác nên làm gì?  
-**Đáp án:** Từ chối conflict theo hợp đồng, không âm thầm coi là cùng request.
+**Q8.** What should happen on a retry with the same idempotency key yet a different amount?  
+**A:** Reject the conflict per contract rather than silently treating it as the same request.
 
-**Câu 9.** `finally` tự throw có thể ảnh hưởng caller thế nào?  
-**Đáp án:** Có thể che exception/result trước đó, cần chính sách bảo toàn lỗi chính.
+**Q9.** How can a `finally` block throwing affect the caller?  
+**A:** It can mask the preceding exception/result, so a policy is needed to preserve the primary error.
 
-**Câu 10.** Trong demo, vì sao `PRECOMMIT failure` không đổi balance nhưng `UNSAFE` lại đổi?  
-**Đáp án:** Demo safe chuẩn bị rồi chỉ công bố snapshot sau các điều kiện; unsafe ghi state trước khi throw.
+**Q10.** In the demo, why does `PRECOMMIT failure` leave `balance` unchanged whereas `UNSAFE` changes it?  
+**A:** The safe demo prepares state and publishes the snapshot only after conditions pass; unsafe mutates state before throwing.
 
-**Câu 11.** Một task trả `CompletableFuture` pending, có nên ghi `BUSINESS_COMMITTED` ngay khi method return không?  
-**Đáp án:** Không, cần chứng cứ commit/completion theo contract.
+**Q11.** When a task returns a pending `CompletableFuture`, should `BUSINESS_COMMITTED` be logged right when the method returns?  
+**A:** No; evidence of actual commit/completion per contract is required.
 
-**Câu 12.** Test advice method riêng có chứng minh transaction pointcut thật đã hoạt động không?  
-**Đáp án:** Không; cần integration test qua đúng proxy/weaver và resource transaction thật.
+**Q12.** Does testing an advice method in isolation prove the real transaction pointcut works?  
+**A:** No; integration tests through the actual proxy/weaver and real transactional resources are needed.
 
-## 22. Tổng kết
+## 22. Summary
 
-**Tác dụng phụ và tính nguyên tử là một phần của hợp đồng tổng thể khi AOP can thiệp vào ứng dụng.** Advice có thể ghi audit trước target, retry làm target chạy lại, catch rồi fallback, hoặc ném lỗi sau khi nghiệp vụ đã commit. **Exception không tự xóa tác dụng phụ** và một `around` advice không tự tạo giao dịch nguyên tử.
+**Side effects and atomicity are part of the overall contract when AOP intercepts an application.** Advice can log audits before the target, retry and re-run the target, catch and return fallbacks, or throw after business state has committed. **Exceptions do not automatically erase side effects**, and an `around` advice does not automatically create an atomic transaction.
 
-Thiết kế đáng tin cần xác định **phạm vi atomicity** cụ thể, đặt transaction và advice theo thứ tự phù hợp, sử dụng idempotency cho retry, dùng outbox hoặc cơ chế phối hợp khi gửi event ra ngoài, và compensation/reconciliation khi side effects đã xảy ra ở nhiều tài nguyên độc lập. Cần phân biệt **attempt, method return, business commit và event delivery**, rồi kiểm thử bằng cách cố ý gây lỗi trước/sau commit và kiểm cả caller outcome lẫn state thực tế. Chỉ khi đó các aspect mới bổ sung hành vi cắt ngang mà không làm lệch kết quả và bảo đảm nghiệp vụ ngoài ý định.
+Reliable design defines concrete **atomicity scopes**, orders transactions and advice properly, applies idempotency to retries, uses outboxes or coordination mechanisms when emitting external events, and uses compensation/reconciliation when side effects span independent resources. Distinguish **attempt, method return, business commit, and event delivery**, and verify with fault-injection pre/post-commit testing checking both caller outcomes and actual persisted state. Only then do aspects add cross-cutting behavior without unintentionally distorting business results and guarantees.

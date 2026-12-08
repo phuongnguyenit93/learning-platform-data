@@ -1,43 +1,43 @@
-# Chuẩn chung cho danh tính, quan sát và hợp đồng
+# Shared Standards for Identity, Observability, and Contracts
 
-> **Chủ đề:** Software Design · System Architecture · Microservices  
-> **Nhóm kiến thức:** Nền tảng và quản trị  
-> **Mục tiêu:** Thiết kế bộ tiêu chuẩn nền tảng cho **danh tính (identity)**, **khả năng quan sát (observability)** và **hợp đồng tích hợp (contracts)** để nhiều nhóm phát triển dịch vụ có thể triển khai độc lập mà vẫn bảo mật, vận hành, kiểm chứng tương thích và phối hợp nhất quán.
+> **Topic:** Software Design · System Architecture · Microservices  
+> **Knowledge Area:** Platform and Governance  
+> **Objective:** Design a set of platform standards for **identity**, **observability**, and **integration contracts** so multiple service teams can deploy independently while remaining secure, operable, compatibility-verified, and consistently coordinated.
 
-## 1. Vì sao cần tiêu chuẩn chung trong kiến trúc microservices?
+## 1. Why Are Shared Standards Needed in a Microservices Architecture?
 
-Giả sử tổ chức có Order, Payment, Inventory, Customer, Notification và Reporting services. Mỗi nhóm được chọn ngôn ngữ, framework, database và nhịp phát hành phù hợp. Sự độc lập đó là ưu điểm của microservices, nhưng nếu thiếu những chuẩn tối thiểu thì chi phí tích hợp và vận hành tăng rất nhanh:
+Suppose an organization has Order, Payment, Inventory, Customer, Notification, and Reporting services. Each team chooses its own language, framework, database, and release cadence. That independence is a strength of microservices, yet without minimal standards, integration and operational costs escalate quickly:
 
-- Order Service dùng một cách xác thực JWT, Inventory nhận API key tùy biến, Payment lại tin một header do client gửi.
-- Mỗi service đặt một tên khác nhau cho cùng khái niệm người dùng, tenant, transaction và correlation.
-- Khi checkout thất bại, log của ba service không có **trace_id** chung; đội vận hành không biết lỗi ở tầng nào.
-- Order công bố **amount** là số tiền VND, Payment diễn giải thành đơn vị nhỏ nhất và Reporting đổi cách tính mà không báo consumer.
-- API công khai đổi field nhưng không có kiểm tra tương thích với ứng dụng mobile cũ.
-- Một nhóm đưa email hoặc orderId vào metric label khiến cardinality tăng, làm hệ quan sát quá tải và chi phí lưu trữ cao.
-- Không rõ ai chịu trách nhiệm xử lý khi event schema phá consumer hoặc thiếu dữ liệu giữa hai service.
+- Order Service uses one JWT verification approach, Inventory accepts a custom API key, and Payment trusts a client-supplied header.
+- Each service uses a different name for the same concept of user, tenant, transaction, and correlation.
+- When checkout fails, logs across three services lack a shared **trace_id**; operators cannot tell which layer broke.
+- Order publishes **amount** in VND, Payment interprets it as minor units, and Reporting changes its calculation without notifying consumers.
+- Public APIs change fields without compatibility checks against older mobile apps.
+- One team puts email or `orderId` into metric labels, causing cardinality explosion, overloading the observability backend, and driving up storage costs.
+- Ownership is unclear when an event schema breaks consumers or data goes missing between two services.
 
-Bộ tiêu chuẩn nền tảng giải quyết những **giao diện ngang (cross-cutting interfaces)** mà nhiều service phải dùng chung. Nó không nhằm bắt mọi team dùng chung một domain model, một database, một monolith utility library hay một framework duy nhất.
+A set of platform standards addresses the **cross-cutting interfaces** shared across services. It is not meant to force every team onto one domain model, one database, one monolithic utility library, or one single framework.
 
-**Ba trụ cột:**
+**Three pillars:**
 
-1. **Identity:** Ai hoặc workload nào đang yêu cầu? Quyền truy cập được xác minh và chuyển qua các trust boundary như thế nào?
-2. **Observability:** Có thể tái dựng đường đi request, hiểu tình trạng hệ thống và đo SLO mà không làm lộ dữ liệu hay bùng chi phí không?
-3. **Contracts:** Producer và consumer thống nhất về schema, semantics, lỗi, phiên bản, độ trễ, idempotency và cách thay đổi tương thích ra sao?
+1. **Identity:** Which user or workload is making the request? How is access verified and propagated across trust boundaries?
+2. **Observability:** Can we reconstruct a request path, understand system health, and measure SLOs without leaking data or blowing up costs?
+3. **Contracts:** How do producers and consumers agree on schemas, semantics, errors, versioning, latency, idempotency, and compatible evolution?
 
-Các trụ cột cần được hỗ trợ bởi **governance nhẹ, automated checks, ownership, tài liệu thực thi và golden paths** để tiêu chuẩn trở thành mặc định dễ dùng, không phải một tài liệu PDF ít người đọc.
+These pillars must be backed by **lightweight governance, automated checks, ownership, executable documentation, and golden paths** so standards become the easiest default—not a rarely read PDF.
 
-## 2. Standardization khác centralization
+## 2. Standardization vs. Centralization
 
-**Standardization:** Nhiều team độc lập tuân theo cùng những quy tắc cần thiết ở ranh giới. Ví dụ mọi service có service identity rõ, xuất trace context theo chuẩn và công bố OpenAPI được version.
+**Standardization:** Multiple independent teams follow the same essential rules at boundaries. For instance, every service has a clear service identity, emits standard trace context, and publishes versioned OpenAPI specs.
 
-**Centralization:** Một nhóm hoặc hệ thống kiểm soát toàn bộ quyết định và quá trình thực thi. Tập trung quá mức dễ thành bottleneck: mọi service phải chờ platform team thêm endpoint, release hoặc sửa một thư viện chung.
+**Centralization:** One team or system controls every decision and execution step. Over-centralization becomes a bottleneck: every service waits on the platform team to add an endpoint, cut a release, or patch a shared library.
 
-Mục tiêu tốt là **centralize platform capabilities, decentralize domain decisions**:
+A sound target is **centralize platform capabilities, decentralize domain decisions**:
 
 ~~~text
 Platform team
   ├── Identity/PKI/secret primitives
-  ├── OpenTelemetry collection, schemas, dashboards templates
+  ├── OpenTelemetry collection, schemas, dashboard templates
   ├── API/event contract registries + CI checks
   ├── Starter projects / policy-as-code / golden paths
   └── SLO, security and incident governance
@@ -45,119 +45,119 @@ Platform team
 Domain teams
   ├── Own their API/event semantics and data
   ├── Choose safe implementations within guardrails
-  ├── Maintain service SLO and incident runbooks
+  ├── Maintain service SLOs and incident runbooks
   ├── Verify consumers and backward compatibility
   └── Operate services and fix domain defects
 ~~~
 
-Một tiêu chuẩn có giá trị khi mô tả rõ **điều bắt buộc**, **điều đề xuất**, **điều tự chọn**, **cách kiểm chứng** và **cách xin ngoại lệ**. Câu “các team nên làm bảo mật tốt” không đủ kiểm chứng.
+A standard is valuable when it clearly states **what is mandatory**, **what is recommended**, **what is optional**, **how it is verified**, and **how to request an exception**. Saying "teams should practice good security" is not verifiable.
 
-## 3. Bản đồ các chuẩn nền tảng
+## 3. Map of Platform Standards
 
-| Lớp | Câu hỏi chuẩn cần trả lời | Đầu ra hữu hình |
+| Layer | Standard question to answer | Tangible output |
 |---|---|---|
-| **User identity** | Ai đăng nhập, token do ai phát, audience nào hợp lệ? | OIDC/OAuth profile, issuer config |
-| **Workload identity** | Service A chứng minh là Service A thế nào? | Workload ID, mTLS/short-lived credentials |
-| **Authorization** | Principal này được thực hiện hành động gì trên resource nào? | Policy, scopes, role/attribute rules |
-| **Trace context** | Request đi qua những service nào? | W3C Trace Context, trace/span IDs |
-| **Logs** | Lỗi có được mô tả nhất quán và tìm được không? | JSON log schema, redaction policy |
-| **Metrics** | Tình trạng, SLO và saturation có đo được không? | Metric conventions, label budgets |
-| **API contracts** | Client/server thống nhất path, types, errors, auth, behavior? | OpenAPI, examples, compatibility report |
-| **Event contracts** | Producer/consumer hiểu payload và delivery semantics? | AsyncAPI/schema registry, version policy |
-| **Data contracts** | Các phép chiếu có cùng nghĩa, freshness, ownership? | Dataset contract, DQ rules |
-| **Governance** | Ai sở hữu, kiểm tra, phê duyệt exceptions? | Service catalog, CI gates, ADR/runbook |
+| **User identity** | Who logged in, who issued the token, which audience is valid? | OIDC/OAuth profile, issuer config |
+| **Workload identity** | How does Service A prove it is Service A? | Workload ID, mTLS/short-lived credentials |
+| **Authorization** | What action can this principal perform on which resource? | Policies, scopes, role/attribute rules |
+| **Trace context** | Which services did the request traverse? | W3C Trace Context, trace/span IDs |
+| **Logs** | Are errors described consistently and searchably? | JSON log schema, redaction policy |
+| **Metrics** | Are health, SLOs, and saturation measurable? | Metric conventions, label budgets |
+| **API contracts** | Do client/server agree on paths, types, errors, auth, behavior? | OpenAPI, examples, compatibility reports |
+| **Event contracts** | Do producers/consumers understand payloads and delivery semantics? | AsyncAPI/schema registry, version policies |
+| **Data contracts** | Do projections share meanings, freshness, and ownership? | Dataset contracts, DQ rules |
+| **Governance** | Who owns, checks, and approves exceptions? | Service catalog, CI gates, ADRs/runbooks |
 
-Không bắt buộc mọi công nghệ trong bảng phải dùng ngay. Một tổ chức nhỏ có thể bắt đầu bằng OIDC/JWT, structured logging, tracing và OpenAPI; tổ chức nhiều service có thể cần workload identity, schema registry, policy-as-code và contract broker.
+Not every technology in the table is required on day one. A small organization may start with OIDC/JWT, structured logging, tracing, and OpenAPI; an org with many services may need workload identity, a schema registry, policy-as-code, and a contract broker.
 
-## 4. Nguyên tắc thiết kế tiêu chuẩn chung
+## 4. Design Principles for Shared Standards
 
-1. **Trust boundaries rõ:** Không coi request vào cluster là đáng tin chỉ vì có địa chỉ IP nội bộ.
-2. **Least privilege:** Cấp đúng quyền cần dùng và đúng thời hạn cho người dùng/workload.
-3. **Explicit contracts:** Không dựa vào “code của hai service tự hiểu nhau” thay cho hợp đồng.
-4. **Stable identity:** Service names, contract identifiers và semantic attributes phải có quy tắc nhất quán.
-5. **End-to-end context:** Trace ID, error code và thời hạn request không bị mất khi qua proxy, queue hoặc batch.
-6. **Fail safe:** Khi không xác minh được token, contract hoặc nguồn telemetry thiết yếu, xử lý theo risk policy chứ không tự cho PASS.
-7. **Data minimization:** Logs/traces/tokens chỉ mang thông tin cần thiết, có kiểm soát truy cập và retention.
-8. **Backward compatibility by design:** Các phiên bản producer/consumer có thể cùng tồn tại trong rolling deployment.
-9. **Automation first:** Kiểm tra schema, policy, static rules và instrumentation bằng CI hoặc admission.
-10. **Ownership rõ:** Platform sở hữu primitives; domain team sở hữu ý nghĩa và SLO dịch vụ.
-11. **Measured usefulness:** Chuẩn phải giúp giảm incident/lead time/chi phí, không chỉ tăng checklist.
-12. **Versioned evolution:** Tiêu chuẩn và công cụ nâng cấp có lộ trình, migration và ngoại lệ có thời hạn.
+1. **Explicit trust boundaries:** Never trust requests inside a cluster merely because they come from an internal IP address.
+2. **Least privilege:** Grant users/workloads only the permissions needed, for the duration needed.
+3. **Explicit contracts:** Never rely on "two services' code implicitly understanding each other" instead of a contract.
+4. **Stable identity:** Service names, contract identifiers, and semantic attributes must follow consistent rules.
+5. **End-to-end context:** Trace IDs, error codes, and request deadlines must not be dropped across proxies, queues, or batches.
+6. **Fail safe:** When unable to verify a token, contract, or essential telemetry source, handle per risk policy rather than defaulting to PASS.
+7. **Data minimization:** Logs/traces/tokens carry only necessary fields, with access control and retention.
+8. **Backward compatibility by design:** Producer and consumer versions can coexist during rolling deployments.
+9. **Automation first:** Verify schemas, policies, static rules, and instrumentation in CI or admission control.
+10. **Clear ownership:** Platform owns primitives; domain teams own service semantics and SLOs.
+11. **Measured usefulness:** Standards must cut incidents, lead time, or cost—not just add checklists.
+12. **Versioned evolution:** Standards and tooling upgrade with roadmaps, migrations, and time-bound exceptions.
 
-**Đừng chuẩn hóa mọi thứ.** Tên table, thuật toán domain hoặc cách tổ chức nội bộ có thể khác nhau miễn là boundary behavior và nền tảng được đảm bảo.
+**Do not standardize everything.** Table names, domain algorithms, or internal code organization can vary as long as boundary behavior and platform guarantees hold.
 
-## 5. Identity gồm những loại nào?
+## 5. What Kinds of Identity Exist?
 
-Trong một request có thể tồn tại đồng thời nhiều danh tính:
+Multiple identities can coexist in a single request:
 
-- **Human user:** Người dùng đăng nhập vào ứng dụng.
-- **Client application:** Ứng dụng web/mobile hoặc batch client được đăng ký.
-- **Workload/service:** Order Service hoặc Payment Worker đang chạy.
-- **Tenant/organization:** Phạm vi kinh doanh của dữ liệu và quyền truy cập.
-- **Operator/administrator:** Người vận hành có đặc quyền.
-- **Automation:** CI/CD pipeline, scheduled job hoặc integration agent.
+- **Human user:** End user logged into the application.
+- **Client application:** Registered web/mobile app or batch client.
+- **Workload/service:** Running Order Service or Payment Worker.
+- **Tenant/organization:** Business boundary of data and access rights.
+- **Operator/administrator:** Privileged operator.
+- **Automation:** CI/CD pipeline, scheduled job, or integration agent.
 
-Ví dụ:
+Example:
 
 ~~~text
 User Alice
    |
-   | đăng nhập qua OIDC
+   | logs in via OIDC
    v
 Web/Mobile Client
    |
-   | access token dành cho Order API
+   | access token scoped to Order API
    v
 Gateway → Order Service
            |
-           | gọi Payment Service với workload identity của Order
-           | cùng ngữ cảnh người dùng được ủy quyền theo policy
+           | calls Payment Service with Order's workload identity
+           | plus authorized user context per policy
            v
         Payment Service
 ~~~
 
-Không đồng nhất **user identity** với **workload identity**. Payment có thể xác minh lời gọi đến từ Order Service nhưng vẫn cần biết tác vụ có hợp lệ theo quyền user và state nghiệp vụ hay không.
+Do not conflate **user identity** with **workload identity**. Payment can verify the call came from Order Service, yet still needs to check whether the action is allowed under the user's permissions and business state.
 
-**Dịch vụ gọi nhau an toàn không có nghĩa tự động được quyền xem dữ liệu của mọi user.**
+**Services communicating securely does not mean they automatically have permission to read every user's data.**
 
-## 6. OAuth 2.0 và OpenID Connect: Vai trò khác nhau
+## 6. OAuth 2.0 and OpenID Connect: Distinct Roles
 
-**OAuth 2.0** là framework để ủy quyền truy cập tài nguyên thông qua access tokens và các luồng phù hợp.
+**OAuth 2.0** is a framework for delegating access to resources via access tokens and appropriate flows.
 
-**OpenID Connect (OIDC)** bổ sung lớp xác thực danh tính người dùng trên OAuth 2.0, trong đó **ID token** cung cấp thông tin xác thực user cho client OIDC theo hợp đồng.
+**OpenID Connect (OIDC)** adds a user authentication layer atop OAuth 2.0, where the **ID token** conveys user authentication details to the OIDC client per contract.
 
-Một số quy tắc:
+Key rules:
 
-- API nhận **access token** phù hợp với chính API, **không dùng ID token như access token** chỉ vì cả hai là JWT.
-- Không mặc định mọi access token đều là JWT; chúng có thể opaque và phải introspect qua cơ chế thích hợp.
-- Token phải được xác minh **issuer, audience, signature, thời hạn, thuật toán và claims theo policy**.
-- Tránh chấp nhận JWT do một issuer tùy ý mà client đưa vào; issuer/trust configuration phải được quản lý.
-- Web/mobile public clients dùng flow phù hợp với đặc tính client; **Authorization Code + PKCE** thường là lựa chọn cho client phù hợp, không lưu client secret trong mobile code.
-- Với service-to-service, có thể dùng workload identity, mTLS, client credentials hoặc token exchange tùy threat model.
-- Authorization không thể chỉ dựa vào claim **authenticated=true**.
+- APIs accept an **access token** intended for that API; **never use an ID token as an access token** just because both are JWTs.
+- Do not assume every access token is a JWT; tokens can be opaque and require introspection via an appropriate mechanism.
+- Tokens must verify **issuer, audience, signature, expiration, algorithm, and claims per policy**.
+- Avoid accepting JWTs from an arbitrary client-supplied issuer; issuer/trust configurations must be managed.
+- Public web/mobile clients use flows suited to client traits; **Authorization Code + PKCE** is typically chosen for suitable clients, without storing client secrets in mobile code.
+- For service-to-service calls, use workload identity, mTLS, client credentials, or token exchange depending on the threat model.
+- Authorization cannot rely solely on `authenticated=true`.
 
-### 6.1. Vì sao cần audience?
+### 6.1. Why Is Audience Needed?
 
-Một token được cấp cho **Inventory API** không nên được Payment API chấp nhận chỉ vì chữ ký của cùng Identity Provider hợp lệ. Audience **aud** thể hiện resource nhận token được hướng tới. Bỏ kiểm tra audience có thể tạo **token confusion** và vi phạm ranh giới giữa các dịch vụ.
+A token issued for **Inventory API** must not be accepted by Payment API merely because the signature from the same Identity Provider is valid. The audience (`aud`) identifies the intended target resource. Skipping audience checks enables **token confusion** and breaks service boundaries.
 
-Tương tự, một token có scope **orders.read** không tự cấp quyền **payments.refund**.
+Similarly, a token with scope `orders.read` does not grant `payments.refund`.
 
-## 7. Chuẩn xác minh token cho API
+## 7. Token Verification Standard for APIs
 
-Một profile tham khảo cho resource server:
+A reference profile for a resource server:
 
-1. **Trusted issuer(s)** được cấu hình sẵn.
-2. **Audience** phải khớp service/API được cấp.
-3. **Signature** được kiểm bằng key/metadata từ nguồn tin cậy, có cache và rotation policy.
-4. **Temporal claims** gồm **exp**, **nbf**, **iat** theo chính sách; chỉ cho phép clock skew nhỏ, có kiểm soát.
-5. **Algorithm allowlist** không tin thuật toán tự khai nếu không được policy cho phép.
-6. **Scopes/permissions** phải được xác minh theo endpoint/operation.
-7. **Tenant/subject** được giải thích theo namespace và ownership rõ.
-8. **Revocation/short lifetime** phù hợp risk model; không tự coi JWT là có thể revoke tức thời nếu không có cơ chế.
-9. **Failure behavior** khi không lấy được keys/identity provider phải rõ ràng; tránh tự cho qua.
-10. **Audit** các hành động đặc quyền nhưng không log nguyên token.
+1. **Trusted issuer(s)** pre-configured.
+2. **Audience** matches the target service/API.
+3. **Signature** verified using keys/metadata from a trusted source, with caching and rotation policies.
+4. **Temporal claims** including **exp**, **nbf**, and **iat** checked per policy; allow only small, controlled clock skew.
+5. **Algorithm allowlist**; never trust a self-declared algorithm outside policy.
+6. **Scopes/permissions** verified per endpoint/operation.
+7. **Tenant/subject** interpreted with clear namespaces and ownership.
+8. **Revocation/short lifetimes** suited to the risk model; never assume JWTs can be instantly revoked without a supporting mechanism.
+9. **Failure behavior** clearly defined when keys/identity provider are unreachable; avoid failing open.
+10. **Audit** privileged actions without logging raw tokens.
 
-Ví dụ Spring Boot application configuration:
+Example Spring Boot application configuration:
 
 ~~~yaml
 spring:
@@ -168,9 +168,9 @@ spring:
           issuer-uri: https://identity.example.com/realms/shop
 ~~~
 
-Đây chỉ là **bước cấu hình issuer** cho môi trường ứng dụng tương thích, không phải một security policy hoàn chỉnh. Cần thêm **audience validation**, endpoint authorization, clock-skew/algorithm policy nếu cần và integration tests. Chi tiết API cấu hình phụ thuộc phiên bản Spring Security thực tế.
+This is only the **issuer configuration step** for a compatible app environment, not a complete security policy. Add **audience validation**, endpoint authorization, clock-skew/algorithm policies if needed, and integration tests. Exact config APIs depend on the Spring Security version in use.
 
-Ví dụ định nghĩa quyền theo HTTP method:
+Example HTTP-method permission setup:
 
 ~~~java
 @Bean
@@ -187,74 +187,74 @@ SecurityFilterChain apiSecurity(HttpSecurity http) throws Exception {
 }
 ~~~
 
-**Hàm trên là ví dụ định hướng**, chưa đầy đủ CSRF/session policies, actuator/public endpoints và validation của object-level ownership. Nếu server dùng browser cookies/session, CSRF cần xử lý theo ranh giới đó; không tắt mặc định chỉ để tests xanh. Bản production phải có audience validator và tests cho 401/403.
+**The function above is an illustrative example**, lacking complete CSRF/session policies, actuator/public endpoints, and object-level ownership validation. If the server uses browser cookies/sessions, handle CSRF at that boundary rather than disabling it just to make tests pass. Production code must include an audience validator and 401/403 tests.
 
-## 8. Authentication, authorization và object ownership
+## 8. Authentication, Authorization, and Object Ownership
 
-**Authentication** trả lời “principal là ai?”.  
-**Authorization** trả lời “principal được làm gì với resource này?”.
+**Authentication** answers "who is the principal?"  
+**Authorization** answers "what can this principal do to this resource?"
 
-Ví dụ Alice có token hợp lệ và scope **orders.read**, nhưng Alice không phải chủ của đơn **ORDER-BOB**. Để tránh BOLA/IDOR:
+For example, Alice holds a valid token with scope `orders.read`, yet Alice does not own **ORDER-BOB**. To prevent BOLA/IDOR:
 
 ~~~text
 GET /api/orders/ORDER-BOB
 Authorization: Bearer <valid access token for Alice>
 
 Expected:
-  Reject theo resource ownership/tenant policy
-  Không trả nội dung đơn của Bob
+  Reject per resource ownership/tenant policy
+  Never return Bob's order contents
 ~~~
 
-Các rules có thể xét:
+Rules to consider:
 
-- **Subject:** user ID, service principal hoặc delegated actor.
+- **Subject:** user ID, service principal, or delegated actor.
 - **Action:** read, create, cancel, refund.
-- **Resource:** order/payment/tenant/customer cụ thể.
-- **Context:** tenant, environment, risk, amount, MFA/step-up khi cần.
-- **Policy version:** phiên bản quy tắc được áp dụng và dấu vết audit.
+- **Resource:** specific order/payment/tenant/customer.
+- **Context:** tenant, environment, risk, amount, MFA/step-up when needed.
+- **Policy version:** applied rule version and audit trail.
 
-RBAC dùng roles/scopes cho cấp quyền rộng; ABAC/ReBAC/domain checks có thể cần để kiểm tra object-level permissions. Gateway có thể kiểm tra một số điều kiện đầu vào, nhưng **service sở hữu dữ liệu phải thực thi kiểm tra truy cập cần thiết ở boundary của nó**.
+RBAC uses roles/scopes for coarse-grained permissions; ABAC/ReBAC/domain checks may be needed for object-level permissions. The gateway can enforce coarse checks, but **the data-owning service must enforce required access checks at its own boundary**.
 
-### 8.1. 401 khác 403
+### 8.1. 401 vs. 403
 
-- **401 Unauthorized:** request thiếu hoặc không có credentials hợp lệ theo cơ chế của API; có thể yêu cầu xác thực.
-- **403 Forbidden:** đã có ngữ cảnh xác thực nhưng không đủ quyền theo policy.
-- Có thể chọn 404 để không lộ sự tồn tại của tài nguyên theo thiết kế; phải nhất quán, không biến đó thành cách bỏ logging/audit.
+- **401 Unauthorized:** request lacks valid credentials per the API's authentication scheme; may challenge for authentication.
+- **403 Forbidden:** authenticated context is present, yet insufficient per policy.
+- You may return 404 by design to avoid disclosing a resource's existence; stay consistent, and never skip logging/auditing because of it.
 
-Response không nên tiết lộ nguyên token, group membership nội bộ hoặc chi tiết policy nhạy cảm.
+Responses must never leak raw tokens, internal group memberships, or sensitive policy details.
 
-## 9. Workload identity: Service cũng phải chứng minh danh tính
+## 9. Workload Identity: Services Must Also Prove Who They Are
 
-Trong Kubernetes, tên Deployment, IP Pod và namespace labels giúp tổ chức tài nguyên, nhưng **không tự tạo một bằng chứng danh tính mật mã** đối với mọi giao tiếp mạng.
+In Kubernetes, Deployment names, Pod IPs, and namespace labels organize resources, but **do not automatically provide cryptographic identity proof** for all network traffic.
 
-Các cơ chế thường dùng:
+Common mechanisms:
 
-- **mTLS:** hai phía xác minh certificate identity khi kết nối.
-- **SPIFFE-style IDs:** danh tính workload theo trust domain và workload selector được kiểm chứng.
-- **Short-lived service tokens:** cấp cho workload dựa trên trust được thiết lập, tránh secret tồn tại quá lâu.
-- **Cloud workload identity federation:** workload chứng minh danh tính qua cơ chế cloud/Kubernetes phù hợp để nhận token ngắn hạn.
-- **Service mesh:** có thể cấp certificates, thực thi mTLS và identity-based policies trong phạm vi được triển khai.
+- **mTLS:** both sides verify certificate identities during connection setup.
+- **SPIFFE-style IDs:** workload identities grounded in verified trust domains and workload selectors.
+- **Short-lived service tokens:** issued to workloads based on established trust, avoiding long-lived secrets.
+- **Cloud workload identity federation:** workloads prove identity via cloud/Kubernetes integration to obtain short-lived tokens.
+- **Service mesh:** issues certificates, enforces mTLS, and applies identity-based policies within its deployment scope.
 
-Ví dụ danh tính logic:
+Example logical identities:
 
 ~~~text
 spiffe://shop.example/ns/orders/sa/order-api
 spiffe://shop.example/ns/payments/sa/payment-api
 ~~~
 
-Đây là **format minh họa**, không khẳng định hai string là identities đang tồn tại trong bất kỳ cluster nào. Trust domain, selectors và policy cần được hệ thống cấp danh tính kiểm chứng.
+This is an **illustrative format**, not an assertion that these strings exist in any cluster. Trust domains, selectors, and policies must be verified by the identity provider.
 
-**Không đồng nhất Kubernetes ServiceAccount token với một access token được mọi API chấp nhận.** Token audience và trust policy cần được cấu hình cho resource nhận.
+**Never equate a Kubernetes ServiceAccount token with an access token accepted by every API.** Token audiences and trust policies must be configured on the receiving resource.
 
-### 9.1. mTLS không thay business authorization
+### 9.1. mTLS Does Not Replace Business Authorization
 
-Order có certificate hợp lệ không có nghĩa nó được quyền gọi **refund** cho mọi khách hàng. Payment phải kiểm tra operation, tenant, delegated authority và state nghiệp vụ.
+Order holding a valid certificate does not mean it can call **refund** for every customer. Payment must check operation, tenant, delegated authority, and business state.
 
-mTLS chứng minh một workload connection theo trust configuration; business authorization quyết định quyền dùng tài nguyên cụ thể.
+mTLS authenticates a workload connection per trust configuration; business authorization governs access to specific resources.
 
-## 10. Chuyển danh tính qua các tầng mà không đánh mất trust boundary
+## 10. Propagating Identity Across Layers Without Losing Trust Boundaries
 
-Một request có thể đi qua:
+A request might travel:
 
 ~~~text
 User → Gateway → Order → Payment → External Provider
@@ -262,99 +262,99 @@ User → Gateway → Order → Payment → External Provider
               +--> Kafka Event → Reporting Consumer
 ~~~
 
-Các rủi ro:
+Risks:
 
-- Gateway nhận **X-User-Id** do client tự đặt rồi để các service tin là danh tính đã xác minh.
-- Order chuyển nguyên user access token cho mọi service, dù token chỉ có audience Order.
-- Payment không biết request được gửi bởi workload nào.
-- Consumer Kafka lấy một field **requestedBy** không được bảo vệ và xem đó là quyền admin.
-- Trace baggage vô tình mang email/JWT đi khắp service.
+- Gateway accepts a client-set **X-User-Id** and downstream services trust it as verified identity.
+- Order forwards the raw user access token to every service, even though the token's audience is only Order.
+- Payment does not know which workload sent the request.
+- A Kafka consumer reads an unprotected **requestedBy** field and treats it as admin authority.
+- Trace baggage accidentally carries emails or JWTs across services.
 
-Giải pháp:
+Solutions:
 
-1. Gateway xác minh credentials/áp dụng policy của chính nó, **không mặc định tin headers từ Internet**.
-2. Mỗi receiving service xác minh token hoặc trusted, integrity-protected identity assertion theo kiến trúc.
-3. Khi cần **on-behalf-of/delegation**, dùng token exchange hoặc cơ chế delegation phù hợp, có audience, scope, expiry cụ thể; không tự ký “user header” không kiểm chứng.
-4. Phân biệt **initiating user** với **calling service** trong audit.
-5. Message metadata chỉ là dữ liệu không đáng tin trừ khi integrity/source được bảo vệ theo policy.
-6. Không đưa secrets/PII vào trace propagation headers.
-7. Ghi principal/tenant identifiers trong audit theo policy bảo mật và cardinality budget.
+1. Gateway verifies credentials and enforces its own policy; **never implicitly trust headers from the Internet**.
+2. Each receiving service verifies tokens or trusted, integrity-protected identity assertions per architecture.
+3. For **on-behalf-of/delegation**, use token exchange or a proper delegation mechanism with specific audience, scope, and expiry; never invent unverified "user headers".
+4. Distinguish **initiating user** from **calling service** in audit logs.
+5. Treat message metadata as untrusted unless integrity/origin is protected per policy.
+6. Keep secrets/PII out of trace propagation headers.
+7. Log principal/tenant identifiers in audit trails per security policy and cardinality budgets.
 
-Một request có thể vừa được xác thực bởi **Order Service workload identity**, vừa mang ngữ cảnh **Alice initiated checkout**; Payment vẫn phải quyết định những quyền nào thực sự được delegate.
+A single request can be both authenticated by **Order Service workload identity** and carry context that **Alice initiated checkout**; Payment still decides which permissions are actually delegated.
 
-## 11. Multi-tenancy là ranh giới bảo mật, không chỉ một nhãn
+## 11. Multi-Tenancy Is a Security Boundary, Not Just a Label
 
-Trong hệ thống nhiều khách hàng doanh nghiệp:
+In multi-tenant enterprise systems:
 
-- Dữ liệu có thể dùng **tenant_id** trong primary/unique keys.
-- Access token có thể có tenant context, nhưng phải đối chiếu với resource ownership.
-- Một người dùng có thể được phép thao tác nhiều tenants theo vai trò; không chọn tenant bằng một header tùy ý không kiểm chứng.
-- Cần tenant isolation ở query, cache keys, blob paths, event partitioning hoặc policy DB theo mô hình thực tế.
-- Audit records phải chỉ rõ actor, tenant scope, resource và action.
-- Metrics có thể nhóm theo **tenant tier** thay vì tenant_id khi số tenants lớn.
+- Data may include `tenant_id` in primary/unique keys.
+- Access tokens may carry tenant context, which must be checked against resource ownership.
+- A user may hold roles across multiple tenants; never select the active tenant from an unverified header.
+- Enforce tenant isolation in queries, cache keys, blob paths, event partitioning, or policy DBs per the chosen model.
+- Audit records must state actor, tenant scope, resource, and action.
+- Metrics can group by **tenant tier** instead of `tenant_id` when tenant counts are high.
 
-Ví dụ lỗi:
+Bug example:
 
 ~~~sql
--- NGUY HIỂM nếu order_id chỉ unique trong mỗi tenant.
+-- DANGEROUS if order_id is only unique per tenant.
 SELECT *
 FROM orders
 WHERE order_id = :order_id;
 
--- Đúng hơn nếu thiết kế yêu cầu tenant-scoped keys.
+-- Safer when design requires tenant-scoped keys.
 SELECT *
 FROM orders
 WHERE tenant_id = :authorized_tenant_id
   AND order_id = :order_id;
 ~~~
 
-Biến **authorized_tenant_id** phải được xác lập qua chính sách truy cập, không copy từ query parameter mà không kiểm chứng.
+`authorized_tenant_id` must be established via access control policy, never copied blindly from a query parameter.
 
-## 12. Chuẩn secret management và credential lifecycle
+## 12. Secret Management and Credential Lifecycle Standards
 
-Một API có thể chuẩn hóa OAuth nhưng vẫn lộ secret nếu pipeline và runtime quản lý kém.
+An API can standardize OAuth and still leak secrets if pipelines and runtimes manage them poorly.
 
-Yêu cầu nền tảng thường gồm:
+Platform requirements typically include:
 
-- Không commit password, API key, private key hoặc token vào repository.
-- Dùng secret manager/KMS/HSM hoặc cơ chế được phê duyệt để quản lý bí mật.
-- Ưu tiên **short-lived credentials** và workload federation khi phù hợp.
-- Quy định rotation, revocation, audit và behavior khi credential hết hạn.
-- Tách quyền **đọc secret**, **sửa secret** và **quản lý policy**.
-- CI từ pull request không tin cậy không được nhận deploy credentials production.
-- Logs, traces, crash dumps và error responses không chứa bí mật.
-- Có khả năng emergency revoke/rotate khi nghi ngờ lộ.
-- Phân biệt encryption key management với signing key management và retention policy.
+- Never commit passwords, API keys, private keys, or tokens into repositories.
+- Use a secret manager/KMS/HSM or approved mechanism for managing secrets.
+- Prefer **short-lived credentials** and workload federation where appropriate.
+- Define rotation, revocation, auditing, and behavior upon credential expiry.
+- Separate permissions for **reading secrets**, **modifying secrets**, and **managing policies**.
+- Untrusted pull-request CI jobs must never receive production deploy credentials.
+- Logs, traces, crash dumps, and error responses must contain no secrets.
+- Maintain emergency revoke/rotate capabilities when compromise is suspected.
+- Distinguish encryption key management from signing key management and retention policies.
 
-**Một secret được mã hóa trong Kubernetes Secret không tự đồng nghĩa hoàn toàn an toàn.** Phải cấu hình encryption-at-rest, RBAC, access logging và đường cấp secret phù hợp môi trường; đồng thời bảo vệ cluster control plane và backup chứa Secrets.
+**Storing an encoded value in a Kubernetes Secret does not automatically make it secure.** Configure encryption at rest, RBAC, access logging, and environment-appropriate delivery paths; also protect the cluster control plane and backups containing Secrets.
 
-## 13. Identity standards cần có hồ sơ kiểm thử
+## 13. Identity Standards Need a Verification Test Suite
 
-Những kịch bản tối thiểu:
+Minimum test scenarios:
 
-| Kịch bản | Kỳ vọng |
+| Scenario | Expectation |
 |---|---|
-| Không có token | 401 hoặc hợp đồng xác thực tương ứng |
-| Token hết hạn | Bị từ chối |
-| Token sai issuer | Bị từ chối |
-| Token chữ ký sai | Bị từ chối |
-| Token hợp lệ nhưng sai audience | Bị từ chối |
-| Token scope không đủ | 403 hoặc chính sách tương đương |
-| User A đọc dữ liệu tenant B | Bị từ chối không lộ dữ liệu |
-| Service token giả mạo từ workload khác | Bị từ chối |
-| Key rotation trong IdP | Token mới/cũ xử lý đúng thời hạn chuyển tiếp |
-| Token đã revoke theo cơ chế ứng dụng | Hành vi đúng revocation policy |
-| Delegated token vượt quyền user gốc | Bị từ chối |
-| Identity provider tạm unavailable | Có failure behavior rõ, không auto-bypass |
-| Auditing cho refund/admin action | Có actor và business context tối thiểu, không log token |
+| Missing token | 401 or corresponding auth contract |
+| Expired token | Rejected |
+| Wrong token issuer | Rejected |
+| Invalid token signature | Rejected |
+| Valid token, wrong audience | Rejected |
+| Insufficient token scope | 403 or equivalent policy |
+| User A reads tenant B's data | Rejected without leaking data |
+| Spoofed service token from another workload | Rejected |
+| Key rotation in IdP | Old/new tokens handled properly during transition |
+| Token revoked per app mechanism | Follows revocation policy |
+| Delegated token exceeding original user permissions | Rejected |
+| Identity provider temporarily unavailable | Clear failure behavior, no auto-bypass |
+| Auditing for refund/admin actions | Minimal actor and business context logged, no tokens |
 
-Test ở API và trust boundaries, không chỉ test utility parse JWT. Có thể dùng identity provider test fixture, JWKS mock an toàn và tests giao tiếp service-to-service; cần phân biệt kiểm tra mô phỏng và cấu hình production.
+Test at API and trust boundaries, not just JWT-parsing utilities. Use identity provider test fixtures, safe JWKS mocks, and service-to-service communication tests; clearly separate simulated test setups from production configurations.
 
-## 14. Observability: Ba nguồn tín hiệu và ngữ cảnh liên kết
+## 14. Observability: Three Signal Types and Linked Context
 
-**Logs:** Các sự kiện chi tiết được ghi có cấu trúc.  
-**Metrics:** Dữ liệu định lượng theo thời gian để đo health, SLO, saturation.  
-**Traces:** Đường đi và thời gian các thao tác trong một yêu cầu phân tán.
+**Logs:** Detailed structured event records.  
+**Metrics:** Quantitative time-series data measuring health, SLOs, and saturation.  
+**Traces:** Execution paths and timings across a distributed request.
 
 ~~~text
                Single checkout request
@@ -377,29 +377,29 @@ Test ở API và trust boundaries, không chỉ test utility parse JWT. Có th�
                Alert, query, diagnosis
 ~~~
 
-Một hệ thống quan sát tốt cần trả lời:
+A sound observability system should answer:
 
-1. Request nào bị lỗi và ảnh hưởng bao nhiêu người?
-2. Lỗi xuất hiện tại service/operation nào?
-3. Có liên quan deployment/config/version vừa thay không?
-4. Downstream dependency, database, queue hay external provider chậm?
-5. Mức độ ảnh hưởng tới SLO và business outcomes?
-6. Ai nhận alert và runbook nào phải dùng?
+1. Which requests failed and how many users were affected?
+2. At which service/operation did the error occur?
+3. Is it linked to a recent deployment, config change, or version?
+4. Is a downstream dependency, database, queue, or external provider slow?
+5. What is the impact on SLOs and business outcomes?
+6. Who receives the alert and which runbook applies?
 
-**Chỉ có log files không có correlation cũng khó chẩn đoán như chỉ có dashboard CPU.** Tiêu chuẩn chung giúp liên kết các dữ liệu với nhau.
+**Log files without correlation are just as hard to diagnose as a CPU-only dashboard.** Shared standards connect these signals together.
 
-## 15. Chuẩn resource identity trong telemetry
+## 15. Standard Resource Identity in Telemetry
 
-Mỗi telemetry record nên có **resource attributes** đủ để nhận diện nguồn phát:
+Every telemetry record should carry **resource attributes** identifying its source:
 
-- **service.name:** Tên logic ổn định của dịch vụ.
-- **service.namespace:** Không gian tên logic, có thể dùng phân nhóm service/domain theo conventions.
-- **service.version:** Phiên bản release, image digest hoặc version label có kiểm soát.
-- **deployment.environment.name** hoặc thuộc tính môi trường tương ứng theo semantic conventions/version đang dùng.
-- **cloud.region / k8s.namespace.name / k8s.pod.name:** Khi infrastructure instrumentation hỗ trợ và phù hợp dữ liệu.
-- **service.instance.id:** Khi cần phân biệt instance, có giới hạn cách sử dụng trong metric labels.
+- **service.name:** Stable logical service name.
+- **service.namespace:** Logical namespace, usable for grouping services/domains per conventions.
+- **service.version:** Release version, image digest, or controlled version label.
+- **deployment.environment.name** or the corresponding environment attribute per the semantic convention version in use.
+- **cloud.region / k8s.namespace.name / k8s.pod.name:** When supported by infrastructure instrumentation and appropriate for data policies.
+- **service.instance.id:** When distinguishing instances is needed, with bounded usage in metric labels.
 
-Ví dụ thông tin:
+Example attributes:
 
 ~~~text
 service.name=order-api
@@ -410,28 +410,28 @@ k8s.namespace.name=shop-prod
 cloud.region=example-region
 ~~~
 
-Đây là **giá trị minh họa**. OpenTelemetry semantic conventions có thể phát triển theo phiên bản; platform nên chọn một phiên bản/compatibility policy và migration plan, thay vì các team tự đổi tên attributes tùy ý.
+These are **illustrative values**. OpenTelemetry semantic conventions evolve across versions; the platform should pick a version/compatibility policy and migration plan rather than letting teams rename attributes arbitrarily.
 
-Phân biệt **resource attributes** với **metric labels**: không phải mọi resource attribute nên xuất hiện dưới dạng một dimension của mọi metric. Pod/instance IDs có thể có cardinality cao; collector/backend cần chính sách hữu hạn.
+Distinguish **resource attributes** from **metric labels**: not every resource attribute should become a dimension on every metric. Pod/instance IDs can have high cardinality; collectors/backends need bounded policies.
 
-## 16. W3C Trace Context: Duy trì trace xuyên HTTP
+## 16. W3C Trace Context: Preserving Traces Across HTTP
 
-W3C Trace Context định nghĩa các header phổ biến như **traceparent** và **tracestate**. Trước khi tạo span mới cho một HTTP request, server instrumentation có thể trích xuất context hợp lệ từ upstream để liên kết các spans.
+W3C Trace Context defines common headers like **traceparent** and **tracestate**. Before starting a new span for an HTTP request, server instrumentation can extract valid upstream context to link spans.
 
-Một traceparent có cấu trúc minh họa:
+Illustrative `traceparent` structure:
 
 ~~~text
 traceparent: 00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01
 ~~~
 
-Các thành phần gồm version, trace ID, parent/span ID và trace flags. Header trên là **ví dụ định dạng**; cần validate chuẩn, không tự parse bằng tách chuỗi đơn giản nếu dùng thư viện instrumentation chuẩn.
+Components include version, trace ID, parent/span ID, and trace flags. This header is a **format example**; validate per standard using standard instrumentation libraries rather than hand-rolled string splitting.
 
-Dòng chảy:
+Flow:
 
 ~~~text
 Gateway root/server span
    |
-   | inject trace context vào HTTP request
+   | inject trace context into HTTP request
    v
 Order server span
    |
@@ -445,17 +445,17 @@ Order server span
                 +--> Provider client span
 ~~~
 
-Lưu ý:
+Notes:
 
-- Traceparent từ Internet là **context được cung cấp bởi caller**, không phải bằng chứng danh tính.
-- Không dùng trace ID làm authentication token.
-- Không tin các attribute bên ngoài như user role, admin flag chỉ vì chúng nằm trong baggage.
-- Instrumentation có thể khởi tạo trace mới nếu context không hợp lệ hoặc trust policy yêu cầu.
-- Sampling flags hướng dẫn behavior trace sampling; không đảm bảo toàn bộ spans luôn được lưu.
+- A `traceparent` from the Internet is **caller-supplied context**, not proof of identity.
+- Never use a trace ID as an authentication token.
+- Never trust external baggage attributes like user role or admin flags just because they appear in baggage.
+- Instrumentation may start a fresh trace if context is invalid or trust policies dictate it.
+- Sampling flags guide trace sampling behavior; they do not guarantee all spans are always stored.
 
-## 17. Async tracing với Kafka, RabbitMQ và scheduled tasks
+## 17. Async Tracing with Kafka, RabbitMQ, and Scheduled Tasks
 
-Message-driven flows không có một HTTP call chain liên tục. Một event có thể được enqueue, retry, tiêu thụ bởi nhiều consumers hoặc xử lý sau hàng giờ.
+Message-driven flows lack a continuous synchronous HTTP call chain. An event may be enqueued, retried, consumed by multiple consumers, or processed hours later.
 
 ~~~text
 Order Service
@@ -471,22 +471,22 @@ Broker topic / queue
   +--> Reporting Consumer
 ~~~
 
-Nên chuẩn hóa:
+Standardize:
 
-- **event_id / message_id:** Định danh sự kiện phục vụ dedup và audit.
-- **correlation_id:** Gắn các nghiệp vụ liên quan theo hợp đồng, không phải secret.
-- **trace context:** Context propagation theo messaging instrumentation và trust policy.
-- **causation_id:** Tùy domain, ID của command/event gây ra sự kiện hiện tại.
-- **consumer group / operation:** Thuộc tính phục vụ chẩn đoán.
-- **dead-letter/retry metadata:** Số lần thử và nguyên nhân theo format đã chuẩn hóa.
+- **event_id / message_id:** Event identifier for deduplication and auditing.
+- **correlation_id:** Links related business operations per contract, never a secret.
+- **trace context:** Context propagation per messaging instrumentation and trust policy.
+- **causation_id:** Domain-dependent ID of the command/event causing the current event.
+- **consumer group / operation:** Diagnostic attributes.
+- **dead-letter/retry metadata:** Attempt counts and failure reasons in a standardized format.
 
-Không ép mọi message consumption là child span trực tiếp của request gốc nếu semantics là xử lý bất đồng bộ sau rất lâu hoặc fan-out; **span links** có thể phù hợp để mô tả quan hệ không phải parent/child liên tục.
+Do not force every message consumption to be a direct child span of the original request if semantics involve long asynchronous delays or fan-out; **span links** can better express non-contiguous relationships.
 
-Trace và event id phục vụ **quan sát**, không thay điều kiện nghiệp vụ về idempotency hoặc chữ ký/xác thực thông điệp.
+Trace and event IDs serve **observability**; they do not replace business idempotency checks or message signing/authentication.
 
-## 18. Structured logging: Một schema chung hữu ích hơn các chuỗi tùy ý
+## 18. Structured Logging: A Shared Schema Beats Arbitrary Strings
 
-Ví dụ log ở dạng JSON:
+JSON log example:
 
 ~~~json
 {
@@ -506,47 +506,47 @@ Ví dụ log ở dạng JSON:
 }
 ~~~
 
-**Tên field là profile minh họa**; đội nền tảng nên ánh xạ với log semantic conventions/exporter thực tế, tránh service này dùng **traceId** và service kia dùng **trace_id** mà không có mapping.
+**Field names are an illustrative profile**; the platform team should map them to actual log semantic conventions/exporters, avoiding one service using `traceId` while another uses `trace_id` without mapping.
 
-Các trường nên có:
+Fields to include:
 
-- Timestamp có timezone/UTC, timezone policy rõ.
-- Severity chuẩn hóa và tên sự kiện có cấu trúc.
+- Timezone-aware/UTC timestamp with a clear timezone policy.
+- Standardized severity and structured event name.
 - Service/resource identity.
-- Trace/span IDs khi có context.
-- Error code ổn định và loại thao tác.
-- Duration, attempt count và dependency nếu cần.
-- Định danh nghiệp vụ tối thiểu khi thật sự cần, dưới chính sách data classification.
-- Không log token, password, card details, OTP hoặc raw payload nhạy cảm.
+- Trace/span IDs when context is available.
+- Stable error code and operation type.
+- Duration, attempt count, and dependency where needed.
+- Minimal business identifiers only when genuinely needed, governed by data classification policies.
+- Never log tokens, passwords, card details, OTPs, or sensitive raw payloads.
 
-**Một log line là dữ liệu, không phải nơi đưa secrets chỉ để tiện debug.**
+**A log line is data, not a dumping ground for secrets just for debugging convenience.**
 
-## 19. Quy tắc log level và tránh noise
+## 19. Log Level Rules and Avoiding Noise
 
-| Level | Mục đích | Ví dụ |
+| Level | Purpose | Examples |
 |---|---|---|
-| **DEBUG/TRACE** | Chẩn đoán chi tiết, nên kiểm soát mức và phạm vi | Các bước nội bộ không nhạy cảm |
-| **INFO** | Sự kiện vận hành quan trọng, thành công milestone | Bắt đầu/hoàn tất tác vụ lớn |
-| **WARN** | Bất thường có thể hồi phục, chưa thất bại | Retry có kiểm soát, nguồn dữ liệu đến chậm |
-| **ERROR** | Thao tác thất bại hoặc invariant quan trọng vi phạm | Charge outcome unknown, failed transaction |
+| **DEBUG/TRACE** | Detailed diagnostics, level and scope controlled | Non-sensitive internal steps |
+| **INFO** | Significant operational events, milestone completions | Major task start/completion |
+| **WARN** | Recoverable anomalies, not yet failures | Controlled retry, slow data source |
+| **ERROR** | Failed operations or violated critical invariants | Unknown charge outcome, failed transaction |
 
-Không in log **INFO cho mỗi câu SQL**, mỗi request heartbeat hoặc mỗi object nhỏ ở traffic rất lớn; số bản ghi sẽ tăng theo RPS và chi phí. HTTP request count/latency nên ưu tiên metrics, truy vết mẫu và logs được thiết kế phù hợp.
+Do not log **INFO for every SQL query**, every heartbeat request, or every tiny object at high RPS; record counts and costs scale with traffic. Prefer metrics, sampled traces, and purposefully designed logs for HTTP counts and latency.
 
-Không log cùng một exception là ERROR năm lần ở năm tầng nếu không tạo thêm ngữ cảnh. Có thể ghi một event lỗi chủ đạo tại boundary có trách nhiệm, đồng thời trace còn thể hiện đường đi.
+Do not log the same exception as ERROR five times across five layers if no new context is added. Log one primary error event at the accountable boundary while traces capture the full path.
 
-## 20. Trace/log correlation trong Java/Spring
+## 20. Trace/Log Correlation in Java/Spring
 
-Một service Spring Boot có thể tích hợp OpenTelemetry instrumentation, Micrometer Tracing hoặc cách được platform hỗ trợ. Cần chuẩn hóa:
+A Spring Boot service can integrate OpenTelemetry instrumentation, Micrometer Tracing, or another platform-supported mechanism. Standardize:
 
-- Instrumentation tạo và kết thúc spans đúng lifecycle.
-- HTTP client tự inject context qua interceptor/instrumentation.
-- Server tự extract context và tạo server spans.
-- MDC/log encoder chứa trace_id/span_id theo cấu hình.
-- Context không bị mất khi chuyển thread, CompletableFuture, Reactor, executor hoặc messaging.
-- Async tasks xử lý cancellation và tránh dùng context đã hết vòng đời.
-- Propagation dùng trusted libraries, không tự sinh một chuỗi “X-Trace-Id” rồi mặc định đó là trace chuẩn.
+- Instrumentation opens and closes spans with proper lifecycle management.
+- HTTP clients auto-inject context via interceptors/instrumentation.
+- Servers auto-extract context and create server spans.
+- MDC/log encoders include `trace_id`/`span_id` per configuration.
+- Context is preserved across thread switches, `CompletableFuture`, Reactor, executors, and messaging.
+- Async tasks handle cancellation and avoid reusing expired contexts.
+- Propagation uses trusted libraries, not a custom `X-Trace-Id` string assumed to be standard tracing.
 
-Ví dụ environment variables OpenTelemetry khái niệm:
+Conceptual OpenTelemetry environment variables:
 
 ~~~text
 OTEL_SERVICE_NAME=order-api
@@ -557,33 +557,33 @@ OTEL_METRICS_EXPORTER=otlp
 OTEL_LOGS_EXPORTER=otlp
 ~~~
 
-Transport/protocol, TLS, authentication và exporter support phụ thuộc SDK/agent/version; endpoint **4317** thường được dùng cho OTLP/gRPC trong cấu hình thích hợp nhưng không phải bảo đảm ở mọi collector. Trong production, telemetry pipeline phải có **network policy, credentials, TLS và resource budgets** đúng.
+Transport/protocol, TLS, authentication, and exporter support depend on the SDK/agent/version; port **4317** is commonly used for OTLP/gRPC in appropriate setups, though not guaranteed on every collector. In production, telemetry pipelines must have proper **network policies, credentials, TLS, and resource budgets**.
 
-Đừng kết luận tracing hoạt động chỉ vì biến môi trường tồn tại. Cần gửi một synthetic request và xác minh span gắn đúng service/trace context ở backend.
+Never assume tracing works just because environment variables are set. Send a synthetic request and verify the span lands in the backend with accurate service and trace context.
 
-## 21. Metrics chung: RED, USE và business SLI
+## 21. Shared Metrics: RED, USE, and Business SLIs
 
-### RED cho request-serving services
+### RED for Request-Serving Services
 
-- **Rate:** Requests/s hoặc operations/s.
-- **Errors:** Tỷ lệ lỗi theo phân loại có ý nghĩa.
-- **Duration:** Thời gian response, histogram và percentiles tại hệ thống quan sát.
+- **Rate:** Requests/s or operations/s.
+- **Errors:** Error rate by meaningful classification.
+- **Duration:** Response time, histograms, and percentiles computed in the observability backend.
 
-### USE cho tài nguyên
+### USE for Resources
 
-- **Utilization:** Mức dùng của tài nguyên.
-- **Saturation:** Queue length, connection pending, threads/CPU throttling.
-- **Errors:** Lỗi ở tài nguyên.
+- **Utilization:** Resource usage level.
+- **Saturation:** Queue length, pending connections, thread/CPU throttling.
+- **Errors:** Resource errors.
 
 ### Business SLIs
 
-- Tỷ lệ checkout thành công.
-- Số payment authorized/captured theo trạng thái nghiệp vụ.
-- Đơn hàng không bị xử lý trùng.
-- Thời gian từ OrderConfirmed tới InventoryReserved.
-- Tỷ lệ sự kiện nằm trong freshness objective.
+- Successful checkout ratio.
+- Authorized/captured payments by business state.
+- Absence of duplicate order processing.
+- Time from `OrderConfirmed` to `InventoryReserved`.
+- Percentage of events meeting freshness objectives.
 
-Ví dụ metric names minh họa:
+Illustrative metric names:
 
 ~~~text
 http_server_requests_total{service="order-api",route="/orders/{id}",method="GET",status_class="2xx"}
@@ -593,13 +593,13 @@ kafka_consumer_lag{service="reporting-worker",topic="order-events",group="report
 db_connection_pool_pending{service="order-api",pool="orders"}
 ~~~
 
-Tên ở đây là **profile đề xuất**, không khẳng định SDK/exporter mặc định cung cấp đúng chúng. Platform phải chọn một convention/canonical mapping và đảm bảo dashboards/alerts tương thích.
+These names are a **recommended profile**, not a claim that default SDKs/exporters emit them identically. The platform must choose a canonical naming/mapping convention so dashboards and alerts stay compatible.
 
-**Metric phải phản ánh service boundary**, còn business events phải có định nghĩa không tạo đo đếm trùng khi retry/duplicate delivery.
+**Metrics must reflect service boundaries**, and business-event metrics must be defined so retries/duplicate deliveries do not inflate counts.
 
-## 22. Cardinality budgets và quy tắc về labels
+## 22. Cardinality Budgets and Label Rules
 
-Sai lầm thường gặp:
+Common mistake:
 
 ~~~text
 http_requests_total{user_id="alice",order_id="O1",raw_path="/orders/O1"}
@@ -607,9 +607,9 @@ http_requests_total{user_id="bob",order_id="O2",raw_path="/orders/O2"}
 ...
 ~~~
 
-Số series có thể tăng theo users × orders × routes × statuses × pods, gây chi phí cao và giảm khả năng truy vấn.
+Time-series counts multiply across users × orders × routes × statuses × pods, inflating costs and degrading queries.
 
-Nên dùng labels hữu hạn:
+Use bounded labels:
 
 ~~~text
 http_requests_total{
@@ -620,51 +620,51 @@ http_requests_total{
 }
 ~~~
 
-Các quy tắc:
+Rules:
 
-1. Dùng **route template**, không dùng raw URL/path chứa IDs.
-2. Không đưa request_id, trace_id, session_id, email, phone, order_id vào metric labels.
-3. Nếu cần tenant breakdown, cân nhắc **tenant tier** hoặc bounded groups, trừ trường hợp có budget explicit.
-4. Đặt **per-metric series budget** và retention/storage tier phù hợp.
-5. Monitor series count, churn, label cardinality, ingestion failures và backend cost.
-6. Histogram buckets phải chọn theo SLO; quá nhiều buckets × labels cũng làm tăng series.
-7. Cân nhắc aggregation/recording rules và sampling logs/traces theo nhu cầu chẩn đoán.
+1. Use **route templates**, never raw URLs/paths containing IDs.
+2. Never put `request_id`, `trace_id`, `session_id`, email, phone, or `order_id` into metric labels.
+3. If tenant breakdown is needed, consider **tenant tier** or bounded groups unless an explicit budget exists.
+4. Set **per-metric series budgets** and suitable retention/storage tiers.
+5. Monitor series counts, churn, label cardinality, ingestion failures, and backend costs.
+6. Choose histogram buckets aligned with SLOs; too many buckets × labels also multiply series.
+7. Consider aggregation/recording rules and log/trace sampling based on diagnostic needs.
 
-**Metrics dùng để đo quy mô, traces/logs có thể giữ chi tiết từng request trong phạm vi retention và truy cập phù hợp.**
+**Metrics measure aggregate scale; traces and logs hold per-request detail within appropriate retention and access controls.**
 
-## 23. Sampling, retention và privacy trong observability
+## 23. Sampling, Retention, and Privacy in Observability
 
-**Trace sampling** giúp giảm chi phí lưu khi hệ thống xử lý rất nhiều requests:
+**Trace sampling** controls storage costs under high request volumes:
 
-- **Head-based:** quyết định sớm khi bắt đầu trace; dễ triển khai nhưng có thể bỏ sót lỗi hiếm.
-- **Tail-based:** xét spans/trace information sau một khoảng thời gian để ưu tiên traces có lỗi/chậm; cần bộ nhớ, routing/collector design và định nghĩa sampling rules.
-- **Parent-based:** kế thừa quyết định sampling theo propagated context trong những trường hợp phù hợp.
-- **Log sampling:** giảm volume logs lặp lại, nhưng có exceptions cho security/audit records theo policy.
-- **Metrics:** thường cần độ đầy đủ cho SLI quan trọng; không trực tiếp lấy số request tổng từ một mẫu trace không được hiệu chỉnh.
+- **Head-based:** decides early when a trace starts; simple to implement, but can miss rare errors.
+- **Tail-based:** inspects spans/trace data after a delay to retain error/slow traces; requires memory, routing/collector design, and explicit sampling rules.
+- **Parent-based:** inherits the sampling decision from propagated context where appropriate.
+- **Log sampling:** reduces repetitive log volume, with exceptions for security/audit records per policy.
+- **Metrics:** generally need full completeness for key SLIs; never extrapolate total request counts directly from an uncalibrated trace sample.
 
-Lưu ý:
+Notes:
 
-- Không thể suy ra tỷ lệ lỗi production từ tỷ lệ lỗi trong các traces bị **tail-sampling ưu tiên lỗi**, vì mẫu bị thiên lệch.
-- Audit/security logs có nghĩa vụ lưu riêng; không áp sampling bừa bãi.
-- Trace exporter có thể phải loại bỏ attributes nhạy cảm trước khi ra khỏi trust boundary.
-- Retention tách theo logs, metrics, traces và pháp lý/cost/SLO requirements.
-- Khi collector bị nghẽn hoặc exporter drop spans, phải có metrics báo telemetry loss, không giả định “không có span = request không xảy ra”.
+- Never infer production error rates from the error ratio of **error-biased tail-sampled traces**, because the sample is skewed.
+- Audit/security logs carry distinct retention obligations; never sample them blindly.
+- Trace exporters may need to scrub sensitive attributes before leaving a trust boundary.
+- Separate retention across logs, metrics, and traces per legal/cost/SLO requirements.
+- When collectors saturate or exporters drop spans, emit metrics on telemetry loss—never assume "no span = request didn't happen".
 
-## 24. Alerting và SLO: Từ dashboard sang khả năng hành động
+## 24. Alerting and SLOs: From Dashboards to Actionability
 
-Một dashboard đẹp nhưng không có on-call owner hoặc alert policy sẽ không tạo giá trị khi xảy ra sự cố.
+A pretty dashboard without an on-call owner or alert policy adds zero value during an outage.
 
-Mỗi service cần có:
+Every service needs:
 
-- **SLI/SLO** theo user-facing behavior.
-- **Error budget** và chính sách khi tiêu thụ nhanh.
-- Alert ngắn gọn về symptoms có tác động, tránh alert cho mọi CPU spike.
-- Incident severity, paging routing và owner.
-- Runbook với steps xác minh request path, downstream, rollout và rollback.
-- Links từ alert tới dashboards, traces, logs và deployment history.
-- Cơ chế kiểm tra sau incident để cập nhật instrumentation/contract tests.
+- **SLIs/SLOs** tied to user-facing behavior.
+- **Error budgets** and burn-rate policies.
+- Concise alerts on user-impacting symptoms, avoiding paging on every CPU spike.
+- Incident severity, paging routes, and owners.
+- Runbooks with steps to verify request paths, downstreams, rollouts, and rollbacks.
+- Links from alerts to dashboards, traces, logs, and deployment history.
+- Post-incident feedback loops to update instrumentation and contract tests.
 
-Ví dụ SLO:
+Example SLOs:
 
 ~~~text
 Order API availability:
@@ -676,11 +676,11 @@ Order latency:
   target: 99% in rolling 30 days
 ~~~
 
-Đây là **ví dụ**, không phải SLO mặc định. Phải định nghĩa eligible requests, lỗi 4xx theo policy, timeout ở đâu đo và cách xử lý planned maintenance. Không coi mọi HTTP 404 là server failure; cũng không bỏ qua payment 503 chỉ vì caller map nó thành 200 với status body FAILED.
+These are **examples**, not default SLOs. Define eligible requests, how 4xx responses count per policy, where timeouts are measured, and how planned maintenance is treated. Never count every HTTP 404 as a server failure; equally, never ignore a payment 503 just because a caller maps it to HTTP 200 with body `status: FAILED`.
 
-## 25. Error taxonomy chung
+## 25. Shared Error Taxonomy
 
-Không nên để mỗi service tạo một kiểu lỗi tùy hứng:
+Do not let every service invent arbitrary error shapes:
 
 ~~~json
 {
@@ -693,40 +693,40 @@ Không nên để mỗi service tạo một kiểu lỗi tùy hứng:
 }
 ~~~
 
-Một profile có thể dựa trên **Problem Details cho HTTP APIs** hoặc error envelope tương đương, nhưng phải chọn và công bố cụ thể.
+A profile can follow **Problem Details for HTTP APIs** or an equivalent error envelope, chosen and published explicitly.
 
-Nguyên tắc:
+Principles:
 
-- HTTP status diễn đạt loại kết quả ở HTTP layer.
-- Error **code** ổn định cho xử lý máy.
-- Correlation/trace ID dùng để hỗ trợ support/diagnostics, không chứa thông tin nhạy cảm.
-- Phân biệt **validation**, **authentication**, **authorization**, **not found**, **conflict**, **rate limited**, **unavailable**, **timeout**, **unknown outcome**.
-- Không trả stack trace, raw SQL, secrets hoặc tên topology nội bộ cho client.
-- API clients phải hiểu **retryability** và **idempotency** chứ không tự retry mọi 5xx.
-- Các service có thể có domain-specific codes nhưng phải nằm trong taxonomy chung và có owner.
+- HTTP status expresses the HTTP-layer outcome class.
+- Stable error **code** enables machine handling.
+- Correlation/trace ID aids support/diagnostics without exposing sensitive data.
+- Distinguish **validation**, **authentication**, **authorization**, **not found**, **conflict**, **rate limited**, **unavailable**, **timeout**, and **unknown outcome**.
+- Never return stack traces, raw SQL, secrets, or internal topology names to clients.
+- API clients must understand **retryability** and **idempotency** rather than blindly retrying all 5xx responses.
+- Services may define domain-specific codes, but within the shared taxonomy and with clear ownership.
 
-**Trace IDs không thay thế business transaction IDs**, còn HTTP status không thay toàn bộ semantics nghiệp vụ.
+**Trace IDs do not replace business transaction IDs**, and HTTP statuses do not capture all business semantics.
 
-## 26. Hợp đồng HTTP API: Không chỉ OpenAPI schema
+## 26. HTTP API Contracts: More Than an OpenAPI Schema
 
-Một API contract đầy đủ cần bao gồm:
+A complete API contract covers:
 
-1. **Method, path và base URL/service discovery.**
-2. **Request/response schema**, required/optional fields, nullability.
-3. **Authentication** và authorization scopes/audience.
-4. **HTTP statuses** cùng error codes.
-5. **Pagination, sorting, filtering** và maximum payload size.
-6. **Timeout, retry và idempotency semantics.**
-7. **Units, timezone, enum meaning**, currency/precision.
-8. **Versioning và compatibility policy.**
-9. **Rate limits/quotas** và overload response.
-10. **Data classification**/redaction cho fields nhạy cảm.
-11. **Ownership, support contact và deprecation schedule.**
-12. **Availability/freshness SLO** nếu consumer phụ thuộc.
+1. **Method, path, and base URL/service discovery.**
+2. **Request/response schemas**, required/optional fields, nullability.
+3. **Authentication** and authorization scopes/audience.
+4. **HTTP statuses** alongside error codes.
+5. **Pagination, sorting, filtering**, and maximum payload sizes.
+6. **Timeout, retry, and idempotency semantics.**
+7. **Units, timezones, enum meanings**, currency/precision.
+8. **Versioning and compatibility policies.**
+9. **Rate limits/quotas** and overload responses.
+10. **Data classification**/redaction for sensitive fields.
+11. **Ownership, support contact, and deprecation schedule.**
+12. **Availability/freshness SLOs** if consumers depend on them.
 
-OpenAPI là định dạng mô tả API mạnh nhưng không chứng minh mọi business invariant tự động. Ví dụ **amount** vẫn là integer sau khi chuyển từ VND sang minor units; syntax checker không nhận ra nếu không có semantic contract/tests.
+OpenAPI is a strong description format, but does not automatically verify all business invariants. For example, `amount` stays an integer after switching from whole VND to minor units; a syntax checker will miss it without semantic contracts/tests.
 
-## 27. Ví dụ OpenAPI contract cho Order
+## 27. Example OpenAPI Contract for Order
 
 ~~~yaml
 openapi: 3.0.3
@@ -781,44 +781,44 @@ components:
           description: Currency code
 ~~~
 
-Đây là **OpenAPI minh họa**. Trong triển khai thật cần document OAuth2 security flows/scopes nếu phù hợp, response headers, error schema, examples, constraints và status transition rules. Không tự mặc định bearerAuth = OAuth2 token validation đã được cấu hình đủ.
+This is an **illustrative OpenAPI snippet**. Real implementations must document OAuth2 security flows/scopes where applicable, response headers, error schemas, examples, constraints, and status transition rules. Never assume `bearerAuth` alone guarantees complete OAuth2 token validation.
 
-### 27.1. Vì sao phải version contract?
+### 27.1. Why Version Contracts?
 
-Source code của provider có thể thay độc lập với các consumers đã deploy. Hợp đồng phải được lưu và phát hành theo **version API** cùng lịch sử, không chỉ tồn tại trong controller annotations ở branch mới nhất.
+Provider source code can change independently of deployed consumers. Contracts must be stored and published by **API version** with history, not merely derived from controller annotations on the latest branch.
 
-Có thể dùng contract-first hoặc code-first, miễn là CI luôn kiểm tra spec được sinh ra đúng với implementation và so với baseline mà consumers đang dùng.
+Either contract-first or code-first works, provided CI verifies the generated spec matches the implementation and compares it against the baselines consumers currently use.
 
-## 28. API compatibility: Các thay đổi nguy hiểm
+## 28. API Compatibility: Dangerous Changes
 
-| Thay đổi | Khả năng phá consumer |
+| Change | Risk of breaking consumers |
 |---|---|
-| Xóa endpoint/path/method | Cao |
-| Đổi tên/xóa response field mà consumer cần | Cao |
-| Đổi kiểu field | Cao |
-| Biến optional request field thành required | Cao |
-| Đổi units/semantics nhưng giữ type | Rất cao vì khó phát hiện tự động |
-| Thêm enum value | Có thể phá exhaustive switch ở consumer |
-| Đổi nghĩa của HTTP status/error code | Có thể phá retry/UX logic |
-| Đổi audience/scope/token policy | Có thể khiến client bị 401/403 |
-| Thêm optional response field | Thường tương thích nhưng strict parsers có thể lỗi |
-| Thêm optional request field | Thường ít rủi ro nếu default semantics rõ |
-| Đổi pagination cursor/sort order | Có thể tạo lặp hoặc mất bản ghi |
-| Đổi max payload/rate limit đột ngột | Có thể làm client hiện tại thất bại |
+| Removing an endpoint/path/method | High |
+| Renaming/removing a needed response field | High |
+| Changing a field's type | High |
+| Making an optional request field required | High |
+| Changing units/semantics while keeping type | Very high, hard to catch automatically |
+| Adding an enum value | Can break exhaustive switches in consumers |
+| Changing meaning of HTTP status/error code | Can break retry/UX logic |
+| Changing audience/scope/token policy | Can cause 401/403 errors for clients |
+| Adding an optional response field | Usually compatible, though strict parsers may fail |
+| Adding an optional request field | Usually low risk if default semantics are clear |
+| Changing pagination cursor/sort order | Can cause duplicate or missing records |
+| Suddenly lowering max payload/rate limit | Can break existing clients |
 
-**Breaking change không chỉ là thay đổi YAML schema.** Cần kiểm tra consumer assumptions, nghĩa dữ liệu, security policy và behavior của các client lâu đời (đặc biệt mobile/public APIs).
+**Breaking changes are not just YAML schema diffs.** Check consumer assumptions, data meanings, security policies, and legacy client behaviors (especially mobile/public APIs).
 
-Một policy thực dụng:
+A pragmatic policy:
 
-- So sánh spec mới với **published baseline đang được tiêu thụ**.
-- Chạy provider/consumer contract verification.
-- Có deprecation window và usage telemetry khi loại field.
-- Dùng **expand–migrate–contract** khi consumers deploy độc lập.
-- Không giả định deploy toàn bộ services đồng thời.
+- Diff new specs against **published baselines currently consumed**.
+- Run provider/consumer contract verification.
+- Maintain deprecation windows and usage telemetry before removing fields.
+- Use **expand–migrate–contract** when consumers deploy independently.
+- Never assume all services deploy simultaneously.
 
-## 29. Consumer-driven contracts
+## 29. Consumer-Driven Contracts
 
-Trong mô hình CDC, mỗi consumer mô tả tương tác kỳ vọng từ provider:
+In CDC, each consumer defines its expected interactions with a provider:
 
 ~~~text
 Billing Consumer
@@ -831,28 +831,28 @@ Versioned contract broker/repository
     v
 Order Provider
     |
-    | Verify implementation đáp ứng contract
+    | Verify implementation satisfies contract
     v
 Verification result tied to provider version
 ~~~
 
-Có thể dùng Pact hoặc hệ thống kiểm thử tương đương. Điểm quan trọng không phải tên công cụ mà là:
+Pact or an equivalent testing framework can be used. What matters is not the tool name, but that:
 
-1. Contract do consumer test tạo ra hoặc được review.
-2. Provider được verify với **chính contract đó**.
-3. Kết quả gắn với **consumer version / provider version** và môi trường.
-4. Gate deploy xét **consumers hiện đang chạy hoặc dự định chạy**, không chỉ contract mới nhất.
-5. Có kế hoạch migrate khi thay đổi breaking.
+1. Contracts are generated from or reviewed alongside consumer tests.
+2. Providers verify against **those exact contracts**.
+3. Results tie to **consumer version / provider version** and environment.
+4. Deploy gates check **currently deployed or slated consumers**, not just the latest contract.
+5. Migration plans exist for breaking changes.
 
-Mock consumer riêng mà không verify provider thật sẽ không tự bảo vệ trước breaking change của provider.
+Mocking consumers in isolation without verifying the real provider offers no protection against provider breaking changes.
 
-CDC không thay toàn bộ integration tests: provider có thể trả đúng shape nhưng ghi transaction sai hoặc có bug concurrency mà contract test chưa diễn tả.
+CDC does not replace full integration tests: a provider might return the right payload shape while committing bad transactions or hiding concurrency bugs unexpressed in contract tests.
 
-## 30. Event contracts cho message-driven services
+## 30. Event Contracts for Message-Driven Services
 
-Một event có thể được nhiều consumers đọc, tồn tại qua nhiều phiên bản service và có semantics khác HTTP response.
+An event may be read by many consumers, persist across service versions, and carry different semantics from an HTTP response.
 
-Ví dụ envelope:
+Example envelope:
 
 ~~~json
 {
@@ -871,39 +871,39 @@ Ví dụ envelope:
 }
 ~~~
 
-Hợp đồng event cần:
+Event contracts need:
 
-- **Type/version** và schema identifier.
-- **Event ID** để dedup, **aggregate ID** cho ordering/partitioning nếu phù hợp.
-- **OccurredAt** với UTC/clock-skew policy.
-- **Payload semantics** gồm units, nullability, enums.
-- **Delivery guarantees** như at-least-once, retries và duplicates.
-- **Ordering/partition key** và những chỗ không được giả định global ordering.
-- **Consumer compatibility** và thời gian tồn tại event cũ trong retention.
+- **Type/version** and schema identifier.
+- **Event ID** for deduplication, **aggregate ID** for ordering/partitioning where applicable.
+- **OccurredAt** with UTC/clock-skew policy.
+- **Payload semantics** including units, nullability, and enums.
+- **Delivery guarantees** such as at-least-once, retries, and duplicates.
+- **Ordering/partition keys** and explicit warnings against assuming global ordering.
+- **Consumer compatibility** and retention duration of older events.
 - **Idempotency, replay, dead-letter handling, observability context.**
-- **Security classification** và quyền subscribe.
-- **Tombstone/deletion/privacy** theo data lifecycle.
+- **Security classification** and subscription permissions.
+- **Tombstones/deletions/privacy** per data lifecycle.
 
-**Schema-compatible không đồng nghĩa semantic-compatible.** Một consumer hiểu JSON mới nhưng số tiền đổi đơn vị vẫn có thể tạo lỗi nghiêm trọng.
+**Schema-compatible does not mean semantic-compatible.** A consumer that parses the new JSON cleanly can still fail critically if monetary units changed.
 
-## 31. Schema registry và compatibility policies
+## 31. Schema Registries and Compatibility Policies
 
-Với Kafka/Avro/Protobuf/JSON Schema, có thể dùng schema registry hoặc kho schema đã version hóa. Một số chính sách thường gặp: **backward**, **forward**, **full**, và các biến thể **transitive**, nhưng định nghĩa chính xác phụ thuộc format/công cụ.
+With Kafka/Avro/Protobuf/JSON Schema, a schema registry or versioned schema repo can help. Common policies include **backward**, **forward**, **full**, and **transitive** variants, though exact definitions depend on the format and tool.
 
-Quyết định mode phải xuất phát từ thực tế:
+Mode selection must reflect reality:
 
-- Consumers thường được nâng cấp trước hay providers trước?
-- Có replay events cũ từ nhiều tháng trước không?
-- Schema evolution có default values và field numbering/aliases theo định dạng không?
-- Có được phát event type mới song song với cũ?
-- Có thể chặn producer thay đổi semantics mà vẫn cùng schema không?
-- Có tiêu chuẩn ownership cho shared/common schemas không?
+- Are consumers typically upgraded before providers, or vice versa?
+- Are events replayed from months back?
+- Does schema evolution require default values and field numbering/aliases per format?
+- Can new event types be published alongside old ones?
+- Can we prevent producers from changing semantics under the same schema?
+- Are ownership standards defined for shared/common schemas?
 
-**Không chỉ dựa vào schema registry PASS.** Nó kiểm tra phần tương thích ở mức định dạng theo quy tắc của engine, không thể biết domain semantics như “trạng thái CANCELLED có hoàn tiền chưa”.
+**Do not rely solely on a schema registry PASS.** It verifies structural compatibility under the engine's rules, not domain semantics such as whether `CANCELLED` implies a refund occurred.
 
-## 32. Data contracts cho dữ liệu phân tích và CDC
+## 32. Data Contracts for Analytics and CDC
 
-Một bảng analytics do service tạo ra cũng cần hợp đồng, nhất là khi dùng event/CDC:
+Analytical tables produced by services also need contracts, especially with events/CDC:
 
 ~~~yaml
 dataset: order-events
@@ -924,34 +924,34 @@ consumers:
   - customer-analytics
 ~~~
 
-Đây là **hợp đồng minh họa**, không phải syntax bắt buộc của một nền tảng cụ thể.
+This is an **illustrative contract**, not required syntax for any specific platform.
 
-Các yếu tố cần định nghĩa thêm:
+Additional elements to define:
 
-- System of record và nguồn kiểm chứng khi sai lệch.
-- Null, default, missing vs unknown.
-- Timezone, precision, currency conversion.
-- Dataset lineage và transformation version.
-- Watermark, SLA cập nhật và reconciliation.
+- System of record and reconciliation source on discrepancies.
+- Nulls, defaults, missing vs. unknown.
+- Timezone, precision, currency conversions.
+- Dataset lineage and transformation versions.
+- Watermarks, update SLAs, and reconciliation.
 - Schema/semantic evolution.
-- Handling deletes, GDPR/PII retention policy khi áp dụng.
-- Business/data owner và người nhận data quality alerts.
+- Deletes, GDPR/PII retention policies where applicable.
+- Business/data owners and recipients of data quality alerts.
 
-Một nguồn dữ liệu không nên trở thành “sự thật” chỉ vì nó có timestamp mới nhất; ownership và semantics mới quyết định thẩm quyền.
+A data source does not become the "truth" merely by having the newest timestamp; ownership and semantics determine authority.
 
-## 33. Error contract, retries và idempotency liên quan chặt chẽ
+## 33. Error Contracts, Retries, and Idempotency Are Tightly Linked
 
-Nếu Order gọi Payment và request timeout sau khi provider đã xử lý, **caller không biết outcome**. Một hợp đồng đúng cần:
+If Order calls Payment and the request times out after the provider processed it, **the caller does not know the outcome**. A proper contract requires:
 
-- **Idempotency key** hoặc business operation ID có phạm vi và retention rõ.
-- Cách tra trạng thái giao dịch bằng reference.
-- Retryable errors vs terminal errors.
-- Total deadline và bounded retry budget.
-- Hành vi khi cùng key nhưng payload khác.
-- Phân biệt authorization, capture, settlement, refund.
-- Audit/correlation giúp đối soát.
+- **Idempotency key** or business operation ID with clear scope and retention.
+- Mechanism to query transaction status by reference.
+- Retryable errors vs. terminal errors.
+- Total deadline and bounded retry budget.
+- Behavior when the same key is sent with a different payload.
+- Distinction among authorization, capture, settlement, and refund.
+- Audit/correlation IDs for reconciliation.
 
-Ví dụ:
+Example:
 
 ~~~text
 Order → Payment: Authorize 590000 VND, key=K1001
@@ -974,40 +974,40 @@ Lookup by idempotency/reference
  twice
 ~~~
 
-**Không chuẩn hóa “mọi POST timeout thì retry tối đa ba lần”**. Tính idempotent phải là một phần của contract và được test ở provider/consumer.
+**Never standardize "retry every POST timeout up to three times."** Idempotency must be part of the contract and tested on both provider and consumer sides.
 
-## 34. Phiên bản API và mô hình expand–migrate–contract
+## 34. API Versioning and the Expand–Migrate–Contract Pattern
 
-Một thay đổi từ **amount** sang **amountMinor** có thể đi qua nhiều release:
+Changing from `amount` to `amountMinor` can span several releases:
 
 ~~~text
 Release 1:
-  Provider trả amount (legacy)
+  Provider returns amount (legacy)
 
 Release 2 EXPAND:
-  Provider trả amount và amountMinor
-  Consumer cũ vẫn hiểu amount
+  Provider returns amount and amountMinor
+  Older consumers still understand amount
 
 Release 3 MIGRATE:
-  Consumers chuyển sang amountMinor
-  Đo usage của field legacy
+  Consumers switch to amountMinor
+  Measure usage of legacy field
 
 Release 4 CONTRACT:
-  Chỉ bỏ amount khi xác nhận compatibility horizon
-  và deprecation policy cho phép
+  Remove amount only after compatibility horizon
+  and deprecation policy permit
 ~~~
 
-Không mặc định Release 2 cho phép **hai field mang cùng nghĩa** nếu units khác nhau; contract phải mô tả rõ và có conversion tests.
+Never assume Release 2 allows **two fields with identical meaning** when units differ; contracts must document this explicitly with conversion tests.
 
-Với **database schema**, tương tự: thêm column mới, dual-write/backfill, đổi readers, rồi mới drop column cũ khi không còn version cần nó.
+For **database schemas**, apply the same pattern: add new columns, dual-write/backfill, switch readers, then drop old columns once no running version needs them.
 
-Với **events**, có thể phát event version mới song song theo kế hoạch migration, nhưng cần bảo đảm không tạo **hai side effects** nếu một consumer đọc cả hai streams.
+For **events**, you can publish a new event version alongside the old one per migration plan, while ensuring consumers reading both streams do not trigger **duplicate side effects**.
 
-**Versioning không thay thế kế hoạch chuyển đổi.** V1/V2 đẹp trên tài liệu nhưng không có consumer tracking vẫn có thể phá production.
+**Versioning does not replace a migration plan.** Clean V1/V2 docs without consumer tracking can still break production.
 
-## 35. Nhận diện và sở hữu dịch vụ bằng service catalog
+## 35. Identifying and Owning Services with a Service Catalog
 
-Một service catalog hữu ích nên có các trường:
+A useful service catalog entry includes:
 
 ~~~yaml
 service: order-api
@@ -1034,20 +1034,20 @@ operations:
   repository: example-repository
 ~~~
 
-Đây là **cấu trúc minh họa**, không phải biểu mẫu bắt buộc của một sản phẩm service catalog cụ thể. Quan trọng là metadata có owner, được version/review và có thể dùng để:
+This is an **illustrative structure**, not a required form for any specific service catalog tool. What matters is that metadata has an owner, is versioned/reviewed, and supports:
 
-- Tìm service và API owner.
-- Định tuyến alerts/incidents.
-- Xem dependency graph và contract blast radius.
-- Kiểm tra chuẩn tối thiểu qua CI.
-- Phân loại dữ liệu và quyền truy cập.
-- Lập kế hoạch migration khi thay công cụ nền tảng.
+- Finding service and API owners.
+- Routing alerts and incidents.
+- Viewing dependency graphs and contract blast radii.
+- Checking baseline standards in CI.
+- Data classification and access control.
+- Planning migrations when platform tooling changes.
 
-**Service catalog không nên là bảng đăng ký thủ công lỗi thời.** Tự đồng bộ từ repo, deployment, identity provider và contract registry khi có thể, kèm cơ chế human review cho metadata nghiệp vụ.
+**A service catalog must not be a stale manual registry.** Auto-sync from repos, deployments, identity providers, and contract registries where possible, with human review for business metadata.
 
-## 36. Golden path: Làm cách đúng trở thành dễ nhất
+## 36. Golden Path: Making the Right Way the Easiest Way
 
-Một developer tạo service mới có thể bắt đầu bằng starter project:
+A developer creating a new service can start from a starter project:
 
 ~~~text
 new-service/
@@ -1070,72 +1070,72 @@ new-service/
     adr/
 ~~~
 
-Golden path nên tự cung cấp:
+The golden path should supply out of the box:
 
-- HTTP server middleware xác thực và authorization hook.
-- Mẫu cấu hình issuer/audience, không kèm secrets.
-- HTTP/gRPC client instrumentation và trace propagation.
-- JSON logging và redaction.
-- RED metrics và health/readiness endpoints.
-- OpenAPI/event schema template.
+- HTTP server middleware for authentication and authorization hooks.
+- Sample issuer/audience configs without secrets.
+- HTTP/gRPC client instrumentation and trace propagation.
+- JSON logging and redaction.
+- RED metrics and health/readiness endpoints.
+- OpenAPI/event schema templates.
 - Contract compatibility tests.
-- Linter/SAST/SCA/IaC scans phù hợp.
+- Appropriate linters/SAST/SCA/IaC scans.
 - Helm/Kubernetes security and resource defaults.
 - Dashboard/runbook/alert routing templates.
 
-**Không ép mọi domain chạy qua một centralized helper có thể trở thành single point of failure** khi chỉ cần một schema, config hoặc SDK. Golden path là **paved road**, có đường nâng cấp và exception cho workload đặc thù.
+**Do not force every domain through a centralized helper that becomes a single point of failure** when a schema, config, or lightweight SDK would suffice. A golden path is a **paved road**, offering upgrade paths and exceptions for specialized workloads.
 
-## 37. SDK chung và rủi ro shared library
+## 37. Shared SDKs and Shared Library Risks
 
-Một SDK platform giúp giảm lặp lại việc:
+A platform SDK reduces duplication around:
 
-- Khởi tạo tracing, metrics, structured logging.
-- Xác minh access token và xây principal context.
-- Chuẩn hóa error responses.
-- HTTP client deadlines/retry/propagation.
-- Contract serialization và idempotency helper.
-- Health/readiness common endpoints.
+- Initializing tracing, metrics, and structured logging.
+- Verifying access tokens and building principal contexts.
+- Standardizing error responses.
+- HTTP client deadlines/retries/propagation.
+- Contract serialization and idempotency helpers.
+- Common health/readiness endpoints.
 
-Nhưng một shared library quá lớn gây:
+However, an oversized shared library causes:
 
-- Nhiều services phải deploy cùng lúc để nâng version.
-- Domain logic bị đưa vào platform core.
-- Phụ thuộc transitive tăng và gây security vulnerabilities.
-- Một bug SDK ảnh hưởng đồng thời toàn hệ.
-- Khó hỗ trợ dịch vụ polyglot.
-- Tổ chức bị khóa vào framework/version cụ thể.
+- Multiple services forced to deploy together to upgrade versions.
+- Domain logic leaking into the platform core.
+- Bloated transitive dependencies and security vulnerabilities.
+- A single SDK bug impacting the entire fleet at once.
+- Difficulty supporting polyglot services.
+- Organizational lock-in to specific framework versions.
 
-Nên tách:
+Separate:
 
-1. **Protocol contracts** độc lập ngôn ngữ.
-2. **Small language-specific adapters** với semantic versioning.
-3. **Automated conformance tests** để dịch vụ dùng SDK khác vẫn đạt chuẩn.
-4. **Deprecation policy** và hỗ trợ version window rõ.
-5. **Ownership/security review** của thay đổi SDK có phạm vi rộng.
+1. Language-agnostic **protocol contracts**.
+2. **Small language-specific adapters** with semantic versioning.
+3. **Automated conformance tests** so services using other SDKs still comply.
+4. Clear **deprecation policies** and version support windows.
+5. **Ownership/security reviews** for wide-reaching SDK changes.
 
-**Tiêu chuẩn là hành vi tại boundary, không phải bắt buộc import cùng một JAR.**
+**The standard is the behavior at the boundary, not forcing everyone to import the exact same JAR.**
 
-## 38. Policy-as-code: Kiểm chứng thay vì chỉ nhắc nhở
+## 38. Policy-as-Code: Verify Instead of Just Reminding
 
-Những quy tắc có thể tự động hóa:
+Automatable rules:
 
-- Endpoint nội bộ quan trọng phải có authentication/authorization.
-- Không cho workload privileged chạy nếu không có ngoại lệ.
-- Container không dùng registry/image tag không được duyệt.
-- Service được public qua Ingress phải có TLS và API contract.
-- API breaking changes phải bị chặn hoặc có approval/migration plan.
-- Event schema có owner/version/compatibility policy.
-- Telemetry không dùng raw URL/user ID làm metric labels.
-- Service có declared owner, SLO và runbook.
-- Không có secret plaintext trong repo/CI logs.
-- Service identity audience và issuer không bị cấu hình nhầm.
-- Required CI jobs chạy trên commit thực sự được merge.
+- Critical internal endpoints must enforce authentication/authorization.
+- Privileged workloads blocked without an approved exception.
+- Containers may not use unapproved registries/image tags.
+- Services exposed via public Ingress must have TLS and an API contract.
+- Breaking API changes blocked or require approval/migration plans.
+- Event schemas have owners/versions/compatibility policies.
+- Telemetry must not use raw URLs or user IDs as metric labels.
+- Services declare owners, SLOs, and runbooks.
+- No plaintext secrets in repos or CI logs.
+- Service identity audiences and issuers are not misconfigured.
+- Required CI jobs actually ran on the merged commit.
 
-Chỉ mã hóa các rule có **điều kiện kiểm tra thực tế**. Những quyết định như “service này có nên tách bounded context không?” vẫn cần architecture review/ADR, không thể suy từ một linter đơn giản.
+Encode only rules with **objective, verifiable checks**. Architectural judgments like "should this service split a bounded context?" still need architecture reviews/ADRs, not a naive linter.
 
-## 39. CI gates cho identity, observability và contracts
+## 39. CI Gates for Identity, Observability, and Contracts
 
-Một pipeline đề xuất:
+A proposed pipeline:
 
 ~~~text
 Pull request
@@ -1171,60 +1171,60 @@ Staging integration tests / release gates
 Progressive delivery + SLO monitoring
 ~~~
 
-Một check phải có **owner**, tài liệu sửa lỗi, output hành động được và chính sách ngoại lệ. Khi scanner hoặc contract broker không hoạt động, trạng thái phải là **UNKNOWN/BLOCKED** theo policy, không báo PASS tự động.
+Every check needs an **owner**, remediation documentation, actionable output, and an exception policy. When a scanner or contract broker is down, the status must be **UNKNOWN/BLOCKED** per policy—never auto-PASS.
 
-**Không yêu cầu mỗi PR chạy full end-to-end test 60 phút** nếu những checks nhanh có thể phát hiện rủi ro sớm; chia gates theo mức rủi ro và có release/nightly tests sâu.
+**Do not force every PR to run a 60-minute full end-to-end test** when fast checks catch risks early; tier gates by risk and run deeper suites at release or nightly.
 
-## 40. Ma trận tiêu chuẩn theo mức bắt buộc
+## 40. Standards Matrix by Requirement Tier
 
-| Tiêu chuẩn | Tier quan trọng | Tier phổ thông | Cách kiểm chứng |
+| Standard | Critical tier | Standard tier | Verification method |
 |---|---|---|---|
-| Valid token issuer/audience | Required | Required khi có auth | Negative integration tests |
-| User/resource authorization | Required | Required theo data access | Ownership/tenant tests |
-| Workload identity/least privilege | Required | Required theo trust model | Policy checks |
-| Trace context propagation | Required | Recommended/required theo platform | Synthetic cross-service trace |
-| Structured log + redaction | Required | Required | Log schema tests |
+| Valid token issuer/audience | Required | Required when auth enabled | Negative integration tests |
+| User/resource authorization | Required | Required per data access | Ownership/tenant tests |
+| Workload identity/least privilege | Required | Required per trust model | Policy checks |
+| Trace context propagation | Required | Recommended/required per platform | Synthetic cross-service trace |
+| Structured logs + redaction | Required | Required | Log schema tests |
 | RED metrics | Required | Required | Metrics smoke tests |
-| SLO/alert/runbook ownership | Required | Theo criticality | Service catalog validation |
-| API contract versioned | Required khi có API | Required khi có API | OpenAPI diff |
-| Event schema compatibility | Required khi phát event | Required khi phát event | Registry/provider tests |
-| Idempotency/retry contract | Required nếu có side effects | Theo operation | Fault-injection tests |
-| SBOM/security scanning | Required theo policy | Required theo policy | Supply-chain CI |
-| Multi-region DR contract | Theo RPO/RTO | Theo impact | Recovery exercise |
+| SLO/alert/runbook ownership | Required | By criticality | Service catalog validation |
+| Versioned API contract | Required if API exposed | Required if API exposed | OpenAPI diff |
+| Event schema compatibility | Required if emitting events | Required if emitting events | Registry/provider tests |
+| Idempotency/retry contract | Required if side-effecting | By operation | Fault-injection tests |
+| SBOM/security scanning | Required per policy | Required per policy | Supply-chain CI |
+| Multi-region DR contract | By RPO/RTO | By impact | Recovery exercises |
 
-**Bảng minh họa**, không phải quy định phổ quát. Nên tránh cơ chế “tier thấp không cần security” nếu dữ liệu/threat model vẫn yêu cầu bảo vệ.
+**Illustrative table**, not a universal mandate. Avoid "low tier needs no security" loopholes when data or threat models still demand protection.
 
-## 41. RACI và ownership trong quản trị nền tảng
+## 41. RACI and Ownership in Platform Governance
 
-Một mô hình tham khảo:
+A reference model:
 
-| Công việc | Platform | Domain team | Security | SRE/Operations | Architecture review |
+| Task | Platform | Domain team | Security | SRE/Operations | Architecture review |
 |---|---|---|---|---|---|
 | Identity provider/workload identity primitives | R | C | A/C | C | I |
-| API authorization nghiệp vụ | C | A/R | C | I | C |
+| Business API authorization | C | A/R | C | I | C |
 | Telemetry pipeline/collector | A/R | C | C | R/C | I |
-| Instrumentation service + SLO | C | A/R | I | R/C | I |
-| OpenAPI/event schema semantics | C | A/R | C khi nhạy cảm | I | C nếu cross-domain |
-| Contract registry/CI framework | A/R | R cho contract riêng | C | I | C |
-| Deprecation và migration của một domain API | C | A/R | C nếu policy tác động | C | C |
-| Ngoại lệ bảo mật | C | R | A | I | C khi cần |
-| On-call incident service | C | A/R | C nếu security incident | R | I |
+| Service instrumentation + SLOs | C | A/R | I | R/C | I |
+| OpenAPI/event schema semantics | C | A/R | C if sensitive | I | C if cross-domain |
+| Contract registry/CI framework | A/R | R for own contracts | C | I | C |
+| Deprecation and migration of a domain API | C | A/R | C if policy impacted | C | C |
+| Security exceptions | C | R | A | I | C when needed |
+| Service on-call incidents | C | A/R | C if security incident | R | I |
 
-**R = Responsible; A = Accountable; C = Consulted; I = Informed.** Với từng quyết định cụ thể nên có một đầu mối A rõ ràng, tùy cơ cấu tổ chức. Bảng chỉ là mô hình.
+**R = Responsible; A = Accountable; C = Consulted; I = Informed.** Assign one clear A per specific decision according to org structure. This table is a model only.
 
-Platform không nên chịu trách nhiệm phê duyệt **semantics của payment refund** nếu quyền nghiệp vụ thuộc Payment/Finance domain. Ngược lại, domain team không nên tự đổi trust root hoặc mTLS policy làm ảnh hưởng toàn cluster mà bỏ qua Security/Platform.
+The platform should not be responsible for approving **payment refund semantics** when business authority lies with Payment/Finance. Conversely, domain teams must not alter cluster trust roots or mTLS policies bypassing Security/Platform.
 
-## 42. Exception policy: Cho phép khác chuẩn nhưng không buông quản trị
+## 42. Exception Policy: Allowing Deviations Without Abandoning Governance
 
-Có những trường hợp hợp lý cần ngoại lệ:
+Legitimate cases warrant exceptions:
 
-- Legacy service không thể chuyển ngay sang OIDC.
-- Một batch offline không dùng HTTP tracing theo cách thông thường.
-- Public API phải hỗ trợ một phiên bản cũ hơn compatibility window.
-- Đối tác yêu cầu schema khác chuẩn nội bộ.
-- Dịch vụ có dữ liệu nhạy cảm không thể export mọi trace attributes.
+- A legacy service cannot immediately migrate to OIDC.
+- An offline batch job does not fit standard HTTP tracing.
+- A public API must support an older version past the standard compatibility window.
+- A partner requires a schema outside internal conventions.
+- A service handling sensitive data cannot export certain trace attributes.
 
-Ngoại lệ nên gồm:
+An exception should record:
 
 ~~~text
 Exception ID: EXAMPLE-PLATFORM-041
@@ -1240,28 +1240,28 @@ Migration plan: service credential federation rollout
 Review cadence: monthly
 ~~~
 
-Đây là **mẫu minh họa**. Không biến ngoại lệ thành **disable scanner globally** hoặc “legacy được miễn vĩnh viễn”. Cần scope, owner, expiry, compensating controls, approval và tự động nhắc khi sắp hết hạn.
+This is an **illustrative template**. Never turn exceptions into **globally disabling scanners** or "legacy is permanently exempt". Require scope, owner, expiration date, compensating controls, approval, and automated expiry reminders.
 
-## 43. Governance lifecycle: Đề xuất, thử nghiệm, công bố, di trú
+## 43. Governance Lifecycle: Propose, Pilot, Publish, Migrate
 
-Một chuẩn mới không nên được áp toàn bộ production trong một ngày.
+A new standard should not hit all of production in a single day.
 
-1. **Problem statement:** Rủi ro nào cần giảm? Có sự cố/chi phí cụ thể?
-2. **Design RFC/ADR:** Xác định scope, phương án và trade-offs.
-3. **Reference implementation:** Tạo một service mẫu, integration tests và examples.
-4. **Pilot:** Thử với nhóm nhỏ các service khác nhau về ngôn ngữ/criticality.
-5. **Documentation:** Chính sách required/recommended, how-to, troubleshooting và exception route.
-6. **Versioned release:** Công bố profile v1 và compatibility horizon.
-7. **CI enforcement:** Bắt đầu advisory nếu cần, rồi hard-gate phần chắc chắn theo lộ trình.
-8. **Migration:** Starter/SDK upgrades, canary, dashboards và support.
+1. **Problem statement:** What risk is reduced? What concrete incidents or costs motivate it?
+2. **Design RFC/ADR:** Define scope, options, and tradeoffs.
+3. **Reference implementation:** Build a sample service, integration tests, and examples.
+4. **Pilot:** Test with a small set of services varying in language and criticality.
+5. **Documentation:** Publish required/recommended rules, how-tos, troubleshooting, and exception routes.
+6. **Versioned release:** Publish profile v1 and compatibility horizon.
+7. **CI enforcement:** Start advisory if needed, then harden deterministic gates on a schedule.
+8. **Migration:** Starter/SDK upgrades, canaries, dashboards, and support.
 9. **Measure:** Incident reduction, adoption, developer friction, scan false positives.
-10. **Review/deprecate:** Dừng profiles cũ khi đã chứng minh consumers dùng được chuẩn mới.
+10. **Review/deprecate:** Retire old profiles once consumers are proven compatible with the new standard.
 
-**Tránh big-bang rollout** của authentication libraries, log schema hoặc event schemas: có thể làm hàng chục service đồng thời gặp lỗi.
+**Avoid big-bang rollouts** of authentication libraries, log schemas, or event schemas—they can break dozens of services simultaneously.
 
-## 44. Phiên bản của chính bộ tiêu chuẩn
+## 44. Versioning the Standards Profile Itself
 
-Nên có một **platform standards profile** được version, ví dụ:
+Maintain a versioned **platform standards profile**, for example:
 
 ~~~text
 platform-profile: 2026.2
@@ -1272,49 +1272,49 @@ platform-profile: 2026.2
   deployment-policy-profile: 3.0
 ~~~
 
-Các version trong ví dụ là **giả định**, không phải một bộ tiêu chuẩn được công bố thật.
+Versions in this example are **fictional**, not a published external specification.
 
-Một profile có thể quy định:
+A profile can specify:
 
-- Các field/headers bắt buộc.
-- Các schema versions được hỗ trợ.
-- Các lựa chọn compatible trong giai đoạn chuyển tiếp.
-- Ngưỡng security/observability/contract checks.
-- Consumer-facing behavior cần bảo đảm.
-- Test suite tương ứng.
-- Danh sách exceptions đang có hiệu lực.
+- Required fields and headers.
+- Supported schema versions.
+- Compatible options during transitions.
+- Thresholds for security/observability/contract checks.
+- Guaranteed consumer-facing behaviors.
+- Corresponding conformance test suites.
+- Active approved exceptions.
 
-Service catalog ghi **profile version adopted** để Platform biết tác động khi chuẩn thay đổi và không đòi nâng mọi service vào cùng ngày.
+The service catalog tracks **adopted profile version** so Platform can gauge impact when standards evolve without forcing every service to upgrade on the same day.
 
-## 45. Bảo mật dữ liệu quan sát và dữ liệu hợp đồng
+## 45. Security of Observability and Contract Data
 
-Telemetry và contract registries có thể vô tình chứa dữ liệu nhạy cảm:
+Telemetry and contract registries can inadvertently expose sensitive data:
 
-- Request body có token/PII.
-- Response samples có financial account IDs.
-- Trace baggage có email, user ID hoặc session secrets.
-- Labels/logs chứa tenant name không được công bố.
-- OpenAPI examples chứa API key thật.
-- Event fixtures lấy trực tiếp dữ liệu khách hàng production.
+- Request bodies holding tokens or PII.
+- Response samples containing financial account IDs.
+- Trace baggage carrying emails, user IDs, or session secrets.
+- Labels/logs revealing confidential tenant names.
+- OpenAPI examples containing real API keys.
+- Event fixtures copied straight from production customer records.
 
-Chính sách:
+Policies:
 
-1. **Data classification:** public/internal/confidential/restricted theo tổ chức.
-2. **Redaction at source/collector:** Tránh xuất secrets; không chỉ dựa vào ẩn trên dashboard.
-3. **RBAC:** Người xem business metrics khác người có quyền xem trace payload nhạy cảm.
-4. **Retention:** Logs/traces/samples/contract fixtures theo nhu cầu và nghĩa vụ.
-5. **Encryption:** In transit/at rest theo risk profile.
-6. **Cross-region processing:** Tuân thủ giới hạn lưu trú dữ liệu nếu có.
-7. **Incident access:** Audit các lượt xem và xuất dữ liệu nhạy cảm.
-8. **Deletion handling:** Dữ liệu đã được xóa theo policy không bị tái sinh từ fixture/backup/trace.
-9. **Test data:** Synthetic data hoặc masking phù hợp, không copy secrets thật.
-10. **Supply chain:** Bảo vệ exporters, SDKs và contract tooling.
+1. **Data classification:** public/internal/confidential/restricted per org taxonomy.
+2. **Redaction at source/collector:** Avoid emitting secrets; never rely solely on hiding them in dashboard UIs.
+3. **RBAC:** Separate viewers of business metrics from viewers of sensitive trace payloads.
+4. **Retention:** Logs/traces/samples/contract fixtures retained per operational and legal obligations.
+5. **Encryption:** In transit and at rest per risk profile.
+6. **Cross-region processing:** Comply with data residency constraints where applicable.
+7. **Incident access:** Audit views and exports of sensitive data.
+8. **Deletion handling:** Data deleted per policy must not resurface from fixtures, backups, or traces.
+9. **Test data:** Use synthetic or properly masked data, never copy real secrets.
+10. **Supply chain:** Protect exporters, SDKs, and contract tooling.
 
-**Có trace đầy đủ không đáng giá nếu để lộ token hoặc dữ liệu thẻ.**
+**Full distributed traces are not worth leaking tokens or cardholder data.**
 
-## 46. Platform conformance tests
+## 46. Platform Conformance Tests
 
-Một bộ test có thể dùng cho mọi service mới:
+A test suite applicable to every new service:
 
 ### 46.1. Identity
 
@@ -1339,7 +1339,7 @@ Một bộ test có thể dùng cho mọi service mới:
 [ ] Telemetry samples contain no forbidden sensitive fields
 ~~~
 
-### 46.3. API/event contracts
+### 46.3. API/Event Contracts
 
 ~~~text
 [ ] OpenAPI syntax and examples validate
@@ -1352,11 +1352,11 @@ Một bộ test có thể dùng cho mọi service mới:
 [ ] Deprecation/migration evidence attached when needed
 ~~~
 
-Kết quả tests phải gắn với **commit/artifact version**, không phải chỉ một checkbox trong tài liệu. Các trường hợp cần kiểm tra quyền production nên được thực hiện trong môi trường phù hợp và được cấp phép.
+Test results must bind to a **commit/artifact version**, not merely a checkbox in a document. Cases requiring production permission verification must run in appropriate, authorized environments.
 
-## 47. Dashboard chung nhưng không phải một dashboard cho mọi service
+## 47. Shared Dashboards, Not One Identical Dashboard for Every Service
 
-Một dashboard template có thể có:
+A dashboard template can include:
 
 ~~~text
 Service Overview
@@ -1371,234 +1371,234 @@ Service Overview
   - SLO burn rate and incident/runbook owner
 ~~~
 
-Mỗi domain bổ sung business signals:
+Each domain adds business signals:
 
 - Order: checkout success, failed order transitions, outbox lag.
 - Payment: authorization outcomes, unknown-state count, reconciliation backlog.
 - Inventory: reservation age, failed releases, negative stock invariants.
 - Reporting: freshness lag, transform rejects, data quality issues.
 
-Tiêu chuẩn nên đảm bảo **vị trí và ý nghĩa các tín hiệu lõi**, không cấm domain thêm metrics có giá trị.
+Standards should ensure **consistent placement and semantics of core signals**, without forbidding domains from adding valuable business metrics.
 
-## 48. Một incident minh họa: Checkout lỗi sau khi Payment triển khai
+## 48. Illustrative Incident: Checkout Fails After a Payment Deployment
 
-### Triệu chứng
+### Symptoms
 
-Sau một release Payment, checkout 503 tăng. Order logs xuất hiện timeout nhưng Payment dashboards cho biết CPU vẫn bình thường.
+Following a Payment release, checkout 503s spike. Order logs show timeouts, yet Payment dashboards report normal CPU.
 
-### Điều tra theo chuẩn
+### Investigation Using Standards
 
-1. Alert Order SLO kích hoạt đúng on-call owner.
-2. Trace ID dẫn tới Order client span và Payment server span hoặc lỗi ở ingress boundary.
-3. Service/version attributes cho biết Payment vừa thay image.
-4. Metrics cho thấy Payment authorization endpoint có tỉ lệ 403 tăng, không phải CPU saturation.
-5. Audit/security logs cho biết Order workload token không còn scope hoặc audience được chấp nhận do thay policy.
-6. Contract/identity profile diff chỉ ra thay đổi tương thích đã bị bỏ qua.
-7. Team quyết định rollback policy có kiểm soát hoặc triển khai delegation/token audience migration.
-8. CI được bổ sung negative/positive tests cho workload token và contract của endpoint.
-9. Dashboards, runbook và consumer compatibility records được cập nhật.
+1. Order SLO alert pages the right on-call owner.
+2. Trace ID links Order's client span to Payment's server span or ingress boundary error.
+3. `service`/`version` attributes reveal Payment just changed its image.
+4. Metrics show Payment's authorization endpoint returning elevated 403s, not CPU saturation.
+5. Audit/security logs show Order's workload token no longer holds an accepted scope or audience after a policy change.
+6. Contract/identity profile diff exposes a skipped compatibility check.
+7. Teams execute a controlled policy rollback or roll out token audience/delegation migration.
+8. CI adds positive and negative tests for workload tokens and endpoint contracts.
+9. Dashboards, runbooks, and consumer compatibility records are updated.
 
-**Nhận xét:** Nếu chỉ có logs không liên kết trace, lỗi dễ bị quy thành “Payment chậm” và team có thể scale Payment vô ích. Chuẩn identity + observability + contracts giúp xác định đúng nguyên nhân và trách nhiệm.
+**Observation:** With unlinked logs alone, the failure looks like "Payment is slow", tempting teams to scale Payment uselessly. Identity + observability + contract standards pinpoint the exact cause and owner.
 
-## 49. Một incident khác: Event schema hợp lệ nhưng dashboard sai tiền
+## 49. Another Incident: Valid Event Schema, Wrong Revenue on Dashboard
 
-### Triệu chứng
+### Symptoms
 
-Order confirmed events vẫn đến Reporting, schema registry báo compatible, nhưng doanh thu tăng 100 lần.
+`OrderConfirmed` events arrive in Reporting, the schema registry reports compatible, yet revenue jumps 100x.
 
-### Nguyên nhân minh họa
+### Illustrative Root Cause
 
-Producer chuyển **amount** từ VND nguyên sang minor units, giữ kiểu integer. Consumer chưa đổi transformation; schema vẫn hợp lệ.
+The producer switched `amount` from whole VND to minor units while keeping the integer type. Consumers didn't update their transformations; the schema remained valid.
 
-### Bài học quản trị
+### Governance Lessons
 
-- Contract phải ghi rõ **đơn vị, currency và version semantics**.
-- Contract verification phải có **semantic examples** với expected output.
-- Data quality rules phải phát hiện total amount outlier và lệch settlement ledger.
-- Consumer có owner và nhận thông báo breaking behavior.
-- Thay đổi nên dùng expand–migrate–contract, không đổi nghĩa field đang dùng.
-- Backfill sửa reporting chỉ sau khi kiểm tra source of truth, scope và audit; không sửa ledger theo dashboard.
+- Contracts must state **units, currency, and version semantics**.
+- Contract verification must include **semantic examples** with expected outputs.
+- Data quality rules must detect total-amount outliers and settlement ledger mismatches.
+- Consumers must have owners and receive notice of breaking behavioral changes.
+- Changes should follow expand–migrate–contract rather than mutating the meaning of an active field.
+- Backfill reporting corrections only after checking the source of truth, scope, and audit—never alter a financial ledger to match a dashboard.
 
-**Một schema registry không hiểu business semantics; chỉ có technical compatibility là chưa đủ.**
+**A schema registry does not understand business semantics; technical compatibility alone is insufficient.**
 
-## 50. Trách nhiệm khi một chuẩn chung thất bại
+## 50. Accountability When a Shared Standard Fails
 
-Khi xảy ra lỗi, không nên phản xạ “Platform team chịu hết” hoặc “Domain team tự lo hết”.
+When failures occur, avoid knee-jerk reactions like "Platform team owns everything" or "Domain teams are on their own".
 
-Ví dụ:
+Examples:
 
-| Vấn đề | Owner khắc phục chính thường là |
+| Issue | Typical primary remediation owner |
 |---|---|
-| Platform identity trust root bị cấu hình sai | Platform/Security |
-| Order bỏ authorization object ownership | Order domain |
-| Collector drop traces vì pipeline overload | Observability platform với domain phối hợp |
-| Service log JWT nguyên văn | Service owner; Security phối hợp incident |
-| OpenAPI contract breaking đổi field | Provider/domain owner |
-| Consumer không nâng sau deprecation đúng thông báo | Consumer owner, provider hỗ trợ |
-| Registry/CI gate không hoạt động | Platform tooling owner |
-| Payment amount semantics sai | Payment domain + consumers liên quan |
-| Không có dashboard/alert chủ sở hữu | Service owner + SRE governance |
-| Chính sách quá cứng tạo bypass hàng loạt | Platform/Architecture governance |
+| Misconfigured platform identity trust root | Platform/Security |
+| Order omitted object-ownership authorization | Order domain |
+| Collector dropping traces due to pipeline overload | Observability platform coordinating with domains |
+| Service logging raw JWTs | Service owner; Security coordinates incident |
+| Breaking OpenAPI field change | Provider/domain owner |
+| Consumer failed to upgrade after proper deprecation notice | Consumer owner, supported by provider |
+| Registry/CI gate outage | Platform tooling owner |
+| Incorrect payment amount semantics | Payment domain + affected consumers |
+| Missing dashboard/alert ownership | Service owner + SRE governance |
+| Overly rigid policy causing widespread bypasses | Platform/Architecture governance |
 
-Với sự cố xuyên domain, incident commander phối hợp, nhưng mỗi hệ thống phải có **technical owner, data/business owner và policy owner** được tìm thấy nhanh qua catalog.
+During cross-domain incidents, the incident commander coordinates mitigation, while every system needs a **technical owner, data/business owner, and policy owner** quickly discoverable in the catalog.
 
-## 51. Adoption metrics: Chuẩn có thực sự giúp ích?
+## 51. Adoption Metrics: Are the Standards Actually Helping?
 
-Không nên chỉ đo “90% service cài SDK” mà không biết nó có tác dụng.
+Do not merely measure "90% of services installed the SDK" without knowing if it works.
 
-Các chỉ số hữu ích:
+Useful indicators:
 
-- % services có issuer/audience validation được kiểm chứng.
-- % critical APIs có object-level authorization tests.
-- % request journeys có traces liên kết xuyên dependency.
-- % logs đạt schema/redaction policy.
-- % services có RED metrics, SLO và runbook owner.
-- % APIs/events có contract versions và compatibility gate.
-- % breaking changes được phát hiện trước merge/deploy.
-- Mean time to detect/resolve incidents qua signals đúng.
-- Số policy exceptions quá hạn và độ tuổi remediation.
+- % of services with verified issuer/audience validation.
+- % of critical APIs with object-level authorization tests.
+- % of request journeys with linked traces across dependencies.
+- % of logs compliant with schema/redaction policies.
+- % of services with RED metrics, SLOs, and runbook owners.
+- % of APIs/events with versioned contracts and compatibility gates.
+- % of breaking changes caught before merge/deploy.
+- Mean time to detect/resolve incidents using standard signals.
+- Number of overdue policy exceptions and remediation age.
 - Cardinality/ingestion cost per service tier.
-- Thời gian từ tạo service đến first safe deployment.
-- Developer feedback về độ khó sử dụng golden path.
+- Time from service creation to first safe deployment.
+- Developer feedback on golden path usability.
 
-Nếu CI checks tạo nhiều false positives và mọi người bắt đầu tìm đường tắt, đó là dấu hiệu cần cải thiện **chất lượng tiêu chuẩn/công cụ**, không phải siết quyền không có giải thích.
+If CI checks generate heavy false positives and teams start looking for workarounds, improve **standard/tooling quality** rather than tightening permissions without explanation.
 
-## 52. Lộ trình áp dụng theo giai đoạn
+## 52. Phased Adoption Roadmap
 
-### Giai đoạn 1 — Baseline tối thiểu
+### Phase 1 — Minimum Baseline
 
-- Service catalog có owner, repo, SLO/runbook.
-- API dùng issuer/audience validation và authorization tests.
-- JSON logs chuẩn, trace context, RED metrics.
-- OpenAPI/event schemas được version control.
-- Secret scanning và basic CI checks.
+- Service catalog with owners, repos, SLOs/runbooks.
+- APIs enforce issuer/audience validation and authorization tests.
+- Standard JSON logs, trace context, RED metrics.
+- OpenAPI/event schemas under version control.
+- Secret scanning and basic CI checks.
 
-### Giai đoạn 2 — Chuẩn hóa ranh giới
+### Phase 2 — Standardizing Boundaries
 
-- Workload identity và least-privilege policies.
-- Contract compatibility với published consumer baselines.
-- Event schema registry hoặc kiểm tra tương đương.
-- End-to-end trace propagation qua HTTP/messaging.
-- Metric label/cardinality budget và telemetry redaction.
-- Data contract cho nguồn dữ liệu quan trọng.
+- Workload identity and least-privilege policies.
+- Contract compatibility against published consumer baselines.
+- Event schema registry or equivalent checks.
+- End-to-end trace propagation across HTTP/messaging.
+- Metric label/cardinality budgets and telemetry redaction.
+- Data contracts for critical datasets.
 
-### Giai đoạn 3 — Enforce và governance
+### Phase 3 — Enforcement and Governance
 
-- Required CI gates; service catalog integration.
-- Platform starter/SDK adapters và conformance suite.
-- SLO/error budget, alert ownership, incident runbooks.
-- Exceptions có expiry, approved compensating controls.
-- Deprecation tracking, impact graph và migration status.
+- Required CI gates and service catalog integration.
+- Platform starter/SDK adapters and conformance suites.
+- SLOs/error budgets, alert ownership, incident runbooks.
+- Time-bound exceptions with approved compensating controls.
+- Deprecation tracking, impact graphs, and migration status.
 
-### Giai đoạn 4 — Liên tục tối ưu
+### Phase 4 — Continuous Optimization
 
-- Đánh giá impacts khi thay trust policy/schema conventions.
-- Tự động liên kết contracts với deployed versions.
+- Impact assessments before changing trust policies/schema conventions.
+- Automated linking of contracts to deployed versions.
 - Observability cost and sampling optimization.
-- Security threat modeling và game days.
-- Theo dõi incident reduction, developer experience và drift.
-- Di trú profiles cũ theo lộ trình tránh breaking changes.
+- Security threat modeling and game days.
+- Tracking incident reduction, developer experience, and drift.
+- Phased profile migrations avoiding breaking changes.
 
-**Đừng áp đồng loạt tất cả tiêu chuẩn trong một lần release.** Tổ chức nên ưu tiên theo risk, maturity và khả năng hỗ trợ team.
+**Do not roll out every standard simultaneously in one release.** Prioritize by risk, maturity, and team support capacity.
 
-## 53. Checklist cho một microservice mới
+## 53. Checklist for a New Microservice
 
-1. **Service name/domain/owner** đã đăng ký trong catalog?
-2. API dùng **trusted issuer** và **audience** đúng resource chưa?
-3. Scopes/permissions có phân biệt read/write/admin/refund?
-4. Object-level và tenant-level authorization có tests âm tính?
-5. Workload identity đã được cấp đúng scope, short-lived credentials khi phù hợp?
-6. Không tin header danh tính tự khai từ client?
-7. Secrets không nằm trong source, logs, traces, CI artifacts?
-8. Service.name/version/environment được set nhất quán?
-9. Trace context truyền qua HTTP/messaging và không dùng trace ID để auth?
-10. Structured logs có error code, trace_id và redaction?
-11. Metrics có RED/USE hoặc tương đương theo loại workload?
-12. Metric labels có bounded cardinality, dùng route templates?
-13. SLO/alert/runbook và on-call owner rõ?
-14. OpenAPI có security, errors, pagination, timeout và semantic fields?
-15. Event schemas có version, event IDs, delivery/idempotency semantics?
-16. Data contracts có source of truth, quality/freshness SLO nếu cần?
-17. Compatibility checks so với **consumers đang deploy**, không chỉ main?
-18. Breaking changes có plan expand–migrate–contract và deprecation?
-19. Contract tests có verify provider và consumer assumptions?
-20. CI required checks có được enforce theo commit cuối?
-21. Runtime policies và identity/tracing exporters đã chạy thử ở staging?
-22. Platform profile version nào được adopted và exceptions nào đang có hiệu lực?
-23. Có cách quan sát errors/unknown outcomes mà không lộ dữ liệu?
-24. Có owner giải quyết ranh giới giữa các service khi incident?
-25. Có hướng nâng cấp SDK/standard version mà không bắt deploy đồng thời?
+1. Are **service name/domain/owner** registered in the catalog?
+2. Does the API enforce **trusted issuer** and resource-specific **audience**?
+3. Do scopes/permissions distinguish read/write/admin/refund?
+4. Do object-level and tenant-level authorization have negative tests?
+5. Is workload identity scoped properly, using short-lived credentials where appropriate?
+6. Are client-supplied self-asserted identity headers rejected?
+7. Are secrets absent from source, logs, traces, and CI artifacts?
+8. Are `service.name`/`version`/`environment` set consistently?
+9. Does trace context propagate across HTTP/messaging without using trace IDs for auth?
+10. Do structured logs include error codes, `trace_id`, and redaction?
+11. Are RED/USE or workload-appropriate metrics emitted?
+12. Do metric labels enforce bounded cardinality and route templates?
+13. Are SLOs/alerts/runbooks and on-call owners clear?
+14. Does OpenAPI cover security, errors, pagination, timeouts, and semantic fields?
+15. Do event schemas specify versions, event IDs, and delivery/idempotency semantics?
+16. Do data contracts define sources of truth and quality/freshness SLOs if needed?
+17. Do compatibility checks compare against **currently deployed consumers**, not just `main`?
+18. Do breaking changes have expand–migrate–contract and deprecation plans?
+19. Do contract tests verify both provider and consumer assumptions?
+20. Are required CI checks enforced on the exact merged commit?
+21. Have runtime policies and identity/tracing exporters been verified in staging?
+22. Which platform profile version is adopted, and which exceptions are active?
+23. Can errors/unknown outcomes be observed without leaking sensitive data?
+24. Is there clear ownership for cross-service boundaries during incidents?
+25. Is there an upgrade path for SDK/standard versions without simultaneous deploys?
 
-## 54. Checklist cho Platform team
+## 54. Checklist for the Platform Team
 
-- Bộ standard profile có version và changelog.
-- Có service catalog và cơ chế cập nhật ownership tự động khi khả thi.
-- Identity issuer/trust roots và signing key rotation đã được diễn tập.
-- Workload identity có failure policy, audit và least privilege.
-- Golden paths có sample apps thật, security tests và tracing end-to-end.
-- Observability collector/backend có SLO, capacity, cardinality limits và telemetry loss alerts.
-- Logging fields có schema và data classification policy.
-- Contract registry/CI có available baselines cho versions đang deploy.
-- Event schema compatibility policy theo từng loại event.
-- Exceptions có owner, expiry, reviewer và remediation plan.
-- Các quy tắc bắt buộc có cách tái hiện lỗi và tài liệu khắc phục.
-- Starter/SDK có semantic versioning, security patch policy và migration plan.
-- SLO/incident runbooks có thể truy từ alert đến đúng domain owner.
-- Kiểm chứng rằng các rules không chỉ xuất hiện trên giấy mà được enforce thật.
-- Theo dõi developer experience, false positive rate, CI duration và adoption.
-- Có chu kỳ review standards theo thay đổi threat model/technology/architecture.
+- Standards profiles have versions and changelogs.
+- Service catalog exists with automated ownership syncing where feasible.
+- Identity issuers/trust roots and signing key rotations are rehearsed.
+- Workload identities have failure policies, auditing, and least privilege.
+- Golden paths include real sample apps, security tests, and end-to-end tracing.
+- Observability collectors/backends have SLOs, capacity, cardinality limits, and telemetry-loss alerts.
+- Logging fields follow schemas and data classification policies.
+- Contract registries/CI retain baselines for currently deployed versions.
+- Event schema compatibility policies defined per event category.
+- Exceptions carry owners, expiration dates, reviewers, and remediation plans.
+- Mandatory rules have reproducible failure examples and remediation docs.
+- Starters/SDKs have semantic versioning, security patch policies, and migration plans.
+- SLOs/incident runbooks trace directly from alerts to the right domain owner.
+- Rules are verified to be actively enforced, not merely documented.
+- Track developer experience, false-positive rates, CI duration, and adoption.
+- Periodic standards reviews aligned with evolving threat models/tech/architecture.
 
-## 55. Những anti-pattern cần tránh
+## 55. Anti-Patterns to Avoid
 
-**1. Dùng cùng một API key tĩnh cho mọi service.** Không có danh tính riêng/rotation/audit đúng nghĩa.
+**1. Sharing a single static API key across all services.** Lacks per-service identity, rotation, and meaningful auditing.
 
-**2. Tin X-User-Id từ Internet.** Tạo lỗ hổng impersonation nếu header không được xác minh ở trust boundary.
+**2. Trusting `X-User-Id` from the Internet.** Opens impersonation vulnerabilities if unverified at trust boundaries.
 
-**3. Chỉ verify JWT signature, bỏ issuer/audience.** Có thể chấp nhận token cấp cho API khác.
+**3. Verifying JWT signatures while ignoring issuer/audience.** Accepts tokens issued for entirely different APIs.
 
-**4. Dùng ID token để gọi resource API.** Nhầm authentication của client với access authorization.
+**4. Using ID tokens to call resource APIs.** Confuses client authentication with resource access authorization.
 
-**5. Chỉ xác thực service, bỏ object-level authorization.** Workload hợp lệ vẫn có thể đọc dữ liệu sai tenant/user.
+**5. Authenticating services without object-level authorization.** Valid workloads can still read the wrong tenant's or user's data.
 
-**6. Biến traceparent thành bằng chứng user đã xác thực.** Trace context không phải identity assertion.
+**6. Treating `traceparent` as proof of user authentication.** Trace context is not an identity assertion.
 
-**7. Log nguyên bearer token hoặc request payload nhạy cảm.** Observability trở thành kênh rò rỉ.
+**7. Logging raw bearer tokens or sensitive request payloads.** Turns observability into a leak vector.
 
-**8. Mỗi service tự đặt tên metrics/attributes.** Dashboards, alerts và cross-service queries không tái sử dụng được.
+**8. Letting every service invent metric/attribute names.** Dashboards, alerts, and cross-service queries become non-reusable.
 
-**9. Dùng raw path hoặc orderId làm metric label.** Cardinality explosion làm backend telemetry chậm/tốn kém.
+**9. Using raw paths or `orderId` as metric labels.** Cardinality explosion slows down and inflates telemetry backends.
 
-**10. Chỉ có metrics CPU, không có request SLO.** Không nhìn thấy user-facing errors.
+**10. Having CPU metrics only, with no request SLOs.** Blind to user-facing failures.
 
-**11. Tail-sample lỗi rồi lấy tỷ lệ trong traces làm error rate toàn hệ.** Mẫu bị thiên lệch.
+**11. Tail-sampling errors and reporting trace error ratio as system error rate.** The sample is heavily biased.
 
-**12. Đổi nghĩa field mà giữ schema/type.** Consumer hỏng dù schema registry PASS.
+**12. Changing field meaning while keeping schema/type intact.** Consumers break even when the schema registry passes.
 
-**13. Chỉ so contract với branch main.** Bỏ qua mobile/client phiên bản cũ đang chạy.
+**13. Checking contracts only against `main`.** Ignores older mobile/client versions still live in production.
 
-**14. Chỉ dùng consumer mocks, không provider verify.** Stub vẫn xanh khi provider đã đổi.
+**14. Using consumer mocks without provider verification.** Stubs stay green after the provider changed.
 
-**15. Dùng shared SDK chứa logic domain của mọi service.** Tạo coupling và release bottleneck.
+**15. Embedding cross-domain business logic inside a shared SDK.** Causes coupling and release bottlenecks.
 
-**16. Bắt mọi team chờ một nhóm duyệt thay đổi nhỏ.** Standardization biến thành centralization không cần thiết.
+**16. Requiring every team to wait on one board for minor changes.** Turns standardization into needless centralization.
 
-**17. Tắt scanners toàn cục để né false positives.** Cần suppression scoped, owner và expiry.
+**17. Disabling scanners globally to silence false positives.** Use scoped suppressions with owners and expiration dates.
 
-**18. Không biết team nào nhận sự cố.** Thiếu service catalog, alert ownership và runbook.
+**18. Not knowing which team owns an incident.** Missing service catalog, alert ownership, and runbooks.
 
-**19. Một policy áp mọi tier mà không nhìn threat model.** Hoặc quá lỏng cho dữ liệu nhạy cảm, hoặc quá cứng gây bypass.
+**19. Applying one policy identically to all tiers regardless of threat model.** Either too lax for sensitive data or too rigid, driving workarounds.
 
-**20. Báo PASS khi check/tool không chạy.** Thiếu bằng chứng phải là UNKNOWN/BLOCKED theo policy.
+**20. Reporting PASS when a check/tool failed to run.** Missing evidence must resolve to UNKNOWN/BLOCKED per policy.
 
-## 56. Kết luận
+## 56. Conclusion
 
-**Một nền tảng microservices trưởng thành không phải nơi mọi team dùng chung mọi công nghệ, mà là nơi các ranh giới quan trọng có thể tin cậy, quan sát và kiểm chứng được.**
+**A mature microservices platform is not one where every team uses identical technology, but one where critical boundaries are trustworthy, observable, and verifiable.**
 
-- **Danh tính:** User và workload đều có nguồn xác thực, audience, quyền truy cập và trust boundary rõ. Authentication không thay authorization.
-- **Quan sát:** Logs, metrics và traces dùng ngữ cảnh chung, có SLO, owner, bảo vệ dữ liệu nhạy cảm và chi phí được kiểm soát.
-- **Hợp đồng:** API, events và datasets có schema lẫn semantics, version, rules tương thích, consumer verification và migration policy.
-- **Quản trị:** Golden paths, conformance tests, CI gates, catalog, RACI và exceptions có thời hạn giúp tiêu chuẩn hoạt động trong thực tế mà không bóp nghẹt sự độc lập của domain teams.
+- **Identity:** Both users and workloads have clear authentication sources, audiences, access controls, and trust boundaries. Authentication never replaces authorization.
+- **Observability:** Logs, metrics, and traces share context, tie to SLOs and owners, protect sensitive data, and stay cost-bounded.
+- **Contracts:** APIs, events, and datasets specify both schemas and semantics, versions, compatibility rules, consumer verification, and migration policies.
+- **Governance:** Golden paths, conformance tests, CI gates, catalogs, RACI matrices, and time-bound exceptions make standards work in practice without stifling domain team independence.
 
-**Câu hỏi tự kiểm tra:** *Nếu Order gọi Payment sau một đợt triển khai, liệu Payment có chứng minh được ai/công việc nào có quyền thực hiện giao dịch, đội vận hành có theo được request xuyên cả hai services, và CI có phát hiện trước những thay đổi contract hoặc policy làm hỏng consumer đang chạy không?*
+**Self-check question:** *When Order calls Payment after a deployment, can Payment prove which user and workload authorized the transaction, can operators trace the request across both services, and did CI catch any contract or policy changes breaking live consumers beforehand?*
 
-Một tổ chức trả lời được bằng **token/policy verification, trace evidence, contract reports, service ownership và runbooks có thể thực thi** đã biến tiêu chuẩn chung thành năng lực vận hành thật sự, không còn là tài liệu quy định đơn thuần.
+An organization that can answer with **verified token/policy checks, trace evidence, contract reports, clear service ownership, and executable runbooks** has turned shared standards into real operational capability rather than mere paperwork.

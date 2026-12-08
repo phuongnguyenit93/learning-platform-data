@@ -1,149 +1,149 @@
-# Che dữ liệu nhạy cảm và giới hạn kích thước tham số trong Aspect (AOP)
+# Redacting Sensitive Data and Bounding Parameter Sizes in Aspects (AOP)
 
-## 1. Mục tiêu
+## 1. Objectives
 
-Khi sử dụng **Aspect-Oriented Programming (AOP)** để quan sát chương trình, một advice có thể nhìn thấy phương thức được gọi, danh sách đối số, kết quả trả về, ngoại lệ và thời gian thực thi. Khả năng chặn tại nhiều điểm gọi rất hữu ích để ghi log, trace và đo hiệu năng, nhưng cũng tạo ra một đường rò rỉ thông tin tập trung: chỉ một interceptor ghi tất cả tham số có thể khiến mật khẩu, mã truy cập, dữ liệu cá nhân hoặc payload lớn xuất hiện ở hệ thống log.
+When using **Aspect-Oriented Programming (AOP)** for program observation, advice can see the called method, argument list, return value, exceptions, and execution time. Intercepting across many call sites is great for logging, tracing, and performance metrics, yet it also creates a centralized leak vector: a single interceptor logging all arguments can push passwords, access tokens, personal data, or large payloads into logging systems.
 
-Bài này hướng dẫn thiết kế **chính sách quan sát an toàn ở lớp AOP**: phân loại tham số, che hoặc bỏ qua dữ liệu nhạy cảm, chỉ cho phép xuất các trường đã duyệt, giới hạn độ lớn trước khi dựng bản ghi, rồi kiểm tra cả dữ liệu lẫn đường đi của bản ghi quan sát.
+This lesson shows how to design a **safe observation policy at the AOP layer**: classifying arguments, masking or omitting sensitive data, allowing only approved fields, bounding size before constructing records, and verifying both the data and the observation pipeline.
 
-Kết quả mong đợi:
+Expected outcomes:
 
-- Biết **cần che gì, che ở đâu, ở thời điểm nào** trong chu trình around/before/after advice.
-- Phân biệt ***redact*** (thay bằng ký hiệu), ***omit*** (không xuất), ***truncate*** (cắt có giới hạn) và ***aggregate*** (chỉ xuất thông tin tổng hợp).
-- Tính giới hạn theo **số tham số**, **số byte UTF-8 mỗi giá trị**, **tổng byte mỗi sự kiện**, độ sâu của cấu trúc và số phần tử.
-- Tránh gọi `toString()`, serializer, formatter hoặc mã có tác dụng phụ trên đối tượng tùy ý chỉ để tạo log.
-- Xử lý injection vào log, lỗi telemetry, ngoại lệ nghiệp vụ, và nguy cơ vô tình lộ dữ liệu từ các kênh quan sát khác.
+- Know **what to hide, where to hide it, and when** in the around/before/after advice lifecycle.
+- Distinguish ***redact*** (replace with a marker), ***omit*** (do not emit), ***truncate*** (cut within a budget), and ***aggregate*** (emit summary metadata only).
+- Enforce budgets by **argument count**, **UTF-8 bytes per value**, **total bytes per event**, nesting depth, and item count.
+- Avoid invoking `toString()`, serializers, formatters, or code with side effects on arbitrary objects solely to produce logs.
+- Handle log injection, telemetry errors, business exceptions, and accidental leakage through other observation channels.
 
-Trọng tâm là **AOP tổng quát**, áp dụng cho interception theo proxy, weaving hoặc interceptor tương đương. Chi tiết điểm chặn thay đổi theo kỹ thuật hiện thực, nhưng nguyên tắc bảo vệ dữ liệu và giới hạn tài nguyên vẫn giữ nguyên.
+The focus is **general AOP**, applicable to proxy interception, weaving, or equivalent interceptors. Interception details vary by implementation technique, while data-protection and resource-bounding principles remain constant.
 
-## 2. Vì sao AOP quan sát dễ làm lộ dữ liệu?
+## 2. Why Does AOP Observation Easily Leak Data?
 
-Một lời gọi tưởng như bình thường:
+A seemingly ordinary call:
 
 ```java
 paymentService.charge(cardNumber, securityCode, amount, customerProfile);
 ```
 
-Nếu một advice ghi `Arrays.toString(args)` hoặc biến toàn bộ đối số thành JSON, nó có thể đưa cả số thẻ, mã bảo mật và thông tin khách hàng vào log. Log thường được sao chép qua nhiều chặng: console, file, collector, queue, hệ thống lưu trữ, dashboard và bản xuất hỗ trợ sự cố. Mỗi chặng có chính sách truy cập, thời gian lưu và hệ thống sao lưu riêng.
+If advice logs `Arrays.toString(args)` or converts all arguments to JSON, it can send card numbers, security codes, and customer details into logs. Logs are often copied across multiple hops: console, files, collectors, queues, storage backends, dashboards, and incident-support exports. Each hop has its own access policies, retention periods, and backup systems.
 
-Rủi ro không giới hạn ở mật khẩu. Cần rà soát theo ngữ cảnh nghiệp vụ:
+Risks are not limited to passwords. Review by business context:
 
-| Loại dữ liệu | Ví dụ | Cách xử lý mặc định |
+| Data Category | Examples | Default Handling |
 |---|---|---|
-| Bí mật xác thực | Mật khẩu, khóa API, access/refresh token, cookie phiên | **Không ghi giá trị**; redact hoặc omit |
-| Dữ liệu cá nhân | Email, số điện thoại, địa chỉ, hồ sơ khách hàng | Omit hoặc ghi dạng tối thiểu đã được duyệt |
-| Dữ liệu tài chính/y tế hoặc hồ sơ riêng tư | Số tài khoản, bệnh án, định danh | Không đưa vào log tổng quát |
-| Nội dung người dùng | Tin nhắn, văn bản nhập, biểu mẫu, URL chứa query bí mật | Mặc định ẩn; chỉ xuất trường đã xét duyệt |
-| Dữ liệu kích thước lớn | File, byte array, ảnh, JSON sâu, collection dài | Metadata tổng hợp và giới hạn số lượng/kích thước |
-| Thông tin vận hành ít nhạy cảm | Tên operation cố định, cờ trạng thái đã duyệt, mã lỗi nội bộ | Có thể allowlist và giới hạn chặt |
+| Authentication secrets | Passwords, API keys, access/refresh tokens, session cookies | **Do not log value**; redact or omit |
+| Personal data | Email, phone number, address, customer profile | Omit or emit an approved minimal form |
+| Financial/health data or private records | Account numbers, medical records, government IDs | Keep out of general logs |
+| User content | Messages, free-form text input, forms, URLs with secret query params | Hidden by default; emit only reviewed fields |
+| Large payloads | Files, byte arrays, images, deep JSON, long collections | Summary metadata and count/size limits |
+| Low-sensitivity operational info | Fixed operation names, approved status flags, internal error codes | Can be allowlisted and strictly bounded |
 
-Không thể xác định nhạy cảm chỉ bằng kiểu dữ liệu: cùng một `String` có thể là trạng thái `"APPROVED"` hoặc một token. Tên biến như `password` cũng không đủ: tên tham số có thể vắng trong bytecode, bị đổi hoặc nằm sâu trong một DTO. Một tập regex tìm `password|token|secret` có thể hỗ trợ phát hiện bổ sung, nhưng không đủ làm cơ chế bảo vệ chính.
+Sensitivity cannot be determined by data type alone: the same `String` can be status `"APPROVED"` or a token. Variable names like `password` are also insufficient: parameter names may be absent from bytecode, renamed, or nested inside a DTO. Regexes matching `password|token|secret` can assist as a secondary check, yet cannot serve as the primary defense.
 
-**Nguyên tắc ưu tiên:** *không xuất dữ liệu chưa được phê duyệt*. Redaction theo tên trường là một lớp bổ sung, còn **allowlist** theo hợp đồng quan sát giúp chặn cả những trường mới chưa được đặt tên trong blacklist.
+**Priority principle:** *do not emit unapproved data*. Field-name redaction is an extra layer, whereas an **allowlist** per observation contract blocks new fields not yet listed on a blacklist.
 
-## 3. Điểm chặn AOP và luồng dữ liệu an toàn
+## 3. AOP Interception Points and Safe Data Flow
 
-Trong AOP, một **join point** là vị trí thực thi mà hệ thống có thể quan sát/chặn theo mô hình của công cụ; một **pointcut** chọn tập join point; **advice** là hành vi bổ sung chạy trước, sau hoặc bao quanh điểm đó.
+In AOP, a **join point** is an execution point the tool's model can observe/intercept; a **pointcut** selects join points; **advice** is additional behavior running before, after, or around that point.
 
-Một cách đặt trách nhiệm rõ ràng:
+A clear allocation of responsibilities:
 
 ```text
-Lời gọi nghiệp vụ
+Business call
     |
     v
 Around advice
-    |-- Xác định phương thức / hợp đồng quan sát
-    |-- Phân loại từng tham số (metadata, annotation, allowlist)
-    |-- Redact / omit trước khi chuyển thành chuỗi
-    |-- Giới hạn chiều dài, số phần tử và tổng bản ghi
-    |-- Escape ký tự điều khiển, chuẩn bị event an toàn
-    |-- Gửi event đến sink quan sát
+    |-- Identify method / observation contract
+    |-- Classify each argument (metadata, annotations, allowlist)
+    |-- Redact / omit before converting to strings
+    |-- Bound length, item count, and total record size
+    |-- Escape control characters, prepare safe event
+    |-- Send event to observation sink
     |
-    +--> proceed / gọi phương thức gốc
+    +--> proceed / invoke target method
     |       |
-    |       +--> trả kết quả hoặc ném ngoại lệ
+    |       +--> return result or throw exception
     |
-    +-- Ghi trạng thái / thời lượng an toàn
-    +-- Trả nguyên kết quả hoặc ném lại ngoại lệ gốc
+    +-- Record safe status / duration
+    +-- Return original result or rethrow original exception
 ```
 
-Điểm quan trọng là **lọc trước khi chuyển đổi hoặc serialize**, không phải ghi nguyên dữ liệu rồi mới tìm cách xóa ở collector. Nếu hệ thống đã từng in bí mật ở console hay buffer trung gian, xóa ở bước sau không thể thu hồi mọi bản sao.
+The critical point is **filtering before converting or serializing**, rather than recording raw data first and trying to scrub it later at the collector. Once a secret has been printed to stdout or an intermediate buffer, downstream scrubbing cannot recall every copy.
 
-Một interceptor phù hợp nên tách ít nhất ba trách nhiệm:
+A well-structured interceptor should separate at least three responsibilities:
 
-1. **Classification policy:** trường/đối số nào được phép quan sát? Phạm vi và trạng thái dữ liệu có thay đổi theo môi trường hoặc use case không?
-2. **Safe value renderer:** cách biểu diễn giá trị đã được phép, với escape và định mức tài nguyên.
-3. **Event writer:** xuất bản ghi có kích thước cố định, tránh ghi trùng, quản lý lỗi của hệ thống telemetry.
+1. **Classification policy:** which fields/arguments are permitted for observation? Do scope and data states vary by environment or use case?
+2. **Safe value renderer:** how permitted values are formatted, with escaping and resource quotas.
+3. **Event writer:** emits fixed-size records, avoids duplication, and manages telemetry system errors.
 
-Bộ phân loại nên có chính sách mặc định `HIDDEN` khi không biết kiểu, tên, annotation hoặc cấu trúc. Nếu áp dụng nhiều quy tắc, quy tắc **nhạy cảm/deny** phải thắng quy tắc cho phép.
+The classifier should default to `HIDDEN` when type, name, annotation, or structure is unknown. When multiple rules apply, **sensitive/deny** rules must override allow rules.
 
-## 4. Bốn cách xử lý và khi nào dùng
+## 4. Four Handling Strategies and When to Use Them
 
-### 4.1. Omit: không xuất giá trị
+### 4.1. Omit: Do Not Emit the Value
 
-Đối với token, payload tự do, tập tin hoặc đối tượng chưa phân loại, có thể chỉ xuất tên thao tác và trạng thái. Ví dụ:
+For tokens, arbitrary payloads, files, or unclassified objects, emit only the operation name and status. For example:
 
 ```text
 operation=payment.authorize outcome=success duration_ms=18
 ```
 
-Nếu cần biết một tham số có được cung cấp hay không, dùng cờ boolean đã được duyệt như `hasAttachment=true`; đôi khi cả sự tồn tại, chiều dài hoặc tần suất của dữ liệu cũng nhạy cảm, vì vậy không tự động ghi metadata.
+If you need to know whether an argument was supplied, use an approved boolean flag such as `hasAttachment=true`; sometimes even the presence, length, or frequency of data is sensitive, so do not emit metadata automatically.
 
-### 4.2. Redact: thay giá trị bằng ký hiệu an toàn
+### 4.2. Redact: Replace the Value with a Safe Marker
 
-Ví dụ: `arg0=[REDACTED]`. Ký hiệu này xác nhận trường đã được che, nhưng không để lộ chuỗi gốc. Tránh giữ bốn số cuối, prefix/suffix của token, domain email hoặc biểu thức khớp nếu chưa có yêu cầu rõ và kiểm tra rủi ro liên kết dữ liệu.
+For example: `arg0=[REDACTED]`. This marker confirms the field was masked without revealing the original string. Avoid keeping the last four digits, token prefixes/suffixes, email domains, or matching regexes without explicit requirements and data-linkage risk reviews.
 
-Với đối tượng lồng nhau, redaction ở **trường gốc** thường an toàn hơn việc serialize toàn bộ rồi thay chuỗi con. JSON được dựng trước khi che có thể đã chứa bí mật trong bộ nhớ hoặc sự kiện trung gian.
+For nested objects, redacting at the **source field** is safer than serializing the entire object and substituting substrings. JSON built prior to masking may already place secrets in memory or intermediate events.
 
-### 4.3. Truncate: giới hạn giá trị được phép ghi
+### 4.3. Truncate: Bound Permitted Values
 
-Truncate chỉ có ý nghĩa với **dữ liệu đã được phân loại là có thể quan sát**. Một token bị cắt còn 20 byte vẫn có thể lộ token; **truncation không thay thế redaction**.
+Truncation is meaningful **only for data already classified as observable**. A token truncated to 20 bytes can still leak the token; **truncation does not replace redaction**.
 
-Một giới hạn rõ ràng gồm: tối đa bao nhiêu byte, tính sau khi escape hay trước khi escape, ký hiệu cắt có được tính vào ngân sách không, và có cắt giữa ký tự Unicode hay không. Trong Java:
+An explicit limit specifies: maximum byte count, whether counted before or after escaping, whether the truncation marker counts toward the budget, and whether splitting mid-Unicode character is prevented. In Java:
 
-- `String.length()` đếm **UTF-16 code unit**, không đồng nghĩa số ký tự Unicode theo code point, càng không đồng nghĩa số byte UTF-8.
-- Một emoji thường chiếm **hai UTF-16 code unit và bốn byte UTF-8**.
-- Escape ký tự xuống dòng `\n` thành hai ký tự hiển thị `\\n` khiến bản ghi lớn hơn dữ liệu đầu vào.
-- Phải giữ chỗ cho ký hiệu cắt như `…` (ba byte UTF-8), nếu ký hiệu này nằm trong hạn mức.
+- `String.length()` counts **UTF-16 code units**, which is neither Unicode code points nor UTF-8 bytes.
+- An emoji commonly occupies **two UTF-16 code units and four UTF-8 bytes**.
+- Escaping a newline `\n` into two visible characters `\\n` makes the output larger than the input.
+- Reserve space for a truncation marker such as `…` (three UTF-8 bytes) if the marker is included in the budget.
 
-Nếu giới hạn áp cho payload sau mã hóa hoặc hệ thống lưu trữ, cần đo **byte của biểu diễn cuối cùng**. Nếu hệ thống dùng JSON, dấu nháy, backslash, tên trường và metadata cũng tiêu tốn byte.
+If the limit applies to the post-encoding payload or storage backend, measure **bytes of the final representation**. If using JSON, quotes, backslashes, field names, and metadata also consume bytes.
 
-### 4.4. Aggregate: ghi thông tin tổng hợp
+### 4.4. Aggregate: Record Summary Metadata
 
-Với `byte[]`, collection hoặc DTO lớn, thường chỉ cần loại dữ liệu, mã thao tác, số item theo một khoảng đã cho phép, hoặc trạng thái kiểm tra. Ví dụ `attachment_present=true` hoặc `batch_size_bucket=100-999`. Không nên gọi `collection.toString()` hay duyệt toàn bộ cấu trúc để lấy một đoạn đầu nếu có thể truy xuất thông tin tổng hợp an toàn.
+For `byte[]`, collections, or large DTOs, usually only data type, operation code, bucketed item count, or validation status is needed. Examples: `attachment_present=true` or `batch_size_bucket=100-999`. Avoid calling `collection.toString()` or traversing an entire structure just to grab a prefix if safe summary information can be obtained instead.
 
-Hash không tự động làm dữ liệu ẩn danh: giá trị có miền nhỏ, email hoặc mã khách hàng có thể bị đoán bằng tấn công từ điển; hash ổn định còn cho phép liên kết hoạt động giữa nhiều request. Chỉ dùng hash/HMAC định danh nếu có mục đích đã duyệt, quản lý khóa và chính sách thời hạn rõ ràng.
+Hashing does not automatically anonymize data: small-domain values, emails, or customer IDs can be guessed with dictionary attacks; stable hashes also allow correlating activity across requests. Only use identifying hashes/HMACs when there is an approved purpose, key management, and clear expiration policy.
 
-## 5. Thiết lập ngân sách quan sát
+## 5. Establishing an Observation Budget
 
-Giới hạn kích thước cần đo tại **nhiều cấp**, vì chỉ cắt từng chuỗi chưa đủ:
+Size limits must be enforced at **multiple levels**, because truncating individual strings is insufficient:
 
-| Cấp | Biện pháp | Trường hợp cần tránh |
+| Level | Measure | Cases to Avoid |
 |---|---|---|
-| Lựa chọn join point | Chỉ instrument những phương thức cần thiết | Ghi mọi getter, vòng lặp, helper nóng |
-| Số tham số | Chỉ xử lý N vị trí đầu hoặc các vị trí được chọn | Phương thức có hàng chục trường |
-| Kiểu dữ liệu | Chỉ nhận loại scalar đã duyệt | Serializer đi vào đối tượng lớn |
-| Chuỗi | Giới hạn byte của bản hiển thị sau escape | Chuỗi nhiều byte Unicode hoặc ký tự điều khiển |
-| Collection/array | Giới hạn số phần tử; mặc định không đi sâu | Iterator vô hạn, collection rất lớn |
-| Độ sâu lồng nhau | Ngưỡng tối đa (thường chọn không duyệt) | Cấu trúc vòng tròn, đệ quy vô hạn |
-| Toàn event | Giới hạn byte tính cả nhãn/dấu phân cách | Nhiều chuỗi nhỏ cộng lại quá lớn |
-| Toàn hệ thống | Sampling, rate limit, quota, backpressure | Bão log/trace, tắc collector |
+| Join point selection | Instrument only necessary methods | Logging every getter, loop, hot helper |
+| Parameter count | Process only the first N or selected positions | Methods with dozens of fields |
+| Data type | Accept only approved scalar types | Serializers walking large objects |
+| Strings | Byte limit on escaped representation | Multi-byte Unicode strings or control characters |
+| Collections/arrays | Bound item count; do not recurse by default | Infinite iterators, huge collections |
+| Nesting depth | Maximum threshold (usually choose not to traverse) | Circular structures, infinite recursion |
+| Whole event | Byte limit including labels/delimiters | Many small strings adding up too large |
+| Whole system | Sampling, rate limits, quotas, backpressure | Log/trace storms, clogged collectors |
 
-Các con số dưới đây **chỉ là ví dụ thiết kế**, không phải chuẩn chung: tối đa 4 đối số, 24 byte UTF-8 mỗi chuỗi đã escape, 192 byte cho một thông điệp. Chọn hạn mức thực tế theo nhu cầu truy vết, chi phí lưu trữ, tài liệu pháp lý và tải vận hành.
+The numbers below **are design examples only**, not a universal standard: at most 4 arguments, 24 UTF-8 bytes per escaped string, and 192 bytes per message. Choose practical limits based on traceability needs, storage cost, legal constraints, and operational load.
 
-Điều kiện an toàn tài nguyên là giới hạn **trước khi** thực hiện thao tác tốn tài nguyên. Viết `serialize(object)` rồi mới `substring(0, 100)` có thể đã tốn nhiều CPU/RAM và quét dữ liệu nhạy cảm. Với chuỗi đầu vào rất lớn, formatter nên xử lý theo từng code point và dừng khi hết ngân sách, thay vì tạo một bản sao đã escape của toàn chuỗi.
+The resource-safety condition is limiting **before** performing expensive operations. Calling `serialize(object)` and then `substring(0, 100)` may have already consumed heavy CPU/RAM and scanned sensitive data. For very large input strings, the formatter should process code point by code point and stop once the budget is exhausted, rather than building an escaped copy of the entire string.
 
-## 6. Ví dụ Java 17 chạy được: interceptor với chính sách ẩn mặc định
+## 6. Runnable Java 17 Example: Interceptor with Default-Hidden Policy
 
-Ví dụ dùng **JDK dynamic proxy** để biểu diễn around interceptor tại lời gọi đi qua interface `Operation`. Đây là một cơ chế AOP theo proxy cho phạm vi cụ thể:
+This example uses a **JDK dynamic proxy** to represent an around interceptor on calls passing through the `Operation` interface. This is a proxy-based AOP mechanism for a specific scope:
 
-- `@Sensitive` đánh dấu tham số phải che, ưu tiên cao nhất.
-- `@Visible` cho phép hiển thị **chỉ khi đối số thực sự là String**. Giá trị được escape và giới hạn 24 byte UTF-8.
-- Tham số khác được giữ ở trạng thái `[HIDDEN]`, không bị gọi `toString()`.
-- Chỉ xét tối đa 4 đối số; kết quả cuối cùng bị giới hạn 192 byte. Mã đi qua code point nên không chia đôi cặp surrogate hợp lệ.
-- Interceptor gọi phương thức gốc và ném lại nguyên nhân gốc nếu `Method.invoke` gói lỗi bằng `InvocationTargetException`.
+- `@Sensitive` marks parameters to redact, taking highest priority.
+- `@Visible` permits display **only when the runtime argument is actually a `String`**. Values are escaped and bounded to 24 UTF-8 bytes.
+- Other parameters stay `[HIDDEN]`, without calling `toString()`.
+- At most 4 arguments are inspected; final output is bounded to 192 bytes. Code iterates by code point so valid surrogate pairs are never split.
+- The interceptor invokes the target method and rethrows the original cause if `Method.invoke` wraps errors in `InvocationTargetException`.
 
-Lưu chương trình dưới tên **SafeAspectDemo.java**:
+Save the program as **SafeAspectDemo.java**:
 
 ```java
 import java.lang.annotation.ElementType;
@@ -245,75 +245,75 @@ public class SafeAspectDemo {
 }
 ```
 
-Biên dịch và chạy với Java 17 hoặc phiên bản tương thích mới hơn:
+Compile and run with Java 17 or a newer compatible version:
 
 ```bash
 javac --release 17 -encoding UTF-8 SafeAspectDemo.java
 java SafeAspectDemo
 ```
 
-**Kết quả đã kiểm tra:**
+**Verified output:**
 
 ```text
 call execute(arg0=[REDACTED], arg1="CREATE", arg2="hello\nabcdefghijklmn…", arg3=[HIDDEN])
 SUCCESS
 ```
 
-Giải thích kết quả:
+Output explanation:
 
-1. `arg0` mang `@Sensitive` nên không xuất `pass-123`.
-2. `arg1` được phép quan sát và có kích thước nhỏ; giá trị `CREATE` xuất hiện.
-3. `arg2` chứa xuống dòng: formatter đổi xuống dòng thật thành hai ký tự `\\n`, cắt trong ngân sách 24 byte **bao gồm** ký hiệu `…`.
-4. `arg3` là một `Object` không được cho phép và không bị chuyển thành chuỗi.
-5. Hàm nghiệp vụ vẫn trả `SUCCESS`; interceptor quan sát không thay đổi dữ liệu mà phương thức đích nhận.
+1. `arg0` carries `@Sensitive`, so `pass-123` is not emitted.
+2. `arg1` is permitted for observation and small; `CREATE` is emitted.
+3. `arg2` contains a newline: the formatter converts the real newline into two characters `\n`, truncating within the 24-byte budget **including** the `…` marker.
+4. `arg3` is an unpermitted `Object` and is not converted to a string.
+5. The business function still returns `SUCCESS`; the observational interceptor does not alter the arguments received by the target method.
 
-**Phạm vi ví dụ:** `@Visible` là một cam kết do người viết mã đưa ra, không phải kiểm định tự động rằng dữ liệu không nhạy cảm. Việc vô tình gắn annotation cho tham số chứa bí mật vẫn có thể làm lộ nội dung. Cơ chế proxy chỉ chặn lời gọi đi **qua proxy** và phương thức thuộc interface; nó không tự chặn mọi lời gọi nội bộ. Ví dụ không trình bày collector production, đo latency hay lifecycle bất đồng bộ. Một hệ thống thực cần chính sách được quản lý tập trung và kiểm tra thường xuyên.
+**Scope of the example:** `@Visible` is an assertion made by the code author, not an automated verification that data is non-sensitive. Accidentally placing the annotation on a parameter containing a secret can still leak content. The proxy mechanism only intercepts calls **through the proxy** and interface methods; it does not automatically intercept internal calls. The example does not demonstrate a production collector, latency measurement, or async lifecycles. A real system requires centrally managed policies and regular audits.
 
-Mã `limit(..., escape=false)` ở cấp event giả định các đoạn giá trị được đưa vào đã qua safe renderer. Vì vậy **không** được lấy chuỗi tùy ý từ exception, object hoặc request ghép thẳng vào event rồi chỉ áp dụng hàm cắt tổng này. Trong chương trình demo, nguồn dữ liệu động của user phải đi qua `limit(..., escape=true)` trước khi đưa vào event. Bản triển khai production nên dựng event theo trường có kiểu rõ ràng, và chỉ serialize một lần bằng formatter an toàn của đích lưu trữ.
+The event-level `limit(..., escape=false)` assumes embedded value segments have already passed through a safe renderer. Therefore **never** take arbitrary strings from exceptions, objects, or requests, concatenate them directly into an event, and rely solely on this total truncation function. In the demo, dynamic user data sources must pass through `limit(..., escape=true)` before entering the event. A production implementation should build events from strongly typed fields and serialize once with the destination store's safe formatter.
 
-## 7. Khi tham số là DTO, Map, List, array hoặc object lồng nhau
+## 7. When Parameters Are DTOs, Maps, Lists, Arrays, or Nested Objects
 
-Một lỗi phổ biến là đặt `@Sensitive` trên vài trường rồi vẫn gọi serializer để dựng toàn bộ object. DTO có thể chứa field mới, getter tính toán, tham chiếu vòng, lazily-loaded value hoặc tham chiếu đến credential. Ngay cả annotation cũng có thể khác nhau giữa field, getter, constructor parameter và interface; đừng giả định một annotation sẽ tự đi theo mọi cách truy cập.
+A common mistake is putting `@Sensitive` on a few fields while still calling a serializer to render the whole object. DTOs may contain new fields, computed getters, circular references, lazily-loaded values, or references to credentials. Even annotations can differ across fields, getters, constructor parameters, and interfaces; do not assume one annotation follows every access path.
 
-Chính sách hợp lý:
+Sound policy:
 
-- **Mặc định omit object nguyên khối.** Nếu cần chi tiết, khai báo danh sách đường dẫn trường được cho phép, ví dụ `command.kind` hoặc `request.region`, và đọc bằng accessor đã kiểm tra.
-- **Không duyệt graph tùy ý.** Giới hạn độ sâu, số phần tử, thời gian, tổng byte và tham chiếu đã ghé thăm; tránh tuần hoàn.
-- **Không tự gọi getter vì đang quan sát.** Getter có thể đọc I/O, tải dữ liệu, ném lỗi, mutate state hoặc gây thêm join point được instrument.
-- **Không chuyển binary thành Base64 để log.** Mã hóa Base64 vừa tăng kích thước vừa giữ nguyên dữ liệu.
-- **Không để serializer đa hình quyết định lớp cần khởi tạo/đọc.** Chỉ xử lý những kiểu đã cho phép, tránh việc đi sâu vào đối tượng ngoại lai.
-- **Xử lý dữ liệu null và thiếu:** quyết định có được log trạng thái `missing`/`null` hay không. Trong một số use case, bản thân sự tồn tại của trường cũng tiết lộ dữ liệu.
+- **Omit whole objects by default.** If details are needed, declare an allowlist of field paths such as `command.kind` or `request.region`, and read via checked accessors.
+- **Do not walk arbitrary graphs.** Bound depth, item count, time, total bytes, and visited references; avoid cycles.
+- **Do not invoke getters just for observation.** Getters may read I/O, load data, throw errors, mutate state, or trigger additional instrumented join points.
+- **Do not Base64-encode binary data for logging.** Base64 increases size while retaining the original data.
+- **Do not let polymorphic serializers decide which classes to instantiate/read.** Process only approved types to avoid diving into foreign objects.
+- **Handle null and missing data:** decide whether `missing`/`null` status may be logged. In some use cases, the mere presence of a field reveals data.
 
-Ví dụ một payload có `userId`, `status`, `accessToken` và `metadata`: chỉ nên xuất `operation`, một trạng thái nằm trong tập giá trị cố định đã duyệt và có thể là thời gian xử lý. Không nên sao chép cả object rồi che mỗi trường `accessToken` vì các trường còn lại có thể cũng nhận bí mật trong tương lai.
+For example, given a payload with `userId`, `status`, `accessToken`, and `metadata`: emit only `operation`, a status from a fixed approved set, and possibly processing duration. Do not copy the entire object and mask only `accessToken`, because other fields might also receive secrets in the future.
 
-Nếu thật sự cần recursive renderer, cần có ngân sách tường minh và được chứng minh trên dữ liệu độc hại: `maxDepth`, `maxNodes`, `maxCollectionItems`, `maxTotalBytes`, phát hiện vòng tham chiếu, timeout/budget CPU và fail-closed khi gặp kiểu chưa được hỗ trợ. Việc duyệt đến hạn rồi mới cắt string cuối là quá muộn.
+If a recursive renderer is genuinely needed, enforce explicit budgets proven against malicious inputs: `maxDepth`, `maxNodes`, `maxCollectionItems`, `maxTotalBytes`, cycle detection, CPU timeout/budget, and fail-closed on unsupported types. Traversing up to a limit and then slicing the final string is too late.
 
-## 8. Chính sách theo phương thức, tham số và kết quả trả về
+## 8. Policies by Method, Parameter, and Return Value
 
-Tầng AOP nên mô tả rõ nơi nào cho phép xuất dữ liệu. Các khả năng thường gặp:
+The AOP layer should explicitly describe where data emission is allowed. Common options:
 
-**Allowlist theo phương thức và vị trí.** Dùng bộ metadata liên kết join point với các vị trí đối số đã được duyệt; an toàn hơn lựa chọn toàn cục dựa trên tên biến. Trong Java, `Method.getParameters()` có thể thấy các annotation runtime của tham số. Tuy nhiên `Parameter.getName()` không bảo đảm chứa tên nguồn nếu không biên dịch với `-parameters`; dùng chỉ số hoặc metadata ổn định nếu cần chính xác.
+**Allowlist by method and position.** Use metadata mapping join points to approved argument positions; safer than global matching by variable name. In Java, `Method.getParameters()` can inspect runtime parameter annotations. However, `Parameter.getName()` is not guaranteed to hold source names unless compiled with `-parameters`; use indices or stable metadata when accuracy is needed.
 
-**Annotation.** Có thể gắn đánh dấu nhạy cảm/có thể quan sát vào tham số hoặc property. Annotation chỉ hiệu lực ở nơi công cụ đọc nó: annotation trên interface không nhất thiết tồn tại trên implementation và ngược lại. Nếu thiếu metadata hoặc có xung đột chính sách, chọn `HIDDEN`.
+**Annotations.** Sensitive/observable markers can be placed on parameters or properties. Annotations only take effect where the tool reads them: an annotation on an interface does not necessarily appear on the implementation and vice versa. When metadata is missing or policies conflict, choose `HIDDEN`.
 
-**Kiểu và schema.** Một enum trạng thái đã duyệt dễ quan sát hơn raw String; một ID có cardinality rất cao có thể làm metric tăng chi phí hoặc cho phép liên kết người dùng. Không phải loại dữ liệu có thể log được cũng phù hợp để đặt thành nhãn metric.
+**Types and schemas.** An approved status enum is safer to observe than a raw `String`; a very high-cardinality ID can drive up metric costs or enable user correlation. Not every loggable piece of data is appropriate as a metric label.
 
-**Giá trị trả về.** Cần áp dụng chính sách **riêng** cho return value. Tránh advice sau phương thức kiểu `logger.info("result={}", result)`: giá trị có thể là token, DTO hoặc payload lớn, và `toString()` có thể kích hoạt hành vi ngoài ý muốn. Thường chỉ xuất `outcome=success`, số lượng đã xét duyệt hoặc loại lỗi.
+**Return values.** Apply a **separate** policy to return values. Avoid post-method advice like `logger.info("result={}", result)`: the value might be a token, DTO, or large payload, and `toString()` can trigger unintended behavior. Usually emit only `outcome=success`, approved counts, or error categories.
 
-**Ngoại lệ.** `Throwable.getMessage()` có thể chứa query SQL, URL, thông tin người dùng hoặc tham số. Stack trace có thể chứa tên file, đường dẫn, input và dữ liệu ngữ cảnh trong suppressed exceptions. Giới hạn ghi theo loại lỗi đã phân loại, mã lỗi chuẩn hóa và chính sách stack trace riêng; không in nguyên toàn bộ đối tượng exception theo mặc định.
+**Exceptions.** `Throwable.getMessage()` may contain SQL queries, URLs, user info, or arguments. Stack traces may expose filenames, paths, inputs, and contextual data in suppressed exceptions. Restrict output to classified error types, standardized error codes, and dedicated stack-trace policies; do not print entire exception objects by default.
 
-## 9. Escape dữ liệu để chống giả mạo log
+## 9. Escaping Data to Prevent Log Forging
 
-Bỏ bí mật thôi chưa đủ. Một giá trị được phép xuất vẫn có thể chứa ký tự làm hỏng cấu trúc sự kiện:
+Removing secrets is not enough. An allowed value can still contain characters that break event structure:
 
 ```text
 hello
 2026-10-20 ERROR login failed
 ```
 
-Nếu in nguyên giá trị hai dòng, người đọc hoặc parser có thể hiểu dòng thứ hai như một sự kiện hệ thống khác (**log injection**). Hãy escape các ký tự điều khiển, dấu phân tách và ký tự đặc biệt của định dạng đích. Với JSON, ưu tiên serializer JSON được cấu hình an toàn cho những trường **đã được phân loại**; không tự nối dấu nháy và dấu phẩy với dữ liệu gốc.
+Printing the two-line value verbatim lets readers or parsers interpret the second line as a separate system event (**log injection**). Escape control characters, delimiters, and special characters of the target format. For JSON, prefer a safely configured JSON serializer over **already-classified** fields; never concatenate raw quotes and commas yourself.
 
-Một pipeline đáng tin:
+A reliable pipeline:
 
 ```text
 original argument
@@ -326,78 +326,78 @@ original argument
     -> publish through controlled sink
 ```
 
-Nếu giới hạn áp cho JSON hay một giao thức cụ thể, tính byte **sau khi serialization cuối cùng** hoặc dùng writer có quota trong lúc encode. Không giả định ký tự hiển thị bằng một byte. Tránh cắt mù vào giữa sequence escape hoặc giữa hai byte trong UTF-8; có thể cắt ở ranh giới code point/field rồi thêm một marker hợp lệ.
+If limits apply to JSON or a specific protocol, count bytes **after final serialization** or use a quota-enforcing writer during encoding. Do not assume one visible character equals one byte. Avoid blindly slicing inside an escape sequence or between UTF-8 bytes; cut at code point/field boundaries and append a valid marker.
 
-## 10. Advice phải giữ nguyên hành vi nghiệp vụ
+## 10. Advice Must Preserve Business Behavior
 
-Logging là hoạt động phụ trợ. Interceptor quan sát cần hạn chế thay đổi tính đúng đắn:
+Logging is auxiliary work. Observation interceptors must avoid altering correctness:
 
-- **Không thay đổi args gốc để redact.** Tạo biểu diễn an toàn *riêng cho telemetry*; nếu thay chuỗi mật khẩu gốc thành `[REDACTED]` rồi gọi `proceed`, hành vi nghiệp vụ đã bị phá.
-- **Không gọi phương thức đích hai lần.** Trong around advice, kiểm soát chính xác một lần gọi trong đường thành công thông thường; đừng retry chỉ vì log thất bại.
-- **Không để lỗi ghi log che ngoại lệ gốc.** Cần chính sách cách ly lỗi exporter/sanitizer với ứng dụng. Nếu chính sách yêu cầu telemetry có tính bắt buộc, thay đổi luồng nghiệp vụ phải được thiết kế và công bố rõ.
-- **Không gọi `toString()` trên tham số lạ.** `toString()` là mã người dùng, có thể tốn kém, có tác dụng phụ hoặc vô tình in field nhạy cảm.
-- **Không lưu reference đến args trong queue telemetry.** Một asynchronous appender nhận trực tiếp object sẽ serialize sau thời điểm advice, có thể nhìn thấy giá trị đã thay đổi hoặc giữ một object graph lớn trong bộ nhớ. Đẩy **snapshot đã lọc và giới hạn** vào queue.
-- **Không giả định mọi lời gọi đều đồng bộ.** Với future, callback hoặc stream, kết quả được quan sát có thể chỉ là handle; advice đo "thành công" khi trả handle không nhất thiết nghĩa là công việc đã hoàn tất.
+- **Never mutate original args to redact.** Build a safe representation *solely for telemetry*; replacing a password argument with `[REDACTED]` before calling `proceed` breaks business behavior.
+- **Never call the target method twice.** In around advice, ensure exactly one invocation on normal paths; never retry just because logging failed.
+- **Never let logging errors mask the original exception.** Have an isolation policy between exporter/sanitizer errors and the application. If policy mandates required telemetry, business-flow changes must be explicitly designed and documented.
+- **Never call `toString()` on unfamiliar parameters.** `toString()` is user code that can be expensive, have side effects, or accidentally print sensitive fields.
+- **Never queue references to live args in telemetry queues.** An asynchronous appender serializing objects after advice returns may see mutated values or pin a large object graph in memory. Push **filtered, bounded snapshots** into the queue.
+- **Never assume all calls are synchronous.** With futures, callbacks, or streams, the observed return may only be a handle; advice recording "success" upon handle return does not mean work completed.
 
-Nếu bản thân sink bị quá tải, áp dụng chính sách giảm tải có dự báo (sampling, drop counters, bounded queue). Đừng giữ một request đang chờ vô thời hạn chỉ vì đẩy log vào hàng đợi đầy.
+If the sink itself is overloaded, apply predictable load-shedding (sampling, drop counters, bounded queues). Never block a waiting request indefinitely just to push a log into a full queue.
 
-## 11. Thất bại thường gặp và cách sửa
+## 11. Common Failures and Fixes
 
-| Triệu chứng | Nguyên nhân | Cải thiện |
+| Symptom | Cause | Improvement |
 |---|---|---|
-| Log chứa thông tin xác thực | Chặn toàn bộ tham số bằng formatter tổng quát | Fail-closed; chỉ render allowlist, redact bí mật |
-| Giữ lại prefix token sau khi cắt | Dùng truncation như biện pháp bảo mật | Omit hoặc redact hoàn toàn |
-| Bộ nhớ tăng khi có payload lớn | Serialize hết rồi mới `substring` | Dừng ngay khi hết budget trong renderer |
-| Dòng log bị tách, giả mạo level | Không escape CR, LF và dấu phân cách | Escape có xét format đích trước khi ghi |
-| Cắt hỏng emoji/ký tự Unicode | Dùng chỉ số UTF-16/byte thô tùy ý | Cắt theo code point hoặc encoder có giới hạn |
-| Log lộ nội dung lỗi | In nguyên `exception.getMessage()`/stack trace | Phân loại mã lỗi, rà soát thông điệp và stack |
-| Sau khi thêm field mới xuất hiện dữ liệu riêng tư | Blacklist theo tên trường | Deny-by-default và review khi thay schema |
-| Mất dữ liệu nghiệp vụ | Redact trực tiếp đối số đưa vào `proceed` | Chỉ tạo bản telemetry đã làm sạch |
-| Lỗi log làm request thất bại | Recorder ném ngoại lệ trong advice | Cách ly lỗi quan sát theo chính sách |
-| Tốn CPU trên đường gọi nóng | Instrument quá nhiều điểm + reflection/regex mỗi lần | Cache chính sách phương thức, giảm cardinality/sampling |
-| Log chứa toàn bộ object khi sink xử lý muộn | Đưa reference sống vào queue | Chụp giá trị an toàn, có kích thước hữu hạn trước enqueue |
+| Logs contain credentials | Intercepting all args with a generic formatter | Fail-closed; render allowlist only, redact secrets |
+| Token prefix retained after slicing | Treating truncation as a security measure | Omit or redact completely |
+| Memory spikes on large payloads | Serializing everything before calling `substring` | Stop immediately inside renderer when budget is hit |
+| Split log lines, forged levels | Failing to escape CR, LF, and delimiters | Escape with target format awareness before writing |
+| Corrupted emojis/Unicode characters | Slicing by arbitrary UTF-16/raw byte indices | Cut on code-point boundaries or use bounded encoder |
+| Logs leak error internals | Printing raw `exception.getMessage()`/stack traces | Classify error codes, scrub messages and traces |
+| Privacy leak after adding new field | Blacklisting by field name | Deny-by-default and review schema changes |
+| Corrupted business data | Redacting arguments passed into `proceed` directly | Create sanitized copies solely for telemetry |
+| Log failure fails requests | Recorder throws exception inside advice | Isolate observation errors per policy |
+| High CPU on hot paths | Instrumenting too many points + reflection/regex every call | Cache method policies, reduce cardinality/sampling |
+| Logs contain whole object when sink runs late | Enqueueing live references | Capture safe, bounded values before enqueueing |
 
-## 12. Kiểm thử: xem đầu ra quan sát là bề mặt có thể bị tấn công
+## 12. Testing: Treat Observation Output as an Attack Surface
 
-Ngoài kiểm thử chức năng, cần kiểm tra dữ liệu được gửi đến **đúng sink mà ứng dụng dùng**, bao gồm log thành công, lỗi, log của retry, trace attribute và event bất đồng bộ. Có thể dùng sink giả để thu thập sự kiện và assert nội dung:
+Beyond functional tests, inspect data sent to **the actual sink the application uses**, including success logs, error logs, retry logs, trace attributes, and async events. Use a fake sink to collect events and assert contents:
 
-1. **Canary bí mật:** truyền mật khẩu/token giả dễ nhận diện; assert **không** xuất hiện trong bất kỳ event, log lỗi, exception render hoặc hàng đợi telemetry nào.
-2. **Trường mới:** thêm một thuộc tính nhạy cảm vào DTO; assert renderer mặc định vẫn giữ `[HIDDEN]`.
-3. **Chuỗi cực lớn:** cung cấp chuỗi dài hàng triệu ký tự vào tham số đã allowlist; đo rằng output không vượt byte quota và không tạo bản sao khổng lồ.
-4. **Unicode:** kiểm thử ASCII, tiếng Việt, emoji surrogate pair, ký tự kết hợp và chuỗi chỉ chứa dấu điều khiển; kiểm tra tính hợp lệ của output UTF-8.
-5. **Log injection:** chứa `\r`, `\n`, `\t`, quote, backslash và ký tự xuống dòng Unicode; sự kiện vẫn có cấu trúc hợp lệ.
-6. **Object độc hại:** tạo object có `toString()` ném lỗi hoặc tăng bộ đếm; assert interceptor không gọi nó khi kiểu chưa được duyệt.
-7. **Collection vòng và rất lớn:** renderer không rơi vào đệ quy vô hạn hoặc duyệt không giới hạn.
-8. **Lỗi nghiệp vụ:** phương thức ném exception; advice không che nguyên nhân, không thêm giá trị nhạy cảm vào failure event.
-9. **Lỗi quan sát:** sink ném lỗi hoặc queue đầy; luồng nghiệp vụ tuân theo chính sách đã công bố.
-10. **Ngân sách tổng:** nhiều tham số vừa dưới quota riêng vẫn không làm event vượt giới hạn chung.
+1. **Secret canaries:** pass recognizable fake passwords/tokens; assert they **never** appear in any event, error log, exception rendering, or telemetry queue.
+2. **New field:** add a sensitive property to a DTO; assert the renderer still defaults to `[HIDDEN]`.
+3. **Huge string:** pass a multi-million-character string into an allowlisted parameter; verify output does not exceed byte quota and does not allocate giant copies.
+4. **Unicode:** test ASCII, Vietnamese, emoji surrogate pairs, combining characters, and control-character-only strings; check UTF-8 output validity.
+5. **Log injection:** include `\r`, `\n`, `\t`, quotes, backslashes, and Unicode line separators; events must remain structurally valid.
+6. **Hostile object:** create an object whose `toString()` throws or increments a counter; assert the interceptor does not invoke it when the type is unapproved.
+7. **Circular and huge collections:** renderer must not enter infinite recursion or unbounded traversal.
+8. **Business failure:** method throws exception; advice does not mask the cause or inject sensitive values into the failure event.
+9. **Observation failure:** sink throws or queue is full; business flow follows published policy.
+10. **Total budget:** multiple arguments just under individual quotas still must not push the event past its overall cap.
 
-Kiểm tra **đầu ra byte thực tế**, không chỉ độ dài `String.length()`. Nếu sink dùng JSON hoặc escape bổ sung, test event sau serialization. Với log có cấu trúc, bảo đảm tên trường và metadata cố định không phá quota; với metrics, bảo đảm số lượng giá trị nhãn không tăng vô hạn.
+Test **actual output bytes**, not just `String.length()`. If the sink uses JSON or extra escaping, test events post-serialization. For structured logs, ensure fixed field names and metadata do not break quotas; for metrics, ensure label value counts do not grow unboundedly.
 
-## 13. Vận hành và quản trị chính sách
+## 13. Operations and Policy Governance
 
-Một chính sách AOP tốt không kết thúc ở formatter. Cần giữ cùng quy tắc qua môi trường và version triển khai:
+A good AOP policy does not end at the formatter. Keep rules consistent across environments and release versions:
 
-- **Điểm instrument:** ghi rõ tập pointcut và kiểu join point được bảo vệ. Proxy-based interception có thể bỏ qua lời gọi nội bộ không đi qua proxy; weaving có phạm vi khác, nên phải audit phạm vi thật.
-- **Quyền bật debug:** chế độ debug không được tự động vô hiệu hóa redaction. Cấp quyền tạm thời để xem một số trường vẫn cần kiểm soát chặt và dấu vết kiểm toán.
-- **Bản đồ dữ liệu:** mỗi trường xuất log có owner, mục đích, mức độ nhạy cảm và thời gian giữ. Thay schema hoặc annotation phải qua kiểm tra tương ứng.
-- **Bảo vệ hạ tầng lưu trữ:** phân quyền, mã hóa, thời gian lưu, xóa dữ liệu, quota và kiểm soát việc tải log xuống là các lớp bắt buộc dù formatter đã an toàn.
-- **Đánh giá định kỳ:** dùng dữ liệu thử/canary và kiểm tra sample thực tế đã được phép; tìm đường ghi trực tiếp nằm ngoài interceptor (logger thủ công, library, framework, profiler, dump).
-- **Quan sát chính cơ chế bảo vệ:** đếm số giá trị bị ẩn/cắt, số event bị bỏ hoặc lỗi exporter bằng metric tổng hợp, tránh đưa dữ liệu gốc vào metric.
+- **Instrumentation points:** document pointcuts and protected join point types. Proxy-based interception may miss internal calls bypassing proxies; weaving has a different scope, so audit actual reach.
+- **Debug access:** debug mode must not automatically disable redaction. Temporary elevation to view certain fields still needs strict controls and an audit trail.
+- **Data map:** every logged field has an owner, purpose, sensitivity tier, and retention period. Schema or annotation changes must pass corresponding reviews.
+- **Storage infrastructure protection:** access control, encryption, retention, deletion, quotas, and log-download controls remain mandatory even with a safe formatter.
+- **Periodic audits:** use test/canary data and inspect real permitted samples; hunt for direct logging bypassing interceptors (manual loggers, libraries, frameworks, profilers, dumps).
+- **Observe the defense itself:** count hidden/truncated values, dropped events, or exporter errors via aggregate metrics without putting raw data into metrics.
 
-Một số trường hợp cần điều tra sâu. Hãy thiết kế kênh thu thập chuyên biệt có cấp quyền, phạm vi và thời hạn rõ ràng; đừng mở rộng log AOP phổ thông thành kho sao chép mọi input.
+Some situations require deep investigation. Design dedicated collection channels with explicit authorization, scope, and time limits; do not turn general AOP logs into an all-input recording warehouse.
 
-## 14. Checklist trước khi dùng advice trong sản phẩm
+## 14. Checklist Before Shipping Advice to Production
 
-- [ ] Có allowlist theo use case; khi thiếu metadata thì ẩn.
-- [ ] Bí mật và dữ liệu riêng tư được omit/redact **trước** khi serialize.
-- [ ] Renderer không gọi `toString()` hoặc duyệt đối tượng lạ.
-- [ ] Có ngân sách theo tham số, tổng event, phần tử, độ sâu và tốc độ phát.
-- [ ] Giới hạn theo byte của định dạng đích; không cắt hỏng Unicode/escape.
-- [ ] Không để ký tự điều khiển tạo log giả hoặc phá JSON.
-- [ ] Kết quả trả về, ngoại lệ và các đường bất đồng bộ dùng chính sách riêng.
-- [ ] Advice giữ nguyên args, return và exception của nghiệp vụ.
-- [ ] Test có canary bí mật, payload lớn, chuỗi độc hại, scope interception và lỗi sink.
-- [ ] Sink và log store có quyền truy cập, lưu giữ và quota phù hợp.
+- [ ] Allowlist defined per use case; missing metadata defaults to hidden.
+- [ ] Secrets and private data omitted/redacted **before** serialization.
+- [ ] Renderer does not call `toString()` or traverse unfamiliar objects.
+- [ ] Budgets enforced per argument, total event, item count, depth, and emission rate.
+- [ ] Limits measured in target-format bytes; Unicode/escape sequences never corrupted.
+- [ ] Control characters cannot forge log lines or break JSON.
+- [ ] Return values, exceptions, and async paths have dedicated policies.
+- [ ] Advice preserves business args, return values, and exceptions.
+- [ ] Tests cover secret canaries, huge payloads, hostile strings, interception scope, and sink failures.
+- [ ] Sink and log store have appropriate access controls, retention, and quotas.
 
-**Điểm cốt lõi:** AOP giúp đưa quan sát vào một vị trí tập trung, nên lỗi ở vị trí đó cũng ảnh hưởng đồng loạt nhiều chức năng. Hãy coi dữ liệu của join point là **không đáng tin và có thể nhạy cảm**; chỉ phát các trường được duyệt, che bí mật trước khi chuyển đổi, đặt giới hạn byte/tài nguyên cho từng bước, và không làm thay đổi hành vi nghiệp vụ.
+**Core takeaway:** AOP centralizes observation in one place, so mistakes there affect many features simultaneously. Treat join-point data as **untrusted and potentially sensitive**; emit only approved fields, mask secrets before conversion, enforce byte/resource budgets at every step, and never alter business behavior.

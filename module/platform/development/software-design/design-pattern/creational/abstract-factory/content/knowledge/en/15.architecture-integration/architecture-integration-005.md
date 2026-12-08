@@ -1,24 +1,24 @@
-# Khám phá ConcreteFactory qua Java ServiceLoader cho kiến trúc plugin
+# Discovering ConcreteFactory via Java ServiceLoader for Plugin Architecture
 
-> **Chương:** Tích hợp kiến trúc  
-> **Học phần:** `SOFTWARE_DESIGN_DESIGN_PATTERN_CREATIONAL_ABSTRACT_FACTORY` — Học về Abstract Factory trong Design Pattern.  
-> **Mục tiêu:** Sử dụng `java.util.ServiceLoader` để phát hiện những `ConcreteFactory` được đóng gói dưới dạng plugin, chọn đúng họ sản phẩm thông qua một hợp đồng chung, và đánh giá giới hạn của cách tích hợp này.
+> **Chapter:** Architecture Integration  
+> **Module:** `SOFTWARE_DESIGN_DESIGN_PATTERN_CREATIONAL_ABSTRACT_FACTORY` — Learning about Abstract Factory in Design Patterns.  
+> **Goal:** Use `java.util.ServiceLoader` to discover `ConcreteFactory` implementations packaged as plugins, select the right product family through a shared contract, and evaluate the limits of this integration approach.
 
-## 1. Từ Abstract Factory đến nhu cầu mở rộng bằng plugin
+## 1. From Abstract Factory to Plugin Extensibility
 
-Giả sử một ứng dụng desktop đã dùng Abstract Factory để tạo hai loại widget:
+Suppose a desktop application already uses Abstract Factory to create two kinds of widgets:
 
-- `Button`: nút tương tác.
-- `Checkbox`: ô lựa chọn.
+- `Button`: an interactive button.
+- `Checkbox`: a selection box.
 
-Mỗi họ giao diện cung cấp những phiên bản tương ứng:
+Each UI family provides corresponding versions:
 
-| Họ widget | ConcreteFactory | Button | Checkbox |
+| Widget family | ConcreteFactory | Button | Checkbox |
 | --- | --- | --- | --- |
 | Windows | `WindowsUiFactory` | `WindowsButton` | `WindowsCheckbox` |
 | macOS | `MacUiFactory` | `MacButton` | `MacCheckbox` |
 
-Với cách triển khai thông thường, điểm khởi động có thể chọn factory bằng một `switch`:
+In a typical implementation, the entry point might select the factory with a `switch`:
 
 ~~~java
 UiFactory factory;
@@ -34,36 +34,36 @@ switch (platform) {
 }
 ~~~
 
-Đoạn mã này minh họa ý tưởng chọn biến thể, nhưng **ứng dụng lõi phải biết tên các lớp factory cụ thể**. Nếu nhóm phát triển muốn phân phối một plugin Linux độc lập, mã khởi động phải sửa để nhận biết `LinuxUiFactory` và bản ứng dụng lõi phải được đóng gói hoặc biên dịch lại.
+This snippet illustrates the idea of choosing a variant, yet **the core application must know the concrete factory class names**. If the development team wants to distribute an independent Linux plugin, the startup code must be modified to recognize `LinuxUiFactory`, and the core application must be repackaged or recompiled.
 
-Với **kiến trúc plugin**, mục tiêu thay đổi: ứng dụng lõi chỉ biết **hợp đồng `UiFactory`**, còn những plugin độc lập có thể cung cấp các implementation cụ thể. Khi khởi động, ứng dụng **khám phá** các factory đã có trên classpath hoặc module path, sau đó lựa chọn factory qua một định danh như `"windows"` hay `"macos"`.
+With a **plugin architecture**, the goal changes: the core application only knows **the `UiFactory` contract**, while independent plugins supply concrete implementations. At startup, the application **discovers** available factories on the classpath or module path, then selects a factory via an identifier such as `"windows"` or `"macos"`.
 
-Đó là nhu cầu phù hợp với `ServiceLoader` của Java.
+That requirement fits Java's `ServiceLoader`.
 
-> **Phân biệt:** Abstract Factory quyết định *cách tạo một họ sản phẩm tương thích*; `ServiceLoader` quyết định *cách tìm những implementation của một interface dịch vụ*. Hai cơ chế phối hợp nhưng không thay thế nhau.
+> **Distinction:** Abstract Factory decides *how to create a compatible product family*; `ServiceLoader` decides *how to locate implementations of a service interface*. The two mechanisms work together, but neither replaces the other.
 
-## 2. ServiceLoader là gì, và nó tìm được gì?
+## 2. What Is ServiceLoader, and What Does It Find?
 
-`java.util.ServiceLoader<S>` là cơ chế phát hiện *service provider* dựa trên quy ước của Java. Ứng dụng xác định một **service type** (thường là interface), còn các thư viện/plugin công bố lớp triển khai (*provider*) của service đó.
+`java.util.ServiceLoader<S>` is Java's convention-based *service provider* discovery mechanism. The application defines a **service type** (usually an interface), while libraries/plugins advertise implementation classes (*providers*) of that service.
 
-Trong bài này:
+In this lesson:
 
-| Khái niệm ServiceLoader | Vai trò trong Abstract Factory |
+| ServiceLoader concept | Role in Abstract Factory |
 | --- | --- |
 | Service type | `UiFactory` — AbstractFactory |
 | Provider class | `WindowsUiFactory`, `MacUiFactory` — ConcreteFactory |
-| Provider instance | Đối tượng factory được ServiceLoader tạo khi được duyệt |
-| Plugin JAR | Gói chứa ConcreteFactory và ConcreteProduct của một họ |
-| Client | Màn hình dùng `UiFactory` và các product interface |
+| Provider instance | Factory object instantiated by ServiceLoader during iteration |
+| Plugin JAR | Package containing the ConcreteFactory and ConcreteProducts of one family |
+| Client | Screen using `UiFactory` and the product interfaces |
 
-Sơ đồ luồng:
+Flow diagram:
 
 ~~~mermaid
 flowchart TD
-    subgraph Host["Ứng dụng lõi"]
+    subgraph Host["Core application"]
         A["Main / Composition root"]
         B["ServiceLoader<UiFactory>"]
-        C["Registry theo id"]
+        C["Registry by id"]
         D["LoginScreen"]
     end
     subgraph Plugins["Plugin JAR"]
@@ -71,41 +71,41 @@ flowchart TD
         F["MacUiFactory"]
     end
     A --> B
-    B -->|phát hiện provider| E
-    B -->|phát hiện provider| F
+    B -->|discovers provider| E
+    B -->|discovers provider| F
     E --> C
     F --> C
-    A -->|chọn id| C
-    C -->|UiFactory đã chọn| D
-    D -->|createButton và createCheckbox| G["Cùng một họ widget"]
+    A -->|selects id| C
+    C -->|selected UiFactory| D
+    D -->|createButton and createCheckbox| G["Same widget family"]
 ~~~
 
-Chương trình không cần import `WindowsUiFactory` hoặc `MacUiFactory`. Các lớp ấy chỉ cần thực hiện đúng interface dịch vụ và được khai báo theo quy tắc ServiceLoader.
+The program does not need to import `WindowsUiFactory` or `MacUiFactory`. Those classes only need to implement the service interface properly and be declared according to ServiceLoader rules.
 
-### Hai cách công bố provider
+### Two Ways to Declare Providers
 
-Java hỗ trợ hai hình thức chính:
+Java supports two main forms:
 
-1. **Trên classpath truyền thống:** trong plugin JAR có file `META-INF/services/<tên đầy đủ của service interface>`. Mỗi dòng không phải chú thích ghi tên đầy đủ của một provider class.
-2. **Trong named module (JPMS):** plugin dùng mệnh đề `provides ... with ...` của `module-info.java`, còn module sử dụng dịch vụ khai báo `uses ...`.
+1. **On the traditional classpath:** inside the plugin JAR, include the file `META-INF/services/<fully qualified name of the service interface>`. Each non-comment line specifies the fully qualified name of a provider class.
+2. **In named modules (JPMS):** the plugin uses the `provides ... with ...` clause in `module-info.java`, while the module consuming the service declares `uses ...`.
 
-Bài sẽ triển khai trước bằng **classpath + `META-INF/services`**, sau đó giải thích khác biệt khi dùng Java modules.
+This lesson implements **classpath + `META-INF/services`** first, then explains the differences when using Java modules.
 
-## 3. Thiết kế ranh giới API giữa host và plugin
+## 3. Designing the API Boundary Between Host and Plugins
 
-Một plugin chỉ tích hợp được với host khi cả hai cùng biết **hợp đồng chung**. Hợp đồng phải nằm trong một thư viện API mà host và plugin cùng phụ thuộc vào.
+A plugin can only integrate with the host when both know **the shared contract**. The contract must reside in an API library that both the host and plugins depend on.
 
-Ta đặt API tại package `demo.api`:
+We place the API in package `demo.api`:
 
 ~~~java
 // api/src/demo/api/UiFactory.java
 package demo.api;
 
 public interface UiFactory {
-    // Định danh dùng để chọn provider đã khám phá.
+    // Identifier used to select a discovered provider.
     String id();
 
-    // Các product interface thuộc hợp đồng dùng chung.
+    // Product interfaces belonging to the shared contract.
     Button createButton();
     Checkbox createCheckbox();
 
@@ -119,20 +119,20 @@ public interface UiFactory {
 }
 ~~~
 
-Trong ví dụ này, `Button` và `Checkbox` là **interface lồng bên trong `UiFactory`** để số tệp ít hơn. Đây vẫn là hai product interface riêng biệt về trách nhiệm. Trong dự án lớn, hoàn toàn có thể tách chúng thành `demo.api.Button` và `demo.api.Checkbox`.
+In this example, `Button` and `Checkbox` are **nested interfaces inside `UiFactory`** to keep the file count smaller. They remain two separate product interfaces in terms of responsibility. In large projects, they can easily be separated into `demo.api.Button` and `demo.api.Checkbox`.
 
-Các quy tắc API:
+API rules:
 
-- `id()` trả về định danh **ổn định, duy nhất** cho mỗi họ. Ví dụ: `"windows"` hoặc `"macos"`.
-- `createButton()` và `createCheckbox()` trả về **interface**, không ràng buộc host vào lớp sản phẩm cụ thể.
-- Mọi ConcreteFactory phải tạo ra hai sản phẩm **thuộc cùng một họ**.
-- Host **không** phải biết tên các class triển khai Button, Checkbox hoặc factory của từng plugin.
+- `id()` returns a **stable, unique** identifier for each family. For example: `"windows"` or `"macos"`.
+- `createButton()` and `createCheckbox()` return **interfaces**, avoiding coupling the host to concrete product classes.
+- Every ConcreteFactory must create two products **belonging to the same family**.
+- The host does **not** need to know the class names of any plugin's Button, Checkbox, or factory implementations.
 
-Lưu ý rằng kiểu `String` cho phép plugin mới tự giới thiệu định danh chưa tồn tại trong mã lõi; nếu dùng enum cố định cho mọi biến thể, hệ thống có thể phải sửa API để thêm một giá trị enum mới. Khi tập biến thể được quản lý tập trung và cố định, enum vẫn là lựa chọn hợp lý. Khi plugin bên ngoài có thể đặt định danh mới, chuỗi đã chuẩn hóa hoặc một value object thường linh hoạt hơn.
+Note that using `String` lets a new plugin introduce an identifier that did not exist in the core code; if a fixed enum is used for all variants, the system may have to modify the API to add a new enum constant. When the set of variants is centrally managed and fixed, an enum remains a sensible choice. When external plugins can introduce new identifiers, a normalized string or a value object is usually more flexible.
 
-## 4. Tách cấu trúc dự án thành API, ứng dụng và plugin
+## 4. Splitting the Project Structure into API, Application, and Plugins
 
-Ví dụ sử dụng cấu trúc thư mục tối giản:
+The example uses a minimal directory structure:
 
 ~~~text
 plugin-demo/
@@ -148,24 +148,24 @@ plugin-demo/
     └── resources/META-INF/services/demo.api.UiFactory
 ~~~
 
-Cách chia phụ thuộc:
+Dependency split:
 
 ~~~mermaid
 flowchart LR
     APP["app.jar"] --> API["api.jar"]
     WIN["windows-plugin.jar"] --> API
     MAC["mac-plugin.jar"] --> API
-    APP -. "không phụ thuộc compile-time" .-> WIN
-    APP -. "không phụ thuộc compile-time" .-> MAC
+    APP -. "no compile-time dependency" .-> WIN
+    APP -. "no compile-time dependency" .-> MAC
 ~~~
 
-`app.jar` chỉ cần `api.jar` để **biên dịch**. Trong lúc **chạy**, plugin JAR nào được cung cấp thì ServiceLoader có thể khám phá provider trong JAR đó.
+`app.jar` only needs `api.jar` to **compile**. At **runtime**, whichever plugin JARs are provided on the classpath, ServiceLoader can discover the providers inside them.
 
-Các plugin có thể được phát triển, kiểm thử và đóng gói riêng, miễn là tuân theo phiên bản API tương thích. Cách này giúp điểm mở rộng được đặt tại **ranh giới kiến trúc**, thay vì thêm `if` theo tên plugin trong mã màn hình.
+Plugins can be developed, tested, and packaged separately as long as they adhere to a compatible API version. This places the extension point at **an architectural boundary**, rather than adding `if` statements by plugin name inside screen code.
 
-## 5. Viết ConcreteFactory và ConcreteProduct trong plugin Windows
+## 5. Writing ConcreteFactory and ConcreteProducts in the Windows Plugin
 
-Tạo tệp `windows/src/demo/plugins/windows/WindowsUiFactory.java`:
+Create `windows/src/demo/plugins/windows/WindowsUiFactory.java`:
 
 ~~~java
 package demo.plugins.windows;
@@ -174,7 +174,7 @@ import demo.api.UiFactory;
 
 public final class WindowsUiFactory implements UiFactory {
 
-    // Provider dạng classpath cần lớp public và constructor public không tham số.
+    // Classpath providers require a public class and a public no-arg constructor.
     public WindowsUiFactory() {
     }
 
@@ -210,38 +210,38 @@ public final class WindowsUiFactory implements UiFactory {
 }
 ~~~
 
-Đây là một provider của service `UiFactory`. Lớp provider **public**, triển khai `UiFactory` và có **public constructor không tham số** để cơ chế ServiceLoader trên classpath có thể tạo instance.
+This is a provider of the `UiFactory` service. The provider class is **public**, implements `UiFactory`, and has a **public no-argument constructor** so the classpath ServiceLoader mechanism can instantiate it.
 
-Các ConcreteProduct ở đây được viết thành lớp `private static` lồng trong factory để giữ ví dụ gọn. Sản phẩm được trả về qua `UiFactory.Button` và `UiFactory.Checkbox`, nên host không cần truy cập các lớp private đó.
+The ConcreteProducts here are written as `private static` classes nested inside the factory to keep the example compact. Products are returned via `UiFactory.Button` and `UiFactory.Checkbox`, so the host never needs access to those private classes.
 
-Các chuỗi `render()` chỉ mô phỏng kết quả hiển thị, không phải widget Windows thật.
+The `render()` strings only simulate display output, not real Windows widgets.
 
-### Công bố provider Windows bằng metadata
+### Advertising the Windows Provider via Metadata
 
-Tạo file văn bản UTF-8 với đường dẫn chính xác:
+Create a UTF-8 text file at the exact path:
 
 ~~~text
 windows/resources/META-INF/services/demo.api.UiFactory
 ~~~
 
-**Nội dung file** chỉ gồm tên đầy đủ của provider class:
+**The file content** consists solely of the fully qualified name of the provider class:
 
 ~~~text
 demo.plugins.windows.WindowsUiFactory
 ~~~
 
-Ở đây:
+Here:
 
-- `demo.api.UiFactory` trong **tên file** là tên đầy đủ của *service interface*.
-- `demo.plugins.windows.WindowsUiFactory` trong **nội dung** là tên đầy đủ của *provider class*.
+- `demo.api.UiFactory` in the **filename** is the fully qualified name of the *service interface*.
+- `demo.plugins.windows.WindowsUiFactory` in the **content** is the fully qualified name of the *provider class*.
 
-Không ghi `WindowsUiFactory.class`, không ghi đường dẫn có dấu `/` và không ghi tên JAR. Dòng chú thích bắt đầu bằng `#` được cho phép, nhưng không cần dùng trong ví dụ.
+Do not write `WindowsUiFactory.class`, do not write slash-separated paths, and do not write JAR names. Comment lines starting with `#` are allowed, though unnecessary in this example.
 
-File này phải được đặt **bên trong JAR ở đúng đường dẫn `META-INF/services/demo.api.UiFactory`** sau khi đóng gói. Để file trong thư mục nguồn mà không đưa vào JAR là lỗi khiến ServiceLoader không tìm được provider.
+This file must reside **inside the JAR at the exact path `META-INF/services/demo.api.UiFactory`** after packaging. Leaving the file in the source directory without including it in the JAR is a mistake that prevents ServiceLoader from finding the provider.
 
-## 6. Viết plugin macOS độc lập
+## 6. Writing an Independent macOS Plugin
 
-Tạo `mac/src/demo/plugins/mac/MacUiFactory.java`:
+Create `mac/src/demo/plugins/mac/MacUiFactory.java`:
 
 ~~~java
 package demo.plugins.mac;
@@ -284,25 +284,25 @@ public final class MacUiFactory implements UiFactory {
 }
 ~~~
 
-Tạo metadata thứ hai:
+Create the second metadata file:
 
 ~~~text
 mac/resources/META-INF/services/demo.api.UiFactory
 ~~~
 
-Với nội dung:
+With the content:
 
 ~~~text
 demo.plugins.mac.MacUiFactory
 ~~~
 
-Giờ hệ thống có **hai JAR plugin riêng biệt**, mỗi JAR tự công bố provider của cùng một service interface. Tên file `META-INF/services/demo.api.UiFactory` trong cả hai JAR là **giống nhau**; khi ServiceLoader quét những JAR trên classpath, nó đọc các tài nguyên service configuration phù hợp.
+The system now has **two separate plugin JARs**, each advertising a provider for the same service interface. The filename `META-INF/services/demo.api.UiFactory` in both JARs is **identical**; when ServiceLoader scans the JARs on the classpath, it reads all matching service configuration resources.
 
-Nếu sau này có plugin Linux, người phát triển có thể tạo `LinuxUiFactory` và descriptor mới trong JAR Linux. Host đã biết `UiFactory` nên **không cần import tên lớp Linux**.
+If a Linux plugin is added later, developers can create `LinuxUiFactory` and a new descriptor inside the Linux JAR. Since the host already knows `UiFactory`, it **does not need to import the Linux class name**.
 
-## 7. Khám phá, đăng ký và chọn ConcreteFactory ở ứng dụng lõi
+## 7. Discovering, Registering, and Selecting ConcreteFactory in the Core Application
 
-Tạo `app/src/demo/app/Main.java`:
+Create `app/src/demo/app/Main.java`:
 
 ~~~java
 package demo.app;
@@ -319,7 +319,7 @@ public final class Main {
     private Main() {
     }
 
-    // Chuẩn hóa id của cả provider và cấu hình người dùng.
+    // Normalize both provider ids and user configuration ids.
     static String normalizeId(String value) {
         Objects.requireNonNull(value, "variant id");
         String id = value.trim().toLowerCase(Locale.ROOT);
@@ -329,14 +329,14 @@ public final class Main {
         return id;
     }
 
-    // Khám phá provider và xây registry chỉ đọc theo id.
+    // Discover providers and build a read-only registry by id.
     static Map<String, UiFactory> discoverFactories() {
         Map<String, UiFactory> factories = new TreeMap<>();
 
         ServiceLoader<UiFactory> loader =
                 ServiceLoader.load(UiFactory.class);
 
-        // ServiceLoader khởi tạo provider khi được duyệt.
+        // ServiceLoader instantiates providers as they are iterated.
         for (UiFactory candidate : loader) {
             String id = normalizeId(candidate.id());
             UiFactory previous = factories.putIfAbsent(id, candidate);
@@ -355,7 +355,7 @@ public final class Main {
         return Collections.unmodifiableMap(factories);
     }
 
-    // Client không biết các ConcreteProduct hoặc ConcreteFactory.
+    // Client knows neither ConcreteProducts nor ConcreteFactories.
     static final class LoginScreen {
         private final UiFactory.Button button;
         private final UiFactory.Checkbox checkbox;
@@ -391,35 +391,35 @@ public final class Main {
         System.out.println("Supported: " + factories.keySet());
         System.out.println("Selected: " + selectedId);
 
-        // Cùng một factory tạo cả Button và Checkbox.
+        // The same factory creates both Button and Checkbox.
         new LoginScreen(selected).show();
     }
 }
 ~~~
 
-### Tại sao cần registry sau khi khám phá?
+### Why Is a Registry Needed After Discovery?
 
-Bản thân `ServiceLoader` cho phép **duyệt danh sách provider**. Nó không quyết định provider nào cần dùng cho cấu hình `"windows"` hoặc `"macos"` của ứng dụng.
+`ServiceLoader` itself allows **iterating over the list of providers**. It does not decide which provider to use for the application's `"windows"` or `"macos"` configuration.
 
-`discoverFactories()` làm ba việc bổ sung:
+`discoverFactories()` does three additional things:
 
-1. Duyệt những `UiFactory` do ServiceLoader cung cấp.
-2. Lập bảng `id → factory`, đồng thời từ chối hai provider dùng trùng một id.
-3. Đưa ra danh sách **biến thể thực sự sẵn sàng** để chọn.
+1. Iterates over the `UiFactory` instances supplied by ServiceLoader.
+2. Builds an `id → factory` table while rejecting two providers sharing the same id.
+3. Exposes the list of **variants that are actually available** for selection.
 
-`TreeMap` giúp danh sách id hiển thị ổn định theo thứ tự từ điển; **không nên dựa vào thứ tự ServiceLoader khám phá provider** để quyết định một factory ưu tiên hơn factory khác.
+`TreeMap` keeps the displayed id list stable in lexicographical order; **you should not rely on the order in which ServiceLoader discovers providers** to give one factory priority over another.
 
-Đoạn mã không dùng một `switch` liệt kê các plugin. Khi nhận id đã đăng ký, host nhận được `UiFactory` rồi tạo Button và Checkbox theo đúng cách đã làm trước đó.
+The code does not use a `switch` enumerating plugins. Given a registered id, the host retrieves the `UiFactory` and creates the Button and Checkbox in the exact same way as before.
 
-### Tại sao không trả thẳng Button/Checkbox từ ServiceLoader?
+### Why Not Return Button/Checkbox Directly from ServiceLoader?
 
-Service type ở đây là `UiFactory`, **không phải** `Button` hay `Checkbox`. Nếu khám phá riêng từng loại sản phẩm, ứng dụng lại phải tự ghép đúng Button của Windows với Checkbox của Windows. Bằng cách khám phá **một ConcreteFactory cho mỗi họ**, trách nhiệm tạo ra **bộ sản phẩm tương thích** vẫn nằm ở Abstract Factory.
+The service type here is `UiFactory`, **not** `Button` or `Checkbox`. Discovering each product type separately would force the application back into pairing a Windows Button with a Windows Checkbox itself. By discovering **one ConcreteFactory per family**, the responsibility for producing a **compatible product suite** stays inside Abstract Factory.
 
-## 8. Biên dịch, đóng gói và chạy trên Windows PowerShell
+## 8. Compiling, Packaging, and Running on Windows PowerShell
 
-Đoạn lệnh sau giả sử bạn đang đứng tại thư mục `plugin-demo` và đã tạo đủ **sáu tệp** như các mục trước: bốn tệp Java và hai service descriptor.
+The following commands assume you are in the `plugin-demo` directory and have created all **six files** from the previous sections: four Java files and two service descriptors.
 
-Cần JDK hỗ trợ `javac` và cú pháp `jar --create` (JDK 9 trở lên). Các lệnh PowerShell dưới đây hoạt động với cách tổ chức thư mục đã mô tả:
+You need a JDK supporting `javac` and the `jar --create` syntax (JDK 9 or later). The PowerShell commands below work with the described directory layout:
 
 ~~~powershell
 New-Item -ItemType Directory -Force -Path out/api,out/app,out/windows,out/mac,dist | Out-Null
@@ -441,31 +441,31 @@ jar --create --file dist/ui-windows.jar -C out/windows .
 jar --create --file dist/ui-mac.jar -C out/mac .
 ~~~
 
-Kiểm tra nội dung JAR của plugin Windows:
+Inspect the contents of the Windows plugin JAR:
 
 ~~~powershell
 jar --list --file dist/ui-windows.jar
 ~~~
 
-Danh sách phải bao gồm những đường dẫn tương đương:
+The listing should include paths equivalent to:
 
 ~~~text
 META-INF/services/demo.api.UiFactory
 demo/plugins/windows/WindowsUiFactory.class
 ~~~
 
-JAR còn có các lớp lồng cho Windows Button và Checkbox. Nếu thiếu `META-INF/services/demo.api.UiFactory`, hãy kiểm tra bước copy resource.
+The JAR also contains the nested classes for the Windows Button and Checkbox. If `META-INF/services/demo.api.UiFactory` is missing, check the resource copy step.
 
-Chạy với **cả hai plugin** trên classpath:
+Run with **both plugins** on the classpath:
 
 ~~~powershell
 java -cp 'dist/*' demo.app.Main windows
 java -cp 'dist/*' demo.app.Main macos
 ~~~
 
-`dist/*` được Java launcher mở rộng để bao gồm các JAR nằm trong thư mục `dist`. Đây là tính năng classpath wildcard của Java, không cần dùng dấu `*` để chỉ định class name.
+`dist/*` is expanded by the Java launcher to include JARs located in the `dist` directory. This is Java's classpath wildcard feature; you do not use `*` to specify class names.
 
-Đầu ra dự kiến cho lựa chọn Windows:
+Expected output for the Windows selection:
 
 ~~~text
 Supported: [macos, windows]
@@ -474,7 +474,7 @@ Selected: windows
 [Windows] Checkbox
 ~~~
 
-Với lựa chọn macOS:
+For the macOS selection:
 
 ~~~text
 Supported: [macos, windows]
@@ -483,17 +483,17 @@ Selected: macos
 [macOS] Checkbox
 ~~~
 
-Cùng `ui-app.jar` và `ui-api.jar` được chạy trong cả hai lần. Khác biệt đến từ **provider được lựa chọn**, không phải từ mã `LoginScreen`.
+The exact same `ui-app.jar` and `ui-api.jar` run in both cases. The difference comes from **the selected provider**, not from `LoginScreen` code.
 
-## 9. Chứng minh plugin có thể được bổ sung hoặc bỏ khỏi bản phát hành
+## 9. Demonstrating That Plugins Can Be Added or Removed from a Release
 
-Không cần xóa JAR trên đĩa để thử nghiệm. Chỉ cần truyền classpath chứa **một plugin**:
+You do not need to delete JARs on disk to test this. Simply pass a classpath containing **one plugin**:
 
 ~~~powershell
 java -cp 'dist/ui-api.jar;dist/ui-app.jar;dist/ui-windows.jar' demo.app.Main windows
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 Supported: [windows]
@@ -502,79 +502,79 @@ Selected: windows
 [Windows] Checkbox
 ~~~
 
-Nếu yêu cầu `macos` trong cùng cách khởi chạy:
+If you request `macos` with the same launch classpath:
 
 ~~~powershell
 java -cp 'dist/ui-api.jar;dist/ui-app.jar;dist/ui-windows.jar' demo.app.Main macos
 ~~~
 
-Ứng dụng báo lỗi tương tự:
+The application reports an error similar to:
 
 ~~~text
 java.lang.IllegalArgumentException: Unsupported variant: macos; supported: [windows]
 ~~~
 
-Đây là **kết quả mong đợi**: macOS không được coi là được hỗ trợ nếu JAR macOS không có trên classpath. Không nên âm thầm dùng Windows để thay thế một id chưa được đăng ký trừ khi sản phẩm có chính sách fallback tường minh.
+This is **the expected result**: macOS is not considered supported if the macOS JAR is absent from the classpath. You should not silently fall back to Windows for an unregistered id unless the product has an explicit fallback policy.
 
-Trong PowerShell, dấu phân tách các phần classpath là `;`. Trên Linux/macOS, khi tự liệt kê từng JAR, dấu phân tách thường là `:`. Biểu thức wildcard `dist/*` trong ví dụ trước tránh phải liệt kê từng JAR trong cả hai trường hợp.
+In PowerShell, the classpath entry separator is `;`. On Linux/macOS, when listing JARs individually, the separator is typically `:`. The wildcard expression `dist/*` in the earlier example avoids listing individual JARs in both cases.
 
-### Thêm plugin mới mà không sửa mã lõi
+### Adding a New Plugin Without Modifying Core Code
 
-Để thêm Linux với mô hình này:
+To add Linux under this model:
 
-1. Triển khai `LinuxUiFactory implements UiFactory`, trong đó `id()` trả `"linux"`.
-2. Đảm bảo `createButton()` và `createCheckbox()` cùng tạo các ConcreteProduct Linux.
-3. Đóng gói plugin cùng `META-INF/services/demo.api.UiFactory` chứa tên `LinuxUiFactory` đầy đủ.
-4. Đưa JAR Linux vào classpath trong **lần khởi động tiếp theo**; khởi chạy ứng dụng với id `linux`.
+1. Implement `LinuxUiFactory implements UiFactory`, where `id()` returns `"linux"`.
+2. Ensure `createButton()` and `createCheckbox()` both instantiate Linux ConcreteProducts.
+3. Package the plugin with `META-INF/services/demo.api.UiFactory` containing the fully qualified name of `LinuxUiFactory`.
+4. Place the Linux JAR on the classpath at **the next startup**; launch the application with id `linux`.
 
-`Main.java` không cần thêm nhánh `case "linux"`, và `LoginScreen` không cần biết lớp Linux.
+`Main.java` does not need a `case "linux"` branch, and `LoginScreen` does not need to know any Linux classes.
 
-Tuy vậy, **plugin mới phải tương thích với API của host**. Nếu bản plugin biên dịch theo một phiên bản `UiFactory` khác không tương thích, cơ chế discovery có thể thất bại hoặc xuất hiện lỗi liên kết khi chạy.
+However, **the new plugin must be compatible with the host's API**. If the plugin was compiled against a different, incompatible version of `UiFactory`, discovery may fail or linkage errors may occur at runtime.
 
-## 10. Những lỗi tích hợp thường gặp và cách chẩn đoán
+## 10. Common Integration Errors and Diagnostics
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách kiểm tra |
+| Symptom | Common cause | How to check |
 | --- | --- | --- |
-| Không khám phá được provider | Thiếu descriptor hoặc JAR plugin không có trên classpath | `jar --list --file ...`, kiểm tra classpath |
-| `ServiceConfigurationError` | Sai tên class, class không load được, không phải subtype của service, thiếu constructor thích hợp, lỗi khởi tạo… | Kiểm tra thông báo lỗi và nguyên nhân lồng bên trong |
-| Có provider nhưng không chọn được id | `id()` khác với id trong cấu hình | In danh sách `supported` đã chuẩn hóa |
-| Hai provider có cùng id | Hai plugin công bố cùng tên biến thể | Từ chối ngay khi đăng ký, yêu cầu định danh duy nhất |
-| Client thấy Button Windows và Checkbox macOS | Một ConcreteFactory đã trả sai họ sản phẩm | Kiểm thử từng factory theo hợp đồng cùng họ |
-| Chạy được từ IDE nhưng không chạy từ JAR | Resource `META-INF/services` không được đóng gói | Kiểm tra danh sách file thực tế trong JAR |
-| Chỉ nhìn thấy một provider trong JAR tổng hợp | Khi tạo *fat JAR*, các service descriptor cùng tên bị ghi đè | Cấu hình công cụ đóng gói để **gộp** nội dung service descriptor |
-| Lỗi `NoClassDefFoundError` hoặc liên kết | Plugin thiếu dependency hoặc API không tương thích | Kiểm tra phiên bản thư viện và runtime classpath |
+| No providers discovered | Missing descriptor or plugin JAR is not on the classpath | `jar --list --file ...`, inspect classpath |
+| `ServiceConfigurationError` | Wrong class name, class cannot be loaded, not a subtype of service, missing appropriate constructor, initialization failure… | Check the error message and nested cause |
+| Provider exists, but id cannot be selected | `id()` differs from the configured id | Print the normalized `supported` list |
+| Two providers share the same id | Two plugins declare the same variant name | Reject immediately on registration; require unique identifiers |
+| Client sees a Windows Button and a macOS Checkbox | A ConcreteFactory returned products from the wrong family | Test each factory against its same-family contract |
+| Works from the IDE but fails from JAR | `META-INF/services` resources were not packaged | Check actual file listing inside the JAR |
+| Only one provider seen in an uber-JAR | When building a *fat JAR*, service descriptors with the same name overwrite each other | Configure the packaging tool to **merge** service descriptor contents |
+| `NoClassDefFoundError` or linkage error | Plugin missing a dependency or incompatible API | Check library versions and runtime classpath |
 
-### ServiceConfigurationError có nên bị bỏ qua?
+### Should `ServiceConfigurationError` Be Ignored?
 
-Thường **không nên lặng lẽ nuốt lỗi** chỉ để tiếp tục khởi động. `ServiceConfigurationError` cho thấy provider metadata hoặc quá trình tải/tạo provider có vấn đề. Trong hệ thống bắt buộc có UI tương ứng với biến thể được cấu hình, bỏ qua lỗi có thể làm registry trở nên thiếu provider mà không ai phát hiện.
+Usually you **should not silently swallow the error** just to keep starting up. `ServiceConfigurationError` indicates that provider metadata or loading/instantiating a provider failed. In a system that requires the UI corresponding to the configured variant, ignoring the error can leave the registry missing a provider without anyone noticing.
 
-Ở ví dụ, lỗi từ ServiceLoader được phép lan ra, khiến ứng dụng báo lỗi sớm. Nếu plugin là tùy chọn và hệ thống có cơ chế cô lập lỗi, có thể thiết kế chính sách riêng để vô hiệu hóa plugin không hợp lệ, nhưng phải **ghi log nguyên nhân**, xác định chính xác plugin bị lỗi và báo danh sách khả dụng còn lại.
+In the example, errors from ServiceLoader are allowed to propagate, failing startup early. If plugins are optional and the system has fault-isolation mechanisms, you can design a policy to disable invalid plugins, provided you **log the cause**, identify the exact failing plugin, and report the remaining available list.
 
-### Nên đăng ký một instance hay nhà cung cấp tạo factory?
+### Should You Register a Single Instance or a Factory-Creating Provider?
 
-Ví dụ dùng `Map<String, UiFactory>`: khi duyệt ServiceLoader, factory được khởi tạo và lưu lại theo id. Cách này phù hợp với **factory không giữ trạng thái thay đổi**.
+The example uses `Map<String, UiFactory>`: when iterating ServiceLoader, each factory is instantiated and stored by id. This suits **factories that hold no mutable state**.
 
-Nếu mỗi request/màn hình cần factory mới hoặc factory chứa trạng thái không thể dùng chung, nên xác định rõ vòng đời:
+If every request/screen needs a fresh factory or the factory holds unshareable state, define the lifecycle explicitly:
 
-- Một khả năng là dùng `ServiceLoader.Provider<UiFactory>` (Java 9+) qua `ServiceLoader.stream()` để có thể gọi `get()` khi cần.
-- Một khả năng khác là provider tự đóng vai trò *factory provider* chuyên cấp những `UiFactory` mới.
+- One option is using `ServiceLoader.Provider<UiFactory>` (Java 9+) via `ServiceLoader.stream()` so `get()` can be called when needed.
+- Another option is having the provider act as a *factory provider* dedicated to supplying new `UiFactory` instances.
 
-Không nên mặc định rằng việc gọi `factory.createButton()` làm factory hoàn toàn an toàn để dùng chung giữa nhiều luồng. Vòng đời và thread-safety phụ thuộc vào implementation cụ thể.
+Do not assume that calling `factory.createButton()` makes a factory automatically safe to share across multiple threads. Lifecycle and thread safety depend on the concrete implementation.
 
-## 11. Classpath ServiceLoader và Java Module System
+## 11. Classpath ServiceLoader vs. the Java Module System
 
-Ví dụ đã chạy theo **classpath**. Với **Java Platform Module System (JPMS)**, khai báo dịch vụ nằm ở `module-info.java`.
+The example ran via **classpath**. With the **Java Platform Module System (JPMS)**, service declarations live in `module-info.java`.
 
-Giả sử các module có tên:
+Suppose the modules are named:
 
-- `demo.ui.api`: chứa interface `demo.api.UiFactory`.
-- `demo.ui.app`: chứa mã ứng dụng khám phá và sử dụng.
-- `demo.ui.windows`: chứa plugin Windows.
-- `demo.ui.mac`: chứa plugin macOS.
+- `demo.ui.api`: contains interface `demo.api.UiFactory`.
+- `demo.ui.app`: contains the application code that discovers and uses it.
+- `demo.ui.windows`: contains the Windows plugin.
+- `demo.ui.mac`: contains the macOS plugin.
 
-Các module descriptor tối thiểu có dạng:
+The minimal module descriptors look like:
 
-**Module API:**
+**API module:**
 
 ~~~java
 module demo.ui.api {
@@ -582,7 +582,7 @@ module demo.ui.api {
 }
 ~~~
 
-**Module ứng dụng:**
+**Application module:**
 
 ~~~java
 module demo.ui.app {
@@ -591,7 +591,7 @@ module demo.ui.app {
 }
 ~~~
 
-**Module plugin Windows:**
+**Windows plugin module:**
 
 ~~~java
 module demo.ui.windows {
@@ -601,7 +601,7 @@ module demo.ui.windows {
 }
 ~~~
 
-**Module plugin macOS:**
+**macOS plugin module:**
 
 ~~~java
 module demo.ui.mac {
@@ -611,37 +611,37 @@ module demo.ui.mac {
 }
 ~~~
 
-Với **named module**, mệnh đề `provides ... with ...` thay thế việc chỉ dựa vào descriptor `META-INF/services`; module sử dụng service phải khai báo `uses`. Các provider module còn cần **được resolve vào module layer** mà ServiceLoader tìm kiếm. Chỉ có file JAR trên module path chưa bảo đảm module đó đã được resolve; khi cần có thể điều chỉnh module roots, tùy cấu trúc khởi chạy.
+With **named modules**, the `provides ... with ...` clause replaces relying solely on `META-INF/services` descriptors; the consuming module must declare `uses`. Provider modules also need **to be resolved into the module layer** searched by ServiceLoader. Merely placing a JAR file on the module path does not guarantee that the module is resolved; when necessary, you may need to adjust module roots depending on the launch setup.
 
-Việc dùng named module cũng có các yêu cầu riêng về khả năng truy cập provider. Chẳng hạn một provider class có thể được khởi tạo theo các quy tắc module thay vì dựa duy nhất vào public constructor như ví dụ classpath. Nên chọn **một chế độ đóng gói rõ ràng** và kiểm thử chính xác cách chạy đó.
+Using named modules also comes with its own rules for provider accessibility. For instance, a provider class can be instantiated according to module rules rather than relying exclusively on a public constructor as in the classpath example. Choose **one explicit packaging mode** and test that exact execution setup.
 
-> Đừng trộn hướng dẫn tùy tiện: file `META-INF/services` trong ví dụ runnable là cơ chế **classpath**; `uses/provides` là cơ chế khai báo provider của **JPMS**.
+> Do not mix instructions arbitrarily: `META-INF/services` files in the runnable example are a **classpath** mechanism; `uses/provides` is the provider declaration mechanism of **JPMS**.
 
-## 12. ServiceLoader có tự tải plugin được thêm vào lúc chạy không?
+## 12. Does ServiceLoader Automatically Load Plugins Added at Runtime?
 
-`ServiceLoader` tìm provider dựa trên class loader hoặc module layer liên quan. Khi duyệt, nó tạo provider và duy trì một bộ nhớ đệm nội bộ; `reload()` có thể xóa bộ nhớ đệm để lần duyệt sau khám phá lại theo **môi trường class loading đang có**.
+`ServiceLoader` locates providers based on the relevant class loader or module layer. During iteration, it instantiates providers and maintains an internal cache; `reload()` can clear that cache so subsequent iterations rediscover providers within **the existing class-loading environment**.
 
-Tuy nhiên:
+However:
 
-- `reload()` **không tự thêm một JAR mới** vào classpath JVM đang chạy.
-- `reload()` **không tự tạo module layer mới** cho plugin vừa tải xuống.
-- `ServiceLoader` không phải hệ thống quản lý vòng đời, cập nhật nóng hay cô lập dependency đầy đủ.
-- Một `ServiceLoader` instance **không phải cấu trúc thread-safe** để nhiều luồng tùy ý duyệt và reload đồng thời.
+- `reload()` **does not automatically add a new JAR** to the running JVM's classpath.
+- `reload()` **does not automatically create a new module layer** for a newly downloaded plugin.
+- `ServiceLoader` is not a full lifecycle-management, hot-update, or dependency-isolation system.
+- A `ServiceLoader` instance **is not thread-safe** for arbitrary concurrent iteration and reloading by multiple threads.
 
-Vì vậy, với ví dụ đang học, việc thêm/bỏ plugin được thực hiện **khi đóng gói và khởi động lại**. Nếu ứng dụng cần nạp plugin nóng, phải thiết kế thêm class loader riêng, module layer, cơ chế tải JAR, hủy tài nguyên, tương thích API và chuyển đổi trạng thái. ServiceLoader chỉ là **một phần của hệ thống đó**.
+Therefore, in this learning example, adding or removing plugins is done **at packaging time and restart**. If an application requires hot plugin loading, you must additionally design dedicated class loaders, module layers, JAR-loading mechanisms, resource teardown, API compatibility checks, and state transitions. ServiceLoader is only **one part of such a system**.
 
-## 13. Kiểm thử plugin ở ba cấp độ
+## 13. Testing Plugins at Three Levels
 
-### Cấp 1 — Kiểm thử hợp đồng của từng ConcreteFactory
+### Level 1 — Contract Testing Each ConcreteFactory
 
-Mỗi plugin nên có test xác minh:
+Each plugin should have tests verifying:
 
-- `id()` khác rỗng và đúng định danh đã công bố.
-- `createButton()` và `createCheckbox()` trả về sản phẩm hợp lệ.
-- Hai sản phẩm thuộc cùng họ của factory.
-- Hành vi các sản phẩm thỏa product interface.
+- `id()` is non-empty and matches the declared identifier.
+- `createButton()` and `createCheckbox()` return valid products.
+- Both products belong to the factory's family.
+- Product behavior satisfies the product interfaces.
 
-Ví dụ kiểm tra khái niệm cho Windows:
+Conceptual test example for Windows:
 
 ~~~java
 UiFactory factory = new WindowsUiFactory();
@@ -659,92 +659,91 @@ if (!"[Windows] Checkbox".equals(factory.createCheckbox().render())) {
 }
 ~~~
 
-Đoạn kiểm tra này nằm trong **bộ kiểm thử của plugin Windows**, nơi được phép tham chiếu trực tiếp `WindowsUiFactory`. Ứng dụng lõi vẫn không import provider cụ thể.
+This test belongs in the **Windows plugin's test suite**, where referencing `WindowsUiFactory` directly is permitted. The core application still does not import concrete providers.
 
-### Cấp 2 — Kiểm thử discovery sau đóng gói
+### Level 2 — Post-Packaging Discovery Testing
 
-Chạy ứng dụng với một tập JAR cụ thể:
+Run the application with a specific set of JARs:
 
-| JAR có mặt trên classpath | `supported` mong đợi |
+| JARs present on classpath | Expected `supported` |
 | --- | --- |
 | API + app + Windows | `[windows]` |
 | API + app + macOS | `[macos]` |
 | API + app + Windows + macOS | `[macos, windows]` |
-| API + app, không có plugin | Khởi động thất bại với thông báo không có provider |
+| API + app, no plugins | Startup fails with a no-provider error |
 
-Đây là **integration test** quan trọng. Một provider có thể đúng về code Java nhưng vẫn không được khám phá vì thiếu hoặc sai descriptor khi đóng gói.
+This is an important **integration test**. A provider can be completely valid in Java code yet still go undiscovered due to a missing or malformed descriptor during packaging.
 
-### Cấp 3 — Kiểm thử lỗi và tính ổn định
+### Level 3 — Failure and Resilience Testing
 
-Các ca nên bao phủ:
+Cases to cover:
 
-1. Cấu hình yêu cầu id chưa được hỗ trợ.
-2. Hai plugin trả về cùng id sau khi chuẩn hóa chữ hoa/thường.
-3. Provider class sai tên trong descriptor.
-4. Một plugin có phương thức tạo trả về sản phẩm sai họ.
-5. Thay một bộ plugin trên classpath mà không sửa app.jar.
-6. Plugin mới biên dịch với API không tương thích, để kiểm tra chính sách versioning và thông báo lỗi.
+1. Configuration requests an unsupported id.
+2. Two plugins return the same id after case normalization.
+3. Wrong provider class name in the descriptor.
+4. A plugin whose creation method returns a wrong-family product.
+5. Swapping a set of plugins on the classpath without modifying `app.jar`.
+6. A new plugin compiled against an incompatible API, to test versioning policies and error messages.
 
-Các test này giúp phát hiện rủi ro **ở biên giữa host và plugin** — nơi lỗi không phải lúc nào cũng được nhìn thấy chỉ bằng unit test cho từng lớp.
+These tests expose risks **at the boundary between host and plugin** — where bugs are not always visible through unit tests of individual classes alone.
 
-## 14. Những quyết định kiến trúc cần cân nhắc
+## 14. Architectural Decisions to Consider
 
-### Có nên cho plugin tự quyết định id?
+### Should Plugins Decide Their Own IDs?
 
-Cho `id()` trả về chuỗi giúp thêm biến thể mới mà không cập nhật enum trong host. Nhưng hệ thống phải có chính sách:
+Having `id()` return a string makes it possible to add new variants without updating an enum in the host. However, the system must establish a policy:
 
-- Chuẩn hóa id bằng một quy tắc thống nhất (`trim` và `Locale.ROOT` trong ví dụ).
-- Bắt buộc không rỗng và không trùng.
-- Quy định tên có cần namespace hay không, ví dụ `"vendor.theme"` khi nhiều bên cùng phát triển.
-- Quy định **phiên bản API** mà plugin hỗ trợ.
+- Normalize ids with a consistent rule (`trim` and `Locale.ROOT` in the example).
+- Enforce non-empty and unique ids.
+- Decide whether names need namespacing, such as `"vendor.theme"` when multiple parties develop plugins.
+- Specify **the API version** that plugins support.
 
-Nếu các plugin nằm trong cùng một tổ chức và tập biến thể hữu hạn, một enum trong API có thể kiểm soát tính hợp lệ tốt hơn, đổi lại việc thêm tên mới sẽ cần cập nhật thư viện API.
+If plugins live within the same organization and the set of variants is finite, an enum in the API can enforce validity more strictly, at the cost of updating the API library whenever a new name is added.
 
-### Có cần ưu tiên plugin nào nếu trùng id?
+### Should One Plugin Take Precedence on Duplicate IDs?
 
-Trong ví dụ, **trùng id là lỗi**. Đây là chính sách dễ kiểm tra và tránh phụ thuộc thứ tự duyệt provider. Nếu muốn cho phép một plugin ghi đè plugin khác, cần định nghĩa rõ quy tắc ưu tiên, ghi log provider được chọn và có test cho các trường hợp xung đột. Không nên dùng “provider nào được phát hiện trước” làm chính sách ngầm.
+In the example, **duplicate ids are an error**. This policy is easy to test and avoids depending on provider iteration order. If you want to allow one plugin to override another, you must explicitly define precedence rules, log the selected provider, and write tests for conflict cases. Never rely on "whichever provider is discovered first" as an implicit policy.
 
-### Có nên cho plugin từ nguồn không tin cậy chạy trong host?
+### Should Plugins from Untrusted Sources Run Inside the Host?
 
-ServiceLoader **không tạo sandbox bảo mật**. Provider JAR được tải có thể thực thi mã Java với quyền của tiến trình. Chỉ nạp plugin đã được phê duyệt và kiểm soát nguồn/phân phối. Đối với plugin bên thứ ba không đáng tin cậy, có thể cần cô lập tiến trình hoặc kiến trúc mở rộng an toàn hơn.
+ServiceLoader **does not create a security sandbox**. Loaded provider JARs can execute Java code with the privileges of the host process. Only load plugins that have been approved and whose source/distribution is controlled. For untrusted third-party plugins, process isolation or a more secure extension architecture may be required.
 
-### Plugin có phải lúc nào cũng cần?
+### Are Plugins Always Necessary?
 
-Không. Nếu ứng dụng chỉ có hai họ Windows/macOS được phát triển và phát hành cùng nhau, một hàm `switch` tập trung tạo factory có thể đơn giản và đủ rõ. ServiceLoader phù hợp hơn khi cần **đóng gói provider độc lập**, giảm phụ thuộc của host vào triển khai, hoặc cho phép nhiều nhóm phát triển plugin theo hợp đồng chung.
+No. If an application only has two families, Windows and macOS, developed and released together, a centralized `switch` creating the factory can be simpler and clear enough. ServiceLoader fits better when you need **independent provider packaging**, reduced coupling of the host to implementations, or multiple teams developing plugins against a shared contract.
 
-## 15. Bài tập vận dụng
+## 15. Practice Exercises
 
-**Bài 1 — Thêm Linux.** Tạo `LinuxUiFactory`, các ConcreteProduct Linux và descriptor `META-INF/services/demo.api.UiFactory`. Đóng gói `ui-linux.jar`, thêm JAR vào classpath rồi chạy với id `linux`. Không chỉnh `Main.java`. Xác nhận màn hình tạo đúng hai sản phẩm Linux.
+**Exercise 1 — Add Linux.** Create `LinuxUiFactory`, the Linux ConcreteProducts, and the descriptor `META-INF/services/demo.api.UiFactory`. Package `ui-linux.jar`, add the JAR to the classpath, and run with id `linux`. Do not edit `Main.java`. Confirm the screen creates both Linux products.
 
-**Bài 2 — Phát hiện descriptor bị thiếu.** Bỏ tài nguyên `META-INF/services` khỏi bản đóng gói thử nghiệm của plugin macOS và giữ nguyên class `MacUiFactory`. Vì sao class vẫn tồn tại trong JAR nhưng ServiceLoader không tự tìm thấy nó trên classpath?
+**Exercise 2 — Detect a Missing Descriptor.** Remove the `META-INF/services` resource from a test build of the macOS plugin while keeping the `MacUiFactory` class intact. Why does ServiceLoader fail to discover it automatically on the classpath even though the class exists in the JAR?
 
-**Bài 3 — Trùng id.** Tạo provider thứ hai trả về `"WINDOWS"`. Sau chuẩn hóa, cả hai cùng có id `"windows"`. Hãy quan sát lỗi và giải thích vì sao từ chối đăng ký tốt hơn chọn theo thứ tự duyệt.
+**Exercise 3 — Duplicate IDs.** Create a second provider returning `"WINDOWS"`. After normalization, both have id `"windows"`. Observe the error and explain why rejecting registration is better than picking by iteration order.
 
-**Bài 4 — Khác biệt với enum registry.** So sánh registry `EnumMap<Platform, Supplier<UiFactory>>` được viết cố định trong host với `ServiceLoader<UiFactory>`. Cách nào phù hợp nếu một nhà phát triển bên ngoài muốn phát hành thêm plugin Linux mà không sửa ứng dụng lõi?
+**Exercise 4 — Contrast with an Enum Registry.** Compare a hardcoded `EnumMap<Platform, Supplier<UiFactory>>` registry inside the host against `ServiceLoader<UiFactory>`. Which approach fits if an external developer wants to release an additional Linux plugin without modifying the core application?
 
-**Bài 5 — Thử nghiệm module path.** Viết `module-info.java` cho các module API, app và Windows. Cấu hình để module cung cấp service được resolve, sau đó dùng `ServiceLoader.load(UiFactory.class)` và kiểm tra provider được phát hiện.
+**Exercise 5 — Experiment with Module Path.** Write `module-info.java` files for the API, app, and Windows modules. Configure the service-providing module to be resolved, then call `ServiceLoader.load(UiFactory.class)` and verify the provider is discovered.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. `ServiceLoader` tìm `ConcreteFactory` bằng thông tin nào khi dùng classpath?
-2. Vì sao tên file descriptor phải là tên đầy đủ của **service interface**, còn nội dung là tên đầy đủ của **provider class**?
-3. Tại sao nên đưa `UiFactory` và các product interface vào API dùng chung?
-4. Nếu plugin Windows có class factory nhưng không đóng gói descriptor, host sẽ thấy gì?
-5. Vì sao host cần bước chọn id sau khi ServiceLoader khám phá provider?
-6. `ServiceLoader.reload()` có tự tải một JAR mới được chép vào thư mục lúc runtime không?
-7. Khi thêm plugin Linux, phần nào vẫn cần viết mới và phần nào của host có thể giữ nguyên?
+1. What information does `ServiceLoader` use to locate `ConcreteFactory` when using the classpath?
+2. Why must the descriptor filename be the fully qualified name of the **service interface**, while its content is the fully qualified name of the **provider class**?
+3. Why should `UiFactory` and the product interfaces be placed in a shared API?
+4. If the Windows plugin contains the factory class without packaging the descriptor, what will the host observe?
+5. Why does the host need an id-selection step after ServiceLoader discovers providers?
+6. Does `ServiceLoader.reload()` automatically load a new JAR copied into a directory at runtime?
+7. When adding a Linux plugin, which parts must still be written fresh and which parts of the host can remain unchanged?
 
-## 16. Tổng kết trách nhiệm
+## 16. Summary of Responsibilities
 
-| Thành phần | Trách nhiệm thực tế |
+| Component | Actual responsibility |
 | --- | --- |
-| `UiFactory` | Hợp đồng AbstractFactory dùng chung |
-| `WindowsUiFactory`, `MacUiFactory` | ConcreteFactory tạo đúng họ Button/Checkbox |
-| `META-INF/services` hoặc `provides` | Công bố ConcreteFactory như service provider |
-| `ServiceLoader` | Phát hiện và khởi tạo provider khả dụng theo cơ chế class loading |
-| Registry theo id | Chống trùng, liệt kê và lựa chọn biến thể được hỗ trợ |
-| Composition root | Chọn một factory và truyền vào client |
-| `LoginScreen` | Gọi product interface, không phụ thuộc vào plugin cụ thể |
+| `UiFactory` | Shared AbstractFactory contract |
+| `WindowsUiFactory`, `MacUiFactory` | ConcreteFactory creating the matching Button/Checkbox family |
+| `META-INF/services` or `provides` | Declares ConcreteFactory as a service provider |
+| `ServiceLoader` | Discovers and instantiates available providers via class loading |
+| Registry by id | Prevents duplicates, lists and selects supported variants |
+| Composition root | Selects one factory and passes it to the client |
+| `LoginScreen` | Calls product interfaces without depending on concrete plugins |
 
-Khi kết hợp đúng, **Abstract Factory giữ tính nhất quán của họ sản phẩm**, còn **Java ServiceLoader tách quá trình khám phá ConcreteFactory khỏi mã lõi**. Kết quả là ứng dụng có thể phân phối thêm hoặc bớt plugin bằng cách thay thành phần triển khai khi khởi động, đồng thời giữ nguyên hợp đồng và mã client. Việc bảo đảm descriptor đúng, API tương thích, id không trùng và vòng đời plugin rõ ràng là những điều kiện để cách tích hợp này hoạt động ổn định.
-
+When combined properly, **Abstract Factory preserves product-family consistency**, while **Java ServiceLoader decouples ConcreteFactory discovery from core code**. As a result, an application can ship additional or fewer plugins by swapping deployment artifacts at startup while keeping contracts and client code intact. Ensuring valid descriptors, compatible APIs, unique ids, and clear plugin lifecycles are the prerequisites for this integration style to operate reliably.

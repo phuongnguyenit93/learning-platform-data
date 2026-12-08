@@ -1,59 +1,59 @@
-# Tạo cấu hình môi trường bằng property, mẫu tệp và bộ lọc trong Apache Ant
+# Generating Environment Configuration with Properties, File Templates, and Filters in Apache Ant
 
-Một ứng dụng thường cần những giá trị cấu hình khác nhau khi chạy trên máy phát triển, môi trường kiểm thử và production: địa chỉ API, mức ghi log, thời gian chờ kết nối, tên dịch vụ hoặc cờ bật tính năng. Nếu mỗi môi trường có một bản cấu hình được sửa thủ công, rất dễ quên một giá trị, đưa nhầm cấu hình development lên production hoặc để lộ thông tin bí mật trong repository.
+An application often needs different configuration values when running on a developer machine, in a testing environment, and in production: API URLs, logging levels, connection timeouts, service names, or feature flags. If each environment has a manually edited configuration copy, it is easy to miss a value, accidentally ship development settings to production, or expose secrets in the repository.
 
-Trong **Build Tool Ant → Thực hành**, chúng ta sẽ tạo cấu hình theo một quy trình nhất quán:
+In **Build Tool Ant → Practice**, we will generate configuration using a consistent workflow:
 
-1. Lưu **mẫu tệp** trong source control, đặt các vị trí cần thay bằng token như `@API_URL@`.
-2. Định nghĩa **property** thể hiện tên môi trường và các giá trị cấu hình.
-3. Dùng **`<filterset>` và `<copy>`** để thay token thành giá trị khi build.
-4. Tạo tệp cấu hình hoàn chỉnh trong thư mục đầu ra do Ant quản lý.
-5. Kiểm tra dữ liệu đầu vào, cách ưu tiên property và cách chạy tự động trong CI.
+1. Store a **template file** in version control, marking placeholders with tokens such as `@API_URL@`.
+2. Define **properties** representing the environment name and configuration values.
+3. Use **`<filterset>` and `<copy>`** to substitute tokens with values at build time.
+4. Generate the complete configuration file in an Ant-managed output directory.
+5. Validate input values, property precedence rules, and automated CI execution.
 
-Kết quả là một lệnh có thể chạy lại:
+The result is a repeatable command:
 
 ```bash
 ant -Dconfig.env=staging generate-config
 ```
 
-Lệnh này tạo cấu hình staging từ cùng một template dùng cho các môi trường khác. Không phải mở file cấu hình bằng tay để tìm và thay địa chỉ.
+This command creates the staging configuration from the same template used for all other environments, without manually opening configuration files to find and replace URLs.
 
-## 1. Phân biệt property, template và filter
+## 1. Distinguishing Properties, Templates, and Filters
 
-Ba khái niệm có trách nhiệm khác nhau:
+Three concepts have distinct responsibilities:
 
-| Thành phần | Vai trò | Ví dụ |
+| Component | Role | Example |
 | --- | --- | --- |
-| **Ant property** | Chứa một giá trị để các task trong `build.xml` sử dụng | `app.api.url=https://api.staging.example.test` |
-| **Template** | Mô tả hình dạng file đầu ra, có các chỗ cần điền | `api.base-url=@API_URL@` |
-| **Filter / filterset** | Quy định token nào được thay bằng giá trị nào khi sao chép file | `<filter token="API_URL" value="${app.api.url}"/>` |
-| **Generated configuration** | File hoàn chỉnh mà ứng dụng hoặc bước đóng gói tiêu thụ | `build/generated-config/staging/app.properties` |
+| **Ant property** | Holds a value for tasks in `build.xml` to use | `app.api.url=https://api.staging.example.test` |
+| **Template** | Describes the shape of the output file, with slots to fill | `api.base-url=@API_URL@` |
+| **Filter / filterset** | Specifies which token is replaced by which value during file copying | `<filter token="API_URL" value="${app.api.url}"/>` |
+| **Generated configuration** | The complete file consumed by the application or packaging step | `build/generated-config/staging/app.properties` |
 
-Ant không tự biến mọi property thành token có thể thay trong mọi file. Ta phải **chỉ định filter** cho các token cần thay và cho task sao chép biết khi nào áp dụng chúng.
+Ant does not automatically turn every property into a replaceable token across all files. You must **explicitly specify filters** for the tokens to replace and tell the copy task when to apply them.
 
 ```mermaid
 flowchart TD
-    A["build.properties và tham số -D"] --> C["Ant properties"]
-    B["Biến môi trường CI"] --> C
+    A["build.properties and -D parameters"] --> C["Ant properties"]
+    B["CI environment variables"] --> C
     P["profiles/dev, staging, prod"] --> C
-    T["config/app.properties.template<br/>chứa @TOKEN@"] --> F["copy + filterset"]
+    T["config/app.properties.template<br/>contains @TOKEN@"] --> F["copy + filterset"]
     C --> F
-    F --> O["build/generated-config/<môi trường>/app.properties"]
-    O --> R["Ứng dụng hoặc bước đóng gói"]
+    F --> O["build/generated-config/<environment>/app.properties"]
+    O --> R["Application or packaging step"]
 ```
 
-Để tránh mơ hồ về trách nhiệm, nên coi template và profile là **đầu vào có thể xem xét, kiểm soát phiên bản**, còn file đã render là **đầu ra được sinh lại** và có thể xóa khi chạy `clean`.
+To keep responsibilities unambiguous, treat templates and profiles as **reviewable, version-controlled inputs**, and rendered files as **regenerated outputs** that can be deleted by `clean`.
 
-## 2. Một ví dụ nhỏ trước khi dựng dự án hoàn chỉnh
+## 2. A Small Example Before Building the Complete Project
 
-Giả sử có file `config/message.txt.template`:
+Suppose we have `config/message.txt.template`:
 
 ```text
 Application: @APP_NAME@
 Environment: @ENV@
 ```
 
-Tạo `build.xml`:
+Create `build.xml`:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -77,40 +77,40 @@ Tạo `build.xml`:
 </project>
 ```
 
-Chạy:
+Run:
 
 ```bash
 ant generate
 ```
 
-File `build/generated/message.txt` trở thành:
+`build/generated/message.txt` becomes:
 
 ```text
 Application: Sample Service
 Environment: dev
 ```
 
-Chạy với môi trường khác:
+Run with a different environment:
 
 ```bash
 ant -Dconfig.env=test generate
 ```
 
-thì dòng thứ hai trở thành `Environment: test`. Giá trị từ `-D` được đặt trước khai báo mặc định trong file Ant, nên mặc định `dev` không ghi đè nó.
+Then the second line becomes `Environment: test`. Values passed via `-D` are set before defaults declared in the Ant file, so the default `dev` does not overwrite them.
 
-Trong ví dụ, **`<filterset>` nằm bên trong `<copy>`**. Nó áp dụng cho file đang được copy. Không cần bật `filtering="true"` chỉ để nested `<filterset>` hoạt động; thuộc tính `filtering` chủ yếu quyết định việc dùng các **global filters** đã khai báo bằng `<filter>`. Việc sử dụng filterset tại chỗ giúp người đọc nhìn thấy chính xác quy tắc áp dụng cho file được tạo.
+In this example, **`<filterset>` is nested inside `<copy>`**. It applies to the file being copied. There is no need to set `filtering="true"` just to make a nested `<filterset>` work; the `filtering` attribute primarily controls whether **global filters** declared with `<filter>` are applied. Using an inline filterset lets readers see the exact rules applied to the generated file.
 
-## 3. Thiết kế bài thực hành: ba profile, một template
+## 3. Designing the Practice Project: Three Profiles, One Template
 
-Ta tạo ứng dụng minh họa tên `config-demo` với các môi trường:
+We will create a demonstration application named `config-demo` with these environments:
 
-- **dev:** dịch vụ API giả lập trên máy phát triển, log chi tiết, timeout ngắn.
-- **staging:** endpoint của hệ thống kiểm thử, log vừa đủ để quan sát.
-- **prod:** endpoint production, log và timeout theo yêu cầu vận hành.
+- **dev:** mock API service on a developer machine, verbose logging, short timeout.
+- **staging:** testing system endpoint, sufficient logging for observation.
+- **prod:** production endpoint, logging and timeout suited for operations.
 
-Các URL dưới đây dùng tên miền ví dụ `.test`, không phải dịch vụ thật. Bài thực hành **không chứa mật khẩu, API token hoặc private key**.
+The URLs below use the `.test` example domain, not real services. This exercise **contains no passwords, API tokens, or private keys**.
 
-### Cấu trúc thư mục
+### Directory Structure
 
 ```text
 config-demo/
@@ -123,20 +123,20 @@ config-demo/
 │       ├── staging.properties
 │       └── prod.properties
 └── build/
-    └── generated-config/          # Được Ant tạo ra, không commit
+    └── generated-config/          # Created by Ant, do not commit
 ```
 
-Ý nghĩa:
+Purpose:
 
-- `build.xml` chứa quy trình kiểm tra, nạp profile và render template.
-- `build.properties` chứa những thiết lập chung, không nhạy cảm.
-- `config/profiles/*.properties` là giá trị mặc định được phê duyệt cho từng môi trường.
-- `config/app.properties.template` là bố cục config duy nhất mà ứng dụng mong đợi.
-- `build/generated-config/` chứa file đầu ra; nên thêm `build/` vào `.gitignore`.
+- `build.xml` holds validation, profile loading, and template rendering logic.
+- `build.properties` holds shared, non-sensitive settings.
+- `config/profiles/*.properties` holds approved defaults for each environment.
+- `config/app.properties.template` is the single config layout expected by the application.
+- `build/generated-config/` holds output files; `build/` should be added to `.gitignore`.
 
-Chính sách quan trọng: các file profile không phải bản sao của file cấu hình cuối. Chúng chỉ liệt kê **giá trị**, còn thứ tự, tên khóa và comment của file đầu ra được giữ trong **một template**.
+Key policy: profile files are not copies of the final configuration file. They only list **values**, while ordering, key names, and comments of the output file are maintained in **a single template**.
 
-## 4. Viết template cấu hình
+## 4. Writing the Configuration Template
 
 **File `config/app.properties.template`:**
 
@@ -149,29 +149,29 @@ logging.level=@LOG_LEVEL@
 http.connect-timeout-ms=@CONNECT_TIMEOUT_MS@
 ```
 
-Đây là một file text theo định dạng properties của ứng dụng. Các token được giới hạn bằng ký tự `@`:
+This is a text file formatted as application properties. Tokens are delimited by `@`:
 
-| Token trong template | Property Ant cung cấp giá trị |
+| Token in Template | Ant Property Providing Value |
 | --- | --- |
 | `@ENV@` | `config.env` |
 | `@API_URL@` | `app.api.url` |
 | `@LOG_LEVEL@` | `app.log.level` |
 | `@CONNECT_TIMEOUT_MS@` | `app.timeout.ms` |
 
-Tên token **không bắt buộc phải trùng** tên property. Token viết hoa ngắn gọn cho dễ nhận biết trong file template; property dùng tên theo lĩnh vực để dễ truy vết trong Ant.
+Token names **do not have to match** property names. Uppercase short tokens are easy to spot in templates; properties use domain-scoped names for clear traceability in Ant.
 
-Ví dụ dòng `api.base-url=@API_URL@` sẽ trở thành `api.base-url=https://api.staging.example.test` khi chọn profile staging. Những dòng không có token được sao chép nguyên vẹn.
+For instance, `api.base-url=@API_URL@` becomes `api.base-url=https://api.staging.example.test` when the staging profile is chosen. Lines without tokens are copied verbatim.
 
-### Vì sao chọn token riêng như `@API_URL@`?
+### Why Choose Dedicated Tokens Like `@API_URL@`?
 
-Một file ứng dụng có thể vốn chứa cú pháp `${name}`, biểu thức Java, JSON placeholder hoặc các chuỗi khác. Nếu dùng cùng dấu phân cách với cú pháp sẵn có, việc render dễ thay nhầm. `<filterset>` cho phép đặt `begintoken` và `endtoken`; cú pháp mặc định là `@TOKEN@`. Hãy chọn quy ước token hiếm khi xuất hiện như dữ liệu bình thường trong template.
+An application file may already contain `${name}` syntax, Java expressions, JSON placeholders, or other strings. Using the same delimiters as existing syntax risks accidental substitution during rendering. `<filterset>` allows configuring `begintoken` and `endtoken`; the default syntax is `@TOKEN@`. Choose a token convention that rarely appears as normal data inside templates.
 
-## 5. Khai báo property chung và từng môi trường
+## 5. Declaring Shared and Environment-Specific Properties
 
 **File `build.properties`:**
 
 ```properties
-# Default khi chạy ở máy phát triển và không truyền -D.
+# Default when running on a dev machine without passing -D.
 config.env=dev
 ```
 
@@ -199,36 +199,36 @@ app.log.level=WARN
 app.timeout.ms=5000
 ```
 
-Cả ba profile dùng **cùng tên property**. Chúng chỉ khác giá trị. Việc đặt tên theo một hợp đồng chung giúp task render không cần chứa logic kiểu “nếu prod thì dùng key A, nếu staging thì dùng key B”.
+All three profiles use **the exact same property names**. They only differ in values. Naming according to a shared contract ensures the rendering task does not need conditional logic such as "if prod use key A, if staging use key B."
 
-Các giá trị minh họa đều là **cấu hình không bí mật**. Với cấu hình thật, không nên ghi mật khẩu hoặc token production trực tiếp vào file profile được commit chỉ để có thể render chúng trong build.
+All illustrative values are **non-secret configuration**. For real configurations, never put production passwords or tokens directly into committed profile files just to render them during the build.
 
-## 6. `build.xml` hoàn chỉnh: chọn profile, kiểm tra rồi render
+## 6. Complete `build.xml`: Selecting Profile, Validating, and Rendering
 
-Ví dụ sau dùng các task và điều kiện sẵn có của Ant, phù hợp với Ant hiện đại. Quy trình gồm ba nhóm: **chọn môi trường**, **nạp/kiểm tra property**, **sinh file cấu hình**.
+The following example uses built-in Ant tasks and conditions suitable for modern Ant. The workflow has three groups: **environment selection**, **property loading/validation**, and **configuration file generation**.
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
 <project name="config-demo" default="generate-config" basedir=".">
 
-    <!-- 1. Nhập environment của tiến trình chạy Ant. -->
+    <!-- 1. Import environment of the process running Ant. -->
     <property environment="env"/>
 
-    <!-- 2. -D được ưu tiên. Nếu chưa có -D, dùng env APP_ENV. -->
+    <!-- 2. -D takes precedence. If -D is absent, use env APP_ENV. -->
     <condition property="config.env" value="${env.APP_ENV}">
         <isset property="env.APP_ENV"/>
     </condition>
 
-    <!-- 3. Cho phép CI thay API URL bằng env hoặc -D. -->
+    <!-- 3. Allow CI to override API URL via env or -D. -->
     <condition property="app.api.url" value="${env.APP_API_URL}">
         <isset property="env.APP_API_URL"/>
     </condition>
 
-    <!-- 4. Cấu hình chung và giá trị mặc định. -->
+    <!-- 4. Shared settings and default value. -->
     <property file="build.properties"/>
     <property name="config.env" value="dev"/>
 
-    <!-- 5. Các đường dẫn đều neo vào basedir của project. -->
+    <!-- 5. All paths are anchored to the project basedir. -->
     <property name="config.dir" location="config"/>
     <property name="profile.file"
               location="${config.dir}/profiles/${config.env}.properties"/>
@@ -240,7 +240,7 @@ Ví dụ sau dùng các task và điều kiện sẵn có của Ant, phù hợp 
     <property name="generated.file"
               location="${generated.dir}/app.properties"/>
 
-    <!-- 6. Giới hạn tên môi trường để không chọn file tùy ý. -->
+    <!-- 6. Restrict environment names to avoid arbitrary file selection. -->
     <target name="validate-selection">
         <condition property="config.env.allowed">
             <or>
@@ -250,25 +250,25 @@ Ví dụ sau dùng các task và điều kiện sẵn có của Ant, phù hợp 
             </or>
         </condition>
         <fail unless="config.env.allowed"
-              message="config.env phải là dev, staging hoặc prod"/>
+              message="config.env must be dev, staging or prod"/>
 
         <available file="${profile.file}"
                    property="profile.file.exists"/>
         <fail unless="profile.file.exists"
-              message="Không tìm thấy profile: ${profile.file}"/>
+              message="Profile not found: ${profile.file}"/>
 
         <available file="${template.file}"
                    property="template.file.exists"/>
         <fail unless="template.file.exists"
-              message="Không tìm thấy template: ${template.file}"/>
+              message="Template not found: ${template.file}"/>
     </target>
 
-    <!-- 7. Chỉ đọc profile sau khi tên và file đã được kiểm tra. -->
+    <!-- 7. Only load profile after name and files are verified. -->
     <target name="load-profile" depends="validate-selection">
         <property file="${profile.file}"/>
     </target>
 
-    <!-- 8. Kiểm tra giá trị trước khi sinh file. -->
+    <!-- 8. Validate values before generating the file. -->
     <target name="validate-values" depends="load-profile">
         <condition property="app.api.url.nonblank">
             <and>
@@ -280,7 +280,7 @@ Ví dụ sau dùng các task và điều kiện sẵn có của Ant, phù hợp 
             </and>
         </condition>
         <fail unless="app.api.url.nonblank"
-              message="app.api.url bắt buộc và không được rỗng"/>
+              message="app.api.url is required and must not be blank"/>
 
         <condition property="app.log.level.allowed">
             <or>
@@ -291,7 +291,7 @@ Ví dụ sau dùng các task và điều kiện sẵn có của Ant, phù hợp 
             </or>
         </condition>
         <fail unless="app.log.level.allowed"
-              message="app.log.level phải là DEBUG, INFO, WARN hoặc ERROR"/>
+              message="app.log.level must be DEBUG, INFO, WARN or ERROR"/>
 
         <condition property="app.timeout.valid">
             <and>
@@ -301,10 +301,10 @@ Ví dụ sau dùng các task và điều kiện sẵn có của Ant, phù hợp 
             </and>
         </condition>
         <fail unless="app.timeout.valid"
-              message="app.timeout.ms phải là số nguyên dương"/>
+              message="app.timeout.ms must be a positive integer"/>
     </target>
 
-    <!-- 9. Lọc token từ template, ghi vào thư mục build. -->
+    <!-- 9. Filter tokens from template, write to build directory. -->
     <target name="generate-config" depends="validate-values">
         <mkdir dir="${generated.dir}"/>
         <copy file="${template.file}"
@@ -320,47 +320,47 @@ Ví dụ sau dùng các task và điều kiện sẵn có của Ant, phù hợp 
                         value="${app.timeout.ms}"/>
             </filterset>
         </copy>
-        <echo message="Đã sinh cấu hình: ${generated.file}"/>
+        <echo message="Generated configuration: ${generated.file}"/>
     </target>
 
-    <!-- Chỉ xóa kết quả do build tạo, không xóa profile/template. -->
+    <!-- Only delete build-created outputs, not profiles/templates. -->
     <target name="clean">
         <delete dir="${build.dir}"/>
     </target>
 </project>
 ```
 
-### Tại sao tổ chức target như vậy?
+### Why Organize Targets This Way?
 
-**`validate-selection`** chỉ cho phép ba profile có tên được xác định sẵn. Nếu CI vô tình truyền `config.env=production` trong khi file chỉ có `prod.properties`, build báo lỗi thay vì dùng một file khác hoặc bỏ qua.
+**`validate-selection`** permits only three predefined profile names. If CI accidentally passes `config.env=production` while only `prod.properties` exists, the build fails instead of falling back to another file or silently ignoring it.
 
-**`load-profile`** phụ thuộc `validate-selection`, nên file profile được kiểm tra trước khi Ant đọc. Task `<property file="..."/>` khi gặp file không tồn tại có thể chỉ báo thông tin thay vì luôn thất bại như mong muốn; vì vậy ta dùng `<available>` + `<fail>` cho đầu vào bắt buộc.
+**`load-profile`** depends on `validate-selection`, ensuring the profile file is checked before Ant reads it. The `<property file="..."/>` task may merely log an informational message rather than reliably failing when a file is missing; therefore, we use `<available>` + `<fail>` for required inputs.
 
-**`validate-values`** chạy sau `load-profile`, nên các giá trị `app.api.url`, `app.log.level` và `app.timeout.ms` đã được chọn. Task `<condition>` kiểm tra dữ liệu thật trước khi tạo output.
+**`validate-values`** runs after `load-profile`, once `app.api.url`, `app.log.level`, and `app.timeout.ms` have been selected. The `<condition>` task validates actual values before generating output.
 
-**`generate-config`** chỉ chạy sau khi các bước kiểm tra thành công. `overwrite="true"` bảo đảm file được render lại khi giá trị property thay đổi, ngay cả nếu timestamp của template cũ hơn file đã sinh ở lần chạy trước. Nếu không, cơ chế up-to-date của `<copy>` có thể giữ nguyên cấu hình cũ khi chỉ có property thay đổi.
+**`generate-config`** runs only after all checks pass. `overwrite="true"` ensures the file is re-rendered when property values change, even if the template's timestamp is older than the previously generated file. Otherwise, `<copy>`'s up-to-date check could retain stale configuration when only properties changed.
 
-**`<filterset>` cục bộ** làm rõ mapping token → property tại chính task tạo file. Người bảo trì chỉ cần nhìn một chỗ để biết `@API_URL@` lấy từ đâu.
+**Local `<filterset>`** makes the token → property mapping explicit right at the file-generating task. Maintainers only need to look in one place to see where `@API_URL@` comes from.
 
-**`generated.dir` chứa tên môi trường** nhằm giữ các bản dev, staging và prod trong các thư mục khác nhau. Điều đó giúp tránh việc đổi profile rồi ghi đè file của môi trường khác trên cùng workspace. Nếu hai job cùng profile chạy đồng thời trên chung workspace, vẫn nên cấp workspace hoặc thư mục output riêng cho từng job.
+**`generated.dir` includes the environment name** to keep dev, staging, and prod outputs in separate directories. This prevents switching profiles and overwriting another environment's file within the same workspace. If two jobs for the same profile run concurrently on a shared workspace, each job should still be given its own workspace or output directory.
 
-## 7. Chạy thử và quan sát đầu ra
+## 7. Running and Observing Output
 
-Giả sử đang ở thư mục `config-demo` và các file đã được tạo như trên.
+Assume you are in `config-demo` and the files have been created as shown above.
 
-### 7.1. Môi trường dev: sử dụng default
+### 7.1. Dev Environment: Using the Default
 
 ```bash
 ant clean generate-config
 ```
 
-Do `build.properties` khai báo `config.env=dev`, Ant nạp `config/profiles/dev.properties` và tạo:
+Because `build.properties` declares `config.env=dev`, Ant loads `config/profiles/dev.properties` and generates:
 
 ```text
 build/generated-config/dev/app.properties
 ```
 
-Nội dung:
+Contents:
 
 ```properties
 # Generated by Ant. Do not edit this file after rendering.
@@ -371,19 +371,19 @@ logging.level=DEBUG
 http.connect-timeout-ms=1500
 ```
 
-### 7.2. Môi trường staging: truyền `-D`
+### 7.2. Staging Environment: Passing `-D`
 
 ```bash
 ant -Dconfig.env=staging generate-config
 ```
 
-Ant chọn `config/profiles/staging.properties` và sinh:
+Ant selects `config/profiles/staging.properties` and generates:
 
 ```text
 build/generated-config/staging/app.properties
 ```
 
-Nội dung:
+Contents:
 
 ```properties
 # Generated by Ant. Do not edit this file after rendering.
@@ -394,17 +394,17 @@ logging.level=INFO
 http.connect-timeout-ms=3000
 ```
 
-### 7.3. Môi trường prod: truyền tên môi trường
+### 7.3. Prod Environment: Passing the Environment Name
 
 ```bash
 ant -Dconfig.env=prod generate-config
 ```
 
-Ant chọn `config/profiles/prod.properties` và sinh `build/generated-config/prod/app.properties`, trong đó `api.base-url` dùng `https://api.example.test`, `logging.level=WARN` và `http.connect-timeout-ms=5000`.
+Ant selects `config/profiles/prod.properties` and generates `build/generated-config/prod/app.properties`, where `api.base-url` uses `https://api.example.test`, `logging.level=WARN`, and `http.connect-timeout-ms=5000`.
 
-### 7.4. Ghi đè duy nhất một giá trị
+### 7.4. Overriding a Single Value
 
-Nếu staging của một lượt chạy phải gọi một API endpoint khác:
+If staging for a specific run must call a different API endpoint:
 
 ```bash
 ant -Dconfig.env=staging \
@@ -412,13 +412,13 @@ ant -Dconfig.env=staging \
     generate-config
 ```
 
-`-Dapp.api.url=...` có ưu tiên cao hơn dòng `app.api.url=...` trong profile staging. Các giá trị `app.log.level` và `app.timeout.ms` vẫn lấy từ file staging.
+`-Dapp.api.url=...` takes higher precedence than the `app.api.url=...` line in the staging profile. `app.log.level` and `app.timeout.ms` are still loaded from the staging file.
 
-Ví dụ này minh họa **cấu hình ghi đè có chủ đích**, không yêu cầu sửa file profile để phục vụ một lượt CI riêng lẻ.
+This example demonstrates **intentional configuration overrides**, without requiring edits to the profile file for a one-off CI run.
 
-## 8. Dùng biến môi trường từ CI thay cho `-D`
+## 8. Using CI Environment Variables Instead of `-D`
 
-Trong `build.xml` hoàn chỉnh, ta đã nạp environment và ánh xạ hai biến:
+In the complete `build.xml`, we imported the environment and mapped two variables:
 
 ```xml
 <property environment="env"/>
@@ -432,14 +432,14 @@ Trong `build.xml` hoàn chỉnh, ta đã nạp environment và ánh xạ hai bi�
 </condition>
 ```
 
-Trên Bash:
+On Bash:
 
 ```bash
 APP_ENV=staging APP_API_URL=https://api.preview.example.test \
     ant -noinput generate-config
 ```
 
-Trên PowerShell:
+On PowerShell:
 
 ```powershell
 $env:APP_ENV = "staging"
@@ -447,7 +447,7 @@ $env:APP_API_URL = "https://api.preview.example.test"
 ant -noinput generate-config
 ```
 
-Trên Windows Command Prompt:
+On Windows Command Prompt:
 
 ```bat
 set "APP_ENV=staging"
@@ -455,44 +455,44 @@ set "APP_API_URL=https://api.preview.example.test"
 ant -noinput generate-config
 ```
 
-Environment variable được tiến trình Ant kế thừa khi khởi chạy. Ant chỉ nhìn thấy chúng dưới các property `env.APP_ENV` và `env.APP_API_URL` sau khi gọi `<property environment="env"/>`. Task `<condition>` mới chuyển chúng sang các tên chung `config.env` và `app.api.url`.
+Environment variables are inherited by the Ant process at startup. Ant only sees them as `env.APP_ENV` and `env.APP_API_URL` properties after calling `<property environment="env"/>`. The `<condition>` tasks then map them into the canonical names `config.env` and `app.api.url`.
 
-Vì property của Ant thông thường **chỉ đặt được một lần**, giá trị `-Dconfig.env=prod` vẫn được ưu tiên hơn `APP_ENV=staging` nếu cùng xuất hiện. Đừng đọc trực tiếp cả `${config.env}` lẫn `${env.APP_ENV}` ở nhiều target khác nhau; dùng một tên canonical giúp quy tắc ưu tiên dễ hiểu.
+Because standard Ant properties **can only be set once**, `-Dconfig.env=prod` still takes precedence over `APP_ENV=staging` if both are present. Avoid reading both `${config.env}` and `${env.APP_ENV}` directly across different targets; using a single canonical name keeps precedence rules easy to follow.
 
-### Thứ tự ưu tiên trong ví dụ
+### Precedence Order in This Example
 
-| Ưu tiên | Nguồn | Thời điểm/điều kiện |
+| Priority | Source | Timing / Condition |
 | ---: | --- | --- |
-| 1 | `-Dconfig.env=...` hoặc `-Dapp.api.url=...` | Giá trị được cấp từ command line trước khi xử lý build file |
-| 2 | Property cùng tên trong `-propertyfile` | Nạp lúc Ant khởi động, thấp hơn `-D` cùng tên |
-| 3 | `APP_ENV` / `APP_API_URL` của hệ điều hành | `<condition>` đặt vào tên chuẩn nếu chưa có |
-| 4 | `build.properties` | Khai báo chung, ở đây đặt mặc định `config.env=dev` |
-| 5 | `profiles/<env>.properties` | Đặt giá trị profile nếu property đích chưa được đặt |
-| 6 | Default `config.env=dev` trong XML | Chỉ có tác dụng nếu tất cả nguồn trước còn thiếu |
+| 1 | `-Dconfig.env=...` or `-Dapp.api.url=...` | Values supplied on the command line before processing the buildfile |
+| 2 | Same-named property in `-propertyfile` | Loaded at Ant startup, lower priority than `-D` of the same name |
+| 3 | OS `APP_ENV` / `APP_API_URL` | `<condition>` sets the canonical name if not already set |
+| 4 | `build.properties` | Shared declarations; here sets default `config.env=dev` |
+| 5 | `profiles/<env>.properties` | Sets profile values if target properties are not yet set |
+| 6 | Default `config.env=dev` in XML | Takes effect only if all earlier sources are absent |
 
-Bảng này áp dụng cho **những property đã được ví dụ ánh xạ như trên**. Ant không tự có một thuật toán ưu tiên tổng quát cho mọi tên; **thứ tự xử lý khai báo** quyết định property nào được đặt đầu tiên.
+This table applies to **the properties mapped as shown in this example**. Ant does not have a single universal precedence algorithm for arbitrary names; **evaluation order of declarations** determines which property gets set first.
 
-Khi dùng nhiều file cùng khai báo một property, việc chuyển vị trí nạp file trong `build.xml` có thể thay đổi kết quả. Vì vậy nên xác định rõ từng file có trách nhiệm cung cấp loại giá trị nào.
+When multiple files declare the same property, moving the file-loading position inside `build.xml` can change the outcome. Thus, clearly define which kind of values each file is responsible for supplying.
 
-## 9. Nhớ rằng `-D`, Ant property và environment là ba lớp khác nhau
+## 9. Remember That `-D`, Ant Properties, and Environment Variables Are Three Different Layers
 
-Khi người dùng chạy:
+When a user runs:
 
 ```bash
 ant -Dconfig.env=staging generate-config
 ```
 
-`config.env` là **Ant property**. Nó không tự sinh ra biến môi trường `APP_ENV` cho JVM hoặc mọi tiến trình khác.
+`config.env` is an **Ant property**. It does not automatically create an `APP_ENV` environment variable for the JVM or other processes.
 
-Khi người dùng chạy:
+When a user runs:
 
 ```bash
 APP_ENV=staging ant generate-config
 ```
 
-`APP_ENV` là **biến môi trường hệ điều hành**. Ant nạp nó thành `env.APP_ENV`; đoạn `<condition>` trong build mới chuyển nó thành `config.env`.
+`APP_ENV` is an **OS environment variable**. Ant loads it as `env.APP_ENV`; the `<condition>` block in the build maps it to `config.env`.
 
-Nếu dùng một script bên ngoài đòi biến môi trường riêng, cần truyền qua cơ chế của tiến trình con, ví dụ:
+If an external script requires its own environment variable, pass it via the child process mechanism, for example:
 
 ```xml
 <exec executable="some-tool" failonerror="true">
@@ -501,13 +501,13 @@ Nếu dùng một script bên ngoài đòi biến môi trường riêng, cần t
 </exec>
 ```
 
-Đây chỉ là minh họa cách truyền environment cho tiến trình con; không phải một lệnh đầy đủ nếu `some-tool` chưa được cài. Trong build thực, công cụ này còn cần phiên bản, đường dẫn executable và quyền truy cập rõ ràng.
+This only illustrates how to pass environment variables to a child process; it is not a complete runnable command if `some-tool` is not installed. In real builds, such a tool also needs explicit versioning, executable path, and permissions.
 
-## 10. Dùng `<filtersfile>` khi có nhiều token
+## 10. Using `<filtersfile>` When There Are Many Tokens
 
-Khi số token tăng lên, viết một đoạn `<filter token="..." value="..."/>` cho mỗi biến có thể dài. Ant hỗ trợ file định nghĩa các token cho `<filterset>`.
+As the number of tokens grows, writing a `<filter token="..." value="..."/>` element for each variable can become verbose. Ant supports reading token definitions from a file inside `<filterset>`.
 
-Giả sử CI hoặc một bước chuẩn bị đã tạo file `build/filter-values.properties`:
+Suppose CI or a preparation step created `build/filter-values.properties`:
 
 ```properties
 ENV=staging
@@ -516,7 +516,7 @@ LOG_LEVEL=INFO
 CONNECT_TIMEOUT_MS=3000
 ```
 
-Có thể áp dụng:
+You can apply it as:
 
 ```xml
 <copy file="config/app.properties.template"
@@ -530,28 +530,28 @@ Có thể áp dụng:
 </copy>
 ```
 
-`<filtersfile>` cung cấp các cặp `TOKEN=value` cho filterset. Khi sử dụng cách này, trách nhiệm **tạo file filter-values.properties** phải được khai báo rõ: nó cần tồn tại trước khi copy, có encoding phù hợp, không chứa dữ liệu bị lộ và phải được tạo lại khi property thay đổi.
+`<filtersfile>` supplies `TOKEN=value` pairs to the filterset. When using this approach, the responsibility for **generating `filter-values.properties`** must be clearly defined: it must exist before copying, have the right encoding, contain no leaked secrets, and be regenerated whenever properties change.
 
-Trong ví dụ hoàn chỉnh của bài học, các filter được viết trực tiếp trong `build.xml` để thể hiện mapping rõ ràng. Với một dự án lớn, có thể tạo một file filters được kiểm soát từ dữ liệu đáng tin cậy rồi dùng `<filtersfile>`, nhưng không nên tạo thêm một tầng cấu hình nếu nó làm nguồn giá trị khó lần theo.
+In this lesson's complete example, filters are written directly in `build.xml` to keep mappings explicit. For larger projects, you may generate a controlled filters file from trusted data and use `<filtersfile>`, but avoid adding an extra configuration layer if it makes value origins harder to trace.
 
-### Global filter và nested filterset
+### Global Filters vs. Nested Filtersets
 
-Ant cũng có task `<filter token="..." value="..."/>` khai báo global filter dùng chung. Task `<copy filtering="true">` có thể áp dụng tập global filter đó. Tuy nhiên, global filter tác động rộng và dễ khó theo dõi nếu nhiều target cùng sử dụng.
+Ant also has a `<filter token="..." value="..."/>` task that declares shared global filters. `<copy filtering="true">` applies those global filters. However, global filters have broad scope and can be hard to track when used across many targets.
 
-So sánh:
+Compare:
 
 ```xml
-<!-- Global filter: được copy sử dụng khi filtering=true. -->
+<!-- Global filter: used by copy when filtering=true. -->
 <filter token="ENV" value="${config.env}"/>
 <copy file="config/message.txt.template"
       tofile="build/generated/message.txt"
       filtering="true"/>
 ```
 
-với:
+with:
 
 ```xml
-<!-- Filterset cục bộ: thấy rõ quy tắc ngay tại copy. -->
+<!-- Local filterset: rules are visible right at copy. -->
 <copy file="config/message.txt.template"
       tofile="build/generated/message.txt">
     <filterset>
@@ -560,13 +560,13 @@ với:
 </copy>
 ```
 
-Ở ví dụ thứ hai, không cần bật `filtering="true"` để nested `<filterset>` có hiệu lực. Với build có nhiều file config khác nhau, filterset cục bộ thường thuận tiện hơn khi bảo trì vì không vô tình thay token của một copy task không liên quan.
+In the second example, `filtering="true"` is not needed for the nested `<filterset>` to take effect. In builds with multiple configuration files, local filtersets are generally easier to maintain because they avoid accidentally substituting tokens in unrelated copy tasks.
 
-## 11. Áp dụng cùng bộ lọc cho nhiều template text
+## 11. Applying the Same Filter to Multiple Text Templates
 
-Nếu ứng dụng có `service.properties.template`, `logging.properties.template` và `client.properties.template`, ta có thể xử lý một nhóm tệp bằng `<fileset>` thay vì viết ba task `<copy>` có chính sách giống hệt nhau.
+If an application has `service.properties.template`, `logging.properties.template`, and `client.properties.template`, you can process them as a group using `<fileset>` instead of writing three identical `<copy>` tasks.
 
-Cấu trúc:
+Structure:
 
 ```text
 config/templates/
@@ -575,7 +575,7 @@ config/templates/
 └── client.properties.template
 ```
 
-Mẫu Ant:
+Ant pattern:
 
 ```xml
 <target name="render-many" depends="validate-values">
@@ -598,44 +598,44 @@ Mẫu Ant:
 </target>
 ```
 
-Ở đây:
+Here:
 
-- `<fileset>` chọn các tệp có đuôi `.template` trong thư mục template.
-- `<globmapper>` bỏ phần đuôi `.template` khi tạo tên file đích.
-- `<filterset>` thay token trong từng file text.
-- `overwrite="true"` bảo đảm lần render sau dùng giá trị property mới.
+- `<fileset>` selects files ending in `.template` in the templates directory.
+- `<globmapper>` strips the `.template` suffix when creating target filenames.
+- `<filterset>` substitutes tokens in each text file.
+- `overwrite="true"` ensures subsequent renders pick up updated property values.
 
-Nếu các template có quy tắc lọc khác nhau, nên chia thành các nhóm copy riêng. Không áp dụng filter văn bản lên ảnh, font, JAR, chứng chỉ nhị phân hoặc file không phải text; điều đó có thể làm hỏng byte nội dung.
+If templates require different filtering rules, split them into separate copy groups. Never apply text filters to images, fonts, JARs, binary certificates, or non-text files; doing so can corrupt their bytes.
 
-Một file mới được đưa vào `config/templates/` sẽ được chọn nếu khớp pattern. Đó là hành vi tiện lợi khi nhóm template có cùng chính sách; với các file bắt buộc và phải kiểm soát chính xác, nên dùng include cụ thể hoặc kiểm tra file trước khi copy.
+Any new file added to `config/templates/` will automatically be picked up if it matches the pattern. That is convenient when a group of templates shares the same policy; for mandatory files that must be strictly controlled, use explicit includes or check file existence before copying.
 
-## 12. Ranh giới giữa template và file cấu hình sinh ra
+## 12. Boundaries Between Templates and Generated Config Files
 
-Một dự án dễ bảo trì cần xác định ai sở hữu từng file:
+A maintainable project defines who owns each file:
 
-| File | Ai thay đổi? | Có nên commit? |
+| File | Who Changes It? | Should It Be Committed? |
 | --- | --- | --- |
-| `config/app.properties.template` | Người phát triển khi thay cấu trúc cấu hình | Có |
-| `config/profiles/dev.properties` | Người phát triển, theo review | Có, nếu không chứa secret |
-| `config/profiles/prod.properties` | Nhóm chịu trách nhiệm cấu hình production | Có thể, nếu chỉ chứa giá trị công khai/không nhạy cảm |
-| `build.properties` | Người phát triển hoặc cấu hình dự án | Có |
-| `build/generated-config/prod/app.properties` | Ant tạo khi chạy | Thường không |
-| File hoặc biến chứa token/credential triển khai thật | Hệ thống secret/CI runtime | Không commit |
+| `config/app.properties.template` | Developers when changing config structure | Yes |
+| `config/profiles/dev.properties` | Developers, under review | Yes, if no secrets are included |
+| `config/profiles/prod.properties` | Team responsible for production configuration | Possible, if containing only public/non-sensitive values |
+| `build.properties` | Developers or project configuration | Yes |
+| `build/generated-config/prod/app.properties` | Generated by Ant at runtime | Usually no |
+| Files or variables holding real deployment tokens/credentials | Secret manager / CI runtime | Do not commit |
 
-Không nên sửa tay `build/generated-config/staging/app.properties` để khắc phục một giá trị sai: lần chạy Ant sau có thể ghi đè bản sửa đó. Thay đổi phải đi vào **profile**, **template** hoặc **tham số được cấp**.
+Do not hand-edit `build/generated-config/staging/app.properties` to fix a bad value: the next Ant run may overwrite that edit. Changes must go into the **profile**, **template**, or **supplied parameters**.
 
-Nếu cần tạo hai phiên bản cấu hình khác nhau trong cùng một lần build, hãy dùng hai thư mục output riêng hoặc tách hai invocation Ant có input xác định. Không cho các nhánh song song cùng sửa một file generated chung.
+If you need to generate two different configuration variants in the same build run, use two separate output directories or two Ant invocations with explicit inputs. Never let parallel branches modify a shared generated file.
 
-## 13. Kiểm tra dữ liệu và token chưa được thay
+## 13. Validating Data and Detecting Unreplaced Tokens
 
-Filterset chỉ thay **những token được khai báo và xuất hiện đúng cú pháp**. Nếu template có `@APU_URL@` (gõ nhầm) nhưng filterset chỉ biết `API_URL`, token sai có thể được giữ nguyên trong file đầu ra mà thao tác copy vẫn hoàn tất.
+A filterset only replaces **declared tokens that match exact syntax**. If a template has `@APU_URL@` (a typo) while the filterset only knows `API_URL`, the misspelled token may remain unchanged in the output file while the copy task still completes.
 
-Vì vậy có hai mức kiểm tra:
+Thus, there are two levels of verification:
 
-1. **Kiểm tra property nguồn:** giá trị có tồn tại, không rỗng, phù hợp kiểu dữ liệu và môi trường không?
-2. **Kiểm tra file được sinh:** các token bắt buộc đã được thay, khóa cấu hình vẫn có tên đúng và giá trị có phù hợp với môi trường không?
+1. **Source property validation:** does the value exist, is it non-blank, and does it match the expected data type and environment?
+2. **Generated file validation:** were all required tokens replaced, are configuration keys still intact, and do values fit the target environment?
 
-Với file nhỏ và bộ token cố định, có thể dùng `<loadfile>` để đọc output và `<contains>` để phát hiện token còn lại:
+For small files and a fixed token set, `<loadfile>` can read the output and `<contains>` can detect leftover tokens:
 
 ```xml
 <target name="verify-generated" depends="generate-config">
@@ -657,17 +657,17 @@ Với file nhỏ và bộ token cố định, có thể dùng `<loadfile>` để
     </condition>
 
     <fail if="generated.has-unreplaced-tokens"
-          message="File cấu hình còn token chưa được thay"/>
+          message="Configuration file still contains unreplaced tokens"/>
 </target>
 ```
 
-Đoạn này được thêm như **target tùy chọn** vào project ví dụ. Chạy `ant verify-generated` để render rồi kiểm tra các token đã biết. Nó không phát hiện được mọi lỗi gõ nhầm token mới (chẳng hạn `@APU_URL@`) vì token đó không có trong danh sách. Với nhiều template, nên có quy ước token chung và một bước kiểm tra phát hiện **mọi mẫu @UPPERCASE_TOKEN@ còn lại** trên output đã sinh.
+This snippet is added as an **optional target** to the sample project. Run `ant verify-generated` to render and check known tokens. It does not catch typos in new tokens (such as `@APU_URL@`) because that token is not listed. With many templates, establish a shared token convention and add a check scanning generated outputs for **any remaining `@UPPERCASE_TOKEN@` pattern**.
 
-Nếu file cấu hình có thể chứa secret, không nên nạp toàn bộ nội dung vào property rồi xuất qua debug hoặc `<echoproperties>`. Ví dụ ở đây chỉ xử lý dữ liệu không nhạy cảm.
+If a configuration file could contain secrets, do not load its entire content into a property and print it via debug logs or `<echoproperties>`. This example deals only with non-sensitive data.
 
-### Kiểm tra đầu vào dạng chuỗi rỗng
+### Checking for Blank String Inputs
 
-`<isset property="app.api.url"/>` chỉ xác nhận property có tồn tại, **không xác nhận nó có nội dung**. Environment do CI cấp vẫn có thể tồn tại với value rỗng. Vì thế ví dụ chính dùng:
+`<isset property="app.api.url"/>` only confirms that the property exists, **not that it has content**. An environment variable provided by CI can still exist with an empty value. Therefore, the main example uses:
 
 ```xml
 <condition property="app.api.url.nonblank">
@@ -680,16 +680,16 @@ Nếu file cấu hình có thể chứa secret, không nên nạp toàn bộ n�
 </condition>
 ```
 
-Giá trị URL thật còn có thể cần kiểm tra protocol, host hoặc whitelist endpoint. Kiểm tra nonblank là mức tối thiểu để tránh sinh ra cấu hình thiếu giá trị, không phải kiểm định đầy đủ một URL.
+Real URL values may also need protocol, host, or endpoint allowlist checks. Checking non-blank is a minimum guard against generating missing values, not full URL validation.
 
-## 14. Lưu ý quan trọng về bộ lọc, dấu phân cách và định dạng dữ liệu
+## 14. Important Notes on Filters, Delimiters, and Data Formatting
 
-### 14.1. Không lọc file nhị phân
+### 14.1. Do Not Filter Binary Files
 
-Task `<copy>` có filterset xử lý nội dung như văn bản. Nếu dùng chung task lọc cho PNG, JAR, PDF hoặc file nhị phân khác, dữ liệu có thể bị thay đổi hoặc hỏng. Tách riêng:
+`<copy>` with a filterset treats contents as text. Applying the same filter task to PNG, JAR, PDF, or other binary files can alter or corrupt their data. Separate them:
 
 ```xml
-<!-- File text: áp dụng filterset. -->
+<!-- Text file: apply filterset. -->
 <copy file="config/app.properties.template"
       tofile="build/config/app.properties"
       encoding="UTF-8" outputencoding="UTF-8"
@@ -699,78 +699,78 @@ Task `<copy>` có filterset xử lý nội dung như văn bản. Nếu dùng chu
     </filterset>
 </copy>
 
-<!-- File binary: sao chép byte, không đặt filterset. -->
+<!-- Binary file: byte-for-byte copy, no filterset. -->
 <copy file="src/assets/logo.png"
       tofile="build/assets/logo.png"/>
 ```
 
-Các thư mục đích trong đoạn minh họa phải được tạo bằng `<mkdir>` ở bước chuẩn bị hoặc được task hỗ trợ tạo khi cần. Khi dự án mở rộng, nên đặt quy tắc tách text/binary rõ ràng để tránh thêm nhầm file vào tập cần lọc.
+Target directories in this snippet must be created by `<mkdir>` in a preparation step or created as supported by the task. As a project grows, enforce a clear text/binary separation rule to avoid accidentally adding binaries to a filtered fileset.
 
-### 14.2. Encoding phải được xem xét ở cả đầu vào lẫn đầu ra
+### 14.2. Encoding Must Be Considered for Both Input and Output
 
-Ví dụ dùng `encoding="UTF-8"` và `outputencoding="UTF-8"` khi copy file template text. Đó là cách tránh dựa vào encoding mặc định của máy chạy Ant khi nội dung có tiếng Việt hoặc ký tự Unicode.
+The example sets `encoding="UTF-8"` and `outputencoding="UTF-8"` when copying text templates. This avoids relying on the host machine's default encoding when content includes Vietnamese or Unicode characters.
 
-Tuy nhiên, file `.properties` được đọc bằng các cơ chế Java/Ant có thể có quy tắc escape và encoding riêng theo phiên bản/cách nạp. Với các giá trị không phải ASCII hoặc chứa dấu backslash, cần kiểm soát định dạng và thử trên đúng phiên bản Ant/JDK đã chọn. Trong bài thực hành, các value trong profile đều là ASCII để tập trung vào cơ chế property/filter.
+However, `.properties` files read by Java/Ant mechanisms may follow version- or loader-specific escaping and encoding rules. For non-ASCII values or backslashes, control the formatting and test on the exact chosen Ant/JDK version. In this exercise, profile values are ASCII to focus on property/filter mechanics.
 
-### 14.3. Token chứa dấu `@` như dữ liệu thật
+### 14.3. Literal `@` Characters in Data
 
-Nếu file template có địa chỉ email, ký tự `@` đơn lẻ không tự động là token. Filterset chỉ tìm dạng cặp delimiter, ví dụ `@ENV@`. Dù vậy, một chuỗi vô tình khớp đúng tên token có thể bị thay. Vì thế token nên được đặt theo quy ước riêng, ví dụ `@CFG_API_URL@`, nếu nội dung ứng dụng thường có nhiều chuỗi `@...@`.
+If a template contains email addresses, a single `@` character does not automatically act as a token. Filtersets only match paired delimiters, such as `@ENV@`. Still, a string that happens to match a token name could be replaced. Therefore, name tokens with a distinct convention, such as `@CFG_API_URL@`, if application content frequently includes `@...@` strings.
 
-### 14.4. Không dùng thay thế text để chỉnh cấu trúc tùy ý
+### 14.4. Do Not Use Text Substitution to Arbitrarily Edit Structured Formats
 
-Filterset phù hợp với template text có các vị trí cần điền đã được xác định. Nó không phân tích cấu trúc JSON/YAML/XML như parser của định dạng đó. Nếu cần thêm/xóa hàng loạt node XML, object JSON hay các khối YAML theo điều kiện phức tạp, nên chọn cơ chế sinh cấu hình có hiểu cấu trúc và validate được schema.
+Filtersets work well for text templates with predefined slots. They do not parse JSON/YAML/XML structure like a format-aware parser. If you need to conditionally add or remove XML nodes, JSON objects, or YAML blocks, choose a config-generation mechanism that understands the structure and validates against a schema.
 
-Ví dụ, giá trị `https://api.example.test/path?x=1&y=2` khi điền vào XML attribute sẽ cần escape theo quy tắc XML; filterset không tự biến dấu `&` thành entity hợp lệ. Tương tự, dấu quote và ký tự xuống dòng trong JSON cần được escape theo quy tắc JSON. Đừng coi việc thay token đơn thuần là bộ serialize dữ liệu tổng quát.
+For example, inserting `https://api.example.test/path?x=1&y=2` into an XML attribute requires XML escaping; a filterset does not automatically turn `&` into a valid entity. Likewise, quotes and newlines in JSON require JSON escaping. Do not treat simple token replacement as a general-purpose data serializer.
 
-### 14.5. Property value thay đổi nhưng template không đổi
+### 14.5. Property Value Changes While Template Timestamp Does Not
 
-`<copy>` thường cân nhắc timestamp/source khi quyết định có phải copy lại hay không. Trong ví dụ, `overwrite="true"` được dùng vì **giá trị property có thể đổi mà timestamp của template không đổi**. Nếu bỏ thuộc tính này, cần một cơ chế invalidation khác để bảo đảm file generated phản ánh đúng giá trị mới.
+`<copy>` typically checks timestamps/sources to decide whether to copy again. In the example, `overwrite="true"` is used because **property values can change even when the template's timestamp does not**. If you omit this attribute, another invalidation mechanism is needed to guarantee generated files reflect new values.
 
-Đối với dự án lớn, có thể tối ưu chỉ sinh lại khi đầu vào thay đổi, nhưng phải tính cả profile, biến môi trường, template và version của công cụ lọc. Tối ưu incremental không được khiến bản build dùng nhầm cấu hình cũ.
+For large projects, you can optimize to regenerate only when inputs change, provided you account for profiles, environment variables, templates, and filter tool versions. Incremental optimizations must never cause a build to use stale configuration.
 
-## 15. Đặt secret ở đúng nơi trong vòng đời ứng dụng
+## 15. Placing Secrets in the Right Stage of the Application Lifecycle
 
-Một ranh giới quan trọng là **cấu hình build có thể công khai** và **secret runtime hoặc secret triển khai**.
+An important boundary separates **publicly shareable build configuration** from **runtime or deployment secrets**.
 
-Các giá trị như `app.log.level=INFO`, tên environment hoặc một endpoint công khai thường có thể lưu trong profile được commit. Ngược lại:
+Values like `app.log.level=INFO`, environment names, or public endpoints can usually live in committed profiles. By contrast:
 
-- Password kết nối database.
-- Access token cho dịch vụ ngoài.
-- Private key, passphrase để ký.
-- Credential dùng upload artifact.
+- Database connection passwords.
+- Access tokens for external services.
+- Private keys or signing passphrases.
+- Credentials used for uploading artifacts.
 
-không nên có trong template/profile đã commit hoặc bị nhúng vào artifact công khai.
+must not appear in committed templates/profiles or be embedded into public artifacts.
 
-Một cách tổ chức an toàn là để template chỉ tạo cấu hình công khai, còn ứng dụng lấy secret từ environment/secret manager **khi chạy**. Chẳng hạn file generated có thể chỉ nói ứng dụng cần đọc biến môi trường `DB_PASSWORD`, thay vì chứa chính mật khẩu.
+A safer organization lets templates generate only public configuration, while the application reads secrets from the environment or a secret manager **at runtime**. For example, the generated file can specify that the application reads the `DB_PASSWORD` environment variable, rather than containing the password itself.
 
-Nếu một hệ thống thật sự cần tạo file chứa secret khi triển khai, hãy tạo file đó **trong môi trường triển khai có kiểm soát**, giới hạn quyền đọc, không in nội dung, không đưa vào artifact được lưu dài hạn và có quy trình xóa phù hợp. `<filterset>` chỉ là phép thay thế text; nó không tự quản lý quyền hoặc che giấu giá trị nhạy cảm.
+If a system truly must generate a file containing secrets at deployment time, generate that file **inside a controlled deployment environment**, restrict read permissions, avoid printing its contents, exclude it from long-lived artifacts, and clean it up properly. `<filterset>` is merely text substitution; it does not manage permissions or mask sensitive values.
 
-### Sai lầm dễ mắc
+### Common Pitfall
 
 ```xml
 <property environment="env"/>
 
-<!-- Không nên đưa token bí mật vào file config sẽ được publish. -->
+<!-- Avoid putting secret tokens into config files that will be published. -->
 <filterset>
     <filter token="DB_PASSWORD"
             value="${env.DB_PASSWORD}"/>
 </filterset>
 ```
 
-Nếu file được copy vào ZIP/JAR hay upload lên artifact storage, secret có thể theo artifact đi xa khỏi môi trường vốn được cấp phép. Đừng chỉ dựa vào việc CI che chuỗi secret trên console để kết luận artifact an toàn.
+If that file gets copied into a ZIP/JAR or uploaded to artifact storage, the secret can travel outside its authorized environment. Never rely solely on CI console masking to conclude an artifact is safe.
 
-## 16. Kết hợp với quy trình CI/CD không tương tác
+## 16. Integrating with Non-Interactive CI/CD Pipelines
 
-Một pipeline có thể thực hiện các bước:
+A pipeline may execute the following steps:
 
-1. Checkout repository.
-2. Cấp đúng phiên bản JDK/Ant và dependency cần thiết.
-3. Xác định môi trường mong muốn, ví dụ `APP_ENV=staging`.
-4. Chạy `ant -noinput clean generate-config`.
-5. Kiểm tra file generated trước khi đóng gói hoặc triển khai.
-6. Chỉ chuyển artifact sang bước sau khi lệnh Ant thành công.
+1. Check out the repository.
+2. Provision the right JDK/Ant versions and required dependencies.
+3. Determine the desired environment, e.g., `APP_ENV=staging`.
+4. Run `ant -noinput clean generate-config`.
+5. Validate the generated file before packaging or deploying.
+6. Advance the artifact to subsequent stages only when the Ant command succeeds.
 
-Ví dụ lệnh Bash trên runner:
+Example Bash commands on a runner:
 
 ```bash
 export APP_ENV=staging
@@ -778,7 +778,7 @@ export APP_API_URL=https://api.preview.example.test
 ant -noinput -f build.xml clean generate-config
 ```
 
-Với một lệnh độc lập chỉ dùng thông tin không nhạy cảm:
+As a standalone command using only non-sensitive information:
 
 ```bash
 ant -noinput \
@@ -787,15 +787,15 @@ ant -noinput \
     generate-config
 ```
 
-`-noinput` ngăn target Ant yêu cầu câu trả lời tương tác. Các target trong ví dụ không dùng `<input>`; việc thiếu hoặc sai dữ liệu được xử lý bằng `<fail>`, giúp CI kết thúc với mã lỗi thay vì đợi người dùng.
+`-noinput` prevents Ant targets from prompting interactively. The targets in this example do not use `<input>`; missing or invalid data is handled by `<fail>`, ensuring CI exits with an error code rather than hanging for input.
 
-Nếu cấu hình được tạo cho nhiều service, nên đặt tên output theo cả service và môi trường, ví dụ `build/generated-config/<service>/<env>/...`. Việc này giúp theo dõi và tránh ghi đè khi pipeline có nhiều job chạy song song.
+If configurations are generated for multiple services, include both service and environment in output paths, such as `build/generated-config/<service>/<env>/...`. This improves traceability and avoids overwrites when parallel pipeline jobs run.
 
-## 17. Bài tập mở rộng
+## 17. Extension Exercises
 
-### Bài tập A — Thêm môi trường `qa`
+### Exercise A — Adding a `qa` Environment
 
-Thêm `config/profiles/qa.properties` chứa ba property:
+Add `config/profiles/qa.properties` containing three properties:
 
 ```properties
 app.api.url=https://api.qa.example.test
@@ -803,40 +803,40 @@ app.log.level=DEBUG
 app.timeout.ms=2000
 ```
 
-Sau đó cập nhật điều kiện `config.env.allowed` để cho phép `qa`. Chạy:
+Then update the `config.env.allowed` condition to allow `qa`. Run:
 
 ```bash
 ant -Dconfig.env=qa generate-config
 ```
 
-Output mong muốn là `build/generated-config/qa/app.properties`. Nếu chỉ thêm file profile mà quên cập nhật danh sách môi trường hợp lệ, build phải thất bại ở target `validate-selection`.
+Expected output is `build/generated-config/qa/app.properties`. If you add the profile file but forget to update the allowed environments list, the build must fail at `validate-selection`.
 
-### Bài tập B — Thêm cờ bật tính năng
+### Exercise B — Adding a Feature Flag
 
-Thêm dòng vào template:
+Add a line to the template:
 
 ```properties
 feature.experimental=@FEATURE_EXPERIMENTAL@
 ```
 
-Thêm `app.feature.experimental=true` hoặc `false` trong mỗi file profile, khai báo filter mới:
+Add `app.feature.experimental=true` or `false` in each profile file, and declare the new filter:
 
 ```xml
 <filter token="FEATURE_EXPERIMENTAL"
         value="${app.feature.experimental}"/>
 ```
 
-Rồi bổ sung điều kiện kiểm tra rằng property chỉ nhận `true` hoặc `false`. Không nên mặc định mọi chuỗi không phải `true` đều là false, vì lỗi gõ `flase` có thể bị bỏ qua.
+Then add a validation condition checking that the property accepts only `true` or `false`. Do not treat any non-`true` string as false by default, because a typo like `flase` would silently slip through.
 
-### Bài tập C — Nhận diện property ưu tiên
+### Exercise C — Identifying Property Precedence
 
-Trong environment đặt `APP_ENV=staging`, nhưng gọi:
+Set `APP_ENV=staging` in the environment, then invoke:
 
 ```bash
 ant -Dconfig.env=prod generate-config
 ```
 
-Quan sát profile nào được chọn và giải thích theo thứ tự ưu tiên property. Sau đó chạy:
+Observe which profile is selected and explain why using property precedence rules. Next, run:
 
 ```bash
 ant -Dconfig.env=staging \
@@ -844,66 +844,66 @@ ant -Dconfig.env=staging \
     generate-config
 ```
 
-Kiểm tra timeout được render từ `-D` hay từ file staging. Mục đích là hiểu rằng **nạp profile không ghi đè property đã được đặt trên command line**.
+Check whether the rendered timeout comes from `-D` or from the staging file. The goal is to understand that **loading a profile does not override properties already set on the command line**.
 
-### Bài tập D — Phát hiện template thiếu token
+### Exercise D — Detecting Missing Tokens in Templates
 
-Đổi nhầm `@API_URL@` trong template thành `@APU_URL@`, rồi render. File có thể vẫn được tạo nhưng token sai chưa được thay. Hãy thiết lập quy tắc phát hiện mọi token còn lại theo định dạng `@UPPERCASE_TOKEN@` trong output để pipeline thất bại sớm.
+Intentionally mistype `@API_URL@` in the template as `@APU_URL@`, then render. The file may still be generated, leaving the misspelled token unreplaced. Implement a rule that detects any leftover `@UPPERCASE_TOKEN@` pattern in the output so the pipeline fails early.
 
-### Bài tập E — Kiểm tra môi trường không hợp lệ
+### Exercise E — Testing Invalid Environments
 
-Chạy:
+Run:
 
 ```bash
 ant -Dconfig.env=unknown generate-config
 ```
 
-Build phải dừng trước khi nạp một file profile tùy ý. Thử tiếp `-Dapp.timeout.ms=abc` và `-Dapp.api.url=` để quan sát các điều kiện validation.
+The build must stop before loading any arbitrary profile file. Also try `-Dapp.timeout.ms=abc` and `-Dapp.api.url=` to observe the validation checks.
 
-## 18. Những lỗi thường gặp và cách xử lý
+## 18. Common Errors and Troubleshooting
 
-| Hiện tượng | Nguyên nhân có thể xảy ra | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| File đầu ra còn `@API_URL@` | Token viết sai hoặc không có filter tương ứng | Kiểm tra mapping `<filter token="API_URL">`, kiểm tra token chưa thay |
-| Thay `APP_ENV` nhưng luôn nhận dev | Chưa nhập environment, ánh xạ sai tên hoặc `config.env` đã được đặt trước | Kiểm tra `<property environment="env"/>` và thứ tự khai báo |
-| `-Dapp.api.url` không có hiệu lực | Task render đọc trực tiếp property khác hoặc file cũ chưa được render lại | Dùng tên canonical, `overwrite="true"` và xem output path |
-| File profile không tồn tại nhưng build tiếp | Chỉ dùng `<property file>`, không validate file | Kiểm tra `<available>` + `<fail>` trước khi load |
-| File đầu ra giữ giá trị cũ | Copy đã bỏ qua vì template không đổi timestamp | Dùng `overwrite="true"` hoặc cơ chế theo dõi tất cả đầu vào |
-| Cấu hình prod dùng nhầm API staging | Giá trị từ `-D` hoặc environment ghi đè profile | Xác định nguồn ưu tiên và ghi log **metadata không bí mật** |
-| File text bị lỗi dấu tiếng Việt | Encoding nguồn/đích không nhất quán | Thiết lập encoding rõ ràng và xem quy tắc file properties |
-| File ZIP hoặc ảnh bị hỏng | Đã áp filterset cho file nhị phân | Chỉ lọc text; copy binary nguyên byte |
-| Config generated bị sửa tay rồi biến mất | File đầu ra thuộc Ant, lần render sau ghi đè | Sửa template/profile/input thay vì sửa output |
-| CI treo vì chờ input | Script khác hoặc tool con còn prompt | `-noinput` cho Ant, batch mode/timeout cho tool con |
-| Token bí mật lộ trong ZIP hay log | Đã render secret vào artifact hoặc echo property | Chuyển secret sang runtime/CI, hạn chế quyền và không in giá trị |
-| Hai job ghi cùng một generated file | Dùng chung workspace và output path | Cấp workspace hoặc output directory riêng cho từng job |
+| Output file still contains `@API_URL@` | Misspelled token or missing matching filter | Check `<filter token="API_URL">` mapping and scan for unreplaced tokens |
+| Changed `APP_ENV` but always gets dev | Environment not imported, wrong name mapped, or `config.env` already set | Check `<property environment="env"/>` and declaration order |
+| `-Dapp.api.url` has no effect | Render task reads a different property or old file was not overwritten | Use canonical names, `overwrite="true"`, and verify output path |
+| Missing profile file yet build continues | Only `<property file>` used without validation | Check `<available>` + `<fail>` before loading |
+| Output file keeps old values | Copy skipped because template timestamp did not change | Use `overwrite="true"` or track all inputs |
+| Prod config accidentally uses staging API | Value from `-D` or environment overrode profile | Trace precedence sources and log **non-secret metadata** |
+| Text file has corrupted Vietnamese characters | Inconsistent source/target encoding | Explicitly configure encoding and check properties file rules |
+| ZIP or image file corrupted | Filterset applied to binary files | Filter text only; copy binaries byte-for-byte |
+| Hand-edited generated config disappears | Output belongs to Ant; next render overwrites it | Edit templates/profiles/inputs rather than generated outputs |
+| CI hangs waiting for input | Another script or child tool prompts interactively | Pass `-noinput` to Ant and use batch mode/timeouts for child tools |
+| Secret token leaked in ZIP or logs | Secret rendered into artifact or echoed property | Move secrets to runtime/CI, restrict permissions, never print values |
+| Two jobs write to the same generated file | Shared workspace and output path | Assign separate workspaces or output directories per job |
 
-## 19. Mô hình quyết định khi tạo cấu hình bằng Ant
+## 19. Decision Model for Generating Configuration with Ant
 
-Khi một giá trị mới được yêu cầu, có thể chọn cách xử lý theo các câu hỏi:
+When a new configuration value is required, decide how to handle it by asking:
 
 ```mermaid
 flowchart TD
-    A["Cần thêm một giá trị cấu hình"] --> B{"Có phải secret?"}
-    B -->|Có| C["Cấp ở runtime hoặc môi trường triển khai<br/>không đóng gói secret"]
-    B -->|Không| D{"Giá trị có khác theo môi trường?"}
-    D -->|Không| E["Để trong template hoặc default được quản lý"]
-    D -->|Có| F["Đặt tên Ant property<br/>và giá trị trong profile"]
-    F --> G{"CI cần override?"}
-    G -->|Có| H["Cho phép -D / environment với thứ tự rõ ràng"]
-    G -->|Không| I["Đọc profile được chọn"]
-    H --> J["Validate input"]
+    A["Need to add a configuration value"] --> B{"Is it a secret?"}
+    B -->|Yes| C["Supply at runtime or deployment environment<br/>do not package secrets"]
+    B -->|No| D{"Does it vary by environment?"}
+    D -->|No| E["Keep in template or managed default"]
+    D -->|Yes| F["Name an Ant property<br/>and set values in profiles"]
+    F --> G{"Does CI need to override?"}
+    G -->|Yes| H["Allow -D / environment with clear precedence"]
+    G -->|No| I["Read selected profile"]
+    H --> J["Validate inputs"]
     I --> J
     E --> J
-    J --> K["copy + filterset vào thư mục build"]
-    K --> L["Kiểm tra config generated và đóng gói khi hợp lệ"]
+    J --> K["copy + filterset to build directory"]
+    K --> L["Verify generated config and package if valid"]
 ```
 
-Đối với ứng dụng có số lượng cấu hình vừa phải, `<property>` + template + `<filterset>` là một cách đơn giản và dễ đọc để tạo cấu hình theo môi trường. Hiệu quả đến từ **ranh giới rõ ràng**: property chứa giá trị, template định nghĩa hình dạng, filterset thực hiện thay thế, còn target validation bảo đảm đầu vào hợp lệ trước khi sinh file. Nhờ đó, mỗi lần chuyển từ dev sang staging hay prod chỉ thay **đầu vào được khai báo**, thay vì sửa thủ công cùng một file cấu hình.
+For applications with a moderate number of configuration settings, `<property>` + template + `<filterset>` is a simple and readable way to produce per-environment configurations. Its effectiveness comes from **clear boundaries**: properties hold values, templates define layout, filtersets perform substitution, and validation targets ensure valid inputs before generating files. Consequently, switching from dev to staging or prod only changes **declared inputs** rather than manually editing the same configuration file.
 
-## Tài liệu tham khảo
+## References
 
-- [Apache Ant Manual — Property Task](https://ant.apache.org/manual/Tasks/property.html): property từ file, environment, quy tắc giá trị được đặt trước.
-- [Apache Ant Manual — FilterSet Type](https://ant.apache.org/manual/Types/filterset.html): token, delimiters, nested filters và `<filtersfile>`.
-- [Apache Ant Manual — Copy Task](https://ant.apache.org/manual/Tasks/copy.html): `<copy>`, `filtering`, nested filtersets, overwrite và encoding.
-- [Apache Ant Manual — Condition Task](https://ant.apache.org/manual/Tasks/condition.html): kiểm tra các giá trị bằng `<condition>`.
-- [Apache Ant Manual — Available Task](https://ant.apache.org/manual/Tasks/available.html) và [Fail Task](https://ant.apache.org/manual/Tasks/fail.html): kiểm tra đầu vào bắt buộc và dừng build khi cấu hình không hợp lệ.
+- [Apache Ant Manual — Property Task](https://ant.apache.org/manual/Tasks/property.html): properties from files, environment, and immutability rules.
+- [Apache Ant Manual — FilterSet Type](https://ant.apache.org/manual/Types/filterset.html): tokens, delimiters, nested filters, and `<filtersfile>`.
+- [Apache Ant Manual — Copy Task](https://ant.apache.org/manual/Tasks/copy.html): `<copy>`, `filtering`, nested filtersets, overwrite, and encoding.
+- [Apache Ant Manual — Condition Task](https://ant.apache.org/manual/Tasks/condition.html): validating values with `<condition>`.
+- [Apache Ant Manual — Available Task](https://ant.apache.org/manual/Tasks/available.html) and [Fail Task](https://ant.apache.org/manual/Tasks/fail.html): checking required inputs and failing builds on invalid configuration.

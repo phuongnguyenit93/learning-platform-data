@@ -1,94 +1,94 @@
 # Authentication event
 
-Authentication event là sự kiện ghi nhận một bước có ý nghĩa trong vòng đời xác thực của người dùng, thiết bị hoặc phiên làm việc. Các sự kiện này giúp đội vận hành biết một lần đăng nhập đã được thử, được chấp nhận, bị từ chối hay bị gián đoạn; yếu tố xác thực nào đã được dùng; phiên được tạo, gia hạn hoặc thu hồi ra sao; và có dấu hiệu bất thường nào cần điều tra.
+An authentication event is a record capturing a meaningful step in the authentication lifecycle of a user, device, or session. These events help operations teams understand whether a login was attempted, accepted, rejected, or interrupted; which authentication factor was used; how sessions are created, renewed, or revoked; and whether any anomalous indicators require investigation.
 
-Trong ứng dụng web, hoạt động xác thực đi qua nhiều ranh giới: giao diện chạy trong trình duyệt, endpoint đăng nhập, dịch vụ định danh, kho phiên hoặc token, reverse proxy và hệ thống giám sát. Mỗi lớp nhìn thấy một phần khác nhau của quá trình. Muốn có dữ liệu đáng tin cậy, hệ thống phải định nghĩa rõ sự kiện nào được phát ra ở đâu, ý nghĩa của kết quả và dữ liệu nào được phép ghi lại.
+In web applications, authentication activities cross multiple boundaries: the UI running in the browser, the login endpoint, the identity service, the session or token store, the reverse proxy, and the monitoring system. Each layer sees a different slice of the process. To obtain reliable data, the system must clearly define which events are emitted where, what their outcomes mean, and what data is permitted to be logged.
 
-Sự kiện xác thực là dữ liệu vận hành và bảo mật có thể chứa dấu vết về tài khoản, thiết bị và hành vi truy cập. Thiết kế sai có thể làm lộ thông tin đăng nhập, tạo cảnh báo giả hoặc khiến nhóm ứng phó không thể dựng lại diễn biến. Bài học này trình bày cách thiết kế, thu thập, bảo vệ và sử dụng authentication event trong ứng dụng web.
+Authentication events are operational and security data that can contain traces of accounts, devices, and access behavior. Poor design can leak credentials, generate false alerts, or prevent incident responders from reconstructing the timeline. This lesson explains how to design, collect, protect, and use authentication events in web applications.
 
-## 1. Phân biệt sự kiện xác thực với sự kiện giao diện
+## 1. Distinguishing authentication events from UI events
 
-Một sự kiện phía trình duyệt chỉ mô tả điều trình duyệt quan sát được. Ví dụ, người dùng bấm nút đăng nhập, biểu mẫu được gửi, trang chuyển sang bước MFA hoặc popup đăng nhập bị đóng. Những sự kiện này hữu ích để phân tích trải nghiệm và lỗi giao diện, nhưng không chứng minh danh tính đã được xác thực.
+A browser-side event only describes what the browser observed. For example, a user clicked the login button, a form was submitted, the page transitioned to an MFA step, or a login popup was closed. These events are useful for analyzing UX and UI errors, but they do not prove an identity was authenticated.
 
-Kết quả xác thực phải được ghi nhận tại thành phần có thẩm quyền quyết định kết quả, thường là dịch vụ xác thực hoặc backend quản lý phiên. Backend chỉ phát sự kiện đăng nhập thành công sau khi đã kiểm tra thông tin xác thực, áp dụng chính sách, tạo hoặc xoay vòng phiên và hoàn tất bước xác thực cần thiết. Nếu chỉ ghi nhận sự kiện từ JavaScript, một người dùng có thể tự gọi hàm ghi log hoặc sửa payload để tạo ra sự kiện thành công giả.
+Authentication outcomes must be recorded at the component authoritative for deciding the outcome, typically the authentication service or session-managing backend. The backend emits a login-succeeded event only after verifying credentials, applying policies, creating or rotating a session, and completing required authentication steps. If events were recorded solely from JavaScript, a user could invoke the logging function directly or tamper with payloads to fabricate fake success events.
 
-| Nguồn | Ví dụ | Giá trị tin cậy |
+| Source | Example | Trust value |
 |---|---|---|
-| Giao diện trình duyệt | `login_form_submitted`, `mfa_screen_opened`, `popup_closed` | Tín hiệu UX; có thể bị sửa, giả mạo hoặc mất khi tab đóng |
-| API gateway hoặc reverse proxy | Request tới endpoint đăng nhập, status code, request ID | Cho biết yêu cầu đã đi qua lớp mạng; không tự chứng minh xác thực thành công |
-| Authentication service | Credential accepted/rejected, MFA verified, policy denied | Nguồn có thẩm quyền cho kết quả xác thực |
-| Session/token service | Session created, rotated, revoked; refresh token reuse detected | Nguồn có thẩm quyền cho vòng đời phiên và token |
-| Hệ thống giám sát | Correlation, aggregation, alert, risk score | Kết quả phân tích từ các sự kiện nguồn; không thay thế bản ghi gốc |
+| Browser UI | `login_form_submitted`, `mfa_screen_opened`, `popup_closed` | UX signal; can be modified, spoofed, or lost when the tab closes |
+| API gateway or reverse proxy | Request to login endpoint, status code, request ID | Shows the request traversed the network layer; does not prove authentication succeeded |
+| Authentication service | Credential accepted/rejected, MFA verified, policy denied | Authoritative source for authentication outcomes |
+| Session/token service | Session created, rotated, revoked; refresh token reuse detected | Authoritative source for session and token lifecycle |
+| Monitoring system | Correlation, aggregation, alerts, risk scores | Analytical output derived from source events; does not replace raw records |
 
-Một request trả HTTP 200 chưa chắc là đăng nhập thành công. Endpoint có thể trả trang nhập MFA, thông báo chung cho cả tài khoản tồn tại và không tồn tại, hoặc trang chứa lỗi nghiệp vụ. Ngược lại, một lần đăng nhập thành công có thể kết thúc bằng redirect. Hãy ghi nhận kết quả từ trạng thái xác thực thực tế thay vì suy ra từ status code hoặc URL chuyển hướng.
+A request returning HTTP 200 is not necessarily a successful login. The endpoint might return an MFA prompt page, a generic message for both existing and non-existing accounts, or a page containing a business error. Conversely, a successful login may end in a redirect. Record outcomes from the actual authentication state rather than inferring from status codes or redirect URLs.
 
-Sự kiện giao diện và sự kiện backend có thể liên kết bằng request ID hoặc correlation ID do server cấp. Khi ghép dữ liệu, luôn giữ nguồn phát và mức tin cậy của từng sự kiện. Không nâng một sự kiện trình duyệt thành bằng chứng xác thực chỉ vì timestamp hoặc tên sự kiện giống với bản ghi backend.
+UI events and backend events can be linked via a server-issued request ID or correlation ID. When joining data, always preserve the emitter source and trust level of each event. Never promote a browser event to proof of authentication solely because its timestamp or event name matches a backend record.
 
-## 2. Xây dựng taxonomy sự kiện
+## 2. Building an event taxonomy
 
-Một taxonomy thống nhất giúp dashboard, cảnh báo và điều tra hiểu cùng một ý nghĩa. Tên sự kiện nên ổn định, mô tả một hành động hoặc chuyển trạng thái, tránh gom nhiều kết quả khác nhau vào một tên chung như `login_event`.
+A consistent taxonomy ensures dashboards, alerts, and investigations share the same semantics. Event names should be stable and describe a specific action or state transition, avoiding collapsing distinct outcomes into a generic name like `login_event`.
 
-| Nhóm | Tên sự kiện gợi ý | Thời điểm ghi nhận |
+| Category | Suggested event name | When recorded |
 |---|---|---|
-| Đăng nhập | `auth.login.attempted` | Backend nhận yêu cầu đăng nhập và bắt đầu xử lý |
-| Đăng nhập | `auth.login.succeeded` | Backend đã xác thực thành công và hoàn tất việc tạo phiên hoặc cấp quyền tương ứng |
-| Đăng nhập | `auth.login.failed` | Backend từ chối thông tin xác thực hoặc không hoàn tất được bước xác thực |
-| Chính sách | `auth.login.denied` | Chính sách truy cập từ chối yêu cầu, ví dụ tài khoản bị khóa hoặc điều kiện thiết bị không đạt |
-| MFA | `auth.mfa.challenge_issued` | Hệ thống yêu cầu thêm một yếu tố |
-| MFA | `auth.mfa.succeeded` / `auth.mfa.failed` | Backend xác minh kết quả MFA |
-| MFA | `auth.mfa.factor_enrolled` / `auth.mfa.factor_removed` | Yếu tố xác thực được thêm hoặc gỡ |
-| Khôi phục | `auth.recovery.requested` / `auth.recovery.completed` | Quy trình khôi phục tài khoản bắt đầu hoặc hoàn tất |
-| Phiên | `auth.session.created` | Phiên mới được tạo |
-| Phiên | `auth.session.rotated` | Session identifier được thay mới, ví dụ sau đăng nhập hoặc nâng quyền |
-| Phiên | `auth.session.refreshed` | Phiên hoặc credential được gia hạn thành công |
-| Phiên | `auth.session.revoked` / `auth.session.expired` | Phiên bị thu hồi hoặc hết hạn |
-| Token | `auth.token.issued` / `auth.token.rejected` | Token được cấp hoặc bị từ chối khi xác minh |
-| Token | `auth.refresh.reuse_detected` | Refresh token đã bị dùng lại theo cách vi phạm chính sách rotation |
-| Đăng xuất | `auth.logout.completed` | Backend đã thu hồi hoặc kết thúc phiên |
-| Tài khoản | `auth.account.locked` / `auth.account.unlocked` | Trạng thái khóa được thay đổi |
-| Quyền | `auth.privilege.elevated` / `auth.privilege.changed` | Quyền hoặc mức assurance của phiên thay đổi |
+| Login | `auth.login.attempted` | Backend receives login request and begins processing |
+| Login | `auth.login.succeeded` | Backend successfully authenticates and completes session creation or corresponding authorization |
+| Login | `auth.login.failed` | Backend rejects credentials or cannot complete the authentication step |
+| Policy | `auth.login.denied` | Access policy denies the request, e.g., locked account or unmet device posture |
+| MFA | `auth.mfa.challenge_issued` | System requires an additional factor |
+| MFA | `auth.mfa.succeeded` / `auth.mfa.failed` | Backend verifies MFA result |
+| MFA | `auth.mfa.factor_enrolled` / `auth.mfa.factor_removed` | Authentication factor is added or removed |
+| Recovery | `auth.recovery.requested` / `auth.recovery.completed` | Account recovery flow starts or completes |
+| Session | `auth.session.created` | New session is created |
+| Session | `auth.session.rotated` | Session identifier is replaced, e.g., after login or privilege elevation |
+| Session | `auth.session.refreshed` | Session or credential is successfully renewed |
+| Session | `auth.session.revoked` / `auth.session.expired` | Session is revoked or expired |
+| Token | `auth.token.issued` / `auth.token.rejected` | Token is issued or rejected during verification |
+| Token | `auth.refresh.reuse_detected` | Refresh token was reused in violation of rotation policy |
+| Logout | `auth.logout.completed` | Backend has revoked or terminated the session |
+| Account | `auth.account.locked` / `auth.account.unlocked` | Lock state changes |
+| Privilege | `auth.privilege.elevated` / `auth.privilege.changed` | Session privileges or assurance level changes |
 
-Taxonomy có thể điều chỉnh theo kiến trúc, nhưng cần phân biệt các trạng thái sau:
+The taxonomy can be adapted to your architecture, but must distinguish the following states:
 
-- `attempted`: yêu cầu đã được tiếp nhận, chưa có kết luận.
-- `challenged`: hệ thống yêu cầu thêm bằng chứng, chẳng hạn MFA.
-- `succeeded`: bước được mô tả đã hoàn tất thành công.
-- `failed`: kiểm tra thất bại hoặc quá trình không thể hoàn tất.
-- `denied`: chính sách chủ động từ chối.
-- `abandoned`: có bằng chứng đáng tin cậy rằng luồng đã bị bỏ dở; không suy ra chỉ vì thiếu sự kiện kết thúc.
-- `unknown`: không đủ dữ liệu để kết luận, ví dụ timeout trước khi backend xác định trạng thái.
+- `attempted`: request received, no conclusion yet.
+- `challenged`: system requires further proof, such as MFA.
+- `succeeded`: described step completed successfully.
+- `failed`: verification failed or process could not complete.
+- `denied`: policy actively refused access.
+- `abandoned`: reliable evidence exists that the flow was abandoned; do not infer solely from a missing completion event.
+- `unknown`: insufficient data to conclude, e.g., timeout before backend determined state.
 
-Không ghi `auth.login.succeeded` khi mới phát challenge MFA. Nếu xác thực nhiều bước, hãy ghi nhận riêng từng bước và chỉ phát sự kiện đăng nhập hoàn tất khi toàn bộ yêu cầu đã đạt. Tương tự, `auth.logout.completed` phải phản ánh việc backend đã thu hồi hoặc kết thúc phiên; thao tác xóa giao diện hoặc đóng tab chưa đủ.
+Do not record `auth.login.succeeded` when only an MFA challenge has been issued. For multi-step authentication, record each step separately and emit the login-completed event only after all requirements are met. Similarly, `auth.logout.completed` must reflect that the backend revoked or terminated the session; clearing UI state or closing a tab is insufficient.
 
-Một sự kiện có thể là kết quả của nhiều lần thử. Hãy giữ `attempt_id` hoặc correlation ID để liên kết các bước của cùng một luồng mà không gộp mất lịch sử. Khi một yêu cầu được retry, dùng event ID riêng cho từng bản ghi và idempotency key phù hợp cho thao tác nghiệp vụ.
+An event may result from multiple retries. Retain `attempt_id` or a correlation ID to link steps of the same flow without losing history. When a request is retried, use a distinct event ID per record and an appropriate idempotency key for business operations.
 
-## 3. Thiết kế event contract
+## 3. Designing the event contract
 
-Event contract là cấu trúc dữ liệu chung mà các dịch vụ dùng để phát và nhận sự kiện. Một schema ổn định giúp hệ thống tìm kiếm và phân tích mà không phải đoán ý nghĩa của từng trường.
+An event contract is the shared data structure used by services to emit and consume events. A stable schema lets systems search and analyze without guessing field meanings.
 
-Một bản ghi có thể gồm các trường sau:
+A record may include the following fields:
 
-| Trường | Ý nghĩa | Quy tắc |
+| Field | Meaning | Rule |
 |---|---|---|
-| `event_id` | ID duy nhất của bản ghi | Sinh ở nguồn phát; không dùng lại khi tạo một sự kiện mới |
-| `event_name` | Tên theo taxonomy | Dùng danh mục có version và kiểm tra hợp lệ |
-| `schema_version` | Phiên bản cấu trúc | Tăng khi thay đổi không tương thích |
-| `occurred_at` | Thời điểm sự kiện thực sự xảy ra | UTC, đồng hồ máy chủ được đồng bộ |
-| `recorded_at` | Thời điểm hệ thống ghi bền vững | Giúp phát hiện độ trễ pipeline |
-| `outcome` | Kết quả của bước được mô tả | Giá trị có danh mục, không dùng câu tự do |
-| `reason_code` | Mã nguyên nhân đã chuẩn hóa | Không đưa thông báo lỗi chứa dữ liệu người dùng vào đây |
-| `actor_ref` | Tham chiếu người hoặc principal thực hiện | Dùng định danh nội bộ hoặc giá trị giả danh có kiểm soát |
-| `session_ref` | Tham chiếu phiên | Không phải session ID hoặc cookie thực |
-| `attempt_id` | Liên kết các bước của một lần xác thực | Không chứa username hay token |
-| `request_id` / `trace_id` | Liên kết log qua các dịch vụ | Được tạo hoặc xác thực tại biên tin cậy |
-| `auth_method` | Phương thức xác thực | Ví dụ password, passkey, SSO |
-| `factor` | Yếu tố đã được kiểm tra | Ví dụ password, TOTP, WebAuthn |
-| `assurance_level` | Mức bảo đảm mà hệ thống kết luận | Theo mô hình chính sách của ứng dụng |
-| `source` | Dịch vụ phát sự kiện | Tên service và môi trường |
-| `client_context` | Ngữ cảnh thiết bị/trình duyệt đã rút gọn | Chỉ giữ trường cần thiết và có mục đích rõ ràng |
-| `policy_version` | Phiên bản chính sách áp dụng | Hỗ trợ giải thích quyết định cũ |
+| `event_id` | Unique ID of the record | Generated at the emitter; never reused when creating a new event |
+| `event_name` | Name per taxonomy | Use a versioned catalog and validate |
+| `schema_version` | Schema version | Increment on breaking changes |
+| `occurred_at` | Time the event actually occurred | UTC, synchronized server clocks |
+| `recorded_at` | Time the system durably persisted it | Helps detect pipeline latency |
+| `outcome` | Result of the described step | Enumerated values, no free-form sentences |
+| `reason_code` | Normalized reason code | Do not place error messages containing user data here |
+| `actor_ref` | Reference to the acting user or principal | Use internal identifier or controlled pseudonymous value |
+| `session_ref` | Session reference | Not the actual session ID or cookie |
+| `attempt_id` | Links steps of a single authentication attempt | Must not contain username or token |
+| `request_id` / `trace_id` | Links logs across services | Generated or validated at a trusted boundary |
+| `auth_method` | Authentication method | E.g., password, passkey, SSO |
+| `factor` | Verified factor | E.g., password, TOTP, WebAuthn |
+| `assurance_level` | Assurance level concluded by the system | Per the application's policy model |
+| `source` | Emitting service | Service name and environment |
+| `client_context` | Minimized device/browser context | Keep only necessary fields with clear purpose |
+| `policy_version` | Applied policy version | Aids explaining historical decisions |
 
-Ví dụ JSON đã loại bỏ dữ liệu nhạy cảm:
+Example JSON with sensitive data removed:
 
 ```json
 {
@@ -119,36 +119,36 @@ Ví dụ JSON đã loại bỏ dữ liệu nhạy cảm:
 }
 ```
 
-Ví dụ này dùng thời điểm UTC và mã nguyên nhân tổng quát. Không đưa email, mật khẩu, OTP, token hoặc cookie vào event. Nếu cần phân tích số lần thử trên cùng một tài khoản, dùng tham chiếu giả danh được tạo ở backend và giới hạn quyền truy cập dữ liệu có khả năng ánh xạ ngược.
+This example uses UTC timestamps and a generic reason code. Do not include emails, passwords, OTPs, tokens, or cookies in events. If counting attempts against the same account is needed, use a backend-generated pseudonymous reference and restrict access to data capable of reverse mapping.
 
-Không bắt buộc mọi sự kiện phải có đủ mọi trường. Với sự kiện trước khi biết principal, `actor_ref` có thể vắng mặt; với sự kiện tạo phiên, `session_ref` có thể được gắn sau khi phiên đã tồn tại. Hãy định nghĩa trường bắt buộc theo từng loại event, kiểm tra kiểu dữ liệu và từ chối hoặc đưa vào dead-letter queue những bản ghi sai schema. Tránh điền giá trị giả như chuỗi rỗng vào trường không áp dụng vì nó làm sai kết quả thống kê.
+Not every event requires every field. For events occurring before the principal is known, `actor_ref` may be absent; for session-creation events, `session_ref` can be attached after the session exists. Define required fields per event type, validate data types, and reject or route schema-invalid records to a dead-letter queue. Avoid filling non-applicable fields with dummy values like empty strings, as this distorts statistics.
 
-## 4. Bảo vệ bí mật và dữ liệu cá nhân
+## 4. Protecting secrets and personal data
 
-Log xác thực là mục tiêu hấp dẫn vì chúng thường được tập trung và lưu lâu. Quy tắc quan trọng nhất là chỉ ghi dữ liệu cần để hiểu sự kiện và điều tra, không ghi credential hoặc bí mật có thể dùng lại.
+Authentication logs are attractive targets because they are frequently centralized and retained long-term. The most important rule is to log only data required to understand and investigate the event, never logging reusable credentials or secrets.
 
-Không ghi các giá trị sau vào log, trace, metric label hoặc event payload:
+Do not log the following values into logs, traces, metric labels, or event payloads:
 
-- Mật khẩu, mật khẩu tạm thời, mã OTP, mã recovery và câu trả lời bảo mật.
-- Access token, refresh token, authorization code, API key, private key hoặc nội dung header `Authorization`.
-- Cookie phiên, session ID thực, giá trị CSRF token và URL chứa các credential đó.
-- Nội dung request/response thô của endpoint đăng nhập, MFA, đổi mật khẩu hoặc khôi phục tài khoản.
-- WebAuthn assertion/attestation payload, private credential material hoặc dữ liệu challenge thô nếu không có nhu cầu đã được đánh giá.
-- Query string hoặc fragment có thể chứa mã reset, mã OAuth, token hoặc dữ liệu cá nhân.
+- Passwords, temporary passwords, OTPs, recovery codes, and security answers.
+- Access tokens, refresh tokens, authorization codes, API keys, private keys, or `Authorization` header contents.
+- Session cookies, actual session IDs, CSRF token values, and URLs containing those credentials.
+- Raw request/response bodies of login, MFA, password-change, or account-recovery endpoints.
+- WebAuthn assertion/attestation payloads, private credential material, or raw challenge data unless an evaluated need exists.
+- Query strings or fragments that may contain reset codes, OAuth codes, tokens, or personal data.
 
-Không ghi toàn bộ object request, object principal hoặc exception vào log một cách tự động. Những object này có thể chứa password, token, email, phone number, cookie hoặc dữ liệu từ nhà cung cấp SSO. Hãy tạo một DTO sự kiện chỉ có trường được cho phép và dùng allowlist để serialize.
+Do not automatically log entire request, principal, or exception objects. These objects may contain passwords, tokens, emails, phone numbers, cookies, or SSO provider payloads. Build an event DTO containing only permitted fields and serialize using an allowlist.
 
-Đối với định danh tài khoản trong sự kiện thất bại, tránh lưu email hoặc username rõ nếu mục tiêu chỉ là đếm và liên kết các lần thử. Có thể dùng HMAC với khóa riêng của hệ thống trên định danh đã chuẩn hóa để tạo `actor_ref` giả danh. HMAC giúp liên kết các sự kiện mà không phát lộ trực tiếp giá trị đầu vào, nhưng vẫn là dữ liệu có khả năng liên kết cùng một người. Cần giới hạn quyền truy cập, vòng đời khóa, phạm vi dùng và thời hạn lưu; không gọi dữ liệu giả danh là dữ liệu vô danh.
+For account identifiers in failed events, avoid storing cleartext emails or usernames if the goal is solely to count and correlate attempts. You can apply HMAC with a system-private key over a normalized identifier to produce a pseudonymous `actor_ref`. HMAC enables correlating events without directly exposing input values, yet remains linkable to the same individual. Restrict access, key lifecycle, usage scope, and retention; do not call pseudonymous data anonymous.
 
-IP address và user-agent cũng có thể là dữ liệu cá nhân hoặc dữ liệu có khả năng nhận diện. Chỉ thu thập khi có mục đích bảo mật cụ thể, xác định chính sách lưu trữ và quyền truy cập. Nếu cần phân nhóm nguồn tấn công, có thể chuẩn hóa thành dải mạng hoặc dùng một phép biến đổi có khóa và thời hạn phù hợp. Không tin header `X-Forwarded-For` từ mọi client; chỉ lấy địa chỉ nguồn đã được proxy tin cậy xác nhận theo cấu hình triển khai.
+IP addresses and user-agents can also be personal or identifying data. Collect them only for specific security purposes with defined retention policies and access controls. If grouping attack sources is needed, normalize to network ranges or use a keyed transformation with an appropriate expiration. Do not trust the `X-Forwarded-For` header from arbitrary clients; accept source addresses only as confirmed by trusted proxies per deployment configuration.
 
-Giới hạn quyền đọc log theo vai trò. Nhân viên hỗ trợ không nhất thiết cần xem dữ liệu nguồn mạng hoặc tham chiếu tài khoản có thể ánh xạ; nhóm ứng phó sự cố có thể cần quyền cao hơn trong thời gian điều tra. Ghi audit cho hành động tìm kiếm, xuất và thay đổi quyền truy cập log. Đặt retention theo mục đích, quy định và rủi ro; hết thời hạn thì xóa hoặc tổng hợp theo quy trình đã định.
+Restrict log read permissions by role. Support staff may not need network source data or mappable account references; incident responders may require higher privileges during investigations. Audit log searches, exports, and permission changes. Set retention based on purpose, compliance, and risk; purge or aggregate upon expiration according to defined procedures.
 
-## 5. Ghi nhận sự kiện tại backend
+## 5. Recording events at the backend
 
-Sự kiện nên được phát từ nơi biết chính xác trạng thái nghiệp vụ. Với đăng nhập, có thể ghi `attempted` khi backend bắt đầu xử lý và `succeeded` hoặc `failed` khi đã có kết quả. Khi phát sinh MFA, ghi challenge và kết quả MFA riêng. Khi tạo phiên, ghi event phiên sau khi session store xác nhận thao tác thành công.
+Events should be emitted from where the business state is accurately known. For login, emit `attempted` when the backend begins processing and `succeeded` or `failed` once an outcome is reached. When MFA is triggered, log the challenge and MFA outcome separately. When creating a session, emit the session event after the session store confirms success.
 
-Ví dụ Java rút gọn dưới đây minh họa cách tạo một bản ghi thất bại với trường đã chọn. Đây là mã phác thảo; các kiểu `AuthEvent`, `EventPublisher` và `RequestContext` là thành phần của ứng dụng, không phải API chuẩn của Java.
+The simplified Java example below illustrates creating a failure record with selected fields. This is illustrative pseudocode; `AuthEvent`, `EventPublisher`, and `RequestContext` are application components, not standard Java APIs.
 
 ```java
 public void recordLoginFailure(
@@ -178,19 +178,19 @@ public void recordLoginFailure(
 }
 ```
 
-Đoạn mã chỉ nhận `pseudonymousActorRef` và context đã được lọc. Không truyền password, raw username, cookie hoặc toàn bộ HTTP request vào hàm ghi sự kiện. `reasonCode` phải đến từ danh mục cố định như `INVALID_CREDENTIAL`, `ACCOUNT_LOCKED`, `MFA_REQUIRED` hoặc `RATE_LIMITED`, không phải message tùy ý từ exception.
+The code accepts only `pseudonymousActorRef` and filtered context. Never pass passwords, raw usernames, cookies, or full HTTP requests into event-recording methods. `reasonCode` must come from a fixed catalog such as `INVALID_CREDENTIAL`, `ACCOUNT_LOCKED`, `MFA_REQUIRED`, or `RATE_LIMITED`, not arbitrary exception messages.
 
-Thời điểm phát sự kiện phụ thuộc trạng thái cần mô tả. Nếu ghi `auth.session.created` trước khi session store tạo phiên, log có thể nói phiên tồn tại trong khi thao tác thực tế thất bại. Nếu sự kiện phải phản ánh thay đổi dữ liệu cùng transaction, cân nhắc transactional outbox: ghi bản ghi outbox trong cùng transaction với thay đổi nghiệp vụ, sau đó worker chuyển tiếp sang message broker. Cách này giảm nguy cơ trạng thái đã commit nhưng sự kiện bị mất giữa chừng.
+Emission timing depends on the state described. Emitting `auth.session.created` before the session store creates the session can cause logs to claim a session exists when the actual operation failed. If an event must reflect data changes in the same transaction, consider the transactional outbox pattern: write the outbox record within the same database transaction as the business change, then have a worker forward it to the message broker. This reduces the risk of committed state changes with lost events.
 
-Không phải mọi event đều cần cùng mức bảo đảm. Event phân tích giao diện có thể chấp nhận mất một tỷ lệ nhỏ; event audit cho đăng nhập, thu hồi phiên hoặc thay đổi yếu tố MFA cần độ bền và khả năng truy vết cao hơn. Phân loại yêu cầu trước khi chọn queue, retry và retention.
+Not all events require the same delivery guarantees. UI analytics events may tolerate minor loss; audit events for login, session revocation, or MFA factor changes require higher durability and traceability. Classify requirements before choosing queues, retries, and retention.
 
-## 6. Thu thập tín hiệu từ trình duyệt
+## 6. Collecting signals from the browser
 
-Trình duyệt vẫn hữu ích để hiểu trải nghiệm xác thực. Các tín hiệu có thể gồm biểu mẫu được gửi, người dùng bắt đầu hoặc hủy MFA, popup SSO bị đóng, WebAuthn API trả về lỗi phía client hoặc giao diện gặp lỗi mạng. Chúng giúp phân biệt người dùng bỏ dở với lỗi backend và xác định khu vực giao diện có tỷ lệ thất bại cao.
+The browser remains useful for understanding authentication UX. Signals may include form submission, user starting or canceling MFA, SSO popup closure, client-side WebAuthn API errors, or UI network errors. They help distinguish user abandonment from backend errors and pinpoint UI areas with high failure rates.
 
-Tuy nhiên, payload trình duyệt phải được xem là dữ liệu không đáng tin cậy. Người dùng có thể sửa JavaScript, phát lại request, tự tạo event hoặc thay đổi timestamp. Không dùng sự kiện client để mở khóa tài khoản, đánh dấu login thành công, thu hồi phiên hoặc đưa ra quyết định phân quyền.
+However, browser payloads must be treated as untrusted data. Users can modify JavaScript, replay requests, fabricate events, or alter timestamps. Never use client events to unlock accounts, mark login as succeeded, revoke sessions, or make authorization decisions.
 
-Một event UI tối giản có thể như sau:
+A minimal UI event might look like:
 
 ```javascript
 const uiEvent = {
@@ -204,41 +204,41 @@ const uiEvent = {
 telemetry.track(uiEvent);
 ```
 
-Ví dụ chỉ minh họa việc gửi tín hiệu vào SDK telemetry. `serverIssuedAttemptId` cần được cấp từ backend, có thời hạn ngắn và không chứa định danh tài khoản hoặc credential. `pageTelemetryId` chỉ liên kết hoạt động trong phạm vi cần thiết. Không tự thêm email, số điện thoại, nội dung ô nhập, token hoặc URL đầy đủ vào payload.
+This example merely illustrates sending signals to a telemetry SDK. `serverIssuedAttemptId` should be backend-issued, short-lived, and contain no account identifiers or credentials. `pageTelemetryId` links activity only within the needed scope. Never append emails, phone numbers, input field values, tokens, or full URLs to the payload.
 
-Nếu gửi event trực tiếp tới endpoint thu thập, endpoint phải có giới hạn kích thước, schema allowlist, rate limit và kiểm soát nguồn gửi. Dùng HTTPS, giới hạn CORS theo origin thực sự cần và cấu hình CSP `connect-src` cho endpoint telemetry. Không bật CORS wildcard kèm credentials. Endpoint telemetry không được có quyền thay đổi trạng thái xác thực. Nếu endpoint dùng cookie phiên, đánh giá CSRF và chính sách same-site phù hợp; nếu không cần cookie, thiết kế để không phụ thuộc phiên đăng nhập.
+If sending events directly to a collection endpoint, the endpoint must enforce size limits, a schema allowlist, rate limits, and source checks. Use HTTPS, restrict CORS to strictly required origins, and configure CSP `connect-src` for the telemetry endpoint. Never enable wildcard CORS with credentials. The telemetry endpoint must have zero permissions to mutate authentication state. If the endpoint uses session cookies, evaluate CSRF and appropriate same-site policies; if cookies are unnecessary, design it to be independent of authenticated sessions.
 
-Dữ liệu trình duyệt có thể bị mất khi tab đóng, mạng ngắt hoặc trình duyệt chặn request nền. Vì vậy, backend phải tự ghi các kết quả bảo mật trọng yếu. Khi ghép event UI và backend, hiển thị nguồn phát, độ tin cậy và trạng thái ghép nối để người điều tra không nhầm lẫn.
+Browser data can be lost when tabs close, networks drop, or browsers block background requests. Therefore, the backend must independently log critical security outcomes. When joining UI and backend events, display the emitter source, trust level, and join status so investigators are not misled.
 
-## 7. Xử lý thứ tự, trùng lặp và thời gian
+## 7. Handling ordering, duplicates, and time
 
-Sự kiện có thể đến hệ thống giám sát không đúng thứ tự. Một message queue có thể retry, consumer có thể xử lý lại, và một dịch vụ có thể gửi event muộn sau khi kết nối được khôi phục. Pipeline phải phân biệt thời điểm xảy ra với thời điểm nhận.
+Events can arrive at the monitoring system out of order. A message queue may retry, a consumer may reprocess, and a service may flush delayed events after connectivity recovers. The pipeline must distinguish occurrence time from receipt time.
 
-- `occurred_at` biểu diễn lúc nguồn phát ghi nhận sự kiện.
-- `recorded_at` biểu diễn lúc bản ghi được lưu bền vững ở nguồn.
-- `received_at` biểu diễn lúc hệ thống thu thập tiếp nhận sự kiện.
+- `occurred_at` represents when the emitter recorded the event.
+- `recorded_at` represents when the record was durably stored at the source.
+- `received_at` represents when the collection system received the event.
 
-Dùng đồng hồ UTC và đồng bộ thời gian cho máy chủ. Theo dõi clock skew; không dùng timestamp từ trình duyệt làm căn cứ duy nhất để xếp thứ tự sự kiện bảo mật. Với các bước trong cùng một lần xác thực, `attempt_id`, `request_id` và sequence number do server cấp hữu ích hơn việc chỉ so sánh timestamp.
+Use UTC clocks and synchronize server time. Monitor clock skew; never rely solely on browser timestamps to order security events. For steps within a single authentication attempt, `attempt_id`, `request_id`, and server-issued sequence numbers are more reliable than comparing timestamps alone.
 
-Consumer nên idempotent. Có thể dùng `event_id` làm khóa chống xử lý trùng và lưu trạng thái đã xử lý trong khoảng thời gian phù hợp. Không xóa bản ghi trùng khỏi audit trail nếu chính sách yêu cầu giữ dấu vết; có thể đánh dấu duplicate hoặc deduplicate ở lớp phân tích. Khi event bị sai schema hoặc không thể xử lý sau số lần retry, chuyển sang dead-letter queue có kiểm soát và cảnh báo cho owner.
+Consumers should be idempotent. Use `event_id` as a deduplication key and store processed state for an appropriate window. Do not delete duplicate records from the audit trail if policy mandates full trace retention; instead, flag duplicates or deduplicate at the analysis layer. When an event fails schema validation or cannot be processed after retries, route it to a controlled dead-letter queue and alert the owner.
 
-Không gộp sự kiện chỉ vì cùng tên và cùng tài khoản. Một người có thể đăng nhập nhiều thiết bị hoặc nhiều lần trong một khoảng thời gian ngắn. Dùng khóa tương quan có phạm vi rõ ràng như `attempt_id`, `session_ref` hoặc `request_id`; tránh tạo một khóa tổng quát khiến nhiều phiên độc lập bị nhập thành một.
+Do not merge events solely because they share the same name and account. One user may log in across multiple devices or multiple times within a short span. Use scoped correlation keys such as `attempt_id`, `session_ref`, or `request_id`; avoid coarse keys that collapse independent sessions into one.
 
-## 8. Phát hiện hành vi bất thường
+## 8. Detecting anomalous behavior
 
-Một event riêng lẻ thường không đủ để kết luận có tấn công. Giá trị nằm ở việc kết hợp nhiều sự kiện theo thời gian, tài khoản, nguồn mạng, thiết bị, phương thức xác thực và trạng thái phiên. Mỗi quy tắc cần xác định dữ liệu đầu vào, ngưỡng, mức độ nghiêm trọng, cách giảm false positive và hành động phản hồi.
+A single event rarely suffices to conclude an attack. Value lies in correlating multiple events across time, accounts, network sources, devices, authentication methods, and session states. Each rule must specify input data, thresholds, severity, false-positive mitigation, and response actions.
 
-| Tín hiệu | Cách kết hợp event | Cách diễn giải |
+| Signal | Event correlation | Interpretation |
 |---|---|---|
-| Brute force | Nhiều `auth.login.failed` liên tiếp với cùng account ref hoặc nguồn trong cửa sổ thời gian | Có thể là đoán mật khẩu; cũng có thể là người dùng nhập sai nhiều lần |
-| Password spraying | Một nguồn thử một mật khẩu hoặc mẫu tương tự trên nhiều account ref | Có thể là tấn công phân tán theo tài khoản; cần tránh khóa hàng loạt do NAT dùng chung |
-| Credential stuffing | Nhiều tài khoản có lần thử thất bại và một số lần thành công từ nguồn hoặc thiết bị có dấu hiệu tự động | Kết hợp với tốc độ, ASN, danh tiếng nguồn và lịch sử đăng nhập |
-| MFA fatigue | Nhiều `auth.mfa.challenge_issued` hoặc `auth.mfa.failed` mà không có hoàn tất hợp lệ | Có thể là người dùng bị thúc ép chấp thuận; cần thông báo và giới hạn challenge |
-| Đăng nhập bất thường | Thành công từ thiết bị mới, vùng mạng mới hoặc sau chuỗi thất bại | Là tín hiệu đánh giá rủi ro, không phải bằng chứng chắc chắn |
-| Session/token abuse | `auth.refresh.reuse_detected`, session rotation bất thường hoặc token bị từ chối lặp lại | Có thể là token bị sao chép hoặc client đồng thời dùng refresh token |
-| Chiếm quyền tài khoản | Đăng nhập mới rồi đổi yếu tố MFA, email khôi phục hoặc quyền truy cập | Cần liên kết chuỗi sự kiện theo account và session |
+| Brute force | Multiple consecutive `auth.login.failed` for the same account ref or source within a window | Possible password guessing; could also be a user mistyping repeatedly |
+| Password spraying | One source trying one password or similar pattern across many account refs | Possible distributed account attack; avoid mass lockouts caused by shared NAT |
+| Credential stuffing | Multiple accounts experiencing failures and some successes from automated-looking sources or devices | Correlate with velocity, ASN, source reputation, and login history |
+| MFA fatigue | Multiple `auth.mfa.challenge_issued` or `auth.mfa.failed` without valid completion | User may be pressured to approve; notify user and throttle challenges |
+| Anomalous login | Success from new device, new network region, or following a failure burst | Risk evaluation signal, not definitive proof |
+| Session/token abuse | `auth.refresh.reuse_detected`, abnormal session rotation, or repeated token rejections | Could indicate cloned tokens or concurrent clients using refresh tokens |
+| Account takeover | New login followed by changes to MFA factors, recovery email, or access rights | Correlate event chains by account and session |
 
-Một truy vấn minh họa để tìm nhiều lần thất bại theo tham chiếu tài khoản trong cửa sổ thời gian:
+An illustrative query to detect repeated failures per account reference within a time window:
 
 ```sql
 SELECT
@@ -253,95 +253,95 @@ GROUP BY actor_ref
 HAVING COUNT(*) >= 8;
 ```
 
-Cú pháp thời gian và hàm tổng hợp có thể khác giữa các hệ thống SQL/SIEM. Ngưỡng trong ví dụ chỉ để minh họa, không phải ngưỡng áp dụng chung. Một công ty có nhiều người dùng sau cùng NAT, dịch vụ kiểm thử tự động hoặc thiết bị kiosk có thể tạo nhiều lần thất bại hợp lệ. Hãy điều chỉnh theo baseline, phân nhóm ứng dụng và mức độ rủi ro.
+Time syntax and aggregate functions may vary across SQL/SIEM platforms. The threshold in the example is illustrative only, not a universal rule. A company with many users behind shared NAT, automated testing services, or kiosk devices may generate legitimate bursts of failures. Tune according to baselines, application tiers, and risk levels.
 
-Kết hợp tín hiệu ở nhiều chiều để tránh phụ thuộc vào một chỉ số. Ví dụ, nhiều lần thất bại từ cùng IP có thể là một văn phòng dùng NAT; nhiều tài khoản bị thử từ một nguồn, kết hợp user-agent giống nhau và tốc độ cao, đáng điều tra hơn. User-agent có thể bị giả mạo và vị trí IP chỉ là ước lượng; không dùng một mình các giá trị này để kết luận danh tính hoặc khóa tài khoản.
+Combine multi-dimensional signals to avoid relying on a single indicator. For example, many failures from one IP might be an office behind NAT; multiple accounts targeted from one source with identical user-agents and high velocity warrants deeper investigation. User-agents can be spoofed and IP geolocation is approximate; never rely on these values alone to establish identity or lock accounts.
 
-Phát hiện refresh token reuse cần hiểu thiết kế rotation. Nếu nhiều tab hợp lệ cùng refresh gần như đồng thời, hệ thống có thể ghi nhận reuse giả. Cần kiểm soát đồng bộ phía client, grace window nếu kiến trúc cho phép và chính sách thu hồi rõ ràng. Khi có dấu hiệu reuse thực sự, sự kiện cần liên kết token family bằng tham chiếu giả danh, không ghi token gốc.
+Detecting refresh token reuse requires understanding rotation design. If multiple legitimate tabs refresh nearly simultaneously, the system may record false reuse. Implement client-side synchronization, a grace window if architecture permits, and clear revocation policies. When genuine reuse is detected, link the event to the token family using a pseudonymous reference, never logging the raw token.
 
-## 9. Cảnh báo và quy trình ứng phó
+## 9. Alerting and response workflows
 
-Một cảnh báo hữu ích phải cho người trực biết điều gì xảy ra, phạm vi ảnh hưởng, độ tin cậy và bước kiểm tra tiếp theo. Cảnh báo không nên chứa mật khẩu, OTP, token, cookie hoặc toàn bộ URL có query nhạy cảm.
+A useful alert must tell the on-call responder what happened, the blast radius, confidence level, and next verification steps. Alerts must not contain passwords, OTPs, tokens, cookies, or full URLs with sensitive queries.
 
-Một quy tắc cảnh báo có thể định nghĩa:
+An alert rule can define:
 
-1. **Điều kiện:** số lần thất bại hoặc số tài khoản bị thử vượt baseline trong một cửa sổ thời gian.
-2. **Phạm vi:** ứng dụng, môi trường, nguồn phát và nhóm account ref bị ảnh hưởng.
-3. **Mức độ:** dựa trên số lượng tài khoản, có thành công sau thất bại hay không, MFA có bị tác động và mức độ đặc quyền.
-4. **Bằng chứng:** event ID, request ID, khoảng thời gian, reason code và số lượng sự kiện liên quan.
-5. **Hành động:** xác minh nguồn, xem chuỗi login/MFA/session, áp dụng rate limit hoặc khóa tạm thời theo chính sách đã phê duyệt.
-6. **Kết thúc:** ghi kết luận, hành động đã thực hiện và lý do đóng cảnh báo.
+1. **Condition:** failure counts or targeted account counts exceed baseline within a time window.
+2. **Scope:** affected application, environment, emitter, and account ref groups.
+3. **Severity:** based on account count, whether success followed failures, MFA impact, and privilege level.
+4. **Evidence:** event IDs, request IDs, time range, reason codes, and related event counts.
+5. **Action:** verify source, inspect login/MFA/session sequence, apply rate limits or temporary locks per approved policy.
+6. **Closure:** record findings, actions taken, and closure reason.
 
-Khi điều tra, bắt đầu từ event ID hoặc request ID rồi mở rộng theo `attempt_id`, `actor_ref` và `session_ref`. Dựng timeline từ backend, session service, gateway và tín hiệu trình duyệt. Kiểm tra sự kiện thành công có thực sự xảy ra sau challenge hay không, phiên có được xoay vòng, và yếu tố xác thực có bị thêm hoặc gỡ ngay sau đăng nhập hay không.
+During investigation, start from an event ID or request ID and pivot across `attempt_id`, `actor_ref`, and `session_ref`. Reconstruct the timeline across backend, session service, gateway, and browser signals. Check whether success actually followed a challenge, whether the session rotated, and whether authentication factors were added or removed immediately after login.
 
-Không tự động khóa hàng loạt tài khoản chỉ dựa trên số lần thất bại từ một địa chỉ IP. Cách đó có thể biến log thành công cụ từ chối dịch vụ. Ưu tiên rate limit theo nhiều chiều, tăng yêu cầu xác thực theo rủi ro và quy trình khôi phục có kiểm soát. Với tài khoản đặc quyền hoặc dấu hiệu token bị lộ, có thể cần thu hồi phiên, buộc xác thực lại và chuyển sự cố cho nhóm ứng phó.
+Do not automatically mass-lock accounts based solely on failure counts from a single IP address. That can turn logging into a denial-of-service vector. Prefer multi-dimensional rate limiting, risk-based step-up authentication, and controlled recovery workflows. For privileged accounts or suspected token compromise, session revocation, forced re-authentication, and escalation to the incident response team may be required.
 
-## 10. Bảo vệ tính toàn vẹn của audit trail
+## 10. Protecting audit trail integrity
 
-Nếu người có quyền quản trị ứng dụng có thể sửa hoặc xóa log xác thực mà không để lại dấu vết, dữ liệu sẽ kém giá trị khi điều tra. Hệ thống cần phân tách quyền giữa dịch vụ phát event, pipeline thu thập, người quản trị nền tảng và người đọc log.
+If someone with application admin privileges can alter or delete authentication logs without leaving traces, the data loses investigative value. Systems must separate duties across event emitters, collection pipelines, platform administrators, and log readers.
 
-Các biện pháp vận hành có thể gồm:
+Operational controls may include:
 
-- Chuyển log ra khỏi máy chủ ứng dụng tới kho tập trung với quyền ghi hạn chế.
-- Dùng transport có xác thực và mã hóa; xác thực danh tính dịch vụ gửi event.
-- Lưu audit trail theo chế độ append-only hoặc storage có khả năng chống sửa đổi theo yêu cầu.
-- Ghi nhận thao tác truy cập, xuất, xóa và thay đổi chính sách retention.
-- Theo dõi khoảng trống sequence, độ trễ, queue backlog, dead-letter queue và lỗi ghi log.
-- Tách log ứng dụng, log bảo mật và metric vận hành theo quyền truy cập và retention phù hợp.
+- Shipping logs off application servers to a centralized store with restricted write permissions.
+- Using authenticated, encrypted transport; authenticating event-emitting services.
+- Storing audit trails in append-only mode or tamper-evident storage per requirements.
+- Auditing log access, exports, deletions, and retention policy modifications.
+- Monitoring sequence gaps, latency, queue backlogs, dead-letter queues, and logging failures.
+- Separating application logs, security logs, and operational metrics with appropriate access rights and retention.
 
-Hash chain hoặc chữ ký số có thể hỗ trợ phát hiện thay đổi trái phép, nhưng chỉ có ích khi khóa ký được bảo vệ độc lập, quy trình kiểm tra được vận hành và quyền sửa dữ liệu được kiểm soát. Không xem việc thêm một trường checksum vào JSON là đủ để bảo đảm tính bất biến.
+Hash chains or digital signatures can help detect unauthorized tampering, but are only effective when signing keys are independently protected, verification procedures are operated, and modification privileges are controlled. Do not consider adding a checksum field to JSON sufficient to guarantee immutability.
 
-Khi pipeline ngừng hoạt động, cần có chính sách rõ ràng: event bảo mật trọng yếu có được buffer tại nguồn, ghi vào outbox hoặc lưu cục bộ có giới hạn hay không; hệ thống có được tiếp tục cho đăng nhập nếu audit sink tạm thời lỗi hay không. Quyết định fail-open hay fail-closed phải dựa trên rủi ro và yêu cầu sẵn sàng. Không âm thầm bỏ event. Theo dõi số event phát ra so với số event được nhận để phát hiện thất thoát.
+When the pipeline goes down, clear policies are required: whether critical security events are buffered at the source, written to an outbox, or bounded locally; and whether login continues if the audit sink temporarily fails. Fail-open vs. fail-closed decisions must reflect risk and availability requirements. Never silently drop events. Compare emitted event counts against received event counts to detect loss.
 
-## 11. Kiểm thử event trong vòng đời xác thực
+## 11. Testing events across the authentication lifecycle
 
-Kiểm thử cần xác nhận cả ý nghĩa nghiệp vụ lẫn cách dữ liệu đi qua pipeline. Không chỉ kiểm tra rằng một log có xuất hiện; cần xác minh nó được phát đúng thời điểm, đúng outcome, không chứa bí mật và có thể liên kết với các bước liên quan.
+Testing must verify both business semantics and how data traverses the pipeline. Checking merely that a log line appears is insufficient; verify that it emits at the right time, with the right outcome, without secrets, and links cleanly to related steps.
 
-| Kịch bản | Sự kiện mong đợi | Điều cần xác minh |
+| Scenario | Expected events | What to verify |
 |---|---|---|
-| Đăng nhập thành công bằng mật khẩu | `auth.login.attempted`, `auth.login.succeeded`, event tạo phiên | Success chỉ xuất hiện sau khi phiên được tạo |
-| Mật khẩu sai | `auth.login.failed` | Reason code tổng quát; không lộ tài khoản có tồn tại hay không |
-| Tài khoản bị khóa | `auth.login.denied` | Quyết định chính sách được ghi rõ; không ghi dữ liệu bí mật |
-| MFA bắt buộc | `auth.mfa.challenge_issued` rồi event kết quả | Challenge không bị nhầm thành login success |
-| MFA sai hoặc hết hạn | `auth.mfa.failed` | Phân biệt sai mã, hết hạn và giới hạn thử theo reason code |
-| Đăng xuất | `auth.logout.completed`, `auth.session.revoked` nếu áp dụng | Phiên thực sự bị thu hồi ở backend |
-| Session rotation | `auth.session.rotated` | Tham chiếu cũ/mới không chứa session ID thực |
-| Refresh token reuse | `auth.refresh.reuse_detected` | Không log token; phân biệt retry hợp lệ với reuse đáng ngờ |
-| Thêm hoặc gỡ MFA | Event factor enrolled/removed | Actor, thời điểm, session và yêu cầu xác thực lại được liên kết |
-| Browser gửi event giả | Event UI có thể xuất hiện; không có backend success giả | Không có thay đổi trạng thái xác thực do telemetry client |
-| Queue xử lý lại | Consumer có thể nhận event trùng | Idempotency ngăn tạo cảnh báo hoặc số liệu đếm trùng |
-| Log sink ngừng hoạt động | Buffer/outbox và cảnh báo pipeline | Không mất dấu vết âm thầm; hành vi fail-open/closed đúng chính sách |
+| Successful password login | `auth.login.attempted`, `auth.login.succeeded`, session creation event | Success appears only after session creation |
+| Incorrect password | `auth.login.failed` | Generic reason code; does not reveal whether account exists |
+| Locked account | `auth.login.denied` | Policy decision clearly recorded; no secret data logged |
+| MFA required | `auth.mfa.challenge_issued` then outcome event | Challenge is not mistaken for login success |
+| Incorrect or expired MFA | `auth.mfa.failed` | Reason codes distinguish wrong code, expiry, and attempt limits |
+| Logout | `auth.logout.completed`, `auth.session.revoked` if applicable | Session is actually revoked on backend |
+| Session rotation | `auth.session.rotated` | Old/new references do not contain actual session IDs |
+| Refresh token reuse | `auth.refresh.reuse_detected` | Token not logged; distinguishes valid retries from suspicious reuse |
+| Enrolling or removing MFA | Factor enrolled/removed event | Actor, timestamp, session, and re-auth requirement are linked |
+| Browser sends fake event | UI event may appear; no fake backend success | No authentication state change from client telemetry |
+| Queue redelivery | Consumer may receive duplicate event | Idempotency prevents duplicate alerts or double-counted metrics |
+| Log sink outage | Buffer/outbox and pipeline alert | No silent trace loss; fail-open/closed behavior matches policy |
 
-Có thể bổ sung kiểm thử bảo mật dữ liệu bằng cách quét log mẫu để tìm các mẫu nhạy cảm như `Bearer`, `Set-Cookie`, `password`, `otp`, `access_token`, `refresh_token` và query parameter chứa mã. Các chuỗi kiểm tra cần được thiết kế để không vô tình in giá trị bí mật ra báo cáo kiểm thử. Kiểm thử cả exception path, debug mode, trace và dead-letter queue vì dữ liệu nhạy cảm thường bị lộ ở những đường phụ này.
+Data security tests can scan sample logs for sensitive patterns such as `Bearer`, `Set-Cookie`, `password`, `otp`, `access_token`, `refresh_token`, and query parameters containing codes. Test assertions must be designed not to accidentally print secret values into test reports. Test exception paths, debug modes, traces, and dead-letter queues, as sensitive data frequently leaks through these secondary paths.
 
-## 12. Các lỗi thiết kế thường gặp
+## 12. Common design mistakes
 
-| Lỗi | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Frontend tự phát `login.succeeded` | Người dùng có thể giả mạo trạng thái xác thực | Backend phát kết quả từ trạng thái thực tế |
-| Dùng HTTP 200 làm bằng chứng đăng nhập | Nhầm challenge hoặc lỗi nghiệp vụ thành thành công | Ghi event tại điểm quyết định xác thực |
-| Ghi request hoặc principal object nguyên vẹn | Lộ password, token, cookie hoặc PII | Dùng event DTO allowlist |
-| Gộp login attempt, MFA và session vào một event | Không dựng được timeline hoặc phân biệt bước hoàn tất | Dùng event riêng và ID tương quan |
-| Dùng timestamp client làm chuẩn | Dễ sai lệch hoặc bị sửa | Dùng thời gian backend UTC và ghi nhận độ trễ |
-| Consumer không idempotent | Retry tạo số đếm và cảnh báo trùng | Dùng event ID và cơ chế deduplication |
-| Tin `X-Forwarded-For` từ client | Kẻ tấn công giả mạo nguồn | Chỉ tin proxy đã cấu hình |
-| Dùng IP hoặc user-agent làm định danh | False positive và đánh giá sai người dùng | Kết hợp nhiều tín hiệu và tham chiếu principal |
-| Không giám sát chính pipeline log | Mất event mà không biết | Theo dõi backlog, drop, delay và dead-letter |
-| Lưu log vô thời hạn | Tăng rủi ro rò rỉ và vi phạm mục đích thu thập | Thiết lập retention và quyền truy cập |
+| Frontend directly emits `login.succeeded` | Users can spoof authentication state | Backend emits outcomes from actual state |
+| Using HTTP 200 as proof of login | Confuses challenges or business errors with success | Emit events at the authentication decision point |
+| Logging intact request or principal objects | Leaks passwords, tokens, cookies, or PII | Use an allowlisted event DTO |
+| Merging login attempt, MFA, and session into one event | Cannot reconstruct timeline or distinguish step completion | Use separate events and correlation IDs |
+| Relying on client timestamps | Easily skewed or tampered with | Use backend UTC time and record latency |
+| Non-idempotent consumers | Retries create duplicate counts and alerts | Use event IDs and deduplication |
+| Trusting `X-Forwarded-For` from clients | Attackers spoof source addresses | Trust only configured proxies |
+| Using IP or user-agent as identity | False positives and misattributed users | Combine multiple signals and principal references |
+| Not monitoring the log pipeline itself | Silent event loss | Monitor backlog, drops, delay, and dead-letter queues |
+| Retaining logs indefinitely | Increases leak risk and violates collection purpose | Establish retention and access controls |
 
-## 13. Checklist triển khai
+## 13. Implementation checklist
 
-- [ ] Đã định nghĩa taxonomy và outcome cho login, MFA, recovery, session, token và logout.
-- [ ] Đã xác định nguồn phát có thẩm quyền cho từng sự kiện.
-- [ ] Backend ghi sự kiện sau khi trạng thái tương ứng thực sự hoàn tất.
-- [ ] Event schema có version, event ID, thời gian UTC và correlation ID.
-- [ ] Event payload chỉ chứa trường allowlist; không có password, OTP, token, cookie hoặc request body thô.
-- [ ] Định danh và ngữ cảnh client được tối thiểu hóa, giả danh và giới hạn truy cập.
-- [ ] Event UI được đánh dấu là tín hiệu không tin cậy và không điều khiển trạng thái xác thực.
-- [ ] Pipeline có xác thực nguồn gửi, mã hóa, retry, idempotency và dead-letter handling.
-- [ ] Có giám sát độ trễ, queue backlog, event drop và khả năng truy vấn audit trail.
-- [ ] Quy tắc phát hiện có baseline, xử lý false positive và quy trình phản hồi.
-- [ ] Retention, phân quyền, audit truy cập và xóa dữ liệu đã được xác định.
-- [ ] Đã kiểm thử login thành công/thất bại, MFA, session rotation, logout, token reuse và sự cố pipeline.
+- [ ] Taxonomy and outcomes defined for login, MFA, recovery, session, token, and logout.
+- [ ] Authoritative emitter identified for each event.
+- [ ] Backend records events only after the corresponding state transition actually completes.
+- [ ] Event schema includes version, event ID, UTC timestamps, and correlation IDs.
+- [ ] Event payload contains only allowlisted fields; no passwords, OTPs, tokens, cookies, or raw request bodies.
+- [ ] Identifiers and client context are minimized, pseudonymized, and access-restricted.
+- [ ] UI events are marked as untrusted signals and never control authentication state.
+- [ ] Pipeline implements emitter authentication, encryption, retries, idempotency, and dead-letter handling.
+- [ ] Latency, queue backlog, event drops, and audit trail queryability are monitored.
+- [ ] Detection rules have baselines, false-positive handling, and response workflows.
+- [ ] Retention, access control, access auditing, and data deletion are defined.
+- [ ] Tested for login success/failure, MFA, session rotation, logout, token reuse, and pipeline outages.
 
-Authentication event có giá trị khi mỗi bản ghi phản ánh đúng một bước trong vòng đời xác thực, có nguồn phát đáng tin cậy, không làm lộ bí mật và có thể liên kết với các sự kiện liên quan. Khi taxonomy, schema, pipeline và quy trình ứng phó được thiết kế đồng bộ, đội vận hành có thể phát hiện hành vi bất thường và dựng lại diễn biến xác thực mà vẫn giữ được ranh giới tin cậy giữa trình duyệt và backend.
+Authentication events are valuable when every record accurately reflects a single step in the authentication lifecycle, originates from a trusted emitter, leaks no secrets, and links cleanly to related events. When taxonomy, schema, pipeline, and response workflows are designed cohesively, operations teams can detect anomalous behavior and reconstruct authentication timelines while preserving the trust boundary between browser and backend.

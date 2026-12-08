@@ -1,26 +1,26 @@
-# Chọn phương thức nạp chồng và tránh khớp ngoài ý muốn bằng pointcut trong AOP
+# Selecting Overloaded Methods and Avoiding Unintended Matches with AOP Pointcuts
 
-**Nạp chồng phương thức (method overloading)** cho phép nhiều phương thức mang cùng tên nhưng khác danh sách tham số. Đây là cơ chế phổ biến trong Java để cung cấp nhiều cách gọi một chức năng. Tuy nhiên, đối với lập trình hướng khía cạnh (Aspect-Oriented Programming, **AOP**), việc lựa chọn pointcut chỉ bằng **tên phương thức** dễ vô tình can thiệp vào nhiều phương thức nạp chồng vốn có mục đích, dữ liệu, điều kiện và tác dụng phụ khác nhau.
+**Method overloading** allows multiple methods to share the same name while differing in parameter lists. This is a common Java mechanism for offering multiple ways to call a feature. However, in Aspect-Oriented Programming (**AOP**), selecting a pointcut solely by **method name** easily intercepts multiple overloads that have different purposes, data, constraints, and side effects.
 
-Ví dụ, lớp xử lý thanh toán có cả `pay(String orderId)` và `pay(String orderId, boolean retry)`. Nếu một khía cạnh kiểm toán được yêu cầu áp dụng **chỉ với thao tác một tham số**, pointcut kiểu “mọi phương thức có tên `pay`” quá rộng: nó có thể khớp cả phiên bản hai tham số. Một chính sách thử lại, giới hạn tần suất, bảo mật hoặc chuyển đổi kết quả được áp nhầm còn có thể làm sai hợp đồng nghiệp vụ.
+For example, a payment-handling class has both `pay(String orderId)` and `pay(String orderId, boolean retry)`. If an auditing aspect is required to apply **only to the single-parameter operation**, a pointcut like "every method named `pay`" is too broad: it can match the two-parameter version too. Misapplying a retry, rate-limiting, security, or result-transformation policy can even break business contracts.
 
-Bài này trình bày cách **chọn đúng overload theo chữ ký**, nhận diện những tình huống khó như `null`, kiểu nguyên thủy, varargs, generics, kế thừa, phương thức cầu nối và khác biệt giữa **điểm gọi** với **điểm thực thi**. Cú pháp pointcut minh họa bằng một mô hình AOP có điều kiện chọn phương thức; các đặc điểm không thuộc Java chuẩn sẽ được ghi rõ. Ví dụ Java 17 độc lập giúp kiểm tra hành vi thực tế.
+This article covers how to **select the right overload by signature**, recognize tricky scenarios such as `null`, primitives, varargs, generics, inheritance, bridge methods, and differences between **call site** and **execution site**. Pointcut syntax is illustrated with an AOP model supporting method-selection conditions; traits outside standard Java will be noted explicitly. A standalone Java 17 example verifies actual runtime behavior.
 
-## 1. Kết quả cần đạt
+## 1. Learning Outcomes
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích thế nào là overload trong Java và phân biệt với override.
-2. Xác định tập phương thức mà một pointcut dự kiến chọn, dựa trên **tên + số lượng + thứ tự + kiểu tham số**, thay vì chỉ nhìn tên.
-3. Phân biệt **chữ ký khai báo của phương thức** với **kiểu thực của giá trị truyền vào**, nhất là khi đối số là `null` hoặc một đối tượng đa hình.
-4. Hiểu lý do điểm **method call** và **method execution** có thể đòi hỏi điều kiện khác nhau trong mô hình AOP.
-5. Nhận diện rủi ro khi dùng wildcard, varargs, generic erasure, bridge method, method inheritance hoặc proxy.
-6. Viết bộ lọc chữ ký tường minh và kiểm tra cả những phương thức **phải khớp** lẫn **không được khớp**.
-7. Giữ nguyên kết quả, ngoại lệ và tác dụng phụ của các overload khi advice chỉ có mục đích quan sát.
+1. Explain what overloading is in Java and distinguish it from overriding.
+2. Determine the set of methods a pointcut is expected to select, based on **name + parameter count + order + types**, instead of looking only at the name.
+3. Distinguish a **method's declared signature** from the **actual runtime type of passed values**, especially when an argument is `null` or a polymorphic object.
+4. Understand why **method call** and **method execution** points may require different conditions in an AOP model.
+5. Identify risks when using wildcards, varargs, generic erasure, bridge methods, method inheritance, or proxies.
+6. Write explicit signature filters and test both methods that **must match** and those that **must not match**.
+7. Preserve return values, exceptions, and side effects of overloads when advice is purely observational.
 
-## 2. Hiểu đúng nạp chồng trong Java
+## 2. Understanding Overloading Correctly in Java
 
-Xét một bộ chuyển đổi thông tin:
+Consider an information formatter:
 
 ```java
 class Formatter {
@@ -30,31 +30,31 @@ class Formatter {
 }
 ```
 
-Đây là **đoạn minh họa**, chưa phải chương trình độc lập. Ba phương thức có cùng tên `format` nhưng khác **danh sách tham số**:
+This is an **illustrative snippet**, not a standalone program. Three methods share the name `format` yet differ in **parameter lists**:
 
-| Chữ ký minh họa | Số tham số | Kiểu theo thứ tự |
+| Illustrative Signature | Parameter Count | Types in Order |
 | --- | ---: | --- |
 | `format(String)` | 1 | `String` |
 | `format(Object)` | 1 | `Object` |
 | `format(String, int)` | 2 | `String`, `int` |
 
-Trong Java, để xác định overload cần quan tâm đến **kiểu và thứ tự các tham số**. Tên tham số không phân biệt overload. Chỉ đổi **kiểu trả về** cũng không tạo được một overload hợp lệ khi tên và danh sách tham số trùng nhau.
+In Java, identifying overloads depends on **parameter types and their order**. Parameter names do not distinguish overloads. Changing only the **return type** also does not produce a valid overload when name and parameter list match.
 
-Ví dụ sau không hợp lệ nếu hai khai báo nằm trong cùng một lớp:
+The following is invalid if both declarations sit in the same class:
 
 ```java
 int count(String item) { return 1; }
-long count(String item) { return 1L; } // Lỗi biên dịch: trùng chữ ký.
+long count(String item) { return 1L; } // Compile error: duplicate signature.
 ```
 
-Cả hai cùng có `count(String)`. Kiểu trả về quan trọng khi kiểm tra hợp đồng/cách gắn advice, nhưng **không phải khóa phân biệt overload** của hai khai báo này.
+Both have `count(String)`. Return type matters when verifying contracts or attaching advice, yet it is **not the key distinguishing overloads** between these two declarations.
 
-### 2.1. Nạp chồng (overload) và ghi đè (override) khác nhau
+### 2.1. Overloading and Overriding Differ
 
-- **Overload:** cùng tên, danh sách tham số khác; Java lựa chọn phiên bản thích hợp chủ yếu ở **thời điểm biên dịch** theo kiểu biểu thức và các quy tắc giải quyết overload.
-- **Override:** lớp con cung cấp hiện thực cho phương thức có quan hệ ghi đè với phương thức lớp cha/giao diện; đối với phương thức instance có khả năng dispatch động, **hiện thực được chạy** được quyết định tại thời gian chạy theo đối tượng nhận.
+- **Overloading:** same name, different parameter lists; Java selects the right version primarily at **compile time** based on expression types and overload-resolution rules.
+- **Overriding:** a subclass supplies an implementation for a method with an overriding relationship to a superclass/interface method; for dynamically dispatched instance methods, **which implementation runs** is decided at runtime by the receiving object.
 
-Ví dụ:
+Example:
 
 ```java
 class Parent {
@@ -67,11 +67,11 @@ class Child extends Parent {
 }
 ```
 
-Với `Parent item = new Child()`, lời gọi `item.use((Object) "x")` chọn chữ ký `use(Object)` rồi thực thi phiên bản ghi đè ở `Child`. Còn `item.use("x")` chọn `use(String)` và sử dụng hiện thực được kế thừa từ `Parent`. Nếu dùng pointcut, phải hỏi đang chọn **chữ ký nào**, **loại join point nào** và **mã nào thực sự chạy**.
+With `Parent item = new Child()`, calling `item.use((Object) "x")` selects the `use(Object)` signature and then executes the overriding version in `Child`. Meanwhile `item.use("x")` selects `use(String)` and uses the implementation inherited from `Parent`. When writing a pointcut, you must ask **which signature**, **which join point kind**, and **which code actually runs**.
 
-## 3. Vì sao pointcut theo tên dễ khớp sai?
+## 3. Why Do Name-Only Pointcuts Easily Mismatch?
 
-Giả sử một dịch vụ có:
+Suppose a service has:
 
 ```java
 void submit(String orderId);
@@ -79,120 +79,120 @@ void submit(String orderId, int copies);
 void submit(Object payload);
 ```
 
-Một pointcut với ý tưởng “mọi phương thức tên `submit`” sẽ không phân biệt ba hành vi:
+A pointcut with the idea "every method named `submit`" will not distinguish three behaviors:
 
-- `submit(String)` có thể là đường xử lý một đơn hàng đã được xác minh;
-- `submit(String, int)` có thể là thao tác tạo nhiều bản hoặc thực hiện theo lô;
-- `submit(Object)` có thể là cổng tiếp nhận chung và cần kiểm tra kiểu đầu vào khác.
+- `submit(String)` may be the path for processing a verified single order;
+- `submit(String, int)` may be an operation creating multiple copies or running a batch;
+- `submit(Object)` may be a generic intake port requiring different input type checks.
 
-Áp **ghi log kỹ thuật** nhầm có thể dẫn tới log dư. Áp **kiểm toán bắt buộc**, **retry**, **kiểm soát quyền** hoặc **giới hạn tần suất** nhầm có thể nghiêm trọng hơn: bỏ sót sự kiện, nhân đôi tác dụng phụ hoặc chặn thao tác hợp lệ.
+Misapplying **technical logging** can cause redundant logs. Misapplying **mandatory auditing**, **retry**, **access control**, or **rate limiting** can be much more serious: missing events, duplicating side effects, or blocking valid operations.
 
-Vấn đề không nằm ở tính năng overload của Java; nó nằm ở việc **pointcut biểu đạt thiếu điều kiện lựa chọn** so với yêu cầu chính sách.
+The issue does not lie in Java's overloading feature; it lies in the **pointcut expressing insufficient selection conditions** relative to the policy requirement.
 
-### 3.1. Ba tập cần tách biệt
+### 3.1. Three Sets to Keep Separate
 
-Khi đánh giá một pointcut, hãy phân biệt ba tập:
+When evaluating a pointcut, distinguish three sets:
 
-1. **Tập mong muốn:** những thao tác nghiệp vụ mà chính sách cần áp dụng theo thiết kế.
-2. **Tập khớp theo biểu thức:** những join point thực tế được cú pháp pointcut lựa chọn trong mô hình AOP.
-3. **Tập có hiệu lực khi chạy:** những join point vừa khớp vừa nằm trong phạm vi được weaving hoặc thực sự đi qua proxy/interceptor.
+1. **Desired set:** business operations the policy is designed to apply to.
+2. **Expression-matched set:** join points actually selected by the pointcut syntax in the AOP model.
+3. **Runtime-effective set:** join points that both match and fall within weaving scope or actually pass through proxies/interceptors.
 
-Một biểu thức đúng về chữ ký nhưng được áp ở đường gọi không qua proxy vẫn không chạy advice. Ngược lại, một cơ chế weaving hoạt động tốt vẫn có thể áp nhầm phương thức khi pointcut dùng mẫu tham số quá rộng. Cần kiểm chứng **cả bộ lọc lẫn cơ chế thực thi**.
+An expression with the right signature applied on a path bypassing a proxy still will not run advice. Conversely, a working weaving mechanism can still hit the wrong methods when the pointcut uses overly broad parameter patterns. You must verify **both the filter and the execution mechanism**.
 
-## 4. Cách chọn overload bằng chữ ký chính xác
+## 4. How to Select an Overload by Exact Signature
 
-Một điều kiện cơ bản có thể gồm:
+A basic condition can consist of:
 
 ```text
-loại join point
-    AND phạm vi kiểu/lớp/gói
-    AND tên phương thức
-    AND số lượng tham số
-    AND kiểu từng tham số theo đúng thứ tự
-    AND điều kiện bổ sung (nếu cần)
+join point kind
+    AND type/class/package scope
+    AND method name
+    AND parameter count
+    AND type of each parameter in exact order
+    AND additional conditions (if needed)
 ```
 
-Với yêu cầu “chỉ đo việc xử lý một mã đơn hàng kiểu String”, điều kiện lý tưởng cần chỉ ra `submit(String)`. Đừng tự mở rộng sang `submit(Object)` dù tại thời gian chạy đối số có thể cũng là một `String`.
+For a requirement "measure only handling a single `String` order code," the ideal condition should specify `submit(String)`. Do not widen it to `submit(Object)` even if at runtime the argument might also be a `String`.
 
-### 4.1. Ví dụ cú pháp pointcut dành riêng cho AspectJ
+### 4.1. AspectJ-Specific Pointcut Syntax Examples
 
-Trong một mô hình AOP có bộ chỉ định `execution` như AspectJ, hai biểu thức minh họa sau có ý nghĩa khác nhau:
+In an AOP model with an `execution` designator like AspectJ, these two illustrative expressions mean different things:
 
 ```text
 execution(* example.orders.OrderService.submit(java.lang.String))
 execution(* example.orders.OrderService.submit(..))
 ```
 
-- Biểu thức **đầu** chọn điểm thực thi có **một tham số được khai báo là `String`** tại mẫu kiểu và tên đã chỉ định.
-- Biểu thức **sau** dùng `..` để chấp nhận **danh sách tham số bất kỳ**, nên có thể chọn cả các overload `submit()`, `submit(String)`, `submit(Object)`, `submit(String, int)` nếu các điểm thực thi đó thuộc tập kiểu khớp.
+- The **first** expression selects execution points having **one parameter declared as `String`** on the specified type and name pattern.
+- The **second** uses `..` to accept **any parameter list**, so it can select overloads `submit()`, `submit(String)`, `submit(Object)`, and `submit(String, int)` if those executions belong to the matching type set.
 
-Ký hiệu ở trên **không phải Java thuần**, không chạy bằng `javac`, và không phải lời hứa công nghệ AOP nào cũng dùng cú pháp đó. Khi áp dụng công cụ cụ thể, cần kiểm chứng cách nó hiểu kiểu, phạm vi, wildcard và các phương thức kế thừa.
+The notation above is **not plain Java**, cannot run with `javac`, and is not a guarantee that every AOP technology uses that syntax. When using a concrete tool, verify how it interprets types, scope, wildcards, and inherited methods.
 
-Điều kiện khớp chính xác hai tham số có thể biểu đạt:
+A condition matching strictly two parameters can be expressed as:
 
 ```text
 execution(* example.orders.OrderService.submit(java.lang.String, int))
 ```
 
-Đổi thứ tự tham số hoặc đổi `int` thành `java.lang.Integer` sẽ tạo **chữ ký khác**. Sự giống nhau về ý nghĩa nghiệp vụ không làm chúng tương đương khi lọc theo kiểu khai báo.
+Swapping parameter order or changing `int` to `java.lang.Integer` creates a **different signature**. Similarity in business meaning does not make them equivalent when filtering by declared types.
 
-### 4.2. Chọn đúng lớp hoặc vai trò
+### 4.2. Selecting the Right Class or Role
 
-Một biểu thức tên/phương thức có thể khớp cùng tên ở các lớp khác nhau. Vì vậy ngoài danh sách tham số, thường cần xác định **lớp khai báo**, **kiểu đích**, **giao diện nghiệp vụ**, **package** hoặc **vai trò thành phần**.
+A method-name expression can match the same name across different classes. Thus, beyond the parameter list, you usually must specify **declaring class**, **target type**, **business interface**, **package**, or **component role**.
 
-Ví dụ, hai lớp `OrderService` và `ReportService` đều có `submit(String)`, nhưng chỉ `OrderService` cần kiểm toán đơn hàng. Biểu thức dùng wildcard cho mọi kiểu có phương thức `submit(String)` sẽ quá rộng.
+For example, both `OrderService` and `ReportService` have `submit(String)`, yet only `OrderService` requires order auditing. An expression using a wildcard for any type having `submit(String)` will be too broad.
 
-Cần phân biệt giữa một tên kiểu **được viết trong biểu thức** và khả năng khớp của công nghệ đối với kiểu kế thừa, kiểu runtime hoặc proxy. Không nên suy từ văn bản biểu thức rằng mọi lời gọi trên đối tượng đúng tên đều được chặn.
+Distinguish between a type name **written in the expression** and the technology's matching behavior for inherited types, runtime types, or proxies. Do not assume from expression text alone that every call on an object with that name is intercepted.
 
-### 4.3. Chọn theo hợp đồng thay vì tình cờ trùng tên
+### 4.3. Selecting by Contract Instead of Coincidental Name Match
 
-Nếu nhiều lớp cùng triển khai một giao diện `AuditedCommand` với `execute(Command)`, việc giới hạn theo **vai trò của giao diện và chữ ký** có thể rõ hơn chọn tên `execute` trên toàn hệ thống.
+If multiple classes implement an `AuditedCommand` interface with `execute(Command)`, scoping by **interface role and signature** can be clearer than selecting the name `execute` system-wide.
 
-Tuy nhiên, một đối tượng có thể đồng thời triển khai nhiều giao diện hoặc sở hữu nhiều overload `execute`. Khi dùng kiểu/giao diện làm điều kiện, vẫn cần quyết định **điểm gọi hay điểm thực thi**, **chữ ký nào** và **đường nào được cơ chế AOP hỗ trợ**.
+Still, an object may simultaneously implement multiple interfaces or own multiple `execute` overloads. When using type/interface as a condition, you must still decide **call site vs. execution site**, **which signature**, and **which paths the AOP mechanism supports**.
 
-## 5. Sự lựa chọn overload của trình biên dịch không phụ thuộc hoàn toàn kiểu runtime
+## 5. Compiler Overload Selection Does Not Depend Entirely on Runtime Type
 
-Điểm dễ nhầm là một biến mang đối tượng `String` **không đồng nghĩa** mọi lời gọi trên biến đó chọn overload `String`.
+A common misconception is that a variable holding a `String` object **automatically** routes calls on that variable to the `String` overload.
 
-Xét:
+Consider:
 
 ```java
 void accept(String value);
 void accept(Object value);
 ```
 
-Các lời gọi sau biểu đạt những lựa chọn khác nhau:
+The following calls express different selections:
 
 ```java
-accept("A");             // Chọn accept(String).
-accept((Object) "A");    // Chọn accept(Object).
+accept("A");             // Selects accept(String).
+accept((Object) "A");    // Selects accept(Object).
 Object value = "A";
-accept(value);           // Chọn accept(Object).
-accept(null);            // Chọn accept(String): cụ thể hơn Object.
+accept(value);           // Selects accept(Object).
+accept(null);            // Selects accept(String): more specific than Object.
 ```
 
-Đây là **mã minh họa** bên trong một ngữ cảnh đã khai báo các phương thức. Lựa chọn overload trong Java dựa trên **kiểu của biểu thức ở thời điểm biên dịch**, độ áp dụng của các ứng viên và quy tắc chọn phương thức cụ thể nhất. Sau khi chữ ký được chọn, dispatch động có thể chọn **hiện thực override** thích hợp ở thời gian chạy.
+This is **illustrative code** inside a context declaring those methods. Overload selection in Java relies on **compile-time expression types**, applicability of candidates, and most-specific method rules. Once the signature is chosen, dynamic dispatch can pick the appropriate **overriding implementation** at runtime.
 
-### 5.1. `null` có thể chọn overload hoặc làm lời gọi mơ hồ
+### 5.1. `null` Can Pick an Overload or Make a Call Ambiguous
 
-Với `accept(String)` và `accept(Object)`, `accept(null)` hợp lệ và chọn `String` vì `String` cụ thể hơn `Object`.
+With `accept(String)` and `accept(Object)`, `accept(null)` is valid and selects `String` because `String` is more specific than `Object`.
 
-Nhưng nếu có hai overload không có quan hệ cụ thể hơn:
+Yet if two overloads have no more-specific relationship:
 
 ```java
 void check(String value);
 void check(Integer value);
 
-// check(null);  // Lỗi biên dịch: cả check(String) và check(Integer) đều phù hợp.
-check((String) null);    // Chọn check(String).
-check((Integer) null);   // Chọn check(Integer).
+// check(null);  // Compile error: both check(String) and check(Integer) are applicable.
+check((String) null);    // Selects check(String).
+check((Integer) null);   // Selects check(Integer).
 ```
 
-Các khai báo và lời gọi là **minh họa**, phải đặt trong ngữ cảnh Java phù hợp. Việc ép kiểu rõ ràng giải quyết mơ hồ tại **điểm gọi**. Pointcut chọn chữ ký `check(String)` không cần suy đoán giá trị `null` là kiểu nào: nó lựa chọn theo **phương thức khai báo**.
+These declarations and calls are **illustrative**, and must sit in a valid Java context. An explicit cast resolves ambiguity at the **call site**. A pointcut selecting the `check(String)` signature does not need to guess what type a `null` value has: it selects by **declared method**.
 
-### 5.2. `int`, `Integer`, widening và boxing
+### 5.2. `int`, `Integer`, Widening, and Boxing
 
-Những chữ ký sau là khác nhau:
+These signatures are distinct:
 
 ```java
 void record(int code);
@@ -200,23 +200,23 @@ void record(Integer code);
 void record(long code);
 ```
 
-Java có những quy tắc áp dụng overload theo chuyển đổi kiểu, mở rộng kiểu nguyên thủy và boxing/unboxing. Không được đoán chỉ từ chữ `record(1)` rằng mọi overload liên quan số nguyên đều được gọi. Trong trường hợp có đúng ba khai báo trên, `record(1)` chọn `record(int)` vì khớp trực tiếp.
+Java has overload-applicability rules involving type conversions, primitive widening, and boxing/unboxing. Do not guess from `record(1)` alone that every integer-related overload gets called. With these exact three declarations, `record(1)` selects `record(int)` because it is a direct match.
 
-Còn `Integer boxed = 1; record(boxed)` chọn `record(Integer)` trong ngữ cảnh này. Nếu một pointcut chỉ định `int`, nó **không đồng nghĩa** chọn cả phiên bản `Integer`.
+Meanwhile `Integer boxed = 1; record(boxed)` selects `record(Integer)` in this context. If a pointcut specifies only `int`, it is **not synonymous** with selecting the `Integer` version too.
 
-Phân tích **overload được chọn** phải dựa trên quy tắc ngôn ngữ và tập ứng viên cụ thể. Phân tích **join point được chọn** tiếp theo dựa trên cú pháp pointcut và loại điểm can thiệp.
+Analyzing **which overload is chosen** must follow language rules and the specific candidate set. Analyzing **which join point is selected** next depends on pointcut syntax and interception point kind.
 
-### 5.3. Thứ tự tham số là một phần quan trọng của mẫu
+### 5.3. Parameter Order Is an Important Part of the Pattern
 
-`send(String destination, int priority)` và `send(int priority, String destination)` là hai overload khác nhau. Mẫu chỉ kiểm tra “có String và int” nhưng bỏ thứ tự sẽ không biểu đạt đầy đủ chữ ký.
+`send(String destination, int priority)` and `send(int priority, String destination)` are two distinct overloads. A pattern checking only "contains `String` and `int`" while ignoring order fails to express the full signature.
 
-Tên biến `destination` hoặc `priority` không tham gia quyết định overload; phải kiểm tra **kiểu ở đúng vị trí**.
+Variable names `destination` or `priority` play no role in resolving overloads; you must check **types in exact positions**.
 
-## 6. Ví dụ Java 17 chạy được: chỉ ghi log cho `submit(String)`
+## 6. Runnable Java 17 Example: Logging Only for `submit(String)`
 
-Để quan sát hậu quả của một pointcut rộng/hẹp mà không phải cài thư viện ngoài, ví dụ này dùng **JDK dynamic proxy** làm bộ chặn lời gọi qua giao diện. Bộ lọc ở đây dùng reflection để chọn **đúng chữ ký phương thức**; nó minh họa tư duy pointcut, nhưng không phải bộ weaving chặn mọi điểm thực thi trong JVM.
+To observe the consequences of broad vs. narrow pointcuts without external libraries, this example uses a **JDK dynamic proxy** as an interface call interceptor. The filter here uses reflection to select **exact method signatures**; it illustrates pointcut thinking, though it is not a weaver intercepting every execution point in the JVM.
 
-Tạo tệp `OverloadPointcutDemo.java`:
+Create file `OverloadPointcutDemo.java`:
 
 ```java
 import java.lang.reflect.InvocationTargetException;
@@ -284,14 +284,14 @@ public class OverloadPointcutDemo {
 }
 ```
 
-Biên dịch và chạy từ thư mục chứa tệp:
+Compile and run from the directory containing the file:
 
 ```bash
 javac -encoding UTF-8 OverloadPointcutDemo.java
 java OverloadPointcutDemo
 ```
 
-Đầu ra chính xác:
+Exact output:
 
 ```text
 [AUDIT] submit(String)
@@ -303,79 +303,79 @@ text:null
 text:C
 ```
 
-**Phân tích các dòng:**
+**Line-by-line analysis:**
 
-1. `port.submit("A")` chọn `submit(String)`: bộ lọc khớp, in `[AUDIT]`, sau đó chương trình trả `text:A`.
-2. `port.submit((Object) "A")` chọn `submit(Object)` dù đối tượng thực là `String`: bộ lọc theo **tham số khai báo** không khớp, chỉ in `object:A`.
-3. `port.submit("B", 2)` chọn overload hai tham số; `Arrays.equals` trả `false` vì danh sách tham số không đúng một `String`.
-4. `port.submit(null)` chọn `submit(String)` vì `String` cụ thể hơn `Object`; bộ lọc khớp. Phép nối chuỗi tạo `text:null`.
-5. `new SubmissionService().submit("C")` gọi **trực tiếp** đối tượng đích, không đi qua proxy nên không in `[AUDIT]`, dù chữ ký là `submit(String)`.
+1. `port.submit("A")` selects `submit(String)`: the filter matches, prints `[AUDIT]`, and the program returns `text:A`.
+2. `port.submit((Object) "A")` selects `submit(Object)` even though the actual object is `String`: the **declared parameter** filter does not match, so it prints only `object:A`.
+3. `port.submit("B", 2)` selects the two-parameter overload; `Arrays.equals` returns `false` because the parameter list is not strictly one `String`.
+4. `port.submit(null)` selects `submit(String)` because `String` is more specific than `Object`; the filter matches. String concatenation produces `text:null`.
+5. `new SubmissionService().submit("C")` calls the target object **directly**, bypassing the proxy so `[AUDIT]` is not printed, even though the signature is `submit(String)`.
 
-**Điểm đáng chú ý:** `method.getParameterTypes()` trả các **kiểu tham số được khai báo trong chữ ký**, không phải kiểu của giá trị trong mảng `args`. Đó là lý do chính sách quan sát một overload không nên quyết định bằng `args[0] instanceof String`. Với `submit(Object)` và đối tượng `"A"`, kiểm tra theo giá trị runtime sẽ sai mục tiêu.
+**Key takeaway:** `method.getParameterTypes()` returns the **parameter types declared in the signature**, not the types of values inside the `args` array. That is why a policy observing one overload should not decide via `args[0] instanceof String`. For `submit(Object)` passed `"A"`, checking runtime value type misses the intended target.
 
-Cách kiểm tra bằng `Arrays.equals` thích hợp cho ví dụ reflection này. Một ngôn ngữ pointcut thật có cú pháp và quy tắc khớp riêng; phải hiểu **đặc tả của nó**, không coi đoạn mã Java này là trình phân tích pointcut phổ quát.
+Checking with `Arrays.equals` fits this reflection example. A real pointcut language has its own syntax and matching rules; learn **its specification** rather than treating this Java snippet as a universal pointcut parser.
 
-### 6.1. Điều gì xảy ra nếu chỉ kiểm tra tên?
+### 6.1. What Happens If Only Name Is Checked?
 
-Nếu thay `selected` bằng:
+If `selected` is replaced with:
 
 ```java
 return method.getName().equals("submit");
 ```
 
-thì cả ba overload sẽ được chọn khi đi qua proxy. Trong ví dụ này có thêm hai dòng `[AUDIT]` tương ứng với `submit(Object)` và `submit(String, int)`. Tuy nhiên, lời gọi trực tiếp `new SubmissionService().submit("C")` vẫn **không đi qua proxy**. Hai vấn đề độc lập là:
+then all three overloads are selected when called through the proxy. In this example, two extra `[AUDIT]` lines appear corresponding to `submit(Object)` and `submit(String, int)`. However, the direct call `new SubmissionService().submit("C")` still **bypasses the proxy**. Two independent issues are:
 
-- **Pointcut quá rộng:** khớp nhầm overload.
-- **Đường can thiệp không bao phủ:** lời gọi bỏ qua proxy.
+- **Overly broad pointcut:** matches unintended overloads.
+- **Uncovered interception path:** calls bypass the proxy.
 
-Cần giải quyết từng vấn đề đúng nguyên nhân; việc làm pointcut hẹp không tự khắc phục đường bypass, và việc đưa mọi người gọi qua proxy không tự làm pointcut chính xác.
+Each problem must be solved at its root cause; narrowing the pointcut does not fix bypassed paths, and routing every caller through a proxy does not make a loose pointcut accurate.
 
-### 6.2. Bảo toàn hợp đồng khi advice chỉ quan sát
+### 6.2. Preserving Contracts When Advice Only Observes
 
-Ví dụ chỉ in một dòng trước khi chuyển lời gọi và chuyển tiếp kết quả. Khi reflection bọc lỗi đích trong `InvocationTargetException`, handler ném lại `getCause()` để giữ ngoại lệ gốc.
+The example prints only one line before forwarding the call and returning the result. When reflection wraps a target error inside `InvocationTargetException`, the handler rethrows `getCause()` to preserve the original exception.
 
-Trong hệ thống thật, advice theo dõi nên tránh:
+In real systems, monitoring advice should avoid:
 
-- Gọi `method.invoke` nhiều lần khi chưa thiết kế retry an toàn.
-- Thay kết quả trả về giữa các overload có hợp đồng khác nhau.
-- Chuyển đổi ngoại lệ thành thành công hoặc nuốt lỗi.
-- Ghi toàn bộ đối số nhạy cảm vào log.
-- Áp nhầm chính sách thử lại lên overload có tác dụng phụ khác với overload định áp dụng.
+- Calling `method.invoke` multiple times without a safe retry design.
+- Swapping return results across overloads with differing contracts.
+- Turning exceptions into success or swallowing errors.
+- Logging sensitive arguments in full.
+- Misapplying a retry policy onto an overload whose side effects differ from the intended overload.
 
-## 7. Nhiều kiểu khớp: kiểu khai báo, giá trị runtime và bối cảnh
+## 7. Multiple Matching Styles: Declared Type, Runtime Value, and Context
 
-“Phương thức nhận String” có thể được hiểu theo vài cách không tương đương:
+"A method accepting `String`" can be interpreted in several non-equivalent ways:
 
-| Cách hiểu | Điều kiện muốn kiểm tra | Trường hợp `submit(Object)` nhận `"A"` |
+| Interpretation | Condition to Check | Case `submit(Object)` Passed `"A"` |
 | --- | --- | --- |
-| **Chữ ký khai báo** | Tham số đầu khai báo `String` | Không khớp |
-| **Đối số runtime** | Giá trị được truyền thực tế là một `String` | Có thể khớp theo điều kiện runtime |
-| **Kiểu đối tượng đích** | Đối tượng nhận thuộc loại hoặc vai trò nhất định | Phụ thuộc đối tượng, không phụ thuộc riêng overload |
-| **Vị trí từ vựng** | Điểm gọi/phương thức nằm trong phần mã đã chỉ định | Phụ thuộc nơi chứa join point |
-| **Tên phương thức** | Tên là `submit` | Khớp nếu không thêm điều kiện tham số |
+| **Declared signature** | First parameter declared as `String` | No match |
+| **Runtime argument** | Value actually passed is a `String` | May match under runtime condition |
+| **Target object type** | Receiving object belongs to a certain kind or role | Depends on object, not specific overload |
+| **Lexical location** | Call site / method resides in specified code area | Depends on where join point sits |
+| **Method name** | Name is `submit` | Matches if no parameter condition added |
 
-Nhiều mô hình AOP phân biệt điều kiện dựa trên **chữ ký tĩnh** với điều kiện theo **đối số runtime**. Trong một ngôn ngữ pointcut cụ thể, cú pháp lấy/so khớp đối số có thể khác cú pháp chọn chữ ký phương thức. Nếu mục tiêu của bài là “chọn overload `submit(String)`”, hãy dựa vào chữ ký; dùng kiểu giá trị runtime làm tiêu chí sẽ chọn nhầm `submit(Object)` trong những lần người gọi đưa vào chuỗi.
+Many AOP models distinguish conditions based on **static signature** from conditions on **runtime arguments**. In a concrete pointcut language, syntax for binding/matching arguments may differ from syntax for selecting method signatures. If the lesson goal is "select the `submit(String)` overload," rely on the signature; using runtime value types as the criterion will mistakenly select `submit(Object)` whenever a caller passes a string.
 
-### 7.1. Kiểu tham số khai báo và kiểu trả về
+### 7.1. Declared Parameter Types vs. Return Type
 
-Không phải mọi mẫu phương thức đều chỉ quan tâm danh sách tham số. Một pointcut có thể thêm điều kiện kiểu trả về, phạm vi truy cập, annotation, kiểu khai báo và nhiều thuộc tính khác tùy công cụ.
+Not all method patterns care only about parameter lists. A pointcut can add conditions on return type, visibility, annotations, declaring type, and other properties depending on the tool.
 
-Cần nhớ hai câu khác nhau:
+Keep two distinct facts in mind:
 
-- **Java phân biệt các overload hợp lệ bằng danh sách tham số**, không thể chỉ đổi kiểu trả về để khai báo thêm overload.
-- **Một biểu thức pointcut có thể dùng kiểu trả về như một điều kiện lọc bổ sung** nếu mô hình AOP hỗ trợ.
+- **Java distinguishes valid overloads by parameter list**; you cannot declare another overload solely by changing the return type.
+- **A pointcut expression can still use return type as an extra filter** if supported by the AOP model.
 
-Không nên vì kiểu trả về không phân biệt overload mà kết luận nó vô nghĩa đối với mọi pointcut.
+Do not conclude that return types are meaningless to every pointcut merely because they do not distinguish Java overloads.
 
-### 7.2. Tham số được khai báo ở giao diện hay lớp hiện thực
+### 7.2. Parameters Declared on Interface vs. Implementation Class
 
-Trong ví dụ proxy, đối tượng `Method` được handler nhận thường mô tả phương thức giao diện được gọi. Khi làm việc với weaving tại điểm thực thi lớp đích, join point có thể gắn với phương thức khai báo hoặc hiện thực ở một lớp khác.
+In the proxy example, the `Method` passed to the handler normally describes the called interface method. When working with weaving at target execution sites, the join point may attach to a method declared or implemented in another class.
 
-Nếu công cụ chọn theo `declaring type`, `target type`, kiểu cha hoặc kiểu của đối tượng runtime, tập điểm sẽ khác nhau khi có lớp con, giao diện, nhiều cấp kế thừa hoặc proxy. Cần thử các lớp hiện thực thực tế và ghi rõ **đang khớp theo kiểu nào**.
+If a tool selects by `declaring type`, `target type`, superclass, or runtime object type, the point set varies across subclasses, interfaces, multi-level inheritance, and proxies. Test actual implementing classes and document **which type is being matched**.
 
-## 8. Method call và method execution: chọn overload ở điểm nào?
+## 8. Method Call and Method Execution: Where Is the Overload Selected?
 
-Giả sử:
+Suppose:
 
 ```java
 class Receiver {
@@ -384,54 +384,54 @@ class Receiver {
 }
 ```
 
-Một đoạn mã phía người gọi thực hiện:
+Caller-side code performs:
 
 ```java
 Receiver receiver = new Receiver();
 Object input = "A";
-receiver.process(input); // Chọn chữ ký process(Object).
+receiver.process(input); // Selects process(Object) signature.
 ```
 
-Đây là **đoạn minh họa**.
+This is an **illustrative snippet**.
 
-Trong một mô hình AOP hỗ trợ cả hai:
+In an AOP model supporting both:
 
-- **Method call join point:** điểm lời gọi ở phía mã của người gọi. Có thể lọc theo nơi phát sinh lời gọi, chữ ký được chọn và các điều kiện khác.
-- **Method execution join point:** điểm thực thi phương thức ở phía đích. Có thể lọc theo kiểu/thành viên được thực thi và phạm vi mã đích.
+- **Method call join point:** the call point on the caller's code side. Can filter by call origin, chosen signature, and other conditions.
+- **Method execution join point:** the method execution point on the target side. Can filter by executing type/member and target code scope.
 
-Trong ví dụ, lời gọi mang chữ ký `process(Object)`, bất kể `input` đang giữ đối tượng `String`. Nếu lớp con override `process(Object)`, dispatch động có thể chuyển tới hiện thực lớp con. Điều kiện pointcut tại phía call và execution vì thế **không nhất thiết tương đương**, nhất là khi xét cả nơi gọi, nơi khai báo, kế thừa và nhiều lớp hiện thực.
+In the example, the call carries signature `process(Object)`, regardless of `input` holding a `String` object. If a subclass overrides `process(Object)`, dynamic dispatch can route to the subclass implementation. Pointcut conditions on the call side and execution side are therefore **not necessarily equivalent**, especially when considering call origin, declaration site, inheritance, and multiple implementations.
 
-Một cơ chế dựa trên proxy có thể chỉ nhìn thấy cuộc gọi qua đối tượng đại diện. Một cơ chế weaving trực tiếp vào mã lớp có thể hỗ trợ loại join point khác. Không suy ra mọi kiểu advice đều có thể được cài theo cùng một cách.
+A proxy-based mechanism may observe only calls passing through the proxy. A mechanism weaving directly into class bytecode may support other join point kinds. Do not assume all advice styles install in the same way.
 
-### 8.1. Tránh nhầm lời gọi nội bộ
+### 8.1. Avoid Misunderstanding Internal Self-Calls
 
-Khi một phương thức của chính đối tượng gọi `this.process("A")`, compiler vẫn chọn overload dựa trên kiểu biểu thức. Nhưng với proxy bao quanh bên ngoài đối tượng, đường gọi nội bộ này thường **không quay lại proxy**; nó có thể bỏ qua advice dù chữ ký `process(String)` hoàn toàn khớp.
+When a method of the same object calls `this.process("A")`, the compiler still chooses the overload based on expression types. Yet with a proxy wrapping the outside of the object, this internal path usually **does not route back through the proxy**; it may skip advice even though the `process(String)` signature matches completely.
 
-Vấn đề ở đây là **phạm vi có hiệu lực**, không phải cách giải overload. Nếu cần can thiệp lời gọi nội bộ, phải chọn cơ chế có join point phù hợp hoặc đưa chính sách vào ranh giới rõ ràng mà mọi đường đều đi qua.
+The issue here is **effective scope**, not overload resolution. If internal calls must be intercepted, pick a mechanism with suitable join points or place the policy at a clear boundary that all paths traverse.
 
-## 9. Varargs: một nguồn khớp quá rộng
+## 9. Varargs: A Source of Overly Broad Matches
 
-Java cho phép tham số biến độ dài:
+Java allows variable-length parameters:
 
 ```java
 void send(String... messages) { }
 ```
 
-Ở mức khai báo JVM/reflection, varargs được biểu diễn qua **tham số mảng** (trường hợp này là `String[]`) kèm metadata varargs. Một lời gọi như `send("A", "B")` là cách gọi thuận tiện do compiler xử lý; nó không có nghĩa runtime có một overload hai tham số `String, String`.
+At the JVM/reflection declaration level, varargs is represented as an **array parameter** (`String[]` in this case) accompanied by varargs metadata. A call like `send("A", "B")` is compiler sugar at the call site; it does not mean runtime has a two-parameter `String, String` overload.
 
-Nếu có thêm `send(String)`, một lời gọi `send("A")` thông thường sẽ ưu tiên overload cố định phù hợp trong quá trình giải overload; còn `send("A", "B")` dùng varargs.
+If `send(String)` also exists, an ordinary call `send("A")` will prefer the fixed-arity overload during overload resolution, while `send("A", "B")` uses varargs.
 
-Đối với pointcut:
+For pointcuts:
 
-- **Chữ ký varargs** có dạng tham số mảng tại mức method descriptor.
-- **Số đối số viết tại điểm gọi** có thể khác số tham số được khai báo của phương thức.
-- Một wildcard cho danh sách tham số có thể chọn cả `send(String)` và `send(String...)` dù hai API có ý nghĩa khác nhau.
+- **A varargs signature** appears as an array parameter at the method-descriptor level.
+- **The argument count written at a call site** can differ from the method's declared parameter count.
+- A wildcard for parameter lists can match both `send(String)` and `send(String...)` even when the two APIs have different meanings.
 
-Nếu cần chính xác, phải tìm hiểu công cụ dùng ngữ nghĩa varargs ở cấp nguồn hay chữ ký bytecode, rồi kiểm thử cách biểu thức khớp phương thức tương ứng.
+When precision is needed, check whether the tool uses source-level varargs semantics or bytecode descriptors, and test how expressions match the corresponding methods.
 
-## 10. Generics, type erasure và bridge methods
+## 10. Generics, Type Erasure, and Bridge Methods
 
-Java thực hiện **xóa kiểu tổng quát (type erasure)** khi biên dịch phần lớn thông tin kiểu generic. Ví dụ:
+Java performs **type erasure** during compilation for most generic type information. For example:
 
 ```java
 interface Handler<T> {
@@ -446,48 +446,48 @@ class TextHandler implements Handler<String> {
 }
 ```
 
-Đây là đoạn minh họa. Tại cấp bytecode, sự tương thích giữa phương thức generic của giao diện và phương thức chuyên biệt của lớp hiện thực có thể khiến compiler tạo **bridge method** tổng hợp để giữ ngữ nghĩa đa hình sau xóa kiểu.
+This is an illustrative snippet. At the bytecode level, compatibility between the interface's generic method and the implementing class's specialized method can cause the compiler to generate a synthetic **bridge method** to preserve polymorphic semantics after erasure.
 
-Hệ quả với AOP:
+Consequences for AOP:
 
-1. Trong mã nguồn, bạn thấy `handle(String)`, nhưng reflection hoặc một bộ weaving ở bytecode có thể nhìn thấy **thêm phương thức tổng hợp/cầu nối** liên quan `handle(Object)`, tùy hiện thực và điểm đang quan sát.
-2. Một pointcut chỉ lọc tên `handle` hoặc chọn quá rộng theo kiểu tham số có thể ghi nhận không đúng số lần nếu cơ chế chọn cả đường cầu nối và hiện thực.
-3. Một số công cụ có xử lý đặc biệt cho bridge/synthetic methods; một số biểu lộ chúng như các điểm thực thi riêng. **Không có quy tắc chung rằng một lời gọi chắc chắn tạo hai lần advice.**
+1. In source code you see `handle(String)`, yet reflection or a bytecode weaver may see **an additional synthetic/bridge method** associated with `handle(Object)`, depending on implementation and observation point.
+2. A pointcut filtering solely by name `handle` or too broadly by parameter types may record an inaccurate count if the mechanism selects both bridge and implementation paths.
+3. Some tools handle bridge/synthetic methods specially; some expose them as separate execution points. **There is no universal rule that a single call always triggers advice twice.**
 
-Khi dùng reflection để kiểm tra, `Method.isBridge()` và `Method.isSynthetic()` giúp nhận diện một số phương thức do compiler sinh. Nhưng quyết định bỏ chúng khỏi pointcut vẫn phải xét ngữ nghĩa cần theo dõi và khả năng của cơ chế đang dùng.
+When inspecting with reflection, `Method.isBridge()` and `Method.isSynthetic()` help identify certain compiler-generated methods. Still, deciding whether to exclude them from a pointcut depends on the semantics to monitor and the capabilities of the mechanism in use.
 
-### 10.1. Không overload các kiểu generic chỉ khác tham số kiểu bị xóa giống nhau
+### 10.1. Cannot Overload Generic Types Whose Erased Parameter Types Match
 
-Hai khai báo như:
+Two declarations like:
 
 ```java
 void inspect(java.util.List<String> values) { }
-void inspect(java.util.List<Integer> values) { } // Không hợp lệ: cùng erasure.
+void inspect(java.util.List<Integer> values) { } // Invalid: same erasure.
 ```
 
-không thể cùng xuất hiện như hai overload trong một lớp Java. Cả hai xóa kiểu thành danh sách tham số tương đương `List` ở cấp JVM. Một pointcut cũng không thể dựa vào một overload không tồn tại trong chương trình hợp lệ.
+cannot coexist as two overloads in a single Java class. Both erase to parameter lists equivalent to `List` at the JVM level. A pointcut likewise cannot rely on an overload that cannot exist in a valid program.
 
-Nếu chương trình thực sự có các overload mang danh sách tham số bytecode khác nhau, phải chọn đúng chữ ký sau khi cân nhắc quá trình biên dịch và các phương thức do compiler tạo.
+When a program truly has overloads with different bytecode parameter lists, select the right signature after accounting for compilation and compiler-generated methods.
 
-## 11. Kế thừa, ghi đè và nhiều kiểu điểm nhận
+## 11. Inheritance, Overriding, and Multiple Receiver Types
 
-Một phương thức có thể được kế thừa không cần khai báo lại. Ví dụ lớp con kế thừa `process(String)` từ lớp cha, nhưng tự ghi đè `process(Object)`. Người đọc chỉ nhìn lớp con có thể bỏ sót overload được kế thừa.
+A method can be inherited without redeclaration. For example, a subclass inherits `process(String)` from its superclass while overriding `process(Object)` itself. A reader inspecting only the subclass can miss inherited overloads.
 
-Ngoài ra, nếu interface khai báo `submit(String)` và lớp hiện thực cung cấp cùng chữ ký, pointcut theo **phạm vi interface**, **kiểu lớp hiện thực** hay **vị trí từ vựng của mã** có thể khớp khác nhau tùy loại join point.
+Furthermore, if an interface declares `submit(String)` and an implementing class provides the same signature, pointcuts scoped by **interface**, **implementing class type**, or **lexical code location** can match differently depending on join point kind.
 
-Khi đánh giá:
+When evaluating:
 
-- Xác định tập phương thức mà Java coi là khả dụng trên **kiểu biên dịch của biến nhận**.
-- Xác định chữ ký được chọn cho từng lời gọi.
-- Xác định phương thức đích thực sự được dispatch.
-- Xác định loại join point mà công nghệ hỗ trợ và vị trí đoạn mã được weaving.
-- Xác nhận lời gọi đi qua cơ chế AOP cần thiết.
+- Identify the set of methods Java treats as accessible on the **compile-time type of the receiver variable**.
+- Identify the signature selected for each call.
+- Identify the actual target method dispatched.
+- Identify which join point kinds the technology supports and where code is woven.
+- Confirm calls pass through the necessary AOP mechanism.
 
-Một ứng dụng có nhiều lớp con, lớp trang trí hoặc proxy càng cần kiểm tra những đường này. **Tên phương thức + tên lớp hiển thị** không đủ chứng minh advice khớp đúng overload.
+Applications with many subclasses, decorators, or proxies need these path checks even more. **Method name + visible class name** is not enough to prove advice matches the right overload.
 
-## 12. Overload và annotation
+## 12. Overloads and Annotations
 
-Một số hệ thống tổ chức chính sách theo annotation đặt trên phương thức. Đây là cách mô tả ý định áp một chính sách:
+Some systems organize policies using annotations placed on methods. This is a way of expressing intent to apply a policy:
 
 ```java
 import java.lang.annotation.*;
@@ -504,183 +504,183 @@ class TransferPort {
 }
 ```
 
-Đây là đoạn **minh họa**, không phải ví dụ đầy đủ về weaving. Annotation `@Observed` chỉ được đặt trên `transfer(String)`; overload hai tham số không tự mang annotation đó.
+This is an **illustrative** snippet, not a full weaving example. The `@Observed` annotation sits only on `transfer(String)`; the two-parameter overload does not automatically inherit that annotation.
 
-Nếu một pointcut chọn theo annotation phương thức, cần kiểm tra **annotation có được lấy từ phương thức khai báo trên interface, từ lớp hiện thực hay theo một quy tắc tìm kiếm khác**. Không thể mặc định annotation ở một overload, interface hoặc lớp cha tự áp sang overload khác.
+If a pointcut selects by method annotation, check **whether annotations are read from interface declarations, implementing classes, or another lookup rule**. You cannot assume an annotation on one overload, interface, or superclass automatically applies to another overload.
 
-Annotation có thể khiến phạm vi dễ đọc hơn, nhưng vẫn phải kiểm tra cơ chế thực thi và các đường gọi bỏ qua proxy hoặc chưa được weaving.
+Annotations can make scope easier to read, yet you still must verify the execution mechanism and call paths that bypass proxies or remain unwoven.
 
-## 13. Dựng một pointcut an toàn theo từng bước
+## 13. Building a Safe Pointcut Step by Step
 
-### Bước 1 — Viết yêu cầu ở mức nghiệp vụ
+### Step 1 — State the Requirement at the Business Level
 
-Ví dụ: “Ghi sự kiện kiểm toán khi thực thi `approve(String id)` của cổng phê duyệt, không ghi `approve(String id, boolean force)` và không ghi những phương thức cùng tên trong báo cáo.”
+Example: "Record an audit event when executing `approve(String id)` on the approval port; do not record `approve(String id, boolean force)` and do not record same-named methods in reporting."
 
-Đây là yêu cầu cụ thể hơn “ghi mọi lời gọi `approve`”.
+This is more specific than "log all calls to `approve`."
 
-### Bước 2 — Liệt kê các overload có liên quan
+### Step 2 — List Relevant Overloads
 
-Bảng mẫu:
+Sample table:
 
-| Phương thức | Có áp dụng? | Lý do |
+| Method | Apply? | Reason |
 | --- | --- | --- |
-| `ApprovalPort.approve(String)` | Có | Đúng thao tác cốt lõi cần kiểm toán |
-| `ApprovalPort.approve(String, boolean)` | Không | Đường thao tác đặc biệt, chính sách khác |
-| `ApprovalPort.approve(Object)` | Không | Cổng chung khác hợp đồng |
-| `ReportPort.approve(String)` | Không | Trùng tên nhưng khác thành phần |
-| `ApprovalPort.approve(Integer)` | Không | Khác kiểu khai báo |
+| `ApprovalPort.approve(String)` | Yes | Exact core operation needing audit |
+| `ApprovalPort.approve(String, boolean)` | No | Special operation path, different policy |
+| `ApprovalPort.approve(Object)` | No | Generic port with different contract |
+| `ReportPort.approve(String)` | No | Same name, different component |
+| `ApprovalPort.approve(Integer)` | No | Different declared type |
 
-Nếu yêu cầu thật sự là “mọi thao tác phê duyệt đều phải được kiểm toán”, danh sách **phải được mở rộng có chủ đích**, không thu hẹp tùy tiện để giảm log.
+If the true requirement is "every approval operation must be audited," the list **must be expanded intentionally**, not narrowed arbitrarily to cut down logs.
 
-### Bước 3 — Chọn loại join point
+### Step 3 — Choose the Join Point Kind
 
-Bạn cần quan sát **phương thức thực thi** hay **điểm gọi**? Nếu công nghệ chỉ chặn phương thức qua proxy, bạn có chấp nhận mọi người gọi phải dùng proxy không? Nếu muốn can thiệp ở call join point trong một package của người gọi, công cụ có hỗ trợ loại điểm đó không?
+Do you need to observe **method execution** or **call site**? If the technology intercepts only via proxies, can you ensure all callers use the proxy? If you want to intercept call join points in a caller package, does the tool support that point kind?
 
-Đây là lựa chọn về cơ chế, không thể tự giải bằng wildcard.
+This is a mechanism choice that wildcards cannot solve on their own.
 
-### Bước 4 — Chọn bộ lọc hẹp
+### Step 4 — Choose a Narrow Filter
 
-Kết hợp loại join point, phạm vi kiểu, tên, số và thứ tự kiểu tham số. Chỉ sử dụng wildcard ở những chiều được phép mở rộng. Nếu lọc theo annotation hoặc interface, vẫn cần xác minh overload và kiểu runtime.
+Combine join point kind, type scope, name, parameter count, and parameter types in order. Use wildcards only along dimensions permitted to widen. Even when filtering by annotation or interface, still verify overloads and runtime types.
 
-### Bước 5 — Thêm loại trừ có lý do
+### Step 5 — Add Reasoned Exclusions
 
-Loại trừ mã của chính khía cạnh, các bộ giám sát nội bộ hoặc các thành phần phụ trợ không cần chính sách. Nhưng tránh dùng pointcut “mọi thứ” rồi loại trừ không ngừng; một điều kiện bao gồm nhỏ và rõ ràng thường dễ kiểm toán hơn.
+Exclude the aspect's own code, internal monitors, or auxiliary components outside the policy. Avoid starting from "everything" and adding endless exclusions; a small, clear inclusion condition is usually easier to audit.
 
-### Bước 6 — Kiểm thử khớp và không khớp
+### Step 6 — Test Matching and Non-Matching Cases
 
-Không chỉ thử trường hợp `approve("A")` có advice. Phải chứng minh `approve("A", true)`, `approve((Object) "A")`, phương thức trùng tên lớp khác và đường bypass **không được áp nhầm**, trừ khi yêu cầu thiết kế ghi khác.
+Do not test only that `approve("A")` gets advice. Prove that `approve("A", true)`, `approve((Object) "A")`, same-named methods on other classes, and bypass paths **are not mistakenly intercepted**, unless design requires otherwise.
 
-### Bước 7 — Kiểm tra kết quả và tác dụng phụ
+### Step 7 — Check Return Values and Side Effects
 
-Một bộ lọc đúng vẫn có thể làm sai hành vi nếu advice chặn lời gọi, thay tham số hoặc thực thi tác vụ nhiều lần. Với chính sách chỉ quan sát, chuyển tiếp kết quả và lỗi gốc thường là lựa chọn phù hợp. Với chính sách bảo mật hoặc giao dịch, cần xác minh tất cả đường truy cập bắt buộc được bao phủ.
+Even a sound filter can break behavior if advice blocks calls, modifies arguments, or runs tasks multiple times. For purely observational policies, forwarding original return values and errors is usually appropriate. For security or transactional policies, verify every mandatory access path is covered.
 
-## 14. Những lỗi rất thường gặp
+## 14. Very Common Mistakes
 
-| Sai lầm | Vì sao sai | Cách sửa |
+| Mistake | Why It Is Wrong | Fix |
 | --- | --- | --- |
-| Chỉ lọc tên phương thức | Mọi overload cùng tên có thể bị chọn | Lọc đủ danh sách kiểu tham số và phạm vi kiểu |
-| Dùng wildcard `..` vô điều kiện | Khớp bất kỳ số và kiểu tham số trong mô hình có cú pháp đó | Chỉ dùng khi chủ ý bao gồm mọi overload |
-| Dựa vào `args[0] instanceof String` để chọn `submit(String)` | `submit(Object)` vẫn có thể nhận đối tượng String | Chọn theo chữ ký khai báo |
-| Coi `null` là một overload riêng | `null` không mang kiểu phương thức độc lập | Phân tích quy tắc compiler và ép kiểu rõ khi cần |
-| Xem `int` và `Integer` là một chữ ký | Đây là hai kiểu khác nhau | Xác minh primitive/boxed và thứ tự tham số |
-| Xem varargs là mọi số tham số của method descriptor | Varargs được biểu diễn dạng mảng | Kiểm tra chữ ký thực và cách công cụ xử lý varargs |
-| Bỏ qua generic erasure và bridge methods | Bytecode có thể có phương thức tổng hợp | Kiểm tra phương thức thực và ngữ nghĩa công cụ |
-| Nhầm overload với override | Chọn chữ ký và chọn hiện thực là hai giai đoạn | Kiểm tra kiểu biểu thức người gọi, kiểu runtime và join point |
-| Chỉ test overload được chọn | Không phát hiện trường hợp bị khớp ngoài ý muốn | Viết ca âm cho các overload còn lại |
-| Tin rằng khớp pointcut là advice chắc chắn chạy | Proxy/bytecode weaving có phạm vi riêng | Kiểm tra lời gọi thực tế và artifact đã kết hợp |
-| Dùng chính sách retry chung cho mọi overload | Có thể thử lại thao tác có tác dụng phụ không an toàn | Phân loại hợp đồng và idempotency riêng |
+| Filtering only by method name | Every overload sharing the name can be selected | Filter full parameter type list and type scope |
+| Using `..` wildcard unconditionally | Matches any parameter count and types in models with that syntax | Use only when intentionally including all overloads |
+| Relying on `args[0] instanceof String` to pick `submit(String)` | `submit(Object)` can still receive a `String` object | Select by declared signature |
+| Treating `null` as a distinct overload | `null` carries no independent method type | Analyze compiler rules and cast explicitly when needed |
+| Treating `int` and `Integer` as one signature | They are two distinct types | Verify primitive/boxed types and parameter order |
+| Treating varargs as arbitrary parameter counts in method descriptors | Varargs are represented as arrays | Check real signature and how the tool handles varargs |
+| Ignoring generic erasure and bridge methods | Bytecode may contain synthetic methods | Inspect actual methods and tool semantics |
+| Confusing overloading with overriding | Signature selection and implementation selection are two stages | Check caller expression types, runtime type, and join point |
+| Testing only the selected overload | Unintended matches go undetected | Write negative tests for remaining overloads |
+| Believing a pointcut match guarantees advice runs | Proxies/bytecode weaving have their own scope | Test real calls and woven artifacts |
+| Applying a shared retry policy across all overloads | May retry operations with unsafe side effects | Classify contracts and idempotency separately |
 
-## 15. Kiểm thử pointcut: ma trận khẳng định dương và âm
+## 15. Testing Pointcuts: Positive and Negative Assertion Matrix
 
-Một bộ test hữu ích phải kiểm tra **chính sách áp đúng nơi** và **không áp ngoài nơi**.
+A useful test suite verifies both that **the policy applies in the right places** and **does not apply outside them**.
 
-| Ca | Kỳ vọng nếu chỉ chọn `submit(String)` |
+| Case | Expected If Selecting Only `submit(String)` |
 | --- | --- |
-| `submit("A")` | Có advice |
-| `submit((Object) "A")` | Không có advice |
-| `submit("A", 2)` | Không có advice |
-| `submit(null)` khi chỉ tồn tại overload `String` và `Object` | Có advice vì chọn `String` |
-| `submit((Object) null)` | Không có advice |
-| `ReportService.submit(String)` ngoài phạm vi kiểu | Không có advice |
-| Gọi thẳng đối tượng gốc khi cơ chế là proxy | Không có advice qua proxy, cần ghi nhận giới hạn |
-| Lời gọi `this.submit("A")` từ bên trong đối tượng đích khi chỉ có proxy ngoài | Thường không đi qua proxy, cần kiểm tra |
-| Lớp con override `submit(String)` | Kiểm tra ngữ nghĩa của join point và cơ chế triển khai |
-| Điều kiện aspect động hoặc class được tải lại | Xác minh pointcut và đường can thiệp vẫn đúng |
+| `submit("A")` | Advice runs |
+| `submit((Object) "A")` | No advice |
+| `submit("A", 2)` | No advice |
+| `submit(null)` when only `String` and `Object` overloads exist | Advice runs because `String` is chosen |
+| `submit((Object) null)` | No advice |
+| `ReportService.submit(String)` outside type scope | No advice |
+| Direct call to raw target under a proxy mechanism | No proxy advice; document limitation |
+| `this.submit("A")` call inside target with only an outer proxy | Usually bypasses proxy; verify |
+| Subclass overriding `submit(String)` | Check join point semantics and implementation mechanism |
+| Dynamic aspect conditions or reloaded classes | Verify pointcut and interception path remain accurate |
 
-Một số ca kiểm thử cũng cần kiểm chứng **giá trị trả về, ngoại lệ** và số lần thực thi tác vụ đích, bởi “có advice” không đủ chứng minh chính sách không gây tác dụng phụ.
+Some test cases must also verify **return values, exceptions**, and target invocation counts, because "advice ran" does not prove the policy introduces no side effects.
 
-### 15.1. Nếu xuất hiện log ở overload ngoài phạm vi
+### 15.1. If Logs Appear on an Out-of-Scope Overload
 
-Chẩn đoán theo thứ tự:
+Diagnose in order:
 
-1. Chụp chữ ký phương thức thực sự được gọi bằng cách kiểm tra tên, kiểu tham số và kiểu khai báo; không chỉ đọc loại dữ liệu runtime.
-2. Kiểm tra wildcard trong pointcut: có phải đã chọn danh sách tham số tùy ý?
-3. Kiểm tra điều kiện lọc theo `args`, kiểu đích hoặc annotation có mở rộng tập khớp hơn dự kiến?
-4. Kiểm tra khác biệt giữa overload và override, kể cả phương thức kế thừa.
-5. Kiểm tra có nhiều aspect hoặc hai lớp proxy cùng can thiệp không.
-6. Kiểm tra bridge/synthetic methods và quá trình chuyển tiếp lời gọi nếu công nghệ liên quan.
-7. Sửa lại quy tắc, sau đó kiểm thử **cả những phương thức không được chọn**.
+1. Capture the actual method signature called by inspecting name, parameter types, and declaring type; do not look only at runtime data types.
+2. Check wildcards in the pointcut: did it select an arbitrary parameter list?
+3. Check whether `args`, target type, or annotation filters widened the matched set beyond intent.
+4. Check the difference between overloading and overriding, including inherited methods.
+5. Check whether multiple aspects or two proxy layers intercept together.
+6. Check bridge/synthetic methods and call forwarding if relevant to the technology.
+7. Fix the rule, then test **methods that must not be selected** as well.
 
-### 15.2. Nếu thiếu log ở overload đúng chữ ký
+### 15.2. If Logs Are Missing on the Right Signature Overload
 
-Đừng lập tức thêm wildcard. Trước tiên hãy kiểm tra:
+Do not immediately add a wildcard. Check first:
 
-- Lời gọi có thực sự chọn chữ ký mong đợi ở thời điểm biên dịch?
-- Loại join point được yêu cầu có được công nghệ hỗ trợ?
-- Phương thức được gọi qua proxy hay trực tiếp đối tượng gốc?
-- Lớp chứa điểm thực thi có nằm trong phạm vi weaving không?
-- Phương thức có thuộc kiểu/gói/annotation mà bộ lọc thực sự dùng không?
-- Có lời gọi nội bộ, đường phản chiếu hoặc lớp khác đang được sử dụng không?
-- Advice trước đó có chặn chuỗi, đổi luồng thực thi hoặc ném lỗi không?
+- Did the call actually select the expected signature at compile time?
+- Is the requested join point kind supported by the technology?
+- Was the method called via proxy or directly on the raw target?
+- Is the class containing the execution point inside weaving scope?
+- Does the method belong to the type/package/annotation the filter actually inspects?
+- Are internal self-calls, reflection paths, or another class being used?
+- Did an earlier advice short-circuit the chain, alter execution flow, or throw an error?
 
-Việc nới rộng pointcut có thể che giấu nguyên nhân thiếu hiệu lực và tạo thêm các kết quả khớp ngoài ý muốn.
+Widening the pointcut can mask why interception failed and introduce unintended matches.
 
-## 16. Tình huống nâng cao: khi thay đổi API làm pointcut đổi nghĩa
+## 16. Advanced Scenario: When API Changes Alter Pointcut Meaning
 
-Giả sử lúc đầu có `save(String id)`. Một phiên bản sau bổ sung `save(String id, boolean overwrite)`. Nếu pointcut cũ là “mọi `save(..)`”, chính sách lập tức có thể áp thêm phương thức mới mà không ai chủ động sửa pointcut. Đây là **thay đổi phạm vi do phát triển API**, dù bản thân aspect không đổi.
+Suppose initially there is only `save(String id)`. A later version adds `save(String id, boolean overwrite)`. If the old pointcut was "all `save(..)`," the policy immediately starts applying to the new method without anyone deliberately editing the pointcut. This is a **scope shift caused by API evolution**, even though the aspect itself did not change.
 
-Ngược lại, nếu pointcut chọn chính xác `save(String)`, phiên bản mới không tự được kiểm toán. Nếu tất cả hành vi ghi dữ liệu bắt buộc phải có kiểm toán, cần đánh giá lại yêu cầu, cập nhật chính sách có chủ đích và bổ sung kiểm thử.
+Conversely, if the pointcut selected `save(String)` strictly, the new version is not audited automatically. If every data-write operation must be audited, re-evaluate requirements, update the policy intentionally, and add tests.
 
-Vì thế, khi thêm overload hãy hỏi:
+Therefore, when adding an overload, ask:
 
-- Overload mới có cùng hợp đồng về bảo mật, đo lường, kiểm toán, timeout và retry không?
-- Nó có cùng ranh giới thành công/thất bại và khả năng thực thi lặp không?
-- Pointcut hiện tại mở rộng tự động hay cần cập nhật? Sự mở rộng ấy có đúng chính sách không?
-- Có ca kiểm thử nào bảo vệ danh sách những phương thức phải/không được can thiệp không?
+- Does the new overload share the same contract for security, metrics, auditing, timeouts, and retries?
+- Does it have the same success/failure boundaries and repeatability?
+- Does the existing pointcut expand automatically or require updating? Does that expansion match policy?
+- Are there tests guarding the list of methods that must/must not be intercepted?
 
-Một **pointcut hẹp** giúp giảm khớp nhầm nhưng không tự bảo đảm đầy đủ chính sách khi hệ thống phát triển. Cần quản lý phạm vi AOP như một phần của hợp đồng API.
+A **narrow pointcut** reduces accidental matches, yet does not automatically keep policy complete as the system evolves. Manage AOP scope as part of the API contract.
 
-## 17. Bài tập vận dụng
+## 17. Practice Exercises
 
-### Bài 1 — Dự đoán overload Java
+### Exercise 1 — Predict Java Overload Resolution
 
-Cho:
+Given:
 
 ```java
 void print(String value);
 void print(Object value);
 ```
 
-Phân tích `print("x")`, `print((Object) "x")`, `print(null)` và `Object x = "x"; print(x)`. Phương thức nào được chọn?
+Analyze `print("x")`, `print((Object) "x")`, `print(null)`, and `Object x = "x"; print(x)`. Which method is selected?
 
-**Đáp án:** Lần lượt `print(String)`, `print(Object)`, `print(String)`, `print(Object)`. Kiểu của biểu thức khi biên dịch quan trọng hơn kiểu runtime của đối tượng đang nằm trong biến `Object`.
+**Answer:** `print(String)`, `print(Object)`, `print(String)`, and `print(Object)` respectively. Compile-time expression type matters more than the runtime type of the object held in an `Object` variable.
 
-### Bài 2 — Kiểm tra pointcut quá rộng
+### Exercise 2 — Check an Overly Broad Pointcut
 
-Một lớp có `charge(String)`, `charge(String, int)`, `charge(Object)`. Pointcut chọn mọi phương thức tên `charge` với danh sách tham số bất kỳ. Yêu cầu chỉ ghi log phiên bản một `String`. Điều gì sai và nên sửa thế nào?
+A class has `charge(String)`, `charge(String, int)`, and `charge(Object)`. A pointcut selects every method named `charge` with any parameter list. The requirement is to log only the single `String` version. What is wrong and how should it be fixed?
 
-**Đáp án:** Pointcut quá rộng vì nó chọn cả hai overload không mong muốn. Cần thêm điều kiện khớp đúng kiểu khai báo, số lượng và thứ tự tham số, giới hạn kiểu/lớp và kiểm thử âm cho hai overload còn lại.
+**Answer:** The pointcut is too broad because it selects both unwanted overloads. Add conditions matching exact declared types, parameter count and order, type/class bounds, and negative tests for the other two overloads.
 
-### Bài 3 — Kiểu runtime đánh lừa
+### Exercise 3 — Misleading Runtime Type
 
-Một bộ lọc kiểm tra `args[0] instanceof String`. Người gọi thực thi `send((Object) "A")`. Nếu lớp có cả `send(String)` và `send(Object)`, bộ lọc có đảm bảo chỉ chọn `send(String)` không?
+A filter checks `args[0] instanceof String`. A caller executes `send((Object) "A")`. If the class has both `send(String)` and `send(Object)`, does the filter guarantee selecting only `send(String)`?
 
-**Đáp án:** Không. Lời gọi được giải thành `send(Object)` nhưng đối số runtime là `String`, nên phép `instanceof` có thể đúng. Cần chọn theo chữ ký khai báo nếu mục tiêu là overload `String`.
+**Answer:** No. The call resolves to `send(Object)`, yet the runtime argument is a `String`, so `instanceof` can evaluate to true. Select by declared signature if the goal is the `String` overload.
 
-### Bài 4 — `null` và mơ hồ
+### Exercise 4 — `null` and Ambiguity
 
-Một lớp có `verify(String)` và `verify(Integer)`. Vì sao `verify(null)` không biên dịch? Làm thế nào để chọn một overload xác định?
+A class has `verify(String)` and `verify(Integer)`. Why does `verify(null)` fail to compile? How do you select a definite overload?
 
-**Đáp án:** Hai kiểu không có quan hệ cụ thể hơn nhau nên lời gọi mơ hồ. Ép kiểu `(String) null` hoặc `(Integer) null` tại điểm gọi sẽ chọn một chữ ký cụ thể.
+**Answer:** Neither type is more specific than the other, making the call ambiguous. Casting `(String) null` or `(Integer) null` at the call site selects a specific signature.
 
-### Bài 5 — Kế thừa và bridge
+### Exercise 5 — Inheritance and Bridges
 
-Một lớp triển khai `Handler<String>` và override `handle(String)`. Bộ đo ở cấp bytecode phát hiện hai phương thức có tên `handle`, một phương thức cầu nối. Có nên khẳng định ngay hai lần advice tương ứng mỗi lần gọi không?
+A class implements `Handler<String>` and overrides `handle(String)`. A bytecode-level probe detects two methods named `handle`, one of them a bridge method. Should you immediately conclude advice fires twice per call?
 
-**Đáp án:** Không. Cần kiểm tra phương thức nào là bridge/synthetic, kiểu join point, cơ chế weaving và đường gọi thực tế. Một số cơ chế xử lý/loại trừ bridge khác nhau; không có kết luận phổ quát chỉ từ số phương thức reflection nhìn thấy.
+**Answer:** No. Inspect which method is bridge/synthetic, the join point kind, weaving mechanism, and actual call path. Mechanisms handle/exclude bridges differently; there is no universal conclusion solely from reflection method counts.
 
-### Bài 6 — Bảo toàn hợp đồng
+### Exercise 6 — Preserving Contracts
 
-Một advice được áp nhầm `transfer(Account, int)` và tự retry khi timeout, trong khi chính sách dự kiến chỉ áp `transfer(String requestId)`. Vì sao lỗi này nguy hiểm hơn log dư?
+An advice is mistakenly applied to `transfer(Account, int)` and automatically retries on timeout, when the policy was meant only for `transfer(String requestId)`. Why is this bug more dangerous than extra logs?
 
-**Đáp án:** Phiên bản `Account, int` có thể thực hiện chuyển tiền; retry không bảo đảm an toàn nếu tác dụng phụ của lần trước đã xảy ra. Cần sửa phạm vi pointcut, xác định điều kiện idempotency và kiểm soát lỗi ở ranh giới nghiệp vụ phù hợp.
+**Answer:** The `Account, int` overload may perform a money transfer; retrying is unsafe if side effects of the prior attempt already occurred. Fix pointcut scope, establish idempotency conditions, and handle errors at appropriate business boundaries.
 
-## 18. Ghi nhớ
+## 18. Takeaways
 
-- **Overload khác nhau bởi danh sách kiểu tham số; chỉ trùng tên không có nghĩa cùng hợp đồng.**
-- Pointcut chọn overload an toàn cần xét **loại join point + phạm vi kiểu + tên + số lượng/thứ tự/kiểu tham số**; wildcard phải có mục đích rõ.
-- **Kiểu tham số khai báo không phải kiểu đối số runtime.** Chữ ký `submit(Object)` có thể nhận một đối tượng `String`, nhưng vẫn là overload `Object`.
-- Lựa chọn overload khi biên dịch khác với chọn hiện thực override khi chạy; method call và method execution cũng là các điểm can thiệp khác nhau.
-- `null`, primitive/boxed, varargs, type erasure, bridge methods và kế thừa có thể làm việc chọn điểm phức tạp hơn dự kiến.
-- **Khớp pointcut** và **advice thật sự chạy** là hai phép kiểm tra riêng; proxy, weaving và đường gọi giới hạn hiệu lực.
-- Luôn có **ca dương và ca âm** để tránh khớp ngoài ý muốn; một chính sách chỉ quan sát phải bảo toàn kết quả, lỗi gốc và số lần thực thi nghiệp vụ.
+- **Overloads differ by parameter type list; sharing a name does not mean sharing a contract.**
+- Safe overload-selecting pointcuts must inspect **join point kind + type scope + name + parameter count/order/types**; wildcards must have a clear purpose.
+- **Declared parameter type is not runtime argument type.** Signature `submit(Object)` can receive a `String` object, yet remains the `Object` overload.
+- Selecting an overload at compile time differs from selecting an overriding implementation at runtime; method call and method execution are also distinct interception points.
+- `null`, primitive/boxed types, varargs, type erasure, bridge methods, and inheritance can make point selection subtler than expected.
+- **Pointcut matching** and **advice actually running** are two separate checks; proxies, weaving, and call paths bound actual effect.
+- Always include **positive and negative cases** to avoid unintended matches; an observational policy must preserve return values, original errors, and business execution counts.

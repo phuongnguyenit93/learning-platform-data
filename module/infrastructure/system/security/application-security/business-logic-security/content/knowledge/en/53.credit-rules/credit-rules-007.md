@@ -1,115 +1,115 @@
-# Credit ledger audit — Kiểm toán sổ biến động credit
+# Credit ledger audit — Auditing the credit movement ledger
 
-## 1. Vì sao cần kiểm toán credit ledger?
+## 1. Why audit the credit ledger?
 
-**Credit ledger** là sổ ghi các biến động quyền sử dụng của tài khoản: được cấp credit, giữ chỗ cho công việc, tiêu thụ, giải phóng, hoàn lại, hết hạn hoặc điều chỉnh. **Credit ledger audit** là quá trình kiểm tra xem các biến động đó có đầy đủ, nhất quán và hợp lệ theo quy tắc nghiệp vụ hay không.
+A **credit ledger** is the record of changes to an account's usage entitlements: credit grants, job reservations, consumption, releases, refunds, expirations, or adjustments. A **credit ledger audit** is the process of verifying whether those movements are complete, consistent, and valid according to business rules.
 
-Credit trong bài này là đơn vị quyền sử dụng của ứng dụng. Nó có thể dùng để chạy tác vụ, tạo báo cáo hoặc gọi một dịch vụ; không mặc nhiên là tiền hay hạn mức vay. Dù có quy đổi thành tiền hay không, credit vẫn là tài sản nghiệp vụ cần kiểm soát.
+Credits in this lesson are application usage entitlement units. They may be spent to run jobs, generate reports, or call a service; they are not automatically money or loan limits. Regardless of monetary convertibility, credits remain a business asset requiring control.
 
-Trong chương **Credit Rules** của module `SECURITY_APPLICATION_SECURITY_BUSINESS_LOGIC_SECURITY`, kiểm toán ledger phục vụ việc phát hiện và điều tra lạm dụng logic: sửa giá, bỏ qua phê duyệt, ghi nợ tài khoản không có quyền, xử lý sai trạng thái và tạo nhiều hiệu lực từ một yêu cầu trùng.
+In the **Credit Rules** chapter of module `SECURITY_APPLICATION_SECURITY_BUSINESS_LOGIC_SECURITY`, ledger auditing supports detecting and investigating logic abuse: price tampering, approval bypass, debiting unauthorized accounts, invalid state handling, and generating multiple effects from duplicate requests.
 
-Một tài khoản có số dư khớp với ledger chưa chắc đã đúng. Nếu hệ thống ghi nhận hai lần hoàn credit trái phép và đồng thời cộng số dư cả hai lần, phép đối soát số học vẫn khớp. Muốn phát hiện lỗi, phải kiểm tra thêm giới hạn hoàn, giao dịch gốc và quyền thực hiện.
+An account whose balance matches the ledger is not necessarily correct. If the system recorded two unauthorized credit refunds and added both to the balance, arithmetic reconciliation still balances. Detecting the flaw requires additionally checking refund caps, original transactions, and execution permissions.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt kiểm tra số học với kiểm tra tính hợp lệ của nghiệp vụ.
-- Xác định dữ liệu và bằng chứng cần lưu để kiểm toán một lần biến động.
-- Thiết kế đối soát số dư, reservation, sự kiện tính phí và quyền theo đối tượng.
-- Phát hiện các dấu hiệu thu trùng, hoàn vượt, sửa lịch sử hoặc thiếu bút toán.
-- Xử lý sai lệch bằng quy trình có thể truy vết, không che mất nguyên nhân gốc.
+- Distinguish arithmetic verification from business validity verification.
+- Identify data and evidence that must be stored to audit a single movement.
+- Design reconciliation for balances, reservations, billable events, and object-level permissions.
+- Detect signs of double-charging, over-refunding, history tampering, or missing entries.
+- Remediate discrepancies through traceable processes without obscuring root causes.
 
-## 2. Phân biệt ledger, số dư và audit log
+## 2. Distinguishing the ledger, balances, and audit logs
 
-| Thành phần | Trách nhiệm chính | Điều chưa thể tự chứng minh |
+| Component | Primary responsibility | What it cannot prove on its own |
 |---|---|---|
-| Ledger | Ghi biến động credit có cấu trúc và tham chiếu nghiệp vụ | Biến động đó được cấp quyền hoặc áp dụng đúng giá |
-| Số dư tổng hợp | Trả lời nhanh hiện còn bao nhiêu credit | Lịch sử tạo ra số dư và căn cứ của từng lần thay đổi |
-| Reservation | Ghi ngân sách đang dành cho công việc | Công việc đã phát sinh bao nhiêu usage hợp lệ |
-| Audit log bảo mật | Ghi ai yêu cầu, ai thực thi, quyết định quyền và lý do | Tính đầy đủ của bút toán và phép đối soát số dư |
-| Usage/job record | Ghi công việc và lượng sử dụng | Credit đã được quyết toán đúng một lần hay chưa |
+| Ledger | Records structured credit movements with business references | Whether the movement was authorized or used the right price |
+| Aggregate balance | Quickly answers how many credits currently remain | The history producing the balance and the basis for each change |
+| Reservation | Tracks budget currently earmarked for work | How much valid usage the job actually incurred |
+| Security audit log | Records who requested, who executed, permission decisions, and reasons | Completeness of ledger entries or balance reconciliation |
+| Usage/job record | Records work performed and usage volume | Whether credits were settled exactly once |
 
-Ledger không nên chỉ là dòng log dạng văn bản như `user spent credits`. Dòng đó thiếu đơn vị, số lượng chính xác, tài khoản, mã thao tác và quan hệ với nghiệp vụ gốc.
+A ledger should not be plain text log lines like `user spent credits`. Such lines lack units, exact amounts, accounts, operation IDs, and links to original business items.
 
-Ngược lại, một bảng ledger có đủ số lượng nhưng không có thông tin người thực hiện, nguồn sự kiện hoặc phê duyệt sẽ hạn chế khả năng điều tra. Kiểm toán cần nối các loại bằng chứng qua mã định danh ổn định.
+Conversely, a ledger table with exact quantities but lacking actor identity, event origin, or approval references limits investigation. Auditing must join multiple types of evidence via stable identifiers.
 
-Điểm bắt đầu tốt là một câu hỏi cụ thể: **Vì sao tài khoản A giảm 24 credit lúc này, theo quyền nào, dựa trên giá và lượng dùng nào, và đã có lần xử lý nào khác cho cùng nghĩa vụ tính phí chưa?**
+A good starting point is a concrete question: **Why did account A decrease by 24 credits at this moment, under whose authority, based on which price and usage, and was any other operation processed for the same billing obligation?**
 
-## 3. Chốt mô hình kế toán credit trước khi đối soát
+## 3. Lock down the credit accounting model before reconciling
 
-### 3.1. Mô hình tối giản dùng trong bài
+### 3.1. Minimal model used in this lesson
 
-Bài học dùng hai số dư:
+This lesson uses two balances:
 
 ```text
-available: credit còn có thể dùng cho yêu cầu mới
-reserved:  credit đang dành cho công việc chưa kết thúc nghĩa vụ tính phí
+available: credits still usable for new requests
+reserved:  credits earmarked for work whose billing obligation has not ended
 ```
 
-Mỗi bút toán có hai biến động có dấu:
+Each ledger entry has two signed deltas:
 
 ```text
 delta_available
 delta_reserved
 ```
 
-Giả sử tài khoản bắt đầu từ 0 và mọi số dư đầu kỳ đều được ghi bằng bút toán mở sổ, số dư tái dựng là:
+Assuming an account starts at 0 and all opening balances are recorded via opening entries, reconstructed balances are:
 
 ```text
 reconstructed_available = SUM(delta_available)
 reconstructed_reserved  = SUM(delta_reserved)
 ```
 
-Nếu chỉ đối soát một kỳ, phải bắt đầu từ số dư mở kỳ đã được xác minh rồi cộng các bút toán trong kỳ. Không cộng riêng lịch sử tháng hiện tại và so với số dư tích lũy từ nhiều tháng.
+If reconciling only a single period, start from a verified opening balance and add movements within the period. Do not sum only the current month's history and compare it against a multi-month cumulative balance.
 
-### 3.2. Quy tắc biến động theo loại thao tác
+### 3.2. Movement rules by operation type
 
-Các ký hiệu `q`, `r`, `c`, `f`, `e` dưới đây đều không âm; các thao tác cần lượng dương phải kiểm tra thêm điều kiện đó.
+Symbols `q`, `r`, `c`, `f`, `e` below are all non-negative; operations requiring positive values must enforce that additional condition.
 
-| Thao tác | Điều kiện chính | `delta_available` | `delta_reserved` |
+| Operation | Core condition | `delta_available` | `delta_reserved` |
 |---|---|---:|---:|
-| `GRANT` | Có nguồn cấp hợp lệ, lượng `q > 0` | `+q` | `0` |
-| `RESERVE` | Đủ số dư để giữ `r > 0` | `-r` | `+r` |
-| `SETTLE` | Reservation được phép kết thúc, thu `0 <= c <= r` | `r - c` | `-r` |
-| `RELEASE` | Được phép giải phóng toàn bộ phần giữ `r` | `+r` | `-r` |
-| `REFUND` | Hoàn `f > 0` từ lần thu gốc còn được hoàn | `+f` | `0` |
-| `EXPIRE` | Nguồn credit hợp lệ đã hết hạn, thu hồi `e > 0` | `-e` | `0` |
-| `ADJUST` | Có lý do và quyền điều chỉnh tương ứng | Theo nghiệp vụ được duyệt | Theo nghiệp vụ được duyệt |
+| `GRANT` | Valid grant source, amount `q > 0` | `+q` | `0` |
+| `RESERVE` | Sufficient balance to hold `r > 0` | `-r` | `+r` |
+| `SETTLE` | Reservation allowed to close, charge `0 <= c <= r` | `r - c` | `-r` |
+| `RELEASE` | Allowed to release entire held `r` | `+r` | `-r` |
+| `REFUND` | Refund `f > 0` from original charge still refundable | `+f` | `0` |
+| `EXPIRE` | Valid credit source expired, write off `e > 0` | `-e` | `0` |
+| `ADJUST` | Appropriate adjustment reason and permission | Per approved operation | Per approved operation |
 
-Đây là mô hình giữ chỗ rồi quyết toán toàn bộ reservation. Nếu sản phẩm quyết toán nhiều phần, bổ sung giữ chỗ hoặc chuyển credit giữa tài khoản, cần định nghĩa thêm loại thao tác và bất biến riêng. Không ép dữ liệu của mô hình khác vào bảng trên.
+This is a reserve-then-full-settlement model. If a product settles incrementally, tops up reservations, or transfers credits between accounts, define additional operation types and invariants. Never force data from a different model into the table above.
 
-Ở thao tác `SETTLE`, `r` là số đang được giữ ngay trước khi kết thúc, không phải tùy ý lấy lại giá trị dự toán ban đầu nếu reservation đã được thay đổi hợp lệ.
+In `SETTLE`, `r` is the amount held immediately before closing, not an arbitrary lookup of the initial estimate if the reservation was validly modified.
 
-### 3.3. Không cộng các đơn vị khác nhau
+### 3.3. Never mix different units
 
-Mọi phép đối soát phải có ít nhất các chiều phù hợp:
+Every reconciliation must group by at least the appropriate dimensions:
 
 ```text
 tenant_id + account_id + credit_unit
 ```
 
-Nếu credit bị giới hạn theo lô, chương trình khuyến mại hoặc tính năng, phải kiểm tra cả các chiều đó. Một tài khoản có 50 credit chạy báo cáo và 50 credit gửi thông báo không đồng nghĩa có 100 credit dùng tùy ý cho mọi tác vụ.
+If credits are restricted by lot, promotional campaign, or feature, check those dimensions too. An account with 50 report credits and 50 notification credits does not have 100 credits usable arbitrarily for any task.
 
-Phép cộng toàn hệ thống có thể che sai lệch: tài khoản A bị trừ thừa 10, tài khoản B được cộng thừa 10 thì tổng vẫn không đổi. Kiểm toán phải bắt đầu từ đối tượng chịu tác động, sau đó mới tổng hợp.
+System-wide sums can mask discrepancies: account A over-debited by 10 and account B over-credited by 10 leave the global sum unchanged. Auditing must start from the affected entities before aggregating.
 
-### 3.4. Tiêu thụ gộp và tiêu thụ ròng
+### 3.4. Gross versus net consumption
 
-Trong mô hình này, lượng tiêu thụ gộp lấy từ các thao tác `SETTLE`; lượng hoàn lấy riêng từ `REFUND`. Tiêu thụ ròng có thể được tính là:
+In this model, gross consumption comes from `SETTLE` operations; refunds come separately from `REFUND`. Net consumption can be calculated as:
 
 ```text
 net_consumption = gross_settled_credits - refunded_credits
 ```
 
-Lần hoàn không xóa lần thu gốc. Không vừa giảm số tiêu thụ gộp vừa trừ lượng hoàn trong cùng báo cáo, vì như vậy sẽ tính hoàn hai lần. Chính sách báo cáo theo thời gian phát sinh hay thời gian ghi nhận cũng phải được công bố rõ.
+A refund does not erase the original charge. Never both reduce gross consumption and subtract refunds in the same report, as that counts the refund twice. Reporting policy—by occurrence time or posting time—must also be explicitly stated.
 
-## 4. Dữ liệu cần có để kiểm toán được một thao tác
+## 4. Data needed to audit an operation
 
-### 4.1. Phân biệt operation với ledger entry
+### 4.1. Distinguishing operations from ledger entries
 
-Một **operation** đại diện cho ý nghĩa nghiệp vụ, chẳng hạn quyết toán job J. Một operation có thể tạo nhiều **ledger entry** nếu phải phân bổ qua nhiều lô credit hoặc nhiều tài khoản.
+An **operation** represents a business intent, such as settling job J. One operation can produce multiple **ledger entries** if it allocates across multiple credit lots or multiple accounts.
 
-Vì vậy, thấy hai hàng ledger có cùng `operation_id` chưa đủ kết luận thu trùng. Cần kiểm tra chúng là các dòng phân bổ hợp lệ hay hai lần tạo cùng một dòng.
+Therefore, seeing two ledger rows with the same `operation_id` is insufficient to conclude double-charging. Check whether they are valid allocation lines or duplicate creations of the same line.
 
-Một mô hình tham khảo:
+A reference model:
 
 ```text
 credit_operation
@@ -145,129 +145,129 @@ credit_ledger_entry
   delta_reserved
 ```
 
-Không phải trường nào cũng có giá trị cho mọi loại thao tác. Ví dụ `original_operation_id` cần cho hoàn credit, còn `pricing_version` hữu ích cho quyết toán. Các trường bắt buộc nên được xác định theo `operation_kind`, tránh một cấu trúc cho phép mọi tham chiếu quan trọng đều rỗng.
+Not every field applies to every operation kind. For instance, `original_operation_id` is needed for refunds, while `pricing_version` helps for settlements. Required fields should be enforced per `operation_kind`, avoiding a schema where every critical reference can remain null.
 
-### 4.2. Bằng chứng và các ranh giới tin cậy
+### 4.2. Evidence and trust boundaries
 
-| Bằng chứng | Câu hỏi kiểm toán | Lưu ý |
+| Evidence | Audit question | Notes |
 |---|---|---|
-| `actor_id`, `executed_by` | Ai khởi tạo và dịch vụ nào thực thi? | Worker xử lý thay người dùng cần giữ cả hai danh tính |
-| `authorization_ref` | Quyết định quyền dựa trên quan hệ nào? | Không suy ra quyền lịch sử chỉ từ vai trò hiện tại |
-| `approval_ref` | Bước phê duyệt bắt buộc đã hoàn thành chưa? | Phải gắn đúng đối tượng, lượng và phạm vi được duyệt |
-| `pricing_version` | Quy tắc tính giá nào đã được chốt? | Chỉ lưu tên phiên bản là chưa đủ nếu nội dung phiên bản bị ghi đè |
-| `usage_ref` | Lượng dùng dựa trên nguồn nào? | Nguồn usage cần được xác thực và lưu theo hợp đồng sự kiện |
-| `original_operation_id` | Đang hoàn hoặc sửa sai lần nào? | Phải kiểm tra cùng tenant, tài khoản và đơn vị phù hợp |
-| `request_fingerprint` | Retry có giữ cùng ý nghĩa nghiệp vụ không? | Không thay thế kiểm tra quyền hoặc chống trùng theo sự kiện |
+| `actor_id`, `executed_by` | Who initiated and which service executed? | Workers acting on behalf of users must preserve both identities |
+| `authorization_ref` | Which relationship justified the permission decision? | Never infer historical authority solely from current roles |
+| `approval_ref` | Was mandatory approval completed? | Must bind to exact object, amount, and approved scope |
+| `pricing_version` | Which pricing rules were locked? | Storing only a version name is insufficient if version contents get overwritten |
+| `usage_ref` | Which source reported the usage? | Usage sources must be authenticated and stored per event contract |
+| `original_operation_id` | Which charge is being refunded or corrected? | Must check same tenant, account, and matching unit |
+| `request_fingerprint` | Did retries preserve the same business intent? | Does not replace permission checks or event-level deduplication |
 
-Mã phê duyệt không chứng minh tính hợp lệ nếu người gọi tự tạo được nó hoặc tái sử dụng phê duyệt dành cho thao tác khác. Tương tự, một chuỗi `usage_ref` không có bằng chứng nguồn chỉ là một trường văn bản.
+An approval code proves nothing if the caller can fabricate it or reuse an approval meant for another action. Likewise, a `usage_ref` string without source proof is merely text.
 
-Không cần lưu token truy cập, mật khẩu hay toàn bộ payload nhạy cảm để có khả năng kiểm toán. Hãy lưu dữ liệu tối thiểu cần thiết, tham chiếu ổn định và áp dụng quyền truy cập cùng chính sách lưu giữ phù hợp.
+You do not need to store access tokens, passwords, or full sensitive payloads to remain auditable. Store minimal necessary data, stable references, and enforce appropriate access control and retention policies.
 
-### 4.3. Hai loại thời gian
+### 4.3. Two types of timestamps
 
-- `recorded_at`: thời điểm hệ thống ghi nhận operation.
-- `effective_at`: thời điểm nghiệp vụ được quy định là có hiệu lực.
+- `recorded_at`: when the system recorded the operation.
+- `effective_at`: when the business action is defined to take effect.
 
-Một callback đến muộn có thể được ghi hôm nay nhưng phản ánh usage hôm qua. Báo cáo cần phân biệt hai thời điểm này, đồng thời chỉ cho nguồn có thẩm quyền xác lập thời gian hiệu lực. Không để client tự lùi ngày nhằm hưởng giá hoặc credit đã hết hạn.
+A late callback may be recorded today while reflecting yesterday's usage. Reports must distinguish these two timestamps, and only authoritative sources may establish effective time. Never let clients backdate timestamps to exploit expired prices or credits.
 
-## 5. Năm lớp kiểm toán cần phối hợp
+## 5. Five audit layers working together
 
-### 5.1. Tính hợp lệ của cấu trúc
+### 5.1. Structural validity
 
-Kiểm tra trường bắt buộc, kiểu số, đơn vị, tham chiếu và các quan hệ giữa tenant. Ví dụ:
+Verify required fields, numeric types, units, references, and cross-tenant relationships. For example:
 
-- Entry phải trỏ đến operation tồn tại và thuộc cùng tenant.
-- Tài khoản và lô credit phải đúng quan hệ sở hữu.
-- Số lượng không âm hoặc phải dương theo loại thao tác.
-- Phép tính không bị tràn và không dùng độ chính xác khác nhau giữa các tầng.
-- Loại operation chỉ được có những dạng delta đã định nghĩa.
+- Entries must point to an existing operation in the same tenant.
+- Account and credit lot must have valid ownership relationships.
+- Quantities are non-negative or strictly positive per operation kind.
+- Calculations do not overflow and do not vary in precision across layers.
+- Each operation kind only produces its defined delta patterns.
 
-Nếu dùng khóa ngoại, quan hệ đa tenant cần được mô hình hóa sao cho không thể liên kết nhầm tenant chỉ vì mã đối tượng có tồn tại.
+When using foreign keys, model multi-tenant relationships so an object cannot link across tenants merely because an ID exists.
 
-### 5.2. Tính nhất quán số học
+### 5.2. Arithmetic consistency
 
-Tái dựng số dư từ ledger và so với bảng số dư tổng hợp. Đồng thời kiểm tra các điều kiện như số dư không âm trong mô hình không cho nợ.
+Reconstruct balances from the ledger and compare against the aggregate balance table. Simultaneously check rules such as non-negative balances in no-overdraft models.
 
-Chỉ kiểm tra số dư cuối là chưa đủ. Tài khoản có thể từng âm 50 credit, sau đó được cấp thêm 100 và trở lại dương. Nếu quy tắc cấm nợ, cần kiểm tra cả số dư sau từng lần biến động theo thứ tự được hệ thống bảo đảm.
+Checking only the final balance is insufficient. An account might have dipped to −50 credits before receiving a 100-credit grant and returning positive. If overdraft is forbidden, check running balances after every movement in system-guaranteed order.
 
-### 5.3. Tính hợp lệ của state machine
+### 5.3. State machine validity
 
-Đối chiếu các thao tác với vòng đời reservation:
+Reconcile operations against the reservation lifecycle:
 
 ```mermaid
 stateDiagram-v2
-    [*] --> RESERVED: Giữ credit hợp lệ
-    RESERVED --> SETTLED: Quyết toán
-    RESERVED --> RELEASED: Giải phóng
+    [*] --> RESERVED: Valid credit hold
+    RESERVED --> SETTLED: Settle
+    RESERVED --> RELEASED: Release
     SETTLED --> [*]
     RELEASED --> [*]
 ```
 
-Trong mô hình kết thúc một lần này:
+In this single-termination model:
 
-- Một reservation không được vừa `SETTLED` vừa `RELEASED`.
-- Không quyết toán lần nữa sau khi đã kết thúc.
-- Hoàn sau quyết toán là operation mới tham chiếu lần thu gốc.
-- Tổng phần còn giữ phải khớp với số dư `reserved` theo tài khoản và đơn vị.
+- A reservation must never be both `SETTLED` and `RELEASED`.
+- Never settle again after termination.
+- Post-settlement refunds are new operations referencing the original charge.
+- Total remaining holds must match the `reserved` balance per account and unit.
 
-Nếu có trạng thái chờ xác minh hết hạn hoặc hủy, cần đưa chúng vào mô hình thực tế. Kiểm toán không nên tự suy rằng quá hạn thời gian đồng nghĩa được phép hoàn toàn bộ.
+If pending-expiration or cancellation states exist, include them in the real model. Auditing must not assume timing out automatically permits a full release.
 
-### 5.4. Tính hợp lệ của nghĩa vụ tính phí
+### 5.4. Validity of the billing obligation
 
-Kiểm tra operation có căn cứ thật và lượng thu đúng quy tắc:
+Verify operations have real grounds and amounts follow rules:
 
 ```text
-credit cần thu
-  = hàm giá đã chốt(lượng dùng hợp lệ, đơn vị, điều kiện sản phẩm)
+credits to charge
+  = locked_pricing_function(valid_usage, unit, product_conditions)
 ```
 
-Các câu hỏi cần trả lời:
+Questions to answer:
 
-- Job có được chấp nhận hợp lệ trước khi thực thi không?
-- Usage có thuộc job và nguồn thực thi được phép không?
-- Giá, làm tròn, ưu đãi và mức trần có đúng phiên bản đã chốt không?
-- Có nhiều operation thu cho cùng một sự kiện tính phí không?
-- Tổng hoàn có vượt lượng còn được hoàn từ giao dịch gốc không?
+- Was the job validly accepted before execution?
+- Does usage belong to the authorized job and execution source?
+- Do price, rounding, discounts, and caps match the locked version?
+- Did multiple operations charge for the same billable event?
+- Do total refunds exceed the refundable portion of the original transaction?
 
-Kiểm tra này phát hiện các sai phạm mà số dư và ledger vẫn khớp hoàn toàn.
+These checks catch abuses where balances and ledger still reconcile cleanly.
 
-### 5.5. Quyền và trình tự phê duyệt
+### 5.5. Authorization and approval ordering
 
-Kiểm tra quyền tại thời điểm thao tác được chấp nhận, theo chính sách của hệ thống. Cần đủ bằng chứng về tenant, dự án, tài khoản trả phí, hạn mức và phê duyệt khi liên quan.
+Verify permissions at the time the operation was accepted per system policy. Sufficient evidence is needed for tenant, project, payer account, limits, and approvals where applicable.
 
-Việc người dùng hiện là quản trị viên không chứng minh họ có quyền khi đã thực hiện thao tác trước đó. Ngược lại, việc họ hiện bị thu hồi quyền không tự động làm mọi giao dịch quá khứ trở thành trái phép.
+A user currently being an admin does not prove they had permission when executing a past operation. Conversely, having permissions revoked today does not automatically make all historical transactions unauthorized.
 
-Với thao tác dịch vụ, cần kiểm tra cả quyền của dịch vụ thực thi và căn cứ nghiệp vụ mà nó đang thay mặt xử lý. Tài khoản worker có quyền cập nhật nhiều tenant không có nghĩa mọi message worker nhận đều hợp lệ.
+For service actions, verify both the executing service's permission and the business basis it acted upon. A worker account allowed to update multiple tenants does not make every message the worker receives valid.
 
-## 6. Ví dụ: số dư khớp nhưng hoàn credit vượt mức
+## 6. Example: balances match yet refunds exceed limit
 
-Một tài khoản có chuỗi sau:
+An account has this sequence:
 
-| Bước | Thao tác | `delta_available` | `delta_reserved` | `available` sau bước | `reserved` sau bước |
+| Step | Operation | `delta_available` | `delta_reserved` | `available` after | `reserved` after |
 |---|---|---:|---:|---:|---:|
-| 1 | Cấp 100 | +100 | 0 | 100 | 0 |
-| 2 | Giữ 40 cho job J | -40 | +40 | 60 | 40 |
-| 3 | Quyết toán J, thực thu 30 | +10 | -40 | 70 | 0 |
-| 4 | Hoàn 20 từ lần thu J | +20 | 0 | 90 | 0 |
-| 5 | Lại hoàn 20 từ lần thu J | +20 | 0 | 110 | 0 |
+| 1 | Grant 100 | +100 | 0 | 100 | 0 |
+| 2 | Reserve 40 for job J | -40 | +40 | 60 | 40 |
+| 3 | Settle J, charge 30 | +10 | -40 | 70 | 0 |
+| 4 | Refund 20 from charge J | +20 | 0 | 90 | 0 |
+| 5 | Refund 20 again from charge J | +20 | 0 | 110 | 0 |
 
-Nếu hai lần hoàn đều được ghi vào ledger và cập nhật số dư đúng như bảng, đối soát số học trả về 110 và không thấy chênh lệch. Số dư cũng không âm.
+If both refunds were recorded in the ledger and applied to the balance as shown, arithmetic reconciliation yields 110 with zero discrepancy. Nor is any balance negative.
 
-Nhưng lần thu gốc chỉ là 30, còn tổng hoàn đã là 40. Bất biến bị vi phạm:
+Yet the original charge was only 30, while total refunds hit 40. An invariant was violated:
 
 ```text
-SUM(refund.quantity cho lần thu gốc) <= refundable_amount của lần thu gốc
+SUM(refund.quantity for original charge) <= refundable_amount of original charge
 ```
 
-Trong ví dụ giả định toàn bộ 30 credit được phép hoàn, lần hoàn thứ hai chỉ còn tối đa 10 credit có thể hoàn. Nếu hai request cùng hoàn 20 chạy đồng thời, việc mỗi request tự đọc thấy đã hoàn 0 rồi chấp nhận là một lỗi cạnh tranh.
+Assuming all 30 credits were refundable, the second refund could refund at most 10 credits. If two requests for 20 run concurrently, each reading 0 refunded and accepting is a race-condition bug.
 
-Cách phòng ngừa cần bảo vệ nguyên tử lượng còn được hoàn, không chỉ thêm một truy vấn kiểm tra. Retry cùng idempotency key phải trả lại kết quả cũ; các key khác nhau vẫn phải tuân thủ giới hạn tổng hoàn.
+Prevention requires atomically protecting the remaining refundable amount, not just adding a read check. Retries with the same idempotency key must return the old outcome; distinct keys must still obey the total refund cap.
 
-Nếu muốn tặng thêm 10 credit để hỗ trợ khách hàng, đó phải là một operation cấp hoặc điều chỉnh có quyền và lý do riêng. Không gắn nó như một lần hoàn giả để làm sai lịch sử.
+To give an extra 10 credits as customer goodwill, use a dedicated grant or adjustment operation with its own permissions and reason. Do not disguise it as a fake refund that corrupts history.
 
-## 7. Thiết kế ràng buộc để giảm sai lệch từ nguồn
+## 7. Designing constraints to prevent drift at the source
 
-Audit giúp phát hiện vấn đề, còn các ràng buộc giúp ngăn vấn đề xảy ra. Những ràng buộc tham khảo gồm:
+Auditing detects issues, while constraints prevent them from occurring. Reference constraints include:
 
 ```text
 UNIQUE (tenant_id, operation_id)
@@ -276,36 +276,36 @@ UNIQUE (tenant_id, account_id, credit_unit, account_version)
 UNIQUE (tenant_id, operation_kind, business_event_id)
 ```
 
-Ràng buộc cuối chỉ phù hợp khi mỗi cặp loại operation và sự kiện nghiệp vụ thực sự có tối đa một operation. Nếu một job có nhiều lần usage hợp lệ, cần mã sự kiện cho từng phần; không dùng duy nhất `job_id` để cấm mọi lần thu tiếp theo.
+The last constraint applies only when each `(operation_kind, business_event_id)` pair legitimately has at most one operation. If a job has multiple valid usage events, assign event IDs per segment; never use `job_id` alone to block subsequent valid charges.
 
-`business_event_id` phải được kiểm tra với nguồn sự kiện thật. Người gọi tự thay một mã mới không được phép biến cùng một nghĩa vụ thành một lần thu hoặc hoàn mới.
+`business_event_id` must be validated against real event sources. Callers changing an ID string must not turn the same obligation into a fresh charge or refund.
 
-Đối với số phiên bản tài khoản trong ví dụ, giả sử mỗi ledger entry của một tài khoản và đơn vị được cấp một phiên bản kế tiếp dưới cùng cơ chế khóa, và số dư lưu phiên bản cuối đã áp dụng. Nếu triển khai dùng một phiên bản cho cả operation nhiều dòng, cần định nghĩa khóa và cách phát lại tương ứng, không áp dụng nguyên xi ràng buộc trên.
+For account version numbers in the example, assume each ledger entry for an account and unit receives the next sequential version under the same lock, and the balance row stores the last applied version. If an implementation assigns one version per multi-line operation, define locking and replay logic accordingly rather than copying the constraint above verbatim.
 
-Không coi ID tự tăng hoặc timestamp là thứ tự commit đáng tin cậy. ID có thể bị bỏ trống vì rollback, còn transaction lấy ID trước chưa chắc commit trước. Chỉ kiểm tra tính liên tục khi hệ thống thực sự cam kết một chuỗi phiên bản không có khoảng trống cho các thay đổi đã commit.
+Do not rely on auto-increment IDs or timestamps as reliable commit ordering. IDs can have gaps from rollbacks, and a transaction acquiring an ID earlier might commit later. Only assert gapless continuity when the system truly guarantees a gap-free version sequence across committed changes.
 
-Các cập nhật số dư, reservation, ledger, operation và dữ liệu chống trùng liên quan phải cùng transaction khi nằm trong cùng cơ sở dữ liệu. Nếu không, audit sẽ liên tục tìm thấy các trạng thái trung gian đáng lẽ phải được ngăn ngay từ thiết kế.
+Related updates to balance, reservation, ledger, operation, and deduplication records must share a transaction when inside the same database. Otherwise, audits will continually uncover intermediate states that should have been prevented by design.
 
-## 8. Đối soát trên một lát cắt dữ liệu nhất quán
+## 8. Reconciling on a consistent snapshot
 
-### 8.1. Tránh cảnh báo giả khi hệ thống đang ghi
+### 8.1. Avoiding false alerts while writes are in flight
 
-Giả sử tác vụ audit đọc bảng số dư trước một lần quyết toán, rồi đọc ledger sau khi quyết toán đã commit. Nó có thể kết luận lệch dù transaction ứng dụng hoạt động đúng.
+Suppose an audit job reads the balance table before a settlement, then reads the ledger after that settlement commits. It may flag a discrepancy even though application transactions worked properly.
 
-Đối soát các bảng trong một cơ sở dữ liệu nên dùng một snapshot nhất quán theo khả năng và cấu hình của hệ quản trị. Cần kiểm chứng cơ chế đọc thực tế; nhiều truy vấn `SELECT` nối tiếp không tự động bảo đảm cùng một lát cắt.
+Reconciling tables within one database should use a consistent snapshot per engine capabilities and configuration. Verify actual read semantics; sequential `SELECT` queries do not automatically share a single snapshot.
 
-Nếu dữ liệu nằm ở nhiều hệ thống hoặc kho phân tích có độ trễ, phải định nghĩa điểm cắt và trạng thái chờ. Một lựa chọn là dùng mốc xử lý đã được nguồn công bố là hoàn tất, kết hợp khoảng chờ và kiểm tra lại các trường hợp có dữ liệu đến muộn.
+If data spans multiple systems or an analytical store with lag, define cutoffs and pending states. One option uses a watermark declared complete by the source, combined with a grace period and re-checks for late-arriving data.
 
-Không dùng đơn thuần `MAX(id)` hoặc thời gian client gửi làm bằng chứng mọi transaction trước mốc đã commit. Với dữ liệu nhiều nguồn, phát hiện có thể cần mang trạng thái `PENDING_EVIDENCE` trước khi chuyển thành sai lệch xác nhận.
+Never rely solely on `MAX(id)` or client-sent timestamps as proof that all prior transactions committed. For multi-source data, findings may carry a `PENDING_EVIDENCE` status before becoming confirmed discrepancies.
 
-### 8.2. Truy vấn đối soát số dư minh họa
+### 8.2. Illustrative balance reconciliation queries
 
-SQL sau giả định:
+The SQL below assumes:
 
-- `credit_balance` có một hàng cho mỗi tenant, tài khoản và đơn vị.
-- Mọi entry trong `credit_ledger_entry` đều là dữ liệu đã commit, không phải bản nháp.
-- Sổ bắt đầu từ 0; số dư mở sổ cũng có entry.
-- Hai phần dữ liệu được đọc trong cùng snapshot nhất quán.
+- `credit_balance` has one row per tenant, account, and unit.
+- Every row in `credit_ledger_entry` is committed data, not drafts.
+- The ledger starts from 0; opening balances also have entries.
+- Both datasets are read in the same consistent snapshot.
 
 ```sql
 WITH reconstructed AS (
@@ -328,7 +328,7 @@ WHERE b.available <> COALESCE(r.expected_available, 0)
    OR b.reserved <> COALESCE(r.expected_reserved, 0);
 ```
 
-Truy vấn này chỉ kiểm tra các tài khoản đã có hàng số dư. Cần kiểm tra chiều ngược lại để phát hiện ledger không có projection:
+This query checks only accounts that already have balance rows. Check the reverse direction to catch ledger entries missing a projection:
 
 ```sql
 SELECT DISTINCT l.tenant_id, l.account_id, l.credit_unit
@@ -340,11 +340,11 @@ LEFT JOIN credit_balance b
 WHERE b.account_id IS NULL;
 ```
 
-Kiểu dữ liệu của `SUM` và giới hạn tổng tích lũy phải phù hợp hệ quản trị. Có thể cần kiểu tổng rộng hơn kiểu lưu từng biến động. Các truy vấn là minh họa ý tưởng, không thay thế việc kiểm chứng trên schema và cơ sở dữ liệu cụ thể.
+`SUM` data types and overflow limits must fit the database engine. A wider type than per-entry deltas may be required. These queries illustrate the concept and do not replace testing against your specific schema and database.
 
-### 8.3. Kiểm tra thứ tự lịch sử
+### 8.3. Checking historical ordering
 
-Khi đã có `account_version` với quy tắc thứ tự rõ ràng, có thể tính số dư chạy dọc lịch sử:
+Once `account_version` has well-defined ordering, you can compute running balances along history:
 
 ```sql
 WITH replay AS (
@@ -366,38 +366,38 @@ FROM replay
 WHERE available_after < 0 OR reserved_after < 0;
 ```
 
-Truy vấn giả định chính sách không cho nợ và mỗi phiên bản xác định đúng một bước có thứ tự. Nếu cho nợ có hạn mức, thay kiểm tra `available_after < 0` bằng điều kiện thực tế, sử dụng cả bằng chứng hạn mức áp dụng tại thời điểm đó.
+This query assumes a no-overdraft policy and that each version identifies one ordered step. If bounded overdraft is allowed, replace `available_after < 0` with the real condition, incorporating evidence of the limit effective at that time.
 
-## 9. Đối soát hai chiều với nghiệp vụ
+## 9. Two-way reconciliation with business records
 
-### 9.1. Từ ledger sang nguồn
+### 9.1. From ledger to source
 
-Với mỗi operation, kiểm tra có căn cứ hợp lệ:
+For each operation, verify a valid basis exists:
 
-- `GRANT` có sự kiện cấp hoặc quyết định cấp được phép.
-- `RESERVE` có công việc đã được chấp nhận và tài khoản trả phí phù hợp.
-- `SETTLE` có reservation, usage và chính sách giá tương ứng.
-- `REFUND` có lần thu gốc, quyền hoàn và lượng còn được hoàn.
-- `EXPIRE` có lô credit, thời hạn và phần có thể thu hồi hợp lệ.
-- `ADJUST` có lý do, người thực hiện và phê duyệt nếu chính sách yêu cầu.
+- `GRANT` has an authorized grant event or grant decision.
+- `RESERVE` has an accepted job and matching payer account.
+- `SETTLE` has a matching reservation, usage, and pricing policy.
+- `REFUND` has an original charge, refund permission, and remaining refundable amount.
+- `EXPIRE` has a credit lot, expiration, and valid recoverable portion.
+- `ADJUST` has a reason, actor, and approval if policy requires.
 
-Nếu chỉ kiểm tra ledger trỏ đến một ID có tồn tại, vẫn có thể bỏ sót việc ID thuộc tenant khác, thuộc loại nghiệp vụ khác hoặc chưa được duyệt.
+Checking only that a ledger entry points to an existing ID can still miss IDs from another tenant, another operation type, or unapproved items.
 
-### 9.2. Từ nguồn sang ledger
+### 9.2. From source to ledger
 
-Chiều ngược lại giúp tìm những việc đáng lẽ phải ghi credit nhưng chưa được ghi:
+The reverse direction finds actions that should have recorded credits but did not:
 
-- Job đã dùng tài nguyên nhưng không có reservation hoặc lần thu phù hợp.
-- Sự kiện cấp credit đã được chấp nhận nhưng chưa có bút toán cấp.
-- Reservation đã kết thúc nhưng vẫn còn credit giữ chỗ.
-- Refund đã báo thành công cho người dùng nhưng không có biến động tương ứng.
-- Outbox hoặc inbox đánh dấu xử lý xong trong khi operation credit chưa tồn tại.
+- Jobs that consumed resources without a matching reservation or charge.
+- Accepted credit grant events missing a grant entry.
+- Terminated reservations still holding reserved credits.
+- Refunds reported successful to users without corresponding movements.
+- Outbox or inbox marked processed while the credit operation does not exist.
 
-Không mặc định mọi job `FAILED` đều phải được giải phóng toàn bộ. Một job lỗi có thể đã phát sinh phần sử dụng được phép tính phí. Kiểm toán phải áp dụng hợp đồng tính phí, không chỉ so tên trạng thái kỹ thuật.
+Do not assume every `FAILED` job must be fully released. A failed job may have incurred billable partial usage. Auditing must apply the billing contract, not just compare technical status names.
 
-### 9.3. Thu trùng và hoàn vượt
+### 9.3. Double-charging and over-refunding
 
-Nhóm kiểm tra thu trùng nên chạy trên bảng operation theo khóa nghĩa vụ nghiệp vụ, tránh đếm các dòng phân bổ ledger thành nhiều lần thu:
+Duplicate-charging checks should run on the operation table by business-obligation key, avoiding counting multi-line ledger allocations as multiple charges:
 
 ```sql
 SELECT tenant_id, operation_kind, business_event_id, COUNT(*) AS operation_count
@@ -407,133 +407,133 @@ GROUP BY tenant_id, operation_kind, business_event_id
 HAVING COUNT(*) > 1;
 ```
 
-Truy vấn giả định mỗi sự kiện quyết toán chỉ được có một operation. Nếu schema có bản nháp, bị từ chối hoặc hủy, cần lọc đúng trạng thái tạo hiệu lực. Ràng buộc duy nhất ở đường ghi nên ngăn trường hợp này; audit vẫn hữu ích để phát hiện dữ liệu cũ hoặc thao tác ngoài đường chuẩn.
+This query assumes each settlement event may have at most one operation. If the schema includes drafts, rejected, or cancelled records, filter to effective statuses. Unique constraints on the write path should prevent this; auditing remains valuable for catching legacy data or out-of-band mutations.
 
-Với hoàn credit, đối chiếu tổng lượng hoàn đã tạo hiệu lực theo `original_operation_id` với lượng được hoàn. Giới hạn này có thể nhỏ hơn số đã thu nếu sản phẩm có phần không được hoàn, nhưng phải có chính sách rõ ràng và bằng chứng tương ứng.
+For refunds, reconcile summed effective refund quantities by `original_operation_id` against the refundable amount. This cap may be less than the charged amount if products have non-refundable portions, backed by explicit policy and evidence.
 
-Không lọc trùng chỉ bằng số lượng và thời gian gần nhau. Hai lần mua hợp lệ có thể cùng giá và diễn ra sát nhau; một lần thu trùng có thể đến sau nhiều giờ qua message phát lại.
+Never deduplicate solely by identical amounts and close timestamps. Two legitimate purchases can share a price seconds apart; a duplicate charge can arrive hours later via a replayed message.
 
-## 10. Bảo vệ lịch sử và giới hạn của cơ chế chống sửa
+## 10. Protecting history and limits of tamper-resistance
 
-### 10.1. Ghi thêm, hạn chế sửa và xóa
+### 10.1. Append-only writes, restricted updates and deletes
 
-Đối với ledger đã tạo hiệu lực, ứng dụng nên ghi thêm bút toán mới thay vì sửa số lượng cũ. Quyền ghi ledger cần được giới hạn vào đường thực thi có kiểm soát; tài khoản đọc báo cáo không cần quyền cập nhật số dư.
+For effective ledger entries, applications should append new entries rather than modifying old amounts. Ledger write permissions should be restricted to controlled execution paths; reporting accounts need no permission to update balances.
 
-Các lớp bảo vệ có thể gồm:
+Protective layers can include:
 
-- Phân quyền cơ sở dữ liệu để giảm khả năng cập nhật hoặc xóa ledger tùy tiện.
-- Tách quyền thao tác nghiệp vụ thông thường với điều chỉnh đặc biệt.
-- Ghi nhận hoạt động quản trị và thay đổi quyền.
-- Lưu bản sao hoặc checkpoint được bảo vệ độc lập với đường ghi chính.
-- Kiểm tra backup, khôi phục và tính đầy đủ của dữ liệu kiểm toán.
+- Database privileges limiting arbitrary updates or deletes on ledger tables.
+- Separating routine business operations from special adjustments.
+- Logging administrative actions and permission changes.
+- Storing backups or checkpoints protected independently from the primary write path.
+- Testing backup restoration and completeness of audit data.
 
-Chỉ đặt tên bảng là `immutable_ledger` không làm dữ liệu bất biến. Cần biết những chủ thể nào thực sự có khả năng thay đổi nó, bao gồm quản trị cơ sở dữ liệu và công cụ bảo trì.
+Merely naming a table `immutable_ledger` does not make data immutable. Know which principals actually have the ability to alter it, including DBAs and maintenance tools.
 
-### 10.2. Hash chain phát hiện được gì?
+### 10.2. What can a hash chain detect?
 
-Một cơ chế phát hiện sửa đổi có thể liên kết các entry:
+A tamper-detection mechanism can link entries:
 
 ```text
 entry_hash = H(previous_hash || canonical_entry_payload)
 ```
 
-Payload chuẩn hóa cần bao gồm các trường có ý nghĩa: phạm vi tài khoản, đơn vị, phiên bản, operation, các delta và định danh liên quan. Cách mã hóa phải có quy tắc rõ ràng, không nối chuỗi mơ hồ giữa các trường.
+The canonical payload should include meaningful fields: account scope, unit, version, operation, deltas, and related identifiers. Serialization must have explicit rules, avoiding ambiguous concatenation across fields.
 
-Hash chain có thể hỗ trợ phát hiện nội dung bị đổi so với một checkpoint đáng tin. Nhưng nếu kẻ tấn công sửa được toàn bộ chuỗi và checkpoint trong cùng miền quyền, họ có thể tính lại các hash. Nếu xóa phần đuôi mà không có mốc độc lập, một chuỗi còn lại vẫn có thể tự kiểm tra hợp lệ.
+Hash chains can help detect content altered relative to a trusted checkpoint. However, an attacker able to alter both the chain and the checkpoint within the same privilege domain can recompute hashes. If the tail is truncated without an independent anchor, the remaining prefix still self-verifies.
 
-Do đó, checkpoint cần có cơ chế bảo vệ và vị trí lưu phù hợp với mô hình đe dọa. Ngay cả khi toàn vẹn mật mã được bảo đảm, một lần hoàn trái quyền được ghi ngay từ đầu vẫn có thể có hash hoàn toàn đúng. Kiểm toán quyền và nghiệp vụ vẫn cần thiết.
+Therefore, checkpoints need protection and storage matching the threat model. Even with guaranteed cryptographic integrity, an unauthorized refund recorded initially will still have a completely valid hash. Permission and business auditing remain essential.
 
-### 10.3. Không áp đặt cân bằng bằng 0 cho mọi loại ledger
+### 10.3. Do not force a zero-sum rule onto every ledger type
 
-Trong mô hình hai delta ở bài này, giữ chỗ có tổng delta bằng 0, nhưng cấp credit làm tổng tăng và tiêu thụ làm tổng giảm. Không kết luận sổ sai chỉ vì tổng các delta toàn hệ thống khác 0.
+In this lesson's two-delta model, reserving sums to 0, yet grants increase the sum and consumption decreases it. Do not declare a ledger broken merely because the system-wide delta sum is non-zero.
 
-Nếu chọn mô hình sổ kép, phải định nghĩa đầy đủ tài khoản đối ứng và quy tắc cân bằng cho mỗi nhóm bút toán. Không pha trộn quy tắc của sổ kép với ledger biến động tài khoản rồi dùng một phép cộng chung để kiểm toán cả hai.
+If choosing a double-entry model, fully define contra accounts and balancing rules for each entry group. Never mix double-entry rules with single-account movement ledgers and audit both with one sum check.
 
-## 11. Quy trình kiểm toán và xử lý sai lệch
+## 11. Audit workflow and discrepancy remediation
 
-### 11.1. Chạy audit có phạm vi và bằng chứng
+### 11.1. Running scoped, evidence-backed audits
 
-Một lần audit nên ghi nhận:
+An audit run should record:
 
 ```text
 audit_run_id
 rule_version
-scope: tenant, tài khoản, đơn vị, kỳ hoặc phiên bản dữ liệu
+scope: tenant, account, unit, period, or data version
 snapshot_or_cutoff_ref
 started_at, completed_at
 rules_executed
 findings
 ```
 
-Mỗi finding cần chỉ rõ bất biến bị vi phạm, các đối tượng liên quan, giá trị kỳ vọng và quan sát, bằng chứng nguồn, mức độ tác động và trạng thái xử lý.
+Each finding should specify the violated invariant, affected objects, expected versus observed values, source evidence, impact severity, and remediation status.
 
-Các trạng thái tham khảo:
+Reference statuses:
 
 ```text
 PENDING_EVIDENCE -> CONFIRMED -> REMEDIATING -> RESOLVED
                  -> DISMISSED_WITH_REASON
 ```
 
-Một finding không nên bị đánh dấu giải quyết chỉ vì tác vụ audit không còn thấy nó sau khi dữ liệu bị xóa. Cần liên kết đến kết quả điều tra và biện pháp sửa có thể kiểm chứng.
+A finding must not be marked resolved merely because subsequent audit runs stop seeing it after data deletion. Link to investigation outcomes and verifiable remediation actions.
 
-### 11.2. Ưu tiên theo tác động
+### 11.2. Prioritizing by impact
 
-| Loại phát hiện | Tác động có thể có | Hướng xử lý ban đầu |
+| Finding type | Potential impact | Initial response |
 |---|---|---|
-| Thu từ tenant hoặc tài khoản không được phép | Vi phạm quyền theo đối tượng | Hạn chế đường thao tác liên quan, bảo toàn bằng chứng và điều tra phạm vi |
-| Thu trùng hoặc hoàn vượt | Sai quyền lợi và số dư | Chặn tái diễn, xác định operation gốc và các retry |
-| Projection lệch ledger | Quyết định dùng credit có thể sai | Xác định nguồn sự thật và nguyên nhân cập nhật không nhất quán |
-| Reservation treo | Credit bị giữ không có kết quả rõ ràng | Xác minh tình trạng thực thi trước khi giải phóng |
-| Thiếu bằng chứng phê duyệt | Chưa chứng minh thao tác hợp lệ | Tra cứu nguồn phê duyệt, không tự suy diễn từ số dư khớp |
-| Dữ liệu nguồn đến muộn | Có thể là độ trễ thay vì sai nghiệp vụ | Giữ trạng thái chờ và kiểm tra lại theo thời hạn đã định |
+| Charged from unauthorized tenant or account | Object-level permission breach | Restrict affected operation path, preserve evidence, investigate scope |
+| Double charge or over-refund | Incorrect entitlements and balances | Block recurrence, identify original operation and retries |
+| Projection differs from ledger | Credit decisions may be wrong | Identify source of truth and cause of inconsistent updates |
+| Dangling reservation | Credits stuck without clear outcome | Verify execution state before releasing |
+| Missing approval evidence | Cannot prove operation was authorized | Look up approval source; never infer validity just because balances match |
+| Late-arriving source data | May be lag rather than business error | Hold in pending state and re-check within defined SLA |
 
-Biện pháp hạn chế phải có phạm vi phù hợp. Không khóa mọi tài khoản chỉ vì một cảnh báo chưa xác minh, nhưng cũng không tiếp tục cho tiêu thụ từ số dư đã biết không đáng tin nếu có thể gây thêm sai lệch.
+Containment measures should be appropriately scoped. Do not lock every account over an unverified alert, yet do not keep allowing consumption from a balance known to be untrustworthy if it worsens drift.
 
-### 11.3. Phân biệt sửa projection và bù nghiệp vụ
+### 11.3. Distinguishing projection fixes from business compensation
 
-Hai trường hợp cần cách xử lý khác nhau:
+Two cases require different handling:
 
-1. **Ledger đúng, projection sai:** tái dựng projection từ nguồn đã xác minh bằng cơ chế bảo trì có kiểm soát. Không tạo credit mới để làm số dư khớp, vì như vậy sẽ thay đổi quyền lợi nghiệp vụ lần nữa.
-2. **Operation nghiệp vụ sai:** ghi operation bù hoặc điều chỉnh có tham chiếu đến lần sai, quyền thực hiện và lý do. Không sửa hoặc xóa lần thu gốc để che mất lịch sử.
+1. **Ledger correct, projection wrong:** rebuild the projection from the verified source via a controlled maintenance mechanism. Never create new credits to force balances to match, as that alters business entitlements again.
+2. **Wrong business operation:** record an offsetting or adjustment operation referencing the erroneous one, with proper execution authority and reason. Never edit or delete the original charge to hide history.
 
-Việc phục hồi projection cần phối hợp với các cập nhật đang chạy, chẳng hạn kiểm tra phiên bản và chuyển đổi nguyên tử. Tính tổng ledger rồi ghi đè số dư trong lúc request khác đang giữ credit có thể tự tạo ra một lỗi mất cập nhật mới.
+Projection recovery must coordinate with in-flight updates, such as checking versions and performing atomic swaps. Summing the ledger and overwriting balances while another request reserves credits can introduce a fresh lost-update bug.
 
-Một bút toán bù phải có mã thao tác ổn định và chống trùng. Nếu công cụ sửa sai bị retry, tài khoản không được nhận hai lần bù. Sau khi sửa cần chạy lại đúng các quy tắc liên quan và lưu bằng chứng kết quả; lịch sử vi phạm ban đầu vẫn được giữ cùng trạng thái đã khắc phục.
+An offsetting entry must have a stable operation ID and deduplication. If the remediation tool is retried, the account must not receive compensation twice. Afterward, re-run the relevant rules and store outcome evidence; original violation history remains alongside the remediated state.
 
-### 11.4. Không tự động hoàn tiền chỉ từ một phép lệch
+### 11.4. Never auto-refund solely from a balance mismatch
 
-Nếu projection thấp hơn ledger 20 credit, chưa thể kết luận phải cấp thêm 20. Có thể ledger bị ghi thừa, dữ liệu đọc lệch snapshot hoặc operation nguồn chưa được xác minh.
+If a projection is 20 credits lower than the ledger, do not immediately conclude 20 must be granted. The ledger might have an extra entry, data might have read across snapshots, or a source operation may be unverified.
 
-Chỉ tự động sửa khi đã phân loại rõ lỗi, có nguồn sự thật đáng tin và cơ chế sửa được phép. Những trường hợp khác cần được đưa vào quy trình điều tra có trách nhiệm, tránh biến tác vụ audit thành một đường cấp credit trái quyền.
+Automate fixes only when the fault is clearly classified, a trusted source of truth exists, and an authorized repair mechanism applies. Other cases belong in an accountable investigation workflow, avoiding turning the audit job into an unauthorized credit-issuance path.
 
-## 12. Tình huống kiểm thử tấn công logic
+## 12. Logic-attack test scenarios
 
-Các tình huống dưới đây là thiết kế kiểm thử cho bài học, không phải kết quả chạy trên một hệ thống cụ thể. Cần quan sát số dư, operation, ledger, reservation và bằng chứng quyền sau mỗi ca.
+The scenarios below are test designs for this lesson, not run results from a specific system. Inspect balances, operations, ledger, reservations, and permission evidence after every case.
 
-| Tình huống | Điều kiện tạo ra | Kiểm tra mong đợi |
-|---|---|---|
-| Retry cùng key | Commit hoàn tất rồi làm mất response | Một operation có hiệu lực, trả lại kết quả cũ |
-| Cùng nghiệp vụ, khác key | Phát lại cùng sự kiện tính phí với key mới | Không thu thêm cho cùng nghĩa vụ |
-| Hai lần hoàn đồng thời | Hai request cùng xin hoàn vượt phần còn lại | Tổng hoàn không vượt giới hạn; kiểm tra và ghi nhận nguyên tử |
-| Nhiều dòng hợp lệ | Một operation phân bổ qua hai lô credit | Không báo thu trùng chỉ vì có hai entry |
-| Sửa giá phía client | Gửi giá thấp hơn chính sách | Operation sử dụng giá có thẩm quyền; audit tái tính ra cùng kết quả |
-| Đổi tenant qua tham chiếu | Refund trỏ lần thu của tenant khác | Từ chối và không tạo hiệu lực trên cả hai tài khoản |
-| Bỏ qua phê duyệt | Gọi thẳng đường điều chỉnh hoặc cấp credit | Chặn tại đường ghi; audit nhận diện nếu có dữ liệu lịch sử vi phạm |
-| Lỗi giữa các bước ghi | Gây lỗi sau cập nhật số dư, trước entry | Rollback toàn bộ trong cùng transaction |
-| Hủy chạy đua quyết toán | Hai thao tác tranh một reservation | Chỉ một kết thúc hợp lệ, không vừa giải phóng toàn bộ vừa thu |
-| Số dư cuối dương nhưng từng âm | Tạo chuỗi tiêu trước, cấp sau trong dữ liệu kiểm thử | Replay phát hiện vi phạm lịch sử trong mô hình không cho nợ |
-| Sửa ledger lịch sử | Thay delta trong môi trường kiểm thử được phép | Cơ chế toàn vẹn và đối soát liên quan phát hiện thay đổi |
-| Đọc lệch thời điểm | Cho audit đọc giữa hai snapshot khác nhau | Kiểm tra thiết kế snapshot để tránh kết luận sai |
-| Usage đến muộn | Trì hoãn callback hoặc bản sao dữ liệu | Finding chờ bằng chứng rồi được phân loại lại đúng |
-| Công cụ bù bị retry | Gửi lại cùng thao tác sửa sai | Chỉ một lần bù, có liên kết tới finding và operation gốc |
+| Scenario | Setup condition | Expected verification |
+| --- | --- | --- |
+| Retry same key | Commit completes then response is dropped | One effective operation, old outcome returned |
+| Same business item, different key | Replay same billable event with new key | No extra charge for the same obligation |
+| Two concurrent refunds | Two requests together try refunding past remainder | Total refunded stays within limit; atomic check and record |
+| Valid multi-line operation | One operation allocates across two credit lots | Not flagged as double-charge just for having two entries |
+| Client-side price tampering | Send price lower than policy | Operation uses authoritative price; audit recomputes same value |
+| Cross-tenant via reference | Refund points to another tenant's charge | Rejected with no effect on either account |
+| Bypass approval | Call adjustment or grant path directly | Blocked at write path; audit flags any historical violations |
+| Mid-write failure | Inject failure after balance update, before entry | Full rollback within same transaction |
+| Cancel racing settlement | Two operations contend on one reservation | Only one valid termination, never both full release and charge |
+| Final balance positive but dipped negative | Seed spend-before-grant sequence in test data | Replay catches historical violation in no-overdraft model |
+| Historical ledger tampering | Alter delta in an authorized test environment | Integrity mechanism and reconciliation detect the change |
+| Skewed-time reads | Let audit read across two different snapshots | Verify snapshot design prevents false positives |
+| Late-arriving usage | Delay callback or data replica | Finding waits in pending evidence then reclassifies accurately |
+| Remediation tool retried | Resend same corrective action | Only one compensation, linked to finding and original operation |
 
-Ca cạnh tranh nên đồng bộ các request tại bước quyết định để chúng thật sự chồng lấn. Với ràng buộc và snapshot, kiểm thử tích hợp trên hệ quản trị thực tế có ý nghĩa hơn mock repository luôn trả về kết quả tuần tự.
+Concurrency cases should synchronize requests at the decision point so they truly overlap. For constraints and snapshots, integration tests on a real database engine are far more meaningful than mocked repositories that always execute sequentially.
 
-Ngoài ca cố định, có thể tạo chuỗi cấp, giữ, quyết toán, hoàn, hết hạn và retry ngẫu nhiên rồi kiểm tra sau mỗi bước: số dư hợp lệ, quan hệ nguồn đúng tenant, giới hạn hoàn được giữ, mỗi sự kiện chỉ có hiệu lực theo hợp đồng và replay khớp projection.
+Besides fixed cases, generate random sequences of grant, reserve, settle, refund, expire, and retry, verifying after every step: valid balances, matching-tenant sources, preserved refund caps, single-effect events per contract, and replay matching projections.
 
-## 13. Bài tập điều tra một sai lệch
+## 13. Discrepancy investigation exercise
 
-Một tài khoản thuộc tenant T có dữ liệu:
+An account in tenant T has this data:
 
 ```text
 O1 GRANT:   delta_available = +200, delta_reserved = 0
@@ -542,38 +542,38 @@ O3 SETTLE:  delta_available = +20,  delta_reserved = -80
 O4 REFUND:  delta_available = +30,  delta_reserved = 0
 O5 REFUND:  delta_available = +40,  delta_reserved = 0
 
-O3 thực thu 60 credit.
-O4 và O5 đều tham chiếu O3.
-Projection hiện tại: available = 210, reserved = 0.
+O3 actually charged 60 credits.
+O4 and O5 both reference O3.
+Current projection: available = 210, reserved = 0.
 ```
 
-Giả sử toàn bộ lần thu O3 được phép hoàn nhưng không có khoản hỗ trợ bổ sung, hãy trả lời:
+Assuming the entire O3 charge is refundable with no extra goodwill grant, answer:
 
-1. Projection có khớp tổng ledger không?
-2. Bất biến nghiệp vụ nào bị vi phạm?
-3. Cần bằng chứng nào để biết lỗi do retry, cạnh tranh hay thao tác trái quyền?
-4. Có nên xóa O5 hoặc trực tiếp sửa số dư thành 200 không?
-5. Làm sao bảo đảm việc sửa sai không bị thực hiện hai lần?
+1. Does the projection match the ledger sum?
+2. Which business invariant was violated?
+3. Which evidence is needed to determine whether the bug came from a retry, concurrency, or unauthorized action?
+4. Should O5 be deleted or the balance directly edited to 200?
+5. How do you ensure the correction is never applied twice?
 
-Phép tính cho thấy ledger tái dựng đúng 210 credit, nên đối soát projection đơn thuần không phát hiện vấn đề. Tổng hoàn là 70, vượt lần thu 60 đúng 10 credit.
+Calculation shows the ledger reconstructs exact 210 credits, so simple projection reconciliation misses the problem. Total refunds are 70, exceeding the 60 charge by 10 credits.
 
-Cần kiểm tra mã sự kiện hoàn, phạm vi và fingerprint của idempotency key, quyền người thực hiện, thời điểm và phiên bản xử lý lượng còn được hoàn. Hai request dùng key khác nhau vẫn có thể cùng vi phạm giới hạn nếu cơ chế kiểm tra không nguyên tử.
+Check refund event IDs, idempotency key scopes and fingerprints, actor permissions, timestamps, and refundable-balance concurrency versioning. Two requests using different keys can still breach the cap if the check is not atomic.
 
-Không xóa O5 hoặc chỉnh số dư tùy tiện. Sau khi xác minh, lựa chọn khắc phục phải theo chính sách và quyền được cấp, có operation điều chỉnh hoặc bù tham chiếu finding cùng các operation liên quan. Việc thu hồi phần cấp thừa cũng cần xử lý trường hợp credit đã được dùng hoặc đang giữ chỗ; không cưỡng ép số dư âm ngoài chính sách chỉ để đạt một con số đẹp.
+Never delete O5 or tweak balances arbitrarily. After verification, remediation must follow policy and granted authority, creating an adjustment or offsetting operation referencing the finding and related operations. Clawing back over-granted credits must also handle cases where credits were already spent or held; never force a negative balance outside policy just to hit a neat number.
 
-Mã sửa sai ổn định, ràng buộc chống trùng và transaction bảo vệ các thay đổi giúp retry công cụ không gây hiệu lực lần hai. Finding chỉ được giải quyết khi có bằng chứng biện pháp sửa đúng và đường gây lỗi đã được xử lý theo phạm vi yêu cầu.
+Stable remediation IDs, deduplication constraints, and transactional updates prevent tool retries from taking effect twice. Findings close only with evidence of proper remediation and confirmation that the faulty path has been fixed within scope.
 
-## 14. Các câu hỏi cần trả lời trước khi đưa audit vào vận hành
+## 14. Questions to answer before putting auditing into production
 
-- Định nghĩa từng loại credit, delta và thao tác có thống nhất giữa ứng dụng, báo cáo và tác vụ audit không?
-- Số dư mở sổ hoặc mở kỳ có bằng chứng và mốc dữ liệu rõ ràng không?
-- Mỗi lần thu, hoàn, cấp và điều chỉnh có mã nghiệp vụ ổn định cùng nguồn hợp lệ không?
-- Một operation nhiều dòng có được phân biệt với nhiều operation trùng không?
-- Quyền và phê duyệt tại thời điểm thực hiện có thể truy vết không?
-- Reservation, usage, giá và ledger có thể đối chiếu hai chiều không?
-- Đối soát có đọc cùng snapshot hoặc dùng cơ chế xử lý độ trễ được định nghĩa không?
-- Ledger có được bảo vệ khỏi sửa tùy tiện, và bằng chứng toàn vẹn có nằm ngoài cùng một miền quyền khi cần không?
-- Findings có chủ thể xử lý, bằng chứng, trạng thái và lịch sử sửa sai không?
-- Công cụ phục hồi có quyền phù hợp, chống trùng và phối hợp an toàn với request đang chạy không?
+- Are credit types, deltas, and operations defined consistently across the app, reports, and audit jobs?
+- Do opening balances or period openings have clear evidence and data baselines?
+- Does every charge, refund, grant, and adjustment have a stable business ID and valid origin?
+- Are multi-line operations distinguished from duplicate operations?
+- Are permissions and approvals at execution time traceable?
+- Can reservations, usage, pricing, and ledger be reconciled in both directions?
+- Does reconciliation read a single snapshot or use defined lag-handling rules?
+- Is the ledger protected against arbitrary edits, and does integrity evidence live outside the same privilege domain where needed?
+- Do findings track owners, evidence, states, and remediation history?
+- Do recovery tools have proper permissions, deduplication, and safe coordination with live traffic?
 
-Credit ledger audit đáng tin cậy khi nó nối được con số với nghĩa vụ nghiệp vụ và quyền thực hiện. Số dư khớp là một điều kiện cần kiểm tra; việc cấp, tiêu thụ hoặc hoàn credit có đúng căn cứ, đúng đối tượng và đúng số lần mới quyết định lịch sử đó có hợp lệ hay không.
+A credit ledger audit is trustworthy when it connects numbers to business obligations and execution authority. Matching balances are a necessary condition; whether credits were granted, consumed, or refunded with valid grounds, to the right party, and the right number of times determines if that history is valid.

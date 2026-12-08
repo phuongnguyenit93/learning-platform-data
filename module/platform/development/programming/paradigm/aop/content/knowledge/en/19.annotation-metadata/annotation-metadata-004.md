@@ -1,43 +1,43 @@
-# Phạm vi lưu giữ và khả năng đọc siêu dữ liệu trong AOP
+# Metadata Retention Scope and Readability in AOP
 
-> **Mục tiêu:** Hiểu vòng đời của metadata, nhất là Java annotations, từ mã nguồn qua quá trình biên dịch, class file, class loading đến runtime; phân biệt **phạm vi lưu giữ (retention)** với **vị trí áp dụng (target)** và **khả năng truy cập (visibility/reading mechanism)**; biết vì sao một annotation có thể tồn tại trong class file nhưng không được Java Reflection trả về; hiểu tác động tới annotation-based pointcut, advice, weaving, proxy, inheritance, repeatable annotations, type-use, generic signatures, parameter names và class loader. Bài trình bày kiến thức Aspect-Oriented Programming (AOP) cơ bản và nâng cao nói chung, không giả định một bộ dệt hay framework chuyên biệt. Có hai chương trình Java 17 độc lập để thực hành.
+> **Objective:** Understand the lifecycle of metadata, especially Java annotations, from source code through compilation, class files, class loading, to runtime; distinguish **retention scope** from **target placement** and **accessibility (visibility/reading mechanism)**; understand why an annotation can exist in a class file yet not be returned by Java Reflection; and understand its impact on annotation-based pointcuts, advice, weaving, proxies, inheritance, repeatable annotations, type-use, generic signatures, parameter names, and class loaders. This article presents general basic and advanced Aspect-Oriented Programming (AOP) knowledge without assuming a specific weaver or framework. Two standalone Java 17 programs are included for hands-on practice.
 
-## 1. Bài toán thực tế: có annotation nhưng advice không đọc được
+## 1. Practical Problem: The Annotation Exists, Yet Advice Cannot Read It
 
-Giả sử lập trình viên đánh dấu một method:
+Suppose a developer marks a method:
 
 ~~~java
 @MarkedForAudit
 public void transfer() {
-    // logic nghiệp vụ
+    // business logic
 }
 ~~~
 
-Một bộ chọn điểm can thiệp dựa trên annotation có thể cần biết method này có MarkedForAudit hay không. Tuy nhiên, chỉ nhìn thấy annotation ở source code **chưa đủ** để kết luận nó sẽ được tìm thấy qua Reflection lúc chạy.
+An annotation-based join-point selector may need to know whether this method has `MarkedForAudit`. However, simply seeing the annotation in source code **is not enough** to conclude it will be found via Reflection at runtime.
 
-Hãy đặt ba câu hỏi riêng:
+Ask three separate questions:
 
-1. **Annotation được phép đặt ở đâu?** Trên type, method, field, parameter, constructor, type-use hay một vị trí khác?
-2. **Annotation được giữ đến giai đoạn nào?** Chỉ source, class file hoặc runtime?
-3. **Ai đọc annotation, bằng cơ chế gì và tại thời điểm nào?** Compiler/annotation processor, class-file parser/weaver, Java Reflection, hay một index được tạo sẵn?
+1. **Where is the annotation allowed to be placed?** On a type, method, field, parameter, constructor, type-use, or another location?
+2. **Until which stage is the annotation retained?** Source only, class file, or runtime?
+3. **Who reads the annotation, through what mechanism, and at what time?** Compiler/annotation processor, class-file parser/weaver, Java Reflection, or a prebuilt index?
 
-Cùng một annotation có thể phù hợp với một cơ chế biên dịch nhưng không phù hợp với một advice chỉ sử dụng Reflection runtime. Đây là nguồn gốc của nhiều vấn đề “pointcut không khớp” hoặc “metadata biến mất”.
+The same annotation may suit a compile-time mechanism yet fail for an advice that relies solely on runtime Reflection. This is the root cause of many "pointcut did not match" or "metadata disappeared" issues.
 
-## 2. Metadata là gì trong bối cảnh AOP?
+## 2. What Is Metadata in the Context of AOP?
 
-**Metadata** là dữ liệu mô tả chương trình hoặc hoạt động thực thi, thay vì bản thân kết quả nghiệp vụ. Các nhóm thường gặp:
+**Metadata** is data describing the program or execution activity, rather than the business result itself. Common categories:
 
-- **Type metadata:** class/interface, generic signature, modifiers, superclass và interfaces.
-- **Member metadata:** methods, constructors, fields, tên, tham số, kiểu trả về, throws declaration.
+- **Type metadata:** class/interface, generic signature, modifiers, superclass, and interfaces.
+- **Member metadata:** methods, constructors, fields, names, parameters, return type, throws declarations.
 - **Annotation metadata:** annotation type, element values, defaults, retention, targets, repeatable/inherited rules.
-- **Source-related metadata:** debug line numbers, source filename và một số thông tin do compiler giữ lại.
-- **Runtime join point context:** target object, current arguments, return value, exception, call-site identity hoặc control-flow context nếu cơ chế hỗ trợ.
+- **Source-related metadata:** debug line numbers, source filename, and certain compiler-retained information.
+- **Runtime join point context:** target object, current arguments, return value, exception, call-site identity, or control-flow context if supported by the mechanism.
 
-Không nên đồng nhất **metadata tĩnh về mã chương trình** với **ngữ cảnh động của một lần thực thi**. Annotation @Audit trên method là mô tả có thể dùng lại giữa nhiều lời gọi; requestId của một lần gọi là dữ liệu runtime thuộc một execution/request scope.
+Do not equate **static metadata about program code** with **the dynamic context of a single execution**. An `@Audit` annotation on a method is a reusable description across many calls; the `requestId` of a single call is runtime data belonging to an execution/request scope.
 
-Một aspect có thể kết hợp cả hai: dùng metadata tĩnh để quyết định có can thiệp hay không, rồi dùng context động khi advice thực sự chạy.
+An aspect can combine both: using static metadata to decide whether to intercept, then using dynamic context when the advice actually executes.
 
-## 3. Vòng đời tổng quát của metadata
+## 3. General Lifecycle of Metadata
 
 ~~~text
 Java source
@@ -55,70 +55,70 @@ Class loading + linking
 Runtime interception / advice
 ~~~
 
-Mỗi tầng có tập dữ liệu riêng. **Không phải mọi thông tin từ source đều được giữ trong bytecode**, và không phải mọi dữ liệu có trong bytecode đều được Reflection cung cấp.
+Each layer has its own dataset. **Not all information from source is retained in bytecode**, and not all data present in bytecode is exposed by Reflection.
 
-Một bộ dệt ở compile time có thể có thông tin source hoặc compiler model. Một class-file weaver có thể đọc attributes từ binary. Một interceptor chạy sau khi class đã được nạp thường dựa trên những thông tin mà runtime hoặc index riêng cung cấp.
+A compile-time weaver can access source or the compiler model. A class-file weaver can read attributes from binaries. An interceptor running after classes are loaded typically relies on information provided by the runtime or a dedicated index.
 
-Do đó khi một annotation-based aspect không chọn đúng method, câu đầu tiên nên là **“cơ chế nào đang đọc metadata ở giai đoạn nào?”**, thay vì cho rằng annotation chưa được viết đúng.
+Thus, when an annotation-based aspect fails to select the right method, the first question should be **"which mechanism is reading metadata at which stage?"** instead of assuming the annotation was written incorrectly.
 
-## 4. Ba mức RetentionPolicy trong Java
+## 4. Three RetentionPolicy Levels in Java
 
-Java có ba chính sách lưu giữ annotation do java.lang.annotation.RetentionPolicy định nghĩa:
+Java has three annotation retention policies defined by `java.lang.annotation.RetentionPolicy`:
 
-| RetentionPolicy | Ý nghĩa chính | Reflection runtime thông thường đọc được? |
+| RetentionPolicy | Main Meaning | Readable by Standard Runtime Reflection? |
 |---|---|---|
-| **SOURCE** | Annotation được compiler loại bỏ, không tồn tại như runtime annotation của class file | Không |
-| **CLASS** | Annotation được ghi vào class file, nhưng không bắt buộc JVM giữ để Java Reflection truy cập | Không qua Reflection thông thường |
-| **RUNTIME** | Annotation được giữ trong class file và JVM cung cấp để truy vấn qua Reflection phù hợp | Có, nếu truy vấn đúng phần tử và semantics |
+| **SOURCE** | Discarded by compiler; does not exist as a runtime annotation in the class file | No |
+| **CLASS** | Written into the class file, but JVM is not required to retain it for Java Reflection access | Not through standard Reflection annotation APIs |
+| **RUNTIME** | Retained in the class file and exposed by the JVM for querying via appropriate Reflection | Yes, if querying the exact element and semantics |
 
-Lưu ý kỹ thuật: retention không phải “cấp độ ưu tiên” của pointcut. Nó quyết định **annotation tồn tại tới đâu**; cơ chế AOP vẫn phải chọn đúng nơi tìm và đúng loại join point.
+Technical note: retention is not a pointcut "priority level." It decides **how far the annotation survives**; the AOP mechanism still must pick the right lookup location and join point kind.
 
 ### 4.1. RetentionPolicy.SOURCE
 
-Annotation SOURCE hữu ích cho compile-time checking, code generation, thông báo từ annotation processor hoặc một số công cụ phân tích source.
+`SOURCE` annotations are useful for compile-time checking, code generation, annotation processor diagnostics, or source analysis tools.
 
-Sau khi compiler loại bỏ annotation này khỏi class file thông thường, một runtime advice sử dụng Method.getAnnotation sẽ không tìm thấy nó.
+Once the compiler strips this annotation from ordinary class files, a runtime advice using `Method.getAnnotation` will not find it.
 
-Không có nghĩa SOURCE annotation là “vô dụng với AOP”: một compiler-time transformation/analysis có quyền truy cập source hoặc compiler representation phù hợp vẫn có thể xử lý nó. Nhưng sau đó muốn can thiệp runtime, phải dựa vào **kết quả đã được sinh/biến đổi**, chứ không kỳ vọng Reflection thấy SOURCE annotation.
+This does not mean `SOURCE` annotations are "useless for AOP": a compile-time transformation/analysis with access to source or an appropriate compiler representation can still process them. However, to intercept at runtime afterward, you must rely on the **generated/transformed output**, rather than expecting Reflection to see `SOURCE` annotations.
 
 ### 4.2. RetentionPolicy.CLASS
 
-Annotation CLASS được ghi trong class file, thường nằm trong các annotation attributes không hiển thị với Reflection runtime.
+`CLASS` annotations are recorded in class files, typically inside annotation attributes not exposed to runtime Reflection.
 
-Một class-file reader hoặc weaver có khả năng đọc binary metadata có thể dùng annotation CLASS để quyết định transformation trước khi thực thi. Nhưng Java Reflection như getAnnotation hoặc isAnnotationPresent không trả annotation này theo cách thông thường.
+A class-file reader or weaver capable of reading binary metadata can use `CLASS` annotations to decide transformations prior to execution. However, Java Reflection such as `getAnnotation` or `isAnnotationPresent` does not return this annotation in the ordinary way.
 
-Đây là khác biệt quan trọng: **có trong .class không đồng nghĩa có trong kết quả Reflection**.
+This is a critical distinction: **existing in `.class` does not equal existing in Reflection results**.
 
 ### 4.3. RetentionPolicy.RUNTIME
 
-Annotation RUNTIME được ghi trong class file và có thể được cung cấp qua các API Reflection tương ứng, ví dụ:
+`RUNTIME` annotations are recorded in class files and can be provided via the corresponding Reflection APIs, such as:
 
-- Class.getAnnotation.
-- Method.getDeclaredAnnotation.
-- Field.getAnnotations.
-- Constructor.getAnnotation.
-- Parameter.getAnnotation.
-- AnnotatedType.getAnnotation khi metadata được gắn trên type-use tương ứng.
+- `Class.getAnnotation`.
+- `Method.getDeclaredAnnotation`.
+- `Field.getAnnotations`.
+- `Constructor.getAnnotation`.
+- `Parameter.getAnnotation`.
+- `AnnotatedType.getAnnotation` when metadata is attached to a corresponding type-use.
 
-Tuy nhiên, không phải cứ RUNTIME là mọi phương thức trên mọi object đều trả ra annotation. Còn phải chọn **đúng AnnotatedElement, đúng reflection object, đúng luật inheritance/repeatability, đúng class loader**.
+However, `RUNTIME` does not mean every method on every object returns the annotation. You must still pick **the right `AnnotatedElement`, the right reflection object, the right inheritance/repeatability rules, and the right class loader**.
 
-## 5. Không khai báo @Retention mặc định ra sao?
+## 5. What Is the Default When `@Retention` Is Omitted?
 
-Nếu một annotation type **không khai báo @Retention**, Java áp dụng retention mặc định **CLASS**.
+If an annotation type **does not declare `@Retention`**, Java applies the default retention **`CLASS`**.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ~~~java
 @interface InternalMarker {}
 ~~~
 
-Nó không tương đương với RUNTIME. Nếu một thư viện AOP chỉ có runtime reflection, việc quên @Retention(RetentionPolicy.RUNTIME) là một nguyên nhân rất thường gặp khiến pointcut annotation không nhận diện được dấu đánh dấu.
+This is not equivalent to `RUNTIME`. If an AOP library relies only on runtime reflection, forgetting `@Retention(RetentionPolicy.RUNTIME)` is a very common reason annotation pointcuts fail to recognize markers.
 
-Nên quy định rõ retention ngay khi thiết kế annotation dành cho runtime advice, thay vì phụ thuộc mặc định không phù hợp.
+Specify retention explicitly when designing annotations intended for runtime advice, rather than depending on an unsuitable default.
 
-## 6. @Retention tự nó cũng là metadata
+## 6. `@Retention` Itself Is Also Metadata
 
-Một annotation type được khai báo như:
+An annotation type declared as:
 
 ~~~java
 import java.lang.annotation.Retention;
@@ -128,21 +128,21 @@ import java.lang.annotation.RetentionPolicy;
 @interface Audited {}
 ~~~
 
-Bản thân @Retention là một **meta-annotation**, tức annotation gắn trên khai báo của annotation type khác.
+`@Retention` itself is a **meta-annotation**, meaning an annotation attached to the declaration of another annotation type.
 
-Có thể truy vấn mô tả của annotation type nếu meta-annotation ấy hiện diện phù hợp. Nhưng điều đó không thay thế kiểm tra annotation trên **method cụ thể**.
+You can query the description of the annotation type if that meta-annotation is appropriately present. However, doing so does not replace checking the annotation on a **specific method**.
 
-Cần phân biệt:
+Distinguish between:
 
-- Audited.class: annotation type.
-- Audited.class.getAnnotation(Retention.class): retention metadata của annotation type.
-- Method.getAnnotation(Audited.class): annotation instance khai báo trên method, nếu có và nếu runtime đọc được.
+- `Audited.class`: the annotation type.
+- `Audited.class.getAnnotation(Retention.class)`: the retention metadata of the annotation type.
+- `Method.getAnnotation(Audited.class)`: an annotation instance declared on the method, if present and readable at runtime.
 
-Hai thao tác khác nhau trả lời hai câu hỏi khác nhau.
+Two different operations answer two different questions.
 
-## 7. @Target không phải @Retention
+## 7. `@Target` Is Not `@Retention`
 
-**@Target** xác định annotation type được dùng ở những vị trí nào theo các ElementType cho phép. Ví dụ:
+**`@Target`** specifies which locations an annotation type may be used on according to permitted `ElementType` values. Example:
 
 ~~~java
 import java.lang.annotation.ElementType;
@@ -152,28 +152,28 @@ import java.lang.annotation.Target;
 @interface BoundaryMarker {}
 ~~~
 
-**@Retention** xác định mức lưu giữ; **@Target** xác định vị trí hợp lệ. Một annotation có @Target(METHOD) và @Retention(SOURCE) vẫn không được runtime Reflection thấy.
+**`@Retention`** determines retention duration; **`@Target`** determines valid placement. An annotation with `@Target(METHOD)` and `@Retention(SOURCE)` is still invisible to runtime Reflection.
 
-Ngược lại, @Retention(RUNTIME) và @Target(PARAMETER) không có nghĩa Class.getAnnotation sẽ thấy nó: annotation được gắn trên **parameter declaration**, phải truy vấn Parameter tương ứng.
+Conversely, `@Retention(RUNTIME)` and `@Target(PARAMETER)` do not mean `Class.getAnnotation` will see it: the annotation is attached to a **parameter declaration**, so the corresponding `Parameter` must be queried.
 
-### 7.1. Một số ElementType hay gặp
+### 7.1. Common ElementTypes
 
-| ElementType | Vị trí | Cách đọc runtime điển hình khi retention RUNTIME |
+| ElementType | Location | Typical Runtime Lookup When Retention Is RUNTIME |
 |---|---|---|
-| TYPE | Class, interface, enum hoặc annotation type declaration phù hợp | Class |
-| METHOD | Method declaration | Method |
-| CONSTRUCTOR | Constructor declaration | Constructor |
-| FIELD | Field declaration | Field |
-| PARAMETER | Formal parameter declaration | Parameter |
-| ANNOTATION_TYPE | Khai báo annotation type | Class của annotation type |
-| TYPE_PARAMETER | Khai báo type parameter | TypeVariable với annotation APIs |
-| TYPE_USE | Vị trí sử dụng kiểu, ví dụ return type, generic argument | AnnotatedType và các biến thể |
+| `TYPE` | Class, interface, enum, or eligible annotation type declaration | `Class` |
+| `METHOD` | Method declaration | `Method` |
+| `CONSTRUCTOR` | Constructor declaration | `Constructor` |
+| `FIELD` | Field declaration | `Field` |
+| `PARAMETER` | Formal parameter declaration | `Parameter` |
+| `ANNOTATION_TYPE` | Annotation type declaration | `Class` of the annotation type |
+| `TYPE_PARAMETER` | Type parameter declaration | `TypeVariable` with annotation APIs |
+| `TYPE_USE` | Type usage position, e.g., return type, generic argument | `AnnotatedType` and variants |
 
-Không nên lấy cùng một annotation chỉ vì nó được đặt “gần” method trong source. **Vị trí cú pháp và API Reflection tương ứng rất quan trọng.**
+Do not retrieve the same annotation simply because it sits "near" a method in source. **Syntactic position and the corresponding Reflection API matter greatly.**
 
-## 8. TYPE_USE có nghĩa khác METHOD
+## 8. `TYPE_USE` Means Something Different from `METHOD`
 
-Ví dụ:
+Example:
 
 ~~~java
 @Retention(RetentionPolicy.RUNTIME)
@@ -187,23 +187,23 @@ class Example {
 }
 ~~~
 
-Đây chỉ là đoạn minh họa, không phải một file Java độc lập.
+This is only an illustrative snippet, not a standalone Java file.
 
-NonNullType được gắn trên **return type use**, không nhất thiết là annotation của method declaration. Đọc qua Method.getAnnotations có thể không thấy; hãy xét Method.getAnnotatedReturnType rồi đọc annotation trên AnnotatedType.
+`NonNullType` is attached to the **return type use**, not necessarily as an annotation of the method declaration. Reading via `Method.getAnnotations` may not see it; check `Method.getAnnotatedReturnType` and read the annotation on `AnnotatedType`.
 
-Nếu một annotation được khai báo cho cả METHOD và TYPE_USE, cần xem cách đặt trong source và các API đọc phù hợp. Không thể suy method-level pointcut match từ mọi type-use annotation nằm gần chữ ký.
+If an annotation is declared for both `METHOD` and `TYPE_USE`, check its placement in source and the appropriate reading APIs. You cannot infer a method-level pointcut match from every type-use annotation placed near a signature.
 
-## 9. Ví dụ Java 17 số 1 — SOURCE, CLASS, RUNTIME và @Inherited
+## 9. Java 17 Example 1 — SOURCE, CLASS, RUNTIME, and `@Inherited`
 
-Chương trình này dùng ba annotation với retention khác nhau trên cùng class và method. Nó còn dùng một @Inherited annotation trên class cha để chứng minh:
+This program places three annotations with different retentions on the same class and method. It also uses an `@Inherited` annotation on a parent class to prove:
 
-1. Reflection chỉ đọc được RuntimeTag trong ba loại retention trên một class/method.
-2. @Inherited có tác dụng ở **class-level annotation inheritance** theo quy tắc Java.
-3. Override method trong subclass **không tự thừa hưởng annotation declaration của method cha**.
+1. Reflection can only read `RuntimeTag` among the three retention types on a class/method.
+2. `@Inherited` works for **class-level annotation inheritance** per Java rules.
+3. An overriding method in a subclass **does not automatically inherit the annotation declaration of the parent method**.
 
-Đây là Java Reflection thuần để quan sát metadata. Nó không mô phỏng một engine AOP hoàn chỉnh.
+This is plain Java Reflection to observe metadata. It does not simulate a full AOP engine.
 
-Lưu file **RetentionVisibilityDemo.java**:
+Save the file **RetentionVisibilityDemo.java**:
 
 ~~~java
 import java.lang.annotation.ElementType;
@@ -295,14 +295,14 @@ public class RetentionVisibilityDemo {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac RetentionVisibilityDemo.java
 java RetentionVisibilityDemo
 ~~~
 
-**Stdout xác định:**
+**Deterministic stdout:**
 
 ~~~text
 [type] source=false
@@ -317,77 +317,77 @@ java RetentionVisibilityDemo
 [parent-method] runtime=parent-method
 ~~~
 
-### 9.1. Vì sao SOURCE và CLASS đều trả false?
+### 9.1. Why Do Both SOURCE and CLASS Return False?
 
-isAnnotationPresent dùng Reflection runtime đối với loại annotation cần truy vấn. SOURCE không được giữ trong class file; CLASS có thể còn trong class file nhưng không phải runtime-visible annotation qua API này.
+`isAnnotationPresent` uses runtime Reflection for the queried annotation type. `SOURCE` is not retained in the class file; `CLASS` may remain in the class file, yet is not a runtime-visible annotation via this API.
 
-Cả hai trả false ở đây **không có nghĩa** compiler hoặc binary transformer không thể đọc ClassTag khi dùng đúng công cụ và giai đoạn tương ứng.
+Both returning false here **does not mean** a compiler or binary transformer cannot read `ClassTag` when using the right tool at the corresponding stage.
 
-### 9.2. Vì sao RuntimeTag đọc được?
+### 9.2. Why Is `RuntimeTag` Readable?
 
-RuntimeTag có retention RUNTIME, được gắn đúng class/method và truy vấn trên đúng AnnotatedElement. getAnnotation trả annotation instance, nên có thể lấy element value.
+`RuntimeTag` has `RUNTIME` retention, is attached to the right class/method, and is queried on the exact `AnnotatedElement`. `getAnnotation` returns the annotation instance, allowing its element value to be read.
 
-Kết quả phản ánh **vị trí khai báo thực tế**, không phải một pointcut match tự động.
+The result reflects the **actual declaration location**, not an automatic pointcut match.
 
-### 9.3. @Inherited không phải copy annotation xuống subclass
+### 9.3. `@Inherited` Does Not Copy Annotations Down to Subclasses
 
-Child không khai báo trực tiếp InheritedPolicy, nhưng Class.getAnnotation có thể thấy annotation theo semantics @Inherited đối với annotation type ở class hierarchy.
+`Child` does not directly declare `InheritedPolicy`, yet `Class.getAnnotation` can see the annotation per `@Inherited` semantics for annotation types in a class hierarchy.
 
-getDeclaredAnnotation chỉ xét **khai báo trực tiếp** trên Child, nên trả null và biến declared là false.
+`getDeclaredAnnotation` only inspects **direct declarations** on `Child`, so it returns `null` and `declared` is `false`.
 
-Không được suy rằng class file của Child thực sự có một bản annotation được copy vào phần khai báo. Đây là quy tắc truy vấn được runtime hỗ trợ.
+Do not infer that `Child`'s class file actually has a copy of the annotation placed in its declaration. This is a lookup rule supported by the runtime.
 
-### 9.4. Override method không tự kế thừa method annotation
+### 9.4. Overriding Methods Do Not Auto-Inherit Method Annotations
 
-Child.action override Parent.action nhưng không khai báo RuntimeTag. Reflection trên **Child declared Method** không thấy RuntimeTag.
+`Child.action` overrides `Parent.action` without declaring `RuntimeTag`. Reflection on the **`Child` declared `Method`** does not see `RuntimeTag`.
 
-Parent.action vẫn có annotation của chính nó. Nếu một pointcut hoặc adapter muốn coi annotation trên method gốc như áp dụng cho override, nó phải **định nghĩa và thực hiện resolution strategy** tương ứng. @Inherited không tự cung cấp ngữ nghĩa đó cho method.
+`Parent.action` still has its own annotation. If a pointcut or adapter wants to treat the annotation on the original method as applying to overrides, it must **define and implement a corresponding resolution strategy**. `@Inherited` does not provide that semantics for methods.
 
-### 9.5. Vì sao ví dụ không chứng minh runtime weaving?
+### 9.5. Why Does This Example Not Prove Runtime Weaving?
 
-Reflection cho thấy metadata đọc được bằng JDK. Một engine AOP còn cần **khả năng chặn join point thích hợp** và quyết định quy tắc matching riêng. RUNTIME retention là điều kiện thuận lợi cho reflection-based matching nhưng không tự làm một method trở thành join point có thể advice trong mọi engine.
+Reflection shows metadata is readable by the JDK. An AOP engine still needs **the ability to intercept the appropriate join point** and apply its own matching rules. `RUNTIME` retention facilitates reflection-based matching, but does not automatically make a method an advisable join point in every engine.
 
-## 10. CLASS retention trong class file có thể trông thế nào?
+## 10. What Can `CLASS` Retention Look Like in a Class File?
 
-Một Java class file có các attributes dùng để biểu diễn annotation. Trong thực hành, công cụ phân tích binary như javap -v có thể giúp quan sát những nhóm metadata:
+A Java class file contains attributes used to represent annotations. In practice, binary inspection tools like `javap -v` can help observe these metadata groups:
 
-- **RuntimeVisibleAnnotations:** dùng để chứa những annotation declaration có runtime visibility.
-- **RuntimeInvisibleAnnotations:** dùng cho một số annotation declaration giữ trong class file nhưng không runtime-visible.
-- Các biến thể attributes tương ứng cho parameter annotations và type annotations.
+- **`RuntimeVisibleAnnotations`:** holds annotation declarations with runtime visibility.
+- **`RuntimeInvisibleAnnotations`:** holds certain annotation declarations kept in the class file that are not runtime-visible.
+- Corresponding attribute variants for parameter annotations and type annotations.
 
-Tên attributes ở mức JVM class-file format; không đồng nghĩa Reflection có một API chung để đọc mọi RuntimeInvisibleAnnotations.
+Attribute names are at the JVM class-file format level; this does not mean Reflection has a general API to read all `RuntimeInvisibleAnnotations`.
 
-### 10.1. Cách tự khảo sát binary
+### 10.1. How to Inspect Binaries Yourself
 
-Sau khi biên dịch ví dụ 1, có thể dùng công cụ từ JDK như:
+After compiling Example 1, you can use a JDK tool such as:
 
 ~~~bash
 javap -v RetentionVisibilityDemo
 ~~~
 
-Để khảo sát nested class cần truyền tên binary class hoặc tệp .class thích hợp, ví dụ trên một shell hỗ trợ quote:
+To inspect a nested class, pass the binary class name or appropriate `.class` file, for example in a shell supporting quotes:
 
 ~~~bash
 javap -v 'RetentionVisibilityDemo$Sample.class'
 ~~~
 
-Đây là thao tác khảo sát, không cung cấp một stdout cố định vì output của javap -v dài và có thể khác theo compiler/JDK build.
+This is an exploratory step; no fixed stdout is given because `javap -v` output is lengthy and varies by compiler/JDK build.
 
-Điều cần quan sát là RuntimeTag có metadata runtime-visible, ClassTag có thể xuất hiện như runtime-invisible trong class file, còn SourceTag không có annotation declaration entry tương ứng trong class file.
+What to look for is that `RuntimeTag` has runtime-visible metadata, `ClassTag` can appear as runtime-invisible in the class file, and `SourceTag` has no corresponding annotation declaration entry in the class file.
 
-## 11. Annotation processor đọc metadata ở giai đoạn nào?
+## 11. At Which Stage Do Annotation Processors Read Metadata?
 
-Java annotation processing hoạt động trong bối cảnh compilation, dùng mô hình elements/types do compiler cung cấp qua các API xử lý annotation tương ứng.
+Java annotation processing operates during compilation, using the elements/types model provided by the compiler through the annotation processing APIs.
 
-Một processor có thể nhận thông tin về annotations ở source/compilation model, kể cả annotation có retention SOURCE, nếu annotation đó hiện diện ở giai đoạn xử lý phù hợp.
+A processor can receive information about annotations in the source/compilation model, including `SOURCE`-retained annotations, if present at the appropriate processing round.
 
-Nhưng processor không tự làm runtime Reflection thấy SOURCE annotation. Nếu cần hành vi runtime, một processor có thể **sinh mã, metadata index hoặc các cấu trúc hỗ trợ** để runtime sử dụng, trong phạm vi build pipeline được thiết kế.
+However, the processor does not make runtime Reflection see `SOURCE` annotations. If runtime behavior is needed, a processor can **generate code, metadata indexes, or supporting structures** for runtime use, within the designed build pipeline.
 
-### 11.1. Không nhầm annotation processor với runtime advice
+### 11.1. Do Not Confuse Annotation Processors with Runtime Advice
 
-Annotation processor không có nghĩa mỗi lần một method được gọi thì processor lại chạy. Nó thường chạy trong quá trình compile, còn advice là hành vi tại những runtime join points (hoặc code đã được transform).
+An annotation processor does not run every time a method is invoked. It generally runs during compilation, whereas advice is behavior at runtime join points (or transformed code).
 
-Đây là hai tầng khác nhau:
+These are two separate layers:
 
 ~~~text
 Compile-time:
@@ -397,57 +397,57 @@ Runtime:
   selected join point -> advice executes
 ~~~
 
-Nếu build không chạy processor, output sinh mã/index có thể thiếu, dù annotation type vẫn có retention đúng. Cần kiểm tra cả **build configuration**.
+If the build does not run the processor, generated code/indexes may be missing even if the annotation type has the right retention. Check the **build configuration** too.
 
-## 12. Class-file weaving có thể dùng dữ liệu mà Reflection không thấy
+## 12. Class-File Weaving Can Use Data That Reflection Cannot See
 
-Một binary weaver đọc bytecode trước runtime có thể dựa trên annotation với retention CLASS, vì annotation này được compiler ghi vào class file.
+A binary weaver reading bytecode before runtime can rely on `CLASS`-retained annotations, because the compiler writes them into the class file.
 
-Tuy nhiên, có các điều kiện:
+However, conditions apply:
 
-1. Class thực sự nằm trong phạm vi được weaver quét.
-2. Công cụ hỗ trợ đọc annotation attribute tương ứng.
-3. Binary còn annotation đó sau compiler/optimizer/transformer trước đó.
-4. Annotation được gắn đúng element.
-5. Matching rule của weaver thực sự cho phép selection theo metadata ấy.
-6. Weaving được áp dụng trước khi class cần sử dụng theo mô hình tương ứng.
+1. The class is actually within the scope scanned by the weaver.
+2. The tool supports reading the corresponding annotation attribute.
+3. The binary still retains that annotation after prior compilers/optimizers/transformers.
+4. The annotation is placed on the right element.
+5. The weaver's matching rule genuinely allows selection by that metadata.
+6. Weaving is applied before the class is needed under the corresponding model.
 
-Do đó không nên khẳng định tất cả các engine chỉ làm runtime reflection. Cũng không nên khẳng định **mọi engine đọc được CLASS annotations**. Cơ chế là yếu tố quyết định.
+Therefore, do not claim all engines only do runtime reflection. Nor should you claim **every engine can read `CLASS` annotations**. The mechanism is the deciding factor.
 
-## 13. RUNTIME retention không bảo đảm mọi annotation đều được nhìn thấy
+## 13. `RUNTIME` Retention Does Not Guarantee Every Annotation Is Seen
 
-Các nguyên nhân phổ biến khiến getAnnotation trả null dù annotation type có RUNTIME:
+Common reasons `getAnnotation` returns `null` even when the annotation type has `RUNTIME`:
 
-- Truy vấn nhầm Class thay vì Method.
-- Truy vấn nhầm Method declaration thay vì return AnnotatedType.
-- Truy vấn interface method trong khi annotation nằm trên implementation method, hoặc ngược lại.
-- Phương thức con override nhưng không mang annotation khai báo của phương thức cha.
-- Dùng getDeclaredAnnotation trong khi muốn xem @Inherited class-level annotation.
-- Repeatable annotations được compiler đóng vào container.
-- Annotation chỉ gắn trên bridge/synthetic method khác.
-- Class object đến từ class loader không phù hợp.
-- Tên annotation giống nhau nhưng class identity khác nhau.
-- Công cụ AOP không hỗ trợ join point dù reflection đọc được metadata.
+- Querying the wrong `Class` instead of `Method`.
+- Querying the `Method` declaration instead of the return `AnnotatedType`.
+- Querying an interface method when the annotation is on the implementation method, or vice versa.
+- A child method overrides without carrying the parent method's declared annotation.
+- Using `getDeclaredAnnotation` when wanting to view an `@Inherited` class-level annotation.
+- Repeatable annotations packed by the compiler into a container.
+- Annotation placed only on another bridge/synthetic method.
+- The `Class` object comes from an incompatible class loader.
+- Same annotation name but different class identity.
+- The AOP tool does not support the join point even though reflection reads the metadata.
 
-**Cần chẩn đoán đồng thời retention, vị trí, API đọc và cơ chế can thiệp.**
+**Diagnose retention, placement, reading API, and interception mechanism together.**
 
-## 14. @Inherited có phạm vi hẹp
+## 14. `@Inherited` Has Narrow Scope
 
-@Inherited là meta-annotation có tác động tới việc tra cứu một annotation type trên **class hierarchy** theo quy tắc của Class annotation API.
+`@Inherited` is a meta-annotation affecting lookup of an annotation type across a **class hierarchy** according to `Class` annotation API rules.
 
-Nó không đồng nghĩa:
+It does not imply:
 
-- Annotation method override tự được kế thừa.
-- Annotation field của superclass tự trở thành declared annotation trên field subclass.
-- Annotation từ interface được Class.getAnnotation kế thừa theo mọi trường hợp.
-- Annotation type-use được tự chuyển từ một vị trí type-use cha sang con.
-- Annotation được copy vào bytecode của subclass.
+- Overriding method annotations are automatically inherited.
+- Superclass field annotations automatically become declared annotations on subclass fields.
+- Annotations from interfaces are inherited by `Class.getAnnotation` in all cases.
+- Type-use annotations are automatically transferred from a parent type-use position to a child.
+- Annotations are copied into the subclass bytecode.
 
-Nếu một annotation-based pointcut muốn nhận diện interface metadata khi target implementation không khai báo annotation trực tiếp, cần một **quy tắc lookup riêng** (hoặc tính năng công cụ được đặc tả), không dựa mù quáng vào @Inherited.
+If an annotation-based pointcut needs to recognize interface metadata when the target implementation lacks a direct annotation, a **dedicated lookup rule** (or documented tool feature) is required rather than blindly relying on `@Inherited`.
 
-## 15. Annotation trên interface so với implementation
+## 15. Annotations on Interfaces vs Implementations
 
-Xét mô hình:
+Consider the pattern:
 
 ~~~text
 interface Repository:
@@ -455,41 +455,41 @@ interface Repository:
    find()
 
 class SqlRepository implements Repository:
-   find()   // không ghi annotation ở đây
+   find()   // no annotation written here
 ~~~
 
-Reflection trên Method object của Repository.find có thể thấy annotation; Reflection trên method declaration SqlRepository.find không tự thấy cùng annotation.
+Reflection on the `Method` object of `Repository.find` can see the annotation; Reflection on the `SqlRepository.find` method declaration does not automatically see the same annotation.
 
-Một interceptor có thể nhận Method mô tả interface hoặc implementation tùy cơ chế proxy/call path. Nếu adapter đọc annotation trực tiếp từ Method mà runtime cung cấp mà không cân nhắc nguồn Method, behavior có thể thay đổi khi đổi cơ chế can thiệp.
+An interceptor may receive a `Method` representing the interface or the implementation depending on the proxy/call path. If an adapter reads annotations directly from whichever `Method` the runtime supplies without considering the `Method` source, behavior may change when the interception mechanism changes.
 
-### 15.1. Thiết kế một lookup strategy rõ ràng
+### 15.1. Design a Clear Lookup Strategy
 
-Các lựa chọn khái niệm:
+Conceptual options:
 
-1. **Exact declaration only:** chỉ annotation trên Method đang xét.
-2. **Implementation-first:** ưu tiên concrete implementation rồi xét interface.
-3. **Interface-first:** lấy hợp đồng interface trước, implementation có quy tắc override riêng.
-4. **Hierarchy walk:** duyệt superclasses/interfaces theo thuật toán được định nghĩa.
-5. **Explicit conflict:** báo lỗi khi hai nguồn đưa giá trị mâu thuẫn.
+1. **Exact declaration only:** only annotations on the `Method` under inspection.
+2. **Implementation-first:** prefer concrete implementation, then check interface.
+3. **Interface-first:** take the interface contract first, with separate override rules for implementation.
+4. **Hierarchy walk:** traverse superclasses/interfaces via a defined algorithm.
+5. **Explicit conflict:** report an error when two sources provide conflicting values.
 
-Không có một chiến lược duy nhất đúng trong mọi domain. Nhưng phải **tài liệu hóa precedence**, tránh “annotation thay đổi theo proxy type” ngoài ý muốn.
+No single strategy fits every domain. However, **precedence must be documented**, avoiding accidental "annotation changes with proxy type."
 
-## 16. getAnnotation và getDeclaredAnnotation khác nhau
+## 16. `getAnnotation` and `getDeclaredAnnotation` Differ
 
-Trên Class:
+On `Class`:
 
-- getDeclaredAnnotation chọn annotation **khai báo trực tiếp** trên class đó.
-- getAnnotation có thể xét ngữ nghĩa kế thừa cho annotation type đánh dấu @Inherited.
+- `getDeclaredAnnotation` selects annotations **directly declared** on that class.
+- `getAnnotation` can consider inherited semantics for annotation types marked `@Inherited`.
 
-Trên Method, Field hoặc Parameter, không được suy có cùng cơ chế kế thừa kiểu class. Annotation declared của method con và method cha là những khai báo khác nhau.
+On `Method`, `Field`, or `Parameter`, do not assume the same class-style inheritance mechanism. Declared annotations on a child method and a parent method are distinct declarations.
 
-Ngoài ra có API **getAnnotationsByType** và **getDeclaredAnnotationsByType**, quan trọng với annotation lặp. Nếu dùng API trả một annotation đơn trong khi annotation có thể lặp, kết quả có thể không phản ánh đủ dữ liệu.
+Additionally, there are **`getAnnotationsByType`** and **`getDeclaredAnnotationsByType`**, important for repeatable annotations. Using an API that returns a single annotation when the annotation is repeatable may yield results that omit data.
 
-## 17. Repeatable annotations có container
+## 17. Repeatable Annotations Have Containers
 
-Java hỗ trợ khai báo annotation có thể lặp bằng @Repeatable. Khi có nhiều annotation cùng loại trên một declaration, compiler có thể biểu diễn chúng thông qua một **container annotation**.
+Java supports declaring repeatable annotations with `@Repeatable`. When multiple annotations of the same type appear on a declaration, the compiler may represent them via a **container annotation**.
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ~~~text
 @Rule("audit")
@@ -497,21 +497,21 @@ Ví dụ khái niệm:
 void execute()
 ~~~
 
-Một lời gọi getAnnotation(Rule.class) không phải API phù hợp để truy vấn **toàn bộ** các Rule khi chúng được đóng vào container.
+A call to `getAnnotation(Rule.class)` is not the right API to query **all** `Rule`s when they are wrapped in a container.
 
-Nên dùng getAnnotationsByType(Rule.class) hoặc getDeclaredAnnotationsByType theo nhu cầu inheritance/declaration. Khi đọc binary, cần hiểu cách container được biên dịch và retention/target constraints tương ứng.
+Use `getAnnotationsByType(Rule.class)` or `getDeclaredAnnotationsByType` depending on inheritance/declaration needs. When reading binaries, understand how containers are compiled and the corresponding retention/target constraints.
 
-## 18. Ví dụ Java 17 số 2 — repeatable, parameter và type-use
+## 18. Java 17 Example 2 — Repeatable, Parameter, and Type-Use
 
-Chương trình này chứng minh:
+This program demonstrates:
 
-1. Hai @Rule được đọc bằng getAnnotationsByType.
-2. Container @Rules có thể được thấy ở Method.
-3. Parameter annotation có API riêng.
-4. Type-use annotation trên return type được đọc bằng getAnnotatedReturnType.
-5. Parameter name metadata chỉ ổn định khi biên dịch với cờ -parameters trong bài này.
+1. Two `@Rule` annotations read using `getAnnotationsByType`.
+2. The `@Rules` container is visible on the `Method`.
+3. Parameter annotations have their own API.
+4. A type-use annotation on the return type is read via `getAnnotatedReturnType`.
+5. Parameter name metadata is only stable when compiled with `-parameters` in this example.
 
-Lưu file **MetadataTraversalDemo.java**:
+Save the file **MetadataTraversalDemo.java**:
 
 ~~~java
 import java.lang.annotation.ElementType;
@@ -592,14 +592,14 @@ public class MetadataTraversalDemo {
 }
 ~~~
 
-Biên dịch và chạy **đúng cờ -parameters**:
+Compile and run **with the exact `-parameters` flag**:
 
 ~~~bash
 javac -parameters MetadataTraversalDemo.java
 java MetadataTraversalDemo
 ~~~
 
-**Stdout xác định khi dùng JDK 17 và lệnh trên:**
+**Deterministic stdout using JDK 17 and the command above:**
 
 ~~~text
 [method] rule-count=2
@@ -613,39 +613,39 @@ java MetadataTraversalDemo
 [method] has-type-use-as-declaration=false
 ~~~
 
-### 18.1. Tại sao getAnnotation(Rule.class) là false?
+### 18.1. Why Is `getAnnotation(Rule.class)` False?
 
-Hai Rule khai báo trên method được biểu diễn dưới một container Rules theo luật repeatable annotation. getAnnotation(Rule.class) không phải phép “mở mọi container và trả một trong hai Rule”.
+Two `Rule` annotations declared on the method are represented under a `Rules` container per repeatable annotation rules. `getAnnotation(Rule.class)` does not "unwrap every container and return one of the two `Rule`s."
 
-getAnnotationsByType xử lý những annotations trực tiếp/gián tiếp hiện diện theo semantics Java. Kết quả gồm hai Rule, theo thứ tự được bảo toàn phù hợp.
+`getAnnotationsByType` handles directly/indirectly present annotations under Java semantics. The result includes both `Rule`s, preserving appropriate order.
 
-### 18.2. Tại sao container tồn tại?
+### 18.2. Why Does the Container Exist?
 
-@Repeatable(Rules.class) trỏ tới container annotation type. Trong trường hợp có hai Rule, Method có annotation container Rules chứa hai phần tử.
+`@Repeatable(Rules.class)` points to the container annotation type. When two `Rule`s are present, the `Method` carries the `Rules` container annotation holding two elements.
 
-Nếu một AOP adapter chỉ đọc getDeclaredAnnotations và không unwrap repeatable container, có thể không nhận diện từng Rule riêng. Chọn API đọc phù hợp là trách nhiệm metadata lookup.
+If an AOP adapter only reads `getDeclaredAnnotations` without unwrapping repeatable containers, it may fail to recognize each individual `Rule`. Choosing the appropriate reading API is a metadata lookup responsibility.
 
-### 18.3. Vì sao annotation parameter không nằm trên Method trực tiếp?
+### 18.3. Why Is the Parameter Annotation Not Directly on the `Method`?
 
-@Argument được gắn với formal parameter. Để lấy nó, ví dụ dùng getParameters()[0] rồi getAnnotation(Argument.class).
+`@Argument` is attached to the formal parameter. To retrieve it, use `getParameters()[0]` and then `getAnnotation(Argument.class)`.
 
-Không nên dùng annotation method lookup để suy một parameter đã được đánh dấu. Một annotation-based pointcut dành cho parameter cần biết mapping parameter-index và những loại parameter mà mô hình hỗ trợ.
+Do not use a method annotation lookup to infer whether a parameter is marked. A parameter-targeted annotation-based pointcut needs to know parameter-index mappings and which parameter kinds the model supports.
 
-### 18.4. Vì sao @NonEmpty không xuất hiện như annotation declaration của method?
+### 18.4. Why Does `@NonEmpty` Not Appear as a Method Declaration Annotation?
 
-NonEmpty có @Target(TYPE_USE). Trong ví dụ nó gắn trên **String return type use**, nên method.getAnnotatedReturnType thấy nó, còn method.isAnnotationPresent không thấy annotation declaration thuộc METHOD.
+`NonEmpty` has `@Target(TYPE_USE)`. In the example it is placed on the **`String` return type use**, so `method.getAnnotatedReturnType` sees it, whereas `method.isAnnotationPresent` sees no `METHOD`-level declaration annotation.
 
-Đây là khác biệt giữa **metadata về method** và **metadata về type nằm trong chữ ký của method**.
+This is the difference between **metadata about the method** and **metadata about a type inside the method's signature**.
 
-### 18.5. Vì sao phải dùng -parameters?
+### 18.5. Why Must `-parameters` Be Used?
 
-Java class file có thể giữ method parameter name metadata nhờ tùy chọn biên dịch -parameters. Nếu không có, Reflection có thể cung cấp tên tổng hợp như arg0 và isNamePresent() là false.
+Java class files can retain method parameter name metadata via the `-parameters` compiler option. Without it, Reflection can provide synthesized names like `arg0` and `isNamePresent()` returns `false`.
 
-Annotation parameter không tự đòi hỏi -parameters để được đọc; đây là hai nhóm metadata khác nhau. Cờ -g để thêm debug information cũng không thay thế trực tiếp hợp đồng -parameters của Parameter.getName().
+Parameter annotations do not themselves require `-parameters` to be read; they are two separate metadata layers. The `-g` flag adding debug information also does not directly fulfill the `Parameter.getName()` `-parameters` contract.
 
-## 19. Sự khác nhau giữa annotation element và annotation instance
+## 19. Difference Between Annotation Elements and Annotation Instances
 
-Một annotation type có thể khai báo elements:
+An annotation type can declare elements:
 
 ~~~java
 @Retention(RetentionPolicy.RUNTIME)
@@ -656,156 +656,156 @@ Một annotation type có thể khai báo elements:
 }
 ~~~
 
-Đây là một đoạn Java minh họa.
+This is an illustrative Java snippet.
 
-**Element values** có thể đến từ giá trị người dùng chỉ định hoặc default trong annotation type. Khi Reflection trả annotation instance, gọi các element methods như category() đọc giá trị hiệu lực theo semantics runtime.
+**Element values** can come from user-specified values or defaults on the annotation type. When Reflection returns an annotation instance, calling element methods like `category()` reads the effective value per runtime semantics.
 
-Điều này quan trọng khi xây cache:
+This matters when building caches:
 
-- Cache chỉ tên annotation type có thể thiếu element values.
-- Cần key theo nơi khai báo cụ thể nếu các method có giá trị khác nhau.
-- Một default value thay đổi theo phiên bản annotation type có thể làm kết quả mới khác giá trị cũ.
-- Nếu class file và annotation type bị lệch phiên bản, runtime annotation parsing có thể gặp lỗi.
+- Caching only the annotation type name can lose element values.
+- Cache keys should include the specific declaration site if methods carry different values.
+- Changing a default value across annotation type versions can make new results differ from old values.
+- If the class file and annotation type are out of sync in version, runtime annotation parsing can fail.
 
-Không tự gán rằng hai method có cùng annotation type sẽ có cùng chính sách xử lý.
+Do not automatically assume two methods sharing the same annotation type have the exact same processing policy.
 
-## 20. Metadata có thể tồn tại nhưng không còn truy cập được đúng cách
+## 20. Metadata Can Exist Yet No Longer Be Accessible Properly
 
-Một annotation retention RUNTIME trong .class có thể vẫn không được công cụ tìm thấy vì:
+A `RUNTIME`-retained annotation in `.class` may still not be found by tooling because:
 
-1. Công cụ chọn nhầm method.
-2. Class được nạp từ bản khác.
-3. Runtime đang dùng một class loader khác.
-4. Một weaver/proxy chỉ quan sát interface method.
-5. Annotation được đặt trên generic bridge counterpart.
-6. Tên annotation được kiểm tra như String thay vì class identity.
-7. Bộ tối ưu/biến đổi binary không giữ metadata như mong đợi.
-8. API tìm annotation không hỗ trợ trường hợp repeatable/type-use cần xét.
-9. Công cụ chọn sai loại join point.
-10. Annotation query bị thực hiện sau khi metadata đã được snapshot theo rules riêng của engine.
+1. The tool selected the wrong method.
+2. The class was loaded from a different build.
+3. The runtime is using a different class loader.
+4. A weaver/proxy only observes the interface method.
+5. The annotation was placed on a generic bridge counterpart.
+6. The annotation name was checked as a `String` rather than class identity.
+7. A binary optimizer/transformer did not retain metadata as expected.
+8. The annotation lookup API does not support the repeatable/type-use case in question.
+9. The tool selected the wrong join point kind.
+10. Annotation queries ran after metadata was snapshotted under engine-specific rules.
 
-Nên tách một phép thử **JDK Reflection thuần** khỏi một phép thử **AOP pointcut selection thực tế** để xác định lỗi ở tầng nào.
+Separate a **pure JDK Reflection check** from an **actual AOP pointcut selection test** to pinpoint which layer failed.
 
-## 21. Reflection method object chưa chắc là implementation method
+## 21. A Reflected `Method` Object Is Not Necessarily the Implementation Method
 
-Trong một số cơ chế proxy qua interface, một interceptor có thể nhận Method từ interface. Với class-level weaving hoặc reflection trực tiếp trên target, nó có thể nhận Method trên concrete class.
+In some interface-based proxy mechanisms, an interceptor may receive a `Method` from the interface. With class-level weaving or direct reflection on the target, it may receive a `Method` on the concrete class.
 
-Nếu @Audit được đặt trên implementation nhưng Method đang được hỏi thuộc interface chưa đánh dấu, isAnnotationPresent có thể là false.
+If `@Audit` is placed on the implementation while the queried `Method` belongs to an unannotated interface, `isAnnotationPresent` can return `false`.
 
-Một lookup strategy có thể phải phân giải method concrete bằng:
+A lookup strategy may have to resolve the concrete method by:
 
-- Tên.
-- Loại tham số thực hoặc descriptor.
-- Declaring type và runtime target type.
+- Name.
+- Actual parameter types or descriptor.
+- Declaring type and runtime target type.
 - Visibility/override rules.
 - Bridge/synthetic method handling.
 - Interface hierarchy policy.
 
-Không chỉ tìm theo tên method, bởi **overloads** có thể cùng tên nhưng annotation khác nhau.
+Do not look up solely by method name, because **overloads** can share a name while having different annotations.
 
-## 22. Annotation trên superclass method và override
+## 22. Annotations on Superclass Methods and Overrides
 
-Trường hợp:
+Case:
 
 ~~~text
 Base.process() has @Logged
 Child.process() overrides with no annotation
 ~~~
 
-Java không tự sao chép @Logged xuống Child.process. Một AOP policy có thể muốn kế thừa ngữ nghĩa annotation từ Base, nhưng đó là **quy tắc lựa chọn do hệ thống định nghĩa**.
+Java does not copy `@Logged` down to `Child.process`. An AOP policy may want to inherit annotation semantics from `Base`, but that is a **system-defined selection rule**.
 
-Cần làm rõ:
+Clarify:
 
-- Annotation ở Base có hiệu lực trên override không?
-- Annotation ở Child có ghi đè hay cộng thêm?
-- Nếu Base/Interface có annotation mâu thuẫn, ai thắng?
-- Nếu Child không có override mà kế thừa method, Method reflection nào được truy vấn?
-- Nếu class có bridge methods, cần normalize về method logic nào?
+- Does the annotation on `Base` remain effective on overrides?
+- Does an annotation on `Child` override or add to it?
+- If `Base`/Interface have conflicting annotations, which wins?
+- If `Child` does not override and inherits the method, which reflected `Method` is queried?
+- If the class has bridge methods, which logical method should normalization target?
 
-Một quy tắc không rõ ràng có thể khiến việc thêm override làm mất audit mà không ai nhận ra.
+An unclear rule can cause adding an override to silently drop auditing without anyone noticing.
 
-## 23. Bridge và synthetic methods trong Java generics
+## 23. Bridge and Synthetic Methods in Java Generics
 
-Java compiler có thể sinh **bridge methods** để bảo toàn polymorphism sau type erasure. Chúng là methods runtime thực tế ở bytecode và có thể xuất hiện trong Reflection.
+The Java compiler can generate **bridge methods** to preserve polymorphism after type erasure. They are real runtime methods in bytecode and can show up in Reflection.
 
-Nếu một AOP tool quan sát method execution, một call có thể đi qua bridge rồi tới implementation method tùy bytecode và dispatch. Không nên tự đếm chúng là hai thao tác nghiệp vụ riêng nếu policy chỉ muốn một logical invocation.
+If an AOP tool observes method execution, a call may pass through a bridge before reaching the implementation method depending on bytecode and dispatch. They should not automatically be counted as two separate business operations if policy intends one logical invocation.
 
-Khi tìm annotation:
+When looking up annotations:
 
-- Method.isBridge() giúp phân biệt bridge.
-- Method.isSynthetic() cho biết method được tạo tổng hợp ở một số trường hợp.
-- Generic signature và erased descriptor khác nhau.
-- Annotation có thể nằm trên declaration logic hoặc được compiler xử lý theo rules riêng.
+- `Method.isBridge()` helps distinguish bridge methods.
+- `Method.isSynthetic()` indicates a compiler-synthesized method in certain cases.
+- Generic signature and erased descriptor differ.
+- Annotations may reside on the logical declaration or be handled by the compiler under specific rules.
 
-Không tự giả định mọi compiler copy tất cả annotations giống nhau sang bridge method, nhất là khi xử lý version khác nhau. Cần dùng lookup strategy và test trên compiled classes thật.
+Do not assume every compiler copies all annotations identically onto bridge methods, especially across compiler versions. Use a clear lookup strategy and test against real compiled classes.
 
-## 24. Annotation TYPE_PARAMETER và TYPE_USE trong generic APIs
+## 24. `TYPE_PARAMETER` and `TYPE_USE` Annotations in Generic APIs
 
-Một annotation có thể gắn trên khai báo type variable hoặc chỗ sử dụng kiểu tổng quát, ví dụ:
+An annotation can attach to a type variable declaration or generic type usage site, for example:
 
 ~~~text
 class Container<@BoundTag T> { ... }
 List<@NonNullType String> values
 ~~~
 
-Đây là mô tả khái niệm; annotation definitions và các type bounds phải hợp lệ tương ứng mới biên dịch được.
+This is a conceptual description; annotation definitions and type bounds must be valid accordingly to compile.
 
-Reflection dùng các APIs khác nhau: TypeVariable có thể là AnnotatedElement cho TYPE_PARAMETER annotations; AnnotatedParameterizedType và AnnotatedType variants cung cấp thông tin về TYPE_USE annotations trên type arguments.
+Reflection uses different APIs: `TypeVariable` can serve as an `AnnotatedElement` for `TYPE_PARAMETER` annotations; `AnnotatedParameterizedType` and `AnnotatedType` variants provide info on `TYPE_USE` annotations on type arguments.
 
-Một method-level pointcut chỉ đọc Method.getAnnotation có thể bỏ qua những annotations ở **type parameter hoặc nested type-use**. Nhưng không có nghĩa mọi AOP engine cần hỗ trợ chúng làm điều kiện chọn join point; đó là khả năng riêng.
+A method-level pointcut reading only `Method.getAnnotation` may miss annotations on **type parameters or nested type-uses**. That does not mean every AOP engine must support them as join-point selection criteria; that is a separate capability.
 
-## 25. Parameter annotations và parameter names là hai lớp metadata
+## 25. Parameter Annotations and Parameter Names Are Two Metadata Layers
 
-Ví dụ một method có hai parameters:
+For example, a method with two parameters:
 
 ~~~text
 update(@Sensitive String token, int retries)
 ~~~
 
-Annotation @Sensitive có thể được lưu dưới dạng parameter annotation nếu retention phù hợp. Parameter name token và retries có thể **không có** trong Reflection nếu compiler không ghi MethodParameters theo cách cần thiết.
+The `@Sensitive` annotation can be stored as a parameter annotation given suitable retention. The parameter names `token` and `retries` may **be absent** in Reflection if the compiler did not emit `MethodParameters` as required.
 
-Điều đó có nghĩa:
+That means:
 
-- Có thể biết **parameter 0** được đánh dấu Sensitive.
-- Nhưng chưa chắc đọc được tên token.
-- Một advice redact arguments nên ưu tiên **vị trí/annotation metadata được xác nhận**, không dựa toàn bộ vào tên tham số khi tên không có.
-- Nếu một index đọc source dùng tên nhưng runtime không có, mapping phải được xây nhất quán.
+- You can know **parameter 0** is marked `Sensitive`.
+- Yet you might not be able to read the name `token`.
+- An argument-redacting advice should prefer **confirmed position/annotation metadata**, not rely wholly on parameter names when names are unavailable.
+- If a source-reading index uses names while runtime lacks them, mappings must be built consistently.
 
-Trong code bảo mật, không được bỏ redaction chỉ vì Parameter.getName() trả arg0.
+In security code, never skip redaction just because `Parameter.getName()` returns `arg0`.
 
-## 26. Reflection không tự cung cấp mọi thông tin source
+## 26. Reflection Does Not Automatically Provide All Source Information
 
-Compiler có thể ghi source filename và line numbers trong debug attributes; một số dữ liệu bị loại khi tối ưu hoặc biên dịch với flags khác.
+The compiler can write source filenames and line numbers into debug attributes; some data is stripped when optimizing or compiling with different flags.
 
-Reflection tiêu chuẩn không cung cấp trực tiếp đầy đủ tất cả line numbers hoặc nguồn gốc pointcut như một AST. Những công cụ bytecode hoặc runtime diagnostics khác có thể dùng class-file attributes để hiển thị line/file, nhưng thông tin có thể thiếu hoặc không chính xác ở generated code.
+Standard Reflection does not directly provide full line numbers or pointcut origins like an AST. Other bytecode tools or runtime diagnostics can use class-file attributes to show line/file info, though details can be missing or inaccurate on generated code.
 
-Đặc biệt với lambdas, synthetic methods và transformed bytecode, không nên suy “line source = join point identity duy nhất” khi định nghĩa chính sách AOP.
+Especially with lambdas, synthetic methods, and transformed bytecode, do not treat "source line = unique join point identity" when defining AOP policies.
 
-## 27. Class loader và danh tính annotation type
+## 27. Class Loaders and Annotation Type Identity
 
-Trong JVM, danh tính runtime của một type phụ thuộc vào **binary name và defining class loader**. Hai annotation classes cùng tên nhưng được nạp bởi hai class loaders khác nhau không nhất thiết là cùng type.
+In the JVM, a type's runtime identity depends on its **binary name and defining class loader**. Two annotation classes with the same name loaded by different class loaders are not necessarily the same type.
 
-Khi dùng:
+When using:
 
 ~~~java
 element.getAnnotation(Audited.class)
 ~~~
 
-Audited.class là một **Class object cụ thể**. Nếu annotation trong target metadata được resolve qua loader khác và type identity không tương thích, lookup có thể không như người viết mong đợi.
+`Audited.class` is a **specific `Class` object**. If the annotation in target metadata is resolved via another loader and type identity is incompatible, lookup may not behave as expected.
 
-Các bối cảnh phức tạp như plugin containers, isolated modules hoặc dynamic loading cần test đúng class loader topology; không dựa vào tên annotation in ra để kết luận có thể cast/truy vấn.
+Complex contexts such as plugin containers, isolated modules, or dynamic loading need testing on the actual class loader topology; do not conclude castability/queryability just from printed annotation names.
 
-## 28. Module boundaries và access constraints
+## 28. Module Boundaries and Access Constraints
 
-Java modules và visibility có thể ảnh hưởng cách code Reflection truy cập khai báo và invoke members. Việc **đọc annotation metadata** và việc **truy cập/call một private method** là hai thao tác khác nhau với constraints riêng.
+Java modules and visibility can affect how Reflection code accesses declarations and invokes members. **Reading annotation metadata** and **accessing/calling a private method** are two distinct operations with separate constraints.
 
-Một AOP runtime có thể có quyền bytecode instrumentation không giống một thư viện Reflection chạy từ module khác.
+An AOP runtime may have bytecode instrumentation privileges different from a Reflection library running from another module.
 
-Không tự coi @Retention(RUNTIME) là quyền vượt qua mọi giới hạn module accessibility, security policy hoặc class loader. Phạm vi can thiệp phải được xác minh độc lập với metadata visibility.
+Do not treat `@Retention(RUNTIME)` as permission to bypass module accessibility, security policies, or class loader boundaries. Interception scope must be verified independently of metadata visibility.
 
-## 29. Annotations không phải lệnh thực thi
+## 29. Annotations Are Not Execution Directives
 
-Đặt @Timed trên method không tự đo thời gian. Đặt @Audit không tự sinh audit event. Annotation chỉ là metadata; phải có một thành phần hiểu và thực thi chính sách ấy:
+Placing `@Timed` on a method does not measure time by itself. Placing `@Audit` does not emit audit events by itself. Annotations are only metadata; some component must understand and enforce the policy:
 
 ~~~text
 Annotation declaration
@@ -819,28 +819,28 @@ Annotation declaration
     +-- application code reads it explicitly
 ~~~
 
-Nếu không có consumer thích hợp, annotation có thể chỉ là tài liệu hoặc dấu đánh dấu.
+Without an appropriate consumer, an annotation may simply be documentation or a marker.
 
-Một Java Reflection query thành công cũng không chứng minh method được tự động interception; phải có join point selection và advice invocation đúng runtime path.
+A successful Java Reflection query also does not prove a method is automatically intercepted; join point selection and advice invocation must cover the actual runtime path.
 
-## 30. Annotation-based pointcut phải định nghĩa “annotation ở đâu?”
+## 30. Annotation-Based Pointcuts Must Define "Where Is the Annotation?"
 
-Một rule kiểu “chặn các method @Audited” còn mơ hồ nếu không nói:
+A rule like "intercept `@Audited` methods" is ambiguous unless it states:
 
-- Annotation đặt trên method **declaration** hay class?
-- Nếu annotation trên interface method thì implementation có được tính không?
-- Nếu trên method cha bị override thì có tính không?
-- Nếu annotation lặp, có đọc toàn bộ rules không?
-- Nếu annotation là meta-annotation trên một annotation khác thì có được xét không?
-- Nếu method có bridge hoặc synthetic counterpart, chọn method nào?
-- Có xét runtime target type hay chỉ declared type?
-- Nếu annotation ở return type-use thì có được match không?
+- Is the annotation placed on the method **declaration** or the class?
+- If the annotation is on an interface method, does the implementation count?
+- If on an overridden parent method, does it count?
+- If repeatable, are all rules read?
+- If the annotation is a meta-annotation on another annotation, is it considered?
+- If the method has a bridge or synthetic counterpart, which method is chosen?
+- Is the runtime target type checked or only the declared type?
+- If the annotation is on a return type-use, does it match?
 
-Một annotation-driven pointcut tốt phải có **lookup semantics rõ**, không dựa vào tên @Audited chung chung rồi hi vọng mọi framework diễn giải giống nhau.
+A good annotation-driven pointcut has **clear lookup semantics**, rather than relying on a generic `@Audited` name and hoping every framework interprets it alike.
 
-## 31. Meta-annotation không tự là annotation trực tiếp
+## 31. Meta-Annotations Are Not Automatically Direct Annotations
 
-Ví dụ:
+Example:
 
 ~~~text
 @AuditStereotype
@@ -850,38 +850,38 @@ Ví dụ:
 void transfer()
 ~~~
 
-Nếu AuditStereotype được gắn lên **annotation type CriticalAction**, thì transfer trực tiếp có @CriticalAction, không tự có @AuditStereotype trên method.
+If `AuditStereotype` is attached to the **`CriticalAction` annotation type**, then `transfer` directly has `@CriticalAction`, not `@AuditStereotype` on the method itself.
 
-Một tool có thể hỗ trợ **meta-annotation search**, bằng cách đọc annotation type của các annotations gắn trực tiếp lên method và tiếp tục kiểm tra metadata của chúng. Nhưng đó là **chức năng traversal riêng**, không phải kết quả mặc định của Method.getAnnotation(AuditStereotype.class).
+A tool may support **meta-annotation search**, by reading the annotation types of annotations directly on the method and continuing to inspect their metadata. However, that is a **separate traversal feature**, not the default behavior of `Method.getAnnotation(AuditStereotype.class)`.
 
-Cần có giới hạn chiều sâu, xử lý cycles/duplicates và precedence nếu tự xây traversal logic. Một annotation type còn có meta-annotations tiêu chuẩn; không nên mọi metadata cấp hệ thống đều bị coi thành nghiệp vụ.
+Depth limits, cycle/duplicate handling, and precedence are needed if building custom traversal logic. Annotation types also carry standard meta-annotations; system-level metadata should not all be treated as business metadata.
 
-## 32. Cache metadata: đúng đắn trước hiệu năng
+## 32. Caching Metadata: Correctness Before Performance
 
-Metadata tĩnh thường được dùng nhiều lần. Một AOP runtime có thể cache kết quả resolution để tránh Reflection lặp lại trên hot path.
+Static metadata is often used repeatedly. An AOP runtime can cache resolution results to avoid repeated Reflection on hot paths.
 
-Những key có thể cần:
+Keys that may be needed:
 
-- Method object hoặc method descriptor đầy đủ.
-- Declaring type và target runtime type khi semantics phụ thuộc.
+- `Method` object or full method descriptor.
+- Declaring type and runtime target type when semantics depend on them.
 - Class loader identity.
-- Loại annotation hoặc loại query.
-- Chiến lược inheritance/interface resolution.
-- Có cần đọc repeatable/type-use hay không.
+- Annotation type or query type.
+- Inheritance/interface resolution strategy.
+- Whether repeatable/type-use lookup is required.
 
-Nếu cache chỉ theo tên method, hai overloads khác annotations có thể bị trộn. Nếu cache giữ strong references tới Class/Method của plugin đã được unload, cache có thể giữ class loader sống lâu ngoài ý định.
+If a cache keys only on method name, two overloads with different annotations can collide. If a cache holds strong references to `Class`/`Method` of an unloaded plugin, the cache can keep the class loader alive unintentionally.
 
-Một design cần cân nhắc weak keys, lifetime scope và cache invalidation theo mô hình class loading thực tế.
+A design should consider weak keys, lifetime scoping, and cache invalidation aligned with the actual class-loading model.
 
-### 32.1. Cẩn thận với cache giữa các class loaders
+### 32.1. Beware of Caching Across Class Loaders
 
-Hai classes có cùng fully-qualified name nhưng loader khác nhau có thể mang annotations khác nhau. Cache key chỉ dùng tên String làm kết quả một môi trường dùng sang môi trường khác là không an toàn.
+Two classes with the same fully-qualified name in different loaders can carry different annotations. A cache key using only `String` names makes results from one environment leak into another unsafely.
 
-Trong AOP có load-time transformations hoặc plugin reload, cần xem cấu trúc metadata có thay đổi theo phiên bản class/runtime không.
+In AOP with load-time transformations or plugin reloads, verify whether metadata structure changes across class/runtime versions.
 
-## 33. Precompiled indexes và generated metadata
+## 33. Precompiled Indexes and Generated Metadata
 
-Một cách khác Reflection runtime là tạo **metadata index** ở build time:
+An alternative to runtime Reflection is generating a **metadata index** at build time:
 
 ~~~text
 Source / class files
@@ -896,199 +896,199 @@ Metadata registry
 Runtime interceptor lookup
 ~~~
 
-Ưu điểm tiềm năng:
+Potential benefits:
 
-- Giảm Reflection on hot path.
-- Có thể dùng dữ liệu mà build-time tool được phép đọc.
-- Dễ kiểm tra static consistency.
-- Có thể tạo mapping từ annotation sang rule IDs.
+- Reduces Reflection on hot paths.
+- Can use data accessible to build-time tools.
+- Easy to run static consistency checks.
+- Can build mappings from annotations to rule IDs.
 
-Nhưng phải quản lý:
+However, you must manage:
 
-- Phiên bản index so với class files thực sự chạy.
+- Index version relative to the class files actually running.
 - Class loader/module mapping.
-- Method descriptors cho overload/bridge.
-- Dữ liệu đã transform sau build.
-- Invalidations khi deploy/reload.
-- Security của registry và dữ liệu nhạy cảm.
+- Method descriptors for overloads/bridges.
+- Data transformed after build.
+- Invalidations on deploy/reload.
+- Security of the registry and sensitive data.
 
-Không mặc định mọi hệ AOP dùng index hoặc index luôn chính xác. Với compilation khác nhau, index stale có thể tệ hơn Reflection chậm nhưng đúng.
+Do not assume every AOP system uses an index or that an index is always accurate. Across mixed compilations, a stale index can be worse than slower-but-accurate Reflection.
 
-## 34. Chọn retention theo consumer thực tế
+## 34. Choosing Retention Based on the Actual Consumer
 
-| Nhu cầu | Lựa chọn nên xem xét |
+| Need | Option to Consider |
 |---|---|
-| Chỉ compile-time validation | SOURCE có thể đủ |
-| Tool binary đọc annotation trong class file trước runtime | CLASS có thể phù hợp |
-| Java Reflection runtime cần tìm annotation trên method/type | RUNTIME thường cần |
-| Một công cụ code generation xử lý annotation khi compile | SOURCE, CLASS hoặc RUNTIME tùy pipeline |
-| Cần runtime match theo annotation đã biến đổi | Xem cả retention lẫn transformation và lookup strategy |
-| Annotation chỉ làm marker trong tài liệu source | Không nhất thiết cần RUNTIME |
-| Metadata type-use cần được runtime đọc | RUNTIME + TYPE_USE + AnnotatedType API đúng |
+| Compile-time validation only | `SOURCE` may suffice |
+| Binary tool reading annotations in class file before runtime | `CLASS` may fit |
+| Java runtime Reflection needing to find annotation on method/type | `RUNTIME` usually needed |
+| A code-generation tool processing annotations at compile time | `SOURCE`, `CLASS`, or `RUNTIME` per pipeline |
+| Runtime matching against transformed annotations | Check retention, transformation, and lookup strategy |
+| Annotation solely as a marker in source documentation | `RUNTIME` not necessarily needed |
+| Type-use metadata needing runtime reading | `RUNTIME` + `TYPE_USE` + proper `AnnotatedType` API |
 
-Chọn retention **không nên chỉ vì “càng giữ lâu càng tốt”**. RUNTIME metadata có overhead class file/runtime và làm API metadata công khai hơn. Nhưng nếu runtime interceptor thật sự phụ thuộc Reflection thì SOURCE/CLASS sẽ không đáp ứng.
+Choosing retention **should not simply be "keep it as long as possible."** `RUNTIME` metadata carries class-file/runtime overhead and exposes metadata API publicly. However, if a runtime interceptor genuinely relies on Reflection, `SOURCE`/`CLASS` will not suffice.
 
-## 35. Chi phí của metadata khi dùng rộng
+## 35. Cost of Metadata When Used Widely
 
-Các chi phí có thể gồm:
+Costs can include:
 
-- Kích thước class file khi lưu annotation/attributes.
-- Nạp/parse metadata ở runtime.
-- Reflection lookup lặp lại trong advice.
-- Duyệt hierarchy và interfaces.
-- Giải quyết repeatable container.
-- Phân tích generic AnnotatedType tree.
-- Tạo/copy các annotation values.
-- Cache giữ Class/Method/class loader references.
-- Thời gian match pointcut động nếu cứ lặp metadata resolution.
+- Class-file size when storing annotations/attributes.
+- Loading/parsing metadata at runtime.
+- Repeated Reflection lookups inside advice.
+- Hierarchy and interface traversal.
+- Unpacking repeatable containers.
+- Parsing generic `AnnotatedType` trees.
+- Creating/copying annotation values.
+- Caches holding `Class`/`Method`/class-loader references.
+- Dynamic pointcut matching time if metadata resolution repeats.
 
-Cách tối ưu:
+Ways to optimize:
 
-1. Chuẩn hóa method key một lần.
-2. Cache những kết quả tĩnh theo class loader/lifetime phù hợp.
-3. Tránh Reflection mỗi invocation khi không cần.
-4. Chỉ duyệt hierarchy theo rule đã định.
-5. Không serialize raw annotations vào mọi log.
-6. Đo latency trước/sau trong điều kiện weaving thật.
-7. Tránh để cache chứa unbounded entries khi có dynamic class loading.
+1. Normalize method keys once.
+2. Cache static results per appropriate class loader/lifetime.
+3. Avoid Reflection per invocation when unnecessary.
+4. Traverse hierarchies only per defined rules.
+5. Do not serialize raw annotations into every log.
+6. Measure latency before/after under real weaving conditions.
+7. Avoid unbounded cache entries under dynamic class loading.
 
-Không đặt mục tiêu tối ưu trước khi bảo đảm **annotation lookup đúng semantics**.
+Do not optimize before ensuring **accurate annotation lookup semantics**.
 
-## 36. An toàn và bảo vệ metadata
+## 36. Security and Protecting Metadata
 
-Annotation values có thể chứa:
+Annotation values can contain:
 
-- Endpoint names hoặc internal resource paths.
-- Thông tin phân loại dữ liệu.
-- ID của policy hoặc tên tenant theo thiết kế không phù hợp.
-- Tham số điều khiển logging.
-- Class references, enum constants hoặc arrays.
+- Endpoint names or internal resource paths.
+- Data classification info.
+- Policy IDs or poorly designed tenant names.
+- Logging control parameters.
+- Class references, enum constants, or arrays.
 
-Không nên đặt passwords, raw tokens hoặc secrets vào annotation source và trông chờ retention SOURCE sẽ “giấu” được dữ liệu trong hệ quản lý source. Metadata cần được kiểm soát từ **nguồn tạo, nơi lưu tới nơi hiển thị**.
+Never put passwords, raw tokens, or secrets into annotation source and expect `SOURCE` retention to "hide" data inside a source control system. Metadata must be controlled from **creation, storage, to display**.
 
-Nếu adapter ghi toàn bộ annotation values vào log, nó có thể vô tình tiết lộ dữ liệu cấu hình. Shared handler nên nhận chỉ những metadata đã được allowlist/redact theo chính sách.
+If an adapter logs all annotation values, it may accidentally leak configuration data. Shared handlers should receive only metadata allowlisted/redacted per policy.
 
-## 37. Các lỗi thường gặp
+## 37. Common Mistakes
 
-**Lỗi 1 — Không khai báo @Retention khi cần Reflection.** Default là CLASS; method.getAnnotation trả null.
+**Mistake 1 — Omitting `@Retention` when Reflection is needed.** Default is `CLASS`; `method.getAnnotation` returns `null`.
 
-**Lỗi 2 — Nhầm @Target với @Retention.** METHOD không có nghĩa RUNTIME.
+**Mistake 2 — Confusing `@Target` with `@Retention`.** `METHOD` does not mean `RUNTIME`.
 
-**Lỗi 3 — Class annotation được hỏi qua Method.** Phải chọn đúng AnnotatedElement.
+**Mistake 3 — Querying class annotations through `Method`.** Choose the right `AnnotatedElement`.
 
-**Lỗi 4 — Type-use annotation được hỏi qua Method.getAnnotations.** Cần AnnotatedType tương ứng.
+**Mistake 4 — Querying type-use annotations through `Method.getAnnotations`.** The corresponding `AnnotatedType` is needed.
 
-**Lỗi 5 — Dùng getAnnotation cho repeatables.** Có thể không đọc đủ các annotations gián tiếp qua container.
+**Mistake 5 — Using `getAnnotation` for repeatables.** May fail to read all indirect annotations inside the container.
 
-**Lỗi 6 — Cho rằng @Inherited áp dụng cho method overrides.** Không có quy tắc tự động như vậy.
+**Mistake 6 — Assuming `@Inherited` applies to method overrides.** No such automatic rule exists.
 
-**Lỗi 7 — Annotation trên interface method nhưng chỉ hỏi implementation Method.** Cần resolution strategy nếu hợp đồng muốn interface inheritance.
+**Mistake 7 — Placing annotations on interface methods while querying only the implementation `Method`.** A resolution strategy is needed if the contract expects interface inheritance.
 
-**Lỗi 8 — Chọn sai method khi có overload.** Tên không đủ; cần parameter types/descriptors.
+**Mistake 8 — Picking the wrong method when overloads exist.** Name alone is insufficient; parameter types/descriptors are needed.
 
-**Lỗi 9 — Không xét bridge/synthetic methods.** Pointcut có thể chọn nhầm invocation hoặc metadata lookup lệch.
+**Mistake 9 — Ignoring bridge/synthetic methods.** Pointcuts may mis-select invocations or metadata lookup may diverge.
 
-**Lỗi 10 — Tin rằng có annotation là engine có join point tương ứng.** Metadata visibility và interception coverage khác nhau.
+**Mistake 10 — Believing an annotation guarantees the engine has a matching join point.** Metadata visibility and interception coverage differ.
 
-**Lỗi 11 — Cho rằng CLASS annotation không ai đọc được.** Reflection không trả, nhưng class-file reader có thể đọc.
+**Mistake 11 — Thinking `CLASS` annotations cannot be read by anything.** Reflection does not return them, but class-file readers can.
 
-**Lỗi 12 — Cho rằng SOURCE annotation phải xuất hiện trong .class.** Nó thường bị loại ở compilation.
+**Mistake 12 — Thinking `SOURCE` annotations must appear in `.class`.** They are typically stripped at compilation.
 
-**Lỗi 13 — Không truyền -parameters nhưng muốn dùng Parameter.getName.** Có thể nhận arg0 thay tên thật.
+**Mistake 13 — Omitting `-parameters` while expecting `Parameter.getName`.** May return `arg0` instead of the real name.
 
-**Lỗi 14 — Dùng cache chỉ theo tên class.** Không xử lý class loaders/versioning.
+**Mistake 14 — Caching by class name alone.** Fails to handle class loaders/versioning.
 
-**Lỗi 15 — Tạo index ở build time rồi không làm mới.** Stale index không phản ánh binary hiện tại.
+**Mistake 15 — Generating a build-time index and never refreshing it.** A stale index does not reflect current binaries.
 
-**Lỗi 16 — Log toàn bộ metadata.** Có thể lộ thông tin và làm tăng overhead.
+**Mistake 16 — Logging all metadata.** Can leak info and add overhead.
 
-**Lỗi 17 — Hiểu @Inherited như copy vào subclass bytecode.** Nó là semantics khi tra cứu class-level annotation.
+**Mistake 17 — Understanding `@Inherited` as copying into subclass bytecode.** It is lookup semantics for class-level annotations.
 
-**Lỗi 18 — Nhầm compiled class metadata với runtime arguments.** Annotation không thay thế data context của một lần gọi.
+**Mistake 18 — Confusing compiled class metadata with runtime arguments.** Annotations do not replace per-call data context.
 
-## 38. Ma trận kiểm thử annotation-based AOP
+## 38. Annotation-Based AOP Testing Matrix
 
-| Ca thử | Cần xác minh |
+| Test Case | What to Verify |
 |---|---|
-| SOURCE annotation trên method | Reflection không thấy; compile-time tool có thể xử lý |
-| CLASS annotation trên method | Có thể tồn tại trong binary, Reflection không thấy |
-| RUNTIME annotation trên method | Reflection trên đúng Method thấy |
-| RUNTIME annotation trên class | Reflection trên đúng Class thấy |
-| @Retention không khai báo | Mặc định CLASS |
-| @Target không cho phép vị trí | Compiler từ chối sử dụng sai |
-| @Inherited trên TYPE | Class subclass lookup theo hợp đồng |
-| getDeclaredAnnotation trên subclass | Không tự trả annotation chỉ có ở superclass |
-| Override method không gắn annotation | Không được coi mặc định là declared annotated |
-| Annotation trên interface method | Lookup strategy đúng |
-| Repeatable annotation | getAnnotationsByType trả đúng các phần tử |
-| Parameter annotation | Parameter đúng index có metadata |
-| Parameter name | -parameters semantics đúng |
-| Return TYPE_USE annotation | AnnotatedReturnType đúng |
-| Two overloaded methods | Không trộn annotations |
-| Bridge/synthetic methods | Resolution không tính sai |
-| Proxy method khác implementation | Matching được đặc tả |
-| Class loader khác | Không dựa tên String đơn lẻ |
-| Runtime cache | Không giữ stale metadata |
-| Build-time index | Trùng phiên bản binary |
-| Weaving scope | Chỉ các classes/joins được hỗ trợ mới có advice |
+| `SOURCE` annotation on method | Reflection does not see it; compile-time tools can process it |
+| `CLASS` annotation on method | Can exist in binary, invisible to Reflection |
+| `RUNTIME` annotation on method | Reflection on the right `Method` sees it |
+| `RUNTIME` annotation on class | Reflection on the right `Class` sees it |
+| Undeclared `@Retention` | Defaults to `CLASS` |
+| `@Target` forbids location | Compiler rejects invalid usage |
+| `@Inherited` on `TYPE` | Subclass lookup works per contract |
+| `getDeclaredAnnotation` on subclass | Does not return superclass-only annotation |
+| Unannotated overriding method | Not treated as directly annotated by default |
+| Annotation on interface method | Lookup strategy behaves properly |
+| Repeatable annotation | `getAnnotationsByType` returns exact elements |
+| Parameter annotation | Correct parameter index has metadata |
+| Parameter name | `-parameters` semantics accurate |
+| Return `TYPE_USE` annotation | `AnnotatedReturnType` accurate |
+| Two overloaded methods | Annotations are not mixed |
+| Bridge/synthetic methods | Resolution does not miscount |
+| Proxy method differs from implementation | Matching is specified |
+| Different class loader | Does not rely on `String` name alone |
+| Runtime cache | Does not hold stale metadata |
+| Build-time index | Matches binary version |
+| Weaving scope | Only supported classes/joins receive advice |
 
-### 38.1. Hai tầng test cần tách
+### 38.1. Two Test Layers to Separate
 
-**Metadata test:** dùng Reflection hoặc class-file tool để chứng minh annotation lưu ở đâu, API đọc thế nào.
+**Metadata test:** uses Reflection or class-file tools to prove where the annotation is stored and how APIs read it.
 
-**AOP integration test:** chứng minh engine thực sự chọn join point và chạy advice tại ranh giới dự kiến.
+**AOP integration test:** proves the engine actually selects join points and runs advice at the expected boundaries.
 
-Một test Reflection pass không thay thế integration test; một advice không chạy chưa đủ khẳng định retention sai.
+A passing Reflection test does not replace an integration test; advice failing to run is not enough by itself to claim retention is wrong.
 
-## 39. Quy trình chẩn đoán “annotation không được nhận diện”
+## 39. Diagnostic Workflow for "Annotation Not Recognized"
 
-1. Ghi chính xác annotation type và retention declaration.
-2. Nếu không có @Retention, nhớ default CLASS.
-3. Kiểm tra @Target tương thích nơi sử dụng.
-4. Xác định annotation gắn lên TYPE/METHOD/PARAMETER/TYPE_USE nào.
-5. Kiểm tra compilation/source đang dùng trong build hiện tại.
-6. Nếu nghi vấn binary, xem class file bằng công cụ phù hợp.
-7. Nếu runtime Reflection, thử query đúng AnnotatedElement.
-8. Kiểm tra getAnnotation và getDeclaredAnnotation khác nhau thế nào.
-9. Nếu repeatable, dùng getAnnotationsByType.
-10. Nếu override, kiểm tra superclass/interface lookup policy.
-11. Nếu generic, xem bridge/synthetic Method.
-12. Nếu proxy, xác định Method từ interface hay implementation.
-13. Kiểm tra class loader và module boundary.
-14. Xác định engine có hỗ trợ join point cần chọn không.
-15. Kiểm tra weaving đã áp dụng đúng class/time phase.
-16. Nếu dùng metadata index, kiểm tra version và freshness.
-17. Viết regression tests cho các đường ghi nhận và không ghi nhận.
-18. Kiểm tra cache key/cached negative lookup khi build/runtime thay đổi.
+1. Record the exact annotation type and retention declaration.
+2. If `@Retention` is absent, remember the default is `CLASS`.
+3. Verify `@Target` is compatible with the usage site.
+4. Identify whether the annotation is on `TYPE`, `METHOD`, `PARAMETER`, or `TYPE_USE`.
+5. Verify the compilation/source used in the current build.
+6. If binary issues are suspected, inspect the class file with an appropriate tool.
+7. If runtime Reflection, try querying the right `AnnotatedElement`.
+8. Check how `getAnnotation` and `getDeclaredAnnotation` differ.
+9. If repeatable, use `getAnnotationsByType`.
+10. If overridden, check the superclass/interface lookup policy.
+11. If generic, inspect bridge/synthetic `Method`s.
+12. If proxied, identify whether `Method` is from the interface or implementation.
+13. Check class loaders and module boundaries.
+14. Verify whether the engine supports the target join point.
+15. Check whether weaving was applied at the right class/time phase.
+16. If using a metadata index, verify version and freshness.
+17. Write regression tests for both matched and unmatched paths.
+18. Check cache keys/cached negative lookups when build/runtime changes.
 
-Không vội đổi RetentionPolicy thành RUNTIME cho mọi annotation khi chưa biết consumer là compile-time tool hay binary weaver. Cần chọn đúng **nhu cầu đọc và giai đoạn đọc**.
+Do not rush to change `RetentionPolicy` to `RUNTIME` on every annotation without knowing whether the consumer is a compile-time tool or binary weaver. Choose according to the **actual reading need and reading stage**.
 
-## 40. Thiết kế annotation cho một module AOP có thể tái sử dụng
+## 40. Designing Annotations for a Reusable AOP Module
 
-Một thiết kế annotation dùng cho runtime advice nên tự trả lời:
+An annotation design for runtime advice should answer:
 
-- Annotation này đánh dấu *loại phần tử nào*?
-- Có cần runtime Reflection đọc không?
-- Nó có thể lặp lại hay không?
-- Giá trị mặc định của từng element là gì?
-- Override method có được kế thừa logic hay không?
-- Interface annotation được xử lý theo quy tắc nào?
-- Có được đặt làm meta-annotation cho annotation khác không?
-- Nếu có nhiều rules mâu thuẫn, precedence nào được áp dụng?
-- Điểm can thiệp là call, execution, constructor hay loại khác?
-- Có giới hạn package/class-loading nào không?
-- Có thể cache resolution một lần theo class/version không?
-- Có dữ liệu nhạy cảm nào không được đưa vào annotation values?
+- What *kind of element* does this annotation mark?
+- Does it need to be read by runtime Reflection?
+- Can it be repeated?
+- What is the default value of each element?
+- Do overriding methods inherit logic?
+- By what rule are interface annotations handled?
+- Can it be placed as a meta-annotation on another annotation?
+- If multiple conflicting rules exist, what precedence applies?
+- Is the interception point call, execution, constructor, or another kind?
+- Are there package/class-loading constraints?
+- Can resolution be cached once per class/version?
+- Is any sensitive data barred from annotation values?
 
-Một annotation tốt không chỉ biên dịch được; **hợp đồng diễn giải metadata cũng cần rõ** để advice behavior nhất quán qua nhiều modules và hình thức can thiệp.
+A good annotation does not just compile; **the metadata interpretation contract must also be clear** so advice behavior stays consistent across modules and interception forms.
 
-## 41. Khi nào nên dùng metadata thay vì điều kiện runtime?
+## 41. When to Use Metadata vs Runtime Conditions?
 
-Metadata tĩnh phù hợp với những thông tin thay đổi rất ít theo invocation, như “method thuộc loại thao tác cần audit” hoặc “operation có category X”.
+Static metadata fits information that changes rarely across invocations, such as "this method is an auditable operation" or "operation has category X."
 
-Điều kiện runtime phù hợp với dữ liệu mỗi lần gọi, như **giá trị tham số hiện tại**, actor đã xác thực hoặc kết quả tính toán.
+Runtime conditions fit per-invocation data, such as **current parameter values**, authenticated actor, or computed results.
 
-Một aspect có thể kết hợp:
+An aspect can combine both:
 
 ~~~text
 Static selection:
@@ -1099,119 +1099,119 @@ Runtime decision:
     and event policy allows emission
 ~~~
 
-Nếu dữ liệu actor/tenant khác nhau theo request, không nên nhúng chúng như annotation values tĩnh trên method. Điều này vừa sai nghĩa vừa dễ rò thông tin qua metadata.
+If actor/tenant data varies per request, do not embed it as static annotation values on the method. That is both semantically wrong and prone to leaking information through metadata.
 
-## 42. Một số câu hỏi tự kiểm tra
+## 42. Self-Check Questions
 
-### Câu 1 — Retention mặc định
+### Question 1 — Default Retention
 
-Annotation type không có @Retention. Reflection runtime có chắc đọc được không?
+An annotation type has no `@Retention`. Is runtime Reflection guaranteed to read it?
 
-**Đáp án:** không. Mặc định retention CLASS, không phải RUNTIME.
+**Answer:** No. Default retention is `CLASS`, not `RUNTIME`.
 
-### Câu 2 — Có trong class file nhưng không Reflection
+### Question 2 — Present in Class File but Not Reflection
 
-Một annotation có retention CLASS. Có thể được binary weaver đọc không, và Method.getAnnotation có thấy không?
+An annotation has `CLASS` retention. Can a binary weaver read it, and does `Method.getAnnotation` see it?
 
-**Đáp án:** công cụ đọc class-file annotation attributes có thể thấy; Reflection runtime thông thường không trả annotation ấy.
+**Answer:** A tool reading class-file annotation attributes can see it; standard runtime Reflection does not return that annotation.
 
-### Câu 3 — Annotation trên kiểu trả về
+### Question 3 — Annotation on Return Type
 
-@NonEmpty chỉ cho TYPE_USE và đặt trên return type. Nên hỏi Method.getAnnotation hay getAnnotatedReturnType?
+`@NonEmpty` is only for `TYPE_USE` and placed on the return type. Should you query `Method.getAnnotation` or `getAnnotatedReturnType`?
 
-**Đáp án:** getAnnotatedReturnType và API annotation trên AnnotatedType tương ứng.
+**Answer:** `getAnnotatedReturnType` and the corresponding annotation API on `AnnotatedType`.
 
-### Câu 4 — Method override
+### Question 4 — Method Override
 
-Base.action có @Audit, Child.action override không khai báo annotation. @Inherited có tự copy annotation xuống Child.action không?
+`Base.action` has `@Audit`, `Child.action` overrides without declaring an annotation. Does `@Inherited` automatically copy the annotation down to `Child.action`?
 
-**Đáp án:** không. @Inherited áp dụng cho annotation on class trong phạm vi đặc tả, không tự cho method overrides.
+**Answer:** No. `@Inherited` applies to class annotations within its specification scope, not automatically to method overrides.
 
-### Câu 5 — Repeatables
+### Question 5 — Repeatables
 
-Hai @Rule gắn cùng method. API nào phù hợp để lấy cả hai?
+Two `@Rule` annotations are attached to the same method. Which API is appropriate to retrieve both?
 
-**Đáp án:** getAnnotationsByType(Rule.class), theo semantics repeatable.
+**Answer:** `getAnnotationsByType(Rule.class)`, per repeatable semantics.
 
-### Câu 6 — Proxy
+### Question 6 — Proxy
 
-Interface method có annotation, implementation method không. Reflection trên implementation có tự thấy annotation của interface không?
+The interface method has an annotation, while the implementation method does not. Does Reflection on the implementation automatically see the interface's annotation?
 
-**Đáp án:** không theo quy tắc tự động chung. Cần lookup policy hoặc khả năng được công cụ xác định.
+**Answer:** Not under any universal automatic rule. A lookup policy or tool-defined capability is required.
 
-### Câu 7 — SOURCE retention
+### Question 7 — SOURCE Retention
 
-Annotation SOURCE có thể có ích cho compile-time analysis không?
+Can a `SOURCE` annotation be useful for compile-time analysis?
 
-**Đáp án:** có, nếu compiler/processor thực sự có annotation ở giai đoạn xử lý thích hợp.
+**Answer:** Yes, if the compiler/processor genuinely receives the annotation at the appropriate processing stage.
 
-### Câu 8 — Parameter names
+### Question 8 — Parameter Names
 
-Biên dịch không có -parameters, Parameter.getName có chắc trả tên source thật không?
+Compiled without `-parameters`, is `Parameter.getName` guaranteed to return the real source name?
 
-**Đáp án:** không. Có thể trả tên tổng hợp; phải kiểm tra isNamePresent.
+**Answer:** No. It may return a synthesized name; check `isNamePresent`.
 
-### Câu 9 — Annotation type class loader
+### Question 9 — Annotation Type Class Loader
 
-Hai annotation types cùng tên nhưng class loaders khác nhau có chắc là một type runtime không?
+Are two annotation types with the same name but loaded by different class loaders guaranteed to be the same runtime type?
 
-**Đáp án:** không. Type identity có class loader.
+**Answer:** No. Type identity includes the class loader.
 
-### Câu 10 — Cấu trúc và advice
+### Question 10 — Structure and Advice
 
-Một method có @Observed và Reflection tìm thấy nó. Có chắc AOP engine sẽ advice method không?
+A method has `@Observed` and Reflection finds it. Is the AOP engine guaranteed to advise the method?
 
-**Đáp án:** không. Cần pointcut matching, weaving/interception coverage và runtime call path phù hợp.
+**Answer:** No. Pointcut matching, weaving/interception coverage, and the right runtime call path are required.
 
-### Câu 11 — Cache theo tên method
+### Question 11 — Caching by Method Name
 
-Nếu class có work(int) và work(String), cache annotation chỉ theo tên work có an toàn không?
+If a class has `work(int)` and `work(String)`, is caching annotations solely by the name `work` safe?
 
-**Đáp án:** không. Phải phân biệt chữ ký/descriptor.
+**Answer:** No. Signatures/descriptors must be distinguished.
 
-### Câu 12 — Build-time index
+### Question 12 — Build-Time Index
 
-Annotation index được tạo từ binary cũ, runtime nạp binary mới. Nguy cơ?
+An annotation index was generated from old binaries, while runtime loads new binaries. What is the risk?
 
-**Đáp án:** stale metadata có thể làm sai selection; cần versioning/rebuild/invalidation.
+**Answer:** Stale metadata can cause wrong selections; versioning/rebuild/invalidation is needed.
 
-## 43. Checklist trước khi dùng annotation-based pointcut
+## 43. Checklist Before Using Annotation-Based Pointcuts
 
-- [ ] Đã khai báo đúng @Retention chưa?
-- [ ] Consumer cần SOURCE, CLASS hay RUNTIME?
-- [ ] @Target có đúng với vị trí thật sự dùng?
-- [ ] Đọc đúng Class, Method, Field, Parameter hoặc AnnotatedType?
-- [ ] Có xem xét @Inherited đúng giới hạn class-level?
-- [ ] Có xử lý repeatable annotations với API phù hợp?
-- [ ] Có quy tắc rõ cho interface và overriding?
-- [ ] Có xét bridge/synthetic methods khi dùng generics?
-- [ ] Đã phân biệt method call và method execution?
-- [ ] Có xác minh class-file/weaving/runtime phase?
-- [ ] Có xử lý đúng proxy và target method identity?
-- [ ] Có class-loader-aware metadata lookup/cache?
-- [ ] Có xử lý parameter names theo compiler flags?
-- [ ] Có giới hạn metadata values nhạy cảm?
-- [ ] Có tests riêng cho Reflection và AOP integration?
-- [ ] Có test âm với annotation không tồn tại/retention thấp?
-- [ ] Có test behavior khi nhiều annotations/giá trị mâu thuẫn?
-- [ ] Có tài liệu hóa điều kiện và giới hạn của metadata matching?
+- [ ] Is `@Retention` declared properly?
+- [ ] Does the consumer need `SOURCE`, `CLASS`, or `RUNTIME`?
+- [ ] Does `@Target` match actual usage sites?
+- [ ] Are you reading the right `Class`, `Method`, `Field`, `Parameter`, or `AnnotatedType`?
+- [ ] Is `@Inherited` considered within its exact class-level limits?
+- [ ] Are repeatable annotations handled with the appropriate API?
+- [ ] Are there clear rules for interfaces and overriding?
+- [ ] Are bridge/synthetic methods considered when using generics?
+- [ ] Are method call and method execution distinguished?
+- [ ] Are class-file/weaving/runtime phases verified?
+- [ ] Are proxy and target method identities handled properly?
+- [ ] Is metadata lookup/caching class-loader-aware?
+- [ ] Are parameter names handled according to compiler flags?
+- [ ] Are sensitive metadata values restricted?
+- [ ] Are there separate tests for Reflection and AOP integration?
+- [ ] Are there negative tests for missing annotations or lower retention?
+- [ ] Is behavior tested when multiple annotations or values conflict?
+- [ ] Are conditions and limitations of metadata matching documented?
 
-## 44. Tổng kết
+## 44. Summary
 
-**Phạm vi lưu giữ** quyết định annotation còn tồn tại đến giai đoạn nào; **vị trí áp dụng** quyết định annotation gắn vào phần tử nào; **cơ chế đọc** quyết định công cụ có truy cập được metadata hay không.
+**Retention scope** determines how long an annotation persists; **target placement** determines which elements it attaches to; **reading mechanism** determines whether a tool can access the metadata.
 
-Các nguyên tắc quan trọng nhất:
+Most important principles:
 
-- **SOURCE:** hữu ích ở compile time, không còn như runtime annotation trong class file.
-- **CLASS:** được giữ trong class file nhưng không hiển thị với Java Reflection thông thường.
-- **RUNTIME:** cho phép Reflection truy vấn ở runtime khi chọn đúng phần tử.
-- **Không có @Retention nghĩa là CLASS mặc định.**
-- **@Target khác @Retention**, và METHOD khác TYPE_USE/PARAMETER.
-- **@Inherited chỉ hỗ trợ ngữ nghĩa class-level cụ thể**, không tự sao chép annotation sang method override.
-- **Repeatable annotations có container**, nên dùng API truy vấn đúng.
-- **Interface, implementation, bridge, proxy và class loader** có thể làm metadata lookup khác nhau.
-- **Annotation hiện diện không tự kích hoạt advice**; còn cần khả năng chọn/can thiệp join point.
-- **Metadata tĩnh khác context động**, đặc biệt với request arguments và actor.
-- **Reflection test và AOP integration test** bổ sung cho nhau, không thay thế nhau.
+- **SOURCE:** useful at compile time, no longer present as a runtime annotation in the class file.
+- **CLASS:** retained in the class file, yet invisible to standard Java Reflection.
+- **RUNTIME:** allows Reflection queries at runtime when selecting the right element.
+- **No `@Retention` means `CLASS` by default.**
+- **`@Target` differs from `@Retention`**, and `METHOD` differs from `TYPE_USE`/`PARAMETER`.
+- **`@Inherited` only supports specific class-level semantics**, not copying annotations onto method overrides.
+- **Repeatable annotations have containers**, so use the proper query API.
+- **Interfaces, implementations, bridges, proxies, and class loaders** can produce different metadata lookup outcomes.
+- **Annotation presence does not trigger advice automatically**; join point selection/interception capability is still required.
+- **Static metadata differs from dynamic context**, especially for request arguments and actors.
+- **Reflection tests and AOP integration tests** complement each other and do not replace one another.
 
-**Câu hỏi cuối cùng khi thiết kế một annotation-based aspect:** *Annotation được lưu tới đâu, tôi đang hỏi đúng phần tử và loại metadata nào, và cơ chế AOP thực tế có sử dụng được kết quả ấy tại đúng ranh giới can thiệp hay không?*
+**The final question when designing an annotation-based aspect:** *How far is the annotation retained, which exact element and metadata kind am I querying, and can the actual AOP mechanism use that result at the right interception boundary?*

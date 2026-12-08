@@ -1,44 +1,44 @@
-# ChannelId, thuộc tính và trạng thái phiên kết nối
+# ChannelId, Attributes, and Connection Session State
 
-Trong module **`RUNTIME_NETWORK_ENGINE_NETTY`**, chúng ta xây dựng client/server mạng bất đồng bộ bằng Netty: tìm hiểu `EventLoop`, `Channel`, pipeline handler, codec và transport TCP/UDP; thực hành `ByteBuf`, reference counting, backpressure, TLS, `EmbeddedChannel` và cách tránh chặn event loop. Ở chương **Channel và vòng đời**, một câu hỏi cần trả lời khi hệ thống có hàng nghìn kết nối là: **làm sao nhận diện đúng Channel, giữ trạng thái riêng của từng kết nối và dọn trạng thái khi Channel đóng?**
+In the **`RUNTIME_NETWORK_ENGINE_NETTY`** module, we build asynchronous network clients/servers with Netty: exploring `EventLoop`, `Channel`, pipeline handlers, codecs, and TCP/UDP transports; practicing `ByteBuf`, reference counting, backpressure, TLS, `EmbeddedChannel`, and avoiding blocking the event loop. In the **Channel and Lifecycle** chapter, a key question when a system handles thousands of connections is: **how do you accurately identify a Channel, store per-connection state, and clean up that state when the Channel closes?**
 
-Netty cung cấp `Channel.id()` để nhận diện đối tượng Channel và `Channel.attr(AttributeKey<T>)` để gắn metadata có kiểu vào Channel. Tuy nhiên, **ChannelId không phải danh tính người dùng, Attribute không phải phiên đăng nhập bền vững, và một TCP connection không tự đồng nghĩa với một session nghiệp vụ**. Bài này đặt ba khái niệm đúng vào vòng đời của chúng, tránh trộn state giữa client hoặc để dữ liệu cũ sống sót sau reconnect.
+Netty provides `Channel.id()` to identify a Channel object and `Channel.attr(AttributeKey<T>)` to attach typed metadata onto a Channel. However, **ChannelId is not user identity, an Attribute is not a durable login session, and a TCP connection is not automatically synonymous with a business session**. This lesson puts these three concepts in their proper lifecycles, preventing cross-client state mixing or stale data surviving reconnects.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Giải thích `ChannelId` đại diện cho điều gì và phân biệt `asShortText()` với `asLongText()`.
-2. Dùng `AttributeKey<T>` và `Attribute<T>` để đọc/ghi metadata riêng theo Channel.
-3. Xác định phạm vi của trạng thái trên listening Channel, accepted TCP child Channel, TCP client Channel và UDP endpoint.
-4. Thiết kế state machine của **kết nối** và của **phiên nghiệp vụ**, đặc biệt trước/sau xác thực.
-5. Hiểu lý do chỉ một EventLoop sở hữu phần lớn mutable state của Channel và khi nào vẫn có race.
-6. Dọn attribute, timer, queue, `ByteBuf` và registry khi `channelInactive`/`closeFuture` xảy ra.
-7. Xây dựng ví dụ TCP client/server dùng `ChannelId`, attribute và đếm message riêng theo kết nối.
-8. Kiểm thử trạng thái riêng theo Channel bằng `EmbeddedChannel`; phân biệt test trong bộ nhớ với TCP/TLS thật.
+1. Explain what `ChannelId` represents and distinguish `asShortText()` from `asLongText()`.
+2. Use `AttributeKey<T>` and `Attribute<T>` to read/write per-Channel metadata.
+3. Determine the scope of state on listening Channels, accepted TCP child Channels, TCP client Channels, and UDP endpoints.
+4. Design state machines for **connections** and **business sessions**, especially before/after authentication.
+5. Understand why a single EventLoop owns most mutable state of a Channel and when races can still occur.
+6. Clean up attributes, timers, queues, `ByteBuf`s, and registries when `channelInactive`/`closeFuture` occur.
+7. Build a TCP client/server example using `ChannelId`, attributes, and per-connection message counters.
+8. Test per-Channel state isolation with `EmbeddedChannel`; distinguish in-memory tests from real TCP/TLS.
 
-## 2. Ba khái niệm cần tách rời: Channel, kết nối, session
+## 2. Three Concepts to Separate: Channel, Connection, Session
 
-| Khái niệm | Câu hỏi nó trả lời | Vòng đời điển hình |
+| Concept | Question it answers | Typical lifecycle |
 |---|---|---|
-| **`Channel`** | Đầu mối I/O nào trong Netty đang được dùng? | Từ khởi tạo/registration cho tới đóng và không còn tham chiếu |
-| **`ChannelId`** | Đây là đối tượng Channel nào để tương quan log và quản lý kết nối? | Gắn với một Channel, **không bền vững qua việc tạo Channel mới** |
-| **Trạng thái kết nối** | Channel này đang ở pha nào, đã nhận bao nhiêu message, đang chờ gì? | Theo một Channel hoặc một lần kết nối |
-| **Phiên nghiệp vụ (application session)** | Người dùng/thiết bị nào đã được xác thực, quyền gì, phiên còn hạn không? | Có thể bằng, ngắn hơn hoặc dài hơn một TCP connection tùy giao thức |
-| **TCP connection** | Cặp endpoint nào đang trao đổi luồng byte có thứ tự? | Từ khi kết nối thành công cho đến khi ngừng/đóng theo ngữ nghĩa TCP |
+| **`Channel`** | Which I/O endpoint in Netty is being used? | From creation/registration until closure and dereferencing |
+| **`ChannelId`** | Which Channel object is this for log correlation and connection management? | Bound to one Channel, **does not persist across creating a new Channel** |
+| **Connection state** | Which phase is this Channel in, how many messages received, what is pending? | Per Channel or per connection attempt |
+| **Business session (application session)** | Which user/device was authenticated, what permissions, is session still valid? | May equal, be shorter than, or outlive one TCP connection depending on protocol |
+| **TCP connection** | Which endpoint pair is exchanging an ordered byte stream? | From successful connect until terminated/closed per TCP semantics |
 
-Ví dụ ứng dụng chat:
+Chat application example:
 
-- Một trình duyệt mở TCP/TLS connection A; Netty tạo `NioSocketChannel` và một `ChannelId`.
-- Sau khi handshake TLS và bước **xác thực thật sự** thành công, ứng dụng gắn một `principal` cùng quyền truy cập đã xác minh vào context của kết nối A.
-- Mạng bị ngắt, Channel A đóng. Trình duyệt reconnect bằng Channel B có `ChannelId` **khác**.
-- Nếu hệ thống hỗ trợ khôi phục session, ứng dụng phải kiểm tra lại token/cookie/session ticket theo giao thức; không thể lấy `ChannelId` cũ làm bằng chứng đăng nhập.
+- A browser opens TCP/TLS connection A; Netty creates a `NioSocketChannel` and a `ChannelId`.
+- Once the TLS handshake and **genuine authentication** succeed, the application attaches a verified `principal` and permissions to connection A's context.
+- The network drops, and Channel A closes. The browser reconnects via Channel B with a **different** `ChannelId`.
+- If the system supports session resumption, the application must re-verify the token/cookie/session ticket per protocol; it cannot treat the old `ChannelId` as proof of login.
 
-**Quy tắc:** định danh kết nối dành cho quan sát/vòng đời; định danh phiên do **tầng ứng dụng và cơ chế xác thực** định nghĩa.
+**Rule:** connection identifiers are for observability/lifecycle; session identity is defined by **the application layer and authentication mechanism**.
 
-## 3. ChannelId là gì?
+## 3. What Is ChannelId?
 
-`io.netty.channel.ChannelId` là giao diện đại diện cho **mã nhận diện một Channel**. Trong các Channel thông dụng, `channel.id()` trả về một đối tượng có thể dùng để so sánh, tra cứu và ghi log. Các API thường gặp:
+`io.netty.channel.ChannelId` is the interface representing **the identifier of a Channel**. Across standard Channels, `channel.id()` returns an object usable for equality, lookup, and logging. Common APIs:
 
 ```java
 Channel channel = ctx.channel();
@@ -53,20 +53,20 @@ System.out.println("channel.type=" +
     channel.getClass().getSimpleName());
 ```
 
-Đoạn trên nằm trong một handler có `ChannelHandlerContext ctx`, cần import `io.netty.channel.Channel` và `io.netty.channel.ChannelId` nếu dùng ở class Java độc lập.
+This snippet sits inside a handler with `ChannelHandlerContext ctx`, requiring imports for `io.netty.channel.Channel` and `io.netty.channel.ChannelId` in a standalone Java class.
 
-### `asShortText()` và `asLongText()`
+### `asShortText()` and `asLongText()`
 
-| API | Mục đích | Giới hạn |
+| API | Purpose | Limitations |
 |---|---|---|
-| `channel.id()` | Định danh của đối tượng Channel đang xét | Không phải user ID, không đại diện cho session logic sau reconnect |
-| `id.asShortText()` | Chuỗi rút gọn tiện đọc trong log | Có thể không đủ độ phân biệt khi tổng hợp log quy mô lớn |
-| `id.asLongText()` | Chuỗi đầy đủ do hiện thực ID cung cấp | Không nên xây parser lệ thuộc định dạng chuỗi |
-| `id.equals(otherId)` | So sánh hai ID theo hợp đồng `ChannelId` | Không suy ra hai kết nối cùng user hoặc cùng nghiệp vụ |
+| `channel.id()` | Identifier of the Channel object in question | Not a user ID; does not represent logical session across reconnects |
+| `id.asShortText()` | Shortened string convenient for reading in logs | May lack sufficient uniqueness when aggregating logs at large scale |
+| `id.asLongText()` | Full string provided by the ID implementation | Do not build parsers depending on the string format |
+| `id.equals(otherId)` | Compares two IDs per `ChannelId` contract | Cannot infer two connections share a user or business session |
 
-`DefaultChannelId` của Netty thường tạo ID dựa trên nhiều thành phần liên quan môi trường/quá trình và giá trị phân biệt bổ sung. **Không dựa vào cấu trúc byte hay định dạng của nó như một hợp đồng ứng dụng**: implementation có thể thay đổi, các transport/channel đặc biệt có thể dùng cơ chế ID khác. Chuỗi rút gọn không phải bảo đảm duy nhất toàn hệ thống; ngay cả dạng đầy đủ cũng không phải định danh mật mã hoặc khóa phiên bền vững được ứng dụng cấp.
+Netty's `DefaultChannelId` typically constructs IDs from multiple environment/process-related components and additional tie-breakers. **Never rely on its byte layout or string format as an application contract**: implementations may change, and special transports/channels may use different ID schemes. Short text is not guaranteed globally unique; even the full form is neither a cryptographic identifier nor an application-issued durable session key.
 
-### Dùng ChannelId đúng cách
+### Using ChannelId Properly
 
 ```text
 [service=chat-gateway] [channel=12ab34cd] accepted connection
@@ -74,18 +74,18 @@ System.out.println("channel.type=" +
 [service=chat-gateway] [channel=12ab34cd] connection closed
 ```
 
-Bạn có thể bổ sung `remoteAddress()`, loại Channel, trace ID, phase, số lần thử kết nối để phân tích. Khi gom log từ nhiều tiến trình/server, hãy kèm **instance/service identifier** và timestamp thay vì giả định chỉ một short ID là duy nhất.
+You can supplement logs with `remoteAddress()`, Channel type, trace ID, phase, and attempt count for analysis. When aggregating logs across multiple processes/servers, include **instance/service identifier** and timestamp rather than assuming short IDs alone are unique.
 
-**Không được:**
+**Do not:**
 
-- Dùng `ChannelId` làm session cookie, bearer token, mật khẩu, API key, hoặc bằng chứng rằng client đã đăng nhập.
-- Lưu mỗi `ChannelId` trong database rồi cố nối nó với user sau khi Channel đã đóng/reconnect.
-- So sánh trực tiếp prefix của `asLongText()` để suy ra IP, process, tính an toàn hoặc độ ưu tiên kết nối.
-- Suy rằng hai Channel có cùng `remoteAddress()` thì thuộc cùng người dùng; NAT/proxy và port tạm khiến điều đó không đáng tin.
+- Use `ChannelId` as a session cookie, bearer token, password, API key, or proof that the client logged in.
+- Store only `ChannelId` in a database and try to re-link it to a user after Channel close/reconnect.
+- Compare prefixes of `asLongText()` directly to infer IP, process, security, or connection priority.
+- Assume two Channels sharing `remoteAddress()` belong to the same user; NAT/proxies and ephemeral ports make that unreliable.
 
-## 4. Quan hệ ChannelId với Channel cha và địa chỉ
+## 4. Relationship of ChannelId to Parent Channel and Addresses
 
-Với TCP server:
+For a TCP server:
 
 ```mermaid
 flowchart TB
@@ -94,21 +94,21 @@ flowchart TB
     B["Accepted Channel B<br/>id=B<br/>local=:8080, remote=clientB:port"]
     L -. "accept" .-> A
     L -. "accept" .-> B
-    A --> SA["Connection state A<br/>Attribute riêng"]
-    B --> SB["Connection state B<br/>Attribute riêng"]
+    A --> SA["Connection state A<br/>Dedicated attributes"]
+    B --> SB["Connection state B<br/>Dedicated attributes"]
 ```
 
-- `NioServerSocketChannel` **lắng nghe** có `ChannelId` và các attribute của **listener**. Nó thường có `parent() == null` và `remoteAddress() == null`.
-- Mỗi `NioSocketChannel` đã accept có **ID, pipeline, attribute storage và state riêng**. `child.parent()` thường trỏ tới listener.
-- Hai child có thể có cùng `localAddress()` của server nhưng khác `remoteAddress()`. Local IP–port chung **không làm chúng thành cùng Channel**.
-- Với TCP client, `Bootstrap.connect(...)` tạo Channel mới cho mỗi lần kết nối; một lần reconnect tạo ID mới.
-- Với `NioDatagramChannel` (UDP), một Channel bind local port có thể nhận gói từ **nhiều remote sender**. Attribute trên UDP Channel là **state của endpoint dùng chung**, không tự phân tách state theo từng peer.
+- The **listening** `NioServerSocketChannel` has the **listener's** `ChannelId` and attributes. It normally has `parent() == null` and `remoteAddress() == null`.
+- Each accepted `NioSocketChannel` has **its own ID, pipeline, attribute storage, and state**. `child.parent()` normally points to the listener.
+- Two children can share the server's `localAddress()` while having different `remoteAddress()`es. Sharing a local IP-port **does not make them the same Channel**.
+- On a TCP client, `Bootstrap.connect(...)` creates a new Channel per connection attempt; a reconnect creates a new ID.
+- On a `NioDatagramChannel` (UDP), a single Channel bound to a local port can receive packets from **many remote senders**. Attributes on a UDP Channel represent **shared endpoint state**, not automatically isolated per-peer state.
 
-Điểm UDP đặc biệt quan trọng: nếu ứng dụng lưu `currentUser` trong `udpChannel.attr(KEY)` rồi ghi đè khi từng gói tới, **mọi peer UDP sẽ dùng chung attribute đó**, dễ trộn thông tin. Muốn quản lý trạng thái riêng theo peer, dùng cơ chế định danh/session ở lớp giao thức ứng dụng và một registry có giới hạn, không mặc định “một UDP peer = một Netty Channel”.
+The UDP point is especially important: if an application stores `currentUser` in `udpChannel.attr(KEY)` and overwrites it as each packet arrives, **all UDP peers share that attribute**, easily mixing data. To manage per-peer state, use an application-protocol identifier/session mechanism and a bounded registry rather than assuming "one UDP peer = one Netty Channel."
 
-## 5. AttributeKey, Attribute và vùng lưu trạng thái trên Channel
+## 5. AttributeKey, Attribute, and Per-Channel State Storage
 
-Netty cung cấp các API:
+Netty provides these APIs:
 
 ```java
 import io.netty.util.Attribute;
@@ -117,16 +117,16 @@ import io.netty.util.AttributeKey;
 static final AttributeKey<String> CLIENT_LABEL =
     AttributeKey.valueOf("demo.channel-lifecycle.client-label");
 
-// Gắn với CHANNEL hiện tại.
+// Attach to the CURRENT CHANNEL.
 channel.attr(CLIENT_LABEL).set("client-A");
 
-// Lấy cùng giá trị từ một handler khác của cùng Channel.
+// Read the same value from another handler on the same Channel.
 String label = channel.attr(CLIENT_LABEL).get();
 ```
 
-`AttributeKey<T>` là **khóa có kiểu** để truy cập một slot lưu giá trị trên Channel. `Attribute<T>` là đối tượng thao tác với slot đó. Điều đáng chú ý: **khóa được dùng chung; giá trị được lưu riêng cho từng Channel**.
+`AttributeKey<T>` is a **typed key** for accessing a storage slot on a Channel. `Attribute<T>` is the handle manipulating that slot. Notably: **the key is shared; the value is stored separately per Channel**.
 
-Giả sử:
+Suppose:
 
 ```text
 static final AttributeKey<String> KEY = ...;
@@ -136,26 +136,26 @@ Channel B: B.attr(KEY).get() -> "bob"
 Channel C: C.attr(KEY).get() -> null
 ```
 
-Không phải mỗi Channel cần tạo một `AttributeKey` mới; thông thường ứng dụng định nghĩa `static final AttributeKey<T>` và dùng lại nó trên mọi Channel cần cùng loại metadata.
+You do not create a fresh `AttributeKey` for every Channel; normally an application defines a `static final AttributeKey<T>` and reuses it across all Channels needing that kind of metadata.
 
-### Những phương thức cơ bản
+### Basic Methods
 
-| Phương thức | Ý nghĩa |
+| Method | Meaning |
 |---|---|
-| `channel.attr(KEY)` | Lấy đối tượng `Attribute<T>` cho key trên Channel đó |
-| `attribute.get()` | Đọc giá trị hiện tại, có thể `null` |
-| `attribute.set(value)` | Gán giá trị mới cho slot |
-| `attribute.getAndSet(value)` | Lấy giá trị cũ rồi thay thế một cách nguyên tử trên slot |
-| `attribute.setIfAbsent(value)` | Đặt giá trị nếu slot đang `null`; trả giá trị cũ nếu đã có, hoặc `null` khi đặt thành công |
-| `attribute.compareAndSet(expect, update)` | Thay giá trị khi giá trị hiện tại khớp kỳ vọng |
-| `channel.hasAttr(KEY)` | Kiểm tra channel có slot attribute cho key hay không, **không** phải xác thực phiên |
+| `channel.attr(KEY)` | Returns the `Attribute<T>` handle for the key on that Channel |
+| `attribute.get()` | Reads current value, may be `null` |
+| `attribute.set(value)` | Assigns a new value to the slot |
+| `attribute.getAndSet(value)` | Atomically reads the old value and replaces it in the slot |
+| `attribute.setIfAbsent(value)` | Sets value if slot is `null`; returns previous value if present, or `null` on success |
+| `attribute.compareAndSet(expect, update)` | Replaces value if current value matches expectation |
+| `channel.hasAttr(KEY)` | Checks whether the channel has an attribute slot for the key; **not** session authentication |
 
-Với trạng thái phiên, thường nên dùng **một object gom state** thay vì hàng chục key rời rạc:
+For session state, it is usually cleaner to use **one grouped state object** instead of dozens of scattered keys:
 
 ```java
 final class ConnectionState {
     final long startedNanos = System.nanoTime();
-    String label;    // Chỉ là tên hiển thị, chưa xác thực.
+    String label;    // Display label only, unauthenticated.
     long messages;
 }
 
@@ -163,140 +163,140 @@ static final AttributeKey<ConnectionState> STATE_KEY =
     AttributeKey.valueOf("demo.channel-lifecycle.connection-state");
 ```
 
-Cách này làm vòng đời rõ ràng: tạo state khi Channel active, truy cập ở handler, đánh dấu pha xác thực/đếm request, và dọn khi Channel đóng.
+This makes the lifecycle explicit: create state when the Channel becomes active, read/update in handlers, record authentication phase and request counts, and clean up when the Channel closes.
 
-### Lưu ý về định danh khóa và type
+### Notes on Key Naming and Types
 
-`AttributeKey.valueOf(name)` sử dụng tên khóa trong cơ chế pool/registry của Netty. Đặt tên **có namespace riêng của ứng dụng** để hạn chế trùng nhau, ví dụ `"com.example.gateway.connection-context"`. Tránh dùng cùng tên nhưng lúc này khai báo `AttributeKey<String>`, lúc khác lại dùng `AttributeKey<UserSession>`: generics của Java không cung cấp xác thực runtime cho việc diễn giải dữ liệu nhầm kiểu.
+`AttributeKey.valueOf(name)` registers key names in Netty's pool/registry mechanism. Give names an **application-specific namespace** to avoid collisions, e.g., `"com.example.gateway.connection-context"`. Avoid reusing the same string name once as `AttributeKey<String>` and elsewhere as `AttributeKey<UserSession>`: Java generics do not provide runtime checks against misinterpreting a mistyped value.
 
-Định nghĩa `static final` cho khóa dùng nhiều lần cũng giúp tránh việc rải tên string trong code. Không chọn tên key chứa thông tin bí mật; tên khóa không phải cơ chế bảo mật.
+Declaring keys as `static final` for repeated access also avoids scattering string names throughout code. Never put secrets inside key names; key names are not a security mechanism.
 
-### Attribute không tự quản lý tài nguyên
+### Attributes Do Not Automatically Manage Resources
 
-`attribute.set(null)` hoặc `getAndSet(null)` bỏ tham chiếu của slot tới object, nhưng **không tự đóng database cursor, cancel timer, hay release `ByteBuf` mà object đó sở hữu**. Nếu state chứa tài nguyên bên ngoài, người viết ứng dụng phải dọn chúng đúng cách.
+`attribute.set(null)` or `getAndSet(null)` removes the slot's reference to an object, yet **does not automatically close database cursors, cancel timers, or release `ByteBuf`s owned by that object**. If state holds external resources, the application author must clean them up properly.
 
-## 6. Attribute khác với state trong ChannelHandler thế nào?
+## 6. How Do Attributes Differ from State Inside ChannelHandler?
 
-Cả hai đều có thể biểu diễn **state theo kết nối**, nhưng có khác biệt về phạm vi truy cập.
+Both can represent **per-connection state**, yet differ in access scope.
 
-| Đặt state tại | Phù hợp | Điểm cần tránh |
+| Where state lives | Good fit for | What to avoid |
 |---|---|---|
-| Trường instance của handler **tạo riêng từng child** | Biến đếm, parser state, session logic chỉ handler đó dùng | Không chia sẻ một handler có mutable state cho nhiều Channel |
-| `channel.attr(KEY)` | Metadata nhiều handler trong cùng pipeline hoặc manager cần đọc | Không dùng làm cache toàn hệ thống; vẫn phải cleanup |
-| Registry bên ngoài keyed by session ID / principal | Quản lý phiên qua nhiều Channel/reconnect, tra cứu liên node | Cần TTL, đồng bộ, xác thực, cleanup và quota riêng |
-| `ChannelGroup` | Theo dõi/tác động lên **tập các Channel đang mở** | Không phải session store và không tự chứng minh user identity |
+| Instance fields of a handler **instantiated per child** | Counters, parser state, session logic used only by that handler | Never share one handler with mutable state across multiple Channels |
+| `channel.attr(KEY)` | Metadata shared across multiple handlers in the same pipeline or a manager | Do not use as a system-wide cache; still requires cleanup |
+| External registry keyed by session ID / principal | Managing sessions across Channels/reconnects, cross-node lookups | Needs TTL, synchronization, authentication, cleanup, and quotas |
+| `ChannelGroup` | Tracking/operating on a **set of open Channels** | Not a session store and does not prove user identity |
 
-Nếu chỉ một handler sử dụng bộ đếm `messages`, một trường trong handler instance có thể đơn giản nhất. Nếu `AuthHandler`, `BusinessHandler` và `LoggingHandler` cùng cần đọc context của Channel, attribute là phương tiện chia sẻ nội bộ hữu ích.
+If only one handler uses a `messages` counter, a field in the per-channel handler instance may be simplest. If `AuthHandler`, `BusinessHandler`, and `LoggingHandler` all need to read the Channel's context, attributes are a convenient internal sharing mechanism.
 
-**Đừng nhầm “share attribute key” với “share attribute value”.** Khi nhiều Channel cùng dùng `STATE_KEY`, mỗi Channel vẫn sở hữu slot riêng. Ngược lại, nếu cố gắng gắn **chính cùng một object mutable** vào attr của hai Channel, dữ liệu sẽ lại được chia sẻ và cần thread-safety.
+**Never confuse "sharing an attribute key" with "sharing an attribute value."** When multiple Channels use `STATE_KEY`, each Channel still gets its own slot. Conversely, attaching **the exact same mutable object** into attributes of two Channels shares data again and requires thread safety.
 
-## 7. Channel active chưa phải user authenticated
+## 7. Active Channel Does Not Mean Authenticated User
 
-Một lỗi thiết kế phổ biến là gắn `userId` ngay khi `channelActive` và mặc định nó đáng tin cậy.
+A common design bug is assigning `userId` right in `channelActive` and trusting it.
 
-Phân biệt các mốc:
+Distinguish these milestones:
 
 ```text
 Channel created / registered
              |
              v
-TCP channelActive (transport có thể gửi/nhận)
+TCP channelActive (transport can send/receive)
              |
              v
-TLS handshake thành công (nếu có)
+TLS handshake succeeded (if used)
              |
              v
-Giao thức xác thực ứng dụng (token/mTLS/session...) thành công
+Application authentication protocol (token/mTLS/session...) succeeded
              |
              v
-Ứng dụng cho phép hành động theo principal/permissions
+Application permits actions per principal/permissions
              |
              v
-Timeout, logout, reconnect hoặc close -> cleanup
+Timeout, logout, reconnect, or close -> cleanup
 ```
 
-`channelActive` nói về **trạng thái của transport**, không về quyền truy cập. Nếu có TLS, TCP active cũng **không đồng nghĩa** TLS handshake đã xác thực xong. Với `SslHandler`, theo dõi handshake future hoặc sự kiện thích hợp và xác minh chứng chỉ/hostname/trust theo vai trò client/server.
+`channelActive` describes **transport state**, not access rights. With TLS, TCP active also **does not mean** the TLS handshake has authenticated yet. With `SslHandler`, track the handshake future or corresponding event and verify certificates/hostnames/trust according to client/server role.
 
-Một state machine ứng dụng có thể là:
+An application state machine might look like:
 
 ```mermaid
 stateDiagram-v2
     [*] --> CONNECTED
-    CONNECTED --> AUTHENTICATING: bắt đầu xác thực
-    AUTHENTICATING --> AUTHENTICATED: thông tin được xác minh
-    AUTHENTICATING --> REJECTED: xác thực lỗi / hết hạn
-    AUTHENTICATED --> CLOSING: logout / idle / lỗi mạng
-    CONNECTED --> CLOSING: đóng trước khi đăng nhập
-    REJECTED --> CLOSING: đóng Channel
-    CLOSING --> CLOSED: cleanup hoàn tất
+    CONNECTED --> AUTHENTICATING: start authentication
+    AUTHENTICATING --> AUTHENTICATED: credentials verified
+    AUTHENTICATING --> REJECTED: auth failed / expired
+    AUTHENTICATED --> CLOSING: logout / idle / network error
+    CONNECTED --> CLOSING: closed before login
+    REJECTED --> CLOSING: close Channel
+    CLOSING --> CLOSED: cleanup complete
     CLOSED --> [*]
 ```
 
-Nguyên tắc:
+Principles:
 
-- Trước `AUTHENTICATED`, chỉ cho phép những thao tác mà giao thức **cho phép khi chưa đăng nhập**.
-- `principalId`/role/permission trong context phải là kết quả của **quá trình xác thực và ủy quyền được tin cậy**; không lấy thẳng tên do client tự khai rồi coi là đã đăng nhập.
-- Khi xác thực thất bại, có thể đóng Channel hoặc cho thử lại trong giới hạn rõ ràng, tránh brute-force và giữ state vô hạn.
-- Session token, cookie hay refresh token cần chính sách hết hạn, thu hồi và chống phát lại độc lập với `ChannelId`.
-- Session bền qua reconnect phải được phục hồi/kiểm tra lại theo cơ chế nghiệp vụ; không sao chép nguyên trạng `ConnectionState` của Channel đã đóng sang Channel mới.
+- Prior to `AUTHENTICATED`, allow only operations the protocol **permits when unauthenticated**.
+- `principalId`/roles/permissions in the context must come from a **trusted authentication and authorization process**; never accept a client-supplied name directly as logged in.
+- On authentication failure, close the Channel or permit retries within strict limits to prevent brute force and unbounded state retention.
+- Session tokens, cookies, and refresh tokens need expiration, revocation, and replay-protection policies independent of `ChannelId`.
+- Sessions surviving reconnects must be restored/re-verified by business logic; never copy the closed Channel's `ConnectionState` verbatim onto a new Channel.
 
-## 8. Gắn state với đúng sự kiện vòng đời
+## 8. Attaching State to the Right Lifecycle Events
 
-### Vòng đời thường gặp của TCP accepted child
+### Common Lifecycle of a TCP Accepted Child
 
-| Sự kiện/API | Mục đích phổ biến với state |
+| Event / API | Common purpose with state |
 |---|---|
-| `handlerAdded(ctx)` | Chuẩn bị tài nguyên local của handler; chưa thể suy Channel active |
-| `channelRegistered(ctx)` | Biết Channel đã được gắn EventLoop |
-| `channelActive(ctx)` | Khởi tạo state của kết nối, log ID/endpoint, bắt đầu idle/handshake theo thiết kế |
-| `channelRead(ctx, msg)` | Đọc/cập nhật state, validate message, kiểm tra quyền và giới hạn |
-| `channelWritabilityChanged(ctx)` | Pause/resume producer nếu outbound bị nghẽn |
-| `userEventTriggered(ctx, event)` | Xử lý idle, TLS handshake hoặc sự kiện ứng dụng |
-| `channelInactive(ctx)` | Hủy state theo connection, dừng timer, fail request còn chờ |
-| `channelUnregistered(ctx)` | Theo dõi deregistration; không phải luôn tương đương logout |
-| `channel.closeFuture()` | Theo dõi Channel đóng hoàn tất ở manager ngoài pipeline |
+| `handlerAdded(ctx)` | Prepare handler-local resources; cannot assume Channel is active yet |
+| `channelRegistered(ctx)` | Know Channel was attached to an EventLoop |
+| `channelActive(ctx)` | Initialize connection state, log ID/endpoint, start idle/handshake per design |
+| `channelRead(ctx, msg)` | Read/update state, validate messages, enforce permissions and limits |
+| `channelWritabilityChanged(ctx)` | Pause/resume producers if outbound congests |
+| `userEventTriggered(ctx, event)` | Handle idle, TLS handshake, or application events |
+| `channelInactive(ctx)` | Destroy connection-scoped state, stop timers, fail pending requests |
+| `channelUnregistered(ctx)` | Track deregistration; not always equivalent to logout |
+| `channel.closeFuture()` | Observe full Channel closure in managers outside the pipeline |
 
-**Không cần chờ `channelUnregistered` mới giải phóng tài nguyên của một phiên đã ngừng hoạt động** nếu ứng dụng quy định cleanup ở `channelInactive`. Tuy nhiên, callback phải phù hợp với vòng đời cụ thể: Channel có thể chưa từng active nếu connect thất bại; lỗi startup phải được xử lý ở `ChannelFuture` tương ứng và vẫn phải cleanup.
+**Do not wait for `channelUnregistered` to free resources of a session that stopped operating** if the application specifies cleanup in `channelInactive`. However, callbacks must match the actual lifecycle: a Channel may never have become active if connect failed; startup errors must be handled on the corresponding `ChannelFuture` and still trigger cleanup.
 
-### Đóng Channel và đóng session nghiệp vụ
+### Closing the Channel vs. Closing the Business Session
 
-`channel.close()` yêu cầu Netty đóng Channel bất đồng bộ, trả về `ChannelFuture`. `closeFuture()` có thể dùng để quan sát Channel đã đóng. Gọi `close` nhiều lần có thể là hành vi được Netty xử lý an toàn ở tầng Channel, nhưng **logic dọn state của ứng dụng phải tự idempotent**, vì có thể có timeout, lỗi write và callback close cùng yêu cầu cleanup.
+`channel.close()` asks Netty to close the Channel asynchronously, returning a `ChannelFuture`. `closeFuture()` lets you observe when the Channel closed. Calling `close` multiple times is handled safely by Netty at the Channel layer, yet **application state cleanup logic must itself be idempotent**, because timeouts, write failures, and close callbacks can all trigger cleanup.
 
-Nếu ứng dụng có session tồn tại qua nhiều connection, `channelInactive` chỉ nên **gỡ liên kết connection ↔ session**; không mặc định thu hồi toàn bộ tài khoản hoặc xóa session bền vững trừ khi giao thức thực sự yêu cầu.
+If the application has sessions spanning multiple connections, `channelInactive` should only **unlink connection <-> session**; never unconditionally revoke the entire account or delete durable sessions unless the protocol truly requires it.
 
-## 9. Một EventLoop, một chủ sở hữu mutable state
+## 9. One EventLoop, One Owner of Mutable State
 
-Trong Netty NIO thông thường, sau khi đăng ký, Channel được gắn với một `EventLoop`. Mỗi EventLoop có thể xử lý nhiều Channel, nhưng các callback trên EventLoop đó được thực thi tuần tự.
+In standard Netty NIO, after registration a Channel is bound to one `EventLoop`. Each EventLoop can serve many Channels, yet callbacks on that EventLoop execute sequentially.
 
-Điều này hỗ trợ kiểu code đơn giản:
+This enables clean code like:
 
 ```java
-// Trong handler chỉ được gọi trên EventLoop/ctx executor đã chọn:
+// Inside a handler invoked only on the chosen EventLoop/ctx executor:
 ConnectionState state = ctx.channel().attr(STATE_KEY).get();
 if (state != null) {
-    state.messages++; // Không cần synchronized nếu chỉ một executor sửa nó.
+    state.messages++; // No synchronized needed if only one executor mutates it.
 }
 ```
 
-**Điều kiện then chốt:** không có thread khác đồng thời sửa `state.messages`. Một số API của `Attribute<T>` có thao tác nguyên tử **trên slot tham chiếu** (`getAndSet`, `compareAndSet`), nhưng chúng **không làm các field mutable của object bên trong tự trở thành thread-safe**.
+**Crucial condition:** no other thread mutates `state.messages` concurrently. Some `Attribute<T>` APIs perform atomic operations **on the slot reference** (`getAndSet`, `compareAndSet`), yet they **do not make mutable fields inside the stored object thread-safe**.
 
-Ví dụ sai khi dùng worker pool:
+Wrong example when using a worker pool:
 
 ```java
-// Pseudocode: một handler bên EventLoop và một thread khác cùng sửa.
+// Pseudocode: an EventLoop handler and another thread mutate together.
 state.messages++;                  // EventLoop
 workerPool.submit(() -> state.messages++);  // Worker thread: data race
 ```
 
-Cách dễ suy luận hơn là đưa kết quả về đúng executor sở hữu state:
+An easier-to-reason-about pattern is returning results to the state-owning executor:
 
 ```java
 workerPool.submit(() -> {
-    Result result = performBlockingWork(); // Offload khỏi EventLoop
+    Result result = performBlockingWork(); // Offload off EventLoop
 
     ctx.executor().execute(() -> {
         if (!ctx.channel().isActive()) {
-            return; // Channel có thể đã đóng khi công việc kết thúc.
+            return; // Channel may have closed while work ran.
         }
         ConnectionState current =
             ctx.channel().attr(STATE_KEY).get();
@@ -305,22 +305,22 @@ workerPool.submit(() -> {
             return;
         }
 
-        // Cập nhật state trên executor được quy ước làm owner.
+        // Update state on the designated owner executor.
         current.messages++;
         handleResult(ctx, result);
     });
 });
 ```
 
-`Result`, `performBlockingWork`, `workerPool` và `handleResult` là thành phần minh họa **do ứng dụng tự định nghĩa**. Trong hệ thống thực, còn cần giới hạn số task, queue, timeout, cancellation và xử lý lỗi khi submit.
+`Result`, `performBlockingWork`, `workerPool`, and `handleResult` are illustrative **application-defined** components. In real systems, also bound task counts, queues, timeouts, cancellation, and submission errors.
 
-Lưu ý `ctx.executor()` có thể **khác** `ctx.channel().eventLoop()` khi handler được gắn `EventExecutorGroup` riêng. Không phân tán cập nhật state cùng một object giữa nhiều executor; hãy chọn một owner rõ ràng và duy trì quy tắc nhất quán.
+Note that `ctx.executor()` can **differ** from `ctx.channel().eventLoop()` when a handler is attached to a dedicated `EventExecutorGroup`. Never scatter mutations to the same object across multiple executors; designate one clear owner and maintain that rule consistently.
 
-### Callback đến muộn sau reconnect
+### Late Callbacks After Reconnect
 
-Giả sử connection A đóng, connection B được tạo cho cùng user/session; một tác vụ từ A hoàn tất trễ. Nếu nó dựa trên mỗi `userId` để ghi trả, có thể vô tình gửi kết quả A sang B.
+Suppose connection A closes and connection B is created for the same user/session; a task from A finishes late. Relying solely on `userId` to write back could accidentally deliver A's result onto B.
 
-Cần gắn **generation/connection instance ID** cho công việc đang chạy và kiểm tra còn thuộc Channel hiện hành:
+Attach a **generation/connection instance ID** to in-flight work and verify it still belongs to the current Channel:
 
 ```text
 task = (sessionId, connectionGeneration, requestId, work)
@@ -332,19 +332,19 @@ onTaskCompleted(task):
         deliver according to protocol and deadline
 ```
 
-`ChannelId` giúp ghi log connection, nhưng bản thân nó không thay thế generation check, deadline và xử lý duplicate của tầng nghiệp vụ.
+`ChannelId` helps log the connection, yet by itself does not replace generation checks, deadlines, and business-layer duplicate handling.
 
-## 10. Ví dụ đầy đủ: lưu trạng thái riêng theo từng TCP child Channel
+## 10. Complete Example: Storing Per-Child State on a TCP Server
 
-Chương trình sau dùng **Netty 4.1.x**. Nó mở một TCP server trên IPv4 loopback tại port do OS chọn (`0`), khởi tạo một TCP client ngay trong cùng tiến trình và minh họa:
+The program below uses **Netty 4.1.x**. It opens a TCP server on IPv4 loopback on an OS-chosen port (`0`), launches a TCP client in the same process, and illustrates:
 
-1. Accepted child được cấp `ChannelId` và một `ConnectionState` qua `AttributeKey`.
-2. Client gửi ba dòng: `NAME demo`, `PING` và `PING`.
-3. Server lưu một **nhãn hiển thị** và tăng bộ đếm message riêng theo child, trả `NAME-OK` rồi hai `PONG`.
-4. Khi đóng Channel, server lấy state bằng `getAndSet(null)` để cleanup và ghi thời lượng kết nối.
-5. Log bao gồm `asShortText()`, `asLongText()` và địa chỉ; **NAME chỉ là nhãn, tuyệt đối không phải xác thực**.
+1. Accepted children receive a `ChannelId` and a `ConnectionState` via `AttributeKey`.
+2. The client sends three lines: `NAME demo`, `PING`, and `PING`.
+3. The server stores a **display label** and increments a per-child message counter, replying `NAME-OK` and then two `PONG`s.
+4. When the Channel closes, the server fetches state via `getAndSet(null)` to clean up and log connection duration.
+5. Logs include `asShortText()`, `asLongText()`, and addresses; **NAME is only a label, strictly not authentication**.
 
-Mã Java độc lập trong một dự án đã khai báo dependency Netty phù hợp. Đặt trong file `ChannelSessionStateDemo.java`:
+Self-contained Java code in a project declaring compatible Netty dependencies. Place in `ChannelSessionStateDemo.java`:
 
 ```java
 import io.netty.bootstrap.Bootstrap;
@@ -375,7 +375,7 @@ public final class ChannelSessionStateDemo {
 
     private static final class ConnectionState {
         final long startedNanos = System.nanoTime();
-        String label = "unset"; // Nhãn chưa được xác thực.
+        String label = "unset"; // Unauthenticated label.
         long pingCount;
     }
 
@@ -415,7 +415,7 @@ public final class ChannelSessionStateDemo {
                 });
 
             listener = server.bind("127.0.0.1", 0)
-                .sync() // Chỉ chờ trong main, KHÔNG trong handler.
+                .sync() // Wait only in main, NEVER in handlers.
                 .channel();
 
             int port = ((InetSocketAddress)
@@ -436,7 +436,7 @@ public final class ChannelSessionStateDemo {
                 .sync()
                 .channel();
 
-            // Chờ ba phản hồi tại main; không chặn EventLoop.
+            // Wait for three replies on main; never block EventLoop.
             if (!replies.await(5, TimeUnit.SECONDS)) {
                 throw new IllegalStateException(
                     "Did not receive all replies in time"
@@ -495,7 +495,7 @@ public final class ChannelSessionStateDemo {
                     return;
                 }
 
-                // Chỉ là metadata minh họa. Không coi đây là login.
+                // Illustrative metadata only. Never treat this as login.
                 state.label = newLabel;
                 ctx.writeAndFlush("NAME-OK " + newLabel + "\n")
                     .addListener(
@@ -550,7 +550,7 @@ public final class ChannelSessionStateDemo {
 
         @Override
         public void channelActive(ChannelHandlerContext ctx) {
-            // TCP giữ thứ tự byte; decoder tách đúng ba dòng.
+            // TCP preserves byte order; decoder splits exact three lines.
             ctx.writeAndFlush("NAME demo\nPING\nPING\n")
                 .addListener(
                     ChannelFutureListener.FIRE_EXCEPTION_ON_FAILURE
@@ -575,7 +575,7 @@ public final class ChannelSessionStateDemo {
 }
 ```
 
-Kết quả **minh họa** (ChannelId, port và thứ tự log liên thread có thể khác):
+**Illustrative** output (ChannelId, ports, and cross-thread log ordering may vary):
 
 ```text
 Server listening on port 45213
@@ -589,21 +589,21 @@ Client received: PONG 2 label=demo
 Closed channel=8d71ab0c label=demo pings=2 ageMs=...
 ```
 
-Điều cần kiểm chứng:
+Things to verify:
 
-- `STATE_KEY` được khai báo **một lần**, nhưng `channel.attr(STATE_KEY)` đọc/ghi **trên chính child Channel đang nhận message**.
-- `ServerSessionHandler` có instance riêng cho mỗi accepted child vì được tạo trong `ChannelInitializer`.
-- `channelActive` khởi tạo state trước khi server xử lý các dòng đến; `channelInactive` gỡ state để không giữ dữ liệu riêng của kết nối đã đóng.
-- `pingCount` tăng theo thứ tự frame inbound trên executor của handler. Nhãn `demo` do client gửi **không phải kết quả xác thực**.
-- TCP không tự chia ba lần `read` tương ứng ba dòng; `LineBasedFrameDecoder` mới bảo toàn ranh giới logic cho handler.
-- `StringEncoder` được đặt trước handler nghiệp vụ, nên `ctx.writeAndFlush(String)` đi ngược pipeline qua encoder.
-- `.sync()` và `CountDownLatch.await(...)` chỉ nằm trong `main` của demo. Không đặt thao tác chờ blocking vào `channelRead0` hoặc callback event loop.
+- `STATE_KEY` is declared **once**, yet `channel.attr(STATE_KEY)` reads/writes **on the specific child Channel receiving the message**.
+- `ServerSessionHandler` gets a fresh instance per accepted child because it is created inside `ChannelInitializer`.
+- `channelActive` initializes state before the server processes incoming lines; `channelInactive` clears state so closed connections do not retain private data.
+- `pingCount` increments in inbound frame order on the handler's executor. The `demo` label sent by the client **is not an authentication result**.
+- TCP does not split three `read`s into three lines automatically; `LineBasedFrameDecoder` preserves logical boundaries for the handler.
+- `StringEncoder` sits ahead of the business handler, so `ctx.writeAndFlush(String)` traverses backward through the encoder.
+- `.sync()` and `CountDownLatch.await(...)` appear only in the demo's `main`. Never put blocking waits in `channelRead0` or event loop callbacks.
 
-Nếu chạy đồng thời nhiều client, mỗi child sẽ có `ChannelId`, `ConnectionState`, `pingCount` và vòng đời riêng. Dùng cùng tên `demo` ở hai client vẫn **không chứng minh chúng là một tài khoản đăng nhập**.
+When running multiple clients concurrently, each child gets its own `ChannelId`, `ConnectionState`, `pingCount`, and lifecycle. Two clients using the same `demo` label still **do not prove they are the same authenticated account**.
 
-## 11. Thiết kế session thật: cần xác thực và quota
+## 11. Designing Real Sessions: Requires Authentication and Quotas
 
-Demo dùng `NAME` để quan sát attribute. Trong hệ thống sản phẩm, trạng thái đáng tin phải đến từ nguồn đã xác minh. Ví dụ mô hình:
+The demo uses `NAME` to observe attributes. In production systems, trustworthy state must come from a verified source. Example model:
 
 ```java
 enum AuthPhase {
@@ -615,49 +615,49 @@ enum AuthPhase {
 
 final class SecurityContext {
     AuthPhase phase = AuthPhase.CONNECTED;
-    String authenticatedPrincipalId; // Chỉ gán sau xác thực THÀNH CÔNG.
+    String authenticatedPrincipalId; // Set ONLY after SUCCESSFUL authentication.
     long authDeadlineNanos;
     long lastActivityNanos;
 }
 ```
 
-Không có API Netty nào tự xác thực tên người dùng chỉ vì bạn đã dùng `attr`. Thành phần `AuthHandler` cần xác nhận chứng chỉ/token/credentials theo giao thức, áp dụng rate limit, timeout và chỉ sau đó mới đặt `phase=AUTHENTICATED`, `authenticatedPrincipalId` và quyền truy cập.
+No Netty API authenticates usernames merely because you used `attr`. An `AuthHandler` component must validate certificates/tokens/credentials per protocol, apply rate limits and timeouts, and only then set `phase=AUTHENTICATED`, `authenticatedPrincipalId`, and access permissions.
 
-Những quyết định cần thiết:
+Necessary decisions:
 
-| Vấn đề | Chính sách cần định nghĩa |
+| Issue | Policy to define |
 |---|---|
-| Một user có thể có nhiều connection? | Cho phép nhiều thiết bị/tab, hay giới hạn theo user/session |
-| Đăng nhập trước khi mở Channel? | Không thể suy authenticated chỉ từ `channelActive` |
-| Session có tồn tại qua reconnect? | Token, TTL, kiểm tra lại danh tính và generation mới |
-| Logout có đóng mọi connection? | Theo user, session hoặc chỉ Channel hiện tại |
-| Idle timeout là gì? | Thời gian không có hoạt động mạng hay không có request nghiệp vụ |
-| Quyền thay đổi trong khi Channel đang mở? | Làm mới authorization/epoch hoặc buộc re-auth |
-| Metadata chứa PII/secrets? | Tối thiểu hóa dữ liệu, không in token hoặc object state nhạy cảm vào log |
+| Can one user hold multiple connections? | Allow multiple devices/tabs, or restrict per user/session |
+| Logged in upon opening Channel? | Cannot infer authenticated from `channelActive` alone |
+| Does session survive reconnects? | Tokens, TTL, re-verifying identity, and new generation |
+| Does logout close all connections? | Per user, per session, or only current Channel |
+| What is idle timeout? | Time without network activity vs. without business requests |
+| Permissions change while Channel is open? | Refresh authorization/epoch or force re-auth |
+| Metadata contains PII/secrets? | Minimize data; never print tokens or sensitive state into logs |
 
-**Không lưu plaintext token hoặc mật khẩu trong `ChannelId`/log.** Nếu buộc giữ thông tin nhạy cảm trong state, giới hạn thời gian lưu, quyền truy cập và quy trình cleanup.
+**Never store plaintext tokens or passwords in `ChannelId`/logs.** If forced to keep sensitive info in state, restrict retention duration, access scope, and cleanup workflows.
 
-## 12. Kết nối lại và ánh xạ Channel ↔ session
+## 12. Reconnecting and Mapping Channel <-> Session
 
-Giả sử session nghiệp vụ `S` được liên kết với Channel A; sau một lần mất mạng, Channel B đến với token hợp lệ của cùng phiên `S`:
+Suppose business session `S` is linked to Channel A; after a network drop, Channel B arrives with a valid token for the same session `S`:
 
 ```text
-Session S (application-level, đã xác thực)
+Session S (application-level, authenticated)
       |
-      +-- generation 12 -> Channel A, id=A (đã đóng)
+      +-- generation 12 -> Channel A, id=A (closed)
       |
-      +-- generation 13 -> Channel B, id=B (hiện hoạt động)
+      +-- generation 13 -> Channel B, id=B (currently active)
 ```
 
-Ứng dụng có thể có registry dạng `sessionId -> currentConnection`, nhưng cần quy tắc:
+The application may maintain a registry like `sessionId -> currentConnection`, following strict rules:
 
-1. **Chỉ đăng ký mapping sau xác thực**: không chấp nhận session ID do client tự khai nếu chưa kiểm tra quyền sử dụng.
-2. **Thay generation có kiểm soát**: khi B thay A, callback close đến trễ từ A không được xóa mapping đang trỏ B. Có thể dùng compare-and-remove, epoch hoặc so đúng Channel/reference hiện tại.
-3. **Giới hạn tài nguyên**: số kết nối trên principal/session, TTL và độ lớn queue/attribute.
-4. **Xử lý message cũ**: request/timer từ Channel A hoàn tất muộn không tự động gửi vào Channel B; cần request ID, deadline và idempotency phù hợp.
-5. **Dừng dịch vụ**: dọn mapping và Channel một cách idempotent khi close, shutdown, timeout hoặc revocation.
+1. **Register mappings only after authentication**: never accept a client-supplied session ID without verifying authorization.
+2. **Replace generations in a controlled manner**: when B replaces A, a late close callback from A must not delete the mapping pointing to B. Use compare-and-remove, epochs, or verify exact current Channel/reference.
+3. **Bound resources**: connection limits per principal/session, TTLs, and queue/attribute sizes.
+4. **Handle stale messages**: late-completing requests/timers from Channel A must not automatically write onto Channel B; use request IDs, deadlines, and idempotency.
+5. **Service shutdown**: clean up mappings and Channels idempotently on close, shutdown, timeout, or revocation.
 
-Một đoạn giả mã cleanup đúng ý tưởng:
+Conceptually sound cleanup pseudocode:
 
 ```text
 onAuthenticated(channel, session):
@@ -670,19 +670,19 @@ onChannelInactive(channel, generation):
     cleanup connection-owned resources
 ```
 
-Nếu hệ thống có nhiều node, registry tại một JVM không đủ để quyết định phiên toàn cụm. Bạn còn cần cơ chế lưu trữ/đồng bộ, routing và tính nhất quán theo yêu cầu thực tế.
+In multi-node systems, an in-JVM registry is insufficient for cluster-wide session decisions. You also need storage/synchronization, routing, and consistency suited to actual requirements.
 
-## 13. Cleanup: xóa attribute chưa phải đã dọn xong
+## 13. Cleanup: Clearing the Attribute Is Not Finished Cleaning Up
 
-Một `ConnectionState` trong sản phẩm có thể giữ những thứ mà demo không có:
+A production `ConnectionState` may hold items absent from the demo:
 
-- `ScheduledFuture<?>` của heartbeat, idle timeout hoặc authentication deadline.
-- Future/request tracker của các request chưa nhận response.
-- Message queue chứa `ByteBuf` hoặc các object nặng.
-- Subscription, listener, reservation, registry entry.
-- Tham chiếu tới principal/session hoặc các context có thông tin nhạy cảm.
+- `ScheduledFuture<?>` for heartbeats, idle timeouts, or authentication deadlines.
+- Futures/request trackers for in-flight requests awaiting replies.
+- Message queues holding `ByteBuf`s or heavy objects.
+- Subscriptions, listeners, reservations, registry entries.
+- References to principals/sessions or contexts holding sensitive info.
 
-Nếu gắn chúng vào attribute, khi Channel đóng cần giải phóng từng loại **theo quyền sở hữu**:
+When stored in an attribute, upon Channel closure release each category **by ownership**:
 
 ```java
 @Override
@@ -701,20 +701,20 @@ public void channelInactive(ChannelHandlerContext ctx) {
 }
 ```
 
-`ConnectionContext`, `CONTEXT_KEY` và các hàm cleanup là **pseudocode về API ứng dụng**, không phải lớp Netty đã có sẵn.
+`ConnectionContext`, `CONTEXT_KEY`, and the cleanup methods are **pseudocode of application APIs**, not built-in Netty classes.
 
-Cần xử lý **cả đường lỗi trước active**: connect future có thể thất bại mà `channelActive` chưa chạy, do đó state khởi tạo sớm trong `handlerAdded`/manager cũng phải được dọn nếu registration/connect không thành công. Với server, bind future thất bại cần xử lý ở tầng startup và không được công bố readiness.
+Also handle **failure paths before active**: a connect future can fail without `channelActive` ever running, so state initialized early in `handlerAdded`/managers must still be cleaned up if registration/connect fails. On servers, bind future failures must be handled at startup without advertising readiness.
 
-### ByteBuf và reference counting
+### ByteBuf and Reference Counting
 
-- Nếu một `ByteBuf` đã được chuyển quyền sở hữu vào outbound pipeline bằng `write`/`writeAndFlush`, không tự `release` lại đúng quyền sở hữu đó.
-- Nếu `ConnectionContext` **tự giữ** `ByteBuf` chưa chuyển đi, nó phải release khi queue bị hủy/đóng. `set(null)` không tự release buffer.
-- `SimpleChannelInboundHandler<ByteBuf>` mặc định tự release inbound message mà nó đã xử lý sau `channelRead0`. Muốn dùng message trong tác vụ async sau callback phải `retain()` hoặc copy trước và cân bằng `release()`.
-- Một queue chứa `ByteBuf` dù reference count được quản lý đúng vẫn có thể chiếm bộ nhớ vô hạn nếu không đặt **giới hạn số item/byte và timeout**.
+- If a `ByteBuf` already transferred ownership to the outbound pipeline via `write`/`writeAndFlush`, do not release that same ownership again.
+- If `ConnectionContext` **itself retains** unsubmitted `ByteBuf`s, it must release them when the queue is canceled/closed. `set(null)` does not automatically release buffers.
+- `SimpleChannelInboundHandler<ByteBuf>` auto-releases handled inbound messages after `channelRead0` by default. To use a message in an async task past the callback, `retain()` or copy first and balance `release()`.
+- Even a reference-count-correct queue holding `ByteBuf`s can consume unbounded memory without **item/byte caps and timeouts**.
 
-## 14. Backpressure và trạng thái theo Channel
+## 14. Backpressure and Per-Channel State
 
-Mỗi TCP child có tốc độ gửi/nhận riêng. Một client đọc chậm có thể khiến outbound pending data tăng; Netty cung cấp `channel.isWritable()` và `channelWritabilityChanged(...)`.
+Each TCP child has its own send/receive pace. A slow-reading client can increase pending outbound data; Netty provides `channel.isWritable()` and `channelWritabilityChanged(...)`.
 
 ```java
 @Override
@@ -732,38 +732,38 @@ public void channelWritabilityChanged(ChannelHandlerContext ctx) {
 }
 ```
 
-Đây là **ví dụ kiến trúc**; `ConnectionContext` và các phương thức `pauseProducer`/`resumeProducer` phải do ứng dụng hiện thực. Khi gắn handler offload, cập nhật state và signal producer phải được tuần tự hóa qua executor/ownership đã chọn.
+This is an **architectural example**; `ConnectionContext` and `pauseProducer`/`resumeProducer` must be implemented by the application. When handlers offload work, state updates and producer signals must be serialized via the chosen owning executor.
 
-Phân biệt:
+Distinguish:
 
-- `isWritable() == false` **không tự từ chối mọi lần ghi mới**. Producer cần dừng/giảm tốc.
-- `WRITE_BUFFER_WATER_MARK` là ngưỡng điều tiết pending outbound của Netty, không phải giới hạn bộ nhớ cứng cho toàn connection.
-- Không dùng một cờ `paused` toàn server nếu chỉ một child bị chậm; cờ nên được giữ **theo Channel** hoặc theo nguồn dữ liệu cụ thể.
-- TLS/codec, queue ứng dụng và kernel socket có bộ đệm khác nhau; không chỉ nhìn một chỉ số để đánh giá toàn bộ tài nguyên.
-- `ChannelFuture` ghi thành công không chứng minh message đã được client xử lý. Nếu nghiệp vụ cần đảm bảo, phải có ACK ở tầng ứng dụng.
+- `isWritable() == false` **does not automatically reject new writes**. Producers must stop/throttle.
+- `WRITE_BUFFER_WATER_MARK` is Netty's pending outbound throttling threshold, not a hard memory cap for the whole connection.
+- Never use a server-wide `paused` flag when only one child is slow; keep flags **per Channel** or per specific data source.
+- TLS/codecs, application queues, and kernel sockets have separate buffers; never evaluate total resources from one metric alone.
+- A successful write `ChannelFuture` does not prove the client processed the message. If business guarantees are required, enforce application-level ACKs.
 
-## 15. UDP không có “session theo Channel” cho từng peer
+## 15. UDP Has No "Per-Channel Session" for Individual Peers
 
-Với UDP, `NioDatagramChannel` bind một local endpoint và thường nhận datagram từ nhiều remote. Đọc `DatagramPacket.sender()` để biết sender của **gói hiện tại**, thay vì cố lấy một remote cố định từ `channel.remoteAddress()` nếu channel chưa UDP-connect.
+With UDP, `NioDatagramChannel` binds one local endpoint and normally receives datagrams from multiple remotes. Read `DatagramPacket.sender()` to learn the sender of **the current packet**, instead of trying to get a fixed remote from `channel.remoteAddress()` when unconnected.
 
-Giả sử hai thiết bị cùng gửi datagram đến server UDP:
+Suppose two devices send datagrams to a UDP server:
 
 ```text
 UDP Channel U (local=0.0.0.0:9000)
-    attr(CONNECTION_STATE) -> state của U, không phải riêng device A
+    attr(CONNECTION_STATE) -> U's state, NOT specifically device A
     packet A.sender()      -> remote A
     packet B.sender()      -> remote B
 ```
 
-Nếu cần trạng thái riêng cho từng device/peer, ứng dụng phải thiết kế **khóa session** và xác thực dữ liệu ở tầng ứng dụng. Chỉ dùng IP:port nguồn có thể sai khi NAT thay cổng hoặc nguồn bị giả mạo trong một số bối cảnh; UDP thuần không cung cấp TCP connection handshake hay xác thực peer.
+If per-device/peer state is needed, the application must design a **session key** and authenticate data at the application layer. Relying purely on source IP:port fails when NAT rewrites ports or sources are spoofed in certain contexts; plain UDP offers neither TCP connection handshakes nor peer authentication.
 
-Một registry keyed by peer/session cần TTL, quota, chính sách dọn khi không còn gói và phòng chống gửi datagram giả mạo. Việc gọi `udpChannel.attr(KEY)` không tạo state per-peer tự động.
+A registry keyed by peer/session needs TTLs, quotas, stale-entry eviction, and spoofed-datagram protections. Calling `udpChannel.attr(KEY)` does not automatically create per-peer state.
 
-## 16. Kiểm thử bằng EmbeddedChannel: trạng thái phải độc lập
+## 16. Testing with EmbeddedChannel: State Must Be Isolated
 
-`EmbeddedChannel` kiểm tra pipeline mà không mở TCP socket, thích hợp để xác nhận mỗi Channel có attribute riêng và state được dọn khi đóng.
+`EmbeddedChannel` tests pipelines without opening TCP sockets, ideal for verifying each Channel keeps separate attributes and cleans up state upon closing.
 
-Ví dụ Java sau:
+Java example:
 
 ```java
 import io.netty.channel.ChannelHandlerContext;
@@ -833,19 +833,19 @@ public final class ChannelAttributeCheck {
 }
 ```
 
-Đoạn test chứng minh **trong phiên chạy minh họa**, hai `EmbeddedChannel` có state riêng, cập nhật độc lập và khi đóng một Channel thì state của Channel kia không đổi.
+The test proves **in the illustrative run** that two `EmbeddedChannel`s maintain isolated state, update independently, and closing one does not alter the other's state.
 
-Giới hạn quan trọng:
+Important limitations:
 
-- `EmbeddedChannel` không tạo TCP connection thật; test này không chứng minh hoạt động `accept`, port, kernel socket, NAT, DNS hoặc TLS handshake. Các instance kiểm thử có thể dùng cách cấp `ChannelId` đặc thù (thậm chí cùng một `EmbeddedChannelId`); **không lấy sự khác nhau của ID làm assertion** cho test này.
-- Test xác minh cơ chế callback/attribute trong pipeline; muốn xác nhận cleanup khi connect fail/bind fail thực tế phải có integration test với `Bootstrap`/`ServerBootstrap` và socket.
-- Không viết test giả định `ChannelId.asShortText()` có format cụ thể hoặc sẽ tái sử dụng sau một số lần tạo Channel.
+- `EmbeddedChannel` creates no real TCP connection; this test does not prove `accept`, ports, kernel sockets, NAT, DNS, or TLS handshakes. Test instances may use special `ChannelId` generation (even the same `EmbeddedChannelId`); **do not assert ID inequality** in this test.
+- The test verifies pipeline callback/attribute behavior; confirming cleanup on actual connect/bind failures requires integration tests with `Bootstrap`/`ServerBootstrap` and sockets.
+- Never write tests assuming `ChannelId.asShortText()` has a specific format or gets reused after some number of Channels.
 
-Nếu test có `ByteBuf`, phải xác định ownership và release mọi buffer còn nằm trong inbound/outbound queues; `finishAndReleaseAll()` giúp dọn các message còn tồn trong `EmbeddedChannel`.
+If tests involve `ByteBuf`s, track ownership and release all buffers remaining in inbound/outbound queues; `finishAndReleaseAll()` cleans up messages left in `EmbeddedChannel`.
 
-## 17. Observability: log ID, state và phiên an toàn
+## 17. Observability: Logging ID, State, and Sessions Safely
 
-Một bản ghi hữu ích về vòng đời kết nối:
+A useful connection-lifecycle log entry:
 
 ```text
 timestamp=... service=netty-gateway instance=gw-02
@@ -861,71 +861,71 @@ event=channel_inactive channelId=8d71ab0c
 durationMs=42000 pendingRequests=0
 ```
 
-Những ID, địa chỉ và thông số trong ví dụ là **giá trị minh họa**. Trong sản phẩm, hạn chế log PII, raw token hoặc dữ liệu nhạy cảm; `principalRef`/`sessionRef` nên là định danh nội bộ an toàn theo chính sách bảo vệ dữ liệu.
+IDs, addresses, and parameters in the example are **illustrative values**. In production, restrict logging PII, raw tokens, or sensitive data; `principalRef`/`sessionRef` should be safe internal identifiers per data-protection policies.
 
-Các metric thường cần:
+Commonly needed metrics:
 
-| Metric | Mục đích |
+| Metric | Purpose |
 |---|---|
-| Số Channel active / accepted theo listener | Đánh giá quy mô kết nối |
-| Channel mở mới / đóng / lỗi theo thời gian | Phát hiện reconnect storm |
-| Thời lượng kết nối | Phân tích kết nối chập chờn |
-| Số Channel chưa xác thực / xác thực | Kiểm soát tài nguyên và tấn công làm đầy connection |
-| Auth success/failure và timeout | Giám sát chính sách xác thực |
-| In-flight request và bytes pending mỗi connection | Tìm client chậm và backpressure |
-| Số timer/queue còn lại sau close | Tìm leak ứng dụng |
-| Số stale completion bị loại sau reconnect | Kiểm tra xử lý generation/epoch |
+| Active / accepted Channels per listener | Assess connection scale |
+| Channel opens / closes / errors over time | Detect reconnect storms |
+| Connection duration | Analyze flaky connections |
+| Unauthenticated vs. authenticated Channels | Control resources and connection-flood attacks |
+| Auth success/failure and timeouts | Monitor authentication policies |
+| In-flight requests and pending bytes per connection | Spot slow clients and backpressure |
+| Remaining timers/queues after close | Detect application leaks |
+| Stale completions dropped after reconnect | Verify generation/epoch handling |
 
-**Không gán label metric động bằng `ChannelId` cho từng kết nối** trong hệ thống có lượng connection lớn: điều này tạo **high cardinality** và có thể làm nổ số chuỗi thời gian. Dùng ChannelId trong log/trace; metric nên gom theo service, instance, trạng thái và các nhóm hữu hạn.
+**Never attach dynamic `ChannelId` metric labels per connection** in high-connection systems: this creates **high cardinality** and can blow up time-series counts. Use ChannelId in logs/traces; aggregate metrics by service, instance, state, and bounded categories.
 
-## 18. Lỗi thường gặp và cách chẩn đoán
+## 18. Common Mistakes and Diagnostics
 
-| Hiện tượng / cách làm sai | Vì sao không đúng | Cách tiếp cận |
+| Symptom / wrong practice | Why it is wrong | Right approach |
 |---|---|---|
-| Dùng `ChannelId` làm access token | ID chỉ nhận diện Channel, không xác thực chủ thể | Dùng hệ thống auth/session token có kiểm tra chữ ký/expiry/quyền phù hợp |
-| Dùng `asShortText()` làm khóa lưu session lâu dài | ID gắn Channel, chuỗi rút gọn không dành cho persistent identity | Dùng session ID nghiệp vụ có thiết kế và TTL |
-| Một handler mutable được chia sẻ cho tất cả child | Có thể trộn state/race giữa connection | Tạo handler riêng từng child hoặc `@Sharable` an toàn |
-| Dùng cùng một `AttributeKey` và tưởng state được chia sẻ toàn cục | Value nằm trên từng Channel | Sử dụng registry riêng nếu cần dữ liệu dùng chung |
-| Gắn object state mutable chung lên attr nhiều Channel | Vẫn có race dù slot attr riêng | Tạo state riêng hoặc đồng bộ đúng |
-| Coi `channelActive` là đã login | TCP active không chứng minh TLS/auth | Có state machine xác thực rõ ràng |
-| Gắn user ID từ chuỗi do client gửi mà không kiểm tra | Dễ giả mạo danh tính | Chỉ đặt principal sau xác minh credentials/token |
-| Không cleanup khi `channelInactive` | Timer, queue, registry, ByteBuf có thể giữ tài nguyên | Cleanup idempotent và xử lý cả đường connect fail |
-| Attribute chứa `ByteBuf` rồi `set(null)` | Bỏ tham chiếu không đồng nghĩa release | Quản lý ref count theo ownership |
-| Ghi state từ worker thread và EventLoop cùng lúc | Object mutable không tự thread-safe | Thống nhất executor sở hữu state |
-| Reconnect rồi callback A xóa registry của B | Callback đến muộn không kiểm tra generation | Compare-and-remove/epoch |
-| UDP gắn một user vào attr của endpoint chung | Nhiều peer cùng một UDP Channel | Dùng session per-peer ở giao thức ứng dụng |
-| Dùng ChannelId làm metric label | Cardinality rất lớn | Dùng log/trace cho ID, aggregate metric |
-| Đóng một Channel rồi shutdown EventLoopGroup dùng chung | Làm hỏng các kết nối khác | Group do owner quản lý và đóng khi toàn bộ component dừng |
+| Using `ChannelId` as an access token | ID only identifies the Channel, not the authenticated principal | Use auth/session tokens with proper signature/expiry/permission checks |
+| Using `asShortText()` as a durable session key | ID is bound to Channel; short text is not meant for persistent identity | Use designed business session IDs with TTLs |
+| Sharing one mutable handler across all children | Can mix state/race across connections | Create per-child handlers or thread-safe `@Sharable` |
+| Sharing one `AttributeKey` and expecting global shared state | Values live per Channel | Use a dedicated registry if shared data is needed |
+| Storing a shared mutable object in multiple Channels' attrs | Still races despite separate attr slots | Create per-Channel state or synchronize properly |
+| Treating `channelActive` as logged in | TCP active does not prove TLS/auth | Implement an explicit authentication state machine |
+| Trusting client-sent user IDs without verification | Easy identity spoofing | Set principal only after validating credentials/tokens |
+| Not cleaning up on `channelInactive` | Timers, queues, registries, ByteBufs leak resources | Idempotent cleanup also covering connect-failure paths |
+| Putting `ByteBuf` in attribute then calling `set(null)` | Dropping reference does not release | Manage ref counts by ownership |
+| Writing state from worker threads and EventLoop concurrently | Mutable objects are not thread-safe by themselves | Unify on a state-owning executor |
+| Reconnect lets A's callback delete B's registry entry | Late callback skipped generation check | Compare-and-remove / epoch |
+| UDP storing one user in shared endpoint attr | Multiple peers share one UDP Channel | Maintain per-peer sessions in application protocol |
+| Using ChannelId as a metric label | Extremely high cardinality | Put IDs in logs/traces, aggregate metrics |
+| Closing one Channel and shutting down shared EventLoopGroup | Breaks all other connections | Owner manages and closes group when entire component stops |
 
-## 19. Bài tập thực hành và câu hỏi nhanh
+## 19. Practice Exercises and Quick Questions
 
-**Bài 1 — Quan sát ChannelId:** chạy `ChannelSessionStateDemo` hai lần. Ghi lại `asShortText()`, `asLongText()`, `localAddress()` và `remoteAddress()`. Chứng minh port client và ID là giá trị của Channel hiện tại, không phải user ID.
+**Exercise 1 — Observe ChannelId:** Run `ChannelSessionStateDemo` twice. Record `asShortText()`, `asLongText()`, `localAddress()`, and `remoteAddress()`. Prove client port and ID belong to the current Channel, not a user ID.
 
-**Bài 2 — Hai kết nối độc lập:** tạo hai client dùng cùng label `demo`. Với mỗi child, gửi số `PING` khác nhau, rồi đóng một Channel. Xác minh `pingCount`, attribute và callback cleanup của kết nối còn lại không bị ảnh hưởng.
+**Exercise 2 — Two Independent Connections:** Create two clients using the same `demo` label. On each child, send different numbers of `PING`s, then close one Channel. Verify `pingCount`, attributes, and cleanup callbacks of the remaining connection are unaffected.
 
-**Bài 3 — Mô phỏng xác thực:** xây `AuthPhase` với `CONNECTED`, `AUTHENTICATING`, `AUTHENTICATED`. Chỉ cho phép `BUSINESS_REQUEST` sau một bước kiểm tra token được mô phỏng bằng test double. Ghi rõ vì sao `NAME demo` không phải login hợp lệ.
+**Exercise 3 — Simulate Authentication:** Build `AuthPhase` with `CONNECTED`, `AUTHENTICATING`, `AUTHENTICATED`. Allow `BUSINESS_REQUEST` only after a token check simulated with a test double. Explain why `NAME demo` is not a valid login.
 
-**Bài 4 — Timer và cleanup:** thêm `ScheduledFuture` gửi heartbeat định kỳ theo Channel; khi `channelInactive`, cancel timer. Kiểm tra không còn task phát message sau close. Đừng dùng `Thread.sleep` trong EventLoop để chờ.
+**Exercise 4 — Timers and Cleanup:** Add a `ScheduledFuture` sending periodic heartbeats per Channel; cancel the timer on `channelInactive`. Verify no tasks emit messages after close. Never use `Thread.sleep` inside the EventLoop to wait.
 
-**Bài 5 — Reconnect race:** trong registry theo session, cho A đóng và B đăng ký generation mới trước khi callback cleanup A chạy. Viết phép remove có kiểm tra identity/generation, chứng minh A không xóa B.
+**Exercise 5 — Reconnect Race:** In a session registry, have A close and B register a new generation before A's cleanup callback runs. Write a removal check verifying identity/generation, proving A does not remove B.
 
-**Bài 6 — Reference counting:** gắn một `ByteBuf` trong queue state để gửi sau. Đặt trần queue và implement cleanup cho cả nhánh gửi thành công, timeout, hủy và close. Dùng leak detector/test phù hợp nếu môi trường cho phép.
+**Exercise 6 — Reference Counting:** Keep a `ByteBuf` inside queued state for delayed sending. Enforce a queue cap and implement cleanup across send success, timeout, cancellation, and close paths. Use a leak detector/test if supported in the environment.
 
-**Bài 7 — EmbeddedChannel:** chạy `ChannelAttributeCheck`, thay `CountHandler` bằng handler cố ý sử dụng một biến `static` chung. Quan sát vì sao giá trị có thể bị trộn giữa hai Channel, rồi sửa bằng field instance riêng hoặc `AttributeKey`.
+**Exercise 7 — EmbeddedChannel:** Run `ChannelAttributeCheck`, replace `CountHandler` with a handler intentionally using a shared `static` field. Observe how values mix between two Channels, then fix using per-instance fields or `AttributeKey`.
 
-**Câu hỏi nhanh:**
+**Quick Questions:**
 
-1. **`ChannelId` có dùng xác thực được không?** Không; nó chỉ nhận diện Channel theo hợp đồng của Netty.
-2. **Một `AttributeKey` static có khiến mọi Channel dùng chung giá trị không?** Không; slot và value nằm theo Channel.
-3. **`getAndSet(null)` có tự release `ByteBuf` trong state không?** Không; phải quản lý ownership và cleanup.
-4. **Hai handler sửa cùng object trong attribute từ hai executor có tự an toàn không?** Không; nguyên tử ở slot không đồng nghĩa nguyên tử trên các field của object.
-5. **Khi reconnect, Channel mới có giữ ID cũ không?** Không nên dựa vào điều đó; mỗi Channel mới có identity riêng.
-6. **TCP active có nghĩa authenticated không?** Không; cần xác thực ứng dụng (và TLS handshake nếu được yêu cầu).
-7. **Một UDP DatagramChannel có attr riêng cho từng sender không?** Không; attribute thuộc Channel, nhiều sender có thể dùng chung một endpoint.
-8. **Vì sao không dùng ChannelId làm label trên mọi metric?** Vì cardinality quá cao khi số connection lớn.
+1. **Can `ChannelId` be used for authentication?** No; it only identifies a Channel per Netty's contract.
+2. **Does a static `AttributeKey` make all Channels share the same value?** No; slots and values are per Channel.
+3. **Does `getAndSet(null)` release a `ByteBuf` inside state?** No; ownership and cleanup must be managed explicitly.
+4. **Are two handlers from different executors mutating the same object inside an attribute thread-safe?** No; atomic slot access does not mean atomic access to the object's fields.
+5. **On reconnect, does the new Channel keep the old ID?** Never rely on that; every new Channel has its own identity.
+6. **Does TCP active mean authenticated?** No; application authentication (and TLS handshake if required) is needed.
+7. **Does a UDP DatagramChannel keep separate attrs per sender?** No; attributes belong to the Channel, and multiple senders share one endpoint.
+8. **Why avoid using ChannelId as a label on all metrics?** Because cardinality explodes when connection counts grow large.
 
-## 20. Tổng kết
+## 20. Summary
 
-**`ChannelId` nhận diện một Channel; `AttributeKey<T>` truy cập metadata có kiểu thuộc về Channel; còn phiên nghiệp vụ được ứng dụng định nghĩa và xác thực.** Phân biệt đúng ba lớp này cho phép bạn log và điều tra lỗi kết nối, tổ chức state theo từng client, xử lý reconnect và thu hồi tài nguyên mà không làm rò thông tin hoặc trộn dữ liệu.
+**`ChannelId` identifies a Channel; `AttributeKey<T>` accesses typed metadata belonging to a Channel; and business sessions are defined and authenticated by the application.** Properly separating these three layers lets you log and investigate connection issues, organize per-client state, handle reconnects, and reclaim resources without leaking information or mixing data.
 
-Trong Netty, hãy luôn xác định **ai sở hữu state, state được tạo ở sự kiện nào, executor nào được sửa nó, khi nào nó hết hiệu lực và ai chịu trách nhiệm cleanup**. Với TCP, mỗi accepted child có identity và state riêng; với UDP, endpoint có thể phục vụ nhiều peer. Kết hợp những nguyên tắc đó với codec, TLS, `ByteBuf`/reference counting, backpressure và kiểm thử `EmbeddedChannel` sẽ giúp xây dựng client/server bất đồng bộ vừa rõ vòng đời vừa kiểm soát được tính đúng và tài nguyên.
+In Netty, always define **who owns state, which event creates it, which executor may mutate it, when it expires, and who cleans it up**. In TCP, each accepted child has its own identity and state; in UDP, an endpoint may serve many peers. Combining these principles with codecs, TLS, `ByteBuf`/reference counting, backpressure, and `EmbeddedChannel` testing enables building asynchronous clients/servers with clear lifecycles and controlled correctness and resources.

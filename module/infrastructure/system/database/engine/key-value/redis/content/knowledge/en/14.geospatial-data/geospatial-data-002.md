@@ -1,47 +1,47 @@
-# GEOPOS, GEODIST và GEOHASH trong Redis
+# GEOPOS, GEODIST, and GEOHASH in Redis
 
-Redis không chỉ lưu String, Hash, Set, Sorted Set và Streams; nó còn có nhóm lệnh **geospatial** để quản lý vị trí địa lý. Giả sử ứng dụng giao hàng lưu các điểm nhận hàng, một nền tảng học trực tuyến lưu vị trí những cơ sở đào tạo hoặc một hệ thống vận hành cần kiểm tra hai địa điểm cách nhau bao nhiêu. Khi đó, ba câu hỏi thường xuất hiện:
+Redis does not only store Strings, Hashes, Sets, Sorted Sets, and Streams; it also provides a **geospatial** command group to manage geographic locations. Suppose a delivery application stores pickup points, an online learning platform stores training campus locations, or an operations system needs to check how far apart two places are. In that case, three questions commonly arise:
 
-- **Điểm A có tọa độ nào đang được lưu?** Dùng `GEOPOS`.
-- **Hai điểm A và B cách nhau bao nhiêu theo đường chim bay?** Dùng `GEODIST`.
-- **Điểm A có mã geohash biểu diễn vị trí là gì?** Dùng `GEOHASH`.
+- **What coordinates are currently stored for point A?** Use `GEOPOS`.
+- **How far apart are points A and B as the crow flies?** Use `GEODIST`.
+- **What is the geohash code representing point A's location?** Use `GEOHASH`.
 
-Ba lệnh này **đọc** thông tin đã có; để nạp hoặc cập nhật tọa độ, trước hết dùng `GEOADD`. Redis lưu tập dữ liệu geospatial trên nền **Sorted Set** với score mã hóa vị trí; do đó thiết kế key, tính nhất quán, TTL, memory và Redis Cluster vẫn là những vấn đề quan trọng.
+These three commands **read** existing information; to load or update coordinates, first use `GEOADD`. Redis stores geospatial datasets on top of a **Sorted Set** with location-encoded scores; therefore, key design, consistency, TTL, memory, and Redis Cluster remain important concerns.
 
-Bài thuộc chương **Dữ liệu địa lý** của mô-đun `DATABASE_ENGINE_KEY_VALUE_REDIS`. Mục tiêu là thực hành chính xác cú pháp, thứ tự kinh độ/vĩ độ, đơn vị khoảng cách, trường hợp member không tồn tại, giới hạn độ chính xác, cách tích hợp Java client và lựa chọn khi nào Redis phù hợp hoặc không phù hợp với bài toán địa lý.
+This lesson belongs to the **Geospatial Data** chapter of the `DATABASE_ENGINE_KEY_VALUE_REDIS` module. The goal is to practice exact syntax, longitude/latitude ordering, distance units, nonexistent member behavior, precision limits, Java client integration, and choosing when Redis is or is not suitable for a geographic problem.
 
-## 1. Mô hình geospatial: key, member và cặp tọa độ
+## 1. The Geospatial Model: Key, Member, and Coordinate Pair
 
-Một bộ dữ liệu geospatial có cấu trúc logic:
+A geospatial dataset has the following logical structure:
 
 ```text
 Redis key: lab:geo:campus
 Type:      zset
 
-Member       Kinh độ (longitude)   Vĩ độ (latitude)
+Member       Longitude             Latitude
 point:a      106.7000              10.8000
 point:b      106.7000              10.8100
 point:c      106.7100              10.8000
 ```
 
-Đây là **tọa độ giả lập để luyện lệnh**, không phải địa chỉ hoặc cơ sở có thật. Cả ba điểm được cố ý đặt gần nhau để dễ so sánh khoảng cách.
+These are **synthetic coordinates for practicing commands**, not real addresses or facilities. All three points are intentionally placed close together to make distance comparisons easy.
 
-| Khái niệm | Diễn giải | Quy tắc cần nhớ |
+| Concept | Explanation | Rules to Remember |
 | --- | --- | --- |
-| `key` | Tên của tập điểm, chẳng hạn `lab:geo:campus` | Một key chứa nhiều điểm |
-| `member` | Định danh duy nhất của điểm trong key, chẳng hạn `point:a` | Thêm lại cùng member sẽ **cập nhật vị trí**, không tạo bản sao |
-| Longitude | Kinh độ, theo hướng Đông–Tây | Đối số **đứng trước**, miền -180 đến +180 độ |
-| Latitude | Vĩ độ, theo hướng Bắc–Nam | Đối số **đứng sau**, Redis giới hạn xấp xỉ -85,05112878 đến +85,05112878 độ |
-| Score nội bộ | Giá trị mã hóa vị trí theo không gian | Không phải khoảng cách tính bằng mét |
-| TTL | Thời hạn của toàn bộ key | Không có TTL tự động riêng cho từng member geo |
+| `key` | Name of the point set, e.g. `lab:geo:campus` | One key holds many points |
+| `member` | Unique identifier of the point in the key, e.g. `point:a` | Adding the same member again **updates its location** without creating duplicates |
+| Longitude | East–West coordinate | **First** argument, range -180 to +180 degrees |
+| Latitude | North–South coordinate | **Second** argument, Redis limits approximately -85.05112878 to +85.05112878 degrees |
+| Internal score | Spatially encoded location value | Not distance in meters |
+| TTL | Lifetime of the entire key | No automatic per-member TTL for individual geo members |
 
-Redis dùng tọa độ địa lý theo đơn vị **độ thập phân**. Cú pháp `GEOADD` là **`longitude latitude`**, khác nhiều API hoặc cách nói thông thường thường liệt kê “vĩ độ, kinh độ”. Nhập ngược hai giá trị có thể gây lỗi tọa độ hoặc, nguy hiểm hơn, lưu một điểm **hợp lệ về mặt số học nhưng sai vị trí**.
+Redis uses geographic coordinates in **decimal degrees**. The `GEOADD` syntax is **`longitude latitude`**, unlike many APIs or everyday conventions that list "latitude, longitude". Entering the two values reversed can cause a coordinate error or, worse, store a point that is **numerically valid but in the wrong location**.
 
-Đặc biệt, Redis dùng miền vĩ độ giới hạn theo cơ chế mã hóa geospatial, không nhận mọi vĩ độ gần hai cực. Không coi nó như một hệ thống GIS tùy ý cho mọi hệ tọa độ, độ cao và phép chiếu.
+In particular, Redis uses a restricted latitude range tied to its geospatial encoding mechanism and does not accept all latitudes near the two poles. Do not treat it as an arbitrary GIS system for every coordinate system, elevation, and map projection.
 
-## 2. Tạo dữ liệu bằng GEOADD trước khi đọc
+## 2. Creating Data with GEOADD Before Reading
 
-Chạy các lệnh sau trong `redis-cli` của **Redis lab riêng**:
+Run the following commands in `redis-cli` of a **dedicated Redis lab**:
 
 ```redis
 DEL lab:geo:campus
@@ -50,14 +50,14 @@ TYPE lab:geo:campus
 ZCARD lab:geo:campus
 ```
 
-Kết quả mong đợi:
+Expected results:
 
-- `DEL` có thể trả `0` nếu key chưa được tạo.
-- `GEOADD` trả **3** vì tạo ba member mới.
-- `TYPE` trả **`zset`**, không có kiểu dữ liệu Redis riêng tên `geo`.
-- `ZCARD` trả **3** vì có ba member.
+- `DEL` may return `0` if the key has not been created yet.
+- `GEOADD` returns **3** because three new members are created.
+- `TYPE` returns **`zset`**; there is no separate Redis data type named `geo`.
+- `ZCARD` returns **3** because there are three members.
 
-`GEOADD` có thể nạp nhiều bộ ba **`longitude latitude member`** trong một lệnh; nếu member đã có, lệnh cập nhật tọa độ của member đó:
+`GEOADD` can load multiple **`longitude latitude member`** triples in a single command; if a member already exists, the command updates that member's coordinates:
 
 ```redis
 GEOADD lab:geo:campus 106.7010 10.8000 point:a
@@ -65,37 +65,37 @@ GEOPOS lab:geo:campus point:a
 ZCARD lab:geo:campus
 ```
 
-Sau cập nhật, `ZCARD` vẫn là **3**. Theo mặc định, `GEOADD` trả số **member mới được thêm**, không phải số vị trí đã thay đổi. Có thể dùng tùy chọn `CH` khi cần đếm cả member mới và member có score vị trí thay đổi; `NX` chỉ thêm member chưa tồn tại, `XX` chỉ cập nhật member đã tồn tại. Không sử dụng `NX` và `XX` cùng lúc.
+After updating, `ZCARD` is still **3**. By default, `GEOADD` returns the number of **newly added members**, not the number of changed positions. You can use the `CH` option when you need to count both new members and members whose position score changed; `NX` only adds nonexistent members, and `XX` only updates existing members. Do not use `NX` and `XX` together.
 
-> Những phần thực hành tiếp theo giả định dữ liệu mẫu ở trạng thái **gốc**. Nếu đã thực hiện lệnh cập nhật `point:a` ngay phía trên, hãy chạy lại `DEL` và `GEOADD` ở đầu mục này trước khi kiểm tra khoảng cách.
+> Subsequent practice sections assume the sample data is in its **original** state. If you ran the command updating `point:a` right above, re-run `DEL` and `GEOADD` from the start of this section before checking distances.
 
-### Tại sao đây là Sorted Set nhưng không nên tùy tiện dùng ZADD?
+### Why Is This a Sorted Set, Yet You Shouldn't Arbitrarily Use ZADD?
 
-Redis lưu tọa độ vào một giá trị score được mã hóa, để các lệnh geo có thể giải mã ra kinh độ và vĩ độ. Nếu dùng `ZADD lab:geo:campus 100 point:a`, score `100` không phải là “điểm tọa độ ở 100 mét” mà sẽ ghi đè dữ liệu mã hóa của `point:a` theo cách không phù hợp với ý định địa lý. Khi cần cập nhật tọa độ, dùng **`GEOADD`**; khi cần loại bỏ một điểm, có thể dùng **`ZREM`**.
+Redis stores coordinates in an encoded score so geo commands can decode longitude and latitude. If you run `ZADD lab:geo:campus 100 point:a`, the score `100` does not mean "point at 100 meters"; it overwrites `point:a`'s encoded data in a way incompatible with geographic semantics. When you need to update coordinates, use **`GEOADD`**; when you need to remove a point, you can use **`ZREM`**.
 
 ```redis
 ZCARD lab:geo:campus
 ZSCORE lab:geo:campus point:a
 ```
 
-`ZSCORE` cho thấy giá trị score của member trong Sorted Set, **không** trả kinh độ, vĩ độ hay khoảng cách. Để đọc tọa độ, dùng `GEOPOS`.
+`ZSCORE` shows the member's score in the Sorted Set; it **does not** return longitude, latitude, or distance. To read coordinates, use `GEOPOS`.
 
-## 3. GEOPOS — đọc tọa độ của một hoặc nhiều member
+## 3. GEOPOS — Reading Coordinates of One or More Members
 
-Cú pháp:
+Syntax:
 
 ```text
 GEOPOS key member [member ...]
 ```
 
-Ví dụ:
+Example:
 
 ```redis
 GEOPOS lab:geo:campus point:a
 GEOPOS lab:geo:campus point:a point:b point:missing point:c
 ```
 
-Mỗi member đầu vào tương ứng với **một vị trí trong mảng kết quả**, theo đúng thứ tự được truyền vào:
+Each input member corresponds to **one position in the result array**, in the exact order passed in:
 
 ```text
 GEOPOS ... point:a point:b point:missing point:c
@@ -104,22 +104,22 @@ GEOPOS ... point:a point:b point:missing point:c
           [lon,lat] [lon,lat] nil        [lon,lat]
 ```
 
-Với `point:a`, tọa độ gần **(106.7000, 10.8000)**. Hai số luôn mang ý nghĩa **[longitude, latitude]**. `point:missing` không tồn tại nên vị trí kết quả tương ứng là **nil/null**, không phải tọa độ `(0, 0)`.
+For `point:a`, the coordinates are close to **(106.7000, 10.8000)**. The two numbers always mean **[longitude, latitude]**. `point:missing` does not exist, so its corresponding result slot is **nil/null**, not the coordinate `(0, 0)`.
 
-### Vì sao GEOPOS có thể trả về tọa độ hơi khác giá trị đã nhập?
+### Why Might GEOPOS Return Coordinates Slightly Different from the Input Values?
 
-Redis mã hóa tọa độ với **độ phân giải hữu hạn** trong score của Sorted Set. Khi giải mã, kinh độ/vĩ độ lấy lại là **tọa độ xấp xỉ**, thường rất gần nhưng không nhất thiết có đúng chuỗi thập phân `106.7000`, `10.8000` như lúc nhập.
+Redis encodes coordinates with **finite resolution** in the Sorted Set score. When decoded, the retrieved longitude/latitude is an **approximate coordinate**, usually very close but not guaranteed to have the exact decimal string `106.7000`, `10.8000` as entered.
 
-Trong bài kiểm thử, nên:
+In tests, you should:
 
-1. So sánh hai số theo **sai số cho phép**, không so khớp String thập phân tuyệt đối.
-2. Giữ đúng thứ tự **longitude rồi latitude** khi tạo DTO hoặc truyền vào thư viện bản đồ.
-3. Xử lý riêng kết quả `nil` cho từng member, tránh dùng cặp `0,0` làm sentinel giả.
-4. Không suy ra member được tìm thấy chỉ vì key tồn tại; cần kiểm tra **đúng member đó**.
+1. Compare two numbers within an **acceptable tolerance**, rather than exact decimal string matching.
+2. Preserve the **longitude then latitude** order when constructing DTOs or passing to mapping libraries.
+3. Handle `nil` results individually per member, avoiding `(0,0)` as a fake sentinel.
+4. Do not infer a member was found just because the key exists; check **that specific member**.
 
-Một lệnh gọi `GEOPOS` có thể lấy nhiều vị trí và giảm số lượt mạng so với nhiều lệnh gọi liên tiếp. Tuy nhiên, trả về hàng trăm nghìn tọa độ trong một response vẫn có chi phí băng thông và bộ nhớ phía client.
+A single `GEOPOS` call can fetch multiple locations and reduce network round trips compared to sequential calls. However, returning hundreds of thousands of coordinates in one response still incurs client bandwidth and memory costs.
 
-### Key vắng mặt và sai kiểu
+### Absent Keys and Wrong Types
 
 ```redis
 GEOPOS lab:geo:not-created point:a point:b
@@ -127,26 +127,26 @@ SET lab:geo:not-a-zset "hello"
 GEOPOS lab:geo:not-a-zset point:a
 ```
 
-Với key chưa tồn tại, các phần tử kết quả tương ứng là **nil**. Với key tồn tại nhưng là String không chứa Sorted Set, Redis trả lỗi **`WRONGTYPE`**. Không cố sửa lỗi bằng cách `DEL` một key đang thuộc ứng dụng khác; phải kiểm tra tên key, phạm vi tenant và kiểu dữ liệu trước.
+For a key that does not exist yet, the corresponding result elements are **nil**. For an existing key that holds a String rather than a Sorted Set, Redis returns a **`WRONGTYPE`** error. Do not try to fix the error by running `DEL` on a key belonging to another application; check the key name, tenant scope, and data type first.
 
-## 4. GEODIST — tính khoảng cách giữa hai member
+## 4. GEODIST — Computing Distance Between Two Members
 
-Cú pháp:
+Syntax:
 
 ```text
 GEODIST key member1 member2 [m | km | ft | mi]
 ```
 
-`GEODIST` đọc **hai member trong cùng một key geospatial** và tính khoảng cách địa lý xấp xỉ giữa hai tọa độ. Đơn vị mặc định là **mét**:
+`GEODIST` reads **two members in the same geospatial key** and computes the approximate geographic distance between the two coordinates. The default unit is **meters**:
 
-| Đơn vị | Ký hiệu | Ý nghĩa |
+| Unit | Symbol | Meaning |
 | --- | --- | --- |
-| Mét | `m` | Mặc định khi không ghi đơn vị |
-| Kilômét | `km` | 1 km = 1.000 m |
-| Dặm Anh | `mi` | Khoảng 1.609,344 m |
-| Feet | `ft` | 1 foot = 0,3048 m |
+| Meters | `m` | Default when no unit is specified |
+| Kilometers | `km` | 1 km = 1,000 m |
+| Miles | `mi` | Approximately 1,609.344 m |
+| Feet | `ft` | 1 foot = 0.3048 m |
 
-Thực hành với bộ điểm gốc:
+Practice with the original point set:
 
 ```redis
 GEODIST lab:geo:campus point:a point:b
@@ -156,84 +156,84 @@ GEODIST lab:geo:campus point:a point:a m
 GEODIST lab:geo:campus point:a point:missing km
 ```
 
-Kết quả kỳ vọng ở mức ý nghĩa:
+Expected results at a conceptual level:
 
-- `point:a` tới `point:b` cách nhau khoảng **1,1 km** vì lệch khoảng 0,01 độ vĩ độ.
-- `point:a` tới `point:c` cũng cách nhau khoảng **1,1 km**, nhưng là độ kinh độ ở vùng vĩ độ gần 10,8 độ, không nhất thiết giống đúng kết quả A–B.
-- Một member so với **chính nó** trả khoảng cách **0** nếu member đang tồn tại.
-- Nếu **một trong hai member không tồn tại**, Redis trả **nil/null**, không phải số 0.
+- `point:a` to `point:b` is about **1.1 km** apart due to roughly 0.01 degrees of latitude difference.
+- `point:a` to `point:c` is also about **1.1 km** apart, but that is longitude difference near 10.8° latitude, not necessarily identical to the A–B result.
+- A member compared to **itself** returns distance **0** if the member exists.
+- If **either member does not exist**, Redis returns **nil/null**, not the number 0.
 
-Đừng viết assertion cố định dựa trên một chuỗi khoảng cách thập phân cụ thể khi không kiểm soát phiên bản, dữ liệu hoặc độ làm tròn. Với các ví dụ trên, bài test có thể kiểm tra khoảng cách A–B nằm trong một **khoảng hợp lý**, chẳng hạn từ 1,0 đến 1,2 km.
+Do not write rigid assertions against a specific decimal distance string without controlling the version, data, or rounding. For the examples above, a test can check that the A–B distance falls within a **reasonable range**, such as 1.0 to 1.2 km.
 
-### Khoảng cách “đường chim bay”, không phải khoảng cách di chuyển
+### "As the Crow Flies" Distance, Not Travel Distance
 
-`GEODIST` dựa trên tọa độ địa lý và mô hình Trái Đất xấp xỉ hình cầu. Kết quả **không** phản ánh:
+`GEODIST` is based on geographic coordinates and an approximate spherical Earth model. The result **does not** reflect:
 
-- Chiều dài tuyến đường bộ hoặc thời gian lái xe.
-- Cầu, sông, đường một chiều, phương tiện giao thông hoặc tình trạng giao thông.
-- Độ cao, tầng lầu và khoảng cách di chuyển trong tòa nhà.
-- Hình học phức tạp của vùng, ranh giới hành chính hay vùng cấm.
+- Road route length or driving time.
+- Bridges, rivers, one-way streets, vehicle types, or traffic conditions.
+- Elevation, building floors, and indoor walking distance.
+- Complex area geometry, administrative borders, or restricted zones.
 
-Nếu ứng dụng cần **định tuyến** hoặc ETA, phải dùng thuật toán bản đồ/đường sá hoặc dịch vụ định tuyến phù hợp. `GEODIST` chỉ là phép đo khoảng cách địa lý xấp xỉ giữa **hai điểm đã lưu**.
+If your application needs **routing** or ETA, you must use map/road algorithms or a dedicated routing service. `GEODIST` is only an approximate geographic distance measurement between **two stored points**.
 
-## 5. GEOHASH — lấy mã địa lý của điểm
+## 5. GEOHASH — Getting the Geohash Code of a Point
 
-Cú pháp:
+Syntax:
 
 ```text
 GEOHASH key member [member ...]
 ```
 
-Ví dụ:
+Example:
 
 ```redis
 GEOHASH lab:geo:campus point:a
 GEOHASH lab:geo:campus point:a point:b point:c point:missing
 ```
 
-Redis trả một mảng có **mã geohash** cho từng member hợp lệ và **nil** cho member không tồn tại. Mã thường có dạng **chuỗi 11 ký tự** theo cách biểu diễn geohash của Redis. Nó là một cách biểu diễn vị trí với độ phân giải hữu hạn, **không phải ID duy nhất bất biến của địa điểm**.
+Redis returns an array containing a **geohash code** for each valid member and **nil** for nonexistent members. The code typically takes the form of an **11-character string** in Redis's geohash representation. It is a finite-resolution location representation, **not a permanent unique ID of the place**.
 
-### Geohash diễn giải như thế nào?
+### How Is a Geohash Interpreted?
 
-Geohash biểu diễn một vùng tọa độ bằng cách mã hóa xen kẽ thông tin kinh độ và vĩ độ, rồi chuyển các bit đó thành ký tự. Khi cùng quy ước mã hóa, các **tiền tố dài hơn** thường tương ứng với ô lưới địa lý nhỏ hơn.
+A geohash represents a coordinate region by interleaving longitude and latitude information and converting those bits into characters. Under the same encoding convention, **longer prefixes** generally correspond to smaller geographic grid cells.
 
 ```text
-Tọa độ (lon, lat)
+Coordinates (lon, lat)
       │
       ▼
-  mã hóa không gian
+   spatial encoding
       │
       ▼
-  chuỗi geohash
+   geohash string
       │
-      ├─ Tiền tố ngắn: ô lưới lớn hơn
-      └─ Tiền tố dài: ô lưới nhỏ hơn
+      ├─ Short prefix: larger grid cell
+      └─ Long prefix: smaller grid cell
 ```
 
-Nhưng cần hiểu đúng giới hạn:
+However, its limitations must be properly understood:
 
-1. **Không phải phép đo khoảng cách.** Hai mã có tiền tố giống nhau có thể cùng ô lưới; hai điểm rất gần nhau nhưng nằm hai bên ranh giới ô lưới có thể khác tiền tố sớm. Muốn số mét giữa hai member đã lưu, dùng `GEODIST`.
-2. **Không được mặc định tương thích tuyệt đối với mọi thư viện.** Cần xác minh miền tọa độ, quy ước mã hóa, độ dài và cách biểu diễn khi trao đổi geohash giữa Redis và một SDK khác.
-3. **Không phải khóa định danh thực thể.** Hai địa điểm khác nhau có thể có cùng geohash ở một độ phân giải nhất định; ID nghiệp vụ nên được lưu riêng bằng member ổn định.
-4. **Không bảo đảm độ chính xác vô hạn.** Redis đã lượng tử hóa tọa độ khi lưu; không nên lấy một geohash rồi giả định có thể khôi phục tọa độ gốc với tất cả chữ số thập phân.
+1. **Not a distance metric.** Two codes with matching prefixes may share a grid cell; two points very close together on opposite sides of a grid boundary may diverge early in their prefixes. To get meters between two stored members, use `GEODIST`.
+2. **Do not assume absolute compatibility across all libraries.** Verify coordinate ranges, encoding conventions, lengths, and representations when exchanging geohashes between Redis and another SDK.
+3. **Not an entity identifier key.** Two distinct places can share the same geohash at a given resolution; business IDs should be stored separately as stable members.
+4. **Does not guarantee infinite precision.** Redis quantizes coordinates on storage; do not take a geohash and assume you can recover the original coordinates with all decimal digits.
 
-Với ứng dụng tìm “các điểm trong bán kính 2 km”, **không nên chỉ lọc những geohash có tiền tố giống nhau**. Redis có lệnh `GEOSEARCH` để truy vấn theo bán kính hoặc hộp giới hạn phù hợp hơn; geohash là **mã biểu diễn**, không thay thế bộ lọc khoảng cách.
+For an application finding "points within a 2 km radius", **do not filter solely by matching geohash prefixes**. Redis provides `GEOSEARCH` to query by radius or bounding box more appropriately; a geohash is a **representation code**, not a replacement for distance filtering.
 
-## 6. So sánh nhanh ba lệnh
+## 6. Quick Comparison of the Three Commands
 
-| Câu hỏi | Lệnh | Kết quả | Hành vi khi member thiếu |
+| Question | Command | Result | Behavior When Member Is Missing |
 | --- | --- | --- | --- |
-| Tọa độ hiện đang lưu của điểm A? | `GEOPOS key A` | Một mảng chứa cặp kinh độ/vĩ độ | Phần tử tương ứng `nil` |
-| Tọa độ của A, B và C cùng lúc? | `GEOPOS key A B C` | Ba phần tử, mỗi phần tử là cặp hoặc nil | Giữ vị trí nil theo đầu vào |
-| A và B cách nhau bao xa? | `GEODIST key A B km` | Khoảng cách số theo đơn vị yêu cầu | `nil` nếu thiếu một trong hai |
-| Mã geohash của A? | `GEOHASH key A` | Một chuỗi mã trong mảng kết quả | Phần tử tương ứng `nil` |
-| Mã geohash của A, B? | `GEOHASH key A B` | Hai chuỗi/nil theo thứ tự | Giữ vị trí nil theo đầu vào |
+| Currently stored coordinates of point A? | `GEOPOS key A` | An array containing a longitude/latitude pair | Corresponding element is `nil` |
+| Coordinates of A, B, and C at once? | `GEOPOS key A B C` | Three elements, each a pair or nil | Preserves nil position matching input |
+| How far apart are A and B? | `GEODIST key A B km` | Numeric distance in requested unit | `nil` if either is missing |
+| Geohash code of A? | `GEOHASH key A` | One code string in result array | Corresponding element is `nil` |
+| Geohash codes of A and B? | `GEOHASH key A B` | Two strings/nil in order | Preserves nil position matching input |
 
-Các lệnh này **không ghi dữ liệu**, nên không tự làm mới TTL của key. `GEOPOS` và `GEOHASH` xử lý nhiều member trong một lần gọi; riêng `GEODIST` nhận **đúng hai member** và đo khoảng cách giữa chúng. Nếu cần tìm một tập điểm theo bán kính thay vì đã biết sẵn hai ID, `GEOSEARCH` là nhóm thao tác khác.
+These commands **do not write data**, so they do not refresh the key's TTL. `GEOPOS` and `GEOHASH` handle multiple members in a single call; `GEODIST` specifically takes **exactly two members** and measures the distance between them. If you need to find a set of points within a radius rather than already knowing two IDs, `GEOSEARCH` is a separate group of operations.
 
-## 7. Geo index chỉ là một key: thêm, cập nhật, xóa và TTL
+## 7. A Geo Index Is Just One Key: Adding, Updating, Deleting, and TTL
 
-Vì tập geo là một Sorted Set, mỗi member đại diện vị trí hiện tại mà ứng dụng đã ghi. Redis không tự lưu **lịch sử di chuyển** mỗi khi `GEOADD` cập nhật tọa độ của member cũ; muốn lịch sử, phải thiết kế Stream hoặc một kho dữ liệu khác.
+Because a geo set is a Sorted Set, each member represents the current position written by the application. Redis does not automatically store **movement history** whenever `GEOADD` updates an old member's coordinates; if you want history, you must design a Stream or another data store.
 
 ```redis
 GEOADD lab:geo:campus 106.7000 10.8000 point:a
@@ -243,9 +243,9 @@ GEOPOS lab:geo:campus point:c
 ZCARD lab:geo:campus
 ```
 
-`ZREM` xóa một member và vị trí của nó khỏi key. Với bộ ba điểm ban đầu, xóa `point:c` khiến `ZCARD` còn **2**. Nếu xóa tất cả member cuối cùng, Redis không giữ một Sorted Set rỗng; key cũng trở nên không tồn tại.
+`ZREM` deletes a member and its position from the key. Starting from the three initial points, deleting `point:c` brings `ZCARD` down to **2**. If you remove the very last member, Redis does not keep an empty Sorted Set; the key ceases to exist as well.
 
-### TTL áp dụng cho toàn bộ tập, không phải một điểm
+### TTL Applies to the Entire Set, Not a Single Point
 
 ```redis
 EXPIRE lab:geo:campus 300
@@ -256,17 +256,17 @@ GEOHASH lab:geo:campus point:a
 TTL lab:geo:campus
 ```
 
-`EXPIRE` gắn hạn sống **300 giây cho toàn key `lab:geo:campus`**. Những lệnh đọc phía sau không tự gia hạn; nếu cả key hết hạn, mọi điểm của nhóm đều biến mất. `GEOADD` trên một key đang tồn tại **thường giữ nguyên TTL**, không tự kéo dài thời hạn; khi key đã mất và `GEOADD` tạo lại key mới, không có TTL cũ để kế thừa.
+`EXPIRE` attaches a **300-second lifetime to the entire `lab:geo:campus` key**. Subsequent read commands do not extend it automatically; once the whole key expires, all points in the group vanish. `GEOADD` on an existing key **normally preserves the existing TTL** rather than extending it; when the key is gone and `GEOADD` recreates a new key, there is no old TTL to inherit.
 
-Nếu mỗi thiết bị có hạn hiệu lực riêng (ví dụ “không hiển thị vị trí nếu đã 30 giây chưa gửi GPS”), **không thể chỉ gọi `EXPIRE` cho một member geo**. Cần lưu thêm `last_seen` hoặc thông tin hết hạn theo member rồi lọc, dọn stale member theo policy; hoặc chọn cách lưu khác như các key độc lập cùng TTL. Trong Redis Cluster, hai cấu trúc chỉ mục có thể nằm ở các slot khác nhau, nên đồng bộ và giao dịch nhiều key cần thiết kế riêng.
+If each device has an independent validity period (e.g., "do not show location if no GPS ping has arrived for 30 seconds"), **you cannot just call `EXPIRE` for one geo member**. You need to store `last_seen` or per-member expiration info and filter/clean stale members by policy, or choose another storage pattern such as separate keys with TTLs. In Redis Cluster, two index structures may live in different slots, so synchronization and multi-key transactions require dedicated design.
 
-## 8. Độ chính xác: tọa độ, khoảng cách và sai số
+## 8. Precision: Coordinates, Distances, and Error
 
-### 8.1. Tọa độ là số thực, nhưng lưu có độ phân giải hữu hạn
+### 8.1. Coordinates Are Floating-Point, Stored with Finite Resolution
 
-Redis sử dụng mã hóa geospatial dạng số nguyên trong score của Sorted Set. Kết quả `GEOPOS` sau khi đọc lại là **gần tọa độ nhập**, không bắt buộc bằng hoàn toàn. Độ chính xác khoảng cách cũng có giới hạn do lượng tử hóa tọa độ và mô hình địa lý xấp xỉ.
+Redis uses integer-based geospatial encoding in the Sorted Set score. `GEOPOS` results when read back are **close to the input coordinates**, not guaranteed to match identically. Distance accuracy is also bounded by coordinate quantization and the approximate geographic model.
 
-Ví dụ hai vị trí gần nhau:
+Example of two close locations:
 
 ```redis
 DEL lab:geo:precision
@@ -276,23 +276,23 @@ GEODIST lab:geo:precision first second m
 GEOHASH lab:geo:precision first second
 ```
 
-Không nên khẳng định kết quả khoảng cách phải khác 0 chỉ vì hai cặp số nguồn khác nhau ở vài chữ số cuối: sau lượng tử hóa, các vị trí rất gần có thể được mã hóa về cùng ô độ phân giải. Nếu cần độ chính xác centimet hoặc đo đạc chuyên ngành, phải đánh giá công cụ phù hợp thay vì giả định Redis đáp ứng.
+Do not assert that the distance result must be non-zero simply because the two source pairs differ in their last few digits: after quantization, very close locations can be encoded into the same resolution cell. If centimeter precision or specialized surveying accuracy is needed, evaluate an appropriate tool instead of assuming Redis satisfies it.
 
-### 8.2. Đơn vị và tính nhất quán
+### 8.2. Units and Consistency
 
-Ứng dụng phải thống nhất:
+Applications must standardize:
 
-- **Định dạng:** sử dụng kinh độ và vĩ độ dạng số thực theo **độ**; không truyền radian hoặc khoảng cách mét vào `GEOADD`.
-- **Thứ tự:** `longitude latitude`; sai thứ tự có thể tạo kết quả sai nhưng vẫn hợp lệ.
-- **Đơn vị khoảng cách:** `m`, `km`, `ft`, `mi`; định dạng đáp ứng API không được nhầm kilomet và mét.
-- **Độ sai số chấp nhận được:** bài toán điều phối gần đúng có yêu cầu khác bản đồ địa chính hoặc định vị trong nhà.
-- **Nguồn tọa độ:** GPS có thể nhiễu, vị trí được cung cấp có thể cũ; Redis không tự xác thực tính chính xác của cảm biến.
+- **Format:** use floating-point longitude and latitude in **degrees**; do not pass radians or meter distances into `GEOADD`.
+- **Order:** `longitude latitude`; reversing the order can produce wrong yet valid results.
+- **Distance units:** `m`, `km`, `ft`, `mi`; API response formatting must never confuse kilometers and meters.
+- **Acceptable error margin:** approximate dispatch problems have different requirements from cadastral maps or indoor positioning.
+- **Coordinate source:** GPS can be noisy and supplied positions may be stale; Redis does not validate sensor accuracy.
 
-Đừng dùng một kết quả `GEODIST` làm bằng chứng pháp lý hoặc ràng buộc an toàn có độ chính xác cao khi không biết chất lượng tọa độ nguồn và các giới hạn của thuật toán.
+Do not use a `GEODIST` result as legal proof or a high-precision safety constraint without knowing the source coordinate quality and algorithmic limits.
 
-## 9. Thiết kế key và mô hình truy vấn cho ứng dụng thực tế
+## 9. Key Design and Query Patterns for Real Applications
 
-Một key có thể nhóm các điểm cùng phạm vi:
+A key can group points sharing the same scope:
 
 ```text
 edu:v1:tenant:acme:geo:campuses
@@ -300,73 +300,73 @@ edu:v1:tenant:acme:geo:delivery-hubs
 edu:v1:tenant:acme:geo:vehicles:region-1
 ```
 
-Các key nên có **tenant**, loại đối tượng, phạm vi hoặc phiên bản cấu trúc khi cần. Member nên là ID ổn định, ví dụ `campus:42` hoặc `vehicle:7`, không phải tên hiển thị dễ đổi.
+Keys should include **tenant**, object type, scope, or schema version as needed. Members should be stable IDs, such as `campus:42` or `vehicle:7`, rather than mutable display names.
 
-| Mẫu truy cập | Cách dùng Redis | Khi cần cân nhắc |
+| Access Pattern | Redis Usage | When to Reconsider |
 | --- | --- | --- |
-| Xem vị trí nhiều cơ sở theo ID | `GEOPOS key id1 id2 ...` | Giới hạn số ID để tránh response quá lớn |
-| Đo khoảng cách hai cơ sở đã biết | `GEODIST key id1 id2 km` | Phải cùng key; đây không phải quãng đường đi |
-| Hiển thị mã geohash để kiểm tra dữ liệu | `GEOHASH key id` | Không coi mã là địa chỉ hoặc ID vĩnh viễn |
-| Tìm điểm trong bán kính | `GEOSEARCH` theo member hoặc lon/lat | Cần thiết kế giới hạn kết quả, độ mới và thứ tự |
-| Lấy vị trí cuối cùng của xe | `GEOADD` cập nhật member | Cần lưu thời điểm gửi tọa độ, tránh cập nhật cũ ghi đè mới |
-| Lưu lịch sử đường đi | Không chỉ dùng một key geo hiện tại | Streams, database time-series hoặc kho lịch sử phù hợp |
-| Tra cứu chính thức, cần vùng/polygon/join | Redis geo có giới hạn | Cân nhắc PostGIS/GIS hoặc search engine chuyên dụng |
+| View locations of multiple campuses by ID | `GEOPOS key id1 id2 ...` | Cap ID count to avoid oversized responses |
+| Measure distance between two known campuses | `GEODIST key id1 id2 km` | Must be in same key; not road travel distance |
+| Display geohash code for data inspection | `GEOHASH key id` | Do not treat code as an address or permanent ID |
+| Find points within a radius | `GEOSEARCH` by member or lon/lat | Need result limits, freshness, and ordering design |
+| Get last known location of a vehicle | `GEOADD` updates member | Must store coordinate timestamp to prevent old updates overwriting new |
+| Store route history | Do not use only one current geo key | Streams, time-series database, or suitable history store |
+| Authoritative lookup needing regions/polygons/joins | Redis geo has limits | Consider PostGIS/GIS or dedicated search engine |
 
 ```mermaid
 flowchart TD
-    A["API cần thông tin địa lý"] --> B{"Đã biết member chưa?"}
-    B -->|"Đã biết, lấy tọa độ"| C["GEOPOS"]
-    B -->|"Đã biết hai member, đo khoảng cách"| D["GEODIST"]
-    B -->|"Đã biết member, lấy mã vị trí"| E["GEOHASH"]
-    B -->|"Chưa biết, cần tìm quanh một vị trí"| F["GEOSEARCH"]
-    C --> G["Kiểm tra độ mới, độ chính xác, giới hạn quyền truy cập"]
+    A["API needs geographic info"] --> B{"Are members already known?"}
+    B -->|"Known, fetch coordinates"| C["GEOPOS"]
+    B -->|"Two members known, measure distance"| D["GEODIST"]
+    B -->|"Known, get location code"| E["GEOHASH"]
+    B -->|"Unknown, need search around a location"| F["GEOSEARCH"]
+    C --> G["Check freshness, precision, access permissions"]
     D --> G
     E --> G
     F --> G
 ```
 
-Để đo khoảng cách giữa **hai member thuộc hai key khác nhau**, `GEODIST` không nhận cả hai tên key. Có thể xây một key chung nếu phép đo này là nhu cầu thường xuyên và hợp lý về tenant/quyền, hoặc lấy tọa độ bằng `GEOPOS` và tính khoảng cách tại ứng dụng với thuật toán nhất quán. Không tự gộp dữ liệu của các tenant chỉ để tiện truy vấn nếu điều đó vi phạm ranh giới truy cập.
+To measure the distance between **two members belonging to two different keys**, `GEODIST` does not accept two key names. You can build a shared key if this measurement is frequent and valid for tenant/permission boundaries, or fetch coordinates via `GEOPOS` and calculate distance in the application with a consistent algorithm. Never merge data across tenants solely for query convenience if doing so violates access isolation.
 
-## 10. Redis Cluster, replication và cập nhật đồng thời
+## 10. Redis Cluster, Replication, and Concurrent Updates
 
-### Một lệnh trên một key
+### One Command on One Key
 
-`GEOPOS`, `GEODIST` và `GEOHASH` đều hoạt động trên **một Redis key**, nên trong Redis Cluster client có thể định tuyến lệnh đến primary sở hữu slot của key đó. Điều này khác các lệnh nhiều key cần chú ý `CROSSSLOT`.
+`GEOPOS`, `GEODIST`, and `GEOHASH` all operate on **one Redis key**, so in Redis Cluster the client can route the command to the primary owning that key's slot. This differs from multi-key commands that must watch out for `CROSSSLOT`.
 
-Tuy nhiên, một key geo lớn và được cập nhật rất nhiều bởi các thiết bị có thể trở thành **hot key** trên một primary/shard. Không có việc mọi member trong một key tự động phân tán sang nhiều shard. Có thể tách theo khu vực/nhóm đối tượng/ngày tùy mẫu truy vấn, nhưng khi đó các phép đo giữa hai nhóm cần tính ngoài key hoặc một chỉ mục tổng hợp được thiết kế riêng.
+However, a large geo key updated heavily by devices can become a **hot key** on one primary/shard. Members within one key are not automatically sharded across multiple shards. You can split by region/object group/day depending on query patterns, though cross-group measurements then require out-of-key calculation or a specially designed composite index.
 
-### Đồng thời và tọa độ cũ
+### Concurrency and Stale Coordinates
 
-`GEOADD` cập nhật một member nguyên tử ở mức lệnh Redis. Nhưng hai nguồn GPS có thể gửi dữ liệu theo thứ tự đến server **khác** thứ tự thời điểm đo:
+`GEOADD` updates a member atomically at the Redis command level. However, two GPS sources may deliver data to the server in an order **different** from measurement time:
 
 ```text
-GPS A đo lúc 10:00:05 -> gửi chậm
-GPS B đo lúc 10:00:08 -> gửi nhanh
+GPS A measured at 10:00:05 -> sent slowly
+GPS B measured at 10:00:08 -> sent fast
 
-GEOADD vị trí mới từ B
-GEOADD vị trí cũ từ A (đến muộn)
-=> vị trí cuối trong Redis có thể là dữ liệu cũ
+GEOADD newer position from B
+GEOADD older position from A (arrives late)
+=> final position in Redis may be stale data
 ```
 
-Redis không tự biết timestamp nghiệp vụ của vị trí. Cần lưu thời điểm đo và áp dụng quy tắc **chỉ cập nhật nếu mới hơn**, ví dụ thiết kế so sánh có điều kiện ở nơi lưu dữ liệu có thẩm quyền hoặc script/transaction phù hợp. Nếu lưu timestamp trong một key riêng và vị trí trong key geo, việc ghi hai key phải cân nhắc đồng bộ, retry và quy tắc cùng slot ở Redis Cluster.
+Redis does not automatically know the business timestamp of a location. You must store measurement time and enforce a **update only if newer** rule—for example, conditional comparison at an authoritative store or an appropriate script/transaction. If the timestamp lives in a separate key and the position in a geo key, writing two keys must account for synchronization, retries, and same-slot rules in Redis Cluster.
 
-### Đọc từ replica và tính lưu bền
+### Reading from Replicas and Persistence
 
-Replication có thể khiến replica đọc được vị trí **chậm hơn primary** trong một khoảng thời gian. Redis persistence (RDB/AOF) hỗ trợ khôi phục trạng thái theo cấu hình, nhưng không đảm bảo có đầy đủ lịch sử GPS hay thay thế bản lưu dữ liệu chính. Với những quyết định nhạy cảm về thời gian hoặc độ tin cậy, hãy thiết kế kỳ vọng về độ trễ, failover và nguồn dữ liệu cụ thể.
+Replication can cause a replica to read a position **behind the primary** for a period of time. Redis persistence (RDB/AOF) helps recover state according to configuration, but does not guarantee complete GPS history or replace a primary data store. For time-sensitive or high-reliability decisions, explicitly design expectations around latency, failover, and authoritative data sources.
 
-## 11. Hiệu năng và quan sát vận hành
+## 11. Performance and Operational Observability
 
-| Vấn đề | Hệ quả | Cách tiếp cận |
+| Issue | Consequence | Approach |
 | --- | --- | --- |
-| Gọi `GEOPOS` cho hàng chục nghìn member | Response lớn, nhiều dữ liệu về Java | Phân lô vừa phải; chỉ lấy member cần hiển thị |
-| Gọi `GEODIST` lặp lại theo từng cặp | Nhiều network round trip | Chọn mô hình truy vấn phù hợp; pipeline có kiểm soát nếu cần |
-| Một key geo chứa quá nhiều vị trí thay đổi liên tục | Hot key và tăng RAM trên một shard | Phân vùng theo nhu cầu thực tế; benchmark |
-| Kết quả khác kỳ vọng vài chữ số thập phân | Tọa độ bị lượng tử hóa, tính khoảng cách xấp xỉ | So sánh với sai số hợp lý, ghi đơn vị |
-| Một điểm biến mất | `ZREM`, TTL cả key, eviction hoặc xóa | Kiểm tra `TYPE`, `ZCARD`, `TTL` và đường ghi |
-| Vị trí xe hiện ra đã cũ | GPS gửi trễ, cập nhật không có version hoặc replica lag | Theo dõi timestamp và tuổi dữ liệu tại ứng dụng |
-| Truy vấn chậm vì tính từng khoảng cách tại Java | Quá nhiều cặp điểm, truy vấn N × M | Cân nhắc `GEOSEARCH` và giới hạn số ứng viên |
+| Calling `GEOPOS` for tens of thousands of members | Huge response, lots of data sent to Java | Batch moderately; fetch only members needed for display |
+| Calling `GEODIST` repeatedly per pair | Many network round trips | Choose a suitable query pattern; controlled pipelining if needed |
+| Single geo key holding too many rapidly changing locations | Hot key and high RAM usage on one shard | Partition by actual needs; benchmark |
+| Results differ by a few decimal places from expectations | Quantized coordinates, approximate distance | Compare with reasonable tolerance, include units |
+| A point disappears | `ZREM`, whole-key TTL, eviction, or deletion | Inspect `TYPE`, `ZCARD`, `TTL`, and write paths |
+| Vehicle position appears stale | Delayed GPS, unversioned updates, or replica lag | Track timestamp and data age in the application |
+| Slow queries computing pairwise distances in Java | Too many pairs, N × M queries | Consider `GEOSEARCH` and cap candidate count |
 
-Các lệnh kiểm tra:
+Inspection commands:
 
 ```redis
 TYPE lab:geo:campus
@@ -377,13 +377,13 @@ INFO memory
 INFO stats
 ```
 
-`MEMORY USAGE` ước lượng RAM của key; không chỉ phụ thuộc số member mà còn cách mã hóa Sorted Set, tên member và metadata. `TTL` trả `-1` khi key còn nhưng không có hạn, `-2` khi key không tồn tại; một số giây không âm khi key có TTL. `INFO stats` là số liệu tổng quan server, không tự cung cấp metric “vị trí GPS đã cũ” theo nghiệp vụ. Nên đo thêm p95/p99, tỉ lệ cache hit/miss, số member, số lần cập nhật lỗi và tuổi dữ liệu trong ứng dụng Java.
+`MEMORY USAGE` estimates the key's RAM; it depends not just on member count, but also Sorted Set encoding, member names, and metadata. `TTL` returns `-1` when the key exists without expiration, `-2` when the key does not exist, and a non-negative number of seconds when a TTL is set. `INFO stats` provides server-wide counters and does not automatically expose business-level metrics like "stale GPS location". You should also measure p95/p99 latency, cache hit/miss ratio, member counts, failed update counts, and data age in the Java application.
 
-Tránh duyệt toàn bộ key bằng `KEYS *` trên Redis lớn. Nếu chỉ cần tên key, có thể dùng `SCAN` theo lượt; nếu cần đọc tất cả member của một Sorted Set rất lớn, không vô điều kiện dùng `ZRANGE key 0 -1` trong API vì response có thể quá lớn.
+Avoid scanning all keys with `KEYS *` on a large Redis instance. If you only need key names, use incremental `SCAN`; if you need to read all members of a very large Sorted Set, do not unconditionally run `ZRANGE key 0 -1` in an API because the response can be enormous.
 
-## 12. Ví dụ Java với Jedis
+## 12. Java Example with Jedis
 
-Ví dụ dưới đây giả định Redis lab đang chạy ở `127.0.0.1:6379` và dự án Java đã có phiên bản Jedis tương thích với `JedisPooled`. Mã chỉ minh họa thao tác đọc/ghi trên **key thử nghiệm**, không tự tạo Redis hoặc cài dependency:
+The example below assumes a Redis lab is running at `127.0.0.1:6379` and the Java project includes a Jedis version compatible with `JedisPooled`. The code only illustrates read/write operations on a **test key**; it does not provision Redis or install dependencies:
 
 ```java
 import redis.clients.jedis.JedisPooled;
@@ -395,12 +395,12 @@ public class RedisGeoDemo {
         try (JedisPooled redis = new JedisPooled("127.0.0.1", 6379)) {
             redis.del(key);
 
-            // Thứ tự tham số: kinh độ, vĩ độ, member.
+            // Parameter order: longitude, latitude, member.
             redis.geoadd(key, 106.7000, 10.8000, "point:a");
             redis.geoadd(key, 106.7000, 10.8100, "point:b");
 
             System.out.println(redis.geopos(key, "point:a", "point:missing"));
-            System.out.println(redis.geodist(key, "point:a", "point:b")); // mét
+            System.out.println(redis.geodist(key, "point:a", "point:b")); // meters
             System.out.println(redis.geohash(key, "point:a", "point:b"));
 
             redis.del(key);
@@ -409,19 +409,19 @@ public class RedisGeoDemo {
 }
 ```
 
-Phiên bản Jedis có thể khác nhau về API nhận đơn vị, kiểu dữ liệu trả về cho tọa độ và cấu hình kết nối; cần tham khảo chính xác dependency của dự án. Khi client nhận `nil` từ Redis, kiểu Java tương ứng có thể là `null` trong danh sách kết quả hoặc một kiểu phản hồi khác tùy thư viện. **Không map một vị trí thiếu thành tọa độ 0,0** rồi tiếp tục tính khoảng cách như đó là dữ liệu thật.
+Jedis versions may differ in APIs taking units, coordinate return types, and connection configuration; consult your project's exact dependency version. When the client receives `nil` from Redis, the corresponding Java type may be `null` in the result list or another response type depending on the library. **Do not map a missing location to coordinate 0,0** and keep computing distances as if it were real data.
 
-Trong service production, thiết kế lớp truy cập Redis để:
+In a production service, design the Redis access layer to:
 
-1. Chuẩn hóa và validate kinh độ/vĩ độ, member ID, tenant và đơn vị khoảng cách trước khi gọi Redis.
-2. Truyền và diễn giải kết quả theo đúng thứ tự member đầu vào.
-3. Xử lý trường hợp key/member thiếu, lỗi `WRONGTYPE`, timeout, failover và ACL.
-4. Ghi dữ liệu về thời điểm đo cùng version nếu vị trí thay đổi liên tục.
-5. Tránh log vị trí chính xác của con người hoặc token bí mật khi không có lý do và quyền phù hợp.
+1. Normalize and validate longitude/latitude, member ID, tenant, and distance units before calling Redis.
+2. Pass and interpret results in the exact order of input members.
+3. Handle missing keys/members, `WRONGTYPE` errors, timeouts, failover, and ACLs.
+4. Record measurement time alongside version if positions change continuously.
+5. Avoid logging precise human locations or secret tokens without proper justification and authorization.
 
-## 13. Bài lab tổng hợp: xác minh ba lệnh
+## 13. Comprehensive Lab: Verifying the Three Commands
 
-Chỉ thực hiện trên Redis **dành riêng cho thực hành**. Có thể dùng Docker:
+Only run this on a Redis instance **dedicated to practice**. You can use Docker:
 
 ```bash
 docker pull redis:7.4
@@ -430,9 +430,9 @@ docker exec redis-geo-lab redis-cli PING
 docker exec -it redis-geo-lab redis-cli
 ```
 
-Container ví dụ **không publish Redis port ra host**, chỉ truy cập bằng `docker exec`. Sau lệnh cuối, nhập các khối `redis` dưới đây trong phiên `redis-cli` tương tác. Nếu tên container đã tồn tại, kiểm tra đó có phải container của mình không; đừng xóa/dừng môi trường khác chỉ vì trùng tên.
+The example container **does not publish the Redis port to the host**, and is accessed only via `docker exec`. After the last command, enter the `redis` blocks below in the interactive `redis-cli` session. If the container name already exists, verify whether it is yours; do not delete or stop another environment merely because of a name collision.
 
-### Bài A — Nạp ba điểm và đọc tọa độ
+### Exercise A — Load Three Points and Read Coordinates
 
 ```redis
 DEL lab:geo:exercise:campus
@@ -442,9 +442,9 @@ ZCARD lab:geo:exercise:campus
 GEOPOS lab:geo:exercise:campus point:c point:missing point:a
 ```
 
-**Dự kiến:** `GEOADD` trả 3, `TYPE` là `zset`, `ZCARD` là 3. `GEOPOS` có ba phần tử theo đúng **c, missing, a**, trong đó phần tử giữa là `nil`. Tọa độ của c gần (106.7100, 10.8000), của a gần (106.7000, 10.8000).
+**Expected:** `GEOADD` returns 3, `TYPE` is `zset`, `ZCARD` is 3. `GEOPOS` returns three elements in the exact order **c, missing, a**, with the middle element being `nil`. Coordinates of c are near (106.7100, 10.8000), and of a near (106.7000, 10.8000).
 
-### Bài B — Khoảng cách và đơn vị
+### Exercise B — Distances and Units
 
 ```redis
 GEODIST lab:geo:exercise:campus point:a point:b
@@ -454,9 +454,9 @@ GEODIST lab:geo:exercise:campus point:a point:a m
 GEODIST lab:geo:exercise:campus point:a point:missing m
 ```
 
-**Dự kiến:** cặp A–B gần 1.100 m (~1,1 km), A–C nhỏ hơn 1 mi; A–A bằng 0; A–missing là nil. Tính tỷ số gần đúng giữa kết quả đơn vị mét và kilomet cho cùng cặp điểm để kiểm tra hiểu đơn vị.
+**Expected:** pair A–B is near 1,100 m (~1.1 km), A–C is under 1 mi; A–A equals 0; A–missing is nil. Calculate the approximate ratio between the meter and kilometer results for the same pair of points to verify unit understanding.
 
-### Bài C — Mã geohash và tính ổn định theo tọa độ
+### Exercise C — Geohash Code and Stability with Coordinates
 
 ```redis
 GEOHASH lab:geo:exercise:campus point:a point:b point:missing
@@ -466,9 +466,9 @@ GEOHASH lab:geo:exercise:campus point:a
 ZCARD lab:geo:exercise:campus
 ```
 
-**Dự kiến:** mã của a và b là chuỗi, member thiếu nhận nil; sau khi cập nhật vị trí a, `ZCARD` vẫn 3, tọa độ và geohash của a có thể thay đổi. Giải thích vì sao geohash không phải ID định danh cố định của địa điểm.
+**Expected:** codes for a and b are strings, and the missing member receives nil; after updating a's position, `ZCARD` remains 3, while a's coordinates and geohash may change. Explain why a geohash is not a fixed place identifier ID.
 
-### Bài D — TTL của cả key
+### Exercise D — Key-Level TTL
 
 ```redis
 EXPIRE lab:geo:exercise:campus 90
@@ -479,44 +479,44 @@ GEOHASH lab:geo:exercise:campus point:c
 TTL lab:geo:exercise:campus
 ```
 
-TTL tiếp tục giảm dần, không tự trở về 90 sau các lệnh đọc. Khi key hết hạn, các member cùng biến mất.
+The TTL keeps counting down and does not reset back to 90 after read commands. When the key expires, all members disappear together.
 
-### Dọn các khóa đúng phạm vi bài
+### Cleaning Up Keys Within Lesson Scope
 
 ```redis
 UNLINK lab:geo:campus lab:geo:not-created lab:geo:not-a-zset lab:geo:precision lab:geo:java:campus lab:geo:exercise:campus
 ```
 
-`UNLINK` chỉ gỡ các key được liệt kê; giá trị trả về có thể nhỏ hơn số lượng key trong danh sách nếu chúng chưa từng tồn tại hoặc đã hết hạn. Không dùng `FLUSHDB` hay `FLUSHALL` trên Redis chia sẻ. Gõ `exit` để rời CLI, sau đó dùng `docker stop redis-geo-lab` ở terminal host nếu bạn đã tạo container lab.
+`UNLINK` removes only the listed keys; the return value may be less than the number of keys listed if any never existed or already expired. Never run `FLUSHDB` or `FLUSHALL` on a shared Redis instance. Type `exit` to leave the CLI, then run `docker stop redis-geo-lab` in the host terminal if you created the lab container.
 
-## 14. Lỗi thường gặp và câu hỏi tự kiểm tra
+## 14. Common Errors and Self-Check Questions
 
-| Hiện tượng | Nguyên nhân có thể | Cách khắc phục |
+| Symptom | Possible Cause | Fix |
 | --- | --- | --- |
-| Điểm được lưu ở vị trí rất xa mong muốn | Nhập nhầm thứ tự latitude/longitude | Nhớ `GEOADD key longitude latitude member`; so sánh với nguồn tọa độ |
-| `GEOADD` báo tọa độ không hợp lệ | Giá trị ngoài miền Redis cho phép | Kiểm tra miền longitude/latitude và dữ liệu nguồn |
-| `GEOPOS` có nhiều chữ số khác số nhập | Lượng tử hóa tọa độ trong Redis | So sánh theo sai số, không ép khớp chuỗi |
-| `GEODIST` trả nil | Một hoặc cả hai member không tồn tại | `GEOPOS`/`ZCARD`, kiểm tra key và quy ước member |
-| Khoảng cách không khớp Google Maps tuyến đường | Redis đo đường chim bay, không tính giao thông | Dùng routing engine nếu cần quãng đường/ETA |
-| Kết quả mét/kilomet khác kỳ vọng | Nhầm đơn vị | Ghi rõ `m`, `km`, `ft` hoặc `mi` trong lệnh và API |
-| Geohash không giống thư viện khác | Khác quy ước mã hóa hoặc độ phân giải | Kiểm tra cách giải mã, vùng tọa độ và chuẩn giữa hệ thống |
-| Vị trí cập nhật nhưng số member không tăng | `GEOADD` cập nhật member cũ | `ZCARD` và `GEOPOS` để xác nhận |
-| Key có TTL nhưng từng member không hết hạn riêng | TTL chỉ gắn với toàn bộ Sorted Set | Lưu thời điểm đo và cơ chế lọc/dọn theo member |
-| Đọc sai dữ liệu sau failover | Replica lag hoặc nguồn cập nhật chưa đồng bộ | Quan sát replication và chính sách đọc primary |
-| `WRONGTYPE` | Key không phải Sorted Set | `TYPE key` và kiểm tra quy ước tên khóa |
-| Vị trí xe lùi về điểm cũ | Tọa độ cũ tới Redis muộn | Dùng timestamp/version để tránh ghi đè trạng thái mới |
+| Point stored far from expected location | Reversed latitude/longitude order | Remember `GEOADD key longitude latitude member`; compare with source coordinates |
+| `GEOADD` reports invalid coordinates | Values outside Redis allowed range | Check longitude/latitude ranges and source data |
+| `GEOPOS` digits differ from input values | Coordinate quantization in Redis | Compare within tolerance; do not enforce string equality |
+| `GEODIST` returns nil | One or both members do not exist | Use `GEOPOS`/`ZCARD`; check key and member conventions |
+| Distance does not match Google Maps route | Redis measures straight-line distance, ignoring traffic/roads | Use a routing engine if road distance/ETA is needed |
+| Meter/kilometer values differ from expectations | Unit mix-up | Explicitly specify `m`, `km`, `ft`, or `mi` in commands and APIs |
+| Geohash differs from another library | Different encoding convention or resolution | Check decoding rules, coordinate range, and standards across systems |
+| Location updates but member count stays the same | `GEOADD` updated an existing member | Confirm with `ZCARD` and `GEOPOS` |
+| Key has TTL, yet members do not expire individually | TTL applies to the entire Sorted Set | Store measurement timestamps and per-member filtering/cleanup |
+| Stale data read after failover | Replica lag or unsynced update source | Monitor replication and primary-read policies |
+| `WRONGTYPE` | Key is not a Sorted Set | Check `TYPE key` and key naming conventions |
+| Vehicle position jumps back to an old point | Older coordinate arrived late at Redis | Use timestamp/version to prevent overwriting newer state |
 
-Tự kiểm tra:
+Self-check:
 
-1. Trong `GEOADD` và `GEOPOS`, tọa độ nào đứng trước: kinh độ hay vĩ độ? Vì sao nhập ngược có thể khó phát hiện?
-2. `GEOPOS key a missing b` trả bao nhiêu phần tử? Vị trí member thiếu được biểu diễn như thế nào?
-3. Vì sao `GEOPOS` có thể trả số thập phân hơi khác giá trị ban đầu đã gửi từ Java?
-4. `GEODIST key a b km` khác `GEODIST key a b` ra sao? Trường hợp nào Redis trả nil thay vì 0?
-5. Khoảng cách 1 km theo đường chim bay có đồng nghĩa tuyến đường ô tô dài 1 km không?
-6. `GEOHASH` có nên được dùng thay ID member hoặc so tiền tố để quyết định chắc chắn hai điểm gần nhau không? Vì sao?
-7. Tại sao `TYPE` của một key geo trả `zset`? Điều gì có thể xảy ra nếu cập nhật vị trí bằng `ZADD` score tùy ý?
-8. Một key geo chứa vị trí hàng nghìn xe. Bạn cần phát hiện xe có GPS cũ hơn 30 giây. Vì sao TTL cấp key không đủ?
-9. Nếu hai lần cập nhật vị trí tới Redis không theo thứ tự thời điểm đo, trạng thái cuối có thể sai như thế nào?
-10. Nếu ứng dụng cần tìm địa điểm trong bán kính 2 km nhưng chưa biết member, bạn nên cân nhắc lệnh Redis nào thay vì `GEODIST`?
+1. In `GEOADD` and `GEOPOS`, which coordinate comes first: longitude or latitude? Why can reversing them be hard to detect?
+2. How many elements does `GEOPOS key a missing b` return? How is the missing member's position represented?
+3. Why might `GEOPOS` return decimal numbers slightly different from the original values sent from Java?
+4. How does `GEODIST key a b km` differ from `GEODIST key a b`? When does Redis return nil instead of 0?
+5. Does a 1 km straight-line distance mean the car driving route is 1 km long?
+6. Should `GEOHASH` be used instead of a member ID, or should prefixes be compared to definitively decide if two points are close? Why?
+7. Why does `TYPE` of a geo key return `zset`? What can happen if you update a location using `ZADD` with an arbitrary score?
+8. A geo key stores the locations of thousands of vehicles. You need to detect vehicles whose GPS is older than 30 seconds. Why is key-level TTL insufficient?
+9. If two location updates reach Redis out of measurement-time order, how can the final state become wrong?
+10. If an application needs to find places within a 2 km radius without knowing the members beforehand, which Redis command should you consider instead of `GEODIST`?
 
-**Ghi nhớ:** `GEOPOS` trả **tọa độ kinh độ–vĩ độ** theo từng member; `GEODIST` tính **khoảng cách xấp xỉ theo đường chim bay** giữa hai member cùng key, có thể chọn `m`, `km`, `ft`, `mi`; `GEOHASH` trả **mã geohash** biểu diễn vị trí, không phải ID hay khoảng cách. Các lệnh đọc không tự cập nhật tọa độ hoặc gia hạn TTL. Dữ liệu geo nằm trong **Sorted Set**, dùng `GEOADD` để ghi/cập nhật và `ZREM` để xóa member. Thiết kế đáng tin cậy cần kiểm tra thứ tự tọa độ, sai số, dữ liệu thiếu, tuổi vị trí, phạm vi tenant và giới hạn Redis so với hệ thống GIS/định tuyến.
+**Remember:** `GEOPOS` returns **longitude–latitude coordinates** per member; `GEODIST` computes **approximate straight-line distance** between two members in the same key, supporting `m`, `km`, `ft`, `mi`; `GEOHASH` returns a **geohash code** representing a location, not an ID or distance. Read commands do not update coordinates or extend TTLs. Geo data lives in a **Sorted Set**—use `GEOADD` to write/update and `ZREM` to delete members. Reliable design requires checking coordinate ordering, precision error, missing data, location age, tenant boundaries, and Redis's limits compared to GIS/routing systems.

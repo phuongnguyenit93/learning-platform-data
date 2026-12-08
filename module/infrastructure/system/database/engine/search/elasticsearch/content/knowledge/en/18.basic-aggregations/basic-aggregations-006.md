@@ -1,36 +1,36 @@
-# Range, date_range, histogram và date_histogram trong Elasticsearch
+# Range, date_range, histogram, and date_histogram in Elasticsearch
 
-## 1. Mục tiêu và bối cảnh
+## 1. Objective and Context
 
-Bài thuộc chương **Aggregation cơ bản** của module **DATABASE_ENGINE_SEARCH_ELASTICSEARCH**. Elasticsearch không chỉ tìm document bằng Query DSL mà còn tổng hợp dữ liệu để tạo báo cáo, facet, thống kê và biểu đồ. Bốn bucket aggregation thường gặp là **`range`**, **`date_range`**, **`histogram`** và **`date_histogram`**.
+This lesson belongs to the **Basic Aggregations** chapter of the **DATABASE_ENGINE_SEARCH_ELASTICSEARCH** module. Elasticsearch not only searches documents with Query DSL but also aggregates data to build reports, facets, statistics, and charts. Four common bucket aggregations are **`range`**, **`date_range`**, **`histogram`**, and **`date_histogram`**.
 
-Chúng chia tập document thành các nhóm dựa trên khoảng giá trị hoặc mốc thời gian:
+They partition a document set into groups based on value ranges or time intervals:
 
-- `range`: nhóm các giá trị số theo các khoảng do ứng dụng định nghĩa, ví dụ giá thấp, trung bình và cao.
-- `date_range`: nhóm ngày tháng vào các khoảng lịch, ví dụ trước tháng 11, trong tháng 11 và sau tháng 11.
-- `histogram`: tạo các bucket số có độ rộng đều, ví dụ mỗi 500.000 đồng.
-- `date_histogram`: nhóm thời gian theo ngày, tuần, tháng hoặc khoảng thời gian cố định như mỗi 15 phút.
+- `range`: groups numeric values into application-defined intervals, such as low, medium, and high price.
+- `date_range`: groups dates into calendar intervals, such as before November, during November, and after November.
+- `histogram`: creates numeric buckets of equal width, such as every 500,000 VND.
+- `date_histogram`: groups time by day, week, month, or fixed durations such as every 15 minutes.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt bucket aggregation với metric aggregation.
-2. Hiểu quy ước biên `from` inclusive và `to` exclusive.
-3. Thiết kế range theo các ngưỡng nghiệp vụ và đọc `doc_count`.
-4. Chọn `histogram` cho số và điều chỉnh `interval`, `offset`, `min_doc_count`.
-5. Chọn `date_histogram` với `calendar_interval` hoặc `fixed_interval`.
-6. Kiểm soát múi giờ, thời điểm bắt đầu ngày và khoảng thời gian hiển thị.
-7. Dùng `extended_bounds`, `hard_bounds`, `missing` và `keyed` đúng mục đích.
-8. Lồng metric/sub-aggregation để tính tổng, trung bình và phân nhóm trong từng bucket.
-9. Phân biệt filter ảnh hưởng aggregation với `post_filter` chỉ lọc hits.
-10. Tích hợp aggregation vào ứng dụng Java/Spring và đánh giá hiệu năng.
+1. Distinguish bucket aggregations from metric aggregations.
+2. Understand the `from` inclusive and `to` exclusive boundary convention.
+3. Design ranges around business thresholds and read `doc_count`.
+4. Choose `histogram` for numbers and adjust `interval`, `offset`, and `min_doc_count`.
+5. Choose `date_histogram` with `calendar_interval` or `fixed_interval`.
+6. Control time zones, start-of-day boundaries, and displayed time ranges.
+7. Use `extended_bounds`, `hard_bounds`, `missing`, and `keyed` appropriately.
+8. Nest metrics/sub-aggregations to compute sums, averages, and sub-groupings within each bucket.
+9. Distinguish filters that affect aggregations from `post_filter`, which filters only hits.
+10. Integrate aggregations into Java/Spring applications and evaluate performance.
 
-> **Nguyên tắc:** Bucket aggregation chia document thành nhóm; metric aggregation tính giá trị trên document hoặc bucket. Hãy chọn loại bucket theo ý nghĩa dữ liệu: khoảng nghiệp vụ dùng `range`/`date_range`, phân bố đều dùng `histogram`/`date_histogram`.
+> **Principle:** Bucket aggregations partition documents into groups; metric aggregations compute values over documents or buckets. Choose the bucket type according to data semantics: use `range`/`date_range` for business intervals, and `histogram`/`date_histogram` for uniform distributions.
 
-## 2. Bucket aggregation và metric aggregation
+## 2. Bucket Aggregations and Metric Aggregations
 
-Aggregation được khai báo trong phần `aggs` hoặc `aggregations` của Search API. Query ở cấp trên xác định tập document đầu vào; aggregation xử lý tập document phù hợp với query đó.
+Aggregations are declared in the `aggs` or `aggregations` section of the Search API. A top-level query determines the input document set; aggregations process the documents matching that query.
 
-Ví dụ tổng số đơn hàng và giá trung bình:
+Example computing total orders and average price:
 
 ~~~http
 GET /sales/_search
@@ -56,11 +56,11 @@ GET /sales/_search
 }
 ~~~
 
-`avg` và `sum` là metric aggregation: mỗi aggregation trả về một giá trị thống kê. Các bucket aggregation lại trả về tập bucket có `key`, `doc_count` và có thể chứa aggregation con.
+`avg` and `sum` are metric aggregations: each returns a statistical value. Bucket aggregations return a set of buckets with `key`, `doc_count`, and optionally child aggregations.
 
-### 2.1. Bucket và metric có thể lồng nhau
+### 2.1. Buckets and Metrics Can Be Nested
 
-Ví dụ nhóm đơn theo khoảng giá trị rồi tính doanh thu trung bình trong từng khoảng:
+Example grouping orders by value range and computing average revenue within each range:
 
 ~~~http
 GET /sales/_search
@@ -88,19 +88,19 @@ GET /sales/_search
 }
 ~~~
 
-Mỗi bucket cho biết có bao nhiêu document thuộc nhóm đó và giá trị trung bình của field `total_minor` trong nhóm.
+Each bucket tells you how many documents belong to that group and the average value of `total_minor` inside that group.
 
-### 2.2. `doc_count` đếm document, không tự động đếm số lượng nghiệp vụ
+### 2.2. `doc_count` Counts Documents, Not Automatically Business Quantities
 
-Nếu mỗi document là một đơn hàng, `doc_count` là số đơn hàng. Nếu document chứa `quantity: 5`, `doc_count` vẫn chỉ tăng 1 cho document đó. Muốn tính tổng số sản phẩm, thêm metric `sum` trên field quantity.
+If each document is an order, `doc_count` is the order count. If a document contains `quantity: 5`, `doc_count` still increments by 1 for that document. To compute total product units, add a `sum` metric on the `quantity` field.
 
-Tương tự, nếu document là một khách hàng, `doc_count` là số document khách hàng trong bucket; không mặc định là số giao dịch hoặc số sự kiện.
+Similarly, if each document represents a customer, `doc_count` is the number of customer documents in the bucket; do not assume it represents transaction count or event count.
 
-## 3. Chuẩn bị index thực hành
+## 3. Preparing the Practice Index
 
-Ta dùng dữ liệu đơn hàng để minh họa khoảng giá trị, phân bố doanh thu và doanh số theo thời gian.
+We use order data to demonstrate value ranges, revenue distributions, and time-based sales.
 
-### 3.1. Tạo mapping
+### 3.1. Create the Mapping
 
 ~~~http
 PUT /sales-aggregation-lab
@@ -123,11 +123,11 @@ PUT /sales-aggregation-lab
 }
 ~~~
 
-`total_minor` lưu tiền bằng số nguyên theo đơn vị nhỏ nhất đã thống nhất trong hợp đồng dữ liệu. Cách lưu này tránh sai số floating point khi tính toán tiền. `created_at` dùng `date` để hỗ trợ date range và date histogram.
+`total_minor` stores money as integers in the smallest agreed unit in the data contract. This avoids floating-point errors in financial calculations. `created_at` uses `date` to support `date_range` and `date_histogram`.
 
-`number_of_replicas: 0` chỉ để lab chạy thuận tiện trên một data node. Production cần chọn replica theo yêu cầu availability và capacity.
+`number_of_replicas: 0` is only for running the lab conveniently on a single data node. Production needs replicas configured according to availability and capacity requirements.
 
-### 3.2. Nạp dữ liệu mẫu
+### 3.2. Load Sample Data
 
 ~~~http
 PUT /sales-aggregation-lab/_doc/O001?refresh=wait_for
@@ -207,13 +207,13 @@ PUT /sales-aggregation-lab/_doc/O006?refresh=wait_for
 }
 ~~~
 
-Các timestamp trong ví dụ được lưu theo UTC (`Z`). Khi báo cáo theo ngày tại Việt Nam, ta sẽ chỉ định `time_zone: "Asia/Ho_Chi_Minh"` trong date histogram.
+Timestamps in the examples are stored in UTC (`Z`). When reporting by day in Vietnam, we will specify `time_zone: "Asia/Ho_Chi_Minh"` in the date histogram.
 
-## 4. `range` aggregation: nhóm theo khoảng số nghiệp vụ
+## 4. `range` Aggregation: Grouping by Business Numeric Intervals
 
-`range` aggregation tạo các bucket từ các khoảng do người viết query định nghĩa. Nó phù hợp với các ngưỡng có ý nghĩa nghiệp vụ như phân khúc giá, tuổi, điểm, số lượng hoặc thời gian dạng số.
+`range` aggregation creates buckets from intervals defined by the query author. It fits thresholds with business meaning such as price segments, age brackets, scores, quantities, or numeric durations.
 
-Ví dụ chia đơn hàng theo giá trị:
+Example partitioning orders by value:
 
 ~~~http
 GET /sales-aggregation-lab/_search
@@ -235,27 +235,27 @@ GET /sales-aggregation-lab/_search
 }
 ~~~
 
-### 4.1. Quy ước biên của range
+### 4.1. Range Boundary Convention
 
-`from` được tính vào bucket, còn `to` không được tính. Có thể diễn đạt khoảng như sau:
+`from` is included in the bucket, while `to` is excluded. The interval can be expressed as:
 
 \[
 [from,\ to)
 \]
 
-Với ba khoảng ở trên:
+With the three intervals above:
 
-| Bucket | Điều kiện | Giá trị biên |
+| Bucket | Condition | Boundary value |
 |---|---|---|
-| `under_500k` | `total_minor < 500000` | 500000 không thuộc bucket |
-| `500k_to_2m` | `500000 <= total_minor < 2000000` | 500000 thuộc bucket |
-| `2m_and_more` | `total_minor >= 2000000` | 2000000 thuộc bucket |
+| `under_500k` | `total_minor < 500000` | 500000 does not belong to this bucket |
+| `500k_to_2m` | `500000 <= total_minor < 2000000` | 500000 belongs to this bucket |
+| `2m_and_more` | `total_minor >= 2000000` | 2000000 belongs to this bucket |
 
-Các khoảng liền kề không bị trùng ở biên nếu dùng `to` của bucket trước và `from` của bucket sau cùng một giá trị.
+Adjacent ranges do not overlap at the boundary if you use the same value for the previous bucket's `to` and the next bucket's `from`.
 
-### 4.2. Khoảng có thể chồng lấn hoặc có khoảng trống
+### 4.2. Ranges Can Overlap or Have Gaps
 
-Elasticsearch không bắt buộc ranges phải tạo thành một phân hoạch liên tục. Ví dụ:
+Elasticsearch does not require `ranges` to form a contiguous partition. For example:
 
 ~~~json
 {
@@ -266,13 +266,13 @@ Elasticsearch không bắt buộc ranges phải tạo thành một phân hoạch
 }
 ~~~
 
-Một document có giá trị 700.000 sẽ thuộc cả hai bucket. Đây là hành vi hợp lệ nếu muốn các phân khúc chồng lấn, nhưng tổng `doc_count` của bucket khi đó có thể lớn hơn số document duy nhất.
+A document with value 700,000 belongs to both buckets. This is valid behavior when overlapping segments are desired, though the sum of bucket `doc_count` values may exceed the number of unique documents.
 
-Nếu các khoảng không phủ kín miền dữ liệu, document nằm ngoài tất cả range sẽ không thuộc bucket nào. Hãy xác định rõ khoảng trống có chủ đích hay do bỏ sót ngưỡng.
+If ranges do not cover the entire data domain, documents outside all ranges will not belong to any bucket. Make sure any gap is intentional rather than an accidental omission.
 
-### 4.3. Dùng key tự đặt và `keyed`
+### 4.3. Custom Keys and `keyed`
 
-Khi `keyed: true`, response trả bucket dưới dạng object được đánh chỉ mục theo key:
+When `keyed: true`, the response returns buckets as an object indexed by key:
 
 ~~~json
 {
@@ -301,9 +301,9 @@ Khi `keyed: true`, response trả bucket dưới dạng object được đánh c
 }
 ~~~
 
-Số liệu response trên chỉ để minh họa hình dạng; hãy chạy query trên dataset lab để nhận kết quả thực. Nếu bỏ `keyed`, `buckets` thường là một mảng. Key tùy chỉnh giúp ứng dụng ánh xạ bucket theo tên nghiệp vụ ổn định thay vì dựa vào vị trí phần tử.
+The response numbers above only illustrate shape; run the query on the lab dataset for real results. Without `keyed`, `buckets` is typically an array. Custom keys help applications map buckets by stable business names instead of array index position.
 
-### 4.4. Lồng metric trong từng range
+### 4.4. Nesting Metrics Inside Each Range
 
 ~~~http
 GET /sales-aggregation-lab/_search
@@ -346,13 +346,13 @@ GET /sales-aggregation-lab/_search
 }
 ~~~
 
-Ở đây query cấp trên chỉ đưa đơn completed vào aggregation. Trong từng bucket, ta tính tổng doanh thu, giá trị đơn trung bình và tổng số đơn vị hàng hóa.
+Here the top-level query restricts the aggregation to completed orders. Inside each bucket, we compute total revenue, average order value, and total item units.
 
-## 5. `date_range` aggregation: nhóm theo khoảng ngày
+## 5. `date_range` Aggregation: Grouping by Date Intervals
 
-`date_range` tương tự `range`, nhưng dùng field kiểu `date` và nhận giá trị ngày/giờ hoặc date math. Nó phù hợp với báo cáo theo giai đoạn nghiệp vụ như tuần trước, tháng này, quý hiện tại hoặc thời gian trước/sau một mốc.
+`date_range` is similar to `range`, except it uses a `date` field and accepts date/time values or date math. It suits reports by business phase such as last week, this month, current quarter, or before/after a milestone.
 
-Ví dụ:
+Example:
 
 ~~~http
 GET /sales-aggregation-lab/_search
@@ -386,17 +386,17 @@ GET /sales-aggregation-lab/_search
 }
 ~~~
 
-### 5.1. Biên và múi giờ
+### 5.1. Boundaries and Time Zones
 
-`date_range` dùng cùng quy ước `from` inclusive, `to` exclusive. Với múi giờ `Asia/Ho_Chi_Minh`, mốc `"2026-11-01"` được hiểu theo ngày địa phương trong timezone đã chỉ định, không phải mặc định là nửa đêm UTC.
+`date_range` uses the same `from` inclusive, `to` exclusive convention. With `time_zone: "Asia/Ho_Chi_Minh"`, `"2026-11-01"` is interpreted as local date midnight in that specified time zone rather than defaulting to UTC midnight.
 
-Nếu ứng dụng lưu timestamp UTC nhưng báo cáo theo ngày địa phương, hãy chỉ định timezone rõ ràng để các mốc ngày có ý nghĩa thống nhất với nghiệp vụ. Không tự cộng/trừ giờ vào mọi timestamp ở tầng ứng dụng rồi lại cấu hình timezone lần nữa, vì có thể làm lệch biên.
+If the application stores UTC timestamps but reports by local date, explicitly specify `time_zone` so date boundaries align consistently with business rules. Do not manually shift every timestamp in the application layer and then configure `time_zone` again, as that can skew boundaries.
 
-### 5.2. Date math
+### 5.2. Date Math
 
-Các giá trị date có thể sử dụng date math trong nhiều ngữ cảnh, ví dụ `now-7d/d` hoặc `now/d`. Date math cần được đánh giá theo thời điểm thực thi query và timezone/rounding tương ứng.
+Date values can use date math in many contexts, such as `now-7d/d` or `now/d`. Date math is evaluated relative to query execution time and the applicable time zone/rounding.
 
-Ví dụ lấy khoảng từ đầu ngày cách đây 7 ngày đến đầu ngày hiện tại:
+Example retrieving the interval from the start of the day 7 days ago to the start of today:
 
 ~~~json
 {
@@ -414,9 +414,9 @@ Ví dụ lấy khoảng từ đầu ngày cách đây 7 ngày đến đầu ngà
 }
 ~~~
 
-Khoảng này không bao gồm ngày hiện tại vì `to` là exclusive. Nếu yêu cầu nghiệp vụ là “7 ngày gần nhất tính tới thời điểm hiện tại”, có thể dùng `to: "now"` thay vì `now/d`. Hãy mô tả chính xác định nghĩa thời gian cho dashboard và báo cáo.
+This interval excludes today because `to` is exclusive. If the business requirement is "the last 7 days up to the current moment," use `to: "now"` instead of `now/d`. Document the exact time definition for dashboards and reports.
 
-### 5.3. Lồng metric theo giai đoạn
+### 5.3. Nesting Metrics by Period
 
 ~~~http
 GET /sales-aggregation-lab/_search
@@ -454,13 +454,13 @@ GET /sales-aggregation-lab/_search
 }
 ~~~
 
-`doc_count` đếm document trong bucket; `value_count` đếm số giá trị của field. Với `order_id` luôn có một giá trị trên mỗi document đơn hàng, hai số thường trùng nhau; nếu field có thể thiếu hoặc có nhiều giá trị, chúng có thể khác.
+`doc_count` counts documents in the bucket; `value_count` counts field values. When `order_id` always has one value per order document, both counts typically match; if a field can be missing or multi-valued, they can differ.
 
-## 6. `histogram` aggregation: bucket số có khoảng đều
+## 6. `histogram` Aggregation: Equal-Width Numeric Buckets
 
-Khác `range`, histogram tạo bucket với cùng một độ rộng `interval`. Nó phù hợp để quan sát phân bố số liệu, ví dụ phân bố giá trị đơn hàng, số lượng sản phẩm, latency hoặc kích thước document.
+Unlike `range`, `histogram` creates buckets of uniform width `interval`. It is suited for observing numeric distributions such as order values, item counts, latency, or document sizes.
 
-Ví dụ mỗi bucket có độ rộng 500.000 đơn vị tiền:
+Example where each bucket has width 500,000 currency units:
 
 ~~~http
 GET /sales-aggregation-lab/_search
@@ -478,17 +478,17 @@ GET /sales-aggregation-lab/_search
 }
 ~~~
 
-### 6.1. Cách xác định bucket key
+### 6.1. How Bucket Keys Are Determined
 
-Với `interval = 500000` và `offset = 0`, bucket key được căn theo bội số của interval. Về trực giác:
+With `interval = 500000` and `offset = 0`, bucket keys align to multiples of `interval`. Intuitively:
 
-- Bucket key `0` bao phủ các giá trị từ 0 đến dưới 500.000.
-- Bucket key `500000` bao phủ từ 500.000 đến dưới 1.000.000.
-- Bucket key `1000000` bao phủ từ 1.000.000 đến dưới 1.500.000.
+- Bucket key `0` covers values from 0 up to below 500,000.
+- Bucket key `500000` covers from 500,000 up to below 1,000,000.
+- Bucket key `1000000` covers from 1,000,000 up to below 1,500,000.
 
-Giá trị tại đúng biên thuộc bucket bắt đầu ở biên đó. Bucket key là mốc bắt đầu, không phải giá trị trung bình của bucket.
+Values exactly on a boundary belong to the bucket starting at that boundary. The bucket key is the start mark, not the midpoint of the bucket.
 
-Công thức khái quát:
+General formula:
 
 \[
 key = \left\lfloor \frac{value - offset}{interval} \right\rfloor
@@ -497,18 +497,18 @@ key = \left\lfloor \frac{value - offset}{interval} \right\rfloor
 
 ### 6.2. `interval`
 
-`interval` phải là số dương. Chọn interval theo ý nghĩa báo cáo:
+`interval` must be positive. Choose `interval` based on reporting semantics:
 
-- Giá trị đơn hàng: 500.000 hoặc 1.000.000 đơn vị tiền nhỏ nhất.
-- Latency: 10 hoặc 50 milliseconds.
-- Điểm đánh giá: 1 điểm.
-- Dung lượng: 1 MiB hoặc 100 MiB sau khi chuẩn hóa đơn vị.
+- Order value: 500,000 or 1,000,000 minor currency units.
+- Latency: 10 or 50 milliseconds.
+- Rating score: 1 point.
+- Size: 1 MiB or 100 MiB after unit normalization.
 
-Interval quá nhỏ có thể tạo rất nhiều bucket; interval quá lớn làm mất chi tiết phân bố. Hãy cân bằng độ phân giải của biểu đồ với khả năng đọc và chi phí tính toán.
+An interval that is too small can generate too many buckets; an interval that is too large loses distribution detail. Balance chart resolution against readability and compute cost.
 
-### 6.3. `offset`: dịch mốc bắt đầu bucket
+### 6.3. `offset`: Shifting Bucket Start Boundaries
 
-`offset` dịch các ranh giới bucket. Ví dụ:
+`offset` shifts bucket boundaries. Example:
 
 ~~~http
 GET /sales-aggregation-lab/_search
@@ -526,13 +526,13 @@ GET /sales-aggregation-lab/_search
 }
 ~~~
 
-Với interval 500.000 và offset 250.000, các bucket được căn tại 250.000, 750.000, 1.250.000, ... Giá trị offset phải được chọn theo đơn vị của field và quy tắc báo cáo. Không nhầm `offset` với điều kiện lọc hoặc với việc thay đổi giá trị gốc.
+With `interval` 500,000 and `offset` 250,000, buckets align at 250,000, 750,000, 1,250,000, and so on. `offset` must match the field's unit and reporting rules. Do not confuse `offset` with a filter condition or with modifying source values.
 
-### 6.4. `min_doc_count` và bucket rỗng
+### 6.4. `min_doc_count` and Empty Buckets
 
-`min_doc_count` xác định số document tối thiểu để một bucket được trả về. Với `min_doc_count: 0`, histogram có thể hiển thị bucket rỗng nằm giữa các bucket có dữ liệu.
+`min_doc_count` sets the minimum number of documents required for a bucket to be returned. With `min_doc_count: 0`, `histogram` can include empty buckets lying between non-empty buckets.
 
-Tuy nhiên, chỉ đặt `min_doc_count: 0` không nhất thiết tạo các bucket ngoài miền giá trị quan sát được. Để mở rộng miền hiển thị, dùng `extended_bounds`.
+However, setting `min_doc_count: 0` alone does not necessarily create buckets outside the observed data range. To extend the displayed range, use `extended_bounds`.
 
 ~~~http
 GET /sales-aggregation-lab/_search
@@ -554,13 +554,13 @@ GET /sales-aggregation-lab/_search
 }
 ~~~
 
-`extended_bounds` yêu cầu tạo các bucket trong phạm vi hiển thị được khai báo, kể cả khi không có document ở một số bucket. Nó không lọc document đầu vào và không làm thay đổi kết quả query. Nếu muốn chỉ phân tích đơn hàng từ 0 đến 5.000.000, hãy thêm `range` query/filter tương ứng ở cấp trên.
+`extended_bounds` requests generating buckets across the declared display range even if some buckets have no documents. It does not filter input documents and does not change query results. If you want to analyze only orders from 0 to 5,000,000, add a corresponding `range` query/filter at the top level.
 
-## 7. `date_histogram` aggregation: nhóm theo trục thời gian
+## 7. `date_histogram` Aggregation: Grouping Along Time
 
-`date_histogram` là lựa chọn phổ biến để xây dựng biểu đồ theo thời gian. Nó tạo bucket theo ngày, tuần, tháng, giờ hoặc một khoảng thời gian cố định.
+`date_histogram` is the standard choice for time-series charts. It creates buckets by day, week, month, hour, or fixed durations.
 
-Ví dụ đếm đơn hàng theo ngày địa phương:
+Example counting orders by local day:
 
 ~~~http
 GET /sales-aggregation-lab/_search
@@ -580,28 +580,28 @@ GET /sales-aggregation-lab/_search
 }
 ~~~
 
-Response có thể chứa `key` dạng epoch milliseconds và `key_as_string` theo format đã chọn. `doc_count` là số document có timestamp rơi vào bucket đó.
+Responses can contain `key` in epoch milliseconds and `key_as_string` in the chosen format. `doc_count` is the number of documents whose timestamp falls into that bucket.
 
-### 7.1. `calendar_interval` và `fixed_interval`
+### 7.1. `calendar_interval` and `fixed_interval`
 
-Đây là lựa chọn quan trọng nhất của date histogram.
+This is the most important choice in `date_histogram`.
 
-| Thuộc tính | `calendar_interval` | `fixed_interval` |
+| Property | `calendar_interval` | `fixed_interval` |
 |---|---|---|
-| Ý nghĩa | Đơn vị lịch | Khoảng thời gian cố định |
-| Ví dụ | `day`, `week`, `month`, `quarter`, `year` | `15m`, `1h`, `24h`, `7d` |
-| Ranh giới | Theo lịch và timezone | Theo duration cố định |
-| Tháng | Theo độ dài tháng thực tế | Không dùng fixed interval theo tháng |
-| Ngày ở timezone có DST | Có thể dài 23 hoặc 25 giờ | `24h` luôn là 24 giờ |
-| Phù hợp | Báo cáo theo ngày/tháng lịch | Telemetry, cửa sổ thời gian đều |
+| Meaning | Calendar unit | Fixed duration |
+| Examples | `day`, `week`, `month`, `quarter`, `year` | `15m`, `1h`, `24h`, `7d` |
+| Boundaries | Calendar- and time-zone-aware | Fixed duration |
+| Months | Follows actual month length | Do not use fixed interval for calendar months |
+| Days in DST time zones | May be 23 or 25 hours | `24h` is always 24 hours |
+| Best for | Daily/monthly calendar reports | Telemetry, uniform time windows |
 
-Chỉ khai báo một trong hai tham số `calendar_interval` hoặc `fixed_interval` trong cùng date histogram.
+Declare only one of `calendar_interval` or `fixed_interval` in the same `date_histogram`.
 
-Dùng `calendar_interval: "month"` khi báo cáo doanh thu từng tháng. Dùng `fixed_interval: "30d"` nếu thật sự cần cửa sổ duration 30 ngày. Hai cách không tương đương: tháng lịch có thể có 28, 29, 30 hoặc 31 ngày.
+Use `calendar_interval: "month"` for monthly revenue reports. Use `fixed_interval: "30d"` only when you genuinely want 30-day duration windows. The two are not equivalent: calendar months can have 28, 29, 30, or 31 days.
 
-Với timezone có daylight saving time, một ngày lịch có thể dài 23 hoặc 25 giờ. `calendar_interval: "day"` theo timezone sẽ đi theo ranh giới ngày địa phương; `fixed_interval: "24h"` vẫn là duration 24 giờ.
+In time zones with daylight saving time (DST), a calendar day can be 23 or 25 hours long. `calendar_interval: "day"` with a time zone follows local day boundaries; `fixed_interval: "24h"` remains a 24-hour duration.
 
-### 7.2. Ví dụ theo tháng
+### 7.2. Monthly Example
 
 ~~~http
 GET /sales-aggregation-lab/_search
@@ -637,9 +637,9 @@ GET /sales-aggregation-lab/_search
 }
 ~~~
 
-Mỗi bucket đại diện một tháng lịch theo timezone đã chọn. Metric `revenue` tính tổng tiền và `orders` đếm giá trị order ID trong tháng.
+Each bucket represents one calendar month in the chosen time zone. `revenue` sums monetary totals and `orders` counts order ID values in that month.
 
-### 7.3. Ví dụ theo giờ cố định
+### 7.3. Fixed Sub-Hourly Example
 
 ~~~http
 GET /sales-aggregation-lab/_search
@@ -657,13 +657,13 @@ GET /sales-aggregation-lab/_search
 }
 ~~~
 
-Dùng fixed interval cho telemetry hoặc biểu đồ cần các cửa sổ duration đều nhau như mỗi 15 phút, mỗi giờ hoặc mỗi 24 giờ.
+Use `fixed_interval` for telemetry or charts needing equal-duration windows such as every 15 minutes, every hour, or every 24 hours.
 
-## 8. Múi giờ và `offset` trong date histogram
+## 8. Time Zones and `offset` in Date Histograms
 
 ### 8.1. `time_zone`
 
-Timestamp trong Elasticsearch thường được lưu và xử lý dưới dạng UTC. Báo cáo theo ngày địa phương cần chỉ định timezone ở aggregation:
+Timestamps in Elasticsearch are normally stored and processed in UTC. Reports grouped by local day must specify `time_zone` in the aggregation:
 
 ~~~json
 {
@@ -675,13 +675,13 @@ Timestamp trong Elasticsearch thường được lưu và xử lý dưới dạn
 }
 ~~~
 
-Nếu bỏ `time_zone`, bucket được căn theo UTC. Điều đó có thể khiến đơn hàng lúc 01:00 ngày 2/11 tại Việt Nam được tính vào ngày 1/11 UTC, không đúng cách báo cáo mà người dùng địa phương mong đợi.
+If you omit `time_zone`, buckets align to UTC. An order placed at 01:00 on November 2 in Vietnam would then be counted in November 1 UTC, contrary to what local users expect.
 
-Timezone cũng ảnh hưởng việc làm tròn ngày/tuần/tháng. Nên dùng tên IANA như `Asia/Ho_Chi_Minh` khi có thể để biểu đạt quy tắc timezone rõ ràng.
+Time zones also affect day/week/month rounding. Prefer IANA names like `Asia/Ho_Chi_Minh` when possible to express time zone rules clearly.
 
-### 8.2. `offset`: ngày nghiệp vụ bắt đầu lúc khác nửa đêm
+### 8.2. `offset`: Business Days Starting Away from Midnight
 
-Một cửa hàng có thể định nghĩa ngày kinh doanh từ 06:00 sáng đến 05:59 sáng hôm sau. Có thể dịch ranh giới bucket bằng `offset`:
+A store might define a business day from 06:00 AM to 05:59 AM the next day. You can shift bucket boundaries using `offset`:
 
 ~~~http
 GET /sales-aggregation-lab/_search
@@ -701,11 +701,11 @@ GET /sales-aggregation-lab/_search
 }
 ~~~
 
-Offset được áp dụng vào ranh giới bucket sau khi xử lý timezone. Hãy kiểm thử các timestamp ngay trước và sau giờ cắt ngày để xác nhận cách phân nhóm phù hợp nghiệp vụ.
+`offset` is applied to bucket boundaries after time zone handling. Test timestamps immediately before and after the cutoff hour to confirm grouping matches business rules.
 
-### 8.3. `extended_bounds` và `hard_bounds`
+### 8.3. `extended_bounds` and `hard_bounds`
 
-Với dashboard, đôi khi cần hiển thị cả ngày không có đơn hàng:
+Dashboards sometimes need to display days with zero orders:
 
 ~~~http
 GET /sales-aggregation-lab/_search
@@ -728,32 +728,32 @@ GET /sales-aggregation-lab/_search
 }
 ~~~
 
-- `min_doc_count: 0` cho phép trả bucket rỗng.
-- `extended_bounds` mở rộng phạm vi bucket hiển thị đến mốc min/max ngay cả khi không có document ở những mốc đó.
-- `hard_bounds` có thể dùng để giới hạn các bucket được tạo trong một miền cứng, tránh tạo bucket ngoài khoảng quan tâm khi dữ liệu có timestamp xa bất thường.
+- `min_doc_count: 0` enables returning empty buckets.
+- `extended_bounds` expands generated buckets to the `min`/`max` marks even when no documents exist there.
+- `hard_bounds` can restrict generated buckets to a hard domain, avoiding out-of-range buckets when data has stray timestamps.
 
-`extended_bounds` không phải query filter. Nếu muốn loại document ngoài khoảng thời gian, hãy đặt `range` query/filter ở cấp trên. Chỉ dùng `hard_bounds` khi muốn giới hạn miền bucket; kiểm tra hỗ trợ và semantics của phiên bản Elasticsearch đang chạy trước khi đưa vào production.
+`extended_bounds` is not a query filter. To exclude documents outside a time range, place a `range` query/filter at the top level. Only use `hard_bounds` when you want to cap the bucket domain; verify support and semantics for your running Elasticsearch version before deploying to production.
 
-## 9. So sánh bốn loại aggregation
+## 9. Comparing the Four Aggregation Types
 
-| Loại | Field điển hình | Cách tạo bucket | Trường hợp dùng |
+| Type | Typical field | Bucket creation | Use cases |
 |---|---|---|---|
-| `range` | Numeric | Khoảng tùy ý do ứng dụng định nghĩa | Phân khúc giá, điểm, tuổi |
-| `date_range` | Date | Khoảng thời gian tùy ý | Giai đoạn chiến dịch, kỳ báo cáo |
-| `histogram` | Numeric | Khoảng đều theo interval | Phân bố giá, latency, kích thước |
-| `date_histogram` | Date | Bucket theo lịch hoặc duration cố định | Biểu đồ ngày, tuần, tháng, giờ |
+| `range` | Numeric | Arbitrary application-defined intervals | Price tiers, scores, ages |
+| `date_range` | Date | Arbitrary time intervals | Campaign phases, reporting periods |
+| `histogram` | Numeric | Equal intervals by `interval` | Price, latency, size distributions |
+| `date_histogram` | Date | Calendar or fixed-duration buckets | Daily, weekly, monthly, hourly charts |
 
-Câu hỏi chọn nhanh:
+Quick selection guide:
 
-- Có ngưỡng nghiệp vụ không đều? Chọn `range`/`date_range`.
-- Cần biểu đồ phân bố số theo các khoảng bằng nhau? Chọn `histogram`.
-- Cần chuỗi thời gian theo lịch hoặc duration? Chọn `date_histogram`.
+- Uneven business thresholds? Choose `range`/`date_range`.
+- Numeric distribution chart with equal-width intervals? Choose `histogram`.
+- Calendar or duration time series? Choose `date_histogram`.
 
-Không dùng `date_range` để thay thế date histogram nếu cần tạo hàng loạt bucket thời gian đều nhau. Ngược lại, không dùng date histogram khi nghiệp vụ có những giai đoạn tùy ý không đều như trước chiến dịch, trong chiến dịch và sau chiến dịch.
+Do not use `date_range` in place of `date_histogram` when generating many uniform time buckets. Conversely, do not force `date_histogram` when the business has irregular phases like pre-campaign, during-campaign, and post-campaign.
 
-## 10. Filter query, aggregation scope và `post_filter`
+## 10. Query Filters, Aggregation Scope, and `post_filter`
 
-Aggregation ở cấp Search API xử lý document phù hợp với query cấp trên. Ví dụ:
+Search API aggregations process documents matching the top-level query. Example:
 
 ~~~http
 GET /sales-aggregation-lab/_search
@@ -779,11 +779,11 @@ GET /sales-aggregation-lab/_search
 }
 ~~~
 
-Query filter `status=completed` và `category=audio` giới hạn cả hits lẫn document được aggregation xử lý. `size: 10` chỉ giới hạn số hit trả về, không giới hạn aggregation chỉ xử lý 10 document đó.
+The query filters `status=completed` and `category=audio` constrain both hits and the documents processed by aggregations. `size: 10` only caps returned hits, not the documents aggregated.
 
-### 10.1. `post_filter` chỉ lọc hits sau aggregation
+### 10.1. `post_filter` Filters Hits Only After Aggregations
 
-Với giao diện faceted search, có lúc muốn aggregation tính facet trên tập kết quả rộng hơn, trong khi hits chỉ hiển thị category người dùng đã chọn.
+In faceted search UIs, you sometimes want aggregations to compute facets over a broader result set while hits show only the category selected by the user.
 
 ~~~http
 GET /sales-aggregation-lab/_search
@@ -808,19 +808,19 @@ GET /sales-aggregation-lab/_search
 }
 ~~~
 
-Aggregation `categories` được tính trên các đơn completed trước `post_filter`. Hits cuối cùng mới bị giới hạn category audio. Nếu đưa category vào `query.bool.filter`, aggregation cũng chỉ thấy audio.
+The `categories` aggregation is computed over completed orders prior to `post_filter`. Only the final hits are narrowed to the `audio` category. If you move `category` into `query.bool.filter`, the aggregation will also see only `audio`.
 
-Không dùng `post_filter` để thực hiện authorization. Nếu aggregation hiển thị số liệu ngoài phạm vi quyền, việc chỉ lọc hits không bảo vệ được dữ liệu tổng hợp.
+Do not use `post_filter` to enforce authorization. If aggregations expose metrics outside authorized scope, filtering hits alone fails to protect aggregated data.
 
-### 10.2. `size: 0` khi chỉ cần aggregation
+### 10.2. `size: 0` When Only Aggregations Are Needed
 
-Nếu endpoint chỉ trả báo cáo, đặt `size: 0` để không lấy danh sách hits không cần thiết. Aggregation vẫn được tính trên toàn bộ document phù hợp với query, không phải trên số hit response.
+If an endpoint only returns reports, set `size: 0` to skip returning unnecessary hits. Aggregations still run over all documents matching the query, not over the response's hit count.
 
-## 11. Missing values, key và thứ tự bucket
+## 11. Missing Values, Keys, and Bucket Ordering
 
-### 11.1. Document thiếu field
+### 11.1. Documents Missing a Field
 
-Document không có giá trị ở field dùng cho aggregation thường không được đưa vào bucket dựa trên field đó. Có thể dùng tham số `missing` để thay giá trị mặc định:
+Documents lacking a value for the aggregation field are normally excluded from buckets on that field. You can use `missing` to supply a default value:
 
 ~~~json
 {
@@ -832,21 +832,21 @@ Document không có giá trị ở field dùng cho aggregation thường không 
 }
 ~~~
 
-Cẩn trọng với `missing: 0`: giá trị thay thế có thể làm thay đổi thống kê và gộp document thiếu dữ liệu vào bucket zero. Chỉ dùng nếu nghiệp vụ xác nhận “không có giá trị” có thể được hiểu là 0. Nếu thiếu khác với 0, nên theo dõi riêng bằng `missing` aggregation hoặc filter/exists phù hợp.
+Be careful with `missing: 0`: substitution alters statistics and merges missing-data documents into the zero bucket. Use it only when the business confirms "no value" means 0. If missing differs from 0, track it separately with a `missing` aggregation or an `exists` filter.
 
 ### 11.2. `keyed`
 
-`keyed: true` trả bucket dưới dạng object theo key thay vì array. Dùng key tự đặt cho range/date_range khi cần tên nghiệp vụ ổn định. Với histogram/date_histogram, key thường là giá trị bucket (ví dụ epoch millis cho date histogram), còn `key_as_string` cung cấp biểu diễn đã format.
+`keyed: true` returns buckets as a key-indexed object instead of an array. Use custom keys for `range`/`date_range` when stable business names are needed. For `histogram`/`date_histogram`, the key is typically the bucket value (such as epoch millis for `date_histogram`), while `key_as_string` provides the formatted string representation.
 
-### 11.3. Thứ tự bucket
+### 11.3. Bucket Ordering
 
-Với `range` và `date_range`, bucket được trả theo thứ tự các khoảng đã khai báo trong mảng `ranges`; hãy khai báo khoảng theo đúng thứ tự muốn hiển thị. Với `histogram` và `date_histogram`, bucket thường được trả theo key số hoặc thời gian tăng dần.
+For `range` and `date_range`, buckets are returned in the order declared in the `ranges` array; declare ranges in the exact display order you want. For `histogram` and `date_histogram`, buckets are typically returned in ascending numeric or chronological key order.
 
-Nếu ứng dụng cần sắp xếp lại các nhóm theo `doc_count` hoặc metric, có thể xử lý thứ tự ở tầng ứng dụng sau khi nhận số bucket nhỏ. Với pipeline aggregation như `bucket_sort`, kiểm tra loại parent aggregation và semantics của phiên bản trước khi dùng; đừng thêm thuộc tính `order` vào một bucket aggregation nếu API của loại đó không hỗ trợ.
+If the application needs to re-sort groups by `doc_count` or a metric, sort in the application layer when the bucket count is small. For pipeline aggregations like `bucket_sort`, verify parent aggregation compatibility and version semantics before use; do not add an `order` property to a bucket aggregation type whose API does not support it.
 
-## 12. Kết hợp nhiều cấp bucket và metric
+## 12. Combining Multiple Bucket and Metric Levels
 
-Aggregation có thể lồng nhiều tầng. Ví dụ nhóm doanh thu theo tháng, rồi theo category, sau đó tính tổng tiền và số đơn:
+Aggregations can be nested across multiple levels. Example grouping revenue by month, then by category, then computing total revenue and order counts:
 
 ~~~http
 GET /sales-aggregation-lab/_search
@@ -890,7 +890,7 @@ GET /sales-aggregation-lab/_search
 }
 ~~~
 
-Cấu trúc kết quả có dạng:
+The result structure looks like:
 
 ~~~text
 months
@@ -906,13 +906,13 @@ months
   └── ...
 ~~~
 
-Mỗi tầng có `doc_count` riêng. Ở tầng category, `doc_count` là số document thuộc category trong tháng đó. `revenue` và `average_order_value` được tính trên chính tập document của bucket category đó.
+Each level has its own `doc_count`. At the category level, `doc_count` is the number of documents in that category during that month. `revenue` and `average_order_value` are computed over the exact document set of that category bucket.
 
-Nếu cần nhiều bucket ở cardinality rất cao, cân nhắc composite aggregation để paginate qua bucket thay vì đặt `terms.size` cực lớn. `terms` phù hợp top buckets; composite phù hợp duyệt bucket theo trang có `after_key`.
+If you need many buckets on very high-cardinality fields, consider a `composite` aggregation to paginate buckets instead of setting a massive `terms.size`. `terms` fits top buckets; `composite` fits paginated traversal with `after_key`.
 
-## 13. Kiểm tra và diễn giải kết quả
+## 13. Verifying and Interpreting Results
 
-### 13.1. Chạy thử một query đầy đủ
+### 13.1. Running a Complete Query
 
 ~~~http
 GET /sales-aggregation-lab/_search
@@ -964,43 +964,43 @@ GET /sales-aggregation-lab/_search
 }
 ~~~
 
-Query này trả hai nhóm tổng hợp độc lập trên cùng tập đơn completed:
+This query returns two independent aggregation branches over the same set of completed orders:
 
-- `value_ranges`: phân khúc theo giá trị đơn hàng.
-- `daily_orders`: phân bố theo ngày địa phương, có bucket rỗng trong miền hiển thị.
+- `value_ranges`: segmentation by order value.
+- `daily_orders`: distribution by local day, including empty buckets across the display range.
 
-### 13.2. Đọc response
+### 13.2. Reading the Response
 
-Khi kiểm tra response, chú ý:
+When inspecting responses, pay attention to:
 
-- `aggregations.<name>.buckets`: danh sách hoặc object bucket.
-- `key`: khóa bucket.
-- `key_as_string`: biểu diễn ngày đã format, nếu có.
-- `from`/`to`: biên range được trả về khi áp dụng.
-- `doc_count`: số document thuộc bucket.
-- `value`: kết quả metric như `sum`, `avg`, `min`, `max`.
-- `value_as_string`: biểu diễn format của metric nếu cấu hình.
-- Bucket có `doc_count: 0`: không có document nhưng được trả do cấu hình empty bucket/bounds.
+- `aggregations.<name>.buckets`: list or object of buckets.
+- `key`: bucket key.
+- `key_as_string`: formatted date representation, if present.
+- `from`/`to`: returned range bounds when applicable.
+- `doc_count`: number of documents in the bucket.
+- `value`: metric result such as `sum`, `avg`, `min`, or `max`.
+- `value_as_string`: formatted metric representation if configured.
+- Buckets with `doc_count: 0`: have no documents but are returned due to empty bucket/bounds settings.
 
-Không diễn giải `doc_count` là tổng tiền. Muốn tổng tiền phải dùng `sum` trên field tiền; muốn giá trị trung bình dùng `avg`.
+Never interpret `doc_count` as total money. For total money, use `sum` on the monetary field; for average value, use `avg`.
 
-### 13.3. Kiểm tra mốc thời gian sát biên
+### 13.3. Testing Boundary Timestamps
 
-Để phát hiện lỗi timezone và offset, tạo các document ở các thời điểm:
+To catch time zone and offset bugs, create documents at these timestamps:
 
-- Ngay trước nửa đêm UTC.
-- Ngay sau nửa đêm UTC.
-- Ngay trước nửa đêm tại `Asia/Ho_Chi_Minh`.
-- Ngay sau giờ bắt đầu ngày nghiệp vụ (ví dụ 06:00).
-- Đúng mốc `from` và đúng mốc `to`.
+- Just before UTC midnight.
+- Just after UTC midnight.
+- Just before midnight in `Asia/Ho_Chi_Minh`.
+- Just after the business day start time (e.g., 06:00).
+- Exactly on `from` and exactly on `to`.
 
-Kiểm tra chúng rơi vào bucket nào. Một sai lệch timezone có thể làm doanh thu chuyển sang ngày hoặc tháng khác dù tổng doanh thu không đổi.
+Verify which bucket each falls into. A time zone mistake can shift revenue into another day or month even though total revenue remains unchanged.
 
-## 14. Java và Spring Boot
+## 14. Java and Spring Boot
 
-### 14.1. Tạo request aggregation bằng Java và Jackson
+### 14.1. Building Aggregation Requests with Java and Jackson
 
-Khi cần giữ JSON Query DSL rõ ràng và tránh phụ thuộc vào overload builder thay đổi giữa các phiên bản client, có thể xây dựng request body bằng `Map` rồi serialize bằng Jackson. Ví dụ dùng Java 17 và Java HttpClient:
+When you want to keep JSON Query DSL explicit and avoid depending on client builder overloads that change across versions, you can build the request body using `Map` and serialize with Jackson. Example using Java 17 and Java `HttpClient`:
 
 ~~~java
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -1072,11 +1072,11 @@ public class SalesAggregationClient {
 }
 ~~~
 
-Jackson chịu trách nhiệm serialize chuỗi, số và object thành JSON hợp lệ. Production cần cấu hình TLS, timeout, credential từ secret manager, xử lý lỗi, metrics và giới hạn quyền đọc index.
+Jackson handles serializing strings, numbers, and objects into valid JSON. Production requires TLS, timeouts, credentials from a secret manager, error handling, metrics, and scoped index read permissions.
 
-### 14.2. Đọc bucket từ response
+### 14.2. Reading Buckets from the Response
 
-Có thể parse response bằng Jackson `JsonNode`:
+You can parse the response with Jackson `JsonNode`:
 
 ~~~java
 JsonNode root = objectMapper.readTree(responseBody);
@@ -1089,13 +1089,13 @@ JsonNode medium = buckets.path("500k_to_2m");
 long orderCount = medium.path("doc_count").asLong();
 ~~~
 
-Với `keyed: true`, `buckets` là object nên có thể truy cập theo key. Nếu bỏ `keyed`, buckets là array và cần duyệt phần tử hoặc ánh xạ theo `key`.
+With `keyed: true`, `buckets` is an object so you can access entries by key. Without `keyed`, `buckets` is an array and you iterate elements or map by `key`.
 
-Đối với `date_histogram`, đọc `key_as_string` để hiển thị ngày và `doc_count`/metric để vẽ biểu đồ. Không tự format epoch millis bằng timezone mặc định của server; dùng timezone nghiệp vụ đã thống nhất.
+For `date_histogram`, read `key_as_string` to display dates and `doc_count`/metrics to plot charts. Do not format epoch millis using the server's default time zone; use the agreed business time zone.
 
 ### 14.3. Spring Data Elasticsearch
 
-Spring Data Elasticsearch hỗ trợ aggregation thông qua `NativeQuery` và `ElasticsearchOperations`. Cấu trúc tổng quát:
+Spring Data Elasticsearch supports aggregations via `NativeQuery` and `ElasticsearchOperations`. General structure:
 
 ~~~java
 import co.elastic.clients.elasticsearch._types.FieldValue;
@@ -1124,122 +1124,122 @@ SearchHits<OrderDocument> result =
     operations.search(query, OrderDocument.class);
 ~~~
 
-Đây là cấu trúc minh họa theo Java API của Spring Data/Elasticsearch client; tên builder, enum interval và cách lấy aggregation response có thể khác theo phiên bản. Kiểm tra dependency thực tế và tài liệu đúng version trước khi sao chép vào dự án. Nếu cần kiểm soát đầy đủ aggregation DSL hoặc response bucket, có thể dùng Elasticsearch Java API Client trực tiếp.
+This illustrates the Java API structure of Spring Data/Elasticsearch clients; builder names, interval enums, and how aggregation responses are retrieved can differ by version. Check your project's actual dependency and version documentation before copying into production code. When full control over aggregation DSL or response buckets is required, use the Elasticsearch Java API Client directly.
 
-## 15. Hiệu năng và vận hành aggregation
+## 15. Aggregation Performance and Operations
 
-Aggregation xử lý tập document phù hợp với query, không chỉ các hit được trả trong `size`. Vì vậy, `size: 0` giảm payload hits nhưng không làm aggregation miễn phí.
+Aggregations process all documents matching the query, not just the hits returned by `size`. Therefore, `size: 0` shrinks the hits payload but does not make aggregations free.
 
-### 15.1. Chọn field có mapping phù hợp
+### 15.1. Choose Fields with Proper Mappings
 
-- Dùng `keyword` cho category, status, brand và mã cần nhóm chính xác.
-- Dùng numeric field cho range/histogram.
-- Dùng `date` cho date_range/date_histogram.
-- Không chạy aggregation trực tiếp trên `text` nếu mục tiêu là nhóm giá trị nguyên văn; dùng subfield `keyword` thích hợp.
+- Use `keyword` for category, status, brand, and codes requiring exact grouping.
+- Use numeric fields for `range`/`histogram`.
+- Use `date` for `date_range`/`date_histogram`.
+- Do not run aggregations directly on `text` when grouping verbatim values; use an appropriate `keyword` subfield.
 
-Doc values hỗ trợ truy cập dữ liệu cho nhiều aggregation. Field mapping sai có thể khiến aggregation không hoạt động hoặc buộc ứng dụng phải sửa lại schema/index.
+Doc values support efficient data access for many aggregations. Incorrect field mappings can cause aggregations to fail or force schema/index redesign.
 
-### 15.2. Giữ số bucket trong giới hạn hợp lý
+### 15.2. Keep Bucket Counts Within Reasonable Limits
 
-- Histogram interval quá nhỏ tạo nhiều bucket.
-- Date histogram theo giây trên khoảng nhiều năm có thể tạo số bucket rất lớn.
-- Lồng nhiều tầng bucket có thể làm số bucket tăng theo cấp số nhân.
-- `terms.size` lớn hoặc cardinality cao có thể tiêu tốn memory.
-- Nếu cần duyệt nhiều bucket, xem xét composite aggregation với `after_key`.
+- Too small a histogram `interval` creates too many buckets.
+- A per-second `date_histogram` over several years can produce an enormous number of buckets.
+- Nesting multiple bucket levels can grow bucket counts exponentially.
+- Large `terms.size` or high cardinality can consume significant memory.
+- If you need to traverse many buckets, consider `composite` aggregation with `after_key`.
 
-Chọn granularity theo mục tiêu dashboard. Biểu đồ doanh thu năm thường không cần bucket mỗi giây; biểu đồ latency vài phút có thể cần bucket nhỏ hơn.
+Choose granularity to match dashboard needs. A yearly revenue chart does not need per-second buckets; a few-minute latency chart may need finer buckets.
 
-### 15.3. Filter sớm theo phạm vi nghiệp vụ
+### 15.3. Filter Early by Business Scope
 
-Đặt query/filter giới hạn tenant, trạng thái, category và khoảng thời gian ở cấp trên để aggregation chỉ xử lý tập document cần thiết. Không dùng `post_filter` nếu muốn nó giới hạn cả aggregation; `post_filter` chỉ tác động hits sau aggregation.
+Place top-level queries/filters restricting tenant, status, category, and time range so aggregations process only necessary documents. Do not use `post_filter` if you intend to constrain aggregations too; `post_filter` affects only hits after aggregations.
 
-Điều kiện tenant/authorization phải được backend xác định từ danh tính đã xác thực, không tin trực tiếp giá trị filter do client gửi.
+Tenant and authorization conditions must be determined by the backend from authenticated identity, never trusting filter values sent by the client directly.
 
-### 15.4. Theo dõi và đo
+### 15.4. Monitor and Measure
 
-Theo dõi:
+Track:
 
 - Search latency P50/P95/P99.
-- CPU, heap và GC trên data node.
+- CPU, heap, and GC on data nodes.
 - Search thread pool queue/rejections.
-- Số bucket và độ sâu aggregation.
-- Shard failures và timeout.
-- Kích thước response.
-- Tần suất query có `terms` cardinality cao hoặc histogram granularity quá nhỏ.
+- Bucket counts and aggregation nesting depth.
+- Shard failures and timeouts.
+- Response payload sizes.
+- Frequency of queries with high-cardinality `terms` or overly fine histogram granularity.
 
-Dùng Profile API có kiểm soát để điều tra query tốn thời gian; profiling có overhead và không thay thế benchmark dưới tải đại diện.
+Use the Profile API selectively to investigate slow queries; profiling adds overhead and does not replace benchmarking under representative load.
 
-## 16. Lỗi thường gặp và cách khắc phục
+## 16. Common Pitfalls and Remedies
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Remedy |
 |---|---|---|
-| Nghĩ `to` là inclusive | Document đúng tại ngưỡng bị đếm hai lần hoặc bỏ sót | Nhớ `from` inclusive, `to` exclusive |
-| Range có khoảng trống ngoài ý muốn | Một số document không thuộc bucket nào | Kiểm tra toàn bộ miền giá trị và biên |
-| Range chồng lấn ngoài ý muốn | Tổng doc_count lớn hơn số document duy nhất | Kiểm tra các cặp `from`/`to` |
-| Dùng `range` cho ngày nhưng bỏ timezone | Mốc báo cáo lệch ngày địa phương | Dùng `date_range` và timezone rõ ràng |
-| Nhầm `calendar_interval: month` với `fixed_interval: 30d` | Bucket không trùng tháng lịch | Chọn theo định nghĩa thời gian |
-| Dùng `24h` để biểu diễn ngày lịch ở timezone có DST | Ranh giới ngày có thể lệch | Dùng `calendar_interval: day` |
-| Chỉ đặt `min_doc_count: 0` và mong có bucket ngoài miền dữ liệu | Dashboard thiếu ngày/giá trị không có hit ở biên | Dùng `extended_bounds` |
-| Nghĩ `extended_bounds` lọc document | Bucket chứa dữ liệu ngoài phạm vi nghiệp vụ | Thêm range query/filter cấp trên |
-| Dùng `missing: 0` cho dữ liệu không xác định | Trộn giá trị thiếu với giá trị 0 thật | Chỉ thay missing khi đúng ngữ nghĩa |
-| Dùng `doc_count` như doanh thu | Số đơn bị hiểu nhầm thành tổng tiền | Thêm metric `sum` |
-| Aggregate trên field `text` | Lỗi fielddata hoặc nhóm không đúng | Dùng `keyword` subfield |
-| Đặt `size: 0` rồi nghĩ aggregation chỉ xử lý 0 document | Không hiểu scope aggregation | `size` chỉ giới hạn hits response |
-| Đưa filter vào `post_filter` nhưng muốn giới hạn aggregation | Facet vẫn thấy document rộng hơn | Đưa điều kiện vào query/filter |
-| Tạo histogram interval quá nhỏ | Quá nhiều bucket và tăng latency | Chọn interval theo granularity |
-| Lồng quá nhiều bucket aggregation | Tăng memory và số bucket | Giảm tầng hoặc dùng composite |
-| Không xử lý timeout/shard failure | Báo cáo có thể thiếu dữ liệu | Kiểm tra `timed_out` và `_shards.failed` |
+| Thinking `to` is inclusive | Boundary documents double-counted or skipped | Remember `from` inclusive, `to` exclusive |
+| Unintended gaps in ranges | Some documents belong to no bucket | Check full value domain and boundaries |
+| Unintended overlapping ranges | Sum of `doc_count` exceeds unique document count | Verify `from`/`to` pairs |
+| Using `range` on dates without time zone | Report boundaries shifted from local day | Use `date_range` and an explicit time zone |
+| Confusing `calendar_interval: month` with `fixed_interval: 30d` | Buckets do not match calendar months | Choose based on time semantics |
+| Using `24h` to represent calendar days in DST time zones | Day boundaries drift | Use `calendar_interval: day` |
+| Setting only `min_doc_count: 0` and expecting out-of-data-range buckets | Dashboard lacks leading/trailing empty days/values | Use `extended_bounds` |
+| Thinking `extended_bounds` filters documents | Buckets contain data outside business scope | Add a top-level `range` query/filter |
+| Using `missing: 0` for unknown data | Mixes missing values with genuine zeros | Substitute missing only when semantically valid |
+| Treating `doc_count` as revenue | Order count mistaken for monetary total | Add a `sum` metric |
+| Aggregating on a `text` field | Fielddata error or incorrect grouping | Use a `keyword` subfield |
+| Setting `size: 0` and assuming aggregations process 0 documents | Misunderstanding aggregation scope | `size` only limits returned hits |
+| Putting a filter in `post_filter` when intending to restrict aggregations | Facets still see the broader document set | Move condition into query/filter |
+| Choosing too small a histogram interval | Excessive buckets and higher latency | Match interval to required granularity |
+| Nesting too many bucket aggregations | Increased memory and bucket count | Reduce depth or use `composite` |
+| Ignoring timeouts/shard failures | Reports may omit data | Inspect `timed_out` and `_shards.failed` |
 
-## 17. Bài tập thực hành
+## 17. Practice Exercises
 
-### Bài 1 — Phân khúc giá trị đơn hàng
+### Exercise 1 — Order Value Segmentation
 
-Tạo `range` aggregation với bốn khoảng: dưới 500.000, 500.000–1.000.000, 1.000.000–2.000.000 và từ 2.000.000 trở lên. Kiểm tra document đúng tại từng ngưỡng và giải thích quy ước biên.
+Create a `range` aggregation with four ranges: under 500,000, 500,000–1,000,000, 1,000,000–2,000,000, and 2,000,000 and above. Test documents sitting exactly on each boundary and explain the boundary convention.
 
-### Bài 2 — Khoảng ngày theo chiến dịch
+### Exercise 2 — Campaign Date Ranges
 
-Dùng `date_range` chia đơn hàng thành trước chiến dịch, trong chiến dịch và sau chiến dịch. Chọn timezone Việt Nam, lồng `sum(total_minor)` và `value_count(order_id)`.
+Use `date_range` to split orders into pre-campaign, during-campaign, and post-campaign. Select the Vietnam time zone and nest `sum(total_minor)` and `value_count(order_id)`.
 
-### Bài 3 — Histogram và offset
+### Exercise 3 — Histogram and Offset
 
-Tạo `histogram` `total_minor` với interval 500.000. Thử offset 0 và 250.000. So sánh bucket key và số document trong từng bucket.
+Create a `histogram` on `total_minor` with interval 500,000. Test offsets 0 and 250,000. Compare bucket keys and document counts in each bucket.
 
-### Bài 4 — Empty buckets
+### Exercise 4 — Empty Buckets
 
-Tạo histogram với `min_doc_count: 0` và `extended_bounds`. Sau đó bỏ từng tham số để quan sát bucket rỗng biến mất như thế nào. Xác nhận extended bounds không lọc document.
+Create a histogram with `min_doc_count: 0` and `extended_bounds`. Then remove each parameter one at a time to observe how empty buckets disappear. Verify that `extended_bounds` does not filter documents.
 
-### Bài 5 — Doanh thu theo ngày và tháng
+### Exercise 5 — Daily and Monthly Revenue
 
-Viết hai date histogram: một dùng `calendar_interval: day`, một dùng `calendar_interval: month`. Lồng sum doanh thu và đếm đơn. So sánh bucket khi qua ranh giới tháng.
+Write two date histograms: one with `calendar_interval: day` and one with `calendar_interval: month`. Nest `sum` of revenue and order counts. Compare buckets across month boundaries.
 
-### Bài 6 — Calendar vs fixed interval
+### Exercise 6 — Calendar vs. Fixed Interval
 
-Chạy `calendar_interval: day` và `fixed_interval: 24h` trên timezone có daylight saving time. Giải thích vì sao ngày lịch có thể không bằng duration 24 giờ.
+Run `calendar_interval: day` and `fixed_interval: 24h` in a time zone with daylight saving time. Explain why a calendar day may not equal a 24-hour duration.
 
-### Bài 7 — Ngày kinh doanh bắt đầu lúc 06:00
+### Exercise 7 — Business Day Starting at 06:00
 
-Dùng `time_zone: Asia/Ho_Chi_Minh` và `offset: +6h`. Tạo document ở 05:59, 06:00 và 06:01 để xác minh ranh giới ngày nghiệp vụ.
+Use `time_zone: Asia/Ho_Chi_Minh` and `offset: +6h`. Create documents at 05:59, 06:00, and 06:01 to verify the business day boundary.
 
-### Bài 8 — Query filter và post_filter
+### Exercise 8 — Query Filter and post_filter
 
-Tạo aggregation category cho đơn completed. So sánh đưa category vào `bool.filter` với `post_filter`. Giải thích tại sao số bucket khác nhau nhưng hits cuối có thể giống nhau.
+Build a category aggregation for completed orders. Compare putting `category` in `bool.filter` vs. `post_filter`. Explain why bucket counts differ even when the final hits may be identical.
 
-### Bài 9 — Tích hợp Java/Spring
+### Exercise 9 — Java/Spring Integration
 
-Xây dựng endpoint báo cáo doanh thu theo ngày và phân khúc giá. Dùng Jackson/Java API Client hoặc Spring Data, parse bucket key, xử lý bucket rỗng, timeout và shard failures. Không lấy timezone mặc định của máy chủ làm timezone báo cáo.
+Build an endpoint reporting daily revenue and price segments. Using Jackson/Java API Client or Spring Data, parse bucket keys and handle empty buckets, timeouts, and shard failures. Do not rely on the server's default time zone as the reporting time zone.
 
-## 18. Kiến thức cần ghi nhớ
+## 18. Key Takeaways
 
-- `range` chia giá trị số theo các khoảng tùy chỉnh; `date_range` chia ngày tháng theo các giai đoạn tùy chỉnh.
-- `histogram` tạo bucket số có độ rộng đều; `date_histogram` tạo bucket thời gian theo lịch hoặc duration cố định.
-- Quy ước biên là **`from` inclusive, `to` exclusive**. Range có thể chồng lấn hoặc có khoảng trống nếu cấu hình như vậy.
-- `interval` của histogram là số dương; `offset` dịch ranh giới bucket.
-- `calendar_interval` theo lịch; `fixed_interval` theo duration. Tháng lịch không tương đương 30 ngày và ngày lịch có thể không bằng 24 giờ trong timezone có DST.
-- `time_zone` quyết định cách căn bucket theo giờ địa phương; dùng timezone nghiệp vụ rõ ràng.
-- `min_doc_count: 0` cho phép bucket rỗng; `extended_bounds` mở rộng miền bucket hiển thị và không lọc document.
-- `doc_count` đếm document; dùng `sum`, `avg`, `value_count` hoặc metric phù hợp để tính chỉ số nghiệp vụ.
-- Query cấp trên giới hạn cả hits và aggregation; `post_filter` chỉ lọc hits sau aggregation.
-- Dùng field numeric/date/keyword có mapping phù hợp; kiểm soát số bucket, độ sâu lồng và cardinality.
-- Đọc bucket key, `key_as_string`, `doc_count` và metric đúng ngữ nghĩa; kiểm tra timeout và shard failures trước khi công bố báo cáo.
+- `range` partitions numeric values into custom intervals; `date_range` partitions dates into custom periods.
+- `histogram` creates equal-width numeric buckets; `date_histogram` creates calendar or fixed-duration time buckets.
+- The boundary convention is **`from` inclusive, `to` exclusive**. Ranges can overlap or have gaps if configured that way.
+- Histogram `interval` is a positive number; `offset` shifts bucket boundaries.
+- `calendar_interval` follows the calendar; `fixed_interval` follows fixed durations. A calendar month is not equivalent to 30 days, and a calendar day may not equal 24 hours in DST time zones.
+- `time_zone` controls how buckets align to local time; use an explicit business time zone.
+- `min_doc_count: 0` enables empty buckets; `extended_bounds` extends displayed bucket bounds and does not filter documents.
+- `doc_count` counts documents; use `sum`, `avg`, `value_count`, or an appropriate metric to compute business KPIs.
+- Top-level queries constrain both hits and aggregations; `post_filter` filters only hits after aggregations.
+- Use properly mapped numeric/date/`keyword` fields; control bucket count, nesting depth, and cardinality.
+- Read bucket `key`, `key_as_string`, `doc_count`, and metrics according to their true semantics; check timeouts and shard failures before publishing reports.
 
-Trong ứng dụng Elasticsearch Java/Spring, bốn bucket aggregation này là nền tảng cho báo cáo phân khúc và chuỗi thời gian. Chọn bucket theo ngữ nghĩa nghiệp vụ, xác định rõ biên và timezone, rồi kiểm thử các giá trị sát ranh giới để báo cáo nhất quán.
+In Java/Spring Elasticsearch applications, these four bucket aggregations form the foundation for segmentation and time-series reporting. Choose buckets based on business semantics, define boundaries and time zones clearly, and test boundary values to ensure consistent reports.

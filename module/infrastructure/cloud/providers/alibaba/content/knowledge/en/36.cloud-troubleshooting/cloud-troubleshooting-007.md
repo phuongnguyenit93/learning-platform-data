@@ -1,29 +1,29 @@
-# Java SDK gặp throttling, timeout hoặc lỗi endpoint trên Alibaba Cloud
+# Java SDK Experiencing Throttling, Timeouts, or Endpoint Errors on Alibaba Cloud
 
-## 1. Bối cảnh: cùng một lệnh API nhưng ba kiểu lỗi rất khác nhau
+## 1. Context: One API Call, Three Very Different Failure Modes
 
-Trong module **CLOUD_PROVIDERS_ALIBABA**, người học xây dựng và vận hành ứng dụng trên Alibaba Cloud, từ tài khoản, phân quyền, VPC, ECS, OSS và cơ sở dữ liệu đến container, serverless, tích hợp sự kiện, bảo mật, giám sát và chi phí. Khi ứng dụng Spring Boot dùng **Alibaba Cloud Java SDK** để gọi ECS, OSS, RDS hoặc dịch vụ khác, một lỗi có vẻ giống nhau ở giao diện người dùng có thể xuất phát từ ba tầng hoàn toàn khác:
+In the **CLOUD_PROVIDERS_ALIBABA** module, learners build and operate applications on Alibaba Cloud, spanning accounts, authorization, VPC, ECS, OSS, and databases through containers, serverless, event integration, security, monitoring, and cost. When a Spring Boot app uses the **Alibaba Cloud Java SDK** to call ECS, OSS, RDS, or other services, errors that look alike in the UI can originate from three completely distinct layers:
 
-1. **Throttling:** API đã nhận đủ lưu lượng trong phạm vi giới hạn; nhà cung cấp từ chối hoặc yêu cầu giảm tần suất.
-2. **Timeout:** client không hoàn tất một giai đoạn mạng hay chờ phản hồi trong thời gian được cấu hình; chưa chắc server chưa thực hiện thao tác.
-3. **Endpoint error:** gọi nhầm service/region/địa chỉ mạng, DNS hoặc đường kết nối không hỗ trợ; yêu cầu có thể chưa tới API đích.
+1. **Throttling:** the API received too much traffic within its rate window; the provider rejects requests or asks the caller to slow down.
+2. **Timeout:** the client did not finish a network phase or receive a response within its configured window; the server may still have executed the operation.
+3. **Endpoint error:** calling the wrong service, region, network address, DNS, or unsupported connectivity path; requests might never reach the target API.
 
-Ví dụ, một ứng dụng Java tạo ECS cho các môi trường thực hành. Giờ cao điểm, 30 worker cùng gọi **RunInstances**. Một phần yêu cầu trả **Throttling**, một phần **Read timed out**, trong khi một nhóm Pod ACK nhận **InvalidOperation.NotSupportedEndpoint**. Tăng mọi timeout lên 60 giây hay retry mọi exception không giải quyết được cả ba vấn đề, thậm chí còn tạo chi phí và instance trùng.
+For example, a Java app provisions ECS instances for lab environments. At peak load, 30 workers concurrently call **RunInstances**. Some calls return **Throttling**, some throw **Read timed out**, while a group of ACK Pods throws **InvalidOperation.NotSupportedEndpoint**. Raising every timeout to 60 seconds or retrying every exception fixes none of these three—and can incur extra cost and duplicate instances.
 
-Mục tiêu sau bài học:
+After this lesson, learners can:
 
-- Đọc được **error code, HTTP status, RequestId, exception chain** mà không lộ credential.
-- Phân biệt giới hạn tốc độ API với quota tài nguyên, lỗi quyền và lỗi dịch vụ tạm thời.
-- Cấu hình **connectTimeout, readTimeout, RuntimeOptions, retry** đúng cho Java SDK V2.
-- Xác minh **endpoint, region, VPC/public network, DNS, TLS, proxy và routing**.
-- Thiết kế **rate limiting, exponential backoff, jitter, idempotency** và deadline tổng.
-- Tạo runbook, dashboard, test lỗi và phương án escalation có thể tái lập.
+- Read **error codes, HTTP status, RequestId, and exception chains** without exposing credentials.
+- Separate API rate limits from resource quotas, permission errors, and transient service errors.
+- Properly configure **`connectTimeout`, `readTimeout`, `RuntimeOptions`, and retries** for Java SDK V2.
+- Verify **endpoints, regions, VPC/public networking, DNS, TLS, proxies, and routing**.
+- Design **rate limiting, exponential backoff, jitter, idempotency**, and overall deadlines.
+- Build reproducible runbooks, dashboards, fault tests, and escalation procedures.
 
-Ví dụ code tập trung vào **Alibaba Cloud SDK V2.0 for Java** với hệ sinh thái **Tea / Darabonba OpenAPI**. Không áp dụng nguyên xi tên class và cách cấu hình cho **Classic Java SDK V1** hoặc **Java asynchronous SDK** mới; mỗi dòng SDK có API, default và exception model riêng. Luôn đối chiếu Maven coordinates, phiên bản và API operation của service thực tế.
+Code examples focus on **Alibaba Cloud SDK V2.0 for Java** using the **Tea / Darabonba OpenAPI** ecosystem. Do not copy class names or settings verbatim onto **Classic Java SDK V1** or the newer **Java asynchronous SDK**; each SDK generation has its own APIs, defaults, and exception model. Always check Maven coordinates, versions, and operations for the target service.
 
-## 2. Bản đồ tầng lỗi trước khi sửa cấu hình
+## 2. Failure Layer Map Before Editing Configs
 
-### 2.1. Hành trình một lần gọi OpenAPI
+### 2.1. Journey of an OpenAPI Call
 
 ~~~mermaid
 flowchart LR
@@ -38,36 +38,36 @@ flowchart LR
     I --> B
 ~~~
 
-Mỗi tầng có thể làm lời gọi thất bại:
+Every layer can fail:
 
-| Tầng | Triệu chứng | Câu hỏi đầu tiên |
+| Layer | Symptom | First Question |
 | --- | --- | --- |
-| Dependency/SDK | NoSuchMethodError, ClassNotFoundException | Có trộn SDK V1, V2 hoặc lệch phiên bản Tea? |
-| Credential | CredentialException, token hết hạn | SDK lấy danh tính từ nguồn nào? |
-| Region/endpoint | Host sai, API not found, NotSupportedEndpoint | Đúng product, region, public/VPC endpoint chưa? |
-| DNS | UnknownHostException | Pod/ECS phân giải được hostname không? |
-| TCP/routing | Connect timed out, No route to host | Có egress/NAT/security group/ACL/network policy? |
-| TLS/proxy | SSLHandshakeException, certificate error | Truststore, hostname, CA, proxy interception đúng không? |
-| API gateway/service | Throttling, 400, 403, 404, 5xx | Error code và RequestId cụ thể là gì? |
-| Ứng dụng | Chờ thread pool, retry storm, sai request params | Có quá nhiều call, hết connection hoặc deadline? |
+| Dependency/SDK | `NoSuchMethodError`, `ClassNotFoundException` | Are SDK V1 and V2 mixed, or are Tea versions skewed? |
+| Credential | `CredentialException`, expired token | Which provider supplies the SDK identity? |
+| Region/endpoint | Wrong host, API not found, `NotSupportedEndpoint` | Right product, region, and public/VPC endpoint? |
+| DNS | `UnknownHostException` | Can the Pod/ECS resolve the hostname? |
+| TCP/routing | Connect timed out, No route to host | Egress/NAT/security group/ACL/network policy blockers? |
+| TLS/proxy | `SSLHandshakeException`, certificate error | Truststore, hostname, CA, or proxy interception issue? |
+| API gateway/service | Throttling, 400, 403, 404, 5xx | Exact error code and RequestId? |
+| Application | Thread pool wait, retry storm, invalid params | Too many calls, pool exhaustion, or exceeded deadline? |
 
-**Không suy nguyên nhân chỉ từ HTTP status.** Một lỗi 404 có thể là resource không tồn tại, API operation không đúng hoặc endpoint/region sai. Một HTTP 403 có thể là thiếu RAM permission hoặc policy sản phẩm; không nhất thiết lỗi mạng. Với request chưa nhận được response, thường chưa có RequestId đáng tin từ server.
+**Never infer root cause from HTTP status alone.** A 404 can mean a missing resource, wrong API operation, or wrong endpoint/region. HTTP 403 can mean missing RAM permissions or product policies rather than a network error. Requests that never receive a response usually lack a reliable server-side RequestId.
 
-### 2.2. Quy trình phân loại trong vài phút đầu
+### 2.2. First-Few-Minutes Triage Flow
 
 ~~~mermaid
 flowchart TD
-    E["Java SDK call thất bại"] --> L["Ghi timestamp, operation,\nregion, endpoint, code,\nRequestId, latency"]
-    L --> T{"Có HTTP response và API code?"}
-    T -->|Có| C{"Phân loại code"}
-    C -->|Throttling / 429 theo API| Q["Giảm tốc độ + backoff + queue"]
-    C -->|Auth / InvalidParameter| V["Kiểm tra RAM / request"]
-    C -->|Endpoint / region| R["Sửa host, region, service support"]
-    C -->|5xx tạm thời| S["Retry có hạn + trạng thái operation"]
-    T -->|Không| N{"Lỗi xảy ra ở đâu?"}
-    N -->|DNS/TLS/connect| P["Kiểm tra mạng, proxy, truststore"]
-    N -->|Read timeout| U["Kiểm tra latency, server status,\nidempotency, deadline"]
-    Q --> Z["Đo lại và xác minh"]
+    E["Java SDK call fails"] --> L["Record timestamp, operation,\nregion, endpoint, code,\nRequestId, latency"]
+    L --> T{"HTTP response and API code present?"}
+    T -->|Yes| C{"Classify code"}
+    C -->|Throttling / API 429| Q["Rate-limit + backoff + queue"]
+    C -->|Auth / InvalidParameter| V["Check RAM / request params"]
+    C -->|Endpoint / region| R["Fix host, region, service support"]
+    C -->|Transient 5xx| S["Bounded retry + check operation state"]
+    T -->|No| N{"Where did it fail?"}
+    N -->|DNS/TLS/connect| P["Check network, proxy, truststore"]
+    N -->|Read timeout| U["Check latency, server state,\nidempotency, deadline"]
+    Q --> Z["Re-measure and verify"]
     V --> Z
     R --> Z
     S --> Z
@@ -75,43 +75,43 @@ flowchart TD
     U --> Z
 ~~~
 
-Trước khi sửa code, lấy mẫu **một request lỗi điển hình** và **một request thành công cùng API/region** để đối chiếu. Điều này giúp phát hiện khác biệt về host, identity, thời điểm, request frequency và môi trường chạy.
+Before editing code, capture one **representative failing request** and one **passing request for the same API/region** to compare differences in host, identity, timing, call frequency, and runtime environment.
 
-## 3. Chẩn đoán lỗi bằng exception, error code và RequestId
+## 3. Diagnosing via Exceptions, Error Codes, and RequestId
 
-### 3.1. Hai nhóm exception quan trọng của Java SDK V2
+### 3.1. Two Key Exception Classes in Java SDK V2
 
-Theo tài liệu Alibaba Cloud SDK V2:
+Per Alibaba Cloud SDK V2 docs:
 
-- **TeaException**: biểu thị lỗi nghiệp vụ/API có thông tin như **code, message, data**, và có thể lấy **RequestId** từ exception/response.
-- **TeaUnretryableException**: thường biểu thị lỗi mạng sau khi cơ chế retry đã cạn hoặc không thể hoàn tất; có thể truy cập thông tin request cuối qua **getLastRequest** khi cần phân tích nội bộ.
+- **`TeaException`**: represents API/business errors carrying fields like **code, message, data**, and allows retrieving **`RequestId`** from the exception/response.
+- **`TeaUnretryableException`**: typically indicates network/transport failure after retries exhaust or cannot complete; exposes the last request via **`getLastRequest`** for internal diagnostics.
 
-Các lỗi Java nền như **UnknownHostException**, **SocketTimeoutException**, **SSLHandshakeException** có thể nằm trong cause chain. Một SDK exception không tự chứng minh nguyên nhân cuối; phải kiểm tra chi tiết liên quan.
+Underlying Java exceptions such as **`UnknownHostException`**, **`SocketTimeoutException`**, and **`SSLHandshakeException`** may sit in the cause chain. An SDK exception alone does not prove final root cause; inspect underlying details.
 
-Đặc biệt **getLastRequest** có thể chứa URL, headers hoặc dữ liệu request nhạy cảm. Trong production chỉ ghi các trường cần thiết đã được **redact**, không serialize nguyên request và exception data ra log tập trung một cách tùy tiện.
+In particular, **`getLastRequest`** may contain sensitive URLs, headers, or request payloads. In production, log only **redacted** required fields rather than dumping raw requests and exception data into centralized logs.
 
-### 3.2. Những trường nên ghi khi một call thất bại
+### 3.2. Fields to Record When a Call Fails
 
-| Field | Ví dụ minh họa | Ý nghĩa |
+| Field | Illustrative Example | Meaning |
 | --- | --- | --- |
-| service | ECS | API thuộc dịch vụ nào |
-| operation | DescribeInstances | Biết quy tắc rate limit riêng |
-| region_id | cn-hangzhou | Xác định vùng tài nguyên |
-| endpoint_host | ECS host đã xác minh | Phân biệt public/VPC và sai host |
-| sdk_family/version | V2 + version từ dependency tree | Phát hiện khác biệt hành vi |
-| request_id | ID trả từ OpenAPI nếu có | Truy vết trên OpenAPI Troubleshoot |
-| error_code | Throttling hoặc mã cụ thể | Phân loại theo tài liệu API |
-| http_status | 4xx/5xx nếu có | Tín hiệu bổ sung |
-| exception_type | TeaException, SocketTimeoutException... | Phân biệt tầng lỗi |
-| attempt_count | 1, 2, 3... | Phát hiện retry storm |
-| duration_ms | 12250 | Xem timeout hoặc service latency |
-| business_correlation_id | ID nội bộ không nhạy cảm | Liên kết với thao tác nghiệp vụ |
+| `service` | `ECS` | Target service API |
+| `operation` | `DescribeInstances` | Determines specific rate limit rules |
+| `region_id` | `cn-hangzhou` | Identifies resource region |
+| `endpoint_host` | Verified ECS host | Separates public/VPC and wrong host |
+| `sdk_family/version` | V2 + dependency tree version | Spots version behavioral differences |
+| `request_id` | ID from OpenAPI if present | Look up in OpenAPI Troubleshoot |
+| `error_code` | `Throttling` or specific code | Classify against API docs |
+| `http_status` | 4xx/5xx if present | Supplemental signal |
+| `exception_type` | `TeaException`, `SocketTimeoutException`... | Separates failure layer |
+| `attempt_count` | 1, 2, 3... | Spots retry storms |
+| `duration_ms` | 12250 | Reveals timeouts or service latency |
+| `business_correlation_id` | Non-sensitive internal ID | Links to business workflow |
 
-**Không log:** AccessKey Secret, security token, Authorization, cookie, raw password, full signed URL, private keys, dữ liệu cá nhân hoặc payload đầy đủ. Mask resource IDs và account identifiers khi gửi qua kênh hỗ trợ không được phép.
+**Never log:** AccessKey Secret, security tokens, Authorization headers, cookies, raw passwords, full signed URLs, private keys, personal data, or full payloads. Mask resource IDs and account identifiers when using unauthorized external channels.
 
-### 3.3. Code Java V2 minh họa xử lý exception
+### 3.3. Illustrative Java V2 Exception-Handling Code
 
-Đoạn sau dùng **DescribeRegions** của ECS, được chọn vì là operation đọc. Đội dự án cần khai báo dependency của ECS V2, Darabonba OpenAPI, Tea Util và credentials với các phiên bản tương thích từ tài liệu chính thức. Không chạy trên account thiếu quyền hoặc dùng Maven artifact version suy đoán.
+The snippet below uses ECS **`DescribeRegions`**, chosen because it is a read operation. Projects must declare compatible ECS V2, Darabonba OpenAPI, Tea Util, and credentials dependencies per official docs. Never run against accounts lacking permission or guess Maven artifact versions.
 
 ~~~java
 import com.aliyun.ecs20140526.Client;
@@ -123,8 +123,8 @@ import com.aliyun.teautil.models.RuntimeOptions;
 
 public class EcsSdkDiagnostic {
     public static void main(String[] args) throws Exception {
-        // Credentials từ default provider chain:
-        // ECS RAM Role, OIDC, profile hoặc nguồn được phê duyệt.
+        // Credentials from default provider chain:
+        // ECS RAM Role, OIDC, profile, or approved source.
         Config config = new Config()
                 .setCredential(new com.aliyun.credentials.Client())
                 .setRegionId("cn-hangzhou");
@@ -136,7 +136,7 @@ public class EcsSdkDiagnostic {
         RuntimeOptions runtime = new RuntimeOptions();
         runtime.connectTimeout = 5000; // milliseconds
         runtime.readTimeout = 12000;   // milliseconds
-        runtime.autoretry = false;      // kiểm tra lỗi trước khi bật retry
+        runtime.autoretry = false;      // inspect errors before enabling retry
 
         try {
             client.describeRegionsWithOptions(
@@ -145,92 +145,92 @@ public class EcsSdkDiagnostic {
         } catch (TeaUnretryableException e) {
             System.err.println("Network/SDK failure: "
                     + e.getClass().getSimpleName());
-            // Chỉ log metadata an toàn; KHÔNG in nguyên getLastRequest().
+            // Log safe metadata only; DO NOT print raw getLastRequest().
             throw e;
         } catch (TeaException e) {
             System.err.println("OpenAPI code=" + e.getCode()
                     + ", requestId=" + e.getRequestId());
-            // e.getData()/getMessage() có thể chứa thông tin nhạy cảm.
+            // e.getData()/getMessage() may contain sensitive details.
             throw e;
         }
     }
 }
 ~~~
 
-**Lưu ý:** đây là ví dụ học tập về cách gọi/quan sát SDK V2.0; cần đối chiếu version SDK, quyền đọc, endpoint và các tên package khi đưa vào dự án. Không hardcode khóa trong source. Khi xử lý trong Spring Boot, hãy chuyển lỗi thành lỗi miền nghiệp vụ phù hợp, gắn correlation ID và chỉ trả thông tin an toàn cho người dùng; không trả Java stack trace công khai.
+**Note:** this is a learning example for calling/observing SDK V2.0; verify SDK versions, read permissions, endpoints, and package names in your project. Never hardcode keys in source. In Spring Boot, translate exceptions into domain errors with correlation IDs and safe user messages—never return raw Java stack traces publicly.
 
-### 3.4. Dùng RequestId để đối chiếu server-side
+### 3.4. Using `RequestId` for Server-Side Correlation
 
-Khi có **RequestId**:
+When a **`RequestId`** is returned:
 
-1. Ghi product, API operation, region, endpoint, thời điểm UTC, HTTP status và error code.
-2. Vào **Alibaba Cloud OpenAPI Troubleshoot** và tra RequestId/error code theo chức năng đang hỗ trợ.
-3. Đối chiếu thông tin quyền, nguyên nhân, tài nguyên và gợi ý của service.
-4. Nếu phải tạo support ticket, gửi RequestId, chuỗi bước tái hiện và mô tả đã lược bỏ bí mật.
-5. Với hoạt động quản trị tài nguyên, có thể đối chiếu audit từ **ActionTrail** theo quyền và tính năng được bật.
+1. Record product, API operation, region, endpoint, UTC timestamp, HTTP status, and error code.
+2. Open **Alibaba Cloud OpenAPI Troubleshoot** and look up the RequestId/error code where supported.
+3. Review permission details, cause, resource hints, and service recommendations.
+4. If opening a support ticket, attach the RequestId, reproduction steps, and secret-redacted description.
+5. For resource management actions, correlate with **ActionTrail** audit logs where enabled and permitted.
 
-Nếu chỉ có timeout mạng trước khi nhận response, có thể **không có RequestId**. Đừng tự bịa RequestId, và đừng giả định thao tác thất bại ở server; cần kiểm tra kết quả bằng một thao tác đọc an toàn hoặc **ClientToken** khi API hỗ trợ.
+On network timeouts before receiving a response, there may be **no RequestId**. Never fabricate a RequestId, and never assume the server failed to act; check resource state via a safe read operation or **`ClientToken`** where supported.
 
-## 4. Throttling: nguyên nhân và phạm vi giới hạn
+## 4. Throttling: Causes and Limit Scopes
 
-### 4.1. API rate limit khác quota tạo tài nguyên
+### 4.1. API Rate Limits Differ from Resource Quotas
 
-**API rate limit** giới hạn số lượt gọi trong một cửa sổ thời gian; **resource quota** giới hạn số tài nguyên hoặc lượng tài nguyên tài khoản có thể sử dụng.
+**API rate limits** cap call frequency in a time window; **resource quotas** cap how many resources or capacity an account may hold.
 
-Ví dụ:
+Examples:
 
-- Gọi **DescribeInstances** quá thường xuyên có thể bị throttling dù account còn nhiều quota ECS.
-- Gọi **RunInstances** với tốc độ hợp lý vẫn có thể thất bại vì vượt quota instance/vCPU hoặc thiếu capacity ở zone.
-- Một API call có permission không hợp lệ thường trả lỗi phân quyền; giảm QPS không giúp.
+- Calling **`DescribeInstances`** too frequently hits throttling even if the account has plenty of ECS quota left.
+- Calling **`RunInstances`** at a gentle rate can still fail if instance/vCPU quota is full or zone capacity is exhausted.
+- An API call lacking permissions returns an authorization error; lowering QPS will not help.
 
-Tài liệu **ECS API throttling** cập nhật tháng 6/2026 mô tả việc tính hạn mức theo **operation, region và Alibaba Cloud account**, đồng thời các lệnh từ console, RAM users, Terraform/Ansible và các nền tảng tự xây đều có thể góp vào cùng mức sử dụng.
+**ECS API throttling** docs (updated June 2026) note limits are enforced per **operation, region, and Alibaba Cloud account**, meaning console actions, RAM users, Terraform/Ansible, and custom platforms all share the same bucket.
 
-Điều này nghĩa là 10 worker Java mỗi worker gọi 5 lần/giây không phải “mỗi worker chỉ 5 QPS”; tải thực tế của account/region/operation có thể là **50 QPS**, chưa tính công cụ khác.
+Thus, 10 Java workers each making 5 calls/sec is not "just 5 QPS per worker"; total account/region/operation load is **50 QPS**, before counting other tools.
 
-### 4.2. Không tự đặt một ngưỡng QPS chung
+### 4.2. Do Not Assume a Universal QPS Threshold
 
-Alibaba Cloud có thể công bố rate limits của từng sản phẩm/API tại **Quota Center > API Rate Limits**, API reference hoặc tài liệu dịch vụ. ECS có cơ chế throttling theo operation và region.
+Alibaba Cloud publishes per-product/API limits in **Quota Center > API Rate Limits**, API references, and service docs. ECS throttles by operation and region.
 
-Một số hạn mức có thể thay đổi theo gói, region và thời gian. Không dùng ngưỡng giả định như “mọi ECS API đều 100 QPS” hoặc “mọi SDK bị 429 đều chờ 1 giây” mà không đọc rule của operation thực tế.
+Limits vary by plan, region, and time. Never hardcode assumptions like "all ECS APIs allow 100 QPS" or "wait 1 second on any 429" without checking the actual operation's rules.
 
-### 4.3. Các nguồn tạo burst phổ biến
+### 4.3. Common Burst Sources
 
-| Nguyên nhân | Dấu hiệu | Cách giảm |
+| Cause | Signal | Mitigation |
 | --- | --- | --- |
-| Polling từng instance | Describe* gọi theo vòng lặp sát nhau | Batch/list API, giảm polling, cache |
-| Nhiều Pod/worker | Mỗi bản sao đều gọi cùng API | Rate limiter dùng chung, leader/scheduler |
-| Retry đồng loạt | QPS tăng sau 429/5xx | Backoff + full jitter, giới hạn retry |
-| Terraform/CLI/console cùng chạy | Lỗi SDK xảy ra dù traffic app không đổi | Tổng hợp usage cấp account/region |
-| Cron chạy đầu phút | Throttle lặp theo chu kỳ | Stagger và queue |
-| Status polling sau Create | Gọi quá sớm/quá nhiều | Event-driven hoặc polling interval hợp lý |
-| Cache miss hàng loạt | Cùng lookup tài nguyên | Coalescing/single-flight, TTL |
+| Per-instance polling | Tight-loop `Describe*` calls | Batch/list APIs, lengthen polling intervals, cache |
+| Multi-Pod/worker fan-out | Every replica polls the same API | Shared rate limiter, leader election/scheduler |
+| Synchronized retries | QPS spikes right after 429/5xx | Backoff + full jitter, bounded retries |
+| Concurrent Terraform/CLI/console runs | SDK fails even while app traffic is flat | Aggregate account/region usage |
+| Top-of-minute crons | Periodic throttling spikes | Stagger schedules and queue work |
+| Post-Create status polling | Polling too aggressively/immediately | Event-driven flows or reasonable poll intervals |
+| Thundering cache misses | Duplicate resource lookups | Coalescing/single-flight, TTLs |
 
-### 4.4. Tại sao retry lập tức còn nguy hiểm?
+### 4.4. Why Immediate Retries Make Things Worse
 
-Giả sử một operation có ngưỡng **20 request/giây** (giá trị giả định để tính toán) và 40 yêu cầu được gửi đồng thời. Nếu 20 request bị từ chối và mỗi request retry ngay thêm 3 lần, client có thể tạo thêm 60 request trong cửa sổ nghẽn, làm tỷ lệ lỗi tăng.
+Suppose an operation caps at **20 requests/second** (hypothetical number) and 40 requests fire simultaneously. If 20 get rejected and immediately retry 3 times each, clients inject 60 more requests into the congested window, spiking failure rates.
 
-**Retry storm** cũng làm nghẽn thread pool, connection pool và mạng. Một hệ thống có retry ở SDK, HTTP client, service mesh và tầng ứng dụng có thể vô tình **nhân số lần thực hiện** theo tích các cấp. Cần biết chỗ nào thực sự chịu trách nhiệm retry.
+**Retry storms** also clog thread pools, connection pools, and networks. A stack retrying independently at SDK, HTTP client, service mesh, and app layers can **multiply attempts** geometrically. Know exactly which layer owns retries.
 
-## 5. Thiết kế rate limiter và retry cho throttling
+## 5. Designing Rate Limiters and Retries for Throttling
 
-### 5.1. Quy tắc phân loại lỗi trước retry
+### 5.1. Classify Errors Before Retrying
 
-| Tình huống | Có nên retry? | Ghi chú |
+| Scenario | Retry? | Notes |
 | --- | --- | --- |
-| Throttling theo API/code đã xác định | **Có, có điều kiện** | Backoff, jitter, deadline; kiểm tra hướng dẫn operation |
-| 500/503 transient | **Có, có điều kiện** | Idempotency và kiểm tra trạng thái |
-| DNS/TCP timeout thoáng qua | **Có, có giới hạn** | Có thể do egress/network chưa phục hồi |
-| Read timeout với thao tác tạo tài nguyên | **Không retry mù** | Có thể server đã tạo thành công |
-| InvalidParameter | **Không** | Sửa input/request |
-| Forbidden.RAM, thiếu credential | **Không** | Sửa identity và policy |
-| Resource quota exceeded | **Không retry liên tục** | Giảm usage/xin tăng quota |
-| Endpoint/region sai | **Không** | Chọn đúng host và region |
+| Documented API throttling code | **Yes, conditionally** | Backoff, jitter, deadline; check operation docs |
+| Transient 500/503 | **Yes, conditionally** | Enforce idempotency and state checks |
+| Brief DNS/TCP timeout | **Yes, bounded** | Egress/network may still be recovering |
+| Read timeout on resource creation | **Never retry blindly** | Server may have already created the resource |
+| `InvalidParameter` | **No** | Fix inputs/request |
+| `Forbidden.RAM`, missing credentials | **No** | Fix identity and policy |
+| Resource quota exceeded | **Do not loop retries** | Lower usage / request quota increase |
+| Wrong endpoint/region | **No** | Select valid host and region |
 
-Lấy **error code từ tài liệu product** làm tiêu chí phân loại, không chỉ kiểm tra HTTP status hoặc chuỗi message tự do. Cũng không suy ra mọi 4xx đều non-retryable: nhiều dịch vụ có response riêng cho throttling.
+Classify using **documented product error codes**, not HTTP status alone or free-text message strings. Nor are all 4xx non-retryable: several services emit custom codes or statuses for throttling.
 
-### 5.2. Exponential backoff với full jitter
+### 5.2. Exponential Backoff with Full Jitter
 
-Một công thức minh họa:
+Illustrative formula:
 
 ~~~text
 attempt_index = 0, 1, 2, ...
@@ -238,25 +238,25 @@ cap = min(max_backoff, base_delay * 2^attempt_index)
 sleep = random_between(0, cap)
 ~~~
 
-Ví dụ **base_delay = 500 ms**, **max_backoff = 10 s**:
+Example with **`base_delay = 500 ms`**, **`max_backoff = 10 s`**:
 
-| Lần retry | Cap lý thuyết | Khoảng chờ thực với jitter |
+| Retry | Theoretical Cap | Actual Jittered Sleep Range |
 | --- | --- | --- |
 | 1 | 500 ms | 0–500 ms |
-| 2 | 1.000 ms | 0–1.000 ms |
-| 3 | 2.000 ms | 0–2.000 ms |
-| 4 | 4.000 ms | 0–4.000 ms |
+| 2 | 1,000 ms | 0–1,000 ms |
+| 3 | 2,000 ms | 0–2,000 ms |
+| 4 | 4,000 ms | 0–4,000 ms |
 
-Đặt **max attempts** và **deadline tổng**: nếu một request có deadline 8 giây, không được cộng năm lần read timeout 10 giây rồi tiếp tục chờ. Khi HTTP response có header **Retry-After** có ý nghĩa và API hỗ trợ, ưu tiên sử dụng trong phạm vi deadline; không giả định mọi Alibaba Cloud API đều trả header này.
+Enforce **max attempts** and an **overall deadline**: if a request has an 8-second deadline, do not stack five 10-second read timeouts. When a meaningful **`Retry-After`** header is returned and supported, honor it within the remaining deadline—do not assume every Alibaba Cloud API emits it.
 
-### 5.3. SDK V2 retry mặc định và cấu hình
+### 5.3. SDK V2 Default Retries and Configuration
 
-Theo tài liệu Alibaba Cloud về SDK V2 Java:
+Per Alibaba Cloud Java SDK V2 docs:
 
-- Cơ chế **automatic retry cho lỗi mạng** mặc định **không bật**.
-- Có thể bật trên **RuntimeOptions** bằng **autoretry=true**.
-- **maxAttempts** được dùng để kiểm soát số lần thử theo tài liệu của phiên bản.
-- SDK không tự retry các lỗi nghiệp vụ như parameter sai hoặc resource không tồn tại.
+- **Automatic retries for network errors** are **disabled** by default.
+- Enable them on **`RuntimeOptions`** via **`autoretry=true`**.
+- **`maxAttempts`** bounds attempt count per version docs.
+- The SDK does not automatically retry business errors like bad parameters or missing resources.
 
 ~~~java
 import com.aliyun.teautil.models.RuntimeOptions;
@@ -265,27 +265,27 @@ RuntimeOptions runtime = new RuntimeOptions();
 runtime.connectTimeout = 5000;  // ms
 runtime.readTimeout = 10000;    // ms
 runtime.autoretry = true;
-runtime.maxAttempts = 3;        // xem semantics của SDK version
+runtime.maxAttempts = 3;        // check exact SDK version semantics
 ~~~
 
-**Không hiểu nhầm autoretry=true là SDK tự xử lý mọi Throttling của mọi product.** Khi API trả business error code Throttling, có thể cần retry ở application level theo code/error policy đã xác minh. Tránh bật **cả SDK automatic retry và custom retry** mà không tính tổng số lần gọi.
+**Do not mistake `autoretry=true` for automatic handling of every product's `Throttling`.** Business throttling codes may still require application-level retries per documented error policy. Avoid enabling **both SDK automatic retries and custom retries** without bounding total attempts.
 
-### 5.4. Rate limiter dùng chung
+### 5.4. Shared Rate Limiters
 
-Với các ứng dụng nhiều Pod:
+For multi-Pod applications:
 
-- Dùng **token bucket** hoặc hàng đợi với quota theo **service + operation + account + region**.
-- Gán ngân sách gọi API cho từng worker để không một workload chiếm hết quota.
-- Đặt concurrency limit cho các API chi phí cao, không chỉ requests/second.
-- Dùng batch describe operations và cache theo thời gian hợp lý.
-- Đặt queue length/deadline tối đa để tránh chất đống hàng triệu công việc lỗi.
-- Theo dõi các tác nhân khác dùng cùng account như cron, Terraform, SDK của dịch vụ khác.
+- Use a **token bucket** or queue scoped by **service + operation + account + region**.
+- Allocate API call budgets per worker so one workload cannot starve others.
+- Enforce concurrency limits on expensive APIs, not just requests/second.
+- Prefer batch describe APIs and reasonable caching.
+- Cap queue length/deadlines to prevent piling up millions of stale jobs.
+- Account for external callers sharing the same account: crons, Terraform, other services.
 
-Rate limiter in-memory của mỗi Pod **không tự tạo giới hạn toàn cluster**. Nếu mỗi Pod tự cho phép 10 QPS, 20 Pod có thể gửi tổng 200 QPS. Khi cần kiểm soát cấp account, dùng cơ chế phân phối hạn mức/tập trung hoặc phân bổ cố định có quản trị.
+A per-Pod in-memory rate limiter **does not enforce a cluster-wide cap**. Allowing 10 QPS per Pod across 20 Pods sends up to 200 QPS. For account-wide control, use centralized/distributed rate limiting or managed fixed allocations.
 
-### 5.5. Mẫu retry logic ở mức ứng dụng
+### 5.5. Application-Level Retry Pattern
 
-Pseudocode sau cố ý **không ràng buộc vào một SDK operation cụ thể**:
+Pseudocode below is intentionally **decoupled from any single SDK operation**:
 
 ~~~text
 max_attempts = 3
@@ -317,35 +317,35 @@ for attempt in 1..max_attempts:
         wait_or_reschedule(sleep)
 ~~~
 
-Trong Java synchronous servlet code, **Thread.sleep** chiếm thread; với tải cao nên dùng scheduler/queue hoặc non-blocking retry được thiết kế thích hợp. Với giao dịch cần hoàn tất nhanh, tránh retry qua cả tầng web và tầng worker; hãy trả trạng thái pending để xử lý bất đồng bộ khi an toàn.
+In synchronous Java servlet code, **`Thread.sleep`** ties up threads; under high load, prefer properly designed schedulers/queues or non-blocking retries. For fast-response user flows, avoid retrying across both web and worker layers; return pending status and process asynchronously when safe.
 
-## 6. Idempotency: điều kiện bắt buộc với thao tác ghi
+## 6. Idempotency: Mandatory for Write Operations
 
-### 6.1. Timeout không có nghĩa server chưa xử lý
+### 6.1. Timeout Does Not Mean the Server Ignored the Request
 
-Ví dụ:
+Example:
 
-1. Client gửi **RunInstances** lúc 10:00:00.
-2. Server nhận yêu cầu, bắt đầu tạo ECS.
-3. Client hết **readTimeout** lúc 10:00:10 nên không nhận được response.
-4. Ứng dụng retry như một request mới lúc 10:00:11.
+1. Client sends **`RunInstances`** at 10:00:00.
+2. Server receives the call and starts provisioning the ECS.
+3. Client hits **`readTimeout`** at 10:00:10 and gets no response.
+4. App blindly retries as a fresh request at 10:00:11.
 
-Nếu không có cơ chế chống lặp, có thể tạo **hai ECS instances**, phát sinh chi phí và cấu hình sai. Tương tự với tạo disk, snapshot, tài nguyên mạng hoặc các thao tác quản trị khác.
+Without deduplication, you can provision **two ECS instances**, incurring extra cost and broken state. The same applies to disks, snapshots, network resources, and other mutating operations.
 
-### 6.2. ClientToken cho các ECS API được hỗ trợ
+### 6.2. `ClientToken` on Supported ECS APIs
 
-Alibaba Cloud ECS hỗ trợ **ClientToken** cho một số operations như **RunInstances, CreateInstance, CreateDisk, CreateSnapshot**, tùy API reference.
+Alibaba Cloud ECS supports **`ClientToken`** on operations such as **`RunInstances`, `CreateInstance`, `CreateDisk`, and `CreateSnapshot`**, per API reference.
 
-Quy tắc:
+Rules:
 
-- Tạo một **ClientToken duy nhất cho một thao tác logic**, không tạo mới ở mỗi lần retry cùng thao tác.
-- Giữ các tham số nghiệp vụ **giống nhau** khi dùng lại token.
-- Không tái sử dụng token cho một yêu cầu khác; server có thể trả **IdempotentParameterMismatch**.
-- Kiểm tra giới hạn độ dài/định dạng theo operation.
-- Sau timeout, ưu tiên **truy vấn trạng thái resource** nếu chưa rõ server đã thực hiện hay chưa.
-- Với các API không có ClientToken, dùng reconciliation với resource IDs/tags, trạng thái workflow và khóa nghiệp vụ nội bộ.
+- Generate **one `ClientToken` per logical operation**—never mint a new token on retries of the same operation.
+- Keep business parameters **identical** when reusing a token.
+- Never reuse the same token for a different request; the server can reject with **`IdempotentParameterMismatch`**.
+- Check length/format constraints in the operation reference.
+- After a timeout, prefer **querying resource state** if server outcome is uncertain.
+- For APIs lacking `ClientToken`, reconcile using resource IDs/tags, workflow state, and internal business locks.
 
-Ví dụ mang tính cấu trúc:
+Structural example:
 
 ~~~text
 logical_job_id = "provision-dev-user-123-20261129"
@@ -362,60 +362,60 @@ On timeout:
     only retry same request parameters and same ClientToken
 ~~~
 
-Khi chuyển từ retry sang thay thế instance type/zone vì thiếu capacity, đây có thể là **một quyết định mới**, cần xem cách dùng token theo API. Không dùng lại token cũ với tham số thay đổi rồi mong server tự tạo yêu cầu mới.
+Switching from a retry to changing instance type/zone due to capacity shortage is a **new business decision**—check token semantics in the API docs. Never reuse an old token with modified parameters expecting the server to accept it as a new request.
 
-### 6.3. Asynchronous operation và polling
+### 6.3. Asynchronous Operations and Polling
 
-Một số API tạo tài nguyên trả thành công khi **request được chấp nhận**, không có nghĩa instance đã **Running** hay tất cả dependency sẵn sàng. Ví dụ **RunInstances** có thể trả instance IDs trước khi ECS chuyển tới trạng thái Running.
+Several provisioning APIs return success once the **request is accepted**, before the instance reaches **Running** or dependencies are ready. For example, **`RunInstances`** can return instance IDs before the ECS finishes booting.
 
-Workflow hợp lý:
+Sound workflow:
 
-1. Gửi lệnh tạo với idempotency key khi API hỗ trợ.
-2. Lưu operation ID/instance ID.
-3. Poll status bằng Describe API với khoảng cách hợp lý, không liên tục hàng chục request/giây.
-4. Có timeout tổng và trạng thái **pending/failed/needs-reconciliation** rõ ràng.
-5. Nếu không nhận response, tra cứu theo thông tin đã lưu và xử lý trạng thái thay vì mù quáng tạo lần nữa.
+1. Send create command with an idempotency key where supported.
+2. Persist the operation ID / instance ID.
+3. Poll status via Describe APIs at reasonable intervals—never hammer dozens of polls/sec.
+4. Enforce an overall timeout and explicit **pending/failed/needs-reconciliation** states.
+5. If a response is lost, look up saved identifiers and reconcile state instead of blindly recreating resources.
 
-## 7. Timeout: connect, read và deadline tổng
+## 7. Timeouts: Connect, Read, and Overall Deadlines
 
-### 7.1. Connect timeout
+### 7.1. Connect Timeout
 
-**Connect timeout** là khoảng thời gian chờ thiết lập kết nối TCP theo HTTP stack đang dùng. Lỗi thường liên quan:
+**Connect timeout** caps how long the HTTP stack waits to establish the TCP handshake. Causes usually include:
 
-- Security group, firewall/NACL hoặc Kubernetes network policy chặn egress.
-- Không có NAT/đường public khi gọi public endpoint từ private subnet.
-- Proxy sai host/port hoặc proxy không hoạt động.
-- DNS trả IP không tới được từ mạng nguồn.
-- Network path có packet loss hoặc quá tải.
+- Security group, firewall/NACL, or Kubernetes network policy blocking egress.
+- Missing NAT/public path when calling a public endpoint from a private subnet.
+- Wrong proxy host/port or dead proxy.
+- DNS resolving an IP unreachable from the source network.
+- Network path packet loss or severe congestion.
 
-**Connect timeout không giải quyết bằng cách tăng readTimeout**. Trước hết phải xác định client có kết nối được tới đúng host:port hay không.
+**Connect timeouts are never fixed by increasing `readTimeout`.** First verify the client can reach the target `host:port`.
 
-### 7.2. Read timeout
+### 7.2. Read Timeout
 
-**Read timeout** là khoảng chờ đọc dữ liệu từ kết nối sau khi gửi yêu cầu theo HTTP client. Nó có thể xảy ra khi:
+**Read timeout** caps how long the HTTP client waits for response bytes after sending the request. Causes include:
 
-- Service API xử lý lâu hơn mức chờ.
-- Kết nối bị chậm hoặc mất gói trong lúc chờ response.
-- Proxy/NAT có vấn đề hoặc connection đã cũ.
-- Client bị quá tải/thiếu connection và đo latency không đúng chặng.
-- Thao tác ghi đã được xử lý nhưng response không đến đúng hạn.
+- Target API takes longer than the budget to process.
+- Slow network or packet loss mid-response.
+- Stale connection or proxy/NAT drop.
+- Client overload/pool starvation skewing measured latency.
+- Write completed server-side while the response was lost or delayed.
 
-**Không tăng readTimeout vô hạn**. Đầu tiên đo p95/p99 và phân tích operation; chờ quá lâu có thể giữ thread/connection khiến toàn ứng dụng suy giảm. Nếu API có tính chất bất đồng bộ, gửi command rồi poll status theo tài liệu thay vì giữ một request HTTP quá lâu.
+**Never increase `readTimeout` arbitrarily.** Measure p95/p99 first and inspect the operation; holding sockets too long starves threads/connections app-wide. For long asynchronous operations, submit the command and poll status per docs rather than holding one HTTP socket open indefinitely.
 
-### 7.3. Default của Java SDK V2
+### 7.3. Java SDK V2 Defaults
 
-Theo tài liệu **Timeout mechanism** cho Java SDK V2.0:
+Per Java SDK V2.0 **Timeout mechanism** documentation:
 
-| Thuộc tính | Default được công bố | Đơn vị |
+| Property | Documented Default | Unit |
 | --- | ---: | --- |
-| connectTimeout | 5.000 | ms |
-| readTimeout | 10.000 | ms |
+| `connectTimeout` | 5,000 | ms |
+| `readTimeout` | 10,000 | ms |
 
-Thứ tự ưu tiên cấu hình:
+Precedence order:
 
-1. **RuntimeOptions** ở lần gọi cụ thể.
-2. **Config** khi khởi tạo client.
-3. **Default** của SDK.
+1. **`RuntimeOptions`** on a specific call.
+2. **`Config`** when initializing the client.
+3. SDK **Defaults**.
 
 ~~~java
 import com.aliyun.teaopenapi.models.Config;
@@ -426,15 +426,15 @@ config.setConnectTimeout(5000);
 config.setReadTimeout(10000);
 
 RuntimeOptions runtime = new RuntimeOptions();
-runtime.connectTimeout = 3000; // override cho request này
+runtime.connectTimeout = 3000; // overrides Config for this call
 runtime.readTimeout = 15000;
 ~~~
 
-Đoạn trên chỉ thể hiện cấu hình timeout; **chưa đủ để khởi tạo client** vì còn credential/endpoint. Các giá trị phải phù hợp service SLO và operation. **Java asynchronous SDK** có các class và default khác (ví dụ RequestConfiguration/ClientOverrideConfiguration); không áp dụng bảng này cho mọi Java SDK.
+This shows timeout wiring only; it is **incomplete for initializing a client** without credentials/endpoint. Choose values matching service SLOs and operations. The **Java asynchronous SDK** uses different classes and defaults (e.g., `RequestConfiguration`/`ClientOverrideConfiguration`); do not generalize this table across all Java SDKs.
 
-### 7.4. Deadline tổng và timeout ở nhiều lớp
+### 7.4. Overall Deadlines and Multi-Layer Timeouts
 
-Một request có thể đi qua:
+A request often crosses:
 
 ~~~text
 API Gateway / ingress timeout
@@ -444,42 +444,42 @@ API Gateway / ingress timeout
         -> proxy / network / OpenAPI service
 ~~~
 
-Nếu business deadline là 3 giây nhưng SDK read timeout 20 giây, servlet có thể tiếp tục chờ dù client bên ngoài đã bỏ cuộc. Nếu có 3 retries và mỗi lần chờ 15 giây, tổng thời gian có thể vượt xa SLO.
+If the business deadline is 3 seconds yet the SDK read timeout is 20 seconds, the servlet keeps waiting long after the caller gave up. With 3 retries at 15 seconds each, total elapsed time far exceeds SLO.
 
-Thiết kế:
+Design:
 
-- Xác định **overall deadline** cho một thao tác nghiệp vụ.
-- Mỗi attempt lấy timeout không vượt **remaining deadline**.
-- Tính thời gian backoff vào tổng ngân sách.
-- Phân biệt user-facing synchronous flow và background operation dài.
-- Không khởi động thao tác cloud tạo tài nguyên dài ngay trong đường request người dùng nếu có thể dùng queue/job status.
+- Enforce an **overall deadline** per business operation.
+- Cap each attempt's timeout to the **remaining deadline**.
+- Subtract backoff sleeps from the total budget.
+- Separate user-facing synchronous flows from long background operations.
+- Avoid running slow cloud resource provisioning synchronously inside user request threads when queues/job statuses work better.
 
-### 7.5. Timeout do client pool
+### 7.5. Client Pool Timeouts
 
-Đôi khi lỗi có vẻ là read timeout nhưng gốc là pool/threads:
+Sometimes what looks like a read timeout actually stems from pools/threads:
 
-- Quá nhiều tasks cùng chờ kết nối HTTP.
-- Không đóng response stream theo SDK/client API.
-- HTTP keep-alive không phù hợp với idle timeout của NAT/proxy.
-- Thread pool hoặc event loop bị chặn bởi retry/sleep.
-- Garbage collection pause hay CPU saturation làm chậm xử lý.
+- Too many tasks waiting for HTTP connections from the client pool.
+- Failing to close response streams per SDK/client API rules.
+- HTTP keep-alive mismatching NAT/proxy idle timeouts.
+- Thread pools or event loops blocked by synchronous retries/sleeps.
+- GC pauses or CPU saturation delaying processing.
 
-Thu metric active/idle connection, pending acquisition, thread count, latency và CPU/GC theo HTTP stack thực tế. Không tạo **một SDK client mới cho mỗi request** nếu SDK/client được thiết kế cho tái sử dụng an toàn; theo hướng dẫn của phiên bản đang dùng.
+Collect active/idle connections, pending borrows, thread counts, latencies, and CPU/GC for the active HTTP stack. Never create a **brand-new SDK client per request** when the SDK client is designed for thread-safe reuse per version docs.
 
-## 8. Endpoint: service, region, public và VPC
+## 8. Endpoints: Service, Region, Public, and VPC
 
-### 8.1. Endpoint không phải ResourceId
+### 8.1. An Endpoint Is Not a ResourceId
 
-Endpoint là host dùng để gọi OpenAPI của một dịch vụ. Một resource thuộc **Region A** thường phải được truy cập/điều khiển qua API endpoint hỗ trợ region đó; dùng host của region khác có thể trả resource not found, endpoint not supported hoặc lỗi routing.
+An endpoint is the host used to invoke a service's OpenAPI. Resources in **Region A** generally require calling the API endpoint supporting that region; targeting another region's host causes resource-not-found, unsupported-endpoint, or routing failures.
 
-Tài liệu **Configure endpoints** Java SDK V2 cập nhật **29/08/2026** nêu hai cách:
+Java SDK V2 **Configure endpoints** docs (updated **2026-08-29**) describe two ways:
 
-1. **Set endpoint cụ thể:** phù hợp với public hoặc VPC endpoint; được tài liệu khuyến nghị khi cần địa chỉ xác định.
-2. **Set regionId:** khi không set endpoint, SDK có thể resolve endpoint của product theo region.
+1. **Set an explicit endpoint:** suited for public or VPC endpoints; recommended when deterministic addressing is required.
+2. **Set `regionId`:** when endpoint is unset, the SDK can resolve the product's endpoint by region.
 
-**Không tự ghép hostname VPC** từ region bằng một quy tắc chung. Format khác theo product; hãy lấy host từ **OpenAPI Developer Portal / service endpoint list** và cấu hình đúng cách.
+**Never assemble VPC hostnames by guessing one naming pattern.** Formats vary by product; retrieve exact hosts from the **OpenAPI Developer Portal / service endpoint list**.
 
-### 8.2. Ví dụ Config với region
+### 8.2. Example `Config` Using `regionId`
 
 ~~~java
 import com.aliyun.teaopenapi.models.Config;
@@ -487,11 +487,11 @@ import com.aliyun.teaopenapi.models.Config;
 Config config = new Config();
 config.setRegionId("cn-hangzhou");
 
-// Với app sử dụng public endpoint, SDK V2 có thể
-// resolve endpoint từ regionId nếu product hỗ trợ.
+// For public endpoints, SDK V2 can resolve
+// the endpoint from regionId where supported by the product.
 ~~~
 
-### 8.3. Ví dụ Config với endpoint chính xác
+### 8.3. Example `Config` Using Explicit `endpoint`
 
 ~~~java
 import com.aliyun.teaopenapi.models.Config;
@@ -500,102 +500,102 @@ Config config = new Config();
 config.setRegionId("cn-hangzhou");
 config.setEndpoint("ecs.cn-hangzhou.aliyuncs.com");
 
-// Nếu chọn VPC endpoint, thay giá trị bằng host VPC
-// được tài liệu product công bố, KHÔNG tự đoán host.
+// If using a VPC endpoint, substitute the official VPC host
+// published in the product docs; DO NOT guess the host.
 ~~~
 
-**Endpoint thường là hostname, không phải URL đầy đủ**; khi cần giao thức HTTPS sử dụng thiết lập protocol của SDK phù hợp. Không thêm chuỗi scheme, port, path một cách tùy tiện vào field endpoint khi API chỉ yêu cầu host.
+**Endpoints are normally hostnames, not full URLs**; configure HTTPS via the SDK's protocol setting. Never prepend schemes or append ports/paths arbitrarily to the endpoint field when it expects a host.
 
-### 8.4. Lỗi điển hình do endpoint
+### 8.4. Typical Endpoint Errors
 
-| Tình huống | Hiện tượng có thể thấy | Cách khắc phục |
+| Scenario | Likely Symptom | Fix |
 | --- | --- | --- |
-| Endpoint sai product | API/action không tồn tại | Xác minh product code và API version |
-| Region ID không phù hợp | InvalidOperation.NotSupportedEndpoint hoặc resource not found | Chọn đúng service endpoint/region |
-| Service chưa hỗ trợ region | Operation không available | Kiểm tra supported regions |
-| VPC endpoint dùng từ mạng không kết nối | Connect timeout/DNS fail | Xác minh VPC route/DNS/PrivateLink theo sản phẩm |
-| Public endpoint từ private ACK/ECS không có egress | Connect timeout | NAT/egress gateway/route theo thiết kế |
-| Dùng HTTP cho API yêu cầu HTTPS | SSL/security error | HTTPS, TLS certificate valid |
-| Tự set host cũ | Sai API route hoặc chứng chỉ | Lấy endpoint cập nhật từ OpenAPI Portal |
-| Proxy rewrite Host/SNI | TLS/404/403 bất thường | Kiểm tra proxy config và trust |
+| Wrong product endpoint | API/action not found | Verify product code and API version |
+| Wrong Region ID | `InvalidOperation.NotSupportedEndpoint` or resource not found | Match exact service endpoint/region |
+| Service unsupported in region | Operation unavailable | Check supported region list |
+| VPC endpoint called from unrouted network | Connect timeout/DNS failure | Verify VPC route/DNS/PrivateLink per product |
+| Public endpoint called from private ACK/ECS lacking egress | Connect timeout | Configure NAT/egress gateway/routes per design |
+| Using HTTP for HTTPS-only API | SSL/security error | Enable HTTPS with valid TLS certs |
+| Hardcoded legacy host | Wrong API route or cert mismatch | Fetch updated endpoint from OpenAPI Portal |
+| Proxy rewrites Host/SNI | Unexpected TLS/404/403 | Inspect proxy config and trust |
 
-Một số API là global endpoint, một số phân theo region và một số có VPC/private endpoints. **Không áp đặt một mẫu DNS cho mọi Alibaba Cloud service**.
+Some APIs use global endpoints, some regional endpoints, and some VPC/private endpoints. **Never force one DNS template onto every Alibaba Cloud service.**
 
-### 8.5. Kiểm tra endpoint trước khi sửa ứng dụng
+### 8.5. Verify Endpoints Before Editing the App
 
-1. Ghi **service code, operation, API version và region resource**.
-2. Đối chiếu OpenAPI Portal của product và danh sách regions.
-3. Xác định client sử dụng **config.endpoint** hay **config.regionId**.
-4. Kiểm tra đang gọi public hay VPC hostname.
-5. Từ đúng môi trường chạy (ECS host, ACK Pod, CI runner), thử DNS/TCP/TLS đến host.
-6. Chỉ thay endpoint sau khi biết request đang đi nhầm đường.
+1. Record **service code, operation, API version, and target resource region**.
+2. Check the product's OpenAPI Portal and supported region list.
+3. Confirm whether the client sets **`config.endpoint`** or **`config.regionId`**.
+4. Verify whether calls target a public or VPC hostname.
+5. From the actual runtime (ECS host, ACK Pod, CI runner), test DNS/TCP/TLS to that host.
+6. Edit the endpoint only after confirming requests go to the wrong target.
 
-Trong lỗi **Specified API is not found** hoặc **InvalidOperation.NotSupportedEndpoint**, việc tăng readTimeout/retry không giải quyết vì request gửi tới **đích không hỗ trợ operation**.
+For **`Specified API is not found`** or **`InvalidOperation.NotSupportedEndpoint`**, raising `readTimeout` or retrying achieves nothing because the target **does not support the operation**.
 
-## 9. Kiểm tra DNS, TCP, TLS và proxy từ môi trường thật
+## 9. Testing DNS, TCP, TLS, and Proxy from the Real Environment
 
-### 9.1. Đừng chỉ thử từ laptop
+### 9.1. Do Not Test Only from a Laptop
 
-Laptop của developer có thể ra Internet, trong khi Java app nằm ở ACK private subnet không có NAT. Vì vậy phải chạy phép thử từ **cùng pod/node/VM hoặc debug container được phép**, không chỉ từ máy cá nhân.
+A developer's laptop reaches the Internet, whereas a Java app may run inside a private ACK subnet without NAT. Run checks from the **exact Pod/node/VM or an authorized debug container**, not solely a personal laptop.
 
-Ví dụ khi đã biết endpoint hợp lệ của ECS:
+Example once a valid ECS endpoint is confirmed:
 
 ~~~bash
-# Chỉ đọc, kiểm tra phân giải tên miền.
+# Read-only DNS resolution check.
 nslookup ecs.cn-hangzhou.aliyuncs.com
 
-# Kiểm tra đường HTTPS/TLS. 400/403 có thể cho thấy đã tới
-# service nhưng chưa gửi API request được ký.
+# Check HTTPS/TLS path. 400/403 indicates reaching the
+# service without sending a signed API request.
 curl -v --connect-timeout 5 --max-time 15 \
   https://ecs.cn-hangzhou.aliyuncs.com/
 
-# Nếu OpenSSL có sẵn, xem TLS handshake/certificate chain.
+# If OpenSSL is available, inspect TLS handshake/cert chain.
 openssl s_client \
   -connect ecs.cn-hangzhou.aliyuncs.com:443 \
   -servername ecs.cn-hangzhou.aliyuncs.com \
   -brief
 ~~~
 
-Không đưa header Authorization, token hay signed URL thật vào câu lệnh chia sẻ qua chat/log. **curl thành công ở tầng TLS chưa xác nhận SDK API call có RAM permission hoặc signature hợp lệ**.
+Never paste Authorization headers, tokens, or signed URLs into commands shared in chats/logs. **A TLS-level `curl` success does not prove the SDK API call has valid RAM permissions or signatures.**
 
-Với Windows:
+On Windows:
 
 ~~~powershell
 Resolve-DnsName ecs.cn-hangzhou.aliyuncs.com
 Test-NetConnection ecs.cn-hangzhou.aliyuncs.com -Port 443
 ~~~
 
-PowerShell command availability khác theo version/OS. Với ACK, nếu container không có DNS/curl tools, dùng một **debug Pod/container do đội vận hành phê duyệt**, tránh cài tiện ích không cần thiết vào production image.
+PowerShell cmdlet availability depends on OS/version. In ACK, if containers lack DNS/`curl` binaries, use an **operations-approved debug Pod/container** rather than installing tools directly into production images.
 
-### 9.2. Diễn giải kết quả
+### 9.2. Interpreting Results
 
-| Kết quả | Kết luận sơ bộ | Tiếp tục điều tra |
+| Output | Preliminary Conclusion | Next Investigation |
 | --- | --- | --- |
-| DNS NXDOMAIN/UnknownHost | Host sai hoặc DNS resolver không hoạt động | Endpoint, DNS configuration, CoreDNS |
-| DNS OK, TCP 443 timeout | Routing/egress/firewall | VPC route, NAT, SG, NetworkPolicy, proxy |
+| DNS NXDOMAIN/`UnknownHost` | Wrong host or broken DNS resolver | Endpoint, DNS config, CoreDNS |
+| DNS OK, TCP 443 timeout | Routing/egress/firewall | VPC routes, NAT, SG, NetworkPolicy, proxy |
 | TCP OK, TLS certificate error | Trust/SNI/CA/proxy TLS inspection | JVM truststore, chain, clock, proxy |
-| TLS OK, HTTP 400/403 khi curl trần | Đường kết nối tới API hoạt động | Request signing, credential, operation |
-| SDK 403 Forbidden.RAM | API từ chối quyền | RAM policy, role, resource scope |
-| SDK 404/not supported endpoint | API endpoint/region không phù hợp | Product/region/API reference |
-| Chỉ lỗi dưới tải | Rate limit/pool/NAT/CPU có thể nghẽn | Metrics, QPS, retries, connection pool |
+| TLS OK, bare `curl` returns 400/403 | Transport path to API works | Request signing, credentials, operation |
+| SDK 403 `Forbidden.RAM` | API denied authorization | RAM policy, role, resource scope |
+| SDK 404/unsupported endpoint | Endpoint/region mismatch | Product/region/API reference |
+| Fails only under load | Rate limits/pool/NAT/CPU saturation | Metrics, QPS, retries, connection pool |
 
-**Không dùng ping thất bại làm bằng chứng chắc chắn endpoint chết.** Nhiều dịch vụ chặn ICMP nhưng vẫn phục vụ HTTPS.
+**Never treat ping failure as proof an endpoint is dead.** Many endpoints drop ICMP while serving HTTPS normally.
 
-### 9.3. Java TLS và đồng hồ hệ thống
+### 9.3. Java TLS and System Clocks
 
-Các lỗi như **SSLHandshakeException**, **PKIX path building failed** có thể do:
+Errors like **`SSLHandshakeException`** and **`PKIX path building failed`** can stem from:
 
-- JDK truststore thiếu CA/intermediate CA cần thiết.
-- Proxy doanh nghiệp thực hiện TLS inspection và dùng CA riêng.
-- Hostname/SNI không khớp certificate.
-- Đồng hồ máy sai làm chứng chỉ chưa hiệu lực hoặc hết hạn.
-- TLS policy/cipher không tương thích bản JDK cũ.
+- JDK truststore missing needed root/intermediate CAs.
+- Corporate proxy performing TLS inspection with a private CA.
+- Hostname/SNI mismatching the certificate.
+- Host clock skew making certs appear expired or not yet valid.
+- TLS policy/ciphers incompatible with an outdated JDK.
 
-Khắc phục bằng **truststore và certificate chain được xác thực**, JDK phù hợp, đồng bộ NTP và đúng endpoint. **Không bật ignoreSSL=true trong production** để đi vòng xác thực chứng chỉ; nó làm mất kiểm tra danh tính server và tăng nguy cơ MITM.
+Fix via **verified truststores and certificate chains**, supported JDKs, NTP sync, and exact endpoints. **Never enable `ignoreSSL=true` in production** to bypass cert validation; it strips server identity checks and opens MITM risks.
 
-### 9.4. Proxy và NO_PROXY
+### 9.4. Proxies and `NO_PROXY`
 
-Java SDK V2 hỗ trợ cấu hình **httpProxy, httpsProxy và noProxy** ở Config hoặc RuntimeOptions theo tài liệu SDK. Cấu hình RuntimeOptions có thể có mức ưu tiên cao hơn đối với request hiện tại.
+Java SDK V2 supports **`httpProxy`, `httpsProxy`, and `noProxy`** on `Config` or `RuntimeOptions` per SDK docs. `RuntimeOptions` generally takes higher precedence for the given request.
 
 ~~~java
 import com.aliyun.teautil.models.RuntimeOptions;
@@ -605,334 +605,334 @@ runtime.httpsProxy = "http://proxy.example.internal:8080";
 runtime.noProxy = "127.0.0.1,localhost";
 ~~~
 
-**proxy.example.internal** là placeholder. Nếu proxy cần authentication, dùng secret store/cấu hình bí mật, không đặt user:password trong source hoặc log. Cần kiểm tra chính xác định dạng URL mà bản SDK và proxy hỗ trợ. Đặc biệt private/VPC endpoints có thể cần bypass proxy nếu proxy không tới mạng private; không tự đặt NO_PROXY quá rộng làm mất kiểm soát egress.
+**`proxy.example.internal`** is a placeholder. If the proxy requires auth, use a secret store—never embed `user:password` in source or logs. Check the exact URL format accepted by the SDK and proxy. Private/VPC endpoints may need to bypass proxies unable to route to VPC networks; never widen `NO_PROXY` recklessly and lose egress controls.
 
-### 9.5. Đặc thù mạng ECS và ACK
+### 9.5. Network Specifics for ECS and ACK
 
-Với **ECS**:
+For **ECS**:
 
-- Xem VPC route, vSwitch, security group egress, NACL và NAT gateway.
-- Kiểm tra có public egress khi dùng public endpoint hay không.
-- Xem DNS resolver và proxy được triển khai trên OS.
-- Theo dõi SNAT ports, connection count và NAT throughput nếu lưu lượng lớn.
+- Check VPC routes, vSwitch, SG egress, NACLs, and NAT Gateway.
+- Confirm public egress exists when targeting public endpoints.
+- Check OS-level DNS resolvers and proxy configurations.
+- Monitor SNAT port usage, connection counts, and NAT throughput under load.
 
-Với **ACK**:
+For **ACK**:
 
-- Xác định Pod, node pool, CNI và Kubernetes NetworkPolicy.
-- Kiểm tra CoreDNS, service mesh/egress gateway và sidecar.
-- So sánh Pod chạy được với Pod lỗi: namespace, node, identity, env và route.
-- Kiểm tra outbound path và NAT/egress policies; không mặc định Pod private có Internet.
+- Check Pod, node pool, CNI, and Kubernetes NetworkPolicies.
+- Check CoreDNS, service mesh/egress gateways, and sidecars.
+- Diff a passing Pod against a failing Pod: namespace, node, identity, env vars, routes.
+- Verify outbound paths and NAT/egress policies; never assume private Pods have Internet access.
 
-Không mở mọi egress bằng 0.0.0.0/0 lâu dài chỉ để “test cho chạy”. Cấp đúng host/port/destination theo kiến trúc được duyệt.
+Never leave `0.0.0.0/0` egress open long-term just to "get tests passing." Scope exact hosts, ports, and destinations per approved architecture.
 
-## 10. Credential và IAM: nhóm lỗi dễ bị nhầm với endpoint
+## 10. Credentials and IAM: Errors Easily Mistaken for Endpoint Bugs
 
-### 10.1. Default credential chain
+### 10.1. Default Credential Chain
 
-Theo tài liệu **Configure credentials for OpenAPI calls (Java SDK)**, default credential provider chain có thể tra lần lượt các nguồn như:
+Per **Configure credentials for OpenAPI calls (Java SDK)** docs, the default provider chain checks sources such as:
 
 - Java system properties.
 - Environment variables.
-- OIDC RAM role (khi có cấu hình phù hợp).
+- OIDC RAM role (when configured).
 - Shared credentials profile.
-- ECS instance RAM role qua instance metadata.
-- Credential URI hoặc nguồn khác được SDK hỗ trợ.
+- ECS instance RAM role via instance metadata.
+- Credential URI or other SDK-supported providers.
 
-**Thứ tự ưu tiên quan trọng:** một AccessKey cũ trong environment có thể được chọn trước RAM role gắn vào ECS, dẫn tới tài khoản/role ngoài dự kiến. Khi lỗi chỉ xảy ra tại production, hãy xác nhận **identity thực sự được dùng**, không chỉ xem giao diện RAM role của ECS.
+**Precedence matters:** a stale AccessKey in environment variables can win over an attached ECS RAM role, authenticating as an unintended account/role. When failures happen only in production, verify the **actual active identity**, not just the ECS RAM role shown in the console.
 
-### 10.2. Một số dấu hiệu
+### 10.2. Common Signals
 
-| Lỗi | Nguyên nhân khả dĩ | Cần kiểm tra |
+| Error | Likely Cause | Check |
 | --- | --- | --- |
-| Unable to get credentials from providers | Không có nguồn credential hợp lệ | Provider chain và env/profile/role |
-| InvalidAccessKeyId | AccessKey sai hoặc đã bị vô hiệu | Account, credential source |
-| SecurityTokenExpired | STS token hết hạn | Refresh mechanism, role/OIDC/clock |
-| Forbidden.RAM | Không có action/resource permission | RAM policy và scope |
-| SignatureDoesNotMatch | Signature/credential/clock/endpoint | Signing, proxy rewrite, system time |
-| 403 từ service | Product policy hoặc resource ACL | Error code đầy đủ, không đoán chỉ từ status |
+| `Unable to get credentials from providers` | No valid credential source found | Provider chain and env/profile/role |
+| `InvalidAccessKeyId` | Wrong or disabled AccessKey | Account, credential source |
+| `SecurityTokenExpired` | Expired STS token | Refresh mechanism, role/OIDC/clock |
+| `Forbidden.RAM` | Missing action/resource permission | RAM policy and scope |
+| `SignatureDoesNotMatch` | Signature/credential/clock/endpoint mismatch | Signing, proxy rewrite, system time |
+| Service-specific 403 | Product policy or resource ACL | Full error code; do not guess from status |
 
-Với ECS production, ưu tiên **instance RAM role và STS credentials ngắn hạn**. Với ACK, ưu tiên mô hình **RAM role cho workload bằng OIDC** theo cách triển khai được hỗ trợ. Không hardcode AccessKey Secret hoặc dùng tài khoản root chỉ để sửa lỗi.
+In production ECS, prefer **instance RAM roles and short-lived STS credentials**. On ACK, prefer **OIDC workload RAM roles** per supported deployment patterns. Never hardcode AccessKey Secrets or fall back to root accounts just to resolve errors.
 
-### 10.3. Debug credential an toàn
+### 10.3. Safe Credential Debugging
 
-1. Xác định SDK V2/client khởi tạo từ **credential provider** nào.
-2. Ghi **loại danh tính** (RAM role, OIDC, environment), không log secret hoặc token.
-3. Xem role/policy có đủ action và scope tài nguyên.
-4. Kiểm tra thời hạn STS và cơ chế refresh.
-5. Dùng OpenAPI Troubleshoot/RequestId với lỗi 403 để xem action bị từ chối.
-6. Sau khi sửa quyền, kiểm tra lại **một API read-only** trong phạm vi cho phép trước khi chạy operation thay đổi tài nguyên.
+1. Confirm which **credential provider** initializes SDK V2/client.
+2. Record **identity type** (RAM role, OIDC, env) without logging secrets or tokens.
+3. Verify the role/policy grants required actions and resource scope.
+4. Check STS expiration and refresh behavior.
+5. For 403s, check OpenAPI Troubleshoot/RequestId to identify the denied action.
+6. After fixing permissions, verify with **one authorized read-only API** before running mutating calls.
 
-## 11. SDK version và dependency conflict
+## 11. SDK Versions and Dependency Conflicts
 
-Lỗi như **NoSuchMethodError**, **NoSuchFieldError**, **ClassNotFoundException** thường thuộc về **dependency/classpath**, không phải throttling hay endpoint. Khi build Java có nhiều Alibaba Cloud SDK modules, versions của Tea, Darabonba OpenAPI, credentials hoặc HTTP transport có thể bị conflict.
+Errors like **`NoSuchMethodError`**, **`NoSuchFieldError`**, and **`ClassNotFoundException`** stem from **dependencies/classpath**, not throttling or endpoints. Mixing multiple Alibaba Cloud SDK modules in Java can introduce conflicting versions of Tea, Darabonba OpenAPI, credentials, or HTTP transports.
 
-Quy trình:
+Workflow:
 
 ~~~bash
-# Chạy trong project Java được phép, chỉ phân tích dependency.
+# Run in an authorized Java project; dependency inspection only.
 mvn dependency:tree
 
-# Kiểm tra JDK và Maven.
+# Verify JDK and Maven versions.
 java -version
 mvn -version
 ~~~
 
-Sau đó:
+Next:
 
-1. Xác định đang dùng **SDK V2**, **Classic SDK V1** hay Java async SDK.
-2. Đối chiếu groupId/artifactId/version từ tài liệu service và SDK.
-3. Kiểm tra có nhiều phiên bản Tea/OpenAPI/httpclient cùng classpath không.
-4. Dùng dependencyManagement/BOM nếu bộ thư viện cung cấp và đã xác minh tương thích.
-5. Build lại với dependency tree đã thống nhất, không bỏ qua compile errors.
-6. Không sửa endpoint/timeout khi lỗi xảy ra trước cả bước HTTP call.
+1. Confirm whether the project targets **SDK V2**, **Classic SDK V1**, or the Java async SDK.
+2. Check groupId/artifactId/version against official service and SDK docs.
+3. Spot duplicate Tea/OpenAPI/httpclient versions on the classpath.
+4. Use `dependencyManagement`/BOM if provided and verified compatible.
+5. Rebuild with a clean dependency tree; never ignore compile/linkage warnings.
+6. Do not tweak endpoints/timeouts when execution fails before making any HTTP call.
 
-**Cảnh báo:** Java SDK V2, Classic V1 và async có **default timeout, kiểu exception, tên class khác nhau**. Một đoạn code dùng **TeaException** không tự áp dụng cho **com.aliyuncs.exceptions.ClientException** của Classic V1.
+**Warning:** Java SDK V2, Classic V1, and async SDKs have **different default timeouts, exception types, and class names**. Code catching **`TeaException`** will not catch Classic V1's **`com.aliyuncs.exceptions.ClientException`**.
 
-## 12. Quan sát và chỉ số vận hành Java SDK calls
+## 12. Observability and Operational Metrics for Java SDK Calls
 
-### 12.1. Metrics cần thu
+### 12.1. Metrics to Collect
 
-| Metric khái niệm | Labels tối thiểu | Ý nghĩa |
+| Conceptual Metric | Minimum Labels | Meaning |
 | --- | --- | --- |
-| openapi_requests_total | service, operation, region, result | Số call theo operation |
-| openapi_errors_total | service, operation, error_class | Phân loại lỗi |
-| openapi_throttling_total | service, operation, region | Phát hiện API rate limit |
-| openapi_latency_ms | service, operation, percentile | Điều chỉnh timeout, theo dõi SLO |
-| openapi_retry_attempts | service, operation, attempt | Phát hiện retry amplification |
-| openapi_connect_errors | endpoint class/region | Lỗi kết nối |
-| sdk_pool_pending | client/transport | Pool nghẽn |
-| pending_cloud_operations | operation/job type | Workflow chưa hoàn tất |
-| api_quota_headroom | account-safe label, operation, region | Khả năng chịu tải thêm, khi có nguồn dữ liệu |
+| `openapi_requests_total` | `service`, `operation`, `region`, `result` | Calls per operation |
+| `openapi_errors_total` | `service`, `operation`, `error_class` | Error breakdown |
+| `openapi_throttling_total` | `service`, `operation`, `region` | Detects API rate limits |
+| `openapi_latency_ms` | `service`, `operation`, `percentile` | Tunes timeouts, tracks SLO |
+| `openapi_retry_attempts` | `service`, `operation`, `attempt` | Catches retry amplification |
+| `openapi_connect_errors` | `endpoint_class`/`region` | Connectivity failures |
+| `sdk_pool_pending` | `client`/`transport` | Pool contention |
+| `pending_cloud_operations` | `operation`/`job_type` | Unfinished workflows |
+| `api_quota_headroom` | account-safe label, `operation`, `region` | Remaining headroom when data exists |
 
-**Tên metric ở trên là đề xuất tự instrument**, không khẳng định Alibaba Cloud SDK tự xuất chúng dưới tên tương ứng. Đừng gắn **RequestId, raw account ID, IP khách hàng, token hay resource ID** làm nhãn Prometheus có cardinality cao; lưu RequestId có kiểm soát trong logs/traces.
+**The metric names above are suggested custom instrumentation**, not claims that the Alibaba Cloud SDK emits them natively under those names. Never attach **`RequestId`, raw account IDs, client IPs, tokens, or resource IDs** as high-cardinality Prometheus labels; keep `RequestId` securely in logs/traces instead.
 
-### 12.2. Dashboard và alert
+### 12.2. Dashboards and Alerts
 
-Theo dõi:
+Monitor:
 
-- RPS/QPS và throttling ratio theo operation-region.
-- p50/p95/p99 latency và tỷ lệ timeout.
-- DNS/connect/TLS failure theo môi trường ECS/ACK.
-- Retry count mỗi logical request và tổng attempts thực tế.
-- Tỷ lệ request 4xx/5xx phân nhóm.
-- Concurrency, queue depth, pending connections và NAT utilization.
-- Số resource operations bị treo trong trạng thái pending.
-- Mức lỗi người dùng và doanh thu/luồng nghiệp vụ bị ảnh hưởng.
+- RPS/QPS and throttling ratios per operation–region.
+- p50/p95/p99 latency and timeout rates.
+- DNS/connect/TLS failures across ECS/ACK environments.
+- Retry counts per logical request and actual total attempts.
+- Grouped 4xx/5xx error rates.
+- Concurrency, queue depth, pending connections, and NAT utilization.
+- Count of resource operations stuck in pending state.
+- User-facing errors and impacted revenue/business flows.
 
-Alibaba Cloud có thể hỗ trợ quan sát qua **CloudMonitor, Managed Service for Prometheus, Application Real-Time Monitoring Service (ARMS), SLS và ActionTrail** khi được tích hợp. Instrument ứng dụng để tạo tín hiệu riêng của Java SDK; không mặc định service logs chứa mọi dấu vết client-side timeout.
+Alibaba Cloud supports observability via **CloudMonitor, Managed Service for Prometheus, Application Real-Time Monitoring Service (ARMS), SLS, and ActionTrail** when integrated. Instrument the app to emit Java SDK telemetry; never assume service logs capture every client-side timeout.
 
-### 12.3. Mẫu ngưỡng minh họa
+### 12.3. Illustrative Alert Thresholds
 
-| Điều kiện | Mức cảnh báo | Hành động |
+| Condition | Alert Level | Action |
 | --- | --- | --- |
-| Throttling ratio > 2% liên tục 5 phút | Warning | Xem QPS, rate limit, deployment gần đây |
-| Throttling ratio > 10% và request thất bại | Critical | Giảm concurrency, kích hoạt queue |
-| Timeout p95 vượt SLO | Warning | Kiểm tra latency, egress, pool, server |
-| DNS/connect failures tăng ở một node | Warning | Kiểm tra network path/node |
-| Endpoint/region error sau release | Critical theo ảnh hưởng | Dừng rollout, kiểm tra config |
-| Retry attempts/request tăng gấp đôi | Warning | Xem double retry và deadline |
+| Throttling ratio > 2% for 5 min | Warning | Inspect QPS, rate limits, recent deploys |
+| Throttling ratio > 10% with failing requests | Critical | Throttle concurrency, engage queueing |
+| Timeout p95 breaches SLO | Warning | Inspect latency, egress, pool, server |
+| DNS/connect errors spike on one node | Warning | Inspect network path/node |
+| Endpoint/region error post-release | Critical per impact | Pause rollout, check config |
+| Retry attempts/request double | Warning | Check double-retries and deadlines |
 
-Ngưỡng tùy hệ thống; không phải mức mặc định Alibaba Cloud. Với resource provisioning, một tỷ lệ thất bại nhỏ vẫn có thể nghiêm trọng nếu tác động tới autoscaling hoặc phục hồi sau sự cố.
+Thresholds vary by system and are not Alibaba Cloud defaults. For provisioning flows, even small failure rates can be severe if they block autoscaling or incident recovery.
 
-## 13. Runbook A — Throttling sau khi tăng số Pod ACK
+## 13. Runbook A — Throttling After Scaling Up ACK Pods
 
-### 13.1. Triệu chứng
+### 13.1. Symptom
 
-Ứng dụng Spring Boot chạy ở ACK tăng từ **4 lên 20 Pods**. Mỗi Pod poll ECS **DescribeInstances** năm lần/giây. Tổng lưu lượng lý thuyết tăng từ **20 lên 100 request/giây** cho cùng account/region/operation, chưa tính console hay Terraform.
+A Spring Boot app on ACK scales from **4 to 20 Pods**. Each Pod polls ECS **`DescribeInstances`** five times/second. Theoretical rate jumps from **20 to 100 requests/second** for the same account/region/operation, excluding console or Terraform usage.
 
-Đây là số liệu minh họa, **không phải hạn mức thật** của DescribeInstances.
+These are illustrative numbers, **not actual limits** of `DescribeInstances`.
 
-### 13.2. Các bước xử lý
+### 13.2. Resolution Steps
 
-1. Ghi **operation, account scope, region, error code, RequestId** của một số lỗi.
-2. Kiểm tra Quota Center/API Rate Limits cho operation đang gọi.
-3. Đếm QPS theo tất cả Pods và công cụ khác, không chỉ một instance.
-4. Giảm polling ngay khi đang gây lỗi: tăng interval, dùng batch request/cache.
-5. Áp dụng global rate limiter hoặc phân chia token budget theo replicas.
-6. Nếu retry, dùng full jitter và max attempts/deadline hợp lý.
-7. Kiểm tra cách xử lý status polling sau thao tác bất đồng bộ.
-8. Theo dõi throttling ratio, queue backlog và độ trễ nghiệp vụ sau sửa.
-9. Nếu vẫn vượt nhu cầu hợp lệ, kiểm tra quota API có hỗ trợ điều chỉnh hay không, chuẩn bị bằng chứng để làm việc với Alibaba Cloud.
+1. Record **operation, account scope, region, error code, and RequestId** from sample errors.
+2. Check Quota Center / API Rate Limits for the operation.
+3. Sum QPS across all Pods and external tools, not just one instance.
+4. Immediately cut polling frequency if causing failures: widen intervals, batch calls, or cache.
+5. Enforce a global rate limiter or split token budgets across replicas.
+6. Keep retries bounded with full jitter and realistic deadlines.
+7. Review how status polling works after asynchronous operations.
+8. Monitor throttling ratio, queue backlog, and business latency post-fix.
+9. If legitimate demand still exceeds limits, check whether the API supports quota adjustments and prepare evidence for Alibaba Cloud.
 
-**Không làm:** tăng timeout để che throttling, thêm retry 10 lần không backoff, bật thêm replicas để “chữa lỗi”, dùng AccessKey account khác để né policy ngoài quản trị.
+**Avoid:** raising timeouts to hide throttling, adding 10 retries without backoff, scaling up more replicas to "fix it," or using another account's AccessKey to bypass governance.
 
-## 14. Runbook B — Timeout chỉ xuất hiện trên ACK hoặc ECS
+## 14. Runbook B — Timeouts Occurring Only on ACK or ECS
 
-### 14.1. Triệu chứng
+### 14.1. Symptom
 
-Java SDK gọi OpenAPI thành công từ laptop, nhưng Pod ACK báo **SocketTimeoutException: connect timed out** hoặc **TeaUnretryableException**. Có lúc request từ một node chạy được và node khác thất bại.
+Java SDK OpenAPI calls work from a laptop, yet ACK Pods throw **`SocketTimeoutException: connect timed out`** or **`TeaUnretryableException`**. Sometimes one node succeeds while another fails.
 
-### 14.2. Chẩn đoán
+### 14.2. Diagnosis
 
-1. Xác định host/port mà SDK thực sự gọi và environment khác biệt.
-2. Từ Pod/node lỗi, chạy DNS lookup và curl HTTPS tới endpoint, **không gửi credential**.
-3. Nếu DNS lỗi: kiểm tra CoreDNS/resolver, network policy, endpoint hostname.
-4. Nếu DNS OK nhưng TCP timeout: xem NAT gateway, route, security group, NACL, egress policy, proxy và SNAT port exhaustion.
-5. Nếu TLS handshake lỗi: kiểm tra SNI, JVM truststore, JDK version và proxy TLS inspection.
-6. Nếu kết nối tốt ở tầng TCP/TLS: xem credentials, RAM, service error code, latency và client connection pool.
-7. So với Pod thành công: namespace, node, service account/OIDC, env, proxy, route và Java runtime.
-8. Khắc phục từng tầng, chỉ tăng readTimeout khi có bằng chứng service hợp lệ cần thời gian lâu hơn.
+1. Identify exact host/port the SDK calls and environment differences.
+2. From the failing Pod/node, test DNS lookup and HTTPS `curl` to the endpoint **without sending credentials**.
+3. If DNS fails: inspect CoreDNS/resolvers, network policies, endpoint hostname.
+4. If DNS succeeds yet TCP times out: check NAT Gateway, routes, security groups, NACLs, egress policies, proxies, and SNAT port exhaustion.
+5. If TLS handshake fails: check SNI, JVM truststore, JDK version, and proxy TLS inspection.
+6. If TCP/TLS passes: check credentials, RAM, service error code, latency, and client connection pools.
+7. Compare against a passing Pod: namespace, node, ServiceAccount/OIDC, env vars, proxy, routes, and Java runtime.
+8. Fix layer by layer; increase `readTimeout` only with proof a valid operation genuinely needs more time.
 
-### 14.3. Khi chỉ Read timed out
+### 14.3. When Only `Read timed out` Occurs
 
-Không đồng nhất read timeout với connect timeout. Xem:
+Do not confuse read timeouts with connect timeouts. Check:
 
-- API operation có phải long-running command không.
-- p95 latency có tăng theo thời điểm hay QPS?
-- Proxy có reset idle connection hay NAT bị quá tải?
-- Thread/connection pool đang nghẽn?
-- Server có thể đã thực hiện write operation chưa?
+- Is the API operation a long-running command?
+- Did p95 latency rise by time of day or QPS?
+- Are proxies resetting idle connections or is NAT overloaded?
+- Are thread/connection pools saturated?
+- Could the server have already executed the write operation?
 
-Nếu timeout trên **CreateInstance**, phải **kiểm tra trạng thái và ClientToken** trước khi gửi lại để tránh tạo trùng.
+For timeouts on **`CreateInstance`**, always **check resource state and `ClientToken`** before retrying to avoid duplicate instances.
 
-## 15. Runbook C — Endpoint/region lỗi sau rollout
+## 15. Runbook C — Endpoint/Region Failure After Rollout
 
-### 15.1. Triệu chứng
+### 15.1. Symptom
 
-Ứng dụng sau deploy trả **InvalidOperation.NotSupportedEndpoint**, **Specified API is not found** hoặc **resource not found** chỉ ở một region.
+Post-deploy, the app throws **`InvalidOperation.NotSupportedEndpoint`**, **`Specified API is not found`**, or **`resource not found`** in one region.
 
-### 15.2. Quy trình
+### 15.2. Procedure
 
-1. So sánh cấu hình trước/sau deploy: regionId, config.endpoint, service API version.
-2. Xác định tài nguyên đang nằm ở region nào bằng inventory được phép.
-3. Mở OpenAPI Developer Portal của product, kiểm tra region list và endpoint chính xác.
-4. Kiểm tra code có hardcode host global hoặc host của region khác.
-5. Với VPC endpoint, xác minh hostname theo tài liệu chính thức và network path từ VPC.
-6. Nếu endpoint đúng nhưng lỗi 403, chuyển sang nhánh IAM; nếu timeout, chuyển sang nhánh mạng.
-7. Triển khai sửa cấu hình trên môi trường canary rồi gọi operation read-only.
-8. Xác minh tạo/sửa/xóa tài nguyên chỉ chạy ở region và account được phép.
+1. Diff pre/post-deploy configs: `regionId`, `config.endpoint`, service API version.
+2. Verify which region actually holds the target resources via authorized inventory.
+3. Open the product's OpenAPI Developer Portal and verify supported regions and exact endpoints.
+4. Check whether code hardcodes a global host or another region's host.
+5. For VPC endpoints, verify exact hostname per official docs and VPC network path.
+6. If endpoint is right yet 403 occurs, switch to IAM branch; if timeout occurs, switch to network branch.
+7. Deploy the config fix to canary and verify with a read-only operation.
+8. Confirm create/update/delete calls target only authorized regions and accounts.
 
-**Không làm:** đoán endpoint theo string concat hoặc đổi region một cách thử-sai trên production. API tạo tài nguyên tới region sai có thể tạo tài nguyên thật và phát sinh chi phí.
+**Avoid:** guessing endpoints via string concatenation or trial-and-error region edits in production. Mutating APIs sent to the wrong region can create real resources and billable usage.
 
-## 16. Bài thực hành: phân loại ba nhóm lỗi trong Java SDK V2
+## 16. Hands-On Lab: Classifying Three Failure Groups in Java SDK V2
 
-### 16.1. Điều kiện an toàn
+### 16.1. Safe Setup
 
-Bài lab dùng account/region được phê duyệt, Java SDK V2 và **operation đọc** (ví dụ DescribeRegions/DescribeInstances được cấp quyền) hoặc sử dụng **mock HTTP server**. Không cố ý tạo 429 bằng cách spam API thật; không cố tạo instance trùng hoặc tắt egress của production.
+Use an approved account/region, Java SDK V2, and **read operations** (e.g., `DescribeRegions`/`DescribeInstances` with permission) or a **mock HTTP server**. Never try to trigger real 429s by spamming live APIs, never spawn duplicate instances, and never disable production egress.
 
-### 16.2. Bước 1 — Tạo baseline thành công
+### 16.2. Step 1 — Establish a Passing Baseline
 
-1. Chuẩn bị JDK và Maven version phù hợp với SDK V2.
-2. Dùng default credential chain với RAM role/profile hoặc OIDC đúng.
-3. Chọn region và endpoint theo tài liệu product.
-4. Gọi một operation đọc có quyền; ghi latency, RequestId nếu có, endpoint host và version SDK.
-5. Kiểm tra dữ liệu log **không có AccessKey, token, Authorization hoặc payload nhạy cảm**.
+1. Set up JDK and Maven versions matching SDK V2.
+2. Configure the default credential chain with an appropriate RAM role/profile or OIDC.
+3. Select region and endpoint per product docs.
+4. Call one permitted read operation; log latency, RequestId (if present), endpoint host, and SDK version.
+5. Verify logs contain **no AccessKeys, tokens, Authorization headers, or sensitive payloads**.
 
-### 16.3. Bước 2 — Mô phỏng throttling không tốn phí
+### 16.3. Step 2 — Simulate Throttling at Zero Cost
 
-Dùng mock server/test double trả JSON lỗi theo mẫu **Code=Throttling** với HTTP status mà công cụ test đã định nghĩa, gắn RequestId giả. Viết test xác minh:
+Use a mock server/test double returning JSON errors shaped like **`Code=Throttling`** with a test-configured HTTP status and fake RequestId. Write tests verifying:
 
-- Client phân loại đúng code và không nhầm với quota ECS.
-- Retry có max attempts và jitter, không lặp vô hạn.
-- Nếu dùng request ghi có idempotency, ClientToken không đổi giữa retries.
-- Metrics ghi số attempts; không log dữ liệu nhạy cảm.
-- Khi hết deadline, application trả lỗi có kiểm soát.
+- Client classifies the code correctly without confusing it with ECS quota errors.
+- Retries enforce max attempts and jitter—never infinite loops.
+- For idempotent write mocks, `ClientToken` remains unchanged across retries.
+- Metrics count attempts without logging sensitive fields.
+- Once the overall deadline expires, the app returns a controlled failure.
 
-Không suy ra mọi Alibaba Cloud API thật đều trả chính xác cùng HTTP status hoặc cấu trúc thử nghiệm; test double phải mô phỏng theo operation cần tích hợp.
+Do not assume every live Alibaba Cloud API returns identical HTTP statuses or mock schemas; align test doubles with the target operation.
 
-### 16.4. Bước 3 — Mô phỏng timeout
+### 16.4. Step 3 — Simulate Timeouts
 
-Mock endpoint chấp nhận TCP nhưng trì hoãn response dài hơn readTimeout. Kiểm tra:
+Mock an endpoint that completes TCP yet delays the response past `readTimeout`. Verify:
 
-1. Có read timeout sau khoảng kỳ vọng.
-2. Tổng request deadline không bị retry vượt quá nhiều lần.
-3. Không tạo thao tác trùng khi server đã ghi nhận request.
-4. Khi connect timeout, log đúng exception chain và endpoint.
-5. Cấu hình RuntimeOptions override Config như tài liệu.
+1. Read timeout triggers at the expected duration.
+2. Retries do not blow past the overall request deadline.
+3. Duplicate operations are avoided when the server already accepted the request.
+4. Connect timeouts log exact exception chains and endpoints.
+5. `RuntimeOptions` overrides `Config` as documented.
 
-Không cần chặn mạng sản xuất để tạo timeout; dùng mock server/chaos environment được phép.
+Never block production networks to induce timeouts; use an authorized mock server or chaos lab.
 
-### 16.5. Bước 4 — Kiểm tra endpoint
+### 16.5. Step 4 — Verify Endpoints
 
-Trong lab:
+In the lab:
 
-1. Kiểm tra SDK chọn endpoint từ regionId như thế nào.
-2. Với host hợp lệ, xác minh DNS/TCP/TLS từ đúng môi trường.
-3. Dùng hostname mock không tồn tại để kiểm tra đường đi **UnknownHostException**; không gửi request ký thật tới domain không tin cậy.
-4. Đối chiếu với endpoint product được OpenAPI Portal công bố.
-5. Nếu cần VPC endpoint, chỉ dùng host chính thức của product và VPC được phép.
+1. Inspect how the SDK resolves endpoints from `regionId`.
+2. For valid hosts, verify DNS/TCP/TLS from the actual runtime environment.
+3. Use a nonexistent mock hostname to exercise **`UnknownHostException`**—never send real signed requests to untrusted domains.
+4. Cross-check against product endpoints published in OpenAPI Portal.
+5. For VPC endpoints, test only official product hosts inside authorized VPCs.
 
-### 16.6. Bước 5 — Ghi bảng điều tra
+### 16.6. Step 5 — Record an Investigation Table
 
-| Test | Tín hiệu đầu vào | Phân loại đúng | Hành động mong đợi |
+| Test | Input Signal | Correct Classification | Expected Action |
 | --- | --- | --- | --- |
-| Throttling | Code Throttling giả lập | API rate limit | Backoff/rate limiter |
-| Read timeout | Server delay > readTimeout | Chờ response quá lâu | Deadline, trạng thái operation |
-| Connect timeout | Network path không kết nối | TCP/egress | Kiểm tra route/SG/proxy |
-| UnknownHost | Host không phân giải | DNS/endpoint | Sửa host/resolver |
-| NotSupportedEndpoint | API code từ mock/service test | Endpoint/region | Kiểm tra product/region |
-| Forbidden.RAM | Code thiếu quyền | IAM | Kiểm tra identity/policy |
-| InvalidParameter | Validation error | Request | Sửa tham số, không retry |
+| Throttling | Simulated `Throttling` code | API rate limit | Backoff/rate limiter |
+| Read timeout | Server delay > `readTimeout` | Slow response wait | Deadline, check operation state |
+| Connect timeout | Unreachable network path | TCP/egress | Check routes/SG/proxy |
+| `UnknownHost` | Host fails resolution | DNS/endpoint | Fix host/resolver |
+| `NotSupportedEndpoint` | API code from mock/test service | Endpoint/region | Verify product/region |
+| `Forbidden.RAM` | Permission-denied code | IAM | Check identity/policy |
+| `InvalidParameter` | Validation error | Request | Fix parameters, do not retry |
 
-### 16.7. Bước 6 — Bằng chứng hoàn thành
+### 16.7. Step 6 — Completion Evidence
 
-Gói bàn giao nên có:
+Submission package should contain:
 
-- SDK family/version và dependency tree tối thiểu.
-- Mô tả credentials provider (không có secret).
-- Region/endpoint public hoặc VPC đã đối chiếu.
-- Log mẫu đã redact với code, RequestId, duration, attempts.
-- Bảng lỗi/thao tác và chính sách retry.
-- Kết quả test về timeout override, retry budget, idempotency.
-- Dashboard/metric cảnh báo theo operation và region.
-- Runbook escalations và phương án rollback thay đổi config.
+- SDK family/version and minimal dependency tree.
+- Credential provider description (no secrets).
+- Verified public or VPC region/endpoint.
+- Redacted sample logs showing code, RequestId, duration, and attempts.
+- Error/operation classification and retry policy table.
+- Test results for timeout overrides, retry budgets, and idempotency.
+- Dashboard/alert rules per operation and region.
+- Escalation runbook and config rollback plan.
 
-## 17. Những lỗi xử lý thường gặp
+## 17. Common Handling Mistakes
 
-1. **Retry mọi exception:** làm lặp lỗi 400/403/endpoint mà không thay điều kiện.
-2. **Bật retry ở nhiều lớp:** tổng attempts bùng nổ dù mỗi lớp giới hạn nhỏ.
-3. **Retry write operation sau read timeout không có idempotency:** tạo ECS/disk/snapshot trùng.
-4. **Chỉ tăng timeout:** che lỗi VPC route hoặc proxy mà không giải quyết nguồn.
-5. **Nhầm resource quota và API throttling:** xin tăng tài nguyên nhưng vẫn vượt QPS.
-6. **Chỉ test từ laptop:** không phản ánh DNS/NAT/NetworkPolicy của ACK Pod.
-7. **Tự ghép VPC hostname:** service endpoints có quy tắc khác nhau.
-8. **Cho rằng mọi HTTP 404 là resource không tồn tại:** có thể là wrong endpoint/region.
-9. **Dùng ignoreSSL trong production:** mất kiểm tra certificate/server identity.
-10. **Log getLastRequest nguyên vẹn:** nguy cơ rò signed headers/token/payload.
-11. **Hardcode AccessKey để sửa 403:** tạo lỗ hổng bảo mật thay vì sửa RAM role.
-12. **Không xét credential provider order:** môi trường dùng AK cũ thay RAM role.
-13. **Bỏ qua async operation status:** API trả success nhưng tài nguyên chưa Ready.
-14. **Không theo dõi RequestId:** khó dùng OpenAPI Troubleshoot và support.
-15. **Dùng metric labels cardinality cao:** đưa RequestId/resource ID vào Prometheus.
-16. **Trộn Classic SDK và V2 code:** sai class, timeout, exception và retry semantics.
-17. **Không kiểm tra bill/resource state sau retry:** tăng chi phí ngoài ý muốn.
-18. **Không giới hạn polling:** Describe API trở thành nguyên nhân throttling.
+1. **Retrying every exception:** repeats 400/403/endpoint errors needlessly.
+2. **Enabling retries at multiple layers:** total attempts explode even with small per-layer caps.
+3. **Retrying write operations after read timeout without idempotency:** creates duplicate ECS/disks/snapshots.
+4. **Only raising timeouts:** hides broken VPC routes or proxies without fixing them.
+5. **Confusing resource quotas with API throttling:** requesting resource quota while still breaching QPS.
+6. **Testing only from a laptop:** misses ACK Pod DNS/NAT/NetworkPolicy realities.
+7. **Guessing VPC hostnames:** service endpoints follow different conventions.
+8. **Assuming every HTTP 404 means missing resource:** could be wrong endpoint/region.
+9. **Using `ignoreSSL` in production:** drops certificate and server identity checks.
+10. **Logging `getLastRequest` verbatim:** risks leaking signed headers, tokens, or payloads.
+11. **Hardcoding AccessKeys to fix 403:** creates a security hole instead of fixing RAM roles.
+12. **Ignoring credential provider precedence:** stale env AKs shadow attached RAM roles.
+13. **Ignoring async operation states:** API success does not mean the resource is Ready.
+14. **Skipping RequestId tracking:** blocks OpenAPI Troubleshoot and provider support.
+15. **High-cardinality metric labels:** putting RequestId/resource IDs into Prometheus labels.
+16. **Mixing Classic SDK and V2 code:** mismatched classes, timeouts, exceptions, and retry semantics.
+17. **Failing to check billing/resource state post-retry:** surprises on the invoice.
+18. **Unbounded polling:** `Describe*` loops become the throttling cause themselves.
 
-## 18. Checklist trước khi đưa xử lý lỗi Java SDK vào production
+## 18. Pre-Production Checklist for Java SDK Error Handling
 
-- [ ] Đã xác định SDK family (V2, Classic V1 hoặc async), version và dependency tree.
-- [ ] Dùng default credential chain/RAM role phù hợp; không hardcode AccessKey.
-- [ ] Có logging an toàn: service, operation, region, endpoint class, code, RequestId, duration, attempts.
-- [ ] Error classification dựa trên **product API code**, không chỉ HTTP status.
-- [ ] Đã kiểm tra rate limit theo operation/region/account, bao gồm traffic nhiều Pod và công cụ khác.
-- [ ] Có batch/cache/rate limiter/queue để giảm polling và burst.
-- [ ] Chỉ retry lỗi transient/throttling được cho phép, với max attempts, full jitter và deadline.
-- [ ] Không bật hai hoặc nhiều retry layers mà không kiểm soát tổng attempts.
-- [ ] Dùng ClientToken hoặc reconciliation với write APIs được hỗ trợ.
-- [ ] Connect/read timeout được cấu hình đúng thứ tự RuntimeOptions > Config > defaults.
-- [ ] Có overall deadline và kiểm soát thread/connection pool.
-- [ ] Endpoint và region được đối chiếu từ OpenAPI Portal, không tự đoán VPC host.
-- [ ] DNS, TCP, TLS, proxy, NAT, SG, NACL và NetworkPolicy được kiểm tra từ môi trường chạy thật.
-- [ ] TLS certificate validation luôn bật trên production, không dùng ignoreSSL.
-- [ ] Có dashboard và cảnh báo cho throttling, latency, retries, connect/TLS errors.
-- [ ] Có test bằng mock/fault injection cho 429, 5xx, timeout và endpoint errors.
-- [ ] Runbook có triage, RequestId lookup, escalation, rollback config và hậu kiểm chi phí.
+- [ ] Identified SDK family (V2, Classic V1, or async), version, and dependency tree.
+- [ ] Using default credential chain/RAM roles properly; zero hardcoded AccessKeys.
+- [ ] Safe logging in place: service, operation, region, endpoint class, code, RequestId, duration, attempts.
+- [ ] Error classification driven by **product API codes**, not HTTP status alone.
+- [ ] Rate limits checked per operation/region/account, including multi-Pod traffic and external tools.
+- [ ] Batching/caching/rate limiters/queues used to tame polling and bursts.
+- [ ] Retrying only allowed transient/throttling errors, with max attempts, full jitter, and deadlines.
+- [ ] Avoiding uncoordinated multi-layer retries.
+- [ ] Using `ClientToken` or reconciliation on supported write APIs.
+- [ ] Connect/read timeouts configured cleanly with `RuntimeOptions` > `Config` > defaults.
+- [ ] Enforced overall deadlines and bounded thread/connection pools.
+- [ ] Endpoints and regions verified against OpenAPI Portal—no guessed VPC hosts.
+- [ ] DNS, TCP, TLS, proxies, NAT, SG, NACL, and NetworkPolicies verified from the real runtime environment.
+- [ ] TLS certificate verification strictly enabled in production—no `ignoreSSL`.
+- [ ] Dashboards and alerts covering throttling, latency, retries, and connect/TLS errors.
+- [ ] Mock/fault-injection tests covering 429, 5xx, timeouts, and endpoint errors.
+- [ ] Runbook covers triage, RequestId lookup, escalation, config rollback, and post-incident cost checks.
 
-**Kết luận:** Khi Alibaba Cloud Java SDK gặp **throttling, timeout hoặc lỗi endpoint**, không có một nút “tăng retries” hay “tăng timeout” giải quyết mọi vấn đề. Quy trình đúng là **lấy bằng chứng → phân loại tầng lỗi → kiểm tra API code/RequestId → điều chỉnh đúng rate limit, network hoặc endpoint → bảo vệ idempotency → xác minh bằng metric và kiểm thử**. Với cách tiếp cận này, ứng dụng Spring Boot trên ECS/ACK có thể xử lý lỗi tạm thời mà không tạo thêm áp lực lên API, không phát sinh tài nguyên trùng và không phải đánh đổi bảo mật.
+**Conclusion:** When the Alibaba Cloud Java SDK hits **throttling, timeouts, or endpoint errors**, no single "bump retries" or "bump timeout" knob solves all three. The sound workflow is **gather evidence → classify failing layer → check API code/RequestId → fix rate limits, networking, or endpoints → enforce idempotency → verify with metrics and tests**. Following this approach lets Spring Boot apps on ECS/ACK handle transient faults gracefully without amplifying API load, creating duplicate resources, or compromising security.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
-- [Alibaba Cloud SDK — Java SDK V2.0](https://www.alibabacloud.com/help/en/sdk/developer-reference/v2-java-sdk/) — Classes Config/RuntimeOptions và default parameters.
-- [Alibaba Cloud SDK — Timeout mechanism for Java V2](https://www.alibabacloud.com/help/en/sdk/developer-reference/timeout-configuration) — Connect/read timeout và thứ tự cấu hình.
-- [Alibaba Cloud SDK — Retry mechanism for Java V2](https://www.alibabacloud.com/help/en/sdk/developer-reference/configuration-for-retries) — Default automatic retries và RuntimeOptions.
-- [Alibaba Cloud SDK — Exception handling in Java V2](https://www.alibabacloud.com/help/en/sdk/developer-reference/exception-handling) — TeaException, TeaUnretryableException và RequestId.
-- [Alibaba Cloud SDK — Configure endpoints](https://www.alibabacloud.com/help/en/sdk/developer-reference/endpoint-configuration) — Region, public/VPC endpoint và chọn host.
-- [Alibaba Cloud SDK — Java FAQ](https://www.alibabacloud.com/help/en/sdk/developer-reference/java-faq) — Common Java failures và cách điều tra.
+- [Alibaba Cloud SDK — Java SDK V2.0](https://www.alibabacloud.com/help/en/sdk/developer-reference/v2-java-sdk/) — `Config`/`RuntimeOptions` classes and default parameters.
+- [Alibaba Cloud SDK — Timeout mechanism for Java V2](https://www.alibabacloud.com/help/en/sdk/developer-reference/timeout-configuration) — Connect/read timeouts and configuration precedence.
+- [Alibaba Cloud SDK — Retry mechanism for Java V2](https://www.alibabacloud.com/help/en/sdk/developer-reference/configuration-for-retries) — Default automatic retries and `RuntimeOptions`.
+- [Alibaba Cloud SDK — Exception handling in Java V2](https://www.alibabacloud.com/help/en/sdk/developer-reference/exception-handling) — `TeaException`, `TeaUnretryableException`, and `RequestId`.
+- [Alibaba Cloud SDK — Configure endpoints](https://www.alibabacloud.com/help/en/sdk/developer-reference/endpoint-configuration) — Region, public/VPC endpoints, and host selection.
+- [Alibaba Cloud SDK — Java FAQ](https://www.alibabacloud.com/help/en/sdk/developer-reference/java-faq) — Common Java failures and troubleshooting.
 - [Alibaba Cloud SDK — Credentials for Java](https://www.alibabacloud.com/help/en/sdk/developer-reference/v2-manage-access-credentials) — Default provider chain, ECS RAM Role/OIDC.
-- [Alibaba Cloud SDK — Proxy configuration Java V2](https://www.alibabacloud.com/help/en/sdk/developer-reference/proxy) — Config, RuntimeOptions, noProxy.
-- [Alibaba Cloud ECS — API throttling](https://www.alibabacloud.com/help/en/ecs/developer-reference/api-throttling) — Rate limits theo operation và region.
-- [Alibaba Cloud ECS — Idempotency](https://www.alibabacloud.com/help/en/ecs/developer-reference/how-to-ensure-idempotence) — ClientToken và retry an toàn.
-- [OpenAPI Explorer — Get RequestId](https://www.alibabacloud.com/help/en/openapi/support/how-to-get-requestid) — Diagnostic và truy vết.
-- [OpenAPI Explorer — Troubleshooting](https://www.alibabacloud.com/help/en/openapi/troubleshooting) — Tra error code và RequestId.
+- [Alibaba Cloud SDK — Proxy configuration Java V2](https://www.alibabacloud.com/help/en/sdk/developer-reference/proxy) — `Config`, `RuntimeOptions`, `noProxy`.
+- [Alibaba Cloud ECS — API throttling](https://www.alibabacloud.com/help/en/ecs/developer-reference/api-throttling) — Per-operation and per-region rate limits.
+- [Alibaba Cloud ECS — Idempotency](https://www.alibabacloud.com/help/en/ecs/developer-reference/how-to-ensure-idempotence) — `ClientToken` and safe retries.
+- [OpenAPI Explorer — Get RequestId](https://www.alibabacloud.com/help/en/openapi/support/how-to-get-requestid) — Diagnostics and tracing.
+- [OpenAPI Explorer — Troubleshooting](https://www.alibabacloud.com/help/en/openapi/troubleshooting) — Looking up error codes and RequestId.
 
-**Giới hạn áp dụng:** Tên class, tham số, default, API status và hạn mức trong tài liệu này cần đối chiếu lại với **Java SDK family/version, product, API operation, region và môi trường** đang sử dụng. Ví dụ, ngưỡng QPS và các mốc timeout dùng để giảng dạy không phải SLA hay giới hạn chung của Alibaba Cloud.
+**Applicability limits:** Class names, parameters, defaults, API statuses, and limits here must be cross-checked against your active **Java SDK family/version, product, API operation, region, and environment**. Example QPS thresholds and timeout numbers are for instruction, not universal SLAs or Alibaba Cloud limits.

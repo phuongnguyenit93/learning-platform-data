@@ -1,101 +1,101 @@
-# Theo dõi tỷ lệ lỗi kỹ thuật và lỗi nghiệp vụ
+# Tracking Technical Error Rates and Business Failure Rates
 
-Trong ứng dụng MVC, không phải mọi request có kết quả không thành công đều biểu thị hệ thống đang hỏng. Một người dùng có thể gửi biểu mẫu thiếu dữ liệu, cố hoàn thành công việc đã bị hủy hoặc đặt hàng vượt hạn mức. Đây là những kết quả nghiệp vụ được dự kiến và cần được phản hồi rõ ràng. Trong khi đó, database mất kết nối, dịch vụ thanh toán timeout hoặc lỗi lập trình không được xử lý có thể khiến use case không hoàn tất như cam kết. Đây là các lỗi kỹ thuật cần được theo dõi như tín hiệu về độ tin cậy của hệ thống.
+In an MVC application, not every unsuccessful request outcome indicates that the system is broken. A user may submit a form with missing fields, attempt to complete an already cancelled task, or place an order exceeding a quota. These are expected business outcomes and should receive clear feedback. Meanwhile, a lost database connection, a payment service timeout, or an unhandled programming bug can prevent a use case from completing as promised. These are technical errors that need to be monitored as signals of system reliability.
 
-Nếu gộp tất cả vào một con số “error rate”, dashboard có thể báo động liên tục khi người dùng nhập sai hoặc ngược lại che khuất lỗi hạ tầng bên trong nhiều response HTTP 200. Cần phân loại kết quả theo ý nghĩa nghiệp vụ và kỹ thuật, xác định mẫu số phù hợp cho từng tỷ lệ, rồi ghi nhận nhất quán tại ranh giới MVC và application service.
+If everything is lumped into a single “error rate” number, dashboards can trigger constant alarms when users enter invalid data, or conversely hide infrastructure failures behind HTTP 200 responses. Outcomes must be classified by their business and technical meaning, with an appropriate denominator defined for each rate, and recorded consistently at the MVC and application service boundaries.
 
-## Phân biệt lỗi kỹ thuật và lỗi nghiệp vụ
+## Distinguishing Technical Errors and Business Rejections
 
-**Lỗi nghiệp vụ** xảy ra khi request được tiếp nhận và xử lý, nhưng hành động không được chấp nhận theo quy tắc của miền. Ví dụ: số dư không đủ, công việc không ở trạng thái cho phép hoàn thành, người nhận không thuộc dự án hoặc mã giảm giá đã hết hiệu lực. Những trường hợp này thường là kết quả hợp lệ của use case: hệ thống hoạt động đúng khi từ chối hành động.
+**Business rejections** (business failures) occur when a request is accepted and processed, but the action is not permitted by domain rules. Examples: insufficient balance, task not in a completable state, assignee not belonging to the project, or expired discount code. These cases are usually valid use-case outcomes: the system works properly when rejecting the action.
 
-**Lỗi kỹ thuật** xảy ra khi ứng dụng không thể hoàn thành hành động vì hạ tầng, phụ thuộc hoặc mã nguồn gặp sự cố. Ví dụ: database không khả dụng, connection pool cạn, API đối tác timeout, message broker từ chối kết nối, dữ liệu lưu trữ không đọc được hoặc xuất hiện exception ngoài dự kiến.
+**Technical errors** occur when the application cannot complete an action because infrastructure, a dependency, or source code encounters a failure. Examples: database unavailable, connection pool exhausted, partner API timeout, message broker refusing connection, unreadable stored data, or unexpected exceptions.
 
-Ngoài hai nhóm trên, vận hành thường cần phân biệt thêm lỗi đầu vào, lỗi bảo mật và lỗi vận hành có chủ đích. Các nhóm này có thể được phân loại riêng để tránh làm sai tỷ lệ lỗi kỹ thuật.
+Besides those two groups, operations often need to distinguish input validation errors, security denials, and intentional operational errors. These groups can be classified separately to avoid distorting the technical error rate.
 
-| Nhóm kết quả | Ví dụ | Ý nghĩa vận hành |
+| Outcome Group | Examples | Operational Meaning |
 |---|---|---|
-| Thành công | Tạo công việc, thanh toán được xác nhận | Use case hoàn tất theo hợp đồng |
-| Từ chối nghiệp vụ | Không đủ số dư, trạng thái không cho phép, vượt hạn mức | Quy tắc miền được áp dụng; thường không phải sự cố hệ thống |
-| Đầu vào không hợp lệ | Thiếu trường bắt buộc, ngày không parse được, payload sai schema | Client cần sửa dữ liệu; theo dõi riêng để cải thiện hợp đồng/trải nghiệm |
-| Không xác thực/không được phép | Token hết hạn, thiếu quyền trên tài nguyên | Sự kiện bảo mật; cần theo dõi nhưng không gộp mặc định vào lỗi kỹ thuật |
-| Lỗi kỹ thuật phụ thuộc | Database, cache, email provider hoặc payment gateway lỗi | Có thể ảnh hưởng tính sẵn sàng và cần điều tra |
-| Lỗi không dự kiến | Null pointer, lỗi mapping, invariant bị phá vỡ do bug | Dấu hiệu lỗi phần mềm cần ưu tiên xử lý |
+| Success | Task created, payment confirmed | Use case completed per contract |
+| Business rejection | Insufficient balance, invalid state, quota exceeded | Domain rules enforced; usually not a system incident |
+| Invalid input | Missing required field, unparseable date, invalid schema payload | Client must fix data; track separately to improve contract/UX |
+| Unauthenticated / forbidden | Expired token, lacking permission on resource | Security event; monitor, but do not fold into technical errors by default |
+| Dependency technical error | Database, cache, email provider, or payment gateway failure | May impact availability and requires investigation |
+| Unexpected error | Null pointer, mapping bug, broken invariant due to bug | Signal of a software defect requiring priority attention |
 
-Một lỗi chỉ có thể được phân loại đúng khi biết ngữ cảnh use case. HTTP status code một mình không đủ để kết luận. `409 Conflict` có thể biểu diễn một xung đột nghiệp vụ dự kiến; `404 Not Found` có thể là kết quả bình thường của truy vấn; `400 Bad Request` thường là đầu vào sai; và một API có thể trả HTTP 200 với body mô tả nghiệp vụ bị từ chối. Vì vậy, hãy ghi nhận outcome tại tầng ứng dụng, sau đó ánh xạ sang HTTP ở Controller.
+An error can only be classified accurately with use-case context. An HTTP status code alone is insufficient to conclude. `409 Conflict` may represent an expected business conflict; `404 Not Found` may be a normal query outcome; `400 Bad Request` is typically bad input; and an API might return HTTP 200 with a body describing a business rejection. Therefore, record the outcome at the application layer, then map it to HTTP in the Controller.
 
-## Vì sao cần theo dõi riêng từng tỷ lệ?
+## Why Track Each Rate Separately?
 
-Tỷ lệ lỗi kỹ thuật trả lời câu hỏi: “Trong số những lần hệ thống cố thực hiện use case hoặc xử lý request thuộc phạm vi đo, bao nhiêu lần thất bại do sự cố kỹ thuật?” Đây là chỉ số quan trọng cho độ tin cậy và SLO.
+The technical error rate answers: “Out of the times the system attempted to execute a use case or handle an in-scope request, how many failed due to technical issues?” This is a key indicator for reliability and SLOs.
 
-Tỷ lệ từ chối nghiệp vụ trả lời câu hỏi khác: “Trong số những hành động đã được đánh giá theo quy tắc miền, bao nhiêu hành động bị từ chối?” Chỉ số này có thể phản ánh hành vi người dùng, thay đổi chính sách, dữ liệu đầu vào, gian lận hoặc một bất thường của sản phẩm. Nó không tự động có nghĩa hệ thống kém ổn định.
+The business rejection rate answers a different question: “Out of the actions evaluated against domain rules, how many were rejected?” This metric can reflect user behavior, policy changes, input data, fraud, or a product anomaly. It does not automatically mean the system is unstable.
 
-Ví dụ, một cửa hàng có thể có 12% yêu cầu thanh toán bị từ chối vì thẻ không hợp lệ hoặc ngân hàng không chấp thuận. Nếu cổng thanh toán và ứng dụng hoạt động bình thường, đây có thể là tỷ lệ nghiệp vụ. Nhưng nếu 8% yêu cầu timeout khi gọi cổng thanh toán, đó là lỗi kỹ thuật cần được điều tra.
+For example, a store might have 12% of payment requests declined due to invalid cards or bank refusal. If the payment gateway and application are operating normally, that may be a business rate. However, if 8% of requests time out calling the payment gateway, that is a technical error requiring investigation.
 
-Một dashboard nên trình bày các chỉ số riêng:
+A dashboard should present separate metrics:
 
-- tỷ lệ lỗi kỹ thuật theo request và theo use case;
-- tỷ lệ từ chối nghiệp vụ theo use case và mã lý do;
-- tỷ lệ lỗi đầu vào;
-- tỷ lệ lỗi xác thực/phân quyền;
-- tỷ lệ hoàn tất thành công;
-- số lần thử và số kết quả cuối cùng nếu có retry.
+- Technical error rate by request and by use case.
+- Business rejection rate by use case and reason code.
+- Input validation error rate.
+- Authentication/authorization denial rate.
+- Successful completion rate.
+- Attempt count and final outcome count when retries exist.
 
-## Xác định mẫu số trước khi tính tỷ lệ
+## Defining the Denominator Before Calculating Rates
 
-Một tỷ lệ chỉ có ý nghĩa khi tử số và mẫu số được định nghĩa rõ. Không dùng cùng một mẫu số cho mọi loại lỗi nếu các nhóm request có phạm vi khác nhau.
+A rate is meaningful only when numerator and denominator are clearly defined. Do not use the same denominator for every error category if request groups have different scopes.
 
-### Tỷ lệ lỗi kỹ thuật ở cấp HTTP
+### HTTP-Level Technical Error Rate
 
-Một định nghĩa phổ biến là:
+A common definition is:
 
 \[
-\text{Tỷ lệ lỗi kỹ thuật HTTP} =
-\frac{\text{Request thất bại do lỗi kỹ thuật}}{\text{Request thuộc phạm vi đo}}
+\text{HTTP technical error rate} =
+\frac{\text{Requests failed due to technical error}}{\text{Requests within measurement scope}}
 \times 100\%
 \]
 
-Mẫu số có thể loại trừ health check, request bị hủy bởi client hoặc route tĩnh nếu chúng không thuộc SLO của sản phẩm. Quy tắc loại trừ phải được ghi rõ và áp dụng nhất quán. Không nên xem mọi response 5xx là lỗi duy nhất hoặc mọi response 4xx là vô hại; cần phân loại theo nguyên nhân.
+The denominator may exclude health checks, client-cancelled requests, or static routes if they are outside the product SLO. Exclusion rules must be documented and applied consistently. Do not treat all 5xx responses as the only errors or all 4xx responses as harmless; classify by cause.
 
-### Tỷ lệ lỗi kỹ thuật ở cấp use case
+### Use-Case-Level Technical Error Rate
 
-Với một use case như `submit_order`, có thể tính:
+For a use case like `submit_order`, you can calculate:
 
 \[
-\text{Tỷ lệ lỗi kỹ thuật use case} =
-\frac{\text{Lần thực thi use case kết thúc vì lỗi kỹ thuật}}{\text{Tổng lần thực thi use case được ghi nhận}}
+\text{Use-case technical error rate} =
+\frac{\text{Use-case executions ending in technical error}}{\text{Total recorded use-case executions}}
 \times 100\%
 \]
 
-Một HTTP request có thể gọi nhiều use case, hoặc một use case có thể được gọi từ nhiều adapter. Vì vậy, tỷ lệ theo request và tỷ lệ theo use case là hai phép đo khác nhau; không thay thế hoặc cộng chúng với nhau.
+One HTTP request can invoke multiple use cases, or one use case can be invoked from multiple adapters. Therefore, request-level rate and use-case-level rate are two different measurements; do not substitute or add them together.
 
-### Tỷ lệ từ chối nghiệp vụ
+### Business Rejection Rate
 
 \[
-\text{Tỷ lệ từ chối nghiệp vụ} =
-\frac{\text{Lần thực thi bị từ chối bởi quy tắc nghiệp vụ}}{\text{Lần thực thi được đánh giá theo quy tắc đó}}
+\text{Business rejection rate} =
+\frac{\text{Executions rejected by business rules}}{\text{Executions evaluated against those rules}}
 \times 100\%
 \]
 
-Mẫu số cần phản ánh đúng các lần use case đã đến bước đánh giá quy tắc. Ví dụ, nếu đo tỷ lệ từ chối thanh toán do không đủ hạn mức, không nên đưa các request bị chặn ở bước xác thực hoặc lỗi parse JSON vào mẫu số. Nếu mẫu số quá rộng, tỷ lệ sẽ khó diễn giải.
+The denominator should accurately reflect executions that reached rule evaluation. For instance, if measuring payment rejection rate due to insufficient quota, do not include requests blocked at authentication or JSON parsing in the denominator. If the denominator is too broad, the rate becomes hard to interpret.
 
-### Ví dụ bằng số
+### Numerical Example
 
-Giả sử trong 10.000 lần gửi đơn hàng:
+Suppose out of 10,000 order submissions:
 
-| Kết quả | Số lần |
+| Outcome | Count |
 |---|---:|
-| Hoàn tất thành công | 8.900 |
-| Bị từ chối do quy tắc nghiệp vụ | 700 |
-| Lỗi kỹ thuật | 250 |
-| Đầu vào không hợp lệ | 100 |
-| Bị từ chối xác thực/phân quyền | 50 |
-| **Tổng** | **10.000** |
+| Completed successfully | 8,900 |
+| Rejected by business rules | 700 |
+| Technical error | 250 |
+| Invalid input | 100 |
+| Authentication/authorization denied | 50 |
+| **Total** | **10,000** |
 
-Nếu tính trên toàn bộ lần gửi, tỷ lệ lỗi kỹ thuật là 2,5%; tỷ lệ từ chối nghiệp vụ là 7%. Hai tỷ lệ trả lời hai câu hỏi khác nhau. Nếu telemetry xác định chỉ có 9.650 lần thực sự đi đến bước đánh giá quy tắc, tỷ lệ từ chối nghiệp vụ là khoảng 7,25% (700 / 9.650). Mẫu số 9.650 phải đến từ counter/sự kiện tại đúng ranh giới đó; không tự suy ra nó từ tổng request nếu chưa biết các lỗi kỹ thuật xảy ra ở giai đoạn nào.
+Calculated over all submissions, the technical error rate is 2.5%; the business rejection rate is 7%. The two rates answer two different questions. If telemetry confirms only 9,650 submissions actually reached rule evaluation, the business rejection rate is roughly 7.25% (700 / 9,650). That denominator of 9,650 must come from a counter/event at that exact boundary; do not infer it from total requests without knowing at which stage the technical errors occurred.
 
-## Xây dựng mô hình phân loại outcome
+## Building an Outcome Classification Model
 
-Nên chuẩn hóa outcome thành một tập giá trị nhỏ và ổn định. Ví dụ:
+Normalize outcomes into a small, stable set of values. For example:
 
 ```java
 public enum ExecutionOutcome {
@@ -108,7 +108,7 @@ public enum ExecutionOutcome {
 }
 ```
 
-Mã lý do nên là một enum hoặc mã ổn định khác, không dùng message exception tự do:
+Reason codes should be an enum or another stable code, not free-form exception messages:
 
 ```java
 public enum FailureCode {
@@ -121,19 +121,19 @@ public enum FailureCode {
 }
 ```
 
-Không phải mọi ứng dụng cần đúng các enum này. Hãy định nghĩa taxonomy theo miền và quy ước chung của hệ thống. Điều quan trọng là các outcome loại trừ nhau tại một ranh giới đo cụ thể, có ý nghĩa ổn định qua các phiên bản và có thể tổng hợp.
+Not every application needs these exact enums. Define a taxonomy suited to your domain and system conventions. What matters is that outcomes are mutually exclusive at a given measurement boundary, maintain stable meaning across versions, and can be aggregated.
 
-### Không phân loại chỉ dựa trên exception class chung
+### Do Not Classify Based Solely on Generic Exception Classes
 
-Một `RuntimeException` có thể đại diện cho lỗi kỹ thuật, lỗi nghiệp vụ do ứng dụng dùng exception để từ chối, hoặc bug không dự kiến. Ngược lại, lỗi nghiệp vụ có thể được biểu diễn bằng kiểu kết quả thay vì exception. Vì vậy, không nên viết một quy tắc đơn giản như “mọi exception là lỗi kỹ thuật” hoặc “mọi HTTP 4xx là lỗi nghiệp vụ”.
+A `RuntimeException` could represent a technical error, a business failure if the application uses exceptions for rejections, or an unexpected bug. Conversely, business failures may be represented by a result type rather than an exception. Therefore, avoid simplistic rules like “every exception is a technical error” or “every HTTP 4xx is a business error”.
 
-Hãy dùng kiểu lỗi miền có mã ổn định, exception hạ tầng đã được adapter chuẩn hóa và một nhánh fallback cho lỗi không dự kiến. Việc phân loại cần diễn ra nơi ứng dụng hiểu ý nghĩa của lỗi.
+Use domain error types with stable codes, infrastructure exceptions normalized by adapters, and a fallback branch for unexpected errors. Classification should occur where the application understands the error's meaning.
 
-## Ghi nhận outcome tại ranh giới Application Service
+## Recording Outcomes at the Application Service Boundary
 
-Application service biết use case bắt đầu và kết thúc thế nào. Đây là nơi phù hợp để ghi nhận kết quả thực thi nghiệp vụ. Controller có thể đo request HTTP; repository hoặc adapter có thể đo lỗi kỹ thuật riêng của dependency; nhưng không nên để nhiều tầng cùng tăng một counter cho cùng một lần thực thi use case.
+The application service knows how a use case starts and ends. This is the right place to record business execution outcomes. Controllers can measure HTTP requests; repositories or adapters can measure dependency-specific technical errors; however, multiple layers should not increment the same counter for the same use-case execution.
 
-Ví dụ dùng Micrometer `Counter`:
+Example using Micrometer `Counter`:
 
 ```java
 @Service
@@ -180,13 +180,13 @@ public class SubmitOrderService {
 }
 ```
 
-Đây là ví dụ minh họa; `BusinessRuleViolation`, `PersistenceUnavailableException`, `Order`, `OrderRepository` và `SubmitOrderCommand` là kiểu của ứng dụng cần được định nghĩa. Adapter persistence nên chuẩn hóa lỗi kết nối hoặc database không khả dụng thành `PersistenceUnavailableException`. Không phân loại mọi `DataAccessException` thành lỗi kỹ thuật một cách máy móc: lỗi unique constraint, optimistic-lock conflict hoặc dữ liệu vi phạm ràng buộc có thể cần được ánh xạ thành kết quả nghiệp vụ riêng. `metricKey()` phải trả về một giá trị cố định từ danh sách mã đã duyệt. Không dùng `ex.getMessage()` làm tag. Trong ứng dụng thực tế, nên tập trung phân loại exception qua một mapper/policy dùng chung nếu có nhiều use case, tránh các `catch` không nhất quán.
+This is an illustrative example; `BusinessRuleViolation`, `PersistenceUnavailableException`, `Order`, `OrderRepository`, and `SubmitOrderCommand` are application types to be defined. The persistence adapter should normalize connection or database-unavailability errors into `PersistenceUnavailableException`. Do not mechanically classify every `DataAccessException` as a technical error: unique constraint errors, optimistic-lock conflicts, or constraint violations may need to map to specific business outcomes. `metricKey()` must return a fixed value from an approved code list. Do not use `ex.getMessage()` as a tag. In real applications, centralize exception classification via a shared mapper/policy when there are many use cases to avoid inconsistent `catch` blocks.
 
-Counter trên đếm mỗi lần use case kết thúc đúng một lần. Nếu service ném lỗi lên Controller, `finally` vẫn ghi nhận outcome. Không tăng thêm một counter “use case failed” ở `@ControllerAdvice` cho cùng sự kiện; exception handler có thể ghi log/trace hoặc metric HTTP ở một ranh giới khác với tên và ý nghĩa riêng.
+The counter above counts each use-case completion exactly once. If the service throws an error up to the Controller, `finally` still records the outcome. Do not increment another “use case failed” counter in `@ControllerAdvice` for the same event; the exception handler can record logs/traces or HTTP metrics at a different boundary with its own name and meaning.
 
-### Nếu dùng kiểu Result thay vì exception
+### Using a Result Type Instead of Exceptions
 
-Một số ứng dụng biểu diễn từ chối nghiệp vụ bằng kết quả tường minh:
+Some applications represent business rejections with explicit result types:
 
 ```java
 public sealed interface SubmitOrderResult {
@@ -195,11 +195,11 @@ public sealed interface SubmitOrderResult {
 }
 ```
 
-Application service có thể trả `Rejected(INSUFFICIENT_FUNDS)` như một outcome bình thường, sau đó metric ghi `business_rejected`. Lỗi database hoặc timeout vẫn có thể được ném dưới dạng exception kỹ thuật hoặc biểu diễn bằng nhánh lỗi riêng. Dù chọn exception hay Result, taxonomy cần nhất quán và Controller không được tự suy đoán ý nghĩa nghiệp vụ từ message.
+The application service can return `Rejected(INSUFFICIENT_FUNDS)` as a normal outcome, and the metric records `business_rejected`. Database errors or timeouts can still be thrown as technical exceptions or represented by a dedicated error branch. Whether choosing exceptions or Result types, the taxonomy must be consistent and the Controller must not infer business meaning from message text.
 
-## Ghi nhận lỗi kỹ thuật ở adapter và hạ tầng
+## Recording Technical Errors in Adapters and Infrastructure
 
-Adapter biết lỗi nào phát sinh khi giao tiếp với hệ thống ngoài. Ví dụ, payment adapter có thể phân loại timeout, HTTP 429, HTTP 5xx, lỗi xác thực credential và lỗi từ chối thanh toán do ngân hàng. Các nhóm này không nên bị gộp vào một `RuntimeException` không có ngữ nghĩa.
+Adapters know what errors occur when communicating with external systems. For example, a payment adapter can classify timeouts, HTTP 429, HTTP 5xx, credential authentication errors, and bank-declined payments. These categories should not be collapsed into a meaningless `RuntimeException`.
 
 ```java
 public enum DependencyFailure {
@@ -211,30 +211,30 @@ public enum DependencyFailure {
 }
 ```
 
-Application service quyết định lỗi dependency ảnh hưởng thế nào đến use case. Ví dụ, email thông báo có thể được xếp hàng retry và không làm thất bại đăng ký; payment authorization có thể là điều kiện bắt buộc để đơn hàng chuyển trạng thái. Cùng một lỗi timeout ở hai use case có thể tạo ra outcome cuối cùng khác nhau.
+The application service decides how a dependency failure affects the use case. For instance, a notification email can be queued for retry without failing registration; payment authorization may be mandatory for an order to transition state. The same timeout error in two different use cases can produce different final outcomes.
 
-Metric adapter nên theo dõi riêng dependency, operation và nhóm lỗi có số lượng giá trị hữu hạn. Ví dụ `dependency=payment_provider`, `operation=authorize`, `failure=timeout`. Không dùng hostname động, URL có token, customer ID hoặc nội dung response làm tag.
+Adapter metrics should track dependency, operation, and failure category separately with finite value sets. For example, `dependency=payment_provider`, `operation=authorize`, `failure=timeout`. Do not use dynamic hostnames, URLs containing tokens, customer IDs, or response contents as tags.
 
-## Không đánh đồng HTTP status với phân loại nghiệp vụ
+## Do Not Equate HTTP Status with Business Classification
 
-HTTP status code mô tả kết quả ở giao thức; taxonomy outcome mô tả kết quả use case. Controller hoặc exception handler ánh xạ từ một sang bên kia theo hợp đồng API.
+HTTP status codes describe protocol-level outcomes; outcome taxonomy describes use-case outcomes. The Controller or exception handler maps from one to the other according to the API contract.
 
-| Outcome nội bộ | HTTP status có thể dùng | Lưu ý |
+| Internal Outcome | Possible HTTP Status | Notes |
 |---|---|---|
-| Thành công khi tạo tài nguyên | 201 | Có thể trả `Location` |
-| Thành công khi xử lý đồng bộ | 200 hoặc 204 | Tùy response contract |
-| Đầu vào sai | 400 hoặc 422 | Chọn nhất quán theo API contract |
-| Chưa xác thực | 401 | Với API có thể kèm `WWW-Authenticate` |
-| Không đủ quyền | 403 hoặc 404 theo chính sách che giấu tài nguyên | Không tiết lộ dữ liệu ngoài quyền |
-| Từ chối do trạng thái/tài nguyên xung đột | 409 | Không có nghĩa hệ thống bị lỗi kỹ thuật |
-| Dependency/hệ thống không khả dụng | 503 hoặc 502 trong một số trường hợp | Chọn theo vai trò của ứng dụng và giao thức |
-| Lỗi không dự kiến | 500 | Không trả stack trace hoặc chi tiết nội bộ |
+| Success creating a resource | 201 | May return `Location` |
+| Success processing synchronously | 200 or 204 | Depending on response contract |
+| Invalid input | 400 or 422 | Choose consistently per API contract |
+| Unauthenticated | 401 | For APIs, may include `WWW-Authenticate` |
+| Insufficient permissions | 403 or 404 per resource-hiding policy | Do not disclose unauthorized data |
+| Rejected due to state/resource conflict | 409 | Does not mean the system suffered a technical error |
+| Dependency/system unavailable | 503 or 502 in some cases | Choose per application role and protocol |
+| Unexpected error | 500 | Do not return stack traces or internal details |
 
-Ví dụ, nếu người dùng gọi `POST /tasks/42/complete` khi công việc đã bị hủy, Controller có thể trả 409 cùng mã `TASK_STATE_INVALID`. Đây là business rejection. Nếu database mất kết nối trong cùng thao tác, ứng dụng có thể trả 503 hoặc 500 theo chính sách, đồng thời ghi nhận technical error. Cả hai request có thể không thành công từ góc nhìn người dùng, nhưng cần được đếm khác nhau.
+For example, if a user calls `POST /tasks/42/complete` when the task is already cancelled, the Controller can return 409 with code `TASK_STATE_INVALID`. This is a business rejection. If the database loses connection during the same operation, the application can return 503 or 500 per policy while recording a technical error. Both requests fail from the user's perspective, but they must be counted differently.
 
-## Ánh xạ lỗi tập trung trong Spring MVC
+## Centralized Error Mapping in Spring MVC
 
-`@ControllerAdvice` giúp chuyển lỗi ứng dụng thành HTTP response thống nhất. Hãy dùng mã lỗi ổn định và thông điệp công khai đã được kiểm soát; không đưa message nội bộ hoặc stack trace trực tiếp ra client.
+`@ControllerAdvice` helps translate application errors into consistent HTTP responses. Use stable error codes and controlled public messages; do not expose internal messages or stack traces directly to the client.
 
 ```java
 @RestControllerAdvice
@@ -245,7 +245,7 @@ public class ApiExceptionHandler {
             BusinessRuleViolation ex) {
         ProblemDetail problem = ProblemDetail.forStatusAndDetail(
                 HttpStatus.CONFLICT, ex.publicMessage());
-        problem.setTitle("Không thể thực hiện thao tác");
+        problem.setTitle("Unable to perform operation");
         problem.setProperty("code", ex.code().name());
         problem.setProperty("category", "business");
         return ResponseEntity.status(HttpStatus.CONFLICT).body(problem);
@@ -255,8 +255,8 @@ public class ApiExceptionHandler {
     ResponseEntity<ProblemDetail> handleStorageFailure() {
         ProblemDetail problem = ProblemDetail.forStatusAndDetail(
                 HttpStatus.SERVICE_UNAVAILABLE,
-                "Dịch vụ tạm thời không khả dụng. Vui lòng thử lại sau.");
-        problem.setTitle("Không thể hoàn tất yêu cầu");
+                "Service temporarily unavailable. Please try again later.");
+        problem.setTitle("Unable to complete request");
         problem.setProperty("code", "DEPENDENCY_UNAVAILABLE");
         problem.setProperty("category", "technical");
         return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
@@ -265,41 +265,41 @@ public class ApiExceptionHandler {
 }
 ```
 
-Ví dụ dùng `ProblemDetail` của Spring Framework 6+. Mã thực tế cần import và điều chỉnh status theo hợp đồng hệ thống. Handler lỗi kỹ thuật nên log exception ở phía server với trace ID, nhưng response không nên chứa tên bảng, câu SQL, hostname nội bộ hoặc thông tin xác thực.
+This example uses Spring Framework 6+ `ProblemDetail`. Production code needs imports and status adjustments per the system contract. The technical error handler should log the exception server-side with a trace ID, while the response must not contain table names, SQL queries, internal hostnames, or credentials.
 
-Metric use case nên được ghi tại application service; `@ControllerAdvice` chịu trách nhiệm ánh xạ giao thức và có thể ghi metric HTTP theo outcome response. Tránh tăng cùng một bộ đếm lỗi use case ở cả hai nơi.
+Use-case metrics should be recorded in the application service; `@ControllerAdvice` is responsible for protocol mapping and can record HTTP metrics by response outcome. Avoid incrementing the same use-case error counter in both places.
 
-## Thiết kế metric cho lỗi và từ chối
+## Designing Metrics for Errors and Rejections
 
-Một bộ metric nhỏ nhưng có định nghĩa rõ thường hữu ích hơn hàng chục counter trùng lặp.
+A small set of well-defined metrics is usually more useful than dozens of duplicate counters.
 
-| Metric gợi ý | Ý nghĩa | Tag có thể dùng |
+| Suggested Metric | Meaning | Usable Tags |
 |---|---|---|
-| `mvc.usecase.executions` | Số lần use case kết thúc theo outcome | `use_case`, `outcome`, `reason` chuẩn hóa |
-| `mvc.dependency.failures` | Số lỗi khi gọi dependency | `dependency`, `operation`, `failure` |
-| `mvc.validation.rejections` | Số lần request bị từ chối do validation | `form` hoặc `endpoint` cố định, `field_group` chuẩn hóa |
-| `mvc.security.denials` | Số lần request bị từ chối do quyền | `endpoint`/`policy` cố định, `reason` chuẩn hóa |
-| `http.server.requests` | Số request và thời gian theo HTTP | method, URI template, status/outcome theo cấu hình |
+| `mvc.usecase.executions` | Number of use-case completions by outcome | Normalized `use_case`, `outcome`, `reason` |
+| `mvc.dependency.failures` | Number of errors calling dependencies | `dependency`, `operation`, `failure` |
+| `mvc.validation.rejections` | Number of requests rejected due to validation | Fixed `form` or `endpoint`, normalized `field_group` |
+| `mvc.security.denials` | Number of requests denied due to permissions | Fixed `endpoint`/`policy`, normalized `reason` |
+| `http.server.requests` | Request count and duration by HTTP | method, URI template, status/outcome per config |
 
-Tên metric cụ thể cần tuân theo quy ước của dự án và backend. Micrometer có thể chuyển tên metric sang dạng khác khi export, ví dụ dấu chấm thành dấu gạch dưới và thêm hậu tố counter tùy registry. Hãy kiểm tra tên thực tế trên endpoint metrics trước khi viết dashboard/query.
+Specific metric names should follow project and backend conventions. Micrometer may transform metric names during export, such as converting dots to underscores and appending counter suffixes depending on the registry. Check the actual exported names on the metrics endpoint before writing dashboards/queries.
 
-### Cardinality và dữ liệu nhạy cảm
+### Cardinality and Sensitive Data
 
-Tag metric phải có số lượng giá trị hữu hạn. Những tag thường phù hợp gồm `outcome=success|business_rejected|technical_error`, `reason=quota_exceeded|invalid_state|database` và `use_case=submit_order|complete_task`.
+Metric tags must have a finite set of values. Suitable tags typically include `outcome=success|business_rejected|technical_error`, `reason=quota_exceeded|invalid_state|database`, and `use_case=submit_order|complete_task`.
 
-Không dùng các giá trị sau làm tag:
+Do not use the following values as tags:
 
-- user ID, email, số điện thoại, tenant ID hoặc customer ID;
-- exception message, stack trace hoặc nội dung request;
-- SQL thô, bind parameter, tên tệp hoặc URL có query string;
-- mã giao dịch duy nhất hoặc provider request ID;
-- giá trị do client tự nhập có thể có số lượng vô hạn.
+- User ID, email, phone number, tenant ID, or customer ID.
+- Exception messages, stack traces, or request contents.
+- Raw SQL, bind parameters, file names, or URLs with query strings.
+- Unique transaction codes or provider request IDs.
+- Free-form client-entered values that may have unbounded cardinality.
 
-Những dữ liệu này vừa tạo cardinality cao vừa có nguy cơ làm lộ thông tin. Nếu cần tìm một giao dịch cụ thể, dùng log/trace đã kiểm soát quyền truy cập và retention, không dùng metric tag.
+Such data both causes high cardinality and risks exposing sensitive information. If you need to look up a specific transaction, use logs/traces with controlled access and retention, not metric tags.
 
-## Tính tỷ lệ từ counter
+## Calculating Rates from Counters
 
-Giả sử backend Prometheus export các counter Micrometer thành metric có hậu tố `_total`. Tỷ lệ lỗi kỹ thuật của một use case có thể được tính bằng:
+Suppose the Prometheus backend exports Micrometer counters as metrics with the `_total` suffix. The technical error rate of a use case can be calculated with:
 
 ```promql
 sum(rate(mvc_usecase_executions_total{
@@ -312,140 +312,140 @@ clamp_min(sum(rate(mvc_usecase_executions_total{
 }[5m])), 1)
 ```
 
-Query minh họa dùng `rate()` để tính tốc độ tăng counter trong cửa sổ 5 phút và `clamp_min` để tránh chia cho 0. Tên metric thực tế phụ thuộc cấu hình registry/exporter. Nếu muốn tỷ lệ theo số lần thử cuối cùng thay vì mọi attempt, cần xác định cách ghi nhận retry trước khi xây query.
+The illustrative query uses `rate()` to compute counter growth rate over a 5-minute window and `clamp_min` to prevent division by zero. Actual metric names depend on registry/exporter configuration. If you want the rate based on final attempts rather than every attempt, define how retries are recorded before building queries.
 
-Tỷ lệ từ chối nghiệp vụ có thể dùng cùng counter nhưng lọc `outcome="business_rejected"`. Hãy đặt tên panel rõ ràng, ví dụ “Tỷ lệ lỗi kỹ thuật” và “Tỷ lệ từ chối nghiệp vụ”, không đặt chung “Error rate” nếu người xem không biết tử số bao gồm những gì.
+The business rejection rate can use the same counter filtered by `outcome="business_rejected"`. Give panels clear titles such as “Technical Error Rate” and “Business Rejection Rate”; avoid labeling them generically as “Error Rate” if viewers cannot tell what the numerator includes.
 
-### Không trộn attempt với kết quả cuối cùng
+### Do Not Mix Attempts with Final Outcomes
 
-Một request có thể thử lại dependency nhiều lần. Nếu mỗi lần retry đều được tính là một lần thực thi use case, tỷ lệ lỗi có thể bị phóng đại hoặc làm sai mẫu số. Nên tách:
+A request may retry a dependency multiple times. If every retry attempt is counted as a use-case execution, the error rate can be inflated or the denominator skewed. Separate:
 
-- số lần thực thi use case;
-- số lần gọi dependency/attempt;
-- số lần retry;
-- kết quả cuối cùng của use case;
-- số công việc được đưa vào hàng đợi xử lý sau.
+- Number of use-case executions.
+- Number of dependency calls/attempts.
+- Number of retries.
+- Final outcome of the use case.
+- Number of jobs queued for later processing.
 
-Ví dụ, một lần `submit_order` gọi payment provider ba lần: hai lần timeout tạm thời, lần cuối thành công. Metric dependency ghi hai timeout và một success; metric use case ghi một lần thành công nếu hợp đồng use case chỉ có một lần thực thi. Nếu request cuối cùng thất bại, use case ghi một technical error. Cách ghi nhận phải được thống nhất để dashboard không đếm một lần hành động thành nhiều lần thất bại.
+For example, a single `submit_order` call invokes the payment provider three times: two temporary timeouts, and the last one succeeds. The dependency metric records two timeouts and one success; the use-case metric records one success if the use-case contract is a single execution. If the final request fails, the use case records one technical error. Recording rules must be consistent so dashboards do not count one user action as multiple failures.
 
-## Tỷ lệ lỗi theo route và theo use case
+## Error Rates by Route and by Use Case
 
-Một endpoint có thể gọi nhiều use case hoặc một use case có thể được dùng từ nhiều endpoint. Hãy giữ hai góc nhìn:
+An endpoint may invoke multiple use cases, or a use case may be used from multiple endpoints. Keep both perspectives:
 
-- **HTTP route:** giúp phát hiện endpoint có tỷ lệ 5xx, timeout hoặc lỗi giao thức tăng.
-- **Use case:** giúp phát hiện hành động nghiệp vụ nào gặp lỗi kỹ thuật hoặc bị từ chối bất thường, bất kể adapter gọi nó.
+- **HTTP route:** helps detect endpoints with rising 5xx, timeouts, or protocol errors.
+- **Use case:** helps detect which business action experiences technical errors or abnormal rejections regardless of which adapter invoked it.
 
-Ví dụ, `POST /api/orders` và `POST /checkout` có thể cùng gọi `submit_order`. Nếu chỉ đo route, nhóm vận hành phải so sánh hai biểu đồ để nhận ra cùng một use case đang lỗi. Metric use case làm lộ vấn đề chung; metric route vẫn cần để thấy tác động ở từng kênh.
+For example, `POST /api/orders` and `POST /checkout` may both call `submit_order`. If you only measure routes, operations has to compare two charts to notice the same use case is failing. Use-case metrics expose the shared problem; route metrics remain necessary to see impact per channel.
 
-Không cộng số request route với số lần use case để tạo một tỷ lệ tổng hợp. Một request có thể không gọi use case nào, gọi một use case hoặc gọi nhiều use case. Chọn đúng đơn vị quan sát trước khi tổng hợp.
+Do not add route request counts and use-case counts together into a combined rate. A single request may call zero, one, or multiple use cases. Choose the right unit of observation before aggregating.
 
-## Dashboard theo từng loại kết quả
+## Dashboards by Outcome Category
 
-Dashboard nên tách độ tin cậy kỹ thuật khỏi hành vi nghiệp vụ:
+Dashboards should separate technical reliability from business behavior:
 
-| Khu vực | Biểu đồ/chỉ số | Mục đích |
+| Area | Charts / Metrics | Purpose |
 |---|---|---|
-| Độ tin cậy HTTP | Request rate, 5xx rate, timeout, p95/p99 theo route | Nhìn tác động trực tiếp của hệ thống web |
-| Use case | Executions, success rate, technical error rate theo use case | Xác định hành động ứng dụng bị ảnh hưởng |
-| Business rejection | Rejection rate theo mã lý do và use case | Phát hiện thay đổi hành vi hoặc chính sách |
-| Validation | Số lỗi đầu vào theo form/endpoint và nhóm trường | Tìm hợp đồng khó hiểu hoặc UX gây lỗi |
-| Security | 401/403, denial theo policy và xu hướng bất thường | Theo dõi truy cập bị từ chối và dấu hiệu lạm dụng |
-| Dependency | Timeout, 429, 5xx và latency theo provider | Xác định dịch vụ ngoài gây lỗi |
-| Retry/async | Attempt, retry, queue depth và job cuối cùng | Phát hiện retry storm hoặc backlog |
+| HTTP reliability | Request rate, 5xx rate, timeouts, p95/p99 by route | See direct impact on the web layer |
+| Use case | Executions, success rate, technical error rate by use case | Identify affected application actions |
+| Business rejection | Rejection rate by reason code and use case | Detect behavioral or policy shifts |
+| Validation | Input error count by form/endpoint and field group | Spot confusing contracts or UX friction |
+| Security | 401/403, denials by policy, and abnormal trends | Monitor denied access and abuse signals |
+| Dependency | Timeouts, 429, 5xx, and latency by provider | Identify failing external services |
+| Retry/async | Attempts, retries, queue depth, and final jobs | Detect retry storms or backlogs |
 
-Có thể hiển thị tỷ lệ từ chối nghiệp vụ cạnh số lượng hành động thành công để người vận hành hiểu bối cảnh. Tuy nhiên, không dùng tỷ lệ từ chối cao làm cảnh báo sự cố ngay lập tức nếu nghiệp vụ vốn có nhiều trường hợp từ chối bình thường.
+You can display the business rejection rate next to successful action counts so operators understand the context. However, do not treat a high rejection rate as an immediate incident alert if the domain naturally has many normal rejections.
 
-## Cảnh báo lỗi kỹ thuật và bất thường nghiệp vụ
+## Alerting on Technical Errors and Business Anomalies
 
-### Cảnh báo kỹ thuật
+### Technical Alerts
 
-Alert kỹ thuật nên gắn với tác động đến khả năng hoàn tất request hoặc SLO:
+Technical alerts should tie to impact on request completion or SLOs:
 
-- tỷ lệ lỗi kỹ thuật của use case quan trọng vượt ngưỡng trong một cửa sổ ổn định;
-- HTTP 5xx tăng cùng lúc với p95/p99 tăng;
-- database timeout hoặc connection pool pending tăng;
-- dependency quan trọng có tỷ lệ timeout/5xx cao;
-- số lỗi không dự kiến tăng đột ngột;
-- queue backlog hoặc tuổi công việc chờ vượt giới hạn.
+- Technical error rate of a critical use case exceeds threshold over a sustained window.
+- HTTP 5xx increases simultaneously with p95/p99 latency.
+- Database timeouts or connection pool pending counts rise.
+- A critical dependency exhibits high timeout/5xx rates.
+- Unexpected errors spike abruptly.
+- Queue backlog or oldest waiting job age exceeds limits.
 
-Với SLO, có thể dùng error budget và burn rate để xác định tốc độ tiêu hao ngân sách lỗi. Alert nên liên kết đến dashboard, trace mẫu, log có cùng trace ID và runbook xử lý.
+With SLOs, error budgets and burn rates can measure how fast the error budget is being consumed. Alerts should link to dashboards, sample traces, logs sharing the trace ID, and runbooks.
 
-### Theo dõi bất thường nghiệp vụ
+### Monitoring Business Anomalies
 
-Business rejection thường không cần page trực ca. Nhưng thay đổi bất thường có thể báo hiệu một vấn đề sản phẩm hoặc tích hợp:
+Business rejections usually do not require paging on-call. However, abnormal shifts can signal a product or integration problem:
 
-- tỷ lệ `INSUFFICIENT_FUNDS` tăng đột ngột do dữ liệu hoặc luồng thanh toán;
-- `QUOTA_EXCEEDED` tăng sau khi thay đổi cấu hình hạn mức;
-- `INVALID_TASK_STATE` tăng sau khi phát hành UI mới;
-- tỷ lệ coupon hết hạn tăng do cache hoặc đồng bộ thời gian;
-- tỷ lệ từ chối của một nhóm tenant thay đổi khác thường.
+- Sudden jump in `INSUFFICIENT_FUNDS` rate due to data or payment flow issues.
+- `QUOTA_EXCEEDED` spikes after changing quota configuration.
+- `INVALID_TASK_STATE` rises after deploying a new UI.
+- Expired coupon rate rises due to caching or clock sync issues.
+- Rejection rate for a specific tenant group shifts abnormally.
 
-Những cảnh báo này có thể gửi đến nhóm sản phẩm, nghiệp vụ hoặc đội vận hành theo mức độ. Trước khi kết luận có bug, cần xem thay đổi lưu lượng, chiến dịch, chính sách, phân khúc người dùng và dữ liệu đầu vào.
+These alerts can be routed to product, business, or operations teams depending on severity. Before concluding there is a bug, check traffic changes, campaigns, policies, user segments, and input data.
 
-### Tránh alert gây nhiễu
+### Avoiding Noisy Alerts
 
-- Không page cho từng lần người dùng nhập sai một trường.
-- Không cảnh báo chỉ vì một mã business rejection có số lượng cao nếu đó là hành vi bình thường.
-- Không gộp lỗi xác thực, validation và dependency thành một tỷ lệ không có định nghĩa.
-- Dùng ngưỡng theo baseline, cửa sổ thời gian và số lượng tối thiểu để tránh mẫu số quá nhỏ.
-- Với tỷ lệ thấp nhưng hậu quả lớn, theo dõi cả số tuyệt đối và tỷ lệ.
+- Do not page every time a user mistypes a field.
+- Do not alert simply because a business rejection code has a high count if that is normal behavior.
+- Do not merge authentication, validation, and dependency errors into an undefined rate.
+- Use baseline-aware thresholds, time windows, and minimum sample counts to avoid small-denominator spikes.
+- For low-rate but high-impact failures, track both absolute counts and rates.
 
-## Log và trace cho từng loại lỗi
+## Logs and Traces for Each Error Type
 
-Metric cho biết tần suất; log và trace giúp giải thích từng sự kiện. Khi ghi lỗi, nên có các trường:
+Metrics tell frequency; logs and traces explain individual events. When logging errors, include fields:
 
-- tên use case hoặc route template;
-- outcome và mã lỗi chuẩn hóa;
-- trace ID/correlation ID;
-- dependency hoặc operation liên quan nếu có;
-- thời gian, môi trường và instance;
-- trạng thái retry hoặc attempt nếu cần.
+- Use case name or route template.
+- Outcome and normalized error code.
+- Trace ID/correlation ID.
+- Related dependency or operation if applicable.
+- Timestamp, environment, and instance.
+- Retry or attempt status if needed.
 
-Với business rejection thông thường, có thể ghi log ở mức `INFO` hoặc metric mà không cần stack trace. Không log stack trace cho mọi lần người dùng nhập sai hoặc vi phạm quy tắc bình thường; điều đó tạo nhiễu và tăng chi phí.
+For ordinary business rejections, log at `INFO` or rely on metrics without stack traces. Do not log stack traces for every user input error or normal rule violation; that creates noise and increases cost.
 
-Với lỗi kỹ thuật, log exception ở mức phù hợp và giữ stack trace phía server. Với lỗi không dự kiến, cần đủ ngữ cảnh để điều tra nhưng không đưa token, mật khẩu, session ID, dữ liệu cá nhân hoặc payload nhạy cảm vào log.
+For technical errors, log exceptions at an appropriate level and keep stack traces server-side. For unexpected errors, capture enough context to investigate without putting tokens, passwords, session IDs, personal data, or sensitive payloads in logs.
 
-Trace có thể đánh dấu span theo outcome và error type. Tuy nhiên, không thêm message hoặc ID người dùng vào span attribute có cardinality cao. Nếu business rejection là kết quả được dự kiến, hãy cân nhắc biểu diễn nó như outcome/attribute thay vì đánh dấu toàn bộ distributed trace là lỗi hệ thống; cách đánh dấu phải nhất quán với quy ước tracing của đội.
+Traces can tag spans by outcome and error type. However, avoid putting messages or user IDs into high-cardinality span attributes. If a business rejection is an expected result, consider representing it as an outcome/attribute rather than marking the entire distributed trace as a system error; marking must remain consistent with the team's tracing conventions.
 
-## Xử lý retry đúng với loại lỗi
+## Aligning Retries with Error Categories
 
-Không phải lỗi nào cũng nên retry:
+Not all errors should be retried:
 
-| Loại lỗi | Retry có phù hợp? | Lý do |
+| Error Type | Should Retry? | Reason |
 |---|---|---|
-| Validation không hợp lệ | Không | Dữ liệu cần được sửa |
-| Business rule rejection | Thường không | Thử lại cùng dữ liệu thường vẫn bị từ chối |
-| Không đủ quyền | Không | Cần thay đổi quyền hoặc danh tính hợp lệ |
-| Timeout/lỗi mạng tạm thời | Có điều kiện | Chỉ retry khi thao tác an toàn hoặc có idempotency |
-| HTTP 429/503 từ dependency | Có điều kiện | Tôn trọng `Retry-After`, backoff và giới hạn retry |
-| Lỗi cấu hình/credential | Không retry liên tục | Cần sửa cấu hình hoặc secret |
-| Bug không dự kiến | Không tự retry mặc định | Có thể lặp lỗi, tăng tải và che giấu nguyên nhân |
+| Invalid validation | No | Input data must be corrected |
+| Business rule rejection | Usually no | Retrying the same data usually gets rejected again |
+| Insufficient permissions | No | Permissions or valid identity must change |
+| Timeout / transient network error | Conditionally | Retry only when the operation is safe or idempotent |
+| HTTP 429/503 from dependency | Conditionally | Respect `Retry-After`, backoff, and retry limits |
+| Configuration/credential error | Do not continuously retry | Configuration or secret needs fixing |
+| Unexpected bug | Do not auto-retry by default | May repeat failures, amplify load, and mask root causes |
 
-Retry cần exponential backoff, jitter, deadline và giới hạn số lần. Với thao tác ghi như tạo thanh toán, dùng idempotency key hoặc cơ chế chống xử lý trùng. Nếu không, một timeout không rõ kết quả có thể khiến request được thực hiện hai lần.
+Retries require exponential backoff, jitter, deadlines, and attempt limits. For write operations such as payment creation, use an idempotency key or duplicate-prevention mechanism. Otherwise, a timeout with an uncertain outcome could cause a request to execute twice.
 
-Theo dõi cả attempt và kết quả cuối cùng để nhận ra retry storm. Một dependency có thể có tỷ lệ thành công cuối cùng cao nhưng số lần retry tăng mạnh, làm tăng tải và kéo dài latency.
+Track both attempts and final outcomes to catch retry storms. A dependency might show a high final success rate while retry counts surge, driving up load and extending latency.
 
-## Kiểm thử phân loại và metric
+## Testing Classification and Metrics
 
-Kiểm thử cần xác minh lỗi được phân loại đúng, counter chỉ tăng đúng một lần và response HTTP phù hợp.
+Tests should verify that errors are classified accurately, counters increment exactly once, and HTTP responses match the contract.
 
-### Unit test phân loại outcome
+### Unit Testing Outcome Classification
 
-Nếu dùng mapper, có thể kiểm thử bảng ánh xạ:
+If using a mapper, test the mapping table:
 
-| Lỗi | Outcome kỳ vọng | Reason kỳ vọng |
+| Error | Expected Outcome | Expected Reason |
 |---|---|---|
 | `BusinessRuleViolation(QUOTA_EXCEEDED)` | `business_rejected` | `quota_exceeded` |
 | `PersistenceUnavailableException` | `technical_error` | `database` |
-| Payment timeout đã chuẩn hóa | `technical_error` | `payment_timeout` |
-| Lỗi validation | `invalid_input` | `validation` |
-| Lỗi không dự kiến | `technical_error` | `unexpected` |
+| Normalized payment timeout | `technical_error` | `payment_timeout` |
+| Validation error | `invalid_input` | `validation` |
+| Unexpected error | `technical_error` | `unexpected` |
 
-Không dựa vào nội dung message để phân loại. Test nên dùng mã lỗi ổn định và xác minh mọi nhánh được bao phủ.
+Do not classify based on message content. Tests should use stable error codes and verify all branches are covered.
 
-### Kiểm thử Counter với SimpleMeterRegistry
+### Testing Counters with SimpleMeterRegistry
 
-Micrometer cung cấp `SimpleMeterRegistry` để kiểm thử metric trong bộ nhớ:
+Micrometer provides `SimpleMeterRegistry` for testing metrics in memory:
 
 ```java
 class SubmitOrderServiceTest {
@@ -472,66 +472,66 @@ class SubmitOrderServiceTest {
 }
 ```
 
-Đây là phác thảo test; `commandExceedingQuota()` cần tạo dữ liệu khiến Model hoặc policy từ chối trước khi lưu. `verifyNoInteractions` xác minh repository không được gọi sau khi quy tắc đã từ chối. Không mock entity đang kiểm thử; chỉ mock port hoặc dependency ở ranh giới. Cũng cần test trường hợp thành công, lỗi database và lỗi không dự kiến.
+This is a test sketch; `commandExceedingQuota()` must construct data that causes the Model or policy to reject before persistence. `verifyNoInteractions` verifies the repository was not called after the rule rejected. Do not mock the entity under test; mock only ports or dependencies at the boundary. Also test success, database error, and unexpected error cases.
 
-### Kiểm thử HTTP mapping
+### Testing HTTP Mapping
 
-Với MockMvc, gửi request gây business rejection và xác minh response `409` có mã lỗi ổn định; gửi request gây lỗi hạ tầng và xác minh response kỹ thuật không lộ stack trace. Kiểm tra metric HTTP và metric use case theo đúng ranh giới, tránh đếm trùng cùng một lần thực thi.
+With `MockMvc`, send a request triggering a business rejection and verify the `409` response has a stable error code; send a request triggering an infrastructure failure and verify the technical response does not leak a stack trace. Check HTTP metrics and use-case metrics at their proper boundaries, avoiding double-counting the same execution.
 
-### Kiểm thử mẫu số và retry
+### Testing Denominators and Retries
 
-- request validation bị từ chối có được đưa vào mẫu số use case hay không theo định nghĩa đã chọn;
-- health check và request ngoài SLO được loại trừ đúng cách;
-- một use case gọi dependency nhiều lần do retry vẫn chỉ tạo một kết quả cuối cùng ở counter use case;
-- dependency counter ghi nhận từng attempt theo đúng chính sách;
-- business rejection không làm tăng technical error counter;
-- lỗi kỹ thuật không bị phân loại thành business rejection do message hoặc HTTP status.
+- Verify whether validation-rejected requests are included in the use-case denominator per the chosen definition.
+- Health checks and out-of-SLO requests are excluded properly.
+- A use case calling a dependency multiple times due to retries still produces only one final outcome on the use-case counter.
+- Dependency counters record each attempt according to policy.
+- Business rejections do not increment technical error counters.
+- Technical errors are not misclassified as business rejections due to message text or HTTP status.
 
-### Kiểm thử dashboard/query
+### Testing Dashboards/Queries
 
-Với Prometheus hoặc backend tương tự, kiểm tra query dùng đúng tên metric export, label và cửa sổ thời gian. Thử trường hợp không có dữ liệu hoặc mẫu số bằng 0 để panel không hiển thị NaN hoặc cảnh báo giả. Kiểm tra tổng số outcome có khớp tổng lần thực thi theo định nghĩa không.
+With Prometheus or a similar backend, verify queries use the right exported metric names, labels, and time windows. Test cases with no data or a zero denominator so panels do not show `NaN` or false alerts. Check that the sum of outcomes matches total executions as defined.
 
-## Những sai lầm thường gặp
+## Common Mistakes
 
-- **Gộp mọi response không thành công vào một error rate:** business rejection làm nhiễu SLO kỹ thuật. Tách outcome theo ý nghĩa.
-- **Coi mọi 4xx là lỗi người dùng:** một số 4xx có thể do lỗi hợp đồng hoặc cấu hình; cần phân loại nguyên nhân.
-- **Coi mọi exception là lỗi kỹ thuật:** exception có thể được dùng cho từ chối nghiệp vụ. Dùng mã lỗi và taxonomy rõ ràng.
-- **Coi mọi business rejection là bug:** hệ thống có thể đang áp dụng đúng quy tắc. Theo dõi bất thường theo baseline.
-- **Không định nghĩa mẫu số:** tỷ lệ thay đổi theo cách lọc request. Ghi rõ đơn vị và điều kiện đưa vào mẫu số.
-- **Đếm một lỗi ở nhiều tầng:** counter use case tăng ở service và exception handler cùng lúc. Chọn một ranh giới sở hữu phép đếm.
-- **Dùng exception message làm tag:** cardinality cao và có thể chứa dữ liệu nhạy cảm. Dùng mã lỗi cố định.
-- **Gộp retry với lần thực thi cuối cùng:** tỷ lệ bị phóng đại. Tách attempt, retry và outcome cuối.
-- **Retry business rejection:** tăng tải mà không giải quyết nguyên nhân. Chỉ retry lỗi tạm thời và thao tác an toàn.
-- **Chỉ xem tỷ lệ mà không xem số tuyệt đối:** tỷ lệ trên mẫu nhỏ có thể dao động mạnh. Hiển thị cả count và rate.
-- **Alert mọi mã từ chối:** tạo nhiễu cho trực ca. Alert bất thường có ý nghĩa và định tuyến đến nhóm phù hợp.
-- **Trả chi tiết exception cho client:** có thể lộ cấu trúc nội bộ. Ánh xạ sang mã và thông điệp công khai.
+- **Combining all unsuccessful responses into one error rate:** business rejections pollute technical SLOs. Separate outcomes by meaning.
+- **Treating every 4xx as a user error:** some 4xx responses may stem from contract or configuration bugs; classify by cause.
+- **Treating every exception as a technical error:** exceptions can be used for business rejections. Use error codes and a clear taxonomy.
+- **Treating every business rejection as a bug:** the system may be enforcing rules properly. Monitor anomalies against baselines.
+- **Not defining the denominator:** rates change depending on request filtering. Document the unit and denominator inclusion rules.
+- **Counting one error across multiple layers:** use-case counter increments in both the service and exception handler. Choose one boundary to own the count.
+- **Using exception messages as tags:** high cardinality and risk of exposing sensitive data. Use fixed error codes.
+- **Mixing retries with final executions:** rates get inflated. Separate attempts, retries, and final outcomes.
+- **Retrying business rejections:** increases load without fixing the cause. Only retry transient errors and safe operations.
+- **Looking only at rates without absolute counts:** rates on small sample sizes fluctuate wildly. Show both count and rate.
+- **Alerting on every rejection code:** creates noise for on-call. Alert on meaningful anomalies and route to the appropriate team.
+- **Returning exception details to clients:** can leak internal structure. Map to public codes and messages.
 
-## Quy trình triển khai theo dõi outcome
+## Process for Implementing Outcome Tracking
 
-Khi thêm metric cho một chức năng MVC, hãy thực hiện theo trình tự:
+When adding metrics for an MVC feature, follow this order:
 
-1. **Xác định đơn vị đo:** HTTP request, lần thực thi use case, dependency attempt hay job bất đồng bộ.
-2. **Định nghĩa taxonomy:** thành công, business rejection, validation, security denial, technical error và các nhóm cần thiết.
-3. **Xác định mẫu số:** điều kiện một request/use case được đưa vào tập đo; quy định loại trừ.
-4. **Chuẩn hóa mã lý do:** dùng enum hoặc mã ổn định, không dựa trên message tự do.
-5. **Chọn ranh giới ghi nhận:** use case ghi outcome cuối; adapter ghi lỗi dependency; web layer ghi HTTP response.
-6. **Thiết kế metric/tag:** tên ổn định, cardinality thấp, không chứa ID hoặc dữ liệu nhạy cảm.
-7. **Ánh xạ HTTP:** Controller/exception handler chuyển lỗi nội bộ thành status và response theo hợp đồng.
-8. **Định nghĩa retry:** phân biệt lỗi tạm thời với business rejection, dùng idempotency khi cần.
-9. **Xây dashboard/alert:** tách độ tin cậy kỹ thuật và xu hướng nghiệp vụ; có cả count và rate.
-10. **Kiểm thử:** xác minh phân loại, counter, mẫu số, retry, response và query dashboard.
+1. **Identify the unit of measurement:** HTTP request, use-case execution, dependency attempt, or asynchronous job.
+2. **Define the taxonomy:** success, business rejection, validation, security denial, technical error, and other necessary groups.
+3. **Define the denominator:** conditions for including a request/use case in the measured set; exclusion rules.
+4. **Normalize reason codes:** use enums or stable codes, not free-form messages.
+5. **Choose recording boundaries:** use case records final outcome; adapter records dependency failures; web layer records HTTP responses.
+6. **Design metrics/tags:** stable names, low cardinality, no IDs or sensitive data.
+7. **Map to HTTP:** Controller/exception handler translates internal errors into status and responses per contract.
+8. **Define retries:** distinguish transient errors from business rejections, use idempotency when needed.
+9. **Build dashboards/alerts:** separate technical reliability from business trends; include both count and rate.
+10. **Test:** verify classification, counters, denominators, retries, responses, and dashboard queries.
 
-## Câu hỏi tự đánh giá
+## Self-Assessment Questions
 
-1. Vì sao business rejection không mặc định là lỗi kỹ thuật?
-2. Một HTTP 409 có thể là kết quả nghiệp vụ bình thường trong trường hợp nào?
-3. Tỷ lệ lỗi kỹ thuật ở cấp request khác gì tỷ lệ lỗi ở cấp use case?
-4. Mẫu số của tỷ lệ từ chối nghiệp vụ nên bắt đầu ở bước nào?
-5. Vì sao không thể phân loại mọi exception thành technical error?
-6. Ranh giới nào nên ghi counter kết quả cuối cùng của use case?
-7. Làm thế nào tách số lần retry khỏi số lần thực thi use case?
-8. Vì sao exception message và user ID không nên là metric tag?
-9. Khi nào business rejection tăng cần được cảnh báo cho nhóm sản phẩm?
-10. Cần kiểm thử những gì để bảo đảm business rejection không làm tăng technical error rate?
+1. Why is a business rejection not a technical error by default?
+2. Under what circumstances can an HTTP 409 be a normal business outcome?
+3. How does a request-level technical error rate differ from a use-case-level error rate?
+4. At which step should the denominator for the business rejection rate begin?
+5. Why can't every exception be classified as a technical error?
+6. Which boundary should record the final outcome counter of a use case?
+7. How do you separate retry counts from use-case execution counts?
+8. Why shouldn't exception messages and user IDs be metric tags?
+9. When does an increase in business rejections warrant alerting the product team?
+10. What needs to be tested to ensure business rejections do not inflate the technical error rate?
 
-Theo dõi riêng lỗi kỹ thuật và lỗi nghiệp vụ giúp đội phát triển hiểu đúng tình trạng ứng dụng MVC. Application service ghi nhận outcome cuối cùng của use case; adapter ghi nhận lỗi khi giao tiếp với dependency; Controller ánh xạ kết quả thành HTTP response. Khi taxonomy, mẫu số và ranh giới đo được định nghĩa rõ, dashboard có thể phản ánh độ tin cậy kỹ thuật mà không nhầm lẫn với những lần hệ thống từ chối hành động theo đúng quy tắc nghiệp vụ.
+Separately tracking technical errors and business failures helps the development team accurately assess an MVC application's health. The application service records the final use-case outcome; adapters record errors when talking to dependencies; the Controller maps outcomes to HTTP responses. When the taxonomy, denominators, and measurement boundaries are clearly defined, dashboards can reflect technical reliability without confusing it with cases where the system properly rejects actions according to business rules.

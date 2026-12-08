@@ -1,11 +1,11 @@
-# Thông điệp lỗi, hàng đợi lỗi và chính sách xử lý lại trong giao tiếp bất đồng bộ Microservices
+# Failed Messages, Dead-Letter Queues, and Retry Policies in Microservices Asynchronous Communication
 
-> **Ngữ cảnh:** Software Design Architecture → System Architecture → Microservices → Giao tiếp bất đồng bộ.  
-> **Mục tiêu:** Hiểu cách phát hiện và phân loại lỗi khi xử lý thông điệp, thiết kế retry có giới hạn, định tuyến bản tin không xử lý được vào Dead Letter Queue (DLQ), vận hành quy trình redrive an toàn, bảo đảm idempotency và quan sát được toàn bộ vòng đời xử lý.
+> **Context:** Software Design Architecture → System Architecture → Microservices → Asynchronous Communication.  
+> **Goal:** Understand how to detect and classify failures during message processing, design bounded retries, route unprocessable messages to a Dead Letter Queue (DLQ), operate safe redrive workflows, guarantee idempotency, and observe the entire processing lifecycle.
 
-## 1. Bài toán: một message không được xử lý thành công thì đi đâu?
+## 1. The Problem: Where Does a Message Go When Processing Fails?
 
-Trong kiến trúc Microservices, một hành vi nghiệp vụ thường phát sinh sự kiện hoặc command bất đồng bộ:
+In Microservices architecture, a business action often triggers asynchronous events or commands:
 
 ~~~text
 Ordering Service
@@ -22,55 +22,55 @@ Inventory Consumer
   +--> ReservationSucceeded / ReservationRejected
 ~~~
 
-Consumer có thể xử lý message thành công, nhưng cũng có thể gặp các tình huống:
+A consumer may process a message successfully, yet can also encounter situations such as:
 
-- Cơ sở dữ liệu tạm thời unavailable, connection pool cạn hoặc quá tải.
-- Một HTTP dependency phản hồi timeout, 429 hoặc 503.
-- Payload thiếu trường bắt buộc, sai kiểu, không tương thích schema.
-- Message đúng schema nhưng vi phạm một quy tắc nghiệp vụ.
-- Consumer có bug, code ném exception chưa xử lý.
-- Cùng một message được gửi hoặc giao lại nhiều lần.
-- Side effect đã được ghi nhận nhưng consumer chết trước khi xác nhận (ACK).
-- Message quá hạn; xử lý hôm nay không còn đúng với ý định được phát ba ngày trước.
-- Một message lỗi đứng đầu partition/queue làm kẹt các message phía sau.
+- The database is temporarily unavailable, connection pool exhausted, or overloaded.
+- An HTTP dependency responds with timeout, 429, or 503.
+- The payload is missing required fields, has wrong types, or violates schema compatibility.
+- The message matches the schema yet violates a business rule.
+- The consumer has a bug and throws an unhandled exception.
+- The same message is emitted or redelivered multiple times.
+- Side effects were persisted, yet the consumer died before acknowledging (ACK).
+- The message expired; processing it today no longer matches the intent emitted three days ago.
+- One failing message at the head of a partition/queue stalls every message behind it.
 
-Chỉ gọi **retry vô hạn** là không đủ. Retry có thể làm tăng tải lúc dependency yếu, giữ một message độc hại làm kẹt luồng, tạo hiệu ứng lặp và gây side effect trùng.
+Calling **infinite retry** is insufficient. Retries can amplify load when dependencies are weak, keep a toxic message blocking the stream, trigger retry loops, and cause duplicate side effects.
 
-Ngược lại, **ACK ngay khi lỗi** sẽ làm mất message nếu chưa có cơ chế ghi lỗi bền vững. **Đưa mọi message lỗi vào DLQ** cũng không giải quyết nguyên nhân: DLQ sẽ tăng dần, các giao dịch nghiệp vụ bị treo mà không ai chịu trách nhiệm.
+Conversely, **ACKing immediately on error** loses the message unless a durable failure record exists. **Dumping every failed message into a DLQ** does not fix root causes either: the DLQ grows endlessly while business transactions hang with nobody accountable.
 
-Thiết kế cần xác định **mỗi loại lỗi sẽ đi theo luồng xử lý nào, kết quả đã được ghi bền chưa, còn được retry đến khi nào, và ai quyết định xử lý lại hay kết thúc**.
+Designs must define **which processing path each error class takes, whether outcomes are durably recorded, how long retries continue, and who decides to reprocess or terminate**.
 
-## 2. Những thành phần và thuật ngữ chính
+## 2. Key Components and Terminology
 
-| Thuật ngữ | Ý nghĩa | Tác động |
+| Term | Meaning | Impact |
 |---|---|---|
-| **Producer** | Dịch vụ phát event/command lên broker | Phải có contract và publish đáng tin cậy |
-| **Broker** | Nơi lưu/chuyển message | Có cơ chế delivery, retention, ack/offset |
-| **Consumer** | Dịch vụ nhận và xử lý message | Phải xử lý lỗi, trùng lặp và concurrency |
-| **Message handler** | Logic của một loại message | Áp đúng business invariants |
-| **ACK** | Xác nhận theo semantics broker rằng delivery đã xử lý/được chấp nhận | Có thể làm broker không giao lại delivery đó |
-| **NACK/Reject** | Thông báo không xử lý delivery; hành vi tùy broker và cấu hình | Có thể requeue, dead-letter hoặc mất nếu cấu hình sai |
-| **Retry** | Thử lại thao tác/message sau lỗi | Cần giới hạn và phân loại lỗi |
-| **Backoff** | Khoảng chờ tăng dần giữa attempts | Giảm thác lũ retry |
-| **Jitter** | Thành phần ngẫu nhiên trong thời gian chờ | Giảm retry đồng loạt |
-| **DLQ / DLT** | Dead Letter Queue / Dead Letter Topic chứa message thất bại cần xử lý riêng | Cho phép cách ly và điều tra |
-| **Redrive / Replay** | Chuyển message từ nơi cách ly/nhật ký về đường xử lý | Phải kiểm soát duplicate, ordering, business side effect |
-| **Poison message** | Message mà consumer hiện tại liên tục không xử lý được | Có thể do dữ liệu, code, schema hoặc bug |
-| **Idempotency** | Xử lý lặp cùng ý định không tạo side effect không mong muốn | Bắt buộc thực tế khi có redelivery |
-| **Outbox** | Ghi sự kiện sẽ publish cùng transaction DB nghiệp vụ | Giảm cửa sổ mất event |
-| **Inbox / Dedup** | Ghi nhận message đã xử lý/đang xử lý | Giúp chống xử lý trùng |
-| **Visibility timeout / offset** | Cơ chế broker quản lý việc giao lại hoặc tiến độ đọc | Cần hiểu chính xác theo broker |
+| **Producer** | Service emitting events/commands to the broker | Needs clear contracts and reliable publishing |
+| **Broker** | Infrastructure storing/routing messages | Provides delivery, retention, ack/offset mechanics |
+| **Consumer** | Service receiving and processing messages | Must handle errors, duplicates, and concurrency |
+| **Message handler** | Logic for a specific message type | Enforces domain invariants accurately |
+| **ACK** | Broker-semantic confirmation that a delivery was processed/accepted | Prevents the broker from redelivering that delivery |
+| **NACK/Reject** | Signal that delivery could not be processed; behavior varies by broker/config | May requeue, dead-letter, or drop if misconfigured |
+| **Retry** | Re-attempting an operation/message after failure | Requires bounds and error classification |
+| **Backoff** | Progressively increasing delay between attempts | Dampens retry cascades |
+| **Jitter** | Randomized component added to wait times | Prevents synchronized retry bursts |
+| **DLQ / DLT** | Dead Letter Queue / Dead Letter Topic holding failed messages for triage | Enables isolation and investigation |
+| **Redrive / Replay** | Moving messages from quarantine/logs back into processing | Must control duplicates, ordering, and business side effects |
+| **Poison message** | Message that the current consumer repeatedly fails to handle | Caused by data, code, schema, or bugs |
+| **Idempotency** | Re-applying the same intent creates no unwanted side effects | Practical necessity under redelivery |
+| **Outbox** | Writing publishable events in the same DB transaction as business state | Reduces event-loss window |
+| **Inbox / Dedup** | Recording processed or in-progress message identities | Prevents duplicate execution |
+| **Visibility timeout / offset** | Broker mechanism managing redelivery or read progress | Must match exact broker semantics |
 
-DLQ không phải một giao thức chung: RabbitMQ có queue và dead-letter exchange, Amazon SQS có redrive policy và DLQ, Apache Kafka thường triển khai dead-letter topic hoặc retry topics ở ứng dụng/framework. Đừng bê nguyên semantics ACK/NACK của hệ queue này sang hệ khác.
+A DLQ is not one universal protocol: RabbitMQ uses queues and dead-letter exchanges, Amazon SQS uses redrive policies and DLQs, and Apache Kafka typically implements dead-letter or retry topics at the application/framework layer. Never transplant one queue system's ACK/NACK semantics blindly onto another.
 
-## 3. Vòng đời của một message
+## 3. Lifecycle of a Message
 
-Một sơ đồ tham chiếu:
+A reference diagram:
 
 ~~~text
 Producer
    |
-   | write business state + outbox (khi cần)
+   | write business state + outbox (when needed)
    v
 Broker: Main Queue / Topic
    |
@@ -105,48 +105,48 @@ DLQ / quarantine
    +--> controlled redrive / compensate / discard with reason
 ~~~
 
-Đây là mô hình logic, không khẳng định mọi broker có native retry queue, delayed delivery hoặc dead-letter tự động. Nhiều hệ thống cần cấu hình exchange/topic, scheduled task hoặc một bộ xử lý lỗi riêng.
+This is a logical model—it does not imply every broker provides native retry queues, delayed delivery, or automatic dead-lettering. Many stacks require explicit exchanges/topics, scheduled jobs, or dedicated error handlers.
 
-### Phân biệt xử lý lỗi và bảo đảm giao nhận
+### Distinguishing Error Handling from Delivery Guarantees
 
-Một consumer có thể:
+A consumer can:
 
-1. Xử lý thành công và ACK.
-2. Xử lý thất bại và không ACK để broker giao lại.
-3. Ghi bền message vào nơi retry/DLQ rồi ACK delivery gốc.
-4. Reject/NACK với policy dead-letter của broker.
-5. Bỏ message không cần xử lý nữa khi business contract quy định rõ và đã audit.
+1. Process successfully and ACK.
+2. Fail processing and withhold ACK so the broker redelivers.
+3. Durably write the message to retry/DLQ storage and ACK the source delivery.
+4. Reject/NACK under the broker's dead-letter policy.
+5. Discard an obsolete message when business contracts allow and audit trails record it.
 
-Trong lựa chọn 3, tính an toàn phụ thuộc việc ghi bền ở destination và xác nhận của broker. Nếu ACK nguồn trước khi publish retry/DLQ thành công, message có thể mất. Nếu publish thành công rồi ACK nguồn bị lỗi, message có thể xuất hiện ở cả hai nơi; consumer phải chịu được duplicate. Hệ thống thường cần **at-least-once + idempotency** hoặc hạ tầng transaction tương ứng.
+In option 3, safety depends on durable destination writes and broker confirmation. ACKing the source before retry/DLQ publish succeeds risks losing the message. If publish succeeds yet source ACK fails, the message appears in both places; consumers must tolerate duplicates. Systems typically require **at-least-once + idempotency** or matching transactional infrastructure.
 
-## 4. Phân loại lỗi trước khi thiết kế retry
+## 4. Classify Errors Before Designing Retries
 
-| Loại lỗi | Ví dụ | Cách xử lý thường hợp lý |
+| Error Type | Example | Typically Sensible Handling |
 |---|---|---|
-| **Transient infrastructure** | DB restart, kết nối timeout ngắn | Retry có delay và giới hạn |
-| **Rate limit / overload** | HTTP 429, 503, broker throttling | Retry có backoff, tôn trọng hạn mức |
-| **Temporary business dependency** | Inventory chờ dữ liệu đồng bộ đến | Retry có điều kiện, timeout theo nghiệp vụ |
-| **Permanent schema/data** | Payload JSON không parse được, thiếu field quan trọng | Không retry nhanh; cách ly, sửa producer/consumer |
-| **Permanent business rejection** | SKU không được phép, order đã hủy | Ghi outcome/rejection hợp đồng, thường không retry |
-| **Unsupported version** | Consumer không hiểu eventVersion=99 | Quarantine, cập nhật contract hoặc chuyển đổi |
-| **Programming defect** | NullPointerException do bug | Cách ly nếu lặp, phát alert, triển khai fix rồi redrive |
-| **Unknown side effect** | Payment đã xử lý nhưng response mất | Tra cứu trạng thái/idempotency/reconciliation |
-| **Expired/stale message** | Coupon đã hết hạn, reservation quá thời hạn | Kiểm tra rule hiện tại, kết thúc/compensate theo policy |
-| **Poison by resource exhaustion** | Payload cực lớn gây OOM hoặc parse đắt | Quarantine, giới hạn kích thước, bảo vệ consumer |
+| **Transient infrastructure** | DB restart, brief connection timeout | Bounded retry with delay |
+| **Rate limit / overload** | HTTP 429, 503, broker throttling | Backoff respecting limits/quotas |
+| **Temporary business dependency** | Inventory awaiting synced reference data | Conditional retry with business timeout |
+| **Permanent schema/data** | Unparseable JSON, missing required field | Do not fast-retry; quarantine, fix producer/consumer |
+| **Permanent business rejection** | Disallowed SKU, order already canceled | Record contract rejection/outcome; usually no retry |
+| **Unsupported version** | Consumer cannot parse `eventVersion=99` | Quarantine, upgrade contract or transform |
+| **Programming defect** | `NullPointerException` from bug | Quarantine if recurring, alert, deploy fix, then redrive |
+| **Unknown side effect** | Payment processed but response lost | Lookup status / idempotency / reconciliation |
+| **Expired/stale message** | Expired coupon, reservation past deadline | Check current rules; close/compensate per policy |
+| **Poison by resource exhaustion** | Massive payload causing OOM or expensive parse | Quarantine, cap sizes, protect consumer |
 
-**Transient** nghĩa là có khả năng khắc phục nếu chờ, không phải chắc chắn sẽ thành công. **Permanent** nghĩa là retry cùng payload trong cùng điều kiện không có triển vọng; cần thay đổi dữ liệu, code, phiên bản hoặc quyết định nghiệp vụ.
+**Transient** means likely to recover if waited on, not guaranteed to succeed. **Permanent** means retrying the same payload under identical conditions holds no prospect of success; data, code, versions, or business decisions must change.
 
-Không nên chỉ dựa trên HTTP status của một dependency: một 404 có thể là dữ liệu chưa đồng bộ tạm thời trong một workflow, nhưng cũng có thể là mã tài nguyên không tồn tại vĩnh viễn. Contract mới cho biết retry hay reject.
+Do not classify solely by HTTP status from a dependency: a 404 might be temporary replication lag in a projection, or a permanently non-existent canonical entity. Contracts determine whether to retry or reject.
 
-### Lỗi nghiệp vụ không đồng nghĩa lỗi kỹ thuật
+### Business Rejections Are Not Technical Failures
 
-Nếu Inventory nhận ReserveStock nhưng không đủ tồn, đó có thể là một kết quả **ReservationRejected** hợp lệ. Consumer nên ghi kết quả nghiệp vụ và ACK delivery, thay vì đẩy command này vào DLQ như sự cố hệ thống. Nếu hợp đồng quy định chờ nhập hàng một thời gian, có thể chuyển sang trạng thái chờ và retry **theo chính sách nghiệp vụ**, chứ không retry vô hạn vì exception.
+If Inventory receives `ReserveStock` without enough stock, that may be a valid **`ReservationRejected`** outcome. The consumer should persist the business outcome and ACK the delivery instead of pushing the command to a DLQ as a system failure. If the contract permits waiting briefly for replenishment, transition to a waiting state and retry **per business policy**, rather than throwing exceptions infinitely.
 
-## 5. Thiết kế envelope để điều tra và xử lý lại
+## 5. Designing Envelopes for Investigation and Reprocessing
 
-Một message cần đủ thông tin ổn định để xác minh danh tính, schema, mục đích và vòng đời mà không phải phụ thuộc vào trạng thái UI hay log cũ.
+Messages need enough stable metadata to verify identity, schema, purpose, and lifecycle without relying on UI state or expired logs.
 
-Ví dụ event envelope:
+Event envelope example:
 
 ~~~json
 {
@@ -169,21 +169,21 @@ Ví dụ event envelope:
 }
 ~~~
 
-Ý nghĩa một số trường:
+Field purposes:
 
-- **messageId/eventId:** định danh message duy nhất giúp dedup và audit.
-- **eventType/version:** xác định contract và hướng xử lý.
-- **aggregateId/version:** hỗ trợ kiểm tra ordering, cập nhật trạng thái và idempotency theo đối tượng.
-- **correlationId/causationId:** nối sự kiện với hành trình hay command phát sinh.
-- **occurredAt:** đánh giá freshness, TTL và thời gian chờ.
-- **tenantId:** xác định phạm vi quyền; phải được kiểm tra theo nguồn đáng tin.
-- **payload:** dữ liệu nghiệp vụ tối thiểu; tránh thông tin nhạy cảm không cần thiết.
+- **`messageId`/`eventId`:** unique message identity for deduplication and auditing.
+- **`eventType`/`version`:** selects contract and processing logic.
+- **`aggregateId`/`version`:** supports ordering checks, state updates, and per-entity idempotency.
+- **`correlationId`/`causationId`:** links events to journeys or originating commands.
+- **`occurredAt`:** evaluates freshness, TTL, and wait times.
+- **`tenantId`:** defines authorization scope; must be validated against trusted sources.
+- **`payload`:** minimal business data; omit unnecessary sensitive info.
 
-Đừng tùy tiện dùng **messageId mới** khi retry cùng một event nếu hệ thống dedup dựa vào messageId gốc. Nếu tạo một retry delivery mới, nên bảo lưu **originalMessageId**, đồng thời có retryDeliveryId riêng nếu cần kiểm toán.
+Never arbitrarily mint a **new `messageId`** when retrying the same event if deduplication relies on the original `messageId`. If creating a wrapped retry delivery, preserve **`originalMessageId`** alongside a separate `retryDeliveryId` if audit logs need it.
 
-### Metadata dành cho retry
+### Metadata for Retries
 
-Một bản tin đưa vào retry hoặc DLQ có thể có:
+A message routed to retry or DLQ can include:
 
 ~~~json
 {
@@ -203,27 +203,27 @@ Một bản tin đưa vào retry hoặc DLQ có thể có:
 }
 ~~~
 
-Đây là **schema minh họa**, không phải định dạng tự động của tất cả broker. Kafka offset không áp dụng cho SQS; RabbitMQ có delivery metadata khác. Các trường có thể nằm ở headers, body wrapper hoặc database quarantine do ứng dụng sở hữu.
+This is an **illustrative schema**, not an automatic format across all brokers. Kafka offsets do not apply to SQS; RabbitMQ carries different delivery metadata. Fields may live in headers, wrapper bodies, or an application-owned quarantine database.
 
-Đặc biệt: **giữ nguyên nội dung message gốc** để điều tra, không chỉ giữ exception message. Tuy nhiên không ghi payload nhạy cảm vào log hoặc DLQ không có mã hóa/phân quyền phù hợp.
+Crucially: **preserve the original message content** for investigation rather than keeping only the exception string. However, do not dump sensitive payloads into unencrypted or overly permissive logs/DLQs.
 
-## 6. ACK, NACK, offset và thời điểm commit an toàn
+## 6. ACK, NACK, Offsets, and Safe Commit Timing
 
-### Quy tắc nền tảng
+### Foundational Rule
 
-**Chỉ xác nhận một message đã được xử lý khi kết quả đã được ghi bền ở nơi tương ứng.** Kết quả có thể là state nghiệp vụ thành công, trạng thái từ chối hợp lệ, hoặc bản ghi chuyển sang nơi retry/DLQ được xác nhận an toàn.
+**Confirm a message processed only once the outcome is durably persisted at its target.** An outcome can be a succeeded business state, a valid rejection state, or a confirmed handoff to retry/DLQ storage.
 
-Sai lầm phổ biến:
+Common mistake:
 
 ~~~text
 receive message
-ACK ngay
+ACK immediately
 run database transaction
 database throws exception
---> message đã ACK và có thể mất nghiệp vụ
+--> message is ACKed and business work can be lost
 ~~~
 
-Một quy trình phù hợp hơn:
+Safer flow:
 
 ~~~text
 receive
@@ -233,38 +233,38 @@ commit
 ACK / commit offset
 ~~~
 
-Dù vậy, transaction DB và ACK broker thường **không atomic**: DB có thể commit thành công rồi consumer chết trước ACK. Broker giao lại message và duplicate là bình thường. Cần idempotency.
+Even then, DB transactions and broker ACKs are usually **not atomic**: DB can commit while the consumer dies before ACK. The broker redelivers, making duplicates normal. Idempotency is mandatory.
 
 ### RabbitMQ
 
-RabbitMQ có consumer acknowledgement và reject/nack đối với delivery. Tùy cấu hình, **requeue=true** có thể đưa message trở lại queue, còn reject/nack với **requeue=false** có thể dead-letter nếu queue được cấu hình DLX; nếu không có đường đích hợp lệ, message có nguy cơ bị bỏ.
+RabbitMQ provides consumer acknowledgments and `reject`/`nack` per delivery. Depending on configuration, **`requeue=true`** returns the message to the queue, while `reject`/`nack` with **`requeue=false`** dead-letters if the queue has a DLX configured; without a valid target route, the message risks being dropped.
 
-Không lập vòng requeue tức thì không giới hạn cho message độc hại. Một lựa chọn là delayed retry queue có TTL + dead-letter route trở lại main queue, hoặc cơ chế scheduling khác; phải quản lý attempt count, hop count và bảo đảm không có vòng lặp vô hạn.
+Do not build tight immediate requeue loops for poison messages. One option is a delayed retry queue with TTL + dead-letter route back to the main queue, or another scheduler; track attempt counts and hop counts carefully to prevent infinite loops.
 
 ### Amazon SQS
 
-SQS dùng **visibility timeout**: message đang xử lý tạm ẩn khỏi các consumer khác. Nếu chưa xóa message sau xử lý thành công, message có thể hiển thị lại khi thời gian ẩn hết hạn. Cần quản lý DeleteMessage đúng lúc và visibility phù hợp thời gian xử lý; tác vụ dài có thể cần gia hạn visibility theo policy.
+SQS uses **visibility timeouts**: an in-flight message is temporarily hidden from other consumers. Unless deleted upon completion, it reappears when visibility expires. Issue `DeleteMessage` at the right time and align visibility with processing duration; long tasks may need visibility extensions per policy.
 
-SQS có **redrive policy/maxReceiveCount** để chuyển message sang DLQ khi vượt ngưỡng nhận lại. Số lượt receive không đồng nghĩa số lần business handler thật sự đã thực thi thành công hay số lần toàn bộ workflow bị thử lại; cần telemetry riêng.
+SQS offers **`redrive policy` / `maxReceiveCount`** to move messages to a DLQ after exceeding receive thresholds. Receive counts do not necessarily equal actual business handler completions or end-to-end workflow retries; track separate telemetry.
 
 ### Apache Kafka
 
-Kafka dùng **offset và consumer group**. Không có một ACK/NACK từng record giống RabbitMQ. Commit offset nghĩa là ghi nhận tiến độ tiêu thụ, còn các record vẫn ở Kafka cho đến khi hết retention. Nếu record lỗi và ứng dụng vẫn commit qua nó mà chưa ghi outcome/retry/DLT bền vững, consumer group có thể bỏ lỡ việc xử lý.
+Kafka uses **offsets and consumer groups**. There is no RabbitMQ-style per-record ACK/NACK. Committing an offset records consumption progress while records stay in Kafka until retention expires. If a failing record is skipped by committing past it without durable retry/DLT persistence, the group can miss processing it.
 
-Một chiến lược là **block partition** đến khi xử lý xong, hoặc publish record sang retry/DLT rồi commit tiến độ theo cơ chế tin cậy. Kafka transaction có thể phối hợp consume–produce trong Kafka, nhưng **không tự bảo đảm exactly-once với database hay HTTP provider ngoài Kafka**.
+One strategy is **blocking the partition** until processed, or publishing to a retry/DLT topic and committing progress reliably. Kafka transactions can coordinate consume–produce inside Kafka, yet **do not automatically provide exactly-once with external databases or HTTP providers**.
 
-## 7. Chọn mô hình retry
+## 7. Choosing a Retry Model
 
-Có ba nhóm cách triển khai:
+Three main implementation categories:
 
-| Mô hình | Cách hoạt động | Phù hợp | Rủi ro |
+| Model | How It Works | Suitable For | Risks |
 |---|---|---|---|
-| **Immediate in-process retry** | Handler thử lại nhanh trong cùng delivery | Lỗi rất ngắn, ít lần | Giữ thread, giữ partition, retry storm |
-| **Delayed broker retry** | Đưa message sang queue/topic delay rồi giao lại | Retry sau vài giây/phút | Phải đảm bảo publish, không lặp vô hạn |
-| **Scheduled retry store** | Ghi trạng thái lỗi và nextAttemptAt trong DB/job | Workflow dài, rule phức tạp, phụ thuộc kinh doanh | Cần vận hành scheduler và state machine |
-| **Manual redrive từ DLQ** | Con người/hệ thống được quyền chọn message để xử lý lại | Poison hoặc lỗi cần fix | Rủi ro phát lại hàng loạt, đổi trạng thái hiện tại |
+| **Immediate in-process retry** | Handler retries quickly within the same delivery | Very brief glitches, few attempts | Blocks thread/partition, retry storms |
+| **Delayed broker retry** | Sends message to a delayed queue/topic for redelivery | Retries seconds/minutes later | Must ensure publish succeeds, avoid infinite loops |
+| **Scheduled retry store** | Persists failure state and `nextAttemptAt` in DB/job store | Long workflows, complex rules, business waits | Requires operating scheduler and state machine |
+| **Manual redrive from DLQ** | Authorized operator/tool selects messages to reprocess | Poison messages or bug fixes | Bulk replay surges, changed current business state |
 
-Một kiến trúc có thể dùng các tầng:
+An architecture may layer them:
 
 ~~~text
 Main Topic / Queue
@@ -290,92 +290,92 @@ Handler
                          Fix + redrive         Compensate/close
 ~~~
 
-Không bắt buộc phải có đúng hai tầng retry; chính sách nên tính theo độ trễ có thể chấp nhận, tổng tuổi message, năng lực hệ thống và rủi ro nghiệp vụ.
+Exactly two retry tiers are not mandatory; policies should match acceptable latency, total message age, system capacity, and business risk.
 
-### Retry không phải luôn “trả message về main queue”
+### Retrying Is Not Always "Return Message to Main Queue"
 
-Khi có nhiều message theo cùng aggregate, việc đưa một message thất bại ra retry rồi tiếp tục các message sau có thể làm đảo thứ tự. Ví dụ OrderSubmitted chưa xử lý nhưng OrderCancelled đến sau được xử lý trước. Trong một số workflow, hệ thống phải **chặn tiến độ của partition/key** hoặc có cơ chế sequence/version để bảo vệ tính đúng đắn.
+When multiple messages target the same aggregate, moving a failing message to a retry lane while advancing later messages can invert ordering. For example, `OrderSubmitted` remains unprocessed while a subsequent `OrderCancelled` runs first. Some workflows must **block the partition/key** or enforce sequences/versions to protect correctness.
 
-## 8. Exponential backoff, jitter và giới hạn attempts
+## 8. Exponential Backoff, Jitter, and Attempt Caps
 
-Một chính sách minh họa:
+An illustrative policy:
 
 \[
 d_k = \min(d_{\max}, d_0 \times 2^{k-1})
 \]
 
-với \(d_0\) là khoảng chờ đầu, \(d_{\max}\) là giới hạn, k là số lần retry. Để tránh hàng nghìn consumer retry cùng lúc, dùng jitter ngẫu nhiên trong một khoảng hợp lệ.
+where \(d_0\) is the initial delay, \(d_{\max}\) is the cap, and \(k\) is the retry index. To prevent thousands of consumers from retrying together, add randomized jitter within a valid range.
 
-Ví dụ **full jitter** chọn thời gian chờ ngẫu nhiên trong \([0,d_k]\). Nếu muốn tránh retry quá sớm, có thể chọn biến thể jitter có lower bound. Quan trọng là **thực hiện policy rõ ràng và đo hành vi**, không chỉ gọi tên “exponential”.
+For instance, **full jitter** picks a random delay in \([0, d_k]\). If you want to avoid near-zero retries, pick a jitter variant with a lower bound. What matters is **implementing an explicit policy and measuring behavior**, not just calling it "exponential."
 
-Một dãy backoff tối đa minh họa:
+Illustrative maximum backoff progression:
 
-| Attempt xử lý | Delay trước attempt kế tiếp (giới hạn) |
+| Processing Attempt | Delay Before Next Attempt (Cap) |
 |---:|---:|
-| 1 | Tối đa 2 giây |
-| 2 | Tối đa 4 giây |
-| 3 | Tối đa 8 giây |
-| 4 | Tối đa 16 giây |
-| 5 | Tối đa 30 giây |
-| 6 | Chuyển DLQ/đường xử lý khác |
+| 1 | Up to 2 seconds |
+| 2 | Up to 4 seconds |
+| 3 | Up to 8 seconds |
+| 4 | Up to 16 seconds |
+| 5 | Up to 30 seconds |
+| 6 | Move to DLQ / alternate handling |
 
-Với jitter, delay thực tế có thể nhỏ hơn mức tối đa. Tùy yêu cầu, một sự cố lâu có thể cần các cấp retry phút/giờ, nhưng mỗi mức phải tính tác động backlog và message age.
+With jitter, actual delays can be shorter than the cap. Depending on requirements, prolonged outages may warrant minute/hour retry tiers, provided backlog and message age impacts are evaluated.
 
-### Retry budget là nhiều giới hạn đồng thời
+### Retry Budgets Combine Multiple Limits
 
-Một policy thực tế nên ràng buộc:
+A practical policy bounds:
 
-- **maxAttempts:** tổng số lần được phép xử lý, định nghĩa rõ có tính lần đầu hay không.
-- **maxElapsedSinceFirstAttempt:** tổng thời gian kể từ lần thử đầu.
-- **messageExpiresAt / business deadline:** sau mốc nào hành vi trở nên vô nghĩa hoặc không an toàn.
-- **per-attempt timeout:** một attempt không được treo vô hạn.
-- **retryable error set:** chỉ những lỗi được contract phân loại có khả năng phục hồi.
-- **retry rate/concurrency budget:** giới hạn lưu lượng retry so với lưu lượng mới.
-- **maxRedriveCount:** số lần một message đã rời DLQ để thử lại.
-- **circuit-breaker/overload policy:** ngừng tăng tải khi dependency vẫn chưa phục hồi.
+- **`maxAttempts`:** total permitted attempts, explicitly stating whether the initial try is included.
+- **`maxElapsedSinceFirstAttempt`:** total elapsed time since the first attempt.
+- **`messageExpiresAt` / business deadline:** cutoff after which the action becomes meaningless or unsafe.
+- **Per-attempt timeout:** no single attempt may hang forever.
+- **`retryable` error set:** only errors classified by contract as recoverable.
+- **Retry rate/concurrency budget:** caps retry traffic relative to fresh traffic.
+- **`maxRedriveCount`:** number of times a message may leave a DLQ to retry.
+- **Circuit-breaker/overload policy:** stop adding load while dependencies remain down.
 
-Nếu reached maxAttempts nhưng hệ thống đã sửa được lỗi trước đó, không nhất thiết tự động redrive mọi DLQ ngay. Cần quyết định theo nghiệp vụ, trạng thái hiện tại và kiểm tra idempotency.
+Even if `maxAttempts` is reached and an earlier defect is fixed, do not blindly redrive every DLQ entry immediately. Evaluate business relevance, current state, and idempotency.
 
-## 9. Phân loại retryable và permanent từ mã lỗi
+## 9. Classifying Retryable vs. Permanent from Error Codes
 
-Một bảng mapping có thể được dùng trong handler:
+Handlers can apply an explicit mapping table:
 
-| Nguyên nhân | Code nội bộ | Retry tự động | Ghi chú |
+| Cause | Internal Code | Auto-Retry | Notes |
 |---|---|---|---|
-| DB timeout thoáng qua | DB_TIMEOUT | Có, có giới hạn | Backoff và circuit breaker |
-| DB unique constraint do duplicate event | DUPLICATE_EVENT | Thường không cần | Nếu đã xử lý thành công, ACK theo idempotency |
-| HTTP 429 downstream | RATE_LIMITED | Có điều kiện | Tôn trọng Retry-After/capacity |
-| HTTP 503 downstream | DEPENDENCY_UNAVAILABLE | Có điều kiện | Đánh giá thời hạn nghiệp vụ |
-| JSON không parse | MESSAGE_MALFORMED | Không | Cách ly, kiểm tra producer |
-| Event version không hỗ trợ | UNSUPPORTED_EVENT_VERSION | Không | Cần nâng consumer/biến đổi có kiểm soát |
-| Order đã CANCELLED | ORDER_STATE_CONFLICT | Không hoặc workflow riêng | Outcome nghiệp vụ |
-| Tồn kho không đủ | STOCK_UNAVAILABLE | Theo business policy | Có thể rejection hợp lệ |
-| Lỗi NullPointerException | HANDLER_BUG | Không retry nhanh vô hạn | Alert, fix, redrive |
-| Provider timeout sau side effect | OUTCOME_UNKNOWN | Không retry mù | Lookup/reconciliation |
-| Message quá TTL | MESSAGE_EXPIRED | Không | Audit/compensate theo hợp đồng |
+| Brief DB timeout | `DB_TIMEOUT` | Yes, bounded | Backoff and circuit breaker |
+| DB unique constraint on duplicate event | `DUPLICATE_EVENT` | Usually no | If already succeeded, ACK per idempotency |
+| Downstream HTTP 429 | `RATE_LIMITED` | Conditional | Honor `Retry-After` / capacity |
+| Downstream HTTP 503 | `DEPENDENCY_UNAVAILABLE` | Conditional | Check business validity deadline |
+| Unparseable JSON | `MESSAGE_MALFORMED` | No | Quarantine, inspect producer |
+| Unsupported event version | `UNSUPPORTED_EVENT_VERSION` | No | Upgrade consumer or transform safely |
+| Order already `CANCELLED` | `ORDER_STATE_CONFLICT` | No or separate flow | Business outcome |
+| Insufficient stock | `STOCK_UNAVAILABLE` | Per business policy | May be a valid rejection |
+| `NullPointerException` | `HANDLER_BUG` | No infinite fast retries | Alert, fix, redrive |
+| Provider timeout after side effect | `OUTCOME_UNKNOWN` | No blind retry | Lookup / reconciliation |
+| Message past TTL | `MESSAGE_EXPIRED` | No | Audit / compensate per contract |
 
-Đây là phân loại **theo semantics của service**, không phải danh sách cố định cho mọi hệ thống. Ví dụ 404 từ read model có thể là tạm thời vì projection lag, nhưng 404 từ canonical entity được xác nhận không tồn tại có thể là permanent. Không dùng mã HTTP đơn lẻ thay thế hiểu biết domain.
+This classification reflects **service semantics**, not a universal list across all systems. For instance, a 404 from a read model might be temporary projection lag, whereas a 404 from a canonical entity confirmed absent may be permanent. Never replace domain reasoning with raw HTTP codes alone.
 
-### Error taxonomy cho message
+### Error Taxonomy for Messages
 
-Khác với HTTP response gửi client, lỗi message có thể được lưu trong record nội bộ hoặc DLQ metadata:
+Unlike synchronous HTTP responses to clients, message failures can be persisted in internal records or DLQ metadata:
 
-- **failureCode:** mã máy ổn định.
-- **failureCategory:** TRANSIENT, PERMANENT, BUSINESS, UNKNOWN, EXPIRED.
-- **detectedAt / firstSeenAt:** thời điểm.
-- **attempts, lastAttemptAt, nextEligibleAt:** lịch xử lý.
-- **consumerName/version:** xác định bản code xử lý lỗi.
-- **originalMessageId, correlationId:** truy vết.
-- **diagnosticReference:** link/ID tới log/trace; không nhét stack trace vô hạn vào header broker.
-- **resolutionStatus:** OPEN, FIX_IN_PROGRESS, READY_FOR_REDRIVE, REPLAYING, RESOLVED, CLOSED_WITH_REASON.
+- **`failureCode`:** stable machine-readable code.
+- **`failureCategory`:** `TRANSIENT`, `PERMANENT`, `BUSINESS`, `UNKNOWN`, `EXPIRED`.
+- **`detectedAt` / `firstSeenAt`:** timestamps.
+- **`attempts`, `lastAttemptAt`, `nextEligibleAt`:** retry history.
+- **`consumerName`/`version`:** identifies the code version that failed.
+- **`originalMessageId`, `correlationId`:** traceability.
+- **`diagnosticReference`:** link/ID to logs/traces; never cram huge stack traces into broker headers.
+- **`resolutionStatus`:** `OPEN`, `FIX_IN_PROGRESS`, `READY_FOR_REDRIVE`, `REPLAYING`, `RESOLVED`, `CLOSED_WITH_REASON`.
 
-Không tự sửa original payload trong quá trình “thử lại”. Nếu cần migration schema, tạo payload/command mới có dấu vết, lưu phiên bản và lý do biến đổi để sau này đối soát.
+Never mutate the original payload directly during "retries." If schema migration is needed, emit a traceable transformed payload/command recording schema version and transformation reason for auditing.
 
-## 10. Poison message và nguy cơ head-of-line blocking
+## 10. Poison Messages and Head-of-Line Blocking Risk
 
-**Poison message** là message hiện không thể xử lý thành công bằng các lần giao lại bình thường. Nó có thể có schema sai, trường bắt buộc rỗng, giá trị độc hại hoặc kích hoạt bug. Nhưng một message cần điều kiện ngoài (chẳng hạn dữ liệu reference chưa đồng bộ) cũng có thể tỏ ra “poison” tại thời điểm đó.
+A **poison message** cannot currently succeed under normal redeliveries. It might carry an invalid schema, empty required fields, bad values, or trigger a bug. Yet a message waiting on an external precondition (such as unsynced reference data) can also act "poisonous" temporarily.
 
-Nếu consumer xử lý tuần tự cùng key hoặc partition:
+When consumers process sequentially per key or partition:
 
 ~~~text
 partition P:
@@ -385,55 +385,55 @@ partition P:
   event-104 WAITING
 ~~~
 
-Retry vô hạn event-102 làm chậm toàn partition. Chuyển event-102 ra DLQ và tiếp tục lại có thể khiến event-103/104 được xử lý khi state từ event-102 chưa được áp dụng. Đây là **đánh đổi ordering với liveness**.
+Retrying `event-102` infinitely stalls the entire partition. Moving `event-102` to a DLQ and continuing lets `event-103`/`104` execute without state from `event-102`. This is the **ordering vs. liveness trade-off**.
 
-Các lựa chọn:
+Options:
 
-1. **Block và alert:** giữ thứ tự nghiêm ngặt cho luồng không thể bỏ qua event.
-2. **Quarantine + tiếp tục:** chỉ khi downstream có version check, aggregate key, idempotency hoặc quy tắc cho phép.
-3. **Repair tại chỗ:** nâng cấp handler, sửa config/bug rồi retry cùng event khi còn hạn.
-4. **Compensate/skip có kiểm soát:** khi business xác nhận sự kiện không còn có nghĩa và có record audit.
-5. **Đẩy xử lý riêng theo aggregate:** tránh một key xấu làm kẹt toàn bộ luồng nếu kiến trúc và broker hỗ trợ.
+1. **Block and alert:** enforce strict ordering for streams that cannot skip events.
+2. **Quarantine + continue:** only when downstream enforces version checks, aggregate keys, idempotency, or permits skipping.
+3. **In-place repair:** patch handler/config and retry the same event while still valid.
+4. **Controlled compensate/skip:** when business confirms the event is obsolete and audits the decision.
+5. **Per-aggregate isolation:** prevent one bad key from stalling the whole stream if architecture and broker allow.
 
-Không đặt rule “mọi message lỗi sau 3 lần là bỏ qua” cho event tài chính hoặc event cập nhật trạng thái bắt buộc nếu thiếu cơ chế phục hồi consistency.
+Never adopt a blanket rule "skip to DLQ after 3 failures" for financial or mandatory state-mutation events unless a consistency recovery mechanism exists.
 
-## 11. Dead Letter Queue là gì và không phải là gì?
+## 11. What Is a Dead Letter Queue, and What Is It Not?
 
-**DLQ** là nơi cách ly message đã không thể xử lý theo pipeline chính sau các điều kiện xác định. Mục tiêu:
+A **DLQ** isolates messages that could not be processed by the main pipeline under defined criteria. Goals:
 
-- Bảo tồn thông tin để điều tra, tránh vòng retry nóng.
-- Giảm tác động tới thông lượng consumer chính.
-- Gắn lỗi với owner và nguyên nhân.
-- Cho phép sửa dữ liệu, contract hoặc code rồi redrive có kiểm soát.
-- Đảm bảo có dấu vết khi quyết định bỏ qua, bù trừ hoặc đóng nghiệp vụ.
+- Preserve evidence for investigation while eliminating hot retry loops.
+- Shield main consumer throughput.
+- Tie failures to an owner and root cause.
+- Enable controlled redrives after fixing data, contracts, or code.
+- Provide an audit trail when choosing to skip, compensate, or close business actions.
 
-DLQ **không tự xử lý lỗi**. Nếu không có ownership, cảnh báo, dashboard, retention và runbook, nó có thể chỉ là “nghĩa địa message”.
+A DLQ **does not fix errors on its own**. Without ownership, alerts, dashboards, retention, and runbooks, it becomes a "message graveyard."
 
-Cũng không nên coi DLQ là nguồn sự thật duy nhất của giao dịch. Trạng thái nghiệp vụ cần được ghi nhận trong service owner, và operation quan trọng cần khả năng tra cứu/reconciliation.
+Nor should a DLQ serve as the sole source of truth for transactions. Business state belongs in the owning service, and critical operations must remain searchable/reconcilable.
 
-### Nội dung nên lưu trong DLQ
+### Contents to Retain in a DLQ
 
-Giữ nguyên message gốc và các thông tin:
+Preserve the original message plus:
 
-| Trường | Mục đích |
+| Field | Purpose |
 |---|---|
-| original topic/queue | Biết thông điệp đến từ đâu |
-| message ID/type/version | Định danh và parse |
-| partition/offset hoặc delivery metadata | Hỗ trợ điều tra theo broker |
-| producer/consumer/version | Tìm compatibility bug |
-| firstFailureAt/lastFailureAt | Biết độ tuổi lỗi |
-| attempts/errorCode | Hiểu những gì đã thử |
-| correlation/operation/aggregate ID | Liên kết nghiệp vụ |
-| failure category | Phân loại hướng xử lý |
-| captured payload/reference | Redrive mà không mất nội dung |
-| redriveCount/status/owner | Kiểm soát vòng đời |
-| security classification | Bảo vệ dữ liệu nhạy cảm |
+| `original topic/queue` | Know where the message came from |
+| `message ID/type/version` | Identification and parsing |
+| `partition/offset` or delivery metadata | Broker-level investigation |
+| `producer/consumer/version` | Spot compatibility bugs |
+| `firstFailureAt`/`lastFailureAt` | Track failure age |
+| `attempts`/`errorCode` | Understand prior attempts |
+| `correlation`/`operation`/`aggregate ID` | Link to business workflows |
+| `failure category` | Guide triage path |
+| `captured payload/reference` | Redrive without losing content |
+| `redriveCount`/`status`/`owner` | Track triage lifecycle |
+| `security classification` | Protect sensitive data |
 
-Thông điệp DLQ có thể chứa PII, dữ liệu thanh toán hoặc bí mật. Áp dụng mã hóa, access control, retention, redaction và audit tương đương hoặc cao hơn main queue.
+DLQ messages can contain PII, payment details, or secrets. Apply encryption, access control, retention, redaction, and auditing at least as strict as the main queue.
 
-## 12. Thiết kế route đến DLQ an toàn
+## 12. Designing Safe Routing to a DLQ
 
-Một mô hình:
+A reference model:
 
 ~~~text
 orders.submitted.main
@@ -459,74 +459,74 @@ inventory-reservation-consumer
           operations dashboard
 ~~~
 
-Cần trả lời:
+Questions to answer:
 
-- Producer của bản tin lỗi là ai: broker tự dead-letter hay consumer publish?
-- Nếu publish DLQ thất bại, source message có còn được giao lại?
-- Nếu publish thành công nhưng ACK source thất bại, có kiểm soát duplicate không?
-- Retry queue có thể lặp về main queue không, và attempt count có tăng đúng không?
-- Có circuit breaker khi broker/DLQ unavailable không?
-- DLQ có cùng failure domain với main broker không?
-- Message có thể bị mất do TTL/retention trước khi điều tra không?
-- Có alert khi DLQ tăng hoặc oldest age vượt ngưỡng không?
+- Who produces the dead-lettered message: native broker DLX/redrive or consumer application publish?
+- If publishing to DLQ fails, does the source message still get redelivered?
+- If publish succeeds yet source ACK fails, is duplication handled?
+- Can retry queues loop back to the main queue, and do attempt counts increment reliably?
+- Is there a circuit breaker when broker/DLQ is unavailable?
+- Does the DLQ share a failure domain with the main broker?
+- Can messages expire via TTL/retention before investigation?
+- Do alerts fire when DLQ depth or oldest age crosses thresholds?
 
-Không ACK message gốc chỉ vì đã **bắt được exception**. Phải có outcome đã ghi bền hoặc đường replay an toàn, theo bảo đảm cụ thể của hệ thống.
+Never ACK the source message merely because an **exception was caught**. Require a durably persisted outcome or safe replay path matching your system's guarantees.
 
-### Một DLQ chung hay theo domain?
+### Shared DLQ vs. Per-Domain DLQ
 
-Một DLQ tập trung dễ vận hành nền tảng, nhưng có thể làm lẫn dữ liệu nhạy cảm, quyền hạn và owner. DLQ theo consumer/domain thường dễ phân trách nhiệm hơn:
+A centralized DLQ simplifies platform plumbing, yet mixes sensitive data, permissions, and ownership. Per-consumer/domain DLQs clarify accountability:
 
-- inventory-reservation.dlq do đội Inventory xử lý.
-- payment-authorization.dlq do đội Payment xử lý theo quy trình đặc biệt.
-- notification-email.dlq có thể được redrive ít rủi ro hơn.
+- `inventory-reservation.dlq` handled by the Inventory team.
+- `payment-authorization.dlq` handled by Payments under stricter procedures.
+- `notification-email.dlq` can be redriven with lower risk.
 
-Tùy quy mô có thể dùng shared tooling và catalog, nhưng vẫn phải xác định **ai chịu trách nhiệm** cho mỗi message và outcome nghiệp vụ.
+Depending on scale, you can share tooling and catalogs while still assigning **who owns** each message and its business outcome.
 
-## 13. So sánh RabbitMQ, SQS và Kafka trong lỗi message
+## 13. Comparing RabbitMQ, SQS, and Kafka on Message Failures
 
-| Khía cạnh | RabbitMQ | Amazon SQS | Apache Kafka |
+| Aspect | RabbitMQ | Amazon SQS | Apache Kafka |
 |---|---|---|---|
-| Mô hình tiến độ | ACK/NACK delivery | DeleteMessage và visibility timeout | Consumer group offset |
-| Đường DLQ | DLX + queue hoặc publish theo ứng dụng | DLQ + redrive policy/maxReceiveCount | Thường dùng dead-letter topic/retry topic qua ứng dụng |
-| Retry delay | TTL/DLX, delayed mechanism hoặc scheduler | Visibility timeout/delay/scheduler theo tính năng | Retry topics, scheduler hoặc pause/seek theo framework |
-| Replay | Requeue/publish từ DLQ | Redrive/publish từ DLQ | Publish từ DLT hoặc đọc lại offset khi thích hợp |
-| Ordering | Theo queue/consumer/prefetch, phụ thuộc cấu hình | FIFO có ràng buộc nhóm, standard không hứa thứ tự chặt | Thứ tự theo partition |
-| Duplicate | Cần giả định redelivery | Standard có thể duplicate; FIFO vẫn cần idempotency | Replay/rebalance có thể giao lại |
-| Điểm phải lưu ý | Requeue nóng, cấu hình DLX, publisher confirm | Visibility, retention, maxReceiveCount, group blocking | Commit offset, partition ordering, DLT là topic riêng |
+| Progress model | Delivery ACK/NACK | `DeleteMessage` and visibility timeout | Consumer group offsets |
+| DLQ path | DLX + queue or application publish | DLQ + redrive policy/`maxReceiveCount` | Usually dead-letter/retry topics via app/framework |
+| Retry delay | TTL/DLX, delayed exchange plugin, or scheduler | Visibility timeout/delay/scheduler per features | Retry topics, schedulers, or pause/seek per framework |
+| Replay | Requeue/publish from DLQ | Redrive/publish from DLQ | Publish from DLT or re-read offsets when appropriate |
+| Ordering | Queue/consumer/prefetch dependent | FIFO group constraints; standard gives no strict order | Ordered per partition |
+| Duplicates | Expect redeliveries | Standard can duplicate; FIFO still needs idempotency | Replays/rebalances can redeliver |
+| Watch-outs | Hot requeues, DLX routing, publisher confirms | Visibility, retention, `maxReceiveCount`, group blocking | Offset commits, partition ordering, DLT is a separate topic |
 
-Đây là **so sánh khái niệm**. Cấu hình broker, version, managed service và client library cụ thể có thể thay đổi khả năng. Không dùng một abstraction che giấu các khác biệt có ảnh hưởng correctness.
+This is a **conceptual comparison**. Broker settings, versions, managed services, and client libraries alter exact behavior. Never let an abstraction hide differences that affect correctness.
 
-### RabbitMQ: chọn requeue=false có chủ đích
+### RabbitMQ: Use `requeue=false` Deliberately
 
-Nếu queue có dead-letter exchange hợp lệ, reject/nack không requeue có thể đưa message sang DLX. Nếu chưa có cấu hình đích/route hoạt động, message có thể bị loại bỏ. Cần thiết lập route, kiểm thử failure và theo dõi unroutable messages.
+If a queue has a valid dead-letter exchange, `reject`/`nack` without requeue routes messages to the DLX. If no valid target route exists, messages risk being discarded. Configure routes, test failures, and monitor unroutable messages.
 
-Nếu dùng TTL retry queue quay lại main queue, phải chặn vòng lặp vô hạn: đếm attempts ổn định, kiểm soát tuổi, phát hiện chuỗi dead-letter và đưa sang quarantine khi vượt ngưỡng.
+When using TTL retry queues looping back to the main queue, prevent infinite loops: maintain stable attempt counters, track age, inspect dead-letter headers, and quarantine past limits.
 
-### SQS: visibility không phải khóa vĩnh viễn
+### SQS: Visibility Is Not a Permanent Lock
 
-Message có thể hiển thị lại khi consumer xử lý lâu hơn visibility timeout. Tăng visibility quá dài có thể làm phục hồi sau consumer crash chậm; quá ngắn gây processing trùng khi lần trước chưa hoàn tất. Cần chọn theo thời gian xử lý, có gia hạn khi cần, timeout/retry và idempotency.
+Messages reappear when consumers run longer than the visibility timeout. Too long slows crash recovery; too short triggers overlapping duplicate processing. Size timeouts to runtime, extend leases when needed, enforce timeouts/retries, and build idempotency.
 
-Trong FIFO, sử dụng DLQ/redrive có thể làm thay đổi thứ tự xử lý của message group. Nếu thứ tự là bất biến nghiệp vụ, phải có policy cho việc chặn, giải phóng hoặc reconcile theo group.
+In FIFO queues, DLQs/redrives can alter message-group ordering. If order is a business invariant, define blocking, release, or group-level reconciliation policies.
 
-### Kafka: không giả định có DLQ “mặc định”
+### Kafka: Do Not Assume a Built-In Default DLQ
 
-Kafka giữ record trong topic đến hết retention; một consumer framework có thể hỗ trợ dead-letter publishing. Cần thiết kế cách producer gửi bản tin sang DLT, cách consumer tiến offset, và bảo đảm đường chuyển không làm mất record.
+Kafka retains records in topics until retention expires; consumer frameworks often add dead-letter publishing helpers. Design how producers write to DLTs, how consumers advance offsets, and ensure handoffs never drop records.
 
-Commit offset chỉ là ghi nhận tiến độ. Nếu xử lý DB đã commit nhưng offset chưa commit, record có thể xuất hiện lại sau rebalance/crash. Nếu offset commit trước khi ghi DB, có rủi ro bỏ qua công việc. Với side effect ngoài Kafka, idempotency và đối soát vẫn là yêu cầu căn bản.
+Committing an offset only records progress. If DB updates committed yet offsets did not, records reappear after rebalance/crash. Committing offsets before DB writes risks skipping work. For side effects outside Kafka, idempotency and reconciliation remain mandatory.
 
-## 14. Delivery semantics và idempotency
+## 14. Delivery Semantics and Idempotency
 
-Các thuật ngữ thường gặp:
+Common terms:
 
-- **At-most-once:** có thể mất message nhưng không chủ đích giao lại; không phù hợp khi không được phép mất nghiệp vụ.
-- **At-least-once:** retry/redelivery giúp tránh mất message nhưng có thể xử lý trùng.
-- **Exactly-once:** bảo đảm trong một phạm vi kỹ thuật được định nghĩa chặt, thường không mở rộng tự động qua broker, database và HTTP provider độc lập.
+- **At-most-once:** can lose messages without active redelivery; unsuitable when business loss is unacceptable.
+- **At-least-once:** retries/redeliveries prevent message loss yet allow duplicate processing.
+- **Exactly-once:** guaranteed within a tightly defined technical boundary; rarely extends automatically across brokers, databases, and independent HTTP providers.
 
-Trong thực tế, nhiều hệ thống Microservices chọn **at-least-once delivery + idempotent handler**. Ví dụ cùng OrderSubmitted được giao hai lần, Inventory chỉ tạo **một reservation hợp lệ**.
+In practice, many Microservices systems choose **at-least-once delivery + idempotent handlers**. For instance, even if `OrderSubmitted` arrives twice, Inventory creates **one valid reservation**.
 
-### Idempotency theo message ID
+### Idempotency by Message ID
 
-Một cách lưu inbox:
+One inbox pattern:
 
 ~~~sql
 CREATE TABLE processed_messages (
@@ -537,37 +537,37 @@ CREATE TABLE processed_messages (
 );
 ~~~
 
-Trong **cùng transaction DB**:
+Within **the same DB transaction**:
 
-1. Kiểm tra/ghi nhận khóa message ID với unique constraint.
-2. Nếu đã xử lý thành công, coi là duplicate và ACK sau khi xác minh policy.
-3. Nếu chưa xử lý, thực hiện thay đổi domain hợp lệ.
-4. Ghi kết quả nghiệp vụ, domain event/outbox nếu cần.
+1. Check/insert the message ID key under a unique constraint.
+2. If already succeeded, treat as duplicate and ACK after verifying policy.
+3. If new, apply valid domain mutations.
+4. Persist business outcomes and outbox events/domain events if needed.
 5. Commit transaction.
-6. Sau đó ACK/commit broker progress.
+6. Afterward, ACK/commit broker progress.
 
-**Quan trọng:** Không chèn processed_messages rồi commit riêng **trước** business transaction; nếu business transaction thất bại sau đó, lần giao lại có thể bị nhận nhầm là đã xử lý. Để an toàn, marker và side effect DB phải cùng transaction hoặc có state machine RECORDED/PROCESSING/COMPLETED với recovery rõ.
+**Important:** Never insert into `processed_messages` and commit separately **before** the business transaction; if the business transaction fails later, redeliveries would falsely look processed. Keep markers and DB side effects in the same transaction, or use an explicit `RECORDED`/`PROCESSING`/`COMPLETED` state machine with recovery.
 
-### Business idempotency
+### Business Idempotency
 
-Message ID khác nhau đôi khi vẫn biểu thị **cùng một ý định nghiệp vụ** do producer retry publish hoặc hai command trùng. Vì vậy có thể cần unique business key, chẳng hạn reservation cho một orderId và reservationPurpose, ngoài message ID.
+Different message IDs can still carry **the same business intent** due to producer publish retries or duplicate commands. Therefore, enforce unique business keys—such as reservation per `orderId` and reservation purpose—in addition to message IDs.
 
-Đặc biệt với Payment, một HTTP timeout sau khi request đã đến provider không thể giải quyết chỉ bằng inbox database ở consumer. Cần **stable idempotency key với provider**, lookup trạng thái giao dịch và reconciliation.
+Especially for Payments, an HTTP timeout after the request reached the provider cannot be solved solely by a consumer inbox database. You need a **stable provider idempotency key**, transaction status lookup, and reconciliation.
 
-## 15. Transactional Outbox và Inbox
+## 15. Transactional Outbox and Inbox
 
-### Vấn đề dual write ở producer
+### Producer Dual-Write Problem
 
-Nếu Ordering cập nhật Order rồi publish event:
+If Ordering updates an Order and then publishes an event:
 
 ~~~text
 DB commit Order=SUBMITTED  --> success
 Broker publish event      --> failure
 ~~~
 
-Service đã đổi trạng thái nhưng các consumer không nhận được event. Đổi thứ tự publish trước rồi commit DB cũng có nguy cơ event xuất hiện dù transaction nghiệp vụ rollback.
+The service changed state while consumers never saw the event. Reversing the order—publish first, then commit DB—risks emitting events for rolled-back transactions.
 
-**Transactional outbox** ghi state và bản ghi event trong **cùng transaction DB**:
+**Transactional outbox** persists state and event records in **the same DB transaction**:
 
 ~~~text
 Ordering transaction:
@@ -581,18 +581,18 @@ Outbox dispatcher:
   mark published
 ~~~
 
-Dispatcher có thể publish trùng nếu broker nhận event nhưng response bị mất trước khi mark published. Do đó consumer vẫn phải idempotent.
+The dispatcher can publish duplicates if the broker received the event yet the response was lost before marking published. Hence consumers must remain idempotent.
 
-### Consumer side Inbox
+### Consumer-Side Inbox
 
-Inbox lưu nhận dạng message/operation để tránh thực thi side effect nhiều lần. Với một handler update DB và phát event mới:
+An inbox tracks processed message/operation IDs to avoid repeating side effects. For a handler updating DB state and emitting a follow-up event:
 
 ~~~text
 Consumer receives
     |
     v
 Begin DB transaction
-  - Dedup message ID/business operation ID
+  - Dedup message ID / business operation ID
   - Validate aggregate state/version
   - Apply state change
   - Insert outgoing event into outbox
@@ -603,54 +603,54 @@ Commit
 ACK source delivery
 ~~~
 
-Khi source redeliver sau DB commit, unique constraint và trạng thái processed giúp handler ACK mà không tái tạo tác dụng. Nếu transaction rollback, marker cũng rollback, message có thể retry.
+If the source redelivers after DB commit, the unique constraint and processed state let the handler ACK without repeating effects. If the transaction rolls back, the marker rolls back too, allowing safe retries.
 
-Không gộp outbox/inbox thành lời hứa “exactly-once toàn hệ thống”. Chúng giải quyết những cửa sổ lỗi cụ thể của DB và broker, không tự kiểm soát external payment API.
+Do not conflate outbox/inbox into a promise of "system-wide exactly-once." They close specific DB-broker failure windows rather than automatically governing external payment APIs.
 
-## 16. Xử lý duplicate, out-of-order và missing events
+## 16. Handling Duplicates, Out-of-Order, and Missing Events
 
-Một consumer không thể chỉ hỏi “đã nhận event ID này chưa?” nếu thứ tự quan trọng.
+A consumer cannot ask only "have I seen this event ID?" when ordering matters.
 
-Ví dụ:
+Example:
 
 ~~~text
 OrderSubmitted (aggregateVersion=7)
 OrderCancelled (aggregateVersion=8)
 ~~~
 
-Nếu version 8 đến trước version 7:
+If version 8 arrives before version 7:
 
-- Consumer phải biết có thể xử lý event 8 ngay hay cần chờ event 7.
-- Nếu không có state tương ứng, có thể tạm chờ hoặc yêu cầu snapshot/replay.
-- Khi event 7 đến muộn, không được làm trạng thái quay ngược từ CANCELLED thành SUBMITTED.
+- The consumer must know whether to apply event 8 immediately or wait for event 7.
+- Without prerequisite state, it can wait temporarily or request a snapshot/replay.
+- When version 7 arrives late, it must never revert status from `CANCELLED` back to `SUBMITTED`.
 
-Các chiến lược:
+Strategies:
 
-- Partition/routing theo aggregateId để giữ thứ tự khi broker hỗ trợ.
-- Ghi aggregateVersion và áp logic monotonic/compare-and-set.
-- Dùng business state machine chống transition ngược.
-- Xây cơ chế phát hiện thiếu sequence và lấy lại dữ liệu từ nguồn sự thật.
-- Có TTL cho buffer chờ, alert cho gap và hướng giải quyết nếu event mất.
-- Nếu consumer dùng projection, ghi rõ eventual consistency và update lag.
+- Partition/route by `aggregateId` to preserve order where broker supports it.
+- Record `aggregateVersion` and apply monotonic / compare-and-set updates.
+- Enforce business state machines rejecting backward transitions.
+- Detect sequence gaps and fetch missing data from the authoritative source.
+- Bound wait-buffer TTLs, alert on gaps, and define recovery for lost events.
+- For projections, document eventual consistency and update lag.
 
-**Đưa event bị lỗi sang DLQ rồi tiếp tục** có thể phá thứ tự và sinh sai dữ liệu nếu không có versioning. Phương án DLQ phải xét ordering contract ngay từ thiết kế.
+**Moving a failed event to DLQ and advancing** can break ordering and corrupt data unless versioning is enforced. DLQ design must consider ordering contracts upfront.
 
-## 17. Rủi ro khi redrive từ DLQ
+## 17. Risks When Redriving from a DLQ
 
-Redrive nghĩa là đưa message cũ trở lại xử lý. Nó có rủi ro vì:
+Redrive puts old messages back into processing. It carries risks because:
 
-- Code đã thay đổi; cùng payload có thể chạy nhánh mới.
-- Dữ liệu hiện tại khác thời điểm ban đầu.
-- Event đã quá hạn hoặc một workflow đã được bù trừ.
-- Side effect có thể đã thực hiện trước lỗi/ACK thất bại.
-- Consumer khác có thể đã xử lý một event mới hơn.
-- Tải redrive dồn vào DB/provider có thể vượt capacity.
-- Payload có thể cần chuyển đổi schema.
-- Một message có thể đã bị operator khác redrive trước đó.
+- Code changed; the same payload may execute new branches.
+- Current data differs from the original point in time.
+- Events may have expired, or workflows already compensated.
+- Side effects may have already run before the crash or missed ACK.
+- Another consumer may have already applied a newer event.
+- A surge of redriven load can overwhelm DBs/providers.
+- Payloads may require schema transformation.
+- Another operator may have already redriven the same message.
 
-Vì vậy **không chạy “replay all” ngay khi dashboard đỏ**. Cần phân loại và xác minh.
+Therefore, **never hit "replay all" immediately when dashboards turn red**. Triage and verify first.
 
-### Các trạng thái quản trị redrive
+### Redrive Governance States
 
 ~~~text
 NEW_IN_DLQ
@@ -675,60 +675,60 @@ REDRIVING
   +--> FAILED_AGAIN ---> triage / capped redrive count
 ~~~
 
-Cần audit ai ra quyết định, lúc nào, phạm vi nào và dựa trên bằng chứng gì. Trạng thái là mô hình ứng dụng/operations, không phải khả năng mặc định của mọi broker.
+Audit who approved, when, what scope, and based on what evidence. These states belong to an application/operations model rather than being native to every broker.
 
-### Quy trình redrive có kiểm soát
+### Controlled Redrive Procedure
 
-1. **Khoanh phạm vi:** theo failureCode, message type/version, tenant, thời gian, consumer version, aggregate.
-2. **Xác định root cause:** bug, config, provider outage, schema sai hay message không còn hợp lệ.
-3. **Sửa nguyên nhân:** deploy fix, bổ sung mapping hoặc khôi phục dependency.
-4. **Kiểm tra state hiện tại:** message đã được áp dụng chưa, side effect có thể đã xảy ra chưa, operation có bị cancel/expire không?
-5. **Chạy dry-run khi có thể:** dự đoán outcome mà không tạo side effect; kiểm tra schema và authorization.
-6. **Redrive ít trước:** chọn lô nhỏ trên môi trường phù hợp hoặc canary production có rào chắn.
-7. **Giới hạn rate/concurrency:** không đẩy toàn bộ backlog đồng loạt sang provider.
-8. **Theo dõi:** success, duplicate, re-failure, latency, queue lag và business outcome.
-9. **Dừng khi có tín hiệu xấu:** tăng lỗi mới, rối thứ tự, phát sinh double side effect.
-10. **Đóng sự cố:** lưu record đối soát, message đã xử lý, message không còn cần hoặc yêu cầu bù trừ.
+1. **Scope tightly:** by `failureCode`, message type/version, tenant, time range, consumer version, or aggregate.
+2. **Identify root cause:** bug, config, provider outage, malformed schema, or obsolete message.
+3. **Fix cause:** deploy fix, add mapping, or restore dependency.
+4. **Inspect current state:** was the message already applied, did side effects occur, was the operation canceled/expired?
+5. **Dry-run when possible:** predict outcomes without side effects; verify schema and authorization.
+6. **Canary small batches:** test a small batch in an appropriate environment or guarded production canary.
+7. **Rate/concurrency limit:** never slam providers with the entire backlog at once.
+8. **Monitor:** successes, duplicates, re-failures, latency, queue lag, and business outcomes.
+9. **Halt on bad signals:** rising new errors, ordering issues, or duplicate side effects.
+10. **Close the incident:** record reconciliation results, processed messages, obsolete discards, or compensations.
 
-Với dữ liệu tài chính hoặc giao dịch nhạy cảm, nên có tiêu chí kiểm tra/phê duyệt vận hành được xác định từ trước. Không tự động redrive khoản hoàn tiền chỉ vì hệ thống đã lên lại.
+For financial or sensitive transactions, establish approval/review criteria in advance. Never auto-redrive refunds just because an outage ended.
 
-## 18. Chỉnh sửa payload hay gửi message mới?
+## 18. Edit Payload or Issue a New Message?
 
-Một số lỗi đến từ payload cũ không còn tương thích. Có ba lựa chọn:
+Some failures stem from incompatible older payloads. Options:
 
-| Lựa chọn | Khi dùng | Điều cần bảo đảm |
+| Option | When to Use | What Must Be Guaranteed |
 |---|---|---|
-| **Replay nguyên văn** | Consumer đã được sửa để hiểu contract cũ | Idempotency, state còn hợp lệ |
-| **Transform version** | Có migration schema được công bố | Quy tắc chuyển đổi được version/audit |
-| **Tạo command bù trừ mới** | Ý định cũ không thể thực thi an toàn | Command mới có owner, quyền và idempotency |
-| **Đóng không redrive** | Hành vi đã hết ý nghĩa hoặc được giải quyết ngoài luồng | Lý do, đối soát, audit trail |
+| **Replay verbatim** | Consumer fixed to understand old contract | Idempotency and valid current state |
+| **Transform version** | Published schema migration exists | Transformation rules are versioned/audited |
+| **Issue new compensating command** | Old intent can no longer safely run | New command has clear owner, permissions, and idempotency |
+| **Close without redrive** | Action is obsolete or resolved out-of-band | Reason, reconciliation, and audit trail |
 
-Không sửa trực tiếp message gốc trong DLQ rồi làm mất bản ghi nguyên thủy. Giữ original payload (hoặc reference được bảo vệ), bản chuyển đổi, mapping version, người thực hiện và lý do.
+Never overwrite the original DLQ message directly and lose the raw record. Keep the original payload (or secured reference), transformed version, mapping version, operator, and rationale.
 
-Một event là **sự thật đã xảy ra**, nên không “sửa sự thật” của event cũ để phản ánh trạng thái hiện tại. Nếu cần hiệu chỉnh nghiệp vụ, có thể tạo một event/command điều chỉnh mới với semantics riêng.
+An event is a **fact that happened**, so never "rewrite historical truth" to match present state. If business correction is needed, emit a new adjustment event/command with explicit semantics.
 
-## 19. Message expiration, TTL và hạn sử dụng nghiệp vụ
+## 19. Message Expiration, TTL, and Business Validity
 
-Có ít nhất ba loại thời hạn:
+There are at least three distinct lifetimes:
 
-1. **Broker TTL/retention:** message còn tồn tại bao lâu trong queue/topic.
-2. **Retry deadline:** retry đến khi nào trước khi đưa DLQ/đóng?
-3. **Business validity:** sau thời điểm nào ý định không còn đúng nghiệp vụ?
+1. **Broker TTL/retention:** how long a message stays stored in a queue/topic.
+2. **Retry deadline:** how long to keep retrying before DLQ/closure.
+3. **Business validity:** cutoff after which the intent is no longer valid.
 
-Ví dụ ReserveStock có thể yêu cầu giữ hàng trước 15 phút; xử lý message ba ngày sau không nhất thiết còn hợp lệ. Consumer cần biết **expiresAt** hoặc business deadline và so với state hiện tại.
+For example, `ReserveStock` may require reserving within 15 minutes; processing it three days later may no longer make business sense. Consumers need `expiresAt` or business deadlines compared against current state.
 
-Nếu message hết hạn:
+If a message has expired:
 
-- Không tiếp tục giữ hàng bằng một yêu cầu lỗi thời.
-- Ghi trạng thái EXPIRED/REJECTED theo contract hoặc phát outcome event.
-- Nếu đã phát sinh side effect trước đó, chạy compensation/reconciliation phù hợp.
-- Cập nhật status của operation để người dùng không chờ vĩnh viễn.
+- Do not reserve stock using a stale request.
+- Persist `EXPIRED`/`REJECTED` per contract or emit an outcome event.
+- If prior side effects occurred, run appropriate compensation/reconciliation.
+- Update operation status so users do not wait forever.
 
-TTL broker không thay thế kiểm tra nghiệp vụ: message có thể được giao trước TTL nhưng handler xử lý chậm qua deadline, hoặc message đã đến DLQ vẫn được giữ lâu để điều tra.
+Broker TTL does not replace business checks: messages can be delivered before TTL yet processed past the business deadline, or sit in a DLQ longer for investigation.
 
-## 20. Retry, timeout và side effect chưa rõ
+## 20. Retries, Timeouts, and Uncertain Side Effects
 
-Ví dụ Payment Service gửi lệnh capture:
+Suppose Payment Service sends a capture command:
 
 ~~~text
 Consumer receives PaymentRequested
@@ -744,40 +744,40 @@ Call payment provider
 Consumer sees timeout
 ~~~
 
-Tại thời điểm timeout, outcome **UNKNOWN**. Nếu consumer retry bằng một payment ID mới, có nguy cơ double capture.
+At timeout, the outcome is **UNKNOWN**. Retrying with a new payment ID risks double capture.
 
-Hướng xử lý:
+Handling:
 
-1. Gắn stable business operation ID và idempotency key ngay từ đầu.
-2. Provider call dùng cùng key cho cùng ý định theo contract.
-3. Timeout → lưu trạng thái UNKNOWN/PENDING_RECONCILIATION.
-4. Tra cứu provider theo key/transaction reference nếu có.
-5. Chỉ retry khi semantics của provider và hệ thống bảo đảm an toàn.
-6. Đối soát và ghi kết quả cuối, bao gồm trường hợp cần hỗ trợ thủ công.
-7. ACK event nguồn khi trạng thái cần phục hồi đã được ghi bền theo chính sách, không để lost response tạo vòng retry mù.
+1. Attach a stable business operation ID and idempotency key upfront.
+2. Use the same key for provider calls representing the same intent per contract.
+3. On timeout → persist `UNKNOWN`/`PENDING_RECONCILIATION`.
+4. Query the provider by key/transaction reference if available.
+5. Retry only when provider and system semantics guarantee safety.
+6. Reconcile and record final outcome, including manual review paths.
+7. ACK the source event once recovery state is durably persisted per policy, avoiding blind retry loops over lost responses.
 
-Cách làm có thể khác giữa authorization, capture, void và refund. **Một mã lỗi kỹ thuật “timeout” không phải kết quả nghiệp vụ cuối cùng.**
+Exact handling can vary across authorization, capture, void, and refund. **A technical "timeout" error is not a terminal business outcome.**
 
-## 21. Lỗi của message nào được coi là hoàn tất?
+## 21. Which Consumer Outcomes Count as Complete?
 
-Không phải mọi consumer failure cần DLQ. Hãy định nghĩa outcomes:
+Not every consumer failure belongs in a DLQ. Define explicit outcomes:
 
-| Outcome | Ví dụ | Có thể ACK khi nào? |
+| Outcome | Example | When Can It Be ACKed? |
 |---|---|---|
-| **APPLIED** | Inventory reserve thành công | Sau durable commit |
-| **DUPLICATE_ALREADY_APPLIED** | Event ID đã được xử lý | Sau khi xác minh processed record |
-| **BUSINESS_REJECTED** | Inventory xác nhận thiếu hàng | Sau khi ghi outcome/rejection đúng hợp đồng |
-| **DEFERRED** | Đưa sang workflow có scheduler quản lý | Sau khi durable handoff |
-| **QUARANTINED** | Message không parse được và đã đưa DLQ bền vững | Theo broker guarantee/route policy |
-| **UNKNOWN_EXTERNAL_OUTCOME** | Payment response mất | Sau khi có durable reconciliation state |
-| **UNRECOVERABLE_INTERNAL** | Bug chưa thể xử lý | Cách ly, alert, giữ khả năng redrive |
-| **EXPIRED** | Command đã quá business deadline | Sau khi ghi kết quả hết hạn/compensation |
+| **APPLIED** | Inventory reserved successfully | After durable commit |
+| **DUPLICATE_ALREADY_APPLIED** | Event ID already processed | After verifying processed record |
+| **BUSINESS_REJECTED** | Inventory confirms insufficient stock | After persisting outcome/rejection per contract |
+| **DEFERRED** | Handed off to a scheduler-managed workflow | After durable handoff |
+| **QUARANTINED** | Unparseable message durably moved to DLQ | Per broker guarantee/routing policy |
+| **UNKNOWN_EXTERNAL_OUTCOME** | Payment response lost | After durable reconciliation state saved |
+| **UNRECOVERABLE_INTERNAL** | Unhandled bug | Isolated, alerted, redriveable |
+| **EXPIRED** | Command past business deadline | After persisting expiration/compensation outcome |
 
-Không ACK chỉ vì handler đã catch exception mà chưa có outcome bền vững. Trong hệ thống thực, “ACK” có thể tương đương commit offset/delete delivery theo broker, nhưng bản chất quyết định là **đã chuyển trách nhiệm xử lý đi đâu một cách an toàn**.
+Never ACK merely because a handler caught an exception without a durable outcome. In real brokers, "ACK" corresponds to offset commit or delivery deletion, yet the key question remains: **where was processing responsibility safely transferred?**
 
-## 22. Mẫu chính sách xử lý lỗi chuẩn theo service
+## 22. Standardized Per-Service Error-Handling Policy Template
 
-Một policy có thể khai báo như sau:
+A service policy might be declared as:
 
 ~~~yaml
 consumer: inventory-reservation
@@ -819,23 +819,23 @@ observability:
   trackDlqOldestAge: true
 ~~~
 
-Đây là **mẫu định hướng** cho một policy riêng của ứng dụng, không phải YAML có thể nạp trực tiếp vào mọi broker hoặc Spring framework. Các ngưỡng phải được xác định từ SLO, tải, tuổi nghiệp vụ của message và rủi ro side effect. Những message cần hoàn tất trong 30 giây không nên dùng cùng policy retry 10 phút như notification không khẩn cấp.
+This is an **illustrative policy template** for application configuration, not YAML directly loadable into every broker or Spring framework. Thresholds must reflect SLOs, load, message business lifetime, and side-effect risks. Messages needing completion within 30 seconds should not share a 10-minute retry policy with non-urgent notifications.
 
-### Định nghĩa attempts thống nhất
+### Standardizing Attempt Counting
 
-“5 attempts” có thể được hiểu là 1 lần đầu + 4 retry, hoặc 5 retry sau lần đầu. Hãy ghi rõ và dùng một trường thống nhất. Nếu đếm attempt qua headers, cần phân biệt:
+"5 attempts" can mean 1 initial attempt + 4 retries, or 5 retries after the initial attempt. Define it explicitly and use one consistent field. When tracking attempts via headers, distinguish:
 
-- Delivery được broker giao lại.
-- Handler thật sự bắt đầu.
-- Side effect đã gọi.
-- Side effect đã commit.
-- Redrive từ DLQ theo một chiến dịch mới.
+- Broker redeliveries.
+- Actual handler invocations.
+- External side-effect calls.
+- Committed side effects.
+- DLQ redrives under a new recovery campaign.
 
-Đếm không đúng có thể làm message vượt budget hoặc bị đưa DLQ quá sớm.
+Inconsistent counting can exhaust budgets prematurely or send messages to DLQs too early.
 
-## 23. Ví dụ Java: kết quả handler và phân loại lỗi
+## 23. Java Example: Handler Outcomes and Error Classification
 
-Để không trộn business rejection với exception kỹ thuật, có thể chuẩn hóa kết quả ở application layer.
+To avoid mixing business rejections with technical exceptions, standardize outcomes at the application layer.
 
 ~~~java
 public enum ProcessingOutcome {
@@ -846,7 +846,7 @@ public enum ProcessingOutcome {
 }
 ~~~
 
-Exception kỹ thuật có phân loại rõ:
+Technical exceptions carry explicit categories:
 
 ~~~java
 public enum FailureCategory {
@@ -862,7 +862,7 @@ public record ProcessingFailure(
 ) {}
 ~~~
 
-Ví dụ interface:
+Interface example:
 
 ~~~java
 public interface MessageProcessor {
@@ -873,13 +873,13 @@ public interface MessageProcessor {
 }
 ~~~
 
-Envelope có thể chứa messageId, eventType, version, occurredAt, aggregateId, correlationId và payload. Interface minh họa: các type Exception và MessageEnvelope phải được định nghĩa trong code thực tế, nhưng điều đáng chú ý là **business rejection được mô tả thành outcome**, còn sự cố kỹ thuật được phân loại để retry hoặc chuyển sang quy trình xử lý khác.
+`MessageEnvelope` can carry `messageId`, `eventType`, `version`, `occurredAt`, `aggregateId`, `correlationId`, and `payload`. Interface note: exception types and `MessageEnvelope` must be defined in actual code, yet the key takeaway is **modeling business rejections as outcomes**, while categorizing technical failures for retries or alternate paths.
 
-Không coi mọi RuntimeException là transient và retry. Một NullPointerException do bug có thể lặp vô hạn; nên giới hạn attempts và alert, đồng thời lưu message để sửa sau.
+Do not treat every `RuntimeException` as transient and retryable. A `NullPointerException` from a bug will loop endlessly; cap attempts, alert, and preserve the message for fixing.
 
-## 24. Ví dụ Java: thuật toán quyết định retry
+## 24. Java Example: Retry Decision Algorithm
 
-Pseudocode Java dưới đây minh họa cách áp policy; phần broker acknowledgement, persistent scheduling và transaction cần adapter tương ứng.
+The Java pseudocode below illustrates policy evaluation; broker acknowledgment, persistent scheduling, and transactions need corresponding adapters.
 
 ~~~java
 public enum FailureAction {
@@ -930,9 +930,9 @@ public final class FailureDecisionService {
 }
 ~~~
 
-Ở production, decision cần kiểm tra thêm **delay dự kiến**, deadline tổng, code lỗi, capacity budget, circuit breaker, tenant policy và whether message still makes sense. Nếu remainingBusinessValidityMillis=100 ms mà delay tiếp theo 30 giây, không được chọn retry. Không thiết kế test chỉ xác nhận enum: cần mô phỏng failure thực tế và side effect.
+In production, decisions must also evaluate **planned delay**, overall deadlines, error codes, capacity budgets, circuit breakers, tenant policies, and whether the message still makes business sense. If `remainingBusinessValidityMillis=100 ms` while the next delay is 30 seconds, do not retry. Avoid tests that only assert enums: simulate realistic failures and side effects.
 
-### Backoff với jitter (minh họa)
+### Backoff with Jitter (Illustrative)
 
 ~~~java
 import java.util.concurrent.ThreadLocalRandom;
@@ -960,11 +960,11 @@ public final class RetryBackoff {
 }
 ~~~
 
-Ví dụ này giả định initialDelayMillis > 0, maxDelayMillis > 0 và cap nhỏ hơn Long.MAX_VALUE để phép cap + 1 an toàn; production code cần validation đầu vào và xử lý overflow đầy đủ. Trong thực tế, không sleep dài trong broker consumer thread nếu có delayed retry infrastructure; chuyển công việc sang lịch retry bền vững.
+This example assumes `initialDelayMillis > 0`, `maxDelayMillis > 0`, and `cap < Long.MAX_VALUE` so `cap + 1` is safe; production code needs input validation and complete overflow protection. In practice, avoid sleeping long durations on broker consumer threads when delayed retry infrastructure exists; hand work off to durable scheduling.
 
-## 25. Ví dụ consumer: chỉ ACK sau durable outcome
+## 25. Consumer Example: ACK Only After Durable Outcome
 
-Một cấu trúc trung lập với broker:
+Broker-neutral structure:
 
 ~~~text
 onMessage(delivery):
@@ -1001,16 +1001,16 @@ onMessage(delivery):
         ack(delivery) only after durable handoff
 ~~~
 
-**Hai lưu ý quan trọng về race condition:**
+**Two key race-condition notes:**
 
-1. Nếu broker giao lại giữa lúc một handler đang xử lý và inbox marker chưa commit, unique constraint và transaction isolation phải ngăn hai side effects chạy đồng thời hoặc có state machine xử lý song song.
-2. Nếu quarantine publish thành công nhưng ACK delivery không thành công, message xuất hiện hai lần. Inbox/quarantine phải hỗ trợ dedup; không thể dựa vào ACK như atomic commit xuyên broker và DB.
+1. If the broker redelivers while one handler is running and the inbox marker has not committed, unique constraints and transaction isolation must prevent concurrent duplicate side effects or serialize via a state machine.
+2. If quarantine publish succeeds yet delivery ACK fails, the message appears twice. Inbox/quarantine must support deduplication; never treat ACK as an atomic commit spanning broker and DB.
 
-Đối với handler có external side effect, không đặt HTTP call vào một transaction DB dài với giả định rollback DB sẽ rollback provider. Thường cần durable workflow và idempotency key để phối hợp.
+For handlers with external side effects, do not wrap HTTP calls inside a long DB transaction assuming DB rollback rolls back the provider. Coordinate with durable workflows and idempotency keys.
 
-## 26. Ví dụ Spring Boot + RabbitMQ theo khái niệm
+## 26. Conceptual Spring Boot + RabbitMQ Example
 
-Với Spring AMQP, một consumer có thể dùng annotation listener để nhận thông điệp. Đây là một khung minh họa về trách nhiệm, không phải cấu hình production đầy đủ:
+With Spring AMQP, a consumer can use a listener annotation. This is a conceptual responsibility sketch, not full production configuration:
 
 ~~~java
 @Component
@@ -1032,25 +1032,25 @@ public class OrderSubmittedListener {
 }
 ~~~
 
-Khi listener hoàn tất, cơ chế container có thể ACK theo mode được cấu hình. Khi exception xảy ra, error handler, requeue, retry interceptor và DLX quyết định điều gì diễn ra tiếp. Không giả định default của mọi version và container mode là giống nhau.
+When the listener finishes, the container ACKs according to configured mode. On exceptions, error handlers, requeue flags, retry interceptors, and DLXs dictate what happens next. Never assume defaults are identical across versions and container modes.
 
-Một cấu hình ứng dụng phải kiểm tra:
+Verify in application config:
 
-- ACK mode: AUTO hay MANUAL; thời điểm transaction thực sự commit.
-- Requeue mặc định khi listener throw exception.
-- DLX và dead-letter routing keys có đích hợp lệ.
-- Publisher confirms/returns khi ứng dụng tự publish retry/DLQ.
-- Retry interceptor có maxAttempts, backoff và xử lý exhausted rõ.
-- Prefetch và số consumer đồng thời.
-- Schema converter/serializer và cách xử lý message không parse được.
-- Metrics về retry, DLQ và lag/backlog.
-- Thí nghiệm crash trước ACK và ngay sau DB commit để xác nhận redelivery xử lý đúng.
+- ACK mode: AUTO vs. MANUAL; when transactions actually commit.
+- Default requeue behavior when listeners throw exceptions.
+- DLX and dead-letter routing keys point to valid destinations.
+- Publisher confirms/returns when the app publishes retry/DLQ messages itself.
+- Retry interceptors define `maxAttempts`, backoff, and exhaustion handling.
+- Prefetch and concurrent consumers.
+- Schema converters/serializers and handling of unparseable payloads.
+- Metrics for retries, DLQs, and lag/backlogs.
+- Crash experiments right before ACK and after DB commit to verify redeliveries.
 
-Nếu dùng manual acknowledgement, cần đảm bảo **không ack trước commit**, và không nack/requeue liên tục khiến consumer nóng. Hành vi reject để dead-letter phải được kiểm tra với cấu hình broker cụ thể.
+When using manual acknowledgment, verify **no ACK before commit**, and no continuous NACK/requeue hot loops. Test dead-letter rejection behavior against your exact broker configuration.
 
-## 27. Ví dụ Spring Boot + Kafka theo khái niệm
+## 27. Conceptual Spring Boot + Kafka Example
 
-Trong Kafka, consumer thường đọc theo partition/offset. Một bản minh họa:
+In Kafka, consumers read by partition/offset. Conceptual example:
 
 ~~~java
 @Component
@@ -1071,37 +1071,37 @@ public class InventoryEventConsumer {
 }
 ~~~
 
-Để triển khai xử lý lỗi trong Spring Kafka, ứng dụng cần chọn cơ chế xử lý exception/retry/DLT phù hợp với **phiên bản thư viện đang sử dụng**, ví dụ listener error handler và dead-letter publishing. Không thể chỉ thêm một annotation và mặc định message lỗi sẽ tự vào DLQ.
+To handle errors in Spring Kafka, pick exception/retry/DLT mechanisms matching your **actual library version**, such as listener error handlers and dead-letter publishing. Never assume adding an annotation automatically sends failed messages to a DLQ.
 
-Cần kiểm tra:
+Check:
 
-- Record nào được coi là processed khi handler throw exception?
-- Offset được commit trước hay sau khi publish DLT và DB commit?
-- Retry có chặn partition hay chuyển sang retry topic?
-- Có giữ ordering theo aggregate key không?
-- Message serializer/deserializer lỗi sẽ được xử lý như thế nào?
-- Consumer rebalance/crash có tạo duplicate không?
-- Producer gửi DLT có xác nhận thành công không?
-- Khi đọc lại từ offset cũ hoặc DLT, có kiểm soát side effect không?
+- Which records count as processed when the handler throws an exception?
+- Are offsets committed before or after DLT publish and DB commit?
+- Do retries block the partition or route to a retry topic?
+- Is ordering per aggregate key preserved?
+- How are serializer/deserializer failures handled?
+- Can consumer rebalances/crashes create duplicates?
+- Does DLT publishing confirm persistence?
+- When re-reading from older offsets or DLT, are side effects controlled?
 
-**Kafka exactly-once semantics** trong phạm vi Kafka transactions không tự bảo đảm exactly-once cho payment provider, email API hoặc database ngoài Kafka. Cần thiết kế idempotency ở từng boundary.
+**Kafka exactly-once semantics** within Kafka transactions do not automatically guarantee exactly-once for payment providers, email APIs, or external databases. Design idempotency at every boundary.
 
-## 28. Tài liệu runbook cho DLQ
+## 28. DLQ Runbook Documentation
 
-Một runbook tốt trả lời được câu hỏi **nhận alert rồi làm gì**.
+A good runbook answers **what to do when an alert fires**.
 
-### Khi có DLQ entry mới
+### When a New DLQ Entry Arrives
 
-1. Xác định tên consumer, source, message type và owner.
-2. Lấy failureCode, attempts, firstFailureAt, lastFailureAt và trace/correlation ID.
-3. Xem có lỗi hàng loạt cùng lúc hay chỉ một poison message.
-4. Kiểm tra dependency outage, rollout mới, schema migration hoặc bug.
-5. Đánh giá tác động nghiệp vụ: bao nhiêu order/payment/shipment đang chờ?
-6. Kiểm tra message có còn hợp lệ và có thể đã tạo side effect không.
-7. Chọn hướng repair, redrive, compensate hoặc close với lý do.
-8. Cập nhật ticket/incident và theo dõi backlog giảm.
+1. Identify consumer name, source, message type, and owner.
+2. Pull `failureCode`, attempts, `firstFailureAt`, `lastFailureAt`, and trace/correlation ID.
+3. Check whether it is a systemic surge or a single poison message.
+4. Check dependency outages, recent rollouts, schema migrations, or bugs.
+5. Assess business impact: how many orders/payments/shipments are waiting?
+6. Verify whether the message is still valid and whether side effects may already exist.
+7. Choose repair, redrive, compensation, or closure with documented reason.
+8. Update the ticket/incident and watch backlog drain.
 
-### Khi DLQ tăng nhanh
+### When DLQ Grows Rapidly
 
 ~~~text
 DLQ growth spike
@@ -1123,68 +1123,68 @@ DLQ growth spike
            +--> scale carefully, add backpressure, rate limit redrive
 ~~~
 
-Chưa xác định root cause mà redrive toàn bộ backlog có thể làm lỗi lặp ở quy mô lớn. Cần một **chế độ pause redrive** hoặc quota thấp khi hệ thống đang bất ổn.
+Redriving the entire backlog before identifying the root cause will repeat failures at scale. Keep a **redrive pause switch** or tight quota during instability.
 
-### Khi một message cứ vào DLQ sau redrive
+### When a Message Returns to DLQ After Redrive
 
-- So sánh failureCode lần trước và lần này.
-- Kiểm tra code version hoặc data fix có thật sự được deploy.
-- Xác định message còn có business meaning không.
-- Đánh giá idempotency/inbox có từ chối đúng hay không.
-- Chặn thêm redrive khi chạm maxRedriveCount; escalate tới owner.
-- Nếu cần bù trừ, tạo action riêng có audit và phê duyệt phù hợp.
+- Compare the previous `failureCode` with the latest one.
+- Verify the code fix or data patch actually rolled out.
+- Confirm the message still holds business meaning.
+- Check whether idempotency/inbox rejected it intentionally.
+- Block further redrives at `maxRedriveCount`; escalate to owner.
+- If compensation is needed, execute an audited, approved compensating action.
 
-## 29. Observability: đo luồng xử lý lại như một sản phẩm vận hành
+## 29. Observability: Measuring Reprocessing as an Operational Product
 
-Không chỉ theo dõi “consumer đang chạy”. Cần metrics phản ánh message age, completion và hậu quả nghiệp vụ.
+Do not monitor only "consumer is up." Track metrics reflecting message age, completion, and business impact.
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| Messages produced/consumed per second | Lưu lượng |
-| Consumer backlog/lag | Khả năng theo kịp producer |
-| Oldest message age | Tồn đọng có còn trong SLO không |
-| Processing duration | Thời gian xử lý handler |
-| First-attempt success rate | Chất lượng xử lý bình thường |
-| Retry rate/attempt distribution | Tải phát sinh do retry |
-| Retry queue depth/oldest age | Tải đang chờ xử lý lại |
-| DLQ entry rate/depth | Mức message bị cách ly |
-| DLQ oldest unresolved age | Sự cố bị tồn đọng |
-| Redrive success/failure rate | Hiệu quả và rủi ro khi replay |
-| Duplicate detection rate | Mức độ redelivery và idempotency |
-| Schema error by version | Phát hiện contract drift |
-| Business rejection rate | Kết quả nghiệp vụ, không gộp vào bug |
-| Unknown outcome/reconciliation backlog | Giao dịch có side effect chưa xác định |
-| Completion latency | Thời gian từ event đến business outcome cuối |
-| Outbox publishing lag | Nguy cơ chậm event hoặc kẹt dispatcher |
+| Messages produced/consumed per second | Traffic volume |
+| Consumer backlog/lag | Ability to keep pace with producers |
+| Oldest message age | Whether backlog stays within SLO |
+| Processing duration | Handler execution time |
+| First-attempt success rate | Baseline processing health |
+| Retry rate / attempt distribution | Extra load from retries |
+| Retry queue depth / oldest age | Work queued for retry |
+| DLQ entry rate / depth | Quarantined message rate |
+| DLQ oldest unresolved age | Aging incidents |
+| Redrive success / failure rate | Effectiveness and risk of replay |
+| Duplicate detection rate | Redelivery level and idempotency hits |
+| Schema errors by version | Contract drift detection |
+| Business rejection rate | Valid domain rejections, separated from bugs |
+| Unknown outcome / reconciliation backlog | Operations with uncertain external side effects |
+| Completion latency | Time from event to terminal business outcome |
+| Outbox publishing lag | Risk of delayed events or stuck dispatchers |
 
-Một **consumer completion SLO** có thể định nghĩa: “99,9% OrderSubmitted hợp lệ được Inventory ghi nhận thành một trong các kết quả RESERVATION_SUCCEEDED/REJECTED trong 60 giây”. Điều kiện thành công và denominator phải rõ. Một record bị đưa DLQ thường chưa phải business completion trừ khi workflow có outcome rejection hợp lệ.
+A **consumer completion SLO** might read: "99.9% of valid `OrderSubmitted` events result in Inventory recording `RESERVATION_SUCCEEDED` or `REJECTED` within 60 seconds." Success criteria and denominators must be explicit. Messages sent to DLQ generally do not count as business completions unless the workflow defines them as valid rejections.
 
-### Alert có khả năng hành động
+### Actionable Alerts
 
-Có thể dùng các tín hiệu:
+Useful signals:
 
-- DLQ tăng bất thường hoặc có entry mới thuộc loại critical.
-- Oldest unresolved message > giới hạn phù hợp nghiệp vụ.
-- Retry attempts tăng cùng lúc downstream error/latency.
-- Consumer lag tăng liên tục mặc dù traffic không đổi.
-- Outbox lag/unknown payment backlog vượt SLO.
-- Schema error tăng sau một deployment.
-- Redrive failure spike hoặc phát sinh duplicate side effects.
+- DLQ spikes abnormally or receives critical-type entries.
+- Oldest unresolved message exceeds business limits.
+- Retry attempts climb alongside downstream errors/latency.
+- Consumer lag grows continuously under steady traffic.
+- Outbox lag or unknown payment backlog breaches SLO.
+- Schema errors jump right after a deployment.
+- Redrive failure spikes or duplicate side effects appear.
 
-Không page đội vận hành chỉ vì tổng số DLQ cũ lớn nếu đã triage và đóng theo policy; cũng đừng bỏ qua một DLQ entry duy nhất khi nó đại diện cho giao dịch tài chính quan trọng.
+Do not page on-call solely over old triaged DLQ totals closed per policy; conversely, never ignore a single DLQ entry representing a critical financial transaction.
 
-## 30. Logs, traces và correlation xuyên async boundary
+## 30. Logs, Traces, and Correlation Across Async Boundaries
 
-Một trace HTTP kết thúc khi producer publish message, nhưng workflow có thể tiếp tục phút/giờ sau. Vì vậy:
+An HTTP trace ends when the producer publishes, while the workflow continues minutes or hours later. Therefore:
 
-- Propagate trace context nếu hạ tầng hỗ trợ và phù hợp threat model.
-- Ghi correlationId, causationId, operationId và messageId ổn định.
-- Với retry/redrive, có thể tạo trace/span mới liên kết tới message gốc.
-- Ghi failureCode, attempt, consumer, topic/queue và latency vào log có cấu trúc.
-- Không lưu raw payload chứa PII trong log hoặc metric labels.
-- Dùng dashboard nối producer publish → broker lag → consumer attempts → DLQ → redrive → final outcome.
+- Propagate trace context where infrastructure supports it and threat models allow.
+- Log stable `correlationId`, `causationId`, `operationId`, and `messageId`.
+- On retries/redrives, start new traces/spans linked back to the original message.
+- Include `failureCode`, attempt, consumer, topic/queue, and latency in structured logs.
+- Never put raw PII payloads in logs or metric labels.
+- Build dashboards linking producer publish → broker lag → consumer attempts → DLQ → redrive → final outcome.
 
-Một log record minh họa:
+Illustrative log record:
 
 ~~~json
 {
@@ -1207,175 +1207,175 @@ Một log record minh họa:
 }
 ~~~
 
-Không đưa exception stack trace vào mỗi lần retry nếu gây spam; có thể ghi root cause ở lần đầu/cuối và aggregate metrics các lần giữa. Nội dung log/tracing phải theo policy retention và access control.
+Avoid dumping full stack traces on every retry if it creates log spam; log root causes on initial/terminal failures and aggregate metrics in between. Logs/traces must follow retention and access-control policies.
 
-## 31. Security, dữ liệu nhạy cảm và quyền redrive
+## 31. Security, Sensitive Data, and Redrive Permissions
 
-DLQ thường chứa bản sao của message sản xuất. Nó có thể có thông tin khách hàng, địa chỉ, nghiệp vụ tài chính, tenant và token nội bộ nếu producer đã thiết kế kém. Vì vậy:
+DLQs hold copies of production messages—which may include customer info, addresses, financial data, tenant IDs, and internal tokens if producers were poorly designed. Therefore:
 
-- Giảm dữ liệu trong message; dùng reference có quyền nếu phù hợp.
-- Mã hóa khi lưu và khi truyền, áp IAM/ACL tối thiểu.
-- Tách quyền **đọc DLQ**, **sửa metadata**, **redrive** và **xóa/đóng**.
-- Audit actor, phạm vi, thời điểm, số message và kết quả redrive.
-- Áp retention hợp pháp/phù hợp và chính sách xóa dữ liệu.
-- Không gửi nguyên message sang ticket/chat/email không được bảo vệ.
-- Kiểm tra quyền tenant khi redrive; không tin tenantId tự do trong payload nếu nguồn chưa xác thực.
-- Bảo vệ consumer trước payload cực lớn, zip bomb, recursion depth và schema độc hại.
-- Không cho người vận hành đổi amount/account của PaymentRequested ngay trong DLQ UI nếu không có quy trình nghiệp vụ riêng.
-- Giữ một đường có thể tra cứu để xác nhận đã có side effect trước khi replay.
+- Minimize message payloads; use authorized references where suitable.
+- Encrypt at rest and in transit; enforce least-privilege IAM/ACLs.
+- Separate permissions for **reading DLQs**, **editing metadata**, **redriving**, and **deleting/closing**.
+- Audit actor, scope, timestamp, message count, and redrive results.
+- Enforce legal/policy retention and data deletion requirements.
+- Never paste raw messages into unprotected tickets, chats, or emails.
+- Validate tenant permissions during redrive; never trust an unverified `tenantId` in payload.
+- Protect consumers against oversized payloads, zip bombs, deep recursion, and malicious schemas.
+- Do not let operators edit payment amounts/accounts directly inside a DLQ UI without dedicated business approval workflows.
+- Keep lookup paths to verify prior side effects before replaying.
 
-Đối với message sửa/xóa dữ liệu, redrive có thể là hành động làm thay đổi production. Công cụ phải cho người vận hành nhìn trước phạm vi và kết quả dự kiến, giới hạn rate và có stop control.
+For data-mutating messages, redrive is a production-changing action. Tooling must preview scope and expected impact, rate-limit execution, and provide kill switches.
 
-## 32. Tính toán capacity khi redrive
+## 32. Capacity Calculations During Redrive
 
-Giả sử backlog DLQ có **50.000 message**, mỗi consumer xử lý trung bình **50 message/giây** trong điều kiện ổn định nếu chỉ chạy redrive. Thời gian lý thuyết tối thiểu là:
+Suppose a DLQ backlog holds **50,000 messages**, and consumers average **50 messages/second** steadily during redrive alone. Minimum theoretical drain time:
 
 \[
-50{,}000 / 50 = 1{,}000\text{ giây} \approx 16.7\text{ phút}.
+50{,}000 / 50 = 1{,}000\text{ seconds} \approx 16.7\text{ minutes}.
 \]
 
-Nhưng đó chưa kể:
+However, that excludes:
 
-- Message mới vẫn tiếp tục đến.
-- Duplicate, retry, dependency limit và các bước kiểm tra idempotency.
-- DB/provider có giới hạn throughput riêng.
-- Batch size, concurrency, partition assignment và backpressure.
-- Business ordering theo key và thời gian xử lý biến động.
-- Hệ thống có thể cần ưu tiên traffic mới để không làm hỏng SLO.
+- Newly arriving live messages.
+- Duplicates, retries, dependency limits, and idempotency checks.
+- Separate DB/provider throughput ceilings.
+- Batch sizes, concurrency, partition assignment, and backpressure.
+- Per-key business ordering and variable processing times.
+- Prioritizing live traffic so SLOs do not degrade.
 
-Nếu provider chỉ cho phép thêm 10 request/giây cho redrive, 50.000 message cần ít nhất khoảng **5.000 giây (83,3 phút)** theo mô hình đơn giản. Đừng tăng số consumer lên hàng trăm nếu downstream không chịu nổi.
+If a downstream provider allows only 10 extra requests/second for redrive, 50,000 messages require at least roughly **5,000 seconds (83.3 minutes)** under a simplified model. Never spin up hundreds of consumers if downstream cannot handle it.
 
-Một policy hợp lý là chia quota capacity giữa **new traffic** và **redrive**, đo saturation, dùng ramp-up theo lô và dừng khi error rate tăng. Mục tiêu không phải “DLQ về 0 nhanh nhất” mà là **khôi phục nghiệp vụ đúng và an toàn**.
+A sound policy allocates capacity quotas between **new traffic** and **redrive**, watches saturation, ramps batches gradually, and halts if error rates climb. The objective is not "empty the DLQ fastest," but **restoring business correctness safely**.
 
-## 33. Kịch bản thực hành: OrderSubmitted → ReserveStock
+## 33. Applied Scenarios: `OrderSubmitted → ReserveStock`
 
-Một thương mại điện tử có Ordering publish OrderSubmitted. Inventory consumer tạo reservation. Có ba message lỗi.
+An e-commerce platform has Ordering publishing `OrderSubmitted`. Inventory consumer creates reservations. Three failures occur.
 
-### Case A — DB Inventory unavailable
+### Case A — Inventory DB Unavailable
 
-Message hợp lệ nhưng DB timeout. Đây có thể là transient error.
+Message is valid, yet the DB times out. This can be a transient error.
 
-1. Ghi DB_TIMEOUT và correlation ID.
-2. Retry có backoff/jitter, maxAttempts và max elapsed.
-3. Không ACK nguồn trước khi durable retry handoff hoặc xử lý thành công.
-4. Khi DB phục hồi, inbox/unique business key ngăn tạo reservation trùng.
-5. Nếu hết budget, đưa message vào DLQ và đánh dấu operation đang chờ xử lý.
-6. Alert dựa trên SLO reservation completion và DLQ age.
+1. Record `DB_TIMEOUT` and correlation ID.
+2. Retry with backoff/jitter, `maxAttempts`, and max elapsed time.
+3. Never ACK source before durable retry handoff or success.
+4. When DB recovers, inbox / unique business key prevents duplicate reservations.
+5. If budget exhausts, move message to DLQ and mark operation pending triage.
+6. Alert based on reservation completion SLO and DLQ age.
 
-Điều kiện kiểm chứng: khi broker redeliver sau DB commit nhưng trước ACK, chỉ có một reservation.
+Verification: when broker redelivers after DB commit before ACK, only one reservation exists.
 
-### Case B — eventVersion không hỗ trợ
+### Case B — Unsupported `eventVersion`
 
-Consumer chỉ hiểu OrderSubmitted v2, nhưng nhận v99 không có quy tắc tương thích. Retry cùng code và payload sẽ không cải thiện.
+Consumer understands `OrderSubmitted` v2, yet receives v99 with no compatibility rules. Retrying the same code and payload will not fix it.
 
-1. Phân loại UNSUPPORTED_EVENT_VERSION.
-2. Giữ nguyên payload và metadata trong quarantine/DLQ.
-3. Báo producer/consumer owner; kiểm tra rollout/schema registry.
-4. Deploy consumer hoặc adapter version phù hợp.
-5. Chạy canary redrive theo lô nhỏ, kiểm chứng dữ liệu hiện tại.
-6. Theo dõi business completion sau xử lý lại.
+1. Classify `UNSUPPORTED_EVENT_VERSION`.
+2. Preserve original payload and metadata in quarantine/DLQ.
+3. Notify producer/consumer owners; inspect rollout / schema registry.
+4. Deploy compatible consumer or adapter version.
+5. Run small-batch canary redrives while verifying current state.
+6. Monitor business completion post-reprocessing.
 
-Điều kiện kiểm chứng: message gốc vẫn truy xuất được, không bị sửa trực tiếp và không có vòng retry nóng.
+Verification: original message remains retrievable, unmutated directly, with zero hot retry loops.
 
-### Case C — Order đã CANCELLED khi redrive
+### Case C — Order Already `CANCELLED` During Redrive
 
-Một OrderSubmitted bị kẹt 20 phút; trong lúc đó khách hàng đã hủy order theo một workflow hợp lệ. Nếu redrive và reserve stock mới, hệ thống có thể giữ hàng không cần thiết.
+An `OrderSubmitted` stuck for 20 minutes; meanwhile, the customer canceled the order through a valid workflow. Re-reserving stock on redrive would lock inventory needlessly.
 
-1. Tra cứu trạng thái hiện tại bằng orderId/aggregateVersion.
-2. Kiểm tra reservation có tồn tại không.
-3. Nếu order đã CANCELLED, áp policy: bỏ qua với outcome EXPIRED/SUPERSEDED hoặc compensation nếu có tác dụng cũ.
-4. Không tạo reservation mới chỉ vì message cũ là hợp lệ về schema.
-5. Ghi audit và đồng bộ trạng thái workflow để không hiển thị PENDING mãi.
+1. Look up current state by `orderId`/`aggregateVersion`.
+2. Check whether a reservation exists.
+3. Since the order is `CANCELLED`, apply policy: skip with `EXPIRED`/`SUPERSEDED` outcome or compensate prior effects.
+4. Do not create a new reservation merely because the old message was schema-valid.
+5. Audit and sync workflow status so it does not stay `PENDING` forever.
 
-Điều kiện kiểm chứng: redrive không làm order quay lại trạng thái hoạt động và không để tồn bị giữ sai.
+Verification: redrive neither reactivates the order nor leaves stale stock locked.
 
-### Case D — Payment response mất sau capture
+### Case D — Payment Response Lost After Capture
 
-PaymentRequested được consumer gửi đến provider; provider capture thành công nhưng consumer nhận timeout.
+`PaymentRequested` is sent to provider; provider captures successfully, yet consumer times out.
 
-1. Ghi trạng thái PENDING_RECONCILIATION với stable payment operation key.
-2. Tra cứu/cập nhật kết quả từ provider.
-3. Không tự động tạo capture mới với key khác.
-4. Nếu kết quả xác nhận thành công, ghi PaymentCaptured và ACK theo durable state.
-5. Nếu thất bại chắc chắn, ghi PaymentRejected hoặc compensation theo contract.
-6. Nếu vẫn unknown, alert theo age và chuyển tới quy trình đối soát.
+1. Persist `PENDING_RECONCILIATION` with stable payment operation key.
+2. Query/update result from provider.
+3. Do not automatically issue a new capture under a new key.
+4. If confirmed succeeded, record `PaymentCaptured` and ACK per durable state.
+5. If definitively failed, record `PaymentRejected` or compensate per contract.
+6. If still unknown, alert on age and route to reconciliation workflow.
 
-Điều kiện kiểm chứng: một business payment không bị capture hai lần khi redelivery hoặc redrive.
+Verification: a single business payment is never captured twice across redelivery or redrive.
 
-## 34. Bài tập tính retry và phân loại lỗi
+## 34. Exercises on Retry Calculation and Error Classification
 
-**Đề bài:** Notification consumer xử lý EmailRequested. Giả định:
+**Problem:** Notification consumer handles `EmailRequested`. Assumptions:
 
-- Tối đa 4 attempts **tính cả lần đầu**.
-- Delays trước retry lần 1/2/3 tối đa lần lượt 2 giây, 4 giây, 8 giây (có jitter).
-- Email provider trả 503 trong hai lần đầu, thành công lần ba.
-- Message được gửi lại sau khi DB đã ghi delivery result nhưng trước ACK.
+- Maximum 4 attempts **including the first**.
+- Max delays before retry 1/2/3 are 2s, 4s, and 8s respectively (with jitter).
+- Email provider returns 503 on the first two tries and succeeds on the third.
+- Message is redelivered after DB recorded delivery result but before ACK.
 
-**Câu hỏi 1:** Có cần DLQ không?  
-**Gợi ý:** Không, nếu attempt thứ ba thành công và kết quả đã được ghi bền, consumer xác nhận theo broker semantics. DLQ chỉ dùng khi vượt chính sách hoặc permanent/unknown cần xử lý riêng.
+**Question 1:** Is DLQ needed?  
+**Hint:** No, if the third attempt succeeds and the result persists durably, the consumer confirms per broker semantics. DLQ applies only when exhausting policy or encountering permanent/unknown failures.
 
-**Câu hỏi 2:** Tổng thời gian chờ tối đa trước lần thử ba là bao nhiêu (chưa kể thời gian xử lý mỗi attempt)?  
-**Gợi ý:** 2 + 4 = **6 giây** theo các mức tối đa minh họa; với full jitter thực tế có thể ngắn hơn. Không coi đây là deadline tổng, còn phải cộng thời gian call thực tế.
+**Question 2:** What is the maximum total wait time before the third attempt (excluding actual attempt execution times)?  
+**Hint:** 2 + 4 = **6 seconds** using the illustrative upper bounds; with full jitter actual waits can be shorter. Do not mistake this for total deadline—include actual call durations too.
 
-**Câu hỏi 3:** Nếu provider đã gửi email nhưng response bị mất, có nên gửi lại?  
-**Gợi ý:** Không retry mù nếu email trùng là không chấp nhận được. Cần xác minh provider API có idempotency/message ID hay không, lưu trạng thái và quyết định theo product policy.
+**Question 3:** If the provider already sent the email yet the response was lost, should we resend?  
+**Hint:** Never retry blindly if duplicate emails are unacceptable. Check whether the provider API supports idempotency/message IDs, track state, and follow product policy.
 
-**Câu hỏi 4:** Nếu broker redeliver sau DB commit, handler cần làm gì?  
-**Gợi ý:** Đọc inbox/business delivery key, xác định outcome đã ghi, ACK mà không tạo side effect mới. Nếu provider không hỗ trợ idempotency và không tra cứu được, phải làm rõ bảo đảm thực tế và phương án đối soát.
+**Question 4:** If the broker redelivers after DB commit, what should the handler do?  
+**Hint:** Read the inbox/business delivery key, confirm the recorded outcome, and ACK without triggering new side effects. If the provider lacks idempotency and lookups, document actual guarantee limits and reconciliation.
 
-**Câu hỏi 5:** Nếu payload không có recipientAddress hợp lệ?  
-**Gợi ý:** Permanent validation error; đưa vào quarantine hoặc ghi business rejection đúng contract, thay vì retry 503 policy.
+**Question 5:** What if the payload lacks a valid `recipientAddress`?  
+**Hint:** Permanent validation error; quarantine or persist business rejection per contract instead of applying the 503 retry policy.
 
-**Câu hỏi 6:** Nếu queue chứa 10.000 message lỗi vì provider outage?  
-**Gợi ý:** Dùng backoff, circuit breaker, rate limit retry và alert; không làm “requeue=true liên tục” khiến toàn hệ thống nóng.
+**Question 6:** What if the queue accumulates 10,000 failed messages during a provider outage?  
+**Hint:** Use backoff, circuit breakers, retry rate limits, and alerts; avoid continuous `requeue=true` loops that overheat the system.
 
-## 35. Mẫu checklist trước khi triển khai
+## 35. Pre-Deployment Checklist Template
 
-### Message contract và dữ liệu
+### Message Contracts and Data
 
-- [ ] Có messageId/eventType/version, business key, timestamp, correlation ID.
-- [ ] Producer và consumer thống nhất schema, phiên bản và compatibility policy.
-- [ ] Có định nghĩa thời hạn nghiệp vụ và cách xử lý message quá hạn.
-- [ ] Consumer kiểm tra authorization và tenant scope tại boundary phù hợp.
-- [ ] Payload tối thiểu, tránh thông tin nhạy cảm không cần thiết.
+- [ ] Messages carry `messageId`/`eventType`/`version`, business key, timestamp, and correlation ID.
+- [ ] Producers and consumers agree on schemas, versions, and compatibility policies.
+- [ ] Business validity deadlines and expired-message handling are defined.
+- [ ] Consumers verify authorization and tenant scope at appropriate boundaries.
+- [ ] Payloads are minimal, avoiding unnecessary sensitive data.
 
-### Xử lý thành công và lỗi
+### Success and Error Handling
 
-- [ ] Có outcome rõ cho applied, duplicate, business rejection và unknown.
-- [ ] ACK/commit offset chỉ sau durable business outcome hoặc durable handoff.
-- [ ] Đã thử crash giữa DB commit và ACK để xác nhận duplicate được xử lý an toàn.
-- [ ] Các lỗi được phân loại transient, permanent, business, unknown, expired.
-- [ ] Không retry vô hạn bug hoặc invalid schema.
-- [ ] Retry có maxAttempts, maxElapsed, deadline, backoff và jitter.
-- [ ] Retry không làm tăng tải vô hạn khi dependency đang quá tải.
-- [ ] Consumer có inbox/business idempotency key phù hợp.
-- [ ] External side effects có lookup/reconciliation khi timeout.
-- [ ] Không giả định exactly-once tự động qua broker và provider.
+- [ ] Clear outcomes defined for applied, duplicate, business rejection, and unknown.
+- [ ] ACK/offset commit only after durable business outcome or durable handoff.
+- [ ] Tested crashes between DB commit and ACK to confirm safe duplicate handling.
+- [ ] Errors classified into transient, permanent, business, unknown, and expired.
+- [ ] Bugs and invalid schemas do not retry infinitely.
+- [ ] Retries enforce `maxAttempts`, `maxElapsed`, deadlines, backoff, and jitter.
+- [ ] Retries do not amplify load unboundedly when dependencies are overloaded.
+- [ ] Consumers enforce appropriate inbox/business idempotency keys.
+- [ ] External side effects have lookup/reconciliation on timeouts.
+- [ ] Never assume automatic exactly-once across brokers and external providers.
 
 ### Retry/DLQ
 
-- [ ] Retry destination và DLQ route được cấu hình/kiểm thử.
-- [ ] Có kiểm chứng publish/route bền vững trước khi ACK nguồn.
-- [ ] Attempt count và redrive count nhất quán qua mọi hop.
-- [ ] Có maxAge/TTL/retention phù hợp với nhu cầu điều tra.
-- [ ] Ordering/partition key được bảo vệ khi chuyển sang retry/DLQ.
-- [ ] DLQ có owner, alert, runbook và chính sách redrive.
-- [ ] Redrive kiểm tra business state hiện tại và existing side effects.
-- [ ] Có canary batch, rate limit, stop condition và audit.
-- [ ] Không chỉnh sửa message gốc không lưu dấu vết.
+- [ ] Retry destinations and DLQ routes configured and tested.
+- [ ] Durable publish/routing verified before ACKing source messages.
+- [ ] Attempt counts and redrive counts remain consistent across hops.
+- [ ] `maxAge`/TTL/retention supports investigation needs.
+- [ ] Ordering/partition keys protected when moving to retry/DLQ.
+- [ ] DLQ has owners, alerts, runbooks, and redrive policies.
+- [ ] Redrives inspect current business state and existing side effects.
+- [ ] Canary batches, rate limits, stop conditions, and audit trails exist.
+- [ ] Never modify original messages without keeping audit trails.
 
-### Vận hành và bảo mật
+### Operations and Security
 
-- [ ] Có metrics lag, oldest age, retry rate, DLQ growth, redrive outcome.
-- [ ] Có SLO completion nghiệp vụ thay vì chỉ đo consumer uptime.
-- [ ] Trace/log nối producer → broker → consumer → DLQ → final outcome.
-- [ ] DLQ được mã hóa/phân quyền/retention phù hợp.
-- [ ] Operator được phân quyền riêng cho xem, redrive và đóng message.
-- [ ] Có kiểm thử consumer rebalance, visibility timeout, broker outage.
-- [ ] Đã diễn tập message parse lỗi, poison, duplicate, out-of-order.
-- [ ] Có kế hoạch đối soát/compensation cho giao dịch quan trọng.
+- [ ] Metrics cover lag, oldest age, retry rates, DLQ growth, and redrive outcomes.
+- [ ] Business completion SLOs exist instead of measuring consumer uptime alone.
+- [ ] Traces/logs connect producer → broker → consumer → DLQ → final outcome.
+- [ ] DLQs are properly encrypted, access-controlled, and retention-governed.
+- [ ] Operators have separated permissions for viewing, redriving, and closing messages.
+- [ ] Tested consumer rebalances, visibility timeouts, and broker outages.
+- [ ] Rehearsed unparseable messages, poison messages, duplicates, and out-of-order arrivals.
+- [ ] Reconciliation/compensation plans exist for critical transactions.
 
-## 36. Mẫu hồ sơ điều tra một message trong DLQ
+## 36. DLQ Message Investigation Record Template
 
 ~~~text
 Incident / Ticket:
@@ -1424,12 +1424,12 @@ Outcome:
   Closed At:
 ~~~
 
-Hồ sơ giúp việc DLQ trở thành một quy trình khôi phục có thể truy lại, đặc biệt khi lỗi kéo dài qua nhiều phiên trực hoặc nhiều lần deploy.
+This record makes DLQ triage a repeatable recovery process, especially when incidents span multiple on-call shifts or deployments.
 
-## 37. Kết luận thực hành
+## 37. Practical Conclusion
 
-Giao tiếp bất đồng bộ tạo ra khả năng tách thời gian xử lý và hấp thụ lỗi tạm thời, nhưng đi kèm **redelivery, duplicate, ordering, lag và trạng thái side effect không chắc chắn**. Một pipeline đáng tin cậy cần phân loại lỗi theo semantics, chọn retry có giới hạn và backoff, cách ly message không xử lý được vào DLQ có owner, rồi redrive dựa trên trạng thái nghiệp vụ hiện tại.
+Asynchronous communication decouples processing times and absorbs transient failures, yet introduces **redelivery, duplicates, ordering challenges, lag, and uncertain side-effect states**. A reliable pipeline classifies failures by semantics, bounds retries with backoff, isolates unprocessable messages into owned DLQs, and redrives based on current business state.
 
-Không dùng DLQ như nơi cất lỗi vô thời hạn; không retry vô hạn; không ACK trước khi có kết quả hoặc đường chuyển trách nhiệm bền vững; và không giả định rằng một lần nhận message tương ứng chính xác một lần tạo tác dụng nghiệp vụ.
+Never treat a DLQ as permanent storage for ignored errors; never retry infinitely; never ACK before a durable outcome or handoff; and never assume one message delivery equals exactly one business effect.
 
-Khi có **hợp đồng message rõ, outbox/inbox, idempotency, retry budget, DLQ runbook, observability và kiểm thử crash/timeout**, đội ngũ có thể khôi phục message lỗi mà vẫn bảo vệ tính đúng đắn của toàn hệ thống Microservices.
+With **clear message contracts, outbox/inbox, idempotency, retry budgets, DLQ runbooks, observability, and crash/timeout testing**, teams can recover failed messages while protecting the correctness of the entire Microservices system.

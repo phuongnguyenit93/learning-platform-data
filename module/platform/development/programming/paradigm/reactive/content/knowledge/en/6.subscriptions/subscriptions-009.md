@@ -1,51 +1,51 @@
-# Đăng ký nhận
+# Subscriptions
 
-## Theo dõi quan hệ giữa đăng ký, nguồn và các nhánh xử lý
+## Tracking Relationships Among Subscriptions, Sources, and Processing Branches
 
-Trong một pipeline reactive, nguồn dữ liệu (source) mô tả nơi các phần tử xuất phát, các toán tử mô tả cách dữ liệu được biến đổi, còn subscription đại diện cho một lần tiêu thụ cụ thể. Hiểu quan hệ giữa ba thành phần này giúp trả lời những câu hỏi thực tế: một pipeline chạy bao nhiêu lần, nhiều subscriber có dùng chung một lần đọc dữ liệu không, một nguồn có thể cấp dữ liệu cho nhiều nhánh xử lý như thế nào và khi một nhánh dừng thì nguồn có tiếp tục chạy không.
+In a reactive pipeline, the data source describes where elements originate, operators describe how data is transformed, and a subscription represents a specific consumption run. Understanding the relationships among these three parts helps answer practical questions: how many times does a pipeline run, do multiple subscribers share a single data read, how can one source feed multiple processing branches, and when one branch stops does the source keep running?
 
-Với Project Reactor, lời gọi các toán tử như **map**, **filter** hay **flatMap** thường chỉ lắp ghép mô tả pipeline. Khi có subscription, tín hiệu mới đi qua nguồn và các toán tử. Mỗi subscription có thể tạo một lần thực thi độc lập hoặc tham gia một nguồn được chia sẻ, tùy cách publisher được xây dựng.
+With Project Reactor, calling operators like **map**, **filter**, or **flatMap** usually only assembles a pipeline description. Only upon subscription do signals flow through the source and operators. Each subscription can create an independent execution or join a shared source, depending on how the publisher is built.
 
-### 1. Một subscription nối nguồn với một lần tiêu thụ
+### 1. One Subscription Connects a Source to One Consumption Run
 
-Quan hệ cơ bản có thể hình dung như sau:
+The basic relationship can be visualized as follows:
 
 ~~~text
 Source
   |
   v
-Publisher + các toán tử
+Publisher + operators
   |
   v
 Subscription <---- Subscriber
   |
   v
-Các tín hiệu onNext / onError / onComplete
+Signals: onNext / onError / onComplete
 ~~~
 
-Subscriber đăng ký với Publisher. Publisher cung cấp Subscription để Subscriber yêu cầu dữ liệu hoặc hủy đăng ký. Khi dữ liệu được phát, nó đi qua các toán tử upstream và downstream theo cấu trúc đã khai báo. Subscription giữ trạng thái nhu cầu và vòng đời của lần tiêu thụ đó.
+The Subscriber subscribes to the Publisher. The Publisher provides a Subscription for the Subscriber to request data or cancel the subscription. As data is emitted, it travels through upstream and downstream operators according to the declared structure. The Subscription holds the demand state and lifecycle of that consumption run.
 
-Một biến Java chứa **Flux<OrderEvent>** chưa đồng nghĩa với việc đã có subscriber đang nhận sự kiện. Nó chỉ tham chiếu đến một publisher. Việc gọi **subscribe** tạo subscription và bắt đầu quá trình tiêu thụ theo ngữ nghĩa của nguồn. Với nguồn lạnh (cold publisher), mỗi subscription thường khởi động một lần thực thi mới. Với nguồn nóng (hot publisher), việc phát có thể diễn ra độc lập với từng subscriber.
+A Java variable holding **Flux<OrderEvent>** does not mean a subscriber is already receiving events. It only references a publisher. Calling **subscribe** creates a subscription and starts consumption according to the source's semantics. With a cold publisher, each subscription typically initiates a new execution. With a hot publisher, emission can proceed independently of individual subscribers.
 
-### 2. Assembly và subscription là hai thời điểm khác nhau
+### 2. Assembly and Subscription Are Two Different Times
 
-Reactor phân biệt thời điểm lắp ghép pipeline (assembly time) với thời điểm đăng ký (subscription time). Ở assembly time, ta kết hợp nguồn và toán tử để tạo một publisher mới. Ở subscription time, subscriber kết nối vào publisher và kích hoạt quá trình tiêu thụ.
+Reactor distinguishes pipeline assembly time from subscription time. At assembly time, you combine a source and operators to create a new publisher. At subscription time, a subscriber connects to the publisher and triggers consumption.
 
-Ví dụ:
+Example:
 
 ~~~java
 Flux<Integer> numbers =
     Flux.range(1, 3)
         .map(number -> number * 10);
 
-// Chưa có subscriber; pipeline mới được lắp ghép.
+// No subscriber yet; the pipeline has only been assembled.
 
 numbers.subscribe(System.out::println);
 ~~~
 
-Lệnh **Flux.range** và **map** tạo mô tả luồng. Khi gọi **subscribe**, các giá trị 1, 2, 3 mới được phát và chuyển thành 10, 20, 30.
+**Flux.range** and **map** construct the stream description. When **subscribe** is called, values 1, 2, 3 are emitted and transformed into 10, 20, 30.
 
-Toán tử **defer** giúp tạo nguồn mới tại mỗi lần đăng ký:
+The **defer** operator helps create a new source on each subscription:
 
 ~~~java
 import java.time.Instant;
@@ -57,16 +57,16 @@ timestamps.subscribe(System.out::println);
 timestamps.subscribe(System.out::println);
 ~~~
 
-Mỗi subscription gọi lại supplier bên trong **defer**, vì vậy hai subscriber có thể nhận hai thời điểm khác nhau. Nếu viết **Flux.just(Instant.now())**, lời gọi **Instant.now()** xảy ra khi lắp ghép pipeline; hai subscriber sau đó có thể nhận cùng một giá trị đã được tạo từ trước. Phân biệt này quan trọng khi nguồn đọc cơ sở dữ liệu, gọi dịch vụ ngoài hoặc khởi tạo tài nguyên.
+Each subscription re-invokes the supplier inside **defer**, so two subscribers can receive two different timestamps. If you wrote **Flux.just(Instant.now())**, the **Instant.now()** call would happen when assembling the pipeline; both later subscribers could receive the same pre-created value. This distinction matters when a source reads a database, calls an external service, or initializes resources.
 
-### 3. Nhiều subscription trên một nguồn lạnh tạo nhiều lần thực thi
+### 3. Multiple Subscriptions on a Cold Source Create Multiple Executions
 
-Một publisher lạnh thường tạo dữ liệu riêng cho từng subscriber. Ví dụ:
+A cold publisher usually creates data separately for each subscriber. Example:
 
 ~~~java
 Flux<OrderEvent> events =
     Flux.defer(() -> {
-        log.info("Bắt đầu đọc sự kiện đơn hàng");
+        log.info("Starting to read order events");
         return repository.loadRecentEvents();
     });
 
@@ -74,9 +74,9 @@ events.subscribe(this::updateDashboard);
 events.subscribe(this::writeAuditLog);
 ~~~
 
-Hai lời gọi **subscribe** tạo hai subscription. Với nguồn lạnh ở ví dụ này, supplier chạy hai lần và repository có thể được gọi hai lần. Đây có thể là hành vi mong muốn nếu hai consumer cần các lần đọc độc lập. Nhưng nếu việc đọc tốn kém hoặc cả hai consumer cần cùng một chuỗi sự kiện, thực thi trùng lặp có thể tạo tải không cần thiết.
+Two calls to **subscribe** create two subscriptions. With the cold source in this example, the supplier runs twice and the repository may be called twice. This can be the desired behavior if two consumers need independent reads. However, if reading is expensive or both consumers need the exact same event sequence, duplicate execution can generate unnecessary load.
 
-Các hook giúp quan sát số lần subscription và vòng đời:
+Hooks help observe subscription counts and lifecycles:
 
 ~~~java
 Flux<OrderEvent> observed =
@@ -89,32 +89,32 @@ Flux<OrderEvent> observed =
         );
 ~~~
 
-**doOnSubscribe** chạy cho mỗi subscription đi qua vị trí đặt hook. **doFinally** quan sát cách mỗi subscription kết thúc, chẳng hạn hoàn tất, lỗi hoặc bị hủy. Đặt hook trước hay sau một toán tử chia sẻ sẽ làm thay đổi ý nghĩa số liệu được ghi nhận.
+**doOnSubscribe** runs for each subscription passing through the hook's position. **doFinally** observes how each subscription terminates, such as completion, error, or cancellation. Placing a hook before or after a sharing operator changes the meaning of the recorded metrics.
 
-### 4. Nguồn nóng có thể phát độc lập với subscriber
+### 4. Hot Sources Can Emit Independently of Subscribers
 
-Nguồn nóng (hot publisher) có thể phát dữ liệu theo đồng hồ, callback, message broker hoặc một luồng sự kiện đang hoạt động. Subscriber đăng ký vào nguồn chỉ nhận những tín hiệu mà nguồn phát trong thời gian subscription của nó có hiệu lực, trừ khi nguồn có cơ chế lưu và phát lại.
+A hot publisher can emit data driven by a timer, callbacks, a message broker, or an active event stream. A subscriber subscribing to the source receives only the signals the source emits while that subscription is active, unless the source has a storage and replay mechanism.
 
-Ví dụ một nguồn giá đang phát liên tục:
+Example of a continuously emitting price source:
 
 ~~~java
 Flux<PriceUpdate> livePrices = priceFeed.liveUpdates();
 
 livePrices.subscribe(this::updateChart);
 
-// Subscriber thứ hai có thể đăng ký muộn hơn.
+// A second subscriber may subscribe later.
 livePrices.subscribe(this::checkPriceAlert);
 ~~~
 
-Nếu **liveUpdates()** trả về một hot publisher không replay, subscriber thứ hai có thể bỏ lỡ những cập nhật đã phát trước lúc đăng ký. Vì vậy, việc hai biến cùng tham chiếu một publisher không tự bảo đảm hai subscriber nhìn thấy cùng toàn bộ lịch sử dữ liệu.
+If **liveUpdates()** returns a non-replaying hot publisher, the second subscriber can miss updates emitted before it subscribed. Thus, two variables referencing the same publisher do not automatically guarantee that two subscribers see the entire same data history.
 
-Khi thiết kế consumer cho nguồn nóng, cần xác định rõ có cần snapshot ban đầu, lưu giữ sự kiện, replay theo offset hay chỉ cần nhận dữ liệu mới từ thời điểm đăng ký. Đây là một phần của hợp đồng nguồn dữ liệu, không thể suy ra chỉ từ kiểu **Flux<T>**.
+When designing consumers for hot sources, clarify whether an initial snapshot, event retention, offset-based replay, or only new data from subscription time is needed. This is part of the data source contract and cannot be inferred from the **Flux<T>** type alone.
 
-### 5. Một nguồn cấp dữ liệu cho nhiều nhánh xử lý
+### 5. One Source Feeding Multiple Processing Branches
 
-Một sự kiện có thể cần kích hoạt nhiều công việc. Ví dụ, khi nhận sự kiện đơn hàng đã thanh toán, hệ thống cần tạo dữ liệu cho hóa đơn và đồng thời ghi audit. Nếu mỗi nhánh tự subscribe vào một publisher lạnh, nguồn có thể bị đọc hai lần.
+A single event may need to trigger multiple tasks. For example, upon receiving a paid-order event, the system needs to generate billing data while simultaneously writing an audit log. If each branch subscribes directly to a cold publisher, the source may be read twice.
 
-Toán tử **publish(Function)** cho phép tạo một phạm vi chia sẻ: Reactor đăng ký một lần vào nguồn upstream rồi cung cấp publisher được chia sẻ cho các nhánh bên trong hàm:
+The **publish(Function)** operator lets you create a shared scope: Reactor subscribes once to the upstream source and passes the shared publisher to the branches inside the function:
 
 ~~~java
 record OrderEvent(String orderId, boolean paid) {}
@@ -124,7 +124,7 @@ record ProcessingResult(String branch, String orderId) {}
 Flux<ProcessingResult> results =
     repository.orderEvents()
         .doOnSubscribe(subscription ->
-            log.info("Đăng ký nguồn đơn hàng")
+            log.info("Subscribing to order source")
         )
         .doOnNext(metrics::recordReceived)
         .publish(shared ->
@@ -144,23 +144,23 @@ Flux<ProcessingResult> results =
 results.subscribe(this::handleResult);
 ~~~
 
-Trong ví dụ, **shared** là luồng được chia sẻ cho hai nhánh. Nhánh **BILLING** chỉ giữ sự kiện đã thanh toán; nhánh **AUDIT** nhận mọi sự kiện. **Flux.merge** hợp nhất kết quả của hai nhánh thành một luồng đầu ra. Nguồn repository chỉ có một subscription trong phạm vi **publish(Function)**, nên việc đọc và hook đặt trước điểm chia sẻ chạy một lần cho mỗi sự kiện nguồn. Các phép biến đổi nằm trong từng nhánh chạy theo dữ liệu mà nhánh đó nhận được.
+In the example, **shared** is the stream shared across two branches. The **BILLING** branch keeps only paid events; the **AUDIT** branch receives all events. **Flux.merge** merges the outputs of both branches into a single output stream. The repository source has only one subscription within the **publish(Function)** scope, so reads and hooks placed before the sharing point run once per source event. Transformations inside each branch run against the data that branch receives.
 
-**merge** phát kết quả theo thời điểm các nhánh phát ra, vì vậy thứ tự xen kẽ giữa kết quả BILLING và AUDIT không nhất thiết cố định. Nếu nghiệp vụ yêu cầu thứ tự toàn cục hoặc một nhánh phải hoàn thành trước nhánh khác, cần chọn toán tử điều phối phù hợp thay vì giả định **merge** giữ thứ tự giữa các nhánh.
+**merge** emits results as the branches emit them, so the interleaving order between BILLING and AUDIT results is not necessarily fixed. If business logic requires global ordering or one branch finishing before another, choose an appropriate coordination operator instead of assuming **merge** preserves cross-branch order.
 
-Vì các nhánh cùng tham gia một luồng multicast, nhu cầu của downstream cũng ảnh hưởng đến nguồn chung. Toán tử **publish(Function)** điều phối demand giữa các nhánh; nếu một nhánh chưa có nhu cầu nhận thêm, việc phát upstream có thể tạm dừng cho đến khi nhánh đó sẵn sàng. Một nhánh xử lý chậm vì thế có thể ảnh hưởng tốc độ của các nhánh còn lại. Cần thiết kế buffer hoặc chính sách xử lý riêng khi các nhánh có yêu cầu tốc độ rất khác nhau.
+Because the branches share a multicast stream, downstream demand also affects the shared source. The **publish(Function)** operator coordinates demand across branches; if one branch has no further demand, upstream emission may pause until that branch is ready. A slow branch can therefore affect the pace of the other branches. Design separate buffers or handling policies when branches have very different speed characteristics.
 
-### 6. Phân biệt chia nhánh với flatMap
+### 6. Distinguishing Branching from flatMap
 
-Chia một nguồn cho nhiều nhánh xử lý và ánh xạ mỗi phần tử sang một publisher là hai cấu trúc khác nhau.
+Splitting one source across multiple processing branches and mapping each element to a publisher are two different structures.
 
-| Cấu trúc | Quan hệ được mô tả | Toán tử thường dùng |
+| Structure | Relationship expressed | Commonly used operators |
 | --- | --- | --- |
-| Fan-out từ một nguồn | Một sự kiện có thể đi qua nhiều nhánh xử lý độc lập | **publish(Function)**, **share()**, **ConnectableFlux** |
-| Ánh xạ bất đồng bộ từng phần tử | Mỗi phần tử khởi tạo một publisher con, các kết quả được hợp nhất | **flatMap** |
-| Xử lý tuần tự từng phần tử bất đồng bộ | Chờ publisher con hiện tại hoàn tất rồi xử lý phần tử kế tiếp | **concatMap** |
+| Fan-out from one source | One event can pass through multiple independent processing branches | **publish(Function)**, **share()**, **ConnectableFlux** |
+| Asynchronous per-element mapping | Each element spawns a child publisher, whose results are merged | **flatMap** |
+| Sequential asynchronous per-element processing | Waits for the current child publisher to complete before processing the next element | **concatMap** |
 
-Ví dụ **flatMap**:
+Example of **flatMap**:
 
 ~~~java
 Flux<Invoice> invoices =
@@ -169,17 +169,17 @@ Flux<Invoice> invoices =
         .flatMap(event -> invoiceService.createInvoice(event));
 ~~~
 
-Ở đây, mỗi sự kiện đã thanh toán tạo một publisher con từ **createInvoice**. **flatMap** đăng ký các publisher con và hợp nhất kết quả; nó không có nghĩa là ta đã tạo hai nhánh độc lập cùng quan sát một nguồn. Có thể giới hạn số publisher con hoạt động đồng thời bằng tham số concurrency của **flatMap** khi cần kiểm soát tải.
+Here, each paid event creates a child publisher from **createInvoice**. **flatMap** subscribes to the child publishers and merges their results; it does not mean two independent branches are observing one source together. You can bound the number of concurrent active child publishers using **flatMap**'s concurrency parameter when load control is needed.
 
-### 7. Chia sẻ subscription giữa nhiều subscriber
+### 7. Sharing a Subscription Among Multiple Subscribers
 
-Khi nhiều thành phần độc lập cần cùng tiêu thụ một nguồn, có thể dùng **share()**:
+When multiple independent components need to consume the same source together, **share()** can be used:
 
 ~~~java
 Flux<OrderEvent> sharedEvents =
     repository.orderEvents()
         .doOnSubscribe(subscription ->
-            log.info("Upstream được đăng ký")
+            log.info("Upstream subscribed")
         )
         .share();
 
@@ -191,15 +191,15 @@ sharedEvents
     .subscribe(this::writeAuditRecord);
 ~~~
 
-**share()** cho phép các subscriber đang cùng tham gia nhận dữ liệu từ một subscription upstream được chia sẻ. Nguồn bắt đầu khi subscriber đầu tiên tham gia. Với ngữ nghĩa ref-count mặc định, khi subscriber cuối cùng hủy, kết nối upstream có thể bị hủy. Vì đây là chia sẻ luồng đang chạy, subscriber đến muộn không tự động nhận lại các phần tử đã phát trước đó.
+**share()** allows active subscribers to receive data from a shared upstream subscription. The source starts when the first subscriber joins. With default ref-count semantics, when the last subscriber cancels, the upstream connection can be cancelled. Because this shares a running stream, late subscribers do not automatically receive elements emitted earlier.
 
-Hai lời gọi subscribe trong ví dụ cần tham gia cùng thời gian để cùng quan sát một luồng. Nếu nguồn đồng bộ phát và hoàn tất ngay trong subscriber đầu tiên trước khi subscriber thứ hai đăng ký, subscriber thứ hai có thể không tham gia được luồng đó. Với nguồn bất đồng bộ kéo dài, hãy quản lý thời điểm đăng ký của các consumer để chúng cùng tham gia trước khi dữ liệu cần chia sẻ được phát.
+The two subscribe calls in the example need to join at the same time to observe the same stream together. If a synchronous source emits and completes immediately during the first subscriber before the second subscriber subscribes, the second subscriber may miss participating in that stream. For long-lived asynchronous sources, manage consumer subscription timing so they join before the shared data is emitted.
 
-Nếu cần replay lịch sử cho subscriber đến muộn, có thể cân nhắc **cache()** hoặc các biến thể replay có giới hạn. Cache có thể giữ phần tử trong bộ nhớ; cần chọn giới hạn số lượng hoặc thời gian lưu phù hợp với kích thước dữ liệu và vòng đời ứng dụng. Chia sẻ trực tiếp và replay là hai chính sách khác nhau.
+If history replay is needed for late subscribers, consider **cache()** or bounded replay variants. Caching can retain elements in memory; choose count or duration limits suited to data size and application lifecycle. Live sharing and replay are two distinct policies.
 
-### 8. Điều khiển thời điểm kết nối với ConnectableFlux
+### 8. Controlling Connection Timing with ConnectableFlux
 
-Khi cần quyết định rõ thời điểm nguồn bắt đầu phát, Reactor cung cấp **ConnectableFlux**. Toán tử **publish()** tạo publisher có thể chờ lệnh **connect()**:
+When you need to explicitly decide when the source begins emitting, Reactor provides **ConnectableFlux**. The **publish()** operator produces a publisher that waits for **connect()**:
 
 ~~~java
 import reactor.core.Disposable;
@@ -215,28 +215,28 @@ connectable
 connectable
     .subscribe(this::writeAuditRecord);
 
-// Chỉ bắt đầu kết nối với nguồn sau khi các nhánh đã đăng ký.
+// Start connecting to the source only after branches have subscribed.
 Disposable connection = connectable.connect();
 ~~~
 
-Cách này hữu ích khi cần bảo đảm các nhánh đã đăng ký trước khi nguồn bắt đầu phát. Đối tượng trả về từ **connect()** cho phép quản lý kết nối. Nếu ứng dụng cần tự động kết nối sau khi đủ subscriber hoặc tự ngắt khi số subscriber giảm, có thể xem xét **autoConnect(n)** hoặc **refCount(n)** theo vòng đời mong muốn.
+This is useful when ensuring all branches have subscribed before the source begins emitting. The object returned from **connect()** lets you manage the connection. If the application needs automatic connection once enough subscribers join or automatic disconnection when subscriber count drops, consider **autoConnect(n)** or **refCount(n)** according to the desired lifecycle.
 
-**autoConnect(n)** kết nối sau khi có đủ số subscriber và thường giữ kết nối cho đến khi nguồn kết thúc hoặc kết nối được quản lý riêng. **refCount(n)** cũng đợi đủ subscriber nhưng quản lý kết nối dựa trên số subscriber đang tham gia; khi số lượng giảm dưới ngưỡng, upstream có thể bị ngắt. Hãy chọn theo yêu cầu về khởi động, chia sẻ và dừng nguồn.
+**autoConnect(n)** connects once the required subscriber count is reached and typically stays connected until the source terminates or the connection is managed separately. **refCount(n)** also waits for enough subscribers, yet manages the connection based on active subscriber count; when the count drops below the threshold, upstream can be disconnected. Choose based on startup, sharing, and source shutdown requirements.
 
-### 9. Cancellation lan truyền qua đồ thị subscription
+### 9. Cancellation Propagates Through the Subscription Graph
 
-Khi subscriber cuối gọi **dispose()** hoặc hủy subscription, yêu cầu cancellation được truyền ngược về upstream. Tuy nhiên, kết quả cụ thể phụ thuộc cấu trúc chia sẻ:
+When the final subscriber calls **dispose()** or cancels its subscription, the cancellation request propagates backward upstream. However, the exact effect depends on the sharing structure:
 
-- Với một pipeline tuyến tính, cancellation thường đi ngược qua các toán tử để nguồn dừng việc phát cho subscription đó.
-- Với một nguồn được chia sẻ cho nhiều nhánh còn hoạt động, một nhánh dừng không nhất thiết làm nguồn upstream dừng ngay; các nhánh còn lại vẫn cần dữ liệu.
-- Với **share()** hoặc **refCount**, upstream thường chỉ bị hủy khi số subscriber còn lại giảm xuống dưới ngưỡng kết nối.
-- Với **publish(Function)**, khi publisher kết quả của hàm kết thúc hoặc bị hủy, phạm vi chia sẻ được dọn dẹp; một nhánh hoàn tất riêng không nhất thiết kết thúc các nhánh còn lại.
+- In a linear pipeline, cancellation usually travels back through operators so the source stops emitting for that subscription.
+- With a source shared across multiple active branches, one branch stopping does not necessarily stop the upstream source immediately; remaining branches still need data.
+- With **share()** or **refCount**, upstream is typically cancelled only when the remaining subscriber count drops below the connection threshold.
+- With **publish(Function)**, when the publisher returned by the function terminates or is cancelled, the shared scope is cleaned up; an individual branch completing does not necessarily terminate the other branches.
 
-Vì vậy, không nên gắn vòng đời nguồn với một nhánh riêng nếu các nhánh khác còn phụ thuộc vào nguồn. Hãy xác định thành phần nào sở hữu subscription chung và thành phần nào chỉ sở hữu nhánh xử lý của mình.
+Therefore, do not tie the source lifecycle to a single branch if other branches still depend on the source. Determine which component owns the shared subscription and which components own only their individual processing branches.
 
-### 10. Vị trí đặt side effect và hook quan sát
+### 10. Placement of Side Effects and Observation Hooks
 
-Vị trí đặt side effect trong đồ thị có ảnh hưởng đến số lần thực thi:
+Where side effects are placed in the graph affects how many times they execute:
 
 ~~~java
 Flux<OrderEvent> source =
@@ -252,13 +252,13 @@ Flux<ProcessingResult> sharedResults =
     );
 ~~~
 
-Hook **doOnNext** nằm trước điểm chia sẻ nên ghi nhận một lần cho mỗi phần tử nguồn. Nếu đặt một hook riêng trong mỗi nhánh, nó chạy theo số phần tử mà từng nhánh nhận. Tương tự, **doOnSubscribe** trước điểm chia sẻ quan sát subscription upstream; đặt sau điểm chia sẻ sẽ quan sát subscription của từng nhánh hoặc subscriber downstream.
+The **doOnNext** hook sits before the sharing point and thus records once per source element. Placing a separate hook inside each branch runs it according to the elements received by that branch. Likewise, **doOnSubscribe** before the sharing point observes upstream subscriptions; placed after the sharing point, it observes subscriptions of each branch or downstream subscriber.
 
-Các hook như **doOnSubscribe**, **doOnCancel** và **doFinally** hữu ích để ghi log và metric về vòng đời. Chúng không nên thay thế việc quản lý subscription rõ ràng. Đặc biệt, tránh gọi **subscribe()** lồng bên trong một dịch vụ chỉ để khởi động nhánh phụ; cách làm đó tạo subscription tách rời, khiến lỗi, cancellation và tài nguyên khó được điều phối cùng pipeline chính.
+Hooks such as **doOnSubscribe**, **doOnCancel**, and **doFinally** are useful for logging and lifecycle metrics. They should not replace explicit subscription management. In particular, avoid calling nested **subscribe()** inside a service merely to kick off a secondary branch; doing so creates detached subscriptions, making errors, cancellation, and resources hard to coordinate with the main pipeline.
 
-### 11. Kiểm thử số lần đăng ký nguồn và các nhánh
+### 11. Testing Source Subscription Counts and Branches
 
-Có thể dùng **defer** cùng bộ đếm để xác nhận nguồn chỉ được đăng ký một lần trong phạm vi chia sẻ:
+You can combine **defer** with a counter to verify that a source is subscribed to only once within a shared scope:
 
 ~~~java
 import java.util.concurrent.atomic.AtomicInteger;
@@ -291,20 +291,20 @@ StepVerifier.create(branched)
 assertEquals(1, sourceSubscriptions.get());
 ~~~
 
-Hai nhánh cùng nhận ba phần tử từ một subscription nguồn; **merge** tạo sáu kết quả. Bộ đếm xác nhận supplier của **defer** chỉ chạy một lần trong lần đăng ký vào **branched** đó. Nếu thay cấu trúc bằng hai pipeline lạnh độc lập rồi subscribe riêng, nguồn có thể được đăng ký hai lần.
+Both branches receive three elements from a single source subscription; **merge** produces six results. The counter confirms that the **defer** supplier ran only once during that subscription to **branched**. Replacing this structure with two independent cold pipelines and subscribing separately could subscribe to the source twice.
 
-Khi kiểm thử nguồn nóng hoặc **share()**, cần điều khiển thời điểm đăng ký và phát dữ liệu. Nếu không, bài kiểm thử có thể phụ thuộc vào thứ tự lập lịch và subscriber nào tham gia trước. Có thể dùng **Sinks.Many** trong kiểm thử để chủ động phát sự kiện sau khi đã thiết lập các subscriber.
+When testing hot sources or **share()**, control subscription and emission timing. Otherwise, tests can depend on scheduling order and which subscriber joins first. **Sinks.Many** can be used in tests to emit events explicitly after subscribers are set up.
 
-### 12. Nguyên tắc thiết kế
+### 12. Design Principles
 
-Khi theo dõi quan hệ giữa subscription, nguồn và các nhánh, hãy trả lời các câu hỏi:
+When tracing relationships among subscriptions, sources, and branches, answer these questions:
 
-- Nguồn là cold hay hot? Mỗi subscription có tạo lần đọc hoặc tác vụ mới không?
-- Có bao nhiêu subscriber độc lập, và chúng có cần cùng một lần thực thi upstream không?
-- Nhiều nhánh có cần nhận cùng một sự kiện hay mỗi phần tử cần tạo publisher con?
-- Subscriber đến muộn có cần nhận lịch sử hay chỉ nhận dữ liệu mới?
-- Khi một nhánh hủy, các nhánh khác và nguồn chung cần tiếp tục hay dừng?
-- Side effect và hook quan sát được đặt trước hay sau điểm chia sẻ?
-- Thành phần nào sở hữu subscription và chịu trách nhiệm dispose khi dừng?
+- Is the source cold or hot? Does each subscription create a new read or operation?
+- How many independent subscribers exist, and do they need the exact same upstream execution?
+- Do multiple branches need to receive the same event, or does each element need to spawn a child publisher?
+- Do late subscribers need history, or only new data?
+- When one branch cancels, should the other branches and the shared source continue or stop?
+- Are side effects and observation hooks placed before or after the sharing point?
+- Which component owns the subscription and is responsible for disposing of it on shutdown?
 
-Trong Project Reactor, subscription là lần tiêu thụ cụ thể, source quyết định dữ liệu được tạo và vòng đời phát, còn các toán tử chia sẻ hoặc phân nhánh xác định cách nhiều consumer phối hợp. Nắm được đồ thị này giúp tránh đọc nguồn trùng lặp, không bỏ lỡ sự kiện từ hot publisher, quản lý cancellation đúng phạm vi và kiểm soát side effect trong các pipeline Java bất đồng bộ.
+In Project Reactor, a subscription is a specific consumption run, the source determines how data is produced and emitted over its lifecycle, and sharing or branching operators define how multiple consumers coordinate. Mastering this graph helps avoid duplicate source reads, prevents missing events from hot publishers, keeps cancellation scoped properly, and controls side effects in asynchronous Java pipelines.

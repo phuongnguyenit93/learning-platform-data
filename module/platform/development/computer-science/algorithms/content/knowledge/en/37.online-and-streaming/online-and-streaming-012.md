@@ -1,35 +1,35 @@
-# Thống kê thứ tự gần đúng và đánh đổi độ chính xác–bộ nhớ
+# Approximate Order Statistics and Accuracy–Memory Trade-offs
 
-**Thống kê thứ tự (order statistics)** trả lời câu hỏi phần tử thứ k theo thứ tự tăng, median, p90, p95, p99 và các quantile khác. Trong mô hình offline, ta giữ toàn bộ dữ liệu rồi sắp xếp hoặc chạy thuật toán chọn phần tử. Nhưng với **luồng dữ liệu (data stream)** dài, liên tục, không thể đọc lại, ta thường không đủ RAM để lưu toàn bộ n quan sát.
+**Order statistics** answer questions about the k-th smallest element, median, p90, p95, p99, and other quantiles. In the offline model, we retain the entire dataset and sort or run a selection algorithm. Yet on a long, continuous, non-replayable **data stream**, we often lack sufficient RAM to store all n observations.
 
-Bài **“Thống kê thứ tự gần đúng và đánh đổi độ chính xác–bộ nhớ”** thuộc nhóm **Trực tuyến và luồng** của Computer Science Algorithms. Bài dạy cách giải **approximate quantile**: chọn cách đo sai số theo thứ hạng thay vì giá trị, quản lý hai tham số ε (độ chính xác) và δ (xác suất thất bại), dùng **Greenwald–Khanna (GK)** và **reservoir sampling**, chứng minh bất biến, phân tích bộ nhớ và CPU, so sánh với KLL/t-digest, xử lý giá trị trùng, dữ liệu đuôi hiếm và các tình huống ngoài mô hình insert-only.
+The lesson **"Approximate Order Statistics and Accuracy–Memory Trade-offs"** belongs to the **Online and Streaming** group of Computer Science Algorithms. It teaches how to solve **approximate quantiles**: measuring error by rank rather than value, managing the two parameters ε (accuracy) and δ (failure probability), applying **Greenwald–Khanna (GK)** and **reservoir sampling**, proving invariants, analyzing memory and CPU, comparing with KLL/t-digest, handling duplicates, rare tail data, and situations outside the insert-only model.
 
-Mã Java 17+ độc lập cuối bài triển khai một **GK-style summary dạng nén kề** và một **reservoir sample**, kèm oracle exact độc lập để kiểm thử sai số rank. Đã kiểm thử thành công **9.841 luồng vét cạn**, **1.000 luồng có seed** và hai trường hợp **n=10.000**.
+The standalone Java 17+ code at the end implements an **adjacent-compression GK-style summary** and a **reservoir sample**, alongside an independent exact oracle verifying rank error. It has passed **9,841 exhaustive streams**, **1,000 seeded streams**, and two **n=10,000** stress cases.
 
-## 1. Phát biểu order statistic và quantile
+## 1. Formulating Order Statistics and Quantiles
 
-Sắp n quan sát theo thứ tự không giảm:
+Order n observations in non-decreasing sequence:
 
 ~~~text
 x_(1) <= x_(2) <= ... <= x_(n).
 ~~~
 
-Order statistic thứ r là x_(r), r từ 1 tới n. Có nhiều định nghĩa median/quantile trong thống kê; bài này chọn **nearest-rank**:
+The r-th order statistic is x_(r), for r from 1 to n. Multiple median/quantile definitions exist in statistics; this lesson uses **nearest-rank**:
 
 ~~~text
 r(q) = max(1, ceil(q*n)), 0<=q<=1.
-Q(q) = x_(r(q)) khi n>=1.
+Q(q) = x_(r(q)) when n>=1.
 ~~~
 
-Với sorted [0,1,2,3,4,5,6,7,8,9], n=10, p50 tương ứng rank 5, trả **4**. Không nhầm kết quả này với median kiểu trung bình hai điểm giữa bằng 4,5. Với n=0, quantile không xác định; API trong bài báo lỗi khi truy vấn dãy rỗng.
+For sorted `[0,1,2,3,4,5,6,7,8,9]`, n=10, p50 corresponds to rank 5, returning **4**. Do not confuse this with an averaged two-middle-points median of 4.5. When n=0, quantiles are undefined; the lesson's API throws an error when querying an empty sequence.
 
-p99 là giá trị có ít nhất 99% quan sát không lớn hơn nó theo quy ước đã chọn. Bản chất quantile là **giá trị theo vị trí trong thứ tự**, không phải trung bình hay tổng.
+p99 is a value such that at least 99% of observations are no larger than it under the chosen convention. A quantile is fundamentally a **value by position in sorted order**, not a mean or sum.
 
-## 2. Tại sao cần xấp xỉ khi xử lý streaming?
+## 2. Why Approximate in Streaming?
 
-Nếu có n giá trị trong RAM, sort tốn O(n log n), sau đó trả nhiều quantile nhanh. Quickselect có thể lấy một order statistic trung bình O(n) nhưng cũng cần quyền truy cập dữ liệu.
+If n values sit in RAM, sorting takes O(n log n), after which many quantiles answer fast. Quickselect can find one order statistic in O(n) average time yet also requires random access to the data.
 
-Trong mô hình streaming, dữ liệu đi qua một lần:
+In the streaming model, data passes by once:
 
 ~~~text
 add(x1)
@@ -41,71 +41,71 @@ query(0.95)
 query(0.99)
 ~~~
 
-Ta muốn **bộ nhớ ít phụ thuộc n**, cập nhật nhanh và hỗ trợ nhiều truy vấn. Đối với miền giá trị tùy ý và thứ tự đến bất kỳ, exact median trên một lượt streaming thường buộc phải giữ lượng thông tin lớn theo n trong trường hợp xấu. Một **sketch** tóm tắt dữ liệu giúp chuyển chi phí bộ nhớ sang một **sai số kiểm soát được**.
+We want **memory with little dependence on n**, fast updates, and support for multiple queries. Over arbitrary value domains and arrival orders, exact single-pass streaming median generally forces retaining large information scaling with n in the worst case. A summarizing **sketch** trades memory cost for a **controlled error**.
 
-Đây là đánh đổi thuật toán, khác với việc giảm độ chính xác của kiểu dữ liệu số thực; giá trị lưu trong sketch vẫn có thể là long nguyên chính xác.
+This is an algorithmic trade-off, distinct from lowering floating-point data type precision; values kept inside a sketch can still be exact `long` integers.
 
-## 3. Rank error không phải value error
+## 3. Rank Error Is Not Value Error
 
-Với mục tiêu rank r=ceil(qn) và ε>0, một sai số rank cỡ εn cho phép trả phần tử tại vị trí trong:
+With target rank `r=ceil(qn)` and `ε>0`, a rank error of `εn` allows returning an element whose position lies in:
 
 ~~~text
 [r-ceil(epsilon*n), r+ceil(epsilon*n)]
-sau khi cắt về [1,n].
+after clamping to [1,n].
 ~~~
 
-Ví dụ n=1000, ε=0,01 thì ngân sách rank khoảng ±10 **vị trí**, không phải sai số giá trị 1%. Một phần tử có rank chênh chỉ 1 so với target vẫn có thể khác giá trị rất lớn nếu dữ liệu có outlier hoặc khoảng trống trong phân bố.
+For example, n=1000 and ε=0.01 gives a rank budget of roughly ±10 **positions**, not 1% value error. An element differing by just 1 rank from the target can still differ hugely in value if data contains outliers or gaps in the distribution.
 
-Ví dụ dãy gần 100 giá trị nhỏ và một giá trị cuối **10^12**: rank n−1 và n gần nhau nhưng chênh giá trị cực lớn. Không tuyên bố ε=0,01 đồng nghĩa sai số tuyệt đối hay tương đối giá trị dưới 1%.
+For instance, a sequence of nearly 100 tiny values and one final value **10^12**: ranks n−1 and n are adjacent yet differ astronomically in value. Never claim ε=0.01 implies relative or absolute value error under 1%.
 
-## 4. Giá trị trùng tương ứng khoảng thứ hạng
+## 4. Duplicate Values Correspond to Rank Intervals
 
-Khi nhiều quan sát bằng nhau, một **giá trị v có thể chiếm nhiều vị trí**. Định nghĩa:
+When multiple observations are equal, a **single value v can span multiple positions**. Define:
 
 ~~~text
 L(v)=1+count(x_i<v).
 U(v)=count(x_i<=v).
-Khoảng rank có thể có của v: [L(v),U(v)].
+Valid rank interval of v: [L(v),U(v)].
 ~~~
 
-Ví dụ [1,2,2,2,2,8,10] có giá trị 2 xuất hiện từ rank 2 tới rank 5. Tại target r=4, v=2 là exact quantile dù count(x≤2)=5.
+For example, `[1,2,2,2,2,8,10]` has value 2 spanning ranks 2 through 5. At target r=4, v=2 is an exact quantile even though `count(x≤2)=5`.
 
-Vì vậy bài kiểm thử approximate rank phải xem khoảng [L(v),U(v)] **giao** vùng cho phép quanh r hay không. Nếu chỉ lấy U(v) làm rank duy nhất, test có thể báo FAIL cho một đáp án hoàn toàn hợp lệ.
+Therefore an approximate-rank test suite must check whether `[L(v),U(v)]` **intersects** the allowed window around r. Using only `U(v)` as a single rank could falsely FAIL a completely valid answer.
 
-## 5. CDF và hai kiểu truy vấn
+## 5. CDF and Two Query Types
 
-CDF thực nghiệm:
+Empirical CDF:
 
 ~~~text
 F_n(v)=count(x_i<=v)/n.
 ~~~
 
-**Rank/CDF query** đưa v, muốn tỷ lệ hoặc số quan sát không vượt quá v. **Quantile query** đưa q, muốn một giá trị ở vị trí tương ứng q. Đây là hai chiều liên quan nhưng không đồng nhất; không phải mọi sketch đều hỗ trợ hai API với cùng bảo đảm.
+**Rank/CDF query** takes v and asks for the fraction or count of observations ≤v. **Quantile query** takes q and asks for a value at the position corresponding to q. These two directions are related yet distinct; not every sketch supports both APIs with identical guarantees.
 
-Nếu ứng dụng tính p50, p90, p99 cùng lúc, một sketch được thiết kế cho mọi quantile có thể phục vụ cả ba truy vấn mà không cần lưu ba bộ dữ liệu riêng.
+If an application computes p50, p90, and p99 together, an all-quantile sketch can serve all three queries without storing three separate datasets.
 
-## 6. Hai loại bảo đảm: ε và δ
+## 6. Two Types of Guarantees: ε and δ
 
-Một tóm tắt **tất định** có thể bảo đảm với mọi luồng hợp lệ rằng trả rank trong ±εn. Một tóm tắt **ngẫu nhiên** còn có xác suất thất bại δ:
+A **deterministic** summary can guarantee on every valid stream that returned rank lies within ±εn. A **randomized** summary additionally has a failure probability δ:
 
 ~~~text
 Deterministic: rank_error <= epsilon*n
-               trên mọi input hợp lệ.
+               on all valid inputs.
 
 Randomized: P(rank_error > epsilon*n)
             <= delta.
 ~~~
 
-Khi dùng randomized cần nêu rõ bảo đảm cho một q cố định hay đồng thời nhiều q, các giả thiết lấy mẫu, và xác suất được xét trên nguồn random nội bộ. Độ lệch thực tế có thể nhỏ hơn cận, nhưng không được lấy một bộ test ngẫu nhiên không lỗi để tuyên bố xác suất thất bại bằng 0.
+When using a randomized method, state whether the guarantee is for one fixed q or simultaneously across many q, the sampling assumptions, and that probability is over internal randomness. Actual deviation may be smaller than the bound, yet never take a single error-free random test run to claim failure probability 0.
 
-## 7. Reservoir sampling giữ k mẫu
+## 7. Reservoir Sampling Retains k Samples
 
-Reservoir sampling R giữ một mẫu nhiều nhất k quan sát từ luồng mà **không cần biết trước n**. Sau khi xem n≥k vị trí, mỗi quan sát có cùng xác suất k/n nằm trong mẫu.
+Algorithm R reservoir sampling maintains a sample of at most k observations from a stream **without knowing n upfront**. After seeing n≥k positions, every observation has equal probability k/n of being in the sample.
 
 ~~~text
 seen=0
 sample=[]
-for mỗi giá trị x đến:
+for each arriving value x:
     seen++
     if sample.size < k:
         sample.add(x)
@@ -115,51 +115,51 @@ for mỗi giá trị x đến:
             sample[j]=x
 ~~~
 
-Khi n≤k, mẫu chứa toàn bộ n quan sát và quantile trên mẫu là exact. Khi n>k, bộ nhớ **O(k)**. Để truy vấn, sort **bản sao** của mẫu k giá trị và chọn nearest-rank. Đáp án mang sai số lấy mẫu ngẫu nhiên, không phải bảo đảm tất định trên mỗi lần chạy.
+When n≤k, the sample holds all n observations and sample quantiles are exact. When n>k, memory is **O(k)**. To query, sort a **copy** of the k-value sample and pick nearest-rank. The answer carries random sampling error, not a deterministic per-run guarantee.
 
-## 8. Chứng minh reservoir chọn đều từng quan sát
+## 8. Proof That Reservoir Picks Each Observation Uniformly
 
-Với n>k, quan sát mới ở vị trí n được giữ nếu số j thuộc [0,k−1], xác suất k/n. Một quan sát cũ có xác suất được giữ ở bước n−1 là k/(n−1); nếu đang được giữ, nó chỉ bị thay khi j trúng đúng vị trí của nó, xác suất 1/n.
+For n>k, the new observation at position n is kept if j falls in `[0,k−1]`, probability k/n. An old observation had probability k/(n−1) of being kept at step n−1; if kept, it is replaced only if j lands on its exact slot, probability 1/n.
 
 ~~~text
-P(điểm cũ còn được giữ)
+P(old point remains kept)
  = (k/(n-1)) * (1-1/n)
  = k/n.
 ~~~
 
-Suy ra mọi **vị trí xuất hiện** được lấy mẫu đồng đều, kể cả khi nhiều vị trí có cùng giá trị. Đây là một chứng minh, không phải mẹo ngẫu nhiên khó kiểm chứng.
+Hence every **occurrence position** is sampled uniformly, even when multiple positions hold identical values. This is a proof, not an unverifiable random trick.
 
-Java 17 hỗ trợ `Random.nextLong(bound)` để lấy j theo seen long. Chỉ ép j về int khi j<k, vì mẫu của Java được đánh địa chỉ bằng int. Không ép n về int trước khi lấy mẫu nếu stream có thể vượt 2^31 quan sát.
+Java 17 supports `Random.nextLong(bound)` to draw j for `long seen`. Cast j to `int` only after `j<k`, since Java lists are `int`-indexed. Never cast n to `int` before sampling if the stream may exceed 2^31 observations.
 
-## 9. Mối quan hệ giữa k và độ tin cậy
+## 9. Relationship Between k and Confidence
 
-Gọi F_sample(v) là tỷ lệ mẫu có giá trị ≤v. Với một ngưỡng cố định trên một tập hữu hạn, mẫu đồng đều **không hoàn lại** có cận tập trung kiểu Hoeffding:
+Let `F_sample(v)` be the fraction of sampled items ≤v. For a fixed threshold on a finite population, uniform sampling **without replacement** obeys a Hoeffding-type concentration bound:
 
 ~~~text
 P(|F_sample(v)-F_n(v)|>eta)
     <= 2*exp(-2*k*eta^2).
 ~~~
 
-Có nhiều nhất n ngưỡng tại các giá trị quan sát; dùng union bound cho:
+There are at most n distinct thresholds at observed values; applying the union bound gives:
 
 ~~~text
 P(sup_v |F_sample(v)-F_n(v)|>eta)
     <= 2*n*exp(-2*k*eta^2).
 ~~~
 
-Một điều kiện đủ bảo thủ để xác suất trên không quá δ:
+A conservative sufficient condition to keep that probability at most δ is:
 
 ~~~text
 k >= ln(2*n/delta)/(2*eta^2).
 ~~~
 
-Các định lý mạnh hơn có thể cho cận tốt hơn và ít phụ thuộc n, nhưng cách suy luận trên đã thể hiện bản chất: giảm sai số η xuống một nửa đòi cỡ **bốn lần số mẫu** ở mức bảo đảm tương tự.
+Stronger theorems can yield tighter bounds with less dependence on n, yet this derivation shows the essence: halving error η demands roughly **four times as many samples** for the same guarantee.
 
-Quantile từ CDF mẫu còn chịu bước nhảy 1/k. Nên diễn giải rank-error gần **(eta+1/k)n** trong biến cố CDF tốt, không đánh đồng một độ lệch CDF với chênh giá trị của quantile.
+Quantiles from a sample CDF also suffer discretization steps of 1/k. Thus interpret rank error near **(eta+1/k)n** on the good CDF event, never equating a CDF deviation with quantile value difference.
 
-## 10. Trường hợp p99 và dữ liệu đuôi hiếm
+## 10. p99 and Rare Tail Data
 
-Nếu chỉ 1% của n=10.000 quan sát thuộc vùng đuôi cao nhất, lấy reservoir k=4 có xác suất bỏ sót cả vùng đuôi là:
+If only 1% of n=10,000 observations lie in the highest tail, drawing a reservoir of size k=4 misses the entire tail with probability:
 
 ~~~text
 C(9900,4)/C(10000,4)
@@ -167,140 +167,140 @@ C(9900,4)/C(10000,4)
     ≈ 0.9606.
 ~~~
 
-Gần 96% mẫu bốn phần tử bỏ qua 1% đuôi cao nhất. Vì vậy một reservoir rất nhỏ không đáng tin để ước lượng p99, dù median có vẻ tốt. Nếu cần p99.9, yêu cầu về độ chính xác rank còn nghiêm ngặt hơn.
+Nearly 96% of 4-element samples miss the top 1% tail completely. Hence a tiny reservoir is unreliable for p99 even when its median looks good. For p99.9, rank precision demands are even stricter.
 
-Một sketch có sai số rank ±1% n cũng có thể sai lệch từ p98 tới p100 khi đo p99; giá trị p100 có thể rất lớn so với p99. Do đó cần chọn ε dựa trên **số hạng sai lệch được phép**, không chỉ độ hấp dẫn của một con số 1%.
+A sketch with ±1% n rank error can also swing anywhere from p98 to p100 when querying p99; p100's value can tower over p99. Choose ε based on **tolerable deviation**, not merely because "1%" sounds nice.
 
-## 11. Greenwald–Khanna và các entry (v,g,delta)
+## 11. Greenwald–Khanna and (v,g,delta) Entries
 
-Tóm tắt kiểu **Greenwald–Khanna (GK)** giữ các entry theo giá trị không giảm:
+**Greenwald–Khanna (GK)**-style summaries maintain entries in non-decreasing value order:
 
 ~~~text
 (v_i, g_i, delta_i)
 ~~~
 
-Trong đó v_i là một giá trị từng xuất hiện; g_i là mức tăng tối thiểu của lower-rank so với mốc trước; delta_i là độ bất định thêm ở upper-rank.
+where v_i is an observed value; g_i is the minimum lower-rank increment from the preceding entry; delta_i is additional uncertainty in upper-rank.
 
-Từ các entry:
+From the entries:
 
 ~~~text
 r_min(v_i)=sum_(j<=i) g_j.
 r_max(v_i)=r_min(v_i)+delta_i.
 ~~~
 
-Nhờ giữ **khoảng rank** thay vì mọi quan sát, sketch có thể xóa các mốc trung gian mà không đánh mất toàn bộ thông tin thứ tự.
+By tracking **rank intervals** instead of every observation, the sketch can delete intermediate checkpoints without losing all ordering information.
 
-Trong mã có một lớp `GK` với nguyên lý entry, chèn theo thứ tự, nén kề và truy vấn rank. Đây là **bản demo GK-style**, không phải bản GK production triển khai đầy đủ chính sách nén theo band.
+The code includes a `GK` class using `(v,g,delta)` entries, ordered insertion, adjacent compression, and rank queries. This is a **GK-style demo**, not a full production GK implementing band-based compression policies.
 
-## 12. Chèn và nén các entry
+## 12. Inserting and Compressing Entries
 
-Khi một x đến, tăng n, tìm vị trí `upper_bound` trong danh sách entry, chèn (x,1,delta). Nếu x mới nằm ở đầu/cuối thì delta=0. Nếu x ở giữa, bản code dùng:
+When x arrives, increment n, find `upper_bound` position in the entry list, and insert `(x,1,delta)`. If the new x lands at the start or end, `delta=0`. If in the middle, the code uses:
 
 ~~~text
 delta=max(0,floor(2*epsilon*n)-1).
 ~~~
 
-Để nén hai entry kề nhau A=(v_i,g_i,delta_i) và B=(v_next,g_next,delta_next), bản Java chỉ bỏ A nếu:
+To compress two adjacent entries `A=(v_i,g_i,delta_i)` and `B=(v_next,g_next,delta_next)`, the Java code drops A only if:
 
 ~~~text
 g_i+g_next+delta_next
     <= floor(2*epsilon*n).
 ~~~
 
-Sau đó dồn g_i vào g_next, giữ delta_next; **sum(g_i) vẫn bằng n**. Để giữ đúng minimum và maximum, code không xóa entry đầu hay entry cuối.
+Then it merges `g_i` into `g_next` while keeping `delta_next`; **`sum(g_i)` still equals n**. To preserve exact minimum and maximum, the code never deletes the first or last entry.
 
-Cơ chế này cho thấy vì sao ta giảm bộ nhớ bằng cách chấp nhận **độ bất định hạng**. Không được bỏ một entry tùy ý hoặc sửa delta mà không giữ bất biến; một phép nén sai có thể cho kết quả sai dù tất cả value đều nằm trong dữ liệu gốc.
+This mechanism shows how memory drops by accepting **rank uncertainty**. Never drop an arbitrary entry or alter delta without preserving invariants; bad compression yields wrong answers even when all stored values came from the original data.
 
-## 13. Truy vấn GK với cận rank
+## 13. Querying GK with Rank Bounds
 
-Với q∈[0,1], target rank là max(1,ceil(qn)), và tolerance=εn. Khi quét entry, cộng g để tính r_min, rồi r_max=r_min+delta.
+For q∈[0,1], target rank is `max(1,ceil(qn))`, and `tolerance=εn`. While scanning entries, sum g to compute `r_min`, and `r_max=r_min+delta`.
 
-Bản code giữ entry trước đó. Khi entry hiện tại thỏa:
+The code tracks the previous entry. When the current entry satisfies:
 
 ~~~text
 r_max(current) > target+epsilon*n
 ~~~
 
-trả về `previous.value`. Nếu không entry nào vượt ngưỡng, trả entry cuối. Với q=0 hoặc q=1, trả trực tiếp minimum/maximum.
+return `previous.value`. If no entry exceeds the threshold, return the last entry. For q=0 or q=1, return minimum/maximum directly.
 
-Trực giác: upper-rank của entry trước không vượt ngưỡng trên, và chênh giữa upper-rank entry hiện tại với lower-rank entry trước được kiểm soát bởi ngân sách khoảng 2εn, nên entry trước vẫn nằm gần target. Trường hợp n rất nhỏ, chưa có nén và summary còn exact.
+Intuition: the previous entry's upper-rank did not exceed the upper bound, and the gap between the current entry's upper-rank and previous entry's lower-rank is controlled by the ~2εn budget, keeping the previous entry near target. For tiny n, no compression occurs yet and the summary remains exact.
 
-Oracle kiểm tra rank ở **vùng ±ceil(εn)** và xét cả khoảng khi giá trị trùng. Không buộc GK trả đúng một giá trị exact nếu một giá trị khác vẫn đáp ứng hợp đồng rank.
+The oracle checks ranks within **±ceil(εn)** and accounts for intervals when values duplicate. Do not force GK to return a single exact value when another value satisfies the rank contract.
 
-## 14. Cận bộ nhớ GK chuẩn và giới hạn của code
+## 14. Standard GK Memory Bound and Code Limits
 
-Với chính sách nén đầy đủ, lý thuyết GK chuẩn có thể đạt số entry cỡ:
+With a full band-compression policy, standard GK theory can achieve an entry count of:
 
 ~~~text
 O((1/epsilon)*log(epsilon*n+1)).
 ~~~
 
-Đây là cận **cho thuật toán GK có chính sách nén được chứng minh**, không phải cận đã được chứng minh cho bất kỳ biến thể nén ArrayList nào.
+This bound holds **for GK with a proved compression policy**, not automatically for any `ArrayList`-based compression variant.
 
-Bản demo dùng ArrayList, chèn giữa và nén mỗi lần add; nó ưu tiên **dễ đọc và dễ kiểm tra**. Trong lần chạy Java với n=10.000, ε=0,01, kết quả là:
+The demo uses an `ArrayList`, inserting in the middle and compressing on every `add`; it prioritizes **readability and testability**. In a Java run with n=10,000, ε=0.01, the results were:
 
 ~~~text
-Dãy tăng 0..9999: 69 entry.
-Dãy hằng 7 lặp 10000 lần: 69 entry.
+Ascending sequence 0..9999: 69 entries.
+Constant sequence 7 repeated 10000 times: 69 entries.
 ~~~
 
-Con số 69 là **thực nghiệm** trên hai luồng cụ thể; không coi đó là memory bound tổng quát cho mọi luồng n=10.000. Nếu cần bảo đảm heap cứng, hãy dùng phiên bản GK/KLL được kiểm định và đo trên dữ liệu thực.
+The number 69 is **empirical** on those two specific streams; never treat it as a general memory bound for all n=10,000 streams. If hard heap bounds are required, use a vetted GK/KLL library and measure on real workloads.
 
-## 15. Chi phí cập nhật và truy vấn
+## 15. Update and Query Costs
 
-Với s entry đang giữ:
+With s retained entries:
 
-| Thao tác | Thời gian trong bản demo | Bộ nhớ |
+| Operation | Time in demo | Memory |
 | --- | --- | --- |
-| GK tìm chỗ chèn | O(log s) so sánh | O(1) |
-| GK ArrayList insert | O(s) trường hợp xấu | O(s) lưu entry |
-| GK compress | Có thể tới O(s²) do nhiều lần ArrayList.remove | O(s) |
-| GK quantile | O(s) quét entry | O(1) phụ |
-| Reservoir add | O(1) kỳ vọng | O(k) |
-| Reservoir sampleQuantile | O(k log k) để copy/sort | O(k) phụ |
+| GK find insertion spot | O(log s) comparisons | O(1) |
+| GK `ArrayList` insert | O(s) worst case | O(s) storing entries |
+| GK `compress` | Up to O(s²) due to repeated `ArrayList.remove` | O(s) |
+| GK `quantile` | O(s) entry scan | O(1) auxiliary |
+| Reservoir `add` | O(1) expected | O(k) |
+| Reservoir `sampleQuantile` | O(k log k) to copy/sort | O(k) auxiliary |
 | Exact sort | O(n log n) | O(n) |
 
-Không nói mọi `GK.add` của **bản code này** là O(log s) chỉ vì dùng binary search. `ArrayList.add/remove` phải dịch nhiều phần tử. Các cài đặt tối ưu có cấu trúc/nén khác để cải thiện throughput.
+Do not claim `GK.add` in **this code** is O(log s) merely because it uses binary search. `ArrayList.add/remove` shifts elements. Optimized implementations use different structures/compression schedules to raise throughput.
 
-Reservoir tốn k giá trị cố định, còn GK có s entry tùy n, ε và phân bố luồng. Tỷ lệ bộ nhớ thực tế phải đo bằng **byte heap**, không phải chỉ số tuple: object Entry, reference trong ArrayList và Long boxing có overhead.
+Reservoir holds fixed k values, whereas GK's s entries vary with n, ε, and stream distribution. Actual memory usage must be measured in **heap bytes**, not just tuple counts: `Entry` objects, `ArrayList` references, and boxed `Long`s carry overhead.
 
-## 16. Các sketch khác: KLL và t-digest
+## 16. Other Sketches: KLL and t-digest
 
-KLL là họ quantile sketch dùng compactors với lựa chọn ngẫu nhiên và có bảo đảm thống kê phù hợp khi triển khai đúng; được dùng cho nhiều truy vấn phân vị và một số thiết kế mergeable.
+KLL is a family of quantile sketches using randomized compactors with sound statistical guarantees when implemented properly; widely used for multi-quantile queries and some mergeable designs.
 
-t-digest gom những centroid đại diện các nhóm giá trị, thường có hiệu quả thực nghiệm tốt cho tails nhưng chất lượng và bảo đảm worst-case phụ thuộc bản triển khai/giả thiết. Không tự gán một cận tất định kiểu GK cho t-digest.
+t-digest clusters centroids representing groups of values, often delivering strong empirical accuracy at the tails, yet its quality and worst-case guarantees depend on implementation and input assumptions. Never attach a GK-style deterministic bound to t-digest.
 
-Khi chọn cấu trúc phải nhìn toàn bộ yêu cầu: rank-error hay value-error, muốn deterministic hay probabilistic, bao nhiêu query, thời gian ingest, memory, có merge nhiều shard, timestamp hay delete không. **Tên thuật toán** không thay thế thông số sai số và chứng minh.
+When choosing a structure, evaluate all requirements: rank-error vs. value-error, deterministic vs. probabilistic, query count, ingest throughput, memory, multi-shard merging, timestamps, and deletions. **Algorithm names** never substitute for error specifications and proofs.
 
-## 17. Ví dụ 10 quan sát đã chạy Java
+## 17. Java Run Example with 10 Observations
 
-Luồng đầu vào:
+Input stream:
 
 ~~~text
 7,1,9,3,5,2,8,4,6,0.
 ~~~
 
-Sort làm oracle:
+Sorted for oracle:
 
 ~~~text
 0,1,2,3,4,5,6,7,8,9.
 ~~~
 
-Chọn ε=0,10, reservoir capacity=4, seed=494. Chương trình đo GK giữ 6 entry, reservoir giữ 4 mẫu.
+Choose ε=0.10, reservoir capacity=4, seed=494. The program records GK holding 6 entries and reservoir holding 4 samples.
 
 | q | Target rank | Exact | GK-style | Reservoir |
 | ---: | ---: | ---: | ---: | ---: |
-| 0,25 | 3 | 2 | 3 | 5 |
-| 0,50 | 5 | 4 | 5 | 6 |
-| 0,75 | 8 | 7 | 7 | 7 |
+| 0.25 | 3 | 2 | 3 | 5 |
+| 0.50 | 5 | 4 | 5 | 6 |
+| 0.75 | 8 | 7 | 7 | 7 |
 
-Vì εn=1, GK trả 3 ở q25 (rank4 so với target3) và trả 5 ở q50 (rank6 so với target5) đều **đạt sai số rank**. Không gọi đó là lỗi chỉ vì giá trị không bằng exact.
+Because εn=1, GK returning 3 at q25 (rank 4 vs. target 3) and 5 at q50 (rank 6 vs. target 5) both **pass the rank-error contract**. Never flag them as errors merely for differing from exact values.
 
-Reservoir q25 trả 5 (rank6) lệch ba vị trí; k=4 không có bảo đảm tất định ±1 rank. Đây là một ví dụ tốt về khác biệt giữa hai loại hợp đồng.
+Reservoir q25 returns 5 (rank 6), three positions off; k=4 carries no deterministic ±1 rank guarantee. This nicely contrasts the two contracts.
 
-## 18. Cài oracle đúng cho giá trị trùng
+## 18. Building an Oracle That Handles Duplicates Properly
 
-Bộ test của bài giữ một List<Long> đầy đủ **chỉ trong kiểm thử**, không phải trong sketch chính. Với câu trả `answer`, oracle tính:
+The lesson's test suite keeps a full `List<Long>` **for testing only**, never in the main sketch. Given returned `answer`, the oracle computes:
 
 ~~~text
 less=count(x<answer).
@@ -310,19 +310,19 @@ actual rank interval=[less+1,leq].
 target=max(1,ceil(q*n)).
 budget=ceil(epsilon*n).
 
-PASS nếu hai khoảng:
-[less+1,leq] và
+PASS if the two intervals:
+[less+1,leq] and
 [target-budget,target+budget]
-có giao nhau.
+intersect.
 ~~~
 
-Đồng thời kiểm tra answer là một giá trị có thật trong input và các entry GK có `g>0`, `delta>=0`, thứ tự v không giảm và sum(g)=n.
+It also verifies `answer` actually appeared in the input and GK entries satisfy `g>0`, `delta>=0`, non-decreasing v order, and `sum(g)=n`.
 
-Nếu test chỉ so `answer==exactQuantile`, nó đã vô tình biến bài approximate thành exact. Nếu chỉ so count(x≤answer), nó không xử lý trường hợp nhiều giá trị trùng.
+A test checking only `answer==exactQuantile` accidentally turns an approximate problem into an exact one. Checking only `count(x≤answer)` breaks when duplicates exist.
 
-## 19. Kiểm thử vét cạn 9.841 luồng
+## 19. Exhaustive Testing of 9,841 Streams
 
-Chương trình sinh mọi dãy từ bảng giá trị {-1,0,1}, độ dài L từ 0 tới 8. Tổng:
+The program generates every sequence over `{-1,0,1}` of lengths L from 0 to 8. Total:
 
 ~~~text
 sum_(L=0)^8 3^L
@@ -330,29 +330,29 @@ sum_(L=0)^8 3^L
     = 9841.
 ~~~
 
-Mỗi luồng được thử với **bốn mức ε**: 0,05; 0,10; 0,20; 0,35. Với luồng không rỗng, test hỏi từng rank trong 1..n cùng q=0,0,01,0,25,0,5,0,75,0,99,1. Mọi lần add đều kiểm tra bất biến entry.
+Each stream is tested at **four ε levels**: 0.05, 0.10, 0.20, 0.35. For non-empty streams, tests query every rank in 1..n plus q=0, 0.01, 0.25, 0.5, 0.75, 0.99, 1. Entry invariants are verified on every `add`.
 
-Dữ liệu bao phủ các trường hợp lặp giá trị, tăng/giảm, đảo thứ tự, all-equal, gần minimum/maximum, và luồng rỗng. Kết quả đã quan sát trong Java: **9.841 luồng PASS** ở các mức ε được kiểm tra.
+Data covers duplicates, ascending/descending, reversed orders, all-equal, near min/max, and empty streams. Observed Java result: **9,841 streams PASS** across all tested ε levels.
 
-## 20. Kiểm thử ngẫu nhiên và stress 10.000 quan sát
+## 20. Random Tests and 10,000-Observation Stress Cases
 
-Bộ thứ hai dùng `Random(4942026L)` để sinh **1.000 luồng** dài 0..160, luân phiên các mẫu giá trị:
+A second suite uses `Random(4942026L)` to generate **1,000 streams** of length 0..160, cycling across patterns:
 
-- Tăng dần.
-- Giảm dần.
-- Nhiều phần tử trùng trong miền rất nhỏ.
-- Số nguyên long ngẫu nhiên.
-- Số nguyên rải trong miền vừa.
+- Ascending.
+- Descending.
+- Heavy duplicates in a tiny domain.
+- Random `long` integers.
+- Moderate-range integers.
 
-Mỗi luồng được so với oracle rank-window. Kết quả: **1.000 PASS**.
+Every stream is verified against the rank-window oracle. Result: **1,000 PASS**.
 
-Hai luồng 10.000 quan sát gồm 0..9999 tăng dần và một giá trị 7 lặp 10.000 lần. Với ε=0,01, mỗi summary giữ **69 entry** trong lần chạy. Trên luồng tăng, test hỏi 101 giá trị q=0,0,01,...,1 và xác minh rank window; trên luồng hằng, q50 phải trả 7.
+Two 10,000-observation streams test ascending 0..9999 and constant 7 repeated 10,000 times. With ε=0.01, each summary retains **69 entries** in the run. On the ascending stream, 101 quantiles q=0, 0.01, ..., 1 are queried and verified within the rank window; on the constant stream, q50 must return 7.
 
-Các kết quả PASS là **thực nghiệm đã chạy**, không thay thế chứng minh bộ nhớ/khả năng merge worst-case.
+These `PASS` results are **observed empirical runs**, not a substitute for proofs of worst-case memory or mergeability.
 
-## 21. Sai số, bytes và chọn epsilon thực tế
+## 21. Error, Bytes, and Picking Practical Epsilon
 
-Nếu có 5.000.000 quan sát và chấp nhận rank-error tối đa 5.000, cần ε≤0,001. Nếu chấp nhận tối đa 500, cần ε≤0,0001.
+With 5,000,000 observations and max tolerable rank error 5,000, choose ε≤0.001. With max 500, choose ε≤0.0001.
 
 ~~~text
 epsilon = rank_budget / expected_N.
@@ -360,31 +360,31 @@ epsilon = rank_budget / expected_N.
 500 / 5000000 = 0.0001.
 ~~~
 
-Cần chọn thêm δ khi phương pháp random. Sau đó đo memory trong **bytes thực**, CPU cho mỗi add và thời gian query. Một summary giữ 100 entry Java không chỉ dùng 100×8 bytes vì còn metadata và overhead cấp phát.
+Also choose δ when using randomized methods. Then measure memory in **actual bytes**, per-add CPU, and query latency. A summary holding 100 Java entries uses more than 100×8 bytes due to metadata and allocation overhead.
 
-Nếu dùng p99 cho SLA, cần xem **chênh lệch giá trị** khi dịch 500 hoặc 5.000 rank trong vùng đuôi, không chỉ nhìn con số ε.
+When using p99 for SLAs, inspect the **value spread** across a 500- or 5,000-rank shift in the tail region, not just the raw ε number.
 
-## 22. Cửa sổ trượt, dữ liệu có trọng số và gộp sketch
+## 22. Sliding Windows, Weighted Data, and Merging Sketches
 
-Các lớp trong demo là **insert-only**. Chúng không có `delete`, `update`, timestamps, sliding-window query hay `merge`.
+The demo classes are **insert-only**. They have no `delete`, `update`, timestamps, sliding-window queries, or `merge`.
 
-Đối với p99 trong 10 phút gần nhất, reservoir toàn bộ lịch sử là sai mô hình vì mẫu không ưu tiên dữ liệu mới. Với GK, không thể ghép hai danh sách entry đã nén bằng concat/sort và cho rằng invariant còn giữ; cần thuật toán merge đã được chứng minh.
+For p99 over the last 10 minutes, a full-history reservoir is the wrong model because it does not prioritize recent data. For GK, you cannot concatenate and sort two compressed entry lists and assume invariants survive; a proved merge algorithm is required.
 
-Với weighted quantile, mỗi quan sát có trọng số w, rank phải tính theo **tổng trọng số** thay vì số phần tử. Mã nhận `long value` với mỗi quan sát trọng số 1 nên không giải quyết bài weighted.
+For weighted quantiles where each observation carries weight w, ranks must be defined by **cumulative weight** instead of element count. The code accepts `long value` with unit weight 1 per observation and does not solve weighted quantiles.
 
-Công nghệ nên chọn theo luồng thật: chỉ thêm, cửa sổ trượt, xóa/sửa, hay dữ liệu đến phân tán nhiều máy.
+Choose technology matching the real stream: append-only, sliding window, deletions/updates, or distributed multi-machine streams.
 
-## 23. Trường hợp biên và số học
+## 23. Edge Cases and Arithmetic
 
-GK và Reservoir yêu cầu epsilon/capacity hợp lệ. GK từ chối epsilon≤0, epsilon≥0,5 hoặc NaN/Infinity; reservoir từ chối k≤0. Query q phải hữu hạn và thuộc [0,1]. Input rỗng không thể trả quantile.
+GK and Reservoir validate epsilon/capacity. GK rejects `epsilon≤0`, `epsilon≥0.5`, and `NaN`/`Infinity`; reservoir rejects `k≤0`. Query q must be finite in `[0,1]`. Empty input cannot answer quantiles.
 
-Giá trị long âm/dương và cực trị 64-bit đều được so trực tiếp, không dùng cách so kiểu `a-b` có thể overflow. Bộ đếm n là long; code từ chối tăng khi đã đạt Long.MAX_VALUE.
+Positive/negative `long`s and 64-bit extremes are compared directly, avoiding `a-b` subtraction which can overflow. Counter n is `long`; the code refuses incrementing past `Long.MAX_VALUE`.
 
-Khi n lớn vượt vùng 2^53, việc nhân q*n trong double có thể mất hạng đơn vị; nếu cần production cho stream cực lớn, cần kiểm soát chính xác hơn phép tính rank, không mặc định demo Java đủ an toàn cho mọi n long. Khi dữ liệu double có NaN, cũng cần quy ước so sánh rõ ràng; demo dùng long để tránh tình huống này.
+When n exceeds 2^53, computing `q*n` in `double` can lose low-order unit ranks; production code for colossal streams must guard rank arithmetic accurately rather than assuming the Java demo handles arbitrary `long` n safely. For `double` data with `NaN`, explicit ordering conventions are also needed; the demo uses `long` to avoid this.
 
-## 24. Java 17+ hoàn chỉnh
+## 24. Complete Java 17+
 
-Lưu mã sau thành **StreamingOrderStatistics.java**. `GK.add` chèn và nén entry; `GK.quantile` trả phân vị gần đúng; `Reservoir.add` lấy mẫu một lượt; `Reservoir.sampleQuantile` copy-sort mẫu. `exactQuantile` và `assertRankWindow` là oracle kiểm thử độc lập, **không nằm trong hoạt động chính của sketch**.
+Save as **StreamingOrderStatistics.java**. `GK.add` inserts and compresses entries; `GK.quantile` returns approximate quantiles; `Reservoir.add` samples in one pass; `Reservoir.sampleQuantile` copy-sorts the sample. `exactQuantile` and `assertRankWindow` form the independent test oracle, **never part of sketch execution**.
 
 ~~~java
 import java.util.*;
@@ -711,16 +711,17 @@ public final class StreamingOrderStatistics {
         }
         verify();
     }
+}
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac StreamingOrderStatistics.java
 java StreamingOrderStatistics
 ~~~
 
-**Stdout đã được quan sát trong lần chạy thực tế:**
+**Observed stdout from an actual run:**
 
 ~~~text
 n=10, GK tuples=6, reservoir samples=4
@@ -734,73 +735,73 @@ Constant n=10000 GK tuples: 69
 Rank windows, reservoir and bad inputs: PASS
 ~~~
 
-Các dòng PASS được in khi các kiểm thử tương ứng hoàn thành. `Random` với seed cố định giúp tái lập dữ liệu test và reservoir sample; thay seed có thể làm output reservoir đổi nhưng không thay đổi lý thuyết lấy mẫu.
+The `PASS` lines print once the respective checks succeed. `Random` with a fixed seed makes test data and reservoir samples reproducible; changing the seed changes reservoir output without altering sampling theory.
 
-## 25. Lỗi thường gặp
+## 25. Common Mistakes
 
-1. Đánh đồng rank-error với value-error.
-2. Không nêu quy ước quantile nearest-rank hoặc nội suy median.
-3. Dùng exact equality để kiểm thử một thuật toán approximate.
-4. Không xét khoảng rank [L,U] khi dữ liệu có trùng.
-5. Tuyên bố một reservoir có sai số rank **tất định**.
-6. Không xác định δ khi nói bảo đảm xác suất.
-7. Cho rằng seed cố định chứng minh tính đúng của randomized sketch.
-8. Dùng k rất nhỏ để ước lượng p99 mà không xét xác suất bỏ sót đuôi.
-9. Sort mẫu ở mỗi cập nhật thay vì khi query.
-10. Dùng `nextInt((int)n)` trên luồng n lớn.
-11. Dùng reservoir toàn lịch sử thay cho sketch sliding window.
-12. Gán cận bộ nhớ GK chuẩn cho code demo không có đầy đủ compression policy.
-13. Bỏ entry trong GK mà không cộng g sang entry kế.
-14. Quên giữ đầu/cuối rồi vẫn tuyên bố min/max exact.
-15. Nhầm binary search O(log s) thành toàn bộ insert O(log s).
-16. Bỏ chi phí object overhead khi báo memory bytes.
-17. Quên kiểm tra q=0/q=1 và dữ liệu rỗng.
-18. Chỉ test random không trùng, bỏ all-equal và thứ tự tăng/giảm.
-19. Gộp hai summary GK bằng nối entry mà chưa có chứng minh.
-20. Áp insert-only sketch vào luồng có delete/update.
-21. Bỏ dữ liệu cực trị Long.MIN_VALUE/Long.MAX_VALUE trong test.
-22. Dùng phép trừ a-b để so long, có thể overflow.
-23. Không nói rõ rank target và ngân sách epsilon*n khi báo lỗi.
-24. Quên chọn epsilon theo số hạng sai lệch ứng dụng chấp nhận.
-25. Đồng nhất tuple count với số byte RAM thật.
-26. Gán bảo đảm tail-value cho một sketch chỉ có rank guarantee.
-27. Dùng weighted data với API chỉ hỗ trợ các điểm trọng số 1.
-28. Cho rằng t-digest luôn có bảo đảm tất định kiểu GK.
-29. Trộn bản kiểm thử exact giữ tất cả dữ liệu với sketch production ít bộ nhớ.
-30. Không đo throughput ingest và latency query khi tăng số entry.
+1. Equating rank error with value error.
+2. Failing to state nearest-rank vs. interpolated median conventions.
+3. Using exact equality to test an approximate algorithm.
+4. Ignoring rank intervals `[L,U]` when data has duplicates.
+5. Claiming a reservoir has a **deterministic** rank error.
+6. Omitting δ when stating probabilistic guarantees.
+7. Thinking a fixed seed proves correctness of a randomized sketch.
+8. Using tiny k to estimate p99 without checking tail-miss probability.
+9. Sorting the sample on every update instead of on query.
+10. Calling `nextInt((int)n)` on large-n streams.
+11. Using a full-history reservoir instead of a sliding-window sketch.
+12. Attributing the standard GK memory bound to demo code lacking the full compression policy.
+13. Dropping a GK entry without adding g to the next entry.
+14. Forgetting to pin first/last entries while still claiming exact min/max.
+15. Confusing O(log s) binary search with O(log s) total insert.
+16. Ignoring object overhead when reporting memory bytes.
+17. Skipping q=0 / q=1 and empty-data checks.
+18. Testing only distinct random data, skipping all-equal and sorted/reversed orders.
+19. Merging two GK summaries by concatenating entries without proof.
+20. Applying an insert-only sketch to streams with deletes/updates.
+21. Omitting `Long.MIN_VALUE`/`Long.MAX_VALUE` extremes in tests.
+22. Using `a-b` subtraction to compare `long`s, risking overflow.
+23. Not stating target rank and `epsilon*n` budget when reporting error.
+24. Forgetting to choose `epsilon` based on application-tolerable deviation.
+25. Equating tuple count with actual RAM bytes.
+26. Claiming tail-value guarantees for a rank-only sketch.
+27. Feeding weighted data into a unit-weight API.
+28. Assuming t-digest always carries GK-style deterministic guarantees.
+29. Mixing an all-retaining exact test harness with low-memory production sketches.
+30. Failing to measure ingest throughput and query latency as entry count grows.
 
-## 26. Bài tập tự luyện
+## 26. Practice Exercises
 
-**Bài 1:** Với dãy 0..9, tính p25/p50/p75 exact theo nearest-rank, đối chiếu GK và reservoir trong stdout.
+**Exercise 1:** On `0..9`, compute exact p25/p50/p75 using nearest-rank, and compare with GK and reservoir in stdout.
 
-**Bài 2:** Cho [1,2,2,2,2,8,10], tính L(2), U(2), giải thích vì sao 2 exact tại target rank4.
+**Exercise 2:** Given `[1,2,2,2,2,8,10]`, compute L(2), U(2), and explain why 2 is exact at target rank 4.
 
-**Bài 3:** Tạo một dãy có outlier 10^12, chứng minh một rank sai lệch có thể gây sai số giá trị rất lớn.
+**Exercise 3:** Construct a sequence with an outlier `10^12` and show a single-rank shift can cause huge value error.
 
-**Bài 4:** Chứng minh reservoir có xác suất giữ mỗi vị trí k/n bằng quy nạp.
+**Exercise 4:** Prove reservoir retains each position with probability k/n by induction.
 
-**Bài 5:** Với n=10.000, δ=0,01, η=0,1, dùng union bound ở mục 9 tìm k đủ lớn và nhận xét tính bảo thủ.
+**Exercise 5:** With n=10,000, δ=0.01, η=0.1, use the union bound in Section 9 to find a sufficient k and comment on its conservatism.
 
-**Bài 6:** Với n=5 triệu, muốn rank-error tối đa 500, chọn epsilon.
+**Exercise 6:** With n=5 million and max tolerable rank error 500, choose `epsilon`.
 
-**Bài 7:** Theo dõi (v,g,delta) của GK khi thêm 10 giá trị, chỉ thực hiện merge khi g_i+g_next+delta_next≤floor(2εn).
+**Exercise 7:** Trace GK's `(v,g,delta)` while adding 10 values, merging only when `g_i+g_next+delta_next≤floor(2εn)`.
 
-**Bài 8:** Giải thích vì sao query GK trả entry trước khi r_max(current)>r+εn.
+**Exercise 8:** Explain why GK queries return the previous entry when `r_max(current)>r+εn`.
 
-**Bài 9:** So chi phí GK ArrayList và reservoir khi tăng throughput và số lượng quantile query.
+**Exercise 9:** Compare `ArrayList`-based GK vs. reservoir as ingest throughput and quantile query frequency grow.
 
-**Bài 10:** Tự tạo oracle rank-window có xử lý trùng và thử mọi luồng dài tới 8 trên {-1,0,1}.
+**Exercise 10:** Build a duplicate-aware rank-window oracle and test all streams up to length 8 over `{-1,0,1}`.
 
-**Bài 11:** Chạy thử ε=0,10;0,05;0,01 trên luồng tăng, giảm và trùng; đo tuple count, CPU và rank error.
+**Exercise 11:** Run ε=0.10, 0.05, 0.01 on ascending, descending, and duplicate streams; measure tuple counts, CPU, and rank error.
 
-**Bài 12:** So phân vị p99 trên reservoir k=10,100,1000 và các seed khác nhau để thấy tail sensitivity.
+**Exercise 12:** Compare p99 on reservoir k=10, 100, 1000 across different seeds to observe tail sensitivity.
 
-**Bài 13:** Nêu kế hoạch hỗ trợ p95 của cửa sổ trượt 1 giờ mà không dùng sketch trên toàn lịch sử.
+**Exercise 13:** Outline a plan for p95 over a 1-hour sliding window without running a full-history sketch.
 
-**Bài 14:** Phân biệt khi nào chọn GK, KLL, t-digest hoặc giữ toàn bộ dữ liệu.
+**Exercise 14:** Distinguish when to pick GK, KLL, t-digest, or retaining the full dataset.
 
-## 27. Kết luận và checklist
+## 27. Conclusion and Checklist
 
-Trước khi chọn tóm tắt phân vị trên luồng, hãy xác định: **quy ước quantile**, sai số theo **rank hay giá trị**, độ tin cậy **ε/δ**, bộ nhớ theo **bytes thực**, tốc độ cập nhật/truy vấn, yêu cầu **sliding window** hoặc distributed merge, và cách kiểm thử trên dữ liệu có trùng/outlier.
+Before picking a streaming quantile summary, specify: **quantile convention**, **rank vs. value error**, **ε/δ confidence**, memory in **real bytes**, update/query speed, **sliding-window** or distributed merge needs, and testing on duplicates/outliers.
 
-GK-style dùng entry `(v,g,delta)` và nén để giảm lượng dữ liệu phải nhớ, trong khi reservoir giữ k mẫu đều theo vị trí với bảo đảm xác suất; cả hai đều có thể trả giá trị **không trùng exact** mà vẫn phù hợp hợp đồng gần đúng. Muốn đưa vào production, chọn đúng sketch có chứng minh/đặc tính được yêu cầu và đo memory–accuracy–CPU trên workload thật thay vì chỉ nhìn một số tuple của demo.
+GK-style uses `(v,g,delta)` entries and compression to shrink retained data, while reservoir keeps k uniform position samples with probabilistic guarantees; both can return values **differing from exact** while satisfying the approximation contract. Before shipping to production, pick a sketch with the exact required proofs/properties and benchmark memory–accuracy–CPU on real workloads rather than judging solely by a demo's tuple count.

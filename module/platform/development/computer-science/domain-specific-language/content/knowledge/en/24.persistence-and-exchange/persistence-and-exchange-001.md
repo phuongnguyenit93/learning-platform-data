@@ -1,10 +1,10 @@
-# Định dạng văn bản
+# Text Formats
 
-## 1. Định dạng văn bản là gì?
+## 1. What is a text format?
 
-Trong hệ thống lưu trữ và trao đổi dữ liệu, **định dạng văn bản (text format)** quy định cách biểu diễn thông tin thành một chuỗi ký tự để con người có thể đọc, chỉnh sửa hoặc công cụ có thể phân tích. Một file văn bản có thể chứa văn xuôi, cấu hình, dữ liệu có cấu trúc, mã nguồn, log hoặc thông điệp trao đổi giữa các dịch vụ.
+In data storage and exchange systems, a **text format** defines how information is represented as a sequence of characters so that humans can read and edit it or tools can parse it. A text file may contain prose, configuration, structured data, source code, logs, or messages exchanged between services.
 
-Ví dụ, cùng một thông tin về khách hàng có thể được biểu diễn dưới dạng văn bản thuần:
+For example, the same customer information can be represented as plain text:
 
 ~~~text
 id: 42
@@ -12,7 +12,7 @@ name: An
 active: true
 ~~~
 
-hoặc JSON:
+or JSON:
 
 ~~~json
 {
@@ -22,7 +22,7 @@ hoặc JSON:
 }
 ~~~
 
-hoặc XML:
+or XML:
 
 ~~~xml
 <customer>
@@ -32,50 +32,50 @@ hoặc XML:
 </customer>
 ~~~
 
-Cả ba cách đều có thể truyền tải một số thông tin giống nhau, nhưng cấu trúc, quy tắc kiểu dữ liệu, khả năng mở rộng và cách xử lý khác nhau.
+All three approaches can convey the same information, but their structure, data type rules, extensibility, and processing differ.
 
-Một định dạng văn bản không chỉ là phần mở rộng file. Nó bao gồm ít nhất:
+A text format is more than just a file extension. It includes at least:
 
-- Bộ ký tự và cách mã hóa byte thành ký tự.
-- Quy tắc cú pháp và cấu trúc.
-- Cách biểu diễn chuỗi, số, Boolean, null và dữ liệu nhị phân.
-- Quy tắc escape và dấu phân cách.
-- Cách biểu diễn trường tùy chọn, giá trị mặc định và thứ tự.
-- Quy tắc kiểm tra hợp lệ hoặc schema.
-- Quy ước tương thích giữa các phiên bản.
+- Character set and how bytes are encoded into characters.
+- Syntax and structural rules.
+- How strings, numbers, Booleans, null, and binary data are represented.
+- Escaping and delimiter rules.
+- How optional fields, default values, and ordering are represented.
+- Validation or schema rules.
+- Compatibility conventions across versions.
 
-Trong DSL, định dạng văn bản có thể là cú pháp nguồn, file cấu hình, file schema, tài liệu mô tả, log hoặc giao thức trao đổi. Việc chọn định dạng phù hợp ảnh hưởng trực tiếp đến khả năng đọc, tích hợp, kiểm thử và duy trì dữ liệu.
+In a DSL, a text format may be the source syntax, configuration files, schema files, documentation, logs, or an interchange protocol. Choosing the right format directly affects readability, integration, testing, and data maintainability.
 
-## 2. Văn bản thuần và văn bản có cấu trúc
+## 2. Plain text and structured text
 
-### 2.1 Văn bản thuần (plain text)
+### 2.1 Plain text
 
-Plain text là chuỗi ký tự không yêu cầu một cấu trúc dữ liệu phức tạp được nhúng sẵn. Ví dụ:
+Plain text is a sequence of characters that does not require a complex built-in data structure. For example:
 
 ~~~text
 The service started successfully.
 Retry count: 3
 ~~~
 
-Ưu điểm:
+Advantages:
 
-- Dễ đọc bằng editor cơ bản.
-- Dễ tìm kiếm bằng công cụ dòng lệnh.
-- Ít phụ thuộc vào phần mềm chuyên dụng.
-- Thuận tiện cho log, tài liệu và ghi chú.
+- Easy to read with basic editors.
+- Easy to search with command-line tools.
+- Minimal dependency on specialized software.
+- Convenient for logs, documentation, and notes.
 
-Hạn chế:
+Limitations:
 
-- Không tự mô tả kiểu dữ liệu.
-- Không có cấu trúc trường thống nhất.
-- Công cụ cần quy ước riêng để tách và hiểu nội dung.
-- Dễ phát sinh mơ hồ nếu format phát triển tự phát.
+- Does not self-describe data types.
+- No uniform field structure.
+- Tools need custom conventions to split and interpret the content.
+- Prone to ambiguity if the format evolves ad hoc.
 
-### 2.2 Văn bản có cấu trúc (structured text)
+### 2.2 Structured text
 
-Structured text sử dụng quy tắc cú pháp để biểu diễn dữ liệu thành các trường, mảng, object, phần tử hoặc quan hệ.
+Structured text uses syntax rules to represent data as fields, arrays, objects, elements, or relationships.
 
-Ví dụ:
+For example:
 
 ~~~json
 {
@@ -85,33 +85,33 @@ Ví dụ:
 }
 ~~~
 
-Parser có thể tạo cấu trúc dữ liệu tương ứng thay vì phải tự tách từng dòng.
+A parser can construct the corresponding data structure instead of manually splitting each line.
 
-Structured text phù hợp với:
+Structured text is well suited for:
 
-- File cấu hình.
-- API request và response.
-- Schema và metadata.
-- Dữ liệu trao đổi giữa dịch vụ.
-- AST hoặc biểu diễn trung gian.
-- Tệp mô tả workflow và policy.
+- Configuration files.
+- API requests and responses.
+- Schemas and metadata.
+- Data exchanged between services.
+- ASTs or intermediate representations.
+- Files describing workflows and policies.
 
-### 2.3 Format không đồng nghĩa với semantics
+### 2.3 Format does not equal semantics
 
-JSON có thể biểu diễn một object nhưng không tự định nghĩa ý nghĩa nghiệp vụ của trường retryCount. Schema hoặc tài liệu API cần quy định trường đó có nghĩa gì, kiểu nào được chấp nhận và giá trị hợp lệ nằm trong khoảng nào.
+JSON can represent an object, but it does not inherently define the business meaning of the `retryCount` field. A schema or API documentation must specify what that field means, which types are accepted, and what range of values is valid.
 
-Tương tự, parser có thể xác nhận XML đúng cú pháp nhưng không chứng minh nội dung đáp ứng quy tắc miền. Cần phân biệt:
+Similarly, a parser can confirm that XML is syntactically valid, but it cannot prove that the content satisfies domain rules. It is necessary to distinguish:
 
-1. Byte hợp lệ theo encoding.
-2. Văn bản hợp lệ theo cú pháp format.
-3. Cấu trúc hợp lệ theo schema.
-4. Dữ liệu hợp lệ theo quy tắc ngữ nghĩa và nghiệp vụ.
+1. Valid bytes according to the encoding.
+2. Valid text according to the format syntax.
+3. Valid structure according to the schema.
+4. Valid data according to semantic and business rules.
 
-Một bước thành công không tự động chứng minh các bước sau cũng thành công.
+Succeeding at one step does not automatically prove that subsequent steps also succeed.
 
-## 3. Từ byte đến ký tự
+## 3. From bytes to characters
 
-File được lưu thành byte. Để đọc đúng, chương trình phải biết cách giải mã byte thành ký tự.
+Files are stored as bytes. To read them correctly, a program must know how to decode bytes into characters.
 
 ~~~text
 File bytes
@@ -129,103 +129,103 @@ Tokenizer / Parser
 Structured data
 ~~~
 
-Nếu encoding bị hiểu sai, nội dung có thể xuất hiện ký tự lỗi dù byte vẫn được đọc thành công.
+If the encoding is misinterpreted, the content may exhibit corrupted characters even though the bytes were read successfully.
 
-### 3.1 Character set và encoding
+### 3.1 Character set and encoding
 
-Unicode định nghĩa các code point cho ký tự. Encoding quy định cách biểu diễn các code point đó thành byte.
+Unicode defines code points for characters. An encoding specifies how those code points are represented as bytes.
 
-Các encoding thường gặp:
+Common encodings:
 
 - UTF-8.
 - UTF-16.
 - UTF-32.
-- Một số encoding cũ như Windows-1252 hoặc Shift_JIS.
+- Some legacy encodings such as Windows-1252 or Shift_JIS.
 
-UTF-8 là lựa chọn phổ biến cho file văn bản trao đổi vì hỗ trợ toàn bộ Unicode và tương thích tốt với nhiều hệ thống.
+UTF-8 is a popular choice for text exchange files because it supports all of Unicode and is widely compatible across systems.
 
 ### 3.2 UTF-8
 
-UTF-8 dùng từ một đến bốn byte cho mỗi Unicode code point. Các ký tự ASCII dùng cùng byte value như ASCII, giúp tương thích với nhiều công cụ cũ.
+UTF-8 uses one to four bytes per Unicode code point. ASCII characters use the same byte values as ASCII, providing compatibility with many legacy tools.
 
-Ví dụ, chuỗi:
+For example, the string:
 
 ~~~text
 Hello
 ~~~
 
-có thể được mã hóa bằng các byte ASCII tương ứng. Ký tự tiếng Việt có dấu cần nhiều byte hơn một ký tự ASCII.
+can be encoded using the corresponding ASCII bytes. Vietnamese characters with diacritics require more bytes than an ASCII character.
 
-Không được giả định một ký tự luôn bằng một byte. Điều này ảnh hưởng đến:
+One must never assume that one character always equals one byte. This affects:
 
-- Tính toán offset.
-- Cắt chuỗi.
-- Đếm độ dài.
-- Định vị lỗi parser.
-- Giới hạn kích thước trường.
+- Offset calculation.
+- String slicing.
+- Length counting.
+- Parser error positioning.
+- Field size limits.
 
 ### 3.3 UTF-8 BOM
 
-Một số file bắt đầu bằng UTF-8 Byte Order Mark (BOM), là chuỗi byte đặc biệt biểu thị encoding. UTF-8 không cần BOM để xác định byte order, nhưng một số phần mềm vẫn thêm BOM.
+Some files begin with a UTF-8 Byte Order Mark (BOM), a special byte sequence indicating the encoding. UTF-8 does not need a BOM to determine byte order, yet some software still adds a BOM.
 
-Khi trao đổi file, cần thống nhất:
+When exchanging files, it is necessary to agree on:
 
-- Có chấp nhận BOM không?
-- Parser có loại bỏ BOM ở đầu file không?
-- Writer có tạo BOM không?
-- BOM có bị coi nhầm là ký tự đầu tiên của nội dung không?
+- Whether a BOM is accepted.
+- Whether the parser strips the BOM at the start of a file.
+- Whether the writer emits a BOM.
+- Whether the BOM might be mistaken for the first character of the content.
 
-Không nên xóa mọi ký tự zero-width hoặc ký tự đặc biệt trong file một cách tùy tiện. Chỉ xử lý BOM theo đúng encoding và vị trí được định nghĩa.
+One should not arbitrarily strip all zero-width or special characters from a file. Only handle the BOM according to the defined encoding and position.
 
 ### 3.4 Unicode normalization
 
-Một ký tự có thể có nhiều biểu diễn code point tương đương về hình thức. Ví dụ, chữ có dấu có thể là một code point dựng sẵn hoặc chữ cái kết hợp với dấu.
+A character may have multiple visually equivalent code point representations. For example, an accented letter may be a precomposed code point or a base letter combined with a diacritic mark.
 
-Unicode normalization cung cấp các dạng như NFC và NFD. Nếu hệ thống so sánh tên, khóa hoặc identifier, cần quy định có chuẩn hóa hay không.
+Unicode normalization provides forms such as NFC and NFD. If a system compares names, keys, or identifiers, it must specify whether normalization is performed.
 
-Không nên tự chuẩn hóa mọi nội dung văn bản khi lưu nếu việc giữ nguyên byte hoặc cách viết gốc là yêu cầu. Đối với identifier, có thể chuẩn hóa trong một bước rõ ràng và giữ source spelling riêng.
+One should not automatically normalize all text content upon saving if preserving the original bytes or spelling is required. For identifiers, normalization can be performed in an explicit step while keeping the source spelling separately.
 
-## 4. Dòng, dấu kết thúc dòng và khoảng trắng
+## 4. Lines, line endings, and whitespace
 
-Các hệ điều hành và công cụ có thể dùng quy ước kết thúc dòng khác nhau:
+Operating systems and tools may use different line-ending conventions:
 
-- LF: line feed, thường gặp trên Unix-like.
-- CRLF: carriage return + line feed, thường gặp trên Windows.
-- CR: quy ước cũ trên một số hệ thống.
+- LF: line feed, common on Unix-like systems.
+- CRLF: carriage return + line feed, common on Windows.
+- CR: an older convention on some systems.
 
-Một file có thể bị thay đổi hàng loạt chỉ vì công cụ chuyển line ending. Điều này tạo diff lớn dù nội dung logic không đổi.
+A file can undergo wholesale changes just because a tool converts line endings. This produces large diffs even though the logical content has not changed.
 
-### 4.1 Chính sách line ending
+### 4.1 Line ending policy
 
-Project nên quy định line ending và dùng editor hoặc repository attributes để giữ nhất quán. Parser thường nên chấp nhận những dạng line ending được format hỗ trợ, trong khi formatter hoặc writer có thể chuẩn hóa đầu ra.
+A project should specify line endings and use editor settings or repository attributes to maintain consistency. Parsers should generally accept the line-ending forms supported by the format, while formatters or writers can normalize the output.
 
-### 4.2 Newline cuối file
+### 4.2 Trailing newline at end of file
 
-Một số công cụ mong file văn bản kết thúc bằng newline. Đây là quy ước hữu ích cho diff, shell và nhiều editor. Tuy nhiên, parser cần xác định newline cuối file là bắt buộc hay tùy chọn.
+Some tools expect text files to end with a newline. This is a useful convention for diffs, shells, and many editors. However, the parser needs to specify whether a trailing newline is required or optional.
 
-### 4.3 Tab và space
+### 4.3 Tabs and spaces
 
-Trong YAML, thụt lề bằng space có ý nghĩa cú pháp và tab không được dùng thay thế tùy tiện. Trong JSON, khoảng trắng thường không ảnh hưởng cấu trúc ngoài string. Trong CSV, khoảng trắng quanh giá trị có thể là dữ liệu thực.
+In YAML, indentation with spaces has syntactic meaning and tabs cannot be used interchangeably at will. In JSON, whitespace outside strings generally does not affect structure. In CSV, whitespace around values can be actual data.
 
-Không nên trim toàn bộ giá trị khi parse nếu format không quy định. Ví dụ, chuỗi " An " có thể khác "An".
+One should not trim all values when parsing unless the format specifies it. For example, the string `" An "` may differ from `"An"`.
 
-### 4.4 Khoảng trắng có ý nghĩa và không có ý nghĩa
+### 4.4 Significant and insignificant whitespace
 
-Parser cần phân biệt:
+The parser must distinguish:
 
-- Whitespace giữa token có thể bị bỏ qua.
-- Whitespace nằm trong string phải được giữ theo quy tắc escape.
-- Whitespace đầu/cuối của block scalar YAML có thể có ý nghĩa.
-- Whitespace trong CSV field có thể là nội dung.
-- Indentation có thể biểu diễn cấu trúc trong YAML hoặc DSL indentation-sensitive.
+- Whitespace between tokens, which can be ignored.
+- Whitespace inside strings, which must be preserved according to escaping rules.
+- Leading/trailing whitespace in YAML block scalars, which may be significant.
+- Whitespace in CSV fields, which may be part of the content.
+- Indentation, which can represent structure in YAML or indentation-sensitive DSLs.
 
-## 5. Escape và biểu diễn ký tự đặc biệt
+## 5. Escaping and representation of special characters
 
-Các định dạng văn bản cần cách biểu diễn dấu nháy, dấu phân cách, newline và ký tự điều khiển.
+Text formats need ways to represent quotes, delimiters, newlines, and control characters.
 
-### 5.1 Escape trong JSON
+### 5.1 Escaping in JSON
 
-JSON dùng dấu nháy kép cho string. Một số ký tự phải escape:
+JSON uses double quotes for strings. Certain characters must be escaped:
 
 ~~~json
 {
@@ -234,37 +234,37 @@ JSON dùng dấu nháy kép cho string. Một số ký tự phải escape:
 }
 ~~~
 
-Các escape phổ biến gồm:
+Common escapes include:
 
-- Quote: \"
-- Backslash: \\\\
-- Newline: \\n
-- Tab: \\t
-- Carriage return: \\r
-- Unicode escape: \\uXXXX
+- Quote: `\"`
+- Backslash: `\\`
+- Newline: `\n`
+- Tab: `\t`
+- Carriage return: `\r`
+- Unicode escape: `\uXXXX`
 
-JSON string không cho phép mọi ký tự điều khiển xuất hiện trực tiếp. Serializer phải escape đúng thay vì nối chuỗi thủ công.
+JSON strings do not allow all control characters to appear directly. Serializers must escape properly instead of performing manual string concatenation.
 
-### 5.2 Escape trong XML
+### 5.2 Escaping in XML
 
-Trong text node và attribute, một số ký tự có ý nghĩa đặc biệt:
+In text nodes and attributes, certain characters have special meanings:
 
-- &: &amp;
-- <: &lt;
-- >: &gt; trong những trường hợp cần thiết
-- Quote trong attribute: &quot; hoặc dạng quote phù hợp
+- `&`: `&amp;`
+- `<`: `&lt;`
+- `>`: `&gt;` in cases where needed
+- Quotes in attributes: `&quot;` or the appropriate quote form
 
-Ví dụ:
+Example:
 
 ~~~xml
 <message>R&amp;D uses &lt;DSL&gt;</message>
 ~~~
 
-Không nên escape XML bằng cách thay chuỗi thủ công ở nhiều bước vì có thể double-escape hoặc bỏ sót ngữ cảnh attribute.
+XML should not be escaped via multi-step manual string replacement because doing so can double-escape or miss attribute contexts.
 
-### 5.3 Escape trong CSV
+### 5.3 Escaping in CSV
 
-Nếu field chứa dấu phân cách, newline hoặc quote, CSV cần quy tắc quoting. Một field có dấu quote thường được đặt trong quote kép và quote nội bộ được nhân đôi.
+If a field contains a delimiter, newline, or quote, CSV requires quoting rules. A field containing quotes is typically enclosed in double quotes, with internal quotes doubled.
 
 ~~~csv
 id,description
@@ -275,26 +275,26 @@ Line two"
 
 ### 5.4 Context-specific escaping
 
-Escape phụ thuộc ngữ cảnh. Escape cho JSON không thay thế escape cho HTML, SQL, XML hoặc shell. Khi dữ liệu đi qua nhiều tầng, mỗi tầng cần serializer riêng.
+Escaping is context-dependent. Escaping for JSON does not substitute for escaping for HTML, SQL, XML, or shell. When data passes through multiple layers, each layer needs its own serializer.
 
-Ví dụ, một chuỗi JSON được nhúng trong HTML cần xử lý cả JSON serialization và quy tắc an toàn của HTML context. Không có một hàm escape chung phù hợp cho mọi nơi.
+For example, a JSON string embedded in HTML requires handling both JSON serialization and HTML context safety rules. There is no single generic escape function suitable for everywhere.
 
 ## 6. JSON
 
-JSON (JavaScript Object Notation) là định dạng văn bản có cấu trúc phổ biến cho API, cấu hình và trao đổi dữ liệu.
+JSON (JavaScript Object Notation) is a widely used structured text format for APIs, configuration, and data interchange.
 
-### 6.1 Các kiểu dữ liệu JSON
+### 6.1 JSON data types
 
-JSON có:
+JSON has:
 
 - Object.
 - Array.
 - String.
 - Number.
-- Boolean true/false.
+- Boolean `true`/`false`.
 - Null.
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -306,28 +306,28 @@ Ví dụ:
 }
 ~~~
 
-### 6.2 Ưu điểm
+### 6.2 Advantages
 
-- Cú pháp tương đối gọn.
-- Nhiều ngôn ngữ có parser và serializer.
-- Phù hợp với API web.
-- Hỗ trợ object và array lồng nhau.
-- Dễ xử lý bằng công cụ phổ biến.
+- Relatively concise syntax.
+- Parsers and serializers exist in many languages.
+- Well suited for web APIs.
+- Supports nested objects and arrays.
+- Easy to process with common tools.
 
-### 6.3 Hạn chế
+### 6.3 Limitations
 
-- Không có comment trong chuẩn JSON.
-- Không có kiểu ngày giờ riêng.
-- Không có cú pháp binary riêng.
-- Number không mang đơn vị hoặc kiểu số chính xác theo nghiệp vụ.
-- Schema và validation cần một cơ chế bổ sung.
-- Duplicate object keys có thể được xử lý khác nhau giữa parser.
+- No comments in standard JSON.
+- No dedicated date/time type.
+- No dedicated binary syntax.
+- Numbers do not carry units or exact business numeric types.
+- Schemas and validation require an additional mechanism.
+- Duplicate object keys may be handled differently across parsers.
 
 ### 6.4 Duplicate keys
 
-JSON object về mặt thực tế thường được dùng như tập cặp key/value. Tuy nhiên, một số parser chấp nhận key trùng và chọn giá trị đầu hoặc cuối, trong khi parser khác có thể từ chối.
+A JSON object is practically used as a set of key/value pairs. However, some parsers accept duplicate keys and pick the first or last value, while other parsers may reject them.
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -336,11 +336,11 @@ Ví dụ:
 }
 ~~~
 
-Đây là dữ liệu nguy hiểm nếu các thành phần trong hệ thống diễn giải khác nhau. Hệ thống cần quy định từ chối duplicate keys hoặc xử lý theo một chính sách thống nhất.
+This is dangerous data if components in a system interpret it differently. The system must specify rejecting duplicate keys or handling them according to a consistent policy.
 
 ### 6.5 JSON Schema
 
-JSON Schema mô tả cấu trúc và ràng buộc của JSON:
+JSON Schema describes the structure and constraints of JSON:
 
 ~~~json
 {
@@ -355,19 +355,19 @@ JSON Schema mô tả cấu trúc và ràng buộc của JSON:
 }
 ~~~
 
-Schema có thể mô tả kiểu, trường bắt buộc, giới hạn, pattern và cấu trúc lồng nhau. Tuy nhiên, schema không tự chứng minh mọi quy tắc nghiệp vụ phức tạp.
+A schema can describe types, required fields, bounds, patterns, and nested structures. However, a schema does not by itself prove all complex business rules.
 
-### 6.6 Number và độ chính xác
+### 6.6 Numbers and precision
 
-JSON có một loại cú pháp number chung. Parser có thể ánh xạ thành integer, decimal hoặc floating point theo implementation.
+JSON has a single general number syntax. A parser may map it to integer, decimal, or floating point depending on the implementation.
 
-Với tiền tệ hoặc dữ liệu chính xác, cần xác định rõ kiểu đích và cách parse. Không nên mặc định mọi number JSON đều an toàn khi đưa vào binary floating point.
+For currency or exact data, the target type and parsing method must be clearly specified. One should not assume all JSON numbers are safe when loaded into binary floating point.
 
 ## 7. XML
 
-XML (Extensible Markup Language) biểu diễn dữ liệu theo dạng phần tử có thẻ mở/đóng, thuộc tính và nội dung.
+XML (Extensible Markup Language) represents data as elements with opening/closing tags, attributes, and content.
 
-Ví dụ:
+Example:
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -380,19 +380,19 @@ Ví dụ:
 </order>
 ~~~
 
-### 7.1 Đặc điểm
+### 7.1 Characteristics
 
-- Cấu trúc phân cấp rõ.
-- Có namespace.
-- Có attribute và element.
-- Có thể dùng DTD hoặc XML Schema.
-- Hỗ trợ nhiều hệ thống tích hợp lâu đời.
+- Clear hierarchical structure.
+- Supports namespaces.
+- Has attributes and elements.
+- Can use DTD or XML Schema.
+- Supported by many long-standing integration systems.
 
-### 7.2 Element và attribute
+### 7.2 Elements and attributes
 
-Thông tin có thể được biểu diễn bằng element hoặc attribute. Cần chọn quy ước nhất quán.
+Information can be represented as elements or attributes. A consistent convention must be chosen.
 
-Ví dụ:
+Example:
 
 ~~~xml
 <customer id="42">
@@ -400,11 +400,11 @@ Ví dụ:
 </customer>
 ~~~
 
-id là attribute; name là element. Schema và hợp đồng dữ liệu nên quy định vị trí của từng trường.
+`id` is an attribute; `name` is an element. Schemas and data contracts should specify where each field belongs.
 
-### 7.3 Namespace
+### 7.3 Namespaces
 
-Namespace giúp phân biệt các tên trùng nhau đến từ những vocabulary khác nhau:
+Namespaces help distinguish identical names coming from different vocabularies:
 
 ~~~xml
 <a:order xmlns:a="urn:example:account">
@@ -412,35 +412,35 @@ Namespace giúp phân biệt các tên trùng nhau đến từ những vocabular
 </a:order>
 ~~~
 
-Prefix a chỉ là alias trong tài liệu. Identity của tên XML phụ thuộc namespace URI và local name, không chỉ chuỗi prefix.
+The prefix `a` is only an alias within the document. The identity of an XML name depends on the namespace URI and local name, not just the prefix string.
 
-### 7.4 Well-formed và valid
+### 7.4 Well-formed and valid
 
-XML well-formed tuân theo cú pháp cơ bản: thẻ lồng đúng, attribute được quote, có một root element và các quy tắc liên quan.
+Well-formed XML follows basic syntax: properly nested tags, quoted attributes, a single root element, and related rules.
 
-XML valid là tài liệu đáp ứng DTD hoặc schema được áp dụng. Một tài liệu well-formed vẫn có thể không valid theo schema.
+Valid XML is a document that satisfies the applied DTD or schema. A well-formed document can still be invalid according to the schema.
 
 ### 7.5 XSD
 
-XML Schema Definition (XSD) mô tả element, attribute, kiểu dữ liệu, cardinality và ràng buộc. XSD hữu ích khi cần contract chặt giữa nhiều hệ thống.
+XML Schema Definition (XSD) describes elements, attributes, data types, cardinality, and constraints. XSD is useful when a strict contract between multiple systems is needed.
 
-### 7.6 Security của XML parser
+### 7.6 XML parser security
 
-Parser XML cần được cấu hình an toàn. External Entity (XXE) có thể khiến parser truy cập file nội bộ hoặc tài nguyên mạng thông qua entity reference nếu tính năng không được kiểm soát.
+XML parsers must be configured securely. External Entities (XXE) can cause a parser to access internal files or network resources via entity references if the feature is not controlled.
 
-Với dữ liệu không tin cậy:
+For untrusted data:
 
-- Tắt external general entities nếu không cần.
-- Tắt external parameter entities và external DTD loading nếu không cần.
-- Giới hạn kích thước và độ sâu tài liệu.
-- Không tải schema từ nguồn không tin cậy một cách tự động.
-- Dùng parser được cập nhật và cấu hình rõ.
+- Disable external general entities if not needed.
+- Disable external parameter entities and external DTD loading if not needed.
+- Limit document size and depth.
+- Do not automatically load schemas from untrusted sources.
+- Use an up-to-date and explicitly configured parser.
 
 ## 8. YAML
 
-YAML là định dạng dữ liệu văn bản thường dùng cho cấu hình vì cú pháp thụt lề dễ đọc.
+YAML is a text data format commonly used for configuration because of its readable indentation-based syntax.
 
-Ví dụ:
+Example:
 
 ~~~yaml
 service:
@@ -454,19 +454,19 @@ service:
     - https://backup.example.test
 ~~~
 
-### 8.1 Kiểu dữ liệu
+### 8.1 Data types
 
-YAML có thể biểu diễn scalar, sequence và mapping. Parser có thể suy luận kiểu cho số, Boolean, null và một số dạng scalar khác theo phiên bản/specification.
+YAML can represent scalars, sequences, and mappings. Parsers may infer types for numbers, Booleans, null, and certain other scalar forms depending on the version/specification.
 
-Điều này có thể tạo bất ngờ nếu người viết muốn một chuỗi nhưng parser diễn giải thành kiểu khác. Với giá trị nhạy cảm, nên dùng quote tường minh.
+This can cause surprises if the author intended a string but the parser interprets it as another type. For sensitive values, explicit quoting should be used.
 
 ### 8.2 Indentation
 
-Indentation xác định cấu trúc lồng nhau. Dùng space nhất quán; tab không phải cách thay thế hợp lệ cho indentation trong YAML.
+Indentation determines nested structure. Use spaces consistently; tabs are not a valid substitute for indentation in YAML.
 
-### 8.3 Anchors và aliases
+### 8.3 Anchors and aliases
 
-YAML hỗ trợ anchors và aliases để tái sử dụng cấu trúc:
+YAML supports anchors and aliases for reusing structures:
 
 ~~~yaml
 defaults: &defaults
@@ -478,21 +478,21 @@ serviceA:
   name: A
 ~~~
 
-Hỗ trợ merge key và một số hành vi cụ thể có thể phụ thuộc phiên bản hoặc implementation. Khi trao đổi giữa nhiều parser, nên kiểm tra mức tương thích thực tế.
+Merge key support and certain specific behaviors may depend on the version or implementation. When exchanging across multiple parsers, actual compatibility should be verified.
 
-### 8.4 YAML và an toàn deserialization
+### 8.4 YAML and deserialization safety
 
-Một số YAML library lịch sử cho phép tạo object theo tag hoặc gọi constructor đặc biệt. Khi parse file không tin cậy, cần dùng chế độ safe loading, giới hạn tag được phép và không deserialize thành class tùy ý.
+Some historical YAML libraries allow constructing objects via tags or invoking special constructors. When parsing untrusted files, safe loading mode must be used, allowed tags must be restricted, and deserializing into arbitrary classes must be avoided.
 
-### 8.5 YAML phù hợp với cấu hình
+### 8.5 YAML suitability for configuration
 
-YAML dễ đọc cho cấu hình nhiều cấp, nhưng khoảng trắng có ý nghĩa và một số quy tắc implicit typing có thể làm dữ liệu khó dự đoán. Nếu cần format đơn giản, ít bất ngờ và dễ parse thống nhất, JSON hoặc TOML có thể phù hợp hơn.
+YAML is easy to read for multi-level configurations, yet significant whitespace and certain implicit typing rules can make data hard to predict. If a simpler, less surprising format that parses consistently is needed, JSON or TOML may be more suitable.
 
 ## 9. TOML
 
-TOML (Tom's Obvious Minimal Language) hướng đến file cấu hình dễ đọc, với table và key-value rõ ràng.
+TOML (Tom's Obvious Minimal Language) aims for readable configuration files with explicit tables and key-value pairs.
 
-Ví dụ:
+Example:
 
 ~~~toml
 title = "Billing service"
@@ -512,21 +512,21 @@ name = "secondary"
 threads = 2
 ~~~
 
-### 9.1 Đặc điểm
+### 9.1 Characteristics
 
-- Key-value rõ ràng.
-- Table được khai báo bằng section.
-- Array và array of tables.
-- Có quy tắc kiểu dữ liệu cụ thể.
-- Thường phù hợp với cấu hình ứng dụng.
+- Explicit key-value pairs.
+- Tables declared with sections.
+- Arrays and arrays of tables.
+- Specific data type rules.
+- Often well suited for application configuration.
 
-### 9.2 TOML và YAML/JSON
+### 9.2 TOML vs. YAML/JSON
 
-TOML ít linh hoạt hơn YAML trong một số cấu trúc phức tạp, nhưng thường dễ đọc cho file cấu hình có schema tương đối ổn định. JSON phổ biến trong API; TOML thường được chọn cho file cấu hình do con người chỉnh sửa.
+TOML is less flexible than YAML for some complex structures, but is often easier to read for configuration files with relatively stable schemas. JSON is popular in APIs; TOML is often chosen for human-edited configuration files.
 
-## 10. CSV và dữ liệu dạng bảng
+## 10. CSV and tabular data
 
-CSV (Comma-Separated Values) biểu diễn dữ liệu theo hàng và cột:
+CSV (Comma-Separated Values) represents data in rows and columns:
 
 ~~~csv
 customer_id,name,active
@@ -534,28 +534,28 @@ customer_id,name,active
 43,Binh,false
 ~~~
 
-CSV phổ biến trong trao đổi dữ liệu bảng, spreadsheet và import/export.
+CSV is common in tabular data exchange, spreadsheets, and import/export.
 
-### 10.1 CSV không có một kiểu dữ liệu phong phú
+### 10.1 CSV lacks rich built-in data types
 
-CSV chủ yếu lưu field dưới dạng văn bản. Schema hoặc hợp đồng bên ngoài cần quy định:
+CSV primarily stores fields as text. An external schema or contract must specify:
 
-- Cột nào là integer, decimal, date hoặc Boolean.
-- Cột nào được phép trống.
+- Which columns are integer, decimal, date, or Boolean.
+- Which columns are allowed to be empty.
 - Encoding.
 - Delimiter.
 - Quote character.
-- Escape rule.
-- Header có bắt buộc không.
-- Null được biểu diễn như thế nào.
+- Escape rules.
+- Whether a header is required.
+- How null is represented.
 
 ### 10.2 Delimiter
 
-Tên CSV không bảo đảm dấu phẩy luôn là dấu phân cách. Một số hệ thống dùng semicolon hoặc tab tùy locale và convention. Format phải quy định delimiter rõ ràng.
+The name CSV does not guarantee that a comma is always the separator. Some systems use a semicolon or tab depending on locale and convention. The format must clearly specify the delimiter.
 
 ### 10.3 Quoting
 
-Field có delimiter, quote hoặc newline cần được quote đúng:
+Fields containing delimiters, quotes, or newlines must be properly quoted:
 
 ~~~csv
 id,comment
@@ -563,25 +563,25 @@ id,comment
 2,"A ""quoted"" phrase"
 ~~~
 
-Không nên parse CSV bằng cách split chuỗi theo dấu phẩy. Cách đó sai khi field chứa delimiter bên trong quote.
+One should not parse CSV by splitting strings on commas. That fails when a field contains a delimiter inside quotes.
 
-### 10.4 Null và empty string
+### 10.4 Null and empty string
 
-CSV thường không phân biệt null với empty string một cách phổ quát. Một field trống có thể có nghĩa là chuỗi rỗng, null, thiếu dữ liệu hoặc giá trị mặc định tùy hợp đồng.
+CSV generally does not distinguish null from an empty string universally. An empty field may mean an empty string, null, missing data, or a default value depending on the contract.
 
-Nếu cần phân biệt, phải định nghĩa quy ước rõ, chẳng hạn một sentinel riêng có escape phù hợp hoặc schema metadata.
+If distinction is needed, an explicit convention must be defined, such as a dedicated sentinel with proper escaping or schema metadata.
 
 ### 10.5 CSV formula injection
 
-Khi mở CSV trong spreadsheet, field bắt đầu bằng một số ký tự như dấu bằng, dấu cộng, dấu trừ hoặc dấu @ có thể bị diễn giải như công thức tùy ứng dụng.
+When opening CSV in a spreadsheet, fields starting with certain characters such as equals, plus, minus, or `@` may be interpreted as formulas depending on the application.
 
-Nếu xuất dữ liệu do người dùng kiểm soát ra CSV để mở bằng spreadsheet, cần cân nhắc cách xử lý an toàn cho các giá trị có khả năng trở thành formula. Việc thêm quote theo cú pháp CSV không phải lúc nào cũng ngăn spreadsheet diễn giải công thức.
+If exporting user-controlled data to CSV to be opened in a spreadsheet, safe handling for potential formula values must be considered. Adding CSV quotes does not always prevent spreadsheets from evaluating formulas.
 
-Chính sách cần được chọn theo ứng dụng nhận file và phải tránh làm thay đổi dữ liệu một cách âm thầm.
+The policy must be chosen based on the receiving application and must avoid silently altering data.
 
-## 11. JSON Lines và định dạng streaming
+## 11. JSON Lines and streaming formats
 
-JSON Lines (JSONL hoặc NDJSON) lưu mỗi record JSON trên một dòng:
+JSON Lines (JSONL or NDJSON) stores each JSON record on a single line:
 
 ~~~text
 {"id":1,"event":"created"}
@@ -589,26 +589,26 @@ JSON Lines (JSONL hoặc NDJSON) lưu mỗi record JSON trên một dòng:
 {"id":3,"event":"deleted"}
 ~~~
 
-### 11.1 Ưu điểm
+### 11.1 Advantages
 
-- Có thể xử lý từng record.
-- Phù hợp với log và event stream.
-- Dễ append dữ liệu.
-- Có thể xử lý file lớn mà không cần nạp toàn bộ thành một JSON array.
-- Dễ chia partition theo dòng.
+- Can be processed record by record.
+- Well suited for logs and event streams.
+- Easy to append data.
+- Can process large files without loading the entire file into a single JSON array.
+- Easy to partition by line.
 
-### 11.2 Hạn chế
+### 11.2 Limitations
 
-- Mỗi dòng cần là một JSON value hoàn chỉnh theo quy ước JSONL.
-- Một record bị lỗi có thể ảnh hưởng cách tiếp tục đọc.
-- Cần định nghĩa xử lý newline và dòng rỗng.
-- Không có cấu trúc envelope chung trừ khi schema quy định.
+- Each line must be a complete JSON value per JSONL conventions.
+- A malformed record can affect how reading continues.
+- Handling of newlines and blank lines must be defined.
+- No common envelope structure unless specified by the schema.
 
-### 11.3 Streaming parser
+### 11.3 Streaming parsers
 
-Với file lớn, parser streaming đọc từng record hoặc event thay vì tạo toàn bộ object graph trong bộ nhớ.
+For large files, a streaming parser reads record by record or event by event instead of building the entire object graph in memory.
 
-Một pipeline:
+A pipeline:
 
 ~~~text
 Input stream
@@ -626,13 +626,13 @@ Record validation
 Consumer
 ~~~
 
-Streaming phù hợp với log, dữ liệu lớn và pipeline xử lý liên tục. Cần giới hạn kích thước record, xử lý lỗi giữa stream và xác định hành vi khi kết nối bị ngắt.
+Streaming is well suited for logs, large data, and continuous processing pipelines. It is necessary to limit record sizes, handle mid-stream errors, and define behavior when a connection drops.
 
-## 12. Các định dạng văn bản khác
+## 12. Other text formats
 
 ### 12.1 INI
 
-INI thường dùng section và key-value:
+INI typically uses sections and key-value pairs:
 
 ~~~ini
 [database]
@@ -643,11 +643,11 @@ port=5432
 enabled=true
 ~~~
 
-INI đơn giản và dễ đọc nhưng có nhiều biến thể parser. Cần quy định comment, quote, duplicate key, type coercion và cách xử lý section trùng.
+INI is simple and readable but has many parser variants. Comments, quoting, duplicate keys, type coercion, and duplicate section handling must be specified.
 
 ### 12.2 Properties
 
-Java Properties thường dùng key-value:
+Java Properties typically use key-value pairs:
 
 ~~~properties
 service.name=billing
@@ -655,11 +655,11 @@ retry.count=3
 feature.enabled=true
 ~~~
 
-Định dạng này phù hợp với cấu hình đơn giản. Cần lưu ý quy tắc escape, encoding và sự khác biệt giữa các cách đọc file properties.
+This format is well suited for simple configuration. Note escaping rules, encoding, and differences between ways of reading properties files.
 
 ### 12.3 Markdown
 
-Markdown phù hợp với tài liệu, hướng dẫn và nội dung có cấu trúc nhẹ:
+Markdown is suited for documentation, guides, and lightly structured content:
 
 ~~~markdown
 # Service configuration
@@ -670,11 +670,11 @@ The service retries failed requests up to three times.
 - Enabled: true
 ~~~
 
-Markdown không phải format dữ liệu có schema chặt. Nếu cần trích xuất dữ liệu máy đọc được, nên dùng front matter hoặc file cấu hình riêng với hợp đồng rõ ràng.
+Markdown is not a strictly schema-constrained data format. If machine-readable data extraction is needed, front matter or a separate configuration file with a clear contract should be used.
 
-### 12.4 Format DSL riêng
+### 12.4 Custom DSL formats
 
-Một DSL có thể định nghĩa cú pháp văn bản riêng để gần ngôn ngữ miền:
+A DSL can define its own text syntax to stay close to the domain language:
 
 ~~~text
 policy "Gold customer"
@@ -682,29 +682,29 @@ policy "Gold customer"
   then discount 10 percent
 ~~~
 
-DSL riêng giúp diễn đạt nghiệp vụ tự nhiên nhưng đòi hỏi lexer, parser, versioning, diagnostics và tài liệu. Không nên tạo DSL mới nếu JSON, YAML hoặc TOML đã đáp ứng nhu cầu.
+A custom DSL expresses business logic naturally, yet requires a lexer, parser, versioning, diagnostics, and documentation. Do not create a new DSL if JSON, YAML, or TOML already meets the needs.
 
-## 13. So sánh các định dạng phổ biến
+## 13. Comparing common formats
 
-| Định dạng | Cấu trúc | Dễ đọc/chỉnh sửa | Schema/validation | Trường hợp thường dùng |
+| Format | Structure | Readability/Editability | Schema/Validation | Common use cases |
 |---|---|---|---|---|
-| Plain text | Tùy quy ước | Rất dễ | Cần tự định nghĩa | Log, ghi chú, nội dung |
-| JSON | Object/array | Dễ | JSON Schema | API, dữ liệu trao đổi |
-| XML | Element/tree | Tương đối dài | DTD/XSD | Tích hợp hệ thống, tài liệu có schema |
-| YAML | Mapping/sequence | Dễ nhưng indentation-sensitive | Schema hoặc validator riêng | Cấu hình |
-| TOML | Table/key-value | Dễ | Validator riêng | Cấu hình ứng dụng |
-| CSV | Hàng/cột | Dễ với bảng đơn giản | Schema bên ngoài | Import/export bảng |
-| JSONL | Record theo dòng | Dễ | Schema cho từng record | Log, event, streaming |
-| Markdown | Nội dung tài liệu | Rất dễ | Không chặt | Tài liệu |
-| INI | Section/key-value | Dễ | Thường tùy implementation | Cấu hình đơn giản |
+| Plain text | Convention-based | Very easy | Must be self-defined | Logs, notes, prose |
+| JSON | Object/array | Easy | JSON Schema | APIs, data interchange |
+| XML | Element/tree | Relatively verbose | DTD/XSD | System integration, schema-backed documents |
+| YAML | Mapping/sequence | Easy but indentation-sensitive | Custom schema or validator | Configuration |
+| TOML | Table/key-value | Easy | Custom validator | Application configuration |
+| CSV | Rows/columns | Easy for simple tables | External schema | Tabular import/export |
+| JSONL | Line-delimited records | Easy | Per-record schema | Logs, events, streaming |
+| Markdown | Document content | Very easy | Loose | Documentation |
+| INI | Section/key-value | Easy | Usually implementation-dependent | Simple configuration |
 
-Không có format tốt nhất cho mọi tình huống. Lựa chọn phụ thuộc cấu trúc dữ liệu, người chỉnh sửa, kích thước, yêu cầu tương thích và hệ sinh thái công cụ.
+There is no single best format for every situation. The choice depends on data structure, who edits it, size, compatibility requirements, and the tooling ecosystem.
 
-## 14. Schema và validation
+## 14. Schema and validation
 
-Parser chỉ xác nhận cú pháp. Schema xác định hình dạng dữ liệu được phép; validation ngữ nghĩa kiểm tra các ràng buộc sâu hơn.
+A parser only validates syntax. A schema defines the allowed shape of data; semantic validation checks deeper constraints.
 
-Ví dụ JSON:
+JSON example:
 
 ~~~json
 {
@@ -713,7 +713,7 @@ Ví dụ JSON:
 }
 ~~~
 
-JSON parser chấp nhận cú pháp này. Schema có thể yêu cầu retryCount là integer không âm:
+A JSON parser accepts this syntax. A schema can require `retryCount` to be a non-negative integer:
 
 ~~~json
 {
@@ -729,39 +729,39 @@ JSON parser chấp nhận cú pháp này. Schema có thể yêu cầu retryCount
 }
 ~~~
 
-### 14.1 Validation nhiều tầng
+### 14.1 Multi-layer validation
 
-Một pipeline kiểm tra dữ liệu:
+A data validation pipeline:
 
-1. Decode bytes theo encoding.
-2. Parse cú pháp.
+1. Decode bytes according to the encoding.
+2. Parse syntax.
 3. Validate schema.
-4. Chuyển sang domain model.
-5. Kiểm tra invariant nghiệp vụ.
-6. Kiểm tra quyền và điều kiện môi trường nếu cần.
+4. Convert to the domain model.
+5. Check business invariants.
+6. Check permissions and environmental conditions if needed.
 
-Mỗi tầng cần diagnostic riêng để người dùng biết lỗi nằm ở encoding, syntax, schema hay nghiệp vụ.
+Each layer needs distinct diagnostics so users know whether the error lies in encoding, syntax, schema, or business logic.
 
-### 14.2 Required và nullable
+### 14.2 Required and nullable
 
-Một trường có thể bắt buộc xuất hiện nhưng vẫn cho phép giá trị null. Ngược lại, trường có thể không bắt buộc nhưng nếu xuất hiện thì phải có giá trị không null.
+A field may be required to appear yet still allow a `null` value. Conversely, a field may be optional, yet if present it must have a non-null value.
 
-Hai thuộc tính này cần được mô tả riêng:
+These two properties must be described separately:
 
-- Presence: field có xuất hiện không?
-- Nullability: nếu xuất hiện, field có được null không?
+- Presence: must the field appear?
+- Nullability: if present, can the field be null?
 
-### 14.3 Default value
+### 14.3 Default values
 
-Schema hoặc ứng dụng có thể áp dụng default khi trường vắng mặt. Cần quy định có áp dụng default khi field explicit null hay không. Không nên tự gộp missing và null.
+A schema or application may apply a default when a field is absent. It must be specified whether a default applies when a field is explicitly null. Missing and null should not be conflated automatically.
 
-## 15. Thiết kế tương thích và tiến hóa schema
+## 15. Compatibility design and schema evolution
 
-Dữ liệu thường được lưu lâu hơn vòng đời của một phiên bản ứng dụng. Vì vậy, format cần có chiến lược tiến hóa.
+Data often outlives a single application version. Therefore, a format needs an evolution strategy.
 
-### 15.1 Thêm field
+### 15.1 Adding fields
 
-Phiên bản mới thêm:
+A new version adds:
 
 ~~~json
 {
@@ -771,29 +771,29 @@ Phiên bản mới thêm:
 }
 ~~~
 
-Nếu consumer cũ bỏ qua field không biết, thay đổi có thể tương thích theo hướng forward-compatible trong hợp đồng đó. Nếu consumer từ chối unknown field, thay đổi có thể gây lỗi.
+If older consumers ignore unknown fields, the change can be forward-compatible under that contract. If consumers reject unknown fields, the change can cause errors.
 
-### 15.2 Xóa hoặc đổi tên field
+### 15.2 Removing or renaming fields
 
-Xóa field có thể làm consumer cũ thiếu dữ liệu. Đổi tên field có thể phá contract nếu không hỗ trợ alias hoặc migration.
+Removing a field can leave older consumers missing data. Renaming a field can break the contract unless aliases or migration are supported.
 
-Một chiến lược:
+A strategy:
 
-1. Thêm field mới.
-2. Trong giai đoạn chuyển đổi, đọc cả tên cũ và mới.
-3. Writer bắt đầu ghi tên mới.
-4. Theo dõi consumer đã chuyển đổi.
-5. Ngừng hỗ trợ tên cũ ở phiên bản major phù hợp.
+1. Add the new field.
+2. During the transition period, read both old and new names.
+3. Writers begin writing the new name.
+4. Monitor that consumers have migrated.
+5. Discontinue support for the old name in an appropriate major version.
 
-### 15.3 Thay đổi kiểu
+### 15.3 Changing types
 
-Đổi integer thành string hoặc đổi đơn vị seconds thành milliseconds có thể là breaking change dù dữ liệu vẫn parse được.
+Changing an integer to a string or changing units from seconds to milliseconds can be a breaking change even if the data still parses.
 
-Không nên chỉ dựa vào việc parser chấp nhận dữ liệu để kết luận tương thích.
+One should not rely solely on whether a parser accepts the data to conclude compatibility.
 
-### 15.4 Version trong payload
+### 15.4 Version in payload
 
-Có thể thêm version rõ:
+An explicit version can be added:
 
 ~~~json
 {
@@ -803,29 +803,29 @@ Có thể thêm version rõ:
 }
 ~~~
 
-Version giúp chọn migration hoặc parser phù hợp. Cần xác định version thuộc schema, message hay application contract.
+Versioning helps select the appropriate migration or parser. It is necessary to specify whether the version belongs to the schema, message, or application contract.
 
-### 15.5 Reader và writer compatibility
+### 15.5 Reader and writer compatibility
 
-Có thể phân tích:
+This can be analyzed as:
 
-- Backward compatibility: reader mới đọc được dữ liệu cũ.
-- Forward compatibility: reader cũ xử lý được dữ liệu mới theo quy ước.
-- Full compatibility: cả hai chiều đều được hỗ trợ.
+- Backward compatibility: a new reader can read old data.
+- Forward compatibility: an old reader can handle new data according to conventions.
+- Full compatibility: both directions are supported.
 
-Kết quả phụ thuộc chính sách unknown fields, defaults, required fields, enum values và cách biểu diễn null.
+The outcome depends on policies for unknown fields, defaults, required fields, enum values, and null representation.
 
-## 16. Canonicalization và tính ổn định của văn bản
+## 16. Canonicalization and text stability
 
-Hai file có thể biểu diễn cùng dữ liệu nhưng khác thứ tự key, khoảng trắng hoặc line ending.
+Two files can represent the same data yet differ in key order, whitespace, or line endings.
 
-Ví dụ JSON:
+JSON example:
 
 ~~~json
 {"a":1,"b":2}
 ~~~
 
-và:
+and:
 
 ~~~json
 {
@@ -834,53 +834,53 @@ và:
 }
 ~~~
 
-Có thể tương đương về cấu trúc theo hợp đồng JSON object, dù byte khác nhau.
+They may be structurally equivalent under the JSON object contract, even though the bytes differ.
 
 ### 16.1 Canonical form
 
-Canonicalization chuyển dữ liệu sang một biểu diễn chuẩn theo quy tắc xác định, chẳng hạn:
+Canonicalization transforms data into a standard representation according to deterministic rules, such as:
 
-- Sắp xếp key.
-- Chuẩn hóa encoding.
-- Quy định escape.
-- Quy định số và dấu thập phân.
-- Quy định line ending.
-- Loại bỏ whitespace không có ý nghĩa.
+- Sorting keys.
+- Normalizing encoding.
+- Standardizing escapes.
+- Standardizing numbers and decimal signs.
+- Standardizing line endings.
+- Removing insignificant whitespace.
 
-Không có một canonical form chung cho mọi format. Cần dùng specification hoặc thuật toán canonicalization đúng với format và mục đích.
+There is no single canonical form for all formats. A canonicalization specification or algorithm appropriate to the format and purpose must be used.
 
-### 16.2 Hash và chữ ký số
+### 16.2 Hashes and digital signatures
 
-Hash tính trên byte. Nếu hai file khác byte nhưng cùng cấu trúc, hash của chúng vẫn có thể khác.
+Hashes are computed over bytes. If two files differ in bytes yet share the same structure, their hashes can still differ.
 
-Nếu cần ký dữ liệu theo semantics thay vì ký nguyên byte, hệ thống cần canonicalize theo một quy tắc đã thống nhất trước khi hash và ký.
+If data must be signed by semantics rather than raw bytes, the system must canonicalize according to an agreed rule before hashing and signing.
 
-Không được tự sắp xếp hoặc chuẩn hóa dữ liệu trước khi xác minh chữ ký nếu thuật toán ký quy định byte representation khác. Sai lệch canonicalization có thể làm chữ ký không hợp lệ hoặc tạo lỗ hổng xác minh.
+One must not arbitrarily reorder or normalize data before verifying a signature if the signing algorithm specifies a different byte representation. Canonicalization discrepancies can invalidate signatures or create verification vulnerabilities.
 
 ### 16.3 Stable serialization
 
-Stable serialization hữu ích cho:
+Stable serialization is useful for:
 
-- Cache key.
-- Snapshot test.
+- Cache keys.
+- Snapshot tests.
 - Version control.
 - Content-addressed storage.
 - Digital signatures.
 
-Writer nên có thứ tự trường và format số xác định nếu hệ thống dựa vào so sánh byte.
+Writers should use deterministic field ordering and number formatting if the system relies on byte comparison.
 
-## 17. Lưu trữ file văn bản an toàn
+## 17. Safe persistence of text files
 
-Khi ghi file, cần tránh tạo file dở dang nếu tiến trình bị dừng giữa chừng.
+When writing files, avoid producing partially written files if a process stops midway.
 
 ### 17.1 Atomic write
 
-Một chiến lược phổ biến:
+A common strategy:
 
-1. Ghi nội dung mới vào file tạm trong cùng filesystem.
-2. Flush dữ liệu theo yêu cầu durability.
-3. Đóng file.
-4. Rename hoặc replace file đích theo cơ chế atomic được filesystem hỗ trợ.
+1. Write the new content to a temporary file on the same filesystem.
+2. Flush data according to durability requirements.
+3. Close the file.
+4. Rename or replace the target file using an atomic mechanism supported by the filesystem.
 
 ~~~text
 write temp file
@@ -895,114 +895,114 @@ atomic replace
 new file visible
 ~~~
 
-Atomic rename không bảo đảm mọi hệ thống có cùng semantics. Cần hiểu filesystem, quyền truy cập và yêu cầu durability của ứng dụng.
+Atomic rename does not guarantee identical semantics across all systems. One must understand the filesystem, permissions, and durability requirements of the application.
 
-### 17.2 Ghi đè và backup
+### 17.2 Overwriting and backups
 
-Nếu dữ liệu quan trọng, có thể cần backup, version history hoặc transaction. Không nên giả định thao tác write luôn hoàn tất toàn bộ hoặc không thay đổi gì.
+If data is critical, backups, version history, or transactions may be needed. One should not assume a write operation always completes entirely or leaves nothing changed.
 
 ### 17.3 Concurrent writers
 
-Hai tiến trình cùng ghi một file có thể làm mất cập nhật. Có thể cần lock, compare-and-swap theo version, atomic replace hoặc một storage service quản lý concurrency.
+Two processes writing to the same file can cause lost updates. Locks, version-based compare-and-swap, atomic replace, or a storage service managing concurrency may be needed.
 
-### 17.4 File encoding và metadata
+### 17.4 File encoding and metadata
 
-Writer nên xác định rõ:
+Writers should explicitly specify:
 
 - Encoding.
 - BOM policy.
-- Line ending.
-- Newline cuối file.
+- Line endings.
+- Trailing newline at end of file.
 - File permissions.
-- Content type nếu trao đổi qua mạng.
+- Content type if exchanged over a network.
 
-Không nên để các giá trị này phụ thuộc ngẫu nhiên vào môi trường chạy.
+These values should not be left to depend accidentally on the runtime environment.
 
-## 18. Trao đổi qua mạng và Content-Type
+## 18. Network exchange and Content-Type
 
-Khi gửi văn bản qua HTTP, Content-Type cho biết media type của nội dung.
+When sending text over HTTP, `Content-Type` indicates the media type of the content.
 
-Ví dụ:
+Example:
 
 ~~~http
 Content-Type: application/json
 ~~~
 
-Hoặc:
+Or:
 
 ~~~http
 Content-Type: application/xml
 ~~~
 
-Với text:
+For plain text:
 
 ~~~http
 Content-Type: text/plain; charset=utf-8
 ~~~
 
-### 18.1 Content-Type và phần mở rộng file
+### 18.1 Content-Type and file extensions
 
-Phần mở rộng .json hoặc .xml chỉ là gợi ý. Nội dung thực tế và Content-Type cần nhất quán. Không nên tin phần mở rộng file do người dùng cung cấp như bằng chứng rằng nội dung an toàn hoặc đúng format.
+Extensions like `.json` or `.xml` are only hints. Actual content and `Content-Type` must be consistent. User-supplied file extensions should not be trusted as proof that the content is safe or properly formatted.
 
 ### 18.2 Charset
 
-Nếu giao thức cho phép hoặc yêu cầu charset, cần công bố encoding chính xác. UTF-8 là lựa chọn phổ biến. Client và server cần xử lý đúng byte và header.
+If a protocol allows or requires a charset, the encoding must be declared accurately. UTF-8 is a common choice. Clients and servers must handle bytes and headers correctly.
 
 ### 18.3 Content negotiation
 
-Client có thể gửi Accept để mô tả format muốn nhận:
+A client can send `Accept` to describe desired formats:
 
 ~~~http
 Accept: application/json, application/xml;q=0.8
 ~~~
 
-Server chọn representation phù hợp hoặc báo không hỗ trợ. Việc chọn format không được làm thay đổi semantics của tài nguyên.
+The server selects an appropriate representation or reports unsupported. Format selection must not alter the semantics of the resource.
 
 ### 18.4 Compression
 
-Văn bản có thể được nén khi truyền để giảm băng thông. Content-Encoding như gzip mô tả lớp nén. Cần giới hạn kích thước sau giải nén để tránh resource exhaustion.
+Text can be compressed during transmission to reduce bandwidth. `Content-Encoding` such as `gzip` describes the compression layer. Decompressed size must be limited to prevent resource exhaustion.
 
-## 19. Hiệu năng và streaming
+## 19. Performance and streaming
 
-Định dạng văn bản dễ quan sát nhưng có thể tốn CPU và bộ nhớ khi parse hoặc serialize.
+Text formats are easy to inspect, yet can consume significant CPU and memory when parsing or serializing.
 
 ### 19.1 DOM-style parsing
 
-Parser có thể tạo toàn bộ cây object trong bộ nhớ. Cách này thuận tiện khi dữ liệu vừa phải và cần truy cập ngẫu nhiên.
+A parser can build the entire object tree in memory. This is convenient when data is moderate in size and random access is needed.
 
-### 19.2 Event-based hoặc streaming parsing
+### 19.2 Event-based or streaming parsing
 
-Parser đọc từng phần và phát event hoặc record. Cách này phù hợp với file lớn hoặc luồng dữ liệu liên tục.
+A parser reads incrementally and emits events or records. This is suitable for large files or continuous data streams.
 
 ### 19.3 Buffering
 
-Buffer giúp giảm số lần I/O nhỏ nhưng cần giới hạn kích thước. Một parser streaming không có nghĩa là không thể bị tấn công bằng một record cực lớn hoặc nesting quá sâu.
+Buffering reduces the number of small I/O operations but requires size limits. A streaming parser does not mean it is immune to attacks via an excessively large record or overly deep nesting.
 
 ### 19.4 Backpressure
 
-Trong pipeline streaming, producer cần điều chỉnh tốc độ khi consumer xử lý chậm. Nếu không, queue có thể tăng vô hạn và tiêu thụ hết bộ nhớ.
+In a streaming pipeline, a producer must regulate its rate when the consumer processes slowly. Otherwise, queues can grow unbounded and exhaust memory.
 
-### 19.5 Giới hạn parser
+### 19.5 Parser limits
 
-Nên xem xét:
+Consider configuring:
 
-- Kích thước file tối đa.
-- Kích thước string/field tối đa.
-- Số phần tử tối đa.
-- Độ sâu nesting tối đa.
-- Số entity hoặc reference.
-- Thời gian parse.
-- Số lỗi được tích lũy.
+- Maximum file size.
+- Maximum string/field size.
+- Maximum number of elements.
+- Maximum nesting depth.
+- Number of entities or references.
+- Parse timeout.
+- Number of accumulated errors.
 
-Giới hạn cần phù hợp với workload thực tế và được cấu hình rõ ràng.
+Limits must match the actual workload and be explicitly configured.
 
-## 20. Bảo mật khi đọc và ghi text format
+## 20. Security when reading and writing text formats
 
-Văn bản có thể đến từ người dùng, dịch vụ ngoài hoặc file được tải xuống. Parser và consumer cần xem input là dữ liệu không tin cậy.
+Text can originate from users, external services, or downloaded files. Parsers and consumers must treat input as untrusted data.
 
 ### 20.1 Injection
 
-Nếu dữ liệu văn bản được nhúng vào ngữ cảnh khác mà không serialize đúng, có thể gây:
+If text data is embedded into another context without proper serialization, it can cause:
 
 - SQL injection.
 - HTML/script injection.
@@ -1010,116 +1010,116 @@ Nếu dữ liệu văn bản được nhúng vào ngữ cảnh khác mà không 
 - Shell injection.
 - Log forging.
 
-Giải pháp đúng là dùng parameterized API hoặc serializer theo đúng ngữ cảnh, không nối chuỗi tùy tiện.
+The right solution is to use parameterized APIs or context-appropriate serializers rather than arbitrary string concatenation.
 
 ### 20.2 XML External Entity
 
-XXE có thể phát sinh khi XML parser xử lý external entity không an toàn. Tắt chức năng không cần thiết và giới hạn tài nguyên.
+XXE can arise when an XML parser processes external entities unsafely. Disable unnecessary features and limit resources.
 
 ### 20.3 YAML deserialization
 
-Không dùng unsafe loader cho file không tin cậy. Chỉ cho phép kiểu và tag cần thiết.
+Do not use an unsafe loader for untrusted files. Allow only required types and tags.
 
 ### 20.4 JSON resource exhaustion
 
-JSON lồng sâu, string khổng lồ hoặc số lượng phần tử rất lớn có thể tiêu thụ tài nguyên. Cần giới hạn parser.
+Deeply nested JSON, huge strings, or massive numbers of elements can exhaust resources. Parser limits are needed.
 
 ### 20.5 CSV formula injection
 
-Giá trị do người dùng cung cấp có thể bị spreadsheet thực thi như công thức. Cần chính sách export phù hợp với consumer.
+User-supplied values can be executed by spreadsheets as formulas. An export policy appropriate for the consumer is needed.
 
-### 20.6 Path và file name
+### 20.6 Paths and filenames
 
-Nếu text format chứa path, không nối path không tin cậy trực tiếp vào thư mục lưu trữ. Cần chuẩn hóa, kiểm tra traversal và giới hạn vùng được phép truy cập.
+If a text format contains paths, do not concatenate untrusted paths directly into storage directories. Normalize, check for traversal, and restrict accessible regions.
 
 ### 20.7 Log injection
 
-Newline hoặc ký tự điều khiển trong field có thể giả mạo một dòng log mới. Logger nên dùng structured logging hoặc encode giá trị theo quy ước.
+Newlines or control characters in fields can forge new log lines. Loggers should use structured logging or encode values by convention.
 
-## 21. Chọn định dạng phù hợp
+## 21. Choosing the right format
 
-Hãy bắt đầu từ nhu cầu dữ liệu và người sử dụng.
+Start from the needs of the data and its users.
 
-### 21.1 Câu hỏi cần trả lời
+### 21.1 Questions to answer
 
-- Dữ liệu là tài liệu, cấu hình, bảng hay message?
-- Ai tạo và ai đọc: con người, máy hay cả hai?
-- Có cần schema chặt không?
-- Có cần comment không?
-- Dữ liệu có lồng sâu không?
-- Có cần streaming hoặc append không?
-- Có cần giữ thứ tự trường không?
-- Có cần biểu diễn null, missing, binary hoặc timestamp?
-- Có cần tương thích lâu dài giữa nhiều phiên bản?
-- Có cần canonicalization để hash hoặc ký?
-- Có yêu cầu bảo mật đặc biệt?
+- Is the data a document, configuration, table, or message?
+- Who produces and who reads it: humans, machines, or both?
+- Is a strict schema required?
+- Are comments needed?
+- Is the data deeply nested?
+- Is streaming or appending required?
+- Must field order be preserved?
+- Is it necessary to represent null, missing, binary, or timestamps?
+- Is long-term compatibility across multiple versions needed?
+- Is canonicalization required for hashing or signing?
+- Are there special security requirements?
 
-### 21.2 Gợi ý lựa chọn
+### 21.2 Selection suggestions
 
-| Nhu cầu | Định dạng có thể phù hợp | Lý do |
+| Need | Suitable format | Reason |
 |---|---|---|
-| API web phổ biến | JSON | Hỗ trợ rộng, object/array |
-| Cấu hình nhiều cấp, dễ đọc | YAML | Cú pháp gọn, cấu trúc lồng nhau |
-| Cấu hình ứng dụng đơn giản | TOML | Table và kiểu dữ liệu rõ |
-| Tích hợp hệ thống cần schema XML | XML | Namespace và XSD |
-| Dữ liệu bảng import/export | CSV | Đơn giản và tương thích spreadsheet |
-| Log/event lớn theo record | JSONL | Xử lý từng dòng, append thuận tiện |
-| Tài liệu hướng dẫn | Markdown | Dễ đọc và có cấu trúc nhẹ |
-| Log văn bản đơn giản | Plain text | Dễ tìm kiếm và quan sát |
+| Common web API | JSON | Broad support, objects/arrays |
+| Readable multi-level configuration | YAML | Concise syntax, nested structure |
+| Simple application configuration | TOML | Explicit tables and data types |
+| System integration needing XML schema | XML | Namespaces and XSD |
+| Tabular data import/export | CSV | Simple and spreadsheet-compatible |
+| Large record-based logs/events | JSONL | Line-by-line processing, convenient append |
+| User guides/documentation | Markdown | Easy to read and lightly structured |
+| Simple text logs | Plain text | Easy to search and inspect |
 
-Đây là gợi ý, không phải quy tắc bắt buộc. Một API có thể dùng XML vì hợp đồng đối tác; một file cấu hình có thể dùng JSON nếu công cụ yêu cầu format nghiêm ngặt.
+These are suggestions, not mandatory rules. An API might use XML due to a partner contract; a configuration file might use JSON if tooling requires a strict format.
 
-### 21.3 Đừng chọn format chỉ vì ngắn
+### 21.3 Do not choose a format just for brevity
 
-Một format ít ký tự hơn chưa chắc dễ bảo trì. Cần cân bằng readability, parser behavior, schema, ecosystem, security và compatibility.
+A format with fewer characters is not necessarily easier to maintain. Balance readability, parser behavior, schema, ecosystem, security, and compatibility.
 
-### 21.4 Tránh tạo format riêng không cần thiết
+### 21.4 Avoid creating unnecessary custom formats
 
-Format riêng có thể phù hợp khi DSL cần cú pháp miền đặc thù. Nhưng nó tạo chi phí:
+A custom format may be appropriate when a DSL needs domain-specific syntax. However, it incurs costs:
 
 - Lexer/parser.
 - Formatter.
-- Schema hoặc validation.
+- Schema or validation.
 - Tooling.
-- Tài liệu.
+- Documentation.
 - Versioning.
 - Migration.
 - Interoperability.
 
-Nếu format hiện có đáp ứng được yêu cầu, sử dụng format chuẩn thường giảm chi phí tích hợp.
+If an existing format meets the requirements, using a standard format usually reduces integration costs.
 
-## 22. Định dạng văn bản trong DSL
+## 22. Text formats in a DSL
 
-Một hệ thống DSL có thể sử dụng nhiều format ở các lớp khác nhau:
+A DSL system may use multiple formats at different layers:
 
-| Lớp | Ví dụ format | Mục đích |
+| Layer | Format example | Purpose |
 |---|---|---|
-| Source language | DSL riêng, YAML hoặc JSON | Người dùng mô tả logic |
-| Configuration | TOML, YAML, JSON | Cấu hình compiler/runtime |
-| Schema | JSON Schema, XSD | Kiểm tra cấu trúc dữ liệu |
-| Intermediate exchange | JSON, XML, Protobuf text view | Trao đổi model |
-| Documentation | Markdown | Hướng dẫn và đặc tả |
-| Logs | Plain text, JSONL | Theo dõi vận hành |
-| Diagnostics | JSON hoặc LSP payload | Báo lỗi cho tooling |
+| Source language | Custom DSL, YAML, or JSON | Users describe logic |
+| Configuration | TOML, YAML, JSON | Configure compiler/runtime |
+| Schema | JSON Schema, XSD | Validate data structure |
+| Intermediate exchange | JSON, XML, Protobuf text view | Exchange models |
+| Documentation | Markdown | Guides and specifications |
+| Logs | Plain text, JSONL | Operational monitoring |
+| Diagnostics | JSON or LSP payload | Report errors to tooling |
 
-### 22.1 Không trộn các lớp
+### 22.1 Do not mix layers
 
-Một file cấu hình compiler không nhất thiết phải dùng cùng format với source DSL. Một API trao đổi semantic model cũng không nhất thiết dùng cú pháp mà người viết DSL sử dụng.
+A compiler configuration file does not have to use the same format as the DSL source. An API exchanging semantic models also does not have to use the syntax written by DSL authors.
 
-Mỗi lớp có người dùng và yêu cầu riêng. Tách chúng giúp có thể thay đổi format trao đổi mà không phải đổi grammar source.
+Each layer has its own users and requirements. Separating them makes it possible to change exchange formats without changing the source grammar.
 
-### 22.2 Parser và serializer đối xứng
+### 22.2 Symmetric parsers and serializers
 
-Nếu hệ thống hỗ trợ đọc và ghi cùng một format, cần định nghĩa:
+If a system supports both reading and writing the same format, it must define:
 
-- Parse có giữ thứ tự không?
-- Serialize có giữ comment không?
-- Unknown field được giữ lại hay bỏ?
-- Default có được ghi ra không?
-- Null và missing có được phân biệt?
-- Số có giữ precision và notation không?
+- Does parsing preserve order?
+- Does serialization preserve comments?
+- Are unknown fields preserved or dropped?
+- Are defaults written out?
+- Are null and missing distinguished?
+- Do numbers preserve precision and notation?
 
-Không phải parser và serializer nào cũng round-trip nguyên văn. Cần phân biệt semantic round-trip với textual round-trip.
+Not every parser and serializer round-trips verbatim. Distinguish semantic round-trip from textual round-trip.
 
 ### 22.3 Round-trip
 
@@ -1129,36 +1129,36 @@ Semantic round-trip:
 parse(serialize(model)) \equiv model
 \]
 
-Textual round-trip mạnh hơn:
+Textual round-trip is stronger:
 
 \[
 serialize(parse(text)) = text
 \]
 
-Điều kiện textual round-trip khó hơn vì serializer có thể chuẩn hóa whitespace, thứ tự key hoặc escape. Nếu cần giữ comment và format người dùng, có thể cần concrete syntax tree hoặc lossless parser.
+The textual round-trip condition is harder because serializers may normalize whitespace, key order, or escapes. If preserving user comments and formatting is needed, a concrete syntax tree or lossless parser may be required.
 
-## 23. Quy trình thiết kế format trao đổi
+## 23. Process for designing an exchange format
 
-Khi thiết kế hoặc chọn một định dạng văn bản, có thể làm theo:
+When designing or selecting a text format, one can follow:
 
-1. **Xác định mục đích:** cấu hình, source, tài liệu, bảng, log hay API.
-2. **Xác định consumer:** con người, chương trình nội bộ, đối tác hay công cụ bên thứ ba.
-3. **Chọn format chuẩn:** đánh giá JSON, XML, YAML, TOML, CSV, JSONL hoặc DSL riêng.
-4. **Chốt encoding:** thường là UTF-8; quy định BOM và Unicode normalization.
-5. **Định nghĩa cú pháp:** escaping, newline, delimiter, indentation và duplicate key.
-6. **Định nghĩa schema:** field, type, required, nullable, default và giới hạn.
-7. **Định nghĩa versioning:** cách thêm, xóa, đổi tên và thay kiểu.
-8. **Định nghĩa canonicalization:** nếu cần hash, signature hoặc stable diff.
-9. **Định nghĩa bảo mật:** parser limits, safe loading, injection và quyền truy cập.
-10. **Định nghĩa vận chuyển:** Content-Type, charset, compression và streaming.
-11. **Viết ví dụ và test:** dữ liệu hợp lệ, không hợp lệ, Unicode, escape và phiên bản cũ.
-12. **Tài liệu hóa contract:** quy định những gì parser và writer phải bảo đảm.
+1. **Identify the purpose:** configuration, source, documentation, table, log, or API.
+2. **Identify consumers:** humans, internal programs, partners, or third-party tools.
+3. **Select a standard format:** evaluate JSON, XML, YAML, TOML, CSV, JSONL, or a custom DSL.
+4. **Lock down encoding:** typically UTF-8; specify BOM and Unicode normalization.
+5. **Define syntax:** escaping, newlines, delimiters, indentation, and duplicate keys.
+6. **Define schema:** fields, types, required, nullable, defaults, and bounds.
+7. **Define versioning:** how to add, remove, rename, and change types.
+8. **Define canonicalization:** if hashes, signatures, or stable diffs are needed.
+9. **Define security:** parser limits, safe loading, injection, and access control.
+10. **Define transport:** `Content-Type`, charset, compression, and streaming.
+11. **Write examples and tests:** valid data, invalid data, Unicode, escapes, and old versions.
+12. **Document the contract:** specify what parsers and writers must guarantee.
 
-Một format tốt cần đủ rõ để hai implementation độc lập đọc và ghi cùng dữ liệu mà không phải suy đoán các quy ước ngầm.
+A good format must be clear enough for two independent implementations to read and write the same data without guessing implicit conventions.
 
-## 24. Ví dụ tổng hợp: trao đổi cấu hình dịch vụ
+## 24. Comprehensive example: exchanging service configuration
 
-Giả sử DSL quản lý cấu hình một dịch vụ:
+Suppose a DSL manages the configuration of a service:
 
 ~~~text
 service billing {
@@ -1194,7 +1194,7 @@ ServiceConfig {
 }
 ~~~
 
-JSON không có kiểu Duration riêng nên contract biểu diễn Duration bằng object có value và unit.
+JSON has no dedicated `Duration` type, so the contract represents `Duration` as an object with `value` and `unit`.
 
 ### 24.2 YAML representation
 
@@ -1206,7 +1206,7 @@ timeout: 5s
 enabled: true
 ~~~
 
-Ở đây timeout dùng scalar dạng 5s. Parser cần có schema hoặc domain converter để chuyển thành Duration.
+Here `timeout` uses a scalar form `5s`. The parser needs a schema or domain converter to convert it into `Duration`.
 
 ### 24.3 CSV representation
 
@@ -1215,39 +1215,39 @@ name,retry_count,timeout_value,timeout_unit,enabled
 billing,3,5,seconds,true
 ~~~
 
-CSV cần header và schema ngoài để hiểu kiểu từng cột.
+CSV requires a header and an external schema to understand the type of each column.
 
-### 24.4 Các contract cần giữ
+### 24.4 Contracts to preserve
 
-- retryCount là integer không âm.
-- timeout là Duration dương.
-- enabled là Boolean.
-- schemaVersion xác định quy tắc parse.
-- Encoding là UTF-8.
-- Unknown field được xử lý theo chính sách đã công bố.
-- Missing và null được phân biệt nếu contract cần.
+- `retryCount` is a non-negative integer.
+- `timeout` is a positive `Duration`.
+- `enabled` is a Boolean.
+- `schemaVersion` determines parsing rules.
+- Encoding is UTF-8.
+- Unknown fields are handled per published policy.
+- Missing and null are distinguished if required by the contract.
 
-Các representation khác nhau nhưng phải chuyển về cùng semantic model theo quy tắc xác định. Nếu một format không thể biểu diễn đầy đủ thông tin, cần bổ sung cấu trúc hoặc từ chối chuyển đổi mất dữ liệu.
+The representations differ, yet must convert to the same semantic model according to deterministic rules. If a format cannot represent complete information, structures must be added or lossy conversions rejected.
 
-## 25. Câu hỏi tự kiểm tra
+## 25. Self-check questions
 
-1. Phân biệt plain text và structured text.
-2. Vì sao định dạng văn bản không tự định nghĩa ý nghĩa nghiệp vụ?
-3. Phân biệt Unicode code point và encoding.
-4. UTF-8 BOM, line ending và Unicode normalization ảnh hưởng trao đổi file như thế nào?
-5. Vì sao escape phải phụ thuộc ngữ cảnh?
-6. JSON có những kiểu dữ liệu nào và những hạn chế nào?
-7. Phân biệt XML well-formed với XML valid.
-8. YAML có những rủi ro nào khi deserialize dữ liệu không tin cậy?
-9. Vì sao không nên parse CSV bằng cách split theo dấu phẩy?
-10. JSONL phù hợp với streaming trong trường hợp nào?
-11. Schema phân biệt required, nullable và default như thế nào?
-12. Backward và forward compatibility khác nhau ra sao?
-13. Canonicalization cần thiết khi hash hoặc ký dữ liệu như thế nào?
-14. Atomic write giúp giảm rủi ro file dở dang ra sao?
-15. Content-Type và charset có vai trò gì khi trao đổi qua HTTP?
-16. Những biện pháp nào giúp parser xử lý input không tin cậy an toàn?
-17. Phân biệt semantic round-trip và textual round-trip.
-18. Làm thế nào để chọn format phù hợp cho cấu hình, API, log và dữ liệu bảng?
+1. Distinguish plain text from structured text.
+2. Why does a text format not inherently define business meaning?
+3. Distinguish Unicode code points from encoding.
+4. How do UTF-8 BOM, line endings, and Unicode normalization affect file exchange?
+5. Why must escaping depend on context?
+6. What data types and limitations does JSON have?
+7. Distinguish well-formed XML from valid XML.
+8. What risks does YAML pose when deserializing untrusted data?
+9. Why should CSV not be parsed by splitting on commas?
+10. In what scenarios is JSONL well suited for streaming?
+11. How does a schema distinguish `required`, `nullable`, and `default`?
+12. How do backward and forward compatibility differ?
+13. How is canonicalization necessary when hashing or signing data?
+14. How do atomic writes reduce the risk of incomplete files?
+15. What roles do `Content-Type` and `charset` play when exchanging over HTTP?
+16. What measures help a parser handle untrusted input safely?
+17. Distinguish semantic round-trip from textual round-trip.
+18. How do you choose a suitable format for configuration, APIs, logs, and tabular data?
 
-Định dạng văn bản là hợp đồng giữa nơi tạo dữ liệu và nơi đọc dữ liệu. Khi encoding, cú pháp, schema, versioning, escaping và bảo mật được quy định rõ, dữ liệu có thể được lưu trữ, trao đổi và diễn giải nhất quán qua nhiều công cụ và hệ thống.
+A text format is a contract between the producer and the reader of data. When encoding, syntax, schema, versioning, escaping, and security are clearly defined, data can be stored, exchanged, and interpreted consistently across multiple tools and systems.

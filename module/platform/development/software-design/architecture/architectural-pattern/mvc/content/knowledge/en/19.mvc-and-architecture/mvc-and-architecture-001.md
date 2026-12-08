@@ -1,27 +1,27 @@
-# MVC trong kiến trúc phân lớp
+# MVC in Layered Architecture
 
-MVC (Model–View–Controller) và kiến trúc phân lớp giải quyết hai vấn đề có liên quan nhưng khác nhau. MVC tổ chức trách nhiệm trong phần trình bày và tương tác với người dùng: Controller tiếp nhận hành động, Model cung cấp dữ liệu và quy tắc liên quan, View hiển thị kết quả. Kiến trúc phân lớp tổ chức toàn bộ ứng dụng theo các nhóm trách nhiệm như trình bày, điều phối use case, nghiệp vụ và hạ tầng lưu trữ.
+MVC (Model–View–Controller) and layered architecture address two related but distinct concerns. MVC organizes responsibilities in presentation and user interaction: the Controller receives actions, the Model provides relevant data and rules, and the View displays the results. Layered architecture organizes the entire application into groups of responsibilities such as presentation, use case orchestration, business logic, and persistence infrastructure.
 
-Vì vậy, MVC thường được đặt **bên trong lớp trình bày** của một ứng dụng phân lớp. Controller nhận HTTP request, chuyển dữ liệu thành lệnh ứng dụng, gọi application service; service điều phối nghiệp vụ trong Model và truy cập dữ liệu qua repository; View nhận ViewModel hoặc response DTO để hiển thị. Cách kết hợp này giữ cho giao diện không phải biết cách lưu dữ liệu, còn nghiệp vụ không phụ thuộc vào HTTP, template hay framework web.
+Therefore, MVC is usually placed **inside the presentation layer** of a layered application. The Controller receives an HTTP request, translates the data into an application command, and invokes an application service; the service orchestrates business logic in the Model and accesses data through a repository; the View receives a ViewModel or response DTO to render. This combination keeps the UI unaware of how data is stored, while keeping business logic independent of HTTP, templates, or web frameworks.
 
-Điểm cần nắm vững là MVC không thay thế kiến trúc phân lớp và cũng không có nghĩa toàn bộ ứng dụng chỉ gồm ba lớp Model, View, Controller. Một ứng dụng MVC có thể có nhiều lớp bên trong Model, nhiều dịch vụ ứng dụng và nhiều adapter hạ tầng. Việc xác định đúng ranh giới giúp hệ thống dễ thay đổi giao diện, kiểm thử nghiệp vụ và mở rộng cơ chế lưu trữ.
+The key takeaway is that MVC does not replace layered architecture, nor does it mean the entire application consists of only three classes: Model, View, and Controller. An MVC application can have many classes inside the Model, many application services, and many infrastructure adapters. Defining proper boundaries makes the system easier to change in the UI, test in business logic, and extend in storage mechanisms.
 
-## 1. MVC và kiến trúc phân lớp giải quyết hai chiều tổ chức
+## 1. MVC and layered architecture address two organizational axes
 
-MVC tập trung vào cách một yêu cầu của người dùng được tiếp nhận và trình bày:
+MVC focuses on how a user request is received and presented:
 
-- **Model:** dữ liệu và hành vi liên quan đến trạng thái/nghiệp vụ mà ứng dụng cần xử lý.
-- **View:** cách biểu diễn dữ liệu cho người dùng, chẳng hạn trang HTML, template hoặc một dạng response.
-- **Controller:** điểm tiếp nhận tương tác, chuyển đầu vào thành thao tác phù hợp và chọn kết quả trình bày.
+- **Model:** data and behavior related to the state/business logic that the application needs to process.
+- **View:** how data is represented to the user, such as an HTML page, a template, or a response format.
+- **Controller:** the entry point for interaction, converting input into an appropriate operation and choosing the presentation result.
 
-Kiến trúc phân lớp tập trung vào cách chia ứng dụng theo trách nhiệm kỹ thuật và nghiệp vụ:
+Layered architecture focuses on how to divide the application by technical and business responsibilities:
 
-- **Presentation layer:** giao tiếp với người dùng hoặc client.
-- **Application layer:** điều phối use case, transaction và các bước nghiệp vụ.
-- **Domain layer:** mô hình hóa khái niệm, trạng thái, quy tắc và bất biến cốt lõi.
-- **Infrastructure layer:** database, message broker, file storage, email client và các hệ thống bên ngoài.
+- **Presentation layer:** communicates with users or clients.
+- **Application layer:** orchestrates use cases, transactions, and workflow steps.
+- **Domain layer:** models core concepts, state, rules, and invariants.
+- **Infrastructure layer:** databases, message brokers, file storage, email clients, and external systems.
 
-Hai cách tổ chức này bổ sung cho nhau. MVC mô tả các vai trò trong phần giao tiếp; layered architecture mô tả các vùng trách nhiệm xuyên suốt ứng dụng.
+These two ways of organizing complement each other. MVC describes the roles in the interaction part; layered architecture describes the areas of responsibility across the entire application.
 
 ~~~mermaid
 flowchart TB
@@ -59,104 +59,104 @@ flowchart TB
     AD --> EXT
 ~~~
 
-Sơ đồ thể hiện ranh giới trách nhiệm. Khi dùng dependency inversion, application/domain định nghĩa các port mà nó cần; infrastructure cung cấp adapter triển khai các port đó. Ở runtime, application gọi interface và đối tượng adapter được inject sẽ thực hiện truy cập database hoặc dịch vụ ngoài.
+The diagram shows the responsibility boundaries. When using dependency inversion, application/domain defines the ports it needs; infrastructure provides adapters implementing those ports. At runtime, the application calls the interface, and the injected adapter object performs the database or external service access.
 
-## 2. Vì sao không nên coi MVC là toàn bộ kiến trúc?
+## 2. Why shouldn't MVC be treated as the entire architecture?
 
-Một ứng dụng nhỏ có thể bắt đầu với Controller, Model và View. Khi chức năng tăng lên, mỗi phần sẽ có nhiều trách nhiệm khác nhau:
+A small application can start with Controller, Model, and View. As features grow, each part takes on different responsibilities:
 
-- Controller cần binding, validation, phân quyền và điều hướng.
-- Model có thể chứa entity, value object, quy tắc nghiệp vụ và trạng thái.
-- View cần dữ liệu đã định dạng, phân trang và thông báo.
-- Ứng dụng cần transaction, repository, cache, tích hợp dịch vụ ngoài và logging.
+- The Controller needs binding, validation, authorization, and navigation.
+- The Model may contain entities, value objects, business rules, and state.
+- The View needs formatted data, pagination, and notifications.
+- The application needs transactions, repositories, caching, external service integration, and logging.
 
-Nếu gom tất cả vào ba nhóm MVC mà không có ranh giới bên trong, Controller dễ trở thành nơi chứa nghiệp vụ; Model có thể phụ thuộc trực tiếp vào database; View có thể tự truy vấn dữ liệu. Khi đó, tên MVC vẫn xuất hiện trong dự án nhưng khả năng phân tách trách nhiệm đã suy giảm.
+If everything is lumped into the three MVC groups without internal boundaries, the Controller easily becomes the place holding business logic; the Model can depend directly on the database; the View can query data directly. At that point, the MVC name still appears in the project, but separation of responsibilities has degraded.
 
-Kiến trúc phân lớp bổ sung những ranh giới cần thiết để mỗi thành phần biết mình chịu trách nhiệm về điều gì và được phép phụ thuộc vào đâu.
+Layered architecture adds the necessary boundaries so each component knows what it is responsible for and what it is allowed to depend on.
 
-### 2.1. MVC không đồng nghĩa với ba package
+### 2.1. MVC does not mean three packages
 
-Không bắt buộc dự án phải có đúng ba package `model`, `view`, `controller`. Một tổ chức như vậy có thể phù hợp với ứng dụng rất nhỏ, nhưng trong ứng dụng lớn thường khó giữ các use case và module nghiệp vụ tách biệt.
+A project does not have to have exactly three packages: `model`, `view`, `controller`. Such an organization may fit a very small application, but in larger applications it is often difficult to keep use cases and business modules separate.
 
-Có thể tổ chức theo feature hoặc bounded context, bên trong mỗi feature lại chia presentation, application, domain và infrastructure. Cách này giúp các file liên quan đến một chức năng ở gần nhau mà vẫn giữ ranh giới kiến trúc.
+You can organize by feature or bounded context, and inside each feature divide into presentation, application, domain, and infrastructure. This approach keeps files related to a feature close together while preserving architectural boundaries.
 
-## 3. Vai trò của từng lớp trong kiến trúc MVC phân lớp
+## 3. Role of each layer in a layered MVC architecture
 
-### 3.1. Presentation layer: tiếp nhận và trình bày
+### 3.1. Presentation layer: receiving and presenting
 
-Presentation layer chịu trách nhiệm chuyển đổi giao thức bên ngoài thành lời gọi ứng dụng và chuyển kết quả thành response.
+The presentation layer is responsible for converting external protocols into application calls and converting results into responses.
 
-Trong ứng dụng Spring MVC, phần này thường gồm:
+In a Spring MVC application, this part typically includes:
 
-- Controller nhận path variable, query parameter, form hoặc JSON.
-- Request DTO/Form object mô tả dữ liệu client gửi.
-- Validation đầu vào thuộc hợp đồng giao tiếp.
-- ViewModel/Response DTO chứa dữ liệu cần hiển thị.
-- View template hoặc serializer tạo HTML/JSON.
-- Exception handler ánh xạ lỗi thành HTTP response.
+- Controllers receiving path variables, query parameters, forms, or JSON.
+- Request DTOs / Form objects describing the data sent by the client.
+- Input validation belonging to the communication contract.
+- ViewModels / Response DTOs containing the data to be displayed.
+- View templates or serializers producing HTML/JSON.
+- Exception handlers mapping errors to HTTP responses.
 
-Presentation layer không nên quyết định quy tắc nghiệp vụ cốt lõi hoặc tự viết SQL. Nó có thể kiểm tra dữ liệu đầu vào theo hợp đồng, nhưng Model vẫn phải bảo vệ bất biến vì use case có thể được gọi từ API khác, tác vụ nền hoặc test.
+The presentation layer should not decide core business rules or write SQL directly. It can validate input data according to the contract, but the Model must still protect invariants because a use case can be invoked from another API, background job, or test.
 
-### 3.2. Application layer: điều phối use case
+### 3.2. Application layer: orchestrating use cases
 
-Application layer mô tả ứng dụng làm gì khi một hành động xảy ra. Ví dụ:
+The application layer describes what the application does when an action occurs. For example:
 
-- Tạo công việc.
-- Duyệt đơn hàng.
-- Đổi trạng thái hồ sơ.
-- Tìm danh sách theo bộ lọc.
-- Hủy một tác vụ đang chờ.
+- Create a task.
+- Approve an order.
+- Change the status of a record.
+- Search a list by filters.
+- Cancel a pending job.
 
-Application service thường:
-- Nhận command/query đã được chuẩn hóa.
-- Kiểm tra các điều kiện điều phối của use case.
-- Gọi domain model để thực hiện quy tắc.
-- Gọi repository hoặc gateway qua interface.
-- Quản lý ranh giới transaction.
-- Trả kết quả ứng dụng cho adapter gọi nó.
+An application service typically:
+- Receives a normalized command/query.
+- Checks the orchestration conditions of the use case.
+- Calls the domain model to execute rules.
+- Calls repositories or gateways through interfaces.
+- Manages transaction boundaries.
+- Returns the application result to the calling adapter.
 
-Application layer không nên phụ thuộc vào HttpServletRequest, template engine hoặc loại response của Spring MVC. Một use case nên có thể được gọi từ Controller, message handler hoặc tác vụ nền mà không cần giả lập HTTP.
+The application layer should not depend on `HttpServletRequest`, a template engine, or Spring MVC response types. A use case should be callable from a Controller, a message handler, or a background job without needing to mock HTTP.
 
-### 3.3. Domain layer: bảo vệ quy tắc nghiệp vụ
+### 3.3. Domain layer: protecting business rules
 
-Domain layer chứa các khái niệm và quy tắc cốt lõi của miền nghiệp vụ. Ví dụ với quản lý công việc:
+The domain layer contains the core concepts and rules of the business domain. For example, in task management:
 
-- Task và TaskStatus.
-- Quy tắc tiêu đề không được rỗng.
-- Chỉ công việc đang mở mới được hoàn tất.
-- Công việc đã hủy không thể chuyển sang trạng thái đang xử lý.
-- Value object như TaskId hoặc Priority.
+- `Task` and `TaskStatus`.
+- The rule that a title cannot be blank.
+- Only open tasks can be completed.
+- A cancelled task cannot transition to in-progress.
+- Value objects such as `TaskId` or `Priority`.
 
-Domain model không nên biết request đến từ trình duyệt, route nào gọi nó hoặc View nào hiển thị kết quả. Quy tắc phải đúng dù thao tác đến từ web, API, message consumer hay tác vụ định kỳ.
+The domain model should not know whether a request came from a browser, which route invoked it, or which View renders the result. Rules must hold whether the operation comes from the web, an API, a message consumer, or a scheduled job.
 
-### 3.4. Infrastructure layer: chi tiết kỹ thuật
+### 3.4. Infrastructure layer: technical details
 
-Infrastructure layer cung cấp cách thực thi các nhu cầu mà application/domain khai báo:
+The infrastructure layer provides implementations for the needs declared by application/domain:
 
-- JPA entity và Spring Data repository.
-- JDBC, SQL hoặc ORM mapping.
-- Adapter triển khai repository port.
-- Kết nối database, cache và message broker.
-- Email client, HTTP client hoặc object storage.
-- Cấu hình kỹ thuật và tích hợp framework.
+- JPA entities and Spring Data repositories.
+- JDBC, SQL, or ORM mapping.
+- Adapters implementing repository ports.
+- Database, cache, and message broker connections.
+- Email clients, HTTP clients, or object storage.
+- Technical configuration and framework integration.
 
-Infrastructure có thể phụ thuộc vào framework, database driver hoặc SDK của nhà cung cấp. Các tầng nghiệp vụ nên làm việc qua interface ổn định để không phải phụ thuộc trực tiếp vào các chi tiết này.
+Infrastructure may depend on frameworks, database drivers, or vendor SDKs. Business layers should work through stable interfaces so they do not have to depend directly on these details.
 
-## 4. Phân biệt Model của MVC với Domain Model
+## 4. Distinguishing the MVC Model from the Domain Model
 
-Từ “Model” thường gây nhầm lẫn vì nó được dùng ở nhiều ngữ cảnh.
+The word "Model" often causes confusion because it is used in multiple contexts.
 
-| Khái niệm | Ý nghĩa |
+| Concept | Meaning |
 |---|---|
-| MVC Model | Phần dữ liệu/trạng thái mà Controller và View sử dụng để biểu diễn một tương tác |
-| Domain Model | Entity, value object và quy tắc mô hình hóa nghiệp vụ |
-| Application Model | Dữ liệu hoặc kết quả phục vụ một use case |
-| ViewModel | Cấu trúc dữ liệu được chuẩn bị riêng cho View |
-| JPA Entity | Đối tượng được ORM ánh xạ với cấu trúc lưu trữ |
+| MVC Model | The data/state portion used by the Controller and View to represent an interaction |
+| Domain Model | Entities, value objects, and rules modeling the business domain |
+| Application Model | Data or results serving a use case |
+| ViewModel | Data structure prepared specifically for a View |
+| JPA Entity | Object mapped by the ORM to the storage structure |
 
-Các khái niệm này có thể liên quan nhưng không nhất thiết là cùng một object.
+These concepts can be related, but they are not necessarily the same object.
 
-Ví dụ trong Spring MVC, tham số `org.springframework.ui.Model` là một vùng chứa attribute để Controller chuyển dữ liệu sang View. Nó không phải toàn bộ Domain Model và cũng không phải JPA Entity.
+For example, in Spring MVC, the `org.springframework.ui.Model` parameter is an attribute container for the Controller to pass data to the View. It is neither the entire Domain Model nor a JPA Entity.
 
 ~~~java
 @GetMapping("/tasks")
@@ -166,24 +166,24 @@ String list(Model model) {
 }
 ~~~
 
-Ở đây, Model là container cho dữ liệu render template. `taskQueryService` có thể trả về ViewModel hoặc DTO; Controller đưa kết quả vào attribute có tên tasks.
+Here, `Model` is a container for template rendering data. `taskQueryService` can return a ViewModel or DTO; the Controller puts the result into the attribute named `tasks`.
 
-### 4.1. Vì sao không nên đưa JPA Entity thẳng vào View?
+### 4.1. Why shouldn't a JPA Entity be passed straight to the View?
 
-JPA Entity thường được thiết kế theo nhu cầu persistence và quan hệ dữ liệu. Nếu đưa trực tiếp entity vào template hoặc JSON response:
+A JPA Entity is usually designed around persistence needs and data relationships. If an entity is passed directly into a template or JSON response:
 
-- View có thể vô tình kích hoạt lazy loading.
-- Quan hệ hai chiều có thể gây vòng lặp khi serialize.
-- Trường nội bộ có thể bị lộ.
-- Thay đổi schema hoặc mapping có thể làm vỡ giao diện.
-- Client có thể gửi lại các trường không được phép cập nhật.
-- View có thể phụ thuộc vào cấu trúc domain/persistence quá sâu.
+- The View may accidentally trigger lazy loading.
+- Bidirectional relationships may cause cycles during serialization.
+- Internal fields may be exposed.
+- Schema or mapping changes may break the UI.
+- Clients may send back fields that are not allowed to be updated.
+- The View may become too deeply coupled to domain/persistence structures.
 
-Nên tạo ViewModel hoặc Response DTO chứa đúng dữ liệu mà giao diện cần. Khi request cập nhật, dùng Request DTO hoặc Command riêng, không binding thẳng vào entity.
+You should create a ViewModel or Response DTO containing the exact data the UI needs. For update requests, use a separate Request DTO or Command instead of binding directly onto the entity.
 
-## 5. Quy tắc phụ thuộc giữa các lớp
+## 5. Dependency rules between layers
 
-Một kiến trúc phân lớp cần xác định rõ chiều phụ thuộc. Với cách tổ chức truyền thống, presentation gọi application, application gọi domain và các interface truy cập dữ liệu. Infrastructure triển khai các interface này.
+A layered architecture needs to clearly define the dependency direction. In the traditional organization, presentation calls application, application calls domain and data-access interfaces. Infrastructure implements these interfaces.
 
 ~~~mermaid
 flowchart TD
@@ -193,44 +193,44 @@ flowchart TD
     I --> DB[("Database / External Systems")]
 ~~~
 
-Các nguyên tắc hữu ích:
+Useful principles:
 
-1. Presentation có thể phụ thuộc vào application contract.
-2. Application có thể sử dụng domain model và các port cần thiết.
-3. Domain không phụ thuộc vào Controller, View, Spring MVC hoặc database driver.
-4. Infrastructure có thể phụ thuộc vào framework và triển khai port do tầng trong định nghĩa.
-5. Không để View truy cập repository trực tiếp.
-6. Không để application service nhận hoặc trả kiểu HTTP như ResponseEntity.
-7. Không để domain exception phụ thuộc vào status code HTTP.
+1. Presentation may depend on application contracts.
+2. Application may use the domain model and required ports.
+3. Domain does not depend on Controller, View, Spring MVC, or database drivers.
+4. Infrastructure may depend on frameworks and implement ports defined by inner layers.
+5. Do not let the View access repositories directly.
+6. Do not let application services accept or return HTTP types such as `ResponseEntity`.
+7. Do not let domain exceptions depend on HTTP status codes.
 
-Cần phân biệt **chiều phụ thuộc mã nguồn** và **luồng gọi lúc chạy**. Lúc chạy, application service gọi repository interface; đối tượng thực tế được inject có thể là adapter nằm trong infrastructure. Dependency inversion giúp mã nguồn tầng trong không cần phụ thuộc vào implementation bên ngoài.
+Distinguish **source-code dependency direction** from **runtime call flow**. At runtime, an application service calls a repository interface; the actual injected object can be an adapter located in infrastructure. Dependency inversion keeps inner-layer source code from depending on external implementations.
 
-### 5.1. Layering nghiêm ngặt và layer mở
+### 5.1. Strict layering and open layering
 
-Một số hệ thống dùng strict layering: tầng chỉ được gọi tầng ngay dưới nó. Ví dụ presentation chỉ gọi application; application không được gọi trực tiếp infrastructure implementation.
+Some systems use strict layering: a layer may only call the layer immediately below it. For example, presentation only calls application; application cannot directly call infrastructure implementations.
 
-Một số hệ thống cho phép tầng bỏ qua một số tầng (relaxed/open layering) để phục vụ nhu cầu cụ thể. Tuy nhiên, nếu Controller gọi thẳng repository trong khi use case có quy tắc, transaction hoặc phân quyền, logic dễ bị phân tán.
+Some systems allow a layer to skip layers (relaxed/open layering) to serve specific needs. However, if a Controller calls a repository directly when a use case has rules, transactions, or authorization, logic easily becomes scattered.
 
-Không phải mọi truy vấn đều cần một service chỉ để chuyển tiếp. Có thể dùng query service hoặc application query handler gọn nhẹ. Điều quan trọng là mọi đường truy cập vẫn tuân thủ chính sách và không phá vỡ ranh giới trách nhiệm.
+Not every query needs a pass-through service just for forwarding. A lightweight query service or application query handler can be used. What matters is that every access path still respects policies and does not break responsibility boundaries.
 
-## 6. Luồng xử lý một request trong MVC phân lớp
+## 6. Request processing flow in layered MVC
 
-Xét chức năng tạo công việc:
+Consider the task creation feature:
 
-1. View hiển thị form.
-2. Người dùng gửi POST.
-3. Controller binding dữ liệu vào Request DTO và kiểm tra validation.
-4. Controller lấy danh tính đã xác thực từ security context.
-5. Controller tạo command và gọi use case.
-6. Application service mở transaction, gọi domain model và repository port.
-7. Infrastructure adapter lưu dữ liệu qua ORM/database.
-8. Application service trả kết quả.
-9. Controller tạo redirect hoặc response DTO.
-10. View hiển thị kết quả.
+1. The View displays a form.
+2. The user submits a POST.
+3. The Controller binds data into a Request DTO and runs validation.
+4. The Controller obtains the authenticated identity from the security context.
+5. The Controller creates a command and invokes the use case.
+6. The Application service opens a transaction, invokes the domain model and repository port.
+7. The Infrastructure adapter persists the data via ORM/database.
+8. The Application service returns the result.
+9. The Controller produces a redirect or response DTO.
+10. The View renders the result.
 
 ~~~mermaid
 sequenceDiagram
-    actor User as Người dùng
+    actor User as User
     participant V as View
     participant C as Controller
     participant A as Application Service
@@ -239,39 +239,39 @@ sequenceDiagram
     participant I as Persistence Adapter
     participant DB as Database
 
-    User->>V: Nhập thông tin công việc
+    User->>V: Enter task details
     V->>C: POST /tasks
     C->>C: Binding + validation
     C->>A: CreateTaskCommand
     A->>D: Task.create(...)
-    D-->>A: Task hợp lệ
+    D-->>A: Valid Task
     A->>R: save(task)
-    R->>I: Gọi adapter triển khai port
+    R->>I: Call adapter implementing port
     I->>DB: INSERT
-    DB-->>I: Kết quả lưu
-    I-->>A: Hoàn tất
+    DB-->>I: Save result
+    I-->>A: Complete
     A-->>C: CreateTaskResult
     C-->>V: Redirect / response
-    V-->>User: Hiển thị kết quả
+    V-->>User: Display result
 ~~~
 
-Sơ đồ runtime có thể biểu diễn lời gọi qua interface và adapter. Trong triển khai, domain model thường được tạo hoặc thay đổi trước khi repository lưu; repository port thuộc application/domain tùy cách tổ chức. Điểm chính là Controller không tự điều khiển SQL và database không quyết định cách trình bày response.
+The runtime diagram can represent calls through interfaces and adapters. In implementation, the domain model is usually created or modified before the repository saves it; the repository port belongs to application/domain depending on the organization style. The main point is that the Controller does not control SQL itself, and the database does not decide how responses are presented.
 
-### 6.1. Request và response là hợp đồng của presentation
+### 6.1. Request and response are the presentation contract
 
-Request DTO nên mô tả dữ liệu client được phép gửi. Response DTO hoặc ViewModel mô tả dữ liệu client được phép nhận. Không nên dùng cùng một entity cho cả hai chiều.
+A Request DTO should describe the data the client is allowed to send. A Response DTO or ViewModel describes the data the client is allowed to receive. Do not reuse the same entity for both directions.
 
-Ví dụ:
-- CreateTaskRequest có title và dueDate.
-- CreateTaskCommand có title, dueDate và ownerId lấy từ principal.
-- CreateTaskResult có taskId và trạng thái kết quả.
-- TaskDetailViewModel có title, statusLabel, dueDateText và các hành động được phép hiển thị.
+For example:
+- `CreateTaskRequest` has `title` and `dueDate`.
+- `CreateTaskCommand` has `title`, `dueDate`, and `ownerId` obtained from the principal.
+- `CreateTaskResult` has `taskId` and result status.
+- `TaskDetailViewModel` has `title`, `statusLabel`, `dueDateText`, and allowed actions to display.
 
-Các kiểu này giúp tách giao thức khỏi nghiệp vụ và lưu trữ.
+These types decouple the protocol from business logic and persistence.
 
-## 7. Ví dụ tổ chức package trong Spring MVC
+## 7. Example package structure in Spring MVC
 
-Một cấu trúc theo feature và layer có thể như sau:
+A structure by feature and layer can look like this:
 
 ~~~text
 com.example.tasks
@@ -302,11 +302,11 @@ com.example.tasks
             └── TaskPersistenceMapper.java
 ~~~
 
-Tên package có thể thay đổi theo quy mô và quy ước dự án. Một dự án lớn có thể chia theo bounded context như `tasks`, `orders`, `identity`; bên trong mỗi module mới chia presentation/application/domain/infrastructure. Tránh tạo một package global `controllers`, `services`, `repositories` khổng lồ khiến các feature phụ thuộc chéo khó kiểm soát.
+Package names can vary by project scale and conventions. A large project can split by bounded context such as `tasks`, `orders`, `identity`, and inside each module divide into presentation/application/domain/infrastructure. Avoid creating giant global `controllers`, `services`, `repositories` packages that make cross-feature dependencies hard to control.
 
-## 8. Ví dụ Controller chỉ điều phối giao tiếp
+## 8. Example: Controller only coordinates communication
 
-Form object đại diện dữ liệu người dùng nhập:
+The form object represents user-entered data:
 
 ~~~java
 public record CreateTaskForm(
@@ -316,7 +316,7 @@ public record CreateTaskForm(
 ) {}
 ~~~
 
-Controller nhận request và chuyển thành command:
+The Controller receives the request and converts it into a command:
 
 ~~~java
 @Controller
@@ -354,7 +354,7 @@ class TaskController {
 
         redirect.addFlashAttribute(
             "notice",
-            "Đã tạo công việc."
+            "Task created."
         );
 
         return "redirect:/tasks/" + result.taskId();
@@ -362,18 +362,18 @@ class TaskController {
 }
 ~~~
 
-Controller chịu trách nhiệm:
-- Binding và validation theo hợp đồng form.
-- Lấy danh tính đã xác thực từ framework.
-- Tạo command ứng dụng.
-- Gọi use case.
-- Chọn View hoặc redirect.
+The Controller is responsible for:
+- Binding and validation according to the form contract.
+- Obtaining the authenticated identity from the framework.
+- Creating the application command.
+- Invoking the use case.
+- Selecting a View or redirect.
 
-Controller không tự tạo SQL, không tự quyết định trạng thái hợp lệ của Task và không giữ transaction cho nhiều repository.
+The Controller does not write SQL itself, does not decide valid `Task` states itself, and does not hold a transaction across multiple repositories.
 
-## 9. Application service điều phối use case
+## 9. Application service orchestrates the use case
 
-Use case có thể được khai báo qua interface:
+A use case can be declared via an interface:
 
 ~~~java
 public interface CreateTaskUseCase {
@@ -391,7 +391,7 @@ public record CreateTaskResult(
 ) {}
 ~~~
 
-Implementation quản lý transaction và gọi domain:
+The implementation manages the transaction and invokes the domain:
 
 ~~~java
 @Service
@@ -419,13 +419,13 @@ class CreateTaskService implements CreateTaskUseCase {
 }
 ~~~
 
-Application service điều phối một use case. Nó có thể kiểm tra điều kiện truy cập, lấy dữ liệu cần thiết, gọi domain method và lưu kết quả. Quy tắc cốt lõi vẫn nên được đặt trong domain model hoặc policy tương ứng để các nguồn gọi khác nhau cùng tuân thủ.
+An application service orchestrates a use case. It can check access conditions, fetch necessary data, call domain methods, and save the result. Core rules should still reside in the domain model or corresponding policy so that different callers follow the same rules.
 
-Không cần tạo interface cho mọi service một cách máy móc. Interface hữu ích khi nó thể hiện port/use case, ranh giới module hoặc điểm thay thế implementation. Với service nội bộ đơn giản, một class cụ thể có thể đủ.
+There is no need to mechanically create an interface for every service. Interfaces are useful when they represent a port/use case, a module boundary, or a point for swapping implementations. For simple internal services, a concrete class can suffice.
 
-## 10. Domain Model không biết HTTP hoặc JPA
+## 10. Domain Model is unaware of HTTP or JPA
 
-Một domain object có thể bảo vệ bất biến:
+A domain object can protect invariants:
 
 ~~~java
 public final class Task {
@@ -483,13 +483,13 @@ public final class Task {
 }
 ~~~
 
-Ví dụ cố ý không dùng annotation của JPA hoặc kiểu Spring MVC trong domain. Infrastructure mapper chuyển đổi giữa Task và TaskJpaEntity. Nếu dự án chọn dùng JPA entity trực tiếp làm domain object, cần hiểu rõ trade-off: domain sẽ gắn với persistence framework hơn và việc kiểm thử/đổi storage có thể khó hơn.
+This example intentionally avoids JPA annotations or Spring MVC types in the domain. An infrastructure mapper converts between `Task` and `TaskJpaEntity`. If a project chooses to use JPA entities directly as domain objects, the trade-off must be understood: the domain becomes more coupled to the persistence framework, and testing or changing storage can become harder.
 
-Không nên chuyển mọi quy tắc thành validation ở Controller. Người dùng có thể gọi endpoint khác hoặc một message handler để thực hiện cùng use case; domain vẫn phải từ chối trạng thái không hợp lệ.
+Do not turn every rule into Controller validation. Users can invoke another endpoint or a message handler to run the same use case; the domain must still reject invalid states.
 
-## 11. Repository Port và Persistence Adapter
+## 11. Repository Port and Persistence Adapter
 
-Application layer định nghĩa nhu cầu lưu trữ:
+The application layer defines storage needs:
 
 ~~~java
 public interface TaskRepositoryPort {
@@ -498,7 +498,7 @@ public interface TaskRepositoryPort {
 }
 ~~~
 
-Infrastructure triển khai port bằng Spring Data JPA:
+Infrastructure implements the port using Spring Data JPA:
 
 ~~~java
 @Repository
@@ -527,13 +527,13 @@ class TaskRepositoryAdapter implements TaskRepositoryPort {
 }
 ~~~
 
-Adapter chịu trách nhiệm mapping và gọi persistence implementation. Application service chỉ biết TaskRepositoryPort, không cần biết JPA repository hoặc tên bảng.
+The adapter handles mapping and calling the persistence implementation. The application service only knows `TaskRepositoryPort`, without needing to know about JPA repositories or table names.
 
-Với ứng dụng nhỏ, có thể dùng Spring Data repository trực tiếp trong application service để giảm boilerplate. Khi đó, cần chấp nhận rằng application layer phụ thuộc framework/persistence abstraction. Không có một cấu trúc duy nhất phù hợp mọi dự án; mức tách lớp nên tương xứng với độ phức tạp và nhu cầu thay đổi.
+For small applications, Spring Data repositories can be used directly in the application service to reduce boilerplate. In that case, you accept that the application layer depends on the framework/persistence abstraction. There is no single structure fitting every project; the level of separation should match complexity and change requirements.
 
-## 12. View chỉ trình bày dữ liệu đã chuẩn bị
+## 12. View only presents prepared data
 
-View không nên tự gọi repository hoặc chứa quy tắc nghiệp vụ. Controller hoặc query service chuẩn bị ViewModel:
+The View should not call repositories or contain business rules. A Controller or query service prepares the ViewModel:
 
 ~~~java
 public record TaskDetailViewModel(
@@ -544,7 +544,7 @@ public record TaskDetailViewModel(
 ) {}
 ~~~
 
-Một query service có thể kết hợp dữ liệu và quyền hiển thị:
+A query service can combine data and display permissions:
 
 ~~~java
 public TaskDetailViewModel getDetails(
@@ -565,94 +565,94 @@ public TaskDetailViewModel getDetails(
 }
 ~~~
 
-Ví dụ minh họa query service có thể đặt trong application layer. Việc tính `canComplete` để điều khiển hiển thị không thay thế kiểm tra quyền khi người dùng thực sự gửi lệnh hoàn tất; use case vẫn phải kiểm tra lại ở server.
+This example illustrates a query service that can reside in the application layer. Computing `canComplete` to control display does not replace authorization checks when the user actually submits the complete command; the use case must still re-verify on the server.
 
-View nhận dữ liệu và render:
+The View receives the data and renders it:
 
 ~~~html
-<h1 th:text="${task.title}">Tên công việc</h1>
-<p th:text="${task.statusLabel}">Trạng thái</p>
+<h1 th:text="${task.title}">Task Title</h1>
+<p th:text="${task.statusLabel}">Status</p>
 
 <form th:if="${task.canComplete}"
       th:action="@{/tasks/{id}/complete(id=${task.id})}"
       method="post">
-    <button type="submit">Hoàn tất</button>
+    <button type="submit">Complete</button>
 </form>
 ~~~
 
-View không cần biết Task được lưu trong PostgreSQL hay một hệ thống khác. Nó chỉ cần hợp đồng ViewModel ổn định.
+The View does not need to know whether `Task` is stored in PostgreSQL or another system. It only needs a stable ViewModel contract.
 
-## 13. Transaction và ranh giới use case
+## 13. Transactions and use case boundaries
 
-Trong kiến trúc phân lớp, transaction thường được đặt ở application service vì đây là nơi điều phối toàn bộ thao tác nghiệp vụ.
+In layered architecture, transactions are usually placed at the application service because that is where the entire business operation is orchestrated.
 
-Ví dụ use case duyệt đơn có thể:
-1. Tải đơn hàng.
-2. Kiểm tra quyền và trạng thái.
-3. Gọi domain method approve.
-4. Lưu thay đổi.
-5. Ghi lịch sử duyệt.
+For example, an order approval use case might:
+1. Load the order.
+2. Check permissions and status.
+3. Call the `approve` domain method.
+4. Save the changes.
+5. Record the approval history.
 
-Nếu các thay đổi phải cùng thành công hoặc thất bại, chúng nằm trong cùng transaction. Controller không nên tự mở transaction cho từng repository hoặc giữ transaction xuyên suốt thời gian người dùng điền form.
+If these changes must succeed or fail together, they belong in the same transaction. The Controller should not open separate transactions per repository or keep a transaction open while the user fills out a form.
 
-Với Spring, `@Transactional` thường được đặt ở phương thức use case/application service. Cần chú ý proxy, self-invocation, rollback rule và propagation. Giao dịch không tự bao trùm email hoặc HTTP call tới dịch vụ ngoài; các tác dụng phụ quan trọng có thể cần after-commit event hoặc transactional outbox.
+In Spring, `@Transactional` is typically placed on the use case / application service method. Pay attention to proxies, self-invocation, rollback rules, and propagation. A database transaction does not automatically cover emails or HTTP calls to external services; critical side effects may require after-commit events or a transactional outbox.
 
-## 14. Validation và xử lý lỗi qua các lớp
+## 14. Validation and error handling across layers
 
-Validation có thể diễn ra ở nhiều ranh giới nhưng không phải mọi loại validation có cùng mục đích:
+Validation can happen at multiple boundaries, though not every kind of validation serves the same purpose:
 
-- **Presentation validation:** kiểm tra request có đúng định dạng, trường bắt buộc và giới hạn kích thước hay không.
-- **Application validation:** kiểm tra điều kiện use case, quyền và dữ liệu tham chiếu.
-- **Domain validation:** bảo vệ bất biến, trạng thái và quy tắc nghiệp vụ.
-- **Persistence constraints:** bảo vệ tính duy nhất, khóa ngoại, NOT NULL và các ràng buộc cuối cùng ở database.
+- **Presentation validation:** checks whether the request has valid formatting, required fields, and size limits.
+- **Application validation:** checks use case preconditions, permissions, and reference data.
+- **Domain validation:** protects invariants, state transitions, and business rules.
+- **Persistence constraints:** enforces uniqueness, foreign keys, NOT NULL, and final constraints at the database level.
 
-Controller có thể dùng @Valid và BindingResult để trả lại form với lỗi theo trường. Application/domain có thể phát sinh exception nghiệp vụ. ControllerAdvice ánh xạ exception dùng chung thành HTTP response hoặc Error View.
+The Controller can use `@Valid` and `BindingResult` to return the form with field-level errors. Application/domain can raise business exceptions. `ControllerAdvice` maps shared exceptions into HTTP responses or Error Views.
 
-Không nên để domain ném ResponseStatusException hoặc trả ResponseEntity, vì điều đó làm nghiệp vụ phụ thuộc giao thức HTTP. Tương tự, không nên để Controller bắt lỗi SQL rồi tự phân tích message database để quyết định thông báo.
+Do not let the domain throw `ResponseStatusException` or return `ResponseEntity`, as that couples business logic to HTTP. Similarly, do not let the Controller catch SQL errors and parse database messages to decide user notifications.
 
-## 15. Bảo mật cũng cần đi qua các ranh giới
+## 15. Security must also cross boundaries
 
-MVC phân lớp giúp xác định nơi đặt kiểm soát bảo mật:
+Layered MVC helps determine where to place security controls:
 
-- Authentication filter xác định danh tính request.
-- Controller binding request và lấy principal đã xác thực.
-- Application service kiểm tra quyền thực hiện use case.
-- Domain bảo vệ bất biến không thể bị bỏ qua.
-- Repository query giới hạn dữ liệu theo tenant/owner khi phù hợp.
-- Database constraint và quyền tối thiểu bảo vệ dữ liệu ở tầng lưu trữ.
-- ViewModel chỉ trả các trường người dùng được phép xem.
+- Authentication filters identify the request principal.
+- Controllers bind the request and extract the authenticated principal.
+- Application services check authorization to execute the use case.
+- Domain protects invariants that cannot be bypassed.
+- Repository queries scope data by tenant/owner when appropriate.
+- Database constraints and least-privilege permissions protect data at the storage layer.
+- ViewModels only expose fields the user is allowed to see.
 
-Ẩn nút trong View không phải là phân quyền. Client có thể gọi endpoint trực tiếp. Mọi thao tác thay đổi hoặc đọc dữ liệu nhạy cảm phải được kiểm tra ở server, trong use case hoặc policy phù hợp.
+Hiding a button in the View is not authorization. Clients can call endpoints directly. Every mutating operation or sensitive read must be checked on the server, in the use case or appropriate policy.
 
-Không đưa entity đầy đủ ra response nếu có trường nội bộ. Không nhận ownerId hoặc role từ form rồi tin đó là quyền của người dùng. Application service cần lấy danh tính từ security context đáng tin cậy và áp dụng quyền trên tài nguyên cụ thể.
+Do not expose full entities in responses if they contain internal fields. Do not accept `ownerId` or `role` from a form and trust it as the user's authority. The application service must obtain the identity from a trusted security context and enforce permissions on the specific resource.
 
-## 16. Kiểm thử theo ranh giới kiến trúc
+## 16. Testing along architectural boundaries
 
-Mỗi lớp có thể được kiểm thử với phạm vi phù hợp:
+Each layer can be tested with an appropriate scope:
 
-| Phạm vi | Loại test | Điều cần xác minh |
+| Scope | Test type | What to verify |
 |---|---|---|
-| Domain | Unit test | Quy tắc, bất biến, chuyển trạng thái |
-| Application | Unit/service test | Điều phối use case, gọi đúng port, transaction policy qua integration test |
-| Persistence adapter | Integration test | Mapping, SQL/JPQL, constraint, transaction và database |
+| Domain | Unit test | Rules, invariants, state transitions |
+| Application | Unit/service test | Use case orchestration, calling the right ports, transaction policy via integration test |
+| Persistence adapter | Integration test | Mapping, SQL/JPQL, constraints, transactions, and database |
 | Controller | MVC slice test | Binding, validation, status, redirect, ViewModel |
-| Toàn luồng | MVC integration test | HTTP request đi qua service và lưu đúng dữ liệu |
-| Security | Integration/security test | Quyền theo vai trò, owner và tenant |
+| End-to-end flow | MVC integration test | HTTP request goes through the service and persists the right data |
+| Security | Integration/security test | Permissions by role, owner, and tenant |
 
-Ví dụ:
-- Domain test xác minh Task đã hủy không thể hoàn tất.
-- Application test xác minh use case từ chối người không có quyền.
-- Repository integration test xác minh truy vấn chỉ trả task của tenant tương ứng.
-- Controller test xác minh form lỗi được render lại và giữ dữ liệu.
-- MVC integration test xác minh POST tạo task trả response đúng và database có bản ghi sau commit.
+For example:
+- A domain test verifies a cancelled `Task` cannot be completed.
+- An application test verifies the use case rejects unauthorized users.
+- A repository integration test verifies the query returns only tasks belonging to the corresponding tenant.
+- A Controller test verifies a form with errors is re-rendered and preserves input data.
+- An MVC integration test verifies a task-creation POST returns the right response and the database contains the record after commit.
 
-Không nên mock tất cả dependency trong một test rồi gọi đó là kiểm thử tích hợp. Cũng không cần dùng database thật cho mọi quy tắc thuần domain; unit test sẽ nhanh và tập trung hơn.
+Do not mock every dependency in a test and call it an integration test. Nor do you need a real database for every pure domain rule; unit tests are faster and more focused.
 
-## 17. Các cách tổ chức phổ biến và trade-off
+## 17. Common organization styles and trade-offs
 
-### 17.1. MVC trong layered architecture truyền thống
+### 17.1. MVC in traditional layered architecture
 
-Cấu trúc thường thấy:
+Typical structure:
 
 ~~~text
 Presentation (Controller / View)
@@ -670,19 +670,19 @@ Persistence / Repository
 Database
 ~~~
 
-Ưu điểm:
-- Dễ hiểu với ứng dụng CRUD và web server truyền thống.
-- Ranh giới trách nhiệm tương đối rõ.
-- Dễ onboarding khi quy ước nhất quán.
+Advantages:
+- Easy to understand for CRUD and traditional server-rendered web applications.
+- Relatively clear responsibility boundaries.
+- Easy onboarding when conventions are consistent.
 
-Trade-off:
-- Nếu mọi tầng chỉ chuyển tiếp lời gọi, có thể tạo nhiều lớp không có giá trị.
-- Nếu application phụ thuộc trực tiếp vào framework persistence, khó thay đổi adapter.
-- Nếu domain chỉ là cấu trúc dữ liệu, quy tắc có thể trôi vào service hoặc Controller.
+Trade-offs:
+- If every layer merely forwards calls, it can create many low-value classes.
+- If application depends directly on the persistence framework, it is hard to swap adapters.
+- If domain is only a data structure, rules can drift into services or Controllers.
 
-### 17.2. MVC với Ports and Adapters
+### 17.2. MVC with Ports and Adapters
 
-Trong cách tổ chức này, presentation và infrastructure là adapter; application/domain nằm bên trong và định nghĩa các port cần thiết.
+In this organization, presentation and infrastructure are adapters; application/domain sits inside and defines the required ports.
 
 ~~~mermaid
 flowchart LR
@@ -693,19 +693,19 @@ flowchart LR
     DBAD --> DB[("Database")]
 ~~~
 
-Ưu điểm:
-- Use case ít phụ thuộc framework và database.
-- Có thể thay web adapter bằng API hoặc message adapter.
-- Dễ mock port trong unit test và thay adapter trong integration test.
+Advantages:
+- Use cases have minimal dependence on frameworks and databases.
+- The web adapter can be replaced with an API or message adapter.
+- Easy to mock ports in unit tests and swap adapters in integration tests.
 
-Trade-off:
-- Nhiều interface, mapper và adapter hơn.
-- Có thể quá nặng với ứng dụng nhỏ.
-- Cần kỷ luật dependency và mapping để tránh boilerplate không cần thiết.
+Trade-offs:
+- More interfaces, mappers, and adapters.
+- Can be too heavy for small applications.
+- Requires dependency and mapping discipline to avoid unnecessary boilerplate.
 
-### 17.3. Tổ chức theo feature kết hợp layer
+### 17.3. Organizing by feature combined with layers
 
-Ví dụ:
+For example:
 
 ~~~text
 tasks/
@@ -721,47 +721,47 @@ orders/
   infrastructure/
 ~~~
 
-Cách này giữ các phần liên quan của một feature ở gần nhau. Có thể áp dụng khi hệ thống có nhiều module nghiệp vụ. Cần xác định module nào được phép gọi module nào và tránh phụ thuộc vòng.
+This keeps related parts of a feature close together. It can be applied when a system has many business modules. You need to define which module is allowed to call which and avoid circular dependencies.
 
-## 18. Những sai lầm thường gặp
+## 18. Common mistakes
 
-| Sai lầm | Hậu quả | Cách xử lý |
+| Mistake | Consequence | How to address |
 |---|---|---|
-| Coi MVC là toàn bộ kiến trúc ứng dụng | Thiếu ranh giới use case, domain và infrastructure | Đặt MVC trong presentation layer |
-| Controller chứa nghiệp vụ và SQL | Khó kiểm thử, tái sử dụng và thay đổi giao diện | Chuyển điều phối sang application, quy tắc sang domain |
-| View truy cập repository | Giao diện phụ thuộc persistence và khó kiểm soát truy vấn | Chuẩn bị ViewModel trước khi render |
-| Đưa JPA Entity trực tiếp vào View/API | Lộ trường, lazy loading và coupling | Dùng Request/Response DTO hoặc ViewModel |
-| Domain phụ thuộc Spring MVC | Nghiệp vụ bị gắn với HTTP/framework | Dùng kiểu và exception độc lập giao thức |
-| Application service chỉ chuyển tiếp vô nghĩa | Tăng boilerplate mà không tạo ranh giới | Chỉ tạo abstraction khi có ý nghĩa use case/port |
-| Infrastructure chứa quy tắc nghiệp vụ | Logic bị gắn với database hoặc SDK | Đưa bất biến về domain/application |
-| Controller gọi thẳng repository để bỏ qua use case | Quyền, transaction và quy tắc không nhất quán | Gọi application service/query handler |
-| Ẩn nút được xem là phân quyền | Endpoint vẫn có thể bị gọi trực tiếp | Kiểm tra quyền ở server |
-| Tổ chức package chỉ theo loại file | Feature phụ thuộc chéo và khó thay đổi | Cân nhắc tổ chức theo feature/module và layer |
+| Treating MVC as the entire application architecture | Missing use case, domain, and infrastructure boundaries | Place MVC in the presentation layer |
+| Controller containing business logic and SQL | Hard to test, reuse, and change the UI | Move orchestration to application, rules to domain |
+| View accessing repositories | UI depends on persistence and queries are hard to control | Prepare a ViewModel before rendering |
+| Passing JPA Entity directly to View/API | Exposed fields, lazy loading, and coupling | Use Request/Response DTOs or ViewModels |
+| Domain depending on Spring MVC | Business logic becomes tied to HTTP/framework | Use protocol-independent types and exceptions |
+| Application service only forwarding pointlessly | Increases boilerplate without creating real boundaries | Only introduce abstractions when use case/port semantics justify them |
+| Infrastructure containing business rules | Logic becomes tied to the database or SDK | Move invariants back to domain/application |
+| Controller calling repository directly to bypass use case | Inconsistent permissions, transactions, and rules | Call an application service / query handler |
+| Treating a hidden button as authorization | Endpoints can still be invoked directly | Enforce permissions on the server |
+| Organizing packages only by file type | Features cross-depend and become hard to change | Consider organizing by feature/module and layer |
 
-## 19. Quy trình thiết kế một chức năng MVC phân lớp
+## 19. Design workflow for a layered MVC feature
 
-Khi xây dựng chức năng mới, có thể tiến hành theo trình tự:
+When building a new feature, you can follow this sequence:
 
-1. Xác định hành động người dùng và use case nghiệp vụ.
-2. Xác định request contract và response/ViewModel.
-3. Thiết kế Controller chỉ xử lý giao tiếp, binding và điều hướng.
-4. Định nghĩa application service/use case để điều phối.
-5. Đặt quy tắc và bất biến vào domain model hoặc domain policy.
-6. Xác định port cần cho lưu trữ hoặc dịch vụ ngoài.
-7. Viết infrastructure adapter triển khai port.
-8. Đặt transaction quanh use case cần tính nguyên tử.
-9. Áp dụng validation, authorization và error mapping ở đúng ranh giới.
-10. Kiểm thử domain, application, persistence và HTTP flow theo rủi ro.
-11. Kiểm tra chiều phụ thuộc và bảo đảm không có vòng phụ thuộc giữa module.
+1. Identify the user action and business use case.
+2. Define the request contract and response/ViewModel.
+3. Design the Controller to handle only communication, binding, and navigation.
+4. Define the application service / use case for orchestration.
+5. Place rules and invariants in the domain model or domain policy.
+6. Define the ports needed for storage or external services.
+7. Write infrastructure adapters implementing the ports.
+8. Place transactions around use cases requiring atomicity.
+9. Apply validation, authorization, and error mapping at the proper boundaries.
+10. Test domain, application, persistence, and HTTP flow according to risk.
+11. Check dependency directions and ensure no circular dependencies between modules.
 
-Không nhất thiết phải tạo mọi lớp ngay từ đầu. Với chức năng nhỏ, một service và repository rõ ràng có thể đủ. Khi nghiệp vụ phức tạp hoặc có nhiều adapter, tách port, domain service và persistence mapper sẽ có giá trị hơn.
+You do not have to create every layer upfront. For a small feature, a clear service and repository may be enough. When business logic is complex or there are multiple adapters, separating ports, domain services, and persistence mappers becomes more valuable.
 
-## 20. Những điểm cần ghi nhớ
+## 20. Key takeaways
 
-MVC tổ chức trách nhiệm trình bày và tương tác; kiến trúc phân lớp tổ chức toàn bộ ứng dụng theo trách nhiệm. Trong ứng dụng web MVC, Controller và View thường thuộc presentation layer. Application service điều phối use case, Domain Model bảo vệ quy tắc, còn infrastructure cung cấp persistence và tích hợp kỹ thuật.
+MVC organizes presentation and interaction responsibilities; layered architecture organizes the entire application by responsibility. In an MVC web application, the Controller and View usually belong to the presentation layer. Application services orchestrate use cases, the Domain Model protects rules, and infrastructure provides persistence and technical integrations.
 
-Model của MVC không đồng nghĩa với JPA Entity hay toàn bộ Domain Model. Trong Spring MVC, `org.springframework.ui.Model` chỉ là vùng chứa dữ liệu cho View. Hãy dùng Request DTO, Command, Result DTO và ViewModel để tách hợp đồng giao tiếp khỏi nghiệp vụ và lưu trữ.
+The MVC Model is not synonymous with a JPA Entity or the entire Domain Model. In Spring MVC, `org.springframework.ui.Model` is just a data container for the View. Use Request DTOs, Commands, Result DTOs, and ViewModels to separate communication contracts from business logic and storage.
 
-Giữ dependency hướng vào các quy tắc cốt lõi; Controller không tự viết SQL, View không truy cập repository, domain không phụ thuộc HTTP và application service không trả kiểu response của framework. Đặt transaction quanh use case, kiểm tra quyền ở server và kiểm thử mỗi ranh giới bằng loại test phù hợp.
+Keep dependencies pointing inward toward core rules; Controllers should not write SQL, Views should not access repositories, the domain should not depend on HTTP, and application services should not return framework response types. Place transactions around use cases, enforce authorization on the server, and test each boundary with the appropriate test type.
 
-Khi kết hợp đúng hai cách tổ chức, MVC đảm nhiệm việc tiếp nhận và trình bày tương tác, còn kiến trúc phân lớp giữ cho nghiệp vụ và dữ liệu độc lập với chi tiết giao diện. Ứng dụng nhờ đó có thể thay template, thêm API hoặc thay adapter lưu trữ mà không phải viết lại các quy tắc nghiệp vụ cốt lõi.
+When the two organizational styles are combined properly, MVC handles receiving and presenting interactions, while layered architecture keeps business logic and data independent of UI details. As a result, the application can swap templates, add APIs, or change storage adapters without rewriting core business rules.

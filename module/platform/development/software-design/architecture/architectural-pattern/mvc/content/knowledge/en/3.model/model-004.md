@@ -1,39 +1,39 @@
-# Đặt hành vi cạnh dữ liệu mà hành vi đó quản lý
+# Placing Behavior Next to the Data It Manages
 
-## Mục tiêu
+## Objectives
 
-Trong MVC, Model biểu diễn dữ liệu và các quy tắc nghiệp vụ mà ứng dụng cần bảo vệ. Một cách tổ chức quan trọng của Model là đặt hành vi gần dữ liệu chịu sự chi phối của hành vi đó. Thay vì để nhiều thành phần đọc rồi sửa trạng thái thông qua các thuộc tính công khai, đối tượng sở hữu trạng thái cung cấp những thao tác có ý nghĩa để tự kiểm tra điều kiện và duy trì tính hợp lệ.
+In MVC, the Model represents the data and business rules that the application must protect. An important way to organize the Model is to place behavior close to the data governed by that behavior. Instead of letting multiple components read and mutate state through public properties, the object owning the state exposes meaningful operations to check conditions itself and maintain validity.
 
-Bài học này giải thích cách đóng gói trạng thái cùng hành vi, cách nhận diện nơi phù hợp cho một quy tắc nghiệp vụ, và cách phối hợp Model với Controller, View, application service và tầng lưu trữ trong ứng dụng web.
+This lesson explains how to encapsulate state alongside behavior, how to identify the right home for a business rule, and how to coordinate the Model with Controllers, Views, application services, and the persistence layer in a web application.
 
-Sau khi học, người học có thể:
+After completing this lesson, learners will be able to:
 
-- Giải thích vì sao dữ liệu và hành vi liên quan nên nằm gần nhau.
-- Phân biệt một đối tượng chỉ chứa dữ liệu với một domain model có hành vi.
-- Thiết kế phương thức bảo vệ bất biến và chuyển trạng thái hợp lệ.
-- Quyết định khi nào hành vi thuộc entity, value object, domain service hoặc application service.
-- Kiểm thử quy tắc nghiệp vụ mà không phụ thuộc vào giao diện web.
+- Explain why data and its related behavior should stay close together.
+- Distinguish a data-only object from a domain model with behavior.
+- Design methods that enforce invariants and valid state transitions.
+- Decide when behavior belongs to an entity, value object, domain service, or application service.
+- Test business rules without depending on the web interface.
 
-## 1. Nguyên tắc: dữ liệu có chủ sở hữu và chủ sở hữu bảo vệ dữ liệu
+## 1. Principle: Data Has an Owner, and the Owner Protects the Data
 
-Một đối tượng thường có trách nhiệm quản lý một phần trạng thái. Nếu trạng thái đó có các điều kiện phải luôn đúng, đối tượng nên cung cấp hành vi để thay đổi nó theo những điều kiện ấy.
+An object usually takes responsibility for managing a piece of state. If that state has conditions that must always hold true, the object should provide behaviors to modify it according to those conditions.
 
-Ví dụ, một đơn hàng có danh sách mặt hàng và trạng thái xử lý. Những quy tắc có thể gồm:
+For example, an order has a list of items and a processing status. Its rules might include:
 
-- Đơn hàng nháp mới được thêm mặt hàng.
-- Số lượng của mỗi mặt hàng phải lớn hơn không.
-- Không thể xác nhận đơn hàng chưa có mặt hàng.
-- Đơn hàng đã thanh toán không thể bị hủy bằng thao tác hủy thông thường.
+- Items can only be added to a draft order.
+- The quantity of each item must be greater than zero.
+- An order with no items cannot be confirmed.
+- A paid order cannot be cancelled through a normal cancel operation.
 
-Nếu Order chỉ công khai các thuộc tính có thể sửa tùy ý, bất kỳ controller, service hay đoạn mã nào cũng có thể đưa đơn hàng vào trạng thái không hợp lệ. Nếu Order cung cấp các thao tác như addItem(), confirm() và cancel(), chính đối tượng có thể kiểm tra điều kiện trước khi thay đổi trạng thái.
+If `Order` simply exposes properties that can be mutated at will, any controller, service, or piece of code can put the order into an invalid state. If `Order` provides operations such as `addItem()`, `confirm()`, and `cancel()`, the object itself can check conditions before changing state.
 
-Đó là ý nghĩa của việc đặt hành vi cạnh dữ liệu mà hành vi quản lý: mã thực thi quy tắc nằm gần nơi sở hữu trạng thái chịu tác động của quy tắc.
+That is what placing behavior next to the data it manages means: the code enforcing a rule resides near the owner of the state affected by that rule.
 
-### Đóng gói không chỉ là che giấu thuộc tính
+### Encapsulation Is More Than Hiding Fields
 
-Đóng gói thường được giới thiệu bằng cách khai báo thuộc tính private và cung cấp getter/setter. Cách làm đó có thể che giấu cách lưu trữ, nhưng chưa chắc bảo vệ được quy tắc nghiệp vụ.
+Encapsulation is often introduced by declaring private fields and providing getters/setters. That approach may hide storage details, yet it does not necessarily protect business rules.
 
-Ví dụ:
+For example:
 
     public class Order {
         private OrderStatus status;
@@ -47,49 +47,49 @@ Ví dụ:
         }
     }
 
-Thuộc tính đã là private, nhưng mọi nơi vẫn có thể gọi setStatus() để chuyển đơn hàng từ DRAFT sang PAID, kể cả khi chưa có bước xác nhận hay thanh toán.
+The field is already private, yet anywhere in the codebase can still call `setStatus()` to switch an order from `DRAFT` to `PAID`, even without confirmation or payment.
 
-Một API giàu ý nghĩa nghiệp vụ giới hạn cách thay đổi:
+A business-meaningful API restricts how changes happen:
 
     public void confirm() {
         if (status != OrderStatus.DRAFT) {
-            throw new IllegalStateException("Chỉ đơn hàng nháp mới được xác nhận");
+            throw new IllegalStateException("Only a draft order can be confirmed");
         }
         if (items.isEmpty()) {
-            throw new IllegalStateException("Đơn hàng phải có ít nhất một mặt hàng");
+            throw new IllegalStateException("Order must have at least one item");
         }
         status = OrderStatus.CONFIRMED;
     }
 
-Người gọi yêu cầu một hành động có ý nghĩa (confirm) thay vì tự gán một giá trị trạng thái. Đối tượng chịu trách nhiệm quyết định hành động đó có hợp lệ hay không.
+The caller requests a meaningful action (`confirm`) instead of assigning a status value directly. The object takes responsibility for deciding whether that action is valid.
 
-## 2. Vì sao nên đặt hành vi gần dữ liệu?
+## 2. Why Place Behavior Near the Data?
 
-### Bảo vệ bất biến nghiệp vụ
+### Protecting Business Invariants
 
-Bất biến là điều kiện phải luôn đúng đối với một đối tượng hoặc một nhóm đối tượng trong suốt vòng đời hợp lệ của chúng. Chẳng hạn, số lượng dòng hàng phải dương, số dư tài khoản không được âm nếu nghiệp vụ cấm thấu chi, hoặc lịch đặt phòng không được có thời điểm kết thúc trước thời điểm bắt đầu.
+An invariant is a condition that must always hold true for an object or a group of objects throughout their valid lifecycle. For instance, line-item quantity must be positive, account balance must not be negative if overdrafts are forbidden, or a room reservation must not have an end time earlier than its start time.
 
-Nếu quy tắc chỉ nằm trong controller, một đường gọi khác như tác vụ nền, API nội bộ hoặc kiểm thử có thể bỏ qua nó. Khi quy tắc được bảo vệ tại nơi sở hữu trạng thái, mọi luồng gọi hành vi đó đều phải tuân theo cùng điều kiện.
+If rules live only in a controller, another call path such as a background job, internal API, or test can bypass them. When rules are enforced where the state is owned, every flow invoking that behavior must obey the same conditions.
 
-### Tăng tính gắn kết
+### Increasing Cohesion
 
-Một lớp có tính gắn kết cao khi dữ liệu và các thao tác của nó cùng phục vụ một trách nhiệm rõ ràng. Order quản lý các dòng hàng và trạng thái đơn hàng; những thao tác thêm mặt hàng, tính tổng và xác nhận đều liên quan trực tiếp đến trách nhiệm ấy.
+A class has high cohesion when its data and operations serve one clear responsibility together. `Order` manages order lines and order status; operations for adding items, calculating totals, and confirming relate directly to that responsibility.
 
-Ngược lại, nếu dữ liệu nằm trong Order nhưng quy tắc thêm mặt hàng nằm ở OrderController, quy tắc tính tổng nằm ở CheckoutService, còn quy tắc chuyển trạng thái nằm ở một helper khác, người đọc phải lần theo nhiều nơi để hiểu một khái niệm nghiệp vụ.
+Conversely, if data sits in `Order` while the add-item rule sits in `OrderController`, the total calculation rule sits in `CheckoutService`, and the state transition rule sits in another helper, readers must trace through many places to understand one business concept.
 
-### Giảm phụ thuộc vào cấu trúc bên trong
+### Reducing Coupling to Internal Structure
 
-Khi bên ngoài chỉ gọi order.confirm(), lớp có thể thay đổi cách lưu danh sách mặt hàng hoặc cách kiểm tra điều kiện mà không bắt buộc tất cả nơi gọi phải sửa theo. API thể hiện ý định nghiệp vụ thay vì chi tiết thuộc tính.
+When callers only invoke `order.confirm()`, the class can change how it stores the item list or checks conditions without forcing all call sites to change. The API expresses business intent rather than attribute details.
 
-### Dễ kiểm thử
+### Easier Testing
 
-Quy tắc trong Model có thể được kiểm thử trực tiếp bằng unit test. Không cần dựng HTTP request, template hay cơ sở dữ liệu chỉ để xác nhận rằng một đơn hàng rỗng không thể được xác nhận.
+Rules in the Model can be tested directly with unit tests. There is no need to set up HTTP requests, templates, or a database just to confirm that an empty order cannot be confirmed.
 
-## 3. Từ mô hình chỉ chứa dữ liệu đến domain model có hành vi
+## 3. From a Data-Only Model to a Behavioral Domain Model
 
-Một mô hình chỉ chứa dữ liệu (thường được gọi là anemic domain model) giữ thuộc tính trong các lớp entity, còn hầu hết quy tắc được đặt trong các service thao tác lên những thuộc tính đó.
+A data-only model (often called an anemic domain model) holds attributes in entity classes while nearly all rules live in services operating on those attributes.
 
-Ví dụ, cách viết sau để service trực tiếp đọc và thay đổi trạng thái:
+For instance, the following style lets a service read and mutate state directly:
 
     public class Order {
         private OrderStatus status;
@@ -112,9 +112,9 @@ Ví dụ, cách viết sau để service trực tiếp đọc và thay đổi tr
         }
     }
 
-Vấn đề không phải là có một OrderService. Vấn đề là service phải biết cấu trúc nội bộ và tự thực hiện những thay đổi mà chính Order cần bảo vệ. Nếu một service khác cũng muốn xác nhận đơn hàng, quy tắc có thể bị sao chép hoặc thực hiện không nhất quán.
+The issue is not having an `OrderService`. The issue is that the service must know internal structure and perform mutations that `Order` itself should protect. If another service also wants to confirm an order, the rule may be duplicated or applied inconsistently.
 
-Một domain model có hành vi chuyển trách nhiệm bảo vệ trạng thái vào đối tượng:
+A behavioral domain model moves state-protection responsibility into the object:
 
     public class Order {
         private OrderStatus status = OrderStatus.DRAFT;
@@ -122,10 +122,10 @@ Một domain model có hành vi chuyển trách nhiệm bảo vệ trạng thái
 
         public void confirm() {
             if (status != OrderStatus.DRAFT) {
-                throw new IllegalStateException("Đơn hàng không ở trạng thái nháp");
+                throw new IllegalStateException("Order is not in draft status");
             }
             if (items.isEmpty()) {
-                throw new IllegalStateException("Không thể xác nhận đơn hàng rỗng");
+                throw new IllegalStateException("Cannot confirm an empty order");
             }
             status = OrderStatus.CONFIRMED;
         }
@@ -139,15 +139,15 @@ Một domain model có hành vi chuyển trách nhiệm bảo vệ trạng thái
         }
     }
 
-Trong ví dụ này, Order giữ quyền kiểm soát việc chuyển trạng thái. Danh sách trả về là bản sao không thể sửa, nên bên ngoài không thể bỏ qua API của đối tượng để thêm hoặc xóa dòng hàng. Các phương thức thêm và xóa mặt hàng cũng nên được định nghĩa trên Order với những điều kiện phù hợp.
+In this example, `Order` retains control over state transitions. The returned list is an unmodifiable copy, so external code cannot bypass the object's API to add or remove items. Methods for adding and removing items should likewise be defined on `Order` with appropriate checks.
 
-Không phải mọi ứng dụng đều cần một domain model phức tạp. Với màn hình CRUD đơn giản, một lớp dữ liệu và service thủ tục có thể đủ rõ ràng. Khi quy tắc nghiệp vụ tăng lên, có nhiều trạng thái và nhiều luồng cập nhật, việc đưa hành vi vào nơi sở hữu dữ liệu giúp bảo vệ tính nhất quán tốt hơn.
+Not every application needs a sophisticated domain model. For simple CRUD screens, a data class and a procedural service can be clear enough. As business rules grow, with multiple states and multiple update flows, placing behavior inside the owner of the data protects consistency better.
 
-## 4. Ví dụ: đơn hàng tự quản lý các chuyển đổi hợp lệ
+## 4. Example: An Order Self-Managing Valid Transitions
 
-Giả sử một cửa hàng trực tuyến có đơn hàng gồm nhiều dòng hàng. Khi thêm sản phẩm, đơn hàng phải kiểm tra trạng thái, số lượng và khả năng bán của sản phẩm. Giá tại thời điểm thêm hàng được ghi nhận vào dòng hàng để tổng tiền không tự thay đổi khi giá niêm yết của sản phẩm đổi sau đó.
+Suppose an online store has orders consisting of multiple line items. When adding a product, the order must check its status, quantity, and whether the product is available for sale. The price at the time of addition is recorded on the order line so that the total amount does not change automatically if the product's catalog price changes later.
 
-Ví dụ dưới đây lược giản phần tiền tệ, kho hàng và lưu trữ để tập trung vào trách nhiệm của Model.
+The example below simplifies currency, inventory, and persistence to focus on Model responsibilities.
 
     public enum OrderStatus {
         DRAFT,
@@ -172,16 +172,16 @@ Ví dụ dưới đây lược giản phần tiền tệ, kho hàng và lưu tr�
             Objects.requireNonNull(unitPrice);
 
             if (quantity <= 0) {
-                throw new IllegalArgumentException("Số lượng phải lớn hơn 0");
+                throw new IllegalArgumentException("Quantity must be greater than 0");
             }
             if (unitPrice.signum() < 0) {
-                throw new IllegalArgumentException("Giá không được âm");
+                throw new IllegalArgumentException("Price cannot be negative");
             }
         }
 
         public OrderLine increaseBy(int amount) {
             if (amount <= 0) {
-                throw new IllegalArgumentException("Số lượng tăng phải lớn hơn 0");
+                throw new IllegalArgumentException("Increment quantity must be greater than 0");
             }
             return new OrderLine(
                     productId,
@@ -203,10 +203,10 @@ Ví dụ dưới đây lược giản phần tiền tệ, kho hàng và lưu tr�
             Objects.requireNonNull(product);
 
             if (quantity <= 0) {
-                throw new IllegalArgumentException("Số lượng phải lớn hơn 0");
+                throw new IllegalArgumentException("Quantity must be greater than 0");
             }
             if (!product.isAvailableForSale()) {
-                throw new IllegalArgumentException("Sản phẩm hiện không được bán");
+                throw new IllegalArgumentException("Product is not currently available for sale");
             }
 
             OrderLine current = lines.get(product.id());
@@ -226,7 +226,7 @@ Ví dụ dưới đây lược giản phần tiền tệ, kho hàng và lưu tr�
         public void confirm() {
             ensureDraft();
             if (lines.isEmpty()) {
-                throw new IllegalStateException("Không thể xác nhận đơn hàng rỗng");
+                throw new IllegalStateException("Cannot confirm an empty order");
             }
             status = OrderStatus.CONFIRMED;
         }
@@ -234,7 +234,7 @@ Ví dụ dưới đây lược giản phần tiền tệ, kho hàng và lưu tr�
         public void markPaid() {
             if (status != OrderStatus.CONFIRMED) {
                 throw new IllegalStateException(
-                        "Chỉ đơn hàng đã xác nhận mới được đánh dấu đã thanh toán");
+                        "Only confirmed orders can be marked as paid");
             }
             status = OrderStatus.PAID;
         }
@@ -242,7 +242,7 @@ Ví dụ dưới đây lược giản phần tiền tệ, kho hàng và lưu tr�
         public void cancel() {
             if (status != OrderStatus.DRAFT && status != OrderStatus.CONFIRMED) {
                 throw new IllegalStateException(
-                        "Không thể hủy đơn hàng ở trạng thái hiện tại");
+                        "Cannot cancel order in current status");
             }
             status = OrderStatus.CANCELLED;
         }
@@ -258,64 +258,64 @@ Ví dụ dưới đây lược giản phần tiền tệ, kho hàng và lưu tr�
         private void ensureDraft() {
             if (status != OrderStatus.DRAFT) {
                 throw new IllegalStateException(
-                        "Chỉ có thể sửa đơn hàng ở trạng thái nháp");
+                        "Only draft orders can be modified");
             }
         }
     }
 
-Điểm cần chú ý:
+Key points to note:
 
-- Order sở hữu danh sách dòng hàng và trạng thái của đơn hàng.
-- addItem() bảo đảm chỉ đơn hàng nháp mới được sửa, số lượng hợp lệ và sản phẩm có thể bán.
-- OrderLine bảo vệ quy tắc về số lượng và giá, đồng thời tự tính thành tiền của dòng hàng.
-- confirm(), markPaid() và cancel() biểu diễn các chuyển đổi trạng thái có ý nghĩa nghiệp vụ.
-- lines() không trao quyền sửa danh sách nội bộ cho bên gọi.
-- Giá được chụp lại tại thời điểm thêm sản phẩm. Nếu nghiệp vụ yêu cầu kiểm tra lại giá khi xác nhận, quy tắc đó cần được bổ sung vào ca sử dụng tương ứng.
+- `Order` owns the list of order lines and the order's status.
+- `addItem()` ensures only draft orders can be edited, quantity is valid, and the product is sellable.
+- `OrderLine` protects rules on quantity and price while computing the line subtotal itself.
+- `confirm()`, `markPaid()`, and `cancel()` express business-meaningful state transitions.
+- `lines()` does not grant callers permission to mutate the internal collection.
+- The price is captured at the time the product is added. If the business requires re-checking prices upon confirmation, that rule must be added to the corresponding use case.
 
-Trong hệ thống thực tế, tiền thường nên được biểu diễn bằng một value object như Money có cả số tiền và đơn vị tiền tệ, thay vì dùng BigDecimal rời rạc. Ví dụ cũng cần được bổ sung chính sách thuế, chiết khấu, làm tròn, tồn kho và xử lý đồng thời tùy yêu cầu sản phẩm.
+In a real system, money should typically be represented by a value object like `Money` carrying both an amount and a currency rather than a bare `BigDecimal`. The example would also need tax, discount, rounding, inventory, and concurrency policies depending on product requirements.
 
-## 5. Xác định hành vi thuộc entity, value object hay service
+## 5. Deciding Whether Behavior Belongs to an Entity, Value Object, or Service
 
-Đặt hành vi cạnh dữ liệu không có nghĩa mọi quy tắc đều phải nằm trong một entity. Hãy tìm đối tượng có đủ thông tin và có trách nhiệm sở hữu quy tắc đó.
+Placing behavior next to data does not mean every rule must sit inside a single entity. Look for the object that has enough information and the responsibility to own that rule.
 
-### Entity: hành vi làm thay đổi trạng thái có định danh
+### Entity: Behavior Changing Identifiable State
 
-Entity là đối tượng có định danh xuyên suốt vòng đời. Một Order vẫn là cùng một đơn hàng dù trạng thái chuyển từ DRAFT sang CONFIRMED rồi PAID.
+An Entity is an object with an identity throughout its lifecycle. An `Order` remains the same order even as its status transitions from `DRAFT` to `CONFIRMED` and then `PAID`.
 
-Những hành vi thay đổi trạng thái đơn hàng nên thuộc Order, ví dụ:
+Behaviors that change order state should belong to `Order`, such as:
 
-- Thêm hoặc xóa dòng hàng khi đơn hàng còn nháp.
-- Xác nhận đơn hàng.
-- Ghi nhận trạng thái thanh toán.
-- Hủy đơn hàng khi điều kiện cho phép.
+- Adding or removing order lines while the order is a draft.
+- Confirming the order.
+- Recording payment status.
+- Cancelling the order when conditions permit.
 
-Nếu một quy tắc liên quan đến nhiều entity nằm trong cùng một ranh giới nhất quán, aggregate root thường là nơi cung cấp thao tác công khai để bảo vệ quy tắc đó. Trong ví dụ trên, bên ngoài thay đổi dòng hàng thông qua Order, không sửa trực tiếp danh sách nội bộ.
+If a rule involves multiple entities within a single consistency boundary, the aggregate root is typically where public operations are exposed to protect that rule. In the example above, callers modify order lines through `Order` rather than directly editing the internal list.
 
-### Value object: hành vi dựa trên giá trị
+### Value Object: Value-Based Behavior
 
-Value object không có định danh riêng; hai đối tượng có cùng giá trị được xem là tương đương theo định nghĩa miền nghiệp vụ. Ví dụ: Money, DateRange, EmailAddress hoặc Quantity.
+A Value Object has no separate identity; two objects with the same values are considered equivalent by domain definition. Examples: `Money`, `DateRange`, `EmailAddress`, or `Quantity`.
 
-Value object thường bất biến. Nó có thể chứa hành vi như:
+Value Objects are typically immutable. They can hold behaviors such as:
 
-- Money.add(other) kiểm tra hai khoản tiền có cùng đơn vị tiền tệ.
-- DateRange.overlaps(other) xác định hai khoảng thời gian có giao nhau.
-- EmailAddress chuẩn hóa và kiểm tra cấu trúc địa chỉ.
+- `Money.add(other)` checking that two monetary amounts share the same currency.
+- `DateRange.overlaps(other)` determining whether two date ranges intersect.
+- `EmailAddress` normalizing and checking address structure.
 
-Đặt hành vi trên value object giúp tránh lặp lại các phép tính và điều kiện ở nhiều nơi.
+Placing behavior on value objects avoids duplicating calculations and checks across multiple places.
 
-### Domain service: quy tắc nghiệp vụ không có một chủ sở hữu tự nhiên
+### Domain Service: Business Rules Without a Natural Single Owner
 
-Một số quy tắc liên quan đến nhiều entity hoặc nhiều khái niệm mà không đối tượng nào phù hợp để sở hữu. Khi đó, domain service có thể biểu diễn hành vi ấy.
+Some rules involve multiple entities or concepts where no single object is a natural owner. In that case, a domain service can express that behavior.
 
-Ví dụ, việc tính phí vận chuyển có thể phụ thuộc vào địa chỉ giao hàng, tổng khối lượng đơn hàng, vùng phục vụ và chính sách vận chuyển. Không nhất thiết ép toàn bộ quy tắc vào Order hoặc Address; một ShippingFeePolicy có thể nhận các thông tin cần thiết và tính kết quả.
+For example, calculating shipping fees may depend on the shipping address, total order weight, service region, and shipping policy. It is unnecessary to force all rules into `Order` or `Address`; a `ShippingFeePolicy` can accept the necessary inputs and compute the result.
 
-Domain service nên thể hiện một quy tắc nghiệp vụ rõ ràng. Nếu nó chỉ tải dữ liệu, gọi repository, gửi email rồi điều phối nhiều bước kỹ thuật, nó có thể đang làm nhiệm vụ của application service.
+A domain service should represent a clear business rule. If it merely loads data, calls repositories, sends emails, and orchestrates technical steps, it may actually be doing the work of an application service.
 
-### Application service: điều phối ca sử dụng
+### Application Service: Use Case Coordination
 
-Application service tổ chức một thao tác hoàn chỉnh: tải aggregate, gọi hành vi domain, lưu thay đổi và phối hợp cổng tích hợp khi cần. Nó thường xác định ranh giới giao dịch.
+An application service orchestrates a complete operation: loading aggregates, invoking domain behavior, saving changes, and coordinating integration ports when needed. It usually defines the transaction boundary.
 
-Ví dụ:
+Example:
 
     @Service
     public class ConfirmOrderService {
@@ -336,13 +336,13 @@ Ví dụ:
         }
     }
 
-Application service điều phối việc tải và lưu Order. Quy tắc “đơn hàng nào được xác nhận” vẫn thuộc Order.confirm(). Nhờ đó, cùng hành vi có thể được gọi từ web controller, tác vụ nền hoặc một luồng xử lý khác.
+The application service orchestrates loading and saving `Order`. The rule for "which order can be confirmed" remains in `Order.confirm()`. Thanks to that, the same behavior can be invoked from a web controller, a background job, or another processing flow.
 
-## 6. Kết nối Model với Controller và View trong MVC
+## 6. Connecting the Model with Controller and View in MVC
 
-Trong ứng dụng web, Controller tiếp nhận request, kiểm tra dữ liệu đầu vào ở ranh giới giao thức, gọi application service hoặc hành vi phù hợp, rồi chuẩn bị phản hồi. Controller không nên trực tiếp sửa từng thuộc tính của Model để tự thực thi toàn bộ quy tắc nghiệp vụ.
+In a web application, the Controller receives the request, validates input data at the protocol boundary, invokes the appropriate application service or behavior, and prepares the response. The Controller should not directly mutate individual fields of the Model to execute all business rules itself.
 
-Ví dụ, controller có thể tiếp nhận yêu cầu xác nhận đơn hàng:
+For example, a controller may accept an order confirmation request:
 
     @PostMapping("/{id}/confirm")
     public String confirm(@PathVariable UUID id) {
@@ -350,37 +350,37 @@ Ví dụ, controller có thể tiếp nhận yêu cầu xác nhận đơn hàng:
         return "redirect:/orders/" + id;
     }
 
-Controller không cần biết Order lưu dòng hàng bằng Map hay List, cũng không cần tự kiểm tra mọi điều kiện chuyển trạng thái. Nó chỉ điều phối request đến ca sử dụng.
+The Controller does not need to know whether `Order` stores line items in a `Map` or a `List`, nor does it need to check every state transition condition itself. It simply dispatches the request to the use case.
 
-View nhận dữ liệu đã được chuẩn bị để trình bày. Nó có thể hiển thị trạng thái đơn hàng, danh sách dòng hàng và thông báo phù hợp, nhưng không nên quyết định đơn hàng có được xác nhận hay không. Việc ẩn nút “Xác nhận” trên giao diện chỉ hỗ trợ trải nghiệm người dùng; Model vẫn phải kiểm tra điều kiện vì request có thể được gửi trực tiếp.
+The View receives prepared data to present. It can display the order status, list of line items, and appropriate messages, yet it should not decide whether the order can be confirmed. Hiding a "Confirm" button in the UI only assists user experience; the Model must still check conditions because requests can be sent directly.
 
-Cần phân biệt các loại kiểm tra:
+Distinguish the types of checks:
 
-| Loại kiểm tra | Ví dụ | Vị trí phù hợp |
+| Check Type | Example | Appropriate Location |
 |---|---|---|
-| Cấu trúc đầu vào | Trường quantity có phải số nguyên? orderId có đúng định dạng? | Binding, DTO, validation ở ranh giới Controller |
-| Quy tắc bất biến | Số lượng phải dương; đơn hàng rỗng không thể xác nhận | Model hoặc value object sở hữu dữ liệu |
-| Quy tắc của ca sử dụng | Người dùng hiện tại có quyền xác nhận đơn hàng này? | Application service hoặc chính sách quyền truy cập |
-| Quy tắc liên hệ thống | Gửi thông báo sau khi xác nhận; đồng bộ trạng thái với cổng thanh toán | Application service và adapter tích hợp |
+| Input structure | Is `quantity` an integer? Is `orderId` validly formatted? | Binding, DTO, validation at the Controller boundary |
+| Invariant rules | Quantity must be positive; empty order cannot be confirmed | Model or value object owning the data |
+| Use case rules | Does the current user have permission to confirm this order? | Application service or access control policy |
+| Cross-system rules | Send notification after confirmation; sync status with payment gateway | Application service and integration adapters |
 
-Một quy tắc có thể được kiểm tra ở nhiều lớp với mục đích khác nhau. Ví dụ, form validation báo lỗi sớm để người dùng sửa dữ liệu, còn Model vẫn phải bảo vệ bất biến khi hành vi được gọi từ bất kỳ đường đi nào.
+A rule may be checked across multiple layers for different purposes. For instance, form validation reports errors early so users can fix input, whereas the Model still protects invariants whenever behavior is invoked from any path.
 
-## 7. Kiểm thử hành vi của Model
+## 7. Testing Model Behavior
 
-Vì hành vi nghiệp vụ được đặt gần dữ liệu, có thể kiểm thử trực tiếp bằng unit test. Một số trường hợp cho Order:
+Because business behavior is placed near the data, it can be tested directly with unit tests. Some cases for `Order`:
 
-| Trường hợp | Kết quả mong đợi |
+| Case | Expected Result |
 |---|---|
-| Thêm sản phẩm vào đơn hàng nháp với số lượng dương | Có dòng hàng và tổng tiền được cập nhật |
-| Thêm số lượng bằng 0 hoặc âm | Từ chối thao tác |
-| Thêm sản phẩm không được phép bán | Từ chối thao tác |
-| Xác nhận đơn hàng rỗng | Từ chối thao tác |
-| Xác nhận đơn hàng nháp có mặt hàng | Trạng thái chuyển thành CONFIRMED |
-| Thêm mặt hàng sau khi xác nhận | Từ chối thao tác |
-| Đánh dấu đã thanh toán khi chưa xác nhận | Từ chối thao tác |
-| Hủy đơn hàng đã thanh toán | Từ chối thao tác theo chính sách ví dụ |
+| Add product to draft order with positive quantity | Line item added and total updated |
+| Add quantity equal to 0 or negative | Rejects operation |
+| Add product not permitted for sale | Rejects operation |
+| Confirm an empty order | Rejects operation |
+| Confirm a draft order with items | Status changes to `CONFIRMED` |
+| Add item after confirmation | Rejects operation |
+| Mark as paid before confirmation | Rejects operation |
+| Cancel a paid order | Rejects operation per example policy |
 
-Ví dụ kiểm thử bằng JUnit:
+JUnit test example:
 
     @Test
     void cannotConfirmAnEmptyOrder() {
@@ -405,62 +405,62 @@ Ví dụ kiểm thử bằng JUnit:
         assertEquals(new BigDecimal("240.00"), order.total());
     }
 
-Unit test nên tập trung vào hành vi quan sát được và điều kiện nghiệp vụ. Không cần kiểm tra thuộc tính private bằng reflection hoặc buộc test phụ thuộc vào cấu trúc lưu trữ nội bộ.
+Unit tests should focus on observable behavior and business conditions. There is no need to inspect private fields via reflection or couple tests to internal storage structures.
 
-Các loại kiểm thử khác vẫn cần thiết:
+Other kinds of tests remain necessary:
 
-- Unit test kiểm tra quy tắc trong entity và value object.
-- Integration test kiểm tra việc ánh xạ, lưu và tải aggregate qua repository.
-- Application test kiểm tra ranh giới giao dịch và phối hợp các thành phần.
-- Controller test kiểm tra binding, mã HTTP, điều hướng và cách phản hồi lỗi.
+- Unit tests check rules in entities and value objects.
+- Integration tests verify mapping, saving, and loading aggregates through repositories.
+- Application tests verify transaction boundaries and component coordination.
+- Controller tests verify binding, HTTP codes, navigation, and error responses.
 
-## 8. Các giới hạn và lỗi thiết kế thường gặp
+## 8. Boundaries and Common Design Mistakes
 
-### Đưa mọi hành vi vào một entity
+### Putting Every Behavior into One Entity
 
-Một entity có quá nhiều trách nhiệm sẽ trở nên khó hiểu. Order không nên tự gửi email, gọi cổng thanh toán qua HTTP, ghi log hạ tầng hoặc điều khiển quy trình triển khai. Nó nên giữ các quy tắc liên quan đến trạng thái đơn hàng. Application service và adapter phụ trách điều phối và tích hợp.
+An entity with too many responsibilities becomes hard to understand. `Order` should not send emails itself, call a payment gateway over HTTP, write infrastructure logs, or drive deployment workflows. It should hold rules related to order state. Application services and adapters handle orchestration and integration.
 
-### Công khai setter cho mọi thuộc tính
+### Exposing Setters for Every Attribute
 
-Setter tổng quát làm cho trạng thái có thể thay đổi theo mọi thứ tự. Hãy ưu tiên phương thức thể hiện ý định nghiệp vụ như confirm(), cancel() hoặc changeShippingAddress() và chỉ cung cấp những thao tác hợp lệ.
+General-purpose setters allow state to change in any order. Prefer methods expressing business intent such as `confirm()`, `cancel()`, or `changeShippingAddress()`, exposing only valid operations.
 
-Không phải mọi thuộc tính đều cần setter. Một số thuộc tính chỉ được gán khi tạo đối tượng; một số khác chỉ được thay đổi thông qua một hành vi có điều kiện.
+Not every attribute needs a setter. Some attributes are assigned only at object creation; others change only through a conditional behavior.
 
-### Đưa truy cập cơ sở dữ liệu và HTTP vào entity
+### Putting Database Access and HTTP into Entities
 
-Entity nên tập trung vào quy tắc miền nghiệp vụ. Việc tự gọi repository, gửi HTTP request hoặc phụ thuộc vào framework web khiến Model khó kiểm thử và khó tái sử dụng. Application service phối hợp với repository và adapter, sau đó gọi hành vi của entity.
+Entities should focus on domain business rules. Calling repositories directly, sending HTTP requests, or depending on a web framework makes the Model hard to test and hard to reuse. The application service coordinates with repositories and adapters, then invokes entity behavior.
 
-### Lặp lại cùng một quy tắc ở nhiều lớp
+### Duplicating the Same Rule Across Layers
 
-Kiểm tra đầu vào ở Controller hữu ích, nhưng không thay thế kiểm tra bất biến trong Model. Ngược lại, Model không cần biết cách hiển thị lỗi cho người dùng. Mỗi lớp kiểm tra điều thuộc trách nhiệm của nó và chuyển lỗi qua hợp đồng rõ ràng.
+Input validation in the Controller is useful, yet it does not replace invariant checks in the Model. Conversely, the Model does not need to know how to render errors for the user. Each layer checks what belongs to its responsibility and passes errors across clear contracts.
 
-### Coi mọi ứng dụng đều cần domain model phức tạp
+### Assuming Every Application Needs a Complex Domain Model
 
-Một danh mục nội dung đơn giản hoặc trang quản trị chỉ thực hiện CRUD có thể không cần nhiều entity giàu hành vi. Hãy chọn mức độ mô hình hóa theo độ phức tạp nghiệp vụ. Khi có nhiều quy tắc, trạng thái và luồng cập nhật, lợi ích của việc đóng gói hành vi sẽ rõ rệt hơn.
+A simple content catalog or admin page doing only CRUD may not need richly behavioral entities. Choose the modeling depth based on business complexity. When there are many rules, states, and update flows, the benefits of encapsulating behavior become clearer.
 
-### Nhầm lẫn bất biến trong bộ nhớ với tính nhất quán đồng thời
+### Confusing In-Memory Invariants with Concurrent Consistency
 
-Một phương thức confirm() có thể kiểm tra trạng thái hiện tại của đối tượng, nhưng điều đó không tự giải quyết được hai request đồng thời cùng tải và xác nhận một đơn hàng. Ứng dụng có thể cần transaction, khóa phù hợp, optimistic locking với version, ràng buộc duy nhất hoặc cơ chế idempotency tùy nghiệp vụ.
+A `confirm()` method can check the object's current state, yet that alone does not resolve two concurrent requests loading and confirming the same order simultaneously. The application may need transactions, appropriate locks, optimistic locking with a version field, unique constraints, or idempotency mechanisms depending on the business domain.
 
-Quy tắc nghiệp vụ trong Model và cơ chế nhất quán ở tầng lưu trữ cần phối hợp với nhau. Không nên giả định rằng việc đóng gói trong một lớp tự động bảo đảm mọi tình huống cạnh tranh giữa các tiến trình.
+Business rules in the Model and consistency mechanisms in the persistence layer must work together. Do not assume that encapsulating logic in a class automatically handles every race condition between processes.
 
-## 9. Quy trình thiết kế thực tế
+## 9. Practical Design Workflow
 
-Khi thiết kế một Model có hành vi, có thể đi theo trình tự sau:
+When designing a behavioral Model, you can follow this sequence:
 
-1. Xác định khái niệm nghiệp vụ và trạng thái mà nó sở hữu. Ví dụ: đơn hàng có các dòng hàng và trạng thái xử lý.
-2. Liệt kê bất biến cần giữ đúng. Ví dụ: đơn hàng đã xác nhận không được thêm mặt hàng.
-3. Xác định những hành động hợp lệ làm thay đổi trạng thái. Ví dụ: addItem(), confirm(), markPaid(), cancel().
-4. Đặt mỗi hành động vào đối tượng có đủ dữ liệu và trách nhiệm để bảo vệ quy tắc.
-5. Dùng value object cho khái niệm được xác định bởi giá trị và có quy tắc riêng.
-6. Dùng domain service khi một quy tắc không có chủ sở hữu tự nhiên trong entity hoặc value object.
-7. Để application service điều phối tải dữ liệu, giao dịch, lưu trữ và tích hợp.
-8. Kiểm thử các chuyển đổi hợp lệ và không hợp lệ trước khi nối vào Controller và View.
+1. Identify the business concept and the state it owns. For example, an order has line items and a processing status.
+2. List the invariants that must remain true. For example, items cannot be added to a confirmed order.
+3. Identify the valid actions that change state. For example, `addItem()`, `confirm()`, `markPaid()`, `cancel()`.
+4. Place each action on the object that has enough data and responsibility to enforce the rule.
+5. Use value objects for concepts defined by values and carrying their own rules.
+6. Use a domain service when a rule has no natural owner among entities or value objects.
+7. Let the application service orchestrate loading data, transactions, persistence, and integrations.
+8. Test valid and invalid transitions before wiring into Controllers and Views.
 
-Khi rà soát một thiết kế hiện có, hãy tìm các đoạn mã thường xuyên đọc thuộc tính của entity rồi tự quyết định và gán trạng thái. Đó là dấu hiệu quy tắc có thể đang nằm xa dữ liệu mà nó quản lý. Hãy xem xét chuyển quy tắc vào một phương thức có tên thể hiện ý định, sau đó cập nhật các nơi gọi để sử dụng API đó.
+When reviewing an existing design, look for code that frequently reads an entity's attributes, makes a decision itself, and assigns state. That is a sign a rule may be sitting far from the data it manages. Consider moving the rule into an intent-revealing method, then updating callers to use that API.
 
-## Kết luận
+## Conclusion
 
-Đặt hành vi cạnh dữ liệu mà hành vi quản lý là cách xây dựng Model có trách nhiệm rõ ràng. Entity bảo vệ trạng thái và các chuyển đổi nghiệp vụ của nó; value object đóng gói quy tắc dựa trên giá trị; domain service xử lý quy tắc không có chủ sở hữu tự nhiên; application service điều phối ca sử dụng và các thành phần bên ngoài.
+Placing behavior next to the data it manages is a way to build Models with clear responsibilities. Entities protect their state and business transitions; value objects encapsulate value-based rules; domain services handle rules without a natural single owner; application services coordinate use cases and external components.
 
-Trong MVC, cách tổ chức này giúp Controller tập trung vào tiếp nhận và điều phối request, View tập trung vào trình bày, còn Model giữ các quy tắc cần luôn đúng. Kết quả là hành vi nghiệp vụ nhất quán hơn, dễ kiểm thử hơn và ít phụ thuộc vào một đường đi cụ thể của ứng dụng.
+In MVC, this organization lets the Controller focus on receiving and dispatching requests, the View focus on presentation, and the Model hold the rules that must always hold true. The result is business behavior that is more consistent, easier to test, and less coupled to any single entry path of the application.

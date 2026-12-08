@@ -1,16 +1,16 @@
-# Kiểm thử không ổn định và ảnh hưởng đến độ tin cậy của build
+# Unstable Tests and Their Impact on Build Reliability
 
-Một build đáng tin cậy cần cho nhóm phát triển biết liệu thay đổi mã nguồn có đáp ứng các yêu cầu đã kiểm tra hay không. Nếu cùng một commit, cùng một bộ test và cùng điều kiện chạy nhưng lúc thành công, lúc thất bại, kết quả build sẽ khó được tin tưởng. Hiện tượng đó thường được gọi là **flaky test** — kiểm thử không ổn định.
+A reliable build needs to tell the development team whether source code changes meet the verified requirements. If the same commit, same test suite, and same execution conditions produce passes sometimes and failures other times, the build outcome becomes hard to trust. This phenomenon is commonly called a **flaky test** — an unstable test.
 
-Flaky test có thể làm pipeline báo lỗi dù mã nguồn không thay đổi, khiến nhóm mất thời gian điều tra những lần thất bại giả. Nếu hệ thống tự động chạy lại test và chỉ giữ kết quả cuối cùng, nó có thể che giấu lỗi thật hoặc làm nhóm quen với việc bỏ qua cảnh báo. Cả hai tình huống đều làm giảm giá trị của build như một tín hiệu chất lượng.
+Flaky tests can cause a pipeline to report errors even when source code has not changed, wasting team time investigating false failures. If the system automatically reruns tests and keeps only the final result, it can mask real bugs or condition the team to ignore warnings. Both scenarios diminish the build's value as a quality signal.
 
-Bài học này giải thích cách nhận diện flaky test, các nguồn gây không ổn định, ảnh hưởng đến build và CI, cách thiết kế test xác định được, cách điều tra và cách sử dụng retry hoặc quarantine có kiểm soát trong Gradle, Maven và pipeline.
+This lesson explains how to identify flaky tests, common sources of instability, their impact on builds and CI, how to design deterministic tests, how to investigate them, and how to use retries or controlled quarantine in Gradle, Maven, and pipelines.
 
-## 1. Flaky test là gì?
+## 1. What Is a Flaky Test?
 
-Một **flaky test** là test có thể cho kết quả khác nhau giữa các lần chạy dù mã nguồn và điều kiện đầu vào được cho là không đổi. Test có thể lúc pass, lúc fail mà không có thay đổi tương ứng trong sản phẩm.
+A **flaky test** is a test that can produce different outcomes across runs even though the source code and input conditions are supposedly unchanged. The test can pass at one time and fail at another without any corresponding change in the product.
 
-Ví dụ, một test kiểm tra dịch vụ xử lý đơn hàng:
+For example, a test verifying an order processing service:
 
 ```java
 @Test
@@ -22,87 +22,87 @@ void shouldCreateOrder() {
 }
 ```
 
-Nếu test này chỉ thất bại khi một test khác chạy trước và để lại dữ liệu trong database dùng chung, kết quả của nó phụ thuộc vào thứ tự thực thi. Khi chạy riêng, test có thể luôn pass; khi chạy toàn bộ suite, nó có thể thất bại không ổn định.
+If this test fails only when another test runs before it and leaves data behind in a shared database, its outcome depends on execution order. When run alone, it may always pass; when run in the full suite, it may fail inconsistently.
 
-Flaky test thường biểu hiện theo một số dạng:
+Flaky tests commonly appear in several ways:
 
-- Cùng test, cùng commit nhưng pass ở máy lập trình viên và fail trên CI.
-- Test pass khi chạy riêng nhưng fail khi chạy cùng toàn bộ suite.
-- Test fail ở lần đầu, pass khi chạy lại mà không có thay đổi nào.
-- Test chỉ fail vào một số thời điểm, ngày trong tuần hoặc khi máy chạy tải cao.
-- Test chỉ fail khi chạy song song hoặc khi thứ tự test thay đổi.
+- Same test and commit pass on a developer's machine yet fail in CI.
+- The test passes when run alone yet fails when run with the full suite.
+- The test fails on the first run and passes on a rerun with no changes.
+- The test fails only at certain times of day, days of the week, or under heavy machine load.
+- The test fails only under parallel execution or when test ordering changes.
 
-Không phải mọi lỗi chỉ xảy ra một lần đều là flaky test. Một lỗi do service bên ngoài ngừng hoạt động, runner hết dung lượng hoặc dependency repository không truy cập được có thể là lỗi môi trường/hạ tầng. Tuy vậy, nếu test phụ thuộc vào các điều kiện ngoài tầm kiểm soát và vì thế cho kết quả thất thường, vấn đề vẫn cần được xử lý trong thiết kế test hoặc cách vận hành pipeline.
+Not every one-off failure is a flaky test. A failure caused by an external service outage, a runner running out of disk space, or an unreachable dependency repository is an environment/infrastructure failure. However, if a test depends on conditions outside its control and therefore yields erratic results, the issue still needs to be addressed in test design or pipeline operations.
 
-## 2. Vì sao flaky test làm giảm độ tin cậy của build?
+## 2. Why Do Flaky Tests Reduce Build Reliability?
 
-Build và test thường được dùng làm cổng kiểm soát trước khi merge hoặc release. Khi một test thất thường, trạng thái xanh/đỏ của pipeline không còn phản ánh rõ chất lượng của commit.
+Builds and tests are commonly used as gates before merging or releasing. When a test behaves erratically, the pipeline's green/red status no longer clearly reflects commit quality.
 
 ```mermaid
 flowchart TD
-    C["Một commit không đổi"] --> R1["Lần chạy CI 1"]
-    C --> R2["Lần chạy CI 2"]
-    C --> R3["Lần chạy CI 3"]
-    R1 --> P["Test pass"]
-    R2 --> F["Flaky test fail"]
-    R3 --> P2["Test pass"]
-    P --> S["Kết quả build không nhất quán"]
+    C["One unchanged commit"] --> R1["CI run 1"]
+    C --> R2["CI run 2"]
+    C --> R3["CI run 3"]
+    R1 --> P["Test passes"]
+    R2 --> F["Flaky test fails"]
+    R3 --> P2["Test passes"]
+    P --> S["Inconsistent build results"]
     F --> S
     P2 --> S
-    S --> D["Review chậm, rerun nhiều, giảm niềm tin vào CI"]
+    S --> D["Slower reviews, frequent reruns, lower trust in CI"]
 ```
 
-### 2.1. False negative: build đỏ dù thay đổi không gây lỗi
+### 2.1. False Negatives: Red Builds Even Though Changes Caused No Errors
 
-Một flaky test có thể làm pipeline thất bại khi commit thực tế không gây ra regression. Nhóm phải mở log, chạy lại job, kiểm tra runner và xác minh xem có lỗi sản phẩm hay không.
+A flaky test can fail the pipeline when a commit introduces no real regression. The team has to open logs, rerun the job, inspect runners, and verify whether there is a product bug.
 
-Nếu hiện tượng lặp lại, thời gian review và merge tăng lên. Developer có thể phải rerun nhiều lần để lấy trạng thái xanh, trong khi nguyên nhân gốc vẫn tồn tại.
+If this repeats, review and merge times increase. Developers may end up rerunning multiple times to obtain a green status while the root cause remains untouched.
 
-### 2.2. False positive: retry làm lỗi thật bị che giấu
+### 2.2. False Positives: Retries Mask Real Bugs
 
-Nếu pipeline tự động chạy lại test thất bại và chỉ báo thành công khi lần chạy sau pass, một lỗi thật nhưng không ổn định có thể bị bỏ qua. Ví dụ, một race condition chỉ xuất hiện khi hai request trùng thời điểm. Lần chạy lại không tái hiện lỗi nên pipeline xanh, nhưng người dùng vẫn có thể gặp lỗi khi ứng dụng chạy thật.
+If a pipeline automatically reruns failed tests and reports success when a later attempt passes, a real yet intermittent bug can slip through. For instance, a race condition that occurs only when two requests overlap in time. The rerun does not reproduce the timing, so the pipeline goes green, yet users can still hit the bug in production.
 
-Retry làm giảm một số lần báo lỗi do nhiễu ngẫu nhiên, nhưng không chứng minh test ổn định hoặc sản phẩm đúng. Kết quả retry cần được ghi nhận như một tín hiệu riêng.
+Retries reduce some failures caused by random noise, yet they do not prove the test is stable or the product is correct. Retry outcomes must be recorded as a distinct signal.
 
-### 2.3. Chi phí thời gian và tài nguyên
+### 2.3. Time and Resource Costs
 
-Flaky test kéo dài pipeline vì nhóm phải chạy lại job, bật log chi tiết, tạo môi trường tái hiện và phân tích các lần chạy khác nhau. Nếu retry tự động, thời gian CI trung bình cũng tăng lên.
+Flaky tests lengthen pipelines because the team must rerun jobs, enable verbose logging, reproduce environments, and analyze multiple runs. Automatic retries also raise average CI duration.
 
-Một test chậm và không ổn định còn có thể chiếm runner, làm các job khác xếp hàng. Khi suite lớn, một số ít test flaky có thể gây ảnh hưởng đáng kể đến throughput của cả nhóm.
+A slow, unstable test can also tie up runners, queuing other jobs behind it. In large suites, a handful of flaky tests can significantly affect team-wide throughput.
 
-### 2.4. Mất niềm tin vào test suite
+### 2.4. Erosion of Trust in the Test Suite
 
-Khi developer thường xuyên thấy test fail giả, họ có xu hướng xem cảnh báo là nhiễu và bỏ qua kết quả đỏ. Điều này nguy hiểm vì một lỗi regression thật có thể bị quy nhầm là flaky. Test suite vẫn chạy nhưng không còn thực hiện tốt vai trò bảo vệ chất lượng.
+When developers routinely see false test failures, they tend to treat warnings as noise and ignore red builds. This is dangerous because a real regression can be misattributed to flakiness. The test suite still runs, yet it no longer effectively protects quality.
 
-## 3. Xác suất và tác động tích lũy
+## 3. Probability and Cumulative Impact
 
-Một flaky test có xác suất thất bại giả nhỏ vẫn có thể tạo ra nhiều lần build đỏ khi pipeline chạy thường xuyên.
+A flaky test with a small false-failure probability can still generate many red builds when a pipeline runs frequently.
 
-Giả sử một test có xác suất fail giả là 2% trong mỗi lần chạy, và tạm giả định các lần chạy độc lập. Xác suất test không gây false failure trong một lần chạy là 98%. Sau 100 lần chạy, xác suất test chưa từng gây false failure là:
+Suppose a test has a 2% probability of false failure per run, and temporarily assume runs are independent. The probability of no false failure in a single run is 98%. Across 100 runs, the probability that the test never causes a false failure is:
 
 \[
 0.98^{100} \approx 0.1326
 \]
 
-Do đó, xác suất test gây ít nhất một false failure trong 100 lần chạy là:
+Therefore, the probability of at least one false failure across 100 runs is:
 
 \[
 1 - 0.98^{100} \approx 86.7\%
 \]
 
-Đây là ví dụ xác suất minh họa, không phải dự báo cho mọi hệ thống. Các lần chạy thực tế có thể tương quan với nhau: một lỗi do tải cao có thể ảnh hưởng liên tiếp nhiều job; một lỗi theo timezone có thể lặp lại trên cùng runner.
+This is an illustrative probability example, not a forecast for every system. Actual runs can be correlated: a load-induced failure may affect multiple consecutive jobs; a timezone-related failure may repeat on the same runner.
 
-Điều cần nhớ là flaky rate nhỏ ở cấp test vẫn có thể tạo ra chi phí đáng kể ở cấp pipeline nếu test được chạy hàng trăm hoặc hàng nghìn lần.
+The key takeaway is that even a small per-test flaky rate creates substantial pipeline cost when tests run hundreds or thousands of times.
 
-## 4. Những nguồn gây không ổn định thường gặp
+## 4. Common Sources of Instability
 
-Flakiness thường xuất phát từ việc test phụ thuộc vào một yếu tố không được kiểm soát hoặc giả định thứ tự/thời gian mà hệ thống không bảo đảm.
+Flakiness usually stems from a test depending on an uncontrolled factor or assuming ordering/timing that the system does not guarantee.
 
-### 4.1. Phụ thuộc vào thời gian thực
+### 4.1. Depending on Wall-Clock Time
 
-Test dùng thời gian hiện tại có thể thất bại khi chạy gần ranh giới giây, phút, ngày hoặc múi giờ.
+Tests using current time can fail near second, minute, day, or timezone boundaries.
 
-Ví dụ không ổn định:
+Unstable example:
 
 ```java
 @Test
@@ -113,9 +113,9 @@ void shouldExpireTokenAfterOneMinute() {
 }
 ```
 
-Test này phụ thuộc vào thời điểm thực thi và cách `expiresAt` được tính. Khi runner chậm hoặc lịch thực thi khác nhau, assertion có thể thất bại.
+This test depends on execution timing and how `expiresAt` is computed. Under a slow runner or varying scheduling, the assertion can fail.
 
-Một cách thiết kế tốt hơn là tiêm `Clock`:
+A better design is injecting a `Clock`:
 
 ```java
 class TokenService {
@@ -132,7 +132,7 @@ class TokenService {
 }
 ```
 
-Test dùng clock cố định:
+Test using a fixed clock:
 
 ```java
 @Test
@@ -147,11 +147,11 @@ void shouldExpireTokenAfterOneMinute() {
 }
 ```
 
-Clock cố định làm test có đầu vào thời gian xác định. Với test cần kiểm tra thời gian trôi qua, có thể dùng clock giả có khả năng advance theo ý muốn.
+A fixed clock gives the test deterministic time inputs. For tests checking elapsed time, a fake clock that advances on demand can be used.
 
-### 4.2. Dùng dữ liệu ngẫu nhiên không kiểm soát
+### 4.2. Using Uncontrolled Random Data
 
-Test sinh dữ liệu ngẫu nhiên có thể gặp trường hợp biên hiếm, hoặc tạo dữ liệu trùng với trạng thái còn sót lại từ lần chạy trước.
+Tests generating random data can hit rare edge cases or generate values colliding with leftover state from a previous run.
 
 ```java
 @Test
@@ -161,55 +161,55 @@ void shouldGenerateUniqueReference() {
 }
 ```
 
-Nếu test dùng random seed khác nhau mỗi lần, lỗi có thể khó tái hiện. Khi cần random để kiểm tra nhiều trường hợp, hãy cố định seed hoặc ghi seed vào log để có thể chạy lại đúng trường hợp thất bại.
+If a test uses a different random seed on every run, failures are hard to reproduce. When randomness is needed to explore many cases, fix the seed or log the seed so the failing case can be replayed.
 
 ```java
 long seed = 123456L;
 Random random = new Random(seed);
 ```
 
-Với property-based testing, framework thường hỗ trợ lưu seed và thu nhỏ dữ liệu đầu vào để tái hiện lỗi. Không nên loại bỏ hoàn toàn dữ liệu ngẫu nhiên nếu mục tiêu là khám phá nhiều đầu vào; hãy bảo đảm lỗi có thể được phát lại bằng seed cụ thể.
+With property-based testing, frameworks typically support saving seeds and shrinking input data to reproduce failures. Do not eliminate random data altogether when the goal is broad input exploration; ensure failures can be replayed with a specific seed.
 
-### 4.3. Phụ thuộc vào thứ tự test
+### 4.3. Depending on Test Order
 
-Test nên độc lập và có thể chạy theo thứ tự bất kỳ. Nếu test A tạo dữ liệu mà test B ngầm sử dụng, suite có thể pass khi thứ tự thuận lợi và fail khi thứ tự thay đổi.
+Tests should be independent and able to run in any order. If test A creates data that test B implicitly uses, the suite may pass under favorable ordering and fail when ordering changes.
 
-Các nguyên nhân phổ biến:
+Common causes:
 
-- Dùng chung database schema hoặc bảng mà không xóa dữ liệu.
-- Dùng static mutable state hoặc singleton bị thay đổi trong test.
-- Thay đổi system properties hoặc environment mà không khôi phục.
-- Dùng chung file tạm, port hoặc tên tài nguyên.
-- Test phụ thuộc vào một test khác đã khởi tạo cache hoặc service.
+- Sharing a database schema or table without clearing data.
+- Mutating static mutable state or singletons during tests.
+- Changing system properties or environment settings without restoring them.
+- Sharing temporary files, ports, or resource names.
+- One test relying on another test having initialized a cache or service.
 
-Hãy để mỗi test tự tạo dữ liệu cần thiết, dùng ID duy nhất, dọn trạng thái sau test và tránh chia sẻ mutable state nếu không cần.
+Have each test create the data it needs, use unique IDs, clean up state afterward, and avoid sharing mutable state unless necessary.
 
-### 4.4. Chạy song song và race condition
+### 4.4. Parallel Execution and Race Conditions
 
-Test có thể pass khi chạy tuần tự nhưng fail khi chạy song song do tranh chấp tài nguyên dùng chung.
+Tests can pass sequentially yet fail in parallel due to contention over shared resources.
 
-Ví dụ:
+Examples:
 
-- Hai test cùng ghi một file `output.json`.
-- Hai test cùng dùng port cố định `8080`.
-- Hai test cùng xóa một record trong database.
-- Một test thay đổi cấu hình toàn cục trong lúc test khác đang đọc.
-- Test dùng chung một mock server hoặc container mà không đồng bộ vòng đời.
+- Two tests writing to the same `output.json` file.
+- Two tests binding the same fixed port `8080`.
+- Two tests deleting the same database record.
+- One test altering global configuration while another reads it.
+- Tests sharing a mock server or container without lifecycle synchronization.
 
-Giải pháp bền vững là cô lập tài nguyên, cấp port động, dùng thư mục tạm riêng, tạo dữ liệu riêng cho từng test và quản lý vòng đời service rõ ràng. Tắt chạy song song có thể giúp xác định race condition, nhưng không nhất thiết là cách sửa lâu dài nếu test cần chạy song song trong CI.
+A sustainable fix is isolating resources, allocating dynamic ports, using separate temporary directories, creating per-test data, and managing service lifecycles cleanly. Turning off parallelism helps identify race conditions, though it is not necessarily the long-term fix if tests must run in parallel in CI.
 
-### 4.5. Sleep và chờ theo thời gian cố định
+### 4.5. Fixed Sleeps and Time-Based Waits
 
-Một pattern dễ gây flakiness là:
+A pattern prone to flakiness is:
 
 ```java
 Thread.sleep(1000);
 assertTrue(job.isFinished());
 ```
 
-Một giây có thể đủ trên máy nhanh nhưng không đủ khi CI tải cao. Tăng lên 10 giây chỉ làm test chậm hơn và vẫn không bảo đảm hoàn thành.
+One second may suffice on a fast machine yet fall short on heavily loaded CI. Increasing it to 10 seconds only slows tests down and still offers no completion guarantee.
 
-Thay vào đó, hãy chờ điều kiện cụ thể với timeout hữu hạn:
+Instead, wait for a specific condition with a bounded timeout:
 
 ```java
 await()
@@ -217,95 +217,95 @@ await()
     .until(job::isFinished);
 ```
 
-Ví dụ dùng Awaitility để minh họa. Có thể dùng thư viện hoặc cơ chế chờ phù hợp với hệ thống. Cần tránh busy-wait không giới hạn; timeout phải tạo thông báo đủ rõ để biết điều kiện nào không đạt.
+This example uses Awaitility for illustration. You can use any library or waiting mechanism suited to your system. Avoid unbounded busy-waiting; timeouts should produce clear messages stating which condition was not met.
 
-### 4.6. Mạng và dịch vụ bên ngoài
+### 4.6. Network and External Services
 
-Test gọi trực tiếp API công khai, cloud service, email server hoặc hệ thống thanh toán phụ thuộc vào mạng, quota, rate limit, latency và trạng thái của bên thứ ba.
+Tests calling public APIs, cloud services, email servers, or payment systems directly depend on network connectivity, quotas, rate limits, latency, and third-party availability.
 
-Một test unit không nên cần Internet để xác minh logic nội bộ. Hãy mock/fake ở ranh giới bên ngoài. Với integration test cần kiểm tra giao tiếp thật, dùng môi trường test được quản lý, dữ liệu cô lập, timeout hợp lý và khả năng quan sát request/response.
+A unit test should not require the Internet to verify internal logic. Mock or fake at external boundaries. For integration tests that must verify real communication, use a managed test environment, isolated data, sensible timeouts, and request/response observability.
 
-Nếu test phụ thuộc vào dịch vụ bên ngoài không kiểm soát được, cần phân loại nó là integration/contract test và đặt lịch hoặc điều kiện chạy phù hợp, thay vì để nó làm mọi build cục bộ thất thường.
+If a test depends on an uncontrollable external service, classify it as an integration/contract test and give it an appropriate schedule or execution condition rather than letting it destabilize every local build.
 
-### 4.7. Dữ liệu dùng chung và cleanup không đầy đủ
+### 4.7. Shared Data and Incomplete Cleanup
 
-Test có thể tạo record, file hoặc queue message nhưng không xóa sau khi chạy. Lần chạy sau nhìn thấy trạng thái cũ và cho kết quả khác.
+Tests may create records, files, or queue messages without deleting them afterward. Subsequent runs see stale state and yield different results.
 
-Hãy dùng fixture có vòng đời rõ ràng:
+Use fixtures with clear lifecycles:
 
-- Tạo dữ liệu trước test hoặc trước mỗi test case.
-- Dùng namespace/test ID riêng.
-- Dọn dữ liệu sau test kể cả khi assertion thất bại.
-- Dùng transaction rollback khi phù hợp với loại test.
-- Không phụ thuộc vào dữ liệu mẫu có thể bị một test khác sửa.
+- Create data before the test suite or before each test case.
+- Use isolated namespaces/test IDs.
+- Clean up data after tests even when assertions fail.
+- Use transaction rollbacks when appropriate for the test type.
+- Avoid depending on sample data that another test might modify.
 
-Cleanup cần an toàn khi chạy song song. Không xóa toàn bộ database dùng chung nếu các test khác vẫn đang chạy.
+Cleanup must be safe under parallel execution. Never wipe an entire shared database while other tests are still running.
 
-### 4.8. Khác biệt môi trường
+### 4.8. Environment Differences
 
-Test có thể phụ thuộc vào:
+Tests may depend on:
 
-- Múi giờ mặc định, locale hoặc charset của máy.
-- Phiên bản JDK, hệ điều hành hoặc kiến trúc CPU.
-- Đường dẫn file, phân biệt chữ hoa/chữ thường.
-- Environment variable và system property.
-- Quyền file, dung lượng ổ đĩa hoặc bộ nhớ.
-- Cấu hình Docker, database, browser hoặc native library.
+- Machine default timezone, locale, or charset.
+- JDK version, operating system, or CPU architecture.
+- File paths and case sensitivity.
+- Environment variables and system properties.
+- File permissions, disk space, or memory.
+- Docker, database, browser, or native library configuration.
 
-Hãy khai báo toolchain, cấu hình locale/timezone cần thiết và môi trường test một cách rõ ràng. Không giả định máy lập trình viên và runner CI có cùng cấu hình mặc định.
+Declare toolchains, required locale/timezone settings, and test environments explicitly. Do not assume developer laptops and CI runners share the same defaults.
 
-### 4.9. Assertion yếu hoặc phụ thuộc thứ tự không được bảo đảm
+### 4.9. Weak Assertions or Unwarranted Ordering Assumptions
 
-Test có thể kiểm tra collection mà không bảo đảm thứ tự, nhưng lại so sánh với danh sách có thứ tự. Hoặc test kiểm tra thời gian xử lý phải nhỏ hơn một ngưỡng quá chặt trên mọi loại máy.
+Tests may check a collection whose order is not guaranteed yet assert against an ordered list. Or a test may assert that processing time stays below a tight threshold on every type of machine.
 
-Hãy xác định hợp đồng thực tế của API. Nếu thứ tự không được bảo đảm, so sánh tập hợp hoặc chuẩn hóa dữ liệu trước khi so sánh. Nếu kiểm tra hiệu năng, dùng benchmark hoặc ngưỡng phù hợp với môi trường được kiểm soát thay vì một unit test thông thường.
+Identify the API's actual contract. If ordering is not guaranteed, compare as sets or normalize data before asserting. For performance checks, use benchmarks or thresholds tailored to controlled environments rather than ordinary unit tests.
 
-## 5. Phân biệt flaky test với các lỗi build khác
+## 5. Distinguishing Flaky Tests from Other Build Failures
 
-Không nên gắn nhãn flaky cho mọi lỗi không tái hiện được ngay. Cần phân biệt loại lỗi để chọn đúng người xử lý.
+Do not label every failure that is not immediately reproducible as flaky. Classify the error to route it to the right owner.
 
-| Hiện tượng | Dấu hiệu | Hướng điều tra |
+| Symptom | Indicators | Investigation Direction |
 |---|---|---|
-| Flaky test | Cùng commit/test có lúc pass, lúc fail; kết quả phụ thuộc thời gian, thứ tự, concurrency hoặc trạng thái. | Tái chạy có kiểm soát, tìm yếu tố không xác định và cô lập test. |
-| Regression thật | Một thay đổi làm test thất bại ổn định hoặc có thể tái hiện theo điều kiện cụ thể. | Xem diff, assertion, stack trace và hành vi sản phẩm. |
-| Lỗi hạ tầng CI | Nhiều test/job cùng fail do runner, mạng, disk, service hoặc container. | Kiểm tra runner, agent, network, resource và dịch vụ dùng chung. |
-| Lỗi cấu hình môi trường | Một nhóm runner hoặc OS/JDK cụ thể luôn fail. | So sánh toolchain, env vars, locale, timezone, trust store và permissions. |
-| Lỗi test data | Fail phụ thuộc dữ liệu còn sót, dữ liệu dùng chung hoặc thứ tự chạy. | Kiểm tra fixture, database, cleanup và namespace. |
-| Test timeout | Thời gian thực thi vượt giới hạn, thường khi tải cao hoặc chờ điều kiện không hoàn thành. | Xem nguyên nhân chậm, đồng bộ, timeout và resource contention. |
+| Flaky test | Same commit/test sometimes passes, sometimes fails; outcome depends on timing, order, concurrency, or state. | Controlled reruns, find non-determinism, and isolate the test. |
+| Real regression | A change causes a test to fail consistently or reproducibly under specific conditions. | Inspect diff, assertions, stack trace, and product behavior. |
+| CI infrastructure failure | Multiple tests/jobs fail together due to runner, network, disk, service, or container issues. | Inspect runners, agents, network, resources, and shared services. |
+| Environment configuration error | A specific group of runners or OS/JDK consistently fails. | Compare toolchains, env vars, locale, timezone, trust stores, and permissions. |
+| Test data error | Failures depend on leftover data, shared data, or execution order. | Inspect fixtures, database, cleanup, and namespaces. |
+| Test timeout | Execution exceeds time limit, often under high load or waiting on a condition that never completes. | Check slowness causes, synchronization, timeouts, and resource contention. |
 
-Một test chỉ fail trên Linux nhưng pass trên Windows có thể là lỗi tương thích hệ điều hành chứ không phải flaky theo nghĩa hẹp. Tuy vậy, nếu build hỗ trợ cả hai hệ điều hành thì đây vẫn là vấn đề cần được xử lý trong test matrix.
+A test that fails only on Linux while passing on Windows may be an OS compatibility bug rather than flaky in the narrow sense. Still, if the build supports both operating systems, it remains an issue to address in the test matrix.
 
-## 6. Tác động tới build reliability và delivery
+## 6. Impact on Build Reliability and Delivery
 
-Độ tin cậy của build không chỉ là tỷ lệ build thành công. Nó còn là mức độ mà kết quả pass/fail phản ánh đúng chất lượng commit.
+Build reliability is not just the build success rate. It is also how faithfully pass/fail outcomes reflect commit quality.
 
-### 6.1. Tăng thời gian phản hồi
+### 6.1. Increased Feedback Latency
 
-Pipeline đỏ vì flaky test buộc developer chờ rerun trước khi biết commit có vấn đề hay không. Nếu một pull request cần nhiều lần chạy lại, thời gian từ lúc tạo thay đổi đến lúc merge sẽ tăng.
+A red pipeline caused by a flaky test forces developers to wait for reruns before knowing whether their commit has issues. If a pull request requires several reruns, time from change creation to merge grows.
 
-### 6.2. Làm sai lệch quyết định merge
+### 6.2. Distorted Merge Decisions
 
-Nếu nhóm cho phép merge sau một lần rerun pass mà không điều tra, một test có thể che giấu regression. Ngược lại, nếu mọi lần fail đều chặn merge mà không có quy trình xử lý, một flaky test có thể ngăn thay đổi tốt được tích hợp.
+If a team allows merging after a passing rerun without investigation, a test can mask a regression. Conversely, if every failure blocks merging with no handling process, a single flaky test can stall good changes from integrating.
 
-### 6.3. Làm giảm chất lượng cảnh báo
+### 6.3. Degraded Alert Quality
 
-Khi cảnh báo giả xuất hiện thường xuyên, người nhận có thể bỏ qua hoặc giảm mức ưu tiên cho cảnh báo thật. Đây là hiệu ứng cảnh báo mệt mỏi (alert fatigue).
+When false alarms occur frequently, recipients may ignore or deprioritize real alerts. This is alert fatigue.
 
-### 6.4. Làm khó xác định nguyên nhân regression
+### 6.4. Harder Regression Root-Cause Analysis
 
-Nếu test thường xuyên thất bại ngẫu nhiên, một regression mới có thể bị lẫn trong lịch sử fail vốn đã nhiều nhiễu. Nhóm khó xác định thời điểm lỗi xuất hiện và commit nào thực sự gây ra nó.
+If tests fail randomly on a regular basis, a new regression blends into an already noisy failure history. The team struggles to pinpoint when the bug appeared and which commit introduced it.
 
-### 6.5. Làm giảm khả năng phát hành lặp lại
+### 6.5. Reduced Reproducible Releases
 
-Build đáng tin cậy là một đầu vào của quy trình release. Nếu cùng source revision tạo ra trạng thái kiểm thử không nhất quán, nhóm khó chứng minh artifact đã được kiểm tra bằng một quy trình ổn định.
+A trustworthy build is an input to the release process. If the same source revision yields inconsistent test states, the team struggles to prove the artifact was verified by a stable process.
 
-## 7. Cách thiết kế test xác định được
+## 7. Designing Deterministic Tests
 
-Mục tiêu là làm cho kết quả test phụ thuộc vào đầu vào được kiểm soát, không phụ thuộc vào trạng thái ngẫu nhiên bên ngoài.
+The goal is making test outcomes depend on controlled inputs rather than external random state.
 
-### 7.1. Dùng test độc lập
+### 7.1. Use Independent Tests
 
-Mỗi test nên tự thiết lập dữ liệu và trạng thái cần thiết. Test không nên dựa vào test khác chạy trước.
+Each test should set up the data and state it needs. No test should rely on another test running first.
 
 ```java
 @BeforeEach
@@ -315,143 +315,143 @@ void setUp() {
 }
 ```
 
-Đây là ví dụ đơn giản cho repository test. Trong hệ thống dùng chung, hãy dùng transaction, schema riêng hoặc dữ liệu có namespace để cleanup không ảnh hưởng test khác.
+This is a simple repository test example. In shared systems, use transactions, isolated schemas, or namespaced data so cleanup does not affect other tests.
 
-### 7.2. Kiểm soát thời gian và random
+### 7.2. Control Time and Randomness
 
-Tiêm `Clock` thay vì gọi `Instant.now()` ở nhiều nơi. Cố định random seed khi cần tái hiện trường hợp cụ thể. Ghi lại seed, input và cấu hình test khi một test thất bại.
+Inject `Clock` instead of calling `Instant.now()` across the codebase. Fix random seeds when specific cases need to be reproducible. Log seeds, inputs, and test configurations when a test fails.
 
-### 7.3. Chờ theo điều kiện, không theo sleep cố định
+### 7.3. Wait on Conditions, Not Fixed Sleeps
 
-Dùng polling hoặc callback với timeout hữu hạn. Khi timeout, thông báo lỗi nên ghi rõ điều kiện chờ, thời gian chờ và trạng thái quan sát được.
+Use polling or callbacks with bounded timeouts. On timeout, failure messages should state the awaited condition, elapsed wait time, and last observed state.
 
-### 7.4. Cô lập tài nguyên
+### 7.4. Isolate Resources
 
-Mỗi test nên có file, port, database record, queue và container riêng hoặc dùng cơ chế đồng bộ an toàn. Dùng thư mục tạm do framework cấp thay vì một tên file cố định trong working directory.
+Each test should have its own files, ports, database records, queues, and containers, or use safe synchronization mechanisms. Use framework-provided temporary directories instead of a hardcoded filename in the working directory.
 
-### 7.5. Mock ở đúng ranh giới
+### 7.5. Mock at the Right Boundaries
 
-Unit test nên tập trung vào logic và thay thế dịch vụ bên ngoài bằng fake/mock. Integration test nên kiểm tra các thành phần thật trong môi trường có thể kiểm soát. Tránh biến mọi test thành integration test phụ thuộc mạng hoặc dịch vụ đang hoạt động.
+Unit tests should focus on logic and replace external services with fakes/mocks. Integration tests should verify real components in a controllable environment. Avoid turning every test into an integration test dependent on networks or live services.
 
-### 7.6. Không dựa vào thứ tự collection hoặc thread
+### 7.6. Do Not Rely on Collection or Thread Ordering
 
-Nếu API không đảm bảo thứ tự, test không nên kỳ vọng thứ tự đó. Nếu test kiểm tra xử lý concurrent, hãy dùng synchronization primitive và điều kiện hoàn tất rõ ràng thay vì dựa vào timing may rủi.
+If an API does not guarantee ordering, tests should not expect that order. If a test verifies concurrent processing, use synchronization primitives and explicit completion conditions rather than timing luck.
 
-### 7.7. Thiết lập môi trường rõ ràng
+### 7.7. Make Environment Settings Explicit
 
-Chọn JDK/toolchain, timezone, locale, charset và các environment variable cần thiết. Dùng wrapper để build tool version nhất quán. Trong CI, ghi lại phiên bản runtime và hệ điều hành để so sánh khi lỗi xảy ra.
+Specify the JDK/toolchain, timezone, locale, charset, and required environment variables. Use build wrappers to keep build tool versions consistent. In CI, log runtime and OS versions for comparison when failures occur.
 
-## 8. Quy trình điều tra flaky test
+## 8. Process for Investigating a Flaky Test
 
-Khi một test thất bại không ổn định, hãy giữ lại bằng chứng trước khi chạy lại quá nhiều lần.
+When a test fails inconsistently, preserve evidence before rerunning it too many times.
 
-### Bước 1: Ghi nhận chính xác lần thất bại
+### Step 1: Record the Exact Failure
 
-Lưu:
+Save:
 
-- Commit SHA và branch.
-- Tên test đầy đủ, module và task.
-- JDK, Gradle/Maven version, OS và runner.
-- Thời điểm chạy, timezone và locale nếu có liên quan.
-- Seed random, test data hoặc ID fixture.
-- Stack trace, log test và báo cáo XML/HTML.
-- Chạy riêng hay chạy trong suite, có bật parallel hay không.
+- Commit SHA and branch.
+- Full test name, module, and task.
+- JDK, Gradle/Maven version, OS, and runner.
+- Timestamp, timezone, and locale if relevant.
+- Random seed, test data, or fixture ID.
+- Stack trace, test logs, and XML/HTML reports.
+- Whether it ran alone or in a suite, and whether parallelism was enabled.
 
-Không chỉ lưu dòng `BUILD FAILED`. Cần có stack trace và log của test thất bại.
+Do not save only the `BUILD FAILED` line. Capture the stack trace and logs of the failing test.
 
-### Bước 2: Chạy lại test riêng
+### Step 2: Rerun the Test in Isolation
 
-Chạy test riêng giúp xác định liệu lỗi có liên quan đến tương tác với test khác hay không.
+Running the test alone helps determine whether the failure involves interaction with other tests.
 
-Với Gradle:
+With Gradle:
 
 ```bash
 ./gradlew test --tests "com.example.OrderServiceTest.shouldCreateOrder"
 ```
 
-Với Maven Surefire, có thể dùng thuộc tính `-Dtest`:
+With Maven Surefire, use the `-Dtest` property:
 
 ```bash
 ./mvnw -Dtest=OrderServiceTest#shouldCreateOrder test
 ```
 
-Tên lớp và phương thức phải khớp test thực tế. Nếu test chỉ fail trong suite, hãy tập trung kiểm tra shared state, thứ tự, concurrency và cleanup.
+Class and method names must match the actual test. If the test fails only within the full suite, focus on shared state, ordering, concurrency, and cleanup.
 
-### Bước 3: Lặp lại cùng test trong điều kiện giống nhau
+### Step 3: Repeat the Same Test Under Similar Conditions
 
-Chạy lại một số lần với cùng commit, cùng seed và cùng môi trường. Nếu test luân phiên pass/fail, có bằng chứng về tính không ổn định. Không nên thay đổi đồng thời nhiều yếu tố vì sẽ khó xác định nguyên nhân.
+Run it several times with the same commit, seed, and environment. If the test alternates between pass and fail, you have evidence of instability. Avoid changing multiple factors simultaneously, as that makes isolating the cause difficult.
 
-Có thể lặp lại test bằng shell script hoặc CI rerun có giới hạn. Hãy lưu mọi kết quả, không chỉ lần chạy thành công cuối cùng.
+You can repeat tests with a shell script or bounded CI reruns. Save all results, not just the final passing run.
 
-### Bước 4: Thay đổi từng yếu tố để khoanh vùng
+### Step 4: Vary One Factor at a Time to Narrow Down
 
-Thử các điều kiện có thể liên quan:
+Try potentially relevant conditions:
 
-- Chạy test tuần tự thay vì song song.
-- Chạy test riêng rồi chạy toàn suite.
-- Dùng cùng seed rồi thay seed.
-- Dùng clock cố định.
-- Dùng database/schema mới.
-- Chạy trên runner khác hoặc cùng loại runner với tải thấp.
-- Tắt hoặc bật một service bên ngoài trong môi trường test.
+- Run tests sequentially instead of in parallel.
+- Run the test alone, then in the full suite.
+- Reuse the same seed, then vary the seed.
+- Use a fixed clock.
+- Use a fresh database/schema.
+- Run on a different runner or the same runner type under low load.
+- Disable or enable an external service in the test environment.
 
-Mỗi thay đổi giúp kiểm tra một giả thuyết. Ví dụ, nếu tắt parallel làm test ổn định, hãy tìm tài nguyên dùng chung hoặc race condition thay vì kết luận rằng test suite nên luôn chạy tuần tự.
+Each change tests one hypothesis. For example, if disabling parallelism stabilizes the test, look for shared resources or race conditions instead of concluding that the test suite must always run sequentially.
 
-### Bước 5: Sửa nguyên nhân gốc
+### Step 5: Fix the Root Cause
 
-Sửa test hoặc mã sản phẩm để kết quả xác định được. Thêm dữ liệu và điều kiện cần thiết, quản lý vòng đời tài nguyên, kiểm soát thời gian và random, hoặc sửa synchronization.
+Fix the test or production code so the outcome is deterministic. Provision necessary data and conditions, manage resource lifecycles, control time and randomness, or fix synchronization.
 
-### Bước 6: Chạy xác nhận trong nhiều bối cảnh
+### Step 6: Verify Across Contexts
 
-Sau khi sửa, chạy test riêng, chạy toàn suite, chạy với parallel nếu CI dùng parallel, rồi chạy lại trên CI hoặc môi trường tương đương. Một lần pass không đủ để chứng minh test đã ổn định.
+After fixing, run the test alone, run the full suite, run with parallelism if CI uses parallelism, and rerun on CI or an equivalent environment. A single pass is not enough to prove the test is stable.
 
-## 9. Retry: khi nào hữu ích và khi nào nguy hiểm?
+## 9. Retries: When Useful and When Dangerous?
 
-Retry là chạy lại test hoặc job sau khi thất bại. Retry có thể hữu ích khi có lỗi hạ tầng tạm thời hoặc khi muốn thu thập thêm bằng chứng về flaky test. Nhưng retry không loại bỏ nguyên nhân gốc.
+A retry reruns a test or job after a failure. Retries can help with transient infrastructure failures or when gathering extra evidence on a flaky test. However, retries do not eliminate the root cause.
 
-### 9.1. Vì sao retry có thể che giấu lỗi?
+### 9.1. Why Retries Can Mask Bugs
 
-Giả sử một test có xác suất fail tạm thời `p` trong mỗi lần chạy. Nếu các lần chạy độc lập và chỉ cần một lần pass trong tối đa hai lần chạy, xác suất cuối cùng vẫn fail là `p²`.
+Suppose a test has a transient failure probability `p` per run. If runs are independent and only one pass is needed within at most two runs, the probability of still failing at the end is `p²`.
 
-Ví dụ, nếu `p = 0.05`, xác suất fail cuối cùng theo mô hình độc lập giảm từ 5% xuống 0.25%. Nhưng điều này chỉ nói về xác suất báo đỏ, không nói rằng test đã trở nên ổn định. Các lần fail được retry thành công vẫn là dữ liệu quan trọng cần theo dõi.
+For example, if `p = 0.05`, the final failure probability under the independence model drops from 5% to 0.25%. Yet this only describes the probability of turning red, not that the test has become stable. Failures that pass upon retry remain critical data to track.
 
-Trong thực tế, các lần fail thường không độc lập. Nếu nguyên nhân là test data hỏng, service mất kết nối hoặc race condition, lần retry có thể tiếp tục fail hoặc có thể pass tùy timing. Vì vậy, không nên dùng mô hình xác suất đơn giản để biện minh cho retry vô hạn.
+In reality, failures are often not independent. If the cause is corrupt test data, a disconnected service, or a race condition, retries may keep failing or pass depending on timing. Therefore, do not use a simple probability model to justify unlimited retries.
 
-### 9.2. Khi nào nên dùng retry?
+### 9.2. When Should Retries Be Used?
 
-Retry có thể phù hợp cho:
+Retries can be appropriate for:
 
-- Một số lỗi hạ tầng tạm thời đã được xác định và có giới hạn.
-- Test integration phụ thuộc dịch vụ ngoài có chính sách retry rõ ràng.
-- Giai đoạn điều tra để thu thập thêm bằng chứng về tính không ổn định.
+- Specific, bounded, identified transient infrastructure failures.
+- Integration tests depending on external services with clear retry policies.
+- Investigation phases to gather more evidence of flakiness.
 
-Retry không nên được dùng để:
+Retries should not be used to:
 
-- Làm cho mọi test thất bại tự động trở thành xanh.
-- Thay thế việc sửa race condition hoặc shared state.
-- Bỏ qua assertion fail có ý nghĩa.
-- Che giấu regression chỉ xuất hiện theo timing hoặc tải.
-- Chạy lại vô hạn hoặc không ghi nhận lần fail ban đầu.
+- Automatically turn every failing test green.
+- Replace fixing race conditions or shared state.
+- Bypass meaningful assertion failures.
+- Mask regressions that appear only under certain timing or load.
+- Rerun indefinitely or fail to record the initial failure.
 
-### 9.3. Ghi nhận kết quả retry
+### 9.3. Recording Retry Outcomes
 
-Nếu test fail ở lần đầu nhưng pass khi retry, pipeline nên ghi nhận trạng thái đó là flaky/retried hoặc ít nhất lưu lần fail đầu tiên. Báo cáo chỉ hiển thị trạng thái xanh cuối cùng sẽ làm mất thông tin cần để ưu tiên sửa test.
+If a test fails on the first attempt yet passes on retry, the pipeline should record that status as flaky/retried or at least save the initial failure. A report showing only the final green state erases information needed to prioritize fixing the test.
 
-Một chính sách có thể là:
+A sensible policy might be:
 
-1. Lần fail đầu tiên được lưu cùng log và báo cáo.
-2. Chạy lại tối đa một số lần nhỏ đã định trước.
-3. Nếu retry pass, pipeline có thể tiếp tục theo chính sách nhưng tạo cảnh báo hoặc metric flaky.
-4. Nếu retry tiếp tục fail, job vẫn thất bại.
-5. Test có retry vượt ngưỡng được gán owner và deadline xử lý.
+1. The first failure is saved along with logs and reports.
+2. Rerun at most a small, predefined number of times.
+3. If the retry passes, the pipeline may continue per policy while emitting an alert or flaky metric.
+4. If the retry still fails, the job fails.
+5. Tests exceeding a retry threshold are assigned an owner and a resolution deadline.
 
-Đối với build release hoặc kiểm tra có mức rủi ro cao, nhóm có thể yêu cầu không chấp nhận trạng thái test chỉ pass sau retry. Chính sách phải phản ánh mức độ tin cậy cần có của artifact.
+For release builds or high-risk checks, the team may refuse to accept tests that only pass after retries. Policy should reflect the level of confidence required for the artifact.
 
-## 10. Retry trong Gradle
+## 10. Retries in Gradle
 
-Gradle Test task có các thiết lập về số worker, fork và logging. Gradle core không tự cung cấp một chính sách retry flaky test tổng quát giống một số plugin bổ sung. Một cách phổ biến là dùng plugin retry chuyên dụng, ví dụ Gradle Test Retry plugin, với phiên bản được tổ chức phê duyệt.
+The Gradle `Test` task provides settings for worker counts, forks, and logging. Gradle core does not provide a general flaky-test retry policy out of the box like dedicated plugins do. A common approach is using a dedicated retry plugin, such as the Gradle Test Retry plugin, at an organization-approved version.
 
-Ví dụ cấu hình minh họa với plugin retry:
+Illustrative configuration with a retry plugin:
 
 ```groovy
 plugins {
@@ -467,13 +467,13 @@ tasks.withType(Test).configureEach {
 }
 ```
 
-`<approved-version>` là placeholder; hãy chọn phiên bản plugin đã được kiểm tra và khóa trong build. `failOnPassedAfterRetry = true` thể hiện một chính sách nghiêm: test pass sau retry vẫn làm task thất bại để báo rõ flakiness. Nếu nhóm chọn cho phép pipeline tiếp tục, cần lưu trạng thái retry và theo dõi metric thay vì bỏ qua.
+`<approved-version>` is a placeholder; choose a tested plugin version and pin it in the build. `failOnPassedAfterRetry = true` expresses a strict policy: a test passing after retry still fails the task to surface flakiness clearly. If the team allows the pipeline to continue, record retry states and track metrics instead of ignoring them.
 
-API và tên thuộc tính có thể thay đổi theo phiên bản plugin. Hãy kiểm tra tài liệu của đúng phiên bản trước khi áp dụng.
+APIs and property names can change across plugin versions. Check the documentation for the exact version before applying.
 
-### 10.1. Cấu hình Test task để chẩn đoán
+### 10.1. Configuring the `Test` Task for Diagnostics
 
-Ví dụ bật log test chi tiết hơn:
+Example enabling more detailed test logs:
 
 ```groovy
 tasks.withType(Test).configureEach {
@@ -485,11 +485,11 @@ tasks.withType(Test).configureEach {
 }
 ```
 
-Chỉ bật standard streams khi cần vì output có thể lớn hoặc chứa dữ liệu nhạy cảm. Trước khi lưu/chia sẻ log, hãy loại bỏ token, mật khẩu và dữ liệu cá nhân.
+Only enable standard streams when needed, because output can be large or contain sensitive data. Before saving or sharing logs, scrub tokens, passwords, and personal data.
 
-### 10.2. Giới hạn parallelism khi điều tra
+### 10.2. Limiting Parallelism During Investigation
 
-Gradle Test task có thể chạy test trong nhiều fork:
+The Gradle `Test` task can run tests across multiple forks:
 
 ```groovy
 tasks.withType(Test).configureEach {
@@ -497,11 +497,11 @@ tasks.withType(Test).configureEach {
 }
 ```
 
-Giới hạn này có thể giúp xác định lỗi do tranh chấp tài nguyên giữa các fork. Nó không đảm bảo các test trong cùng JVM không chia sẻ state và cũng không sửa race condition trong ứng dụng. Sau khi tìm ra nguyên nhân, hãy thiết kế test an toàn khi chạy trong mức parallelism mà CI cần.
+This limit helps identify errors caused by resource contention between forks. It does not guarantee tests inside the same JVM do not share state, nor does it fix race conditions in the application. After finding the cause, design tests to run safely at the parallelism level CI requires.
 
-## 11. Retry trong Maven
+## 11. Retries in Maven
 
-Maven Surefire Plugin có tùy chọn `rerunFailingTestsCount` để chạy lại test thất bại. Ví dụ:
+The Maven Surefire Plugin has the `rerunFailingTestsCount` option to rerun failing tests. Example:
 
 ```xml
 <build>
@@ -518,108 +518,108 @@ Maven Surefire Plugin có tùy chọn `rerunFailingTestsCount` để chạy lạ
 </build>
 ```
 
-Đây là ví dụ cấu hình; hãy dùng phiên bản plugin phù hợp với Maven/JDK và chính sách dự án. Surefire có thể ghi nhận test đã fail rồi pass khi chạy lại trong báo cáo. Cần xem report để không nhầm trạng thái đó với một test pass ổn định.
+This is an example configuration; use a plugin version matching your Maven/JDK and project policy. Surefire can record in its report that a test failed and then passed on rerun. Inspect reports so you do not confuse that status with a stably passing test.
 
-Với integration test chạy qua Maven Failsafe Plugin, hãy xem cấu hình retry và báo cáo của đúng plugin/version đang dùng. Không nên giả định cấu hình Surefire tự động áp dụng cho mọi integration test.
+For integration tests running through the Maven Failsafe Plugin, check the retry configuration and reports for the exact plugin/version in use. Do not assume Surefire settings automatically apply to all integration tests.
 
-### 11.1. Test timeout và retry
+### 11.1. Test Timeouts and Retries
 
-Retry không thay thế timeout hợp lý. Nếu test chờ vô hạn hoặc phụ thuộc service không phản hồi, cần cấu hình timeout và cleanup. Test bị timeout nên lưu trạng thái và log cần thiết để xác định nó bị chậm, deadlock hay chờ điều kiện không xảy ra.
+Retries do not replace sensible timeouts. If a test waits indefinitely or depends on an unresponsive service, configure timeouts and cleanup. Timed-out tests should capture state and logs needed to determine whether they were slow, deadlocked, or waiting for a condition that never occurred.
 
-## 12. Quarantine: cách ly test không ổn định có thời hạn
+## 12. Quarantine: Time-Bounded Isolation of Unstable Tests
 
-**Quarantine** là đưa test flaky ra khỏi cổng kiểm soát chính trong một khoảng thời gian có kiểm soát, trong khi vẫn theo dõi nó để sửa. Quarantine không có nghĩa xóa test hoặc bỏ qua vô thời hạn.
+**Quarantine** means removing a flaky test from the primary gate for a controlled period while still tracking it for a fix. Quarantine does not mean deleting the test or ignoring it indefinitely.
 
-Ví dụ, một integration test cần sandbox bên ngoài đang không ổn định. Nhóm có thể tạm chuyển test sang một job riêng chạy theo lịch hoặc trong pipeline chuyên biệt, để test suite chính vẫn cung cấp tín hiệu ổn định hơn.
+For example, an integration test depends on an external sandbox that is currently unstable. The team can temporarily move that test into a separate scheduled job or dedicated pipeline so the main test suite continues providing a more stable signal.
 
-Một quy trình quarantine nên có:
+A quarantine process should include:
 
-- Tên test và lý do cách ly.
-- Owner chịu trách nhiệm điều tra.
-- Ticket theo dõi và ngày hết hạn.
-- Job hoặc lịch chạy thay thế để không mất hoàn toàn khả năng kiểm tra.
-- Metric số lần pass/fail và thời gian cách ly.
-- Điều kiện đưa test trở lại suite chính.
+- Test name and reason for isolation.
+- Owner responsible for investigating.
+- Tracking ticket and expiration date.
+- Alternative job or schedule so test coverage is not completely lost.
+- Pass/fail count metrics and time spent in quarantine.
+- Criteria for returning the test to the main suite.
 
-Nếu test bị quarantine không còn được chạy ở bất kỳ đâu, nhóm có thể mất bảo vệ đối với một hành vi quan trọng. Nếu quarantine không có deadline, nó dễ trở thành nơi chứa các test bị bỏ quên.
+If a quarantined test is no longer executed anywhere, the team can lose protection over an important behavior. If quarantine has no deadline, it easily becomes a dumping ground for forgotten tests.
 
-### 12.1. Chọn đúng phạm vi quarantine
+### 12.1. Choosing the Right Quarantine Scope
 
-Nên cách ly test cụ thể thay vì tắt cả test class hoặc toàn bộ suite nếu chỉ một trường hợp không ổn định. Càng giới hạn phạm vi, càng giữ lại được tín hiệu từ những test đang hoạt động tốt.
+Isolate the specific test rather than disabling an entire test class or the whole suite if only one case is unstable. The narrower the scope, the more signal you preserve from working tests.
 
-Nếu test bảo vệ hành vi bảo mật, thanh toán hoặc dữ liệu quan trọng, cần đánh giá rủi ro trước khi loại nó khỏi cổng merge/release. Có thể chuyển nó sang một gate riêng có kiểm soát thay vì loại bỏ.
+If a test protects security, payment, or critical data behavior, assess the risk before removing it from merge/release gates. You can move it to a separate controlled gate rather than dropping it.
 
-## 13. Đo lường test flakiness và build reliability
+## 13. Measuring Test Flakiness and Build Reliability
 
-Muốn cải thiện, cần đo lường thay vì chỉ dựa vào số lần developer phàn nàn.
+To improve, measure rather than relying solely on how often developers complain.
 
-### 13.1. Tỷ lệ flaky theo test
+### 13.1. Per-Test Flaky Rate
 
-Một cách đo đơn giản là:
+A simple measure is:
 
 \[
 \text{Flaky rate} =
-\frac{\text{Số lần test có kết quả không nhất quán}}{\text{Tổng số lần test được quan sát}}
+\frac{\text{Number of inconsistent test runs}}{\text{Total observed test runs}}
 \]
 
-Định nghĩa “không nhất quán” cần rõ ràng. Ví dụ, trong cùng một commit và điều kiện tương đương, test có cả pass lẫn fail trong một cửa sổ quan sát được xem là có dấu hiệu flaky.
+"Inconsistent" needs a clear definition. For example, on the same commit and equivalent conditions, a test having both passes and failures within an observation window is flagged as showing flaky behavior.
 
-### 13.2. Build rerun rate
+### 13.2. Build Rerun Rate
 
-Theo dõi tỷ lệ pipeline phải chạy lại do test fail không tái hiện được. Chỉ số này giúp thấy chi phí mà flakiness tạo ra ở cấp CI.
+Track the percentage of pipelines that must be rerun due to non-reproducible test failures. This metric reveals the cost flakiness imposes at the CI level.
 
-### 13.3. Retry pass rate
+### 13.3. Retry Pass Rate
 
-Đo tỷ lệ test fail lần đầu nhưng pass sau retry. Chỉ số cao có thể là dấu hiệu test không ổn định hoặc môi trường không ổn định. Nó không nên được xem là thành tích của test suite.
+Measure the percentage of tests that fail on the first run yet pass after retry. A high metric indicates unstable tests or unstable environments. It should not be treated as a test suite achievement.
 
-### 13.4. Thời gian quarantine
+### 13.4. Quarantine Age
 
-Theo dõi số test đang bị quarantine, tuổi trung bình của quarantine và số test quá hạn. Nếu danh sách tăng liên tục, nhóm đang chuyển nợ chất lượng sang tương lai.
+Track the number of quarantined tests, average quarantine age, and overdue tests. If the list keeps growing, the team is pushing quality debt into the future.
 
-### 13.5. Tác động tới pipeline
+### 13.5. Pipeline Impact
 
-Các chỉ số hữu ích khác:
+Other useful metrics:
 
-- Thời gian từ commit đến kết quả CI đáng tin cậy.
-- Tỷ lệ job fail do test so với fail do hạ tầng.
-- Số lần rerun trung bình trên pull request.
-- Tỷ lệ test flaky theo module, runner, OS hoặc JDK.
-- Thời gian từ lúc phát hiện flaky test đến lúc sửa.
+- Time from commit to reliable CI outcome.
+- Ratio of jobs failing due to tests vs. failing due to infrastructure.
+- Average number of reruns per pull request.
+- Flaky test rate by module, runner, OS, or JDK.
+- Time from flaky test detection to fix.
 
-Đừng tối ưu một metric đơn lẻ. Ví dụ, giảm rerun bằng cách bỏ qua mọi test thất bại có thể làm pipeline xanh nhanh hơn nhưng giảm khả năng phát hiện regression.
+Do not optimize a single metric in isolation. For instance, reducing reruns by ignoring all failing tests may make pipelines turn green faster while reducing regression detection capability.
 
-## 14. Tổ chức test suite theo loại và mức độ tin cậy
+## 14. Organizing the Test Suite by Type and Reliability
 
-Một cách giảm ảnh hưởng của test phụ thuộc môi trường là phân loại test theo phạm vi:
+One way to reduce the impact of environment-dependent tests is categorizing tests by scope:
 
-| Loại test | Mục tiêu | Đặc điểm môi trường |
+| Test Type | Goal | Environment Characteristics |
 |---|---|---|
-| Unit test | Kiểm tra một đơn vị logic nhỏ. | Nhanh, cô lập dependency bên ngoài, kết quả xác định. |
-| Component test | Kiểm tra một thành phần cùng dependency được kiểm soát. | Có thể dùng database/container cục bộ hoặc fake service. |
-| Integration test | Kiểm tra nhiều thành phần giao tiếp với nhau. | Cần môi trường và dữ liệu được quản lý. |
-| Contract test | Kiểm tra hợp đồng giữa consumer và provider. | Dùng contract và provider state có thể tái hiện. |
-| End-to-end test | Kiểm tra luồng người dùng xuyên suốt hệ thống. | Chậm hơn, phụ thuộc nhiều thành phần và cần quản lý dữ liệu. |
+| Unit test | Verify a small unit of logic. | Fast, isolates external dependencies, deterministic results. |
+| Component test | Verify a component with controlled dependencies. | Can use local databases/containers or fake services. |
+| Integration test | Verify multiple components communicating together. | Requires managed environments and data. |
+| Contract test | Verify the contract between consumer and provider. | Uses reproducible contracts and provider states. |
+| End-to-end test | Verify a user flow across the system. | Slower, depends on many components, requires data management. |
 
-Unit test nên chiếm phần lớn vì thường nhanh và dễ cô lập. Integration và end-to-end test vẫn cần thiết, nhưng nên có môi trường, timeout, dữ liệu và lịch chạy phù hợp. Không nên dùng unit test để kiểm tra mạng thật hoặc dùng end-to-end test cho mọi nhánh logic nhỏ.
+Unit tests should form the majority because they are fast and easy to isolate. Integration and end-to-end tests remain necessary, but should have appropriate environments, timeouts, data, and execution schedules. Do not use unit tests to test live networks, and do not use end-to-end tests for every small logic branch.
 
-## 15. Quy trình quản lý flaky test trong nhóm
+## 15. Team Workflow for Managing Flaky Tests
 
-Một quy trình thực tế có thể gồm các bước:
+A practical workflow may include:
 
-1. **Phát hiện:** ghi nhận test fail rồi pass khi retry, hoặc cùng commit có kết quả khác nhau.
-2. **Tạo ticket:** lưu test name, commit, runner, log, seed và mức ảnh hưởng.
-3. **Phân loại:** xác định nguyên nhân thuộc test, sản phẩm, môi trường hay hạ tầng.
-4. **Ưu tiên:** xét tần suất, mức độ quan trọng của hành vi được kiểm tra và tác động tới pipeline.
-5. **Sửa:** cô lập state, kiểm soát thời gian/random, thay sleep, quản lý dữ liệu hoặc sửa synchronization.
-6. **Xác nhận:** chạy nhiều lần, chạy cả suite, bật parallel và kiểm tra trên môi trường CI đại diện.
-7. **Gỡ quarantine/retry:** đưa test trở lại gate chính sau khi đạt điều kiện ổn định.
-8. **Theo dõi:** đo flakiness và thời gian xử lý để phát hiện vấn đề tái diễn.
+1. **Detection:** record tests that fail then pass on retry, or produce differing outcomes on the same commit.
+2. **Ticket creation:** store test name, commit, runner, logs, seed, and impact.
+3. **Triage:** determine whether the cause lies in the test, product, environment, or infrastructure.
+4. **Prioritization:** evaluate frequency, criticality of the tested behavior, and pipeline impact.
+5. **Fix:** isolate state, control time/randomness, replace sleeps, manage data, or fix synchronization.
+6. **Verification:** run multiple times, run the full suite, enable parallelism, and verify in a representative CI environment.
+7. **Remove quarantine/retry:** return the test to the primary gate once stability criteria are met.
+8. **Monitoring:** measure flakiness and resolution time to catch recurrences.
 
-Mỗi test flaky cần một owner. Nếu không có người chịu trách nhiệm và thời hạn, việc cách ly rất dễ kéo dài.
+Every flaky test needs an owner. Without clear responsibility and a deadline, isolation easily drags on.
 
-## 16. Ví dụ điều tra một flaky test trong ứng dụng Java
+## 16. Example of Investigating a Flaky Test in a Java Application
 
-Giả sử test sau đôi khi thất bại:
+Suppose the following test occasionally fails:
 
 ```java
 @Test
@@ -631,9 +631,9 @@ void shouldProcessPayment() throws Exception {
 }
 ```
 
-Test gửi payment bất đồng bộ rồi chờ đúng 500 ms. Trên máy nhanh, xử lý hoàn tất trong khoảng đó; trên CI tải cao, xử lý có thể cần lâu hơn. Test vì thế phụ thuộc timing.
+The test submits a payment asynchronously and sleeps for exactly 500 ms. On a fast laptop, processing completes within that window; on heavily loaded CI, it may need longer. The test is therefore timing-dependent.
 
-Một cách tốt hơn là chờ trạng thái có timeout:
+A better approach is waiting on state with a timeout:
 
 ```java
 @Test
@@ -649,96 +649,96 @@ void shouldProcessPayment() {
 }
 ```
 
-Test vẫn cần bảo đảm `payment.id()` là duy nhất và database không chứa trạng thái cũ. Nếu nhiều test dùng chung database, hãy tạo dữ liệu riêng và cleanup an toàn.
+The test still needs to ensure `payment.id()` is unique and the database holds no stale state. If multiple tests share a database, create isolated data and perform safe cleanup.
 
-Quy trình xác nhận:
+Verification workflow:
 
-1. Chạy test riêng nhiều lần để kiểm tra timing.
-2. Chạy toàn suite để kiểm tra shared state.
-3. Chạy với parallelism giống CI.
-4. Ghi thời gian hoàn tất và trạng thái cuối khi timeout.
-5. Chạy trên CI sau khi sửa.
+1. Run the test alone multiple times to check timing.
+2. Run the full suite to check shared state.
+3. Run with CI-like parallelism.
+4. Log completion duration and final state on timeout.
+5. Run in CI after the fix.
 
-## 17. Ví dụ chính sách CI cho test không ổn định
+## 17. Example CI Policy for Unstable Tests
 
-Một chính sách CI có thể quy định:
+A CI policy might stipulate:
 
 ```text
 Unit tests:
-  - Không retry tự động trong gate merge chính.
-  - Mọi failure đều cần được điều tra.
+  - No automatic retries in the primary merge gate.
+  - Every failure must be investigated.
 
 Integration tests:
-  - Retry tối đa 1 lần cho một số lỗi hạ tầng đã phân loại.
-  - Ghi nhận lần fail đầu tiên và trạng thái retry.
-  - Không coi retry pass là test ổn định.
+  - Retry at most 1 time for specific classified infrastructure errors.
+  - Record the initial failure and retry status.
+  - Do not treat a retry pass as a stable test.
 
 Quarantined tests:
-  - Chạy trong job riêng hoặc lịch định kỳ.
-  - Có owner, ticket và deadline.
-  - Được đưa lại gate chính sau khi xác nhận ổn định.
+  - Run in a separate job or scheduled run.
+  - Must have an owner, ticket, and deadline.
+  - Return to the primary gate after stability is confirmed.
 
 Release:
-  - Không phát hành nếu test quan trọng bị bỏ qua mà không có quyết định được phê duyệt.
+  - Do not release if critical tests are skipped without an approved decision.
 ```
 
-Đây là ví dụ chính sách, không phải quy tắc bắt buộc cho mọi tổ chức. Nhóm cần xác định rõ test nào là gate bắt buộc, test nào có thể retry, ai có quyền quarantine và thời gian tối đa để sửa.
+This is an example policy, not a mandatory rule for every organization. The team should clearly define which tests are mandatory gates, which tests may retry, who has authority to quarantine, and the maximum time allowed for fixes.
 
-## 18. Những hiểu nhầm thường gặp
+## 18. Common Misconceptions
 
-### “Test pass sau retry nghĩa là test đã ổn định”
+### "A test passing on retry means the test is stable"
 
-Không. Nó chỉ cho biết lần chạy sau pass. Lần fail đầu tiên vẫn là bằng chứng về sự không ổn định và cần được lưu lại.
+No. It only shows that the subsequent run passed. The first failure remains evidence of instability and must be retained.
 
-### “Tăng timeout là sửa được mọi flaky test”
+### "Increasing timeouts fixes every flaky test"
 
-Không. Timeout quá ngắn có thể gây false failure, nhưng tăng timeout không sửa shared state, race condition, dữ liệu cũ hoặc service bị lỗi. Cần xác định điều kiện test đang chờ.
+No. Overly short timeouts can cause false failures, yet raising timeouts does not fix shared state, race conditions, stale data, or broken services. Identify the condition the test is waiting on.
 
-### “Tắt parallel là cách sửa flaky test”
+### "Disabling parallelism is how you fix flaky tests"
 
-Tắt parallel có thể giúp khoanh vùng race condition, nhưng có thể chỉ che giấu việc test dùng chung tài nguyên. Nếu CI chạy song song, test cần được thiết kế an toàn trong điều kiện đó hoặc được cô lập có chủ đích.
+Disabling parallelism helps isolate race conditions, yet it can merely hide shared resource usage. If CI runs in parallel, tests must be designed to be safe under those conditions or isolated deliberately.
 
-### “Quarantine là xóa test khỏi suite”
+### "Quarantine means deleting the test from the suite"
 
-Quarantine là cách ly có theo dõi, có owner và thời hạn. Test vẫn cần được chạy ở nơi phù hợp trong thời gian điều tra.
+Quarantine is tracked isolation with an owner and a deadline. The test still needs to run in an appropriate place during investigation.
 
-### “Mọi lỗi CI không tái hiện local đều là flaky test”
+### "Every CI failure that does not reproduce locally is a flaky test"
 
-Không. Có thể là khác biệt JDK, OS, timezone, quyền file, network, container hoặc cấu hình runner. Hãy phân loại trước khi sửa.
+No. It could be differences in JDK, OS, timezone, file permissions, network, containers, or runner configuration. Classify before fixing.
 
-### “Retry nhiều lần làm kết quả đáng tin cậy hơn”
+### "Multiple retries make results more reliable"
 
-Retry nhiều lần có thể làm xác suất pipeline báo đỏ giảm, nhưng cũng có thể che giấu lỗi thật và tăng thời gian build. Điều quan trọng là giữ lại mọi lần fail và sửa nguyên nhân gốc.
+Multiple retries reduce the probability of a red pipeline, yet they can also mask real bugs and lengthen builds. What matters is preserving every failure and fixing root causes.
 
-## 19. Thực hành: phát hiện và xử lý flaky test
+## 19. Practice: Detecting and Handling Flaky Tests
 
-Trong một project Java có Gradle Wrapper hoặc Maven Wrapper, hãy thử:
+In a Java project with the Gradle Wrapper or Maven Wrapper, try:
 
-1. Chọn một test có thời gian, random hoặc tài nguyên dùng chung để làm ví dụ; không đưa test phá hoại vào pipeline dùng chung.
-2. Chạy test riêng nhiều lần và lưu kết quả.
-3. Chạy test trong toàn suite để quan sát ảnh hưởng của thứ tự và shared state.
-4. Chạy tuần tự rồi chạy song song để kiểm tra race condition.
-5. Ghi nhận JDK, OS, timezone, seed và môi trường dịch vụ.
-6. Thay thời gian thực bằng `Clock` cố định nếu phù hợp.
-7. Thay `Thread.sleep` bằng chờ điều kiện có timeout.
-8. Tạo fixture riêng và cleanup an toàn.
-9. Chạy lại nhiều lần sau khi sửa và xác nhận trên CI.
-10. Nếu cần quarantine tạm thời, tạo ticket, gán owner, đặt deadline và cấu hình job theo dõi.
+1. Pick a test involving time, randomness, or shared resources as an example; do not introduce destructive tests into shared pipelines.
+2. Run the test alone multiple times and save the results.
+3. Run the test in the full suite to observe ordering and shared-state effects.
+4. Run sequentially and then in parallel to check for race conditions.
+5. Record the JDK, OS, timezone, seed, and service environment.
+6. Replace wall-clock time with a fixed `Clock` where appropriate.
+7. Replace `Thread.sleep` with condition-based waiting with a timeout.
+8. Create isolated fixtures and safe cleanup.
+9. Rerun multiple times after fixing and verify in CI.
+10. If temporary quarantine is needed, create a ticket, assign an owner, set a deadline, and configure a tracking job.
 
-Với Gradle, dùng `--tests` để chạy test riêng và xem báo cáo Test task. Với Maven Surefire, dùng `-Dtest=ClassName#methodName` để lọc test; kiểm tra báo cáo XML khi cấu hình rerun.
+With Gradle, use `--tests` to run individual tests and inspect `Test` task reports. With Maven Surefire, use `-Dtest=ClassName#methodName` to filter tests; inspect XML reports when configuring reruns.
 
-Sau khi thực hành, hãy tự trả lời:
+After practicing, answer for yourself:
 
-- Cùng một commit có kết quả pass/fail khác nhau gợi ý điều gì?
-- Vì sao sleep cố định dễ gây flaky test?
-- Cách dùng `Clock` và random seed giúp tái hiện test như thế nào?
-- Vì sao test pass riêng nhưng fail trong suite?
-- Retry khác với sửa nguyên nhân gốc ra sao?
-- Quarantine cần những thông tin và thời hạn nào?
-- Metric nào giúp đo ảnh hưởng của flaky test lên CI?
+- What does getting different pass/fail results on the same commit indicate?
+- Why do fixed sleeps easily cause flaky tests?
+- How do `Clock` and random seeds help reproduce tests?
+- Why can a test pass alone yet fail inside a suite?
+- How does retrying differ from fixing the root cause?
+- What metadata and deadline does quarantine require?
+- Which metrics measure the impact of flaky tests on CI?
 
-## 20. Kết luận
+## 20. Conclusion
 
-Flaky test là test cho kết quả không nhất quán trong điều kiện được cho là không đổi. Nó làm build phát ra tín hiệu sai, tăng rerun và thời gian phản hồi, gây alert fatigue và có thể che giấu regression khi retry được dùng thiếu kiểm soát.
+A flaky test is a test that produces inconsistent outcomes under supposedly unchanged conditions. It causes builds to emit false signals, increases reruns and feedback latency, induces alert fatigue, and can mask regressions when retries are used without control.
 
-Để tăng độ tin cậy, hãy thiết kế test độc lập và xác định được: kiểm soát clock và random, quản lý dữ liệu, cô lập tài nguyên, chờ theo điều kiện, tránh phụ thuộc thứ tự và giới hạn tương tác với dịch vụ bên ngoài. Khi phát hiện test không ổn định, lưu bằng chứng, tái hiện có kiểm soát, tìm nguyên nhân gốc và xác nhận trong môi trường gần CI. Retry chỉ nên có giới hạn và phải giữ lại lần fail; quarantine cần owner, deadline và kế hoạch đưa test trở lại. Khi đó, trạng thái build sẽ phản ánh chất lượng phần mềm đáng tin cậy hơn.
+To improve reliability, design independent and deterministic tests: control clocks and randomness, manage data, isolate resources, wait on conditions, avoid order dependencies, and limit interactions with external services. When an unstable test is found, preserve evidence, reproduce in a controlled way, find the root cause, and verify in a CI-like environment. Retries should be bounded and preserve initial failures; quarantine requires an owner, a deadline, and a plan to restore the test. Then the build status will reflect software quality much more reliably.

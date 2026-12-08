@@ -1,8 +1,8 @@
-# Truyền thuộc tính bằng -D và xử lý dấu nháy theo shell trong Maven
+# Passing Properties with -D and Shell Quoting in Maven
 
-## 1. -D dùng để làm gì?
+## 1. What Is -D Used For?
 
-Trong Maven, tùy chọn dòng lệnh **`-Dten=gia-tri`** đặt một **user property** cho lần chạy Maven hiện tại. POM, profile hoặc plugin nào đọc property đó có thể sử dụng giá trị được truyền từ terminal.
+In Maven, the command-line option **`-Dname=value`** sets a **user property** for the current Maven run. Any POM, profile, or plugin that reads that property can use the value passed from the terminal.
 
 ~~~bash
 mvn -Dbuild.environment=dev verify
@@ -10,65 +10,65 @@ mvn -Dmaven.compiler.release=17 compile
 mvn -DskipTests=true package
 ~~~
 
-Ba lệnh trên không làm cùng một việc: `build.environment` là property tự đặt tên và chỉ có tác dụng nếu dự án dùng nó; `maven.compiler.release` là property của Maven Compiler Plugin để cấu hình Java release; `skipTests` là property Surefire thường dùng để bỏ qua việc thực thi unit test.
+The three commands above do not do the same thing: `build.environment` is a custom-named property that only has an effect if the project uses it; `maven.compiler.release` is a Maven Compiler Plugin property to configure the Java release level; `skipTests` is a Surefire property commonly used to skip running unit tests.
 
-Các dạng thường gặp:
+Common forms:
 
 ~~~text
-mvn -Dten=gia-tri phase
-mvn -Dten1=gia-tri1 -Dten2=gia-tri2 phase
+mvn -Dname=value phase
+mvn -Dname1=value1 -Dname2=value2 phase
 mvn -Dflag plugin:goal
 ~~~
 
-`-Dflag` không có dấu `=` thường được Maven dùng như một thuộc tính kiểu bật/`true`, nhưng ý nghĩa cuối cùng còn tùy cách plugin đọc nó. Khi cần rõ ràng, nên viết `-Dflag=true` hoặc `-Dflag=false`.
+`-Dflag` without `=` is often treated by Maven as an enabled/`true` property, though its exact effect depends on how the plugin reads it. When clarity matters, write `-Dflag=true` or `-Dflag=false`.
 
-**Điều quan trọng nhất:** Maven chỉ đọc các đối số mà **shell đã phân tích xong**. Nếu một giá trị chứa dấu cách nhưng không được quote đúng, Maven sẽ nhìn thấy nhiều đối số thay vì một property duy nhất.
+**Most important rule:** Maven only sees the arguments after the **shell has parsed them**. If a value contains spaces and is not properly quoted, Maven receives multiple arguments instead of a single property.
 
-Ví dụ sai:
+Incorrect example:
 
 ~~~bash
 mvn -Dgreeting=Hello Maven package
 ~~~
 
-Shell thường chuyển hai đối số `-Dgreeting=Hello` và `Maven`; Maven có thể báo `Unknown lifecycle phase "Maven"`. Với Bash/Zsh, cách đúng là:
+The shell typically passes two arguments `-Dgreeting=Hello` and `Maven`; Maven may report `Unknown lifecycle phase "Maven"`. In Bash/Zsh, the right way is:
 
 ~~~bash
 mvn '-Dgreeting=Hello Maven' package
 ~~~
 
-Lúc này một đối số chứa cả phần `-Dgreeting=Hello Maven` được chuyển tới Maven. Dấu nháy bên ngoài chỉ dùng để điều khiển shell, thường **không** nằm trong giá trị mà Maven nhận.
+Here a single argument containing `-Dgreeting=Hello Maven` is passed to Maven. The outer quotes only instruct the shell and are normally **not** part of the value Maven receives.
 
-## 2. Ba tầng xử lý: shell, Maven và plugin
+## 2. Three Layers of Processing: Shell, Maven, and Plugin
 
 ~~~text
-Lệnh gõ trong terminal
+Command typed in terminal
   |
-  +--> [1] Shell: tách arguments, mở rộng biến, xử lý quote/ký tự đặc biệt
+  +--> [1] Shell: splits arguments, expands variables, handles quotes/special chars
                      |
                      v
-  +--> [2] Maven CLI: nhận "-Dgreeting=Hello Maven"
+  +--> [2] Maven CLI: receives "-Dgreeting=Hello Maven"
                      |
                      v
               user property greeting = "Hello Maven"
                      |
                      v
-  +--> [3] POM/profile/plugin: đọc thuộc tính nếu được cấu hình sử dụng
+  +--> [3] POM/profile/plugin: reads the property if configured to use it
                      |
                      v
-              Kết quả build/test/package tương ứng
+              Corresponding build/test/package result
 ~~~
 
-Điều này giải thích ba hiện tượng thường bị nhầm:
+This explains three commonly misunderstood phenomena:
 
-- Một lệnh **được shell chấp nhận** nhưng Maven báo phase lạ: shell đã chia arguments sai.
-- Maven **nhận đúng property** nhưng build không đổi: POM/plugin không dùng property đó hoặc output chưa được tạo lại.
-- Maven dùng property lúc build nhưng chương trình Java chạy sau đó không nhìn thấy nó bằng `System.getProperty`: hai quy trình truyền thuộc tính khác nhau.
+- A command is **accepted by the shell**, yet Maven complains about an unknown phase: the shell split arguments incorrectly.
+- Maven **receives the right property**, yet the build does not change: the POM/plugin does not use that property, or outputs were not rebuilt.
+- Maven uses a property during the build, yet a Java program run afterward does not see it via `System.getProperty`: those are two different property-passing processes.
 
-Maven không tự biến một tên property bất kỳ thành cấu hình có tác dụng. `mvn -Dcolor=blue package` chỉ hữu ích khi mã cấu hình thật sự tham chiếu `color`.
+Maven does not magically turn any arbitrary property name into an active configuration. `mvn -Dcolor=blue package` is only useful if the configuration actually references `color`.
 
-## 3. User properties trong POM và plugin
+## 3. User Properties in POM and Plugins
 
-Một POM có thể khai báo giá trị mặc định:
+A POM can declare default values:
 
 ~~~xml
 <properties>
@@ -77,45 +77,45 @@ Một POM có thể khai báo giá trị mặc định:
 </properties>
 ~~~
 
-Đây là **đoạn XML trong `<project>`**, không phải POM hoàn chỉnh. Khi Maven cần đánh giá `${demo.message}`, lệnh:
+This is an **XML snippet inside `<project>`**, not a complete POM. When Maven needs to evaluate `${demo.message}`, the command:
 
 ~~~bash
 mvn '-Ddemo.message=Hello Maven' package
 ~~~
 
-thường cho phép user property từ CLI ghi đè giá trị mặc định đã khai báo trong POM cùng tên. Tuy nhiên, **plugin chỉ thay đổi nếu tham số hoặc cấu hình của nó đọc property đó**; không nên suy rộng rằng mọi tham số đều có thể ghi đè chỉ bằng tên tùy ý.
+typically allows the CLI user property to override the default value declared in the POM with the same name. However, **a plugin only changes behavior if its parameter or configuration reads that property**; do not generalize that every parameter can be overridden by guessing any name.
 
-Các ví dụ thiết thực:
+Practical examples:
 
-| Lệnh | Điều được yêu cầu | Ghi chú |
+| Command | What Is Requested | Notes |
 | --- | --- | --- |
-| `mvn -Dmaven.compiler.release=17 compile` | Compile theo mức Java release 17. | JDK/plugin phải hỗ trợ; không tự cài JDK 17. |
-| `mvn -Dtest=CalculatorTest test` | Yêu cầu Surefire chọn test phù hợp tên. | Cần có test và Surefire được cấu hình/chạy. |
-| `mvn -DskipTests=true package` | Bỏ qua thực thi unit test của Surefire. | Mã test có thể vẫn được biên dịch. |
-| `mvn -Dmaven.test.skip=true package` | Bỏ qua cả biên dịch/chạy test đối với các plugin hỗ trợ. | Được Compiler Plugin, Surefire và một số plugin liên quan nhận biết. |
-| `mvn -DskipITs=true verify` | Yêu cầu Failsafe bỏ qua integration test. | Hành vi còn tùy phiên bản và cấu hình Failsafe. |
-| `mvn -Dtarget.env=qa verify` | Đặt property `target.env` thành `qa`. | Chỉ kích hoạt profile nếu POM có activation tương ứng. |
-| `mvn -Pqa verify` | Kích hoạt profile có id `qa`. | Khác với property `-Dtarget.env=qa`. |
+| `mvn -Dmaven.compiler.release=17 compile` | Compile targeting Java release 17. | JDK/plugin must support it; does not install JDK 17. |
+| `mvn -Dtest=CalculatorTest test` | Ask Surefire to select tests matching the name. | Requires tests and Surefire configured/running. |
+| `mvn -DskipTests=true package` | Skip Surefire unit test execution. | Test code may still be compiled. |
+| `mvn -Dmaven.test.skip=true package` | Skip both test compilation and execution for supporting plugins. | Recognized by Compiler Plugin, Surefire, and related plugins. |
+| `mvn -DskipITs=true verify` | Ask Failsafe to skip integration tests. | Behavior depends on Failsafe version and configuration. |
+| `mvn -Dtarget.env=qa verify` | Set property `target.env` to `qa`. | Only activates a profile if the POM defines matching activation. |
+| `mvn -Pqa verify` | Activate the profile with id `qa`. | Different from property `-Dtarget.env=qa`. |
 
-Không dùng `-DskipTests` như cách chứng minh mọi test (kể cả integration test) đều bị tắt: các phiên bản Failsafe mới có thể dùng `skipITs` riêng. Đọc tài liệu plugin đúng phiên bản của dự án.
+Do not treat `-DskipTests` as proof that all tests (including integration tests) are disabled: newer Failsafe versions may use `skipITs` separately. Check documentation for your project's exact plugin versions.
 
-## 4. Bash và Zsh: quote toàn bộ -Dkey=value
+## 4. Bash and Zsh: Quote the Entire -Dkey=value
 
-Trong Bash/Zsh trên Linux/macOS, có hai kiểu quote thông dụng:
+In Bash/Zsh on Linux/macOS, there are two common quote styles:
 
-- **Dấu đơn** `'...'`: bảo vệ nội dung literal; không mở rộng biến `$name` hay ký tự đại diện `*` ở bên trong.
-- **Dấu kép** `"..."`: gom thành một đối số nhưng vẫn mở rộng một số biểu thức như `$name` hoặc command substitution.
+- **Single quotes** `'...'`: preserve literal content; do not expand variables like `$name` or wildcards like `*` inside.
+- **Double quotes** `"..."`: group into one argument while still expanding expressions like `$name` or command substitutions.
 
-Ví dụ giá trị có dấu cách:
+Example with spaces in the value:
 
 ~~~bash
 ./mvnw '-Dgreeting=Hello Maven' package
 ./mvnw "-Dgreeting=Hello Maven" package
 ~~~
 
-Cả hai dòng trên truyền một đối số có giá trị `-Dgreeting=Hello Maven` nếu không có biểu thức đặc biệt cần mở rộng.
+Both lines pass a single argument `-Dgreeting=Hello Maven` when there are no special expressions to expand.
 
-Ví dụ khác biệt do biến:
+Example showing variable expansion difference:
 
 ~~~bash
 person=Lan
@@ -123,25 +123,25 @@ person=Lan
 ./mvnw '-Dgreeting=Hello $person' package
 ~~~
 
-- Dòng dùng dấu kép truyền `Hello Lan` (shell thay `$person`).
-- Dòng dùng dấu đơn truyền nguyên văn `Hello $person` (shell không thay biến).
+- The double-quoted line passes `Hello Lan` (the shell expands `$person`).
+- The single-quoted line passes the literal `Hello $person` (the shell does not expand variables).
 
-Đối với URL có ký tự `&` và `?` hoặc mẫu có `*`, quote tránh bị shell xem là toán tử/wildcard:
+For URLs with `&` and `?` or patterns with `*`, quoting prevents the shell from interpreting them as operators or wildcards:
 
 ~~~bash
 ./mvnw '-Dservice.url=https://example.org/search?q=java&lang=vi' package
 ./mvnw '-Dfile.pattern=*.java' package
 ~~~
 
-Khi phải có dấu nháy **bên trong giá trị**, hãy phân biệt nó với dấu nháy bao đối số. Ví dụ Bash có thể giữ dấu kép literal bên trong dấu đơn:
+When quotes must appear **inside the value**, distinguish them from the quotes wrapping the argument. For instance, Bash can keep literal double quotes inside single quotes:
 
 ~~~bash
 ./mvnw '-Dlabel=He said "Hello"' package
 ~~~
 
-Ví dụ này chuyển giá trị bao gồm ký tự `"`. Nếu dấu nháy, JSON, regex hoặc shell expansion lồng nhiều lớp, ưu tiên chuyển dữ liệu sang file cấu hình hợp lệ và truyền đường dẫn đơn giản.
+This passes a value containing `"` characters. If quotes, JSON, regexes, or shell expansions nest across multiple layers, prefer putting the data in a valid configuration file and passing a simple file path.
 
-Lệnh nhiều dòng trong Bash/Zsh dùng dấu `\` **ngay cuối dòng**, không có khoảng trắng sau dấu:
+Multi-line commands in Bash/Zsh use `\` **at the very end of the line**, with no trailing spaces:
 
 ~~~bash
 ./mvnw \
@@ -150,13 +150,13 @@ Lệnh nhiều dòng trong Bash/Zsh dùng dấu `\` **ngay cuối dòng**, khôn
   clean verify
 ~~~
 
-Trên Bash/Zsh có thể có xử lý lịch sử đối với `!` trong chế độ tương tác; để giữ literal chứa ký tự đó, dấu nháy đơn thường phù hợp hơn dấu kép.
+In interactive Bash/Zsh, `!` can trigger history expansion; to preserve literals containing `!`, single quotes are usually safer than double quotes.
 
-## 5. PowerShell: dấu nháy và file .cmd trên Windows
+## 5. PowerShell: Quoting and .cmd Files on Windows
 
-PowerShell có quy tắc chuỗi gần với Bash ở điểm: **dấu đơn** giữ literal, **dấu kép** mở rộng biến. Nhưng PowerShell dùng **backtick** làm ký tự escape và trên Windows phải chú ý lớp gọi script `.cmd`/`.bat`.
+PowerShell shares a rule with Bash: **single quotes** keep literals, **double quotes** expand variables. However, PowerShell uses the **backtick** as its escape character, and on Windows you must account for the `.cmd`/`.bat` script layer.
 
-Nếu repository đã có Maven Wrapper:
+If the repository includes Maven Wrapper:
 
 ~~~powershell
 .\mvnw.cmd --version
@@ -164,9 +164,9 @@ Nếu repository đã có Maven Wrapper:
 .\mvnw.cmd '-Dgreeting=Hello Maven' package
 ~~~
 
-Nếu máy có Maven hệ thống thay vì Wrapper, có thể dùng `mvn.cmd` trên Windows.
+If the machine uses a system Maven installation instead of the Wrapper, `mvn.cmd` can be used on Windows.
 
-Ví dụ mở rộng biến của PowerShell:
+PowerShell variable expansion examples:
 
 ~~~powershell
 $person = 'Lan'
@@ -175,40 +175,40 @@ $person = 'Lan'
 .\mvnw.cmd "-Dgreeting=Hello $env:USERNAME" package
 ~~~
 
-- Dấu kép trong dòng đầu mở rộng `$person` thành `Lan`.
-- Dấu đơn giữ nguyên chuỗi `$person` literal.
-- `$env:USERNAME` là cú pháp lấy biến môi trường trong PowerShell.
+- Double quotes in the first line expand `$person` to `Lan`.
+- Single quotes keep the literal string `$person`.
+- `$env:USERNAME` is PowerShell syntax for reading an environment variable.
 
-Nếu đường dẫn đến script có dấu cách, dùng toán tử gọi `&`:
+If the path to the script contains spaces, use the call operator `&`:
 
 ~~~powershell
 & 'C:\Projects\Java Demo\mvnw.cmd' '-Dgreeting=Hello Maven' package
 ~~~
 
-**Khác biệt cần nhớ:** PowerShell 7.3+ có thay đổi về native argument passing so với Windows PowerShell 5.1; script `mvnw.cmd` có thể đi qua `cmd.exe` và bị phân tích lại theo cách không giống một file `.exe`. Vì vậy với giá trị chứa nhiều dấu nháy, ký tự `%...%`, `!`, `&` hoặc `^`, cách quote thông dụng vẫn cần kiểm chứng giá trị Maven thực sự nhận. Đừng khẳng định cú pháp Bash giống PowerShell trong mọi trường hợp chỉ vì cả hai có dấu đơn.
+**Important difference to remember:** PowerShell 7.3+ changed native argument passing compared to Windows PowerShell 5.1; `mvnw.cmd` may pass through `cmd.exe` and be re-parsed differently from an `.exe`. Therefore, for values containing multiple quotes, `%...%`, `!`, `&`, or `^`, always verify what value Maven actually receives rather than assuming Bash syntax behaves identically in PowerShell just because both have single quotes.
 
-PowerShell có stop-parsing token `--%` trên Windows, nhưng đó **không phải tùy chọn Maven** và có giới hạn về biến/escape, nên không đưa mặc định vào lệnh dùng đa nền tảng. Để viết nhiều dòng trong PowerShell, dùng ký tự backtick ngay cuối dòng; không dùng dấu `\` theo quy tắc Bash. Lệnh một dòng rõ ràng thường dễ bảo trì hơn.
+PowerShell has the stop-parsing token `--%` on Windows, but it is **not a Maven option** and has limitations with variables and escaping, so avoid putting it by default in cross-platform commands. For multi-line commands in PowerShell, use a backtick at the end of the line; do not use Bash's `\`. A clear single-line command is usually easier to maintain.
 
-## 6. CMD: dùng dấu kép, dấu đơn không bảo vệ dấu cách
+## 6. CMD: Use Double Quotes; Single Quotes Do Not Protect Spaces
 
-Windows Command Prompt (`cmd.exe`) dùng **dấu nháy kép** `"..."` để gom đối số có khoảng trắng; dấu đơn `'...'` thường không có nghĩa quote.
+Windows Command Prompt (`cmd.exe`) uses **double quotes** `"..."` to group arguments with spaces; single quotes `'...'` generally do not act as quotes.
 
 ~~~bat
 mvnw.cmd "-Dgreeting=Hello Maven" package
 mvnw.cmd "-Doutput.dir=C:\Build Reports" package
 ~~~
 
-Không bê nguyên `'-Dgreeting=Hello Maven'` từ Bash sang CMD; dấu đơn có thể đi vào giá trị hoặc không bảo vệ được đối số.
+Do not copy `'-Dgreeting=Hello Maven'` verbatim from Bash to CMD; the single quotes may end up inside the value or fail to protect the argument.
 
-CMD diễn giải một số ký tự đặc biệt (`&`, `|`, `<`, `>`, `^`, ngoặc) và hỗ trợ biến kiểu `%USERNAME%`:
+CMD interprets several special characters (`&`, `|`, `<`, `>`, `^`, parentheses) and expands variables like `%USERNAME%`:
 
 ~~~bat
 mvnw.cmd "-Duser.name=%USERNAME%" package
 ~~~
 
-`%USERNAME%` có thể được CMD mở rộng **ngay cả khi nằm trong dấu kép**. Khi delayed expansion bật, `!NAME!` cũng có thể bị diễn giải. Ngoài ra, một số quy tắc escape khác nhau giữa lệnh gõ trực tiếp trong CMD và lệnh viết trong file `.bat`; không đoán cách truyền giá trị có `%` hoặc `!` chỉ từ ví dụ Bash.
+`%USERNAME%` can be expanded by CMD **even inside double quotes**. When delayed expansion is enabled, `!NAME!` can also be evaluated. Additionally, some escaping rules differ between interactive CMD commands and `.bat` scripts; do not guess how to pass `%` or `!` solely from Bash examples.
 
-Lệnh nhiều dòng trong CMD có thể dùng dấu `^` ngay cuối dòng:
+Multi-line commands in CMD can use `^` at the end of the line:
 
 ~~~bat
 mvnw.cmd ^
@@ -217,19 +217,19 @@ mvnw.cmd ^
   clean verify
 ~~~
 
-So sánh cùng một giá trị:
+Comparing the same value across shells:
 
-| Shell | Cách ghi | Ghi chú |
+| Shell | How to Write | Notes |
 | --- | --- | --- |
-| Bash/Zsh | `./mvnw '-Dgreeting=Hello Maven' package` | Dấu đơn giữ literal; dấu kép có thể mở rộng biến. |
-| PowerShell | `.\mvnw.cmd '-Dgreeting=Hello Maven' package` | Dấu đơn literal; cần xét lớp `.cmd` trên Windows nếu chuỗi phức tạp. |
-| CMD | `mvnw.cmd "-Dgreeting=Hello Maven" package` | Dấu kép gom đối số; `%NAME%` vẫn có thể mở rộng. |
+| Bash/Zsh | `./mvnw '-Dgreeting=Hello Maven' package` | Single quotes keep literals; double quotes can expand variables. |
+| PowerShell | `.\mvnw.cmd '-Dgreeting=Hello Maven' package` | Single quotes are literal; test complex strings due to `.cmd` wrapper layer on Windows. |
+| CMD | `mvnw.cmd "-Dgreeting=Hello Maven" package` | Double quotes group arguments; `%NAME%` can still expand. |
 
-## 7. Ví dụ Java 17: quan sát property Maven trong kết quả build
+## 7. Java 17 Example: Observing a Maven Property in Build Output
 
-Ví dụ này cho thấy rõ `-Ddemo.message` đi từ shell qua Maven rồi vào resource của ứng dụng. Sử dụng Maven Resources Plugin với **filtering** để thay giá trị property lúc build. Không cần thư viện ngoài Java Standard Library.
+This example demonstrates `-Ddemo.message` flowing from the shell through Maven into an application resource. It uses the Maven Resources Plugin with **filtering** to substitute property values at build time. No libraries outside the Java Standard Library are needed.
 
-Cấu trúc:
+Structure:
 
 ~~~text
 maven-properties-demo/
@@ -242,7 +242,7 @@ maven-properties-demo/
             └── app.properties
 ~~~
 
-Tệp `pom.xml` hoàn chỉnh:
+Complete `pom.xml` file:
 
 ~~~xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -283,13 +283,13 @@ Tệp `pom.xml` hoàn chỉnh:
 </project>
 ~~~
 
-Tệp `src/main/resources/app.properties`:
+File `src/main/resources/app.properties`:
 
 ~~~properties
 build.message=${demo.message}
 ~~~
 
-Tệp `src/main/java/org/example/MessageApp.java`:
+File `src/main/java/org/example/MessageApp.java`:
 
 ~~~java
 package org.example;
@@ -318,62 +318,62 @@ public final class MessageApp {
 }
 ~~~
 
-Chạy trong **Bash/Zsh** tại thư mục có `pom.xml`:
+Run in **Bash/Zsh** from the directory containing `pom.xml`:
 
 ~~~bash
 mvn -B -ntp '-Ddemo.message=Hello Maven' clean package
 java -Druntime.mode=dev -cp target/classes org.example.MessageApp
 ~~~
 
-**Stdout chính xác của riêng lệnh `java`**:
+**Exact stdout of the `java` command alone**:
 
 ~~~text
 build.message=Hello Maven
 runtime.mode=dev
 ~~~
 
-Tại đây:
+Here:
 
-1. Maven nhận `demo.message=Hello Maven`.
-2. Resources Plugin đọc biểu thức `${demo.message}` và tạo `target/classes/app.properties` với `build.message=Hello Maven`.
-3. `MessageApp` đọc resource đã qua filtering và in kết quả.
-4. `runtime.mode=dev` **được cung cấp cho JVM bằng lệnh `java`**, không phải nhờ `-Ddemo.message` lúc Maven build.
+1. Maven receives `demo.message=Hello Maven`.
+2. The Resources Plugin resolves `${demo.message}` and generates `target/classes/app.properties` with `build.message=Hello Maven`.
+3. `MessageApp` reads the filtered resource and prints the result.
+4. `runtime.mode=dev` **is supplied to the JVM by the `java` command**, not by `-Ddemo.message` during the Maven build.
 
-Trên Windows PowerShell (khi đã có Maven cài sẵn):
+On Windows PowerShell (with Maven installed):
 
 ~~~powershell
 mvn.cmd '-Ddemo.message=Hello Maven' -B -ntp clean package
 java -Druntime.mode=dev -cp target/classes org.example.MessageApp
 ~~~
 
-Trên Windows CMD:
+On Windows CMD:
 
 ~~~bat
 mvn.cmd "-Ddemo.message=Hello Maven" -B -ntp clean package
 java -Druntime.mode=dev -cp target/classes org.example.MessageApp
 ~~~
 
-Nếu dự án đã thêm Maven Wrapper, có thể thay `mvn` bằng `./mvnw` ở Bash/Zsh và `mvn.cmd` bằng `.\mvnw.cmd` trên Windows.
+If the project uses Maven Wrapper, replace `mvn` with `./mvnw` in Bash/Zsh and `mvn.cmd` with `.\mvnw.cmd` on Windows.
 
-Khi build mà **không truyền** property:
+When building **without passing** the property:
 
 ~~~bash
 mvn -B -ntp clean package
 java -cp target/classes org.example.MessageApp
 ~~~
 
-Stdout của lệnh Java:
+Stdout of the Java command:
 
 ~~~text
 build.message=Hello default
 runtime.mode=(unset)
 ~~~
 
-Lưu ý: để quan sát thay đổi giá trị resource, cần **build lại** sau khi đổi `-Ddemo.message`. Chạy lại riêng lệnh `java` mà không rebuild vẫn đọc resource được tạo ở lần build trước. Ví dụ này có Java 17 hợp lệ, tên class và đường dẫn nguồn thống nhất; Maven có thể cần tải plugin trong lần build đầu nếu cache chưa có.
+Note: to observe a change in the resource value, you must **rebuild** after changing `-Ddemo.message`. Rerunning only the `java` command without rebuilding still reads the resource generated by the previous build. This example uses valid Java 17 code with consistent class names and source paths; Maven may need to download plugins on the first build if they are not cached.
 
-## 8. Kiểm tra property Maven nhận với help:evaluate
+## 8. Checking What Property Maven Received with help:evaluate
 
-Maven Help Plugin hỗ trợ goal `help:evaluate`. Ví dụ Bash:
+The Maven Help Plugin supports the `help:evaluate` goal. Bash example:
 
 ~~~bash
 mvn -q '-Dgreeting=Hello Maven' -Dexpression=greeting -DforceStdout help:evaluate
@@ -391,55 +391,55 @@ CMD:
 mvn.cmd -q "-Dgreeting=Hello Maven" -Dexpression=greeting -DforceStdout help:evaluate
 ~~~
 
-Nếu lệnh thành công và đối số được truyền đúng, **giá trị được đánh giá** là `Hello Maven`. `-q` giảm log; `-DforceStdout` yêu cầu Help Plugin in giá trị ra stdout. Bản thân Maven có thể sinh thêm cảnh báo hoặc metadata tùy môi trường, nên đừng cố đối chiếu toàn bộ stdout của lệnh Maven với một chuỗi log cố định.
+If the command succeeds and the argument was passed properly, the **evaluated value** is `Hello Maven`. `-q` reduces logging; `-DforceStdout` instructs the Help Plugin to print the value to stdout. Maven itself may emit extra warnings or metadata depending on the environment, so do not match the entire stdout of Maven against a fixed log string.
 
-Đây là cách kiểm chứng quan trọng khi người dùng nghi ngờ PowerShell/`cmd.exe` đã bỏ dấu nháy, cắt khoảng trắng hoặc mở rộng biến. Một property khác cũng có thể được kiểm tra bằng cách thay `-Dexpression=greeting` thành tên cần xem.
+This is a critical check when you suspect PowerShell/`cmd.exe` stripped quotes, split spaces, or expanded variables. Any other property can be inspected by replacing `-Dexpression=greeting` with the property name you want to check.
 
-Nếu lệnh `help:evaluate` không chạy vì Help Plugin chưa tải được, cần kiểm tra cấu hình plugin/repository và mạng; **không** tự kết luận đó là lỗi do dấu nháy.
+If `help:evaluate` fails to run because the Help Plugin cannot be downloaded, check plugin/repository configuration and network connectivity; do **not** automatically blame quoting.
 
-## 9. Maven -D khác Java -D như thế nào?
+## 9. How Is Maven -D Different from Java -D?
 
-Cả Maven và trình khởi chạy Java đều nhận cú pháp `-D` nhưng ý nghĩa phụ thuộc **chương trình nhận đối số**:
+Both Maven and the Java launcher accept the `-D` syntax, but the meaning depends on **which program receives the argument**:
 
 ~~~text
 mvn -Ddemo.message=Hello package
-    -> User property của lần chạy Maven (POM/plugin)
+    -> User property for the Maven run (POM/plugins)
 
 java -Druntime.mode=dev -cp target/classes org.example.MessageApp
-    -> JVM system property của tiến trình chạy ứng dụng
+    -> JVM system property for the application process
 ~~~
 
-Vì vậy:
+Therefore:
 
-- `mvn -Dfoo=bar package` **không có nghĩa** ứng dụng khi chạy sau build tự động thấy `System.getProperty("foo")` bằng `bar`.
-- Nếu Maven plugin chạy một JVM con để test/chạy app, cần cấu hình **tham số system properties của JVM con** theo plugin đó, thay vì chỉ đoán từ Maven CLI.
-- Các cấu hình JVM **chạy chính Maven** thường đặt ở `MAVEN_OPTS` hoặc `.mvn/jvm.config` theo launcher và phiên bản Maven. Đó là trường hợp khác với user properties `-D` mà Maven CLI nhận.
-- Nếu muốn chuyển giá trị vào artifact ở build time, cần POM/plugin có cơ chế như resource filtering; ví dụ ở mục 7 thể hiện chính xác đường đi đó.
+- `mvn -Dfoo=bar package` **does not mean** the application run after the build will automatically see `System.getProperty("foo")` equal to `bar`.
+- If a Maven plugin spawns a child JVM to run tests or the app, you must configure the **child JVM system properties parameter** for that plugin rather than guessing from the Maven CLI.
+- JVM options **running Maven itself** are usually placed in `MAVEN_OPTS` or `.mvn/jvm.config` depending on launcher and Maven version. That is separate from `-D` user properties passed to the Maven CLI.
+- To bake a value into an artifact at build time, the POM/plugin needs a mechanism like resource filtering; section 7 demonstrates that exact flow.
 
-**Một hệ quả an toàn:** Không đưa token, mật khẩu hay secret dưới dạng `-Dpassword=...` trên dòng lệnh có thể bị ghi lại trong lịch sử shell, CI log hoặc danh sách process. Dùng cơ chế secret và cấu hình an toàn được hệ thống build/CI hỗ trợ.
+**Security consequence:** Never pass tokens, passwords, or secrets as `-Dpassword=...` on the command line where they can be recorded in shell history, CI logs, or process lists. Use secret management mechanisms supported by your build/CI system.
 
-## 10. Giá trị rỗng, ký tự đặc biệt và nhiều lớp escape
+## 10. Empty Values, Special Characters, and Multi-Layer Escaping
 
-| Trường hợp | Ý nghĩa hoặc cách xử lý |
+| Case | Meaning or How to Handle |
 | --- | --- |
-| `-Dflag=true` | Cung cấp rõ chuỗi `true` cho property/plugin kiểu boolean. |
-| `-Dflag=false` | Cung cấp rõ chuỗi `false` khi cần tắt lựa chọn. |
-| `-Dflag` | Dạng viết ngắn; hành vi phụ thuộc parser/plugin, không nên lạm dụng trong tài liệu có yêu cầu chính xác. |
-| `'-Dmsg='` trong Bash/PowerShell | Thử cung cấp giá trị rỗng một cách tường minh; cần xác minh plugin phân biệt rỗng và không có property. |
-| `"-Dmsg="` trong CMD | Quote theo kiểu CMD cho property với phần giá trị rỗng. |
-| Giá trị `a b` | Quote **toàn** `-Dkey=a b` theo quy tắc shell. |
-| Giá trị chứa `&`/`|`/`;` | Quote để shell không hiểu thành toán tử; với file `.cmd` phức tạp cần test. |
-| Giá trị chứa `$` trong Bash/PowerShell | Dấu đơn giúp giữ literal; dấu kép cho phép biến được mở rộng. |
-| Giá trị chứa `%NAME%` trong CMD | Dấu kép **không ngăn** cơ chế mở rộng biến `%NAME%`. |
-| Giá trị chứa JSON/regex/dấu nháy lồng nhau | Cân nhắc file cấu hình, vì việc escape khác nhau giữa shell và launcher. |
+| `-Dflag=true` | Explicitly supplies the string `true` to a boolean property/plugin. |
+| `-Dflag=false` | Explicitly supplies the string `false` when disabling an option. |
+| `-Dflag` | Shorthand form; behavior depends on parser/plugin, avoid overusing in docs requiring precision. |
+| `'-Dmsg='` in Bash/PowerShell | Attempts to pass an explicit empty value; verify whether the plugin distinguishes empty vs. unset. |
+| `"-Dmsg="` in CMD | CMD-style quoting for a property with an empty value. |
+| Value `a b` | Quote the **entire** `-Dkey=a b` according to shell rules. |
+| Value containing `&`/`|`/`;` | Quote so the shell does not treat them as operators; test complex cases with `.cmd` files. |
+| Value containing `$` in Bash/PowerShell | Single quotes preserve literals; double quotes expand variables. |
+| Value containing `%NAME%` in CMD | Double quotes **do not prevent** `%NAME%` variable expansion. |
+| Value containing JSON/regex/nested quotes | Consider a config file, because escaping varies across shells and launchers. |
 
-Lưu ý dấu nháy đơn và kép **không phải ký tự dữ liệu mặc định**: trong nhiều ví dụ chúng chỉ giúp gom đối số. Nếu muốn truyền **chính ký tự quote** vào value, cần escape theo từng shell, và trên Windows còn có thể đi qua lớp parse của `.cmd`.
+Note that single and double quotes are **not literal data characters by default**: in most examples they just group arguments. To pass **actual quote characters** inside a value, escape them per shell rules, and on Windows also account for the `.cmd` parsing layer.
 
-Trong `pom.xml`, biểu thức `${property.name}` được Maven xử lý khi đọc/cấu hình POM hoặc plugin tương ứng; nhưng nếu gõ chính biểu thức đó trong **dòng lệnh Bash/PowerShell**, shell có thể diễn giải nó trước. Không dùng cú pháp từ XML trực tiếp trong terminal rồi mặc định nhận literal.
+In `pom.xml`, expressions like `${property.name}` are evaluated by Maven when reading/configuring the POM or plugins; however, if you type that exact syntax in a **Bash/PowerShell command line**, the shell may interpret it first. Do not paste XML expressions straight into a terminal expecting literal treatment.
 
-## 11. Khi truyền -D trên CI hoặc build script
+## 11. Passing -D in CI or Build Scripts
 
-CI cần biết đang chạy shell nào. Ví dụ GitHub Actions trên runner Ubuntu với Maven Wrapper đã commit:
+CI needs to know which shell it is running. Example GitHub Actions workflow on an Ubuntu runner with a committed Maven Wrapper:
 
 ~~~yaml
 name: Maven CLI properties
@@ -460,9 +460,9 @@ jobs:
         run: ./mvnw -B -ntp '-Dbuild.environment=ci' clean verify
 ~~~
 
-Maven Wrapper giúp CI dùng phiên bản Maven được dự án quy định; Java 17 do `setup-java` cung cấp. Thuộc tính `build.environment` chỉ tác động đến build nếu có plugin/POM sử dụng nó.
+Maven Wrapper ensures CI uses the Maven version specified by the project; Java 17 is provided by `setup-java`. The `build.environment` property affects the build only if a plugin/POM uses it.
 
-Nếu chạy bằng biến môi trường trong Bash:
+If passing via an environment variable in Bash:
 
 ~~~yaml
 - name: Build selected environment
@@ -471,43 +471,43 @@ Nếu chạy bằng biến môi trường trong Bash:
   run: ./mvnw -B -ntp "-Dbuild.environment=$TARGET_ENV" verify
 ~~~
 
-Ở PowerShell Windows runner, biến sẽ có dạng `$env:TARGET_ENV`, còn CMD dùng `%TARGET_ENV%`. Đừng copy nguyên cú pháp Unix sang runner Windows.
+On a Windows PowerShell runner, the variable syntax is `$env:TARGET_ENV`, while CMD uses `%TARGET_ENV%`. Do not copy Unix syntax directly onto a Windows runner.
 
-Nếu nhiều build của một dự án dùng giá trị mặc định giống nhau, có thể khai báo chúng ở `<properties>` hoặc profile POM. `.mvn/maven.config` cũng hỗ trợ cấu hình các Maven CLI options cho dự án, nhưng **không phải script shell**; cú pháp tách option, dấu nháy và cách parse có thể thay đổi theo Maven version. Không đặt chuỗi quote đa tầng vào đó mà chưa thử với đúng phiên bản Maven/Wrapper.
+If multiple builds of a project share the same defaults, declare them in `<properties>` or a POM profile. `.mvn/maven.config` also supports configuring Maven CLI options for a project, but it is **not a shell script**; option splitting, quoting, and parsing behavior can vary across Maven versions. Do not put multi-layered quoted strings there without testing against the exact Maven/Wrapper version.
 
-## 12. Lỗi thường gặp và cách tìm nguyên nhân
+## 12. Common Errors and Troubleshooting
 
-| Hiện tượng | Nguyên nhân khả dĩ | Cách xử lý |
+| Symptom | Possible Cause | How to Fix |
 | --- | --- | --- |
-| `Unknown lifecycle phase "Maven"` | `-Dgreeting=Hello Maven` bị tách tại dấu cách. | Quote trọn đối số rồi chạy lại. |
-| Giá trị nhận chỉ là `Hello` | Shell/launcher đã chia đối số. | Kiểm tra với `help:evaluate` trước khi kiểm tra POM. |
-| Trong Bash, `$USER` biến thành username | Dùng dấu kép nên shell mở rộng biến. | Dùng dấu đơn nếu muốn literal. |
-| Dùng dấu đơn trong CMD nhưng vẫn lỗi | CMD không coi `'...'` là cú pháp quote. | Dùng `"-Dkey=value with spaces"`. |
-| Giá trị có `%USERNAME%` bị đổi trên Windows | CMD mở rộng biến ngay cả trong dấu kép. | Tránh truyền literal phức tạp qua `.cmd`; kiểm tra launcher/shell. |
-| PowerShell 5.1 và 7.x cho kết quả khác nhau | Native argument passing và lớp `.cmd` khác nhau. | Kiểm tra đúng phiên bản, quote trọn đối số, dùng `help:evaluate`. |
-| `-Dfoo=bar` chạy nhưng build không đổi | Plugin không dùng property `foo` hoặc chưa rebuild. | Xem cấu hình plugin/effective POM và output thật. |
-| `System.getProperty("foo")` trong app là `null` | Property được truyền vào Maven, chưa truyền cho JVM app. | Dùng `java -Dfoo=bar` hoặc cấu hình plugin/runtime. |
-| `-DskipTests` không tắt integration test | Surefire và Failsafe dùng các property khác nhau. | Kiểm tra tài liệu đúng phiên bản và property như `skipITs`. |
-| Lệnh nhiều dòng bị cắt | Dùng sai dấu nối dòng của shell. | Bash/Zsh `\`; PowerShell dùng backtick; CMD dùng `^`. |
+| `Unknown lifecycle phase "Maven"` | `-Dgreeting=Hello Maven` was split at the space. | Quote the entire argument and rerun. |
+| Received value is only `Hello` | Shell/launcher split the argument. | Check with `help:evaluate` before checking the POM. |
+| In Bash, `$USER` turns into username | Double quotes let the shell expand the variable. | Use single quotes if you want the literal. |
+| Single quotes in CMD still fail | CMD does not treat `'...'` as quotes. | Use `"-Dkey=value with spaces"`. |
+| Value with `%USERNAME%` changes on Windows | CMD expands variables even inside double quotes. | Avoid passing complex literals via `.cmd`; verify launcher/shell. |
+| PowerShell 5.1 and 7.x give different results | Native argument passing and `.cmd` layer behave differently. | Check exact version, quote the full argument, use `help:evaluate`. |
+| `-Dfoo=bar` runs but build does not change | Plugin does not read `foo` or build was not rerun cleanly. | Check plugin config/effective POM and actual outputs. |
+| `System.getProperty("foo")` in app is `null` | Property was passed to Maven, not the app JVM. | Use `java -Dfoo=bar` or configure plugin/runtime. |
+| `-DskipTests` does not disable integration tests | Surefire and Failsafe use different properties. | Check docs for the exact version and properties like `skipITs`. |
+| Multi-line command gets cut off | Wrong shell line-continuation character. | Bash/Zsh `\`; PowerShell backtick; CMD `^`. |
 
-Cách chẩn đoán: xác nhận đang dùng **Bash, Zsh, PowerShell hay CMD** → kiểm tra lệnh có quote trọn property → dùng `help:evaluate` để xem value → kiểm tra POM/plugin có dùng property → build lại và xem output. Không in giá trị bí mật vào log trong lúc thử.
+Diagnostic workflow: confirm whether you are using **Bash, Zsh, PowerShell, or CMD** → verify the command quotes the entire property → use `help:evaluate` to inspect the value → verify the POM/plugin uses the property → rebuild and check outputs. Never print secret values into logs while testing.
 
-## 13. Câu hỏi tự kiểm tra
+## 13. Self-Check Questions
 
-1. Trong Bash, `mvn -Dtitle=Hello World package` có thể lỗi vì sao?  
-   **Đáp án:** `World` trở thành đối số/phase riêng. Sửa bằng `mvn '-Dtitle=Hello World' package`.
-2. `'-Dtitle=Hello $person'` và `"-Dtitle=Hello $person"` khác gì trong PowerShell?  
-   **Đáp án:** Dấu đơn giữ `$person` literal; dấu kép mở rộng biến. Với `.cmd` có thể còn cần kiểm tra parsing ở lớp Windows.
-3. Trong CMD, dùng `'-Dtitle=Hello World'` có bảo vệ dấu cách không?  
-   **Đáp án:** Không. Dùng `"-Dtitle=Hello World"`.
-4. `mvn -Dtarget.env=qa verify` có tự kích hoạt profile `qa` không?  
-   **Đáp án:** Không. Chỉ kích hoạt nếu POM khai báo activation phù hợp; `-Pqa` là cách chọn profile theo id.
-5. Vì sao `mvn -Druntime.mode=dev package` không bảo đảm `System.getProperty("runtime.mode")` trong app trả về `dev`?  
-   **Đáp án:** Một lệnh đặt Maven user property lúc build, còn system property của JVM ứng dụng cần được truyền ở lúc chạy hoặc qua plugin fork thích hợp.
-6. Tại sao nên dùng Maven Wrapper và lệnh `help:evaluate` trên CI?  
-   **Đáp án:** Wrapper giúp đồng nhất Maven version, còn Help Plugin giúp chẩn đoán xem property đến Maven có đúng sau khi shell xử lý.
+1. In Bash, why can `mvn -Dtitle=Hello World package` fail?  
+   **Answer:** `World` becomes a separate argument/phase. Fix it with `mvn '-Dtitle=Hello World' package`.
+2. How do `'-Dtitle=Hello $person'` and `"-Dtitle=Hello $person"` differ in PowerShell?  
+   **Answer:** Single quotes keep `$person` literal; double quotes expand the variable. With `.cmd` you may also need to verify parsing at the Windows layer.
+3. In CMD, does `'-Dtitle=Hello World'` protect the space?  
+   **Answer:** No. Use `"-Dtitle=Hello World"`.
+4. Does `mvn -Dtarget.env=qa verify` automatically activate profile `qa`?  
+   **Answer:** No. It only activates if the POM defines matching activation; `-Pqa` is how you select a profile by id.
+5. Why doesn't `mvn -Druntime.mode=dev package` guarantee `System.getProperty("runtime.mode")` returns `dev` in the app?  
+   **Answer:** That command sets a Maven user property at build time, whereas an application JVM system property must be passed at runtime or via a suitable forked plugin configuration.
+6. Why use Maven Wrapper and `help:evaluate` in CI?  
+   **Answer:** Wrapper keeps the Maven version consistent, and the Help Plugin diagnoses whether a property arrives at Maven intact after shell parsing.
 
-## 14. Tài liệu tham khảo
+## 14. References
 
 - [Apache Maven — CLI Options Reference](https://maven.apache.org/ref/4-LATEST/compat/maven-embedder/cli.html).
 - [Apache Maven — Introduction to Build Profiles](https://maven.apache.org/guides/introduction/introduction-to-profiles.html).
@@ -519,4 +519,4 @@ Cách chẩn đoán: xác nhận đang dùng **Bash, Zsh, PowerShell hay CMD** �
 - [Microsoft Learn — PowerShell about_Quoting_Rules](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.core/about/about_quoting_rules).
 - [Microsoft Learn — cmd.exe](https://learn.microsoft.com/en-us/windows-server/administration/windows-commands/cmd).
 
-**Ghi nhớ:** `-D` là cơ chế đặt **Maven user property**. Shell quyết định dữ liệu nào đến Maven dưới dạng một đối số; POM/plugin quyết định thuộc tính có tác dụng gì. Dùng đúng dấu nháy của Bash/Zsh, PowerShell hoặc CMD, kiểm chứng value bằng `help:evaluate`, và phân biệt `-D` Maven với system property `-D` của JVM.
+**Key takeaway:** `-D` is the mechanism to set a **Maven user property**. The shell decides what arrives at Maven as a single argument; the POM/plugin decides what effect the property has. Use the right quotes for Bash/Zsh, PowerShell, or CMD, verify values with `help:evaluate`, and distinguish Maven `-D` from JVM `-D` system properties.

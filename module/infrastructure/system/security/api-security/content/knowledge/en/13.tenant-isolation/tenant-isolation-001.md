@@ -1,94 +1,94 @@
-# Tenant ID lấy từ identity và policy đáng tin
+# Tenant ID Derived from Trusted Identity and Policy
 
-## 1. Vì sao nguồn của Tenant ID quan trọng?
+## 1. Why the Source of Tenant ID Matters
 
-Trong ứng dụng multi-tenant, nhiều tổ chức dùng chung một API và có thể dùng chung cơ sở dữ liệu. Mỗi bản ghi, thao tác và tài nguyên cần được gắn với một tenant cụ thể. Nếu request của tenant A có thể khiến server đọc hoặc ghi dữ liệu của tenant B, hệ thống đã vi phạm ranh giới cách ly dữ liệu.
+In a multi-tenant application, multiple organizations share a single API and may share a database. Every record, operation, and resource must be bound to a specific tenant. If a request from tenant A can cause the server to read or write tenant B's data, the system has violated the data isolation boundary.
 
-Một lỗi thường gặp là lấy `tenantId` trực tiếp từ request body, query string hoặc header rồi dùng giá trị đó trong truy vấn:
+A common mistake is taking `tenantId` directly from the request body, query string, or header and using that value in a query:
 
 ```http
 GET /api/invoices?tenantId=tenant-b
-Authorization: Bearer <token-cua-tenant-a>
+Authorization: Bearer <tenant-a-token>
 ```
 
-Nếu server tin `tenantId` mà không kiểm tra danh tính và quyền truy cập, caller có thể thay giá trị để truy cập dữ liệu của tổ chức khác. UUID khó đoán, giao diện chỉ cho chọn tenant của mình hoặc việc dùng HTTPS không ngăn được lỗi này.
+If the server trusts `tenantId` without verifying identity and access permissions, the caller can swap the value to access another organization's data. Unpredictable UUIDs, UI selectors that only display the user's own tenant, or using HTTPS will not prevent this vulnerability.
 
-Nguyên tắc cốt lõi là: **tenant context phải được suy ra từ identity đã xác minh và policy đáng tin ở phía server**. Dữ liệu tenant do client gửi chỉ có thể đóng vai trò lựa chọn ngữ cảnh; nó không tự chứng minh caller có quyền đối với tenant đó.
+The core principle is: **tenant context must be derived from a verified identity and trusted server-side policy**. Tenant data sent by the client can only serve as a context selector; it does not prove that the caller has permission for that tenant.
 
-## 2. Phân biệt identity, tenant selector và tenant context
+## 2. Distinguishing Identity, Tenant Selector, and Tenant Context
 
-Ba khái niệm này cần được tách rõ:
+These three concepts must be clearly separated:
 
-| Khái niệm | Ý nghĩa | Ví dụ | Có thể dùng làm căn cứ phân quyền trực tiếp? |
+| Concept | Meaning | Example | Can be used directly for authorization? |
 |---|---|---|---|
-| Identity | Danh tính principal đã được xác thực. | `user-123`, `service:billing-worker`. | Có, sau khi xác minh credential và thuộc tính cần thiết. |
-| Tenant selector | Giá trị client yêu cầu thao tác trong tenant nào. | Header `X-Tenant-ID`, path `/tenants/{id}` hoặc tenant được chọn trên giao diện. | Không. Phải kiểm tra principal có quyền chọn tenant đó. |
-| Tenant context | Tenant đã được server xác định sau khi kiểm tra membership/delegation và policy. | `tenant-456` gắn với request đã được cấp quyền. | Có, trong phạm vi request và policy tương ứng. |
+| Identity | Identity of the authenticated principal. | `user-123`, `service:billing-worker`. | Yes, after verifying credentials and required attributes. |
+| Tenant selector | Value indicating which tenant the client requests to operate in. | `X-Tenant-ID` header, `/tenants/{id}` path, or tenant selected in the UI. | No. Must verify the principal is allowed to select that tenant. |
+| Tenant context | Tenant determined by the server after checking membership/delegation and policy. | `tenant-456` bound to an authorized request. | Yes, within the scope of the request and corresponding policy. |
 
-Ví dụ, một nhân viên tư vấn có thể làm việc cho nhiều tenant. Người đó chọn tenant hiện hành trong giao diện. Client gửi `X-Tenant-ID` để nói “tôi muốn thao tác trong tenant này”. Server xác thực user, tra membership còn hiệu lực và kiểm tra user được phép thực hiện hành động đang yêu cầu trong tenant đó. Chỉ sau khi các bước này thành công, server mới tạo tenant context đáng tin cho request.
+For example, a consultant may work for multiple tenants. They choose the active tenant in the UI. The client sends `X-Tenant-ID` to say "I want to operate in this tenant." The server authenticates the user, looks up an active membership, and verifies that the user is allowed to perform the requested action in that tenant. Only after these checks succeed does the server create a trusted tenant context for the request.
 
-Nếu user chỉ thuộc một tenant, server có thể lấy tenant từ membership hoặc claim đáng tin đã được xác minh mà không cần selector từ client. Với service-to-service, tenant context có thể đến từ workload identity cùng delegation/authorization context đã được xác thực. Không nên mặc định một service có quyền trên mọi tenant chỉ vì nó là service nội bộ.
+If a user belongs to only one tenant, the server can derive the tenant from membership or a verified trusted claim without needing a client selector. For service-to-service calls, tenant context can come from workload identity along with an authenticated delegation/authorization context. A service should never be assumed to have access to every tenant simply because it is an internal service.
 
-## 3. Nguồn identity và claim đáng tin
+## 3. Trusted Sources of Identity and Claims
 
-Identity có thể được xác minh qua session, OAuth/OIDC access token, mTLS workload certificate hoặc API key. Dù dùng cơ chế nào, tenant ID chỉ đáng tin khi nguồn cấp identity và policy mapping được kiểm soát.
+Identity can be verified via session, OAuth/OIDC access token, mTLS workload certificate, or API key. Regardless of the mechanism used, a tenant ID is only trustworthy when the identity issuer and policy mapping are controlled.
 
-### Nếu dùng JWT/OIDC
+### When Using JWT/OIDC
 
-Trước khi đọc `sub`, `tenant_id`, `roles` hoặc `scope`, resource server cần xác minh tối thiểu:
+Before reading `sub`, `tenant_id`, `roles`, or `scope`, the resource server must verify at minimum:
 
-- Chữ ký bằng key phù hợp với issuer đã cấu hình; không chọn thuật toán hoặc key tùy ý từ dữ liệu không tin cậy trong token.
-- `iss` đúng issuer được tin cậy và `aud` bao gồm API hiện tại.
-- `exp`, `nbf` và các điều kiện thời gian phù hợp; xử lý clock skew theo chính sách.
-- Loại token và claim được dùng đúng ngữ cảnh; không dùng ID token thay access token để gọi API.
-- Principal, client hoặc workload được ánh xạ đúng; tenant claim được issuer có thẩm quyền cấp và có ngữ nghĩa rõ.
+- Signature using a key matching the configured issuer; do not select an arbitrary algorithm or key from untrusted data in the token.
+- `iss` matches a trusted issuer and `aud` includes the current API.
+- `exp`, `nbf`, and appropriate time conditions; handle clock skew according to policy.
+- Token type and claims are used in the right context; do not use an ID token instead of an access token to call APIs.
+- Principal, client, or workload is mapped correctly; the tenant claim is issued by an authoritative issuer and has unambiguous semantics.
 
-Chữ ký hợp lệ chỉ chứng minh token được phát hành bởi issuer và chưa bị thay đổi. Nó không tự chứng minh membership vẫn còn hiệu lực ngay thời điểm request. Nếu user vừa bị xóa khỏi tenant hoặc bị thu hồi quyền, access token cũ có thể vẫn chứa tenant claim cho đến khi hết hạn. Với thao tác nhạy cảm, cần kiểm tra membership/policy hiện tại hoặc dùng cơ chế thu hồi và token lifetime phù hợp.
+A valid signature only proves the token was issued by the issuer and has not been tampered with. It does not prove that membership is still active at the moment of the request. If a user was just removed from a tenant or had permissions revoked, an old access token may still carry the tenant claim until expiration. For sensitive operations, check current membership/policy or use appropriate revocation mechanisms and token lifetimes.
 
-Không tin claim tenant từ một JWT bất kỳ chỉ vì token có định dạng JWT. Cần xác minh token đúng issuer, audience, mục đích và nguồn phát hành claim. Nếu API nhận nhiều loại token từ nhiều issuer, policy phải xác định issuer nào có quyền khẳng định tenant nào.
+Do not trust a tenant claim from an arbitrary JWT simply because it is formatted as a JWT. Verify the token's issuer, audience, purpose, and claim issuer. If the API accepts multiple token types from multiple issuers, policy must specify which issuer is authorized to assert which tenants.
 
-### Nếu dùng session hoặc API key
+### When Using Sessions or API Keys
 
-Với session cookie, server lấy principal từ session đã được xác thực và tra tenant membership từ kho dữ liệu/policy đáng tin. Không lấy tenant từ một cookie phụ do client tự đặt nếu cookie đó không được bảo vệ bằng cơ chế xác thực phù hợp.
+With a session cookie, the server retrieves the principal from the authenticated session and looks up tenant membership from a trusted data/policy store. Do not take the tenant from an auxiliary cookie set by the client if that cookie is not protected by appropriate authentication mechanisms.
 
-Với API key do hệ thống phát hành, record phía server cần liên kết key với chủ sở hữu, tenant, scope, thời hạn và trạng thái. Sau khi xác minh key, server lấy tenant từ record đó. Không cho caller đổi tenant bằng cách sửa header trừ khi key được thiết kế có thể truy cập nhiều tenant và policy xác minh quyền chọn tenant.
+With a system-issued API key, the server-side record must bind the key to its owner, tenant, scopes, expiration, and status. After verifying the key, the server retrieves the tenant from that record. Do not allow the caller to switch tenants by modifying a header unless the key is specifically designed for multi-tenant access and policy verifies tenant selection permissions.
 
-### Nếu dùng mTLS hoặc workload identity
+### When Using mTLS or Workload Identity
 
-Certificate có thể xác định workload như `billing-service` hoặc `report-worker`. Danh tính workload không đồng nghĩa nó được truy cập mọi tenant. Server cần policy xác định service được phép hoạt động trên tenant nào và thao tác nào. Khi service gọi thay mặt user, phải truyền delegation/user context đã xác thực, có audience và scope phù hợp; không chỉ chuyển tiếp một header `X-User-ID` hoặc `X-Tenant-ID` do upstream tùy ý cung cấp.
+Certificates can identify workloads such as `billing-service` or `report-worker`. Workload identity does not imply access to every tenant. The server needs a policy specifying which tenants and operations the service is allowed to access. When a service calls on behalf of a user, it must pass an authenticated delegation/user context with an appropriate audience and scope; do not simply forward an `X-User-ID` or `X-Tenant-ID` header supplied arbitrarily by upstream.
 
-## 4. Quy trình tạo tenant context đáng tin
+## 4. Workflow for Creating a Trusted Tenant Context
 
-Một quy trình điển hình cho mỗi request:
+A typical per-request workflow:
 
-1. Xác thực credential và tạo principal từ nguồn identity tin cậy.
-2. Lấy tenant selector nếu nghiệp vụ cho phép user chọn tenant; nếu không có selector, xác định tenant theo membership hoặc identity policy.
-3. Kiểm tra principal có membership/delegation còn hiệu lực trong tenant đó hay không.
-4. Kiểm tra quyền chức năng và điều kiện liên quan: vai trò, scope, quan hệ với resource, trạng thái tài khoản, hạn mức hoặc yêu cầu phê duyệt.
-5. Tạo tenant context bất biến cho request, chỉ chứa tenant đã được chấp thuận và principal đã xác minh.
-6. Dùng context này cho mọi truy vấn, cache, event, storage và lời gọi dịch vụ downstream.
-7. Kết thúc request thì hủy context; không để tenant của request trước rò sang request sau.
+1. Authenticate credentials and construct the principal from a trusted identity source.
+2. Read the tenant selector if business logic allows the user to choose a tenant; if no selector is present, determine the tenant from membership or identity policy.
+3. Verify whether the principal has an active membership or delegation in that tenant.
+4. Check functional permissions and relevant conditions: roles, scopes, resource relationships, account status, quotas, or approval requirements.
+5. Create an immutable tenant context for the request, containing only the approved tenant and verified principal.
+6. Use this context for all queries, caches, events, storage, and downstream service calls.
+7. Clear the context when the request ends; do not let the previous request's tenant leak into the next request.
 
 ```mermaid
 flowchart TD
-    A[HTTP request] --> B[Xác minh session / token / key / mTLS]
-    B -->|Thất bại| X[401 hoặc từ chối handshake]
-    B -->|Thành công| C[Tạo principal đã xác minh]
-    C --> D[Đọc tenant selector hoặc membership]
-    D --> E[Kiểm tra membership / delegation]
-    E -->|Không hợp lệ| F[403 hoặc 404 theo policy]
-    E -->|Hợp lệ| G[Kiểm tra function và resource policy]
-    G -->|Bị từ chối| F
-    G -->|Cho phép| H[Tạo tenant context tin cậy]
+    A[HTTP request] --> B[Verify session / token / key / mTLS]
+    B -->|Failed| X[401 or reject handshake]
+    B -->|Succeeded| C[Build verified principal]
+    C --> D[Read tenant selector or membership]
+    D --> E[Check membership / delegation]
+    E -->|Invalid| F[403 or 404 per policy]
+    E -->|Valid| G[Check function and resource policy]
+    G -->|Denied| F
+    G -->|Allowed| H[Create trusted tenant context]
     H --> I[Query / cache / event / downstream]
-    I --> J[Hủy context khi request kết thúc]
+    I --> J[Destroy context when request ends]
 ```
 
-Không tạo tenant context chỉ từ middleware đọc header. Middleware phải chạy sau hoặc kết hợp với xác thực, và phải hoàn tất membership/policy check trước khi context được sử dụng.
+Do not construct a tenant context solely from middleware that reads a header. Middleware must run after or together with authentication, and must complete membership/policy checks before the context is used.
 
-## 5. Ví dụ triển khai trong Spring
+## 5. Implementation Example in Spring
 
-Giả sử access token đã được Spring Security xác minh và `Authentication` chứa principal cùng claim được issuer tin cậy cấp. Một service resolve tenant cần xác minh membership trước khi trả tenant context.
+Suppose an access token has been verified by Spring Security and `Authentication` contains the principal along with claims issued by a trusted issuer. A tenant resolver service must verify membership before returning a tenant context.
 
 ```java
 public record TenantContext(
@@ -129,9 +129,9 @@ public class TenantContextResolver {
 }
 ```
 
-Đây là mã minh họa cho luồng user chọn tenant. `requestedTenantId` là selector chưa đáng tin; `existsActiveMembership` phải kiểm tra dữ liệu membership ở server, bao gồm trạng thái còn hiệu lực và các điều kiện cần thiết. Trong ứng dụng thực tế, cần kiểm tra cả permission chức năng và quyền trên resource sau khi có tenant context. Với principal là service account, dùng policy riêng thay vì giả định luôn có user membership.
+This code illustrates the flow where a user selects a tenant. `requestedTenantId` is an untrusted selector; `existsActiveMembership` must verify server-side membership data, including active status and required conditions. In a real application, you must also check functional permissions and resource-level authorization once the tenant context is established. For service account principals, use a dedicated policy rather than assuming user membership always exists.
 
-Một controller có thể nhận tenant selector qua header hoặc path, nhưng chỉ chuyển nó cho resolver:
+A controller may accept a tenant selector via header or path, but must only pass it to the resolver:
 
 ```java
 @GetMapping("/api/invoices")
@@ -147,11 +147,11 @@ public Page<InvoiceDto> listInvoices(
 }
 ```
 
-Không truyền `requestedTenantId` trực tiếp vào repository trước khi resolver xác minh. Nếu API dùng tenant từ claim, resolver vẫn cần xác định claim đã được xác minh và có đủ độ mới theo yêu cầu nghiệp vụ.
+Do not pass `requestedTenantId` directly into a repository before the resolver verifies it. If the API takes the tenant from a claim, the resolver still needs to verify that the claim is trusted and fresh enough for business requirements.
 
-### Tránh tenant context bị rò giữa request
+### Preventing Tenant Context Leakage Across Requests
 
-Nếu ứng dụng dùng `ThreadLocal` để truyền tenant context, phải đặt và xóa trong `try/finally` hoặc filter/interceptor có lifecycle rõ. Thread pool tái sử dụng thread; quên xóa context có thể khiến request tiếp theo chạy với tenant trước.
+If the application uses `ThreadLocal` to propagate tenant context, it must be set and cleared inside a `try/finally` block or a filter/interceptor with a clear lifecycle. Thread pools reuse threads; forgetting to clear the context can cause subsequent requests to run under the previous tenant.
 
 ```java
 try {
@@ -162,15 +162,15 @@ try {
 }
 ```
 
-Với reactive stack, không dùng `ThreadLocal` như cơ chế context mặc định vì request có thể chuyển thread; dùng Reactor Context hoặc cơ chế context được framework hỗ trợ. Với tác vụ bất đồng bộ, truyền tenant context tường minh trong command/event đã được xác thực và kiểm tra, không dựa vào thread-local của request ban đầu.
+With a reactive stack, do not use `ThreadLocal` as the default context mechanism because requests can switch threads; use Reactor Context or a framework-supported context mechanism. For asynchronous tasks, pass the verified and validated tenant context explicitly in the command/event rather than relying on the original request's thread-local state.
 
-## 6. Enforce tenant ở tầng dữ liệu
+## 6. Enforcing Tenant Isolation at the Data Layer
 
-Chỉ lọc tenant trong controller là chưa đủ. Một nhánh code quên điều kiện có thể trả dữ liệu của tenant khác. Tầng truy xuất dữ liệu nên buộc mọi thao tác nằm trong tenant context.
+Filtering by tenant only in the controller is not enough. A code branch that misses the condition can return another tenant's data. The data access layer should require all operations to execute within a tenant context.
 
-### Ràng buộc tenant trong truy vấn
+### Binding Tenant in Queries
 
-Ví dụ repository:
+Example repository:
 
 ```java
 public interface InvoiceRepository extends JpaRepository<Invoice, UUID> {
@@ -180,7 +180,7 @@ public interface InvoiceRepository extends JpaRepository<Invoice, UUID> {
 }
 ```
 
-Service dùng tenant context đã được xác minh:
+The service uses the verified tenant context:
 
 ```java
 public InvoiceDto getInvoice(UUID invoiceId, TenantContext tenant) {
@@ -193,11 +193,11 @@ public InvoiceDto getInvoice(UUID invoiceId, TenantContext tenant) {
 }
 ```
 
-Đưa `tenantId` vào điều kiện truy vấn giúp dữ liệu ngoài tenant không được tải lên rồi mới kiểm tra. Vẫn cần object-level authorization vì nhiều user trong cùng tenant có thể có quyền khác nhau. Không cung cấp repository method tổng quát `findById(id)` cho các luồng request tenant nếu không có lý do và guard rõ ràng.
+Including `tenantId` in the query predicate prevents out-of-tenant data from being loaded before checks occur. Object-level authorization is still required because different users in the same tenant may have different permissions. Do not expose a generic `findById(id)` repository method for tenant request flows unless there is a clear justification and guard.
 
-### Composite key và foreign key
+### Composite Keys and Foreign Keys
 
-Với schema nhiều tenant, có thể dùng khóa ghép để buộc quan hệ dữ liệu cùng tenant:
+For multi-tenant schemas, composite keys can enforce same-tenant data relationships:
 
 ```sql
 CREATE TABLE customer (
@@ -218,11 +218,11 @@ CREATE TABLE invoice (
 );
 ```
 
-Foreign key ghép ngăn invoice của tenant A tham chiếu customer của tenant B. Các bảng con, bảng liên kết và unique constraint cũng cần xét tenant trong khóa nếu tính duy nhất chỉ có ý nghĩa bên trong một tenant. Nếu chỉ đặt `UNIQUE(email)` toàn cục trong khi email chỉ cần duy nhất theo tenant, schema có thể tạo hành vi không mong muốn; ngược lại, bỏ tenant khỏi constraint khi nghiệp vụ yêu cầu duy nhất toàn cục cũng có thể gây lỗi.
+A composite foreign key prevents an invoice in tenant A from referencing a customer in tenant B. Child tables, join tables, and unique constraints must also include the tenant in their keys if uniqueness is only meaningful within a tenant. Placing a global `UNIQUE(email)` constraint when emails only need to be unique per tenant can cause unintended behavior; conversely, omitting tenant from a constraint when business logic requires global uniqueness can also cause bugs.
 
 ### Row-Level Security (RLS)
 
-PostgreSQL RLS có thể thêm lớp cưỡng chế ở database. Ví dụ minh họa:
+PostgreSQL RLS can add an enforcement layer in the database. Illustrative example:
 
 ```sql
 ALTER TABLE invoice ENABLE ROW LEVEL SECURITY;
@@ -238,7 +238,7 @@ WITH CHECK (
 );
 ```
 
-Ứng dụng đặt tenant trong phạm vi transaction:
+The application sets the tenant within the scope of a transaction:
 
 ```sql
 BEGIN;
@@ -247,128 +247,128 @@ SELECT invoice_id, amount FROM invoice;
 COMMIT;
 ```
 
-`USING` giới hạn các dòng được nhìn thấy hoặc bị tác động; `WITH CHECK` kiểm tra dòng mới/cập nhật có thuộc tenant hiện hành không. `SET LOCAL` chỉ tồn tại trong transaction hiện tại, giúp tránh rò tenant setting qua connection pool khi transaction kết thúc. Cần bảo đảm mọi truy vấn tenant đều chạy trong transaction đã thiết lập context.
+`USING` restricts which rows are visible or affected; `WITH CHECK` validates that inserted or updated rows belong to the current tenant. `SET LOCAL` persists only for the current transaction, preventing tenant settings from leaking across the connection pool once the transaction ends. Ensure all tenant queries run inside a transaction where the context has been established.
 
-RLS phải được cấu hình cùng quyền database phù hợp: application role không nên là table owner hoặc có `BYPASSRLS`; kiểm tra `FORCE ROW LEVEL SECURITY` và các policy khác. Custom setting như `app.tenant_id` do chính ứng dụng đặt không phải một ranh giới chống lại ứng dụng đã bị chiếm hoặc SQL injection chạy dưới cùng DB role, vì mã SQL cùng quyền có thể thay setting. RLS là lớp phòng vệ bổ sung, không thay thế xác minh tenant ở application và phòng chống SQL injection.
+RLS must be configured alongside appropriate database privileges: the application role should not be the table owner or have `BYPASSRLS`; verify `FORCE ROW LEVEL SECURITY` and other policies. A custom setting like `app.tenant_id` set by the application itself is not a boundary against a compromised application or SQL injection running under the same DB role, because SQL running with the same privileges can change the setting. RLS is a defense-in-depth layer, not a replacement for application-level tenant verification and SQL injection prevention.
 
-## 7. Tenant isolation ngoài database
+## 7. Tenant Isolation Outside the Database
 
-Tenant context cần đi theo toàn bộ vòng đời dữ liệu. Một truy vấn database đúng tenant vẫn có thể rò dữ liệu qua cache, search index, object storage hoặc event queue.
+Tenant context must follow the entire data lifecycle. A properly tenant-scoped database query can still leak data through caches, search indexes, object storage, or event queues.
 
 ### Cache
 
-Cache key phải chứa tenant ID đã được xác minh:
+Cache keys must include the verified tenant ID:
 
 ```text
 invoice:{tenantId}:{invoiceId}
 tenant:{tenantId}:dashboard:{period}
 ```
 
-Nếu chỉ dùng `invoice:{invoiceId}`, một key trùng hoặc ID có thể bị truy cập từ tenant khác sẽ tạo nguy cơ cache collision/data leak. Cache invalidation cũng phải giới hạn tenant. Không cho client tự đặt cache namespace hoặc cache key làm nguồn phân quyền.
+If you only use `invoice:{invoiceId}`, a colliding key or an ID accessible from another tenant creates a risk of cache collision/data leak. Cache invalidation must also be tenant-scoped. Never allow clients to specify a cache namespace or cache key as an authorization source.
 
-### Search index và analytics
+### Search Indexes and Analytics
 
-- Lưu tenant ID trong document và bắt buộc thêm tenant filter ở mọi truy vấn search.
-- Không dựa vào filter do frontend tự gửi; server thêm filter từ tenant context.
-- Kiểm tra export, aggregation, dashboard và report vì truy vấn tổng hợp có thể vô tình gộp dữ liệu nhiều tenant.
-- Nếu dùng index riêng theo tenant, kiểm tra mapping quyền index/alias và tránh wildcard query mở rộng phạm vi.
+- Store the tenant ID in documents and enforce a tenant filter on every search query.
+- Do not rely on filters sent by the frontend; the server must apply the filter from the tenant context.
+- Check exports, aggregations, dashboards, and reports because aggregate queries can inadvertently combine data across tenants.
+- If using per-tenant indexes, verify index/alias permission mappings and avoid wildcard queries that broaden the scope.
 
-### Object storage và file
+### Object Storage and Files
 
-- Gắn tenant với metadata/object key; chỉ cấp signed URL sau khi server xác minh quyền truy cập file và tenant.
-- Signed URL nên có thời hạn ngắn, method và object cụ thể; không dùng URL có thể truy cập mọi file của bucket.
-- Không ghép object path trực tiếp từ tenant ID do client gửi mà chưa xác minh.
-- Khi xử lý file bất đồng bộ, event phải chứa tenant context đáng tin và worker phải kiểm tra quyền/đích lưu trước khi xử lý.
+- Bind the tenant to metadata/object keys; issue signed URLs only after the server verifies file and tenant access permissions.
+- Signed URLs should have short lifetimes and be scoped to a specific method and object; do not use URLs that allow access to every file in a bucket.
+- Never construct object paths directly from an unverified client-supplied tenant ID.
+- When processing files asynchronously, events must carry a trusted tenant context and workers must check permissions/storage destinations before processing.
 
-### Message queue và event
+### Message Queues and Events
 
-- Gắn tenant ID, actor/service principal, operation ID và schema version vào event theo hợp đồng rõ ràng.
-- Xác minh producer hoặc chữ ký/message identity; không tin tenant ID chỉ vì nó xuất hiện trong payload.
-- Consumer kiểm tra tenant context và quyền của workload trước khi đọc/ghi dữ liệu.
-- Dead-letter queue, retry, replay và event archive cũng phải giữ ranh giới tenant.
-- Không để một consumer có quyền toàn cục xử lý payload tùy ý mà không có kiểm soát theo tenant.
+- Include tenant ID, actor/service principal, operation ID, and schema version in events under an explicit contract.
+- Verify the producer or message signature/identity; do not trust a tenant ID merely because it appears in the payload.
+- Consumers must verify the tenant context and workload permissions before reading/writing data.
+- Dead-letter queues, retries, replays, and event archives must also preserve tenant boundaries.
+- Do not let a consumer with global privileges process arbitrary payloads without per-tenant controls.
 
-### Downstream service và background job
+### Downstream Services and Background Jobs
 
-Khi gọi service khác, truyền tenant context qua token/delegation hoặc metadata được bảo vệ trong kênh tin cậy. Downstream phải xác minh nguồn và policy; không chấp nhận `X-Tenant-ID` từ bất kỳ caller nào. Với scheduled job chạy cho nhiều tenant, lấy danh sách tenant từ nguồn dữ liệu/policy được kiểm soát, xử lý từng tenant trong context riêng và cô lập lỗi giữa các tenant.
+When calling other services, propagate tenant context via tokens/delegation or metadata protected within a trusted channel. Downstream services must verify the source and policy; do not accept `X-Tenant-ID` from arbitrary callers. For scheduled jobs running across multiple tenants, obtain the tenant list from a controlled data/policy source, process each tenant in its own context, and isolate errors between tenants.
 
-## 8. Các mô hình lưu trữ multi-tenant
+## 8. Multi-Tenant Storage Models
 
-Tenant isolation còn phụ thuộc kiến trúc lưu trữ:
+Tenant isolation also depends on the storage architecture:
 
-| Mô hình | Cách tổ chức | Điểm cần bảo vệ |
+| Model | Organization | Points to Protect |
 |---|---|---|
-| Shared database, shared schema | Các tenant dùng chung bảng; mỗi dòng có `tenant_id`. | Query filter, composite constraints, RLS, cache và index. |
-| Shared database, schema per tenant | Mỗi tenant có schema riêng. | Chọn schema từ mapping đáng tin; không nối tên schema từ input chưa xác minh; migration và connection pool. |
-| Database per tenant | Mỗi tenant có database riêng. | Mapping tenant-to-database, secret/connection pool, backup, migration và quyền vận hành. |
+| Shared database, shared schema | Tenants share tables; each row has `tenant_id`. | Query filters, composite constraints, RLS, caches, and indexes. |
+| Shared database, schema per tenant | Each tenant has a dedicated schema. | Select schema from a trusted mapping; never concatenate schema names from unverified input; migrations and connection pools. |
+| Database per tenant | Each tenant has a dedicated database. | Tenant-to-database mapping, secrets/connection pools, backups, migrations, and operational permissions. |
 
-Không có mô hình nào tự động an toàn. Schema/database riêng có thể giảm nguy cơ truy vấn chéo nhưng mapping sai hoặc connection pool dùng nhầm database vẫn gây rò dữ liệu. Shared schema tiết kiệm chi phí nhưng đòi hỏi mọi truy vấn và constraint tuân thủ tenant boundary.
+No model is automatically secure. Dedicated schemas or databases can reduce the risk of cross-tenant queries, but misconfigured mappings or connection pools targeting the wrong database still cause data leaks. Shared schemas reduce costs but require every query and constraint to respect tenant boundaries.
 
-## 9. Những lỗi tenant isolation thường gặp
+## 9. Common Tenant Isolation Anti-Patterns
 
-| Anti-pattern | Rủi ro | Cách phòng tránh |
+| Anti-pattern | Risk | Prevention |
 |---|---|---|
-| Lấy tenant ID từ body/query rồi query ngay | Caller thay tenant để đọc/ghi chéo. | Resolve tenant từ identity và membership/policy; selector chỉ là yêu cầu. |
-| Tin `X-Tenant-ID` do client tự gửi | Header bị giả mạo hoặc sửa. | Xác minh membership/delegation trước khi tạo context. |
-| JWT tenant claim không kiểm tra issuer/audience | Token từ nguồn khác được dùng để giả tenant. | Verify chữ ký, issuer, audience, thời hạn và ngữ nghĩa claim. |
-| Membership đã bị thu hồi nhưng token cũ còn hiệu lực | User tiếp tục truy cập tenant cũ. | Kiểm tra membership hiện tại cho thao tác nhạy cảm; quản lý token lifetime/revocation. |
-| Repository query thiếu tenant predicate | Một nhánh code trả dữ liệu tenant khác. | Repository API có tenant context; DB RLS/constraint làm defense-in-depth. |
-| Cache key không chứa tenant | Cache trả dữ liệu của tenant khác. | Namespace theo tenant đã xác minh. |
-| Search/export thiếu tenant filter | Rò dữ liệu qua báo cáo hoặc tìm kiếm. | Server áp filter bắt buộc và kiểm thử query/aggregation. |
-| Signed URL quá rộng hoặc quá lâu | File bị chia sẻ ngoài tenant. | Cấp URL theo object, method, thời hạn và quyền cụ thể. |
-| Worker tin tenant trong message payload | Producer giả mạo tenant hoặc event replay chéo. | Xác minh producer và policy; consumer enforce tenant. |
-| ThreadLocal không được clear | Request sau nhận nhầm tenant trước. | Dùng lifecycle cleanup; context propagation phù hợp async/reactive. |
-| DB role có quyền bypass RLS | Policy database không được áp dụng. | Dùng role ứng dụng không phải owner/BYPASSRLS; kiểm tra quyền thực tế. |
+| Reading tenant ID from body/query and querying immediately | Caller changes tenant to read/write cross-tenant. | Resolve tenant from identity and membership/policy; selector is only a request. |
+| Trusting client-supplied `X-Tenant-ID` | Header can be spoofed or modified. | Verify membership/delegation before building context. |
+| JWT tenant claim without issuer/audience checks | Token from another source is used to spoof a tenant. | Verify signature, issuer, audience, expiration, and claim semantics. |
+| Membership revoked while old token remains valid | User continues accessing the former tenant. | Check current membership for sensitive actions; manage token lifetime/revocation. |
+| Repository query missing tenant predicate | A code branch returns another tenant's data. | Require tenant context in repository APIs; use DB RLS/constraints as defense-in-depth. |
+| Cache key missing tenant | Cache serves another tenant's data. | Namespace by verified tenant. |
+| Search/export missing tenant filter | Data leakage via reports or search. | Enforce server-side filters and test queries/aggregations. |
+| Overly broad or long-lived signed URL | Files shared outside the tenant. | Issue URLs scoped to specific object, method, lifetime, and permissions. |
+| Worker trusts tenant inside message payload | Producer spoofs tenant or cross-tenant event replay. | Verify producer and policy; consumer enforces tenant. |
+| ThreadLocal not cleared | Next request inherits previous tenant. | Use lifecycle cleanup; proper context propagation for async/reactive flows. |
+| DB role has RLS bypass privileges | Database policy is not enforced. | Use an application role that is not owner/BYPASSRLS; verify effective permissions. |
 
-## 10. Kiểm thử tenant isolation
+## 10. Testing Tenant Isolation
 
-Kiểm thử phải chứng minh tenant A không thể đọc, sửa, xóa, tìm kiếm, export hoặc nhận cache/file/event của tenant B. Dùng ít nhất hai tenant với dữ liệu đánh dấu khác nhau và principal có quyền riêng.
+Tests must prove that tenant A cannot read, modify, delete, search, export, or receive caches/files/events belonging to tenant B. Use at least two tenants with distinct tagged data and principals with separate permissions.
 
-| Ca kiểm thử | Thao tác | Kết quả mong đợi |
+| Test Case | Action | Expected Result |
 |---|---|---|
-| Selector giả mạo | User A gửi `X-Tenant-ID` của B. | Bị từ chối nếu A không có membership/delegation ở B. |
-| Body/query tampering | Thay tenant ID trong body, query hoặc path. | Không đổi tenant context đã được server chấp thuận. |
-| Claim sai issuer/audience | Dùng token ký hợp lệ bởi issuer khác hoặc sai audience. | Token bị từ chối. |
-| Membership bị thu hồi | Thu hồi membership rồi dùng token cũ. | Hành động nhạy cảm bị từ chối theo SLA thu hồi. |
-| Object ID chéo tenant | User A truy cập invoice ID của B. | Không đọc hoặc thay đổi dữ liệu của B. |
-| Write tampering | Gửi create/update với `tenant_id` của B. | Server bỏ qua hoặc từ chối field do client đặt; row chỉ thuộc tenant context A. |
-| Cache collision | Hai tenant yêu cầu cùng logical resource key. | Cache trả đúng dữ liệu riêng cho từng tenant. |
-| Search/export | Tìm kiếm, aggregation hoặc export từ tenant A. | Kết quả chỉ chứa dữ liệu A. |
-| Signed URL | User A yêu cầu URL file của B. | Không cấp URL; URL hợp lệ chỉ truy cập object được phép. |
-| Queue replay | Đưa event tenant B vào consumer xử lý tenant A hoặc giả mạo producer. | Consumer xác minh và từ chối event sai ngữ cảnh. |
-| Connection pool reuse | Request tenant A rồi tenant B trên cùng pool/worker. | Không còn session setting/context của A trong request B. |
-| RLS bypass | Chạy bằng application DB role và thử truy vấn không tenant predicate. | RLS giới hạn dòng; role không bypass policy. |
+| Spoofed selector | User A sends B's `X-Tenant-ID`. | Rejected if A lacks membership/delegation in B. |
+| Body/query tampering | Change tenant ID in body, query, or path. | Does not alter the server-approved tenant context. |
+| Claim with wrong issuer/audience | Use token validly signed by another issuer or wrong audience. | Token is rejected. |
+| Revoked membership | Revoke membership then reuse old token. | Sensitive actions are rejected within the revocation SLA. |
+| Cross-tenant object ID | User A accesses B's invoice ID. | Cannot read or modify B's data. |
+| Write tampering | Send create/update with B's `tenant_id`. | Server ignores or rejects client-supplied field; row belongs only to tenant context A. |
+| Cache collision | Two tenants request the same logical resource key. | Cache returns separate data for each tenant. |
+| Search/export | Search, aggregation, or export from tenant A. | Results contain only A's data. |
+| Signed URL | User A requests URL for B's file. | URL is not issued; valid URLs access only authorized objects. |
+| Queue replay | Inject tenant B event into consumer handling tenant A or spoof producer. | Consumer verifies and rejects out-of-context events. |
+| Connection pool reuse | Request for tenant A followed by tenant B on the same pool/worker. | No leftover session settings/context from A in request B. |
+| RLS bypass | Run with application DB role and attempt query without tenant predicate. | RLS restricts rows; role cannot bypass policy. |
 
-Nên có test tự động cho repository, API integration, cache, search, file service và consumer. Kiểm tra cả response và tác dụng phụ: số dòng thay đổi, event phát ra, file tạo, cache entry và audit event. Không chỉ test status code `403`; cần chứng minh dữ liệu tenant khác không bị đọc hoặc thay đổi.
+Include automated tests for repositories, API integration, cache, search, file services, and consumers. Verify both responses and side effects: affected row counts, emitted events, created files, cache entries, and audit events. Do not test only for a `403` status code; prove that other tenants' data was neither read nor modified.
 
-## 11. Giám sát và xử lý sự cố xuyên tenant
+## 11. Monitoring and Cross-Tenant Incident Response
 
-Audit event nên ghi principal, tenant context đã được chấp thuận, tenant selector nếu khác, nguồn identity, endpoint/action, resource ID ở mức phù hợp, quyết định policy, request/correlation ID và thời điểm. Không ghi token, API key hoặc payload chứa dữ liệu nhạy cảm.
+Audit events should record the principal, approved tenant context, tenant selector if different, identity source, endpoint/action, resource ID at an appropriate granularity, policy decision, request/correlation ID, and timestamp. Do not log tokens, API keys, or payloads containing sensitive data.
 
-Theo dõi:
+Monitor for:
 
-- Request có selector không thuộc membership của principal.
-- Nhiều lần truy cập object ID không thuộc tenant hiện hành.
-- Tỷ lệ `403`/`404` bất thường, truy vấn export lớn hoặc tìm kiếm có phạm vi rộng.
-- Workload/service account truy cập tenant ngoài allowlist.
-- Cache miss/hit, storage access hoặc queue event có tenant context thiếu/sai.
-- Truy vấn database không gắn tenant context hoặc RLS/policy bị vô hiệu hóa.
-- Thay đổi membership, role, tenant mapping và quyền cross-tenant.
+- Requests with a selector outside the principal's memberships.
+- Repeated accesses to object IDs not belonging to the current tenant.
+- Unusual `403`/`404` rates, large export queries, or broad-scope searches.
+- Workloads/service accounts accessing tenants outside an allowlist.
+- Cache hits/misses, storage accesses, or queue events with missing or mismatched tenant context.
+- Database queries without tenant context or disabled RLS/policies.
+- Changes to memberships, roles, tenant mappings, and cross-tenant permissions.
 
-Khi phát hiện rò dữ liệu chéo tenant, cần xác định tenant bị ảnh hưởng, principal, endpoint, khoảng thời gian, loại dữ liệu và các bản sao liên quan như cache, search index, object storage, event archive và log. Thu hồi session/token/key hoặc workload credential có liên quan; chặn đường truy cập lỗi; bảo toàn audit evidence và thực hiện quy trình thông báo theo nghĩa vụ tổ chức.
+When a cross-tenant data leak is detected, identify the affected tenants, principals, endpoints, time window, data types, and related copies such as caches, search indexes, object storage, event archives, and logs. Revoke relevant sessions/tokens/keys or workload credentials; block the vulnerable access path; preserve audit evidence; and execute notification procedures in accordance with organizational obligations.
 
-## 12. Checklist cho mỗi request multi-tenant
+## 12. Checklist for Every Multi-Tenant Request
 
-- [ ] Principal được xác thực từ session/token/key/certificate đã xác minh?
-- [ ] Tenant selector từ client được xem là input chưa tin cậy?
-- [ ] Server kiểm tra membership, delegation và trạng thái tenant hiện tại?
-- [ ] Tenant context được tạo từ identity và policy, bất biến trong request?
-- [ ] Permission chức năng và quyền trên object/property được kiểm tra trong tenant đó?
-- [ ] Mọi query, update, delete và bulk operation đều giới hạn tenant?
-- [ ] Database constraint/RLS được cấu hình đúng và application role không bypass policy?
-- [ ] Cache, search, export, object storage, signed URL và queue event đều mang tenant boundary?
-- [ ] Context được truyền an toàn qua async/reactive/downstream và được cleanup sau request?
-- [ ] Có kiểm thử chéo tenant cho read/write/cache/search/file/queue và connection pool?
-- [ ] Có audit log, cảnh báo và quy trình phản ứng sự cố xuyên tenant?
+- [ ] Is the principal authenticated from a verified session/token/key/certificate?
+- [ ] Is any client-supplied tenant selector treated as untrusted input?
+- [ ] Does the server verify current membership, delegation, and tenant status?
+- [ ] Is the tenant context constructed from identity and policy, and immutable during the request?
+- [ ] Are functional permissions and object/property-level permissions checked within that tenant?
+- [ ] Are all queries, updates, deletes, and bulk operations tenant-scoped?
+- [ ] Are database constraints/RLS configured properly and prevented from being bypassed by the application role?
+- [ ] Do caches, searches, exports, object storage, signed URLs, and queue events enforce tenant boundaries?
+- [ ] Is context safely propagated across async/reactive/downstream calls and cleaned up after the request?
+- [ ] Are there cross-tenant tests covering read/write/cache/search/file/queue and connection pools?
+- [ ] Are audit logging, alerting, and a cross-tenant incident response runbook in place?
 
-Tenant ID chỉ đáng tin khi gắn với identity đã xác minh và policy phía server đã chấp thuận. Một giá trị do client gửi có thể giúp chọn tenant, nhưng phải qua kiểm tra membership hoặc delegation trước khi trở thành tenant context. Khi cùng context được thực thi nhất quán ở API, database, cache, search, storage, queue và downstream service, hệ thống mới duy trì được ranh giới dữ liệu giữa các tổ chức.
+A tenant ID is only trustworthy when bound to a verified identity and approved by server-side policy. A client-supplied value may help select a tenant, but it must pass membership or delegation checks before becoming a tenant context. Only when that same context is consistently enforced across APIs, databases, caches, search, storage, queues, and downstream services can a system maintain data boundaries between organizations.

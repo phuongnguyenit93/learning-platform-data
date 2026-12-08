@@ -1,67 +1,67 @@
-# Mã hóa văn bản, dữ liệu nhị phân và giới hạn kích thước trong Redis
+# Text Encoding, Binary Data, and Size Limits in Redis
 
-## 1. Vì sao chủ đề này quan trọng?
+## 1. Why is this topic important?
 
-Redis là hệ thống dữ liệu khóa–giá trị. Ứng dụng thường lưu tên người dùng, JSON, token, ảnh thu nhỏ, kết quả nén, dữ liệu phiên hoặc thông điệp từ Redis Streams. Những dữ liệu này có cách biểu diễn khác nhau: một số là văn bản UTF-8, một số là **chuỗi byte bất kỳ**. Khi truyền qua mạng, Redis cần biết dữ liệu dài bao nhiêu byte để không nhầm nội dung với phần đánh dấu ranh giới của giao thức.
+Redis is a key-value data system. Applications routinely store usernames, JSON, tokens, thumbnail images, compressed payloads, session data, or messages from Redis Streams. These data types have different representations: some are UTF-8 text, while others are **arbitrary byte sequences**. When transmitting over the network, Redis needs to know how many bytes long the data is so it does not mistake payload content for protocol boundary markers.
 
-Ví dụ, một chuỗi Java chứa `"cà phê"` có 6 ký tự Unicode nhưng cần **8 byte** khi mã hóa UTF-8. Nếu ứng dụng tính độ dài bằng số ký tự thay vì số byte để tạo thông điệp Redis, server có thể đọc sai ranh giới. Ngược lại, một ảnh hay payload nén có thể chứa byte `0x00`, `0xFF` hoặc cả chuỗi byte giống dấu xuống dòng của giao thức. Redis vẫn lưu và trả lại chính xác nếu client sử dụng bộ mã hóa và khung giao thức đúng.
+For example, a Java string containing `"cà phê"` has 6 Unicode characters yet requires **8 bytes** when UTF-8 encoded. If an application computes length using character count instead of byte count to construct a Redis message, the server can read the boundary incorrectly. Conversely, an image or compressed payload may contain `0x00`, `0xFF`, or byte sequences resembling protocol line breaks. Redis still stores and returns them accurately if the client uses proper encoding and protocol framing.
 
-Bài học này thuộc phần **Giao thức và kết nối** trong mô-đun Redis, là nền tảng để thực hành String, Hash, Set, Sorted Set, Streams, thiết kế key, cache, TTL và Java client.
+This lesson belongs to the **Protocols and Connections** section of the Redis module and serves as a foundation for practicing Strings, Hashes, Sets, Sorted Sets, Streams, key design, caching, TTLs, and Java clients.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **ký tự**, **điểm mã Unicode**, **byte**, **encoding** và **serialization**.
-2. Giải thích vì sao RESP phân định dữ liệu bằng **độ dài tính theo byte** và cách Redis hỗ trợ dữ liệu nhị phân.
-3. Dùng UTF-8 nhất quán cho dữ liệu văn bản; hiểu rủi ro khi chuẩn hóa Unicode hoặc chuyển đổi byte thành String.
-4. Dùng Redis client Java để ghi và đọc `byte[]` mà không làm biến đổi dữ liệu.
-5. Kiểm tra giới hạn kích thước, chi phí dữ liệu lớn, bộ đệm mạng và độ trễ trước khi chọn cách lưu.
+1. Distinguish **characters**, **Unicode code points**, **bytes**, **encoding**, and **serialization**.
+2. Explain why RESP delimits data by **byte length** and how Redis supports binary data.
+3. Use UTF-8 consistently for text data; understand the risks of Unicode normalization or converting bytes into Strings.
+4. Use a Java Redis client to write and read `byte[]` without altering the data.
+5. Check size limits, large-data overhead, network buffers, and latency before choosing a storage approach.
 
-## 2. Phân biệt các tầng biểu diễn dữ liệu
+## 2. Distinguishing data representation layers
 
-Ba tầng dễ bị nhầm khi nói “Redis lưu một chuỗi”:
+Three layers easily confused when saying "Redis stores a string":
 
-| Tầng | Ví dụ | Ai quyết định ý nghĩa? |
+| Layer | Example | Who decides the meaning? |
 |---|---|---|
-| Giá trị logic trong ứng dụng | Tên `"cà phê"`, đơn hàng, ảnh PNG, số đếm | Kiểu dữ liệu và nghiệp vụ của ứng dụng |
-| Chuỗi byte | UTF-8 của `"cà phê"` là `63 C3 A0 20 70 68 C3 AA` | Bộ mã hóa văn bản hoặc bộ tuần tự hóa |
-| Khung giao thức RESP | Header độ dài, payload, dấu phân cách `CRLF` | Redis client và Redis server |
+| Logical value in the application | Name `"cà phê"`, order, PNG image, counter | Application data types and business logic |
+| Byte sequence | UTF-8 of `"cà phê"` is `63 C3 A0 20 70 68 C3 AA` | Text encoder or serializer |
+| RESP protocol frame | Length header, payload, `CRLF` delimiters | Redis client and Redis server |
 
-Redis không tự suy luận rằng byte `C3 A0` “là chữ à” hay rằng byte đầu tiên `89` “là ảnh PNG”. Đây là quyết định của ứng dụng khi tạo và giải mã nội dung. Một Redis String có thể chứa UTF-8, dữ liệu nén, JSON được mã hóa thành byte, protobuf, hoặc dữ liệu tùy ý.
+Redis does not infer that bytes `C3 A0` mean "the letter à" or that a leading `89` byte means "a PNG image." That is decided by the application when creating and decoding content. A Redis String can contain UTF-8, compressed data, byte-encoded JSON, protobuf, or arbitrary data.
 
 ~~~mermaid
 flowchart LR
-    A["Giá trị ứng dụng<br/>String / object / byte[]"] --> B["Encoding / serialization"]
-    B --> C["Dãy byte"]
-    C --> D["RESP đóng khung theo byte"]
-    D --> E[("Redis lưu byte")]
-    E --> F["RESP trả byte"]
-    F --> G["Giải mã / deserialize"]
-    G --> H["Giá trị ứng dụng"]
+    A["Application value<br/>String / object / byte[]"] --> B["Encoding / serialization"]
+    B --> C["Byte sequence"]
+    C --> D["RESP framed by bytes"]
+    D --> E[("Redis stores bytes")]
+    E --> F["RESP returns bytes"]
+    F --> G["Decode / deserialize"]
+    G --> H["Application value"]
 ~~~
 
-Có hai nguyên tắc:
+There are two principles:
 
-- **Encoding** biến văn bản thành byte, ví dụ UTF-8. **Decoding** biến byte thành văn bản theo cùng encoding.
-- **Serialization** biến cấu trúc như object, danh sách hoặc bản ghi thành dữ liệu truyền/lưu được, ví dụ JSON UTF-8, MessagePack hoặc Protocol Buffers. Tầng serialization có thể sử dụng encoding văn bản, nhưng không đồng nghĩa với encoding.
+- **Encoding** turns text into bytes, e.g., UTF-8. **Decoding** turns bytes back into text using the same encoding.
+- **Serialization** turns structures such as objects, lists, or records into transmittable/storable data, e.g., UTF-8 JSON, MessagePack, or Protocol Buffers. The serialization layer may use a text encoding, but it is not synonymous with encoding.
 
-Nếu một bên ghi JSON UTF-8 và bên đọc giả định protobuf, cả hai có thể kết nối Redis thành công nhưng dữ liệu vẫn không giải mã được.
+If one side writes UTF-8 JSON and the reader assumes protobuf, both can connect to Redis successfully yet still fail to decode the data.
 
-## 3. RESP xử lý văn bản và nhị phân như thế nào?
+## 3. How does RESP handle text and binary data?
 
-### 3.1. RESP là khung giao thức, không phải mặc định UTF-8
+### 3.1. RESP is a protocol frame, not UTF-8 by default
 
-Redis client thường nói chuyện với Redis qua **REdis Serialization Protocol (RESP)**. RESP2 và RESP3 có các kiểu phản hồi khác nhau; với dữ liệu bulk/blob string, nguyên tắc quan trọng vẫn là **gửi độ dài payload tính bằng byte**.
+Redis clients typically communicate with Redis via **REdis Serialization Protocol (RESP)**. RESP2 and RESP3 have different reply types; for bulk/blob string data, the core rule remains **sending the payload length in bytes**.
 
-Trong RESP2, một bulk string có dạng:
+In RESP2, a bulk string takes the form:
 
 ~~~text
-$<so-byte>\r\n
-<payload-byte>\r\n
+$<byte-count>\r\n
+<payload-bytes>\r\n
 ~~~
 
-Dấu `$`, các chữ số ASCII và `\r\n` là thành phần điều khiển. Số byte trong header cho biết chính xác số byte dữ liệu nằm giữa hai dấu phân cách. Payload **không bị phân tách dựa trên ký tự NUL, dấu phẩy, dấu cách hay xuống dòng**.
+The `$` sign, ASCII digits, and `\r\n` are control elements. The byte count in the header specifies the exact number of data bytes between the two delimiters. The payload **is not split on NUL characters, commas, spaces, or newlines**.
 
-Ví dụ lệnh `SET blob <5 byte nhị phân>` truyền theo khung RESP2 được biểu diễn dưới dạng chú giải:
+For example, the command `SET blob <5 binary bytes>` sent in a RESP2 frame is represented in annotated form as:
 
 ~~~text
 *3\r\n
@@ -70,56 +70,56 @@ $4\r\nblob\r\n
 $5\r\n\x00\xFF\x0A\x0D\x42\r\n
 ~~~
 
-Trong khung trên:
+In the frame above:
 
-- `*3` nghĩa là có ba phần tử của mảng lệnh: `SET`, `blob` và value.
-- `$3` và `$4` khai báo lần lượt 3 byte ASCII của tên lệnh và 4 byte của key `blob`.
-- `$5` cho biết value gồm **5 byte**: `00 FF 0A 0D 42` ở hệ thập lục phân.
-- `\x00` và `\xFF` là cách tài liệu **ký hiệu byte**, không phải các ký tự backslash, `x` và chữ số được truyền nguyên văn.
-- `\r\n` là ký hiệu hai byte `0D 0A` của phần bao ngoài khung. Nếu cặp byte `0D 0A` xuất hiện **bên trong** payload, Redis vẫn đọc đủ 5 byte theo độ dài và không coi chúng là kết thúc payload.
+- `*3` means the command array has three elements: `SET`, `blob`, and the value.
+- `$3` and `$4` declare the 3 ASCII bytes of the command name and 4 bytes of the key `blob`, respectively.
+- `$5` indicates the value consists of **5 bytes**: `00 FF 0A 0D 42` in hexadecimal.
+- `\x00` and `\xFF` are the document's **byte notation**, not literal backslash, `x`, and digit characters sent on the wire.
+- `\r\n` denotes the two bytes `0D 0A` of the outer frame wrapper. If the byte pair `0D 0A` appears **inside** the payload, Redis still reads the exact 5 bytes specified by the length and does not treat them as the end of the payload.
 
-Các dòng trên được ngắt để dễ đọc; một thông điệp thực tế là dòng byte liên tục. Vì vậy việc tự ghép RESP với chiều dài lấy từ `String.length()` rất dễ sai. Thư viện Redis client đáng tin cậy sẽ lo đóng khung và tính byte length.
+The lines above are broken up for readability; an actual message is a continuous stream of bytes. Therefore, assembling RESP manually using lengths from `String.length()` is error-prone. A reliable Redis client library handles framing and byte-length calculation.
 
-### 3.2. Khi độ dài bằng không, khi key không tồn tại
+### 3.2. Zero length vs. nonexistent key
 
-“Giá trị rỗng” và “không có giá trị” khác nhau:
+"Empty value" and "no value" differ:
 
-| Trạng thái | Ví dụ phản hồi kiểu chuỗi trong RESP2 | Ý nghĩa |
+| State | Example string-type reply in RESP2 | Meaning |
 |---|---|---|
-| Giá trị rỗng, dài 0 byte | `$0\r\n\r\n` | Key có thể tồn tại và chứa empty string |
-| Giá trị dài đúng 1 byte `00` | `$1\r\n\x00\r\n` | Một byte NUL, **không phải empty string** |
-| Key không tồn tại khi `GET` | `$-1\r\n` | Null bulk string trong RESP2 |
+| Empty value, 0 bytes long | `$0\r\n\r\n` | Key may exist and contain an empty string |
+| Value of exactly 1 byte `00` | `$1\r\n\x00\r\n` | A single NUL byte, **not an empty string** |
+| Key does not exist on `GET` | `$-1\r\n` | Null bulk string in RESP2 |
 
-Trong RESP3, null có biểu diễn riêng (`_\r\n`), còn blob string vẫn dùng chiều dài byte. Thương lượng `HELLO 3` với Redis và một client hỗ trợ RESP3 không tự chuyển đổi dữ liệu lưu trong key thành văn bản UTF-8. Một ứng dụng phải phân biệt `null`, mảng byte rỗng và mảng byte có giá trị `0x00`.
+In RESP3, null has its own representation (`_\r\n`), while blob strings still use byte length. Negotiating `HELLO 3` with Redis and a RESP3-capable client does not automatically convert data stored in a key into UTF-8 text. An application must distinguish `null`, an empty byte array, and a byte array holding `0x00`.
 
-### 3.3. Những trường cần tuân thủ cú pháp riêng
+### 3.3. Fields that must follow specific syntax
 
-Dù dữ liệu String hỗ trợ byte tùy ý, không có nghĩa **mọi tham số** của mọi lệnh đều nhận byte tùy ý. Tên lệnh dùng token được Redis nhận biết (như `GET`, `SET`), số lượng phần tử, offset, thời gian hết hạn và score của sorted set phải tuân thủ cú pháp tương ứng. Ví dụ:
+Even though String data supports arbitrary bytes, that does not mean **every argument** of every command accepts arbitrary bytes. Command names use tokens recognized by Redis (such as `GET`, `SET`), and element counts, offsets, expiration times, and sorted set scores must obey their respective syntax. For example:
 
-- `SET key <byte[]>`: value có thể là byte bất kỳ.
-- `INCR key`: value phải biểu diễn số nguyên Redis chấp nhận; không thể tăng một PNG.
-- `ZADD leaderboard 12.5 member`: score được diễn giải là số; `member` có thể là dữ liệu nhị phân.
-- `SET key value EX 60`: tham số `60` là số giây, không phải text tùy ý.
+- `SET key <byte[]>`: value can be any bytes.
+- `INCR key`: value must represent a Redis-accepted integer; you cannot increment a PNG.
+- `ZADD leaderboard 12.5 member`: score is parsed as a number; `member` can be binary data.
+- `SET key value EX 60`: the `60` argument is a number of seconds, not arbitrary text.
 
-RESP chỉ đảm bảo **truyền byte nguyên vẹn**. Ý nghĩa và quy tắc hợp lệ của từng tham số được quyết định bởi lệnh Redis.
+RESP only guarantees **intact byte transmission**. The meaning and validation rules of each argument are determined by the Redis command.
 
-## 4. Unicode, UTF-8 và chiều dài dữ liệu
+## 4. Unicode, UTF-8, and data length
 
-### 4.1. Ký tự nhìn thấy không bằng số byte
+### 4.1. Visible characters do not equal byte count
 
-Unicode định nghĩa các điểm mã (code point); UTF-8 là cách mã hóa các điểm mã thành byte. UTF-8 dùng từ 1 đến 4 byte cho mỗi Unicode code point hợp lệ.
+Unicode defines code points; UTF-8 is a way to encode code points into bytes. UTF-8 uses 1 to 4 bytes per valid Unicode code point.
 
-| Nội dung | Số code point | Số byte UTF-8 | Điều cần nhớ |
+| Content | Code points | UTF-8 bytes | What to remember |
 |---|---:|---:|---|
-| `A` | 1 | 1 | ASCII dùng 1 byte |
-| `à` (U+00E0) | 1 | 2 | Ký tự có dấu có thể dùng nhiều byte |
-| `cà phê` (dạng dựng sẵn NFC) | 6 | 8 | 6 code point nhưng 8 byte |
-| `🧭` (U+1F9ED) | 1 | 4 | Trong Java UTF-16, `String.length()` trả 2 |
-| Một byte `0xFF` đứng riêng | Không phải chuỗi UTF-8 hợp lệ | 1 byte dữ liệu thô | Không được tự xem là ký tự |
+| `A` | 1 | 1 | ASCII uses 1 byte |
+| `à` (U+00E0) | 1 | 2 | Accented characters can use multiple bytes |
+| `cà phê` (precomposed NFC form) | 6 | 8 | 6 code points yet 8 bytes |
+| `🧭` (U+1F9ED) | 1 | 4 | In Java UTF-16, `String.length()` returns 2 |
+| Standalone `0xFF` byte | Not a valid UTF-8 string | 1 raw data byte | Must not be assumed to be a character |
 
-Trong Java, `String.length()` trả về số **đơn vị mã UTF-16**, không phải số byte UTF-8, cũng không đảm bảo bằng số ký tự hiển thị. Một ký tự hiển thị có thể kết hợp nhiều code point, chẳng hạn chữ cái cộng dấu tổ hợp hoặc emoji ghép.
+In Java, `String.length()` returns the count of **UTF-16 code units**, not UTF-8 bytes, and is not guaranteed to match visible characters either. A visible character may combine multiple code points, such as a base letter plus combining diacritic or a composite emoji.
 
-Ví dụ:
+Example:
 
 ~~~java
 import java.nio.charset.StandardCharsets;
@@ -135,13 +135,13 @@ System.out.println(compass.codePointCount(0, compass.length())); // 1
 System.out.println(compass.getBytes(StandardCharsets.UTF_8).length); // 4 bytes
 ~~~
 
-Ở tầng Redis, lệnh `STRLEN` trả về **số byte** của String value, không trả về số chữ cái hay số ký tự nhìn thấy. Không lấy kết quả `STRLEN` để tính số ký tự nhập trên giao diện.
+At the Redis layer, `STRLEN` returns the **byte count** of a String value, not the letter count or visible character count. Do not use `STRLEN` output to count characters entered in a UI.
 
-### 4.2. UTF-8 là quy ước ứng dụng, không phải điều Redis tự áp đặt
+### 4.2. UTF-8 is an application convention, not something Redis enforces
 
-Một cách triển khai dễ kiểm soát là dùng **UTF-8 cho mọi trường văn bản**: tên người dùng, nội dung JSON, thông báo, trường String/Hash/Stream có ý nghĩa văn bản. Tất cả producer và consumer cần cùng quy ước encoding.
+A manageable practice is using **UTF-8 for all text fields**: usernames, JSON content, messages, and String/Hash/Stream fields carrying text semantics. All producers and consumers must share the same encoding convention.
 
-Ví dụ minh họa trên terminal được cấu hình UTF-8:
+Illustrative example on a UTF-8 configured terminal:
 
 ~~~bash
 redis-cli -h 127.0.0.1 -p 6379 SET lab:enc:text "cà phê"
@@ -149,46 +149,46 @@ redis-cli -h 127.0.0.1 -p 6379 GET lab:enc:text
 redis-cli -h 127.0.0.1 -p 6379 STRLEN lab:enc:text
 ~~~
 
-Nếu shell và `redis-cli` thực sự gửi chuỗi `cà phê` ở dạng UTF-8 dựng sẵn như trong bảng, `STRLEN` sẽ trả `8`. Kết quả nhìn thấy có thể khác khi locale, terminal hoặc cơ chế nhập liệu sử dụng encoding hay dạng chuẩn hóa khác.
+If the shell and `redis-cli` actually send the string `cà phê` in precomposed UTF-8 form as in the table, `STRLEN` will return `8`. Observed output may differ if the locale, terminal, or input method uses a different encoding or normalization form.
 
-Redis sẽ lưu **đúng byte đã nhận**. Nếu client gửi một chuỗi mã hóa theo bảng mã khác, Redis không tự phát hiện và chuyển nó về UTF-8. Nếu client giải mã bằng encoding không đúng, ứng dụng có thể hiển thị ký tự lỗi (mojibake), ví dụ các dạng tương tự `cÃ  phÃª`.
+Redis stores **the exact bytes received**. If a client sends a string encoded in another charset, Redis does not automatically detect and convert it to UTF-8. If a client decodes using the wrong encoding, the application may display garbled characters (mojibake), such as forms resembling `cÃ  phÃª`.
 
-### 4.3. Chuẩn hóa Unicode ảnh hưởng đến tính bằng nhau của key
+### 4.3. Unicode normalization affects key equality
 
-Hai chuỗi nhìn giống nhau có thể là hai dãy byte khác nhau:
+Two visually identical strings can be two different byte sequences:
 
-- `é` dựng sẵn: U+00E9 → UTF-8 `C3 A9`.
-- `e` + dấu sắc tổ hợp: U+0065 U+0301 → UTF-8 `65 CC 81`.
+- Precomposed `é`: U+00E9 → UTF-8 `C3 A9`.
+- `e` + combining acute accent: U+0065 U+0301 → UTF-8 `65 CC 81`.
 
-Redis so sánh tên key ở mức byte, **không chuẩn hóa Unicode, không gộp hoa/thường và không suy diễn hai cách viết trên là một key**. Nếu producer dùng NFC còn consumer tạo key NFD, `GET` có thể trả null dù người dùng nhìn thấy cùng tên.
+Redis compares key names at the byte level, **does not normalize Unicode, does not fold case, and does not treat these two spellings as the same key**. If a producer uses NFC while a consumer constructs NFD keys, `GET` can return null even though users see the same name.
 
-Khi key được tạo từ văn bản do người dùng nhập:
+When keys are derived from user-entered text:
 
-1. Xác định quy tắc chuẩn hóa cho **cùng một miền nghiệp vụ**, ví dụ NFC.
-2. Áp dụng quy tắc một cách nhất quán trước khi mã hóa sang UTF-8 ở mọi client.
-3. Quy định riêng xem có phân biệt chữ hoa/chữ thường, khoảng trắng đầu/cuối và dấu tiếng Việt không. Chuẩn hóa Unicode **không tự giải quyết** các quy tắc nghiệp vụ này.
-4. Khi đã có dữ liệu, thay đổi quy tắc chuẩn hóa cần kế hoạch di chuyển key, xử lý trùng và tương thích.
+1. Define a normalization rule for the **same business domain**, such as NFC.
+2. Apply the rule consistently before UTF-8 encoding across all clients.
+3. Separately specify rules for case sensitivity, leading/trailing whitespace, and Vietnamese diacritics. Unicode normalization **does not automatically resolve** these business rules.
+4. Once data already exists, changing normalization rules requires a key migration, deduplication, and compatibility plan.
 
-Ví dụ Java chuẩn hóa NFC:
+Java example normalizing to NFC:
 
 ~~~java
 import java.text.Normalizer;
 import java.nio.charset.StandardCharsets;
 
-String userInput = "e\u0301"; // U+0065 và U+0301
+String userInput = "e\u0301"; // U+0065 and U+0301
 String canonical = Normalizer.normalize(userInput, Normalizer.Form.NFC);
 byte[] keyBytes = ("profile:" + canonical).getBytes(StandardCharsets.UTF_8);
 ~~~
 
-Với các hệ thống phân tán, quy tắc canonicalization cần được thống nhất ở mọi dịch vụ, kể cả dịch vụ không viết bằng Java. Nếu dùng Redis Cluster, byte của key còn ảnh hưởng đến cách tính hash slot, nên khác biệt encoding có thể khiến dữ liệu được định tuyến tới slot khác.
+In distributed systems, canonicalization rules must be agreed upon across all services, including non-Java services. When using Redis Cluster, key bytes also affect hash slot calculation, so encoding differences can route data to different slots.
 
-## 5. Redis hỗ trợ nhị phân ở những vị trí nào?
+## 5. Where does Redis support binary data?
 
-### 5.1. Binary-safe key và String value
+### 5.1. Binary-safe keys and String values
 
-**Binary-safe** nghĩa là Redis có thể nhận biết ranh giới dãy byte theo độ dài, lưu và trả lại cả các byte đặc biệt như `00`, `0A`, `0D`, `FF`. Không dùng ký tự kết thúc chuỗi `\0` như một số API C cổ điển để quyết định kết thúc Redis String.
+**Binary-safe** means Redis recognizes byte-sequence boundaries by length, storing and returning even special bytes such as `00`, `0A`, `0D`, and `FF`. It does not rely on a `\0` string terminator like classic C APIs to decide where a Redis String ends.
 
-Redis key cũng binary-safe. Tuy nhiên, việc đặt key chứa NUL hoặc các byte khó hiển thị gây bất tiện khi quan sát bằng `redis-cli`, log, Redis Insight hay công cụ quản trị. Đối với key nghiệp vụ, thường nên chọn tên đọc được, ví dụ:
+Redis keys are also binary-safe. However, placing NUL or hard-to-display bytes inside keys causes inconvenience when inspecting via `redis-cli`, logs, Redis Insight, or admin tools. For business keys, readable names are usually preferable, for example:
 
 ~~~text
 user:42:profile
@@ -197,48 +197,48 @@ cache:product:sku-123
 stream:orders
 ~~~
 
-Prefix, delimiter và định dạng khóa cần ổn định. Tránh nhúng trực tiếp dữ liệu người dùng không kiểm soát vào tên key; có thể dùng ID chuẩn hóa hoặc mã định danh đã được xác minh.
+Prefixes, delimiters, and key formats should stay stable. Avoid embedding unsanitized user input directly into key names; use normalized IDs or validated identifiers instead.
 
-### 5.2. Các cấu trúc dữ liệu khác
+### 5.2. Other data structures
 
-| Cấu trúc Redis | Nơi chứa byte dữ liệu | Điểm cần phân biệt |
+| Redis structure | Where data bytes live | Distinctions to keep in mind |
 |---|---|---|
-| String | Value của key | Có thể là text, JSON đã mã hóa, ảnh nhỏ, protobuf, dữ liệu nén... |
-| Hash | Field name và field value | Các field/value là binary-safe; số field và kích thước tổng vẫn tiêu tốn bộ nhớ |
-| List | Các phần tử list | Mỗi phần tử có thể là một payload nhị phân |
-| Set | Các member | So sánh member dựa trên dữ liệu byte; hai biểu diễn văn bản khác byte là hai member khác nhau |
-| Sorted Set | Member | Member binary-safe; score được Redis diễn giải như số |
-| Streams | Field và value trong mỗi entry | Field/value là byte; entry ID có cú pháp và ngữ nghĩa riêng |
+| String | Key value | Can be text, encoded JSON, small image, protobuf, compressed data, etc. |
+| Hash | Field names and field values | Fields/values are binary-safe; field count and total size still consume memory |
+| List | List elements | Each element can be a binary payload |
+| Set | Members | Member comparison is byte-based; two text representations with different bytes are two distinct members |
+| Sorted Set | Members | Members are binary-safe; scores are interpreted by Redis as numbers |
+| Streams | Fields and values in each entry | Fields/values are bytes; entry IDs have their own syntax and semantics |
 
-Ứng dụng dùng nhiều loại cấu trúc phải nhất quán định dạng từng field. Chẳng hạn, `user:42` trong Hash có thể chứa field `name` mã hóa UTF-8, field `avatar` là binary, field `age` lưu số ở dạng văn bản; không nên dùng một hàm `decodeUtf8` duy nhất cho cả ba.
+Applications using multi-field structures must keep per-field formats consistent. For instance, `user:42` in a Hash might store `name` as UTF-8, `avatar` as binary, and `age` as text-encoded digits; do not apply a single `decodeUtf8` helper to all three.
 
-### 5.3. Redis không tự biết content type
+### 5.3. Redis does not inherently know content types
 
-Redis trả byte nhưng không lưu một metadata chung cho biết value là UTF-8, Base64, gzip hay protobuf. Tùy hệ thống, có thể chọn:
+Redis returns bytes without storing generic metadata indicating whether a value is UTF-8, Base64, gzip, or protobuf. Depending on the system, you can choose:
 
-- Quy ước qua tên key, ví dụ `user:<id>:profile:v2` mang JSON UTF-8.
-- Lưu metadata tại một Hash field hoặc key liên quan, chẳng hạn `format` và `schema_version`.
-- Đặt **magic bytes / version header** trong payload nhị phân để decoder phân biệt định dạng và phiên bản.
+- Key-naming conventions, e.g., `user:<id>:profile:v2` holding UTF-8 JSON.
+- Storing metadata in a Hash field or associated key, such as `format` and `schema_version`.
+- Placing **magic bytes / a version header** inside binary payloads so decoders can identify format and version.
 
-Ví dụ một payload ứng dụng có header khái niệm:
+Example of an application payload with a conceptual header:
 
 ~~~text
-[magic 2 byte][version 1 byte][codec 1 byte][payload bytes...]
+[magic 2 bytes][version 1 byte][codec 1 byte][payload bytes...]
 ~~~
 
-Đây là **định dạng do ứng dụng tự thiết kế**, không phải header của Redis hay RESP. Redis chỉ quan tâm toàn bộ các byte đó là value. Nếu dùng format version, reader phải kiểm tra version trước khi giải mã.
+This is an **application-defined format**, not a Redis or RESP header. Redis only cares about all those bytes as the value. If using format versions, readers must check the version before decoding.
 
-## 6. Làm việc đúng với byte[] trong Java
+## 6. Working properly with byte[] in Java
 
-### 6.1. Hai nhóm API cần phân biệt
+### 6.1. Two API groups to distinguish
 
-Trong Java, Redis client như Jedis hoặc Lettuce thường cung cấp API thao tác với `String` (có codec) và API thao tác với `byte[]` hoặc buffer (nhị phân). Chọn API theo bản chất dữ liệu:
+In Java, Redis clients like Jedis or Lettuce typically expose APIs operating on `String` (with a codec) and APIs operating on `byte[]` or buffers (binary). Choose the API based on data nature:
 
-- Nếu dữ liệu là văn bản: **mã hóa UTF-8 một cách có chủ ý** và thống nhất codec giữa các client.
-- Nếu dữ liệu là nhị phân: giữ dưới dạng `byte[]`/buffer từ đầu đến cuối, **không ép qua `new String(bytes)`**.
-- Nếu dữ liệu là object: chọn một serializer có cấu trúc, schema và phiên bản; không phụ thuộc vào `toString()` để lưu object.
+- If data is text: **encode as UTF-8 deliberately** and standardize codecs across clients.
+- If data is binary: keep it as `byte[]`/buffers end-to-end; **do not pass it through `new String(bytes)`**.
+- If data is an object: choose a structured, versioned, schema-backed serializer; do not rely on `toString()` to persist objects.
 
-Ví dụ dưới đây dùng API nhị phân của **Jedis**, giả sử Redis thử nghiệm chạy ở `127.0.0.1:6379` và không yêu cầu xác thực. Có thể điều chỉnh kết nối theo môi trường.
+The example below uses **Jedis**'s binary API, assuming a test Redis runs at `127.0.0.1:6379` with no authentication required. Adjust connection settings to fit your environment.
 
 ~~~java
 import java.nio.charset.StandardCharsets;
@@ -253,7 +253,7 @@ public class RedisBinaryRoundTrip {
         };
 
         try (Jedis jedis = new Jedis("127.0.0.1", 6379)) {
-            jedis.set(key, original);       // Ghi đúng 5 byte payload.
+            jedis.set(key, original);       // Write the exact 5-byte payload.
             byte[] restored = jedis.get(key);
 
             if (!Arrays.equals(original, restored)) {
@@ -262,15 +262,15 @@ public class RedisBinaryRoundTrip {
 
             System.out.println("Equal bytes: " + Arrays.equals(original, restored));
             System.out.println("Length: " + restored.length); // 5
-            jedis.del(key);                  // Dọn key thực hành.
+            jedis.del(key);                  // Clean up practice key.
         }
     }
 }
 ~~~
 
-Ví dụ có byte `0xFF`, vốn không phải một byte UTF-8 hợp lệ khi đứng riêng. Việc `Arrays.equals` trả true chứng minh đường ghi/đọc **của ví dụ này** bảo toàn chuỗi byte. Nếu cố tình biến `original` thành `String` bằng một decoder UTF-8 có chế độ thay ký tự lỗi, rồi mã hóa trở lại, byte `0xFF` có thể trở thành dãy byte của ký tự thay thế `U+FFFD`. Khi đó dữ liệu đã bị biến đổi.
+The example includes `0xFF`, which is not a valid standalone UTF-8 byte. `Arrays.equals` returning true demonstrates that the write/read path **in this example** preserves the byte sequence. If you forcibly turn `original` into a `String` via a UTF-8 decoder in character-replacement mode and then encode it back, `0xFF` can become the byte sequence for replacement character `U+FFFD`. At that point the data has been corrupted.
 
-### 6.2. Mã hóa văn bản có chủ đích
+### 6.2. Intentional text encoding
 
 ~~~java
 import java.nio.charset.StandardCharsets;
@@ -289,30 +289,30 @@ public class RedisTextRoundTrip {
             String decoded = new String(restored, StandardCharsets.UTF_8);
 
             System.out.println(decoded);         // cà phê
-            System.out.println(payload.length);  // 8 byte với dạng NFC
+            System.out.println(payload.length);  // 8 bytes in NFC form
             jedis.del(key);
         }
     }
 }
 ~~~
 
-Ở hệ thống có dữ liệu không tin cậy, `new String(bytes, UTF_8)` có thể thay chuỗi byte lỗi bằng ký tự `�` tùy cách giải mã. Khi bắt buộc từ chối payload UTF-8 không hợp lệ, sử dụng `CharsetDecoder` với `CodingErrorAction.REPORT` thay vì im lặng thay thế; đồng thời giới hạn kích thước trước khi giải mã để tránh tiêu tốn bộ nhớ.
+In systems handling untrusted data, `new String(bytes, UTF_8)` may replace invalid byte sequences with `` depending on decoding behavior. When invalid UTF-8 payloads must be rejected, use `CharsetDecoder` with `CodingErrorAction.REPORT` instead of silent replacement; also bound size before decoding to avoid excessive memory allocation.
 
-### 6.3. Redis connection không quyết định codec của ứng dụng
+### 6.3. A Redis connection does not dictate application codecs
 
-RESP sẽ bảo toàn byte, nhưng **client codec có thể thay đổi cách ứng dụng nhìn dữ liệu**. Ví dụ client A ghi key bằng serializer JSON, client B đọc cùng key với serializer Java object hoặc codec UTF-8: TCP và Redis đều đúng, lỗi nằm ở thỏa thuận dữ liệu của hai bên.
+RESP preserves bytes, yet **client codecs can change how an application views the data**. For instance, client A writes a key with a JSON serializer while client B reads the same key with a Java object serializer or UTF-8 codec: TCP and Redis both did their job, and the bug lies in the two sides' data agreement.
 
-Khi dùng Spring Data Redis, kiểm tra serializer đã gán cho key, value, hash key và hash value; các serializer này có thể khác nhau. Khi dùng Lettuce, kiểm tra `RedisCodec` đang áp dụng. Khi dùng Jedis, chọn đúng overload `String` hoặc `byte[]`. Đừng mặc định mọi thư viện Java, mọi version hoặc mọi cấu hình dùng cùng charset/serializer.
+When using Spring Data Redis, inspect the serializers assigned to keys, values, hash keys, and hash values; these serializers can differ. When using Lettuce, check the active `RedisCodec`. When using Jedis, pick the right `String` or `byte[]` overload. Never assume all Java libraries, versions, or configurations default to the same charset/serializer.
 
-## 7. Giới hạn kích thước: byte nào bị giới hạn?
+## 7. Size limits: which bytes are capped?
 
-### 7.1. Mốc giới hạn của Redis String và key
+### 7.1. Limits for Redis Strings and keys
 
-Với Redis thông dụng, tài liệu và cấu hình mặc định thường nêu giới hạn **512 MiB (536.870.912 byte)** cho một String value và giới hạn kích thước key ở mức tương ứng. Redis không cho phép payload đơn lẻ tăng vô hạn chỉ vì máy còn RAM. Những giới hạn thực tế còn phụ thuộc phiên bản và cấu hình đang chạy.
+For standard Redis, documentation and default configuration commonly state a **512 MiB (536,870,912 bytes)** limit for a String value and a matching limit for key size. Redis does not allow a single payload to grow unboundedly merely because the host has RAM remaining. Actual limits also depend on the running version and configuration.
 
-Ở tầng RESP, Redis có tham số `proto-max-bulk-len` dùng để kiểm soát kích thước tối đa của **một bulk request argument**; giá trị mặc định thông dụng là `512mb`. Tùy phiên bản, các giới hạn khác ở tầng loại dữ liệu hoặc bộ đệm cũng có thể áp dụng. Không suy từ việc thay một cấu hình giao thức rằng một Redis String sẽ tự động hỗ trợ mọi kích thước lớn hơn.
+At the RESP layer, Redis has the `proto-max-bulk-len` parameter to cap the maximum size of **a single bulk request argument**; the common default is `512mb`. Depending on version, other limits at the data-type or buffer layer may also apply. Do not assume that raising a single protocol setting automatically makes a Redis String support arbitrarily larger sizes.
 
-Khi có quyền phù hợp, kiểm tra cấu hình thực tế:
+When permitted, inspect the actual configuration:
 
 ~~~bash
 redis-cli -h 127.0.0.1 -p 6379 CONFIG GET proto-max-bulk-len
@@ -320,91 +320,91 @@ redis-cli -h 127.0.0.1 -p 6379 CONFIG GET maxmemory
 redis-cli -h 127.0.0.1 -p 6379 INFO memory
 ~~~
 
-Không phải tài khoản nào cũng có quyền `CONFIG GET`. Giá trị giới hạn do cấu hình công bố là dữ kiện để vận hành, **không phải chỉ tiêu thiết kế cho kích thước value**. Hệ thống cache hay queue thường nên giới hạn payload thấp hơn nhiều so với trần kỹ thuật, dựa trên độ trễ, thông lượng và khả năng khôi phục.
+Not every account has `CONFIG GET` permission. Published configuration limits are operational boundaries, **not design targets for value sizes**. Cache or queue systems should generally cap payloads far below the technical ceiling, based on latency, throughput, and recovery capability.
 
-### 7.2. Phân biệt giới hạn giá trị và giới hạn tài nguyên
+### 7.2. Distinguishing value limits from resource limits
 
-| Loại giới hạn | Tác động | Kiểm tra / biện pháp |
+| Limit type | Impact | Verification / mitigation |
 |---|---|---|
-| Kích thước một String hoặc một key | Một value/key không thể dài vô hạn | Xem tài liệu phiên bản, đo byte trước khi ghi |
-| `proto-max-bulk-len` | Giới hạn kích thước một bulk argument qua giao thức | Xem cấu hình; không tự ý nâng trần |
-| Bộ đệm truy vấn của client kết nối | Request quá lớn hoặc dồn dập có thể tiêu tốn RAM và chạm giới hạn buffer | Theo dõi client/query buffer, kiểm soát kích thước yêu cầu |
-| Output buffer của kết nối | Trả phản hồi lớn hoặc client đọc chậm có thể làm tăng bộ nhớ, ngắt client theo chính sách | Giới hạn kết quả mỗi request, kiểm tra output buffer |
-| `maxmemory` và eviction policy | Áp lực bộ nhớ toàn server; write có thể bị từ chối hoặc key bị eviction tùy chính sách | Quan sát `INFO memory`, policy và tỉ lệ eviction |
-| Dung lượng mạng/CPU | Value lớn tăng chi phí serialize, copy, truyền, mã hóa/giải mã | Theo dõi p95/p99, throughput, bandwidth và CPU |
-| RDB/AOF/replication | Đối tượng lớn có thể làm tăng lưu bền và lưu lượng đồng bộ | Kiểm tra thời gian snapshot, AOF, replication lag |
+| Size of one String or key | A value/key cannot be infinitely long | Check version docs, measure bytes before writing |
+| `proto-max-bulk-len` | Caps size of one bulk argument over the protocol | Inspect setting; do not raise the ceiling arbitrarily |
+| Connected client query buffer | Oversized or bursty requests consume RAM and hit buffer limits | Monitor client/query buffers, bound request sizes |
+| Connection output buffer | Returning huge replies or slow-reading clients builds up memory and triggers disconnection | Bound results per request, monitor output buffers |
+| `maxmemory` and eviction policy | Server-wide memory pressure; writes may be rejected or keys evicted depending on policy | Watch `INFO memory`, policy, and eviction rate |
+| Network/CPU capacity | Large values increase serialization, copying, transmission, and encryption/decryption cost | Monitor p95/p99, throughput, bandwidth, and CPU |
+| RDB/AOF/replication | Large objects can increase persistence work and replication traffic | Check snapshot time, AOF, and replication lag |
 
-**`512 MiB` không phải tổng dung lượng tối đa của Redis**, cũng không nghĩa mỗi lệnh luôn nên gửi payload gần 512 MiB. Nhiều cấu trúc như Hash, List, Set, Sorted Set và Streams có thể chứa rất nhiều phần tử; chi phí tổng phụ thuộc số lượng phần tử, kích thước từng phần tử và cách Redis biểu diễn chúng trong bộ nhớ.
+**`512 MiB` is not Redis's total capacity**, nor does it mean commands should routinely send payloads anywhere near 512 MiB. Structures such as Hashes, Lists, Sets, Sorted Sets, and Streams can hold many elements; total cost depends on element count, element sizes, and how Redis represents them in memory.
 
-### 7.3. Đo kích thước byte trước khi ghi
+### 7.3. Measuring byte size before writing
 
-Với Redis String:
+For a Redis String:
 
 ~~~bash
 redis-cli -h 127.0.0.1 -p 6379 STRLEN lab:enc:text
 redis-cli -h 127.0.0.1 -p 6379 MEMORY USAGE lab:enc:text
 ~~~
 
-- `STRLEN`: độ dài **logic của String value bằng byte**. Giá trị rỗng có độ dài 0.
-- `MEMORY USAGE`: lượng bộ nhớ ước tính mà key và dữ liệu liên quan sử dụng theo cách Redis cấp phát và biểu diễn; có thêm overhead nên không bằng `STRLEN`.
-- `HSTRLEN hash field`: kích thước **byte** của value của một field trong Hash, khi muốn đo một field.
-- `GET`: nếu value rất lớn, chính việc lấy toàn bộ để “kiểm tra” cũng gây tải và ảnh hưởng tới kết nối khác.
+- `STRLEN`: **logical length of a String value in bytes**. An empty value has length 0.
+- `MEMORY USAGE`: estimated memory consumed by the key and associated data as allocated and represented by Redis; includes overhead so it does not equal `STRLEN`.
+- `HSTRLEN hash field`: **byte** size of a Hash field's value, when measuring a single field.
+- `GET`: if a value is huge, fetching the entire value just to "check" it creates load and affects other connections.
 
-Với dữ liệu lớn, đo kích thước tại **producer** trước khi ghi và ghi số byte dự kiến vào metric; không liên tục dùng `GET` rồi đếm tại client chỉ để kiểm tra kích thước.
+For large data, measure size at the **producer** before writing and emit expected byte sizes to metrics; do not repeatedly run `GET` and count on the client just to inspect sizes.
 
-### 7.4. Base64, JSON và nén ảnh hưởng kích thước ra sao?
+### 7.4. How do Base64, JSON, and compression affect size?
 
-| Cách biểu diễn | Ưu điểm | Chi phí và giới hạn |
+| Representation | Advantages | Costs and limits |
 |---|---|---|
-| Byte thô | Không tăng kích thước chỉ vì mã hóa dạng văn bản | Công cụ text khó hiển thị, phải dùng binary-safe API |
-| UTF-8 | Gọn cho text và JSON, hỗ trợ đa ngôn ngữ | Độ dài byte khác số ký tự, cần codec đồng nhất |
-| Base64 | Đưa byte bất kỳ thành ký tự ASCII, tiện cho hệ thống bắt buộc chỉ có text | Dữ liệu tăng gần 33% trước các lớp bao ngoài; cần giải mã khi đọc |
-| JSON UTF-8 | Dễ quan sát và tương tác nhiều ngôn ngữ | Field name, escape và cấu trúc làm tăng kích thước; JSON không nhúng binary thô trực tiếp |
-| Nén như gzip/zstd | Có thể giảm kích thước với dữ liệu phù hợp | Tốn CPU; byte đầu ra là binary; dữ liệu đã nén/ảnh có thể không giảm đáng kể |
+| Raw bytes | No size expansion from text encoding | Text tools struggle to render; requires binary-safe APIs |
+| UTF-8 | Compact for text and JSON, supports multiple languages | Byte length differs from character count; requires matching codecs |
+| Base64 | Turns any bytes into ASCII characters, handy for text-only pipelines | Expands data by roughly 33% before outer wrappers; requires decoding on read |
+| UTF-8 JSON | Easy to inspect and interoperable across languages | Field names, escaping, and structure add overhead; JSON cannot embed raw binary directly |
+| Compression like gzip/zstd | Can shrink suitable payloads | Costs CPU; output bytes are binary; already-compressed data/images may not shrink meaningfully |
 
-Base64 mã hóa `n` byte thành `4 × ceil(n/3)` ký tự ASCII (chưa kể xuống dòng nếu định dạng có chèn thêm). Ví dụ 3 byte thành 4 ký tự; 12 MiB thành khoảng 16 MiB trước khi đưa vào JSON hay giao thức khác. Base64 **không phải mã hóa bảo mật**.
+Base64 encodes `n` bytes into `4 × ceil(n/3)` ASCII characters (excluding line breaks if added by a formatter). For example, 3 bytes become 4 characters; 12 MiB becomes about 16 MiB before wrapping inside JSON or another protocol. Base64 **is not security encryption**.
 
-Nén hoặc giải nén payload lớn cần giới hạn kích thước **sau giải nén** và xác thực định dạng để tránh cấp phát bộ nhớ quá mức. Với các payload nhạy cảm, TLS bảo vệ đường truyền; tính bảo mật của dữ liệu lưu trong Redis cần được thiết kế theo chính sách truy cập, khóa mã hóa và hạ tầng, không dựa vào Base64.
+Compressing or decompressing large payloads requires bounding **decompressed** size and validating formats to prevent excessive memory allocation. For sensitive payloads, TLS protects data in transit; security of data stored in Redis must be designed around access policies, encryption keys, and infrastructure, not Base64.
 
-## 8. Hậu quả hiệu năng của value và phản hồi lớn
+## 8. Performance consequences of large values and replies
 
-Redis xử lý nhiều lệnh qua đường thực thi tuần tự được tối ưu. Một key hoặc value lớn không nhất thiết khiến mọi thao tác chậm, nhưng những lệnh phải thao tác hoặc trả **toàn bộ** dữ liệu có thể tăng đáng kể độ trễ của các kết nối khác. Ví dụ:
+Redis executes many commands along an optimized sequential execution path. One large key or value does not necessarily slow down every operation, yet commands that process or return **large volumes of data** can significantly raise latency for other connections. For example:
 
-- `GET` một payload vài chục MiB khiến client phải nhận, cấp phát và giải mã nhiều byte; chi phí truyền phản hồi có thể lớn.
-- `HGETALL` trên Hash có rất nhiều field, `SMEMBERS` trên Set lớn, hoặc `LRANGE key 0 -1` trên List dài tạo phản hồi lớn.
-- `MGET` hàng trăm key có value lớn dễ làm tăng tổng kích thước response.
-- Pipeline quá lớn làm giảm round trip nhưng có thể dồn nhiều yêu cầu/phản hồi và tạo áp lực bộ đệm.
-- Redis Streams có thể được đọc theo đợt; thiết kế `XREAD`/`XREADGROUP` với giới hạn `COUNT` phù hợp để kiểm soát lượng dữ liệu trên mỗi lần đọc.
+- `GET`ting a payload of tens of MiB forces the client to receive, allocate, and decode many bytes; reply transmission cost can be high.
+- `HGETALL` on a Hash with very many fields, `SMEMBERS` on a large Set, or `LRANGE key 0 -1` on a long List produces huge replies.
+- `MGET` across hundreds of keys holding large values easily inflates total response size.
+- Overly large pipelines cut round trips yet can pile up requests/replies and create buffer pressure.
+- Redis Streams can be read in batches; design `XREAD`/`XREADGROUP` with suitable `COUNT` limits to bound data per read.
 
-Do vậy, **binary-safe không đồng nghĩa miễn phí về hiệu năng**. Cần giới hạn kích thước key/value phù hợp nghiệp vụ, giới hạn số phần tử trong truy vấn, chia trang/đợt, xác định TTL và cân nhắc đưa tệp lớn vào object storage rồi chỉ lưu metadata hoặc đường dẫn tham chiếu trong Redis.
+Thus, **binary-safe does not mean performance-free**. Bound key/value sizes to match business needs, cap element counts in queries, paginate/batch, set TTLs, and consider placing large files in object storage while storing only metadata or reference paths in Redis.
 
-Một giá trị 50 MiB có thể cần thêm bản sao ở client khi serialize, thêm byte trong buffer mạng và byte trong các thành phần replication/persistence. Chi phí bộ nhớ và I/O thực tế vượt quá phép đo kích thước payload.
+A 50 MiB value may require extra copies on the client during serialization, extra bytes in network buffers, and bytes in replication/persistence components. Actual memory and I/O costs exceed the measured payload size alone.
 
-## 9. Xử lý lỗi và chẩn đoán dữ liệu sai
+## 9. Error handling and diagnosing corrupted data
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách kiểm tra |
+| Symptom | Common cause | How to inspect |
 |---|---|---|
-| Chữ có dấu hiện thành `cÃ  phÃª` hoặc `�` | Producer/consumer dùng codec khác, hoặc byte UTF-8 bị giải mã sai | Ghi lại encoding được chọn, so sánh byte hex trước ghi và sau đọc |
-| `GET` trả null dù key “trông giống” | Tên key khác byte, chuẩn hóa Unicode khác, sai key prefix, database hoặc instance | So sánh byte key ở cả hai phía, xác nhận host/port/database |
-| Binary có `0x00` bị cắt ngắn | Một lớp ứng dụng hoặc FFI xử lý dữ liệu như C string kết thúc NUL | Kiểm tra length và byte[] tại ranh giới API |
-| Binary có byte thay đổi sau khi đọc | Bị biến đổi qua `String` và decoder không phù hợp | Dùng binary API và `Arrays.equals` với payload gốc |
-| `STRLEN` khác số ký tự nhìn thấy | UTF-8 sử dụng nhiều byte hoặc có ký tự tổ hợp | Đếm số byte UTF-8, code point và đơn vị UTF-16 riêng |
-| `ERR Protocol error` khi tự viết client | Độ dài bulk argument hoặc vị trí `CRLF` sai | Kiểm tra frame RESP **theo byte**, đặc biệt dữ liệu Unicode |
-| Client lỗi khi value quá lớn | Vượt giới hạn giao thức/server, timeout, bộ nhớ hoặc output buffer | Kiểm tra byte length, cấu hình và log server/client |
-| Redis ghi không thành công khi thiếu bộ nhớ | Chạm chính sách `maxmemory` / tình trạng OOM | Xem `INFO memory`, eviction policy và mức tiêu thụ |
+| Accented letters display as `cÃ  phÃª` or `` | Producer/consumer use different codecs, or UTF-8 bytes were decoded wrongly | Log chosen encoding; compare hex bytes before write and after read |
+| `GET` returns null though key "looks identical" | Key names differ in bytes, Unicode normalization differs, wrong key prefix, database, or instance | Compare key bytes on both sides; verify host/port/database |
+| Binary containing `0x00` gets truncated | An application layer or FFI treats data as NUL-terminated C strings | Check length and `byte[]` at API boundaries |
+| Binary bytes change after reading | Passed through `String` and an inappropriate decoder | Use binary API and `Arrays.equals` against original payload |
+| `STRLEN` differs from visible character count | UTF-8 uses multi-byte sequences or combining characters | Count UTF-8 bytes, code points, and UTF-16 units separately |
+| `ERR Protocol error` when writing a custom client | Wrong bulk argument length or `CRLF` offset | Inspect RESP frames **by byte**, especially for Unicode data |
+| Client errors on oversized values | Exceeded protocol/server limits, timeout, memory, or output buffer | Check byte length, configuration, and server/client logs |
+| Redis write fails under memory shortage | Hit `maxmemory` policy / OOM state | Check `INFO memory`, eviction policy, and consumption |
 
-Lưu ý khi dùng `redis-cli`: các chế độ in kết quả có thể thêm dấu nháy/escape cho dễ xem hoặc in trực tiếp byte; `redis-cli --raw` có thể ghi byte điều khiển và byte không hợp lệ theo encoding của terminal. Không dùng terminal làm công cụ xác minh dữ liệu nhị phân bất kỳ. Để kiểm tra chính xác, dùng client API trả `byte[]` và so sánh ở mức byte, hoặc sử dụng công cụ hex dump trong môi trường thực hành được kiểm soát.
+Note on `redis-cli`: display modes may add quotes/escapes for readability or emit raw bytes; `redis-cli --raw` may output control bytes and invalid sequences per terminal encoding. Do not use a terminal to verify arbitrary binary data. To inspect accurately, use a client API returning `byte[]` and compare byte-for-byte, or use a hex dump tool in a controlled practice environment.
 
-Không in toàn bộ secret, token, session ID hoặc payload dữ liệu cá nhân ra log chỉ để gỡ lỗi encoding. Ghi kích thước, định dạng, version và hash kiểm tra khi phù hợp sẽ an toàn hơn.
+Do not print entire secrets, tokens, session IDs, or personal data payloads to logs just to debug encoding. Logging size, format, version, and checksums where appropriate is much safer.
 
-## 10. Bài thực hành từng bước
+## 10. Step-by-step hands-on exercises
 
-### Bài 1 — Quan sát số ký tự so với số byte
+### Exercise 1 — Observing character count vs. byte count
 
-1. Trên terminal có hỗ trợ UTF-8, dùng `redis-cli` ghi `cà phê` vào key riêng.
-2. Dùng `GET` để xem nội dung, `STRLEN` để xem kích thước byte.
-3. Trong Java, so sánh `String.length()`, `codePointCount(...)` và `getBytes(UTF_8).length` của cùng chuỗi.
-4. Giải thích vì sao `STRLEN` không trả về 6 trong ví dụ NFC.
+1. On a UTF-8 capable terminal, use `redis-cli` to write `cà phê` to a dedicated key.
+2. Use `GET` to view content and `STRLEN` to check byte size.
+3. In Java, compare `String.length()`, `codePointCount(...)`, and `getBytes(UTF_8).length` on the same string.
+4. Explain why `STRLEN` does not return 6 in the NFC example.
 
 ~~~bash
 redis-cli SET lab:enc:practice "cà phê"
@@ -413,38 +413,38 @@ redis-cli STRLEN lab:enc:practice
 redis-cli DEL lab:enc:practice
 ~~~
 
-**Kỳ vọng:** nếu môi trường gửi UTF-8 dạng NFC, `STRLEN` cho kết quả 8. Nếu khác, trước hết kiểm tra cách terminal nhập/mã hóa chuỗi thay vì kết luận Redis làm hỏng văn bản.
+**Expected:** if the environment sends precomposed NFC UTF-8, `STRLEN` outputs 8. Otherwise, first check how the terminal inputs/encodes the string before concluding Redis corrupted the text.
 
-### Bài 2 — Kiểm tra round trip với byte không phải UTF-8
+### Exercise 2 — Testing round-trip with non-UTF-8 bytes
 
-Dùng chương trình `RedisBinaryRoundTrip` ở phần 6 để ghi value có byte `00 FF 0A 0D 42`, đọc lại bằng `byte[]` và so sánh `Arrays.equals`. Sau đó thử thêm byte `0x00` ở cuối payload rồi xác minh cả chiều dài và dữ liệu vẫn được bảo toàn. Không ép mảng byte thành String trong đường ghi/đọc.
+Use the `RedisBinaryRoundTrip` program from Section 6 to write a value with bytes `00 FF 0A 0D 42`, read it back as `byte[]`, and compare with `Arrays.equals`. Then try appending `0x00` at the end of the payload and verify both length and contents remain intact. Do not cast the byte array to `String` in the write/read path.
 
-**Kỳ vọng:** dữ liệu nhị phân sau khi lấy lại phải bằng byte gốc, kể cả NUL hoặc xuống dòng.
+**Expected:** retrieved binary data must match original bytes, including NUL or newline bytes.
 
-### Bài 3 — Hai tên key nhìn giống nhau
+### Exercise 3 — Two visually identical key names
 
-Tạo hai chuỗi `é`, một theo NFC và một theo NFD, rồi ghi chúng qua API byte với cùng prefix. Dùng `Arrays.equals(keyNfc, keyNfd)` để xem chúng khác byte; đọc đúng từng key theo dãy byte đã ghi. Tiếp đó chuẩn hóa cả hai về NFC và kiểm tra chúng có cùng chuỗi byte.
+Create two `é` strings, one in NFC and one in NFD, and write them via the byte API under the same prefix. Use `Arrays.equals(keyNfc, keyNfd)` to see that their bytes differ; read each key back using the exact byte sequence written. Next, normalize both to NFC and verify they yield identical byte sequences.
 
-**Câu hỏi:** điều gì xảy ra nếu một Java service chuẩn hóa còn một service khác không chuẩn hóa, đặc biệt khi dùng cache key hoặc Redis Cluster?
+**Question:** what happens if one Java service normalizes while another service does not, especially for cache keys or Redis Cluster?
 
-### Bài 4 — Chọn phương án lưu payload
+### Exercise 4 — Choosing a payload storage strategy
 
-Giả sử một API muốn cache kết quả JSON 10 KiB, một thumbnail 200 KiB và một video 30 MiB. Hãy xác định:
+Suppose an API wants to cache a 10 KiB JSON response, a 200 KiB thumbnail, and a 30 MiB video. Determine:
 
-- Dữ liệu nào nên mã hóa UTF-8, dữ liệu nào nên giữ binary.
-- Trường hợp nào cần version schema, TTL và giới hạn kích thước.
-- Trường hợp nào nên cân nhắc object storage thay vì lưu nguyên tệp vào Redis.
-- Giới hạn request/response, chi phí Base64, latency p99 và hành vi khi mất cache cần được kiểm tra ra sao.
+- Which data should be UTF-8 encoded and which should stay binary.
+- Which cases need schema versioning, TTLs, and size limits.
+- Which case should consider object storage instead of storing the raw file in Redis.
+- How request/response limits, Base64 overhead, p99 latency, and cache-miss behavior should be evaluated.
 
-## 11. Câu hỏi tự kiểm tra
+## 11. Self-check questions
 
-1. Vì sao Redis có thể lưu byte `0x00` hoặc `0xFF` trong String mà không nhầm với dấu kết thúc giá trị?
-2. Với `"🧭"`, vì sao `String.length()` của Java trả 2 nhưng UTF-8 cần 4 byte? Điều gì xảy ra nếu dùng 2 để tạo RESP bulk length?
-3. Redis có tự sửa byte của chuỗi từ NFD thành NFC khi ghi hoặc đọc không? Vì sao điều này ảnh hưởng đến tên key và hash slot?
-4. Khi dùng `byte[]` để chứa ảnh, vì sao chuyển qua `new String(bytes, UTF_8)` rồi mã hóa lại có thể phá hỏng ảnh?
-5. `STRLEN` và `MEMORY USAGE` đo hai đại lượng khác nhau như thế nào?
-6. Base64 có giúp tăng giới hạn kích thước value hoặc bảo mật dữ liệu không? Tác động của Base64 lên kích thước là gì?
-7. Vì sao việc một Redis String có thể chứa payload rất lớn không có nghĩa ứng dụng nên đặt video lớn trực tiếp trong Redis?
-8. Nêu cách kiểm tra lỗi mojibake khi Redis server hoạt động bình thường và `PING` vẫn trả `PONG`.
+1. Why can Redis store `0x00` or `0xFF` bytes inside a String without mistaking them for an end-of-value marker?
+2. For `"🧭"`, why does Java's `String.length()` return 2 while UTF-8 requires 4 bytes? What happens if 2 is used as the RESP bulk length?
+3. Does Redis automatically convert string bytes from NFD to NFC on write or read? Why does this affect key names and hash slots?
+4. When using `byte[]` to hold an image, why can converting through `new String(bytes, UTF_8)` and re-encoding corrupt the image?
+5. How do `STRLEN` and `MEMORY USAGE` measure two different quantities?
+6. Does Base64 increase the value size limit or secure the data? What is Base64's impact on size?
+7. Why does the fact that a Redis String can hold very large payloads not mean applications should place large videos directly in Redis?
+8. Describe how to troubleshoot a mojibake issue when the Redis server is healthy and `PING` still returns `PONG`.
 
-**Ghi nhớ:** RESP truyền dữ liệu bằng **độ dài byte**, Redis lưu **dãy byte**, còn encoding/serialization là **hợp đồng giữa các ứng dụng**. Để sử dụng Redis ổn định, cần nhất quán UTF-8 cho text, giữ binary nguyên vẹn, chuẩn hóa key theo quy ước, đo byte thay vì đếm ký tự và áp dụng giới hạn kích thước phù hợp với tài nguyên thực tế.
+**Takeaway:** RESP transmits data by **byte length**, Redis stores **byte sequences**, and encoding/serialization is a **contract between applications**. To use Redis reliably, apply UTF-8 consistently for text, keep binary intact, normalize keys by convention, measure bytes instead of characters, and enforce size limits suited to actual resources.

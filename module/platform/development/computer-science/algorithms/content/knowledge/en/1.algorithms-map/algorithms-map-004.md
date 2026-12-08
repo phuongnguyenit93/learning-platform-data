@@ -1,84 +1,84 @@
-# Từ ví dụ cụ thể đến quy tắc giải tổng quát
+# From Concrete Examples to a General Solving Rule
 
-Một lời giải cho **một bộ dữ liệu** chưa chắc là một **thuật toán**. Khi học thuật toán, ta cần đi từ việc “với các số này, đáp án là gì?” đến “với mọi đầu vào hợp lệ thuộc cùng một loại bài toán, phải thực hiện những bước nào để luôn cho ra đáp án đúng?”. Quá trình này gọi là **khái quát hóa lời giải**.
+A solution for **one dataset** is not necessarily an **algorithm**. When studying algorithms, we need to move from "for these numbers, what is the answer?" to "for every valid input of the same problem type, what steps must be taken to always produce the right answer?" This process is called **generalizing a solution**.
 
-Bản đồ tư duy của bài:
+Conceptual map of this lesson:
 
-**Ví dụ cụ thể → Đặc tả bài toán → Trạng thái cần theo dõi → Quy tắc cập nhật → Thuật toán tổng quát → Lập luận đúng đắn → Kiểm thử.**
+**Concrete example → Problem specification → State to track → Update rule → General algorithm → Correctness argument → Testing.**
 
-## 1. Phân biệt ví dụ, cách làm và quy tắc tổng quát
+## 1. Distinguishing an Example, a Procedure, and a General Rule
 
-Giả sử cần tìm số lớn nhất trong dãy:
+Suppose we need to find the largest number in a sequence:
 
-- Đầu vào ví dụ: **[3, 9, 2, 7]**.
-- Đầu ra của ví dụ: **9**.
-- Cách làm bằng tay: nhìn từng số, ghi nhớ số lớn nhất đã thấy, rồi trả lại số đó.
+- Example input: **[3, 9, 2, 7]**.
+- Example output: **9**.
+- Manual method: look at each number, remember the largest number seen so far, and return that number.
 
-Con số 9 chỉ là đáp án cho **một trường hợp**. Câu “chọn số thứ hai” cũng không phải quy tắc tổng quát: nó tình cờ đúng với ví dụ này nhưng sai với [9, 3, 2, 7]. Quy tắc có khả năng áp dụng rộng hơn là:
+The number 9 is just the answer for **one instance**. Saying "pick the second number" is not a general rule either: it happens to work on this example, but fails on `[9, 3, 2, 7]`. A rule with broad applicability is:
 
-> Ghi nhớ phần tử lớn nhất trong những phần tử đã xem. Mỗi lần gặp phần tử lớn hơn, thay giá trị đang ghi nhớ. Khi đã xem hết dãy, giá trị đang ghi nhớ là đáp án.
+> Remember the largest element among those already seen. Whenever a larger element is encountered, replace the remembered value. Once the entire sequence has been seen, the remembered value is the answer.
 
-Quy tắc không phụ thuộc vào độ dài cố định, vị trí của phần tử lớn nhất, việc các số có dương hay không, hoặc dãy có sắp xếp hay không. Tuy nhiên, nó vẫn có **điều kiện áp dụng**: dãy phải có ít nhất một phần tử để tồn tại số lớn nhất.
+This rule does not depend on a fixed length, the position of the largest element, whether numbers are positive, or whether the sequence is sorted. However, it still has an **applicability condition**: the sequence must contain at least one element for a maximum to exist.
 
-## 2. Chuyển câu chuyện thành đặc tả rõ ràng
+## 2. Turning the Story into a Clear Specification
 
-Trước khi viết mã, cần xác định điều gì được phép thay đổi giữa các ví dụ và điều gì phải luôn đúng.
+Before writing code, define what is allowed to vary across examples and what must always hold.
 
-| Thành phần | Đặc tả cho bài tìm giá trị lớn nhất |
+| Component | Specification for Maximum-Value Search |
 | --- | --- |
-| Đầu vào | Mảng số nguyên a, độ dài n ≥ 1 |
-| Đầu ra | Một giá trị m là phần tử của a và m ≥ mọi phần tử trong a |
-| Điều kiện ban đầu | a khác null và không rỗng |
-| Trường hợp không hợp lệ | Báo lỗi rõ ràng, ví dụ IllegalArgumentException |
-| Yêu cầu khác | Không cần sắp xếp, không thay đổi mảng đầu vào |
-| Thước đo quy mô | n = số phần tử của mảng |
+| Input | Integer array `a` of length `n ≥ 1` |
+| Output | A value `m` that is an element of `a` and `m ≥` every element in `a` |
+| Precondition | `a` is non-`null` and non-empty |
+| Invalid input | Report an explicit error, e.g., `IllegalArgumentException` |
+| Other requirements | No sorting required, do not modify the input array |
+| Size measure | `n =` number of elements in the array |
 
-Đặc tả giúp tránh hai kiểu nhầm lẫn: coi một tính chất ngẫu nhiên của ví dụ là giả thiết chung, hoặc bỏ qua đầu vào đặc biệt khiến giải pháp chỉ chạy đúng với dữ liệu “đẹp”.
+A specification prevents two mistakes: treating an accidental property of an example as a general assumption, or overlooking edge inputs so the solution only works on "nice" data.
 
-**Phân biệt ba cấp độ:** một **test case** là một đầu vào kèm đầu ra kỳ vọng; một **đặc tả** nói đúng/sai nghĩa là gì với mọi đầu vào hợp lệ; một **thuật toán** là một quy trình hữu hạn để tính đầu ra đáp ứng đặc tả đó.
+**Distinguish three levels:** a **test case** is one input paired with an expected output; a **specification** defines what right/wrong means for all valid inputs; an **algorithm** is a finite procedure to compute an output meeting that specification.
 
-## 3. Quan sát từng bước để tìm trạng thái cần lưu
+## 3. Observing Step by Step to Identify the State to Store
 
-Với dãy [3, 9, 2, 7], ta không cần nhớ mọi phép so sánh đã thực hiện. Chỉ cần một biến **best** đại diện cho số lớn nhất trong phần đã duyệt.
+For `[3, 9, 2, 7]`, we do not need to remember every comparison made. One variable **`best`** representing the largest number in the scanned prefix suffices.
 
-| Bước | Phần tử xét | best sau bước | Giải thích |
+| Step | Element Examined | `best` After Step | Explanation |
 | --- | ---: | ---: | --- |
-| Khởi tạo | 3 | 3 | Dãy con đã xét chỉ có phần tử đầu |
-| Xét vị trí 1 | 9 | 9 | 9 lớn hơn 3 |
-| Xét vị trí 2 | 2 | 9 | 2 không lớn hơn 9 |
-| Xét vị trí 3 | 7 | 9 | 7 không lớn hơn 9 |
-| Kết thúc | — | 9 | Đã xét mọi phần tử |
+| Initialize | 3 | 3 | Examined subarray has only the first element |
+| Check index 1 | 9 | 9 | 9 is greater than 3 |
+| Check index 2 | 2 | 9 | 2 is not greater than 9 |
+| Check index 3 | 7 | 9 | 7 is not greater than 9 |
+| Finish | — | 9 | All elements have been examined |
 
-Điểm quan trọng không phải các số 3, 9, 2, 7; đó là **ý nghĩa của best** sau mỗi bước. Ta có thể phát biểu một thuộc tính đúng xuyên suốt vòng lặp:
+What matters is not the numbers `3, 9, 2, 7`; it is the **meaning of `best`** after each step. We can state a property that holds throughout the loop:
 
-**Bất biến vòng lặp:** sau khi đã xử lý các phần tử từ vị trí 0 đến i, best bằng giá trị lớn nhất trong chính đoạn đó.
+**Loop invariant:** after processing elements from index `0` through `i`, `best` equals the largest value in that exact segment.
 
-Từ bất biến, suy ra cách cập nhật:
+From the invariant, we derive the update rules:
 
-1. Khởi tạo best = a[0], vì đây là phần tử duy nhất đã xét.
-2. Với từng vị trí i từ 1 đến n − 1, so sánh a[i] với best.
-3. Nếu a[i] lớn hơn best, gán best = a[i]; nếu không, giữ nguyên.
-4. Khi duyệt hết dãy, trả về best.
+1. Initialize `best = a[0]`, because it is the only examined element.
+2. For each index `i` from `1` to `n − 1`, compare `a[i]` with `best`.
+3. If `a[i]` is greater than `best`, set `best = a[i]`; otherwise, keep it unchanged.
+4. After scanning the whole array, return `best`.
 
-Đây là một **khuôn mẫu duyệt tuyến tính và duy trì trạng thái**. Nó mô tả cách xử lý một lớp đầu vào, thay vì ghi nhớ một vài đáp án riêng lẻ.
+This is a **linear-scan state-maintenance pattern**. It describes how to process an entire class of inputs rather than memorizing a few isolated answers.
 
-## 4. Diễn đạt quy tắc thành giả mã
+## 4. Expressing the Rule as Pseudocode
 
 ~~~text
 MAXIMUM(a):
-    yêu cầu a khác null và độ dài a ít nhất là 1
+    require a is non-null and length of a is at least 1
     best <- a[0]
-    với i từ 1 đến độ dài a - 1:
-        nếu a[i] > best:
+    for i from 1 to length(a) - 1:
+        if a[i] > best:
             best <- a[i]
-    trả về best
+    return best
 ~~~
 
-Giả mã tập trung vào quy tắc xử lý. Khi chuyển sang ngôn ngữ lập trình, điều phải giữ nguyên là đặc tả, thứ tự duyệt và ý nghĩa của best; tên biến hay cú pháp có thể khác.
+Pseudocode focuses on the processing rule. When translating to a programming language, what must be preserved are the specification, the traversal order, and the meaning of `best`; variable names or syntax may differ.
 
-## 5. Hiện thực hoàn chỉnh bằng Java 17+
+## 5. Complete Implementation in Java 17+
 
-Lưu đoạn mã dưới đây vào tệp **GeneralizeMaximum.java**:
+Save the code below in **`GeneralizeMaximum.java`**:
 
 ~~~java
 public final class GeneralizeMaximum {
@@ -110,14 +110,14 @@ public final class GeneralizeMaximum {
 }
 ~~~
 
-Biên dịch và chạy tại thư mục chứa tệp:
+Compile and run in the directory containing the file:
 
 ~~~bash
 javac GeneralizeMaximum.java
 java GeneralizeMaximum
 ~~~
 
-Kết quả chuẩn trên đầu ra:
+Standard output:
 
 ~~~text
 9
@@ -126,72 +126,72 @@ Kết quả chuẩn trên đầu ra:
 9
 ~~~
 
-Giải thích các trường hợp: dãy đầu minh họa đường đi thông thường; dãy toàn số âm chứng minh không được mặc định số lớn nhất là 0; dãy một phần tử kiểm tra khởi tạo; dãy trùng giá trị chứng minh quy tắc vẫn hợp lệ khi có nhiều phần tử cùng lớn nhất. Phương thức maximum từ chối mảng null hoặc rỗng bằng ngoại lệ, vì đặc tả không định nghĩa giá trị lớn nhất cho hai đầu vào đó. Nó không sửa các phần tử của mảng.
+Case explanations: the first array illustrates the normal path; the all-negative array proves we must not default the maximum to `0`; the single-element array tests initialization; the duplicate-value array proves the rule remains valid when multiple elements tie for largest. The `maximum` method rejects `null` or empty arrays with an exception because the specification defines no maximum value for those two inputs. It does not mutate the array's elements.
 
-## 6. Vì sao thuật toán đúng với mọi đầu vào hợp lệ?
+## 6. Why Is the Algorithm Correct for All Valid Inputs?
 
-Một vài kết quả đúng trên ví dụ **không phải chứng minh**. Ta chứng minh bằng bất biến ở phần 3.
+A few passing examples **do not constitute a proof**. We prove correctness using the invariant from section 3.
 
-**Khởi tạo:** trước lần lặp đầu tiên, best = a[0]. Do đó best là giá trị lớn nhất trong đoạn chỉ chứa a[0]. Bất biến đúng.
+**Initialization:** before the first iteration, `best = a[0]`. Thus `best` is the largest value in the segment containing only `a[0]`. The invariant holds.
 
-**Duy trì:** giả sử trước khi xét a[i], best là giá trị lớn nhất trong đoạn a[0…i−1]. Có hai khả năng:
+**Maintenance:** suppose that before examining `a[i]`, `best` is the largest value in `a[0…i−1]`. There are two possibilities:
 
-- Nếu a[i] > best, phần tử mới lớn hơn mọi phần tử trước đó. Gán best = a[i] bảo toàn bất biến.
-- Nếu a[i] ≤ best, không có phần tử mới nào vượt best. Giữ best cũng bảo toàn bất biến.
+- If `a[i] > best`, the new element is larger than every preceding element. Setting `best = a[i]` preserves the invariant.
+- If `a[i] ≤ best`, no new element exceeds `best`. Keeping `best` also preserves the invariant.
 
-**Kết thúc:** chỉ số i tăng sau mỗi vòng lặp và bị chặn bởi độ dài hữu hạn n, nên vòng lặp dừng. Khi dừng, mọi phần tử a[0…n−1] đều đã được xét. Theo bất biến, best là giá trị lớn nhất của toàn bộ dãy, đúng với đặc tả.
+**Termination:** the index `i` increases on each iteration and is bounded by the finite length `n`, so the loop stops. Upon stopping, all elements `a[0…n−1]` have been examined. By the invariant, `best` is the largest value of the entire array, matching the specification.
 
-Đây là ba câu hỏi kiểm chứng có thể dùng lại cho nhiều thuật toán: **bất biến có đúng lúc bắt đầu không; mỗi bước có giữ nó đúng không; khi dừng, bất biến có suy ra kết quả cần tìm không?**
+These are three verification questions reusable across many algorithms: **does the invariant hold at the start; does each step preserve it; upon termination, does the invariant imply the required result?**
 
-## 7. Đánh giá hiệu quả sau khi đã có quy tắc đúng
+## 7. Evaluating Efficiency After Having a Correct Rule
 
-Với n phần tử, chương trình thực hiện **n − 1 phép so sánh** giữa phần tử mới và best; vì vậy thời gian là **O(n)**. Chỉ dùng một biến best và một biến chỉ số vòng lặp, nên bộ nhớ phụ là **O(1)**, không tính mảng đầu vào do người gọi cung cấp.
+For `n` elements, the program performs **`n − 1` comparisons** between the new element and `best`; thus time complexity is **O(n)**. Only one `best` variable and one loop index variable are used, so auxiliary space is **O(1)**, excluding the caller-supplied input array.
 
-Trong mô hình so sánh với dữ liệu chưa sắp xếp, muốn chắc chắn biết phần tử lớn nhất phải xét ảnh hưởng của mọi phần tử; việc duyệt tuyến tính là hợp lý và đạt số phép so sánh tối ưu n − 1. Không nên mặc định “tổng quát” đồng nghĩa với “nhanh nhất”: trước hết phải **đúng cho miền đầu vào**, sau đó mới so sánh các cách triển khai dựa trên chi phí và ràng buộc.
+In the comparison model for unsorted data, knowing the largest element with certainty requires considering the effect of every element; linear traversal is appropriate and achieves the optimal `n − 1` comparisons. Do not assume "general" means "fastest": it must first be **correct across the input domain**, and only then can implementations be compared on costs and constraints.
 
-## 8. Kiểm thử để phát hiện quy tắc chỉ đúng tình cờ
+## 8. Testing to Catch Rules That Only Work by Coincidence
 
-| Nhóm trường hợp | Đầu vào | Kết quả kỳ vọng | Điều muốn kiểm tra |
+| Test Group | Input | Expected Result | What Is Checked |
 | --- | --- | --- | --- |
-| Thông thường | [3, 9, 2, 7] | 9 | Duyệt hết và cập nhật |
-| Lớn nhất ở đầu | [9, 3, 2, 7] | 9 | Không phụ thuộc vị trí |
-| Lớn nhất ở cuối | [2, 3, 7, 9] | 9 | Không bỏ sót phần tử cuối |
-| Toàn số âm | [-7, -2, -11] | -2 | Không khởi tạo best = 0 |
-| Một phần tử | [42] | 42 | Vòng lặp có thể chạy 0 lần |
-| Trùng giá trị | [9, 9, 3] | 9 | Không yêu cầu các giá trị khác nhau |
-| Giá trị biên int | [Integer.MIN_VALUE, Integer.MAX_VALUE] | Integer.MAX_VALUE | So sánh đúng ở biên |
-| Mảng rỗng hoặc null | [] hoặc null | IllegalArgumentException | Hợp đồng đầu vào rõ ràng |
+| Typical | `[3, 9, 2, 7]` | `9` | Full traversal and update |
+| Maximum at start | `[9, 3, 2, 7]` | `9` | Position independence |
+| Maximum at end | `[2, 3, 7, 9]` | `9` | Last element not skipped |
+| All negative | `[-7, -2, -11]` | `-2` | Not initializing `best = 0` |
+| Single element | `[42]` | `42` | Loop can run 0 times |
+| Duplicate values | `[9, 9, 3]` | `9` | Distinct values not required |
+| `int` boundary values | `[Integer.MIN_VALUE, Integer.MAX_VALUE]` | `Integer.MAX_VALUE` | Correct comparison at bounds |
+| Empty or `null` array | `[]` or `null` | `IllegalArgumentException` | Clear input contract |
 
-Ngoài test case, có thể dùng **tính chất** để kiểm tra nhiều dữ liệu tự tạo: kết quả phải là một phần tử có trong mảng; không phần tử nào lớn hơn kết quả; hoán vị thứ tự các phần tử không làm thay đổi giá trị lớn nhất; thêm một bản sao của phần tử đã có cũng không thay đổi kết quả. Các tính chất này giúp kiểm tra quy tắc tổng quát mà không dựa vào một ví dụ cố định.
+Beyond test cases, **properties** can check many generated datasets: the result must be an element present in the array; no element may exceed the result; permuting element order must not change the maximum value; adding a copy of an existing element must not change the result. These properties verify the general rule without relying on a single fixed example.
 
-## 9. Những lối khái quát hóa sai thường gặp
+## 9. Common Over-Generalization Pitfalls
 
-**Ghi nhớ vị trí của đáp án:** “Ở ví dụ trên phần tử thứ hai lớn nhất nên cứ lấy phần tử thứ hai”. Đây là học thuộc một mẫu dữ liệu, không phải thuật toán.
+**Memorizing the answer's position:** "In the example above the second element was largest, so always take the second element." This is memorizing a data pattern, not an algorithm.
 
-**Đưa giả thiết chưa được cho:** “Dãy đã tăng dần, vậy lấy phần tử cuối”. Chỉ đúng nếu tính tăng dần là điều kiện chính thức của đề; nó sai với mảng chưa sắp xếp.
+**Inventing unstated assumptions:** "The sequence is sorted ascending, so take the last element." Only valid if ascending order is an official precondition of the problem; it fails on unsorted arrays.
 
-**Khởi tạo từ một giá trị tiện tay:** best = 0 sai với [-7, -2, -11]. Khởi tạo bằng a[0] biến việc “đã xét một phần tử” thành một bất biến đúng ngay từ đầu.
+**Initializing with an arbitrary convenient value:** `best = 0` fails on `[-7, -2, -11]`. Initializing with `a[0]` makes "one element already examined" an invariant that holds from the start.
 
-**Bỏ qua ranh giới vòng lặp:** duyệt đến n − 2 có thể bỏ sót cực đại ở cuối; duyệt tới n sẽ truy cập ngoài mảng. Với Java, các chỉ số hợp lệ là 0 đến n − 1.
+**Mishandling loop bounds:** scanning only up to `n − 2` can miss a maximum at the end; scanning up to `n` accesses out of bounds. In Java, valid indices are `0` through `n − 1`.
 
-**Chỉ thử trường hợp thuận lợi:** ví dụ có số dương và nhiều phần tử không kiểm chứng được trường hợp toàn âm, một phần tử, trùng giá trị hoặc đầu vào không hợp lệ.
+**Testing only favorable cases:** examples with positive numbers and multiple elements fail to test all-negative, single-element, duplicate, or invalid inputs.
 
-**Quên phát biểu rõ đầu ra:** “tìm số lớn nhất” trả về **giá trị**; “tìm vị trí xuất hiện đầu tiên của số lớn nhất” trả về **chỉ số**. Hai đặc tả gần nhau nhưng khác nhau và đòi hỏi trạng thái khác nhau.
+**Forgetting to state the output clearly:** "find the largest number" returns a **value**; "find the first position of the largest number" returns an **index**. Two closely related specifications differ and require different tracked state.
 
-## 10. Dùng cùng tư duy cho bài toán khác
+## 10. Applying the Same Thinking to Other Problems
 
-Không phải thuật toán nào cũng là một vòng lặp tuyến tính, nhưng **cách đi từ ví dụ đến đặc tả và bất biến** áp dụng rất rộng. Với bài **đếm số chẵn trong mảng**, ta thay trạng thái best bằng count, khởi tạo count = 0, tăng count khi phần tử đang xét là số chẵn. Bất biến lúc này là: *count bằng số phần tử chẵn trong đoạn đã duyệt*. Cách tìm bất biến tương tự; quy tắc cập nhật thay đổi theo mục tiêu.
+Not every algorithm is a single linear loop, yet **the progression from example to specification and invariant** applies very broadly. For **counting even numbers in an array**, replace `best` with `count`, initialize `count = 0`, and increment `count` when the current element is even. The invariant is now: *`count` equals the number of even elements in the scanned prefix*. The method for finding the invariant is the same; the update rule changes with the goal.
 
-Ngay cả trong bài tìm cực đại, chỉ cần đổi yêu cầu thành **vị trí xuất hiện đầu tiên của giá trị lớn nhất**, ta phải lưu cả bestValue và bestIndex. Khi phần tử mới **lớn hơn nghiêm ngặt** bestValue, cập nhật cả hai; khi bằng nhau, giữ chỉ số cũ để bảo toàn yêu cầu “đầu tiên”. Ví dụ [5, 9, 9, 3] trả về chỉ số 1 nếu đếm từ 0. Việc đổi điều kiện từ > sang ≥ sẽ cho chỉ số 2, tức là giải một bài toán khác. Đây là ví dụ vì sao quy tắc phải được rút ra từ **đặc tả**, không chỉ từ hình dạng các ví dụ.
+Even in maximum-finding, merely changing the requirement to **the first position of the largest value** forces us to store both `bestValue` and `bestIndex`. When a new element is **strictly greater than** `bestValue`, update both; when equal, keep the old index to preserve the "first" requirement. For example, `[5, 9, 9, 3]` returns index `1` if 0-based. Changing `>` to `≥` yields index `2`, solving a different problem. This illustrates why rules must be derived from the **specification**, not just the shape of examples.
 
-## 11. Quy trình thực hành trên một đề thuật toán mới
+## 11. Practical Workflow for a New Algorithm Problem
 
-1. **Diễn đạt lại yêu cầu:** đầu vào là gì, đầu ra đúng nghĩa là gì, có bao nhiêu đối tượng, có điều kiện hay giới hạn nào?
-2. **Tự giải một ví dụ nhỏ:** mô tả thao tác thật sự cần thực hiện, tránh coi giá trị hoặc vị trí ngẫu nhiên là quy luật.
-3. **Tìm thông tin tối thiểu cần ghi nhớ:** sau mỗi bước, điều gì phải đúng về phần đã xử lý (bất biến/trạng thái)?
-4. **Rút ra quy tắc cập nhật:** khi thêm một phần tử hoặc thực hiện một thao tác, trạng thái phải thay đổi thế nào để bất biến vẫn đúng?
-5. **Xác định điều kiện dừng và đặc tả lỗi:** quy trình có kết thúc với mọi đầu vào hợp lệ không; đầu vào không hợp lệ xử lý ra sao?
-6. **Viết giả mã rồi mới viết code:** đối chiếu mỗi dòng với quy tắc đã rút ra; không trộn vào các giả định chỉ đúng trong ví dụ đầu.
-7. **Chứng minh và kiểm thử:** kiểm tra khởi tạo–duy trì–kết thúc, phản ví dụ, dữ liệu biên, độ phức tạp và các tính chất độc lập với dữ liệu mẫu.
+1. **Restate the requirement:** what is the input, what is the exact output, how many objects are there, and what conditions or limits apply?
+2. **Solve a small example by hand:** describe the operations actually performed, avoiding treating accidental values or positions as rules.
+3. **Find the minimal information to remember:** after each step, what must hold true about the processed portion (invariant/state)?
+4. **Derive the update rule:** when adding an element or performing an operation, how must the state change so the invariant remains true?
+5. **Determine stopping conditions and error specs:** does the process terminate for all valid inputs; how are invalid inputs handled?
+6. **Write pseudocode before writing code:** verify each line against the derived rule; do not mix in assumptions that only held in the initial example.
+7. **Prove and test:** check initialization–maintenance–termination, counterexamples, boundary data, complexity, and properties independent of sample data.
 
-**Tự kiểm tra:** Nếu thay [3, 9, 2, 7] bằng một mảng khác có độ dài bất kỳ ≥ 1, mọi bước trong giải pháp có còn được xác định rõ không? Nếu có, và bất biến chứng minh được đầu ra đáp ứng đặc tả, ta đã tiến từ một ví dụ riêng lẻ đến một **quy tắc giải tổng quát**.
+**Self-Check:** If `[3, 9, 2, 7]` is replaced by any other array of length `≥ 1`, is every step in your solution still well-defined? If yes, and the invariant proves the output satisfies the specification, you have moved from a single instance to a **general solving rule**.

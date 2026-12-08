@@ -1,14 +1,14 @@
-# `publishOn` hoặc `observeOn`: chuyển nơi xử lý tín hiệu phía sau
+# `publishOn` or `observeOn`: Shifting Where Downstream Signals Are Processed
 
-Trong một pipeline reactive, nguồn dữ liệu và các bước xử lý không nhất thiết chạy trên cùng một luồng thực thi. Có lúc ta muốn đọc dữ liệu trên luồng hiện tại, nhưng chuyển các bước xử lý phía sau sang một scheduler khác để cô lập phép tính CPU, tránh chặn event loop hoặc tách biệt công việc khỏi thread phát sự kiện. Reactor cung cấp `publishOn` cho mục đích này; RxJava có toán tử tương ứng về ý nghĩa là `observeOn`.
+In a reactive pipeline, the data source and processing steps do not necessarily run on the same execution thread. Sometimes we want to read data on the current thread, yet move subsequent processing steps to a different scheduler to isolate CPU computations, avoid blocking the event loop, or separate work from the event-emitting thread. Reactor provides `publishOn` for this purpose; RxJava has a semantically corresponding operator named `observeOn`.
 
-Điểm cốt lõi của hai toán tử là tạo một ranh giới thực thi: các tín hiệu đi qua ranh giới được lên lịch để xử lý ở phía downstream trên scheduler đã chọn. Những toán tử đứng trước ranh giới vẫn chạy theo luồng thực thi upstream. Vì vậy, vị trí đặt `publishOn` hoặc `observeOn` quyết định chính xác phần nào của pipeline được chuyển nơi xử lý.
+The core point of both operators is creating an execution boundary: signals crossing the boundary are scheduled to be processed downstream on the chosen scheduler. Operators preceding the boundary still run on the upstream execution thread. Therefore, the placement of `publishOn` or `observeOn` determines exactly which part of the pipeline has its execution location shifted.
 
-Chủ đề này thuộc chương **Luồng thực thi** của REACTIVE_PROGRAMMING. Module học tư duy reactive qua các luồng sự kiện bất đồng bộ, hợp đồng Publisher–Subscriber và backpressure của Reactive Streams; đồng thời thực hành Mono, Flux, kết hợp toán tử, scheduler, xử lý lỗi và kiểm thử pipeline trong hệ sinh thái Java. Khi chuyển nơi xử lý tín hiệu, cần hiểu ranh giới scheduler, hàng đợi và demand để tránh tạo thêm độ trễ hoặc áp lực bộ nhớ ngoài dự kiến.
+This topic belongs to the **Execution Schedulers** chapter of REACTIVE_PROGRAMMING. The module teaches reactive thinking through asynchronous event streams, the Publisher–Subscriber contract, and Reactive Streams backpressure; it also covers practicing Mono, Flux, operator composition, schedulers, error handling, and pipeline testing in the Java ecosystem. When shifting where signals are processed, it is necessary to understand scheduler boundaries, queues, and demand to avoid introducing unexpected latency or memory pressure.
 
-## Ranh giới thực thi nằm tại vị trí toán tử
+## Execution boundary sits at the operator's position
 
-Trong Reactor, `publishOn(scheduler)` yêu cầu các tín hiệu downstream kể từ vị trí toán tử được xử lý thông qua scheduler đã chọn. Nó không chuyển ngược các toán tử upstream sang scheduler đó.
+In Reactor, `publishOn(scheduler)` requests that downstream signals from the operator's position onward be processed via the chosen scheduler. It does not retroactively move upstream operators onto that scheduler.
 
 ```java
 import reactor.core.publisher.Flux;
@@ -27,37 +27,37 @@ Flux.range(1, 3)
     .subscribe(value -> logThread("subscriber", value));
 ```
 
-Trong ví dụ:
+In this example:
 
-- `Flux.range` và `map` đầu tiên phát tín hiệu trên luồng thực thi của nguồn đồng bộ, thường là luồng gọi `subscribe`.
-- `publishOn` đưa việc xử lý tín hiệu tiếp theo sang worker của `Schedulers.parallel()`.
-- `map` thứ hai và consumer cuối nhận tín hiệu ở phía downstream của ranh giới đó.
+- `Flux.range` and the first `map` emit signals on the execution thread of the synchronous source, typically the thread calling `subscribe`.
+- `publishOn` shifts processing of subsequent signals onto a worker of `Schedulers.parallel()`.
+- The second `map` and the final consumer receive signals downstream of that boundary.
 
-Có thể hình dung pipeline như sau:
+The pipeline can be visualized as follows:
 
 ```text
-Luồng nguồn / upstream                    Scheduler downstream
+Source / upstream thread                   Downstream scheduler
 ─────────────────────────                  ─────────────────────
 Flux.range
     │
     ▼
-map trước publishOn
+map before publishOn
     │
     ▼
-publishOn(parallel) ─────── xếp tín hiệu ───────► worker scheduler
+publishOn(parallel) ─────── queue signals ───────► scheduler worker
                                                    │
                                                    ▼
-                                            map sau publishOn
+                                            map after publishOn
                                                    │
                                                    ▼
                                                subscribe
 ```
 
-Ranh giới này không có nghĩa mỗi phần tử tạo một thread mới. Scheduler quản lý worker và việc thực thi tác vụ; nhiều phần tử có thể được xử lý nối tiếp qua cùng worker. `publishOn` cũng không tự làm phép tính chạy song song. Nó chuyển nơi xử lý downstream; muốn phân chia công việc thành nhiều tác vụ độc lập, cần thiết kế concurrency hoặc parallel rails riêng.
+This boundary does not mean each element spawns a new thread. The scheduler manages workers and task execution; multiple elements can be processed sequentially through the same worker. Nor does `publishOn` automatically make calculations run in parallel. It shifts where downstream processing runs; to split work into multiple independent concurrent tasks, separate concurrency or parallel rails must be designed.
 
-## Vị trí của `publishOn` thay đổi hành vi thế nào?
+## How does the position of `publishOn` change behavior?
 
-So sánh hai pipeline:
+Compare two pipelines:
 
 ```java
 Flux.range(1, 5)
@@ -66,7 +66,7 @@ Flux.range(1, 5)
     .filter(this::isAccepted);
 ```
 
-Trong pipeline này, cả `map` và `filter` nằm sau `publishOn`, nên chúng xử lý tín hiệu qua scheduler đã chọn.
+In this pipeline, both `map` and `filter` come after `publishOn`, so they process signals via the chosen scheduler.
 
 ```java
 Flux.range(1, 5)
@@ -76,13 +76,13 @@ Flux.range(1, 5)
     .map(this::buildResponse);
 ```
 
-Ở pipeline thứ hai, `transform` và `isAccepted` chạy trước ranh giới; chỉ `buildResponse` cùng các bước sau nó được chuyển sang scheduler mới. Nếu `transform` là phép tính nặng, đặt `publishOn` sau `map` không giúp cô lập phép tính đó.
+In the second pipeline, `transform` and `isAccepted` run before the boundary; only `buildResponse` and subsequent steps are moved to the new scheduler. If `transform` is a heavy computation, placing `publishOn` after `map` does nothing to isolate that computation.
 
-Một quy tắc thực hành hữu ích là đặt `publishOn` ngay trước nhóm thao tác cần đổi nơi thực thi. Điều này giúp người đọc nhìn thấy ranh giới rõ ràng và tránh chuyển scheduler nhiều lần không cần thiết.
+A useful practical rule is to place `publishOn` right before the group of operations that needs a change of execution venue. This makes the boundary clearly visible to readers and avoids unnecessary repeated scheduler switches.
 
-## Nhiều `publishOn` tạo nhiều ranh giới
+## Multiple `publishOn` calls create multiple boundaries
 
-Một pipeline có thể có nhiều ranh giới thực thi nếu từng nhóm công việc cần scheduler khác nhau:
+A pipeline can have multiple execution boundaries if different groups of work require different schedulers:
 
 ```java
 Flux<Event> result = eventSource()
@@ -94,20 +94,20 @@ Flux<Event> result = eventSource()
     .map(this::formatResult);
 ```
 
-Ví dụ minh họa ba nhóm công việc: tính toán CPU, gọi thư viện blocking và định dạng kết quả. Mỗi `publishOn` tạo một ranh giới chuyển nơi xử lý cho các bước sau nó. Trong ứng dụng thật, chỉ nên thêm ranh giới khi có lý do cụ thể; mỗi ranh giới có thể cần hàng đợi, prefetch và chi phí chuyển tác vụ.
+The example illustrates three groups of work: CPU computation, calling a blocking library, and formatting results. Each `publishOn` creates a boundary shifting execution for the steps after it. In real applications, add boundaries only when there is a concrete reason; each boundary may entail queues, prefetching, and task-handoff overhead.
 
-Đặc biệt, `boundedElastic` phù hợp hơn `parallel` cho lời gọi blocking, nhưng vẫn cần giới hạn số tác vụ và timeout. Nếu thư viện blocking có thể mất nhiều thời gian hoặc mở kết nối tới dịch vụ ngoài, scheduler không thay thế giới hạn connection pool hoặc chính sách concurrency của dịch vụ đó.
+In particular, `boundedElastic` is more suitable than `parallel` for blocking calls, yet task limits and timeouts are still required. If the blocking library can take a long time or open connections to external services, a scheduler does not replace connection pool limits or concurrency policies for that service.
 
-## Phân biệt `publishOn` với `subscribeOn`
+## Distinguishing `publishOn` from `subscribeOn`
 
-Hai toán tử thường được dùng cùng nhau nhưng có vai trò khác nhau:
+The two operators are often used together but serve different roles:
 
-| Toán tử | Tác động chính | Câu hỏi nó trả lời |
+| Operator | Primary effect | Question it answers |
 |---|---|---|
-| `subscribeOn(scheduler)` | Điều khiển scheduler dùng để bắt đầu quá trình subscription và thực thi nguồn theo ngữ nghĩa của nguồn | Nguồn nên bắt đầu chạy ở đâu? |
-| `publishOn(scheduler)` | Chuyển xử lý các tín hiệu downstream kể từ vị trí toán tử | Các bước phía sau nên chạy ở đâu? |
+| `subscribeOn(scheduler)` | Controls the scheduler used to start the subscription process and execute the source per source semantics | Where should the source start running? |
+| `publishOn(scheduler)` | Shifts processing of downstream signals from the operator's position onward | Where should the subsequent steps run? |
 
-Ví dụ kết hợp:
+Combined example:
 
 ```java
 Mono.fromCallable(() -> legacyClient.loadRecord("R-42"))
@@ -118,15 +118,15 @@ Mono.fromCallable(() -> legacyClient.loadRecord("R-42"))
     .subscribe(this::storeResult);
 ```
 
-`subscribeOn` đưa lời gọi blocking trong nguồn `fromCallable` sang `boundedElastic`. Khi nguồn phát kết quả, `publishOn` chuyển các bước `calculateScore` và consumer xuống `parallel`. Nếu bỏ `publishOn`, downstream thường tiếp tục trên thread đang phát tín hiệu từ nguồn; nếu bỏ `subscribeOn`, lời gọi blocking có thể chạy ngay trên thread thực hiện subscription.
+`subscribeOn` moves the blocking call inside the `fromCallable` source to `boundedElastic`. When the source emits its result, `publishOn` moves `calculateScore` and the consumer onto `parallel`. If `publishOn` is omitted, downstream usually continues on the thread emitting from the source; if `subscribeOn` is omitted, the blocking call may run directly on the thread performing subscription.
 
-Đặt nhiều `subscribeOn` trong cùng một chuỗi thường không tạo các ranh giới downstream như nhiều `publishOn`. Với mục tiêu chuyển một nhóm toán tử phía sau, hãy dùng `publishOn` tại vị trí nhóm đó bắt đầu.
+Placing multiple `subscribeOn` calls in the same chain generally does not create downstream boundaries the way multiple `publishOn` calls do. When the goal is to switch a group of downstream operators, use `publishOn` where that group begins.
 
-## `observeOn` trong RxJava có ý nghĩa tương ứng
+## `observeOn` in RxJava has the corresponding meaning
 
-`observeOn` là tên toán tử được dùng trong RxJava. Nó cũng chuyển việc quan sát và xử lý các tín hiệu phía downstream sang một `Scheduler` kể từ vị trí xuất hiện trong chuỗi. Reactor không đặt tên toán tử này là `observeOn`; trong Reactor, hãy dùng `publishOn`.
+`observeOn` is the operator name used in RxJava. It likewise shifts observing and processing of downstream signals onto a `Scheduler` from the point where it appears in the chain. Reactor does not name this operator `observeOn`; in Reactor, use `publishOn`.
 
-Ví dụ với RxJava 3 `Flowable`:
+Example with RxJava 3 `Flowable`:
 
 ```java
 import io.reactivex.rxjava3.core.Flowable;
@@ -139,29 +139,29 @@ Flowable.range(1, 5)
     .subscribe(System.out::println);
 ```
 
-`map(transform)` chạy trước `observeOn`; `map(calculate)` và consumer chạy ở phía scheduler `computation`. Overload này minh họa thêm hai tham số: `delayError` điều khiển cách xử lý lỗi khi còn phần tử đang chờ trong hàng đợi, còn `bufferSize` đặt kích thước prefetch/buffer cho ranh giới đó.
+`map(transform)` runs before `observeOn`; `map(calculate)` and the consumer run on the `computation` scheduler. This overload illustrates two additional parameters: `delayError` controls how errors are handled when elements are still pending in the queue, and `bufferSize` sets the prefetch/buffer size for that boundary.
 
-RxJava có cả `Flowable` và `Observable`. `Flowable` hỗ trợ backpressure theo Reactive Streams; `observeOn` của nó điều phối demand và buffer theo cơ chế backpressure. `Observable` không có giao thức `request(n)`, vì vậy `observeOn` của `Observable` không thể dùng demand để điều tiết nguồn. Nếu upstream phát nhanh hơn downstream trong một pipeline `Observable`, hàng đợi có thể tăng và gây áp lực bộ nhớ. Hãy chọn kiểu nguồn đúng với khả năng điều tiết dữ liệu của ứng dụng.
+RxJava has both `Flowable` and `Observable`. `Flowable` supports Reactive Streams backpressure; its `observeOn` coordinates demand and buffering according to backpressure mechanics. `Observable` has no `request(n)` protocol, so `Observable`'s `observeOn` cannot use demand to throttle the source. If upstream emits faster than downstream in an `Observable` pipeline, queues can grow and cause memory pressure. Choose the source type matching your application's data-throttling capability.
 
-## `publishOn` tạo ranh giới hàng đợi và phối hợp backpressure
+## `publishOn` creates a queue boundary and coordinates backpressure
 
-Khi chuyển tín hiệu sang một scheduler khác, upstream và downstream không còn xử lý trực tiếp trên cùng một call stack. Reactor cần điều phối tín hiệu qua ranh giới bất đồng bộ. Với `Flux`, `publishOn` dùng hàng đợi nội bộ và prefetch để lấy dữ liệu từ upstream rồi chuyển dần tới downstream.
+When shifting signals to another scheduler, upstream and downstream no longer execute directly on the same call stack. Reactor must coordinate signals across an asynchronous boundary. With `Flux`, `publishOn` uses an internal queue and prefetching to pull data from upstream and deliver it gradually to downstream.
 
 ```text
-Upstream             Hàng đợi publishOn              Downstream
+Upstream              publishOn queue                Downstream
    │                         │                            │
    ├──── onNext(A) ─────────►│                            │
    ├──── onNext(B) ─────────►│                            │
-   ├──── onNext(C) ─────────►│──── phát A ───────────────►│ xử lý A
-   │                         │──── phát B ───────────────►│ xử lý B
-   │                         │──── phát C ───────────────►│ xử lý C
+   ├──── onNext(C) ─────────►│──── emit A ───────────────►│ process A
+   │                         │──── emit B ───────────────►│ process B
+   │                         │──── emit C ───────────────►│ process C
 ```
 
-`publishOn(scheduler, prefetch)` cho phép chỉ định số phần tử được prefetch tại ranh giới. Khi downstream tiêu thụ dữ liệu, Reactor bổ sung demand upstream theo cơ chế replenishment. Vì vậy, `publishOn` vẫn tham gia vào backpressure; nó không đơn giản là một queue không giới hạn nhận mọi phần tử.
+`publishOn(scheduler, prefetch)` lets you specify the number of elements prefetched at the boundary. As downstream consumes data, Reactor replenishes upstream demand according to its replenishment mechanism. Thus, `publishOn` still participates in backpressure; it is not simply an unbounded queue accepting every element.
 
-Tuy nhiên, prefetch lớn hơn làm tăng lượng dữ liệu có thể được giữ tạm thời. Nếu mỗi phần tử có payload lớn, nhiều subscription cùng dùng `publishOn`, hoặc downstream bị chặn lâu, tổng bộ nhớ dành cho các hàng đợi có thể đáng kể. Chọn prefetch theo kích thước phần tử, throughput và độ trễ thực tế; không tăng prefetch chỉ để che giấu consumer chậm.
+However, a larger prefetch increases the amount of data that may be temporarily held. If each element has a large payload, many subscriptions share `publishOn`, or downstream is blocked for a long time, total memory dedicated to queues can become significant. Choose prefetch based on element size, throughput, and actual latency; do not increase prefetch merely to mask a slow consumer.
 
-Ví dụ giới hạn prefetch:
+Example limiting prefetch:
 
 ```java
 Flux<Event> processed = eventSource()
@@ -169,58 +169,58 @@ Flux<Event> processed = eventSource()
     .map(this::transform);
 ```
 
-Ở đây, `64` là prefetch được cấu hình cho ranh giới `publishOn`. Đây không phải giới hạn tổng số phần tử trong toàn ứng dụng và cũng không phải giới hạn tốc độ theo giây. Các operator khác như `flatMap`, `buffer` hoặc adapter nguồn có thể có hàng đợi riêng.
+Here, `64` is the prefetch configured for the `publishOn` boundary. This is neither a limit on total elements across the whole application nor a per-second rate limit. Other operators like `flatMap`, `buffer`, or source adapters may have their own queues.
 
-Với nguồn push-only không thể dừng theo demand, adapter ở ranh giới nguồn vẫn cần chính sách buffer/overflow riêng. `publishOn` không thể ép một thư viện callback bên ngoài ngừng phát nếu API gốc không hỗ trợ flow control.
+For push-only sources that cannot stop upon demand, an adapter at the source boundary still needs its own buffer/overflow policy. `publishOn` cannot force an external callback library to stop emitting if the underlying API lacks flow control.
 
-## Thứ tự tín hiệu được giữ trong một luồng
+## Signal ordering is preserved within a stream
 
-`publishOn` chuyển việc xử lý tín hiệu nhưng vẫn giữ thứ tự phát của một subscription. Nếu upstream phát `A`, `B`, `C`, downstream qua một ranh giới `publishOn` quan sát chúng theo thứ tự đó. Điều này không đồng nghĩa các phép tính được chạy song song hoặc hoàn tất không theo thứ tự; một worker xử lý tín hiệu của chuỗi theo cách tuần tự.
+`publishOn` shifts signal processing while preserving the emission order of a subscription. If upstream emits `A`, `B`, `C`, downstream past a `publishOn` boundary observes them in that order. This does not mean computations run in parallel or finish out of order; one worker processes the stream's signals sequentially.
 
-Nếu cần xử lý nhiều phần tử đồng thời, có thể dùng `flatMap` với giới hạn concurrency hoặc `parallel()`/`runOn()` cho công việc độc lập. Những cơ chế đó có ngữ nghĩa khác với việc chỉ đổi scheduler downstream. Khi xử lý song song, kết quả có thể hoàn tất hoặc phát ra theo thứ tự khác đầu vào tùy operator.
+If multiple elements need concurrent processing, you can use `flatMap` with a concurrency limit or `parallel()`/`runOn()` for independent work. Those mechanisms have different semantics from simply switching the downstream scheduler. Under parallel processing, results may complete or be emitted in a different order than inputs depending on the operator.
 
-## Tín hiệu lỗi, hoàn tất và hủy cũng đi qua ranh giới
+## Error, completion, and cancellation signals also cross the boundary
 
-Ranh giới scheduler không chỉ áp dụng cho `onNext`. Các tín hiệu kết thúc như `onError` và `onComplete` cũng được chuyển tới downstream theo luồng thực thi của `publishOn` hoặc `observeOn`. Điều này có nghĩa callback xử lý lỗi và callback hoàn tất có thể chạy trên scheduler downstream.
+The scheduler boundary applies not only to `onNext`. Terminal signals such as `onError` and `onComplete` are also delivered downstream on the execution thread of `publishOn` or `observeOn`. This means error-handling callbacks and completion callbacks can run on the downstream scheduler.
 
-Trong Reactor, overload `publishOn(scheduler, delayError, prefetch)` cho phép chọn có trì hoãn việc phát lỗi cho tới khi các phần tử đang chờ được xử lý hay không. Khi dùng mặc định, lỗi có thể được ưu tiên chuyển xuống thay vì chờ drain hết hàng đợi. Nếu nghiệp vụ cần xử lý các phần tử đã được xếp trước lỗi, hãy kiểm tra và chọn chính sách `delayError` phù hợp; không giả định mọi phần tử đang chờ luôn được phát trước terminal error.
+In Reactor, the `publishOn(scheduler, delayError, prefetch)` overload allows choosing whether to delay error emission until queued elements have been processed. With the default behavior, an error may be fast-tracked downstream rather than waiting to drain the queue. If business logic requires processing elements already queued before an error, check and select the appropriate `delayError` policy; do not assume all pending elements are always emitted before a terminal error.
 
-Khi Subscriber hủy subscription, Reactor truyền việc hủy upstream và dọn hàng đợi liên quan theo vòng đời của operator. Tuy nhiên, một tác vụ đã bắt đầu chạy hoặc một side effect đã thực hiện không tự động bị rollback. Nếu công việc downstream có side effect, cần thiết kế tính idempotent hoặc cơ chế bù trừ riêng.
+When a Subscriber cancels the subscription, Reactor propagates cancellation upstream and cleans up associated queues per the operator's lifecycle. However, a task already started or a side effect already executed is not automatically rolled back. If downstream work has side effects, idempotency or separate compensation mechanisms must be designed.
 
-## Chọn scheduler cho phần downstream
+## Choosing a scheduler for the downstream segment
 
-`publishOn` và `observeOn` chỉ chuyển nơi xử lý; scheduler được chọn vẫn cần phù hợp với loại công việc:
+`publishOn` and `observeOn` only shift where work runs; the chosen scheduler still needs to fit the workload type:
 
-| Loại công việc downstream | Scheduler thường phù hợp | Lý do |
+| Downstream workload type | Usually suitable scheduler | Reason |
 |---|---|---|
-| Tính toán CPU-bound ngắn, không blocking | `Schedulers.parallel()` trong Reactor; `Schedulers.computation()` trong RxJava | Dùng pool phù hợp với năng lực CPU |
-| Gọi thư viện blocking hoặc I/O cũ | `Schedulers.boundedElastic()` trong Reactor; scheduler I/O thích hợp trong RxJava | Cô lập thread bị chặn khỏi pool CPU/event loop |
-| Xử lý tuần tự cần cô lập một luồng | `Schedulers.single()` hoặc scheduler một luồng riêng | Có một worker tuần tự cho nhóm thao tác |
-| Công việc có executor riêng do ứng dụng quản lý | Scheduler bọc executor hoặc scheduler tạo riêng | Tích hợp với giới hạn và vòng đời tài nguyên đã có |
+| Short, non-blocking CPU-bound computation | `Schedulers.parallel()` in Reactor; `Schedulers.computation()` in RxJava | Uses a pool matched to CPU capacity |
+| Calling blocking libraries or legacy I/O | `Schedulers.boundedElastic()` in Reactor; appropriate I/O scheduler in RxJava | Isolates blocked threads from CPU/event-loop pools |
+| Sequential processing needing single-lane isolation | `Schedulers.single()` or a dedicated single-thread scheduler | Provides a sequential worker for the group of operations |
+| Work with an application-managed executor | Scheduler wrapping the executor or custom-created scheduler | Integrates with existing resource limits and lifecycle |
 
-Không dùng `Schedulers.parallel()` cho lời gọi blocking kéo dài vì worker CPU có thể bị chiếm giữ. Cũng không chuyển mọi operator sang `boundedElastic()` theo thói quen; pool có giới hạn vẫn có hàng đợi và giới hạn tài nguyên. Hãy chuyển đúng nhóm thao tác cần thiết và đặt timeout/concurrency cho lời gọi bên ngoài.
+Do not use `Schedulers.parallel()` for long-running blocking calls because CPU workers can be occupied. Nor should you habitually move every operator onto `boundedElastic()`; a bounded pool still has queues and resource limits. Shift only the group of operations that needs it and set timeouts/concurrency limits on external calls.
 
-## Tránh các lỗi phổ biến
+## Avoiding common mistakes
 
-**Đặt `publishOn` sau công việc cần cô lập.** Những toán tử đứng trước ranh giới vẫn chạy ở upstream. Hãy đặt nó trước nhóm bước cần đổi nơi xử lý.
+**Placing `publishOn` after work that needs isolation.** Operators before the boundary still run upstream. Place it before the group of steps whose execution venue needs changing.
 
-**Nhầm `publishOn` với `subscribeOn`.** `publishOn` chuyển xử lý downstream; `subscribeOn` điều khiển nơi bắt đầu subscription và thực thi nguồn theo ngữ nghĩa của nguồn.
+**Confusing `publishOn` with `subscribeOn`.** `publishOn` shifts downstream processing; `subscribeOn` controls where subscription starts and source execution per source semantics.
 
-**Cho rằng mỗi `publishOn` tạo một thread mới.** Scheduler quản lý worker và tài nguyên; nhiều subscription hoặc nhiều tác vụ có thể dùng chung scheduler. Không tạo thread thủ công cho từng phần tử.
+**Assuming every `publishOn` creates a new thread.** Schedulers manage workers and resources; multiple subscriptions or tasks may share a scheduler. Do not manually spawn threads per element.
 
-**Cho rằng chuyển scheduler làm công việc chạy song song.** Một ranh giới `publishOn` vẫn xử lý tín hiệu tuần tự cho subscription. Muốn concurrency cần operator và mô hình phân chia công việc phù hợp.
+**Assuming switching schedulers makes work run in parallel.** A `publishOn` boundary still processes signals sequentially for a subscription. Concurrency requires appropriate operators and work-splitting models.
 
-**Thêm nhiều ranh giới mà không đo lường.** Mỗi ranh giới có thể tạo queue, prefetch và chi phí lập lịch. Dùng số lượng ranh giới tối thiểu đáp ứng yêu cầu thực thi.
+**Adding many boundaries without measuring.** Each boundary can create queues, prefetching, and scheduling overhead. Use the minimum number of boundaries that satisfy execution requirements.
 
-**Dùng prefetch lớn để che giấu consumer chậm.** Buffer lớn có thể làm độ trễ và bộ nhớ tăng. Đo throughput, queue và thời gian xử lý trước khi điều chỉnh.
+**Using large prefetch to hide a slow consumer.** Large buffers can increase latency and memory usage. Measure throughput, queues, and processing times before tuning.
 
-**Chặn worker downstream.** `publishOn` không biến lời gọi blocking thành non-blocking. Dùng scheduler phù hợp và giới hạn số tác vụ đang chạy.
+**Blocking downstream workers.** `publishOn` does not turn blocking calls into non-blocking ones. Use an appropriate scheduler and limit active tasks.
 
-**Dùng `observeOn` như thể đó là API Reactor.** `observeOn` là tên thường gặp trong RxJava; Reactor sử dụng `publishOn`. Chọn đúng API theo thư viện trong dự án.
+**Using `observeOn` as if it were a Reactor API.** `observeOn` is the common name in RxJava; Reactor uses `publishOn`. Choose the right API for your project's library.
 
-## Kiểm thử ranh giới bằng `StepVerifier`
+## Testing boundaries with `StepVerifier`
 
-`StepVerifier` giúp kiểm tra dữ liệu và terminal signal sau khi chuyển scheduler. Có thể dùng scheduler riêng để quan sát thread xử lý downstream:
+`StepVerifier` helps verify data and terminal signals after switching schedulers. You can use a dedicated scheduler to observe the downstream processing thread:
 
 ```java
 import java.util.List;
@@ -258,21 +258,21 @@ class PublishOnTest {
 }
 ```
 
-Test xác nhận các callback `doOnNext` sau `publishOn` chạy trên scheduler riêng. `CopyOnWriteArrayList` giúp thu thập tên thread an toàn nếu test được mở rộng. Scheduler riêng được dispose trong `finally` để không giữ thread sau khi test kết thúc.
+The test verifies that `doOnNext` callbacks after `publishOn` run on the dedicated scheduler. `CopyOnWriteArrayList` safely collects thread names if the test is expanded. The dedicated scheduler is disposed in `finally` so no threads linger after the test ends.
 
-Ngoài thread, hãy kiểm thử các khía cạnh quan trọng khác:
+Beyond threads, verify other critical aspects:
 
-- Dữ liệu và thứ tự downstream có được giữ nguyên không.
-- Lỗi có được chuyển tới downstream theo chính sách `delayError` đã chọn không.
-- Hủy subscription có dừng việc nhận thêm dữ liệu không.
-- Prefetch phù hợp với tốc độ và kích thước phần tử không.
-- Công việc blocking có thực sự được chuyển khỏi thread nguồn/event loop không.
+- Are downstream data and ordering preserved?
+- Are errors propagated downstream according to the chosen `delayError` policy?
+- Does cancelling the subscription stop further data reception?
+- Is prefetch appropriate for element rate and size?
+- Is blocking work actually moved off the source/event-loop thread?
 
-Không nên dùng `Thread.sleep` để chứng minh scheduler đã chuyển thread. Dùng `StepVerifier`, latch hoặc công cụ kiểm thử có điều khiển để đồng bộ kết quả; tên thread có thể được ghi nhận tại các ranh giới để chẩn đoán.
+You should not use `Thread.sleep` to prove a scheduler switched threads. Use `StepVerifier`, latches, or deterministic test tools to synchronize results; thread names can be recorded at boundaries for diagnostics.
 
-## Quan sát khi chạy ứng dụng
+## Observing in a running application
 
-Khi cần xác nhận vị trí xử lý, đặt log hoặc metric ở hai phía ranh giới:
+When you need to confirm where processing occurs, place logs or metrics on both sides of the boundary:
 
 ```java
 Flux<Event> result = eventSource()
@@ -282,19 +282,19 @@ Flux<Event> result = eventSource()
     .map(this::transform);
 ```
 
-Ghi nhận tên thread, event ID, thời gian nhận và thời gian hoàn tất giúp phân biệt độ trễ do nguồn, hàng đợi scheduler hay phép tính downstream. Trong môi trường tải lớn, nên dùng metric về throughput, độ trễ, queue và số tác vụ đang chờ thay vì log mọi phần tử.
+Recording thread name, event ID, receipt time, and completion time helps distinguish latency caused by the source, scheduler queue, or downstream computation. In high-load environments, use metrics for throughput, latency, queues, and pending tasks rather than logging every element.
 
-Nếu downstream thường xuyên xử lý chậm hơn upstream, việc đổi scheduler có thể chỉ chuyển nơi backlog hình thành. Hãy xem xét prefetch, concurrency, giới hạn buffer và chính sách bỏ/giữ dữ liệu theo yêu cầu nghiệp vụ. Với dữ liệu cần giữ đầy đủ, có thể cần lưu trữ bền vững hoặc điều tiết nguồn thay vì tăng queue trong heap.
+If downstream consistently processes slower than upstream, switching schedulers may only relocate where the backlog forms. Review prefetch, concurrency, buffer limits, and drop/retention policies according to business needs. Where all data must be retained, durable storage or source throttling may be needed instead of growing heap queues.
 
-## Tự kiểm tra
+## Self-check
 
-1. Trong Reactor, `publishOn` ảnh hưởng những toán tử nào khi đặt giữa hai `map`?
-2. Vì sao `publishOn` không chuyển các toán tử nằm trước nó sang scheduler mới?
-3. `observeOn` thường được dùng trong thư viện nào và API tương ứng trong Reactor là gì?
-4. `publishOn` khác `subscribeOn` ở điểm nào?
-5. Vì sao `publishOn` tạo ranh giới bất đồng bộ và có thể làm phát sinh hàng đợi/prefetch?
-6. Nếu downstream xử lý chậm hơn upstream, điều gì có thể xảy ra với queue và độ trễ?
-7. Vì sao đổi scheduler không tự làm các phần tử chạy song song?
-8. Khi nào nên dùng `parallel`, `boundedElastic` hoặc scheduler một luồng cho phần downstream?
+1. In Reactor, which operators does `publishOn` affect when placed between two `map` calls?
+2. Why does `publishOn` not move operators placed before it onto the new scheduler?
+3. Which library commonly uses `observeOn` and what is the corresponding API in Reactor?
+4. How does `publishOn` differ from `subscribeOn`?
+5. Why does `publishOn` create an asynchronous boundary and potentially introduce queues/prefetching?
+6. If downstream processes slower than upstream, what can happen to queues and latency?
+7. Why does switching schedulers not automatically make elements run in parallel?
+8. When should you use `parallel`, `boundedElastic`, or a single-thread scheduler for the downstream segment?
 
-Khi đặt `publishOn` hoặc `observeOn` đúng vị trí, bạn có thể chuyển nhóm xử lý phía sau sang scheduler phù hợp, giữ rõ ranh giới giữa nguồn và consumer, đồng thời kiểm soát hàng đợi, demand và vòng đời tài nguyên trong pipeline reactive.
+When you place `publishOn` or `observeOn` at the right position, you can shift subsequent processing to an appropriate scheduler, keep clear boundaries between source and consumer, and control queues, demand, and resource lifecycles in a reactive pipeline.

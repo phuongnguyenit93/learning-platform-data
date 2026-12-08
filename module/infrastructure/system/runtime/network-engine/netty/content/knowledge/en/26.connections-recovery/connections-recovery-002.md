@@ -1,132 +1,133 @@
-# ReadTimeoutHandler, WriteTimeoutHandler và phạm vi thời hạn
+# ReadTimeoutHandler, WriteTimeoutHandler, and Deadline Scope
 
-## 1. Vì sao một hệ thống Netty cần nhiều loại timeout?
+## 1. Why Does a Netty System Need Multiple Types of Timeouts?
 
-Một client kết nối TCP tới server Netty, gửi yêu cầu và chờ kết quả. Sự cố có thể xuất hiện ở những thời điểm rất khác nhau: TCP chưa kết nối được, TLS chưa bắt tay xong, đầu bên kia ngừng gửi dữ liệu, yêu cầu mắc kẹt trong hàng đợi nghiệp vụ, hoặc dữ liệu phản hồi chưa được ghi ra khỏi pipeline. Dùng một giá trị “timeout 10 giây” cho tất cả các tình huống sẽ dễ đóng nhầm kết nối hợp lệ và không phát hiện được những yêu cầu đã chờ quá lâu.
+A client opens a TCP connection to a Netty server, sends a request, and waits for the result. Failures can occur at very different moments: TCP has not connected yet, TLS has not finished handshaking, the remote peer stops sending data, the request gets stuck in a business queue, or response data has not been written out of the pipeline. Using a single "10-second timeout" for every situation will easily close valid connections prematurely and fail to detect requests that have waited too long.
 
-Trong module `RUNTIME_NETWORK_ENGINE_NETTY`, chúng ta xây dựng client/server bất đồng bộ dựa trên `EventLoop`, `Channel` và pipeline handler. Netty cung cấp `ReadTimeoutHandler`, `WriteTimeoutHandler` và `IdleStateHandler` để theo dõi một số loại thời gian ở mức kênh. Ứng dụng vẫn phải tự thiết kế **deadline đầu-cuối** cho từng yêu cầu, giới hạn tải và phục hồi kết nối khi cần.
+In the `RUNTIME_NETWORK_ENGINE_NETTY` module, we build asynchronous clients/servers based on `EventLoop`, `Channel`, and pipeline handlers. Netty provides `ReadTimeoutHandler`, `WriteTimeoutHandler`, and `IdleStateHandler` to track certain channel-level timings. The application must still design **end-to-end deadlines** per request, load limits, and connection recovery when needed.
 
-Xét ví dụ một client gọi API qua một kết nối TCP đã được thiết lập:
+Consider an example of a client calling an API over an established TCP connection:
 
-1. Client gửi `GET /orders/42`; server nhận đủ yêu cầu trong 20 ms.
-2. Worker của server chờ queue 800 ms rồi truy vấn cơ sở dữ liệu 3 giây.
-3. Server ghi phản hồi thành công vào kênh trong 5 ms, nhưng client đã đặt deadline 2 giây.
-4. Kết quả phản hồi “ghi thành công” ở server **không có nghĩa** yêu cầu được hoàn tất đúng hạn ở phía client.
+1. The client sends `GET /orders/42`; the server receives the complete request in 20 ms.
+2. A server worker waits in a queue for 800 ms and then queries the database for 3 seconds.
+3. The server writes the response successfully to the channel in 5 ms, yet the client had set a 2-second deadline.
+4. A "write succeeded" result on the server **does not mean** the request completed on time on the client side.
 
-Để hiểu và giải quyết đúng, cần phân biệt **thời điểm bắt đầu tính**, **sự kiện nào làm đồng hồ được đặt lại**, **phạm vi được bảo vệ**, **hành động khi quá giờ** và **ngân sách thời gian còn lại**.
+To understand and solve this properly, we must distinguish **when the clock starts**, **which events reset the clock**, **the protected scope**, **the action on expiration**, and **the remaining time budget**.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-- Giải thích điều kiện kích hoạt `ReadTimeoutHandler` và `WriteTimeoutHandler`, khác nhau giữa write timeout và writer-idle.
-- Đặt timeout vào vị trí phù hợp trong pipeline TCP/HTTP/TLS mà không nhầm thời gian kết nối với thời gian xử lý yêu cầu.
-- Thiết kế deadline đầu-cuối, chuyển ngân sách thời gian qua queue, worker, downstream và retry.
-- Xử lý exception, đóng kết nối, giải phóng `ByteBuf`/promise và tránh chặn `EventLoop`.
-- Kiểm thử tình huống không có dữ liệu, ghi bị treo, client chậm, multiplexing và phục hồi kết nối.
+- Explain the trigger conditions of `ReadTimeoutHandler` and `WriteTimeoutHandler`, and the difference between write timeout and writer-idle.
+- Place timeouts at appropriate positions in TCP/HTTP/TLS pipelines without confusing connection time with request processing time.
+- Design end-to-end deadlines and propagate the remaining time budget across queues, workers, downstream calls, and retries.
+- Handle exceptions, close connections, release `ByteBuf`/promises, and avoid blocking the `EventLoop`.
+- Test scenarios with no incoming data, stalled writes, slow clients, multiplexing, and connection recovery.
 
-## 2. Bảng phân biệt các loại thời hạn
+## 2. Comparison Table of Deadline Types
 
-| Cơ chế | Phạm vi theo dõi | Bắt đầu / đặt lại khi nào? | Khi hết hạn | Không bảo đảm điều gì? |
+| Mechanism | Monitored Scope | When Started / Reset? | On Expiration | What It Does Not Guarantee |
 | --- | --- | --- | --- | --- |
-| `ChannelOption.CONNECT_TIMEOUT_MILLIS` | Một nỗ lực thiết lập TCP ở client | Khi `Bootstrap.connect(...)` bắt đầu nỗ lực kết nối | Kết nối thất bại; tương lai kết nối báo lỗi | Không giới hạn TLS, đọc dữ liệu, thời gian xử lý request |
-| `SslHandler` handshake timeout | Một phiên bắt tay TLS | Khi quá trình handshake bắt đầu | Handshake thất bại; kênh thường được đóng | Không đo thời gian xử lý ứng dụng sau handshake |
-| `ReadTimeoutHandler` | **Mức Channel**: không có inbound read event đi qua handler trong một khoảng | Đo khoảng không đọc từ lúc handler hoạt động và từ hoạt động đọc gần nhất | Phát `ReadTimeoutException` và mặc định đóng kênh | Không giới hạn thời gian xử lý của request khi kênh vẫn nhận dữ liệu |
-| `WriteTimeoutHandler` | **Từng thao tác write** đang chờ hoàn tất | Bắt đầu khi một `write(...)` đi qua handler; theo dõi `ChannelPromise` tương ứng | Phát `WriteTimeoutException` và mặc định đóng kênh | Không đo khoảng im lặng khi **không có write**; không chứng minh peer đã nhận dữ liệu |
-| `IdleStateHandler` | Không có inbound, outbound, hoặc cả hai tùy cấu hình | Bộ đếm idle được reset theo sự kiện đọc/ghi mà handler quan sát | Phát `IdleStateEvent` để ứng dụng tự quyết định | Mặc định không đóng kênh; không phải deadline cho một request |
-| Deadline ứng dụng | Một yêu cầu, một thao tác nghiệp vụ hoặc một luồng công việc | Bắt đầu tại thời điểm nhận trách nhiệm xử lý; tính từ hạn chót cố định | Ứng dụng tự trả timeout, hủy/từ chối, giải phóng tài nguyên | Không thay thế phát hiện mất kết nối hoặc giới hạn hàng đợi |
+| `ChannelOption.CONNECT_TIMEOUT_MILLIS` | A single TCP setup attempt on the client | When `Bootstrap.connect(...)` starts the connection attempt | Connection fails; connect future reports error | Does not bound TLS, reading data, or request processing time |
+| `SslHandler` handshake timeout | A single TLS handshake session | When the handshake starts | Handshake fails; channel is usually closed | Does not measure application processing time after handshake |
+| `ReadTimeoutHandler` | **Channel-level**: no inbound read event passing through the handler for an interval | Measures silent read intervals from when the handler becomes active and from the latest read activity | Emits `ReadTimeoutException` and closes the channel by default | Does not bound request processing time while the channel still receives data |
+| `WriteTimeoutHandler` | **Per individual write operation** pending completion | Starts when a `write(...)` passes through the handler; tracks the corresponding `ChannelPromise` | Emits `WriteTimeoutException` and closes the channel by default | Does not measure silence when **there are no writes**; does not prove peer received data |
+| `IdleStateHandler` | No inbound, outbound, or both depending on config | Idle counters reset on read/write events observed by the handler | Emits `IdleStateEvent` for the application to decide | Does not close the channel by default; not a per-request deadline |
+| Application deadline | A single request, business operation, or workflow | Starts when accepting responsibility for processing; measured from a fixed cutoff | Application returns timeout, cancels/rejects, releases resources | Does not replace disconnect detection or queue limits |
 
-**Hai điểm quan trọng:** `ReadTimeoutHandler` đo **khoảng không có dữ liệu đến tại vị trí của nó trong pipeline**, còn `WriteTimeoutHandler` đo **thời gian một write chưa hoàn tất**. Không handler nào tự động đặt deadline cho toàn bộ việc “nhận request → chờ queue → xử lý → nhận phản hồi”.
+**Two critical points:** `ReadTimeoutHandler` measures **intervals without incoming data at its position in the pipeline**, whereas `WriteTimeoutHandler` measures **the time a single write remains incomplete**. Neither handler automatically sets a deadline for the entire "receive request → wait in queue → process → receive response" cycle.
 
-### 2.1. Minh họa thời gian
+### 2.1. Timeline Illustration
 
 ```text
 T0       T1              T2                  T3              T4
 |--------|---------------|-------------------|---------------|
-connect  request đủ      vào worker         có kết quả      gửi đáp ứng
-         [queue wait]    [business / DB]                      [write]
+connect  request         enters worker       result ready    send response
+         complete        [business / DB]                     [write]
+         [queue wait]
          <---------------- request deadline ----------------->
 
-ReadTimeoutHandler: đo im lặng của inbound events trên Channel.
-WriteTimeoutHandler: đo từng write promise còn chờ tại T4 trở đi.
-Request deadline: tính từ T1 (hoặc thời điểm gateway nhận request) đến hoàn tất;
-                  không reset chỉ vì vừa nhận thêm byte, vừa retry hay vừa ghi.
+ReadTimeoutHandler: measures inbound-event silence on the Channel.
+WriteTimeoutHandler: measures each pending write promise from T4 onward.
+Request deadline: measured from T1 (or when gateway receives request) to completion;
+                  NOT reset merely because more bytes arrived, a retry ran, or a write occurred.
 ```
 
-Với protocol cho phép nhiều request dùng chung một kênh, T1/T2/T3/T4 xảy ra **đồng thời cho nhiều request**. Không được dùng một bộ đếm read-idle của Channel để suy ra deadline riêng của từng request.
+For protocols allowing multiple requests to share one channel, T1/T2/T3/T4 occur **concurrently for multiple requests**. A single Channel-wide read-idle counter must not be used to infer per-request deadlines.
 
-## 3. ReadTimeoutHandler: không có hoạt động đọc trong một khoảng
+## 3. ReadTimeoutHandler: No Read Activity for an Interval
 
-`ReadTimeoutHandler` thuộc `io.netty.handler.timeout`, kế thừa hành vi theo dõi reader idle từ `IdleStateHandler`. Khi không có inbound read event đi qua handler trong khoảng cấu hình, nó phát `ReadTimeoutException` qua pipeline và theo hành vi mặc định **đóng Channel**. Ngữ nghĩa là **inbound inactivity**, không phải “toàn bộ yêu cầu đọc quá chậm”.
+`ReadTimeoutHandler` belongs to `io.netty.handler.timeout` and inherits reader-idle tracking behavior from `IdleStateHandler`. When no inbound read event passes through the handler within the configured interval, it fires `ReadTimeoutException` through the pipeline and, by default, **closes the Channel**. Its semantics are **inbound inactivity**, not "the whole request read too slowly".
 
-Đặt `ReadTimeoutHandler(15, TimeUnit.SECONDS)` nghĩa là khi kênh không có hoạt động đọc mà handler nhận diện trong khoảng 15 giây thì kênh bị coi là đọc quá hạn. Timer chạy theo cơ chế scheduler của Netty; thời điểm kích hoạt có thể trễ một chút vì lập lịch và tải `EventLoop`, không phải cam kết thời gian thực tuyệt đối.
+Setting `ReadTimeoutHandler(15, TimeUnit.SECONDS)` means that when the channel has no read activity recognized by the handler for 15 seconds, the channel is considered read-timed-out. The timer runs on Netty's scheduler; firing times can be slightly delayed due to scheduling and `EventLoop` load, rather than offering hard real-time guarantees.
 
-### 3.1. Vị trí trong pipeline quyết định thế nào là “đã đọc”
+### 3.1. Pipeline Placement Determines What Counts as "Read"
 
-Pipeline Netty xử lý inbound theo thứ tự từ đầu đến cuối. Vì handler chỉ thấy sự kiện **đi tới chính nó**, vị trí đặt có ý nghĩa:
+The Netty pipeline processes inbound events from head to tail. Because a handler only sees events **reaching it**, its placement matters:
 
 ```text
 TCP inbound ByteBuf
        |
        v
-[LineBasedFrameDecoder] -- chỉ chuyển frame hoàn chỉnh
+[LineBasedFrameDecoder] -- forwards only complete frames
        |
        v
-[ReadTimeoutHandler]   -- đếm hoạt động đọc của frame hoàn chỉnh
+[ReadTimeoutHandler]   -- counts read activity of complete frames
        |
        v
 [StringDecoder] -> [BusinessHandler]
 ```
 
-Nếu đặt `ReadTimeoutHandler` **trước** frame decoder, các mảnh byte nhận đều đặn có thể giữ kết nối “còn hoạt động”, dù client chưa gửi đủ một frame. Đặt **sau** frame decoder giúp đo khoảng cách giữa các frame hoàn chỉnh đi qua, hạn chế kiểu gửi nhỏ giọt không hoàn tất frame. Dù vậy vẫn cần giới hạn kích thước frame, thời gian xây dựng header/body và tốc độ đọc tối thiểu theo giao thức; một handler không thể thay thế toàn bộ cơ chế chống slow client.
+If `ReadTimeoutHandler` is placed **before** the frame decoder, steady byte fragments can keep the connection "active" even though the client has not sent a complete frame. Placing it **after** the frame decoder measures intervals between complete frames passing through, curbing trickle-send patterns that never finish a frame. Even so, you still need limits on frame size, header/body assembly time, and minimum protocol read rate; one handler cannot replace a complete slow-client defense.
 
-Nếu có `SslHandler`, các sự kiện handshake TLS và dữ liệu ứng dụng cũng có phạm vi khác nhau. Ví dụ một read timeout đặt sau bộ giải mã ứng dụng có thể kích hoạt dù TLS đang hoạt động nhưng chưa có request hợp lệ. Hãy giới hạn **thời gian handshake TLS** bằng chính cấu hình `SslHandler`; chỉ đo sự im lặng của ứng dụng ở giai đoạn thích hợp.
+With `SslHandler`, TLS handshake events and application data also have different scopes. For instance, a read timeout placed after the application decoder might fire while TLS is active if no valid application request has arrived yet. Bound **TLS handshake duration** using `SslHandler`'s own configuration, and only measure application silence at the appropriate stage.
 
-### 3.2. Các tình huống dễ hiểu sai
+### 3.2. Commonly Misunderstood Scenarios
 
-- **Ứng dụng gửi push một chiều:** server thường xuyên ghi sự kiện cho client nhưng client không bao giờ gửi request. Read timeout vẫn có thể đóng kết nối hợp lệ; nên dùng protocol ping/pong, heartbeat hoặc idle policy có tính đến chiều dữ liệu.
-- **Request đã nhận xong, worker chạy 30 giây:** nếu không còn inbound event, read timeout 10 giây có thể đóng kết nối dù worker vẫn đang tính toán. Deadline nghiệp vụ và trạng thái request phải điều phối cách này.
-- **HTTP keep-alive:** thời gian không có request giữa hai lần sử dụng một connection không đồng nghĩa với request đang treo. Chính sách giữ kết nối nhàn rỗi phải tách khỏi deadline khi đang phục vụ request.
-- **HTTP/2/WebSocket:** một frame/ping trên kênh có thể reset trạng thái read-idle dù một stream/request khác đã quá hạn; cần timeout ở mức stream/request riêng.
-- **TCP bị mất đường truyền:** khi không có dữ liệu, read timeout/heartbeat giúp phát hiện tình trạng im lặng theo chính sách; không chứng minh ngay lập tức đầu bên kia đã chết.
+- **Unidirectional push applications:** the server regularly writes events to the client while the client never sends requests. A read timeout can still close a valid connection; use protocol ping/pong, heartbeats, or an idle policy accounting for data direction.
+- **Request received, worker runs for 30 seconds:** if no more inbound events arrive, a 10-second read timeout can close the connection while the worker is still computing. Business deadlines and request state must coordinate this behavior.
+- **HTTP keep-alive:** idle time between two uses of a connection does not mean a request is hung. Idle connection retention policy must be separated from active request serving deadlines.
+- **HTTP/2/WebSocket:** a frame/ping on the channel can reset read-idle state even while another stream/request has timed out; per-stream/per-request timeouts are needed.
+- **TCP link loss:** when there is no data, read timeout/heartbeat detects silence per policy; it does not immediately prove the other side is dead.
 
-### 3.3. Khi nào nên dùng IdleStateHandler thay thế?
+### 3.3. When Should You Use IdleStateHandler Instead?
 
-`ReadTimeoutHandler` phù hợp nếu chính sách đơn giản là: “sau N giây không có dữ liệu cần thiết thì đóng channel”. Nếu cần thực hiện nhiều bước như **gửi ping sau 20 giây reader-idle, đợi pong thêm 5 giây rồi mới đóng**, `IdleStateHandler` và một handler theo dõi heartbeat thường rõ ràng hơn. `IdleStateHandler` phát `IdleStateEvent`, còn ứng dụng chịu trách nhiệm viết ping, quản lý số lần bỏ lỡ và đóng kênh nếu cần.
+`ReadTimeoutHandler` fits a simple policy: "after N seconds without needed data, close the channel." If multiple steps are required—such as **sending a ping after 20 seconds of reader-idle, waiting another 5 seconds for pong, and only then closing**—`IdleStateHandler` paired with a heartbeat-tracking handler is usually clearer. `IdleStateHandler` emits `IdleStateEvent`, while the application handles writing pings, tracking missed counts, and closing the channel if needed.
 
-Không nên gửi ping vô hạn khi không có pong: heartbeat cũng tiêu thụ write buffer và băng thông. Giới hạn số heartbeat đang chờ và tổng thời gian chờ phản hồi.
+Do not send pings indefinitely without receiving pongs: heartbeats also consume write buffers and bandwidth. Limit the number of in-flight heartbeats and total wait time for a response.
 
-## 4. WriteTimeoutHandler: một write chưa hoàn tất đúng hạn
+## 4. WriteTimeoutHandler: A Single Write Not Completing on Time
 
-`WriteTimeoutHandler` là outbound handler; với từng thao tác `write(...)` đi qua nó, Netty theo dõi `ChannelPromise` tương ứng. Nếu write chưa hoàn tất sau khoảng cấu hình, nó phát `WriteTimeoutException` và theo mặc định đóng `Channel`. Nếu promise đã hoàn tất, bộ hẹn giờ của write được hủy.
+`WriteTimeoutHandler` is an outbound handler; for each `write(...)` passing through it, Netty tracks the corresponding `ChannelPromise`. If the write has not completed after the configured interval, it emits `WriteTimeoutException` and closes the `Channel` by default. Once the promise completes, that write's timer is cancelled.
 
-Ví dụ: server gọi `ctx.writeAndFlush(response)` nhưng socket outbound chậm, pending writes không thoát được. `WriteTimeoutHandler(3, TimeUnit.SECONDS)` có thể phát hiện một write bị treo quá 3 giây.
+For example: the server calls `ctx.writeAndFlush(response)` but the outbound socket is slow and pending writes do not drain. `WriteTimeoutHandler(3, TimeUnit.SECONDS)` can detect a write stalled for over 3 seconds.
 
-**Write thành công ở Netty không có nghĩa client ứng dụng đã đọc hoặc xử lý phản hồi.** Kết quả thành công của `ChannelFuture`/`ChannelPromise` là cam kết ở lớp ghi của pipeline/transport; TCP/TLS, buffer hệ điều hành và peer còn các bước khác. Muốn biết phía bên kia đã xử lý xong phải có application acknowledgement phù hợp.
+**A successful write in Netty does not mean the remote application has read or processed the response.** Completion of `ChannelFuture`/`ChannelPromise` is a guarantee at the pipeline/transport write layer; TCP/TLS, OS buffers, and the peer have further steps. Knowing whether the other side finished processing requires an appropriate application acknowledgement.
 
-### 4.1. Phân biệt writer idle với write timeout
+### 4.1. Distinguishing Writer Idle from Write Timeout
 
-| Tình huống | `WriteTimeoutHandler` | `IdleStateHandler` với writer idle |
+| Situation | `WriteTimeoutHandler` | `IdleStateHandler` with writer idle |
 | --- | --- | --- |
-| 30 giây không gọi write | Không có write đang chờ để áp dụng timeout | Có thể phát `WRITER_IDLE` |
-| Một write bị pending quá 5 giây | Có thể phát `WriteTimeoutException` nếu giới hạn là 5 giây | Chỉ đánh giá hoạt động ghi/idle, không thay thế deadline của promise |
-| Gọi write rất thường xuyên nhưng client đọc chậm | Theo dõi các promise đang pending | Các sự kiện write có thể tiếp tục làm mới mốc writer idle |
-| Cần chủ động gửi heartbeat theo chu kỳ | Không đúng nhiệm vụ | Thích hợp nếu phối hợp với logic ứng dụng |
+| 30 seconds without calling write | No pending write to time out | Can emit `WRITER_IDLE` |
+| A write pending for over 5 seconds | Can emit `WriteTimeoutException` if limit is 5 seconds | Only evaluates write/idle activity; does not replace promise deadline |
+| Calling write very frequently while client reads slowly | Tracks the pending promises | Write events may continue refreshing the writer idle timestamp |
+| Need to proactively send periodic heartbeats | Not its responsibility | Suitable when combined with application logic |
 
-### 4.2. Quan hệ với write buffer và backpressure
+### 4.2. Relationship with Write Buffer and Backpressure
 
-`Channel.isWritable()` phản ánh áp lực gửi theo write buffer watermark và một số giới hạn writability khác. Khi outbound quá nhiều, Netty có thể chuyển trạng thái sang không writable. `WriteTimeoutHandler` **không thay thế** các biện pháp:
+`Channel.isWritable()` reflects sending pressure based on the write buffer watermark and other writability limits. When outbound queues grow too large, Netty may transition the state to non-writable. `WriteTimeoutHandler` **does not replace** these measures:
 
-1. Dừng sinh/chuyển thêm phản hồi khi `isWritable() == false`; tiếp tục khi `channelWritabilityChanged` và nguồn còn nhu cầu.
-2. Giới hạn số request/response đang xử lý, kích thước phản hồi, write backlog và thời gian client đọc chậm.
-3. Dùng `ChannelFutureListener` để xử lý thành công/thất bại từng write; quản lý `ByteBuf` theo reference counting khi chuyển ownership.
-4. Đặt thời gian write timeout phù hợp với kích thước payload, bandwidth và lưu lượng thật; timeout quá nhỏ làm ngắt nhầm client kết nối chậm hợp lệ.
+1. Stop generating/forwarding more responses when `isWritable() == false`; resume on `channelWritabilityChanged` if the source still has demand.
+2. Bound in-flight requests/responses, response size, write backlog, and how long a slow-reading client is tolerated.
+3. Use `ChannelFutureListener` to handle per-write success/failure; manage `ByteBuf` via reference counting when transferring ownership.
+4. Set the write timeout appropriately for payload size, bandwidth, and real traffic; too small a timeout wrongly disconnects valid slow-link clients.
 
-Không “sửa” vấn đề client chậm bằng cách tiếp tục gọi `writeAndFlush` vô hạn. Khi write buffer tăng mãi, hết bộ nhớ có thể xảy ra trước khi timeout hữu ích.
+Do not "fix" a slow client by continuing to call `writeAndFlush` unboundedly. As the write buffer grows unchecked, out-of-memory can occur before any timeout helps.
 
-## 5. Ví dụ Java/Netty 4.x: server trả lời theo dòng
+## 5. Java/Netty 4.x Example: Line-Based Response Server
 
-Ví dụ dưới dùng TCP dạng text: mỗi request kết thúc bằng ký tự xuống dòng, phản hồi `PONG` hoặc `OK`. Pipeline đặt `ReadTimeoutHandler` **sau frame decoder** để coi một dòng hoàn chỉnh là hoạt động đọc. `WriteTimeoutHandler` đặt trên đường outbound để theo dõi promise của các phản hồi. Hai handler đều có mặc định đóng kết nối khi timeout.
+The example below uses text-based TCP: each request ends with a newline, and responses are `PONG` or `OK`. The pipeline places `ReadTimeoutHandler` **after the frame decoder** so a complete line counts as read activity. `WriteTimeoutHandler` sits on the outbound path to monitor response write promises. Both handlers close the connection on timeout by default.
 
 ```java
 import io.netty.bootstrap.ServerBootstrap;
@@ -189,7 +190,7 @@ public final class TimeoutLineServer {
             extends SimpleChannelInboundHandler<String> {
         @Override
         protected void channelRead0(ChannelHandlerContext ctx, String line) {
-            // Ví dụ rất nhẹ; tác vụ nặng phải chuyển sang executor hữu hạn.
+            // Very lightweight example; heavy work must move to a bounded executor.
             String reply = "PING".equalsIgnoreCase(line.trim())
                 ? "PONG\n" : "OK\n";
 
@@ -206,49 +207,49 @@ public final class TimeoutLineServer {
             } else {
                 System.err.println("Channel error: " + cause);
             }
-            // Read/WriteTimeoutHandler đã có chính sách đóng mặc định;
-            // đóng thêm tại đây là idempotent trong ví dụ này.
+            // Read/WriteTimeoutHandler already has a default close policy;
+            // closing again here is idempotent in this example.
             ctx.close();
         }
     }
 }
 ```
 
-Một số điểm cần hiểu rõ:
+Key points to understand clearly:
 
-- Luồng đọc đi từ `frame → readTimeout → decoder → business`. Tại điểm đặt này, byte đến nhưng chưa tạo được dòng hoàn chỉnh **không** làm reset đồng hồ quan sát của `readTimeout`.
-- Luồng outbound từ `business` đi ngược qua `writeTimeout → encoder → head`. Timer của write áp dụng cho promise của phản hồi được ghi.
-- Đoạn `channelRead0` chỉ xử lý rất nhẹ, không `Thread.sleep`, không gọi đồng bộ DB/HTTP, không `sync()/await()` trên `EventLoop`.
-- `SimpleChannelInboundHandler<String>` không giữ `ByteBuf`; các `ByteBuf` do decoder nhận có vòng đời riêng. Nếu chuyển `ByteBuf` sang executor bất đồng bộ, phải chuyển quyền sở hữu đúng cách bằng `retain()`/copy và `release()` tại đường hoàn tất/hủy.
-- Ví dụ không có TLS, xác thực, request deadline riêng, quota hay reconnect; đó là các trách nhiệm bổ sung của hệ thống thực tế.
+- The read flow goes `frame → readTimeout → decoder → business`. At this placement, arriving bytes that do not yet form a complete line **do not** reset `readTimeout`'s clock.
+- The outbound flow goes from `business` back through `writeTimeout → encoder → head`. The write timer applies to the promise of the written response.
+- `channelRead0` performs only trivial work—no `Thread.sleep`, no synchronous DB/HTTP calls, no `sync()/await()` on the `EventLoop`.
+- `SimpleChannelInboundHandler<String>` does not retain `ByteBuf`; the `ByteBuf` instances received by the decoder have their own lifecycle. If passing a `ByteBuf` to an async executor, transfer ownership properly with `retain()`/copy and `release()` on all completion/cancellation paths.
+- The example omits TLS, authentication, per-request deadlines, quotas, and reconnects; those are additional responsibilities in real systems.
 
-**Kỳ vọng khi thử thủ công:** một client kết nối nhưng không gửi dòng hoàn chỉnh sẽ bị đóng sau khoảng 20 giây, kể từ mốc đọc gần nhất mà `ReadTimeoutHandler` nhận được. Một client liên tục gửi `PING\n` sẽ nhận `PONG\n`; việc ghi phản hồi bình thường không tự làm đồng hồ read timeout được reset.
+**Expected manual test behavior:** a client that connects without sending a complete line will be closed after about 20 seconds from the last read observed by `ReadTimeoutHandler`. A client continuously sending `PING\n` will receive `PONG\n`; normal response writes do not themselves reset the read timeout clock.
 
-### 5.1. Lựa chọn vị trí theo giao thức
+### 5.1. Choosing Placement by Protocol
 
-- **HTTP/1.1:** nếu đo thời gian giữa các phần của request, cần hiểu sự kiện do `HttpServerCodec`/`HttpObjectAggregator` phát ra. Đặt sau aggregator chỉ thấy `FullHttpRequest`, có thể dùng để đòi hỏi request đầy đủ trước khi hết hạn; giới hạn header/body riêng vẫn cần thiết.
-- **HTTP/2:** mỗi kết nối có nhiều stream. Read timeout của channel không thể phân biệt stream A đã treo 20 giây với stream B vẫn đang hoạt động; deadline phải nằm tại request/stream. Chú ý flow control của HTTP/2 khi xử lý write timeout.
-- **WebSocket:** kết nối có thể sống rất lâu dù không có tin nhắn nghiệp vụ. Dùng ping/pong và idle policy theo đặc tính ứng dụng; phân biệt heartbeat với deadline của từng lệnh qua WebSocket.
-- **TLS:** đặt `SslHandler` trong pipeline đúng thứ tự; handshake timeout thuộc `SslHandler`. Tránh để read timeout ở lớp ứng dụng đóng kênh trong giai đoạn bắt tay có thời gian dài hơn chính sách.
+- **HTTP/1.1:** if measuring gaps between parts of a request, understand the events emitted by `HttpServerCodec`/`HttpObjectAggregator`. Placing after the aggregator sees only `FullHttpRequest`, which can enforce receiving the complete request before expiration; separate header/body limits are still necessary.
+- **HTTP/2:** each connection carries multiple streams. A channel read timeout cannot distinguish stream A stalled for 20 seconds from active stream B; deadlines must reside at the request/stream level. Mind HTTP/2 flow control when handling write timeouts.
+- **WebSocket:** connections can stay open long without business messages. Use ping/pong and idle policies tailored to application behavior; separate heartbeats from per-command WebSocket deadlines.
+- **TLS:** place `SslHandler` in the pipeline in the proper order; handshake timeout belongs to `SslHandler`. Avoid letting an application-layer read timeout close the channel during a handshake phase allowed to take longer than that policy.
 
-## 6. Phạm vi deadline: kết nối, request và từng thao tác
+## 6. Deadline Scope: Connection, Request, and Individual Operation
 
-Một **timeout** thường được diễn đạt là “nếu thao tác X mất hơn N giây thì báo lỗi”. **Deadline** là một thời điểm chót cố định cho toàn bộ công việc. Mỗi bước con phải sử dụng **phần thời gian còn lại**, không được tự bắt đầu lại một đồng hồ N giây ở mỗi bước.
+A **timeout** is typically phrased as "if operation X takes longer than N seconds, fail." A **deadline** is a fixed cutoff point for the entire piece of work. Each sub-step must use the **remaining time**, never restarting a fresh N-second clock at every step.
 
-Ví dụ ngân sách tổng cho request là 2.000 ms:
+Consider a total request budget of 2,000 ms:
 
 ```text
 Request accepted ────────────────────────────────────────────────── Deadline
-      0 ms            250 ms       750 ms        1.600 ms         2.000 ms
+      0 ms            250 ms       750 ms        1,600 ms         2,000 ms
        |--- queue ------|--- service ---|------ downstream ------|--- write ---|
-       |<---------------------- tổng <= 2.000 ms ------------------------------>|
+       |<---------------------- total <= 2,000 ms ----------------------------->|
 ```
 
-Giả sử queue đã chờ 600 ms, handler không thể cấp **thêm** 2.000 ms cho DB và 2.000 ms cho ghi phản hồi mà vẫn hứa deadline 2.000 ms. Giới hạn của downstream phải là `min(configuredDownstreamTimeout, remainingBudget)`. Nếu `remainingBudget <= 0` thì dừng trước khi thực hiện việc tốn tài nguyên.
+Suppose the queue already waited 600 ms; the handler cannot grant **another** 2,000 ms to the DB and 2,000 ms to writing the response while still honoring a 2,000 ms deadline. The downstream limit must be `min(configuredDownstreamTimeout, remainingBudget)`. If `remainingBudget <= 0`, stop before doing expensive work.
 
-### 6.1. Tính thời hạn bằng đồng hồ đơn điệu
+### 6.1. Computing Deadlines with a Monotonic Clock
 
-Trong một tiến trình JVM, dùng `System.nanoTime()` để đo thời lượng, vì đồng hồ này phục vụ phép đo elapsed time và không bị ảnh hưởng bởi thay đổi giờ hệ thống như đồng hồ wall-clock. Code sau là một đối tượng ngân sách đơn giản:
+Within a single JVM process, use `System.nanoTime()` to measure durations, because this clock is designed for elapsed-time measurement and is unaffected by system time adjustments like a wall-clock. The following code is a simple budget object:
 
 ```java
 import java.util.concurrent.TimeUnit;
@@ -281,11 +282,11 @@ final class RequestDeadline {
 }
 ```
 
-Đây là mẫu dành cho các timeout có thời lượng thực tế, không gần giới hạn `long` (ví dụ millisecond/second, không phải hàng trăm năm). Không gửi giá trị `System.nanoTime()` của máy A lên máy B: các process/máy có mốc thời gian khác nhau. Khi truyền deadline qua mạng, có thể gửi **thời lượng còn lại** (đã trừ thời gian tại gateway), hoặc deadline thời gian thực kèm chính sách xử lý lệch đồng hồ và trễ truyền.
+This pattern suits practical timeout durations nowhere near `long` limits (e.g., milliseconds/seconds, not centuries). Do not send machine A's `System.nanoTime()` value to machine B: different processes/machines have different origins. When propagating deadlines over the network, transmit **remaining duration** (after subtracting gateway time), or a wall-clock deadline paired with clock-skew and network-delay handling policies.
 
-### 6.2. Vòng đời một request bất đồng bộ
+### 6.2. Lifecycle of an Asynchronous Request
 
-Mỗi request cần một trạng thái hoàn tất duy nhất để cạnh tranh giữa success, timeout, cancel và channel close được giải quyết đúng một lần:
+Each request needs a single completion state so races between success, timeout, cancellation, and channel close resolve exactly once:
 
 ```text
 onRequest(req):
@@ -315,122 +316,122 @@ onRequest(req):
             return protocol error only if safe and channel still writable
 ```
 
-Trong Java, `AtomicBoolean.compareAndSet(false, true)` hoặc một trạng thái yêu cầu được điều phối trên chính `EventLoop` giúp bảo đảm không có hai callback cùng phát phản hồi hoặc giải phóng permit hai lần. Một timeout callback chạy trên EventLoop cần xử lý thật ngắn; việc hủy downstream có thể bất đồng bộ và chưa chắc lập tức ngừng công việc đang chạy. Khi dùng `ScheduledFuture`, hủy lịch đã tạo khi request hoàn tất; xóa request khỏi bảng theo dõi để tránh giữ bộ nhớ cho đến hạn chót.
+In Java, `AtomicBoolean.compareAndSet(false, true)` or a request state coordinated strictly on the `EventLoop` ensures two callbacks never both send responses or release permits twice. A timeout callback running on the EventLoop must be very brief; downstream cancellation may be asynchronous and may not stop running work immediately. When using `ScheduledFuture`, cancel the scheduled timer upon request completion; remove the request from tracking maps to avoid retaining memory until the deadline.
 
-**Phân biệt ba thời điểm hoàn tất:** (1) nghiệp vụ tạo ra kết quả, (2) pipeline hoàn tất write promise, (3) peer xác nhận đã xử lý. Tùy giao thức và SLO, deadline có thể kết thúc tại một trong ba mốc; phải định nghĩa rõ trong contract và metric.
+**Distinguish three completion milestones:** (1) business logic produces a result, (2) pipeline completes the write promise, (3) peer acknowledges processing. Depending on the protocol and SLO, the deadline may end at one of these three points; define it clearly in contracts and metrics.
 
-## 7. Tương tác với phục hồi kết nối và retry
+## 7. Interaction with Connection Recovery and Retries
 
-Read/write timeout thường kéo theo đóng channel, nhưng **không tự tạo kết nối mới**. Client cần quan sát kết quả connect, `exceptionCaught` và `closeFuture()`; sau đó chọn retry/reconnect theo chính sách ứng dụng.
+Read/write timeouts often trigger channel closure, but **they do not automatically create a new connection**. The client must observe connect results, `exceptionCaught`, and `closeFuture()`, then choose retry/reconnect per application policy.
 
-Một quy trình client an toàn có thể là:
+A safe client workflow may look like:
 
-1. Bắt đầu một **overall deadline** cho yêu cầu trước nỗ lực connect đầu tiên.
-2. Mỗi lần connect có `CONNECT_TIMEOUT_MILLIS` riêng; TLS có handshake timeout riêng; tổng thời gian các bước đều bị chặn bởi ngân sách còn lại.
-3. Nếu kết nối lỗi, quyết định retry theo loại lỗi và tính idempotent của thao tác. Với lệnh có thể đã được server thực thi nhưng phản hồi bị mất, không gửi lại mù quáng: dùng `request-id` và cơ chế idempotency/deduplication phía server.
-4. Reconnect bằng exponential backoff có jitter và giới hạn số lần; thực hiện bằng scheduler không chặn, không `Thread.sleep` trên `EventLoop`.
-5. Reuse được channel mới không có nghĩa **reset** overall deadline của yêu cầu cũ. Nếu hạn còn 80 ms, chỉ cân nhắc retry khi có đủ thời gian để thực sự có ích.
-6. Hủy timeout/watchdog gắn với channel cũ và loại callback trễ khỏi request mới bằng request-id/generation id; tránh double-complete và ghi nhầm kênh.
+1. Start an **overall deadline** for the request before the first connect attempt.
+2. Each connect attempt has its own `CONNECT_TIMEOUT_MILLIS`; TLS has its own handshake timeout; total time across all steps is capped by the remaining budget.
+3. If the connection fails, decide whether to retry based on error category and operation idempotency. For commands the server may have executed while the response was lost, do not resend blindly: use `request-id` and server-side idempotency/deduplication.
+4. Reconnect using exponential backoff with jitter and a retry limit; use a non-blocking scheduler, never `Thread.sleep` on the `EventLoop`.
+5. Obtaining a new channel does not **reset** the old request's overall deadline. If 80 ms remain, retry only if enough time exists to be genuinely useful.
+6. Cancel timeouts/watchdogs bound to the old channel and exclude late callbacks from new requests using request-id/generation id; avoid double-completion and writing to the wrong channel.
 
-Các ví dụ cấu hình riêng cho client và TLS:
+Specific configuration examples for client and TLS:
 
 ```java
-// Cấu hình khi Bootstrap client được tạo:
+// Configured when the client Bootstrap is created:
 bootstrap.option(io.netty.channel.ChannelOption.CONNECT_TIMEOUT_MILLIS, 1000);
 
-// Khi thêm TLS vào pipeline:
+// When adding TLS to the pipeline:
 io.netty.handler.ssl.SslHandler ssl =
     sslContext.newHandler(channel.alloc());
 ssl.setHandshakeTimeout(2, java.util.concurrent.TimeUnit.SECONDS);
 channel.pipeline().addFirst("ssl", ssl);
 
-// Các giới hạn trên là cục bộ từng giai đoạn.
-// Request deadline phải được quản lý riêng và giới hạn thời gian còn lại.
+// The limits above are local to each stage.
+// Request deadlines must be managed separately and bound remaining time.
 ```
 
-Cấu hình ví dụ giả định có sẵn `bootstrap`, `sslContext`, `channel`, không phải chương trình độc lập. Nếu ứng dụng yêu cầu deadline 1,5 giây thì timeout handshake 2 giây không được phép kéo cả yêu cầu vượt 1,5 giây; cần tính ngân sách còn lại và hủy/đóng khi overall deadline đến hạn.
+The configuration snippet assumes `bootstrap`, `sslContext`, and `channel` already exist and is not a standalone program. If the application mandates a 1.5-second deadline, a 2-second handshake timeout must not stretch the request beyond 1.5 seconds; track remaining budget and cancel/close when the overall deadline expires.
 
-### 7.1. Những trường hợp đặc biệt
+### 7.1. Special Cases
 
-| Tình huống | Điều cần làm |
+| Scenario | What to Do |
 | --- | --- |
-| HTTP client chờ response header | Dùng deadline riêng cho request hoặc header; inbound từ request khác không được kéo dài deadline đó |
-| Long polling / streaming có chủ đích chờ lâu | Cho phép read inactivity của ứng dụng theo giao thức; vẫn có deadline/heartbeat phù hợp |
-| Nhiều HTTP/2 stream dùng chung một channel | Đếm deadline riêng theo stream; chỉ đóng cả connection khi có lỗi ở mức connection |
-| Hệ thống dùng TLS | Tách thời hạn handshake, chờ read ứng dụng, write promise và đóng TLS; xử lý `SslHandshakeTimeoutException` |
-| Server đợi ACK nghiệp vụ | Thêm deadline riêng cho ACK; write promise thành công không thay ACK |
-| Client dừng đọc | Kết hợp `WriteTimeoutHandler` với write buffer watermark, giới hạn công việc đang chờ và chính sách slow consumer |
-| Peer gửi từng byte để kéo dài kết nối | Giới hạn kích thước, tốc độ tối thiểu và thời gian hoàn thành frame/header; đừng chỉ đo từng mảnh bytes |
-| Server mất CPU vì chặn EventLoop | Chuyển xử lý nặng sang executor hữu hạn; timeout scheduling cũng có thể trễ khi EventLoop bị chặn |
+| HTTP client waiting for response headers | Use a per-request or per-header deadline; inbound traffic from other requests must not extend that deadline |
+| Long polling / streaming intentionally waiting long | Allow application read inactivity per protocol; still apply appropriate deadlines/heartbeats |
+| Multiple HTTP/2 streams sharing one channel | Track deadlines per stream; only close the entire connection on connection-level errors |
+| Systems using TLS | Separate handshake, application read, write promise, and TLS close deadlines; handle `SslHandshakeTimeoutException` |
+| Server waiting for business ACK | Add a separate deadline for the ACK; write promise success does not replace ACK |
+| Client stops reading | Combine `WriteTimeoutHandler` with write buffer watermarks, pending work limits, and slow-consumer policy |
+| Peer sends byte-by-byte to hold connection open | Limit frame/header size, minimum rate, and completion time; do not measure only raw byte chunks |
+| Server loses CPU due to blocked EventLoop | Move heavy work to a bounded executor; timeout scheduling can also lag when EventLoop is blocked |
 
-## 8. Xử lý timeout đúng với backpressure và tài nguyên
+## 8. Handling Timeouts Properly with Backpressure and Resources
 
-Khi timeout xảy ra, chỉ gọi `ctx.close()` chưa đủ cho hệ thống có worker, `ByteBuf`, queue và downstream đang chạy. Những đối tượng này có thể sống lâu hơn channel và tiếp tục tiêu thụ tài nguyên.
+When a timeout occurs, calling `ctx.close()` alone is insufficient for systems with running workers, `ByteBuf`, queues, and downstream calls. Those objects can outlive the channel and keep consuming resources.
 
-- **Giải phóng capacity:** request đã nhận phải trả lại permit hoặc giảm `inFlight` đúng một lần, kể cả khi timeout, hủy, đóng channel hoặc write thất bại.
-- **Giải phóng dữ liệu:** khi di chuyển `ByteBuf` sang tác vụ bất đồng bộ phải cân nhắc `retain()`/copy; mọi đường kết thúc đều `release()` đúng ownership. Netty tự giải phóng buffer ở một số handler, không nên release lặp.
-- **Không hủy nhầm tác vụ:** chỉ hủy một request nếu giao thức và nghiệp vụ cho phép. Khi server đã chấp nhận cam kết xử lý bền vững, client timeout không đồng nghĩa giao dịch chưa hoàn thành.
-- **Không ghi phản hồi muộn:** khi request đã timeout hoặc channel bị đóng, callback hoàn tất muộn phải bị bỏ qua; không trả success của yêu cầu cũ vào kênh vừa được tái sử dụng.
-- **Không làm nghẽn EventLoop:** cả callback timeout, handler exception và logic reconnect đều phải không chặn; tránh đợi `Future.sync()` hoặc thực hiện I/O đồng bộ trên EventLoop.
-- **Không spam log/exception:** timeout dự kiến dưới tải cao nên có metric có nhãn loại timeout, trạng thái kênh, giai đoạn và số lượng, thay vì log stack trace mỗi lần.
+- **Release capacity:** an accepted request must return its permit or decrement `inFlight` exactly once, including on timeout, cancellation, channel close, or write failure.
+- **Release data:** when moving `ByteBuf` to an async task, consider `retain()`/copy; every termination path must `release()` per ownership. Netty auto-releases buffers in certain handlers; do not double-release.
+- **Do not cancel tasks mistakenly:** cancel a request only if the protocol and business logic permit. Once the server has accepted a durable commitment, a client timeout does not mean the transaction never finished.
+- **Do not write late responses:** once a request has timed out or the channel is closed, late completion callbacks must be discarded; never return an old request's success onto a newly reused channel.
+- **Do not stall the EventLoop:** timeout callbacks, exception handlers, and reconnect logic must all be non-blocking; avoid waiting on `Future.sync()` or doing synchronous I/O on the EventLoop.
+- **Do not spam logs/exceptions:** expected timeouts under high load should emit metrics tagged by timeout type, channel state, stage, and count instead of logging full stack traces every time.
 
-Gắn deadline với admission control: nếu request chỉ còn 50 ms trong khi queue chờ trung bình 300 ms, nên từ chối hoặc cho phép fail-fast ngay. Tiếp tục xếp hàng sẽ làm tăng tải và dẫn tới hàng loạt timeout muộn.
+Tie deadlines to admission control: if a request has only 50 ms remaining while the average queue wait is 300 ms, reject or fail-fast immediately. Enqueuing it anyway increases load and leads to cascading late timeouts.
 
-## 9. Đo lường và kiểm thử
+## 9. Measurement and Testing
 
-Để đánh giá chính sách timeout, dùng ít nhất các metric sau:
+To evaluate timeout policies, track at least the following metrics:
 
-| Nhóm metric | Ý nghĩa |
+| Metric Group | Meaning |
 | --- | --- |
-| `connect_timeout_total`, `tls_handshake_timeout_total` | Lỗi ở giai đoạn kết nối/bắt tay |
-| `read_timeout_total`, `write_timeout_total` | Phân loại im lặng inbound và pending write |
-| `request_deadline_exceeded_total`, `request_cancelled_total` | Yêu cầu hết thời gian tổng hoặc bị hủy |
-| `request_elapsed_ms` (p50/p95/p99), `remaining_budget_ms` | Thời lượng thực và ngân sách còn lại tại các giai đoạn |
-| `queue_wait_ms`, `downstream_wait_ms`, `write_pending_ms` | Vị trí tiêu tốn phần lớn deadline |
-| `inflight`, `writable_channels`, `write_buffer_bytes` | Tải nội bộ và áp lực outbound |
-| `late_result_discarded_total`, `retry_attempts_total` | Callback muộn và hoạt động phục hồi |
+| `connect_timeout_total`, `tls_handshake_timeout_total` | Failures during connect/handshake stages |
+| `read_timeout_total`, `write_timeout_total` | Classification of inbound silence vs. pending writes |
+| `request_deadline_exceeded_total`, `request_cancelled_total` | Requests exceeding total budget or cancelled |
+| `request_elapsed_ms` (p50/p95/p99), `remaining_budget_ms` | Actual duration and remaining budget across stages |
+| `queue_wait_ms`, `downstream_wait_ms`, `write_pending_ms` | Where most of the deadline is spent |
+| `inflight`, `writable_channels`, `write_buffer_bytes` | Internal load and outbound pressure |
+| `late_result_discarded_total`, `retry_attempts_total` | Late callbacks and recovery activity |
 
-Gắn nhãn `operation`/`stage`/`timeout_reason` ở mức cardinality kiểm soát được, tránh gắn request-id làm label metrics.
+Use labels like `operation`/`stage`/`timeout_reason` at controlled cardinality; avoid using request-id as a metric label.
 
-### 9.1. Ma trận kiểm thử
+### 9.1. Test Matrix
 
-| Kịch bản | Kết quả cần xác nhận |
+| Scenario | Expected Outcome |
 | --- | --- |
-| Channel không gửi inbound event trong hơn read timeout | Một `ReadTimeoutException` được quan sát; channel đóng theo policy |
-| Client gửi các byte nhưng chưa hoàn thành frame | Read timeout **sau bộ giải mã frame** vẫn có thể kích hoạt; kích thước frame được giới hạn |
-| Client gửi request đều đặn | Không kích hoạt read timeout miễn inbound event phù hợp liên tục đến đúng handler |
-| Có write bị treo quá hạn | `WriteTimeoutException` xuất hiện; promise không được hiểu là remote ACK |
-| 30 giây không hề gọi `write` | `WriteTimeoutHandler` không thay writer-idle; kiểm thử riêng `IdleStateHandler` |
-| Nghiệp vụ chạy lâu nhưng channel vẫn đọc từ stream khác | Deadline từng request hết hạn đúng, không đợi read-idle cả channel |
-| Worker hoàn thành sau deadline | Callback muộn không gửi response; permit và buffer được giải phóng |
-| Timeout đồng thời với thành công hoặc channel close | Một kết quả cuối cùng, một lần release; không có double write/double free |
-| Client reconnect sau read/write timeout | Có backoff + jitter; overall deadline của yêu cầu cũ không bị reset |
-| Downstream chậm, event loop vẫn rảnh | `inFlight`/request deadline phát hiện quá hạn; read/write timeout không bị dùng thay thế |
+| Channel receives no inbound event longer than read timeout | A `ReadTimeoutException` is observed; channel closes per policy |
+| Client sends bytes without completing a frame | Read timeout **after frame decoder** still fires; frame size is bounded |
+| Client sends requests steadily | Read timeout does not fire as long as valid inbound events keep reaching the handler |
+| A write stalls past the limit | `WriteTimeoutException` occurs; promise is not interpreted as remote ACK |
+| 30 seconds with no `write` calls at all | `WriteTimeoutHandler` does not replace writer-idle; test `IdleStateHandler` separately |
+| Business logic runs long while channel reads from another stream | Per-request deadline expires properly without waiting for channel-wide read-idle |
+| Worker finishes after deadline | Late callback sends no response; permits and buffers are released |
+| Timeout races with success or channel close | Single final outcome, single release; no double write/double free |
+| Client reconnects after read/write timeout | Uses backoff + jitter; old request's overall deadline is not reset |
+| Downstream slow while event loop stays idle | `inFlight`/request deadline catches expiration; read/write timeouts are not misused instead |
 
-Dùng `EmbeddedChannel` để kiểm tra pipeline, sự kiện inbound/outbound, exception và lifecycle; dùng scheduler/đồng hồ giả hoặc chức năng chạy scheduled tasks được hỗ trợ bởi phiên bản Netty đang dùng để kiểm tra các đường thời gian một cách có kiểm soát. Với write timeout gắn với trạng thái socket, cần thêm **integration test trên kết nối thật**, tạo client đọc chậm và dữ liệu đủ lớn để hình thành pending write thực sự. Đừng khẳng định đã kiểm thử write timeout chỉ vì đã gọi `writeAndFlush` một lần.
+Use `EmbeddedChannel` to test pipelines, inbound/outbound events, exceptions, and lifecycles; use schedulers/fake clocks or scheduled-task execution hooks supported by your Netty version to verify timing paths deterministically. For write timeouts tied to socket state, add **integration tests over real connections**, creating a slow-reading client and large enough payloads to actually produce pending writes. Do not claim write timeouts are tested just because `writeAndFlush` was called once.
 
-Khi load test, quan sát p99 và số request hoàn tất trong deadline, số kết nối bị đóng ngoài ý muốn, direct memory và write backlog. Tăng traffic, tạo downstream lag và tạm ngừng đọc từ client để xác nhận cả deadline và backpressure đều bảo vệ dịch vụ.
+During load tests, monitor p99 latency, requests completed within deadline, unexpected channel closures, direct memory, and write backlogs. Increase traffic, inject downstream lag, and pause client reads to verify both deadlines and backpressure protect the service.
 
-## 10. Sai lầm phổ biến và cách điều chỉnh
+## 10. Common Mistakes and Fixes
 
-1. **Gọi `ReadTimeoutHandler(5)` là “request timeout 5 giây”.** Đây là timeout đọc ở mức channel, dễ bỏ sót request treo hoặc ngắt nhầm kết nối không nhận inbound.
-2. **Dùng `WriteTimeoutHandler` để phát heartbeat khi không gửi gì.** Nó theo dõi write pending; muốn theo dõi writer idle hãy dùng `IdleStateHandler`.
-3. **Đặt read timeout trước decoder rồi quên client gửi nhỏ giọt.** Byte đến đều nhưng request không hoàn chỉnh vẫn có thể duy trì kênh.
-4. **Cấp lại 2 giây mỗi khi retry/downstream.** Tổng thời gian vượt deadline; truyền ngân sách còn lại qua mọi nỗ lực.
-5. **Giữ nguyên worker và buffer sau khi timeout.** Channel đóng không tự hủy mọi tác vụ ứng dụng; cần lifecycle cleanup tường minh.
-6. **Đồng nhất `ChannelFuture` write success với peer đã xử lý.** TCP/TLS/ứng dụng có các mức xác nhận khác nhau.
-7. **Dùng `Thread.sleep` trong `EventLoop` để đợi reconnect.** Gây chậm mọi channel trên cùng EventLoop, khiến timer bị kích hoạt muộn.
-8. **Áp một read timeout ngắn lên WebSocket/HTTP2 streaming.** Các giao thức sống lâu và multiplex cần heartbeat hoặc deadline của từng request/stream.
+1. **Calling `ReadTimeoutHandler(5)` a "5-second request timeout."** It is a channel-level read timeout, easily missing hung requests or wrongly dropping connections with no inbound traffic.
+2. **Using `WriteTimeoutHandler` to trigger heartbeats when idle.** It tracks pending writes; use `IdleStateHandler` to detect writer idle.
+3. **Placing read timeout before the decoder and forgetting trickle-sending clients.** Steady bytes with incomplete requests can keep the channel alive.
+4. **Granting another 2 seconds on every retry/downstream hop.** Total duration exceeds the deadline; propagate remaining budget across all attempts.
+5. **Leaving workers and buffers alive after timeout.** Closing a channel does not automatically cancel all application tasks; explicit lifecycle cleanup is needed.
+6. **Equating `ChannelFuture` write success with peer processing.** TCP/TLS/application layers have distinct acknowledgement levels.
+7. **Calling `Thread.sleep` inside the `EventLoop` to wait before reconnecting.** Slows every channel on that EventLoop, delaying timer triggers.
+8. **Applying a short read timeout to WebSocket/HTTP2 streaming.** Long-lived and multiplexed protocols require heartbeats or per-request/stream deadlines.
 
-## 11. Bài tập thực hành
+## 11. Practice Exercise
 
-Một server Netty có kết nối TLS, cho phép nhiều yêu cầu trên cùng connection và gọi một downstream mất từ 100 ms đến 5 giây. SLO yêu cầu tương tác là 1,2 giây; client có thể giữ kết nối nhàn rỗi 60 giây và một số client đọc phản hồi rất chậm.
+A Netty server uses TLS, allows multiple requests over the same connection, and calls a downstream service taking between 100 ms and 5 seconds. The interactive request SLO is 1.2 seconds; clients may hold idle connections for 60 seconds, and some clients read responses very slowly.
 
-Hãy thiết kế pipeline, timeout kết nối/TLS, idle policy và request deadline. Giải thích điều gì xảy ra nếu:
+Design the pipeline, connection/TLS timeouts, idle policy, and request deadlines. Explain what happens if:
 
-1. Một kết nối vừa gửi heartbeat nhưng request số 17 đã chạy quá 1,2 giây.
-2. Worker hoàn thành ở 1,25 giây và cố write vào channel cũ đã đóng.
-3. Một write promise chờ 4 giây trong khi các request khác vẫn được nhận.
-4. Client retry request quan trọng sau khi nhận timeout nhưng không biết server đã thực thi lệnh hay chưa.
+1. A connection just exchanged a heartbeat, yet request #17 has already been running over 1.2 seconds.
+2. A worker finishes at 1.25 seconds and attempts to write to the already-closed old channel.
+3. A write promise waits 4 seconds while other requests continue arriving.
+4. A client retries an important request after receiving a timeout without knowing whether the server executed the command.
 
-Một thiết kế phù hợp dùng **deadline 1,2 giây theo từng request**, kết hợp budget còn lại cho queue/downstream, **idle policy 60 giây theo loại kết nối** và heartbeat khi cần; TLS handshake có timeout riêng; write timeout bảo vệ write pending nhưng không thay backpressure. Khi deadline đến hạn, request hoàn tất đúng một lần, kết quả muộn bị loại, tài nguyên được giải phóng và retry chỉ được thực hiện khi thao tác có idempotency/deduplication phù hợp.
+An appropriate design uses a **1.2-second per-request deadline**, propagating remaining budget to queues/downstream calls, a **60-second idle policy per connection type** with heartbeats as needed; TLS handshake gets its own timeout; write timeout guards pending writes without replacing backpressure. When the deadline expires, the request completes exactly once, late results are discarded, resources are freed, and retries occur only when the operation has proper idempotency/deduplication.

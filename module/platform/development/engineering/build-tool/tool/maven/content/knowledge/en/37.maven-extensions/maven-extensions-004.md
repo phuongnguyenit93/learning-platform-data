@@ -1,32 +1,32 @@
-# Truy cập MavenProject, MavenSession và mô hình dự án khi mở rộng Maven
+# Accessing `MavenProject`, `MavenSession`, and the Project Model When Extending Maven
 
-## 1. Mục tiêu bài học
+## 1. Lesson Objectives
 
-Khi viết một Maven plugin tùy chỉnh, bạn thường cần biết **project nào đang được build**, version nào thực sự có hiệu lực sau khi kế thừa parent POM, build directory ở đâu, reactor có những module nào, người dùng truyền `-D` property gì và dependencies nào đã được Maven phân giải.
+When writing a custom Maven plugin, you often need to know **which project is being built**, what version is actually effective after inheriting from a parent POM, where the build directory is, which modules are in the reactor, what `-D` properties the user passed, and which dependencies Maven has resolved.
 
-Maven 3 cung cấp hai đối tượng context quan trọng:
+Maven 3 provides two key context objects:
 
-- **`org.apache.maven.project.MavenProject`**: đại diện cho một project/module đã được Maven dựng model. Nó có GAV, packaging, basedir, build settings, dependency declarations, properties, source roots và artifact state.
-- **`org.apache.maven.execution.MavenSession`**: đại diện cho một lần thực thi Maven. Nó chứa danh sách project được chọn trong reactor, Maven execution goals, user properties, offline mode, settings và context dùng chung của invocation.
+- **`org.apache.maven.project.MavenProject`**: represents a project/module whose model Maven has built. It holds GAV, packaging, `basedir`, build settings, dependency declarations, properties, source roots, and artifact state.
+- **`org.apache.maven.execution.MavenSession`**: represents a single Maven execution. It holds the list of selected reactor projects, Maven execution goals, user properties, offline mode, settings, and shared context for the invocation.
 
-Bên cạnh đó, **`org.apache.maven.model.Model`** là cấu trúc POM. Không được nhầm một Model với resolved dependency artifacts hay toàn bộ MavenSession.
+Alongside them, **`org.apache.maven.model.Model`** is the POM structure. Never confuse a `Model` with resolved dependency artifacts or the entire `MavenSession`.
 
-Sau bài này, người học có thể:
+After this lesson, you will be able to:
 
-1. Viết một **Mojo** được Maven inject `MavenProject` và `MavenSession`.
-2. Đọc project GAV, packaging, `basedir`, `build.directory`, properties và dependencies.
-3. Phân biệt **original POM**, **effective model**, **resolved artifacts** và **reactor selection**.
-4. Dùng `session.getProjects()`, `session.getTopLevelProject()`, `session.getUserProperties()`, `session.getGoals()` và `session.isOffline()` đúng chỗ.
-5. Khai báo `@Mojo(requiresDependencyResolution = ResolutionScope.RUNTIME)` khi thật sự cần resolved dependencies.
-6. Xây plugin Maven 3 chạy trên **Java 17**, cài vào Maven local repository rồi gọi goal từ một consumer project Java 17 có JUnit 5.
-7. Hiểu `aggregator=true`, per-module execution, `-N`, `-pl`, `-am` và parallel thread safety.
-8. Tránh sửa MavenProject/Session không chủ đích, log secrets hoặc nhầm Maven Core API với application dependency.
+1. Write a **Mojo** into which Maven injects `MavenProject` and `MavenSession`.
+2. Read project GAV, packaging, `basedir`, `build.directory`, properties, and dependencies.
+3. Distinguish **original POM**, **effective model**, **resolved artifacts**, and **reactor selection**.
+4. Use `session.getProjects()`, `session.getTopLevelProject()`, `session.getUserProperties()`, `session.getGoals()`, and `session.isOffline()` properly.
+5. Declare `@Mojo(requiresDependencyResolution = ResolutionScope.RUNTIME)` when resolved dependencies are genuinely needed.
+6. Build a Maven 3 plugin running on **Java 17**, install it into the local Maven repository, and invoke its goals from a Java 17 consumer project with JUnit 5.
+7. Understand `aggregator=true`, per-module execution, `-N`, `-pl`, `-am`, and parallel thread safety.
+8. Avoid unintended mutations to `MavenProject`/Session, logging secrets, or confusing Maven Core APIs with application dependencies.
 
-**Phạm vi tương thích:** ví dụ dùng **Maven 3.9.9**, Java 17 và Maven Plugin Tools **3.15.2** đã ghim để tái hiện. Đây không phải khẳng định phiên bản mới nhất. Maven 4 có API/plugin behavior khác: khi migrate cần đọc hướng dẫn riêng.
+**Compatibility scope:** examples pin **Maven 3.9.9**, Java 17, and Maven Plugin Tools **3.15.2** for reproducibility. This is not a claim of latest versions. Maven 4 has different APIs/plugin behavior: consult its migration guide when migrating.
 
-## 2. Vì sao không tự parse pom.xml khi viết plugin?
+## 2. Why Not Parse `pom.xml` Yourself When Writing a Plugin?
 
-Một child POM có thể khai:
+A child POM might declare:
 
 ```xml
 <parent>
@@ -37,9 +37,9 @@ Một child POM có thể khai:
 <artifactId>service</artifactId>
 ```
 
-Child không nhất thiết tự khai `groupId` hoặc `version` cấp project. Nếu dùng XML parser đơn giản chỉ đọc local `<groupId>`/`<version>`, plugin có thể báo thiếu dữ liệu, dù Maven đã kế thừa hai giá trị từ parent.
+The child does not necessarily declare its own project-level `groupId` or `version`. If you use a simple XML parser that only reads local `<groupId>`/`<version>`, the plugin may report missing data even though Maven inherited both values from the parent.
 
-Cách đúng trong Mojo:
+The right way inside a Mojo:
 
 ```java
 String gav = project.getGroupId() + ":"
@@ -47,11 +47,11 @@ String gav = project.getGroupId() + ":"
         + project.getVersion();
 ```
 
-Các getters trên `MavenProject` thể hiện project sau khi Maven model building đã xử lý inheritance/interpolation/profile activation phù hợp. Bạn không phải tự viết lại Maven Model Builder.
+Getters on `MavenProject` reflect the project after Maven's model builder has processed inheritance, interpolation, and profile activation as appropriate. You do not need to reimplement the Maven Model Builder.
 
-**Tuy nhiên:** project model được xây dựng không có nghĩa tất cả JAR dependencies đã được tải hoặc đã nằm trong resolved classpath.
+**However:** having the project model built does not mean all JAR dependencies have been downloaded or placed on the resolved classpath.
 
-## 3. Sơ đồ ngữ cảnh của Maven plugin
+## 3. Context Diagram of a Maven Plugin
 
 ```text
 Maven CLI: mvn -B -ntp verify -Dinspector.tag=classroom
@@ -78,12 +78,12 @@ Maven CLI: mvn -B -ntp verify -Dinspector.tag=classroom
   (only when requested)
 ```
 
-- `MavenSession` không phải một POM khác, mà là context của invocation.
-- `MavenProject` không phải toàn bộ workspace mà là project mà Mojo đang xử lý.
-- `Model` là dữ liệu khai báo về dependencies/plugins/properties; không chứa toàn bộ downloaded artifact objects.
-- Trong multi-module reactor, một goal có thể chạy trên từng project, còn session list có thể chứa những modules đã được chọn.
+- `MavenSession` is not another POM; it is the context of the invocation.
+- `MavenProject` is not the entire workspace; it is the project currently processed by the Mojo.
+- `Model` is declarative data about dependencies/plugins/properties; it does not contain all downloaded artifact objects.
+- In a multi-module reactor, a goal may run once per project while the session list holds the selected modules.
 
-## 4. Các API Java cần biết
+## 4. Java APIs to Know
 
 ```java
 import org.apache.maven.plugin.AbstractMojo;
@@ -95,93 +95,93 @@ import org.apache.maven.execution.MavenSession;
 import org.apache.maven.model.Model;
 ```
 
-Đây là đoạn imports, chưa phải một class runnable. Một Maven plugin project thường khai:
+This is an imports snippet, not a runnable class. A Maven plugin project typically declares:
 
-- `maven-plugin-api` để có `AbstractMojo`, `MojoExecutionException`.
-- `maven-core` để có `MavenProject`, `MavenSession`.
-- `maven-model` để có `Model`.
-- `maven-artifact` để có `Artifact` khi đọc resolved dependencies.
-- `maven-plugin-annotations` để có `@Mojo`, `@Parameter`, `ResolutionScope`.
-- `maven-plugin-plugin` để sinh plugin descriptor trong JAR.
+- `maven-plugin-api` for `AbstractMojo`, `MojoExecutionException`.
+- `maven-core` for `MavenProject`, `MavenSession`.
+- `maven-model` for `Model`.
+- `maven-artifact` for `Artifact` when reading resolved dependencies.
+- `maven-plugin-annotations` for `@Mojo`, `@Parameter`, `ResolutionScope`.
+- `maven-plugin-plugin` to generate the plugin descriptor inside the JAR.
 
-Các Maven runtime APIs trong plugin project thường để **scope `provided`**, vì Maven runtime cung cấp classes đó. Không bundle một Maven Core khác vào plugin JAR một cách tùy tiện.
+Maven runtime APIs in a plugin project usually use **`provided` scope**, because the Maven runtime supplies those classes. Do not arbitrarily bundle another Maven Core inside a plugin JAR.
 
-## 5. MavenProject cung cấp những gì?
+## 5. What Does `MavenProject` Provide?
 
-API quan trọng của `MavenProject`:
+Key `MavenProject` APIs:
 
-| API | Mục đích |
+| API | Purpose |
 | --- | --- |
-| `getGroupId()`, `getArtifactId()`, `getVersion()` | Effective GAV hiện tại |
+| `getGroupId()`, `getArtifactId()`, `getVersion()` | Current effective GAV |
 | `getPackaging()`, `getName()` | Packaging/name |
-| `getFile()`, `getBasedir()` | File POM/basedir khi có |
-| `getBuild()` | Build config như directory, finalName |
+| `getFile()`, `getBasedir()` | POM file/basedir when present |
+| `getBuild()` | Build config such as directory, `finalName` |
 | `getProperties()` | Project model properties |
-| `getModel()` | Model gắn với MavenProject |
-| `getOriginalModel()` | Original model nếu có |
+| `getModel()` | Model attached to `MavenProject` |
+| `getOriginalModel()` | Original model if available |
 | `getDependencies()` | Model dependency declarations |
 | `getDependencyManagement()` | Managed versions/dependencies |
-| `getArtifacts()` | Resolved project artifacts, có thể lazy/scope-dependent |
-| `getArtifact()` | Artifact đại diện cho chính project |
-| `getModules()` | Module names khai trong model |
-| `getParent()` | MavenProject của declared parent nếu có |
-| `getCompileSourceRoots()` | Main source roots hiện tại |
-| `getTestCompileSourceRoots()` | Test source roots hiện tại |
+| `getArtifacts()` | Resolved project artifacts, may be lazy/scope-dependent |
+| `getArtifact()` | Artifact representing the project itself |
+| `getModules()` | Module names declared in the model |
+| `getParent()` | `MavenProject` of the declared parent if present |
+| `getCompileSourceRoots()` | Current main source roots |
+| `getTestCompileSourceRoots()` | Current test source roots |
 
-**Không coi** `MavenProject` là một global singleton. Nó gắn với module/execution context. Một aggregator root project và một child project là hai MavenProject khác nhau, dù chúng cùng được gọi từ một CLI command.
+**Do not treat** `MavenProject` as a global singleton. It is tied to the module/execution context. An aggregator root project and a child project are two distinct `MavenProject` instances, even when invoked by a single CLI command.
 
-## 6. MavenSession cung cấp những gì?
+## 6. What Does `MavenSession` Provide?
 
-`MavenSession` là context một Maven execution:
+`MavenSession` is the context of a single Maven execution:
 
-| API | Ý nghĩa thực tiễn |
+| API | Practical Meaning |
 | --- | --- |
-| `getProjects()` | Selected reactor MavenProjects cho invocation |
-| `getTopLevelProject()` | Top-level project của session |
-| `getCurrentProject()` | Current project theo session execution context |
-| `getGoals()` | Goals/phases trong execution request |
-| `getUserProperties()` | User properties như `-Dinspector.tag=classroom` |
-| `getSystemProperties()` | System properties của execution |
-| `isOffline()` | Maven có đang chạy offline |
-| `getExecutionRootDirectory()` | Root directory của execution request |
-| `getSettings()` | Maven settings hiện có |
-| `getRepositorySession()` | Maven Resolver context, nâng cao |
-| `getRequest()` | MavenExecutionRequest |
+| `getProjects()` | Selected reactor `MavenProject`s for the invocation |
+| `getTopLevelProject()` | Top-level project of the session |
+| `getCurrentProject()` | Current project per session execution context |
+| `getGoals()` | Goals/phases in the execution request |
+| `getUserProperties()` | User properties like `-Dinspector.tag=classroom` |
+| `getSystemProperties()` | Execution system properties |
+| `isOffline()` | Whether Maven is running offline |
+| `getExecutionRootDirectory()` | Root directory of the execution request |
+| `getSettings()` | Active Maven settings |
+| `getRepositorySession()` | Maven Resolver context (advanced) |
+| `getRequest()` | `MavenExecutionRequest` |
 
-**An toàn:** đừng log toàn bộ `getSettings()`, `getUserProperties()`, `getSystemProperties()` hoặc `getRequest()` trong CI. Chúng có thể mang token, usernames, internal repository URLs và thông tin nhạy cảm.
+**Security:** never dump all of `getSettings()`, `getUserProperties()`, `getSystemProperties()`, or `getRequest()` in CI logs. They can carry tokens, usernames, internal repository URLs, and sensitive data.
 
-## 7. Inject MavenProject bằng @Parameter
+## 7. Injecting `MavenProject` with `@Parameter`
 
-Cách được Maven Plugin Tools tài liệu hóa cho Maven 3:
+Documented approach by Maven Plugin Tools for Maven 3:
 
 ```java
 @Parameter(defaultValue = "${project}", readonly = true, required = true)
 private MavenProject project;
 ```
 
-- `defaultValue="${project}"` dùng Maven Plugin Parameter Expression Evaluator để inject object MavenProject đang được dùng.
-- `readonly=true` cho biết parameter không nên bị user cấu hình tùy ý qua POM.
-- `required=true` để fail configuration khi context bắt buộc không có.
-- Nên khai `@Mojo(requiresProject = true)` cho goal cần đọc project model.
+- `defaultValue="${project}"` uses the Maven Plugin Parameter Expression Evaluator to inject the active `MavenProject` object.
+- `readonly=true` indicates the parameter should not be arbitrarily configured by users in the POM.
+- `required=true` fails configuration if the required context is absent.
+- Declare `@Mojo(requiresProject = true)` for goals that need to read the project model.
 
-**Sai lầm:** tạo `new MavenProject()` trong `execute()` rồi nghĩ đó là project đang build. Object tự tạo không có model/session context Maven đã chuẩn bị.
+**Mistake:** instantiating `new MavenProject()` inside `execute()` thinking it represents the project being built. A manually constructed object lacks the model/session context prepared by Maven.
 
-## 8. Inject MavenSession
+## 8. Injecting `MavenSession`
 
-Tương tự:
+Similarly:
 
 ```java
 @Parameter(defaultValue = "${session}", readonly = true, required = true)
 private MavenSession session;
 ```
 
-Đây là cách lấy session context **do Maven runtime cấp**, không phải tự tạo.
+This retrieves the session context **supplied by the Maven runtime**, rather than creating one manually.
 
-Tài liệu Plugin Tools ở các phiên bản khác nhau từng sử dụng `@Component` cho session/project scoped objects trong Maven 3.2.5+, và tài liệu mới cũng đề cập JSR-330 hoặc `@Parameter` tùy API. Hãy chọn cơ chế được bản Maven + Plugin Tools đang hỗ trợ, đừng đặt nhiều annotation cạnh tranh lên cùng một field.
+Across Plugin Tools versions, `@Component` was previously used for session/project-scoped objects in Maven 3.2.5+, and newer docs also mention JSR-330 or `@Parameter` depending on the API. Choose the mechanism supported by your Maven + Plugin Tools version; do not place competing annotations on the same field.
 
-Bài lab này sử dụng **`@Parameter(defaultValue=...)`** minh bạch, với Maven 3.9.9 baseline.
+This lab uses explicit **`@Parameter(defaultValue=...)`** with the Maven 3.9.9 baseline.
 
-## 9. Parameter project khác parameter cấu hình thường
+## 9. Project Parameter vs. Ordinary Configuration Parameter
 
 ```java
 @Parameter(defaultValue = "${project}", readonly = true)
@@ -191,17 +191,17 @@ private MavenProject project;
 private String tag;
 ```
 
-- Field `project` nhận Maven context.
-- Field `tag` nhận cấu hình do người dùng cung cấp, ví dụ `-Dinspector.tag=classroom`.
-- `${project.version}` là expression trả version String; `${project}` là expression inject cả object.
-- `property` dùng cho một plugin option cụ thể; không có nghĩa CLI `-D` tự thay đổi mọi field trong MavenProject.
-- `readonly=true` là metadata cho configuration, không phải sandbox bảo mật.
+- Field `project` receives Maven context.
+- Field `tag` receives user-supplied configuration, e.g., `-Dinspector.tag=classroom`.
+- `${project.version}` is an expression returning a version `String`; `${project}` injects the object itself.
+- `property` is for a specific plugin option; it does not mean CLI `-D` automatically alters fields on `MavenProject`.
+- `readonly=true` is configuration metadata, not a security sandbox.
 
-Đừng hướng dẫn user truyền `-Dproject=...` để “thay MavenProject” hoặc tự override readonly context.
+Do not instruct users to pass `-Dproject=...` to "swap `MavenProject`" or override readonly context.
 
-## 10. Effective model và original model
+## 10. Effective Model vs. Original Model
 
-Ba cách đọc khác nhau:
+Three distinct ways to read:
 
 ```java
 Model effective = project.getModel();
@@ -209,16 +209,16 @@ Model original = project.getOriginalModel();
 String version = project.getVersion();
 ```
 
-- `getModel()` trả model gắn với MavenProject đã được Maven dựng.
-- `getOriginalModel()` cho original POM model nếu available. Có context original model **không có**; kiểm tra null.
-- `getVersion()` trả version hiệu lực của MavenProject.
-- Cả hai model chứa cấu trúc POM, **không** tự chứa toàn bộ resolved transitive dependency files.
+- `getModel()` returns the model attached to `MavenProject` as built by Maven.
+- `getOriginalModel()` gives the original POM model if available. In some contexts the original model **is absent**; check for `null`.
+- `getVersion()` returns the effective version of `MavenProject`.
+- Both models hold POM structure; **neither** automatically contains all resolved transitive dependency files.
 
-Ví dụ original child POM chỉ có artifactId và parent. Effective version có thể được kế thừa từ parent, còn `getOriginalModel()` vẫn phản ánh khai báo gốc.
+For example, an original child POM may have only `artifactId` and `parent`. The effective version may be inherited from the parent, while `getOriginalModel()` still reflects the original declaration.
 
-Không coi `getModel()` là một XML text nguyên gốc. Nếu muốn một báo cáo human-readable của POM hiệu lực, dùng Maven Help Plugin `effective-pom` hoặc Serialize Model một cách có chủ đích.
+Do not treat `getModel()` as raw XML text. If you want a human-readable report of the effective POM, use the Maven Help Plugin `effective-pom` or explicitly serialize the `Model`.
 
-## 11. Original dependencies và effective model dependencies
+## 11. Original Dependencies vs. Effective Model Dependencies
 
 ```java
 Model original = project.getOriginalModel();
@@ -230,23 +230,23 @@ if (original != null) {
 getLog().info("Model deps: " + effective.getDependencies().size());
 ```
 
-**Cách hiểu:**
+**How to interpret:**
 
-- `original.getDependencies()` phản ánh dependency declarations của original model.
-- `effective.getDependencies()` phản ánh dependencies của effective project model (có thể đã nhận inheritance).
-- Hai số không nhất thiết bằng nhau.
-- Nếu project dùng BOM/dependencyManagement, managed versions có thể thay đổi mà không tăng số dependency declarations.
-- Hai số này không tính toàn bộ transitive graph.
+- `original.getDependencies()` reflects dependency declarations of the original model.
+- `effective.getDependencies()` reflects dependencies of the effective project model (which may have received inherited ones).
+- The two counts need not match.
+- If a project uses a BOM/`dependencyManagement`, managed versions may change without increasing the count of dependency declarations.
+- Neither count includes the full transitive graph.
 
-**Không sửa** `project.getModel().getDependencies()` như cách “điều chỉnh dependency resolution” trong một inspection Mojo. Maven đã dựng graph ở các giai đoạn phù hợp; mutation tùy tiện có thể làm state không nhất quán.
+**Do not mutate** `project.getModel().getDependencies()` as a way to "adjust dependency resolution" inside an inspection Mojo. Maven builds the graph at appropriate stages; arbitrary mutation can leave state inconsistent.
 
-## 12. Project dependency vs resolved artifact
+## 12. Project Dependency vs. Resolved Artifact
 
-Maven Model có `org.apache.maven.model.Dependency`, tức là **khai báo dependency** với groupId/artifactId/version/scope/exclusions.
+Maven Model has `org.apache.maven.model.Dependency`, i.e., a **dependency declaration** with `groupId`/`artifactId`/`version`/`scope`/exclusions.
 
-Maven artifact API có `org.apache.maven.artifact.Artifact`, biểu diễn artifact coordinates và khi đã resolve có thể chứa file/dữ liệu liên quan.
+Maven's artifact API has `org.apache.maven.artifact.Artifact`, representing artifact coordinates and, once resolved, possibly pointing to the associated file/data.
 
-Khác biệt:
+Difference:
 
 ```java
 int declared = project.getModel().getDependencies().size();
@@ -256,28 +256,28 @@ for (Artifact artifact : project.getArtifacts()) {
 }
 ```
 
-Đoạn này là **ý tưởng**, chưa có imports/class bao quanh. `getArtifacts()` có thể phụ thuộc lúc nào goal chạy, scopes cần thiết, và việc Maven đã resolve dependencies chưa.
+This snippet is **conceptual**, without surrounding imports/class. `getArtifacts()` can depend on when the goal runs, required scopes, and whether Maven has resolved dependencies yet.
 
-Nếu Mojo **cần** resolved files, hãy khai `requiresDependencyResolution` trong `@Mojo`, không chỉ gọi `getArtifacts()` rồi hy vọng mọi thứ đã tải.
+If a Mojo **needs** resolved files, declare `requiresDependencyResolution` in `@Mojo`, rather than calling `getArtifacts()` and hoping everything was downloaded.
 
-## 13. Chọn ResolutionScope phù hợp
+## 13. Choosing the Right `ResolutionScope`
 
-Theo Maven Plugin Tools:
+Per Maven Plugin Tools:
 
-| Scope annotation | Phạm vi Maven chuẩn bị |
+| Scope Annotation | What Maven Prepares |
 | --- | --- |
-| `ResolutionScope.NONE` | Không yêu cầu dependency graph |
-| `ResolutionScope.COMPILE` | Compile + provided/system theo semantics |
+| `ResolutionScope.NONE` | No dependency graph required |
+| `ResolutionScope.COMPILE` | Compile + provided/system per semantics |
 | `ResolutionScope.RUNTIME` | Compile + runtime dependencies |
 | `ResolutionScope.TEST` | Compile + provided/system + runtime + test |
-| `ResolutionScope.COMPILE_PLUS_RUNTIME` | Scope mở rộng cho Maven 3 |
-| `ResolutionScope.RUNTIME_PLUS_SYSTEM` | Scope mở rộng cho Maven 3 |
+| `ResolutionScope.COMPILE_PLUS_RUNTIME` | Extended scope for Maven 3 |
+| `ResolutionScope.RUNTIME_PLUS_SYSTEM` | Extended scope for Maven 3 |
 
-Đối với goal chỉ in GAV/packaging, **không cần** `requiresDependencyResolution`. Đối với goal in resolved runtime dependencies, dùng `ResolutionScope.RUNTIME`. Nếu muốn inspect JUnit test classpath thì dùng `ResolutionScope.TEST`, nhưng chỉ khi thực sự cần.
+For a goal that only prints GAV/packaging, `requiresDependencyResolution` **is not needed**. For a goal printing resolved runtime dependencies, use `ResolutionScope.RUNTIME`. If you want to inspect the JUnit test classpath, use `ResolutionScope.TEST`, but only when truly needed.
 
-Scope rộng hơn có thể khiến Maven tải nhiều artifacts hơn và tạo lỗi offline/mirror không cần thiết.
+A broader scope can cause Maven to download more artifacts and trigger unnecessary offline/mirror failures.
 
-## 14. @Mojo có các thuộc tính gì?
+## 14. What Attributes Does `@Mojo` Have?
 
 ```java
 @Mojo(
@@ -289,17 +289,17 @@ Scope rộng hơn có thể khiến Maven tải nhiều artifacts hơn và tạo
 ```
 
 - `name`: goal name.
-- `defaultPhase`: phase mặc định được mô tả trong descriptor.
-- `requiresProject`: yêu cầu context project.
-- `threadSafe`: tuyên bố plugin implementation an toàn với parallel reactor execution.
-- `requiresDependencyResolution`: nếu cần Maven resolve artifacts trước goal.
-- `aggregator`: liên quan goal tổng hợp reactor, nhưng không bảo đảm mọi invocation đều chạy đúng một lần trên mọi module trên disk.
+- `defaultPhase`: default phase recorded in the descriptor.
+- `requiresProject`: requires project context.
+- `threadSafe`: declares the plugin implementation safe for parallel reactor execution.
+- `requiresDependencyResolution`: if Maven must resolve artifacts before the goal.
+- `aggregator`: relates to reactor-aggregating goals, though it does not guarantee every invocation runs once across every module on disk.
 
-**Quan trọng:** `defaultPhase=VALIDATE` không khiến goal tự chạy cùng mọi `mvn validate`. Phải **bind execution** vào lifecycle hoặc gọi goal trực tiếp.
+**Important:** `defaultPhase=VALIDATE` does not make the goal automatically run with every `mvn validate`. You must **bind an execution** to the lifecycle or invoke the goal directly.
 
-## 15. Kiến trúc lab: plugin + consumer
+## 15. Lab Architecture: Plugin + Consumer
 
-Tạo hai Maven projects độc lập:
+Create two independent Maven projects:
 
 ```text
 maven-model-lab/
@@ -315,14 +315,14 @@ maven-model-lab/
         └── test/java/dev/learning/example/DemoAppTest.java
 ```
 
-- `plugin`: packaging `maven-plugin`, cung cấp goals `inspect` và `inspect-deps`.
-- `consumer`: JAR project Java 17 với Commons Lang compile dependency và JUnit test dependency.
-- Build/install plugin trước vào local Maven repository.
-- Chuyển sang consumer, gọi plugin bằng **fully-qualified goal** tránh prefix ambiguity.
+- `plugin`: `maven-plugin` packaging, providing goals `inspect` and `inspect-deps`.
+- `consumer`: Java 17 JAR project with a Commons Lang compile dependency and a JUnit test dependency.
+- Build/install the plugin first into the local Maven repository.
+- Switch to consumer and invoke the plugin using **fully-qualified goals** to avoid prefix ambiguity.
 
-Lab tách rời để không mắc vòng lặp khi consumer cần plugin đang được biên dịch cùng reactor.
+The lab separates the projects to avoid a cycle where the consumer needs a plugin being compiled inside the same reactor.
 
-## 16. Plugin POM đầy đủ (Java 17)
+## 16. Complete Plugin POM (Java 17)
 
 File `plugin/pom.xml`:
 
@@ -418,20 +418,20 @@ File `plugin/pom.xml`:
 </project>
 ```
 
-### Giải thích POM plugin
+### Plugin POM Explanation
 
-1. `<packaging>maven-plugin</packaging>` cho phép Maven dùng lifecycle phù hợp để tạo plugin descriptor.
-2. `maven-plugin-plugin` 3.15.2 quét `@Mojo` annotations và tạo `META-INF/maven/plugin.xml`.
-3. Plugin Tools annotations được khai ở `provided`; Maven Plugin Plugin đọc metadata khi build.
-4. Maven Plugin API/Core/Model/Artifact versions đồng bộ Maven 3.9.9, scope `provided`.
-5. Compiler Plugin ghim Java target 17. Plugin JAR sẽ cần JVM Maven runtime chạy JDK17+.
-6. Cấu hình `goalPrefix` giúp mô tả prefix; lab vẫn gọi bằng full coordinate.
-7. Không tự thêm execution `descriptor` trùng khi packaging `maven-plugin` đã bind goal đó.
-8. Các Maven APIs là **API của build runtime**, không phải dependency runtime của consumer Java application.
+1. `<packaging>maven-plugin</packaging>` lets Maven apply the appropriate lifecycle to generate the plugin descriptor.
+2. `maven-plugin-plugin` 3.15.2 scans `@Mojo` annotations and generates `META-INF/maven/plugin.xml`.
+3. Plugin Tools annotations are declared as `provided`; Maven Plugin Plugin reads metadata during the build.
+4. Maven Plugin API/Core/Model/Artifact versions match Maven 3.9.9 with `provided` scope.
+5. Compiler Plugin pins Java target 17. The plugin JAR will require a Maven JVM runtime running JDK 17+.
+6. Configuring `goalPrefix` documents the prefix; the lab still invokes via full coordinates.
+7. Do not manually add a duplicate `descriptor` execution when `maven-plugin` packaging already binds that goal.
+8. Maven APIs are **build-runtime APIs**, not runtime dependencies of the consumer Java application.
 
-**Lưu ý tương thích:** việc compile với Maven Core 3.9.9 không tự buộc người dùng chạy đúng Maven 3.9.9. Nếu plugin dùng API không có ở Maven runtime cũ, có thể gặp `NoSuchMethodError`; cần kiểm thử/giới hạn Maven versions được hỗ trợ.
+**Compatibility note:** compiling against Maven Core 3.9.9 does not automatically force users to run exactly Maven 3.9.9. If the plugin uses an API absent from an older Maven runtime, `NoSuchMethodError` can occur; test and constrain the supported Maven versions.
 
-## 17. InspectMojo.java hoàn chỉnh
+## 17. Complete `InspectMojo.java`
 
 File `plugin/src/main/java/dev/learning/maven/inspect/InspectMojo.java`:
 
@@ -517,19 +517,19 @@ public final class InspectMojo extends AbstractMojo {
 }
 ```
 
-### Đọc code chính xác
+### Reading the Code Accurately
 
-- `project` và `session` được Maven inject **trước `execute()`**.
-- `project.getGroupId/getArtifactId/getVersion` trả effective GAV.
-- `project.getBuild().getDirectory()` lấy configured build directory thay vì hardcode `target`.
-- `effective.getDependencies().size()` đếm dependencies của effective model, không đếm transitive JARs.
-- `original` được null-check vì không nên giả định mọi synthetic/project model có original POM.
-- `session.getUserProperties()` chỉ đọc key `inspector.tag`, tránh log toàn bộ credentials.
-- `session.getProjects()` là selected reactor projects.
-- `showReactor` là user-configurable option, có thể truyền `-Dinspector.showReactor=false`.
-- Không mutate MavenProject/Session nên logic lab có read-only design.
+- `project` and `session` are injected by Maven **before `execute()`**.
+- `project.getGroupId`/`getArtifactId`/`getVersion` return the effective GAV.
+- `project.getBuild().getDirectory()` reads the configured build directory instead of hardcoding `target`.
+- `effective.getDependencies().size()` counts effective model dependencies, not transitive JARs.
+- `original` is null-checked because you should not assume every synthetic/project model has an original POM.
+- `session.getUserProperties()` reads only the `inspector.tag` key, avoiding logging credentials.
+- `session.getProjects()` holds the selected reactor projects.
+- `showReactor` is a user-configurable option, passable via `-Dinspector.showReactor=false`.
+- Does not mutate `MavenProject`/Session, giving the lab logic a read-only design.
 
-## 18. InspectDependenciesMojo.java hoàn chỉnh
+## 18. Complete `InspectDependenciesMojo.java`
 
 File `plugin/src/main/java/dev/learning/maven/inspect/InspectDependenciesMojo.java`:
 
@@ -586,31 +586,31 @@ public final class InspectDependenciesMojo extends AbstractMojo {
 }
 ```
 
-### Vì sao `requiresDependencyResolution = RUNTIME`?
+### Why `requiresDependencyResolution = RUNTIME`?
 
-Goal đầu tiên `inspect` đọc metadata project, **không cần tải các project runtime JARs**. Goal `inspect-deps` cần artifacts đã resolve nên Maven chuẩn bị runtime classpath theo annotation trước khi thực thi.
+The first goal `inspect` reads project metadata and **does not need to download project runtime JARs**. The `inspect-deps` goal needs resolved artifacts, so Maven prepares the runtime classpath per the annotation before execution.
 
-Ở consumer của lab, Commons Lang compile dependency thường xuất hiện trong runtime artifact set; JUnit Jupiter test dependency không nằm trong runtime scope. Những project khác có thể có nhiều transitive runtime JARs.
+In the lab's consumer, the Commons Lang compile dependency typically appears in the runtime artifact set; the JUnit Jupiter test dependency is not in runtime scope. Other projects may have many transitive runtime JARs.
 
-Không tự suy rằng `getArtifacts()` luôn đầy đủ trước `compile` hoặc `test`: nội dung có thể lazy và phụ thuộc resolution scope/phase. Chính annotation requirements làm việc đó rõ ràng.
+Do not assume `getArtifacts()` is always populated before `compile` or `test`: its content can be lazy and depends on resolution scope/phase. Annotation requirements make that explicit.
 
-## 19. So sánh hai Mojo
+## 19. Comparing the Two Mojos
 
-| Khía cạnh | inspect | inspect-deps |
+| Aspect | `inspect` | `inspect-deps` |
 | --- | --- | --- |
-| Injection `MavenProject` | Có | Có |
-| Injection `MavenSession` | Có | Không cần |
-| Đọc `getModel()` | Có | Không cần |
-| Đọc `getOriginalModel()` | Có | Không cần |
-| Xem selected reactor list | Có | Không cần |
-| Yêu cầu project runtime artifacts | Không | Có |
-| Có thể cần tải Commons Lang trước execute | Không nhất thiết | Có khi uncached |
-| Đếm JUnit test dependency như runtime artifact | Không làm | Không |
-| Sửa project/session model | Không | Không |
+| Injects `MavenProject` | Yes | Yes |
+| Injects `MavenSession` | Yes | Not needed |
+| Reads `getModel()` | Yes | Not needed |
+| Reads `getOriginalModel()` | Yes | Not needed |
+| Views selected reactor list | Yes | Not needed |
+| Requires project runtime artifacts | No | Yes |
+| May need to download Commons Lang before execute | Not necessarily | Yes when uncached |
+| Counts JUnit test dependency as runtime artifact | Does not | No |
+| Mutates project/session model | No | No |
 
-**Không cấu hình `ResolutionScope.TEST` trên mọi goal**: làm vậy có thể tăng network/CPU và gây failure trong môi trường offline dù goal chỉ cần đọc version.
+**Do not configure `ResolutionScope.TEST` on every goal**: doing so can increase network/CPU load and cause failures in offline environments even when a goal only needs to read the version.
 
-## 20. Consumer pom.xml độc lập
+## 20. Independent Consumer `pom.xml`
 
 File `consumer/pom.xml`:
 
@@ -677,9 +677,9 @@ File `consumer/pom.xml`:
 </project>
 ```
 
-POM consumer **không khai plugin tùy chỉnh**; ta gọi goal bằng full-coordinate trực tiếp để kiểm chứng injection. Việc Maven local repository đã chứa plugin **không có nghĩa** plugin tự chạy trong `mvn verify`.
+The consumer POM **does not declare the custom plugin**; we invoke the goal directly via full coordinates to verify injection. Having the plugin in the local Maven repository **does not mean** the plugin automatically runs during `mvn verify`.
 
-## 21. Consumer main Java
+## 21. Consumer Main Java
 
 File `consumer/src/main/java/dev/learning/example/DemoApp.java`:
 
@@ -702,15 +702,15 @@ public final class DemoApp {
 }
 ```
 
-**Stdout chính xác của ứng dụng**:
+**Exact stdout of the application**:
 
 ```text
 Hello Maven model
 ```
 
-Đây là Java 17 chạy được nếu Commons Lang JAR có trong runtime classpath. POM tạo plain JAR và không có `Main-Class`, nên **không hướng dẫn** `java -jar target/demo-consumer-1.0.0.jar` như một executable jar.
+This is runnable Java 17 if the Commons Lang JAR is on the runtime classpath. The POM creates a plain JAR without a `Main-Class`, so **do not suggest** running `java -jar target/demo-consumer-1.0.0.jar` as an executable JAR.
 
-## 22. Consumer JUnit test
+## 22. Consumer JUnit Test
 
 File `consumer/src/test/java/dev/learning/example/DemoAppTest.java`:
 
@@ -728,11 +728,11 @@ class DemoAppTest {
 }
 ```
 
-Unit test dùng JUnit Jupiter 5.11.4 ở scope test và Surefire 3.2.5. Test này xác minh behavior Java main, nhưng **không** thay plugin descriptor/injection integration test.
+The unit test uses JUnit Jupiter 5.11.4 in `test` scope and Surefire 3.2.5. This test verifies Java main behavior, **not** replacing plugin descriptor/injection integration tests.
 
-## 23. Build và install plugin
+## 23. Building and Installing the Plugin
 
-Từ thư mục `maven-model-lab/`:
+From `maven-model-lab/`:
 
 **Linux/macOS:**
 
@@ -750,7 +750,7 @@ mvn -B -ntp clean install
 jar tf "target\project-inspector-maven-plugin-1.0.0.jar"
 ```
 
-Khi thành công, Maven Plugin Plugin tạo `META-INF/maven/plugin.xml` trong plugin JAR. Trong listing tìm:
+When successful, Maven Plugin Plugin creates `META-INF/maven/plugin.xml` inside the plugin JAR. In the listing, look for:
 
 ```text
 META-INF/maven/plugin.xml
@@ -758,13 +758,13 @@ dev/learning/maven/inspect/InspectMojo.class
 dev/learning/maven/inspect/InspectDependenciesMojo.class
 ```
 
-Đây là **các entries cần xuất hiện**, không phải toàn bộ output. Maven Plugin Tools cũng ghi goal descriptors cho `inspect` và `inspect-deps`.
+These are **entries that must appear**, not the entire output. Maven Plugin Tools also records goal descriptors for `inspect` and `inspect-deps`.
 
-`mvn install` ghi plugin artifact vào **local Maven repository**, không publish lên Maven Central. Consumer phải dùng cùng Maven repository hoặc một repository thực sự chứa plugin artifact phù hợp.
+`mvn install` writes the plugin artifact to the **local Maven repository**; it does not publish to Maven Central. The consumer must use the same Maven repository or a repository that actually hosts the appropriate plugin artifact.
 
-## 24. Chạy plugin từ consumer
+## 24. Running the Plugin from the Consumer
 
-Từ thư mục `plugin`, chuyển sang consumer rồi build:
+From `plugin`, switch to `consumer` and build:
 
 **Linux/macOS:**
 
@@ -782,7 +782,7 @@ mvn -B -ntp clean verify
 mvn -B -ntp dev.learning.maven:project-inspector-maven-plugin:1.0.0:inspect "-Dinspector.tag=classroom"
 ```
 
-Những **dòng log cốt lõi dự kiến**, sau khi bỏ Maven banners và những đường dẫn riêng máy:
+Expected **core log lines**, omitting Maven banners and machine-specific paths:
 
 ```text
 [INFO] project.gav=dev.learning.example:demo-consumer:1.0.0
@@ -796,78 +796,78 @@ Những **dòng log cốt lõi dự kiến**, sau khi bỏ Maven banners và nh�
 [INFO] reactor.project=dev.learning.example:demo-consumer:1.0.0
 ```
 
-**Các dòng basedir/build.directory thay đổi theo máy và được lược khỏi ví dụ.** `session.offline=false` giả sử bạn không dùng `-o`. Con số selected projects bằng 1 trong consumer độc lập, không phải cam kết cho multi-module project.
+**Lines for `basedir`/`build.directory` vary by machine and are omitted from the example.** `session.offline=false` assumes you did not pass `-o`. The selected projects count of 1 applies to a standalone consumer, not a guarantee for a multi-module project.
 
-Nếu Maven runtime/Plugin Tools khác baseline, log text có thể khác; phần cần xác minh là project/session values.
+If the Maven runtime/Plugin Tools differs from the baseline, log text may vary; what to verify are the project/session values.
 
-## 25. Chạy inspect-deps và so scope
+## 25. Running `inspect-deps` and Comparing Scopes
 
-Trong consumer:
+In `consumer`:
 
 ```bash
 mvn -B -ntp dev.learning.maven:project-inspector-maven-plugin:1.0.0:inspect-deps
 ```
 
-Với runtime dependency graph của consumer baseline, dòng quan trọng dự kiến:
+With the baseline consumer's runtime dependency graph, the expected key line is:
 
 ```text
 [INFO] runtime.artifact=org.apache.commons:commons-lang3:3.14.0:compile
 ```
 
-- Commons Lang là compile dependency nhưng được dùng ở runtime, nên nằm trong runtime resolution scope.
-- JUnit Jupiter là test-only dependency, nên thường không hiện ở goal yêu cầu runtime scope.
-- `model.effective.dependencies=2` ở goal trước **không mâu thuẫn** với runtime resolved artifact set ít hơn.
-- Plugin API/Core dependencies ở project plugin **không bị biến thành project dependencies của consumer**.
+- Commons Lang is a compile dependency yet is used at runtime, so it appears in the runtime resolution scope.
+- JUnit Jupiter is a test-only dependency, so it normally does not appear in a goal requesting runtime scope.
+- `model.effective.dependencies=2` in the earlier goal **does not contradict** a smaller runtime resolved artifact set.
+- Plugin API/Core dependencies in the plugin project **do not turn into project dependencies of the consumer**.
 
-Không hardcode `runtime.resolved.count=1` trong automated tests của mọi invocation: nếu project có thêm transitive deps, profiles hoặc goals trước đó, data có thể thay đổi.
+Do not hardcode `runtime.resolved.count=1` in automated tests across arbitrary invocations: if a project has additional transitive deps, profiles, or prior goals, the data can change.
 
-## 26. Chạy Java main đúng classpath
+## 26. Running Java Main with the Right Classpath
 
-Cách tiện với Maven Exec Plugin full-coordinate:
+Conveniently using Maven Exec Plugin with full coordinates:
 
 ```bash
 mvn -B -ntp org.codehaus.mojo:exec-maven-plugin:3.5.0:java -Dexec.mainClass=dev.learning.example.DemoApp
 ```
 
-Stdout của chương trình:
+Program stdout:
 
 ```text
 Hello Maven model
 ```
 
-Exec Plugin có thể cần được tải lần đầu; nó là plugin khác, không phải goal của plugin inspector.
+Exec Plugin may need to be downloaded on first run; it is a separate plugin, not a goal of the inspector plugin.
 
-**Linux/macOS** với Maven local repo mặc định:
+**Linux/macOS** with the default local Maven repo:
 
 ```bash
 java -cp "target/classes:$HOME/.m2/repository/org/apache/commons/commons-lang3/3.14.0/commons-lang3-3.14.0.jar" dev.learning.example.DemoApp
 ```
 
-**Windows PowerShell** với local repo mặc định:
+**Windows PowerShell** with the default local repo:
 
 ```powershell
 java -cp "target\classes;$HOME\.m2\repository\org\apache\commons\commons-lang3\3.14.0\commons-lang3-3.14.0.jar" dev.learning.example.DemoApp
 ```
 
-Nếu dùng `-Dmaven.repo.local` hoặc custom Maven settings, phải thay path trong `-cp`. Hai lệnh java direct cần `target/classes` được build trước.
+If using `-Dmaven.repo.local` or custom Maven settings, adjust the path in `-cp`. Both direct `java` commands require `target/classes` to have been built first.
 
-## 27. Goal trực tiếp khác lifecycle phase
+## 27. Direct Goal vs. Lifecycle Phase
 
-Một `@Mojo(defaultPhase=VALIDATE)` **không đồng nghĩa** tự chạy trong mọi:
+A `@Mojo(defaultPhase=VALIDATE)` **does not mean** it automatically runs in every:
 
 ```bash
 mvn validate
 ```
 
-Lệnh full-coordinate:
+A full-coordinate command:
 
 ```bash
 mvn dev.learning.maven:project-inspector-maven-plugin:1.0.0:inspect
 ```
 
-thực thi goal cụ thể mà **không bắt Maven tự chạy toàn bộ compile/test lifecycle**.
+executes the specific goal **without forcing Maven to run the entire compile/test lifecycle**.
 
-Nếu muốn tự động chạy `inspect` cùng `mvn validate`, khai một execution trong **consumer/pom.xml**:
+To run `inspect` automatically with `mvn validate`, declare an execution in **`consumer/pom.xml`**:
 
 ```xml
 <plugin>
@@ -886,21 +886,21 @@ Nếu muốn tự động chạy `inspect` cùng `mvn validate`, khai một exec
 </plugin>
 ```
 
-Fragment trên phải đặt dưới `<build><plugins>...</plugins></build>`. Đây là **tùy chọn bổ sung**, không có trong consumer POM baseline.
+This fragment must sit under `<build><plugins>...</plugins></build>`. It is an **optional addition**, absent from the baseline consumer POM.
 
-Sau khi bind:
+After binding:
 
 ```bash
 mvn -B -ntp validate -Dinspector.tag=lifecycle
 ```
 
-`inspect` được gọi bởi lifecycle. Nếu chạy `mvn validate plugin:inspect` khi inspect cũng đã được bind vào validate, goal có thể chạy **hai lần**.
+`inspect` is invoked by the lifecycle. If you run `mvn validate plugin:inspect` while `inspect` is already bound to `validate`, the goal may run **twice**.
 
-`pluginManagement` quản lý versions/config nhưng **không tự kích hoạt** tất cả custom goal executions.
+`pluginManagement` manages versions/config but **does not automatically activate** custom goal executions.
 
-## 28. Reactor projects khác modules khai trong POM
+## 28. Reactor Projects vs. Modules Declared in the POM
 
-Ví dụ:
+Example:
 
 ```text
 reactor/
@@ -909,7 +909,7 @@ reactor/
 └── service/pom.xml
 ```
 
-Root POM khai:
+Root POM declares:
 
 ```xml
 <modules>
@@ -918,20 +918,20 @@ Root POM khai:
 </modules>
 ```
 
-Phân biệt:
+Distinguish:
 
-- `rootProject.getModules()` trả danh sách tên modules khai trong root model, như `api`, `service`.
-- `session.getProjects()` trả MavenProject objects **được Maven chọn trong invocation**.
-- `session.getTopLevelProject()` trả top-level project theo session.
-- `session.getExecutionRootDirectory()` trả execution root directory.
-- `project.getBasedir()` trả directory của **module đang xử lý**.
-- `project.getParent()` liên quan declared parent POM, không nhất thiết là aggregator root.
+- `rootProject.getModules()` returns the list of module names declared in the root model, such as `api`, `service`.
+- `session.getProjects()` returns the `MavenProject` objects **selected by Maven in the invocation**.
+- `session.getTopLevelProject()` returns the top-level project of the session.
+- `session.getExecutionRootDirectory()` returns the execution root directory.
+- `project.getBasedir()` returns the directory of the **module currently being processed**.
+- `project.getParent()` refers to the declared parent POM, not necessarily the aggregator root.
 
-Không đồng nhất **aggregation** (`<modules>`) và **inheritance** (`<parent>`). Một aggregator POM có thể không phải parent của mọi module và ngược lại.
+Do not equate **aggregation** (`<modules>`) with **inheritance** (`<parent>`). An aggregator POM may not be the parent of every module and vice versa.
 
-## 29. -N, -pl, -am ảnh hưởng session.getProjects
+## 29. How `-N`, `-pl`, and `-am` Affect `session.getProjects`
 
-Từ reactor root:
+From the reactor root:
 
 ```bash
 mvn -B -ntp validate
@@ -940,18 +940,18 @@ mvn -B -ntp -pl :service validate
 mvn -B -ntp -pl :service -am validate
 ```
 
-- Lệnh không selectors thường chọn reactor projects theo normal traversal.
-- `-N` non-recursive, không xử lý các child modules như full reactor.
-- `-pl :service` chọn service module.
-- `-am` chọn thêm reactor dependencies cần thiết để build module đó.
+- Commands without selectors normally select reactor projects via normal traversal.
+- `-N` is non-recursive, not processing child modules as a full reactor.
+- `-pl :service` selects the `service` module.
+- `-am` also selects upstream reactor dependencies needed to build that module.
 
-Vì vậy **không assert** `session.getProjects().size()` phải bằng số child directories trên disk. Nó là selected Maven projects theo request.
+Therefore, **do not assert** that `session.getProjects().size()` equals the number of child directories on disk. It represents the selected Maven projects for the request.
 
-Một plugin chạy per-module có thể được thực thi nhiều lần với **injected project khác nhau**, trong khi `session.getProjects()` vẫn mô tả selected reactor cho invocation.
+A per-module plugin may execute multiple times with **different injected `project` instances**, while `session.getProjects()` still describes the selected reactor for the invocation.
 
-## 30. Aggregator Mojo khác per-project Mojo
+## 30. Aggregator Mojo vs. Per-Project Mojo
 
-Một goal dùng để tổng hợp toàn reactor có thể khai:
+A goal used to aggregate across the entire reactor may declare:
 
 ```java
 @Mojo(
@@ -961,41 +961,41 @@ Một goal dùng để tổng hợp toàn reactor có thể khai:
 )
 ```
 
-Đây chỉ là annotation fragment, không phải chương trình hoàn chỉnh.
+This is only an annotation fragment, not a complete program.
 
-Aggregator behavior phụ thuộc cách gọi goal, lifecycle và reactor selection. **Không coi** `aggregator=true` là bảo đảm “quét mọi module có trên filesystem” khi user đang dùng `-pl`, `-N` hoặc chạy từ một module con.
+Aggregator behavior depends on how the goal is invoked, the lifecycle, and reactor selection. **Do not treat** `aggregator=true` as a guarantee to "scan every module on the filesystem" when the user passes `-pl`, `-N`, or invokes from a submodule.
 
-Khi thiết kế aggregator:
+When designing an aggregator:
 
-1. Quy định phải chạy từ root hay chỉ selected reactor.
-2. Duyệt `session.getProjects()` theo ngữ cảnh.
-3. Tránh ghi cùng output file từ per-module goals đồng thời.
-4. Nếu chạy song song, xác định rõ thread safety.
-5. Chỉ tổng hợp dữ liệu của các modules thực sự được Maven chọn.
-6. Không mutate object state của modules nếu goal chỉ làm báo cáo.
+1. Specify whether it must run from the root or only over the selected reactor.
+2. Iterate `session.getProjects()` according to context.
+3. Avoid writing to the same output file from concurrent per-module goals.
+4. If running in parallel, explicitly define thread safety.
+5. Aggregate only data from modules actually selected by Maven.
+6. Do not mutate module object state if the goal only produces a report.
 
-## 31. getCurrentProject có thay injected project không?
+## 31. Does `getCurrentProject` Replace the Injected `project`?
 
-MavenSession có API:
+`MavenSession` has the API:
 
 ```java
 MavenProject current = session.getCurrentProject();
 ```
 
-Nhưng nếu Mojo đã được inject:
+However, if the Mojo already injects:
 
 ```java
 @Parameter(defaultValue = "${project}", readonly = true)
 private MavenProject project;
 ```
 
-hãy **ưu tiên injected `project`** cho current module processing. `session.getCurrentProject()` phụ thuộc execution context, không phải cơ chế chọn module tùy ý. Trong parallel reactor, đừng dựa vào một session-global mutable current-project field như giả thiết thread-safety.
+**prefer the injected `project`** for current-module processing. `session.getCurrentProject()` depends on execution context, not an arbitrary module selector. In a parallel reactor, do not rely on a session-global mutable current-project field as thread-safe.
 
-Không gọi `session.setCurrentProject(...)` trong plugin chỉ để ép context của một child module.
+Do not call `session.setCurrentProject(...)` in a plugin just to force a child module's context.
 
-## 32. User properties khác project properties
+## 32. User Properties vs. Project Properties
 
-Trong POM:
+In the POM:
 
 ```xml
 <properties>
@@ -1003,7 +1003,7 @@ Trong POM:
 </properties>
 ```
 
-Trong Mojo:
+In the Mojo:
 
 ```java
 String language = project.getProperties()
@@ -1013,17 +1013,17 @@ String tag = session.getUserProperties()
         .getProperty("inspector.tag", "unset");
 ```
 
-- `project.getProperties()` thuộc MavenProject model, có thể gồm các values inherited/effective.
-- `session.getUserProperties()` gồm user overrides như `-Dinspector.tag=classroom`.
-- `session.getSystemProperties()` có system properties dùng để xây model/activate profiles.
-- `@Parameter(property = "inspector.tag")` là cách thích hợp để khai **tùy chọn plugin** có thể cấu hình.
-- Không giả định mọi CLI `-D` value đều được ghi vào `project.getProperties()` theo đúng hình thức raw POM.
+- `project.getProperties()` belongs to the `MavenProject` model and may include inherited/effective values.
+- `session.getUserProperties()` holds user overrides like `-Dinspector.tag=classroom`.
+- `session.getSystemProperties()` contains system properties used for model building/profile activation.
+- `@Parameter(property = "inspector.tag")` is the proper way to declare a configurable **plugin option**.
+- Do not assume every CLI `-D` value is written into `project.getProperties()` verbatim like in a raw POM.
 
-**Lưu ý bảo mật:** project properties/user/system properties có thể chứa token hoặc đường dẫn nội bộ; chỉ log keys đã được phép.
+**Security note:** project, user, and system properties can contain tokens or internal paths; only log explicitly permitted keys.
 
-## 33. Project build directory nên lấy từ model
+## 33. The Project Build Directory Should Come from the Model
 
-Một project có thể override:
+A project may override:
 
 ```xml
 <build>
@@ -1031,142 +1031,142 @@ Một project có thể override:
 </build>
 ```
 
-Không hardcode:
+Do not hardcode:
 
 ```java
 File dir = new File(project.getBasedir(), "target");
 ```
 
-Hãy dùng:
+Instead use:
 
 ```java
 String configuredDirectory = project.getBuild().getDirectory();
 File dir = new File(configuredDirectory);
 ```
 
-Đây là code fragment, cần import `java.io.File`. Nó phản ánh configured build directory trong Maven effective model. Với module con, `basedir` khác execution root, vì vậy không nối path từ session root theo giả định một module.
+This is a code fragment requiring `import java.io.File`. It reflects the configured build directory in the effective Maven model. For a submodule, `basedir` differs from the execution root, so do not join paths from the session root assuming a single module.
 
-## 34. Source roots và generated sources
+## 34. Source Roots and Generated Sources
 
-MavenProject có:
+`MavenProject` provides:
 
 ```java
 List<String> mainRoots = project.getCompileSourceRoots();
 List<String> testRoots = project.getTestCompileSourceRoots();
 ```
 
-Đây là fragment cần import `java.util.List`.
+This fragment requires `import java.util.List`.
 
-Nếu Mojo chạy tại `validate`, generated source roots do code generator bind ở `generate-sources` **chưa chắc đã được thêm** vào project. Thông tin sẽ phụ thuộc lifecycle phase và plugin executions đã diễn ra.
+If a Mojo runs at `validate`, generated source roots added by a code generator bound to `generate-sources` **may not have been added yet**. The information depends on the lifecycle phase and prior plugin executions.
 
-Khi viết một code-generator goal thật, có thể dùng:
+When writing an actual code-generator goal, you may use:
 
 ```java
 project.addCompileSourceRoot(generatedDirectory.getAbsolutePath());
 ```
 
-hoặc cho test:
+or for tests:
 
 ```java
 project.addTestCompileSourceRoot(generatedTestDir.getAbsolutePath());
 ```
 
-Những dòng này là **fragment có điều kiện**: directories phải là `java.io.File` hợp lệ, code generator thực sự tạo source files, và goal nên chạy trước compile/testCompile trong phase `generate-sources`/`generate-test-sources`.
+These lines are **conditional fragments**: directories must be valid `java.io.File` instances, the code generator must actually create source files, and the goal should run before `compile`/`testCompile` in `generate-sources`/`generate-test-sources`.
 
-**Không tự thêm source roots trong một goal chỉ đọc metadata**: đây là mutation làm thay đổi build state, không cần thiết và có thể ảnh hưởng các goals phía sau.
+**Do not add source roots in a goal that only reads metadata**: that is a mutation altering build state unnecessarily and can affect downstream goals.
 
-## 35. Project artifact khác resolved dependency artifacts
+## 35. Project Artifact vs. Resolved Dependency Artifacts
 
-Hai API dễ bị nhầm:
+Two easily confused APIs:
 
 ```java
 Artifact currentProjectArtifact = project.getArtifact();
 Set<Artifact> dependencies = project.getArtifacts();
 ```
 
-- `getArtifact()` là artifact đại diện **chính project** (tọa độ đóng gói).
-- `getArtifacts()` trả resolved project dependencies có thể gồm transitive artifacts, filtered theo scope/phase.
-- `getDependencies()` là declarations, không phải resolved file set.
-- `getDependencyManagement()` là managed versions/scope rules, không tự thêm dependency vào project.
+- `getArtifact()` is the artifact representing **the project itself** (its packaged coordinates).
+- `getArtifacts()` returns resolved project dependencies, possibly including transitive artifacts, filtered by scope/phase.
+- `getDependencies()` returns declarations, not the resolved file set.
+- `getDependencyManagement()` holds managed version/scope rules and does not automatically add dependencies to the project.
 
-Nếu plugin cần file bytes JAR, phải kiểm tra resolved artifact state và `artifact.getFile()` hợp lệ. Không suy `Model Dependency` có File JAR vì đó là khai báo trong POM.
+If a plugin needs JAR file bytes, verify the resolved artifact state and valid `artifact.getFile()`. Do not assume a `Model` `Dependency` has a JAR `File`, as it is just a POM declaration.
 
-## 36. Vì sao không nên mutate Model trong inspect?
+## 36. Why Should You Not Mutate `Model` Inside `inspect`?
 
-`project.getModel()` cho bạn một Model object, nhưng không có nghĩa thay một field trong đó sẽ khiến Maven **chạy lại toàn bộ Model Builder/Resolver**.
+`project.getModel()` gives you a `Model` object, but changing a field on it does not make Maven **re-run the entire Model Builder/Resolver**.
 
-Ví dụ:
+Example:
 
 ```java
 project.getModel().setVersion("2.0.0");
 ```
 
-Đây là ví dụ **không nên làm**, không thuộc runnable lab. Nó có thể làm MavenProject effective GAV, artifact, reactor dependency graph và state khác trở nên không nhất quán.
+This is a **do-not-do example**, not part of the runnable lab. It can make `MavenProject`'s effective GAV, artifact, reactor dependency graph, and other state inconsistent.
 
-Nếu cần tạo metadata mới:
+If you need to produce new metadata:
 
-- Ưu tiên plugin configuration `@Parameter`.
-- Nếu cần generated source roots, mutate qua API chuyên biệt đúng phase.
-- Nếu cần attached artifacts, dùng Maven Project Helper APIs và hiểu lifecycle.
-- Nếu thay version/dependencies, sửa POM trước khi Maven dựng model, không sửa tùy ý trong inspection Mojo.
+- Prefer plugin configuration `@Parameter`s.
+- If generated source roots are needed, mutate via the dedicated API in the right phase.
+- If attached artifacts are needed, use Maven Project Helper APIs and understand the lifecycle.
+- If changing versions/dependencies, update the POM before Maven builds the model rather than mutating arbitrarily inside an inspection Mojo.
 
-Plugin should treat project model as **read-only by default**.
+Plugins should treat the project model as **read-only by default**.
 
-## 37. Maven API version và compatibility
+## 37. Maven API Version and Compatibility
 
-Lab pin Maven API 3.9.9 và Java release 17 để đơn giản hóa kiểm chứng, nhưng:
+The lab pins Maven API 3.9.9 and Java release 17 to keep verification simple, but:
 
-- Plugin Java 17 bytecode yêu cầu Maven JVM chạy JDK 17+, dù consumer compile target có thể khác.
-- Maven 3.8.x có thể thiếu API Maven Core mà plugin compile với 3.9.9 sử dụng.
-- Maven 4 có API/model/migration path khác; không mặc định binary compatibility.
-- Nếu đóng thêm maven-core JAR vào plugin runtime classpath sai cách, có thể xảy ra classloading clashes.
-- Maven Plugin Tools version phải tương thích với Maven runtime minimum đã chọn.
-- Testing Harness/Invoker với nhiều Maven versions là cách tốt để công bố supported range thực.
+- Java 17 plugin bytecode requires the Maven JVM to run JDK 17+, even if the consumer's compile target differs.
+- Maven 3.8.x may lack Maven Core APIs used by a plugin compiled against 3.9.9.
+- Maven 4 has different APIs/models/migration paths; do not assume binary compatibility.
+- Improperly bundling a `maven-core` JAR on the plugin runtime classpath can cause classloading clashes.
+- The Maven Plugin Tools version must be compatible with the chosen minimum Maven runtime.
+- Testing Harness/Invoker across multiple Maven versions is the sound way to publish a real supported range.
 
-Đừng ghi “hỗ trợ mọi Maven 3” khi bạn chỉ build/test bằng Maven 3.9.9.
+Do not claim "supports all Maven 3" when you have only built and tested on Maven 3.9.9.
 
-## 38. Maven plugin descriptor sinh ra ở đâu?
+## 38. Where Is the Maven Plugin Descriptor Generated?
 
-Một Maven plugin JAR chứa:
+A Maven plugin JAR contains:
 
 ```text
 META-INF/maven/plugin.xml
 ```
 
-Descriptor mô tả:
+The descriptor records:
 
 - Goal names `inspect`, `inspect-deps`.
 - Java implementation classes.
-- Default lifecycle phase nếu có.
-- Project/aggregator/threadsafety requirements.
+- Default lifecycle phase if any.
+- Project/aggregator/thread-safety requirements.
 - Dependency resolution requirements.
-- Parameters và default values.
+- Parameters and default values.
 
-Sau `mvn clean install` của plugin project, dùng `jar tf` để kiểm tra descriptor có trong plugin JAR. Nếu không có, kiểm tra packaging, maven-plugin-plugin version, annotation scanning và goal execution ở `process-classes`.
+After `mvn clean install` on the plugin project, use `jar tf` to check that the descriptor is inside the plugin JAR. If absent, inspect packaging, `maven-plugin-plugin` version, annotation scanning, and goal execution at `process-classes`.
 
-Đừng tự sửa JAR `plugin.xml` thủ công. Sửa Java annotations/POM, rebuild và kiểm tra lại.
+Do not manually edit `plugin.xml` inside the JAR. Update Java annotations/POM, rebuild, and re-verify.
 
-## 39. Help Plugin describe để kiểm chứng goal metadata
+## 39. Help Plugin `describe` to Verify Goal Metadata
 
-Sau khi install plugin, tại consumer:
+After installing the plugin, in `consumer`:
 
 ```bash
 mvn -B -ntp org.apache.maven.plugins:maven-help-plugin:3.5.1:describe -Dplugin=dev.learning.maven:project-inspector-maven-plugin -Ddetail
 ```
 
-Lệnh có thể cần tải Maven Help Plugin nếu cache trống. Nó giúp hiển thị goals/parameters của plugin.
+This command may need to download the Maven Help Plugin if the cache is empty. It displays the plugin's goals and parameters.
 
-Nếu goal không xuất hiện:
+If the goal does not appear:
 
-- Kiểm tra plugin JAR descriptor.
-- Kiểm tra Maven local repository path của plugin và consumer có khớp không.
-- Kiểm tra GAV/version đang resolve, tránh dùng cached plugin version khác.
-- Kiểm tra `@Mojo` có được Plugin Tools trích xuất không.
-- Kiểm tra prefix/full-coordinate khác nhau.
+- Check the plugin JAR descriptor.
+- Check whether the plugin's and consumer's local Maven repository paths match.
+- Check the GAV/version being resolved to avoid picking up another cached plugin version.
+- Check whether `@Mojo` was extracted by Plugin Tools.
+- Check prefix vs. full-coordinate differences.
 
-Không xóa toàn bộ `~/.m2/repository` làm bước đầu.
+Do not wipe all of `~/.m2/repository` as a first step.
 
-## 40. Plugin prefix không giống full-coordinate invocation
+## 40. Plugin Prefix Is Not Full-Coordinate Invocation
 
 Full goal:
 
@@ -1174,59 +1174,59 @@ Full goal:
 mvn dev.learning.maven:project-inspector-maven-plugin:1.0.0:inspect
 ```
 
-Short goal theo naming convention có thể dùng prefix `project-inspector`:
+Short goal by naming convention may use prefix `project-inspector`:
 
 ```bash
 mvn project-inspector:inspect
 ```
 
-Nhưng short prefix có thể cần `pluginGroups`/metadata/đăng ký plugin đúng cách. **Ưu tiên full-coordinate goal** trong lab để tránh nhầm lỗi prefix lookup với lỗi injection trong Mojo.
+However, short prefixes may require proper `pluginGroups`/metadata/plugin registration. **Prefer full-coordinate goals** in the lab to avoid confusing prefix lookup failures with Mojo injection bugs.
 
-Nếu full goal chạy được nhưng short goal không, kiểm tra plugin prefix mapping. Nếu cả hai không tải được artifact, kiểm tra plugin repositories/local cache/credentials.
+If the full goal runs but the short goal fails, check plugin prefix mapping. If neither fetches the artifact, check plugin repositories, local cache, and credentials.
 
-## 41. Testing plugin: không chỉ new Mojo rồi execute
+## 41. Testing a Plugin: Not Just `new Mojo().execute()`
 
-Unit test kiểu:
+A unit test like:
 
 ```java
 InspectMojo mojo = new InspectMojo();
 mojo.execute();
 ```
 
-không đại diện một Maven invocation vì MavenProject/MavenSession fields chưa được Maven runtime inject.
+does not represent a Maven invocation because `MavenProject`/`MavenSession` fields have not been injected by the Maven runtime.
 
-Để test đúng:
+To test properly:
 
-1. Unit test domain logic đã tách khỏi Maven context.
-2. Test descriptor của plugin artifact.
-3. Maven Plugin Testing Harness cho injection/project fixture.
-4. Maven Invoker Plugin chạy consumer fixtures trong Maven process.
-5. Reactor tests với parent/child, `-N`, `-pl`, `-am`.
-6. Tests với `ResolutionScope.RUNTIME`/`TEST`, offline và custom local repo.
-7. Tests với Java/Maven versions trong supported range.
-8. Kiểm tra không log secrets và không mutate project state.
+1. Unit test domain logic separated from the Maven context.
+2. Test the plugin artifact's descriptor.
+3. Use Maven Plugin Testing Harness for injection/project fixtures.
+4. Use Maven Invoker Plugin to run consumer fixtures in a real Maven process.
+5. Run reactor tests with parent/child, `-N`, `-pl`, `-am`.
+6. Test with `ResolutionScope.RUNTIME`/`TEST`, offline mode, and a custom local repo.
+7. Test against Java/Maven versions in the supported range.
+8. Verify no secrets are logged and project state is not mutated.
 
-Một direct CLI run trên consumer như lab là **end-to-end smoke test hữu ích**, nhưng chưa thay được test matrix cho production plugin.
+A direct CLI run on a consumer as in the lab is a **useful end-to-end smoke test**, though it does not replace a test matrix for a production plugin.
 
-## 42. Thread safety và parallel reactor
+## 42. Thread Safety and Parallel Reactor
 
-`@Mojo(threadSafe=true)` là lời tuyên bố của plugin author, không phải khóa tự động.
+`@Mojo(threadSafe=true)` is a declaration by the plugin author, not an automatic lock.
 
-Nếu plugin chỉ đọc fields từ `MavenProject` và `MavenSession` rồi log, implementation đơn giản có thể phù hợp với parallel build. Nhưng khi thêm logic:
+If a plugin only reads fields from `MavenProject` and `MavenSession` and logs them, a simple implementation can fit parallel builds. However, when adding logic:
 
-- Không lưu current MavenProject vào static mutable field.
-- Không ghi cùng một output file từ mọi module cùng lúc.
-- Không tự sửa `session.getProjects()` hoặc MavenSession request state.
-- Không thay shared MavenProject properties mà không hiểu thứ tự lifecycle.
-- Không giả định logs của `mvn -T 1C` luôn theo module order.
-- Dùng output path riêng từng module nếu không phải aggregator report.
-- Có integration tests cho parallel build và các plugins liên quan.
+- Do not store the current `MavenProject` in a static mutable field.
+- Do not write to the same output file from every module simultaneously.
+- Do not mutate `session.getProjects()` or `MavenSession` request state.
+- Do not modify shared `MavenProject` properties without understanding lifecycle ordering.
+- Do not assume `mvn -T 1C` logs follow module order.
+- Use per-module output paths if not generating an aggregator report.
+- Write integration tests for parallel builds and interacting plugins.
 
-Không khai `threadSafe=true` nếu goal ghi/sửa state chung mà chưa được thiết kế an toàn.
+Do not declare `threadSafe=true` if the goal writes/mutates shared state without being engineered safely.
 
-## 43. Kịch bản multi-module: một goal có thể chạy nhiều lần
+## 43. Multi-Module Scenario: A Goal Can Run Multiple Times
 
-Nếu một plugin execution được inherited từ parent vào các modules, Maven có thể thực thi `inspect` trên nhiều projects:
+If a plugin execution is inherited from a parent into modules, Maven may execute `inspect` on multiple projects:
 
 ```text
 root (packaging pom)
@@ -1234,49 +1234,49 @@ api  (packaging jar)
 service (packaging jar)
 ```
 
-Log có thể gồm ba dòng `project.gav`, mỗi dòng ứng với **một injected MavenProject**.
+The log may contain three `project.gav` lines, each corresponding to **one injected `MavenProject`**.
 
-Mặt khác, `session.selected.projects` có thể cùng một giá trị trong các lần chạy đó vì nó là selected reactor set.
+On the other hand, `session.selected.projects` may have the same value across those executions because it represents the selected reactor set.
 
-**Không tính số lần Mojo execute bằng số projects trong session mà không xét execution binding/aggregator flags**. Một goal có thể được skip bởi profiles, selection hoặc plugin configuration.
+**Do not assume the Mojo execution count equals the number of projects in the session without checking execution bindings and `aggregator` flags**. A goal may be skipped by profiles, module selection, or plugin configuration.
 
-## 44. Debug injection khi project null
+## 44. Debugging Injection When `project` Is Null
 
-Các nguyên nhân thường gặp:
+Common causes:
 
-| Tình huống | Chẩn đoán |
+| Situation | Diagnosis |
 | --- | --- |
-| Tự gọi `new InspectMojo()` | Không có Maven injection |
-| Field thiếu `@Parameter` | Descriptor không có injection expression |
-| `@Mojo(requiresProject=false)` nhưng goal đọc project | Context project không được đảm bảo |
-| Goal chạy ngoài project folder | Maven có thể không có POM/project |
-| Plugin descriptor không khớp class mới | Build/install plugin artifact cũ |
-| Version Maven/Plugin Tools khác | Đọc descriptor và compatibility |
-| Tester khởi tạo Mojo không theo harness | Cần Maven process/harness |
+| Calling `new InspectMojo()` directly | No Maven injection |
+| Field missing `@Parameter` | Descriptor lacks injection expression |
+| `@Mojo(requiresProject=false)` yet goal reads project | Project context not guaranteed |
+| Goal invoked outside a project folder | Maven may have no POM/project |
+| Plugin descriptor out of sync with new class | Old plugin artifact built/installed |
+| Different Maven/Plugin Tools version | Check descriptor and compatibility |
+| Tester instantiates Mojo outside harness | Requires Maven process or harness |
 
-Nếu goal có `requiresProject=true`, chạy ngoài Maven project sẽ không có context như bạn kỳ vọng; Maven có thể fail trước `execute()`.
+If a goal has `requiresProject=true`, running outside a Maven project will not provide the expected context; Maven may fail before `execute()`.
 
-Đừng chữa bằng cách tạo một `new MavenProject()` giả rồi tiếp tục in dữ liệu không có thật.
+Do not patch over it by creating a dummy `new MavenProject()` and printing fake data.
 
-## 45. Debug khi getArtifacts rỗng
+## 45. Debugging When `getArtifacts` Is Empty
 
-Nếu inspect goal được gọi ở `validate` mà không khai dependency resolution, Maven có thể chưa có resolved artifacts.
+If an inspect goal is invoked at `validate` without declaring dependency resolution, Maven may not have resolved artifacts yet.
 
-Các bước:
+Steps:
 
-1. Kiểm tra mục tiêu của goal: cần model declarations hay resolved files?
-2. Nếu chỉ cần declarations, đọc `project.getDependencies()` hoặc `getModel()`.
-3. Nếu cần resolved runtime graph, khai `requiresDependencyResolution = ResolutionScope.RUNTIME`.
-4. Nếu cần test scope, chọn `ResolutionScope.TEST`.
-5. Rebuild plugin và kiểm tra descriptor đã phản ánh requirement mới.
-6. Gọi goal trực tiếp trên consumer có dependencies thật.
-7. Nếu Maven không tải được JAR, kiểm tra repository/network thay vì coi graph empty là bug API.
+1. Check the goal's purpose: does it need model declarations or resolved files?
+2. If it only needs declarations, read `project.getDependencies()` or `getModel()`.
+3. If it needs the resolved runtime graph, declare `requiresDependencyResolution = ResolutionScope.RUNTIME`.
+4. If it needs test scope, choose `ResolutionScope.TEST`.
+5. Rebuild the plugin and verify the descriptor reflects the new requirement.
+6. Invoke the goal directly on a consumer that has actual dependencies.
+7. If Maven fails to download JARs, check repository/network instead of treating an empty graph as an API bug.
 
-**Không buộc mọi goal resolve TEST scope** để “chữa” graph, vì gây overhead không cần thiết.
+**Do not force every goal to resolve `TEST` scope** to "fix" the graph, as that adds unnecessary overhead.
 
-## 46. Chẩn đoán build directory và reactor paths
+## 46. Diagnosing Build Directory and Reactor Paths
 
-Nếu plugin ghi log:
+If the plugin logs:
 
 ```text
 project.basedir=/workspace/reactor/service
@@ -1284,252 +1284,252 @@ project.build.directory=/workspace/reactor/service/build-output
 session.executionRoot=/workspace/reactor
 ```
 
-Đây là **paths minh họa**, không phải expected output của lab một module. Mỗi field có ý nghĩa:
+These are **illustrative paths**, not the expected output of the single-module lab. Each field means:
 
-- Project basedir thuộc module.
-- Build directory lấy từ effective build config của module.
-- Execution root thuộc Maven invocation.
+- Project `basedir` belongs to the module.
+- Build directory comes from the module's effective build config.
+- Execution root belongs to the Maven invocation.
 
-Một plugin ghi report chung ở root không nên tự giả định `project.getBasedir()` là root. Nếu cần root-based report, xác định rõ requirements và lấy directory từ session context phù hợp.
+A plugin writing a shared report at the root should not assume `project.getBasedir()` is the root. If a root-based report is needed, define requirements clearly and obtain the directory from the appropriate session context.
 
-## 47. Lỗi do Maven runtime classpath vs Java application classpath
+## 47. Errors Caused by Maven Runtime Classpath vs. Java Application Classpath
 
-Plugin `project-inspector-maven-plugin` chạy trong **Maven plugin realm** và dùng Maven Core/Plugin API classes được Maven cung cấp.
+The `project-inspector-maven-plugin` plugin runs inside the **Maven plugin realm** and uses Maven Core/Plugin API classes supplied by Maven.
 
-Consumer Java application dùng Commons Lang/JUnit theo project dependency graph. Hai classpaths khác nhau:
+The consumer Java application uses Commons Lang/JUnit per the project dependency graph. The two classpaths are separate:
 
-| Classpath | Chứa |
+| Classpath | Contains |
 | --- | --- |
 | Maven JVM/Plugin realm | Maven Core, plugin JAR, plugin dependencies |
-| Project compile/runtime | Commons Lang và source output |
-| Project test | JUnit Jupiter và test output |
-| Resolved artifact set của `inspect-deps` | Project artifacts theo RUNTIME scope |
+| Project compile/runtime | Commons Lang and source output |
+| Project test | JUnit Jupiter and test output |
+| Resolved artifact set of `inspect-deps` | Project artifacts per `RUNTIME` scope |
 
-Một lỗi `ClassNotFoundException` trong plugin có thể đến từ plugin realm; `NoClassDefFoundError` khi chạy DemoApp có thể do Commons Lang không nằm trong application classpath.
+A `ClassNotFoundException` inside the plugin may stem from the plugin realm; a `NoClassDefFoundError` when running `DemoApp` may stem from Commons Lang missing from the application classpath.
 
-**Đừng sửa consumer dependencyManagement để chữa một Maven plugin API mismatch** nếu lỗi nằm ở plugin realm.
+**Do not edit consumer `dependencyManagement` to fix a Maven plugin API mismatch** if the error lies in the plugin realm.
 
-## 48. Anti-pattern cần tránh
+## 48. Anti-Patterns to Avoid
 
-- Parse POM XML rồi bỏ qua parent/BOM/profiles.
-- `new MavenProject()` hoặc `new MavenSession()` thay injection.
-- Cố inject session qua một user-configurable String parameter.
-- In toàn bộ Settings/UserProperties ra CI logs.
-- Đọc `getArtifacts()` trong goal không yêu cầu resolution rồi khẳng định graph “trống”.
-- Sửa `project.getModel().setVersion()` tùy tiện trong lifecycle.
-- Hardcode `target/` và working directory root.
-- Giả định `session.getProjects()` có mọi directory/module tồn tại.
-- Giả định `@Mojo(defaultPhase=...)` tự bind vào tất cả projects.
-- Dùng short prefix khi cần debug plugin artifact version.
-- Bundle Maven Core vào plugin JAR và làm mâu thuẫn runtime API.
-- Khai threadSafe dù đang ghi file chung không có synchronization.
-- Coi version Maven/JDK của machine build plugin bằng version consumer sẽ dùng.
-- Tắt tests hoặc cắt bớt lifecycle chỉ để nhận log “BUILD SUCCESS”.
-- Bỏ qua plugin descriptor QA trước khi publish plugin.
+- Parsing POM XML manually and ignoring parent/BOM/profiles.
+- `new MavenProject()` or `new MavenSession()` instead of injection.
+- Trying to inject `session` via a user-configurable `String` parameter.
+- Printing all of `Settings`/`UserProperties` to CI logs.
+- Reading `getArtifacts()` in a goal without requesting resolution and claiming the graph is "empty."
+- Calling `project.getModel().setVersion()` arbitrarily during the lifecycle.
+- Hardcoding `target/` and working directory root.
+- Assuming `session.getProjects()` contains every directory/module on disk.
+- Assuming `@Mojo(defaultPhase=...)` auto-binds to all projects.
+- Using short prefixes when debugging plugin artifact versions.
+- Bundling Maven Core into a plugin JAR and causing runtime API conflicts.
+- Declaring `threadSafe` while writing to a shared file without synchronization.
+- Assuming the plugin-building machine's Maven/JDK version matches the consumer's.
+- Disabling tests or short-circuiting the lifecycle just to get a `"BUILD SUCCESS"` log.
+- Skipping plugin descriptor QA before publishing a plugin.
 
-## 49. Checklist khi viết plugin đọc project/session
+## 49. Checklist When Writing a Plugin Reading Project/Session
 
-- [ ] Maven/Java baseline được xác định rõ (ví dụ Maven 3.9.9, Java 17).
-- [ ] Plugin project dùng packaging `maven-plugin`.
-- [ ] Maven Plugin Plugin version và annotations được pin.
-- [ ] Maven API/Core/Model dependencies khai `provided`.
-- [ ] Có `@Mojo(name=...)` và goal descriptor hợp lệ.
-- [ ] Dùng `@Parameter(defaultValue="${project}", readonly=true)`.
-- [ ] Dùng `@Parameter(defaultValue="${session}", readonly=true)`.
-- [ ] Goal yêu cầu project có `requiresProject=true`.
-- [ ] Đọc effective GAV bằng MavenProject getters.
-- [ ] `getOriginalModel()` được null-check.
-- [ ] Không nhầm model declarations với resolved artifacts.
-- [ ] Goal cần artifact files có `requiresDependencyResolution` đúng scope.
-- [ ] Không dùng TEST scope nếu chỉ cần runtime.
-- [ ] Dùng `getBuild().getDirectory()` thay hardcoded target.
-- [ ] Phân biệt `getModules()` và `session.getProjects()`.
-- [ ] Xử lý `-N`, `-pl`, `-am` trong tests nếu làm aggregator.
-- [ ] Không dựa vào `getCurrentProject()` như global selector.
-- [ ] Không mutate model trong inspect goal.
-- [ ] Nếu đăng ký generated source roots, chạy đúng phase và có tests.
-- [ ] Không in secrets từ settings/user/system properties.
-- [ ] Thread-safe declaration phản ánh implementation thực.
-- [ ] Build/install plugin trước khi chạy consumer full-coordinate goal.
-- [ ] Có plugin.xml trong artifact.
-- [ ] Có integration smoke test trên consumer.
-- [ ] Có test child/parent inheritance, build-directory overrides.
-- [ ] Có test Maven runtime compatibility.
-- [ ] Không nhầm plugin realm với project dependency classpath.
-- [ ] Có error messages rõ khi Maven context không tồn tại.
-- [ ] Đọc official Javadocs nếu nâng Maven version.
-- [ ] Không gọi goal trực tiếp và bind lifecycle đồng thời khi không muốn chạy hai lần.
+- [ ] Maven/Java baseline is clearly defined (e.g., Maven 3.9.9, Java 17).
+- [ ] Plugin project uses `maven-plugin` packaging.
+- [ ] Maven Plugin Plugin version and annotations are pinned.
+- [ ] Maven API/Core/Model dependencies are declared `provided`.
+- [ ] Has `@Mojo(name=...)` and a valid goal descriptor.
+- [ ] Uses `@Parameter(defaultValue="${project}", readonly=true)`.
+- [ ] Uses `@Parameter(defaultValue="${session}", readonly=true)`.
+- [ ] Goal requiring a project sets `requiresProject=true`.
+- [ ] Reads effective GAV via `MavenProject` getters.
+- [ ] `getOriginalModel()` is null-checked.
+- [ ] Does not confuse model declarations with resolved artifacts.
+- [ ] Goals needing artifact files declare `requiresDependencyResolution` with the right scope.
+- [ ] Does not use `TEST` scope if only `runtime` is needed.
+- [ ] Uses `getBuild().getDirectory()` instead of hardcoded `target`.
+- [ ] Distinguishes `getModules()` and `session.getProjects()`.
+- [ ] Handles `-N`, `-pl`, `-am` in tests if writing an aggregator.
+- [ ] Does not rely on `getCurrentProject()` as a global selector.
+- [ ] Does not mutate the model inside an inspect goal.
+- [ ] If registering generated source roots, runs in the right phase and has tests.
+- [ ] Does not print secrets from settings/user/system properties.
+- [ ] Thread-safe declaration reflects the real implementation.
+- [ ] Builds/installs the plugin before running the consumer's full-coordinate goal.
+- [ ] `plugin.xml` is present in the artifact.
+- [ ] Has an integration smoke test on a consumer.
+- [ ] Tests child/parent inheritance and build-directory overrides.
+- [ ] Tests Maven runtime compatibility.
+- [ ] Does not confuse the plugin realm with the project dependency classpath.
+- [ ] Provides clear error messages when Maven context is absent.
+- [ ] Consults official Javadocs when upgrading Maven versions.
+- [ ] Does not invoke the goal directly and bind it to the lifecycle at the same time unless double execution is intended.
 
-## 50. Bài tập có đáp án
+## 50. Exercises with Answers
 
-1. **MavenProject đại diện điều gì?**  
-   Một project/module đã được Maven dựng model.
+1. **What does `MavenProject` represent?**  
+   A project/module whose model has been built by Maven.
 
-2. **MavenSession đại diện điều gì?**  
-   Một Maven execution context và selected reactor.
+2. **What does `MavenSession` represent?**  
+   A Maven execution context and selected reactor.
 
-3. **Cách inject MavenProject trong lab?**  
+3. **How do you inject `MavenProject` in the lab?**  
    `@Parameter(defaultValue = "${project}", readonly = true)`.
 
-4. **Cách inject MavenSession?**  
+4. **How do you inject `MavenSession`?**  
    `@Parameter(defaultValue = "${session}", readonly = true)`.
 
-5. **`new MavenProject()` có tương đương injected project không?**  
-   Không.
+5. **Is `new MavenProject()` equivalent to the injected project?**  
+   No.
 
-6. **API đọc project groupId?**  
+6. **API to read the project `groupId`?**  
    `project.getGroupId()`.
 
-7. **API đọc effective version?**  
+7. **API to read the effective version?**  
    `project.getVersion()`.
 
-8. **API đọc current model?**  
+8. **API to read the current model?**  
    `project.getModel()`.
 
-9. **API đọc original POM model?**  
-   `project.getOriginalModel()` và null-check.
+9. **API to read the original POM model?**  
+   `project.getOriginalModel()` with a null check.
 
-10. **`getModel().getDependencies()` có bao gồm transitive artifacts?**  
-    Không, nó là model dependency declarations.
+10. **Does `getModel().getDependencies()` include transitive artifacts?**  
+    No, it holds model dependency declarations.
 
-11. **API cho resolved project artifacts?**  
-    `project.getArtifacts()` sau resolution phù hợp.
+11. **API for resolved project artifacts?**  
+    `project.getArtifacts()` after appropriate resolution.
 
-12. **Muốn runtime dependencies dùng annotation nào?**  
+12. **Which annotation is used to request runtime dependencies?**  
     `requiresDependencyResolution = ResolutionScope.RUNTIME`.
 
-13. **Scope RUNTIME có JUnit test-only không?**  
-    Không trong normal runtime resolution.
+13. **Does `RUNTIME` scope include JUnit test-only dependencies?**  
+    Not in normal runtime resolution.
 
-14. **Muốn test artifacts chọn gì?**  
+14. **Which scope should be chosen for test artifacts?**  
     `ResolutionScope.TEST`.
 
-15. **Plugin packaging của lab?**  
+15. **What is the lab's plugin packaging?**  
     `maven-plugin`.
 
-16. **Plugin Maven Core dependencies dùng scope gì?**  
+16. **What scope do plugin Maven Core dependencies use?**  
     `provided`.
 
-17. **Goal inspect đọc gì?**  
-    MavenProject model và MavenSession context.
+17. **What does the `inspect` goal read?**  
+    `MavenProject` model and `MavenSession` context.
 
-18. **Goal inspect-deps làm gì?**  
-    Yêu cầu runtime resolution rồi đọc getArtifacts.
+18. **What does the `inspect-deps` goal do?**  
+    Requests runtime resolution and reads `getArtifacts()`.
 
-19. **File descriptor quan trọng?**  
+19. **Which descriptor file is critical?**  
     `META-INF/maven/plugin.xml`.
 
-20. **Lệnh cài plugin local?**  
-    `mvn -B -ntp clean install` tại plugin project.
+20. **Command to install the plugin locally?**  
+    `mvn -B -ntp clean install` in the plugin project.
 
-21. **Full-coordinate goal inspect?**  
+21. **Full-coordinate `inspect` goal?**  
     `mvn dev.learning.maven:project-inspector-maven-plugin:1.0.0:inspect`.
 
-22. **Consumer cần khai plugin trong POM để gọi full goal không?**  
-    Không nhất thiết nếu artifact resolve được.
+22. **Must the consumer declare the plugin in its POM to invoke a full goal?**  
+    Not necessarily, if the artifact can be resolved.
 
-23. **DefaultPhase VALIDATE tự khiến goal chạy khi mvn validate?**  
-    Không, phải bind lifecycle execution.
+23. **Does `defaultPhase` `VALIDATE` automatically make the goal run on `mvn validate`?**  
+    No, a lifecycle execution must be bound.
 
-24. **Binding goal trong POM ở đâu?**  
-    `build/plugins` với `executions/execution/phase/goals`.
+24. **Where is a goal bound in a POM?**  
+    `build/plugins` with `executions/execution/phase/goals`.
 
-25. **pluginManagement có tự chạy inspect không?**  
-    Không.
+25. **Does `pluginManagement` automatically run `inspect`?**  
+    No.
 
-26. **`session.getProjects()` có luôn bằng số folders trong reactor?**  
-    Không, phụ thuộc selected projects.
+26. **Does `session.getProjects()` always equal the number of folders in the reactor?**  
+    No, it depends on the selected projects.
 
-27. **`project.getModules()` trả gì?**  
-    Tên modules được khai trong model của current project.
+27. **What does `project.getModules()` return?**  
+    Module names declared in the current project's model.
 
-28. **`-N` ảnh hưởng gì?**  
-    Không recurse qua child modules.
+28. **What does `-N` affect?**  
+    Does not recurse into child modules.
 
-29. **`-pl` ảnh hưởng gì?**  
-    Chọn subset reactor projects.
+29. **What does `-pl` affect?**  
+    Selects a subset of reactor projects.
 
-30. **`-am` ảnh hưởng gì?**  
-    Thêm reactor dependencies cần để build selected modules.
+30. **What does `-am` affect?**  
+    Adds upstream reactor dependencies needed to build the selected modules.
 
-31. **Top-level project có luôn bằng injected project không?**  
-    Không.
+31. **Is the top-level project always equal to the injected project?**  
+    No.
 
-32. **Trong per-module Mojo nên dựa vào đối tượng nào?**  
-    Injected MavenProject.
+32. **In a per-module Mojo, which object should you rely on?**  
+    The injected `MavenProject`.
 
-33. **`session.getUserProperties()` đọc được gì?**  
-    Các user properties như CLI `-Dinspector.tag=classroom`.
+33. **What can `session.getUserProperties()` read?**  
+    User properties such as CLI `-Dinspector.tag=classroom`.
 
-34. **Nên log toàn bộ Settings không?**  
-    Không, có thể lộ credentials.
+34. **Should you log the entirety of `Settings`?**  
+    No, it could leak credentials.
 
-35. **Build directory nên lấy ở đâu?**  
+35. **Where should the build directory be obtained from?**  
     `project.getBuild().getDirectory()`.
 
 36. **Main source roots API?**  
     `project.getCompileSourceRoots()`.
 
-37. **Khi nào addCompileSourceRoot phù hợp?**  
-    Goal generate sources thực sự tạo files trước compile.
+37. **When is `addCompileSourceRoot` appropriate?**  
+    A source-generating goal that actually creates files before compilation.
 
-38. **Có nên sửa project Model version trong inspect?**  
-    Không, sẽ gây state inconsistency.
+38. **Should you modify the project `Model` version inside `inspect`?**  
+    No, it causes state inconsistency.
 
-39. **`threadSafe=true` tự tạo thread safety?**  
-    Không; implementation phải an toàn thật.
+39. **Does `threadSafe=true` create thread safety on its own?**  
+    No; the implementation itself must actually be safe.
 
-40. **Java main DemoApp in gì?**  
+40. **What does Java main `DemoApp` print?**  
     `Hello Maven model`.
 
-41. **Direct dependency compile của consumer?**  
+41. **Direct compile dependency of the consumer?**  
     Commons Lang 3.14.0.
 
-42. **Dependency test của consumer?**  
+42. **Test dependency of the consumer?**  
     JUnit Jupiter 5.11.4.
 
-43. **Vì sao model count là 2 nhưng runtime graph ít hơn?**  
-    JUnit ở test scope không thuộc runtime graph.
+43. **Why is the model count 2 while the runtime graph has fewer?**  
+    JUnit is in `test` scope and excluded from the runtime graph.
 
-44. **Maven API phiên bản 3 có dùng y nguyên trên Maven 4 không?**  
-    Không, phải xem compatibility/migration.
+44. **Can Maven 3 API plugins be used unmodified on Maven 4?**  
+    No, check compatibility/migration.
 
-45. **Plugin prefix fail, full goal chạy: nên kiểm tra gì?**  
-    Prefix mapping/pluginGroups/repository metadata.
+45. **Plugin prefix fails while full goal succeeds: what to check?**  
+    Prefix mapping/`pluginGroups`/repository metadata.
 
-46. **Làm sao test injection end-to-end?**  
-    Maven Invoker/Plugin Testing Harness hoặc Maven process thật.
+46. **How do you test injection end-to-end?**  
+    Maven Invoker/Plugin Testing Harness or a real Maven process.
 
-47. **MavenSession có method offline nào?**  
+47. **Which `MavenSession` method checks offline mode?**  
     `session.isOffline()`.
 
-48. **MavenSession có method goals nào?**  
+48. **Which `MavenSession` method retrieves goals?**  
     `session.getGoals()`.
 
-49. **Một plugin có nên lưu current MavenProject trong static field?**  
-    Không, sai context/race trong parallel reactor.
+49. **Should a plugin store the current `MavenProject` in a static field?**  
+    No, wrong context/races in a parallel reactor.
 
-50. **Nguyên tắc cốt lõi?**  
-    Phân biệt project model, Maven session/reactor và resolved artifacts; inject đúng context, đọc hoặc mutate có chủ đích theo lifecycle.
+50. **Core principle?**  
+    Distinguish project model, Maven session/reactor, and resolved artifacts; inject proper context, and read or mutate intentionally according to the lifecycle.
 
-## 51. Tài liệu tham khảo chính thức
+## 51. Official References
 
-- [Apache Maven — Guide to Developing Java Plugins](https://maven.apache.org/guides/plugin/guide-java-plugin-development.html): Mojo, plugin packaging, annotation và execution.
-- [Maven Plugin Tools — Annotations](https://maven.apache.org/plugin-tools/maven-plugin-tools-annotations/): @Mojo, @Parameter, context injection.
-- [Maven Plugin Tools — @Parameter API](https://maven.apache.org/plugin-tools/apidocs/org/apache/maven/plugins/annotations/Parameter.html): defaultValue, readonly, required, property.
-- [Maven Plugin Tools — @Mojo API](https://maven.apache.org/plugin-tools/apidocs/org/apache/maven/plugins/annotations/Mojo.html): goal, phase, threadSafe, aggregator.
-- [Maven Plugin Tools — ResolutionScope](https://maven.apache.org/plugin-tools/maven-plugin-annotations/apidocs/org/apache/maven/plugins/annotations/ResolutionScope.html): COMPILE, RUNTIME, TEST.
-- [Maven Core 3.9.9 — MavenProject API](https://maven.apache.org/ref/3.9.9/maven-core/apidocs/org/apache/maven/project/MavenProject.html): Model, GAV, build, roots, artifacts.
+- [Apache Maven — Guide to Developing Java Plugins](https://maven.apache.org/guides/plugin/guide-java-plugin-development.html): Mojo, plugin packaging, annotations, and execution.
+- [Maven Plugin Tools — Annotations](https://maven.apache.org/plugin-tools/maven-plugin-tools-annotations/): `@Mojo`, `@Parameter`, context injection.
+- [Maven Plugin Tools — @Parameter API](https://maven.apache.org/plugin-tools/apidocs/org/apache/maven/plugins/annotations/Parameter.html): `defaultValue`, `readonly`, `required`, `property`.
+- [Maven Plugin Tools — @Mojo API](https://maven.apache.org/plugin-tools/apidocs/org/apache/maven/plugins/annotations/Mojo.html): `goal`, `phase`, `threadSafe`, `aggregator`.
+- [Maven Plugin Tools — ResolutionScope](https://maven.apache.org/plugin-tools/maven-plugin-annotations/apidocs/org/apache/maven/plugins/annotations/ResolutionScope.html): `COMPILE`, `RUNTIME`, `TEST`.
+- [Maven Core 3.9.9 — MavenProject API](https://maven.apache.org/ref/3.9.9/maven-core/apidocs/org/apache/maven/project/MavenProject.html): `Model`, GAV, build, roots, artifacts.
 - [Maven Core 3.9.9 — MavenSession API](https://maven.apache.org/ref/3.9.9/maven-core/apidocs/org/apache/maven/execution/MavenSession.html): session goals, projects, user properties, offline.
-- [Maven Core 3.9.9 — MavenProject source](https://maven.apache.org/ref/3.9.9/maven-core/xref/org/apache/maven/project/MavenProject.html): getModel/getArtifacts implementation.
+- [Maven Core 3.9.9 — MavenProject source](https://maven.apache.org/ref/3.9.9/maven-core/xref/org/apache/maven/project/MavenProject.html): `getModel`/`getArtifacts` implementation.
 - [Maven POM Reference](https://maven.apache.org/pom.html): parent, modules, properties, dependency management.
 - [Maven Guide to Multiple Modules](https://maven.apache.org/guides/mini/guide-multiple-modules.html): reactor sorting/selection.
 - [Maven Dependency Mechanism](https://maven.apache.org/guides/introduction/introduction-to-dependency-mechanism.html): scopes/transitive/mediation.
-- [Maven Help Plugin — describe](https://maven.apache.org/plugins/maven-help-plugin/describe-mojo.html): xem goals và parameters.
-- [Maven Help Plugin — effective-pom](https://maven.apache.org/plugins/maven-help-plugin/effective-pom-mojo.html): inspect effective model.
-- [Maven Plugin Plugin — descriptor](https://maven.apache.org/plugin-tools/maven-plugin-plugin/descriptor-mojo.html): sinh descriptor từ Mojo annotations.
-- [Maven Plugin Testing Harness](https://maven.apache.org/plugin-testing/): testing Mojo trong Maven context.
+- [Maven Help Plugin — describe](https://maven.apache.org/plugins/maven-help-plugin/describe-mojo.html): inspecting goals and parameters.
+- [Maven Help Plugin — effective-pom](https://maven.apache.org/plugins/maven-help-plugin/effective-pom-mojo.html): inspecting effective model.
+- [Maven Plugin Plugin — descriptor](https://maven.apache.org/plugin-tools/maven-plugin-plugin/descriptor-mojo.html): generating descriptor from Mojo annotations.
+- [Maven Plugin Testing Harness](https://maven.apache.org/plugin-testing/): testing Mojos in a Maven context.
 - [Maven Invoker Plugin](https://maven.apache.org/plugins/maven-invoker-plugin/): consumer integration tests.
 - [Oracle JDK 17 Documentation](https://docs.oracle.com/en/java/javase/17/): Java compiler/runtime.
 
-**Kết luận:** Khi mở rộng Maven, `MavenProject` mô tả **project/model hiện tại**, `MavenSession` mô tả **một Maven invocation/reactor**, và `project.getArtifacts()` thể hiện **resolved dependencies theo scope/phase**. Inject context đúng cách, dùng Model getters thay parse XML thô, chỉ yêu cầu resolution khi cần và kiểm tra plugin descriptor/compatibility trước khi đưa vào CI. Đó là nền tảng để viết các Mojo hoạt động đáng tin trên cả single-module lẫn multi-module builds.
+**Conclusion:** When extending Maven, `MavenProject` describes the **current project/model**, `MavenSession` describes a **Maven invocation/reactor**, and `project.getArtifacts()` represents **resolved dependencies by scope/phase**. Inject context properly, use `Model` getters instead of raw XML parsing, request resolution only when needed, and verify the plugin descriptor/compatibility before adopting in CI. That is the foundation for writing Mojos that work reliably across both single-module and multi-module builds.

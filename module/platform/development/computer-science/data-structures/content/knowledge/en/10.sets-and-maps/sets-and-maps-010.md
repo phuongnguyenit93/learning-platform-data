@@ -1,69 +1,69 @@
-# Cài đặt tập hợp hoặc ánh xạ bằng mảng, danh sách, bảng băm và cây
+# Implementing a Set or Map Using Arrays, Linked Lists, Hash Tables, and Trees
 
-Trong học phần **COMPUTER_SCIENCE_DATA_STRUCTURES**, hai kiểu dữ liệu rất phổ biến là **tập hợp (set)** và **ánh xạ (map/dictionary)**. Tập hợp dùng để trả lời câu hỏi “một phần tử có thuộc tập không?”; ánh xạ dùng để trả lời “giá trị nào được gắn với khóa này?”. Cả hai có thể được cài đặt bằng mảng, danh sách liên kết, bảng băm hoặc cây. **Giao diện giống nhau không có nghĩa chi phí thao tác giống nhau.**
+In the **COMPUTER_SCIENCE_DATA_STRUCTURES** course, two very common data types are **sets** and **maps (dictionaries)**. A set answers "does an element belong to the collection?"; a map answers "what value is associated with this key?". Both can be implemented using arrays, linked lists, hash tables, or trees. **Having the same interface does not mean having the same operation costs.**
 
-Bài thuộc chương **Tập hợp và ánh xạ**, hướng dẫn xây dựng các biểu diễn đó từ các cấu trúc dữ liệu cơ sở, xác định bất biến cần bảo toàn và so sánh độ phức tạp thời gian/bộ nhớ. Nội dung cũng liên hệ với mảng động, stack, queue, heap và đồ thị: chọn cấu trúc lưu trữ đúng giúp các thuật toán sử dụng chúng đạt yêu cầu về hiệu năng và tính đúng.
+This lesson belongs to the **Sets and Maps** chapter, guiding you to build those representations from fundamental data structures, identify invariants to preserve, and compare time/space complexity. The content also connects to dynamic arrays, stacks, queues, heaps, and graphs: choosing the right storage structure helps algorithms built on them meet performance and correctness requirements.
 
-## 1. Trước hết, phân biệt ADT và cách cài đặt
+## 1. First, Distinguish the ADT from the Implementation
 
-**Kiểu dữ liệu trừu tượng (ADT — Abstract Data Type)** mô tả những thao tác và kết quả mà người sử dụng có quyền yêu cầu. Nó **không** bắt buộc bên trong phải chứa mảng hay con trỏ.
+An **Abstract Data Type (ADT)** describes the operations and outcomes a user may request. It **does not** mandate whether arrays or pointers live inside.
 
-### 1.1. Set — tập hợp các phần tử không trùng
+### 1.1. Set — Collection of Unique Elements
 
-Một set chứa các phần tử **phân biệt theo quan hệ bằng nhau** của kiểu dữ liệu. Một giao diện tối thiểu gồm:
+A set holds elements **distinct under the data type's equality relation**. A minimal interface includes:
 
-| Thao tác | Ý nghĩa |
+| Operation | Meaning |
 |---|---|
-| `add(x)` | Đảm bảo `x` thuộc tập. Nếu đã có phần tử bằng `x`, không tạo bản trùng. |
-| `contains(x)` | Trả lời có phần tử bằng `x` trong tập hay không. |
-| `remove(x)` | Xóa `x` nếu có; API cần quy định cách xử lý nếu không có. |
-| `size()` | Trả số phần tử phân biệt. |
-| `iterate()` | Duyệt các phần tử, theo quy tắc thứ tự mà API cam kết (nếu có). |
+| `add(x)` | Ensure `x` belongs to the set. If an element equal to `x` already exists, do not create a duplicate. |
+| `contains(x)` | Return whether an element equal to `x` is in the set. |
+| `remove(x)` | Remove `x` if present; the API must specify behavior if absent. |
+| `size()` | Return the number of distinct elements. |
+| `iterate()` | Traverse elements according to any ordering rule promised by the API (if any). |
 
-Ví dụ:
+Example:
 
 ```text
 add(7), add(2), add(7), add(5)
 
-Nội dung logic của set = {2, 5, 7}
+Logical contents of set = {2, 5, 7}
 size = 3
 contains(7) = true
 contains(9) = false
 ```
 
-Set **không phải** multiset (*bag*). Trong multiset, một giá trị có thể có số lần xuất hiện lớn hơn một; bài này dùng ngữ nghĩa **không lưu bản trùng**.
+A set is **not** a multiset (*bag*). In a multiset, a value can have a count greater than one; this lesson uses **duplicate-free** semantics.
 
-### 1.2. Map — ánh xạ khóa duy nhất tới giá trị
+### 1.2. Map — Mapping Unique Keys to Values
 
-Map lưu các cặp `(key, value)` với điều kiện **mỗi khóa chỉ ánh xạ tới một giá trị tại một thời điểm**.
+A map stores `(key, value)` pairs with the condition that **each key maps to only one value at a time**.
 
-| Thao tác | Ý nghĩa |
+| Operation | Meaning |
 |---|---|
-| `put(k, v)` / `set(k, v)` | Nếu khóa `k` đã có, cập nhật giá trị; nếu chưa có, thêm cặp mới. |
-| `get(k)` | Đọc giá trị ứng với `k`; API phải xác định hành vi nếu thiếu khóa. |
-| `contains_key(k)` | Kiểm tra một khóa có tồn tại. |
-| `remove(k)` | Xóa cặp có khóa `k`. |
-| `items()` / `keys()` | Duyệt các cặp/khóa. |
+| `put(k, v)` / `set(k, v)` | If key `k` already exists, update value; otherwise insert a new pair. |
+| `get(k)` | Read the value corresponding to `k`; the API must specify behavior when missing. |
+| `contains_key(k)` | Check whether a key exists. |
+| `remove(k)` | Delete the pair with key `k`. |
+| `items()` / `keys()` | Iterate pairs/keys. |
 
-Ví dụ:
+Example:
 
 ```text
 put("A", 10)
 put("B", 20)
 put("A", 30)
 
-Map hiện tại:
+Current map:
 "A" → 30
 "B" → 20
 
-size = 2, không phải 3.
+size = 2, not 3.
 ```
 
-Giá trị có thể trùng nhau, nhưng **khóa phải duy nhất**. Một map hoàn toàn có thể chứa `{"A": 10, "B": 10}`.
+Values may repeat, yet **keys must be unique**. A map can perfectly well hold `{"A": 10, "B": 10}`.
 
-### 1.3. Có thể xây set từ map và ngược lại?
+### 1.3. Can We Build a Set from a Map and Vice Versa?
 
-Một cách thông dụng để tạo set là dùng map mà **khóa chính là phần tử set**, còn giá trị chỉ là một dấu hiện diện:
+A common way to build a set is using a map where **the key is the set element**, and the value is merely a presence marker:
 
 ```text
 Set.add(x)         ↔ Map.put(x, PRESENT)
@@ -71,7 +71,7 @@ Set.contains(x)    ↔ Map.contains_key(x)
 Set.remove(x)      ↔ Map.remove(x)
 ```
 
-Ví dụ Python:
+Python example:
 
 ```python
 class SetFromMap:
@@ -100,65 +100,65 @@ assert len(s) == 2
 assert s.contains("red")
 ```
 
-Đây là ví dụ **dựa trên map của Python**, không phải một cài đặt hash table từ đầu. Nó cho thấy **ADT set** có thể được biểu diễn bằng **ADT map**. Ngược lại, nếu cần map với nhiều giá trị khác nhau, một set đơn thuần không cung cấp ánh xạ khóa → giá trị; cần lưu cặp và định nghĩa logic tìm theo khóa.
+This example is **built on Python's map**, not a hash table from scratch. It shows that the **Set ADT** can be represented via the **Map ADT**. Conversely, if you need a map with distinct values, a plain set provides no key → value association; you must store pairs and define lookup logic by key.
 
-## 2. Bất biến chung: bình đẳng khóa và không trùng
+## 2. Common Invariants: Key Equality and No Duplicates
 
-Dù dùng mảng hay cây, một set/map đúng phải duy trì:
+Whether using an array or a tree, a correct set/map must preserve:
 
-1. **Tính duy nhất:** mỗi phần tử set hoặc mỗi khóa map chỉ xuất hiện một lần theo quan hệ bằng nhau của cấu trúc.
-2. **Tính nhất quán của truy vấn:** sau `put(k,v)`, `get(k)` trả `v`, trừ khi có thao tác cập nhật/xóa tương ứng.
-3. **Tính đúng của kích thước:** thêm một khóa đã tồn tại không tăng `size`; xóa khóa không tồn tại không làm giảm `size`.
-4. **Tính đúng của biểu diễn:** những chỉ số, liên kết, bucket hay cạnh cây phải thỏa quy tắc riêng của cấu trúc.
-5. **Quy tắc bình đẳng ổn định:** cách xác định “hai khóa giống nhau” phải phù hợp với phép tìm đang sử dụng.
+1. **Uniqueness:** each set element or map key appears only once under the structure's equality relation.
+2. **Query consistency:** after `put(k,v)`, `get(k)` returns `v`, unless a subsequent update/delete occurs.
+3. **Accurate size:** adding an existing key does not increase `size`; removing a nonexistent key does not decrease `size`.
+4. **Representation validity:** indices, links, buckets, or tree edges satisfy the structure's specific rules.
+5. **Stable equality rule:** how "two keys are the same" is determined matches the search mechanism in use.
 
-### 2.1. Ba kiểu quan hệ dùng để nhận diện khóa
+### 2.1. Three Kinds of Relations Used to Identify Keys
 
-- **Tìm tuyến tính:** chỉ cần một quan hệ bằng nhau `==` phù hợp.
-- **Tìm nhị phân hoặc BST:** cần **thứ tự so sánh nhất quán**; hai khóa được coi tương đương khi bộ so sánh xác định chúng bằng nhau theo đặc tả.
-- **Bảng băm:** cần **hàm băm** và quan hệ bằng nhau nhất quán: nếu `a == b` thì bắt buộc `hash(a) == hash(b)`. Chiều ngược lại không cần đúng; hai khóa khác nhau có thể cùng hash.
+- **Linear search:** requires only an appropriate `==` equality relation.
+- **Binary search or BST:** requires a **consistent ordering comparison**; two keys are deemed equivalent when the comparator treats them as equal per specification.
+- **Hash table:** requires a **hash function** and a consistent equality relation: if `a == b` then `hash(a) == hash(b)` is mandatory. The converse need not hold; two distinct keys may share a hash.
 
-Trong Python, các khóa của `dict` và phần tử của `set` thông thường phải **hashable**. `list` không thể dùng trực tiếp làm khóa `dict`, vì nó khả biến và không hashable; `tuple` chỉ hashable khi các phần tử liên quan cũng hashable.
+In Python, `dict` keys and `set` elements must generally be **hashable**. `list` cannot be used directly as a `dict` key because it is mutable and unhashable; `tuple` is hashable only when its relevant elements are also hashable.
 
-**Không nên sửa dữ liệu quyết định hash hoặc equality của một khóa trong khi nó đang nằm trong bảng băm.** Với cây tìm kiếm, không nên sửa tùy ý trường quyết định thứ tự sắp xếp khi nút còn nằm trong cây. Cả hai có thể làm hỏng khả năng tìm kiếm dù object vẫn đang được tham chiếu ở đâu đó.
+**Do not mutate data determining hash or equality of a key while it resides in a hash table.** In a search tree, do not arbitrarily mutate fields determining sort order while the node stays in the tree. Both can break searchability even though the object remains referenced elsewhere.
 
-## 3. Cài đặt bằng mảng không sắp xếp
+## 3. Implementing with an Unsorted Array
 
-Cách đơn giản nhất để cài map là lưu danh sách các cặp `(key, value)`. Không có thứ tự sắp xếp theo khóa.
+The simplest way to implement a map is storing a list of `(key, value)` pairs with no ordering by key.
 
 ```text
-Chỉ số:     0           1           2
+Index:      0           1           2
          ┌─────────┬─────────┬─────────┐
 entries: │ A → 10  │ C → 30  │ B → 20  │
          └─────────┴─────────┴─────────┘
 ```
 
-Để tìm `"B"`, ta duyệt từ đầu, so sánh khóa trong từng phần tử. Nếu muốn thêm `"D"`, trước tiên phải bảo đảm **chưa có khóa "D"** rồi mới thêm cặp mới.
+To find `"B"`, scan from the beginning, comparing keys in each element. To insert `"D"`, first verify **no `"D"` key exists** before appending the new pair.
 
-### 3.1. Tại sao `put` không mặc nhiên O(1)?
+### 3.1. Why Isn't `put` Automatically O(1)?
 
-Một mảng động có `append` O(1) khấu hao trong mô hình tăng capacity theo hệ số. Nhưng map không thể chỉ thêm cặp mới một cách mù quáng: nếu đã tồn tại khóa đó, phải **cập nhật** thay vì tạo bản sao.
+A dynamic array has O(1) amortized `append` under a geometric capacity-growth model. However, a map cannot blindly append a new pair: if that key already exists, it must **update** rather than create a duplicate.
 
-Khi không có chỉ mục phụ, kiểm tra xem khóa đã có hay chưa thường mất **O(n)**. Vì vậy, thao tác `put` đầy đủ tốn O(n) trong trường hợp xấu nhất, kể cả khi lần ghi cuối là O(1) khấu hao.
+Without a secondary index, checking whether the key exists typically takes **O(n)**. Thus, general `put` takes O(n) worst-case, even when the final append is O(1) amortized.
 
-Cần tách:
+Distinguish:
 
-- **Thêm cặp với cam kết khóa chưa tồn tại:** O(1) khấu hao để append vào mảng động.
-- **`put` tổng quát bảo toàn khóa duy nhất:** O(n) vì phải tìm trước.
-- **`get` và `contains_key`:** O(n) khi chưa sắp.
-- **`remove` theo khóa:** O(n) để tìm, rồi tùy cách xóa mà có thể cần dịch phần tử.
+- **Appending a pair guaranteed not to exist yet:** O(1) amortized to append to the dynamic array.
+- **General `put` preserving key uniqueness:** O(n) because it must search first.
+- **`get` and `contains_key`:** O(n) when unsorted.
+- **`remove` by key:** O(n) to find, then depending on removal method it may shift elements.
 
-### 3.2. Có thể xóa nhanh bằng phần tử cuối
+### 3.2. Fast Deletion Using the Last Element
 
-Nếu map **không cam kết thứ tự duyệt**, sau khi đã tìm chỉ số `i` của cặp cần xóa, ta có thể đưa cặp cuối vào `i` và xóa ô cuối. Phần xóa đã biết vị trí tốn O(1) trong mảng động; tìm khóa vẫn O(n).
+If the map **does not commit to an iteration order**, once index `i` of the pair to remove is found, we can move the last pair into `i` and pop the final slot. Deletion at a known index takes O(1) in a dynamic array; finding the key remains O(n).
 
-Nếu map phải giữ **thứ tự chèn**, cách swap-with-last sẽ phá quy tắc. Lúc đó xóa tại vị trí `i` thường phải dịch các cặp đứng sau: O(n).
+If the map must preserve **insertion order**, swap-with-last breaks that rule. Removing at index `i` then must shift subsequent pairs: O(n).
 
-### 3.3. Cài đặt hoàn chỉnh bằng Python
+### 3.3. Complete Python Implementation
 
 ```python
 class UnsortedArrayMap:
-    """Map trên mảng động không sắp; không cam kết thứ tự duyệt."""
+    """Map over an unsorted dynamic array; no iteration order promised."""
 
     def __init__(self):
         self._entries = []
@@ -204,7 +204,7 @@ class UnsortedArrayMap:
 m = UnsortedArrayMap()
 m.put("A", 10)
 m.put("C", 30)
-m.put("A", 11)  # Cập nhật, không tăng size.
+m.put("A", 11)  # Update, does not increase size.
 
 assert len(m) == 2
 assert m.get("A") == 11
@@ -213,36 +213,36 @@ assert m.remove("C") == 30
 assert len(m) == 1
 ```
 
-**Ưu điểm:** rất dễ cài, tận dụng mảng liên tiếp, không cần hash hay thứ tự so sánh. **Nhược điểm:** truy vấn theo khóa tuyến tính. Với vài phần tử, đôi khi một vòng duyệt ngắn vẫn nhanh hơn cấu trúc phức tạp có overhead lớn; cần đo nếu dữ liệu nhỏ và ổn định.
+**Pros:** very easy to implement, uses contiguous array storage, needs neither hashing nor ordering comparison. **Cons:** key queries are linear. For a handful of elements, a short linear scan can outperform complex structures with heavy overhead; benchmark if data is small and stable.
 
-## 4. Cài đặt bằng mảng có thứ tự
+## 4. Implementing with a Sorted Array
 
-Ta có thể giữ các cặp dữ liệu **đã sắp theo khóa**:
+We can keep pairs **sorted by key**:
 
 ```text
-Chỉ số:     0           1           2
+Index:      0           1           2
          ┌─────────┬─────────┬─────────┐
 entries: │ A → 10  │ B → 20  │ C → 30  │
          └─────────┴─────────┴─────────┘
-             khóa tăng dần A < B < C
+             ascending keys A < B < C
 ```
 
-Bất biến: với mọi vị trí liên tiếp trong mảng, `key[i] <= key[i+1]` theo thứ tự đã chọn, và **không có hai khóa tương đương**.
+Invariant: for all consecutive positions in the array, `key[i] <= key[i+1]` under the chosen order, and **no two keys are equivalent**.
 
-Nhờ bất biến sắp xếp, `get` và `contains_key` có thể dùng **binary search** O(log n). Nhưng thêm một khóa mới vào giữa vẫn phải **dịch các phần tử** để giữ thứ tự, nên `put` và `remove` có thể O(n).
+Thanks to the sorted invariant, `get` and `contains_key` can use **binary search** in O(log n). However, inserting a new key in the middle must **shift elements** to keep order, so `put` and `remove` can take O(n).
 
-### 4.1. Vị trí chèn bằng lower bound
+### 4.1. Insertion Position via Lower Bound
 
-Dùng `bisect_left` để tìm chỉ số đầu tiên có khóa không nhỏ hơn `key`. Nếu khóa ở vị trí đó bằng khóa cần tìm thì cập nhật; nếu không thì chèn đúng vị trí.
+Use `bisect_left` to find the first index whose key is not less than `key`. If the key at that index equals the target key, update; otherwise insert at that exact position.
 
-Trong Python, ví dụ dưới dùng **hai mảng song song**: `_keys[i]` tương ứng `_values[i]`. Hai mảng phải **luôn thay đổi nhất quán**.
+In Python, the example below uses **two parallel arrays**: `_keys[i]` corresponds to `_values[i]`. Both arrays must **always change consistently**.
 
 ```python
 from bisect import bisect_left
 
 
 class SortedArrayMap:
-    """Khóa phải có thứ tự toàn phần nhất quán, ví dụ int hoặc str."""
+    """Keys must have a consistent total order, e.g., int or str."""
 
     def __init__(self):
         self._keys = []
@@ -294,11 +294,11 @@ assert m.get("B") == 25
 assert len(m) == 3
 ```
 
-Mã dùng cấu trúc song song để minh họa bất biến. Trong hệ thống có khả năng phát sinh lỗi giữa hai thao tác cập nhật, cần xử lý việc **cập nhật nguyên tử hoặc khôi phục**, tránh trường hợp `_keys` đã đổi mà `_values` chưa đổi. Lưu các cặp trong cùng một mảng cũng là một lựa chọn; nguyên tắc chi phí tương tự.
+The code uses parallel structures to illustrate the invariant. In systems where errors could occur between the two update steps, handle **atomic updates or rollback**, avoiding a state where `_keys` changed while `_values` did not. Storing pairs in a single array is also an option; cost principles are similar.
 
-### 4.2. Truy vấn theo khoảng
+### 4.2. Range Queries
 
-Mảng đã sắp phù hợp khi cần tìm các khóa thuộc `[lo, hi]`. Dùng hai lần tìm biên, sau đó duyệt `k` phần tử liên tiếp:
+A sorted array fits well when finding keys in `[lo, hi]`. Use two boundary searches, then iterate the `k` consecutive elements:
 
 ```python
 from bisect import bisect_left, bisect_right
@@ -310,17 +310,17 @@ hi = bisect_right(scores, 80)
 assert scores[lo:hi] == [60, 60, 72, 80]
 ```
 
-Nếu đầu ra gồm `k` phần tử, độ phức tạp là **O(log n + k)** thời gian, cộng bộ nhớ O(k) nếu tạo bản sao kết quả. Với map, khóa là duy nhất; cùng cơ chế áp dụng để duyệt các cặp có khóa trong khoảng.
+If the output has `k` elements, time complexity is **O(log n + k)**, plus O(k) space if copying the slice. In a map, keys are unique; the same mechanism applies to iterate pairs whose keys lie in the range.
 
-### 4.3. Khi nào mảng đã sắp có lợi?
+### 4.3. When Is a Sorted Array Advantageous?
 
-Nếu dữ liệu **được xây một lần** và sau đó thực hiện rất nhiều lần tra cứu, trả chi phí **O(n log n)** để sắp lúc đầu có thể đáng giá. Nếu chèn từng phần tử bất kỳ vào mảng đã sắp, tổng n lần chèn có thể **Θ(n²)** vì dịch chuyển nhiều lần. Với dữ liệu đến theo lô, có thể gom rồi sắp/trộn để giảm công dịch chuyển.
+If data is **built once** and then queried heavily, paying **O(n log n)** to sort initially can pay off. If inserting arbitrary keys one by one into a sorted array, n insertions total can take **Θ(n²)** due to repeated shifting. When data arrives in batches, gather and sort/merge to reduce shifting work.
 
-Mảng đã sắp còn hỗ trợ đọc **khóa nhỏ nhất và lớn nhất** ở hai đầu trong O(1), miễn là mảng không rỗng và thứ tự được giữ đúng.
+A sorted array also supports reading the **minimum and maximum keys** at its two ends in O(1), provided the array is non-empty and ordering is maintained.
 
-## 5. Cài đặt bằng danh sách liên kết
+## 5. Implementing with a Linked List
 
-Một map cũng có thể dùng **danh sách liên kết đơn** chứa các nút `(key, value, next)`:
+A map can also use a **singly linked list** storing `(key, value, next)` nodes:
 
 ```text
 head
@@ -329,15 +329,15 @@ head
 [A → 10 | next] ───► [C → 30 | next] ───► [B → 20 | None]
 ```
 
-Nếu danh sách không sắp, tìm khóa phải theo `next` qua từng nút, **O(n)** trong trường hợp xấu nhất.
+If the list is unsorted, finding a key must follow `next` across nodes, **O(n)** worst-case.
 
-### 5.1. Thêm nút đầu O(1), nhưng `put` tổng quát vẫn O(n)
+### 5.1. O(1) Head Insertion, Yet General `put` Is Still O(n)
 
-Khi **biết chắc khóa chưa tồn tại**, ta có thể tạo nút mới trỏ tới `head`, rồi cập nhật `head` trong O(1) theo mô hình cấp phát nút hằng số. Tuy nhiên, map phải bảo đảm khóa duy nhất. Nếu chưa biết khóa có tồn tại hay không, vẫn cần duyệt O(n) để quyết định **cập nhật nút cũ hay thêm nút mới**.
+When **certain the key does not exist yet**, we can allocate a new node pointing to `head` and update `head` in O(1) under a constant-time node-allocation model. However, a map must guarantee unique keys. If we do not know whether the key exists, an O(n) scan is still needed to decide whether to **update an existing node or insert a new node**.
 
-Với set cũng vậy: thêm `x` mà không kiểm tra có `x` hay chưa có thể làm tập chứa bản trùng, phá invariant.
+For a set as well: adding `x` without checking if `x` is already present can leave duplicates in the collection, breaking the invariant.
 
-### 5.2. Cài đặt map đơn giản bằng linked list
+### 5.2. Simple Map Implementation Using a Linked List
 
 ```python
 from dataclasses import dataclass
@@ -409,29 +409,29 @@ assert m.remove("B") == 20
 assert list(m.items()) == [("A", 11)]
 ```
 
-Trong ví dụ, các khóa mới được chèn ở đầu nên thứ tự duyệt **ngược thứ tự thêm mới**, không theo khóa. Nếu muốn giữ thứ tự chèn, ta có thể lưu thêm `tail` để nối cuối O(1) sau khi đã kiểm tra khóa chưa có; việc kiểm tra vẫn O(n).
+In the example, new keys are inserted at the head so iteration order is **reverse of insertion order**, not key order. To keep insertion order, maintain `tail` to append in O(1) once key absence is verified; checking absence remains O(n).
 
-### 5.3. Khi nào danh sách liên kết hợp lý?
+### 5.3. When Is a Linked List Reasonable?
 
-- Tập dữ liệu nhỏ, ít truy vấn, cần cài đặt đơn giản không phụ thuộc hàm băm.
-- Cần giữ tham chiếu tới các nút và thường thay đổi liên kết quanh nút đã biết.
-- Dùng làm **bucket** trong bảng băm xử lý xung đột theo phương pháp chaining.
+- Small dataset, few queries, simple implementation needed without relying on hash functions.
+- Need to retain node references and frequently relink around a known node.
+- Used as a **bucket** in a hash table handling collisions via chaining.
 
-Linked list có thể tránh dời nhiều phần tử như mảng khi chèn/xóa, nhưng có overhead con trỏ/cấp phát nút, locality bộ nhớ thường kém hơn, và **tra cứu theo khóa vẫn O(n)** nếu không có cấu trúc chỉ mục phụ.
+Linked lists avoid shifting many elements like arrays on insert/delete, yet carry pointer/node-allocation overhead, typically worse memory locality, and **key lookup remains O(n)** without a secondary index structure.
 
-## 6. Cài đặt bằng bảng băm (hash table)
+## 6. Implementing with a Hash Table
 
-**Bảng băm** sử dụng hàm `hash(key)` để xác định vị trí hoặc nhóm vị trí (*bucket*) nơi khóa có thể được lưu. Thay vì quét tất cả `n` khóa, ta cố gắng đi trực tiếp tới một vùng nhỏ cần kiểm tra.
+A **hash table** uses `hash(key)` to locate a slot or group of slots (*buckets*) where the key can be stored. Instead of scanning all `n` keys, we try to jump directly to a small region to inspect.
 
-Ví dụ dùng `m = 5` bucket và chỉ số:
+Example using `m = 5` buckets and index:
 
 \[
 \operatorname{bucket}(k) = \operatorname{hash}(k) \bmod m.
 \]
 
-Hai khóa có thể có **cùng chỉ số bucket**; đây là **xung đột băm (collision)**. Hash table đúng bắt buộc phải xử lý collision và kiểm tra **bằng nhau thật sự** của khóa, không chỉ so sánh mã băm.
+Two keys may produce the **same bucket index**; this is a **hash collision**. A correct hash table must handle collisions and check **actual key equality**, not merely compare hash codes.
 
-### 6.1. Separate chaining: mỗi bucket giữ một danh sách
+### 6.1. Separate Chaining: Each Bucket Holds a List
 
 ```text
                     hash(key) mod m
@@ -445,40 +445,40 @@ Buckets:
 4  ──► [D → 40] ──► [I → 90] ──► None
 ```
 
-Nếu hai khóa vào bucket 0, ta chỉ tìm trong bucket 0. Trong mô hình băm phân bố đều với **hệ số tải** được giữ ở mức phù hợp, bucket trung bình ngắn, nên các thao tác tìm/thêm/xóa thường có **O(1) thời gian kỳ vọng**.
+If two keys fall into bucket 0, we only search bucket 0. Under a uniform hashing model with **load factor** kept at an appropriate level, buckets stay short on average, so search/insert/delete generally take **O(1) expected time**.
 
-Hệ số tải:
+Load factor:
 
 \[
 \alpha = \frac{n}{m},
 \]
 
-với `n` là số cặp đang lưu, `m` là số bucket. Khi `n` tăng còn `m` giữ nguyên, trung bình có nhiều phần tử hơn trong mỗi bucket; tìm kiếm dần chậm đi.
+where `n` is the number of stored pairs and `m` is the number of buckets. As `n` grows while `m` stays fixed, average elements per bucket rise and lookups gradually slow down.
 
-**Kỳ vọng O(1) không phải đảm bảo trường hợp xấu nhất.** Nếu nhiều khóa cùng rơi vào một bucket, bucket đó có thể chứa `n` phần tử và tìm kiếm mất O(n).
+**Expected O(1) is not a worst-case guarantee.** If many keys land in one bucket, that bucket can hold `n` elements and searching it takes O(n).
 
-### 6.2. Khi nào cần rehash?
+### 6.2. When Is Rehashing Needed?
 
-Một bảng băm thường **tăng số bucket** khi tải vượt ngưỡng. Ví dụ, khi `(n+1)/m > 0.75`:
+A hash table usually **increases its bucket count** when load exceeds a threshold. For instance, when `(n+1)/m > 0.75`:
 
-1. Cấp phát dãy bucket mới lớn hơn.
-2. Tính chỉ số bucket mới cho từng cặp đang có.
-3. Chuyển từng cặp sang bucket tương ứng.
-4. Thay bảng bucket hiện hành.
+1. Allocate a new larger bucket array.
+2. Compute new bucket indices for every existing pair.
+3. Move each pair into its corresponding bucket.
+4. Replace the active bucket table.
 
-Mỗi lần rehash có thể mất **O(n)** thời gian và O(n) bộ nhớ tạm. Nhưng với chiến lược tăng dung lượng theo hệ số phù hợp, và giả định băm kỳ vọng tốt, việc xây bảng bằng nhiều lần thêm có thể đạt **O(n) thời gian kỳ vọng tổng**; `put` được xem là **O(1) kỳ vọng khấu hao**.
+Each rehash can take **O(n)** time and O(n) temporary space. Yet with a geometric capacity-growth strategy and good expected hashing assumptions, building the table via repeated insertions can achieve **O(n) total expected time**; `put` is regarded as **O(1) expected amortized**.
 
-**Phân biệt hai nguồn chi phí:** tăng bảng giải quyết tình trạng bucket quá tải, nhưng một hàm băm quá tệ hoặc các khóa gây collision có thể làm các thao tác vẫn O(n) dù bảng còn rất rộng.
+**Distinguish two cost sources:** expanding the table fixes overloaded buckets, whereas a poor hash function or adversarial colliding keys can still leave operations O(n) even in a very roomy table.
 
-### 6.3. Cài đặt hash map đơn giản bằng Python
+### 6.3. Simple Hash Map Implementation in Python
 
-Ví dụ sau tự quản lý bucket bằng `list` của các cặp `(key, value)`. Đó là **separate chaining bằng mảng bucket nhỏ**; thay mảng nhỏ trong từng bucket bằng linked list không thay đổi nguyên tắc băm/collision. Hàm `hash` là cơ chế có sẵn của Python; bài toán ở đây là **cách tổ chức bảng băm**, không phải tự sáng tạo thuật toán băm mã byte.
+The following example manages buckets using `list`s of `(key, value)` pairs. That is **separate chaining using small bucket lists**; replacing each bucket's small array with a linked list does not alter the hashing/collision principle. The `hash` function is Python's built-in mechanism; the focus here is **hash table organization**, not inventing byte-level hash algorithms.
 
 ```python
 class ChainedHashMap:
     def __init__(self, capacity=4):
         if capacity <= 0:
-            raise ValueError("capacity phải dương")
+            raise ValueError("capacity must be positive")
         self._buckets = [[] for _ in range(capacity)]
         self._size = 0
 
@@ -498,13 +498,13 @@ class ChainedHashMap:
         i = self._bucket_index(key)
         bucket = self._buckets[i]
 
-        # Tìm khóa cũ trước; cập nhật không tăng size.
+        # Search for existing key first; updates do not increase size.
         for j, (existing, _) in enumerate(bucket):
             if existing == key:
                 bucket[j] = (key, value)
                 return
 
-        # Chỉ mở rộng khi sắp chèn khóa thật sự mới.
+        # Expand only when about to insert a genuinely new key.
         if (self._size + 1) * 4 > len(self._buckets) * 3:
             self._resize(2 * len(self._buckets))
             i = self._bucket_index(key)
@@ -554,39 +554,39 @@ assert m.remove("A") == 1
 assert len(m) == 3
 ```
 
-Cần phân biệt đây là **mã giáo dục**, không phải thay thế `dict` tối ưu trong thư viện chuẩn. Cài đặt chưa xử lý đồng thời, giới hạn bộ nhớ, chiến lược co bảng, hash flooding hay quy tắc iterator bị vô hiệu khi sửa; chi tiết triển khai production phức tạp hơn đáng kể.
+Note that this is **educational code**, not a replacement for the standard library's optimized `dict`. This implementation does not handle concurrency, memory limits, shrinking policies, hash flooding, or iterator invalidation on modification; production implementation details are substantially more complex.
 
-**Điều kiện đúng:** trong lúc một khóa đang được lưu, giá trị hash và quan hệ bằng nhau sử dụng để xác định bucket phải ổn định. Nếu `hash(key)` thay đổi sau khi chèn, `get(key)` có thể tìm ở bucket mới và không thấy dữ liệu nằm ở bucket cũ.
+**Correctness condition:** while a key is stored, the hash value and equality relation used to select its bucket must stay stable. If `hash(key)` changes after insertion, `get(key)` may inspect the new bucket and miss the entry sitting in the old bucket.
 
-### 6.4. Open addressing: mọi phần tử nằm trong bảng ô
+### 6.4. Open Addressing: Every Element Resides in the Slot Array
 
-Một lựa chọn khác thay cho chaining là **địa chỉ mở (open addressing)**: mọi cặp `(key, value)` được đặt trực tiếp trong các ô của một mảng bucket.
+An alternative to chaining is **open addressing**: all `(key, value)` pairs live directly inside slots of a single bucket array.
 
-Khi vị trí băm ban đầu đã có khóa khác, ta kiểm tra các ô tiếp theo theo một **chuỗi dò (probe sequence)**. Ví dụ với linear probing:
+When the initial hashed slot is occupied by another key, we check subsequent slots along a **probe sequence**. For instance, with linear probing:
 
 ```text
 Start index = hash(key) % m
-Nếu ô đã có khóa khác:
-    thử (index + 1) % m
-    thử (index + 2) % m
+If slot holds a different key:
+    try (index + 1) % m
+    try (index + 2) % m
     ...
 ```
 
-Một số kỹ thuật khác là quadratic probing hoặc double hashing; mỗi cách có yêu cầu riêng để chuỗi dò bao phủ các vị trí cần thiết.
+Other techniques include quadratic probing or double hashing; each has specific requirements so the probe sequence covers needed slots.
 
-Cần phân biệt ba trạng thái ô:
+Three slot states must be distinguished:
 
-- **EMPTY:** chưa từng có phần tử trên đường dò.
-- **OCCUPIED:** đang chứa một cặp hợp lệ.
-- **DELETED (tombstone):** đã xóa nhưng vẫn phải cho phép các phép tìm tiếp tục dò qua vị trí đó.
+- **EMPTY:** never held an element along the probe path.
+- **OCCUPIED:** currently holds a valid pair.
+- **DELETED (tombstone):** deleted, yet must still allow subsequent lookups to probe past this position.
 
-Nếu xóa bằng cách đặt ngay thành EMPTY trong mô hình dò đơn giản, một khóa nằm phía sau có thể trở nên **không thể tìm thấy**, dù vẫn còn trong bảng. Có những thuật toán xóa dịch/bù khác, nhưng phải chứng minh chúng giữ tính đúng của chuỗi dò.
+Resetting a deleted slot directly to EMPTY in a simple probing model can make keys further along the probe sequence **unreachable**, even though they remain in the table. There are shift-based deletion algorithms, though they must be proven to preserve probe-chain correctness.
 
-Với open addressing, hệ số tải thường cần được giữ **nhỏ hơn 1** và ở mức đủ thấp để thời gian dò tốt. Khi bảng gần đầy, tìm/chèn có thể cần nhiều lần dò; chi phí phụ thuộc mạnh vào chính sách băm, phân bố khóa và load factor.
+With open addressing, load factor generally needs to stay **strictly less than 1** and low enough for good probe times. As the table fills, search/insert may require many probes; cost depends heavily on hash policy, key distribution, and load factor.
 
-### 6.5. Set bằng hash map
+### 6.5. Set via Hash Map
 
-Một hash set có thể dùng đúng ý tưởng bảng băm ở trên nhưng chỉ lưu **khóa**, hoặc giữ một giá trị marker chung cho mọi khóa:
+A hash set can use the exact same hash table idea above while storing only **keys**, or storing a shared marker value for every key:
 
 ```python
 hash_set = set()
@@ -598,11 +598,11 @@ assert hash_set == {"A", "B"}
 assert "A" in hash_set
 ```
 
-`set` và `dict` có ngữ nghĩa liên quan nhưng **không được suy rằng chúng có cùng một cấu trúc nội bộ ở mọi ngôn ngữ và phiên bản**. Những triển khai hiện thực có thể dùng các chiến lược bảng băm và tối ưu riêng.
+`set` and `dict` have related semantics, yet **you must not infer they share the exact same internal structure across all languages and versions**. Concrete implementations may employ distinct hash table strategies and optimizations.
 
-## 7. Cài đặt bằng cây tìm kiếm nhị phân (BST)
+## 7. Implementing with a Binary Search Tree (BST)
 
-Một **binary search tree** lưu một cặp `(key, value)` trong mỗi nút; mọi khóa ở cây con trái **nhỏ hơn** khóa nút, mọi khóa ở cây con phải **lớn hơn** khóa nút, theo thứ tự so sánh đã xác định.
+A **binary search tree** stores one `(key, value)` pair per node; every key in the left subtree is **less than** the node's key, and every key in the right subtree is **greater than** the node's key, under the defined comparison order.
 
 ```text
                 [M → 13]
@@ -612,13 +612,13 @@ Một **binary search tree** lưu một cặp `(key, value)` trong mỗi nút; m
         [B]    [J]   [P]    [Z]
 ```
 
-Bất biến BST giúp bỏ qua một nửa **hướng tìm kiếm** tại mỗi nút: nếu khóa cần tìm nhỏ hơn khóa nút, đi trái; nếu lớn hơn, đi phải; nếu bằng, trả giá trị.
+The BST invariant eliminates half the **search direction** at each node: if target key is less than node key, go left; if greater, go right; if equal, return value.
 
-Tuy nhiên, BST thường **không đảm bảo chia đôi số nút** ở từng bước. Hiệu năng phụ thuộc vào **chiều cao `h`** của cây, không chỉ số nút `n`.
+However, a plain BST **does not guarantee halving the node count** at every step. Performance depends on tree **height `h`**, not just node count `n`.
 
-### 7.1. Tìm, chèn, cập nhật
+### 7.1. Search, Insert, Update
 
-Giả mã:
+Pseudocode:
 
 ```text
 get(root, key):
@@ -630,17 +630,17 @@ get(root, key):
             node = node.left
         else:
             node = node.right
-    báo thiếu khóa
+    report missing key
 
 put(root, key, value):
-    Đi từ root bằng so sánh khóa.
-    Nếu gặp key bằng khóa nút: cập nhật value.
-    Nếu tới vị trí con trống: thêm nút tại đó.
+    Walk from root comparing keys.
+    If a node key matches key: update value.
+    If reaching an empty child slot: insert new node there.
 ```
 
-Với cây cao `h`, các thao tác tìm/thêm theo khóa cần **O(h+1)** thời gian trong mô hình so sánh O(1). Nếu cây cân bằng, `h = O(log n)`. Nếu cây bị lệch thành một đường thẳng, `h = Θ(n)`.
+For a tree of height `h`, key-based search/insert takes **O(h+1)** time under an O(1) comparison model. If the tree is balanced, `h = O(log n)`. If the tree degenerates into a straight chain, `h = Θ(n)`.
 
-### 7.2. Mã Python minh họa BST không tự cân bằng
+### 7.2. Python Code Illustrating an Unbalanced BST
 
 ```python
 from dataclasses import dataclass
@@ -691,7 +691,7 @@ class BasicBSTMap:
         raise KeyError(key)
 
     def items_sorted(self):
-        # Duyệt inorder không đệ quy.
+        # Iterative inorder traversal.
         pending = []
         node = self._root
         while pending or node is not None:
@@ -716,112 +716,112 @@ assert list(m.items_sorted()) == [
 ]
 ```
 
-Mã cố ý **không** triển khai xóa BST và **không tự cân bằng**. Khi chèn `1, 2, 3, 4, 5` theo thứ tự tăng, cây có thể thành một nhánh phải dài năm nút; chèn `n` khóa đã sắp theo kiểu này có thể tốn tổng **Θ(n²)**. Không được gắn cận O(log n) cho một BST thông thường mà chưa nói tới cân bằng.
+This code intentionally **does not** implement BST deletion and is **not self-balancing**. Inserting `1, 2, 3, 4, 5` in ascending order turns the tree into a right-leaning chain of five nodes; inserting `n` sorted keys this way can take **Θ(n²)** total time. Never attach an O(log n) bound to a plain BST without discussing balance.
 
-### 7.3. Xóa nút trong BST
+### 7.3. Node Deletion in a BST
 
-Xóa khóa của BST phải duy trì quan hệ thứ tự giữa cây con trái và phải. Có ba tình huống cơ bản:
+Deleting a key from a BST must maintain the ordering relationship between left and right subtrees. There are three basic cases:
 
-1. **Nút lá:** bỏ liên kết từ cha tới nút đó.
-2. **Nút có một con:** nối trực tiếp cha với đứa con duy nhất.
-3. **Nút có hai con:** thay thế nút theo phương án phù hợp, thường bằng **phần tử kế tiếp theo thứ tự** (*inorder successor*, khóa nhỏ nhất trong cây con phải) hoặc phần tử tiền nhiệm, rồi xử lý vị trí cũ.
+1. **Leaf node:** remove the link from parent to that node.
+2. **Node with one child:** link the parent directly to the single child.
+3. **Node with two children:** replace the node appropriately, typically with its **inorder successor** (smallest key in the right subtree) or predecessor, then handle the old position.
 
-Chi phí tìm vị trí và tìm nút thay thế phụ thuộc `h`; việc sửa vài liên kết riêng lẻ có thể O(1), nhưng **toàn bộ thao tác xóa O(h)**, chưa kể thao tác tái cân bằng nếu dùng cây cân bằng.
+The cost of locating the node and its replacement depends on `h`; updating a few individual links may be O(1), yet **the entire delete operation is O(h)**, excluding rebalancing work if using a balanced tree.
 
-### 7.4. AVL và Red–Black Tree
+### 7.4. AVL and Red–Black Trees
 
-Để bảo đảm chiều cao không tăng tuyến tính, có thể dùng **cây tìm kiếm tự cân bằng** như AVL hoặc red–black tree. Chúng duy trì thêm invariant liên quan tới chiều cao hoặc màu nút và thực hiện **rotation/recoloring** sau một số lần chèn/xóa.
+To prevent height from growing linearly, use a **self-balancing search tree** such as an AVL or red–black tree. They maintain extra invariants involving node height or color and perform **rotations/recoloring** after certain insertions/deletions.
 
-Với cây tự cân bằng phù hợp:
+With a suitable self-balancing tree:
 
-- Tìm theo khóa: **O(log n)** trường hợp xấu nhất.
-- Thêm/cập nhật theo khóa: **O(log n)** trường hợp xấu nhất.
-- Xóa theo khóa: **O(log n)** trường hợp xấu nhất.
-- Duyệt inorder: **O(n)** để xuất tất cả `n` cặp.
-- Truy vấn khoảng, xuất `k` khóa phù hợp: **O(log n + k)** với thuật toán duyệt cắt tỉa nhánh thích hợp.
-- Bộ nhớ: **O(n)**, gồm dữ liệu nút và thông tin cân bằng/liên kết.
+- Lookup by key: **O(log n)** worst-case.
+- Insert/update by key: **O(log n)** worst-case.
+- Delete by key: **O(log n)** worst-case.
+- Inorder traversal: **O(n)** to emit all `n` pairs.
+- Range query returning `k` matching keys: **O(log n + k)** with appropriate pruned traversal.
+- Space: **O(n)**, covering node data and balancing/link metadata.
 
-Cây không yêu cầu hàm băm, nhưng cần quy tắc **so sánh thứ tự** nhất quán. Nếu chỉ có hàm băm của khóa mà không có thứ tự phù hợp, không thể áp dụng trực tiếp BST như một map sắp xếp.
+Trees do not require a hash function, but do require a consistent **ordering comparison**. If keys only support hashing without a suitable order, a BST cannot be applied directly as an ordered map.
 
-## 8. Bảng Big-O tổng hợp
+## 8. Big-O Summary Table
 
-Giả định:
+Assumptions:
 
-- `n` khóa đang lưu; các phép so sánh khóa và băm được xem O(1).
-- Mảng dùng buffer động hợp lý; cột “không sắp” không có chỉ mục ngoài.
-- “Linked list” là danh sách không sắp có `head`.
-- Bảng băm có phân bố hash tốt, giữ load factor phù hợp; cận kỳ vọng không phải bảo đảm tuyệt đối.
-- “Cây cân bằng” là cây tìm kiếm có chiều cao O(log n).
-- `k` là số phần tử được xuất ra trong truy vấn khoảng.
+- `n` stored keys; key comparisons and hashes are treated as O(1).
+- Arrays use reasonable dynamic buffers; the "unsorted" column has no external index.
+- "Linked list" is an unsorted list with `head`.
+- Hash tables have good hash distribution and appropriate load factors; expected bounds are not absolute guarantees.
+- "Balanced tree" is a search tree of height O(log n).
+- `k` is the number of elements returned in a range query.
 
-| Thao tác | Mảng chưa sắp | Mảng đã sắp | Linked list | Bảng băm | Cây BST cân bằng |
+| Operation | Unsorted array | Sorted array | Linked list | Hash table | Balanced BST |
 |---|---:|---:|---:|---:|---:|
-| `contains/get` theo khóa | O(n) | O(log n) | O(n) | **O(1) kỳ vọng**, O(n) xấu nhất | **O(log n)** |
-| `put` khóa mới, bảo đảm không trùng | O(n) phải kiểm tra | O(n) dịch chuyển | O(n) phải kiểm tra | **O(1) kỳ vọng khấu hao** | **O(log n)** |
-| Cập nhật `value` của khóa đã tồn tại | O(n) tìm | O(log n) tìm | O(n) tìm | O(1) kỳ vọng | O(log n) |
-| `remove` theo khóa | O(n) tìm; có thể đổi chỗ O(1) sau tìm | O(n) gồm dịch chuyển | O(n) tìm nút trước | O(1) kỳ vọng | O(log n) |
-| Đọc khóa nhỏ nhất/lớn nhất | O(n) | O(1) khi không rỗng | O(n) | O(n) | O(log n), hoặc O(1) nếu duy trì cực trị |
-| Duyệt tất cả | O(n), không theo khóa | O(n), **đúng thứ tự khóa** | O(n), theo liên kết | O(n+m) theo bucket, không bảo đảm sắp theo khóa | O(n), **inorder theo khóa** |
-| Truy vấn khóa trong một khoảng, xuất `k` kết quả | O(n+k) | O(log n + k) | O(n+k) | O(n+m+k) nếu quét bucket | O(log n + k) |
-| Bộ nhớ lưu trữ | O(n) | O(n) | O(n) | O(n+m), thường O(n) khi `m=Θ(n)` | O(n) |
+| `contains/get` by key | O(n) | O(log n) | O(n) | **O(1) expected**, O(n) worst-case | **O(log n)** |
+| `put` new key, enforcing uniqueness | O(n) must check | O(n) shifting | O(n) must check | **O(1) expected amortized** | **O(log n)** |
+| Update `value` of existing key | O(n) search | O(log n) search | O(n) search | O(1) expected | O(log n) |
+| `remove` by key | O(n) search; O(1) swap possible after | O(n) including shifting | O(n) find previous node | O(1) expected | O(log n) |
+| Read min/max key | O(n) | O(1) when non-empty | O(n) | O(n) | O(log n), or O(1) if tracking extrema |
+| Iterate all | O(n), not in key order | O(n), **in key order** | O(n), by link | O(n+m) over buckets, no sorted key guarantee | O(n), **inorder by key** |
+| Range query, emit `k` results | O(n+k) | O(log n + k) | O(n+k) | O(n+m+k) if scanning buckets | O(log n + k) |
+| Storage space | O(n) | O(n) | O(n) | O(n+m), usually O(n) when `m=Θ(n)` | O(n) |
 
-**Lưu ý về `iterate` của hash table:** trong chaining, nếu quét qua toàn bộ `m` bucket, ngay cả khi chỉ có `n` phần tử, độ phức tạp có thể là **O(m+n)**. Khi duy trì tải hợp lý và `m = Θ(n)`, cận này trở thành O(n). Nếu bảng giữ cực nhiều bucket trống sau khi xóa, `m` có thể lớn hơn nhiều so với `n`; phải tính số bucket thực tế.
+**Note on hash table `iterate`:** in chaining, scanning across all `m` buckets—even with only `n` elements—can have complexity **O(m+n)**. When maintaining reasonable load with `m = Θ(n)`, this bound reduces to O(n). If a table retains huge numbers of empty buckets after deletions, `m` can greatly exceed `n`; account for the actual bucket count.
 
-**Lưu ý về khoảng khóa:** trong mảng chưa sắp hoặc linked list, duyệt `n` phần tử và kiểm tra khoảng có O(n) công quét, cộng O(k) công xuất kết quả. Hash table không lưu khóa theo thứ tự nên thường phải quét bảng; cây/mảng đã sắp có thể tìm tới vùng thích hợp để tránh đọc toàn bộ khóa.
+**Note on key ranges:** in an unsorted array or linked list, traversing `n` elements and checking the range takes O(n) scan work plus O(k) output work. Hash tables do not keep keys sorted so they generally must scan the table; trees and sorted arrays can jump to the relevant region and avoid reading every key.
 
-### 8.1. So sánh với BST không cân bằng
+### 8.1. Comparison with Unbalanced BSTs
 
-Với BST **không bảo đảm cân bằng**, thay mọi O(log n) trong cột cây bằng **O(h)** với `h` là chiều cao. Trường hợp xấu nhất `h = Θ(n)`, nên `get/put/remove` đều có thể O(n); phạm vi khóa có thể mất O(h+k).
+For a BST **without balance guarantees**, replace every O(log n) in the tree column with **O(h)** where `h` is tree height. Worst-case `h = Θ(n)`, so `get/put/remove` can all be O(n); key ranges can take O(h+k).
 
-Sự khác biệt giữa **cấu trúc cây** và **invariant cân bằng** là cốt lõi: một cây trông giống “chia đôi” không có nghĩa mọi đường từ gốc đến lá đều ngắn.
+The difference between a **tree shape** and a **balance invariant** is central: a tree that looks "branching in two" does not mean every root-to-leaf path is short.
 
-### 8.2. “Kỳ vọng” và “khấu hao” là hai phân tích khác nhau
+### 8.2. "Expected" and "Amortized" Are Two Different Analyses
 
-- **Kỳ vọng (expected):** trung bình theo giả định ngẫu nhiên/phân bố hàm băm hoặc phân bố đầu vào. Bảng băm có thao tác O(1) kỳ vọng **nếu** những giả định về hash/load factor đáp ứng.
-- **Khấu hao (amortized):** chia tổng công của một **chuỗi thao tác**; ví dụ rehash O(n) nhưng thưa dần khi bucket tăng theo hệ số, nên chi phí mở rộng phân bổ trên nhiều lần chèn có O(1) khấu hao.
+- **Expected:** averaged under randomness/hash-distribution or input-distribution assumptions. Hash tables have O(1) expected operations **if** hash/load-factor assumptions hold.
+- **Amortized:** averages total work over a **sequence of operations**; e.g., an O(n) rehash occurs increasingly rarely as bucket counts grow geometrically, so resizing cost spread over many insertions is O(1) amortized.
 
-Một `put` của hash map có thể vừa dựa vào tính phân bố tốt (**kỳ vọng**) vừa dựa vào chiến lược mở rộng (**khấu hao**). Không nên gọi mọi lần `put` chắc chắn O(1) trong trường hợp xấu nhất.
+A hash map's `put` can rely on both good distribution (**expected**) and geometric resizing (**amortized**). Do not call every `put` unconditionally O(1) in the worst case.
 
-## 9. Bộ nhớ, locality và overhead
+## 9. Memory, Locality, and Overhead
 
-Big-O bộ nhớ của các cấu trúc đều thường O(n), nhưng **hệ số thực tế** và tính cục bộ bộ nhớ có thể khác đáng kể.
+Space Big-O of these structures is typically O(n), yet **actual constant factors** and memory locality can differ substantially.
 
-### 9.1. Mảng
+### 9.1. Arrays
 
-Mảng lưu dữ liệu hoặc các tham chiếu trong buffer liên tiếp. Ưu điểm thường là:
+Arrays store data or references in a contiguous buffer. Typical advantages:
 
-- Ít metadata trên mỗi phần tử.
-- Truy cập theo chỉ số O(1).
-- Duyệt tuần tự thường có **spatial locality** tốt, nhất là khi giá trị lưu trực tiếp.
-- Có thể cấp phát trước khi biết kích thước.
+- Low per-element metadata.
+- O(1) indexed access.
+- Sequential traversal usually has good **spatial locality**, especially when values are stored inline.
+- Can be preallocated when size is known.
 
-Nhược điểm là phải dời phần tử khi chèn/xóa giữa dãy và đôi khi cấp phát lại buffer khi hết capacity.
+Drawbacks are shifting elements on mid-array insertions/deletions and occasional buffer reallocation when capacity runs out.
 
-### 9.2. Danh sách liên kết
+### 9.2. Linked Lists
 
-Mỗi nút cần con trỏ `next` (hoặc thêm `prev` nếu danh sách đôi), có thể còn header object và overhead của allocator. Vì các nút có thể ở rải rác trong bộ nhớ, duyệt phải theo con trỏ (*pointer chasing*) và có thể phát sinh nhiều cache miss.
+Each node requires a `next` pointer (plus `prev` if doubly linked), and possibly object headers and allocator overhead. Because nodes can scatter across memory, traversal follows pointers (*pointer chasing*) and may incur frequent cache misses.
 
-Đổi lại, nếu đã có con trỏ đến đúng vị trí, chèn/xóa bằng thay liên kết có thể O(1) và không cần dời các nút khác. Điều này không tự làm `get(key)` thành O(1).
+In return, once holding a pointer to the exact spot, inserting/deleting by relinking can be O(1) without shifting other nodes. That does not automatically make `get(key)` O(1).
 
-### 9.3. Bảng băm
+### 9.3. Hash Tables
 
-Bảng băm có mảng bucket và thường có ô trống để giữ load factor thấp. Chaining còn có node hoặc danh sách cho các phần tử cùng bucket; open addressing dành các slot rỗng hoặc tombstone để phục vụ dò.
+Hash tables have a bucket array and usually empty slots to keep load factor low. Chaining adds nodes or bucket lists; open addressing reserves empty or tombstone slots for probing.
 
-Đổi lại chi phí bộ nhớ, tra cứu chính xác theo khóa thường rất nhanh nếu hash tốt. Các lần mở rộng có thể giữ tạm cả bảng cũ và mới, làm tăng **bộ nhớ đỉnh**.
+In exchange for memory cost, exact key lookup is typically very fast with a good hash. Resizing steps may temporarily hold both old and new tables, raising **peak memory**.
 
-### 9.4. Cây
+### 9.4. Trees
 
-BST có các con trỏ trái/phải, có thể có con trỏ cha, độ cao, màu hoặc kích thước cây con. Cây cân bằng duy trì các metadata đó để giữ chiều cao O(log n).
+BSTs have left/right pointers, possibly parent pointers, height, color, or subtree-size fields. Balanced trees maintain such metadata to keep height O(log n).
 
-Việc đi theo các nút cây có thể kém locality hơn mảng liên tiếp, nhưng cho phép vừa duy trì thứ tự khóa vừa cập nhật mà không dịch cả dãy. Bộ nhớ phụ trên mỗi nút và chi phí rotation là đánh đổi có chủ đích.
+Following tree nodes may have worse locality than contiguous arrays, yet lets you maintain key order while updating without shifting the entire array. Per-node auxiliary memory and rotation costs are an intentional trade-off.
 
-## 10. Cùng một bài toán, các lựa chọn khác nhau
+## 10. One Problem, Different Choices
 
-### 10.1. Danh sách ID cấm truy cập
+### 10.1. Blocked Access ID List
 
-Yêu cầu chính là: kiểm tra `id` có thuộc tập không, thêm/xóa ID thường xuyên, không cần in theo thứ tự khóa.
+Main requirements: check whether `id` belongs to the set, frequently add/remove IDs, no need to print in sorted key order.
 
-**Lựa chọn thường phù hợp:** hash set.
+**Usually suitable choice:** hash set.
 
 ```python
 blocked_ids = {"U01", "U07", "U09"}
@@ -830,13 +830,13 @@ assert "U07" in blocked_ids
 blocked_ids.discard("U01")
 ```
 
-Tìm theo khóa kỳ vọng nhanh và không phải dịch các phần tử như mảng đã sắp. Nếu số ID rất ít, một mảng nhỏ có thể đủ và đơn giản hơn; cần cân bằng chi phí bộ nhớ/overhead.
+Expected key lookup is fast without shifting elements like a sorted array. If the number of IDs is tiny, a small array may suffice and be simpler; balance memory/overhead costs.
 
-### 10.2. Danh bạ ánh xạ mã sinh viên → hồ sơ
+### 10.2. Student ID → Profile Directory
 
-Yêu cầu: `get(student_id)` liên tục, cập nhật hồ sơ theo ID, ít cần thứ tự.
+Requirements: constant `get(student_id)`, profile updates by ID, rarely needing ordering.
 
-**Lựa chọn thường phù hợp:** hash map/dictionary. Nếu cần xuất danh sách **sắp theo ID**, phải sắp các khóa khi xuất hoặc dùng thêm cấu trúc duy trì thứ tự.
+**Usually suitable choice:** hash map/dictionary. If needing to export a list **sorted by ID**, sort keys at export time or also use an order-maintaining structure.
 
 ```python
 students = {
@@ -849,19 +849,19 @@ for sid in sorted(students):
     print(sid, students[sid]["name"])
 ```
 
-Trong Python hiện đại, `dict` duy trì **thứ tự chèn** khi duyệt, nhưng **không tự sắp thứ tự theo khóa**. Tính chất thứ tự chèn không biến `dict` thành cây tìm kiếm có thứ tự.
+In modern Python, `dict` preserves **insertion order** during iteration, yet **does not automatically sort by key**. Insertion-order preservation does not turn `dict` into an ordered search tree.
 
-### 10.3. Bảng giá cần truy vấn khoảng thường xuyên
+### 10.3. Price Table Requiring Frequent Range Queries
 
-Yêu cầu: “liệt kê các mã giá trong khoảng `[p_min, p_max]`”, lấy giá nhỏ nhất/lớn nhất, thêm/xóa tương đối thường xuyên.
+Requirements: "list price codes in range `[p_min, p_max]`", get min/max price, relatively frequent additions/deletions.
 
-**Lựa chọn:** mảng đã sắp nếu ít cập nhật và thường đọc theo khoảng; **cây tìm kiếm cân bằng** nếu cần vừa duy trì thứ tự vừa chèn/xóa thường xuyên. Với cây, tìm và cập nhật theo khóa có O(log n) trường hợp xấu nhất theo mô hình so sánh.
+**Choices:** sorted array if updates are rare and range reads are frequent; **balanced search tree** if needing both sorted maintenance and frequent inserts/deletes. With a tree, lookup and update by key are O(log n) worst-case in a comparison model.
 
-Bảng băm không cung cấp trực tiếp thứ tự khóa, nên mỗi truy vấn khoảng có thể phải quét toàn bộ hoặc cần thêm chỉ mục khác.
+Hash tables do not directly provide key order, so every range query may require scanning the entire table or adding another index.
 
-### 10.4. Đồ thị lưu nhãn đỉnh và tập hàng xóm
+### 10.4. Graph Storing Vertex Labels and Neighbor Sets
 
-Trong biểu diễn đồ thị, một **map ID → đối tượng đỉnh** giúp tra đỉnh theo ID. Mỗi đỉnh có thể lưu **set các ID hàng xóm** để kiểm tra sự tồn tại cạnh nhanh:
+In a graph representation, a **map ID → vertex object** enables looking up vertices by ID. Each vertex can store a **set of neighbor IDs** for fast edge-existence checks:
 
 ```python
 vertices = {
@@ -870,115 +870,115 @@ vertices = {
     "C": {"A"},
 }
 
-assert "C" in vertices["A"]  # Có cạnh từ A tới C.
+assert "C" in vertices["A"]  # There is an edge from A to C.
 ```
 
-Nếu cần duyệt các hàng xóm theo thứ tự tăng dần, set băm không tự bảo đảm thứ tự đó; có thể dùng mảng đã sắp hoặc cấu trúc cây có thứ tự, tùy tần suất cập nhật. Với đồ thị có cạnh dày đặc, ma trận kề cũng là một biểu diễn đáng cân nhắc; việc chọn cấu trúc của **tập hàng xóm** là một phần quyết định chi phí toàn thuật toán.
+If neighbors must be iterated in ascending order, a hash set does not guarantee that order; use a sorted array or ordered tree structure depending on update frequency. For dense graphs, an adjacency matrix is also worth considering; choosing the **neighbor set's** structure partly determines the complexity of the entire algorithm.
 
-### 10.5. Stack, queue, heap có thay thế set/map không?
+### 10.5. Do Stack, Queue, and Heap Replace Set/Map?
 
-- **Stack** hỗ trợ LIFO, phù hợp duyệt sâu hoặc undo, không có tra cứu khóa O(1) chỉ nhờ `push/pop`.
-- **Queue/deque** hỗ trợ FIFO hoặc thao tác hai đầu, phù hợp quản lý tiến trình và BFS, không tự duy trì ánh xạ khóa → giá trị.
-- **Heap** hỗ trợ lấy phần tử ưu tiên nhất, nhưng tìm một khóa bất kỳ thường không nhanh nếu không có chỉ mục phụ.
+- **Stack** supports LIFO, good for depth-first traversal or undo, without O(1) key lookup via `push/pop` alone.
+- **Queue/deque** supports FIFO or double-ended operations, good for job pipelines and BFS, without maintaining key → value mappings.
+- **Heap** supports extracting the highest-priority element, yet looking up an arbitrary key is usually not fast without a secondary index.
 
-Có thể kết hợp: ví dụ **queue** chứa các công việc chờ, **map** ánh xạ ID → trạng thái công việc, **set** ghi các ID đã xử lý. Khi kết hợp nhiều cấu trúc, phải duy trì bất biến giữa chúng và xét cả chi phí cập nhật **chỉ mục phụ**.
+They can be combined: e.g., a **queue** holding pending jobs, a **map** mapping ID → job status, and a **set** recording processed IDs. When combining multiple structures, maintain invariants across them and account for **secondary index** update costs.
 
-## 11. Cách chọn dựa trên khối lượng công việc
+## 11. Choosing Based on Workload
 
-Một quy trình ra quyết định hợp lý:
+A sound decision process:
 
-1. **Đặc tả chính xác thao tác:** membership, `get`, `put`, `remove`, duyệt theo khóa, truy vấn khoảng, min/max hay truy cập theo chỉ số?
-2. **Đặc tả khóa:** chỉ có phép bằng nhau, có hash ổn định, hay có quan hệ thứ tự toàn phần nhất quán?
-3. **Đo tần suất:** bao nhiêu phần trăm thao tác là đọc và bao nhiêu là cập nhật? Cập nhật theo lô hay từng phần tử?
-4. **Chọn invariant:** cấm trùng khóa, giữ thứ tự khóa, giữ thứ tự chèn, hay duy trì index phụ?
-5. **Tính chi phí toàn chuỗi:** đừng chỉ xét một lệnh; với mảng đã sắp, nhiều lần chèn giữa có thể O(n²); với hash table, tính rehash; với BST không cân bằng, xét input đã có thứ tự.
-6. **Xét bộ nhớ:** capacity dự phòng của mảng, bucket trống/tombstone, con trỏ node, metadata cân bằng và bộ nhớ đỉnh khi rebuild.
-7. **Kiểm chứng bằng tải thực tế:** với tập rất nhỏ, overhead có thể chi phối; với tập lớn, Big-O và locality có thể quyết định.
+1. **Specify exact operations:** membership, `get`, `put`, `remove`, iteration by key, range queries, min/max, or index access?
+2. **Specify keys:** equality only, stable hashing, or consistent total ordering?
+3. **Measure frequencies:** what percentage of operations are reads vs. updates? Batch updates or one-by-one?
+4. **Choose invariants:** forbid duplicate keys, preserve key order, preserve insertion order, or maintain secondary indexes?
+5. **Compute sequence-level costs:** do not inspect just one call; for sorted arrays, repeated middle insertions can be O(n²); for hash tables, factor in rehashing; for unbalanced BSTs, consider sorted inputs.
+6. **Consider memory:** array spare capacity, empty buckets/tombstones, node pointers, balance metadata, and peak memory during rebuilds.
+7. **Verify with real workloads:** for tiny sets, overhead dominates; for large sets, Big-O and locality decide.
 
-### 11.1. Bảng quyết định nhanh
+### 11.1. Quick Decision Table
 
-| Mục tiêu | Lựa chọn thường nên thử trước | Lý do |
+| Goal | Option to try first | Reason |
 |---|---|---|
-| Set/map rất nhỏ, cài đơn giản, không cần hash/order | Mảng không sắp | Ít cấu trúc phụ, quét tuyến tính dễ viết. |
-| Dữ liệu gần như cố định, cần tìm và xuất theo khóa | Mảng đã sắp | Binary search O(log n), duyệt khóa O(n), locality tốt. |
-| Thường xuyên thay nút ở vị trí đã giữ con trỏ | Linked list | Đổi liên kết O(1) sau khi biết nút; tra theo khóa vẫn O(n). |
-| Tra cứu khóa chính xác và cập nhật rất nhiều | Hash set/map | O(1) kỳ vọng với hash/load phù hợp. |
-| Cần khoảng khóa, thứ tự, min/max và cập nhật thường xuyên | Cây tìm kiếm cân bằng | O(log n) tìm/chèn/xóa; duyệt có thứ tự. |
-| Chỉ cần phần tử ưu tiên nhất | Heap | Giao diện ưu tiên, không tương đương map có thứ tự. |
+| Very small set/map, simple code, no hash/order needed | Unsorted array | Minimal auxiliary structure, easy linear scan. |
+| Nearly static data, need key lookup and sorted output | Sorted array | O(log n) binary search, O(n) key traversal, good locality. |
+| Frequently modifying nodes at already-held pointers | Linked list | O(1) relinking once node is known; key search remains O(n). |
+| Exact key lookups and heavy updates | Hash set/map | O(1) expected with good hashing/load. |
+| Key ranges, order, min/max, and frequent updates | Balanced search tree | O(log n) search/insert/delete; ordered iteration. |
+| Need only highest-priority element | Heap | Priority interface, not equivalent to an ordered map. |
 
-## 12. Những lỗi cài đặt dễ gặp
+## 12. Common Implementation Mistakes
 
-1. **Quên kiểm tra trùng trong set hoặc map.** `append` vào mảng hay chèn nút mới vào linked list mà không tìm khóa cũ làm sai `size` và ngữ nghĩa duy nhất.
-2. **Nhầm `get` với kiểm tra giá trị khác `None`.** Một map có thể lưu `None` làm value hợp lệ. Nếu `get` trả `None` khi thiếu khóa, cần một API hay sentinel rõ ràng để phân biệt.
-3. **Nhầm “mảng có thứ tự” với “mảng cố định”.** Thứ tự khóa và khả năng tăng capacity là hai trục độc lập.
-4. **Gọi `put` mảng không sắp là O(1) chỉ vì `append` O(1).** Phải kiểm tra khóa đã tồn tại trước.
-5. **Dùng binary search trên mảng chưa sắp.** Thuật toán phụ thuộc invariant thứ tự; thiếu invariant thì kết quả không đáng tin.
-6. **Cho rằng linked list xóa theo khóa O(1).** Đổi liên kết sau khi biết nút có thể O(1), nhưng đi tìm nút/nút trước có thể O(n).
-7. **So sánh `hash(a) == hash(b)` rồi coi a và b bằng nhau.** Collision cho phép hai khóa khác nhau có cùng hash; cần kiểm tra quan hệ bằng nhau.
-8. **Sửa đối tượng khóa trong khi nó nằm trong hash table/BST.** Có thể thay đổi vị trí tra cứu logic mà không cập nhật biểu diễn thực tế.
-9. **Không rehash khi bucket quá tải.** Giữ `m` cố định và tăng `n` làm bucket dài, khiến `get` dần tiệm cận tìm tuyến tính.
-10. **Xóa ô open addressing sai cách.** Đặt một ô thành EMPTY có thể cắt đứt đường dò tới khóa ở phía sau; phải dùng tombstone hoặc thuật toán xóa hợp lệ.
-11. **Gọi BST bất kỳ là O(log n) trường hợp xấu nhất.** Cần tự cân bằng hoặc một bảo đảm hình dạng tương đương.
-12. **Lẫn lộn thứ tự duyệt và thứ tự khóa.** Python `dict` duy trì thứ tự chèn, nhưng không phải sorted map; hash set thường không bảo đảm thứ tự duyệt.
-13. **Bỏ qua chi phí bộ nhớ phụ và rebuild.** Bucket, node, metadata và rehash/rebalance đều ảnh hưởng hiệu năng thực tế.
-14. **Dùng `list` Python như linked list.** `list` Python là mảng động của tham chiếu; `pop(0)` có thể O(n), không phải thao tác gỡ `head` linked list O(1).
-15. **Đánh giá toàn bộ hệ thống chỉ theo một cấu trúc.** Một bản ghi xuất hiện trong map, queue và heap cần các thao tác cập nhật/đồng bộ riêng để không phá invariant.
+1. **Forgetting to check duplicates in a set or map.** Calling `append` on an array or prepending a node in a linked list without checking existing keys breaks `size` and uniqueness semantics.
+2. **Confusing `get` with checking value != `None`.** A map can store `None` as a valid value. If `get` returns `None` on missing keys, use an explicit API or sentinel to distinguish them.
+3. **Confusing "sorted array" with "fixed-size array".** Key ordering and resizable capacity are two orthogonal axes.
+4. **Calling unsorted-array `put` O(1) just because `append` is O(1).** You must check whether the key already exists first.
+5. **Using binary search on an unsorted array.** The algorithm depends on the ordering invariant; without it, results are unreliable.
+6. **Claiming linked-list delete by key is O(1).** Relinking once you have the node may be O(1), yet finding the node/predecessor can take O(n).
+7. **Comparing `hash(a) == hash(b)` and treating a and b as equal.** Collisions allow distinct keys to share a hash; you must check the equality relation.
+8. **Mutating a key object while it is inside a hash table/BST.** Can change its logical lookup placement without updating the actual representation.
+9. **Failing to rehash when buckets overload.** Keeping `m` fixed as `n` grows lengthens buckets, degrading `get` toward linear search.
+10. **Deleting open-addressing slots improperly.** Setting a slot straight to EMPTY can sever probe paths to keys further down; use tombstones or a valid deletion algorithm.
+11. **Calling an arbitrary BST O(log n) worst-case.** Self-balancing or an equivalent shape guarantee is required.
+12. **Mixing up iteration order and key order.** Python `dict` preserves insertion order, not sorted key order; hash sets generally do not guarantee iteration order.
+13. **Ignoring auxiliary memory and rebuild costs.** Buckets, nodes, metadata, and rehashing/rebalancing all affect real performance.
+14. **Using Python `list` as a linked list.** Python `list` is a dynamic array of references; `pop(0)` can take O(n), not O(1) linked-list `head` removal.
+15. **Evaluating an entire system using only one structure.** A record appearing across a map, queue, and heap requires coordinated updates/sync to avoid breaking invariants.
 
-## 13. Tự kiểm tra
+## 13. Self-Check
 
-**Câu 1.** Tại sao một set lưu bằng mảng không sắp không thể gọi `add(x)` tổng quát là O(1) dù `append(x)` có O(1) khấu hao?
+**Question 1.** Why can a set stored in an unsorted array not claim general `add(x)` is O(1) even though `append(x)` is O(1) amortized?
 
-**Đáp án:** Phải tìm xem `x` đã có chưa để không tạo bản trùng. Không có chỉ mục, tìm mất O(n); chỉ phần ghi cuối mới O(1) khấu hao.
+**Answer:** It must check whether `x` is already present to avoid duplicates. Without an index, searching takes O(n); only the final write is O(1) amortized.
 
-**Câu 2.** Một map mảng đã sắp có `n` cặp. Vì sao `get(k)` O(log n) còn `put(k,v)` của khóa mới có thể O(n)?
+**Question 2.** A sorted-array map has `n` pairs. Why is `get(k)` O(log n) while `put(k,v)` for a new key can be O(n)?
 
-**Đáp án:** Binary search tìm vị trí trong O(log n), nhưng chèn đúng thứ tự phải dời nhiều cặp về sau, mất O(n) trường hợp xấu nhất.
+**Answer:** Binary search finds the index in O(log n), yet inserting in order requires shifting subsequent pairs, taking O(n) worst-case.
 
-**Câu 3.** Một linked map có con trỏ tới nút `before`. Xóa nút sau nó mất bao lâu? Nếu chỉ biết khóa cần xóa thì sao?
+**Question 3.** A linked map holds a pointer to node `before`. How long does deleting the node after it take? What if only the key to delete is known?
 
-**Đáp án:** Nếu đã biết `before` hợp lệ, đổi liên kết có O(1). Chỉ biết khóa thường phải duyệt tìm nút, mất O(n) tổng.
+**Answer:** Given a valid `before` pointer, relinking takes O(1). Given only the key, scanning to find the node usually takes O(n) total.
 
-**Câu 4.** Nếu hai khóa khác nhau có cùng giá trị hash, hash map có được phép coi là một khóa không?
+**Question 4.** If two different keys share the same hash value, is a hash map allowed to treat them as one key?
 
-**Đáp án:** Không. Collision chỉ nói cùng vị trí băm; phải so sánh khóa bằng quan hệ equality. Hai khóa bằng nhau mới phải xử lý như cùng một khóa.
+**Answer:** No. A collision means only the same hash slot; keys must be compared by equality. Only equal keys are handled as the same key.
 
-**Câu 5.** Tại sao khi mở rộng hash table phải phân phối lại các khóa vào bucket mới?
+**Question 5.** Why must expanding a hash table redistribute keys into new buckets?
 
-**Đáp án:** Chỉ số bucket phụ thuộc số bucket `m`. Khi `m` thay đổi, `hash(key) mod m` có thể khác, nên phải đưa các cặp vào vị trí tương ứng của bảng mới.
+**Answer:** Bucket index depends on bucket count `m`. When `m` changes, `hash(key) mod m` may change, so pairs must move to their new table locations.
 
-**Câu 6.** Bảng băm có `n` phần tử, `m` bucket. Hệ số tải `α` là gì?
+**Question 6.** A hash table has `n` elements and `m` buckets. What is the load factor `α`?
 
-**Đáp án:** `α = n/m`. Với chaining, nếu giả định phân bố tốt, số phần tử kỳ vọng mỗi bucket liên quan tới `α`; phải kiểm soát tải để thao tác kỳ vọng nhanh.
+**Answer:** `α = n/m`. With chaining under a good distribution assumption, the expected number of elements per bucket relates to `α`; load must be controlled to keep expected operations fast.
 
-**Câu 7.** Một BST thường chèn các khóa `1, 2, 3, 4, 5` theo thứ tự tăng. Tìm khóa 5 có chắc O(log n) không?
+**Question 7.** A plain BST inserts keys `1, 2, 3, 4, 5` in ascending order. Is looking up key 5 guaranteed to be O(log n)?
 
-**Đáp án:** Không. BST không cân bằng có thể thành chuỗi nút lệch phải, chiều cao Θ(n), tìm khóa mất O(n). Cây tự cân bằng mới bảo đảm chiều cao O(log n).
+**Answer:** No. An unbalanced BST can degenerate into a right-skewed chain of height Θ(n), making lookup O(n). Only self-balancing trees guarantee O(log n) height.
 
-**Câu 8.** Khi cần lấy tất cả khóa trong khoảng `[100,200]` nhiều lần, nên xem xét hash map hay cây cân bằng có thứ tự?
+**Question 8.** When needing all keys in range `[100,200]` repeatedly, should you consider a hash map or an ordered balanced tree?
 
-**Đáp án:** Cây cân bằng thuận lợi nếu cần truy vấn khoảng thường xuyên: có thể tới biên trong O(log n) và duyệt `k` kết quả trong O(k). Hash map không duy trì thứ tự khóa nên thường phải quét nhiều bucket/phần tử.
+**Answer:** A balanced tree is advantageous for frequent range queries: it reaches the boundary in O(log n) and iterates `k` results in O(k). Hash maps do not keep keys sorted, usually forcing scans over many buckets/elements.
 
-**Câu 9.** Nếu map đang lưu `{"A": None}`, gọi `get("A")` trả `None` có chứng minh khóa `"A"` không tồn tại không?
+**Question 9.** If a map stores `{"A": None}`, does `get("A")` returning `None` prove key `"A"` does not exist?
 
-**Đáp án:** Không. Giá trị `None` có thể là value hợp lệ. Phải dùng `contains_key`, kiểm tra hiện diện, hoặc API ném lỗi/sentinel đặc biệt khi thiếu khóa.
+**Answer:** No. `None` can be a valid value. Use `contains_key`, a presence check, or an API throwing/returning a dedicated sentinel on missing keys.
 
-**Câu 10.** Có thể cài set bằng map như thế nào?
+**Question 10.** How can a set be implemented using a map?
 
-**Đáp án:** Dùng mỗi phần tử set làm khóa map, lưu một giá trị marker chung. `add` tương ứng `put`, `contains` tương ứng `contains_key`, `remove` tương ứng xóa khóa.
+**Answer:** Use each set element as a map key with a shared marker value. `add` maps to `put`, `contains` to `contains_key`, and `remove` to deleting the key.
 
-**Câu 11.** Tại sao hash map có kỳ vọng O(1) nhưng vẫn có thể O(n) trong trường hợp xấu nhất?
+**Question 11.** Why is a hash map O(1) expected yet still O(n) in the worst case?
 
-**Đáp án:** Nếu nhiều khóa rơi vào cùng bucket hoặc chuỗi dò dài, một thao tác có thể phải kiểm tra tới `n` phần tử. Cận kỳ vọng dựa trên giả định phân bố hash/load, không phải bảo đảm tuyệt đối cho mọi đầu vào.
+**Answer:** If many keys fall into the same bucket or probe chain, an operation may examine up to `n` elements. The expected bound rests on hash/load distribution assumptions, not an absolute guarantee across all inputs.
 
-**Câu 12.** Cần lưu tập các đỉnh kề trong đồ thị và thường xuyên hỏi “có cạnh tới `u` không?”, không cần duyệt theo thứ tự. Chọn kiểu nào?
+**Question 12.** You need to store adjacent vertices in a graph and frequently ask "is there an edge to `u`?", with no ordered iteration needed. Which type should you choose?
 
-**Đáp án:** Hash set là lựa chọn thường phù hợp vì membership O(1) kỳ vọng. Nếu cần xuất hàng xóm theo thứ tự, phải sắp khi xuất hoặc dùng cấu trúc có thứ tự.
+**Answer:** A hash set is typically suitable for expected O(1) membership. If neighbors must be exported in order, sort on output or use an ordered structure.
 
-## Ghi nhớ
+## Takeaways
 
-- **Set và map là ADT:** set lưu các phần tử không trùng; map lưu cặp khóa → giá trị với khóa duy nhất. Chúng có thể dùng **mảng, danh sách liên kết, bảng băm hoặc cây** mà vẫn có giao diện tương tự.
-- **Mảng chưa sắp và linked list:** tra khóa O(n); thao tác ghi/đổi liên kết có thể O(1) khi đã biết vị trí và chắc chắn không trùng, nhưng `put` tổng quát vẫn phải tìm.
-- **Mảng đã sắp:** tìm O(log n), duyệt theo khóa hiệu quả; chèn/xóa ở giữa thường O(n) do dịch chuyển.
-- **Hash table:** tìm/thêm/xóa O(1) kỳ vọng khi hash và hệ số tải tốt; có collision, rehash và trường hợp xấu nhất O(n); không tự bảo đảm thứ tự khóa.
-- **Cây tìm kiếm tự cân bằng:** tìm/thêm/xóa O(log n) trường hợp xấu nhất, hỗ trợ thứ tự và truy vấn khoảng; BST không cân bằng có thể suy giảm tới O(n).
-- Chọn cấu trúc theo **thao tác cần nhanh, quan hệ so sánh/hash của khóa, bất biến, khối lượng cập nhật, thứ tự đầu ra và bộ nhớ**, không chỉ theo tên gọi hoặc một dòng Big-O.
+- **Sets and maps are ADTs:** sets store unique elements; maps store unique-key → value pairs. They can use **arrays, linked lists, hash tables, or trees** behind a similar interface.
+- **Unsorted arrays and linked lists:** O(n) key lookup; writing/relinking can be O(1) when position is already known and absence is guaranteed, yet general `put` still has to search.
+- **Sorted arrays:** O(log n) lookup, efficient ordered key iteration; mid-array insert/delete is usually O(n) due to shifting.
+- **Hash tables:** O(1) expected lookup/insert/delete when hashing and load factor are good; subject to collisions, rehashing, and O(n) worst case; no inherent key ordering guarantee.
+- **Self-balancing search trees:** O(log n) worst-case lookup/insert/delete, supporting ordering and range queries; unbalanced BSTs can degrade to O(n).
+- Choose structures by **which operations must be fast, key comparison/hashing semantics, invariants, update volume, output order, and memory**, not merely by name or a single Big-O figure.

@@ -1,147 +1,147 @@
-# Type confusion: khi dữ liệu bị hiểu thành một kiểu khác với kiểu đã được kiểm tra
+# Type confusion: when data is interpreted as a different type than what was checked
 
-> **Chương:** Content type  
-> **Học phần:** SECURITY_APPLICATION_SECURITY_BROWSER_SECURITY — phân tích ranh giới bảo mật giữa trình duyệt, origin, cookie và ứng dụng web để hiểu Same-Origin Policy, CORS và các cơ chế cách ly; thực hành phòng vệ XSS, CSRF, clickjacking bằng CSP, Trusted Types, security headers và kiểm chứng hành vi thực tế.
+> **Chapter:** Content type  
+> **Module:** SECURITY_APPLICATION_SECURITY_BROWSER_SECURITY — analyzing security boundaries between the browser, origins, cookies, and web applications to understand the Same-Origin Policy, CORS, and isolation mechanisms; practicing XSS, CSRF, and clickjacking defenses using CSP, Trusted Types, security headers, and empirical behavior verification.
 
-**Type confusion** trong ứng dụng web xảy ra khi một thành phần kiểm tra hoặc giả định dữ liệu thuộc một kiểu, nhưng thành phần tiếp theo lại diễn giải dữ liệu đó theo một kiểu khác. Một chuỗi được xem như văn bản có thể bị đưa vào HTML parser; một URL được kiểm tra như đường dẫn có thể mang scheme thực thi; một trường JSON có giá trị chuỗi có thể bị coi là boolean; một file được xem là ảnh theo phần mở rộng có thể thực tế chứa HTML hoặc nội dung chủ động.
+**Type confusion** in web applications occurs when one component validates or assumes data belongs to one type, while a subsequent component interprets that same data as a different type. A string treated as plain text can be fed into an HTML parser; a URL checked as a path can carry an executable scheme; a JSON field holding a string can be evaluated as a boolean; a file treated as an image by extension can actually contain HTML or active content.
 
-Lỗi thường xuất hiện ở ranh giới giữa các tầng: browser, HTTP, JavaScript, DOM, API, thư viện và server. Mỗi tầng có quy tắc diễn giải riêng. Nếu ứng dụng chỉ xác thực biểu diễn ban đầu mà không kiểm tra kiểu và ngữ cảnh ở nơi sử dụng, attacker có thể khiến cùng một dữ liệu vượt qua kiểm tra rồi được xử lý theo cách nguy hiểm.
+These bugs typically appear at boundaries between layers: browser, HTTP, JavaScript, DOM, APIs, libraries, and servers. Each layer follows its own interpretation rules. If an application validates only the initial representation without checking type and context at the point of use, an attacker can craft data that passes checks and is subsequently processed dangerously.
 
-Bài này xây dựng cách nhận diện type confusion trong trình duyệt và ứng dụng web. Trọng tâm gồm ép kiểu JavaScript, JSON và schema validation, HTML/URL sinks, MIME và file upload, postMessage, Trusted Types, cùng một lab Node.js hai origin để quan sát sai lệch kiểu và cách phòng vệ.
+This lesson builds a methodology for identifying type confusion across browsers and web applications. Key topics include JavaScript type coercion, JSON and schema validation, HTML/URL sinks, MIME and file uploads, `postMessage`, Trusted Types, and a two-origin Node.js lab to observe type mismatches and defenses.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Định nghĩa type confusion và xác định ranh giới nơi dữ liệu bị diễn giải lại.
-2. Phân biệt kiểu JavaScript, kiểu dữ liệu trên wire, MIME type và trusted type.
-3. Nhận diện rủi ro từ truthiness, implicit coercion, loose equality và kiểm tra typeof chưa đầy đủ.
-4. Xác thực cấu trúc và kiểu runtime sau JSON.parse().
-5. Phân biệt plain text với HTML và chọn DOM sink phù hợp.
-6. Parse URL bằng URL API, kiểm tra scheme và origin bằng allowlist.
-7. Hiểu MIME/content-type confusion, browser sniffing và phạm vi của nosniff.
-8. Xác thực file upload bằng nhiều lớp thay vì tin filename hoặc Content-Type do client gửi.
-9. Kiểm tra origin, source và schema của message nhận qua postMessage.
-10. Dùng Trusted Types và CSP như lớp bảo vệ bổ sung cho DOM injection sinks.
-11. Thiết kế API contract và test để phát hiện type confusion trước khi release.
-12. Thực hành bằng lab Node.js với JSON type mismatch, script MIME mismatch và message cross-origin.
+1. Define type confusion and identify boundaries where data is reinterpreted.
+2. Distinguish JavaScript types, wire data types, MIME types, and trusted types.
+3. Recognize risks from truthiness, implicit coercion, loose equality, and incomplete `typeof` checks.
+4. Validate runtime structure and types after `JSON.parse()`.
+5. Distinguish plain text from HTML and select appropriate DOM sinks.
+6. Parse URLs with the URL API and validate schemes and origins using allowlists.
+7. Understand MIME/content-type confusion, browser sniffing, and the scope of `nosniff`.
+8. Validate file uploads across multiple layers rather than trusting client-sent filenames or `Content-Type`.
+9. Verify origin, source, and schema of messages received via `postMessage`.
+10. Use Trusted Types and CSP as supplementary defense layers for DOM injection sinks.
+11. Design API contracts and tests to catch type confusion before release.
+12. Practice with a Node.js lab covering JSON type mismatches, script MIME mismatches, and cross-origin messages.
 
-## 1. Type confusion là gì?
+## 1. What is type confusion?
 
-### 1.1 Kiểu dữ liệu và cách diễn giải
+### 1.1 Data types and interpretation
 
-Một giá trị có thể đi qua nhiều tầng trước khi tạo ra hành vi:
+A value may traverse multiple layers before producing behavior:
 
 ~~~text
-Input không tin cậy
+Untrusted input
        |
        v
 HTTP bytes / JSON / form / file
        |
        v
-Parser tạo ra giá trị
+Parser produces a value
        |
        v
-Validation kiểm tra giả định về kiểu
+Validation checks type assumptions
        |
        v
-Chuyển đổi / serialize / template
+Conversion / serialization / template
        |
        v
-Browser hoặc thư viện diễn giải theo ngữ cảnh mới
+Browser or library interprets in a new context
        |
        v
-DOM / URL / script / file parser / quyền nghiệp vụ
+DOM / URL / script / file parser / business privileges
 ~~~
 
-Type confusion xuất hiện khi giả định ở một bước không còn đúng ở bước sau. Ví dụ:
+Type confusion arises when an assumption at an earlier step no longer holds at a later step. Examples:
 
-- Server kiểm tra chuỗi có vẻ là ảnh, nhưng browser lại xử lý response như HTML.
-- Code kiểm tra trường isAdmin bằng truthiness, nhưng JSON cung cấp chuỗi "false".
-- Ứng dụng kiểm tra URL bắt đầu bằng https, nhưng giá trị thực được parse thành một URL khác hoặc chứa thông tin đánh lừa.
-- Parent nhận message và giả định event.data luôn là object có trường height là number.
-- Một chuỗi được xác thực như plain text nhưng lại được gán vào innerHTML.
+- The server checks a string that looks like an image, yet the browser handles the response as HTML.
+- Code checks an `isAdmin` field via truthiness, yet JSON supplies the string `"false"`.
+- The application checks that a URL starts with `https`, yet the actual value parses into a different URL or contains deceptive components.
+- A parent receives a message and assumes `event.data` is always an object with a numeric `height` field.
+- A string is validated as plain text, then assigned to `innerHTML`.
 
-### 1.2 Type confusion khác với lỗi định dạng thông thường
+### 1.2 Type confusion vs. ordinary format errors
 
-Một dữ liệu sai định dạng thường khiến parser từ chối hoặc ứng dụng báo lỗi. Type confusion nguy hiểm hơn khi dữ liệu vẫn được chấp nhận nhưng được hiểu theo cách khác với ý định bảo mật.
+Malformed data usually causes a parser to reject it or the application to raise an error. Type confusion is more dangerous when the data is still accepted yet interpreted differently from the security intent.
 
-Ví dụ:
+Example:
 
 ~~~js
 const isAdmin = Boolean(payload.isAdmin);
 ~~~
 
-Nếu payload là:
+If the payload is:
 
 ~~~json
 {"isAdmin":"false"}
 ~~~
 
-Kết quả Boolean("false") là true vì mọi chuỗi không rỗng đều truthy. Ứng dụng có thể cấp quyền admin dù API gửi chuỗi biểu diễn false.
+`Boolean("false")` evaluates to `true` because any non-empty string is truthy. The application could grant admin privileges even though the API sent a string representing false.
 
-Cách sửa là kiểm tra kiểu thực tế:
+The fix is checking the actual runtime type:
 
 ~~~js
 if (typeof payload.isAdmin !== 'boolean') {
-  throw new TypeError('isAdmin phải là boolean');
+  throw new TypeError('isAdmin must be a boolean');
 }
 
 const isAdmin = payload.isAdmin;
 ~~~
 
-Không tự chuyển đổi dữ liệu đầu vào thành kiểu mong muốn nếu chưa xác định quy tắc chuyển đổi an toàn.
+Never automatically coerce input data into the desired type unless safe conversion rules have been explicitly defined.
 
-### 1.3 Các ranh giới thường gây nhầm kiểu
+### 1.3 Boundaries prone to type confusion
 
-| Ranh giới | Giả định sai thường gặp | Hậu quả có thể xảy ra |
+| Boundary | Common false assumption | Potential consequence |
 |---|---|---|
-| HTTP → browser | Content-Type luôn đúng | Browser diễn giải nội dung theo MIME khác |
-| JSON → JavaScript | JSON.parse() đã xác thực schema | Sai kiểu, sai cấu trúc hoặc thiếu trường |
-| String → DOM | Mọi chuỗi chỉ là văn bản | DOM XSS qua HTML sink |
-| String → URL | Chuỗi URL đã được kiểm tra bằng regex | javascript:, origin lạ hoặc URL đánh lừa |
-| Message → ứng dụng | event.data có đúng cấu trúc | Gọi nhầm chức năng hoặc thay đổi state ngoài ý muốn |
-| File → parser | Extension hoặc MIME do client khai báo là thật | Upload file độc hại hoặc polyglot |
-| TypeScript → runtime | Type annotation bảo đảm dữ liệu bên ngoài | Runtime vẫn nhận sai kiểu |
+| HTTP → browser | `Content-Type` is always accurate | Browser interprets content under a different MIME type |
+| JSON → JavaScript | `JSON.parse()` validated the schema | Wrong types, wrong structure, or missing fields |
+| String → DOM | All strings are just text | DOM XSS via HTML sinks |
+| String → URL | URL string was checked with regex | `javascript:`, unexpected origins, or deceptive URLs |
+| Message → application | `event.data` has the expected structure | Unintended function calls or state changes |
+| File → parser | Client-declared extension or MIME is genuine | Malicious or polyglot file upload |
+| TypeScript → runtime | Type annotations guarantee external data | Runtime still receives wrong types |
 
-### 1.4 Type confusion không đồng nghĩa với confused deputy
+### 1.4 Type confusion is not the same as confused deputy
 
-Type confusion là lỗi diễn giải hoặc kiểm tra kiểu dữ liệu. Confused deputy là tình huống một thành phần có quyền bị lợi dụng để thực hiện hành động thay cho bên không có quyền. Hai khái niệm có thể kết hợp, ví dụ một API nhầm chuỗi "false" thành true rồi sử dụng quyền của server để truy cập dữ liệu, nhưng chúng không phải cùng một loại lỗi.
+Type confusion is a bug in interpreting or validating data types. Confused deputy is a situation where a privileged component is tricked into performing an action on behalf of an unprivileged party. The two concepts can combine—for example, an API confuses the string `"false"` for `true` and then uses server privileges to access data—yet they are not the same class of bug.
 
-## 2. Type confusion trong JavaScript
+## 2. Type confusion in JavaScript
 
-### 2.1 Truthiness không phải validation
+### 2.1 Truthiness is not validation
 
-JavaScript chuyển giá trị thành boolean trong điều kiện if, toán tử !, &&, || và một số ngữ cảnh khác.
+JavaScript converts values to booleans inside `if` conditions, `!`, `&&`, `||` operators, and several other contexts.
 
-| Giá trị | Boolean(value) |
+| Value | `Boolean(value)` |
 |---|---:|
-| false | false |
-| 0 | false |
-| -0 | false |
-| "" | false |
-| null | false |
-| undefined | false |
-| NaN | false |
-| "false" | true |
-| "0" | true |
-| " " | true |
-| [] | true |
-| {} | true |
+| `false` | `false` |
+| `0` | `false` |
+| `-0` | `false` |
+| `""` | `false` |
+| `null` | `false` |
+| `undefined` | `false` |
+| `NaN` | `false` |
+| `"false"` | `true` |
+| `"0"` | `true` |
+| `" "` | `true` |
+| `[]` | `true` |
+| `{}` | `true` |
 
-Không dùng truthiness để xác thực trường có kiểu boolean:
+Do not use truthiness to validate boolean fields:
 
 ~~~js
-// Sai: chuỗi "false" vẫn được coi là true.
+// Wrong: the string "false" is still treated as true.
 if (payload.enabled) {
   enableFeature();
 }
 ~~~
 
 ~~~js
-// Đúng: yêu cầu đúng kiểu boolean.
+// Right: require an actual boolean type.
 if (typeof payload.enabled !== 'boolean') {
-  throw new TypeError('enabled phải là boolean');
+  throw new TypeError('enabled must be a boolean');
 }
 
 if (payload.enabled === true) {
@@ -149,11 +149,11 @@ if (payload.enabled === true) {
 }
 ~~~
 
-Nếu API cố ý gửi chuỗi "true"/"false", hãy parse bằng một hàm rõ ràng chỉ chấp nhận hai giá trị đã định nghĩa. Không dùng Boolean(value) cho mục đích này.
+If an API intentionally sends strings `"true"`/`"false"`, parse them with an explicit function accepting only those two defined values. Never use `Boolean(value)` for this purpose.
 
-### 2.2 typeof có các trường hợp đặc biệt
+### 2.2 typeof has special edge cases
 
-typeof không phải schema validator:
+`typeof` is not a schema validator:
 
 ~~~js
 typeof null;       // "object"
@@ -164,7 +164,7 @@ typeof 1n;         // "bigint"
 typeof undefined;  // "undefined"
 ~~~
 
-Nếu cần một plain object, không chỉ kiểm tra typeof value === 'object'. Cần loại null và array, sau đó xác định cấu trúc được chấp nhận.
+When expecting a plain object, do not check only `typeof value === 'object'`. Exclude `null` and arrays, then verify the accepted structure.
 
 ~~~js
 function isRecord(value) {
@@ -174,11 +174,11 @@ function isRecord(value) {
 }
 ~~~
 
-Nếu nghiệp vụ yêu cầu object không có prototype hoặc chỉ có thuộc tính riêng, cần kiểm tra thêm. Không giả định mọi object đều là record JSON hợp lệ.
+If business logic requires objects without prototypes or only own properties, perform additional checks. Do not assume every object is a valid JSON record.
 
-### 2.3 Loose equality có thể làm sai quyết định
+### 2.3 Loose equality can distort decisions
 
-Toán tử == thực hiện coercion trước khi so sánh:
+The `==` operator performs coercion before comparing:
 
 ~~~js
 "0" == 0;       // true
@@ -188,7 +188,7 @@ null == undefined; // true
 [] == false;    // true
 ~~~
 
-Với kiểm tra quyền, trạng thái, giá tiền hoặc identifier, ưu tiên strict equality:
+For permission checks, statuses, prices, or identifiers, prefer strict equality:
 
 ~~~js
 if (account.role === 'admin') {
@@ -196,11 +196,11 @@ if (account.role === 'admin') {
 }
 ~~~
 
-Strict equality vẫn không thay thế schema validation. Cần xác nhận role là chuỗi thuộc tập giá trị hợp lệ.
+Strict equality still does not replace schema validation. Confirm that `role` is a string belonging to the valid set of values.
 
-### 2.4 Chuyển đổi số có thể nhận đầu vào ngoài dự kiến
+### 2.4 Numeric conversions can accept unexpected input
 
-Các hàm chuyển đổi có semantics khác nhau:
+Conversion functions have different semantics:
 
 ~~~js
 Number('12');       // 12
@@ -210,7 +210,7 @@ Number('');         // 0
 Number('   ');      // 0
 ~~~
 
-Nếu API nhận số lượng, giới hạn hoặc tiền tệ, đừng dùng parseInt() rồi bỏ qua phần còn lại của chuỗi. Kiểm tra định dạng, miền giá trị và tính hữu hạn:
+If an API accepts quantities, limits, or currency values, do not use `parseInt()` and ignore trailing characters. Check format, range, and finiteness:
 
 ~~~js
 function parseQuantity(value) {
@@ -218,18 +218,18 @@ function parseQuantity(value) {
       !Number.isSafeInteger(value) ||
       value < 0 ||
       value > 10000) {
-    throw new TypeError('quantity không hợp lệ');
+    throw new TypeError('invalid quantity');
   }
 
   return value;
 }
 ~~~
 
-Nếu dữ liệu đến từ input HTML, giá trị thường là string. Hãy parse theo một grammar đã định nghĩa, rồi kiểm tra miền giá trị sau khi parse.
+If data originates from HTML inputs, values are typically strings. Parse against a defined grammar, then validate ranges afterward.
 
-### 2.5 Không dùng String(value) để che dữ liệu sai kiểu
+### 2.5 Do not use String(value) to mask wrong-type data
 
-String() chuyển nhiều kiểu khác nhau thành chuỗi:
+`String()` converts many different types into strings:
 
 ~~~js
 String(null);       // "null"
@@ -238,40 +238,40 @@ String({});         // "[object Object]"
 String([1, 2]);     // "1,2"
 ~~~
 
-Điều này hữu ích cho hiển thị debug, nhưng không phải cách xác thực dữ liệu. Một object bất ngờ được ép thành chuỗi có thể che lỗi API contract hoặc làm hỏng URL, log, cache key và nội dung hiển thị.
+This is handy for debug output, yet not for validating data. An unexpected object coerced into a string can hide API contract bugs or corrupt URLs, logs, cache keys, and rendered text.
 
-### 2.6 Kiểm tra own property và object không tin cậy
+### 2.6 Checking own properties and untrusted objects
 
-Không giả định trường tồn tại chỉ vì truy cập không ném lỗi:
+Do not assume a field exists simply because property access does not throw:
 
 ~~~js
 const role = payload.role;
 ~~~
 
-Nếu cần trường bắt buộc, kiểm tra nó có thực sự là own property:
+When a field is required, check that it is genuinely an own property:
 
 ~~~js
 if (!Object.prototype.hasOwnProperty.call(payload, 'role')) {
-  throw new TypeError('Thiếu trường role');
+  throw new TypeError('Missing role field');
 }
 ~~~
 
-Với object lồng nhau, kiểm tra từng cấp trước khi truy cập. Tránh deep merge dữ liệu không tin cậy vào object cấu hình có quyền hoặc prototype đặc biệt. Dùng schema allowlist và chỉ copy các trường được phép.
+For nested objects, validate each level before accessing properties. Avoid deep merging untrusted data into privileged config objects or objects with special prototypes. Use a schema allowlist and copy only permitted fields.
 
-## 3. JSON là dữ liệu, không phải schema
+## 3. JSON is data, not a schema
 
-### 3.1 JSON.parse() chỉ parse cú pháp
+### 3.1 JSON.parse() only parses syntax
 
-JSON.parse() xác nhận chuỗi có cú pháp JSON hợp lệ và tạo ra JavaScript value. Nó không đảm bảo:
+`JSON.parse()` verifies that a string has valid JSON syntax and produces a JavaScript value. It does not guarantee:
 
-- Giá trị gốc là object thay vì array, string, number, boolean hoặc null.
-- Trường bắt buộc tồn tại.
-- Kiểu của từng trường đúng với contract.
-- Giá trị nằm trong miền nghiệp vụ.
-- Người gửi có quyền thực hiện hành động.
-- Nội dung string an toàn khi đưa vào HTML, URL hoặc SQL.
+- That the root value is an object instead of an array, string, number, boolean, or null.
+- That required fields exist.
+- That each field's type matches the contract.
+- That values fall within business ranges.
+- That the sender is authorized to perform the action.
+- That string contents are safe when placed into HTML, URLs, or SQL.
 
-Ví dụ JSON hợp lệ nhưng không phải object:
+Examples of valid JSON that are not objects:
 
 ~~~js
 JSON.parse('null');
@@ -280,29 +280,29 @@ JSON.parse('false');
 JSON.parse('[1, 2, 3]');
 ~~~
 
-Vì vậy, luôn validate runtime shape sau parse.
+Therefore, always validate runtime shape after parsing.
 
-### 3.2 Xác thực schema bằng allowlist
+### 3.2 Schema validation using an allowlist
 
 ~~~js
 function parseAccountPayload(value) {
   if (!isRecord(value)) {
-    throw new TypeError('Payload phải là object');
+    throw new TypeError('Payload must be an object');
   }
 
   const allowedRoles = new Set(['user', 'admin', 'support']);
 
   if (typeof value.id !== 'string' || value.id.length < 1) {
-    throw new TypeError('id không hợp lệ');
+    throw new TypeError('invalid id');
   }
 
   if (typeof value.role !== 'string' ||
       !allowedRoles.has(value.role)) {
-    throw new TypeError('role không hợp lệ');
+    throw new TypeError('invalid role');
   }
 
   if (typeof value.enabled !== 'boolean') {
-    throw new TypeError('enabled phải là boolean');
+    throw new TypeError('enabled must be a boolean');
   }
 
   return {
@@ -313,11 +313,11 @@ function parseAccountPayload(value) {
 }
 ~~~
 
-Đoạn code tạo object mới chỉ chứa trường được phép. Cách này giúp giảm nguy cơ dữ liệu thừa hoặc trường không mong muốn lọt vào phần logic nhạy cảm.
+This code constructs a new object containing only permitted fields. That approach reduces the risk of extraneous data or unexpected fields leaking into sensitive logic.
 
-### 3.3 Không tin kiểu từ TypeScript ở ranh giới runtime
+### 3.3 Do not trust TypeScript types at runtime boundaries
 
-TypeScript interface và type annotation được loại bỏ khi compile. Chúng giúp phát hiện lỗi trong code đã được type-check, nhưng không xác thực JSON từ network, localStorage, postMessage, file hoặc JavaScript bên thứ ba.
+TypeScript interfaces and type annotations are erased at compile time. They catch bugs inside type-checked code, yet never validate JSON from the network, `localStorage`, `postMessage`, files, or third-party JavaScript.
 
 ~~~ts
 type Account = {
@@ -329,74 +329,74 @@ type Account = {
 const account = await response.json() as Account;
 ~~~
 
-Ép kiểu bằng as Account không kiểm tra dữ liệu. Hãy dùng runtime validator hoặc tự viết parser có kiểm tra. Sau khi parser trả về kiểu đã xác nhận, phần còn lại của ứng dụng mới nên sử dụng kiểu TypeScript đó.
+Casting with `as Account` performs no data validation. Use a runtime validator or write a validating parser. Only after the parser returns the verified type should the rest of the application rely on that TypeScript type.
 
-### 3.4 Phân biệt parse, validate và authorize
+### 3.4 Distinguish parse, validate, and authorize
 
-Ba bước này có mục đích khác nhau:
+These three steps serve different purposes:
 
-1. **Parse:** chuyển bytes/string thành cấu trúc dữ liệu.
-2. **Validate:** kiểm tra kiểu, trường, định dạng và miền giá trị.
-3. **Authorize:** xác định principal hiện tại có quyền thực hiện hành động trên tài nguyên hay không.
+1. **Parse:** convert bytes/strings into data structures.
+2. **Validate:** verify types, fields, formats, and ranges.
+3. **Authorize:** determine whether the current principal has permission to perform the action on the resource.
 
-Một payload hợp lệ với role "admin" không chứng minh người gửi là admin. Server phải lấy danh tính từ session/token đã xác minh và tự kiểm tra quyền ở phía server.
+A valid payload with role `"admin"` does not prove the sender is an admin. The server must derive identity from a verified session/token and enforce authorization server-side.
 
-## 4. String và HTML: type confusion tại DOM sink
+## 4. Strings and HTML: type confusion at DOM sinks
 
-### 4.1 Plain text và markup là hai ngữ cảnh khác nhau
+### 4.1 Plain text and markup are two different contexts
 
-Một chuỗi có thể chứa ký tự HTML:
+A string may contain HTML characters:
 
 ~~~js
 const comment = '<img src=x onerror=alert(1)>';
 ~~~
 
-Nếu mục đích là hiển thị nguyên văn, dữ liệu phải được xử lý như text:
+If the goal is displaying it verbatim, the data must be handled as text:
 
 ~~~js
 commentElement.textContent = comment;
 ~~~
 
-Không đưa chuỗi không tin cậy vào HTML parser:
+Never pass untrusted strings into the HTML parser:
 
 ~~~js
-// Nguy hiểm với dữ liệu không tin cậy.
+// Dangerous with untrusted data.
 commentElement.innerHTML = comment;
 ~~~
 
-innerHTML diễn giải chuỗi như markup. Nếu attacker kiểm soát chuỗi, họ có thể chèn element, attribute hoặc URL nguy hiểm và tạo DOM XSS.
+`innerHTML` interprets the string as markup. If an attacker controls the string, they can inject dangerous elements, attributes, or URLs and create DOM XSS.
 
-### 4.2 Chọn sink theo kiểu nội dung
+### 4.2 Choose sinks by content type
 
-| Ý định | API phù hợp | Lưu ý |
+| Intent | Appropriate API | Notes |
 |---|---|---|
-| Hiển thị văn bản | textContent, createTextNode | Không parse HTML |
-| Cập nhật giá trị input | value | Vẫn validate nghiệp vụ |
-| Thêm text vào vị trí | insertAdjacentText | Xử lý như text |
-| Tạo element cố định | createElement với tên tag hằng/allowlist | Không lấy tên tag tùy ý từ input |
-| Gán HTML rich text | Sanitizer chuyên dụng rồi mới tạo DOM | Không chỉ escape bằng regex |
-| Gán URL | URL parser và allowlist scheme/origin | Kiểm tra trước khi gán href/src |
-| Gán event handler | addEventListener với function cố định | Không gán chuỗi vào onclick |
+| Display plain text | `textContent`, `createTextNode` | Does not parse HTML |
+| Update input value | `value` | Still validate business rules |
+| Insert text at position | `insertAdjacentText` | Handled as text |
+| Create fixed element | `createElement` with constant/allowlisted tag name | Never take arbitrary tag names from input |
+| Assign rich HTML | Dedicated sanitizer before creating DOM | Do not rely on regex escaping alone |
+| Assign URL | URL parser and scheme/origin allowlist | Validate before assigning `href`/`src` |
+| Assign event handler | `addEventListener` with fixed function | Never assign strings to `onclick` |
 
-Không có một phép encode duy nhất phù hợp với mọi context. HTML text, HTML attribute, JavaScript string, CSS và URL có grammar khác nhau.
+No single encoding function suits every context. HTML text, HTML attributes, JavaScript strings, CSS, and URLs each have distinct grammars.
 
-### 4.3 DOMParser không phải sanitizer
+### 4.3 DOMParser is not a sanitizer
 
-DOMParser.parseFromString() có thể tạo một document từ HTML string, nhưng việc parse không biến nội dung thành đáng tin. Khi node được đưa vào document đang hoạt động, event handler, URL và các phần tử có khả năng tải tài nguyên vẫn cần được kiểm soát.
+`DOMParser.parseFromString()` can construct a document from an HTML string, yet parsing does not make content trustworthy. Once nodes are moved into an active document, event handlers, URLs, and resource-loading elements still require control.
 
-Nếu chỉ cần hiển thị nội dung, dùng textContent. Nếu cần rich HTML, sanitize bằng thư viện được duy trì, cấu hình allowlist và tiếp tục kiểm soát URL/attribute trước khi chèn.
+If only displaying text, use `textContent`. If rich HTML is required, sanitize using a maintained library with allowlist configuration and continue checking URLs/attributes before insertion.
 
-### 4.4 Trusted Types giúp giữ ranh giới kiểu ở DOM sink
+### 4.4 Trusted Types preserve type boundaries at DOM sinks
 
-Trusted Types cho phép browser phân biệt chuỗi thông thường với giá trị đã qua một policy được ứng dụng định nghĩa đối với các injection sink được hỗ trợ.
+Trusted Types lets browsers distinguish ordinary strings from values produced through an application-defined policy for supported injection sinks.
 
-Có thể bật enforcement bằng CSP:
+Enforcement can be enabled via CSP:
 
 ~~~http
 Content-Security-Policy: require-trusted-types-for 'script'; trusted-types app-html
 ~~~
 
-Ví dụ tạo policy sau khi sanitize:
+Example creating a policy after sanitization:
 
 ~~~js
 const htmlPolicy = trustedTypes.createPolicy('app-html', {
@@ -410,15 +410,15 @@ const htmlPolicy = trustedTypes.createPolicy('app-html', {
 target.innerHTML = htmlPolicy.createHTML(untrustedHtml);
 ~~~
 
-Trusted Types không tự sanitize dữ liệu. Policy quá rộng hoặc trả nguyên input sẽ làm mất ý nghĩa bảo vệ. Chỉ tạo policy tại module được kiểm soát, dùng sanitizer phù hợp và giới hạn tên policy bằng directive trusted-types.
+Trusted Types does not sanitize data on its own. An overly broad policy or one returning raw input defeats the protection. Create policies only in controlled modules, use proper sanitizers, and restrict policy names with the `trusted-types` directive.
 
-Hỗ trợ Trusted Types khác nhau theo browser. Với browser không có enforcement native, vẫn phải dùng safe sink, sanitizer và test tương thích.
+Trusted Types support varies across browsers. For browsers without native enforcement, safe sinks, sanitizers, and compatibility testing remain essential.
 
-## 5. String và URL: kiểm tra theo cấu trúc, không theo tiền tố
+## 5. Strings and URLs: structural checks, not prefix checks
 
-### 5.1 Vì sao kiểm tra chuỗi bằng startsWith() không đủ?
+### 5.1 Why startsWith() string checks are insufficient
 
-Ví dụ sau có thể bị vượt qua bởi nhiều dạng URL:
+The following example can be bypassed by various URL forms:
 
 ~~~js
 if (input.startsWith('https://trusted.example')) {
@@ -426,14 +426,14 @@ if (input.startsWith('https://trusted.example')) {
 }
 ~~~
 
-Chuỗi có thể chứa hostname đánh lừa, userinfo, port, ký tự mã hóa hoặc scheme khác. URL cần được parse bằng parser của browser rồi kiểm tra từng thành phần.
+Strings can contain deceptive hostnames, userinfo, ports, encoded characters, or different schemes. URLs must be parsed using the browser's parser and checked component by component.
 
-### 5.2 Dùng URL API và allowlist
+### 5.2 Use the URL API and allowlists
 
 ~~~js
 function parseAllowedNavigation(raw) {
   if (typeof raw !== 'string') {
-    throw new TypeError('URL phải là chuỗi');
+    throw new TypeError('URL must be a string');
   }
 
   const url = new URL(raw, window.location.origin);
@@ -444,59 +444,59 @@ function parseAllowedNavigation(raw) {
   ]);
 
   if (url.protocol !== 'https:') {
-    throw new TypeError('Chỉ cho phép HTTPS');
+    throw new TypeError('Only HTTPS is allowed');
   }
 
   if (!allowedOrigins.has(url.origin)) {
-    throw new TypeError('Origin không nằm trong allowlist');
+    throw new TypeError('Origin is not in allowlist');
   }
 
   if (url.username || url.password) {
-    throw new TypeError('Không chấp nhận URL chứa userinfo');
+    throw new TypeError('URLs with userinfo are not accepted');
   }
 
   return url;
 }
 ~~~
 
-URL constructor chuẩn hóa URL và cung cấp protocol, hostname, port, origin, username và password. Sau khi parse, kiểm tra chính xác scheme và origin cần cho nghiệp vụ.
+The `URL` constructor normalizes URLs and exposes `protocol`, `hostname`, `port`, `origin`, `username`, and `password`. After parsing, check the exact scheme and origin required by business logic.
 
-Nếu cho phép relative URL, truyền base URL rõ ràng. Nếu ứng dụng chỉ chấp nhận một hostname, kiểm tra url.hostname bằng allowlist thay vì so sánh substring.
+If relative URLs are permitted, pass an explicit base URL. If the application accepts only a specific hostname, check `url.hostname` against an allowlist rather than using substring comparisons.
 
-### 5.3 Scheme phải được cho phép theo mục đích
+### 5.3 Schemes must be permitted by purpose
 
-Không cho phép mọi scheme. Các scheme có ý nghĩa khác nhau:
+Do not allow arbitrary schemes. Schemes carry different semantics:
 
-- https: thường phù hợp cho navigation và resource từ web.
-- http: có thể tạo mixed content hoặc điều hướng không an toàn.
-- javascript: có thể thực thi code trong một số navigation context.
-- data: có thể nhúng nội dung trực tiếp và có quy tắc origin riêng.
-- blob: tham chiếu dữ liệu được tạo trong browser và có lifetime riêng.
-- file: truy cập tài nguyên cục bộ theo quy tắc browser/OS.
+- `https:`: generally appropriate for web navigations and resources.
+- `http:`: can cause mixed content or insecure navigation.
+- `javascript:`: can execute code in certain navigation contexts.
+- `data:`: can embed content inline and has distinct origin rules.
+- `blob:`: references browser-created data with its own lifetime.
+- `file:`: accesses local resources per browser/OS rules.
 
-Nếu tính năng chỉ cần liên kết web, allowlist https:. Nếu cần mailto:, xử lý như một loại riêng. Không tự động chấp nhận data:, javascript: hoặc file: vì URL đã parse thành công.
+If a feature only needs web links, allowlist `https:`. If `mailto:` is needed, handle it as a distinct type. Never automatically accept `data:`, `javascript:`, or `file:` simply because the URL parsed cleanly.
 
-### 5.4 Kiểm tra URL không thay thế authorization
+### 5.4 URL validation does not replace authorization
 
-Một URL thuộc allowlist chỉ nói rằng đích đến phù hợp với chính sách navigation. Server tại đích vẫn phải kiểm tra quyền truy cập. Đừng dùng việc URL cùng origin làm bằng chứng rằng người dùng được phép đọc hoặc sửa tài nguyên.
+An allowlisted URL only indicates that the destination matches navigation policy. The destination server must still enforce access control. Never treat same-origin URLs as proof that the user is allowed to read or modify a resource.
 
-## 6. MIME và Content-Type confusion
+## 6. MIME and Content-Type confusion
 
-### 6.1 Content-Type là metadata, không phải bằng chứng nội dung
+### 6.1 Content-Type is metadata, not proof of content
 
-HTTP Content-Type mô tả MIME type mà server khai báo cho representation. Browser và các parser sử dụng thông tin này cùng request context để quyết định cách xử lý response.
+HTTP `Content-Type` describes the MIME type declared by the server for a representation. Browsers and parsers use this information together with request context to decide how to handle responses.
 
-Một file có thể bị khai báo sai:
+A file can be misdeclared:
 
 ~~~http
 Content-Type: text/plain
 ~~~
 
-nhưng body lại chứa HTML hoặc JavaScript. Tùy context và thuật toán sniffing, browser có thể nhận diện nội dung khác với MIME server khai báo. Hành vi sniffing phụ thuộc loại request; không phải mọi response đều được xử lý theo cùng một thuật toán.
+while the body actually contains HTML or JavaScript. Depending on context and sniffing algorithms, the browser may detect content differently from the server-declared MIME. Sniffing behavior depends on request type; not every response goes through the same algorithm.
 
-### 6.2 Browser có thể diễn giải cùng bytes theo destination
+### 6.2 Browsers can interpret identical bytes by destination
 
-Một response được tải như navigation, script, stylesheet, image hoặc download có các quy tắc xử lý khác nhau. Ví dụ, nội dung có vẻ là HTML được nhúng vào context script không nhất thiết được xử lý như một trang HTML. Cần kiểm tra MIME theo destination thay vì chỉ nhìn tên file.
+Responses loaded as navigation, script, stylesheet, image, or download follow different processing rules. For example, HTML-like content embedded in a script context is not necessarily handled as an HTML page. Inspect MIME per destination rather than looking only at filenames.
 
 ### 6.3 X-Content-Type-Options: nosniff
 
@@ -506,69 +506,69 @@ Header:
 X-Content-Type-Options: nosniff
 ~~~
 
-Trong các kiểm tra MIME quan trọng của browser, nosniff ngăn tải script nếu MIME không phải JavaScript MIME hợp lệ và ngăn áp dụng stylesheet nếu MIME không phải text/css. Không mô tả nosniff như một nút tắt toàn bộ MIME sniffing cho mọi destination.
+In critical browser MIME checks, `nosniff` prevents loading scripts if the MIME is not a valid JavaScript MIME type and prevents applying stylesheets if the MIME is not `text/css`. Do not describe `nosniff` as a kill switch for all MIME sniffing across every destination.
 
-Hãy gửi Content-Type chính xác cho từng resource và thêm nosniff như lớp phòng vệ. Header không làm một file độc hại trở nên an toàn và không thay thế cô lập nội dung upload.
+Send an accurate `Content-Type` for each resource and include `nosniff` as a defense layer. The header does not make a malicious file safe and does not replace isolating uploaded content.
 
-### 6.4 Content-Type không giống kiểu dữ liệu trong JavaScript
+### 6.4 Content-Type is not the same as JavaScript data types
 
-Một response có:
+A response with:
 
 ~~~http
 Content-Type: application/json
 ~~~
 
-vẫn có thể chứa JSON với kiểu trường sai:
+can still contain JSON with wrong field types:
 
 ~~~json
 {"enabled":"false","quota":"100"}
 ~~~
 
-MIME type đúng không chứng minh schema đúng. Browser parse JSON thành JavaScript value; ứng dụng phải kiểm tra kiểu runtime như đã trình bày ở phần JSON.
+The right MIME type does not prove the schema is right. The browser parses JSON into JavaScript values; the application must check runtime types as covered in the JSON section.
 
-Ngược lại, JSON có schema đúng nhưng server gửi Content-Type sai có thể làm client, proxy hoặc browser xử lý không đúng. Cần kiểm tra cả representation và schema.
+Conversely, JSON with a valid schema returned with the wrong `Content-Type` can cause clients, proxies, or browsers to mishandle it. Verify both representation and schema.
 
-### 6.5 Đừng dùng client MIME làm response MIME
+### 6.5 Do not use client MIME as response MIME
 
-Khi người dùng upload file, request Content-Type và File.type do client cung cấp đều có thể bị giả mạo. Server phải xác định loại file theo allowlist nghiệp vụ, kiểm tra extension sau khi chuẩn hóa tên, kiểm tra signature và dùng parser phù hợp.
+When users upload files, both request `Content-Type` and client-supplied `File.type` can be spoofed. The server must determine the file type using a business allowlist, check normalized extensions, inspect signatures, and run appropriate parsers.
 
-Khi phục vụ file người dùng, ưu tiên host/origin riêng cho nội dung upload, đặt Content-Type chính xác, X-Content-Type-Options: nosniff và Content-Disposition: attachment nếu không cần hiển thị inline. Với file cần preview, dùng quy trình chuyển đổi/scan và môi trường hiển thị cô lập.
+When serving user files, prefer a separate host/origin for uploaded content, set accurate `Content-Type`, `X-Content-Type-Options: nosniff`, and `Content-Disposition: attachment` if inline rendering is unnecessary. For files requiring previews, use a conversion/scanning pipeline and an isolated viewing environment.
 
-## 7. File upload và parser confusion
+## 7. File uploads and parser confusion
 
-### 7.1 Ba loại metadata không thể tin riêng lẻ
+### 7.1 Three metadata types that cannot be trusted alone
 
-| Thành phần | Nguồn | Vì sao không đủ |
+| Component | Source | Why insufficient |
 |---|---|---|
-| Phần mở rộng filename | Người dùng hoặc client | Có thể đổi tên, double extension, ký tự Unicode hoặc encoding |
-| File.type / Content-Type request | Client | Có thể khai báo tùy ý |
-| Magic bytes/signature | Nội dung file | Có thể bị giả mạo hoặc file polyglot chứa nhiều cách diễn giải |
+| Filename extension | User or client | Can be renamed, double extensions, Unicode characters, or encoding tricks |
+| `File.type` / request `Content-Type` | Client | Can be declared arbitrarily |
+| Magic bytes/signature | File content | Can be spoofed or polyglot files can carry multiple interpretations |
 
-Dùng nhiều lớp xác minh, nhưng không coi một lớp là bằng chứng tuyệt đối.
+Use multiple verification layers without treating any single layer as absolute proof.
 
-### 7.2 Allowlist theo nghiệp vụ
+### 7.2 Business allowlisting
 
-Nếu chức năng chỉ nhận ảnh avatar, chỉ cho phép định dạng thực sự cần như JPEG, PNG hoặc WebP. Giới hạn kích thước, kích thước pixel, số frame và metadata. Giải mã rồi encode lại bằng thư viện ảnh cập nhật có thể giảm nội dung phụ, nhưng bản thân image parser cũng phải được cập nhật và giới hạn tài nguyên.
+If a feature only accepts avatar images, allow only genuinely needed formats such as JPEG, PNG, or WebP. Limit file sizes, pixel dimensions, frame counts, and metadata. Decoding and re-encoding with an up-to-date image library reduces extraneous payloads, though the image parser itself must remain patched and resource-bounded.
 
-### 7.3 Tránh phục vụ file upload từ origin ứng dụng
+### 7.3 Avoid serving uploaded files from the application origin
 
-Nội dung do người dùng upload nên được phục vụ từ một site riêng, tốt nhất là một registrable domain khác, không có cookie phiên của ứng dụng. Nếu phải dùng subdomain, dùng cookie host-only hoặc prefix __Host- cho session cookie và không đặt Domain ở parent domain để chia sẻ session với host upload.
+User-uploaded content should be served from a separate site, ideally a different registrable domain, lacking the application's session cookies. If a subdomain must be used, use host-only cookies or the `__Host-` prefix for session cookies and never set `Domain` to the parent domain to share sessions with the upload host.
 
-Nếu cần xem trước, dùng response có MIME chính xác, sandbox/iframe phù hợp và Content-Disposition theo mục đích. Với file không cần render inline, dùng attachment. Đừng đưa file HTML/SVG không tin cậy vào DOM của origin ứng dụng.
+If previews are needed, serve responses with accurate MIME types, appropriate sandboxes/iframes, and matching `Content-Disposition`. For files not needing inline rendering, use `attachment`. Never inject untrusted HTML/SVG into the DOM of the application origin.
 
-### 7.4 Polyglot file
+### 7.4 Polyglot files
 
-Polyglot là file có thể được diễn giải theo nhiều định dạng hoặc parser. Một file có header giống ảnh vẫn có thể chứa nội dung phụ mà parser khác nhận diện. Vì vậy, kiểm tra signature đơn lẻ không đủ; cần parse bằng thư viện chuyên dụng, kiểm tra cấu trúc, giới hạn tài nguyên và chuyển đổi sang định dạng được phép khi phù hợp.
+A polyglot is a file crafted to be interpreted by multiple formats or parsers. A file with an image-like header can still carry secondary content recognized by a different parser. Thus, signature checks alone are insufficient; parse using dedicated libraries, inspect structure, enforce resource limits, and convert to permitted formats where appropriate.
 
-## 8. postMessage và structured clone: message vẫn là input không tin cậy
+## 8. postMessage and structured clone: messages remain untrusted input
 
-### 8.1 event.data không có schema bảo đảm
+### 8.1 event.data has no guaranteed schema
 
-postMessage truyền dữ liệu giữa browsing contexts. Structured clone hỗ trợ nhiều kiểu dữ liệu như object, array, string, number, ArrayBuffer, Map và một số đối tượng khác. Việc browser clone được dữ liệu không có nghĩa dữ liệu đó đúng với contract của ứng dụng.
+`postMessage` transfers data across browsing contexts. Structured clone supports many data types such as objects, arrays, strings, numbers, `ArrayBuffer`, `Map`, and several others. The browser successfully cloning data does not mean it conforms to the application's contract.
 
-Không giả định event.data luôn là object, luôn có trường type hoặc các trường số thực sự là number.
+Never assume `event.data` is always an object, always contains a `type` field, or that numeric fields are actually numbers.
 
-### 8.2 Kiểm tra origin, source và schema
+### 8.2 Verify origin, source, and schema
 
 ~~~js
 const expectedOrigin = 'https://widget.example.net';
@@ -603,9 +603,9 @@ window.addEventListener('message', event => {
 });
 ~~~
 
-Origin xác minh nguồn gửi theo scheme/host/port. Source giúp phân biệt cửa sổ cụ thể khi có nhiều frame cùng origin. Schema validation xác minh nội dung message. Ba bước bổ sung cho nhau.
+`origin` verifies the sender by scheme/host/port. `source` distinguishes specific windows when multiple frames share an origin. Schema validation verifies message contents. These three steps complement one another.
 
-### 8.3 Gửi message với targetOrigin cụ thể
+### 8.3 Send messages with a specific targetOrigin
 
 ~~~js
 frame.contentWindow.postMessage(
@@ -614,31 +614,31 @@ frame.contentWindow.postMessage(
 );
 ~~~
 
-Không dùng dấu * khi biết chính xác origin đích. Nếu gửi message tới opaque origin và buộc phải dùng *, dữ liệu gửi phải được xem xét như công khai và không chứa secret. Phía nhận vẫn cần kiểm tra origin/source theo thiết kế.
+Never use `*` when the exact target origin is known. If messaging an opaque origin requires `*`, treat the sent data as public and ensure it contains no secrets. The receiver must still check origin/source per design.
 
-### 8.4 Kiểm tra kiểu trước khi thay đổi state
+### 8.4 Validate types before mutating state
 
-Đừng chuyển một chuỗi thành số chỉ vì Number() có thể parse được. Nếu contract quy định height là number, hãy từ chối chuỗi "480". Nếu contract cho phép chuỗi số, định nghĩa grammar và giới hạn chuyển đổi rõ ràng.
+Never convert a string into a number simply because `Number()` can parse it. If the contract specifies `height` is a number, reject the string `"480"`. If the contract permits numeric strings, define an explicit grammar and conversion bounds.
 
-## 9. API contract, serialization và các lớp bảo vệ
+## 9. API contracts, serialization, and defense layers
 
-### 9.1 Định nghĩa contract ở cả client và server
+### 9.1 Define contracts on both client and server
 
-Mỗi API nên mô tả:
+Every API should specify:
 
-- Kiểu của từng field.
-- Field bắt buộc và tùy chọn.
-- Miền giá trị, độ dài và precision.
-- Enum/allowlist.
-- Hành vi với null, missing và empty string.
-- Quy tắc versioning.
-- Cách xử lý field không nhận diện.
+- Type of each field.
+- Required vs. optional fields.
+- Value ranges, lengths, and precision.
+- Enums/allowlists.
+- Behavior for `null`, missing, and empty strings.
+- Versioning rules.
+- Handling of unrecognized fields.
 
-Server là nơi thực thi validation và authorization cuối cùng. Client validation cải thiện UX và giảm lỗi, nhưng không phải ranh giới bảo mật.
+The server enforces final validation and authorization. Client validation improves UX and reduces errors, yet is not a security boundary.
 
-### 9.2 Không trộn null, missing và empty
+### 9.2 Do not conflate null, missing, and empty
 
-Các giá trị sau không tương đương:
+The following values are not equivalent:
 
 ~~~js
 const a = {};
@@ -652,18 +652,18 @@ Object.hasOwn(c, 'name'); // true
 Object.hasOwn(d, 'name'); // true
 ~~~
 
-API phải quy định rõ trường hợp nào có nghĩa là không thay đổi, xóa giá trị hoặc đặt chuỗi rỗng. Với PATCH, nhầm lẫn giữa missing và null có thể khiến ứng dụng vô tình xóa hoặc giữ lại dữ liệu.
+APIs must explicitly define which case means no change, clearing a value, or setting an empty string. For `PATCH`, confusing missing with `null` can cause applications to inadvertently delete or retain data.
 
-### 9.3 Tránh mass assignment
+### 9.3 Avoid mass assignment
 
-Không đưa toàn bộ payload vào model nhạy cảm:
+Never assign an entire payload onto a sensitive model:
 
 ~~~js
-// Nguy hiểm nếu payload chứa role, ownerId hoặc isVerified.
+// Dangerous if payload contains role, ownerId, or isVerified.
 Object.assign(userRecord, payload);
 ~~~
 
-Chọn các trường cho phép:
+Pick permitted fields explicitly:
 
 ~~~js
 const update = {
@@ -674,46 +674,46 @@ const update = {
 Object.assign(userRecord, update);
 ~~~
 
-Các trường quyền như role, ownerId, balance, isAdmin hoặc isVerified cần luồng nghiệp vụ và authorization riêng.
+Privileged fields such as `role`, `ownerId`, `balance`, `isAdmin`, or `isVerified` require separate business workflows and authorization.
 
-### 9.4 Serialization có thể thay đổi kiểu hoặc làm mất thông tin
+### 9.4 Serialization can alter types or lose information
 
-JSON không biểu diễn trực tiếp undefined, BigInt, function, symbol hoặc object graph có vòng lặp. JSON.stringify() có thể bỏ trường undefined trong object, biến undefined trong array thành null hoặc ném lỗi với BigInt/circular reference.
+JSON cannot directly represent `undefined`, `BigInt`, functions, symbols, or cyclic object graphs. `JSON.stringify()` drops `undefined` properties in objects, converts `undefined` inside arrays to `null`, or throws on `BigInt`/circular references.
 
-Không dựa vào round-trip JSON để giữ nguyên mọi kiểu. Nếu cần biểu diễn date, bytes, tiền tệ hoặc identifier lớn, định nghĩa format rõ ràng, ví dụ ISO 8601 cho thời gian, chuỗi thập phân cho số nguyên lớn và schema version cho payload.
+Do not rely on JSON round-trips to preserve every type. When representing dates, bytes, currencies, or large identifiers, define explicit formats, such as ISO 8601 for timestamps, decimal strings for large integers, and schema versions for payloads.
 
-### 9.5 CSP và Trusted Types là lớp bổ sung
+### 9.5 CSP and Trusted Types are supplementary layers
 
-CSP có thể giới hạn nguồn script và Trusted Types có thể chặn string đi vào một số DOM injection sinks. Chúng không thay thế:
+CSP can restrict script sources and Trusted Types can block strings from reaching certain DOM injection sinks. They do not replace:
 
 - Runtime schema validation.
-- URL allowlist.
-- MIME chính xác.
+- URL allowlists.
+- Accurate MIME types.
 - File upload validation.
-- postMessage origin/source checks.
+- `postMessage` origin/source checks.
 - Server-side authorization.
 
-Defense in depth hoạt động khi mỗi lớp bảo vệ một ranh giới khác nhau.
+Defense in depth works when each layer protects a distinct boundary.
 
-## 10. Quy trình tìm và sửa Type confusion
+## 10. Process for finding and fixing Type confusion
 
-### 10.1 Theo dấu dữ liệu từ source tới sink
+### 10.1 Trace data from source to sink
 
-Với mỗi input, ghi lại:
+For each input, document:
 
-1. Nguồn: URL, form, JSON, cookie, storage, postMessage, file hoặc API.
+1. Source: URL, form, JSON, cookie, storage, `postMessage`, file, or API.
 2. Parser: URL, JSON, multipart, image/document parser.
-3. Kiểu runtime sau parse.
-4. Validation: type, schema, allowlist và miền giá trị.
-5. Chuyển đổi: String(), Number(), Boolean(), serialization hoặc template.
-6. Sink: DOM, URL, script, CSS, file system hoặc logic quyền.
-7. Hành vi khi dữ liệu sai: reject, fallback hay tiếp tục.
+3. Runtime type after parsing.
+4. Validation: type, schema, allowlist, and range.
+5. Conversions: `String()`, `Number()`, `Boolean()`, serialization, or templating.
+6. Sink: DOM, URL, script, CSS, file system, or authorization logic.
+7. Behavior on invalid data: reject, fallback, or proceed.
 
-Nếu có bước chuyển đổi sau validation, kiểm tra xem conversion có làm mất giả định bảo mật không.
+If any conversion occurs after validation, check whether the conversion invalidates security assumptions.
 
-### 10.2 Tìm các mẫu code rủi ro
+### 10.2 Search for risky code patterns
 
-Tìm trong source:
+Search the source:
 
 ~~~bash
 rg -n "innerHTML|outerHTML|insertAdjacentHTML|document.write|eval|new Function" src
@@ -722,40 +722,40 @@ rg -n "Boolean\\(|parseInt\\(|Number\\(|==[^=]" src
 rg -n "Content-Type|file\\.type|filename|upload" src
 ~~~
 
-Kết quả tìm kiếm chỉ là điểm bắt đầu. Một API như innerHTML có thể an toàn nếu input đã được sanitize đúng; một hàm Number() có thể hợp lệ nếu grammar đầu vào được xác định. Review data flow và sink thay vì chỉ đếm số lần xuất hiện.
+Search results are only a starting point. An API like `innerHTML` may be safe if input was properly sanitized; `Number()` may be valid if the input grammar is strictly defined. Review data flows and sinks rather than merely counting occurrences.
 
-### 10.3 Kiểm thử giá trị biên và kiểu bất thường
+### 10.3 Test edge cases and unexpected types
 
-Với mỗi field, thử:
+For each field, test:
 
-- Thiếu field.
-- null.
-- Boolean thay cho string hoặc number.
-- String thay cho boolean hoặc number.
-- Empty string và whitespace.
-- Array thay cho object.
-- Object thay cho primitive.
-- Số âm, số quá lớn, NaN hoặc Infinity ở runtime.
-- Chuỗi dài, Unicode và ký tự điều khiển.
-- URL có scheme, userinfo, port hoặc origin ngoài allowlist.
-- MIME không khớp body.
-- Message từ origin/source không mong đợi.
+- Missing field.
+- `null`.
+- Boolean in place of string or number.
+- String in place of boolean or number.
+- Empty string and whitespace.
+- Array in place of object.
+- Object in place of primitive.
+- Negative numbers, oversized numbers, `NaN`, or `Infinity` at runtime.
+- Long strings, Unicode, and control characters.
+- URLs with schemes, userinfo, ports, or origins outside allowlists.
+- MIME mismatching body.
+- Messages from unexpected origins/sources.
 
-Mục tiêu là xác nhận hệ thống từ chối dữ liệu sai kiểu tại đúng ranh giới và không âm thầm chuyển nó thành giá trị có quyền cao hơn.
+The goal is confirming the system rejects wrong-type data at the exact boundary and never silently converts it into a higher-privilege value.
 
-## 11. Thực hành: Type confusion lab với Node.js và hai origin
+## 11. Practice: Type confusion lab with Node.js and two origins
 
-Lab có:
+The lab includes:
 
-- Ứng dụng tại localhost:3000.
-- Widget cross-origin tại localhost:3001.
-- API trả JSON với boolean được cố ý gửi dưới dạng string.
-- Script có body JavaScript nhưng Content-Type sai và nosniff.
-- postMessage gửi một message sai kiểu trước khi gửi message hợp lệ.
+- Application at `localhost:3000`.
+- Cross-origin widget at `localhost:3001`.
+- API returning JSON with a boolean intentionally sent as a string.
+- Script with JavaScript body yet wrong `Content-Type` and `nosniff`.
+- `postMessage` sending a wrong-type message before sending a valid message.
 
-Lab chỉ dùng dữ liệu demo, không cấp quyền thật và không nhận file upload.
+The lab uses only demo data, grants no real privileges, and accepts no file uploads.
 
-### 11.1 Cấu trúc thư mục
+### 11.1 Directory structure
 
 ~~~text
 type-confusion-lab/
@@ -765,7 +765,7 @@ type-confusion-lab/
     app.js
 ~~~
 
-### 11.2 Tạo server.mjs
+### 11.2 Create server.mjs
 
 ~~~js
 import { createServer } from 'node:http';
@@ -874,7 +874,7 @@ const widgetServer = createServer((req, res) => {
 
   const html = [
     '<!doctype html>',
-    '<html lang="vi">',
+    '<html lang="en">',
     '<head><meta charset="utf-8"><title>Widget origin</title></head>',
     '<body>',
     '<p>Widget origin localhost:3001</p>',
@@ -907,11 +907,11 @@ widgetServer.listen(3001, 'localhost', () => {
 });
 ~~~
 
-### 11.3 Tạo public/index.html
+### 11.3 Create public/index.html
 
 ~~~html
 <!doctype html>
-<html lang="vi">
+<html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -924,27 +924,27 @@ widgetServer.listen(3001, 'localhost', () => {
 
     <section>
       <h2>JSON runtime types</h2>
-      <button id="load-mismatch" type="button">Đọc JSON sai kiểu</button>
-      <button id="load-typed" type="button">Đọc JSON đúng kiểu</button>
-      <pre id="json-result">Chưa có dữ liệu.</pre>
+      <button id="load-mismatch" type="button">Read wrong-type JSON</button>
+      <button id="load-typed" type="button">Read right-type JSON</button>
+      <pre id="json-result">No data yet.</pre>
     </section>
 
     <section>
       <h2>DOM sink</h2>
-      <p>Chuỗi demo được hiển thị như văn bản:</p>
+      <p>Demo string displayed as plain text:</p>
       <pre id="text-output"></pre>
     </section>
 
     <section>
       <h2>MIME mismatch</h2>
-      <button id="wrong-script" type="button">Tải script MIME sai</button>
-      <button id="right-script" type="button">Tải script MIME đúng</button>
-      <p id="script-result">Chưa tải script.</p>
+      <button id="wrong-script" type="button">Load wrong-MIME script</button>
+      <button id="right-script" type="button">Load right-MIME script</button>
+      <p id="script-result">No script loaded yet.</p>
     </section>
 
     <section>
       <h2>postMessage schema</h2>
-      <p id="message-result">Đang chờ widget.</p>
+      <p id="message-result">Waiting for widget.</p>
       <iframe
         id="widget"
         data-src="http://localhost:3001/widget"
@@ -953,7 +953,7 @@ widgetServer.listen(3001, 'localhost', () => {
 
     <section>
       <h2>URL validation</h2>
-      <button id="url-test" type="button">Thử URL hợp lệ và không hợp lệ</button>
+      <button id="url-test" type="button">Test valid and invalid URLs</button>
       <pre id="url-result"></pre>
     </section>
   </main>
@@ -961,7 +961,7 @@ widgetServer.listen(3001, 'localhost', () => {
 </html>
 ~~~
 
-### 11.4 Tạo public/app.js
+### 11.4 Create public/app.js
 
 ~~~js
 const jsonResult = document.querySelector('#json-result');
@@ -978,11 +978,11 @@ function isRecord(value) {
 
 function validateFeaturePayload(value) {
   if (!isRecord(value)) {
-    throw new TypeError('Payload phải là object');
+    throw new TypeError('Payload must be an object');
   }
 
   if (typeof value.enabled !== 'boolean') {
-    throw new TypeError('enabled phải là boolean');
+    throw new TypeError('enabled must be a boolean');
   }
 
   if (
@@ -990,11 +990,11 @@ function validateFeaturePayload(value) {
     !Number.isSafeInteger(value.quota) ||
     value.quota < 0
   ) {
-    throw new TypeError('quota phải là số nguyên không âm');
+    throw new TypeError('quota must be a non-negative integer');
   }
 
   if (!['user', 'admin'].includes(value.role)) {
-    throw new TypeError('role không hợp lệ');
+    throw new TypeError('invalid role');
   }
 
   return {
@@ -1013,7 +1013,7 @@ async function loadPayload(path) {
 
   const raw = await response.json();
 
-  // Minh họa lỗi: chuỗi "false" là truthy.
+  // Illustrates bug: the string "false" is truthy.
   const unsafeEnabled = Boolean(raw.enabled);
 
   try {
@@ -1055,13 +1055,13 @@ function loadScript(path) {
 
   script.onload = () => {
     scriptResult.textContent = window.typeConfusionScriptRan
-      ? 'Script đã được browser thực thi.'
-      : 'Script tải xong nhưng không đặt cờ demo.';
+      ? 'Script was executed by the browser.'
+      : 'Script loaded but did not set the demo flag.';
   };
 
   script.onerror = () => {
     scriptResult.textContent =
-      'Browser từ chối script. Kiểm tra Content-Type và nosniff trong Console.';
+      'Browser rejected the script. Check Content-Type and nosniff in Console.';
   };
 
   document.head.append(script);
@@ -1082,7 +1082,7 @@ window.addEventListener('message', event => {
   const data = event.data;
 
   if (!isRecord(data) || data.type !== 'resize') {
-    messageResult.textContent = 'Message bị từ chối: schema không hợp lệ.';
+    messageResult.textContent = 'Message rejected: invalid schema.';
     return;
   }
 
@@ -1093,20 +1093,20 @@ window.addEventListener('message', event => {
     data.height > 1000
   ) {
     messageResult.textContent =
-      'Message bị từ chối: height phải là số nguyên từ 0 đến 1000.';
+      'Message rejected: height must be an integer from 0 to 1000.';
     return;
   }
 
   frame.style.height = data.height + 'px';
-  messageResult.textContent = 'Đã nhận height hợp lệ: ' + data.height;
+  messageResult.textContent = 'Accepted valid height: ' + data.height;
 });
 
-// Cài listener trước khi tải iframe để không bỏ lỡ message đầu tiên.
+// Attach listener before loading iframe so the first message is not missed.
 frame.src = frame.dataset.src;
 
 function parseAllowedUrl(raw) {
   if (typeof raw !== 'string') {
-    throw new TypeError('URL phải là chuỗi');
+    throw new TypeError('URL must be a string');
   }
 
   const url = new URL(raw, window.location.origin);
@@ -1117,15 +1117,15 @@ function parseAllowedUrl(raw) {
   ]);
 
   if (url.protocol !== 'https:' && url.origin !== window.location.origin) {
-    throw new TypeError('Scheme không được phép');
+    throw new TypeError('Disallowed scheme');
   }
 
   if (!allowedOrigins.has(url.origin)) {
-    throw new TypeError('Origin không nằm trong allowlist');
+    throw new TypeError('Origin is not in allowlist');
   }
 
   if (url.username || url.password) {
-    throw new TypeError('URL không được chứa userinfo');
+    throw new TypeError('URL must not contain userinfo');
   }
 
   return url.href;
@@ -1152,188 +1152,188 @@ document.querySelector('#url-test').addEventListener('click', () => {
 });
 ~~~
 
-### 11.5 Chạy lab
+### 11.5 Run the lab
 
-Từ thư mục type-confusion-lab:
+From the `type-confusion-lab` directory:
 
 ~~~bash
 node server.mjs
 ~~~
 
-Mở:
+Open:
 
 ~~~text
 http://localhost:3000
 ~~~
 
-Không cần package ngoài. Hai port tạo hai origin khác nhau; localhost được browser coi là potentially trustworthy cho mục đích phát triển.
+No external packages are needed. The two ports create two different origins; `localhost` is considered potentially trustworthy by browsers for development purposes.
 
-### 11.6 Thử JSON type mismatch
+### 11.6 Test JSON type mismatch
 
-Bấm “Đọc JSON sai kiểu”.
+Click **Read wrong-type JSON**.
 
-Quan sát:
+Observe:
 
-- API trả enabled là chuỗi "false".
-- Boolean(raw.enabled) cho kết quả true.
-- Runtime validator từ chối vì enabled không phải boolean và quota không phải number.
+- The API returns `enabled` as the string `"false"`.
+- `Boolean(raw.enabled)` yields `true`.
+- The runtime validator rejects it because `enabled` is not a boolean and `quota` is not a number.
 
-Bấm “Đọc JSON đúng kiểu”. Validator chấp nhận boolean false và number 10. Lab cho thấy parse JSON thành công không đồng nghĩa payload đúng schema.
+Click **Read right-type JSON**. The validator accepts boolean `false` and number `10`. The lab demonstrates that successful JSON parsing does not imply the payload matches the schema.
 
-### 11.7 Thử DOM sink
+### 11.7 Test DOM sink
 
-Phần DOM sink hiển thị chuỗi chứa markup bằng textContent. Browser hiển thị nguyên văn chuỗi và không tạo img element. Đối chiếu với ví dụ innerHTML ở phần 4; không chạy payload vào trang chính.
+The DOM sink section displays a markup-containing string via `textContent`. The browser displays the literal string and creates no `<img>` element. Contrast this with the `innerHTML` example in section 4; do not run payloads against the main page.
 
-### 11.8 Thử MIME mismatch
+### 11.8 Test MIME mismatch
 
-Bấm “Tải script MIME sai”. Endpoint trả body JavaScript nhưng khai báo text/plain và X-Content-Type-Options: nosniff. Browser hiện đại phải từ chối script trong script destination do MIME không phải JavaScript MIME hợp lệ.
+Click **Load wrong-MIME script**. The endpoint returns a JavaScript body while declaring `text/plain` and `X-Content-Type-Options: nosniff`. Modern browsers must reject the script in the script destination because the MIME is not a valid JavaScript MIME type.
 
-Bấm “Tải script MIME đúng”. Endpoint trả JavaScript MIME hợp lệ và script có thể chạy. Mở DevTools → Network để so sánh Content-Type và Console.
+Click **Load right-MIME script**. The endpoint returns a valid JavaScript MIME type and the script can execute. Open DevTools → Network to compare `Content-Type` and Console output.
 
-### 11.9 Thử postMessage type confusion
+### 11.9 Test postMessage type confusion
 
-Widget ở port 3001 gửi trước message có height là chuỗi "480". Parent xác minh origin và source nhưng vẫn từ chối vì schema sai. Sau đó widget gửi height là number 320; parent chấp nhận và cập nhật chiều cao iframe.
+The widget on port `3001` first sends a message with `height` as the string `"480"`. The parent verifies origin and source yet rejects it due to schema mismatch. Next, the widget sends `height` as the number `320`; the parent accepts and updates the iframe height.
 
-Điều này cho thấy kiểm tra origin không thay thế validation event.data. Một origin đáng tin vẫn có thể gửi dữ liệu lỗi do bug hoặc phiên bản API không tương thích.
+This demonstrates that origin checks do not replace validating `event.data`. A trusted origin can still send malformed data due to a bug or incompatible API version.
 
-### 11.10 Dừng lab
+### 11.10 Stop the lab
 
-Dừng Node server bằng Ctrl+C. Không có dữ liệu cá nhân hoặc quyền thật được sử dụng.
+Stop the Node servers with `Ctrl+C`. No personal data or real privileges are used.
 
-## 12. Chẩn đoán Type confusion
+## 12. Diagnosing Type confusion
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Fix |
 |---|---|---|
-| Trạng thái "false" lại được coi là bật | Boolean() trên chuỗi không rỗng | Yêu cầu boolean runtime hoặc parse enum rõ ràng |
-| API trả JSON hợp lệ nhưng UI lỗi | JSON.parse không kiểm tra schema | Runtime validate type, shape và range |
-| Array lọt qua kiểm tra object | typeof [] là object | Dùng Array.isArray và kiểm tra record |
-| null lọt vào nhánh object | typeof null là object | Loại null rõ ràng |
-| URL kiểm tra prefix nhưng vẫn điều hướng sai | Regex/startsWith không parse URL | Dùng URL API và allowlist origin/scheme |
-| Chuỗi hiển thị thành HTML | Dùng innerHTML cho plain text | Dùng textContent hoặc sanitizer cho rich HTML |
-| Script bị browser chặn | MIME không phải JavaScript hoặc nosniff | Sửa Content-Type tại server |
-| File ảnh upload chạy như nội dung chủ động | Tin extension/MIME do client gửi hoặc phục vụ cùng origin | Validate nhiều lớp, chuyển đổi file và dùng origin riêng |
-| postMessage từ đúng origin vẫn gây lỗi | Không kiểm tra source hoặc schema | Kiểm tra origin, source và từng field |
-| TypeScript không phát hiện payload sai | Type assertion không chạy ở runtime | Dùng runtime schema validation |
-| PATCH vô tình xóa dữ liệu | Nhầm missing, undefined, null và empty string | Định nghĩa semantics và validate từng trường |
-| Object config bị thay đổi ngoài ý muốn | Merge toàn bộ input không tin cậy | Allowlist field, tránh deep merge tùy tiện |
+| Status `"false"` treated as enabled | `Boolean()` on a non-empty string | Require runtime boolean or explicit enum parsing |
+| API returns valid JSON yet UI breaks | `JSON.parse` does not validate schema | Validate types, shapes, and ranges at runtime |
+| Arrays slip past object checks | `typeof []` is `"object"` | Use `Array.isArray` and check record structure |
+| `null` enters object branch | `typeof null` is `"object"` | Exclude `null` explicitly |
+| URL passes prefix check yet redirects wrongly | Regex/`startsWith` does not parse URLs | Use URL API and origin/scheme allowlists |
+| String renders as HTML | Using `innerHTML` for plain text | Use `textContent` or a sanitizer for rich HTML |
+| Script blocked by browser | Non-JavaScript MIME or `nosniff` | Fix `Content-Type` on server |
+| Uploaded image runs as active content | Trusting client-sent extension/MIME or serving same-origin | Multi-layer validation, file conversion, and separate origin |
+| `postMessage` from right origin still causes errors | Not checking `source` or schema | Verify `origin`, `source`, and every field |
+| TypeScript fails to catch bad payloads | Type assertions do not run at runtime | Use runtime schema validation |
+| `PATCH` accidentally deletes data | Conflating missing, `undefined`, `null`, and empty strings | Define semantics and validate per field |
+| Config object mutated unexpectedly | Merging entire untrusted input | Allowlist fields, avoid arbitrary deep merges |
 
-## 13. Ma trận kiểm thử Type confusion
+## 13. Type confusion test matrix
 
-| ID | Input | Kết quả cần xác nhận |
+| ID | Input | Expected result to verify |
 |---|---|---|
-| T01 | enabled là boolean false | Được chấp nhận và giữ false |
-| T02 | enabled là chuỗi "false" | Bị từ chối |
-| T03 | quota là chuỗi "10" | Bị từ chối nếu contract yêu cầu number |
-| T04 | quota âm hoặc vượt giới hạn | Bị từ chối |
-| T05 | Payload là null | Bị từ chối trước khi đọc field |
-| T06 | Payload là array | Bị từ chối nếu contract yêu cầu record |
-| T07 | Payload thiếu role | Bị từ chối |
-| T08 | role là giá trị ngoài enum | Bị từ chối |
-| T09 | URL dùng javascript: | Bị từ chối |
-| T10 | URL có hostname chứa chuỗi allowlist nhưng origin khác | Bị từ chối |
-| T11 | HTML string hiển thị qua textContent | Hiển thị nguyên văn, không parse markup |
-| T12 | HTML string đưa vào innerHTML | Review xác nhận chỉ dùng sau sanitizer phù hợp |
-| T13 | Script JavaScript trả text/plain + nosniff | Browser chặn script load |
-| T14 | Script JavaScript trả MIME hợp lệ | Browser có thể thực thi |
-| T15 | postMessage từ origin ngoài allowlist | Bị bỏ qua |
-| T16 | postMessage từ frame khác cùng origin | Bị từ chối nếu source không khớp |
-| T17 | postMessage height là string | Bị từ chối |
-| T18 | postMessage height là số âm hoặc quá lớn | Bị từ chối |
-| T19 | File upload có MIME khai báo khác signature | Bị từ chối hoặc chuyển sang quy trình kiểm tra |
-| T20 | PATCH thiếu field | Giữ nguyên theo semantics đã định nghĩa |
-| T21 | PATCH field là null | Xử lý theo contract rõ ràng |
-| T22 | JSON chứa trường quyền ngoài allowlist | Không merge vào model nhạy cảm |
+| T01 | `enabled` is boolean `false` | Accepted and preserved as `false` |
+| T02 | `enabled` is string `"false"` | Rejected |
+| T03 | `quota` is string `"10"` | Rejected if contract requires number |
+| T04 | `quota` negative or out of bounds | Rejected |
+| T05 | Payload is `null` | Rejected before reading fields |
+| T06 | Payload is an array | Rejected if contract requires a record |
+| T07 | Payload missing `role` | Rejected |
+| T08 | `role` outside enum | Rejected |
+| T09 | URL uses `javascript:` | Rejected |
+| T10 | URL has hostname containing allowlisted string but different origin | Rejected |
+| T11 | HTML string displayed via `textContent` | Displayed literally, no markup parsed |
+| T12 | HTML string passed to `innerHTML` | Review confirms used only after proper sanitizer |
+| T13 | JavaScript script returns `text/plain` + `nosniff` | Browser blocks script load |
+| T14 | JavaScript script returns valid MIME | Browser can execute |
+| T15 | `postMessage` from outside allowlisted origins | Ignored |
+| T16 | `postMessage` from different frame on same origin | Rejected if `source` mismatches |
+| T17 | `postMessage` `height` is string | Rejected |
+| T18 | `postMessage` `height` is negative or too large | Rejected |
+| T19 | Uploaded file has declared MIME mismatching signature | Rejected or routed to verification pipeline |
+| T20 | `PATCH` omits field | Preserved per defined semantics |
+| T21 | `PATCH` field is `null` | Handled per explicit contract |
+| T22 | JSON contains privilege field outside allowlist | Not merged into sensitive model |
 
-## 14. Câu hỏi tự kiểm tra
+## 14. Self-check questions
 
-**Câu 1.** Type confusion là gì?
+**Q1.** What is type confusion?
 
-**Đáp án:** Là lỗi khi dữ liệu được kiểm tra hoặc giả định thuộc một kiểu nhưng sau đó bị thành phần khác diễn giải theo kiểu/ngữ cảnh khác, dẫn đến hành vi ngoài dự kiến.
+**Answer:** A flaw where data validated or assumed to be one type is subsequently interpreted by another component as a different type/context, leading to unexpected behavior.
 
-**Câu 2.** Vì sao chuỗi "false" là truthy?
+**Q2.** Why is the string `"false"` truthy?
 
-**Đáp án:** Trong JavaScript mọi chuỗi không rỗng đều truthy. Boolean("false") trả true; phải kiểm tra typeof và giá trị boolean thật.
+**Answer:** In JavaScript, every non-empty string is truthy. `Boolean("false")` returns `true`; check `typeof` and the actual boolean value.
 
-**Câu 3.** JSON.parse() có xác thực schema không?
+**Q3.** Does `JSON.parse()` validate schemas?
 
-**Đáp án:** Không. Nó chỉ parse cú pháp JSON và có thể trả object, array, string, number, boolean hoặc null.
+**Answer:** No. It only parses JSON syntax and can return an object, array, string, number, boolean, or `null`.
 
-**Câu 4.** Vì sao typeof value === 'object' chưa đủ?
+**Q4.** Why is `typeof value === 'object'` insufficient?
 
-**Đáp án:** null và array cũng có typeof là object. Cần loại null, dùng Array.isArray và kiểm tra cấu trúc record.
+**Answer:** `null` and arrays also have `typeof` equal to `"object"`. Exclude `null`, use `Array.isArray`, and check record structure.
 
-**Câu 5.** Vì sao innerHTML là sink nguy hiểm với plain string?
+**Q5.** Why is `innerHTML` a dangerous sink for plain strings?
 
-**Đáp án:** innerHTML chuyển chuỗi thành markup. Dữ liệu attacker kiểm soát có thể tạo element/attribute nguy hiểm và DOM XSS; dùng textContent nếu cần text.
+**Answer:** `innerHTML` parses strings into markup. Attacker-controlled data can create dangerous elements/attributes and DOM XSS; use `textContent` when plain text is needed.
 
-**Câu 6.** Trusted Types có tự sanitize HTML không?
+**Q6.** Does Trusted Types sanitize HTML automatically?
 
-**Đáp án:** Không. Trusted Types buộc các sink được hỗ trợ nhận giá trị được tạo qua policy; policy phải thực hiện sanitize/validation đúng cách.
+**Answer:** No. Trusted Types forces supported sinks to accept values created through a policy; the policy itself must perform proper sanitization/validation.
 
-**Câu 7.** Vì sao không nên kiểm tra URL bằng startsWith()?
+**Q7.** Why should URLs not be validated with `startsWith()`?
 
-**Đáp án:** Chuỗi URL có thể có userinfo, port, scheme hoặc hostname đánh lừa. Parse bằng URL API rồi kiểm tra protocol và origin chính xác.
+**Answer:** URL strings can contain deceptive userinfo, ports, schemes, or hostnames. Parse with the URL API and then check exact `protocol` and `origin`.
 
-**Câu 8.** Content-Type upload do browser gửi có đáng tin không?
+**Q8.** Is browser-sent upload `Content-Type` trustworthy?
 
-**Đáp án:** Không. Client có thể giả mạo MIME type; server cần allowlist, kiểm tra signature và parser phù hợp cùng giới hạn tài nguyên.
+**Answer:** No. Clients can spoof MIME types; servers need allowlists, signature checks, and appropriate parsers with resource limits.
 
-**Câu 9.** postMessage cần kiểm tra những gì?
+**Q9.** What must `postMessage` check?
 
-**Đáp án:** event.origin, event.source và schema của event.data. Kiểm tra origin đơn lẻ không xác minh kiểu và nội dung message.
+**Answer:** `event.origin`, `event.source`, and the schema of `event.data`. Checking origin alone does not verify message types or contents.
 
-**Câu 10.** TypeScript assertion có xác thực JSON runtime không?
+**Q10.** Do TypeScript assertions validate runtime JSON?
 
-**Đáp án:** Không. Assertion bị loại bỏ khi compile; dữ liệu từ network cần runtime validation trước khi sử dụng.
+**Answer:** No. Assertions are stripped during compilation; network data requires runtime validation before use.
 
-## 15. Checklist phòng chống Type confusion
+## 15. Type confusion prevention checklist
 
-### Input và runtime type
+### Input and runtime types
 
-- [ ] Xác định nguồn dữ liệu và parser của từng input.
-- [ ] Không dùng truthiness làm validation cho boolean.
-- [ ] Ưu tiên strict equality thay cho loose equality trong logic bảo mật.
-- [ ] Phân biệt null, missing, undefined và empty string.
-- [ ] Kiểm tra object, array và primitive rõ ràng.
-- [ ] Kiểm tra miền số, độ dài string và enum.
-- [ ] Runtime validate JSON, postMessage, storage và file metadata.
-- [ ] Không xem TypeScript assertion là kiểm tra runtime.
+- [ ] Identify the data source and parser for every input.
+- [ ] Do not use truthiness as validation for booleans.
+- [ ] Prefer strict equality over loose equality in security logic.
+- [ ] Distinguish `null`, missing, `undefined`, and empty strings.
+- [ ] Check objects, arrays, and primitives explicitly.
+- [ ] Check numeric ranges, string lengths, and enums.
+- [ ] Runtime-validate JSON, `postMessage`, storage, and file metadata.
+- [ ] Never treat TypeScript assertions as runtime checks.
 
-### DOM, URL và browser
+### DOM, URLs, and browser
 
-- [ ] Dùng textContent cho plain text.
-- [ ] Không đưa dữ liệu không tin cậy vào innerHTML/document.write/eval.
-- [ ] Nếu cần rich HTML, dùng sanitizer được duy trì và allowlist.
-- [ ] Bật Trusted Types enforcement khi browser mục tiêu hỗ trợ.
-- [ ] Parse URL bằng URL API.
-- [ ] Allowlist scheme và origin; từ chối userinfo không cần thiết.
-- [ ] Kiểm tra origin và source của postMessage.
-- [ ] Validate schema của event.data trước khi thay đổi DOM/state.
+- [ ] Use `textContent` for plain text.
+- [ ] Never pass untrusted data to `innerHTML`/`document.write`/`eval`.
+- [ ] If rich HTML is required, use a maintained sanitizer and allowlist.
+- [ ] Enable Trusted Types enforcement where supported by target browsers.
+- [ ] Parse URLs using the URL API.
+- [ ] Allowlist schemes and origins; reject unnecessary userinfo.
+- [ ] Check `origin` and `source` on `postMessage`.
+- [ ] Validate `event.data` schema before modifying DOM/state.
 
-### MIME, file và server
+### MIME, files, and server
 
-- [ ] Gửi Content-Type đúng cho từng resource.
-- [ ] Bật X-Content-Type-Options: nosniff.
-- [ ] Không tin filename, extension hoặc MIME do client gửi.
-- [ ] Dùng allowlist định dạng và kiểm tra signature cùng parser.
-- [ ] Giới hạn kích thước và tài nguyên khi parse file.
-- [ ] Cô lập nội dung upload trên origin/site riêng.
-- [ ] Dùng Content-Disposition phù hợp khi phục vụ file.
-- [ ] Server validate schema và authorization cho mọi request.
+- [ ] Send accurate `Content-Type` per resource.
+- [ ] Enable `X-Content-Type-Options: nosniff`.
+- [ ] Never trust client-sent filenames, extensions, or MIME types.
+- [ ] Use format allowlists and check signatures alongside parsers.
+- [ ] Limit size and resources when parsing files.
+- [ ] Isolate uploaded content on a separate origin/site.
+- [ ] Use appropriate `Content-Disposition` when serving files.
+- [ ] Server validates schema and authorization on every request.
 
-### Kiểm thử và vận hành
+### Testing and operations
 
-- [ ] Test giá trị sai kiểu, null, array, missing và giá trị biên.
-- [ ] Test URL scheme/origin và hostname đánh lừa.
-- [ ] Test MIME/body mismatch với browser mục tiêu.
-- [ ] Test message từ origin và source không mong đợi.
-- [ ] Review mọi conversion sau bước validation.
-- [ ] Log lỗi theo loại dữ liệu mà không ghi secret.
-- [ ] Kiểm tra regression khi thay schema hoặc dependency.
+- [ ] Test wrong types, `null`, arrays, missing fields, and edge values.
+- [ ] Test URL schemes/origins and deceptive hostnames.
+- [ ] Test MIME/body mismatches against target browsers.
+- [ ] Test messages from unexpected origins and sources.
+- [ ] Review all conversions occurring after validation.
+- [ ] Log errors by data type without logging secrets.
+- [ ] Run regression tests when changing schemas or dependencies.
 
-**Ghi nhớ:** Type safety ở compile time không bảo vệ ranh giới dữ liệu runtime. Hãy xác thực đúng kiểu tại nơi dữ liệu đi vào, giữ nguyên ngữ nghĩa qua serialization, rồi chọn parser và sink phù hợp với mục đích sử dụng. Browser có thể áp dụng MIME sniffing, URL handling và DOM parsing theo quy tắc riêng; ứng dụng cần giữ rõ ranh giới giữa data, markup, URL và code.
+**Key takeaway:** Compile-time type safety does not protect runtime data boundaries. Validate exact types where data enters, preserve semantics across serialization, and select parsers and sinks matching the intended purpose. Browsers may apply MIME sniffing, URL handling, and DOM parsing according to their own rules; applications must maintain clear boundaries between data, markup, URLs, and code.
 
-## Tài liệu tham khảo
+## References
 
 - [WHATWG — MIME Sniffing Standard](https://mimesniff.spec.whatwg.org/)
 - [WHATWG — HTML Standard: DOM parsing and scripting](https://html.spec.whatwg.org/)
@@ -1345,4 +1345,3 @@ Dừng Node server bằng Ctrl+C. Không có dữ liệu cá nhân hoặc quyề
 - [OWASP — File Upload Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/File_Upload_Cheat_Sheet.html)
 - [MDN — Trusted Types API](https://developer.mozilla.org/en-US/docs/Web/API/Trusted_Types_API)
 - [MDN — URL API](https://developer.mozilla.org/en-US/docs/Web/API/URL)
-

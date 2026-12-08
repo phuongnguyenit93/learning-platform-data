@@ -1,92 +1,92 @@
-# Cập nhật điểm và truy vấn tiền tố bằng Fenwick
+# Point Updates and Prefix Queries with Fenwick Trees
 
-**Fenwick Tree**, còn gọi là **Binary Indexed Tree (BIT)**, là cấu trúc dữ liệu dùng để duy trì tổng tiền tố khi các phần tử của mảng thay đổi. Nó hỗ trợ cập nhật một phần tử và truy vấn tổng một đoạn hoặc một tiền tố trong O(log n), với O(n) bộ nhớ. Thay vì lưu riêng mọi tổng tiền tố như một mảng prefix sum tĩnh, Fenwick chia mảng thành các khối có kích thước theo bit thấp nhất của chỉ số. Một lần cập nhật chỉ chạm một số ô, còn một lần truy vấn ghép một số khối rời nhau.
+A **Fenwick Tree**, also called a **Binary Indexed Tree (BIT)**, is a data structure used to maintain prefix sums when array elements change. It supports single-element updates and prefix or range sum queries in O(log n), using O(n) memory. Rather than storing every prefix sum separately like a static prefix sum array, a Fenwick tree partitions the array into blocks sized according to the lowest set bit of each index. A single update touches only a few cells, and a single query combines a few disjoint blocks.
 
-Bài thuộc chương **Truy vấn đoạn** của module **COMPUTER_SCIENCE_DATA_STRUCTURES**. Ta sẽ xây dựng trực giác từ tổng tiền tố, hiểu hàm lowbit, thống nhất API chỉ số 0-based bên ngoài và 1-based bên trong, cài đặt add, set, prefix_sum và range_sum, lần theo các ô được cập nhật/truy vấn, chứng minh bất biến, phân tích độ phức tạp và xem giới hạn của Fenwick so với prefix sum tĩnh và segment tree.
+This lesson belongs to the **Range Queries** chapter of the **COMPUTER_SCIENCE_DATA_STRUCTURES** module. We will build intuition from prefix sums, understand the lowbit function, standardize a 0-based external API with 1-based internal indexing, implement add, set, prefix_sum, and range_sum, trace updated/queried cells, prove invariants, analyze complexity, and examine the limitations of Fenwick trees compared to static prefix sums and segment trees.
 
-## 1. Bài toán: mảng thay đổi nhưng vẫn cần hỏi tổng tiền tố
+## 1. Problem: The Array Changes While Prefix Sum Queries Are Needed
 
-Cho mảng số:
+Given a numeric array:
 
 ~~~text
 A = [3, 2, -1, 6, 5, 4]
 index  0  1   2  3  4  5
 ~~~
 
-Ta cần thường xuyên thực hiện hai loại thao tác:
+We frequently need to perform two types of operations:
 
-- **Cập nhật điểm:** thay đổi giá trị tại một chỉ số, ví dụ tăng A[2] thêm 5.
-- **Truy vấn tiền tố:** tính tổng một số phần tử đầu tiên, ví dụ A[0] + A[1] + A[2] + A[3].
+- **Point update:** change the value at an index, e.g., add 5 to A[2].
+- **Prefix query:** compute the sum of the first several elements, e.g., A[0] + A[1] + A[2] + A[3].
 
-Nếu mỗi truy vấn duyệt mảng từ đầu, chi phí là O(n). Nếu lưu mảng tổng tiền tố prefix, truy vấn có thể O(1), nhưng khi một phần tử thay đổi, mọi prefix phía sau nó đều phải cập nhật, tốn O(n).
+If every query scans the array from the start, the cost is O(n). If we store a prefix sum array, queries can be O(1), but when one element changes, every subsequent prefix must be updated, costing O(n).
 
-Fenwick Tree cân bằng hai thao tác:
+A Fenwick Tree balances both operations:
 
-| Cấu trúc | Cập nhật một phần tử | Truy vấn tiền tố | Bộ nhớ |
+| Structure | Single-element update | Prefix query | Memory |
 | --- | --- | --- | --- |
-| Duyệt mảng trực tiếp | O(1) | O(n) | O(n) |
-| Prefix sum tĩnh | O(n) để sửa prefix | O(1) | O(n) |
+| Direct array scan | O(1) | O(n) | O(n) |
+| Static prefix sum | O(n) to fix prefixes | O(1) | O(n) |
 | Fenwick Tree | O(log n) | O(log n) | O(n) |
 
-Fenwick phù hợp khi có nhiều cập nhật điểm và nhiều truy vấn tổng tiền tố/đoạn xen kẽ.
+Fenwick trees fit well when there are many point updates interleaved with many prefix/range sum queries.
 
-## 2. Tổng tiền tố và quy ước khoảng
+## 2. Prefix Sums and Range Conventions
 
-Để tránh nhầm lẫn chỉ số, bài này dùng **khoảng nửa mở [left, right)**:
+To avoid index confusion, this lesson uses the **half-open interval [left, right)**:
 
-- left được tính.
-- right không được tính.
-- Độ dài đoạn là right − left.
+- left is included.
+- right is excluded.
+- Range length is right − left.
 
-Định nghĩa:
+Definition:
 
 \[
 prefix(k)=\sum_{i=0}^{k-1}A[i].
 \]
 
-Nghĩa là prefix(k) là tổng của k phần tử đầu tiên, hay tổng trên đoạn [0, k).
+That is, prefix(k) is the sum of the first k elements, or the sum over [0, k).
 
-Ví dụ với A ở trên:
+Examples with A above:
 
-| Truy vấn | Phép tính | Kết quả |
+| Query | Calculation | Result |
 | --- | --- | ---: |
-| prefix(0) | Đoạn rỗng | 0 |
+| prefix(0) | Empty range | 0 |
 | prefix(1) | 3 | 3 |
 | prefix(3) | 3 + 2 − 1 | 4 |
 | prefix(4) | 3 + 2 − 1 + 6 | 10 |
 | prefix(6) | 3 + 2 − 1 + 6 + 5 + 4 | 19 |
 
-Tổng đoạn bất kỳ được suy ra từ hai tổng tiền tố:
+Any range sum is derived from two prefix sums:
 
 \[
 sum(left,right)=prefix(right)-prefix(left).
 \]
 
-Ví dụ tổng A[1:4] = 2 − 1 + 6 = 7:
+For example, the sum of A[1:4] = 2 − 1 + 6 = 7:
 
 \[
 sum(1,4)=prefix(4)-prefix(1)=10-3=7.
 \]
 
-Quy ước nửa mở giúp xử lý đoạn rỗng [k,k) tự nhiên và cho phép truy vấn toàn mảng bằng [0,n).
+The half-open convention handles empty ranges [k,k) naturally and lets the full array be queried as [0,n).
 
-## 3. Ý tưởng chia mảng thành các khối
+## 3. Idea of Partitioning the Array into Blocks
 
-Fenwick không lưu riêng mọi tổng tiền tố. Mỗi ô của mảng BIT lưu tổng của một khối liên tiếp kết thúc tại chỉ số của ô đó.
+A Fenwick tree does not store every prefix sum individually. Each cell in the BIT array stores the sum of a contiguous block ending at that cell's index.
 
-Để hiểu khối nào được lưu, ta cần hàm **lowbit**:
+To see which block is stored, we need the **lowbit** function:
 
 \[
 lowbit(i)=i\ \&\ (-i).
 \]
 
-Trong đó & là phép AND bit. Với i dương, lowbit(i) lấy ra bit 1 thấp nhất của i.
+Here & is bitwise AND. For positive i, lowbit(i) extracts the lowest set 1-bit of i.
 
-Ví dụ:
+Examples:
 
 ~~~text
 i       = 12 = 1100₂
--i      =    ...0100₂ (theo biểu diễn bù hai)
+-i      =    ...0100₂ (two's complement representation)
 i & -i  =  4 = 0100₂
 
 i       = 10 = 1010₂
@@ -96,9 +96,9 @@ i       =  8 = 1000₂
 i & -i  =  8 = 1000₂
 ~~~
 
-Các giá trị thường gặp:
+Common values:
 
-| i | Nhị phân | lowbit(i) |
+| i | Binary | lowbit(i) |
 | ---: | --- | ---: |
 | 1 | 0001 | 1 |
 | 2 | 0010 | 2 |
@@ -109,41 +109,41 @@ Các giá trị thường gặp:
 | 7 | 0111 | 1 |
 | 8 | 1000 | 8 |
 
-Ta sẽ dùng chỉ số nội bộ bắt đầu từ 1. Ô bit[i] lưu tổng của lowbit(i) phần tử kết thúc tại i:
+We will use 1-based internal indexing. Cell bit[i] stores the sum of lowbit(i) elements ending at i:
 
 \[
 bit[i]=\sum_{j=i-lowbit(i)+1}^{i}A[j]
 \]
 
-Trong công thức này A được hiểu theo chỉ số 1-based. Nếu nhìn theo mảng gốc 0-based, ô bit[i] lưu tổng trên đoạn [i − lowbit(i), i).
+In this formula, A is understood with 1-based indexing. Viewed on the 0-based original array, cell bit[i] stores the sum over [i − lowbit(i), i).
 
-## 4. Vì sao Fenwick dùng chỉ số nội bộ 1-based?
+## 4. Why Does a Fenwick Tree Use 1-Based Internal Indexing?
 
-Với chỉ số 1-based, lowbit(i) luôn dương khi i > 0 và ta có hai bước dịch đơn giản:
+With 1-based indexing, lowbit(i) is always positive when i > 0, giving two simple step operations:
 
-- Truy vấn tiền tố: i -= lowbit(i) để bỏ khối vừa cộng.
-- Cập nhật điểm: i += lowbit(i) để đi tới ô lớn hơn tiếp theo chứa phần tử đang thay đổi.
+- Prefix query: i -= lowbit(i) to drop the block just added.
+- Point update: i += lowbit(i) to move to the next larger cell containing the modified element.
 
-API bên ngoài vẫn có thể dùng chỉ số 0-based như Python. Chỉ khi truy cập BIT, ta đổi:
+The external API can still use 0-based indexing like Python. Only when accessing the BIT do we convert:
 
 \[
 internal\_index=array\_index+1.
 \]
 
-Ví dụ:
+Example:
 
 ~~~text
-Mảng gốc (0-based):   A[0] A[1] A[2] A[3] A[4] A[5]
-Chỉ số BIT (1-based): bit[1] bit[2] bit[3] bit[4] bit[5] bit[6]
+Original array (0-based):  A[0] A[1] A[2] A[3] A[4] A[5]
+BIT index (1-based):       bit[1] bit[2] bit[3] bit[4] bit[5] bit[6]
 ~~~
 
-Ô bit[0] không được dùng; ta dành nó làm sentinel để vòng lặp truy vấn dừng khi chỉ số về 0.
+Cell bit[0] is unused; we reserve it as a sentinel so query loops terminate when the index reaches 0.
 
-## 5. Fenwick lưu những đoạn nào?
+## 5. Which Ranges Does a Fenwick Tree Store?
 
-Với mảng có 6 phần tử, các ô BIT lưu:
+For a 6-element array, the BIT cells store:
 
-| Ô BIT i | lowbit(i) | Đoạn mảng gốc 0-based | Tổng |
+| BIT cell i | lowbit(i) | 0-based original array range | Sum |
 | ---: | ---: | --- | ---: |
 | 1 | 1 | [0, 1) | 3 |
 | 2 | 2 | [0, 2) | 5 |
@@ -152,25 +152,25 @@ Với mảng có 6 phần tử, các ô BIT lưu:
 | 5 | 1 | [4, 5) | 5 |
 | 6 | 2 | [4, 6) | 9 |
 
-Do đó:
+Hence:
 
 ~~~text
 bit = [0, 3, 5, -1, 10, 5, 9]
        ^
-       ô 0 không dùng
+       cell 0 unused
 ~~~
 
-Không phải mọi ô BIT đều lưu một prefix từ đầu mảng. Ví dụ bit[6] chỉ lưu A[4] + A[5], vì lowbit(6) = 2.
+Not every BIT cell stores a prefix from the start of the array. For instance, bit[6] stores only A[4] + A[5], because lowbit(6) = 2.
 
-Các khối này được sắp xếp sao cho một prefix bất kỳ có thể ghép từ một số khối rời nhau, không chồng lấn.
+These blocks are arranged so that any prefix can be assembled from several disjoint, non-overlapping blocks.
 
-## 6. Truy vấn tiền tố bằng cách đi xuống các khối
+## 6. Prefix Queries by Stepping Down Blocks
 
-Muốn tính prefix_sum(k) cho mảng gốc 0-based, ta khởi tạo chỉ số nội bộ i = k. Khi i > 0:
+To compute prefix_sum(k) for a 0-based array, initialize the internal index i = k. While i > 0:
 
-1. Cộng bit[i] vào kết quả.
-2. Lùi i về i − lowbit(i).
-3. Lặp tới khi i = 0.
+1. Add bit[i] to the result.
+2. Step i back to i − lowbit(i).
+3. Repeat until i = 0.
 
 ~~~python
 def prefix_sum(bit, end):
@@ -184,41 +184,41 @@ def prefix_sum(bit, end):
     return total
 ~~~
 
-Ví dụ tính tổng 5 phần tử đầu tiên, prefix_sum(5):
+Example computing the sum of the first 5 elements, prefix_sum(5):
 
 ~~~text
-Ban đầu i = 5
+Initially i = 5
 
-i = 5: cộng bit[5] = 5
-        i = 5 - lowbit(5) = 4
+i = 5: add bit[5] = 5
+       i = 5 - lowbit(5) = 4
 
-i = 4: cộng bit[4] = 10
-        i = 4 - lowbit(4) = 0
+i = 4: add bit[4] = 10
+       i = 4 - lowbit(4) = 0
 
-Dừng.
-Kết quả = 5 + 10 = 15.
+Stop.
+Result = 5 + 10 = 15.
 ~~~
 
-Hai khối tương ứng:
+The two corresponding blocks:
 
 - bit[5]: A[4] = 5.
 - bit[4]: A[0] + A[1] + A[2] + A[3] = 10.
 
-Chúng không chồng lấn và phủ đúng đoạn [0,5).
+They do not overlap and cover [0,5) exactly.
 
-## 7. Cập nhật một phần tử bằng cách đi lên các khối
+## 7. Point Updates by Stepping Up Blocks
 
-Giả sử tăng A[index] thêm delta. Ta đổi sang chỉ số nội bộ:
+Suppose we add delta to A[index]. Convert to the internal index:
 
 \[
 i=index+1.
 \]
 
-Sau đó:
+Then:
 
-1. Cộng delta vào bit[i].
-2. Đi tới i + lowbit(i).
-3. Tiếp tục tới khi i vượt quá n.
+1. Add delta to bit[i].
+2. Move to i + lowbit(i).
+3. Continue until i exceeds n.
 
 ~~~python
 def add(bit, n, index, delta):
@@ -229,58 +229,58 @@ def add(bit, n, index, delta):
         i += i & -i
 ~~~
 
-Ví dụ tăng A[2] thêm 5:
+Example adding 5 to A[2]:
 
 ~~~text
-index gốc = 2
-i nội bộ = 3
+original index = 2
+internal i     = 3
 
 i = 3: bit[3] += 5
-        i = 3 + lowbit(3) = 4
+       i = 3 + lowbit(3) = 4
 
 i = 4: bit[4] += 5
-        i = 4 + lowbit(4) = 8
+       i = 4 + lowbit(4) = 8
 
-8 > n = 6, dừng.
+8 > n = 6, stop.
 ~~~
 
-Chỉ bit[3] và bit[4] cần thay đổi:
+Only bit[3] and bit[4] need to change:
 
 ~~~text
-Trước: bit = [0, 3, 5, -1, 10, 5, 9]
-Sau:   bit = [0, 3, 5,  4, 15, 5, 9]
+Before: bit = [0, 3, 5, -1, 10, 5, 9]
+After:  bit = [0, 3, 5,  4, 15, 5, 9]
 ~~~
 
-Vì A[2] thuộc cả khối của bit[3] lẫn khối của bit[4], nhưng không thuộc các khối của bit[5] và bit[6].
+Because A[2] belongs to both bit[3]'s block and bit[4]'s block, but not to bit[5]'s or bit[6]'s blocks.
 
-## 8. Từ cập nhật cộng delta đến cập nhật gán giá trị
+## 8. From Delta-Add Updates to Value-Assignment Updates
 
-Hai thao tác có ý nghĩa khác nhau:
+Two operations have different meanings:
 
-- add(index, delta): cộng thêm delta vào giá trị hiện tại.
-- set(index, value): gán phần tử thành một giá trị mới.
+- add(index, delta): add delta to the current value.
+- set(index, value): assign the element to a new value.
 
-Nếu hiện tại A[index] = old_value, để gán thành new_value ta tính:
+If currently A[index] = old_value, to assign new_value we compute:
 
 \[
 delta=new\_value-old\_value.
 \]
 
-Sau đó gọi add(index, delta).
+Then call add(index, delta).
 
-Ví dụ A[2] = −1, muốn đổi thành 4:
+For example, A[2] = −1 and we want to change it to 4:
 
 \[
 delta=4-(-1)=5.
 \]
 
-Ta gọi add(2, 5).
+We call add(2, 5).
 
-Fenwick chuẩn tự nhiên hỗ trợ cập nhật cộng delta. Để hỗ trợ phép gán, lớp cài đặt cần lưu thêm mảng giá trị hiện tại hoặc người gọi phải tự theo dõi old_value.
+A standard Fenwick tree naturally supports delta addition. To support assignment, the implementation class must store an auxiliary array of current values or the caller must track old_value externally.
 
-## 9. Cài đặt Fenwick Tree hoàn chỉnh
+## 9. Complete Fenwick Tree Implementation
 
-Lớp dưới đây dùng chỉ số 0-based trong API, chỉ số 1-based bên trong. Hàm khởi tạo xây BIT trong O(n); add và set cập nhật một điểm; prefix_sum(end) tính tổng [0,end); range_sum(left,right) tính tổng [left,right).
+The class below uses 0-based indexing in the API and 1-based indexing internally. The constructor builds the BIT in O(n); add and set perform point updates; prefix_sum(end) computes the sum of the first `end` elements; range_sum(left,right) computes the sum of [left,right).
 
 ~~~python
 class FenwickTree:
@@ -289,7 +289,7 @@ class FenwickTree:
         self.n = len(self.values)
         self.bit = [0] + self.values.copy()
 
-        # Xây dựng tuyến tính: chuyển tổng mỗi nút lên cha Fenwick.
+        # Linear build: propagate each node's sum to its Fenwick parent.
         for i in range(1, self.n + 1):
             parent = i + (i & -i)
             if parent <= self.n:
@@ -300,7 +300,7 @@ class FenwickTree:
 
     def _check_index(self, index):
         if not 0 <= index < self.n:
-            raise IndexError("Chỉ số phần tử nằm ngoài Fenwick Tree")
+            raise IndexError("Element index out of Fenwick Tree bounds")
 
     def add(self, index, delta):
         self._check_index(index)
@@ -322,7 +322,7 @@ class FenwickTree:
 
     def prefix_sum(self, end):
         if not 0 <= end <= self.n:
-            raise IndexError("end phải nằm trong [0, n]")
+            raise IndexError("end must be in [0, n]")
 
         total = 0
         i = end
@@ -333,7 +333,7 @@ class FenwickTree:
 
     def range_sum(self, left, right):
         if not 0 <= left <= right <= self.n:
-            raise IndexError("Cần 0 <= left <= right <= n")
+            raise IndexError("Require 0 <= left <= right <= n")
         return self.prefix_sum(right) - self.prefix_sum(left)
 
 
@@ -354,23 +354,23 @@ assert fenwick.get(0) == 1
 assert fenwick.prefix_sum(3) == 7
 ~~~
 
-Mảng values được giữ để set tính delta và get đọc giá trị điểm trong O(1). Nếu chỉ cần add và prefix sum, có thể bỏ mảng này để giảm một bản sao O(n).
+The values array is retained so set can compute delta and get can read point values in O(1). If only add and prefix sum are needed, this array can be omitted to save one O(n) copy.
 
-## 10. Xây dựng Fenwick trong O(n)
+## 10. Building a Fenwick Tree in O(n)
 
-Cách dễ hiểu nhất để tạo BIT là khởi tạo mảng 0 rồi gọi add(i, A[i]) cho mọi i. Cách này tốn O(n log n).
+The simplest way to build a BIT is initializing an all-zero array and calling add(i, A[i]) for every i. That takes O(n log n).
 
-Ta có thể xây dựng trong O(n) nhờ quan hệ cha:
+We can build in O(n) using the parent relationship:
 
 \[
 parent(i)=i+lowbit(i).
 \]
 
-Với mỗi i từ 1 tới n:
+For each i from 1 to n:
 
-1. bit[i] đã chứa tổng khối của chính i và các nút con được xử lý trước.
-2. Cộng bit[i] lên bit[parent(i)] nếu cha không vượt n.
-3. Tiếp tục theo thứ tự tăng dần để mỗi nút được chuyển lên cha sau khi đã nhận đóng góp từ các con trực tiếp.
+1. bit[i] already holds the block sum of i itself and child nodes processed earlier.
+2. Add bit[i] into bit[parent(i)] if the parent does not exceed n.
+3. Continue in ascending order so every node passes its total to its parent after receiving contributions from its direct children.
 
 ~~~python
 def build_fenwick(values):
@@ -390,118 +390,118 @@ assert build_fenwick([3, 2, -1, 6, 5, 4]) == [
 ]
 ~~~
 
-Đây là cùng cách xây được dùng trong constructor của lớp FenwickTree. Mỗi i thực hiện O(1) công việc, nên tổng thời gian O(n).
+This is the same build method used in the FenwickTree constructor. Each i performs O(1) work, so total time is O(n).
 
-## 11. Theo dõi một truy vấn và một cập nhật
+## 11. Tracing a Query and an Update
 
-Bắt đầu:
+Initial state:
 
 ~~~text
 A   = [3, 2, -1, 6, 5, 4]
 bit = [0, 3, 5, -1, 10, 5, 9]
 ~~~
 
-**Truy vấn** prefix_sum(5):
+**Query** prefix_sum(5):
 
-| Bước | i | lowbit(i) | Giá trị cộng | i tiếp theo |
+| Step | i | lowbit(i) | Value added | Next i |
 | ---: | ---: | ---: | ---: | ---: |
 | 1 | 5 | 1 | bit[5] = 5 | 4 |
 | 2 | 4 | 4 | bit[4] = 10 | 0 |
 
-Kết quả là 15.
+Result is 15.
 
-**Cập nhật** add(2, 5):
+**Update** add(2, 5):
 
-| Bước | i nội bộ | Ô được sửa | i tiếp theo |
+| Step | Internal i | Cell modified | Next i |
 | ---: | ---: | --- | ---: |
 | 1 | 3 | bit[3] += 5 | 4 |
 | 2 | 4 | bit[4] += 5 | 8 |
-| Dừng | 8 | Vượt n = 6 | — |
+| Stop | 8 | Exceeds n = 6 | — |
 
-Sau cập nhật:
+After the update:
 
 ~~~text
 A   = [3, 2, 4, 6, 5, 4]
 bit = [0, 3, 5, 4, 15, 5, 9]
 ~~~
 
-Truy vấn prefix_sum(5) lúc này cho 20; truy vấn range_sum(2,5) cho 15.
+Querying prefix_sum(5) now gives 20; range_sum(2,5) gives 15.
 
-## 12. Bất biến của ô BIT
+## 12. Invariant of Each BIT Cell
 
-Với chỉ số nội bộ i (1-based), bất biến là:
+With 1-based internal index i, the invariant is:
 
 \[
 bit[i]=\sum_{j=i-lowbit(i)+1}^{i}A[j].
 \]
 
-Nói cách khác, bit[i] lưu tổng của đúng khối dài lowbit(i) kết thúc tại i.
+In other words, bit[i] stores the sum of the exact block of length lowbit(i) ending at i.
 
-### Vì sao truy vấn tiền tố đúng?
+### Why Are Prefix Queries Correct?
 
-Bắt đầu tại i = k. Khối của bit[i] kết thúc tại i. Sau khi cộng khối đó, ta chuyển i về i − lowbit(i), tức điểm ngay trước khối vừa cộng. Vì thế khối tiếp theo không chồng lấn với khối trước.
+Start at i = k. The block of bit[i] ends at i. After adding that block, we move i to i − lowbit(i), which is the point immediately before the block just added. Thus the next block does not overlap the previous one.
 
-Lặp lại, ta phân hoạch chính xác đoạn từ 1 tới k thành các khối rời nhau. Tổng các bit[i] được cộng chính là tổng tiền tố cần tìm.
+Repeating this partitions the range from 1 to k into disjoint blocks. The sum of the added bit[i] cells is the exact prefix sum required.
 
-### Vì sao cập nhật điểm đúng?
+### Why Are Point Updates Correct?
 
-Khi thay đổi A[p], mọi ô BIT có khối chứa p phải thay đổi cùng delta. Bắt đầu từ i = p (đã đổi sang 1-based), ta đi tới i + lowbit(i). Đây là ô cha kế tiếp có khối bao gồm khối hiện tại, nên cũng chứa vị trí p. Lặp theo các cha tiếp theo sẽ thăm đúng các khối BIT chứa p; các ô không đi qua không chứa p nên không cần sửa.
+When A[p] changes, every BIT cell whose block contains p must change by the same delta. Starting from i = p (converted to 1-based), we move to i + lowbit(i). This is the next parent cell whose block encloses the current block, and hence also contains position p. Following subsequent parents visits precisely the BIT blocks containing p; skipped cells do not contain p and do not need modification.
 
-Đây là lý do add không cập nhật mọi ô từ p tới n, mà chỉ cập nhật một đường các chỉ số.
+This is why add does not update every cell from p to n, only a single chain of indices.
 
-## 13. Vì sao số bước là O(log n)?
+## 13. Why Is the Step Count O(log n)?
 
-Với truy vấn tiền tố, mỗi lần:
+For prefix queries, each step performs:
 
 \[
 i\leftarrow i-lowbit(i).
 \]
 
-Ta xóa bit 1 thấp nhất đang bật trong biểu diễn nhị phân của i. Một số không vượt n có tối đa O(log n) bit, nên số bước không vượt O(log n).
+We clear the lowest active 1-bit in the binary representation of i. An integer not exceeding n has at most O(log n) bits, so the number of steps is at most O(log n).
 
-Với cập nhật điểm, mỗi lần:
+For point updates, each step performs:
 
 \[
 i\leftarrow i+lowbit(i).
 \]
 
-Ta chuyển sang khối cha lớn hơn. Chỉ số tăng theo cấu trúc bit và không vượt n quá O(log n) lần trước khi vượt biên.
+We move to a larger parent block. The index increases along the bit structure and cannot stay within n for more than O(log n) steps before exceeding the boundary.
 
-Do đó:
+Therefore:
 
-| Thao tác | Thời gian |
+| Operation | Time |
 | --- | --- |
-| get(index) nếu giữ mảng values | O(1) |
+| get(index) if maintaining values array | O(1) |
 | add(index, delta) | O(log n) |
 | set(index, value) | O(log n) |
 | prefix_sum(end) | O(log n) |
 | range_sum(left, right) | O(log n) |
-| Xây bằng repeated add | O(n log n) |
-| Xây tuyến tính | O(n) |
+| Build via repeated add | O(n log n) |
+| Linear build | O(n) |
 
-Fenwick lưu n + 1 ô BIT và, trong lớp ví dụ, thêm n giá trị gốc; tổng bộ nhớ vẫn là **O(n)**.
+Fenwick stores n + 1 BIT cells and, in the example class, n original values; total space remains **O(n)**.
 
-## 14. Truy vấn đoạn từ hai tiền tố
+## 14. Range Queries from Two Prefixes
 
-Vì:
+Since:
 
 \[
 prefix(r)=A[0]+\cdots+A[r-1]
 \]
 
-và:
+and:
 
 \[
 prefix(l)=A[0]+\cdots+A[l-1],
 \]
 
-khi lấy hiệu, phần chung bị triệt tiêu:
+taking the difference cancels the shared prefix:
 
 \[
 sum(l,r)=prefix(r)-prefix(l).
 \]
 
-Ví dụ:
+Example:
 
 ~~~text
 A = [3, 2, -1, 6, 5, 4]
@@ -516,7 +516,7 @@ prefix(5) - prefix(2)
 = 10
 ~~~
 
-Sau khi cập nhật A[2] thêm 5, tổng đoạn [2,5) trở thành 15:
+After adding 5 to A[2], the sum of range [2,5) becomes 15:
 
 ~~~python
 assert fenwick.range_sum(2, 5) == 15
@@ -524,58 +524,58 @@ assert fenwick.range_sum(0, len(fenwick)) == 22
 assert fenwick.range_sum(3, 3) == 0
 ~~~
 
-range_sum gọi hai truy vấn tiền tố, nên vẫn O(log n), không phải O(log² n), vì hai lần gọi chạy tuần tự và tổng hai chi phí cùng bậc.
+range_sum calls two prefix queries, so it remains O(log n), not O(log² n), because the two calls run sequentially and the sum of two costs of the same order stays the same order.
 
-## 15. Giá trị âm, số 0 và khoảng rỗng
+## 15. Negative Values, Zeros, and Empty Intervals
 
-Fenwick Tree cho tổng cộng delta hoạt động với số âm, số 0 và số dương. Không cần giả định mọi phần tử đều không âm để tính prefix sum hoặc range sum.
+A Fenwick Tree for delta-addition sums works with negative numbers, zero, and positive numbers. There is no requirement that elements be non-negative to compute prefix sums or range sums.
 
-Ví dụ A có thể chứa:
+For instance, A can contain:
 
 ~~~text
 [-4, 0, 7, -2, 5]
 ~~~
 
-Tổng tiền tố vẫn tính chính xác bằng các khối BIT. Truy vấn đoạn rỗng [k,k) luôn bằng:
+Prefix sums are still computed accurately from BIT blocks. Querying an empty range [k,k) always yields:
 
 \[
 prefix(k)-prefix(k)=0.
 \]
 
-Một số thuật toán mở rộng trên Fenwick, chẳng hạn tìm vị trí có prefix frequency đạt k bằng binary lifting, **cần tần suất không âm** để prefix sum không giảm. Điều kiện đó thuộc thuật toán tìm thứ tự, không phải điều kiện của Fenwick sum cơ bản.
+Some extended Fenwick algorithms, such as finding the position where prefix frequency reaches k via binary lifting, **require non-negative frequencies** so prefix sums are non-decreasing. That condition belongs to order-statistic search, not to basic Fenwick summation.
 
-## 16. Ứng dụng: tổng tích lũy và tần suất động
+## 16. Applications: Cumulative Sums and Dynamic Frequencies
 
-### Tổng doanh thu theo ngày
+### Daily Revenue Totals
 
-Mỗi vị trí lưu doanh thu của một ngày. Khi có giao dịch điều chỉnh ngày i, gọi add(i, delta). Để hỏi tổng doanh thu từ đầu kỳ tới ngày r, gọi prefix_sum(r + 1) nếu r là chỉ số ngày 0-based và muốn tính cả ngày r.
+Each position stores one day's revenue. When an adjustment transaction occurs on day i, call add(i, delta). To query cumulative revenue from the start of the period through day r, call prefix_sum(r + 1) if r is a 0-based day index and day r should be included.
 
-### Tần suất xuất hiện
+### Occurrence Frequencies
 
-Mỗi vị trí lưu số lần một loại sự kiện đã xuất hiện. Khi sự kiện x đến, tăng bộ đếm của x thêm 1. Fenwick trả lời có bao nhiêu sự kiện thuộc nhóm chỉ số nhỏ hơn một ngưỡng.
+Each position stores how many times an event type has occurred. When event x arrives, increment x's counter by 1. A Fenwick tree answers how many events belong to indices below a threshold.
 
-### Đếm nghịch thế
+### Counting Inversions
 
-Với dãy số, sau khi nén tọa độ các giá trị thành hạng 1..m, Fenwick có thể lưu số lần mỗi hạng đã gặp. Khi đọc phần tử có hạng r, truy vấn số phần tử trước đó có hạng lớn hơn r để đếm số nghịch thế mới tạo ra; sau đó tăng tần suất của r.
+Given a sequence of numbers, after coordinate-compressing values into ranks 1..m, a Fenwick tree can store how many times each rank has been seen. When reading an element with rank r, query how many prior elements had rank greater than r to count newly formed inversions; then increment the frequency of r.
 
-Ví dụ dãy [3, 1, 2]:
+Example sequence [3, 1, 2]:
 
-1. Đọc 3: chưa có phần tử trước, thêm tần suất hạng 3.
-2. Đọc 1: có một phần tử trước lớn hơn 1 (là 3), tạo một nghịch thế.
-3. Đọc 2: có một phần tử trước lớn hơn 2 (là 3), tạo thêm một nghịch thế.
+1. Read 3: no prior elements; increment rank 3 frequency.
+2. Read 1: one prior element greater than 1 (which is 3), creating one inversion.
+3. Read 2: one prior element greater than 2 (which is 3), creating one more inversion.
 
-Tổng cộng có 2 nghịch thế: (3,1) và (3,2). Mỗi bước dùng truy vấn tiền tố và cập nhật điểm trong O(log m).
+Total inversions: 2, namely (3,1) and (3,2). Each step uses a prefix query and point update in O(log m).
 
-## 17. Nén tọa độ khi miền chỉ số lớn
+## 17. Coordinate Compression When the Index Domain Is Large
 
-Fenwick cần một mảng chỉ số liên tục từ 1 tới n. Nếu dữ liệu là các tọa độ rất lớn hoặc thưa, ví dụ [100, 1000000, 9000000000], không nên tạo BIT theo giá trị lớn nhất.
+A Fenwick tree requires a contiguous array of indices from 1 to n. If data coordinates are very large or sparse, such as [100, 1000000, 9000000000], do not allocate a BIT sized to the maximum value.
 
-Ta dùng **coordinate compression**:
+Use **coordinate compression**:
 
-1. Lấy các giá trị phân biệt.
-2. Sắp xếp tăng dần.
-3. Gán mỗi giá trị một hạng liên tục 0..m−1.
-4. Dùng hạng làm chỉ số Fenwick.
+1. Collect distinct values.
+2. Sort them in ascending order.
+3. Assign each value a contiguous rank 0..m−1.
+4. Use the rank as the Fenwick index.
 
 ~~~python
 coordinates = [100, 1_000_000, 9_000_000_000]
@@ -588,81 +588,81 @@ bit.add(rank[1_000_000], 1)
 assert bit.prefix_sum(rank[9_000_000_000] + 1) == 1
 ~~~
 
-Nén tọa độ giữ nguyên thứ tự tương đối nhưng không giữ khoảng cách số học. Nếu bài toán cần tổng độ dài hoặc khoảng cách thực, phải lưu riêng giá trị tọa độ gốc để tính toán.
+Coordinate compression preserves relative order but does not preserve arithmetic distances. If a problem needs total lengths or actual distances, store the original coordinate values separately for calculation.
 
-## 18. Fenwick so với prefix array và segment tree
+## 18. Fenwick vs. Prefix Array and Segment Tree
 
-| Tiêu chí | Prefix sum tĩnh | Fenwick Tree | Segment tree |
+| Criterion | Static prefix sum | Fenwick Tree | Segment tree |
 | --- | --- | --- | --- |
-| Xây dựng | O(n) | O(n) | O(n) |
-| Cập nhật điểm | O(n) | O(log n) | O(log n) |
-| Tổng tiền tố | O(1) | O(log n) | O(log n) |
-| Tổng đoạn | O(1) | O(log n) | O(log n) |
-| Min/max đoạn | Không hỗ trợ trực tiếp | Không hỗ trợ tổng quát với point update | Hỗ trợ tự nhiên |
-| Bộ nhớ | O(n) | O(n) | Thường O(n), hệ số lớn hơn |
-| Độ phức tạp cài đặt | Thấp | Vừa | Cao hơn |
+| Build | O(n) | O(n) | O(n) |
+| Point update | O(n) | O(log n) | O(log n) |
+| Prefix sum | O(1) | O(log n) | O(log n) |
+| Range sum | O(1) | O(log n) | O(log n) |
+| Range min/max | Not directly supported | Not generally supported with point updates | Naturally supported |
+| Memory | O(n) | O(n) | Usually O(n), larger constant |
+| Implementation complexity | Low | Moderate | Higher |
 
-Chọn prefix array khi dữ liệu không thay đổi và cần truy vấn tổng thật nhanh. Chọn Fenwick khi thao tác chính là cập nhật điểm và tổng tiền tố/đoạn. Chọn segment tree khi cần nhiều loại phép gộp, min/max, hoặc cập nhật đoạn phức tạp.
+Choose a prefix array when data does not change and very fast sum queries are needed. Choose a Fenwick tree when the primary operations are point updates and prefix/range sums. Choose a segment tree when diverse combine operations, min/max, or complex range updates are needed.
 
-## 19. Giới hạn và các mở rộng của Fenwick
+## 19. Limitations and Extensions of Fenwick Trees
 
-Fenwick cơ bản rất hiệu quả cho phép cộng:
+A basic Fenwick tree is very efficient for addition:
 
-- Cập nhật một điểm bằng delta.
-- Truy vấn tổng tiền tố.
-- Suy ra tổng đoạn bằng hiệu hai prefix.
+- Point update via delta.
+- Prefix sum queries.
+- Deriving range sums via the difference of two prefixes.
 
-Nhưng nó không phải lựa chọn tự nhiên cho mọi phép toán:
+However, it is not the natural choice for every operation:
 
-- **Min/max đoạn:** không thể dùng phép trừ hai prefix để suy ra min/max đoạn như với tổng.
-- **Cập nhật cả đoạn:** nếu cập nhật nhiều phần tử cùng lúc, BIT cơ bản có thể phải chạm nhiều chỉ số; có biến thể dùng mảng hiệu và hai BIT để hỗ trợ range add/range sum.
-- **Tìm phần tử theo thứ tự:** có thể dùng binary lifting trên BIT tần suất, nhưng cần tần suất không âm và prefix không giảm.
-- **Giá trị chỉ số chưa biết trước:** cần nén tọa độ hoặc cấu trúc động khác.
+- **Range min/max:** you cannot subtract two prefixes to obtain range min/max as with sum.
+- **Whole-range updates:** updating many elements at once in a basic BIT would touch many indices; a variant using a difference array and two BITs supports range add/range sum.
+- **Order-statistic selection:** binary lifting can be used on a frequency BIT, but frequencies must be non-negative and prefixes non-decreasing.
+- **Unknown future indices:** requires coordinate compression or a different dynamic structure.
 
-### Mở rộng hai BIT cho range add/range sum
+### Two-BIT Extension for Range Add / Range Sum
 
-Với mảng hiệu D, cộng x vào đoạn [l,r) tương đương:
+With a difference array D, adding x to range [l,r) corresponds to:
 
 - D[l] += x
-- D[r] -= x (nếu r < n)
+- D[r] -= x (if r < n)
 
-Để truy vấn tổng tiền tố của mảng gốc sau các cập nhật đoạn, có thể duy trì hai Fenwick. Gọi D[i] là mảng hiệu theo chỉ số 1-based: BIT thứ nhất lưu D[i], còn BIT thứ hai lưu (i − 1)·D[i]. Nếu query(B, x) là tổng x phần tử đầu tiên trong BIT B, công thức tổng x phần tử đầu của mảng gốc là:
+To query the prefix sum of the original array after range updates, two Fenwick trees can be maintained. Let D[i] be the 1-based difference array: the first BIT stores D[i], and the second BIT stores (i − 1)·D[i]. If query(B, x) is the sum of the first x elements in BIT B, the prefix sum of the first x elements of the original array is:
 
 \[
 prefix(x)=x\cdot sum(B_1,x)-sum(B_2,x).
 \]
 
-Đây là một mở rộng riêng; không nên nhầm nó với BIT một cây trong bài này, vốn chỉ hỗ trợ cập nhật điểm và truy vấn tổng tiền tố.
+This is a dedicated extension; do not confuse it with the single-tree BIT in this lesson, which only supports point updates and prefix sum queries.
 
-## 20. Quy trình sử dụng và câu hỏi tự kiểm tra
+## 20. Usage Checklist and Self-Check Questions
 
-Khi dùng Fenwick Tree:
+When using a Fenwick Tree:
 
-1. **Xác định phép gộp:** bài toán cần tổng cộng delta và có phép trừ để lấy hiệu hai prefix.
-2. **Chốt quy ước chỉ số:** API 0-based; BIT nội bộ 1-based; prefix_sum(end) tính [0,end).
-3. **Khởi tạo:** dùng xây dựng O(n) nếu đã có toàn bộ mảng.
-4. **Cập nhật điểm:** dùng add(index, delta); nếu gán giá trị, tính delta từ giá trị cũ.
-5. **Truy vấn tiền tố:** bắt đầu i = end, cộng bit[i], rồi lùi bằng i -= lowbit(i).
-6. **Truy vấn đoạn:** lấy prefix_sum(right) − prefix_sum(left).
-7. **Kiểm tra biên:** end = 0, end = n, đoạn rỗng, chỉ số âm và chỉ số vượt n.
-8. **Chọn cấu trúc phù hợp:** dùng segment tree nếu cần min/max hoặc cập nhật đoạn tổng quát.
+1. **Identify the combine operation:** does the problem need delta-addition sums with subtraction to take prefix differences?
+2. **Lock down index conventions:** 0-based API; 1-based internal BIT; prefix_sum(end) computes [0,end).
+3. **Initialization:** use the O(n) build if the full array is already available.
+4. **Point updates:** use add(index, delta); when assigning a value, compute delta from the old value.
+5. **Prefix queries:** start at i = end, add bit[i], then step back via i -= lowbit(i).
+6. **Range queries:** compute prefix_sum(right) − prefix_sum(left).
+7. **Boundary testing:** end = 0, end = n, empty ranges, negative indices, and indices beyond n.
+8. **Choose the right structure:** use a segment tree if min/max or general range updates are needed.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Vì sao prefix array tĩnh có truy vấn O(1) nhưng cập nhật điểm O(n)?
-2. lowbit(i) tính bằng biểu thức bit nào?
-3. Ô bit[i] lưu tổng trên đoạn nào?
-4. Vì sao API bên ngoài có thể 0-based nhưng Fenwick nội bộ thường 1-based?
-5. Truy vấn prefix_sum(end) bắt đầu từ i nào?
-6. Vì sao sau khi cộng bit[i], truy vấn chuyển tới i − lowbit(i)?
-7. Cập nhật điểm đi qua các chỉ số nào và vì sao chỉ những ô đó cần thay đổi?
-8. Vì sao phải dùng delta = new_value − old_value cho thao tác set?
-9. range_sum(left,right) được suy ra từ hai prefix nào?
-10. Bất biến của mỗi ô BIT giúp chứng minh truy vấn tiền tố đúng ra sao?
-11. Vì sao cả cập nhật và truy vấn chỉ cần O(log n) bước?
-12. Fenwick có tính tổng đúng khi mảng chứa số âm không?
-13. Vì sao tìm phần tử theo tần suất bằng binary lifting cần tần suất không âm?
-14. Khi nào nên nén tọa độ trước khi dùng Fenwick?
-15. Khi nào segment tree phù hợp hơn Fenwick?
+1. Why does a static prefix array have O(1) queries but O(n) point updates?
+2. Which bitwise expression computes lowbit(i)?
+3. Over which range does cell bit[i] store the sum?
+4. Why can the external API be 0-based while a Fenwick tree is usually 1-based internally?
+5. Which index i does prefix_sum(end) start from?
+6. Why does a query move to i − lowbit(i) after adding bit[i]?
+7. Which indices does a point update visit and why do only those cells need changing?
+8. Why must set use delta = new_value − old_value?
+9. From which two prefixes is range_sum(left,right) derived?
+10. How does each BIT cell's invariant prove prefix queries are correct?
+11. Why do both updates and queries take only O(log n) steps?
+12. Does a Fenwick tree compute sums correctly when an array contains negative numbers?
+13. Why does finding the k-th element by frequency via binary lifting require non-negative frequencies?
+14. When should you apply coordinate compression before using a Fenwick tree?
+15. When is a segment tree more suitable than a Fenwick tree?
 
-**Ghi nhớ:** Fenwick Tree dùng mảng BIT 1-based, trong đó **bit[i] lưu tổng của khối dài lowbit(i) kết thúc tại i**. Truy vấn tiền tố cộng các khối bằng cách đi i -= lowbit(i); cập nhật điểm sửa các khối chứa phần tử bằng cách đi i += lowbit(i). Với API nửa mở, prefix_sum(end) tính [0,end) và range_sum(l,r) = prefix_sum(r) − prefix_sum(l). Xây dựng tuyến tính O(n), cập nhật điểm và truy vấn tiền tố/đoạn O(log n), bộ nhớ O(n).
+**Takeaway:** A Fenwick Tree uses a 1-based BIT array in which **bit[i] stores the sum of a block of length lowbit(i) ending at i**. Prefix queries sum blocks by stepping i -= lowbit(i); point updates modify blocks containing the element by stepping i += lowbit(i). With a half-open API, prefix_sum(end) computes [0,end) and range_sum(l,r) = prefix_sum(r) − prefix_sum(l). Linear build is O(n), point updates and prefix/range queries are O(log n), and memory is O(n).

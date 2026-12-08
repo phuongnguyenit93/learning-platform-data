@@ -1,128 +1,128 @@
-# Unexpected method rejection — Từ chối HTTP method ngoài hợp đồng
+# Unexpected method rejection — Rejecting out-of-contract HTTP methods
 
-## 1. Sai method không được trở thành một đường đi khác vào nghiệp vụ
+## 1. Wrong methods must not become an alternate path into business logic
 
-Giả sử ứng dụng công bố action phê duyệt bằng:
+Suppose an application exposes an approval action using:
 
 ```text
 POST /payment-requests/{id}/approvals
 ```
 
-Người gọi không được dùng `GET`, `PUT`, `PATCH` hoặc `DELETE` trên cùng đường dẫn để làm ứng dụng gọi một nhánh phê duyệt ít kiểm tra hơn. Một request sai method cũng không được tạo approval, giữ chỗ tiền hoặc phát command trước khi server trả lỗi.
+Callers must not be able to use `GET`, `PUT`, `PATCH`, or `DELETE` on the same path to make the application invoke a less-checked approval branch. A wrong-method request must also not create an approval, hold funds, or emit a command before the server returns an error.
 
-**Unexpected method rejection** là việc xác định method hợp lệ cho từng resource hoặc action và chặn những method ngoài hợp đồng tại đường nhận request, trước khi chúng tạo hiệu ứng nghiệp vụ bị cấm.
+**Unexpected method rejection** is defining valid methods for each resource or action and blocking out-of-contract methods on the request ingestion path before they produce forbidden business effects.
 
-Rủi ro xuất hiện khi:
+Risk emerges when:
 
-- Handler chỉ khai báo đường dẫn mà không giới hạn method.
-- Security kiểm tra một method nhưng router xử lý một method khác.
-- Một endpoint đọc gọi chung hàm vừa đọc vừa thay đổi trạng thái.
-- Middleware cho đổi method sau khi đã ra quyết định bảo mật.
-- Gateway chặn đúng nhưng origin hoặc endpoint cũ vẫn nhận method khác.
-- Test chỉ thấy response lỗi mà không kiểm tra dữ liệu và command đã phát sinh.
+- Handlers declare only a path without restricting the method.
+- Security checks one method while the router processes another.
+- A read endpoint calls a shared function that both reads and mutates state.
+- Middleware allows changing the method after security decisions have been made.
+- The gateway blocks properly, yet the origin or legacy endpoints still accept other methods.
+- Tests check only for an error response without inspecting data and commands generated.
 
-Việc chặn method là một lớp bảo vệ hợp đồng HTTP. Nó bổ sung cho quyền theo đối tượng, state machine, transaction và idempotency; không thay thế các lớp đó.
+Method rejection is an HTTP-contract protection layer. It complements object-level permissions, state machines, transactions, and idempotency; it does not replace those layers.
 
-## 2. Phân biệt method ngoài hợp đồng với những lỗi khác
+## 2. Distinguishing out-of-contract methods from other errors
 
-Với method đã được server triển khai nhưng resource không chấp nhận, phản hồi phù hợp là `405 Method Not Allowed`, kèm `Allow`. Method chưa được hiểu hoặc chưa được triển khai thuộc trường hợp `501 Not Implemented`. Token method phân biệt hoa và thường. [RFC 9110, mục 9.1 và 15.5.6](https://www.rfc-editor.org/rfc/rfc9110.html#section-9.1)
+For a method implemented by the server yet not accepted by the resource, the appropriate response is `405 Method Not Allowed`, accompanied by `Allow`. Unrecognized or unimplemented methods fall under `501 Not Implemented`. Method tokens are case-sensitive. [RFC 9110, Sections 9.1 and 15.5.6](https://www.rfc-editor.org/rfc/rfc9110.html#section-9.1)
 
-Không gom mọi trường hợp sau thành cùng một lỗi:
+Do not lump all of the following cases into the same error:
 
-| Tình huống trong ví dụ | Nhận định |
+| Example scenario | Assessment |
 | --- | --- |
-| `PUT` vào action chỉ nhận `POST` | Method ngoài hợp đồng resource |
-| `POST` đúng route nhưng caller không có quyền | Lỗi phân quyền |
-| `POST` đúng route nhưng hồ sơ đã thanh toán | Xung đột điều kiện nghiệp vụ hoặc trạng thái |
-| `POST` đúng route nhưng sai kiểu nội dung | Lỗi hợp đồng media type |
-| Method token hoặc request bị lỗi cú pháp ở tầng HTTP | Lỗi cú pháp hoặc giao thức, không tự là trường hợp resource từ chối method |
-| Route không tồn tại trong phạm vi công bố | Không cùng tình huống với một route có thật nhưng sai method |
+| `PUT` to an action accepting only `POST` | Out-of-contract method for the resource |
+| `POST` on right route, caller lacks permission | Authorization error |
+| `POST` on right route, record already paid | Business condition or state conflict |
+| `POST` on right route, wrong content type | Media type contract error |
+| Method token or request has HTTP-layer syntax error | Syntax or protocol error, not a resource method-rejection case by itself |
+| Route does not exist in published scope | Not the same situation as an existing route with the wrong method |
 
-Thứ tự các lớp có thể làm request bị từ chối sớm hơn, chẳng hạn chưa xác thực hoặc vi phạm chính sách biên mạng. Cần mô tả đúng hành vi của đường vào, không ép mọi request bất kỳ đều phải đi đến router để nhận `405`.
+Layer ordering may cause a request to be rejected earlier, such as unauthenticated requests or network-edge policy violations. Describe the actual ingress path behavior rather than forcing every arbitrary request to reach the router for a `405`.
 
-### 2.1. Không dùng method error để che lỗi state machine
+### 2.1. Do not use method errors to mask state machine errors
 
-Nếu `POST` là method đúng của action phê duyệt, hồ sơ không còn được duyệt không làm `POST` trở thành một method lạ. Hãy trả lỗi trạng thái hoặc điều kiện theo hợp đồng nghiệp vụ đã chọn.
+If `POST` is the right method for the approval action, a record no longer being approvable does not turn `POST` into an unexpected method. Return a state or condition error per the chosen business contract.
 
-Ngược lại, biết caller có role approver không có nghĩa server nên chấp nhận mọi method trên action đó.
+Conversely, knowing the caller holds the approver role does not mean the server should accept any method on that action.
 
-## 3. Lập hợp đồng method theo từng resource
+## 3. Building a method contract per resource
 
-Một ma trận minh họa:
+An illustrative matrix:
 
-| Resource hoặc action | Method được thiết kế | Điều có thể xảy ra |
+| Resource or action | Designed methods | What can happen |
 | --- | --- | --- |
-| `/payment-requests/{id}` | `GET`, `HEAD` theo chính sách đọc | Đọc thông tin trong phạm vi được cấp |
-| `/payment-requests/{id}/draft-inputs` | `PUT` | Thay phần input draft được phép |
-| `/payment-requests/{id}/submissions` | `POST` | Nhận ý định gửi duyệt |
-| `/payment-requests/{id}/approvals` | `POST` trong ví dụ này | Nhận quyết định phê duyệt |
-| `/payment-requests/{id}/cancellations` | `POST` | Nhận yêu cầu hủy theo trạng thái |
-| `OPTIONS` trên những route có hỗ trợ | Do cấu hình hạ tầng hoặc ứng dụng xác định | Trả metadata thích hợp, không thực hiện action phê duyệt |
+| `/payment-requests/{id}` | `GET`, `HEAD` per read policy | Read information within granted scope |
+| `/payment-requests/{id}/draft-inputs` | `PUT` | Replace permitted draft input portion |
+| `/payment-requests/{id}/submissions` | `POST` | Accept submission-for-review intent |
+| `/payment-requests/{id}/approvals` | `POST` in this example | Accept approval decision |
+| `/payment-requests/{id}/cancellations` | `POST` | Accept cancellation request per state |
+| `OPTIONS` on supported routes | Determined by infra or application config | Return appropriate metadata; do not execute approval action |
 
-Nếu sản phẩm còn thiết kế `GET /payment-requests/{id}/approvals` để đọc danh sách quyết định, `GET` đó là hợp lệ nhưng phải chỉ làm action đọc. Không được mặc định mọi `GET` trên đường dẫn có chữ “approvals” đều phải bị chặn.
+If the product also designs `GET /payment-requests/{id}/approvals` to list decisions, that `GET` is valid but must perform only a read action. Do not assume every `GET` on a path containing "approvals" must be blocked.
 
-Điểm quan trọng là không có một method ngoài hợp đồng được tự chuyển thành action ghi. OWASP cũng khuyến nghị dùng danh sách method được phép và kiểm tra quyền caller trên action cùng bản ghi cụ thể. [OWASP REST Security Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/REST_Security_Cheat_Sheet.html#restrict-http-methods)
+The key point is that no out-of-contract method gets automatically converted into a write action. OWASP also recommends using a list of allowed methods and verifying caller permissions on the specific action and record. [OWASP REST Security Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/REST_Security_Cheat_Sheet.html#restrict-http-methods)
 
-### 3.1. Đừng dùng một allowlist chung thay hợp đồng từng route
+### 3.1. Do not use one shared allowlist instead of per-route contracts
 
-Cho phép `GET`, `POST`, `PUT`, `PATCH`, `DELETE` ở gateway chỉ nói đây là những method có thể dùng trong API. Nó không có nghĩa cả năm method được phép trên mọi resource.
+Allowing `GET`, `POST`, `PUT`, `PATCH`, `DELETE` at the gateway only states these are methods usable in the API. It does not mean all five methods are allowed on every resource.
 
-Cần phân biệt giới hạn tổng quát ở biên với mapping cụ thể của ứng dụng. Một API đọc và một action chuyển tiền không có cùng tập method chỉ vì cùng host.
+Distinguish general edge boundaries from specific application mappings. A read API and a money-transfer action do not share the same method set just because they share a host.
 
-### 3.2. `Allow` không phải một quyền nghiệp vụ
+### 3.2. `Allow` is not a business permission
 
-`Allow` mô tả method của resource; nó không thay quyết định quyền cho mọi caller. Không tạo header này từ dữ liệu client hoặc từ danh sách method của toàn bộ ứng dụng. [RFC 9110, mục 10.2.1](https://www.rfc-editor.org/rfc/rfc9110.html#section-10.2.1)
+`Allow` describes the resource's methods; it does not replace permission decisions for all callers. Do not generate this header from client data or from the entire application's method list. [RFC 9110, Section 10.2.1](https://www.rfc-editor.org/rfc/rfc9110.html#section-10.2.1)
 
-## 4. Method, quyền và điều kiện nghiệp vụ là ba hàng rào khác nhau
+## 4. Methods, permissions, and business conditions are three distinct barriers
 
 ```text
-Đúng resource và method
-  → danh tính hợp lệ
-  → đúng tenant và có quyền trên đối tượng
-  → đủ điều kiện trạng thái, nội dung và bằng chứng
-  → nhận thay đổi nguyên tử và chống trùng
+Right resource and method
+  → valid identity
+  → right tenant and object permission
+  → valid state, content, and evidence conditions
+  → atomic change acceptance and deduplication
 ```
 
-Sơ đồ thể hiện các điều kiện phải có, không áp đặt một thứ tự middleware duy nhất cho mọi hệ thống. Ví dụ xác thực có thể diễn ra trước bước router công bố chi tiết route.
+The diagram shows required conditions, without imposing a single middleware order on every system. For instance, authentication may occur before the router publishes detailed route information.
 
-Các lỗi cần tránh:
+Mistakes to avoid:
 
-- Chỉ bảo vệ `POST` bằng permission rồi để method khác gọi cùng handler mà không có rule tương ứng.
-- Cho rằng mọi request không phải `GET` đều là cùng một loại ghi với cùng quyền.
-- Cho rằng đúng method tự chứng minh có quyền phê duyệt.
-- Cho rằng một endpoint “nội bộ” được bỏ kiểm tra đối tượng vì gateway đã chặn method lạ.
+- Protecting only `POST` with permissions while letting other methods call the same handler without matching rules.
+- Assuming every non-`GET` request is the same kind of write with the same permissions.
+- Assuming the right method by itself proves approval authority.
+- Assuming an "internal" endpoint can skip object checks because the gateway blocks strange methods.
 
-Với action phê duyệt, service vẫn cần biết actor chuẩn hóa, tenant, hồ sơ, expected version, vòng duyệt và nội dung thực sự được quyết định. Client không được đổi actor hoặc state bằng payload chỉ vì đã dùng `POST`.
+For the approval action, the service still needs the normalized actor, tenant, record, expected version, approval round, and the content actually decided upon. The client must not alter actor or state via payload simply because it used `POST`.
 
-## 5. Không để đường đọc trở thành lệnh ghi
+## 5. Do not let read paths become write commands
 
-Trong thiết kế của bài, `GET` và `HEAD` không được dùng để yêu cầu phê duyệt, hủy, nhận thanh toán hoặc tiêu thụ một quyền dùng một lần. `HEAD` không trả content; response rỗng không chứng minh backend không có hiệu ứng. [RFC 9110, mục 9.2.1 và 9.3.2](https://www.rfc-editor.org/rfc/rfc9110.html#section-9.2.1)
+In this lesson's design, `GET` and `HEAD` must not be used to request approvals, cancellations, payment receipts, or consumption of a one-time entitlement. `HEAD` returns no content; an empty response does not prove the backend produced no effect. [RFC 9110, Sections 9.2.1 and 9.3.2](https://www.rfc-editor.org/rfc/rfc9110.html#section-9.2.1)
 
-Một đường nguy hiểm:
+A dangerous path:
 
 ```text
 GET /payment-requests/123?approve=true
 ```
 
-Nếu nó làm phê duyệt, một link preview, bộ quét hoặc thành phần xử lý đường đọc có thể kích hoạt nghiệp vụ ngoài ý định. Đổi tên query thành `action=approve` không thay bản chất.
+If it approves, a link preview, scanner, or read-path processor can trigger unintended business logic. Renaming the query to `action=approve` does not change its nature.
 
-### 5.1. Hiệu ứng vận hành khác với thay đổi nghiệp vụ được yêu cầu
+### 5.1. Operational effects differ from requested business changes
 
-Access log, metric hoặc cache có thể thay đổi khi đọc. Assertion không nhất thiết cấm mọi byte dữ liệu được ghi trong hệ thống.
+Access logs, metrics, or caches may change during reads. Assertions do not necessarily forbid every byte written in the system.
 
-Điều phải cấm là những hiệu ứng nghiệp vụ mà caller không được phép yêu cầu qua đường đó: tạo approval, gửi lệnh chi, cộng trả số dư, đóng hồ sơ hoặc phát command hủy.
+What must be forbidden are business effects the caller is not permitted to request through that path: creating approvals, sending disbursement commands, crediting balances, closing records, or issuing cancel commands.
 
-### 5.2. HEAD cần được kiểm tra thực tế
+### 5.2. HEAD must be tested in practice
 
-Trong Spring MVC, mapping đọc có thể hỗ trợ `HEAD` qua handler `GET`; framework cũng có xử lý `OPTIONS` theo metadata mapping. Vì vậy cần kiểm tra tác động của handler chứ không chỉ body response. [Spring MVC: HTTP HEAD, OPTIONS](https://docs.spring.io/spring-framework/reference/web/webmvc/mvc-controller/ann-requestmapping.html)
+In Spring MVC, read mappings can support `HEAD` via the `GET` handler; the framework also handles `OPTIONS` from mapping metadata. Therefore, handler effects must be inspected, not just the response body. [Spring MVC: HTTP HEAD, OPTIONS](https://docs.spring.io/spring-framework/reference/web/webmvc/mvc-controller/ann-requestmapping.html)
 
-Nếu một handler đọc đã gọi hàm phê duyệt, việc bỏ body cho HEAD không làm lời gọi nghiệp vụ biến mất. Ngược lại, với route chỉ nhận POST trong ví dụ, HEAD không được đi vào action phê duyệt.
+If a read handler already calls an approval function, stripping the body for HEAD does not make the business call disappear. Conversely, on a route accepting only POST in the example, HEAD must not enter the approval action.
 
-## 6. OPTIONS và CORS không phải lối đi vào action
+## 6. OPTIONS and CORS are not an entry point into actions
 
-Preflight CORS có thể dùng `OPTIONS` với metadata về method dự định gửi. Đây là kiểm tra của cơ chế trình duyệt, không phải quyết định quyền phê duyệt trên payment request. [MDN: CORS](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/CORS)
+CORS preflight can use `OPTIONS` with metadata about the intended method to send. This is a browser-mechanism check, not an approval permission decision on a payment request. [MDN: CORS](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/CORS)
 
-Ví dụ:
+Example:
 
 ```http
 OPTIONS /payment-requests/123/approvals
@@ -131,107 +131,107 @@ Access-Control-Request-Method: POST
 Access-Control-Request-Headers: content-type,idempotency-key
 ```
 
-Header `Access-Control-Request-Method: POST` không được dùng để dispatch request hiện tại như một POST phê duyệt. Nó vẫn là yêu cầu OPTIONS cần được đường CORS hoặc metadata xử lý đúng.
+The `Access-Control-Request-Method: POST` header must not be used to dispatch the current request as an approval POST. It remains an OPTIONS request to be handled properly by the CORS or metadata path.
 
-### 6.1. Danh sách CORS không thay mapping server
+### 6.1. CORS lists do not replace server mappings
 
-Một client ngoài trình duyệt không bị cơ chế trình duyệt ngăn gửi request trực tiếp. Vì vậy giới hạn method chỉ trong cấu hình CORS không thay thế việc route từ chối method ngoài hợp đồng và kiểm tra quyền thực sự.
+Non-browser clients are not prevented by browser mechanisms from sending requests directly. Therefore, restricting methods solely in CORS configuration does not replace routes rejecting out-of-contract methods and checking real permissions.
 
-Tương tự, preflight được chấp nhận không có nghĩa actual request được bỏ authentication, tenant check hoặc điều kiện nghiệp vụ.
+Similarly, an accepted preflight does not mean the actual request can skip authentication, tenant checks, or business conditions.
 
-### 6.2. Không chặn OPTIONS một cách tùy tiện để làm test xanh
+### 6.2. Do not block OPTIONS arbitrarily just to make tests green
 
-Nếu frontend có hợp đồng CORS hợp lệ, từ chối mọi OPTIONS có thể làm hỏng luồng sử dụng mà không tăng bảo vệ nghiệp vụ. Hãy thiết kế rõ OPTIONS nào được hỗ trợ, nó trả gì và chứng minh nó không gọi service ghi.
+If the frontend has a valid CORS contract, rejecting all OPTIONS requests can break usage flows without increasing business protection. Explicitly design which OPTIONS are supported, what they return, and prove they do not call write services.
 
-Không mở một handler mọi method chỉ để OPTIONS không báo lỗi. Cơ chế metadata phải tách khỏi action thay đổi trạng thái.
+Do not open an all-methods handler just so OPTIONS won't error. Metadata mechanisms must be separate from state-changing actions.
 
-## 7. Method override và việc thống nhất method có hiệu lực
+## 7. Method override and unifying the effective method
 
-Một số stack có thể hỗ trợ header override, tham số form như `_method` hoặc middleware tương tự. Đây là hành vi triển khai phải được khai báo rõ, không phải một quyền ngầm cho caller đổi ý nghĩa request tùy nơi.
+Some stacks may support override headers, form parameters like `_method`, or similar middleware. This is an implementation behavior that must be explicitly declared, not an implicit right for callers to alter request semantics anywhere.
 
-Một cuộc đua về cách hiểu, không cần concurrency:
+A race of interpretations, without needing concurrency:
 
 ```text
-Gateway kiểm tra method A.
-Security chọn rule theo A.
-Middleware đổi thành method B.
-Router gọi handler của B.
+Gateway checks method A.
+Security selects rules by A.
+Middleware switches to method B.
+Router invokes B's handler.
 ```
 
-Nếu quyết định bảo mật phụ thuộc method mà không được kiểm tra lại sau biến đổi, request có thể đi tới một action ngoài phạm vi đã được xét.
+If method-dependent security decisions are not re-checked after the transformation, the request can reach an action outside the evaluated scope.
 
-### 7.1. Khi không cần override
+### 7.1. When override is not needed
 
-Tắt cơ chế biến đổi hoặc từ chối những dấu hiệu override theo hợp đồng. Nếu chọn bỏ qua, cần chứng minh chúng không đổi routing hoặc quyền ở bất kỳ lớp nào.
+Disable transformation mechanisms or reject override indicators per contract. If choosing to ignore them, prove they do not alter routing or permissions in any layer.
 
-Ví dụ một GET kèm `X-HTTP-Method-Override: POST` không được biến thành phê duyệt nếu API không hỗ trợ đường đó.
+For example, a GET carrying `X-HTTP-Method-Override: POST` must not become an approval if the API does not support that path.
 
-### 7.2. Khi phải hỗ trợ một trường hợp tương thích
+### 7.2. When a compatibility case must be supported
 
-Cần xác định:
+Determine:
 
-- Những wire method nào được phép yêu cầu override.
-- Tập method đích nào được hỗ trợ.
-- Nguồn metadata nào được chấp nhận.
-- Thời điểm biến đổi so với mọi quyết định phụ thuộc method.
-- Cách authentication, CSRF, authorization, router và audit cùng hiểu request.
+- Which wire methods are allowed to request an override.
+- Which target method set is supported.
+- Which metadata sources are accepted.
+- When transformation occurs relative to all method-dependent decisions.
+- How authentication, CSRF, authorization, router, and audit interpret the request consistently.
 
-Mỗi biến đổi phải đi tới cùng kiểm tra nghiệp vụ của action đích. Không dùng nó để bỏ quyền hoặc tạo một action song song ít kiểm tra hơn.
+Every transformation must reach the same business checks of the target action. Do not use it to drop permissions or create a parallel, less-checked action.
 
-### 7.3. Test phải theo đúng lựa chọn
+### 7.3. Tests must match the chosen design
 
-Một POST hợp lệ kèm một header override bị hệ thống bỏ qua có thể vẫn được xử lý như POST. Không tự assert mọi request có header đó đều không được tạo hiệu ứng nếu hợp đồng là bỏ qua.
+A valid POST accompanied by an ignored override header may still be processed as POST. Do not automatically assert every request carrying that header must produce no effects if the contract is to ignore it.
 
-Ngược lại, nếu chính sách là từ chối metadata override, phải từ chối trước khi nhận action. Hai lựa chọn có kỳ vọng kiểm thử khác nhau.
+Conversely, if the policy is to reject override metadata, it must reject before accepting the action. The two choices have different test expectations.
 
-## 8. Tính nhất quán từ gateway đến origin
+## 8. Consistency from gateway to origin
 
 ```mermaid
 flowchart LR
-    CLIENT[Caller] --> EDGE[Gateway hoặc reverse proxy]
-    EDGE --> SECURITY[Security và ngữ cảnh request]
-    SECURITY --> ROUTER[Router theo resource và method]
-    ROUTER --> DOMAIN[Service kiểm tra quyền và bất biến]
-    DOMAIN --> TX[Transaction và outbox]
+    CLIENT[Caller] --> EDGE[Gateway or reverse proxy]
+    EDGE --> SECURITY[Security and request context]
+    SECURITY --> ROUTER[Resource and method router]
+    ROUTER --> DOMAIN[Service checking permissions and invariants]
+    DOMAIN --> TX[Transaction and outbox]
 ```
 
-Những câu hỏi cần trả lời:
+Questions to answer:
 
-- Method được giữ nguyên hay được biến đổi có chủ ý giữa các lớp?
-- Gateway và ứng dụng có hiểu cùng path sau rewrite không?
-- Origin có một đường truy cập khác mà không qua lớp chặn dự kiến không?
-- Endpoint phiên bản cũ hoặc alias có cùng hợp đồng an toàn không?
-- Một catch-all hoặc fallback có nhận method mà route chính đã từ chối không?
+- Is the method preserved or intentionally transformed across layers?
+- Do the gateway and application understand the same path after rewrites?
+- Does the origin have another access path bypassing the expected blocking layer?
+- Do older endpoint versions or aliases share the same security contract?
+- Does a catch-all or fallback accept methods that the primary route rejected?
 
-Không tự chuyển một method lạ về GET hoặc POST để “tương thích”. Cũng không chuẩn hóa tùy tiện token khác chữ hoa thường thành một command hợp lệ.
+Do not automatically convert an unfamiliar method to GET or POST for "compatibility." Nor arbitrarily normalize tokens with differing case into a valid command.
 
-### 8.1. Không coi redirect là cách hợp thức hóa method sai
+### 8.1. Do not treat redirects as a way to legitimize wrong methods
 
-Nếu cần chuyển client sang endpoint mới, hành vi redirect và mapping đích phải được kiểm tra trong hợp đồng triển khai. Không dùng một đường chuyển tiếp tự làm action ghi từ request đọc.
+If clients need to be moved to a new endpoint, redirect behavior and target mappings must be checked in the deployment contract. Do not use a forwarding path that turns a read request into a write action.
 
-Endpoint cũ nên bị loại bỏ hoặc giữ đúng các điều kiện cần thiết. Chặn ở URL mới không sửa được một alias cũ vẫn phê duyệt bằng mọi method.
+Old endpoints should be retired or maintain necessary conditions. Blocking at the new URL does not fix a legacy alias that still approves via any method.
 
-### 8.2. Global policy và resource policy khác nhau
+### 8.2. Global policy and resource policy differ
 
-Có thể chặn những năng lực giao thức không cần thiết ở biên. Tuy nhiên, một rule toàn cục không thay thế mapping từng resource và cũng không có nghĩa toàn ứng dụng chỉ được dùng POST.
+Unnecessary protocol capabilities can be blocked at the edge. However, a global rule does not replace per-resource mappings and does not mean the entire application should only use POST.
 
-Các resource đọc, health endpoint và hành động nghiệp vụ phải được thiết kế theo mục đích riêng, trong phạm vi được công bố.
+Read resources, health endpoints, and business actions must be designed for their own purposes within published scope.
 
-## 9. Ví dụ Java: mapping cụ thể cho action phê duyệt
+## 9. Java example: specific mapping for the approval action
 
-Một mapping nguy hiểm nếu không có giới hạn bổ sung tương ứng:
+A dangerous mapping if corresponding supplementary restrictions are absent:
 
 ```java
-// Chỉ minh họa rủi ro: method không được khai báo ở handler này.
+// Illustrating risk only: method is not declared on this handler.
 @RequestMapping("/payment-requests/{id}/approve")
 public ApprovalReceipt approve(@PathVariable UUID id) {
     return approvals.approve(id);
 }
 ```
 
-Trong Spring MVC, mapping không giới hạn HTTP method có thể khớp nhiều method. Dùng annotation theo method hoặc khai báo method tường minh để thể hiện hợp đồng. [Spring MVC: Mapping Requests](https://docs.spring.io/spring-framework/reference/web/webmvc/mvc-controller/ann-requestmapping.html)
+In Spring MVC, a mapping without HTTP method restrictions can match multiple methods. Use method-specific annotations or explicit method declarations to express the contract. [Spring MVC: Mapping Requests](https://docs.spring.io/spring-framework/reference/web/webmvc/mvc-controller/ann-requestmapping.html)
 
-Ví dụ mapping hẹp:
+Narrow mapping example:
 
 ```java
 @RestController
@@ -240,7 +240,7 @@ public class PaymentApprovalController {
     private final PaymentApprovalService approvals;
     private final VerifiedActorFactory actors;
 
-    // Constructor injection được lược bỏ.
+    // Constructor injection omitted.
 
     @PostMapping(
             path = "/{requestId}/approvals",
@@ -263,15 +263,15 @@ public class PaymentApprovalController {
 }
 ```
 
-Các kiểu input, command, principal và service là thành phần cần triển khai. Các trường `final` phải được khởi tạo qua constructor; ví dụ không phải một ứng dụng hoàn chỉnh có thể chạy độc lập.
+The input, command, principal, and service types are components to be implemented. `final` fields must be initialized via constructor; the example is not a standalone runnable application.
 
-Mapping ở class chỉ chia sẻ prefix. Hợp đồng method của action được khai báo ở method handler. Service không được chỉ dựa vào annotation này để bỏ kiểm tra tenant, đối tượng hoặc điều kiện phê duyệt.
+The class-level mapping only shares a prefix. The action's method contract is declared on the handler method. The service must not rely solely on this annotation to skip tenant, object, or approval-condition checks.
 
-DTO cũng không nhận `approvedBy`, `state=APPROVED` hoặc một tenant tùy ý như nguồn thẩm quyền. Actor đến từ ngữ cảnh xác thực được kiểm tra.
+The DTO also must not accept `approvedBy`, `state=APPROVED`, or an arbitrary tenant as a source of authority. The actor comes from the verified authentication context.
 
-## 10. Phản hồi 405 không được làm mất metadata cần thiết
+## 10. 405 responses must not lose necessary metadata
 
-Một response minh họa cho resource được thiết kế hỗ trợ POST và OPTIONS:
+An illustrative response for a resource designed to support POST and OPTIONS:
 
 ```http
 HTTP/1.1 405 Method Not Allowed
@@ -281,15 +281,15 @@ Content-Type: application/json
 
 {
   "code": "METHOD_NOT_ALLOWED",
-  "message": "Phương thức không được hỗ trợ cho tài nguyên này."
+  "message": "Method is not supported for this resource."
 }
 ```
 
-Tập method phải theo resource thật, không sao chép nguyên ví dụ. Framework hoặc hạ tầng có thể xử lý OPTIONS riêng; cần xác minh metadata cuối cùng tương ứng cấu hình đang dùng.
+The method set must follow the actual resource rather than copying the example verbatim. Frameworks or infrastructure may handle OPTIONS separately; verify final metadata matches the configuration in use.
 
-### 10.1. Tùy biến lỗi trong Spring
+### 10.1. Customizing errors in Spring
 
-Spring cung cấp metadata response trong `HttpRequestMethodNotSupportedException`; khi tùy biến body cần giữ các header phù hợp của exception thay vì tự đoán từ danh sách toàn ứng dụng. [Spring API: HttpRequestMethodNotSupportedException](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/web/HttpRequestMethodNotSupportedException.html)
+Spring provides response metadata in `HttpRequestMethodNotSupportedException`; when customizing the body, preserve appropriate headers from the exception rather than guessing from an application-wide list. [Spring API: HttpRequestMethodNotSupportedException](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/web/HttpRequestMethodNotSupportedException.html)
 
 ```java
 @RestControllerAdvice
@@ -310,111 +310,111 @@ public class MethodErrorHandler {
 
         return response.body(new PublicApiError(
                 "METHOD_NOT_ALLOWED",
-                "Phương thức không được hỗ trợ cho tài nguyên này."));
+                "Method is not supported for this resource."));
     }
 }
 ```
 
-`PublicApiError` và import tương ứng cần được định nghĩa. Ví dụ áp dụng cho exception do MVC phân loại; nó không bắt mọi lỗi phát sinh ở gateway hoặc security filter.
+`PublicApiError` and corresponding imports need to be defined. The example applies to exceptions classified by MVC; it does not catch errors originating at the gateway or security filters.
 
-Cần kiểm tra `Allow` thực sự có giá trị phù hợp khi dùng cấu hình framework của dự án. Nếu một đường tự tạo exception thiếu metadata, sửa đường phân loại hoặc nguồn route metadata; không bịa một tập method không đúng.
+Verify that `Allow` actually holds the right values when using the project's framework configuration. If a path raises a custom exception lacking metadata, fix the classification path or route metadata source; do not fabricate an inaccurate method set.
 
-### 10.2. Không lộ nghiệp vụ qua lỗi method
+### 10.2. Do not disclose business details via method errors
 
-Lỗi này không cần đọc rồi trả số tiền, owner, trạng thái duyệt hoặc sự tồn tại của đối tượng tenant khác. Phản hồi và thứ tự kiểm tra phải tuân theo chính sách tiết lộ của hệ thống.
+This error does not need to read and return amounts, owner, approval status, or existence of another tenant's object. Responses and check ordering must obey the system's disclosure policy.
 
-Không catch mọi exception rồi đổi thành 405. Một lỗi quyền, lỗi dữ liệu hoặc lỗi commit có ngữ nghĩa và hướng phục hồi khác.
+Do not catch all exceptions and turn them into 405. Permission errors, data errors, or commit failures carry different semantics and recovery paths.
 
-## 11. Service nghiệp vụ vẫn phải tự bảo vệ
+## 11. Business services still must protect themselves
 
-Method hợp lệ chỉ đưa request tới đúng action. Bên trong action phê duyệt, vẫn cần những điều kiện như:
-
-```text
-actor còn quyền trên đúng hồ sơ và tenant
-AND actor không thuộc nhóm chủ thể xung đột
-AND hồ sơ đang chờ duyệt
-AND expected version và approval round khớp
-AND nội dung, hạn mức và bằng chứng đáp ứng policy
-AND quyết định không bị ghi trùng trái quy tắc
-```
-
-Một consumer queue hoặc công cụ hỗ trợ có thể gọi service mà không đi qua HTTP controller. Nếu service chỉ dựa vào method matcher ở web, những đường này có thể trở thành lối đi tắt.
-
-### 11.1. Chặn trước hiệu ứng, không kiểm tra sau cùng
-
-Thiết kế sai:
+A valid method only routes the request to the right action. Inside the approval action, conditions like these are still needed:
 
 ```text
-gọi service approve
-kiểm tra request method
-nếu không đúng thì trả 405
+actor still holds permission on the exact record and tenant
+AND actor does not belong to conflicting subjects
+AND record is awaiting approval
+AND expected version and approval round match
+AND content, limits, and evidence meet policy
+AND decision is not recorded twice contrary to rules
 ```
 
-Trả response lỗi không tự rollback những transaction đã commit hoặc tác động bên ngoài. Phải chặn trước khi gọi action ghi.
+A queue consumer or support tool may invoke the service without passing through the HTTP controller. If the service relies only on web method matchers, those paths can become shortcuts.
 
-Ngay cả khi code định rollback, không nên đưa một request ngoài hợp đồng vào service tạo hiệu ứng rồi hy vọng mọi tầng sẽ hủy được. Lời gọi ngoài transaction hoặc event phát sớm có thể đã xảy ra.
+### 11.1. Block before effects, not checked last
 
-### 11.2. Audit từ chối khác với command thành công
+Flawed design:
 
-Request sai method có thể tạo access log, metric hoặc audit an ninh theo chính sách. Nó không được tạo một success audit phê duyệt hoặc một command mà worker sẽ thực hiện sau.
+```text
+call approve service
+check request method
+if incorrect then return 405
+```
 
-Các assertion cần phân biệt hai loại dữ liệu đó, thay vì cấm mọi hoạt động ghi log hoặc chỉ nhìn bảng hồ sơ chính.
+Returning an error response does not automatically roll back committed transactions or external side effects. Block before calling write actions.
 
-## 12. Idempotency và request sai method
+Even if code intends to roll back, do not feed an out-of-contract request into an effect-producing service hoping every layer will undo it. Out-of-transaction calls or early emitted events may already have happened.
 
-### 12.1. Không tiêu thụ ý định nghiệp vụ trước khi xác định đúng action
+### 11.2. Denial audits differ from successful commands
 
-Một request sai method không nên tạo command hoặc chiếm một idempotency record được mô tả là action đã được nhận.
+A wrong-method request may generate access logs, metrics, or security audits per policy. It must not create an approval success audit or a command a worker will later execute.
 
-Nếu một cache idempotency dùng key quá rộng và lưu lỗi GET như kết quả của POST phê duyệt, request hợp lệ sau đó có thể bị trả nhầm lỗi hoặc kết quả không đúng ý định.
+Assertions need to distinguish those two types of data instead of banning all logging or inspecting only the main record table.
 
-Cần ràng buộc key với tenant, chủ thể hoặc phạm vi được chọn, resource và action nghiệp vụ theo hợp đồng. Method hoặc alias không được vô tình đổi ý nghĩa của một command đã lưu.
+## 12. Idempotency and wrong-method requests
 
-### 12.2. Method khác không phải cách retry
+### 12.1. Do not consume business intent before identifying the right action
 
-Khi POST timeout, client không được chuyển sang GET hoặc PUT trên action phê duyệt để “thử cách khác”. Nó cần tra cứu hoặc retry cùng ý định theo cơ chế idempotency được hỗ trợ.
+A wrong-method request must not create a command or occupy an idempotency record describing that the action was accepted.
 
-Nếu có nhiều route tương thích cùng biểu diễn một action, ràng buộc nghiệp vụ phải ngăn cùng ý định tạo hai quyết định qua hai alias. Không chỉ thêm method vào cache key rồi coi đã giải quyết mọi hiệu ứng trùng.
+If an idempotency cache uses an overly broad key and stores a GET error as the result of an approval POST, a subsequent valid request may erroneously receive the error or an unintended result.
 
-### 12.3. 405 sau hiệu ứng là một lỗi nghiêm trọng của hợp đồng
+Bind the key to tenant, chosen principal or scope, resource, and business action per contract. Methods or aliases must not inadvertently alter the meaning of a stored command.
 
-Một request có thể bị client coi là chưa được nhận vì lỗi method. Nếu thực tế đã tạo approval, người dùng có thể thao tác lại và gây trạng thái khó giải thích.
+### 12.2. Another method is not a retry strategy
 
-Do đó kiểm thử cần chứng minh cả không có hiệu ứng trái phép và receipt hoặc lỗi phản ánh đúng việc action đã được nhận hay chưa.
+When POST times out, the client must not switch to GET or PUT on the approval action to "try another way." It must query or retry the same intent using the supported idempotency mechanism.
 
-## 13. Ma trận kiểm thử trước khi viết code test
+If multiple compatibility routes express the same action, business constraints must prevent the same intent from creating two decisions across two aliases. Do not merely add the method to the cache key and consider all duplicate effects solved.
 
-Với route phê duyệt chỉ có action POST trong ví dụ:
+### 12.3. 405 after effects is a severe contract failure
 
-| Request | Kỳ vọng cần kiểm tra |
+A request may be treated by the client as unaccepted because of a method error. If an approval was actually created, the user may act again and cause hard-to-explain state.
+
+Therefore, tests must prove both that no unauthorized effects occurred and that receipts or errors accurately reflect whether the action was accepted.
+
+## 13. Testing matrix before writing test code
+
+For the approval route having only the POST action in the example:
+
+| Request | Expectation to verify |
 | --- | --- |
-| POST hợp lệ từ actor đúng quyền | Nhận đúng một quyết định theo policy |
-| GET vào action không có mapping đọc | Không gọi action phê duyệt; lỗi đúng đường phân loại |
-| HEAD vào action không hỗ trợ HEAD | Không có content và không có hiệu ứng phê duyệt |
-| PUT, PATCH, DELETE ngoài hợp đồng | Không có quyết định, transition hoặc command mới |
-| OPTIONS được cấu hình hỗ trợ | Metadata phù hợp, không thực hiện POST được nêu trong header |
-| Method mở rộng chưa được triển khai | Xử lý đúng tầng giao thức và chính sách, không rơi vào fallback ghi |
-| Token method khác chữ hoa thường | Không tự được diễn giải thành action hợp lệ ngoài hợp đồng |
-| Override không được hỗ trợ | Không đổi method hoặc bị từ chối theo chính sách đã chọn |
-| Đúng method nhưng sai tenant hoặc SoD | Hàng rào nghiệp vụ vẫn chặn độc lập |
+| Valid POST from authorized actor | Accepts exactly one decision per policy |
+| GET to action without read mapping | Does not invoke approval action; error follows classification path |
+| HEAD to action not supporting HEAD | No content and no approval effect |
+| Out-of-contract PUT, PATCH, DELETE | No new decision, transition, or command |
+| Configured supported OPTIONS | Appropriate metadata; does not execute the POST named in header |
+| Unimplemented extension method | Handled at proper protocol and policy layer; does not fall back to write |
+| Method token with differing case | Not automatically interpreted as a valid out-of-contract action |
+| Unsupported override | Does not change method or is rejected per chosen policy |
+| Right method but wrong tenant or SoD | Business barriers still block independently |
 
-Không bắt mọi trường hợp ở bảng nhận cùng một status. Riêng nhóm đã đi đến router, có route mục tiêu và bị phân loại method không được phép cần kiểm tra response 405 cùng metadata của nó.
+Do not require every case in the table to receive the same status. Specifically for the group reaching the router, matching a target route, and classified as method not allowed, check the 405 response and its metadata.
 
-### 13.1. Có request đối chứng hợp lệ
+### 13.1. Include a valid positive-control request
 
-Nếu POST nền đã lỗi authentication, CSRF, DTO hoặc version, các request đổi method chưa chứng minh được hàng rào mong muốn.
+If the baseline POST already fails authentication, CSRF, DTO, or version checks, requests varying the method do not prove the desired barrier.
 
-Chuẩn bị actor đúng quyền, hồ sơ đang chờ duyệt, version đúng và payload đúng. Sau đó chỉ đổi method trong nhóm test đang nhắm vào router.
+Prepare an authorized actor, a pending record, matching version, and valid payload. Then vary only the method in the test group targeting the router.
 
-### 13.2. Không dùng lỗi body để thay bằng chứng method
+### 13.2. Do not use body errors as method evidence
 
-Một handler rộng có thể nhận GET nhưng báo thiếu body. Điều đó chưa chứng minh mapping đã giới hạn method.
+A broad handler may accept GET yet report missing body. That does not prove the mapping restricted the method.
 
-Với những method và kênh kiểm thử cho phép gửi nội dung, có thể dùng payload đúng để tránh parser che mất lỗi routing. Với HEAD hoặc các đường có giới hạn giao thức riêng, kiểm tra đúng hợp đồng và tác động thực tế; không dựa riêng vào response rỗng.
+For methods and test channels permitting payloads, send a valid payload to avoid parsers masking routing errors. For HEAD or paths with specific protocol restrictions, verify exact contract and actual effects; do not rely solely on an empty response.
 
-## 14. Ví dụ kiểm thử Java qua HTTP
+## 14. Java HTTP test example
 
-Ví dụ sau giả định trong cấu hình được kiểm tra, caller đã được xác thực và các request tương ứng đi đến MVC để nhận phân loại 405. Nếu một lớp an ninh có chủ ý chặn sớm hơn, cần test riêng mapping và test đầu cuối theo đúng hợp đồng đó; không nới bảo vệ production chỉ để ép status cho test.
+The following example assumes that in the tested configuration, the caller is authenticated and the corresponding requests reach MVC to receive 405 classification. If a security layer intentionally blocks earlier, write separate mapping tests and end-to-end tests matching that contract; do not relax production protections just to force a status for tests.
 
 ```java
 @SpringBootTest
@@ -459,108 +459,108 @@ class UnexpectedApprovalMethodIT {
 }
 ```
 
-Các fixture, probe, helper và import cần được triển khai. Ví dụ giả định cơ chế session có CSRF; điều chỉnh cách xác thực theo hệ thống thực tế nhưng không tắt lớp bảo vệ cần được kiểm tra.
+Fixtures, probes, helpers, and imports need to be implemented. The example assumes a session mechanism with CSRF; adjust authentication according to the real system without disabling security layers under test.
 
-`assertAllowMatchesResourceContract()` phải so tập method theo metadata đã thiết kế, không phụ thuộc thứ tự chuỗi header hoặc một danh sách toàn hệ thống.
+`assertAllowMatchesResourceContract()` must compare the method set against designed metadata, independent of header string ordering or an application-wide list.
 
-`assertNoAcceptedBusinessChange()` nên kiểm tra state, version, approval, reservation hoặc execution command liên quan và outbox thành công. Audit từ chối được phép không bị nhầm với một action đã được nhận.
+`assertNoAcceptedBusinessChange()` should verify state, version, approvals, related reservations or execution commands, and success outbox. Permitted denial audits must not be confused with an accepted action.
 
-### 14.1. Kiểm tra POST hợp lệ riêng
+### 14.1. Test valid POST separately
 
-Một test đối chứng phải chứng minh actor đó tạo được quyết định hợp lệ bằng POST. Kiểm tra cả version, canonical subject và vòng duyệt, không chỉ status thành công.
+A positive-control test must prove that actor creates a valid decision using POST. Check version, canonical subject, and approval round—not just a success status.
 
-Nếu POST cũng không vào được service, test sai method có thể đang xanh nhờ một hàng rào không phải mục tiêu.
+If POST cannot enter the service either, wrong-method tests might pass thanks to an unintended barrier.
 
-### 14.2. Kiểm tra trạng thái sau transaction thật
+### 14.2. Verify state after real transactions
 
-Không dựa vào transaction test bao ngoài toàn request để kết luận rollback đúng. Chuẩn bị fixture đã commit và đọc lại bằng ngữ cảnh phù hợp sau response.
+Do not rely on a test transaction wrapping the entire request to conclude rollback worked. Prepare committed fixtures and re-read under an appropriate context after the response.
 
-Nếu có worker, quan sát command bền vững hoặc thực thi worker bằng cơ chế test có điều khiển. Không dùng một khoảng sleep tùy ý để kết luận không có tác động về sau.
+If a worker exists, observe durable commands or drive the worker via controlled test mechanisms. Do not use an arbitrary sleep to conclude there are no downstream effects.
 
-## 15. Những nhóm test cần bổ sung ngoài controller
+## 15. Additional test groups beyond the controller
 
-### 15.1. Preflight và HEAD
+### 15.1. Preflight and HEAD
 
-Gửi OPTIONS có `Access-Control-Request-Method: POST` rồi chứng minh không có approval. Kiểm tra actual request vẫn phải có quyền và dữ liệu phù hợp sau preflight.
+Send OPTIONS with `Access-Control-Request-Method: POST` and prove no approval occurs. Verify the actual request still requires appropriate permissions and data after preflight.
 
-Gửi HEAD tới resource đọc được hỗ trợ và tới action chỉ nhận POST theo hợp đồng tương ứng. Kiểm tra không có hiệu ứng ghi nghiệp vụ ở cả hai, thay vì coi mọi HEAD đều phải có cùng status.
+Send HEAD to supported read resources and to POST-only actions per respective contracts. Verify no business write effects on either, rather than expecting all HEAD requests to share the same status.
 
-### 15.2. Override và fallback
+### 15.2. Overrides and fallbacks
 
-Kiểm tra những header hoặc form parameter thực sự có thể được stack xử lý. Chứng minh chúng bị từ chối, bị bỏ qua hoặc được biến đổi theo đúng contract đã chọn, với security và router thống nhất method có hiệu lực.
+Test headers or form parameters that the stack could actually process. Prove they are rejected, ignored, or transformed per the chosen contract, with security and router agreeing on the effective method.
 
-Thử route cũ, alias, trailing slash hoặc path qua rewrite nếu chúng tồn tại trong triển khai. Không biến đổi path vô hạn; chọn những đường có thể đi đến cùng action hoặc một fallback đáng quan tâm.
+Try legacy routes, aliases, trailing slashes, or rewritten paths if present in deployment. Do not permute paths endlessly; select paths capable of reaching the same action or a notable fallback.
 
-### 15.3. Đường qua gateway và đường origin
+### 15.3. Gateway path and origin path
 
-MockMvc không chứng minh cấu hình reverse proxy. Cần test ở tầng phù hợp cho rule biên, rewrite, method được chuyển tiếp và khả năng đi vòng tới origin trong mô hình triển khai.
+MockMvc does not prove reverse-proxy configuration. Test at the appropriate layer for edge rules, rewrites, forwarded methods, and potential direct-to-origin bypasses in the deployment model.
 
-Không kết luận chặn method đã hoàn chỉnh chỉ vì gateway trả lỗi trong khi một đường nội bộ được caller khác truy cập vẫn nhận mọi method.
+Do not conclude method rejection is complete simply because the gateway returns an error while an internal path accessible to other callers still accepts all methods.
 
-### 15.4. Method lạ và request không hợp lệ
+### 15.4. Unknown methods and malformed requests
 
-Các request bị container hoặc HTTP server từ chối có thể không tới controller advice. Test status hoặc hành vi theo đúng tầng và bảo đảm không tạo hiệu ứng nghiệp vụ.
+Requests rejected by the container or HTTP server may never reach controller advice. Test status or behavior at the right layer and ensure no business effects occur.
 
-Một lỗi 500, connection bị đóng hoặc lỗi parse không tự là bằng chứng một resource allowlist được cấu hình đúng. Cần phân biệt nguyên nhân và phạm vi kết luận.
+A 500 error, closed connection, or parse failure is not by itself proof that a resource allowlist is configured properly. Distinguish root causes and scope of conclusions.
 
-### 15.5. Tương tác với idempotency
+### 15.5. Interaction with idempotency
 
-Có thể thử một method ngoài hợp đồng với một key chưa dùng, rồi gửi POST hợp lệ với key đó theo contract của action. Request sai không được tạo command thành công hoặc trả một receipt giả cho POST sau.
+One can test an out-of-contract method with an unused key, then send a valid POST with that key per the action's contract. The invalid request must not create a successful command or return a fake receipt to the later POST.
 
-Kiểm tra retry của POST đã commit vẫn trả đúng kết quả cũ theo quyền phù hợp, không để thay method hoặc alias trở thành cách tạo lại quyết định.
+Verify that retries of a committed POST still return the right prior result per appropriate permissions, preventing method changes or aliases from becoming a way to recreate decisions.
 
-## 16. Audit, lỗi phản hồi và dấu hiệu cần điều tra
+## 16. Audits, error responses, and signals to investigate
 
-Log từ chối có thể lưu method nhìn thấy ở từng ranh giới cần thiết, method có hiệu lực nếu có biến đổi hợp lệ, route template, actor khi đã xác định, tenant scope, correlation ID và lớp đã từ chối.
+Denial logs can record the method seen at each necessary boundary, the effective method if a valid transformation occurred, route template, actor once identified, tenant scope, correlation ID, and the rejecting layer.
 
-Không ghi credential hoặc toàn bộ body phê duyệt chỉ để phân tích method. Những header override hoặc path không đáng tin phải được xử lý để không phá cấu trúc log.
+Do not log credentials or entire approval bodies just to analyze methods. Untrusted override headers or paths must be handled so they cannot break log structure.
 
-| Tín hiệu | Điều cần xem xét |
+| Signal | What to examine |
 | --- | --- |
-| Nhiều method khác nhau vào cùng action nhạy cảm | Có thể dò verb hoặc client đang dùng sai hợp đồng |
-| Gateway và origin ghi method khác nhau | Có biến đổi hợp lệ cần giải thích hoặc cấu hình không nhất quán |
-| 405 nhưng có approval hay command cùng correlation | Có thể đã kiểm tra quá muộn hoặc phát event trước khi từ chối |
-| OPTIONS làm tăng version nghiệp vụ | Metadata path có thể đang dùng nhầm handler ghi |
-| HEAD làm phát sinh thanh toán hoặc hủy | Đường đọc có thể chứa side effect nghiệp vụ |
-| POST hợp lệ tăng lỗi sau đổi allowlist | Cần kiểm tra drift hợp đồng hoặc client cũ |
-| Route cũ vẫn nhận GET thực hiện action | Có đường tương thích chưa được bảo vệ |
+| Many different methods hitting the same sensitive action | Possible verb probing or client using an outdated contract |
+| Gateway and origin log different methods | Valid transformation needing explanation or inconsistent configuration |
+| 405 yet approval or command shares correlation | Check may have run too late or event emitted before rejection |
+| OPTIONS increments business version | Metadata path may be mistakenly invoking a write handler |
+| HEAD triggers payment or cancellation | Read path may contain business side effects |
+| Valid POST errors spike after allowlist change | Check for contract drift or legacy clients |
+| Legacy route still accepts GET executing action | Unprotected compatibility path exists |
 
-Không coi mọi method bị từ chối là một cuộc tấn công. Có thể là lỗi client, proxy hoặc tài liệu cũ. Điều cần giữ là không có request ngoài hợp đồng tạo hiệu ứng và đủ bằng chứng để phân biệt nguyên nhân.
+Do not treat every rejected method as an attack. It may be a client bug, proxy issue, or stale documentation. What must be preserved is that no out-of-contract request creates effects and enough evidence exists to distinguish causes.
 
-## 17. Triển khai và những lỗi thiết kế cần tránh
+## 17. Deployment and design mistakes to avoid
 
-Khi siết một API đã tồn tại, cần xác định client nào đang dùng method cũ, cung cấp hợp đồng thay thế và kiểm thử đường chuyển tiếp. Không giữ một fallback mở mọi method chỉ để tránh phản hồi lỗi.
+When tightening an existing API, identify which clients still use old methods, provide replacement contracts, and test migration paths. Do not keep an open all-methods fallback merely to avoid error responses.
 
-Tài liệu, route metadata, security matcher, gateway và test cần diễn đạt cùng một action. Có thể kiểm tra drift bằng cách so tập mapping được công bố với cấu hình thực và các case đã được chấp nhận, nhưng không xem tài liệu là bằng chứng server tự thực thi đúng.
+Documentation, route metadata, security matchers, gateways, and tests must express the same action. Drift can be checked by comparing published mappings against actual configuration and accepted cases, without treating documentation as proof that the server enforces properly.
 
-| Cách làm | Vì sao có vấn đề | Hướng thay thế |
+| Practice | Why it is problematic | Alternative |
 | --- | --- | --- |
-| Mapping chỉ có URL cho action ghi | Có thể nhận những method ngoài dự kiến | Mapping method tường minh |
-| Chặn method sau khi gọi service | Response lỗi không lấy lại hiệu ứng | Từ chối trước action ghi |
-| Chỉ security POST, bỏ method còn lại | Có thể đi vào cùng handler qua nhánh ít kiểm tra | Hợp đồng route và kiểm tra nghiệp vụ đầy đủ |
-| GET có query làm approve hoặc cancel | Đường đọc trở thành lệnh ghi | Action ghi riêng có thẩm quyền |
-| HEAD body rỗng nên coi đã an toàn | Handler vẫn có thể chạy logic nghiệp vụ | Kiểm tra dữ liệu và command sau request |
-| CORS là hàng rào method duy nhất | Không bảo vệ mọi loại client | Router từ chối độc lập |
-| Override chạy sau quyết định phụ thuộc method | Các lớp hiểu khác action thực tế | Biến đổi có kiểm soát và kiểm tra nhất quán |
-| Allow chứa mọi method của ứng dụng | Metadata sai cho resource | Sinh theo hợp đồng resource thực |
-| Catch mọi lỗi thành 405 | Mất nghĩa quyền, trạng thái hoặc kết quả commit | Phân loại lỗi theo nguyên nhân |
-| Test sai method khi POST nền đã lỗi | Kết quả xanh không chứng minh hàng rào cần kiểm tra | Đối chứng hợp lệ và mutation có mục tiêu |
-| Chỉ kiểm tra gateway | Origin hoặc alias có thể vẫn mở | Bao phủ các đường truy cập trong mô hình triển khai |
-| Method đúng thì bỏ service guard | Consumer hoặc caller khác có thể vượt nghiệp vụ | Quyền theo đối tượng và invariant ở service |
+| URL-only mapping for write action | May accept unexpected methods | Explicit method mapping |
+| Block method after calling service | Error response does not undo effects | Reject before write action |
+| Secure only POST, ignore remaining methods | May enter same handler via less-checked branch | Full route contract and business checks |
+| GET with query doing approve or cancel | Read path becomes write command | Dedicated write action with authority |
+| HEAD has empty body so assumed safe | Handler may still run business logic | Inspect data and commands after request |
+| CORS as sole method barrier | Does not protect against all client types | Router rejects independently |
+| Override runs after method-dependent decisions | Layers interpret different actual actions | Controlled transformation and consistent checks |
+| Allow contains every application method | Inaccurate metadata for the resource | Generate per actual resource contract |
+| Catch all errors into 405 | Loses permission, state, or commit semantics | Classify errors by root cause |
+| Test wrong method while baseline POST already fails | Green result fails to prove target barrier | Valid control and targeted mutations |
+| Test only gateway | Origin or aliases may still be open | Cover access paths in deployment model |
+| Skip service guards if method is right | Consumers or other callers can bypass business rules | Object permissions and invariants in service |
 
-## 18. Bài tập thiết kế
+## 18. Design exercise
 
-Thiết kế việc từ chối method ngoài hợp đồng cho một API có các action đọc hồ sơ, sửa draft, gửi duyệt, phê duyệt và yêu cầu hủy. Frontend dùng CORS, một client cũ có nhu cầu tương thích và command được xử lý qua outbox.
+Design out-of-contract method rejection for an API with actions to read records, edit drafts, submit for review, approve, and request cancellation. The frontend uses CORS, a legacy client requires compatibility, and commands are processed via an outbox.
 
-Hãy mô tả:
+Describe:
 
-1. Mỗi resource hỗ trợ method nào, kể cả HEAD hoặc OPTIONS khi có?
-2. Request nào nhận 405, request nào là lỗi quyền hoặc trạng thái, và `Allow` được lấy từ đâu?
-3. Có hỗ trợ method override không? Nếu có, những lớp nào cần thống nhất method có hiệu lực?
-4. Điều gì chứng minh request sai method chưa tạo approval, command hoặc hiệu ứng bên ngoài?
-5. Service còn phải kiểm tra tenant, chủ thể, version và bằng chứng nào dù request đã dùng POST đúng?
-6. Test đối chứng và test biến đổi method được xây thế nào để không bị CSRF, parser hoặc version cũ che mất kết quả?
-7. Gateway, origin, alias và endpoint phiên bản cũ được kiểm tra ở tầng nào?
-8. OPTIONS, HEAD và retry cùng idempotency key có những assertion riêng nào?
+1. Which methods each resource supports, including HEAD or OPTIONS where applicable?
+2. Which requests receive 405, which are permission or state errors, and where `Allow` comes from?
+3. Is method override supported? If so, which layers must agree on the effective method?
+4. What proves a wrong-method request created no approval, command, or external effect?
+5. Which tenant, subject, version, and evidence checks the service still must run despite the request using valid POST?
+6. How positive controls and method-variation tests are built so CSRF, parsers, or stale versions do not mask outcomes?
+7. At which layer gateway, origin, aliases, and legacy versioned endpoints are tested?
+8. What specific assertions apply to OPTIONS, HEAD, and retries with the same idempotency key?
 
-Một thiết kế đạt yêu cầu phải bảo đảm method ngoài hợp đồng không trở thành một đường thay thế vào nghiệp vụ, còn method hợp lệ vẫn đi qua đầy đủ quyền theo đối tượng, state machine và cơ chế nhận hiệu ứng an toàn.
+A satisfactory design must ensure out-of-contract methods do not become an alternate path into business logic, while valid methods still pass through full object permissions, state machines, and safe effect acceptance.

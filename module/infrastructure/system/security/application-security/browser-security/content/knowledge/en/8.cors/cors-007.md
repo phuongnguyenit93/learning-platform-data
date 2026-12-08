@@ -1,10 +1,10 @@
-# CORS Allowed headers: kiểm soát request headers cross-origin
+# CORS Allowed Headers: Controlling Cross-Origin Request Headers
 
-## 1. `Access-Control-Allow-Headers` là gì?
+## 1. What Is `Access-Control-Allow-Headers`?
 
-Khi JavaScript của một trang web gửi request tới một origin khác, trình duyệt áp dụng **Cross-Origin Resource Sharing (CORS)** để quyết định JavaScript có được đọc response hay không. Với một số request, trước khi gửi request thực tế, trình duyệt gửi một request kiểm tra gọi là **preflight** bằng phương thức `OPTIONS`. Máy chủ dùng header **`Access-Control-Allow-Headers`** để khai báo những **request header** nào phía client được phép sử dụng trong request cross-origin đó.
+When a web page's JavaScript sends a request to another origin, the browser applies **Cross-Origin Resource Sharing (CORS)** to decide whether JavaScript is allowed to read the response. For certain requests, before sending the actual request, the browser sends a check request called a **preflight** using the `OPTIONS` method. The server uses the **`Access-Control-Allow-Headers`** header to declare which **request headers** the client is permitted to include in that cross-origin request.
 
-Ví dụ frontend ở `https://app.example.test` cần gọi API ở `https://api.example.test` và gửi header `X-Request-ID`:
+For example, a frontend at `https://app.example.test` needs to call an API at `https://api.example.test` and send an `X-Request-ID` header:
 
 ~~~js
 const response = await fetch("https://api.example.test/v1/orders", {
@@ -15,7 +15,7 @@ const response = await fetch("https://api.example.test/v1/orders", {
 });
 ~~~
 
-`X-Request-ID` không thuộc nhóm CORS-safelisted request headers. Trình duyệt sẽ cần kiểm tra quyền dùng header này qua preflight. API có thể trả:
+`X-Request-ID` does not belong to the CORS-safelisted request headers. The browser needs to verify permission to use this header via preflight. The API can return:
 
 ~~~http
 HTTP/1.1 204 No Content
@@ -25,75 +25,75 @@ Access-Control-Allow-Headers: X-Request-ID
 Vary: Origin
 ~~~
 
-Nếu preflight hợp lệ và các điều kiện CORS khác được đáp ứng, trình duyệt mới tiếp tục gửi request GET thực tế với `X-Request-ID`. Nếu header không được cho phép, JavaScript không được cấp quyền thực hiện request theo quy trình CORS đó và sẽ nhận lỗi CORS.
+If the preflight is valid and the other CORS conditions are satisfied, the browser proceeds to send the actual `GET` request with `X-Request-ID`. If the header is not permitted, JavaScript is not granted permission to make the request under that CORS flow and will receive a CORS error.
 
-Bài học thuộc chương **CORS** của module `SECURITY_APPLICATION_SECURITY_BROWSER_SECURITY`. Nội dung tập trung vào cách phân biệt request headers, response headers và các header CORS; điều kiện preflight; cách cấu hình allowlist; các giới hạn với credentials, wildcard và header do browser kiểm soát; cuối cùng là kiểm chứng hành vi thực tế.
+This lesson belongs to the **CORS** chapter of the `SECURITY_APPLICATION_SECURITY_BROWSER_SECURITY` module. It focuses on distinguishing request headers, response headers, and CORS headers; preflight conditions; configuring allowlists; limitations with credentials, wildcards, and browser-controlled headers; and finally verifying real behavior.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, người học có thể:
+After completing this lesson, learners will be able to:
 
-1. Giải thích vai trò của `Access-Control-Allow-Headers` trong CORS preflight.
-2. Phân biệt header được gửi trong request, header được phép gửi và response header được JavaScript đọc.
-3. Nhận diện CORS-safelisted request headers và trường hợp một header làm phát sinh preflight.
-4. Hiểu vì sao `Content-Type: application/json`, `Authorization` và custom headers thường cần preflight.
-5. Cấu hình header allowlist theo origin, method, credentials và endpoint.
-6. Tránh dùng wildcard hoặc phản chiếu header do client yêu cầu một cách thiếu kiểm soát.
-7. Phân biệt `Access-Control-Allow-Headers` với `Access-Control-Expose-Headers`.
-8. Kiểm tra preflight và request thực tế trong DevTools, Network và log server.
+1. Explain the role of `Access-Control-Allow-Headers` in CORS preflight.
+2. Distinguish headers sent in a request, headers permitted to be sent, and response headers readable by JavaScript.
+3. Identify CORS-safelisted request headers and scenarios where a header triggers preflight.
+4. Understand why `Content-Type: application/json`, `Authorization`, and custom headers typically require preflight.
+5. Configure header allowlists by origin, method, credentials, and endpoint.
+6. Avoid wildcards or reflecting client-requested headers without validation.
+7. Distinguish `Access-Control-Allow-Headers` from `Access-Control-Expose-Headers`.
+8. Inspect preflights and actual requests in DevTools, Network, and server logs.
 
-## 2. Phân biệt ba nhóm header thường bị nhầm
+## 2. Distinguishing Three Commonly Confused Header Groups
 
-Trong CORS, cụm từ “allowed headers” dễ gây nhầm vì có nhiều header cùng chứa từ “header” nhưng chức năng khác nhau.
+In CORS, the phrase "allowed headers" easily causes confusion because multiple headers contain the word "header" yet serve different roles.
 
-| Nhóm | Header hoặc ví dụ | Ai gửi? | Ý nghĩa |
+| Group | Header or Example | Who Sends It? | Meaning |
 | --- | --- | --- | --- |
-| Request headers của ứng dụng | `Content-Type`, `Authorization`, `X-Request-ID` | Client/browser | Metadata hoặc dữ liệu điều khiển request. |
-| CORS preflight request headers | `Origin`, `Access-Control-Request-Method`, `Access-Control-Request-Headers` | Browser | Cho server biết origin, method và tên header dự kiến dùng. |
-| CORS response permission headers | `Access-Control-Allow-Origin`, `Access-Control-Allow-Methods`, `Access-Control-Allow-Headers` | Server | Khai báo phạm vi tương tác cross-origin được phép. |
-| Response headers của API | `X-Request-ID`, `Content-Disposition`, `ETag` | Server | Metadata trả về cho client. |
-| CORS response exposure header | `Access-Control-Expose-Headers` | Server | Khai báo response header nào JavaScript được phép đọc. |
+| Application request headers | `Content-Type`, `Authorization`, `X-Request-ID` | Client/browser | Metadata or request-control data. |
+| CORS preflight request headers | `Origin`, `Access-Control-Request-Method`, `Access-Control-Request-Headers` | Browser | Informs the server of the origin, method, and header names intended to be used. |
+| CORS response permission headers | `Access-Control-Allow-Origin`, `Access-Control-Allow-Methods`, `Access-Control-Allow-Headers` | Server | Declares the permitted scope of cross-origin interaction. |
+| API response headers | `X-Request-ID`, `Content-Disposition`, `ETag` | Server | Metadata returned to the client. |
+| CORS response exposure header | `Access-Control-Expose-Headers` | Server | Declares which response headers JavaScript is allowed to read. |
 
-Điểm quan trọng:
+Key points:
 
-- `Access-Control-Allow-Headers` nói về **request headers** mà browser được phép gửi trong request CORS.
-- `Access-Control-Expose-Headers` nói về **response headers** mà JavaScript được phép đọc.
-- `Access-Control-Request-Headers` là header do browser gửi trong preflight để liệt kê tên các request headers mà request thật muốn dùng.
-- `Access-Control-Allow-Origin` kiểm soát origin được phép đọc response; nó không thay thế allowlist header.
+- `Access-Control-Allow-Headers` specifies the **request headers** the browser is allowed to send in a CORS request.
+- `Access-Control-Expose-Headers` specifies the **response headers** JavaScript is allowed to read.
+- `Access-Control-Request-Headers` is sent by the browser in preflight to list the names of request headers the actual request wants to use.
+- `Access-Control-Allow-Origin` controls which origin may read the response; it does not replace header allowlists.
 
-### 2.1. Sơ đồ luồng preflight
+### 2.1. Preflight Flow Diagram
 
 ~~~mermaid
 sequenceDiagram
     participant JS as JavaScript app.example.test
-    participant Browser as Trình duyệt
+    participant Browser as Browser
     participant API as api.example.test
 
-    JS->>Browser: fetch() có X-Request-ID
+    JS->>Browser: fetch() with X-Request-ID
     Browser->>API: OPTIONS /v1/orders
     Note over Browser,API: Origin, Access-Control-Request-Method, Access-Control-Request-Headers
     API-->>Browser: ACAO, ACAM, ACAH
-    Note over Browser: Kiểm tra origin, method và request headers
+    Note over Browser: Verify origin, method, and request headers
     Browser->>API: GET /v1/orders + X-Request-ID
     API-->>Browser: Response + CORS headers
-    Browser-->>JS: Cho JavaScript đọc response nếu CORS hợp lệ
+    Browser-->>JS: Allow JavaScript to read response if CORS valid
 ~~~
 
-Preflight là bước kiểm tra **chính sách CORS ở trình duyệt**, không phải xác thực người dùng hoặc cấp quyền nghiệp vụ. Request thực tế vẫn phải được server xác thực và phân quyền.
+Preflight is a **browser-side CORS policy check**, not user authentication or business authorization. The actual request must still be authenticated and authorized by the server.
 
-## 3. Khi nào browser gửi preflight?
+## 3. When Does the Browser Send a Preflight?
 
-Một request cross-origin thường không cần preflight nếu đáp ứng đầy đủ điều kiện của một **CORS-safelisted request**. Khi request dùng method, header hoặc giá trị không nằm trong nhóm an toàn đó, browser thường gửi preflight trước.
+A cross-origin request generally does not need a preflight if it satisfies all conditions of a **CORS-safelisted request**. When a request uses a method, header, or value outside that safe group, the browser normally sends a preflight first.
 
-Các trường hợp phổ biến làm phát sinh preflight:
+Common cases that trigger a preflight:
 
-- Dùng method như `PUT`, `PATCH` hoặc `DELETE` (ngoài nhóm method safelisted).
-- Gửi custom request header như `X-Request-ID`, `X-API-Key` hoặc `X-Client-Version`.
-- Gửi `Content-Type: application/json` vì MIME type này không thuộc nhóm safelisted.
-- Gửi `Authorization` hoặc một request header khác không thuộc nhóm safelisted.
-- Dùng giá trị header vượt giới hạn hoặc không thỏa các điều kiện safelist.
+- Using methods like `PUT`, `PATCH`, or `DELETE` (outside the safelisted method group).
+- Sending custom request headers such as `X-Request-ID`, `X-API-Key`, or `X-Client-Version`.
+- Sending `Content-Type: application/json` because this MIME type is not safelisted.
+- Sending `Authorization` or another request header outside the safelisted group.
+- Using a header value that exceeds limits or violates safelist conditions.
 
-Ví dụ:
+Example:
 
 ~~~js
 await fetch("https://api.example.test/v1/orders", {
@@ -106,45 +106,45 @@ await fetch("https://api.example.test/v1/orders", {
 });
 ~~~
 
-Trình duyệt cần kiểm tra server có cho phép method POST và các header `Content-Type`, `X-Client-Version` hay không.
+The browser needs to check whether the server permits the `POST` method and the `Content-Type` and `X-Client-Version` headers.
 
-### 3.1. Request CORS-safelisted headers
+### 3.1. CORS-Safelisted Request Headers
 
-Các tên header cốt lõi thường được xem là safelisted gồm:
+Core header names commonly treated as safelisted include:
 
-| Header | Giới hạn/điều kiện chính |
+| Header | Primary Limits / Conditions |
 | --- | --- |
-| `Accept` | Giá trị phải thỏa quy tắc safelist, bao gồm giới hạn byte và các byte không an toàn. |
-| `Accept-Language` | Giá trị phải thỏa quy tắc safelist. |
-| `Content-Language` | Giá trị phải thỏa quy tắc safelist. |
-| `Content-Type` | MIME type essence phải là một trong các loại được cho phép: `application/x-www-form-urlencoded`, `multipart/form-data` hoặc `text/plain`. |
-| `Range` | Chỉ một single byte range theo điều kiện safelist. |
+| `Accept` | Value must satisfy safelist rules, including byte limits and no CORS-unsafe bytes. |
+| `Accept-Language` | Value must satisfy safelist rules. |
+| `Content-Language` | Value must satisfy safelist rules. |
+| `Content-Type` | MIME type essence must be one of the allowed types: `application/x-www-form-urlencoded`, `multipart/form-data`, or `text/plain`. |
+| `Range` | Only a single byte range satisfying safelist conditions. |
 
-Một số header client-hint có thể có quy tắc safelist riêng tùy đặc tả/trình duyệt. Khi thiết kế API, nên kiểm tra hành vi theo browser mục tiêu và không dựa vào một header hiếm gặp để bỏ qua kiểm tra CORS.
+Certain client-hint headers may have their own safelist rules depending on the specification/browser. When designing an API, test behavior on target browsers and never rely on an obscure header to bypass CORS checks.
 
-Không phải cứ tên header nằm trong bảng là mọi giá trị đều safelisted. Quy tắc còn xét **giá trị**; một số header value chứa byte không an toàn, quá dài hoặc sai cấu trúc sẽ khiến request không còn đơn giản.
+Having a header name in the table does not make every value safelisted. The rules also inspect the **value**; header values containing unsafe bytes, excessive length, or invalid structure can disqualify the request from being simple.
 
-### 3.2. Vì sao JSON thường kích hoạt preflight?
+### 3.2. Why Does JSON Usually Trigger Preflight?
 
-`Content-Type` chỉ được safelist cho một số MIME type. `application/json` không nằm trong ba MIME type safelisted, nên request POST JSON cross-origin thường phải preflight.
+`Content-Type` is only safelisted for a small set of MIME types. `application/json` is not among the three safelisted MIME types, so cross-origin `POST` JSON requests normally require preflight.
 
-Ví dụ:
+For example:
 
 ~~~http
 Content-Type: application/json
 ~~~
 
-Khác với:
+Differs from:
 
 ~~~http
 Content-Type: application/x-www-form-urlencoded
 ~~~
 
-Điều này **không** có nghĩa form encoding tự động an toàn trước CSRF hoặc injection. Safelist chỉ liên quan đến quy tắc gửi request của CORS; backend vẫn phải validate, xác thực, phân quyền và chống CSRF khi phù hợp.
+This does **not** mean form encoding is automatically safe against CSRF or injection. The safelist only governs CORS request-sending rules; the backend must still validate, authenticate, authorize, and defend against CSRF as appropriate.
 
-### 3.3. Tên header được so sánh không phân biệt hoa/thường
+### 3.3. Header Names Are Compared Case-Insensitively
 
-Tên HTTP header không phân biệt chữ hoa/thường:
+HTTP header names are case-insensitive:
 
 ~~~http
 X-Request-ID: req-123
@@ -152,11 +152,11 @@ x-request-id: req-123
 X-REQUEST-ID: req-123
 ~~~
 
-Các dạng này cùng chỉ một tên header. Vì vậy server nên normalize tên header (thường về chữ thường) trước khi so với allowlist. Không dùng so sánh chuỗi phân biệt hoa/thường để tạo khác biệt quyền ngoài ý muốn.
+These forms refer to the same header name. Therefore, the server should normalize header names (typically to lowercase) before comparing against an allowlist. Never use case-sensitive string comparison to create unintended permission differences.
 
-## 4. Preflight request trông như thế nào?
+## 4. What Does a Preflight Request Look Like?
 
-Với request POST JSON có `X-Client-Version`, browser có thể gửi một request preflight dạng:
+For a `POST` JSON request with `X-Client-Version`, the browser can send a preflight request like:
 
 ~~~http
 OPTIONS /v1/orders HTTP/1.1
@@ -166,18 +166,18 @@ Access-Control-Request-Method: POST
 Access-Control-Request-Headers: content-type, x-client-version
 ~~~
 
-Giải thích:
+Explanation:
 
-- `OPTIONS`: method của preflight.
-- `Origin`: origin của trang khởi tạo request.
-- `Access-Control-Request-Method`: method mà request thực tế muốn dùng.
-- `Access-Control-Request-Headers`: danh sách tên các request headers không safelisted mà request thực tế muốn gửi.
+- `OPTIONS`: preflight method.
+- `Origin`: origin of the page initiating the request.
+- `Access-Control-Request-Method`: method the actual request intends to use.
+- `Access-Control-Request-Headers`: list of non-safelisted request header names the actual request wants to send.
 
-Browser liệt kê **tên header**, không gửi giá trị `X-Client-Version` hay nội dung JSON trong preflight. Server cần đánh giá các tên được yêu cầu theo chính sách.
+The browser lists **header names**, without sending the `X-Client-Version` value or the JSON payload in the preflight. The server evaluates the requested names according to policy.
 
-### 4.1. Preflight response cho phép header
+### 4.1. Preflight Response Allowing Headers
 
-Ví dụ API cho phép origin frontend, method POST và hai request headers:
+Example API allowing the frontend origin, `POST` method, and both request headers:
 
 ~~~http
 HTTP/1.1 204 No Content
@@ -187,11 +187,11 @@ Access-Control-Allow-Headers: Content-Type, X-Client-Version
 Vary: Origin
 ~~~
 
-Nếu request thực tế dùng credentials, response CORS còn cần cấu hình credentials phù hợp (xem mục 7). Nếu server trả thiếu một header bắt buộc, browser có thể từ chối request theo CORS.
+If the actual request uses credentials, the CORS response must also configure credentials appropriately (see Section 7). If the server omits a required header, the browser may reject the request under CORS.
 
-### 4.2. Sau preflight mới là request thực tế
+### 4.2. The Actual Request Follows Preflight
 
-Khi preflight thành công, browser gửi request POST thật:
+Once preflight succeeds, the browser sends the actual `POST` request:
 
 ~~~http
 POST /v1/orders HTTP/1.1
@@ -203,44 +203,44 @@ X-Client-Version: 2.4
 {"productId":"P-42"}
 ~~~
 
-Server phải xử lý request thật như một request API thông thường: xác thực user, kiểm tra quyền, validate body, chống CSRF nếu cơ chế phiên yêu cầu và thực hiện nghiệp vụ. Việc preflight thành công **không** chứng minh user được quyền tạo đơn.
+The server must handle the actual request like any normal API request: authenticate the user, verify permissions, validate the body, enforce CSRF defenses if the session mechanism requires them, and execute business logic. A successful preflight **does not** prove the user is authorized to create an order.
 
-### 4.3. Preflight thường không mang credentials
+### 4.3. Preflight Normally Carries No Credentials
 
-Theo CORS protocol, preflight request được gửi mà không mang credentials của request thực tế. Vì vậy server không nên yêu cầu cookie phiên hoặc bearer token của người dùng để trả lời `OPTIONS` preflight. Thay vào đó, server đánh giá origin, method và header names theo chính sách CORS.
+Per the CORS protocol, preflight requests are sent without the actual request's credentials. Therefore, the server should not require a user session cookie or bearer token to answer an `OPTIONS` preflight. Instead, the server evaluates the origin, method, and header names against CORS policy.
 
-Điều này không làm `OPTIONS` trở thành một lỗ hổng cấp quyền: request thực tế vẫn phải được xác thực và phân quyền. Với request thực tế có credentials, CORS response phải đáp ứng quy tắc credentials tương ứng.
+This does not turn `OPTIONS` into an authorization bypass: the actual request still undergoes authentication and authorization. For credentialed actual requests, CORS responses must satisfy credentialed CORS rules.
 
-## 5. `Access-Control-Allow-Headers`: cú pháp và ý nghĩa
+## 5. `Access-Control-Allow-Headers`: Syntax and Meaning
 
-Ví dụ:
-
-~~~http
-Access-Control-Allow-Headers: Content-Type, Authorization, X-Request-ID
-~~~
-
-Đây là danh sách tên request header server cho phép trong request cross-origin được preflight. Giá trị là các header field name, phân tách bằng dấu phẩy.
-
-Một số lưu ý:
-
-- Tên header không phân biệt hoa/thường.
-- Header được liệt kê phải là header name hợp lệ theo quy tắc HTTP.
-- Đây là **quyền theo chính sách CORS của browser**, không phải lệnh cho backend bỏ qua validation.
-- Cho phép một header không bắt buộc mọi request phải gửi header đó.
-- Không liệt kê response header ở đây với kỳ vọng JavaScript sẽ đọc được response header đó.
-- Không thể dùng ACAH để cho JavaScript đặt những header mà browser cấm script tự thiết lập.
-
-Ví dụ server cho phép ba request header:
+Example:
 
 ~~~http
 Access-Control-Allow-Headers: Content-Type, Authorization, X-Request-ID
 ~~~
 
-Frontend có thể dùng chúng nếu các điều kiện CORS khác cũng được đáp ứng. Server vẫn cần kiểm tra nội dung, quyền và mục đích của từng header.
+This is a list of request header names the server allows in preflighted cross-origin requests. The value consists of comma-separated header field names.
 
-### 5.1. Header custom không phải bằng chứng đáng tin cậy
+Notes:
 
-Một số ứng dụng thêm header:
+- Header names are case-insensitive.
+- Listed headers must be valid HTTP header names.
+- This is **permission under browser CORS policy**, not an instruction for the backend to skip validation.
+- Allowing a header does not require every request to send that header.
+- Do not list a response header here expecting JavaScript to be able to read that response header.
+- ACAH cannot grant JavaScript permission to set headers that the browser forbids scripts from setting.
+
+Example where a server permits three request headers:
+
+~~~http
+Access-Control-Allow-Headers: Content-Type, Authorization, X-Request-ID
+~~~
+
+The frontend can use them if other CORS conditions are also met. The server must still validate the content, permissions, and purpose of each header.
+
+### 5.1. Custom Headers Are Not Trustworthy Evidence
+
+Some applications add headers such as:
 
 ~~~http
 X-Internal-Request: true
@@ -248,81 +248,81 @@ X-User-Role: admin
 X-Trusted-Client: yes
 ~~~
 
-Tên header “nội bộ”, “trusted” hoặc “admin” không khiến dữ liệu đó đáng tin. Client có thể tự gửi header qua nhiều công cụ HTTP. Nếu browser được CORS cho phép gửi header đó, nó vẫn chỉ là input của client.
+Header names like "internal," "trusted," or "admin" do not make that data trustworthy. Clients can send arbitrary headers through many HTTP tools. Even if CORS allows the browser to send that header, it remains untrusted client input.
 
-Không bao giờ dùng custom request header do client tự đặt làm bằng chứng duy nhất cho:
+Never rely on client-set custom request headers as sole proof of:
 
-- Vai trò quản trị.
-- Danh tính user.
-- Quyền sở hữu tài nguyên.
-- Request đã qua bước xác thực.
-- Request chắc chắn xuất phát từ frontend chính thức.
+- Administrator role.
+- User identity.
+- Resource ownership.
+- Whether the request passed authentication.
+- Whether the request definitely originated from the official frontend.
 
-Các header như `X-User-Role` chỉ nên là dữ liệu không tin cậy nếu do client cung cấp. Quyền phải được suy ra từ session/token đã xác minh và chính sách backend.
+Headers such as `X-User-Role` should be treated as untrusted input if supplied by clients. Permissions must be derived from verified sessions/tokens and backend policies.
 
-## 6. Wildcard `*` trong Access-Control-Allow-Headers
+## 6. Wildcard `*` in `Access-Control-Allow-Headers`
 
-Server có thể trả:
+A server may return:
 
 ~~~http
 Access-Control-Allow-Headers: *
 ~~~
 
-Tuy nhiên, dấu `*` không phải lúc nào cũng là “cho phép mọi header”.
+However, `*` does not always mean "allow all headers."
 
-### 6.1. Khi request không dùng credentials
+### 6.1. When Requests Do Not Use Credentials
 
-Nếu request không dùng credentials mode `include`, wildcard có thể được hiểu là cho phép mọi request header **thuộc phạm vi wildcard của CORS**.
+If the request does not use credentials mode `include`, the wildcard can be interpreted as allowing any request header **within CORS wildcard scope**.
 
-Nhưng có ngoại lệ quan trọng: **`Authorization` không được bao phủ bởi wildcard**. Nếu request muốn gửi header Authorization, server phải nêu rõ:
+There is a crucial exception: **`Authorization` is not covered by the wildcard**. If a request wants to send an `Authorization` header, the server must list it explicitly:
 
 ~~~http
 Access-Control-Allow-Headers: Authorization, X-Request-ID
 ~~~
 
-Không dựa vào `Access-Control-Allow-Headers: *` để cấp quyền cho Authorization.
+Do not rely on `Access-Control-Allow-Headers: *` to permit `Authorization`.
 
-### 6.2. Khi request dùng credentials
+### 6.2. When Requests Use Credentials
 
-Khi request có credentials mode `include`, wildcard trong `Access-Control-Allow-Headers` được xem như tên header literal `*`, chứ không phải wildcard cho mọi tên header.
+When a request has credentials mode `include`, `*` in `Access-Control-Allow-Headers` is treated as the literal header name `*`, rather than a wildcard for all header names.
 
-Ví dụ không đủ để cho phép `X-Request-ID` trong request credentialed:
+Example that is insufficient to allow `X-Request-ID` in a credentialed request:
 
 ~~~http
 Access-Control-Allow-Headers: *
 Access-Control-Allow-Credentials: true
 ~~~
 
-Server cần liệt kê tường minh:
+The server must list headers explicitly:
 
 ~~~http
 Access-Control-Allow-Headers: Content-Type, X-Request-ID
 Access-Control-Allow-Credentials: true
 ~~~
 
-Trong ứng dụng có credentials, allowlist cụ thể thường dễ kiểm tra và an toàn hơn.
+In applications using credentials, an explicit allowlist is easier to audit and safer.
 
-### 6.3. `Access-Control-Allow-Origin: *` cũng có giới hạn riêng
+### 6.3. `Access-Control-Allow-Origin: *` Has Its Own Restrictions
 
-Đừng nhầm wildcard ở ACAH với wildcard ở ACAO. Với request có credentials, browser không chấp nhận:
+Do not confuse a wildcard in ACAH with a wildcard in ACAO. For credentialed requests, browsers reject:
 
 ~~~http
 Access-Control-Allow-Origin: *
 Access-Control-Allow-Credentials: true
 ~~~
 
-Server phải trả origin cụ thể được cho phép, ví dụ:
+The server must return a specific permitted origin, for example:
 
 ~~~http
 Access-Control-Allow-Origin: https://app.example.test
 Access-Control-Allow-Credentials: true
 ~~~
 
-Đây là hai quy tắc khác nhau: ACAH kiểm soát request header names; ACAO kiểm soát origin được đọc response.
+These are two separate rules: ACAH governs request header names; ACAO governs which origin may read the response.
 
-## 7. Credentials và request headers
+## 7. Credentials and Request Headers
 
-Credentials có thể gồm cookie, thông tin xác thực HTTP được browser quản lý và client certificate trong các bối cảnh tương ứng. Với Fetch API, tùy chọn `credentials` điều khiển cách request xử lý credentials:
+Credentials can include cookies, browser-managed HTTP authentication, and client certificates in corresponding contexts. In the Fetch API, the `credentials` option controls how a request handles credentials:
 
 ~~~js
 fetch("https://api.example.test/v1/profile", {
@@ -331,28 +331,28 @@ fetch("https://api.example.test/v1/profile", {
 });
 ~~~
 
-Với CORS credentialed request, server thường cần:
+For a credentialed CORS request, the server typically needs:
 
 ~~~http
 Access-Control-Allow-Origin: https://app.example.test
 Access-Control-Allow-Credentials: true
 ~~~
 
-Nếu request có custom request header, preflight phải cho phép header đó một cách tường minh:
+If the request includes custom request headers, the preflight must explicitly permit those headers:
 
 ~~~http
 Access-Control-Allow-Headers: X-Request-ID, Content-Type
 ~~~
 
-Các lưu ý:
+Notes:
 
-1. `credentials: "include" không bỏ qua `SameSite`, `Secure`, cookie domain/path hoặc chính sách cookie của browser.
-2. ACAH không làm cookie trở thành request header mà JavaScript tự đặt; browser quản lý cookie.
-3. CORS credentials không thay thế CSRF protection.
-4. Backend vẫn phải kiểm tra session, token, authorization và quyền trên từng tài nguyên.
-5. Không sử dụng wildcard khi cần credentialed CORS; nêu rõ origin và header names.
+1. `credentials: "include"` does not bypass `SameSite`, `Secure`, cookie domain/path, or browser cookie policies.
+2. ACAH does not turn cookies into a request header set manually by JavaScript; the browser manages cookies.
+3. CORS credentials do not replace CSRF protection.
+4. The backend must still verify sessions, tokens, authorization, and per-resource permissions.
+5. Never use wildcards when credentialed CORS is needed; list exact origins and header names.
 
-### 7.1. Ví dụ Fetch dùng Authorization và custom header
+### 7.1. Fetch Example Using `Authorization` and a Custom Header
 
 ~~~js
 const response = await fetch("https://api.example.test/v1/profile", {
@@ -364,31 +364,31 @@ const response = await fetch("https://api.example.test/v1/profile", {
 });
 
 if (!response.ok) {
-  throw new Error("Không lấy được hồ sơ");
+  throw new Error("Could not fetch profile");
 }
 
 const profile = await response.json();
 ~~~
 
-Browser sẽ cần preflight do `Authorization` và `X-Request-ID` không thuộc nhóm request headers safelisted. API phải cho phép chúng bằng ACAH, cùng origin/method theo chính sách.
+The browser will require a preflight because `Authorization` and `X-Request-ID` are non-safelisted request headers. The API must permit them via ACAH alongside policy-compliant origin/method headers.
 
-**Lưu ý:** Bearer token trong JavaScript có rủi ro nếu trang bị XSS. CORS cho phép gửi header không đồng nghĩa token được lưu hoặc bảo vệ an toàn. Hãy quản lý token theo threat model và chống XSS.
+**Note:** Bearer tokens accessible to JavaScript carry risk if the page suffers from XSS. CORS permitting the header does not mean the token is safely stored or protected. Manage tokens according to your threat model and defend against XSS.
 
-## 8. Những header JavaScript không thể tùy ý đặt
+## 8. Headers JavaScript Cannot Arbitrarily Set
 
-`Access-Control-Allow-Headers` không thể cấp quyền cho JavaScript thiết lập mọi header. Fetch định nghĩa **forbidden request-header names** và các quy tắc bảo vệ tương ứng để browser giữ quyền kiểm soát một số header.
+`Access-Control-Allow-Headers` cannot grant JavaScript permission to set every header. Fetch defines **forbidden request-header names** and corresponding safeguards so the browser retains control over certain headers.
 
-Ví dụ những header mà script không thể tùy ý thiết lập:
+Examples of headers scripts cannot arbitrarily set:
 
-- `Host` và `Content-Length`.
-- `Cookie` và `Cookie2`.
-- `Origin` (browser quản lý trong những ngữ cảnh áp dụng).
-- Các header có prefix `Sec-`.
-- Một số header kết nối hoặc điều khiển giao thức như `Connection` và `Transfer-Encoding`.
+- `Host` and `Content-Length`.
+- `Cookie` and `Cookie2`.
+- `Origin` (managed by the browser in applicable contexts).
+- Headers with the `Sec-` prefix.
+- Certain connection or protocol-control headers such as `Connection` and `Transfer-Encoding`.
 
-Danh sách chính xác có quy tắc và ngoại lệ theo Fetch; đây là ví dụ để nhận diện nguyên tắc, không phải danh sách đầy đủ.
+The exact list has specific rules and exceptions in Fetch; these examples illustrate the principle rather than an exhaustive list.
 
-Ví dụ:
+Example:
 
 ~~~js
 const headers = new Headers();
@@ -399,25 +399,25 @@ headers.set("Host", "internal.example.test");
 console.log([...headers.entries()]);
 ~~~
 
-Việc thêm header bị cấm có thể bị browser bỏ qua hoặc xử lý theo quy tắc Fetch. ACAH không thể thay đổi điều đó.
+Attempts to add forbidden headers may be ignored or handled according to Fetch rules. ACAH cannot override that.
 
-Nếu ứng dụng cần gửi cookie, dùng cơ chế credentials và cookie policy phù hợp, không cố tự tạo header `Cookie`. Nếu cần `Origin`, browser tự tạo trong những request thích hợp; server không nên dựa vào giá trị client ngoài browser như bằng chứng xác thực.
+If an application needs to send cookies, use appropriate credentials modes and cookie policies instead of attempting to craft a `Cookie` header. When `Origin` is needed, the browser sets it on applicable requests; servers must not treat values sent by non-browser clients as authentication proof.
 
-## 9. `Access-Control-Allow-Headers` khác `Access-Control-Expose-Headers`
+## 9. `Access-Control-Allow-Headers` Differs from `Access-Control-Expose-Headers`
 
-Đây là cặp header thường bị nhầm.
+This is a frequently confused pair of headers.
 
-### 9.1. Cho phép gửi request header
+### 9.1. Allowing Request Headers to Be Sent
 
-`Access-Control-Allow-Headers` cho phép browser sử dụng request header không safelisted trong request cross-origin sau khi preflight thành công.
+`Access-Control-Allow-Headers` lets the browser use non-safelisted request headers in a cross-origin request after a successful preflight.
 
 ~~~http
 Access-Control-Allow-Headers: X-Request-ID, Content-Type
 ~~~
 
-### 9.2. Cho phép JavaScript đọc response header
+### 9.2. Allowing JavaScript to Read Response Headers
 
-Giả sử API trả:
+Suppose the API returns:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -426,13 +426,13 @@ X-Request-ID: req-123
 Content-Disposition: attachment; filename="report.csv"
 ~~~
 
-Một số response header safelisted có thể được JavaScript đọc theo quy tắc CORS. Các header khác cần được expose:
+Certain safelisted response headers are readable by JavaScript under CORS rules. Other headers must be exposed:
 
 ~~~http
 Access-Control-Expose-Headers: X-Request-ID, Content-Disposition
 ~~~
 
-Sau đó frontend có thể đọc:
+Afterward, the frontend can read:
 
 ~~~js
 const response = await fetch("https://api.example.test/report");
@@ -440,37 +440,37 @@ console.log(response.headers.get("X-Request-ID"));
 console.log(response.headers.get("Content-Disposition"));
 ~~~
 
-### 9.3. Không dùng ACAH để expose response header
+### 9.3. Do Not Use ACAH to Expose Response Headers
 
-Ví dụ sai mục đích:
+Misuse example:
 
 ~~~http
 Access-Control-Allow-Headers: X-Request-ID
 ~~~
 
-Header này **không** khiến JavaScript đọc được response header `X-Request-ID`. Muốn expose response header đó, cần:
+This header does **not** make the response header `X-Request-ID` readable by JavaScript. To expose that response header, you need:
 
 ~~~http
 Access-Control-Expose-Headers: X-Request-ID
 ~~~
 
-Một số response header nhạy cảm như `Set-Cookie` là **forbidden response-header name** và không thể được expose cho JavaScript chỉ bằng cách liệt kê trong `Access-Control-Expose-Headers`. Cookie được browser quản lý theo cơ chế riêng.
+Sensitive response headers such as `Set-Cookie` are **forbidden response-header names** and cannot be exposed to JavaScript merely by listing them in `Access-Control-Expose-Headers`. Cookies are managed separately by the browser.
 
-## 10. Server nên xây allowlist như thế nào?
+## 10. How Should a Server Build Its Allowlist?
 
-Một cấu hình tốt bắt đầu từ nhu cầu thực của từng endpoint, không phải bật mọi header để tránh lỗi.
+A solid configuration starts from the actual requirements of each endpoint rather than enabling every header to silence errors.
 
-Ví dụ endpoint tạo đơn có hợp đồng:
+Example order-creation endpoint contract:
 
-| Request header | Có cần? | Lý do | Chính sách |
+| Request Header | Needed? | Reason | Policy |
 | --- | --- | --- | --- |
-| `Content-Type` | Có | JSON body | Cho phép. |
-| `Authorization` | Có trong mô hình bearer token | Token xác thực | Cho phép tường minh; xác minh token ở backend. |
-| `X-Request-ID` | Có thể | Correlation/trace ID | Cho phép nếu cần; giới hạn định dạng và độ dài. |
-| `X-User-Role` | Không | Không được tin role từ client | Không cho phép/không dùng làm quyền. |
-| `X-Internal-Request` | Không | Không phải bằng chứng nội bộ | Không dựa vào header này để cấp quyền. |
+| `Content-Type` | Yes | JSON body | Allow. |
+| `Authorization` | Yes in bearer-token model | Auth token | Explicitly allow; verify token on backend. |
+| `X-Request-ID` | Possibly | Correlation/trace ID | Allow if needed; restrict format and length. |
+| `X-User-Role` | No | Never trust client-supplied roles | Disallow / never use for authorization. |
+| `X-Internal-Request` | No | Not proof of internal origin | Never rely on this header to grant access. |
 
-Ví dụ cấu hình cho route đó:
+Example configuration for that route:
 
 ~~~http
 Access-Control-Allow-Origin: https://app.example.test
@@ -480,24 +480,24 @@ Access-Control-Allow-Credentials: true
 Vary: Origin
 ~~~
 
-Nếu route không dùng cookie hoặc credentials, bỏ ACA-Credentials và thiết kế ACAO/ACAH theo chính sách không credentialed phù hợp. Không cấp một cấu hình chung rộng cho mọi route nếu endpoint có độ nhạy cảm khác nhau.
+If the route does not use cookies or credentials, omit `Access-Control-Allow-Credentials` and design ACAO/ACAH under an appropriate non-credentialed policy. Avoid applying one overly broad configuration across all routes when endpoints have different sensitivity levels.
 
-### 10.1. Quy trình xử lý preflight ở server
+### 10.1. Server-Side Preflight Handling Flow
 
-Một quy trình khái niệm:
+Conceptual flow:
 
-1. Nhận `OPTIONS` tới đúng resource.
-2. Đọc `Origin`, `Access-Control-Request-Method` và danh sách `Access-Control-Request-Headers`.
-3. So origin với allowlist chính xác (scheme, host, port).
-4. So method với danh sách method endpoint hỗ trợ.
-5. Parse header names, normalize về chữ thường và kiểm tra từng tên trong allowlist của endpoint.
-6. Nếu hợp lệ, trả các CORS response headers phù hợp.
-7. Nếu không hợp lệ, không cấp quyền CORS; ghi nhận lỗi theo chính sách, tránh phản chiếu tùy ý dữ liệu đầu vào.
-8. Khi request thật tới, xác thực và phân quyền độc lập; validate header values và body.
+1. Receive `OPTIONS` for the target resource.
+2. Read `Origin`, `Access-Control-Request-Method`, and the `Access-Control-Request-Headers` list.
+3. Match `Origin` against an exact allowlist (scheme, host, port).
+4. Match the method against the methods supported by the endpoint.
+5. Parse header names, normalize to lowercase, and verify each name against the endpoint's allowlist.
+6. If valid, return the appropriate CORS response headers.
+7. If invalid, do not grant CORS permissions; handle/log errors per policy without arbitrarily reflecting input.
+8. When the actual request arrives, authenticate and authorize independently; validate header values and body.
 
-**Không phản chiếu nguyên xi** `Access-Control-Request-Headers` vào `Access-Control-Allow-Headers` mà không kiểm tra. Nếu làm vậy, server đang để client tự đề xuất quyền header. Cần so từng tên với allowlist đã định nghĩa.
+**Never blindly reflect** `Access-Control-Request-Headers` into `Access-Control-Allow-Headers` without validation. Doing so lets the client propose its own header permissions. Check each name against a defined allowlist.
 
-### 10.2. Pseudocode allowlist
+### 10.2. Allowlist Pseudocode
 
 ~~~js
 const allowedOrigins = new Set([
@@ -546,55 +546,55 @@ function evaluatePreflight(request) {
 }
 ~~~
 
-Đây là pseudocode minh họa, không phải middleware hoàn chỉnh. Cần xử lý header parsing, token syntax, lỗi HTTP, endpoint mapping, credentials, cache và CORS response theo framework/server thực tế. Không lấy kết quả `allowed: true` làm kết luận người dùng có quyền thực hiện nghiệp vụ.
+This is illustrative pseudocode, not complete middleware. Handle header parsing, token syntax, HTTP errors, endpoint mapping, credentials, caching, and CORS responses per your actual framework/server. Never interpret `allowed: true` as meaning the user is authorized to perform the business operation.
 
-### 10.3. Không yêu cầu xác thực phiên trên preflight
+### 10.3. Do Not Require Session Authentication on Preflight
 
-Vì browser preflight không mang credentials của request thực tế, middleware yêu cầu cookie đăng nhập cho mọi `OPTIONS` có thể làm request CORS hợp lệ thất bại trước khi gửi request thật.
+Because browser preflights do not carry the actual request's credentials, middleware requiring a login cookie on every `OPTIONS` request can cause legitimate CORS requests to fail before the actual request is ever sent.
 
-Cách xử lý:
+How to handle it:
 
-- Cho phép endpoint xử lý preflight theo origin/method/header policy đã cấu hình.
-- Không thực hiện nghiệp vụ thay đổi dữ liệu trong preflight.
-- Không trả allowlist cho origin tùy ý.
-- Request thực tế vẫn phải qua authentication/authorization bình thường.
-- Với credentialed CORS, response CORS cần cấu hình credentials đúng; cookie thật vẫn chịu chính sách browser.
+- Allow endpoints to answer preflights according to the configured origin/method/header policy.
+- Do not perform data-mutating business logic in preflight.
+- Do not return allowlists to arbitrary origins.
+- Still enforce normal authentication/authorization on the actual request.
+- For credentialed CORS, configure credentials properly on CORS responses; actual cookies remain subject to browser policy.
 
-## 11. Cache của preflight và header `Vary`
+## 11. Preflight Cache and the `Vary` Header
 
-Server có thể chỉ định thời gian browser cache kết quả preflight bằng:
+A server can specify how long the browser may cache preflight results using:
 
 ~~~http
 Access-Control-Max-Age: 600
 ~~~
 
-Đơn vị là giây. Browser có thể áp dụng giới hạn riêng và không nhất thiết cache đúng thời gian server yêu cầu.
+The unit is seconds. Browsers may apply their own limits and do not necessarily cache for the exact server-requested duration.
 
-Cần phân biệt:
+Distinguish:
 
-- **Preflight cache** của browser lưu quyền CORS đã kiểm tra theo các khóa liên quan đến origin, URL, method và header names.
-- **HTTP cache** và cache trung gian có quy tắc riêng. Nếu response thay đổi theo request header hoặc origin, phải cấu hình `Vary` tương ứng để tránh dùng nhầm response đã cache.
+- **Browser preflight cache:** stores checked CORS permissions keyed by attributes related to origin, URL, method, and header names.
+- **HTTP caches** and intermediate caches: follow separate rules. If responses vary by request headers or origin, configure `Vary` accordingly to prevent serving cached responses incorrectly.
 
-Ví dụ server tạo `Access-Control-Allow-Origin` động theo origin:
+Example where a server sets `Access-Control-Allow-Origin` dynamically per origin:
 
 ~~~http
 Access-Control-Allow-Origin: https://app.example.test
 Vary: Origin
 ~~~
 
-Nếu cache HTTP lưu response OPTIONS phụ thuộc cả origin, requested method và requested headers, cân nhắc:
+If an HTTP cache stores `OPTIONS` responses that depend on origin, requested method, and requested headers, consider:
 
 ~~~http
 Vary: Origin, Access-Control-Request-Method, Access-Control-Request-Headers
 ~~~
 
-Chỉ thêm những chiều thực sự ảnh hưởng response. Cấu hình cache sai có thể khiến response CORS được tái sử dụng trong ngữ cảnh không phù hợp.
+Include only dimensions that genuinely affect the response. Incorrect cache configuration can cause CORS responses to be reused in inappropriate contexts.
 
-## 12. Các lỗi cấu hình thường gặp
+## 12. Common Misconfigurations
 
-### Lỗi 1 — Chỉ cho phép origin mà quên header
+### Mistake 1 — Allowing the Origin While Forgetting Headers
 
-Frontend gửi:
+Frontend sends:
 
 ~~~js
 fetch("https://api.example.test/data", {
@@ -602,93 +602,93 @@ fetch("https://api.example.test/data", {
 });
 ~~~
 
-Server chỉ trả:
+Server only returns:
 
 ~~~http
 Access-Control-Allow-Origin: https://app.example.test
 ~~~
 
-Preflight không được phép dùng `X-Request-ID`, nên browser chặn luồng CORS. Cần thêm header name vào ACAH nếu thực sự cần.
+Preflight does not allow `X-Request-ID`, so the browser blocks the CORS flow. Add the header name to ACAH if genuinely required.
 
-### Lỗi 2 — Dùng sai ACAH để đọc response header
+### Mistake 2 — Misusing ACAH to Read Response Headers
 
-Server muốn frontend đọc `X-RateLimit-Remaining` nhưng chỉ trả:
+Server wants the frontend to read `X-RateLimit-Remaining` but only returns:
 
 ~~~http
 Access-Control-Allow-Headers: X-RateLimit-Remaining
 ~~~
 
-Đây là sai chiều. Cần `Access-Control-Expose-Headers`:
+Wrong direction. Needs `Access-Control-Expose-Headers`:
 
 ~~~http
 Access-Control-Expose-Headers: X-RateLimit-Remaining
 ~~~
 
-### Lỗi 3 — Nghĩ `Content-Type: application/json` là safelisted
+### Mistake 3 — Assuming `Content-Type: application/json` Is Safelisted
 
-`application/json` không nằm trong ba MIME type safelisted của Content-Type. POST JSON cross-origin thường cần preflight. Server phải cho phép `Content-Type` trong ACAH.
+`application/json` is not among the three safelisted MIME types for `Content-Type`. Cross-origin `POST` JSON normally needs preflight. The server must permit `Content-Type` in ACAH.
 
-### Lỗi 4 — Dùng wildcard với credentials
+### Mistake 4 — Using Wildcard with Credentials
 
 ~~~http
 Access-Control-Allow-Headers: *
 Access-Control-Allow-Credentials: true
 ~~~
 
-Wildcard không hoạt động như danh sách mọi header khi credentials mode là include. Liệt kê header names cần thiết tường minh.
+Wildcard does not act as a list of all headers when credentials mode is `include`. List required header names explicitly.
 
-### Lỗi 5 — Quên Authorization không được wildcard bao phủ
+### Mistake 5 — Forgetting That Wildcard Does Not Cover `Authorization`
 
 ~~~http
 Access-Control-Allow-Headers: *
 ~~~
 
-Không đủ để cho phép `Authorization`. Cần ghi rõ:
+Insufficient to permit `Authorization`. Specify it explicitly:
 
 ~~~http
 Access-Control-Allow-Headers: Authorization, Content-Type
 ~~~
 
-### Lỗi 6 — Phản chiếu mọi header mà client yêu cầu
+### Mistake 6 — Reflecting Every Client-Requested Header
 
-Nếu server copy trực tiếp `Access-Control-Request-Headers` vào ACAH, allowlist không còn thể hiện chính sách rõ ràng. Hãy parse, normalize, kiểm tra từng tên theo endpoint policy.
+If a server copies `Access-Control-Request-Headers` directly into ACAH, the allowlist no longer expresses an explicit policy. Parse, normalize, and check each name against endpoint policy.
 
-### Lỗi 7 — Nhầm ACAH là xác thực
+### Mistake 7 — Confusing ACAH with Authentication
 
-Cho phép `X-Admin-Action` trong CORS không chứng minh người gửi là admin. Client ngoài browser cũng có thể tự gửi header này. Backend phải xác minh session/token và quyền thực tế.
+Permitting `X-Admin-Action` in CORS does not prove the sender is an admin. Non-browser clients can also send that header. The backend must verify sessions/tokens and actual permissions.
 
-### Lỗi 8 — Bỏ qua header do browser cấm script tự đặt
+### Mistake 8 — Ignoring Headers Forbidden for Script Control
 
-Liệt kê `Cookie`, `Host` hoặc `Origin` trong ACAH không cho JavaScript quyền vượt qua forbidden header rules. Dùng cơ chế browser quản lý đúng chức năng.
+Listing `Cookie`, `Host`, or `Origin` in ACAH does not give JavaScript permission to bypass forbidden header rules. Use the appropriate browser-managed mechanisms.
 
-## 13. Ma trận quyết định: request header có cần ACAH không?
+## 13. Decision Matrix: Does a Request Header Need ACAH?
 
-| Request header | Safelisted? | Thường cần preflight khi cross-origin? | Ghi chú |
+| Request Header | Safelisted? | Usually Triggers Preflight Cross-Origin? | Notes |
 | --- | --- | --- | --- |
-| `Accept` với giá trị hợp lệ | Có | Không vì riêng header này | Giá trị vẫn phải thỏa safelist. |
-| `Accept-Language` hợp lệ | Có | Không vì riêng header này | Có giới hạn giá trị. |
-| `Content-Type: application/x-www-form-urlencoded` | Có | Không vì riêng header này | Không có nghĩa request an toàn nghiệp vụ. |
-| `Content-Type: multipart/form-data` | Có | Không vì riêng header này | Browser thường tự quản lý boundary khi dùng FormData. |
-| `Content-Type: text/plain` | Có | Không vì riêng header này | Vẫn cần kiểm tra nội dung ở server. |
-| `Content-Type: application/json` | Không | **Có** | Cần ACAH cho Content-Type. |
-| `Authorization` | Không | **Có** | Phải nêu tường minh; wildcard không bao phủ. |
-| `X-Request-ID` | Không | **Có** | Custom header. |
-| `X-API-Key` | Không | **Có** | Không nên dùng header như bằng chứng duy nhất của quyền. |
-| `Range` single range hợp lệ | Có | Không vì riêng header này | Range nhiều khoảng có thể không safelisted. |
-| `Cookie` do script tự đặt | Forbidden | Script không được tùy ý đặt | Cookie do browser quản lý. |
-| `Host` do script tự đặt | Forbidden | Script không được tùy ý đặt | Browser/network stack quản lý. |
+| `Accept` with valid value | Yes | Not due to this header alone | Value must still satisfy safelist. |
+| Valid `Accept-Language` | Yes | Not due to this header alone | Subject to value limits. |
+| `Content-Type: application/x-www-form-urlencoded` | Yes | Not due to this header alone | Does not imply the request is business-safe. |
+| `Content-Type: multipart/form-data` | Yes | Not due to this header alone | Browser normally manages boundary with `FormData`. |
+| `Content-Type: text/plain` | Yes | Not due to this header alone | Still requires server-side content validation. |
+| `Content-Type: application/json` | No | **Yes** | Requires `Content-Type` in ACAH. |
+| `Authorization` | No | **Yes** | Must be listed explicitly; wildcard does not cover it. |
+| `X-Request-ID` | No | **Yes** | Custom header. |
+| `X-API-Key` | No | **Yes** | Should not be used as sole proof of authorization. |
+| Valid single-range `Range` | Yes | Not due to this header alone | Multi-range requests may not be safelisted. |
+| Script-set `Cookie` | Forbidden | Scripts cannot arbitrarily set it | Browser manages cookies. |
+| Script-set `Host` | Forbidden | Scripts cannot arbitrarily set it | Browser/network stack manages it. |
 
-Nếu request đã preflight do method không safelisted, browser kiểm tra method và tất cả request headers không safelisted mà request thật định gửi. Bảng trên nói về tác động của từng header riêng lẻ; các yếu tố khác trong request vẫn có thể làm phát sinh preflight.
+If a request already preflights because of a non-safelisted method, the browser checks both the method and all non-safelisted request headers the actual request plans to send. The table above describes the effect of individual headers; other factors in the request can still trigger preflight.
 
-## 14. Thực hành A — Quan sát preflight trong DevTools
+## 14. Lab A — Observing Preflight in DevTools
 
-Thực hiện trong môi trường local hoặc staging do bạn kiểm soát. Chuẩn bị:
+Run in a local or staging environment you control. Setup:
 
 - Frontend: `http://localhost:3000`.
 - API: `http://localhost:4000`.
-- API có endpoint `POST /v1/demo` và xử lý `OPTIONS` cho endpoint đó.
+- API exposes endpoint `POST /v1/demo` and handles `OPTIONS` for it.
 
-Mở DevTools → **Network**, bật Preserve log và chạy từ frontend:
+Open DevTools → **Network**, enable Preserve log, and run from the frontend:
 
 ~~~js
 fetch("http://localhost:4000/v1/demo", {
@@ -701,32 +701,32 @@ fetch("http://localhost:4000/v1/demo", {
 });
 ~~~
 
-Quan sát:
+Observe:
 
-1. Request `OPTIONS` xuất hiện trước.
-2. Trong Request Headers, tìm `Origin`, `Access-Control-Request-Method` và `Access-Control-Request-Headers`.
-3. Preflight thường liệt kê `content-type` và `x-request-id` trong header request.
-4. Trong Response Headers, kiểm tra `Access-Control-Allow-Origin`, `Access-Control-Allow-Methods` và `Access-Control-Allow-Headers`.
-5. Nếu preflight thành công, quan sát request POST thực tế và response của nó.
+1. The `OPTIONS` request appears first.
+2. In Request Headers, find `Origin`, `Access-Control-Request-Method`, and `Access-Control-Request-Headers`.
+3. Preflight typically lists `content-type` and `x-request-id` in the request header.
+4. In Response Headers, check `Access-Control-Allow-Origin`, `Access-Control-Allow-Methods`, and `Access-Control-Allow-Headers`.
+5. If preflight succeeds, observe the actual `POST` request and its response.
 
-Nếu API không trả ACAH cho `X-Request-ID`, browser sẽ báo CORS error và không cho JavaScript thực hiện luồng cross-origin theo chính sách đó.
+If the API does not return ACAH for `X-Request-ID`, the browser will report a CORS error and prevent JavaScript from completing that cross-origin flow.
 
-## 15. Thực hành B — So sánh header safelisted và không safelisted
+## 15. Lab B — Comparing Safelisted and Non-Safelisted Headers
 
-Từ cùng frontend, thử từng request:
+From the same frontend, test each request:
 
 ~~~js
-// Thường không preflight vì Accept là safelisted với giá trị phù hợp.
+// Usually no preflight because Accept is safelisted with an appropriate value.
 fetch("http://localhost:4000/v1/demo", {
   headers: { "Accept": "application/json" }
 });
 
-// Thường preflight vì X-Debug là custom header.
+// Usually preflights because X-Debug is a custom header.
 fetch("http://localhost:4000/v1/demo", {
   headers: { "X-Debug": "1" }
 });
 
-// Thường preflight vì application/json không phải safelisted Content-Type.
+// Usually preflights because application/json is not a safelisted Content-Type.
 fetch("http://localhost:4000/v1/demo", {
   method: "POST",
   headers: { "Content-Type": "application/json" },
@@ -734,20 +734,20 @@ fetch("http://localhost:4000/v1/demo", {
 });
 ~~~
 
-Ghi nhận số request OPTIONS và header được browser liệt kê. Thay đổi giá trị Content-Type hoặc dùng giá trị Accept không thỏa quy tắc safelist trong môi trường thử nghiệm để xem hành vi thay đổi.
+Record the number of `OPTIONS` requests and the headers listed by the browser. Change `Content-Type` values or use an `Accept` value that violates safelist rules in the test environment to see how behavior changes.
 
-Không kết luận chỉ dựa trên tên header: **giá trị và toàn bộ request** có thể ảnh hưởng quyết định preflight.
+Do not draw conclusions from header names alone: **values and the full request** can affect the preflight decision.
 
-## 16. Thực hành C — Kiểm tra wildcard và Authorization
+## 16. Lab C — Testing Wildcards and `Authorization`
 
-Trên API thử nghiệm, trước hết cấu hình:
+On the test API, first configure:
 
 ~~~http
 Access-Control-Allow-Origin: http://localhost:3000
 Access-Control-Allow-Headers: *
 ~~~
 
-Từ frontend thử gửi custom header:
+From the frontend, try sending a custom header:
 
 ~~~js
 fetch("http://localhost:4000/v1/demo", {
@@ -755,9 +755,9 @@ fetch("http://localhost:4000/v1/demo", {
 });
 ~~~
 
-Quan sát hành vi với request không dùng credentials.
+Observe behavior for a request without credentials.
 
-Sau đó thử:
+Next, test:
 
 ~~~js
 fetch("http://localhost:4000/v1/demo", {
@@ -765,17 +765,17 @@ fetch("http://localhost:4000/v1/demo", {
 });
 ~~~
 
-Wildcard không bao phủ `Authorization`; server cần cho phép tường minh:
+Wildcard does not cover `Authorization`; the server must allow it explicitly:
 
 ~~~http
 Access-Control-Allow-Headers: Authorization, X-Debug
 ~~~
 
-Cuối cùng, thử request với `credentials: "include" và xác minh wildcard không còn có ý nghĩa “mọi header”. Bài thử chỉ dùng token giả, không dùng thông tin xác thực thật.
+Finally, test a request with `credentials: "include"` and verify wildcard no longer means "any header." Use only dummy tokens in the lab, never real credentials.
 
-## 17. Thực hành D — Phân biệt ACAH và ACEH
+## 17. Lab D — Distinguishing ACAH and ACEH
 
-Cho API thử nghiệm trả:
+Have the test API return:
 
 ~~~http
 X-Request-ID: demo-123
@@ -792,57 +792,57 @@ console.log(response.headers.get("X-Request-ID"));
 console.log(response.headers.get("Content-Disposition"));
 ~~~
 
-Ban đầu, một số response headers không safelisted có thể không đọc được qua Fetch API. Thêm vào response:
+Initially, non-safelisted response headers cannot be read via the Fetch API. Add to the response:
 
 ~~~http
 Access-Control-Expose-Headers: X-Request-ID, Content-Disposition
 ~~~
 
-Gọi lại và quan sát. Không thay ACAH để giải quyết bài thử này; ACAH áp dụng cho request headers, còn ACEH áp dụng cho response headers.
+Call again and observe. Do not change ACAH to solve this lab; ACAH applies to request headers, whereas ACEH applies to response headers.
 
-## 18. Checklist review cấu hình Allowed Headers
+## 18. Review Checklist for Allowed Headers Configuration
 
-- [ ] Liệt kê chính xác request headers mà frontend thực sự cần cho từng endpoint.
-- [ ] Phân biệt header safelisted với header làm phát sinh preflight; xem cả tên và giá trị.
-- [ ] Kiểm tra `Content-Type` có dùng MIME type safelisted hay không.
-- [ ] Nêu rõ `Authorization` khi cần; không trông chờ wildcard.
-- [ ] Với credentialed request, dùng origin và header names cụ thể; không dùng wildcard như danh sách bao quát.
-- [ ] Normalize header names theo quy tắc không phân biệt hoa/thường trước khi so allowlist.
-- [ ] Không phản chiếu tùy ý `Access-Control-Request-Headers`.
-- [ ] Không cho phép header giả danh vai trò/quyền nội bộ chỉ vì frontend yêu cầu.
-- [ ] Không cố cho phép các forbidden request headers như `Cookie` hoặc `Host` qua ACAH.
-- [ ] Xử lý preflight `OPTIONS` không phụ thuộc cookie phiên của request thật; không thực hiện nghiệp vụ trong preflight.
-- [ ] Request thực tế vẫn xác thực, phân quyền, validate header values và body.
-- [ ] Nếu cần JavaScript đọc response header, cấu hình ACEH riêng; không nhầm với ACAH.
-- [ ] Nếu ACAO thay đổi theo origin, trả `Vary: Origin`; nếu HTTP cache cho OPTIONS phụ thuộc method/header, cấu hình Vary tương ứng.
-- [ ] Cấu hình `Access-Control-Max-Age` hợp lý và kiểm tra hành vi cache thực tế.
-- [ ] Kiểm tra trên browser mục tiêu bằng Network và log server; không dùng `curl` để kết luận browser CORS thành công.
+- [ ] Enumerate the exact request headers the frontend genuinely needs per endpoint.
+- [ ] Distinguish safelisted headers from headers that trigger preflight; inspect both names and values.
+- [ ] Verify whether `Content-Type` uses a safelisted MIME type.
+- [ ] Explicitly list `Authorization` when needed; do not rely on wildcards.
+- [ ] For credentialed requests, use specific origins and header names; do not use wildcards as a catch-all list.
+- [ ] Normalize header names case-insensitively before checking the allowlist.
+- [ ] Never arbitrarily reflect `Access-Control-Request-Headers`.
+- [ ] Never permit headers pretending to assert internal roles/privileges just because the frontend asks for them.
+- [ ] Do not attempt to permit forbidden request headers such as `Cookie` or `Host` via ACAH.
+- [ ] Handle `OPTIONS` preflight independently of the actual request's session cookie; execute no business logic in preflight.
+- [ ] Actual requests must still authenticate, authorize, and validate header values and bodies.
+- [ ] If JavaScript needs to read response headers, configure ACEH separately; do not confuse it with ACAH.
+- [ ] When ACAO varies by origin, return `Vary: Origin`; if HTTP caching of `OPTIONS` depends on method/headers, configure `Vary` accordingly.
+- [ ] Set a reasonable `Access-Control-Max-Age` and verify actual caching behavior.
+- [ ] Test in target browsers using Network and server logs; never use `curl` to declare browser CORS working.
 
-## 19. Những ngộ nhận thường gặp
+## 19. Common Misconceptions
 
-| Nhận định | Đúng hay sai? | Giải thích |
+| Statement | True or False? | Explanation |
 | --- | --- | --- |
-| “ACAH cho phép JavaScript đọc response headers.” | **Sai** | Dùng `Access-Control-Expose-Headers` cho việc đó. |
-| “CORS-safelisted nghĩa là dữ liệu an toàn.” | **Sai** | Safelist chỉ ảnh hưởng preflight, không chứng minh nội dung an toàn. |
-| “POST JSON luôn là simple request.” | **Sai** | `application/json` không thuộc safelisted Content-Type. |
-| “Chỉ cần ACAO là đủ cho mọi custom header.” | **Sai** | Request header không safelisted cần được cho phép qua preflight. |
-| “`Access-Control-Allow-Headers: *` luôn cho phép tất cả.” | **Sai** | Có giới hạn với credentials và ngoại lệ Authorization. |
-| “Cho phép Authorization nghĩa là token hợp lệ.” | **Sai** | Backend phải xác minh token và quyền. |
-| “ACAH có thể cho JavaScript đặt Cookie hoặc Host.” | **Sai** | Forbidden request-header rules vẫn áp dụng. |
-| “OPTIONS preflight đã xác thực người dùng.” | **Sai** | Preflight thường không mang credentials; request thật phải xác thực. |
-| “CORS thay thế CSRF.” | **Sai** | Một số request cross-origin vẫn có thể được gửi mà không cần đọc response. |
-| “Dùng curl thành công chứng minh CORS đúng.” | **Sai** | curl không thực thi SOP/CORS như browser. |
-| “Tên header phân biệt chữ hoa/thường.” | **Sai** | HTTP field names không phân biệt hoa/thường. |
-| “Chỉ cần cho phép mọi X-* header để khỏi lỗi frontend.” | **Sai** | Cấp quyền quá rộng, làm giảm khả năng kiểm soát chính sách. |
+| "ACAH lets JavaScript read response headers." | **False** | Use `Access-Control-Expose-Headers` for that. |
+| "CORS-safelisted means the data is safe." | **False** | The safelist only affects preflight; it does not prove content safety. |
+| "POST JSON is always a simple request." | **False** | `application/json` is not a safelisted `Content-Type`. |
+| "ACAO alone is enough for all custom headers." | **False** | Non-safelisted request headers must be permitted via preflight. |
+| "`Access-Control-Allow-Headers: *` always allows everything." | **False** | Has limitations with credentials and the `Authorization` exception. |
+| "Allowing `Authorization` means the token is valid." | **False** | The backend must verify tokens and permissions. |
+| "ACAH can let JavaScript set `Cookie` or `Host`." | **False** | Forbidden request-header rules still apply. |
+| "`OPTIONS` preflight already authenticated the user." | **False** | Preflight normally carries no credentials; actual requests must authenticate. |
+| "CORS replaces CSRF defense." | **False** | Some cross-origin requests can still be sent without reading the response. |
+| "Succeeding with `curl` proves CORS is right." | **False** | `curl` does not enforce SOP/CORS like a browser. |
+| "Header names are case-sensitive." | **False** | HTTP field names are case-insensitive. |
+| "Just allow all `X-*` headers to avoid frontend errors." | **False** | Overly broad permissions reduce policy control. |
 
-## 20. Tổng kết
+## 20. Summary
 
-`Access-Control-Allow-Headers` là một phần của CORS preflight, cho phép server khai báo những **request header names** mà browser được phép dùng trong request cross-origin. Nó hoạt động cùng `Access-Control-Allow-Origin` và `Access-Control-Allow-Methods` để kiểm tra chính sách trước request thật.
+`Access-Control-Allow-Headers` is part of CORS preflight, enabling the server to declare which **request header names** the browser is allowed to use in a cross-origin request. It works alongside `Access-Control-Allow-Origin` and `Access-Control-Allow-Methods` to verify policy before the actual request.
 
-Ba nguyên tắc cần nhớ:
+Three principles to remember:
 
-1. **Đúng chiều:** ACAH cho phép request headers; ACEH cho phép JavaScript đọc response headers. Đừng dùng lẫn hai header này.
-2. **Đúng phạm vi:** Header safelist có điều kiện; custom headers, JSON Content-Type và Authorization thường cần preflight. Wildcard có giới hạn, đặc biệt với credentials và Authorization.
-3. **Đúng trách nhiệm:** CORS không phải authentication, authorization hay CSRF protection. Server phải allowlist origin/method/header theo nhu cầu, validate input và kiểm tra quyền trên request thật.
+1. **Right direction:** ACAH permits request headers; ACEH permits JavaScript to read response headers. Never mix up the two.
+2. **Right scope:** Header safelisting has conditions; custom headers, JSON `Content-Type`, and `Authorization` usually require preflight. Wildcards have limitations, especially with credentials and `Authorization`.
+3. **Right responsibility:** CORS is not authentication, authorization, or CSRF protection. The server must allowlist origins/methods/headers as needed, validate inputs, and verify permissions on the actual request.
 
-Khi debug một lỗi CORS, hãy xem lần lượt: **request có preflight không, browser yêu cầu những header nào, server cho phép những header nào, credentials có được dùng không, và request thực tế đã tới backend hay chưa?** Cách phân tích này giúp sửa đúng cấu hình mà vẫn giữ chính sách cross-origin ở mức tối thiểu cần thiết.
+When debugging a CORS error, examine step by step: **did the request preflight, which headers did the browser request, which headers did the server allow, were credentials used, and did the actual request reach the backend?** This approach lets you fix configurations accurately while keeping cross-origin policies at the minimum necessary scope.

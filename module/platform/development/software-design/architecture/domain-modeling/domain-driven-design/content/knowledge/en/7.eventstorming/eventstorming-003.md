@@ -1,265 +1,265 @@
-# Phân biệt sự kiện, yêu cầu hành động, tác nhân và chính sách phản ứng
+# Distinguishing Events, Action Requests, Actors, and Reactive Policies
 
-EventStorming là kỹ thuật workshop trực quan giúp chuyên gia nghiệp vụ và đội phát triển cùng khám phá cách một miền nghiệp vụ vận hành. Người tham gia ghi lại những điều đã xảy ra, hành động được yêu cầu, vai trò khởi tạo hành động và quy tắc khiến hệ thống phản ứng. Khi các thành phần này bị nhầm lẫn, sơ đồ dễ biến thành danh sách thao tác kỹ thuật, không còn thể hiện rõ nghiệp vụ đang diễn ra và lý do một hành động được thực hiện.
+EventStorming is a visual workshop technique that helps domain experts and development teams explore how a business domain operates together. Participants record what has happened, the requested actions, the roles initiating actions, and the rules causing the system to react. When these elements are confused, the diagram easily degrades into a list of technical operations, failing to clearly show the ongoing business behavior and why an action is performed.
 
-Bốn thành phần cần phân biệt là **Domain Event**, **Command**, **Actor** và **Policy**. Domain Event diễn đạt một sự thật đã xảy ra; Command diễn đạt yêu cầu thực hiện một hành động; Actor là người hoặc hệ thống khởi tạo yêu cầu; Policy diễn đạt quy tắc phản ứng khi một sự kiện xuất hiện. Chúng liên hệ với nhau trong một chuỗi nhân quả, nhưng không thể thay thế cho nhau.
+Four elements must be distinguished: **Domain Event**, **Command**, **Actor**, and **Policy**. A Domain Event expresses a fact that has happened; a Command expresses a request to perform an action; an Actor is the person or system initiating the request; a Policy expresses the rule that reacts when an event appears. They relate to one another in a causal chain, yet they cannot substitute for one another.
 
-Bài học này giải thích cách nhận diện từng thành phần bằng ngữ nghĩa, cách đặt tên và cách nối chúng thành một luồng EventStorming có thể kiểm chứng bằng tình huống nghiệp vụ.
+This lesson explains how to identify each element by its semantics, how to name them, and how to connect them into an EventStorming flow that can be verified against business scenarios.
 
-## 1. Bức tranh cơ bản của một luồng EventStorming
+## 1. The Basic Picture of an EventStorming Flow
 
-Hãy bắt đầu bằng một ví dụ quen thuộc: khách hàng đặt một đơn hàng. Khách hàng thực hiện hành động gửi yêu cầu đặt hàng. Hệ thống tiếp nhận và ghi nhận đơn. Sau khi đơn được ghi nhận, một quy tắc nghiệp vụ yêu cầu kho giữ hàng. Khi kho giữ hàng thành công, hệ thống có thể yêu cầu thanh toán.
+Let us start with a familiar example: a customer places an order. The customer performs the action of submitting an order request. The system receives and records the order. After the order is recorded, a business rule requests the warehouse to reserve stock. When the warehouse successfully reserves stock, the system may request payment.
 
-Trong luồng này có nhiều loại thông tin:
+This flow contains multiple kinds of information:
 
-- “Khách hàng” trả lời câu hỏi ai khởi tạo yêu cầu.
-- “Đặt đơn hàng” là yêu cầu hệ thống thực hiện một hành động.
-- “Đơn hàng đã được tạo” là sự thật xác nhận việc tạo đơn đã xảy ra.
-- “Khi đơn được tạo, yêu cầu kho giữ hàng” là quy tắc phản ứng với sự kiện.
+- "Customer" answers who initiates the request.
+- "Place order" is a request for the system to perform an action.
+- "Order has been created" is the fact confirming order creation occurred.
+- "When the order is created, request warehouse to reserve stock" is a rule reacting to the event.
 
-Các loại thông tin trên thường được biểu diễn bằng sticky note khác màu trên bảng EventStorming. Một quy ước phổ biến là:
+These types of information are commonly represented with differently colored sticky notes on an EventStorming board. A common convention is:
 
-| Thành phần | Màu thường dùng | Câu hỏi giúp nhận diện |
+| Element | Common Color | Diagnostic Question |
 |---|---|---|
-| Domain Event | Cam | Điều gì đã xảy ra? |
-| Command | Xanh dương | Hệ thống được yêu cầu làm gì? |
-| Actor | Vàng | Ai hoặc hệ thống nào khởi tạo yêu cầu? |
-| Policy | Tím nhạt | Quy tắc nào phản ứng khi sự kiện xảy ra? |
+| Domain Event | Orange | What happened? |
+| Command | Blue | What is the system being asked to do? |
+| Actor | Yellow | Who or which system initiates the request? |
+| Policy | Lilac / Light Purple | Which rule reacts when the event occurs? |
 
-Màu sắc là quy ước trực quan phổ biến trong EventStorming; nhóm có thể điều chỉnh cách dùng màu cho phù hợp với workshop, miễn là mọi người hiểu và sử dụng nhất quán. Điều quan trọng là ý nghĩa của thông tin, không phải màu của giấy ghi chú.
+Colors are a common visual convention in EventStorming; teams can adjust color usage to suit their workshop, provided everyone understands and applies it consistently. What matters is the meaning of the information, not the color of the sticky note.
 
-## 2. Domain Event: sự thật đã xảy ra
+## 2. Domain Event: A Fact That Has Happened
 
-Domain Event là một sự kiện có ý nghĩa đối với nghiệp vụ và diễn đạt điều đã xảy ra trong miền. Event thường được đặt tên ở thì quá khứ hoặc dưới dạng một sự kiện đã hoàn tất, chẳng hạn `OrderPlaced`, `PaymentAuthorized`, `InventoryReserved` hay `ShipmentDispatched`.
+A Domain Event is an occurrence meaningful to the business that expresses what happened in the domain. Events are usually named in the past tense or as a completed occurrence, such as `OrderPlaced`, `PaymentAuthorized`, `InventoryReserved`, or `ShipmentDispatched`.
 
-Một event tốt giúp người đọc hiểu được:
+A good event helps the reader understand:
 
-- Điều gì đã xảy ra?
-- Đối tượng nghiệp vụ nào liên quan?
-- Sự kiện thuộc phạm vi nghiệp vụ hoặc bounded context nào?
-- Khi nào sự kiện xảy ra và thông tin nào cần thiết để hiểu nó?
+- What happened?
+- Which business object is involved?
+- Which business scope or bounded context does the event belong to?
+- When did the event happen, and what information is needed to understand it?
 
-Event không phải là ý định hoặc yêu cầu. Khi người dùng nhấn nút “Đặt hàng”, lúc đó mới có yêu cầu đặt hàng. Chỉ khi hệ thống đã chấp nhận và ghi nhận đơn theo quy tắc của mình, nó mới có thể phát sinh `OrderPlaced`. Nếu yêu cầu không hợp lệ, `OrderPlaced` không được phát ra như thể đơn đã được tạo thành công.
+An event is neither an intent nor a request. When the user clicks the "Place Order" button, only an order request exists at that moment. Only when the system has accepted and recorded the order according to its rules can it emit `OrderPlaced`. If the request is invalid, `OrderPlaced` must not be emitted as if the order had been created successfully.
 
-### 2.1. Cách đặt tên event
+### 2.1. Naming Events
 
-Ưu tiên tên diễn đạt một sự thật cụ thể, thường ở dạng quá khứ:
+Prefer names expressing a specific fact, usually in the past tense:
 
-- `OrderPlaced` — đơn hàng đã được đặt và ghi nhận.
-- `OrderAccepted` — đơn hàng đã vượt qua các kiểm tra và được chấp nhận theo quy tắc của Ordering.
-- `PaymentAuthorized` — giao dịch đã được ủy quyền.
-- `InventoryReserved` — số lượng hàng đã được giữ.
-- `ShipmentDispatched` — lô hàng đã được bàn giao để vận chuyển.
+- `OrderPlaced` — the order has been placed and recorded.
+- `OrderAccepted` — the order passed checks and was accepted under Ordering's rules.
+- `PaymentAuthorized` — the transaction has been authorized.
+- `InventoryReserved` — the stock quantity has been reserved.
+- `ShipmentDispatched` — the shipment has been handed over for delivery.
 
-Tránh các tên không cho biết điều gì đã xảy ra như `OrderProcess`, `PaymentAction`, `UpdateStatus` hoặc `HandleRequest`. Nếu cần thêm ngữ cảnh, có thể dùng tên sự kiện cụ thể hơn thay vì nhồi nhiều ý nghĩa vào một event chung.
+Avoid names that do not state what happened, such as `OrderProcess`, `PaymentAction`, `UpdateStatus`, or `HandleRequest`. If more context is needed, use a more specific event name rather than cramming multiple meanings into a generic event.
 
-### 2.2. Event là sự thật, không phải lệnh
+### 2.2. Events Are Facts, Not Commands
 
-So sánh hai câu:
+Compare two statements:
 
-- `ReserveInventory`: hãy giữ hàng cho đơn này.
-- `InventoryReserved`: hàng cho đơn này đã được giữ thành công.
+- `ReserveInventory`: reserve stock for this order.
+- `InventoryReserved`: stock for this order has been successfully reserved.
 
-Câu đầu là yêu cầu cần được xử lý; câu sau là kết quả đã xảy ra. Việc phát ra event `InventoryReserved` trước khi tồn kho thực sự được giữ sẽ làm sai ngữ nghĩa và có thể khiến các phần khác của hệ thống hành động dựa trên một sự thật không tồn tại.
+The first statement is a request to be processed; the second is an outcome that has occurred. Emitting `InventoryReserved` before inventory is actually reserved corrupts semantics and can cause other parts of the system to act on a nonexistent fact.
 
-Một event thường được xem là dữ kiện đã xảy ra và không nên bị sửa nghĩa sau khi phát hành. Nếu cần điều chỉnh, hệ thống có thể phát sinh một event mới mô tả sự kiện hiệu chỉnh hoặc hủy bỏ theo quy tắc miền, thay vì viết lại lịch sử như thể event cũ chưa từng xảy ra.
+An event is generally treated as a recorded historical fact and its meaning should not be altered after publication. If an adjustment is needed, the system can emit a new event describing a correction or cancellation under domain rules, rather than rewriting history as if the old event never happened.
 
-### 2.3. Không phải mọi log kỹ thuật đều là Domain Event
+### 2.3. Not Every Technical Log Is a Domain Event
 
-Các thông tin như “HTTP request nhận được”, “method bắt đầu chạy”, “SQL query hoàn tất” hoặc “cache miss” thường là log hoặc telemetry kỹ thuật. Chúng có thể hữu ích cho vận hành nhưng không nhất thiết có ý nghĩa nghiệp vụ.
+Information such as "HTTP request received", "method started", "SQL query completed", or "cache miss" is typically technical logging or telemetry. It may be useful for operations, yet does not necessarily carry business meaning.
 
-Một Domain Event cần diễn đạt sự thay đổi hoặc sự thật mà chuyên gia nghiệp vụ quan tâm. Ví dụ, `InvoiceIssued` có ý nghĩa nghiệp vụ; `InvoiceControllerPostCalled` thường chỉ mô tả chi tiết triển khai.
+A Domain Event needs to express a change or fact that domain experts care about. For example, `InvoiceIssued` has business meaning; `InvoiceControllerPostCalled` typically describes only an implementation detail.
 
-## 3. Command: yêu cầu hệ thống thực hiện hành động
+## 3. Command: Requesting the System to Perform an Action
 
-Command là yêu cầu một hành động được thực hiện. Command diễn đạt ý định của người gửi tại thời điểm gửi, chưa khẳng định rằng hành động đã thành công. Command thường được đặt tên bằng động từ ở dạng mệnh lệnh hoặc nguyên thể, ví dụ `PlaceOrder`, `ReserveInventory`, `AuthorizePayment`, `CancelOrder`.
+A Command is a request for an action to be performed. A Command expresses the sender's intent at the moment of sending, without asserting that the action succeeded. Commands are usually named with imperative or base-form verbs, for example `PlaceOrder`, `ReserveInventory`, `AuthorizePayment`, `CancelOrder`.
 
-Một command thường có:
+A Command typically has:
 
-- Tên hành động cần thực hiện.
-- Đối tượng hoặc phạm vi mà hành động hướng đến.
-- Dữ liệu cần thiết để kiểm tra và thực thi yêu cầu.
-- Ngữ cảnh người gửi hoặc thông tin phục vụ kiểm soát quyền nếu cần.
+- The name of the action to perform.
+- The object or scope toward which the action is directed.
+- The data needed to validate and execute the request.
+- Sender context or information for authorization checks if needed.
 
-### 3.1. Command có thể được chấp nhận hoặc từ chối
+### 3.1. A Command Can Be Accepted or Rejected
 
-Ví dụ, command `PlaceOrder` có thể được gửi nhưng không được chấp nhận vì giỏ hàng rỗng, sản phẩm không còn được bán hoặc thông tin bắt buộc bị thiếu. Command vẫn là một yêu cầu hợp lệ về mặt diễn đạt; kết quả xử lý mới quyết định event nào được phát sinh.
+For example, the `PlaceOrder` command may be sent yet rejected because the cart is empty, an item is no longer for sale, or required information is missing. The command is still a valid expression of a request; the processing result determines which event is emitted.
 
-Một command có thể dẫn đến:
+A command can result in:
 
-- Không có event nghiệp vụ nếu yêu cầu bị từ chối và việc từ chối không cần được lưu như một sự thật miền.
-- Một event nếu hành động tạo ra một kết quả nghiệp vụ.
-- Nhiều event nếu một hành động tạo ra nhiều sự thật có ý nghĩa.
-- Một phản hồi lỗi hoặc kết quả từ chối để người gửi biết lý do yêu cầu không được thực hiện.
+- No business event if the request is rejected and the rejection does not need to be stored as a domain fact.
+- One event if the action produces one meaningful business outcome.
+- Multiple events if one action produces multiple meaningful facts.
+- An error response or rejection result so the sender knows why the request was not carried out.
 
-Không nên mặc định mỗi command luôn tạo đúng một event. Mối quan hệ giữa command và event phụ thuộc vào quy tắc nghiệp vụ.
+Do not assume every command always produces exactly one event. The relationship between commands and events depends on business rules.
 
-### 3.2. Cách đặt tên command
+### 3.2. Naming Commands
 
-Tên command cần nói rõ hành động được yêu cầu:
+A command name should state the requested action clearly:
 
-- `PlaceOrder` — yêu cầu tạo đơn hàng.
-- `ChangeDeliveryAddress` — yêu cầu thay đổi địa chỉ giao hàng.
-- `ReserveInventory` — yêu cầu giữ hàng.
-- `AuthorizePayment` — yêu cầu ủy quyền thanh toán.
-- `CancelOrder` — yêu cầu hủy đơn.
+- `PlaceOrder` — request to create an order.
+- `ChangeDeliveryAddress` — request to change the delivery address.
+- `ReserveInventory` — request to reserve stock.
+- `AuthorizePayment` — request to authorize payment.
+- `CancelOrder` — request to cancel an order.
 
-Tránh dùng tên event làm command. `OrderPlaced` nói rằng đơn đã được đặt; `PlaceOrder` yêu cầu đặt đơn. Tránh cả tên quá chung như `ProcessOrder` nếu có thể gọi tên hành động nghiệp vụ cụ thể.
+Avoid using an event name as a command. `OrderPlaced` states the order was placed; `PlaceOrder` requests placing an order. Also avoid overly generic names like `ProcessOrder` when a specific business action can be named.
 
-### 3.3. Command không nhất thiết do con người gửi
+### 3.3. Commands Do Not Have to Come from Humans
 
-Command có thể đến từ giao diện người dùng, một hệ thống bên ngoài, một tiến trình theo lịch hoặc một Policy phản ứng với event. Vì vậy, khi nhìn thấy command, không nên mặc định luôn có người dùng trực tiếp nhấn nút.
+A command can originate from a user interface, an external system, a scheduled job, or a Policy reacting to an event. Therefore, seeing a command does not imply a user directly clicked a button.
 
-Ví dụ, sau `OrderPlaced`, Policy có thể phát sinh `ReserveInventory`. Command này được tạo tự động theo quy tắc nghiệp vụ, dù không có người dùng nào yêu cầu giữ hàng ở thời điểm đó.
+For example, after `OrderPlaced`, a Policy can generate `ReserveInventory`. This command is generated automatically per business rules, even though no user requested stock reservation at that moment.
 
-## 4. Actor: ai hoặc hệ thống nào khởi tạo yêu cầu?
+## 4. Actor: Who or What Initiates the Request?
 
-Actor là vai trò hoặc tác nhân khởi tạo một command. Actor có thể là con người, vai trò nghiệp vụ, hệ thống bên ngoài hoặc một tác nhân tự động. Actor giúp trả lời câu hỏi ai có mục tiêu và khởi xướng hành động trong tình huống đang mô hình hóa.
+An Actor is the role or agent that initiates a command. An Actor can be a human, a business role, an external system, or an automated agent. Actors answer who has a goal and initiates an action in the modeled scenario.
 
-Ví dụ:
+Examples:
 
-- `Customer` — khách hàng yêu cầu đặt đơn hoặc hủy đơn.
-- `SalesRepresentative` — nhân viên bán hàng tạo đơn thay khách.
-- `WarehouseOperator` — nhân viên kho xác nhận một thao tác xử lý hàng.
-- `PaymentGateway` — cổng thanh toán gửi kết quả hoặc yêu cầu tích hợp về hệ thống.
-- `Scheduler` — tác nhân thời gian kích hoạt một công việc theo lịch.
+- `Customer` — a customer requesting to place or cancel an order.
+- `SalesRepresentative` — a salesperson creating an order on behalf of a customer.
+- `WarehouseOperator` — a warehouse worker confirming a stock-handling step.
+- `PaymentGateway` — a payment gateway sending authorization results or integration requests to the system.
+- `Scheduler` — a time-based actor triggering a scheduled task.
 
-### 4.1. Actor là vai trò trong một ngữ cảnh
+### 4.1. An Actor Is a Role in a Context
 
-Một người có thể giữ nhiều vai trò. Cùng một nhân viên có thể là `SalesRepresentative` khi tạo đơn cho khách và là `SupportAgent` khi xử lý yêu cầu hỗ trợ. Mô hình nên thể hiện vai trò liên quan đến hành động, thay vì chỉ ghi tên cá nhân hoặc dùng một actor chung là `User` cho mọi tình huống.
+One person can hold multiple roles. The same employee can be `SalesRepresentative` when creating an order for a customer and `SupportAgent` when handling a support request. The model should show the role relevant to the action, rather than writing an individual's name or using a generic `User` actor everywhere.
 
-Actor cũng không nhất thiết tương ứng một bảng hoặc một class trong mô hình miền. Actor có thể là một vai trò trong quy trình, một hệ thống tích hợp hoặc một nguồn khởi tạo hành động. Việc có cần mô hình hóa danh tính và quyền hạn thành entity hay không là quyết định khác.
+An Actor does not necessarily correspond to a table or a class in the domain model. An Actor can be a process role, an external integration system, or a source initiating an action. Whether identity and permissions need to be modeled as entities is a separate decision.
 
-### 4.2. Actor và người thực thi command không phải lúc nào cũng là một
+### 4.2. The Actor and the Command Executor Are Not Always the Same
 
-Actor khởi tạo ý định; hệ thống xử lý command. Ví dụ, khách hàng gửi `PlaceOrder`, nhưng command được xử lý bởi Ordering. Sau đó, một Policy có thể tạo `ReserveInventory` và command được Inventory xử lý.
+The Actor initiates the intent; the system executes the command. For example, a customer sends `PlaceOrder`, while the command is handled by Ordering. Then, a Policy can produce `ReserveInventory`, which is handled by Inventory.
 
-Trong sơ đồ, nên đặt actor cạnh command mà actor khởi tạo. Không cần gắn actor vào mọi event hoặc mọi bước nội bộ nếu điều đó không giúp hiểu luồng nghiệp vụ.
+On the diagram, place the actor next to the command they initiate. There is no need to attach an actor to every event or every internal step if doing so does not help understand the business flow.
 
-### 4.3. Actor và hệ thống ngoài
+### 4.3. Actors and External Systems
 
-Một hệ thống ngoài có thể là actor khi nó khởi tạo một yêu cầu đối với context hiện tại. Ví dụ, cổng thanh toán gửi thông báo kết quả ủy quyền; adapter nhận thông báo và chuyển thành command `RecordAuthorizationResult` để Payment xử lý. Khi Payment xác nhận kết quả và cập nhật mô hình, nó có thể phát `PaymentAuthorized`.
+An external system can be an actor when it initiates a request to the current context. For example, a payment gateway sends an authorization result notification; an adapter receives it and translates it into a `RecordAuthorizationResult` command for Payment to handle. Once Payment verifies the result and updates its model, it can emit `PaymentAuthorized`.
 
-Phân biệt actor bên ngoài với event bên ngoài rất quan trọng. “Cổng thanh toán” là nguồn gửi thông tin; “giao dịch đã được ủy quyền” là sự thật mà hệ thống cần xác minh và ghi nhận theo quy tắc của mình.
+Distinguishing an external actor from an external event is important. The "payment gateway" is the source sending information; "payment authorized" is the fact the system must verify and record according to its own rules.
 
-## 5. Policy: quy tắc phản ứng với sự kiện
+## 5. Policy: The Rule Reacting to an Event
 
-Policy là quy tắc mô tả điều gì cần xảy ra khi một event xuất hiện. Trong EventStorming, Policy thường được diễn đạt bằng câu “Khi [event] xảy ra, nếu [điều kiện], hãy gửi [command]”. Policy giúp thể hiện sự liên kết giữa các phần của quy trình mà không phải giả định rằng một actor luôn trực tiếp khởi tạo mọi hành động.
+A Policy is a rule describing what needs to happen when an event appears. In EventStorming, a Policy is often expressed as "When [event] occurs, if [condition], send [command]". Policies show the links between parts of a process without assuming an actor directly triggers every action.
 
-Ví dụ:
+Example:
 
-> Khi `OrderPlaced` xảy ra, nếu đơn cần được giữ hàng, gửi command `ReserveInventory`.
+> When `OrderPlaced` occurs, if the order requires stock reservation, send the `ReserveInventory` command.
 
-Policy ở đây là quy tắc phản ứng; `ReserveInventory` là command được phát sinh theo quy tắc đó. Hai thứ có liên quan nhưng khác nhau: Policy giải thích vì sao hành động được yêu cầu, Command nói rõ hành động nào được yêu cầu.
+Here, the Policy is the reactive rule; `ReserveInventory` is the command generated under that rule. The two are related yet distinct: the Policy explains why the action is requested, while the Command states what action is requested.
 
-### 5.1. Cách diễn đạt Policy
+### 5.1. Expressing a Policy
 
-Một Policy dễ hiểu thường chỉ ra:
+An easy-to-understand Policy typically specifies:
 
-1. Event nào kích hoạt quy tắc?
-2. Có điều kiện hoặc ngoại lệ nào cần kiểm tra không?
-3. Command nào được gửi khi điều kiện thỏa mãn?
-4. Nếu điều kiện không thỏa mãn thì điều gì xảy ra?
+1. Which event triggers the rule?
+2. Are there conditions or exceptions to check?
+3. Which command is sent when the condition is met?
+4. What happens if the condition is not met?
 
-Ví dụ:
+Examples:
 
-- Khi `InventoryReserved` xảy ra, nếu đơn yêu cầu thanh toán trước khi xác nhận, gửi `AuthorizePayment`.
-- Khi `PaymentAuthorized` xảy ra, gửi `ConfirmOrder` cho Ordering.
-- Khi `OrderCancelled` xảy ra trước khi hàng được giao, yêu cầu giải phóng số lượng đã giữ.
-- Khi `ShipmentDispatched` xảy ra, gửi thông tin vận chuyển cho khách hàng.
+- When `InventoryReserved` occurs, if the order requires payment before confirmation, send `AuthorizePayment`.
+- When `PaymentAuthorized` occurs, send `ConfirmOrder` to Ordering.
+- When `OrderCancelled` occurs before goods are dispatched, request releasing the reserved quantities.
+- When `ShipmentDispatched` occurs, send shipping details to the customer.
 
-Các câu trên là chính sách minh họa. Chính sách thực tế phải được xác nhận với chuyên gia nghiệp vụ, đặc biệt ở những trường hợp thất bại hoặc ngoại lệ.
+These statements are illustrative policies. Real policies must be verified with domain experts, especially in failure or exception cases.
 
-### 5.2. Policy không phải event và cũng không phải command
+### 5.2. A Policy Is Neither an Event Nor a Command
 
-Ba câu sau thể hiện ba loại thông tin khác nhau:
+The following three statements express three different types of information:
 
-| Câu | Loại | Lý do |
+| Statement | Type | Reason |
 |---|---|---|
-| Đơn hàng đã được đặt | Domain Event | Một sự thật đã xảy ra |
-| Hãy giữ hàng cho đơn này | Command | Một hành động đang được yêu cầu |
-| Khi đơn được đặt, yêu cầu giữ hàng | Policy | Quy tắc liên kết event với command |
+| Order has been placed | Domain Event | A fact that has happened |
+| Reserve stock for this order | Command | An action being requested |
+| When an order is placed, request stock reservation | Policy | A rule linking an event to a command |
 
-Policy không nhất thiết là một class `Policy` trong mã nguồn. Khi triển khai, nó có thể nằm trong application service, process manager, workflow engine, event handler hoặc một thành phần điều phối khác. EventStorming tập trung làm rõ quy tắc nghiệp vụ trước khi quyết định cấu trúc code.
+A Policy does not have to be a `Policy` class in source code. At implementation time, it might live in an application service, process manager, workflow engine, event handler, or another coordinating component. EventStorming focuses on clarifying business rules before deciding on code structure.
 
-### 5.3. Policy và quy trình nhiều bước
+### 5.3. Policies and Multi-Step Processes
 
-Một Policy đơn giản có thể phát sinh một command. Quy trình dài hơn có thể gồm nhiều Policy, event và command, đồng thời phải giữ trạng thái tiến trình qua nhiều bước. Khi đó, nhóm có thể cần mô hình hóa process manager hoặc saga trong thiết kế kỹ thuật.
+A simple Policy may generate a single command. A longer process may involve multiple Policies, events, and commands, while maintaining progress state across multiple steps. In that case, the team may need to model a process manager or saga in the technical design.
 
-Không nên nhồi toàn bộ quy trình vào một Policy khổng lồ. Hãy tách theo những phản ứng nghiệp vụ có thể diễn đạt rõ, và làm nổi bật điểm cần quyết định, chờ kết quả hoặc xử lý thất bại.
+Do not stuff an entire process into one giant Policy. Split by clearly expressible business reactions, and highlight points requiring decisions, waiting for results, or handling failures.
 
-## 6. Phân biệt bốn thành phần bằng câu hỏi và ngữ pháp
+## 6. Distinguishing the Four Elements Using Questions and Grammar
 
-Khi đứng trước một sticky note, hãy thử đặt nó vào một trong bốn câu hỏi:
+When facing a sticky note, try testing it against one of four questions:
 
-- **Event:** Điều gì đã xảy ra? Có thể kể lại như một sự thật trong quá khứ không?
-- **Command:** Hệ thống được yêu cầu làm gì? Có thể diễn đạt bằng một động từ mệnh lệnh không?
-- **Actor:** Ai hoặc hệ thống nào khởi tạo yêu cầu đó? Có thể xác định vai trò cụ thể không?
-- **Policy:** Quy tắc nào khiến một event dẫn đến command tiếp theo? Có thể diễn đạt bằng cấu trúc “khi... thì...” không?
+- **Event:** What happened? Can it be told as a fact in the past?
+- **Command:** What is the system being asked to do? Can it be phrased with an imperative verb?
+- **Actor:** Who or which system initiates that request? Can a specific role be identified?
+- **Policy:** Which rule makes an event lead to the next command? Can it be phrased with a "when... then..." structure?
 
-Ví dụ với câu “Kho giữ hàng cho đơn sau khi đơn được ghi nhận”:
+Example with "Warehouse reserves stock for the order after the order is recorded":
 
-- `OrderPlaced` là event.
-- `ReserveInventory` là command.
-- `Customer` có thể là actor khởi tạo command `PlaceOrder` trước đó.
-- Policy là “Khi `OrderPlaced` xảy ra, gửi `ReserveInventory`”.
+- `OrderPlaced` is the event.
+- `ReserveInventory` is the command.
+- `Customer` may be the actor who initiated `PlaceOrder` earlier.
+- The Policy is "When `OrderPlaced` occurs, send `ReserveInventory`".
 
-Ngữ pháp giúp nhận diện nhanh nhưng không thay thế việc hiểu nghiệp vụ. Một cụm danh từ có thể là tên đối tượng, event hoặc dữ liệu; cần kiểm tra xem nó đang diễn đạt sự thật đã xảy ra hay chỉ là một khái niệm. Một động từ cũng có thể mô tả hành động đã hoàn thành hoặc yêu cầu chưa thực hiện; hãy xác định thời điểm và trạng thái của hành động.
+Grammar helps with quick identification, though it does not replace understanding the business. A noun phrase could be an object name, an event, or data; check whether it expresses a fact that occurred or just a concept. A verb can likewise describe a completed action or an unexecuted request; determine the timing and status of the action.
 
-## 7. Ví dụ xuyên suốt: đặt hàng, giữ kho và thanh toán
+## 7. End-to-End Example: Ordering, Stock Reservation, and Payment
 
-Giả sử khách hàng đặt một đơn hàng có hai dòng sản phẩm. Ordering kiểm tra thông tin và ghi nhận đơn. Sau đó, hệ thống yêu cầu Inventory giữ số lượng cần thiết. Nếu kho giữ thành công, Payment thực hiện ủy quyền thanh toán. Khi thanh toán được xác nhận, Ordering chuyển đơn sang trạng thái đã xác nhận.
+Suppose a customer places an order with two line items. Ordering validates the details and records the order. Then the system asks Inventory to reserve the needed quantities. If reservation succeeds, Payment authorizes the payment. Once payment is confirmed, Ordering transitions the order to confirmed.
 
-### 7.1. Xác định Actor và Command đầu tiên
+### 7.1. Identifying the First Actor and Command
 
-Actor là `Customer`. Command là `PlaceOrder`. Command mang mã khách, các dòng hàng, địa chỉ giao và dữ liệu cần thiết để Ordering kiểm tra yêu cầu.
+The Actor is `Customer`. The Command is `PlaceOrder`. The command carries the customer ID, line items, shipping address, and data needed for Ordering to validate the request.
 
-Nếu nhân viên tạo đơn thay khách, actor có thể là `SalesRepresentative`. Cùng command `PlaceOrder` có thể được khởi tạo bởi các actor khác nhau, nhưng quy tắc xử lý của Ordering vẫn cần nhất quán trong context.
+If an employee creates an order on behalf of a customer, the actor may be `SalesRepresentative`. The same `PlaceOrder` command can be initiated by different actors, while Ordering's processing rules remain consistent within the context.
 
-### 7.2. Xác định Event sau khi command được xử lý
+### 7.2. Identifying the Event After Command Handling
 
-Nếu yêu cầu hợp lệ và đơn được ghi nhận, Ordering phát `OrderPlaced`. Event này thể hiện sự thật rằng đơn đã được tạo. Nếu đơn bị từ chối, hệ thống có thể trả kết quả từ chối; nếu việc từ chối có ý nghĩa nghiệp vụ cần lưu hoặc thông báo, có thể phát một event cụ thể như `OrderPlacementRejected` theo mô hình đã thống nhất.
+If the request is valid and the order is recorded, Ordering emits `OrderPlaced`. This event represents the fact that the order was created. If the order is rejected, the system can return a rejection result; if the rejection carries business significance needing storage or notification, a specific event such as `OrderPlacementRejected` can be emitted according to the agreed model.
 
-### 7.3. Xác định Policy phản ứng
+### 7.3. Identifying Reactive Policies
 
-Khi `OrderPlaced` xuất hiện, Policy kiểm tra quy tắc và gửi `ReserveInventory`. Inventory xử lý command. Nếu đủ hàng và giữ thành công, Inventory phát `InventoryReserved`. Nếu không đủ hàng, có thể phát `InventoryReservationRejected` hoặc một event kết quả khác phản ánh đúng ngôn ngữ miền.
+When `OrderPlaced` appears, a Policy checks rules and sends `ReserveInventory`. Inventory processes the command. If stock is sufficient and reservation succeeds, Inventory emits `InventoryReserved`. If insufficient, it can emit `InventoryReservationRejected` or another outcome event reflecting the domain language.
 
-Khi `InventoryReserved` xuất hiện, Policy gửi `AuthorizePayment`. Payment xử lý command và có thể phát `PaymentAuthorized` nếu nhà cung cấp chấp thuận. Khi `PaymentAuthorized` xuất hiện, Policy gửi `ConfirmOrder` đến Ordering. Ordering kiểm tra trạng thái hiện tại và phát `OrderConfirmed` nếu việc xác nhận hợp lệ.
+When `InventoryReserved` appears, a Policy sends `AuthorizePayment`. Payment processes the command and can emit `PaymentAuthorized` if the provider approves. When `PaymentAuthorized` appears, a Policy sends `ConfirmOrder` to Ordering. Ordering checks the current state and emits `OrderConfirmed` if confirmation is valid.
 
-### 7.4. Sơ đồ luồng
+### 7.4. Flow Diagram
 
 ```mermaid
 flowchart LR
     A[Actor: Customer] --> B[Command: PlaceOrder]
     B --> C[Event: OrderPlaced]
-    C --> D[Policy: Khi đơn được đặt, yêu cầu giữ hàng]
+    C --> D[Policy: When order is placed, request stock reservation]
     D --> E[Command: ReserveInventory]
     E --> F[Event: InventoryReserved]
-    F --> G[Policy: Khi hàng được giữ, yêu cầu ủy quyền]
+    F --> G[Policy: When stock is reserved, request authorization]
     G --> H[Command: AuthorizePayment]
     H --> I[Event: PaymentAuthorized]
-    I --> J[Policy: Khi thanh toán được ủy quyền, xác nhận đơn]
+    I --> J[Policy: When payment is authorized, confirm order]
     J --> K[Command: ConfirmOrder]
     K --> L[Event: OrderConfirmed]
 ```
 
-Sơ đồ trên là một chuỗi minh họa để phân biệt bốn loại thành phần. Hệ thống thật có thể xử lý thanh toán trước khi giữ hàng, cho phép xác nhận đơn trước khi thanh toán, hoặc dùng một quy trình khác. Điều cần giữ là mỗi command, event và policy phản ánh đúng quy tắc của miền.
+The diagram above is an illustrative chain to distinguish the four element types. Real systems might process payment before reserving stock, allow confirming an order before payment, or use a different flow. What must be preserved is that every command, event, and policy accurately reflects the rules of the domain.
 
-### 7.5. Bổ sung nhánh ngoại lệ
+### 7.5. Adding Exception Branches
 
-EventStorming có giá trị khi làm rõ cả đường đi thành công và các trường hợp ngoại lệ. Với ví dụ này, hãy thảo luận:
+EventStorming is valuable when it clarifies both the happy path and exception cases. With this example, discuss:
 
-- Nếu `PlaceOrder` bị từ chối, khách nhận được kết quả nào và có event nghiệp vụ nào cần ghi nhận không?
-- Nếu `ReserveInventory` thất bại, đơn chuyển sang trạng thái nào? Có thử kho khác hoặc chờ bổ sung hàng không?
-- Nếu giữ hàng thành công nhưng `AuthorizePayment` thất bại, hàng được giải phóng khi nào?
-- Nếu thanh toán thành công nhưng phản hồi bị gửi lặp lại, Payment và Ordering xử lý thế nào để không xác nhận hai lần?
-- Nếu khách hủy đơn khi đang chờ giữ hàng hoặc chờ thanh toán, command nào được gửi và context nào có quyền quyết định?
+- If `PlaceOrder` is rejected, what result does the customer receive, and is there any business event to record?
+- If `ReserveInventory` fails, what state does the order move to? Do we try another warehouse or wait for replenishment?
+- If stock reservation succeeds yet `AuthorizePayment` fails, when is stock released?
+- If payment succeeds yet the response is delivered repeatedly, how do Payment and Ordering avoid confirming twice?
+- If the customer cancels the order while waiting for reservation or payment, what command is sent and which context has decision authority?
 
-Những câu hỏi này giúp nhóm phát hiện Policy còn thiếu, command chưa rõ trách nhiệm hoặc event đang gộp nhiều kết quả khác nhau.
+These questions help the team discover missing Policies, commands with unclear ownership, or events conflating multiple outcomes.
 
-## 8. Minh họa các thành phần bằng Java
+## 8. Illustrating the Elements in Java
 
-EventStorming là hoạt động khám phá nghiệp vụ, không yêu cầu phải viết code ngay trong workshop. Tuy vậy, sau khi thống nhất ngôn ngữ, có thể biểu diễn command và event bằng kiểu dữ liệu riêng để giữ rõ ý nghĩa trong mã nguồn.
+EventStorming is a business discovery activity and does not require writing code during the workshop. However, once language is agreed upon, commands and events can be represented with distinct data types to keep meaning clear in source code.
 
 ```java
 import java.util.List;
@@ -269,114 +269,114 @@ record OrderId(UUID value) {}
 record CustomerId(UUID value) {}
 record OrderLineRequest(String sku, int quantity) {}
 
-// Command: yêu cầu đặt hàng.
+// Command: request to place an order.
 record PlaceOrder(
     CustomerId customerId,
     List<OrderLineRequest> lines
 ) {}
 
-// Event: đơn hàng đã được ghi nhận.
+// Event: order has been recorded.
 record OrderPlaced(
     OrderId orderId,
     CustomerId customerId
 ) {}
 
-// Command được tạo bởi Policy sau OrderPlaced.
+// Command generated by a Policy after OrderPlaced.
 record ReserveInventory(OrderId orderId) {}
 
-// Event do Inventory phát ra sau khi giữ hàng thành công.
+// Event emitted by Inventory after successfully reserving stock.
 record InventoryReserved(OrderId orderId) {}
 ```
 
-Trong ví dụ, `PlaceOrder` và `ReserveInventory` là các yêu cầu; `OrderPlaced` và `InventoryReserved` là các sự thật. `Customer` là actor khởi tạo `PlaceOrder`; Policy “khi đơn được đặt thì yêu cầu giữ hàng” giải thích vì sao `ReserveInventory` được tạo ra.
+In this example, `PlaceOrder` and `ReserveInventory` are requests; `OrderPlaced` and `InventoryReserved` are facts. `Customer` is the actor initiating `PlaceOrder`; the Policy "when an order is placed, request stock reservation" explains why `ReserveInventory` is generated.
 
-Đoạn mã chỉ minh họa cách đặt tên và phân loại. Trong ứng dụng thật, cần bổ sung xác thực dữ liệu, kiểm tra quyền, xử lý idempotency, lưu event bền vững nếu cần, version schema và cơ chế giao nhận tin cậy. Những chi tiết kỹ thuật này không thay đổi ngữ nghĩa của bốn thành phần trong mô hình.
+The code snippet only illustrates naming and categorization. In a real application, data validation, authorization checks, idempotency handling, durable event storage if needed, schema versioning, and reliable delivery mechanisms must be added. These technical details do not change the semantics of the four elements in the model.
 
-## 9. Các trường hợp dễ nhầm và cách xử lý
+## 9. Easily Confused Cases and How to Handle Them
 
-### 9.1. “Người dùng nhấn nút xác nhận” là command hay event?
+### 9.1. Is "User Clicks Confirm Button" a Command or an Event?
 
-Nếu mô tả yêu cầu gửi đến hệ thống, đó là command, ví dụ `ConfirmOrder`. Nếu muốn ghi nhận việc người dùng đã nhấn nút như một hành động giao diện, đó có thể là telemetry hoặc interaction event kỹ thuật. Nó không tự động là Domain Event. Domain Event chỉ xuất hiện khi một sự thật nghiệp vụ có ý nghĩa đã xảy ra, chẳng hạn `OrderConfirmed`.
+If describing the request sent to the system, it is a command, such as `ConfirmOrder`. If wanting to record that the user clicked a button as a UI interaction, that may be telemetry or a technical interaction event. It is not automatically a Domain Event. A Domain Event appears only when a meaningful business fact has occurred, such as `OrderConfirmed`.
 
-### 9.2. “Đơn hàng được xác nhận” là event hay trạng thái?
+### 9.2. Is "Order Confirmed" an Event or a State?
 
-`OrderConfirmed` là event diễn đạt việc xác nhận đã xảy ra. `CONFIRMED` là một giá trị trạng thái hiện tại của đơn. Event có thể được lưu trong lịch sử; trạng thái thường là kết quả hiện tại được suy ra hoặc duy trì từ các thay đổi. Hai khái niệm liên quan nhưng không đồng nhất.
+`OrderConfirmed` is the event expressing that confirmation occurred. `CONFIRMED` is a current state value of the order. Events can be stored in history; state is typically the current result derived from or maintained by changes. The two concepts are related yet not identical.
 
-### 9.3. “Khi đơn được tạo thì gửi email” là event hay policy?
+### 9.3. Is "When an Order Is Created, Send Email" an Event or a Policy?
 
-`OrderPlaced` là event. “Khi `OrderPlaced` xảy ra, gửi email xác nhận” là Policy. `SendOrderConfirmationEmail` có thể là command gửi tới thành phần thông báo. Email đã được gửi thành công có thể được biểu diễn bằng kết quả hoặc event riêng nếu nghiệp vụ cần theo dõi sự thật đó.
+`OrderPlaced` is the event. "When `OrderPlaced` occurs, send a confirmation email" is a Policy. `SendOrderConfirmationEmail` may be a command sent to the notification component. That the email was sent successfully can be represented as an outcome or separate event if the business needs to track that fact.
 
-### 9.4. “Hệ thống tự động” là actor hay policy?
+### 9.4. Is "Automated System" an Actor or a Policy?
 
-“Hệ thống tự động” thường quá chung để giúp hiểu nguyên nhân. Nếu một quy tắc phản ứng với event và phát command, hãy mô hình hóa quy tắc đó thành Policy. Nếu một tiến trình theo lịch chủ động khởi tạo command, `Scheduler` hoặc một actor có tên cụ thể có thể phù hợp. Đừng dùng Actor thay cho mọi cơ chế tự động.
+"Automated system" is usually too generic to help understand cause. If a rule reacts to an event and issues a command, model that rule as a Policy. If a scheduled process proactively initiates a command, `Scheduler` or a specifically named actor may be appropriate. Do not use Actor as a stand-in for every automated mechanism.
 
-### 9.5. Event từ hệ thống ngoài có phải Domain Event không?
+### 9.5. Is an Event from an External System a Domain Event?
 
-Một thông báo từ bên ngoài có thể là event trong ngôn ngữ của hệ thống gửi, nhưng context hiện tại cần xác minh, chuyển đổi và ghi nhận theo mô hình của mình. Ví dụ, webhook `authorization.succeeded` của nhà cung cấp có thể được adapter chuyển thành command `RecordAuthorizationResult`; Payment xử lý rồi phát `PaymentAuthorized`. Cách này giữ ranh giới giữa dữ liệu ngoài và sự thật đã được mô hình nội bộ xác nhận.
+An external notification may be an event in the sending system's language, yet the current context must verify, translate, and record it according to its own model. For example, a provider's `authorization.succeeded` webhook can be translated by an adapter into a `RecordAuthorizationResult` command for Payment to handle; Payment handles it and emits `PaymentAuthorized`. This maintains a boundary between external data and facts verified by the internal model.
 
-### 9.6. Một event có thể kích hoạt nhiều Policy không?
+### 9.6. Can One Event Trigger Multiple Policies?
 
-Có. `OrderPlaced` có thể kích hoạt Policy yêu cầu giữ hàng, Policy ghi nhận phân tích và Policy gửi thông báo. Các phản ứng này cần được phân biệt theo mục tiêu và trách nhiệm. Không phải tất cả đều là cùng một hành động hoặc cùng một bounded context.
+Yes. `OrderPlaced` can trigger a Policy to request stock reservation, a Policy to record analytics, and a Policy to send a notification. These reactions should be separated by goal and responsibility. They are not necessarily the same action or inside the same bounded context.
 
-## 10. Cách tổ chức workshop để phân biệt đúng thành phần
+## 10. Running the Workshop to Distinguish Elements Correctly
 
-Khi bắt đầu một buổi EventStorming, hãy thống nhất với người tham gia rằng mục tiêu là khám phá nghiệp vụ và dùng sticky note để thể hiện ý nghĩa, chưa phải quyết định kiến trúc kỹ thuật cuối cùng.
+When starting an EventStorming session, agree with participants that the goal is business discovery and using sticky notes to express meaning, not making final technical architecture decisions yet.
 
-Một cách thực hiện:
+One approach:
 
-1. **Bắt đầu bằng event:** mời người tham gia liệt kê những điều đã xảy ra trong quy trình theo thứ tự thời gian. Dùng tên quá khứ và tránh ghi hành động chưa hoàn tất như sự kiện.
-2. **Bổ sung command:** với mỗi event, hỏi hành động nào đã được yêu cầu để sự kiện đó xảy ra. Ghi command ở dạng động từ và phân biệt yêu cầu với kết quả.
-3. **Xác định actor:** hỏi ai khởi tạo từng command — khách hàng, nhân viên, hệ thống ngoài hay tiến trình theo lịch.
-4. **Tìm policy:** hỏi vì sao command tiếp theo được gửi sau một event. Viết quy tắc “khi... thì...” và bổ sung điều kiện, ngoại lệ.
-5. **Kiểm tra nhánh thất bại:** xem command có thể bị từ chối không, event kết quả nào xuất hiện, và Policy nào cần xử lý tiếp.
-6. **Đọc lại chuỗi nhân quả:** bắt đầu từ actor hoặc event bên ngoài, đi qua command, event và policy; xác nhận người tham gia hiểu cùng một ý nghĩa.
-7. **Ghi nhận điểm chưa rõ:** nếu chưa thống nhất một chính sách, đánh dấu câu hỏi và người cần xác nhận thay vì tự điền một quy tắc giả định.
+1. **Start with events:** invite participants to list what happened in the process in chronological order. Use past-tense names and avoid writing incomplete actions as events.
+2. **Add commands:** for each event, ask what action was requested to make that event happen. Write commands in verb form and distinguish requests from outcomes.
+3. **Identify actors:** ask who initiates each command — customer, employee, external system, or scheduled process.
+4. **Find policies:** ask why the next command is sent after an event. Write a "when... then..." rule and add conditions and exceptions.
+5. **Check failure branches:** examine whether the command can be rejected, what outcome event appears, and which Policy handles what follows.
+6. **Read back the causal chain:** start from an actor or external event, walk through commands, events, and policies; verify participants share the same understanding.
+7. **Record unclear points:** if a policy is not agreed upon, mark a question and who needs to confirm it rather than filling in an assumed rule.
 
-Trong Big Picture EventStorming, nhóm thường bắt đầu bằng event trên toàn miền để nhìn ra dòng chảy và vùng nóng. Khi đi sâu vào một quy trình, command, actor, policy, hệ thống ngoài và các chi tiết khác được bổ sung để giải thích cách event xảy ra. Không cần ép mọi buổi workshop dùng một thứ tự cứng; hãy chọn mức độ chi tiết theo mục tiêu.
+In Big Picture EventStorming, the team usually starts with events across the whole domain to see flow and hotspots. When zooming into a process, commands, actors, policies, external systems, and further details are added to explain how events occur. Do not force every workshop into a rigid order; choose the level of detail based on the goal.
 
-## 11. Sai lầm thường gặp
+## 11. Common Mistakes
 
-- **Viết command ở thì quá khứ:** `OrderPlaced` bị dùng như yêu cầu, khiến người đọc không biết đơn đã được tạo hay mới được yêu cầu tạo.
-- **Viết event ở dạng mệnh lệnh:** `ReserveInventory` bị ghi như một sự thật, dù kho chưa giữ hàng.
-- **Coi mọi hành động của người dùng là Domain Event:** thao tác giao diện không nhất thiết là một sự kiện nghiệp vụ.
-- **Dùng Actor chung chung:** `User` hoặc `System` xuất hiện ở mọi nơi mà không cho biết vai trò nào thực sự khởi tạo yêu cầu.
-- **Bỏ qua Policy:** command tiếp theo xuất hiện mà không ai giải thích vì sao nó được gửi.
-- **Gộp Policy vào Command:** “khi đơn được đặt thì giữ hàng” bị ghi thành một sticky note, làm mất sự phân biệt giữa quy tắc và hành động.
-- **Cho rằng mỗi command tạo đúng một event:** thực tế command có thể bị từ chối, tạo nhiều event hoặc không tạo event nghiệp vụ nào.
-- **Coi event như log kỹ thuật:** sơ đồ bị lấp bởi thao tác framework và chi tiết triển khai, che khuất sự thật nghiệp vụ.
-- **Chỉ mô hình hóa luồng thành công:** các nhánh thất bại, hủy, timeout và xử lý lặp thường chứa những quy tắc quan trọng.
-- **Cho rằng Policy luôn là một class riêng:** EventStorming mô tả quy tắc; cách triển khai có thể khác nhau tùy kiến trúc.
+- **Writing commands in the past tense:** `OrderPlaced` gets used as a request, leaving readers unsure whether the order was created or merely requested.
+- **Writing events in the imperative:** `ReserveInventory` gets written as a fact, even though the warehouse has not reserved stock yet.
+- **Treating every user action as a Domain Event:** UI interactions are not necessarily business events.
+- **Using generic Actors:** `User` or `System` appears everywhere without indicating which role actually initiates the request.
+- **Skipping Policies:** the next command appears without anyone explaining why it was sent.
+- **Merging Policy into Command:** "when order is placed, reserve stock" is written on a single sticky note, erasing the distinction between rule and action.
+- **Assuming every command produces exactly one event:** in reality, a command can be rejected, produce multiple events, or produce no business event at all.
+- **Treating events as technical logs:** the diagram gets buried in framework operations and implementation details, obscuring business facts.
+- **Modeling only the happy path:** failure, cancellation, timeout, and retry branches often contain the most important rules.
+- **Assuming a Policy is always a separate class:** EventStorming describes rules; implementation can vary depending on architecture.
 
-## 12. Checklist kiểm tra một bảng EventStorming
+## 12. Checklist for Reviewing an EventStorming Board
 
-Trước khi kết thúc workshop, hãy kiểm tra:
+Before ending the workshop, verify:
 
-- [ ] Event mô tả sự thật đã xảy ra và có tên cụ thể, dễ hiểu.
-- [ ] Command mô tả yêu cầu hành động và được đặt tên bằng động từ.
-- [ ] Actor chỉ rõ vai trò hoặc hệ thống khởi tạo command.
-- [ ] Policy giải thích vì sao event dẫn đến command tiếp theo.
-- [ ] Đã phân biệt event nghiệp vụ với log và thao tác giao diện.
-- [ ] Đã thể hiện trường hợp command bị từ chối hoặc không thể thực hiện.
-- [ ] Đã làm rõ các điều kiện và ngoại lệ của Policy.
-- [ ] Đã xác định context chịu trách nhiệm xử lý command và phát event.
-- [ ] Chuỗi nhân quả có thể được giải thích bằng ngôn ngữ nghiệp vụ.
-- [ ] Những điểm chưa thống nhất được ghi lại để tiếp tục xác nhận.
+- [ ] Events describe facts that have happened and have specific, understandable names.
+- [ ] Commands describe action requests and are named with verbs.
+- [ ] Actors clearly indicate the role or system initiating each command.
+- [ ] Policies explain why an event leads to the next command.
+- [ ] Business events are distinguished from logs and UI interactions.
+- [ ] Cases where commands are rejected or cannot execute are represented.
+- [ ] Policy conditions and exceptions are clarified.
+- [ ] Contexts responsible for handling commands and emitting events are identified.
+- [ ] Causal chains can be explained in business language.
+- [ ] Points without consensus are recorded for follow-up confirmation.
 
-## 13. Câu hỏi tự kiểm tra
+## 13. Self-Check Questions
 
-1. Domain Event khác Command ở thời điểm và ý nghĩa như thế nào?
-2. Vì sao `ReserveInventory` là Command còn `InventoryReserved` là Event?
-3. Một command có thể bị từ chối không? Khi đó có nhất thiết phải phát Domain Event không?
-4. Actor đại diện cho điều gì? Vì sao một người có thể đóng nhiều vai trò?
-5. Policy khác Command như thế nào trong câu “khi đơn được đặt thì yêu cầu giữ hàng”?
-6. Vì sao command có thể được tạo bởi một Policy mà không có người dùng trực tiếp khởi tạo?
-7. Phân biệt Domain Event với log kỹ thuật và trạng thái hiện tại như thế nào?
-8. Khi một event kích hoạt nhiều Policy, cần làm gì để sơ đồ vẫn dễ hiểu?
-9. Làm thế nào để mô hình hóa phản hồi từ hệ thống thanh toán bên ngoài?
-10. Trong quy trình đặt hàng, bạn sẽ bổ sung event, command và policy nào khi giữ hàng hoặc thanh toán thất bại?
+1. How does a Domain Event differ from a Command in timing and meaning?
+2. Why is `ReserveInventory` a Command while `InventoryReserved` is an Event?
+3. Can a command be rejected? When that happens, must a Domain Event necessarily be emitted?
+4. What does an Actor represent? Why can one person play multiple roles?
+5. How does a Policy differ from a Command in the statement "when an order is placed, request stock reservation"?
+6. Why can a command be generated by a Policy without a user directly initiating it?
+7. How do you distinguish a Domain Event from a technical log and current state?
+8. When one event triggers multiple Policies, what should be done to keep the diagram readable?
+9. How should responses from an external payment system be modeled?
+10. In the ordering flow, which events, commands, and policies would you add when stock reservation or payment fails?
 
-## Kết luận
+## Conclusion
 
-Trong EventStorming, Domain Event mô tả điều đã xảy ra, Command mô tả hành động được yêu cầu, Actor cho biết ai hoặc hệ thống nào khởi tạo yêu cầu, còn Policy giải thích quy tắc phản ứng với event bằng cách phát sinh command. Phân biệt đúng bốn thành phần giúp nhóm nhìn thấy chuỗi nhân quả và trách nhiệm nghiệp vụ rõ ràng hơn.
+In EventStorming, a Domain Event describes what happened, a Command describes the requested action, an Actor indicates who or which system initiates the request, and a Policy explains the rule that reacts to an event by generating a command. Correctly distinguishing these four elements helps the team see causal chains and business responsibilities more clearly.
 
-Khi mô hình hóa, hãy kiểm tra từng sticky note bằng câu hỏi về sự thật, ý định, tác nhân và quy tắc. Sau đó đọc lại cả luồng cùng chuyên gia nghiệp vụ, bao gồm cả trường hợp thất bại. Một bảng EventStorming tốt giúp mọi người hiểu cùng một quy trình và tạo nền tảng đáng tin cậy cho các quyết định thiết kế tiếp theo.
+When modeling, test each sticky note with questions about fact, intent, actor, and rule. Then read through the whole flow with domain experts, including failure cases. A good EventStorming board helps everyone understand the same process and provides a reliable foundation for subsequent design decisions.

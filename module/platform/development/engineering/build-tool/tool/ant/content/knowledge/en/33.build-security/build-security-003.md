@@ -1,72 +1,72 @@
-# Giữ bí mật ngoài buildfile, tệp phân phối và nhật ký trong Apache Ant
+# Keeping Secrets Out of Buildfiles, Distribution Archives, and Logs in Apache Ant
 
-Apache Ant thường được dùng để biên dịch, đóng gói và phát hành ứng dụng Java. Trong các bước này, bản dựng có thể cần mật khẩu kho lưu trữ, token của dịch vụ phát hành, khóa ký hoặc thông tin truy cập hệ thống nội bộ. Nếu đưa những giá trị đó trực tiếp vào `build.xml`, lưu chúng chung với tệp phát hành hoặc in ra nhật ký, một bản dựng thành công vẫn có thể gây lộ thông tin quan trọng.
+Apache Ant is commonly used to compile, package, and release Java applications. In these steps, the build may need repository passwords, release service tokens, signing keys, or internal system access credentials. If those values are placed directly in `build.xml`, stored alongside release files, or printed to logs, a successful build can still leak critical information.
 
-Nguyên tắc cốt lõi là **đưa bí mật đến đúng công cụ cần sử dụng tại đúng thời điểm, trong phạm vi ngắn nhất**, đồng thời bảo đảm nội dung được phát hành và nhật ký chỉ chứa dữ liệu được phép tiết lộ. Ant hỗ trợ tự động hóa quá trình này, nhưng **Ant property không phải một kho lưu trữ bí mật hay cơ chế che log tự động**.
+The core principle is **delivering secrets to the exact tool that needs them at the exact time, with the shortest possible scope**, while ensuring distributed contents and logs contain only data permitted to be disclosed. Ant helps automate this process, but **an Ant property is neither a secret vault nor an automatic log-masking mechanism**.
 
-Bài học hướng dẫn cách tổ chức bản dựng Ant an toàn ở ba ranh giới: **nguồn cấu hình build**, **đầu ra phân phối**, và **nhật ký/chẩn đoán**. Các ví dụ minh họa cách tách đóng gói khỏi phát hành, giới hạn danh sách tệp được đưa vào ZIP và chuyển quyền sử dụng thông tin xác thực cho một công cụ ngoài biết đọc secret từ môi trường được cấp riêng.
+This lesson teaches how to structure a safe Ant build across three boundaries: **build configuration sources**, **distribution outputs**, and **logs/diagnostics**. The examples illustrate separating packaging from publishing, restricting the list of files included in a ZIP, and delegating credential usage to an external tool that reads secrets from an isolated environment.
 
-## 1. Xác định những gì phải giữ bí mật
+## 1. Identifying What Must Be Kept Secret
 
-Một secret là giá trị mà người không được cấp quyền không nên biết hoặc sao chép. Các loại thường gặp trong quy trình Ant:
+A secret is a value that unauthorized parties should not know or copy. Common types in an Ant workflow:
 
-| Loại dữ liệu | Ví dụ | Nơi nên quản lý |
+| Data Type | Examples | Where It Should Be Managed |
 |---|---|---|
-| Mật khẩu và token phát hành | Token upload lên kho artifact, token CI/CD | Secret manager hoặc cơ chế lưu secret của CI |
-| Khóa ký | Private key dùng để ký JAR hay gói cài đặt | Kho khóa/credential store có kiểm soát quyền |
-| Thông tin tài khoản dịch vụ | API key, client secret, access token | Secret manager hoặc credential file nằm ngoài vùng build |
-| Dữ liệu cấu hình nhạy cảm | Mật khẩu cơ sở dữ liệu, URL kết nối chứa credential | Cấu hình runtime riêng, được cấp khi triển khai |
-| Thông tin dùng tạm | OTP, token ngắn hạn, session credential | Cấp ngay trước khi dùng và hủy hoặc cho hết hạn sau đó |
+| Passwords and release tokens | Artifact repository upload tokens, CI/CD tokens | Secret manager or CI secret storage mechanism |
+| Signing keys | Private keys used to sign JARs or installers | Access-controlled keystore/credential store |
+| Service account credentials | API keys, client secrets, access tokens | Secret manager or credential file outside the build area |
+| Sensitive configuration data | Database passwords, connection URLs containing credentials | Separate runtime configuration supplied at deployment |
+| Ephemeral credentials | OTPs, short-lived tokens, session credentials | Issued right before use and revoked or expired afterward |
 
-Không phải tất cả cấu hình đều là secret. Tên ứng dụng, phiên bản release, cổng mạng công khai, tên môi trường như `staging` hay `production` thường có thể xuất hiện trong manifest hoặc gói phân phối. Điều cần tránh là **giá trị xác thực** hoặc thông tin nội bộ chưa được phê duyệt công bố.
+Not all configuration is secret. Application name, release version, public network ports, and environment names such as `staging` or `production` can typically appear in manifests or distribution packages. What must be avoided are **authentication values** or internal details not approved for public release.
 
-Đặc biệt, **một secret có thể bị tiết lộ gián tiếp**: token nằm trong URL truy cập repository, password nằm trong thông báo lỗi HTTP, private key bị copy vào thư mục staging, hoặc Java source chứa hằng số nhạy cảm rồi được biên dịch vào `.class`. Việc không thấy một tệp tên `secrets.properties` trong ZIP chưa đủ chứng minh ZIP sạch.
+In particular, **a secret can be disclosed indirectly**: a token embedded in a repository URL, a password inside an HTTP error message, a private key copied into a staging directory, or Java source containing a sensitive constant compiled into a `.class` file. Not seeing a file named `secrets.properties` in a ZIP does not prove the ZIP is clean.
 
-## 2. Sơ đồ luồng dữ liệu an toàn
+## 2. Secure Data Flow Diagram
 
-Một cấu trúc phát hành nên có hai luồng tách biệt:
+A release structure should have two separate flows:
 
 ```text
-   Nguồn công khai đã chọn lọc
+   Selected public sources
               |
               v
        Ant target package
               |
               v
      dist/release.zip   ---------------------+
-       (không có secret)                    |
+       (no secrets)                         |
                                            v
-  Secret manager / CI secrets ------> Bước publish riêng
+  Secret manager / CI secrets ------> Separate publish step
              |                             |
-    Cấp token chỉ cho bước cần             v
-             +--------------------> Công cụ upload
-                                     (đọc token từ
-                                      môi trường hoặc
+    Supply token only where needed         v
+             +--------------------> Upload tool
+                                     (reads token from
+                                      environment or
                                       credential store)
                                            |
                                            v
                                     Artifact repository
 
-  Buildfile, source control, dist và log
-      không chứa giá trị bí mật.
+  Buildfile, source control, dist, and logs
+      contain no secret values.
 ```
 
-Trong thiết kế này, `build.xml` biết **cần chạy tác vụ nào**, nhưng không biết **giá trị token là gì**. Công cụ phát hành chỉ nhận token khi chạy ở môi trường đã được cấp quyền; không có lý do để thêm token vào ZIP, manifest, Java class hoặc tham số dòng lệnh.
+In this design, `build.xml` knows **which task to run**, but does not know **what the token value is**. The release tool receives the token only when running in a privileged environment; there is no reason to put the token into a ZIP, manifest, Java class, or command-line argument.
 
-Ba ranh giới cần xem xét:
+Three boundaries to examine:
 
-1. **Nguồn build:** file XML, properties, script, biến cấu hình và lịch sử Git.
-2. **Đầu ra build:** JAR/WAR/EAR/ZIP, thư mục `dist`, test report, source map, manifest, cache và tệp tạm.
-3. **Kênh quan sát:** terminal, log của Ant, log CI, exception/stack trace, báo cáo và log của các tiến trình con.
+1. **Build sources:** XML files, properties, scripts, configuration variables, and Git history.
+2. **Build outputs:** JAR/WAR/EAR/ZIP archives, `dist` directory, test reports, source maps, manifests, caches, and temporary files.
+3. **Observation channels:** terminal, Ant logs, CI logs, exceptions/stack traces, reports, and child-process logs.
 
-Bí mật đi qua một ranh giới mới chỉ khi thật sự cần. Càng ít bước xử lý giá trị secret, càng ít nơi phải kiểm tra rò rỉ.
+Secrets cross a new boundary only when truly necessary. The fewer steps handling secret values, the fewer places must be checked for leaks.
 
-## 3. Vì sao không nên đặt secret trong `build.xml`?
+## 3. Why Should Secrets Not Be Placed in `build.xml`?
 
-Ant cho phép khai báo property như sau:
+Ant allows declaring properties like this:
 
 ```xml
-<!-- Ví dụ KHÔNG an toàn: không làm theo -->
+<!-- UNSAFE example: do not follow -->
 <property name="deploy.password" value="my-production-password"/>
 <property name="deploy.token" value="token-value-here"/>
 
@@ -78,57 +78,57 @@ Ant cho phép khai báo property như sau:
 </target>
 ```
 
-Cách viết này tạo ít nhất ba nơi có thể lộ secret: giá trị nằm trong file được lưu hoặc commit; property có thể bị task và logger quan sát; tham số `--token` có thể xuất hiện trong danh sách tiến trình, thông báo lỗi hoặc log của công cụ upload.
+This style creates at least three places where secrets can leak: the value sits in a saved or committed file; the property can be observed by tasks and loggers; the `--token` argument can appear in process listings, error messages, or upload tool logs.
 
-Cùng vấn đề xuất hiện khi đặt secret vào:
+The same issue occurs when putting secrets into:
 
-- `build.xml` và mọi file XML được `<import>` hoặc `<include>`.
-- `build.properties`, `local.properties` hoặc các file `.properties` được đưa lên Git.
-- Script `.bat`, `.cmd`, `.sh` dùng để gọi Ant.
-- Metadata được sinh ra từ template có chứa password, token hoặc private key.
-- Lời gọi `ant -Ddeploy.token=...` viết trực tiếp trong script hay cấu hình CI.
+- `build.xml` and any XML files loaded via `<import>` or `<include>`.
+- `build.properties`, `local.properties`, or `.properties` files pushed to Git.
+- `.bat`, `.cmd`, or `.sh` scripts used to invoke Ant.
+- Metadata generated from templates containing passwords, tokens, or private keys.
+- Calls like `ant -Ddeploy.token=...` written directly in scripts or CI configs.
 
-**Ant property không có cơ chế “secret” đặc biệt.** Giá trị của `<property>` thường là chuỗi thông thường trong bộ nhớ, có thể được nội suy bằng `${...}` và truyền sang task khác. Việc đặt tên như `secret.password` không tự động ẩn giá trị khỏi nhật ký.
+**Ant properties have no special “secret” mechanism.** A `<property>` value is typically an ordinary string in memory, interpolatable with `${...}` and passed to other tasks. Naming it `secret.password` does not automatically hide the value from logs.
 
-### 3.1. Tại sao `-Dtoken=...` không phải cách cấp bí mật an toàn?
+### 3.1. Why Is `-Dtoken=...` Not a Safe Way to Supply Secrets?
 
-Lệnh sau trông tiện lợi nhưng không nên dùng cho credential:
+The following command looks convenient but should not be used for credentials:
 
 ```bash
 ant -f build.xml -Ddeploy.token=YOUR_REAL_TOKEN publish
 ```
 
-Token có thể được lưu trong lịch sử shell, trong cấu hình job, trong log dòng lệnh đã chạy hoặc bị quan sát qua thông tin tiến trình tùy hệ điều hành và quyền truy cập. Lệnh `-D` phù hợp cho **tham số không nhạy cảm** như phiên bản, môi trường hoặc đường dẫn công khai.
+The token can be saved in shell history, job configurations, executed command logs, or observed via process information depending on the OS and access permissions. `-D` is suitable for **non-sensitive parameters** such as version, environment, or public paths.
 
-Đẩy token sang `ANT_OPTS` hoặc tham số JVM `-D...` cũng không biến nó thành bí mật: giá trị vẫn có thể xuất hiện trong môi trường, đối số JVM hoặc dữ liệu chẩn đoán của tiến trình.
+Moving the token to `ANT_OPTS` or JVM `-D...` arguments does not make it secret either: the value can still appear in the environment, JVM arguments, or process diagnostics.
 
-### 3.2. `-propertyfile` và `<property file="...">` có an toàn không?
+### 3.2. Are `-propertyfile` and `<property file="...">` Safe?
 
-Tệp properties giúp tách cấu hình khỏi XML, nhưng bản thân tệp **không được mã hóa**. Nếu chứa secret, nó phải nằm ngoài vùng được commit/đóng gói, có quyền truy cập hạn chế, vòng đời rõ ràng và được cấp bởi hệ thống quản lý secret khi cần.
+Properties files separate configuration from XML, but the file itself **is not encrypted**. If it contains secrets, it must stay outside committed/packaged areas, have restricted permissions, a clear lifecycle, and be provisioned by a secret management system when needed.
 
-Ví dụ:
+Example:
 
 ```xml
-<!-- Cần thận trọng nếu file chứa credential -->
+<!-- Exercise caution if the file contains credentials -->
 <property file="private/local-credentials.properties"/>
 ```
 
-Cách đọc trên đưa giá trị vào hệ thống property của Ant. Sau đó mọi task có khả năng tham chiếu property đều có thể nhận được giá trị. Nếu logger, task hoặc debug dump ghi lại property, secret cũng có thể bị ghi ra. Khi chỉ một công cụ phát hành cần credential, nên để **chính công cụ đó** đọc từ credential store hoặc tệp được cấp quyền, thay vì nhập toàn bộ secret vào Ant.
+Reading it this way imports the values into Ant's property system. Thereafter any task capable of referencing properties can receive the value. If a logger, task, or debug dump records properties, secrets may be written out as well. When only one release tool needs credentials, let **that tool itself** read from a credential store or restricted file rather than importing all secrets into Ant.
 
-## 4. Nguồn cấp secret: ưu tiên secret manager và phạm vi ngắn
+## 4. Secret Sources: Prefer Secret Managers and Short Scopes
 
-Cách triển khai thường gặp là lưu credential trong secret manager của tổ chức hoặc vùng secret của nền tảng CI. Job được phân quyền sẽ cấp secret cho **bước sử dụng**; phần build/compile/package trước đó không cần biết giá trị.
+A common deployment pattern stores credentials in an organization's secret manager or the CI platform's secret store. An authorized job supplies the secret to the **step that uses it**; prior build/compile/package steps do not need to know the value.
 
-Có hai cách truyền phổ biến:
+There are two common ways to pass them:
 
-- **Biến môi trường được cấp cho tiến trình:** phù hợp khi công cụ đích có hỗ trợ đọc credential từ biến như `DEPLOY_TOKEN`.
-- **Tệp credential riêng bên ngoài workspace:** phù hợp khi công cụ cần một tệp cấu hình, keystore hoặc private key. Tệp phải do môi trường được kiểm soát cấp và chỉ có quyền đọc tối thiểu.
+- **Environment variables supplied to the process:** suitable when the target tool supports reading credentials from variables such as `DEPLOY_TOKEN`.
+- **Dedicated credential file outside the workspace:** suitable when the tool requires a config file, keystore, or private key. The file must be provisioned by a controlled environment with minimal read permissions.
 
-Cả hai đều yêu cầu bảo vệ môi trường chạy. Biến môi trường không được mã hóa mặc định; người hoặc tiến trình có quyền phù hợp trên cùng máy có thể xem chúng. Một tệp credential cũng có thể bị đọc nếu phân quyền sai hoặc bị chép vào artifact. Chúng là **cách hạn chế lộ secret trong nguồn và tham số**, không phải giải pháp bảo mật độc lập cho máy build.
+Both require protecting the execution environment. Environment variables are not encrypted by default; users or processes with sufficient privileges on the same machine can view them. A credential file can also be read if permissions are misconfigured or if it is copied into an artifact. They are **ways to limit secret exposure in source and arguments**, not standalone security solutions for the build machine.
 
-### 4.1. Ví dụ CI chỉ cấp secret ở bước publish
+### 4.1. CI Example Supplying Secrets Only in the Publish Step
 
-Ví dụ cú pháp GitHub Actions (minh họa môi trường CI; Ant không phụ thuộc GitHub Actions):
+GitHub Actions syntax example (illustrating a CI environment; Ant does not depend on GitHub Actions):
 
 ```yaml
 steps:
@@ -141,13 +141,13 @@ steps:
     run: ant -f build.xml publish
 ```
 
-Ở đây bước `package` không được cấp `DEPLOY_TOKEN`. Bước `publish` nhận token trong môi trường của tiến trình và tiến trình con, nếu công cụ phát hành cần nó. Cần cấu hình quyền của runner, quyền truy cập secret và xác thực job/branch theo chính sách của hệ thống CI.
+Here, the `package` step does not receive `DEPLOY_TOKEN`. The `publish` step receives the token in the environment of the process and child processes, if the release tool needs it. Configure runner permissions, secret access, and job/branch authentication according to the CI system's policies.
 
-**Không giả định cơ chế che secret của CI có thể chặn mọi rò rỉ.** Log có thể bị biến đổi bằng encode, chia nhỏ, viết sang file hoặc chuyển sang artifact trước khi bộ lọc che hoạt động. Phòng ngừa bằng cách không in secret là chính.
+**Do not assume CI secret masking can block every leak.** Logs can be transformed via encoding, split across lines, written to files, or moved into artifacts before the masking filter operates. Prevention relies primarily on not printing secrets.
 
-### 4.2. Cấp biến môi trường tạm thời khi chạy ở máy cá nhân
+### 4.2. Supplying Temporary Environment Variables on a Personal Machine
 
-Nếu công cụ phát hành chấp nhận `DEPLOY_TOKEN`, Bash có thể đọc token từ người dùng mà không đưa giá trị vào câu lệnh shell:
+If the release tool accepts `DEPLOY_TOKEN`, Bash can read a token from the user without placing the value in a shell command line:
 
 ```bash
 (
@@ -158,13 +158,13 @@ Nếu công cụ phát hành chấp nhận `DEPLOY_TOKEN`, Bash có thể đọc
 )
 ```
 
-Đây là ví dụ cho **Bash**. Dấu `-s` khiến nội dung đang nhập không hiện trên terminal; dùng subshell `(...)` để biến môi trường được giải phóng khỏi shell gọi khi khối lệnh kết thúc. Tránh bật `set -x` (shell tracing) trong lúc chuẩn bị/đọc credential; tránh lưu token vào lịch sử, log hoặc tệp tạm.
+This is a **Bash** example. `-s` keeps typed characters hidden on the terminal; the subshell `(...)` ensures the environment variable is released from the calling shell when the block finishes. Avoid enabling `set -x` (shell tracing) while preparing/reading credentials; avoid saving tokens to history, logs, or temporary files.
 
-Nếu tổ chức có công cụ lấy secret từ vault, nên sử dụng quy trình xác thực và cơ chế cấp credential của công cụ đó. Không nên tự tạo một script mật khẩu riêng khi nền tảng đã có secret manager.
+If the organization has a tool to retrieve secrets from a vault, use that tool's authentication workflow and credential issuance mechanism. Do not build a custom password script when the platform already provides a secret manager.
 
-### 4.3. Khi công cụ chỉ chấp nhận tệp credential
+### 4.3. When a Tool Accepts Only a Credential File
 
-Đặt tệp bên ngoài source tree và thư mục phân phối, ví dụ đường dẫn riêng do CI cấp:
+Place the file outside the source tree and distribution directory, such as a dedicated path provisioned by CI:
 
 ```text
 workspace/
@@ -174,16 +174,16 @@ workspace/
     build/
     dist/
 
-/secure-runtime/credentials/deploy.json  <-- chỉ tồn tại khi publish
+/secure-runtime/credentials/deploy.json  <-- exists only during publish
 ```
 
-Công cụ được phép đọc tệp trực tiếp. Ant chỉ cần biết nên chạy công cụ nào; không nhất thiết phải mở hay copy tệp đó. Trên Linux/macOS, giới hạn quyền đọc ở user của job; trên Windows, quản lý ACL tương ứng.
+The tool is allowed to read the file directly. Ant only needs to know which tool to run; it does not necessarily have to open or copy that file. On Linux/macOS, restrict read permissions to the job user; on Windows, manage ACLs accordingly.
 
-Không đặt credential file trong `src/main/resources`, `WEB-INF`, `META-INF`, thư mục Docker build context hoặc bất kỳ thư mục nào task `<copy>`/`<zip>`/`<jar>` có thể quét tự động.
+Do not place credential files inside `src/main/resources`, `WEB-INF`, `META-INF`, Docker build context directories, or any directory that `<copy>`/`<zip>`/`<jar>` tasks might scan automatically.
 
-## 5. Thiết kế Ant buildfile chỉ đóng gói dữ liệu công khai
+## 5. Designing an Ant Buildfile That Packages Only Public Data
 
-Ta xây ví dụ nhỏ mà người đọc có thể dùng làm mẫu. Source tree chứa đúng các tài nguyên dự kiến xuất bản:
+Let us build a small example readers can use as a template. The source tree contains only resources intended for publication:
 
 ```text
 safe-ant-release/
@@ -191,13 +191,13 @@ safe-ant-release/
 ├── public-release/
 │   ├── README.txt
 │   ├── config/
-│   │   └── app.properties       # chỉ chứa giá trị công khai
+│   │   └── app.properties       # contains only public values
 │   └── assets/
 │       └── description.txt
-└── dist/                        # Ant tạo khi chạy
+└── dist/                        # created by Ant at runtime
 ```
 
-Ví dụ `public-release/config/app.properties`:
+Example `public-release/config/app.properties`:
 
 ```properties
 app.name=sample-service
@@ -205,9 +205,9 @@ app.environment=production
 app.port=8080
 ```
 
-File này **không** có `db.password`, `api.key` hoặc khóa truy cập. Mật khẩu kết nối và token dành cho ứng dụng runtime sẽ được cấp khi triển khai theo cơ chế riêng của hệ thống chạy.
+This file contains **no** `db.password`, `api.key`, or access keys. Runtime connection passwords and tokens for the application will be supplied at deployment via the runtime system's own mechanism.
 
-Nội dung `build.xml`:
+Contents of `build.xml`:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -218,7 +218,7 @@ Nội dung `build.xml`:
     <target name="package">
         <mkdir dir="${dist.dir}"/>
 
-        <!-- Chỉ đưa những đường dẫn được cho phép vào ZIP -->
+        <!-- Include only allowed paths in the ZIP -->
         <zip destfile="${dist.dir}/release.zip" whenempty="fail">
             <fileset dir="${public.dir}">
                 <include name="README.txt"/>
@@ -232,9 +232,9 @@ Nội dung `build.xml`:
         <available file="${dist.dir}/release.zip"
                    property="release.exists"/>
         <fail unless="release.exists"
-              message="Chưa có release.zip; hãy chạy target package"/>
+              message="release.zip is missing; run the package target first"/>
 
-        <!-- Công cụ giả định tự đọc DEPLOY_TOKEN từ môi trường -->
+        <!-- Tool is assumed to read DEPLOY_TOKEN from the environment -->
         <exec executable="release-uploader" failonerror="true">
             <arg value="--artifact"/>
             <arg file="${dist.dir}/release.zip"/>
@@ -243,49 +243,49 @@ Nội dung `build.xml`:
 </project>
 ```
 
-Ở đây, `release-uploader` là **tên công cụ minh họa**, không phải lệnh có sẵn của Ant. Khi áp dụng thực tế, thay bằng ứng dụng phát hành đã cài đặt và xác nhận nó hỗ trợ lấy credential từ môi trường/secret store, không bắt buộc truyền bằng `--token=...`.
+Here, `release-uploader` is an **illustrative tool name**, not a built-in Ant command. When applying this in practice, substitute your installed release application and verify that it supports reading credentials from the environment/secret store rather than requiring `--token=...`.
 
-Chạy lần lượt:
+Run in sequence:
 
 ```bash
 ant -f build.xml package
 ant -f build.xml publish
 ```
 
-Lệnh thứ hai chỉ hoạt động nếu `release.zip` đã tồn tại, `release-uploader` có sẵn và môi trường đã cấp credential cho nó. Không có token nào được khai báo trong XML hoặc đưa vào command argument của `<exec>`.
+The second command works only if `release.zip` already exists, `release-uploader` is available, and the environment has supplied credentials to it. No token is declared in XML or passed in `<exec>` command arguments.
 
-### 5.1. Tại sao dùng allowlist thay vì quét cả thư mục dự án?
+### 5.1. Why Use an Allowlist Instead of Scanning the Entire Project Directory?
 
-Khác biệt đáng chú ý:
+Notable difference:
 
 ```xml
-<!-- Dễ đưa nhầm tệp nhạy cảm vào gói -->
+<!-- Easily pulls sensitive files into the package by mistake -->
 <zip destfile="dist/release.zip" basedir="."/>
 ```
 
-Cấu hình đó có thể đưa vào archive cả `.git`, file local, script nội bộ, log hoặc chính tệp ZIP đang được tạo tùy cấu trúc build. Chỉ khai báo `excludes="**/*secret*"` là chưa đủ: không thể dự đoán mọi tên tệp nhạy cảm.
+That configuration can pull `.git`, local files, internal scripts, logs, or the newly created ZIP file itself into the archive depending on build layout. Declaring only `excludes="**/*secret*"` is insufficient: you cannot anticipate every sensitive filename.
 
-Cấu hình an toàn hơn là chọn **cụ thể đường dẫn được phép** bằng `<fileset>` như ví dụ. Hãy coi thư mục `public-release` là nơi chỉ chứa nội dung có thể phát hành và xem lại từng pattern khi thêm file.
+A safer configuration selects **specific allowed paths** with `<fileset>` as in the example. Treat the `public-release` directory as a place containing only publishable content, and review each pattern when adding files.
 
-Một allowlist có thể vẫn vô tình đưa secret vào file được cho phép: nếu `config/app.properties` chứa `db.password`, đường dẫn được phép vẫn có nội dung không hợp lệ. Vì vậy cần kiểm soát **tên tệp lẫn nội dung tệp**.
+An allowlist can still accidentally include secrets inside an allowed file: if `config/app.properties` contains `db.password`, an allowed path still has invalid contents. Therefore, control **both filenames and file contents**.
 
-### 5.2. Không đặt secret trong JAR, WAR, ZIP hay manifest
+### 5.2. Do Not Put Secrets in JAR, WAR, ZIP, or Manifests
 
-Những vị trí đặc biệt dễ bị bỏ sót:
+Locations especially easy to overlook:
 
-| Đầu ra | Cách secret lọt vào |
+| Output | How Secrets Slip In |
 |---|---|
-| `.jar` / `.war` / `.ear` | Tài nguyên trong `src/main/resources`, `WEB-INF`, file cấu hình hoặc lớp Java chứa hằng số. |
-| `.zip` / `.tar` | `<fileset>` quá rộng, thư mục staging lẫn credential và artifact. |
-| `MANIFEST.MF` | `<manifest>` ghi property đã nội suy, URL chứa thông tin đăng nhập hoặc metadata nội bộ. |
-| Template đã thay thế biến | `<copy filtering="true">`, `<filterset>` hoặc `<replace>` đưa password/token vào file phát hành. |
-| Source map và báo cáo | Dữ liệu runtime, URL nội bộ, chuỗi cấu hình hoặc log đã được đóng gói. |
-| Container/image | Credential nằm trong Docker build context, layer hoặc biến môi trường được lưu ở cấu hình image. |
+| `.jar` / `.war` / `.ear` | Resources in `src/main/resources`, `WEB-INF`, config files, or Java classes containing constants. |
+| `.zip` / `.tar` | Overly broad `<fileset>`, staging directories mixing credentials and artifacts. |
+| `MANIFEST.MF` | `<manifest>` recording interpolated properties, URLs with credentials, or internal metadata. |
+| Variable-substituted templates | `<copy filtering="true">`, `<filterset>`, or `<replace>` inserting passwords/tokens into release files. |
+| Source maps and reports | Runtime data, internal URLs, config strings, or logs bundled inside. |
+| Containers/images | Credentials sitting in the Docker build context, layers, or environment variables saved in image config. |
 
-Ví dụ dễ gây rò rỉ nếu property chứa secret:
+Example likely to leak if a property holds a secret:
 
 ```xml
-<!-- KHÔNG làm theo: secret thành một phần manifest -->
+<!-- DO NOT follow: secret becomes part of the manifest -->
 <jar destfile="dist/app.jar" basedir="build/classes">
     <manifest>
         <attribute name="Deploy-Token" value="${deploy.token}"/>
@@ -293,26 +293,26 @@ Ví dụ dễ gây rò rỉ nếu property chứa secret:
 </jar>
 ```
 
-Manifest có thể xem bằng các công cụ thông thường; ký hoặc nén JAR không làm nội dung đó trở thành bí mật. Tương tự, base64 encoding và obfuscation không thay cho việc giữ credential ngoài tệp phân phối.
+Manifests can be inspected with ordinary tools; signing or compressing a JAR does not make its contents secret. Likewise, base64 encoding and obfuscation do not substitute for keeping credentials out of distribution files.
 
-Đối với ứng dụng cần thông tin bí mật khi chạy, hãy cấu hình **runtime** lấy credential từ môi trường triển khai hoặc secret store, thay vì biên dịch trực tiếp vào code hay đính kèm trong archive.
+For applications that need secret information at runtime, configure the **runtime** to fetch credentials from the deployment environment or secret store rather than compiling them into code or bundling them into archives.
 
-## 6. Nguy cơ rò rỉ khi lọc token và nội suy property
+## 6. Leak Risks During Token Filtering and Property Interpolation
 
-Ant hỗ trợ nhiều cách xử lý tệp văn bản:
+Ant supports several ways to process text files:
 
-- `<copy filtering="true">` và `<filterset>` để thay token trong file.
-- `<replace>` để thay chuỗi.
-- `<expandproperties>` và các filter/chain khác để nội suy giá trị.
-- `<echo file="...">` để ghi nội dung ra file.
-- `<propertyfile>` để tạo hoặc sửa file properties.
+- `<copy filtering="true">` and `<filterset>` to substitute tokens in files.
+- `<replace>` to substitute strings.
+- `<expandproperties>` and other filters/chains to interpolate values.
+- `<echo file="...">` to write content to a file.
+- `<propertyfile>` to create or modify properties files.
 
-Những task này hữu ích để tạo cấu hình, nhưng nếu đầu vào có secret, kết quả có thể trở thành artifact được lưu hoặc phát hành.
+These tasks are useful for generating configuration, but if inputs contain secrets, the output can become a stored or released artifact.
 
-Ví dụ không an toàn:
+Unsafe example:
 
 ```xml
-<!-- KHÔNG làm theo: phát hành file có token đã nội suy -->
+<!-- DO NOT follow: releasing a file with interpolated tokens -->
 <copy file="templates/app.properties"
       tofile="dist/config/app.properties"
       filtering="true">
@@ -322,24 +322,24 @@ Ví dụ không an toàn:
 </copy>
 ```
 
-Nếu template chứa `@API_KEY@`, tệp output có thể mang giá trị bí mật. Sau khi file xuất hiện trong `dist`, một bước khác có thể tải nó lên artifact repository mà không hiểu nội dung.
+If the template contains `@API_KEY@`, the output file can carry the secret value. Once the file appears in `dist`, another step might upload it to an artifact repository without understanding its contents.
 
-Mẫu tốt hơn là sử dụng placeholder công khai:
+A better pattern uses a public placeholder:
 
 ```properties
-# File đóng gói vào bản phát hành
+# File packaged into the release
 external.api.key.source=runtime-secret-store
 ```
 
-Đây là **cấu hình chỉ dẫn**, không phải giá trị API key. Ứng dụng hoặc nền tảng triển khai cần có cơ chế runtime tương ứng để đọc khóa thật.
+This is **directive configuration**, not the API key value. The application or deployment platform must have a corresponding runtime mechanism to read the real key.
 
-Nếu vì tương thích hệ thống mà cần sinh tệp chứa credential, chỉ tạo nó ở pha triển khai trên môi trường được kiểm soát, lưu ngoài workspace phát hành, đặt quyền truy cập tối thiểu, không lưu cache và dọn theo chính sách vận hành. Tránh dùng Ant làm nơi trung chuyển secret khi không cần thiết.
+If for system compatibility you must generate a file containing credentials, generate it only during the deployment phase in a controlled environment, store it outside the release workspace, set minimal access permissions, avoid caching it, and clean it up per operational policy. Avoid using Ant as a secret relay unnecessarily.
 
-## 7. Ngăn secret lọt vào log của Ant
+## 7. Preventing Secrets from Entering Ant Logs
 
-Một bản dựng có thể không chứa password trong XML nhưng vẫn rò rỉ khi mở chế độ debug hoặc khi task cố gắng in giá trị.
+A build may contain no passwords in XML yet still leak when debug mode is enabled or when tasks attempt to print values.
 
-Các lệnh thường gặp:
+Common commands:
 
 ```bash
 ant -f build.xml package
@@ -349,33 +349,33 @@ ant -f build.xml -logfile build.log package
 ant -diagnostics
 ```
 
-`-verbose` và `-debug` hữu ích để chẩn đoán target, dependency và property, nhưng mức chi tiết cao có thể khiến các giá trị hoặc đường dẫn nhạy cảm xuất hiện trong log tùy task/logger. `ant -diagnostics` đưa ra nhiều dữ liệu môi trường; cần rà soát trước khi chia sẻ.
+`-verbose` and `-debug` are helpful for diagnosing targets, dependencies, and properties, but high verbosity can expose sensitive values or paths in logs depending on tasks/loggers. `ant -diagnostics` outputs substantial environment data; review it before sharing.
 
-**`-logfile` không che dữ liệu bí mật.** Nó chỉ chuyển log sang tệp. `-quiet`/`-silent` cũng không phải biện pháp bảo mật đáng tin cậy; một task, listener hoặc ứng dụng con vẫn có thể viết secret vào file, stdout hoặc stderr.
+**`-logfile` does not redact secret data.** It only redirects logs to a file. `-quiet`/`-silent` is not a reliable security control either; a task, listener, or child application can still write secrets to files, stdout, or stderr.
 
-### 7.1. Các pattern cần tránh
+### 7.1. Patterns to Avoid
 
 ```xml
-<!-- KHÔNG làm theo khi giá trị là bí mật -->
+<!-- DO NOT follow when the value is secret -->
 <echo message="Deploy token: ${deploy.token}"/>
 <echo file="dist/deploy-log.txt" message="${deploy.token}"/>
 <echoproperties/>
 <fail message="Authentication failed for ${deploy.token}"/>
 ```
 
-`<echoproperties>` có thể ghi hàng loạt property của Ant, trong đó có những giá trị được lấy từ môi trường hoặc properties file. Nếu dùng `<property environment="env"/>` để nhập toàn bộ biến môi trường vào Ant, chính phạm vi dữ liệu có thể bị log cũng tăng lên.
+`<echoproperties>` can dump Ant properties en masse, including values pulled from the environment or properties files. If `<property environment="env"/>` is used to import all environment variables into Ant, the scope of data that could be logged grows accordingly.
 
-Khi cần thông báo lỗi, chỉ ghi trạng thái:
+When reporting errors, log only status:
 
 ```xml
 <fail message="Publish failed: check uploader exit code and permissions"/>
 ```
 
-Đừng đưa token hoặc URL mang credential vào thông báo để “dễ debug”. Nếu cần biết secret đang tồn tại hay không, kiểm tra điều kiện mà **không in giá trị**.
+Do not put tokens or URLs carrying credentials into messages for “easier debugging”. If you need to verify whether a secret exists, check the condition **without printing the value**.
 
-### 7.2. Chú ý tới tiến trình con và listener
+### 7.2. Watch Out for Child Processes and Listeners
 
-Một target có thể gọi công cụ khác:
+A target can invoke another tool:
 
 ```xml
 <exec executable="release-uploader" failonerror="true">
@@ -384,51 +384,51 @@ Một target có thể gọi công cụ khác:
 </exec>
 ```
 
-Dù Ant không tự in token, công cụ `release-uploader` vẫn có thể in request header, URL xác thực hoặc dump môi trường khi lỗi. Vì vậy phải kiểm tra hành vi log của **cả công cụ được gọi**.
+Even if Ant does not print the token itself, the `release-uploader` tool might print request headers, authentication URLs, or environment dumps on error. Therefore, inspect the logging behavior of **the invoked tool as well**.
 
-Tương tự, `-logger` và `-listener` cho phép thay cách ghi nhật ký và thêm bộ thu thập sự kiện. Một listener ghi tất cả message vào tệp khác có thể tạo bản sao của thông tin nhạy cảm. Việc cấu hình logger mới không đảm bảo redaction, trừ khi implementation có cơ chế lọc đã được xác minh.
+Similarly, `-logger` and `-listener` allow changing how logs are written and adding event collectors. A listener writing every message to another file can create copies of sensitive data. Configuring a new logger does not guarantee redaction unless the implementation has a verified filtering mechanism.
 
-Các task nhận đầu ra chương trình, như `<exec output="...">`, `<exec outputproperty="...">` hoặc redirector, có thể ghi lại nội dung stdout/stderr hoặc biến đầu ra thành property. Không dùng chúng để gom log chứa credential vào file phân phối hoặc bản ghi chẩn đoán.
+Tasks that capture program output, such as `<exec output="...">`, `<exec outputproperty="...">`, or redirectors, can record stdout/stderr contents or turn output into properties. Do not use them to collect logs containing credentials into distribution files or diagnostic records.
 
-### 7.3. Shell tracing và log CI
+### 7.3. Shell Tracing and CI Logs
 
-Một số rò rỉ xảy ra trước khi Ant chạy:
+Some leaks happen before Ant even starts:
 
 ```bash
-# Rủi ro nếu script bật tracing rồi tạo lệnh chứa secret
+# Risky if the script enables tracing and builds a command with a secret
 set -x
 ant -Ddeploy.token="$DEPLOY_TOKEN" publish
 ```
 
-Khi shell tracing bật, dòng lệnh sau khi thay biến có thể được ghi vào log. Bất kể có bật tracing hay không, truyền secret qua `-D...` vẫn đưa nó vào đối số tiến trình Ant.
+When shell tracing is on, the command line after variable expansion can be written to logs. Regardless of whether tracing is enabled, passing a secret via `-D...` still places it in the Ant process arguments.
 
-Trong CI, tránh in mọi biến môi trường bằng các lệnh chẩn đoán kiểu `env`, `printenv` hoặc dump toàn bộ cấu hình khi secret đã được cấp. Cơ chế log của CI phải có chính sách truy cập và thời gian giữ phù hợp, nhưng kiểm soát truy cập log không bù được việc đưa token vào log.
+In CI, avoid printing all environment variables with diagnostic commands like `env`, `printenv`, or dumping full configurations once secrets have been injected. CI log storage must have appropriate access policies and retention periods, but log access control does not compensate for putting tokens into logs.
 
-## 8. Kiểm tra gói phân phối trước khi phát hành
+## 8. Inspecting Distribution Packages Before Release
 
-Bước đóng gói kết thúc thành công chỉ chứng minh Ant tạo được artifact. Nó không chứng minh artifact không mang credential.
+A packaging step completing successfully only proves Ant produced an artifact. It does not prove the artifact carries no credentials.
 
-Có thể xem danh sách tệp trong ZIP/JAR bằng lệnh Java JDK:
+You can list files inside a ZIP/JAR using the Java JDK command:
 
 ```bash
 jar tf dist/release.zip
 ```
 
-Với ví dụ ở mục 5, danh sách dự kiến chỉ gồm những đường dẫn đã cho phép như `README.txt`, `config/app.properties` và `assets/description.txt` (có thể kèm entry thư mục). Nếu xuất hiện `.env`, `credentials.json`, private key hoặc log, hãy dừng phát hành và xem lại các `fileset`/task sinh artifact.
+With the example in section 5, the expected listing contains only allowed paths such as `README.txt`, `config/app.properties`, and `assets/description.txt` (possibly alongside directory entries). If `.env`, `credentials.json`, private keys, or logs appear, halt the release and review the `fileset`s/tasks producing the artifact.
 
-Cần kiểm tra thêm **nội dung** của các tệp đã được đóng gói, vì một secret có thể ẩn dưới tên file hoàn toàn bình thường. Có thể áp dụng công cụ quét secret được tổ chức phê duyệt ở bước kiểm tra artifact, chạy trên nội dung ZIP/JAR đã giải nén trong vùng tạm được bảo vệ. Nên cấu hình kết quả quét chỉ báo **có/không, vị trí và loại vấn đề**, tránh in giá trị secret thật vào log kiểm tra.
+You must also inspect the **contents** of packaged files, because a secret can hide under a completely ordinary filename. An organization-approved secret scanner can be applied during artifact inspection, running on extracted ZIP/JAR contents inside a protected temporary area. Configure scan results to report only **pass/fail, location, and issue type**, avoiding printing real secret values in verification logs.
 
-### 8.1. Danh sách cho phép và danh sách cấm
+### 8.1. Allowlists vs. Denylists
 
-Hai biện pháp có vai trò khác nhau:
+The two measures serve different roles:
 
-- **Allowlist:** chỉ đưa vào archive các tệp hoặc nhóm tệp được phép; đây là lựa chọn nền tảng.
-- **Denylist/gate:** chặn thêm một số mẫu sai phạm đã biết như `.env`, `*secret*` hoặc `credentials*`; hữu ích làm lớp bảo vệ bổ sung, nhưng không bao quát mọi trường hợp.
+- **Allowlist:** include only permitted files or file groups in the archive; this is the foundational choice.
+- **Denylist/gate:** additionally block known bad patterns such as `.env`, `*secret*`, or `credentials*`; useful as an extra defense layer, though not exhaustive.
 
-Ví dụ một điều kiện Ant chặn tệp có tên đáng ngờ trong **thư mục staging đã xác định**:
+Example Ant condition blocking suspiciously named files in a **defined staging directory**:
 
 ```xml
-<fail message="Có tệp nhạy cảm trong thư mục staging">
+<fail message="Sensitive file found in staging directory">
     <condition>
         <resourcecount when="greater" count="0">
             <fileset dir="build/staging">
@@ -441,48 +441,48 @@ Ví dụ một điều kiện Ant chặn tệp có tên đáng ngờ trong **th�
 </fail>
 ```
 
-Mẫu này phù hợp nếu target của bạn thực sự tạo `build/staging` và muốn bổ sung một cổng kiểm tra; thư mục phải tồn tại khi thực hiện. Một tệp có tên khác vẫn có thể chứa secret, nên ví dụ **không thay thế** việc hạn chế đầu vào và quét nội dung.
+This pattern fits when your target actually creates `build/staging` and you want an extra gate; the directory must exist at execution time. A differently named file can still hold secrets, so the example **does not replace** input restriction and content scanning.
 
-### 8.2. Kiểm tra các artifact phụ
+### 8.2. Checking Secondary Artifacts
 
-Ngoài file ZIP/JAR cuối cùng, xem cả:
+Beyond the final ZIP/JAR, inspect:
 
-- Thư mục build tạm và thư mục staging.
-- Test result XML/HTML, báo cáo coverage và log thử nghiệm.
-- Cache CI, artifact được upload tự động ngay cả khi job thất bại.
-- Docker build context và các layer/image được tạo nếu Ant gọi container tool.
-- Tệp nguồn đã sinh, manifest, tài nguyên đóng gói và file metadata.
-- Bản log sinh từ `-logfile`, `<record>` hoặc công cụ phát hành.
+- Temporary build directories and staging directories.
+- Test result XML/HTML, coverage reports, and test logs.
+- CI caches, artifacts uploaded automatically even when a job fails.
+- Docker build contexts and created layers/images if Ant invokes container tools.
+- Generated source files, manifests, bundled resources, and metadata files.
+- Log files generated by `-logfile`, `<record>`, or release tools.
 
-Nếu quy trình dùng chung thư mục cho build, staging và dist, những tệp cũ từ lượt trước có thể lọt vào đầu ra. Tổ chức thư mục rõ ràng và lựa chọn tệp theo allowlist giúp giảm nguy cơ này.
+If a workflow reuses the same directory for build, staging, and dist, stale files from earlier runs can slip into outputs. Clear directory separation and allowlist file selection help reduce this risk.
 
-## 9. Tách target build, package và publish
+## 9. Separating Build, Package, and Publish Targets
 
-Một build an toàn thường có cấu trúc:
+A secure build typically has this structure:
 
 ```text
-compile  -->  package  -->  kiểm tra artifact
+compile  -->  package  -->  verify artifact
                              |
                              v
-                      publish (có credential)
+                      publish (with credentials)
 ```
 
-Đối với ví dụ mục 5, `package` và `publish` là hai target độc lập. Bước publish kiểm tra có artifact trước khi gọi công cụ upload. Tại CI, có thể chạy `package` khi chưa cấp secret, kiểm tra ZIP, sau đó cấp secret cho một bước `publish` riêng.
+In the section 5 example, `package` and `publish` are two independent targets. The publish step checks that the artifact exists before calling the upload tool. In CI, you can run `package` without secrets, inspect the ZIP, and then supply secrets to a separate `publish` step.
 
-Lợi ích:
+Benefits:
 
-1. **Thời gian tồn tại secret ngắn:** các bước compile/test/package thường không cần truy cập credential phát hành.
-2. **Giảm phạm vi bị lộ:** script và task đóng gói không nhìn thấy secret mà chúng không cần.
-3. **Dễ kiểm tra:** artifact có thể được xác minh trước khi upload.
-4. **Dễ cấp quyền:** chỉ job hoặc bước được phê duyệt mới có quyền phát hành.
+1. **Short secret lifetime:** compile/test/package steps usually do not need access to release credentials.
+2. **Reduced exposure scope:** packaging scripts and tasks never see secrets they do not need.
+3. **Easier verification:** artifacts can be verified before upload.
+4. **Easier authorization:** only approved jobs or steps have release privileges.
 
-Tuy nhiên, tách target chỉ có ý nghĩa khi cơ chế CI thực sự giới hạn secret theo từng bước và workspace/runner được bảo vệ. Nếu đặt token vào biến môi trường của toàn bộ job từ đầu, mục tiêu giảm phạm vi truy cập sẽ không đạt.
+However, separating targets is meaningful only if the CI mechanism genuinely scopes secrets per step and workspaces/runners are protected. If a token is placed in the entire job's environment from the start, the goal of reducing access scope is defeated.
 
-Nếu cần ký JAR trước khi publish, thêm một bước ký riêng nhận private key từ hệ thống được bảo vệ. Private key không được đóng gói cùng JAR ký; quá trình ký chỉ nên tạo chữ ký và metadata công khai cần thiết.
+If the JAR needs signing before publishing, add a separate signing step that receives the private key from a protected system. The private key must not be packaged alongside the signed JAR; signing should produce only the signature and necessary public metadata.
 
-## 10. Không dùng `.gitignore` làm cơ chế bảo vệ duy nhất
+## 10. Do Not Rely on `.gitignore` as the Sole Protection
 
-Một số dự án thêm các mục sau:
+Some projects add entries like:
 
 ```gitignore
 .env
@@ -492,38 +492,38 @@ dist/
 build/
 ```
 
-Những pattern này giúp giảm nguy cơ **vô tình** đưa tệp mới vào Git. Nhưng `.gitignore` không ngăn:
+These patterns reduce the risk of **accidentally** adding new files to Git. However, `.gitignore` does not prevent:
 
-- Tệp đã được Git theo dõi từ trước tiếp tục xuất hiện trong commit.
-- Tệp bị copy hoặc nén vào ZIP bằng task Ant.
-- Token bị in trên terminal/log hoặc xuất hiện trong lệnh gọi CI.
-- Artifact/caches được upload ngoài cơ chế Git.
-- Secret từng được commit còn nằm trong lịch sử repository.
+- Already-tracked Git files from continuing to appear in commits.
+- Files from being copied or zipped into a ZIP by Ant tasks.
+- Tokens from being printed on terminals/logs or appearing in CI invocations.
+- Artifacts/caches from being uploaded outside Git.
+- Previously committed secrets from remaining in repository history.
 
-Nếu cần lưu một file config mẫu, hãy tạo template **không chứa secret**, chẳng hạn `credentials.example.properties` chỉ mô tả tên trường hoặc placeholder. File thật phải được cấp ở môi trường an toàn và nằm ngoài tập tin được phát hành.
+If you need to store a sample config file, create a **secret-free** template such as `credentials.example.properties` describing only field names or placeholders. The real file must be provisioned in a secure environment and kept outside distributed files.
 
-Việc tách secret khỏi Git phải được thực hiện ngay từ thiết kế, thay vì chỉ bổ sung `.gitignore` sau khi đã commit dữ liệu nhạy cảm.
+Keeping secrets out of Git must be done by design from the start, rather than merely adding `.gitignore` after sensitive data has already been committed.
 
-## 11. Phân biệt giá trị secret với metadata có thể ghi log
+## 11. Distinguishing Secret Values from Loggable Metadata
 
-Không phải thông tin nào liên quan đến bước phát hành cũng phải ẩn. Nhật ký vẫn cần đủ dữ liệu để chẩn đoán.
+Not all information related to a release step must be hidden. Logs still need enough data for diagnostics.
 
-| Nên ghi | Không nên ghi |
+| Should Log | Should Not Log |
 |---|---|
-| Target đang chạy, tên công cụ, mã thoát | Password, API token, private key |
-| Phiên bản ứng dụng, mã commit công khai theo chính sách | URL có embedded credential hoặc query token |
-| Tên kho artifact được phép công bố | Header `Authorization` hoặc cookie xác thực |
-| Số lượng tệp đã đóng gói, kích thước artifact | Toàn bộ biến môi trường hay mọi Ant property |
-| Thông báo `credentials unavailable` hoặc `authentication failed` | Giá trị credential được dùng hoặc chuỗi mã hóa từ credential |
-| ID job và thời điểm chạy phù hợp | Nội dung tệp credential và đường dẫn cá nhân không cần thiết |
+| Running target, tool name, exit code | Passwords, API tokens, private keys |
+| Application version, public commit ID per policy | URLs with embedded credentials or query tokens |
+| Permitted artifact repository name | `Authorization` headers or auth cookies |
+| Packaged file count, artifact size | Full environment variables or all Ant properties |
+| Messages like `credentials unavailable` or `authentication failed` | Credential values used or strings encoded from credentials |
+| Job ID and appropriate execution timestamp | Credential file contents and unnecessary personal paths |
 
-Thay vì:
+Instead of:
 
 ```text
 Upload failed with token eyJ... to https://user:password@example.invalid
 ```
 
-hãy ghi:
+log:
 
 ```text
 Publish failed: uploader exited with code 1.
@@ -533,49 +533,49 @@ Credential source: CI environment
 Check repository permissions and uploader diagnostics.
 ```
 
-Việc log nguồn cấp theo **loại** (“CI environment”, “credential file”, “vault”) thường đủ để người vận hành hiểu luồng dữ liệu. Không cần ghi tên secret thực tế, đường dẫn nội bộ nhạy cảm hay giá trị của biến.
+Logging the provisioning source by **category** (“CI environment”, “credential file”, “vault”) is usually enough for operators to understand the data flow. There is no need to log actual secret names, sensitive internal paths, or variable values.
 
-## 12. Đối phó khi nghi đã lộ secret
+## 12. Responding When Secret Exposure Is Suspected
 
-Nếu phát hiện token trong `build.xml`, log, ZIP hoặc lịch sử Git, không nên chỉ xóa dòng trong file hiện tại rồi tiếp tục dùng token cũ.
+If a token is discovered in `build.xml`, logs, a ZIP, or Git history, do not just delete the line in the current file and continue using the old token.
 
-Quy trình xử lý phù hợp:
+Appropriate remediation workflow:
 
-1. **Ngừng sử dụng và thu hồi hoặc xoay vòng credential** qua hệ thống cấp phát chính thức. Nếu token đã tới kho công khai, coi nó là đã bị lộ.
-2. **Xác định phạm vi:** secret đã xuất hiện ở commit nào, artifact nào, log của job nào, cache nào và ai có thể truy cập.
-3. **Xử lý bản sao đã phát tán:** gỡ artifact/log/cache theo quy trình tổ chức và rà soát lịch sử repository khi cần. Việc viết đè tệp local không xóa bản đã tải xuống.
-4. **Xác định con đường rò rỉ:** property trong buildfile, `-D`, echo/debug, filtering, fileset quá rộng hay công cụ ngoài in credential.
-5. **Thay đổi luồng build:** chuyển secret sang bước được cấp quyền, giới hạn packaging bằng allowlist và bổ sung kiểm tra artifact/log.
-6. **Ghi nhận sự cố không kèm giá trị secret:** báo cáo tên hệ thống, ảnh hưởng, thời điểm, biện pháp đã thực hiện và trạng thái token mới.
+1. **Stop using and revoke or rotate the credential** via the official issuing system. If the token reached a public repository, treat it as compromised.
+2. **Determine scope:** which commits, artifacts, job logs, and caches contained the secret, and who could access them.
+3. **Clean up distributed copies:** remove artifacts/logs/caches per organizational procedure and review repository history when needed. Overwriting a local file does not delete already-downloaded copies.
+4. **Identify the leak path:** property in buildfile, `-D`, echo/debug, filtering, overly broad fileset, or an external tool printing credentials.
+5. **Change the build flow:** move secrets to an authorized step, restrict packaging with an allowlist, and add artifact/log checks.
+6. **Record the incident without including the secret value:** report affected system name, impact, timestamp, actions taken, and new token status.
 
-Nếu secret đã từng được commit, xóa dòng ở commit mới **không xóa lịch sử Git**. Việc viết lại lịch sử là một thay đổi phối hợp có ảnh hưởng đến đồng nghiệp và hệ thống CI; cần thực hiện theo quy trình tổ chức. Ưu tiên thu hồi credential ngay vì không thể bảo đảm mọi bản sao trong lịch sử đã biến mất.
+If a secret was ever committed, removing the line in a new commit **does not erase Git history**. Rewriting history is a coordinated change affecting colleagues and CI systems; execute it according to organizational procedures. Prioritize immediate credential revocation because it is impossible to guarantee all historical copies have vanished.
 
-## 13. Những sai lầm thường gặp trong Ant
+## 13. Common Mistakes in Ant
 
-| Hiện tượng | Vì sao nguy hiểm | Cách xử lý |
+| Symptom | Why It Is Dangerous | Remediation |
 |---|---|---|
-| Đặt `password=value` trong `build.xml` | Secret thành mã nguồn và có thể vào lịch sử Git | Dùng secret manager, không đưa giá trị vào Ant XML |
-| Truyền `-Dtoken=...` | Giá trị có thể nằm trong đối số tiến trình, shell history và log | Công cụ đích đọc credential từ môi trường/credential store |
-| Dùng `<property environment="env"/>` rồi `<echoproperties>` | Nhiều biến môi trường có thể bị in ra | Không dump property; chỉ xử lý tối thiểu dữ liệu cần thiết |
-| Chạy `-debug` trên job có credential rồi công khai log | Debug/task có thể ghi thông tin nhạy cảm | Không in secret từ nguồn; giới hạn log và quyền truy cập |
-| Đóng gói bằng `<fileset dir=".">` hoặc ZIP cả project | Tệp local, secret và log có thể vào archive | Dùng thư mục public và allowlist file |
-| `<copy filtering="true">` thay secret vào config | Credential tồn tại trong đầu ra phân phối | Chỉ tạo cấu hình công khai, cấp secret ở runtime |
-| Dùng `-logfile` và cho rằng đã an toàn | Tệp log vẫn chứa nguyên dữ liệu đã ghi | Thiết kế log không chứa secret và kiểm soát tệp log |
-| Đưa secret vào biến môi trường của toàn bộ pipeline | Mọi bước cùng runner có thể đọc credential | Cấp theo bước, vai trò và thời gian cần thiết |
-| Chỉ dựa vào `.gitignore` | Không bảo vệ file đã track, artifact hoặc log | Kiểm tra cả Git, staging, dist, cache, log |
-| Chỉ kiểm tra tên file trong JAR/ZIP | Token có thể nằm trong file có tên vô hại | Quét nội dung artifact bằng công cụ tin cậy |
+| Putting `password=value` in `build.xml` | Secret becomes source code and can enter Git history | Use a secret manager; do not put values in Ant XML |
+| Passing `-Dtoken=...` | Value can appear in process arguments, shell history, and logs | Have target tool read credentials from environment/credential store |
+| Using `<property environment="env"/>` then `<echoproperties>` | Many environment variables may be printed | Do not dump properties; process only minimal required data |
+| Running `-debug` on a credentialed job and publishing logs | Debug/tasks may record sensitive details | Do not print secrets at source; restrict logs and access |
+| Packaging with `<fileset dir=".">` or zipping the whole project | Local files, secrets, and logs can enter the archive | Use a public directory and file allowlist |
+| `<copy filtering="true">` substituting secrets into config | Credentials end up inside distribution outputs | Generate only public config; supply secrets at runtime |
+| Using `-logfile` and assuming it is safe | Log file still holds everything written verbatim | Design logs without secrets and control access to log files |
+| Putting secrets into the entire pipeline's environment | Every step on the same runner can read credentials | Scope by step, role, and needed duration |
+| Relying only on `.gitignore` | Does not protect tracked files, artifacts, or logs | Audit Git, staging, dist, cache, and logs |
+| Checking only filenames in JAR/ZIP | Tokens can sit inside harmlessly named files | Scan artifact contents with a trusted tool |
 
-### Về tính năng “ẩn secret” của logger hoặc CI
+### About Logger or CI “Secret Masking” Features
 
-Một số nền tảng CI hỗ trợ masking, nhưng không nên xem masking là ranh giới bảo mật duy nhất. Nó có thể không nhận diện biến thể đã mã hóa, secret bị chia thành nhiều đoạn hoặc dữ liệu bị ghi vào file thay vì stdout. Với Ant, không có bảo đảm chung rằng mọi `BuildLogger`, `BuildListener` và task tùy biến đều biết cách che credential.
+Some CI platforms support masking, yet masking should not be treated as the sole security boundary. It may fail to recognize encoded variants, secrets split into segments, or data written to files rather than stdout. With Ant, there is no universal guarantee that every `BuildLogger`, `BuildListener`, and custom task knows how to mask credentials.
 
-Hãy kiểm soát dữ liệu ngay tại nơi task nhận vào và sinh ra, sau đó dùng cơ chế masking của CI như một lớp phòng vệ bổ sung.
+Control data right where tasks accept inputs and produce outputs, and use CI masking as an additional defensive layer.
 
-## 14. Tình huống thực hành: phát hành ZIP mà không đưa token vào build
+## 14. Practice Scenario: Publishing a ZIP Without Putting Tokens in the Build
 
-Giả sử dự án cần xuất bản `release.zip` lên repository yêu cầu xác thực.
+Suppose a project needs to publish `release.zip` to a repository requiring authentication.
 
-**Tình huống chưa an toàn:**
+**Unsafe scenario:**
 
 ```xml
 <project name="unsafe">
@@ -591,41 +591,41 @@ Giả sử dự án cần xuất bản `release.zip` lên repository yêu cầu 
 </project>
 ```
 
-Vấn đề: token nằm trong XML, được truyền dưới dạng đối số và ZIP có thể lấy cả file XML hoặc tệp nhạy cảm khác.
+Problems: the token sits in XML, is passed as an argument, and the ZIP can pick up the XML file or other sensitive files.
 
-**Thiết kế đề xuất:** sử dụng `build.xml` ở mục 5 và tổ chức CI như mục 4.1.
+**Recommended design:** use `build.xml` from section 5 and CI organization as in section 4.1.
 
-- `ant package` chỉ lấy `public-release/README.txt`, `public-release/config/app.properties` và `public-release/assets/**`.
-- Kiểm tra nội dung `dist/release.zip` và xác nhận không có credential, log hoặc tệp nội bộ.
-- Chỉ ở bước `ant publish`, CI cấp `DEPLOY_TOKEN` cho `release-uploader`.
-- Công cụ upload đọc credential từ môi trường và không ghi token vào stdout, stderr hay log khác.
-- Thất bại publish được biểu diễn bằng mã thoát khác 0; Ant `failonerror="true"` biến thất bại đó thành lỗi build, không cần in token.
+- `ant package` takes only `public-release/README.txt`, `public-release/config/app.properties`, and `public-release/assets/**`.
+- Inspect `dist/release.zip` contents and confirm there are no credentials, logs, or internal files.
+- Only at the `ant publish` step does CI supply `DEPLOY_TOKEN` to `release-uploader`.
+- The upload tool reads credentials from the environment and writes no tokens to stdout, stderr, or other logs.
+- Publish failure is represented by a non-zero exit code; Ant's `failonerror="true"` turns that failure into a build error without printing the token.
 
-Trong tình huống này, một người có quyền xem source và ZIP nhưng không được cấp credential publish vẫn có thể kiểm tra nội dung bản phát hành mà không nhìn thấy token.
+In this scenario, someone permitted to inspect source and ZIP artifacts without holding publish credentials can verify release contents without seeing the token.
 
-### Thực hành tự kiểm tra
+### Self-Check Exercise
 
-Tạo cây `safe-ant-release` như mục 5, đặt `build.xml` và ba tệp public có nội dung giả, rồi chạy:
+Create the `safe-ant-release` tree as in section 5, place `build.xml` and the three public files with dummy content, then run:
 
 ```bash
 ant -f build.xml package
 jar tf dist/release.zip
 ```
 
-Quan sát danh sách tệp đã cho phép. Sau đó thử đặt một tệp `private.env` cạnh `build.xml` nhưng **không đưa giá trị secret thật vào tệp**; chạy lại `package` và quan sát rằng tệp đó không được chọn vào ZIP bởi allowlist.
+Observe the allowed file list. Then try placing a `private.env` file next to `build.xml` **without putting real secret values in the file**; re-run `package` and observe that the allowlist excludes it from the ZIP.
 
-Với bước `publish`, chỉ chạy khi đã có công cụ phát hành thực tế hỗ trợ biến môi trường và bạn được quyền sử dụng kho artifact đích. Tên `release-uploader` trong ví dụ chỉ có ý nghĩa minh họa.
+For the `publish` step, run it only when you have a real release tool supporting environment variables and permission to use the target artifact repository. The name `release-uploader` in the example is solely illustrative.
 
-## 15. Tài liệu tham khảo
+## 15. References
 
-- [Apache Ant Manual — Properties](https://ant.apache.org/manual/properties.html): đặc điểm property và nội suy giá trị.
-- [Apache Ant Manual — Property Task](https://ant.apache.org/manual/Tasks/property.html): nạp property từ file hoặc môi trường.
-- [Apache Ant Manual — Exec Task](https://ant.apache.org/manual/Tasks/exec.html): chạy công cụ ngoài, truyền đối số và môi trường.
-- [Apache Ant Manual — Copy Task](https://ant.apache.org/manual/Tasks/copy.html): copy, filtering và các điều kiện ảnh hưởng nội dung đầu ra.
-- [Apache Ant Manual — Zip Task](https://ant.apache.org/manual/Tasks/zip.html): lựa chọn tệp được đưa vào artifact.
-- [Apache Ant Manual — EchoProperties Task](https://ant.apache.org/manual/Tasks/echoproperties.html): lý do cần thận trọng khi xuất toàn bộ property.
-- [Apache Ant Manual — Running Ant](https://ant.apache.org/manual/running.html): `-D`, `-verbose`, `-debug`, `-logfile` và `-diagnostics`.
-- [OWASP — Secrets Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Secrets_Management_Cheat_Sheet.html): các nguyên tắc quản lý secret, cấp quyền, luân chuyển và vòng đời.
-- [GitHub Actions — Using secrets in GitHub Actions](https://docs.github.com/en/actions/security-for-github-actions/security-guides/using-secrets-in-github-actions): ví dụ về secret được cấp qua môi trường bước CI.
+- [Apache Ant Manual — Properties](https://ant.apache.org/manual/properties.html): property behavior and value interpolation.
+- [Apache Ant Manual — Property Task](https://ant.apache.org/manual/Tasks/property.html): loading properties from files or the environment.
+- [Apache Ant Manual — Exec Task](https://ant.apache.org/manual/Tasks/exec.html): running external tools, passing arguments and environment.
+- [Apache Ant Manual — Copy Task](https://ant.apache.org/manual/Tasks/copy.html): copying, filtering, and conditions affecting output content.
+- [Apache Ant Manual — Zip Task](https://ant.apache.org/manual/Tasks/zip.html): selecting files included in artifacts.
+- [Apache Ant Manual — EchoProperties Task](https://ant.apache.org/manual/Tasks/echoproperties.html): why caution is needed when exporting all properties.
+- [Apache Ant Manual — Running Ant](https://ant.apache.org/manual/running.html): `-D`, `-verbose`, `-debug`, `-logfile`, and `-diagnostics`.
+- [OWASP — Secrets Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Secrets_Management_Cheat_Sheet.html): principles for secret management, access control, rotation, and lifecycle.
+- [GitHub Actions — Using secrets in GitHub Actions](https://docs.github.com/en/actions/security-for-github-actions/security-guides/using-secrets-in-github-actions): example of supplying secrets via CI step environments.
 
-Một quy trình Ant an toàn không cần dạy buildfile cách “giữ kín” giá trị mật khẩu. **Buildfile chỉ mô tả công việc; môi trường được cấp quyền mới cung cấp secret cho bước thật sự cần dùng.** Kết hợp điều đó với allowlist khi đóng gói và quy tắc không in credential trong log sẽ ngăn ba đường rò rỉ phổ biến nhất: nguồn build, tệp phân phối và nhật ký.
+A secure Ant workflow does not need to teach the buildfile how to “keep password values secret.” **The buildfile only describes the work; the authorized environment supplies secrets to the exact step that genuinely needs them.** Combining that with packaging allowlists and a rule against printing credentials in logs prevents the three most common leak paths: build sources, distribution files, and logs.

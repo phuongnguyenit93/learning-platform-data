@@ -1,17 +1,17 @@
-# Kiểm thử chọn biến thể, cấu hình sai và sản phẩm không được hỗ trợ
+# Testing Variant Selection, Invalid Configuration, and Unsupported Products
 
-> **Chương:** Kiểm thử  
-> **Module:** `SOFTWARE_DESIGN_DESIGN_PATTERN_CREATIONAL_ABSTRACT_FACTORY` — Học về Abstract Factory trong Design Pattern.  
-> **Mục tiêu:** Thiết kế và thực hiện kiểm thử cho việc chọn họ sản phẩm theo cấu hình, phân biệt các dạng cấu hình không hợp lệ, xác minh hành vi khi một biến thể hoặc một sản phẩm không được hỗ trợ, và bảo đảm một `ConcreteFactory` không tạo lẫn sản phẩm từ nhiều họ.
+> **Chapter:** Testing  
+> **Module:** `SOFTWARE_DESIGN_DESIGN_PATTERN_CREATIONAL_ABSTRACT_FACTORY` — Learning about Abstract Factory in Design Patterns.  
+> **Objective:** Design and execute tests for configuration-driven product-family selection, distinguish types of invalid configurations, verify behavior when a variant or product is unsupported, and ensure a `ConcreteFactory` never mixes products across multiple families.
 
-## 1. Vì sao chọn đúng factory chưa đủ để kết luận hệ thống đúng?
+## 1. Why Is Choosing the Right Factory Not Enough to Conclude the System Is Correct?
 
-Giả sử ứng dụng tạo giao diện theo nền tảng Windows hoặc macOS. Mỗi màn hình cần hai thành phần bắt buộc:
+Suppose an application builds UI according to the Windows or macOS platform. Each screen requires two mandatory components:
 
-- `Button` để kích hoạt thao tác.
-- `Checkbox` để bật/tắt lựa chọn.
+- `Button` to trigger actions.
+- `Checkbox` to toggle options.
 
-Ứng dụng dùng một `UiFactory`:
+The application uses a `UiFactory`:
 
 ~~~java
 interface UiFactory {
@@ -20,10 +20,10 @@ interface UiFactory {
 }
 ~~~
 
-Khi chọn Windows, hệ thống phải dùng `WindowsFactory` và nhận **cả** `WindowsButton` lẫn `WindowsCheckbox`; khi chọn macOS, phải dùng cả hai sản phẩm macOS. Một lỗi như sau vẫn có thể biên dịch:
+When Windows is selected, the system must use `WindowsFactory` and receive **both** `WindowsButton` and `WindowsCheckbox`; when macOS is selected, it must use both macOS products. A bug like the following still compiles:
 
 ~~~java
-// Sai về họ, mặc dù đúng kiểu Checkbox.
+// Wrong family, even though the Checkbox type matches.
 final class WindowsFactory implements UiFactory {
     public Button createButton() {
         return new WindowsButton();
@@ -35,109 +35,109 @@ final class WindowsFactory implements UiFactory {
 }
 ~~~
 
-Trình biên dịch biết `MacCheckbox` là một `Checkbox`, nhưng **không tự chứng minh rằng nó cùng họ với `WindowsButton`**. Ngoài ra, factory có thể được triển khai đúng mà điểm chọn biến thể lại đọc cấu hình sai, rơi vào nhánh mặc định không mong muốn hoặc chọn một biến thể chưa đăng ký.
+The compiler knows `MacCheckbox` is a `Checkbox`, yet **does not automatically prove it belongs to the same family as `WindowsButton`**. Furthermore, factories themselves can be implemented properly while the variant-selection point misreads configuration, falls back to an unintended default branch, or picks an unregistered variant.
 
-Vì thế, một chiến lược kiểm thử tốt cần trả lời **ba câu hỏi độc lập**:
+Therefore, a strong testing strategy must answer **three independent questions**:
 
-1. **Chọn biến thể:** Cấu hình hợp lệ có trỏ đến factory đúng không?
-2. **Xử lý lỗi cấu hình:** Các đầu vào thiếu, rỗng, không nhận diện được hoặc chưa hỗ trợ có được xử lý theo chính sách rõ ràng không?
-3. **Hỗ trợ sản phẩm:** Factory có tạo đủ những sản phẩm bắt buộc và từ chối minh bạch sản phẩm tùy chọn chưa hỗ trợ không?
+1. **Variant selection:** Does a valid configuration point to the right factory?
+2. **Configuration error handling:** Are missing, blank, unrecognized, or unsupported inputs handled per an explicit policy?
+3. **Product support:** Does the factory create all mandatory products and transparently reject unsupported optional products?
 
-Mỗi câu hỏi cần điều kiện kiểm thử và thông báo lỗi phù hợp, thay vì chỉ kiểm tra rằng màn hình “không bị crash”.
+Each question needs appropriate test conditions and error messages rather than merely checking that the screen "does not crash."
 
-## 2. Nhận diện ba mức hỗ trợ khác nhau
+## 2. Recognizing Three Distinct Support Levels
 
-Trước khi viết test, phải thống nhất thuật ngữ:
+Before writing tests, agree on terminology:
 
-| Khái niệm | Ví dụ | Ý nghĩa |
+| Concept | Example | Meaning |
 | --- | --- | --- |
-| **Biến thể đã biết** (*known variant*) | `Platform.LINUX` tồn tại trong enum | Ứng dụng có tên định danh, **chưa chắc đã triển khai** |
-| **Biến thể được hỗ trợ** (*supported variant*) | Registry có provider cho `WINDOWS`, `MACOS` | Có thể chọn một factory để tạo họ sản phẩm bắt buộc |
-| **Loại sản phẩm được hỗ trợ** (*supported product type*) | Windows có Slider, macOS chưa có | Một khả năng chỉ có ở một số họ, nếu hợp đồng **cho phép tùy chọn** |
+| **Known variant** | `Platform.LINUX` exists in the enum | The application has an identifier name, **not necessarily implemented yet** |
+| **Supported variant** | Registry has providers for `WINDOWS`, `MACOS` | A factory can be selected to create the mandatory product family |
+| **Supported product type** | Windows has Slider, macOS does not yet | A capability present only in some families, if the contract **allows optionality** |
 
-Xét một hợp đồng trong đó `Button` và `Checkbox` **bắt buộc** với mọi họ, còn `Slider` là tính năng mở rộng **tùy chọn**:
+Consider a contract where `Button` and `Checkbox` are **mandatory** across all families, while `Slider` is an **optional** extension capability:
 
-| Họ | Đã khai báo tên | Có factory trong registry | Button | Checkbox | Slider tùy chọn |
+| Family | Name Declared | Has Factory in Registry | Button | Checkbox | Optional Slider |
 | --- | --- | --- | --- | --- | --- |
-| Windows | Có | Có | Có | Có | Có |
-| macOS | Có | Có | Có | Có | Chưa |
-| Linux | Có | Chưa | — | — | — |
+| Windows | Yes | Yes | Yes | Yes | Yes |
+| macOS | Yes | Yes | Yes | Yes | Not yet |
+| Linux | Yes | Not yet | — | — | — |
 
-Các kết luận kiểm thử rất khác nhau:
+The test conclusions differ sharply:
 
-- Cấu hình `linux` là **tên hợp lệ**, nhưng **biến thể chưa được hỗ trợ**.
-- Cấu hình `android` là **tên không nhận diện được**, vì không có trong enum.
-- Chọn `macos` rồi yêu cầu `Slider` là **sản phẩm tùy chọn chưa được hỗ trợ**, dù macOS vẫn hỗ trợ đủ Button/Checkbox.
-- Một factory đã đăng ký nhưng trả `null` từ `createCheckbox()` là **lỗi triển khai hợp đồng bắt buộc**, không được xem như “Checkbox tùy chọn”.
+- Configuration `linux` is a **valid name**, yet an **unsupported variant**.
+- Configuration `android` is an **unrecognized name**, as it is absent from the enum.
+- Selecting `macos` and then requesting `Slider` is an **unsupported optional product**, even though macOS still fully supports Button/Checkbox.
+- A registered factory returning `null` from `createCheckbox()` is a **mandatory-contract implementation bug**, not an "optional Checkbox."
 
-**Quy tắc quan trọng:** Nếu `Slider createSlider()` là phương thức bắt buộc trong chính `UiFactory`, mọi factory phải triển khai nó. Việc trả `null` hay ném `UnsupportedOperationException` tùy tiện sẽ phá kỳ vọng của client. Trong ví dụ dưới đây, ta dùng một **interface khả năng mở rộng riêng** để thể hiện rõ Slider chỉ tùy chọn.
+**Important rule:** If `Slider createSlider()` is a mandatory method on `UiFactory` itself, every factory must implement it. Arbitrarily returning `null` or throwing `UnsupportedOperationException` breaks client expectations. In the example below, we use a **separate capability extension interface** to make Slider's optionality explicit.
 
-## 3. Ma trận kiểm thử đầu vào cấu hình
+## 3. Configuration Input Test Matrix
 
-Giả sử ứng dụng đọc thuộc tính `ui.platform`. Nhóm quyết định một chính sách cụ thể:
+Suppose the application reads the `ui.platform` property. The team decides on a specific policy:
 
-- **Không cung cấp cấu hình:** dùng mặc định `WINDOWS`, và ghi rõ chính sách này trong tài liệu.
-- **Có cung cấp tên:** cắt khoảng trắng ngoài, không phân biệt chữ hoa/thường.
-- **Chuỗi rỗng hoặc chỉ có khoảng trắng:** từ chối như cấu hình sai.
-- **Tên không có trong enum:** báo **tên biến thể không hợp lệ**.
-- **Tên có trong enum nhưng registry chưa đăng ký:** báo **biến thể chưa hỗ trợ**.
-- **Tên đã đăng ký:** chọn đúng factory; không tự đổi sang họ khác.
+- **Configuration omitted:** default to `WINDOWS`, and document this policy clearly.
+- **Name provided:** trim outer whitespace, case-insensitive.
+- **Empty or whitespace-only string:** reject as invalid configuration.
+- **Name absent from enum:** report **invalid variant name**.
+- **Name present in enum but unregistered in registry:** report **unsupported variant**.
+- **Registered name:** select the right factory; never silently switch to another family.
 
-| Giá trị cấu hình ban đầu | Sau chuẩn hóa | Kết quả mong đợi |
+| Raw Configuration Value | After Normalization | Expected Outcome |
 | --- | --- | --- |
-| Không có property (`null`) | Mặc định `WINDOWS` | Chọn WindowsFactory |
-| `"WINDOWS"` | `WINDOWS` | Chọn WindowsFactory |
-| `" windows "` | `WINDOWS` | Chọn WindowsFactory |
-| `"macos"` | `MACOS` | Chọn MacFactory |
-| `""` | Rỗng | Lỗi cấu hình rỗng |
-| `"   "` | Rỗng | Lỗi cấu hình rỗng |
-| `"android"` | Không thuộc enum | Lỗi tên biến thể không hợp lệ |
-| `"linux"` | `LINUX` nhưng chưa đăng ký | Lỗi biến thể chưa được hỗ trợ |
+| Property absent (`null`) | Default `WINDOWS` | Select WindowsFactory |
+| `"WINDOWS"` | `WINDOWS` | Select WindowsFactory |
+| `" windows "` | `WINDOWS` | Select WindowsFactory |
+| `"macos"` | `MACOS` | Select MacFactory |
+| `""` | Blank | Blank configuration error |
+| `"   "` | Blank | Blank configuration error |
+| `"android"` | Not in enum | Invalid variant name error |
+| `"linux"` | `LINUX` but unregistered | Unsupported variant error |
 
-Đây là các **lớp tương đương của đầu vào** (*equivalence classes*). Kiểm thử chỉ một trường hợp `WINDOWS` là chưa đủ: hệ thống còn cần chứng minh các đầu vào không hợp lệ **không âm thầm rơi vào macOS hoặc Windows**.
+These are the **input equivalence classes**. Testing only a single `WINDOWS` case is insufficient: the system must also prove invalid inputs **do not silently fall back into macOS or Windows**.
 
-Nếu ứng dụng khác yêu cầu **bắt buộc cung cấp** `ui.platform`, khi đó `null` cũng phải báo lỗi thay vì dùng mặc định. Điều quan trọng là **test phải bám đúng chính sách đã công bố**, chứ không phải mặc định luôn được phép fallback.
+If another application **requires** `ui.platform` to be supplied, then `null` must also raise an error instead of defaulting. What matters is that **tests adhere to the published policy**, rather than assuming fallback is always permitted.
 
-## 4. Thiết kế ranh giới để dễ kiểm thử
+## 4. Designing Boundaries for Testability
 
-Luồng chọn factory nên được tách thành các bước rõ trách nhiệm:
+The factory-selection flow should be separated into steps with clear responsibilities:
 
 ~~~mermaid
 flowchart TD
-    A["Đọc cấu hình dạng chuỗi"] --> B["Chuẩn hóa / parse Platform"]
-    B --> C{"Tên hợp lệ?"}
-    C -->|Không| D["Báo InvalidConfiguration"]
-    C -->|Có| E["Tra Registry"]
-    E --> F{"Đã đăng ký?"}
-    F -->|Không| G["Báo UnsupportedVariant"]
-    F -->|Có| H["Tạo và kiểm tra UiFactory"]
-    H --> I["Tạo Button + Checkbox cùng họ"]
-    I --> J{"Yêu cầu Slider?"}
-    J -->|Không| K["Màn hình hoạt động"]
-    J -->|Có| L{"Factory có khả năng Slider?"}
-    L -->|Có| M["Tạo Slider đúng họ"]
-    L -->|Không| N["Báo UnsupportedProduct"]
+    A["Read configuration string"] --> B["Normalize / parse Platform"]
+    B --> C{"Valid name?"}
+    C -->|No| D["Report InvalidConfiguration"]
+    C -->|Yes| E["Look up Registry"]
+    E --> F{"Registered?"}
+    F -->|No| G["Report UnsupportedVariant"]
+    F -->|Yes| H["Create and verify UiFactory"]
+    H --> I["Create same-family Button + Checkbox"]
+    I --> J{"Request Slider?"}
+    J -->|No| K["Screen operates"]
+    J -->|Yes| L{"Factory has Slider capability?"}
+    L -->|Yes| M["Create same-family Slider"]
+    L -->|No| N["Report UnsupportedProduct"]
 ~~~
 
-Nên tách nơi **đọc cấu hình thật** khỏi một hàm thuần nhận chuỗi và trả `Platform`. Khi đó, test có thể truyền lần lượt `"windows"`, `"macos"`, `""`, `"linux"` mà không phải sửa property toàn cục giữa các lần kiểm thử.
+Separate where **real configuration is read** from a pure function taking a string and returning `Platform`. Tests can then pass `"windows"`, `"macos"`, `""`, and `"linux"` directly without mutating global properties between test runs.
 
-Tương tự, thay vì để mọi màn hình tự tra registry, hãy chọn một `UiFactory` ở **composition root**, rồi truyền factory qua constructor. Test cho màn hình có thể cung cấp một factory giả để kiểm tra tình huống trả sản phẩm sai họ hoặc thiếu sản phẩm bắt buộc.
+Likewise, instead of letting every screen query the registry directly, select a `UiFactory` at the **composition root** and inject the factory via the constructor. Screen tests can supply a fake factory to test scenarios where wrong-family or missing mandatory products are returned.
 
-### Ranh giới của từng loại test
+### Boundaries of Each Test Type
 
-| Lớp được kiểm thử | Dữ liệu đầu vào | Khẳng định chính |
+| Layer Under Test | Input Data | Primary Assertion |
 | --- | --- | --- |
-| Parser cấu hình | Chuỗi hoặc `null` | Giá trị enum hoặc lỗi phù hợp |
-| Registry | Enum, danh sách provider | Trả đúng factory, từ chối tên chưa đăng ký |
-| ConcreteFactory | Factory Windows/macOS | Tạo sản phẩm thuộc đúng họ |
-| Client màn hình | Một `UiFactory` được truyền vào | Không trộn họ, thiếu sản phẩm thì fail fast |
-| Phần mở rộng tùy chọn | Factory có/không có `Slider` | Tạo được Slider hoặc báo không hỗ trợ rõ ràng |
+| Configuration parser | String or `null` | Enum value or appropriate error |
+| Registry | Enum, provider map | Returns right factory, rejects unregistered names |
+| ConcreteFactory | Windows/macOS factory | Creates products belonging to the right family |
+| Screen client | Injected `UiFactory` | No family mixing, fails fast on missing product |
+| Optional extension | Factory with/without `Slider` | Creates Slider or explicitly reports unsupported |
 
-Mã ở phần sau gom các cấp kiểm thử này vào một ví dụ nhỏ, tự chứa.
+The code in the next section brings these test levels together into a small, self-contained example.
 
-## 5. Ví dụ Java đầy đủ: kiểm thử các trường hợp thành công và thất bại
+## 5. Complete Java Example: Testing Success and Failure Cases
 
-Lưu đoạn mã thành `ProductFamilySelectionTestDemo.java`. Ví dụ dùng Java tiêu chuẩn, không phụ thuộc JUnit. Để tập trung vào kiến trúc, widget được mô phỏng bằng chuỗi hiển thị và thuộc tính họ, thay vì gọi thư viện GUI native.
+Save the code as `ProductFamilySelectionTestDemo.java`. The example uses standard Java without JUnit dependencies. To focus on architecture, widgets are simulated using display strings and a family attribute rather than calling native GUI libraries.
 
 ~~~java
 import java.util.Collections;
@@ -152,7 +152,7 @@ import java.util.function.Supplier;
 public class ProductFamilySelectionTestDemo {
     enum Platform { WINDOWS, MACOS, LINUX }
 
-    // Product interface bắt buộc.
+    // Mandatory product interfaces.
     interface Button {
         Platform family();
         String render();
@@ -163,25 +163,25 @@ public class ProductFamilySelectionTestDemo {
         String render();
     }
 
-    // Product interface tùy chọn.
+    // Optional product interface.
     interface Slider {
         Platform family();
         String render();
     }
 
-    // Abstract Factory cơ bản: mọi họ đều phải có Button và Checkbox.
+    // Base Abstract Factory: every family must provide Button and Checkbox.
     interface UiFactory {
         Platform family();
         Button createButton();
         Checkbox createCheckbox();
     }
 
-    // Khả năng mở rộng: chỉ factory nào hỗ trợ Slider mới implement.
+    // Optional capability: implemented only by factories supporting Slider.
     interface SliderCapableFactory extends UiFactory {
         Slider createSlider();
     }
 
-    // ConcreteProduct: các widget Windows.
+    // ConcreteProducts: Windows widgets.
     static final class WindowsButton implements Button {
         public Platform family() { return Platform.WINDOWS; }
         public String render() { return "[Windows] Button"; }
@@ -197,7 +197,7 @@ public class ProductFamilySelectionTestDemo {
         public String render() { return "[Windows] Slider"; }
     }
 
-    // ConcreteProduct: các widget macOS.
+    // ConcreteProducts: macOS widgets.
     static final class MacButton implements Button {
         public Platform family() { return Platform.MACOS; }
         public String render() { return "[macOS] Button"; }
@@ -234,7 +234,7 @@ public class ProductFamilySelectionTestDemo {
         public Checkbox createCheckbox() {
             return new MacCheckbox();
         }
-        // Slider không phải phần bắt buộc của UiFactory.
+        // Slider is not a mandatory part of UiFactory.
     }
 
     static final class UnsupportedVariantException
@@ -251,10 +251,10 @@ public class ProductFamilySelectionTestDemo {
         }
     }
 
-    // Chuyển chuỗi cấu hình thành giá trị enum.
+    // Converts raw configuration string into an enum value.
     static Platform parsePlatform(String raw) {
         if (raw == null) {
-            return Platform.WINDOWS; // Default đã công bố.
+            return Platform.WINDOWS; // Published default.
         }
 
         String normalized = raw.trim().toUpperCase(Locale.ROOT);
@@ -325,7 +325,7 @@ public class ProductFamilySelectionTestDemo {
 
         registrations.put(Platform.WINDOWS, WindowsFactory::new);
         registrations.put(Platform.MACOS, MacFactory::new);
-        // LINUX có trong enum nhưng chưa được đăng ký.
+        // LINUX exists in the enum but is not yet registered.
 
         return new FactoryRegistry(registrations);
     }
@@ -344,7 +344,7 @@ public class ProductFamilySelectionTestDemo {
             this.button = factory.createButton();
             this.checkbox = factory.createCheckbox();
 
-            // Hai sản phẩm bắt buộc không được null hoặc khác họ.
+            // Both mandatory products must be non-null and of the same family.
             ensureProduct(button == null ? null : button.family(),
                     factory.family(), "Button");
             ensureProduct(checkbox == null ? null : checkbox.family(),
@@ -368,7 +368,7 @@ public class ProductFamilySelectionTestDemo {
             return button.render() + " / " + checkbox.render();
         }
 
-        // Chỉ dùng được khi factory khai báo hỗ trợ loại sản phẩm này.
+        // Usable only when the factory declares support for this product type.
         Slider slider() {
             if (!(factory instanceof SliderCapableFactory)) {
                 throw new UnsupportedProductException(
@@ -385,7 +385,7 @@ public class ProductFamilySelectionTestDemo {
         }
     }
 
-    // Bộ kiểm tra đơn giản không cần thư viện ngoài.
+    // Simple test harness requiring no external library.
     private static int passed;
 
     static void check(boolean condition, String message) {
@@ -421,16 +421,16 @@ public class ProductFamilySelectionTestDemo {
     static void runTests() {
         FactoryRegistry registry = standardRegistry();
 
-        // 1. Các biến thể thực sự được hỗ trợ.
+        // 1. Variants that are actually supported.
         check(registry.supported().equals(
                 EnumSet.of(Platform.WINDOWS, Platform.MACOS)),
                 "Wrong supported variants");
 
-        // 2. Default chỉ áp dụng nếu cấu hình vắng mặt.
+        // 2. Default applies only when configuration is absent.
         check(choose(null, registry).family() == Platform.WINDOWS,
                 "Wrong default");
 
-        // 3. Chuẩn hóa chữ hoa/thường và khoảng trắng.
+        // 3. Case and whitespace normalization.
         check(choose(" windows ", registry).family()
                 == Platform.WINDOWS, "Cannot select Windows");
         check(choose("macos", registry).family()
@@ -441,7 +441,7 @@ public class ProductFamilySelectionTestDemo {
         LoginScreen mac =
                 new LoginScreen(choose("MACOS", registry));
 
-        // 4. Client nhận đúng các sản phẩm của mỗi họ.
+        // 4. Client receives the right products for each family.
         check(windows.render().equals(
                 "[Windows] Button / [Windows] Checkbox"),
                 "Wrong Windows family");
@@ -449,27 +449,27 @@ public class ProductFamilySelectionTestDemo {
                 "[macOS] Button / [macOS] Checkbox"),
                 "Wrong macOS family");
 
-        // 5. Sản phẩm tùy chọn được hỗ trợ ở Windows.
+        // 5. Optional product supported on Windows.
         check(windows.slider().family() == Platform.WINDOWS,
                 "Wrong Slider family");
 
-        // 6. Sản phẩm tùy chọn không được hỗ trợ ở macOS.
+        // 6. Optional product unsupported on macOS.
         expectException(UnsupportedProductException.class,
                 "Slider", () -> mac.slider());
 
-        // 7. Tên không thuộc enum phải bị từ chối.
+        // 7. Name absent from enum must be rejected.
         expectException(IllegalArgumentException.class,
                 "Unknown", () -> choose("android", registry));
 
-        // 8. Cấu hình rỗng phải bị từ chối, không fallback.
+        // 8. Blank configuration must be rejected without fallback.
         expectException(IllegalArgumentException.class,
                 "blank", () -> choose("   ", registry));
 
-        // 9. Tên hợp lệ nhưng chưa đăng ký: lỗi khác với Unknown.
+        // 9. Valid name but unregistered: distinct error from Unknown.
         expectException(UnsupportedVariantException.class,
                 "unsupported", () -> choose("linux", registry));
 
-        // 10. Registry đăng ký sai concrete factory.
+        // 10. Registry registered the wrong concrete factory.
         Map<Platform, Supplier<UiFactory>> wrongRegistration =
                 new EnumMap<>(Platform.class);
         wrongRegistration.put(Platform.WINDOWS, MacFactory::new);
@@ -478,7 +478,7 @@ public class ProductFamilySelectionTestDemo {
                 () -> new FactoryRegistry(wrongRegistration)
                         .select(Platform.WINDOWS));
 
-        // 11. Factory trả về Checkbox từ một họ khác.
+        // 11. Factory returns a Checkbox from a different family.
         UiFactory mixedFamilyFactory = new UiFactory() {
             public Platform family() { return Platform.WINDOWS; }
             public Button createButton() {
@@ -492,7 +492,7 @@ public class ProductFamilySelectionTestDemo {
         expectException(IllegalStateException.class, "Checkbox",
                 () -> new LoginScreen(mixedFamilyFactory));
 
-        // 12. Thiếu sản phẩm bắt buộc không phải là "tùy chọn".
+        // 12. Missing mandatory product is not "optional".
         UiFactory missingCheckboxFactory = new UiFactory() {
             public Platform family() { return Platform.WINDOWS; }
             public Button createButton() {
@@ -506,7 +506,7 @@ public class ProductFamilySelectionTestDemo {
         expectException(IllegalStateException.class, "Missing Checkbox",
                 () -> new LoginScreen(missingCheckboxFactory));
 
-        // 13. Không thể khởi tạo registry không có biến thể nào.
+        // 13. Cannot initialize a registry with zero variants.
         expectException(IllegalArgumentException.class,
                 "At least one variant",
                 () -> new FactoryRegistry(
@@ -522,7 +522,7 @@ public class ProductFamilySelectionTestDemo {
             return;
         }
 
-        // Phần demo: chạy với system property ui.platform.
+        // Demo part: run with system property ui.platform.
         if (args.length != 0) {
             throw new IllegalArgumentException(
                     "Use --test or supply -Dui.platform");
@@ -538,83 +538,83 @@ public class ProductFamilySelectionTestDemo {
 }
 ~~~
 
-### Giải thích hai lựa chọn thiết kế trong ví dụ
+### Explaining Two Design Choices in the Example
 
-**Thứ nhất, giữ riêng `parsePlatform` và `FactoryRegistry.select`.** Hai loại lỗi được phát hiện đúng vị trí: chuỗi không thuộc enum bị từ chối khi parse, còn `LINUX` có tên hợp lệ nhưng không đăng ký bị từ chối trong registry.
+**First, keep `parsePlatform` and `FactoryRegistry.select` separate.** Both error types are caught at the right place: strings absent from the enum are rejected during parsing, whereas `LINUX` has a valid name yet is unregistered and rejected in the registry.
 
-**Thứ hai, dùng `SliderCapableFactory` để biểu diễn khả năng tùy chọn.** `MacFactory` vẫn là một factory hợp lệ vì đã tạo đủ `Button` và `Checkbox`. Khi client cố dùng `Slider`, màn hình phát sinh `UnsupportedProductException` rõ ràng. Nếu sản phẩm yêu cầu tất cả các họ đều phải có Slider, hãy chuyển `createSlider()` vào hợp đồng bắt buộc và cập nhật mọi concrete factory, thay vì giữ chính sách tùy chọn.
+**Second, use `SliderCapableFactory` to represent optional capability.** `MacFactory` remains a valid factory because it creates both `Button` and `Checkbox`. When the client attempts to use `Slider`, the screen throws an explicit `UnsupportedProductException`. If the product requires every family to have a Slider, move `createSlider()` into the mandatory contract and update all concrete factories instead of keeping an optional policy.
 
-Để phục vụ bài kiểm thử, `family()` cung cấp metadata về họ cho mỗi sản phẩm. Trong ứng dụng thật, một test cũng có thể kiểm tra kiểu ConcreteProduct hoặc hành vi đặc thù của từng họ. Chỉ dựa vào giá trị `family()` tự khai báo chưa đủ để phát hiện một implementation cố tình gắn nhãn sai.
+For testing purposes, `family()` supplies family metadata on each product. In a real application, a test can also inspect the ConcreteProduct type or family-specific behavior. Relying solely on a self-reported `family()` value is not enough to catch an implementation that intentionally mislabels itself.
 
-## 6. Chạy ví dụ và đọc kết quả
+## 6. Running the Example and Reading Output
 
-Nếu đã lưu tệp UTF-8 như ở mục 5, dùng JDK:
+If saved as UTF-8 as described in section 5, run with the JDK:
 
 ~~~bash
 javac -encoding UTF-8 ProductFamilySelectionTestDemo.java
 java ProductFamilySelectionTestDemo --test
 ~~~
 
-Các phép kiểm tra trong `runTests()` đếm từng khẳng định thành công và từng exception được mong đợi. Với mã ở trên, kết quả dự kiến:
+The checks in `runTests()` count every passing assertion and every expected exception. With the code above, the expected output is:
 
 ~~~text
 PASS: 15 checks
 ~~~
 
-Mười lăm phép kiểm tra trải trên các tình huống chọn biến thể, render sản phẩm đúng họ, sản phẩm tùy chọn, cấu hình lỗi, registry sai, sản phẩm bắt buộc thiếu và registry không có provider.
+Fifteen checks span variant selection, same-family product rendering, optional products, invalid configuration, miswired registry, missing mandatory product, and an empty provider registry.
 
-Chạy ứng dụng với một biến thể hợp lệ:
+Run the application with a valid variant:
 
 ~~~bash
 java -Dui.platform=WINDOWS ProductFamilySelectionTestDemo
 java -Dui.platform=MACOS ProductFamilySelectionTestDemo
 ~~~
 
-Kết quả dự kiến cho Windows:
+Expected output for Windows:
 
 ~~~text
 Selected: WINDOWS
 [Windows] Button / [Windows] Checkbox
 ~~~
 
-Và macOS:
+And macOS:
 
 ~~~text
 Selected: MACOS
 [macOS] Button / [macOS] Checkbox
 ~~~
 
-Chạy với biến thể **hợp lệ về tên nhưng chưa được hỗ trợ**:
+Run with a variant that is **valid by name yet unsupported**:
 
 ~~~bash
 java -Dui.platform=LINUX ProductFamilySelectionTestDemo
 ~~~
 
-Ứng dụng kết thúc với lỗi nêu rõ biến thể không hỗ trợ, chẳng hạn:
+The application terminates with an error clearly stating the unsupported variant, such as:
 
 ~~~text
 UnsupportedVariantException: Variant LINUX is unsupported; supported: [WINDOWS, MACOS]
 ~~~
 
-Dòng trên minh họa **thông điệp chính** của lỗi; khi chạy JVM thật, tên exception có thể kèm tên lớp bao ngoài và stack trace. Đây là kết quả mong đợi của phép thử âm, không phải lỗi biên dịch.
+The line above illustrates the **core error message**; on a real JVM run, the exception name may include the enclosing class name and stack trace. This is the expected outcome of a negative test, not a compilation error.
 
-Chạy với tên không hợp lệ:
+Run with an invalid name:
 
 ~~~bash
 java -Dui.platform=ANDROID ProductFamilySelectionTestDemo
 ~~~
 
-Lỗi chính:
+Core error:
 
 ~~~text
 IllegalArgumentException: Unknown ui.platform: ANDROID
 ~~~
 
-Trong dự án thật, một tầng xử lý lỗi ở điểm khởi động có thể chuyển exception thành mã lỗi hoặc thông báo cấu hình thân thiện hơn. Không nên bắt mọi exception rồi sử dụng một factory mặc định mà không có chính sách sản phẩm rõ ràng.
+In a real project, an error-handling layer at startup can translate exceptions into exit codes or friendlier configuration messages. Avoid catching all exceptions and falling back to a default factory without an explicit product policy.
 
-## 7. Đọc đúng ý nghĩa của từng phép kiểm thử
+## 7. Reading Each Test's Meaning Properly
 
-### Kiểm thử 1: Chọn biến thể hợp lệ
+### Test 1: Valid Variant Selection
 
 ~~~java
 UiFactory factory = choose("macos", registry);
@@ -622,9 +622,9 @@ check(factory.family() == Platform.MACOS,
         "macOS selection returned wrong factory");
 ~~~
 
-Test này xác minh **quy tắc lựa chọn**. Nó sẽ phát hiện việc đăng ký `MACOS` nhầm thành WindowsFactory nếu registry kiểm tra `factory.family()`. Nhưng riêng test này **chưa chứng minh** rằng `MacFactory.createButton()` và `createCheckbox()` tạo đúng lớp hoặc đúng hành vi.
+This test verifies the **selection rule**. It catches `MACOS` accidentally being registered as WindowsFactory if the registry checks `factory.family()`. However, this test alone **does not prove** that `MacFactory.createButton()` and `createCheckbox()` instantiate the right classes or exhibit the right behavior.
 
-### Kiểm thử 2: Factory không trộn họ
+### Test 2: Factory Does Not Mix Families
 
 ~~~java
 UiFactory factory = new WindowsFactory();
@@ -635,37 +635,37 @@ check(factory.createCheckbox() instanceof WindowsCheckbox,
         "Wrong concrete Checkbox");
 ~~~
 
-Test dùng `instanceof` trong **bộ kiểm thử factory** để chứng minh wiring. Đây là nơi thích hợp để biết lớp cụ thể; client sản phẩm bình thường chỉ nên làm việc với các interface.
+This test uses `instanceof` inside the **factory test suite** to prove wiring. That is the proper place to know concrete classes; ordinary production clients should interact only with interfaces.
 
-Bộ kiểm thử cũng nên kiểm tra **hành vi chung** của Button/Checkbox, chẳng hạn trạng thái chọn và sự kiện kích hoạt, khi ứng dụng có các thao tác ấy. Factory trả đúng lớp chưa bảo đảm implementation của lớp đó luôn đúng hợp đồng.
+The test suite should also verify **shared behavior** of Button/Checkbox, such as checked state and click events, when the application has those operations. Returning the right class from a factory does not guarantee that class implements the contract properly.
 
-### Kiểm thử 3: Đưa lỗi vào factory giả
+### Test 3: Injecting Faults into a Fake Factory
 
-Một factory giả trả `WindowsButton` nhưng trả `MacCheckbox` tạo được kiểu `UiFactory` hợp lệ khi biên dịch. Test negative trong ví dụ phải báo lỗi tại lúc khởi tạo `LoginScreen`, tránh để giao diện trộn họ đi sâu hơn vào ứng dụng.
+A fake factory returning `WindowsButton` yet `MacCheckbox` produces a compile-time-valid `UiFactory`. The negative test in the example must fail during `LoginScreen` construction, preventing mixed-family UI from propagating deeper into the application.
 
-Đó là một **kiểm thử bất biến** (*invariant test*): nếu đã chọn một họ, mọi sản phẩm trong bộ bắt buộc phải phù hợp với họ ấy.
+That is an **invariant test**: once a family is chosen, every product in the mandatory set must match that family.
 
-### Kiểm thử 4: Thiếu sản phẩm bắt buộc
+### Test 4: Missing Mandatory Product
 
-Đối với `UiFactory` cơ bản, `createCheckbox()` phải tạo một Checkbox hợp lệ. Nếu trả `null`, `LoginScreen` báo `Missing Checkbox`.
+For the base `UiFactory`, `createCheckbox()` must return a valid Checkbox. If it returns `null`, `LoginScreen` reports `Missing Checkbox`.
 
-Điều này khác việc cố dùng Slider trên MacFactory: Slider được khai báo rõ là **khả năng tùy chọn** và được từ chối qua exception riêng. Test nên bảo vệ sự phân biệt này; nếu cho phép một factory thiếu tùy tiện cả Button lẫn Checkbox, Abstract Factory không còn bảo đảm một họ sản phẩm đầy đủ như thiết kế.
+This differs from attempting to use Slider on MacFactory: Slider is explicitly declared as an **optional capability** and rejected via a distinct exception. Tests should protect this distinction; if a factory were allowed to arbitrarily omit Button or Checkbox, Abstract Factory would no longer guarantee a complete product family as designed.
 
-### Kiểm thử 5: Cấu hình sai phải thất bại rõ ràng
+### Test 5: Invalid Configuration Must Fail Explicitly
 
-Ba trường hợp cần phân biệt:
+Three cases to distinguish:
 
-| Đầu vào | Loại lỗi | Vì sao không fallback ngầm? |
+| Input | Error Type | Why No Silent Fallback? |
 | --- | --- | --- |
-| `"  "` | Cấu hình rỗng | Có thể là giá trị cấu hình bị ghi sai |
-| `"ANDROID"` | Tên không nhận diện | Có thể là typo hoặc phiên bản phần mềm không biết biến thể |
-| `"LINUX"` | Biến thể đã biết nhưng chưa đăng ký | Người dùng đã yêu cầu một khả năng bản phát hành chưa cung cấp |
+| `"  "` | Blank configuration | Could be a miswritten configuration value |
+| `"ANDROID"` | Unrecognized name | Could be a typo or a software version unaware of the variant |
+| `"LINUX"` | Known variant but unregistered | User requested a capability the release does not yet provide |
 
-**Mặc định khi không có cấu hình** là một chính sách riêng. Nó không đồng nghĩa với quyền bỏ qua cấu hình đã được cung cấp nhưng sai.
+**Defaulting when configuration is absent** is a separate policy. It does not mean permission to ignore a supplied yet invalid configuration.
 
-## 8. Kiểm thử sản phẩm tùy chọn có ý nghĩa gì?
+## 8. What Does Testing Optional Products Mean?
 
-Đoạn mã sử dụng `SliderCapableFactory` thể hiện nguyên tắc:
+The code using `SliderCapableFactory` illustrates the principle:
 
 ~~~java
 UiFactory factory = choose("macos", registry);
@@ -673,26 +673,26 @@ UiFactory factory = choose("macos", registry);
 if (factory instanceof SliderCapableFactory) {
     Slider slider =
             ((SliderCapableFactory) factory).createSlider();
-    // Sử dụng Slider...
+    // Use Slider...
 } else {
-    // Chính sách nghiệp vụ/UI: ẩn tính năng hoặc thông báo rõ.
+    // Business/UI policy: hide the feature or show a clear message.
 }
 ~~~
 
-Việc client biết **một khả năng mở rộng** là có chủ đích khi loại sản phẩm thực sự tùy chọn. Tuy nhiên, cần quyết định thống nhất:
+Having the client check for an **extension capability** is intentional when a product type is genuinely optional. However, a consistent policy must be decided:
 
-- **Ẩn tính năng** nếu Slider không có là chấp nhận được?
-- **Hiển thị disabled** kèm giải thích?
-- **Từ chối mở màn hình** vì Slider là điều kiện bắt buộc của màn hình này?
-- **Dùng widget thay thế** chỉ khi có giải pháp tương đương đã được kiểm chứng?
+- **Hide the feature** if omitting Slider is acceptable?
+- **Show disabled** with an explanation?
+- **Refuse to open the screen** because Slider is mandatory for this screen?
+- **Use a fallback widget** only when a verified equivalent exists?
 
-Ví dụ hoàn chỉnh chọn **ném lỗi rõ ràng** từ `LoginScreen.slider()`. Đó là một chính sách hợp lệ cho màn hình yêu cầu Slider; ứng dụng khác có thể chủ động ẩn hoặc vô hiệu hóa điều khiển.
+The complete example chooses to **throw an explicit error** from `LoginScreen.slider()`. That is a valid policy for a screen requiring Slider; another application might proactively hide or disable the control.
 
-Test phải khẳng định đúng chính sách được chọn, không chỉ kiểm tra xem có exception hay không. Chẳng hạn với tính năng tùy chọn, test rằng nút điều chỉnh âm lượng bị ẩn trên macOS có thể phù hợp hơn test expect exception ở lớp màn hình.
+Tests must assert the chosen policy itself, not merely check whether an exception occurs. For example, for an optional feature, verifying that the volume slider is hidden on macOS may be more appropriate than expecting an exception at the screen layer.
 
-### Khi hỗ trợ sản phẩm là bắt buộc
+### When Product Support Is Mandatory
 
-Nếu cả Windows lẫn macOS đều phải cung cấp `Slider`, hợp đồng thay đổi thành:
+If both Windows and macOS must provide `Slider`, the contract changes to:
 
 ~~~java
 interface UiFactory {
@@ -702,123 +702,122 @@ interface UiFactory {
 }
 ~~~
 
-Lúc này, `MacFactory` không còn được phép coi Slider là tùy chọn. Kiểm thử nên xác nhận **mọi factory đều triển khai và tạo Slider đúng họ**, và kiểm tra lỗi tại thời điểm build hoặc khởi động khi một provider không đáp ứng hợp đồng.
+Now, `MacFactory` is no longer allowed to treat Slider as optional. Tests should verify that **every factory implements and creates a same-family Slider**, and catch build-time or startup errors when a provider fails to meet the contract.
 
-Cách tách `SliderCapableFactory` chỉ là một ví dụ minh họa **khả năng có điều kiện**, không phải quy tắc bắt buộc của Abstract Factory.
+Separating `SliderCapableFactory` is just an example illustrating **conditional capability**, not a mandatory rule of Abstract Factory.
 
-## 9. Kiểm thử cấu hình mà không làm rò rỉ trạng thái toàn cục
+## 9. Testing Configuration Without Leaking Global State
 
-Một lỗi test dễ gặp là thay đổi `System.setProperty("ui.platform", ...)` trong nhiều bài kiểm tra, sau đó quên phục hồi. Vì property là trạng thái **toàn JVM**, các test chạy song song có thể ảnh hưởng lẫn nhau.
+A common testing mistake is calling `System.setProperty("ui.platform", ...)` across multiple tests and forgetting to restore it. Because system properties are **JVM-wide state**, parallel tests can interfere with each other.
 
-Ví dụ không tốt:
+Bad example:
 
 ~~~java
 System.setProperty("ui.platform", "MACOS");
 // Test ...
-// Không khôi phục lại property.
+// Forgot to restore the property.
 ~~~
 
-Cách đơn giản hơn là chuyển phần logic nhận chuỗi sang một hàm thuần:
+A simpler approach is moving the string-parsing logic into a pure function:
 
 ~~~java
 Platform chosen = parsePlatform("macos");
 UiFactory factory = registry.select(chosen);
 ~~~
 
-Test có thể kiểm tra trực tiếp parser và registry mà không chỉnh trạng thái global. Chỉ cần một số ít integration test đọc `System.getProperty` thật, với cơ chế lưu/khôi phục giá trị cũ hoặc chạy trong JVM riêng biệt.
+Tests can exercise the parser and registry directly without modifying global state. Only a small number of integration tests need to read real `System.getProperty`, saving/restoring the previous value or running in a separate JVM.
 
-Với một ứng dụng sử dụng file cấu hình hay biến môi trường, nguyên tắc tương tự: **tách đọc nguồn cấu hình ra khỏi chuẩn hóa và lựa chọn**, để phần lớn test đơn giản, lặp lại được và không phụ thuộc vào môi trường máy chạy.
+For applications reading config files or environment variables, the same principle applies: **separate reading the configuration source from normalization and selection**, keeping most tests simple, repeatable, and independent of the host runner environment.
 
-## 10. Thiết kế test matrix cho từng bản phát hành
+## 10. Designing a Test Matrix for Each Release
 
-Khi có nhiều nền tảng và nhiều loại sản phẩm, có thể xây bảng theo hai chiều:
+With multiple platforms and product types, you can build a two-dimensional table:
 
-| Tình huống | Windows | macOS | Linux (chưa đăng ký) |
+| Scenario | Windows | macOS | Linux (unregistered) |
 | --- | --- | --- | --- |
-| Chọn factory theo cấu hình | Thành công | Thành công | Báo không hỗ trợ |
-| Tạo Button bắt buộc | WindowsButton | MacButton | Không có factory |
-| Tạo Checkbox bắt buộc | WindowsCheckbox | MacCheckbox | Không có factory |
-| Dùng Slider tùy chọn | Thành công | Báo không hỗ trợ | Không có factory |
-| Tên cấu hình hợp lệ? | Có | Có | Có |
-| Factory thực sự đăng ký? | Có | Có | Không |
+| Select factory by configuration | Succeeds | Succeeds | Reports unsupported |
+| Create mandatory Button | WindowsButton | MacButton | No factory |
+| Create mandatory Checkbox | WindowsCheckbox | MacCheckbox | No factory |
+| Use optional Slider | Succeeds | Reports unsupported | No factory |
+| Valid config name? | Yes | Yes | Yes |
+| Factory actually registered? | Yes | Yes | No |
 
-Bảng này giúp tránh hai nhầm lẫn:
+This table prevents two misconceptions:
 
-1. **Test cho tất cả giá trị enum không có nghĩa mọi giá trị enum đều phải thành công.** Mỗi biến thể có thể có kỳ vọng khác nhau theo trạng thái hỗ trợ.
-2. **Test cho từng product interface không thay thế test tính cùng họ.** `WindowsButton` và `MacCheckbox` đều có thể qua kiểm thử riêng, nhưng việc đặt chúng trong cùng một màn hình vẫn sai.
+1. **Testing all enum values does not mean every enum value must succeed.** Each variant can have different expectations depending on support status.
+2. **Testing each product interface does not replace testing family uniformity.** `WindowsButton` and `MacCheckbox` can each pass individual tests, yet placing them together on the same screen is still wrong.
 
-Nếu ứng dụng chuyển từ hai họ sang ba họ, hãy bổ sung một cột Linux và cập nhật kỳ vọng từ “chưa đăng ký” thành “được hỗ trợ” **sau khi provider Linux hoàn chỉnh và được đưa vào bản phát hành**.
+If the application expands from two families to three, add a Linux column and update expectations from "unregistered" to "supported" **once the Linux provider is complete and included in the release**.
 
-### Những kiểm thử thêm khi số lượng factory tăng
+### Additional Tests as the Number of Factories Grows
 
-Với registry có nhiều provider, nên kiểm tra thêm: id bị đăng ký trùng, nhà cung cấp trả `null`, provider trả factory khai báo sai họ, version API không tương thích và lỗi khi load plugin. Các ca này đặc biệt có giá trị khi sử dụng Java ServiceLoader, dependency injection hoặc plugin độc lập.
+For registries with many providers, also test: duplicate ID registrations, providers returning `null`, providers returning factories reporting the wrong family, incompatible API versions, and plugin loading failures. These cases are especially valuable when using Java ServiceLoader, dependency injection, or standalone plugins.
 
-Những test ấy nằm ở **biên tích hợp của registry**, không nhất thiết cần xuất hiện trong từng unit test màn hình.
+Such tests belong at the **registry integration boundary**, not necessarily inside every screen unit test.
 
-## 11. Khi một test âm không thất bại như mong đợi
+## 11. When a Negative Test Fails to Fail as Expected
 
-Giả sử một lập trình viên thay đổi logic lựa chọn thành:
+Suppose a developer changes the selection logic to:
 
 ~~~java
-// Chống mẫu: mọi biến thể khác Windows trở thành macOS.
+// Anti-pattern: every variant other than Windows becomes macOS.
 UiFactory factory = platform == Platform.WINDOWS
         ? new WindowsFactory()
         : new MacFactory();
 ~~~
 
-Chạy với `Platform.LINUX` sẽ trả MacFactory. Nếu bộ test chỉ kiểm tra Windows/macOS, lỗi có thể lọt qua. Nhưng test **known-but-unregistered** sẽ thất bại vì nó mong đợi `UnsupportedVariantException`.
+Running with `Platform.LINUX` returns MacFactory. If the test suite checks only Windows/macOS, the bug slips through. However, the **known-but-unregistered** test will fail because it expects `UnsupportedVariantException`.
 
-Tương tự, nếu ai đó sửa:
+Similarly, if someone changes:
 
 ~~~java
 public Checkbox createCheckbox() {
-    return new MacCheckbox(); // trong WindowsFactory
+    return new MacCheckbox(); // inside WindowsFactory
 }
 ~~~
 
-Kiểm thử hàm `select(WINDOWS)` có thể vẫn đạt, vì factory khai báo họ Windows. Nhưng kiểm thử **màn hình cùng họ** hoặc kiểm thử **ConcreteFactory cụ thể** sẽ phát hiện sai.
+Tests for `select(WINDOWS)` may still pass because the factory reports the Windows family. Yet **same-family screen** tests or **ConcreteFactory-specific** tests will catch the mistake.
 
-Cuối cùng, nếu chuyển `MacFactory` thành `SliderCapableFactory` nhưng `createSlider()` trả `null`, test cần báo lỗi **thiếu sản phẩm trong một khả năng đã công bố**, chứ không báo “macOS không hỗ trợ Slider”. Khi một factory tuyên bố có khả năng, implementation phải thực hiện đúng.
+Finally, if `MacFactory` is turned into a `SliderCapableFactory` yet `createSlider()` returns `null`, tests must report a **missing product in an advertised capability**, rather than reporting "macOS does not support Slider." Once a factory claims a capability, its implementation must fulfill it.
 
-Các thay đổi cố ý gây lỗi để xem test có phát hiện được hay không là một dạng **mutation testing thủ công** hữu ích cho bài học. Trong dự án lớn, có thể tự động hóa bằng công cụ mutation testing để đánh giá khả năng phát hiện lỗi của test suite.
+Intentionally introducing faults to check whether tests catch them is a useful form of **manual mutation testing** for learning. In large projects, this can be automated with mutation testing tools to evaluate the test suite's fault-detection strength.
 
-## 12. Checklist triển khai kiểm thử thực tế
+## 12. Practical Test Implementation Checklist
 
-Khi review hệ thống Abstract Factory, cần xác nhận:
+When reviewing an Abstract Factory system, verify:
 
-1. **Hợp đồng rõ ràng:** sản phẩm nào bắt buộc, sản phẩm nào tùy chọn?
-2. **Chính sách cấu hình rõ ràng:** khi thiếu, rỗng, sai tên hoặc chưa hỗ trợ sẽ làm gì?
-3. **Tách parser và registry:** có thể test mà không cần sửa property toàn cục?
-4. **Danh sách hỗ trợ chính xác:** dựa vào provider đã đăng ký, không đồng nhất với toàn bộ giá trị enum?
-5. **Factory được chọn đúng:** variant `X` có trả factory của `X`?
-6. **Không trộn họ:** mỗi concrete factory tạo đúng tất cả sản phẩm của nó?
-7. **Không thiếu sản phẩm bắt buộc:** phương thức tạo có thể trả `null` hoặc exception trái hợp đồng không?
-8. **Tùy chọn được xử lý có chủ đích:** sản phẩm không được hỗ trợ có thông báo hoặc hành vi UI rõ ràng?
-9. **Kiểm thử thất bại có thông tin chẩn đoán:** tên variant, loại sản phẩm và danh sách được hỗ trợ có đủ?
-10. **Kiểm thử tích hợp:** khi chạy với cấu hình hoặc plugin thực tế, danh sách hỗ trợ có khớp bản phát hành?
+1. **Explicit contract:** which products are mandatory and which are optional?
+2. **Explicit configuration policy:** what happens when missing, blank, misnamed, or unsupported?
+3. **Separated parser and registry:** can they be tested without mutating global properties?
+4. **Accurate support list:** based on registered providers, not conflated with all enum constants?
+5. **Right factory selected:** does variant `X` return `X`'s factory?
+6. **No family mixing:** does every concrete factory create all of its products from the same family?
+7. **No missing mandatory products:** can creation methods return `null` or violate the contract with unexpected exceptions?
+8. **Intentional handling of optionals:** do unsupported products produce clear messages or UI behavior?
+9. **Diagnostic failure messages:** are variant name, product type, and supported list included?
+10. **Integration tests:** when run with real config or plugins, does the supported list match the release?
 
-Một bộ kiểm thử có các ca âm tốt giúp phát hiện **lỗi định tuyến** và **lỗi hợp đồng** sớm, trước khi người dùng thấy giao diện sai nền tảng hoặc thiếu thành phần.
+A test suite with strong negative cases catches **routing bugs** and **contract violations** early, before users see wrong-platform UI or missing components.
 
-## 13. Bài tập tự luyện
+## 13. Practice Exercises
 
-**Bài 1 — Thêm Linux vào registry.** Viết `LinuxButton`, `LinuxCheckbox`, `LinuxFactory`, đăng ký `LINUX`. Đổi test `"linux"` từ kỳ vọng exception sang kiểm tra thành công; đồng thời bảo đảm Button/Checkbox được tạo đúng họ. Những test của Windows/macOS có cần thay đổi không?
+**Exercise 1 — Adding Linux to the registry.** Implement `LinuxButton`, `LinuxCheckbox`, `LinuxFactory`, and register `LINUX`. Change the `"linux"` test from expecting an exception to verifying success, while ensuring Button/Checkbox belong to the right family. Do the Windows/macOS tests need to change?
 
-**Bài 2 — Cấu hình rỗng.** Thay chính sách “vắng cấu hình dùng mặc định Windows” bằng chính sách “bắt buộc khai báo”. Sửa parser để `null` báo lỗi; viết test phân biệt `null`, `""` và `"  "`.
+**Exercise 2 — Blank configuration.** Replace the "absent config defaults to Windows" policy with a "required declaration" policy. Update the parser so `null` throws an error; write tests distinguishing `null`, `""`, and `"  "`.
 
-**Bài 3 — Factory trả nhầm họ.** Cố ý đổi `MacFactory.createCheckbox()` thành `new WindowsCheckbox()`. Dự đoán test nào thất bại và nguyên nhân. Giải thích vì sao kiểu trả về `Checkbox` không ngăn được lỗi.
+**Exercise 3 — Factory returns the wrong family.** Intentionally change `MacFactory.createCheckbox()` to `new WindowsCheckbox()`. Predict which test fails and why. Explain why the `Checkbox` return type fails to prevent the bug.
 
-**Bài 4 — Thêm sản phẩm bắt buộc.** Chuyển Slider từ `SliderCapableFactory` vào `UiFactory`. Cập nhật mọi concrete factory và viết lại các phép kiểm thử. Tại sao test “Slider không hỗ trợ trên macOS” không còn phù hợp?
+**Exercise 4 — Adding a mandatory product.** Move Slider from `SliderCapableFactory` into `UiFactory`. Update every concrete factory and rewrite the tests. Why is the "Slider unsupported on macOS" test no longer appropriate?
 
-**Bài 5 — Cấu hình ngoài dự kiến.** Xét các chuỗi `"macOS"`, `"  MACOS  "`, `"mac os"`, `"LINUX"` và `"ANDROID"`. Hãy phân loại từng đầu vào thành hợp lệ/được hỗ trợ, hợp lệ/chưa được hỗ trợ, hoặc không hợp lệ. Đề xuất thông báo lỗi có thể dùng trong sản phẩm thật.
+**Exercise 5 — Unexpected configuration.** Consider `"macOS"`, `"  MACOS  "`, `"mac os"`, `"LINUX"`, and `"ANDROID"`. Classify each input as valid/supported, valid/unsupported, or invalid. Propose error messages suitable for a real product.
 
-### Câu hỏi ghi nhớ
+### Reflection Questions
 
-- Vì sao cần kiểm thử parser và registry riêng thay vì chỉ test `main()`?
-- Một giá trị trong enum đã đủ để kết luận biến thể đó được hỗ trợ chưa?
-- Khác biệt giữa factory **trả sai họ** và factory **không có provider** là gì?
-- Khi nào không hỗ trợ một loại sản phẩm là hợp lệ, và khi nào là vi phạm hợp đồng?
-- Vì sao một test thành công của `WindowsButton` chưa đủ để chứng minh toàn bộ màn hình Windows đúng?
-- Có thể kiểm thử config mà không gọi `System.setProperty` liên tục bằng cách nào?
+- Why should the parser and registry be tested separately rather than testing only `main()`?
+- Is an enum constant alone enough to conclude that a variant is supported?
+- What is the difference between a factory **returning the wrong family** and a factory **lacking a provider**?
+- When is failing to support a product type valid, and when is it a contract violation?
+- Why is a passing test for `WindowsButton` insufficient to prove the entire Windows screen works?
+- How can configuration be tested without calling `System.setProperty` repeatedly?
 
-**Ghi nhớ:** Để kiểm thử Abstract Factory đầy đủ, cần tách **tên biến thể hợp lệ**, **biến thể được đăng ký**, **sản phẩm bắt buộc của mỗi họ** và **khả năng tùy chọn**. Những trường hợp không hỗ trợ phải có kết quả được định nghĩa rõ, còn mọi factory được chọn phải cung cấp đúng họ sản phẩm đã cam kết. Các phép kiểm thử âm là phần thiết yếu để chứng minh hệ thống không âm thầm chọn sai biến thể hoặc chấp nhận những sản phẩm không hợp lệ.
-
+**Key takeaway:** To test Abstract Factory thoroughly, separate **valid variant names**, **registered variants**, **mandatory products per family**, and **optional capabilities**. Unsupported cases must have well-defined outcomes, and every selected factory must supply the exact product family it promised. Negative tests are essential to prove the system does not silently pick the wrong variant or accept invalid products.

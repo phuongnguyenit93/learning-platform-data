@@ -1,120 +1,120 @@
 # Email invitation lifecycle
 
-## 1. Lời mời qua email là một đề nghị cấp quyền
+## 1. An Email Invitation Is a Conditional Permission Offer
 
-Một email mời tham gia tổ chức, dự án hoặc không gian làm việc thường chứa liên kết để người nhận gia nhập. Phía sau thao tác tưởng như đơn giản đó là một quy trình cấp quyền: ai được mời ai, vào tenant nào, với vai trò nào, trong phạm vi nào và trước thời hạn nào.
+An email inviting someone to join an organization, project, or workspace typically contains a link for the recipient to join. Behind that seemingly simple action lies an authorization workflow: who is allowed to invite whom, into which tenant, with which roles, within what scope, and before what deadline.
 
-**Email invitation lifecycle** là vòng đời nghiệp vụ của lời mời, từ đề xuất, phê duyệt và phát hành đến chấp nhận, từ chối, hết hạn, thu hồi hoặc thay thế. Gửi email chỉ là một bước chuyển thông tin; nó không tự tạo tư cách thành viên hợp lệ.
+**Email invitation lifecycle** is the business lifecycle of an invitation, from proposal, approval, and issuance through acceptance, declination, expiration, revocation, or supersession. Sending the email is only an information-delivery step; it does not by itself create valid membership.
 
-Trong bảo mật logic nghiệp vụ, các rủi ro chính gồm:
+In business logic security, the primary risks include:
 
-- Tạo lời mời có quyền cao hơn quyền được phép ủy quyền.
-- Dùng token của tenant này để tham gia tenant khác.
-- Chấp nhận lời mời bằng tài khoản không phải người nhận dự kiến.
-- Dùng liên kết cũ sau khi thu hồi, gửi lại hoặc thay đổi vai trò.
-- Chấp nhận đồng thời nhiều lần để tạo trùng thành viên hoặc chiếm sai hạn mức.
-- Nhầm thu hồi lời mời với thu hồi quyền của thành viên đã tham gia.
+- Creating an invitation with higher privileges than the actor is allowed to delegate.
+- Using a token from one tenant to join another tenant.
+- Accepting an invitation with an account that is not the intended recipient.
+- Using an old link after revocation, resend, or a role change.
+- Accepting concurrently multiple times to create duplicate memberships or over-consume seat quotas.
+- Confusing revoking an invitation with revoking the permissions of an already joined member.
 
-Bài học xây dựng các bất biến, state machine, transaction, idempotency và tình huống kiểm thử cho những rủi ro đó.
+This lesson builds the invariants, state machine, transactions, idempotency, and test scenarios for those risks.
 
-### Tình huống xuyên suốt
+### Running Scenario
 
-Tenant “t-acme” có dự án “project-7”. Một quản lý được phép mời cộng tác viên làm READER trong dự án này, nhưng không được cấp TENANT_ADMIN hoặc quyền đối với dự án khác.
+Tenant "t-acme" has a project "project-7". A manager is allowed to invite collaborators as `READER` in this project, but cannot grant `TENANT_ADMIN` or permissions on other projects.
 
-Quản lý mời địa chỉ “linh@example.net”. Thiết kế tham chiếu của bài yêu cầu người nhận đăng nhập bằng một tài khoản có địa chỉ đã xác minh khớp người được mời, xác nhận chấp nhận rõ ràng và đáp ứng policy hiện tại. Vai trò nhạy cảm có thể cần phê duyệt hoặc xác thực bổ sung.
+The manager invites the address "linh@example.net". This lesson's reference design requires the recipient to sign in with an account having a verified address matching the invitee, confirm acceptance explicitly, and satisfy current policy. Sensitive roles may require approval or step-up authentication.
 
-Đây là lựa chọn của thiết kế tham chiếu. Một sản phẩm dùng liên kết như capability cho phép người giữ link tham gia cần công bố rõ phạm vi chuyển nhượng và rủi ro; không được vô tình áp dụng mô hình đó trong khi giao diện vẫn hứa “chỉ người nhận email này được tham gia”.
+This is a reference design choice. A product that uses a link as a bearer capability allowing any holder of the link to join must explicitly state the transferability scope and risks; it must never accidentally adopt that model while the UI promises "only the recipient of this email can join."
 
-Các trạng thái và schema dưới đây là minh họa, không phải chuẩn bắt buộc của nhà cung cấp email hay hệ thống danh tính.
+The states and schemas below are illustrative, not a mandatory standard of any email provider or identity system.
 
-## 2. Phân biệt lời mời, email, danh tính và membership
+## 2. Distinguishing Invitations, Emails, Identities, and Memberships
 
-| Đối tượng | Vai trò | Không chứng minh được |
+| Object | Role | What It Does Not Prove |
 | --- | --- | --- |
-| Invitation | Đề nghị cấp một tập quyền có điều kiện | Người được mời đã gia nhập |
-| Email delivery | Chuyển nội dung đến một kênh liên hệ | Chủ tài khoản đã đọc hoặc đồng ý |
-| Invitation token | Chứng cứ để tra và thực hiện quy trình nhận lời mời | Caller được tùy chọn tenant, vai trò hoặc người nhận |
-| Authenticated identity | Tài khoản đã được hệ thống xác thực | Tài khoản đó phù hợp mọi lời mời |
-| Verified email binding | Ràng buộc địa chỉ với identity theo nguồn tin cậy | Một người duy nhất ngoài đời sở hữu hộp thư |
-| Membership | Quan hệ quyền đã được cấp trong tenant/phạm vi | Lời mời tạo ra nó vẫn còn có thể dùng lại |
+| Invitation | Conditional offer of a set of permissions | That the invitee has joined |
+| Email delivery | Delivers content to a contact channel | That the account owner read or consented |
+| Invitation token | Evidence to look up and execute the acceptance flow | That the caller may choose the tenant, role, or recipient |
+| Authenticated identity | Account authenticated by the system | That the account is eligible for every invitation |
+| Verified email binding | Binding between an address and an identity from a trusted source | That a single real-world person owns the mailbox |
+| Membership | Permission relationship already granted in the tenant/scope | That the invitation that created it can still be reused |
 
-Email có thể được chuyển tiếp, dùng trong hộp thư chung hoặc được người khác đọc. Hệ thống cần mô hình danh tính phù hợp với mức quyền, không suy “biết link” đồng nghĩa “là đúng người” trong mọi trường hợp.
+Emails can be forwarded, shared in a group mailbox, or read by others. The system needs an identity model commensurate with the privilege level, rather than inferring "knowing the link" means "is the right person" in every case.
 
-Địa chỉ có cùng domain với doanh nghiệp cũng không tự chứng minh người dùng thuộc doanh nghiệp đó. Nếu tenant yêu cầu SSO hoặc nguồn danh tính cụ thể, việc so khớp email không thay thế điều kiện đó.
+An address sharing the company's domain also does not by itself prove the user belongs to that company. If a tenant requires SSO or a specific identity source, email matching does not replace that requirement.
 
-Một membership đã tạo phải được quản lý bằng vòng đời riêng: đổi vai trò, đình chỉ, thu hồi hoặc rời tổ chức. Hủy email hoặc xóa lời mời không tự đảo ngược quyền đã cấp.
+Once created, a membership must be managed by its own lifecycle: changing roles, suspending, revoking, or leaving the organization. Cancelling an email or deleting an invitation does not automatically reverse already granted permissions.
 
-## 3. Viết các bất biến trước khi thiết kế endpoint
+## 3. Write the Invariants Before Designing Endpoints
 
-### 3.1. Bất biến về tenant và quyền ủy quyền
+### 3.1. Tenant and Delegation Authority Invariants
 
 ~~~text
-invitation.tenant_id là tenant mà actor có quyền mời
-mọi resource trong invitation.scope thuộc tenant đó
-invitation.roles/scope nằm trong quyền actor hoặc grant được phép ủy quyền
-người duyệt có thẩm quyền đối với đúng tập quyền được đề xuất
-membership khi chấp nhận chỉ nhận quyền từ bản lời mời hợp lệ trên máy chủ
+invitation.tenant_id is a tenant in which the actor has invite authority
+every resource in invitation.scope belongs to that tenant
+invitation.roles/scope lie within the actor's authority or delegable grants
+the approver has authority over the exact proposed permission set
+membership upon acceptance receives permissions only from the valid server-side invitation
 ~~~
 
-Quyền quản lý thành viên không mặc nhiên bao hàm quyền cấp mọi vai trò. Có thể cần một permission matrix xác định vai trò nào được mời vai trò nào, vào tài nguyên nào và có cần người duyệt độc lập hay không.
+Member-management permission does not implicitly include permission to grant every role. A permission matrix may be required to specify which role can invite which role, into which resources, and whether an independent approver is required.
 
-Không nhận role, tenant hoặc scope từ form chấp nhận làm nguồn cấp quyền. Các trường đó có thể được hiển thị để người nhận hiểu đề nghị; giá trị có hiệu lực phải lấy từ invitation đã được kiểm chứng.
+Never accept role, tenant, or scope from the acceptance form as a source of authority. Those fields may be displayed so the recipient understands the offer; effective values must come from the verified invitation.
 
-Nguyên tắc mặc định từ chối và kiểm tra quyền trên mọi request, đúng đối tượng, được trình bày trong [OWASP Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html). Với invitation, áp dụng cho tạo, xem, gửi lại, thay đổi, thu hồi và chấp nhận, không chỉ cho endpoint tạo ban đầu.
+The default-deny principle and per-request, object-level authorization checks are presented in the [OWASP Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html). For invitations, apply them to creation, viewing, resending, modification, revocation, and acceptance—not only the initial creation endpoint.
 
-### 3.2. Bất biến về người nhận
+### 3.2. Recipient Invariants
 
 ~~~text
-identity đang đăng nhập thỏa recipient binding của invitation
-địa chỉ dùng để so khớp đến từ nguồn xác minh tin cậy
-recipient binding không bị đổi ngầm khi resend
-một invitation không được dùng để chiếm hoặc hợp nhất tài khoản khác
+the authenticated identity satisfies the invitation's recipient binding
+the address used for matching comes from a trusted verification source
+the recipient binding is not silently changed during resend
+an invitation cannot be used to take over or merge another account
 ~~~
 
-Không tin trường email_verified do client gửi. Nếu nhận claim từ nhà cung cấp danh tính, phải xác minh issuer, audience, chữ ký và ngữ nghĩa claim theo cấu hình đã chấp nhận.
+Do not trust an `email_verified` field submitted by the client. When receiving claims from an identity provider, verify the issuer, audience, signature, and claim semantics according to the accepted configuration.
 
-Chính sách chuẩn hóa địa chỉ phải nhất quán giữa đăng ký, xác minh và lời mời. Không mặc định xóa dấu chấm hoặc phần +tag cho mọi domain. Những phép biến đổi làm hai mailbox khác nhau trở thành một khóa có thể tạo lỗi gắn nhầm danh tính.
+Address normalization policy must be consistent across registration, verification, and invitations. Do not strip dots or `+tag` parts by default for every domain. Transformations that collapse two distinct mailboxes into one key can cause identity mis-binding bugs.
 
-Nếu sản phẩm hỗ trợ nhiều email đã xác minh cho một identity, cần quy tắc rõ về địa chỉ nào được dùng nhận lời mời, hiệu lực xác minh và xử lý khi địa chỉ bị gỡ. Việc tài khoản có email hiển thị trùng không đủ nếu email đó chưa được xác minh.
+If the product supports multiple verified emails for one identity, define clear rules on which address may accept an invitation, verification validity, and handling when an address is removed. An account having a matching display email is insufficient if that email is unverified.
 
-### 3.3. Bất biến về trạng thái và sử dụng một lần
+### 3.3. State and Single-Use Invariants
 
 ~~~text
-Có thể chấp nhận
+Acceptable
   => state = ACTIVE
-  AND token thuộc generation hiện tại
-  AND token chưa bị thu hồi
+  AND token belongs to current generation
+  AND token has not been revoked
   AND now < expires_at
-  AND approval/grant/policy còn cho phép
-  AND recipient binding hợp lệ
+  AND approval/grant/policy still permits
+  AND recipient binding is valid
 
-Chấp nhận thành công
-  => tạo đúng một hiệu ứng membership
-  AND invitation chuyển ACCEPTED trong cùng transaction
-  AND ghi accepted_by và membership_id không thể bị client tự chọn
+Successful acceptance
+  => creates exactly one membership effect
+  AND invitation transitions to ACCEPTED in the same transaction
+  AND records accepted_by and membership_id that the client cannot choose
 ~~~
 
-Trạng thái ACCEPTED không được chuyển lại ACTIVE bằng resend. Một membership sau đó bị thu hồi cũng không được tạo lại bằng cách bấm link đã dùng.
+`ACCEPTED` must never transition back to `ACTIVE` via resend. A membership later revoked must also never be recreated by clicking an already used link.
 
-Việc hết hạn phải được kiểm tra ở đường chấp nhận. Job dọn dẹp có thể chưa chạy; invitation vẫn không được dùng chỉ vì cột state còn ACTIVE trong database.
+Expiration must be enforced on the acceptance path. A cleanup job might not have run yet; an invitation must never remain usable merely because the database `state` column still says `ACTIVE`.
 
-## 4. State machine của lời mời
+## 4. Invitation State Machine
 
 ~~~mermaid
 stateDiagram-v2
     [*] --> DRAFT
-    DRAFT --> PENDING_APPROVAL: Quyền đề xuất cần phê duyệt
-    DRAFT --> ACTIVE: Đủ điều kiện phát hành
-    PENDING_APPROVAL --> ACTIVE: Duyệt đúng đề xuất
-    PENDING_APPROVAL --> REVOKED: Hủy đề xuất
-    PENDING_APPROVAL --> EXPIRED: Quá hạn đề xuất
-    ACTIVE --> ACTIVE: Resend theo policy, cập nhật generation khi xoay token
-    ACTIVE --> ACCEPTED: Đúng người, đúng quyền, còn hạn
-    ACTIVE --> DECLINED: Người nhận từ chối có xác thực phù hợp
-    ACTIVE --> REVOKED: Thu hồi
-    ACTIVE --> EXPIRED: Hết thời hạn
-    ACTIVE --> SUPERSEDED: Thay bằng lời mời mới
-    DRAFT --> REVOKED: Hủy bản nháp
+    DRAFT --> PENDING_APPROVAL: Proposed permissions require approval
+    DRAFT --> ACTIVE: Meets issuance conditions
+    PENDING_APPROVAL --> ACTIVE: Approved for exact proposal
+    PENDING_APPROVAL --> REVOKED: Proposal cancelled
+    PENDING_APPROVAL --> EXPIRED: Proposal expired
+    ACTIVE --> ACTIVE: Resend per policy, increment generation when rotating token
+    ACTIVE --> ACCEPTED: Right person, right authority, within expiry
+    ACTIVE --> DECLINED: Recipient declines with appropriate authentication
+    ACTIVE --> REVOKED: Revoked
+    ACTIVE --> EXPIRED: Expired
+    ACTIVE --> SUPERSEDED: Replaced by new invitation
+    DRAFT --> REVOKED: Draft cancelled
     ACCEPTED --> [*]
     DECLINED --> [*]
     REVOKED --> [*]
@@ -122,177 +122,177 @@ stateDiagram-v2
     SUPERSEDED --> [*]
 ~~~
 
-Email delivery có vòng đời riêng như QUEUED, PROVIDER_ACCEPTED, BOUNCED hoặc UNKNOWN. Không dùng SENT làm điều kiện bắt buộc duy nhất để chấp nhận: một link đã đến đúng người có thể được sử dụng trước khi callback của nhà cung cấp cập nhật.
+Email delivery has its own lifecycle such as `QUEUED`, `PROVIDER_ACCEPTED`, `BOUNCED`, or `UNKNOWN`. Do not use `SENT` as the sole prerequisite for acceptance: a link that reached the right person may be used before the provider's callback updates.
 
-Ngược lại, callback delivered hoặc open không được chuyển invitation sang ACCEPTED. Những tín hiệu đó không chứng minh sự đồng ý cấp quyền, và có thể đến từ công cụ quét hoặc tải nội dung tự động.
+Conversely, a `delivered` or `open` callback must not transition the invitation to `ACCEPTED`. Those signals do not prove consent to grant permissions and may originate from scanners or automated content prefetching.
 
-VIEWED có thể là thông tin quan sát, không nên là trạng thái làm mất token. Người dùng mở link nhiều lần, đổi thiết bị hoặc quay lại sau đăng nhập không được vô tình làm hỏng quy trình chỉ vì một lần xem trang.
+`VIEWED` can be an observational attribute, not a state that invalidates the token. A user opening the link multiple times, switching devices, or returning after login must not accidentally break the workflow merely by viewing the page once.
 
-### Thay đổi nhạy cảm phải tạo lại căn cứ
+### Sensitive Changes Must Regenerate the Basis
 
-Đổi người nhận, tenant, vai trò hoặc scope có thể làm thay đổi bản chất đề nghị. Thiết kế tham chiếu đánh dấu invitation cũ SUPERSEDED, vô hiệu hóa token cũ rồi tạo lời mời mới qua đầy đủ kiểm tra quyền/phê duyệt.
+Changing the recipient, tenant, role, or scope can alter the nature of the offer. The reference design marks the old invitation `SUPERSEDED`, invalidates old tokens, and creates a new invitation through full authorization and approval checks.
 
-Nếu sản phẩm cho sửa cùng một invitation ID, phải tạo revision/generation mới, vô hiệu hóa các token và approval không còn khớp. Không sửa role trong hàng database rồi để link cũ cấp quyền mới mà người nhận chưa được thông báo.
+If a product allows editing the same invitation ID, it must create a new revision/generation and invalidate tokens and approvals that no longer match. Never edit the role in a database row and let an old link grant new permissions the recipient was never informed of.
 
-## 5. Mô hình dữ liệu để giữ được các ràng buộc
+## 5. Data Model to Enforce the Constraints
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 | --- | --- |
-| invitation_id, tenant_id | Danh tính và ranh giới tenant |
-| recipient_email_key | Khóa so khớp theo policy địa chỉ |
-| recipient_binding_version | Phiên bản ràng buộc người nhận |
-| roles, resource_scope | Đề nghị quyền bất biến trong revision |
-| revision, invitation_digest | Phiên bản và digest nội dung ảnh hưởng quyền |
-| created_by, authorizing_grant_id | Người tạo và nguồn thẩm quyền duy trì lời mời |
-| approval_id, approval_policy_version | Căn cứ phê duyệt nếu cần |
-| state, token_generation | Trạng thái và thế hệ token hiện hành |
-| token_digest, digest_key_id | Dữ liệu kiểm tra token, không phải secret thô |
-| issued_at, expires_at, absolute_deadline | Các hạn do máy chủ kiểm soát |
-| accepted_at, accepted_by, membership_id | Kết quả tiêu thụ lời mời |
-| seat_reservation_id | Giữ chỗ nếu nghiệp vụ có giới hạn thành viên |
-| command_id, idempotency_key_ref | Liên kết retry với hiệu ứng gốc |
+| invitation_id, tenant_id | Identity and tenant boundary |
+| recipient_email_key | Matching key per address policy |
+| recipient_binding_version | Recipient binding version |
+| roles, resource_scope | Immutable permission proposal within a revision |
+| revision, invitation_digest | Revision and digest of permission-affecting content |
+| created_by, authorizing_grant_id | Creator and authority source sustaining the invitation |
+| approval_id, approval_policy_version | Approval basis if required |
+| state, token_generation | Current state and token generation |
+| token_digest, digest_key_id | Token verification data, not raw secret |
+| issued_at, expires_at, absolute_deadline | Server-controlled deadlines |
+| accepted_at, accepted_by, membership_id | Invitation consumption outcome |
+| seat_reservation_id | Seat reservation if the business has member limits |
+| command_id, idempotency_key_ref | Links retries to the original effect |
 
-Digest của lời mời nên bao gồm tenant, người nhận, roles, scope và điều kiện liên quan theo một biểu diễn chuẩn hóa. Approval phải ràng buộc với digest đó, không chỉ với invitation ID có thể sửa nội dung.
+The invitation digest should include tenant, recipient, roles, scope, and relevant conditions in a canonical representation. Approvals must bind to that digest, not solely to an invitation ID whose contents can be edited.
 
-Thẩm quyền có thể gắn với grant tổ chức thay vì phụ thuộc vĩnh viễn vào người bấm tạo. Nếu người tạo nghỉ việc, policy cần xác định lời mời của doanh nghiệp còn hợp lệ hay bị thu hồi. Không âm thầm coi created_by là toàn bộ nguồn quyền; cũng không bỏ qua việc grant đã bị rút.
+Authority may attach to an organizational grant rather than permanently depending on the person who clicked create. If the creator leaves the company, policy must define whether the organization's invitation remains valid or is revoked. Never silently treat `created_by` as the entire authority source; nor ignore that the underlying grant was withdrawn.
 
-Role ID cũng có thể đổi ý nghĩa theo thời gian. Với vai trò tùy chỉnh, giữ phiên bản hoặc digest quyền và kiểm tra khi chấp nhận. Nếu quyền thực tế đã mở rộng, không tự cấp phạm vi mới dựa trên một approval cho nội dung cũ.
+Role IDs can also change meaning over time. For custom roles, preserve a permission version or digest and verify it upon acceptance. If effective permissions expanded, do not automatically grant the new scope based on an approval for the old content.
 
-### Hai loại giới hạn thời gian
+### Two Types of Time Limits
 
-expires_at là hạn hiện tại của invitation hoặc generation. absolute_deadline là hạn tối đa của đợt mời theo policy, dùng khi không cho resend kéo dài vô hạn.
+`expires_at` is the current deadline of the invitation or generation. `absolute_deadline` is the maximum lifetime of the invitation series per policy, used to prevent resends from extending validity indefinitely.
 
-Ví dụ chỉ để minh họa: generation được dùng trong 24 giờ nhưng tổng đợt mời không vượt bảy ngày kể từ phát hành đầu tiên. Tại resend, hạn mới không được vượt absolute_deadline. Sản phẩm có thể chọn thời hạn khác dựa trên rủi ro và mục đích.
+Illustrative example only: a generation is valid for 24 hours, while the total invitation series cannot exceed seven days from initial issuance. On resend, the new deadline must not exceed `absolute_deadline`. Products may choose different durations based on risk and purpose.
 
-Lưu UTC, lấy thời gian máy chủ tại điểm quyết định sau thời gian chờ khóa. Không tin timestamp từ trình duyệt. Quy tắc của bài coi đúng expires_at là đã hết hạn.
+Store UTC and read server time at the decision point after acquiring locks. Never trust timestamps from the browser. This lesson's rule considers exactly `expires_at` to be already expired.
 
-## 6. Phát hành, lưu và bảo vệ token
+## 6. Issuing, Storing, and Protecting Tokens
 
-Token phải khó đoán, có mục đích rõ, gắn với đúng invitation và chỉ tạo được một hiệu ứng chấp nhận. Một thiết kế đơn giản dùng secret ngẫu nhiên đủ mạnh, ví dụ 32 byte từ CSPRNG, được mã hóa theo dạng phù hợp URL.
+Tokens must be unpredictable, have a clear purpose, bind to the exact invitation, and produce at most one acceptance effect. A straightforward design uses a sufficiently strong random secret, such as 32 bytes from a CSPRNG, encoded in a URL-safe format.
 
-Có thể dùng cấu trúc:
+You can use a structure such as:
 
 ~~~text
 https://app.example/invitations/open?id=<invitation_id>&token=<random_secret>
 ~~~
 
-Invitation ID không được coi là bí mật. Secret phải được kiểm tra với digest đã lưu và generation hiện tại. Giới hạn chiều dài, parse chặt và so sánh digest bằng cơ chế phù hợp để tránh so sánh secret tùy tiện.
+The invitation ID must not be treated as a secret. The secret must be checked against the stored digest and current generation. Enforce length limits, strict parsing, and an appropriate digest comparison mechanism rather than ad-hoc secret comparison.
 
-OWASP hướng dẫn token cho khôi phục tài khoản phải ngẫu nhiên an toàn, lưu có bảo vệ, dùng một lần và có thời hạn. Những nguyên tắc quản lý secret đó hữu ích cho thiết kế token lời mời; quy tắc cấp membership vẫn phải được định nghĩa riêng. [OWASP Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html).
+OWASP advises that account recovery tokens be cryptographically random, securely stored, single-use, and time-limited. Those secret-management principles are useful for invitation token design; membership-granting rules must still be defined separately. [OWASP Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html).
 
-Không dùng chung token cho lời mời, đặt lại mật khẩu và xác minh email nếu thiếu ràng buộc purpose/audience. Với token có chữ ký, chữ ký đúng không thay thế việc kiểm tra state, token generation và thu hồi phía máy chủ.
+Do not reuse the same token across invitations, password resets, and email verification without purpose/audience bindings. For signed tokens, a valid signature does not replace server-side state, token generation, and revocation checks.
 
-### Hash ở bảng lời mời và secret trong luồng gửi
+### Digest in the Invitation Table and Secret in the Delivery Flow
 
-Chỉ lưu digest để kiểm tra token giúp hạn chế tác hại khi bảng invitation bị đọc lộ. Tuy nhiên, worker gửi email vẫn cần secret để tạo link. Không thể khôi phục secret từ digest rồi giả định outbox tự có đủ dữ liệu.
+Storing only a digest for token verification limits damage if the invitation table is exposed. However, the email delivery worker still needs the secret to build the link. You cannot recover the secret from the digest and assume the outbox automatically has enough data.
 
-Một phương án là:
+One approach is:
 
-1. Sinh secret trước khi ghi command phát hành.
-2. Lưu digest vào invitation.
-3. Lưu packet gửi chứa link dưới dạng mã hóa hoặc tham chiếu đến kho secret được bảo vệ.
-4. Ghi packet/outbox cùng transaction với invitation.
-5. Xóa hoặc hủy khả năng đọc secret gửi sau thời hạn cần thiết theo policy.
+1. Generate the secret before writing the issuance command.
+2. Store the digest on the invitation.
+3. Store the delivery packet containing the link encrypted or as a reference to a protected secret store.
+4. Write the packet/outbox in the same transaction as the invitation.
+5. Delete or revoke read access to the delivery secret after the policy-defined window.
 
-Secret tạm trong tiến trình, queue, dead-letter và backup cũng cần chính sách bảo vệ. Không serialize raw token vào log lỗi để sửa sự cố.
+Temporary secrets in process memory, queues, dead-letter queues, and backups also require protection policies. Never serialize raw tokens into error logs for debugging.
 
-Nếu dùng HMAC làm digest tra token, giữ khóa ngoài database và có kế hoạch phiên bản khóa. Token ngẫu nhiên có entropy cao không phải mật khẩu do người dùng chọn; không áp dụng một công thức lưu mật khẩu rồi bỏ qua quản lý secret trong hệ thống gửi.
+If using HMAC as the token lookup digest, keep the key outside the database and plan for key versioning. A high-entropy random token is not a user-chosen password; do not apply a password-hashing recipe while neglecting secret management in the delivery system.
 
-### Bảo vệ liên kết
+### Protecting the Link
 
-Dùng origin được cấu hình tin cậy để tạo URL, không ghép từ Host header tùy ý hoặc redirect URL không kiểm soát. Link chỉ chứa dữ liệu cần thiết, tránh mang role hay địa chỉ nhạy cảm làm nguồn quyền.
+Use a trusted configured origin to build URLs; never assemble them from arbitrary `Host` headers or uncontrolled redirect URLs. Include only necessary data in the link, avoiding carrying roles or sensitive addresses as sources of authority.
 
-Trang mở lời mời không nên tải tài nguyên bên thứ ba có thể nhận token qua URL/referrer. Áp dụng chính sách referrer, cache và log redaction phù hợp; có thể chuyển sang URL sạch sau bước xử lý an toàn, nhưng việc chuyển đó không được tiêu thụ quyền chấp nhận.
+The invitation-opening page should not load third-party resources that could receive the token via URL or referrer. Apply appropriate referrer, caching, and log-redaction policies; you may redirect to a clean URL after safe handling, provided that redirect does not consume acceptance rights.
 
-Token có thể vẫn nằm trong lịch sử trình duyệt, email hoặc thiết bị đã bị lộ. Thời hạn, thu hồi, ràng buộc danh tính và quyền tối thiểu phải phối hợp; HTTPS không giải quyết mọi nguồn rò rỉ token.
+Tokens may still linger in browser history, email clients, or compromised devices. Expiration, revocation, identity binding, and least privilege must work together; HTTPS does not solve every token leakage vector.
 
-## 7. Tạo lời mời và gửi email sau commit
+## 7. Creating the Invitation and Sending Email After Commit
 
-Command tạo lời mời cần kiểm tra ít nhất:
+An invitation creation command must check at least:
 
-1. Actor có quyền mời trong tenant và resource scope cụ thể.
-2. Vai trò đề xuất thuộc tập được phép cấp, không phải role tùy ý do client khai.
-3. Tenant, tài nguyên và nguồn thẩm quyền còn hoạt động.
-4. Điều kiện phê duyệt hoặc xác thực bổ sung đã được đáp ứng.
-5. Người nhận được chuẩn hóa theo policy và không vi phạm quy tắc mời.
-6. Hạn mức lời mời, số chỗ và giới hạn gửi còn phù hợp.
-7. Request trùng không tạo thêm invitation hoặc email ngoài chủ đích.
+1. The actor has invite authority in the specific tenant and resource scope.
+2. The proposed roles belong to the delegable set, not arbitrary roles declared by the client.
+3. The tenant, resources, and authority source remain active.
+4. Approval or step-up authentication conditions are satisfied.
+5. The recipient is normalized per policy and violates no invitation rules.
+6. Invitation quotas, seat limits, and send limits remain available.
+7. Duplicate requests do not create extra invitations or unintended emails.
 
-Với lời mời cần duyệt, tạo PENDING_APPROVAL trước. Không phát hành link có thể chấp nhận ngay rồi dựa vào giao diện để che nút khi chưa duyệt.
+For invitations requiring approval, create `PENDING_APPROVAL` first. Never issue an immediately acceptable link and rely on the UI to hide the button before approval.
 
-Một transaction minh họa:
+Illustrative transaction:
 
 ~~~text
 BEGIN
-  kiểm tra quyền, policy và expected revision liên quan
-  claim idempotency key, kiểm tra request fingerprint
-  giữ chỗ hoặc kiểm tra quota theo thiết kế
-  INSERT invitation với roles/scope/recipient đã được chấp nhận
-  lưu digest token nếu đã đủ điều kiện phát hành
-  ghi packet gửi được bảo vệ và outbox
-  ghi audit, kết quả command
+  verify authority, policy, and relevant expected revision
+  claim idempotency key, verify request fingerprint
+  reserve seat or check quota per design
+  INSERT invitation with accepted roles/scope/recipient
+  store token digest if ready for issuance
+  write protected delivery packet and outbox
+  write audit and command result
 COMMIT
 ~~~
 
-Relay gửi email từ dữ liệu đã commit. Nếu transaction rollback, không có email hợp lệ được phát ra từ transaction đó. Không gọi provider trong transaction rồi giả định rollback database sẽ thu hồi được email.
+The relay sends the email from committed data. If the transaction rolls back, no valid email is emitted from that transaction. Never call the mail provider inside the transaction and assume a database rollback can unsend the email.
 
-Nếu idempotency key thuộc cùng tenant, actor và operation nhưng request đổi email/role/scope, phải trả conflict thay vì dùng key đó cho một hiệu ứng mới. Request fingerprint giữ nội dung có ý nghĩa và tham chiếu phiên bản, không chứa secret trong log.
+If an idempotency key belongs to the same tenant, actor, and operation but the request changes email, role, or scope, return a conflict instead of reusing that key for a new effect. The request fingerprint retains meaningful content and version references without logging secrets.
 
-Email phải mô tả đúng đề nghị: tổ chức, mục đích và quyền được mời ở mức thông tin được phép công bố. Tránh đính kèm dữ liệu dự án nhạy cảm trước khi có membership. Chuỗi tên tổ chức, người mời và ghi chú do người dùng nhập cần được render an toàn, không cho chèn HTML hoặc giả mạo nội dung.
+The email should accurately describe the offer: organization, purpose, and invited permissions at a safe disclosure level. Avoid attaching sensitive project data prior to membership. User-supplied organization names, inviter names, and notes must be safely rendered, preventing HTML injection or content spoofing.
 
-### Worker gửi cũng cần kiểm tra vòng đời
+### Delivery Workers Must Also Check Lifecycle
 
-Trước khi nộp email, kiểm tra invitation/generation vẫn còn được phép gửi và còn đủ hạn hữu ích. Một outbox cũ sau khi revoke không được sinh lại token hoặc tự đưa state về ACTIVE.
+Before submitting the email, check that the invitation and generation are still permitted to be sent and retain useful validity. A stale outbox entry after revocation must never regenerate a token or flip the state back to `ACTIVE`.
 
-Email có thể đã được provider nhận trước khi thu hồi, hoặc được giao chậm. Không hứa có thể xóa mọi bản email cũ; an toàn phải nằm ở bước redeem luôn kiểm tra state/generation hiện hành.
+The email may already have been accepted by the provider before revocation, or delivered late. Never promise that old emails can be recalled from mailboxes; safety must live in the redeem step always checking current state and generation.
 
-Lỗi bounce hoặc timeout thuộc vòng đời delivery. Policy có thể dừng gửi lại, yêu cầu sửa địa chỉ qua quy trình mới hoặc báo người mời; không tự tạo membership hoặc đổi người nhận từ một callback chưa xác thực.
+Bounces or timeouts belong to the delivery lifecycle. Policy may halt retries, require fixing the address via a new workflow, or notify the inviter; never auto-create membership or switch the recipient from an unauthenticated callback.
 
-## 8. Mở liên kết, đăng nhập và xác nhận chấp nhận
+## 8. Opening the Link, Signing In, and Confirming Acceptance
 
-### GET chỉ mở trang, không tạo quyền
+### GET Only Opens the Page, Never Grants Permissions
 
-Công cụ tải trước, kiểm tra liên kết hoặc phần mềm thư có thể thực hiện GET mà không phải hành động đồng ý của người dùng. Không thiết kế GET /accept?... để tiêu thụ token và tạo membership.
+Prefetchers, link scanners, or email clients may issue GET requests without user consent. Never design `GET /accept?...` to consume tokens and create memberships.
 
-RFC 9110 phân biệt safe methods và yêu cầu không thực hiện hành động không an toàn qua phương thức an toàn, bao gồm những trường hợp URI có tham số chọn hành động. Điều này phù hợp với việc để trang mở lời mời chỉ đọc và chuyển thao tác chấp nhận sang command rõ ràng. [RFC 9110, mục 9.2.1](https://www.rfc-editor.org/rfc/rfc9110.html#section-9.2.1).
+RFC 9110 distinguishes safe methods and requires not performing unsafe actions via safe methods, including cases where the URI contains parameters selecting an action. This aligns with keeping the invitation landing page read-only and moving acceptance to an explicit command. [RFC 9110, Section 9.2.1](https://www.rfc-editor.org/rfc/rfc9110.html#section-9.2.1).
 
-Luồng tham chiếu:
+Reference flow:
 
 ~~~text
-GET mở link
-  -> chỉ hiển thị thông tin tối thiểu và trạng thái có thể công bố
-  -> đăng nhập hoặc đăng ký bằng luồng danh tính chuẩn
-  -> xác minh recipient binding theo policy
-  -> hiển thị tổ chức, scope và vai trò để người dùng xác nhận
-  -> POST chấp nhận với chống CSRF nếu dùng session cookie
-  -> transaction tạo membership và tiêu thụ invitation
+GET opens link
+  -> displays only minimal info and publishable status
+  -> sign in or register via standard identity flow
+  -> verify recipient binding per policy
+  -> display organization, scope, and roles for user confirmation
+  -> POST acceptance with CSRF protection if using session cookies
+  -> transaction creates membership and consumes invitation
 ~~~
 
-POST không tự chứng minh người dùng chủ động đồng ý nếu trang tự submit ngay khi tải. Giao diện phải có hành động xác nhận phù hợp, và máy chủ phải kiểm tra đầy đủ thay vì coi method là lớp bảo vệ duy nhất.
+POST does not prove active user consent if the page auto-submits on load. The UI must require an intentional confirmation action, and the server must run full checks rather than treating the HTTP method as the sole defense.
 
-Trang trước đăng nhập không nên hiển thị danh sách thành viên, tài liệu hoặc dữ liệu nội bộ chỉ vì người xem biết invitation ID. Secret hợp lệ cũng chỉ cho mức xem được policy công bố.
+A pre-login page must not expose member lists, documents, or internal data merely because the viewer knows the invitation ID. Even a valid secret grants only the view level allowed by policy.
 
-### Người dùng đang đăng nhập bằng tài khoản khác
+### User Signed In with a Different Account
 
-Ví dụ link gửi cho “linh@example.net” nhưng trình duyệt đang có session của “an@example.org”. Không lấy user_id từ session hiện tại rồi cấp quyền ngay.
+For example, the link was sent to "linh@example.net" while the browser holds a session for "an@example.org". Never take `user_id` from the current session and immediately grant permissions.
 
-Hiển thị thông báo phù hợp để đổi tài khoản hoặc bổ sung/xác minh địa chỉ theo quy trình chuẩn. Không tự gán email được mời vào tài khoản đang đăng nhập, không hợp nhất tài khoản theo chuỗi email chưa xác minh.
+Display an appropriate prompt to switch accounts or add and verify the address through the standard workflow. Never auto-attach the invited email to the logged-in account or merge accounts by an unverified email string.
 
-Nếu tạo tài khoản mới, hoàn tất điều kiện danh tính trước khi cấp membership. Đừng tạo ACTIVE membership rồi dựa vào một cờ email chưa xác minh để hy vọng mọi API sau đó đều chặn đúng.
+When creating a new account, complete identity requirements before granting membership. Do not create an `ACTIVE` membership and rely on an unverified-email flag hoping every downstream API checks it properly.
 
-Với tenant yêu cầu SSO, xác thực bổ sung hoặc điều kiện tổ chức, lời mời không được trở thành đường bỏ qua chính sách đó. Một claim email_verified từ issuer chưa được tenant chấp nhận cũng không đủ.
+For tenants requiring SSO, step-up authentication, or organizational conditions, an invitation must never become a bypass around that policy. An `email_verified` claim from an issuer not accepted by the tenant is also insufficient.
 
-### Giữ ngữ cảnh qua đăng nhập an toàn
+### Preserving Context Safely Across Sign-In
 
-Thông tin tiếp tục luồng phải ràng buộc với invitation và session qua cơ chế được bảo vệ, có hạn. Không để callback đăng nhập nhận một tenant_id hoặc role khác rồi áp dụng lên cùng token.
+Continuation state must bind to the invitation and session via a protected, time-limited mechanism. Never let a login callback accept a different `tenant_id` or `role` and apply it to the same token.
 
-Redirect sau chấp nhận nên dùng đường nội bộ hoặc danh sách đích được chấp nhận. Không chuyển token tới return_url do client tự cung cấp. Nếu dùng một mã tiếp tục ngắn hạn thay raw token, mã đó cũng là dữ liệu nhạy cảm cần kiểm soát mục đích và hạn.
+Post-acceptance redirects should use internal paths or an allowlist of destinations. Never forward the token to a client-supplied `return_url`. If a short-lived continuation code replaces the raw token, that code is also sensitive data requiring purpose and expiration controls.
 
-## 9. Chấp nhận bằng transaction: cấp quyền đúng một lần
+## 9. Transactional Acceptance: Granting Permissions Exactly Once
 
-Các bước kiểm tra ở trang mở link chỉ phục vụ trải nghiệm. Lúc POST, mọi điều kiện có thể thay đổi phải được kiểm tra lại ở máy chủ.
+Checks performed on the landing page are only for user experience. On POST, every condition that could have changed must be re-verified on the server.
 
-Đoạn Java sau là mã giả ở tầng ứng dụng, mô tả hợp đồng và thứ tự kiểm soát, không phải chương trình hoàn chỉnh để biên dịch:
+The following Java snippet is application-layer pseudocode illustrating the contract and control ordering, not a complete compilable program:
 
 ~~~java
 AcceptResult acceptInvitation(AuthContext auth, AcceptCommand cmd) {
@@ -303,7 +303,7 @@ AcceptResult acceptInvitation(AuthContext auth, AcceptCommand cmd) {
     return unitOfWork.inTransaction(() -> {
         Invitation invite = invitations.lockById(cmd.invitationId());
 
-        // Hợp đồng yêu cầu ID và secret cùng khớp bản invitation hiện tại.
+        // Contract requires both ID and secret to match the current invitation.
         tokens.requireMatches(invite, token);
         Account account = accounts.lockByAuthenticatedId(actor.accountId());
         account.requireActive();
@@ -317,7 +317,7 @@ AcceptResult acceptInvitation(AuthContext auth, AcceptCommand cmd) {
         invite.requireState(ACTIVE);
         recipientPolicy.requireVerifiedBinding(account, invite);
 
-        // Khóa hoặc kiểm tra phiên bản các căn cứ cấp quyền liên quan.
+        // Lock or version-check the underlying authorization grounds.
         GrantSnapshot grant = grants.lockAndRequireCurrentAuthority(invite);
         approvalPolicy.requireCurrentApproval(invite, grant);
         tenantPolicy.requireJoinAllowed(invite.tenantId(), account);
@@ -328,7 +328,7 @@ AcceptResult acceptInvitation(AuthContext auth, AcceptCommand cmd) {
         slot.requireNoExistingMembershipForCreate();
         SeatAllocation seats = seatPolicy.lockForAcceptance(invite);
 
-        // Đọc thời gian sau các bước có thể chờ khóa.
+        // Read time after steps that may wait on locks.
         Instant now = trustedClock.instant();
         invite.requireNotExpiredAt(now);
         seats.requireUsableAt(now);
@@ -350,236 +350,236 @@ AcceptResult acceptInvitation(AuthContext auth, AcceptCommand cmd) {
 }
 ~~~
 
-Token có thể chứa public selector hoặc generation; chúng không được tin độc lập với secret và trạng thái invitation. Người gọi không được chọn tenant/role trong AcceptCommand làm nguồn cấp quyền.
+Tokens may carry a public selector or generation; these must not be trusted independently of the secret and invitation state. Callers must not select tenant or role in `AcceptCommand` as an authority source.
 
-Các repository trong ví dụ có chung unit of work. Tạo membership, tiêu thụ reservation, đổi state invitation và ghi audit/outbox phải commit hoặc rollback cùng nhau. Nếu lỗi xuất hiện sau khi tạo membership nhưng trước khi đánh dấu ACCEPTED, transaction phải rollback toàn bộ.
+The repositories in the example share a unit of work. Creating the membership, consuming the reservation, transitioning the invitation state, and writing audit/outbox must commit or roll back together. If an error occurs after creating the membership but before marking `ACCEPTED`, the entire transaction must roll back.
 
-Việc kiểm tra recipient binding cần phối hợp với các đường sửa địa chỉ tài khoản; dữ liệu đã xác minh ở nguồn ngoài phải có hợp đồng tin cậy rõ. Không coi việc giữ khóa một hàng local là khóa được cả trạng thái bên nhà cung cấp danh tính.
+Checking recipient binding must coordinate with account email-change paths; externally verified data requires an explicit trust contract. Never assume locking a local row locks state at an external identity provider.
 
-Thứ tự lấy khóa phải thống nhất giữa accept, revoke, resend, cập nhật grant và quản lý membership để tránh deadlock và khoảng hở kiểm tra quyền rồi quyền bị thu hồi. Có thể dùng optimistic concurrency/conditional update với kết quả tương đương nếu xử lý conflict đầy đủ.
+Lock ordering must be consistent across accept, revoke, resend, grant updates, and membership management to prevent deadlocks and TOCTOU gaps where authority is checked and then revoked. Optimistic concurrency or conditional updates can achieve equivalent guarantees if conflicts are handled completely.
 
-### Hai request cùng chấp nhận
+### Two Concurrent Acceptance Requests
 
-Một request thắng việc chuyển ACTIVE sang ACCEPTED và tạo membership. Request còn lại phải nhận kết quả đã áp dụng cho đúng account hoặc conflict an toàn; không chạy lại phần cấp quyền.
+One request wins the transition from `ACTIVE` to `ACCEPTED` and creates the membership. The other must receive the already-applied result for that exact account or a safe conflict; it must not re-run permission granting.
 
-Unique constraint trên membership trong miền nghiệp vụ giúp chặn hai đường tạo khác nhau. Chỉ khóa invitation chưa đủ nếu hai invitation khác nhau cùng hướng đến một tài khoản.
+A unique constraint on membership in the domain prevents two separate paths from creating duplicates. Locking only the invitation is insufficient when two distinct invitations target the same account.
 
-Receipt “đã chấp nhận” không phải một lần sử dụng token để cấp quyền mới. Có thể trả kết quả lịch sử cho cùng account đã xác thực, sau kiểm tra quyền đọc, nhưng không re-enable membership nếu nó đã bị thu hồi sau đó.
+An "already accepted" receipt is not a second token redemption granting new permissions. You may return the historical outcome to the same authenticated account after read authorization checks, but never re-enable a membership if it was subsequently revoked.
 
-Nếu xóa digest token đã dùng theo policy, lần đọc kết quả lịch sử nên qua endpoint receipt có xác thực và quyền riêng, không vì không còn secret mà tự phát hành link mới.
+If used token digests are purged per policy, reading historical results should go through a separate authenticated, authorized receipt endpoint rather than re-issuing a link because the secret is gone.
 
-### Accept cạnh tranh với revoke
+### Acceptance Racing Against Revocation
 
-Cả hai thao tác cần tuần tự hóa trên invitation:
+Both operations must serialize on the invitation:
 
 ~~~text
-Revoke commit trước
-  => accept thấy REVOKED và không tạo membership.
+Revoke commits first
+  => accept sees REVOKED and creates no membership.
 
-Accept commit trước
-  => invitation đã ACCEPTED;
-     revoke invitation không được hứa rằng membership chưa từng tồn tại.
+Accept commits first
+  => invitation is already ACCEPTED;
+     revoking the invitation must not promise that the membership never existed.
 ~~~
 
-Trong trường hợp accept thắng, muốn ngừng quyền thì thực hiện command thu hồi/đình chỉ membership có quyền và audit riêng. Không sửa lịch sử ACCEPTED thành REVOKED rồi bỏ quên membership đang hoạt động.
+When acceptance wins, stopping access requires a separate authorized, audited membership revocation/suspension command. Never rewrite `ACCEPTED` history to `REVOKED` while leaving an active membership behind.
 
-Expires_at được kiểm tra tại điểm quyết định đã định nghĩa trong transaction, sau thời gian chờ khóa. Một lần kiểm tra trước khi chờ không đủ. Nếu hệ thống yêu cầu cam kết thời hạn đúng tại commit hoặc tại hệ thống quyền bên ngoài, phải thiết kế cơ chế tương ứng; không suy bảo đảm đó từ một câu if ở controller.
+`expires_at` is checked at the defined decision point inside the transaction after lock waits. A check before waiting on locks is insufficient. If the system guarantees deadline enforcement at commit or in an external authorization system, design the corresponding mechanism rather than inferring that guarantee from an `if` check in a controller.
 
-### Membership đã tồn tại
+### Existing Membership
 
-Không dùng thao tác kiểu “insert nếu trùng thì update role từ invitation” một cách mặc định. Nó có thể biến lời mời thành một đường nâng quyền không đi qua quy trình đổi vai trò.
+Do not default to an "upsert that overwrites role from the invitation on duplicate." That can turn an invitation into a privilege-escalation path bypassing role-change workflows.
 
-Thiết kế tham chiếu từ chối xung đột và yêu cầu quy trình thay đổi membership riêng. Một policy khác có thể đóng lời mời dư thừa thành SUPERSEDED và trả “đã là thành viên”, đồng thời giải phóng reservation trong transaction. Trong mọi trường hợp, không tự hợp nhất quyền theo phép union.
+The reference design rejects the conflict and requires a dedicated membership-modification flow. Another policy may close the redundant invitation as `SUPERSEDED`, return "already a member," and release the reservation within the transaction. In all cases, never automatically union permissions.
 
-## 10. Gửi lại, đổi lời mời, hết hạn và thu hồi
+## 10. Resending, Changing Invitations, Expiration, and Revocation
 
-### Resend phải có hợp đồng rõ
+### Resend Must Have a Clear Contract
 
-Có hai lựa chọn phổ biến:
+There are two common options:
 
-| Chính sách | Cách xử lý token | Điều cần bảo đảm |
+| Policy | Token Handling | What Must Be Guaranteed |
 | --- | --- | --- |
-| Gửi lại cùng generation | Link cũ vẫn dùng được trong hạn gốc | Không tăng quyền, không gia hạn ngầm, bảo vệ secret để gửi lại |
-| Xoay token khi gửi lại | Generation mới thay thế generation cũ | Token và job cũ mất hiệu lực; người dùng biết link mới nhất |
+| Resend same generation | Old link stays valid within original expiry | No privilege increase, no silent extension, protect secret for resending |
+| Rotate token on resend | New generation replaces old generation | Old tokens and jobs lose validity; user knows the latest link |
 
-Bài không mặc định cả hai chính sách cùng tồn tại. Chọn một chính sách rõ theo loại invitation, rồi kiểm thử toàn bộ đường resend.
+This lesson does not assume both policies coexist by default. Choose one explicit policy per invitation type and test the full resend path.
 
-Nếu xoay token, transaction phải kiểm tra quyền, quota và expected revision; tăng generation, thay digest, giới hạn expiry và ghi email intent mới. Không gửi token mới ra ngoài trước khi transaction thay generation commit.
+When rotating tokens, the transaction must check permissions, quota, and expected revision; increment generation, replace the digest, cap expiry, and record a new email intent. Never emit the new token externally before the generation-updating transaction commits.
 
-Email cũ có thể đến sau email mới. Bước redeem phải kiểm tra generation hiện tại, trả thông báo phù hợp cho link đã được thay thế và không làm sống lại generation cũ. Callback delivery của email cũ cũng không được ghi đè invitation.
+An old email may arrive after a new email. The redeem step must check the current generation, return an appropriate message for a superseded link, and never resurrect an old generation. Delivery callbacks for old emails must not overwrite the invitation either.
 
-Resend tự động do lỗi vận chuyển không nhất thiết là một command xoay token mới. Nếu mỗi retry đều tăng generation, hệ thống có thể liên tục vô hiệu hóa link đã đến người nhận.
+Automatic resends due to transport errors should not necessarily rotate a new token. If every transport retry increments generation, the system may continually invalidate links already delivered to the recipient.
 
-### Đổi email hoặc vai trò không phải resend thông thường
+### Changing Email or Role Is Not a Normal Resend
 
-Sửa người nhận từ Linh sang người khác là đổi đối tượng được cấp quyền. Sửa READER thành ADMIN là đổi mức quyền. Cả hai cần kiểm tra lại authority, approval và recipient binding, không núp dưới endpoint “gửi lại”.
+Changing the recipient from Linh to someone else changes who receives permissions. Changing `READER` to `ADMIN` changes the privilege level. Both require re-checking authority, approval, and recipient binding rather than hiding behind a "resend" endpoint.
 
-Trong mô hình tạo invitation mới, bản cũ SUPERSEDED và token cũ bị chặn. Hành động này phải nguyên tử với các tài nguyên cần quản lý như reservation, hoặc dùng một state machine chuyển giao rõ ràng.
+In the new-invitation model, the old record becomes `SUPERSEDED` and old tokens are blocked. This action must be atomic with managed resources such as seat reservations, or use an explicit handoff state machine.
 
-### Hết hạn không phụ thuộc cron
+### Expiration Does Not Depend on Cron
 
-Dù state chưa được job cập nhật từ ACTIVE sang EXPIRED, đường accept vẫn từ chối khi now >= expires_at. Cleanup phục vụ hiển thị, giải phóng tài nguyên và retention, không phải rào chắn bảo mật duy nhất.
+Even if a job has not yet updated `state` from `ACTIVE` to `EXPIRED`, the acceptance path must reject when `now >= expires_at`. Cleanup serves display, resource release, and retention—not as the sole security barrier.
 
-Nếu cần mời lại sau hết hạn, tạo một quyết định phát hành mới với quyền hiện tại. Không xóa accepted_at, giảm generation hoặc cập nhật expiry của token đã hết hạn tùy ý.
+To re-invite after expiration, create a new issuance decision with current permissions. Never clear `accepted_at`, decrement generation, or arbitrarily extend the expiry of an expired token.
 
-Một record EXPIRED cũng không nên bị xóa ngay nếu replay hoặc điều tra còn có thể xảy ra. Giữ metadata tối thiểu phù hợp, còn raw secret và packet gửi có thể có thời hạn ngắn hơn.
+An `EXPIRED` record should also not be deleted immediately while replays or investigations may still occur. Retain appropriate minimal metadata, while raw secrets and delivery packets may have shorter lifetimes.
 
-### Thu hồi lời mời và thu hồi membership
+### Revoking Invitations vs. Revoking Memberships
 
-Với invitation chưa được chấp nhận, revoke làm link không còn cấp quyền, dừng các job gửi còn có thể dừng và giải phóng giữ chỗ theo policy. Người gọi phải có quyền trên đúng tenant và invitation.
+For an unaccepted invitation, revocation prevents the link from granting permissions, stops any stoppable delivery jobs, and releases reservations per policy. The caller must have authority on the exact tenant and invitation.
 
-Với invitation đã ACCEPTED, trả kết quả rõ rằng việc gia nhập đã xảy ra. Muốn xóa quyền cần command membership riêng, có thể gồm thu hồi phiên, token hoặc cache quyền theo kiến trúc hệ thống.
+For an `ACCEPTED` invitation, return a clear outcome indicating the join already happened. Removing permissions requires a separate membership command, which may include revoking sessions, tokens, or permission caches per system architecture.
 
-Không hứa email đã gửi có thể bị thu hồi khỏi hộp thư. Thu hồi hiệu lực liên kết và quyền thực tế là các hành động có thể kiểm soát tại máy chủ.
+Never promise that an already sent email can be pulled back from a mailbox. Invalidating the link and effective permissions are the actions controllable on the server.
 
-## 11. Quota, giữ chỗ và nhiều lời mời cùng lúc
+## 11. Quotas, Reservations, and Multiple Concurrent Invitations
 
-Idempotency bảo vệ retry của cùng command, nhưng không ngăn actor tạo nhiều command khác nhau. Cần giới hạn số invitation đang chờ, số email gửi, số lần resend và phạm vi quyền được cấp.
+Idempotency protects retries of the same command, but does not stop an actor from issuing many different commands. Limit pending invitations, emails sent, resend counts, and delegable permission scopes.
 
-Có thể dùng các ràng buộc sau, tùy mô hình:
+Depending on the model, you can use these constraints:
 
-| Miền ràng buộc | Mục đích |
+| Constraint Scope | Purpose |
 | --- | --- |
-| Tenant + actor + operation + idempotency key | Một request retry không tạo thêm hiệu ứng |
-| Tenant + recipient key + mục đích/phạm vi của lời mời đang hoạt động | Hạn chế đề nghị trùng không có ý nghĩa |
-| Tenant + account ID đối với membership của tenant | Không tạo trùng membership qua hai invitation |
-| Invitation ID + token generation + mail kind | Không nhân email vì nhận lại cùng outbox event |
-| Reservation ID hoặc allocation key | Giữ/tiêu thụ/giải phóng một suất không bị lặp |
+| Tenant + actor + operation + idempotency key | Retrying a request creates no extra effect |
+| Tenant + recipient key + purpose/scope of active invitation | Limits meaningless duplicate offers |
+| Tenant + account ID for tenant membership | Prevents duplicate memberships via two invitations |
+| Invitation ID + token generation + mail kind | Prevents duplicate emails from re-receiving the same outbox event |
+| Reservation ID or allocation key | Reserves/consumes/releases a seat without duplication |
 
-Uniqueness của invitation đang hoạt động không nên dựa vào việc đọc trước rồi insert không có ràng buộc cạnh tranh. Nếu record đã hết hạn nhưng state chưa được dọn, command tạo mới phải giải quyết trạng thái đó có kiểm soát, không bỏ qua tính duy nhất hoặc làm cron thành điều kiện bắt buộc để hệ thống dùng được.
+Uniqueness of active invitations should not rely on a pre-read followed by an unconstrained insert. If an old record expired before cleanup ran, the creation command must resolve that state safely rather than skipping uniqueness or making cron a prerequisite for usability.
 
-### Hai mô hình hạn mức thành viên
+### Two Member-Quota Models
 
-**Giữ chỗ khi mời:** pending invitation chiếm một reservation có hạn. Khi accept, chuyển reservation thành suất đang dùng trong cùng transaction. Revoke/expire giải phóng bằng thao tác idempotent. Resend không chiếm thêm một suất cho cùng reservation.
+**Reserve on invite:** a pending invitation holds a bounded reservation. On acceptance, convert the reservation into an active seat in the same transaction. Revoke/expire releases it idempotently. Resend does not claim an extra seat for the same reservation.
 
-**Chỉ kiểm tra khi accept:** lời mời không bảo đảm chắc chắn còn chỗ. Khi chấp nhận, khóa/giữ quota nguyên tử cùng tạo membership. Nếu hết chỗ, trả kết quả rõ và không chuyển invitation thành ACCEPTED.
+**Check only on accept:** the invitation does not guarantee a seat will remain available. On acceptance, atomically lock/claim quota together with membership creation. If full, return a clear error without transitioning the invitation to `ACCEPTED`.
 
-Không làm count thành viên rồi insert ở hai transaction độc lập. Hai người có thể cùng thấy một suất cuối và vượt hạn mức.
+Never count members and then insert in two separate transactions. Two concurrent users could both observe the last seat and exceed the quota.
 
-Job dọn reservation và accept cũng cần kiểm soát cạnh tranh. Không để job giải phóng một suất vừa được chuyển thành membership, rồi lần tạo sau dùng lại suất đó. Mỗi reservation có state/version và liên kết kết quả tiêu thụ.
+Reservation cleanup jobs and acceptance also need concurrency control. Never let a cleanup job release a seat that was just converted into a membership so a subsequent creation reuses that seat. Each reservation needs state/version and a link to its consumption outcome.
 
-### Nhiều invitation cho cùng tài khoản
+### Multiple Invitations for the Same Account
 
-Nếu hai invitation thuộc cùng tenant nhưng khác scope, chúng không tự có quyền gộp scope vào một membership. Thiết kế tham chiếu yêu cầu membership mới không được tồn tại từ trước; thay quyền đi qua command riêng.
+If two invitations belong to the same tenant with different scopes, they do not automatically gain authority to merge scopes into one membership. The reference design requires that no prior membership exist; changing permissions goes through a dedicated command.
 
-Nếu sản phẩm cho phép thêm scope qua lời mời, mỗi lần thêm cần kiểm tra authority, approval, quyền hiện có và điều kiện tài khoản bị đình chỉ. Đó là một quy trình cấp thêm quyền, không chỉ là xử lý lỗi duplicate key.
+If a product allows adding scopes via invitation, each addition must check authority, approval, existing permissions, and suspension status. That is an additive authorization workflow, not merely handling a duplicate-key error.
 
-Một thành viên từng bị loại hoặc bị cấm tham gia không được trở lại nhờ một invitation cũ còn sót. Tenant policy phải xác định điều kiện tái gia nhập, người được phép cấp lại và audit cần thiết.
+A member previously removed or banned must not return via a leftover old invitation. Tenant policy must define re-entry conditions, who may re-grant access, and required audits.
 
-Resend chỉ áp dụng cho invitation còn ACTIVE, chưa hết hạn và còn authority hợp lệ theo policy; không được phục hồi ACCEPTED, REVOKED, DECLINED, EXPIRED hoặc SUPERSEDED bằng một cờ tùy ý.
+Resend applies only to `ACTIVE`, unexpired invitations whose authority remains valid per policy; it must never revive `ACCEPTED`, `REVOKED`, `DECLINED`, `EXPIRED`, or `SUPERSEDED` via an arbitrary flag.
 
-## 12. Chống lạm dụng, rò rỉ thông tin và giữ audit
+## 12. Abuse Prevention, Information Leakage, and Audit Retention
 
-### Không biến invitation thành công cụ spam hoặc dò tài khoản
+### Do Not Turn Invitations into Spam or Enumeration Tools
 
-Giới hạn theo tenant, actor, recipient key và operation. Chỉ giới hạn theo IP không đủ khi cùng tài khoản mời đến nhiều địa chỉ, đồng thời có thể ảnh hưởng người dùng chung mạng.
+Rate-limit by tenant, actor, recipient key, and operation. IP-only rate limiting is insufficient when one account invites many addresses, and can adversely affect users sharing a network.
 
-Các thông điệp công khai cần tránh tiết lộ tài khoản có tồn tại, đang thuộc tổ chức nào hoặc vai trò hiện tại. Người quản trị có quyền có thể được xem chi tiết phục vụ quản lý, nhưng mức hiển thị đó không được tự mở cho endpoint nhận link chưa xác thực.
+Public messages should avoid revealing whether an account exists, which organizations it belongs to, or its current role. Authorized administrators may view management details, but that visibility must never open on unauthenticated link-landing endpoints.
 
-Token sai hoặc invitation ID đoán được không nên trả tên người nhận đầy đủ và thông tin tenant nhạy cảm. Log nội bộ có thể có reason code chính xác trong phạm vi kiểm soát truy cập.
+Wrong tokens or guessable invitation IDs must not return the full recipient name or sensitive tenant details. Internal logs may capture exact reason codes within access-controlled boundaries.
 
-Sai tài khoản nhiều lần không được tự tiêu thụ token hoặc thu hồi invitation, vì người biết link có thể gây từ chối dịch vụ cho người nhận thật. Áp dụng rate limit và phản hồi an toàn theo ngữ cảnh thay vì phá hủy đối tượng nghiệp vụ tùy tiện.
+Multiple wrong-account attempts must not automatically consume the token or revoke the invitation, because anyone holding the link could cause denial of service to the real recipient. Apply rate limits and safe contextual responses rather than arbitrarily destroying the business object.
 
-Không tin email open, click-tracking hoặc bounce callback như một command chấp nhận/từ chối. Xác thực nguồn callback và ràng buộc provider message ID với đúng mail generation.
+Do not trust email open, click-tracking, or bounce callbacks as accept/decline commands. Authenticate callback sources and bind provider message IDs to the exact mail generation.
 
-### Audit cần dựng lại được quyết định cấp quyền
+### Audit Must Reconstruct the Permission-Granting Decision
 
-| Nhóm | Dữ liệu cần thiết |
+| Group | Required Data |
 | --- | --- |
-| Đối tượng | Tenant ID, invitation ID, revision và generation |
-| Actor | Người tạo, người duyệt, người resend/revoke và người chấp nhận |
-| Đề nghị | Role/scope snapshot hoặc digest và tham chiếu cấu hình có bảo vệ |
-| Căn cứ | Authorizing grant, approval, phiên bản policy và role |
-| Người nhận | Recipient binding ID/key đã giảm lộ dữ liệu theo policy |
-| Thời gian | Issued, expiry, quyết định accept/revoke và thời điểm gửi |
-| Kết quả | State trước/sau, membership ID, reason code |
-| Liên kết | Command ID, request ID, outbox/mail ID và reservation ID |
+| Object | Tenant ID, invitation ID, revision, and generation |
+| Actor | Creator, approver, resender/revoker, and acceptor |
+| Offer | Role/scope snapshot or digest and protected configuration reference |
+| Basis | Authorizing grant, approval, policy version, and role version |
+| Recipient | Recipient binding ID/key minimized per policy |
+| Timestamps | Issued, expiry, accept/revoke decision, and send times |
+| Outcome | Before/after state, membership ID, reason code |
+| Correlation | Command ID, request ID, outbox/mail ID, and reservation ID |
 
-Không ghi raw token, cookie, header xác thực hoặc link đầy đủ chứa secret vào audit. Áp dụng redaction cho access log, tracing, lỗi parse, email preview và dead-letter, không chỉ cho một logger ứng dụng.
+Never log raw tokens, cookies, authentication headers, or full URLs containing secrets in audit logs. Apply redaction across access logs, tracing, parse errors, email previews, and dead-letter queues—not just one application logger.
 
-Ghi audit thay đổi quyền cùng transaction nghiệp vụ. Các attempt bị từ chối hoặc transaction rollback cần kênh sự kiện bảo mật độc lập có giám sát, vì audit nằm trong transaction bị rollback không còn tồn tại.
+Write permission-change audits in the same business transaction. Rejected attempts or rolled-back transactions require an independent, monitored security event channel, because audit rows inside a rolled-back transaction vanish.
 
-Đối với quản trị viên thao tác thay mặt người khác, giữ cả actor thực và chủ thể được đại diện. Không cho client tự gửi accepted_by, approved_by hoặc created_by rồi coi đó là sự thật.
+When administrators act on someone else's behalf, preserve both the actual actor and the represented principal. Never allow clients to submit `accepted_by`, `approved_by`, or `created_by` and treat them as truth.
 
-API xem/export audit, invitation và packet gửi phải có quyền theo tenant, đối tượng và vai trò. Retention cần phân biệt metadata điều tra với secret hoặc nội dung email; không giữ tất cả raw token chỉ vì muốn có lịch sử.
+APIs for viewing/exporting audits, invitations, and delivery packets must enforce tenant, object, and role authorization. Retention policies should separate investigative metadata from secrets or email bodies; do not retain all raw tokens merely for historical records.
 
-### Quan sát vận hành
+### Operational Observability
 
-Theo dõi tỷ lệ invitation hết hạn, resend, revoke, mismatch danh tính, token generation cũ và duplicate accept. Quan sát pending invitation không có authority hợp lệ, membership tạo ra nhưng thiếu audit/nguồn invitation, reservation bị treo và email của generation đã bị thay thế.
+Monitor expiration, resend, revocation, identity mismatch, stale token generation, and duplicate-accept rates. Watch for pending invitations lacking valid authority, memberships created without audit/invitation provenance, stuck reservations, and emails from superseded generations.
 
-Tỷ lệ email delivered cao không chứng minh quy trình cấp quyền an toàn. Chỉ số “accepted” cũng phải lấy từ transaction membership thành công, không tính theo số lần người dùng mở link.
+A high email-delivery rate does not prove the authorization flow is secure. The "accepted" metric must also come from successful membership transactions, not from link-open counts.
 
-## 13. Kiểm thử tình huống tấn công logic
+## 13. Logic Attack Test Matrix
 
-Dùng clock điều khiển được, fake mail provider và barrier/latch cho cạnh tranh. Mỗi ca kiểm tra phản hồi API, state invitation, membership/grant, quota, outbox và audit; không chỉ kiểm tra mã HTTP.
+Use a controllable clock, a fake mail provider, and barriers/latches for concurrency. Every test case checks API responses, invitation state, membership/grants, quota, outbox, and audit—not just HTTP status codes.
 
-| Tình huống | Cách thử | Kết quả cần khẳng định |
+| Scenario | Test Setup | Required Assertion |
 | --- | --- | --- |
-| Cấp role vượt quyền | Người chỉ được mời READER gửi ADMIN | Không phát hành lời mời có thể cấp ADMIN |
-| Sai scope/tenant | Giữ role hợp lệ nhưng đổi project hoặc tenant | Bị chặn trên đúng đối tượng, không lộ dữ liệu tenant khác |
-| Mass assignment | Gửi state=ACTIVE, approved_by, accepted_by | Không gán field đặc quyền từ request |
-| Bỏ qua duyệt | Gọi thẳng phát hành/accept khi còn PENDING_APPROVAL | Không có membership và không có token hoạt động ngoài chủ đích |
-| Sửa sau duyệt | Duyệt READER rồi sửa quyền/destination | Approval cũ không hợp thức hóa đề nghị mới |
-| Sai tài khoản | Link của Linh được mở trong session của An | Không cấp membership cho An, không tự gán email Linh |
-| Email chưa xác minh | Account có chuỗi email trùng nhưng chưa được xác minh | Chưa đủ recipient binding |
-| Giả claim danh tính | Client tự gửi email_verified=true hoặc issuer khác | Không được dùng làm bằng chứng |
-| Bỏ qua SSO | Dùng tài khoản local khi tenant yêu cầu SSO | Không vượt tenant policy |
-| Link forwarding | Người giữ link đăng nhập account không khớp | Không nhận quyền theo mô hình tham chiếu |
-| GET/prefetch | Gọi GET/HEAD hoặc mô phỏng công cụ quét | Không consume token, không tạo membership |
-| CSRF accept | Gửi POST qua session cookie mà không có bằng chứng CSRF phù hợp | Không chấp nhận ngoài ý muốn |
-| Sửa field ở accept | Đổi role, scope, tenant hoặc user_id trong body | Quyền chỉ lấy từ invitation hợp lệ |
-| Hết hạn chưa dọn | Để state ACTIVE nhưng clock qua expires_at | Accept bị từ chối dù cleanup chưa chạy |
-| Biên expiry | Thử trước, đúng và sau expires_at | Đúng biên thời gian đã công bố |
-| Hai accept đồng thời | Hai worker cùng token và account | Một hiệu ứng membership, không trừ quota hai lần |
-| Accept và revoke | Sắp thứ tự bằng barrier quanh transaction | Kết quả đúng thứ tự commit; không báo thu hồi quyền giả |
-| Accept và resend xoay token | Xoay generation cạnh tranh với token cũ | Token cũ không vượt generation hiện hành sau khi resend thắng |
-| Email cũ đến muộn | Giao mail generation cũ sau mail mới | Không phục hồi token/state cũ |
-| Retry vận chuyển | Gửi lại outbox cùng mail key | Không tạo invitation hoặc generation nghiệp vụ mới |
-| Dùng lại sau ACCEPTED | Bấm link lại sau khi membership bị đình chỉ | Không re-enable hoặc cấp lại quyền |
-| Membership đã tồn tại | Accept lời mời có role khác | Không upsert/union quyền ngoài quy trình riêng |
-| Hai invitation cùng account | Chấp nhận đồng thời hai lời mời khác ID | Không tạo membership trùng hoặc vượt scope |
-| Tranh suất cuối | Hai người accept khi chỉ còn một chỗ | Một allocation thành công theo policy, không vượt quota |
-| Lỗi giữa transaction | Gây lỗi sau tạo member, trước đánh dấu ACCEPTED | Membership, consumption, quota và audit cùng rollback |
-| Resend vô hạn | Resend nhiều lần sát hạn | Không vượt absolute_deadline hoặc quota không dấu vết |
-| Retarget trái phép | Dùng endpoint resend để đổi email nhận | Cần quy trình mới và vô hiệu hóa căn cứ cũ |
-| Grant bị thu hồi | Rút authority khi invitation còn ACTIVE | Accept tuân policy hiện tại, không dùng quyền đã mất |
-| Token khác purpose | Đưa reset/verify token vào accept | Không được chấp nhận |
-| Rò token | Dùng secret canary rồi xem log/trace/export | Không có raw token hoặc link chứa secret |
-| Dò invitation | Gọi ID ngẫu nhiên hoặc token sai | Không tiết lộ recipient/tenant nhạy cảm |
-| Revoke sau accept | Thu hồi invitation đã dùng | Không hứa membership đã bị xóa; yêu cầu command quyền riêng |
+| Over-privileged role grant | Actor allowed only to invite READER submits ADMIN | No invitation capable of granting ADMIN is issued |
+| Wrong scope/tenant | Keep valid role but swap project or tenant | Blocked on the exact object; no cross-tenant data leak |
+| Mass assignment | Send `state=ACTIVE`, `approved_by`, `accepted_by` | Privileged fields ignored/rejected from request |
+| Approval bypass | Call issue/accept directly while still `PENDING_APPROVAL` | No membership and no unintended active token |
+| Post-approval edit | Approve READER then edit role/destination | Old approval does not validate new offer |
+| Wrong account | Linh's link opened in An's session | No membership granted to An; Linh's email not auto-bound |
+| Unverified email | Account has matching email string but unverified | Insufficient for recipient binding |
+| Spoofed identity claim | Client sends `email_verified=true` or other issuer | Not accepted as evidence |
+| SSO bypass | Use local account when tenant requires SSO | Cannot bypass tenant policy |
+| Link forwarding | Link holder signs into a non-matching account | Receives no permissions under the reference model |
+| GET/prefetch | Send GET/HEAD or simulate link scanner | Does not consume token or create membership |
+| CSRF accept | Send POST via session cookie without valid CSRF proof | No unintended acceptance |
+| Tampered accept fields | Change role, scope, tenant, or `user_id` in body | Permissions taken strictly from valid invitation |
+| Uncleaned expiration | Leave state `ACTIVE` while clock passes `expires_at` | Accept rejected even before cleanup runs |
+| Expiry boundary | Test before, at, and after `expires_at` | Matches published boundary semantics |
+| Two concurrent accepts | Two workers with same token and account | One membership effect; quota not deducted twice |
+| Accept vs. revoke | Order with barriers around transaction | Outcome matches commit order; no fake permission revocation claim |
+| Accept vs. token-rotating resend | Rotate generation concurrently with old token | Old token cannot beat current generation once resend wins |
+| Late old email | Deliver old-generation mail after new mail | Old token/state not resurrected |
+| Transport retry | Retry outbox with same mail key | No new invitation or business generation created |
+| Reuse after ACCEPTED | Click link again after membership suspended | Does not re-enable or re-grant permissions |
+| Existing membership | Accept invitation with a different role | No upsert/permission union outside dedicated workflow |
+| Two invitations same account | Concurrently accept two different invitation IDs | No duplicate membership or scope escalation |
+| Race for last seat | Two users accept when one seat remains | One allocation succeeds per policy; quota never exceeded |
+| Mid-transaction failure | Inject failure after creating member, before marking ACCEPTED | Membership, consumption, quota, and audit all roll back |
+| Infinite resend | Resend repeatedly near deadline | Cannot exceed `absolute_deadline` or bypass quota |
+| Unauthorized retargeting | Use resend endpoint to change recipient email | Requires new workflow and invalidates old basis |
+| Revoked grant | Withdraw authority while invitation is `ACTIVE` | Accept follows current policy, not lost authority |
+| Wrong-purpose token | Supply reset/verify token to accept | Rejected |
+| Token leakage | Use canary secret and inspect logs/traces/exports | No raw token or link containing secret |
+| Invitation probing | Call random IDs or invalid tokens | Does not expose sensitive recipient/tenant info |
+| Revoke after accept | Revoke an already used invitation | Does not claim membership was deleted; requires separate permission command |
 
-Với retry sau khi response bị mất nhưng transaction đã commit, hệ thống phải trả kết quả đã áp dụng cho đúng account hoặc cho phép đọc receipt an toàn. Không tạo membership mới và không kéo dài hiệu lực invitation.
+For retries after a lost response where the transaction committed, the system must return the applied result for the exact account or allow safe receipt reading. Never create a new membership or extend invitation validity.
 
-Với race, xác nhận cả số hàng membership, số allocation, state cuối và audit tương ứng. Một kết quả API “thành công” lặp lại có thể hợp lệ nếu cùng trỏ đến hiệu ứng gốc; lỗi cần ngăn là lặp hiệu ứng cấp quyền.
+For races, verify membership row count, allocation count, final state, and corresponding audits. A repeated "success" API response may be valid if it points to the original effect; the failure to prevent is duplicating the permission-granting effect.
 
-Các phép thử email dùng địa chỉ và provider thử nghiệm do nhóm kiểm soát. Không cần gửi thư thật tới người không liên quan để kiểm tra token, prefetch hoặc vòng đời.
+Email tests should use controlled test addresses and providers. There is no need to send real emails to uninvolved people to test tokens, prefetching, or lifecycles.
 
-## 14. Phân tích lỗi và tiêu chí hoàn thành
+## 14. Failure Analysis and Completion Criteria
 
-### Lỗi giả định: link cũ cấp một vai trò mới
+### Assumed Flaw: An Old Link Grants a New Role
 
-Thiết kế ban đầu lưu invitation với email và role, nhưng link chỉ chứa invitation ID. Người quản trị đổi role từ READER sang ADMIN rồi gửi lại. Khi người nhận bấm email cũ, API đọc role hiện tại, tạo member và đánh dấu lời mời đã dùng.
+An initial design stores the invitation with email and role, while the link contains only the invitation ID. An administrator changes the role from `READER` to `ADMIN` and resends. When the recipient clicks the old email, the API reads the current role, creates the member, and marks the invitation used.
 
-Lỗi không chỉ là token dễ đoán. Link cũ đang tham chiếu đến một đề nghị có thể thay đổi, không giữ ràng buộc giữa người nhận, nội dung được duyệt và quyền được cấp. Thêm secret vào URL mà vẫn cho sửa quyền ngầm sẽ giữ lại lỗi nghiệp vụ.
+The flaw is not just a guessable token. The old link points to a mutable offer, failing to bind the recipient, approved content, and granted permissions. Adding a secret to the URL while still allowing silent role edits preserves the business flaw.
 
-Hướng sửa cần đồng thời:
+Remediation requires simultaneously:
 
-- Giữ đề nghị quyền theo revision/digest và approval tương ứng.
-- Kiểm tra người mời có thẩm quyền cấp đúng quyền đó.
-- Khi thay đổi nhạy cảm, thay lời mời hoặc generation và vô hiệu hóa căn cứ cũ.
-- Cho người nhận thấy đề nghị hiện hành trước khi xác nhận.
-- Chấp nhận đúng một lần, trong transaction cùng membership và audit.
-- Quản lý membership bằng quy trình riêng sau khi đã cấp.
+- Binding the permission offer to a revision/digest and matching approval.
+- Checking that the inviter has authority to grant those exact permissions.
+- On sensitive changes, replacing the invitation or generation and invalidating old grounds.
+- Showing the recipient the current offer before confirmation.
+- Accepting exactly once, in a transaction with membership and audit.
+- Managing membership through its own lifecycle once granted.
 
-### Những câu hỏi phải trả lời được
+### Questions You Must Be Able to Answer
 
-- Ai được mời ai, vào tenant/resource nào và với vai trò nào?
-- Lời mời được ràng buộc với email, identity hoặc capability theo mô hình nào?
-- Điều kiện danh tính, SSO, xác thực bổ sung và phê duyệt được kiểm tra ở bước nào?
-- State và token generation nào đang có hiệu lực; hết hạn được chặn dù cron chưa chạy ra sao?
-- Resend có xoay token, gia hạn hay thay đổi quyền không, và giới hạn tối đa là gì?
-- Nếu accept, revoke và resend chạy đồng thời, kết quả được tuần tự hóa thế nào?
-- Nếu đã có membership, invitation có quyền thay đổi nó không?
-- Quota và reservation có cùng commit/rollback với hiệu ứng cấp quyền không?
-- Email cũ, callback muộn, retry hoặc dead-letter có thể làm sống lại lời mời không?
-- Audit có chỉ ra được actor, đề nghị quyền, căn cứ, thời hạn và membership kết quả mà không làm lộ secret không?
+- Who may invite whom, into which tenant/resources, and with which roles?
+- Under which model is the invitation bound to an email, identity, or capability?
+- At which steps are identity conditions, SSO, step-up auth, and approvals checked?
+- Which state and token generation are active; how is expiration blocked even when cron has not run?
+- Does resend rotate tokens, extend deadlines, or change permissions, and what are the maximum limits?
+- When accept, revoke, and resend run concurrently, how are outcomes serialized?
+- If a membership already exists, does an invitation have authority to alter it?
+- Do quotas and reservations commit/roll back together with the permission-granting effect?
+- Can old emails, late callbacks, retries, or dead-letter queues resurrect an invitation?
+- Does the audit trail identify the actor, permission offer, basis, deadline, and resulting membership without leaking secrets?

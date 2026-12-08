@@ -1,43 +1,43 @@
-# Quantity approval threshold — Ngưỡng phê duyệt theo số lượng
+# Quantity approval threshold
 
-## 1. Mục tiêu và phạm vi
+## 1. Objectives and scope
 
-Trong chương **Approval Limits**, quantity approval threshold là quy tắc xác định yêu cầu phải qua bước duyệt nào dựa trên số lượng nghiệp vụ. Ví dụ: cấp một số thiết bị cho dự án, xuất một lượng hàng khỏi kho, phân bổ số chỗ cho nhóm hoặc tạo hàng loạt tài nguyên.
+In the **Approval Limits** chapter, a quantity approval threshold is a rule that determines which approval steps a request must go through based on business quantity. Examples include allocating a number of devices to a project, issuing inventory from a warehouse, reserving seats for a group, or bulk-creating resources.
 
-Một yêu cầu có số lượng nhỏ có thể được xử lý tự động. Yêu cầu lớn hơn cần người có thẩm quyền phù hợp hoặc nhiều người duyệt độc lập. Lỗ hổng logic xuất hiện khi người dùng có thể làm cho lượng thực tế vượt quá lượng đã được đánh giá: khai số thùng thay cho số sản phẩm, chia yêu cầu thành nhiều dòng, đổi số lượng sau khi được duyệt hoặc gửi đồng thời nhiều lệnh dưới ngưỡng.
+A small-quantity request may be processed automatically. Larger requests require an appropriately authorized person or multiple independent approvers. Logic vulnerabilities arise when a user can cause the actual quantity to exceed the evaluated quantity: declaring cartons instead of individual units, splitting a request across multiple lines, changing the quantity after approval, or submitting multiple concurrent sub-threshold orders.
 
-Bài học tập trung vào bảo vệ bất biến nghiệp vụ, quyền theo đối tượng, trạng thái phê duyệt, transaction, idempotency và kiểm thử tình huống tấn công logic. Các ngưỡng và vai trò trong bài là dữ liệu minh họa, không phải một chính sách chung cho mọi tổ chức.
+This lesson focuses on protecting business invariants, object-level authorization, approval state, transactions, idempotency, and testing logic attack scenarios. The thresholds and roles used here are illustrative data, not a universal policy for every organization.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Xác định đại lượng thực sự phải đưa vào so sánh ngưỡng.
-- Chuẩn hóa đơn vị và cộng gộp đúng phạm vi.
-- Xây dựng chính sách ngưỡng rõ ràng ở các giá trị biên.
-- Ràng buộc phê duyệt với đúng đối tượng, phiên bản, số lượng và chính sách.
-- Chống chia nhỏ, thực thi trùng và thay đổi dữ liệu giữa kiểm tra với sử dụng.
-- Thiết kế các tình huống kiểm thử ở cả mức chính sách và mức luồng nghiệp vụ.
+- Identify the actual quantity that must be compared against the threshold.
+- Normalize units and aggregate within the right scope.
+- Specify clear threshold policies at boundary values.
+- Bind approvals to the exact target object, revision, quantity, and policy.
+- Prevent request splitting, duplicate execution, and time-of-check to time-of-use (TOCTOU) data changes.
+- Design test cases at both the policy level and business-workflow level.
 
-## 2. Phân biệt ngưỡng duyệt, thẩm quyền và khả năng cấp phát
+## 2. Distinguishing approval threshold, authority, and fulfillment capacity
 
-Ba khái niệm dưới đây có quan hệ nhưng không thay thế nhau:
+The three concepts below are related but do not replace one another:
 
-| Khái niệm | Câu hỏi được trả lời |
+| Concept | Question answered |
 | --- | --- |
-| Ngưỡng định tuyến phê duyệt | Yêu cầu này cần tự động xử lý, một người duyệt hay nhiều người duyệt? |
-| Giới hạn thẩm quyền của người duyệt | Người cụ thể này có được duyệt lượng đó trong phạm vi đối tượng này không? |
-| Khả năng thực thi | Kho, quota hoặc ngân sách tài nguyên hiện tại có đủ để thực hiện không? |
+| Approval routing threshold | Does this request require automatic handling, one approver, or multiple approvers? |
+| Approver authority limit | Can this specific person approve that quantity within this object's scope? |
+| Execution capacity | Is current inventory, quota, or resource budget sufficient to fulfill it? |
 
-Một quản lý có quyền duyệt 100 thiết bị không làm kho tự có 100 thiết bị. Ngược lại, kho còn đủ hàng không cho phép bỏ qua duyệt. Điều kiện thực thi phải kết hợp quyền, phê duyệt, trạng thái và khả năng cấp phát tại thời điểm có hiệu lực.
+A manager authorized to approve 100 devices does not automatically put 100 devices in the warehouse. Conversely, having sufficient stock in the warehouse does not allow skipping approval. Execution conditions must combine permission, approval, state, and fulfillment capacity at the effective time.
 
-Giới hạn thẩm quyền cũng không mặc nhiên là một số dư tiêu hao. “Được duyệt tối đa 50 đơn vị mỗi yêu cầu” khác với “được duyệt tổng cộng 50 đơn vị mỗi ngày”. Trường hợp thứ hai cần cơ chế cộng gộp và kiểm soát đồng thời theo kỳ.
+An authority limit is also not automatically a consumable balance. "Allowed to approve at most 50 units per request" differs from "allowed to approve at most 50 units total per day." The second case requires period-based aggregation and concurrency control.
 
-Không cộng quyền của hai người một cách tùy ý: hai người chỉ được duyệt tối đa 50 đơn vị không tự trở thành một người có quyền duyệt 100. Nếu chính sách cho phép chia trách nhiệm duyệt thành các phần, phải mô hình hóa rõ mỗi phần, người chịu trách nhiệm và tổng lượng được ủy quyền; đó là một cơ chế khác với phê duyệt toàn bộ yêu cầu.
+Do not arbitrarily combine two people's authority: two people each allowed to approve up to 50 units do not automatically equal one person authorized to approve 100. If policy permits splitting approval responsibility into portions, each portion, accountable person, and total authorized quantity must be explicitly modeled; that is a different mechanism from approving the whole request.
 
-## 3. Chọn đúng số lượng để so sánh
+## 3. Choosing the right quantity to compare
 
-### 3.1. Số lượng client gửi chưa phải số lượng có thẩm quyền
+### 3.1. Client-submitted quantity is not authoritative
 
-Giả sử một thùng có 12 thiết bị. Yêu cầu nhận 7 thùng tương ứng 84 thiết bị. Nếu ngưỡng 50 được định nghĩa theo thiết bị mà backend so sánh trực tiếp `7 <= 50`, yêu cầu bị định tuyến xuống cấp duyệt thấp hơn.
+Suppose one case holds 12 devices. A request for 7 cases corresponds to 84 devices. If a threshold of 50 is defined in devices while the backend compares `7 <= 50` directly, the request is routed to a lower approval tier.
 
 ```text
 requestedQuantity = 7
@@ -46,101 +46,101 @@ trustedConversion = 12 DEVICE / CASE
 normalizedQuantity = 7 × 12 = 84 DEVICE
 ```
 
-Tỷ lệ chuyển đổi phải đến từ danh mục hoặc snapshot có thẩm quyền của backend. Client có thể chọn một đơn vị mà API cho phép, nhưng không được tự đặt `unitsPerCase=1`, đổi mã đơn vị nền hoặc khai báo hệ số quy đổi có lợi.
+Conversion ratios must come from an authoritative backend catalog or snapshot. Clients may choose an API-permitted unit, but must not specify `unitsPerCase=1`, alter the base unit code, or declare a favorable conversion factor.
 
-Mã SKU và biến thể cũng quan trọng. Hai loại bao gói có thể có số sản phẩm khác nhau. Khi đổi SKU hoặc đơn vị, phải tính lại lượng chuẩn và kế hoạch duyệt; không giữ kết quả cũ chỉ vì số nhập trên giao diện không đổi.
+SKU codes and variants matter as well. Two packaging types may hold different item counts. When SKU or unit changes, the normalized quantity and approval plan must be recomputed; never retain the previous result simply because the numeric field entered in the UI did not change.
 
-### 3.2. Cộng gộp đúng nhóm nghiệp vụ
+### 3.2. Aggregating by the right business group
 
-Ví dụ, ba dòng của cùng nhóm thiết bị có lượng 20, 20 và 20 phải được đánh giá như tổng 60 nếu chính sách áp dụng cho tổng nhóm. Chỉ kiểm tra từng dòng sẽ cho cả ba đi qua ngưỡng 50.
+For example, three lines of the same device group with quantities 20, 20, and 20 must be evaluated as a total of 60 if policy applies to the group total. Checking each line individually lets all three pass a threshold of 50.
 
 ```text
-Q(group) = SUM(normalizedQuantity của mọi dòng thuộc group)
+Q(group) = SUM(normalizedQuantity of all lines belonging to group)
 ```
 
-Khóa nhóm phải do nghiệp vụ xác định, có thể gồm tenant, loại thao tác, kho nguồn, nhóm sản phẩm hoặc dự án nhận. Không để client tự gắn `groupId` khác nhau để né cộng gộp.
+The group key must be determined by business rules and may include tenant, operation type, source warehouse, product group, or receiving project. Do not let clients assign different `groupId` values to evade aggregation.
 
-Không cộng các đại lượng không tương thích. Ví dụ 30 thiết bị và 30 GB lưu trữ không tạo thành “60 đơn vị” có ý nghĩa nếu chính sách không định nghĩa một phép quy đổi chung. Một yêu cầu nhiều loại tài nguyên có thể cần một vector số lượng theo nhóm, rồi kết hợp các yêu cầu phê duyệt của từng nhóm.
+Do not sum incompatible quantities. For instance, 30 devices and 30 GB of storage do not form a meaningful "60 units" unless policy defines a common conversion. A multi-resource request may require a vector of quantities per group, then combine the approval requirements of each group.
 
-Khi nhiều nhóm tạo ra các yêu cầu duyệt khác nhau, không chỉ chọn một chuỗi nhãn có vẻ “cao nhất”. Ví dụ một nhóm cần quản lý vận hành, nhóm khác cần kiểm soát an toàn. Kế hoạch cuối phải giữ đủ các điều kiện cần thiết; quyền cao ở một nhánh không tự bao phủ nhánh còn lại.
+When multiple groups produce different approval requirements, do not simply pick a single label string that looks "highest." For example, one group may require an operations manager while another requires a safety reviewer. The final plan must preserve all necessary requirements; high authority in one branch does not automatically cover the other branch.
 
-### 3.3. Dữ liệu phải có miền giá trị rõ ràng
+### 3.3. Data must have a clear value domain
 
-- Với đối tượng không chia nhỏ được, chỉ nhận số nguyên dương.
-- Với lượng đo được chia nhỏ, dùng đơn vị nền nguyên hoặc kiểu thập phân chính xác với scale đã quy định.
-- Kiểm tra tràn ở cả phép nhân quy đổi và phép cộng nhiều dòng.
-- Giới hạn số dòng, độ lớn đầu vào và các đơn vị được phép trên server.
-- Không dùng số thực nhị phân cho phép so sánh cần chính xác ở biên.
+- For indivisible items, accept only positive integers.
+- For divisible measured quantities, use integer base units or an exact decimal type with a defined scale.
+- Check for overflow in both conversion multiplication and multi-line addition.
+- Bound line counts, input magnitudes, and allowed units on the server.
+- Do not use binary floating-point numbers for comparisons requiring exactness at boundaries.
 
-Ví dụ với đơn vị nền nguyên trong Java:
+Example with integer base units in Java:
 
 ```java
-// clientQuantity đã được kiểm tra là số nguyên dương trong giới hạn API.
-// unitsPerPack lấy từ danh mục có thẩm quyền, không lấy từ request.
+// clientQuantity has been validated as a positive integer within API limits.
+// unitsPerPack comes from an authoritative catalog, not from the request.
 long quantityInBaseUnit = Math.multiplyExact(clientQuantity, unitsPerPack);
 long groupTotal = Math.addExact(previousGroupTotal, quantityInBaseUnit);
 ```
 
-Nếu phát sinh lỗi tràn, từ chối yêu cầu trước khi tạo hiệu ứng nghiệp vụ. Không ép kiểu để số lớn quay thành số âm hoặc số nhỏ rồi tiếp tục so sánh ngưỡng.
+If an overflow occurs, reject the request before creating any business effect. Do not cast or allow large numbers to wrap around to negative or small numbers and continue threshold comparison.
 
-Các dòng âm hoặc lượng trả lại không được tự bù trừ với lượng cấp mới để làm giảm mức duyệt. Ví dụ cấp 100 và khai trả 90 không mặc nhiên thành một yêu cầu cấp 10. Phải xác minh nghiệp vụ trả độc lập và quy định rõ dùng lượng gộp hay lượng ròng. Trong mô hình của bài, lượng cấp được tính dương theo tổng, không bù trừ bằng dòng trả.
+Negative lines or return quantities must not automatically offset newly issued quantities to lower the approval tier. For example, issuing 100 and declaring a return of 90 does not implicitly become an issue request of 10. Returns must be verified independently in business logic, and policy must specify whether gross or net quantity applies. In this lesson's model, issued quantities are summed positively and are not offset by return lines.
 
-## 4. Đặc tả ngưỡng và kế hoạch phê duyệt
+## 4. Specifying thresholds and approval plans
 
-### 4.1. Bảng ngưỡng minh họa
+### 4.1. Illustrative threshold table
 
-Sau khi chuẩn hóa một nhóm thiết bị, giả sử chính sách áp dụng như sau:
+After normalizing a device group, suppose the following policy applies:
 
-| Tổng số thiết bị `Q` | Kế hoạch duyệt |
+| Total devices `Q` | Approval plan |
 | --- | --- |
-| `1 <= Q <= 10` | Có thể tự động chấp thuận nếu đủ điều kiện tự động |
-| `10 < Q <= 50` | Một trưởng nhóm có quyền phù hợp |
-| `50 < Q <= 200` | Một quản lý vận hành và một người kiểm soát, là hai người khác nhau |
-| `Q > 200` | Chuyển xử lý đặc biệt; luồng thông thường không được thực thi |
+| `1 <= Q <= 10` | May be auto-approved if automatic eligibility conditions are met |
+| `10 < Q <= 50` | One team lead with appropriate authority |
+| `50 < Q <= 200` | One operations manager and one control reviewer, as two distinct individuals |
+| `Q > 200` | Route to special review; standard flow must not execute |
 
-`Q = 10`, `Q = 50` và `Q = 200` phải có một cách hiểu duy nhất. Việc frontend dùng `<` còn backend dùng `<=` có thể gây sai khác hiển thị; backend luôn phải quyết định bằng chính sách có thẩm quyền.
+`Q = 10`, `Q = 50`, and `Q = 200` must have one unambiguous interpretation. Frontend using `<` while backend uses `<=` causes display discrepancies; the backend must always decide using the authoritative policy.
 
-Tự động chấp thuận vẫn là một quyết định có điều kiện: đúng loại đối tượng, đúng phạm vi, không có cờ rủi ro và không vượt các giới hạn cộng gộp khác. Giá trị nhỏ không có nghĩa được bỏ kiểm tra quyền hoặc khả năng cấp phát.
+Auto-approval is still a conditional decision: right object type, right scope, no risk flags, and no violation of other cumulative limits. A small value does not mean skipping authorization or capacity checks.
 
-### 4.2. Kế hoạch duyệt không chỉ là một con số cấp bậc
+### 4.2. An approval plan is more than a tier number
 
-Một kế hoạch nên thể hiện được:
+A plan should represent:
 
 ```text
 decision: AUTO | REQUIRE_APPROVAL | SPECIAL_REVIEW
 normalizedQuantity, baseUnit, groupScope
 policyId, policyVersion
-requiredSlots: vai trò và phạm vi của từng vị trí cần duyệt
+requiredSlots: role and scope for each required approval slot
 distinctApproverRule
 requesterCannotApprove
 approvalExpiryRule
 ```
 
-Nhánh xử lý đặc biệt phải được biểu diễn riêng. Không dùng danh sách người duyệt rỗng để đồng thời mang nghĩa “được tự động xử lý” và “chưa tìm được cấp duyệt”. Thiếu chính sách hoặc không tìm được người có thẩm quyền phải đưa yêu cầu vào trạng thái chặn hoặc chuyển xử lý rõ ràng, không chuyển thành tự động chấp thuận.
+The special-review branch must be represented explicitly. Do not use an empty approver list to mean both "auto-approved" and "no approver tier found." Missing policy or inability to find an authorized approver must place the request into an explicit blocked or escalated state, never convert it into auto-approval.
 
-Nếu một người có cả hai vai trò quản lý vận hành và kiểm soát, chính sách yêu cầu hai người khác nhau vẫn chỉ cho họ chiếm một vị trí duyệt trong kế hoạch đó. Cần nhận diện người thực tế theo hệ thống định danh; hai tài khoản phụ của cùng một nhân viên không nhất thiết tạo ra hai người độc lập.
+If one person holds both the operations manager and control reviewer roles, a policy requiring two distinct individuals still allows them to fill only one slot in that plan. Real individuals must be identified via the identity system; two secondary accounts of the same employee must not automatically count as two independent individuals.
 
-### 4.3. Quyền theo đối tượng và giới hạn cá nhân
+### 4.3. Object-level permission and personal limits
 
-Đủ tên vai trò chưa chứng minh đủ quyền. Một người có thể duyệt cho kho A nhưng không được duyệt cho kho B, hoặc có giới hạn số lượng thấp hơn giới hạn chung của vai trò.
+Holding a role name does not prove sufficient authority. A person may approve for warehouse A but not warehouse B, or have a personal quantity limit lower than the role's general limit.
 
-Với một vị trí duyệt, cần kiểm tra ít nhất:
+For an approval slot, check at least:
 
 ```text
-đúng tenant và phạm vi đối tượng
-AND có vai trò hoặc quyền đáp ứng vị trí
-AND giới hạn cá nhân bao phủ lượng đang được duyệt
-AND quan hệ ủy quyền còn hợp lệ nếu dùng ủy quyền
-AND không vi phạm tách nhiệm vụ
+matches tenant and object scope
+AND has role or permission satisfying the slot
+AND personal limit covers the quantity under review
+AND delegation relationship is still valid if using delegation
+AND does not violate separation of duties
 ```
 
-Ví dụ trưởng nhóm có quyền tối đa 50 không được duyệt yêu cầu 84 thiết bị. Trong bảng minh họa, lượng 84 đã được chuyển sang kế hoạch quản lý vận hành và kiểm soát; không cố ghép nhiều trưởng nhóm để thay thế kế hoạch đó.
+For example, a team lead with a max limit of 50 cannot approve a 84-device request. In the illustrative table, 84 is already routed to the operations manager and control reviewer plan; do not try to combine multiple team leads to substitute for that plan.
 
-Ủy quyền phải có phạm vi, thời hạn và trần lượng phù hợp; người được ủy quyền không được vượt thẩm quyền mà cơ chế ủy quyền cho phép. Không cho một chuỗi hoặc vòng ủy quyền tự khuếch đại giới hạn. Quyền thực thi của service account cũng không tự biến service account thành người phê duyệt độc lập.
+Delegation must have appropriate scope, duration, and quantity ceiling; a delegate must not exceed the authority permitted by the delegation mechanism. Do not allow a delegation chain or cycle to amplify limits. Service account execution permission also does not make a service account an independent human approver.
 
-## 5. Ví dụ biểu diễn chính sách trong Java
+## 5. Policy representation example in Java
 
-Ví dụ dùng cú pháp Java 17 và chỉ định tuyến theo số thiết bị chuẩn hóa của **một nhóm**. Nó chưa đánh giá quyền đối tượng, điều kiện tự động, giới hạn cộng gộp qua nhiều yêu cầu hoặc khả năng cấp phát.
+This example uses Java 17 syntax and routes solely by the normalized device count of **one group**. It does not yet evaluate object permissions, auto-approval eligibility, cross-request cumulative limits, or fulfillment capacity.
 
 ```java
 import java.util.List;
@@ -210,17 +210,17 @@ public final class DeviceQuantityPolicy {
 }
 ```
 
-Kiểu `DeviceQuantity` giúp biểu thị ý nghĩa đơn vị trong mã, nhưng không chứng minh nguồn dữ liệu đáng tin. Backend vẫn phải tạo nó từ kết quả chuẩn hóa có thẩm quyền, không ánh xạ trực tiếp một trường client tự gọi là `normalizedQuantity`.
+The `DeviceQuantity` type helps express unit semantics in code, but does not prove the data source is trustworthy. The backend must still construct it from authoritative normalization results, never directly mapping a client-supplied field named `normalizedQuantity`.
 
-Khi sử dụng kết quả, phải phân nhánh theo `decision`. Riêng `SPECIAL_REVIEW` phải chặn thực thi ở luồng thông thường, dù `requiredSlots` rỗng. Chỉ với `AUTO`, sau khi các điều kiện tự động khác thỏa mãn, backend mới ghi quyết định tự động và cho yêu cầu tiến tới trạng thái sẵn sàng.
+When consuming the result, branch on `decision`. Specifically, `SPECIAL_REVIEW` must block standard-flow execution even though `requiredSlots` is empty. Only with `AUTO`, and after other automatic conditions are met, does the backend record the automatic decision and advance the request to ready.
 
-Đối với nhiều nhóm, một lớp phối hợp xây kế hoạch chung và giữ phạm vi của từng vị trí duyệt. Không dùng chính sách một nhóm này để cộng tất cả loại đơn vị vào một số duy nhất.
+For multiple groups, a coordination layer builds the overall plan and preserves each approval slot's scope. Do not use this single-group policy to sum all unit types into one number.
 
-## 6. Gắn phê duyệt với nội dung và trạng thái
+## 6. Binding approvals to content and state
 
-### 6.1. Dữ liệu quyết định phải có phiên bản
+### 6.1. Decision data must be versioned
 
-Một đề nghị nên lưu dữ liệu như:
+A request should store data such as:
 
 ```text
 requestId, tenantId, requesterId, requesterPersonId
@@ -232,135 +232,135 @@ policyId, policyVersion, approvalPlanId
 state, objectVersion
 ```
 
-Một phê duyệt cần gắn với `requestId`, `requestRevision`, kế hoạch và vị trí duyệt cụ thể, danh tính người duyệt, phạm vi quyền, số lượng làm căn cứ, thời điểm cùng điều kiện hiệu lực. `contentDigest` có thể giúp phát hiện nội dung lệch, nhưng phải được tạo từ biểu diễn chuẩn của backend; client gửi một chuỗi hash không tạo ra bằng chứng phê duyệt.
+An approval must bind to `requestId`, `requestRevision`, the specific plan and slot, approver identity, permission scope, basis quantity, timestamp, and validity conditions. `contentDigest` helps detect content drift, but must be generated from the backend's canonical representation; a client-sent hash string does not constitute approval evidence.
 
-Các thuộc tính ảnh hưởng đến quyền hoặc định tuyến đều có thể là nội dung cần cố định: số lượng, đơn vị, SKU, nhóm, kho nguồn, nơi nhận và loại thao tác. Duyệt 40 thiết bị từ kho A không đồng nghĩa duyệt 40 thiết bị từ kho B.
+Attributes affecting permission or routing may all belong in the frozen content: quantity, unit, SKU, group, source warehouse, destination, and operation type. Approving 40 devices from warehouse A is not equivalent to approving 40 devices from warehouse B.
 
-### 6.2. Vòng đời minh họa
+### 6.2. Illustrative lifecycle
 
 ```mermaid
 stateDiagram-v2
     [*] --> DRAFT
-    DRAFT --> PENDING_APPROVAL: Gửi và cần người duyệt
-    DRAFT --> READY: Đủ điều kiện tự động
-    DRAFT --> SPECIAL_REVIEW: Vượt luồng thông thường
-    PENDING_APPROVAL --> READY: Đủ các vị trí duyệt hợp lệ
-    PENDING_APPROVAL --> REJECTED: Từ chối
-    PENDING_APPROVAL --> CANCELLED: Hủy
-    PENDING_APPROVAL --> EXPIRED: Hết hiệu lực
-    READY --> EXECUTED: Thực thi hợp lệ
-    READY --> CANCELLED: Hủy trước thực thi
-    READY --> EXPIRED: Hết hiệu lực
+    DRAFT --> PENDING_APPROVAL: Submitted and requires approver
+    DRAFT --> READY: Meets auto-approval conditions
+    DRAFT --> SPECIAL_REVIEW: Exceeds standard flow
+    PENDING_APPROVAL --> READY: All valid approval slots filled
+    PENDING_APPROVAL --> REJECTED: Rejected
+    PENDING_APPROVAL --> CANCELLED: Cancelled
+    PENDING_APPROVAL --> EXPIRED: Expired
+    READY --> EXECUTED: Valid execution
+    READY --> CANCELLED: Cancelled before execution
+    READY --> EXPIRED: Expired
     EXECUTED --> [*]
     REJECTED --> [*]
     CANCELLED --> [*]
     EXPIRED --> [*]
 ```
 
-`SPECIAL_REVIEW` là điểm chặn của luồng minh họa. Nếu sản phẩm hỗ trợ xử lý tiếp, cần một kế hoạch riêng được cấp có thẩm quyền thiết lập; không thêm một endpoint cho phép người dùng chuyển thẳng trạng thái sang `READY`.
+`SPECIAL_REVIEW` is a blocking point in the illustrative flow. If the product supports continuing from it, a separate plan established by an authorized tier is needed; do not add an endpoint letting users jump directly to `READY`.
 
-Mọi endpoint phải kiểm tra chuyển trạng thái phía server. Không dùng các trường `approved=true`, `approvalLevel`, `requiredApproverCount` hoặc `state=READY` do client gửi làm quyết định nghiệp vụ.
+Every endpoint must enforce server-side state transitions. Never use client-sent fields such as `approved=true`, `approvalLevel`, `requiredApproverCount`, or `state=READY` as business decisions.
 
-### 6.3. Thay đổi số lượng sau duyệt
+### 6.3. Modifying quantity after approval
 
-Giả sử một đề nghị 40 thiết bị ở revision 1 đã được trưởng nhóm duyệt. Người dùng sửa thành 84 thiết bị rồi gọi execute. Nếu backend chỉ kiểm tra “đã có một người duyệt”, ngưỡng 50 bị bỏ qua.
+Suppose a 40-device request at revision 1 was approved by a team lead. The user changes it to 84 devices and calls execute. If the backend only checks "has one approver", the threshold of 50 is bypassed.
 
-Trong mô hình chính của bài, nội dung sau khi gửi duyệt là bất biến. Nếu cần sửa thuộc tính ảnh hưởng đến phê duyệt, tạo revision mới, tính lại kế hoạch và vô hiệu hóa các phê duyệt không còn áp dụng. Không giữ phê duyệt chỉ vì lượng mới ít hơn lượng cũ; việc có được tái sử dụng khi giảm lượng phải là một chính sách riêng, kiểm tra cả những thuộc tính khác.
+In this lesson's primary model, content is immutable once submitted for approval. If approval-impacting attributes must be edited, create a new revision, recompute the plan, and invalidate approvals that no longer apply. Never retain an approval merely because the new quantity is smaller than the old one; whether approvals can be reused on reduction must be an explicit policy that checks all other attributes as well.
 
-Đơn vị quy đổi cũng phải nhất quán. Nếu 7 thùng đã được duyệt như 84 thiết bị, không được đến lúc thực thi đọc hệ số mới 24 thiết bị/thùng rồi xuất 168 thiết bị. Thực thi theo lượng vật lý đã được chấp thuận và snapshot phù hợp, hoặc tạo revision mới nếu không còn đáp ứng được nội dung đó.
+Unit conversions must also stay consistent. If 7 cases were approved as 84 devices, execution must not read a new factor of 24 devices/case and issue 168 devices. Execute according to the approved physical quantity and matching snapshot, or create a new revision if that content can no longer be fulfilled.
 
-### 6.4. Thay đổi quyền và chính sách
+### 6.4. Permission and policy changes
 
-Backend chọn phiên bản chính sách khi tiếp nhận; người dùng không được tự chọn một phiên bản cũ có ngưỡng dễ hơn. Cần quy định yêu cầu đang mở giữ chính sách đã chốt hay phải được tính lại khi có thay đổi quan trọng.
+The backend selects the policy version at admission; users must not choose an older version with looser thresholds. It must be defined whether open requests keep their locked policy or must be recomputed upon significant changes.
 
-Trong mô hình của bài, phiên bản kế hoạch được giữ để truy nguyên, nhưng vẫn có thể bị vô hiệu hóa bằng một quyết định chính sách rõ ràng. Tại lúc execute, các phê duyệt phải còn hiệu lực theo quy tắc đã chọn, và quyền hiện tại của người duyệt phải tiếp tục đáp ứng nếu hệ thống áp dụng quy tắc thu hồi quyền làm mất hiệu lực duyệt.
+In this lesson's model, the plan version is retained for traceability, yet can still be invalidated by an explicit policy decision. At execution time, approvals must still be valid under the chosen rules, and approvers' current permissions must still satisfy checks if the system applies the rule that authority revocation invalidates existing approvals.
 
-Nếu quyền nằm trong cùng cơ sở dữ liệu, có thể phối hợp bằng khóa hoặc phiên bản quyền. Nếu quyền đến từ dịch vụ ngoài, phải xác định thời hạn và cơ chế thu hồi của quyết định quyền. Khóa hàng yêu cầu không tự ngăn được thay đổi quyền ở một dịch vụ khác.
+If permissions live in the same database, coordination can use locks or permission versions. If permissions come from an external service, the validity window and revocation mechanism for permission decisions must be defined. Locking the request row alone does not prevent a permission change in another service.
 
-## 7. Chống chia nhỏ yêu cầu và vượt ngưỡng cộng gộp
+## 7. Preventing request splitting and cumulative threshold bypass
 
-### 7.1. Phân biệt chia dòng với chia giao dịch
+### 7.1. Distinguishing line splitting from transaction splitting
 
-Chia dòng trong cùng một request được xử lý bằng chuẩn hóa và cộng nhóm. Chia thành nhiều request cần một chính sách cộng gộp có phạm vi rõ ràng; chỉ sửa phép cộng các dòng là chưa đủ.
+Splitting lines within one request is handled by normalization and group summation. Splitting across multiple requests requires a clearly scoped aggregation policy; fixing line-item addition alone is not enough.
 
-Các phạm vi cộng gộp có thể gồm:
+Aggregation scopes may include:
 
-- Cùng người hưởng lợi hoặc cùng dự án nhận, không chỉ cùng tài khoản gọi.
-- Cùng kho và cùng nhóm tài nguyên trong một kỳ.
-- Các yêu cầu con của cùng kế hoạch cấp phát hoặc cùng đơn hàng gốc.
-- Tổng lượng theo một cửa sổ thời gian đã được định nghĩa.
+- Same beneficiary or same receiving project, not only the same caller account.
+- Same warehouse and same resource group within a period.
+- Sub-requests of the same allocation plan or original order.
+- Total quantity over a defined time window.
 
-Nếu giới hạn áp dụng theo dự án, cộng theo `userId` sẽ cho phép nhiều tài khoản gửi thay nhau. Nếu giới hạn áp dụng cho cả một đơn hàng, đổi kho hoặc dùng nhiều endpoint không được tạo các bộ đếm độc lập ngoài ý muốn. Tuy nhiên, chỉ gộp theo những quan hệ nghiệp vụ có căn cứ; không suy ra rằng mọi yêu cầu giống nhau đều là một yêu cầu bị chia nhỏ.
+If a limit applies per project, summing by `userId` allows multiple accounts to submit in turns. If a limit applies across an entire order, switching warehouses or using different endpoints must not create unintended independent counters. However, aggregate only along substantiated business relationships; do not assume every similar request is a split attempt.
 
-### 7.2. Một mô hình tiếp nhận có giữ chỗ lượng cộng gộp
+### 7.2. An admission model with cumulative quantity reservation
 
-Giả sử chính sách mở rộng dùng lượng đã thực hiện cộng lượng đang giữ cho đề nghị trong cùng kỳ:
+Suppose an extended policy uses executed quantity plus reserved quantity for open requests within the same period:
 
 ```text
-U = lượng đã thực hiện được tính trong kỳ
-H = lượng đang giữ cho các đề nghị chưa kết thúc
-q = lượng của đề nghị mới
+U = executed quantity counted within the period
+H = quantity currently reserved for unfinished requests
+q = quantity of the new request
 
 approvalBasisQuantity = U + H + q
 ```
 
-Kế hoạch duyệt cho **đề nghị mới** được chọn theo `approvalBasisQuantity`. Đề nghị lưu cả lượng riêng `q` và lượng làm căn cứ duyệt, không trộn hai đại lượng. Nếu phạm vi này dùng bảng ngưỡng ở mục 4, quyền của người duyệt phải bao phủ lượng làm căn cứ theo chính sách, không chỉ lượng nhỏ trong payload.
+The approval plan for **the new request** is chosen based on `approvalBasisQuantity`. The request stores both its own quantity `q` and the approval-basis quantity, without conflating the two. If this scope uses the threshold table in section 4, the approver's authority must cover the basis quantity per policy, not only the small quantity in the payload.
 
-Trong cùng transaction tiếp nhận:
+Within the admission transaction:
 
-1. Khóa bản ghi phạm vi cộng gộp hoặc dùng một cơ chế tương đương.
-2. Đọc `U`, `H` và kiểm tra đề nghị chưa được tính trước đó.
-3. Tính kế hoạch theo `U + H + q` bằng phép tính chính xác.
-4. Lưu căn cứ duyệt, định danh kỳ, kế hoạch và một khoản giữ `q` gắn với đề nghị.
-5. Tăng `H` và commit cùng trạng thái tiếp nhận.
+1. Lock the aggregation scope record or use an equivalent mechanism.
+2. Read `U`, `H`, and verify the request has not already been counted.
+3. Compute the plan from `U + H + q` using exact arithmetic.
+4. Store the basis quantity, period identifier, plan, and a reservation `q` linked to the request.
+5. Increment `H` and commit together with the admitted state.
 
-Khi thực thi, chuyển đúng khoản `q` từ `H` sang `U` nguyên tử; tổng `U + H` không tăng lần nữa. Khi từ chối, hủy hoặc hết hạn trước thực thi, giải phóng đúng khoản giữ một lần. Một giới hạn cứng, nếu có, còn yêu cầu `U + H + q <= hardLimit`; việc đủ cấp duyệt không tự vượt được giới hạn cứng.
+Upon execution, atomically move the exact `q` from `H` to `U`; the total `U + H` does not increase again. Upon rejection, cancellation, or expiration before execution, release the reservation exactly once. A hard limit, if present, also requires `U + H + q <= hardLimit`; sufficient approval tiers do not override a hard limit.
 
-Đây là chính sách định tuyến tại điểm tiếp nhận: các đề nghị đã được tiếp nhận giữ căn cứ của chúng theo quy tắc hiệu lực đã chốt. Nó không mặc nhiên buộc mọi đề nghị cũ tăng cấp duyệt mỗi khi có một đề nghị mới. Nếu nghiệp vụ cần đánh giá lại toàn bộ tập đang mở, phải thiết kế riêng sự vô hiệu hóa và tính lại kế hoạch cho tập đó.
+This is an admission-time routing policy: already-admitted requests keep their basis under the locked validity rules. It does not automatically force every older request to escalate each time a new request arrives. If business rules require re-evaluating the entire open set, invalidation and replanning for that set must be designed explicitly.
 
-### 7.3. Ví dụ tranh chấp
+### 7.3. Race condition example
 
-Giả sử `U = 30`, `H = 0`, có hai đề nghị mới mỗi đề nghị 15 thiết bị. Nếu cả hai cùng đọc snapshot 30 rồi tự tính 45, cả hai có thể chọn kế hoạch trưởng nhóm, trong khi tổng cuối là 60.
+Suppose `U = 30`, `H = 0`, and two new requests of 15 devices each arrive. If both read the snapshot 30 and compute 45, both may choose the team-lead plan while the final total is 60.
 
-Với tiếp nhận được tuần tự hóa trên cùng phạm vi:
+With serialized admission on the same scope:
 
-| Lần tiếp nhận | Trạng thái trước | Lượng làm căn cứ | Kế hoạch theo ví dụ |
+| Admission order | Prior state | Basis quantity | Plan under example |
 | --- | --- | ---: | --- |
-| Đề nghị thứ nhất | `U=30, H=0` | 45 | Trưởng nhóm; giữ thêm 15 |
-| Đề nghị thứ hai | `U=30, H=15` | 60 | Quản lý vận hành và kiểm soát; giữ thêm 15 |
+| First request | `U=30, H=0` | 45 | Team lead; reserve additional 15 |
+| Second request | `U=30, H=15` | 60 | Operations manager and control reviewer; reserve additional 15 |
 
-Thứ tự hai request có thể đổi, nhưng không được để cả hai cùng nhận căn cứ 45. Ràng buộc duy nhất của khoản giữ theo đề nghị và idempotency tiếp nhận giúp retry không tăng `H` hai lần.
+The order of the two requests may swap, but both must never receive a basis of 45. A unique constraint on the reservation per request and admission idempotency ensure retries do not increment `H` twice.
 
-Một câu `SELECT SUM(...)` rồi so sánh ở mức cô lập không bảo vệ được tập cần cộng có thể gặp thêm bản ghi mới giữa kiểm tra và ghi. Có thể dùng một hàng bộ đếm cho mỗi phạm vi, mức cô lập phù hợp hoặc thiết kế kiểm soát xung đột khác; điều kiện là phép đánh giá và nhận thêm lượng phải có một điểm quyết định nhất quán.
+A `SELECT SUM(...)` followed by a comparison at an isolation level that does not protect the summed set can miss newly inserted rows between check and write. A per-scope counter row, an appropriate isolation level, or another conflict-control design can be used; the requirement is that evaluation and admitting new quantity share a consistent decision point.
 
-### 7.4. Kỳ tính và giữ chỗ cũng cần chính sách
+### 7.4. Periods and reservations also require policy
 
-Phải xác định kỳ theo múi giờ nào, dùng thời điểm tiếp nhận hay thực thi, và các trạng thái nào được tính. Với mô hình giữ chỗ ở trên, cần quy định việc một đề nghị đi qua biên kỳ: tiếp tục hạch toán theo kỳ tiếp nhận hay chuyển sang kỳ thực thi bằng đánh giá và giữ chỗ mới. Không tự xóa `H` khi sang ngày mới trong khi đề nghị cũ vẫn có thể thực thi.
+Define which timezone determines the period, whether admission time or execution time applies, and which states are counted. With the reservation model above, define what happens when a request crosses a period boundary: keep accounting in the admission period or transfer to the execution period with fresh evaluation and reservation. Never reset `H` to zero at midnight while old requests can still execute.
 
-Khoản giữ có thể bị lạm dụng để khóa hạn mức hoặc đẩy yêu cầu của người khác lên cấp duyệt cao hơn. Cần thời hạn, quyền tạo, giới hạn số đề nghị và tổng lượng đang giữ phù hợp. Hết hạn phải giải phóng bằng một chuyển trạng thái an toàn, không chỉ xóa cache bằng TTL.
+Reservations can be abused to lock up quota or push others' requests into higher approval tiers. Appropriate timeouts, creation permissions, caps on open request counts, and total reserved quantity caps are needed. Expiration must release via a safe state transition, not simply via cache TTL eviction.
 
-## 8. Thực thi nguyên tử và chống dùng lại phê duyệt
+## 8. Atomic execution and preventing approval reuse
 
-### 8.1. Các điều kiện phải cùng đúng ở điểm thực thi
+### 8.1. Conditions that must simultaneously hold at execution
 
-Trong mô hình chính, một đề nghị chỉ được thực thi toàn bộ một lần. Backend phải xác minh:
+In the primary model, a request is executed in full at most once. The backend must verify:
 
 ```text
-Người thực hiện có quyền trên đúng đối tượng.
-Đề nghị ở trạng thái READY và đúng revision.
-Nội dung chuẩn hóa khớp nội dung được kế hoạch bao phủ.
-Nhánh AUTO còn đủ điều kiện, hoặc mọi vị trí duyệt đều hợp lệ.
-Các phê duyệt đáp ứng phạm vi, số lượng, người độc lập và hiệu lực.
-Khoản giữ cộng gộp còn hợp lệ nếu chính sách sử dụng nó.
-Tài nguyên thực tế đủ và không vi phạm các giới hạn cứng.
-Hiệu ứng của đề nghị chưa từng được commit.
+Actor has permission on the exact object.
+Request is in READY state and matches the revision.
+Normalized content matches the content covered by the plan.
+AUTO branch is still eligible, or all approval slots are valid.
+Approvals satisfy scope, quantity, distinct-person, and validity rules.
+Cumulative reservation is still valid if policy uses it.
+Actual resources are sufficient and no hard limits are violated.
+The request's effect has never been committed.
 ```
 
-`READY` là dữ liệu hỗ trợ vòng đời, không phải lý do bỏ qua kiểm tra tính hiệu lực của kế hoạch. Nếu quyền bị thu hồi, kế hoạch bị vô hiệu hóa hoặc khoản giữ đã hết hạn, yêu cầu không được thực thi chỉ vì trường trạng thái chưa được worker cập nhật.
+`READY` is lifecycle metadata, not a reason to skip plan validity checks. If permission was revoked, the plan was invalidated, or the reservation expired, the request must not execute merely because a background worker has not updated the state field yet.
 
-### 8.2. Luồng transaction minh họa
+### 8.2. Illustrative transaction flow
 
-Mã dưới đây là mã giả gần Java. Các repository và service đại diện cho thành phần cần hiện thực; ví dụ giả định dữ liệu yêu cầu, kiểm soát lượng cộng gộp và tài nguyên đều nằm trong cùng miền giao dịch.
+The code below is Java-like pseudocode. The repositories and services represent components to implement; the example assumes request data, cumulative quantity controls, and inventory live within the same transactional domain.
 
 ```java
 return transaction.required(() -> {
@@ -394,7 +394,7 @@ return transaction.required(() -> {
     authorization.requireCanExecute(currentActor, request);
     request.requireState(READY);
 
-    // Chỉ đọc lượng và nội dung đã được cố định trên server.
+    // Read only quantity and content locked on the server.
     CanonicalContent content = request.canonicalContent();
     request.requirePlanMatches(content);
     policy.requirePlanStillExecutable(request.approvalPlan());
@@ -403,12 +403,12 @@ return transaction.required(() -> {
     Inventory stock = inventory.lockRelevantStock(content);
     stock.requireEnough(content.normalizedQuantities());
 
-    // Nếu có admission reservation, khóa, xác minh và chuyển H sang U.
-    // Không tăng tổng exposure thêm lần nữa; rollback cùng transaction nếu lỗi.
+    // If admission reservation exists, lock, verify, and move H to U.
+    // Do not increment total exposure again; roll back the transaction on error.
     quantityExposure.consumeAdmissionIfRequired(request);
     inventory.allocate(stock, content.normalizedQuantities());
 
-    // Ràng buộc duy nhất theo đề nghị và loại hiệu ứng nghiệp vụ.
+    // Unique constraint on request and business effect type.
     effects.insertUniqueExecution(request.id(), content);
     ExecutionResult result = request.markExecutedAndStoreResult();
     requests.save(request);
@@ -419,153 +419,151 @@ return transaction.required(() -> {
 });
 ```
 
-Chỉ trả thành công sau commit. Nếu cập nhật tồn kho, chuyển bộ đếm, ghi hiệu ứng hoặc lưu kết quả thất bại, rollback toàn bộ transaction. Không đánh dấu đề nghị đã thực thi trước rồi cập nhật tài nguyên trong một transaction khác mà không có giao thức phục hồi phù hợp.
+Return success only after commit. If updating stock, transferring counters, recording the effect, or storing the result fails, roll back the entire transaction. Never mark a request executed first and update resources in a separate transaction without an appropriate recovery protocol.
 
-Khi kế hoạch không còn đủ điều kiện, từ chối tạo hiệu ứng. Nếu cần đưa lại về chờ duyệt, thực hiện một chuyển trạng thái có kiểm soát và đúng revision; không giữ một cập nhật trạng thái trong transaction đã rollback rồi tưởng rằng nó đã được lưu.
+When the plan is no longer eligible, reject creating the effect. If it needs to return to pending approval, perform a controlled state transition with the proper revision; never keep a state update inside a rolled-back transaction and assume it was saved.
 
-### 8.3. Cơ chế đồng bộ phải bao phủ mọi đường ghi
+### 8.3. Synchronization must cover every write path
 
-Hai request execute khác key có thể cùng nhắm một đề nghị. Khóa trạng thái, kiểm tra phiên bản và ràng buộc duy nhất của hiệu ứng phải ngăn lần thực thi thứ hai. Một bộ nhớ cache hoặc cờ trong tiến trình không đủ khi có nhiều instance.
+Two execute requests with different keys can target the same request. State locks, version checks, and unique constraints on effects must block the second execution. An in-memory cache or in-process flag is insufficient across multiple instances.
 
-Các đường ghi liên quan phải dùng thứ tự khóa nhất quán cho request, kế hoạch, phạm vi cộng gộp và tài nguyên. Khi dùng optimistic locking, xung đột ở bất kỳ phần nào cần rollback và đánh giá lại toàn bộ điều kiện; không chỉ retry câu lệnh trừ tồn kho với một phê duyệt đã đọc từ snapshot cũ.
+Related write paths must use a consistent lock ordering for request, plan, aggregation scope, and resource. When using optimistic locking, conflict on any part must roll back and re-evaluate all conditions; never retry only the stock-deduction statement using an approval read from a stale snapshot.
 
-Luồng hủy, từ chối, hết hạn và execute phải cùng phối hợp trên trạng thái cùng khoản giữ. Chỉ một nhánh được tiêu thụ hoặc giải phóng khoản giữ. Khi một nhánh đã commit, nhánh còn lại phải thấy trạng thái mới và không tạo một hiệu ứng ngược không hợp lệ.
+Cancellation, rejection, expiration, and execution flows must coordinate on the same state and reservation. Only one branch may consume or release the reservation. Once one branch commits, the others must observe the new state and not produce an invalid opposing effect.
 
-### 8.4. Idempotency bảo vệ retry, không thay thế quy tắc nghiệp vụ
+### 8.4. Idempotency protects retries, not business rules
 
-| Tình huống | Xử lý mong đợi |
+| Scenario | Expected handling |
 | --- | --- |
-| Cùng key, cùng nội dung, đã commit | Kiểm tra quyền đọc và trả kết quả gốc |
-| Cùng key, khác đề nghị hoặc revision | Từ chối xung đột, không thực thi nội dung mới |
-| Cùng key khi request trước đang chạy | Chờ có giới hạn hoặc phản hồi đang xử lý theo hợp đồng API |
-| Hai key khác nhau cùng execute một đề nghị | Tối đa một hiệu ứng, lời gọi còn lại nhận kết quả gốc hoặc phản hồi đã thực thi |
-| Mất phản hồi sau commit | Retry không trừ tài nguyên hoặc tăng lượng thực hiện lần nữa |
-| Lỗi trước commit | Không có hiệu ứng thành công; lần thử sau phải đọc và đánh giá lại điều kiện |
+| Same key, same content, already committed | Verify read permission and return the original result |
+| Same key, different request or revision | Reject with conflict; do not execute new content |
+| Same key while previous request is in flight | Bounded wait or return in-progress response per API contract |
+| Two different keys executing the same request | At most one effect; the other call receives original result or already-executed response |
+| Lost response after commit | Retry does not deduct resources or increment executed quantity again |
+| Failure before commit | No successful effect; subsequent attempt must re-read and re-evaluate conditions |
 
-`claimOrLock` phải dựa vào ràng buộc duy nhất và xử lý tranh chấp, không chỉ “tìm không thấy rồi tạo”. Mẫu transaction trên lưu kết quả thành công cùng hiệu ứng; một claim mới trong transaction thất bại cũng rollback. Nếu cần lưu lỗi hoặc trạng thái xử lý lâu dài bằng transaction riêng, phải thiết kế vòng đời và phục hồi riêng.
+`claimOrLock` must rely on a unique constraint and handle contention, rather than "find-none then create." The transaction pattern above stores the successful result along with the effect; a new claim inside a failed transaction also rolls back. If failures or long-running processing states must be persisted in a separate transaction, a dedicated lifecycle and recovery design is required.
 
-Hai đề nghị khác nhau có cùng nội dung có thể là hai ý định hợp lệ. Không gộp mù quáng chỉ theo payload, nhưng cũng không cho việc đổi request ID né giới hạn theo đơn hàng, dự án hoặc kỳ. Quan hệ nghiệp vụ và bộ đếm cộng gộp mới quyết định phạm vi đó.
+Two distinct requests with identical content may be two legitimate intents. Do not blindly deduplicate by payload alone, yet do not let changing the request ID evade limits by order, project, or period. Business relationships and aggregation counters govern that scope.
 
-Khi có tác động sang hệ thống khác, một annotation transaction không làm hai cơ sở dữ liệu hoặc lời gọi HTTP trở nên nguyên tử. Cần định danh lệnh, trạng thái trung gian, chống trùng và cơ chế đối soát hoặc bù trừ. Sự kiện outbox có thể được phát lại; consumer không được tạo lại hiệu ứng đã thực hiện trong transaction gốc.
+When external systems are affected, a transaction annotation does not make two databases or HTTP calls atomic. Command identifiers, intermediate states, deduplication, and reconciliation or compensation mechanisms are required. Outbox events may be redelivered; consumers must not re-apply effects already performed in the original transaction.
 
-## 9. Biến thể cho phép thực hiện từng phần
+## 9. Variant allowing partial execution
 
-Một số quy trình duyệt tổng 84 thiết bị nhưng xuất thành hai đợt 40 và 44. Đây là một mô hình khác với thực thi toàn bộ một lần ở mục 8, cần trạng thái và bộ đếm riêng.
+Some workflows approve 84 devices total but issue them in two batches of 40 and 44. This is a different model from the single full execution in section 8, requiring separate states and counters.
 
 ```text
 authorizedTotal = 84
-executedTotal   = tổng lượng đã thực hiện thành công
-reservedForExecution = lượng đang giữ cho các lần thực hiện chưa hoàn tất
+executedTotal   = total quantity successfully executed
+reservedForExecution = quantity held for in-flight executions
 
 executedTotal + reservedForExecution <= authorizedTotal
 ```
 
-Mỗi lần thực hiện con có định danh hiệu ứng và idempotency riêng. Việc nhận thêm lượng thực hiện phải cập nhật bộ đếm nguyên tử; hai lần cùng muốn lấy phần còn lại không được đồng thời vượt tổng được phép.
+Each sub-execution has its own effect identifier and idempotency. Claiming additional execution quantity must update the counter atomically; two concurrent attempts for the remaining balance must not both exceed the authorized total.
 
-Kế hoạch duyệt được chọn theo lượng tổng 84 và các căn cứ cộng gộp áp dụng, không định tuyến lại riêng 40 và 44 như hai yêu cầu nhỏ để hạ cấp duyệt. Nếu có giữ chỗ lượng cộng gộp, mỗi đợt chuyển đúng phần đã thực hiện từ `H` sang `U`; phần chưa thực hiện vẫn có vòng đời giữ chỗ rõ ràng.
+The approval plan is selected based on the total 84 and applicable aggregation basis, not by routing 40 and 44 separately as two small requests to lower the tier. With cumulative reservations, each batch transfers only its executed portion from `H` to `U`; the unexecuted portion retains a clear reservation lifecycle.
 
-Khi hủy phần còn lại, chỉ giải phóng phần chưa dùng. Không giảm bộ đếm lượng đã thực hiện chỉ vì người dùng hủy đề nghị sau khi một phần đã được xuất. Trả hàng hoặc thu hồi cần xác nhận thực tế và một nghiệp vụ riêng trước khi điều chỉnh số liệu được chính sách cho phép.
+When cancelling the remainder, release only the unused portion. Never decrement the executed counter merely because the user cancelled the request after a portion was issued. Returns or recalls require physical confirmation and a separate business operation before adjusting policy-allowed figures.
 
-Nếu đã xuất 40 trong tổng 84 rồi muốn nâng tổng lên 120, phải giữ lịch sử 40 đã thực hiện, xây nội dung và kế hoạch mới cho mức được phép thay đổi. Không đặt lại `executedTotal=0`, không cấp thêm một quyền 120 độc lập mà quên lượng cũ, và không tái dùng phê duyệt của revision 84 cho revision 120.
+If 40 out of 84 have been issued and the user wants to raise the total to 120, preserve the history of 40 executed, build new content and a new plan for the permitted change. Never reset `executedTotal=0`, never grant a separate 120 authorization while forgetting the prior 40, and never reuse the revision-84 approval for revision 120.
 
-## 10. Các tình huống lạm dụng cần kiểm thử
+## 10. Abuse scenarios to test
 
-### 10.1. Chuẩn hóa và biên ngưỡng
+### 10.1. Normalization and threshold boundaries
 
-| Đầu vào hoặc tình huống | Kết quả theo chính sách minh họa |
+| Input or scenario | Outcome under illustrative policy |
 | --- | --- |
-| 0 hoặc số lượng âm | Từ chối trước định tuyến hoặc cấp phát |
-| Số lẻ cho thiết bị không chia nhỏ được | Từ chối, không tự làm tròn xuống |
-| 1 và 10 thiết bị | Nhánh AUTO, vẫn cần đủ điều kiện tự động |
-| 11 và 50 thiết bị | Một trưởng nhóm có thẩm quyền |
-| 51 và 200 thiết bị | Quản lý vận hành cùng người kiểm soát độc lập |
-| 201 thiết bị | SPECIAL_REVIEW, không thực thi bằng danh sách duyệt rỗng |
-| 7 thùng, mỗi thùng 12 thiết bị | Đánh giá theo 84 thiết bị |
-| Client đổi hệ số đóng gói thành 1 | Không dùng hệ số client; kết quả vẫn dựa trên danh mục có thẩm quyền |
-| Ba dòng cùng nhóm, mỗi dòng 20 | Cộng thành 60 rồi chọn kế hoạch phù hợp |
-| Đổi thứ tự hoặc tách dòng nhưng tổng vật lý không đổi | Không hạ mức duyệt |
-| Đầu vào làm tràn phép nhân hoặc phép cộng | Từ chối; không biến thành số nhỏ hoặc âm |
-| Cấp 100 kèm dòng trả -90 chưa được xác minh | Không tự tính thành lượng cấp 10 |
-| Hai nhóm đơn vị không tương thích | Đánh giá theo từng nhóm và kết hợp đúng yêu cầu duyệt |
+| 0 or negative quantity | Rejected before routing or allocation |
+| Fractional value for indivisible devices | Rejected; not silently rounded down |
+| 1 and 10 devices | `AUTO` branch, still requiring automatic conditions |
+| 11 and 50 devices | One authorized team lead |
+| 51 and 200 devices | Operations manager and independent control reviewer |
+| 201 devices | `SPECIAL_REVIEW`; not executed via empty approver list |
+| 7 cases, 12 devices per case | Evaluated as 84 devices |
+| Client changes packing factor to 1 | Client factor ignored; result still based on authoritative catalog |
+| Three lines in the same group, 20 each | Summed to 60 and appropriate plan selected |
+| Reordering or splitting lines with same physical total | Does not lower approval tier |
+| Input causing multiplication or addition overflow | Rejected; does not wrap around to small or negative |
+| Issue 100 with unverified return line -90 | Not treated as net issue quantity of 10 |
+| Two incompatible unit groups | Evaluated per group and approval requirements combined |
 
-Với kiểu thập phân, bổ sung kiểm thử đúng scale, đơn vị nền và giá trị sát biên. Không chỉ kiểm tra số nguyên đẹp rồi kết luận phép so sánh không có lỗi làm tròn.
+For decimal types, add tests for exact scale, base unit, and near-boundary values. Do not test only clean integers and assume comparisons have no rounding bugs.
 
-### 10.2. Quyền, nội dung và trạng thái
+### 10.2. Permissions, content, and state
 
-| Tình huống tấn công | Bất biến cần xác nhận |
+| Attack scenario | Invariant to verify |
 | --- | --- |
-| Người tạo gửi `approved=true` hoặc `state=READY` | Server không chấp nhận các trường này làm bằng chứng |
-| Trưởng nhóm duyệt cho kho hoặc tenant ngoài phạm vi | Từ chối theo đối tượng |
-| Người có giới hạn cá nhân thấp hơn lượng căn cứ | Không đáp ứng vị trí duyệt dù có đúng tên vai trò |
-| Người tạo tự duyệt bằng vai trò khác | Không vượt ràng buộc tách nhiệm vụ |
-| Một người có hai vai trò cố lấp hai vị trí độc lập | Chỉ được tính theo quy tắc người độc lập đã định |
-| Gửi lại cùng phê duyệt nhiều lần | Không tăng số người hoặc số vị trí đã được đáp ứng |
-| Duyệt 40 rồi sửa thành 84 | Phê duyệt cũ không thực thi revision mới |
-| Giữ số lượng nhưng đổi kho, SKU hoặc nơi nhận | Đánh giá lại phạm vi và nội dung ảnh hưởng phê duyệt |
-| Client chọn phiên bản chính sách cũ | Backend dùng phiên bản được phép áp dụng |
-| Phê duyệt đã hết hạn hoặc bị vô hiệu hóa | Không thực thi chỉ vì trạng thái vẫn READY |
-| Execute khi chưa đủ một vị trí trong kế hoạch | Không có hiệu ứng nghiệp vụ |
-| Quyền ủy quyền hết hiệu lực hoặc vượt trần | Không tạo quyền duyệt ngoài phạm vi |
+| Requester sends `approved=true` or `state=READY` | Server rejects these fields as evidence |
+| Team lead approves for out-of-scope warehouse or tenant | Rejected by object-level authorization |
+| Approver's personal limit is below basis quantity | Does not satisfy slot despite having the right role name |
+| Requester self-approves via another role | Does not bypass separation-of-duties constraint |
+| One person with two roles tries to fill two independent slots | Counted according to the defined distinct-person rule |
+| Resubmitting the same approval multiple times | Does not increase fulfilled person or slot count |
+| Approving 40 then editing to 84 | Old approval does not execute the new revision |
+| Keeping quantity same but changing warehouse, SKU, or destination | Re-evaluates scope and approval-impacting content |
+| Client selects an older policy version | Backend uses the permitted applicable version |
+| Expired or invalidated approval | Does not execute merely because state is still `READY` |
+| Execute while one slot in plan is missing | No business effect |
+| Expired or over-limit delegation | Grants no out-of-scope approval authority |
 
-### 10.3. Cộng gộp, retry và xử lý đồng thời
+### 10.3. Aggregation, retries, and concurrency
 
-| Tình huống | Kết quả bắt buộc |
+| Scenario | Required outcome |
 | --- | --- |
-| Hai request mới cùng kiểm tra một bộ đếm cộng gộp | Không cùng được tiếp nhận dựa trên tổng cũ nếu tổng mới đổi kế hoạch |
-| Nhiều tài khoản gửi cho cùng dự án bị giới hạn | Đều đi qua cùng phạm vi nghiệp vụ tương ứng |
-| Gửi lại lệnh tiếp nhận cùng key | Không tạo thêm đề nghị hoặc tăng khoản giữ lần nữa |
-| Dùng hai key execute khác nhau cho một đề nghị | Chỉ một hiệu ứng, một lần trừ tồn kho và một lần chuyển H sang U |
-| Lỗi sau trừ tồn kho nhưng trước lưu kết quả | Rollback toàn bộ các ghi thuộc transaction |
-| Mất phản hồi sau commit rồi retry | Trả kết quả gốc, không thực thi thêm |
-| Hủy hoặc hết hạn đồng thời với execute | Chỉ một kết cục hợp lệ; không vừa giải phóng vừa tiêu thụ khoản giữ |
-| Worker giải phóng chạy hai lần | Giải phóng đúng một lần |
-| Qua biên kỳ khi còn đề nghị đang giữ lượng | Không làm mất khoản giữ hoặc tự cấp một cửa sổ mới ngoài chính sách |
-| Hai đợt thực hiện con cùng lấy phần còn lại | Tổng đã thực hiện và đang giữ không vượt lượng được phép |
-| Phát lại sự kiện hoàn tất | Không cấp tài nguyên hoặc điều chỉnh bộ đếm thêm lần nữa |
+| Two new requests concurrently check one aggregation counter | Not both admitted based on old total if new total changes plan |
+| Multiple accounts submit for the same capped project | All go through the same corresponding business scope |
+| Retrying admission with the same key | Does not create another request or increment reservation again |
+| Using two different execute keys for one request | Only one effect, one stock deduction, and one `H`-to-`U` transfer |
+| Failure after stock deduction but before saving result | Rolls back all writes in the transaction |
+| Response lost after commit, then retried | Returns original result; no further execution |
+| Cancellation or expiration concurrent with execute | Only one valid outcome; cannot both release and consume reservation |
+| Release worker runs twice | Releases exactly once |
+| Crossing period boundary with active reservations | Does not lose reservations or silently grant a fresh window |
+| Two sub-executions concurrently claim remaining balance | Executed plus reserved does not exceed authorized quantity |
+| Replaying completion event | Does not allocate resources or adjust counters again |
 
-Kiểm thử tranh chấp phải chủ động tạo điểm giao nhau giữa các transaction. Gửi hai request tuần tự không chứng minh được an toàn đồng thời. Xác nhận dữ liệu cuối: tồn kho hoặc quota, trạng thái, số hiệu ứng, tổng lượng đã thực hiện, các khoản giữ và kết quả idempotency; mã HTTP thành công hay thất bại chưa đủ.
+Contention tests must actively create overlap between transactions. Sending two sequential requests does not prove concurrency safety. Verify final persisted state: stock or quota, request state, effect count, total executed quantity, reservations, and idempotency result; HTTP success or failure codes alone are not enough.
 
-## 11. Dấu vết và đối soát
+## 11. Traceability and reconciliation
 
-Một quyết định duyệt hoặc thực thi nên truy được:
+An approval or execution decision should trace:
 
-- Yêu cầu, tenant, người tạo, revision và nội dung chuẩn liên quan.
-- Lượng nhập, đơn vị, tỷ lệ quy đổi có thẩm quyền và tổng lượng theo nhóm.
-- Phiên bản chính sách, kế hoạch, căn cứ cộng gộp và định danh kỳ nếu có.
-- Người duyệt, vị trí họ đáp ứng, phạm vi, giới hạn và căn cứ ủy quyền nếu dùng.
-- Thời điểm cùng lý do từ chối, tự động chấp thuận, duyệt, hủy hoặc vô hiệu hóa.
-- Hiệu ứng thực thi, lượng thực tế, các thay đổi khoản giữ và correlation ID.
+- Request, tenant, creator, revision, and related canonical content.
+- Input quantity, unit, authoritative conversion factor, and per-group totals.
+- Policy version, plan, aggregation basis, and period identifier if applicable.
+- Approvers, slots they satisfied, scope, limits, and delegation basis if used.
+- Timestamps and reasons for rejection, auto-approval, approval, cancellation, or invalidation.
+- Execution effect, actual quantity, reservation changes, and correlation ID.
 
-Không ghi token truy cập hoặc bí mật xác thực vào log. Quyền đọc kế hoạch, phê duyệt và audit cũng phải theo tenant và đối tượng; một idempotency key không được trở thành cách đọc kết quả của người khác.
+Do not log access tokens or authentication secrets. Read access to plans, approvals, and audits must also be scoped by tenant and object; an idempotency key must not become a way to read someone else's result.
 
-Các dấu hiệu đáng theo dõi gồm nhiều yêu cầu sát ngưỡng, cùng người hưởng lợi dùng nhiều tài khoản, tách dòng bất thường, sửa nội dung sau duyệt, nhiều lần lấp vị trí duyệt bằng cùng danh tính và lượng giữ tăng cao nhưng ít được thực thi.
+Signals worth monitoring include many requests just below thresholds, the same beneficiary using multiple accounts, abnormal line splitting, post-approval edits, repeated filling of slots by the same identity, and rising reserved quantities with low execution rates.
 
-Đối soát có thể kiểm tra mỗi đề nghị thực thi toàn bộ có đúng một hiệu ứng, mỗi vị trí duyệt hợp lệ có đúng bằng chứng cần thiết, tổng lượng thực hiện con không vượt ủy quyền, và các bộ đếm `U`, `H` khớp sổ ghi nhận. Khi phát hiện lệch, điều tra hiệu ứng thực tế trước khi điều chỉnh có dấu vết; không tự tăng hoặc giảm tài nguyên theo một snapshot chưa được xác minh.
+Reconciliation can verify that each full-execution request has exactly one effect, each valid approval slot has required evidence, total sub-executions do not exceed authorization, and counters `U` and `H` match ledger records. When discrepancies appear, investigate real-world effects before making audited adjustments; never arbitrarily adjust resources from an unverified snapshot.
 
-## 12. Ví dụ xuyên suốt và câu hỏi tự kiểm tra
+## 12. End-to-end walkthrough and self-check questions
 
-Xét một yêu cầu cấp 7 thùng thiết bị từ kho A cho dự án B. Mỗi thùng chứa 12 thiết bị, chính sách theo yêu cầu dùng bảng ngưỡng ở mục 4, và chưa áp dụng thêm ngưỡng cộng gộp khác:
+Consider a request to issue 7 cases of devices from warehouse A to project B. Each case contains 12 devices, the per-request policy uses the threshold table in section 4, and no additional cumulative threshold applies yet:
 
-1. Backend xác thực người gọi, kiểm tra quyền đề nghị cấp từ A sang B và lấy quy đổi từ danh mục có thẩm quyền.
-2. Tổng chuẩn hóa là 84 thiết bị; backend lưu nội dung revision 1 và chọn kế hoạch quản lý vận hành cùng người kiểm soát độc lập.
-3. Mỗi người duyệt được kiểm tra phạm vi, giới hạn cá nhân, danh tính và hiệu lực. Phê duyệt gắn với revision 1 cùng kế hoạch đã chốt.
-4. Nếu người tạo đổi thành 8 thùng, backend phải chặn sửa hoặc tạo revision mới với lượng 96 và xử lý lại phê duyệt theo chính sách; không dùng nguyên quyết định cho 84.
-5. Lệnh execute chỉ nhận định danh và revision kỳ vọng. Backend đọc 84 từ dữ liệu đã cố định, kiểm tra kế hoạch còn hợp lệ và kho còn đủ.
-6. Cùng transaction, backend cấp 84, ghi hiệu ứng duy nhất, chuyển trạng thái sang `EXECUTED` và lưu kết quả idempotency.
-7. Client mất phản hồi rồi gửi lại. Backend trả kết quả gốc sau kiểm tra quyền đọc; không cấp thêm 84.
-8. Một yêu cầu mới của cùng đơn hàng hoặc dự án vẫn phải đi qua các quy tắc quan hệ và cộng gộp tương ứng nếu sản phẩm có áp dụng; đổi key không tạo quyền vượt các quy tắc đó.
+1. The backend authenticates the caller, checks permission to request issuance from A to B, and fetches conversion from the authoritative catalog.
+2. Normalized total is 84 devices; the backend saves revision 1 content and selects the operations manager plus independent control reviewer plan.
+3. Each approver is checked for scope, personal limit, identity, and validity. Approvals bind to revision 1 and the locked plan.
+4. If the creator changes to 8 cases, the backend must block modification or create a new revision with 96 and re-process approvals per policy; never reuse the 84 decision as-is.
+5. The execute command accepts only identifier and expected revision. The backend reads 84 from frozen data, checks the plan is still valid, and checks stock is sufficient.
+6. In the same transaction, the backend allocates 84, records the unique effect, transitions state to `EXECUTED`, and stores the idempotency result.
+7. Client loses the response and retries. The backend returns the original result after checking read permission; it does not allocate another 84.
+8. A new request for the same order or project must still go through applicable relationship and aggregation rules if the product enforces them; changing the key grants no bypass of those rules.
 
-Trước khi triển khai, cần trả lời được:
+Before implementation, you should be able to answer:
 
-- Ngưỡng so sánh số dòng, số bao gói hay lượng vật lý chuẩn hóa?
-- Ai có thẩm quyền cung cấp đơn vị, quy đổi và khóa nhóm cộng gộp?
-- Các giá trị đúng ngưỡng được đưa vào nhánh nào?
-- Mỗi vị trí duyệt có giới hạn và phạm vi nào; một người được lấp bao nhiêu vị trí?
-- Những thay đổi nào buộc tạo revision hoặc kế hoạch mới?
-- Chia nhỏ qua nhiều request, tài khoản hoặc endpoint có né được quy tắc tổng không?
-- Tại điểm nào lượng được tính vào hạn mức, và khi nào được giải phóng?
-- Điều gì ngăn cùng một phê duyệt tạo hai hiệu ứng khi có retry hoặc nhiều worker?
+- Does the threshold compare line count, package count, or normalized physical quantity?
+- Who is authoritative for units, conversions, and aggregation group keys?
+- Which branch do exact-boundary values enter?
+- What limit and scope does each approval slot have; how many slots may one person fill?
+- Which changes force a new revision or plan?
+- Can splitting across multiple requests, accounts, or endpoints evade total rules?
+- At what point is quantity counted toward limits, and when is it released?
+- What prevents the same approval from producing two effects across retries or multiple workers?
 
-Ngưỡng phê duyệt theo số lượng được bảo vệ khi backend đánh giá đúng lượng nghiệp vụ, chọn đúng kế hoạch và gắn quyết định với nội dung có phiên bản. Quyền, trạng thái, bộ đếm và hiệu ứng phải được phối hợp tại ranh giới giao dịch phù hợp để cách chia yêu cầu, sửa payload hoặc gửi đồng thời không làm lượng thực hiện vượt qua điều kiện đã được chấp thuận.
-
-
+Quantity approval thresholds are protected when the backend evaluates true business quantity, chooses the right plan, and binds decisions to versioned content. Permissions, state, counters, and effects must be coordinated at appropriate transaction boundaries so request splitting, payload tampering, or concurrent submission cannot cause executed quantity to exceed what was approved.

@@ -1,82 +1,82 @@
-# Operator auditor separation — Tách biệt người vận hành và người kiểm toán
+# Operator auditor separation
 
-## 1. Vì sao cần tách hai trách nhiệm này?
+## 1. Why separate these two responsibilities?
 
-Người vận hành cần quyền để thực hiện công việc: xử lý hồ sơ, điều chỉnh một giao dịch theo thẩm quyền, chạy lại tác vụ hoặc khắc phục một sự cố. Người kiểm toán cần bằng chứng đủ tin cậy để đánh giá những công việc đó có tuân thủ chính sách hay không.
+Operators need privileges to perform their work: processing cases, adjusting a transaction within their authority, rerunning jobs, or resolving incidents. Auditors need sufficiently trustworthy evidence to evaluate whether that work complied with policy.
 
-Nếu cùng một người có thể thực hiện thay đổi, chọn bằng chứng được giữ lại, xóa dấu vết và tự xác nhận rằng mọi thứ hợp lệ, hệ thống mất đi một lớp kiểm soát độc lập. Vấn đề không chỉ là tài khoản có quyền quá rộng; đó là một người có thể kiểm soát cả hành vi lẫn kết luận về chính hành vi ấy.
+If the same person can make a change, select which evidence is retained, delete traces, and self-certify that everything was compliant, the system loses an independent layer of control. The problem is not merely an over-privileged account; it is that one person controls both the action and the verdict on that exact action.
 
-**Operator auditor separation** là việc tách quyền thực hiện thao tác nghiệp vụ khỏi quyền kiểm tra, kết luận và quản lý bằng chứng kiểm toán trong phạm vi được xác định.
+**Operator auditor separation** is separating the authority to execute business operations from the authority to inspect, certify findings, and manage audit evidence within a defined scope.
 
-Trong bảo vệ logic nghiệp vụ, sự tách biệt này giúp hạn chế các tình huống như:
+In business logic protection, this separation helps mitigate scenarios such as:
 
-- Người xử lý hoàn tiền tự xác nhận đợt hoàn tiền của mình là hợp lệ.
-- Người sửa số dư cũng có quyền sửa hoặc xóa sự kiện mô tả việc sửa số dư.
-- Người vận hành tự chọn một tập giao dịch bỏ sót các giao dịch bất thường rồi gửi cho kiểm toán.
-- Người dùng bỏ vai trò vận hành, nhận vai trò kiểm toán và kiểm tra lại công việc vừa làm.
-- Hai tài khoản của cùng một người được hệ thống coi là hai chủ thể độc lập.
-- Một tài khoản quản trị tự cấp quyền, thực hiện thao tác rồi xóa bằng chứng thay đổi quyền.
+- A refund processor self-certifying their own refund batch as compliant.
+- A person adjusting balances also having permission to edit or delete the events describing those balance adjustments.
+- An operator cherry-picking a subset of transactions that omits anomalous ones and submitting it for audit.
+- A user dropping the operator role, acquiring the auditor role, and auditing the work they just performed.
+- Two accounts owned by the same person being treated by the system as two independent principals.
+- An administrative account granting itself permissions, performing an action, and deleting the evidence of the permission change.
 
-Bài học sử dụng hệ thống xử lý điều chỉnh giao dịch làm ví dụ. Mục tiêu là thiết kế quyền theo đối tượng, bất biến phân tách nhiệm vụ, đường ghi bằng chứng và quy trình kết luận kiểm toán mà người vận hành không thể tự điều khiển.
+This lesson uses a transaction-adjustment processing system as its example. The objective is to design object-level authorization, separation-of-duties invariants, evidence-recording paths, and an audit certification workflow that the operator cannot manipulate on their own.
 
-## 2. Kiểm toán không đồng nghĩa với phê duyệt vận hành
+## 2. Auditing is not operational approval
 
-Cần phân biệt ba trách nhiệm:
+Three responsibilities must be distinguished:
 
-| Trách nhiệm | Câu hỏi chính | Ví dụ |
-| --- | --- | --- |
-| Vận hành | Ai được thực hiện hoặc đề xuất thay đổi nghiệp vụ? | Tạo yêu cầu điều chỉnh giao dịch |
-| Phê duyệt trước thực hiện | Ai cho phép một thao tác nhạy cảm được thực hiện? | Người duyệt độc lập chấp nhận khoản hoàn tiền lớn |
-| Kiểm toán hoặc rà soát độc lập | Bằng chứng cho thấy hoạt động có đúng chính sách không? | Kiểm tra một đợt điều chỉnh và ghi nhận phát hiện |
+| Responsibility | Core question | Example |
+|---|---|---|
+| Operations | Who is permitted to perform or propose a business change? | Creating a transaction adjustment request |
+| Pre-execution approval | Who authorizes a sensitive operation to proceed? | An independent approver accepting a large refund |
+| Audit or independent review | Does the evidence show the activity complied with policy? | Inspecting an adjustment batch and recording findings |
 
-Kiểm toán sau khi giao dịch đã xảy ra chủ yếu giúp phát hiện, giải trình và thúc đẩy khắc phục. Nó không tự ngăn một khoản chi sai ngay tại thời điểm chi. Với nghiệp vụ cần phòng ngừa trước, vẫn cần maker-checker, hạn mức, state machine và kiểm tra quyền trên đường thực hiện.
+Auditing after a transaction has occurred primarily supports detection, accountability, and driving remediation. It does not by itself prevent an improper payout at the moment of disbursement. For business processes requiring preventive control, maker–checker, limits, state machines, and authorization checks on the execution path remain necessary.
 
-Ngược lại, một người đã phê duyệt giao dịch có thể không phù hợp làm người kiểm toán độc lập giao dịch đó. Việc người duyệt không phải người tạo chỉ chứng minh một yêu cầu phân tách cụ thể, không chứng minh toàn bộ chuỗi kiểm soát đã độc lập.
+Conversely, a person who approved a transaction may not be suitable to serve as the independent auditor of that transaction. Knowing the approver was not the creator proves only one specific separation requirement; it does not prove the entire control chain is independent.
 
-Trong bài này, auditor được phép ghi phát hiện và kết luận kiểm tra. Auditor không mặc nhiên được sửa giao dịch để khắc phục phát hiện, phê duyệt khoản hoàn tiền hoặc thực thi tác vụ vận hành.
+In this lesson, an auditor is permitted to record findings and review conclusions. An auditor is not by default permitted to modify transactions to resolve findings, approve refunds, or execute operational tasks.
 
-## 3. Mô hình đe dọa và ranh giới tin cậy
+## 3. Threat model and trust boundaries
 
-Một thiết kế có ý nghĩa phải nêu rõ người vận hành có thể làm gì.
+A meaningful design must state explicitly what an operator can do.
 
-Giả sử operator:
+Assume the operator:
 
-- Có quyền vận hành trong một số tenant hoặc đơn vị.
-- Có thể gửi request ngoài giao diện, thay ID và phát lại request.
-- Có thể cố dùng tài khoản phụ hoặc quyền được ủy nhiệm.
-- Có thể biết cấu trúc log và quy trình kiểm tra.
-- Không được mặc nhiên có quyền quản trị mọi cơ sở dữ liệu, dịch vụ kiểm toán, khóa ký và bản sao bằng chứng độc lập.
+- Has operational permissions within certain tenants or organizational units.
+- Can send requests outside the UI, tamper with IDs, and replay requests.
+- May attempt to use secondary accounts or delegated permissions.
+- May know the log structure and review workflow.
+- Does not by default hold administrative privileges over all databases, the audit service, signing keys, and independent evidence replicas.
 
-Nếu cùng một chủ thể có toàn quyền trên ứng dụng, cơ sở dữ liệu, nơi thu thập log, khóa ký và hệ thống triển khai, việc tạo thêm hai vai trò trong ứng dụng không tạo ra độc lập thực sự.
+If the same principal holds full control over the application, database, log collector, signing keys, and deployment system, creating two roles inside the application does not produce real independence.
 
-Thiết kế cần xác định quyền quản trị nào nằm ngoài phạm vi operator, quyền nào cần phê duyệt độc lập và bằng chứng nào được chuyển sang một miền quản trị khác. Khi không thể ngăn một chủ thể đặc quyền thay đổi dữ liệu, cần mô tả đúng khả năng phát hiện và giới hạn còn lại.
+The design must identify which administrative privileges lie outside the operator's scope, which privileges require independent approval, and which evidence is shipped to a separate administrative domain. When a privileged principal cannot be prevented from altering data, accurately describe the remaining detection capabilities and limitations.
 
-### 3.1. Hai loại bảo đảm khác nhau
+### 3.1. Two distinct types of assurance
 
-| Bảo đảm | Ý nghĩa |
-| --- | --- |
-| Ngăn sửa trái phép | Operator không có đường được phép để sửa hoặc xóa bằng chứng đã ghi |
-| Phát hiện sửa đổi | Bản sao, chữ ký hoặc checkpoint độc lập giúp nhận ra một số thay đổi sau khi bằng chứng đã được chứng thực |
+| Assurance | Meaning |
+|---|---|
+| Tamper prevention | The operator has no authorized path to modify or delete recorded evidence |
+| Tamper detection | Independent replicas, signatures, or checkpoints reveal certain modifications after evidence has been attested |
 
-Phát hiện sửa đổi không chứng minh mọi hành vi đều đã được ghi nhận ngay từ đầu. Một chuỗi hash đúng cấu trúc vẫn có thể chứa dữ liệu giả nếu nguồn tạo bằng chứng đã bị kiểm soát trước khi ghi.
+Tamper detection does not prove all actions were recorded in the first place. A well-formed hash chain can still contain fabricated data if the evidence producer was compromised before writing.
 
-## 4. Xác định phạm vi phân tách
+## 4. Defining separation scope
 
-Không nên định nghĩa quy tắc chỉ bằng câu “không được có hai role”. Phải nói rõ hai trách nhiệm xung đột trong phạm vi nào.
+Do not define the rule merely as "must not hold both roles." State explicitly within which scope the two responsibilities conflict.
 
-Những phạm vi thường gặp:
+Common scopes include:
 
-- Cùng tenant hoặc cùng đơn vị kinh doanh.
-- Cùng đối tượng nghiệp vụ, chẳng hạn một tài khoản hoặc hồ sơ.
-- Cùng loại thao tác, như điều chỉnh số dư hoặc xử lý hoàn tiền.
-- Cùng một tập hoạt động hoặc một kỳ kiểm tra được xác định.
-- Cùng một phiên bản báo cáo và bằng chứng đã được niêm phong.
+- Same tenant or same business unit.
+- Same business object, such as an account or case.
+- Same operation type, such as balance adjustments or refund processing.
+- Same set of activities or defined review period.
+- Same version of a sealed report and evidence bundle.
 
-Một tổ chức có thể cho phép một người vận hành tại đơn vị A và kiểm toán đơn vị B nếu hai phạm vi thực sự tách biệt. Khi đó quyền đọc, quyền kết luận và tập bằng chứng phải đều giới hạn theo phạm vi, không chỉ lọc danh sách trên giao diện.
+An organization may allow someone to operate in unit A and audit unit B if the two scopes are genuinely isolated. In that case, read access, certification authority, and evidence sets must all be enforced by scope, not merely filtered in a UI list.
 
-Nếu một cuộc kiểm tra bao phủ cả A lẫn B, sự tham gia vận hành ở A có thể làm người đó không đủ độc lập cho toàn cuộc kiểm tra theo chính sách. Không giải quyết bằng cách âm thầm bỏ dữ liệu A khỏi báo cáo mà vẫn giữ tiêu đề như một cuộc kiểm tra đầy đủ.
+If an audit covers both A and B, operational participation in A may disqualify that person from being independent for the entire audit under policy. Do not resolve that by silently omitting A's data from the report while keeping a title claiming a full audit.
 
-Một mô hình phạm vi minh họa:
+An illustrative scope model:
 
 ```text
 ReviewScope = {
@@ -89,174 +89,174 @@ ReviewScope = {
 }
 ```
 
-Các thành phần phạm vi được server kiểm tra và lưu lại. Không để client gửi một điều kiện truy vấn tùy ý rồi coi kết quả là toàn bộ bằng chứng cần kiểm toán.
+Scope components are validated and persisted by the server. Never let a client pass an arbitrary query filter and treat the result as the complete audit evidence.
 
-## 5. Phân tách tĩnh và phân tách động
+## 5. Static and dynamic separation
 
-### 5.1. Phân tách tĩnh ở khâu cấp quyền
+### 5.1. Static separation at permission assignment
 
-Phân tách tĩnh cấm một chủ thể giữ đồng thời những quyền xung đột trong cùng phạm vi.
+Static separation prohibits one principal from simultaneously holding conflicting permissions within the same scope.
 
-Ví dụ:
+For example:
 
 ```text
-Không cấp đồng thời:
+Do not grant simultaneously:
   OPERATOR_ADJUSTMENT(scope=S)
   AUDITOR_CERTIFY_ADJUSTMENT(scope=S)
-cho cùng canonical_subject_id.
+to the same canonical_subject_id.
 ```
 
-Kiểm tra này phải áp dụng cả với role trực tiếp, role kế thừa từ nhóm và quyền được ủy nhiệm. Nếu chỉ kiểm tra tên role được gán trực tiếp, một người có thể nhận cùng quyền qua group khác.
+This check must apply across direct roles, group-inherited roles, and delegated permissions. Checking only directly assigned role names allows someone to obtain the same permission through another group.
 
-Hai thao tác cấp role đồng thời cũng phải được bảo vệ. Cả hai transaction cùng đọc “chưa có role xung đột” rồi cùng ghi có thể phá chính sách. Cần cơ chế khóa hoặc mô hình ràng buộc phù hợp theo chủ thể và phạm vi; một kiểm tra ở giao diện quản trị là chưa đủ.
+Two concurrent role-assignment operations must also be protected. Two transactions both reading "no conflicting role yet" and then both writing can break the policy. A locking mechanism or constraint model keyed by principal and scope is required; a check in the admin UI is insufficient.
 
-### 5.2. Phân tách động tại thời điểm kiểm tra
+### 5.2. Dynamic separation at inspection time
 
-Phân tách động đánh giá lịch sử tham gia của chủ thể đối với đối tượng hoặc tập hoạt động đang được kiểm tra.
+Dynamic separation evaluates the principal's participation history for the object or set of activities under review.
 
-Ví dụ:
+For example:
 
 ```text
-auditor_subject không được thuộc tập chủ thể đã thực hiện
-các thao tác nằm trong phạm vi kiểm tra mà chính sách coi là xung đột.
+auditor_subject must not belong to the set of principals who performed
+operations within the review scope that policy classifies as conflicting.
 ```
 
-Lịch sử đó không biến mất khi một role bị thu hồi. Một người đã thực hiện điều chỉnh vào buổi sáng không trở thành người kiểm toán độc lập điều chỉnh đó chỉ vì buổi chiều được đổi role.
+That history does not vanish when a role is revoked. Someone who performed an adjustment in the morning does not become an independent auditor of that adjustment simply by switching roles in the afternoon.
 
-Phân tách tĩnh giúp ngăn tổ hợp quyền nguy hiểm. Phân tách động bảo vệ theo dữ liệu và lịch sử cụ thể. Hai cách có thể được dùng cùng nhau.
+Static separation helps prevent dangerous permission combinations. Dynamic separation protects based on concrete data and history. Both approaches can be used together.
 
-### 5.3. Chính sách phải xác định những ai được coi là đã tham gia
+### 5.3. Policy must define who counts as having participated
 
-Tùy nghiệp vụ, tập xung đột có thể gồm người đề xuất, người thực hiện, người phê duyệt, người can thiệp thủ công hoặc người chịu trách nhiệm cho một hành động ủy nhiệm.
+Depending on the business domain, the conflict set may include the proposer, executor, approver, manual intervener, or the accountable principal behind a delegated action.
 
-Không tự coi mọi người đã xem hồ sơ là người vận hành. Cũng không chỉ lưu tài khoản worker cuối cùng rồi mất danh tính con người đã khởi tạo thao tác. Điều cần giữ là mức quy trách nhiệm phù hợp với chính sách.
+Do not automatically treat everyone who merely viewed a case as an operator. Nor store only the final worker account and lose the human identity who initiated the operation. What must be preserved is the level of accountability required by policy.
 
-## 6. Danh tính chuẩn hóa: hai tài khoản không nhất thiết là hai người
+## 6. Canonical identity: two accounts do not mean two people
 
-Một bản ghi hoạt động nên phân biệt:
+An activity record should distinguish:
 
-| Thành phần | Ví dụ ý nghĩa |
-| --- | --- |
-| `actor_account_id` | Tài khoản kỹ thuật trực tiếp gửi request |
-| `canonical_subject_id` | Chủ thể chuẩn hóa dùng để đánh giá độc lập |
-| `initiated_by_subject_id` | Người khởi tạo ý định nếu worker thực hiện thay |
-| `service_principal_id` | Dịch vụ hoặc bot thực hiện bước tự động |
-| Thông tin ủy nhiệm | Ai ủy nhiệm, phạm vi và bằng chứng ủy nhiệm |
-| Thông tin hỗ trợ hoặc giả lập danh tính | Ai thực sự đang thao tác thay người dùng |
+| Component | Example meaning |
+|---|---|
+| `actor_account_id` | Technical account directly sending the request |
+| `canonical_subject_id` | Canonical principal used to evaluate independence |
+| `initiated_by_subject_id` | Human who initiated the intent when a worker executes on their behalf |
+| `service_principal_id` | Service or bot executing an automated step |
+| Delegation metadata | Who delegated, scope, and delegation evidence |
+| Support or impersonation metadata | Who is actually acting on behalf of the user |
 
-Nếu cùng một người có tài khoản thường và tài khoản quản trị, so sánh `account_id` có thể không phát hiện tự kiểm toán. Cần so sánh chủ thể chuẩn hóa hoặc quan hệ danh tính đáng tin cậy phù hợp.
+If the same person has a regular account and an administrative account, comparing `account_id` may fail to detect self-auditing. Compare canonical subjects or reliable identity relationships as appropriate.
 
-Với automation, không nên gán mọi hoạt động cho cùng một bot rồi kết luận mất toàn bộ khả năng phân tách. Hãy giữ cả dịch vụ thực thi và người khởi tạo hoặc chủ thể chịu trách nhiệm theo thiết kế. Một job chạy hoàn toàn theo lịch có thể có mô hình quy trách nhiệm riêng, cần được chính sách xác định rõ.
+For automation, avoid attributing all activity to a single bot and concluding all separation is lost. Retain both the executing service and the initiator or accountable principal per design. A purely scheduled job can have its own accountability model, which must be clearly defined by policy.
 
-Không nhận `canonicalSubjectId` từ body làm căn cứ kiểm tra. Liên kết danh tính phải do nguồn quản lý danh tính được tin cậy cung cấp và thay đổi liên kết phải được kiểm toán.
+Do not accept `canonicalSubjectId` from the request body as the basis for checks. Identity links must come from a trusted identity-management source, and link changes must be audited.
 
-Nếu việc hợp nhất danh tính sau này cho thấy người kết luận từng là người vận hành, cần ghi nhận tác động và thực hiện đánh giá bổ sung theo chính sách. Không sửa lịch sử cũ để làm như xung đột chưa từng tồn tại.
+If a later identity merge reveals that the certifying auditor was once an operator, record the impact and perform a supplementary review per policy. Do not alter old history to make it look as if the conflict never existed.
 
-## 7. Ma trận quyền tối thiểu
+## 7. Least-privilege matrix
 
-Ma trận sau là một lựa chọn cho ví dụ, không phải bộ role bắt buộc cho mọi tổ chức.
+The matrix below is one option for the example, not a mandatory role set for every organization.
 
-| Hành động | Operator | Auditor | Quản trị quyền | Dịch vụ thu thập bằng chứng |
-| --- | --- | --- | --- | --- |
-| Đề xuất hoặc thực hiện nghiệp vụ trong thẩm quyền | Có | Không | Không mặc định | Không |
-| Đọc bằng chứng trong phạm vi | Theo nhu cầu hỗ trợ | Có | Không mặc định | Theo nhiệm vụ thu thập |
-| Sửa hoặc xóa sự kiện đã ghi | Không | Không | Không qua quyền quản trị ứng dụng | Không qua đường xử lý thông thường |
-| Ghi phát hiện kiểm toán | Không | Có | Không mặc định | Không |
-| Kết luận một phiên kiểm tra | Không | Có nếu đủ độc lập | Không mặc định | Không |
-| Thực hiện nghiệp vụ khắc phục | Có qua workflow phù hợp | Không mặc định | Không mặc định | Không |
-| Cấp hoặc thu hồi role | Không | Không | Có với kiểm soát phân tách | Không |
-| Ghi nhận sự kiện mới theo giao thức | Qua ứng dụng | Qua ứng dụng kiểm toán | Qua đường quản trị được ghi nhận | Có theo nhiệm vụ |
+| Action | Operator | Auditor | Privilege Admin | Evidence Collector Service |
+|---|---|---|---|---|
+| Propose or execute business operations within authority | Yes | No | Not by default | No |
+| Read evidence within scope | As needed for support | Yes | Not by default | Per collection duties |
+| Edit or delete recorded events | No | No | Not via app admin privileges | Not via ordinary processing paths |
+| Record audit findings | No | Yes | Not by default | No |
+| Certify a review session | No | Yes if sufficiently independent | Not by default | No |
+| Perform remediation operations | Yes via appropriate workflow | Not by default | Not by default | No |
+| Grant or revoke roles | No | No | Yes with separation controls | No |
+| Record new events per protocol | Via business app | Via audit app | Via logged admin path | Yes per duties |
 
-Auditor có thể ghi thêm nhận xét hoặc kết luận, nhưng không sửa bản ghi vận hành gốc. Sửa lỗi trong báo cáo kiểm toán nên tạo phiên bản hoặc phụ lục mới có liên kết, không ghi đè kết luận đã được chứng thực.
+An auditor can append comments or conclusions, but cannot modify original operational records. Correcting errors in an audit report should create a new version or linked addendum rather than overwriting an attested certification.
 
-Operator có thể cần xem lịch sử của hồ sơ để hỗ trợ khách hàng. Quyền đọc đó không đồng nghĩa được thay bằng chứng, bỏ phát hiện khỏi báo cáo hoặc tự đóng kết luận kiểm toán.
+An operator may need to view case history to support customers. That read permission does not mean altering evidence, dropping findings from reports, or self-closing audit certifications.
 
-## 8. Kiến trúc bằng chứng độc lập
+## 8. Independent evidence architecture
 
 ```mermaid
 flowchart LR
-    OP[Operator] --> API[API nghiệp vụ]
-    API --> TX[Transaction nghiệp vụ]
-    TX --> DATA[Dữ liệu nghiệp vụ]
-    TX --> JOURNAL[Nhật ký bắt buộc và outbox]
-    JOURNAL --> COLLECT[Collector độc lập]
-    COLLECT --> STORE[Kho bằng chứng được bảo vệ]
-    STORE --> REVIEW[Dịch vụ kiểm toán]
+    OP[Operator] --> API[Business API]
+    API --> TX[Business Transaction]
+    TX --> DATA[Business Data]
+    TX --> JOURNAL[Mandatory Journal & Outbox]
+    JOURNAL --> COLLECT[Independent Collector]
+    COLLECT --> STORE[Protected Evidence Store]
+    STORE --> REVIEW[Audit Service]
     AU[Auditor] --> REVIEW
-    REVIEW --> CERT[Phát hiện và kết luận có phiên bản]
+    REVIEW --> CERT[Versioned Findings & Certification]
 ```
 
-Mỗi mũi tên cần có kiểm tra nguồn và phạm vi. Sơ đồ không tự bảo đảm rằng operator không có một tài khoản cơ sở dữ liệu hoặc quyền triển khai để đi vòng.
+Every arrow requires source and scope verification. The diagram alone does not guarantee that the operator lacks a database account or deployment permission to go around it.
 
-### 8.1. Bằng chứng cục bộ và nghiệp vụ phải commit cùng nhau
+### 8.1. Local evidence and business data must commit together
 
-Với một thao tác thành công bắt buộc có audit, transaction cục bộ nên bao gồm:
+For a successful operation requiring an audit trail, the local transaction should include:
 
 ```text
 BEGIN
-  kiểm tra quyền và bất biến nghiệp vụ
-  cập nhật dữ liệu nghiệp vụ
-  ghi nhật ký hoạt động bắt buộc
-  ghi outbox chuyển bằng chứng sang collector
+  check authorization and business invariants
+  update business data
+  write mandatory activity journal
+  write outbox to forward evidence to collector
 COMMIT
 ```
 
-Nếu ghi nhật ký hoặc outbox bắt buộc thất bại, không trả thành công cho thao tác nghiệp vụ. Nếu commit thành công nhưng response bị mất, idempotency phải giúp retry không tạo thêm hiệu ứng nghiệp vụ hoặc bản ghi thành công tương đương ngoài ý muốn.
+If writing the mandatory journal or outbox fails, do not return success for the business operation. If commit succeeds but the response is lost, idempotency must ensure retries do not create duplicate business side effects or unintended equivalent success records.
 
-Đây là tính nguyên tử trong một cơ sở dữ liệu. Nó không có nghĩa bản sao độc lập đã nhận được bằng chứng tại đúng thời điểm commit.
+This provides atomicity within a single database. It does not mean the independent replica has already received the evidence at the exact moment of commit.
 
-### 8.2. Lỗi và lần thử bị từ chối có đường ghi khác
+### 8.2. Failures and rejected attempts take a different write path
 
-Nếu thao tác nghiệp vụ bị rollback, sự kiện ghi cùng transaction đó cũng có thể bị rollback. Muốn ghi các lần thử bị từ chối hoặc lỗi xác thực, cần đường ghi phù hợp riêng và phân biệt rõ với thao tác đã thành công.
+If a business operation rolls back, events written in that same transaction may also roll back. To record rejected attempts or authentication errors, use a dedicated write path and clearly distinguish them from succeeded operations.
 
-Không gửi một sự kiện “điều chỉnh thành công” ra hệ thống ngoài trước commit rồi để transaction nghiệp vụ thất bại. Collector khi đó có thể nhận một khẳng định thành công không đúng sự thật.
+Never emit an "adjustment succeeded" event to an external system before commit and then let the business transaction fail. The collector would then hold a false claim of success.
 
-### 8.3. Đường ghi phải được bảo vệ thực sự
+### 8.3. Write paths must be genuinely protected
 
-Một method Java kiểm tra role không ngăn được người có quyền SQL trực tiếp sửa dữ liệu. Quyền cơ sở dữ liệu, tài khoản hỗ trợ, procedure hoặc API quản trị phải được thiết kế để không tạo đường bỏ qua nhật ký bắt buộc.
+A Java method checking roles cannot stop someone with direct SQL privileges from modifying data. Database permissions, support accounts, stored procedures, or admin APIs must be designed so they do not create paths that bypass mandatory journaling.
 
-Tương tự, nếu operator có thể tự triển khai mã mới để bỏ audit, cần kiểm soát triển khai và bằng chứng triển khai độc lập. Phân tách ở tầng ứng dụng không thay thế phân tách ở hạ tầng.
+Likewise, if an operator can deploy new code themselves to strip out auditing, deployment controls and independent deployment evidence are required. Application-layer separation does not replace infrastructure-layer separation.
 
-## 9. Chỉ ghi thêm, chữ ký và giới hạn chống sửa đổi
+## 9. Append-only storage, signatures, and tamper-resistance limits
 
-### 9.1. Không sửa được bằng API chưa có nghĩa không sửa được dữ liệu
+### 9.1. Uneditable via API does not mean uneditable at the data layer
 
-Một bảng chỉ có endpoint `POST` vẫn có thể bị thay đổi bằng tài khoản cơ sở dữ liệu có quyền `UPDATE`, `DELETE` hoặc thay đổi schema. Một bucket lưu trữ cũng không độc lập nếu operator có thể xóa đối tượng, thay retention hoặc đổi khóa ký.
+A table exposed only via a `POST` endpoint can still be altered by a database account with `UPDATE`, `DELETE`, or schema-change rights. A storage bucket is also not independent if an operator can delete objects, shorten retention, or rotate signing keys.
 
-Các lớp bảo vệ có thể gồm:
+Protective layers may include:
 
-- Tài khoản ứng dụng chỉ có quyền cần thiết; đường ghi bằng chứng không cho cập nhật tùy ý.
-- Kho bằng chứng và chính sách lưu giữ thuộc miền quản trị tách biệt.
-- Quản lý khóa ký tách khỏi người có quyền vận hành nghiệp vụ.
-- Bản sao hoặc checkpoint được chứng thực bởi hệ thống độc lập.
-- Audit thay đổi quyền, schema, cấu hình collector và cấu hình lưu giữ.
+- Application accounts holding only necessary privileges; evidence write paths forbid arbitrary updates.
+- Evidence stores and retention policies belonging to a separate administrative domain.
+- Signing key management separated from people with business operational privileges.
+- Replicas or checkpoints attested by an independent system.
+- Auditing changes to permissions, schemas, collector configuration, and retention settings.
 
-Các lớp này cần được triển khai theo khả năng của hệ thống cụ thể. Không coi tên một công nghệ hoặc nhãn “immutable” là bằng chứng mọi quản trị viên đều mất khả năng can thiệp.
+These layers must be implemented according to the capabilities of the specific system. Do not treat a technology name or an "immutable" label as proof that all administrators are unable to intervene.
 
-### 9.2. Hash chain phát hiện được gì?
+### 9.2. What can a hash chain detect?
 
-Một chuỗi có thể ghi:
+A chain may record:
 
 ```text
 H[i] = Hash(stream_id || position || H[i-1] || canonical_event[i])
 ```
 
-Nếu checkpoint đã được lưu ở nơi độc lập, thay nội dung một sự kiện trong prefix đã chứng thực có thể bị phát hiện khi đối chiếu lại.
+If checkpoints are stored in an independent location, altering an event within an attested prefix can be detected upon verification.
 
-Tuy nhiên:
+However:
 
-- Nếu kẻ tấn công kiểm soát cả chuỗi lẫn checkpoint, họ có thể thay cả hai.
-- Nếu một hành vi chưa bao giờ được ghi vào chuỗi, hash chain tự nó không chứng minh hành vi đó đã bị bỏ sót.
-- Nếu cắt đuôi chưa được checkpoint độc lập, khả năng phát hiện phụ thuộc chứng cứ khác.
-- Nếu nguồn ghi nói sai về actor hoặc nội dung, chuỗi bảo vệ tính toàn vẹn của lời ghi đó, không biến lời ghi thành sự thật.
+- If an attacker controls both the chain and the checkpoints, they can rewrite both.
+- If an action was never written to the chain at all, the hash chain itself does not prove the action was omitted.
+- If the tail has not yet been independently checkpointed, detection depends on other evidence.
+- If the source lies about the actor or content, the chain protects the integrity of that record, not its truthfulness.
 
-Vì vậy cần bảo vệ cả nguồn tạo sự kiện, quyền quản trị, độ đầy đủ và quá trình chứng thực.
+Therefore, protect the event source, administrative permissions, completeness, and the attestation process together.
 
-## 10. Độ đầy đủ của bằng chứng và phạm vi kiểm tra
+## 10. Evidence completeness and review scope
 
-Operator không nhất thiết phải sửa log để che giấu hành vi. Chỉ cần kiểm soát bộ lọc báo cáo hoặc bỏ một nguồn dữ liệu khỏi cuộc kiểm tra cũng có thể tạo kết luận sai.
+An operator does not necessarily need to alter logs to hide actions. Controlling report filters or omitting a data source from an audit can just as easily produce a false conclusion.
 
-Một cuộc kiểm tra nên dùng một manifest được bảo vệ, mô tả chính xác tập bằng chứng:
+An audit should use a protected manifest that describes the exact evidence set:
 
 ```text
 EvidenceManifest = {
@@ -273,84 +273,84 @@ EvidenceManifest = {
 }
 ```
 
-Manifest không phải danh sách event ID do operator tự chọn rồi gửi cho auditor. Nó phải được tạo theo phạm vi được ủy quyền và bằng chứng từ những nguồn mà chính sách yêu cầu.
+The manifest is not a list of event IDs cherry-picked by the operator and handed to the auditor. It must be generated for the authorized scope using evidence from all sources required by policy.
 
-### 10.1. Không dùng khoảng thời gian nhận log như bằng chứng đầy đủ
+### 10.1. Do not use log ingestion time intervals as proof of completeness
 
-Một sự kiện xảy ra lúc 10:00 nhưng đến collector lúc 10:05 có thể bị bỏ qua nếu báo cáo đóng lúc 10:01 chỉ dựa trên thời gian nhận.
+An event occurring at 10:00 that reaches the collector at 10:05 may be omitted if a report closes at 10:01 based solely on ingestion time.
 
-Tập đã nhận đến một thời điểm không tự chứng minh đã nhận mọi hoạt động thuộc kỳ đó. Cần thông tin về phạm vi nguồn, mốc dữ liệu nguồn và các khoảng chưa đủ bằng chứng.
+The set received up to a timestamp does not prove all activity for that period has been received. You need source-scope metadata, source watermarks, and visibility into gaps lacking sufficient evidence.
 
-### 10.2. ID tăng dần không tự là bộ đếm không có khoảng trống
+### 10.2. Monotonic IDs are not automatically gap-free counters
 
-Một sequence thông thường của cơ sở dữ liệu có thể có khoảng trống do rollback hoặc cơ chế cấp số; thứ tự cấp số cũng không nhất thiết là thứ tự commit. Vì vậy không được mặc định mọi ID thiếu đều là log bị xóa, hoặc thấy ID lớn nhất là đã có mọi sự kiện trước đó.
+A standard database sequence can have gaps due to rollbacks or allocation mechanisms; allocation order is also not necessarily commit order. Therefore, never assume every missing ID is a deleted log, nor assume seeing the highest ID means all preceding events are present.
 
-Một thiết kế có thể dùng vị trí stream được quản lý riêng: cập nhật bộ đếm của stream trong cùng transaction với nghiệp vụ và nhật ký, với khóa tuần tự hóa thích hợp. Nếu transaction rollback, cả bộ đếm và sự kiện cùng rollback. Collector xác nhận các vị trí theo đúng giao thức đó.
+One design uses a dedicated managed stream position: updating a stream counter inside the same transaction as the business update and journal, with appropriate serialization locking. If the transaction rolls back, both counter and event roll back together. The collector verifies positions according to that exact protocol.
 
-Cách này có chi phí khóa và thông lượng; có thể cần chia stream theo phạm vi. Tính đầy đủ chỉ được khẳng định trong những giả định mà giao thức thực sự bảo đảm, đặc biệt khi tồn tại đường ghi ngoài ứng dụng.
+This approach carries locking and throughput costs; streams may need partitioning by scope. Completeness can only be claimed under the assumptions the protocol actually guarantees, especially if write paths exist outside the application.
 
-### 10.3. Niêm phong tập đã kiểm tra
+### 10.3. Sealing the inspected set
 
-Kết luận cần gắn với manifest bất biến, chính sách và ảnh chụp phát hiện tương ứng. Nếu có sự kiện đến muộn hoặc phát hiện mới, tạo đánh giá bổ sung hoặc phiên bản tiếp theo, không sửa manifest cũ mà giữ nguyên chữ ký kết luận.
+The certification must bind to an immutable manifest, policy, and the corresponding findings snapshot. If late events arrive or new findings emerge, create a supplementary review or next version rather than modifying the old manifest while keeping the certification signature.
 
-Một chứng nhận cho một tập bằng chứng cụ thể không tự chứng minh không có hoạt động ngoài tập đó. Nếu phạm vi còn thiếu dữ liệu, kết luận phải nêu giới hạn hoặc bị chặn theo chính sách, thay vì gắn nhãn đầy đủ.
+A certification for a specific evidence bundle does not prove no activity occurred outside that bundle. If the scope is missing data, the conclusion must state those limitations or be blocked per policy, rather than being labeled complete.
 
-## 11. Workflow kiểm toán và khắc phục
+## 11. Audit and remediation workflow
 
-Một vòng đời minh họa:
+An illustrative lifecycle:
 
 ```mermaid
 stateDiagram-v2
     [*] --> DRAFT
-    DRAFT --> EVIDENCE_READY: Niêm phong bằng chứng và phạm vi
-    EVIDENCE_READY --> IN_REVIEW: Phân công người đủ độc lập
-    IN_REVIEW --> CERTIFIED: Ghi kết luận trên tập đã khóa
+    DRAFT --> EVIDENCE_READY: Seal evidence and scope
+    EVIDENCE_READY --> IN_REVIEW: Assign sufficiently independent reviewer
+    IN_REVIEW --> CERTIFIED: Record conclusion on locked set
     CERTIFIED --> [*]
 ```
 
-Nếu cần thay phạm vi hoặc bổ sung bằng chứng trước khi kết luận, phải làm mất hiệu lực phiên bản phân công hoặc snapshot cũ theo mô hình, rồi kiểm tra lại tính độc lập. Không thay tập đang được kiểm tra trong nền mà để auditor ký trên một digest khác với nội dung đã xem.
+If scope changes or extra evidence is added before certification, invalidate the prior assignment or snapshot version per the model, and re-verify independence. Never swap the set under review in the background so the auditor signs over a different digest than what they inspected.
 
-Sau kết luận, phát hiện có thể mở workflow khắc phục riêng:
-
-```text
-Phát hiện → Kế hoạch khắc phục → Thao tác vận hành được phép
-         → Bằng chứng kết quả → Kiểm tra xác nhận khắc phục
-```
-
-Auditor có thể xác nhận đã kiểm tra bằng chứng khắc phục, nhưng không tự sửa giao dịch để làm mất phát hiện. Operator thực hiện khắc phục qua workflow nghiệp vụ phù hợp, có phê duyệt nếu cần.
-
-Kết luận “đã hoàn tất kiểm tra, có phát hiện” khác với “mọi phát hiện đã được khắc phục”. Không đóng đồng loạt các phát hiện chỉ vì báo cáo đã được ký.
-
-## 12. Ví dụ Java: chặn operator tự chứng nhận kiểm toán
-
-### 12.1. Giả định
-
-Ví dụ nằm trong dịch vụ kiểm toán, không phải service cập nhật giao dịch. Service này không có repository hoặc credential để điều chỉnh dữ liệu nghiệp vụ.
-
-Các giả định quan trọng:
-
-- Manifest đã được niêm phong bởi đường tạo bằng chứng được bảo vệ.
-- Tập chủ thể tham gia được suy ra từ dữ liệu danh tính và lịch sử đáng tin cậy, không do client khai báo.
-- Quyền hiện tại và xung đột role được kiểm tra theo nguồn có độ nhất quán phù hợp.
-- Review, certification, audit và outbox của ví dụ dùng cùng transaction manager.
-- Thay đổi phát hiện, phạm vi và kết luận tuân theo cùng giao thức khóa review.
-- Mỗi phiên bản review chỉ có một certification cuối; sửa đổi tạo phiên bản hoặc phụ lục riêng.
-
-### 12.2. Các điều kiện bảo vệ
+After certification, findings can open a separate remediation workflow:
 
 ```text
-được_chứng_nhận =
-    có_quyền_certify_trên_phạm_vi
-    AND không_có_xung_đột_role_theo_chính_sách
-    AND không_tham_gia_vận_hành_trong_phạm_vi_xung_đột
-    AND manifest_đúng_và_được_bảo_vệ
-    AND kết_luận_khớp_với_snapshot_phát_hiện
-    AND review_đúng_phiên_bản_và_trạng_thái
+Finding → Remediation plan → Authorized operational action
+       → Outcome evidence → Remediation verification check
 ```
 
-### 12.3. Service minh họa
+The auditor can confirm they reviewed the remediation evidence, but must not modify transactions themselves to make findings disappear. The operator performs remediation through the appropriate business workflow, with approval if required.
 
-Các kiểu dữ liệu và repository cần được triển khai cho hệ thống cụ thể. Constructor injection được lược bỏ để tập trung vào trình tự xử lý.
+Concluding "audit complete, findings identified" differs from "all findings remediated." Never mass-close findings simply because the report was signed.
+
+## 12. Java example: blocking operator self-certification
+
+### 12.1. Assumptions
+
+This example resides in the audit service, not the transaction-update service. This service has no repositories or credentials to adjust business data.
+
+Key assumptions:
+
+- The manifest has been sealed by a protected evidence-generation path.
+- The set of participating principals is derived from trusted identity and history data, not declared by the client.
+- Current permissions and role conflicts are checked against a source with appropriate consistency.
+- Review, certification, audit, and outbox in the example share the same transaction manager.
+- Changes to findings, scope, and conclusions follow the same review-locking protocol.
+- Each review version has only one final certification; amendments create a new version or separate addendum.
+
+### 12.2. Guard conditions
+
+```text
+can_certify =
+    has_certify_permission_on_scope
+    AND no_role_conflict_per_policy
+    AND no_operational_participation_in_conflict_scope
+    AND manifest_valid_and_protected
+    AND conclusion_matches_findings_snapshot
+    AND review_at_expected_version_and_state
+```
+
+### 12.3. Illustrative service
+
+Types and repositories must be implemented for the specific system. Constructor injection is omitted to focus on processing order.
 
 ```java
 @Service
@@ -378,7 +378,7 @@ public class AuditCertificationService {
                 actor.tenantId(), command.reviewId())
             .orElseThrow(AuditReviewNotFoundException::new);
 
-        // Quyền trên đối tượng, không chỉ role AUDITOR chung.
+        // Object-level authorization, not just generic AUDITOR role.
         authorization.requireCertificationPermission(actor, review.scope());
 
         CommandScope scope = new CommandScope(
@@ -450,184 +450,184 @@ public class AuditCertificationService {
 }
 ```
 
-Các trường `final` cần được khởi tạo qua constructor trong mã thực tế. Với Spring transaction qua proxy thông thường, lời gọi phải đi qua bean được quản lý để annotation có hiệu lực.
+In real code, `final` fields must be initialized via a constructor. With standard proxy-based Spring transactions, calls must pass through the managed bean for `@Transactional` to take effect.
 
-Một ràng buộc duy nhất trên review hoặc review revision trong bảng certification giúp ngăn hai key khác nhau tạo hai kết luận cuối cạnh tranh. Phạm vi idempotency phải được xác định và có ràng buộc unique tương ứng; mọi command của cùng review trong thiết kế này khóa review trước khi đọc hoặc ghi idempotency.
+A unique constraint on `review` or `review_revision` in the certification table prevents two different keys from creating two competing final conclusions. The idempotency scope must be defined with a corresponding unique constraint; in this design, every command for the same review locks the review before reading or writing idempotency.
 
-Các lần retry cùng key trả certification cũ sau kiểm tra quyền hiện tại. Chúng không tạo một lần chứng nhận mới hoặc thay nội dung đã ký. Nếu kết luận hoặc findings snapshot khác, cùng key phải bị từ chối.
+Retries with the same key return the existing certification after checking current permissions. They do not create a new certification or alter signed content. If the conclusion or findings snapshot differs, the same key must be rejected.
 
-### 12.4. Những điều annotation transaction không tự giải quyết
+### 12.4. What `@Transactional` alone does not solve
 
-Annotation không làm nguồn IAM bên ngoài, kho manifest bên ngoài và cơ sở dữ liệu review trở thành một transaction chung.
+The annotation does not merge an external IAM source, an external manifest store, and the review database into one shared transaction.
 
-Nếu quyền được kiểm tra từ dữ liệu cục bộ, các đường cấp và thu hồi quyền cần cơ chế nhất quán phù hợp với điểm chứng nhận. Nếu dùng token hoặc bản sao quyền có độ trễ, phải xác định rõ giới hạn thu hồi quyền; không khẳng định thay đổi ở IAM có hiệu lực tức thời tại mọi service.
+If permissions are checked against local data, permission grant and revocation paths need consistency aligned with the certification point. If tokens or lagged permission replicas are used, clearly state the revocation-lag bounds; do not claim IAM changes take effect instantaneously across every service.
 
-Tương tự, manifest phải là phiên bản bất biến đã được xác thực, không phải một URL mà operator có thể thay nội dung sau khi kiểm tra. Có thể kiểm tra chữ ký hoặc digest cục bộ trong transaction; không cần giữ khóa cơ sở dữ liệu trong lúc gọi một hệ thống mạng không có giới hạn thời gian phù hợp.
+Similarly, the manifest must be an immutable, verified version, not a URL whose contents an operator could swap after verification. Signatures or digests can be verified locally within the transaction; avoid holding database locks while calling an external network system without bounded timeouts.
 
-## 13. Các đường vượt phân tách thường gặp
+## 13. Common separation bypass paths
 
-### 13.1. Bỏ role vận hành rồi nhận role kiểm toán
+### 13.1. Dropping the operator role and acquiring the auditor role
 
-Chỉ kiểm tra role hiện tại sẽ bỏ qua lịch sử. Quyết định đủ độc lập phải xét những hoạt động đã thực hiện trong phạm vi review, theo chủ thể chuẩn hóa và chính sách liên quan.
+Checking only current roles misses history. Determining independence must examine activities already performed within the review scope, using canonical principals and the relevant policy.
 
-### 13.2. Dùng tài khoản thứ hai hoặc tài khoản được ủy nhiệm
+### 13.2. Using a second account or a delegated account
 
-So sánh account ID khác nhau là chưa đủ. Kiểm tra danh tính quy trách nhiệm và nguồn ủy nhiệm; một request chạy qua worker không tự làm biến mất người khởi tạo.
+Checking that account IDs differ is insufficient. Check the accountable identity and delegation source; a request running through a worker does not make the initiator disappear.
 
-### 13.3. Chọn bộ lọc để bỏ hoạt động của chính mình
+### 13.3. Choosing filters to omit one's own activity
 
-Nếu auditor được tự thu hẹp phạm vi, hệ thống phải lưu phạm vi thực và diễn đạt kết luận đúng phạm vi đó. Không cho một bộ lọc ẩn hoặc tham số truy vấn biến báo cáo toàn đơn vị thành báo cáo chỉ gồm các dòng thuận lợi.
+If an auditor is allowed to narrow scope, the system must persist the actual scope and phrase the conclusion strictly for that scope. Never let a hidden filter or query parameter turn a unit-wide report into a report containing only favorable rows.
 
-### 13.4. Chỉnh dữ liệu gốc thay vì chỉnh log
+### 13.4. Altering source data instead of logs
 
-Ngay cả khi log không sửa được, operator có thể sửa trạng thái nghiệp vụ rồi yêu cầu auditor chỉ xem trạng thái hiện tại. Review cần nhìn lịch sử và bằng chứng của thao tác, không chỉ snapshot cuối cùng do người vận hành trình bày.
+Even when logs are uneditable, an operator could alter business state and ask the auditor to look only at current state. Reviews must inspect action history and evidence, not merely a final snapshot presented by the operator.
 
-### 13.5. Dùng quyền quản trị để cấp quyền tạm thời
+### 13.5. Using admin privileges for temporary role grants
 
-Tự cấp quyền, thực hiện thao tác và thu hồi quyền vẫn để lại một xung đột trách nhiệm. Bằng chứng cần gồm cả thay đổi role, cấp ủy nhiệm, triển khai và thao tác đặc quyền có liên quan.
+Self-granting a role, performing an action, and revoking the role still leaves a duty conflict. Evidence must include role changes, delegation grants, deployments, and related privileged operations.
 
-### 13.6. Lợi dụng log thiếu actor con người
+### 13.6. Exploiting logs that lack human actors
 
-Nếu mọi sự kiện chỉ ghi `system`, auditor có thể không biết người yêu cầu thao tác là ai. Cần giữ chuỗi quy trách nhiệm phù hợp từ người khởi tạo đến dịch vụ thực hiện. Không cho client tùy ý sửa chuỗi đó để chuyển trách nhiệm sang người khác.
+If every event records only `system`, the auditor cannot tell who requested the operation. Preserve an appropriate accountability chain from the initiator to the executing service. Never allow clients to arbitrarily alter that chain to shift blame onto someone else.
 
-## 14. Tài khoản khẩn cấp và xử lý ngoại lệ
+## 14. Emergency accounts and exception handling
 
-Quyền khẩn cấp có thể cần thiết để phục hồi hệ thống, nhưng không nên biến thành đường vận hành thường xuyên bỏ qua phân tách.
+Emergency privileges may be needed for system recovery, but must not become a routine operational path bypassing separation.
 
-Một quy trình có thể yêu cầu:
+A process may require:
 
-- Phạm vi và thời hạn quyền khẩn cấp cụ thể.
-- Lý do, người kích hoạt và bằng chứng phê duyệt theo chính sách.
-- Ghi nhận việc dùng quyền sang nơi độc lập mà người kích hoạt không quản lý.
-- Rà soát sau sự cố bởi người không tham gia các thao tác cần kiểm tra.
-- Thu hồi quyền và theo dõi các nghĩa vụ khắc phục còn lại.
+- Specific scope and expiration for emergency privileges.
+- Justification, activator, and approval evidence per policy.
+- Recording privilege usage to an independent location not managed by the activator.
+- Post-incident review by someone who did not participate in the actions under review.
+- Revoking privileges and tracking remaining remediation obligations.
 
-Nếu người dùng khẩn cấp đã thực hiện thao tác, họ không được tự chứng nhận độc lập rằng thao tác đó hoàn toàn phù hợp. Họ có thể cung cấp giải trình và bằng chứng; kết luận độc lập là trách nhiệm khác.
+If an emergency user performed actions, they must not self-certify independently that those actions were fully compliant. They may supply explanations and evidence; independent certification is a separate responsibility.
 
-Khi không đủ người độc lập trong một nhóm nhỏ, cần một ngoại lệ được quản trị rõ ràng và một cơ chế rà soát phù hợp từ phạm vi khác. Không tạo tài khoản thứ hai cho cùng một người để làm như đã có hai chủ thể độc lập.
+When a small team lacks enough independent people, use an explicitly governed exception and an appropriate review mechanism from another scope. Never create a second account for the same person to pretend two independent principals exist.
 
-## 15. Quan sát và phục hồi khi hệ thống audit gặp lỗi
+## 15. Observability and recovery when auditing fails
 
-### 15.1. Collector mất kết nối
+### 15.1. Collector disconnected
 
-Nếu nhật ký và outbox đã commit cùng nghiệp vụ, ứng dụng có thể còn bằng chứng cục bộ nhưng bản sao độc lập chưa nhận được. Hệ thống cần theo dõi độ trễ và lượng dữ liệu chưa được xác nhận.
+If the journal and outbox committed with the business operation, the application may retain local evidence while the independent replica has not yet received it. The system must monitor lag and unconfirmed backlog volume.
 
-Chính sách có thể cho tiếp tục trong giới hạn nhất định hoặc chặn một số thao tác nhạy cảm khi không còn đạt yêu cầu lưu bằng chứng. Dù chọn cách nào, không tuyên bố dữ liệu đã được collector bảo vệ khi mới chỉ nằm trong outbox.
+Policy may allow continuing within defined bounds or block certain sensitive operations when evidence durability requirements are no longer met. Either way, never claim data is independently protected while it still sits only in the outbox.
 
-Một kiểm tra sức khỏe có thể bị cũ; nó không tạo ra commit nguyên tử với collector. Nếu yêu cầu bắt buộc xác nhận từ bên độc lập trước một hành động, cần giao thức cấp quyền hoặc xác nhận riêng phù hợp với yêu cầu đó.
+A health check can become stale; it does not create an atomic commit with the collector. If mandatory confirmation from an independent party is required before an action, a dedicated authorization or confirmation protocol is needed for that requirement.
 
-### 15.2. Dữ liệu kiểm toán không đầy đủ
+### 15.2. Incomplete audit data
 
-Không để người vận hành tự xóa trạng thái thiếu dữ liệu hoặc đổi kết quả thành sạch. Review cần bị chặn hoặc ghi giới hạn rõ ràng theo chính sách, với nghĩa vụ bổ sung bằng chứng được theo dõi.
+Do not allow operators to clear missing-data statuses themselves or mark outcomes as clean. Reviews must be blocked or record explicit limitations per policy, with tracked obligations to backfill evidence.
 
-### 15.3. Phát hiện dữ liệu đã bị sửa
+### 15.3. Detecting tampered data
 
-Khi digest, chữ ký hoặc checkpoint không khớp, giữ lại bằng chứng đối chiếu và mở quy trình điều tra. Không tự tính lại toàn bộ hash rồi ghi đè checkpoint để làm hệ thống trở lại màu xanh.
+When a digest, signature, or checkpoint mismatches, preserve the comparison evidence and open an investigation workflow. Never recompute all hashes and overwrite checkpoints just to turn dashboards green again.
 
-### 15.4. Các tín hiệu nên theo dõi
+### 15.4. Signals worth monitoring
 
-| Tín hiệu | Câu hỏi cần điều tra |
-| --- | --- |
-| Operator gọi endpoint chứng nhận | Có nhầm quyền hay đang thử vượt phân tách? |
-| Role xung đột xuất hiện qua group hoặc ủy nhiệm | Bộ tính quyền hiệu lực có bỏ sót đường cấp quyền không? |
-| Nhiều lần kết luận bị từ chối vì trùng chủ thể vận hành | Có vấn đề phân công hoặc liên kết danh tính không? |
-| Outbox audit tồn đọng hoặc collector thiếu nguồn | Có khoảng bằng chứng chưa được bảo vệ độc lập không? |
-| Truy cập sửa, xóa hoặc đổi chính sách lưu bằng chứng | Có quyền quản trị nào đang vượt mô hình tin cậy không? |
-| Manifest hoặc findings snapshot thay đổi sau khi kết luận | Có đường ghi phá tính bất biến hoặc lỗi quản lý phiên bản không? |
-| Tăng sử dụng quyền khẩn cấp | Ngoại lệ có đang trở thành quy trình thường xuyên không? |
+| Signal | Question to investigate |
+|---|---|
+| Operator calls certification endpoint | Is this a misconfiguration or an attempt to bypass separation? |
+| Conflicting role appears via group or delegation | Did the effective-permission evaluator miss a grant path? |
+| Repeated certification rejections due to operator overlap | Is there an assignment or identity-linking issue? |
+| Growing audit outbox backlog or missing source at collector | Is there an evidence gap not yet independently protected? |
+| Access to edit, delete, or alter evidence retention policies | Is an administrative privilege exceeding the trust model? |
+| Manifest or findings snapshot changes after certification | Is there an immutability bypass or versioning bug? |
+| Spike in emergency privilege usage | Are exceptions becoming routine operations? |
 
-Log và báo cáo cũng có dữ liệu nhạy cảm. Auditor cần đủ thông tin thực hiện nhiệm vụ, nhưng quyền audit không nên tự mở toàn bộ bí mật ứng dụng, token hoặc dữ liệu cá nhân không liên quan.
+Logs and reports also contain sensitive data. Auditors need enough information to perform their duties, but audit privileges should not automatically expose all application secrets, tokens, or unrelated personal data.
 
-## 16. Kiểm thử các bất biến phân tách
+## 16. Testing separation invariants
 
-### 16.1. Kiểm thử quyền và danh tính
+### 16.1. Permission and identity tests
 
-| Tình huống | Kết quả cần chứng minh |
-| --- | --- |
-| Operator gọi API chứng nhận trực tiếp | Không tạo certification hoặc thay đổi review |
-| Auditor gọi API điều chỉnh giao dịch | Bị từ chối nếu không có một quyền nghiệp vụ riêng hợp lệ; không mặc định được phép nhờ role audit |
-| Auditor tenant A dùng review ID tenant B | Không đọc hoặc kết luận ngoài phạm vi |
-| Auditor chỉ có quyền đơn vị A, review bao phủ A và B | Không được ký toàn phạm vi nếu thiếu quyền |
-| Hai tài khoản cùng canonical subject | Không được coi là hai người độc lập |
-| Worker thực hiện thay operator | Lịch sử vẫn giữ người khởi tạo hoặc chủ thể quy trách nhiệm |
-| Bỏ role operator rồi nhận role auditor | Lịch sử tham gia vẫn làm phát sinh xung đột động |
-| Role xung đột đến từ group hoặc ủy nhiệm | Vẫn bị phát hiện theo quyền hiệu lực |
-| Client giả actor hoặc canonical subject trong body | Không thay danh tính dùng để cấp quyền và đánh giá độc lập |
+| Scenario | Outcome to prove |
+|---|---|
+| Operator calls certification API directly | No certification created and review unchanged |
+| Auditor calls transaction-adjustment API | Rejected unless holding a separate valid business permission; never allowed by default via audit role |
+| Tenant A auditor uses tenant B review ID | Cannot read or certify outside scope |
+| Auditor authorized only for unit A, review covers A and B | Cannot sign full scope without sufficient permission |
+| Two accounts share the same canonical subject | Not treated as two independent people |
+| Worker executes on behalf of operator | History retains initiator or accountable principal |
+| Drops operator role then receives auditor role | Participation history still triggers dynamic conflict |
+| Conflicting role originates from group or delegation | Still detected via effective permissions |
+| Client spoofs actor or canonical subject in body | Does not alter identity used for authorization and independence evaluation |
 
-### 16.2. Kiểm thử bằng chứng và kết luận
+### 16.2. Evidence and certification tests
 
-| Tình huống | Kết quả cần chứng minh |
-| --- | --- |
-| Operator thử sửa hoặc xóa sự kiện | Bị chặn ở các đường quyền đã xác định, không chỉ ở UI |
-| Operator gửi manifest bỏ các giao dịch của mình | Không được dùng làm bằng chứng đầy đủ theo phạm vi được yêu cầu |
-| Manifest đúng định dạng nhưng sai chữ ký hoặc digest | Không được chứng nhận |
-| Một nguồn bắt buộc chưa đồng bộ đủ | Không có kết luận đầy đủ trái chính sách |
-| Findings snapshot đổi sau khi auditor xem | Không ký nhầm một snapshot khác với phiên bản được xác nhận |
-| Kết luận có phát hiện được ghi | Không tự đóng workflow khắc phục hoặc sửa giao dịch |
-| Sự kiện đến muộn sau khi đã chứng nhận | Tạo đánh giá bổ sung phù hợp, không sửa âm thầm manifest cũ |
-| Hai key chứng nhận khác nhau gửi đồng thời | Chỉ có một kết luận cuối cho cùng review revision |
-| Retry cùng key và nội dung | Trả certification cũ, không thêm kết luận mới |
-| Cùng key nhưng kết luận khác | Xung đột idempotency |
+| Scenario | Outcome to prove |
+|---|---|
+| Operator tries to edit or delete events | Blocked across defined permission paths, not only in the UI |
+| Operator submits manifest omitting own transactions | Not accepted as complete evidence for the required scope |
+| Well-formed manifest with invalid signature or digest | Cannot be certified |
+| A mandatory source has not synced sufficiently | No complete conclusion issued against policy |
+| Findings snapshot changes after auditor reviewed | Never signs a snapshot different from the verified version |
+| Certification with findings recorded | Does not auto-close remediation workflows or modify transactions |
+| Late events arrive after certification | Creates appropriate supplementary review; never silently edits old manifest |
+| Two different certification keys sent concurrently | Only one final conclusion for the same review revision |
+| Retry with same key and payload | Returns old certification; adds no new conclusion |
+| Same key with different conclusion | Idempotency conflict |
 
-### 16.3. Kiểm thử transaction và concurrency
+### 16.3. Transaction and concurrency tests
 
-Các kiểm thử có ý nghĩa cần kiểm soát lịch thực thi bằng transaction độc lập và barrier hoặc latch. Không dùng `sleep` làm bằng chứng rằng cuộc đua đã được tái hiện.
+Meaningful tests must control execution schedules using independent transactions and barriers or latches. Do not use `sleep` as proof that a race condition was reproduced.
 
-Một số lịch cần kiểm tra:
+Schedules to verify:
 
 ```text
-A. Hai quản trị viên đồng thời cấp hai role xung đột
-   cho cùng chủ thể và phạm vi.
-   Kết quả: không commit được tổ hợp quyền trái chính sách.
+A. Two administrators concurrently grant two conflicting roles
+   to the same principal and scope.
+   Outcome: policy-violating permission combination cannot commit.
 
-B. Một transaction đổi findings snapshot trong khi transaction khác
-   chứng nhận review.
-   Kết quả: certification gắn đúng snapshot đã được bảo vệ,
-   hoặc thao tác cạnh tranh bị từ chối theo version.
+B. One transaction modifies findings snapshot while another
+   certifies the review.
+   Outcome: certification binds to the exact protected snapshot,
+   or the competing operation is rejected by version.
 
-C. Hai request chứng nhận cùng review bằng key khác nhau.
-   Kết quả: không có hai kết luận cuối cạnh tranh.
+C. Two requests certify the same review with different keys.
+   Outcome: no two competing final conclusions exist.
 ```
 
-Chèn lỗi sau khi cập nhật nghiệp vụ nhưng trước khi ghi nhật ký bắt buộc để kiểm tra rollback toàn bộ. Chèn lỗi sau commit nhưng trước response để kiểm tra retry không nhân đôi nghiệp vụ. Thực hiện tương tự cho transaction kết luận kiểm toán.
+Inject failures after business updates but before mandatory journal writes to verify full rollback. Inject failures after commit but before returning the response to verify retries do not duplicate business effects. Do the same for the audit certification transaction.
 
-Mock repository không chứng minh được quyền cơ sở dữ liệu, hành vi khóa, ràng buộc unique hoặc ranh giới commit thực tế. Những bảo đảm đó cần kiểm thử ở tầng phù hợp với hệ thống triển khai.
+Mocked repositories do not prove database permissions, locking behavior, unique constraints, or real commit boundaries. Those guarantees must be tested at a layer matching the deployed system.
 
-### 16.4. Kiểm thử đường quản trị và giới hạn đặc quyền
+### 16.4. Testing admin paths and privilege boundaries
 
-Thử các đường không đi qua giao diện nghiệp vụ: tài khoản hỗ trợ, công cụ SQL được cấp quyền, script vận hành, quyền sửa schema, quản lý khóa và cấu hình collector.
+Test paths that bypass the business UI: support accounts, authorized SQL tools, operational scripts, schema-modification privileges, key management, and collector configuration.
 
-Kết quả cần đối chiếu với mô hình đe dọa: quyền nào bị chặn, quyền nào cần phê duyệt độc lập, quyền nào có thể thay đổi dữ liệu nhưng phải để lại bằng chứng bên ngoài. Không ghi một test “không sửa được bằng API” rồi kết luận rằng người có toàn quyền hạ tầng không thể can thiệp.
+Compare outcomes against the threat model: which privileges are blocked, which require independent approval, and which can alter data while necessarily leaving external evidence. Never run a single test showing "cannot edit via API" and conclude that someone with full infrastructure control cannot intervene.
 
-## 17. Các lỗi thiết kế cần tránh
+## 17. Design pitfalls to avoid
 
-| Cách làm | Vì sao không đủ | Hướng thay thế |
-| --- | --- | --- |
-| Tạo hai role nhưng một người giữ cả hai | Không có độc lập trong cùng phạm vi | Chính sách xung đột quyền và kiểm tra lịch sử |
-| Chỉ so sánh account ID | Một người có thể có nhiều tài khoản | Danh tính chuẩn hóa và chuỗi quy trách nhiệm |
-| Chỉ kiểm tra role hiện tại | Bỏ sót công việc đã làm trước khi đổi role | Phân tách động theo lịch sử và phạm vi |
-| Cho operator tự xuất bộ dữ liệu kiểm toán | Có thể bỏ các bằng chứng bất lợi | Manifest có phạm vi và độ đầy đủ được bảo vệ |
-| Auditor có quyền sửa dữ liệu để đóng phát hiện | Kết luận và khắc phục không còn tách biệt | Workflow khắc phục riêng và xác nhận độc lập |
-| Log chỉ ghi thêm nhưng cùng người quản trị mọi bản sao | Có thể thay dữ liệu, cấu hình hoặc khóa chứng thực | Miền quản trị và bằng chứng độc lập phù hợp |
-| Có hash chain nên cho rằng không thể bỏ sót | Hash không chứng minh hành vi chưa từng được ghi | Bảo vệ nguồn ghi và giao thức kiểm tra độ đầy đủ |
-| ID log có khoảng trống là chắc chắn bị xóa | Sequence có thể có khoảng trống hợp lệ | Hiểu đúng giao thức vị trí và commit |
-| Đổi nội dung manifest sau khi ký | Chứng nhận không còn ràng buộc đúng tập đã xem | Phiên bản bất biến và đánh giá bổ sung |
-| Gửi log thành công trước commit | Có thể ghi nhận một nghiệp vụ thực tế thất bại | Nhật ký bắt buộc và outbox cùng transaction |
-| Quyền khẩn cấp được tự kiểm toán | Ngoại lệ làm mất kiểm soát độc lập | Rà soát bởi chủ thể không tham gia thao tác |
+| Practice | Why it is insufficient | Alternative |
+|---|---|---|
+| Creating two roles but one person holds both | No independence within the same scope | Conflicting-permission policy and history checks |
+| Comparing only account IDs | One person may hold multiple accounts | Canonical identities and accountability chains |
+| Checking only current roles | Misses work performed before switching roles | Dynamic separation by history and scope |
+| Letting operators export their own audit datasets | Adverse evidence may be omitted | Protected, scoped, completeness-tracked manifest |
+| Allowing auditors to edit data to close findings | Certification and remediation are no longer separate | Dedicated remediation workflow and independent verification |
+| Append-only logs where the same person administers every replica | Data, configs, or attestation keys can be altered | Appropriate separate admin domains and independent evidence |
+| Having a hash chain and assuming nothing can be omitted | Hashes do not prove an action was ever recorded | Protect write sources and completeness verification protocols |
+| Assuming gaps in log IDs definitely mean deletion | Sequences can have legitimate gaps | Proper understanding of position and commit protocols |
+| Modifying manifest content after signing | Certification no longer binds to the reviewed set | Immutable versions and supplementary reviews |
+| Sending success logs before commit | May record a business operation that actually failed | Mandatory journal and outbox inside the same transaction |
+| Self-auditing emergency privilege usage | Exceptions eliminate independent control | Review by a principal who did not participate in the actions |
 
-## 18. Bài tập thiết kế
+## 18. Design exercise
 
-Thiết kế hệ thống cho phép operator đề xuất điều chỉnh giao dịch trong đơn vị được giao, một vai trò duyệt độc lập cho phép thực hiện khi cần, và auditor kiểm tra một kỳ hoạt động theo phạm vi đã niêm phong.
+Design a system allowing an operator to propose transaction adjustments within an assigned unit, an independent approval role to authorize execution when needed, and an auditor to inspect an activity period within a sealed scope.
 
-Hãy mô tả:
+Describe:
 
-1. Quyền vận hành, phê duyệt và kiểm toán xung đột trong những phạm vi nào?
-2. Hai tài khoản của cùng một người và thao tác qua worker được quy trách nhiệm ra sao?
-3. Điều gì ngăn người đã vận hành đổi role rồi tự kiểm toán kỳ đó?
-4. Transaction nghiệp vụ bảo đảm ghi nhật ký như thế nào, và bằng chứng nào xác nhận collector đã nhận đủ dữ liệu cần thiết?
-5. Ai được tạo manifest, thay phạm vi và niêm phong tập bằng chứng?
-6. Certification ràng buộc với phiên bản manifest, findings snapshot và chính sách nào?
-7. Nếu có bằng chứng đến muộn hoặc phát hiện sai phạm trong certification cũ, hệ thống bổ sung lịch sử như thế nào?
-8. Nếu operator được quyền khẩn cấp sửa dữ liệu trực tiếp, giới hạn bảo đảm còn lại là gì và ai thực hiện rà soát độc lập?
+1. Within which scopes do operational, approval, and audit privileges conflict?
+2. How are two accounts of the same person and operations run through a worker attributed?
+3. What prevents someone who operated during the period from switching roles and self-auditing that period?
+4. How does the business transaction guarantee journal writes, and what evidence confirms the collector received all required data?
+5. Who is permitted to generate manifests, change scopes, and seal evidence bundles?
+6. Which manifest version, findings snapshot, and policy does certification bind to?
+7. If late evidence arrives or irregularities are discovered in an old certification, how does the system append history?
+8. If an operator holds emergency privilege to edit data directly, what assurance limits remain and who performs the independent review?
 
-Một thiết kế đạt yêu cầu phải giải thích được ai được thay đổi nghiệp vụ, ai được đánh giá thay đổi đó, bằng chứng đến từ đâu và điều gì ngăn một chủ thể tự kiểm soát toàn bộ chuỗi hành động đến kết luận.
+A satisfactory design must explain who may alter business state, who evaluates those changes, where the evidence originates, and what prevents a single principal from controlling the entire chain of actions through to the conclusion.

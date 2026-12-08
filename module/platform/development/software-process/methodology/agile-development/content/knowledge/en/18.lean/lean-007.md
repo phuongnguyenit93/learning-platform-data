@@ -1,387 +1,387 @@
-# Xây dựng chất lượng ngay trong quá trình phát triển
+# Building Quality In Throughout the Development Process
 
-> **Trọng tâm:** Trong Lean, chất lượng không phải thứ được “gắn thêm” bằng một đợt kiểm thử cuối dự án. **Xây dựng chất lượng ngay trong quá trình phát triển (built-in quality)** nghĩa là làm rõ thế nào là đúng, ngăn lỗi ngay tại nguồn khi có thể, phát hiện sai lệch sớm, sửa nguyên nhân và duy trì khả năng tạo ra phần mềm đáng tin ở mỗi bước. Kiểm thử, review và vận hành vẫn rất quan trọng, nhưng không nên biến chúng thành nơi duy nhất phải chịu trách nhiệm cho chất lượng.
+> **Focus:** In Lean, quality is not something "bolted on" via an end-of-project testing phase. **Built-in quality** means clarifying what right looks like, preventing defects at the source when possible, detecting deviations early, fixing root causes, and preserving the capability to produce reliable software at every step. Testing, reviews, and operations remain vital, yet should not be turned into the sole place accountable for quality.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Giải thích vì sao **phát hiện sớm, phòng ngừa lỗi và cải tiến quy trình** là trọng tâm của chất lượng trong tư duy Lean.
-2. Phân biệt **xây dựng chất lượng tại nguồn** với **kiểm tra chất lượng ở cổng cuối**, và hiểu vì sao cần cả xác minh sớm lẫn kiểm chứng sau phát hành.
-3. Liên hệ các khái niệm **Jidoka, Andon, Poka-yoke, Kaizen, giảm lô công việc và giảm WIP** với hoạt động phát triển phần mềm.
-4. Chuyển nhu cầu người dùng thành **user story, acceptance criteria, ví dụ kiểm thử và Definition of Done** có thể cùng kiểm chứng.
-5. Thực hành tư duy **TDD/ATDD khi phù hợp, review, tích hợp liên tục, kiểm thử tự động và kiểm soát an toàn** để ngăn lỗi lan tới giai đoạn sau.
-6. Xử lý sai lệch phát hiện trong workflow hoặc trên production mà không che giấu tình trạng, không hạ chuẩn chất lượng chỉ để giữ deadline.
-7. Thiết kế bộ chỉ số cân bằng giữa **chất lượng, dòng công việc, khả năng phục hồi và giá trị người dùng**.
-8. Phân tích tình huống lỗi lưu tiến độ học tập và đề xuất một vòng cải tiến có giả thuyết, bằng chứng, hành động và kết quả cần quan sát.
+1. Explain why **early detection, defect prevention, and process improvement** are central to quality in Lean thinking.
+2. Distinguish **building quality in at the source** from **end-gate quality inspection**, and understand why both early verification and post-release verification are needed.
+3. Connect **Jidoka, Andon, Poka-yoke, Kaizen, batch-size reduction, and WIP reduction** to software development activities.
+4. Translate user needs into mutually verifiable **user stories, acceptance criteria, test examples, and Definition of Done**.
+5. Apply **TDD/ATDD when fitting, reviews, continuous integration, automated testing, and safety controls** to prevent defects from propagating downstream.
+6. Handle deviations detected in workflow or production without hiding status or lowering quality standards just to meet deadlines.
+7. Design a balanced set of metrics across **quality, workflow, recovery capability, and user value**.
+8. Analyze a learning-progress save bug scenario and propose an improvement cycle with hypothesis, evidence, actions, and observable results.
 
-## 2. Vấn đề: tại sao “kiểm thử thật kỹ vào cuối dự án” chưa đủ?
+## 2. The problem: why is "testing thoroughly at the end of the project" insufficient?
 
-Giả sử một nhóm phát triển nền tảng học trực tuyến. Trong ba tuần, Developers xây chức năng đăng ký, mở bài và lưu tiến độ. Các phần được viết riêng rồi chờ đến cuối giai đoạn mới tích hợp.
+Suppose a team develops an online learning platform. Over three weeks, Developers build enrollment, lesson opening, and progress saving. Pieces are written separately and wait until period end for integration.
 
-Khi kiểm thử toàn hệ thống, nhóm mới phát hiện:
+During full-system testing, the team discovers:
 
-- Giao diện báo **“Đã lưu”** trước khi dịch vụ lưu tiến độ xác nhận thành công.
-- API từ chối một số dữ liệu trên thiết bị di động, nhưng UI không hiển thị lỗi.
-- Khi người học bấm lại liên tục sau mất mạng, hệ thống đôi khi ghi trạng thái cũ đè lên trạng thái mới.
-- Các tiêu chí chấp nhận của Product Owner chưa nói rõ cách xử lý khi mất kết nối.
+- The UI shows **"Saved"** before the progress service confirms success.
+- The API rejects certain mobile inputs, yet the UI shows no error.
+- When learners tap repeatedly after a connection drop, older state sometimes overwrites newer state.
+- The Product Owner's acceptance criteria never specified offline behavior.
 
-Lúc này lỗi không còn nằm trong một hàm riêng. Nó có thể trải qua nhiều tầng giao diện, API, dữ liệu, quy tắc nghiệp vụ và cách kiểm thử. Nhóm phải tìm lại bối cảnh, tái hiện lỗi, chỉnh nhiều nơi, chờ môi trường rồi chạy lại kiểm thử. Công việc làm lại khiến những tính năng khác dồn về cuối.
+By now, the defect does not sit inside one isolated function. It spans UI, API, data, business rules, and testing layers. The team must recover context, reproduce the bug, edit multiple places, wait for environments, and rerun tests. Rework causes other features to pile up at the end.
 
-Tư duy Lean đặt câu hỏi khác:
+Lean thinking asks a different question:
 
-> “Điều kiện nào cho phép sai lệch này tồn tại qua nhiều bước, và chúng ta có thể phát hiện hoặc ngăn nó **sớm hơn, gần nguồn phát sinh hơn** như thế nào?”
+> "What conditions allowed this deviation to pass through multiple steps, and how can we detect or prevent it **earlier, closer to its source**?"
 
-Ví dụ:
+Examples:
 
-- Làm rõ trường hợp mất mạng **trước khi code** giúp cả nhóm hiểu đúng hành vi.
-- Viết kiểm thử cho trạng thái chưa được xác nhận **khi thiết kế API** giúp phát hiện lỗi logic sớm.
-- Chạy CI sau mỗi thay đổi nhỏ giúp nhận ra hồi quy trong thời gian ngắn.
-- Tích hợp luồng đầu–cuối trong từng lát cắt nhỏ giúp tránh dồn rủi ro đến cuối giai đoạn.
-- Quan sát lỗi sau phát hành giúp phát hiện trường hợp chưa lường trước và cải thiện cách phòng ngừa.
+- Clarifying connection-drop cases **before coding** aligns the whole team on right behavior.
+- Writing tests for unconfirmed save states **while designing the API** catches logic bugs early.
+- Running CI after each small change exposes regressions quickly.
+- Integrating end-to-end flows in small slices avoids piling risk at period end.
+- Observing post-release errors catches unforeseen cases and improves prevention.
 
-Đây là **thay đổi cách tạo chất lượng**, không phải chỉ tăng số lượng test case hoặc giao thêm trách nhiệm cho QA.
+This is a **change in how quality is created**, not merely increasing test-case counts or shifting extra burden onto QA.
 
-## 3. “Chất lượng được xây vào” nghĩa là gì?
+## 3. What does "built-in quality" mean?
 
-### 3.1. Chất lượng là thuộc tính của sản phẩm và cách tạo sản phẩm
+### 3.1. Quality is a property of both product and creation process
 
-Đối với phần mềm, chất lượng có thể bao gồm:
+For software, quality can encompass:
 
-| Góc nhìn | Câu hỏi | Ví dụ |
+| Perspective | Question | Example |
 |---|---|---|
-| **Đúng nhu cầu** | Có giải quyết vấn đề người dùng thật không? | Người học tiếp tục bài đã học thay vì phải học lại |
-| **Đúng chức năng** | Hành vi có đáp ứng quy tắc và các trường hợp biên không? | Chỉ báo đã lưu sau khi có xác nhận hợp lệ |
-| **An toàn, bảo mật** | Có ngăn truy cập sai, lộ dữ liệu và thao tác nguy hiểm không? | Không cho tài khoản khác đọc tiến độ học của người dùng |
-| **Độ tin cậy** | Hệ thống có ứng xử phù hợp khi dịch vụ hoặc mạng lỗi không? | Mất kết nối không tạo thông báo thành công giả |
-| **Hiệu năng và khả năng tiếp cận** | Có dùng được trên thiết bị và trong điều kiện mục tiêu không? | Bài học mở được trên điện thoại/mạng yếu ở mức đã thống nhất |
-| **Khả năng vận hành** | Có phát hiện, chẩn đoán và xử lý sự cố hợp lý không? | Theo dõi tỷ lệ lưu thất bại mà không log dữ liệu nhạy cảm |
-| **Khả năng bảo trì** | Có thể thay đổi an toàn khi có phản hồi mới không? | Kiểm thử hồi quy và thiết kế giúp sửa quy tắc đồng bộ ít rủi ro |
+| **Fits real need** | Does it solve a genuine user problem? | Learners resume previous lessons instead of redoing them |
+| **Functional correctness** | Does behavior satisfy rules and edge cases? | Show saved only after valid confirmation |
+| **Safety, security** | Does it prevent unauthorized access, data leaks, and harmful actions? | Block other accounts from reading a user's progress |
+| **Reliability** | Does the system behave properly when services or networks fail? | Connection loss never generates fake success messages |
+| **Performance and accessibility** | Is it usable on target devices and conditions? | Lessons open smoothly on mobile/weak networks within agreed thresholds |
+| **Operability** | Can incidents be detected, diagnosed, and resolved sensibly? | Track save-failure rates without logging sensitive data |
+| **Maintainability** | Can it change safely when new feedback arrives? | Regression tests and design let sync rules change with low risk |
 
-Chất lượng không chỉ là “không còn bug”. Sản phẩm có thể **không lỗi theo đặc tả** nhưng vẫn không tạo giá trị nếu đặc tả giải quyết sai vấn đề.
+Quality is not just "zero bugs." A product can have **zero bugs against specs** yet create no value if specs solved the wrong problem.
 
-### 3.2. Quality assurance không chỉ là phòng QA
+### 3.2. Quality assurance is not just the QA department
 
-Một cách phân biệt hữu ích:
+A useful distinction:
 
-- **Quality assurance (đảm bảo chất lượng):** xây năng lực và phương pháp để công việc đạt chất lượng một cách nhất quán.
-- **Quality control (kiểm soát chất lượng):** kiểm tra kết quả để phát hiện sự không phù hợp với yêu cầu hoặc chuẩn.
-- **Built-in quality:** đưa việc phòng ngừa, phát hiện và phản hồi vào **toàn bộ dòng tạo sản phẩm** thay vì chỉ kiểm tra đầu ra ở cuối.
+- **Quality assurance:** building capability and methods so work achieves quality consistently.
+- **Quality control:** inspecting outputs to detect non-conformance against requirements or standards.
+- **Built-in quality:** embedding prevention, detection, and feedback across **the entire product creation stream** rather than checking outputs only at the end.
 
-Không có nghĩa QA, Tester hoặc chuyên gia bảo mật không còn cần thiết. Họ đóng góp rất quan trọng qua thiết kế kiểm thử, phát hiện rủi ro, tạo chiến lược xác minh và chia sẻ kiến thức với nhóm.
+This does not mean QA, Testers, or security specialists are unnecessary. They contribute hugely via test design, risk discovery, verification strategies, and knowledge sharing.
 
-**Cốt lõi:** mọi người liên quan đến Increment có trách nhiệm với chất lượng; không nên chuyển trách nhiệm cho một “cổng kiểm thử cuối”.
+**Core idea:** everyone involved in the Increment shares responsibility for quality; accountability should not be pushed onto a "final test gate."
 
-### 3.3. “Tại nguồn” là nơi nào?
+### 3.3. Where is "the source"?
 
-Nguồn của một sai lệch có thể nằm ở:
+A deviation's source can lie in:
 
-- **Yêu cầu:** hiểu sai việc người dùng muốn làm.
-- **Thiết kế:** giao thức API không xác định rõ trạng thái thất bại.
-- **Code:** nhánh xử lý lỗi hoặc đồng thời bị bỏ sót.
-- **Dữ liệu:** ràng buộc hoặc cách ghi dữ liệu không nhất quán.
-- **Quy trình:** môi trường tích hợp chỉ được chuẩn bị cuối Sprint.
-- **Vận hành:** không có tín hiệu để biết lưu thất bại khi phát hành.
+- **Requirements:** misunderstanding what users try to do.
+- **Design:** API protocol failing to define failure states.
+- **Code:** missing error-handling or concurrency branches.
+- **Data:** inconsistent constraints or write patterns.
+- **Process:** integration environments prepared only at Sprint end.
+- **Operations:** lacking signals to see save failures in release.
 
-Xây dựng chất lượng tại nguồn đòi hỏi tìm **điểm sớm nhất hợp lý để phòng ngừa hoặc phát hiện**. Không phải mọi lỗi đều có thể thấy từ ngày đầu; vì vậy cần nhiều lớp phòng vệ và tiếp tục học sau phát hành.
+Building quality at the source requires finding **the earliest reasonable point to prevent or detect**. Not every bug can be foreseen on day one; hence multiple defense layers and post-release learning remain vital.
 
-## 4. Các ý tưởng Lean nền tảng liên quan đến chất lượng
+## 4. Foundational Lean ideas related to quality
 
-### 4.1. Jidoka — dừng và xử lý khi xuất hiện điều bất thường
+### 4.1. Jidoka — stop and address abnormalities when they appear
 
-Trong Lean/Toyota Production System, **Jidoka** thường được diễn giải là tự động hóa có khả năng nhận biết bất thường và ngăn lỗi tiếp tục lan qua các công đoạn. Khi chuyển sang phần mềm, đây là **phép tương tự để tổ chức phản hồi và xử lý sai lệch**, không phải yêu cầu phải dừng mọi máy chủ hay mọi lập trình viên mỗi khi có test lỗi.
+In Lean / the Toyota Production System, **Jidoka** is often interpreted as automation capable of detecting abnormalities and stopping defects from passing downstream. Applied to software, it is an **analogy for organizing feedback and handling deviations**, not a demand to shut down every server or halt every programmer whenever a test fails.
 
-Ví dụ phần mềm:
+Software examples:
 
-- Pipeline CI dừng việc hợp nhất hoặc phát hành khi kiểm thử quan trọng thất bại.
-- Một kiểm tra hợp đồng API phát hiện sự không tương thích trước khi tích hợp thay đổi.
-- Hệ thống giám sát cảnh báo tăng đột biến lỗi và kích hoạt kênh ứng cứu.
-- Developers tạm ngừng kéo việc mới để xử lý lỗi chặn khả năng giao Increment.
+- CI pipeline blocks merging or releasing when critical tests fail.
+- An API contract check catches incompatibility before integrating changes.
+- Monitoring alerts on error spikes and triggers incident channels.
+- Developers pause pulling new work to fix a bug blocking Increment delivery.
 
-Điều đáng học là: **đừng để sản phẩm lỗi tiếp tục đi qua quy trình trong khi mọi người vẫn báo trạng thái “ổn”**.
+The lesson to take: **never let defective product keep moving through the process while everyone reports status as "fine."**
 
-### 4.2. Andon — làm sai lệch nhìn thấy được
+### 4.2. Andon — making deviations visible
 
-Trong bối cảnh Lean, **Andon** gắn với việc hiển thị và báo hiệu trạng thái bất thường để người phù hợp có thể phản ứng. Trong phần mềm có thể là:
+In Lean, **Andon** centers on signaling abnormal conditions visibly so the right people can respond. In software, this can look like:
 
-- CI hiển thị build đỏ và nguyên nhân thất bại.
-- Bảng công việc ghi PBI bị chặn và thời gian chờ.
-- Dashboard cảnh báo lỗi lưu tiến độ tăng sau triển khai.
-- Một thông báo cụ thể trong kênh sự cố thay vì tin nhắn riêng tới một cá nhân.
+- CI displaying a red build and failure cause.
+- Work boards highlighting blocked PBIs and wait durations.
+- Dashboards alerting on rising progress-save errors post-deploy.
+- A concrete notice in an incident channel rather than a private message to one individual.
 
-Andon hiệu quả không phải vì có nhiều cảnh báo, mà vì **tín hiệu rõ, đáng tin, có người và cách xử lý**. Cảnh báo ồn ào không có ai phụ trách cũng có thể trở thành lãng phí.
+Effective Andon is not about having many alerts, but **clear, reliable signals with clear owners and responses**. Noisy alerts owned by nobody become waste themselves.
 
-### 4.3. Poka-yoke — thiết kế để khó mắc lỗi
+### 4.3. Poka-yoke — designing to make mistakes harder
 
-**Poka-yoke** là tư duy thiết kế cơ chế ngăn sai sót hoặc khiến sai sót dễ bị phát hiện. Ví dụ:
+**Poka-yoke** is designing mechanisms that prevent mistakes or make them easy to detect. Examples:
 
-| Sai sót dễ xảy ra | Thiết kế phòng ngừa minh họa |
+| Likely mistake | Illustrative preventive design |
 |---|---|
-| Nhập dữ liệu tiến độ không hợp lệ | Kiểu dữ liệu, ràng buộc đầu vào và kiểm thử ở ranh giới API |
-| Người dùng bấm lưu nhiều lần gây ghi trùng | Thiết kế thao tác lặp an toàn khi nghiệp vụ cho phép |
-| Cấu hình production nhầm môi trường thử | Kiểm tra cấu hình có kiểu/nguồn rõ, nguyên tắc least privilege, kiểm tra trước phát hành |
-| Vô tình đưa khóa bí mật vào repository | Secret scanning, cơ chế quản lý secret và kiểm soát quyền |
-| Bỏ quên kiểm thử trường hợp lỗi | Mẫu acceptance criteria có nhắc tình huống thất bại quan trọng |
+| Entering invalid progress values | Types, input constraints, and validation at API boundaries |
+| User double-clicking save causing duplicate writes | Idempotent or safe repeated-action design when business rules allow |
+| Production config pointing to test environment | Typed/sourced config checks, least privilege, pre-release verification |
+| Accidentally committing secret keys to repo | Secret scanning, secret management, access controls |
+| Forgetting error-case tests | Acceptance criteria templates prompting key failure scenarios |
 
-Các cơ chế này **giảm xác suất lỗi**, không cho phép tuyên bố hệ thống an toàn tuyệt đối. Chúng phải được thiết kế theo mối đe dọa và hành vi thực tế.
+These mechanisms **lower error probability**, without justifying claims of absolute safety. They must be designed around real threats and behaviors.
 
-### 4.4. Kaizen — cải tiến liên tục từ vấn đề thật
+### 4.4. Kaizen — continuous improvement from real issues
 
-**Kaizen** nhấn mạnh cải tiến theo vòng lặp thực tế. Khi một lỗi xảy ra:
+**Kaizen** emphasizes iterative improvement from reality. When a bug occurs:
 
-1. Làm rõ **tác động** và bảo vệ người dùng.
-2. Khôi phục hoặc sửa hành vi sai phù hợp.
-3. Tìm hiểu **nguyên nhân hệ thống** và điều kiện khiến lỗi lọt qua.
-4. Thêm cơ chế phòng ngừa/phát hiện hữu ích.
-5. Đo xem thay đổi có giảm lỗi tương tự mà không gây tác dụng phụ không.
+1. Clarify **impact** and protect users.
+2. Restore or fix broken behavior appropriately.
+3. Investigate **systemic causes** and conditions letting the bug escape.
+4. Add useful prevention/detection mechanisms.
+5. Measure whether the change cuts similar errors without side effects.
 
-Không cần tổ chức một cuộc họp kéo dài cho mọi lỗi nhỏ. Với lỗi nghiêm trọng hoặc lặp lại, **hậu kiểm không đổ lỗi** có thể giúp tạo cải tiến đáng tin hơn việc chỉ hỏi “Ai viết đoạn code này?”.
+Not every minor bug needs a long meeting. For serious or recurring errors, **blameless postmortems** yield far better improvements than merely asking "Who wrote this code?"
 
-### 4.5. Giảm lô công việc và giảm WIP
+### 4.5. Reducing batch size and WIP
 
-Một khối tính năng lớn được xây nhiều tuần rồi mới tích hợp khiến sai lệch tích tụ. Những **lát cắt dọc nhỏ** từ giao diện qua backend, dữ liệu và kiểm thử có thể nhận phản hồi sớm hơn.
+Building a large feature chunk for weeks before integrating lets deviations pile up. **Small vertical slices** spanning UI, backend, data, and tests earn feedback sooner.
 
-Kết hợp **giới hạn Work in Progress (WIP)** giúp nhóm ưu tiên hoàn tất phần đang làm, thay vì mở thêm nhiều tính năng khi review và kiểm thử đang nghẽn. Giá trị đến từ Increment hoàn chỉnh, không phải số hạng mục “đang tiến triển”.
+Combined with **Work in Progress (WIP) limits**, teams prioritize finishing active work rather than opening more features while reviews and tests back up. Value comes from complete Increments, not the count of "in progress" items.
 
-## 5. Nhìn chất lượng qua dòng giá trị, không chỉ từng chức danh
+## 5. Viewing quality through the value stream, not just job titles
 
-Một workflow minh họa:
+An illustrative workflow:
 
 ~~~mermaid
 flowchart TD
-    A["Vấn đề người dùng / Product Goal"] --> B["Làm rõ ví dụ và rủi ro"]
-    B --> C["PBI nhỏ, acceptance criteria rõ"]
-    C --> D["Thiết kế + kiểm thử sớm + code"]
-    D --> E["Review và CI"]
-    E --> F{"Đạt DoD và kiểm chứng cần thiết?"}
-    F -->|"Chưa"| G["Làm rõ, sửa nguyên nhân, chạy lại kiểm tra"]
+    A["User problem / Product Goal"] --> B["Clarify examples and risks"]
+    B --> C["Small PBI, clear acceptance criteria"]
+    C --> D["Design + early tests + code"]
+    D --> E["Review and CI"]
+    E --> F{"Meets DoD and needed checks?"}
+    F -->|"No"| G["Clarify, fix root cause, rerun checks"]
     G --> D
-    F -->|"Có"| H["Increment tích hợp"]
-    H --> I["Phát hành có kiểm soát + quan sát"]
-    I --> J["Phản hồi sản phẩm, lỗi, outcome"]
+    F -->|"Yes"| H["Integrated Increment"]
+    H --> I["Controlled release + observation"]
+    I --> J["Product feedback, errors, outcomes"]
     J --> A
 ~~~
 
-Điểm đáng chú ý là **vòng sửa ngắn**. Khi lỗi được phát hiện ngay sau thay đổi nhỏ, nhóm thường còn nhớ bối cảnh và có thể sửa nhanh. Khi lỗi chỉ lộ ra sau nhiều tuần, chi phí truy tìm và tác động có thể lớn hơn.
+Notice the **short fix loops**. When a defect surfaces right after a small change, the team usually remembers context and fixes fast. When found weeks later, investigation costs and blast radius grow.
 
-### 5.1. Chất lượng phải đi xuyên các ranh giới
+### 5.1. Quality must cross boundaries
 
-| Bước | Rủi ro thường gặp | Cơ chế xây chất lượng ngay ở bước đó |
+| Step | Common risks | Ways to build quality in right there |
 |---|---|---|
-| Khám phá sản phẩm | Xây đúng đặc tả nhưng sai nhu cầu | Phỏng vấn, quan sát, giả thuyết có thể kiểm chứng |
-| Làm rõ PBI | Những người tham gia hiểu khác nhau | Ví dụ nghiệp vụ, acceptance criteria, Three Amigos |
-| Thiết kế | Bỏ sót trường hợp lỗi, bảo mật hoặc vận hành | Threat modeling theo rủi ro, review thiết kế trọng yếu, contract tests |
-| Viết code | Sai điều kiện, hồi quy, xử lý đồng thời không đúng | Kiểm thử ở mức phù hợp, TDD, pair programming, review |
-| Tích hợp | Phần chạy riêng nhưng không hoạt động chung | CI, kiểm thử tích hợp và khả năng quan sát khi thất bại |
-| Chuẩn bị phát hành | Không rõ hành vi khi lỗi, không có phương án phục hồi | DoD, kiểm tra triển khai, rollout/rollback theo rủi ro |
-| Sử dụng thật | Trường hợp thực tế khác giả định thử nghiệm | Telemetry, phản hồi người dùng, ứng cứu và hậu kiểm |
+| Product discovery | Building to spec yet missing user need | Interviews, observation, testable hypotheses |
+| PBI refinement | Participants interpret things differently | Business examples, acceptance criteria, Three Amigos |
+| Design | Missing error, security, or ops cases | Risk-based threat modeling, key design reviews, contract tests |
+| Coding | Wrong conditions, regressions, bad concurrency | Right-level tests, TDD, pair programming, reviews |
+| Integration | Parts work alone yet fail together | CI, integration tests, failure observability |
+| Release prep | Unclear failure behavior, no recovery plan | DoD, deployment checks, risk-tiered rollout/rollback |
+| Live use | Real conditions differ from test assumptions | Telemetry, user feedback, incident response, postmortems |
 
-Không nhất thiết tạo bảy phòng ban hay bảy cổng ký duyệt. Cần **thông tin và kiểm chứng đúng lúc**, với trách nhiệm chất lượng được chia sẻ xuyên suốt.
+Seven departments or seven sign-off gates are unnecessary. What is needed is **timely info and verification**, with shared quality responsibility throughout.
 
-### 5.2. Phân biệt ngăn lỗi và phát hiện lỗi
+### 5.2. Distinguishing prevention from detection
 
-**Ngăn lỗi**: ví dụ thiết kế API chỉ trả trạng thái “đã lưu” sau xác nhận hợp lệ, tránh trạng thái thành công giả.
+**Prevention:** e.g., designing the API to return "saved" only after valid confirmation, avoiding fake success states.
 
-**Phát hiện lỗi**: ví dụ kiểm thử tự động xác nhận khi backend báo lỗi, UI phải hiển thị thông báo tương ứng.
+**Detection:** e.g., automated tests verifying that when the backend returns an error, the UI shows the matching notice.
 
-Hai cơ chế bổ sung nhau. Một API được thiết kế tốt vẫn có thể bị code sai; một bộ kiểm thử tốt không thể mô phỏng mọi trường hợp người dùng thật.
+The two complement each other. A well-designed API can still be coded wrong; a strong test suite cannot simulate every real user situation.
 
-## 6. Làm rõ chất lượng trước khi bắt đầu code
+## 6. Clarifying quality before starting to code
 
-### 6.1. Bắt đầu từ kết quả người dùng
+### 6.1. Start from user outcomes
 
-Ví dụ Product Goal:
+Example Product Goal:
 
-> “Người học có thể tiếp tục bài học mà không mất tiến độ khi chuyển thiết bị hoặc gặp gián đoạn mạng trong các điều kiện sản phẩm hỗ trợ.”
+> "Learners can resume lessons without losing progress when switching devices or hitting network drops under supported product conditions."
 
-Nếu nhóm chỉ viết “Làm API lưu tiến độ”, có thể xây được API trả HTTP 200 nhưng không giải quyết hành vi quan trọng của người học.
+If the team just writes "Build progress-saving API," they might build an API returning HTTP 200 without solving the learner's key behavior.
 
-Một user story hữu ích:
+A helpful user story:
 
-> **Là** người học đang học dở, **tôi muốn** biết tiến độ đã được lưu thành công hay chưa **để** có thể tiếp tục học mà không hiểu nhầm trạng thái và mất công sức.
+> **As** a learner in the middle of a lesson, **I want** to know whether my progress saved successfully **so that** I can continue studying without misreading state or losing effort.
 
-Cách viết user story là thực hành có thể dùng trong Agile, **không phải định dạng bắt buộc của mọi PBI trong Scrum**.
+User stories are a usable Agile practice, **not a mandatory format for every PBI in Scrum**.
 
-### 6.2. Three Amigos: cùng làm rõ điều đúng
+### 6.2. Three Amigos: aligning on what is right
 
-Trong một buổi trao đổi ngắn có thể có ba góc nhìn:
+A brief conversation can bring three perspectives:
 
-- **Nghiệp vụ/sản phẩm:** trường hợp nào có giá trị, kết quả người học cần là gì?
-- **Phát triển/thiết kế:** làm sao lưu trạng thái, giao thức và lỗi kỹ thuật nào có thể xảy ra?
-- **Kiểm thử/chất lượng:** cần những ví dụ nào để phân biệt đúng và sai?
+- **Business/product:** which cases create value, what outcome do learners need?
+- **Development/design:** how to persist state, what protocols and technical failures can occur?
+- **Testing/quality:** which examples distinguish right from wrong?
 
-**Three Amigos** là tên một thực hành cộng tác, không phải ba vai trò hoặc sự kiện bắt buộc của Scrum. Người tham gia có thể là các Developers có chuyên môn khác nhau cùng Product Owner hoặc chuyên gia phù hợp.
+**Three Amigos** names a collaboration practice, not three mandatory Scrum roles or events. Participants can be Developers with varied specialties alongside the Product Owner or relevant experts.
 
-### 6.3. Acceptance criteria theo ví dụ Gherkin
+### 6.3. Acceptance criteria in Gherkin examples
 
 ~~~gherkin
-Tính năng: Lưu tiến độ học đáng tin cậy
+Feature: Reliable learning progress saving
 
-Kịch bản: Dịch vụ xác nhận lưu thành công
-  Cho trước người học đã đăng nhập và đang học bài được phép
-  Khi hệ thống xác nhận đã lưu tiến độ mới
-  Thì giao diện cho người học biết tiến độ đã được lưu
-  Và tiến độ có thể được đọc lại theo quy tắc sản phẩm
+Scenario: Service confirms successful save
+  Given the learner is logged in and studying an authorized lesson
+  When the system confirms new progress was saved
+  Then the UI informs the learner that progress is saved
+  And progress can be read back per product rules
 
-Kịch bản: Lưu thất bại do mất kết nối
-  Cho trước người học có thay đổi chưa được xác nhận lưu
-  Khi yêu cầu lưu không nhận được xác nhận thành công
-  Thì giao diện không báo sai rằng đã lưu hoàn tất
-  Và cung cấp trạng thái cùng hướng xử lý phù hợp
+Scenario: Save fails due to lost connection
+  Given the learner has changes awaiting save confirmation
+  When the save request receives no success confirmation
+  Then the UI does not falsely report saving completed
+  And provides status alongside suitable next-step guidance
 
-Kịch bản: Người học yêu cầu lưu lặp lại
-  Cho trước một thao tác lưu được gửi lặp do lỗi mạng
-  Khi dịch vụ xử lý những yêu cầu tương đương
-  Thì tiến độ không bị giảm hoặc ghi trùng trái với quy tắc đồng bộ
-  Và trạng thái phản hồi nhất quán với kết quả đã xử lý
+Scenario: Learner triggers repeated save requests
+  Given a save action is resent due to network glitches
+  When the service processes equivalent requests
+  Then progress neither regresses nor duplicates against sync rules
+  And response status stays consistent with processed outcome
 
-Kịch bản: Người học khác yêu cầu đọc tiến độ
-  Cho trước một người dùng không được cấp quyền với dữ liệu tiến độ
-  Khi người dùng đó yêu cầu đọc tiến độ của tài khoản khác
-  Thì hệ thống không tiết lộ dữ liệu học tập không được phép truy cập
-  Và xử lý yêu cầu theo chính sách an toàn áp dụng
+Scenario: Another learner attempts to read progress
+  Given a user lacks authorization for the progress data
+  When that user requests another account's progress
+  Then the system discloses no unauthorized learning data
+  And handles the request per applicable security policy
 ~~~
 
-Đây là **kịch bản minh họa**, chưa xác lập chính sách retry, đồng bộ xung đột hoặc dữ liệu nhận dạng của một sản phẩm thật. Với yêu cầu bảo mật, cần người có chuyên môn xác nhận quy tắc và kiểm thử theo bối cảnh.
+These are **illustrative scenarios**, not defining exact retry policies, conflict sync, or identity schemas of a real product. For security rules, involve specialists to verify logic and contextual testing.
 
-### 6.4. Thêm trường hợp biên trước khi chúng thành lỗi
+### 6.4. Add edge cases before they turn into bugs
 
-Có thể dùng bảng tình huống:
+A scenario table helps:
 
-| Điều kiện | Hành vi mong muốn | Điều cần xác minh |
+| Condition | Desired behavior | What to verify |
 |---|---|---|
-| Mạng ổn định, dịch vụ lưu thành công | Thông báo đã lưu sau xác nhận | Kết quả đọc lại trùng dữ liệu đã lưu |
-| Mất mạng trước xác nhận | Không báo thành công giả | Người học nhận trạng thái và hướng xử lý đúng |
-| Yêu cầu được gửi lặp | Không gây thao tác có hại hoặc dữ liệu lùi trạng thái | Quy tắc lặp và tính nhất quán |
-| Ghi từ hai thiết bị | Xử lý theo chính sách xung đột đã được xác định | Không âm thầm ghi đè ngoài ý muốn |
-| Tài khoản hết quyền | Từ chối thao tác không hợp lệ | Không lộ dữ liệu hoặc quyền truy cập |
-| Lưu thành công nhưng UI mất phản hồi | Không tạo lời khẳng định không có căn cứ | Cách làm mới trạng thái và truy vấn kết quả |
+| Stable network, service saves successfully | Show saved after confirmation | Read-back matches saved data |
+| Connection drops before confirmation | No fake success message | Learner sees right status and recovery guidance |
+| Repeated requests sent | No harmful action or state regression | Idempotency/retry rules and consistency |
+| Writes from two devices | Handled per defined conflict policy | No silent unintended overwrites |
+| Account access expired | Reject invalid operations | No data leak or access bypass |
+| Saved on server yet UI response lost | No unfounded confirmation | Status refresh and result query behavior |
 
-Tư duy Lean là **đưa lỗi và bất định ra ánh sáng sớm**. Không phải phải có hàng trăm acceptance criteria trước khi bắt đầu; chọn trường hợp mang rủi ro và giá trị lớn nhất, rồi làm rõ dần.
+Lean thinking brings **defects and uncertainty into the light early**. Hundreds of acceptance criteria upfront are unnecessary; select cases carrying the biggest risk and value, then refine as needed.
 
-## 7. Definition of Done: chất lượng không bị thương lượng âm thầm
+## 7. Definition of Done: quality not silently negotiated away
 
-Trong Scrum, **Definition of Done (DoD)** là commitment của **Increment**, mô tả chính thức về trạng thái Increment khi đáp ứng những tiêu chuẩn chất lượng cần thiết. Khi một Product Backlog Item đáp ứng DoD, một Increment được tạo ra.
+In Scrum, the **Definition of Done (DoD)** is the commitment for the **Increment**, formally describing the state of the Increment when it meets required quality standards. Once a Product Backlog Item meets DoD, an Increment is born.
 
-Nếu PBI chưa đạt DoD, nó **không phải một phần Increment hoàn thành** và không nên được phát hành hay trình bày ở Sprint Review như đã Done. Công việc chưa Done cần trở lại Product Backlog để xem xét tiếp.
+If a PBI has not met DoD, it **is not part of a completed Increment** and should not be released or presented at Sprint Review as Done. Unfinished work returns to the Product Backlog for reconsideration.
 
-### 7.1. Phân biệt acceptance criteria và DoD
+### 7.1. Distinguishing acceptance criteria and DoD
 
-| Khía cạnh | Acceptance criteria | Definition of Done |
+| Aspect | Acceptance criteria | Definition of Done |
 |---|---|---|
-| Đối tượng | Một PBI cụ thể | Chuẩn chất lượng chung của Increment |
-| Ví dụ | “Không báo đã lưu khi chưa xác nhận” | “Mã được tích hợp và các kiểm thử liên quan đạt” |
-| Mục đích | Xác nhận hành vi nghiệp vụ mong muốn | Tạo cách hiểu chung về hoàn thành và chất lượng |
-| Trong Scrum | Cách mô tả hữu ích, không phải artifact chính thức | Commitment chính thức của Increment |
+| Scope | One specific PBI | Shared quality standard of the Increment |
+| Example | "Do not show saved before confirmation" | "Code integrated and relevant tests pass" |
+| Purpose | Confirm desired business behavior | Create shared understanding of completion and quality |
+| In Scrum | Helpful description tool, not a formal artifact | Formal commitment of the Increment |
 
-Acceptance criteria đúng nhưng kiểm thử tích hợp thất bại **chưa đạt Done**. Ngược lại, CI xanh nhưng hành vi nghiệp vụ không đúng acceptance criteria cũng **không phải Increment đúng nhu cầu**.
+Passing acceptance criteria while integration tests fail **is not Done**. Conversely, green CI with wrong business behavior failing acceptance criteria is **not an Increment meeting the need** either.
 
-### 7.2. DoD minh họa cho nền tảng học
+### 7.2. Illustrative DoD for a learning platform
 
-- PBI có hành vi được xác minh theo tiêu chí chấp nhận đã thống nhất.
-- Các kiểm thử tự động thích hợp và kiểm thử tích hợp liên quan đạt.
-- Thay đổi đã tích hợp, tương thích với các Increment trước.
-- Những kiểm soát bảo mật, quyền truy cập, dữ liệu và chất lượng áp dụng được đáp ứng.
-- Các tình huống lỗi quan trọng có hành vi an toàn và có khả năng quan sát.
-- Tài liệu vận hành, cấu hình và phương án khôi phục được cập nhật nếu thay đổi ảnh hưởng tới chúng.
+- PBI behavior verified against agreed acceptance criteria.
+- Appropriate automated tests and relevant integration tests pass.
+- Changes integrated and compatible with prior Increments.
+- Applicable security, access-control, data, and quality controls met.
+- Key failure cases behave safely and remain observable.
+- Operational docs, configs, and recovery plans updated if affected by changes.
 
-Đây là **ví dụ theo ngữ cảnh**, không phải DoD chung bắt buộc do Scrum quy định. Nếu tổ chức có chuẩn áp dụng, Scrum Team phải tuân thủ tối thiểu chuẩn đó; nếu nhiều Scrum Team cùng làm một sản phẩm, họ cần cùng một DoD.
+This is a **contextual example**, not a universal mandatory DoD dictated by Scrum. If the organization has applicable standards, the Scrum Team must meet them as a minimum; if multiple Scrum Teams share a product, they must share a single DoD.
 
-### 7.3. Bảo vệ chất lượng khi sát deadline
+### 7.3. Protecting quality near deadlines
 
-Nếu Sprint sắp hết mà PBI quan trọng chưa đạt DoD:
+If the Sprint is ending and a key PBI has not met DoD:
 
-1. Minh bạch điều đã hoàn tất và chưa hoàn tất.
-2. Kiểm tra ảnh hưởng đối với Sprint Goal.
-3. Developers thương lượng phạm vi với Product Owner khi cần.
-4. Ưu tiên sửa lỗi, kiểm thử và tích hợp của lát cắt cốt lõi.
-5. Đưa phần chưa Done trở lại Product Backlog để sắp thứ tự phù hợp.
+1. Make what is finished and unfinished transparent.
+2. Check impact on the Sprint Goal.
+3. Developers negotiate scope with the Product Owner as needed.
+4. Prioritize fixing bugs, testing, and integrating the core slice.
+5. Return unfinished portions to the Product Backlog for proper ordering.
 
-Không lấy lý do “cần đạt velocity”, “đã hứa demo” hoặc “chỉ còn một test đỏ” để gắn nhãn Done sai. **Cắt phạm vi hoặc đàm phán kỳ vọng khác với cắt giảm chuẩn chất lượng bắt buộc.**
+Never cite "need velocity," "promised a demo," or "only one red test left" to falsely mark Done. **Cutting scope or renegotiating expectations differs from cutting mandatory quality standards.**
 
-## 8. Kỹ thuật XP: đưa phản hồi chất lượng vào từng thay đổi nhỏ
+## 8. XP engineering: bringing quality feedback to every small change
 
-**Extreme Programming (XP)** có các thực hành kỹ thuật rất phù hợp với Lean built-in quality: TDD, pair programming, continuous integration, refactoring và phát triển từng phần. Không có một kỹ thuật nào thay thế được việc hiểu nhu cầu người dùng, nhưng chúng giảm thời gian giữa **tạo lỗi → phát hiện lỗi → sửa lỗi**.
+**Extreme Programming (XP)** offers technical practices fitting Lean built-in quality well: TDD, pair programming, continuous integration, refactoring, and incremental development. No single engineering practice replaces understanding user needs, yet they compress **bug creation → detection → fix** time.
 
 ### 8.1. Test-Driven Development (TDD)
 
-Chu trình **Red → Green → Refactor**:
+The **Red → Green → Refactor** cycle:
 
-1. **Red:** viết một kiểm thử nhỏ mô tả hành vi mong muốn, xác nhận nó thất bại vì hành vi chưa có.
-2. **Green:** viết lượng code tối thiểu cần thiết để kiểm thử đạt.
-3. **Refactor:** cải thiện cấu trúc code trong khi giữ hành vi và bộ test vẫn đạt.
+1. **Red:** write a small test describing desired behavior, confirming it fails because the behavior does not yet exist.
+2. **Green:** write the minimum code needed to pass the test.
+3. **Refactor:** improve code structure while preserving behavior and keeping the suite green.
 
-Ví dụ về hành vi xác nhận lưu:
+Example for save confirmation behavior:
 
 ~~~text
 RED:
-  Test: khi repository báo lưu thất bại,
-        dịch vụ không trả trạng thái SAVE_CONFIRMED.
+  Test: when repository reports save failure,
+        service must not return SAVE_CONFIRMED.
 
 GREEN:
-  Viết logic chỉ trả SAVE_CONFIRMED khi có xác nhận hợp lệ.
-  Khi thất bại, trả trạng thái thất bại hoặc chưa xác định
-  theo hợp đồng API đã được thống nhất.
+  Write logic returning SAVE_CONFIRMED only on valid confirmation.
+  On failure, return failed or indeterminate status
+  per agreed API contract.
 
 REFACTOR:
-  Tách việc xử lý kết quả repository khỏi phần tạo phản hồi.
-  Chạy lại bộ kiểm thử để bảo vệ hành vi.
+  Separate repository result handling from response formatting.
+  Rerun test suite to guard behavior.
 
-TIẾP TỤC:
-  Thêm kịch bản gửi lặp, mất phản hồi, quyền truy cập, race condition
-  theo mức rủi ro và phạm vi cần hỗ trợ.
+CONTINUE:
+  Add scenarios for duplicate sends, lost responses, access rights, race conditions
+  matching risk level and supported scope.
 ~~~
 
-**TDD không bảo đảm code không lỗi.** Test có thể thiếu trường hợp, mô tả sai kỳ vọng hoặc chỉ kiểm tra chi tiết triển khai. Vì vậy, vẫn cần kiểm thử ở các mức khác và phản hồi thực tế.
+**TDD does not guarantee bug-free code.** Tests can omit cases, encode wrong expectations, or over-test implementation details. Therefore, other test levels and live feedback remain necessary.
 
 ### 8.2. Acceptance Test-Driven Development (ATDD)
 
-**ATDD** đặt các ví dụ chấp nhận của nghiệp vụ/người dùng vào đầu quá trình. Product Owner, Developers, Tester và chuyên gia cùng làm rõ trường hợp quan trọng; kiểm thử chấp nhận có thể được tự động hóa ở mức phù hợp.
+**ATDD** places business/user acceptance examples at the start. Product Owner, Developers, Testers, and domain experts clarify critical scenarios together; acceptance tests can be automated where fitting.
 
-Phân biệt:
+Distinction:
 
-- TDD thường xoay quanh **thiết kế và hành vi nhỏ của code**.
-- ATDD giúp làm rõ **kết quả nghiệp vụ và tiêu chí chấp nhận**.
-- Hai cách có thể bổ trợ, không cần lựa chọn như hai phe đối lập.
+- TDD typically focuses on **design and small code behavior**.
+- ATDD clarifies **business outcomes and acceptance criteria**.
+- Both complement one another rather than acting as opposing camps.
 
-### 8.3. Pair programming và review sớm
+### 8.3. Pair programming and early reviews
 
-Pair programming cho phép hai người cùng suy nghĩ về giải pháp, phát hiện hiểu nhầm và chia sẻ kiến thức khi tạo code. Review thay đổi nhỏ cũng giúp phát hiện rủi ro trước khi chúng lan rộng.
+Pair programming lets two people reason through solutions together, catch misunderstandings, and share knowledge while writing code. Reviewing small changes also surfaces risks before they spread.
 
-Không nên biến code review thành nơi người review **chịu toàn bộ trách nhiệm chất lượng**. Người tạo thay đổi vẫn cần tự kiểm thử và hiểu ảnh hưởng; review là thêm góc nhìn, không phải thay thế các bước khác.
+Do not turn code review into a place where reviewers **bear sole responsibility for quality**. Authors still must test and understand impacts; reviews add another perspective, not a replacement for other steps.
 
-### 8.4. Refactoring giúp duy trì khả năng thay đổi
+### 8.4. Refactoring preserves changeability
 
-Code khó hiểu và phụ thuộc chéo khiến mỗi lần sửa yêu cầu có thể gây lỗi hồi quy. **Refactoring** cải thiện cấu trúc bên trong mà không cố ý thay đổi hành vi bên ngoài, thường được hỗ trợ bằng kiểm thử.
+Hard-to-read code with tangled dependencies makes every requirement change risk regressions. **Refactoring** improves internal structure without intentionally altering external behavior, typically backed by tests.
 
-Ví dụ khi quy tắc lưu tiến độ xuất hiện ở nhiều chỗ, nhóm có thể tập trung xử lý trạng thái xác nhận trong một ranh giới rõ, giảm nguy cơ chỗ này báo “đã lưu” còn chỗ kia báo “đang chờ”.
+For instance, when progress-saving rules appear across several places, the team can centralize confirmation-state handling behind a clear boundary, reducing the risk of one place saying "saved" while another says "pending."
 
-Không coi “refactor cho đẹp” là mục tiêu tự thân; cân nhắc rủi ro, lợi ích bảo trì và khả năng tiến gần mục tiêu sản phẩm.
+Do not treat "refactoring for beauty" as an end in itself; weigh risk, maintenance gain, and movement toward product goals.
 
-## 9. Continuous Integration: phản hồi ngay khi thay đổi được tích hợp
+## 9. Continuous Integration: immediate feedback when changes integrate
 
-**Continuous Integration (CI)** là thực hành tích hợp thay đổi thường xuyên vào codebase chung và dùng các kiểm tra tự động phù hợp để phát hiện vấn đề sớm.
+**Continuous Integration (CI)** is integrating changes frequently into the shared codebase and using appropriate automated checks to catch issues early.
 
-Trong một hệ thống tích hợp tốt, bộ kiểm tra không chỉ báo **đã chạy**, mà phải có ý nghĩa với hành vi và rủi ro sản phẩm.
+In a healthy integration system, checks do not merely report **"ran,"** they must validate meaningful product behaviors and risks.
 
-### 9.1. Các lớp xác minh bổ trợ nhau
+### 9.1. Complementary verification layers
 
-| Mức kiểm tra | Câu hỏi | Ví dụ |
+| Check level | Question | Example |
 |---|---|---|
-| Static checks / lint / type checks | Có sai sót dễ phát hiện trước khi chạy không? | Sai kiểu, quy tắc code, secret vô tình bị đưa vào thay đổi |
-| Unit tests | Một quy tắc nhỏ có đúng trong các trường hợp đã xác định không? | Chỉ xác nhận “đã lưu” sau kết quả thành công |
-| Component/service tests | Một phần dịch vụ xử lý hợp đồng và lỗi phù hợp không? | API lưu tiến độ trả trạng thái có ý nghĩa |
-| Contract/integration tests | Các thành phần hợp tác đúng qua ranh giới không? | UI–API–repository; hợp đồng dịch vụ bên ngoài |
-| End-to-end tests chọn lọc | Hành trình quan trọng có chạy được từ góc nhìn người dùng không? | Đăng nhập → mở bài → lưu → mở lại |
-| Security/performance checks theo rủi ro | Có lỗ hổng hoặc suy giảm đáng chú ý không? | Kiểm soát truy cập, độ trễ lưu, giới hạn tải |
-| Kiểm tra sau triển khai | Phần mềm có hoạt động ổn trong môi trường thực không? | Theo dõi tỷ lệ lỗi và tín hiệu hoàn tất bài |
+| Static checks / lint / type checks | Are there easily caught mistakes before running? | Type errors, coding rules, secrets accidentally committed |
+| Unit tests | Does a small rule hold in defined cases? | Confirm "saved" only after success result |
+| Component/service tests | Does a service boundary honor contracts and errors? | Save-progress API returns meaningful statuses |
+| Contract/integration tests | Do components collaborate cleanly across boundaries? | UI–API–repository; external service contracts |
+| Selective end-to-end tests | Do critical journeys work from user view? | Login → open lesson → save → reopen |
+| Risk-based security/performance checks | Are there notable vulnerabilities or regressions? | Access control, save latency, load limits |
+| Post-deploy checks | Does software run reliably in production? | Monitor error rates and lesson completions |
 
-Không cần bắt mọi kiểm thử chạy ở mọi commit nếu chi phí quá lớn. Có thể tổ chức **phản hồi nhanh trước, kiểm tra chuyên sâu khi thích hợp**, nhưng các điều kiện cần thiết trước khi tích hợp hoặc phát hành phải rõ.
+Not every test must run on every commit if cost is prohibitive. You can structure **fast feedback first, deeper checks when appropriate**, while keeping pre-integration and pre-release criteria explicit.
 
-### 9.2. Pipeline CI minh họa
+### 9.2. Illustrative CI pipeline
 
 ~~~yaml
-# Pseudocode YAML minh họa, không phụ thuộc nền tảng CI cụ thể.
+# Illustrative YAML pseudocode, independent of any specific CI platform.
 pipeline:
   on_change:
     - compile_and_static_checks
@@ -400,453 +400,453 @@ pipeline:
     - respond_and_roll_back_when_thresholds_require
 ~~~
 
-Không có một tập kiểm tra hoặc ngưỡng chuẩn duy nhất cho mọi nhóm. Pipeline thực tế phải phản ánh rủi ro sản phẩm, quy định và năng lực kỹ thuật.
+There is no single test suite or threshold for all teams. Real pipelines must reflect product risk, regulations, and technical capability.
 
-### 9.3. Khi CI đỏ phải làm gì?
+### 9.3. What to do when CI goes red?
 
-1. **Làm rõ nguyên nhân:** lỗi code, môi trường, dữ liệu thử, hạ tầng hay kiểm thử không ổn định?
-2. **Giới hạn ảnh hưởng:** không đưa thay đổi chưa đủ điều kiện vào nơi yêu cầu kết quả đáng tin.
-3. **Phân công phối hợp:** người có thể giải quyết cùng làm rõ và khôi phục trạng thái kiểm tra đáng tin.
-4. **Sửa nguyên nhân:** bổ sung kiểm thử hoặc cải thiện môi trường khi cần, thay vì chỉ chạy lại vô hạn.
-5. **Theo dõi lặp lại:** nếu kiểm thử flaky thường xuyên, nó cần được ưu tiên cải thiện; đừng âm thầm vô hiệu hóa test quan trọng.
+1. **Identify the cause:** code bug, environment, test data, infrastructure, or flaky test?
+2. **Contain impact:** do not merge unverified changes where reliable results are expected.
+3. **Coordinate resolution:** people able to fix collaborate to restore reliable checks.
+4. **Fix the root cause:** add tests or stabilize environments as needed rather than blindly rerunning.
+5. **Track repeats:** if a test flakes regularly, prioritize fixing it; never silently disable important tests.
 
-**Không phải mọi lỗi CI đều phải “dừng cả công ty”**. Mức ứng phó cần dựa trên ảnh hưởng và chính sách, nhưng lỗi phải được hiển thị minh bạch và xử lý có trách nhiệm.
+**Not every CI failure needs to "halt the whole company."** Response proportional to impact and policy is right, yet failures must stay visible and be handled responsibly.
 
-## 10. Chuyển chất lượng từ “cổng cuối” sang nhiều vòng phản hồi
+## 10. Shifting quality from an "end gate" to multiple feedback loops
 
-### 10.1. Shift-left: phát hiện sớm khi có thể
+### 10.1. Shift-left: detect early when possible
 
-*Shift-left* thường nói đến việc đưa việc suy nghĩ và kiểm chứng chất lượng tới sớm hơn:
+*Shift-left* refers to bringing quality thinking and verification earlier:
 
-- Thảo luận tiêu chí chấp nhận khi làm rõ PBI.
-- Kiểm tra rủi ro bảo mật khi quyết định thiết kế.
-- Xây test, code và tích hợp theo lát cắt nhỏ.
-- Chuẩn bị môi trường hoặc hợp đồng API trước khi phụ thuộc thành blocker.
+- Discuss acceptance criteria when refining PBIs.
+- Inspect security risks during design decisions.
+- Build tests, code, and integrations in small slices.
+- Prepare environments or API contracts before dependencies become blockers.
 
-**Shift-left không có nghĩa QA phải kiểm thử mọi thứ sớm bằng mọi giá**. Nó nghĩa là đưa loại phản hồi phù hợp tới điểm sớm nhất có ích.
+**Shift-left does not mean QA must test everything early at any cost.** It means placing the right feedback type at the earliest useful point.
 
-### 10.2. Shift-right: học tiếp từ production
+### 10.2. Shift-right: keep learning from production
 
-Một số vấn đề chỉ lộ ra trong điều kiện thật: hành vi thiết bị hiếm, tải cao, mạng bất thường, dữ liệu lịch sử phức tạp hoặc cách người dùng thực hiện tác vụ.
+Some issues only appear under real conditions: rare device quirks, heavy traffic, flaky networks, messy historical data, or unexpected user workflows.
 
-Các biện pháp có thể gồm:
+Measures can include:
 
-- Theo dõi tín hiệu lỗi, độ trễ và tỷ lệ tác vụ hoàn thành.
-- Phát hành theo đợt nhỏ, giới hạn nhóm dùng thử khi phù hợp.
-- Dùng feature flag có chiến lược quản lý và gỡ bỏ rõ ràng.
-- Có quy trình rollback, khôi phục hoặc vô hiệu hóa chức năng khi cần.
-- Tiếp nhận hỗ trợ khách hàng và phản hồi sản phẩm có cấu trúc.
+- Monitoring error signals, latency, and task completion rates.
+- Releasing in small waves, bounding trial groups where suitable.
+- Using feature flags with clear management and removal strategies.
+- Having rollback, recovery, or kill-switch procedures when needed.
+- Structured intake of customer support and product feedback.
 
-**Quan sát sau phát hành không thay thế kiểm thử trước phát hành.** Hai chiều kết hợp để học và bảo vệ người dùng.
+**Post-release observation does not replace pre-release testing.** Both directions combine to learn and protect users.
 
-### 10.3. Khi phát hiện lỗi sản xuất nghiêm trọng
+### 10.3. When a severe production defect occurs
 
-Ví dụ hệ thống ghi mất tiến độ của người học:
+For example, the system loses learner progress:
 
-- **Ưu tiên bảo vệ người dùng và dữ liệu** theo mức độ sự cố.
-- Kích hoạt phản ứng theo chính sách, xác định người chịu trách nhiệm và truyền thông phù hợp.
-- Cô lập tác động, tạm dừng phát hành liên quan hoặc khôi phục phiên bản khi cần và khả thi.
-- Xác minh sửa lỗi/khôi phục bằng bằng chứng, không chỉ vì log báo “đã deploy”.
-- Hậu kiểm nguyên nhân hệ thống: vì sao lỗi lọt qua, tín hiệu nào bị bỏ qua, bước phòng ngừa nào đáng đầu tư?
+- **Prioritize protecting users and data** proportional to severity.
+- Trigger policy-defined response, identify owners, and communicate clearly.
+- Isolate impact, pause related rollouts, or roll back when needed and feasible.
+- Verify fix/recovery with evidence, not merely because logs say "deployed."
+- Conduct systemic postmortem: why did it escape, what signals were missed, what prevention is worth investing in?
 
-Tư duy Jidoka được vận dụng ở đây theo nghĩa **không tiếp tục lan rộng lỗi đã nhận biết**, chứ không tự động tắt tất cả dịch vụ nếu điều đó còn gây hại hơn.
+Jidoka thinking applies here in the sense of **not letting known defects keep spreading**, rather than blindly shutting down every service if doing so causes worse harm.
 
-## 11. Tích hợp Lean với Scrum và Kanban
+## 11. Integrating Lean with Scrum and Kanban
 
-### 11.1. Scrum: DoD bảo vệ Increment, Sprint Goal giữ định hướng
+### 11.1. Scrum: DoD protects the Increment, Sprint Goal preserves focus
 
-Scrum dựa trên **minh bạch, kiểm tra và thích ứng**. Với chất lượng:
+Scrum rests on **transparency, inspection, and adaptation**. Regarding quality:
 
-- **Product Goal** giúp nhóm xác định giá trị thật cần tạo.
-- **Sprint Goal** giữ sự tập trung khi có thông tin mới.
-- **Increment + DoD** tạo chuẩn chung về phần sản phẩm thật sự hoàn thành.
-- **Daily Scrum** giúp Developers kiểm tra tiến độ và điều chỉnh kế hoạch.
-- **Sprint Review** giúp cùng stakeholder kiểm tra Increment và bối cảnh sản phẩm.
-- **Sprint Retrospective** giúp cải tiến chất lượng và hiệu quả cách làm.
+- **Product Goal** keeps the team anchored on real value to create.
+- **Sprint Goal** keeps focus when new info emerges.
+- **Increment + DoD** creates a shared standard for genuinely finished product.
+- **Daily Scrum** lets Developers check progress and adapt plans.
+- **Sprint Review** inspects Increment and product context with stakeholders.
+- **Sprint Retrospective** improves quality and effectiveness of ways of working.
 
-Trong Sprint, **chất lượng không được giảm**; Developers có thể thương lượng phạm vi với Product Owner khi hiểu biết tăng, miễn không gây nguy hại Sprint Goal. Không đồng nhất “Scrum có timebox” với “được phép gắn Done cho phần chưa đạt DoD”.
+During a Sprint, **quality cannot drop**; Developers can negotiate scope with the Product Owner as understanding grows, provided the Sprint Goal is not endangered. Never equate "Scrum has timeboxes" with "marking unfinished items Done."
 
-### 11.2. Kanban: quản lý dòng công việc và phơi bày vấn đề sớm
+### 11.2. Kanban: managing workflow and exposing issues early
 
-Nếu PBI bị chờ review và kiểm thử trong nhiều ngày, ngay cả người viết code giỏi cũng khó đưa Increment tới người dùng.
+If PBIs sit waiting days for review and testing, even skilled coders struggle to get Increments to users.
 
-Kanban giúp:
+Kanban helps by:
 
-- Định nghĩa rõ **workflow**, điểm bắt đầu và kết thúc.
-- **Kiểm soát WIP** để giảm mở việc dở dang.
-- Làm hiển thị **blocked items**, work item age và các hàng chờ.
-- Dùng **throughput, cycle time, WIP và work item age** để xem hiệu quả của cải tiến.
-- Thử chính sách pull phù hợp, ưu tiên hoàn tất việc đang mở thay vì tăng số ticket bắt đầu.
+- Clearly defining **workflow**, start, and finish points.
+- **Controlling WIP** to curb starting unfinished work.
+- Making **blocked items**, work item age, and queues visible.
+- Using **throughput, cycle time, WIP, and work item age** to evaluate improvements.
+- Trying appropriate pull policies, prioritizing finishing open work over opening new tickets.
 
-Không xem giảm WIP là bảo đảm throughput sẽ tăng; cần đo thực tế và xem chất lượng cùng outcome.
+Do not assume cutting WIP guarantees throughput will rise; measure reality alongside quality and outcomes.
 
-### 11.3. XP: thực hành kỹ thuật hỗ trợ chất lượng ở nguồn
+### 11.3. XP: technical practices supporting quality at the source
 
-XP bổ trợ bằng **TDD, CI, refactoring, pair programming và kiểm thử tự động**. Kết hợp thực tế có thể như sau:
+XP complements via **TDD, CI, refactoring, pair programming, and automated tests**. Practical pairing can look like:
 
-| Vấn đề | Lean đặt câu hỏi | Scrum/Kanban/XP hỗ trợ |
+| Problem | Lean asks | Scrum/Kanban/XP support |
 |---|---|---|
-| Lỗi chỉ xuất hiện cuối Sprint | Vì sao phản hồi tới quá muộn? | PBI nhỏ, kiểm thử sớm, CI, WIP hợp lý |
-| Không ai biết “Done” có nghĩa gì | Chuẩn chất lượng ở đâu? | DoD, acceptance criteria, minh bạch trạng thái |
-| Review và QA bị quá tải | Hệ thống đang tạo hàng chờ ở đâu? | Kanban WIP limit, chia sẻ kỹ năng, pairing |
-| Người dùng vẫn gặp khó dù test xanh | Có đang xây sai điều người dùng cần? | Product Goal, Sprint Review, feedback, thử nghiệm |
-| Lỗi hồi quy lặp lại | Có thể phòng ngừa từ nguồn nào? | TDD khi phù hợp, refactoring, contract tests, hậu kiểm |
+| Bugs appear only at Sprint end | Why does feedback arrive so late? | Small PBIs, early testing, CI, sensible WIP |
+| Nobody knows what "Done" means | Where is the quality standard? | DoD, acceptance criteria, transparent status |
+| Review and QA overloaded | Where is the system creating queues? | Kanban WIP limits, skill sharing, pairing |
+| Users still struggle despite green tests | Are we building the wrong thing? | Product Goal, Sprint Review, feedback, experiments |
+| Regression bugs repeat | Where can they be prevented at source? | TDD where fitting, refactoring, contract tests, postmortems |
 
-Đây không phải công thức phải áp dụng mọi thực hành cho mọi dự án. Điều quan trọng là chọn cơ chế giúp **phát hiện sai lệch sớm và giảm chi phí làm lại** theo rủi ro thực.
+This is not a rigid recipe forcing every practice onto every project. What matters is picking mechanisms that **detect deviations early and cut rework costs** aligned with real risks.
 
-## 12. Tình huống xuyên suốt: sửa lỗi lưu tiến độ bằng built-in quality
+## 12. End-to-end scenario: fixing progress-save bugs with built-in quality
 
-### 12.1. Bối cảnh và tín hiệu
+### 12.1. Context and signals
 
-Một nền tảng học trực tuyến có Product Goal:
+An online learning platform has the Product Goal:
 
-> “Người học có thể hoàn thành bài đầu và tiếp tục học mà không mất tiến độ trong các điều kiện được hỗ trợ.”
+> "Learners can complete their first lesson and resume studying without losing progress under supported conditions."
 
-Người dùng phản ánh rằng khi mạng yếu, ứng dụng đôi khi báo đã lưu nhưng sau khi mở lại bài không thấy tiến độ. Bộ phận hỗ trợ gặp nhiều trường hợp khó tái hiện.
+Users report that on weak networks, the app sometimes says saved yet reloading the lesson shows no progress. Support encounters many hard-to-reproduce tickets.
 
-Nhóm kiểm tra dữ liệu, log được phép truy cập và các bước tái hiện. Họ nhận thấy:
+The team checks permitted data, logs, and reproduction steps. They observe:
 
-1. Frontend hiển thị thành công khi yêu cầu được gửi đi, **chưa chờ xác nhận lưu**.
-2. API có thể trả lỗi tạm thời, nhưng cách phân biệt các trạng thái thất bại chưa rõ.
-3. Kiểm thử hiện tại chỉ có đường đi thành công trên mạng ổn định.
-4. PBI từng được đánh dấu Done vì code hoàn thành, mặc dù thử nghiệm trên mạng yếu chưa nằm trong tiêu chí.
+1. Frontend displays success as soon as the request fires, **without awaiting save confirmation**.
+2. API can return transient errors, yet failure states lack clear distinction.
+3. Current tests cover only happy paths on stable networks.
+4. PBIs had been marked Done once coding finished, even though weak-network testing was outside criteria.
 
-Đây là vấn đề **hành vi, quá trình và minh bạch chất lượng**, không chỉ là một lỗi ở một hàm.
+This is a **behavior, process, and quality-transparency** problem, not merely a bug in one function.
 
-### 12.2. Làm rõ trạng thái đúng với Product Owner và Tester
+### 12.2. Clarifying right states with Product Owner and Testers
 
-Nhóm thảo luận:
+The team discusses:
 
-- Khi nào mới có bằng chứng đã lưu thành công?
-- Người học cần thấy trạng thái gì trong lúc đang chờ?
-- Nếu mất kết nối, hành vi thử lại được phép như thế nào?
-- Nếu có thao tác từ hai thiết bị, quy tắc xung đột là gì?
-- Những dữ liệu hoặc trạng thái nào không được để lộ sang người dùng khác?
+- When is there proof of successful saving?
+- What status should learners see while waiting?
+- On connection loss, what retry behavior is allowed?
+- With actions from two devices, what is the conflict rule?
+- Which data or statuses must never leak to other users?
 
-Sau đó chuyển thành acceptance criteria, kiểm thử và các mục chất lượng áp dụng trong DoD.
+These then become acceptance criteria, tests, and applicable quality items in DoD.
 
-### 12.3. Cắt một lát dọc nhỏ
+### 12.3. Cutting a small vertical slice
 
-Thay vì xây đồng thời một hệ thống đồng bộ offline rất lớn, nhóm chọn lát cắt:
+Instead of building a massive offline sync engine all at once, the team picks a slice:
 
-> “Với một bài học và một thiết bị trong phạm vi đã chọn, giao diện chỉ xác nhận đã lưu khi dịch vụ có kết quả hợp lệ; khi thất bại, người học thấy trạng thái phù hợp và có thể xử lý theo chính sách.”
+> "For one lesson and one device in the chosen scope, the UI confirms saved only when the service returns a valid result; on failure, learners see accurate status and can act per policy."
 
-Lát cắt này đi qua **UI → API → lưu dữ liệu → kiểm thử → khả năng quan sát**. Nó chưa giải quyết mọi kịch bản hai thiết bị hoặc offline dài ngày, nhưng có thể tích hợp và kiểm chứng một hành vi quan trọng.
+This slice traverses **UI → API → data storage → testing → observability**. It does not solve every multi-device or prolonged-offline scenario yet, yet integrates and verifies a vital behavior.
 
-### 12.4. Dùng nhiều lớp xây chất lượng
+### 12.4. Using multiple layers to build quality in
 
-| Lớp | Hành động | Bằng chứng kiểm chứng |
+| Layer | Action | Verification evidence |
 |---|---|---|
-| Làm rõ nghiệp vụ | Thống nhất trạng thái “đang lưu”, “đã xác nhận”, “thất bại” | Acceptance criteria đã được xem bằng ví dụ |
-| Thiết kế | Tách trạng thái xác nhận khỏi sự kiện bấm nút | Hợp đồng phản hồi API phù hợp |
-| Unit/component | Kiểm thử nhánh kết quả thành công và lỗi | Test tự động đỏ trước sửa, xanh sau sửa nếu dùng TDD |
-| Integration | Kiểm tra UI–API–repository trên mạng không ổn định giả lập | Không có thông báo thành công giả ở kịch bản đã chọn |
-| Review | Xem xử lý trạng thái, rủi ro đồng thời, quyền truy cập | Nhận xét và quyết định được xử lý |
-| CI | Chạy kiểm thử thường xuyên khi tích hợp | Build và kiểm thử bắt buộc đạt |
-| DoD | Xác minh chất lượng của lát cắt | Increment tích hợp đạt chuẩn |
-| Production | Theo dõi lỗi lưu và phản hồi người dùng | Có dữ liệu để quyết định mở rộng hoặc sửa tiếp |
+| Business clarification | Align on "saving," "confirmed," and "failed" states | Acceptance criteria reviewed with examples |
+| Design | Decouple confirmation state from button-click event | Fitting API response contract |
+| Unit/component | Test success and failure result branches | Automated tests red before fix, green after if using TDD |
+| Integration | Check UI–API–repository on simulated unstable networks | Zero fake success notices in chosen scenarios |
+| Review | Check state handling, concurrency risks, access rights | Comments and decisions resolved |
+| CI | Run tests regularly on integration | Required build and checks pass |
+| DoD | Verify slice quality | Integrated Increment meets standard |
+| Production | Monitor save errors and user feedback | Data available to decide scaling or further fixes |
 
-### 12.5. Chặn lỗi lan thay vì đẩy việc qua cổng
+### 12.5. Stopping defects from spreading instead of pushing past gates
 
-Giả sử một kiểm thử tích hợp phát hiện UI vẫn báo đã lưu trước khi backend xác nhận. Nhóm:
+Suppose an integration test catches the UI still flashing saved before backend confirmation. The team:
 
-1. **Không chuyển PBI sang Done**.
-2. Ghi rõ trường hợp thất bại trên bảng và trong kết quả CI.
-3. Developers phối hợp xử lý, tránh mở thêm nhiều PBI nếu WIP đang cao.
-4. Sửa nguyên nhân, chạy lại kiểm thử và review phần ảnh hưởng.
-5. Chỉ tạo Increment hoàn thành khi lát cắt đạt DoD.
+1. **Does not move the PBI to Done**.
+2. Explicitly records the failing case on the board and CI output.
+3. Developers collaborate to resolve it, avoiding opening more PBIs while WIP is high.
+4. Fix the root cause, rerun tests, and review affected parts.
+5. Create the completed Increment only once the slice meets DoD.
 
-Đây là cách áp dụng tinh thần **Jidoka/Andon** trong quá trình làm phần mềm: tín hiệu lỗi được hiển thị và giải quyết gần nơi phát sinh, không đẩy trách nhiệm sửa sang bước sau.
+This applies **Jidoka/Andon** spirit in software work: error signals become visible and are resolved near their source rather than pushed downstream.
 
-### 12.6. Phát hành có kiểm soát và quan sát
+### 12.6. Controlled release and observation
 
-Giả sử nhóm triển khai cho một nhóm người dùng thử phù hợp, có cách theo dõi lỗi lưu và khả năng khôi phục khi cần. Họ quan sát:
+Suppose the team rolls out to a suitable trial group with save-error tracking and recovery ready. They observe:
 
-- Tỷ lệ thao tác lưu không được xác nhận.
-- Tỷ lệ người dùng nhìn thấy trạng thái lỗi nhưng không thể tiếp tục học.
-- Số báo cáo mất tiến độ có thể xác minh.
-- Tỷ lệ người học tiếp tục bài hoặc hoàn thành bài đầu.
-- Độ trễ lưu và các lỗi mới phát sinh sau thay đổi.
+- Rate of unconfirmed save attempts.
+- Rate of users seeing error status yet unable to keep studying.
+- Verified progress-loss reports.
+- Rate of learners resuming or finishing the first lesson.
+- Save latency and newly emerging bugs post-change.
 
-**Ví dụ số liệu giả định**, để luyện cách đọc:
+**Hypothetical illustrative metrics** to practice reading data:
 
-| Chỉ báo | Trước thay đổi | Sau thay đổi | Điều cần xem thêm |
+| Indicator | Before change | After change | What else to verify |
 |---|---:|---:|---|
-| Báo cáo mất tiến độ được xác minh trong giai đoạn đo | 18 | 5 | Lượng người dùng và thời gian quan sát có tương đương? |
-| Tỷ lệ thao tác lưu gặp lỗi đo được | 4,0% | 1,5% | Định nghĩa sự kiện và phân khúc có giữ nguyên? |
-| Tỷ lệ hoàn thành bài đầu trong 7 ngày | 27% | 29% | Có thay đổi đồng thời về nội dung, chiến dịch hoặc thiết bị? |
+| Verified progress-loss reports in window | 18 | 5 | Were user volume and observation duration comparable? |
+| Measured failed save-action rate | 4.0% | 1.5% | Did event definitions and segments stay constant? |
+| 7-day first-lesson completion rate | 27% | 29% | Did content, campaigns, or devices shift concurrently? |
 
-Các con số **không chứng minh quan hệ nhân quả** và không phải chuẩn tham chiếu. Giảm số lỗi báo cáo có thể đến từ việc ít người dùng hơn, hệ thống đo thay đổi hoặc việc người dùng không phát hiện lỗi. Cần kiểm tra mẫu số, độ phủ theo dõi và những yếu tố gây nhiễu.
+These numbers **do not prove causality** and are not benchmarks. Fewer reported bugs can come from fewer users, altered tracking, or undetected bugs. Check denominators, tracking coverage, and confounders.
 
-### 12.7. Cải tiến sau khi xử lý lỗi
+### 12.7. Improving after fixing the defect
 
-Trong Sprint Retrospective hoặc hậu kiểm phù hợp, nhóm đặt câu hỏi:
+In Sprint Retrospective or an appropriate postmortem, the team asks:
 
-> “Tại sao trạng thái lưu chưa xác nhận vẫn lọt tới môi trường dùng thử, và cơ chế tối thiểu nào giúp tránh lỗi cùng loại lặp lại?”
+> "Why did an unconfirmed save state still reach the trial environment, and what minimal mechanism helps prevent similar defects from recurring?"
 
-Giả thuyết cải tiến:
+Improvement hypotheses:
 
-- Đưa tình huống **thành công–thất bại–chưa biết kết quả** vào buổi làm rõ PBI liên quan thao tác dữ liệu.
-- Thêm kiểm thử hợp đồng/CI để phát hiện phản hồi không nhất quán.
-- Tích hợp sớm các lát cắt qua giao diện và API.
-- Làm rõ Definition of Done với các thay đổi ảnh hưởng dữ liệu người dùng.
+- Include **success–failure–unknown outcome** scenarios during PBI refinement for data operations.
+- Add contract/CI tests catching inconsistent responses.
+- Integrate slices early across UI and API.
+- Clarify Definition of Done for changes affecting user data.
 
-Không tự động yêu cầu tất cả PBI của toàn sản phẩm phải có hàng chục trường hợp lỗi. Chọn **cơ chế theo mức rủi ro**, rồi theo dõi chi phí và lợi ích thực tế.
+Do not blindly require every PBI across the whole product to list dozens of error cases. Pick **mechanisms matching risk level**, then monitor actual cost and benefit.
 
-## 13. Đo chất lượng mà không biến chỉ số thành mục tiêu tự thân
+## 13. Measuring quality without turning metrics into ends in themselves
 
-Một nhóm chỉ đo **số bug tìm thấy** có thể khuyến khích ghi nhiều bug nhỏ nhưng bỏ qua vấn đề lớn. Nếu chỉ đo **tỷ lệ test pass**, nhóm có thể xóa hoặc bỏ qua test khó. Nếu chỉ đo **throughput**, nhóm có thể chia ticket nhỏ hoặc báo Done sớm.
+A team measuring only **bugs found** may incentivize logging trivial bugs while ignoring major issues. Measuring only **test pass rate** can encourage deleting or skipping hard tests. Measuring only **throughput** can prompt splitting tiny tickets or prematurely calling Done.
 
-Cần xem một tập tín hiệu cân bằng:
+Examine a balanced set of signals:
 
-| Nhóm tín hiệu | Ví dụ | Câu hỏi nên hỏi | Giới hạn |
+| Signal group | Example | Question to ask | Limitation |
 |---|---|---|---|
-| **Phòng ngừa** | Tỷ lệ PBI có ví dụ lỗi quan trọng được làm rõ sớm | Nhóm có ngăn hiểu sai trước khi code không? | Không phải càng nhiều case càng tốt |
-| **Phản hồi kỹ thuật** | Thời gian từ commit tới kết quả CI, lỗi kiểm thử lặp | Kiểm tra có nhanh, đáng tin và hữu ích không? | CI xanh không bảo đảm đúng nhu cầu |
-| **Chất lượng sau phát hành** | Lỗi nghiêm trọng, lỗi hồi quy, lỗi ảnh hưởng dữ liệu | Có lỗi lọt tới người dùng không? | Số lỗi phụ thuộc lượng dùng và khả năng phát hiện |
-| **Khả năng phục hồi** | Thời gian phát hiện, khôi phục hoặc cô lập sự cố | Khi có lỗi, nhóm phản ứng có hiệu quả không? | Cần phân loại mức độ, không chỉ lấy một trung bình |
-| **Dòng công việc** | WIP, cycle time, throughput, work item age | Chất lượng có bị dồn ở một khâu không? | Không tự đo giá trị người dùng |
-| **Giá trị sản phẩm** | Người học hoàn thành bài, giữ được tiến độ, phản hồi | Sản phẩm có giải quyết vấn đề không? | Outcome chịu ảnh hưởng bởi nhiều biến |
-| **Sức khỏe nhóm** | Tỷ lệ làm lại, thời gian chờ review, áp lực ngoài giờ | Cách tạo chất lượng có bền vững không? | Cần xem ngữ cảnh và phản hồi định tính |
+| **Prevention** | Share of PBIs with critical failure cases clarified early | Is the team preventing misunderstandings before coding? | More cases are not automatically better |
+| **Technical feedback** | Time from commit to CI result, recurring test failures | Are checks fast, reliable, and useful? | Green CI does not guarantee right user need |
+| **Post-release quality** | Critical bugs, regressions, data-affecting bugs | Are bugs escaping to users? | Bug counts depend on usage volume and detection |
+| **Recovery capability** | Time to detect, restore, or isolate incidents | When bugs happen, does the team respond well? | Must stratify by severity, not just one average |
+| **Workflow** | WIP, cycle time, throughput, work item age | Is quality piling up at one stage? | Does not measure user value on its own |
+| **Product value** | Learners finish lessons, keep progress, feedback | Does the product solve the problem? | Outcomes are influenced by many variables |
+| **Team health** | Rework rate, review wait time, overtime pressure | Is the way quality is built sustainable? | Requires context and qualitative input |
 
-### 13.1. Một số phép tính dễ dùng
+### 13.1. Simple useful calculations
 
-**Tỷ lệ lỗi thao tác lưu** với cách đo nhất quán:
+**Save-action error rate** under consistent measurement:
 
 \[
-\text{Tỷ lệ lỗi lưu} =
-\frac{\text{Số thao tác lưu lỗi theo định nghĩa}}
-{\text{Tổng thao tác lưu đủ điều kiện được quan sát}}
+\text{Save error rate} =
+\frac{\text{Save actions failing per definition}}
+{\text{Total eligible observed save actions}}
 \times 100\%.
 \]
 
-**Thời gian sửa lỗi có ý nghĩa** nên đo từ một điểm bắt đầu tới kết thúc được thống nhất, chẳng hạn từ lúc xác nhận sự cố tới khi khôi phục hành vi; không tự động trộn thời gian nhận phản ánh với thời gian sửa code nếu mục đích đo khác nhau.
+**Meaningful bug-fix time** should measure between an agreed start and end—for example, from incident confirmation to behavior restoration—rather than mixing intake delays with code-fix times when measurement purposes differ.
 
-**Tỷ lệ làm lại do lỗi** có thể tính bằng số hạng mục phải mở lại vì sai hành vi trên tổng số hạng mục cùng loại trong một giai đoạn. Nhưng cần phân biệt **làm lại vì lỗi** với **đổi giải pháp có chủ đích sau phản hồi người dùng** — học hỏi hợp lý không nhất thiết là lãng phí.
+**Defect rework rate** can count items reopened due to wrong behavior divided by total items of that type in a period. Yet distinguish **rework from bugs** from **intentional solution pivots after user feedback**—reasonable learning is not necessarily waste.
 
-### 13.2. Số liệu nên dùng để ra quyết định
+### 13.2. Metrics should inform decisions
 
-Ví dụ:
+Example:
 
-> “Ba Sprint gần đây, số PBI chờ tích hợp quá lâu tăng và lỗi hồi quy phát hiện cuối Sprint nhiều hơn. Nhóm sẽ thử giảm WIP và đưa kiểm thử tích hợp của luồng chính vào sớm. Ta sẽ xem lại cycle time, work item age, lỗi và khả năng đạt DoD, không chỉ số ticket Done.”
+> "Over the last three Sprints, PBIs waiting long for integration rose and regressions caught at Sprint end increased. The team will try lowering WIP and integrating main-flow tests earlier. We will review cycle time, work item age, defects, and DoD attainment, not just Done ticket counts."
 
-Đây là **một giả thuyết cải tiến**. Nếu các chỉ báo không tiến triển, nhóm phải điều chỉnh phương pháp, không ép số liệu chứng minh lựa chọn ban đầu luôn đúng.
+This is **an improvement hypothesis**. If indicators fail to improve, the team must adjust the approach rather than forcing metrics to validate the initial guess.
 
-## 14. Chất lượng cũng là vấn đề tổ chức và cộng tác
+## 14. Quality is also an organizational and collaboration issue
 
-### 14.1. Ai chịu trách nhiệm?
+### 14.1. Who is accountable?
 
-Trong Scrum, **Scrum Team** chịu trách nhiệm tạo Increment có giá trị và hữu ích. **Developers** có trách nhiệm bảo đảm chất lượng bằng cách tuân thủ DoD, lập kế hoạch, thích ứng công việc và chịu trách nhiệm nghề nghiệp với nhau. **Product Owner** tối đa hóa giá trị và làm rõ Product Backlog; **Scrum Master** hỗ trợ hiệu quả Scrum Team và cách áp dụng Scrum.
+In Scrum, the **Scrum Team** is accountable for creating a valuable, useful Increment. **Developers** are accountable for instilling quality by adhering to DoD, planning, adapting work, and holding one another professionally accountable. The **Product Owner** maximizes value and clarifies the Product Backlog; the **Scrum Master** supports Scrum Team effectiveness and Scrum adoption.
 
-Chức danh QA, Tester, SRE, Security Engineer hoặc UX Designer không tự xác định người đó có hay không thuộc Developers; điều này phụ thuộc việc họ có là thành viên Scrum Team cùng tạo Increment hay là chuyên gia bên ngoài được mời hỗ trợ.
+Job titles like QA, Tester, SRE, Security Engineer, or UX Designer do not by themselves dictate whether someone is among Developers; that depends on whether they are Scrum Team members co-creating the Increment or external specialists invited to assist.
 
-**Chất lượng được chia sẻ nhưng không có nghĩa mọi người làm mọi việc.** Cần biết rõ ai cung cấp chuyên môn và các quyền phê duyệt bắt buộc theo chính sách tổ chức.
+**Quality is shared, yet does not mean everyone does everything.** Clarify who provides specialty expertise and which approvals are mandatory under organizational policies.
 
-### 14.2. Không biến quy trình chất lượng thành hàng chờ mới
+### 14.2. Do not turn quality processes into new queues
 
-Một quy trình yêu cầu mọi thay đổi nhỏ chờ ba người ký có thể tạo thời gian chờ lớn mà không tăng chất lượng tương ứng. Ngược lại, bỏ review cần thiết ở thay đổi quyền truy cập có thể tạo rủi ro nghiêm trọng.
+A process requiring three signatures for every tiny change creates huge waits without commensurate quality gains. Conversely, skipping needed reviews on access-control changes invites severe risk.
 
-Hãy phân loại theo **rủi ro và tác động**:
+Tier by **risk and impact**:
 
-- Thay đổi nhỏ, dễ đảo ngược: kiểm tra và review vừa đủ.
-- Thay đổi hành vi nghiệp vụ: acceptance criteria và kiểm thử hồi quy có liên quan.
-- Thay đổi dữ liệu, xác thực, tài chính hoặc an toàn: mức kiểm chứng, tham vấn và phê duyệt phù hợp theo chính sách.
-- Thay đổi kiến trúc nhiều nhóm: kiểm tra hợp đồng, kế hoạch chuyển đổi và vận hành, bằng chứng tương thích.
+- Small, reversible changes: proportional checks and reviews.
+- Business behavior changes: relevant acceptance criteria and regression tests.
+- Data, auth, financial, or safety changes: appropriate verification, consultation, and approvals per policy.
+- Cross-team architectural changes: contract checks, migration and ops plans, compatibility evidence.
 
-**Lean tìm cách giảm lãng phí**, không cho phép cắt bỏ kiểm soát thiết yếu chỉ vì chúng mất thời gian.
+**Lean seeks to reduce waste**, never permitting dropping essential controls merely because they take time.
 
-### 14.3. Giao tiếp trực tiếp và dấu vết vừa đủ
+### 14.3. Direct communication and just-enough trace
 
-Khi xuất hiện bất đồng “đã lưu” có nghĩa gì, một cuộc trao đổi ngắn với ví dụ cụ thể có thể sửa hiểu nhầm nhanh. Sau đó ghi **quyết định, acceptance criteria, kiểm thử và rủi ro** ở nơi người khác tìm được.
+When disagreement arises over what "saved" means, a brief conversation with concrete examples clears misunderstandings fast. Then record **decisions, acceptance criteria, tests, and risks** where others can find them.
 
-Không nên đẩy toàn bộ kiến thức vào tin nhắn cá nhân, cũng không bắt mọi quyết định nhỏ phải có biên bản dài. Mục tiêu là **đúng thông tin, đúng lúc, đủ để làm và kiểm chứng**.
+Neither trap all knowledge in private chats nor force long minutes for every minor choice. Aim for **the right info, at the right time, sufficient to build and verify**.
 
-## 15. Những cách hiểu sai thường gặp
+## 15. Common misconceptions
 
-| Cách hiểu sai | Vì sao không phù hợp | Cách điều chỉnh |
+| Misconception | Why it falls short | Correction |
 |---|---|---|
-| “Chất lượng là việc của QA.” | Sai lệch từ yêu cầu, thiết kế, code và vận hành đã phát sinh trước khi QA kiểm tra | Cùng làm rõ và xác minh trong toàn dòng phát triển |
-| “Càng nhiều test case càng chất lượng.” | Có thể lặp, giòn, chậm và không kiểm tra rủi ro thật | Ưu tiên kịch bản quan trọng, khả năng bảo trì và nhiều lớp phản hồi |
-| “CI xanh nghĩa là người dùng sẽ hài lòng.” | Tính năng có thể đúng code nhưng sai nhu cầu | Quan sát outcome và phản hồi sản phẩm |
-| “Không cần kiểm thử sau phát hành vì đã shift-left.” | Production có điều kiện khác môi trường thử | Kết hợp kiểm tra trước với quan sát/khả năng phục hồi sau |
-| “Jidoka nghĩa là dừng mọi công việc nếu một test lỗi.” | Vận dụng quá máy móc có thể gây hại | Hiển thị và xử lý sai lệch theo mức rủi ro, không lan lỗi |
-| “Poka-yoke loại bỏ mọi khả năng mắc lỗi.” | Cơ chế phòng ngừa vẫn có giới hạn | Dùng nhiều lớp phòng vệ và tiếp tục kiểm chứng |
-| “Muốn kịp deadline thì hạ Definition of Done.” | Làm mất ý nghĩa Done và đẩy rủi ro sang người dùng | Thương lượng phạm vi/ngày, bảo vệ tiêu chuẩn chất lượng |
-| “Code review càng lâu càng chắc chắn.” | Có thể tạo điểm tắc, người review quá tải | Review theo rủi ro, thay đổi nhỏ, kiểm thử và tự động hóa phù hợp |
-| “Giảm WIP luôn tăng throughput.” | Giới hạn quá thấp hoặc kỹ năng thiếu có thể làm chậm | Thử nghiệm, xem cycle time, throughput và chất lượng |
-| “Bug trong production chứng minh người viết code yếu.” | Khuyến khích giấu vấn đề, bỏ qua điều kiện hệ thống | Hậu kiểm không đổ lỗi, tìm nguyên nhân và kiểm soát |
-| “Refactoring không tạo tính năng nên là lãng phí.” | Nợ kỹ thuật có thể gây lỗi và cản việc thay đổi | Đánh giá rủi ro, lợi ích và khả năng bảo trì |
-| “Tất cả lỗi phải sửa ngay bất kể mức tác động.” | Đẩy nhóm vào thay đổi ưu tiên tùy hứng | Phân loại nghiêm trọng, liên kết mục tiêu và nghĩa vụ |
-| “Nhiều dashboard đồng nghĩa minh bạch.” | Dữ liệu có thể sai định nghĩa hoặc không có hành động | Dùng chỉ số có câu hỏi và quyết định rõ |
-| “Đã qua cuối Sprint thì PBI chưa kiểm thử vẫn tính Done.” | Trái DoD và tính minh bạch Increment | Đánh dấu chưa Done, xem lại trong Product Backlog |
+| "Quality is QA's job." | Defects in requirements, design, code, and ops arise before QA tests | Clarify and verify collaboratively across the whole stream |
+| "More test cases always mean higher quality." | Can be redundant, brittle, slow, and miss real risks | Prioritize critical scenarios, maintainability, and layered feedback |
+| "Green CI means users will be happy." | Code can pass tests yet miss user needs | Observe outcomes and product feedback |
+| "No post-release checks needed once shifted left." | Production differs from test environments | Pair pre-checks with post-release observability/recovery |
+| "Jidoka means halting all work if one test fails." | Over-mechanical application can cause harm | Expose and handle deviations by risk level without spreading bugs |
+| "Poka-yoke eliminates all possibility of error." | Preventive mechanisms still have limits | Use defense in depth and continue verifying |
+| "To hit deadlines, lower Definition of Done." | Destroys Done meaning and pushes risk onto users | Negotiate scope/dates; protect quality standards |
+| "Longer code reviews are always safer." | Creates bottlenecks and overloaded reviewers | Review by risk, small changes, tests, and suitable automation |
+| "Cutting WIP always raises throughput." | Too-low limits or missing skills can slow things | Experiment, watch cycle time, throughput, and quality |
+| "Production bugs prove weak programmers." | Encourages hiding issues and ignores system conditions | Blameless postmortems; fix root causes and controls |
+| "Refactoring builds no features so it is waste." | Tech debt can breed bugs and block changes | Assess risk, benefit, and maintainability |
+| "Every bug must be fixed immediately regardless of impact." | Drives erratic priority thrashing | Triage severity against goals and obligations |
+| "Many dashboards equal transparency." | Data may use wrong definitions or spark no action | Use metrics tied to clear questions and decisions |
+| "At Sprint end, untested PBIs still count as Done." | Violates DoD and Increment transparency | Mark unfinished, revisit in Product Backlog |
 
-## 16. Checklist thực hành built-in quality
+## 16. Built-in quality practice checklist
 
-### Trước khi bắt đầu một PBI
+### Before starting a PBI
 
-1. **Giá trị:** hạng mục giúp Product Goal hoặc giảm rủi ro quan trọng nào?
-2. **Người dùng:** tình huống sử dụng bình thường và lỗi quan trọng đã rõ chưa?
-3. **Ví dụ:** Product Owner, Developers và Tester có thống nhất được hành vi kiểm chứng không?
-4. **Rủi ro:** có liên quan dữ liệu, truy cập, an toàn, hiệu năng hay vận hành không?
-5. **Phạm vi:** có thể chia thành lát dọc nhỏ, tích hợp và kiểm chứng sớm không?
+1. **Value:** which Product Goal or key risk does the item serve?
+2. **Users:** are normal usage and key failure scenarios clear?
+3. **Examples:** do Product Owner, Developers, and Testers agree on verifiable behavior?
+4. **Risks:** does it touch data, access, safety, performance, or ops?
+5. **Scope:** can it split into a small vertical slice integrated and verified early?
 
-### Khi phát triển
+### During development
 
-6. **Kiểm thử ở nguồn:** logic nào có thể được phòng ngừa hoặc phát hiện sớm qua test/thiết kế?
-7. **Tích hợp:** các thay đổi có được tích hợp và kiểm tra thường xuyên không?
-8. **Review:** có phản hồi phù hợp về hành vi, thiết kế và rủi ro không?
-9. **Workflow:** WIP và blocker có hiển thị, nhóm có ưu tiên hoàn tất không?
-10. **Sai lệch:** build đỏ, test lỗi hoặc hành vi bất thường được xử lý theo chính sách không?
-11. **DoD:** mọi người đang dùng cùng định nghĩa hoàn thành chứ?
+6. **Testing at source:** what logic can be prevented or caught early via tests/design?
+7. **Integration:** are changes integrated and checked frequently?
+8. **Review:** is there fitting feedback on behavior, design, and risk?
+9. **Workflow:** are WIP and blockers visible, and does the team prioritize finishing?
+10. **Deviations:** are red builds, failing tests, or anomalies handled per policy?
+11. **DoD:** is everyone applying the same definition of completion?
 
-### Trước và sau phát hành
+### Before and after release
 
-12. **Increment:** phần sẽ giao đã tích hợp và đạt tiêu chuẩn bắt buộc chưa?
-13. **Giới hạn và kế hoạch:** nếu chưa đạt, có giảm phạm vi thay vì che lỗi không?
-14. **Vận hành:** có theo dõi, cảnh báo, khôi phục hoặc rollback phù hợp với mức rủi ro không?
-15. **Phản hồi:** outcome nào của người dùng cần đo, và bao lâu thì có đủ dữ liệu?
-16. **Học hỏi:** nếu xảy ra lỗi, nhóm có sửa cả nguyên nhân hệ thống chứ không chỉ triệu chứng không?
-17. **Cải tiến:** có xác định một thay đổi vừa đủ và điểm xem lại kết quả không?
+12. **Increment:** is the deliverable integrated and meeting mandatory standards?
+13. **Scope and plans:** if unmet, do we reduce scope instead of hiding bugs?
+14. **Operations:** are monitoring, alerting, recovery, or rollback matched to risk?
+15. **Feedback:** which user outcomes need measuring, and when will enough data exist?
+16. **Learning:** when bugs happen, does the team fix systemic causes, not just symptoms?
+17. **Improvement:** is one right-sized change and review checkpoint defined?
 
-Checklist là **công cụ đặt câu hỏi**, không phải biểu mẫu chữ ký bắt buộc cho mọi PBI. Quy trình kiểm soát phải tương xứng với mức rủi ro.
+Checklists are **question-prompting tools**, not mandatory signature forms for every PBI. Control rigor must match risk level.
 
-## 17. Bài tập vận dụng
+## 17. Applied exercises
 
-### Bài tập 1 — Tìm điểm có thể xây chất lượng sớm hơn
+### Exercise 1 — Finding earlier places to build quality in
 
-Một đội xây tính năng thanh toán. Product Owner chỉ nói “Không được thanh toán hai lần”, Developers code API và UI độc lập, Tester chỉ nhận bản tích hợp cuối Sprint. Lỗi mạng khiến người mua bấm lại và tạo giao dịch trùng.
+A team builds a payment feature. The Product Owner only says "Never double-charge," Developers code API and UI independently, and Testers receive the integrated build only at Sprint end. Network glitches cause buyers to click again and create duplicate transactions.
 
-**Yêu cầu:** lập bảng ít nhất bốn điểm trong workflow có thể ngăn hoặc phát hiện lỗi sớm hơn: yêu cầu, thiết kế, code, tích hợp, phát hành. Nêu ai cần tham gia và bằng chứng kiểm chứng cho mỗi điểm.
+**Task:** create a table of at least four points in the workflow that could prevent or detect the bug earlier: requirements, design, code, integration, release. State who participates and verification evidence per point.
 
-**Gợi ý:** ví dụ nghiệp vụ về bấm lặp; chính sách idempotency nếu nghiệp vụ phù hợp; contract/integration test; trạng thái thanh toán chưa xác nhận; giám sát giao dịch trùng.
+**Hint:** business examples of repeated clicks; idempotency policy where fitting; contract/integration tests; unconfirmed payment state; duplicate-transaction monitoring.
 
-### Bài tập 2 — Phân biệt acceptance criteria và Definition of Done
+### Exercise 2 — Distinguishing acceptance criteria and Definition of Done
 
-PBI: “Người học có thể gửi lại email kích hoạt tài khoản”.
+PBI: "Learners can resend the account activation email."
 
-**Yêu cầu:**
+**Task:**
 
-1. Viết ba acceptance criteria cho gửi thành công, yêu cầu gửi liên tục và dịch vụ gửi lỗi.
-2. Viết năm điều kiện DoD phù hợp (tích hợp, kiểm thử, bảo mật, quan sát, vận hành...).
-3. Giải thích vì sao acceptance criteria đã đạt nhưng bộ kiểm thử hồi quy bắt buộc chưa chạy thì chưa nên báo Done.
-4. Nêu một outcome cần quan sát sau phát hành.
+1. Write three acceptance criteria covering successful send, repeated send requests, and mail service failure.
+2. Write five appropriate DoD conditions (integration, testing, security, observability, operations...).
+3. Explain why passing acceptance criteria without running mandatory regression tests means not reporting Done yet.
+4. State one post-release outcome to monitor.
 
-**Gợi ý:** không được hiển thị trạng thái thành công sai, không lộ dữ liệu nhạy cảm và phải giữ tiêu chuẩn chất lượng chung của Increment.
+**Hint:** never display false success status, never expose sensitive data, and uphold the shared Increment quality standard.
 
-### Bài tập 3 — Phân loại biện pháp Jidoka, Andon, Poka-yoke
+### Exercise 3 — Classifying Jidoka, Andon, and Poka-yoke measures
 
-Xem các biện pháp:
+Review these measures:
 
-- A. CI báo đỏ khi kiểm thử hợp đồng API thất bại.
-- B. API từ chối giá trị tiến độ nằm ngoài miền hợp lệ.
-- C. Dashboard cảnh báo lỗi ghi dữ liệu tăng bất thường.
-- D. Nhóm tạm dừng triển khai thay đổi có lỗi bảo mật nghiêm trọng cho đến khi được xử lý đúng.
-- E. Một checklist PR nhắc kiểm tra trường hợp quyền truy cập.
+- A. CI turns red when API contract tests fail.
+- B. API rejects progress values outside valid domain bounds.
+- C. Dashboard alerts on an unusual spike in data-write errors.
+- D. Team halts deploying a change with a severe security flaw until properly fixed.
+- E. A PR checklist prompts checking access-permission cases.
 
-**Yêu cầu:** giải thích biện pháp nào chủ yếu hỗ trợ **phòng lỗi**, **phát hiện/hiển thị lỗi** hoặc **ngăn lỗi lan**, và vì sao một biện pháp có thể góp vào nhiều ý tưởng cùng lúc.
+**Task:** explain which measures primarily aid **error prevention**, **error detection/display**, or **stopping defect propagation**, and why one measure can serve multiple ideas at once.
 
-**Gợi ý:** đừng coi các khái niệm Lean như nhãn loại trừ nhau. Điều quan trọng là cơ chế tạo phản hồi và hành động.
+**Hint:** do not treat Lean terms as mutually exclusive labels. What matters is the mechanism generating feedback and action.
 
-### Bài tập 4 — Chọn kiểm thử theo rủi ro
+### Exercise 4 — Choosing tests by risk
 
-Tính năng “Lưu tiến độ bài học” có các nguy cơ: trả thông báo thành công giả, mất trạng thái khi mạng lỗi, người dùng khác đọc được tiến độ, tăng độ trễ khi có nhiều người học.
+"Save lesson progress" carries risks: returning fake success messages, losing state on network failure, other users reading progress, and rising latency under high learner concurrency.
 
-**Yêu cầu:** chọn ít nhất một kiểm tra phù hợp ở từng mức unit, integration, end-to-end và vận hành. Nêu điều gì mỗi mức **không thể tự chứng minh**.
+**Task:** select at least one suitable check at each level: unit, integration, end-to-end, and operations. State what each level **cannot prove on its own**.
 
-**Gợi ý:** unit test kiểm tra logic phản hồi; integration test kiểm tra UI–API–lưu dữ liệu; E2E thử hành trình quan trọng; production cần quan sát lỗi và hiệu năng thực.
+**Hint:** unit tests check response logic; integration tests check UI–API–storage; E2E checks critical journeys; production needs real error and performance monitoring.
 
-### Bài tập 5 — Sửa một quy trình dồn lỗi về cuối
+### Exercise 5 — Fixing a process piling defects at the end
 
-Nhóm có 14 PBI đang mở, code review và kiểm thử bị dồn cuối Sprint. Mọi người thường bắt đầu PBI mới khi xong phần code của mình. Ba Sprint gần đây phát hiện nhiều lỗi hồi quy muộn.
+A team has 14 open PBIs, with code reviews and testing piling up at Sprint end. People usually start a new PBI once their own coding ends. Three recent Sprints caught many late regression bugs.
 
-**Yêu cầu:** đề xuất một thử nghiệm cải tiến trong hai Sprint gồm:
+**Task:** propose a two-Sprint improvement experiment including:
 
-- Vấn đề và bằng chứng hiện có.
-- Giả thuyết về nguyên nhân.
-- Chính sách WIP và cách hỗ trợ công việc gần Done.
-- Cách dùng CI/review/kiểm thử sớm mà không tăng thủ tục vô ích.
-- Chỉ số về flow, chất lượng, và một tín hiệu guardrail.
-- Điều kiện giữ, đổi hoặc dừng thử nghiệm.
+- Problem and existing evidence.
+- Root-cause hypothesis.
+- WIP policy and how to assist near-Done work.
+- How to use early CI/review/testing without adding useless ceremony.
+- Flow metrics, quality metrics, and one guardrail signal.
+- Conditions to keep, adjust, or stop the experiment.
 
-**Gợi ý:** không hứa “giảm WIP 50% sẽ tăng tốc gấp đôi”; theo dõi throughput, cycle time, work item age, lỗi và mức quá tải.
+**Hint:** never promise "cutting WIP 50% doubles speed"; monitor throughput, cycle time, work item age, defects, and overload levels.
 
-### Bài tập 6 — Đọc số liệu để tránh kết luận vội
+### Exercise 6 — Reading metrics to avoid hasty conclusions
 
-Sau cải tiến, tỷ lệ lỗi lưu đo được giảm từ **4,0% xuống 1,5%**, số báo cáo mất tiến độ giảm từ **18 xuống 5**, tỷ lệ người học hoàn thành bài đầu trong bảy ngày tăng từ **27% lên 29%**.
+After improvements, measured save-error rate dropped from **4.0% to 1.5%**, progress-loss reports dropped from **18 to 5**, and 7-day first-lesson completion rose from **27% to 29%**.
 
-**Yêu cầu:**
+**Task:**
 
-1. Nêu ít nhất bốn điều phải kiểm tra trước khi kết luận cải tiến có tác dụng.
-2. Tính mức giảm tuyệt đối của tỷ lệ lỗi lưu theo **điểm phần trăm**.
-3. Phân biệt tác động tới chất lượng kỹ thuật và outcome sản phẩm.
-4. Đề xuất một quyết định sản phẩm/kỹ thuật hợp lý khi dữ liệu còn bất định.
+1. State at least four things to check before concluding the improvement worked.
+2. Compute the absolute drop in save-error rate in **percentage points**.
+3. Distinguish technical quality impact from product outcome.
+4. Propose a sound product/technical decision while data remains uncertain.
 
-**Gợi ý:** mức giảm tuyệt đối của tỷ lệ lỗi là **2,5 điểm phần trăm**. Cần xem mẫu số, thời gian, nhóm người dùng, thay đổi hệ thống đo và tác động của thay đổi khác.
+**Hint:** absolute error-rate drop is **2.5 percentage points**. Check denominators, time windows, user cohorts, tracking changes, and impacts of concurrent changes.
 
-### Bài tập 7 — Hậu kiểm không đổ lỗi
+### Exercise 7 — Blameless postmortem
 
-Một bản phát hành khiến người dùng bị đăng xuất đột ngột. Sau sự cố, quản lý muốn kết luận “Do Developer quên kiểm thử”.
+A release suddenly logs users out. Afterward, a manager wants to conclude "Because the Developer forgot to test."
 
-**Yêu cầu:** viết một bản hậu kiểm ngắn gồm:
-
-~~~text
-Sự cố và tác động đã xác nhận:
-Mốc phát hiện và hành động bảo vệ người dùng:
-Điều đã biết / chưa biết:
-Nguyên nhân kỹ thuật đang nghi vấn:
-Điều kiện quy trình khiến lỗi có thể lọt qua:
-Kiểm soát phòng ngừa ở nguồn:
-Kiểm tra/quan sát sau phát hành cần bổ sung:
-Người phối hợp và trách nhiệm quyết định:
-Tín hiệu sẽ dùng đánh giá cải tiến:
-Thời điểm xem lại:
-~~~
-
-**Gợi ý:** tránh biến việc tìm nguyên nhân thành truy trách nhiệm cá nhân; vẫn cần minh bạch về quyết định, hành động và các nghĩa vụ thực tế.
-
-### Bài tập 8 — Thiết kế chất lượng cho PBI của bạn
-
-Chọn một PBI trong dự án của bạn và điền:
+**Task:** write a short postmortem containing:
 
 ~~~text
-Product Goal / giá trị người dùng:
-PBI và hành vi mong muốn:
-Ba trường hợp quan trọng, kể cả lỗi:
-Rủi ro chất lượng cao nhất:
-Cách phòng ngừa lỗi từ thiết kế:
-Unit/component test:
-Contract/integration test:
-End-to-end/kiểm thử thủ công theo rủi ro:
-Điều kiện DoD liên quan:
-Trạng thái CI / điểm chặn khi sai lệch:
-Cách triển khai và quan sát sau phát hành:
-Outcome người dùng / chất lượng cần theo dõi:
-Điều kiện thay đổi quyết định:
+Confirmed incident and impact:
+Detection point and user-protection action:
+Knowns / unknowns:
+Suspected technical cause:
+Process conditions letting the bug escape:
+Source prevention controls:
+Post-release checks/monitoring to add:
+Collaborators and decision accountability:
+Signals used to evaluate improvement:
+Review date:
 ~~~
 
-**Tự đánh giá:** thay vì chỉ có câu “QA sẽ test”, người đọc có thấy được **chất lượng được tạo ra từ lúc hiểu vấn đề đến lúc phần mềm được dùng** hay chưa?
+**Hint:** avoid turning root-cause analysis into individual blame; still maintain clarity on decisions, actions, and real obligations.
 
-## 18. Tổng kết
+### Exercise 8 — Designing quality for your PBI
 
-Lean nhắc chúng ta rằng **lãng phí lớn nhất không chỉ là làm chậm**, mà còn là tạo ra công việc, lỗi và quyết định phải sửa lại vì phản hồi đến quá muộn.
+Pick a PBI from your project and fill in:
 
-Hãy ghi nhớ:
+~~~text
+Product Goal / user value:
+PBI and desired behavior:
+Three important cases, including errors:
+Highest quality risk:
+Defect prevention by design:
+Unit/component tests:
+Contract/integration tests:
+Risk-based end-to-end / manual tests:
+Relevant DoD conditions:
+CI status / blocking point on deviation:
+Deployment and post-release observation:
+User outcome / quality metrics to monitor:
+Conditions to change decision:
+~~~
 
-1. **Chất lượng tại nguồn:** làm rõ điều đúng trước khi code, thiết kế cơ chế khó mắc lỗi và phát hiện sai lệch càng sớm càng hữu ích.
-2. **Jidoka/Andon/Poka-yoke:** làm bất thường nhìn thấy được, ngăn lỗi lan và giảm sai sót bằng thiết kế; vận dụng theo bối cảnh phần mềm, không máy móc.
-3. **Lát cắt nhỏ và WIP hợp lý:** ưu tiên hoàn tất, tích hợp và nhận phản hồi sớm thay vì mở nhiều việc rồi dồn kiểm thử cuối kỳ.
-4. **Acceptance criteria và DoD bổ trợ nhau:** một cái làm rõ hành vi PBI, một cái tạo chuẩn chất lượng chung của Increment.
-5. **XP và CI tăng tốc phản hồi kỹ thuật:** TDD/ATDD, review, pairing, tích hợp thường xuyên và kiểm thử phù hợp giúp phát hiện/sửa lỗi gần nguồn.
-6. **Shift-left và shift-right đi cùng nhau:** xác minh sớm không thay thế khả năng quan sát, ứng cứu và học hỏi sau phát hành.
-7. **Số liệu là phương tiện học hỏi:** xem lỗi, thời gian phản hồi, flow, khả năng phục hồi và outcome người dùng; không tối ưu một chỉ số đơn lẻ.
-8. **Trách nhiệm được chia sẻ:** chất lượng không chỉ thuộc một phòng ban. Khi sát hạn, hãy minh bạch và quản lý phạm vi thay vì báo Done sai hoặc hạ chuẩn bắt buộc.
+**Self-check:** instead of just writing "QA will test," can a reader see **how quality is built from understanding the problem through live software usage**?
 
-> **Câu hỏi ghi nhớ:** “Nếu lỗi quan trọng được phát hiện ở cuối Sprint hoặc sau phát hành, **phần nào của dòng tạo sản phẩm có thể phòng ngừa, nhận biết hoặc dừng lỗi sớm hơn** — và chúng ta sẽ kiểm chứng cải tiến đó như thế nào?”
+## 18. Summary
 
-### Tài liệu tham khảo
+Lean reminds us that **the biggest waste is not only working slowly**, but creating work, defects, and decisions that must be redone because feedback arrived too late.
 
-- [Lean Enterprise Institute](https://www.lean.org/) — nền tảng Lean, tư duy tạo giá trị, giảm lãng phí và cải tiến liên tục.
-- [The Scrum Guide (2020)](https://scrumguides.org/scrum-guide.html) — empiricism, Lean thinking, Sprint Goal, Increment, Definition of Done, trách nhiệm Developers và kiểm tra–thích ứng.
-- [The Kanban Guide](https://kanbanguides.org/) — Definition of Workflow, WIP, throughput, work item age và cycle time để quản lý và cải thiện dòng công việc.
-- [Agile Alliance — Extreme Programming](https://agilealliance.org/glossary/xp/) — kiểm thử, TDD, tích hợp liên tục, refactoring và thực hành kỹ thuật giúp giảm chi phí thay đổi.
-- [Manifesto for Agile Software Development](https://agilemanifesto.org/) và [12 Principles](https://agilemanifesto.org/principles.html) — chú trọng phần mềm hoạt động được, sự xuất sắc kỹ thuật, giao giá trị sớm và cải tiến thường xuyên.
+Keep in mind:
+
+1. **Quality at the source:** clarify right behavior before coding, design mistake-resistant mechanisms, and detect deviations as early as useful.
+2. **Jidoka/Andon/Poka-yoke:** make abnormalities visible, stop defects from spreading, and reduce errors by design; apply to software context, never mechanically.
+3. **Small slices and sensible WIP:** prioritize finishing, integrating, and getting early feedback instead of opening lots of work and piling tests at period end.
+4. **Acceptance criteria and DoD complement each other:** one clarifies PBI behavior; the other sets the shared quality standard of the Increment.
+5. **XP and CI speed up technical feedback:** TDD/ATDD, reviews, pairing, frequent integration, and fitting tests catch/fix defects near their source.
+6. **Shift-left and shift-right go together:** early verification does not replace post-release observability, incident response, and learning.
+7. **Metrics are learning tools:** watch bugs, feedback time, flow, recovery, and user outcomes; never optimize one metric alone.
+8. **Shared responsibility:** quality belongs to more than one department. Near deadlines, stay transparent and manage scope rather than faking Done or cutting mandatory standards.
+
+> **Question to remember:** "If a major defect is caught at Sprint end or after release, **which part of our product-creation stream could prevent, recognize, or stop it earlier** — and how will we verify that improvement?"
+
+### References
+
+- [Lean Enterprise Institute](https://www.lean.org/) — Lean foundations, value-creation thinking, waste reduction, and continuous improvement.
+- [The Scrum Guide (2020)](https://scrumguides.org/scrum-guide.html) — empiricism, Lean thinking, Sprint Goal, Increment, Definition of Done, Developers' accountability, and inspect–adapt.
+- [The Kanban Guide](https://kanbanguides.org/) — Definition of Workflow, WIP, throughput, work item age, and cycle time for managing and improving flow.
+- [Agile Alliance — Extreme Programming](https://agilealliance.org/glossary/xp/) — testing, TDD, continuous integration, refactoring, and engineering practices lowering change cost.
+- [Manifesto for Agile Software Development](https://agilemanifesto.org/) and [12 Principles](https://agilemanifesto.org/principles.html) — focus on working software, technical excellence, early value delivery, and regular improvement.

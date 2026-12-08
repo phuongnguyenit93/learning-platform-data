@@ -1,90 +1,90 @@
-# Unhandled exception: bắt lỗi không được xử lý và báo cáo an toàn trong trình duyệt
+# Unhandled exception: catching unhandled errors and reporting safely in the browser
 
-> **Chương:** Error và report  
-> **Học phần:** SECURITY_APPLICATION_SECURITY_BROWSER_SECURITY — phân tích ranh giới bảo mật giữa trình duyệt, origin, cookie và ứng dụng web để hiểu Same-Origin Policy, CORS và các cơ chế cách ly; thực hành phòng vệ XSS, CSRF, clickjacking bằng CSP, Trusted Types, security headers và kiểm chứng hành vi thực tế.
+> **Chapter:** Error and reporting  
+> **Module:** SECURITY_APPLICATION_SECURITY_BROWSER_SECURITY — analyze security boundaries between the browser, origins, cookies, and web applications to understand Same-Origin Policy, CORS, and isolation mechanisms; practice defending against XSS, CSRF, and clickjacking using CSP, Trusted Types, security headers, and verifying real behavior.
 
-Một **unhandled exception** là lỗi được ném ra nhưng không có khối xử lý phù hợp trong luồng thực thi hiện tại. Trong JavaScript trình duyệt, lỗi đồng bộ không được bắt thường tạo ra sự kiện global **error**. Promise bị reject mà không có rejection handler kịp thời có thể tạo sự kiện **unhandledrejection**. Hai sự kiện này phản ánh hai đường lỗi khác nhau và cần được quan sát riêng.
+An **unhandled exception** is an error thrown without a matching handler in the current execution flow. In browser JavaScript, uncaught synchronous errors typically trigger a global **error** event. A rejected Promise without a timely rejection handler can trigger an **unhandledrejection** event. These two events reflect two distinct error paths and must be observed separately.
 
-Bắt được lỗi ở global scope không có nghĩa ứng dụng đã phục hồi. Global handler chỉ là lớp quan sát cuối cùng để ghi nhận lỗi, bổ sung ngữ cảnh và gửi báo cáo. Việc khôi phục giao diện, hoàn tác thao tác, thông báo cho người dùng hoặc retry phải được thiết kế tại nơi ứng dụng hiểu nghiệp vụ. Nếu dùng global handler để âm thầm bỏ qua lỗi, ứng dụng có thể tiếp tục với trạng thái không nhất quán.
+Catching an error in global scope does not mean the application has recovered. A global handler is only a last-resort observation layer to record the error, add context, and send a report. Recovering the UI, rolling back operations, notifying users, or retrying must be designed where the application understands the business logic. Using a global handler to silently swallow errors can leave the application running in an inconsistent state.
 
-Bài này đi từ cách exception lan truyền qua call stack, callback và Promise đến các sự kiện error, unhandledrejection, rejectionhandled, lỗi tài nguyên và lỗi trong Worker. Phần cuối xây dựng một pipeline báo cáo có giới hạn dữ liệu và lab Node.js để quan sát từng trường hợp.
+This lesson walks from how exceptions propagate across the call stack, callbacks, and Promises to `error`, `unhandledrejection`, `rejectionhandled`, resource errors, and Worker errors. The final section builds a bounded reporting pipeline and a Node.js lab to observe each case.
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt exception đồng bộ, Promise rejection và lỗi tải tài nguyên.
-2. Giải thích vì sao try/catch chỉ bắt lỗi trong phạm vi luồng thực thi mà nó bao quanh.
-3. Xử lý lỗi trong async/await, Promise chain, event listener và timer.
-4. Dùng window error event để quan sát exception không được bắt.
-5. Dùng unhandledrejection và rejectionhandled để theo dõi Promise rejection.
-6. Phân biệt ErrorEvent với Event phát sinh khi tài nguyên không tải được.
-7. Hiểu giới hạn quan sát lỗi từ script cross-origin.
-8. Thu thập lỗi từ Web Worker qua error, messageerror và message có schema.
-9. Chuẩn hóa Error và rejection reason mà không giả định mọi reason đều là Error.
-10. Gửi báo cáo có giới hạn kích thước, tần suất và dữ liệu nhạy cảm.
-11. Phân biệt lỗi JavaScript với CSP violation và lỗi nghiệp vụ.
-12. Kiểm thử đường lỗi bằng DevTools và lab trên localhost.
+1. Distinguish synchronous exceptions, Promise rejections, and resource loading errors.
+2. Explain why `try/catch` only catches errors within the execution flow it wraps.
+3. Handle errors in `async/await`, Promise chains, event listeners, and timers.
+4. Use the `window` `error` event to observe uncaught exceptions.
+5. Use `unhandledrejection` and `rejectionhandled` to track Promise rejections.
+6. Distinguish `ErrorEvent` from `Event` fired when a resource fails to load.
+7. Understand limitations in observing errors from cross-origin scripts.
+8. Collect errors from Web Workers via `error`, `messageerror`, and schema-validated messages.
+9. Normalize `Error` objects and rejection reasons without assuming every reason is an `Error`.
+10. Send reports with limits on size, frequency, and sensitive data.
+11. Distinguish JavaScript errors from CSP violations and business errors.
+12. Test error paths using DevTools and a localhost lab.
 
-## 1. Exception và unhandled exception
+## 1. Exceptions and unhandled exceptions
 
-### 1.1 Exception là gì?
+### 1.1 What is an exception?
 
-JavaScript tạo exception khi một thao tác ném giá trị bằng throw hoặc khi runtime gặp lỗi như truy cập thuộc tính không hợp lệ, gọi hàm không tồn tại, lỗi cú pháp lúc parse hoặc lỗi trong một API.
+JavaScript creates an exception when an operation throws a value with `throw` or when the runtime encounters errors such as invalid property access, calling a nonexistent function, parse syntax errors, or API errors.
 
 ~~~js
 function parseSettings(text) {
   const settings = JSON.parse(text);
 
   if (settings === null || typeof settings !== 'object') {
-    throw new TypeError('Settings phải là object');
+    throw new TypeError('Settings must be an object');
   }
 
   return settings;
 }
 ~~~
 
-Exception là cơ chế điều khiển luồng. Khi một exception được ném, JavaScript dừng phần còn lại của nhánh hiện tại và tìm handler gần nhất trong call stack. Nếu tìm thấy catch, luồng chuyển sang catch. Nếu không có handler phù hợp, exception trở thành lỗi không được xử lý trong execution context đó.
+Exceptions are a control-flow mechanism. When an exception is thrown, JavaScript stops the remainder of the current branch and searches for the nearest handler up the call stack. If a `catch` is found, execution transfers to `catch`. If no matching handler exists, the exception becomes an unhandled error in that execution context.
 
-### 1.2 Unhandled không đồng nghĩa với ứng dụng đã dừng
+### 1.2 Unhandled does not mean the application stopped
 
-Một uncaught exception thường kết thúc lần thực thi hiện tại của script hoặc callback. Nó không nhất thiết đóng tab hoặc dừng toàn bộ ứng dụng. Những task, event listener và callback khác vẫn có thể tiếp tục chạy.
+An uncaught exception typically terminates only the current execution of the script or callback. It does not necessarily close the tab or stop the entire application. Other tasks, event listeners, and callbacks can continue running.
 
-Điều này tạo ra một rủi ro: ứng dụng có thể mất một bước cập nhật nhưng tiếp tục nhận thao tác mới. Ví dụ, giao diện đã khóa nút gửi nhưng exception xảy ra trước khi mở khóa. Người dùng thấy ứng dụng bị treo dù trang vẫn hoạt động.
+This creates a risk: the application may miss an update step while continuing to accept new interactions. For example, the UI disables a submit button, and an exception occurs before re-enabling it. The user sees a frozen interface even though the page is still running.
 
-Khi báo cáo lỗi, cần ghi nhận thao tác và component liên quan ở mức đủ để điều tra. Phục hồi phải do code nghiệp vụ thực hiện tại nơi có thể biết trạng thái nào đã thay đổi.
+When reporting errors, record the relevant operation and component sufficiently for investigation. Recovery must be performed by business code where it is known which state changed.
 
-### 1.3 Ba nhóm lỗi thường gặp
+### 1.3 Three common error categories
 
-| Nhóm | Ví dụ | Cách quan sát chính |
+| Category | Example | Primary observation mechanism |
 |---|---|---|
-| Exception đồng bộ không được bắt | throw trong function, event callback hoặc timer callback | error event trên global |
-| Promise rejection không được xử lý | Promise.reject(), lỗi trong async function | unhandledrejection |
-| Lỗi tải tài nguyên | script, image, stylesheet hoặc font không tải được | error event trên element, thường cần capture phase |
+| Uncaught synchronous exception | `throw` in a function, event callback, or timer callback | Global `error` event |
+| Unhandled Promise rejection | `Promise.reject()`, error inside an `async` function | `unhandledrejection` |
+| Resource loading error | Script, image, stylesheet, or font fails to load | `error` event on element, usually requiring capture phase |
 
-Một request fetch trả HTTP 404 không tự tạo uncaught exception. Promise fetch vẫn resolve với Response; code phải kiểm tra status và chủ động throw nếu đó là lỗi đối với nghiệp vụ.
+A `fetch` request returning HTTP 404 does not automatically trigger an uncaught exception. The `fetch` Promise resolves with a `Response`; code must inspect the status and explicitly throw if it constitutes a business error.
 
-### 1.4 Luôn ném Error object
+### 1.4 Always throw Error objects
 
-JavaScript cho phép throw mọi giá trị:
+JavaScript allows throwing any value:
 
 ~~~js
-throw 'Không thể tải dữ liệu';
+throw 'Unable to load data';
 throw 42;
 throw { code: 'FAILED' };
 ~~~
 
-Cách này làm việc xử lý và báo cáo khó nhất quán. Hãy ném Error hoặc subclass của Error:
+This makes handling and reporting inconsistent. Throw `Error` or a subclass of `Error`:
 
 ~~~js
-throw new Error('Không thể tải dữ liệu');
+throw new Error('Unable to load data');
 ~~~
 
-Error object cung cấp name, message và thường có stack. Stack format phụ thuộc engine và không được chuẩn hóa để parse bằng regex. Không dùng stack như một định danh ổn định giữa các browser.
+`Error` objects provide `name`, `message`, and usually `stack`. Stack formatting is engine-dependent and not standardized for regex parsing. Do not use stack traces as stable identifiers across browsers.
 
-## 2. Exception lan truyền qua call stack
+## 2. Exception propagation through the call stack
 
-### 2.1 try/catch bắt lỗi trong luồng đồng bộ được bao quanh
+### 2.1 try/catch catches errors in the wrapped synchronous flow
 
 ~~~js
 function loadConfiguration() {
@@ -93,31 +93,31 @@ function loadConfiguration() {
 
 try {
   loadConfiguration();
-  console.log('Dòng này không chạy');
+  console.log('This line will not run');
 } catch (error) {
-  console.error('Không tải được cấu hình:', error.message);
+  console.error('Failed to load configuration:', error.message);
 }
 ~~~
 
-Khi exception phát sinh trong lời gọi đồng bộ bên trong try, nó lan ngược qua các stack frame cho đến catch phù hợp. Sau khi catch xử lý xong, chương trình tiếp tục sau khối try/catch.
+When an exception occurs in a synchronous call inside `try`, it propagates up the stack frames until a matching `catch` is reached. After `catch` finishes, execution continues after the `try/catch` block.
 
-### 2.2 try/catch không bắt lỗi xảy ra ở task khác
+### 2.2 try/catch does not catch errors occurring in another task
 
-Ví dụ sau không bắt được lỗi trong timer:
+The following example fails to catch the timer error:
 
 ~~~js
 try {
   setTimeout(() => {
-    throw new Error('Lỗi xảy ra sau đó');
+    throw new Error('Error occurred later');
   }, 0);
 } catch (error) {
-  console.error('Không bắt được lỗi timer này');
+  console.error('Cannot catch this timer error');
 }
 ~~~
 
-Khi setTimeout được gọi, callback chỉ được đăng ký. Khối try kết thúc trước khi callback chạy. Khi callback chạy ở một task khác, call stack ban đầu đã không còn.
+When `setTimeout` is called, the callback is only scheduled. The `try` block finishes before the callback runs. When the callback runs in a separate task, the original call stack no longer exists.
 
-Cách xử lý đúng là đặt try/catch bên trong callback:
+The correct approach is to place `try/catch` inside the callback:
 
 ~~~js
 setTimeout(() => {
@@ -129,53 +129,53 @@ setTimeout(() => {
 }, 0);
 ~~~
 
-Nếu callback là async, cần bắt cả rejection của Promise mà async function trả về.
+If the callback is `async`, you must also handle rejection of the Promise returned by the `async` function.
 
-### 2.3 Event listener cũng tạo ranh giới callback
+### 2.3 Event listeners also create callback boundaries
 
 ~~~js
 button.addEventListener('click', () => {
-  throw new Error('Lỗi trong click handler');
+  throw new Error('Error in click handler');
 });
 ~~~
 
-try/catch ở nơi đăng ký listener không bao quanh lúc listener được gọi:
+A `try/catch` around listener registration does not wrap when the listener is invoked:
 
 ~~~js
 try {
   button.addEventListener('click', () => {
-    throw new Error('Không được catch ở đây');
+    throw new Error('Not caught here');
   });
 } catch (error) {
-  // Không bắt exception phát sinh khi click sau này.
+  // Does not catch exceptions thrown on future clicks.
 }
 ~~~
 
-Đặt catch trong callback nếu cần phục hồi cục bộ. Nếu lỗi không được xử lý, browser có thể phát global error event cho exception đồng bộ đó.
+Place `catch` inside the callback when local recovery is needed. If the error goes unhandled, the browser can fire a global `error` event for that synchronous exception.
 
-### 2.4 Không có một try/catch bao quanh toàn bộ vòng đời trang
+### 2.4 No single try/catch wraps the entire page lifecycle
 
-Một ứng dụng web có nhiều execution boundary: script, timer, event listener, Promise microtask, Worker và Service Worker. Mỗi boundary cần xử lý lỗi ở nơi thích hợp.
+A web application has multiple execution boundaries: scripts, timers, event listeners, Promise microtasks, Workers, and Service Workers. Each boundary needs error handling in the right place.
 
-Global handler giúp quan sát những lỗi lọt qua, nhưng không thể đưa call stack đã kết thúc trở lại trạng thái trước lỗi. Đừng thiết kế ứng dụng dựa vào giả định rằng một catch ở đầu file sẽ bắt mọi lỗi về sau.
+Global handlers help observe errors that escape, but they cannot restore an already-terminated call stack to its pre-error state. Never design an application assuming a `catch` at the top of a file will catch all future errors.
 
-## 3. Promise rejection và async/await
+## 3. Promise rejections and async/await
 
-### 3.1 throw bên trong Promise callback biến thành rejection
+### 3.1 throw inside a Promise callback becomes a rejection
 
 ~~~js
 Promise.resolve()
   .then(() => {
-    throw new Error('Lỗi trong then callback');
+    throw new Error('Error in then callback');
   })
   .catch(error => {
-    console.error('Đã xử lý rejection:', error.message);
+    console.error('Handled rejection:', error.message);
   });
 ~~~
 
-Promise chain chuyển exception trong callback thành rejection của Promise tiếp theo. catch có thể xử lý rejection đó. Giá trị mà catch trả về sẽ quyết định trạng thái của Promise mới.
+Promise chains convert exceptions in callbacks into rejections of the next Promise. `catch` can handle that rejection. The value returned by `catch` determines the state of the new Promise.
 
-### 3.2 Bỏ quên catch tạo unhandled rejection
+### 3.2 Forgetting catch creates an unhandled rejection
 
 ~~~js
 function loadData() {
@@ -191,9 +191,9 @@ loadData().then(response => {
 });
 ~~~
 
-Đoạn code không lưu Promise cuối cùng và không gắn rejection handler. Nếu fetch reject, response.json() reject hoặc callback throw, Promise cuối cùng có thể trở thành unhandled rejection.
+This snippet neither stores the final Promise nor attaches a rejection handler. If `fetch` rejects, `response.json()` rejects, or the callback throws, the final Promise can become an unhandled rejection.
 
-Cách xử lý:
+Proper handling:
 
 ~~~js
 loadData()
@@ -210,20 +210,20 @@ loadData()
   });
 ~~~
 
-catch nên đặt ở ranh giới nơi ứng dụng biết phải hiển thị trạng thái nào. Không thêm một catch rỗng chỉ để làm biến mất cảnh báo.
+`catch` should be placed at the boundary where the application knows what state to display. Do not add an empty `catch` just to silence warnings.
 
-### 3.3 async function luôn trả về Promise
+### 3.3 async functions always return a Promise
 
 ~~~js
 async function refreshProfile() {
-  throw new Error('Không thể làm mới hồ sơ');
+  throw new Error('Unable to refresh profile');
 }
 
 const result = refreshProfile();
 console.log(result instanceof Promise); // true
 ~~~
 
-Exception trong async function trở thành rejection của Promise được trả về. Vì vậy, caller cần await trong try/catch hoặc gắn catch vào Promise.
+An exception inside an `async` function becomes a rejection of the returned Promise. Therefore, callers must `await` inside `try/catch` or attach `.catch()` to the Promise.
 
 ~~~js
 try {
@@ -233,7 +233,7 @@ try {
 }
 ~~~
 
-### 3.4 await làm rejection được ném lại tại vị trí await
+### 3.4 await rethrows rejections at the await expression
 
 ~~~js
 async function loadProfile() {
@@ -246,19 +246,19 @@ async function loadProfile() {
 
     return await response.json();
   } catch (error) {
-    console.error('loadProfile thất bại:', error);
+    console.error('loadProfile failed:', error);
     throw error;
   }
 }
 ~~~
 
-await tạm dừng async function cho đến khi Promise settle. Nếu Promise reject, rejection được ném lại như exception tại biểu thức await. try/catch bao quanh await có thể bắt lỗi đó.
+`await` pauses the `async` function until the Promise settles. If the Promise rejects, the rejection is rethrown as an exception at the `await` expression. A `try/catch` wrapping `await` can catch it.
 
-Nếu catch ghi log rồi không throw lại, caller sẽ nhận kết quả fulfilled với giá trị trả về của catch, thường là undefined. Chỉ làm vậy khi fallback đó là hành vi có chủ đích.
+If `catch` logs and does not rethrow, the caller receives a fulfilled result with the return value of `catch`, usually `undefined`. Only do this when that fallback is intentional.
 
-### 3.5 async event listener có thể tạo unhandled rejection
+### 3.5 async event listeners can create unhandled rejections
 
-DOM EventTarget không chờ Promise mà callback async trả về. Ví dụ:
+DOM `EventTarget` does not wait for Promises returned by `async` callbacks. For example:
 
 ~~~js
 button.addEventListener('click', async () => {
@@ -266,9 +266,9 @@ button.addEventListener('click', async () => {
 });
 ~~~
 
-Nếu saveSettings() reject, Promise do callback trả về bị EventTarget bỏ qua. Rejection có thể trở thành unhandledrejection.
+If `saveSettings()` rejects, the Promise returned by the callback is ignored by `EventTarget`. The rejection can become an `unhandledrejection`.
 
-Cách xử lý:
+Proper handling:
 
 ~~~js
 button.addEventListener('click', async () => {
@@ -282,7 +282,7 @@ button.addEventListener('click', async () => {
 });
 ~~~
 
-Hoặc dùng callback đồng bộ và xử lý Promise tường minh:
+Or use a synchronous callback and handle the Promise explicitly:
 
 ~~~js
 button.addEventListener('click', () => {
@@ -293,23 +293,23 @@ button.addEventListener('click', () => {
 });
 ~~~
 
-void không xử lý rejection. Nó chỉ bỏ qua giá trị trả về ở cấp cú pháp; catch mới là phần xử lý lỗi.
+`void` does not handle rejections. It only ignores the return value syntactically; `catch` is what handles the error.
 
-### 3.6 catch cũng có thể tạo rejection mới
+### 3.6 catch can also create a new rejection
 
 ~~~js
 const next = loadData().catch(error => {
-  throw new Error('Không thể khôi phục dữ liệu', { cause: error });
+  throw new Error('Unable to recover data', { cause: error });
 });
 ~~~
 
-catch trả về Promise mới. Nếu callback catch throw hoặc trả về Promise reject, Promise mới cũng reject. Nếu không tiếp tục xử lý next, bạn có thể tạo một unhandled rejection mới dù Promise ban đầu đã có catch.
+`catch` returns a new Promise. If the `catch` callback throws or returns a rejected Promise, the new Promise also rejects. If `next` is not further handled, you can create a new unhandled rejection even though the original Promise had a `catch`.
 
-Khi chuyển lỗi sang tầng khác, giữ nguyên cause nếu hữu ích và bảo đảm Promise mới có caller xử lý.
+When translating errors across layers, preserve `cause` when helpful and ensure the new Promise is handled by a caller.
 
-### 3.7 Promise.all và Promise.allSettled
+### 3.7 Promise.all and Promise.allSettled
 
-Promise.all reject khi một input reject. Các Promise khác vẫn tiếp tục thực thi; Promise.all không tự hủy chúng.
+`Promise.all` rejects as soon as any input rejects. The remaining Promises continue executing; `Promise.all` does not automatically cancel them.
 
 ~~~js
 try {
@@ -322,7 +322,7 @@ try {
 }
 ~~~
 
-Dùng Promise.all khi toàn bộ kết quả đều cần thiết. Dùng Promise.allSettled khi muốn thu thập trạng thái từng tác vụ độc lập:
+Use `Promise.all` when every result is required. Use `Promise.allSettled` when collecting the status of independent tasks:
 
 ~~~js
 const results = await Promise.allSettled([
@@ -338,13 +338,13 @@ for (const result of results) {
 }
 ~~~
 
-allSettled không tự báo cáo lỗi. Ứng dụng phải xem từng rejected result và quyết định cách xử lý.
+`allSettled` does not automatically report errors. The application must inspect each rejected result and decide how to handle it.
 
-## 4. finally và việc giữ nguyên lỗi gốc
+## 4. finally and preserving original errors
 
-### 4.1 Dùng finally cho cleanup
+### 4.1 Use finally for cleanup
 
-finally chạy sau try/catch dù thao tác thành công hay thất bại:
+`finally` runs after `try/catch` regardless of whether the operation succeeded or failed:
 
 ~~~js
 setLoading(true);
@@ -359,41 +359,41 @@ try {
 }
 ~~~
 
-Đây là nơi phù hợp để giải phóng lock, đóng spinner, dọn listener tạm hoặc trả tài nguyên.
+This is the right place to release locks, hide spinners, remove temporary listeners, or return resources.
 
-### 4.2 Không return trong finally khi cần giữ kết quả
+### 4.2 Do not return in finally when preserving results
 
 ~~~js
 function riskyOperation() {
   try {
-    throw new Error('Lỗi gốc');
+    throw new Error('Original error');
   } finally {
     return 'success';
   }
 }
 ~~~
 
-return trong finally có thể ghi đè exception hoặc return trước đó. Tương tự, throw mới trong finally có thể che lỗi ban đầu. Thông thường, finally chỉ nên thực hiện cleanup và không return hoặc throw trừ khi đó là hành vi được thiết kế rõ ràng.
+A `return` inside `finally` can override a previous exception or return value. Similarly, throwing a new error in `finally` can mask the original error. Generally, `finally` should only perform cleanup and not return or throw unless explicitly designed to do so.
 
-### 4.3 Bọc lỗi nhưng giữ cause
+### 4.3 Wrap errors while preserving cause
 
 ~~~js
 async function loadInvoice(id) {
   try {
     return await fetchInvoice(id);
   } catch (cause) {
-    throw new Error('Không thể tải hóa đơn', { cause });
+    throw new Error('Unable to load invoice', { cause });
   }
 }
 ~~~
 
-cause giúp giữ quan hệ giữa lỗi nghiệp vụ và lỗi thấp hơn. Không đưa toàn bộ cause chain vào telemetry nếu nó có thể chứa URL, dữ liệu request hoặc thông tin nhạy cảm. Chuẩn hóa và lọc trước khi gửi.
+`cause` preserves the relationship between a business error and a lower-level error. Do not send the entire `cause` chain into telemetry if it may contain URLs, request data, or sensitive information. Normalize and scrub before sending.
 
-## 5. Global error event trên Window
+## 5. Global error event on Window
 
-### 5.1 Bắt exception không được xử lý
+### 5.1 Catching unhandled exceptions
 
-Window phát error event khi có một số lỗi trong script execution context không được xử lý. Có thể lắng nghe bằng addEventListener:
+`Window` fires an `error` event when certain errors in a script execution context go unhandled. You can listen with `addEventListener`:
 
 ~~~js
 window.addEventListener('error', event => {
@@ -407,21 +407,21 @@ window.addEventListener('error', event => {
 });
 ~~~
 
-Với ErrorEvent, các trường hữu ích gồm:
+For `ErrorEvent`, useful fields include:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| message | Thông điệp lỗi nếu browser có thể cung cấp |
-| filename | URL nguồn script |
-| lineno | Dòng nguồn |
-| colno | Cột nguồn |
-| error | Giá trị Error hoặc đối tượng lỗi nếu được expose |
+| `message` | Error message if the browser can provide it |
+| `filename` | Source script URL |
+| `lineno` | Source line |
+| `colno` | Source column |
+| `error` | `Error` value or error object if exposed |
 
-Các trường có thể rỗng hoặc thiếu thông tin, đặc biệt với lỗi cross-origin. Stack và Error object cũng phụ thuộc browser.
+Fields may be empty or lack details, especially for cross-origin errors. Stack traces and `Error` objects also depend on the browser.
 
-### 5.2 window.onerror là API cũ
+### 5.2 window.onerror is a legacy API
 
-Có thể dùng thuộc tính:
+You can use the property:
 
 ~~~js
 window.onerror = function (message, source, line, column, error) {
@@ -429,15 +429,15 @@ window.onerror = function (message, source, line, column, error) {
 };
 ~~~
 
-window.onerror có chữ ký đặc biệt và hành vi return value khác với event listener thông thường. Trả true có thể ngăn browser ghi thông báo mặc định ra Console. Điều đó không sửa lỗi hoặc phục hồi ứng dụng.
+`window.onerror` has a special signature and different return-value behavior compared to standard event listeners. Returning `true` can prevent the browser from logging the default message to the Console. That neither fixes the error nor recovers the application.
 
-Ưu tiên addEventListener('error', ...) vì API rõ ràng và có thể đăng ký nhiều listener. Không đồng thời cài hai cơ chế nếu không có kế hoạch chống gửi báo cáo trùng.
+Prefer `addEventListener('error', ...)` because the API is cleaner and allows registering multiple listeners. Do not install both mechanisms simultaneously without deduplication logic to avoid duplicate reports.
 
-### 5.3 ErrorEvent khác lỗi tải tài nguyên
+### 5.3 ErrorEvent differs from resource load errors
 
-Một script hoặc image không tải được cũng phát event tên error, nhưng event đó thường là Event trên element chứ không phải ErrorEvent chứa message/stack.
+A script or image failing to load also fires an event named `error`, but that event is typically a plain `Event` on the element rather than an `ErrorEvent` containing a message/stack.
 
-Các event lỗi tài nguyên không bubble như event thông thường. Muốn quan sát tập trung, dùng capture phase:
+Resource error events do not bubble like ordinary events. To observe them centrally, use the capture phase:
 
 ~~~js
 window.addEventListener('error', event => {
@@ -457,19 +457,19 @@ window.addEventListener('error', event => {
 }, true);
 ~~~
 
-Capture listener có thể nhìn thấy lỗi của resource element khi event đi qua capture path. Hãy phân loại theo event và target; không đọc event.message cho một lỗi tải ảnh rồi mong nhận được nguyên nhân DNS hoặc HTTP chi tiết.
+A capture listener can see resource element errors as the event travels down the capture path. Classify by event and target; do not read `event.message` for an image load failure expecting detailed DNS or HTTP causes.
 
-### 5.4 Lỗi resource không cung cấp toàn bộ nguyên nhân
+### 5.4 Resource errors do not provide full root causes
 
-Một img error event chỉ cho biết resource không tải hoặc không giải mã được theo cách browser mong đợi. Nó không nhất thiết cung cấp status HTTP, response body hay nguyên nhân mạng. Dùng Network panel và server logs để điều tra chi tiết.
+An `img` `error` event only indicates the resource failed to load or decode as expected by the browser. It does not necessarily provide HTTP status, response body, or network cause. Use the Network panel and server logs to investigate details.
 
-Nếu script load thất bại, kiểm tra URL, MIME, CSP, CORS, integrity và response status. Không tự động retry vô hạn vì có thể tạo tải lặp hoặc che lỗi cấu hình.
+If a script fails to load, inspect URL, MIME type, CSP, CORS, integrity, and response status. Do not automatically retry indefinitely, as doing so can cause repeated load or mask configuration issues.
 
 ## 6. Promise rejection events
 
 ### 6.1 unhandledrejection
 
-Window phát unhandledrejection khi Promise bị reject mà không có rejection handler tại thời điểm browser kiểm tra trạng thái đó:
+`Window` fires `unhandledrejection` when a Promise is rejected without a rejection handler at the time the browser checks its state:
 
 ~~~js
 window.addEventListener('unhandledrejection', event => {
@@ -477,48 +477,48 @@ window.addEventListener('unhandledrejection', event => {
 });
 ~~~
 
-event là PromiseRejectionEvent và có hai thuộc tính quan trọng:
+`event` is a `PromiseRejectionEvent` with two important properties:
 
-- event.promise: Promise bị reject.
-- event.reason: giá trị được truyền vào reject() hoặc được throw trong Promise chain.
+- `event.promise`: the rejected Promise.
+- `event.reason`: the value passed to `reject()` or thrown in the Promise chain.
 
-reason không bắt buộc là Error. Nó có thể là string, number, object, null hoặc bất kỳ JavaScript value nào.
+`reason` does not have to be an `Error`. It can be a string, number, object, `null`, or any JavaScript value.
 
-### 6.2 Browser kiểm tra unhandled theo thời điểm của event loop
+### 6.2 Browsers check unhandled state per event loop timing
 
-Promise rejection có thể được xử lý trong cùng lượt microtask trước khi browser phát sự kiện unhandledrejection. Vì vậy, không dựa vào một thời gian cố định như một số mili giây để xác định Promise nào được coi là unhandled.
+A Promise rejection can be handled within the same microtask turn before the browser dispatches `unhandledrejection`. Therefore, do not rely on a fixed delay like a specific number of milliseconds to determine which Promises are considered unhandled.
 
-Điều quan trọng là gắn handler trực tiếp vào Promise chain hoặc await trong try/catch, thay vì trông chờ global event.
+The key is attaching handlers directly to Promise chains or using `await` inside `try/catch`, rather than relying on global events.
 
 ### 6.3 rejectionhandled
 
-Một rejection ban đầu chưa có handler có thể được xử lý sau đó. Khi browser đã phát unhandledrejection rồi mới có handler, có thể phát rejectionhandled:
+An initially unhandled rejection may be handled later. When the browser has already fired `unhandledrejection` and a handler is later attached, `rejectionhandled` can fire:
 
 ~~~js
 window.addEventListener('rejectionhandled', event => {
-  console.info('Promise đã được xử lý muộn:', event.promise);
+  console.info('Promise handled late:', event.promise);
 });
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~js
 const pendingFailure = Promise.reject(new Error('Demo late handler'));
 
 setTimeout(() => {
   pendingFailure.catch(() => {
-    console.info('Đã gắn handler muộn');
+    console.info('Late handler attached');
   });
 }, 100);
 ~~~
 
-Browser có thể phát unhandledrejection trước, rồi rejectionhandled sau. Đây là thông tin hữu ích cho telemetry: có thể đánh dấu lỗi ban đầu là late-handled thay vì coi nó như lỗi vẫn chưa được xử lý.
+The browser can fire `unhandledrejection` first, then `rejectionhandled` later. This is useful information for telemetry: initial errors can be marked as late-handled rather than still unhandled.
 
-Không tạo Promise rejection có chủ đích trong production chỉ để kiểm tra telemetry. Dùng lab hoặc test riêng.
+Do not intentionally create Promise rejections in production just to test telemetry. Use a separate lab or test.
 
-### 6.4 preventDefault không phải xử lý rejection
+### 6.4 preventDefault is not handling a rejection
 
-unhandledrejection event có thể bị hủy. Gọi event.preventDefault() có thể ngăn hành vi mặc định của browser như ghi cảnh báo vào Console:
+The `unhandledrejection` event is cancelable. Calling `event.preventDefault()` can suppress default browser behavior such as logging a warning to the Console:
 
 ~~~js
 window.addEventListener('unhandledrejection', event => {
@@ -526,23 +526,23 @@ window.addEventListener('unhandledrejection', event => {
 });
 ~~~
 
-Không nên làm vậy chỉ để Console sạch hơn. preventDefault không biến Promise thành fulfilled, không phục hồi ứng dụng và không thay thế catch. Chỉ hủy event nếu hệ thống báo cáo có chủ đích và bạn vẫn bảo đảm lỗi được lưu ở nơi phù hợp.
+Do not do this just to keep the Console cleaner. `preventDefault` does not fulfill the Promise, does not recover the application, and does not replace `catch`. Only cancel the event if your reporting system intends to do so and you still ensure the error is recorded appropriately.
 
-### 6.5 Promise từ script cross-origin có giới hạn báo cáo
+### 6.5 Promises from cross-origin scripts have reporting limits
 
-Browser có thể không phát unhandledrejection cho rejection bắt nguồn từ script cross-origin vì sự kiện có thể làm lộ dữ liệu giữa các origin. Không giả định global handler quan sát được mọi Promise rejection của mọi script.
+Browsers may refrain from firing `unhandledrejection` for rejections originating in cross-origin scripts because the event could leak cross-origin data. Do not assume global handlers observe every Promise rejection from all scripts.
 
-Với script bên thứ ba, cấu hình CORS phù hợp nếu cần stack/error details, dùng crossorigin attribute khi phù hợp và phối hợp với nhà cung cấp. Không hạ ranh giới bảo mật chỉ để lấy thêm thông tin lỗi.
+For third-party scripts, configure CORS appropriately if stack/error details are needed, use the `crossorigin` attribute when appropriate, and coordinate with the provider. Do not weaken security boundaries just to obtain more error details.
 
-## 7. Lỗi từ script cross-origin
+## 7. Errors from cross-origin scripts
 
-### 7.1 Vì sao chỉ thấy "Script error."
+### 7.1 Why you only see "Script error."
 
-Khi classic script được tải từ origin khác mà không bật CORS, browser có thể che chi tiết lỗi để tránh rò rỉ dữ liệu từ script cross-origin. Global error event có thể chỉ cung cấp thông báo chung như Script error. và thiếu filename, dòng, cột hoặc Error object.
+When a classic script is loaded from another origin without CORS enabled, the browser may hide error details to prevent leaking data from cross-origin scripts. Global `error` events may provide only a generic message like `Script error.` without filename, line, column, or an `Error` object.
 
-### 7.2 Bật CORS cho script khi cần stack
+### 7.2 Enable CORS for scripts when stacks are needed
 
-Trang:
+Page:
 
 ~~~html
 <script
@@ -550,35 +550,35 @@ Trang:
   crossorigin="anonymous"></script>
 ~~~
 
-Server của CDN cần trả CORS header cho origin ứng dụng, ví dụ:
+The CDN server must return CORS headers for the application's origin, for example:
 
 ~~~http
 Access-Control-Allow-Origin: https://app.example.com
 ~~~
 
-Với tài nguyên công khai có thể dùng wildcard theo chính sách phù hợp. Nếu script cần credentials, phải dùng chế độ credentialed tương ứng và cấu hình origin cụ thể; không dùng wildcard với credentialed CORS.
+For public resources, a wildcard may be used under appropriate policy. If the script requires credentials, use the corresponding credentialed mode and configure a specific origin; never use a wildcard with credentialed CORS.
 
-Module scripts luôn dùng CORS khi tải module graph. Các script module cross-origin cần server cho phép CORS để tải được.
+Module scripts always use CORS when loading the module graph. Cross-origin module scripts require the server to allow CORS in order to load.
 
-### 7.3 Không mở CORS rộng chỉ để cải thiện log
+### 7.3 Do not widen CORS just to improve logs
 
-CORS là quyền đọc response của origin khác. Chỉ cấp cho origin đáng tin và resource cần thiết. Việc mở Access-Control-Allow-Origin cho mọi origin để có stack trace có thể mở rộng quyền truy cập dữ liệu không cần thiết.
+CORS grants permission to read responses from another origin. Only grant it to trusted origins and necessary resources. Opening `Access-Control-Allow-Origin` to all origins just to get stack traces can unnecessarily expand data access.
 
-### 7.4 Source map và stack trace production
+### 7.4 Source maps and production stack traces
 
-Code bundle/minify có thể làm stack trace khó đọc. Source map giúp ánh xạ vị trí trong bundle về source gốc. Khi phát hành:
+Bundled/minified code makes stack traces hard to read. Source maps map positions in the bundle back to original source files. When releasing:
 
-- Giữ source map riêng trong hệ thống error monitoring nếu không muốn public.
-- Bảo vệ quyền truy cập source map và build artifacts.
-- Không nhúng secret, token hoặc dữ liệu môi trường vào source map.
-- Lưu release/build identifier để ánh xạ đúng phiên bản.
-- Không giả định stack line/column luôn giống nhau giữa browser.
+- Keep source maps private in the error monitoring system if you do not want them public.
+- Protect access to source maps and build artifacts.
+- Do not embed secrets, tokens, or environment data inside source maps.
+- Store release/build identifiers to map against the exact version.
+- Do not assume stack lines/columns are always identical across browsers.
 
-## 8. Lỗi trong Web Worker
+## 8. Errors in Web Workers
 
-### 8.1 Worker có global scope riêng
+### 8.1 Workers have their own global scope
 
-Dedicated Worker không chạy trong window. Code trong worker không thể dùng window hoặc document. Lỗi phát sinh trong worker cần được quan sát từ Worker object ở phía trang:
+Dedicated Workers do not run in `window`. Code inside a worker cannot access `window` or `document`. Errors thrown inside a worker must be observed from the `Worker` object on the page side:
 
 ~~~js
 const worker = new Worker('/worker.js');
@@ -593,15 +593,15 @@ worker.addEventListener('error', event => {
 });
 
 worker.addEventListener('messageerror', event => {
-  console.error('Không deserialize được message từ worker:', event);
+  console.error('Failed to deserialize message from worker:', event);
 });
 ~~~
 
-error phản ánh lỗi thực thi trong worker. messageerror phản ánh lỗi deserialize message. Hai loại này có nguyên nhân và cách xử lý khác nhau.
+`error` reflects execution errors inside the worker. `messageerror` reflects message deserialization failures. These two have different causes and handling approaches.
 
-### 8.2 Promise rejection trong worker
+### 8.2 Promise rejections in Workers
 
-Worker có global event context riêng. Nếu cần quan sát unhandled rejection bên trong worker, đăng ký listener trong worker rồi chuyển một báo cáo đã chuẩn hóa về trang bằng postMessage:
+Workers have their own global event context. To observe unhandled rejections inside a worker, register a listener in the worker and forward a normalized report to the page via `postMessage`:
 
 ~~~js
 self.addEventListener('unhandledrejection', event => {
@@ -619,7 +619,7 @@ self.addEventListener('unhandledrejection', event => {
 });
 ~~~
 
-Phía trang phải kiểm tra schema và nguồn message trước khi dùng dữ liệu:
+The page side must validate the schema and message source before using the data:
 
 ~~~js
 worker.addEventListener('message', event => {
@@ -637,19 +637,19 @@ worker.addEventListener('message', event => {
 });
 ~~~
 
-Không gửi toàn bộ object lỗi hoặc dữ liệu tùy ý từ worker sang UI. Chỉ chuyển trường được allowlist và có giới hạn kích thước.
+Do not send entire error objects or arbitrary data from a worker to the UI. Only forward allowlisted fields within size limits.
 
-### 8.3 Service Worker có công cụ và vòng đời riêng
+### 8.3 Service Workers have separate tools and lifecycles
 
-Service Worker có global scope và lifecycle riêng. Log của nó có thể nằm trong DevTools Application/Service Workers hoặc công cụ tương đương. Worker có thể bị browser dừng khi rảnh; không dựa vào biến global để giữ hàng đợi báo cáo lâu dài.
+Service Workers have their own global scope and lifecycle. Their logs may appear in DevTools Application/Service Workers or equivalent tools. A worker can be stopped by the browser when idle; do not rely on global variables to maintain long-lived report queues.
 
-Nếu cần gửi telemetry từ Service Worker, dùng cơ chế lưu tạm bền vững phù hợp và retry có giới hạn. Đừng coi một fetch report đang chờ là chắc chắn hoàn tất sau khi worker bị terminate.
+If telemetry must be sent from a Service Worker, use appropriate durable temporary storage and bounded retries. Do not assume an in-flight report `fetch` is guaranteed to complete after the worker terminates.
 
-## 9. Phân biệt lỗi JavaScript với các loại report khác
+## 9. Distinguishing JavaScript errors from other report types
 
-### 9.1 CSP violation không phải unhandled exception
+### 9.1 CSP violations are not unhandled exceptions
 
-Content Security Policy có thể phát securitypolicyviolation event khi browser chặn một hành động vi phạm policy:
+Content Security Policy can fire a `securitypolicyviolation` event when the browser blocks an action violating the policy:
 
 ~~~js
 document.addEventListener('securitypolicyviolation', event => {
@@ -662,43 +662,43 @@ document.addEventListener('securitypolicyviolation', event => {
 });
 ~~~
 
-Đây là sự kiện bảo mật riêng, không phải JavaScript exception. Có thể có CSP violation mà ứng dụng không ném lỗi JavaScript. Ngược lại, một exception không nhất thiết liên quan CSP.
+This is a separate security event, not a JavaScript exception. A CSP violation can occur without the application throwing a JavaScript error. Conversely, an exception does not necessarily relate to CSP.
 
-CSP có thể gửi report qua Reporting API hoặc report-uri theo cơ chế tương ứng. Hãy phân loại telemetry riêng để không trộn lỗi runtime với policy violation.
+CSP can send reports via the Reporting API or `report-uri` depending on the mechanism. Categorize telemetry separately so runtime errors are not mixed with policy violations.
 
-### 9.2 Network error, HTTP error và resource error
+### 9.2 Network errors, HTTP errors, and resource errors
 
-- fetch reject: có thể do network, CORS, abort hoặc lỗi request.
-- HTTP 404/500: fetch thường resolve Response; code cần kiểm tra status.
-- img error: báo tải/giải mã tài nguyên thất bại, không tự cung cấp đầy đủ HTTP detail.
-- script error: có thể do lỗi tải, MIME, CSP, integrity hoặc lỗi thực thi; kiểm tra event và Network.
-- unhandledrejection: Promise bị reject mà không có handler đúng thời điểm.
-- error event: exception đồng bộ không được xử lý hoặc resource load failure tùy target.
+- `fetch` reject: may be caused by network, CORS, abort, or request error.
+- HTTP 404/500: `fetch` usually resolves a `Response`; code must inspect status.
+- `img` error: indicates resource load/decode failed, does not automatically provide full HTTP details.
+- `script` error: may be caused by load failure, MIME, CSP, integrity, or execution error; inspect event and Network.
+- `unhandledrejection`: Promise rejected without a handler at the right time.
+- `error` event: uncaught synchronous exception or resource load failure depending on target.
 
-### 9.3 Lỗi nghiệp vụ không phải lúc nào cũng là exception
+### 9.3 Business errors are not always exceptions
 
-Một API có thể trả 200 với payload báo validation failure. Một thao tác có thể bị người dùng hủy. Những trường hợp này nên được biểu diễn bằng kết quả nghiệp vụ có kiểu rõ ràng, không nhất thiết ném exception.
+An API may return 200 with a payload indicating a validation failure. An operation may be canceled by the user. Such cases should be represented as typed business outcomes, without necessarily throwing exceptions.
 
-Dùng exception cho tình huống thực sự bất thường hoặc không thể tiếp tục luồng hiện tại. Không dùng global error reporting làm hệ thống theo dõi mọi trạng thái nghiệp vụ.
+Reserve exceptions for genuinely abnormal situations or when the current flow cannot proceed. Do not use global error reporting as a tracking system for normal business states.
 
-## 10. Thiết kế pipeline báo cáo lỗi an toàn
+## 10. Designing a secure error reporting pipeline
 
-### 10.1 Xử lý gần nơi lỗi phát sinh trước
+### 10.1 Handle close to the source first
 
-Thứ tự ưu tiên:
+Priority order:
 
-1. Catch ở nơi có thể khôi phục trạng thái và hiển thị UX phù hợp.
-2. Bổ sung ngữ cảnh an toàn như feature, operation và release ID.
-3. Gửi báo cáo đã chuẩn hóa nếu lỗi cần điều tra.
-4. Dùng global handler làm lớp quan sát cuối cùng cho lỗi bị bỏ sót.
+1. Catch where state can be recovered and appropriate UX shown.
+2. Attach safe context such as feature, operation, and release ID.
+3. Send a normalized report if the error warrants investigation.
+4. Use global handlers as a final observation layer for missed errors.
 
-Global handler không biết thao tác nào cần retry, có nên hoàn tác dữ liệu hay người dùng đang ở bước nào. Chỉ component nghiệp vụ mới có đủ thông tin đó.
+Global handlers do not know which operation to retry, whether to roll back data, or what step the user is on. Only business components have that information.
 
-### 10.2 Chuẩn hóa Error và rejection reason
+### 10.2 Normalizing Errors and rejection reasons
 
-Không giả định event.reason luôn là Error. Cũng không dùng JSON.stringify(error) để serialize Error vì các thuộc tính quan trọng như message và stack thường không enumerable.
+Never assume `event.reason` is always an `Error`. Also avoid using `JSON.stringify(error)` to serialize `Error` objects because important properties like `message` and `stack` are typically non-enumerable.
 
-Một normalizer tối thiểu:
+A minimal normalizer:
 
 ~~~js
 function safeText(value, maxLength = 300) {
@@ -732,7 +732,7 @@ function normalizeReason(reason) {
       };
     }
   } catch {
-    // Object có thể có getter hoặc proxy gây lỗi khi đọc thuộc tính.
+    // Object may have a getter or proxy that throws when reading properties.
   }
 
   return {
@@ -743,36 +743,36 @@ function normalizeReason(reason) {
 }
 ~~~
 
-Normalizer không nên duyệt đệ quy object tùy ý. Proxy, getter, circular reference và object host có thể làm quá trình serialize thất bại hoặc kích hoạt side effect.
+Normalizers should not recursively traverse arbitrary objects. Proxies, getters, circular references, and host objects can cause serialization to fail or trigger side effects.
 
-### 10.3 Lọc dữ liệu nhạy cảm trước khi gửi
+### 10.3 Scrubbing sensitive data before sending
 
-Không gửi mặc định:
+Do not send by default:
 
-- Cookie, Authorization header, access token hoặc refresh token.
-- Password, OTP, recovery code hoặc nội dung biểu mẫu.
-- Request/response body đầy đủ.
-- Query string có thể chứa token hoặc email.
-- Toàn bộ localStorage, sessionStorage hoặc IndexedDB.
-- Nội dung HTML người dùng hoặc dữ liệu cá nhân không cần cho chẩn đoán.
+- Cookies, `Authorization` headers, access tokens, or refresh tokens.
+- Passwords, OTPs, recovery codes, or form contents.
+- Full request/response bodies.
+- Query strings that may contain tokens or emails.
+- Full `localStorage`, `sessionStorage`, or `IndexedDB` dumps.
+- User HTML content or personal data not needed for diagnosis.
 
-URL có thể chứa email, mã đơn hàng, token hoặc identifier. Hãy bỏ query/hash và cân nhắc loại bỏ cả path segment nhạy cảm. Message và stack cũng có thể chứa dữ liệu do ứng dụng gắn vào Error; không có một regex tổng quát nào bảo đảm redaction hoàn hảo.
+URLs can contain emails, order IDs, tokens, or identifiers. Strip query/hash and consider removing sensitive path segments as well. Messages and stack traces can also contain application-attached data; no generic regex guarantees complete redaction.
 
-### 10.4 Giới hạn kích thước và tần suất
+### 10.4 Limiting size and frequency
 
-Một lỗi lặp lại trong vòng lặp hoặc một event bị đăng ký nhiều lần có thể tạo hàng nghìn report. Pipeline nên:
+A recurring error in a loop or a multiply-registered event listener can generate thousands of reports. The pipeline should:
 
-- Giới hạn số report mỗi session và mỗi loại lỗi.
-- Gộp lỗi giống nhau theo release, message và vị trí.
-- Cắt ngắn message/stack và số field.
-- Rate limit ở server theo IP/session và endpoint.
-- Giới hạn request body.
-- Có sampling cho lỗi phổ biến.
-- Không retry vô hạn khi endpoint báo cáo thất bại.
+- Limit report count per session and per error type.
+- Group identical errors by release, message, and location.
+- Truncate messages/stacks and field counts.
+- Rate-limit server-side by IP/session and endpoint.
+- Cap request body size.
+- Sample common errors.
+- Avoid infinite retries when the reporting endpoint fails.
 
-Telemetry không được làm ứng dụng phát sinh thêm lỗi hoặc tạo tải lớn hơn lỗi ban đầu.
+Telemetry must not cause additional application errors or generate more load than the original failure.
 
-### 10.5 Gửi report với fetch keepalive
+### 10.5 Sending reports with fetch keepalive
 
 ~~~js
 function sendErrorReport(record) {
@@ -794,45 +794,45 @@ function sendErrorReport(record) {
 }
 ~~~
 
-keepalive cho phép request tiếp tục trong một số tình huống page lifecycle kết thúc, nhưng không bảo đảm server luôn nhận được report. Có giới hạn dữ liệu đang chờ và chính sách browser. Hãy dùng nó như best-effort transport, không coi là hàng đợi bền vững.
+`keepalive` allows requests to continue across certain page-lifecycle exits, but does not guarantee the server will always receive the report. Pending data caps and browser policies apply. Treat it as a best-effort transport, not a durable queue.
 
-navigator.sendBeacon() cũng phù hợp với telemetry nhỏ khi trang sắp rời đi. Beacon không cung cấp response để ứng dụng xác nhận server đã lưu. Endpoint cần chấp nhận kiểu body mà client gửi và validate nội dung như mọi input không tin cậy khác.
+`navigator.sendBeacon()` is also suitable for small telemetry payloads when leaving a page. Beacons do not provide a response for the application to confirm server storage. The endpoint must accept the body format sent by the client and validate content like any untrusted input.
 
-### 10.6 Endpoint report cũng là input không tin cậy
+### 10.6 The report endpoint is also untrusted input
 
-Server nhận report phải:
+The server receiving reports must:
 
-- Chỉ nhận method và content type đã định nghĩa.
-- Giới hạn kích thước body trước khi parse.
-- Validate schema và độ dài từng field.
-- Không render message/stack bằng HTML trong dashboard.
-- Rate limit và chống spam.
-- Không ghi cookie hoặc header xác thực vào log.
-- Xử lý origin/CSRF theo kiến trúc endpoint.
-- Có retention và access control phù hợp.
-- Không dùng dữ liệu report làm lệnh, SQL hoặc đường dẫn file.
+- Accept only defined methods and content types.
+- Limit body size before parsing.
+- Validate schema and per-field length.
+- Never render messages/stacks as HTML in dashboards.
+- Rate-limit and prevent spam.
+- Never log cookies or authentication headers.
+- Handle origin/CSRF according to the endpoint's architecture.
+- Apply appropriate retention and access controls.
+- Never use report data in shell commands, SQL, or file paths.
 
-Một client có thể tự tạo report giả. Không dùng telemetry phía browser làm bằng chứng duy nhất cho sự kiện bảo mật hoặc quyết định quyền truy cập.
+A client can fabricate fake reports. Never use browser-side telemetry as sole proof of a security event or for authorization decisions.
 
-## 11. Thực hành: bắt lỗi và gửi report bằng Node.js
+## 11. Practice: catching errors and sending reports with Node.js
 
-Lab chạy một trang tại localhost:3000. Browser tạo các lỗi có chủ đích, global handler phân loại chúng rồi gửi JSON nhỏ tới endpoint /report. Server giới hạn body, rate và field được lưu trong terminal.
+This lab runs a page at `localhost:3000`. The browser triggers intentional errors, global handlers classify them, and then send small JSON payloads to `/report`. The server caps body size, rate, and logged fields in the terminal.
 
-Lab có các trường hợp:
+Lab scenarios:
 
-- Exception đồng bộ trong event handler.
-- Exception trong timer callback.
-- Promise rejection không có handler.
-- Rejection từ async event listener.
-- Promise được xử lý ngay.
-- Promise được xử lý muộn.
-- Lỗi tải image.
-- Lỗi trong Dedicated Worker.
-- Unhandled rejection được chuyển từ Worker về trang.
+- Synchronous exception in an event handler.
+- Exception in a timer callback.
+- Unhandled Promise rejection.
+- Rejection from an `async` event listener.
+- Immediately handled Promise.
+- Late-handled Promise.
+- Image load error.
+- Error in a Dedicated Worker.
+- Unhandled rejection forwarded from a Worker to the page.
 
-Lab chỉ dùng thông điệp demo. Không gửi cookie, token hoặc dữ liệu người dùng.
+The lab uses only demo messages. Do not send cookies, tokens, or user data.
 
-### 11.1 Cấu trúc thư mục
+### 11.1 Directory structure
 
 ~~~text
 unhandled-exception-lab/
@@ -843,7 +843,7 @@ unhandled-exception-lab/
     worker.js
 ~~~
 
-### 11.2 Tạo server.mjs
+### 11.2 Create server.mjs
 
 ~~~js
 import { createServer } from 'node:http';
@@ -1034,11 +1034,11 @@ server.listen(3000, 'localhost', () => {
 });
 ~~~
 
-### 11.3 Tạo public/index.html
+### 11.3 Create public/index.html
 
 ~~~html
 <!doctype html>
-<html lang="vi">
+<html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -1048,39 +1048,39 @@ server.listen(3000, 'localhost', () => {
 <body>
   <main>
     <h1>Unhandled exception lab</h1>
-    <p id="status" role="status">Đang khởi tạo...</p>
+    <p id="status" role="status">Initializing...</p>
 
     <section>
-      <h2>Exception đồng bộ và callback</h2>
-      <button id="sync-error" type="button">Throw trong click handler</button>
-      <button id="timer-error" type="button">Throw trong setTimeout</button>
-      <button id="resource-error" type="button">Tải image không tồn tại</button>
+      <h2>Synchronous exceptions and callbacks</h2>
+      <button id="sync-error" type="button">Throw in click handler</button>
+      <button id="timer-error" type="button">Throw in setTimeout</button>
+      <button id="resource-error" type="button">Load nonexistent image</button>
     </section>
 
     <section>
-      <h2>Promise rejection</h2>
-      <button id="unhandled" type="button">Promise reject không catch</button>
+      <h2>Promise rejections</h2>
+      <button id="unhandled" type="button">Promise reject without catch</button>
       <button id="async-handler" type="button">Async event handler reject</button>
-      <button id="handled" type="button">Promise reject có catch</button>
-      <button id="late-handler" type="button">Gắn catch muộn</button>
+      <button id="handled" type="button">Promise reject with catch</button>
+      <button id="late-handler" type="button">Attach catch late</button>
     </section>
 
     <section>
       <h2>Dedicated Worker</h2>
-      <button id="worker-error" type="button">Throw trong Worker</button>
-      <button id="worker-rejection" type="button">Unhandled rejection trong Worker</button>
+      <button id="worker-error" type="button">Throw in Worker</button>
+      <button id="worker-rejection" type="button">Unhandled rejection in Worker</button>
     </section>
 
     <section>
-      <h2>Report gần đây</h2>
-      <pre id="reports">Chưa có report.</pre>
+      <h2>Recent reports</h2>
+      <pre id="reports">No reports yet.</pre>
     </section>
   </main>
 </body>
 </html>
 ~~~
 
-### 11.4 Tạo public/app.js
+### 11.4 Create public/app.js
 
 ~~~js
 const statusElement = document.querySelector('#status');
@@ -1131,7 +1131,7 @@ function normalizeReason(reason) {
       };
     }
   } catch {
-    // Bỏ qua Error object có getter hoặc proxy bất thường.
+    // Ignore Error objects with unusual getters or proxies.
   }
 
   return {
@@ -1185,7 +1185,7 @@ function sendReport(input) {
       console.warn('Report endpoint rejected:', response.status);
     }
   }).catch(() => {
-    console.warn('Không gửi được error report.');
+    console.warn('Unable to send error report.');
   });
 }
 
@@ -1269,7 +1269,7 @@ document.querySelector('#async-handler').addEventListener('click', async () => {
 document.querySelector('#handled').addEventListener('click', () => {
   Promise.reject(new Error('Demo: handled rejection')).catch(error => {
     statusElement.textContent =
-      'Đã xử lý cục bộ: ' + safeText(error.message, 200);
+      'Handled locally: ' + safeText(error.message, 200);
   });
 });
 
@@ -1278,7 +1278,7 @@ document.querySelector('#late-handler').addEventListener('click', () => {
 
   setTimeout(() => {
     failure.catch(() => {
-      statusElement.textContent = 'Đã gắn catch sau khi rejection xảy ra.';
+      statusElement.textContent = 'Attached catch after rejection occurred.';
     });
   }, 150);
 });
@@ -1296,7 +1296,7 @@ worker.addEventListener('error', event => {
 });
 
 worker.addEventListener('messageerror', () => {
-  statusElement.textContent = 'Không deserialize được message từ Worker.';
+  statusElement.textContent = 'Unable to deserialize message from Worker.';
 });
 
 worker.addEventListener('message', event => {
@@ -1326,10 +1326,10 @@ document.querySelector('#worker-rejection').addEventListener('click', () => {
   worker.postMessage({ type: 'reject' });
 });
 
-statusElement.textContent = 'Global error listeners đã sẵn sàng.';
+statusElement.textContent = 'Global error listeners are ready.';
 ~~~
 
-### 11.5 Tạo public/worker.js
+### 11.5 Create public/worker.js
 
 ~~~js
 self.addEventListener('unhandledrejection', event => {
@@ -1370,203 +1370,203 @@ self.addEventListener('message', event => {
 });
 ~~~
 
-### 11.6 Chạy lab
+### 11.6 Run the lab
 
-Từ thư mục unhandled-exception-lab:
+From the `unhandled-exception-lab` directory:
 
 ~~~bash
 node server.mjs
 ~~~
 
-Mở:
+Open:
 
 ~~~text
 http://localhost:3000
 ~~~
 
-Không cần cài package ngoài. Dùng localhost để có secure context cho các API browser yêu cầu. Mở DevTools → Console và Network để quan sát event cùng POST tới /report.
+No external packages are required. Use `localhost` to obtain a secure context for browser APIs that require one. Open DevTools → Console and Network to observe events alongside POSTs to `/report`.
 
-### 11.7 Thử exception đồng bộ và timer
+### 11.7 Test synchronous exceptions and timers
 
-Bấm “Throw trong click handler”. Browser phát global error event; trang thêm một report có kind là uncaught-exception.
+Click "Throw in click handler". The browser fires a global `error` event; the page adds a report with `kind` set to `uncaught-exception`.
 
-Bấm “Throw trong setTimeout”. try/catch ở nơi đăng ký timer không tồn tại trong lab, vì vậy lỗi phát sinh khi callback chạy và được global handler quan sát.
+Click "Throw in setTimeout". No `try/catch` around timer registration exists in the lab, so the error occurs when the callback runs and is observed by the global handler.
 
-Mở Console để thấy exception vẫn được browser báo. Global handler không làm cho exception trở thành lỗi đã được xử lý tại nghiệp vụ.
+Open Console to see that the exception is still reported by the browser. A global handler does not make an exception handled by business logic.
 
-### 11.8 Thử Promise rejection
+### 11.8 Test Promise rejections
 
-Bấm “Promise reject không catch”. Browser phát unhandledrejection và report có promiseId.
+Click "Promise reject without catch". The browser fires `unhandledrejection` and the report contains a `promiseId`.
 
-Bấm “Async event handler reject”. DOM EventTarget không chờ Promise từ callback async, vì vậy rejection có thể trở thành unhandled.
+Click "Async event handler reject". DOM `EventTarget` does not wait for the Promise from an `async` callback, so the rejection can become unhandled.
 
-Bấm “Promise reject có catch”. Không có unhandledrejection vì Promise được xử lý trong chain. Trang hiển thị thông báo xử lý cục bộ.
+Click "Promise reject with catch". No `unhandledrejection` fires because the Promise is handled in the chain. The page displays a local-handled message.
 
-Bấm “Gắn catch muộn”. Browser có thể phát unhandledrejection trước rồi rejectionhandled sau. Đối chiếu hai report dùng cùng promiseId.
+Click "Attach catch late". The browser can fire `unhandledrejection` first and `rejectionhandled` afterward. Correlate the two reports using the same `promiseId`.
 
-### 11.9 Thử lỗi tải tài nguyên
+### 11.9 Test resource loading errors
 
-Bấm “Tải image không tồn tại”. Image request trả 404 và tạo resource error event. Handler dùng capture phase để quan sát event từ element.
+Click "Load nonexistent image". The image request returns 404 and triggers a resource `error` event. The handler uses the capture phase to observe events from elements.
 
-Mở Network để xem HTTP 404. Đây là ví dụ cho thấy event error trên element không nhất thiết cung cấp status hoặc response body cho handler.
+Open Network to view the HTTP 404. This demonstrates that an `error` event on an element does not necessarily expose status or response body to the handler.
 
-### 11.10 Thử lỗi trong Worker
+### 11.10 Test Worker errors
 
-Bấm “Throw trong Worker”. Trang nhận error event từ Worker object và gửi worker-error report.
+Click "Throw in Worker". The page receives an `error` event from the `Worker` object and sends a `worker-error` report.
 
-Bấm “Unhandled rejection trong Worker”. Worker tự nghe unhandledrejection rồi postMessage dữ liệu đã chuẩn hóa về trang. Trang kiểm tra schema trước khi gửi report.
+Click "Unhandled rejection in Worker". The Worker listens for `unhandledrejection` itself and calls `postMessage` with normalized data to the page. The page validates the schema before sending the report.
 
-Worker có global scope riêng; listener trên window không trực tiếp bắt Promise rejection nội bộ của worker.
+A Worker has its own global scope; listeners on `window` do not directly catch internal Promise rejections inside the worker.
 
-### 11.11 Kiểm tra report endpoint
+### 11.11 Verify the report endpoint
 
-Trong terminal chạy Node, quan sát các dòng [error-report]. Server chỉ log các field được allowlist và cắt độ dài.
+In the terminal running Node, observe the `[error-report]` lines. The server logs only allowlisted and truncated fields.
 
-Thử gửi JSON sai định dạng, method khác POST hoặc body vượt giới hạn bằng công cụ kiểm thử riêng. Endpoint trả 400, 405 hoặc 413 theo trường hợp. Không gửi dữ liệu bí mật vào lab.
+Try sending malformed JSON, methods other than POST, or an oversized body using a separate test tool. The endpoint returns 400, 405, or 413 depending on the case. Do not send secret data into the lab.
 
-### 11.12 Dừng lab
+### 11.12 Stop the lab
 
-Dừng server bằng Ctrl+C. Reload trang sau khi server dừng sẽ không gửi được report; điều đó không ảnh hưởng tới hành vi bắt lỗi trong tab hiện tại.
+Stop the server with Ctrl+C. Reloading the page after stopping the server will fail to send reports; this does not affect error-catching behavior in the current tab.
 
-## 12. Chẩn đoán lỗi unhandled exception
+## 12. Diagnosing unhandled exception issues
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Resolution |
 |---|---|---|
-| try/catch không bắt lỗi timer | Callback chạy sau khi try kết thúc | Đặt try/catch bên trong callback |
-| try/catch không bắt rejection | Promise không được await hoặc không có catch | await trong try/catch hoặc gắn catch |
-| async click handler tạo unhandledrejection | EventTarget bỏ qua Promise callback trả về | Catch bên trong handler |
-| catch đã có nhưng vẫn unhandled | Promise mới từ catch/then lại reject | Theo dõi toàn bộ chain và xử lý Promise cuối |
-| Global error không thấy Promise rejection | Đang nghe sai event | Đăng ký unhandledrejection |
-| unhandledrejection không có stack | reason không phải Error hoặc browser che thông tin | Chuẩn hóa theo kiểu, kiểm tra CORS với script ngoài |
-| Chỉ thấy Script error. | Classic script cross-origin không có CORS | Dùng crossorigin và CORS header đúng nếu cần |
-| Lỗi image không có status | Resource error event không expose HTTP detail | Kiểm tra Network/server logs |
-| Worker lỗi nhưng window không thấy | Worker có global scope riêng | Nghe error/messageerror trên Worker và chuyển report có schema |
-| Report gửi trùng nhiều lần | Nhiều listener, lỗi lặp hoặc cùng lỗi ở local/global handler | Deduplicate theo release/message/stack và correlation ID |
-| Report endpoint không nhận request | CSP connect-src, mạng, unload hoặc endpoint lỗi | Kiểm tra Network, CSP và server |
-| Server log quá nhiều report | Không rate limit hoặc lỗi lặp | Sampling, grouping, rate limit và giới hạn payload |
-| Report chứa token hoặc email | Message/stack/URL có dữ liệu nhạy cảm | Redact trước gửi, allowlist field và bỏ query |
-| Global handler làm Console im lặng | preventDefault hoặc onerror return true | Chỉ hủy hành vi mặc định khi có chủ đích |
+| `try/catch` does not catch timer error | Callback runs after `try` finishes | Place `try/catch` inside the callback |
+| `try/catch` does not catch rejection | Promise not awaited or missing `catch` | `await` inside `try/catch` or attach `catch` |
+| `async` click handler creates `unhandledrejection` | `EventTarget` ignores returned Promise | Catch inside the handler |
+| `catch` exists but still unhandled | New Promise from `catch/then` rejects | Track the entire chain and handle the final Promise |
+| Global `error` misses Promise rejections | Listening to the wrong event | Register `unhandledrejection` |
+| `unhandledrejection` has no stack | `reason` is not an `Error` or browser hides info | Normalize by type, check CORS for external scripts |
+| Only `Script error.` appears | Cross-origin classic script lacks CORS | Use `crossorigin` and proper CORS headers if needed |
+| Image error has no status | Resource error event does not expose HTTP details | Inspect Network/server logs |
+| Worker fails but `window` misses it | Worker has separate global scope | Listen for `error`/`messageerror` on `Worker` and forward schema-validated reports |
+| Reports sent multiple times | Multiple listeners, repeated errors, or same error in local/global handlers | Deduplicate by release/message/stack and correlation ID |
+| Report endpoint receives no requests | CSP `connect-src`, network, unload, or endpoint failure | Inspect Network, CSP, and server |
+| Server logs too many reports | Missing rate limit or recurring error | Sampling, grouping, rate limiting, and payload caps |
+| Report contains token or email | Message/stack/URL contains sensitive data | Scrub before sending, allowlist fields, and strip queries |
+| Global handler silences Console | `preventDefault` or `onerror` returning `true` | Suppress default behavior only when intentional |
 
-## 13. Ma trận kiểm thử
+## 13. Test matrix
 
-| ID | Tình huống | Kết quả cần xác nhận |
+| ID | Scenario | Result to verify |
 |---|---|---|
-| E01 | throw trong function có try/catch | Catch cục bộ nhận Error |
-| E02 | throw trong event callback không catch | Global error event |
-| E03 | throw trong setTimeout callback | Global error event ở callback task |
-| E04 | throw trong Promise.then | Promise kế tiếp reject |
-| E05 | Promise reject có catch ngay | Không phát unhandledrejection |
-| E06 | Promise reject không catch | Có thể phát unhandledrejection |
-| E07 | Gắn catch sau đó | Có thể phát rejectionhandled |
-| E08 | async event listener reject | Rejection được xử lý cục bộ hoặc thành unhandled |
-| E09 | catch callback tự throw | Promise mới reject |
-| E10 | finally return | Xác nhận có thể ghi đè kết quả/lỗi; không dùng trong cleanup thông thường |
-| E11 | image 404 | Resource error event ở capture phase |
-| E12 | script cross-origin không CORS | Error detail có thể bị che |
-| E13 | script cross-origin có crossorigin và ACAO | Có thể nhận thêm chi tiết lỗi |
-| E14 | Worker throw | Worker object phát error |
-| E15 | Worker Promise reject | Worker listener chuyển report qua postMessage |
-| E16 | Worker message không đúng schema | Trang bỏ qua message |
-| E17 | fetch trả HTTP 404 | Promise resolve Response; code kiểm tra status |
-| E18 | fetch bị CORS/network reject | Promise reject |
-| E19 | report body quá lớn | Server trả 413 |
-| E20 | report kind ngoài allowlist | Server trả 400 |
-| E21 | report gửi quá tần suất | Server trả 429 |
-| E22 | URL report có query nhạy cảm | Client bỏ query trước khi gửi |
-| E23 | CSP chặn kết nối report | Network/Console cho biết connect-src violation |
-| E24 | nhiều report cùng lỗi | Grouping/sampling giảm bản ghi trùng |
+| E01 | `throw` in function with `try/catch` | Local `catch` receives `Error` |
+| E02 | `throw` in uncaught event callback | Global `error` event |
+| E03 | `throw` in `setTimeout` callback | Global `error` event in callback task |
+| E04 | `throw` in `Promise.then` | Next Promise rejects |
+| E05 | Rejected Promise with immediate `catch` | Does not fire `unhandledrejection` |
+| E06 | Rejected Promise without `catch` | Can fire `unhandledrejection` |
+| E07 | Attach `catch` later | Can fire `rejectionhandled` |
+| E08 | `async` event listener rejects | Rejection handled locally or becomes unhandled |
+| E09 | `catch` callback throws | New Promise rejects |
+| E10 | `finally` returns | Confirm it can override result/error; avoid in normal cleanup |
+| E11 | Image 404 | Resource error event in capture phase |
+| E12 | Cross-origin script without CORS | Error details may be masked |
+| E13 | Cross-origin script with `crossorigin` and ACAO | Additional error details may be received |
+| E14 | Worker throws | `Worker` object fires `error` |
+| E15 | Worker Promise rejects | Worker listener forwards report via `postMessage` |
+| E16 | Worker message fails schema | Page ignores message |
+| E17 | `fetch` returns HTTP 404 | Promise resolves `Response`; code checks status |
+| E18 | `fetch` rejected by CORS/network | Promise rejects |
+| E19 | Report body too large | Server returns 413 |
+| E20 | Report kind outside allowlist | Server returns 400 |
+| E21 | Reports sent too frequently | Server returns 429 |
+| E22 | Report URL contains sensitive query | Client strips query before sending |
+| E23 | CSP blocks report connection | Network/Console shows `connect-src` violation |
+| E24 | Multiple reports for same error | Grouping/sampling reduces duplicate records |
 
-## 14. Câu hỏi tự kiểm tra
+## 14. Self-check questions
 
-**Câu 1.** Unhandled exception là gì?
+**Q1.** What is an unhandled exception?
 
-**Đáp án:** Là exception không tìm thấy handler phù hợp trong luồng thực thi hiện tại. Browser có thể báo qua global error event, nhưng điều đó không tự phục hồi ứng dụng.
+**Answer:** An exception that finds no matching handler in the current execution flow. The browser may report it via a global `error` event, but that does not automatically recover the application.
 
-**Câu 2.** Vì sao try/catch bên ngoài setTimeout không bắt được lỗi trong callback?
+**Q2.** Why does a `try/catch` outside `setTimeout` fail to catch errors inside the callback?
 
-**Đáp án:** Callback chạy ở task khác sau khi khối try/catch ban đầu đã kết thúc. Đặt catch bên trong callback hoặc xử lý Promise mà callback trả về.
+**Answer:** The callback runs in a different task after the original `try/catch` block has finished. Place `catch` inside the callback or handle the Promise returned by the callback.
 
-**Câu 3.** async function biểu diễn lỗi như thế nào?
+**Q3.** How does an `async` function represent errors?
 
-**Đáp án:** async function luôn trả Promise. Exception trong function trở thành rejection của Promise đó; caller cần await trong try/catch hoặc gắn catch.
+**Answer:** An `async` function always returns a Promise. Exceptions inside the function become rejections of that Promise; callers must `await` inside `try/catch` or attach `catch`.
 
-**Câu 4.** Vì sao async event listener có thể tạo unhandledrejection?
+**Q4.** Why can an `async` event listener produce an `unhandledrejection`?
 
-**Đáp án:** DOM EventTarget không chờ Promise mà listener async trả về. Rejection không được xử lý sẽ lọt ra global scope.
+**Answer:** DOM `EventTarget` does not await the Promise returned by an `async` listener. Any unhandled rejection escapes to the global scope.
 
-**Câu 5.** error và unhandledrejection khác nhau thế nào?
+**Q5.** How do `error` and `unhandledrejection` differ?
 
-**Đáp án:** error thường quan sát exception không được bắt và một số lỗi tài nguyên; unhandledrejection quan sát Promise rejection chưa có handler đúng thời điểm.
+**Answer:** `error` generally observes uncaught exceptions and certain resource errors; `unhandledrejection` observes Promise rejections lacking a handler at the appropriate time.
 
-**Câu 6.** rejectionhandled có ý nghĩa gì?
+**Q6.** What does `rejectionhandled` mean?
 
-**Đáp án:** Một Promise đã bị báo unhandled sau đó được gắn rejection handler. Sự kiện giúp telemetry nhận diện lỗi được xử lý muộn.
+**Answer:** A Promise previously reported as unhandled later had a rejection handler attached. The event helps telemetry identify late-handled errors.
 
-**Câu 7.** Vì sao event.reason không luôn là Error?
+**Q7.** Why is `event.reason` not always an `Error`?
 
-**Đáp án:** Promise có thể reject với bất kỳ JavaScript value nào. Normalizer phải xử lý primitive và object không tin cậy.
+**Answer:** A Promise can reject with any JavaScript value. Normalizers must safely handle primitives and untrusted objects.
 
-**Câu 8.** Vì sao global error handler không nên thay catch nghiệp vụ?
+**Q8.** Why should a global error handler not replace business `catch` blocks?
 
-**Đáp án:** Global handler không biết cách phục hồi state hoặc UX phù hợp. Nó chỉ là lớp quan sát cuối cùng và không đảo ngược thao tác đã xảy ra.
+**Answer:** A global handler does not know how to recover state or appropriate UX. It is only a final observation layer and cannot undo operations that already occurred.
 
-**Câu 9.** Vì sao script cross-origin có thể chỉ báo Script error.?
+**Q9.** Why can a cross-origin script report only `Script error.`?
 
-**Đáp án:** Browser che thông tin lỗi để ngăn rò rỉ dữ liệu cross-origin khi script không được tải với CORS phù hợp.
+**Answer:** The browser masks error details to prevent cross-origin data leaks when a script is not loaded with appropriate CORS headers.
 
-**Câu 10.** Vì sao error report phải được giới hạn và lọc?
+**Q10.** Why must error reports be rate-limited and scrubbed?
 
-**Đáp án:** Message, stack và URL có thể chứa bí mật hoặc dữ liệu cá nhân; lỗi lặp có thể tạo lượng request lớn. Cần allowlist, redaction, giới hạn kích thước và rate limit.
+**Answer:** Messages, stacks, and URLs can contain secrets or personal data; recurring errors can generate high request volume. Allowlists, redaction, size limits, and rate limits are required.
 
-## 15. Checklist triển khai
+## 15. Implementation checklist
 
-### Xử lý lỗi tại nguồn
+### Handling errors at the source
 
-- [ ] Dùng Error object thay vì throw string hoặc object tùy ý.
-- [ ] Catch exception ở nơi có thể khôi phục state.
-- [ ] Await Promise trong try/catch hoặc gắn catch cho Promise cuối.
-- [ ] Xử lý rejection trong async event listener.
-- [ ] Không dùng catch rỗng để che lỗi.
-- [ ] Không return/throw tùy tiện trong finally.
-- [ ] Phân biệt lỗi kỹ thuật với kết quả nghiệp vụ.
+- [ ] Use `Error` objects instead of throwing strings or arbitrary objects.
+- [ ] Catch exceptions where state can be recovered.
+- [ ] `await` Promises inside `try/catch` or attach `catch` to the final Promise.
+- [ ] Handle rejections inside `async` event listeners.
+- [ ] Do not use empty `catch` blocks to hide errors.
+- [ ] Do not arbitrarily return/throw inside `finally`.
+- [ ] Distinguish technical errors from business outcomes.
 
-### Global events và execution context
+### Global events and execution contexts
 
-- [ ] Đăng ký window error bằng addEventListener.
-- [ ] Dùng capture phase khi cần quan sát resource load errors.
-- [ ] Đăng ký unhandledrejection và rejectionhandled.
-- [ ] Không giả định global handler quan sát mọi script cross-origin.
-- [ ] Nghe error và messageerror trên Worker.
-- [ ] Chuyển worker rejection bằng message có schema rõ ràng.
-- [ ] Kiểm tra đúng frame/worker trong DevTools.
+- [ ] Register `window` `error` with `addEventListener`.
+- [ ] Use capture phase when observing resource load errors.
+- [ ] Register `unhandledrejection` and `rejectionhandled`.
+- [ ] Do not assume global handlers observe all cross-origin scripts.
+- [ ] Listen for `error` and `messageerror` on Workers.
+- [ ] Forward worker rejections via schema-defined messages.
+- [ ] Inspect the right frame/worker in DevTools.
 
-### Báo cáo và quyền riêng tư
+### Reporting and privacy
 
-- [ ] Chuẩn hóa Error và non-Error rejection reason.
-- [ ] Không JSON.stringify Error hoặc object tùy ý một cách mù quáng.
-- [ ] Bỏ token, cookie, password, OTP và dữ liệu form.
-- [ ] Redact query string và identifier nhạy cảm trong URL/stack.
-- [ ] Giới hạn message, stack và payload.
-- [ ] Deduplicate, sampling và rate limit.
-- [ ] Dùng keepalive/sendBeacon như best-effort, không coi là bảo đảm.
-- [ ] Validate report ở server và không render bằng HTML.
-- [ ] Không dùng browser report làm căn cứ authorization.
-- [ ] Phân loại CSP violation, network error và lỗi nghiệp vụ riêng.
+- [ ] Normalize `Error` and non-`Error` rejection reasons.
+- [ ] Do not blindly `JSON.stringify` `Error` or arbitrary objects.
+- [ ] Strip tokens, cookies, passwords, OTPs, and form data.
+- [ ] Redact query strings and sensitive identifiers in URLs/stacks.
+- [ ] Cap message, stack, and payload sizes.
+- [ ] Deduplicate, sample, and rate-limit.
+- [ ] Treat `keepalive`/`sendBeacon` as best-effort, not guaranteed.
+- [ ] Validate reports server-side and never render them as HTML.
+- [ ] Do not use browser reports as a basis for authorization.
+- [ ] Classify CSP violations, network errors, and business errors separately.
 
-### Kiểm thử và vận hành
+### Testing and operations
 
-- [ ] Test sync throw, timer, Promise rejection và async listener.
-- [ ] Test late handler và rejectionhandled.
-- [ ] Test resource error và cross-origin script.
-- [ ] Test Worker error/rejection.
-- [ ] Kiểm tra CSP connect-src cho report endpoint.
-- [ ] Kiểm tra server body limit và rate limit.
-- [ ] Có release ID/source map phù hợp để điều tra production.
-- [ ] Theo dõi tỷ lệ lỗi và endpoint health mà không log secret.
+- [ ] Test synchronous throws, timers, Promise rejections, and `async` listeners.
+- [ ] Test late handlers and `rejectionhandled`.
+- [ ] Test resource errors and cross-origin scripts.
+- [ ] Test Worker errors/rejections.
+- [ ] Verify CSP `connect-src` for the report endpoint.
+- [ ] Verify server body limits and rate limits.
+- [ ] Maintain matching release IDs/source maps for production investigation.
+- [ ] Monitor error rates and endpoint health without logging secrets.
 
-**Ghi nhớ:** Global error event và unhandledrejection giúp phát hiện lỗi lọt khỏi xử lý cục bộ. Chúng là cơ chế quan sát, không phải cơ chế phục hồi. Hãy xử lý Promise ở đúng caller, giữ riêng execution context của Worker, phân loại lỗi resource và CSP, rồi gửi telemetry đã chuẩn hóa, lọc dữ liệu và giới hạn tài nguyên.
+**Key takeaway:** Global `error` events and `unhandledrejection` help detect errors that escape local handling. They are observation mechanisms, not recovery mechanisms. Handle Promises at the appropriate caller, keep Worker execution contexts distinct, classify resource and CSP errors separately, and send normalized, scrubbed, resource-bounded telemetry.
 
-## Tài liệu tham khảo
+## References
 
 - [WHATWG — HTML Standard: Runtime script errors](https://html.spec.whatwg.org/multipage/webappapis.html#runtime-script-errors)
 - [WHATWG — HTML Standard: Unhandled promise rejections](https://html.spec.whatwg.org/multipage/webappapis.html#unhandled-promise-rejections)
@@ -1579,4 +1579,3 @@ Dừng server bằng Ctrl+C. Reload trang sau khi server dừng sẽ không gử
 - [MDN — Worker: error event](https://developer.mozilla.org/en-US/docs/Web/API/Worker/error_event)
 - [MDN — WorkerGlobalScope: unhandledrejection event](https://developer.mozilla.org/en-US/docs/Web/API/WorkerGlobalScope/unhandledrejection_event)
 - [MDN — Window: securitypolicyviolation event](https://developer.mozilla.org/en-US/docs/Web/API/Document/securitypolicyviolation_event)
-

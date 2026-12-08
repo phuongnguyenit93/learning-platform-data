@@ -1,147 +1,147 @@
-# CloudOps Orchestration Service và tự động hóa runbook trên Alibaba Cloud
+# CloudOps Orchestration Service and Runbook Automation on Alibaba Cloud
 
-## 1. Mục tiêu và bối cảnh
+## 1. Objectives and Context
 
-Trong mô-đun **CLOUD_PROVIDERS_ALIBABA**, người học xây dựng, triển khai và vận hành hệ thống trên Alibaba Cloud: tài khoản và RAM, VPC, ECS, OSS, cơ sở dữ liệu, container, serverless, sự kiện, giám sát, chi phí và bảo mật. Chương **IaC và tự động hóa** đi tiếp một bước: biến các thao tác vận hành lặp lại thành **quy trình có thể mô tả bằng mã, kiểm tra, phê duyệt, thực thi và truy vết**.
+In the **CLOUD_PROVIDERS_ALIBABA** module, learners build, deploy, and operate systems on Alibaba Cloud across accounts and RAM, VPC, ECS, OSS, databases, containers, serverless, events, monitoring, cost, and security. The **IaC and Automation** chapter takes the next step: turning repetitive operational procedures into **code-defined workflows that can be inspected, approved, executed, and audited**.
 
-Bài này tập trung vào **CloudOps Orchestration Service (OOS)** và **tự động hóa runbook**. OOS là dịch vụ điều phối tác vụ vận hành trên Alibaba Cloud, trước đây còn được gọi là Operation Orchestration Service trong một số tài liệu cũ. OOS cung cấp template YAML/JSON để định nghĩa các bước gọi API, chạy lệnh, kiểm tra trạng thái, chờ, rẽ nhánh, phê duyệt và gọi template con.
+This lesson focuses on **CloudOps Orchestration Service (OOS)** and **runbook automation**. OOS is Alibaba Cloud's operational orchestration service (previously referred to as Operation Orchestration Service in older documentation). OOS provides YAML/JSON templates to define steps for calling APIs, executing commands, checking statuses, waiting, branching, requesting approvals, and invoking child templates.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Phân biệt **runbook**, **Operations as Code**, **OOS**, **Resource Orchestration Service (ROS)** và Terraform.
-2. Hiểu các khái niệm **template, task, action, execution, task execution, input/output, RAM role**.
-3. Tạo và chạy template OOS chỉ đọc để truy vấn các ECS instances; xem kết quả và lịch sử thực thi.
-4. Thiết kế runbook vận hành an toàn có **precondition, approval, timeout/retry, idempotency, hậu kiểm và phương án khôi phục**.
-5. Nhận diện cách kích hoạt bằng tay, bằng lịch, bởi sự kiện/cảnh báo và tác vụ hàng loạt.
-6. Quản lý phiên bản template, phân quyền, log, chi phí, concurrency và các giới hạn vận hành.
+1. Distinguish **runbook**, **Operations as Code**, **OOS**, **Resource Orchestration Service (ROS)**, and Terraform.
+2. Understand **template, task, action, execution, task execution, input/output, and RAM role**.
+3. Author and run a read-only OOS template to inventory ECS instances and inspect outputs and execution history.
+4. Design safe operational runbooks with **preconditions, approvals, timeouts/retries, idempotency, post-checks, and recovery plans**.
+5. Identify manual, scheduled, event/alarm-driven, and batch execution triggers.
+6. Manage template versioning, authorization, logging, billing, concurrency, and operational limits.
 
-**Tình huống xuyên suốt:** nền tảng bán hàng có `order-service` Spring Boot chạy trên ECS/ACK, dùng RDS MySQL và OSS. Đội vận hành cần truy vấn tình trạng các ECS, kiểm tra disk usage, dừng các ECS thử nghiệm ngoài giờ, thu thập thông tin khi có sự cố và chuẩn hóa quy trình phản ứng. Những tác vụ này dễ sai nếu mỗi kỹ sư gõ lệnh thủ công trên nhiều tài khoản hoặc region.
+**Running Scenario:** An e-commerce platform runs a Spring Boot `order-service` on ECS/ACK backed by RDS MySQL and OSS. Operations engineers need to query ECS health, inspect disk usage, stop sandbox ECS instances off-hours, gather incident diagnostics, and standardize incident response. Running these manually across accounts and regions invites human error.
 
-## 2. Runbook là gì? OOS đóng vai trò nào?
+## 2. What Is a Runbook? Where Does OOS Fit?
 
-**Runbook** là tài liệu ghi rõ *khi nào* cần xử lý một tình huống, *ai* được thực hiện, *điều kiện trước*, *các bước*, *cách xác minh*, *điều kiện dừng* và *cách khôi phục*. Một runbook chỉ ghi “restart server rồi kiểm tra lại” vẫn thiếu nhiều thông tin để vận hành an toàn.
+A **runbook** documents *when* an incident/task triggers, *who* is authorized to run it, *preconditions*, *steps*, *verification*, *stop conditions*, and *recovery actions*. A runbook saying merely “restart the server and check again” lacks critical guardrails for safe operations.
 
-**Automation runbook** chuyển các phần có thể tự động hóa thành những tác vụ được hệ thống thực thi có kiểm soát. Với OOS, mã mô tả runbook là **template**; mỗi lần chạy sinh một **execution**, và từng bước có kết quả riêng.
+**Automation runbooks** convert repeatable parts into system-executed, auditable tasks. In OOS, the code defining a runbook is a **template**; each run creates an **execution**, and every step records its own outcome.
 
-| Thành phần | Trách nhiệm chính | Ví dụ trong hệ thống bán hàng |
+| Component | Primary responsibility | Example in the e-commerce platform |
 | --- | --- | --- |
-| **OOS** | Điều phối tác vụ và luồng vận hành | Khi alarm xảy ra, truy vấn ECS, dừng ở bước approval, chạy kiểm tra sức khỏe |
-| **ROS (Resource Orchestration Service)** | Khai báo, triển khai và quản lý vòng đời tài nguyên qua stack | Tạo VPC, vSwitch, ALB, ECS, RDS bằng infrastructure template |
-| **Terraform Alibaba Cloud Provider** | IaC đa nhà cung cấp, state/plan/apply | Quản lý cấu hình cơ sở hạ tầng từ Git và pipeline |
-| **CloudMonitor / ARMS** | Thu thập metrics, traces và cảnh báo | Báo p95 API tăng, CPU ECS vượt baseline |
-| **EventBridge** | Định tuyến sự kiện theo quy tắc | Nhận system event và tạo OpsItem/kích hoạt workflow phù hợp |
-| **Cloud Assistant** | Thực thi lệnh bên trong ECS | Chạy script kiểm tra ổ đĩa hoặc dịch vụ Java |
-| **ActionTrail / SLS** | Lưu bằng chứng hoạt động và log | Ai đã chạy, API nào thay đổi, kết quả ra sao |
-| **RAM / STS** | Kiểm soát quyền OOS gọi API và truy cập tài nguyên | Role chỉ có `ecs:DescribeInstances` đối với runbook kiểm kê |
+| **OOS** | Orchestrates operational tasks and workflows | On alarm, queries ECS, pauses for approval, runs health checks |
+| **ROS (Resource Orchestration Service)** | Declares, deploys, and manages resource lifecycles via stacks | Provisions VPC, vSwitch, ALB, ECS, RDS via infra templates |
+| **Terraform Alibaba Cloud Provider** | Multi-cloud IaC with state/plan/apply | Manages infrastructure configuration via Git and pipelines |
+| **CloudMonitor / ARMS** | Collects metrics, traces, and alerts | Flags rising API p95 latency or ECS CPU above baseline |
+| **EventBridge** | Routes events according to rules | Receives system events and creates OpsItems or triggers workflows |
+| **Cloud Assistant** | Executes commands inside ECS | Runs scripts checking disk space or Java processes |
+| **ActionTrail / SLS** | Stores activity trails and logs | Tracks who ran what, which APIs mutated state, and outcomes |
+| **RAM / STS** | Controls OOS permissions to call APIs and touch resources | Role scoped strictly to `ecs:DescribeInstances` for inventory runbooks |
 
-**OOS và ROS bổ sung cho nhau.** ROS/Terraform phù hợp định nghĩa tài nguyên cần tồn tại (*desired state*). OOS phù hợp quy trình vận hành nhiều bước có nhánh, thời gian chờ, phê duyệt hoặc điều kiện từ cảnh báo. OOS có thể gọi API ROS để tạo một stack, nhưng thực thi OOS **không tự cung cấp** state reconciliation, drift management hoặc rollback giống ROS/Terraform.
+**OOS and ROS complement each other.** ROS/Terraform define which resources should exist (*desired state*). OOS orchestrates multi-step operational procedures involving branching, wait loops, human approvals, or alert reactions. While OOS can call ROS APIs to create a stack, OOS executions **do not automatically provide** state reconciliation, drift management, or stack rollback like ROS/Terraform.
 
-### 2.1. Ví dụ runbook có đầy đủ vòng đời
+### 2.1. Example Full-Lifecycle Runbook
 
 ```text
-Tên: Kiểm tra lỗi order-service chạy trên ECS
-Trigger: cảnh báo lỗi 5xx tăng trong 5 phút
-Đầu vào: environment, regionId, instanceId, alarmId
-Tiền điều kiện: instance thuộc đúng environment, instance đang Running
-Bước 1: DescribeInstances -> xác nhận tài nguyên, tag và trạng thái
-Bước 2: Cloud Assistant -> lấy thông tin runtime/log được phép
-Bước 3: Đối chiếu ARMS/CloudMonitor -> xác định nguyên nhân có thể
-Bước 4: Yêu cầu approval nếu cần restart
-Bước 5: Restart có kiểm soát -> chờ instance/service healthy
-Bước 6: Hậu kiểm latency/error rate và tạo OpsItem/báo cáo
-Điều kiện dừng: sai target, thiếu quyền, vượt timeout, health check không đạt
-Khôi phục: rollback ứng dụng hoặc cô lập instance theo playbook riêng
-Bằng chứng: executionId, task outputs, ActionTrail, metrics trước/sau
+Name: Triage order-service errors on ECS
+Trigger: 5xx error alarm sustained for 5 minutes
+Inputs: environment, regionId, instanceId, alarmId
+Preconditions: instance belongs to target environment and is Running
+Step 1: DescribeInstances -> confirm resource, tags, and status
+Step 2: Cloud Assistant -> gather permitted runtime/log diagnostics
+Step 3: Check ARMS/CloudMonitor -> identify likely root cause
+Step 4: Require approval if restart is needed
+Step 5: Controlled restart -> wait until instance and service pass health checks
+Step 6: Post-check latency/error rate and create OpsItem/report
+Stop conditions: wrong target, missing permissions, timeout exceeded, health check failed
+Recovery: roll back app release or isolate instance per separate playbook
+Evidence: executionId, task outputs, ActionTrail, before/after metrics
 ```
 
-Runbook mẫu này là **thiết kế quy trình**, không phải template có thể chạy nguyên xi. Mỗi bước cần được ánh xạ sang action/API cụ thể và quyền phù hợp.
+This sample runbook is a **process design**, not an executable template. Each step must map to concrete actions/APIs and appropriate permissions.
 
-## 3. Kiến trúc OOS và luồng thực thi
+## 3. OOS Architecture and Execution Flow
 
 ```mermaid
 flowchart TD
-  Trigger{"Điều kiện khởi chạy"} --> Manual["Người vận hành / API / CI pipeline"]
-  Trigger --> Timer["Lịch định kỳ"]
-  Trigger --> Event["Sự kiện / cảnh báo"]
+  Trigger{"Trigger condition"} --> Manual["Operator / API / CI pipeline"]
+  Trigger --> Timer["Scheduled timer"]
+  Trigger --> Event["Event / alarm"]
   Manual --> OOS["OOS Execution Engine"]
   Timer --> OOS
   Event --> OOS
   Template["Versioned OOS Template YAML/JSON"] --> OOS
   Role["RAM Role / temporary permissions"] --> OOS
   OOS --> Check["Precheck: Describe/CheckFor/WaitFor"]
-  Check --> Approval{"Approval nếu thao tác rủi ro"}
+  Check --> Approval{"Approval for risky actions"}
   Approval --> Action["ECS / RDS / OSS / ROS / Cloud Assistant"]
   Action --> Verify["Post-check / Outputs"]
   Verify --> Result["Execution status / Task details"]
   Result --> Logs["OOS Console / ActionTrail / Alert / OpsItem"]
 ```
 
-Phân biệt:
+Key distinctions:
 
-- **Template:** đặc tả ở dạng YAML/JSON, không tự tác động vào tài nguyên khi chỉ được lưu.
-- **Task:** một bước được đặt tên trong template, ví dụ `describeInstances`.
-- **Action:** thao tác nguyên tử hoặc thao tác đóng gói, có tên như `ACS::ExecuteAPI`, `ACS::WaitFor`, `ACS::ECS::RunCommand` hoặc `ACS::Approve`.
-- **Execution:** một lần chạy template với **template version, input parameters và execution context** cụ thể.
-- **Task execution:** việc chạy một bước, có input, output và trạng thái riêng; có thể có child executions khi dùng trigger, loop hoặc template con.
+- **Template:** YAML/JSON specification; saving a template does not modify any cloud resource.
+- **Task:** a named step inside a template, e.g., `describeInstances`.
+- **Action:** an atomic or packaged operation such as `ACS::ExecuteAPI`, `ACS::WaitFor`, `ACS::ECS::RunCommand`, or `ACS::Approve`.
+- **Execution:** one invocation of a template with a specific **template version, input parameters, and execution context**.
+- **Task execution:** execution of a single step with its own inputs, outputs, and status; triggers, loops, or embedded templates can spawn child executions.
 
-Một execution có thể thành công, thất bại, bị hủy hoặc ở trạng thái chờ, tùy luồng tác vụ. Với trigger theo lịch, execution cha có thể ở trạng thái `Waiting` chờ chu kỳ sau, trong khi các child executions chạy tác vụ thực tế.
+An execution can succeed, fail, be canceled, or wait depending on workflow logic. For scheduled triggers, the parent execution remains in `Waiting` between intervals while child executions run the actual tasks.
 
-### 3.1. Phân loại actions
+### 3.1. Action Categories
 
-| Nhóm | Ví dụ | Dùng để làm gì |
+| Category | Examples | Purpose |
 | --- | --- | --- |
-| **API actions** | `ACS::ExecuteAPI`, `ACS::WaitFor`, `ACS::CheckFor` | Gọi API cloud, chờ/kịp kiểm tra một điều kiện |
-| **Cloud product actions** | `ACS::ECS::RunCommand`, `ACS::ECS::RunInstances` | Đóng gói nghiệp vụ cụ thể, có kiểm tra kết quả theo action |
-| **Trigger** | `ACS::TimerTrigger` | Kích hoạt tác vụ theo cron, một thời điểm hoặc chu kỳ |
-| **Control** | `ACS::Approve`, điều kiện `When`, `OnError` | Dừng để phê duyệt, rẽ nhánh và xử lý ngoại lệ |
-| **Embedding** | `ACS::Template` | Gọi template con tái sử dụng |
-| **Loop/batch** | `Loop.Items` và `Loop.RateControl` | Chạy theo danh sách target, giới hạn song song/lỗi |
+| **API actions** | `ACS::ExecuteAPI`, `ACS::WaitFor`, `ACS::CheckFor` | Call cloud APIs and wait for or assert conditions |
+| **Cloud product actions** | `ACS::ECS::RunCommand`, `ACS::ECS::RunInstances` | Wrap service workflows with action-level status checks |
+| **Trigger** | `ACS::TimerTrigger` | Trigger tasks via cron, one-time schedule, or rate |
+| **Control** | `ACS::Approve`, `When` conditions, `OnError` | Pause for approval, branch, and handle failures |
+| **Embedding** | `ACS::Template` | Call reusable child templates |
+| **Loop/batch** | `Loop.Items` and `Loop.RateControl` | Iterate across target lists with concurrency/error caps |
 
-Tên action thường bắt đầu bằng `ACS::`; tên cloud product action có dạng `ACS::<ProductCode>::<ActionName>`. **Không suy ra thuộc tính của hai action chỉ từ tên giống nhau**: một action có thể dùng `instanceId` viết thường trong khi API `DescribeInstances` dùng `InstanceIds`; tra đúng action reference.
+Action names typically start with `ACS::`, with cloud product actions formatted as `ACS::<ProductCode>::<ActionName>`. **Never infer properties of one action from another based on similar names**: a product action might take lowercase `instanceId` while the `DescribeInstances` API expects `InstanceIds`; always check the exact action reference.
 
-## 4. Cấu trúc một OOS template
+## 4. Structure of an OOS Template
 
-OOS sử dụng schema được nhận diện bằng:
+OOS templates are identified by schema version:
 
 ```yaml
 FormatVersion: OOS-2019-06-01
-Description: "Mô tả runbook"
+Description: "Runbook description"
 Parameters: {}
-RamRole: "TenRamRoleNeuCan"
+RamRole: "RamRoleNameIfNeeded"
 Tasks: []
 Outputs: {}
 ```
 
-Đây là **khung minh họa**, chưa phải workflow hữu ích. Template thông thường gồm:
+This is an **illustrative skeleton**, not a functional workflow. Standard templates contain:
 
-| Trường | Ý nghĩa | Lưu ý |
+| Field | Meaning | Notes |
 | --- | --- | --- |
-| `FormatVersion` | Phiên bản schema của template | Giá trị thường dùng `OOS-2019-06-01` |
-| `Description` | Mục tiêu và tác động của automation | Viết rõ có thay đổi resource hay không |
-| `Parameters` | Đầu vào có thể dùng lại | Types như `String`, `Number`, `Boolean`, `List`, `Json`; validate input |
-| `RamRole` | Role mà OOS assume để gọi API | Có thể cố định, tham số hoặc bỏ trống tùy trường hợp |
-| `Tasks` | Danh sách các bước | Có `Name`, `Action`, `Properties`, output và flow control |
-| `Outputs` | Giá trị cần trả từ toàn execution | Cho phép xem kết quả mà không đọc mọi task |
-| `Conditions` / `When` | Thực thi có điều kiện | Tránh tác động nhầm resource/nhầm môi trường |
+| `FormatVersion` | Template schema version | Typically `OOS-2019-06-01` |
+| `Description` | Automation purpose and impact | Clearly state whether resources are mutated |
+| `Parameters` | Reusable inputs | Types include `String`, `Number`, `Boolean`, `List`, `Json`; validate inputs |
+| `RamRole` | Role assumed by OOS to call APIs | Can be fixed, parameterized, or omitted as appropriate |
+| `Tasks` | Ordered/linked step list | Contains `Name`, `Action`, `Properties`, outputs, and flow control |
+| `Outputs` | Values returned by the overall execution | Exposes key results without reading every task |
+| `Conditions` / `When` | Conditional execution | Prevents acting on wrong resources or environments |
 
-Tài liệu authoring khuyến nghị thứ tự `FormatVersion → Description → Parameters → RamRole → Tasks → Outputs`, thụt đầu dòng hai dấu cách và dùng tên nhất quán. Với selector từ API response, `ValueSelector` trích giá trị bằng cú pháp gần với JQ; tránh đặt dấu chấm đầu selector khi không cần.
+Authoring guides recommend ordering top-level fields `FormatVersion → Description → Parameters → RamRole → Tasks → Outputs`, using two-space indentation and consistent naming. For extracting API response values, `ValueSelector` uses a JQ-like syntax; avoid leading dots when unnecessary.
 
-### 4.1. Tham số và pseudo parameters
+### 4.1. Parameters and Pseudo Parameters
 
-OOS tham chiếu input bằng cú pháp `'{{ parameterName }}'`. Tham chiếu output của task theo dạng `'{{ taskName.outputName }}'`. Pseudo parameters hữu ích:
+OOS references inputs with `'{{ parameterName }}'` and task outputs with `'{{ taskName.outputName }}'`. Useful pseudo parameters:
 
-- `{{ ACS::RegionId }}` – region của execution.
-- `{{ ACS::ExecutionId }}` – execution ID duy nhất để đối chiếu log.
-- `{{ ACS::CurrentUTCTime }}` – thời gian UTC hiện tại của execution.
-- `{{ ACS::TaskLoopItem }}` – phần tử đang xử lý trong loop.
+- `{{ ACS::RegionId }}` – region of the execution.
+- `{{ ACS::ExecutionId }}` – unique execution ID for correlating logs.
+- `{{ ACS::CurrentUTCTime }}` – current UTC time of the execution.
+- `{{ ACS::TaskLoopItem }}` – current element inside a loop.
 
-Đây là **giá trị OOS render lúc thực thi**, không phải biến Terraform, Bash hoặc Spring Expression Language. Trong YAML nên bọc biểu thức bằng dấu nháy để tránh parser hiểu khác.
+These are **OOS runtime-rendered expressions**, not Terraform, Bash, or Spring Expression Language variables. Quote them in YAML so parsers do not misinterpret braces.
 
-## 5. Thực hành 1 – Runbook chỉ đọc: kiểm kê ECS theo trạng thái
+## 5. Practice 1 – Read-Only Runbook: Inventorying ECS by Status
 
-Đây là ví dụ khởi đầu vì **không tạo/xóa/dừng/restart instance**, dễ phân biệt lỗi schema, region và permission. Mục tiêu: lấy danh sách ECS instance IDs theo `status` trong một region.
+This is an ideal starter runbook because it **never creates, deletes, stops, or restarts instances**, making schema, region, and permission errors easy to isolate. Goal: retrieve ECS instance IDs matching `status` in a region.
 
-### 5.1. Template YAML hoàn chỉnh
+### 5.1. Complete YAML Template
 
 ```yaml
 FormatVersion: OOS-2019-06-01
@@ -178,57 +178,57 @@ Outputs:
     Value: '{{ describeInstances.instanceIds }}'
 ```
 
-Đây là cú pháp dựa trên ví dụ chính thức của **Common action properties**: `ACS::ExecuteAPI` nhận `Service`, `API` và `Parameters`; output của task có `Type`, `ValueSelector`; output toàn template tham chiếu task output. `AllowedValues` giới hạn input lab ở hai trạng thái để giảm lỗi nhập; trong môi trường thật có thể mở rộng theo API ECS.
+This syntax follows official **Common action properties** examples: `ACS::ExecuteAPI` accepts `Service`, `API`, and `Parameters`; task outputs define `Type` and `ValueSelector`; template outputs expose the task output. `AllowedValues` narrows lab inputs to two statuses to reduce typos and can be expanded per the ECS API in real environments.
 
-**Giải thích cách hoạt động:**
+**How it works:**
 
-1. Người vận hành chọn region và `status` hoặc dùng default.
-2. OOS dùng quyền của người tạo execution hoặc role được cấu hình để gọi `ecs:DescribeInstances`.
-3. API ECS trả về danh sách và các trường metadata.
-4. `ValueSelector` lấy `Instances.Instance[].InstanceId` và đưa vào `describeInstances.instanceIds`.
-5. `Outputs.instanceIds` làm kết quả hiển thị của execution.
+1. The operator picks `regionId` and `status` or accepts defaults.
+2. OOS uses the execution creator's permissions or configured role to call `ecs:DescribeInstances`.
+3. The ECS API returns matching instances and metadata.
+4. `ValueSelector` extracts `Instances.Instance[].InstanceId` into `describeInstances.instanceIds`.
+5. `Outputs.instanceIds` surfaces the list as the execution output.
 
-**Giới hạn của ví dụ:** ECS API có phân trang. Với account có nhiều instance, một lần gọi `DescribeInstances` có thể chỉ trả **một trang**; danh sách output không được coi là inventory toàn tài khoản. Muốn kiểm kê toàn bộ cần xử lý pagination (page number/page size hoặc next token theo API), nhiều regions và resource groups; xác định rate limits trước khi chạy diện rộng.
+**Limitation:** the ECS API is paginated. In accounts with many instances, a single `DescribeInstances` call returns **only one page**; do not treat that output as a complete account inventory. Full inventories require handling pagination (page number/size or next token per API), iterating regions and resource groups, and respecting rate limits.
 
-### 5.2. Tạo template trong console
+### 5.2. Creating the Template in the Console
 
-Theo tài liệu giao diện cập nhật 2026:
+Per console documentation updated in 2026:
 
-1. Đăng nhập **CloudOps Orchestration Service (OOS) Console** ở region mục tiêu.
-2. Vào **Automated Task → Custom Template → Create Template**.
-3. Chọn editor mặc định (process configuration) hoặc chuyển **YAML/JSON editor** và dán template.
-4. Kiểm tra cú pháp, đặt tên như `My-ECS-ReadOnly-Inventory`, mô tả rõ `read-only`.
-5. Lưu template; tại template chọn **Create an execution / Execute**.
-6. Nhập regionId và status; xem quyền thực thi được hiển thị, sau đó khởi tạo execution.
-7. Mở execution để xem **task input, task output, trạng thái và execution ID**.
+1. Sign in to the **CloudOps Orchestration Service (OOS) Console** in the target region.
+2. Navigate to **Automated Task → Custom Template → Create Template**.
+3. Use the default visual editor (process configuration) or switch to the **YAML/JSON editor** and paste the template.
+4. Validate syntax, assign a name such as `My-ECS-ReadOnly-Inventory`, and clearly describe it as `read-only`.
+5. Save the template, then select **Create an execution / Execute**.
+6. Supply `regionId` and `status`, review displayed execution permissions, and start the execution.
+7. Open the execution to inspect **task inputs, task outputs, status, and execution ID**.
 
-Với template không có `RamRole`, OOS có thể dùng **temporary permissions** của người tạo execution. Người đó cần có quyền đọc ECS tương ứng. Với lịch/event hoặc delegated execution cần quyền tồn tại lâu hơn, nên chỉ định RAM role phù hợp.
+Without `RamRole` in the template, OOS can use the execution creator's **temporary permissions**, meaning that user must hold read permissions for ECS. For scheduled, event-driven, or delegated executions needing longer-lived permissions, specify an appropriate RAM role.
 
-### 5.3. Tiêu chí xác minh
+### 5.3. Verification Criteria
 
-| Kiểm tra | Kết quả kỳ vọng | Nếu không đạt |
+| Check | Expected result | If it fails |
 | --- | --- | --- |
-| Template được chấp nhận | Không có lỗi syntax/schema | Kiểm tra `FormatVersion`, thụt đầu dòng, tên action |
-| Execution chạy | Có execution ID và task `describeInstances` | Kiểm tra role/permission và region |
-| Task thành công | API `DescribeInstances` được gọi | Kiểm tra `ecs:DescribeInstances` hoặc parameter |
-| Output trả danh sách | `instanceIds` là List; có thể rỗng | Region, trạng thái, tài nguyên thật, pagination |
-| Không thay resource | Không có Stop/Delete/Restart/RunCommand trong template | Xem task và ActionTrail để kiểm tra |
-| Có dấu vết | Tìm execution ID, thời gian, người tạo | Xem OOS Console và ActionTrail |
+| Template accepted | No syntax/schema errors | Check `FormatVersion`, indentation, action name |
+| Execution runs | Execution ID and `describeInstances` task appear | Check role/permissions and region |
+| Task succeeds | `DescribeInstances` API call succeeds | Check `ecs:DescribeInstances` or parameters |
+| Output returns list | `instanceIds` is a `List` (possibly empty) | Check region, status filter, real instances, pagination |
+| No mutations | No Stop/Delete/Restart/RunCommand in template | Inspect tasks and ActionTrail |
+| Audit trail exists | Execution ID, timestamp, and creator recorded | Check OOS Console and ActionTrail |
 
-**Đừng suy ra "output rỗng" là runbook lỗi.** Có thể ở region đó không có instance tương ứng, hoặc kết quả được phân trang. So sánh với ECS Console ở cùng account/region và điều kiện query.
+**Never assume “empty output” means the runbook failed.** That region may simply have zero instances in that status, or pagination may apply. Cross-check in the ECS Console under the exact same account, region, and filter.
 
-## 6. Thực hành 2 – Chạy lệnh chẩn đoán an toàn trên ECS
+## 6. Practice 2 – Safe Diagnostic Commands on ECS
 
-Với ứng dụng Java/Spring Boot trên ECS, có thể dùng **Cloud Assistant** thông qua `ACS::ECS::RunCommand` để lấy tình trạng hệ thống mà không mở SSH công khai. Ví dụ chỉ chạy lệnh đọc trên **ECS Linux thuộc môi trường lab**.
+For Java/Spring Boot apps on ECS, **Cloud Assistant** via `ACS::ECS::RunCommand` gathers OS diagnostics without opening public SSH. This example runs read-only commands on a **lab Linux ECS instance**.
 
-### 6.1. Điều kiện trước
+### 6.1. Prerequisites
 
-- ECS đang `Running`, thuộc đúng region/account và có Cloud Assistant Agent hoạt động.
-- Execution identity/OOS RAM role có quyền gọi các API cần thiết như RunCommand và đọc kết quả theo chính sách.
-- Người vận hành đã xác minh instance ID chính xác, có quyền trên host và đồng ý với loại lệnh.
-- Script không in secrets, không đọc file chứa dữ liệu khách hàng, không sửa cấu hình hoặc khởi động lại dịch vụ.
+- The ECS instance is `Running` in the right region/account with the Cloud Assistant Agent active.
+- The execution identity / OOS RAM role holds permissions required to invoke `RunCommand` and read results per policy.
+- The operator verified the exact instance ID, has host authorization, and approved the command payload.
+- The script prints no secrets, reads no customer data files, and neither edits configs nor restarts services.
 
-### 6.2. Mẫu OOS RunCommand
+### 6.2. OOS `RunCommand` Example
 
 ```yaml
 FormatVersion: OOS-2019-06-01
@@ -267,32 +267,32 @@ Outputs:
     Value: '{{ inspectHost.commandOutput }}'
 ```
 
-Đối với cloud product action `ACS::ECS::RunCommand`, các tên property như `regionId`, `instanceId`, `commandContent` và `commandType` **viết thường** theo action reference, khác kiểu viết của `ECS RunCommand OpenAPI`. Đừng đổi máy móc thành `InstanceIds` nếu đang dùng action này.
+In the `ACS::ECS::RunCommand` cloud product action, properties like `regionId`, `instanceId`, `commandContent`, and `commandType` are **camelCase starting lowercase** per the action reference, unlike `ECS RunCommand OpenAPI` parameter names. Never blindly convert them to `InstanceIds` when using this action.
 
-Mẫu trên thực thi lệnh thật khi bạn tạo execution; chỉ chạy trên ECS lab được phép. Các lệnh `uname`, `df` và `uptime` chỉ lấy thông tin máy, tuy nhiên kết quả vẫn có thể chứa hostname/chi tiết hạ tầng, cần hạn chế quyền xem outputs.
+This template runs live commands when executed; run it only on authorized lab ECS instances. Although `uname`, `df`, and `uptime` are read-only diagnostics, outputs still expose hostnames and infrastructure details, so restrict who can view execution outputs.
 
-### 6.3. Khác biệt giữa "gửi lệnh" và "lệnh hoàn tất"
+### 6.3. Difference Between “Command Dispatched” and “Command Finished”
 
-Nếu dùng `ACS::ExecuteAPI` gọi trực tiếp `ECS RunCommand`, API thành công có thể chỉ có nghĩa **lệnh đã được gửi**. Cần lấy `InvokeId`, chờ `DescribeInvocations` cho biết trạng thái hoàn tất, rồi đọc `DescribeInvocationResults` và mã thoát. Cloud product action `ACS::ECS::RunCommand` đóng gói nhiều chi tiết này cho use case phổ biến.
+If you invoke the `ECS RunCommand` OpenAPI directly via `ACS::ExecuteAPI`, a `200` response may only mean **the command was queued**. You must capture `InvokeId`, poll `DescribeInvocations` until completion, and read `DescribeInvocationResults` plus the exit code. `ACS::ECS::RunCommand` wraps many of those steps for common cases.
 
-Một runbook chất lượng cần kiểm tra **kết quả tác vụ**, không mặc định mọi API response 200 là thành công của lệnh trong guest OS.
+A production-grade runbook checks **command execution outcome and exit codes**, never assuming an HTTP `200` means the guest OS command succeeded.
 
-## 7. Runbook thay đổi trạng thái: bước kiểm tra và phê duyệt
+## 7. State-Changing Runbooks: Checks and Approvals
 
-Những thao tác như **stop/start ECS**, **restart Java service**, **modify RDS**, **đổi security group**, **xóa snapshot** hoặc **tạo tài nguyên tính phí** có ảnh hưởng thật. Cần thêm các hàng rào:
+Operations such as **stopping/starting ECS**, **restarting Java services**, **modifying RDS**, **editing security groups**, **deleting snapshots**, or **provisioning paid resources** carry real impact and require guardrails:
 
-1. **Precheck:** xác minh environment, tag, instance ID, region, owner, maintenance window, service health và backup.
-2. **Human approval:** yêu cầu người có thẩm quyền duyệt resource, thao tác và ảnh hưởng dự kiến.
-3. **Execute:** gọi action có scope chính xác, giới hạn số target và concurrency.
-4. **Postcheck:** chờ trạng thái dự kiến, health check ứng dụng, kiểm tra lỗi và chi phí.
-5. **Compensation/rollback:** được thiết kế riêng theo thao tác; không kỳ vọng execution engine tự hoàn tác mọi side effect.
-6. **Evidence:** lưu input đã che secrets, executionId, approvals, outputs và thay đổi trên ActionTrail.
+1. **Precheck:** verify environment, tags, instance ID, region, owner, maintenance window, service health, and backups.
+2. **Human approval:** require an authorized approver to sign off on the target resource, action, and blast radius.
+3. **Execute:** invoke scoped actions with tight target filters and concurrency limits.
+4. **Postcheck:** wait for target state, run application health checks, and inspect error rates and costs.
+5. **Compensation/rollback:** design per-action recovery explicitly; never expect the orchestration engine to undo side effects automatically.
+6. **Evidence:** store redacted inputs, `executionId`, approvals, outputs, and ActionTrail records.
 
-### 7.1. ACS::Approve hoạt động thế nào?
+### 7.1. How `ACS::Approve` Works
 
-`ACS::Approve` là **control action**. Khi đến bước này, OOS chuyển execution sang trạng thái **Waiting**, thông báo cho approvers theo kênh đã cấu hình, rồi chỉ tiếp tục nếu đủ số người duyệt. Nếu bị từ chối, execution bị dừng và chuyển trạng thái `Canceled` theo tài liệu. Đây là kiểm soát quan trọng khi runbook có thể xóa tài nguyên hoặc làm gián đoạn sản xuất.
+`ACS::Approve` is a **control action**. Upon reaching it, OOS transitions the execution to **Waiting**, notifies approvers via the configured channel, and proceeds only after the required approvals arrive. If rejected, the execution halts and moves to `Canceled` per documentation. This is a vital safeguard whenever a runbook deletes resources or disrupts production.
 
-Ví dụ **đoạn cấu hình minh họa**, chưa phải template chạy được vì notification endpoint và các task còn lại phải được cung cấp:
+**Illustrative configuration snippet** (not runnable standalone; supply valid webhook endpoints and remaining tasks):
 
 ```yaml
 Tasks:
@@ -314,32 +314,32 @@ Tasks:
             content: "Please review the OOS execution before approving"
 ```
 
-Tài liệu `ACS::Approve` có mẫu webhook, bao gồm các trường khác để định dạng thông báo. Cần thay placeholder bằng endpoint tin cậy theo chính sách tổ chức; **không đặt webhook token vào Git**, không in thông tin nhạy cảm trong notification và không coi mẫu minh họa này là cấu hình production. Ngoài approve qua webhook, hãy dùng đúng phương thức/kênh mà phiên bản OOS và tổ chức hỗ trợ.
+Documentation for `ACS::Approve` provides webhook examples and formatting fields. Replace placeholders with trusted organizational endpoints; **never commit webhook tokens to Git**, never include sensitive values in notifications, and use only approval channels supported by your OOS version and organization.
 
-### 7.2. Vì sao phải có precheck và hậu kiểm?
+### 7.2. Why Prechecks and Postchecks Matter
 
-Giả sử một execution cố restart ECS `i-abc`. Một kỹ sư nhập sai ID nhưng `StopInstance` vẫn thành công với instance khác. Approval mà chỉ hỏi “Bạn muốn restart không?” là không đủ. Màn hình phê duyệt cần thể hiện:
+Suppose an execution restarts ECS `i-abc`. An engineer enters the wrong ID, yet `StopInstance` succeeds on that unintended machine. An approval prompt asking only “Do you want to restart?” is insufficient. Approval context should display:
 
-- Tên ứng dụng, instance ID, resource group, region, owner và môi trường.
-- Trạng thái và các tag xác nhận đây là **staging**, không phải production.
-- Tác động dự kiến đến ALB, Auto Scaling, RDS, phiên người dùng và SLA.
-- Backup/health check, điều kiện dừng và rollback.
-- Change ticket và lý do thao tác.
+- Application name, instance ID, resource group, region, owner, and environment.
+- Current state and tags confirming **staging**, not production.
+- Expected impact on ALB, Auto Scaling, RDS, user sessions, and SLAs.
+- Backups/health checks, stop conditions, and rollback steps.
+- Change ticket ID and operational justification.
 
-**Hậu kiểm** phải đo giá trị nghiệp vụ (API 5xx, p95 latency, traffic), không chỉ `InstanceStatus = Running`. Máy chạy nhưng `order-service` vẫn lỗi 500 thì mục tiêu runbook chưa đạt.
+**Postchecks** must measure business health (API 5xx rates, p95 latency, traffic) rather than just `InstanceStatus = Running`. If the VM runs while `order-service` returns `500`, the runbook failed its goal.
 
-## 8. Lập lịch bằng ACS::TimerTrigger
+## 8. Scheduling with `ACS::TimerTrigger`
 
-OOS có `ACS::TimerTrigger` hỗ trợ các kiểu lịch **`cron`**, **`at`**, **`rate`**. Lưu ý chính:
+OOS `ACS::TimerTrigger` supports **`cron`**, **`at`**, and **`rate`** schedules. Key constraints:
 
-- Trigger phải là **task đầu tiên** trong `Tasks`.
-- Một template có tối đa **một trigger action** theo tài liệu.
-- Không đặt trigger action trong **nested/child template**.
-- `EndDate` là trường bắt buộc; kiểm tra mốc thời gian UTC và timezone.
-- Với cron, mặc định timezone **UTC** nếu không chỉ định. Không nhập giờ Việt Nam với giả định OOS tự dùng `Asia/Ho_Chi_Minh`.
-- Execution cha giữ trạng thái `Waiting`, mỗi lần kích hoạt có child execution chạy các task tiếp theo. Tới `EndDate`, parent ngừng đợi và kết thúc theo cơ chế trigger.
+- The trigger must be the **first task** in `Tasks`.
+- A template may contain at most **one trigger action** per documentation.
+- Do not place trigger actions inside **nested/child templates**.
+- `EndDate` is required; verify UTC timestamps and timezone settings.
+- For `cron`, default timezone is **UTC** unless specified otherwise—never enter Vietnam local time assuming OOS defaults to `Asia/Ho_Chi_Minh`.
+- The parent execution stays in `Waiting`, spawning a child execution per trigger tick to run subsequent tasks. Once `EndDate` passes, the parent stops waiting and completes per trigger semantics.
 
-### 8.1. Mẫu lịch kiểm kê ECS chỉ đọc
+### 8.1. Scheduled Read-Only ECS Inventory Example
 
 ```yaml
 FormatVersion: OOS-2019-06-01
@@ -378,25 +378,25 @@ Outputs:
     Value: '{{ queryEcs.instanceIds }}'
 ```
 
-**Điều kiện để chạy:** role `OOSInventoryReadOnlyRole` phải được tạo trước, trust policy cho phép OOS assume role và chỉ cấp quyền cần thiết (`ecs:DescribeInstances`). Tham số `endDateUtc` phải được nhập bằng ngày UTC hợp lệ trong tương lai, ví dụ một thời điểm thử nghiệm sau lúc tạo execution. Mẫu dùng API đọc để có thể quan sát scheduler mà không tác động trạng thái ECS.
+**Prerequisites to run:** `OOSInventoryReadOnlyRole` must exist beforehand with a trust policy allowing OOS to assume it and minimal permissions (`ecs:DescribeInstances`). Supply `endDateUtc` as a valid future UTC timestamp shortly after execution start for testing. Using a read-only API lets you observe scheduler behavior safely without mutating ECS state.
 
-**Nếu thật sự cần dừng instance dev theo lịch:** ưu tiên xem public template `ACS-ECS-ScheduleToStartAndStopInstances`, sử dụng tag/resource selectors rõ ràng, chống dừng production, approval phù hợp, downtime window và quy định tiết kiệm chi phí. Việc stop ECS không đồng nghĩa ngừng mọi loại phí như cloud disk/EIP/snapshot.
+**If you genuinely need scheduled dev instance stops:** review the public template `ACS-ECS-ScheduleToStartAndStopInstances`, enforce strict tag/resource selectors blocking production, require approvals, respect downtime windows, and understand cost rules. Stopping ECS does not stop all charges such as cloud disks, EIPs, or snapshots.
 
-## 9. Tự động hóa theo sự kiện và cảnh báo
+## 9. Event- and Alert-Driven Automation
 
-Các trường hợp thường gặp:
+Common triggers:
 
-- **CloudMonitor alarm:** khi phát hiện lỗi hoặc ngưỡng bất thường, tạo sự kiện/điều phối xử lý.
-- **ECS system event:** instance scheduled maintenance hoặc unexpected restart.
-- **Cloud Config compliance:** SG bị mở public, bucket mất cấu hình encryption hoặc tài nguyên sai chính sách.
-- **ARMS APM:** latency/error rate của Spring Boot vượt SLO.
-- **EventBridge:** định tuyến event đến hệ thống tạo OpsItem hoặc workflow phù hợp.
+- **CloudMonitor alarms:** error spikes or threshold breaches creating events/workflows.
+- **ECS system events:** scheduled instance maintenance or unexpected restarts.
+- **Cloud Config compliance:** Security Group opened publicly, bucket encryption lost, or policy drift.
+- **ARMS APM:** Spring Boot latency or error rate breaching SLOs.
+- **EventBridge:** routing events to create OpsItems or trigger workflows.
 
-### 9.1. Phân biệt OpsItem và execution
+### 9.1. Distinguishing `OpsItem` from `Execution`
 
-**Operation Center (OOS)** có đối tượng **OpsItem**: công việc vận hành cần theo dõi/điều tra. Theo tài liệu 2026, default rules hoặc custom EventBridge rules có thể tự tạo OpsItems khi sự kiện phù hợp xuất hiện. Người vận hành có thể xem OpsItem và khởi chạy OOS template để khắc phục.
+**Operation Center (OOS)** manages **OpsItems**: operational work items requiring tracking or investigation. Per 2026 docs, default rules or custom EventBridge rules can automatically create OpsItems when matching events occur, allowing operators to inspect the OpsItem and launch an OOS remediation template.
 
-**OpsItem không có nghĩa một script khắc phục đã được thực thi.** Chuỗi có thể là:
+**An OpsItem does not mean a remediation script already ran.** A typical flow is:
 
 ```mermaid
 sequenceDiagram
@@ -406,32 +406,32 @@ sequenceDiagram
   participant Human as Operator
   participant Exec as OOS Execution
   Monitor->>EB: Alarm / resource event
-  EB->>Center: Tạo OpsItem theo rule
-  Center->>Human: Thông báo vấn đề
-  Human->>Center: Kiểm tra tài nguyên và blast radius
+  EB->>Center: Create OpsItem per rule
+  Center->>Human: Notify issue
+  Human->>Center: Inspect resource and blast radius
   Human->>Exec: Start approved runbook
   Exec-->>Center: Execution result, validation evidence
 ```
 
-Nếu mục tiêu là **tự khắc phục**, có thể dùng public OOS template `ACS-OOS-ExecuteTemplateByAlarm` hoặc `ACS-OOS-ExecuteTemplateBySystemEvent` khi kịch bản sản phẩm hỗ trợ. Vẫn phải kiểm tra filtering, IAM, approval, vòng lặp sự kiện và khả năng rollback. Một sự kiện không nên vô điều kiện kích hoạt restart hàng loạt máy chủ.
+For **automated remediation**, public templates like `ACS-OOS-ExecuteTemplateByAlarm` or `ACS-OOS-ExecuteTemplateBySystemEvent` exist where supported. Even then, verify event filtering, IAM permissions, approval gates, loop prevention, and rollback plans—an event should never unconditionally restart an entire server fleet.
 
-### 9.2. Chống vòng lặp remediation
+### 9.2. Preventing Remediation Loops
 
-Khi tự restart một instance có CPU cao:
+When auto-restarting a high-CPU instance:
 
-1. Alarm có thể lặp lại trong lúc instance chưa healthy.
-2. Nhiều execution cùng hành động trên một resource có thể gây ngắt dịch vụ liên tục.
-3. Nếu sự cố gốc là DB connection pool hoặc một downstream chậm, restart ECS có thể chỉ che giấu triệu chứng.
+1. Alarms may keep firing before the instance stabilizes.
+2. Overlapping executions hitting the same resource can cause continuous outages.
+3. If the root cause is DB connection pool exhaustion or a slow downstream service, restarting ECS merely masks symptoms.
 
-Giảm rủi ro bằng **dedup theo alarm/resource**, cooldown, giới hạn số lần xử lý trong thời gian nhất định, lock/idempotency bên ngoài OOS khi cần, và yêu cầu người duyệt sau N lần thất bại. Đánh dấu OpsItem đã được xử lý chỉ khi hậu kiểm nghiệp vụ đạt.
+Mitigate with **per-alarm/resource deduplication**, cooldown timers, capped retries within a window, external locks/idempotency where needed, and escalation to human approval after $N$ failures. Close an OpsItem only after business post-checks pass.
 
-## 10. Batch operations, loop và template con
+## 10. Batch Operations, Loops, and Child Templates
 
-### 10.1. Xử lý nhiều ECS
+### 10.1. Operating Across Multiple ECS Instances
 
-OOS cung cấp public template **`ACS-ECS-BulkyRunCommand`** và cơ chế `ACS::SelectTargets` + `Loop.Items` + `RateControl` để chạy cùng công việc trên nhiều ECS.
+OOS provides the public template **`ACS-ECS-BulkyRunCommand`** as well as `ACS::SelectTargets` + `Loop.Items` + `RateControl` to execute tasks across multiple ECS instances.
 
-Ví dụ **phần loop minh họa**:
+**Illustrative loop fragment:**
 
 ```yaml
 - Name: runOnEachInstance
@@ -448,21 +448,21 @@ Ví dụ **phần loop minh họa**:
       MaxErrors: 0
 ```
 
-Đoạn này là một **task fragment**; nó thiếu template, định nghĩa task `selectTargets`, role, region và các bước hậu kiểm. Nếu dùng trong template thật, tham khảo action/loop schema và chuẩn hóa output. Với multi-instance, hãy dùng selector theo tag/environment và **giới hạn concurrency** để tránh cùng lúc restart toàn bộ service pool.
+This is a **task fragment**—it omits the template header, `selectTargets` task definition, role, region, and post-checks. In real templates, consult action/loop schemas and normalize outputs. Across multiple instances, select targets strictly by tags/environment and **cap concurrency** so you never restart an entire service pool at once.
 
-Giới hạn lỗi `MaxErrors` có thể làm quá trình batch dừng sớm, nhưng **không tự đảo ngược các task đã thành công**. Cần thiết kế compensation riêng nếu thao tác có tác dụng phụ.
+Setting `MaxErrors` halts a batch early upon failures, yet **does not roll back tasks that already succeeded**. Design explicit compensation if steps have side effects.
 
-### 10.2. Tái sử dụng bằng ACS::Template
+### 10.2. Reusing Child Templates with `ACS::Template`
 
-Một hệ thống lớn có thể có các runbook con chuẩn hóa:
+Large platforms often standardize reusable sub-runbooks:
 
-- `InspectEcsHost` – thu thập chỉ số từ ECS.
-- `VerifyRdsConnectivity` – kiểm tra kết nối DB có kiểm soát.
-- `NotifyChangeOwner` – thông báo người chịu trách nhiệm.
-- `WaitForAppHealth` – chờ health endpoint về bình thường.
-- `RestoreFromSnapshot` – tác vụ khôi phục yêu cầu phê duyệt.
+- `InspectEcsHost` – collect host diagnostics from ECS.
+- `VerifyRdsConnectivity` – run controlled DB connectivity checks.
+- `NotifyChangeOwner` – notify responsible owners.
+- `WaitForAppHealth` – poll health endpoints until healthy.
+- `RestoreFromSnapshot` – approval-gated recovery workflow.
 
-Một parent template có thể gọi child template:
+A parent template invokes a child template:
 
 ```yaml
 Tasks:
@@ -476,104 +476,104 @@ Tasks:
         regionId: '{{ regionId }}'
 ```
 
-Đoạn trên là **fragment**; `My-ECS-InspectHost` và version `v2` phải tồn tại. Theo tài liệu OOS, template không được tự embed chính mình, không được tạo vòng phụ thuộc và độ sâu nested tối đa **ba lớp**; việc embed cloud product action cũng được tính theo quy định. **Pin version** trong parent để tránh tự động nhận thay đổi từ child mới nhất ngoài ý muốn.
+This is a **fragment**; `My-ECS-InspectHost` and version `v2` must already exist. Per OOS documentation, templates cannot embed themselves, cannot form dependency cycles, and nesting depth is capped at **three levels** (embedded cloud product actions count toward nesting rules). **Pin `TemplateVersion`** in parent templates so unreviewed child edits do not roll out automatically.
 
-## 11. Phân quyền an toàn: RAM, STS và GenerateExecutionPolicy
+## 11. Secure Authorization: RAM, STS, and `GenerateExecutionPolicy`
 
-OOS cần quyền để gọi API các dịch vụ Alibaba Cloud. Theo tài liệu `RamRole`:
+OOS requires permissions to call Alibaba Cloud service APIs. Per `RamRole` docs:
 
-- OOS **không mặc nhiên có quyền** với ECS/RDS/OSS.
-- Nếu không chỉ định `RamRole`, OOS có thể dùng **temporary permissions** của execution creator theo điều kiện.
-- `RamRole` gắn vào template cho phép OOS assume role và thực thi bằng quyền được cấp cho role.
-- Runbook có lịch, trigger hoặc delegated execution nên sử dụng **RAM role ổn định** để không phụ thuộc tuổi thọ token tạm.
-- Quyền **tạo/sửa template**, **khởi chạy execution** và **thực hiện API cloud** là các năng lực tách biệt.
+- OOS has **no implicit permissions** over ECS/RDS/OSS.
+- If `RamRole` is omitted, OOS can use the execution creator's **temporary permissions** under applicable conditions.
+- Specifying `RamRole` lets OOS assume that role and execute with its granted policies.
+- Scheduled, event-triggered, or delegated runbooks should use a **persistent RAM role** rather than relying on short-lived creator tokens.
+- Permissions to **create/edit templates**, **start executions**, and **mutate cloud APIs** are distinct capabilities.
 
-### 11.1. Ba vai trò cần phân biệt
+### 11.1. Three Roles to Separate
 
-| Principal | Ví dụ quyền | Rủi ro khi cấp quá rộng |
+| Principal | Example permissions | Risk if overly broad |
 | --- | --- | --- |
-| **Template author** | Tạo/cập nhật custom template OOS theo phạm vi | Sửa template đang được production gọi |
-| **Execution creator/operator** | Start/List/Get/Cancel execution được cho phép | Chạy template đụng nhầm production |
-| **OOS execution role** | `ecs:DescribeInstances`, `ecs:RunCommand` ở scope cần thiết | OOS bị lợi dụng để truy cập/xóa tất cả tài nguyên |
+| **Template author** | Create/update scoped custom OOS templates | Altering templates invoked by production workflows |
+| **Execution creator/operator** | Start/List/Get/Cancel allowed executions | Triggering templates against production mistakenly |
+| **OOS execution role** | Scoped `ecs:DescribeInstances`, `ecs:RunCommand` | OOS abused to read or delete unrelated resources |
 
-Với fixed `RamRole`, cần bảo vệ cả **quyền sửa template** và **quyền pass/assume role**, tránh việc người dùng có quyền chỉnh template biến một role mạnh thành công cụ gọi API tùy ý.
+When using a fixed `RamRole`, protect both **template edit rights** and **`PassRole`/assume rights** so users authorized to edit templates cannot hijack a privileged role to invoke arbitrary APIs.
 
-### 11.2. Lập quyền tối thiểu
+### 11.2. Crafting Least-Privilege Policies
 
-1. Đọc action/API mà mỗi task sẽ gọi.
-2. Dùng **`GenerateExecutionPolicy`** để nhận gợi ý các permissions cần cho template.
-3. Giới hạn resource ARN, region, tag, account và actions khi dịch vụ hỗ trợ.
-4. Tạo **RAM role** tin cậy OOS, gắn policy tùy chỉnh đã review.
-5. Cho phép operator tạo execution ở phạm vi cần thiết; không cấp `AdministratorAccess` làm mặc định.
-6. Test role ở staging với resource hợp lệ và resource không thuộc scope: thao tác ngoài scope phải bị từ chối.
-7. Audit mọi thay đổi role policy, template và execution.
+1. List every action/API called by each task.
+2. Call **`GenerateExecutionPolicy`** for suggested permissions matching the template.
+3. Scope resource ARNs, regions, tags, accounts, and actions wherever services support them.
+4. Create a **RAM role** trusting OOS and attach the reviewed custom policy.
+5. Grant operators execution rights within tight boundaries; never default to `AdministratorAccess`.
+6. Test the role in staging against both in-scope and out-of-scope resources, verifying out-of-scope calls fail.
+7. Audit all changes to role policies, templates, and executions.
 
-Ví dụ ý tưởng phân quyền cho runbook **kiểm kê** là chỉ cần `ecs:DescribeInstances`. Với runbook chẩn đoán Cloud Assistant còn cần RunCommand/DescribeInvocations/DescribeInvocationResults; lưu ý một số API chỉ hỗ trợ resource scope `*`, nên kết hợp filter ở template và guardrails ở account/tag khi cần.
+For an **inventory** runbook, `ecs:DescribeInstances` alone may suffice. Cloud Assistant diagnostic runbooks also need `RunCommand`/`DescribeInvocations`/`DescribeInvocationResults`; note that some APIs only support resource scope `*`, so enforce template selectors and account/tag guardrails alongside IAM.
 
-### 11.3. Bí mật và dữ liệu đầu ra
+### 11.3. Secrets and Output Hygiene
 
-Không truyền password RDS, private key hoặc webhook token bằng tham số String thông thường nếu giá trị có thể xuất hiện trong execution input/output, log hoặc template history. Khi workflow cần secret, dùng cơ chế quản lý bí mật phù hợp như **Secrets Manager**, identity role và chính sách giới hạn truy cập; tránh in environment variables hoặc output lệnh chứa credential.
+Never pass RDS passwords, private keys, or webhook tokens via ordinary `String` parameters where they appear in execution inputs, outputs, logs, or template history. When workflows need secrets, use **Secrets Manager**, identity roles, and tight access controls, and avoid printing environment variables or credential-bearing command outputs.
 
-Nếu dùng `ACS::ECS::RunCommand`, người xem execution output có thể đọc thông tin in ra từ guest OS. Hãy giảm cấp quyền, mask log và giữ output tối thiểu cần cho chẩn đoán.
+With `ACS::ECS::RunCommand`, anyone permitted to view execution outputs can read stdout from the guest OS. Drop unnecessary privileges, redact logs, and keep diagnostic output minimal.
 
-## 12. Điều khiển lỗi, timeout, idempotency và rollback
+## 12. Error Handling, Timeouts, Idempotency, and Rollback
 
-Một runbook có ảnh hưởng production cần trả lời ít nhất bốn câu hỏi: *đã chạy tới bước nào, lỗi gì, có thể chạy lại an toàn không, và làm sao khôi phục?*
+Any production-affecting runbook must answer at least four questions: *which step ran, what failed, is it safe to retry, and how do we recover?*
 
-### 12.1. Điều khiển lỗi ở task
+### 12.1. Task-Level Flow Control
 
-Các thuộc tính thường dùng:
+Common attributes:
 
-- `OnError: ACS::END` – dừng execution khi task thất bại (mặc định).
-- `OnError: otherTaskName` – rẽ tới task xử lý lỗi/khôi phục.
-- `OnSuccess: ACS::NEXT` – sang task tiếp theo (mặc định).
-- `OnSuccess: ACS::END` – kết thúc ngay sau khi task thành công.
-- `OnCancel` – định tuyến khi task bị hủy.
-- `IsCritical` – ảnh hưởng việc xác định trạng thái chung của execution; cần thận trọng khi đặt `false`.
-- `Retries`, `RetryInterval` hoặc thuộc tính tương ứng theo action – thử lại có giới hạn, không áp máy móc.
-- `ACS::WaitFor` – chờ API trả trạng thái mong đợi, có timeout và điều kiện thất bại.
+- `OnError: ACS::END` – stop execution on task failure (default).
+- `OnError: otherTaskName` – branch to an error-handling/recovery task.
+- `OnSuccess: ACS::NEXT` – proceed to the next task (default).
+- `OnSuccess: ACS::END` – terminate cleanly right after the task succeeds.
+- `OnCancel` – route when a task is canceled.
+- `IsCritical` – controls whether task failure determines overall execution status; set `false` only with extreme care.
+- `Retries`, `RetryInterval`, or action-specific retry fields – bounded retries, never applied blindly.
+- `ACS::WaitFor` – polls an API for a target state with timeouts and failure conditions.
 
-**Lưu ý:** `OnError: ACS::NEXT` làm workflow đi tiếp sau lỗi; không nên dùng để che lỗi ở bước kiểm tra quyền, snapshot hoặc health check. Nếu một bước không thể bỏ qua, giữ `IsCritical: true` và dừng execution.
+**Caution:** `OnError: ACS::NEXT` continues the workflow despite failure; never use it to swallow failures in permission checks, backups, or health checks. For non-skippable steps, keep `IsCritical: true` and halt execution.
 
-### 12.2. Idempotency: thử lại không nhân đôi tác động
+### 12.2. Idempotency: Retrying Without Duplicating Side Effects
 
-Giả sử một task tạo snapshot đã được ECS chấp nhận nhưng OOS bị timeout trước khi ghi output. Nếu chạy lại `CreateSnapshot` vô điều kiện, có thể tạo **hai snapshot**. Tương tự, task gửi thông báo hoặc tạo instance có thể tạo tài nguyên trùng.
+Suppose a snapshot creation task is accepted by ECS, yet OOS times out before recording the output. Unconditionally re-running `CreateSnapshot` can create **two snapshots**. Likewise, notification or instance-creation steps can duplicate side effects.
 
-Thiết kế thường dùng:
+Design patterns:
 
-1. **Read before write:** kiểm tra resource đã ở trạng thái mong muốn chưa.
-2. **Stable identity:** truyền idempotency token/client token nếu API hỗ trợ, hoặc dùng resource tag/deterministic name khi hợp lệ.
-3. **Check after failure:** truy vấn lại trạng thái thay vì lập tức gửi yêu cầu lần hai.
-4. **Bounded retries:** giới hạn số lần, interval và xử lý lỗi không thể khôi phục.
-5. **Concurrency guard:** đảm bảo hai executions không cùng mutate một resource ngoài chủ đích.
-6. **Cleanup/compensation:** xóa tài nguyên thử nghiệm sau khi đã xác minh không cần; không tự động xóa backup đang có giá trị.
+1. **Read before write:** check whether the resource is already in the desired state.
+2. **Stable identity:** pass a `ClientToken`/idempotency token where supported, or deterministic names/tags where valid.
+3. **Check after failure:** query current state instead of immediately re-sending mutations.
+4. **Bounded retries:** cap attempts and intervals, failing fast on non-recoverable errors.
+5. **Concurrency guard:** ensure two executions never mutate the same resource simultaneously.
+6. **Cleanup/compensation:** clean up temporary test resources after verifying they are unneeded; never auto-delete valuable backups.
 
-### 12.3. Ví dụ khung xử lý lỗi
+### 12.3. Error-Handling Flow Example
 
 ```mermaid
 flowchart TD
   A["Start execution"] --> B["Describe target + check tags"]
-  B --> C{"Đúng scope/healthy prerequisites?"}
-  C -->|Không| Stop["Stop, báo lỗi và giữ bằng chứng"]
-  C -->|Có| D{"Cần approval?"}
-  D -->|Có| Approve["Wait for ACS::Approve"]
-  D -->|Không| Act["Execute action"]
+  B --> C{"Correct scope / healthy prerequisites?"}
+  C -->|No| Stop["Stop, report error, keep evidence"]
+  C -->|Yes| D{"Approval needed?"}
+  D -->|Yes| Approve["Wait for ACS::Approve"]
+  D -->|No| Act["Execute action"]
   Approve --> Act
   Act --> Verify["WaitFor / CheckFor / app health check"]
-  Verify --> V{"Hậu kiểm đạt?"}
-  V -->|Có| Done["Success + output/audit"]
-  V -->|Không| Compensate["Rollback/compensation theo playbook riêng"]
+  Verify --> V{"Post-check passed?"}
+  V -->|Yes| Done["Success + output/audit"]
+  V -->|No| Compensate["Rollback/compensation per separate playbook"]
   Compensate --> Stop
 ```
 
-**Rollback không mặc định:** hủy execution không tự quay ngược mọi API đã thực thi. Nếu chạy `StopInstances` thành công rồi hậu kiểm lỗi, cancel execution không khởi động lại máy. Từng tác vụ cần compensation riêng có điều kiện, có thể cần operator duyệt.
+**Rollback is not automatic:** canceling an execution does not undo previously executed APIs. If `StopInstances` succeeded and a post-check later fails, canceling the execution will not restart the instance. Explicit conditional compensation—often requiring operator approval—is needed.
 
-## 13. Tổ chức OOS theo Operations as Code
+## 13. Organizing OOS as Operations as Code
 
-OOS phù hợp quy trình **Ops as Code** khi template được quản lý giống source code:
+Treat OOS templates like source code under **Ops as Code**:
 
 ```text
-Git repository (ví dụ, chỉ là cấu trúc khuyến nghị)
+Git repository (example, recommended structure only)
   ops/
     oos/
       ecs-read-only-inventory.yaml
@@ -587,29 +587,29 @@ Git repository (ví dụ, chỉ là cấu trúc khuyến nghị)
         operations.md
 ```
 
-Đây là cấu trúc quản trị gợi ý, **không phải layout bắt buộc của OOS**.
+This is a suggested governance layout, **not an OOS-mandated structure**.
 
-### 13.1. Quy trình review và phát hành
+### 13.1. Review and Release Workflow
 
-1. Author viết template YAML/JSON trong Git, mô tả đầu vào/đầu ra, side effects và yêu cầu quyền.
-2. Kiểm tra cú pháp YAML, schema OOS, tên action và properties; xem diff để nhận biết API mutate.
-3. Review security: permission scope, secrets, resource selectors, approval, timeout, retries và compensation.
-4. Tạo/chỉnh template trong staging, chạy bằng sandbox ECS/RDS/OSS; kiểm thử success/failure/cancel.
-5. Tạo **template version** có thể truy vết; triển khai production bằng version đã chấp thuận.
-6. Tách permissions cho template author, operator và execution role; yêu cầu change ticket cho runbook mutation.
-7. Theo dõi failed executions, ActionTrail và thông số hệ thống; review định kỳ khi API/action thay đổi.
+1. Author writes YAML/JSON templates in Git documenting inputs, outputs, side effects, and required permissions.
+2. Validate YAML syntax, OOS schema, action names, and properties; inspect diffs for mutating APIs.
+3. Security review: permission scope, secrets, resource selectors, approvals, timeouts, retries, and compensation.
+4. Test in staging against sandbox ECS/RDS/OSS, covering success, failure, and cancellation paths.
+5. Tag an immutable **template version**; deploy to production referencing that approved version.
+6. Separate permissions for template authors, operators, and execution roles; require change tickets for mutating runbooks.
+7. Monitor failed executions, ActionTrail, and system metrics; review periodically as APIs/actions evolve.
 
-**Không chạy thẳng template lấy từ Internet trên tài khoản production** khi chưa đọc toàn bộ Tasks và quyền yêu cầu. Public templates của Alibaba Cloud tiện để tham khảo, nhưng vẫn cần xem parameters, implicit API calls và blast radius.
+**Never run templates copied from the Internet directly in production** without auditing every `Task` and required permission. Alibaba Cloud's public templates are helpful references, yet still require inspecting parameters, implicit API calls, and blast radius.
 
-### 13.2. Kết hợp với ROS và Terraform
+### 13.2. Combining OOS with ROS and Terraform
 
-Dùng **ROS/Terraform** tạo hạ tầng ổn định như VPC, ECS, RDS, OSS, ALB và IAM/RAM. Dùng **OOS** cho tác vụ vận hành như patching, health-check, điều phối start/stop dev instances, backup/restore thử nghiệm, xử lý OpsItem.
+Use **ROS/Terraform** to provision stable infrastructure (VPC, ECS, RDS, OSS, ALB, IAM/RAM). Use **OOS** for operational workflows (patching, health checks, scheduled dev start/stop, backup/restore drills, OpsItem triage).
 
-Một pipeline có thể:
+Combined pipeline:
 
 ```mermaid
 flowchart LR
-  Git["Git: IaC + OOS template"] --> CI["Lint / Review / Policy"]
+  Git["Git: IaC + OOS templates"] --> CI["Lint / Review / Policy"]
   CI --> Plan["ROS/Terraform plan & review"]
   Plan --> Apply["Provision infrastructure"]
   Apply --> OOS["OOS post-deploy health check"]
@@ -617,138 +617,137 @@ flowchart LR
   Metrics --> Release["Promote / rollback decision"]
 ```
 
-Nếu OOS thay trực tiếp ECS security group hoặc RDS config vốn được Terraform/ROS quản lý, thay đổi đó có thể gây **configuration drift**. Quy định rõ **nguồn sự thật**, kiểm tra drift và quyết định có cập nhật IaC hay khôi phục cấu hình trước khi chạy lần áp dụng tiếp theo.
+If OOS directly alters ECS security groups or RDS configs managed by Terraform/ROS, it creates **configuration drift**. Define clear **sources of truth**, run drift checks, and reconcile IaC or revert configurations before the next IaC apply.
 
-## 14. Giám sát executions, bảo mật và kiểm soát chi phí
+## 14. Execution Monitoring, Security, and Cost Control
 
-### 14.1. Bằng chứng vận hành
+### 14.1. Operational Evidence
 
-Để tái dựng một lần chạy, lưu:
+To reconstruct any run, retain:
 
-| Dữ liệu | Cần để làm gì |
+| Data | Purpose |
 | --- | --- |
-| Template name + version | Biết chính xác logic nào đã chạy |
-| Execution ID + timestamps | Liên hệ với sự kiện, alerts và API logs |
-| Input params đã mask | Xác định region/target/owner nhưng tránh lộ secrets |
-| Execution role | Biết OOS đã gọi API với quyền nào |
-| Task outcomes + outputs | Xác định bước nào thành công/thất bại |
-| Approval decision | Chứng minh thay đổi nhạy cảm được duyệt |
-| ActionTrail và CloudMonitor/ARMS | Tương quan API mutations với tác động ứng dụng |
-| Postchecks/rollback record | Chứng minh mục tiêu vận hành đã đạt |
+| Template name + version | Know exact logic executed |
+| Execution ID + timestamps | Correlate with events, alerts, and API logs |
+| Masked input parameters | Identify region/target/owner without exposing secrets |
+| Execution role | Know which permissions OOS used |
+| Task outcomes + outputs | Trace which steps succeeded or failed |
+| Approval decision | Prove sensitive actions were authorized |
+| ActionTrail and CloudMonitor/ARMS | Correlate API mutations with application behavior |
+| Postchecks/rollback record | Prove operational goal was achieved |
 
-**ActionTrail** cho thấy hoạt động API ở tầng cloud; **OOS execution details** cho thấy logic task; **ARMS/CloudMonitor** cho thấy hậu quả trên ứng dụng. Cần cả ba để kết luận runbook đã khắc phục sự cố.
+**ActionTrail** captures cloud-layer API calls; **OOS execution details** show task logic; **ARMS/CloudMonitor** show application impact. All three are required to prove a runbook resolved an incident.
 
-### 14.2. Chi phí
+### 14.2. Costs
 
-Theo tài liệu tổng quan OOS hiện hành, **OOS không thu phí dịch vụ trực tiếp**. Tuy nhiên các tài nguyên được tạo hoặc sử dụng bởi template vẫn có thể phát sinh phí: ECS/RDS/SLB instance, snapshots, OSS storage/API, network traffic, logs và các dịch vụ quản lý khác. Lịch chạy quá thường xuyên có thể tăng API load, log volume và chi phí của tài nguyên liên quan.
+Per current OOS overview documentation, **OOS itself incurs no direct service fee**. However, resources created or invoked by templates still incur charges: ECS/RDS/SLB instances, snapshots, OSS storage/APIs, network traffic, logs, and other managed services. Overly frequent schedules can drive up API load, log volume, and downstream resource bills.
 
-Ví dụ, một runbook “backup trước khi patch” có thể tạo snapshot sau mỗi execution; nếu không có retention/cleanup, chi phí snapshot tăng liên tục. Một runbook stop/start ECS dev có thể tiết kiệm phí compute nhưng không bảo đảm dừng mọi khoản phí disk, snapshot và network.
+For instance, a “snapshot before patching” runbook creates a new snapshot on every execution; without retention/cleanup policies, snapshot storage bills climb steadily. Similarly, a dev ECS start/stop schedule saves compute hours without eliminating disk, snapshot, or network fees.
 
-### 14.3. Rate limits và quy mô
+### 14.3. Rate Limits and Scale
 
-- Đặt concurrency thấp ở lần chạy đầu; tăng dần khi biết sức chịu tải API/target.
-- Giới hạn target bằng resource group, tag, region, environment.
-- Kiểm tra các service quotas và API throttling của ECS/RDS/OSS; có backoff hợp lý.
-- Khi batch nhiều region, chuẩn hóa RegionId tại **mỗi task**, không để default tác động nhầm region.
-- Kiểm tra child executions, template nested depth và kết quả từng item, không chỉ parent status.
-- Tách read-only diagnostics khỏi disruptive remediation để quyền không vượt nhu cầu.
+- Start batches with low concurrency, scaling cautiously based on API/target capacity.
+- Constrain targets by resource group, tag, region, and environment.
+- Account for ECS/RDS/OSS service quotas and API throttling using appropriate backoff.
+- In multi-region batches, bind `RegionId` explicitly per **task** rather than relying on defaults that might hit the wrong region.
+- Inspect child executions, nesting depth, and per-item outcomes rather than only parent status.
+- Separate read-only diagnostics from disruptive remediation so roles stay tightly scoped.
 
-## 15. Xử lý lỗi phổ biến
+## 15. Troubleshooting Common Errors
 
-| Hiện tượng | Nguyên nhân thường gặp | Kiểm tra và xử lý |
+| Symptom | Common cause | Check and resolution |
 | --- | --- | --- |
-| Template báo syntax/schema error | Sai thụt YAML, tên action/property, kiểu input | So với OOS action docs; kiểm tra `FormatVersion` và quoting tham số |
-| `AccessDenied` khi execution chạy | OOS role thiếu quyền hoặc trust policy sai | Xem role thực tế, `GenerateExecutionPolicy`, RAM trust và resource scope |
-| ECS `RunCommand` thất bại | Cloud Assistant agent không chạy, instance/region sai, quyền thiếu | Kiểm tra Cloud Assistant, guest OS, working dir, timeout và task output |
-| API task thành công nhưng command chưa xong | `RunCommand` OpenAPI chỉ trả `InvokeId` | Dùng `WaitFor` + `DescribeInvocationResults` hoặc product action |
-| Output rỗng | Region sai, filter quá hẹp, pagination, ValueSelector sai | Xem raw API response và task output trong execution |
-| Schedule không chạy | EndDate đã qua, timezone/cron sai, role tạm hết hạn | Xem parent `Waiting`, child executions, `RamRole`, expression |
-| Template con lỗi | Không tìm thấy TemplateName/version, param mismatch | Pin version, kiểm tra nested dependencies và max depth |
-| Batch lỗi nhiều instance | Concurrency cao, targets sai, quota/API throttling | Giảm rate control, lọc theo tag, retry có kiểm soát |
-| Runbook hoàn thành nhưng sự cố còn | Hậu kiểm chỉ xem API/instance status | Kiểm tra ARMS/CloudMonitor, health endpoint, DB dependency |
-| Restart chạy lặp | Alarm chưa hồi phục hoặc nhiều event đồng thời | Cooldown/dedup, lock theo resource, escalation sang người duyệt |
-| Khó audit | Template/version không được pin, thiếu execution mapping | Ghi execution ID, version, role, parameters đã che dữ liệu |
-| Drift sau automation | OOS đã sửa tài nguyên Terraform/ROS quản lý | Reconcile với IaC state và quy trình change management |
+| Template syntax/schema error | Bad YAML indent, wrong action/property names, type mismatch | Check OOS action docs, `FormatVersion`, and parameter quoting |
+| `AccessDenied` during execution | OOS role missing permission or wrong trust policy | Check effective role, `GenerateExecutionPolicy`, RAM trust, and resource scope |
+| ECS `RunCommand` fails | Cloud Assistant agent stopped, wrong instance/region, missing rights | Check Cloud Assistant, guest OS, working dir, timeout, and task output |
+| API task succeeds before command finishes | `RunCommand` OpenAPI returns only `InvokeId` | Use `WaitFor` + `DescribeInvocationResults` or the product action |
+| Empty output | Wrong region, overly narrow filter, pagination, wrong `ValueSelector` | Inspect raw API response and task output inside execution |
+| Schedule never runs | `EndDate` passed, wrong timezone/cron, expired temp role | Check parent `Waiting`, child executions, `RamRole`, and expression |
+| Child template fails | Missing `TemplateName`/version, parameter mismatch | Pin version; check nested dependencies and max depth |
+| Batch fails across many instances | High concurrency, wrong targets, quota/API throttling | Lower `RateControl`, filter by tags, use bounded retries |
+| Runbook finishes, yet incident persists | Postcheck checked only API/instance status | Inspect ARMS/CloudMonitor, health endpoints, and DB dependencies |
+| Restarts loop repeatedly | Alarm did not clear or concurrent events fired | Add cooldown/dedup, per-resource locking, and human escalation |
+| Hard to audit | Template/version unpinned, missing execution logs | Record execution ID, version, role, and redacted inputs |
+| Drift after automation | OOS edited Terraform/ROS-managed resources | Reconcile with IaC state and change management |
 
-## 16. Bài thực hành tổng hợp: chuẩn hóa quy trình kiểm tra ECS
+## 16. Capstone Lab: Standardizing ECS Inspection Workflows
 
-### 16.1. Tình huống
+### 16.1. Scenario
 
-Nhóm `order-service` có ba ECS **staging**, chạy trên một region Alibaba Cloud, thuộc resource group được phép thử. Mỗi lần release, nhóm cần biết máy nào đang Running, disk còn trống, ứng dụng đã lên và có lỗi 5xx hay không. Ban đầu làm thủ công, sau đó xây runbook OOS theo các mức:
+The `order-service` team operates three **staging** ECS instances in one Alibaba Cloud region inside an authorized test resource group. On every release, the team needs to verify which hosts are `Running`, free disk space, application startup, and 5xx errors. Initially done manually, they build an OOS runbook in progressive tiers:
 
-- **Mức 1: read-only inventory** – dùng template `DescribeInstances` mục 5.
-- **Mức 2: host diagnostics** – dùng `ACS::ECS::RunCommand` mục 6 cho một ECS.
-- **Mức 3: batch** – chạy trên ba ECS với concurrency thấp.
-- **Mức 4: scheduled** – kiểm kê định kỳ trong cửa sổ thử nghiệm, có `EndDate`.
-- **Mức 5: human-approved remediation (thiết kế)** – đề xuất restart một ECS có lỗi, cần approval và hậu kiểm; không bắt buộc thực thi restart trong lab.
+- **Tier 1: read-only inventory** – using the `DescribeInstances` template from Section 5.
+- **Tier 2: host diagnostics** – using `ACS::ECS::RunCommand` from Section 6 on one ECS instance.
+- **Tier 3: batch** – executing across all three ECS instances with low concurrency.
+- **Tier 4: scheduled** – periodic inventory within a test window using `EndDate`.
+- **Tier 5: human-approved remediation (design)** – proposing a restart for an unhealthy ECS instance with approval and post-checks; live restart execution is not required in the lab.
 
-### 16.2. Công việc của học viên
+### 16.2. Learner Tasks
 
-1. Xác định tài khoản/region, resource group, tag `env=staging` và danh sách IDs thuộc quyền quản lý.
-2. Tạo role chỉ đọc cho `DescribeInstances` hoặc sử dụng temporary permissions thích hợp; lưu bảng permission.
-3. Tạo custom template từ mục 5, start execution với `status=Running`.
-4. Đọc `Outputs.instanceIds`, ghi execution ID, thời gian, số instance và giải thích giới hạn pagination.
-5. Tạo template chạy lệnh `uptime`/`df -h /` trên **một** ECS lab với Cloud Assistant, kiểm tra mã thoát và output.
-6. Sửa thiết kế sang batch ba ECS có `RateControl.Concurrency=2` và `MaxErrors=0`; ghi kết quả từng máy.
-7. Bổ sung `ACS::TimerTrigger` cho một job chỉ đọc, cấu hình `EndDate` UTC trong tương lai và quan sát parent/child executions.
-8. Vẽ luồng OOS phản ứng khi ARMS/CloudMonitor cảnh báo API 5xx; chỉ rõ điểm cần approval, cooldown, rollback và hậu kiểm.
-9. Mô tả cách lưu YAML trong Git, review template version và phân quyền để production không bị chạy nhầm.
+1. Confirm account/region, resource group, tag `env=staging`, and the authorized instance ID list.
+2. Create a read-only role for `DescribeInstances` or use appropriate temporary permissions; document the permission table.
+3. Create the custom template from Section 5 and start an execution with `status=Running`.
+4. Read `Outputs.instanceIds`, record execution ID, timestamp, instance count, and explain pagination limits.
+5. Create a template running `uptime`/`df -h /` on **one** lab ECS via Cloud Assistant; check exit code and output.
+6. Update the design to batch three ECS instances with `RateControl.Concurrency=2` and `MaxErrors=0`; record per-host results.
+7. Add `ACS::TimerTrigger` to a read-only job with a future UTC `EndDate` and observe parent/child executions.
+8. Diagram an OOS workflow reacting to an ARMS/CloudMonitor API 5xx alert, marking approval, cooldown, rollback, and post-check points.
+9. Describe how to store YAML in Git, review template versions, and restrict permissions so production cannot be triggered accidentally.
 
-### 16.3. Bằng chứng và tiêu chí đạt
+### 16.3. Evidence and Pass Criteria
 
-| Hạng mục | Bằng chứng mong đợi |
+| Item | Expected evidence |
 | --- | --- |
-| Hiểu OOS | Phân biệt chính xác template/task/action/execution |
-| Template read-only | YAML lưu thành công, thực thi được và có output/region đúng |
-| Permission | Chỉ ra ai tạo execution, role OOS assume và API permissions thực tế |
-| Cloud Assistant | Output từ ECS lab, xác định rõ task chạy trong guest OS |
-| Batch | Có rate control, đúng targets và nhìn được từng kết quả |
-| Schedule | Trigger task đầu tiên, EndDate hợp lệ, hiểu parent/child executions |
-| Remediation design | Có precheck, approval, hậu kiểm, rollback và chống chạy lặp |
-| Auditing | Có execution ID, template version, input đã che dữ liệu, ActionTrail |
-| IaC governance | Giải thích ảnh hưởng của OOS tới drift trong ROS/Terraform |
-| Cost | Tách phí OOS khỏi phí dịch vụ được thao tác |
+| OOS concepts | Accurate distinction among template, task, action, and execution |
+| Read-only template | Saved YAML executes cleanly with valid output and region |
+| Permissions | Identifies creator, assumed OOS role, and effective API permissions |
+| Cloud Assistant | Output from lab ECS confirming execution inside guest OS |
+| Batch | Rate control configured, right targets selected, per-item results visible |
+| Schedule | Trigger placed first, valid `EndDate`, explains parent/child executions |
+| Remediation design | Includes precheck, approval, post-check, rollback, and loop prevention |
+| Auditing | Execution ID, template version, redacted inputs, and ActionTrail |
+| IaC governance | Explains how OOS affects drift in ROS/Terraform |
+| Cost | Separates OOS (free) from fees of manipulated resources |
 
-### 16.4. Câu hỏi tự kiểm tra
+### 16.4. Self-Check Questions
 
-1. Vì sao một runbook OOS không giống một Terraform/ROS stack quản lý desired state?
-2. `ACS::ExecuteAPI` và `ACS::ECS::RunCommand` khác nhau như thế nào về mức trừu tượng và kết quả?
-3. Tại sao một execution có thể ở trạng thái `Waiting` dù không có lỗi?
-4. Với `ACS::TimerTrigger`, vị trí trong `Tasks`, số trigger tối đa và `EndDate` có yêu cầu gì?
-5. Khi dùng tài khoản RAM chạy template theo lịch, vì sao cần `RamRole` bền vững?
-6. Nếu `DescribeInstances` trả ra 20 instance IDs, đó có chắc là toàn bộ tài khoản không?
-7. Khi chạy `RunCommand` trực tiếp qua OpenAPI, vì sao phải chờ trạng thái invocation và kiểm tra exit code?
-8. `OnError: ACS::NEXT` có rủi ro gì đối với bước backup hoặc authorization?
-9. Tại sao cancel OOS execution không tự động rollback các API đã thực thi?
-10. Nếu cùng alarm tạo ba execution restart cùng máy, cần thiết kế chống trùng thế nào?
-11. Tại sao phải pin child template version trong production?
-12. Nếu OOS đổi security group nhưng Terraform vẫn quản lý security group đó, sẽ xuất hiện vấn đề gì?
-13. Khi OOS được cung cấp miễn phí, những khoản phí và giới hạn nào vẫn phải theo dõi?
-14. Bằng chứng nào cho thấy runbook khôi phục được ứng dụng thay vì chỉ khởi động lại ECS thành công?
+1. Why is an OOS runbook different from a Terraform/ROS stack managing desired state?
+2. How do `ACS::ExecuteAPI` and `ACS::ECS::RunCommand` differ in abstraction level and results?
+3. Why can an execution sit in `Waiting` even when zero errors occurred?
+4. For `ACS::TimerTrigger`, what rules govern position in `Tasks`, maximum triggers, and `EndDate`?
+5. When running scheduled templates under a RAM identity, why is a persistent `RamRole` needed?
+6. If `DescribeInstances` returns 20 instance IDs, is that guaranteed to be the whole account?
+7. When invoking `RunCommand` directly via OpenAPI, why must you poll invocation status and check the exit code?
+8. What risk does `OnError: ACS::NEXT` pose on backup or authorization steps?
+9. Why does canceling an OOS execution not automatically roll back already-executed API calls?
+10. If one alarm spawns three executions trying to restart the same VM, how do you prevent duplicates?
+11. Why must parent templates pin child template versions in production?
+12. If OOS edits a security group still managed by Terraform, what problem arises?
+13. Given OOS itself is free, which costs and limits must you still monitor?
+14. What evidence proves a runbook recovered the application rather than merely restarting the ECS VM?
 
-## 17. Tài liệu tham khảo chính thức Alibaba Cloud
+## 17. Official Alibaba Cloud References
 
-Tài liệu sản phẩm, hành vi action, giới hạn, phiên bản và vị trí menu có thể thay đổi theo region/thời điểm. Kiểm tra các trang chính thức sau trước khi dùng template trên production:
+Product docs, action behaviors, limits, versions, and console menus evolve by region and release. Verify against these official pages before production rollout:
 
-1. [CloudOps Orchestration Service – What is OOS?](https://www.alibabacloud.com/help/en/oos/product-overview/introduction-to-oos) – mục đích, các kịch bản, billing.
-2. [OOS – Terms](https://www.alibabacloud.com/help/en/oos/product-overview/terms) – template/task/action/execution.
-3. [OOS – Template authoring guide](https://www.alibabacloud.com/help/en/oos/user-guide/template-coding-standard) – thứ tự field, naming, indentation và selectors.
-4. [OOS – Template parameters](https://www.alibabacloud.com/help/en/oos/user-guide/overview-of-parameters-in-the-template) – input types và pseudo parameters.
-5. [OOS – Common action properties](https://www.alibabacloud.com/help/en/oos/user-guide/common-action-attributes) – `OnError`, output, ví dụ `DescribeInstances`.
-6. [OOS – Create a template](https://www.alibabacloud.com/help/en/oos/user-guide/create-a-template) – UI, custom template, batch commands.
-7. [OOS – Process configuration editor](https://www.alibabacloud.com/help/en/oos/user-guide/use-the-oos-process-configuration-editor-to-create-a-template-two) – tạo template trực quan và chuyển YAML.
-8. [OOS – RAM role](https://www.alibabacloud.com/help/en/oos/user-guide/ramrole) – quyền tạo execution và OOS assume role.
-9. [OOS – GenerateExecutionPolicy API](https://www.alibabacloud.com/help/en/oos/developer-reference/api-oos-2019-06-01-generateexecutionpolicy) – sinh policy theo template.
-10. [OOS – ACS::TimerTrigger](https://www.alibabacloud.com/help/en/oos/user-guide/acs-timertrigger) – lịch, ràng buộc, parent/child execution.
-11. [OOS – ACS::Approve](https://www.alibabacloud.com/help/en/oos/user-guide/acs-approve) – chờ phê duyệt và webhook notification.
-12. [OOS – ACS::Template](https://www.alibabacloud.com/help/en/oos/user-guide/acs-template) – template con và giới hạn nested depth.
-13. [OOS – Cloud service actions](https://www.alibabacloud.com/help/en/oos/user-guide/cloud-product-action/) – danh sách action tích hợp.
-14. [OOS – ACS-ECS-RunShellScript](https://www.alibabacloud.com/help/en/oos/user-guide/acs-ecs-runshellscript) – action RunCommand và outputs.
-15. [OOS – ACS-ECS-BulkyRunCommand](https://www.alibabacloud.com/help/en/oos/user-guide/acs-ecs-bulkyruncommand) – chạy hàng loạt, rate control.
-16. [OOS – Operation Center](https://www.alibabacloud.com/help/en/oos/user-guide/operation-and-maintenance-center/) – OpsItem và automated remediation.
-17. [OOS – EventBridge default rules](https://www.alibabacloud.com/help/en/oos/user-guide/create-operations-items-by-using-default-rules) – tạo OpsItem theo sự kiện.
-18. [OOS – StartExecution API](https://www.alibabacloud.com/help/en/oos/developer-reference/api-oos-2019-06-01-startexecution) – khởi chạy từ API/pipeline.
-19. [OOS – Public templates](https://www.alibabacloud.com/help/en/oos/user-guide/public-templates/) – danh sách template chính thức để tham khảo.
+1. [CloudOps Orchestration Service – What is OOS?](https://www.alibabacloud.com/help/en/oos/product-overview/introduction-to-oos) – purpose, use cases, billing.
+2. [OOS – Terms](https://www.alibabacloud.com/help/en/oos/product-overview/terms) – template, task, action, and execution.
+3. [OOS – Template authoring guide](https://www.alibabacloud.com/help/en/oos/user-guide/template-coding-standard) – field order, naming, indentation, and selectors.
+4. [OOS – Template parameters](https://www.alibabacloud.com/help/en/oos/user-guide/overview-of-parameters-in-the-template) – input types and pseudo parameters.
+5. [OOS – Common action properties](https://www.alibabacloud.com/help/en/oos/user-guide/common-action-attributes) – `OnError`, outputs, `DescribeInstances` examples.
+6. [OOS – Create a template](https://www.alibabacloud.com/help/en/oos/user-guide/create-a-template) – UI, custom templates, batch commands.
+7. [OOS – Process configuration editor](https://www.alibabacloud.com/help/en/oos/user-guide/use-the-oos-process-configuration-editor-to-create-a-template-two) – visual authoring and YAML switching.
+8. [OOS – RAM role](https://www.alibabacloud.com/help/en/oos/user-guide/ramrole) – execution creator rights and OOS role assumption.
+9. [OOS – GenerateExecutionPolicy API](https://www.alibabacloud.com/help/en/oos/developer-reference/api-oos-2019-06-01-generateexecutionpolicy) – generating template policies.
+10. [OOS – ACS::TimerTrigger](https://www.alibabacloud.com/help/en/oos/user-guide/acs-timertrigger) – schedules, constraints, parent/child executions.
+11. [OOS – ACS::Approve](https://www.alibabacloud.com/help/en/oos/user-guide/acs-approve) – approval waits and webhook notifications.
+12. [OOS – ACS::Template](https://www.alibabacloud.com/help/en/oos/user-guide/acs-template) – child templates and nesting depth limits.
+13. [OOS – Cloud service actions](https://www.alibabacloud.com/help/en/oos/user-guide/cloud-product-action/) – integrated action catalog.
+14. [OOS – ACS-ECS-RunShellScript](https://www.alibabacloud.com/help/en/oos/user-guide/acs-ecs-runshellscript) – `RunCommand` action and outputs.
+15. [OOS – ACS-ECS-BulkyRunCommand](https://www.alibabacloud.com/help/en/oos/user-guide/acs-ecs-bulkyruncommand) – batch execution and rate control.
+16. [OOS – Operation Center](https://www.alibabacloud.com/help/en/oos/user-guide/operation-and-maintenance-center/) – OpsItems and automated remediation.
+17. [OOS – EventBridge default rules](https://www.alibabacloud.com/help/en/oos/user-guide/create-operations-items-by-using-default-rules) – event-driven OpsItem creation.
+18. [OOS – StartExecution API](https://www.alibabacloud.com/help/en/oos/developer-reference/api-oos-2019-06-01-startexecution) – launching from APIs/pipelines.
+19. [OOS – Public templates](https://www.alibabacloud.com/help/en/oos/user-guide/public-templates/) – official reference templates.
 
-**Kết quả quan trọng của bài:** runbook tốt không dừng ở việc gọi API tự động. Nó phải chọn **đúng tài nguyên**, dùng **đúng quyền**, thực thi theo **đúng điều kiện**, dừng an toàn khi lỗi và cung cấp **bằng chứng hậu kiểm**. OOS giúp biến những quy trình đó thành Operations as Code có thể quản trị, tái sử dụng và truy vết.
-
+**Key takeaway:** A strong runbook does not stop at automating API calls. It selects **the right resources**, enforces **least-privilege permissions**, runs under **verified conditions**, stops safely on errors, and captures **post-check evidence**. OOS turns those procedures into governable, reusable, and auditable Operations as Code.

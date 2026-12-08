@@ -1,104 +1,104 @@
-# Ngắt, ngoại lệ bộ xử lý và phản ứng với sự kiện
+# Interrupts, Processor Exceptions, and Event Handling
 
-> **Chương:** Máy tính và thực thi  
-> **Phạm vi:** Từ lệnh đang chạy trên CPU đến ngắt phần cứng, ngoại lệ do lệnh gây ra, chuyển quyền điều khiển sang nhân hệ điều hành, rồi các cơ chế thông báo và xử lý sự kiện ở tầng ứng dụng. Ví dụ sử dụng sơ đồ máy tính khái niệm và Python để mô phỏng hành vi; những chi tiết cụ thể phụ thuộc kiến trúc CPU và hệ điều hành.
+> **Chapter:** Computers and Execution  
+> **Scope:** From instructions running on the CPU to hardware interrupts, instruction-caused exceptions, transferring control to the OS kernel, and application-level notification and event-handling mechanisms. Examples use conceptual computer diagrams and Python to simulate behavior; specific details depend on CPU architecture and operating system.
 
-Bạn đang gõ một phím trong trình soạn thảo. Trong khi ấy, một chương trình khác tính toán, card mạng nhận gói tin, bộ định thời của máy tính phát tín hiệu và một tiến trình cố truy cập trang bộ nhớ chưa có trong RAM. Làm sao máy tính phản ứng với các việc ấy mà không cần mỗi chương trình tự kiểm tra mọi thiết bị sau từng lệnh?
+You press a key in an editor. Meanwhile, another program is computing, the network card receives a packet, the computer's timer fires a signal, and a process tries to access a memory page not yet in RAM. How does the computer react to all of this without every program having to check every device after every instruction?
 
-Một phần câu trả lời nằm ở **ngắt** (*interrupt*) và **ngoại lệ bộ xử lý** (*processor exception*). Chúng là các cơ chế làm thay đổi luồng thực thi bình thường theo quy tắc của phần cứng và hệ điều hành, giúp xử lý những sự kiện đúng lúc và bảo vệ ranh giới thực thi.
+Part of the answer lies in **interrupts** and **processor exceptions**. These are mechanisms that alter normal execution flow according to hardware and OS rules, enabling timely handling of events and protecting execution boundaries.
 
-Để hiểu đúng, cần tách:
+To understand this properly, we need to separate:
 
-- **Ngắt phần cứng:** thường báo một sự kiện đến từ ngoài luồng lệnh hiện tại, chẳng hạn thiết bị đã hoàn thành một thao tác.
-- **Ngoại lệ bộ xử lý:** thường phát sinh đồng bộ với lệnh đang thực thi, chẳng hạn phép chia không hợp lệ hoặc truy cập bộ nhớ cần xử lý.
-- **Lời gọi hệ thống:** một cách có chủ đích để chương trình người dùng yêu cầu dịch vụ của nhân, thường dùng một lệnh/cơ chế chuyển quyền điều khiển được kiến trúc quy định.
-- **Sự kiện ở ứng dụng:** chẳng hạn callback nút bấm, socket sẵn sàng đọc, thông điệp trong hàng đợi; chúng có thể được tạo ra nhờ các cơ chế hệ thống bên dưới nhưng không nhất thiết tương ứng một–một với từng ngắt CPU.
+- **Hardware interrupts:** usually signal an event coming from outside the current instruction stream, such as a device completing an operation.
+- **Processor exceptions:** usually arise synchronously with the instruction being executed, such as an invalid division or a memory access requiring handling.
+- **System calls:** an intentional way for a user program to request a kernel service, typically using an architecture-defined control-transfer instruction/mechanism.
+- **Application-level events:** such as button callbacks, readable sockets, or messages in a queue; they may be produced thanks to underlying system mechanisms, but do not necessarily correspond one-to-one with individual CPU interrupts.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Mô tả một CPU đang thực thi lệnh bình thường và lý do cần cơ chế chuyển quyền điều khiển.
-2. Phân biệt **ngắt bất đồng bộ**, **ngoại lệ đồng bộ**, **trap có chủ đích**, **system call** và sự kiện cấp ứng dụng.
-3. Giải thích các khái niệm **interrupt vector**, **handler**, **interrupt controller**, **trạng thái CPU** và **đường quay lại**.
-4. Hiểu khác biệt giữa **fault**, **trap** và **abort** theo phân loại quen thuộc của x86, đồng thời tránh áp đặt thuật ngữ này cho mọi CPU.
-5. Theo dõi đường đi từ thiết bị I/O đến nhân hệ điều hành và cuối cùng đến chương trình người dùng.
-6. Giải thích vai trò ngắt đồng hồ/bộ định thời, bộ lập lịch, chuyển ngữ cảnh và các giới hạn của việc ngắt một chương trình.
-7. Hiểu rằng **page fault** có thể là một bước bình thường của bộ nhớ ảo, không luôn là lỗi chương trình.
-8. Phân biệt xử lý tức thời trong ngữ cảnh ngắt và xử lý trì hoãn/đưa vào hàng đợi.
-9. So sánh **polling**, **interrupt-driven I/O**, **DMA** và **I/O completion** theo chi phí và độ trễ.
-10. Liên hệ với **event loop**, callback, `async/await`, tín hiệu tiến trình và ngoại lệ ngôn ngữ lập trình.
-11. Nhận diện nguy cơ mất sự kiện, interrupt storm, deadlock, starvation, race condition và lỗi tái nhập.
-12. Phân tích ví dụ thực tế từ bàn phím, mạng, ổ lưu trữ, bộ định thời và hệ điều hành; xây dựng kiểm thử/tình huống quan sát phù hợp.
+1. Describe how a CPU executes instructions normally and why a control-transfer mechanism is needed.
+2. Distinguish **asynchronous interrupts**, **synchronous exceptions**, **intentional traps**, **system calls**, and application-level events.
+3. Explain the concepts of **interrupt vector**, **handler**, **interrupt controller**, **CPU state**, and **return path**.
+4. Understand the difference between **fault**, **trap**, and **abort** under the familiar x86 classification, while avoiding imposing these terms on every CPU.
+5. Trace the path from an I/O device to the OS kernel and ultimately to a user program.
+6. Explain the role of clock/timer interrupts, the scheduler, context switching, and the limits of interrupting a program.
+7. Understand that a **page fault** can be a normal step of virtual memory, not always a program error.
+8. Distinguish immediate handling in interrupt context from deferred/queued processing.
+9. Compare **polling**, **interrupt-driven I/O**, **DMA**, and **I/O completion** in terms of cost and latency.
+10. Connect these concepts to **event loops**, callbacks, `async/await`, process signals, and programming-language exceptions.
+11. Recognize risks of lost events, interrupt storms, deadlocks, starvation, race conditions, and reentrancy bugs.
+12. Analyze practical examples from keyboards, networking, storage drives, timers, and the OS; construct appropriate tests and observation scenarios.
 
-## 2. CPU thực thi lệnh bình thường như thế nào?
+## 2. How Does a CPU Execute Instructions Normally?
 
-Một mô hình đơn giản của CPU là vòng lặp:
+A simple model of a CPU is a loop:
 
 ```text
-Lấy lệnh ở vị trí hiện hành
+Fetch instruction at the current location
         |
         v
-Giải mã lệnh
+Decode instruction
         |
         v
-Đọc toán hạng / thực hiện thao tác
+Read operands / perform operation
         |
         v
-Cập nhật thanh ghi, bộ nhớ, cờ và vị trí lệnh tiếp theo
+Update registers, memory, flags, and next instruction location
         |
         v
-Tiếp tục lệnh kế tiếp
+Continue to the next instruction
 ```
 
-**Program counter** (*PC*, trên x86 thường liên hệ với thanh ghi `RIP/EIP`) chỉ vị trí thực thi; các thanh ghi khác giữ dữ liệu và trạng thái. Một chương trình có thể thay đổi luồng điều khiển bằng nhảy có điều kiện, gọi hàm hoặc trả về.
+The **program counter** (*PC*, on x86 typically associated with the `RIP/EIP` register) points to the execution location; other registers hold data and state. A program can change control flow using conditional jumps, function calls, or returns.
 
-Tuy nhiên, **nhảy trong chương trình** khác với **chuyển quyền điều khiển do ngắt/ngoại lệ**:
+However, **jumps within a program** differ from **control transfer caused by interrupts/exceptions**:
 
-- Lệnh gọi hàm thường được phần mềm tổ chức theo quy tắc gọi hàm và stack của chương trình.
-- Ngắt hoặc ngoại lệ dùng **cơ chế đặc biệt của kiến trúc** để chuyển tới handler phù hợp, lưu đủ trạng thái cần thiết và áp dụng quy tắc quyền truy cập/ưu tiên.
-- Một handler có thể chạy trong chế độ đặc quyền và trên stack riêng hoặc stack được chuyển đổi, tùy thiết kế kiến trúc/OS.
+- Function calls are typically organized by software according to calling conventions and the program's stack.
+- Interrupts or exceptions use a **special architectural mechanism** to transfer to the appropriate handler, save sufficient necessary state, and apply privilege/priority rules.
+- A handler may run in a privileged mode and on a separate stack or a switched stack, depending on the architecture/OS design.
 
-### 2.1. Vì sao không để mọi chương trình liên tục hỏi thiết bị?
+### 2.1. Why Not Let Every Program Continuously Poll Devices?
 
-Giả sử một chương trình cứ hỏi:
+Suppose a program keeps asking:
 
 ```text
 while true:
-    nếu bàn phím có phím: xử lý
-    nếu mạng có gói: xử lý
-    nếu đĩa hoàn thành: xử lý
-    nếu bộ định thời đến hạn: xử lý
+    if keyboard has a key: process
+    if network has a packet: process
+    if disk has completed: process
+    if timer is due: process
 ```
 
-Đây là ý tưởng **polling** (*thăm dò*). Nó có thể phù hợp với hệ thống đơn giản hoặc những tình huống cần độ trễ rất thấp, nhưng nếu cứ kiểm tra liên tục khi không có việc sẽ tốn thời gian CPU và năng lượng.
+This is the idea of **polling**. It can suit simple systems or situations requiring very low latency, but checking continuously when there is no work wastes CPU time and energy.
 
-Ngắt cho phép một thiết bị hoặc bộ điều khiển **báo sự kiện cần chú ý** mà CPU không phải cứ chạy vòng hỏi từng thiết bị ở mọi thời điểm. Dẫu vậy, thực tế nhiều hệ thống phối hợp **ngắt và polling**, không phải chọn một cách cho mọi hoàn cảnh.
+Interrupts allow a device or controller to **signal an event that needs attention** without the CPU having to loop over every device at every moment. Even so, in practice many systems combine **interrupts and polling**, rather than picking one approach for all circumstances.
 
-### 2.2. Ngắt không phải một luồng chạy song song tự động
+### 2.2. An Interrupt Is Not an Automatically Parallel Thread
 
-Khi handler bắt đầu chạy trên một lõi, luồng lệnh thông thường trên lõi đó thường bị **tạm chuyển quyền thực thi**. CPU cần xử lý handler rồi quay về hoặc chuyển sang nhiệm vụ khác. Ngắt không tự tạo một lõi CPU mới và cũng không bảo đảm chương trình ứng dụng xử lý song song ngay lập tức.
+When a handler starts running on a core, the normal instruction stream on that core typically has its **execution control temporarily transferred**. The CPU needs to run the handler and then return or switch to another task. An interrupt does not create a new CPU core by itself and does not guarantee that the application program handles it in parallel immediately.
 
-Trong máy đa lõi, những lõi khác có thể vẫn đang chạy; điều này dẫn tới các vấn đề đồng bộ và phân phối ngắt sẽ được xem xét sau.
+In a multicore machine, other cores may still be running; this leads to synchronization and interrupt-distribution issues examined later.
 
-## 3. Ba lớp sự kiện thường dễ bị nhầm
+## 3. Three Classes of Events Often Confused
 
-| Khái niệm | Nguồn kích hoạt điển hình | Đồng bộ với lệnh hiện tại? | Đối tượng xử lý đầu tiên thường gặp |
+| Concept | Typical trigger source | Synchronous with current instruction? | Typical first handler |
 | --- | --- | --- | --- |
-| **Ngắt phần cứng** | Bộ định thời, NIC, controller thiết bị. | Thường **bất đồng bộ** đối với luồng lệnh đang chạy. | Cơ chế CPU/interrupt controller rồi handler hệ điều hành. |
-| **Ngoại lệ bộ xử lý** | Lệnh chia không hợp lệ, truy cập trang bộ nhớ, lệnh đặc quyền sai. | Thường **đồng bộ** với một lệnh hoặc thao tác thực thi. | Cơ chế CPU rồi handler phù hợp, thường do nhân thiết lập. |
-| **System call/trap chủ đích** | Chương trình yêu cầu đọc tệp, ghi mạng, tạo tiến trình. | Do chương trình chủ động thực hiện tại vị trí xác định. | Entry point của nhân theo ABI và cơ chế phần cứng. |
-| **Sự kiện ứng dụng** | Người dùng click, socket readable, timer callback, message queue. | Phụ thuộc mô hình thực thi ứng dụng. | Event loop, framework, runtime hoặc callback được đăng ký. |
+| **Hardware interrupt** | Timer, NIC, device controller. | Usually **asynchronous** with respect to the running instruction stream. | CPU/interrupt-controller mechanism then OS handler. |
+| **Processor exception** | Invalid division instruction, memory page access, invalid privileged instruction. | Usually **synchronous** with an instruction or execution operation. | CPU mechanism then appropriate handler, typically set up by the kernel. |
+| **System call / intentional trap** | Program requests reading a file, writing to network, creating a process. | Initiated intentionally by the program at a specific location. | Kernel entry point according to the ABI and hardware mechanism. |
+| **Application event** | User click, socket readable, timer callback, message queue. | Depends on the application execution model. | Event loop, framework, runtime, or registered callback. |
 
-Điều cần nhớ: **cùng một thao tác người dùng có thể đi qua nhiều lớp**. Một phím bấm có thể dẫn đến ngắt thiết bị, driver cập nhật bộ đệm, hệ điều hành đánh thức tiến trình, và thư viện giao diện tạo sự kiện “key pressed”. Chúng không phải các tên khác nhau cho đúng **một handler duy nhất**.
+Key takeaway: **the same user action can pass through multiple layers**. A keypress can lead to a device interrupt, a driver updating a buffer, the OS waking a process, and a UI library creating a "key pressed" event. These are not different names for **one single handler**.
 
-### 3.1. “Interrupt” và “exception” có thể được định nghĩa khác nhau giữa kiến trúc
+### 3.1. "Interrupt" and "Exception" Can Be Defined Differently Across Architectures
 
-Trên một số kiến trúc, “exception” là thuật ngữ bao quát cả ngắt và sự kiện đồng bộ; trên tài liệu khác, “interrupt” chỉ những sự kiện bất đồng bộ. ARM và x86 có cách phân loại, tên thanh ghi và entry path không hoàn toàn giống nhau.
+On some architectures, "exception" is an umbrella term covering both interrupts and synchronous events; in other documentation, "interrupt" refers only to asynchronous events. ARM and x86 do not have identical classifications, register names, or entry paths.
 
-Trong bài, ta dùng cách phân biệt khái niệm **ngắt ngoài luồng lệnh** và **ngoại lệ gắn với lệnh**, đồng thời nêu rõ khi một phân loại chỉ áp dụng cho x86. Khi đọc tài liệu phần cứng cụ thể, **ưu tiên thuật ngữ của kiến trúc ấy**.
+In this lesson, we use the conceptual distinction between **external-to-stream interrupts** and **instruction-linked exceptions**, while clearly noting when a classification applies only to x86. When reading specific hardware documentation, **prioritize that architecture's terminology**.
 
-### 3.2. Một ngoại lệ CPU không đồng nhất với `try/except` trong Python
+### 3.2. A CPU Exception Is Not Identical to `try/except` in Python
 
 ```python
 try:
@@ -109,153 +109,153 @@ except ValueError:
 assert value == 0
 ```
 
-`ValueError` là **ngoại lệ ngôn ngữ/runtime** được phát sinh theo quy tắc Python. Nó không nhất thiết đòi CPU tạo một ngoại lệ phần cứng. Ngược lại, một page fault có thể được kernel xử lý và ứng dụng **không bao giờ thấy một exception Python**.
+`ValueError` is a **language/runtime exception** raised according to Python's rules. It does not necessarily require the CPU to generate a hardware exception. Conversely, a page fault can be handled by the kernel and the application **never sees a Python exception**.
 
-Từ “ngoại lệ” ở hai tầng diễn đạt **việc rời luồng xử lý thông thường**, nhưng cơ chế và đơn vị xử lý khác nhau.
+The word "exception" at the two layers expresses **leaving the normal execution flow**, but the mechanisms and handling units are different.
 
-## 4. Ngắt phần cứng: từ thiết bị tới CPU
+## 4. Hardware Interrupts: From Device to CPU
 
-Một thiết bị như card mạng có thể hoàn thành nhận một gói hoặc cần thông báo rằng hàng đợi đã có dữ liệu. Thay vì ứng dụng trực tiếp gọi handler phần cứng, luồng xử lý thường qua controller và kernel.
+A device such as a network card may finish receiving a packet or need to notify that a queue now has data. Instead of the application directly calling a hardware handler, the processing flow usually goes through a controller and the kernel.
 
 ```mermaid
 flowchart LR
-    DEV["Thiết bị / timer"] --> CTRL["Interrupt controller"]
-    CTRL --> CPU["CPU chấp nhận ngắt"]
+    DEV["Device / timer"] --> CTRL["Interrupt controller"]
+    CTRL --> CPU["CPU accepts interrupt"]
     CPU --> K["Kernel interrupt entry"]
     K --> ISR["Driver / ISR"]
-    ISR --> Q["Đánh dấu việc, đánh thức, xử lý tiếp"]
-    Q --> APP["Ứng dụng được đánh thức / đọc dữ liệu"]
+    ISR --> Q["Mark work, wake, continue processing"]
+    Q --> APP["Application is woken / reads data"]
 ```
 
-Đây là mô hình khái quát; CPU hiện đại có nhiều dạng ngắt và đường phân phối khác nhau. Có thiết bị báo qua đường tín hiệu truyền thống; có thiết bị PCIe dùng **message-signaled interrupt** (MSI/MSI-X), trong đó một giao dịch ghi theo cơ chế đã quy định báo sự kiện tới hạ tầng ngắt.
+This is a general model; modern CPUs have many interrupt forms and delivery paths. Some devices signal via traditional signal lines; PCIe devices use **message-signaled interrupts** (MSI/MSI-X), in which a write transaction following a defined mechanism reports an event to the interrupt infrastructure.
 
-### 4.1. Interrupt request và interrupt controller
+### 4.1. Interrupt Request and Interrupt Controller
 
-Thiết bị tạo **yêu cầu ngắt** (*interrupt request*, IRQ theo thuật ngữ phổ biến). Một **interrupt controller** giúp:
+A device generates an **interrupt request** (commonly abbreviated IRQ). An **interrupt controller** helps:
 
-- Tiếp nhận/thể hiện các yêu cầu đang chờ.
-- Phân phối ngắt đến một hoặc nhiều lõi theo cấu hình.
-- Điều khiển mặt nạ/độ ưu tiên của các nguồn ngắt.
-- Hỗ trợ quy tắc xác nhận hoặc báo đã xử lý.
+- Receive/represent pending requests.
+- Distribute interrupts to one or more cores as configured.
+- Control masking/priority of interrupt sources.
+- Support acknowledgment or end-of-interrupt signaling rules.
 
-Chi tiết này khác nhau giữa kiến trúc, ví dụ các họ PIC/APIC/GIC; không có một sơ đồ phần cứng duy nhất áp dụng nguyên xi cho mọi máy.
+These details vary across architectures, such as the PIC/APIC/GIC families; no single hardware diagram applies verbatim to every machine.
 
-### 4.2. Ngắt được chấp nhận ở điểm nào?
+### 4.2. At What Point Is an Interrupt Accepted?
 
-Một mô hình nhập môn nói CPU **thường nhận ngắt ngoài ở các ranh giới thực thi xác định**, nhằm duy trì trạng thái có thể khôi phục. Điều này không đồng nghĩa toàn bộ vi kiến trúc phải “đợi mọi hoạt động vật lý hoàn tất” trước khi quan sát ngắt: CPU pipeline, out-of-order và cơ chế **precise architectural state** cho phép phần cứng trình bày một trạng thái có thứ tự theo kiến trúc.
+An introductory model says the CPU **typically accepts external interrupts at well-defined execution boundaries**, in order to maintain recoverable state. This does not mean the entire microarchitecture must "wait for every physical activity to finish" before observing an interrupt: pipelined, out-of-order CPUs and **precise architectural state** mechanisms allow hardware to present an architecturally ordered state.
 
-Ngoại lệ đồng bộ gắn với lệnh có thể cần cách xử lý khác ngắt ngoài; cơ chế ưu tiên sự kiện và thời điểm chấp nhận do kiến trúc định nghĩa.
+Synchronous instruction-linked exceptions may need different handling from external interrupts; event-priority rules and acceptance timing are defined by the architecture.
 
-### 4.3. Vector và handler
+### 4.3. Vectors and Handlers
 
-Một **interrupt/exception vector** là số/định danh dùng để chọn đường xử lý tương ứng theo cơ chế kiến trúc. Hệ điều hành thiết lập bảng hoặc cấu trúc chứa các điểm vào handler và thông tin bảo vệ cần thiết.
+An **interrupt/exception vector** is a number/identifier used to select the corresponding handling path according to the architectural mechanism. The operating system sets up a table or structure containing handler entry points and necessary protection metadata.
 
-Trên x86, ví dụ bảng **IDT** (*Interrupt Descriptor Table*) mô tả các điểm vào; kiến trúc khác có **exception vector table** với cách biểu diễn riêng. Không nên coi số IRQ của thiết bị là **luôn đồng nhất** với số vector dùng ở CPU: có thể tồn tại tầng ánh xạ/định tuyến.
+On x86, for example, the **IDT** (*Interrupt Descriptor Table*) describes entry points; other architectures have an **exception vector table** with their own representation. You should not assume a device's IRQ number is **always identical** to the vector number used on the CPU: there may be a mapping/routing layer.
 
-### 4.4. Một nguồn ngắt không luôn tương ứng một “sự kiện ứng dụng”
+### 4.4. One Interrupt Source Does Not Always Correspond to One "Application Event"
 
-Thiết bị có thể:
+A device can:
 
-- Gộp nhiều hoàn tất I/O thành một thông báo.
-- Tạo ngắt khi có nhiều gói chờ trong hàng đợi.
-- Được driver tạm tắt ngắt rồi polling một loạt công việc.
-- Chia nhiều queue/ngắt để phân phối trên nhiều lõi.
+- Coalesce multiple I/O completions into one notification.
+- Generate an interrupt when multiple packets are waiting in a queue.
+- Have the driver temporarily disable interrupts and poll a batch of work.
+- Split across multiple queues/interrupts to distribute across multiple cores.
 
-Do vậy đếm 1.000 IRQ **không đủ** để suy máy đã xử lý chính xác 1.000 gói tin, 1.000 nhấn phím hay 1.000 callback ứng dụng.
+Therefore, counting 1,000 IRQs is **not sufficient** to infer that the machine processed exactly 1,000 packets, 1,000 keypresses, or 1,000 application callbacks.
 
-## 5. Khi CPU nhận ngắt, điều gì xảy ra?
+## 5. When the CPU Accepts an Interrupt, What Happens?
 
-Mô hình khái quát:
+General model:
 
-1. **Nhận sự kiện đủ điều kiện** theo mặt nạ, ưu tiên và trạng thái CPU.
-2. **Xác định vector/đường vào** và đặc quyền cần sử dụng.
-3. **Lưu một phần trạng thái kiến trúc** đủ để có thể quay lại, theo quy tắc CPU.
-4. **Chuyển tới handler** đã được thiết lập, thường với môi trường đặc quyền.
-5. **Handler nhận biết nguồn và thực hiện thao tác thiết yếu**, có thể xếp phần việc dài sang ngữ cảnh khác.
-6. **Khôi phục trạng thái phù hợp và trở lại**, hoặc cho phép bộ lập lịch chuyển sang nhiệm vụ khác khi cơ chế OS cho phép.
+1. **Accept an eligible event** according to masks, priority, and CPU state.
+2. **Determine the vector/entry path** and the privilege level to use.
+3. **Save part of the architectural state** sufficient to return, according to CPU rules.
+4. **Transfer to the configured handler**, typically in a privileged environment.
+5. **The handler identifies the source and performs essential actions**, possibly queuing longer work to another context.
+6. **Restore appropriate state and return**, or allow the scheduler to switch to another task when OS mechanisms permit.
 
 ```text
-Chương trình đang chạy
+Running program
       |
-      | Ngắt / ngoại lệ
+      | Interrupt / exception
       v
 CPU entry mechanism
       |
       v
-Lưu trạng thái cần thiết / thiết lập handler context
+Save required state / set up handler context
       |
       v
-Handler của OS / driver
+OS / driver handler
       |
-      +--> hoàn tất nhanh
+      +--> completes quickly
       |          |
       |          v
-      |     trả quyền điều khiển
+      |     return control
       |
-      +--> đánh thức / xếp việc tiếp theo
+      +--> wake / queue follow-up work
                  |
                  v
-           bộ lập lịch quyết định ai chạy
+           scheduler decides who runs
 ```
 
-### 5.1. CPU tự lưu những gì và phần mềm phải lưu những gì?
+### 5.1. What Does the CPU Save Automatically and What Must Software Save?
 
-Không có danh sách thanh ghi cố định áp dụng mọi kiến trúc. Một CPU có thể tự lưu vị trí lệnh, cờ trạng thái và thông tin liên quan khi vào exception; **handler/kernel** có thể phải lưu thêm thanh ghi đa dụng, trạng thái vector/FPU hoặc cấu trúc ngữ cảnh khác theo ABI và nhu cầu.
+There is no fixed register list applicable to every architecture. A CPU may automatically save the instruction location, status flags, and related information upon exception entry; the **handler/kernel** may have to save additional general-purpose registers, vector/FPU state, or other context structures according to the ABI and requirements.
 
-Không nên viết “CPU luôn đẩy tất cả thanh ghi vào stack ngay khi ngắt”: thông thường đó là **một giả định quá rộng**.
+You should not write "the CPU always pushes all registers onto the stack immediately on interrupt": generally that is **too broad an assumption**.
 
-### 5.2. Đổi chế độ đặc quyền
+### 5.2. Privilege Mode Switch
 
-Chương trình người dùng không được tự ý thực hiện mọi thao tác cấu hình thiết bị hay bộ nhớ của nhân. Ngắt, ngoại lệ và system call có thể tạo đường chuyển sang **mã đặc quyền** theo quy tắc kiến trúc.
+User programs are not allowed to arbitrarily configure all devices or kernel memory. Interrupts, exceptions, and system calls can provide a transition path to **privileged code** according to architectural rules.
 
-CPU có thể đồng thời đổi **stack** hoặc ngữ cảnh lưu trữ khi chuyển từ user mode sang kernel mode, để không phụ thuộc vào stack người dùng đang có thể bị hỏng hoặc không đủ tin cậy.
+The CPU may simultaneously switch the **stack** or storage context when transitioning from user mode to kernel mode, so as not to rely on a user stack that could be corrupted or untrusted.
 
-**Chuyển mode không nhất thiết là chuyển tiến trình.** Hệ điều hành có thể chạy kernel code thay mặt **chính tiến trình hiện tại**, rồi trả về tiến trình ấy; việc chuyển sang tiến trình khác là một quyết định khác của bộ lập lịch.
+**A mode switch is not necessarily a process switch.** The operating system can run kernel code on behalf of the **current process itself**, then return to that process; switching to another process is a separate decision by the scheduler.
 
-### 5.3. Trở lại vị trí nào?
+### 5.3. Where Does Execution Return?
 
-Tùy loại sự kiện:
+Depending on the event type:
 
-- Ngắt ngoài thường có thể quay lại luồng thực thi bị tạm dừng ở vị trí thích hợp.
-- Một **fault** có thể quay lại **thử thực hiện lại lệnh gây fault** sau khi điều kiện đã được khắc phục.
-- Một **trap** sau một lệnh có chủ đích có thể quay lại **lệnh tiếp theo**.
-- Lỗi không thể khôi phục có thể dẫn tới tín hiệu lỗi, chấm dứt tiến trình hoặc biện pháp bảo vệ khác.
+- External interrupts can usually return to the paused execution stream at the appropriate location.
+- A **fault** may return to **retry the faulting instruction** after the condition has been resolved.
+- A **trap** after an intentional instruction may return to the **next instruction**.
+- An unrecoverable error may lead to an error signal, process termination, or other protective measures.
 
-Phải xem quy tắc **địa chỉ trả về** của kiến trúc; không có quy luật “mọi interrupt/exception đều quay lại lệnh kế tiếp”.
+You must consult the architecture's **return address** rules; there is no rule that "every interrupt/exception returns to the next instruction."
 
-### 5.4. Không phải lúc nào chương trình bị ngắt cũng tiếp tục ngay
+### 5.4. The Interrupted Program Does Not Always Resume Immediately
 
-Ngắt bộ định thời có thể đưa CPU vào kernel, tại đó bộ lập lịch đánh giá xem có nên cho một tiến trình khác chạy. Khi đó **trạng thái của tiến trình cũ được bảo toàn**, nhưng nó có thể phải đợi trước khi tiếp tục.
+A timer interrupt can bring the CPU into the kernel, where the scheduler evaluates whether another process should run. In that case **the old process's state is preserved**, though it may have to wait before resuming.
 
-Ngắt có thể là **một điểm để kernel giành quyền điều khiển**, không phải lời hứa rằng tiến trình bị ngắt tiếp tục ngay sau ISR.
+An interrupt can be **a point for the kernel to take control**, not a promise that the interrupted process continues immediately after the ISR.
 
-## 6. Ngoại lệ bộ xử lý: sự kiện đồng bộ với thực thi lệnh
+## 6. Processor Exceptions: Events Synchronous with Instruction Execution
 
-**Ngoại lệ CPU** thường được phát sinh bởi việc thực thi lệnh hoặc truy cập bộ nhớ theo quy tắc phần cứng. Ví dụ:
+A **CPU exception** is typically triggered by instruction execution or memory access under hardware rules. For example:
 
-- Phép chia với toán hạng không hợp lệ theo lệnh/kiến trúc.
-- Truy cập một địa chỉ ảo chưa được ánh xạ hợp lệ.
-- Vi phạm đặc quyền khi thực hiện một lệnh.
-- Một lệnh bất hợp lệ.
-- Một breakpoint hoặc thao tác debug được hỗ trợ.
+- Division with invalid operands according to the instruction/architecture.
+- Accessing a virtual address without a valid mapping.
+- Privilege violation while executing an instruction.
+- An illegal instruction.
+- A supported breakpoint or debug operation.
 
-Khác ngắt ngoài, ngoại lệ đồng bộ thường **gắn với vị trí cụ thể trong luồng lệnh**, nên CPU/OS có thể xác định nguyên nhân và lựa chọn thử lại, bỏ qua, sửa ngữ cảnh hoặc báo lỗi cho chương trình.
+Unlike external interrupts, synchronous exceptions are typically **tied to a specific location in the instruction stream**, so the CPU/OS can identify the cause and choose to retry, skip, fix context, or report an error to the program.
 
-### 6.1. Fault, trap, abort theo phân loại x86
+### 6.1. Fault, Trap, Abort in x86 Classification
 
-| Loại quen thuộc trên x86 | Mô hình địa chỉ trở lại | Ví dụ điển hình | Ý nghĩa |
+| Familiar x86 type | Return address model | Typical example | Meaning |
 | --- | --- | --- | --- |
-| **Fault** | Trạng thái lưu cho phép xử lý rồi thường **thử lại lệnh gây fault**, khi có khả năng khắc phục. | Page fault, nhiều dạng lỗi bảo vệ. | Có thể phục hồi hoặc chuyển thành lỗi tiến trình. |
-| **Trap** | Thường báo sự kiện **sau lệnh**, quay lại vị trí tiếp theo theo quy tắc. | Breakpoint/tracing trong những cơ chế cụ thể. | Hữu ích cho debug, giám sát, thao tác có chủ đích. |
-| **Abort** | Không bảo đảm đủ thông tin để khôi phục/trở lại chính xác. | Một số lỗi nghiêm trọng của CPU/hệ thống. | Thường cần xử lý mức nghiêm trọng. |
+| **Fault** | Saved state allows handling and then typically **retrying the faulting instruction**, when recoverable. | Page fault, many kinds of protection faults. | Recoverable or turns into a process error. |
+| **Trap** | Typically reports the event **after the instruction**, returning to the next location per rules. | Breakpoints/tracing in specific mechanisms. | Useful for debugging, monitoring, intentional operations. |
+| **Abort** | Does not guarantee enough information to recover/return accurately. | Certain severe CPU/system errors. | Typically requires severe-error handling. |
 
-Đây là **phân loại khái niệm của x86** chứ không phải tên bắt buộc của mọi ARM, RISC-V hoặc vi điều khiển. Một trap/exception trong tài liệu kiến trúc khác có thể bao quát nhiều trường hợp.
+This is an **x86 conceptual classification**, not mandatory terminology for every ARM, RISC-V, or microcontroller. A trap/exception in another architecture's documentation may cover many cases.
 
-### 6.2. Phép chia không hợp lệ và chương trình người dùng
+### 6.2. Invalid Division and User Programs
 
-Hãy xét một lệnh máy thực hiện chia số nguyên mà phần cứng xác định là không hợp lệ. CPU có thể phát sinh ngoại lệ đồng bộ. Kernel nhận thông tin, quyết định khả năng xử lý rồi có thể gửi thông báo lỗi cho tiến trình hoặc kết thúc tiến trình theo chính sách OS.
+Consider a machine instruction performing integer division that hardware determines is invalid. The CPU may raise a synchronous exception. The kernel receives the information, decides whether recovery is possible, and may send an error notification to the process or terminate it according to OS policy.
 
-Nhưng:
+However:
 
 ```python
 try:
@@ -266,101 +266,101 @@ except ZeroDivisionError:
 assert result is None
 ```
 
-Đây là ví dụ về **ngoại lệ runtime Python**. Cách Python phát hiện và nâng `ZeroDivisionError` phụ thuộc runtime và phép toán được cài, nên không được suy rằng đoạn mã này **bắt buộc tạo chính một ngoại lệ chia của CPU**.
+This is an example of a **Python runtime exception**. How Python detects and raises `ZeroDivisionError` depends on the runtime and how the operation is implemented, so you cannot infer that this snippet **necessarily produces a CPU division exception itself**.
 
-## 7. Page fault: không phải lần nào cũng là lỗi chết chương trình
+## 7. Page Fault: Not Always a Program-Crashing Error
 
-Đây là ví dụ quan trọng nhất về ngoại lệ đồng bộ được **hệ điều hành xử lý như hoạt động bình thường**.
+This is the most important example of a synchronous exception **handled by the operating system as normal operation**.
 
-### 7.1. Bộ nhớ ảo và ánh xạ trang
+### 7.1. Virtual Memory and Page Mapping
 
-Một tiến trình thường làm việc với **địa chỉ ảo**. CPU/MMU và bảng trang giúp dịch địa chỉ ảo thành địa chỉ vật lý, đồng thời kiểm tra quyền đọc/ghi/thực thi.
+A process typically works with **virtual addresses**. The CPU/MMU and page tables translate virtual addresses into physical addresses while checking read/write/execute permissions.
 
-Một lần truy cập có thể gặp trang **chưa có ánh xạ sẵn** hoặc vi phạm quyền. CPU báo **page fault** hoặc cơ chế tương ứng cho kernel; kernel xem lý do.
+An access may encounter a page **without a ready mapping** or a permission violation. The CPU reports a **page fault** or corresponding mechanism to the kernel; the kernel inspects the reason.
 
 ```mermaid
 flowchart TD
-    A["Lệnh truy cập địa chỉ ảo"] --> B{"Ánh xạ/quyền hợp lệ trong cơ chế MMU?"}
-    B -->|Có| C["Tiếp tục truy cập"]
-    B -->|Không| D["Ngoại lệ page fault"]
-    D --> E{"Kernel có thể xử lý hợp lệ?"}
-    E -->|Có| F["Cấp trang, tải dữ liệu, COW hoặc cập nhật ánh xạ"]
-    F --> G["Trở lại thử lại lệnh theo kiến trúc"]
+    A["Instruction accesses virtual address"] --> B{"Mapping/permissions valid in MMU?"}
+    B -->|Yes| C["Continue access"]
+    B -->|No| D["Page fault exception"]
+    D --> E{"Can kernel handle it validly?"}
+    E -->|Yes| F["Allocate page, load data, COW, or update mapping"]
+    F --> G["Return to retry instruction per architecture"]
     G --> C
-    E -->|Không| H["Báo lỗi/bảo vệ tiến trình theo chính sách OS"]
+    E -->|No| H["Report error / protect process per OS policy"]
 ```
 
-### 7.2. Những trường hợp page fault có thể xử lý thành công
+### 7.2. Cases Where a Page Fault Can Be Handled Successfully
 
-- **Demand paging:** trang được cấp hoặc nạp khi cần.
-- **Memory-mapped file:** trang dữ liệu tương ứng được đưa vào bộ nhớ khi truy cập.
-- **Copy-on-write:** trang đang dùng chung cần được sao chép khi có thao tác ghi hợp lệ.
-- **Lazy allocation:** vùng nhớ ảo đã được cấp về mặt địa chỉ nhưng chưa có trang vật lý tại thời điểm truy cập.
+- **Demand paging:** the page is allocated or loaded when needed.
+- **Memory-mapped file:** the corresponding data page is brought into memory on access.
+- **Copy-on-write:** a shared page needs to be copied on a valid write operation.
+- **Lazy allocation:** a virtual memory region has been allocated at the address level, but does not yet have a physical page at access time.
 
-Nếu điều kiện hợp lệ và còn tài nguyên, kernel có thể cập nhật bảng trang rồi cho lệnh thực hiện lại. Chương trình có thể **không biết** đã xảy ra một page fault.
+If conditions are valid and resources remain, the kernel can update the page table and let the instruction re-execute. The program may **never know** a page fault occurred.
 
-### 7.3. Khi page fault là lỗi thực sự
+### 7.3. When a Page Fault Is an Actual Error
 
-Nếu chương trình truy cập địa chỉ không được phép hoặc quyền truy cập vi phạm mà kernel không thể khắc phục, OS có thể gửi tín hiệu/báo ngoại lệ hoặc chấm dứt tiến trình. Trên hệ Unix-like, lỗi truy cập bộ nhớ thường liên hệ tới tín hiệu như `SIGSEGV` hoặc `SIGBUS` tùy nguyên nhân.
+If the program accesses an unauthorized address or violates permissions in a way the kernel cannot resolve, the OS may send a signal/raise an exception or terminate the process. On Unix-like systems, memory access errors are typically associated with signals such as `SIGSEGV` or `SIGBUS` depending on the cause.
 
-Nhưng **không phải mọi page fault đều tạo `SIGSEGV`**; cũng không phải mọi lỗi truy cập đều được biểu diễn giống hệt giữa hệ điều hành.
+However, **not every page fault generates `SIGSEGV`**; nor are all access errors represented identically across operating systems.
 
-### 7.4. Page fault khác TLB miss
+### 7.4. Page Fault Differs from TLB Miss
 
-**TLB** là bộ nhớ đệm địa chỉ dịch. Một **TLB miss** có thể được xử lý bằng cách tra bảng trang theo cơ chế CPU, **không nhất thiết** chuyển vào kernel như một page fault.
+The **TLB** is a translation address cache. A **TLB miss** can be handled by walking the page tables via a CPU mechanism, **without necessarily** trapping into the kernel as a page fault.
 
-Ở vài kiến trúc/cấu hình, TLB miss có thể dẫn tới trap/phần mềm xử lý riêng. Do đó không được đồng nhất “TLB không tìm thấy entry” với “chương trình truy cập trang không hợp lệ”.
+On some architectures/configurations, a TLB miss may trigger a separate trap/software handler. Therefore, "TLB did not find an entry" must not be equated with "program accessed an invalid page."
 
-### 7.5. Liên hệ tới hiệu năng
+### 7.5. Connection to Performance
 
-Page fault có thể chỉ cần cấp trang hoặc có thể cần đọc từ lưu trữ, gây độ trễ lớn hơn nhiều so với truy cập RAM thông thường. Vì vậy chương trình có những vòng truy cập dữ liệu lớn có thể nhạy với **mẫu truy cập bộ nhớ**, page working set, cache và chính sách paging.
+A page fault might only require allocating a page or might require reading from storage, causing much higher latency than normal RAM access. Therefore, programs with large data access loops can be sensitive to **memory access patterns**, page working sets, caches, and paging policies.
 
-Số lần page fault là một tín hiệu hiệu năng **cần diễn giải theo loại fault**, không thể coi mọi fault là bug.
+Page fault counts are a performance signal that **must be interpreted by fault type**; not every fault can be treated as a bug.
 
-## 8. System call: yêu cầu dịch vụ, không chỉ là một “lỗi”
+## 8. System Call: A Service Request, Not Just an "Error"
 
-Các chương trình người dùng thường không được tự thay bảng trang của kernel, điều khiển trực tiếp mọi thiết bị hoặc tự cấp phát tài nguyên hệ điều hành tùy ý. Thay vào đó, chúng dùng **system call** để yêu cầu dịch vụ có kiểm soát.
+User programs are normally not allowed to directly alter kernel page tables, directly control every device, or arbitrarily allocate OS resources. Instead, they use **system calls** to request controlled services.
 
-Một system call có thể thực hiện:
+A system call can perform:
 
-- Đọc hoặc ghi vào file descriptor.
-- Tạo, kết thúc hoặc điều khiển tiến trình/luồng.
-- Cấp phát hoặc thay đổi ánh xạ bộ nhớ ảo.
-- Gửi/nhận dữ liệu mạng.
-- Chờ tín hiệu, bộ định thời hoặc điều kiện I/O.
+- Reading or writing to a file descriptor.
+- Creating, terminating, or controlling processes/threads.
+- Allocating or modifying virtual memory mappings.
+- Sending/receiving network data.
+- Waiting for signals, timers, or I/O conditions.
 
-### 8.1. Đường đi khái quát
+### 8.1. General Path
 
 ```text
-Ứng dụng gọi API đọc dữ liệu
+Application calls data-read API
         |
         v
-Thư viện runtime / libc chuẩn bị tham số
+Runtime library / libc prepares arguments
         |
         v
-Lệnh / cơ chế vào kernel theo ABI
+Instruction / mechanism to enter kernel per ABI
         |
         v
-Kernel kiểm tra tham số, quyền, đối tượng
+Kernel validates arguments, permissions, object
         |
-        +--> thao tác hoàn thành ngay
+        +--> operation completes immediately
         |          |
         |          v
-        |       trả kết quả
+        |       return result
         |
-        +--> cần chờ thiết bị / dữ liệu / khóa
+        +--> needs to wait for device / data / lock
                    |
                    v
-              tiến trình có thể bị block
+              process may be blocked
                    |
                    v
-         kernel đánh thức khi có điều kiện
+         kernel wakes it when condition is met
                    |
                    v
-               trả kết quả
+               return result
 ```
 
-Ví dụ:
+Example:
 
 ```python
 def read_first_line(path: str) -> str:
@@ -368,215 +368,215 @@ def read_first_line(path: str) -> str:
         return stream.readline()
 ```
 
-Đây là mã Python cấp ứng dụng. `open` và `readline` có thể dẫn tới các system call ở tầng dưới, nhưng **không nhất thiết mỗi lời gọi Python tương ứng chính xác một system call**: thư viện có bộ đệm, giải mã ký tự và các lớp trừu tượng khác.
+This is application-level Python code. `open` and `readline` may lead to system calls at lower layers, but **not every Python call necessarily corresponds to exactly one system call**: libraries have buffering, character decoding, and other abstraction layers.
 
-### 8.2. Trap chủ đích và lệnh dành riêng cho system call
+### 8.2. Intentional Traps and Dedicated System-Call Instructions
 
-Những kiến trúc khác nhau dùng cơ chế riêng cho entry vào kernel, chẳng hạn `syscall` trên một số cấu hình x86-64, `SVC` trên ARM, hay `ecall` trên RISC-V. Trong tài liệu lịch sử, nhiều hệ thống mô tả system call như một loại **software interrupt** hoặc **trap**.
+Different architectures use specific mechanisms for kernel entry, such as `syscall` on some x86-64 configurations, `SVC` on ARM, or `ecall` on RISC-V. In historical documentation, many systems describe system calls as a kind of **software interrupt** or **trap**.
 
-Điểm chung là **chương trình chủ động yêu cầu** chuyển qua ranh giới đặc quyền theo giao thức được quy định. Không nên gộp toàn bộ system call hiện đại vào mô hình “thiết bị phát IRQ”, vì nguồn và cơ chế khác nhau.
+The common point is that **the program intentionally requests** a transition across the privilege boundary following a specified protocol. You should not lump all modern system calls into the "device raises IRQ" model, because the source and mechanism differ.
 
-### 8.3. Kiểm tra quyền và dữ liệu không tin cậy
+### 8.3. Permission Checking and Untrusted Data
 
-Kernel cần đối xử với đối số từ user mode như **đầu vào cần kiểm tra**: địa chỉ bộ nhớ, số hiệu đối tượng, quyền đọc/ghi và các điều kiện hợp lệ. User mode không được dùng system call để bỏ qua mô hình phân quyền.
+The kernel must treat arguments from user mode as **inputs requiring validation**: memory addresses, object descriptors, read/write permissions, and validity conditions. User mode must not be able to use a system call to bypass the permission model.
 
-Một system call hợp lệ về cú pháp vẫn có thể thất bại vì file không tồn tại, thiếu quyền, hết tài nguyên hoặc I/O lỗi. Chuyển được sang kernel **không đồng nghĩa** thao tác chắc chắn thành công.
+A syntactically valid system call can still fail because a file does not exist, permissions are lacking, resources are exhausted, or I/O fails. Successfully transitioning to the kernel **does not mean** the operation is guaranteed to succeed.
 
-### 8.4. System call, chuyển mode và context switch
+### 8.4. System Call, Mode Switch, and Context Switch
 
-| Khái niệm | Điều gì thay đổi? | Có bắt buộc thay tiến trình? |
+| Concept | What changes? | Does it necessarily switch processes? |
 | --- | --- | --- |
-| Chuyển user → kernel | Cấp đặc quyền/đường thực thi thay đổi theo kiến trúc. | **Không.** |
-| System call | Ứng dụng yêu cầu dịch vụ, thường qua kernel entry. | **Không.** |
-| CPU interrupt/exception | CPU chuyển tới đường xử lý theo loại sự kiện. | **Không.** |
-| Context switch | OS ngừng chạy một nhiệm vụ và tiếp tục một nhiệm vụ khác, lưu/khôi phục trạng thái phù hợp. | Thường đổi task/thread; không nhất thiết đổi address space nếu là hai luồng cùng tiến trình. |
+| User → kernel transition | Privilege level / execution path changes per architecture. | **No.** |
+| System call | Application requests a service, typically via kernel entry. | **No.** |
+| CPU interrupt/exception | CPU transfers to handling path according to event type. | **No.** |
+| Context switch | OS stops running one task and resumes another, saving/restoring appropriate state. | Usually switches task/thread; does not necessarily switch address space if two threads are in the same process. |
 
-Một system call đọc dữ liệu có thể chặn tiến trình, tạo cơ hội context switch; nhưng một system call rất nhanh có thể trở về **cùng tiến trình** mà không cần đổi nhiệm vụ.
+A data-reading system call may block the process, creating an opportunity for a context switch; however, a very fast system call can return to the **same process** without switching tasks.
 
-## 9. Ngắt bộ định thời và lập lịch CPU
+## 9. Timer Interrupts and CPU Scheduling
 
-Nếu một tiến trình tính toán dài không tự nhường CPU, làm sao hệ điều hành vẫn có cơ hội điều phối tiến trình khác? **Ngắt bộ định thời** là một cơ chế quan trọng.
+If a long-running compute process does not voluntarily yield the CPU, how does the operating system still get an opportunity to schedule another process? **Timer interrupts** are a key mechanism.
 
-### 9.1. Từ timer tới scheduler
+### 9.1. From Timer to Scheduler
 
 ```mermaid
 flowchart TD
-    RUN["Task A đang chạy"] --> TIMER["Timer event / timer interrupt"]
-    TIMER --> K["Kernel xử lý thời gian, công việc đến hạn"]
-    K --> DECIDE{"Có cần lập lịch lại?"}
-    DECIDE -->|Không| RESUME["Quay lại Task A"]
-    DECIDE -->|Có| SAVE["Bảo toàn ngữ cảnh Task A"]
-    SAVE --> PICK["Bộ lập lịch chọn task phù hợp"]
-    PICK --> NEXT["Chạy task tiếp theo"]
+    RUN["Task A running"] --> TIMER["Timer event / timer interrupt"]
+    TIMER --> K["Kernel processes time, due work"]
+    K --> DECIDE{"Need to reschedule?"}
+    DECIDE -->|No| RESUME["Return to Task A"]
+    DECIDE -->|Yes| SAVE["Save Task A context"]
+    SAVE --> PICK["Scheduler picks suitable task"]
+    PICK --> NEXT["Run next task"]
 ```
 
-Tùy hệ điều hành, chính sách lập lịch và loại timer, một sự kiện timer có thể kích hoạt việc cập nhật accounting, chạy timer đã đến hạn, đánh thức task hoặc xem xét lịch lại. **Không phải mọi timer interrupt đều buộc context switch**.
+Depending on the OS, scheduling policy, and timer type, a timer event may trigger updating accounting, running expired timers, waking tasks, or considering rescheduling. **Not every timer interrupt forces a context switch**.
 
-### 9.2. Timeslice là chính sách, không phải toàn bộ bản chất interrupt
+### 9.2. Timeslice Is a Policy, Not the Whole Nature of Interrupts
 
-Trong nhiều hệ điều hành chia sẻ thời gian, scheduler có thể chia CPU thành các khoảng thực thi (*time quantum/timeslice*), rồi cân nhắc luân chuyển giữa các runnable tasks.
+In many time-sharing operating systems, the scheduler may divide CPU time into execution intervals (*time quantum/timeslice*) and consider rotating among runnable tasks.
 
-Tuy nhiên:
+However:
 
-- Không có quantum cố định bắt buộc trên mọi hệ điều hành hoặc lớp tác vụ.
-- Một số kernel có mô hình tickless hoặc timer được lập lịch theo thời điểm cần thiết, không bắt buộc ngắt với chu kỳ cố định liên tục.
-- Task có thể tự block, nhường CPU hoặc bị preempt vì lý do khác ngoài hết quantum.
+- There is no fixed quantum mandatory across all operating systems or task classes.
+- Some kernels use a tickless model or schedule timers only for needed deadlines, rather than requiring continuous periodic interrupts.
+- A task may block on its own, yield the CPU, or be preempted for reasons other than exhausting its quantum.
 
-Ngắt timer cung cấp **cơ hội để OS phản ứng với thời gian**, còn thuật toán lập lịch quyết định thực thi task nào.
+Timer interrupts provide **the opportunity for the OS to react to time**, while the scheduling algorithm decides which task executes.
 
-### 9.3. Điều gì được lưu trong context switch?
+### 9.3. What Gets Saved During a Context Switch?
 
-Khi chuyển từ task A sang B, hệ điều hành cần bảo toàn những phần trạng thái mà B không được thay đổi thay A: thanh ghi, stack, thông tin lập lịch, và có thể trạng thái địa chỉ ảo hoặc phần mở rộng CPU.
+When switching from task A to B, the operating system must preserve those parts of state that B must not overwrite on behalf of A: registers, stack, scheduling metadata, and possibly virtual address state or CPU extensions.
 
-Chi tiết lưu/khôi phục phụ thuộc kiến trúc, ABI, chính sách “lưu khi cần” và loại chuyển đổi. Một số trạng thái khác như cache CPU hoặc TLB có thể chịu ảnh hưởng hiệu năng mà không được “sao chép nguyên bộ” theo cách giải thích nhập môn.
+Save/restore details depend on architecture, ABI, "lazy save" policies, and switch type. Other state such as CPU caches or TLB may experience performance effects without being "copied whole" in the introductory sense.
 
-### 9.4. Khái niệm “preemption”
+### 9.4. The Concept of "Preemption"
 
-**Preemption** là việc hệ điều hành có thể lấy lại quyền thực thi từ một task tại điểm cho phép, không cần task tự gọi một hàm nhường CPU.
+**Preemption** means the operating system can reclaim execution control from a task at an allowed point, without the task needing to call a yield function itself.
 
-Một interrupt có thể giúp kernel lấy được quyền điều khiển; nhưng quyết định preempt còn phụ thuộc **độ ưu tiên, trạng thái nhân, preemption policy, interrupt mask và ràng buộc đồng bộ**.
+An interrupt can let the kernel regain control; however, the decision to preempt also depends on **priority, kernel state, preemption policy, interrupt masks, and synchronization constraints**.
 
-Trong hệ thống thời gian thực, khả năng dự đoán độ trễ và các đoạn không thể preempt có thể quan trọng hơn thông lượng tối đa.
+In real-time systems, latency predictability and non-preemptible sections may matter more than maximum throughput.
 
-## 10. I/O theo ngắt: từ thiết bị đến tiến trình chờ
+## 10. Interrupt-Driven I/O: From Device to Waiting Process
 
-Giả sử một tiến trình gọi đọc dữ liệu từ thiết bị và dữ liệu chưa sẵn sàng:
+Suppose a process issues a read from a device and the data is not ready yet:
 
-1. Tiến trình gửi yêu cầu I/O qua driver/kernel.
-2. Kernel có thể đưa tiến trình vào trạng thái **chờ**, cho task khác chạy.
-3. Thiết bị hoặc controller hoàn tất một phần công việc.
-4. Thiết bị **báo hoàn tất/sẵn sàng** bằng interrupt hoặc cơ chế thông báo thích hợp.
-5. Driver/kernel xử lý trạng thái thiết bị, cập nhật hàng đợi.
-6. Kernel **đánh thức** tiến trình hoặc công bố điều kiện I/O.
-7. Scheduler đưa tiến trình trở lại CPU khi phù hợp.
-8. Tiến trình đọc kết quả hoặc xử lý lỗi từ I/O.
+1. The process submits the I/O request through the driver/kernel.
+2. The kernel may put the process into a **waiting** state, letting another task run.
+3. The device or controller completes part of the work.
+4. The device **signals completion/readiness** via an interrupt or appropriate notification mechanism.
+5. The driver/kernel processes device status and updates queues.
+6. The kernel **wakes** the process or publishes the I/O condition.
+7. The scheduler puts the process back on a CPU when appropriate.
+8. The process reads the result or handles the I/O error.
 
 ```text
-Task A: yêu cầu đọc ----------- chờ ------------- tiếp tục
+Task A: read request ------------ wait ------------ resume
                     |              ^                ^
                     v              |                |
-Thiết bị:        thực hiện I/O ---- hoàn thành        |
+Device:        perform I/O ---- complete            |
                                      |               |
                                      v               |
-Kernel:                         handler / wake -----+
+Kernel:                         handler / wake ------+
 ```
 
-Đây là một trường hợp **đồng bộ hóa giữa phần mềm và thiết bị**, không phải giả định “ngắt làm chương trình A chạy ngay lập tức”. CPU còn có thể đang xử lý task ưu tiên khác.
+This is a case of **synchronization between software and device**, not an assumption that "the interrupt makes program A run immediately." The CPU may still be servicing another higher-priority task.
 
-### 10.1. “I/O hoàn tất” khác “dữ liệu đã được ứng dụng xử lý”
+### 10.1. "I/O Complete" Differs from "Data Processed by the Application"
 
-Một NIC có thể đã ghi gói vào vùng bộ đệm mà driver quản lý và báo bằng ngắt. Nhưng:
+A NIC may have written a packet into a driver-managed buffer region and signaled via interrupt. Yet:
 
-- Kernel còn phải xử lý descriptor/hàng đợi, giao thức và phân loại gói.
-- Socket của ứng dụng có thể chưa được lập lịch để đọc.
-- Ứng dụng có thể không muốn đọc hoặc đọc không kịp.
-- Dữ liệu có thể bị loại theo chính sách hoặc vì bộ đệm quá tải.
+- The kernel still has to process descriptors/queues, protocols, and packet classification.
+- The application's socket might not yet be scheduled to read.
+- The application might not want to read or might not read fast enough.
+- Data could be dropped per policy or due to buffer overload.
 
-Vì vậy **thông báo phần cứng hoàn tất** và **callback ứng dụng thành công** là hai cột mốc khác nhau.
+Therefore, **hardware completion notification** and **successful application callback** are two distinct milestones.
 
-### 10.2. Đọc có chặn và không chặn
+### 10.2. Blocking and Nonblocking Reads
 
-- **Blocking I/O:** thao tác có thể khiến task đang gọi phải chờ cho đến khi có dữ liệu, hoàn tất, lỗi hoặc sự kiện ngắt chờ khác theo API.
-- **Nonblocking I/O:** thao tác có thể trả ngay với trạng thái “chưa sẵn sàng” hoặc trả phần dữ liệu hiện có, để ứng dụng quay lại sau.
-- **Asynchronous I/O/completion API:** ứng dụng đăng ký hoặc phát yêu cầu và nhận tín hiệu hoàn tất theo API.
+- **Blocking I/O:** an operation that may cause the calling task to wait until data, completion, an error, or another interrupting wait condition occurs according to the API.
+- **Nonblocking I/O:** an operation that can return immediately with a "not ready" status or return currently available data, so the application comes back later.
+- **Asynchronous I/O / completion API:** the application registers or submits a request and receives a completion signal per the API.
 
-Các thuật ngữ có nhiều chi tiết theo OS/thư viện. Một socket nonblocking **không tự tương đương** với `async/await`; còn `async/await` là cú pháp runtime ngôn ngữ có thể xây trên nhiều cơ chế I/O.
+Terminology has many OS/library-specific details. A nonblocking socket is **not automatically equivalent** to `async/await`; rather, `async/await` is language-runtime syntax that can be built on various I/O mechanisms.
 
-## 11. Polling, ngắt và DMA không phải ba lựa chọn thay thế hoàn toàn
+## 11. Polling, Interrupts, and DMA Are Not Three Mutually Exclusive Alternatives
 
 ### 11.1. Polling
 
-CPU hoặc phần mềm định kỳ kiểm tra trạng thái thiết bị:
+The CPU or software periodically checks device status:
 
 ```text
-kiểm tra status
-  nếu chưa xong: kiểm tra lại
-  nếu xong: xử lý kết quả
+check status
+  if not done: check again
+  if done: process result
 ```
 
-Ưu điểm có thể là ít overhead chuyển ngắt khi sự kiện xuất hiện liên tục; nhược điểm là tiêu tốn CPU nếu liên tục hỏi mà ít việc. Polling có thể chủ động **ngủ một khoảng** hoặc theo lịch thay vì busy-wait vô hạn.
+Advantages can include lower interrupt-switching overhead when events arrive continuously; disadvantages include wasting CPU if repeatedly checking with little work. Polling can intentionally **sleep for an interval** or run on a schedule rather than busy-waiting forever.
 
-### 11.2. Interrupt-driven I/O
+### 11.2. Interrupt-Driven I/O
 
-Thiết bị báo khi có việc; handler bắt đầu quy trình xử lý hoặc đánh thức tầng khác. Cách này giúp CPU không phải thăm dò liên tục khi nhàn rỗi, nhưng mỗi ngắt tạo overhead liên quan đến chuyển quyền điều khiển, bảo vệ trạng thái và xử lý driver.
+The device notifies when work is available; a handler starts the processing pipeline or wakes another layer. This saves the CPU from continuous polling when idle, but each interrupt incurs overhead related to control transfer, state protection, and driver handling.
 
-Khi tốc độ sự kiện rất cao, số lượng IRQ có thể trở thành vấn đề và OS/driver có thể chuyển sang **batching, coalescing hoặc polling theo đợt**.
+When event rates are very high, the number of IRQs can become a bottleneck, and the OS/driver may switch to **batching, coalescing, or periodic polling**.
 
 ### 11.3. DMA (Direct Memory Access)
 
-**DMA** cho phép một thiết bị/controller truyền dữ liệu giữa thiết bị và bộ nhớ theo cơ chế do hệ thống quy định, giảm nhu cầu CPU trực tiếp sao chép từng đơn vị dữ liệu.
+**DMA** allows a device/controller to transfer data between the device and memory using a system-defined mechanism, reducing the need for the CPU to directly copy each data unit.
 
 ```text
-CPU: thiết lập buffer/descriptor, ra lệnh I/O
+CPU: set up buffers/descriptors, issue I/O command
           |
           v
-Device/DMA: chuyển dữ liệu tới/từ vùng nhớ được cấp quyền
+Device/DMA: transfer data to/from authorized memory region
           |
           v
-Device/Controller: báo hoàn tất hoặc trạng thái
+Device/Controller: signal completion or status
           |
           v
-Driver: xử lý metadata, đồng bộ buffer và thông báo lên tầng trên
+Driver: process metadata, synchronize buffers, notify upper layers
 ```
 
-**DMA và ngắt bổ sung nhau:** DMA giải quyết **đường đi dữ liệu**; ngắt có thể là **đường báo hoàn tất**. DMA không bắt buộc luôn phát IRQ cho từng thao tác và IRQ không đồng nghĩa thiết bị đã dùng DMA.
+**DMA and interrupts complement each other:** DMA solves the **data path**; interrupts can serve as the **completion-notification path**. DMA does not always have to raise an IRQ per operation, and an IRQ does not imply the device used DMA.
 
-### 11.4. Bảng đối chiếu
+### 11.4. Comparison Table
 
-| Cơ chế | Ý tưởng chính | Điểm cần lưu ý |
+| Mechanism | Core idea | Key caveats |
 | --- | --- | --- |
-| Busy polling | CPU kiểm tra liên tục cho tới khi xong. | Độ trễ có thể thấp nhưng hao CPU. |
-| Polling định kỳ | Kiểm tra theo chu kỳ hoặc sau khi ngủ. | Đánh đổi độ trễ với chi phí thăm dò. |
-| Interrupt | Thiết bị/controller tạo thông báo cần xử lý. | Có overhead interrupt; cần mask, priority, acknowledge. |
-| DMA | Thiết bị chuyển dữ liệu không cần CPU thao tác từng byte. | Cần cấp quyền vùng nhớ, xử lý cache/coherency và bảo vệ thiết bị. |
-| Completion queue | Driver/runtime ghi kết quả vào hàng đợi được kiểm tra/nhận. | Có thể dùng polling, interrupt hoặc phối hợp. |
+| Busy polling | CPU checks continuously until done. | Latency can be low, but burns CPU. |
+| Periodic polling | Checks on an interval or after sleeping. | Trades off latency against polling cost. |
+| Interrupt | Device/controller generates an attention notification. | Has interrupt overhead; requires masking, priority, acknowledgment. |
+| DMA | Device transfers data without CPU handling each byte. | Needs memory authorization, cache/coherency handling, and device protection. |
+| Completion queue | Driver/runtime writes results to a checked/consumed queue. | Can use polling, interrupts, or a hybrid. |
 
-### 11.5. Tại sao mạng tốc độ cao có thể dùng hybrid?
+### 11.5. Why High-Speed Networking Often Uses a Hybrid Approach
 
-Khi ít gói, ngắt giúp tiết kiệm công sức thăm dò. Khi hàng đợi gói rất dày, xử lý từng gói bằng một IRQ có thể tạo overhead lớn; driver có thể **giảm phát ngắt rồi polling một lô gói** trong giới hạn ngân sách.
+When packet volume is low, interrupts avoid wasted polling effort. When packet queues are very dense, handling every packet with an individual IRQ can create high overhead; a driver may **suppress interrupts and poll a batch of packets** within a budget.
 
-Đây là một mẫu thích nghi theo workload. Kết luận cụ thể phụ thuộc NIC, driver và OS, không thể chỉ nhìn chữ “interrupt-driven” để đoán hiệu năng.
+This is a workload-adaptive pattern. Concrete conclusions depend on the NIC, driver, and OS—you cannot guess performance just by seeing the words "interrupt-driven."
 
-## 12. Handler ngắt: cần ngắn, phù hợp ngữ cảnh
+## 12. Interrupt Handlers: Keep Them Short and Context-Appropriate
 
-**Interrupt Service Routine** (ISR) hoặc handler ngắt là mã thực thi khi kernel/firmware xử lý một sự kiện ngắt. Nguyên tắc thiết kế thường là **hoàn thành phần việc tối thiểu có tính khẩn cấp**, rồi đẩy những việc dài sang ngữ cảnh phù hợp.
+An **Interrupt Service Routine** (ISR) or interrupt handler is the code executed when the kernel/firmware handles an interrupt event. The typical design principle is to **complete the minimal urgent work**, then push longer work to an appropriate context.
 
-### 12.1. Công việc thường cần xử lý sớm
+### 12.1. Work Typically Needed Early
 
-Tùy thiết bị và cơ chế:
+Depending on the device and mechanism:
 
-- Xác định nguồn ngắt thực sự.
-- Đọc hoặc xác nhận một thanh ghi trạng thái.
-- Acknowledge/mask nguồn ngắt theo đúng giao thức.
-- Ghi nhận descriptor hay hoàn tất vào hàng đợi.
-- Lên lịch một công việc sẽ thực hiện sau.
+- Identify the actual interrupt source.
+- Read or confirm a status register.
+- Acknowledge/mask the interrupt source according to the proper protocol.
+- Record descriptors or completions into a queue.
+- Schedule follow-up work to run later.
 
-Không phải mọi thiết bị cần tất cả bước trên; **thứ tự acknowledge và cách quên trạng thái** rất quan trọng và do phần cứng quy định.
+Not every device needs all of these steps; **the acknowledgment order and how status is cleared** are critical and dictated by hardware.
 
-### 12.2. Vì sao không nên làm việc quá lâu trong hard IRQ?
+### 12.2. Why Not Do Long Work in Hard IRQ Context?
 
-Ở nhiều kernel, hard-interrupt context có những ràng buộc như:
+In many kernels, hard-interrupt context carries constraints such as:
 
-- Không được thực hiện thao tác có thể **ngủ/chờ** theo cách dành cho thread thông thường.
-- Khó hoặc không an toàn khi dùng những API cấp phát/khóa vốn có thể block.
-- Một số nguồn ngắt khác hoặc preemption có thể bị hạn chế theo mức priority/mask.
-- Handler dài tăng độ trễ cho các sự kiện khác.
+- Not being allowed to perform operations that might **sleep/wait** in the manner meant for normal threads.
+- Being difficult or unsafe to call allocation/locking APIs that may block.
+- Other interrupt sources or preemption potentially being restricted by priority/mask levels.
+- Long handlers increasing latency for other events.
 
-Những quy tắc chính xác phụ thuộc OS, kiến trúc và **ngữ cảnh handler**. Trên Linux thông thường, hard IRQ handler khác **threaded IRQ**; không nên áp mọi hạn chế của hard IRQ lên handler đã được chuyển sang thread.
+Exact rules depend on the OS, architecture, and **handler context**. On typical Linux, a hard IRQ handler differs from a **threaded IRQ**; you should not apply every hard-IRQ restriction to a handler that has been moved to a thread.
 
-### 12.3. Xử lý trì hoãn
+### 12.3. Deferred Processing
 
 ```mermaid
 flowchart LR
-    IRQ["Hard IRQ entry"] --> FAST["Acknowledge / ghi nhận tối thiểu"]
-    FAST --> QUEUE["Đưa việc tiếp vào cơ chế trì hoãn"]
-    QUEUE --> WORK["Thread/worker/softirq hoặc cơ chế phù hợp"]
-    WORK --> WAKE["Cập nhật trạng thái / đánh thức consumer"]
+    IRQ["Hard IRQ entry"] --> FAST["Acknowledge / minimal recording"]
+    FAST --> QUEUE["Push follow-up work to deferred mechanism"]
+    QUEUE --> WORK["Thread/worker/softirq or suitable mechanism"]
+    WORK --> WAKE["Update state / wake consumer"]
 ```
 
-Các hệ thống có nhiều thuật ngữ: *top half/bottom half*, softirq, tasklet, workqueue, threaded interrupt, DPC, deferred procedure call... Chúng **không hoàn toàn tương đương** về khả năng sleep và ưu tiên; không nên dùng lẫn tên API giữa các OS.
+Systems have many terms: *top half/bottom half*, softirq, tasklet, workqueue, threaded interrupt, DPC (deferred procedure call)... They are **not completely equivalent** in sleepability or priority; API names should not be conflated across OSes.
 
-### 12.4. Pseudocode handler và worker
+### 12.4. Handler and Worker Pseudocode
 
 ```text
 on_interrupt():
@@ -592,73 +592,73 @@ deferred_worker():
     notify_waiting_consumer_if_needed()
 ```
 
-Đây là **pseudocode**, không phải đoạn driver chạy được: thanh ghi, barrier, memory ordering, cách acknowledge và API đưa việc vào queue cần được triển khai theo tài liệu thiết bị/OS.
+This is **pseudocode**, not runnable driver code: registers, barriers, memory ordering, acknowledgment sequence, and queue APIs must be implemented per device/OS documentation.
 
-### 12.5. Vì sao race condition có thể phát sinh?
+### 12.5. Why Can Race Conditions Arise?
 
-Handler và worker có thể chạy xen kẽ hoặc trên nhiều lõi, cùng truy cập hàng đợi/descriptors. Ví dụ:
+Handlers and workers can interleave or run on multiple cores, accessing the same queues/descriptors. For example:
 
-1. Worker kiểm tra hàng đợi rỗng.
-2. Thiết bị ghi thêm hoàn tất và phát ngắt.
-3. Handler báo có việc, worker chuẩn bị tắt thông báo.
-4. Nếu thao tác kiểm tra/cập nhật không đồng bộ đúng, một thông báo có thể bị **mất**.
+1. The worker checks and sees the queue is empty.
+2. The device writes another completion and raises an interrupt.
+3. The handler signals there is work, while the worker is about to disable notifications.
+4. If the check/update operations are not synchronized properly, a notification can be **lost**.
 
-Để tránh lỗi, phải có **giao thức trạng thái và memory ordering** đúng với phần cứng/driver, không chỉ thêm một biến Boolean tùy tiện.
+Avoiding bugs requires a **state protocol and memory ordering** matching the hardware/driver, not just adding an ad-hoc Boolean variable.
 
-## 13. Mặt nạ ngắt, ưu tiên và ngắt lồng nhau
+## 13. Interrupt Masking, Priority, and Nested Interrupts
 
-Không phải mọi ngắt đều được xử lý ngay khi nguồn phát tín hiệu. CPU/controller có quy tắc về:
+Not every interrupt is serviced the instant a source asserts a signal. The CPU/controller enforces rules on:
 
-- **Masking:** một số nguồn có thể bị tạm chặn/tắt nhận.
-- **Priority:** ưu tiên giữa các sự kiện đang chờ.
-- **Pending state:** sự kiện được ghi nhận để xử lý khi đủ điều kiện.
-- **Nesting:** handler đang chạy có thể bị một sự kiện ưu tiên khác ngắt theo quy tắc kiến trúc/OS.
+- **Masking:** certain sources can be temporarily blocked/disabled from delivery.
+- **Priority:** precedence among pending events.
+- **Pending state:** an event is latched to be handled when conditions allow.
+- **Nesting:** a running handler can be interrupted by another higher-priority event per architecture/OS rules.
 
-### 13.1. Mask không đồng nghĩa xóa sự kiện
+### 13.1. Masking Does Not Mean Deleting Events
 
-Tùy controller, một IRQ bị mask có thể vẫn được ghi là pending để xử lý sau; ở cơ chế khác, việc báo lại phụ thuộc trạng thái thiết bị và kiểu tín hiệu. Không được suy rằng “mask 10 ms thì mất tất cả sự kiện” hoặc “chắc chắn nhận được đúng 10 sự kiện sau khi bật lại”.
+Depending on the controller, a masked IRQ may still be recorded as pending for later handling; in other mechanisms, re-reporting depends on device state and signaling type. You cannot infer that "masking for 10 ms loses all events" or "you are guaranteed to receive exactly 10 events after unmasking."
 
-### 13.2. Edge-triggered và level-triggered
+### 13.2. Edge-Triggered vs. Level-Triggered
 
-Hai cơ chế phổ biến:
+Two common mechanisms:
 
-- **Edge-triggered:** nhận biết một **chuyển trạng thái** của tín hiệu.
-- **Level-triggered:** nguồn ngắt được xem là đang yêu cầu xử lý khi **mức tín hiệu còn được giữ**.
+- **Edge-triggered:** detects a **state transition** of the signal.
+- **Level-triggered:** the interrupt source is considered requesting service as long as the **signal level remains asserted**.
 
-Hậu quả thiết kế:
+Design consequences:
 
-- Với level-triggered, nếu handler chưa xử lý nguyên nhân khiến tín hiệu còn ở mức yêu cầu, ngắt có thể tiếp tục được báo.
-- Với edge-triggered, nếu quy trình xử lý/lưu trạng thái không đúng, một chuyển tiếp có thể bị bỏ lỡ.
+- With level-triggered interrupts, if the handler does not clear the condition keeping the signal asserted, the interrupt may keep firing.
+- With edge-triggered interrupts, if the handling/state-saving procedure is flawed, a transition can be missed.
 
-Thiết bị dùng cơ chế MSI có đặc điểm khác dây tín hiệu truyền thống, nên không nên giản lược mọi IRQ thành một chân điện có cạnh/mức.
+Devices using MSI behave differently from traditional physical signal wires, so not every IRQ should be simplified to a rising-edge/level electrical pin.
 
-### 13.3. Interrupt storm
+### 13.3. Interrupt Storm
 
-**Interrupt storm** là tình huống số lượng ngắt quá lớn hoặc nguồn ngắt lặp lại bất thường khiến CPU dành quá nhiều thời gian xử lý IRQ. Nguyên nhân có thể do:
+An **interrupt storm** is a situation where an excessive number of interrupts or abnormally repeated interrupt source triggers cause the CPU to spend too much time servicing IRQs. Causes may include:
 
-- Thiết bị liên tục báo một trạng thái chưa được acknowledge đúng.
-- Tải I/O quá cao không có cơ chế batching.
-- Driver xử lý không đúng kiểu tín hiệu hoặc hàng đợi.
-- Lỗi phần cứng hoặc cấu hình.
+- A device continuously reporting a condition that has not been properly acknowledged.
+- Extremely high I/O load without batching mechanisms.
+- A driver handling signal semantics or queues incorrectly.
+- Hardware or configuration errors.
 
-Phản ứng cần dựa trên bằng chứng: xem IRQ rate, nguồn/ngắt, log driver, coalescing và trạng thái thiết bị. Tắt ngắt bừa bãi có thể làm mất khả năng xử lý I/O.
+Responses should be evidence-based: inspect IRQ rates, sources/interrupts, driver logs, coalescing, and device state. Blindly disabling interrupts can break I/O processing.
 
-### 13.4. Ngắt không mask được và sự kiện nghiêm trọng
+### 13.4. Non-Maskable Interrupts and Critical Events
 
-Một số kiến trúc có **NMI** (*non-maskable interrupt*) hoặc các sự kiện lỗi cấp cao không chịu cùng quy tắc mask với IRQ thông thường. Các sự kiện này thường được dành cho tình huống cần ưu tiên đặc biệt.
+Some architectures have **NMI** (*non-maskable interrupt*) or high-severity error events that are not subject to the same masking rules as regular IRQs. These events are typically reserved for special-priority situations.
 
-Tên “non-maskable” không có nghĩa **bất kỳ mã NMI nào cũng an toàn làm mọi thao tác**; ngữ cảnh xử lý còn hạn chế hơn và phụ thuộc kiến trúc.
+The name "non-maskable" does not mean **any NMI code is safe to perform arbitrary operations**; execution context is even more restricted and architecture-dependent.
 
-## 14. Độ trễ ngắt và bài toán thời gian thực
+## 14. Interrupt Latency and Real-Time Constraints
 
-Để đánh giá hệ thống phản ứng đúng hạn, cần phân biệt một vài đại lượng:
+To evaluate whether a system responds on time, several quantities must be distinguished:
 
-- **Interrupt latency:** thời gian từ sự kiện đủ điều kiện đến khi CPU bắt đầu handler tương ứng, theo định nghĩa đo cụ thể.
-- **Handler execution time:** thời gian thực thi phần xử lý tương ứng.
-- **Wakeup/scheduling latency:** thời gian từ khi task được đánh thức đến lúc được chạy.
-- **End-to-end response time:** thời gian từ sự kiện vật lý đến khi ứng dụng hoàn tất phản ứng cần thiết.
+- **Interrupt latency:** time from when an event becomes eligible until the CPU starts the corresponding handler, per a specific measurement definition.
+- **Handler execution time:** time spent executing the corresponding handler work.
+- **Wakeup/scheduling latency:** time from when a task is woken until it actually runs.
+- **End-to-end response time:** time from the physical event until the application completes the required reaction.
 
-Một mô hình gần đúng:
+An approximate decomposition model:
 
 \[
 T_{\text{response}}
@@ -668,105 +668,105 @@ T_{\text{response}}
 +T_{\text{app-work}},
 \]
 
-trong đó những hạng có thể chồng lấn hoặc đo ở điểm khác nhau tùy kiến trúc. Đây là **mô hình phân rã để phân tích**, không phải công thức tính chính xác cho mọi ứng dụng.
+where terms may overlap or be measured at different points depending on architecture. This is an **analytical decomposition model**, not an exact formula for every application.
 
-### 14.1. Trung bình thấp chưa đủ cho deadline cứng
+### 14.1. Low Average Is Not Enough for Hard Deadlines
 
-Một hệ thống có độ trễ trung bình 0,1 ms nhưng đôi khi dừng 500 ms có thể không đáp ứng yêu cầu điều khiển thiết bị phải phản ứng trong 2 ms.
+A system with 0.1 ms average latency that occasionally pauses for 500 ms may fail to meet a device-control requirement to respond within 2 ms.
 
-Với hệ thống thời gian thực, cần xem:
+For real-time systems, one must examine:
 
-- Độ trễ **tệ nhất theo mô hình/điều kiện đã định**.
-- Tính ưu tiên và các vùng không cho preempt.
-- Khả năng task ưu tiên cao bị kẹt bởi khóa hoặc tài nguyên ưu tiên thấp.
-- Interrupt masking, nesting và thời gian handler.
-- Lượng công việc được trì hoãn sang task.
+- **Worst-case** latency under the defined model/conditions.
+- Priority rules and non-preemptible regions.
+- Possibility of a high-priority task being blocked by a lower-priority lock or resource.
+- Interrupt masking, nesting, and handler duration.
+- Amount of work deferred to tasks.
 
-### 14.2. Priority inversion
+### 14.2. Priority Inversion
 
-Một task ưu tiên cao cần khóa do task ưu tiên thấp giữ. Trong khi ấy task ưu tiên trung bình chiếm CPU khiến task thấp không được chạy để nhả khóa. Kết quả là task ưu tiên cao phải chờ lâu dù không có nhiều công việc tính toán.
+A high-priority task needs a lock held by a low-priority task. Meanwhile, a medium-priority task occupies the CPU, preventing the low-priority task from running to release the lock. As a result, the high-priority task waits a long time despite relatively little compute work.
 
-Đây là **priority inversion**, có thể cần các kỹ thuật như **priority inheritance** ở hệ thống phù hợp. Ngắt ưu tiên cao **không tự giải quyết** mọi quan hệ chờ khóa của task.
+This is **priority inversion**, which may require techniques like **priority inheritance** in suitable systems. High-priority interrupts **do not automatically solve** task lock-waiting relationships.
 
-### 14.3. Interrupt affinity và nhiều lõi
+### 14.3. Interrupt Affinity and Multiple Cores
 
-Trên hệ đa lõi, hệ điều hành/controller có thể định tuyến một số nguồn ngắt tới lõi cụ thể hoặc nhóm lõi (*interrupt affinity*). Chọn phân phối hợp lý có thể giúp locality/cache và cân bằng tải; chọn sai có thể tạo một lõi bị quá tải.
+On multicore systems, the OS/controller can route certain interrupt sources to a specific core or group of cores (*interrupt affinity*). Choosing a sensible distribution can improve locality/caching and load balancing; a poor choice can overload a single core.
 
-Tuy nhiên, thiết lập affinity là quyết định hiệu năng của hệ thống thực tế, không có cấu hình “mỗi IRQ một lõi” luôn tốt.
+However, setting affinity is a practical system performance decision—there is no universally best "one core per IRQ" configuration.
 
-## 15. Sự kiện trong hệ điều hành: từ IRQ tới đối tượng chờ
+## 15. Operating System Events: From IRQ to Waitable Objects
 
-Ứng dụng thông thường không nhận **IRQ phần cứng trực tiếp**. Hệ điều hành xây các lớp trừu tượng để chương trình chờ những điều kiện như:
+Normal applications do not receive **hardware IRQs directly**. Operating systems build abstractions so programs can wait on conditions such as:
 
-- Một file descriptor có thể đọc/ghi mà không phải block theo điều kiện hiện tại.
-- Một tác vụ I/O hoàn tất.
-- Một bộ định thời đạt hạn.
-- Một tiến trình con đổi trạng thái.
-- Một sự kiện đồng bộ hoặc thông điệp đến.
+- A file descriptor being readable/writable without blocking under current conditions.
+- Completion of an I/O task.
+- A timer expiring.
+- A child process changing state.
+- Arrival of a synchronization event or message.
 
-### 15.1. Kernel có thể đánh thức tiến trình, không chạy callback ứng dụng trong ISR
+### 15.1. The Kernel Can Wake a Process, Not Run Application Callbacks in an ISR
 
-Một đường đi ví dụ:
+An example path:
 
 ```text
-Card mạng có gói mới
+Network card gets a new packet
        |
        v
-Phần cứng/driver xử lý interrupt hoặc cơ chế hoàn tất
+Hardware/driver runs interrupt or completion mechanism
        |
        v
-Network stack đặt dữ liệu vào socket receive queue
+Network stack places data into socket receive queue
        |
        v
-Kernel đánh dấu socket có thể đọc / đánh thức nơi đang chờ
+Kernel marks socket readable / wakes waiters
        |
        v
-Scheduler cho tiến trình người dùng chạy
+Scheduler runs the user process
        |
        v
-Runtime/event loop gọi handler của ứng dụng
+Runtime/event loop invokes application handler
 ```
 
-Giữa IRQ và callback có thể có **hàng đợi, giao thức, scheduler, chuyển ngữ cảnh và thời gian chờ**. Không nên coi callback ứng dụng như “ISR viết bằng Python”.
+Between the IRQ and the callback there may be **queues, protocol stacks, scheduler decisions, context switches, and waiting time**. An application callback should not be thought of as "an ISR written in Python."
 
-### 15.2. Readiness khác completion
+### 15.2. Readiness Differs from Completion
 
-- **Readiness:** thông báo một đối tượng I/O hiện có điều kiện cho thao tác, ví dụ socket **có thể đọc** mà không phải đợi vô hạn tại thời điểm quan sát. Nó **không cam kết** một lệnh đọc cụ thể luôn lấy được toàn bộ thông điệp ứng dụng.
-- **Completion:** thông báo một yêu cầu I/O đã gửi trước đó **hoàn thành hoặc trả kết quả/lỗi**.
+- **Readiness:** notifies that an I/O object currently meets conditions for an operation, e.g., a socket **can be read** without waiting indefinitely at the time of observation. It **does not guarantee** that a single read call always retrieves an entire application message.
+- **Completion:** notifies that a previously submitted I/O request has **finished or returned a result/error**.
 
-Một API có thể sử dụng readiness, completion hoặc kết hợp. Các cơ chế như `select`, `poll`, `epoll`, `kqueue`, IOCP và nhiều API I/O khác có ngữ nghĩa riêng; không nên đánh đồng chúng.
+An API may use readiness, completion, or a combination. Mechanisms such as `select`, `poll`, `epoll`, `kqueue`, IOCP, and many other I/O APIs have distinct semantics and should not be conflated.
 
-### 15.3. Level-triggered và edge-triggered ở API readiness
+### 15.3. Level-Triggered and Edge-Triggered in Readiness APIs
 
-Một số API readiness có thể hỗ trợ:
+Some readiness APIs may support:
 
-- **Level-triggered:** tiếp tục báo khi điều kiện còn đúng.
-- **Edge-triggered:** báo khi trạng thái chuyển sang sẵn sàng theo quy tắc API.
+- **Level-triggered:** keeps reporting while the condition remains true.
+- **Edge-triggered:** reports when state transitions to ready according to API rules.
 
-Đây là thuật ngữ **cấp API ứng dụng**, có liên hệ ý tưởng với tín hiệu phần cứng nhưng **không đồng nghĩa** cấu hình IRQ edge/level của thiết bị.
+This is **application-API-level terminology**, conceptually related to hardware signaling but **not synonymous** with a device's IRQ edge/level configuration.
 
-Trong các API edge-triggered, người lập trình thường phải đọc/ghi đến điều kiện “chưa sẵn sàng” theo hướng dẫn để không bỏ sót dữ liệu còn nằm trong hàng đợi. Quy tắc cụ thể thuộc tài liệu API.
+In edge-triggered APIs, programmers typically must read/write until reaching a "not ready" condition as instructed so as not to leave unread data sitting in the queue. Specific rules belong to the API documentation.
 
-## 16. Event loop: phản ứng với sự kiện trong chương trình
+## 16. Event Loop: Reacting to Events Within a Program
 
-**Event loop** là vòng điều phối:
+An **event loop** is a dispatching loop:
 
-1. Kiểm tra tác vụ/callback đã sẵn sàng.
-2. Chờ hoặc nhận thông báo I/O/timer nếu chưa có việc phù hợp.
-3. Chọn và thực thi một callback/bước coroutine.
-4. Cập nhật trạng thái hàng đợi rồi lặp.
+1. Check for ready tasks/callbacks.
+2. Wait for or receive I/O/timer notifications if no suitable work is ready.
+3. Pick and execute one callback/coroutine step.
+4. Update queue state and repeat.
 
 ```mermaid
 flowchart TD
-    A["Event loop"] --> B{"Có callback/task sẵn sàng?"}
-    B -->|Có| C["Thực thi một đơn vị công việc"]
+    A["Event loop"] --> B{"Ready callback/task?"}
+    B -->|Yes| C["Execute one unit of work"]
     C --> A
-    B -->|Không| D["Chờ I/O, timer hoặc notification"]
-    D --> E["Đánh dấu sự kiện sẵn sàng"]
+    B -->|No| D["Wait for I/O, timer, or notification"]
+    D --> E["Mark event ready"]
     E --> A
 ```
 
-### 16.1. Mô phỏng event loop đơn giản bằng Python
+### 16.1. Simple Event Loop Simulation in Python
 
 ```python
 from collections import deque
@@ -795,33 +795,33 @@ run_events([on_key, on_network])
 assert events == ["KEY", "NETWORK"]
 ```
 
-Đây chỉ là **mô phỏng hàng đợi callback**: chưa có sleep, I/O multiplexing, timer, scheduler, cancellation hoặc đa luồng. Mục tiêu là thấy một callback được gọi vì **nằm trong hàng đợi phần mềm**, không phải vì CPU tự nhảy vào hàm Python mỗi khi thiết bị gửi IRQ.
+This is only a **callback queue simulation**: it has no sleep, I/O multiplexing, timers, scheduler, cancellation, or multithreading. The goal is to see that a callback is called because **it sits in a software queue**, not because the CPU jumps straight into a Python function whenever a device sends an IRQ.
 
-### 16.2. Callback có thể chạy ở thread của event loop
+### 16.2. Callbacks May Run on the Event Loop's Thread
 
-Trong nhiều framework GUI/async, callback chạy trên một **thread xử lý event loop**. Nếu một callback tính toán đồng bộ quá lâu, các event khác phải chờ.
+In many GUI/async frameworks, callbacks execute on an **event-loop thread**. If one callback performs synchronous computation for too long, other events must wait.
 
 ```python
 def slow_callback() -> None:
     total = 0
     for i in range(5_000_000):
         total += i
-    # Không nhường quyền điều phối cho event loop trong vòng lặp này.
+    # Does not yield scheduling control to the event loop during this loop.
 ```
 
-Sự kiện phần cứng vẫn có thể được kernel nhận và buffer, nhưng **UI hoặc coroutine khác không nhất thiết được xử lý kịp** nếu event loop bị chặn trong callback.
+Hardware events can still be received and buffered by the kernel, but **the UI or other coroutines may not be processed in time** if the event loop is blocked inside a callback.
 
-### 16.3. Event queue có thể đầy
+### 16.3. Event Queues Can Fill Up
 
-Nếu tốc độ sự kiện tới lớn hơn tốc độ callback xử lý, hàng đợi có thể tăng hoặc bắt đầu loại/gộp sự kiện theo chính sách. Đây là bài toán **backpressure**.
+If incoming event rates exceed callback processing rates, queues can grow or start dropping/coalescing events according to policy. This is the problem of **backpressure**.
 
-Sự kiện đến “một lần” không đồng nghĩa ứng dụng nhận đủ, theo thứ tự mong muốn hoặc không có trùng lặp. Khi thông điệp có ý nghĩa nghiệp vụ, cần xác định **delivery guarantee**, định danh sự kiện, retry và idempotency theo giao thức.
+An event arriving "once" does not guarantee the application receives all of them, in the desired order, or without duplicates. When messages carry business meaning, **delivery guarantees**, event IDs, retries, and idempotency must be defined by the protocol.
 
-## 17. `async/await` không phải câu lệnh bật/tắt interrupt
+## 17. `async/await` Is Not an Enable/Disable-Interrupt Statement
 
-Trong Python và nhiều ngôn ngữ, `async/await` là mô hình tổ chức **coroutine** và sự phối hợp việc chờ kết quả. Nó không tạo phần cứng ngắt mới cho mỗi `await`.
+In Python and many languages, `async/await` is a model for organizing **coroutines** and coordinating waiting for results. It does not create new hardware interrupts for each `await`.
 
-### 17.1. Ví dụ `asyncio` có timer của runtime
+### 17.1. `asyncio` Example with Runtime Timers
 
 ```python
 import asyncio
@@ -843,16 +843,16 @@ async def main() -> list[str]:
 assert asyncio.run(main()) == ["A", "B"]
 ```
 
-`asyncio.sleep` cho phép coroutine tạm nhường điều phối, để event loop xử lý những công việc khác tới lúc timer của runtime đến hạn. **Không có bảo đảm rằng mọi `await` sẽ gọi system call hoặc sinh IRQ**, và thời gian sleep thực tế có thể dài hơn yêu cầu.
+`asyncio.sleep` allows a coroutine to temporarily yield scheduling control so the event loop can handle other work until the runtime timer is due. **There is no guarantee that every `await` makes a system call or generates an IRQ**, and actual sleep duration may exceed the requested delay.
 
-### 17.2. Coroutine và thread khác nhau
+### 17.2. Coroutines and Threads Differ
 
-- **Coroutine:** một đơn vị công việc có thể tạm dừng/tái tiếp tục tại những điểm được mô hình async cho phép; thường do event loop điều phối.
-- **Thread hệ điều hành:** một ngữ cảnh thực thi có thể được scheduler nhân cấp CPU và preempt tại những điểm thích hợp.
+- **Coroutine:** a unit of work that can suspend/resume at points permitted by the async model; typically scheduled by an event loop.
+- **OS thread:** an execution context that can be assigned CPU time and preempted at appropriate points by the kernel scheduler.
 
-Một event loop có thể chạy trong một thread, hoặc nhiều thread cùng sở hữu những event loop khác nhau theo framework. **Nhiều coroutine** không tự có nghĩa **nhiều lõi chạy song song**.
+An event loop can run in one thread, or multiple threads can own separate event loops depending on the framework. **Multiple coroutines** do not automatically mean **parallel execution across multiple cores**.
 
-### 17.3. `await` không bảo đảm mã xung quanh là atomic
+### 17.3. `await` Does Not Make Surrounding Code Atomic
 
 ```python
 import asyncio
@@ -864,37 +864,37 @@ async def update_balance(state: dict[str, int]) -> None:
     state["balance"] = value + 1
 ```
 
-Nếu hai coroutine cùng gọi hàm trên với cùng `state`, cả hai có thể đọc giá trị cũ trước `await` rồi cùng ghi `value + 1`, gây **lost update**. Đây là ví dụ race ở cấp coroutine.
+If two coroutines call this function on the same `state`, both can read the old value before `await` and both write `value + 1`, causing a **lost update**. This is a coroutine-level race example.
 
-Giải pháp có thể là khóa async, thực thi tuần tự qua một owner hoặc cập nhật có điều kiện trong DB tùy nguồn trạng thái. **Tính bất đồng bộ không xóa bài toán đồng bộ**.
+Solutions may include async locks, sequential execution via a single owner, or conditional database updates depending on the source of state. **Asynchrony does not eliminate synchronization problems**.
 
-### 17.4. I/O event và phần cứng có thể không có quan hệ một–một
+### 17.4. I/O Events and Hardware May Not Have a One-to-One Relationship
 
-Một runtime async có thể:
+An async runtime may:
 
-- Dùng API readiness/completion của kernel.
-- Dùng thread pool cho một loại thao tác blocking.
-- Dùng timer phần mềm.
-- Lập lịch callback ngay trong hàng đợi.
+- Use kernel readiness/completion APIs.
+- Use a thread pool for a class of blocking operations.
+- Use software timers.
+- Schedule callbacks directly in a queue.
 
-Không thể suy từ tên hàm `await something()` rằng dưới đó có **một IRQ tương ứng**, hoặc mọi mã async đều tránh blocking I/O nếu thư viện triển khai không thích hợp.
+You cannot infer from a function name `await something()` that **a corresponding IRQ** exists underneath, or that all async code avoids blocking I/O if a library is implemented improperly.
 
-## 18. Signal của tiến trình: thông báo cấp OS, không đồng nhất IRQ
+## 18. Process Signals: OS-Level Notifications, Not Identical to IRQs
 
-Trên các hệ Unix-like, **signal** là cơ chế thông báo tới tiến trình/thread về một số sự kiện hoặc yêu cầu. Ví dụ `SIGINT` thường xuất hiện khi người dùng yêu cầu ngắt chương trình từ terminal; `SIGTERM` thường được dùng để yêu cầu chấm dứt có kiểm soát.
+On Unix-like systems, a **signal** is a notification mechanism sent to a process/thread about certain events or requests. For example, `SIGINT` typically appears when a user requests interrupting a program from a terminal; `SIGTERM` is commonly used to request controlled termination.
 
-### 18.1. Một nguồn signal không nhất thiết là interrupt từ thiết bị
+### 18.1. A Signal Source Is Not Necessarily a Device Interrupt
 
-Signal có thể được tạo bởi:
+A signal can be generated by:
 
-- Hành động terminal/người dùng theo quy tắc driver.
-- Một tiến trình khác gửi signal theo quyền thích hợp.
-- Kernel phát hiện điều kiện lỗi hoặc sự kiện liên quan đến tiến trình.
-- Một API timer hoặc cơ chế OS.
+- Terminal/user actions per driver rules.
+- Another process sending a signal with appropriate permissions.
+- The kernel detecting an error condition or process-related event.
+- A timer API or OS mechanism.
 
-Vì vậy **signal là đối tượng điều khiển của OS**, không phải chính IRQ vector của CPU. Một signal cũng không bảo đảm xuất hiện ngay khi thiết bị tạo ngắt liên quan.
+Thus **signals are OS control objects**, not CPU IRQ vectors themselves. Nor is a signal guaranteed to appear the instant a device raises a related interrupt.
 
-### 18.2. Python handler cho `SIGINT`
+### 18.2. Python Handler for `SIGINT`
 
 ```python
 import signal
@@ -908,29 +908,29 @@ def handle_sigint(signum, frame) -> None:
     stop_requested = True
 
 
-# Ví dụ minh họa, không cài signal handler khi chỉ đọc tài liệu.
+# Illustrative example; do not install a signal handler merely when reading docs.
 # signal.signal(signal.SIGINT, handle_sigint)
 ```
 
-Trên CPython, Python-level signal handlers có cơ chế được runtime kiểm tra/thực thi ở những điểm phù hợp, thường bởi main thread của main interpreter. **Không thể coi hàm Python handler là hard IRQ ISR chạy trực tiếp tại thời điểm điện tử của thiết bị**.
+In CPython, Python-level signal handlers have a mechanism checked/executed by the runtime at appropriate points, typically on the main thread of the main interpreter. **A Python handler function cannot be treated as a hard-IRQ ISR running directly at the device's electrical timing**.
 
-### 18.3. Quy tắc signal handler phụ thuộc môi trường
+### 18.3. Signal Handler Rules Depend on Environment
 
-Trong mã C/POSIX, asynchronous signal handler chịu những hạn chế nghiêm ngặt về thao tác an toàn (*async-signal-safe*). Không nên gọi tùy tiện mọi hàm thư viện, cấp phát hoặc khóa trong signal handler.
+In C/POSIX code, asynchronous signal handlers face strict restrictions on safe operations (*async-signal-safe*). Arbitrary library calls, allocations, or locks should not be called inside a signal handler.
 
-Python có mô hình signal riêng, khác với handler C ở mức thấp. Khi cần dừng một chương trình an toàn, hướng thường tốt là **đánh dấu yêu cầu dừng và thực hiện cleanup trong luồng điều khiển phù hợp**, thay vì làm mọi I/O phức tạp ngay trong signal handler.
+Python has its own signal model, distinct from low-level C handlers. When needing to stop a program safely, a good approach is usually to **flag a stop request and perform cleanup in an appropriate control loop**, rather than doing complex I/O directly inside the signal handler.
 
-### 18.4. Không phải mọi sự kiện lỗi người dùng đều do signal
+### 18.4. Not All User/Error Notifications Are Signals
 
-Windows có những cơ chế như structured exception handling và API thông báo/điều khiển riêng. Thao tác JavaScript trong trình duyệt có thể nhận `AbortSignal`, nhưng `AbortSignal` không phải POSIX `SIGINT` và cũng không phải CPU interrupt.
+Windows has mechanisms such as structured exception handling and its own notification/control APIs. JavaScript operations in browsers may receive an `AbortSignal`, but `AbortSignal` is neither POSIX `SIGINT` nor a CPU interrupt.
 
-**Tên gần giống không tạo ra cùng bảo đảm về timing, thread hay cleanup.**
+**Similar names do not create the same guarantees around timing, threads, or cleanup.**
 
-## 19. Ngoại lệ ngôn ngữ lập trình và ngoại lệ CPU
+## 19. Language Exceptions vs. CPU Exceptions
 
-Một chương trình có thể sử dụng `try/except`, `try/catch` hoặc cơ chế Result/Either để mô hình hóa lỗi. Chúng thường chạy **trên runtime/language semantics**, không nhất thiết liên hệ trực tiếp một ngoại lệ do phần cứng phát ra.
+A program can use `try/except`, `try/catch`, or `Result`/`Either` patterns to model errors. They normally run **on runtime/language semantics**, not necessarily tied directly to a hardware-raised exception.
 
-### 19.1. Ngoại lệ runtime
+### 19.1. Runtime Exceptions
 
 ```python
 def parse_quantity(text: str) -> int:
@@ -948,40 +948,40 @@ except ValueError:
 assert result is None
 ```
 
-Phép `int("khong-hop-le")` được runtime thư viện xử lý và ném `ValueError` theo quy tắc Python. Không cần giả định CPU phải tạo fault.
+`int("khong-hop-le")` is handled by the library runtime and raises `ValueError` under Python rules. There is no need to assume the CPU had to raise a fault.
 
-### 19.2. Hardware fault có thể được chuyển thành tín hiệu hoặc exception cấp OS
+### 19.2. Hardware Faults Can Be Translated Into Signals or OS-Level Exceptions
 
-Một lệnh native truy cập bộ nhớ sai có thể tạo ngoại lệ CPU; OS sau đó quyết định gửi signal hoặc chuyển tới cơ chế ngoại lệ phù hợp. Tùy môi trường, runtime có thể sử dụng một số cơ chế để xử lý tình huống đặc thù, nhưng **không có ánh xạ đơn giản**:
+A native instruction accessing invalid memory can generate a CPU exception; the OS then decides to deliver a signal or route to an appropriate exception mechanism. Depending on the environment, a runtime may use certain mechanisms to handle special situations, but **there is no simple mapping**:
 
 ```text
-Mọi CPU exception  <=>  một Exception object của Python
+Every CPU exception  <=>  a Python Exception object
 ```
 
-Ví dụ segmentation fault của mã native thường **không được** khắc phục bằng `except ValueError` hay `except Exception` Python. Chương trình có thể bị kết thúc bởi OS.
+For example, a segmentation fault in native code is normally **not** recovered by Python's `except ValueError` or `except Exception`. The program may be terminated by the OS.
 
-### 19.3. Không dùng exception handler thay cho kiểm tra miền dữ liệu
+### 19.3. Do Not Use Exception Handlers as a Substitute for Domain Validation
 
-Một hàm xử lý đơn mượn sách nên kiểm tra số lượng, quyền và tồn kho trước khi ghi DB. Bắt mọi exception rồi trả “thành công” sẽ che lỗi và có thể khiến dữ liệu bị hỏng.
+A function processing a book-borrowing order should check quantity, permissions, and inventory before writing to the DB. Catching every exception and returning "success" hides errors and can corrupt data.
 
-Kiểm tra **kiểu, giá trị, quyền và bất biến nghiệp vụ** thuộc tầng ứng dụng; cơ chế CPU fault chủ yếu bảo vệ/khôi phục những vi phạm và điều kiện ở mức thực thi.
+Validating **types, values, permissions, and business invariants** belongs to the application layer; CPU fault mechanisms primarily protect/recover execution-level violations and conditions.
 
-## 20. Từ bàn phím tới một sự kiện giao diện
+## 20. From Keyboard to a UI Event
 
-Hãy theo dõi một tình huống khái quát:
+Let us trace a general scenario:
 
-1. Người dùng nhấn phím.
-2. Bộ điều khiển bàn phím hoặc lớp giao tiếp ngoại vi ghi nhận dữ liệu đầu vào.
-3. Hệ điều hành nhận thông báo thiết bị theo cơ chế phần cứng/driver thích hợp.
-4. Driver nhập dữ liệu vào tầng input của OS, có thể qua buffer/hàng đợi.
-5. Window system hoặc thư viện giao diện chuyển thông tin thành một **sự kiện phím**.
-6. Ứng dụng nhận sự kiện qua event loop và gọi callback.
+1. The user presses a key.
+2. The keyboard controller or peripheral interface records the input data.
+3. The operating system receives the device notification via the appropriate hardware/driver mechanism.
+4. The driver feeds data into the OS input layer, possibly via buffers/queues.
+5. The window system or UI library converts the information into a **key event**.
+6. The application receives the event via the event loop and invokes a callback.
 
 ```text
-Phím vật lý
+Physical key
     |
     v
-Thiết bị / bộ điều khiển / driver
+Device / controller / driver
     |
     v
 Kernel input subsystem
@@ -996,146 +996,146 @@ Application event queue
 on_key_pressed(...)
 ```
 
-### 20.1. Vì sao ký tự không bằng mã phần cứng?
+### 20.1. Why Does a Character Not Equal a Hardware Code?
 
-Một phím vật lý có thể tạo thông tin như scan code; chuyển thành ký tự còn phụ thuộc keyboard layout, tổ hợp phím, bộ gõ, dead key, IME và thiết lập ngôn ngữ.
+A physical key may produce information such as a scan code; converting it to a character also depends on keyboard layout, key combinations, input methods, dead keys, IME, and language settings.
 
-Do vậy ứng dụng cần phân biệt **sự kiện phím vật lý** với **sự kiện nhập văn bản**. Đừng xử lý input Unicode bằng cách giả định “một IRQ = một ký tự UTF-8”.
+Therefore, applications need to distinguish **physical key events** from **text input events**. Do not handle Unicode input by assuming "one IRQ = one UTF-8 character."
 
-### 20.2. Callback có thể trễ hơn sự kiện vật lý
+### 20.2. Callbacks Can Lag Behind Physical Events
 
-Nếu event loop đang chạy tác vụ nặng hoặc UI thread bị chặn, sự kiện đã được OS ghi nhận nhưng callback vẫn chưa chạy. Đây là lỗi **độ trễ ứng dụng**, không nhất thiết nghĩa là phần cứng không phát ngắt.
+If the event loop is running a heavy task or the UI thread is blocked, the event has already been recorded by the OS yet the callback still has not executed. This is an **application latency** bug, not necessarily meaning the hardware failed to raise an interrupt.
 
-Khi thiết kế UX, nên tránh xử lý tính toán dài trong thread giao diện và có cơ chế phản hồi/giới hạn sự kiện phù hợp.
+When designing UX, avoid long computation on the UI thread and provide appropriate feedback or event throttling.
 
-## 21. Từ gói mạng tới handler ứng dụng
+## 21. From Network Packet to Application Handler
 
-Một máy chủ TCP nhận dữ liệu:
+A TCP server receives data:
 
 ```mermaid
 flowchart TD
-    W["Gói tin đi vào NIC"] --> N["NIC nhận dữ liệu / buffer / DMA"]
-    N --> IRQ["Thông báo thiết bị, ngắt hoặc xử lý theo đợt"]
-    IRQ --> D["Driver và network stack"]
-    D --> S["Socket receive buffer và trạng thái đọc"]
-    S --> R["Readiness/completion được kernel cung cấp"]
-    R --> L["Runtime/event loop/worker"]
-    L --> H["Xử lý yêu cầu trong ứng dụng"]
+    W["Packet enters NIC"] --> N["NIC receives data / buffer / DMA"]
+    N --> IRQ["Device notification, interrupt, or batch processing"]
+    IRQ --> D["Driver and network stack"]
+    D --> S["Socket receive buffer and read state"]
+    S --> R["Readiness/completion provided by kernel"]
+    R --> L["Runtime / event loop / worker"]
+    L --> H["Handle request in application"]
 ```
 
-### 21.1. TCP là luồng byte, không phải “mỗi IRQ một request”
+### 21.1. TCP Is a Byte Stream, Not "One Request per IRQ"
 
-Một HTTP request có thể trải qua nhiều segment TCP; một lần `recv` có thể trả một phần yêu cầu hoặc nhiều byte nằm trong nhiều thông điệp ứng dụng. Phân khung thông điệp do HTTP hoặc giao thức ứng dụng quyết định.
+One HTTP request can span multiple TCP segments; one `recv` call may return part of a request or multiple bytes belonging to multiple application messages. Message framing is determined by HTTP or the application protocol.
 
-Không thể viết hệ thống mạng đúng chỉ bằng quy tắc “nhận một IRQ thì xử lý một yêu cầu”.
+You cannot write a correct network system using the rule "receive one IRQ, handle one request."
 
-### 21.2. Lỗi tầng dưới và phản ứng tầng trên
+### 21.2. Lower-Layer Failures and Upper-Layer Reactions
 
-Các lỗi có thể xuất hiện ở nhiều tầng:
+Errors can occur at many layers:
 
-- NIC/driver có thể báo lỗi thiết bị.
-- Network stack có thể bỏ gói hoặc xử lý retransmission.
-- Socket API có thể báo timeout, reset hoặc trạng thái đóng.
-- HTTP parser có thể báo request sai cú pháp.
-- Ứng dụng có thể từ chối quyền hoặc dữ liệu sai nghiệp vụ.
+- The NIC/driver may report a device error.
+- The network stack may drop packets or perform retransmission.
+- The socket API may report timeout, reset, or closed state.
+- The HTTP parser may report malformed request syntax.
+- The application may deny permissions or reject invalid business data.
 
-Việc “CPU nhận interrupt thành công” **không bảo đảm** request của ứng dụng thành công. Hệ thống cần báo lỗi đúng tầng và có chiến lược retry/idempotency phù hợp.
+That "the CPU accepted the interrupt successfully" **does not guarantee** the application request succeeds. The system must report errors at the proper layer and use an appropriate retry/idempotency strategy.
 
-### 21.3. Backpressure trong dịch vụ mạng
+### 21.3. Backpressure in Network Services
 
-Nếu server nhận nhanh hơn khả năng xử lý, buffer và hàng đợi có thể tăng. Những cách bảo vệ gồm giới hạn số kết nối/request đang xử lý, giới hạn payload, timeout, điều chỉnh đọc và điều phối công việc.
+If a server receives faster than it can process, buffers and queues can grow. Protections include limiting active connections/in-flight requests, limiting payload size, timeouts, throttling reads, and regulating work dispatch.
 
-Đó là quyết định của **kernel, runtime và ứng dụng**, không phải vấn đề một handler IRQ đơn lẻ có thể giải quyết.
+Those are decisions of the **kernel, runtime, and application**, not something a single IRQ handler can solve.
 
-## 22. Kết hợp sự kiện với cơ sở dữ liệu: thời điểm nào cần nhất quán?
+## 22. Combining Events with Databases: When Is Consistency Needed?
 
-Giả sử một máy chủ xử lý sự kiện “mượn sách” khi nhận request HTTP. Cần phân biệt:
+Suppose a server handles a "borrow book" event when receiving an HTTP request. We must distinguish:
 
-- IRQ NIC: thông báo thiết bị có dữ liệu/hoàn tất.
-- Socket readable: kernel cho ứng dụng biết có điều kiện I/O.
-- HTTP request: framework đã phân tích được thông điệp.
-- Domain event `BookBorrowed`: nghiệp vụ đã thay đổi thành công theo quy tắc.
-- Message-broker event: một thông báo có thể được gửi sau khi giao dịch xác nhận.
+- NIC IRQ: device notification that data/completion exists.
+- Socket readable: kernel informing the application of an I/O condition.
+- HTTP request: framework has parsed the message.
+- Domain event `BookBorrowed`: business state has validly changed per rules.
+- Message-broker event: a notification that can be sent after the transaction confirms.
 
-### 22.1. Sự kiện kỹ thuật không phải sự kiện nghiệp vụ
+### 22.1. Technical Events Are Not Business Events
 
-Một IRQ hoàn tất I/O không chứng minh “đã mượn sách thành công”. Chỉ sau khi kiểm tra quyền, tồn kho và hoàn tất cập nhật dữ liệu đúng bất biến mới có cơ sở phát biểu sự kiện nghiệp vụ.
+An I/O completion IRQ does not prove "book borrowed successfully." Only after verifying permissions, stock, and completing state updates preserving invariants is there a basis to emit a business event.
 
-### 22.2. Không phát sự kiện nghiệp vụ “thành công” trước khi ghi bền vững
+### 22.2. Do Not Emit a "Succeeded" Business Event Before Durable Commit
 
-Nếu ứng dụng gửi thông báo “đã mượn sách” trước khi DB commit, sau đó commit thất bại, hệ thống khác có thể tin một sự kiện chưa từng được xác nhận.
+If the application sends a "book borrowed" notification before the DB commits, and the commit later fails, other systems may trust an event that was never confirmed.
 
-Trong hệ thống phân tán, có thể cần cơ chế như **transactional outbox**, idempotency key hoặc workflow khôi phục, tùy đặc tả nhất quán. Các cơ chế đó giải quyết **tính đúng của luồng sự kiện nghiệp vụ**, không phải việc CPU có xử lý IRQ nhanh hay chậm.
+In distributed systems, mechanisms such as **transactional outbox**, idempotency keys, or recovery workflows may be needed depending on consistency specifications. Those mechanisms address **business event correctness**, not whether the CPU serviced an IRQ fast or slowly.
 
-### 22.3. Retry phải xét xử lý trùng
+### 22.3. Retries Must Account for Duplicate Processing
 
-Một thông điệp có thể được gửi lại vì timeout dù thao tác trước đã thành công. Nếu server tạo thêm phiếu mỗi lần nhận thông điệp, dữ liệu có thể trùng.
+A message may be resent due to a timeout even though the previous operation succeeded. If the server creates another loan record every time it receives the message, data can be duplicated.
 
-Kiểu event và cơ chế giao nhận phải quy định **idempotency, thứ tự, ghi nhận đã xử lý và mức bảo đảm giao nhận**. Khả năng phản ứng với event không tự đồng nghĩa xử lý chính xác một lần.
+Event types and delivery mechanisms must specify **idempotency, ordering, deduplication records, and delivery guarantees**. Being reactive to events does not automatically mean processing exactly once.
 
-## 23. Trục thời gian: từ IRQ đến ứng dụng
+## 23. Timeline: From IRQ to Application
 
-Để tránh nói chung chung rằng “sự kiện xảy ra ngay”, hãy đặt ra các mốc thời gian:
+To avoid vague statements like "the event happens immediately," let us define time milestones:
 
 ```text
-t0  Thiết bị có dữ liệu mới
+t0  Device has new data
  |
-t1  CPU nhận ngắt đủ điều kiện
+t1  CPU accepts eligible interrupt
  |
-t2  Handler bắt đầu; driver xử lý trạng thái tối thiểu
+t2  Handler starts; driver handles minimal state
  |
-t3  Kernel đưa dữ liệu/điều kiện vào hàng đợi I/O
+t3  Kernel places data/condition into I/O queue
  |
-t4  Tiến trình đang chờ được đánh dấu runnable
+t4  Waiting process is marked runnable
  |
-t5  Scheduler thực sự cho tiến trình đó chạy
+t5  Scheduler actually runs that process
  |
-t6  Event loop nhận thông báo và dispatch callback
+t6  Event loop receives notification and dispatches callback
  |
-t7  Callback hoàn tất xử lý ứng dụng
+t7  Callback finishes application processing
 ```
 
-Không phải đường đi nào cũng có tất cả bước trên: có thể không có IRQ trên đường mà ứng dụng quan sát, có thể polling, và một số bước có thể chồng lấn trên nhiều lõi. Mô hình này chỉ giúp đặt **câu hỏi đo đúng vị trí**.
+Not every path has all these steps: there may be no IRQ on the path the application observes, polling may be used, and some steps may overlap across multiple cores. This model simply helps ask **measurement questions at the right places**.
 
-### 23.1. Độ trễ từ thiết bị tới IRQ
+### 23.1. Latency from Device to IRQ
 
 \[
 \Delta_{\text{irq}}=t_1-t_0
 \]
 
-Độ trễ này có thể liên quan tới interrupt masking, ưu tiên, điều phối của controller hoặc chế độ coalescing của thiết bị.
+This latency can relate to interrupt masking, priority, controller arbitration, or device coalescing settings.
 
-### 23.2. Độ trễ từ kernel tới task
+### 23.2. Latency from Kernel to Task
 
 \[
 \Delta_{\text{schedule}}=t_5-t_4.
 \]
 
-Nếu kernel đã đánh thức task nhưng nó không được chạy ngay vì ưu tiên, tải CPU hoặc cgroup/scheduling policy, tăng tối ưu ISR không nhất thiết sửa được nguyên nhân chính.
+If the kernel has woken the task yet it does not run immediately due to priorities, CPU load, or cgroup/scheduling policies, optimizing the ISR will not necessarily fix the main cause.
 
-### 23.3. Độ trễ do event loop bận
+### 23.3. Latency Due to a Busy Event Loop
 
 \[
 \Delta_{\text{app-queue}}=t_6-t_5
 \]
 
-theo cách gắn mốc cụ thể. Nếu thread event loop đang chạy callback đồng bộ rất dài, tác vụ ứng dụng có thể bị trễ dù kernel đã cấp quyền thực thi cho thread từ trước.
+according to specific timestamp instrumentation. If the event-loop thread is running a very long synchronous callback, the application task can be delayed even though the kernel already gave the thread CPU time earlier.
 
-### 23.4. Độ trễ end-to-end
+### 23.4. End-to-End Latency
 
 \[
 \Delta_{\text{total}}=t_7-t_0.
 \]
 
-Đo tổng thời gian mà không có các mốc trung gian giúp biết **có vấn đề**, nhưng khó xác định vấn đề ở IRQ, driver, scheduler, mạng hay mã ứng dụng.
+Measuring total time without intermediate milestones tells you **there is a problem**, but makes it hard to tell whether the issue is in IRQ, driver, scheduler, network, or application code.
 
-Khi thu thập timestamp từ các thành phần khác nhau, phải xét **độ đồng bộ đồng hồ, độ phân giải và sai số đo**. Không thể cộng/trừ tùy tiện timestamp từ những máy khác nhau nếu đồng hồ không có quy ước tương thích.
+When collecting timestamps from different components, you must consider **clock synchronization, resolution, and measurement error**. You cannot arbitrarily add or subtract timestamps from different machines unless clocks share a compatible convention.
 
-## 24. Mô phỏng chuỗi sự kiện bằng Python
+## 24. Simulating an Event Chain in Python
 
-Không thể biến vài dòng Python user-space thành một ISR phần cứng thật. Ta chỉ mô phỏng **những hàng đợi và sự chuyển trạng thái** để kiểm tra lập luận.
+A few lines of user-space Python cannot be turned into a real hardware ISR. We only simulate **the queues and state transitions** to check our reasoning.
 
-### 24.1. Mô hình đơn giản: controller, kernel queue và ứng dụng
+### 24.1. Simple Model: Controller, Kernel Queue, and Application
 
 ```python
 from collections import deque
@@ -1190,346 +1190,346 @@ assert computer.log == [
 ]
 ```
 
-Ví dụ có dụng ý:
+What the example intentionally illustrates:
 
-1. **Sự kiện thiết bị được ghi nhận** không có nghĩa ứng dụng đã xử lý.
-2. Có thể gom **nhiều thông báo** trước khi dispatch.
-3. Kernel queue và app queue có thể có nhịp xử lý khác nhau.
+1. **A device event being recorded** does not mean the application has handled it.
+2. **Multiple notifications** can accumulate before dispatching.
+3. The kernel queue and app queue can progress at different rates.
 
-Những điều mà mô hình **không mô phỏng**: interrupt mask/priority, precise CPU state, DMA, driver thực, OS scheduler, đa lõi, tín hiệu mất/gộp, thời gian vật lý hoặc backpressure.
+Things the model **does not simulate**: interrupt masks/priorities, precise CPU state, DMA, real drivers, OS scheduler, multicores, lost/coalesced signals, physical timing, or backpressure.
 
-### 24.2. Thêm giả định về độ ưu tiên để suy luận
+### 24.2. Adding Priority Assumptions to Reason About
 
-Giả sử ta sửa mô hình để ưu tiên `TIMER` hơn `NETWORK`. Khi nhiều IRQ đang pending, thứ tự xử lý có thể không còn FIFO. Đó không phải “mất sự kiện” nếu cả hai vẫn được xử lý sau đó, nhưng có thể gây **starvation** cho sự kiện ưu tiên thấp nếu nguồn ưu tiên cao liên tục bận.
+Suppose we modify the model to prioritize `TIMER` over `NETWORK`. When multiple IRQs are pending, processing order may no longer be FIFO. That is not "losing events" if both are eventually handled, but it can cause **starvation** for lower-priority events if the high-priority source stays busy continuously.
 
-Trong phần cứng thật, cơ chế ưu tiên còn phụ thuộc mask, nesting, affinity và trạng thái CPU. Không nên lấy một `priority_queue` trong mô phỏng làm bằng chứng rằng kiến trúc cụ thể xử lý ngắt theo đúng cách ấy.
+In real hardware, priority mechanisms also depend on masks, nesting, affinity, and CPU state. You should not treat a `priority_queue` in a simulation as proof that a specific architecture handles interrupts that exact way.
 
-### 24.3. Vì sao các mô hình đơn giản hữu ích?
+### 24.3. Why Are Simple Models Useful?
 
-Chúng cho phép thử những **bất biến**:
+They let us test **invariants**:
 
-- Chỉ dispatch sự kiện ứng dụng đã được kernel đưa vào hàng đợi.
-- Trong mô hình FIFO không coalescing, số sự kiện đã dispatch không vượt số đã được handle.
-- Sau khi xử lý hết, hai queue về rỗng.
+- Only dispatch application events that have already been placed in the queue by the kernel.
+- In a non-coalescing FIFO model, the number of dispatched events never exceeds the number handled.
+- Once everything is processed, both queues become empty.
 
-Nếu muốn mô phỏng sự kiện **có thể bị gộp**, phải đổi bất biến đếm theo chính sách mới. Một mô hình tốt là mô hình nói rõ **điều gì được giả định**, thay vì cố giả làm toàn bộ phần cứng.
+If you want to simulate **coalescible** events, you must update the counting invariants to match the new policy. A good model is one that states explicitly **what is assumed**, rather than pretending to imitate all hardware.
 
-## 25. Các lỗi thường gặp trong thiết kế phản ứng với sự kiện
+## 25. Common Bugs in Event-Handling Design
 
-### 25.1. Busy-wait gây lãng phí
+### 25.1. Wasteful Busy-Waiting
 
 ```python
-# Ý tưởng nguy hiểm khi không có cách sleep/backoff:
+# Risky idea when there is no sleep/backoff:
 # while not work_ready():
 #     pass
 ```
 
-Một vòng thăm dò liên tục có thể làm CPU bận dù chưa có công việc. Với ứng dụng thông thường, chờ qua condition variable, blocking I/O hoặc event loop thường tiết kiệm hơn. Tuy nhiên, trong hệ thống độ trễ rất thấp, **busy polling có thể là lựa chọn có chủ đích**, nên cần đánh giá theo workload.
+A tight polling loop can keep the CPU busy even when there is no work. For typical applications, waiting via condition variables, blocking I/O, or an event loop is more efficient. However, in ultra-low-latency systems, **busy polling can be an intentional choice**, so it must be evaluated per workload.
 
-### 25.2. Handler làm việc quá lâu
+### 25.2. Handler Taking Too Long
 
-Nếu một ISR dành thời gian chạy thuật toán dài hoặc đợi I/O, các sự kiện ưu tiên khác có thể bị trễ. Khi được OS hỗ trợ, nên đẩy công việc dài sang worker/thread theo **đúng ngữ cảnh và hạn chế API**.
+If an ISR spends time running long algorithms or waiting for I/O, other prioritized events can be delayed. Where supported by the OS, long work should be offloaded to a worker/thread following the **proper context and API constraints**.
 
-### 25.3. Quên acknowledge ngắt
+### 25.3. Forgetting to Acknowledge an Interrupt
 
-Với một thiết bị/kiểu IRQ cụ thể, nếu nguồn chưa được acknowledge/clear đúng thứ tự, bộ điều khiển có thể tiếp tục báo ngắt. Điều này có thể dẫn đến storm hoặc khiến nguồn khác bị trễ.
+For a specific device/IRQ type, if the source is not acknowledged/cleared in the proper order, the controller may keep asserting the interrupt. This can lead to an interrupt storm or delay other sources.
 
-**Không có chuỗi thao tác acknowledge chuẩn cho mọi thiết bị.** Phải dựa vào datasheet, driver và API interrupt controller.
+**There is no standard acknowledgment sequence for all devices.** You must rely on datasheets, drivers, and interrupt-controller APIs.
 
-### 25.4. Chặn nguồn ngắt quá lâu
+### 25.4. Masking Interrupt Sources Too Long
 
-Mask quá lâu có thể làm tăng độ trễ xử lý và gây tràn buffer; với những loại báo theo cạnh hoặc controller cụ thể, có thể xảy ra việc bỏ lỡ thông báo nếu giao thức không lưu trạng thái đầy đủ.
+Masking for too long can raise processing latency and overflow buffers; with edge-triggered signaling or specific controllers, notifications can be missed if the protocol does not latch full state.
 
-Nhưng bật ngắt quá sớm khi dữ liệu chia sẻ chưa nhất quán cũng có thể tạo race. Cần xác định **điểm khôi phục an toàn** của giao thức.
+Conversely, unmasking too early while shared data is inconsistent can create races. You must determine the protocol's **safe recovery point**.
 
-### 25.5. Gọi API có thể ngủ ở hard IRQ context
+### 25.5. Calling Sleepable APIs in Hard IRQ Context
 
-Ở hệ thống có hạn chế không được sleep trong hard IRQ, việc đợi mutex kiểu ngủ hoặc thao tác có thể block là lỗi nghiêm trọng. Những việc cần chờ phải chuyển sang **thread/worker** thích hợp.
+In systems with restrictions against sleeping in hard IRQ context, waiting on a sleeping mutex or performing blocking operations is a severe error. Work requiring waiting must be moved to an appropriate **thread/worker**.
 
-Không tự áp một quy tắc chung cho mọi RTOS và mọi đường IRQ; hãy đọc hợp đồng ngữ cảnh của kernel tương ứng.
+Do not apply one blanket rule to all RTOSes and IRQ paths; read the context contract of the corresponding kernel.
 
-### 25.6. Nhầm event thành trạng thái duy nhất
+### 25.6. Confusing an Event with a Single Complete State
 
-Một sự kiện `SOCKET_READABLE` là thông báo điều kiện, không có nghĩa một thông điệp HTTP hoàn chỉnh đang chờ. Nếu parser giả định mỗi notification mang trọn request, có thể xử lý sai dữ liệu bị chia thành nhiều lần đọc.
+A `SOCKET_READABLE` event is a condition notification, not a guarantee that a complete HTTP message is waiting. If a parser assumes every notification carries an entire request, it may mis-handle data split across multiple reads.
 
-Phải dùng **buffer và framing** của giao thức.
+Protocol **buffering and framing** must be used.
 
-### 25.7. Callback đồng bộ làm nghẽn event loop
+### 25.7. Synchronous Callbacks Blocking the Event Loop
 
-Một handler UI chạy phép tính lâu có thể khiến ứng dụng không phản hồi. Dù OS vẫn nhận IRQ, phần mềm ứng dụng không dispatch kịp.
+A UI handler performing long computation can make the application unresponsive. Even though the OS still receives IRQs, the application software fails to dispatch in time.
 
-Giải pháp có thể là chia nhỏ công việc, sử dụng worker thread/process khi phù hợp hoặc chuyển sang phép tính không chặn event loop, đồng thời bảo đảm đồng bộ kết quả.
+Solutions include breaking up work, using worker threads/processes where appropriate, or offloading computation without blocking the event loop while ensuring proper result synchronization.
 
-### 25.8. Race ở thời điểm đánh thức
+### 25.8. Wakeup Races
 
-Một worker kiểm tra “không có việc” rồi ngủ; ngay trước khi ngủ, một handler báo có việc nhưng thông báo không được ghi đúng. Worker có thể ngủ mãi dù queue không rỗng.
+A worker checks "no work" and goes to sleep; right before it sleeps, a handler signals work, but the notification is not recorded properly. The worker may sleep forever even though the queue is non-empty.
 
-Các primitive như condition variable, atomic, eventfd hoặc API wakeup có những **giao thức tránh lost wakeup**, đòi hỏi kiểm tra trạng thái và ngủ/đánh thức được phối hợp đúng.
+Primitives like condition variables, atomics, `eventfd`, or wakeup APIs have **protocols to avoid lost wakeups**, requiring state checks and sleep/wake to be coordinated correctly.
 
-### 25.9. Thông báo bị trùng hoặc mất
+### 25.9. Duplicate or Lost Notifications
 
-Trong hệ thống thông điệp, một broker có thể gửi lại vì timeout. Việc nhận sự kiện **không bảo đảm xử lý chính xác một lần**. Khi có tác dụng phụ không thể lặp tùy tiện, cần định danh request, idempotency và chiến lược ghi nhận kết quả.
+In messaging systems, a broker may resend after a timeout. Receiving an event **does not guarantee exactly-once processing**. When side effects cannot be repeated arbitrarily, request identifiers, idempotency, and result-recording strategies are needed.
 
-### 25.10. Gộp “interrupt”, “signal”, “exception” và “event” làm một
+### 25.10. Lumping "Interrupt," "Signal," "Exception," and "Event" Together
 
-Một thiết kế nói “bất kỳ exception nào cũng phải retry” là rủi ro:
+A design saying "any exception must be retried" is risky:
 
-- Page fault hợp lệ có thể được kernel khắc phục.
-- Lỗi truy cập trái quyền có thể dẫn tới chấm dứt tiến trình.
-- `ValueError` Python có thể biểu thị đầu vào sai.
-- Network timeout có thể có chính sách retry.
-- Tín hiệu chấm dứt yêu cầu cleanup.
+- A valid page fault can be resolved by the kernel.
+- An invalid-permission access fault may lead to process termination.
+- A Python `ValueError` may indicate invalid input.
+- A network timeout may have a retry policy.
+- A termination signal requires cleanup.
 
-Các tình huống ấy khác về **nguồn, khả năng phục hồi và quyền sở hữu**. Cần phân loại theo đúng tầng.
+These cases differ in **origin, recoverability, and ownership**. They must be classified at the right layer.
 
-## 26. Quan sát và gỡ lỗi trên hệ thống thực tế
+## 26. Observing and Debugging on Real Systems
 
-Khi ứng dụng “không nhận được sự kiện”, không nên bắt đầu bằng việc tăng ưu tiên IRQ mà chưa có bằng chứng.
+When an application "does not receive events," you should not start by raising IRQ priority without evidence.
 
-### 26.1. Những lớp cần quan sát
+### 26.1. Layers to Observe
 
-| Tầng | Câu hỏi | Ví dụ dữ liệu hữu ích |
+| Layer | Question | Examples of useful data |
 | --- | --- | --- |
-| Phần cứng | Thiết bị có ghi nhận dữ liệu/trạng thái hoàn tất không? | Device counters, trạng thái queue. |
-| Interrupt controller/CPU | IRQ có được nhận và phân phối tới lõi không? | IRQ counters, affinity, masking. |
-| Kernel/driver | Handler có xử lý, acknowledge và đưa việc sang worker không? | Driver logs, event trace, queue depth. |
-| Scheduler | Task chờ đã được đánh thức chưa, bao lâu mới được chạy? | Wakeup/scheduling latency, run queue. |
-| Runtime/event loop | Callback đã được xếp hàng và dispatch chưa? | Event loop lag, pending tasks, callback duration. |
-| Ứng dụng | Xử lý sự kiện có đúng dữ liệu và hợp đồng không? | Trace ID, metrics request, kết quả xử lý. |
-| Lưu trữ/DB | Sự kiện nghiệp vụ có commit và ghi nhận đúng không? | Transaction logs, idempotency records. |
+| Hardware | Did the device record data or completion status? | Device counters, queue state. |
+| Interrupt controller / CPU | Was the IRQ received and routed to a core? | IRQ counters, affinity, masking. |
+| Kernel / driver | Did the handler process, acknowledge, and queue work to a worker? | Driver logs, event traces, queue depth. |
+| Scheduler | Was the waiting task woken, and how long until it ran? | Wakeup/scheduling latency, run queue. |
+| Runtime / event loop | Was the callback queued and dispatched? | Event-loop lag, pending tasks, callback duration. |
+| Application | Did event handling match data and contract? | Trace IDs, request metrics, processing results. |
+| Storage / DB | Did the business event commit and record properly? | Transaction logs, idempotency records. |
 
-### 26.2. Phân biệt một số số đo
+### 26.2. Distinguishing Certain Metrics
 
-- **IRQ count:** số lần một loại IRQ được ghi nhận theo nguồn đo, không phải số request.
-- **CPU utilization:** tỷ lệ thời gian CPU bận, không tự phân biệt user/kernel/IRQ nếu chưa tách số liệu.
-- **Interrupt rate:** có thể thay đổi do batching/coalescing, không đồng nghĩa thiết bị xử lý ít dữ liệu hơn.
-- **Event-loop lag:** độ trễ điều phối callback, có thể lớn dù CPU không liên tục xử lý IRQ.
-- **End-to-end latency:** bao gồm nhiều tầng, phải gắn với mốc và clock rõ ràng.
+- **IRQ count:** number of times an IRQ type was recorded per the measurement source, not the number of requests.
+- **CPU utilization:** percentage of busy CPU time; does not separate user/kernel/IRQ unless metrics are broken down.
+- **Interrupt rate:** can change due to batching/coalescing; does not imply the device is handling less data.
+- **Event-loop lag:** callback dispatch delay; can be high even when the CPU is not continuously handling IRQs.
+- **End-to-end latency:** spans multiple layers; must be tied to clear milestones and clocks.
 
-### 26.3. Các dấu hiệu thường gợi ý nguyên nhân
+### 26.3. Symptoms That Often Suggest Causes
 
-| Triệu chứng | Khả năng cần điều tra | Không nên kết luận vội |
+| Symptom | Possibilities to investigate | Do not jump to conclusions |
 | --- | --- | --- |
-| IRQ tăng nhanh, thông lượng ứng dụng thấp. | Interrupt storm, nhiều ngắt nhỏ, driver queue lỗi hoặc ứng dụng không tiêu thụ. | “CPU chắc chắn không đủ mạnh”. |
-| IRQ thấp, thông lượng mạng cao. | Interrupt coalescing, batching, DMA, polling theo đợt. | “Thiết bị không báo sự kiện”. |
-| Socket readable nhưng parse HTTP chưa có request. | Chưa đủ bytes/framing, cần đọc tiếp. | “Kernel mất dữ liệu”. |
-| Timer đến hạn nhưng callback trễ. | Event loop bị chặn, scheduler lag, hàng đợi nhiều việc. | “Đồng hồ phần cứng bị hỏng”. |
-| Page faults tăng khi truy cập mảng lớn. | Demand paging, working set, page cache, thiếu RAM. | “Mọi lần fault là truy cập sai”. |
-| Ứng dụng crash với SIGSEGV. | Truy cập native sai, memory corruption, quyền trang. | “Python exception handler đã bắt được”. |
+| IRQs rising rapidly, low app throughput. | Interrupt storm, many small interrupts, faulty driver queue, or app not consuming. | "CPU is definitely too weak." |
+| Low IRQs, high network throughput. | Interrupt coalescing, batching, DMA, periodic polling. | "Device is not reporting events." |
+| Socket readable, but HTTP parse has no request yet. | Incomplete bytes/framing; need to read more. | "Kernel lost data." |
+| Timer due, but callback delayed. | Event loop blocked, scheduler lag, backlog of work. | "Hardware clock is broken." |
+| Page faults increase when scanning a large array. | Demand paging, working set, page cache, low RAM. | "Every fault is an invalid access." |
+| App crashes with SIGSEGV. | Invalid native access, memory corruption, page permissions. | "Python's exception handler caught it." |
 
-### 26.4. Công cụ phụ thuộc hệ điều hành
+### 26.4. OS-Dependent Tools
 
-Trên Linux, những công cụ/cơ chế như `/proc/interrupts`, ftrace/tracepoints, perf, eBPF hoặc thống kê scheduler có thể cung cấp các góc nhìn phù hợp. Trên Windows và hệ khác có công cụ quan sát tương ứng.
+On Linux, tools/mechanisms such as `/proc/interrupts`, ftrace/tracepoints, perf, eBPF, or scheduler statistics can provide suitable views. Windows and other OSes have corresponding observation tools.
 
-Đây là **ví dụ về loại công cụ**, không phải một lệnh đo đúng trên mọi phiên bản và cấu hình. Cần quyền phù hợp, hiểu giới hạn overhead của tracing và đọc tài liệu API thực tế trước khi kết luận.
+These are **examples of tool categories**, not a single measurement command valid on every version and configuration. Appropriate permissions, awareness of tracing overhead, and reading actual API documentation are needed before drawing conclusions.
 
-### 26.5. Đừng quên lỗi quan sát
+### 26.5. Do Not Forget Measurement Errors
 
-Nếu timestamp thiết bị, kernel và ứng dụng dùng các clock hoặc tần suất lấy mẫu khác nhau, kết luận “kernel mất 10 ms” có thể chỉ là sai phương pháp đo.
+If device, kernel, and application timestamps use different clocks or sampling frequencies, concluding "kernel lost 10 ms" might just be a measurement flaw.
 
-Một báo cáo hiệu năng nên ghi:
+A performance report should record:
 
-- Điều kiện tải, máy/OS/runtime.
-- Mốc bắt đầu/kết thúc và đơn vị đo.
-- Clock dùng để tính khoảng thời gian.
-- Phân bố độ trễ (median, percentiles, worst observed), không chỉ trung bình.
-- Cách xử lý outlier và overhead tracing.
+- Load conditions, machine/OS/runtime.
+- Start/end milestones and measurement units.
+- Clock used to compute intervals.
+- Latency distribution (median, percentiles, worst observed), not just average.
+- Outlier handling and tracing overhead.
 
-## 27. Bài toán tổng hợp: máy chủ nhận dữ liệu, cập nhật tồn kho và phản hồi
+## 27. Synthesis Problem: Server Receives Data, Updates Inventory, and Responds
 
-Giả sử một hệ thống có service nhận lệnh mượn sách qua HTTP. Người dùng gửi yêu cầu và mong nhận phản hồi trong thời hạn nhất định.
+Suppose a system has a service receiving book-borrowing commands over HTTP. A user sends a request and expects a response within a deadline.
 
-### 27.1. Đường đi có thể xảy ra
+### 27.1. A Possible Path
 
 ```mermaid
 flowchart TD
-    A["Client gửi HTTP request"] --> B["NIC nhận gói / DMA"]
-    B --> C["Interrupt, batching hoặc polling"]
+    A["Client sends HTTP request"] --> B["NIC receives packet / DMA"]
+    B --> C["Interrupt, batching, or polling"]
     C --> D["Driver + TCP/IP stack"]
     D --> E["Socket readable / completion"]
     E --> F["Event loop / worker"]
-    F --> G["Parse và validate request"]
-    G --> H{"Đủ quyền và còn hàng?"}
-    H -->|Không| I["Trả lỗi nghiệp vụ"]
-    H -->|Có| J["Transaction cập nhật có điều kiện"]
-    J --> K{"Commit thành công?"}
-    K -->|Không| L["Rollback / xử lý lỗi"]
-    K -->|Có| M["Ghi nhận event nghiệp vụ"]
-    M --> N["Trả response"]
+    F --> G["Parse and validate request"]
+    G --> H{"Authorized and in stock?"}
+    H -->|No| I["Return business error"]
+    H -->|Yes| J["Conditional update transaction"]
+    J --> K{"Commit succeeded?"}
+    K -->|No| L["Rollback / error handling"]
+    K -->|Yes| M["Record business event"]
+    M --> N["Return response"]
 ```
 
-Sơ đồ là **một đường đi giả định**, không có nghĩa mọi thư viện HTTP phải dùng đúng một IRQ, một transaction hay một event loop.
+The diagram shows **one hypothetical path**; it does not mean every HTTP library must use exactly one IRQ, one transaction, or one event loop.
 
-### 27.2. Phân loại năm sự kiện
+### 27.2. Classifying Five Events
 
-1. **NIC báo có dữ liệu:** sự kiện cấp thiết bị.
-2. **Kernel thông báo socket đọc được:** sự kiện/điều kiện cấp OS.
-3. **Framework gọi handler HTTP:** sự kiện cấp runtime/ứng dụng.
-4. **DB ghi tồn kho thành công:** kết quả của giao dịch.
-5. **`BookBorrowed` được phát hành:** sự kiện nghiệp vụ, chỉ có nghĩa sau khi các điều kiện cam kết được bảo đảm theo thiết kế.
+1. **NIC signals data arrival:** device-level event.
+2. **Kernel notifies socket readable:** OS-level event/condition.
+3. **Framework invokes HTTP handler:** runtime/application-level event.
+4. **DB updates inventory successfully:** transaction outcome.
+5. **`BookBorrowed` is published:** business event, valid only after commit guarantees are satisfied per design.
 
-Chúng có **điều kiện kích hoạt khác nhau**. Nếu ứng dụng bị lỗi sau bước 3, không thể kết luận 4–5 đã xảy ra.
+They have **different trigger conditions**. If the application fails after step 3, you cannot conclude steps 4–5 happened.
 
-### 27.3. Những nhánh lỗi cần tính tới
+### 27.3. Failure Branches to Account For
 
-- Gói tin đến nhưng network stack từ chối hoặc timeout.
-- Socket có dữ liệu nhưng HTTP payload chưa đủ hoặc sai cú pháp.
-- Request đúng kiểu nhưng tài khoản không có quyền.
-- Tồn kho đọc được nhưng hai request tranh chấp bản cuối.
-- Transaction thất bại sau khi phần tính toán thuần đã thành công.
-- Response gửi đi một phần rồi kết nối bị đóng.
-- Client retry vì không thấy response, dù transaction đã commit.
+- Packet arrives, but the network stack rejects it or times out.
+- Socket has data, but HTTP payload is incomplete or malformed.
+- Request is well-formed, but the account lacks permissions.
+- Inventory is readable, but two requests contend for the last copy.
+- Transaction fails after pure computation already succeeded.
+- Response is partially sent, then the connection closes.
+- Client retries after seeing no response, even though the transaction committed.
 
-### 27.4. Ràng buộc nhất quán
+### 27.4. Consistency Constraints
 
-Một ví dụ bất biến:
+An example invariant:
 
 \[
 \text{available}\ge0
 \]
 
-và số phiếu mượn đang mở không được vượt số bản vật lý có thể cho mượn, theo mô hình dữ liệu đã chọn. Ứng dụng phải bảo vệ điều đó **trong thao tác có thẩm quyền** chứ không kỳ vọng event loop hay interrupt controller tự kiểm tra nghiệp vụ.
+and the number of open loan records must not exceed the number of lendable physical copies, according to the chosen data model. The application must enforce this **inside the authoritative operation**, rather than expecting the event loop or interrupt controller to validate business rules automatically.
 
-### 27.5. Cơ hội phân lớp kiểm thử
+### 27.5. Layered Testing Opportunities
 
-| Phạm vi test | Điều kiểm tra |
+| Test scope | What it verifies |
 | --- | --- |
-| Unit test của parser/logic | Dữ liệu hợp lệ/sai, kiểm tra số lượng và quyền. |
-| Driver/OS integration | Đường hoàn tất I/O, queue, timeout và wakeup thích hợp. |
-| API integration | Gửi payload nhiều phần, request lớn, đóng kết nối sớm. |
-| DB concurrency test | Hai người cùng mượn bản cuối, xác minh bất biến. |
-| End-to-end latency | Các mốc xử lý và phân bố độ trễ dưới tải. |
-| Recovery/retry | Retry không tạo phiếu trùng, xử lý kết quả commit không chắc chắn. |
+| Parser/logic unit tests | Valid/invalid inputs, quantity and permission checks. |
+| Driver/OS integration | Proper I/O completion path, queues, timeouts, and wakeups. |
+| API integration | Multi-part payloads, large requests, early connection closes. |
+| DB concurrency tests | Two users borrowing the last copy simultaneously; verifying invariants. |
+| End-to-end latency | Processing milestones and latency distribution under load. |
+| Recovery/retry | Retries do not create duplicate loans; handling uncertain commit outcomes. |
 
-Điểm mấu chốt: **chạy đúng một IRQ handler** không chứng minh dịch vụ xử lý đúng request; **API test thành công** không thay thế việc thiết kế driver/OS đúng ở tầng dưới.
+Key point: **a working IRQ handler** does not prove the service processes requests correctly; **passing API tests** does not replace proper lower-layer driver/OS design.
 
-## 28. Những ngộ nhận thường gặp
+## 28. Common Misconceptions
 
-| Ngộ nhận | Điều cần hiểu chính xác |
+| Misconception | Accurate understanding |
 | --- | --- |
-| “Ngắt là lệnh gọi hàm thông thường.” | CPU sử dụng đường chuyển điều khiển đặc biệt, lưu trạng thái/đặc quyền theo kiến trúc; gọi hàm chỉ tuân theo ABI/cú pháp thông thường. |
-| “Mọi ngắt đều do thiết bị ngoài gây ra.” | Có các ngoại lệ đồng bộ, trap chủ đích và những thuật ngữ kiến trúc khác nhau; cần xác định nguồn. |
-| “Interrupt và processor exception là một nghĩa trên mọi kiến trúc.” | Phân loại/từ ngữ khác nhau giữa x86, ARM, RISC-V và OS. |
-| “CPU luôn lưu toàn bộ thanh ghi ngay khi IRQ tới.” | CPU lưu phần trạng thái do kiến trúc định nghĩa; phần còn lại có thể do entry code/handler lưu. |
-| “Ngắt xong luôn chạy đúng lệnh tiếp theo.” | Fault có thể thử lại lệnh; trap có thể quay lại sau lệnh; timer có thể dẫn đến task khác. |
-| “Page fault luôn gây crash.” | Demand paging/COW có thể được kernel xử lý rồi thử lại lệnh. |
-| “TLB miss luôn là page fault.” | Một TLB miss có thể được phần cứng xử lý bằng page-table walk mà không chuyển OS vào page-fault handler. |
-| “System call là IRQ từ card mạng.” | System call là entry có chủ đích từ ứng dụng tới kernel, khác nguồn thông báo phần cứng. |
-| “Chuyển sang kernel nghĩa là đã context switch.” | Kernel có thể thực thi thay mặt task hiện tại rồi trở về task đó. |
-| “Timer interrupt luôn đổi tiến trình.” | Scheduler có thể giữ task cũ; policy và runnable state mới quyết định. |
-| “Một IRQ = một gói tin = một HTTP request.” | NIC/driver coalescing, batching; TCP là luồng byte, HTTP là giao thức cao hơn. |
-| “DMA thay thế interrupt.” | DMA chuyển dữ liệu; interrupt có thể báo hoàn tất. Có thể dùng cả hai. |
-| “Không có IRQ tức là thiết bị không có I/O.” | Driver có thể polling hoặc dùng cơ chế completion/batching phù hợp. |
-| “Mask IRQ là xóa mọi sự kiện.” | Pending và edge/level semantics phụ thuộc controller/thiết bị. |
-| “Mọi ISR đều có thể ngủ và gọi API giống worker.” | Hard IRQ context trên nhiều OS không cho phép blocking; threaded IRQ/worker có quy tắc riêng. |
-| “Ngắt càng nhiều thì throughput càng cao.” | Interrupt storm/overhead có thể làm thông lượng giảm; đo dữ liệu thật. |
-| “IRQ ưu tiên cao tự bảo đảm deadline ứng dụng.” | Còn wakeup/scheduling latency, event loop, khóa, I/O và xử lý nghiệp vụ. |
-| “Event-loop callback chạy ngay khi thiết bị phát IRQ.” | Có nhiều tầng kernel, queue, scheduler và runtime. |
-| “`await` tạo một phần cứng interrupt.” | `await` là cú pháp coroutine/điều phối; runtime có nhiều nguồn đánh thức. |
-| “`async` nghĩa là luôn chạy song song trên nhiều lõi.” | Concurrency không tự đồng nghĩa parallel CPU execution. |
-| “Một `recv` trả trọn một HTTP message.” | TCP là stream; cần parser/buffer/framing. |
-| “POSIX signal là cùng object với IRQ vector.” | Signal là giao diện thông báo của OS tới tiến trình/thread; nguồn có thể rất khác. |
-| “Mọi `except` Python bắt được hardware fault.” | Nhiều lỗi CPU/native được kernel xử lý hoặc dẫn tới signal/process termination ngoài ngoại lệ Python bình thường. |
-| “Lỗi khi xử lý event chỉ do phần cứng.” | Có thể từ data validation, giao dịch DB, race, retry và application state. |
-| “Số event bằng số lần gọi handler trên mọi tầng.” | Gộp, retry, lọc và điều phối tạo quan hệ không một–một. |
-| “Ngắt được ghi nhận là giao dịch nghiệp vụ đã commit.” | Điều kiện commit, quyền và tính nhất quán được xử lý ở tầng nghiệp vụ/DB. |
-| “Độ trễ trung bình thấp là bảo đảm thời gian thực.” | Cần xem deadline, worst-case theo giả định, jitter và các nguồn trì hoãn. |
+| "An interrupt is an ordinary function call." | The CPU uses a special control-transfer path, saving state/privileges per architecture; function calls follow normal ABI/syntax. |
+| "All interrupts are caused by external devices." | There are synchronous exceptions, intentional traps, and differing architectural terms; identify the source. |
+| "Interrupt and processor exception mean the same thing on every architecture." | Classification and terminology differ across x86, ARM, RISC-V, and OSes. |
+| "The CPU always saves all registers immediately when an IRQ arrives." | The CPU saves the architecture-defined state; the rest may be saved by entry code/handler. |
+| "After an interrupt, execution always resumes at the very next instruction." | Faults may retry the instruction; traps may return after it; timers may lead to another task. |
+| "A page fault always causes a crash." | Demand paging/COW can be handled by the kernel and the instruction retried. |
+| "A TLB miss is always a page fault." | A TLB miss can be resolved by hardware via a page-table walk without trapping to the OS page-fault handler. |
+| "A system call is an IRQ from the network card." | A system call is an intentional entry from an application into the kernel, distinct from hardware notification sources. |
+| "Entering the kernel means a context switch happened." | The kernel can execute on behalf of the current task and return to that same task. |
+| "A timer interrupt always switches processes." | The scheduler may keep the current task; policy and runnable state decide. |
+| "One IRQ = one packet = one HTTP request." | NIC/driver coalescing and batching exist; TCP is a byte stream, HTTP is a higher-layer protocol. |
+| "DMA replaces interrupts." | DMA moves data; interrupts can signal completion. Both can be used together. |
+| "No IRQs means the device has no I/O." | Drivers may poll or use completion/batching mechanisms. |
+| "Masking an IRQ deletes all events." | Pending behavior and edge/level semantics depend on controller/device. |
+| "Every ISR can sleep and call the same APIs as a worker." | Hard IRQ context on many OSes forbids blocking; threaded IRQs/workers have their own rules. |
+| "More interrupts means higher throughput." | Interrupt storms/overhead can reduce throughput; measure real data. |
+| "High-priority IRQs guarantee application deadlines." | Wakeup/scheduling latency, event loops, locks, I/O, and business logic still remain. |
+| "An event-loop callback runs the instant a device raises an IRQ." | Multiple layers—kernel, queues, scheduler, runtime—lie in between. |
+| "`await` creates a hardware interrupt." | `await` is coroutine/scheduling syntax; runtimes have many wakeup sources. |
+| "`async` always means parallel execution on multiple cores." | Concurrency does not automatically mean parallel CPU execution. |
+| "One `recv` returns a complete HTTP message." | TCP is a stream; a parser/buffer/framing is needed. |
+| "A POSIX signal is the same object as an IRQ vector." | Signals are an OS notification interface to processes/threads; sources vary widely. |
+| "Any Python `except` catches hardware faults." | Many CPU/native errors are handled by the kernel or result in signals/process termination outside normal Python exceptions. |
+| "Event-handling failures only come from hardware." | They can stem from data validation, DB transactions, races, retries, and application state. |
+| "Event counts equal handler call counts at every layer." | Coalescing, retries, filtering, and scheduling create non-one-to-one ratios. |
+| "An acknowledged interrupt means the business transaction committed." | Commit conditions, permissions, and consistency are handled at the business/DB layer. |
+| "Low average latency guarantees real-time deadlines." | Deadlines require examining worst-case under assumptions, jitter, and delay sources. |
 
-## 29. Bài tập thực hành và hướng giải
+## 29. Practice Exercises and Solutions
 
-### Bài 1 — Phân biệt ngắt và ngoại lệ đồng bộ
+### Exercise 1 — Distinguishing Interrupts and Synchronous Exceptions
 
-Xác định loại sự kiện điển hình: (a) card mạng báo dữ liệu; (b) lệnh truy cập trang chưa hiện diện; (c) chương trình thực hiện syscall; (d) callback giao diện nhận click.
+Identify the typical event category: (a) network card signals data; (b) instruction accesses a page not present; (c) program performs a syscall; (d) UI callback receives a click.
 
-**Đáp án:** (a) nguồn phần cứng/IRQ hoặc cơ chế thông báo thiết bị; (b) ngoại lệ đồng bộ, có thể là page fault; (c) entry có chủ đích tới kernel; (d) sự kiện ứng dụng. Các cơ chế có thể liên hệ thành chuỗi nhưng không đồng nhất.
+**Answer:** (a) hardware/IRQ source or device notification mechanism; (b) synchronous exception, likely a page fault; (c) intentional entry into the kernel; (d) application event. These mechanisms can form a chain, but they are not identical.
 
-### Bài 2 — Phạm vi quay lại sau fault
+### Exercise 2 — Return Scope After a Fault
 
-CPU phát hiện page fault khi thực hiện lệnh đọc một địa chỉ ảo hợp lệ nhưng trang chưa có trong RAM. Nếu kernel cấp/nạp trang thành công, chương trình tiếp tục ra sao?
+The CPU detects a page fault while executing an instruction that reads a valid virtual address whose page is not yet in RAM. If the kernel successfully allocates/loads the page, how does the program continue?
 
-**Đáp án:** trong mô hình fault có thể phục hồi, kernel cập nhật ánh xạ rồi trở lại để **thử lại lệnh gây fault** theo cơ chế kiến trúc, thay vì tự ý bỏ qua lệnh đọc.
+**Answer:** in a recoverable fault model, the kernel updates the mapping and returns to **retry the faulting instruction** per the architectural mechanism, rather than skipping the read instruction.
 
-### Bài 3 — Page fault nào không thể khắc phục?
+### Exercise 3 — Which Page Fault Is Unrecoverable?
 
-Hai trường hợp: (1) trang hợp lệ có cơ chế demand paging; (2) chương trình cố ghi vào vùng memory bị cấm ghi mà không có cơ chế khắc phục hợp lệ. Trường hợp nào có thể tiếp tục bình thường?
+Two cases: (1) a valid page under demand paging; (2) a program attempts to write to a write-protected memory region with no valid recovery mechanism. Which case can continue normally?
 
-**Hướng giải:** (1) có thể được kernel xử lý nếu đủ tài nguyên. (2) thường không được phép; OS có thể báo lỗi/chấm dứt tiến trình. Quyết định dựa vào **trạng thái ánh xạ và quyền**, không chỉ tên sự kiện page fault.
+**Solution guide:** (1) can be handled by the kernel if resources permit. (2) is normally disallowed; the OS may report an error or terminate the process. The decision depends on **mapping state and permissions**, not just the event name "page fault."
 
-### Bài 4 — Page fault và TLB miss
+### Exercise 4 — Page Fault vs. TLB Miss
 
-Một địa chỉ ảo đã có ánh xạ hợp lệ nhưng translation không nằm trong TLB. Có nhất thiết hệ điều hành nhận page fault không?
+A virtual address has a valid mapping, but its translation is not in the TLB. Does the operating system necessarily receive a page fault?
 
-**Đáp án:** không. Trên nhiều CPU, TLB miss được phần cứng giải quyết qua page-table walk; chỉ khi điều kiện trang/quyền theo kiến trúc không hợp lệ mới phát sinh fault tương ứng.
+**Answer:** no. On many CPUs, a TLB miss is resolved by hardware via a page-table walk; only when page/permission conditions violate architectural rules is the corresponding fault raised.
 
-### Bài 5 — Chuyển mode khác chuyển process
+### Exercise 5 — Mode Switch vs. Process Switch
 
-Một chương trình gọi `read` và kernel có sẵn dữ liệu trong bộ đệm, trả về rất nhanh. Có bắt buộc xảy ra context switch từ tiến trình A sang tiến trình B không?
+A program calls `read`, and the kernel already has the data in buffer cache and returns very quickly. Must a context switch from process A to process B happen?
 
-**Đáp án:** không. Có thể có user–kernel transition rồi trở về chính task A, không có chuyển task. Nếu I/O cần chờ, kernel có thể block A và lập lịch task khác.
+**Answer:** no. A user–kernel transition can occur and return to the same task A without switching tasks. If I/O must wait, the kernel can block A and schedule another task.
 
-### Bài 6 — Tại sao không gán “mọi ngoại lệ” cho `try/except`?
+### Exercise 6 — Why Not Attribute "All Exceptions" to `try/except`?
 
-Một chương trình Python phát sinh `ValueError` khi chuyển chuỗi không phải số. Một thư viện native khác truy cập địa chỉ sai và bị OS kết thúc tiến trình. Có cùng đường xử lý không?
+A Python program raises `ValueError` when converting a non-numeric string. Another native library accesses an invalid address and is terminated by the OS. Do they follow the same handling path?
 
-**Đáp án:** không bắt buộc. `ValueError` thuộc cơ chế ngoại lệ Python. Lỗi native có thể bắt đầu từ CPU fault rồi được OS chuyển thành signal/exception cấp tiến trình; `except ValueError` không phải bảo vệ chung cho mọi lỗi native.
+**Answer:** not necessarily. `ValueError` belongs to Python's exception mechanism. A native error can start from a CPU fault and be turned by the OS into a process-level signal/exception; `except ValueError` is not a general shield against native memory errors.
 
-### Bài 7 — Timer interrupt có luôn gây preemption?
+### Exercise 7 — Does a Timer Interrupt Always Cause Preemption?
 
-Task A đang chạy thì timer đến hạn. Kernel xử lý timer rồi quyết định tiếp tục A. Điều này có hợp lệ không?
+Task A is running when a timer expires. The kernel handles the timer and decides to resume A. Is this valid?
 
-**Đáp án:** có. Timer đem quyền điều khiển đến kernel, còn scheduler quyết định task chạy tiếp. Không phải mọi tick có nghĩa chuyển task.
+**Answer:** yes. The timer brings control into the kernel, while the scheduler decides which task runs next. Not every tick means a task switch.
 
-### Bài 8 — Vì sao không dùng `sleep` trong hard IRQ?
+### Exercise 8 — Why Not Call `sleep` in Hard IRQ Context?
 
-Trên một kernel có quy tắc hard IRQ context không được block, driver muốn đợi disk I/O trong handler. Nguy cơ?
+On a kernel where hard IRQ context must not block, a driver wants to wait for disk I/O inside the handler. What is the risk?
 
-**Đáp án:** API chờ có thể cần scheduler hoặc context có thể ngủ, trái với giới hạn hard IRQ và có thể gây deadlock/lỗi kernel. Nên ghi nhận tối thiểu rồi chuyển phần việc có thể chờ sang thread/worker thích hợp.
+**Answer:** waiting APIs may require the scheduler or a sleepable context, violating hard-IRQ constraints and risking deadlock/kernel bugs. Minimal recording should be done, moving waitable work to an appropriate thread/worker.
 
-### Bài 9 — Lấy nguồn gốc khi bị interrupt storm
+### Exercise 9 — Finding the Root Cause of an Interrupt Storm
 
-Một lõi bận gần hết thời gian với IRQ từ NIC, nhưng thông lượng HTTP giảm. Hai giả thuyết cần đo?
+One core spends nearly all its time handling NIC IRQs, yet HTTP throughput drops. Name two hypotheses to measure.
 
-**Hướng giải:** kiểm tra thiết bị/driver báo ngắt quá dày do không coalescing hoặc chưa acknowledge; kiểm tra thời gian xử lý IRQ, queue/ring, drop và khả năng worker/ứng dụng tiêu thụ. Không kết luận chỉ từ số IRQ.
+**Solution guide:** check whether the device/driver is raising interrupts too frequently due to lack of coalescing or missing acknowledgment; measure IRQ handling time, queue/ring state, drops, and worker/application consumption rate. Do not draw conclusions from IRQ counts alone.
 
-### Bài 10 — Polling và interrupt
+### Exercise 10 — Polling vs. Interrupts
 
-Một thiết bị có event mỗi 10 giây. Cách nào có thể tiết kiệm CPU hơn: busy polling liên tục hay chờ interrupt?
+A device generates one event every 10 seconds. Which approach typically saves more CPU: continuous busy polling or waiting for an interrupt?
 
-**Đáp án:** thường chờ interrupt tiết kiệm CPU hơn khi rất ít sự kiện vì không liên tục hỏi. Nhưng cần cân nhắc độ trễ và cơ chế phần cứng; polling có sleep hoặc theo lịch cũng là lựa chọn.
+**Answer:** waiting for an interrupt usually saves more CPU when events are very sparse, avoiding continuous checks. Still, latency and hardware mechanisms must be considered; polling with sleep or on a schedule is also an option.
 
-### Bài 11 — DMA có loại bỏ CPU không?
+### Exercise 11 — Does DMA Eliminate CPU Work?
 
-Driver dùng DMA chuyển 4 KiB dữ liệu. CPU còn việc gì?
+A driver uses DMA to transfer 4 KiB of data. What work remains for the CPU?
 
-**Hướng giải:** có thể phải thiết lập descriptor/buffer/quyền DMA, đồng bộ cache/coherency, xử lý hoàn tất, kiểm tra lỗi và báo lên OS/ứng dụng. DMA giảm thao tác copy trực tiếp do CPU, không loại bỏ toàn bộ quản lý I/O.
+**Solution guide:** it may still need to set up descriptors/buffers/DMA permissions, manage cache/coherency synchronization, handle completion, check errors, and notify the OS/application. DMA eliminates CPU byte-by-byte copying, not all I/O management.
 
-### Bài 12 — Một IRQ có phải một packet?
+### Exercise 12 — Is One IRQ Equal to One Packet?
 
-NIC dùng interrupt coalescing để báo sau 32 gói. Nếu quan sát 10 IRQ, có được kết luận đã nhận đúng 10 gói không?
+A NIC uses interrupt coalescing to notify after 32 packets. If 10 IRQs are observed, can you conclude exactly 10 packets arrived?
 
-**Đáp án:** không. Một IRQ có thể đại diện cho nhiều gói, và số gói cần đo từ queue/driver/NIC. Ngay cả công thức 10×32 cũng không đảm bảo chính xác nếu ngưỡng/timer coalescing thay đổi.
+**Answer:** no. One IRQ can represent multiple packets, and packet counts must be measured from queues/driver/NIC. Even `10 × 32` is not guaranteed exact if coalescing thresholds or timers vary.
 
-### Bài 13 — Edge-triggered và level-triggered
+### Exercise 13 — Edge-Triggered vs. Level-Triggered
 
-Một sự kiện readiness có thể được báo theo edge hoặc level. Vì sao ứng dụng edge-triggered thường cần đọc tới khi API cho biết “chưa sẵn sàng”?
+A readiness event can be reported as edge- or level-triggered. Why must edge-triggered applications typically read until the API indicates "not ready"?
 
-**Hướng giải:** nếu chỉ đọc một phần rồi chờ một chuyển tiếp mới, có thể không nhận thêm notification theo quy tắc edge dù buffer còn dữ liệu. Cần tuân thủ API, dùng I/O nonblocking và xử lý điều kiện hết dữ liệu hiện có thích hợp.
+**Solution guide:** if you only read partially and then wait for a new transition, you may receive no further notification under edge rules even though data remains in the buffer. Follow the API contract, use nonblocking I/O, and drain available data properly.
 
-### Bài 14 — Phân biệt ngắt phần cứng với readiness
+### Exercise 14 — Distinguishing Hardware Interrupts from Readiness
 
-NIC đã có gói nhưng socket ứng dụng chưa đủ một dòng kết thúc bằng `\\n` của giao thức tùy biến. Kernel báo socket readable. Có được xử lý một bản ghi hoàn chỉnh ngay không?
+The NIC has received packets, but the application socket does not yet hold a complete `\n`-delimited line of a custom protocol. The kernel marks the socket readable. Can a complete record be processed immediately?
 
-**Đáp án:** chưa. Readiness chỉ cho biết có điều kiện đọc; phải tích lũy bytes và kiểm tra framing (ví dụ dấu kết thúc dòng) trước khi coi một bản ghi đầy đủ.
+**Answer:** not yet. Readiness only signals that reading is possible; bytes must be accumulated and framing checked (such as the newline delimiter) before treating a record as complete.
 
-### Bài 15 — Callback chạy chậm
+### Exercise 15 — Slow Callbacks
 
-Một UI nhận hàng trăm phím mỗi giây nhưng callback xử lý mỗi phím mất 0,5 giây. Nguyên nhân UI bị trễ nằm ở đâu?
+A UI receives hundreds of keystrokes per second, but the callback per key takes 0.5 seconds. Where does the UI delay lie?
 
-**Hướng giải:** event loop không tiêu thụ kịp queue; sự kiện phần cứng có thể đã được OS nhận. Cần giảm công việc trong callback, gộp thao tác phù hợp, tách xử lý nặng sang worker và quản lý thứ tự cập nhật UI.
+**Solution guide:** the event loop cannot drain its queue fast enough; hardware events may already have been received by the OS. Reduce callback work, batch updates appropriately, offload heavy computation to workers, and manage UI update ordering.
 
-### Bài 16 — `async/await` và ngắt
+### Exercise 16 — `async/await` and Interrupts
 
-Trong Python:
+In Python:
 
 ```python
 import asyncio
@@ -1540,129 +1540,129 @@ async def f():
     return 7
 ```
 
-Lệnh `await asyncio.sleep(...)` có bắt buộc tạo một IRQ hardware riêng không?
+Does `await asyncio.sleep(...)` necessarily generate a dedicated hardware IRQ?
 
-**Đáp án:** không. Nó tạm nhường điều phối cho runtime/event loop và chờ timer theo cơ chế runtime/OS. Không có quan hệ “một `await` = một IRQ”.
+**Answer:** no. It temporarily yields control to the runtime/event loop and waits on a timer per runtime/OS mechanisms. There is no "one `await` = one IRQ" correspondence.
 
-### Bài 17 — Race trong coroutine
+### Exercise 17 — Coroutine Races
 
-Hai coroutine cùng đọc `balance=0` rồi đều `await` trước khi gán `balance=1`. Giá trị cuối có thể là bao nhiêu nếu cả hai cùng định tăng một đơn vị?
+Two coroutines both read `balance=0` and then both `await` before assigning `balance=1`. What can the final value be if both intended to increment by one?
 
-**Đáp án:** có thể là 1 thay vì 2 vì **lost update**. Có thể dùng khóa async, một task owner tuần tự hoặc cập nhật atomic/transaction phù hợp. Concurrency không tự bảo đảm thao tác đọc–sửa–ghi là nguyên tử.
+**Answer:** it can be 1 instead of 2 due to a **lost update**. Use an async lock, a sequential owner task, or an atomic/transactional update. Concurrency does not automatically make read-modify-write atomic.
 
-### Bài 18 — Tín hiệu `SIGINT`
+### Exercise 18 — `SIGINT` Signal
 
-Người dùng nhấn Ctrl+C trong terminal. Trên một hệ Unix-like phù hợp, chương trình nhận `SIGINT`. Có được khẳng định Python-level handler chạy trực tiếp trong hardware ISR không?
+The user presses Ctrl+C in a terminal. On an appropriate Unix-like system, the program receives `SIGINT`. Can one claim the Python-level handler runs directly inside a hardware ISR?
 
-**Đáp án:** không. Terminal/OS và cơ chế signal xử lý sự kiện; Python runtime có cách phân phối handler cấp ngôn ngữ. Không thể coi đó là hàm đang chạy trong hard IRQ context.
+**Answer:** no. The terminal/OS and signal mechanism handle the event; the Python runtime dispatches language-level handlers in its own way. It cannot be treated as a function running in hard IRQ context.
 
-### Bài 19 — Sự kiện ứng dụng có thể được tạo mà không có thiết bị
+### Exercise 19 — Application Events Created Without Hardware Devices
 
-Một ứng dụng tự gọi `queue.put("REFRESH")` rồi event loop xử lý callback cập nhật dữ liệu. Có bắt buộc có IRQ thiết bị tương ứng?
+An application calls `queue.put("REFRESH")` on its own, and the event loop runs a data-refresh callback. Must there be a corresponding device IRQ?
 
-**Đáp án:** không. Sự kiện có thể được tạo bởi phần mềm trong cùng tiến trình, dù hoạt động runtime chung có thể cần scheduling hay timer ở tầng dưới.
+**Answer:** no. Events can be produced by software within the same process, even though overall runtime activity may rely on lower-layer scheduling or timers.
 
-### Bài 20 — Thread ưu tiên cao bị chặn
+### Exercise 20 — Blocked High-Priority Thread
 
-Một task ưu tiên cao chờ khóa do task ưu tiên thấp giữ; task ưu tiên trung bình chiếm CPU. Đây là hiện tượng gì?
+A high-priority task waits on a lock held by a low-priority task; a medium-priority task takes the CPU. What phenomenon is this?
 
-**Đáp án:** **priority inversion**. Cơ chế priority inheritance hoặc chính sách nhận khóa thích hợp có thể giúp trong hệ thống hỗ trợ; đặt mọi IRQ ở ưu tiên cao không sửa được quan hệ chờ khóa này.
+**Answer:** **priority inversion**. Priority inheritance or proper locking policies can help in supporting systems; setting every IRQ to high priority does not fix this lock dependency.
 
-### Bài 21 — Tính tổng độ trễ
+### Exercise 21 — Computing Total Latency
 
-Giả sử một mô hình đo tách được:
+Suppose a measurement model separates:
 
-- IRQ latency: 0,2 ms.
-- Kernel/driver xử lý: 0,3 ms.
-- Wakeup/scheduling: 1,5 ms.
-- App callback: 3,0 ms.
+- IRQ latency: 0.2 ms.
+- Kernel/driver processing: 0.3 ms.
+- Wakeup/scheduling: 1.5 ms.
+- App callback: 3.0 ms.
 
-Nếu các đoạn nối tiếp, không chồng lấn và đo trên cùng clock, thời gian end-to-end xấp xỉ bao nhiêu?
+If these segments are sequential, non-overlapping, and measured on the same clock, approximately what is the end-to-end time?
 
-**Đáp án:** \(0{,}2+0{,}3+1{,}5+3{,}0=5{,}0\) ms. Đây là phép cộng theo **giả định mô hình**, không chứng minh rằng mọi hệ thống thật phân rã đúng như vậy.
+**Answer:** \(0.2+0.3+1.5+3.0=5.0\) ms. This sum follows the **model assumptions** and does not prove that every real system decomposes cleanly like this.
 
-### Bài 22 — Deadline và độ trễ trung bình
+### Exercise 22 — Deadlines vs. Average Latency
 
-Một hệ thống có response trung bình 0,5 ms, đôi khi trễ 30 ms. Tác vụ điều khiển phải phản ứng trong 5 ms. Dùng trung bình để xác nhận deadline đã được đảm bảo được không?
+A system has an average response of 0.5 ms, occasionally delayed to 30 ms. A control task must respond within 5 ms. Can the average be used to confirm the deadline is guaranteed?
 
-**Đáp án:** không. Deadline yêu cầu giới hạn độ trễ trong điều kiện đã xác định; cần phân tích worst-case/tail latency và những nguyên nhân làm vượt hạn, không chỉ average.
+**Answer:** no. Deadlines require bounding latency under specified conditions; worst-case/tail latency and causes of overruns must be analyzed, not just the average.
 
-### Bài 23 — Context switch sau ngắt
+### Exercise 23 — Context Switch After an Interrupt
 
-Task A bị ngắt, kernel xử lý timer, quyết định chạy task B. Tại sao phải lưu trạng thái A?
+Task A is interrupted, the kernel handles a timer, and decides to run task B. Why must A's state be saved?
 
-**Đáp án:** để A có thể tiếp tục đúng vị trí và dữ liệu khi được lập lịch lại. Trạng thái cần lưu phụ thuộc CPU/OS; không nhất thiết phải sao chép toàn bộ cache hay RAM tiến trình.
+**Answer:** so A can resume at the exact instruction and data when scheduled again. Which state must be saved depends on CPU/OS; it is not necessary to copy all CPU cache or process RAM.
 
-### Bài 24 — Ngắt trong hệ đa lõi
+### Exercise 24 — Interrupts in a Multicore System
 
-Một NIC báo IRQ trên lõi 0 còn luồng xử lý HTTP chạy trên lõi 2. Điều này có mâu thuẫn không?
+A NIC signals IRQs on core 0 while the HTTP processing thread runs on core 2. Is this contradictory?
 
-**Đáp án:** không. Kernel có thể định tuyến IRQ và đánh thức task trên những lõi khác; xử lý nhiều tầng không bắt buộc nằm cùng lõi. Điều phối ảnh hưởng locality, locking, cache và độ trễ.
+**Answer:** no. The kernel can route IRQs and wake tasks on different cores; multi-layer processing does not have to stay on the same core. Scheduling placement affects locality, locking, caches, and latency.
 
-### Bài 25 — Lỗi mất đánh thức
+### Exercise 25 — Lost Wakeup Bug
 
-Một thread kiểm tra hàng đợi rỗng, sau đó chuẩn bị sleep. Một producer thêm việc và gửi notification vào đúng khoảng giữa nhưng notification không được lưu đúng cách. Rủi ro?
+A thread checks that a queue is empty and then prepares to sleep. A producer adds work and sends a notification right in between, but the notification is not properly recorded. What is the risk?
 
-**Đáp án:** **lost wakeup**, thread có thể ngủ dù còn việc. Dùng primitive synchronization có giao thức kiểm tra trạng thái/đợi/đánh thức đúng, không dựa vào một Boolean không đồng bộ.
+**Answer:** **lost wakeup**—the thread may stay asleep even though work is present. Use synchronization primitives with proper check/wait/wake protocols rather than an unsynchronized Boolean.
 
-### Bài 26 — Tách lớp lỗi mạng
+### Exercise 26 — Separating Network Failure Layers
 
-Một HTTP request thất bại vì:
+An HTTP request fails due to:
 
 1. TCP connection reset.
-2. JSON sai cú pháp.
-3. Người dùng không có quyền.
-4. Hai request cùng tranh bản sách cuối.
+2. Invalid JSON syntax.
+3. Unauthorized user.
+4. Two requests competing for the last copy of a book.
 
-Hãy phân loại.
+Classify them.
 
-**Đáp án:** (1) kết nối/transport; (2) parser/validation; (3) authorization; (4) concurrency/transaction invariant. Tất cả có thể xuất hiện sau đường I/O ban đầu, nhưng **không phải CPU exception của cùng một loại**.
+**Answer:** (1) transport/connection; (2) parser/validation; (3) authorization; (4) concurrency/transaction invariant. All can occur after the initial I/O path, but they are **not the same kind of CPU exception**.
 
-### Bài 27 — Sự kiện nghiệp vụ sau commit
+### Exercise 27 — Business Event After Commit
 
-Service đã nhận request và ghi dòng log “BookBorrowed” **trước khi** DB commit. Sau đó commit thất bại. Có thể coi sự kiện nghiệp vụ thành công không?
+A service receives a request and logs `"BookBorrowed"` **before** the DB commits. Later, the commit fails. Can the business event be considered successful?
 
-**Đáp án:** không, nếu hợp đồng quy định sự kiện chỉ phát sau khi trạng thái được xác nhận. Cần thiết kế ranh giới commit và phát hành tin cậy (có thể cân nhắc outbox), đồng thời xử lý retry/idempotency.
+**Answer:** no, if the contract specifies events are emitted only after state is confirmed. Commit boundaries and reliable publishing (such as considering an outbox) must be designed properly, along with retries/idempotency.
 
-### Bài 28 — Các phép đo bị trộn
+### Exercise 28 — Conflated Metrics
 
-Một báo cáo nói “100 interrupt mỗi giây nên mạng tối đa 100 gói/giây”. Lập luận sai ở đâu?
+A report states "100 interrupts per second, so the network handles at most 100 packets/sec." Where is the reasoning flawed?
 
-**Đáp án:** một IRQ có thể đại diện cho nhiều gói, các gói có thể được xử lý qua polling/coalescing hoặc queue khác. Phải đo gói/byte/thông lượng theo NIC và network stack; không suy trực tiếp từ IRQ count.
+**Answer:** one IRQ can represent multiple packets, and packets may be processed via polling/coalescing or other queues. Packets/bytes/throughput must be measured at the NIC and network stack, not inferred directly from IRQ counts.
 
-### Bài 29 — Bảo vệ ngữ cảnh handler
+### Exercise 29 — Protecting Handler Context
 
-Một driver dùng mutex có thể sleep bên trong hard IRQ handler theo thiết kế OS không cho phép ngủ trong ngữ cảnh ấy. Sửa bằng cách nào?
+A driver uses a sleepable mutex inside a hard IRQ handler on an OS that forbids sleeping in that context. How should it be fixed?
 
-**Hướng giải:** handler làm phần thiết yếu không blocking, ghi nhận trạng thái bằng primitive phù hợp và lên lịch worker/thread để xử lý công việc cần sleep. Cần tuân thủ API đồng bộ và memory ordering của OS/thiết bị.
+**Solution guide:** keep non-blocking essential work in the handler, record state with appropriate primitives, and schedule a worker/thread for sleepable work. Follow the OS/device's synchronization APIs and memory ordering rules.
 
-### Bài 30 — Điền đường đi từ phím tới ứng dụng
+### Exercise 30 — Ordering the Path from Keypress to Application
 
-Sắp xếp các bước: callback giao diện; controller/driver; nhấn phím; event queue ứng dụng; OS input subsystem.
+Order the steps: UI callback; controller/driver; keypress; application event queue; OS input subsystem.
 
-**Đáp án khái quát:** nhấn phím → controller/driver và cơ chế thông báo thiết bị → OS input subsystem → event queue ứng dụng → callback giao diện. Có thể có window system/IME và những tầng khác xen vào tùy môi trường.
+**General answer:** keypress → controller/driver and device notification mechanism → OS input subsystem → application event queue → UI callback. Window systems/IMEs and other layers may sit in between depending on the environment.
 
-### Bài 31 — Trường hợp “đã có dữ liệu” nhưng chưa có thông điệp
+### Exercise 31 — "Data Available" Without a Complete Message
 
-Một giao thức của bạn dùng độ dài 4 byte ở đầu mỗi message; trong socket buffer hiện chỉ có 2 byte. Kernel báo readable. Có được parse một message không?
+Your protocol uses a 4-byte length prefix per message; only 2 bytes are currently in the socket buffer. The kernel reports readable. Can you parse a message yet?
 
-**Đáp án:** chưa. Phải tích lũy đủ phần header 4 byte rồi mới biết độ dài payload, sau đó đọc đủ payload theo framing. Readable không bảo đảm thông điệp hoàn chỉnh.
+**Answer:** not yet. You must accumulate the full 4-byte header to learn the payload length, then read the full payload per framing rules. Readable does not guarantee a complete message.
 
-### Bài 32 — Khi nào dùng polling có chủ đích?
+### Exercise 32 — When Is Intentional Polling Appropriate?
 
-Một thiết bị sinh dữ liệu tốc độ rất cao, ứng dụng đang xử lý lô hàng liên tục, chi phí nhận IRQ cho từng mẩu dữ liệu cao. Có thể cân nhắc gì?
+A device generates data at very high speed, the application is continuously processing batches, and per-item IRQ overhead is high. What can be considered?
 
-**Hướng giải:** batching, polling theo budget, interrupt coalescing hoặc cơ chế hybrid nếu OS/driver cho phép. Đo thông lượng, CPU và tail latency; không áp một kỹ thuật cho mọi tải.
+**Solution guide:** batching, budgeted polling, interrupt coalescing, or hybrid mechanisms if supported by the OS/driver. Measure throughput, CPU, and tail latency; do not apply one technique to every load.
 
-### Bài 33 — ISR không thay thế kiểm tra an toàn
+### Exercise 33 — ISRs Do Not Replace Safety Validation
 
-Một controller báo đã nhận dữ liệu từ thiết bị. Ứng dụng thấy `quantity=-3` trong request. Có được nói “IRQ hợp lệ nên request hợp lệ” không?
+A controller reports receiving data from a device. The application sees `quantity=-3` in the request. Can you say "the IRQ was valid so the request is valid"?
 
-**Đáp án:** không. IRQ chỉ báo sự kiện thiết bị ở tầng thấp. Ứng dụng vẫn phải kiểm tra schema, kiểu, miền giá trị và quy tắc nghiệp vụ trước khi ghi trạng thái.
+**Answer:** no. An IRQ only signals a low-level device event. The application must still validate schema, types, value ranges, and business rules before updating state.
 
-### Bài 34 — Dự đoán output mô phỏng
+### Exercise 34 — Predicting Simulation Output
 
-Với mô hình `ToyComputer` ở mục 24, nếu gọi:
+Given the `ToyComputer` model in Section 24, if we call:
 
 ```python
 computer = ToyComputer()
@@ -1672,62 +1672,62 @@ assert computer.ready_events[0] == "TIMER"
 assert not any(entry.startswith("app:") for entry in computer.log)
 ```
 
-Vì sao chưa có log `app:handle:TIMER`?
+Why is there no `app:handle:TIMER` log entry yet?
 
-**Đáp án:** ví dụ có hai bước tách biệt: `service_irq` thêm sự kiện vào hàng đợi ứng dụng, còn `dispatch_app_event` mới gọi xử lý app. Chỉ nhận/handle IRQ không đồng nghĩa callback đã chạy.
+**Answer:** the example separates two steps: `service_irq` places the event into the application's ready queue, whereas `dispatch_app_event` is what invokes the app handler. Receiving/handling an IRQ does not mean the callback has run.
 
-### Bài 35 — Phân loại ngoại lệ x86
+### Exercise 35 — x86 Exception Classification
 
-Trong phân loại x86 quen thuộc, trường hợp nào thường cho phép thử lại lệnh gây lỗi sau khi kernel khắc phục: fault hay trap?
+In the familiar x86 classification, which case typically allows retrying the offending instruction after kernel recovery: fault or trap?
 
-**Đáp án:** **fault**, ví dụ page fault có thể phục hồi. Trap thường báo sau lệnh theo cơ chế loại trap tương ứng. Cần xem quy tắc kiến trúc cụ thể, không áp máy móc cho mọi CPU.
+**Answer:** **fault**, such as a recoverable page fault. Traps typically report after the instruction under their corresponding trap mechanism. Always check specific architectural rules rather than applying them mechanically to all CPUs.
 
-### Bài 36 — Phân tích ranh giới trách nhiệm
+### Exercise 36 — Analyzing Responsibility Boundaries
 
-Trong dịch vụ mượn sách, nhóm kernel đảm bảo socket thức dậy đúng, nhưng cuối cùng có hai phiếu mượn cho một bản. Nhóm nào và loại bất biến nào cần điều tra?
+In the book-borrowing service, the kernel team ensured sockets wake up properly, yet two loan records ended up created for a single copy. Which team and which invariant should be investigated?
 
-**Hướng giải:** xử lý đúng I/O không chứng minh DB/ứng dụng đúng. Điều tra transaction isolation, conditional update, unique constraint và logic tạo phiếu; xác minh bất biến “không cho mượn vượt số bản” trên nguồn dữ liệu có thẩm quyền.
+**Solution guide:** correct I/O handling does not prove DB/application logic is correct. Investigate transaction isolation, conditional updates, unique constraints, and loan-creation logic; verify the invariant "do not lend more copies than exist" on the authoritative data store.
 
-## 30. Bảng kiểm khi thiết kế hoặc phân tích hệ thống sự kiện
+## 30. Checklist When Designing or Analyzing Event Systems
 
-| Câu hỏi | Điều cần xác định |
+| Question | What to determine |
 | --- | --- |
-| Sự kiện phát sinh từ đâu? | Thiết bị, lệnh hiện tại, system call, OS signal hay application queue? |
-| Ngắt ngoài hay ngoại lệ đồng bộ? | Phân biệt nguồn và khả năng gắn với lệnh. |
-| Thuật ngữ thuộc kiến trúc nào? | Không mang nguyên phân loại x86 sang mọi CPU. |
-| CPU lưu trạng thái gì? | Trạng thái theo kiến trúc, phần do entry/handler lưu thêm. |
-| Sau handler quay lại đâu? | Thử lại lệnh, tiếp theo, chuyển task hay kết thúc tiến trình? |
-| Có thay đặc quyền không? | Chuyển user/kernel và chuyển task là hai quyết định khác nhau. |
-| Nguồn IRQ có mask/priority/nesting không? | Hiểu controller, pending, acknowledge và nguồn device. |
-| Sự kiện có bị gộp không? | Đừng đếm IRQ như message hoặc packet. |
-| Có DMA không? | Hiểu luồng dữ liệu, vùng bộ nhớ, đồng bộ và thông báo hoàn tất. |
-| Handler có được block/sleep không? | Tuân thủ hard IRQ/threaded worker context tương ứng. |
-| Việc nào cần xử lý trì hoãn? | Đẩy phần dài sang worker có quyền chờ phù hợp. |
-| Có hàng đợi dùng chung không? | Kiểm tra race, memory ordering, lost wakeup và backlog. |
-| Timer có yêu cầu deadline không? | Đo cả kernel, scheduler và ứng dụng, không chỉ average. |
-| I/O API báo readiness hay completion? | Xử lý nonblocking, framing và retry theo API. |
-| Event loop có bị chặn không? | Quan sát callback duration, lag, pending task. |
-| Async task có thể bị hủy không? | Có đường cleanup và quy tắc quyền sở hữu tài nguyên. |
-| Có signal hoặc runtime exception không? | Không nhầm với hardware IRQ handler. |
-| Sự kiện nghiệp vụ được phát sau điều kiện gì? | Phụ thuộc transaction, quyền, tính nhất quán và idempotency. |
-| Có metrics cho từng tầng không? | IRQ, queue, scheduler, runtime, API, DB và end-to-end. |
-| Có test thất bại và tải cao không? | Timeout, client disconnect, race, queue đầy, lỗi driver nếu trong phạm vi. |
+| Where does the event originate? | Device, current instruction, system call, OS signal, or application queue? |
+| External interrupt or synchronous exception? | Distinguish source and whether it is tied to an instruction. |
+| Which architecture's terminology applies? | Do not carry x86 classification blindly to every CPU. |
+| What state does the CPU save? | Architecture-defined state vs. what entry/handler saves additionally. |
+| Where does control return after the handler? | Retry instruction, next instruction, task switch, or process termination? |
+| Does privilege level change? | User/kernel transition and task switch are two separate decisions. |
+| Does the IRQ source have masking/priority/nesting? | Understand controller, pending state, acknowledgment, and device source. |
+| Can events be coalesced? | Do not count IRQs as messages or packets. |
+| Is DMA involved? | Understand data flow, memory regions, synchronization, and completion notifications. |
+| Can the handler block/sleep? | Obey hard IRQ / threaded worker context rules accordingly. |
+| What work needs to be deferred? | Offload long work to a worker with proper wait capabilities. |
+| Are there shared queues? | Check for races, memory ordering, lost wakeups, and backlogs. |
+| Does a timer have deadline requirements? | Measure kernel, scheduler, and application—not just average. |
+| Does the I/O API report readiness or completion? | Handle nonblocking, framing, and retries per the API. |
+| Can the event loop get blocked? | Monitor callback duration, lag, and pending tasks. |
+| Can async tasks be cancelled? | Have cleanup paths and resource-ownership rules. |
+| Are signals or runtime exceptions involved? | Do not confuse them with hardware IRQ handlers. |
+| After what conditions are business events emitted? | Depends on transactions, permissions, consistency, and idempotency. |
+| Are metrics collected per layer? | IRQs, queues, scheduler, runtime, API, DB, and end-to-end. |
+| Are failure and high-load tests present? | Timeouts, client disconnects, races, full queues, and driver errors if in scope. |
 
-## 31. Tổng kết
+## 31. Summary
 
-**Ngắt, ngoại lệ bộ xử lý và phản ứng với sự kiện** là những cơ chế ở các tầng khác nhau cùng giúp máy tính xử lý điều kiện bên ngoài luồng lệnh bình thường. Chúng cần được nối với nhau bằng một mô hình chính xác thay vì dùng từ “interrupt” cho mọi callback hoặc lỗi.
+**Interrupts, processor exceptions, and event handling** are mechanisms across different layers that together help a computer handle conditions outside normal instruction flow. They must be connected using an accurate model rather than calling every callback or error an "interrupt."
 
-Các kết luận quan trọng:
+Key conclusions:
 
-- **Ngắt phần cứng** thường thông báo một sự kiện bất đồng bộ từ thiết bị/controller tới CPU. **Ngoại lệ bộ xử lý** thường gắn với một lệnh hay thao tác đang thực thi. **System call** là một chuyển điều khiển có chủ đích qua ranh giới đặc quyền.
-- **CPU dùng vector/entry và cơ chế lưu trạng thái** để thực thi handler; trạng thái nào được tự lưu tùy kiến trúc. Chuyển sang kernel **không tự đồng nghĩa** chuyển tiến trình.
-- **Fault không nhất thiết là lỗi chết.** Page fault do demand paging hoặc copy-on-write có thể được kernel xử lý, rồi thử lại lệnh. Phải phân biệt fault với trap/abort theo thuật ngữ kiến trúc.
-- **Ngắt timer** có thể trao cơ hội cho scheduler điều phối task. Nó không bắt buộc tạo context switch ở mỗi lần phát sinh.
-- **I/O dùng nhiều cơ chế bổ sung:** polling, IRQ, DMA, batching, readiness và completion. Một IRQ **không tương ứng một gói tin, một system call hay một event ứng dụng**.
-- **ISR có ngữ cảnh hạn chế.** Nhiều OS yêu cầu hard IRQ handler ngắn và không blocking, chuyển việc dài sang worker hoặc cơ chế deferred phù hợp.
-- **Event loop và `async/await` là cơ chế phần mềm.** Callback có thể chạy muộn hơn thông báo thiết bị; coroutine có thể gặp race khi chia sẻ trạng thái.
-- **Signal, runtime exception và business event khác CPU exception.** Ví dụ `ValueError` Python và sự kiện `BookBorrowed` có những nguồn, quyền xử lý và quy tắc đúng sai riêng.
-- **Độ trễ phải được đo end-to-end.** IRQ latency thấp không bảo đảm response ứng dụng đáp ứng deadline nếu scheduler, event queue hoặc DB đang chậm.
-- **An toàn và nhất quán không được cấp bởi IRQ.** Xác thực đầu vào, phân quyền, bảo vệ giao dịch và xử lý retry phải được thiết kế ở đúng tầng.
+- **Hardware interrupts** typically notify the CPU of an asynchronous event from a device/controller. **Processor exceptions** are typically tied to a executing instruction or operation. **System calls** are intentional control transfers across a privilege boundary.
+- **CPUs use vectors/entry paths and state-saving mechanisms** to execute handlers; what is automatically saved depends on the architecture. Transitioning into the kernel **does not automatically mean** switching processes.
+- **A fault is not necessarily a fatal error.** Page faults from demand paging or copy-on-write can be resolved by the kernel and the instruction retried. Faults must be distinguished from traps and aborts per architectural terminology.
+- **Timer interrupts** give the scheduler an opportunity to dispatch tasks. They do not force a context switch on every tick.
+- **I/O uses multiple complementary mechanisms:** polling, IRQs, DMA, batching, readiness, and completion. One IRQ **does not correspond to one packet, one system call, or one application event**.
+- **ISRs operate in a constrained context.** Many OSes require hard IRQ handlers to be short and non-blocking, deferring longer work to workers or suitable deferred mechanisms.
+- **Event loops and `async/await` are software mechanisms.** Callbacks may run later than device notifications; coroutines can still hit races on shared state.
+- **Signals, runtime exceptions, and business events differ from CPU exceptions.** For example, Python's `ValueError` and a `BookBorrowed` event have distinct origins, handling privileges, and correctness rules.
+- **Latency must be measured end-to-end.** Low IRQ latency does not guarantee application responses meet deadlines if the scheduler, event queue, or DB is slow.
+- **Safety and consistency are not provided by IRQs.** Input validation, authorization, transaction protection, and retry handling must be designed at the proper layers.
 
-Khi quan sát một sự kiện, hãy hỏi bốn câu theo thứ tự: **“Sự kiện này xuất hiện ở tầng nào? Ai tiếp nhận và xếp việc? Bằng cơ chế nào công việc được chạy tiếp? Và điều kiện nào chứng minh tác dụng mong muốn thực sự hoàn tất?”**. Trả lời rõ bốn câu ấy giúp nối kiến thức kiến trúc máy tính với hệ điều hành, mạng, cơ sở dữ liệu, thuật toán và thiết kế ứng dụng có khả năng phản ứng đúng thời điểm.
+When observing an event, ask four questions in order: **"At which layer does this event originate? Who receives and queues it? By what mechanism is follow-up work run? And what condition proves the intended effect actually completed?"** Answering these four questions clearly connects computer architecture to operating systems, networking, databases, algorithms, and timely reactive application design.

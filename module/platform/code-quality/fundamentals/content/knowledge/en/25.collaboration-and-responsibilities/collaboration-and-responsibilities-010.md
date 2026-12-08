@@ -1,242 +1,242 @@
-# Dùng sự cố và khó khăn bảo trì làm đầu vào cải thiện
+# Using Incidents and Maintenance Friction as Input for Improvement
 
-Một dịch vụ gửi thông báo đơn hàng hoạt động bình thường trong nhiều tuần. Sau một đợt gián đoạn mạng, message broker phát lại một số message chưa được xác nhận. Khách hàng nhận cùng một thông báo hai lần. Nhóm xử lý sự cố bằng cách khởi động lại consumer và giảm tốc độ nhận message. Hệ thống ổn định trở lại, nhưng vài tuần sau tình trạng lặp lại.
+An order-notification service runs smoothly for weeks. Following a network interruption, the message broker redelivers several unacknowledged messages. Customers receive the exact same notification twice. The team mitigates the incident by restarting the consumer and throttling consumption rate. The system stabilizes, yet weeks later the same issue recurs.
 
-Nếu chỉ ghi nhận “đã khởi động lại consumer thành công”, nhóm đã xử lý triệu chứng trước mắt mà chưa học được vì sao một message được xử lý lặp. Nếu điều tra sâu hơn, có thể phát hiện consumer chưa có cơ chế idempotency, test không mô phỏng redelivery và dashboard không hiển thị tỷ lệ xử lý trùng.
+Recording only “consumer restarted successfully” addresses the immediate symptom without learning why a message was processed twice. Digging deeper may reveal the consumer lacked idempotency, tests never simulated redelivery, and dashboards lacked duplicate-processing metrics.
 
-**Sự cố và khó khăn bảo trì là dữ liệu phản hồi về chất lượng của hệ thống.** Chúng cho biết những giả định nào đã không đúng, ranh giới nào khó hiểu, kiểm thử nào chưa đủ và quy trình nào đang làm công việc thường ngày trở nên tốn kém.
+**Incidents and maintenance friction are feedback data about system quality.** They expose inaccurate assumptions, confusing boundaries, insufficient tests, and workflows that make daily engineering unnecessarily costly.
 
-Trong module **CODE_QUALITY_FUNDAMENTALS**, chúng ta tìm hiểu những thuộc tính quyết định mã nguồn có **đáng tin cậy, dễ hiểu và dễ thay đổi** hay không. Ở chương **Cộng tác và trách nhiệm**, việc dùng sự cố và khó khăn bảo trì làm đầu vào cải thiện giúp nhóm biến kinh nghiệm vận hành thành thay đổi cụ thể trong code, test, tài liệu, observability và quy trình làm việc.
+In the **CODE_QUALITY_FUNDAMENTALS** module, we study the attributes that determine whether source code is **reliable, understandable, and changeable**. Within the **Collaboration and Responsibilities** chapter, using incidents and maintenance friction as improvement inputs helps teams convert operational pain into concrete improvements in code, tests, docs, observability, and workflows.
 
-Bài học này trình bày cách học từ sự cố mà không đổ lỗi cá nhân, nhận diện ma sát bảo trì trước khi chúng trở thành sự cố, chọn hành động có tác động và kiểm tra xem cải thiện có thực sự hiệu quả hay không.
+This lesson covers how to learn from incidents without personal blame, spot maintenance friction before it turns into outages, pick high-leverage actions, and verify whether improvements actually worked.
 
-## 1. Sự cố và khó khăn bảo trì nói lên điều gì?
+## 1. What Do Incidents and Maintenance Friction Reveal?
 
-**Sự cố (incident)** là một sự kiện làm dịch vụ, dữ liệu, bảo mật hoặc trải nghiệm người dùng suy giảm so với mức mong đợi. Sự cố có thể là gián đoạn lớn, lỗi một phần, mất dữ liệu, xử lý sai giao dịch hoặc một lần suýt gây ảnh hưởng nhưng được phát hiện kịp thời.
+An **incident** is an event that degrades service availability, data integrity, security, or user experience below expected levels. It can be a major outage, partial failure, data loss, corrupted transaction, or a near miss caught just in time.
 
-**Khó khăn bảo trì (maintenance friction)** là chi phí hoặc trở ngại lặp lại khi nhóm cần hiểu, sửa, kiểm thử, triển khai hay vận hành hệ thống. Nó có thể chưa gây outage, nhưng làm mỗi thay đổi chậm hơn và tăng xác suất sai sót.
+**Maintenance friction** is recurring cost or drag whenever the team needs to understand, modify, test, deploy, or operate the system. It may not cause an outage today, yet it slows every change and raises the odds of mistakes.
 
-| Nguồn tín hiệu | Ví dụ | Điều có thể cần cải thiện |
+| Signal Source | Example | What May Need Improvement |
 | --- | --- | --- |
-| Sự cố production | Consumer xử lý cùng một event hai lần. | Idempotency, transaction boundary, test redelivery. |
-| Lỗi hồi quy | Sửa chính sách giá ở một luồng nhưng quên luồng khác. | Nơi sở hữu quy tắc, contract test, loại bỏ sao chép sai khái niệm. |
-| Near miss | Một secret được phát hiện trong PR trước khi phát hành. | Secret scanning, quy trình xử lý credential và hướng dẫn developer. |
-| Hỗ trợ khách hàng | Người dùng thường xuyên không hiểu vì sao thao tác bị từ chối. | Thông báo lỗi, tài liệu và hợp đồng API. |
-| Khó điều tra | Mất 90 phút mới xác định được request đi qua service nào. | Correlation ID, trace, log có ngữ cảnh và ownership. |
-| Test khó viết | Một thay đổi nhỏ phải khởi động nhiều dịch vụ thật. | Ranh giới phụ thuộc, fixture và test architecture. |
-| Build chậm | Developer phải chờ cả suite dài để phát hiện lỗi biên đơn giản. | Phân tầng test và tối ưu pipeline. |
-| Thao tác thủ công lặp | Mỗi lần release phải sửa config trực tiếp trên máy chủ. | Automation, review cấu hình và quy trình triển khai. |
-| Tri thức tập trung | Chỉ một người biết cách khôi phục một loại dữ liệu. | Runbook, quyền sở hữu và diễn tập chuyển giao. |
+| Production incident | Consumer processes the same event twice. | Idempotency, transaction boundaries, redelivery tests. |
+| Regression bug | Pricing rule updated in one flow yet missed in another. | Rule ownership, contract tests, removing duplicated concepts. |
+| Near miss | A secret caught in a PR before release. | Secret scanning, credential handling workflow, developer guidance. |
+| Customer support | Users repeatedly confused why actions are rejected. | Error messages, documentation, API contracts. |
+| Hard debugging | Takes 90 minutes just to trace which services a request hit. | Correlation IDs, traces, contextual logs, ownership. |
+| Hard-to-write tests | Small edits require booting multiple live services. | Dependency boundaries, fixtures, test architecture. |
+| Slow builds | Developers wait for an entire suite to catch a simple boundary bug. | Test layering and pipeline optimization. |
+| Repetitive manual steps | Every release requires editing config directly on servers. | Automation, config review, deployment workflow. |
+| Concentrated knowledge | Only one person knows how to recover a data type. | Runbooks, ownership, transfer drills. |
 
-Không phải mọi khó khăn đều là lỗi thiết kế mã nguồn. Có thể nguyên nhân nằm ở môi trường, quyền truy cập, công cụ, phân công hoặc quy trình. Nhưng tất cả đều là **tín hiệu đáng điều tra** nếu chúng ảnh hưởng tới khả năng thay đổi và độ tin cậy của sản phẩm.
+Not every friction point is a code-design flaw. Root causes can lie in environments, access permissions, tools, role allocation, or processes. Still, every recurring drag is a **signal worth investigating** if it hurts changeability or product reliability.
 
-## 2. Phân biệt triệu chứng, nguyên nhân gần và điều kiện góp phần
+## 2. Separating Symptoms, Proximate Causes, and Contributing Conditions
 
-Khi có sự cố, nhóm thường nhìn thấy một triệu chứng rõ ràng trước:
+During an incident, the team usually sees a clear symptom first:
 
-- API trả 500.
-- Queue tăng liên tục.
-- Một giao dịch bị xử lý hai lần.
-- Một nhóm người dùng không đăng nhập được.
-- Database hết connection.
-- Bản phát hành phải rollback.
+- API returns 500.
+- Queue depth grows continuously.
+- A transaction executes twice.
+- A cohort of users cannot log in.
+- Database exhausts connections.
+- A release requires rollback.
 
-Triệu chứng cho biết **điều gì đã xảy ra**, nhưng chưa giải thích vì sao hệ thống cho phép nó xảy ra.
+Symptoms tell **what happened**, not why the system permitted it to happen.
 
-Có thể phân tích theo các lớp:
+Analyze across layers:
 
-| Lớp | Câu hỏi | Ví dụ trong sự cố message lặp |
+| Layer | Question | Example in Duplicate-Message Incident |
 | --- | --- | --- |
-| **Tác động** | Người dùng hoặc hệ thống bị ảnh hưởng thế nào? | Một số khách hàng nhận hai email xác nhận. |
-| **Triệu chứng** | Quan sát được điều gì? | Consumer gửi cùng nội dung nhiều lần. |
-| **Nguyên nhân gần (proximate cause)** | Sự kiện trực tiếp nào kích hoạt? | Broker redeliver message sau khi không nhận được acknowledgment. |
-| **Điều kiện góp phần** | Điều gì làm sự kiện có thể gây tác động? | Consumer gửi email trước khi ghi trạng thái hoàn tất. |
-| **Lỗ hổng kiểm soát** | Vì sao hệ thống không ngăn hoặc phát hiện sớm? | Không có idempotency key và metric duplicate delivery. |
-| **Yếu tố hệ thống** | Bối cảnh nào làm vấn đề dễ xuất hiện? | Retry là một phần thiết kế nhưng chưa có hợp đồng xử lý lặp xuyên suốt. |
+| **Impact** | How were users or systems affected? | Some customers received two confirmation emails. |
+| **Symptom** | What was observed? | Consumer sent identical notifications repeatedly. |
+| **Proximate cause** | Which direct event triggered it? | Broker redelivered messages after missing acknowledgments. |
+| **Contributing condition** | What allowed that event to cause harm? | Consumer sent emails before recording completion state. |
+| **Control gap** | Why didn’t the system prevent or catch it early? | No idempotency key and no duplicate-delivery metric. |
+| **Systemic factor** | What context made the flaw likely? | Retries were assumed by design without an end-to-end deduplication contract. |
 
-Không nên dừng ở một câu như “do broker gửi lại message”. Redelivery có thể là hành vi bình thường của hệ thống message delivery. Câu hỏi quan trọng hơn là **consumer có được thiết kế để chịu được việc gửi lại hay không**.
+Never stop at “because the broker redelivered the message.” Redelivery is normal behavior in message-driven architectures. The deeper question is **whether the consumer was built to tolerate redeliveries safely**.
 
-Cũng không nên cố tìm một “nguyên nhân gốc duy nhất” cho mọi sự cố. Một sự cố thường xuất hiện khi nhiều điều kiện cùng hội tụ: thay đổi code, cấu hình, dữ liệu, tải, dependency, công cụ giám sát và cách con người tương tác với hệ thống.
+Likewise, avoid hunting for one “single root cause” behind every outage. Incidents typically emerge when multiple conditions align: code changes, config, data, load, dependencies, monitoring blind spots, and how humans interact with the system.
 
-## 3. Học từ sự cố theo cách không đổ lỗi
+## 3. Learning from Incidents Without Blame
 
-Một buổi review sự cố hữu ích tập trung vào **hệ thống đã được thiết kế, triển khai và vận hành như thế nào trong bối cảnh thực tế**.
+A productive incident review examines **how the system was designed, deployed, and operated under real conditions**.
 
-Cách hỏi có tính buộc tội:
+Blame-oriented questions:
 
-- Ai đã quên kiểm tra?
-- Vì sao người đó không biết?
-- Sao lại triển khai vào thời điểm đó?
-- Ai chịu trách nhiệm cho outage?
+- Who forgot to check?
+- Why didn’t they know?
+- Why did they deploy at that hour?
+- Who is responsible for this outage?
 
-Những câu hỏi này thường dẫn tới câu trả lời cá nhân và ít làm rõ điều kiện hệ thống.
+These invite defensive personal answers and obscure systemic conditions.
 
-Cách hỏi có ích hơn:
+More useful questions:
 
-- Người thực hiện nhìn thấy thông tin nào tại thời điểm quyết định?
-- Hướng dẫn và công cụ lúc đó khuyến khích hành động nào?
-- Hệ thống có cảnh báo trước khi tác động lan rộng không?
-- Có điều kiện nào khiến một hành động hợp lý lại tạo ra kết quả không mong muốn?
-- Một kiểm soát nào có thể giúp người khác phát hiện hoặc ngăn tình huống tương tự?
+- What information was visible to the actor when making the decision?
+- Which behaviors did tools and guides encourage at that moment?
+- Did the system alert before impact spread?
+- What conditions turned a reasonable action into an unexpected failure?
+- What safeguard would help the next person spot or prevent this?
 
-**Blameless (không đổ lỗi)** không có nghĩa là bỏ qua trách nhiệm. Nhóm vẫn cần xác định owner, hành động khắc phục và thời hạn. Điểm khác biệt là phân tích điều kiện và cơ chế thay vì quy toàn bộ vấn đề cho một cá nhân.
+**Blameless does not mean zero accountability.** Teams still assign owners, corrective actions, and deadlines. The difference is analyzing conditions and mechanisms rather than dumping the whole failure onto an individual.
 
-Nếu một thao tác nguy hiểm có thể được thực hiện chỉ bằng một lệnh không có xác nhận, đó là cơ hội cải thiện guardrail. Nếu một thay đổi không có reviewer phù hợp, cần xem lại chính sách review và ownership. Nếu một cá nhân cố ý vi phạm quy trình đã rõ, tổ chức vẫn có thể xử lý trách nhiệm theo quy định riêng; post-incident learning không thay thế quản trị nhân sự.
+If a dangerous command can execute without confirmation, strengthen the guardrail. If a risky change skipped proper review, fix review policy and ownership. If someone knowingly violated an explicit rule, handle personnel governance separately—post-incident learning does not replace management accountability.
 
-## 4. Tạo timeline từ bằng chứng, không từ trí nhớ
+## 4. Building Timelines from Evidence, Not Memory
 
-Timeline giúp mọi người thống nhất **trình tự sự kiện**. Hãy ghi thời gian, quan sát và nguồn bằng chứng:
+Timelines align everyone on **the sequence of events**. Record timestamps, observations, and evidence sources:
 
-| Thời điểm | Sự kiện | Nguồn kiểm chứng |
+| Time | Event | Verification Source |
 | --- | --- | --- |
-| 09:02 | Bản phát hành mới bắt đầu triển khai. | Deployment record. |
-| 09:05 | Consumer bắt đầu nhận event từ partition liên quan. | Application log và trace. |
-| 09:08 | Kết nối tới notification provider chập chờn. | Dependency metric và provider status. |
-| 09:09 | Một số message không được xác nhận đúng thời hạn. | Broker metric. |
-| 09:10 | Broker redeliver các message đó. | Message metadata và consumer log. |
-| 09:12 | Duplicate notification tăng. | Dashboard và báo cáo khách hàng. |
-| 09:18 | Nhóm giảm tốc độ consumer để hạn chế tác động. | Incident channel và deployment/config record. |
-| 09:27 | Tỷ lệ duplicate giảm; hàng đợi vẫn còn backlog. | Dashboard. |
-| 10:03 | Backlog được xử lý hết và dịch vụ ổn định. | Queue depth và synthetic check. |
+| 09:02 | New release deployment started. | Deployment record. |
+| 09:05 | Consumer started receiving events from affected partition. | Application logs and traces. |
+| 09:08 | Connections to notification provider became unstable. | Dependency metrics and provider status. |
+| 09:09 | Several messages missed acknowledgment deadline. | Broker metrics. |
+| 09:10 | Broker redelivered those messages. | Message metadata and consumer logs. |
+| 09:12 | Duplicate notifications spiked. | Dashboard and customer reports. |
+| 09:18 | Team throttled consumer rate to contain impact. | Incident channel and deployment/config logs. |
+| 09:27 | Duplicate rate dropped; backlog remained. | Dashboard. |
+| 10:03 | Backlog drained and service stabilized. | Queue depth and synthetic checks. |
 
-Đây là **timeline giả định để minh họa**, không phải lịch sử của một hệ thống thực tế.
+This is a **hypothetical illustrative timeline**, not history from a live system.
 
-Khi xây timeline:
+When constructing timelines:
 
-- Dùng timestamp có timezone thống nhất.
-- Phân biệt thời điểm sự kiện xảy ra với thời điểm log được ghi hoặc nhận.
-- Ghi nguồn dữ liệu để người khác kiểm tra lại.
-- Đánh dấu khoảng thời gian chưa đủ bằng chứng.
-- Không biến phỏng đoán thành sự kiện đã xác nhận.
-- Không đưa credential, dữ liệu cá nhân hoặc payload nhạy cảm vào báo cáo rộng rãi.
+- Use consistent timezones on timestamps.
+- Distinguish when an event occurred vs. when logs were emitted or ingested.
+- Cite data sources so others can verify.
+- Flag windows lacking sufficient evidence.
+- Never state guesses as confirmed facts.
+- Scrub credentials, personal data, and sensitive payloads before wide sharing.
 
-Nếu đồng hồ các service lệch nhau, hãy ghi nhận độ lệch và dùng trace/correlation ID để nối các sự kiện. Một timeline chính xác giúp tránh tranh luận dựa trên trí nhớ khác nhau.
+If service clocks drift, note clock skew and correlate via trace/correlation IDs. Accurate timelines prevent debates built on conflicting memories.
 
-## 5. Thu thập bằng chứng đủ rộng nhưng có mục đích
+## 5. Gathering Broad Yet Purposeful Evidence
 
-Một cuộc điều tra thường cần nhiều loại dữ liệu:
+Investigations typically span several data sources:
 
-| Nguồn | Có thể trả lời câu hỏi gì? | Giới hạn cần nhớ |
+| Source | Questions It Answers | Limitations to Remember |
 | --- | --- | --- |
-| Application log | Lỗi nào được ghi, request/event nào liên quan? | Log thiếu correlation hoặc ghi sai mức có thể gây nhiễu. |
-| Metrics | Tỷ lệ lỗi, latency, queue, CPU, memory biến động ra sao? | Tổng hợp có thể che khuất một nhóm nhỏ bị ảnh hưởng. |
-| Distributed trace | Request đi qua service nào và chậm ở đâu? | Sampling có thể không giữ mọi trace. |
-| Deployment/config history | Thay đổi nào diễn ra trước sự cố? | Tương quan thời gian không chứng minh quan hệ nhân quả. |
-| Database/audit record | Trạng thái dữ liệu thay đổi thế nào? | Cần bảo vệ quyền truy cập và dữ liệu nhạy cảm. |
-| Test report | Test nào đã chạy, test nào bị bỏ qua hoặc flaky? | Test xanh không chứng minh mọi hợp đồng đều được kiểm tra. |
-| PR/review record | Giả định, quyết định và phạm vi thay đổi là gì? | Không dùng lịch sử review để quy lỗi cá nhân. |
-| Support ticket | Người dùng gặp tác động cụ thể nào? | Báo cáo người dùng có thể thiếu chi tiết kỹ thuật. |
-| Runbook/incident notes | Nhóm đã làm gì để giảm tác động? | Hướng dẫn có thể lỗi thời hoặc không khớp môi trường. |
+| Application logs | Which errors fired and which requests/events matched? | Missing correlation or noisy log levels obscure signal. |
+| Metrics | How did error rates, latency, queues, CPU, and memory shift? | Aggregates can hide a small affected cohort. |
+| Distributed traces | Which services did a request hit and where did it stall? | Sampling may drop individual traces. |
+| Deploy/config history | What changed right before the incident? | Temporal correlation does not prove causation. |
+| Database/audit records | How did persisted state change? | Protect access controls and sensitive fields. |
+| Test reports | Which tests ran, skipped, or flaked? | Green tests do not prove every contract was checked. |
+| PR/review records | What were the assumptions, choices, and change scope? | Never use review history to blame individuals. |
+| Support tickets | Which concrete user symptoms appeared? | User reports may lack technical precision. |
+| Runbook/incident notes | Which mitigations did responders apply? | Guides may be stale or mismatched to live environments. |
 
-Hãy thu thập bằng chứng để kiểm tra **giả thuyết cụ thể**. Không cần tải toàn bộ dữ liệu production về máy cá nhân hoặc sao chép payload thật vào ticket nếu chỉ cần event ID đã được che/mã hóa.
+Gather evidence to test **specific hypotheses**. Never dump entire production datasets onto laptops or paste live payloads into tickets when scrubbed/hashed event IDs suffice.
 
-## 6. Post-incident review: từ sự cố tới bài học
+## 6. Post-Incident Review: Turning Outages Into Lessons
 
-Sau khi hệ thống ổn định, nhóm có thể tổ chức **post-incident review** hoặc viết postmortem. Tài liệu không nhằm kể lại mọi thao tác theo thứ tự mà cần giúp người đọc hiểu:
+Once stabilized, teams hold a **post-incident review** or write a postmortem. Rather than narrating every keystroke, help readers understand:
 
-1. Tác động là gì và kéo dài bao lâu?
-2. Điều gì đã xảy ra?
-3. Vì sao hệ thống cho phép tác động xuất hiện?
-4. Điều gì giúp phát hiện và giảm thiểu?
-5. Điều gì làm quá trình điều tra hoặc phục hồi chậm?
-6. Hành động nào có thể giảm xác suất tái diễn hoặc giảm tác động lần sau?
-7. Ai sở hữu hành động và bằng chứng hoàn tất là gì?
+1. What was the impact and how long did it last?
+2. What happened?
+3. Why did the system permit the impact?
+4. What aided detection and mitigation?
+5. What slowed down investigation or recovery?
+6. Which actions cut recurrence likelihood or future blast radius?
+7. Who owns each action and what is the completion evidence?
 
-Một cấu trúc đơn giản:
+A simple template:
 
 ~~~markdown
-# Post-incident review: xử lý message bị lặp
+# Post-incident review: duplicate message processing
 
-## Tóm tắt
-Consumer phát lại một số notification sau khi broker redeliver message.
+## Summary
+Consumer re-sent notifications after broker redelivered unacknowledged messages.
 
-## Tác động
-- Một nhóm khách hàng nhận email xác nhận trùng.
-- Không phát hiện giao dịch thanh toán bị thực hiện trùng.
-- Dịch vụ gửi thông báo bị backlog trong khoảng thời gian xác định.
+## Impact
+- A cohort of customers received duplicate confirmation emails.
+- No duplicate payment charges were detected.
+- Notification queue built a backlog for a bounded window.
 
 ## Timeline
-- Ghi các mốc đã xác minh cùng nguồn log/metric.
+- Verified milestones linked to logs and metrics.
 
-## Điều kiện góp phần
-- Consumer không có cơ chế idempotency bền vững.
-- Trạng thái hoàn tất được ghi sau tác dụng phụ.
-- Test chưa mô phỏng redelivery và retry.
-- Dashboard không theo dõi tỷ lệ xử lý trùng.
+## Contributing Conditions
+- Consumer lacked durable idempotency.
+- Completion state was recorded after side effects executed.
+- Tests did not simulate redelivery and retries.
+- Dashboard did not track duplicate-processing rates.
 
-## Điều giúp giảm tác động
-- Queue depth và error rate có cảnh báo.
-- Nhóm có thể giảm tốc độ consumer mà không dừng toàn bộ hệ thống.
+## What Helped Contain Impact
+- Alerts fired on queue depth and error rate.
+- Responders could throttle the consumer without halting the whole system.
 
-## Hành động
-- Bổ sung idempotency theo event ID.
-- Kiểm thử redelivery và crash/retry.
-- Thêm metric duplicate và cảnh báo.
-- Cập nhật runbook xử lý backlog.
+## Actions
+- Add event-ID-based idempotency.
+- Test redelivery and crash/retry flows.
+- Add duplicate metrics and alerts.
+- Update backlog-handling runbook.
 
-## Owner và thời hạn
-- Ghi rõ người/nhóm sở hữu, hạn và tiêu chí hoàn tất.
+## Owners and Deadlines
+- Explicit owners/teams, target dates, and completion criteria.
 ~~~
 
-Đây là mẫu để điều chỉnh. Báo cáo nên ngắn đủ để người liên quan đọc, nhưng có liên kết tới bằng chứng kỹ thuật cần thiết.
+Adapt this template as needed. Reports should stay concise enough to read while linking to supporting technical evidence.
 
-## 7. Phân biệt hành động khắc phục tức thời và cải thiện lâu dài
+## 7. Distinguishing Immediate Mitigation from Long-Term Prevention
 
-Trong sự cố, nhóm thường cần hành động nhanh để giảm tác động:
+During an incident, rapid mitigation comes first:
 
-- Rollback bản phát hành.
-- Tắt feature flag.
-- Giảm tốc độ consumer.
-- Chuyển traffic sang vùng khác.
-- Thu hồi credential bị lộ.
-- Khôi phục dữ liệu từ backup.
+- Roll back the release.
+- Toggle a feature flag off.
+- Throttle consumers.
+- Shift traffic to another region.
+- Revoke exposed credentials.
+- Restore data from backups.
 
-Đó là **mitigation (giảm thiểu)** hoặc recovery. Nó có thể cần thiết ngay cả khi chưa hiểu hết nguyên nhân.
+Those are **mitigation** or recovery steps—often essential before full root cause is known.
 
-Sau đó cần phân biệt:
+Afterward, distinguish six action types:
 
-| Loại hành động | Mục đích | Ví dụ |
+| Action Type | Purpose | Example |
 | --- | --- | --- |
-| **Mitigation** | Giảm tác động hiện tại. | Tạm dừng consumer đang gửi thông báo trùng. |
-| **Correction** | Khôi phục hành vi đúng trong tình huống cụ thể. | Xử lý các notification đã bị gửi sai hoặc backlog. |
-| **Prevention** | Giảm khả năng sự cố tái diễn. | Thiết kế idempotency và xử lý redelivery. |
-| **Detection** | Phát hiện sớm khi sự cố bắt đầu. | Metric duplicate và alert theo ngưỡng. |
-| **Recovery readiness** | Giảm thời gian khôi phục. | Runbook, replay an toàn và diễn tập. |
-| **Learning/process improvement** | Giảm khoảng trống trong cách làm việc. | Bổ sung checklist thay đổi consumer và owner cho test tích hợp. |
+| **Mitigation** | Reduce active impact now. | Pause the consumer sending duplicates. |
+| **Correction** | Repair affected state for specific cases. | Reconcile mis-sent notifications or drain backlog. |
+| **Prevention** | Lower likelihood of recurrence. | Implement idempotency and redelivery handling. |
+| **Detection** | Spot recurrences earlier. | Add duplicate metrics and threshold alerts. |
+| **Recovery readiness** | Cut recovery time. | Update runbooks, safe replay tools, and drills. |
+| **Learning / process improvement** | Close workflow gaps. | Add consumer-change checklist and integration-test owners. |
 
-Chỉ restart service có thể là mitigation hợp lý, nhưng **không phải bằng chứng rằng vấn đề đã được sửa**. Tương tự, thêm một alert không ngăn sự cố; nó chỉ giúp phát hiện sớm hơn. Một kế hoạch tốt có thể cần cả prevention, detection và recovery.
+Restarting a service can be sound mitigation, yet **it is never proof the underlying flaw is fixed**. Likewise, adding an alert does not prevent outages; it only improves early detection. Strong follow-up often combines prevention, detection, and recovery.
 
-## 8. Chuyển bài học thành thay đổi trong code và test
+## 8. Turning Lessons Into Code and Test Changes
 
-Một phát hiện sau sự cố nên được diễn đạt thành **điều kiện có thể kiểm chứng**.
+Post-incident findings should be phrased as **verifiable conditions**.
 
-Ví dụ:
+Examples:
 
-| Phát hiện | Hành động mơ hồ | Hành động có thể kiểm chứng |
+| Finding | Vague Action | Verifiable Action |
 | --- | --- | --- |
-| Message có thể được gửi lại. | “Cải thiện consumer.” | Với cùng event ID được giao nhiều lần, chỉ tạo một tác dụng phụ theo hợp đồng idempotency. |
-| Test không kiểm tra ngưỡng. | “Viết thêm test.” | Thêm test dưới, tại và trên ngưỡng với expected độc lập từ chính sách. |
-| Không biết request đi qua service nào. | “Thêm logging.” | Propagate correlation ID qua các service và có trace cho đường quan trọng. |
-| Rollback phải sửa tay. | “Tự động hóa release.” | Có lệnh rollback được kiểm thử và runbook chỉ rõ điều kiện sử dụng. |
-| Một người giữ kiến thức khôi phục. | “Chia sẻ kiến thức.” | Một thành viên khác thực hiện diễn tập theo runbook và hoàn thành không cần hướng dẫn riêng. |
-| Test integration mất quá lâu. | “Tối ưu CI.” | Đo stage time, tách test nhanh và kiểm soát dependency dùng chung. |
+| Messages can be redelivered. | “Improve consumer.” | Repeated delivery of the same event ID produces at most one side effect per idempotency contract. |
+| Tests missed thresholds. | “Write more tests.” | Add tests below, at, and above thresholds with expectations derived independently from policy. |
+| Unclear which services a request hit. | “Add logging.” | Propagate correlation IDs across services with tracing on critical paths. |
+| Rollbacks require manual edits. | “Automate releases.” | Provide tested rollback command with runbook specifying usage conditions. |
+| One person holds recovery knowledge. | “Share knowledge.” | Another teammate executes the runbook drill solo without live coaching. |
+| Integration tests take too long. | “Optimize CI.” | Measure stage durations, isolate fast tests, and control shared dependencies. |
 
-Một action item tốt có:
+A strong action item specifies:
 
-- **Vấn đề cụ thể** được giải quyết.
-- **Phạm vi** và hệ thống liên quan.
-- **Owner** chịu trách nhiệm.
-- **Thời hạn hoặc điểm xem lại** phù hợp.
-- **Tiêu chí hoàn tất** có thể xác minh.
-- **Liên kết với incident hoặc bằng chứng** đã phát hiện vấn đề.
+- **Concrete problem** addressed.
+- **Scope** and affected systems.
+- **Owner** accountable.
+- **Deadline or review trigger**.
+- **Verifiable completion criteria**.
+- **Link to the incident or evidence** that surfaced it.
 
-Tránh action item như “cẩn thận hơn”, “review kỹ hơn” hoặc “không để xảy ra lần nữa”. Chúng không tạo ra cơ chế mới giúp con người và hệ thống làm đúng dễ hơn.
+Avoid action items like “be more careful,” “review harder,” or “never let this happen again.” They add no mechanism making it easier for people and systems to succeed.
 
-## 9. Ví dụ Java: xử lý message lặp bằng idempotency
+## 9. Java Example: Handling Duplicate Messages with Idempotency
 
-Giả sử consumer nhận sự kiện xác nhận đơn hàng. Broker có thể giao lại cùng một event nếu consumer chưa xác nhận hoặc kết nối bị gián đoạn.
+Suppose a consumer handles order-confirmation events. The broker can redeliver the same event if acknowledgment fails or connections drop.
 
-Một implementation đơn giản không có idempotency:
+A naive implementation lacking idempotency:
 
 ~~~java
 public final class OrderConfirmationHandler {
@@ -252,9 +252,9 @@ public final class OrderConfirmationHandler {
 }
 ~~~
 
-Mỗi lần handle được gọi, một thông báo mới được gửi. Nếu cùng event được giao lại ba lần, gateway có thể nhận ba yêu cầu gửi.
+Each invocation sends a new notification. Three redeliveries produce three gateway requests.
 
-Một cải thiện có thể dùng event ID ổn định làm idempotency key:
+An improvement uses a stable event ID as an idempotency key:
 
 ~~~java
 public record OrderConfirmed(
@@ -263,7 +263,7 @@ public record OrderConfirmed(
 }
 
 public interface NotificationGateway {
-    // Hợp đồng: các lần gọi cùng key chỉ tạo một notification.
+    // Contract: repeated calls with the same key send at most one notification.
     void sendOnce(String idempotencyKey, String orderId);
 }
 
@@ -294,16 +294,16 @@ public final class OrderConfirmationHandler {
 }
 ~~~
 
-Ví dụ này làm rõ hai hợp đồng:
+This example highlights two contracts:
 
-- Event ID phải **ổn định qua các lần redelivery**.
-- Notification gateway phải hỗ trợ **idempotency theo key**, nghĩa là gọi lại cùng key không tạo notification thứ hai.
+- `eventId` must remain **stable across redeliveries**.
+- `NotificationGateway` must enforce **key-based idempotency**, meaning retries with the same key never trigger a second notification.
 
-Trong hệ thống thật, ProcessedEventStore cần lưu trạng thái bền vững và xử lý cạnh tranh một cách an toàn. Nếu hai consumer cùng xử lý một event, chỉ kiểm tra isCompleted rồi cùng gửi là chưa đủ. Gateway cũng phải thực sự đảm bảo idempotency theo key, với thời hạn lưu key phù hợp.
+In production, `ProcessedEventStore` needs durable storage and concurrency safety. If two consumers process the same event concurrently, checking `isCompleted` before sending is insufficient on its own. The gateway must also actually honor the idempotency key over an adequate retention window.
 
-Nếu nhà cung cấp notification không hỗ trợ idempotency, cần thiết kế ranh giới lưu trữ và gửi tin phù hợp, chẳng hạn inbox/outbox, trạng thái xử lý có khóa duy nhất và quy trình retry/reconciliation. Không thể tuyên bố “exactly once” chỉ vì có một boolean trong bộ nhớ.
+If the notification vendor lacks idempotency support, design proper persistence and dispatch boundaries—such as inbox/outbox tables, unique constraints, and retry/reconciliation workflows. Never claim “exactly once” based on an in-memory boolean.
 
-### Kiểm thử JUnit 5 cho hành vi redelivery
+### JUnit 5 Verification for Redelivery Behavior
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -348,200 +348,200 @@ class OrderConfirmationHandlerTest {
 }
 ~~~
 
-Test đầu xác nhận handler dùng cùng idempotency key qua redelivery; **nó không tự chứng minh gateway bên ngoài đã gửi đúng một email**. Muốn chứng minh điều đó cần contract test hoặc integration test cho cơ chế deduplication của gateway, và test persistence cho event store.
+The first test confirms the handler passes the same idempotency key across redeliveries; **it does not prove the external gateway actually sent only one email**. Proving that requires contract or integration tests for gateway deduplication and persistence tests for the event store.
 
-Đây là ví dụ minh họa hợp đồng và hướng kiểm thử, không phải implementation hoàn chỉnh cho mọi message broker.
+This is an illustrative contract and testing approach, not a complete implementation for all message brokers.
 
-## 10. Khó khăn bảo trì là tín hiệu trước sự cố
+## 10. Maintenance Friction Is an Early Warning Before Outages
 
-Không cần chờ outage mới cải thiện hệ thống. Nhiều khó khăn lặp lại có thể báo hiệu một rủi ro đang tích lũy:
+You do not need an outage to justify improving a system. Recurring friction often warns of accumulating risk:
 
-### Khó tìm nơi sở hữu quy tắc
+### Hard to Find Rule Ownership
 
-Một chính sách nghiệp vụ nằm trong nhiều service. Developer phải tìm kiếm toàn repository và hỏi nhiều người trước khi đổi. Đây là tín hiệu về ownership hoặc trùng lặp khái niệm.
+A business policy lives across multiple services. Developers grep the whole repository and ask several people before editing. This signals unclear ownership or duplicated concepts.
 
-### Khó tạo test
+### Hard to Write Tests
 
-Một hàm nghiệp vụ phải khởi động database, gọi HTTP và đọc clock hệ thống chỉ để kiểm tra một điều kiện. Đây có thể là dấu hiệu phụ thuộc bị trộn hoặc thiếu seam kiểm thử phù hợp.
+A business function requires booting a database, hitting HTTP, and reading the system clock just to verify one rule. This often points to tangled dependencies or missing test seams.
 
-### Khó biết thay đổi có an toàn không
+### Hard to Tell Whether Changes Are Safe
 
-Test suite chậm, flaky hoặc không có test ở các nhánh quan trọng. Developer ngại refactor vì không có bằng chứng giữ hành vi.
+Test suites are slow, flaky, or skip critical branches. Developers hesitate to refactor because they lack confidence behavior will hold.
 
-### Khó điều tra lỗi
+### Hard to Investigate Bugs
 
-Log không có correlation ID, thông báo chỉ ghi “operation failed”, dashboard không tách theo endpoint hoặc loại lỗi. Nhóm mất nhiều thời gian để xác định vùng xảy ra vấn đề.
+Logs lack correlation IDs, errors say only “operation failed,” and dashboards fail to break down by endpoint or error type. Teams burn hours just locating where failures happen.
 
-### Khó triển khai và phục hồi
+### Hard to Deploy and Recover
 
-Release phụ thuộc thao tác thủ công, rollback không được thử, migration không có hướng xử lý khi chạy dở. Một thay đổi bình thường có thể trở thành sự kiện rủi ro cao.
+Releases rely on manual steps, rollbacks are untested, and migrations lack recovery paths for partial failure. Routine changes turn into high-risk events.
 
-### Khó chuyển giao
+### Hard to Hand Off
 
-Một số bước chỉ tồn tại trong trí nhớ của một thành viên. Khi người đó vắng mặt, việc sửa hoặc khôi phục bị trì hoãn.
+Critical steps live inside one person’s memory. Whenever they are unavailable, fixes and recoveries stall.
 
-Những dấu hiệu này có thể trở thành **backlog cải thiện chất lượng** trước khi tạo sự cố lớn.
+These signals can feed a **quality improvement backlog** before causing major incidents.
 
-## 11. Thu thập maintenance friction một cách có hệ thống
+## 11. Collecting Maintenance Friction Systematically
 
-Có thể ghi nhận ma sát bảo trì từ nhiều nguồn:
+Capture friction from multiple touchpoints:
 
-- Retrospective sau sprint.
-- Code review và comment lặp lại.
-- Ticket hỗ trợ developer.
-- Build/CI report.
-- Incident và near-miss review.
-- On-call handover.
-- Thời gian điều tra bug.
-- Các thao tác thủ công trong release.
-- Những thay đổi thường xuyên phải nhờ cùng một chuyên gia.
+- Sprint retrospectives.
+- Code reviews and repeated comments.
+- Developer support tickets.
+- Build/CI telemetry.
+- Incident and near-miss reviews.
+- On-call handovers.
+- Bug investigation cycle time.
+- Manual release steps.
+- Changes repeatedly needing the same single specialist.
 
-Một bảng ghi nhận đơn giản:
+A lightweight log table:
 
-| Ngày/nhóm công việc | Ma sát quan sát được | Tần suất | Tác động | Bằng chứng |
+| Date / Workflow | Observed Friction | Frequency | Impact | Evidence |
 | --- | --- | --- | --- | --- |
-| Thêm một rule checkout | Phải sửa ba bản sao cùng công thức. | 4 lần trong 2 tháng | Tăng thời gian review, từng bỏ sót một luồng. | Các PR và bug liên quan. |
-| Chạy test integration | Phải khởi động toàn bộ stack cho một unit logic. | Mỗi lần sửa module | Feedback chậm. | CI stage duration. |
-| Điều tra timeout | Log không nối được request qua service. | 3 incident | Tăng thời gian tìm nguyên nhân. | Trace/log thiếu correlation. |
-| Release migration | Cần một người chạy lệnh thủ công. | Mỗi release | Phụ thuộc người và tăng rủi ro thao tác. | Runbook và release record. |
+| Adding a checkout rule | Must update three duplicated formula copies. | 4 times in 2 months | Longer reviews; one flow missed previously. | Linked PRs and bug ticket. |
+| Running integration tests | Must boot full stack for pure unit logic. | Every module edit | Slow feedback. | CI stage durations. |
+| Investigating timeouts | Logs cannot link requests across services. | 3 incidents | Longer root-cause analysis. | Traces/logs missing correlation IDs. |
+| Release migrations | Requires one engineer running manual commands. | Every release | Single-person bottleneck and operator error risk. | Runbook and release log. |
 
-Ghi nhận **sự kiện cụ thể**, không chỉ cảm giác. Ví dụ “test chậm” có thể được làm rõ thành “unit suite của module mất 8 phút, integration suite mất 24 phút, trong khi lỗi format chỉ được báo ở phút 25”.
+Record **concrete facts**, not vague feelings. Turn “tests are slow” into “module unit suite takes 8 minutes, integration suite takes 24 minutes, while formatting errors report only at minute 25.”
 
-Không cần thu thập mọi hoạt động của developer hoặc theo dõi cá nhân. Mục tiêu là hiểu **ma sát của hệ thống và quy trình**, không đánh giá năng suất từng người bằng dữ liệu giám sát thiếu bối cảnh.
+Never track every developer keystroke or surveil individuals. Focus on **system and process friction**, not individual productivity metrics stripped of context.
 
-## 12. Từ tín hiệu đến giả thuyết cải thiện
+## 12. From Signal to Improvement Hypothesis
 
-Một tín hiệu không tự nói cho ta giải pháp. Hãy viết giả thuyết có thể kiểm tra:
+A signal alone does not dictate the fix. Write a testable hypothesis:
 
 ~~~text
-Quan sát:
-Mỗi lần đổi phí giao hàng, developer phải sửa nhiều phương thức.
+Observation:
+Whenever shipping fees change, developers must edit multiple methods.
 
-Giả thuyết:
-Các phương thức đang sao chép cùng một chính sách vì chưa có nơi sở hữu chung.
+Hypothesis:
+Those methods duplicate the same policy because no shared owner exists.
 
-Bằng chứng cần tìm:
-- Caller thực sự dùng cùng quy tắc không?
-- Các bản sao có khác nhau theo thị trường hoặc kênh không?
-- Lịch sử thay đổi có lỗi bỏ sót không?
+Evidence to check:
+- Do callers truly share the exact same rule?
+- Do copies diverge by market or channel?
+- Does change history show missed updates?
 
-Hành động dự kiến:
-Nếu cùng một hợp đồng, tập trung phép tính tại policy chung và bổ sung test cho caller.
+Planned action:
+If contracts match, centralize calculation in a shared policy and add caller tests.
 
-Kết quả mong đợi:
-Một thay đổi chính sách chỉ cần cập nhật nơi sở hữu quy tắc;
-các luồng liên quan được kiểm chứng bằng test.
+Expected outcome:
+Future policy changes touch one owned location;
+related flows stay verified via tests.
 ~~~
 
-Nếu điều tra cho thấy hai thị trường có chính sách độc lập, giả thuyết “cần gom chung” có thể sai. Khi đó, giải pháp tốt hơn có thể là đặt tên rõ cho từng policy và tài liệu hóa owner.
+If investigation reveals two markets actually follow independent policies, the “consolidate” hypothesis is wrong. Better action then is naming each policy clearly and documenting owners.
 
-**Đừng chuyển thẳng từ symptom sang giải pháp quen thuộc.** Một incident timeout không tự động có nghĩa cần tăng timeout; có thể nguyên nhân là query chậm, pool cạn, retry lặp hoặc dependency mất kết nối.
+**Never jump straight from a symptom to a habitual fix.** A timeout incident does not automatically mean raising timeouts; the cause might be slow queries, exhausted pools, retry storms, or a dead dependency.
 
-## 13. Ưu tiên hành động cải thiện
+## 13. Prioritizing Improvement Actions
 
-Backlog sau incident có thể nhanh chóng quá lớn. Hãy ưu tiên theo tác động và khả năng giảm rủi ro:
+Post-incident backlogs grow quickly. Prioritize by impact and risk reduction:
 
-| Tiêu chí | Câu hỏi |
+| Criterion | Question |
 | --- | --- |
-| **Mức ảnh hưởng** | Có bao nhiêu người dùng, giao dịch hoặc dữ liệu bị ảnh hưởng? |
-| **Mức nghiêm trọng** | Có mất dữ liệu, mất tiền, lộ thông tin, vi phạm hợp đồng hoặc downtime không? |
-| **Khả năng tái diễn** | Điều kiện kích hoạt còn tồn tại và có thể xuất hiện thường xuyên không? |
-| **Phạm vi ảnh hưởng** | Một endpoint hay nhiều service/caller cùng bị ảnh hưởng? |
-| **Khả năng phát hiện** | Nhóm có phát hiện nhanh không, hay chỉ biết qua khách hàng? |
-| **Chi phí phục hồi** | Mất bao lâu để điều tra, rollback và khôi phục? |
-| **Chi phí hành động** | Có thể triển khai nhỏ và an toàn không? |
-| **Tính đòn bẩy** | Một cải thiện có ngăn được nhiều loại sự cố tương tự không? |
+| **Impact breadth** | How many users, transactions, or records are affected? |
+| **Severity** | Is there data loss, financial impact, exposure, contract breach, or downtime? |
+| **Recurrence likelihood** | Do trigger conditions persist and happen often? |
+| **Blast radius** | One endpoint or multiple services/callers? |
+| **Detectability** | Will the team catch it quickly, or only via user complaints? |
+| **Recovery cost** | How long does diagnosis, rollback, and data repair take? |
+| **Action cost** | Can it be delivered safely in small steps? |
+| **Leverage** | Does one fix prevent an entire class of similar failures? |
 
-Một cách phân loại định tính:
+A qualitative tiering:
 
-- **Ưu tiên khẩn:** rủi ro hiện tại cao, có thể gây tác động nghiêm trọng hoặc đang tiếp diễn.
-- **Ưu tiên cao:** sự cố lặp lại hoặc lỗ hổng kiểm soát có phạm vi rộng.
-- **Ưu tiên theo kế hoạch:** ma sát lặp lại làm chậm thay đổi hoặc tăng lỗi nhưng chưa tạo nguy cơ khẩn cấp.
-- **Cải thiện khi chạm tới:** lợi ích nhỏ, phạm vi hẹp, không có rủi ro đáng kể nếu trì hoãn.
+- **Urgent:** high current risk, severe potential impact, or actively recurring.
+- **High:** recurring incidents or broad control gaps.
+- **Planned:** recurring friction slowing changes or raising error rates without urgent outage risk.
+- **Opportunistic (when touching area):** minor payoff, narrow scope, negligible risk if deferred.
 
-Không nên cộng các tiêu chí thành một điểm số giả chính xác nếu dữ liệu không đủ. Có thể dùng ma trận để hỗ trợ thảo luận, nhưng **owner và nhóm chịu trách nhiệm vẫn phải xem bối cảnh**.
+Do not invent composite scores by summing arbitrary weights without real grounding. Matrices frame discussions; **owners and accountable teams still apply context**.
 
-## 14. Không chỉ tạo action item về code
+## 14. Do Not Limit Action Items to Code Alone
 
-Sau một incident, nhóm có thể cần nhiều loại cải thiện:
+After an incident, teams often need improvements across multiple layers:
 
-| Lớp | Hành động có thể thực hiện | Bằng chứng hoàn tất |
+| Layer | Possible Actions | Completion Evidence |
 | --- | --- | --- |
-| **Code** | Thêm idempotency, xử lý lỗi hoặc transaction boundary. | Test và review hợp đồng. |
-| **Test** | Thêm test redelivery, timeout, biên và concurrency. | Test tái hiện tình huống trước đây. |
-| **Observability** | Thêm metric duplicate, trace ID hoặc alert. | Dashboard/alert được kiểm chứng bằng tình huống thử. |
-| **Architecture** | Làm rõ nơi sở hữu policy hoặc cách giao tiếp giữa service. | Sơ đồ dependency, contract và caller được cập nhật. |
-| **Documentation** | Cập nhật runbook, API docs hoặc hướng dẫn khôi phục. | Người khác thực hiện theo tài liệu được. |
-| **Deployment** | Thêm canary, rollback hoặc kiểm tra migration. | Diễn tập release/rollback đạt. |
-| **Process** | Điều chỉnh review owner, release checklist hoặc escalation. | Quy trình mới được áp dụng và kiểm tra. |
-| **Training/knowledge sharing** | Chia sẻ cách đọc trace hoặc phục hồi dữ liệu. | Thành viên khác tự thực hiện được bài tập/diễn tập. |
+| **Code** | Add idempotency, error handling, or transaction boundaries. | Tests and contract review. |
+| **Tests** | Add redelivery, timeout, boundary, and concurrency tests. | Tests reproduce prior failure scenario. |
+| **Observability** | Add duplicate metrics, trace IDs, or alerts. | Dashboards/alerts verified via test triggers. |
+| **Architecture** | Clarify policy ownership or inter-service contracts. | Dependency diagrams, contracts, and callers updated. |
+| **Documentation** | Update runbooks, API docs, or recovery guides. | Another person executes successfully from docs. |
+| **Deployment** | Add canary checks, rollback automation, or migration checks. | Release/rollback drill passes. |
+| **Process** | Adjust review owners, release checklists, or escalation paths. | Updated workflow applied and audited. |
+| **Training / sharing** | Teach trace reading or data recovery procedures. | Teammates complete exercises/drills independently. |
 
-Không phải sự cố nào cũng cần sửa kiến trúc. Có lúc vấn đề là một cấu hình sai; có lúc cần cập nhật runbook; có lúc chỉ cần bổ sung test. Hành động phải **giải quyết điều kiện góp phần đã xác định**, không phải tạo thêm công việc để báo cáo.
+Not every incident demands an architectural overhaul. Sometimes it was a misconfiguration, sometimes an outdated runbook, sometimes missing tests. Actions must **address identified contributing conditions**, not generate busywork for status reports.
 
-## 15. Thiết kế hành động để tránh tái diễn
+## 15. Designing Actions That Prevent Recurrence
 
-Một action item nên viết theo cấu trúc:
+Structure each action item clearly:
 
-- **Động từ cụ thể:** thêm, giới hạn, kiểm tra, tách, đo, diễn tập.
-- **Đối tượng rõ:** consumer nào, test nào, dashboard nào, runbook nào.
-- **Kết quả có thể xác minh:** điều gì phải đúng sau khi hoàn thành.
-- **Owner:** nhóm hoặc người chịu trách nhiệm.
-- **Thời hạn:** phù hợp với mức rủi ro.
-- **Liên kết:** incident, ticket hoặc PR tạo ra hành động.
+- **Concrete verb:** add, cap, verify, isolate, measure, drill.
+- **Specific target:** which consumer, test, dashboard, or runbook.
+- **Verifiable outcome:** what must hold once finished.
+- **Owner:** accountable person or team.
+- **Deadline:** proportional to risk.
+- **Link:** originating incident, ticket, or PR.
 
-Ví dụ kém:
+Weak example:
 
-> Cải thiện xử lý message.
+> Improve message processing.
 
-Ví dụ tốt hơn:
+Better example:
 
-> Bổ sung cơ chế deduplication theo event ID cho OrderConfirmationHandler; kiểm thử cùng event được giao lại và hai consumer xử lý đồng thời; xác minh gateway nhận cùng idempotency key; owner là nhóm Order Platform; hoàn tất trước đợt mở rộng consumer tiếp theo.
+> Add event-ID deduplication to `OrderConfirmationHandler`; test redelivered events and concurrent consumers; verify gateway receives identical idempotency keys; owned by Order Platform team; complete before onboarding the next consumer cohort.
 
-Ví dụ tốt giúp reviewer hiểu **điều kiện hoàn tất**. Nhưng nếu gateway không hỗ trợ idempotency, cần làm rõ lựa chọn kỹ thuật trước khi cam kết ngày hoàn thành.
+The stronger version makes **completion criteria explicit**. If the gateway does not yet support idempotency, clarify the technical options before locking a date.
 
-## 16. Cải thiện khả năng phát hiện và điều tra
+## 16. Improving Detection and Investigation Capability
 
-Không thể ngăn mọi lỗi. Một hệ thống đáng tin cậy còn cần **phát hiện, khoanh vùng và phục hồi** nhanh khi lỗi xuất hiện.
+Not every bug can be prevented upfront. Reliable systems also **detect, isolate, and recover** rapidly when failures happen.
 
-Những cải thiện thường có ích:
+High-value improvements:
 
-- Correlation ID xuyên qua các service.
-- Log có event ID, order ID đã được che/kiểm soát và trạng thái xử lý.
-- Metric tỷ lệ retry, duplicate, timeout và backlog.
-- Trace cho đường request quan trọng.
-- Dashboard có phân loại theo endpoint, tenant hoặc dependency trong giới hạn quyền riêng tư.
-- Alert có ngưỡng, owner và runbook.
-- Log không ghi secret, token hoặc payload nhạy cảm.
-- Synthetic check cho luồng người dùng cốt lõi.
+- End-to-end correlation IDs across services.
+- Structured logs with sanitized event/order IDs and processing state.
+- Metrics for retry rates, duplicates, timeouts, and backlog depth.
+- Traces on critical request paths.
+- Dashboards segmented by endpoint, tenant, or dependency within privacy boundaries.
+- Alerts with clear thresholds, owners, and runbooks.
+- Stripping secrets, tokens, and sensitive payloads from logs.
+- Synthetic checks on core user journeys.
 
-### Tránh “thêm log” mà không có câu hỏi
+### Avoid “Adding Logs” Without Investigative Questions
 
-Một log hữu ích trả lời điều tra cụ thể:
+Useful logs answer specific questions:
 
-- Event này đã được nhận chưa?
-- Đang ở trạng thái nào?
-- Có retry bao nhiêu lần?
-- Phụ thuộc nào bị timeout?
-- Event có cùng ID với lần xử lý trước không?
+- Was this event received?
+- Which state is it in?
+- How many retries occurred?
+- Which dependency timed out?
+- Does this event share an ID with a prior attempt?
 
-Nếu log chỉ thêm một câu “processing event” mà không có correlation hoặc trạng thái, nó có thể tăng dung lượng nhưng không giảm thời gian điều tra.
+Logging “processing event” without correlation IDs or state adds storage cost without cutting investigation time.
 
-## 17. Dùng khó khăn kiểm thử để cải thiện thiết kế
+## 17. Using Testability Friction to Improve Design
 
-Test khó viết là một tín hiệu quan trọng, nhưng không phải lúc nào cũng có nghĩa code cần thêm interface.
+Hard-to-write tests are an important signal, though they do not always mean adding more interfaces blindly.
 
-Hãy xem nguyên nhân:
+Inspect the underlying cause:
 
-| Khó khăn | Nguyên nhân có thể | Cải thiện có thể phù hợp |
+| Friction | Likely Cause | Appropriate Improvement |
 | --- | --- | --- |
-| Không thể test logic nếu không kết nối mạng | Logic nghiệp vụ gọi trực tiếp HTTP client. | Tách logic thuần và ranh giới gateway. |
-| Test phụ thuộc thứ tự chạy | Chia sẻ static state hoặc dữ liệu chung. | Cô lập fixture, loại bỏ state toàn cục. |
-| Test phải chờ thời gian thực | Dùng clock hệ thống trực tiếp. | Tiêm Clock hoặc ranh giới thời gian phù hợp. |
-| Test chập chờn | Race, timeout hoặc phụ thuộc ngoài. | Đồng bộ có kiểm soát, fake dependency hoặc integration environment ổn định. |
-| Không biết expected | Đặc tả chưa rõ hoặc nhiều owner. | Làm rõ hợp đồng trước khi viết assertion. |
-| Một test cần rất nhiều setup | Nhiều trách nhiệm bị ghép vào một đường gọi. | Xem lại ranh giới module và fixture; chỉ tách khi có lợi ích thật. |
+| Cannot test logic without network calls | Business rules invoke HTTP clients directly. | Separate pure logic from gateway boundaries. |
+| Tests depend on execution order | Shared static or global state. | Isolate fixtures and eliminate global mutable state. |
+| Tests wait on wall-clock time | Code reads system clock directly. | Inject `Clock` or suitable time boundary. |
+| Flaky tests | Races, timeouts, or external services. | Controlled synchronization, fake dependencies, or stable integration env. |
+| Expected output unclear | Ambiguous specs or split ownership. | Clarify contracts before writing assertions. |
+| Test needs huge setup | Too many responsibilities tangled in one call path. | Revisit module boundaries and fixtures; split only where real benefit exists. |
 
-Ví dụ, tiêm java.time.Clock có thể giúp kiểm tra logic hết hạn mà không phải chờ đồng hồ thật:
+For example, injecting `java.time.Clock` tests expiration logic without waiting for real time:
 
 ~~~java
 import java.time.Clock;
@@ -560,7 +560,7 @@ public final class ExpirationPolicy {
 }
 ~~~
 
-JUnit 5 có thể dùng Clock cố định:
+JUnit 5 can pass a fixed `Clock`:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -592,253 +592,253 @@ class ExpirationPolicyTest {
 }
 ~~~
 
-Đây là cải thiện có mục tiêu nếu logic thực sự phụ thuộc thời gian. Không nên tiêm Clock vào mọi lớp chỉ vì có thể; hãy tạo seam ở nơi thời gian là một đầu vào quan trọng.
+This is a targeted improvement whenever logic truly depends on time. Do not inject `Clock` into every class blindly; place seams where time is a meaningful input.
 
-## 18. Theo dõi hành động đến khi có kết quả
+## 18. Tracking Actions Until Results Appear
 
-Một postmortem không kết thúc khi tài liệu được viết. Cần theo dõi action item:
+A postmortem does not end when the document is published. Follow actions through to verified outcomes:
 
 ~~~mermaid
 flowchart TD
-    A["Sự cố hoặc ma sát được ghi nhận"] --> B["Thu thập bằng chứng và phân tích điều kiện"]
-    B --> C["Đề xuất hành động cụ thể"]
-    C --> D["Owner, ưu tiên và tiêu chí hoàn tất"]
-    D --> E["Thực hiện code/test/process/observability"]
-    E --> F["Kiểm chứng trong test hoặc diễn tập"]
-    F --> G{"Rủi ro/ma sát đã giảm?"}
-    G -- "Chưa" --> H["Điều chỉnh giả thuyết hoặc hành động"]
+    A["Incident or friction recorded"] --> B["Gather evidence and analyze conditions"]
+    B --> C["Propose concrete actions"]
+    C --> D["Assign owner, priority, completion criteria"]
+    D --> E["Implement code/tests/process/observability"]
+    E --> F["Verify via tests or drills"]
+    F --> G{"Risk/friction reduced?"}
+    G -- "No" --> H["Adjust hypothesis or action"]
     H --> E
-    G -- "Có" --> I["Cập nhật tài liệu và đóng action"]
-    I --> J["Theo dõi xu hướng tái diễn"]
+    G -- "Yes" --> I["Update docs and close action"]
+    I --> J["Monitor recurrence trends"]
 ~~~
 
-Một action có trạng thái “Done” chỉ vì PR đã merge là chưa đủ. Cần xác minh **kết quả mong đợi đã xuất hiện**.
+Marking an action “Done” simply because a PR merged is insufficient. Confirm **the intended outcome actually materialized**.
 
-Ví dụ:
+Examples:
 
-- PR thêm metric duplicate đã merge, nhưng dashboard không hiển thị metric ở production.
-- Runbook đã cập nhật, nhưng người trực khác vẫn không thể làm theo.
-- Test redelivery đã thêm, nhưng chỉ kiểm tra hai lần gọi cùng một object trong cùng process, không kiểm tra persistence sau restart.
-- Cơ chế retry đã đổi, nhưng tỷ lệ message bị mất hoặc xử lý trùng chưa được quan sát.
+- PR adding duplicate metrics merged, yet production dashboards still omit the metric.
+- Runbook updated, yet another on-call engineer still gets stuck following it.
+- Redelivery test added, yet it only invokes one in-memory object twice rather than testing persisted state across restarts.
+- Retry policy changed, yet dropped or duplicated message rates remain unmeasured.
 
-Theo dõi sau triển khai giúp xác nhận cải thiện có tác dụng trong điều kiện thật.
+Post-deployment follow-up verifies real-world effectiveness.
 
-## 19. Đo xem nhóm có học được từ sự cố không
+## 19. Measuring Whether the Team Is Learning from Incidents
 
-Không nên dùng số lượng postmortem hoặc số action item đã đóng làm thước đo duy nhất. Một báo cáo dài và nhiều task chưa chắc cải thiện hệ thống.
+Do not rely solely on postmortem counts or closed action-item counts. Long reports and closed tickets prove nothing if risk stays unchanged.
 
-Các tín hiệu có thể theo dõi:
+Useful signals to monitor:
 
-| Tín hiệu | Ý nghĩa | Cần diễn giải cùng |
+| Signal | Meaning | Interpret Alongside |
 | --- | --- | --- |
-| **Incident recurrence** | Cùng dạng sự cố có lặp lại không? | Mức thay đổi tải, feature và cách phân loại incident. |
-| **Time to detect (TTD)** | Mất bao lâu để phát hiện vấn đề? | Thời điểm sự cố thực sự bắt đầu và độ phủ monitoring. |
-| **Time to mitigate/recover** | Mất bao lâu để giảm tác động và phục hồi? | Mức độ nghiêm trọng và khả năng rollback. |
-| **Mean time to restore (MTTR)** | Xu hướng thời gian phục hồi của dịch vụ. | Phân phối sự cố, mức độ và cách định nghĩa thời điểm kết thúc. |
-| **Duplicate/lost processing rate** | Có bao nhiêu event bị xử lý lặp hoặc mất? | Volume event và semantics của broker/provider. |
-| **Flaky test rate** | Độ tin cậy của feedback tự động. | Số lần chạy, môi trường và loại test. |
-| **Time to first useful test feedback** | Developer chờ bao lâu để biết thay đổi có vấn đề? | Queue time và stage execution time. |
-| **Manual recovery steps** | Mức phụ thuộc thao tác thủ công. | Độ phức tạp và quyền cần thiết. |
-| **Time to find ownership** | Mất bao lâu để xác định ai có thể giúp? | Cấu trúc nhóm và mức độ thay đổi tổ chức. |
+| **Incident recurrence** | Do similar incidents repeat? | Traffic shifts, feature churn, incident classification. |
+| **Time to detect (TTD)** | How fast are issues spotted? | True start time and monitoring coverage. |
+| **Time to mitigate/recover** | How fast are impact contained and service restored? | Incident severity and rollback options. |
+| **Mean time to restore (MTTR)** | Service recovery duration trend. | Distribution skew, severity, and end-time definitions. |
+| **Duplicate/lost processing rate** | How many events duplicate or drop? | Event volume and broker/provider semantics. |
+| **Flaky test rate** | Reliability of automated feedback. | Run counts, environment stability, test type. |
+| **Time to first useful test feedback** | How long devs wait to learn something broke? | Queue times and stage execution times. |
+| **Manual recovery steps** | Dependence on manual intervention. | Procedure complexity and required privileges. |
+| **Time to find ownership** | How fast can responders locate help? | Team structure and org churn. |
 
-Các metric này không phải bảng xếp hạng cá nhân. Nếu nhóm dùng MTTR để phạt người trực, họ có thể tránh ghi nhận sự cố hoặc chọn thời điểm đóng incident có lợi. Mục đích là tìm **xu hướng hệ thống** và xác định cải thiện nào có ích.
+Never turn these metrics into individual scorecards. Penalizing responders for high MTTR encourages hiding incidents or closing them prematurely. Use them to track **system trends** and judge which improvements pay off.
 
-Không kỳ vọng mọi chỉ số đều giảm sau một lần thay đổi. Ví dụ, monitoring tốt hơn có thể làm số incident được phát hiện tăng lên vì trước đây chúng bị bỏ sót.
+Do not expect every metric to drop right away after an improvement. Better monitoring often increases detected incident counts initially because silent failures become visible.
 
-## 20. Chia sẻ bài học để tránh lặp lại ở nhóm khác
+## 20. Sharing Lessons to Prevent Repeats in Other Teams
 
-Một sự cố tại một service có thể tiết lộ rủi ro ở nhiều service dùng cùng thư viện hoặc quy trình.
+An incident in one service often exposes identical risks in sibling services using the same library or pattern.
 
-Sau khi xác định điều kiện góp phần, hãy hỏi:
+Once contributing conditions are clear, ask:
 
-- Có service khác dùng cùng consumer pattern không?
-- Có nhiều module tự triển khai retry/idempotency khác nhau không?
-- Có cùng template CI bỏ qua một loại test không?
-- Runbook ở nhóm khác có cùng điểm mơ hồ không?
-- Một thư viện dùng chung có cần thêm guardrail không?
-- Có thể tạo một ví dụ hoặc guideline để các nhóm áp dụng không?
+- Do other services reuse the same consumer pattern?
+- Have multiple modules rolled custom retry/idempotency logic?
+- Do shared CI templates omit a category of tests?
+- Do runbooks in other teams share the same ambiguity?
+- Does a shared library need built-in guardrails?
+- Should we publish a pattern example or guideline across teams?
 
-Không nên phát động một chiến dịch refactor toàn hệ thống chỉ vì một incident. Trước hết, tìm **phạm vi có cùng điều kiện rủi ro** và xác nhận nơi nào thực sự bị ảnh hưởng.
+Never launch a massive repo-wide refactor over one incident. First pinpoint **where identical risk conditions exist** and confirm which components are genuinely exposed.
 
-Chia sẻ bài học cần đủ cụ thể để nhóm khác tự đánh giá:
+Share lessons specifically enough that other teams can self-audit:
 
-- Điều kiện gây sự cố là gì?
-- Dấu hiệu nhận biết ở service khác?
-- Kiểm tra hoặc test nào có thể phát hiện?
-- Ai có thể hỗ trợ xác nhận?
-- Có một mẫu triển khai hoặc guardrail dùng chung nào phù hợp không?
+- What condition triggered the failure?
+- What warning signs appear in other services?
+- Which check or test detects it?
+- Whom can teams ask to confirm?
+- Is there a shared pattern or guardrail available?
 
-## 21. Tránh các phản ứng làm tăng ma sát
+## 21. Avoiding Reactions That Add Friction
 
-Một số phản ứng sau sự cố có vẻ quyết liệt nhưng có thể làm hệ thống tệ hơn:
+Some dramatic post-incident reactions actually make systems worse:
 
-| Phản ứng thiếu cân nhắc | Rủi ro | Hướng tốt hơn |
+| Knee-Jerk Reaction | Risk | Better Approach |
 | --- | --- | --- |
-| Thêm nhiều bước phê duyệt cho mọi thay đổi | Tăng thời gian nhưng không chắc giảm rủi ro. | Áp dụng review/gate theo vùng và mức rủi ro. |
-| Tắt retry để tránh message lặp | Có thể làm mất khả năng phục hồi khi lỗi tạm thời. | Giữ retry có kiểm soát và xử lý idempotent. |
-| Tăng timeout cho mọi request | Giữ connection lâu hơn và che nguyên nhân chậm. | Đo dependency, timeout budget và retry behavior. |
-| Thêm log toàn bộ payload | Rò rỉ dữ liệu và tăng chi phí lưu trữ. | Log ID, trạng thái và trường đã được kiểm soát. |
-| Viết lại service ngay sau incident | Tăng rủi ro khi chưa hiểu nguyên nhân. | Tạo thay đổi nhỏ, kiểm chứng từng giả thuyết. |
-| Bắt buộc thêm test cho mọi dòng | Test hình thức, suite chậm và khó bảo trì. | Test hợp đồng, nhánh rủi ro và lỗi đã gặp. |
-| Ghi action “developer phải cẩn thận” | Không tạo guardrail hay cơ chế phát hiện. | Cải thiện công cụ, quy trình, test hoặc tài liệu. |
-| Đóng incident ngay khi dashboard xanh | Backlog hoặc dữ liệu sai có thể còn tồn tại. | Xác minh phục hồi và hậu quả còn lại. |
+| Adding mandatory approval gates to all changes | Slows delivery without reliably reducing risk. | Target reviews and gates by area and risk level. |
+| Disabling retries to avoid duplicate messages | Breaks resilience to transient faults. | Keep bounded retries paired with idempotent handling. |
+| Raising timeouts across all requests | Holds connections longer and hides slowness. | Measure dependencies, timeout budgets, and retry behavior. |
+| Logging full request/response payloads | Leaks sensitive data and inflates storage costs. | Log IDs, states, and curated safe fields. |
+| Rewriting a service right after an incident | Raises risk before root causes are understood. | Deliver small changes testing specific hypotheses. |
+| Mandating tests on every line of code | Produces brittle, slow, low-signal suites. | Test contracts, risky branches, and past bugs. |
+| Writing action “developers must be careful” | Creates zero guardrails or detection. | Strengthen tools, processes, tests, or docs. |
+| Closing incidents as soon as dashboards turn green | Backlogs or corrupted data may linger. | Verify full recovery and clean up residual fallout. |
 
-Mục tiêu không phải thêm càng nhiều kiểm soát càng tốt. Mục tiêu là **đặt kiểm soát đúng chỗ, có tác dụng và không tạo gánh nặng vượt quá rủi ro được giảm**.
+The goal is not piling on as many controls as possible. The goal is **placing effective controls where risk justifies them without adding drag that exceeds the risk reduced**.
 
-## 22. Mẫu maintenance learning review cho khó khăn lặp lại
+## 22. Maintenance Learning Review Template for Recurring Friction
 
-Không phải ma sát bảo trì nào cũng cần một postmortem đầy đủ. Với vấn đề nhỏ nhưng lặp lại, có thể dùng một bản ghi ngắn:
+Not every friction point needs a full postmortem. For small recurring drags, a short note works well:
 
 ~~~markdown
-# Maintenance learning: test checkout mất nhiều thời gian
+# Maintenance learning: checkout tests take too long
 
-## Quan sát
-Một thay đổi nhỏ trong ShippingFeePolicy phải chờ toàn bộ integration stack
-khởi động trước khi test logic cơ bản.
+## Observation
+A small change in ShippingFeePolicy must wait for the entire integration
+stack to boot before testing basic fee logic.
 
-## Bằng chứng
-- Unit test hiện chưa tách khỏi service khởi tạo database.
-- Thời gian chờ trung vị của job test logic là 7 phút.
-- Nhiều lần sửa chỉ thay đổi quy tắc tính phí thuần.
+## Evidence
+- Unit tests are currently coupled to database-initializing service setup.
+- Median wait time for logic test job is 7 minutes.
+- Several recent edits changed only pure fee rules.
 
-## Tác động
-- Feedback chậm.
-- Developer phải rerun nhiều bước không liên quan.
-- Khó xác định test nào thực sự bảo vệ quy tắc phí.
+## Impact
+- Slow feedback loops.
+- Developers rerun unrelated pipeline steps repeatedly.
+- Hard to tell which tests actually protect fee rules.
 
-## Giả thuyết
-Logic tính phí có thể được kiểm tra độc lập tại một ranh giới thuần,
-trong khi integration test vẫn bảo vệ việc wiring và caller.
+## Hypothesis
+Fee calculation can be verified independently at a pure boundary,
+while integration tests continue protecting wiring and callers.
 
-## Hành động
-- Bổ sung unit test cho chính sách phí.
-- Giữ integration test cho đường checkout.
-- Đo lại thời gian feedback sau thay đổi.
+## Actions
+- Add pure unit tests for fee policy.
+- Keep integration tests for the checkout flow.
+- Re-measure feedback latency after changes.
 
-## Owner / tiêu chí hoàn tất
-- Owner: nhóm Checkout.
-- Unit test chạy không cần database.
-- Integration test vẫn xác minh đường gọi thật.
-- Báo cáo thời gian trước/sau trong cùng môi trường.
+## Owner / Completion Criteria
+- Owner: Checkout team.
+- Unit tests run without booting a database.
+- Integration tests still verify live call paths.
+- Before/after timings recorded in the same environment.
 ~~~
 
-Mẫu này giúp biến một phàn nàn “test chậm” thành giả thuyết và tiêu chí kiểm chứng.
+This turns a complaint like “tests are slow” into a testable hypothesis and clear verification bar.
 
-## 23. Vai trò và trách nhiệm khi học từ sự cố
+## 23. Roles and Responsibilities When Learning from Incidents
 
-Việc cải thiện cần sự phối hợp giữa nhiều vai trò:
+Improvement takes coordinated roles:
 
-| Vai trò | Trách nhiệm phù hợp |
+| Role | Appropriate Responsibility |
 | --- | --- |
-| **Người phát hiện/on-call** | Ghi nhận tác động, timeline, bằng chứng và hành động giảm thiểu. |
-| **Incident lead** | Điều phối xử lý, cập nhật trạng thái và bảo đảm ưu tiên khôi phục. |
-| **Service owner** | Giải thích hợp đồng, phụ thuộc và quyết định kỹ thuật của service. |
-| **Developer** | Phân tích code path, test, sửa lỗi và triển khai cải thiện. |
-| **QA/test engineer** | Xác định lỗ hổng kiểm thử và bổ sung kịch bản phù hợp. |
-| **Platform/SRE** | Cải thiện deploy, monitoring, capacity, recovery và guardrail dùng chung. |
-| **Product/business owner** | Xác nhận tác động, quy tắc nghiệp vụ và mức chấp nhận rủi ro. |
-| **Engineering manager/lead** | Bảo đảm owner, ưu tiên và thời gian cho các hành động liên nhóm. |
+| **Detector / on-call** | Record impact, timeline, evidence, and immediate mitigations. |
+| **Incident lead** | Coordinate response, communicate status, protect recovery priority. |
+| **Service owner** | Explain service contracts, dependencies, and technical choices. |
+| **Developer** | Trace code paths, add tests, fix defects, implement improvements. |
+| **QA / test engineer** | Spot testing gaps and add appropriate scenarios. |
+| **Platform / SRE** | Strengthen deployments, monitoring, capacity, recovery, and shared guardrails. |
+| **Product / business owner** | Confirm user impact, business rules, and risk tolerance. |
+| **Engineering manager / lead** | Protect owners, priorities, and capacity for cross-team actions. |
 
-Một người có thể đảm nhiệm nhiều vai trò ở nhóm nhỏ. Điều quan trọng là **quyền quyết định và trách nhiệm được làm rõ**, tránh action item bị bỏ ngỏ vì ai cũng nghĩ nhóm khác sẽ làm.
+In small teams, one person fills multiple roles. What matters is keeping **decision authority and accountability explicit** so actions never stall because everyone assumed another team owned them.
 
-Không cần mời tất cả mọi người vào mọi cuộc họp. Mời những người có bằng chứng, hiểu hệ thống hoặc sở hữu hành động; chia sẻ kết quả cho các nhóm liên quan.
+You do not need everyone in every meeting. Invite people holding evidence, system knowledge, or action ownership; share findings broadly with affected teams.
 
-## 24. Khi nào cần nâng cấp vấn đề thay vì xử lý trong nhóm?
+## 24. When to Escalate Beyond the Team
 
-Một số phát hiện vượt quá quyền quyết định của service team:
+Some findings exceed a single service team’s authority:
 
-- Lỗ hổng ảnh hưởng nhiều sản phẩm hoặc cần quyết định security.
-- Dữ liệu có nguy cơ vi phạm quy định hoặc cần quy trình response riêng.
-- Nền tảng chung gây lỗi ở nhiều nhóm.
-- Một dependency vendor có rủi ro hỗ trợ hoặc licensing.
-- Sự cố có tác động khách hàng lớn và cần thông báo theo quy trình.
-- Cần thay đổi SLO, capacity hoặc ngân sách vận hành.
+- Vulnerabilities spanning multiple products or requiring security governance.
+- Data exposure risking regulatory breach or formal incident response.
+- Shared platform defects breaking multiple teams.
+- Vendor dependency licensing or end-of-support risks.
+- Major customer-facing incidents requiring formal external communications.
+- Changes requiring SLO, capacity, or operational budget shifts.
 
-Khi ấy, nhóm cần **escalate tới owner phù hợp**, cung cấp bằng chứng và đề xuất hành động. Không nên tự ý thay policy bảo mật, xóa dữ liệu hoặc thay đổi cam kết với khách hàng chỉ để đóng action item.
+Escalate these to the **rightful owner** with evidence and proposed options. Never alter security policies, delete data, or change customer commitments unilaterally just to check off an action item.
 
-Việc escalation cũng cần có owner và trạng thái theo dõi. Chuyển ticket sang nhóm khác mà không xác nhận họ đã nhận trách nhiệm chưa phải là giải quyết vấn đề.
+Escalations also need clear tracking and handoff confirmation. Reassigning a ticket to another team without confirming they accepted ownership is not solving the problem.
 
-## 25. Checklist sau một sự cố hoặc khi phát hiện ma sát
+## 25. Post-Incident and Friction Checklist
 
-- **Tác động đã được mô tả bằng dữ liệu nào?**
-- **Timeline có nguồn bằng chứng và phân biệt sự kiện với giả thuyết không?**
-- **Triệu chứng, nguyên nhân gần và điều kiện góp phần đã được tách chưa?**
-- **Phân tích tập trung vào hệ thống và guardrail, không đổ lỗi cá nhân không?**
-- **Hành động giảm thiểu, khắc phục, phòng ngừa, phát hiện và phục hồi đã được phân biệt chưa?**
-- **Có hành động cụ thể cho code, test, observability, tài liệu hoặc quy trình không?**
-- **Mỗi action có owner, thời hạn và tiêu chí hoàn tất không?**
-- **Hành động có xử lý nguyên nhân/điều kiện góp phần thay vì chỉ triệu chứng không?**
-- **Có kiểm thử hoặc diễn tập để xác minh hành động không?**
-- **Có nhóm khác dùng cùng pattern cần được thông báo không?**
-- **Dữ liệu nhạy cảm được bảo vệ trong báo cáo và log không?**
-- **Sau triển khai có đo xem rủi ro hoặc ma sát đã giảm không?**
+- **Is impact quantified or described using concrete data?**
+- **Does the timeline cite evidence and separate facts from hypotheses?**
+- **Are symptoms, proximate causes, and contributing conditions separated?**
+- **Does analysis target systems and guardrails rather than blaming individuals?**
+- **Are mitigation, correction, prevention, detection, and recovery distinguished?**
+- **Are concrete actions defined across code, tests, observability, docs, or workflows?**
+- **Does every action have an owner, deadline, and completion criteria?**
+- **Do actions address root/contributing conditions rather than symptoms alone?**
+- **Are tests or drills planned to verify actions work?**
+- **Should sibling teams using the same pattern be notified?**
+- **Is sensitive data scrubbed from reports and logs?**
+- **After deployment, do we measure whether risk or friction actually decreased?**
 
-## 26. Bài tập tự luyện
+## 26. Practice Exercises
 
-### Tình huống A — Message bị giao lại
+### Scenario A — Redelivered Messages
 
-Một consumer nhận cùng event ba lần sau khi broker mất kết nối. Nhóm tăng thời gian acknowledgment timeout và sự cố giảm trong vài ngày.
+A consumer receives the same event three times after a broker disconnect. The team raises the acknowledgment timeout, and incidents drop for a few days.
 
-**Câu hỏi:** Nhóm đã giải quyết nguyên nhân chưa? Cần điều tra điều gì?
+**Question:** Has the team resolved the cause? What must still be investigated?
 
-**Gợi ý:** Tăng timeout có thể giảm xác suất redelivery nhưng chưa bảo đảm xử lý idempotent. Kiểm tra thời điểm side effect, acknowledgment, event ID, retry, crash window và khả năng provider deduplicate.
+**Hint:** Longer timeouts reduce redelivery frequency yet never guarantee idempotent handling. Inspect side-effect ordering, acknowledgments, event IDs, retries, crash windows, and provider deduplication.
 
-### Tình huống B — Chỉ có một người biết rollback
+### Scenario B — Only One Person Knows Rollback
 
-Mỗi lần phát hành database migration, một developer phải trực tiếp chạy script phục hồi vì runbook không đầy đủ.
+Every database migration release requires one developer to run recovery scripts manually because runbooks are incomplete.
 
-**Câu hỏi:** Đây có phải khó khăn bảo trì dù chưa từng xảy ra outage?
+**Question:** Is this maintenance friction even if no outage has happened yet?
 
-**Gợi ý:** Có. Quy trình phụ thuộc một cá nhân và khó phục hồi khi người đó vắng mặt. Cần tài liệu, quyền phù hợp và diễn tập để người khác thực hiện an toàn.
+**Hint:** Yes. Single-person dependency slows releases and creates severe recovery risk if that person is unavailable. Document procedures, set proper permissions, and drill teammates for safe execution.
 
-### Tình huống C — Log quá nhiều nhưng vẫn khó tìm lỗi
+### Scenario C — Huge Logs Yet Hard Debugging
 
-Nhóm thêm log toàn bộ request body. Khi sự cố xảy ra, log tăng mạnh, có dữ liệu nhạy cảm và không thể nối request qua service.
+A team logs entire request bodies. During incidents, log volume explodes, leaks sensitive data, and still fails to trace requests across services.
 
-**Câu hỏi:** Cải thiện nào phù hợp hơn?
+**Question:** What improvements work better?
 
-**Gợi ý:** Dùng correlation/trace ID, log trạng thái và trường được kiểm soát, che dữ liệu nhạy cảm và thiết kế truy vấn theo câu hỏi điều tra.
+**Hint:** Propagate correlation/trace IDs, log curated states and safe fields, mask sensitive attributes, and design log queries around investigative questions.
 
-### Tình huống D — Test flaky được retry đến khi xanh
+### Scenario D — Retrying Flaky Tests Until Green
 
-Một integration test thất bại 20% số lần chạy. Nhóm cấu hình retry 5 lần và đánh dấu pipeline xanh nếu một lần pass.
+An integration test fails 20% of runs. The team configures 5 retries and marks pipelines green if one attempt passes.
 
-**Câu hỏi:** Vì sao đây chưa phải giải pháp hoàn chỉnh?
+**Question:** Why is this an incomplete fix?
 
-**Gợi ý:** Retry che khuất độ không ổn định và làm mất tín hiệu. Cần xác định nguyên nhân, đo flaky rate, cô lập dữ liệu và có owner/thời hạn cho quarantine nếu cần.
+**Hint:** Retries mask instability and destroy test signal. Diagnose root causes, track flakiness rates, isolate test data, and enforce owners/deadlines if temporary quarantine is needed.
 
-### Tình huống E — Incident do quy tắc sao chép
+### Scenario E — Incident from Duplicated Rules
 
-Hai service cùng tính phí. Một service cập nhật ngưỡng miễn phí nhưng service kia chưa cập nhật, dẫn tới khách hàng bị thu sai.
+Two services compute shipping fees. One updates the free-shipping threshold while the other stays stale, mischarging customers.
 
-**Câu hỏi:** Ngoài sửa con số sai, nhóm nên học điều gì?
+**Question:** Beyond fixing the stale number, what should the team learn?
 
-**Gợi ý:** Xác nhận hai service có cùng hợp đồng không; nếu có, thiết lập nơi sở hữu policy, test contract cho caller và tìm các bản sao khác. Nếu hai chính sách độc lập, tài liệu hóa sự khác biệt thay vì hợp nhất máy móc.
+**Hint:** Confirm whether both services share one contract; if so, assign a policy owner, add caller contract tests, and audit other copies. If two policies are genuinely independent, document their distinction instead of merging blindly.
 
-### Tình huống F — Không có alert nhưng người dùng báo lỗi
+### Scenario F — Users Report Errors Before Alerts Fire
 
-Một endpoint trả lỗi 2% trong 40 phút nhưng alert chỉ kích hoạt khi tỷ lệ lỗi vượt 10%.
+An endpoint returns 2% errors for 40 minutes, yet alerts only trigger above 10% error rate.
 
-**Câu hỏi:** Có thể kết luận alert sai chỉ từ con số 2% không?
+**Question:** Can we conclude the alert threshold is wrong from the 2% figure alone?
 
-**Gợi ý:** Cần xem SLO, baseline, volume, endpoint quan trọng và mức tác động. Tinh chỉnh alert theo mục tiêu người dùng và tín hiệu đủ tin cậy; không đặt ngưỡng chỉ để giảm số trang báo.
+**Hint:** Check SLOs, baselines, traffic volume, endpoint criticality, and user impact. Tune alerts to user objectives and reliable signal rather than raising thresholds just to silence pages.
 
-### Tình huống G — Action item không có owner
+### Scenario G — Unowned Action Items
 
-Postmortem ghi “cải thiện observability”, “viết thêm test” và “tối ưu retry” nhưng không có người phụ trách hoặc tiêu chí hoàn tất.
+A postmortem lists “improve observability,” “add tests,” and “tune retries” with no owners or completion criteria.
 
-**Câu hỏi:** Điều gì có khả năng xảy ra?
+**Question:** What is likely to happen?
 
-**Gợi ý:** Các việc dễ bị quên hoặc đóng hình thức. Chuyển thành hành động cụ thể, owner, hạn, bằng chứng và bước follow-up.
+**Hint:** Items drift into oblivion or get closed superficially. Convert them into specific actions with owners, deadlines, evidence, and follow-up verification.
 
-### Tình huống H — Chỉ sửa code sau incident
+### Scenario H — Fixing Only Code After a Migration Outage
 
-Một lỗi do migration không tương thích được xử lý bằng cách sửa query. Nhóm không kiểm tra quy trình rollout, backward compatibility hoặc rollback.
+An incompatible migration bug is patched by editing a query. The team skips examining rollout order, backward compatibility, and rollback.
 
-**Câu hỏi:** Những lớp nào có thể còn rủi ro?
+**Question:** Which layers remain exposed?
 
-**Gợi ý:** Schema migration, phiên bản service chạy đồng thời, dữ liệu cũ/mới, deployment ordering và recovery. Cần kiểm thử migration/rollout theo tình huống triển khai thực tế.
+**Hint:** Schema migrations, mixed-version coexistence, old/new data handling, deployment sequencing, and recovery. Test migrations and rollouts under realistic deployment transitions.
 
 ---
 
-**Ghi nhớ:** Sự cố và khó khăn bảo trì là nguồn bằng chứng để cải thiện hệ thống. Hãy ghi nhận tác động và timeline, phân biệt triệu chứng với các điều kiện góp phần, phân tích theo cách không đổ lỗi, rồi chuyển bài học thành hành động cụ thể trong code, test, observability, tài liệu hoặc quy trình. Mỗi hành động cần **owner, tiêu chí hoàn tất và bước kiểm chứng sau triển khai**. Mục tiêu không phải chỉ đóng incident hay đóng ticket, mà là giảm khả năng tái diễn, rút ngắn thời gian phát hiện và phục hồi, đồng thời làm những thay đổi tiếp theo dễ hiểu và an toàn hơn.
+**Key Takeaways:** Incidents and maintenance friction are evidence for improving systems. Record impact and timelines, separate symptoms from contributing conditions, analyze without blame, and translate lessons into concrete actions across code, tests, observability, docs, or workflows. Every action needs **an owner, completion criteria, and post-deployment verification**. The goal is not merely closing incidents or tickets, but lowering recurrence, shortening detection and recovery, and making future changes safer and easier to understand.

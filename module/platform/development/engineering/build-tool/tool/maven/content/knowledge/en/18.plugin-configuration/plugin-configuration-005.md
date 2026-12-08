@@ -1,68 +1,68 @@
-# Binding mặc định, execution bổ sung và nguy cơ chạy trùng Maven Plugin
+# Default Bindings, Additional Executions, and the Risk of Duplicate Maven Plugin Runs
 
-## 1. Vấn đề cốt lõi
+## 1. The Core Problem
 
-Trong Maven, một **build lifecycle** gồm các **phase** có thứ tự; mỗi phase có thể được gắn với một hoặc nhiều **plugin goal**. Khi gọi `mvn package` cho một project Java có `packaging=jar`, Maven tự chạy những goal quen thuộc như:
+In Maven, a **build lifecycle** consists of ordered **phases**; each phase can be bound to one or more **plugin goals**. When invoking `mvn package` for a Java project with `packaging=jar`, Maven automatically runs familiar goals such as:
 
-- `resources:resources` để xử lý tài nguyên.
-- `compiler:compile` để biên dịch mã nguồn chính.
-- `resources:testResources` và `compiler:testCompile` để chuẩn bị test.
-- `surefire:test` để chạy test.
-- `jar:jar` để đóng gói JAR.
+- `resources:resources` to process resources.
+- `compiler:compile` to compile main source code.
+- `resources:testResources` and `compiler:testCompile` to prepare tests.
+- `surefire:test` to run tests.
+- `jar:jar` to package the JAR.
 
-Người dùng **không cần tự khai báo mọi goal này trong `<executions>`**. Chúng đã được Maven gắn theo **default lifecycle bindings** cho packaging `jar`.
+Users **do not need to declare all of these goals themselves in `<executions>`**. Maven already attaches them via **default lifecycle bindings** for `jar` packaging.
 
-Rủi ro xuất hiện khi developer muốn chỉnh một tham số như Java release, test settings hoặc JAR manifest, rồi **tạo thêm execution cho chính goal vốn đã được gắn mặc định**. Maven có thể thực thi goal đó hai lần: một lần do packaging binding, một lần do execution bổ sung. Hậu quả có thể là compile/resource processing thừa, test chạy lặp, output bị ghi đè hoặc lỗi khi packaging hai main artifacts.
+The risk arises when a developer wants to adjust a parameter such as Java release, test settings, or JAR manifest, and **creates a new execution for the very goal already bound by default**. Maven can execute that goal twice: once from the packaging binding, and once from the added execution. Consequences can include redundant compilation/resource processing, repeated test runs, overwritten outputs, or errors when packaging two main artifacts.
 
-Mục tiêu của bài là phân biệt:
+This lesson aims to distinguish:
 
-1. **Binding mặc định do packaging** với **execution tự khai báo**.
-2. **Plugin-level configuration** với **execution-level configuration**.
-3. **Default execution ID** như `default-compile` với một ID mới như `compile-again`.
-4. **Chạy hai lần thật** với **nhiều dòng log do build nhiều module**.
-5. Cách cấu hình mở rộng **có chủ đích** mà không làm build chạy trùng.
+1. **Default bindings from packaging** vs. **user-declared executions**.
+2. **Plugin-level configuration** vs. **execution-level configuration**.
+3. **Default execution IDs** like `default-compile` vs. a new ID like `compile-again`.
+4. **Truly running twice** vs. **multiple log lines from a multi-module build**.
+5. How to extend configuration **intentionally** without causing duplicate build work.
 
-## 2. Lifecycle, phase, plugin, goal, execution: năm khái niệm
+## 2. Lifecycle, Phase, Plugin, Goal, Execution: Five Concepts
 
-| Thuật ngữ | Ví dụ | Ý nghĩa |
+| Term | Example | Meaning |
 | --- | --- | --- |
-| **Lifecycle** | `default`, `clean`, `site` | Chuỗi phase phục vụ mục tiêu build |
-| **Phase** | `compile`, `test`, `package` | Mốc trong lifecycle, có thứ tự |
-| **Plugin** | `maven-compiler-plugin` | Gói chứa một hoặc nhiều goals |
-| **Goal** | `compiler:compile` | Tác vụ cụ thể Maven thực thi |
-| **Execution** | `<execution><id>...` | Cách cấu hình/bind goal vào phase hoặc tùy chỉnh lần chạy |
+| **Lifecycle** | `default`, `clean`, `site` | Sequence of phases serving a build purpose |
+| **Phase** | `compile`, `test`, `package` | Ordered milestone in a lifecycle |
+| **Plugin** | `maven-compiler-plugin` | Package containing one or more goals |
+| **Goal** | `compiler:compile` | Specific task executed by Maven |
+| **Execution** | `<execution><id>...` | Way to configure/bind goals to a phase or customize a run |
 
-Ví dụ:
+Example:
 
 ~~~bash
 mvn clean package
 ~~~
 
-Ở đây `clean` thuộc **clean lifecycle**, còn `package` là một phase trong **default lifecycle**. Maven thực hiện clean, sau đó đi qua các phase của default lifecycle tới `package`. Các goal được gắn với những phase tương ứng sẽ chạy theo execution plan.
+Here `clean` belongs to the **clean lifecycle**, while `package` is a phase in the **default lifecycle**. Maven executes clean, then walks through the default lifecycle phases up to `package`. Goals bound to the corresponding phases run according to the execution plan.
 
-Một ví dụ khác:
+Another example:
 
 ~~~bash
 mvn compiler:compile
 ~~~
 
-Đây là **gọi goal trực tiếp**, không phải gọi phase `compile` và cũng **không tự chạy tất cả các phase trước compile** theo cách `mvn compile` làm. Phân biệt này rất quan trọng nếu resources hoặc generated sources cần được chuẩn bị trước khi compiler chạy.
+This is a **direct goal invocation**, not invoking the `compile` phase, and it **does not automatically run all phases before `compile`** the way `mvn compile` does. This distinction matters greatly if resources or generated sources must be prepared before the compiler runs.
 
-**Một phase không mặc định bằng một goal.** Có phase không có goal nào được bind. Có phase có nhiều goals, và có goal được bind trong nhiều executions ở những phase khác nhau.
+**A phase does not map 1-to-1 to a single goal by default.** Some phases have zero bound goals. Some phases have multiple goals, and a goal can be bound in multiple executions across different phases.
 
-## 3. Default bindings phụ thuộc vào packaging
+## 3. Default Bindings Depend on Packaging
 
-Trong POM:
+In the POM:
 
 ~~~xml
 <packaging>jar</packaging>
 ~~~
 
-Maven chọn bộ binding mặc định cho packaging `jar`. Nếu không khai báo `<packaging>`, mặc định của một POM Maven project thông thường là `jar`.
+Maven chooses the default binding set for `jar` packaging. If `<packaging>` is omitted, the default for a typical Maven project POM is `jar`.
 
-Bảng các binding chính trong **default lifecycle**, đối với packaging `jar` của Maven 3:
+Table of main bindings in the **default lifecycle** for Maven 3 `jar` packaging:
 
-| Phase | Goal được bind mặc định | Execution ID thường gặp |
+| Phase | Default-Bound Goal | Typical Execution ID |
 | --- | --- | --- |
 | `process-resources` | `resources:resources` | `default-resources` |
 | `compile` | `compiler:compile` | `default-compile` |
@@ -73,28 +73,28 @@ Bảng các binding chính trong **default lifecycle**, đối với packaging `
 | `install` | `install:install` | `default-install` |
 | `deploy` | `deploy:deploy` | `default-deploy` |
 
-Trong thực tế, version và cách hiển thị của plugin phụ thuộc Maven installation, pluginManagement và POM hiệu lực. **Execution ID** là danh tính của lần chạy, không phải tên goal.
+In practice, plugin versions and display formatting depend on the Maven installation, `pluginManagement`, and the effective POM. **Execution ID** is the identity of the run, not the goal name.
 
-Ví dụ `mvn compile` đã đi qua `process-resources` và `compile`; `mvn test` đi xa hơn đến test; `mvn package` còn chạy goal đóng gói. Không phải mỗi phase đều chạy một lần `compiler:compile`.
+For example, `mvn compile` already passes through `process-resources` and `compile`; `mvn test` goes further to tests; `mvn package` also runs the packaging goal. Not every phase runs `compiler:compile` again.
 
-### Các packaging khác có binding khác
+### Other packaging types have different bindings
 
-**`packaging=pom`** thường dành cho parent, aggregator hoặc BOM, không có default goal biên dịch Java và đóng gói JAR của `jar` project. **`war`** có packaging goal `war:war`; **`ear`** có binding riêng; **`maven-plugin`** cần các goal liên quan plugin descriptor. Vì vậy:
+**`packaging=pom`** is typically for parents, aggregators, or BOMs, and lacks the default Java compilation and JAR packaging goals of a `jar` project. **`war`** has packaging goal `war:war`; **`ear`** has its own bindings; **`maven-plugin`** requires plugin-descriptor goals. Therefore:
 
-- Không copy default binding table của `jar` rồi cho rằng mọi project đều giống.
-- Không thấy `compiler:compile` trong log của POM-only module chưa chắc là lỗi.
-- Nếu POM con thay packaging, cần xét bộ lifecycle mapping tương ứng.
-- Build extensions/custom packaging cũng có thể ảnh hưởng binding; kiểm tra setup của project thực tế.
+- Do not copy the `jar` default binding table and assume every project behaves identically.
+- Not seeing `compiler:compile` in the log of a POM-only module is not necessarily an error.
+- If a child POM changes packaging, consider its corresponding lifecycle mapping.
+- Build extensions/custom packaging can also affect bindings; inspect the actual project setup.
 
-### Điểm then chốt: “default” không có nghĩa bất biến
+### Key point: "default" does not mean immutable
 
-Maven đã gắn goal nào vào phase còn phụ thuộc vào loại packaging. Tuy nhiên, **configuration và version của plugin** có thể được thay đổi trong POM, parent hoặc pluginManagement. Do đó, goal mặc định vẫn có thể dùng cấu hình dự án; **không cần tạo một goal execution mới chỉ để sửa tham số**.
+Which goals Maven binds to phases depends on packaging type. However, **plugin configuration and version** can be altered in the POM, parent, or `pluginManagement`. Thus, the default goal can still use project configuration; **there is no need to create a new goal execution just to change parameters**.
 
-## 4. Ba nơi hay nhầm khi cấu hình plugin
+## 4. Three Places Commonly Confused When Configuring Plugins
 
-Giả sử dự án muốn biên dịch bằng Java 17. Có ba cấu hình dễ thấy:
+Suppose a project wants to compile with Java 17. There are three common configurations:
 
-### Cách A — Property mà Compiler Plugin hỗ trợ
+### Approach A — Property supported by the Compiler Plugin
 
 ~~~xml
 <properties>
@@ -102,9 +102,9 @@ Giả sử dự án muốn biên dịch bằng Java 17. Có ba cấu hình dễ 
 </properties>
 ~~~
 
-Với Compiler Plugin phiên bản hỗ trợ `release`, đây thường là cách ngắn gọn để đặt Java target. Nó **không tạo thêm compiler execution**.
+With Compiler Plugin versions supporting `release`, this is usually the most concise way to set the Java target. It **does not create an extra compiler execution**.
 
-### Cách B — Configuration ở cấp plugin
+### Approach B — Plugin-level configuration
 
 ~~~xml
 <plugin>
@@ -117,9 +117,9 @@ Với Compiler Plugin phiên bản hỗ trợ `release`, đây thường là cá
 </plugin>
 ~~~
 
-**`<configuration>` nằm trực tiếp dưới `<plugin>`**, có thể áp dụng cho các goal executions thích hợp của plugin. Đối với `jar` packaging, default `compiler:compile` vẫn được Maven gọi một lần theo binding mặc định nếu không có execution khác thêm vào.
+**`<configuration>` sits directly under `<plugin>`**, applying to the plugin's applicable goal executions. For `jar` packaging, the default `compiler:compile` is still invoked once via the default binding if no other execution is added.
 
-### Cách C — Configuration cho đúng default execution
+### Approach C — Configuration for the exact default execution
 
 ~~~xml
 <plugin>
@@ -137,36 +137,36 @@ Với Compiler Plugin phiên bản hỗ trợ `release`, đây thường là cá
 </plugin>
 ~~~
 
-**`default-compile` là ID của implied execution** được lifecycle binding tạo cho `compiler:compile`. Khi child/POM cung cấp configuration cho đúng ID này, nó **tùy chỉnh execution mặc định**, không có ý định thêm một lượt compile độc lập.
+**`default-compile` is the ID of the implied execution** created by the lifecycle binding for `compiler:compile`. When a child/POM supplies configuration for this exact ID, it **customizes the default execution**, without intending to add an independent compile pass.
 
-Ở ví dụ này không cần lặp `<phase>compile</phase>` hay `<goals><goal>compile</goal></goals>` để nhận diện execution mặc định; ID đã trỏ vào default execution tương ứng. Nếu muốn cấu hình test compiler riêng, có implied ID `default-testCompile`.
+In this example, there is no need to repeat `<phase>compile</phase>` or `<goals><goal>compile</goal></goals>` to identify the default execution; the ID already points to the corresponding default execution. To configure test compilation separately, the implied ID is `default-testCompile`.
 
-Ba cách không nên dùng đồng thời cho cùng một mục tiêu nếu không cần thiết. **Cách A hoặc B** thường đủ để thống nhất Java 17; **C** hữu ích khi từng execution của cùng plugin cần config riêng.
+These three approaches should not be used simultaneously for the same goal unnecessarily. **Approach A or B** is usually enough to standardize on Java 17; **C** is useful when individual executions of the same plugin need separate configurations.
 
-## 5. Execution ID mặc định: cơ chế quan trọng để tránh trùng
+## 5. Default Execution IDs: A Crucial Mechanism to Avoid Duplicates
 
-Apache Maven có cơ chế định danh **implied executions**:
+Apache Maven has an identification mechanism for **implied executions**:
 
-- Goals được **lifecycle mapping của packaging** bind có ID theo mẫu **`default-<goalName>`**.
-- Goals được gọi **trực tiếp từ CLI** có execution ID **`default-cli`**.
-- Executions có **ID tự đặt** là những lần chạy được cấu hình thêm hoặc kế thừa theo model.
+- Goals bound by **packaging's lifecycle mapping** have IDs of the form **`default-<goalName>`**.
+- Goals invoked **directly from the CLI** have execution ID **`default-cli`**.
+- Executions with **custom IDs** are additionally configured runs or inherited ones per the model.
 
-Ví dụ với Compiler Plugin:
+Example with the Compiler Plugin:
 
-| Kiểu chạy | Lệnh/cấu hình | ID |
+| Run Type | Command / Config | ID |
 | --- | --- | --- |
-| Lifecycle compile | `mvn compile` trên jar project | `default-compile` |
-| Lifecycle testCompile | `mvn test` đi qua test-compile | `default-testCompile` |
-| CLI trực tiếp | `mvn compiler:compile` | `default-cli` |
-| Execution tự khai báo | `<id>compile-again</id>` | `compile-again` |
+| Lifecycle compile | `mvn compile` on a jar project | `default-compile` |
+| Lifecycle testCompile | `mvn test` passing through test-compile | `default-testCompile` |
+| Direct CLI | `mvn compiler:compile` | `default-cli` |
+| Self-declared execution | `<id>compile-again</id>` | `compile-again` |
 
-**`default-cli` không phải binding mặc định của phase compile.** Nó dùng cho goal được gọi trực tiếp. Nếu có nhu cầu config riêng cho CLI, có thể khai báo một `<execution><id>default-cli</id>...` với configuration phù hợp, nhưng không nên dùng nó như một cách thêm goal vào mọi lần chạy lifecycle.
+**`default-cli` is not the default binding of the compile phase.** It applies to goals invoked directly. If you need CLI-specific configuration, you can declare `<execution><id>default-cli</id>...` with appropriate configuration, rather than using it as a way to add a goal to every lifecycle run.
 
-**Execution ID chỉ có ý nghĩa trong phạm vi một plugin**: hai plugin khác nhau có cùng execution ID không tự hợp nhất với nhau.
+**Execution IDs are only meaningful within the scope of one plugin**: two different plugins sharing the same execution ID do not automatically merge with each other.
 
-## 6. Bẫy phổ biến: tạo execution mới cho goal vốn đã bind
+## 6. Common Trap: Creating a New Execution for an Already-Bound Goal
 
-Ví dụ **không khuyến nghị**, giả sử đặt mảnh sau trong plugin Compiler của một project `packaging=jar`:
+**Discouraged** example—suppose the following snippet is placed inside the Compiler plugin of a `packaging=jar` project:
 
 ~~~xml
 <plugin>
@@ -188,38 +188,38 @@ Ví dụ **không khuyến nghị**, giả sử đặt mảnh sau trong plugin C
 </plugin>
 ~~~
 
-Maven đã có binding:
+Maven already has a binding:
 
 ~~~text
 compile phase
     |
     +-- compiler:compile (default-compile)    <- packaging=jar
     |
-    +-- compiler:compile (compile-again)     <- execution vừa thêm
+    +-- compiler:compile (compile-again)     <- newly added execution
 ~~~
 
-Với một lệnh:
+With a single command:
 
 ~~~bash
 mvn clean compile
 ~~~
 
-log có thể có hai goal invocations, minh họa:
+the log can show two goal invocations, illustrated as:
 
 ~~~text
 --- maven-compiler-plugin:3.13.0:compile (default-compile) @ binding-demo ---
 --- maven-compiler-plugin:3.13.0:compile (compile-again) @ binding-demo ---
 ~~~
 
-Đây là **hai executions của cùng goal**, không phải chỉ do Maven đi qua phase `compile` hai lần. Compiler Plugin có thể nhận thấy class đã cập nhật ở lần đầu và in “Nothing to compile” ở lần sau; **không có nghĩa goal thứ hai đã biến mất**. Trong những dự án lớn hoặc cấu hình khác, công việc lặp lại có thể tốn CPU hoặc gây sự cố.
+These are **two executions of the same goal**, not Maven passing through the `compile` phase twice. The Compiler Plugin may notice classes were updated in the first run and print "Nothing to compile" on the second; **that does not mean the second goal disappeared**. In larger projects or other configurations, repeated work can waste CPU or cause failures.
 
-**Sửa đúng:** nếu mục đích duy nhất là dùng `release=17`, chuyển cấu hình thành property `maven.compiler.release`, plugin-level `<configuration>`, hoặc `<execution><id>default-compile</id>`; **không cần execution ID mới**.
+**Correct fix:** if the sole purpose is setting `release=17`, move the configuration to the `maven.compiler.release` property, plugin-level `<configuration>`, or `<execution><id>default-compile</id>`; **no new execution ID is needed**.
 
-## 7. Chạy trùng còn xảy ra với Resources, Surefire và JAR
+## 7. Duplicate Runs Also Happen with Resources, Surefire, and JAR
 
-### 7.1. Resources Plugin: xử lý cùng resource hai lần
+### 7.1. Resources Plugin: processing the same resources twice
 
-Một jar project đã chạy `resources:resources` ở `process-resources`. Nếu thêm:
+A jar project already runs `resources:resources` at `process-resources`. If you add:
 
 ~~~xml
 <plugin>
@@ -238,18 +238,18 @@ Một jar project đã chạy `resources:resources` ở `process-resources`. N�
 </plugin>
 ~~~
 
-thì cùng phase có thể chạy:
+then the same phase can run:
 
 ~~~text
 resources:resources (default-resources)
 resources:resources (copy-resources-again)
 ~~~
 
-Nếu hai executions dùng cùng source/target, Maven có thể copy/filter resource hai lần hoặc tạo output conflict. Nếu chỉ muốn đổi filtering/encoding, nên cấu hình **default resource processing** qua build/resources và plugin settings; không cần tạo thêm một lượt `resources`.
+If both executions use the same source/target, Maven can copy/filter resources twice or create output conflicts. If you only want to change filtering/encoding, configure **default resource processing** via `build/resources` and plugin settings; there is no need to create another `resources` pass.
 
-### 7.2. Surefire Plugin: test chạy trùng
+### 7.2. Surefire Plugin: duplicate test runs
 
-Một jar project đã bind `surefire:test` ở phase `test`. Nếu thêm:
+A jar project already binds `surefire:test` at the `test` phase. If you add:
 
 ~~~xml
 <execution>
@@ -261,15 +261,15 @@ Một jar project đã bind `surefire:test` ở phase `test`. Nếu thêm:
 </execution>
 ~~~
 
-dưới đúng `maven-surefire-plugin`, Maven có thể gọi **Surefire test goal hai lần**: `default-test` rồi `run-unit-tests-again`.
+under `maven-surefire-plugin`, Maven can invoke the **Surefire `test` goal twice**: `default-test` followed by `run-unit-tests-again`.
 
-Điều đó không đảm bảo mỗi test method chạy hai lần trong mọi cấu hình vì có test selection, skip, reports, forks và plugin behavior; **nhưng số goal invocations là hai**. Nếu test có side effects như tạo dữ liệu, mở port hoặc gọi service ngoài, chạy trùng rất nguy hiểm.
+That does not guarantee every test method executes twice in all configurations due to test selection, skipping, reports, forks, and plugin behavior; **however, the number of goal invocations is two**. If tests have side effects such as creating data, opening ports, or calling external services, running twice is very dangerous.
 
-Nếu muốn **đổi `forkCount`, `reuseForks`, `argLine` hoặc các test settings chung**, cấu hình ở cấp plugin hoặc đúng `default-test`. Nếu muốn chạy integration tests riêng, thường dùng **Failsafe** ở các phase thích hợp và có naming conventions rõ ràng; không tự nhân đôi Surefire test vô cớ.
+If you want to **change `forkCount`, `reuseForks`, `argLine`, or shared test settings**, configure them at plugin-level or on `default-test`. If you want to run integration tests separately, usually use **Failsafe** at appropriate phases with clear naming conventions; do not duplicate Surefire `test` needlessly.
 
-### 7.3. JAR Plugin: hai executions cùng tạo main JAR
+### 7.3. JAR Plugin: two executions both creating the main JAR
 
-`packaging=jar` đã có `jar:jar` ở `package`. Nếu thêm execution mới cho `jar` mà **không tạo classifier khác**:
+`packaging=jar` already has `jar:jar` at `package`. Adding a new execution for `jar` **without a different classifier**:
 
 ~~~xml
 <execution>
@@ -281,32 +281,32 @@ Nếu muốn **đổi `forkCount`, `reuseForks`, `argLine` hoặc các test sett
 </execution>
 ~~~
 
-có thể tạo xung đột khi plugin cố tạo/attach main artifact lần hai, hoặc ghi đè output tùy version/configuration. Không hứa một thông báo lỗi cố định áp dụng cho mọi plugin version.
+can create a conflict when the plugin tries to create/attach the main artifact a second time, or overwrite outputs depending on version/configuration. Do not promise one fixed error message across every plugin version.
 
-Để thay đổi manifest/excludes của JAR chính, đặt cấu hình ở `maven-jar-plugin` hoặc tùy chỉnh **`default-jar`**. Nếu có mục đích tạo **artifact phụ**, nên dùng classifier và cấu hình minh bạch, chẳng hạn `jar:test-jar` cho test classes thay vì chạy lại main `jar:jar`.
+To modify the manifest/excludes of the main JAR, configure `maven-jar-plugin` or customize **`default-jar`**. If the goal is to produce an **auxiliary artifact**, use a classifier and transparent configuration—such as `jar:test-jar` for test classes—instead of re-running main `jar:jar`.
 
-## 8. Bảng xác định khi nào một execution thật sự được thêm
+## 8. Table Determining When an Execution Is Actually Added
 
-| POM configuration | Với `packaging=jar` | Nguy cơ trùng |
+| POM Configuration | With `packaging=jar` | Duplicate Risk |
 | --- | --- | --- |
-| Khai báo Compiler Plugin **chỉ có version** | Default compile vẫn chạy | Không thêm execution |
-| Compiler `<configuration><release>17</release>` | Đổi config của goal thích hợp | Không thêm execution |
-| `<id>default-compile</id>` config | Tùy chỉnh implied compile execution | Không tạo goal compile độc lập |
-| `<id>compile-again</id><phase>compile</phase><goal>compile</goal>` | Thêm execution `compiler:compile` | **Có** |
-| Surefire `<id>default-test</id>` config | Tùy chỉnh default test execution | Không thêm test invocation |
-| Surefire `<id>second-tests</id><goal>test</goal>` ở `test` | Thêm test execution | **Có** |
-| JAR `<id>default-jar</id>` config | Tùy chỉnh main JAR | Không tạo main jar execution mới |
-| JAR `<id>second-jar</id><goal>jar</goal>` ở `package` | Thêm JAR invocation | **Có**, dễ conflict |
-| Plugin riêng `build-helper:add-source` ở `generate-sources` | Thêm việc mới chưa có trong jar defaults | Thường phù hợp nếu thực sự cần |
-| JAR `test-jar` ở `package` | Tạo attached test artifact riêng | Có thêm goal **có chủ đích**, không phải cùng main JAR |
+| Declare Compiler Plugin **with version only** | Default compile still runs | Does not add an execution |
+| Compiler `<configuration><release>17</release>` | Changes config of applicable goals | Does not add an execution |
+| `<id>default-compile</id>` config | Customizes implied compile execution | Does not create an independent compile goal |
+| `<id>compile-again</id><phase>compile</phase><goal>compile</goal>` | Adds a `compiler:compile` execution | **Yes** |
+| Surefire `<id>default-test</id>` config | Customizes default test execution | Does not add a test invocation |
+| Surefire `<id>second-tests</id><goal>test</goal>` at `test` | Adds a test execution | **Yes** |
+| JAR `<id>default-jar</id>` config | Customizes main JAR | Does not create a new main jar execution |
+| JAR `<id>second-jar</id><goal>jar</goal>` at `package` | Adds a JAR invocation | **Yes**, conflict-prone |
+| Separate plugin `build-helper:add-source` at `generate-sources` | Adds new task absent from jar defaults | Usually appropriate if truly needed |
+| JAR `test-jar` at `package` | Creates separate attached test artifact | Adds an **intentional** goal, not the same main JAR |
 
-Lưu ý: bảng minh họa **điển hình của Maven 3 và packaging jar**. Trong dự án thật, parent POM, profiles, custom packaging, lifecycle extension hoặc các execution khác có thể thay đổi bức tranh cuối cùng.
+Note: the table illustrates **typical Maven 3 and `jar` packaging**. In real projects, parent POMs, profiles, custom packaging, lifecycle extensions, or other executions can change the final picture.
 
-## 9. Bản demo Java 17: cấu hình chuẩn, không tạo execution trùng
+## 9. Java 17 Demo: Standard Configuration Without Creating Duplicate Executions
 
-Ví dụ độc lập này dùng Maven 3.9+ và JDK 17+ để build một ứng dụng nhỏ. POM chỉ cấu hình plugin versions/parameters, **không khai báo thêm `compiler:compile`, `surefire:test` hay `jar:jar` bằng một execution ID mới**.
+This standalone example uses Maven 3.9+ and JDK 17+ to build a small application. The POM only configures plugin versions/parameters, **without declaring extra `compiler:compile`, `surefire:test`, or `jar:jar` executions under new execution IDs**.
 
-### 9.1. Cấu trúc project
+### 9.1. Project structure
 
 ~~~text
 binding-demo/
@@ -318,7 +318,7 @@ binding-demo/
         └── java/com/example/binding/AppTest.java
 ~~~
 
-### 9.2. pom.xml hoàn chỉnh
+### 9.2. Complete `pom.xml`
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -376,18 +376,18 @@ binding-demo/
 </project>
 ~~~
 
-Ở đây:
+Here:
 
-- **packaging=jar** quyết định default lifecycle bindings.
-- Các plugins được **pin version** để kiểm soát build.
-- Compiler nhận target Java 17 từ `maven.compiler.release`.
-- Surefire nhận `reuseForks=true` ở cấp plugin.
-- Không có `<executions>` mới cho những goals được bind mặc định.
-- JUnit Jupiter chỉ dùng trong test scope, không là runtime dependency của main JAR thông thường.
+- **`packaging=jar`** determines default lifecycle bindings.
+- Plugins have **pinned versions** to keep the build controlled.
+- Compiler receives Java 17 target from `maven.compiler.release`.
+- Surefire receives `reuseForks=true` at plugin-level.
+- There are no new `<executions>` for goals bound by default.
+- JUnit Jupiter is used only in `test` scope, not as a runtime dependency of the regular main JAR.
 
-### 9.3. Java class sản phẩm
+### 9.3. Production Java class
 
-Tạo file **src/main/java/com/example/binding/App.java**:
+Create file **src/main/java/com/example/binding/App.java**:
 
 ~~~java
 package com.example.binding;
@@ -409,7 +409,7 @@ public final class App {
 
 ### 9.4. JUnit test
 
-Tạo file **src/test/java/com/example/binding/AppTest.java**:
+Create file **src/test/java/com/example/binding/AppTest.java**:
 
 ~~~java
 package com.example.binding;
@@ -427,9 +427,9 @@ class AppTest {
 }
 ~~~
 
-### 9.5. Chạy build và đọc kết quả
+### 9.5. Running the build and reading results
 
-Từ thư mục chứa **pom.xml**:
+From the directory containing **pom.xml**:
 
 ~~~bash
 mvn -version
@@ -438,23 +438,23 @@ java -cp target/binding-demo-1.0.0.jar com.example.binding.App
 jar tf target/binding-demo-1.0.0.jar
 ~~~
 
-Khi Maven/JDK đúng và các plugins/dependencies phân giải được, `clean verify` đi qua các phase cần thiết, compile Java 17, chạy **1 JUnit test** và đóng gói JAR. Lệnh Java in **chính xác**:
+With valid Maven/JDK and resolved plugins/dependencies, `clean verify` traverses the required phases, compiles Java 17, runs **1 JUnit test**, and packages the JAR. The Java command prints **exactly**:
 
 ~~~text
 Default binding works
 ~~~
 
-Trong danh sách `jar tf` phải có:
+The `jar tf` listing must contain:
 
 ~~~text
 com/example/binding/App.class
 ~~~
 
-Ngoài ra có thể có `META-INF/` và các entry metadata; đây **không phải toàn bộ stdout của `jar tf`**. POM không khai báo `Main-Class` trong manifest nên ví dụ dùng `java -cp` thay vì mặc định dùng `java -jar`.
+Additionally there may be `META-INF/` and metadata entries; this is **not the entire stdout of `jar tf`**. The POM does not declare `Main-Class` in the manifest, so the example uses `java -cp` instead of assuming `java -jar`.
 
-### 9.6. Kiểm tra những execution trong log
+### 9.6. Inspecting the executions in the log
 
-Trong log `mvn -B clean verify`, tìm các dòng chứa goal và execution ID. Minh họa phần tên goal có thể xuất hiện:
+In the `mvn -B clean verify` log, look for lines containing goal and execution ID. Illustration of goal labels that may appear:
 
 ~~~text
 resources:resources (default-resources)
@@ -465,30 +465,30 @@ surefire:test (default-test)
 jar:jar (default-jar)
 ~~~
 
-Đây là **những nhãn minh họa được trích từ kiểu log**, không phải toàn bộ stdout. Trong project mẫu, mỗi goal mặc định nêu trên dự kiến có **một invocation mỗi module mỗi lượt build**, không có `compile-again` hay `run-unit-tests-again`.
+These are **illustrative labels extracted from log format**, not the complete stdout. In the sample project, each default goal listed above is expected to have **one invocation per module per build**, with no `compile-again` or `run-unit-tests-again`.
 
-Quan trọng: `mvn verify` đi qua `compile`, `test`, `package` theo thứ tự; **không chạy compile lại chỉ vì bạn chọn phase cao hơn**. Maven thực thi các phase từ đầu tới mốc yêu cầu và gọi các goals trong execution plan.
+Important: `mvn verify` passes through `compile`, `test`, and `package` in order; **it does not re-run compile just because you chose a higher phase**. Maven executes phases from the start up to the requested milestone and invokes the goals in the execution plan.
 
-## 10. Thử nghiệm gây trùng có kiểm soát, rồi sửa
+## 10. Controlled Experiment Causing Duplicates, Then Fixing It
 
-Để **nhận biết** vấn đề mà không sửa project thật, hãy copy project demo sang một thư mục thử nghiệm riêng và thêm execution `compile-again` của phần 6 vào **maven-compiler-plugin**.
+To **recognize** the problem without modifying a real project, copy the demo project to a separate test directory and add the `compile-again` execution from Section 6 to **maven-compiler-plugin**.
 
-Chạy:
+Run:
 
 ~~~bash
 mvn -B clean compile
 ~~~
 
-Quan sát log và đếm trong **cùng module**:
+Observe the log and count within the **same module**:
 
 ~~~text
 compiler:compile (default-compile)
 compiler:compile (compile-again)
 ~~~
 
-**Hai dòng goal** là chứng cứ có hai executions. Trong trường hợp code không đổi ở lần thứ hai, Compiler Plugin có thể báo “Nothing to compile” nhưng vẫn đã được gọi hai lần.
+**Two goal lines** are evidence of two executions. When code has not changed on the second pass, the Compiler Plugin may report "Nothing to compile", yet it was still invoked twice.
 
-Sau đó bỏ execution `compile-again`, giữ:
+Then remove the `compile-again` execution, keeping:
 
 ~~~xml
 <properties>
@@ -496,13 +496,13 @@ Sau đó bỏ execution `compile-again`, giữ:
 </properties>
 ~~~
 
-hoặc chuyển cấu hình vào plugin-level. Chạy clean compile lại để thấy chỉ còn `default-compile` cho cùng module.
+or move the configuration to plugin-level. Run `clean compile` again to confirm only `default-compile` remains for that module.
 
-**Không thực hiện thử nghiệm trên POM release của nhóm** nếu project có plugin goals có side effects, ví dụ deploy, upload hoặc migration database. Nên thử trên bản copy/demo hoặc branch riêng đã được quản lý.
+**Do not perform this experiment on your team's release POM** if the project has plugin goals with side effects, such as deploying, uploading, or database migrations. Test on a demo copy or a dedicated managed branch.
 
-## 11. Một ví dụ mở rộng đúng: attach test JAR thay vì tạo main JAR hai lần
+## 11. A Proper Extension Example: Attaching a Test JAR Instead of Building the Main JAR Twice
 
-Nếu dự án thật sự cần phát hành test classes để module khác dùng làm test fixture, có thể thêm **một goal khác** là `jar:test-jar`. Đặt cấu hình sau **bên trong maven-jar-plugin** của POM demo (đây là mảnh plugin configuration, không phải POM độc lập):
+If a project genuinely needs to publish test classes for another module to use as test fixtures, you can add **a different goal**, `jar:test-jar`. Place the following configuration **inside `maven-jar-plugin`** of the demo POM (this is a plugin configuration fragment, not a standalone POM):
 
 ~~~xml
 <executions>
@@ -516,43 +516,43 @@ Nếu dự án thật sự cần phát hành test classes để module khác dù
 </executions>
 ~~~
 
-Khi chạy:
+When running:
 
 ~~~bash
 mvn -B clean package
 ~~~
 
-trong project có test classes được biên dịch, dự kiến có:
+in a project with compiled test classes, you expect:
 
 ~~~text
 target/binding-demo-1.0.0.jar
 target/binding-demo-1.0.0-tests.jar
 ~~~
 
-Log thường có **main `jar:jar (default-jar)`** và **extra `jar:test-jar (attach-test-classes)`**. Đây là **hai goals khác nhau tạo hai artifact khác vai trò**, không phải chạy lại `jar:jar` vô ích.
+The log typically shows **main `jar:jar (default-jar)`** and **extra `jar:test-jar (attach-test-classes)`**. These are **two different goals producing two artifacts with distinct roles**, not pointlessly re-running `jar:jar`.
 
-Nếu chỉ cần module khác tái sử dụng test fixtures, hãy cân nhắc thiết kế module fixture riêng khi hợp lý; không nhất thiết phải phát hành test JAR. Test JAR chỉ có nếu plugin thực sự attach artifact; việc khai báo dependency consumer không tự tạo test JAR.
+If another module only needs to reuse test fixtures, consider designing a separate fixture module when appropriate; publishing a test JAR is not always necessary. A test JAR only exists if the plugin actually attaches the artifact; declaring a consumer dependency does not produce a test JAR by itself.
 
-## 12. Execution mới và cấu hình mặc định là hai cơ chế độc lập
+## 12. New Executions and Default Configuration Are Independent Mechanisms
 
-Một **plugin goal** đôi khi tự khai báo default phase trong plugin descriptor. Ví dụ `compiler:compile` có phase mặc định là compile. Khi một execution tự khai báo có `<goals><goal>compile</goal></goals>` mà không ghi `<phase>`, Maven có thể bind goal dựa vào default phase của goal.
+A **plugin goal** sometimes declares a default phase in its plugin descriptor. For instance, `compiler:compile` has a default phase of `compile`. When a self-declared execution has `<goals><goal>compile</goal></goals>` without `<phase>`, Maven can bind the goal based on the goal's default phase.
 
-Điều đó khác với **packaging default binding**:
+This differs from **packaging default binding**:
 
-- **Default phase của goal:** plugin developer mô tả phase hợp lý cho một goal khi execution tự cấu hình không chỉ rõ phase.
-- **Packaging binding:** Maven xác định một goal cần chạy **mặc định** cho packaging `jar`, `war`, `pom`...
-- **Execution được khai báo trong POM:** có ID và có thể cung cấp phase/goals/configuration riêng.
-- **Goal được gọi trực tiếp:** có thể thực thi ngoài chuỗi lifecycle bình thường.
+- **Goal's default phase:** the plugin developer documents a sensible phase for a goal when a custom execution omits `<phase>`.
+- **Packaging binding:** Maven specifies which goals should run **by default** for `jar`, `war`, `pom`, etc. packaging.
+- **Execution declared in POM:** has an ID and can supply its own phase/goals/configuration.
+- **Directly invoked goal:** can execute outside the normal lifecycle sequence.
 
-Vì vậy **bỏ thẻ `<phase>` khỏi execution ID mới không bảo đảm goal sẽ không chạy**. Nếu goal có default phase, nó vẫn có thể được bind và gây duplicate. Để kiểm tra, xem plugin goal docs (`mvn plugin:help` hoặc `help:describe` phù hợp), rồi xem log thực tế.
+Therefore, **omitting `<phase>` from a new execution ID does not guarantee the goal will not run**. If the goal has a default phase, it can still bind and cause duplication. To check, inspect plugin goal docs (`mvn plugin:help` or `help:describe` as appropriate), then inspect actual logs.
 
-Nếu muốn đổi tham số của **default execution**, dùng ID `default-<goalName>` hoặc plugin-level config, thay vì nghĩ rằng bỏ phase là đủ.
+If you want to change parameters of a **default execution**, use the ID `default-<goalName>` or plugin-level config, rather than thinking omitting `<phase>` is enough.
 
-## 13. Thứ tự thực thi khi nhiều goals cùng phase
+## 13. Execution Order When Multiple Goals Share a Phase
 
-Apache Maven hướng dẫn rằng với một phase có cả **goals do packaging bind** và **goals do POM bổ sung**, những goal từ packaging binding được thực thi trước, sau đó đến những goals cấu hình trong POM.
+Apache Maven documents that when a phase has both **goals bound by packaging** and **goals added by the POM**, goals from packaging bindings run first, followed by goals configured in the POM.
 
-Ví dụ ở phase `compile`:
+Example in the `compile` phase:
 
 ~~~text
 compile:
@@ -560,32 +560,32 @@ compile:
   2) compiler:compile        (compile-again; custom execution)
 ~~~
 
-Trong cùng POM, thứ tự các goals cấu hình cũng liên quan tới thứ tự khai báo. Khi inheritance, profiles hoặc nhiều plugins tác động, việc suy luận chỉ từ một mảnh XML có thể sai; hãy nhìn effective POM và log.
+Within the same POM, the order of configured goals also relates to declaration order. When inheritance, profiles, or multiple plugins interact, reasoning from a single XML snippet can be wrong; inspect the effective POM and logs.
 
-**Không nên thiết kế producer và consumer bắt buộc cùng phase nếu thứ tự ngầm có thể thay đổi.** Khi một generator phải chạy trước compiler, thường đặt generator ở **generate-sources**, đăng ký compile source root, rồi để Compiler Plugin mặc định chạy ở **compile**. Điều này rõ ràng hơn việc dựa vào thứ tự hai executions trong compile.
+**Do not design a required producer and consumer in the same phase if implicit ordering could shift.** When a generator must run before the compiler, usually place the generator in **generate-sources**, register the compile source root, and let the default Compiler Plugin run in **compile**. This is clearer than relying on the order of two executions within `compile`.
 
-Tương tự, files cần copy nên được chuẩn bị trước `process-resources`; tests được compile trước phase `test`; packaging đi sau compile. Maven lifecycle là công cụ diễn đạt những quan hệ thứ tự ấy.
+Similarly, files needing copying should be prepared before `process-resources`; tests are compiled before the `test` phase; packaging follows compilation. The Maven lifecycle is the tool for expressing these ordering relationships.
 
-## 14. Parent POM, pluginManagement, profiles: execution trùng có thể đến từ ngoài POM con
+## 14. Parent POM, `pluginManagement`, Profiles: Duplicate Executions Can Come From Outside the Child POM
 
-Một child POM có thể **không tự viết execution trùng**, nhưng vẫn thấy goal chạy hai lần vì được **kế thừa**.
+A child POM might **not write any duplicate execution itself**, yet still see a goal run twice because it was **inherited**.
 
-Nguồn cần xem:
+Sources to inspect:
 
-1. **Parent POM:** có `<build><plugins><plugin><executions>` gắn một goal đã bind mặc định không?
-2. **pluginManagement:** có version/configuration cung cấp cho plugin khi nó được sử dụng không?
-3. **Profiles đang active:** có thêm một execution cùng goal hoặc một plugin khác chạy cùng công việc không?
-4. **Child POM:** có execution ID mới hay đã cố định cấu hình cho default execution?
-5. **Packaging:** child có thực sự là `jar` hay custom packaging?
-6. **Invocation:** CLI có gọi thêm goal trực tiếp ngoài lifecycle không?
+1. **Parent POM:** does `<build><plugins><plugin><executions>` bind a goal already bound by default?
+2. **`pluginManagement`:** does it provide versions/configurations for a plugin when used?
+3. **Active profiles:** do they add an execution for the same goal or another plugin doing the same work?
+4. **Child POM:** does it introduce a new execution ID or customize the default execution?
+5. **Packaging:** is the child actually `jar` or custom packaging?
+6. **Invocation:** did the CLI also invoke a goal directly outside the lifecycle?
 
-**Quan trọng về pluginManagement:** đặt plugin trong **pluginManagement** thường để quản lý version/configuration, không phải tự bật một execution tùy ý. Tuy nhiên **plugin đã được default lifecycle binding sử dụng** vẫn có thể nhận cấu hình và version được quản lý. Đừng nói “pluginManagement hoàn toàn không có tác dụng tới default goal”.
+**Important about `pluginManagement`:** placing a plugin in **`pluginManagement`** is normally for managing version/configuration, not enabling an arbitrary execution by itself. However, **a plugin already used by a default lifecycle binding** can still receive managed configuration and version. Do not say "`pluginManagement` has zero effect on default goals."
 
-### Execution IDs và kế thừa
+### Execution IDs and inheritance
 
-Trong cùng một plugin thuộc **một POM**, execution IDs cần duy nhất. Khi parent/child có execution cùng ID, Maven **hợp nhất/ghi đè cấu hình theo quy tắc model**. Nếu IDs khác nhau, hai executions có thể cùng tồn tại.
+Within the same plugin of **one POM**, execution IDs should be unique. When parent and child have executions with the same ID, Maven **merges/overrides configuration per model rules**. If IDs differ, both executions can coexist.
 
-Ví dụ parent đã có:
+Example where parent already has:
 
 ~~~xml
 <execution>
@@ -595,7 +595,7 @@ Ví dụ parent đã có:
 </execution>
 ~~~
 
-Child thêm:
+Child adds:
 
 ~~~xml
 <execution>
@@ -605,13 +605,13 @@ Child thêm:
 </execution>
 ~~~
 
-Nếu cả hai đều được kế thừa/active trong project `jar`, có thể có **ba lần gọi compiler:compile**: default `default-compile`, `compile-secondary` và `compile-child`. Đây là ví dụ **nguy cơ**, không phải mẫu cấu hình nên dùng.
+If both are inherited/active in a `jar` project, there can be **three invocations of `compiler:compile`**: default `default-compile`, `compile-secondary`, and `compile-child`. This is a **risk example**, not a pattern to adopt.
 
-Nếu child cần thay config của một execution **đã tồn tại** ở parent, hãy dùng **cùng execution ID** để tùy chỉnh có kiểm soát, không tự tạo ID mới cho một goal có cùng ý nghĩa.
+If the child needs to change config for an execution **that already exists** in the parent, use the **same execution ID** for controlled customization instead of inventing a new ID for a goal with the same purpose.
 
-### inherited=false cho tác vụ chỉ chạy ở parent
+### `inherited=false` for tasks that run only on the parent
 
-Một plugin/execution phục vụ riêng aggregator đôi khi không nên truyền xuống child. Parent có thể khai báo:
+A plugin/execution serving only the aggregator sometimes should not propagate to children. The parent can declare:
 
 ~~~xml
 <execution>
@@ -625,63 +625,63 @@ Một plugin/execution phục vụ riêng aggregator đôi khi không nên truy�
 </execution>
 ~~~
 
-Đây là **mảnh execution** của `maven-antrun-plugin` có goal `run`; phải đặt dưới plugin đầy đủ để dùng. Cờ **`inherited=false`** ngăn execution ấy kế thừa xuống child, **không tắt nó tại parent**.
+This is an **execution snippet** of `maven-antrun-plugin` with goal `run`; it must be placed under the full plugin declaration to be used. The **`inherited=false`** flag stops that execution from being inherited down to children; it **does not disable it in the parent**.
 
-Tránh dùng `inherited=false` như cách “sửa nhanh” mọi duplicate: trước tiên phải hiểu vì sao execution có mặt, và parent/child nào phải sở hữu công việc.
+Avoid using `inherited=false` as a "quick fix" for every duplicate: first understand why the execution exists and which parent/child should own the work.
 
-## 15. Lệnh Maven cũng có thể tự gây hai lượt goal
+## 15. Maven Commands Can Also Cause Two Goal Passes By Themselves
 
-### 15.1. Vừa gọi phase vừa gọi goal trực tiếp
+### 15.1. Invoking both a phase and a direct goal
 
 ~~~bash
 mvn compile compiler:compile
 ~~~
 
-Đầu tiên Maven thực thi lifecycle tới phase `compile` (đã gồm `compiler:compile` mặc định), rồi gọi trực tiếp `compiler:compile` như một CLI goal. Đây là hai lần gọi compiler theo **hai yêu cầu trong cùng lệnh**, ngay cả nếu POM không có custom execution.
+First Maven runs the lifecycle up to the `compile` phase (already including default `compiler:compile`), then directly invokes `compiler:compile` as a CLI goal. This produces two compiler invocations from **two requests in the same command**, even if the POM has no custom executions.
 
-Nếu chỉ muốn build source đầy đủ theo lifecycle, dùng:
+If you just want a full source build per lifecycle, use:
 
 ~~~bash
 mvn compile
 ~~~
 
-Nếu chỉ muốn chạy trực tiếp goal vì một lý do chẩn đoán, dùng:
+If you only want to run the goal directly for diagnostics, use:
 
 ~~~bash
 mvn compiler:compile
 ~~~
 
-nhưng nhớ lệnh gọi goal trực tiếp không tự bảo đảm resources/generated sources đã sẵn.
+but remember direct goal invocation does not automatically ensure resources/generated sources are ready.
 
-### 15.2. Gọi nhiều phase thuộc cùng lifecycle
+### 15.2. Invoking multiple phases in the same lifecycle
 
 ~~~bash
 mvn test package
 ~~~
 
-Maven xử lý các task được chỉ định theo thứ tự; yêu cầu phase `test` và sau đó `package` có thể khiến những phase trước `package`, bao gồm test, được thực thi lại. Đừng dùng cách này để “chắc chắn test chạy”. Nếu muốn build và test tới package, chỉ cần:
+Maven processes specified tasks in order; requesting `test` and then `package` can cause phases prior to `package`, including tests, to execute again. Do not use this to "make sure tests run." If you want to build and test through packaging, simply run:
 
 ~~~bash
 mvn package
 ~~~
 
-Hoặc nếu cần checks đến verify:
+Or if checks up to `verify` are needed:
 
 ~~~bash
 mvn verify
 ~~~
 
-### 15.3. Clean không phải lần compile thứ hai
+### 15.3. `clean` is not a second compile pass
 
 ~~~bash
 mvn clean package
 ~~~
 
-`clean` thuộc **clean lifecycle**, sau đó `package` đi qua default lifecycle một lượt. Nó **không tự chạy compiler:compile hai lần** chỉ vì có từ clean. Đừng nhầm số phases đã qua với số executions của cùng goal.
+`clean` belongs to the **clean lifecycle**, and then `package` traverses the default lifecycle once. It **does not automatically run `compiler:compile` twice** just because `clean` is present. Do not confuse the number of lifecycle phases traversed with the number of executions of the same goal.
 
-### 15.4. Multi-module logs không đồng nghĩa goal duplicate
+### 15.4. Multi-module logs do not mean duplicate goals
 
-Trong reactor:
+In a reactor:
 
 ~~~text
 parent/
@@ -690,13 +690,13 @@ parent/
 └── module-b/pom.xml
 ~~~
 
-Một lệnh `mvn verify` có thể có `compiler:compile (default-compile)` trong **cả module-a lẫn module-b**. Muốn xác định duplicate, hãy đếm theo **module**, **phase**, **goal**, **execution ID**, thay vì grep toàn bộ log rồi thấy nhiều dòng `compile`.
+A single `mvn verify` command can show `compiler:compile (default-compile)` in **both `module-a` and `module-b`**. To identify duplicates, count by **module**, **phase**, **goal**, and **execution ID**, instead of grepping the whole log and seeing multiple `compile` lines.
 
-Nếu Maven chạy reactor song song với `-T`, log của nhiều modules còn có thể đan xen. Không suy ra một mục tiêu build chạy trùng chỉ từ thời điểm in log.
+If Maven runs the reactor in parallel with `-T`, logs from multiple modules can even interleave. Do not infer duplicate goal execution merely from log print timing.
 
-## 16. Cách dùng Help Plugin và log để nhìn execution plan
+## 16. Using Help Plugin and Logs to Inspect the Execution Plan
 
-Các lệnh chẩn đoán:
+Diagnostic commands:
 
 ~~~bash
 mvn help:effective-pom
@@ -705,129 +705,129 @@ mvn help:describe -Dplugin=org.apache.maven.plugins:maven-compiler-plugin -Dgoal
 mvn -X clean compile
 ~~~
 
-**`help:effective-pom`** cho thấy configuration đã hợp nhất từ parent/profiles và những execution khai báo trong model. Nhưng **không nên coi file này là bản in đầy đủ/đáng tin duy nhất của toàn bộ implied default binding plan** trong mọi Maven version. **Log thực thi goal/phase là bằng chứng quan trọng** rằng goal nào đã thật sự được gọi.
+**`help:effective-pom`** shows merged configuration from parent/profiles and executions declared in the model. However, **do not treat this file as the sole complete/authoritative dump of the entire implied default binding plan** across all Maven versions. **The goal/phase execution log is critical evidence** of which goals were actually invoked.
 
-**`help:describe`** cho biết parameters và metadata của plugin goal, bao gồm thông tin default phase khi plugin công bố. Nó không tự cho biết build thực tế có thêm execution nào từ parent/profile.
+**`help:describe`** shows parameters and metadata of a plugin goal, including default phase info when published by the plugin. It does not tell you whether an actual build adds extra executions from a parent/profile.
 
-Với lỗi trùng:
+For duplicate-execution issues:
 
-1. Chạy build tại module cần điều tra, ưu tiên môi trường thử nghiệm.
-2. Ghi Maven/JDK versions và active profiles.
-3. Tìm các dòng `plugin:goal (executionId) @ artifactId` trong log.
-4. Nếu cùng goal xuất hiện nhiều lần trong cùng module/lifecycle, ghi lại từng ID.
-5. Tìm ID tương ứng trong **effective POM**, parent POM và profiles; nhớ cả default binding.
-6. Xác định mỗi lần gọi có mục đích riêng không.
-7. Nếu không, sửa đúng nơi: plugin-level config, default execution ID hoặc loại execution thừa.
-8. Chạy lại và đối chiếu số lần gọi **trong cùng module**.
+1. Run the build on the module under investigation, preferably in a test environment.
+2. Record Maven/JDK versions and active profiles.
+3. Find `plugin:goal (executionId) @ artifactId` lines in the log.
+4. If the same goal appears multiple times in the same module/lifecycle, record each ID.
+5. Search for matching IDs in the **effective POM**, parent POM, and profiles; remember default bindings too.
+6. Determine whether each invocation has a distinct purpose.
+7. If not, fix it in the right place: plugin-level config, default execution ID, or removing the redundant execution.
+8. Re-run and compare invocation counts **within the same module**.
 
-Bật `-X` khi cần thông tin bổ sung. Debug log có thể rất dài và có đường dẫn hoặc settings nhạy cảm; hãy lọc trước khi chia sẻ.
+Enable `-X` when additional info is needed. Debug logs can be huge and contain sensitive paths or settings; filter before sharing.
 
-## 17. Các hậu quả của execution trùng
+## 17. Consequences of Duplicate Executions
 
-Hậu quả không chỉ là build chậm:
+The consequence is not merely a slow build:
 
-| Goal lặp | Có thể gây ra | Điều cần xác minh |
+| Repeated Goal | Potential Effect | What to Verify |
 | --- | --- | --- |
-| `compiler:compile` | CPU/IO thừa, incremental compiler chạy lại, class output khác | Execution IDs, source roots, compiler config |
-| `resources:resources` | Copy/filter file hai lần, output overwrite | Input/output directories, filtering |
-| `surefire:test` | Test classes có thể chạy lặp, external side effects | Reports, test counts, skip/fork settings |
-| `jar:jar` | Ghi đè/attach main artifact hai lần, lỗi classifier | Main artifact vs attached artifact |
-| Code generator goal | Sinh nguồn hoặc dữ liệu trùng, file conflicts | Phase generate-sources, output, source roots |
-| Signing/assembly goal | Ký/đóng gói nhiều lần, attached artifact xung đột | Classifier, artifact IDs, output files |
-| Goal có side effects bên ngoài | Upload/deploy/migration chạy lặp | Quyền, idempotency, môi trường mục tiêu |
+| `compiler:compile` | Wasted CPU/IO, re-running incremental compiler, altered class output | Execution IDs, source roots, compiler config |
+| `resources:resources` | Copying/filtering files twice, output overwrites | Input/output directories, filtering |
+| `surefire:test` | Test classes may re-run, external side effects | Reports, test counts, skip/fork settings |
+| `jar:jar` | Overwriting/attaching main artifact twice, classifier errors | Main artifact vs. attached artifact |
+| Code generator goal | Duplicate generated sources/data, file conflicts | `generate-sources` phase, outputs, source roots |
+| Signing/assembly goal | Signing/packaging multiple times, conflicting attached artifacts | Classifiers, artifact IDs, output files |
+| Goal with external side effects | Repeated upload/deploy/migration | Permissions, idempotency, target environment |
 
-**Hai goal invocations không đảm bảo hai lần thực hiện cùng một lượng công việc.** Compiler có thể skip vì code không đổi, Resources Plugin có thể skip file đã up-to-date, một test goal có thể skip vì flag. Tuy nhiên việc tồn tại execution dư vẫn là vấn đề cấu hình cần được hiểu.
+**Two goal invocations do not guarantee both perform the exact same amount of work.** Compiler may skip unchanged code, Resources Plugin may skip up-to-date files, or a test goal may skip via flags. Still, an extraneous execution remains a configuration issue that needs to be understood.
 
-Khi plugin có side effects, không dùng môi trường production để thử nghiệm tình huống chạy trùng. Chẩn đoán an toàn bằng log ở local/CI sandbox.
+When a plugin has side effects, do not use a production environment to test duplicate-run scenarios. Diagnose safely using logs in a local/CI sandbox.
 
-## 18. Cách chọn phương án cấu hình đúng
+## 18. Choosing the Right Configuration Approach
 
-| Mục đích | Phương án ưu tiên |
+| Purpose | Preferred Approach |
 | --- | --- |
-| Đổi Java release chung | `maven.compiler.release` hoặc Compiler plugin-level config |
-| Đổi một giá trị Surefire chung | Surefire plugin-level `<configuration>` |
-| Đổi riêng compile và testCompile | `default-compile` / `default-testCompile` |
-| Đổi config JAR chính | JAR plugin-level config hoặc `default-jar` |
-| Thêm goal mới có nhiệm vụ khác | `<executions>` với ID rõ, phase đúng |
-| Tạo test JAR phụ | `jar:test-jar` thay vì main `jar:jar` lần hai |
-| Tạo generated sources | Generator ở `generate-sources`, đăng ký source root |
-| Chỉ chạy goal trực tiếp từ CLI với config riêng | `default-cli` khi thực sự cần |
-| Parent-only execution | `inherited=false` ở cấp đúng |
-| Giữ versions/plugins nhất quán nhiều module | `pluginManagement` trong parent; kích hoạt goals đúng nơi |
+| Change shared Java release | `maven.compiler.release` or Compiler plugin-level config |
+| Change a shared Surefire value | Surefire plugin-level `<configuration>` |
+| Customize `compile` and `testCompile` separately | `default-compile` / `default-testCompile` |
+| Change main JAR config | JAR plugin-level config or `default-jar` |
+| Add a new goal with a different task | `<executions>` with clear ID and proper phase |
+| Create auxiliary test JAR | `jar:test-jar` instead of a second main `jar:jar` |
+| Create generated sources | Generator in `generate-sources`, register source root |
+| Run goal directly from CLI with custom config | `default-cli` when truly needed |
+| Parent-only execution | `inherited=false` at the appropriate level |
+| Keep versions/plugins consistent across modules | `pluginManagement` in parent; activate goals where needed |
 
-Quy tắc review nhanh trước khi thêm một execution:
+Quick review checklist before adding an execution:
 
-1. Goal đã có trong **packaging default binding** chưa?
-2. Parent hoặc profile đã gắn goal ấy chưa?
-3. Có cần một **lần chạy mới**, hay chỉ cần đổi configuration của lần đã có?
-4. Nếu cần thêm, **output và side effects khác nhau** ở điểm nào?
-5. ID mới có ý nghĩa riêng không? Phase có đúng quan hệ producer/consumer không?
-6. Có classifier/đường dẫn output riêng để tránh ghi đè không?
-7. Trong log mỗi module, số goal invocations có đúng thiết kế không?
+1. Is the goal already in **packaging's default bindings**?
+2. Has a parent or profile already bound that goal?
+3. Do you need a **new run**, or only to change the configuration of an existing run?
+4. If adding one is needed, how do **outputs and side effects differ**?
+5. Is the new ID meaningful and distinct? Does the phase respect producer/consumer ordering?
+6. Is there a separate classifier/output path to avoid overwrites?
+7. In each module's log, does the goal invocation count match the design?
 
-Nếu không trả lời rõ câu 3, **đừng thêm execution mới** vội.
+If you cannot clearly answer question 3, **do not add a new execution** yet.
 
-## 19. Lỗi thường gặp và cách xử lý
+## 19. Common Errors and Resolutions
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách sửa |
+| Symptom | Common Cause | Fix |
 | --- | --- | --- |
-| `compiler:compile` xuất hiện hai lần trong cùng module | Custom execution ID mới trùng goal đã bind | Giữ default execution; chuyển config lên plugin-level hoặc `default-compile` |
-| Test reports xuất hiện bất thường | Surefire được bind và có execution `test` thêm | Xem `default-test`, ID tự khai báo và plugin config |
-| `jar:jar` báo attach artifact error | Hai goals cùng tạo main JAR | Chỉ có một main JAR; dùng classifier/goal khác nếu cần |
-| Resource file được filter hai lần | Custom `resources:resources` cùng output | Xóa duplicate, cấu hình resources/default execution |
-| Config trong pluginManagement mà không thấy custom goal | Management không tự bind goal tùy ý | Khai báo plugin execution thực sự hoặc dùng default binding phù hợp |
-| Child chạy goal parent ngoài ý muốn | Execution được kế thừa | Kiểm tra IDs, `inherited=false`, parent plugin config |
-| Không thấy goal chạy dù đã thêm `<execution>` | Goal không có phase/default phase phù hợp hoặc profile chưa active | Chỉ rõ phase, kiểm tra plugin descriptor và active profile |
-| Một phase có nhiều log dòng của nhiều modules | Reactor đang build nhiều projects | Đếm theo `@ artifactId` và execution ID |
-| `mvn compile compiler:compile` gọi compiler 2 lần | Vừa gọi phase vừa gọi trực tiếp goal | Chọn một cách gọi phù hợp |
-| `mvn test package` làm test lặp | Yêu cầu hai phase cùng lifecycle theo thứ tự | Gọi `mvn package` hoặc `mvn verify` |
-| `mvn clean package` bị hiểu là compile hai lần | Nhầm clean lifecycle với default | Đọc goal log; clean không tạo compile execution mới |
-| Parent + child cùng execution ID mà config không như ý | Cơ chế merge/override theo ID | Xem effective POM; dùng IDs ổn định |
-| Duplicate plugin entry trong `<plugins>` | Cùng plugin khai báo hai lần trong một POM | Gộp thành một plugin với nhiều executions có chủ đích |
+| `compiler:compile` appears twice in the same module | Custom execution with new ID duplicates bound goal | Keep default execution; move config to plugin-level or `default-compile` |
+| Test reports look unusual | Surefire is bound and has an extra `test` execution | Inspect `default-test`, custom IDs, and plugin config |
+| `jar:jar` reports artifact attachment error | Two goals both build the main JAR | Only one main JAR is allowed; use a classifier/different goal if needed |
+| Resource files filtered twice | Custom `resources:resources` sharing the same output | Remove duplicate, configure resources/default execution |
+| Config in `pluginManagement` yet custom goal does not appear | Management does not bind arbitrary goals automatically | Declare actual plugin execution or use matching default binding |
+| Child runs parent goal unintentionally | Execution was inherited | Check IDs, `inherited=false`, and parent plugin config |
+| Goal does not run despite adding `<execution>` | Goal lacks matching phase/default phase or profile inactive | Specify phase, inspect plugin descriptor, and check active profiles |
+| One phase shows multiple lines from multiple modules | Reactor is building multiple projects | Count by `@ artifactId` and execution ID |
+| `mvn compile compiler:compile` invokes compiler twice | Invoked both phase and direct goal | Pick one appropriate invocation style |
+| `mvn test package` duplicates tests | Requested two phases of the same lifecycle in sequence | Run `mvn package` or `mvn verify` |
+| `mvn clean package` mistaken for compiling twice | Confused clean lifecycle with default lifecycle | Read goal logs; `clean` does not add a compile execution |
+| Parent + child share execution ID yet config unexpected | Merge/override rules by ID | Check effective POM; use stable IDs |
+| Duplicate plugin entry in `<plugins>` | Same plugin declared twice in one POM | Merge into one plugin with intentional multiple executions |
 
-## 20. Bài tập tự kiểm tra
+## 20. Self-Check Exercises
 
-**Câu 1.** Dự án `packaging=jar` không có compiler `<executions>`. Chạy `mvn compile` có gọi `compiler:compile` không?
+**Question 1.** A `packaging=jar` project has no compiler `<executions>`. Does running `mvn compile` invoke `compiler:compile`?
 
-**Đáp:** Có, do default binding `compiler:compile` ở phase compile.
+**Answer:** Yes, due to the default binding `compiler:compile` at the `compile` phase.
 
-**Câu 2.** Muốn Java release 17, có phải thêm `<execution><id>my-compile</id>`?
+**Question 2.** To target Java release 17, do you have to add `<execution><id>my-compile</id>`?
 
-**Đáp:** Không. Dùng `maven.compiler.release` hoặc plugin-level configuration là đủ trong phần lớn dự án.
+**Answer:** No. Using `maven.compiler.release` or plugin-level configuration is sufficient in most projects.
 
-**Câu 3.** `default-compile` và `compile-again` có vai trò giống nhau?
+**Question 3.** Do `default-compile` and `compile-again` play the same role?
 
-**Đáp:** Không. `default-compile` là ID của implied execution; `compile-again` là ID tự khai báo có thể tạo execution bổ sung.
+**Answer:** No. `default-compile` is the ID of the implied execution; `compile-again` is a user-declared ID that can create an additional execution.
 
-**Câu 4.** Nếu thêm `resources:resources` ở `process-resources` với ID `copy-again`, goal có thể chạy bao nhiêu lần trong jar project?
+**Question 4.** If you add `resources:resources` at `process-resources` with ID `copy-again`, how many times can the goal run in a `jar` project?
 
-**Đáp:** Ít nhất có default execution và custom execution này, tức **hai goal invocations**, nếu không có cấu hình đặc biệt vô hiệu hóa chúng.
+**Answer:** At least the default execution and this custom execution, i.e., **two goal invocations**, unless special configuration disables them.
 
-**Câu 5.** Vì `mvn verify` đi qua compile/test/package nên nó có chạy `compiler:compile` lại ở mỗi phase không?
+**Question 5.** Since `mvn verify` passes through `compile`/`test`/`package`, does it re-run `compiler:compile` at each phase?
 
-**Đáp:** Không. Maven đi qua các phase có thứ tự; default compiler goal bind ở compile, không tự lặp tại test/package.
+**Answer:** No. Maven traverses ordered phases; the default compiler goal is bound at `compile`, not repeated at `test`/`package`.
 
-**Câu 6.** Hai dòng `compiler:compile (default-compile)` ở hai modules có chắc là duplicate?
+**Question 6.** Are two `compiler:compile (default-compile)` lines across two modules necessarily a duplicate?
 
-**Đáp:** Không. Đó có thể là một lần compile hợp lệ cho mỗi module.
+**Answer:** No. That can be one valid compilation per module.
 
-**Câu 7.** `mvn compiler:compile` có chạy đủ `process-resources` như `mvn compile`?
+**Question 7.** Does `mvn compiler:compile` run `process-resources` fully like `mvn compile`?
 
-**Đáp:** Không. Goal được gọi trực tiếp không tự thực thi toàn bộ chuỗi phase trước compile.
+**Answer:** No. A directly invoked goal does not automatically execute the entire chain of phases before `compile`.
 
-**Câu 8.** Muốn có JAR test classes phụ, có nên thêm execution `jar:jar` ID `make-jar-again`?
+**Question 8.** To produce an auxiliary JAR of test classes, should you add a `jar:jar` execution with ID `make-jar-again`?
 
-**Đáp:** Không. Dùng goal `jar:test-jar` hoặc một thiết kế fixture artifact phù hợp.
+**Answer:** No. Use the `jar:test-jar` goal or a suitable fixture artifact design.
 
-**Câu 9.** Parent đã có execution ID `quality-check`; child muốn đổi config của đúng execution ấy, nên tạo ID khác?
+**Question 9.** Parent already has execution ID `quality-check`; child wants to change config of that exact execution. Should it create a different ID?
 
-**Đáp:** Không nếu chỉ muốn tùy chỉnh execution kế thừa; dùng cùng ID để merge/override config có kiểm soát.
+**Answer:** No, if the goal is just to customize the inherited execution; use the same ID to merge/override config in a controlled way.
 
-**Câu 10.** Chạy `mvn clean package` có tự nhân đôi compile không?
+**Question 10.** Does running `mvn clean package` automatically double compilation?
 
-**Đáp:** Không. Clean là lifecycle riêng, package chạy default lifecycle đến package.
+**Answer:** No. `clean` is a separate lifecycle, and `package` runs the default lifecycle up to `package`.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
 - [Apache Maven — Introduction to the Build Lifecycle](https://maven.apache.org/guides/introduction/introduction-to-the-lifecycle.html)
 - [Apache Maven — Guide to Configuring Plug-ins](https://maven.apache.org/guides/mini/guide-configuring-plugins.html)
@@ -836,4 +836,3 @@ Nếu không trả lời rõ câu 3, **đừng thêm execution mới** vội.
 - [Apache Maven Compiler Plugin — compile goal](https://maven.apache.org/plugins/maven-compiler-plugin/compile-mojo.html)
 - [Apache Maven Surefire Plugin — test goal](https://maven.apache.org/surefire/maven-surefire-plugin/test-mojo.html)
 - [Apache Maven JAR Plugin — test-jar goal](https://maven.apache.org/plugins/maven-jar-plugin/test-jar-mojo.html)
-

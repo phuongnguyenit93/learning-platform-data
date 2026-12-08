@@ -1,80 +1,80 @@
-# Múi giờ và lịch nghiệp vụ trong phạm vi quy tắc của miền
+# Time Zones and Business Calendars Within Domain Rule Boundaries
 
-Một thời điểm trong hệ thống có thể được lưu chính xác nhưng vẫn được diễn giải sai trong nghiệp vụ. Ví dụ, một lệnh chuyển tiền có thể được ghi nhận lúc 23:30 UTC nhưng thuộc ngày làm việc tiếp theo ở múi giờ của ngân hàng; một hợp đồng có hiệu lực từ ngày 1/4 tại địa phương; một lệnh đặt chỗ lúc 02:30 vào ngày đồng hồ chuyển sang giờ mùa hè có thể không tồn tại trong múi giờ đó.
+A point in time can be stored accurately in a system and still be interpreted incorrectly in the business. For example, a transfer order recorded at 23:30 UTC may belong to the next business day in the bank's timezone; a contract may take effect on April 1 locally; a booking at 02:30 on the day clocks spring forward for Daylight Saving Time may not even exist in that timezone.
 
-Trong Domain-Driven Design (DDD), thời gian không chỉ là kiểu dữ liệu kỹ thuật. **Múi giờ, ngày nghiệp vụ, giờ cắt giao dịch, ngày nghỉ và lịch làm việc có thể là một phần của ngôn ngữ và chính sách miền.** Cần phân biệt thời điểm tuyệt đối, ngày/giờ địa phương và lịch mà một tổ chức dùng để quyết định ngày làm việc.
+In Domain-Driven Design (DDD), time is not merely a technical data type. **Time zones, business dates, cut-off times, holidays, and working calendars can be part of the domain language and policies.** You must distinguish absolute points in time, local dates/times, and the calendar an organization uses to decide business days.
 
-Bài học này kết hợp hiểu biết về thời gian với cách đặt trách nhiệm trong domain model. Mục tiêu là để hệ thống lưu đúng sự kiện, tính đúng hạn, xử lý đúng ngày làm việc và giải thích được vì sao một giao dịch thuộc về ngày nghiệp vụ nào.
+This lesson pairs temporal understanding with placing responsibilities in the domain model. The goal is for the system to store events accurately, compute deadlines properly, process business days correctly, and explain why a transaction belongs to a particular business date.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Phân biệt Instant, LocalDate, LocalTime, LocalDateTime, OffsetDateTime và ZonedDateTime.
-- Chọn múi giờ theo ngữ cảnh nghiệp vụ thay vì phụ thuộc múi giờ của máy chủ.
-- Hiểu daylight saving time (DST), khoảng trống và khoảng lặp của đồng hồ địa phương.
-- Mô hình hóa Business Date, Business Calendar, ngày nghỉ và giờ cắt giao dịch.
-- Tính ngày làm việc, ngày đáo hạn và thời điểm xử lý tiếp theo theo quy tắc miền.
-- Dùng Java Time API và Clock để viết logic thời gian có thể kiểm thử.
-- Lưu thời điểm, múi giờ và dữ liệu lịch sử trong database với semantics rõ ràng.
-- Tránh các lỗi phổ biến khi tích hợp hệ thống chạy ở nhiều múi giờ.
+- Distinguish `Instant`, `LocalDate`, `LocalTime`, `LocalDateTime`, `OffsetDateTime`, and `ZonedDateTime`.
+- Select time zones based on business context instead of relying on server time zones.
+- Understand Daylight Saving Time (DST), local clock gaps, and overlaps.
+- Model Business Date, Business Calendar, holidays, and transaction cut-off times.
+- Calculate business days, due dates, and next processing times per domain rules.
+- Use the Java Time API and `Clock` to write testable temporal logic.
+- Persist timestamps, time zones, and historical data in databases with clear semantics.
+- Avoid common pitfalls when integrating systems running across multiple time zones.
 
-## 1. Thời gian trong nghiệp vụ có nhiều nghĩa
+## 1. Time Has Multiple Meanings in Business
 
-Một ứng dụng thường có nhiều câu hỏi khác nhau liên quan đến thời gian:
+An application typically faces several distinct time-related questions:
 
-- Sự kiện đã xảy ra tại thời điểm tuyệt đối nào?
-- Người dùng đã chọn ngày nào trên lịch địa phương?
-- Một cửa hàng mở cửa lúc mấy giờ theo múi giờ của cửa hàng?
-- Hợp đồng có hiệu lực từ ngày nào?
-- Giao dịch gửi sau giờ cắt được tính vào ngày làm việc nào?
-- Ngày đáo hạn rơi vào cuối tuần hoặc ngày nghỉ thì xử lý ra sao?
-- Một lịch lặp hằng ngày lúc 09:00 có tiếp tục là 09:00 khi DST thay đổi không?
+- At what absolute point in time did the event occur?
+- Which date did the user pick on a local calendar?
+- At what hour does a store open in the store's timezone?
+- From which date does a contract take effect?
+- To which business day is a transaction submitted after cut-off assigned?
+- How is a due date handled if it falls on a weekend or holiday?
+- Does a daily recurring 09:00 schedule remain at 09:00 when DST changes?
 
-Không thể trả lời tất cả bằng một kiểu timestamp duy nhất. Trước khi chọn kiểu dữ liệu, hãy xác định **ý nghĩa của thời gian trong câu chuyện nghiệp vụ**.
+All of these cannot be answered with a single timestamp type. Before choosing a data type, identify **the meaning of time in the business story**.
 
-### Instant: một điểm duy nhất trên dòng thời gian
+### Instant: a single point on the timeline
 
-Instant biểu diễn một thời điểm tuyệt đối, độc lập với múi giờ hiển thị. Ví dụ, thời điểm một khoản thanh toán được hệ thống xác nhận hoặc một message được ghi nhận.
+`Instant` represents an absolute point in time, independent of display timezone. Examples include when a payment was confirmed by the system or when a message was recorded.
 
-Một Instant có thể được hiển thị ở nhiều múi giờ khác nhau nhưng vẫn là cùng một thời điểm.
+An `Instant` can be displayed across many different timezones while remaining the exact same point in time.
 
-### Local Date và Local Time: ngày hoặc giờ trên lịch địa phương
+### Local Date and Local Time: dates or times on a local calendar
 
-LocalDate chỉ biểu diễn ngày lịch, ví dụ ngày sinh hoặc ngày hiệu lực của một chính sách. Nó không mang giờ và không xác định một Instant.
+`LocalDate` represents only a calendar date, such as a birth date or a policy's effective date. It carries no time of day and does not specify an `Instant`.
 
-LocalTime chỉ biểu diễn giờ trên đồng hồ, ví dụ cửa hàng mở lúc 08:30. Nó không có ngày hoặc múi giờ nên không xác định được một thời điểm tuyệt đối.
+`LocalTime` represents only clock time, such as a store opening at 08:30. It has no date or timezone, so it cannot identify an absolute instant.
 
-### LocalDateTime: ngày và giờ địa phương chưa gắn múi giờ
+### LocalDateTime: local date and time without a timezone
 
-LocalDateTime biểu diễn một ngày cùng giờ trên đồng hồ, ví dụ 2026-11-18 09:00. Bản thân nó không cho biết thời điểm đó xảy ra ở đâu trên thế giới. Muốn chuyển thành Instant, cần thêm ZoneId và quy tắc xử lý DST.
+`LocalDateTime` represents a date together with clock time, such as `2026-11-18 09:00`. By itself it does not indicate where in the world that moment occurs. To convert it to an `Instant`, a `ZoneId` and DST resolution rules are required.
 
-### ZonedDateTime: ngày giờ địa phương cùng múi giờ
+### ZonedDateTime: local date-time with a timezone
 
-ZonedDateTime chứa ngày giờ địa phương, múi giờ và offset được áp dụng tại thời điểm đó. Nó phù hợp khi cần thể hiện một thời điểm theo quy tắc múi giờ cụ thể, chẳng hạn 09:00 ở Europe/Paris.
+`ZonedDateTime` holds local date-time, timezone, and the offset applied at that moment. It fits when expressing a point in time under specific timezone rules, such as 09:00 in `Europe/Paris`.
 
-### OffsetDateTime: ngày giờ cùng độ lệch UTC
+### OffsetDateTime: date-time with a UTC offset
 
-OffsetDateTime có offset như +07:00 hoặc -05:00. Offset cho biết đồng hồ địa phương lệch UTC bao nhiêu tại thời điểm đó, nhưng không chứa bộ quy tắc lịch sử/tương lai của một vùng múi giờ. Offset +07:00 không tương đương với một ZoneId như Asia/Ho_Chi_Minh về mặt semantics.
+`OffsetDateTime` carries an offset like `+07:00` or `-05:00`. An offset tells how far the local clock differs from UTC at that instant, without containing the historical/future rule set of a timezone region. Offset `+07:00` is not semantically equivalent to a `ZoneId` like `Asia/Ho_Chi_Minh`.
 
-## 2. Chọn đúng kiểu thời gian trong Java
+## 2. Choosing the Right Time Type in Java
 
-Java Time API trong package java.time cung cấp các kiểu bất biến, an toàn hơn các API ngày giờ cũ như java.util.Date và Calendar cho phần lớn logic mới.
+The Java Time API in package `java.time` provides immutable types that are safer than legacy date-time APIs like `java.util.Date` and `Calendar` for most new logic.
 
-| Kiểu Java | Ý nghĩa | Ví dụ sử dụng |
+| Java Type | Meaning | Usage Example |
 |---|---|---|
-| Instant | Điểm tuyệt đối trên timeline | thời điểm thanh toán, event occurredAt |
-| LocalDate | Ngày lịch không có giờ | ngày sinh, ngày hiệu lực, ngày nghỉ |
-| LocalTime | Giờ đồng hồ không có ngày | giờ mở cửa, giờ cắt |
-| LocalDateTime | Ngày giờ địa phương chưa có zone | lịch hẹn nhập tại địa điểm |
-| OffsetDateTime | Ngày giờ với UTC offset | payload API có offset tường minh |
-| ZonedDateTime | Ngày giờ theo quy tắc của ZoneId | lịch chạy tại một thành phố |
-| Duration | Khoảng thời gian theo số giây/nano | timeout, thời gian xử lý |
-| Period | Khoảng thời gian theo năm/tháng/ngày lịch | thời hạn hợp đồng theo tháng |
-| ZoneId | Định danh vùng múi giờ | Asia/Ho_Chi_Minh, Europe/London |
-| ZoneOffset | Độ lệch cố định so với UTC | +07:00 |
+| `Instant` | Absolute point on the timeline | Payment timestamp, event `occurredAt` |
+| `LocalDate` | Calendar date without time | Birth date, effective date, holiday |
+| `LocalTime` | Clock time without date | Opening hours, cut-off time |
+| `LocalDateTime` | Local date-time without zone | Appointment entered at a venue |
+| `OffsetDateTime` | Date-time with UTC offset | API payload with explicit offset |
+| `ZonedDateTime` | Date-time under `ZoneId` rules | Scheduled run in a city |
+| `Duration` | Time span in seconds/nanoseconds | Timeout, processing duration |
+| `Period` | Time span in calendar years/months/days | Contract term in months |
+| `ZoneId` | Timezone region identifier | `Asia/Ho_Chi_Minh`, `Europe/London` |
+| `ZoneOffset` | Fixed offset relative to UTC | `+07:00` |
 
-Không nên dùng Duration và Period thay thế nhau. Một ngày lịch có thể dài 23, 24 hoặc 25 giờ ở vùng có DST. Cộng Duration 24 giờ nghĩa là cộng đúng 24 giờ trên timeline; cộng Period một ngày nghĩa là chuyển sang ngày lịch kế tiếp.
+Do not use `Duration` and `Period` interchangeably. A calendar day can be 23, 24, or 25 hours long in regions with DST. Adding a `Duration` of 24 hours means adding exactly 24 hours on the timeline; adding a `Period` of one day means moving to the next calendar day.
 
-### Ví dụ: cùng một Instant, hai cách hiển thị
+### Example: one Instant, two displays
 
 ~~~java
 import java.time.Instant;
@@ -93,59 +93,59 @@ System.out.println(inHoChiMinh);
 System.out.println(inLondon);
 ~~~
 
-Hai giá trị ZonedDateTime biểu diễn cùng một Instant. Phần ngày và giờ địa phương có thể khác nhau. Khi lưu event, thường lưu Instant làm thời điểm chuẩn; khi hiển thị hoặc áp dụng chính sách, chuyển sang múi giờ phù hợp với nghiệp vụ.
+Both `ZonedDateTime` values represent the exact same `Instant`. Local date and hour parts may differ. When storing events, usually save `Instant` as the canonical timestamp; when displaying or applying policies, convert to the business-appropriate timezone.
 
-## 3. Múi giờ là quy tắc, không chỉ là một con số offset
+## 3. Time Zones Are Rules, Not Just an Offset Number
 
-### ZoneOffset và ZoneId khác nhau
+### ZoneOffset and ZoneId differ
 
-Offset +07:00 chỉ nói rằng thời điểm địa phương nhanh hơn UTC bảy giờ. Nó không mô tả lịch sử hoặc thay đổi theo mùa.
+Offset `+07:00` only states that local time is seven hours ahead of UTC. It does not describe historical or seasonal transitions.
 
-ZoneId như Asia/Ho_Chi_Minh, America/New_York hoặc Europe/Paris đại diện cho bộ quy tắc múi giờ được quản lý trong cơ sở dữ liệu timezone. Một vùng có thể đổi offset theo thời gian do DST hoặc thay đổi chính sách của chính phủ.
+A `ZoneId` like `Asia/Ho_Chi_Minh`, `America/New_York`, or `Europe/Paris` represents a set of timezone rules maintained in the timezone database. A region can change offsets over time due to DST or government policy changes.
 
-Không nên lưu một offset cố định rồi dùng nó cho mọi ngày trong tương lai nếu nghiệp vụ gắn với một địa điểm. Hãy lưu ZoneId khi cần áp dụng quy tắc của địa điểm đó.
+Do not store a fixed offset and reuse it for all future dates if the business is tied to a geographic location. Store `ZoneId` when local rules must be applied.
 
-### Múi giờ phải thuộc về ngữ cảnh nghiệp vụ
+### Time zones must belong to the business context
 
-Một hệ thống có thể có nhiều múi giờ đồng thời:
+A single system can have multiple timezones simultaneously:
 
-- Múi giờ của cửa hàng quyết định giờ mở cửa và ngày kinh doanh.
-- Múi giờ của ngân hàng quyết định ngày làm việc và giờ cắt thanh toán.
-- Múi giờ của người dùng quyết định cách hiển thị lịch cá nhân.
-- Múi giờ của sàn giao dịch quyết định phiên giao dịch.
-- Múi giờ của một hợp đồng có thể được quy định trong điều khoản.
+- Store timezone determines opening hours and business day.
+- Bank timezone determines business days and payment cut-off times.
+- User timezone determines how personal schedules are displayed.
+- Exchange timezone determines trading sessions.
+- Contract timezone may be stipulated in contract terms.
 
-Không nên dùng múi giờ mặc định của máy chủ làm múi giờ nghiệp vụ. Máy chủ có thể chạy UTC trong khi các chi nhánh ở nhiều quốc gia dùng lịch khác nhau.
+Do not use the server's default timezone as the business timezone. A server may run in UTC while branches across countries follow different calendars.
 
-### Ví dụ: ngày sinh và thời điểm đăng ký
+### Example: birth date and registration timestamp
 
-Ngày sinh thường là LocalDate. Nếu lưu ngày sinh dưới dạng Instant ở UTC rồi chuyển qua múi giờ khác, ngày có thể bị lệch một ngày.
+A birth date is usually a `LocalDate`. If a birth date is stored as an `Instant` at UTC and converted to another timezone, the date can shift by a day.
 
-Thời điểm khách đăng ký là một sự kiện xảy ra tại một thời điểm, nên dùng Instant. Nếu cần biết khách đã nhìn thấy giờ địa phương nào khi đăng ký, có thể lưu thêm ZoneId hoặc metadata phù hợp, nhưng không nên thay Instant bằng chuỗi giờ địa phương.
+A customer's registration timestamp is an event that occurred at a point in time, so use `Instant`. If you need to know what local time the customer saw when registering, store `ZoneId` or appropriate metadata additionally, rather than replacing `Instant` with a local time string.
 
-## 4. DST: khoảng trống và khoảng lặp của giờ địa phương
+## 4. DST: Local Time Gaps and Overlaps
 
-Một số vùng thay đổi đồng hồ theo mùa. Khi đồng hồ tiến lên, một số giờ địa phương không tồn tại; khi đồng hồ lùi lại, một số giờ xuất hiện hai lần.
+Some regions shift clocks seasonally. When clocks spring forward, certain local times do not exist; when clocks fall back, certain times occur twice.
 
-### Gap: giờ địa phương không tồn tại
+### Gap: nonexistent local time
 
-Giả sử một vùng chuyển từ 01:59:59 sang 03:00:00. LocalDateTime 02:30 trong ngày đó không tương ứng với Instant nào trong vùng đó.
+Suppose a region jumps from `01:59:59` to `03:00:00`. `LocalDateTime` `02:30` on that date corresponds to no `Instant` in that region.
 
-### Overlap: giờ địa phương xuất hiện hai lần
+### Overlap: local time occurring twice
 
-Khi đồng hồ lùi từ 03:00 về 02:00, giờ 02:30 có thể xảy ra hai lần, mỗi lần với offset khác nhau. LocalDateTime đơn lẻ không xác định được lần nào được chọn.
+When clocks move back from `03:00` to `02:00`, `02:30` can occur twice, each time with a different offset. A lone `LocalDateTime` does not identify which occurrence was chosen.
 
 ~~~mermaid
 flowchart TD
-    A[Nhận LocalDateTime + ZoneId] --> B{Giờ địa phương có hợp lệ?}
-    B -->|Một offset| C[Chuyển thành một Instant]
-    B -->|Không có offset: DST gap| D[Áp dụng chính sách gap]
-    B -->|Hai offset: overlap| E[Chọn offset sớm/muộn theo chính sách]
-    D --> F[Instant đã được xác định]
+    A[Receive LocalDateTime + ZoneId] --> B{Is local time valid?}
+    B -->|One offset| C[Convert to one Instant]
+    B -->|No offset: DST gap| D[Apply gap policy]
+    B -->|Two offsets: overlap| E[Pick earlier/later offset per policy]
+    D --> F[Resolved Instant]
     E --> F
 ~~~
 
-### Java có thể kiểm tra gap và overlap
+### Java can detect gaps and overlaps
 
 ~~~java
 import java.time.LocalDateTime;
@@ -161,81 +161,81 @@ ZoneRules rules = zone.getRules();
 List<ZoneOffset> offsets = rules.getValidOffsets(local);
 
 if (offsets.isEmpty()) {
-    // Gap: giờ địa phương không tồn tại.
+    // Gap: local time does not exist.
     throw new IllegalArgumentException("Local time falls in a DST gap");
 }
 
 if (offsets.size() == 1) {
-    // Giờ hợp lệ, chỉ có một offset.
+    // Valid time, only one offset.
     var resolved = local.atOffset(offsets.get(0)).toInstant();
 } else {
-    // Overlap: có hai offset hợp lệ, cần chính sách rõ ràng.
+    // Overlap: two valid offsets exist, an explicit policy is needed.
     ZoneOffset chosen = offsets.get(0);
     var resolved = local.atOffset(chosen).toInstant();
 }
 ~~~
 
-Chọn offsets.get(0) trong ví dụ chỉ minh họa thao tác kỹ thuật. Quy tắc thực tế phải được quyết định theo nghiệp vụ: chọn lần đầu, lần thứ hai, yêu cầu người dùng chọn, hoặc từ chối giờ không rõ ràng.
+Choosing `offsets.get(0)` in the example only illustrates the technical operation. The actual rule must be decided by the business: pick the first occurrence, the second occurrence, ask the user to choose, or reject ambiguous times.
 
-### Không để thư viện tự quyết định thay nghiệp vụ
+### Do not let the library decide on behalf of the business
 
-ZonedDateTime có các phương thức xử lý gap/overlap mặc định. Chúng tiện cho nhiều trường hợp, nhưng nếu thời điểm liên quan đến giao dịch tài chính, lịch bay hoặc phiên thị trường, cần quy định chính sách cụ thể và kiểm thử cho ngày DST.
+`ZonedDateTime` has default methods for resolving gaps/overlaps. While convenient for many cases, if the timestamp pertains to financial transactions, flight schedules, or market sessions, specify an explicit policy and test DST transition dates.
 
-Ví dụ:
+Examples:
 
-- Lịch họp định kỳ 09:00 tại New York thường cần giữ 09:00 địa phương quanh năm, dù Instant tương ứng thay đổi.
-- Một tác vụ chạy sau 24 giờ kể từ thời điểm trước thường cần cộng Duration 24 giờ.
-- Hạn nộp hồ sơ đến hết ngày 31/3 tại một địa điểm thường là deadline theo LocalDate và múi giờ của địa điểm, không phải cộng 24 giờ từ một Instant bất kỳ.
+- A recurring 09:00 meeting in New York usually stays at 09:00 local time year-round, even though the corresponding `Instant` shifts.
+- A task running 24 hours after an earlier instant usually adds a `Duration` of 24 hours.
+- A filing deadline "through the end of 31/3 at a location" is usually a deadline based on `LocalDate` and that location's timezone, not adding 24 hours from an arbitrary `Instant`.
 
-## 5. Lịch nghiệp vụ (Business Calendar) là một khái niệm miền
+## 5. Business Calendar as a Domain Concept
 
-Lịch Gregorian cho biết ngày, tháng và năm. Nhưng nhiều tổ chức có lịch làm việc riêng:
+The Gregorian calendar gives day, month, and year. Yet many organizations follow their own working calendars:
 
-- Ngày làm việc ngân hàng.
-- Lịch nghỉ lễ quốc gia hoặc địa phương.
-- Lịch giao dịch chứng khoán.
-- Lịch vận hành của trung tâm hỗ trợ.
-- Lịch làm việc theo ca của nhà máy.
-- Lịch xử lý thanh toán của nhà cung cấp.
+- Bank business days.
+- National or regional public holidays.
+- Stock exchange trading calendars.
+- Support center operating schedules.
+- Factory shift schedules.
+- Provider payment settlement calendars.
 
-Business Calendar xác định ngày nào được xem là ngày làm việc, ngày nghỉ, ngày đặc biệt và cách xử lý khi một deadline rơi vào ngày không làm việc.
+A `BusinessCalendar` defines which dates count as business days, holidays, special days, and how to adjust when a deadline falls on a non-working day.
 
-Một Business Calendar có thể bao gồm:
+A `BusinessCalendar` may include:
 
-- ZoneId áp dụng cho lịch.
-- Các ngày trong tuần làm việc.
-- Danh sách ngày nghỉ cố định.
-- Ngày nghỉ thay thế hoặc ngày nghỉ phát sinh theo từng năm.
-- Ngày làm việc đặc biệt hoặc ngày đóng cửa sớm.
-- Giờ bắt đầu/kết thúc và giờ cắt giao dịch.
-- Quy tắc điều chỉnh ngày đáo hạn.
-- Phiên bản hoặc thời kỳ hiệu lực của lịch.
+- Applicable `ZoneId`.
+- Standard working weekdays.
+- Fixed holiday list.
+- Substitute holidays or annual ad-hoc holidays.
+- Special working days or early-close days.
+- Opening/closing hours and transaction cut-off times.
+- Due-date adjustment conventions.
+- Calendar versions or effective periods.
 
-### Calendar khác với danh sách ngày nghỉ
+### A calendar differs from a holiday list
 
-Chỉ lưu bảng holiday không đủ để biểu diễn lịch nghiệp vụ. Một ngày có thể không phải ngày nghỉ chính thức nhưng chi nhánh đóng cửa vì bảo trì; một ngày thứ Bảy có thể là ngày làm việc trong một ngành; một phiên giao dịch có thể đóng cửa sớm trước ngày lễ.
+Storing only a holiday table is insufficient to represent a business calendar. A date might not be an official holiday yet a branch closes for maintenance; a Saturday might be a working day in one industry; a trading session might close early before a holiday.
 
-Calendar cần mô tả chính sách vận hành, không chỉ là tập ngày bị loại.
+A calendar must describe operational policies, not just a set of excluded dates.
 
-### Calendar có thể là một Domain Service hoặc Aggregate riêng
+### A calendar can be a separate Domain Service or Aggregate
 
-Nếu lịch có nhiều quy tắc, phiên bản, quyền phê duyệt và vòng đời riêng, có thể mô hình hóa BusinessCalendar như một aggregate hoặc một domain service dựa trên dữ liệu lịch được quản lý. Nếu chỉ là một tập ngày nghỉ cấu hình đơn giản, có thể dùng một value object hoặc policy.
+If a calendar has rich rules, versions, approval permissions, and its own lifecycle, `BusinessCalendar` can be modeled as an aggregate or a domain service backed by managed calendar data. If it is simply a configured holiday set, a value object or policy may suffice.
 
-Không nên nhúng danh sách ngày nghỉ của mọi quốc gia vào entity Order. Order có thể tham chiếu CalendarId hoặc nhận kết quả tính ngày làm việc từ domain service phù hợp.
+Do not embed every country's holiday list inside the `Order` entity. `Order` can reference a `CalendarId` or receive calculated business-day results from an appropriate domain service.
 
-## 6. Business Date: ngày nghiệp vụ có thể khác ngày lịch của máy chủ
+## 6. Business Date: Business Dates Can Differ from Server Calendar Dates
 
-Một ngày nghiệp vụ là ngày mà tổ chức dùng để phân loại và xử lý giao dịch. Nó thường được xác định từ Instant kết hợp với múi giờ và giờ cắt.
+A business date is the date an organization uses to classify and process transactions. It is typically derived from an `Instant` combined with a timezone and cut-off time.
 
-Ví dụ, ngân hàng có giờ cắt giao dịch lúc 17:00 theo múi giờ địa phương:
+For example, a bank has a transaction cut-off at 17:00 local time:
 
-- Giao dịch đến lúc 16:59 được tính vào business date hôm nay.
-- Giao dịch đến lúc 17:05 được tính vào business date ngày làm việc tiếp theo.
-- Nếu ngày tiếp theo là cuối tuần/ngày nghỉ, có thể chuyển sang ngày làm việc kế tiếp.
+- Transactions arriving at 16:59 are assigned to today's business date.
+- Transactions arriving at 17:05 are assigned to the next business day's business date.
+- If the next day is a weekend/holiday, it rolls forward to the following business day.
 
-Business Date không nhất thiết bằng LocalDate của thời điểm hiện tại. Nó là kết quả của chính sách miền.
+A Business Date does not necessarily equal `LocalDate` of the current wall time. It is the output of a domain policy.
 
-### Mô hình hóa giờ cắt
+### Modeling cut-off times
 
 ~~~java
 import java.time.Instant;
@@ -260,21 +260,21 @@ public record BusinessDayPolicy(
 }
 ~~~
 
-Đây là ví dụ đơn giản chưa điều chỉnh cuối tuần hoặc ngày nghỉ. Trong hệ thống thực tế, kết quả cần được đưa qua BusinessCalendar để tìm ngày làm việc phù hợp. Chính sách cũng cần làm rõ giao dịch đúng tại thời điểm cut-off được tính vào ngày nào; ví dụ trên dùng quy tắc thời điểm bằng hoặc sau cut-off thuộc ngày tiếp theo.
+This is a simple example without weekend or holiday adjustments yet. In a real system, the candidate date must pass through `BusinessCalendar` to find an actual working day. Policy must also clarify which day a transaction arriving exactly at cut-off belongs to; the example above assigns times at or after cut-off to the next day.
 
-### Không nên dùng một business date cho mọi context
+### Do not enforce one business date across every context
 
-Order Context có thể dùng ngày đặt đơn theo múi giờ của cửa hàng. Payment Context có thể dùng ngày hạch toán theo lịch ngân hàng. Reporting Context có thể dùng ngày chốt báo cáo. Cùng một Instant có thể được phân loại thành những Business Date khác nhau theo chính sách của từng context.
+Order Context may use the order placement date in the store's timezone. Payment Context may use the accounting settlement date per the bank calendar. Reporting Context may use the report closing date. The exact same `Instant` can be classified into different Business Dates according to each context's policy.
 
-## 7. Tính ngày làm việc và ngày đáo hạn
+## 7. Calculating Business Days and Due Dates
 
-### Ngày lịch và ngày làm việc khác nhau
+### Calendar days and business days differ
 
-Cộng 5 ngày lịch và cộng 5 ngày làm việc cho kết quả khác nhau nếu khoảng thời gian có cuối tuần hoặc ngày nghỉ.
+Adding 5 calendar days and adding 5 business days yield different results whenever the span includes weekends or holidays.
 
-Ví dụ, nếu một yêu cầu được tiếp nhận vào thứ Năm và SLA là 2 ngày làm việc, ngày hoàn thành có thể là thứ Hai nếu thứ Bảy, Chủ nhật không làm việc. Nếu có ngày nghỉ thứ Sáu, kết quả có thể muộn hơn nữa.
+For example, if a request is received on Thursday with a 2-business-day SLA, completion falls on Monday if Saturday and Sunday are non-working days. If Friday is a holiday, the outcome shifts even later.
 
-### BusinessCalendar với ngày làm việc
+### BusinessCalendar with working days
 
 ~~~java
 import java.time.DayOfWeek;
@@ -318,18 +318,18 @@ public final class BusinessCalendar {
 }
 ~~~
 
-Ví dụ này giả định tuần làm việc từ thứ Hai đến thứ Sáu và ngày nghỉ đã được nạp sẵn. Nó chưa xử lý lịch làm việc theo ca, ngày đóng cửa sớm hoặc nhiều khu vực. Quy tắc tính ngày bắt đầu có được tính là ngày thứ nhất hay không cũng cần được xác định rõ trong hợp đồng nghiệp vụ.
+This example assumes a Monday-to-Friday workweek and preloaded holidays. It does not yet handle shift schedules, early-close days, or multiple regions. Whether the start date counts as day one must also be clearly defined in the business contract.
 
-### Điều chỉnh ngày đáo hạn
+### Due date adjustment conventions
 
-Một khoản thanh toán có ngày đến hạn rơi vào cuối tuần có thể được xử lý theo một trong các convention:
+A payment whose due date falls on a weekend can be adjusted using one of the following conventions:
 
-- **Following**: chuyển sang ngày làm việc tiếp theo.
-- **Modified Following**: chuyển sang ngày làm việc tiếp theo, nhưng nếu vượt sang tháng mới thì lùi về ngày làm việc trước đó.
-- **Preceding**: chuyển về ngày làm việc trước đó.
-- **Unadjusted**: giữ nguyên ngày lịch, dù là ngày nghỉ.
+- **Following**: roll forward to the next business day.
+- **Modified Following**: roll forward to the next business day, unless that crosses into a new month, in which case roll back to the preceding business day.
+- **Preceding**: roll back to the preceding business day.
+- **Unadjusted**: keep the calendar date unchanged, even if it is a holiday.
 
-Các convention này thường gặp trong tài chính và hợp đồng. Chọn convention nào là quyết định nghiệp vụ/pháp lý, không nên hard-code theo sở thích của lập trình viên.
+These conventions are common in finance and contracts. Picking a convention is a business/legal decision, not something to hard-code by developer preference.
 
 ~~~java
 public enum BusinessDayConvention {
@@ -340,34 +340,34 @@ public enum BusinessDayConvention {
 }
 ~~~
 
-Một service tính ngày điều chỉnh cần nhận BusinessCalendar và convention rõ ràng. Khi điều chỉnh ngày, cần giữ lại cả ngày gốc và ngày đã điều chỉnh nếu cần giải thích quyết định.
+A date-adjustment service must accept an explicit `BusinessCalendar` and convention. When adjusting dates, retain both the unadjusted date and adjusted date if the decision needs to be explained.
 
-## 8. Giờ cắt, phiên làm việc và khoảng thời gian mở cửa
+## 8. Cut-Offs, Sessions, and Opening Hours
 
-Một số nghiệp vụ không chỉ cần biết ngày làm việc mà còn cần biết thời gian trong ngày:
+Some business domains need not only business days, but also times within the day:
 
-- Cửa hàng nhận đơn đến 21:00.
-- Ngân hàng nhận lệnh chuyển tiền đến 17:00.
-- Sàn giao dịch có phiên sáng, phiên chiều và thời gian nghỉ.
-- Trung tâm hỗ trợ tiếp nhận yêu cầu từ 08:00 đến 18:00.
-- Hệ thống xử lý batch bắt đầu sau khi đóng sổ.
+- A store accepts orders until 21:00.
+- A bank accepts transfer instructions until 17:00.
+- A stock exchange has a morning session, afternoon session, and break.
+- A support center operates from 08:00 to 18:00.
+- Batch processing runs after end-of-day close.
 
-Mô hình lịch có thể cần:
+A schedule model may need:
 
-- LocalTime bắt đầu và kết thúc.
-- ZoneId.
-- Các khoảng nghỉ trong ngày.
-- Quy tắc qua nửa đêm.
-- Ngoại lệ cho ngày đặc biệt.
-- Giờ cắt theo loại giao dịch.
+- Start and end `LocalTime`.
+- `ZoneId`.
+- Intraday breaks.
+- Midnight-crossing rules.
+- Special-day exceptions.
+- Per-transaction-type cut-offs.
 
-Ví dụ cửa hàng mở từ 22:00 đến 02:00 hôm sau. Khoảng giờ này đi qua ranh giới ngày lịch. Một biểu diễn chỉ có startTime và endTime nhưng không quy định endTime nhỏ hơn startTime có nghĩa gì sẽ dễ gây lỗi.
+For instance, a store opens from 22:00 until 02:00 the next morning. This time window crosses a calendar date boundary. A representation having only `startTime` and `endTime` without defining what `endTime < startTime` means will easily cause bugs.
 
-Hãy mô hình hóa OpeningInterval hoặc TradingSession có semantics rõ ràng. Khi kiểm tra một Instant có nằm trong giờ mở cửa hay không, chuyển Instant sang ZoneId của địa điểm trước rồi áp dụng lịch địa phương.
+Model an `OpeningInterval` or `TradingSession` with explicit semantics. When checking whether an `Instant` falls within opening hours, convert the `Instant` to the location's `ZoneId` first and then apply the local schedule.
 
-## 9. Java Time API: dùng Clock thay cho gọi giờ hệ thống trực tiếp
+## 9. Java Time API: Use Clock Instead of Direct System Clock Calls
 
-Nếu domain logic gọi trực tiếp Instant.now() hoặc LocalDate.now(), test có thể phụ thuộc vào đồng hồ thật và thời điểm chạy. Thay vào đó, application layer nên cung cấp Clock hoặc giá trị thời gian cho use case.
+If domain logic calls `Instant.now()` or `LocalDate.now()` directly, tests depend on the real clock and execution time. Instead, the application layer should supply a `Clock` or timestamp to the use case.
 
 ~~~java
 import java.time.Clock;
@@ -394,7 +394,7 @@ public final class SubscriptionService {
 }
 ~~~
 
-Trong production, có thể cấu hình Clock.systemUTC() và ZoneId nghiệp vụ riêng. Trong test, dùng Clock.fixed():
+In production, configure `Clock.systemUTC()` and the specific business `ZoneId`. In tests, use `Clock.fixed()`:
 
 ~~~java
 Clock fixed = Clock.fixed(
@@ -406,11 +406,11 @@ SubscriptionService service =
         new SubscriptionService(fixed, ZoneId.of("Asia/Ho_Chi_Minh"));
 ~~~
 
-Test sẽ luôn thấy cùng một Instant và Business Date, không phụ thuộc ngày chạy test.
+Tests always see the exact same `Instant` and Business Date regardless of when the test runs.
 
-### Truyền thời điểm vào hành vi miền
+### Passing timestamps into domain behavior
 
-Với một hành vi cần thời điểm, có thể truyền Instant vào:
+For behavior needing a timestamp, pass `Instant` in:
 
 ~~~java
 public void activate(Instant activatedAt) {
@@ -423,22 +423,22 @@ public void activate(Instant activatedAt) {
 }
 ~~~
 
-Application Service lấy thời gian từ Clock rồi gọi aggregate. Aggregate không cần phụ thuộc vào đồng hồ toàn cục. Điều này giúp logic có thể kiểm thử và làm rõ thời điểm nào được dùng làm căn cứ nghiệp vụ.
+The Application Service obtains the timestamp from `Clock` and invokes the aggregate. The aggregate does not depend on a global clock. This keeps logic testable and makes clear which point in time serves as the business basis.
 
-## 10. Lịch lặp và tác vụ định kỳ
+## 10. Recurring Schedules and Periodic Jobs
 
-Một lịch chạy “mỗi ngày lúc 09:00 tại Tokyo” không nên được lưu đơn giản thành một Instant rồi cộng 24 giờ. Khi DST thay đổi ở một số vùng, cộng 24 giờ có thể làm giờ địa phương dịch sang 08:00 hoặc 10:00.
+A schedule running "every day at 09:00 in Tokyo" should not be stored simply as an `Instant` plus 24 hours. When DST changes in certain regions, adding 24 hours shifts local time to 08:00 or 10:00.
 
-Đối với lịch lặp theo giờ địa phương, lưu:
+For recurring schedules in local time, store:
 
-- LocalTime mong muốn.
-- ZoneId.
-- Quy tắc lặp (mỗi ngày, ngày làm việc, thứ trong tuần).
-- Chính sách xử lý gap/overlap.
-- Ngày bắt đầu và ngày kết thúc hiệu lực.
-- Calendar ID nếu chỉ chạy vào ngày làm việc.
+- Desired `LocalTime`.
+- `ZoneId`.
+- Recurrence rule (daily, business days, day of week).
+- Gap/overlap resolution policy.
+- Effective start and end dates.
+- Calendar ID if running only on business days.
 
-Ví dụ cấu hình:
+Example configuration:
 
 ~~~json
 {
@@ -452,41 +452,41 @@ Ví dụ cấu hình:
 }
 ~~~
 
-Một scheduler có thể tính Instant kế tiếp từ cấu hình này. Sau khi tính, nên lưu thời điểm dự kiến chạy và khóa/idempotency key để tránh chạy hai lần khi nhiều worker cùng xử lý.
+A scheduler can compute the next `Instant` from this configuration. Once calculated, persist the scheduled run instant and a lock/idempotency key to avoid double execution when multiple workers process jobs.
 
-Với tác vụ “sau đúng 24 giờ”, semantics khác: dùng Instant hiện tại cộng Duration.ofHours(24). Đừng nhầm lịch theo giờ địa phương với khoảng thời gian trôi qua.
+For a task meaning "after exactly 24 hours", semantics differ: take current `Instant` plus `Duration.ofHours(24)`. Do not confuse local-time schedules with elapsed durations.
 
-## 11. Ngày nghỉ và lịch có phiên bản
+## 11. Holidays and Versioned Calendars
 
-Lịch nghỉ có thể thay đổi theo quyết định của chính phủ, tổ chức hoặc đơn vị vận hành. Một ngày nghỉ có thể được công bố muộn, thay thế ngày làm việc khác hoặc áp dụng riêng cho một khu vực.
+Holiday calendars can change due to government, organizational, or operational decisions. A holiday may be announced late, swap with a working day, or apply to a specific region only.
 
-Nếu lịch được cập nhật, cần biết giao dịch cũ đã dùng phiên bản lịch nào để tính ngày đáo hạn. Nếu chỉ tính lại từ danh sách ngày nghỉ hiện tại, kết quả lịch sử có thể thay đổi mà không có dấu vết.
+If a calendar is updated, you must know which calendar version old transactions used when calculating due dates. Recalculating from the latest holiday list can silently alter historical outcomes without a trace.
 
-Có thể lưu:
+You can store:
 
-- CalendarId.
-- CalendarVersion hoặc effective period.
-- Ngày nghiệp vụ đã tính.
-- Convention đã áp dụng.
-- Ngày gốc và ngày điều chỉnh.
-- Thời điểm tính và nguồn quy tắc.
+- `CalendarId`.
+- `CalendarVersion` or effective period.
+- Calculated business date.
+- Applied convention.
+- Original date and adjusted date.
+- Calculation timestamp and rule source.
 
-Ví dụ một payment due date được tính theo lịch ngân hàng phiên bản 2026. Khi lịch 2027 được cập nhật, các giao dịch đã chốt không nên tự động đổi ngày đáo hạn nếu hợp đồng không quy định tính lại.
+For instance, a payment due date was calculated using the 2026 bank calendar version. When the 2027 calendar updates, already finalized transactions should not automatically change their due dates unless the contract specifies recalculation.
 
-Lịch có thể được quản lý bởi một context chuyên trách. Consumer nhận bản sao phiên bản lịch hoặc gọi dịch vụ tính ngày. Dù cách nào, cần quy định ai là owner và cách thông báo khi lịch thay đổi.
+Calendars can be managed by a dedicated context. Consumers receive a copy of the calendar version or call a date calculation service. Either way, define who owns the calendar and how updates are communicated.
 
-## 12. Lưu thời gian trong database
+## 12. Persisting Time in Databases
 
-### Phân biệt timestamp có và không có múi giờ
+### Distinguishing timestamps with and without time zones
 
-Trong SQL, các hệ quản trị có semantics khác nhau cho kiểu timestamp. Với PostgreSQL:
+In SQL, database engines assign different semantics to timestamp types. In PostgreSQL:
 
-- TIMESTAMP WITHOUT TIME ZONE lưu ngày giờ địa phương, không mang zone hoặc offset.
-- TIMESTAMP WITH TIME ZONE (timestamptz) biểu diễn một Instant; PostgreSQL chuẩn hóa thời điểm và hiển thị theo timezone của session khi đọc.
+- `TIMESTAMP WITHOUT TIME ZONE` stores local date-time without carrying a zone or offset.
+- `TIMESTAMP WITH TIME ZONE` (`timestamptz`) represents an `Instant`; PostgreSQL normalizes the point in time and displays it in the session timezone when queried.
 
-Tên timestamptz không có nghĩa PostgreSQL lưu nguyên ZoneId như Europe/Paris. Nếu cần biết vùng múi giờ nghiệp vụ đã dùng, phải lưu ZoneId riêng.
+The name `timestamptz` does not mean PostgreSQL retains the original `ZoneId` such as `Europe/Paris`. If the business timezone used must be preserved, store `ZoneId` separately.
 
-Ví dụ:
+Example:
 
 ~~~sql
 CREATE TABLE payment (
@@ -499,25 +499,25 @@ CREATE TABLE payment (
 );
 ~~~
 
-captured_at là thời điểm tuyệt đối. business_date là ngày được tính theo quy tắc nghiệp vụ. business_zone_id và calendar_version giúp giải thích cách phân loại.
+`captured_at` is the absolute instant. `business_date` is the date calculated per business rules. `business_zone_id` and `calendar_version` help explain how it was classified.
 
-### Lưu ngày lịch dưới kiểu DATE
+### Storing calendar dates as DATE
 
-Ngày sinh, ngày nghỉ, ngày hiệu lực hoặc ngày đáo hạn theo lịch thường nên lưu bằng DATE. Không chuyển chúng thành midnight UTC chỉ để dùng chung một kiểu timestamp.
+Birth dates, holidays, calendar effective dates, or due dates should typically be stored as `DATE`. Do not convert them into midnight UTC merely to standardize on a timestamp type.
 
-### Lưu LocalDateTime khi thực sự cần giờ địa phương chưa giải quyết
+### Storing LocalDateTime when unresolved local time is genuinely needed
 
-Một cuộc hẹn do người dùng chọn có thể cần lưu LocalDateTime và ZoneId trước khi hệ thống xác định Instant, đặc biệt khi người dùng có thể chọn thời gian rơi vào DST gap/overlap. Sau khi xác nhận, có thể lưu cả LocalDateTime, ZoneId, offset được chọn và Instant để tái hiện chính xác quyết định.
+A user-selected appointment may need to store `LocalDateTime` and `ZoneId` before resolving to an `Instant`, especially if the user could pick a time falling inside a DST gap/overlap. Once confirmed, `LocalDateTime`, `ZoneId`, chosen offset, and `Instant` can all be stored to faithfully reproduce the decision.
 
-### Không lưu ZoneId bằng offset nếu cần quy tắc vùng
+### Do not store ZoneId as an offset if regional rules are needed
 
-Lưu +07:00 không thay thế Asia/Ho_Chi_Minh. Với vùng không có DST hiện tại, chính sách tương lai vẫn có thể thay đổi. Nếu nghiệp vụ gắn với địa điểm, lưu ZoneId.
+Storing `+07:00` does not replace `Asia/Ho_Chi_Minh`. Even for regions without DST today, future policies can change. Whenever business rules tie to a location, store `ZoneId`.
 
-## 13. Truy vấn theo ngày địa phương nên dùng khoảng nửa mở
+## 13. Querying by Local Date Should Use Half-Open Intervals
 
-Một lỗi thường gặp là truy vấn sự kiện trong một ngày bằng điều kiện timestamp bằng đúng 23:59:59.999. Cách đó phụ thuộc độ chính xác timestamp và có thể bỏ sót dữ liệu ở phần nhỏ hơn của giây.
+A common mistake is querying events within a day using a timestamp condition ending at `23:59:59.999`. That depends on timestamp precision and can miss data at sub-millisecond fractions of a second.
 
-Thay vào đó, chuyển ngày địa phương thành khoảng Instant nửa mở:
+Instead, convert the local date into a half-open `Instant` interval:
 
 **[startInclusive, endExclusive)**
 
@@ -540,17 +540,17 @@ WHERE captured_at >= :start_inclusive
   AND captured_at < :end_exclusive;
 ~~~
 
-Khoảng nửa mở bao gồm toàn bộ thời điểm của ngày và tránh trùng lặp giữa hai ngày liên tiếp. Dùng atStartOfDay(zone) để lấy đầu ngày theo quy tắc zone; không tự cộng 24 giờ vì ngày địa phương có thể không dài đúng 24 giờ ở vùng DST.
+A half-open interval captures every instant of the day and prevents overlap between two consecutive days. Use `atStartOfDay(zone)` to obtain the start of the day per zone rules; never blindly add 24 hours because local days may not be 24 hours long in DST regions.
 
-Nếu ngày nghiệp vụ dùng giờ cắt 17:00 thay vì nửa đêm, hãy tính biên theo BusinessDayPolicy thay vì dùng atStartOfDay.
+If a business day uses a 17:00 cut-off instead of midnight, compute the boundaries via `BusinessDayPolicy` rather than `atStartOfDay`.
 
-## 14. Lịch và múi giờ trong kiến trúc DDD
+## 14. Calendars and Time Zones in DDD Architecture
 
-### Value Object cho Zone và thời điểm
+### Value Objects for Zones and Points in Time
 
-Có thể tạo các kiểu miền như BusinessZone, BusinessDate, CutOffTime hoặc CalendarId để biểu đạt ngữ nghĩa rõ hơn kiểu Java thuần.
+You can create domain types like `BusinessZone`, `BusinessDate`, `CutOffTime`, or `CalendarId` to express clearer semantics than raw Java types.
 
-Ví dụ:
+Example:
 
 ~~~java
 public record BusinessZone(ZoneId value) {
@@ -566,28 +566,28 @@ public record BusinessDate(LocalDate value) {
 }
 ~~~
 
-Các wrapper này hữu ích khi chúng mang validation hoặc semantics riêng. Không cần tạo một class mới cho mọi kiểu Java nếu nó không thêm ý nghĩa.
+These wrappers are useful when they carry custom validation or semantics. There is no need to create a new wrapper class for every Java type if it adds no meaning.
 
-### BusinessCalendar như một chính sách miền
+### BusinessCalendar as a domain policy
 
-BusinessCalendar có thể là một domain service khi việc xác định ngày làm việc cần kết hợp:
+`BusinessCalendar` can be a domain service when resolving a business day requires combining:
 
-- ZoneId.
+- `ZoneId`.
 - Weekend pattern.
 - Holiday set.
 - Exceptional working days.
 - Business-day convention.
 - Calendar version.
 
-Nếu calendar được quản lý, phê duyệt và phát hành theo phiên bản, có thể cần aggregate riêng. Nếu chỉ là dữ liệu tham chiếu được cập nhật từ một nguồn bên ngoài, context sở hữu calendar có thể công bố Published Language hoặc integration event cho consumer.
+If calendars are authored, approved, and published by version, a dedicated aggregate may be needed. If they are simply reference data updated from an external source, the context owning the calendar can publish a Published Language or integration events to consumers.
 
-### Không đưa lịch toàn cầu vào một aggregate
+### Do not put global calendars inside one aggregate
 
-Một Order ở Việt Nam, một giao dịch ngân hàng tại London và một lịch giao dịch ở New York có thể dùng các calendar khác nhau. Không nên để Order aggregate chứa danh sách ngày nghỉ toàn cầu. Hãy lưu CalendarId hoặc kết quả quyết định đã được tính nếu nghiệp vụ cần giữ snapshot.
+An Order in Vietnam, a banking transaction in London, and a trading schedule in New York can use different calendars. Never embed a global holiday list inside the `Order` aggregate. Store a `CalendarId` or the resolved decision outcome if the business requires keeping a snapshot.
 
-### Domain Event cần ghi rõ thời gian có ý nghĩa
+### Domain Events must record meaningful time
 
-Một event có thể chứa:
+An event can contain:
 
 ~~~java
 public record PaymentCaptured(
@@ -600,19 +600,19 @@ public record PaymentCaptured(
 }
 ~~~
 
-Không phải event nào cũng cần cả bốn field. Nhưng với giao dịch có ngày hạch toán, ngày kinh doanh hoặc deadline, ghi lại Business Date và quy tắc đã áp dụng có thể giúp giải thích về sau.
+Not every event needs all four fields. Yet for transactions with accounting dates, business dates, or deadlines, recording the Business Date and applied rule helps explain outcomes later.
 
-## 15. Ví dụ end-to-end: tính ngày xử lý thanh toán
+## 15. End-to-End Example: Calculating Payment Processing Date
 
-Giả sử Payment Context nhận một lệnh chuyển tiền. Ngân hàng xử lý từ thứ Hai đến thứ Sáu, giờ cắt 17:00 theo múi giờ Asia/Ho_Chi_Minh. Nếu lệnh đến sau cut-off hoặc vào ngày nghỉ, nó được tính vào ngày làm việc kế tiếp.
+Suppose Payment Context receives a transfer order. The bank processes Monday through Friday, with a 17:00 cut-off in `Asia/Ho_Chi_Minh`. If an order arrives at or after cut-off, or on a non-working day, it rolls to the next business day.
 
-### Chính sách nghiệp vụ
+### Business policy
 
-1. Chuyển Instant nhận lệnh sang LocalDateTime theo ZoneId của ngân hàng.
-2. Nếu giờ địa phương trước cut-off và ngày đó là ngày làm việc, dùng ngày đó.
-3. Nếu sau hoặc đúng cut-off, chuyển sang ngày lịch tiếp theo.
-4. Tìm ngày làm việc kế tiếp theo BusinessCalendar.
-5. Lưu receivedAt, businessDate, zoneId, calendarId và calendarVersion cùng quyết định.
+1. Convert the receipt `Instant` to local date-time using the bank's `ZoneId`.
+2. If local time is before cut-off and that date is a business day, use that date.
+3. If at or after cut-off, advance to the next calendar day.
+4. Advance to the next business day per `BusinessCalendar`.
+5. Store `receivedAt`, `businessDate`, `zoneId`, `calendarId`, and `calendarVersion` alongside the decision.
 
 ~~~java
 import java.time.Instant;
@@ -653,69 +653,68 @@ public final class PaymentBusinessDatePolicy {
 }
 ~~~
 
-Ví dụ dùng convention cut-off inclusive: đúng 17:00 được chuyển sang ngày tiếp theo. Nếu ngân hàng quy định đúng 17:00 vẫn thuộc ngày hiện tại, điều kiện cần thay đổi thành isAfter(cutOff). Đây là chi tiết phải được xác nhận với nghiệp vụ.
+The example uses an inclusive cut-off convention: exactly 17:00 shifts to the next day. If the bank defines exactly 17:00 as still belonging to today, change the check to `isAfter(cutOff)`. This detail must be confirmed with the business.
 
-### Lưu kết quả, không chỉ lưu đầu vào
+### Store the outcome, not just the inputs
 
-Nếu chỉ lưu receivedAt rồi mỗi lần hiển thị lại tính businessDate bằng calendar mới nhất, một thay đổi lịch nghỉ có thể làm kết quả lịch sử khác đi. Khi businessDate là kết quả đã được chấp thuận trong một giao dịch, nên lưu nó cùng thông tin quy tắc/version đã áp dụng.
+If you store only `receivedAt` and recompute `businessDate` on display using the latest calendar, a holiday update could alter historical results. Whenever `businessDate` is an accepted outcome of a transaction, store it along with the applied rule/version metadata.
 
-Nếu chính sách cho phép tính lại, cần phát một sự kiện điều chỉnh hoặc lưu quyết định mới có liên kết tới quyết định cũ. Không âm thầm ghi đè kết quả lịch sử.
+If policy permits recalculation, emit an adjustment event or store a new decision linked to the old one. Never silently overwrite historical outcomes.
 
-## 16. Những sai lầm thường gặp
+## 16. Common Mistakes
 
-| Sai lầm | Hệ quả | Cách điều chỉnh |
+| Mistake | Consequence | Improvement |
 |---|---|---|
-| Dùng LocalDateTime để lưu một sự kiện toàn cầu | Không xác định được Instant | Dùng Instant hoặc OffsetDateTime khi có offset |
-| Dùng múi giờ máy chủ làm múi giờ nghiệp vụ | Kết quả khác nhau khi deploy ở vùng khác | Chỉ định ZoneId theo context/địa điểm |
-| Lưu offset cố định thay cho ZoneId | Không áp dụng được quy tắc DST hoặc thay đổi timezone | Lưu ZoneId khi nghiệp vụ gắn với vùng |
-| Dùng Instant cho ngày sinh/ngày nghỉ | Có thể lệch ngày khi hiển thị ở zone khác | Dùng LocalDate |
-| Cộng 24 giờ để sang ngày kế tiếp | Sai quanh DST | Dùng LocalDate/Period và ZoneId |
-| Cộng Period một ngày cho timeout 24 giờ | Khoảng thời gian thực có thể khác 24 giờ | Dùng Duration cho thời gian trôi qua |
-| Bỏ qua DST gap/overlap | Lịch chạy sai hoặc giờ bị mơ hồ | Quy định chính sách gap/overlap |
-| Dùng ngày nghỉ hiện tại để tính lại giao dịch cũ | Kết quả lịch sử thay đổi ngoài ý muốn | Lưu Business Date và Calendar Version |
-| Coi thứ Bảy/Chủ nhật luôn là ngày nghỉ | Sai với lịch ngành/địa phương đặc thù | Để BusinessCalendar quyết định |
-| Dùng updated_at làm thời điểm nghiệp vụ | Không phản ánh effective date hoặc occurred time | Lưu từng semantics thời gian riêng |
-| Truy vấn ngày bằng 23:59:59.999 | Bỏ sót dữ liệu do precision | Dùng khoảng [start, end) |
-| Gọi Instant.now() khắp domain | Test phụ thuộc đồng hồ thật, khó tái lập | Tiêm Clock hoặc truyền thời điểm |
-| Lưu lịch lặp thành một Instant rồi cộng 24h | Giờ địa phương bị dịch theo mùa | Lưu LocalTime + ZoneId + recurrence policy |
-| Không ghi quy tắc cut-off | Không giải thích được business date | Lưu policy/calendar version và kết quả |
+| Using `LocalDateTime` to store a global event | Cannot resolve an `Instant` | Use `Instant` or `OffsetDateTime` with offset |
+| Using server timezone as business timezone | Results vary when deployed in different regions | Specify `ZoneId` per context/location |
+| Storing fixed offset instead of `ZoneId` | Cannot apply DST or timezone rule updates | Store `ZoneId` when business rules bind to a region |
+| Using `Instant` for birth dates/holidays | Date can shift when displayed in another zone | Use `LocalDate` |
+| Adding 24 hours to get the next day | Incorrect around DST transitions | Use `LocalDate`/`Period` and `ZoneId` |
+| Adding a 1-day `Period` for a 24-hour timeout | Actual elapsed time may differ from 24 hours | Use `Duration` for elapsed time |
+| Ignoring DST gaps/overlaps | Schedules run wrong or times become ambiguous | Specify gap/overlap policies |
+| Using current holidays to recalculate old transactions | Historical results change unintentionally | Store Business Date and Calendar Version |
+| Assuming Saturday/Sunday are always non-working | Wrong for industry-specific or local calendars | Let `BusinessCalendar` decide |
+| Using `updated_at` as business timestamp | Does not reflect effective date or occurrence time | Store each temporal semantics separately |
+| Querying days using `23:59:59.999` | Misses data due to precision | Use `[start, end)` intervals |
+| Calling `Instant.now()` throughout the domain | Tests depend on real clock, hard to reproduce | Inject `Clock` or pass timestamps |
+| Storing recurring schedules as `Instant` + 24h | Local execution time shifts seasonally | Store `LocalTime` + `ZoneId` + recurrence policy |
+| Not recording cut-off rules | Cannot explain how business date was determined | Store policy/calendar version and outcome |
 
-## 17. Quy trình thiết kế thời gian và lịch nghiệp vụ
+## 17. Workflow for Designing Time and Business Calendars
 
-Khi một use case có yêu cầu thời gian, hãy thực hiện:
+When a use case has temporal requirements, follow these steps:
 
-1. **Xác định câu hỏi:** cần biết một Instant, ngày địa phương, giờ địa phương hay ngày nghiệp vụ?
-2. **Xác định owner:** context nào sở hữu múi giờ, lịch làm việc, giờ cắt hoặc chính sách deadline?
-3. **Chọn kiểu dữ liệu:** Instant, LocalDate, LocalTime, LocalDateTime, ZonedDateTime hoặc kiểu miền chuyên biệt.
-4. **Chọn ZoneId:** lấy từ địa điểm, tổ chức, thị trường hoặc điều khoản; không lấy ngầm từ server.
-5. **Xác định DST policy:** xử lý gap/overlap thế nào nếu giờ địa phương không rõ ràng.
-6. **Xác định BusinessCalendar:** tuần làm việc, ngày nghỉ, ngày đặc biệt và phiên bản lịch.
-7. **Xác định convention:** cut-off inclusive/exclusive, following/preceding, tính ngày bắt đầu ra sao.
-8. **Xác định snapshot:** kết quả ngày nghiệp vụ có cần giữ cùng giao dịch không?
-9. **Thiết kế persistence/query:** lưu Instant và ZoneId phù hợp; truy vấn ngày bằng khoảng nửa mở.
-10. **Kiểm thử biên:** DST, cuối tuần, ngày nghỉ, cut-off, năm nhuận, cuối tháng và thay đổi timezone rules.
+1. **Identify the question:** do we need an `Instant`, local date, local time, or business date?
+2. **Identify ownership:** which context owns the timezone, working calendar, cut-off time, or deadline policy?
+3. **Choose data types:** `Instant`, `LocalDate`, `LocalTime`, `LocalDateTime`, `ZonedDateTime`, or dedicated domain types.
+4. **Select `ZoneId`:** derive from location, organization, market, or contract terms; never implicitly from the server.
+5. **Define DST policy:** how to handle gaps/overlaps if local times are ambiguous.
+6. **Define `BusinessCalendar`:** working week, holidays, special days, and calendar versioning.
+7. **Define conventions:** inclusive/exclusive cut-offs, following/preceding, how day-one counting works.
+8. **Determine snapshots:** must the business date outcome be persisted alongside the transaction?
+9. **Design persistence/queries:** store `Instant` and appropriate `ZoneId`; query dates using half-open intervals.
+10. **Test boundaries:** DST, weekends, holidays, cut-offs, leap years, month ends, and timezone rule changes.
 
-## 18. Checklist rà soát
+## 18. Review Checklist
 
-- [ ] Đã phân biệt thời điểm tuyệt đối với ngày/giờ địa phương.
-- [ ] Dùng Instant cho event timestamp hoặc thời điểm tuyệt đối.
-- [ ] Dùng LocalDate cho ngày lịch không có giờ.
-- [ ] Dùng LocalTime cho giờ đồng hồ không gắn ngày.
-- [ ] Dùng LocalDateTime chỉ khi semantics thực sự là local date-time.
-- [ ] Dùng ZoneId cho quy tắc vùng, không chỉ lưu offset.
-- [ ] Múi giờ thuộc về context/địa điểm nghiệp vụ, không phụ thuộc server.
-- [ ] DST gap và overlap có chính sách rõ.
-- [ ] BusinessCalendar định nghĩa ngày làm việc và ngày nghỉ.
-- [ ] Cut-off và convention điều chỉnh ngày đáo hạn được xác nhận.
-- [ ] Lịch có version/effective period khi kết quả lịch sử cần tái hiện.
-- [ ] Dùng Clock để kiểm thử thời gian có thể tái lập.
-- [ ] Phân biệt Duration với Period.
-- [ ] Lưu Business Date khi nó là kết quả nghiệp vụ đã chốt.
-- [ ] Query theo ngày dùng khoảng nửa mở theo ZoneId.
-- [ ] Có test cho DST, ngày nghỉ, cuối tuần, cut-off và biên tháng/năm.
-- [ ] Dữ liệu lịch và múi giờ được cập nhật, giám sát và có owner rõ.
+- [ ] Are absolute instants distinguished from local dates/times?
+- [ ] Is `Instant` used for event timestamps or absolute points in time?
+- [ ] Is `LocalDate` used for calendar dates without time of day?
+- [ ] Is `LocalTime` used for clock times not bound to a date?
+- [ ] Is `LocalDateTime` used only when semantics are genuinely local date-time?
+- [ ] Is `ZoneId` used for regional rules instead of storing only an offset?
+- [ ] Does the timezone belong to the business context/location rather than the server?
+- [ ] Do DST gaps and overlaps have explicit policies?
+- [ ] Does `BusinessCalendar` define working days and holidays?
+- [ ] Are cut-off and due-date adjustment conventions confirmed?
+- [ ] Are calendars versioned/effective-dated when historical outcomes must be reproduced?
+- [ ] Is `Clock` used for reproducible time testing?
+- [ ] Is `Duration` distinguished from `Period`?
+- [ ] Is Business Date persisted when it is a finalized business outcome?
+- [ ] Do daily queries use half-open intervals in the target `ZoneId`?
+- [ ] Are tests written for DST, holidays, weekends, cut-offs, and month/year boundaries?
+- [ ] Are calendar and timezone data updated, monitored, and clearly owned?
 
-## Kết luận
+## Conclusion
 
-Thời gian trong DDD cần được mô hình hóa theo ý nghĩa mà nghiệp vụ sử dụng. Instant biểu diễn thời điểm tuyệt đối; LocalDate và LocalTime biểu diễn ngày/giờ địa phương; ZoneId cung cấp quy tắc vùng; BusinessCalendar và cut-off quyết định ngày làm việc hoặc ngày nghiệp vụ. DST, ngày nghỉ và lịch có phiên bản có thể làm thay đổi kết quả tính toán, vì vậy không nên để múi giờ máy chủ hoặc mặc định của thư viện quyết định chính sách. Khi chọn đúng kiểu thời gian, lưu lại quy tắc đã áp dụng và kiểm thử các ranh giới lịch, hệ thống có thể xử lý deadline, giao dịch và lịch vận hành nhất quán qua nhiều vùng địa lý.
-
+Time in DDD must be modeled according to the meaning the business uses. `Instant` represents absolute points in time; `LocalDate` and `LocalTime` represent local calendar dates and clock times; `ZoneId` supplies regional rules; `BusinessCalendar` and cut-off times determine working days or business dates. DST, holidays, and versioned calendars can alter calculation outcomes, so server timezones or library defaults should never dictate policy. By choosing the right temporal types, recording applied rules, and testing calendar boundaries, a system can handle deadlines, transactions, and operational schedules consistently across geographic regions.

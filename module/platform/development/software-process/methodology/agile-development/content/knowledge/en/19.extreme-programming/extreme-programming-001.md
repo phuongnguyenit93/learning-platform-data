@@ -1,158 +1,158 @@
-# Extreme Programming và vai trò của phản hồi kỹ thuật nhanh
+# Extreme Programming and the Role of Fast Technical Feedback
 
-## 1. Một thay đổi nhỏ có thể tạo ra lỗi lớn như thế nào?
+## 1. How Can a Small Change Create a Major Bug?
 
-Giả sử nhóm phát triển một nền tảng học trực tuyến vừa bổ sung tính năng **đăng ký buổi học có giới hạn số chỗ**. Lập trình viên sửa một điều kiện kiểm tra số chỗ, chạy thử giao diện với dữ liệu mẫu và thấy nút “Đăng ký” hoạt động. Ba ngày sau, khi tích hợp nhiều nhánh mã, nhóm phát hiện học viên vẫn có thể đăng ký vượt sức chứa. Đến lúc bản phát hành được người dùng thử, một lỗi khác xuất hiện: hai yêu cầu đăng ký đến gần như đồng thời đều được xác nhận cho chỗ cuối cùng.
+Suppose a team developing an online learning platform has just added a feature for **booking a session with limited seats**. A developer modifies a seat-availability condition, tests the UI with sample data, and sees the "Register" button working. Three days later, when integrating multiple code branches, the team discovers that learners can still register beyond capacity. By the time the release is tried by users, another bug surfaces: two registration requests arriving nearly simultaneously are both confirmed for the last seat.
 
-Vấn đề không nhất thiết do người lập trình thiếu năng lực. Một phần nguyên nhân có thể nằm ở **khoảng cách quá lớn giữa lúc thay đổi mã và lúc nhận được bằng chứng rằng thay đổi đó đúng, tích hợp được và an toàn**.
+The problem is not necessarily due to a lack of skill on the developer's part. Part of the cause may lie in **too large a gap between making a code change and receiving evidence that the change is correct, integratable, and safe**.
 
-**Extreme Programming (XP)** là cách tiếp cận phát triển phần mềm thuộc họ Agile, nhấn mạnh **cộng tác chặt chẽ, phản hồi nhanh và kỷ luật kỹ thuật** để nhóm có thể thay đổi phần mềm thường xuyên mà vẫn duy trì chất lượng. Chữ “Extreme” không có nghĩa làm việc cực đoan, tăng ca hoặc viết mã nhanh bất chấp rủi ro. Ý tưởng quan trọng là **đưa những thực hành có ích như kiểm thử, rà soát, tích hợp và phản hồi diễn ra sớm và thường xuyên hơn**.
+**Extreme Programming (XP)** is an Agile software development approach that emphasizes **close collaboration, fast feedback, and technical discipline** so that a team can change software frequently while maintaining quality. The word "Extreme" does not mean working recklessly, working overtime, or writing code fast regardless of risk. The key idea is **bringing beneficial practices such as testing, reviewing, integrating, and gathering feedback earlier and more frequently**.
 
-XP đặc biệt chú trọng câu hỏi:
+XP places particular focus on the question:
 
-> Khi nhóm thay đổi mã hoặc hiểu biết về yêu cầu, làm thế nào phát hiện sai lệch đủ sớm để còn sửa với chi phí hợp lý?
+> When the team changes code or its understanding of requirements, how can it detect deviations early enough to still fix them at a reasonable cost?
 
-Đây là nền tảng kỹ thuật quan trọng cho mục tiêu của module **AGILE_DEVELOPMENT**: thích ứng thông qua phản hồi sớm, giao sản phẩm tăng dần và cải tiến liên tục. User story và backlog làm rõ giá trị cần tạo; Scrum có thể cung cấp nhịp kiểm tra–thích ứng; Kanban giúp quan sát dòng công việc; XP cung cấp nhiều **thực hành kỹ thuật và cộng tác** giúp mỗi thay đổi được xác minh nhanh và an toàn hơn.
+This is an important technical foundation for the goal of the **AGILE_DEVELOPMENT** module: adapting through early feedback, delivering software incrementally, and continuously improving. User stories and the backlog clarify the value to be created; Scrum can provide an inspect-and-adapt cadence; Kanban helps visualize workflow; XP provides many **technical and collaborative practices** that help verify each change faster and more safely.
 
-### Kết quả học tập
+### Learning Outcomes
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Giải thích bản chất XP và vai trò của **phản hồi kỹ thuật nhanh** trong phát triển phần mềm thích ứng.
-2. Phân biệt các vòng phản hồi từ mức mã nguồn, tích hợp, hệ thống đến người dùng và production.
-3. Thực hành tư duy **Test-Driven Development (TDD)** theo chu trình Red–Green–Refactor.
-4. Giải thích sự phối hợp giữa pair programming, simple design, refactoring, collective code ownership, coding standards và continuous integration.
-5. Nhận diện giới hạn của phản hồi tự động: kiểm thử xanh không đồng nghĩa sản phẩm đã đúng nhu cầu hoặc an toàn trong mọi tình huống.
-6. Đề xuất cách áp dụng XP từng bước và đo xem tốc độ phản hồi có giúp giảm lỗi, thời gian chờ và việc làm lại hay không.
+1. Explain the essence of XP and the role of **fast technical feedback** in adaptive software development.
+2. Distinguish feedback loops from the source-code, integration, and system levels to users and production.
+3. Practice **Test-Driven Development (TDD)** thinking following the Red–Green–Refactor cycle.
+4. Explain the coordination among pair programming, simple design, refactoring, collective code ownership, coding standards, and continuous integration.
+5. Recognize the limits of automated feedback: passing tests do not mean the product meets real needs or is safe in every situation.
+6. Propose how to adopt XP incrementally and measure whether feedback speed helps reduce defects, waiting time, and rework.
 
-## 2. XP là gì và vì sao chú trọng phản hồi?
+## 2. What Is XP and Why Does It Emphasize Feedback?
 
-XP phát triển trong bối cảnh các nhóm phần mềm cần đáp ứng yêu cầu thay đổi, giảm thời gian từ ý tưởng đến phần mềm hoạt động và giữ mã đủ dễ hiểu để tiếp tục sửa đổi. XP không chỉ là một kỹ thuật viết mã hay một công cụ tự động hóa; nó kết hợp **giá trị, nguyên tắc và các thực hành** về kỹ thuật lẫn sự hợp tác với người hiểu nhu cầu.
+XP developed in a context where software teams needed to respond to changing requirements, reduce the time from idea to working software, and keep code understandable enough for continued modification. XP is not just a coding technique or an automation tool; it combines **values, principles, and practices** covering both engineering and collaboration with people who understand the needs.
 
-Các thực hành thường gắn với XP bao gồm **lập kế hoạch cùng khách hàng, câu chuyện nhỏ, kiểm thử trước hoặc kiểm thử thường xuyên, lập trình cặp, thiết kế đơn giản, tái cấu trúc, tích hợp liên tục, sở hữu mã chung, quy ước mã và nhịp làm việc bền vững**. Những mô tả hoặc phiên bản XP khác nhau có thể nhóm các thực hành theo cách khác nhau; không nên coi một danh sách đếm số thực hành là tiêu chuẩn duy nhất để xác nhận “đã làm XP”.
+Practices commonly associated with XP include **planning together with the customer, small stories, testing first or frequently, pair programming, simple design, refactoring, continuous integration, collective code ownership, coding standards, and a sustainable pace**. Different descriptions or editions of XP may group practices differently; counting a checklist of practices should not be treated as the sole criterion for confirming "we are doing XP."
 
-### 2.1. Năm giá trị thường được nhấn mạnh trong XP
+### 2.1. Five Values Commonly Emphasized in XP
 
-| Giá trị | Ý nghĩa thực hành | Liên hệ với phản hồi nhanh |
+| Value | Practical Meaning | Connection to Fast Feedback |
 |---|---|---|
-| **Communication — Giao tiếp** | Thành viên và người hiểu nghiệp vụ cùng làm rõ quy tắc, ví dụ, khó khăn. | Giảm thời gian chờ giải thích và phát hiện hiểu nhầm trước khi mã lan rộng. |
-| **Simplicity — Đơn giản** | Chọn thiết kế đủ đáp ứng nhu cầu đang biết, tránh xây khả năng chưa có căn cứ. | Đường kiểm tra ngắn hơn, ít phần phải sửa khi phát hiện sai. |
-| **Feedback — Phản hồi** | Dùng kiểm thử, tích hợp, người dùng và hoạt động thực tế để kiểm tra giả định. | Cung cấp bằng chứng sớm về hành vi và chất lượng. |
-| **Courage — Can đảm** | Dám sửa thiết kế, chỉ ra lỗi, loại bỏ giải pháp không phù hợp. | Giúp nhóm thực sự điều chỉnh khi bằng chứng trái kỳ vọng. |
-| **Respect — Tôn trọng** | Tin tưởng chuyên môn, học hỏi và hỗ trợ nhau; không đổ lỗi khi lỗi được phát hiện. | Thành viên có động lực nêu vấn đề sớm và chia sẻ tri thức. |
+| **Communication** | Team members and domain experts jointly clarify rules, examples, and difficulties. | Reduces waiting time for clarification and surfaces misunderstandings before code spreads. |
+| **Simplicity** | Choose a design sufficient for currently known needs, avoiding building unsubstantiated capabilities. | Shorter verification paths, fewer parts to modify when defects are found. |
+| **Feedback** | Use tests, integration, users, and real operation to test assumptions. | Provides early evidence of behavior and quality. |
+| **Courage** | Dare to fix designs, point out defects, and discard unsuitable solutions. | Helps the team genuinely adjust when evidence contradicts expectations. |
+| **Respect** | Trust expertise, learn from and support one another; avoid blame when defects are discovered. | Team members feel motivated to raise issues early and share knowledge. |
 
-Các giá trị hỗ trợ lẫn nhau. Một bộ kiểm thử có thể chạy rất nhanh, nhưng nếu kỹ sư sợ bị trách phạt khi báo lỗi, phản hồi đó sẽ không được sử dụng hiệu quả. Tương tự, sự cởi mở mà thiếu kỹ thuật kiểm chứng có thể dẫn tới nhiều tranh luận nhưng ít bằng chứng.
+The values reinforce one another. A test suite may run very fast, but if engineers fear punishment when reporting a failure, that feedback will not be used effectively. Similarly, openness without verification techniques can lead to much debate with little evidence.
 
-### 2.2. XP phù hợp với vấn đề nào?
+### 2.2. What Problems Does XP Fit Best?
 
-XP đặc biệt hữu ích khi:
+XP is especially useful when:
 
-- Yêu cầu nghiệp vụ cần được làm rõ dần và có thể thay đổi qua phản hồi.
-- Phần mềm được thay đổi thường xuyên, khiến lỗi hồi quy dễ xuất hiện.
-- Nhóm cần phát hành theo phần nhỏ nhưng vẫn bảo vệ chất lượng.
-- Nhiều lập trình viên cùng tác động đến một codebase và cần tránh tích hợp muộn.
-- Kiến thức nghiệp vụ hoặc kỹ thuật đang tập trung ở ít người.
-- Chi phí sửa lỗi tăng mạnh khi phát hiện muộn.
+- Business requirements need to be clarified gradually and may change through feedback.
+- Software changes frequently, making regression defects easy to introduce.
+- The team needs to release in small increments while protecting quality.
+- Multiple developers work on the same codebase and need to avoid late integration.
+- Domain or technical knowledge is concentrated in only a few people.
+- The cost of fixing defects rises sharply when discovered late.
 
-XP không loại bỏ nhu cầu về kiến trúc, an toàn, nghiên cứu hoặc kế hoạch. Nó giúp nhóm **đưa những quyết định đó vào các vòng kiểm tra ngắn hơn**, thay vì tin rằng một tài liệu thiết kế ban đầu đủ bảo đảm phần mềm sẽ đúng trong mọi tình huống.
+XP does not eliminate the need for architecture, safety, research, or planning. It helps the team **bring those decisions into shorter verification loops**, rather than trusting that an upfront design document alone guarantees the software will be right in every situation.
 
-## 3. Phản hồi kỹ thuật nhanh là gì?
+## 3. What Is Fast Technical Feedback?
 
-**Phản hồi kỹ thuật (technical feedback)** là thông tin về tính đúng đắn, khả năng tích hợp, chất lượng và độ an toàn của một thay đổi phần mềm. Phản hồi có thể đến từ trình biên dịch, bài kiểm thử, một lập trình viên cùng làm, quy trình tích hợp, môi trường thử hoặc hệ thống đang vận hành.
+**Technical feedback** is information about the correctness, integrability, quality, and safety of a software change. Feedback can come from the compiler, automated tests, a pair-programming partner, the integration pipeline, a staging environment, or a running production system.
 
-**Nhanh** không chỉ là một con số mili giây. Giá trị của phản hồi phụ thuộc vào ba yếu tố:
+**Fast** is not merely a millisecond number. The value of feedback depends on three factors:
 
-1. **Độ trễ:** sau bao lâu nhóm mới biết một giả định hoặc thay đổi có vấn đề?
-2. **Độ tin cậy:** tín hiệu có chính xác, ổn định và phản ánh rủi ro cần quan tâm không?
-3. **Khả năng hành động:** kết quả có đủ rõ để biết nơi cần điều tra, sửa hoặc đổi hướng không?
+1. **Latency:** How soon does the team learn that an assumption or change has a problem?
+2. **Reliability:** Is the signal accurate, stable, and reflective of a risk worth caring about?
+3. **Actionability:** Is the result clear enough to know where to investigate, fix, or change direction?
 
-Một bài kiểm thử chạy trong một giây nhưng thường thất bại ngẫu nhiên có thể ít hữu ích hơn bài kiểm thử mất hai phút nhưng phát hiện lỗi đáng tin và chỉ rõ nguyên nhân. Tối ưu XP không phải **biến mọi tín hiệu thành nhanh nhất bằng mọi giá**, mà là tạo vòng phản hồi **sớm, có ý nghĩa và đủ tin cậy**.
+A test that runs in one second but frequently fails randomly can be less useful than a test that takes two minutes but reliably catches defects and pinpoints the cause. Optimizing XP is not about **making every signal as fast as possible at any cost**, but creating feedback loops that are **early, meaningful, and sufficiently reliable**.
 
-### 3.1. Độ trễ phản hồi làm tăng phạm vi phải điều tra
+### 3.1. Feedback Latency Expands the Investigation Scope
 
-Khi một thay đổi gây lỗi nhưng chỉ bị phát hiện sau khi thêm hàng chục thay đổi khác, nhóm phải xem một không gian nguyên nhân lớn hơn. Họ có thể cần dựng lại trạng thái cũ, đọc nhiều commit, hỏi nhiều người hoặc tái hiện dữ liệu đã thay đổi.
+When a change causes a defect that is only discovered after dozens of other changes have been added, the team must examine a much larger cause space. They may need to reconstruct old state, read many commits, ask multiple people, or reproduce altered data.
 
-Ngược lại, nếu lỗi được phát hiện ngay sau một thay đổi nhỏ:
+Conversely, if a defect is detected right after a small change:
 
-- Phạm vi mã cần kiểm tra thường hẹp hơn.
-- Ngữ cảnh của người sửa còn mới.
-- Có thể điều chỉnh trước khi người khác xây dựa trên giả định sai.
-- Kiểm tra hồi quy giúp giảm nguy cơ lỗi tái xuất hiện.
-- Nhóm có thể giữ cho mã ở trạng thái thay đổi được mà ít lo sợ hơn.
+- The scope of code to inspect is usually narrower.
+- The context of the person making the fix is still fresh.
+- Adjustments can be made before others build on top of a wrong assumption.
+- Regression checks help reduce the risk of the defect recurring.
+- The team can keep the code in a changeable state with less fear.
 
-Đây là lý do XP khuyến khích **thay đổi nhỏ, kiểm tra thường xuyên và tích hợp liên tục**.
+This is why XP encourages **small changes, frequent verification, and continuous integration**.
 
-### 3.2. Các vòng phản hồi lồng vào nhau
+### 3.2. Nested Feedback Loops
 
 ~~~mermaid
 flowchart TD
-    A["Thay đổi nhỏ trong mã"] --> B["Biên dịch, lint, unit tests"]
-    B --> C["Phản hồi từ lập trình cặp / rà soát"]
-    C --> D["Tích hợp chung và contract/integration tests"]
-    D --> E["Kiểm tra luồng sản phẩm / acceptance tests"]
-    E --> F["Increment dùng được và phản hồi người dùng"]
-    F --> G["Quan sát vận hành, điều chỉnh backlog"]
+    A["Small change in code"] --> B["Compile, lint, unit tests"]
+    B --> C["Feedback from pair programming / review"]
+    C --> D["Shared integration and contract/integration tests"]
+    D --> E["Product flow checks / acceptance tests"]
+    E --> F["Usable Increment and user feedback"]
+    F --> G["Operational observation, backlog adjustment"]
     G --> A
-    B -->|Lỗi| A
-    D -->|Sai lệch| A
-    E -->|Chưa đáp ứng| A
+    B -->|Error| A
+    D -->|Mismatch| A
+    E -->|Not met| A
 ~~~
 
-Sơ đồ đơn giản hóa dòng công việc: các vòng không nhất thiết chạy một lần theo đúng thứ tự trên. Lập trình cặp phản hồi **ngay khi viết mã**; unit test có thể chạy liên tục; CI chạy mỗi lần tích hợp; kiểm thử khám phá có thể xen vào giữa; phản hồi người dùng có thể đến trước hoặc sau phát hành giới hạn.
+The diagram simplifies the workflow: loops do not necessarily run once in that exact sequence. Pair programming gives feedback **while writing code**; unit tests can run continuously; CI runs on every integration; exploratory testing can happen in between; user feedback can arrive before or after a limited release.
 
-**Vòng ngắn hỗ trợ vòng dài**, nhưng không thay thế nó. Unit test xanh chưa chứng minh chức năng có giá trị; người dùng thích giao diện chưa chứng minh dữ liệu được bảo vệ.
+**Short loops support long loops**, but do not replace them. Green unit tests do not prove a feature has value; users liking an interface does not prove data is protected.
 
-## 4. Chọn loại phản hồi theo câu hỏi cần trả lời
+## 4. Choosing Feedback Types by the Question to Answer
 
-| Vòng phản hồi | Câu hỏi chính | Thời điểm mong muốn | Giới hạn |
+| Feedback Loop | Primary Question | Desired Timing | Limitations |
 |---|---|---|---|
-| **Compiler, type check, static analysis** | Mã có hợp lệ về cú pháp, kiểu và quy tắc tĩnh không? | Rất sớm, ngay khi thay đổi. | Không chứng minh hành vi nghiệp vụ đúng. |
-| **Unit test** | Một đơn vị logic có xử lý các ví dụ, ranh giới và trường hợp lỗi đã biết không? | Thường xuyên trong lúc viết mã. | Có thể bỏ sót tích hợp, cạnh tranh và hiểu sai yêu cầu. |
-| **Pair programming / trao đổi trực tiếp** | Thiết kế, giả định và hướng sửa có hợp lý không? | Ngay trong quá trình làm. | Hai người vẫn có thể cùng hiểu sai nghiệp vụ. |
-| **Contract test** | Những bên giao tiếp có tuân theo hợp đồng API/sự kiện không? | Khi hợp đồng hoặc mã liên quan thay đổi. | Không kiểm chứng toàn bộ quy trình nghiệp vụ. |
-| **Integration test** | Những thành phần có hoạt động đúng khi kết nối? | Càng sớm càng tốt, lặp lại theo rủi ro. | Môi trường thử có thể khác production. |
-| **Acceptance/example-based test** | Hành vi quan sát được có đáp ứng ví dụ và quy tắc nghiệp vụ? | Trong lúc phát triển và trước khi coi hạng mục hoàn thành. | Các ví dụ đã viết có thể thiếu trường hợp chưa nghĩ tới. |
-| **Exploratory testing** | Có rủi ro, hành vi bất ngờ hoặc mâu thuẫn nào chưa được đặc tả? | Xen kẽ khi có Increment đáng kiểm tra. | Khó bao phủ mọi tình huống; cần ghi phát hiện và học hỏi. |
-| **Phản hồi người dùng / stakeholder** | Giải pháp có giải quyết đúng nhu cầu và tạo giá trị không? | Với phần giá trị đủ nhỏ, an toàn để đánh giá. | Phản hồi có thể thiên lệch; cần bối cảnh và phương pháp phù hợp. |
-| **Quan sát production** | Hệ thống hoạt động thế nào trong môi trường thực tế? | Sau khi mở sử dụng, theo dõi liên tục khi cần. | Không được lấy production làm nơi thử những rủi ro an toàn chưa kiểm soát. |
+| **Compiler, type check, static analysis** | Is the code valid in syntax, types, and static rules? | Very early, immediately on change. | Does not prove business behavior is correct. |
+| **Unit test** | Does a unit of logic handle known examples, boundaries, and error cases? | Frequently while writing code. | Can miss integration, concurrency, and misunderstood requirements. |
+| **Pair programming / direct discussion** | Are the design, assumptions, and fix direction reasonable? | Immediately during the work. | Two people can still share a misunderstanding of the domain. |
+| **Contract test** | Do communicating parties adhere to the API/event contract? | Whenever contracts or related code change. | Does not verify the entire business process. |
+| **Integration test** | Do components work properly when connected? | As early as possible, repeated based on risk. | Test environment may differ from production. |
+| **Acceptance/example-based test** | Does observed behavior satisfy agreed examples and business rules? | During development and before considering an item complete. | Written examples may miss unthought-of cases. |
+| **Exploratory testing** | Are there unspecified risks, unexpected behaviors, or contradictions? | Interleaved whenever there is a testable Increment. | Hard to cover every situation; findings and learning must be recorded. |
+| **User / stakeholder feedback** | Does the solution solve the right need and create value? | With a slice small enough and safe to evaluate. | Feedback can be biased; requires proper context and methods. |
+| **Production observation** | How does the system behave in the real environment? | After opening for use, monitored continuously as needed. | Production must not be used to test uncontrolled safety risks. |
 
-### 4.1. Phản hồi nhanh không chỉ là kiểm thử tự động
+### 4.1. Fast Feedback Is Not Only Automated Testing
 
-Người nghiệp vụ xác nhận một ví dụ trước khi lập trình cũng là phản hồi nhanh. Một lập trình viên khác nhận ra lỗ hổng phân quyền trong buổi pair programming cũng là phản hồi nhanh. Việc hỏi người dùng ngay khi một lát tính năng dùng được có thể giúp tránh hàng tuần xây thêm các phần họ không cần.
+A domain expert confirming an example before coding is also fast feedback. Another developer spotting an authorization flaw during a pair-programming session is also fast feedback. Asking users as soon as a thin feature slice is usable can prevent weeks of building parts they do not need.
 
-**Kỷ luật kỹ thuật tạo cơ hội học hỏi nhanh**, nhưng nhóm còn cần kỹ năng giao tiếp, làm rõ giá trị và quyết định dựa trên bằng chứng.
+**Technical discipline creates opportunities for fast learning**, yet the team still needs communication skills, value clarification, and evidence-based decision-making.
 
-### 4.2. Phản hồi đúng nhưng đến muộn vẫn gây lãng phí
+### 4.2. Accurate Feedback That Arrives Late Still Causes Waste
 
-Nếu nhóm chỉ chạy kiểm thử tích hợp vào cuối tháng, thông báo lỗi lúc đó có thể hoàn toàn chính xác nhưng đã đến sau nhiều thay đổi liên quan. XP thường tìm cách **dịch chuyển phát hiện lỗi về sớm**, ví dụ qua kiểm tra hợp đồng, tích hợp thường xuyên và dữ liệu thử đại diện.
+If a team only runs integration tests at the end of the month, failure reports at that point may be completely accurate yet arrive after many related changes have accumulated. XP often seeks to **shift defect detection earlier**, for example through contract checks, frequent integration, and representative test data.
 
-Không phải mọi bài kiểm thử cần chạy sau từng lần gõ phím. Nhóm có thể chia bộ kiểm tra thành **vòng rất nhanh** khi sửa mã và **vòng sâu hơn** theo commit, tích hợp hoặc lịch thích hợp, miễn là không tạo ra khoảng trống rủi ro khó chấp nhận.
+Not every test needs to run on every keystroke. The team can split its test suite into a **very fast loop** while editing code and **deeper loops** per commit, integration, or appropriate schedule, provided it does not create unacceptable risk blind spots.
 
-## 5. TDD: tạo vòng phản hồi Red–Green–Refactor
+## 5. TDD: Creating the Red–Green–Refactor Feedback Loop
 
-**Test-Driven Development (TDD)** là thực hành thiết kế và phát triển bằng cách viết một kiểm thử tự động nhỏ **trước khi** viết phần mã sản xuất đáp ứng hành vi đó. Chu trình thường được mô tả:
+**Test-Driven Development (TDD)** is a design and development practice of writing a small automated test **before** writing the production code that satisfies that behavior. The cycle is typically described as:
 
-1. **Red:** viết một kiểm thử thể hiện hành vi mong muốn và quan sát nó thất bại vì hành vi chưa có hoặc chưa đúng.
-2. **Green:** viết lượng mã đủ để kiểm thử vượt qua, không mở rộng không cần thiết.
-3. **Refactor:** cải thiện cấu trúc mã trong khi giữ các kiểm thử đạt, qua đó bảo toàn hành vi đã được xác nhận.
+1. **Red:** write a test expressing the desired behavior and observe it fail because the behavior does not yet exist or is not yet correct.
+2. **Green:** write just enough code for the test to pass, without unnecessary expansion.
+3. **Refactor:** improve code structure while keeping tests passing, thereby preserving verified behavior.
 
 ~~~mermaid
 flowchart LR
-    A["Red: viết một kiểm thử thất bại đúng lý do"] --> B["Green: viết mã tối thiểu để qua kiểm thử"]
-    B --> C["Refactor: cải thiện cấu trúc, giữ hành vi"]
-    C --> D["Chọn một ví dụ mới hoặc ranh giới mới"]
+    A["Red: write a test that fails for the right reason"] --> B["Green: write minimal code to pass the test"]
+    B --> C["Refactor: improve structure, preserve behavior"]
+    C --> D["Pick a new example or boundary"]
     D --> A
 ~~~
 
-Mỗi vòng nên đủ nhỏ để khi kiểm thử thất bại, người phát triển có thể xác định nguyên nhân với ít công sức. TDD không có nghĩa viết hàng trăm bài kiểm thử trước khi xây bất kỳ mã nào.
+Each cycle should be small enough that when a test fails, the developer can identify the cause with minimal effort. TDD does not mean writing hundreds of tests before building any code.
 
-### 5.1. Ví dụ Java: kiểm tra còn chỗ đăng ký
+### 5.1. Java Example: Checking Remaining Registration Seats
 
-Giả sử quy tắc nghiệp vụ đã được làm rõ:
+Suppose the business rule has been clarified:
 
-> Một buổi học cho phép thêm một người đăng ký nếu sức chứa dương, số người đã đăng ký không âm và còn ít nhất một chỗ.
+> A session allows adding one registration if capacity is positive, the number of booked seats is non-negative, and at least one seat remains.
 
-Đầu tiên, người phát triển viết các kiểm thử **JUnit 5** cho một thành phần logic nhỏ:
+First, the developer writes **JUnit 5** tests for a small logic component:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -180,9 +180,9 @@ class SeatPolicyTest {
 }
 ~~~
 
-Trong bước **Red**, lớp **SeatPolicy** chưa có hoặc chưa triển khai hành vi nên kiểm thử không thành công. Trong thực hành TDD, điều quan trọng là kiểm tra thất bại có **đúng lý do mong đợi** hay không; lỗi thiếu dependency, cấu hình build hỏng hoặc cú pháp sai không phải bằng chứng một quy tắc nghiệp vụ chưa được đáp ứng.
+In the **Red** step, the **SeatPolicy** class does not yet exist or does not yet implement the behavior, so the tests fail. In TDD practice, it is important to check that the failure happens for the **expected reason**; missing dependencies, broken build configuration, or syntax errors are not evidence that a business rule is unmet.
 
-Ở bước **Green**, có thể bắt đầu với mã đơn giản:
+In the **Green** step, one can start with simple code:
 
 ~~~java
 public final class SeatPolicy {
@@ -198,539 +198,539 @@ public final class SeatPolicy {
 }
 ~~~
 
-Chạy lại kiểm thử để xác nhận các ví dụ đã qua. Sau đó ở bước **Refactor**, người phát triển cân nhắc tên hàm, độ dễ hiểu, cấu trúc và việc loại bỏ lặp. Với đoạn mã nhỏ trên, có thể **không cần refactor gì thêm**; không nên tạo abstraction mới chỉ để chứng minh đã thực hiện bước Refactor.
+Re-run the tests to confirm the examples pass. Then in the **Refactor** step, the developer considers method names, readability, structure, and removing duplication. For a small snippet like the above, **no further refactoring may be needed**; one should not invent new abstractions merely to prove the Refactor step took place.
 
-Một vòng tiếp theo có thể bổ sung quy tắc mới, chẳng hạn buổi học đã bị hủy thì không cho đăng ký dù còn chỗ. Khi đó nhóm cần làm rõ trạng thái nghiệp vụ, viết kiểm thử cho tình huống mới rồi mở rộng thiết kế có kiểm chứng.
+A subsequent cycle can add a new rule—for example, a cancelled session cannot be booked even if seats remain. The team then clarifies the business state, writes a test for the new scenario, and extends the design with verification.
 
-### 5.2. Điều mà ví dụ unit test chưa chứng minh
+### 5.2. What the Unit Test Example Does Not Prove
 
-Các kiểm thử trên chỉ kiểm tra một **hàm thuần** với dữ liệu được truyền vào. Chúng **không chứng minh rằng hệ thống thực tế sẽ không bao giờ đăng ký vượt sức chứa**.
+The tests above only verify a **pure function** on passed-in inputs. They **do not prove that the real system will never overbook capacity**.
 
-Giả sử buổi học chỉ còn một chỗ, hai yêu cầu đồng thời đều đọc **booked = 9, capacity = 10**. Cả hai cùng gọi **canBook(10, 9)** và nhận **true**. Nếu mỗi yêu cầu sau đó tự ghi đăng ký mà không có kiểm soát cạnh tranh, số người đăng ký có thể lên 11.
+Suppose a session has only one seat left, and two concurrent requests both read **booked = 9, capacity = 10**. Both call **canBook(10, 9)** and receive **true**. If each request then writes its own registration without concurrency control, the booked count could reach 11.
 
-Để bảo vệ bất biến “không vượt sức chứa”, hệ thống còn cần một cơ chế ghi **nguyên tử/nhất quán theo kiến trúc** (ví dụ điều kiện cập nhật tại cơ sở dữ liệu, khóa hoặc phương án điều phối phù hợp) và kiểm thử tích hợp/tình huống đồng thời. Cơ chế cụ thể phụ thuộc hệ thống và phải được chứng minh bằng kiểm tra thích hợp.
+To protect the invariant "never exceed capacity," the system also needs an **architecturally atomic/consistent write mechanism** (e.g., conditional database update, locking, or suitable coordination strategy) and integration/concurrency tests. The exact mechanism depends on the system and must be proven with appropriate checks.
 
-Đây là bài học quan trọng: **TDD cho phản hồi rất nhanh về một mức hành vi, nhưng không loại bỏ nhu cầu kiểm chứng ở các mức khác**.
+This is an important lesson: **TDD gives very fast feedback at one level of behavior, but does not eliminate the need for verification at other levels**.
 
-### 5.3. TDD khác “viết test sau khi xong code”
+### 5.3. TDD Differs from "Writing Tests After Code Is Done"
 
-| Cách làm | Điểm mạnh | Rủi ro nếu chỉ dựa vào cách đó |
+| Approach | Strengths | Risks If Relied On Exclusively |
 |---|---|---|
-| **TDD với vòng nhỏ** | Kiểm thử dẫn dắt hành vi và thiết kế; phản hồi ngay khi thay đổi. | Kiểm thử có thể quá bám cấu trúc nội bộ hoặc bỏ sót rủi ro hệ thống. |
-| **Viết test sau khi có mã** | Vẫn có thể bổ sung bảo vệ hồi quy và chứng minh các trường hợp đã biết. | Dễ bỏ qua các trường hợp mà thiết kế hiện tại chưa hỗ trợ; phản hồi đến muộn. |
-| **Chỉ kiểm thử thủ công cuối đợt** | Có thể phát hiện lỗi trải nghiệm và hành vi khó tự động hóa. | Chậm, lặp lại tốn sức và bỏ sót hồi quy giữa những lần thay đổi. |
+| **TDD with small loops** | Tests drive behavior and design; immediate feedback on change. | Tests may couple too tightly to internal structure or miss system-level risks. |
+| **Writing tests after code** | Can still add regression protection and verify known cases. | Easy to overlook cases not supported by the current design; feedback arrives late. |
+| **Manual testing only at the end** | Can catch UX issues and hard-to-automate behavior. | Slow, labor-intensive to repeat, and misses regressions between changes. |
 
-TDD không phải bảo đảm tuyệt đối rằng thiết kế tốt hoặc hết lỗi. Nhóm vẫn cần kiểm tra giả định nghiệp vụ, quyền truy cập, dữ liệu, khả năng phục hồi và chất lượng sản phẩm thực.
+TDD is not an absolute guarantee of good design or zero bugs. The team still needs to verify business assumptions, access control, data integrity, resilience, and real product quality.
 
-## 6. Pair Programming: phản hồi trong lúc suy nghĩ và viết mã
+## 6. Pair Programming: Feedback While Thinking and Coding
 
-**Pair programming (lập trình cặp)** là thực hành hai người cùng cộng tác trên một công việc lập trình tại cùng thời điểm. Thường mô tả hai góc nhìn:
+**Pair programming** is the practice of two people collaborating on one programming task at the same time. It is commonly described through two perspectives:
 
-- **Driver** trực tiếp thao tác với mã, kiểm thử và công cụ.
-- **Navigator** quan sát hướng giải quyết, đặt câu hỏi về thiết kế, trường hợp biên và bước tiếp theo.
+- The **Driver** directly operates the code, tests, and tools.
+- The **Navigator** observes the solution direction and asks questions about design, edge cases, and next steps.
 
-Hai người có thể đổi vai trò thường xuyên. Mục đích không phải để một người làm còn người kia chỉ giám sát hoặc đánh giá năng suất. Họ **cùng chịu trách nhiệm với lời giải**, dùng sự khác biệt về góc nhìn để phát hiện sai lệch sớm.
+The two can switch roles frequently. The goal is not for one person to work while the other merely supervises or evaluates productivity. They **share responsibility for the solution**, using differing perspectives to catch mistakes early.
 
-### 6.1. Những phản hồi có thể nhận ngay trong một phiên pair
+### 6.1. Feedback Available Immediately in a Pairing Session
 
-Giả sử một người đang triển khai xử lý đăng ký buổi học:
+Suppose one person is implementing session registration handling:
 
-- Người thứ hai hỏi: “Nếu khách nhấn gửi hai lần thì có tạo hai đăng ký không?”
-- Người viết mã nhận thấy logic kiểm tra chỗ trống đang đặt ở frontend thay vì nơi ghi dữ liệu.
-- Hai người quyết định viết trước kiểm thử cho trạng thái đầy và trường hợp nhập dữ liệu không hợp lệ.
-- Khi test qua, họ cùng thảo luận xem tên hàm có diễn đạt đúng quy tắc không.
-- Họ ghi câu hỏi chưa rõ về danh sách chờ để hỏi người nghiệp vụ.
+- The second person asks: "If the user clicks submit twice, does it create two registrations?"
+- The person writing code realizes the seat-check logic is sitting in the frontend instead of where data is persisted.
+- Both decide to write tests first for the full-capacity state and invalid input cases.
+- When tests pass, they discuss whether the method name expresses the rule accurately.
+- They note an open question about waitlists to ask the domain expert.
 
-Những quyết định này có thể xảy ra trước khi một pull request lớn được gửi đi, giúp giảm thời gian chờ phản hồi và chi phí giải thích ngữ cảnh.
+These decisions can happen before a large pull request is submitted, reducing feedback wait time and context-explanation overhead.
 
-### 6.2. Pair không có nghĩa mọi thay đổi đều cần đúng hai người
+### 6.2. Pairing Does Not Mean Every Change Needs Exactly Two People
 
-Lập trình cặp có thể đặc biệt có ích khi:
+Pair programming can be especially helpful when:
 
-- Thay đổi liên quan logic phức tạp, tiền, quyền truy cập hoặc dữ liệu quan trọng.
-- Một thành viên cần học một phần codebase chưa quen.
-- Cần cân nhắc thiết kế có nhiều lựa chọn.
-- Có lỗi khó tái hiện hoặc khẩn cấp cần điều tra phối hợp.
-- Tri thức đang tập trung ở một người.
+- A change involves complex logic, money, access control, or critical data.
+- A team member needs to learn an unfamiliar part of the codebase.
+- Design trade-offs with multiple options must be weighed.
+- A hard-to-reproduce or urgent defect requires coordinated investigation.
+- Knowledge is currently concentrated in one person.
 
-Với thay đổi nhỏ, rõ ràng, nhóm có thể chọn cách cộng tác khác như kiểm thử tự động, trao đổi ngắn hoặc rà soát mã. **XP coi cộng tác là công cụ giúp chất lượng và học hỏi, không phải nghi thức bắt buộc phải thực hiện máy móc trong mọi phút làm việc**.
+For small, straightforward changes, the team may choose other collaboration forms such as automated tests, brief discussions, or code review. **XP treats collaboration as a tool for quality and learning, not a ritual that must be performed mechanically every minute of the workday**.
 
-### 6.3. Phản hồi kỹ thuật cần sự tôn trọng
+### 6.3. Technical Feedback Requires Respect
 
-Một phiên pair thất bại nếu thành viên giàu kinh nghiệm chỉ ra lệnh, người còn lại không có cơ hội giải thích hoặc mọi nhận xét đều biến thành phê bình cá nhân. Nên thống nhất:
+A pairing session fails if the more experienced member just gives orders, the other has no opportunity to explain, or every comment turns into personal criticism. It helps to agree on:
 
-1. Mục tiêu và phạm vi thay đổi.
-2. Cách đổi vai trò và đặt câu hỏi.
-3. Khi nào cần dừng để làm rõ yêu cầu.
-4. Điều kiện kiểm chứng trước khi coi công việc xong.
-5. Cách ghi quyết định quan trọng cho những người không tham gia phiên pair.
+1. The goal and scope of the change.
+2. How to switch roles and ask questions.
+3. When to pause to clarify requirements.
+4. Verification criteria before considering the work done.
+5. How to record key decisions for people outside the pairing session.
 
-Lợi ích lớn không chỉ là “ít bug hơn”, mà còn là **kiến thức có thể chia sẻ và khả năng sửa đổi mã không lệ thuộc duy nhất vào một người**.
+The major benefit is not just "fewer bugs," but **shareable knowledge and the ability to modify code without depending solely on one person**.
 
-## 7. Continuous Integration: phản hồi nhanh về khả năng ghép các thay đổi
+## 7. Continuous Integration: Fast Feedback on Merging Changes
 
-**Continuous Integration (CI)** là thực hành tích hợp các thay đổi mã vào nhánh chung thường xuyên, với quy trình xây dựng và kiểm tra tự động phù hợp nhằm phát hiện xung đột sớm. Trong XP, CI bổ sung cho những vòng TDD và pair programming ở mức cục bộ.
+**Continuous Integration (CI)** is the practice of integrating code changes into a shared branch frequently, with an automated build and verification process appropriate for detecting conflicts early. In XP, CI complements the local TDD and pair-programming loops.
 
-Nếu mỗi người làm việc trên một nhánh tách biệt trong nhiều tuần, mọi kiểm thử cục bộ có thể xanh nhưng hệ thống chung vẫn không tích hợp được. Hai nhóm có thể cùng thay đổi hợp đồng API hoặc cấu trúc dữ liệu theo giả định khác nhau.
+If each person works on an isolated branch for weeks, every local test may be green while the combined system still fails to integrate. Two teams might simultaneously alter an API contract or data structure under different assumptions.
 
-### 7.1. Quy trình phản hồi CI minh họa
+### 7.1. Illustrative CI Feedback Flow
 
 ~~~text
-Thay đổi nhỏ
-  -> chạy kiểm tra nhanh tại máy phát triển
-  -> tích hợp với nhánh chung
-  -> build + unit tests + kiểm tra tĩnh
-  -> contract/integration tests theo rủi ro
-  -> kiểm tra lỗi và sửa khi kết quả không đạt
-  -> tạo trạng thái chung đáng tin cậy cho thay đổi tiếp theo
+Small change
+  -> run fast checks on developer machine
+  -> integrate with shared branch
+  -> build + unit tests + static checks
+  -> contract/integration tests based on risk
+  -> inspect failures and fix when results fail
+  -> establish a reliable shared state for the next change
 ~~~
 
-Không có một thời lượng pipeline hay danh sách công cụ bắt buộc cho tất cả dự án. Điều quan trọng là **thời gian chờ phản hồi đủ ngắn để thành viên sử dụng được kết quả trong lúc ngữ cảnh còn mới**, đồng thời giữ tín hiệu chất lượng cần thiết.
+There is no single mandatory pipeline duration or tool list for every project. What matters is that **the feedback wait time is short enough for team members to act on results while context is fresh**, while preserving necessary quality signals.
 
-### 7.2. Một pipeline kiểm tra theo nhiều mức
+### 7.2. A Multi-Level Verification Pipeline
 
-| Nhóm kiểm tra | Ví dụ | Mục đích |
+| Check Group | Examples | Purpose |
 |---|---|---|
-| **Kiểm tra rất nhanh** | Biên dịch, kiểm tra định dạng, unit tests cốt lõi. | Phát hiện lỗi rõ ràng ngay sau thay đổi. |
-| **Kiểm tra tương tác** | API contract, tích hợp cơ sở dữ liệu, kịch bản lỗi quan trọng. | Phát hiện bất đồng giữa các thành phần. |
-| **Kiểm tra luồng sản phẩm** | Đăng ký buổi học từ giao diện đến ghi nhận chỗ, kiểm tra phân quyền. | Xác minh hành vi xuyên hệ thống theo ví dụ có giá trị. |
-| **Kiểm tra sâu theo lịch/rủi ro** | Tải, bảo mật chuyên sâu, tương thích hệ thống ngoài. | Phát hiện các rủi ro không phù hợp chạy liên tục ở mọi thay đổi. |
+| **Very fast checks** | Compilation, formatting checks, core unit tests. | Catch obvious errors immediately after a change. |
+| **Interaction checks** | API contracts, database integration, key failure scenarios. | Detect mismatches between components. |
+| **Product flow checks** | Session registration from UI to seat recording, authorization checks. | Verify cross-system behavior using valuable examples. |
+| **Deep scheduled/risk-based checks** | Load, in-depth security, external system compatibility. | Uncover risks unsuitable for running on every single change. |
 
-Nhóm có thể tối ưu thứ tự chạy để nhận lỗi phổ biến sớm. Tuy nhiên, **không được bỏ các kiểm soát bắt buộc chỉ để pipeline chạy nhanh hoặc giữ trạng thái xanh**.
+The team can optimize execution order to surface common errors early. However, **mandatory controls must never be skipped just to make a pipeline faster or keep it green**.
 
-### 7.3. Khi pipeline đỏ, phản hồi phải có hành động
+### 7.3. When the Pipeline Is Red, Feedback Must Lead to Action
 
-CI chỉ có giá trị nếu nhóm **xử lý tín hiệu**, không để nhánh tích hợp hỏng kéo dài. Một quy tắc cộng tác hữu ích là:
+CI is only valuable if the team **acts on the signal** rather than letting the integration branch stay broken. A useful collaboration rule is:
 
-- Khi kiểm tra chung thất bại, xác nhận nguyên nhân trước khi tích hợp thêm thay đổi có nguy cơ làm tình hình khó hiểu.
-- Người có khả năng liên quan phối hợp sửa hoặc hoàn tác an toàn thay đổi gây lỗi.
-- Nếu test thất bại ngẫu nhiên, ghi nhận và xử lý **flaky test**; không coi việc chạy lại cho đến khi xanh là bằng chứng không còn vấn đề.
-- Minh bạch những bộ kiểm tra chưa được chạy hoặc đang không đáng tin.
-- Sau khi sửa, xác minh ở những mức chịu tác động để bảo đảm lỗi đã được xử lý.
+- When shared checks fail, identify the cause before integrating additional changes that risk obscuring the situation.
+- Relevant people coordinate to fix or safely revert the offending change.
+- If a test fails intermittently, log and fix the **flaky test**; do not treat re-running until green as proof that no problem exists.
+- Be transparent about suites that were not run or are currently unreliable.
+- After fixing, verify at the affected levels to ensure the issue is resolved.
 
-Đây là cách giữ **trạng thái chung của codebase đáng tin**, giúp các vòng phản hồi tiếp theo tiếp tục có ý nghĩa.
+This is how to keep the **shared state of the codebase trustworthy**, so subsequent feedback loops remain meaningful.
 
-### 7.4. CI không đồng nghĩa Continuous Deployment
+### 7.4. CI Does Not Equal Continuous Deployment
 
-CI nói về **tích hợp và xác minh thay đổi thường xuyên**. **Continuous Delivery** liên quan khả năng chuẩn bị phần mềm sẵn sàng để phát hành thường xuyên, còn **Continuous Deployment** là tự động đưa thay đổi đủ điều kiện đến môi trường sử dụng theo chính sách.
+CI is about **frequently integrating and verifying changes**. **Continuous Delivery** concerns keeping software ready to release frequently, while **Continuous Deployment** automatically pushes qualifying changes to the target environment according to policy.
 
-Nhóm có thể thực hành CI rất tốt nhưng vẫn có quyết định phát hành có kiểm soát do rủi ro, nghĩa vụ pháp lý hoặc chiến lược sản phẩm. Đừng đánh đồng “merge thành công”, “CI xanh”, “Increment đạt Done” và “đã phát hành”.
+A team can practice CI very well yet still use controlled release decisions due to risk, legal obligations, or product strategy. Do not equate "merged successfully," "green CI," "Increment meets Done," and "released."
 
-## 8. Simple Design và Refactoring: làm cho thay đổi tiếp theo an toàn hơn
+## 8. Simple Design and Refactoring: Making the Next Change Safer
 
-**Simple design (thiết kế đơn giản)** trong XP nhấn mạnh giải pháp đủ đáp ứng nhu cầu đang biết và dễ hiểu đối với người cần thay đổi nó. Nó không đồng nghĩa viết mã ngắn nhất bằng mọi cách, bỏ xử lý lỗi hoặc từ chối kiến trúc cần thiết.
+**Simple design** in XP emphasizes a solution sufficient for currently known needs and easy to understand for those who must modify it. It does not mean writing the shortest code at all costs, omitting error handling, or rejecting necessary architecture.
 
-**Refactoring (tái cấu trúc)** là thay đổi cấu trúc bên trong phần mềm **mà không chủ ý thay đổi hành vi quan sát được**. Các kiểm thử đáng tin cung cấp phản hồi giúp người phát triển tự tin rằng hành vi cũ vẫn được giữ.
+**Refactoring** is changing the internal structure of software **without intentionally changing its observable behavior**. Reliable tests provide feedback that gives developers confidence old behavior is preserved.
 
-### 8.1. Phân biệt ba loại thay đổi
+### 8.1. Distinguishing Three Types of Changes
 
-| Loại | Mục tiêu | Ví dụ |
+| Type | Goal | Example |
 |---|---|---|
-| **Bổ sung hành vi** | Cung cấp một khả năng hoặc quy tắc mới. | Không cho học viên đăng ký buổi học đã bị hủy. |
-| **Sửa lỗi** | Khôi phục hành vi đúng theo mong đợi. | Ngăn hệ thống xác nhận hai người cho cùng một chỗ cuối. |
-| **Refactoring** | Cải thiện thiết kế nhưng giữ hành vi đã thống nhất. | Trích xuất quy tắc tính chỗ trống từ một phương thức dài, không đổi kết quả hợp lệ. |
+| **Adding behavior** | Provide a new capability or rule. | Prevent learners from booking a cancelled session. |
+| **Fixing a bug** | Restore expected correct behavior. | Prevent the system from confirming two people for the same last seat. |
+| **Refactoring** | Improve design while preserving agreed behavior. | Extract seat-availability rules from a long method without changing valid outcomes. |
 
-Trên thực tế một hạng mục lớn có thể chứa cả ba, nhưng nên **tách các bước đủ nhỏ để biết thay đổi nào làm hỏng kiểm thử**.
+In practice a large item may involve all three, but steps should be **kept small enough to tell which change broke a test**.
 
-### 8.2. Vì sao refactoring cần diễn ra thường xuyên?
+### 8.2. Why Should Refactoring Happen Frequently?
 
-Khi nhóm liên tục thêm quy tắc nhưng không cải thiện thiết kế, mã có thể tích tụ:
+When a team keeps adding rules without improving design, code can accumulate:
 
-- Trùng lặp logic ở nhiều màn hình và API.
-- Tên biến/hàm không còn phản ánh ý nghĩa nghiệp vụ.
-- Các thành phần phụ thuộc chặt, khiến sửa một nơi ảnh hưởng nhiều nơi.
-- Kiểm thử khó viết do hành vi trộn với kết nối hệ thống hoặc trạng thái toàn cục.
+- Duplicated logic across multiple screens and APIs.
+- Variable/method names that no longer reflect domain meaning.
+- Tightly coupled components where changing one place affects many others.
+- Hard-to-test code because behavior is mixed with system connections or global state.
 
-Những vấn đề này làm vòng phản hồi tương lai chậm hơn. **Refactoring nhỏ, có kiểm chứng** giúp giảm chi phí thay đổi và giữ codebase đủ dễ hiểu để phát triển liên tục.
+These issues slow down future feedback loops. **Small, verified refactoring** reduces the cost of change and keeps the codebase understandable enough for continuous evolution.
 
-### 8.3. Đừng đồng nhất “đơn giản” với “thiếu an toàn”
+### 8.3. Do Not Equate "Simple" with "Unsafe"
 
-Ví dụ, dùng một phép kiểm tra **booked < capacity** trước khi ghi dữ liệu có vẻ đơn giản, nhưng không đủ nếu nhiều người đăng ký đồng thời. Để bảo toàn số chỗ, thiết kế cần cơ chế đồng bộ/ghi nguyên tử phù hợp. Độ phức tạp này **có lý do từ yêu cầu thật**, không phải thiết kế quá mức.
+For example, checking **booked < capacity** before writing data looks simple, but is insufficient if multiple users register concurrently. To preserve seat counts, the design needs an appropriate synchronization or atomic write mechanism. That complexity **is justified by a real requirement**, not overengineering.
 
-Ngược lại, xây ngay một nền tảng đặt chỗ hỗ trợ hàng chục nhà cung cấp, mô hình đa trung tâm và chiến lược cache chưa có nhu cầu có thể làm tăng chi phí phản hồi mà chưa tạo giá trị tương ứng.
+Conversely, building a booking platform upfront supporting dozens of providers, multi-center models, and unrequested caching strategies can raise feedback costs without creating corresponding value.
 
-**Thiết kế đơn giản là giải pháp đơn giản nhất còn đáp ứng những ràng buộc thật, bao gồm chất lượng và an toàn.**
+**Simple design is the simplest solution that still satisfies real constraints, including quality and safety.**
 
-## 9. Collective Code Ownership và Coding Standards
+## 9. Collective Code Ownership and Coding Standards
 
-Trong XP, **collective code ownership (sở hữu mã chung)** giúp những người có năng lực phù hợp có thể cải thiện phần mã cần thiết thay vì mọi thay đổi đều phải chờ “chủ sở hữu” của một tệp.
+In XP, **collective code ownership** enables those with appropriate capability to improve any needed part of the code instead of every change waiting on a file's "owner."
 
-Điều này có lợi khi:
+This helps when:
 
-- Một lỗi liên quan nhiều module cần được sửa nhanh.
-- Một người vắng mặt nhưng kiến thức và kiểm thử đủ để người khác tiếp tục.
-- Nhóm muốn cải tiến thiết kế xuyên qua các phần của hệ thống.
-- Cần giảm thời gian chờ phê duyệt hoặc chuyển giao chỉ vì ranh giới cá nhân.
+- A bug spanning multiple modules needs a quick fix.
+- Someone is absent, yet knowledge and tests suffice for others to continue.
+- The team wants to improve design across parts of the system.
+- Wait time for approvals or handoffs due merely to personal boundaries needs to be reduced.
 
-Tuy nhiên, sở hữu mã chung **không có nghĩa ai cũng sửa mà không hiểu, bỏ qua review hoặc vượt quyền truy cập bắt buộc**. Nhóm cần kiểm thử, tiêu chuẩn chất lượng, cơ chế phối hợp và quy trình kiểm soát thay đổi phù hợp.
+However, collective code ownership **does not mean anyone changes anything without understanding, skips reviews, or bypasses mandatory access controls**. The team still needs tests, quality standards, coordination mechanisms, and appropriate change controls.
 
-### 9.1. Coding standards tạo phản hồi dễ hiểu
+### 9.1. Coding Standards Make Feedback Easy to Understand
 
-**Coding standards (quy ước mã)** giúp các thành viên đọc và sửa mã của nhau với ít ma sát:
+**Coding standards** help members read and modify one another's code with low friction:
 
-- Cách đặt tên và tổ chức mã thống nhất.
-- Định dạng và cấu trúc dễ nhận biết.
-- Quy tắc xử lý lỗi, ghi log và dữ liệu nhạy cảm rõ ràng.
-- Thực hành kiểm thử và đặt tên kiểm thử nhất quán.
-- Cách đưa thay đổi vào nhánh chung và xử lý pipeline thất bại được đồng thuận.
+- Consistent naming and code organization.
+- Recognizable formatting and structure.
+- Clear rules for error handling, logging, and sensitive data.
+- Consistent testing and test-naming practices.
+- Agreed conventions for integrating changes into the shared branch and handling failed pipelines.
 
-Tự động định dạng hoặc kiểm tra tĩnh có thể giảm tranh luận về những khác biệt cơ học, để buổi review tập trung vào **hành vi, thiết kế và rủi ro**.
+Automated formatting or static checks can reduce debate over mechanical differences so reviews focus on **behavior, design, and risk**.
 
-### 9.2. Chia sẻ tri thức là một cơ chế giảm rủi ro
+### 9.2. Knowledge Sharing Is a Risk-Reduction Mechanism
 
-Giả sử chỉ một kỹ sư biết cách xử lý webhook của cổng thanh toán. Mỗi lần người đó nghỉ phép, cả nhóm phải chờ. Pair programming, ghi chú quyết định thiết yếu, bộ kiểm thử đáng tin và sở hữu mã chung giúp kỹ sư khác học cách sửa phần liên quan mà không phải đoán mò.
+Suppose only one engineer knows how to handle payment gateway webhooks. Every time that person takes leave, the whole team waits. Pair programming, essential decision notes, reliable test suites, and collective ownership help other engineers learn to modify the related code without guessing.
 
-Mục tiêu không phải ai cũng thành chuyên gia mọi thành phần ngay lập tức, mà là **giảm nút thắt thông tin và tăng khả năng phục hồi của nhóm**.
+The goal is not for everyone to become an instant expert in every component, but to **reduce information bottlenecks and increase team resilience**.
 
-## 10. Small Releases và phản hồi từ khách hàng
+## 10. Small Releases and Customer Feedback
 
-XP không chỉ khuyến khích kiểm thử mã nhanh. Một ý tưởng có thể được thực hiện hoàn hảo về kỹ thuật nhưng **không giải quyết đúng vấn đề người dùng**. Vì thế, XP còn đề cao các vòng phản hồi nghiệp vụ như:
+XP does not only encourage fast code testing. An idea can be implemented flawlessly from a technical standpoint yet **fail to solve the right user problem**. Therefore, XP also champions business feedback loops such as:
 
-- **User stories nhỏ** để thảo luận điều người dùng muốn đạt.
-- **Lập kế hoạch cùng người hiểu sản phẩm** nhằm cân bằng giá trị, rủi ro và chi phí.
-- **Acceptance tests / customer tests** để có ví dụ rõ về hành vi cần đáp ứng.
-- **Small releases** để người dùng hoặc stakeholder có thể xem kết quả thật thường xuyên.
-- **Trao đổi liên tục** khi xuất hiện câu hỏi hoặc hiểu biết mới.
+- **Small user stories** to discuss what users want to achieve.
+- **Planning with people who understand the product** to balance value, risk, and cost.
+- **Acceptance tests / customer tests** for clear examples of required behavior.
+- **Small releases** so users or stakeholders can see real results frequently.
+- **Continuous dialogue** as new questions or insights emerge.
 
-Trong mô tả XP truyền thống, “customer” gần nhóm hoặc có khả năng trả lời thường xuyên là một thực hành quan trọng. Trong tổ chức hiện đại, người này có thể là Product Owner, đại diện nghiệp vụ hoặc nhóm người dùng phù hợp, làm việc trực tiếp hay từ xa. Quan trọng là **có đường đưa quyết định và phản hồi kịp thời**, không phải nhất thiết ngồi cùng một phòng.
+In traditional XP descriptions, having a "customer" close to the team or available to answer questions frequently is a key practice. In modern organizations, this person may be a Product Owner, domain representative, or suitable user group, working onsite or remotely. What matters is **having a timely decision and feedback path**, not necessarily sitting in the same room.
 
-### 10.1. Kỹ thuật nhanh chưa chắc phản hồi về giá trị nhanh
+### 10.1. Fast Engineering Does Not Guarantee Fast Value Feedback
 
-Ví dụ, bộ test cho việc gửi email xác nhận đăng ký đều xanh, nhưng học viên vẫn không biết mình cần chuẩn bị gì trước buổi học. Nguyên nhân có thể là nội dung email thiếu hướng dẫn, ngôn ngữ khó hiểu hoặc thông báo gửi vào thời điểm không phù hợp.
+For instance, tests for sending registration confirmation emails may all pass, yet learners still do not know what to prepare before the session. The reason could be missing instructions in the email, confusing wording, or poorly timed delivery.
 
-Nhóm cần kết hợp:
+The team needs to combine:
 
-- **Kiểm thử kỹ thuật:** email được tạo một lần cho đăng ký hợp lệ, không gửi cho giao dịch thất bại, không làm lộ dữ liệu.
-- **Tiêu chí nghiệp vụ:** email nêu đúng thời gian, đường dẫn và thông tin cần thiết.
-- **Kiểm tra trải nghiệm:** học viên thực sự nhận ra và sử dụng thông tin.
+- **Technical testing:** email is generated once for a valid booking, not sent on failed transactions, and leaks no data.
+- **Business criteria:** email states the right time, link, and required details.
+- **Experience validation:** learners actually notice and use the information.
 
-Kết quả cần cả **đúng về kỹ thuật** và **có ích cho người dùng**.
+Results need to be both **technically right** and **useful to users**.
 
-### 10.2. Nhỏ về phạm vi, đầy đủ về chất lượng
+### 10.2. Small in Scope, Complete in Quality
 
-Small release không có nghĩa phát hành một luồng thanh toán nửa vời hoặc để dữ liệu cá nhân thiếu bảo vệ. Nhóm cần chia **lát giá trị dọc** có thể dùng được trong phạm vi phù hợp và đáp ứng tiêu chuẩn chất lượng liên quan.
+A small release does not mean shipping a half-baked payment flow or leaving personal data unprotected. The team needs to slice **vertical value slices** that are usable within an appropriate scope and meet relevant quality standards.
 
-Nếu đang xây đăng ký buổi học, lát đầu có thể chỉ hỗ trợ đăng ký một buổi tại một cơ sở nhưng phải xử lý đúng sức chứa, quyền truy cập, lỗi ghi dữ liệu và thông báo trong phạm vi đó. Thêm nhiều loại buổi học là phần phát triển tiếp theo, không phải lý do để bỏ qua lỗi nghiêm trọng của lát đầu.
+When building session registration, the first slice might support booking only one session at one campus, yet it must properly handle capacity, access control, data-write errors, and notifications within that scope. Adding more session types belongs to subsequent increments, not as an excuse to ignore critical flaws in the first slice.
 
-## 11. Tình huống xuyên suốt: phát triển luồng đăng ký buổi học
+## 11. End-to-End Scenario: Developing a Session Registration Flow
 
-**Tình huống và số liệu ở phần này là giả định**, dùng để minh họa cách kết hợp các vòng phản hồi XP. Đây không phải đặc tả sản phẩm hay bằng chứng thực nghiệm.
+**The scenario and figures in this section are hypothetical**, used to illustrate how XP feedback loops combine. They are not a product specification or empirical proof.
 
-### 11.1. Bối cảnh và mục tiêu
+### 11.1. Context and Goal
 
-Một nhóm phát triển nền tảng học lập trình muốn cho học viên đăng ký những buổi hướng dẫn trực tuyến có giới hạn chỗ. Nhóm đang gặp ba khó khăn:
+A team building a coding learning platform wants learners to register for live online tutoring sessions with limited seats. The team faces three difficulties:
 
-1. Yêu cầu thường được giải thích khác nhau giữa nghiệp vụ, backend và giao diện.
-2. Các nhánh mã được tích hợp muộn; lỗi giao tiếp API chỉ xuất hiện gần ngày phát hành.
-3. Khi sửa một quy tắc, nhóm lo làm hỏng chức năng cũ nên trì hoãn thay đổi.
+1. Requirements are often interpreted differently across business, backend, and frontend.
+2. Code branches are integrated late; API communication errors only appear near release day.
+3. When modifying a rule, the team fears breaking existing features and delays changes.
 
-Mục tiêu sản phẩm là **học viên đăng ký được buổi phù hợp và biết chắc trạng thái đăng ký**. Nhóm không bắt đầu bằng yêu cầu xây nền tảng đặt chỗ phức tạp cho mọi loại sự kiện.
+The product goal is that **learners can register for a suitable session and know their registration status for certain**. The team does not start by demanding a complex booking platform for every kind of event.
 
-### 11.2. Làm rõ story và ví dụ trước khi lập trình
+### 11.2. Clarifying the Story and Examples Before Coding
 
 User story:
 
-> Với vai trò là học viên muốn tham gia buổi hướng dẫn, tôi muốn đăng ký một chỗ còn trống để có thể tham dự mà không phải liên hệ người tổ chức.
+> As a learner who wants to attend a tutoring session, I want to register for an available seat so that I can attend without contacting the organizer.
 
-Qua trao đổi giữa người hiểu nghiệp vụ, người phát triển và người kiểm thử, nhóm thống nhất các quy tắc minh họa:
+Through discussion among domain experts, developers, and testers, the team agrees on illustrative rules:
 
-| Quy tắc | Ví dụ cần xác minh |
+| Rule | Example to Verify |
 |---|---|
-| Chỉ buổi còn nhận đăng ký mới cho phép đặt. | Buổi đã hủy hoặc đóng đăng ký phải từ chối. |
-| Không vượt quá sức chứa. | Hai người cùng đăng ký chỗ cuối không được tạo hai kết quả thành công. |
-| Mỗi học viên không được tạo đăng ký trùng khi gửi lại cùng yêu cầu. | Một yêu cầu gửi lặp không tạo thêm bản ghi. |
-| Trả trạng thái chính xác. | Lưu thất bại không được hiển thị “đăng ký thành công”. |
-| Tôn trọng quyền truy cập. | Người dùng không được chỉnh sửa đăng ký của tài khoản khác. |
-| Học viên nhận thông tin xác nhận sau khi đăng ký được ghi nhận. | Không gửi xác nhận cho một thao tác chưa thành công. |
+| Only sessions still open for registration allow booking. | Cancelled or closed sessions must reject bookings. |
+| Never exceed capacity. | Two users booking the last seat concurrently must not produce two successes. |
+| Each learner must not create duplicate bookings on retry. | A repeated equivalent request does not create an extra record. |
+| Return accurate status. | Failed persistence must not display "Registration successful." |
+| Respect access control. | Users must not modify another account's registration. |
+| Learners receive confirmation details after booking is recorded. | Do not send confirmation for an unsuccessful operation. |
 
-Những quy tắc này trở thành **Conversation và Confirmation** của story, cung cấp đầu vào cho TDD, kiểm thử tích hợp và acceptance tests. Một số câu hỏi còn mở, chẳng hạn danh sách chờ hay hủy sát giờ, có thể được đưa vào backlog nếu ngoài phạm vi lát đầu và không ảnh hưởng an toàn của phần hiện tại.
+These rules become the **Conversation and Confirmation** of the story, feeding into TDD, integration tests, and acceptance tests. Remaining open questions, such as waitlists or last-minute cancellations, can go into the backlog if outside the first slice and non-impacting to current safety.
 
-### 11.3. Các vòng phản hồi trong một lát công việc
+### 11.3. Feedback Loops Across a Work Slice
 
-| Bước | Thực hành XP | Phản hồi được nhận |
+| Step | XP Practice | Feedback Received |
 |---|---|---|
-| Làm rõ quy tắc | Trao đổi ví dụ với người hiểu sản phẩm. | Phát hiện yêu cầu thiếu hoặc mâu thuẫn trước khi viết mã. |
-| Xây logic kiểm tra chỗ | TDD Red–Green–Refactor. | Biết nhanh quy tắc đơn vị có đúng với ví dụ đã thống nhất. |
-| Xử lý ghi đăng ký | Pair programming và kiểm thử trạng thái đồng thời. | Nhận ra rủi ro tranh chấp chỗ, cần bảo vệ bất biến dữ liệu. |
-| Nối giao diện và API | CI, kiểm thử hợp đồng, tích hợp sớm. | Phát hiện lệch trạng thái/mã lỗi trước khi quá nhiều mã phụ thuộc. |
-| Xem luồng người học | Acceptance tests và kiểm thử khám phá. | Kiểm tra các trường hợp người dùng thấy và các hành vi chưa dự kiến. |
-| Mở thử giới hạn | Small release với điều kiện an toàn. | Quan sát người dùng có đăng ký được, có hiểu trạng thái và có gặp khó khăn không. |
-| Cải tiến sau phản hồi | Refactoring, ưu tiên backlog và bổ sung kiểm thử. | Giảm lỗi lặp lại và chi phí thay đổi phần tiếp theo. |
+| Clarify rules | Discuss examples with product experts. | Spot missing or contradictory requirements before coding. |
+| Build seat-check logic | TDD Red–Green–Refactor. | Quickly confirm unit rules match agreed examples. |
+| Handle booking write | Pair programming and concurrency state testing. | Notice seat-contention risk, requiring data invariant protection. |
+| Connect UI and API | CI, contract tests, early integration. | Catch status/error-code mismatches before too much dependent code exists. |
+| Inspect learner flow | Acceptance tests and exploratory testing. | Check user-visible cases and unforeseen behaviors. |
+| Limited pilot rollout | Small release under safe conditions. | Observe whether users can register, understand status, and face issues. |
+| Improve after feedback | Refactoring, backlog reprioritization, added tests. | Reduce repeat defects and lower the cost of the next change. |
 
-Nhóm không buộc phải hoàn thành mọi bước theo kiểu bàn giao tuần tự; chúng là **các vòng phản hồi phối hợp và chồng lấp**, diễn ra thường xuyên trong lúc tạo ra Increment.
+The team is not forced to complete every step as sequential handoffs; these are **coordinated, overlapping feedback loops** occurring continuously while creating the Increment.
 
-### 11.4. Một lỗi được phát hiện sớm có giá trị ra sao?
+### 11.4. How Valuable Is an Early-Detected Defect?
 
-Giả sử ở buổi pair programming, người quan sát hỏi về hai học viên cùng chọn chỗ cuối. Unit test hiện tại chỉ kiểm tra hàm **canBook**. Nhóm quyết định viết thêm kiểm thử tích hợp với hai yêu cầu gần đồng thời, phát hiện cả hai yêu cầu đều thành công.
+Suppose during a pair-programming session, the navigator asks about two learners picking the last seat together. Current unit tests only check the **canBook** function. The team decides to add an integration test with two nearly concurrent requests and discovers both succeed.
 
-Nhờ phát hiện trước khi phát hành:
+Because it was caught before release:
 
-- Chưa có học viên thật bị xác nhận vượt sức chứa.
-- Có thể sửa cơ chế ghi và xác minh ngay khi ngữ cảnh còn mới.
-- Bộ kiểm thử mới bảo vệ lỗi hồi quy khi mã thay đổi về sau.
-- Product Owner biết phần đăng ký chưa đủ an toàn để mở, tránh nhầm “unit test xanh” với “đủ chất lượng”.
+- No real learner was confirmed beyond capacity.
+- The write mechanism can be fixed and verified immediately while context is fresh.
+- The new test guards against regression in future code changes.
+- The Product Owner knows registration is not yet safe to open, avoiding confusing "green unit tests" with "sufficient quality."
 
-**Giá trị của phản hồi nhanh không phải vì nhóm không bao giờ mắc lỗi, mà vì nhóm giảm thời gian lỗi tồn tại và chi phí sửa chữa.**
+**The value of fast feedback is not that a team never makes mistakes, but that it shrinks how long defects survive and lowers the cost to fix them.**
 
-### 11.5. Bổ sung acceptance test từ góc nhìn người dùng
+### 11.5. Adding Acceptance Tests from the User's Perspective
 
-Ví dụ Given–When–Then:
+Given–When–Then example:
 
 ~~~gherkin
-Feature: Đăng ký buổi hướng dẫn
+Feature: Tutoring session registration
 
-  Scenario: Học viên đăng ký thành công khi còn chỗ
-    Given một buổi hướng dẫn đang mở và còn chỗ
-    And học viên có quyền đăng ký buổi đó
-    When học viên gửi yêu cầu đăng ký hợp lệ
-    Then hệ thống ghi nhận đúng một đăng ký
-    And học viên thấy trạng thái đăng ký thành công
+  Scenario: Learner registers successfully when seats remain
+    Given a tutoring session is open and has available seats
+    And the learner has permission to register for that session
+    When the learner submits a valid registration request
+    Then the system records exactly one registration
+    And the learner sees a registration confirmed status
 
-  Scenario: Không xác nhận vượt sức chứa
-    Given buổi hướng dẫn chỉ còn một chỗ trống
-    When hai học viên gửi yêu cầu đăng ký gần đồng thời
-    Then số đăng ký thành công không vượt sức chứa
-    And yêu cầu không được chấp nhận nhận kết quả phù hợp
+  Scenario: Do not confirm beyond capacity
+    Given the tutoring session has only one seat remaining
+    When two learners submit registration requests nearly simultaneously
+    Then successful registrations do not exceed capacity
+    And the unaccepted request receives an appropriate result
 
-  Scenario: Yêu cầu gửi lặp
-    Given học viên đã có đăng ký hợp lệ cho buổi hướng dẫn
-    When cùng học viên gửi lại yêu cầu tương đương
-    Then hệ thống không tạo thêm đăng ký trùng
-    And học viên nhận trạng thái nhất quán của đăng ký hiện có
+  Scenario: Repeated request
+    Given the learner already has a valid registration for the tutoring session
+    When the same learner resends an equivalent request
+    Then the system does not create a duplicate registration
+    And the learner receives a consistent status for the existing registration
 ~~~
 
-Đây là ví dụ diễn đạt hành vi, **không bắt buộc** sử dụng Cucumber hay một framework cụ thể. Nhóm vẫn cần kiểm tra tích hợp, phân quyền, lỗi mạng, khả năng vận hành và những rủi ro áp dụng.
+This is an example of expressing behavior and **does not mandate** using Cucumber or any specific framework. The team still needs to test integration, authorization, network failures, operability, and adoption risks.
 
-### 11.6. Kết quả thử nghiệm sản phẩm và cải tiến
+### 11.6. Product Trial Results and Improvement
 
-Sau khi Increment đã đạt tiêu chuẩn chất lượng và được mở thử phù hợp, nhóm có thể quan sát:
+Once the Increment meets quality standards and is appropriately piloted, the team can observe:
 
-| Tín hiệu giả định | Quan sát minh họa | Câu hỏi tiếp theo |
+| Hypothetical Signal | Illustrative Observation | Next Question |
 |---|---|---|
-| Đăng ký thành công | Phần lớn học viên thực hiện được luồng cơ bản. | Người học gặp khó ở bước nào khi không hoàn thành? |
-| Người dùng gửi lại yêu cầu | Một số người nhấn nút nhiều lần vì phản hồi giao diện chậm. | Có cần cải thiện thông báo đang xử lý không? |
-| Lỗi vượt sức chứa | Không xuất hiện trong những trường hợp thử và giám sát đã xác định. | Bằng chứng có bao phủ đủ tình huống tải/cạnh tranh thực tế không? |
-| Nhu cầu danh sách chờ | Nhiều người hỏi cách đăng ký khi buổi đã đầy. | Có nên thử danh sách chờ ở một Increment sau? |
+| Successful registrations | Most learners complete the basic flow. | Which step troubles those who do not finish? |
+| Users resending requests | Some users click multiple times due to slow UI feedback. | Should we improve in-progress loading feedback? |
+| Overbooking errors | None appeared in defined test and monitoring cases. | Does evidence cover realistic load/concurrency scenarios? |
+| Waitlist demand | Several users ask how to register when a session is full. | Should we test a waitlist in a later Increment? |
 
-Kết quả có thể khiến nhóm ưu tiên cải thiện phản hồi giao diện và kiểm chứng xử lý lặp trước khi đầu tư vào danh sách chờ phức tạp. XP giúp **đổi hướng kỹ thuật an toàn**, còn phản hồi sản phẩm giúp quyết định **đổi hướng có đáng làm hay không**.
+Results might lead the team to prioritize improving UI feedback and verifying retry handling before investing in a complex waitlist. XP enables **safe technical pivoting**, while product feedback determines **whether a pivot is worth making**.
 
-## 12. Kết hợp XP với Scrum và Kanban
+## 12. Combining XP with Scrum and Kanban
 
-XP, Scrum và Kanban có trọng tâm khác nhau, nên có thể bổ sung nhau nếu nhóm sử dụng có chủ đích.
+XP, Scrum, and Kanban have different focuses, so they can complement one another when applied intentionally.
 
-| Cách tiếp cận | Trọng tâm trong ví dụ đăng ký buổi học | Phản hồi/giá trị được hỗ trợ |
+| Approach | Focus in the Session Registration Example | Supported Feedback / Value |
 |---|---|---|
-| **Scrum** | Product Goal, Sprint Goal, Product Backlog, Increment, Definition of Done và các sự kiện kiểm tra–thích ứng. | Nhóm có nhịp đánh giá mục tiêu và sản phẩm với stakeholder. |
-| **Kanban** | Nhìn thấy trạng thái công việc, quản lý WIP, đo cycle time và giải quyết blocker. | Nhóm biết hạng mục đang chờ ở đâu và cải thiện dòng giao giá trị. |
-| **XP** | TDD, pair programming, CI, refactoring, small releases, chia sẻ mã và phản hồi kỹ thuật. | Nhóm phát hiện sai lệch mã và tích hợp sớm, thay đổi an toàn hơn. |
+| **Scrum** | Product Goal, Sprint Goal, Product Backlog, Increment, Definition of Done, and inspect–adapt events. | Gives the team a cadence to review goals and product with stakeholders. |
+| **Kanban** | Visualizing work status, managing WIP, measuring cycle time, and resolving blockers. | Shows where items are waiting and improves value delivery flow. |
+| **XP** | TDD, pair programming, CI, refactoring, small releases, shared code, and technical feedback. | Catches code and integration mismatches early; makes change safer. |
 
-### 12.1. Một nhóm Scrum có thể dùng kỹ thuật XP
+### 12.1. A Scrum Team Can Use XP Techniques
 
-Ví dụ, Scrum Team đặt Sprint Goal “Học viên đăng ký được một buổi hướng dẫn có giới hạn chỗ”. Developers dùng TDD cho quy tắc, pair programming cho logic ghi dữ liệu, CI để tích hợp và acceptance tests cho các trường hợp nghiệp vụ.
+For example, a Scrum Team sets a Sprint Goal: "Learners can register for a tutoring session with limited seats." Developers use TDD for rules, pair programming for write logic, CI for integration, and acceptance tests for business scenarios.
 
-Scrum không quy định phải dùng TDD hoặc pair programming. Dù vậy, các thực hành XP có thể giúp Increment đáp ứng **Definition of Done** và giảm rủi ro trong Sprint.
+Scrum does not prescribe TDD or pair programming. Nevertheless, XP practices can help the Increment meet the **Definition of Done** and reduce Sprint risk.
 
-Nếu khó khăn phát sinh, Developers và Product Owner có thể làm rõ, thương lượng phạm vi trong khi bảo vệ Sprint Goal và chất lượng; không nên bỏ kiểm thử để hoàn thành danh sách story bằng mọi giá.
+If difficulties arise, Developers and the Product Owner can clarify and negotiate scope while protecting the Sprint Goal and quality; tests should never be dropped merely to finish a list of stories at any cost.
 
-### 12.2. Một nhóm Kanban có thể dùng kỹ thuật XP
+### 12.2. A Kanban Team Can Use XP Techniques
 
-Nhóm hỗ trợ sản phẩm theo luồng liên tục có thể dùng Kanban để quản lý yêu cầu và sự cố. Khi một hạng mục được kéo vào “Đang phát triển”, các kỹ thuật XP giúp nó đi qua kiểm tra và tích hợp nhanh hơn, giảm thời gian nằm ở “Chờ test” hoặc “Chờ merge”.
+A team supporting a product via continuous flow can use Kanban to manage requests and incidents. Once an item is pulled into "In Development," XP techniques help move it through verification and integration faster, reducing time spent in "Waiting for Test" or "Waiting for Merge."
 
-Nhóm có thể theo dõi work item age, blocked time, cycle time, throughput cùng sức khỏe CI. Khi pipeline đỏ kéo dài, đó là nút thắt có thể nhìn thấy và cần xử lý, không nên mở thêm nhiều việc mới để che việc dở dang.
+The team can track work item age, blocked time, cycle time, and throughput alongside CI health. When a pipeline stays red for long, that is a visible bottleneck to resolve—not a cue to start more new work to hide unfinished work.
 
-### 12.3. Không nên ghép phương pháp thành tập hợp nghi thức nặng nề
+### 12.3. Do Not Combine Methods into Heavy Rituals
 
-Mục tiêu không phải áp tất cả cuộc họp của mọi phương pháp hoặc đòi mỗi hạng mục có thêm hàng chục tài liệu. Hãy chọn thực hành giúp giải quyết **nút thắt thực**:
+The goal is not to hold every meeting from every method or require dozens of documents per item. Choose practices that address **real bottlenecks**:
 
-- Sai quy tắc nghiệp vụ thường xuyên → làm rõ ví dụ và dùng TDD/acceptance tests.
-- Lỗi chỉ phát hiện khi tích hợp → rút ngắn chu kỳ tích hợp và kiểm tra hợp đồng.
-- Nhiều công việc đang mở → làm rõ WIP và ưu tiên hoàn thành.
-- Thiết kế khó sửa → refactoring có kiểm chứng và chia sẻ tri thức.
-- Giao tính năng nhưng ít người dùng → tạo Increment nhỏ hơn và lấy phản hồi sớm.
+- Frequent business rule mistakes → clarify examples and use TDD/acceptance tests.
+- Bugs found only at integration → shorten integration cycles and add contract checks.
+- Too much work open → clarify WIP and prioritize finishing.
+- Hard-to-modify design → verified refactoring and knowledge sharing.
+- Features shipped but unused → build smaller Increments and gather feedback earlier.
 
-## 13. Phản hồi nhanh phải được đo và cải tiến như thế nào?
+## 13. How Should Fast Feedback Be Measured and Improved?
 
-Một nhóm có thể cảm thấy làm việc nhanh hơn sau khi áp dụng XP, nhưng cần quan sát **cả tốc độ nhận tín hiệu, chất lượng và kết quả sản phẩm**.
+A team may feel faster after adopting XP, but it needs to observe **signal speed, quality, and product outcomes together**.
 
-| Tín hiệu | Cách hiểu thực dụng | Câu hỏi cải tiến |
+| Signal | Practical Interpretation | Improvement Question |
 |---|---|---|
-| **Thời gian phản hồi kiểm tra cục bộ** | Mất bao lâu để biết thay đổi nhỏ có vượt qua kiểm tra cơ bản? | Có bài kiểm tra nào quá chậm hoặc khó chạy khiến mọi người bỏ qua không? |
-| **CI feedback time** | Từ lúc tích hợp đến lúc có kết quả kiểm tra cần thiết. | Pipeline có cho kết quả đủ sớm và đủ tin để hành động không? |
-| **Tỷ lệ build/pipeline không đạt** | Tần suất các lần kiểm tra phát hiện vấn đề. | Lỗi là sản phẩm thật hay test hỏng? Nhóm có xử lý kịp thời không? |
-| **Flaky tests** | Kiểm thử có kết quả không ổn định khi điều kiện thực chất không đổi. | Có tín hiệu giả làm giảm niềm tin hoặc gây chạy lại vô ích không? |
-| **Thời gian xử lý lỗi tích hợp** | Từ lúc phát hiện tới khi khôi phục trạng thái chung tin cậy. | Có phải tích hợp muộn hoặc thiếu người phối hợp không? |
-| **Escaped defects** | Lỗi chỉ được phát hiện sau khi phần mềm đã bàn giao hoặc mở sử dụng. | Có loại rủi ro nào chưa được kiểm tra sớm? |
-| **Cycle time và WIP** | Thời gian hoàn thành việc và lượng việc đang dở. | Phản hồi tốt hơn có giúp hạng mục tiến tới Done thay vì chờ lâu không? |
-| **Change failure / khả năng khôi phục** | Tác động của thay đổi đến sự cố và thời gian phục hồi theo định nghĩa nhóm. | Nhóm có thể thay đổi thường xuyên mà vẫn đáng tin không? |
-| **Outcome người dùng** | Hành vi hoặc kết quả thực tế sau khi nhận Increment. | Việc xây đúng kỹ thuật có tạo giá trị không? |
+| **Local check feedback time** | How long to know if a small change passes basic checks? | Are any tests too slow or hard to run, causing people to skip them? |
+| **CI feedback time** | Time from integration to receiving necessary check results. | Does the pipeline return results early and reliably enough to act on? |
+| **Build/pipeline failure rate** | How often checks catch issues. | Are failures real product bugs or broken tests? Does the team act promptly? |
+| **Flaky tests** | Tests with unstable outcomes when underlying conditions do not change. | Are false signals eroding trust or causing pointless reruns? |
+| **Integration failure recovery time** | Time from detection to restoring a trustworthy shared state. | Are integrations too late or lacking coordination? |
+| **Escaped defects** | Bugs discovered only after handover or opening for use. | Which risk categories are not being checked early enough? |
+| **Cycle time and WIP** | Time to complete work and amount of work in progress. | Does better feedback help items reach Done instead of waiting? |
+| **Change failure / recovery capability** | Impact of changes on incidents and recovery time as defined by the team. | Can the team change frequently while staying reliable? |
+| **User outcomes** | Actual behavior or results after receiving an Increment. | Does building things right technically actually create value? |
 
-### 13.1. Ví dụ số liệu giả định
+### 13.1. Hypothetical Metrics Example
 
-Giả sử nhóm thử rút ngắn vòng TDD/CI và tích hợp thường xuyên hơn trong ba giai đoạn:
+Suppose a team tries shortening its TDD/CI loop and integrating more frequently across three phases:
 
-| Chỉ số minh họa | Giai đoạn A | Giai đoạn B | Giai đoạn C |
+| Illustrative Metric | Phase A | Phase B | Phase C |
 |---|---:|---:|---:|
-| Thời gian phản hồi CI trung vị (phút) | 28 | 16 | 8 |
-| Hạng mục bị chặn vì tích hợp (hạng mục/giai đoạn) | 9 | 6 | 3 |
-| Cycle time trung vị (ngày) | 12 | 9 | 7 |
-| Lỗi nghiêm trọng phát hiện sau bàn giao | 5 | 3 | 2 |
+| Median CI feedback time (minutes) | 28 | 16 | 8 |
+| Items blocked by integration (items/phase) | 9 | 6 | 3 |
+| Median cycle time (days) | 12 | 9 | 7 |
+| Critical defects found post-handover | 5 | 3 | 2 |
 
-**Dữ liệu này chỉ là ví dụ học cách phân tích, không phải bằng chứng về hiệu quả XP trong mọi tổ chức.** Xu hướng có vẻ tích cực, nhưng nhóm phải kiểm tra kích thước hạng mục, sự thay đổi về sản phẩm, tải công việc, năng lực và cách đo trước khi kết luận một thực hành đã gây ra kết quả.
+**These figures are only an exercise in analysis, not proof of XP effectiveness in every organization.** The trend looks positive, yet the team must examine item sizes, product changes, workload, capacity, and measurement methods before concluding a practice caused the result.
 
-### 13.2. Đừng tối ưu “CI xanh” bằng cách làm yếu kiểm thử
+### 13.2. Do Not Optimize "Green CI" by Weakening Tests
 
-Nếu nhóm loại bỏ kiểm tra tích hợp quan trọng để pipeline từ 15 phút xuống 2 phút, chỉ số thời gian phản hồi đẹp lên nhưng rủi ro sản phẩm có thể tăng. Tương tự, nếu flaky test bị tắt mà không có biện pháp thay thế, pipeline xanh không còn phản ánh chất lượng thật.
+If a team deletes vital integration checks to shrink a pipeline from 15 minutes to 2 minutes, feedback-time metrics look prettier while product risk rises. Likewise, if flaky tests are disabled without replacement, a green pipeline no longer reflects real quality.
 
-Cần xem **thời gian phản hồi cùng độ tin cậy và phạm vi rủi ro được kiểm chứng**. Chất lượng của tín hiệu quan trọng hơn màu sắc của dashboard.
+Look at **feedback speed alongside reliability and verified risk scope**. Signal quality matters more than dashboard color.
 
-### 13.3. Phản hồi cũng cần được biến thành hành động
+### 13.3. Feedback Must Also Turn into Action
 
-Một nhóm có nhiều thông báo kiểm thử nhưng không ai xử lý, hoặc có Retrospective chỉ ghi danh sách ý tưởng, vẫn thiếu khả năng học hỏi. Hãy xem:
+A team with plenty of test notifications that nobody acts on, or Retrospectives that only record wishlists, still lacks learning capability. Ask:
 
-- Ai nhìn thấy tín hiệu và có thể hành động?
-- Có cách phân biệt lỗi nghiêm trọng với tiếng ồn không?
-- Công việc sửa, ngăn tái diễn và kiểm tra lại có được theo dõi không?
-- Khi kết quả người dùng trái dự đoán, backlog có được điều chỉnh không?
+- Who sees the signal and can act on it?
+- Is there a way to separate critical errors from noise?
+- Are fixes, prevention steps, and re-verification tracked?
+- When user results contradict expectations, is the backlog adjusted?
 
-**Phản hồi nhanh chỉ có giá trị khi nhóm đủ năng lực và quyền hạn để thích ứng.**
+**Fast feedback is only valuable when the team has the capability and authority to adapt.**
 
-## 14. Cách bắt đầu áp dụng XP mà không làm quá tải nhóm
+## 14. How to Start Adopting XP Without Overloading the Team
 
-Không cần tuyên bố áp dụng toàn bộ XP trong một ngày. Một đội mới có thể chọn một luồng công việc nhỏ, thiết lập tiêu chuẩn tối thiểu và mở rộng dựa trên bằng chứng.
+There is no need to declare full XP adoption in a single day. A new team can pick one small workflow, set minimal standards, and expand based on evidence.
 
-### Giai đoạn 1 — Nhìn rõ khoảng trễ phản hồi hiện tại
+### Phase 1 — Expose Current Feedback Delays
 
-Chọn một vài hạng mục gần đây và ghi:
+Pick a few recent items and note:
 
-- Lỗi yêu cầu thường được phát hiện khi nào?
-- Lần đầu chạy unit test, integration test và acceptance test ở đâu trong luồng?
-- Mã thường nằm tách nhánh bao lâu trước khi tích hợp?
-- Pipeline thất bại có ai xử lý ngay không?
-- Mọi người có tin kết quả kiểm tra không?
-- Hạng mục Done có thực sự đáp ứng tiêu chuẩn chất lượng và tạo giá trị không?
+- When are requirement misunderstandings usually discovered?
+- Where in the flow do unit, integration, and acceptance tests first run?
+- How long does code typically stay on separate branches before integration?
+- Does someone act promptly when the pipeline fails?
+- Do people trust test results?
+- Do Done items actually meet quality standards and create value?
 
-Đừng vội áp đặt một công cụ nếu vấn đề chính là **thiếu người quyết định nghiệp vụ** hoặc **kiểm thử chưa có dữ liệu đại diện**.
+Do not rush to impose a tool if the main issue is **lacking a business decision-maker** or **tests lacking representative data**.
 
-### Giai đoạn 2 — Thử hai hoặc ba thực hành có tác động rõ
+### Phase 2 — Try Two or Three High-Impact Practices
 
-Ví dụ:
+For example:
 
-1. Chọn một quy tắc nghiệp vụ có thể kiểm thử và dùng **TDD vòng nhỏ**.
-2. Thiết lập hoặc cải thiện **kiểm tra tự động khi tích hợp mã**.
-3. Áp dụng **pair programming** cho thay đổi có rủi ro lớn hoặc vùng code ít người hiểu.
+1. Pick one testable business rule and apply **small-loop TDD**.
+2. Establish or improve **automated checks upon code integration**.
+3. Apply **pair programming** for high-risk changes or areas few people understand.
 
-Giữ thay đổi ở quy mô mà nhóm có thể quan sát và điều chỉnh. Không đặt mục tiêu “100% số dòng mã được bao phủ bởi test” nếu chỉ số đó không phản ánh rủi ro thật.
+Keep changes at a scale the team can observe and adjust. Do not set a target like "100% line coverage by tests" if that metric fails to reflect real risk.
 
-### Giai đoạn 3 — Kết nối phản hồi kỹ thuật với phản hồi sản phẩm
+### Phase 3 — Connect Technical Feedback with Product Feedback
 
-Làm rõ user story và ví dụ cùng người hiểu nghiệp vụ. Chia thành lát nhỏ có thể đánh giá, không chỉ chia theo database–API–UI. Khi Increment đủ chất lượng, xem phản hồi thực tế để quyết định bước tiếp.
+Clarify user stories and examples with domain experts. Split into small evaluable slices rather than only splitting along database–API–UI layers. Once an Increment meets quality, observe real feedback to decide the next step.
 
-Nếu TDD giúp nhóm viết mã đúng nhanh hơn nhưng vẫn liên tục xây tính năng ít người cần, vấn đề có thể nằm ở **khám phá sản phẩm**, cần cải tiến song song.
+If TDD helps the team write right code faster yet they keep building features few users need, the issue may lie in **product discovery**, which needs parallel improvement.
 
-### Giai đoạn 4 — Cải tiến thiết kế và khả năng cộng tác
+### Phase 4 — Improve Design and Collaboration
 
-Khi kiểm thử đáng tin hơn, dùng **refactoring** để loại bỏ cấu trúc làm thay đổi khó khăn. Tăng chia sẻ tri thức, quy ước mã và sở hữu chung; tránh để chỉ một người có thể sửa phần quan trọng.
+As tests grow more reliable, use **refactoring** to remove structures that hinder change. Increase knowledge sharing, coding standards, and collective ownership; avoid leaving only one person able to modify critical parts.
 
-### Giai đoạn 5 — Đánh giá và điều chỉnh
+### Phase 5 — Evaluate and Adjust
 
-Sau một vài chu kỳ, so sánh dữ liệu và quan sát trực tiếp: lỗi phát hiện sớm hơn không, thời gian chờ tích hợp có giảm không, chất lượng có giữ được không, người dùng có nhận phản hồi sớm hơn không?
+After a few cycles, compare data and direct observation: are defects caught earlier, has integration wait time dropped, is quality maintained, and are users getting value feedback sooner?
 
-Nếu một thực hành gây nhiều chi phí mà ít giá trị trong bối cảnh cụ thể, hãy điều chỉnh cách áp dụng. **Kỷ luật XP không có nghĩa cứng nhắc; nó nhằm tạo điều kiện phản hồi và cải tiến liên tục.**
+If a practice causes high overhead with little value in a specific context, adjust how it is applied. **XP discipline does not mean rigidity; it exists to enable feedback and continuous improvement.**
 
-## 15. Những phản mẫu thường gặp khi nói về XP
+## 15. Common Anti-Patterns When Discussing XP
 
-| Phản mẫu | Vì sao nguy hiểm? | Cách cải thiện |
+| Anti-Pattern | Why Is It Dangerous? | How to Improve |
 |---|---|---|
-| “Extreme” nghĩa là tăng ca và viết mã thật nhiều. | Làm cạn năng lực, tăng lỗi và giảm phản hồi đáng tin. | Duy trì nhịp làm việc bền vững và kỹ thuật kiểm chứng. |
-| Chạy unit test nhanh là đủ. | Bỏ sót lỗi tích hợp, cạnh tranh, bảo mật và nhu cầu người dùng. | Kết hợp các mức phản hồi theo rủi ro. |
-| Viết test sau khi xong tất cả rồi gọi là TDD. | Không có vòng Red–Green–Refactor dẫn dắt từng bước. | Thực hành test-first ở những đơn vị hành vi phù hợp. |
-| Kiểm thử bám từng chi tiết implementation. | Refactoring nhỏ làm nhiều test hỏng dù hành vi không đổi. | Ưu tiên kiểm tra hợp đồng và hành vi ổn định ở mức phù hợp. |
-| TDD bắt buộc thay thế kiểm thử khám phá. | Những rủi ro chưa từng nghĩ tới không có test để phát hiện. | Giữ kiểm thử khám phá và đánh giá chất lượng theo rủi ro. |
-| Pair programming là một người gõ, một người giám sát. | Giảm cộng tác và học hỏi, tạo quan hệ không bình đẳng. | Cùng giải quyết vấn đề, hỏi–đáp và đổi vai thường xuyên. |
-| Pair mọi việc bất kể mục tiêu. | Tốn năng lực khi không tạo thêm phản hồi hữu ích. | Chọn kiểu cộng tác theo độ phức tạp, rủi ro và nhu cầu chia sẻ. |
-| CI chỉ chạy cuối tuần. | Xung đột và sai hợp đồng tích tụ trước khi phát hiện. | Tích hợp thay đổi nhỏ thường xuyên và xử lý pipeline hỏng kịp thời. |
-| Chạy lại flaky test cho tới khi xanh. | Tín hiệu mất đáng tin, lỗi thật dễ bị bỏ qua. | Điều tra và sửa tính không ổn định; ghi rõ giới hạn của test. |
-| Refactoring chính là thêm tính năng. | Khó biết hành vi thay đổi do đâu, test hồi quy khó phân tích. | Tách bước đổi cấu trúc và bước đổi hành vi khi có thể. |
-| Simple design nghĩa là bỏ qua độ tin cậy. | “Đơn giản” sai bối cảnh có thể gây mất tiền, dữ liệu hoặc quyền riêng tư. | Chọn mức phức tạp tối thiểu vẫn đáp ứng ràng buộc thật. |
-| Collective ownership nghĩa là ai sửa cũng được, không cần kiểm tra. | Lỗi lan rộng và vi phạm quy trình bảo vệ. | Dùng kiểm thử, tiêu chuẩn mã và cơ chế rà soát phù hợp. |
-| Nhiều test xanh nghĩa là người dùng đã hài lòng. | Lẫn chất lượng kỹ thuật với outcome. | Kết hợp phản hồi sản phẩm và quan sát sử dụng. |
-| Phát hành nhỏ nghĩa là có thể bỏ DoD. | Lỗi nghiêm trọng lọt ra sớm hơn. | Chia nhỏ phạm vi, không chia nhỏ tiêu chuẩn an toàn thiết yếu. |
-| Đo hiệu quả XP bằng số test hoặc tỷ lệ coverage duy nhất. | Dễ tối ưu số lượng test nhưng thiếu kiểm tra quan trọng. | Xem độ tin cậy tín hiệu, lỗi thoát, khả năng tích hợp, flow và outcome. |
+| "Extreme" means working overtime and coding a lot. | Depletes capacity, increases errors, and degrades reliable feedback. | Maintain a sustainable pace and verification techniques. |
+| Running fast unit tests is enough. | Misses integration, concurrency, security, and user needs. | Combine feedback levels according to risk. |
+| Writing tests after everything is done and calling it TDD. | Lacks the step-by-step Red–Green–Refactor design loop. | Practice test-first on suitable units of behavior. |
+| Tests tightly coupled to implementation details. | Small refactorings break many tests even when behavior stays unchanged. | Prioritize testing stable contracts and behavior at the right level. |
+| Mandatory TDD replaces exploratory testing. | Unforeseen risks have no tests to catch them. | Keep exploratory testing and risk-based quality evaluation. |
+| Pair programming means one person types and one supervises. | Reduces collaboration and learning; creates unequal dynamics. | Solve problems together, ask and answer questions, and switch roles often. |
+| Pairing on everything regardless of goal. | Consumes capacity without adding useful feedback. | Choose collaboration style by complexity, risk, and sharing need. |
+| CI runs only on weekends. | Conflicts and contract mismatches accumulate before detection. | Integrate small changes frequently and fix broken pipelines promptly. |
+| Rerunning flaky tests until green. | Signals lose credibility; real bugs are easily overlooked. | Investigate and fix instability; document test limitations clearly. |
+| Refactoring means adding features. | Hard to tell where behavior changed; regression tests become hard to analyze. | Separate structural changes from behavioral changes when possible. |
+| Simple design means ignoring reliability. | Out-of-context "simplicity" can cause loss of money, data, or privacy. | Choose the minimal complexity that still meets real constraints. |
+| Collective ownership means anyone edits anything with no checks. | Bugs spread and protective controls are bypassed. | Use tests, coding standards, and suitable review mechanisms. |
+| Many green tests mean users are satisfied. | Confuses technical quality with outcomes. | Combine product feedback and usage observation. |
+| Small releases mean skipping Definition of Done. | Critical bugs reach users sooner. | Shrink scope, never shrink essential safety standards. |
+| Measuring XP solely by test count or coverage percentage. | Easy to game test counts while missing vital checks. | Track signal reliability, escaped defects, integrability, flow, and outcomes. |
 
-## 16. Bài thực hành: thiết kế một vòng phản hồi ngắn
+## 16. Hands-On Exercise: Designing a Short Feedback Loop
 
-Một nhóm đang xây chức năng **hủy đăng ký buổi học** với các yêu cầu:
+A team is building a **session registration cancellation** feature with these requirements:
 
-- Học viên chỉ được hủy đăng ký của chính mình.
-- Nếu hủy trước thời điểm chốt danh sách, chỗ trống được trả lại.
-- Gửi lại cùng một yêu cầu không được tăng số chỗ trống hai lần.
-- Nếu cập nhật dữ liệu thất bại, không được thông báo “hủy thành công”.
+- Learners can only cancel their own registrations.
+- If cancelled before the roster cutoff time, the seat is returned to availability.
+- Resending the same request must not increment available seats twice.
+- If updating data fails, do not display "Cancellation successful."
 
-### Bài tập 1 — Chọn kiểm thử Red đầu tiên
+### Exercise 1 — Choose the First Red Test
 
-Hãy đề xuất một hành vi nhỏ có thể kiểm tra trước khi viết mã.
+Propose a small behavior that can be tested before writing code.
 
-**Gợi ý:** viết unit test cho quy tắc học viên sở hữu đăng ký và trạng thái còn được phép hủy; sau đó viết lượng mã tối thiểu đáp ứng. Không cần khởi đầu bằng toàn bộ quy trình hủy trên giao diện.
+**Hint:** write a unit test for the rule that a learner owns the registration and its status still permits cancellation; then write minimal code to pass. No need to start with the entire UI cancellation flow.
 
-### Bài tập 2 — Chỉ ra rủi ro unit test không phát hiện
+### Exercise 2 — Identify Risks Unit Tests Miss
 
-Điều gì xảy ra nếu hai yêu cầu hủy gửi gần đồng thời hoặc hệ thống nhắc lại một sự kiện?
+What happens if two cancel requests arrive nearly simultaneously or the system replays an event?
 
-**Gợi ý:** cần kiểm chứng cách cập nhật trạng thái và chỗ trống **nguyên tử/nhất quán**, xử lý lặp an toàn và các tình huống lỗi tích hợp. Một hàm kiểm tra quyền đã qua unit test chưa đủ bảo vệ giao dịch thực tế.
+**Hint:** verify **atomic/consistent** status and seat updates, safe retry/idempotency handling, and integration failure cases. An authorization function passing unit tests does not sufficiently protect a real transaction.
 
-### Bài tập 3 — Thiết kế pipeline phản hồi
+### Exercise 3 — Design the Feedback Pipeline
 
-Bạn sẽ chạy kiểm tra nào thường xuyên tại máy lập trình viên và kiểm tra nào khi tích hợp?
+Which checks will you run frequently on the developer's machine and which during integration?
 
-**Gợi ý:** dùng biên dịch, unit tests và kiểm tra tĩnh nhanh ở vòng cục bộ; bổ sung kiểm tra hợp đồng, tích hợp cơ sở dữ liệu và luồng hủy theo rủi ro ở CI. Các thử nghiệm sâu hơn có thể chạy theo lịch hoặc khi thay đổi thành phần liên quan, nhưng phải giữ các tiêu chuẩn chất lượng bắt buộc.
+**Hint:** use fast compilation, unit tests, and static checks in the local loop; add contract checks, database integration, and risk-based cancellation flows in CI. Deeper tests can run on a schedule or when related components change, while keeping mandatory quality gates intact.
 
-### Bài tập 4 — Xác định khi nào cần phản hồi người dùng
+### Exercise 4 — Determine When User Feedback Is Needed
 
-Nếu kỹ thuật hủy đăng ký đã đúng, làm sao biết học viên tìm được nút hủy và hiểu hậu quả?
+If cancellation engineering works correctly, how do you know learners can find the cancel button and understand the consequences?
 
-**Gợi ý:** dùng tiêu chí chấp nhận về thông tin hiển thị, thử hành trình với người dùng phù hợp, quan sát sự hiểu nhầm và chỉnh backlog. Test xanh chỉ chứng minh những hành vi đã được kiểm chứng ở mức tương ứng.
+**Hint:** use acceptance criteria for displayed messages, test the journey with representative users, observe confusion, and adjust the backlog. Green tests only prove behaviors verified at their respective level.
 
-### Bài tập 5 — Chọn một cải tiến nhỏ
+### Exercise 5 — Choose One Small Improvement
 
-Giả sử nhóm có nhiều test nhưng pipeline luôn mất quá lâu nên mọi người chỉ chạy khi gần phát hành.
+Suppose the team has many tests, but the pipeline always takes too long so people only run it near release.
 
-**Gợi ý:** đo những bước chậm và lỗi thường phát hiện ở đâu; rút ngắn vòng kiểm tra cục bộ, chia bộ kiểm tra theo rủi ro, sửa flaky tests và tích hợp thường xuyên hơn. Sau đó xem độ trễ phát hiện lỗi, cycle time, chất lượng và độ tin cậy của tín hiệu có cải thiện không.
+**Hint:** measure where slow steps and common bugs appear; shorten the local test loop, tier checks by risk, fix flaky tests, and integrate more often. Then observe whether defect detection latency, cycle time, quality, and signal reliability improve.
 
-## 17. Checklist áp dụng XP và phản hồi kỹ thuật nhanh
+## 17. Checklist for Applying XP and Fast Technical Feedback
 
-Khi chuẩn bị làm một hạng mục:
+When preparing to work on an item:
 
-- [ ] Đã rõ nhu cầu người dùng, quy tắc nghiệp vụ và ví dụ quan trọng chưa?
-- [ ] Có thể chia công việc thành các thay đổi hoặc lát giá trị đủ nhỏ để kiểm tra sớm không?
-- [ ] Những rủi ro cao về dữ liệu, bảo mật, xử lý lặp hoặc tích hợp đã được nhận diện chưa?
-- [ ] Ai có thể trả lời câu hỏi nghiệp vụ khi xuất hiện bất định?
+- [ ] Are user needs, business rules, and key examples clear?
+- [ ] Can the work be split into changes or value slices small enough to verify early?
+- [ ] Have high risks around data, security, retries, or integration been identified?
+- [ ] Who can answer domain questions when uncertainty arises?
 
-Trong lúc phát triển:
+During development:
 
-- [ ] Có bài kiểm tra nhanh cho quy tắc cốt lõi hoặc trường hợp biên phù hợp không?
-- [ ] Nếu dùng TDD, kiểm thử Red có thất bại vì đúng lý do và vòng Green có nhỏ không?
-- [ ] Refactoring có giữ hành vi đã được kiểm chứng không?
-- [ ] Khi có vấn đề khó, nhóm có cơ chế pair hoặc trao đổi chuyên môn trực tiếp không?
-- [ ] Thay đổi có được tích hợp đủ thường xuyên để tránh sai lệch giữa các nhánh không?
-- [ ] Pipeline có đủ tin cậy; khi đỏ có ai chủ động xử lý không?
-- [ ] Có kiểm tra hợp đồng, tích hợp, phân quyền và hành vi đồng thời khi rủi ro yêu cầu không?
+- [ ] Are there fast checks for core rules or appropriate edge cases?
+- [ ] If using TDD, do Red tests fail for the right reason and are Green steps small?
+- [ ] Does refactoring preserve verified behavior?
+- [ ] When tough problems arise, does the team use pairing or direct peer discussion?
+- [ ] Are changes integrated frequently enough to prevent branch drift?
+- [ ] Is the pipeline trustworthy; when red, does someone proactively fix it?
+- [ ] Are contracts, integration, authorization, and concurrency checked when risk demands?
 
-Trước và sau khi bàn giao:
+Before and after handover:
 
-- [ ] Có tiêu chí chấp nhận và tiêu chuẩn chất lượng rõ; Increment có thực sự dùng được không?
-- [ ] Có phân biệt tính năng đã kiểm tra bằng mock với khả năng đã tích hợp thật không?
-- [ ] Những lỗi và giới hạn chưa kiểm chứng được minh bạch cho người quyết định phát hành không?
-- [ ] Có cách lấy phản hồi về giá trị và trải nghiệm từ người dùng phù hợp không?
-- [ ] Nhóm có theo dõi thời gian phản hồi, flaky tests, lỗi sau bàn giao và flow metrics không?
-- [ ] Khi phát hiện vấn đề, có cải tiến cụ thể và kiểm tra lại tác động không?
-- [ ] Nhịp làm việc có bền vững và các thành viên có thể chia sẻ tri thức không?
+- [ ] Are acceptance criteria and quality standards clear; is the Increment actually usable?
+- [ ] Does the team distinguish mock-tested features from genuinely integrated capabilities?
+- [ ] Are unverified bugs and limitations transparently shared with release decision-makers?
+- [ ] Is there a way to gather value and experience feedback from suitable users?
+- [ ] Does the team track feedback time, flaky tests, post-handover defects, and flow metrics?
+- [ ] When problems are found, are concrete improvements tried and their impact verified?
+- [ ] Is the pace sustainable and can team members share knowledge?
 
-Checklist này là **công cụ tự kiểm tra**, không phải quy trình phê duyệt cứng. Nếu nhiều điều chưa đạt, nên chọn rủi ro đang gây chậm hoặc lỗi nhiều nhất, thử một cải tiến nhỏ và quan sát phản hồi.
+This checklist is a **self-check tool**, not a rigid approval gate. If many items are unmet, pick the risk causing the most delay or defects, try one small improvement, and observe feedback.
 
-## 18. Kết luận
+## 18. Conclusion
 
-**Extreme Programming** tạo khả năng thích ứng bằng việc kết hợp **kỷ luật kỹ thuật và cộng tác gần**. TDD cho phản hồi nhanh về hành vi ở mức mã; pair programming giúp phát hiện vấn đề thiết kế và chia sẻ tri thức khi làm việc; continuous integration phát hiện xung đột sớm; refactoring và simple design giữ cho phần mềm dễ thay đổi; các bản bàn giao nhỏ và trao đổi với người dùng giúp kiểm tra giá trị.
+**Extreme Programming** enables adaptability by combining **technical discipline and close collaboration**. TDD gives rapid feedback on code-level behavior; pair programming catches design issues and spreads knowledge during work; continuous integration detects conflicts early; refactoring and simple design keep software easy to change; small releases and user engagement validate value.
 
-Các vòng phản hồi này **không thay thế nhau**. Unit test xanh chưa chứng minh tích hợp thật an toàn, pipeline xanh chưa chứng minh người dùng cần tính năng, và một bản demo đẹp chưa chứng minh dữ liệu được bảo vệ. Nhóm cần kết hợp các mức kiểm chứng theo rủi ro và giữ tiêu chuẩn chất lượng trước khi coi Increment dùng được.
+These feedback loops **do not replace one another**. Green unit tests do not prove real integration is safe, a green pipeline does not prove users need the feature, and a polished demo does not prove data is protected. Teams must combine verification levels according to risk and uphold quality standards before treating an Increment as usable.
 
-Trong Agile Development, **phản hồi kỹ thuật nhanh là phương tiện để giảm thời gian phát hiện sai, hạn chế làm lại và hỗ trợ quyết định dựa trên bằng chứng**. Khi phối hợp XP với mục tiêu sản phẩm, backlog, Scrum hoặc Kanban một cách phù hợp, nhóm có thể **giao giá trị theo phần nhỏ, học sớm và đổi hướng an toàn mà vẫn duy trì chất lượng và nhịp phát triển bền vững**.
+In Agile Development, **fast technical feedback is a means to shrink defect-detection time, curb rework, and support evidence-based decisions**. When XP is paired appropriately with product goals, backlog management, Scrum, or Kanban, teams can **deliver value in small increments, learn early, and change direction safely while sustaining quality and pace**.

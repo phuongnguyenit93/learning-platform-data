@@ -1,228 +1,228 @@
-# Path MTU Discovery, phân mảnh và các lỗi đường truyền khó quan sát
+# Path MTU Discovery, Fragmentation, and Subtle Path Transmission Failures
 
-Trong module `COMPUTER_SCIENCE_SYSTEM_FOUNDATIONS`, người học kết nối cơ chế mạng, hệ điều hành và hiệu năng để giải thích vì sao một ứng dụng có thể hoạt động tốt trong mạng nội bộ nhưng lại treo hoặc mất dữ liệu khi đi qua Internet, VPN hay một đường hầm mạng. Bài này thuộc chương **Ethernet và IP**, tập trung vào kích thước gói IP tối đa mà một đường truyền có thể mang, cách thiết bị tìm ra giới hạn đó và những lỗi xuất hiện khi thông tin về MTU không đến được máy gửi.
+In the `COMPUTER_SCIENCE_SYSTEM_FOUNDATIONS` module, learners connect networking mechanisms, operating systems, and performance to explain why an application can work reliably on a local network yet hang or drop data over the Internet, a VPN, or a network tunnel. This lesson belongs to the **Ethernet and IP** chapter and focuses on the maximum IP packet size a path can carry, how devices discover that limit, and the failures that occur when MTU feedback fails to reach the sender.
 
-Một kết nối mạng có thể truyền các gói nhỏ bình thường nhưng thất bại với gói lớn. Trang đăng nhập tải được nhưng nội dung lớn không tải xong; bắt tay TCP thành công nhưng truyền dữ liệu bị đứng; truy vấn DNS nhỏ có phản hồi nhưng câu trả lời lớn bị mất. Những hiện tượng này thường liên quan đến **Path MTU (PMTU)**, **Path MTU Discovery (PMTUD)**, phân mảnh IP hoặc thông báo ICMP bị lọc.
+A network connection may pass small packets normally while failing on large packets. A login page loads while heavy content stalls; a TCP handshake succeeds while data transfer hangs; small DNS queries receive replies while large responses disappear. These symptoms are commonly tied to **Path MTU (PMTU)**, **Path MTU Discovery (PMTUD)**, IP fragmentation, or filtered ICMP messages.
 
-## 1. MTU và Path MTU là gì?
+## 1. What Are MTU and Path MTU?
 
-**MTU (Maximum Transmission Unit)** là kích thước tối đa của đơn vị dữ liệu mà một giao diện hoặc liên kết có thể chuyển trong một lần truyền ở lớp mạng liên quan. Với Ethernet thông dụng, MTU IP thường là 1500 byte: đây là kích thước tối đa của gói IP nằm trong payload Ethernet, không tính header Ethernet và FCS.
+**MTU (Maximum Transmission Unit)** is the maximum size of the protocol data unit an interface or link can transmit in a single transfer at the relevant network layer. On standard Ethernet, the IP MTU is typically 1500 bytes: this is the maximum size of an IP packet carried inside the Ethernet payload, excluding the Ethernet header and FCS.
 
-MTU không phải lúc nào cũng bằng 1500. Một liên kết PPPoE thường có MTU IP 1492; một VPN hoặc tunnel có thể phải dành chỗ cho header đóng gói bên ngoài, nên MTU của gói bên trong cần nhỏ hơn. Các công nghệ và cấu hình khác nhau có thể đặt MTU khác nhau.
+MTU is not always 1500. A PPPoE link commonly has an IP MTU of 1492; a VPN or tunnel must reserve space for outer encapsulation headers, so the inner packet's MTU must be smaller. Different link technologies and configurations set different MTUs.
 
-**Path MTU (PMTU)** là kích thước gói IP lớn nhất có thể đi qua toàn bộ đường từ nguồn đến đích mà không cần phân mảnh tại một chặng. Nếu đường đi gồm nhiều liên kết có MTU khác nhau, PMTU bị giới hạn bởi liên kết có MTU nhỏ nhất trên đường đó:
+**Path MTU (PMTU)** is the largest IP packet size that can traverse the entire path from source to destination without requiring fragmentation at any hop. If a path crosses multiple links with different MTUs, the PMTU is bounded by the smallest MTU along that path:
 
 \[
 PMTU = \min(MTU_1, MTU_2, \ldots, MTU_n)
 \]
 
-Ví dụ, đường đi có ba chặng với MTU lần lượt là 1500, 1492 và 1400 byte thì PMTU theo chiều đó là 1400 byte. Một gói IP 1450 byte có thể đi qua hai chặng đầu nhưng không thể đi qua chặng cuối nếu thiết bị ở đó không phân mảnh gói.
+For example, a path with three hops having MTUs of 1500, 1492, and 1400 bytes has a PMTU of 1400 bytes in that direction. A 1450-byte IP packet can cross the first two hops but cannot cross the last hop unless the device there fragments it.
 
-PMTU có thể khác nhau theo chiều đi và chiều về vì định tuyến hai chiều không nhất thiết đối xứng. Nó cũng có thể thay đổi khi mạng đổi tuyến, VPN được bật/tắt hoặc một đường truyền dự phòng được sử dụng.
+PMTU can differ between outbound and return directions because bidirectional routing is not guaranteed to be symmetric. It can also change when routes shift, a VPN turns on/off, or a backup link activates.
 
-## 2. Vì sao kích thước gói lại quan trọng?
+## 2. Why Does Packet Size Matter?
 
-Gói IP phải vừa với MTU của liên kết kế tiếp. Nếu gói lớn hơn giới hạn, thiết bị gửi hoặc router phải xử lý theo quy tắc của phiên bản IP và các cờ trong gói.
+An IP packet must fit within the MTU of the next link. If a packet exceeds that limit, the sender or router must handle it according to the IP version and flags inside the packet.
 
-Với IPv4, một số giao diện hoặc router có thể phân mảnh gói nếu gói không vừa MTU và bit DF (Don't Fragment) không được đặt. Nếu DF được đặt, router không được phân mảnh gói đó; nó loại bỏ gói và có thể gửi thông báo ICMP về nguồn.
+In IPv4, some interfaces or routers can fragment a packet if it exceeds the MTU and the DF (Don't Fragment) bit is not set. If DF is set, the router must not fragment the packet; it drops the packet and may send an ICMP notice back to the source.
 
-Với IPv6, router trên đường truyền không phân mảnh gói. Nếu gói quá lớn so với MTU của liên kết kế tiếp, router loại bỏ gói và gửi ICMPv6 Packet Too Big về nguồn. Máy nguồn có thể điều chỉnh kích thước gói hoặc chủ động phân mảnh bằng Fragment Extension Header nếu giao thức và ứng dụng cần, nhưng việc phân mảnh do router thực hiện đã bị loại bỏ trong IPv6.
+In IPv6, routers along the path do not fragment packets. If a packet is too large for the next link's MTU, the router drops the packet and sends ICMPv6 Packet Too Big back to the source. The source host can reduce packet size or proactively fragment via a Fragment Extension Header if needed, but in-transit router fragmentation is eliminated in IPv6.
 
-Kích thước MTU là kích thước gói IP, không phải kích thước dữ liệu ứng dụng. Một gói TCP còn có IP header và TCP header; một gói UDP còn có IP header và UDP header. Do đó, dữ liệu ứng dụng tối đa trong một gói thường nhỏ hơn PMTU.
+MTU measures the IP packet size, not the application data size. A TCP packet also includes an IP header and a TCP header; a UDP packet includes an IP header and a UDP header. Thus, maximum application data per packet is smaller than PMTU.
 
-Ví dụ với PMTU 1500 byte và header cơ bản:
+Example with a 1500-byte PMTU and basic headers:
 
-| Loại gói | IP header | Transport header | Payload tối đa gần đúng |
+| Packet type | IP header | Transport header | Approximate max payload |
 |---|---:|---:|---:|
-| IPv4 + TCP | 20 byte | 20 byte | 1460 byte |
-| IPv6 + TCP | 40 byte | 20 byte | 1440 byte |
-| IPv4 + UDP | 20 byte | 8 byte | 1472 byte |
-| IPv6 + UDP | 40 byte | 8 byte | 1452 byte |
+| IPv4 + TCP | 20 bytes | 20 bytes | 1460 bytes |
+| IPv6 + TCP | 40 bytes | 20 bytes | 1440 bytes |
+| IPv4 + UDP | 20 bytes | 8 bytes | 1472 bytes |
+| IPv6 + UDP | 40 bytes | 8 bytes | 1452 bytes |
 
-Các con số trên giả định không có IP options hoặc IPv6 extension headers và chưa tính TCP options vào phần dữ liệu thực tế của từng segment. TCP MSS (Maximum Segment Size) mô tả lượng dữ liệu TCP tối đa trong một segment, không bao gồm IP header và TCP header. TCP options chiếm chỗ trong TCP header của từng segment, nên payload thực tế có thể nhỏ hơn MSS đã thương lượng.
+These figures assume no IP options or IPv6 extension headers and do not account for TCP options inside each segment. TCP MSS (Maximum Segment Size) specifies the maximum TCP data per segment, excluding IP and TCP headers. TCP options consume space in each segment's TCP header, so actual application payload per segment can be smaller than the negotiated MSS.
 
-## 3. Phân mảnh IPv4 hoạt động như thế nào?
+## 3. How Does IPv4 Fragmentation Work?
 
-Khi một gói IPv4 lớn hơn MTU của liên kết kế tiếp và DF bằng 0, router hoặc máy nguồn có thể chia gói thành nhiều **fragment** nhỏ hơn. Mỗi fragment là một gói IP riêng, có IP header riêng và được truyền độc lập qua mạng. Máy đích chịu trách nhiệm ghép các fragment để khôi phục datagram ban đầu.
+When an IPv4 packet exceeds the next link's MTU and DF equals 0, a router or source host can split the packet into multiple smaller **fragments**. Each fragment is an independent IP packet with its own IP header and is routed separately across the network. The destination host is responsible for reassembling the fragments to reconstruct the original datagram.
 
-Các trường trong IPv4 header hỗ trợ việc ghép gồm:
+Fields in the IPv4 header supporting reassembly include:
 
-- **Identification:** nhận diện các fragment thuộc cùng datagram.
-- **Fragment Offset:** cho biết vị trí dữ liệu fragment trong datagram gốc; đơn vị offset là khối 8 byte.
-- **MF (More Fragments):** cho biết còn fragment tiếp theo hay không. Fragment cuối cùng có MF bằng 0.
-- **DF (Don't Fragment):** yêu cầu không phân mảnh gói.
+- **Identification:** identifies fragments belonging to the same datagram.
+- **Fragment Offset:** indicates where the fragment's data belongs in the original datagram; offset units are 8-byte blocks.
+- **MF (More Fragments):** indicates whether more fragments follow. The final fragment has MF equal to 0.
+- **DF (Don't Fragment):** requests that the packet not be fragmented.
 
-Minh họa: một datagram có 4000 byte dữ liệu IP cần đi qua liên kết MTU 1500. Bỏ qua một số chi tiết header và giả sử IPv4 header dài 20 byte, mỗi fragment có thể mang tối đa 1480 byte dữ liệu. Vì fragment offset tính theo đơn vị 8 byte, kích thước dữ liệu của các fragment không cuối phải là bội số của 8. Router tạo các fragment với cùng Identification, offset tương ứng và MF được đặt cho các fragment chưa phải fragment cuối.
+Illustration: a datagram with 4000 bytes of IP payload must cross a link with MTU 1500. Ignoring optional header details and assuming a 20-byte IPv4 header, each fragment can carry at most 1480 bytes of data. Because fragment offsets are measured in 8-byte units, the payload size of all non-final fragments must be a multiple of 8. The router builds fragments sharing the same Identification, corresponding offsets, and MF set on all non-final fragments.
 
-Phân mảnh có một số chi phí và rủi ro:
+Fragmentation carries costs and risks:
 
-1. Mỗi fragment mang IP header riêng, làm tăng overhead.
-2. Chỉ cần mất một fragment, toàn bộ datagram gốc không thể được ghép hoàn chỉnh; ứng dụng thường phải truyền lại dữ liệu ở tầng cao hơn.
-3. Các fragment có thể đến sai thứ tự và phải được giữ lại trong bộ đệm chờ đủ mảnh.
-4. Máy đích phải duy trì trạng thái reassembly; fragment thiếu hoặc đến quá muộn làm tiêu tốn tài nguyên rồi bị loại bỏ khi hết thời gian chờ.
-5. Một số firewall, NAT, load balancer hoặc thiết bị trung gian xử lý fragment không nhất quán, đặc biệt khi chỉ fragment đầu chứa thông tin TCP/UDP port.
+1. Every fragment carries its own IP header, increasing overhead.
+2. Losing just one fragment prevents the entire original datagram from being reassembled; upper layers typically must retransmit the data.
+3. Fragments can arrive out of order and must be buffered until all pieces arrive.
+4. The destination host must maintain reassembly state; missing or late fragments consume resources before timing out and being discarded.
+5. Some firewalls, NATs, load balancers, or middleboxes handle fragments inconsistently, especially when only the first fragment holds TCP/UDP port numbers.
 
-Vì vậy, phân mảnh IPv4 có thể giúp tương thích với một số đường truyền nhưng thường không phải mục tiêu tối ưu. PMTUD giúp nguồn điều chỉnh kích thước gói để tránh phải phân mảnh trên đường đi.
+Thus, IPv4 fragmentation provides compatibility on certain links but is usually not an optimal goal. PMTUD helps the sender size packets to avoid in-path fragmentation.
 
-## 4. IPv6 và cách xử lý gói quá lớn
+## 4. IPv6 and Handling Oversized Packets
 
-IPv6 thiết kế việc xử lý MTU khác IPv4. Router không phân mảnh gói. Khi gói quá lớn so với MTU của liên kết đầu ra, router gửi ICMPv6 **Packet Too Big** (Type 2) về nguồn, kèm MTU của chặng bị giới hạn nếu có thể cung cấp.
+IPv6 handles MTU differently from IPv4. Routers do not fragment packets. When a packet exceeds the outgoing link's MTU, the router sends ICMPv6 **Packet Too Big** (Type 2) back to the source, reporting the limiting hop's MTU when available.
 
-Nếu máy nguồn cần phân mảnh IPv6, việc đó phải được thực hiện ở nguồn bằng Fragment Extension Header. Tuy nhiên, các giao thức truyền tải và ứng dụng hiện đại thường tìm cách điều chỉnh kích thước packet để tránh phụ thuộc vào phân mảnh IPv6. IPv6 yêu cầu liên kết có MTU tối thiểu 1280 byte; nếu lớp liên kết không thể mang một gói 1280 byte trong một lần truyền, lớp đó phải cung cấp cơ chế phân mảnh và ghép lại ở tầng thấp hơn để đáp ứng yêu cầu IPv6.
+If the source host needs to fragment IPv6 packets, it must do so at the source using a Fragment Extension Header. However, modern transport protocols and applications generally size packets to avoid relying on IPv6 fragmentation. IPv6 requires links to support a minimum MTU of 1280 bytes; if a link layer cannot carry a 1280-byte packet in one transfer, that layer must provide lower-level fragmentation and reassembly to meet IPv6 requirements.
 
-ICMPv6 là một phần thiết yếu của hoạt động mạng IPv6, không chỉ dùng cho ping. Chặn toàn bộ ICMPv6 có thể làm hỏng PMTUD, Neighbor Discovery và các chức năng khác. Chính sách firewall cần cho phép các loại ICMPv6 cần thiết theo hướng và phạm vi phù hợp.
+ICMPv6 is essential to IPv6 network operation, not merely for ping. Blocking all ICMPv6 can break PMTUD, Neighbor Discovery, and other core functions. Firewall policies must permit required ICMPv6 types in appropriate directions and scopes.
 
 ## 5. Path MTU Discovery (PMTUD)
 
-PMTUD là cơ chế để máy nguồn tìm kích thước gói IP lớn nhất có thể đi đến đích mà không bị phân mảnh trên đường đi. Cơ chế cổ điển dựa vào việc gửi gói có yêu cầu không phân mảnh, sau đó sử dụng thông báo ICMP do router gửi về khi gói quá lớn.
+PMTUD is the mechanism by which a source host discovers the largest IP packet size able to reach the destination without in-path fragmentation. The classic mechanism sends packets requesting no fragmentation and relies on ICMP messages returned by routers when a packet is too large.
 
-### 5.1. PMTUD cổ điển với IPv4
+### 5.1. Classic PMTUD with IPv4
 
-Trong PMTUD IPv4 cổ điển, máy nguồn đặt bit DF trong gói. Nếu một router gặp gói lớn hơn MTU của liên kết đầu ra, router loại bỏ gói và gửi ICMP Destination Unreachable, Type 3 Code 4 (Fragmentation Needed and Don't Fragment was Set). Thông báo có thể chứa MTU của chặng kế tiếp.
+In classic IPv4 PMTUD, the source sets the DF bit in packets. If a router encounters a packet larger than its outgoing link's MTU, the router drops the packet and sends ICMP Destination Unreachable, Type 3 Code 4 (Fragmentation Needed and Don't Fragment was Set). The message may include the next-hop MTU.
 
-Máy nguồn dùng thông tin đó để giảm kích thước gói gửi đi, rồi tiếp tục truyền. Nếu tuyến đường có MTU lớn hơn về sau, cơ chế thăm dò hoặc cập nhật PMTU có thể cho phép tăng kích thước trở lại.
+The source uses that feedback to shrink outbound packet sizes and continue transmitting. If a path with a larger MTU becomes available later, probing or PMTU cache expiration can allow the size to increase again.
 
-### 5.2. PMTUD với IPv6
+### 5.2. PMTUD with IPv6
 
-Trong IPv6, router không phân mảnh gói. Nếu gói quá lớn, router gửi ICMPv6 Packet Too Big (Type 2). Máy nguồn giảm kích thước packet để phù hợp với MTU được thông báo. Việc nhận và xử lý Packet Too Big vì vậy rất quan trọng cho kết nối IPv6.
+In IPv6, routers never fragment packets. If a packet is too big, the router sends ICMPv6 Packet Too Big (Type 2). The source shrinks packet sizes to fit the reported MTU. Receiving and processing Packet Too Big is therefore vital for IPv6 connectivity.
 
-### 5.3. PMTU là thông tin theo đường đi
+### 5.3. PMTU is per-path information
 
-PMTU không đơn giản là một giá trị cố định lấy từ card mạng. Nó liên quan đến đường đi cụ thể giữa nguồn và đích, và có thể thay đổi theo thời gian. Hệ điều hành có thể lưu thông tin PMTU trong cache gắn với đích hoặc tuyến, rồi điều chỉnh khi nhận thông báo phù hợp hoặc khi hết thời gian hiệu lực.
+PMTU is not simply a static constant read from a NIC. It pertains to the specific path between source and destination and can change over time. Operating systems may cache PMTU entries per destination or route, updating them upon valid notifications or cache expiration.
 
-Các yếu tố khiến PMTU thay đổi gồm:
+Factors that change PMTU include:
 
-- Định tuyến thay đổi hoặc lưu lượng đi qua một router khác.
-- VPN, GRE, IP-in-IP, VXLAN hoặc một lớp tunnel được thêm vào đường truyền.
-- Giao diện chuyển sang mạng Wi-Fi, di động hoặc liên kết có MTU thấp hơn.
-- Đường truyền dự phòng được kích hoạt sau khi liên kết chính gặp lỗi.
+- Routing changes or traffic traversing a different router.
+- VPN, GRE, IP-in-IP, VXLAN, or another tunnel layer added to the path.
+- Interface switching to Wi-Fi, cellular, or a link with a lower MTU.
+- A backup link activating after a primary link fails.
 
-Do đường đi có thể bất đối xứng, thông tin PMTU của chiều A đến B không nhất thiết áp dụng cho chiều B đến A.
+Because paths can be asymmetric, PMTU from A to B does not necessarily apply from B to A.
 
-## 6. PMTU black hole: khi thông báo ICMP không đến được nguồn
+## 6. PMTU Black Holes: When ICMP Feedback Fails to Reach the Sender
 
-Một lỗi khó quan sát xảy ra khi router loại bỏ gói quá lớn nhưng ICMP báo lỗi bị firewall, ACL hoặc thiết bị trung gian chặn. Máy nguồn không biết vì sao gói lớn biến mất, nên có thể tiếp tục gửi các gói vượt quá PMTU. Kết quả là các gói nhỏ vẫn đi qua nhưng dữ liệu lớn liên tục bị mất. Hiện tượng này thường được gọi là **Path MTU black hole**.
+A subtle failure occurs when a router drops an oversized packet, yet the ICMP error message is blocked by a firewall, ACL, or middlebox. The sender never learns why large packets vanish and keeps sending packets exceeding the PMTU. Consequently, small packets pass through while large payloads repeatedly disappear. This phenomenon is commonly called a **Path MTU black hole**.
 
-Các dấu hiệu phổ biến:
+Common symptoms:
 
-- Bắt tay TCP hoàn tất nhưng truyền một lượng dữ liệu lớn thì đứng hoặc timeout.
-- Một trang web tải được phần đầu, nhưng một số ảnh hoặc nội dung lớn không xuất hiện.
-- Kết nối SSH hoặc giao thức tương tác hoạt động khi gửi lệnh ngắn nhưng chậm hoặc treo khi truyền dữ liệu lớn.
-- Truy vấn DNS nhỏ thành công nhưng phản hồi lớn, chẳng hạn có nhiều bản ghi hoặc DNSSEC, bị mất.
-- Kết nối qua VPN thất bại với một số dịch vụ dù kết nối trực tiếp vẫn hoạt động.
+- TCP handshake finishes, yet transferring large data stalls or times out.
+- A web page loads its initial markup, while large images or assets never appear.
+- SSH or interactive protocols work for short commands, yet slow down or hang on large outputs.
+- Small DNS queries succeed, while large responses (such as many records or DNSSEC) disappear.
+- Connections over VPN fail for certain services even though direct connections work.
 
-Một lý do lỗi khó phát hiện là TCP ACK hoặc gói điều khiển thường nhỏ hơn gói dữ liệu. Các gói nhỏ vẫn đến nơi, khiến kết nối trông như còn hoạt động, trong khi các segment dữ liệu lớn bị loại bỏ. Nếu ứng dụng chỉ kiểm tra trạng thái socket hoặc khả năng ping, có thể không nhận ra vấn đề.
+One reason this failure is hard to spot is that TCP ACKs and control packets are usually smaller than data segments. Small packets get through, making the connection appear alive while large data segments are dropped. Checking only socket state or small pings may miss the problem entirely.
 
-### 6.1. Vì sao không nên chặn toàn bộ ICMP?
+### 6.1. Why should all ICMP not be blocked?
 
-ICMP truyền thông tin lỗi cần thiết để thiết bị nguồn điều chỉnh cách gửi. Chặn mọi ICMP có thể làm mất thông báo Fragmentation Needed của IPv4 hoặc Packet Too Big của IPv6. Một chính sách firewall quá rộng có thể khiến mạng trông có vẻ kín đáo hơn nhưng lại phá vỡ hoạt động bình thường của IP.
+ICMP carries error feedback necessary for senders to adjust transmission sizes. Blocking all ICMP can suppress IPv4 Fragmentation Needed or IPv6 Packet Too Big notices. An overly broad firewall rule may seem restrictive while inadvertently breaking normal IP behavior.
 
-Thiết kế firewall nên cho phép các thông báo ICMP lỗi liên quan đến lưu lượng đang được phép, đồng thời áp dụng kiểm tra trạng thái, giới hạn tốc độ và xác thực tính hợp lệ phù hợp. Với IPv6, cần cho phép các thông điệp ICMPv6 cần thiết cho hoạt động giao thức.
+Firewall designs should permit ICMP error messages related to authorized flows while applying stateful inspection, rate limiting, and validity checks. For IPv6, permit the ICMPv6 messages essential for protocol operation.
 
-### 6.2. TCP MSS clamping giải quyết phần nào?
+### 6.2. How far does TCP MSS clamping help?
 
-**MSS clamping** là kỹ thuật thiết bị trung gian điều chỉnh giá trị MSS trong TCP SYN để hai đầu TCP gửi segment có payload nhỏ hơn, phù hợp hơn với MTU dự kiến. Cách này thường được dùng tại router VPN hoặc gateway khi khó sửa cấu hình MTU ở các đầu cuối.
+**MSS clamping** is a technique where an intermediate device rewrites the MSS value in TCP SYN packets so both TCP endpoints send smaller segments tailored to the expected MTU. This is commonly deployed on VPN routers or gateways when editing endpoint MTUs is impractical.
 
-MSS clamping có thể giảm lỗi PMTU black hole cho TCP, nhưng không phải giải pháp tổng quát:
+MSS clamping can mitigate PMTU black holes for TCP, but it is not a universal fix:
 
-- Không xử lý trực tiếp UDP, ICMP hay các giao thức không dùng TCP MSS.
-- Giá trị MSS chỉ ảnh hưởng đến TCP; ứng dụng UDP/QUIC vẫn phải xử lý kích thước datagram phù hợp.
-- Nếu đường đi thay đổi hoặc tunnel lồng nhau có overhead khác, giá trị đã clamp có thể vẫn quá lớn hoặc quá nhỏ.
-- Nó che giấu một phần vấn đề PMTUD; thông báo ICMP hợp lệ vẫn cần được chuyển đến nguồn.
+- It does not directly address UDP, ICMP, or protocols that do not use TCP MSS.
+- MSS affects only TCP; UDP/QUIC applications still must manage datagram sizing.
+- If the path shifts or nested tunnels add extra overhead, a clamped value may still be too large or needlessly small.
+- It masks part of the PMTUD issue; valid ICMP feedback still needs to reach the sender.
 
-## 7. PMTUD ở tầng giao vận và PLPMTUD
+## 7. Transport-Layer PMTUD and PLPMTUD
 
-PMTUD cổ điển phụ thuộc vào thông báo ICMP. Để giảm phụ thuộc này, có các kỹ thuật **Packetization Layer Path MTU Discovery (PLPMTUD)**, được chuẩn hóa trong RFC 4821 và được mở rộng thành **Datagram Packetization Layer PMTU Discovery (DPLPMTUD)** trong RFC 8899.
+Classic PMTUD depends on ICMP notices. To reduce this dependency, techniques called **Packetization Layer Path MTU Discovery (PLPMTUD)** (standardized in RFC 4821) and **Datagram Packetization Layer PMTU Discovery (DPLPMTUD)** (RFC 8899) were developed.
 
-Thay vì chỉ chờ router báo gói quá lớn, tầng packetization có thể chủ động thăm dò bằng các packet probe có kích thước tăng dần và kiểm tra xem probe có được xác nhận ở tầng giao thức hay không. Nếu probe lớn hơn không được xác nhận trong điều kiện kiểm soát, giao thức có thể quay về kích thước nhỏ hơn đã hoạt động.
+Instead of waiting solely for routers to report oversized packets, the packetization layer proactively probes with packets of increasing sizes and checks whether probes are acknowledged at the protocol layer. If a larger probe goes unacknowledged under controlled conditions, the protocol falls back to a smaller size known to work.
 
-Ý tưởng cơ bản:
+Core idea:
 
-1. Bắt đầu với kích thước packet an toàn hoặc đã biết hoạt động.
-2. Chọn một kích thước lớn hơn trong giới hạn hợp lý và gửi probe có thể nhận diện.
-3. Dùng ACK hoặc phản hồi ở tầng giao thức để xác định probe có đến được đích hay không.
-4. Nếu probe thành công, cập nhật kích thước packet có thể dùng; nếu thất bại, giữ hoặc giảm kích thước và thử lại theo bộ định thời.
-5. Tiếp tục kiểm tra định kỳ để phát hiện khi đường truyền thay đổi.
+1. Start with a safe or known-working packet size.
+2. Pick a larger size within reasonable bounds and send an identifiable probe.
+3. Use protocol-layer ACKs or replies to verify whether the probe reached the destination.
+4. If the probe succeeds, raise the usable packet size; if it fails, keep or lower the size and retry on a timer.
+5. Re-probe periodically to detect path changes.
 
-PLPMTUD/DPLPMTUD hữu ích với giao thức không thể dựa vào ICMP hoặc muốn có thêm bằng chứng từ đầu cuối. TCP có thể dùng phản hồi ACK để suy luận kích thước segment; QUIC có cơ chế thăm dò PMTU ở tầng giao thức. Cách triển khai cụ thể tùy giao thức và hệ điều hành.
+PLPMTUD/DPLPMTUD is valuable for protocols that cannot rely on ICMP or want end-to-end verification. TCP can use ACK feedback to infer segment delivery; QUIC includes protocol-level PMTU probing. Exact implementation details depend on protocol and operating system.
 
-UDP không tự chia dữ liệu ứng dụng thành nhiều datagram nhỏ hơn. Nếu ứng dụng gửi datagram quá lớn, IP có thể phân mảnh IPv4 hoặc loại bỏ gói theo quy tắc PMTU; với IPv6, nguồn phải xử lý việc packetization hoặc phân mảnh. Ứng dụng UDP nên giới hạn kích thước datagram, hỗ trợ phân đoạn ở tầng ứng dụng khi cần, và có cơ chế phát hiện mất dữ liệu.
+UDP does not automatically split application data into smaller datagrams. If an application sends an oversized datagram, IP may fragment IPv4 or drop packets under PMTU rules; in IPv6, the sender must handle packetization or fragmentation. UDP applications should bound datagram sizes, segment at the application layer when necessary, and detect packet loss.
 
-## 8. Tunnel và MTU hiệu dụng
+## 8. Tunnels and Effective MTU
 
-Tunnel thêm header bên ngoài để mang gói hoặc frame bên trong. Các header này tiêu thụ một phần MTU của mạng bên dưới. Vì vậy, nếu underlay có MTU 1500 byte, MTU dành cho gói bên trong phải thấp hơn khi có encapsulation.
+Tunnels wrap inner packets or frames inside outer headers. Those headers consume part of the underlying network's MTU. Thus, if the underlay has a 1500-byte MTU, the effective MTU available to encapsulated inner packets must be smaller.
 
-Ví dụ, VXLAN dùng UDP và header VXLAN để mang Ethernet frame bên trong. Với outer IPv4, phần overhead thường được tính khoảng 50 byte cho outer IPv4 (20), UDP (8), VXLAN (8) và inner Ethernet header (14), chưa tính VLAN tag hoặc các header bổ sung. Với outer IPv6, overhead tương ứng thường lớn hơn 20 byte. Con số thực tế phụ thuộc cấu hình, header tùy chọn và cách thiết bị tính MTU.
+For example, VXLAN uses UDP and a VXLAN header to encapsulate an inner Ethernet frame. With outer IPv4, overhead is typically around 50 bytes for outer IPv4 (20), UDP (8), VXLAN (8), and inner Ethernet header (14), excluding VLAN tags or extra headers. With outer IPv6, corresponding overhead is typically 20 bytes higher. Exact figures depend on configuration, optional headers, and how devices account for MTU.
 
-Nếu thiết bị đặt MTU của workload bằng 1500 trong khi đường underlay chỉ cho phép gói tunnel tổng thể 1500 byte, packet sau encapsulation có thể vượt giới hạn. Một số hệ thống giảm MTU của interface tunnel; một số hệ thống dùng TCP MSS clamping; một số dùng phân mảnh hoặc cơ chế offload. Cách đúng là xác định rõ MTU ở từng lớp và đảm bảo packet sau encapsulation vừa với underlay.
+If workloads use a 1500-byte MTU while the underlay allows only 1500-byte total tunnel packets, post-encapsulation packets can exceed the limit. Some systems lower the tunnel interface MTU; some apply TCP MSS clamping; some rely on fragmentation or offload features. The sound approach is accounting for MTU at every layer and ensuring encapsulated packets fit the underlay.
 
-Với VPN IPsec, GRE, WireGuard hoặc các tunnel khác, overhead phụ thuộc thuật toán, chế độ encapsulation, xác thực, padding và địa chỉ IP bên ngoài. Không nên áp dụng một con số giảm MTU chung cho mọi tunnel. Hãy đo và kiểm tra gói thực tế trên đường truyền.
+For IPsec VPNs, GRE, WireGuard, or other tunnels, overhead depends on encryption algorithms, encapsulation mode, authentication, padding, and outer IP version. Do not apply a one-size-fits-all MTU reduction across every tunnel. Measure and inspect live packets on the path.
 
-## 9. Chẩn đoán lỗi MTU và phân mảnh
+## 9. Diagnosing MTU and Fragmentation Issues
 
-Chẩn đoán PMTU cần kiểm tra cả gói nhỏ và gói lớn, cả thông báo ICMP lẫn trạng thái ở hai đầu. Chỉ ping thành công chưa đủ để kết luận MTU đúng.
+Diagnosing PMTU requires testing both small and large packets, inspecting ICMP traffic, and checking state at both endpoints. A passing ping alone does not prove MTU is healthy.
 
-### 9.1. Thử nghiệm bằng ping có giới hạn phân mảnh
+### 9.1. Testing with fragmentation-restricted ping
 
-Trên Linux, có thể dùng `ping -M do` để yêu cầu không phân mảnh đối với IPv4 và thử các kích thước payload khác nhau:
+On Linux, use `ping -M do` to prohibit IPv4 fragmentation and test various payload sizes:
 
 ```bash
-# Ví dụ: gửi IPv4 ICMP với payload 1472 byte, DF được đặt
+# Example: send IPv4 ICMP with 1472-byte payload and DF set
 ping -4 -M do -s 1472 <destination>
 
-# Giảm kích thước để tìm ngưỡng có thể đi qua
+# Lower size to find the threshold that passes
 ping -4 -M do -s 1400 <destination>
 ```
 
-Với IPv4 không có options, tổng kích thước IP của ping gồm payload ICMP + 8 byte ICMP header + 20 byte IPv4 header. Do đó payload 1472 byte tạo gói IP 1500 byte. Với IPv6, phần header cơ bản dài 40 byte và ICMPv6 header dài 8 byte; phép tính payload cho MTU 1500 là 1452 byte.
+For IPv4 without options, total IP packet size equals ICMP payload + 8-byte ICMP header + 20-byte IPv4 header. Hence a 1472-byte payload builds a 1500-byte IP packet. For IPv6, the base header is 40 bytes and ICMPv6 header is 8 bytes; the payload matching a 1500-byte MTU is 1452 bytes.
 
-Lệnh và tùy chọn ping khác nhau theo hệ điều hành. Trên Windows, `ping -f -l <payload>` thường dùng để đặt bit DF cho ping IPv4. Không phải mạng nào cũng cho phép ICMP Echo, vì vậy một ping không nhận phản hồi chưa chắc chứng minh gói dữ liệu thông thường bị mất.
+Ping flags differ across operating systems. On Windows, `ping -f -l <payload>` sets the DF bit for IPv4 pings. Not all networks permit ICMP Echo, so an unanswered ping does not guarantee normal data packets are being dropped.
 
-### 9.2. Dùng tracepath và traceroute
+### 9.2. Using tracepath and traceroute
 
-Trên Linux, `tracepath <destination>` có thể hiển thị thông tin PMTU được phát hiện dọc đường đi nếu các router trả về thông báo phù hợp. `traceroute` hoặc `tracert` hữu ích để hiểu đường đi, nhưng không phải mọi biến thể đều kiểm tra PMTU và các router có thể không trả lời probe.
+On Linux, `tracepath <destination>` can display discovered PMTU along the path if routers return matching messages. `traceroute` or `tracert` is helpful for mapping the path, though not every variant probes PMTU and routers may suppress replies.
 
-### 9.3. Quan sát ICMP và packet capture
+### 9.3. Observing ICMP and packet captures
 
-Có thể bắt gói ở máy nguồn, gateway hoặc hai đầu tunnel để tìm:
+Capture packets on the sender, gateway, or tunnel endpoints to look for:
 
 - IPv4 ICMP Destination Unreachable, Type 3 Code 4 (Fragmentation Needed).
 - IPv6 ICMPv6 Packet Too Big, Type 2.
-- Fragment IPv4 có MF hoặc Fragment Offset khác 0.
-- Gói TCP retransmission lặp lại, đặc biệt với segment có kích thước lớn.
-- Kích thước gói trước và sau khi encapsulation.
+- IPv4 fragments with MF set or nonzero Fragment Offset.
+- Repeated TCP retransmissions, particularly on large segments.
+- Packet sizes before and after encapsulation.
 
-Ví dụ trên Linux có thể dùng `tcpdump` để quan sát ICMP và ICMPv6:
+On Linux, `tcpdump` can observe ICMP and ICMPv6:
 
 ```bash
 sudo tcpdump -ni any 'icmp or icmp6'
 ```
 
-Trong Wireshark, lọc `icmp.type == 3 && icmp.code == 4` để tìm thông báo IPv4 Fragmentation Needed; lọc `icmpv6.type == 2` để tìm IPv6 Packet Too Big. Cần lưu ý các bộ lọc và tên trường có thể khác đôi chút theo phiên bản công cụ.
+In Wireshark, filter `icmp.type == 3 && icmp.code == 4` for IPv4 Fragmentation Needed notices, and `icmpv6.type == 2` for IPv6 Packet Too Big. Note that filter syntax and field names can vary slightly by tool version.
 
-### 9.4. Kiểm tra từ đầu đến cuối
+### 9.4. End-to-end verification
 
-Một quy trình thực tế:
+A practical troubleshooting sequence:
 
-1. Xác nhận MTU trên interface của máy nguồn, router, interface tunnel và interface đích.
-2. Ghi nhận giao thức, địa chỉ nguồn/đích, chiều truyền và kích thước gói gây lỗi.
-3. Thử các gói tăng dần kích thước, giữ nguyên đường đi và điều kiện kiểm tra.
-4. Kiểm tra ICMP lỗi có được tạo ra ở router và có đến được máy nguồn hay không.
-5. Bắt gói ở hai đầu để phân biệt gói không rời nguồn, bị router loại bỏ, hay đến đích nhưng không được xử lý.
-6. Nếu có tunnel, tính overhead từng lớp và kiểm tra MTU hiệu dụng sau encapsulation.
-7. Sau khi thay đổi MTU, MSS hoặc firewall, lặp lại kiểm tra cả TCP, UDP và IPv6 nếu các giao thức đó được sử dụng.
+1. Verify MTU settings on the sender's interface, routers, tunnel interfaces, and destination interface.
+2. Record the protocol, source/destination addresses, direction, and failing packet size.
+3. Send packets of increasing size while holding the path and test conditions constant.
+4. Check whether ICMP error notices are generated by routers and actually reach the sender.
+5. Capture at both ends to distinguish packets never leaving the sender, dropped by a router, or arriving at the destination unprocessed.
+6. If tunnels exist, add up per-layer overhead and check effective MTU post-encapsulation.
+7. After adjusting MTU, MSS, or firewall rules, retest TCP, UDP, and IPv6 if those protocols are used.
 
-Các chỉ số bổ sung như số lần TCP retransmission, fragment reassembly failure, packet drop và ICMP rate limit có thể giúp xác định vị trí điểm nghẽn. Tên và vị trí các bộ đếm phụ thuộc hệ điều hành và thiết bị mạng.
+Additional counters such as TCP retransmissions, fragment reassembly failures, packet drops, and ICMP rate limits help pinpoint bottlenecks. Counter names and locations vary by OS and network device.
 
-## 10. Những điểm cần ghi nhớ
+## 10. Key Takeaways
 
-- MTU là giới hạn kích thước ở một liên kết; PMTU là giới hạn nhỏ nhất trên đường đi theo một chiều cụ thể.
-- IPv4 có thể phân mảnh gói khi DF không được đặt; IPv6 router không phân mảnh gói và dùng ICMPv6 Packet Too Big để báo nguồn.
-- Phân mảnh làm tăng overhead, yêu cầu reassembly và khiến mất một fragment có thể làm hỏng toàn bộ datagram.
-- PMTUD cổ điển cần thông báo ICMP Fragmentation Needed hoặc ICMPv6 Packet Too Big đến được nguồn. Chặn chúng có thể tạo PMTU black hole.
-- MSS clamping có thể giúp TCP nhưng không thay thế PMTUD và không giải quyết UDP/QUIC nói chung.
-- PLPMTUD/DPLPMTUD dùng probe và phản hồi tầng giao thức để giảm phụ thuộc vào ICMP.
-- Tunnel làm giảm MTU hiệu dụng; phải tính overhead theo encapsulation thực tế.
-- Chẩn đoán cần thử gói nhiều kích thước, kiểm tra ICMP, capture ở hai đầu và xác minh MTU trên từng lớp.
+- MTU is the size limit of a single link; PMTU is the smallest limit across a path in a given direction.
+- IPv4 can fragment packets when DF is unset; IPv6 routers never fragment and use ICMPv6 Packet Too Big to notify the sender.
+- Fragmentation adds overhead, requires reassembly, and means losing one fragment breaks the entire datagram.
+- Classic PMTUD requires ICMP Fragmentation Needed or ICMPv6 Packet Too Big notices to reach the source; blocking them creates a PMTU black hole.
+- MSS clamping helps TCP but does not replace PMTUD and does not solve UDP/QUIC in general.
+- PLPMTUD/DPLPMTUD uses probes and transport-layer feedback to reduce reliance on ICMP.
+- Tunnels reduce effective MTU; calculate overhead based on the actual encapsulation.
+- Diagnostics require testing varied packet sizes, checking ICMP feedback, capturing at both ends, and verifying MTU at each layer.
 
-Khi một ứng dụng chỉ thất bại với dữ liệu lớn, hãy xem kích thước packet là một biến cần kiểm tra bên cạnh định tuyến, firewall và trạng thái kết nối. Xác định PMTU, xác minh thông báo ICMP và tính overhead tunnel sẽ giúp phân biệt lỗi đường truyền với lỗi của ứng dụng.
+When an application fails only on large transfers, treat packet size as a variable to test alongside routing, firewalls, and connection state. Determining PMTU, verifying ICMP delivery, and accounting for tunnel overhead separate link-transmission faults from application bugs.

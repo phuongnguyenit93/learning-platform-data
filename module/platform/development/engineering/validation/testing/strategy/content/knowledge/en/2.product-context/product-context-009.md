@@ -1,441 +1,441 @@
-# Xác định giả định, giới hạn và thông tin còn thiếu trước khi chọn phương án
+# Identifying Assumptions, Constraints, and Missing Information Before Choosing an Approach
 
-Trong module `VALIDATION_TESTING_STRATEGY`, lựa chọn phương án kiểm thử cần dựa trên hiểu biết đủ tin cậy về sản phẩm, người dùng, quy trình và môi trường vận hành. Trên thực tế, nhóm thường phải ra quyết định khi tài liệu chưa đầy đủ, các bên hiểu khác nhau hoặc một số điều kiện chỉ được biết sau khi thử nghiệm. Nếu xem điều chưa được xác nhận như sự thật, nhóm có thể chọn sai phạm vi, kỹ thuật, dữ liệu hoặc tiêu chí chấp nhận.
+In the `VALIDATION_TESTING_STRATEGY` module, selecting a testing approach requires sufficiently reliable understanding of the product, users, workflows, and operational environment. In practice, teams often make decisions while documentation is incomplete, stakeholders hold differing views, or certain conditions emerge only after experimentation. Treating unverified claims as facts leads to choosing the wrong scope, techniques, data, or acceptance criteria.
 
-Trước khi chọn phương án, hãy tách bạch ba loại thông tin:
+Before choosing an approach, separate three types of information:
 
-- **Giả định (assumption):** điều đang tạm coi là đúng dù chưa có đủ bằng chứng xác nhận.
-- **Giới hạn hoặc ràng buộc (constraint):** điều kiện thu hẹp những phương án có thể thực hiện, chẳng hạn quy định, thời gian, ngân sách, quyền truy cập hoặc đặc tính của hệ thống.
-- **Thông tin còn thiếu (missing information):** dữ kiện cần cho quyết định nhưng chưa được thu thập, chưa rõ hoặc chưa được người có thẩm quyền xác nhận.
+- **Assumption:** something temporarily treated as true despite lacking sufficient confirming evidence.
+- **Constraint (or limitation):** a condition narrowing feasible options, such as regulations, timelines, budgets, access permissions, or system characteristics.
+- **Missing information:** facts needed for a decision that have not yet been gathered, remain unclear, or lack confirmation from an authorized person.
 
-Ba loại này có quan hệ với nhau nhưng không thể thay thế cho nhau. Một giả định có thể che lấp thông tin còn thiếu; một ràng buộc có thể khiến một phương án không khả thi dù phương án đó đáp ứng yêu cầu kỹ thuật. Nhận diện chúng sớm giúp nhóm biết điều gì có thể quyết định ngay, điều gì cần kiểm chứng và điều gì phải được giải quyết trước khi tiếp tục.
+These three categories relate to one another but are not interchangeable. An assumption can mask missing information; a constraint can make an approach infeasible even when it meets technical goals. Identifying them early helps the team see what can be decided immediately, what needs verification, and what must be resolved before proceeding.
 
-## 1. Vì sao cần làm rõ trước khi chọn phương án?
+## 1. Why Clarify Before Choosing an Approach?
 
-Một chiến lược kiểm thử là tập hợp quyết định về mục tiêu, phạm vi, mức kiểm thử, cách tiếp cận, dữ liệu, môi trường, công cụ, bằng chứng và tiêu chí hoàn thành. Mỗi quyết định đều phụ thuộc vào một số thông tin đầu vào.
+A test strategy is a set of decisions covering goals, scope, test levels, approaches, data, environments, tools, evidence, and completion criteria. Every decision depends on specific input information.
 
-Ví dụ, nhóm có thể dự định kiểm thử tích hợp thanh toán bằng cách gửi yêu cầu vào môi trường thử nghiệm. Nhưng nếu chưa biết môi trường đó có mô phỏng được timeout hay thông báo thanh toán lặp hay không, nhóm chưa thể kết luận rằng cách tiếp cận đã bao phủ rủi ro chính. Nếu môi trường không hỗ trợ các tình huống này, cần bổ sung mô phỏng, kiểm thử hợp đồng hoặc một cách xác nhận khác.
+For example, a team might plan to test payment integration by sending requests to a sandbox environment. Yet without knowing whether that environment can simulate timeouts or duplicate payment notifications, the team cannot conclude its approach covers key risks. If the environment does not support those cases, simulation, contract testing, or another verification method must be added.
 
-Làm rõ giả định, ràng buộc và thông tin còn thiếu giúp:
+Clarifying assumptions, constraints, and missing information helps:
 
-- Tránh chọn giải pháp dựa trên hiểu nhầm về yêu cầu hoặc hành vi của hệ thống.
-- Nhận ra những quyết định đang phụ thuộc vào dữ kiện chưa được xác minh.
-- Ưu tiên việc tìm hiểu theo mức độ ảnh hưởng đến chất lượng và tiến độ.
-- Xác định phương án nào khả thi trong giới hạn thực tế.
-- Thống nhất ai có quyền xác nhận quy tắc, rủi ro và mức chấp nhận.
-- Ghi lại lý do chọn phương án để có thể xem xét lại khi thông tin thay đổi.
+- Avoid choosing solutions based on misunderstandings of requirements or system behavior.
+- Spot decisions relying on unverified facts.
+- Prioritize fact-finding by impact on quality and schedule.
+- Identify which options are feasible within real-world limits.
+- Agree on who holds authority to confirm rules, risks, and acceptance levels.
+- Record the rationale for chosen approaches so decisions can be revisited as information changes.
 
-Mục tiêu không phải thu thập mọi thông tin có thể có. Mục tiêu là tìm đủ bằng chứng cho những quyết định quan trọng, đồng thời công khai phần chưa chắc chắn có thể ảnh hưởng đến kết quả.
+The goal is not to collect every conceivable piece of information. The goal is to gather enough evidence for critical decisions while transparently exposing uncertainties that could affect outcomes.
 
-## 2. Phân biệt giả định, ràng buộc và thông tin còn thiếu
+## 2. Distinguish Assumptions, Constraints, and Missing Information
 
-### 2.1. Giả định
+### 2.1. Assumptions
 
-Giả định là một nhận định đang được dùng làm cơ sở lập kế hoạch hoặc ra quyết định nhưng chưa được xác minh đầy đủ. Giả định có thể xuất phát từ kinh nghiệm, tài liệu cũ, lời trao đổi, hành vi quan sát được hoặc suy luận của nhóm.
+An assumption is a statement currently used as a basis for planning or decision-making without full verification. Assumptions may stem from past experience, outdated docs, verbal exchanges, observed behavior, or team inference.
 
-Ví dụ:
+Examples:
 
-- Nhóm cho rằng mỗi yêu cầu tạo đơn chỉ được xử lý một lần.
-- Nhóm cho rằng người dùng luôn có kết nối mạng khi xác nhận giao dịch.
-- Nhóm cho rằng dữ liệu kiểm thử có cấu trúc tương tự dữ liệu thật.
-- Nhóm cho rằng một dịch vụ bên ngoài phản hồi trong một khoảng thời gian nhất định.
-- Nhóm cho rằng nhân viên vận hành có thể xử lý thủ công khi tích hợp thất bại.
+- The team assumes each order-creation request is processed only once.
+- The team assumes users always have network connectivity when confirming transactions.
+- The team assumes test data shares a similar structure to live data.
+- The team assumes an external service responds within a fixed timeframe.
+- The team assumes operations staff can handle failures manually when integrations break.
 
-Một giả định cần được viết thành câu rõ ràng, có thể kiểm chứng. “Thanh toán ổn định” quá mơ hồ. “Khi cùng một mã yêu cầu được gửi lại, hệ thống thanh toán không tạo thêm giao dịch thu tiền” là một nhận định có thể thiết kế cách xác minh.
+An assumption must be written as a clear, testable statement. “Payments are stable” is too vague. “When the same request ID is resent, the payment system does not create an additional charge” is a statement with a clear verification design.
 
-Không phải giả định nào cũng nguy hiểm. Một giả định có tác động thấp, dễ đảo ngược và có cách phát hiện nhanh có thể được chấp nhận tạm thời. Giả định liên quan đến tiền, quyền truy cập, dữ liệu nhạy cảm, an toàn hoặc kết quả cốt lõi cần được xác minh kỹ hơn.
+Not every assumption is dangerous. An assumption with low impact, easy reversibility, and fast detection can be accepted temporarily. Assumptions tied to money, access control, sensitive data, safety, or core outcomes require thorough verification.
 
-### 2.2. Ràng buộc
+### 2.2. Constraints
 
-Ràng buộc là điều kiện giới hạn phạm vi hoặc cách thực hiện. Ràng buộc có thể đến từ bên ngoài hoặc nội bộ; có thể bắt buộc tuyệt đối hoặc có khả năng thương lượng.
+Constraints are conditions limiting scope or execution methods. Constraints can be external or internal; they may be strictly mandatory or open to negotiation.
 
-| Loại ràng buộc | Ví dụ | Ảnh hưởng đến phương án |
+| Constraint Type | Examples | Impact on Approach |
 |---|---|---|
-| Pháp lý, chính sách và hợp đồng | Quy định về dữ liệu, lưu trữ, thời hạn hoặc nghĩa vụ kiểm toán | Giới hạn dữ liệu được dùng, nơi xử lý và bằng chứng phải lưu |
-| Kỹ thuật | Hệ thống cũ, giao diện tích hợp cố định, giới hạn tải hoặc phiên bản nền tảng | Giới hạn công cụ, môi trường và cách kiểm thử |
-| Vận hành | Khung giờ triển khai, thời gian bảo trì, quy trình phê duyệt | Ảnh hưởng lịch chạy và khả năng tiếp cận hệ thống |
-| Nguồn lực | Nhân sự, ngân sách, thiết bị hoặc thời gian có hạn | Buộc nhóm ưu tiên rủi ro và chọn phạm vi phù hợp |
-| Dữ liệu | Không có dữ liệu đại diện hoặc không được sao chép dữ liệu thật | Ảnh hưởng độ chân thực và cách tạo dữ liệu kiểm thử |
-| Quyền truy cập | Không có quyền vào hệ thống, log hoặc dịch vụ của đối tác | Giới hạn khả năng quan sát và xác minh |
-| Chất lượng dịch vụ | Mức độ sẵn sàng, thời gian phản hồi hoặc năng lực tải được cam kết | Định hình tiêu chí và điều kiện kiểm thử phi chức năng |
+| Legal, policy, and contractual | Rules on data, retention, deadlines, or audit duties | Limits allowed data, processing locations, and required evidence |
+| Technical | Legacy systems, fixed integration interfaces, load limits, or platform versions | Limits tools, environments, and testing methods |
+| Operational | Deployment windows, maintenance hours, approval workflows | Affects test schedules and system accessibility |
+| Resource | Limited staff, budget, devices, or time | Forces risk prioritization and scope selection |
+| Data | Lacking representative data or barred from copying production data | Affects realism and test data generation methods |
+| Access | Lacking access to systems, logs, or partner services | Limits observability and verification options |
+| Service quality | Committed availability, response times, or load capacity | Shapes non-functional test criteria and conditions |
 
-Cần xác định nguồn và tính chất của từng ràng buộc. Một yêu cầu bắt buộc theo hợp đồng khác với một ưu tiên nội bộ có thể điều chỉnh. Nếu chưa rõ một điều kiện có bắt buộc hay không, hãy ghi nhận đó là thông tin cần xác minh thay vì tự phân loại.
+Identify the source and nature of each constraint. A contractual mandate differs from a negotiable internal priority. If unsure whether a condition is mandatory, log it as information needing verification rather than classifying it unilaterally.
 
-Có thể chia ràng buộc thành:
+Constraints can be grouped into:
 
-- **Ràng buộc cứng:** không thể thay đổi trong phạm vi quyết định hiện tại. Phương án vi phạm ràng buộc này không khả thi.
-- **Ràng buộc mềm:** mục tiêu hoặc giới hạn có thể thương lượng nếu có lý do, người phê duyệt và đánh đổi được chấp nhận.
-- **Ràng buộc tạm thời:** chỉ áp dụng trong một giai đoạn, môi trường hoặc thời điểm nhất định; cần ghi ngày xem xét lại.
+- **Hard constraints:** cannot be changed within the current decision scope. Options violating these are infeasible.
+- **Soft constraints:** targets or limits open to negotiation with valid rationale, approval, and accepted trade-offs.
+- **Temporary constraints:** apply only for a phase, environment, or timeframe; record a review date.
 
-Không nên mặc định rằng một giới hạn là vĩnh viễn. Hãy hỏi ai đặt ra, áp dụng ở đâu, có ngoại lệ không và điều kiện nào cho phép thay đổi.
+Never assume a limit is permanent. Ask who imposed it, where it applies, whether exceptions exist, and what conditions permit change.
 
-### 2.3. Thông tin còn thiếu
+### 2.3. Missing Information
 
-Thông tin còn thiếu là dữ kiện cần để ra quyết định nhưng hiện chưa có hoặc chưa đủ tin cậy. Khác với giả định, nó có thể được ghi nhận trực tiếp dưới dạng câu hỏi chưa có lời giải.
+Missing information consists of facts needed for decisions that are currently unavailable or insufficiently reliable. Unlike assumptions, these can be logged directly as unanswered questions.
 
-Ví dụ:
+Examples:
 
-- Chưa biết ai là nguồn dữ liệu chuẩn khi hai dịch vụ trả về trạng thái khác nhau.
-- Chưa rõ một thao tác có cần hoàn tất trong một thời hạn cụ thể hay không.
-- Chưa có số liệu về số lượng giao dịch đồng thời vào giờ cao điểm.
-- Chưa biết dữ liệu kiểm thử có thể được tạo tự động hay phải xin cấp thủ công.
-- Chưa rõ tiêu chí nào xác định một giao dịch được xem là hoàn tất.
+- Unknown which system is the source of truth when two services return conflicting statuses.
+- Unclear whether an operation must finish within a specific deadline.
+- No figures on concurrent transaction counts during peak hours.
+- Unknown whether test data can be generated automatically or requires manual provisioning.
+- Unclear which criteria define a transaction as complete.
 
-Thông tin còn thiếu chỉ đáng ưu tiên nếu nó có thể làm thay đổi quyết định, tiêu chí thành công, mức rủi ro hoặc khả năng thực hiện. Không cần trì hoãn mọi công việc chỉ vì một chi tiết chưa biết. Hãy phân biệt thông tin cần có ngay với thông tin có thể bổ sung sau.
+Missing information deserves priority only if it could alter decisions, success criteria, risk levels, or feasibility. Do not stall all work over a minor unknown detail. Separate information needed immediately from details that can be filled in later.
 
-### 2.4. Mối quan hệ giữa ba loại
+### 2.4. Relationship Among the Three Categories
 
-Một tình huống có thể chứa cả ba loại:
+A single situation can contain all three:
 
-- **Thông tin còn thiếu:** chưa biết dịch vụ thanh toán xử lý yêu cầu gửi lại như thế nào.
-- **Giả định:** nhóm tạm cho rằng dịch vụ sẽ trả lại kết quả của giao dịch ban đầu.
-- **Ràng buộc:** chỉ được kiểm thử với tài khoản và dữ liệu trong môi trường thử nghiệm do đối tác cấp.
+- **Missing information:** unknown how the payment service handles resent requests.
+- **Assumption:** the team temporarily assumes the service returns the original transaction result.
+- **Constraint:** testing is restricted to accounts and data within the partner's sandbox.
 
-Nếu không phân biệt, nhóm có thể ghi “dịch vụ hỗ trợ gửi lại an toàn” như một sự thật dù đó mới chỉ là giả định. Việc ghi đúng loại giúp xác định hành động tiếp theo: tìm bằng chứng, thử nghiệm, xin xác nhận hoặc điều chỉnh phương án.
+Without separating them, the team might record “service safely supports retries” as a fact when it is merely an assumption. Accurate categorization clarifies the next action: gather evidence, experiment, seek confirmation, or adjust the approach.
 
-## 3. Tìm các điểm chưa chắc chắn trước khi lập phương án
+## 3. Uncover Uncertainties Before Planning an Approach
 
-Hãy bắt đầu từ quyết định mà nhóm sắp đưa ra. Sau đó lần ngược các điều kiện và thông tin có thể làm thay đổi quyết định đó.
+Start from the decision the team is about to make. Then trace backward to conditions and facts capable of changing that decision.
 
-### 3.1. Xác định quyết định cần đưa ra
+### 3.1. Define Decisions to Make
 
-Viết rõ quyết định dưới dạng câu hỏi cụ thể, chẳng hạn:
+State decisions as concrete questions, such as:
 
-- Có cần kiểm thử đầu cuối toàn bộ quy trình hay có thể tập trung vào các điểm tích hợp rủi ro cao?
-- Có thể dùng dữ liệu tổng hợp để xác nhận quy tắc hay cần dữ liệu gần với thực tế?
-- Cần kiểm thử hiệu năng ở tải nào và trong thời gian bao lâu?
-- Có thể dựa vào môi trường thử nghiệm của đối tác hay cần mô phỏng riêng?
-- Điều kiện nào phải đạt trước khi phát hành?
+- Should we run end-to-end tests across the entire workflow or focus on high-risk integration points?
+- Can synthetic data validate rules or is data close to live patterns required?
+- At what load and duration must performance testing run?
+- Can we rely on the partner's sandbox or do we need custom simulations?
+- Which conditions must pass prior to release?
 
-Một quyết định rõ ràng giúp loại bỏ các câu hỏi không liên quan. Nếu nhóm chưa thống nhất mục tiêu cần đạt, hãy làm rõ mục tiêu trước khi tranh luận về công cụ.
+Clear decisions filter out irrelevant questions. If the team has not agreed on goals, clarify goals before debating tools.
 
-### 3.2. Kiểm tra các nhóm thông tin
+### 3.2. Check Information Categories
 
-| Nhóm | Câu hỏi gợi ý | Ví dụ thông tin cần có |
+| Category | Guiding Questions | Examples of Needed Information |
 |---|---|---|
-| Người dùng và mục tiêu | Ai sử dụng? Công việc nào cần hoàn tất? Điều gì được xem là thành công? | Vai trò, hành trình, tiêu chí chấp nhận |
-| Quy tắc nghiệp vụ | Điều kiện nào cho phép hoặc từ chối một hành động? | Quy tắc tính tiền, chuyển trạng thái, quyền hạn |
-| Dữ liệu | Dữ liệu đến từ đâu, ai sở hữu, có đại diện không? | Nguồn chuẩn, chất lượng, kích thước và độ nhạy |
-| Kiến trúc và tích hợp | Các thành phần trao đổi dữ liệu thế nào? | Giao diện, thứ tự sự kiện, timeout, cơ chế thử lại |
-| Chất lượng | Mức độ nhanh, ổn định, an toàn hoặc sẵn sàng cần đạt là gì? | Ngưỡng hiệu năng, tải, khả năng phục hồi |
-| Môi trường | Có môi trường nào, khác biệt với môi trường thật ra sao? | Cấu hình, phiên bản, dịch vụ phụ thuộc |
-| Vận hành | Ai theo dõi, xử lý lỗi và khôi phục? | Quy trình trực, cảnh báo, đối soát |
-| Tuân thủ và bảo mật | Có dữ liệu hoặc hành động nào bị giới hạn? | Quyền truy cập, lưu vết, thời hạn lưu trữ |
-| Nguồn lực và lịch | Ai có thể tham gia và khi nào? | Nhân sự, thiết bị, cửa sổ kiểm thử |
-| Bằng chứng | Dựa vào đâu để kết luận đạt hoặc không đạt? | Log, báo cáo, bản ghi, xác nhận nghiệp vụ |
+| Users and goals | Who uses it? What job must complete? What counts as success? | Roles, journeys, acceptance criteria |
+| Business rules | Which conditions allow or deny an action? | Pricing rules, state transitions, permissions |
+| Data | Where does data come from, who owns it, is it representative? | System of record, quality, volume, sensitivity |
+| Architecture and integrations | How do components exchange data? | Interfaces, event order, timeouts, retry mechanisms |
+| Quality | How fast, stable, secure, or available must it be? | Performance thresholds, load, recoverability |
+| Environments | Which environments exist and how do they differ from production? | Configs, versions, dependent services |
+| Operations | Who monitors, handles errors, and recovers? | On-call workflows, alerts, reconciliation |
+| Compliance and security | Are any data items or actions restricted? | Access rights, audit trails, retention periods |
+| Resources and schedule | Who can participate and when? | Staff, devices, test windows |
+| Evidence | On what basis do we conclude pass or fail? | Logs, reports, records, business sign-off |
 
-Không cần trả lời mọi câu hỏi bằng một tài liệu dài. Hãy tập trung vào những câu hỏi liên quan trực tiếp đến quyết định và rủi ro của sản phẩm.
+Do not answer every question with a massive document. Focus on questions tied directly to product decisions and risks.
 
-### 3.3. Tìm cả thông tin không được viết thành tài liệu
+### 3.3. Seek Undocumented Information
 
-Tài liệu chính thức là một nguồn quan trọng, nhưng không phải lúc nào cũng phản ánh đầy đủ cách hệ thống vận hành. Hãy kết hợp:
+Formal documentation is vital, yet rarely captures every detail of how systems operate. Combine:
 
-- Trao đổi với Product Owner, chuyên gia nghiệp vụ và người chịu trách nhiệm quy trình.
-- Phỏng vấn người dùng hoặc nhân viên vận hành về tình huống thực tế.
-- Xem tiêu chí chấp nhận, chính sách, hợp đồng và quyết định đã được phê duyệt.
-- Kiểm tra log, báo cáo, dữ liệu lỗi và lịch sử sự cố nếu được cấp quyền.
-- Trao đổi với nhóm phát triển, vận hành, bảo mật và quản trị dữ liệu.
-- Thử nghiệm có kiểm soát hoặc tạo nguyên mẫu để xác nhận hành vi chưa rõ.
+- Discussions with Product Owners, domain experts, and process owners.
+- Interviews with users or operations staff regarding real-world cases.
+- Reviews of acceptance criteria, policies, contracts, and approved decisions.
+- Inspections of logs, reports, error data, and incident histories when authorized.
+- Conversations with engineering, operations, security, and data governance teams.
+- Controlled experiments or prototypes to clarify unknown behaviors.
 
-Khi các nguồn khác nhau mâu thuẫn, hãy ghi rõ từng nguồn, thời điểm và người có thẩm quyền quyết định. Một trao đổi miệng có thể giúp phát hiện vấn đề, nhưng với quy tắc quan trọng cần lưu lại xác nhận có thể truy vết.
+When sources conflict, log each source, timestamp, and authorized decision-maker. Verbal chats surface issues quickly, yet critical rules require traceable written confirmation.
 
-### 3.4. Đặt câu hỏi theo tình huống
+### 3.4. Ask Scenario-Based Questions
 
-Câu hỏi chung chung thường tạo ra câu trả lời chung chung. Hãy đưa ra tình huống cụ thể:
+Generic questions yield generic answers. Present concrete scenarios:
 
-- Nếu người dùng gửi cùng yêu cầu hai lần do không nhận được phản hồi, hệ thống cần làm gì?
-- Nếu dịch vụ ngoài đã xử lý giao dịch nhưng ứng dụng bị timeout, trạng thái nào là đúng?
-- Nếu dữ liệu giữa hai hệ thống khác nhau, hệ thống nào có thẩm quyền quyết định?
-- Nếu không thể dùng dữ liệu thật, dữ liệu tổng hợp cần giữ những đặc tính nào?
-- Nếu không thể kiểm thử vào giờ cao điểm, bằng chứng nào có thể hỗ trợ đánh giá năng lực tải?
-- Nếu một tiêu chí chất lượng không đạt, ai quyết định có thể chấp nhận rủi ro hay phải dừng phát hành?
+- If a user submits the same request twice after seeing no response, what must the system do?
+- If an external service processed a transaction while the app timed out, which state is right?
+- If data differs between two systems, which holds decision authority?
+- If live data cannot be used, which properties must synthetic data preserve?
+- If peak-hour load cannot be tested directly, what evidence helps evaluate load capacity?
+- If a quality criterion fails, who decides whether to accept risk or halt release?
 
-Câu hỏi nên hướng tới quy tắc, kết quả mong đợi và người chịu trách nhiệm. Ghi cả câu trả lời lẫn điều kiện hoặc ngoại lệ đi kèm.
+Questions should target rules, expected outcomes, and accountable owners. Record answers alongside conditions or exceptions.
 
-## 4. Đánh giá mức độ quan trọng của điều chưa chắc chắn
+## 4. Assess the Importance of Uncertainties
 
-Không phải mọi giả định hoặc câu hỏi chưa giải đáp đều có cùng mức độ khẩn cấp. Hãy xem xét khả năng điều đó sai, hậu quả nếu sai và mức độ nó làm thay đổi quyết định.
+Not every assumption or open question shares the same urgency. Weigh how likely it is to be wrong, consequences if wrong, and how strongly it shifts decisions.
 
-### 4.1. Đánh giá giả định
+### 4.1. Evaluate Assumptions
 
-Với mỗi giả định, ghi nhận:
+For each assumption, record:
 
-1. **Độ tin cậy hiện tại:** có bằng chứng trực tiếp, bằng chứng gián tiếp hay chỉ là suy đoán?
-2. **Khả năng sai:** điều gì khiến giả định có thể không đúng?
-3. **Hậu quả nếu sai:** có ảnh hưởng đến tiền, dữ liệu, người dùng, tuân thủ hoặc quy trình cốt lõi không?
-4. **Khả năng phát hiện:** nhóm có nhận ra sớm nếu giả định sai không?
-5. **Khả năng đảo ngược:** có thể thay đổi phương án sau khi phát hiện mà không gây thiệt hại lớn không?
-6. **Ảnh hưởng đến quyết định:** nếu giả định sai, phương án có phải thay đổi không?
+1. **Current confidence:** backed by direct evidence, indirect evidence, or pure guesswork?
+2. **Likelihood of being wrong:** what could make the assumption false?
+3. **Consequences if wrong:** impact on money, data, users, compliance, or core workflows?
+4. **Detectability:** will the team spot quickly if the assumption proves false?
+5. **Reversibility:** can the approach change post-discovery without major damage?
+6. **Decision impact:** if false, must the chosen approach change?
 
-Có thể dùng thang định tính thấp, trung bình, cao cho độ tin cậy và tác động. Nếu cần xếp hạng, nhóm có thể kết hợp khả năng sai với mức độ hậu quả. Đây là công cụ sàng lọc, không phải phép đo chính xác về xác suất.
+Qualitative scales—low, medium, high—work well for confidence and impact. To rank items, combine likelihood of failure with severity of consequences. This is a screening tool, not a precise probability measurement.
 
-| Độ tin cậy | Hậu quả nếu sai | Cách xử lý gợi ý |
+| Confidence | Consequence if Wrong | Suggested Handling |
 |---|---|---|
-| Cao | Thấp | Ghi nguồn bằng chứng và theo dõi khi có thay đổi |
-| Cao | Cao | Xác nhận nguồn có thẩm quyền; duy trì kiểm soát và bằng chứng |
-| Thấp | Thấp | Có thể tạm chấp nhận nếu dễ phát hiện và đảo ngược |
-| Thấp | Cao | Ưu tiên xác minh trước khi chọn hoặc cam kết phương án |
+| High | Low | Note evidence source and monitor when changes occur |
+| High | High | Confirm with authorized source; maintain controls and evidence |
+| Low | Low | Acceptable temporarily if easy to detect and reverse |
+| Low | High | Prioritize verification before selecting or committing to an approach |
 
-Giả định có độ tin cậy cao vẫn có thể cần kiểm tra nếu hậu quả rất nghiêm trọng. Ngược lại, một giả định chưa chắc chắn nhưng ít ảnh hưởng có thể được ghi nhận và xử lý ở giai đoạn sau.
+High-confidence assumptions may still merit verification if consequences are severe. Conversely, uncertain assumptions with minor impact can be logged and handled later.
 
-### 4.2. Đánh giá thông tin còn thiếu
+### 4.2. Evaluate Missing Information
 
-Một câu hỏi chưa có lời giải cần được ưu tiên khi câu trả lời có thể:
+An open question merits priority when its answer could:
 
-- Làm thay đổi phạm vi hoặc cấp độ kiểm thử.
-- Làm một phương án trở nên không khả thi.
-- Thay đổi kết quả mong đợi hoặc tiêu chí chấp nhận.
-- Làm tăng đáng kể rủi ro cho người dùng hoặc tổ chức.
-- Ảnh hưởng đến khả năng thu thập bằng chứng.
-- Gây trễ cho công việc phụ thuộc hoặc quyết định phát hành.
+- Change test scope or test levels.
+- Render an approach infeasible.
+- Alter expected outcomes or acceptance criteria.
+- Significantly raise user or organizational risk.
+- Affect the ability to collect evidence.
+- Delay dependent work or release decisions.
 
-Có thể phân loại thông tin thành ba nhóm:
+Missing info can be grouped into three buckets:
 
-- **Cần có trước quyết định:** thiếu dữ kiện có thể khiến quyết định sai hoặc không thể thực hiện.
-- **Cần có trước khi thực thi:** có thể chọn hướng đi nhưng chưa thể chạy kiểm thử an toàn hoặc có ý nghĩa.
-- **Có thể bổ sung trong quá trình:** không làm thay đổi quyết định hiện tại và có thể xác minh ở mốc sau.
+- **Needed before decision:** lacking facts could cause an incorrect or infeasible choice.
+- **Needed before execution:** direction can be chosen, yet safe or meaningful testing cannot yet run.
+- **Can be added along the way:** does not alter current decisions and can be clarified at a later milestone.
 
-Ghi rõ thời điểm cần có thông tin. Cụm từ “sẽ tìm hiểu sau” không đủ nếu không có người phụ trách và mốc hoàn thành.
+Specify when information is needed. Phrases like “to be determined later” fall short without an owner and completion milestone.
 
-### 4.3. Xem xét sự phụ thuộc giữa các điểm chưa chắc chắn
+### 4.3. Examine Dependencies Among Uncertainties
 
-Một giả định có thể phụ thuộc vào giả định khác. Ví dụ, kế hoạch dùng dữ liệu tổng hợp phụ thuộc vào việc nhóm hiểu các quy tắc tạo dữ liệu và có thể quan sát kết quả ở hệ thống đích. Nếu một điều kiện không đúng, toàn bộ phương án có thể mất giá trị.
+One assumption can depend on another. For example, planning to use synthetic data depends on understanding data-generation rules and being able to observe outcomes in target systems. If an early condition fails, the entire approach loses value.
 
-Hãy vẽ hoặc ghi lại các phụ thuộc quan trọng:
+Sketch or record critical dependencies:
 
 ```
-Nguồn dữ liệu được phép sử dụng?
+Permitted to use data source?
           |
           v
-Có thể tạo dữ liệu đại diện?
+Can generate representative data?
           |
           v
-Có thể quan sát kết quả ở hệ thống đích?
+Can observe results in target system?
           |
           v
-Có đủ bằng chứng để kết luận?
+Sufficient evidence to conclude?
 ```
 
-Giải quyết điểm phụ thuộc ở đầu chuỗi trước khi đầu tư nhiều công sức vào các bước sau.
+Resolve upstream dependencies before investing heavy effort downstream.
 
-## 5. Xác minh giả định và thu thập thông tin còn thiếu
+## 5. Verify Assumptions and Gather Missing Information
 
-Sau khi xếp hạng, chọn cách xác minh phù hợp với mức rủi ro, chi phí và thời gian. Không phải câu hỏi nào cũng cần một thử nghiệm lớn.
+Once ranked, pick verification methods matching risk, cost, and time. Not every question demands a major experiment.
 
-### 5.1. Các cách xác minh thường dùng
+### 5.1. Common Verification Methods
 
-| Cách xác minh | Phù hợp khi | Bằng chứng có thể thu được |
+| Verification Method | Appropriate When | Evidence Obtainable |
 |---|---|---|
-| Xác nhận với chủ sở hữu nghiệp vụ | Cần làm rõ quy tắc, mục tiêu hoặc ngoại lệ | Quyết định, tiêu chí chấp nhận được xác nhận |
-| Rà soát tài liệu và hợp đồng | Có chính sách hoặc cam kết chính thức | Điều khoản, giới hạn, phiên bản và nguồn tham chiếu |
-| Phân tích dữ liệu vận hành | Cần hiểu tần suất, khối lượng hoặc mẫu lỗi | Số liệu, phân bố, xu hướng và ngoại lệ |
-| Kiểm tra log và lịch sử sự kiện | Cần hiểu trình tự xử lý hoặc hành vi thực tế | Dấu thời gian, trạng thái, mã tương quan và dấu vết lỗi |
-| Walkthrough quy trình | Cần xác nhận các bước và trách nhiệm | Luồng được các bên liên quan thống nhất |
-| Thử nghiệm kỹ thuật nhỏ (spike) | Cần kiểm tra khả năng hoặc giới hạn kỹ thuật | Kết quả thử nghiệm, cấu hình và giới hạn đã quan sát |
-| Prototype hoặc mô phỏng | Cần khám phá hành vi hoặc tương tác chưa rõ | Phản hồi người dùng, kết quả mô phỏng |
-| Kiểm thử thăm dò có mục tiêu | Hành vi thực tế chưa được mô tả đầy đủ | Tình huống tái hiện, bằng chứng và câu hỏi mới |
-| Thử nghiệm có kiểm soát | Cần so sánh hai cách xử lý hoặc kiểm chứng giả thuyết | Kết quả đo được trong điều kiện xác định |
+| Confirm with business owner | Need to clarify rules, goals, or exceptions | Confirmed decisions, acceptance criteria |
+| Review docs and contracts | Formal policies or commitments exist | Clauses, limits, versions, reference sources |
+| Analyze operational data | Need frequency, volume, or failure patterns | Metrics, distributions, trends, outliers |
+| Inspect logs and event histories | Need actual execution sequence or behavior | Timestamps, states, correlation IDs, error traces |
+| Process walkthrough | Need to confirm steps and responsibilities | Workflow agreed by stakeholders |
+| Small technical spike | Need to check technical capability or limits | Test outcomes, configs, observed limits |
+| Prototype or simulation | Need to explore unclear behavior or interactions | User feedback, simulation results |
+| Targeted exploratory testing | Actual behavior is incompletely documented | Repro scenarios, evidence, new questions |
+| Controlled experiment | Need to compare two treatments or test a hypothesis | Measured outcomes under defined conditions |
 
-Một thử nghiệm kỹ thuật nhỏ cần có câu hỏi cụ thể, điều kiện chạy, tiêu chí kết luận và giới hạn áp dụng. Kết quả từ một môi trường hoặc một lần chạy không tự động chứng minh hành vi ở mọi môi trường và mọi tải.
+A technical spike needs a specific question, execution conditions, conclusion criteria, and applicability limits. Results from one environment or run do not automatically prove behavior across all environments and loads.
 
-### 5.2. Viết giả định thành giả thuyết có thể kiểm chứng
+### 5.2. Frame Assumptions as Testable Hypotheses
 
-Dùng cấu trúc:
+Use this structure:
 
-- **Nhận định:** điều đang được cho là đúng.
-- **Căn cứ hiện tại:** vì sao nhóm tin điều đó.
-- **Cách kiểm chứng:** thao tác, dữ liệu hoặc nguồn xác nhận.
-- **Kết quả chấp nhận:** quan sát nào xác nhận hoặc bác bỏ nhận định.
-- **Phạm vi kết luận:** môi trường, phiên bản và điều kiện áp dụng.
-- **Người xác nhận:** ai có thẩm quyền chấp nhận kết quả.
+- **Claim:** what is currently assumed true.
+- **Current basis:** why the team believes it.
+- **Verification method:** actions, data, or confirmation sources.
+- **Acceptance outcome:** observations confirming or refuting the claim.
+- **Conclusion scope:** environment, version, and applicable conditions.
+- **Approver:** who holds authority to accept results.
 
-Ví dụ:
+Example:
 
-| Thành phần | Nội dung minh họa |
+| Element | Illustrative Content |
 |---|---|
-| Nhận định | Gửi lại cùng mã yêu cầu thanh toán không tạo thêm lần thu tiền |
-| Căn cứ hiện tại | Tài liệu tích hợp đề cập cơ chế chống xử lý trùng nhưng chưa mô tả trường hợp timeout |
-| Cách kiểm chứng | Gửi yêu cầu, mô phỏng mất phản hồi rồi gửi lại cùng mã trong môi trường thử nghiệm |
-| Kết quả chấp nhận | Có thể truy vết một giao dịch thu tiền duy nhất và kết quả trả về nhất quán |
-| Phạm vi kết luận | Phiên bản dịch vụ và cấu hình môi trường đã thử |
-| Người xác nhận | Chủ sở hữu tích hợp và đại diện nghiệp vụ thanh toán |
+| Claim | Resending the same payment request ID does not create another charge |
+| Current basis | Integration docs mention deduplication without describing timeout cases |
+| Verification method | Send request, simulate lost response, then resend same ID in sandbox |
+| Acceptance outcome | Single charge traceable with consistent returned result |
+| Conclusion scope | Tested service version and environment config |
+| Approver | Integration owner and payment business representative |
 
-Nếu kết quả không như dự kiến, cập nhật giả định thành sai hoặc cần giới hạn phạm vi. Không điều chỉnh tiêu chí sau khi thử chỉ để làm cho giả định có vẻ đúng.
+If results diverge from expectations, update the assumption as false or narrow its scope. Never tweak criteria post-test just to make an assumption look right.
 
-### 5.3. Chọn cách xử lý sau xác minh
+### 5.3. Choose Actions After Verification
 
-Một điểm chưa chắc chắn có thể dẫn đến một trong các quyết định:
+An uncertainty can lead to one of the following decisions:
 
-- **Xác nhận:** bằng chứng đủ tin cậy trong phạm vi đã nêu; ghi nguồn và điều kiện áp dụng.
-- **Bác bỏ:** giả định sai; sửa phương án, phạm vi hoặc tiêu chí.
-- **Giới hạn:** nhận định chỉ đúng trong một môi trường, phiên bản hoặc điều kiện cụ thể; ghi rõ ranh giới.
-- **Chấp nhận tạm thời:** chưa thể xác minh ngay nhưng tác động thấp, có biện pháp phát hiện và người chịu trách nhiệm chấp nhận.
-- **Hoãn quyết định:** cần thêm dữ kiện trước khi chọn phương án.
-- **Dừng hoặc chuyển cấp:** rủi ro vượt thẩm quyền hoặc không có cách kiểm soát phù hợp; chuyển người có trách nhiệm quyết định.
+- **Confirmed:** sufficiently reliable evidence within stated scope; record source and applicability conditions.
+- **Refuted:** assumption is false; revise approach, scope, or criteria.
+- **Scoped:** claim holds only in a specific environment, version, or condition; document boundaries.
+- **Temporarily accepted:** cannot verify yet, but impact is low, detection exists, and an owner accepts it.
+- **Decision deferred:** more facts needed before choosing an approach.
+- **Stopped or escalated:** risk exceeds authority or lacks viable controls; escalate to accountable decision-makers.
 
-Việc chấp nhận một giả định cần có người chịu trách nhiệm, thời hạn xem xét và điều kiện khiến giả định phải được kiểm tra lại.
+Accepting an assumption requires an accountable owner, review deadline, and triggers requiring re-verification.
 
-## 6. Xử lý ràng buộc khi so sánh phương án
+## 6. Handle Constraints When Comparing Approaches
 
-Khi đã hiểu giới hạn, hãy đánh giá từng phương án theo cùng một bộ tiêu chí. Một phương án có thể tốt về mặt kỹ thuật nhưng không thể triển khai do quyền truy cập, dữ liệu, lịch hoặc nghĩa vụ tuân thủ.
+Once limits are clear, evaluate each candidate approach against identical criteria. A technically strong approach may be impossible due to access rights, data, schedules, or compliance obligations.
 
-### 6.1. Xác nhận nguồn và phạm vi của ràng buộc
+### 6.1. Confirm Sources and Scope of Constraints
 
-Với mỗi ràng buộc, ghi lại:
+For each constraint, record:
 
-- Nguồn đưa ra ràng buộc và người có thẩm quyền xác nhận.
-- Phạm vi áp dụng: toàn hệ thống, một môi trường, một nhóm hoặc một giai đoạn.
-- Mức bắt buộc: cứng, mềm hay tạm thời.
-- Thời điểm bắt đầu và thời điểm cần xem xét lại.
-- Hậu quả nếu vi phạm.
-- Cách chứng minh phương án tuân thủ.
+- Issuing source and authorized confirmer.
+- Scope: system-wide, single environment, single team, or single phase.
+- Strictness: hard, soft, or temporary.
+- Effective date and review date.
+- Consequences of violation.
+- How compliance is proven.
 
-Nếu ràng buộc liên quan đến bảo mật, quyền riêng tư, an toàn hoặc nghĩa vụ pháp lý, cần xác nhận với vai trò chuyên trách phù hợp. Người kiểm thử không nên tự diễn giải một quy định chưa rõ thành quyết định chính thức.
+For constraints touching security, privacy, safety, or legal obligations, verify with appropriate specialists. Testers should not unilaterally turn unclear policies into formal decisions.
 
-### 6.2. Phân biệt điều kiện bắt buộc và tiêu chí đánh đổi
+### 6.2. Separate Mandatory Conditions from Trade-off Criteria
 
-Điều kiện bắt buộc là tiêu chí loại trừ: phương án không đáp ứng thì không được chọn nếu chưa có thay đổi hoặc phê duyệt hợp lệ. Tiêu chí đánh đổi cho phép so sánh các phương án còn lại, ví dụ thời gian thực hiện, độ bao phủ, chi phí và khả năng bảo trì.
+Mandatory conditions act as elimination gates: approaches failing them cannot be picked without valid changes or approvals. Trade-off criteria compare remaining options—such as execution time, coverage, cost, and maintainability.
 
-| Tiêu chí | Câu hỏi khi đánh giá |
+| Criterion | Evaluation Question |
 |---|---|
-| Tuân thủ | Phương án có đáp ứng chính sách và nghĩa vụ áp dụng không? |
-| Bao phủ rủi ro | Có kiểm tra được những tình huống có hậu quả lớn không? |
-| Bằng chứng | Có thể quan sát và xác nhận kết quả đáng tin cậy không? |
-| Khả thi | Có đủ quyền truy cập, dữ liệu, môi trường và nhân lực không? |
-| Thời gian | Có đáp ứng mốc quyết định cần thiết không? |
-| Khả năng lặp lại | Kết quả có thể tái tạo và so sánh giữa các lần chạy không? |
-| Bảo trì | Khi sản phẩm thay đổi, chi phí cập nhật phương án là bao nhiêu? |
-| Phục hồi | Khi kiểm thử gây ra tác dụng phụ hoặc phát hiện lỗi, có cách xử lý an toàn không? |
+| Compliance | Does the approach satisfy applicable policies and obligations? |
+| Risk coverage | Does it test scenarios carrying severe consequences? |
+| Evidence | Can outcomes be reliably observed and verified? |
+| Feasibility | Are access, data, environments, and staff available? |
+| Timing | Does it meet necessary decision milestones? |
+| Repeatability | Can results be reproduced and compared across runs? |
+| Maintenance | What is the update cost when the product changes? |
+| Recovery | When tests cause side effects or find bugs, is safe handling available? |
 
-Đừng cộng điểm cho một phương án nếu nó vi phạm một điều kiện bắt buộc. Trước tiên hãy loại các phương án không khả thi; sau đó mới so sánh lợi ích và chi phí của các phương án còn lại.
+Do not award points to an option that breaks a mandatory condition. Filter out infeasible options first; then weigh benefits and costs among surviving candidates.
 
-### 6.3. Ghi lại đánh đổi và rủi ro còn lại
+### 6.3. Document Trade-offs and Residual Risk
 
-Nếu giới hạn nguồn lực khiến nhóm không thể bao phủ toàn bộ phạm vi, cần ghi rõ:
+If resource constraints prevent full-scope coverage, explicitly record:
 
-- Rủi ro nào được kiểm tra trước và vì sao.
-- Rủi ro nào chưa được kiểm tra.
-- Bằng chứng hiện có và mức tin cậy của bằng chứng.
-- Biện pháp giảm thiểu hoặc theo dõi sau phát hành.
-- Người có thẩm quyền chấp nhận rủi ro còn lại.
-- Điều kiện khiến quyết định phải được xem xét lại.
+- Which risks are tested first and why.
+- Which risks remain untested.
+- Available evidence and confidence level.
+- Mitigations or post-release monitoring.
+- Who holds authority to accept residual risk.
+- Conditions triggering re-evaluation.
 
-Việc ghi lại rủi ro còn lại giúp các bên hiểu chính xác mức độ bảo đảm mà hoạt động kiểm thử cung cấp.
+Documenting residual risk ensures stakeholders understand the exact level of assurance testing provides.
 
-## 7. Ví dụ tổng hợp: chọn cách kiểm thử cho tích hợp thanh toán
+## 7. Comprehensive Example: Choosing a Test Approach for Payment Integration
 
-Giả sử nhóm cần chọn phương án xác nhận quy trình thanh toán. Thông tin ban đầu chưa đủ để biết dịch vụ ngoài xử lý yêu cầu gửi lại ra sao, thông báo có thể đến sai thứ tự hay không và môi trường thử nghiệm có hỗ trợ mô phỏng timeout không.
+Suppose a team must choose an approach to validate a payment workflow. Initial details do not clarify how the external service handles resent requests, whether notifications arrive out of order, or whether the sandbox supports timeout simulation.
 
-### 7.1. Lập danh sách ban đầu
+### 7.1. Build the Initial List
 
-| Nội dung | Phân loại | Tác động nếu chưa làm rõ |
+| Item | Classification | Impact if Left Unclarified |
 |---|---|---|
-| Cùng mã yêu cầu được gửi lại chỉ tạo một giao dịch | Giả định | Có thể bỏ sót thu tiền trùng |
-| Không biết thông báo có thể đến lặp hoặc sai thứ tự không | Thông tin còn thiếu | Không xác định đủ tình huống tích hợp |
-| Chỉ được dùng tài khoản và dữ liệu trong môi trường thử nghiệm | Ràng buộc | Không thể thực hiện giao dịch kiểm thử tùy ý trên hệ thống thật |
-| Chưa biết có thể truy cập log phía đối tác không | Thông tin còn thiếu | Khó xác định nguồn gây sai lệch khi đối soát |
-| Dịch vụ có giới hạn số yêu cầu trong một khoảng thời gian | Ràng buộc cần xác nhận | Có thể làm sai kết quả kiểm thử tải hoặc gây khóa tài khoản |
+| Resending same request ID creates one transaction | Assumption | May miss duplicate charges |
+| Unknown if notifications arrive duplicated or out of order | Missing information | Insufficient integration scenarios |
+| Only sandbox accounts and data permitted | Constraint | Cannot freely run test transactions on live systems |
+| Unknown if partner-side logs are accessible | Missing information | Hard to pinpoint discrepancy sources during reconciliation |
+| Service enforces rate limits over time windows | Constraint needing confirmation | Could skew load tests or trigger account locks |
 
-### 7.2. Xác định việc cần làm trước
+### 7.2. Determine Immediate Actions
 
-Nhóm có thể ưu tiên xác nhận cơ chế chống xử lý trùng và cách xử lý thông báo đến trễ vì hai điểm này liên quan trực tiếp đến nguy cơ thu tiền sai và trạng thái đơn không nhất quán. Tiếp theo, nhóm xác nhận môi trường thử nghiệm hỗ trợ những tình huống nào và có nguồn bằng chứng nào để đối soát.
+The team can prioritize confirming deduplication mechanisms and delayed-notification handling because both tie directly to wrong charges and inconsistent order states. Next, confirm which scenarios the sandbox supports and which evidence sources allow reconciliation.
 
-Một kế hoạch xác minh ngắn có thể gồm:
+A short verification plan might include:
 
-1. Xin tài liệu tích hợp và xác nhận quy tắc với chủ sở hữu dịch vụ.
-2. Kiểm tra khả năng tạo giao dịch thử, gửi lại yêu cầu và mô phỏng timeout.
-3. Kiểm tra khả năng quan sát mã giao dịch, trạng thái đơn và thông báo nhận được.
-4. Ghi lại các tình huống môi trường không mô phỏng được.
-5. Chọn cách bổ sung như mô phỏng phản hồi, kiểm thử hợp đồng hoặc xác nhận bằng log được cấp quyền.
+1. Request integration docs and confirm rules with the service owner.
+2. Check ability to create test transactions, resend requests, and simulate timeouts.
+3. Check observability of transaction IDs, order states, and received notifications.
+4. Note scenarios the environment cannot simulate.
+5. Select supplements such as response mocking, contract tests, or authorized log checks.
 
-### 7.3. So sánh phương án sau khi có bằng chứng
+### 7.3. Compare Approaches After Gathering Evidence
 
-| Phương án | Ưu điểm | Giới hạn cần xem xét |
+| Approach | Advantages | Limits to Consider |
 |---|---|---|
-| Chỉ kiểm thử API với phản hồi thành công | Nhanh, dễ lặp lại | Không đủ bằng chứng về thông báo lặp, timeout và kết quả đầu cuối |
-| Kiểm thử tích hợp trên môi trường thử nghiệm | Xác nhận tương tác thực giữa các dịch vụ trong phạm vi môi trường | Có thể không mô phỏng đủ mọi lỗi hoặc tải thực tế |
-| Kết hợp kiểm thử tích hợp, mô phỏng lỗi và đối soát | Bao phủ được nhiều nhánh rủi ro và có bằng chứng từ nhiều điểm | Cần chuẩn bị dữ liệu, mô phỏng và quyền quan sát phù hợp |
+| Test API with success responses only | Fast, easily repeatable | Insufficient evidence for duplicate notifications, timeouts, and end-to-end outcomes |
+| Integration testing in sandbox | Confirms real service interactions within sandbox limits | May fail to simulate all errors or live loads |
+| Combine integration testing, fault injection, and reconciliation | Covers multiple risk branches with multi-point evidence | Requires proper data setup, simulation, and observability access |
 
-Nếu môi trường thử nghiệm không hỗ trợ một tình huống, nhóm phải ghi rõ khoảng trống và bổ sung cách xác minh có kiểm soát. Kết luận cuối cùng cần nêu rõ điều gì đã được kiểm tra trực tiếp, điều gì được mô phỏng và điều gì vẫn là rủi ro còn lại.
+If the sandbox cannot simulate a scenario, document the gap and add controlled verification methods. Final conclusions must clarify what was tested directly, what was simulated, and what remains residual risk.
 
-## 8. Ghi nhận quyết định và duy trì dấu vết
+## 8. Document Decisions and Maintain Traceability
 
-Thông tin sẽ thay đổi theo phiên bản, chính sách và điều kiện vận hành. Vì vậy, kết quả xác minh cần được ghi lại ở nơi nhóm có thể tìm thấy và cập nhật.
+Information shifts across versions, policies, and operating conditions. Store verification results where the team can locate and update them.
 
-### 8.1. Mẫu sổ đăng ký giả định, ràng buộc và thông tin còn thiếu
+### 8.1. Register Template for Assumptions, Constraints, and Missing Information
 
-| Trường | Nội dung |
+| Field | Content |
 |---|---|
-| ID | Mã tham chiếu duy nhất |
-| Nội dung | Câu nhận định hoặc câu hỏi cụ thể |
-| Loại | Giả định, ràng buộc hoặc thông tin còn thiếu |
-| Phạm vi | Quy trình, hệ thống, môi trường hoặc phiên bản liên quan |
-| Nguồn | Tài liệu, người trao đổi, dữ liệu hoặc quan sát |
-| Độ tin cậy | Cao, trung bình, thấp hoặc chưa có bằng chứng |
-| Tác động nếu sai/chưa rõ | Hậu quả đối với người dùng, nghiệp vụ và kiểm thử |
-| Mức ưu tiên | Cần xử lý trước quyết định, trước thực thi hoặc có thể bổ sung sau |
-| Cách xác minh | Câu hỏi, phân tích, thử nghiệm hoặc phê duyệt cần thực hiện |
-| Người phụ trách | Người theo dõi và phối hợp giải quyết |
-| Hạn xử lý | Mốc cần có kết quả |
-| Trạng thái | Mới, đang xác minh, đã xác nhận, bị bác bỏ, chấp nhận tạm thời |
-| Quyết định liên quan | Phương án hoặc tiêu chí bị ảnh hưởng |
-| Ngày xem xét lại | Mốc kiểm tra khi bối cảnh thay đổi |
+| ID | Unique reference identifier |
+| Statement | Concrete claim or question |
+| Type | Assumption, constraint, or missing information |
+| Scope | Related workflow, system, environment, or version |
+| Source | Document, stakeholder discussion, data, or observation |
+| Confidence | High, medium, low, or no evidence yet |
+| Impact if wrong/unclear | Consequences for users, business, and testing |
+| Priority | Needed before decision, before execution, or can add later |
+| Verification method | Question, analysis, experiment, or approval needed |
+| Owner | Person tracking and coordinating resolution |
+| Due date | Milestone when results are needed |
+| Status | New, verifying, confirmed, refuted, temporarily accepted |
+| Linked decision | Affected approach or criterion |
+| Review date | Checkpoint when context changes |
 
-### 8.2. Mẫu ghi nhận quyết định
+### 8.2. Decision Record Template
 
-Một quyết định về phương án kiểm thử nên có:
+An approach decision should include:
 
-- **Bối cảnh:** mục tiêu và vấn đề cần giải quyết.
-- **Các phương án:** những lựa chọn đã cân nhắc.
-- **Ràng buộc:** điều kiện bắt buộc và nguồn xác nhận.
-- **Giả định:** những điều còn được chấp nhận tạm thời.
-- **Bằng chứng:** tài liệu, dữ liệu và kết quả thử nghiệm.
-- **Lý do chọn:** tiêu chí và đánh đổi chính.
-- **Rủi ro còn lại:** điều chưa được kiểm tra hoặc chưa thể kết luận.
-- **Người quyết định:** vai trò chịu trách nhiệm phê duyệt.
-- **Điều kiện xem xét lại:** thay đổi nào sẽ làm quyết định mất hiệu lực.
+- **Context:** goals and problem to solve.
+- **Options:** alternatives considered.
+- **Constraints:** mandatory conditions and confirmation sources.
+- **Assumptions:** items temporarily accepted.
+- **Evidence:** documents, data, and experiment outcomes.
+- **Rationale:** key criteria and trade-offs.
+- **Residual risk:** what remains untested or inconclusive.
+- **Decision-maker:** role accountable for approval.
+- **Re-evaluation triggers:** changes that invalidate the decision.
 
-Có thể liên kết sổ đăng ký với yêu cầu, rủi ro và kịch bản kiểm thử bằng ID. Nhờ đó, khi một giả định bị bác bỏ, nhóm xác định được những quyết định và kiểm thử nào cần xem xét lại.
+Link the register to requirements, risks, and test scenarios by ID. When an assumption is refuted, the team can quickly locate which decisions and tests need review.
 
-### 8.3. Cập nhật khi bối cảnh thay đổi
+### 8.3. Update When Context Changes
 
-Cần xem lại các mục đã ghi nhận khi:
+Revisit logged items when:
 
-- Yêu cầu hoặc chính sách nghiệp vụ thay đổi.
-- Phiên bản dịch vụ tích hợp hoặc cấu hình môi trường thay đổi.
-- Xuất hiện dữ liệu, sự cố hoặc hành vi mới trái với giả định.
-- Quyền truy cập, nguồn lực hoặc lịch kiểm thử thay đổi.
-- Một ràng buộc tạm thời hết hiệu lực.
-- Có quyết định mới từ người chịu trách nhiệm.
+- Requirements or business policies change.
+- Integrated service versions or environment configs change.
+- New data, incidents, or behaviors contradict assumptions.
+- Access permissions, resources, or test schedules change.
+- A temporary constraint expires.
+- Accountable owners issue new decisions.
 
-Một mục đã xác nhận không nhất thiết đúng mãi mãi. Hãy lưu phạm vi, thời điểm và phiên bản để tránh áp dụng kết luận cũ cho bối cảnh mới.
+A confirmed item is not guaranteed true forever. Save scope, timestamp, and version to avoid applying stale conclusions to new contexts.
 
-## 9. Những sai lầm thường gặp
+## 9. Common Mistakes
 
-1. **Biến giả định thành sự thật:** dùng câu “hệ thống luôn…” mà không có bằng chứng hoặc phạm vi áp dụng.
-2. **Ghi ràng buộc không rõ nguồn:** không biết ai đặt ra, có bắt buộc không hoặc có thể xin ngoại lệ không.
-3. **Thu thập quá nhiều thông tin không liên quan:** làm chậm quyết định mà không giảm rủi ro đáng kể.
-4. **Bỏ qua câu hỏi có hậu quả lớn:** ưu tiên chi tiết dễ trả lời trong khi quy tắc cốt lõi vẫn chưa rõ.
-5. **Dùng một lần thử làm bằng chứng phổ quát:** kết luận cho mọi phiên bản và môi trường từ một lần chạy giới hạn.
-6. **Không ghi người chịu trách nhiệm:** câu hỏi tồn tại lâu vì không có người theo dõi hoặc người có quyền quyết định.
-7. **Chấp nhận rủi ro không có thời hạn:** giả định tạm thời trở thành mặc định và không được xem xét lại.
-8. **So sánh phương án trước khi loại ràng buộc bắt buộc:** chọn phương án hấp dẫn nhưng không thể thực hiện hoặc không được phép.
-9. **Không cập nhật quyết định khi bằng chứng thay đổi:** tiếp tục dùng phạm vi và tiêu chí dựa trên thông tin đã lỗi thời.
-10. **Không công khai rủi ro còn lại:** khiến người phê duyệt hiểu nhầm rằng mọi tình huống quan trọng đã được xác nhận.
+1. **Turning assumptions into facts:** claiming “the system always…” without evidence or scope.
+2. **Logging constraints without sources:** not knowing who set them, whether they are mandatory, or if exceptions are possible.
+3. **Collecting excessive irrelevant details:** slowing decisions without meaningfully lowering risk.
+4. **Ignoring high-consequence questions:** prioritizing easy details while core rules stay murky.
+5. **Treating one trial as universal proof:** generalizing across all versions and loads from a limited run.
+6. **Omitting owners:** questions linger because no one tracks or holds decision authority.
+7. **Accepting risks indefinitely:** temporary assumptions quietly become permanent defaults without review.
+8. **Comparing options before filtering mandatory constraints:** choosing appealing approaches that cannot be executed or permitted.
+9. **Not updating decisions when evidence shifts:** continuing with scope and criteria built on outdated facts.
+10. **Hiding residual risks:** misleading approvers into thinking every critical scenario was validated.
 
-## 10. Checklist trước khi chọn phương án
+## 10. Checklist Before Choosing an Approach
 
-- [ ] Đã viết rõ quyết định cần đưa ra và mục tiêu cần đạt.
-- [ ] Đã phân loại điều chưa chắc chắn thành giả định, ràng buộc hoặc thông tin còn thiếu.
-- [ ] Mỗi giả định quan trọng đều có căn cứ, mức tin cậy và cách kiểm chứng.
-- [ ] Mỗi ràng buộc đều có nguồn, phạm vi, mức bắt buộc và người xác nhận.
-- [ ] Các câu hỏi còn thiếu đã được ưu tiên theo ảnh hưởng đến quyết định và rủi ro.
-- [ ] Đã kiểm tra các phụ thuộc giữa những thông tin chưa chắc chắn.
-- [ ] Đã chọn cách xác minh phù hợp và xác định bằng chứng cần thu được.
-- [ ] Đã loại các phương án vi phạm điều kiện bắt buộc.
-- [ ] Đã so sánh các phương án còn lại theo cùng tiêu chí và ghi lại đánh đổi.
-- [ ] Đã nêu rõ giả định được chấp nhận tạm thời và người chịu trách nhiệm.
-- [ ] Đã ghi nhận rủi ro còn lại, mốc xử lý và điều kiện xem xét lại.
-- [ ] Đã liên kết quyết định với phạm vi, mục tiêu và bằng chứng kiểm thử.
+- [ ] Decisions to make and goals to achieve are clearly written.
+- [ ] Uncertainties are categorized into assumptions, constraints, or missing information.
+- [ ] Each critical assumption has a basis, confidence level, and verification plan.
+- [ ] Each constraint has a source, scope, strictness level, and confirmer.
+- [ ] Open questions are prioritized by impact on decisions and risk.
+- [ ] Dependencies among uncertain items have been checked.
+- [ ] Suitable verification methods and target evidence have been chosen.
+- [ ] Options violating mandatory conditions have been eliminated.
+- [ ] Remaining options have been compared on shared criteria with trade-offs logged.
+- [ ] Temporarily accepted assumptions and accountable owners are explicitly stated.
+- [ ] Residual risks, remediation milestones, and review conditions are recorded.
+- [ ] Decisions are linked to scope, goals, and test evidence.
 
-Chỉ nên chốt phương án khi nhóm hiểu những điều kiện có thể làm thay đổi quyết định, biết bằng chứng nào đang hỗ trợ lựa chọn và công khai phần rủi ro còn lại. Nếu một thông tin có thể làm phương án trở nên không an toàn, không hợp lệ hoặc không khả thi, hãy giải quyết thông tin đó trước khi cam kết thực hiện.
+Finalize an approach only when the team understands which conditions could change the decision, knows what evidence backs the choice, and transparently states residual risks. If a missing piece of information could make an approach unsafe, invalid, or infeasible, resolve it before committing to execution.

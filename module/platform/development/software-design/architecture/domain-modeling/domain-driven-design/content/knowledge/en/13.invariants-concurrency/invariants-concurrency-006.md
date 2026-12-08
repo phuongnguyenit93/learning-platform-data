@@ -1,123 +1,123 @@
-# Kết hợp ràng buộc cơ sở dữ liệu với quy tắc trong mô hình
+# Combining Database Constraints with Model Rules
 
-## Vì sao cần bảo vệ bất biến ở cả mô hình và cơ sở dữ liệu?
+## Why Protect Invariants in Both the Model and the Database?
 
-Trong Domain-Driven Design (DDD), **bất biến (invariant)** là điều kiện nghiệp vụ phải luôn đúng tại những thời điểm mà mô hình quy định. Ví dụ, đơn hàng đã xác nhận phải có ít nhất một dòng hàng; số lượng đặt phải lớn hơn 0; tồn kho không được âm; mã đơn hàng phải duy nhất trong phạm vi doanh nghiệp quy định.
+In Domain-Driven Design (DDD), an **invariant** is a business condition that must always hold at the boundaries defined by the model. For example, a confirmed order must have at least one order line; order quantity must be greater than 0; inventory must not be negative; order numbers must be unique within the scope defined by the business.
 
-Các bất biến cần được bảo vệ ở nơi có đủ thông tin và quyền sở hữu để quyết định tính hợp lệ. Mô hình miền diễn đạt ý nghĩa và quy tắc nghiệp vụ. Cơ sở dữ liệu bảo vệ tính toàn vẹn của dữ liệu đã lưu, kể cả khi có nhiều tiến trình cùng ghi, khi một đường ghi khác bỏ qua domain model hoặc khi ứng dụng gặp lỗi giữa chừng.
+Invariants must be protected wherever there is sufficient information and ownership to decide validity. The domain model expresses business meaning and rules. The database protects the integrity of persisted data, even when multiple processes write concurrently, when another write path bypasses the domain model, or when the application fails partway through.
 
-Nếu chỉ kiểm tra trong Java, hai yêu cầu đồng thời có thể cùng đọc một trạng thái hợp lệ rồi cùng ghi kết quả khiến dữ liệu vi phạm quy tắc. Nếu chỉ dựa vào constraint của cơ sở dữ liệu, người dùng có thể nhận lỗi kỹ thuật khó hiểu, và các quy tắc phức tạp phụ thuộc ngữ cảnh có thể bị đẩy vào trigger hoặc câu SQL khó duy trì.
+If you validate only in Java, two concurrent requests can both read valid state and write results that break the rule. If you rely solely on database constraints, users may encounter cryptic technical errors, and complex context-dependent rules risk being pushed into triggers or hard-to-maintain SQL.
 
-Vì vậy, cần phối hợp hai lớp bảo vệ:
+Therefore, two layers of defense must work together:
 
-- **Domain model:** diễn đạt quy tắc bằng ngôn ngữ nghiệp vụ, kiểm tra trước khi thay đổi trạng thái và trả về kết quả có ý nghĩa.
-- **Database constraints và transaction:** bảo đảm dữ liệu lưu cuối cùng thỏa mãn các điều kiện có thể biểu đạt ở tầng lưu trữ, đồng thời kiểm soát các thay đổi đồng thời.
+- **Domain model:** expresses rules in ubiquitous business language, validates before mutating state, and returns meaningful outcomes.
+- **Database constraints and transactions:** ensure persisted data satisfies conditions expressible at the storage layer while controlling concurrent modifications.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Phân biệt bất biến nghiệp vụ với ràng buộc toàn vẹn dữ liệu.
-- Quyết định quy tắc nào thuộc entity/aggregate và quy tắc nào nên được bảo vệ thêm bằng database constraint.
-- Sử dụng `NOT NULL`, `CHECK`, `UNIQUE`, `FOREIGN KEY` và transaction đúng mục đích.
-- Hiểu vì sao kiểm tra trước khi ghi không đủ để ngăn mọi race condition.
-- Chọn optimistic locking, pessimistic locking hoặc cập nhật nguyên tử theo đặc điểm nghiệp vụ.
-- Chuyển lỗi constraint thành phản hồi phù hợp mà không che giấu lỗi dữ liệu.
+- Distinguish business invariants from data integrity constraints.
+- Decide which rules belong in entities/aggregates and which should be reinforced with database constraints.
+- Use `NOT NULL`, `CHECK`, `UNIQUE`, `FOREIGN KEY`, and transactions for their intended purposes.
+- Understand why pre-write checks are insufficient to prevent all race conditions.
+- Choose optimistic locking, pessimistic locking, or atomic updates based on business characteristics.
+- Translate constraint violations into appropriate responses without masking data errors.
 
-## Bất biến nghiệp vụ và ràng buộc cơ sở dữ liệu
+## Business Invariants and Database Constraints
 
-### Bất biến nghiệp vụ là gì?
+### What is a business invariant?
 
-Bất biến nghiệp vụ mô tả điều kiện mà nghiệp vụ yêu cầu phải đúng. Nó thường liên quan đến trạng thái, hành vi và quan hệ giữa các khái niệm miền.
+A business invariant describes a condition the business requires to hold true. It typically relates to state, behavior, and relationships among domain concepts.
 
-Ví dụ:
+Examples:
 
-- Đơn hàng chỉ được đặt khi có ít nhất một dòng hàng.
-- Đơn đã đặt không được tùy tiện thay đổi đơn giá đã chốt.
-- Tài khoản không được chi vượt hạn mức thấu chi đã được phê duyệt.
-- Một phòng không được có hai lượt đặt chỗ trùng thời gian theo chính sách.
-- Một khách hàng chỉ được có một hồ sơ chính trong một phạm vi định danh nhất định.
+- An order may be placed only when it has at least one order line.
+- A placed order must not arbitrarily change its locked-in unit prices.
+- An account must not spend beyond its approved overdraft limit.
+- A room must not have overlapping reservations according to policy.
+- A customer may have only one primary profile within a given identity scope.
 
-Bất biến có thể phụ thuộc vào một đối tượng, một aggregate, nhiều aggregate hoặc một quy trình kéo dài qua nhiều bước. Phạm vi của bất biến quyết định cách bảo vệ nó.
+An invariant may depend on a single object, one aggregate, multiple aggregates, or a multi-step process. Its scope determines how to protect it.
 
-### Ràng buộc toàn vẹn dữ liệu là gì?
+### What is a data integrity constraint?
 
-Ràng buộc cơ sở dữ liệu là điều kiện mà hệ quản trị dữ liệu kiểm tra khi thực hiện thao tác ghi. Các loại thường dùng gồm:
+A database constraint is a condition checked by the database management system during write operations. Common types include:
 
-| Constraint | Điều kiện được bảo vệ | Ví dụ |
+| Constraint | Condition protected | Example |
 |---|---|---|
-| `NOT NULL` | Cột bắt buộc có giá trị | `order_id` không được null |
-| `CHECK` | Giá trị thỏa mãn biểu thức | `quantity > 0` |
-| `UNIQUE` | Không trùng khóa hoặc tổ hợp cột | Mã đơn duy nhất trong tenant |
-| `PRIMARY KEY` | Định danh bản ghi duy nhất và không null | `order.id` |
-| `FOREIGN KEY` | Tham chiếu đến bản ghi tồn tại | Dòng hàng phải thuộc một đơn đã lưu |
-| Transaction | Một nhóm thay đổi được commit hoặc rollback theo cùng giao dịch | Lưu đơn và các dòng hàng cùng nhau |
+| `NOT NULL` | Column must have a value | `order_id` must not be null |
+| `CHECK` | Value satisfies a predicate | `quantity > 0` |
+| `UNIQUE` | No duplicate key or column combination | Order number unique within tenant |
+| `PRIMARY KEY` | Unique and non-null record identifier | `order.id` |
+| `FOREIGN KEY` | Reference points to an existing record | Order line must belong to a saved order |
+| Transaction | A group of changes commits or rolls back together | Saving order and order lines atomically |
 
-Constraint bảo vệ tính toàn vẹn ở tầng dữ liệu. Nó không tự diễn đạt đầy đủ lý do nghiệp vụ hoặc phản hồi phù hợp cho người dùng. Ví dụ, `CHECK (available_quantity >= 0)` ngăn tồn kho âm, nhưng không giải thích chính sách ưu tiên đơn hàng, hàng đang được giữ hay cách xử lý khi hết hàng.
+Constraints protect integrity at the data layer. They do not fully express business rationale or user-facing guidance. For example, `CHECK (available_quantity >= 0)` prevents negative inventory, yet does not explain order prioritization policies, reserved stock, or out-of-stock handling.
 
-### Hai lớp bảo vệ bổ sung cho nhau
+### Two complementary layers of defense
 
-| Câu hỏi | Domain model | Database |
+| Question | Domain model | Database |
 |---|---|---|
-| Quy tắc có ý nghĩa gì? | Diễn đạt trực tiếp bằng ngôn ngữ miền | Thể hiện điều kiện lưu trữ có thể kiểm tra |
-| Kiểm tra khi nào? | Trước hoặc trong hành vi thay đổi trạng thái | Khi ghi/commit dữ liệu tùy loại constraint và DB |
-| Bảo vệ khỏi nhiều writer đồng thời? | Cần cơ chế concurrency phù hợp | Constraint, khóa và transaction là lớp bảo vệ cuối |
-| Phản hồi cho nghiệp vụ? | Có thể đưa ra lỗi hoặc kết quả miền rõ ràng | Thường trả lỗi kỹ thuật cần được ánh xạ |
-| Phạm vi phù hợp | Quy tắc phụ thuộc trạng thái, ý nghĩa và hành vi miền | Duy nhất, tham chiếu, miền giá trị và các điều kiện dữ liệu |
+| What does the rule mean? | Expressed directly in domain language | Expresses checkable storage conditions |
+| When is it checked? | Before or during state-mutating behavior | On write/commit depending on constraint and DBMS |
+| Protects against concurrent writers? | Requires an appropriate concurrency mechanism | Constraints, locks, and transactions act as the final guard |
+| Feedback to business? | Can produce clear domain errors or results | Typically returns technical errors requiring translation |
+| Best-suited scope | Rules tied to state, meaning, and domain behavior | Uniqueness, referential integrity, value domains, and data predicates |
 
-Không phải bất biến nào cũng có thể biểu diễn bằng một constraint đơn giản. Một quy tắc như “khách hàng được mua tối đa ba sản phẩm thuộc nhóm A trong một tháng nếu đang ở hạng B” có thể cần nhiều dữ liệu, thời gian và chính sách. Domain model hoặc domain service xác định ý nghĩa của quy tắc; transaction, khóa hoặc thiết kế dữ liệu sẽ bảo đảm cách thực thi phù hợp.
+Not every invariant can be expressed as a simple constraint. A rule such as "a customer may buy at most three items from category A per month while in tier B" may depend on multiple datasets, time windows, and policies. The domain model or domain service defines the rule's meaning; transactions, locks, or data design enforce it appropriately.
 
-## Đặt bất biến trong đúng ranh giới
+## Placing Invariants in the Right Boundary
 
-### Bất biến nội tại của Value Object
+### Intrinsic invariants of Value Objects
 
-Value Object tự bảo vệ tính hợp lệ của giá trị cấu thành. Ví dụ:
+Value Objects enforce the validity of their constituent values. Examples:
 
-- `Money` yêu cầu số tiền và tiền tệ hợp lệ.
-- `Quantity` yêu cầu số lượng và đơn vị đo tương thích.
-- `DateRange` yêu cầu ngày bắt đầu không sau ngày kết thúc theo quy tắc miền.
+- `Money` requires a valid amount and currency.
+- `Quantity` requires compatible numeric quantity and unit of measure.
+- `DateRange` requires start date not after end date per domain rules.
 
-Những điều kiện này nên được kiểm tra khi tạo value object. Nếu giá trị không hợp lệ, không nên để nó đi vào aggregate rồi mới phát hiện ở một bước lưu trữ xa hơn.
+These conditions should be checked when creating the value object. Invalid values should never enter an aggregate only to be caught at a distant persistence step.
 
-### Bất biến của Entity và Aggregate
+### Invariants of Entities and Aggregates
 
-Entity bảo vệ các quy tắc gắn với vòng đời của chính nó. Aggregate Root bảo vệ các bất biến cần được duy trì nhất quán trong toàn bộ aggregate.
+An Entity protects rules tied to its own lifecycle. An Aggregate Root protects invariants that must remain consistent across the entire aggregate.
 
-Ví dụ, `Order` có thể bảo vệ các điều kiện:
+For example, `Order` can protect conditions such as:
 
-- Chỉ đơn ở trạng thái nháp mới được thêm hoặc xóa dòng hàng.
-- Đơn được đặt phải có ít nhất một dòng hàng.
-- Dòng hàng phải có số lượng hợp lệ và giá đã chốt.
-- Đơn đã đặt không được thay đổi giá theo catalog hiện tại.
+- Only draft orders may add or remove order lines.
+- A placed order must contain at least one order line.
+- Order lines must have valid quantities and locked prices.
+- A placed order must not change prices according to current catalog updates.
 
-Các hành vi như `addLine()`, `removeLine()` và `place()` nên nằm trên `Order` hoặc các đối tượng miền có trách nhiệm. Application Service gọi hành vi đó; nó không tự sửa từng trường nội bộ để tạo ra trạng thái mới.
+Behaviors such as `addLine()`, `removeLine()`, and `place()` should reside on `Order` or responsible domain objects. The Application Service invokes those behaviors rather than mutating individual internal fields directly to construct new state.
 
-### Quy tắc phối hợp nhiều Aggregate
+### Cross-aggregate coordination rules
 
-Một quy tắc có thể liên quan đến nhiều aggregate. Ví dụ, đặt hàng cần kiểm tra khách hàng và giữ tồn kho. Không nên tự động gộp `Customer`, `Order` và `Inventory` vào cùng một aggregate chỉ để có một transaction lớn.
+A rule may involve multiple aggregates. For example, placing an order requires checking the customer and reserving inventory. Avoid automatically merging `Customer`, `Order`, and `Inventory` into one aggregate just to get a single large transaction.
 
-Hãy xác định:
+Determine:
 
-- Điều kiện nào phải đúng ngay khi một aggregate thay đổi?
-- Điều kiện nào có thể được xử lý qua quy trình nhiều bước?
-- Có thể chấp nhận trạng thái tạm thời hoặc nhất quán cuối cùng không?
-- Khi một bước thất bại, cần hành động bù trừ nào?
+- Which conditions must hold immediately when one aggregate changes?
+- Which conditions can be handled via a multi-step process?
+- Are temporary states or eventual consistency acceptable?
+- When a step fails, which compensating action is needed?
 
-Nếu một bất biến thực sự phải đúng nguyên tử trên nhiều dữ liệu, cần thiết kế cơ chế thực thi tương ứng: transaction ở một ranh giới lưu trữ phù hợp, constraint, khóa, reservation hoặc một mô hình dữ liệu khác. Không nên tuyên bố một quy tắc được bảo vệ chỉ vì đã gọi nhiều repository trong cùng một method.
+If an invariant truly must hold atomically across multiple pieces of data, design an appropriate enforcement mechanism: a transaction over an aligned storage boundary, constraints, locks, reservations, or a different data model. Never claim a rule is protected merely because multiple repositories were called in the same method.
 
-## Chọn constraint phù hợp
+## Choosing the Right Constraints
 
-### NOT NULL: dữ liệu bắt buộc
+### NOT NULL: mandatory data
 
-Dùng `NOT NULL` khi cột phải có giá trị đối với mọi bản ghi hợp lệ. Ví dụ, một dòng hàng luôn phải thuộc về đơn hàng và phải có số lượng.
+Use `NOT NULL` when a column must hold a value for every valid record. For instance, an order line must always belong to an order and have a quantity.
 
-Lưu ý: `CHECK (quantity > 0)` không thay thế `NOT NULL`. Trong SQL, biểu thức `CHECK` thường không loại bỏ giá trị `NULL` vì kết quả `UNKNOWN` không bị xem như `FALSE`. Nếu cột bắt buộc, hãy khai báo cả hai:
+Note: `CHECK (quantity > 0)` does not replace `NOT NULL`. In SQL, a `CHECK` expression typically does not reject `NULL` because `UNKNOWN` is not treated as `FALSE`. If a column is mandatory, declare both:
 
 ```sql
 quantity NUMERIC(18, 3) NOT NULL CHECK (quantity > 0)
 ```
 
-### CHECK: giới hạn miền giá trị
+### CHECK: restricting value domains
 
-Dùng `CHECK` cho điều kiện có thể đánh giá trên một hàng hoặc một biểu thức được DB hỗ trợ:
+Use `CHECK` for conditions evaluable on a single row or an expression supported by the database:
 
 ```sql
 CREATE TABLE inventory (
@@ -141,11 +141,11 @@ CREATE TABLE order_line (
 );
 ```
 
-Ví dụ dùng kiểu `UUID` và cú pháp phổ biến trong PostgreSQL. Kiểu dữ liệu, cú pháp và khả năng hỗ trợ constraint có thể khác theo hệ quản trị. `CHECK` trên `order_line` bảo vệ các điều kiện đơn giản của từng dòng. Nó không kiểm tra được toàn bộ quy tắc như “đơn đã đặt phải có ít nhất một dòng”, vì quy tắc đó liên quan đến trạng thái của hàng `orders` và tập dòng hàng.
+This example uses `UUID` types and syntax common in PostgreSQL. Data types, syntax, and constraint capabilities vary across database systems. `CHECK` on `order_line` protects simple per-line conditions. It cannot enforce rules like "a placed order must have at least one line," because that rule relates the `orders` row's status to the set of child rows.
 
-### UNIQUE: bảo vệ tính duy nhất dưới cạnh tranh
+### UNIQUE: protecting uniqueness under contention
 
-Giả sử hệ thống yêu cầu email đã chuẩn hóa phải duy nhất trong một tenant. Ở tầng domain, ứng dụng có thể kiểm tra trước để trả thông báo thân thiện. Nhưng hai yêu cầu đồng thời có thể cùng kiểm tra và cùng thấy email chưa tồn tại.
+Suppose the system requires normalized emails to be unique within a tenant. In the domain layer, the application can pre-check to return a friendly message. However, two concurrent requests can both pre-check and both observe that the email does not exist yet.
 
 ```sql
 CREATE TABLE customer_account (
@@ -157,17 +157,17 @@ CREATE TABLE customer_account (
 );
 ```
 
-Unique constraint là cơ chế cuối cùng ngăn hai transaction cùng tạo bản ghi trùng. Kiểm tra trước khi insert cải thiện trải nghiệm, nhưng không thay thế constraint. Khi constraint bị vi phạm, ứng dụng cần nhận diện đúng constraint và chuyển thành kết quả miền hoặc lỗi use case phù hợp, chẳng hạn `EmailAlreadyRegistered`.
+A unique constraint is the final mechanism preventing two transactions from creating duplicate records. Pre-insert checks improve user experience, yet do not replace constraints. When a constraint is violated, the application must recognize the specific constraint and translate it into a domain result or use-case error, such as `EmailAlreadyRegistered`.
 
-### FOREIGN KEY: bảo vệ tham chiếu
+### FOREIGN KEY: protecting references
 
-Foreign key bảo đảm bản ghi được tham chiếu tồn tại trong phạm vi cơ sở dữ liệu đó. Ví dụ, một dòng hàng không thể tham chiếu một đơn hàng không tồn tại.
+A foreign key guarantees that the referenced record exists within that database's scope. For example, an order line cannot reference a non-existent order.
 
-Tuy nhiên, không phải mọi aggregate reference đều cần foreign key vật lý. Nếu hai bounded context có kho dữ liệu độc lập, tham chiếu qua ID có thể được xác minh bằng hợp đồng tích hợp hoặc quy trình đồng bộ thay vì FK xuyên cơ sở dữ liệu. Không nên tạo phụ thuộc lưu trữ giữa các context chỉ để có một khóa ngoại tiện lợi.
+However, not every aggregate reference needs a physical foreign key. If two bounded contexts have independent data stores, ID references can be verified through integration contracts or synchronization workflows rather than cross-database FKs. Avoid creating tight storage coupling between contexts solely for a convenient foreign key.
 
-## Transaction: bảo vệ một nhóm thay đổi nguyên tử
+## Transactions: Protecting an Atomic Group of Changes
 
-Transaction giúp nhóm các thao tác ghi thành một đơn vị commit hoặc rollback. Ví dụ, khi lưu đơn hàng, bản ghi `orders` và các bản ghi `order_line` phải được lưu cùng nhau. Nếu một dòng hàng không hợp lệ hoặc thao tác ghi thất bại, transaction cần rollback để không còn một đơn hàng dở dang.
+Transactions group write operations into a single commit or rollback unit. For instance, when saving an order, the `orders` record and its `order_line` records must be persisted together. If a line is invalid or a write fails, the transaction must roll back so no half-written order remains.
 
 ```java
 @Transactional
@@ -179,39 +179,39 @@ public OrderId placeOrder(PlaceOrderCommand command) {
 }
 ```
 
-Ví dụ giả định repository lưu aggregate `Order` cùng các dòng hàng trong cùng transaction. `@Transactional` là annotation của Spring; transaction boundary thực tế còn phụ thuộc cấu hình, propagation, exception type và cách repository triển khai. Nếu cần gửi message sau khi lưu, không nên giả định lời gọi broker và transaction DB tự động nguyên tử với nhau; hãy xem xét Transactional Outbox.
+This example assumes the repository persists the `Order` aggregate along with its lines in the same transaction. `@Transactional` is Spring's annotation; actual transaction boundaries also depend on configuration, propagation, exception types, and repository implementation. If you need to publish a message after saving, do not assume a broker call and a DB transaction are automatically atomic together; consider the Transactional Outbox.
 
-### Transaction không tự động bảo vệ mọi bất biến
+### Transactions do not automatically protect all invariants
 
-Một transaction có thể đảm bảo tính nguyên tử của các thao tác bên trong, nhưng kết quả phụ thuộc isolation level, loại truy vấn và cơ chế khóa. Hai transaction có thể cùng đọc một giá trị cũ rồi cùng ghi dựa trên giá trị đó. Một transaction lớn cũng không tự động khiến mọi quy tắc nghiệp vụ xuyên nhiều aggregate trở nên an toàn.
+A transaction guarantees atomicity of operations within it, yet the outcome depends on isolation levels, query types, and locking mechanisms. Two transactions can still read the same stale value and both write based on it. Nor does a large transaction automatically make cross-aggregate business rules safe.
 
-Hãy phân biệt:
+Distinguish:
 
-- **Atomicity:** tất cả thay đổi trong transaction cùng commit hoặc cùng rollback.
-- **Consistency:** transaction phải đưa dữ liệu từ một trạng thái hợp lệ sang trạng thái hợp lệ theo các constraint và quy tắc được thực thi.
-- **Isolation:** các transaction đồng thời nhìn thấy và tác động lẫn nhau theo mức cô lập được chọn.
-- **Durability:** thay đổi đã commit được lưu bền vững theo bảo đảm của hệ quản trị.
+- **Atomicity:** all changes in the transaction commit or roll back together.
+- **Consistency:** the transaction moves data from one valid state to another according to enforced constraints and rules.
+- **Isolation:** concurrent transactions observe and affect each other according to the chosen isolation level.
+- **Durability:** committed changes persist durably as guaranteed by the DBMS.
 
-ACID là nhóm thuộc tính của transaction. Nó không thay thế việc thiết kế bất biến, isolation, locking và cách xử lý lỗi.
+ACID describes transaction properties. It does not replace designing invariants, isolation, locking, and error handling.
 
-## Đồng thời: vì sao kiểm tra trước khi ghi có thể sai?
+## Concurrency: Why Pre-Write Checks Can Fail
 
-### Race condition khi đặt chỗ hoặc trừ tồn kho
+### Race conditions when reserving or decrementing stock
 
-Giả sử tồn kho của một sản phẩm còn 5 chiếc. Hai yêu cầu đồng thời, mỗi yêu cầu đặt 4 chiếc:
+Suppose a product has 5 items in stock. Two concurrent requests each order 4 items:
 
-1. Transaction A đọc tồn kho là 5 và thấy đủ hàng.
-2. Transaction B cũng đọc tồn kho là 5 và thấy đủ hàng.
-3. A trừ 4, còn 1.
-4. B cũng trừ 4 dựa trên giá trị đã đọc trước đó.
+1. Transaction A reads stock as 5 and sees enough inventory.
+2. Transaction B also reads stock as 5 and sees enough inventory.
+3. A subtracts 4, leaving 1.
+4. B also subtracts 4 based on its previously read value.
 
-Nếu cách ghi không được bảo vệ, tồn kho có thể thành âm hoặc một thay đổi bị ghi đè. Việc kiểm tra `available >= requested` trong Java trước khi ghi không đủ, vì cả hai request đều có thể vượt qua kiểm tra trước khi một request cập nhật.
+Without write protection, stock can turn negative or one update can be overwritten. Checking `available >= requested` in Java before writing is insufficient, because both requests can pass the check before either writes.
 
-Đây là race condition kiểu **check-then-act**. Cần gắn điều kiện kiểm tra với thao tác cập nhật nguyên tử hoặc dùng cơ chế concurrency phù hợp.
+This is a **check-then-act** race condition. The check must be bound to an atomic update operation or protected by an appropriate concurrency mechanism.
 
-### Cập nhật có điều kiện trong một câu lệnh
+### Conditional updates in a single statement
 
-Với một phép giữ hàng đơn giản, có thể dùng câu lệnh cập nhật có điều kiện:
+For a simple reservation, you can use a conditional update statement:
 
 ```sql
 UPDATE inventory
@@ -222,20 +222,20 @@ WHERE product_id = :product_id
   AND available_quantity >= :requested;
 ```
 
-Ứng dụng kiểm tra số dòng được cập nhật:
+The application checks the number of updated rows:
 
-- Một dòng được cập nhật: giữ hàng thành công.
-- Không có dòng được cập nhật: sản phẩm không tồn tại, số lượng không hợp lệ hoặc tồn kho không đủ; có thể cần truy vấn thêm để phân biệt các trường hợp.
+- One row updated: reservation succeeded.
+- Zero rows updated: product does not exist, quantity is invalid, or stock is insufficient; an extra query may be needed to distinguish cases.
 
-Điều kiện và phép trừ nằm trong cùng một câu lệnh. Hệ quản trị thực hiện cập nhật có kiểm soát cạnh tranh trên bản ghi, nhờ đó hai yêu cầu không thể cùng tiêu thụ một lượng tồn kho ban đầu như thể không có request kia. Cần chạy trong transaction và xử lý kết quả cập nhật rõ ràng.
+The condition and decrement reside in the same statement. The DBMS executes the update with row-level concurrency control, preventing two requests from both consuming the initial stock as if the other did not exist. Run within a transaction and handle the update count explicitly.
 
-`CHECK (available_quantity >= 0)` vẫn hữu ích như lớp bảo vệ cuối cùng. Câu lệnh cập nhật nguyên tử xử lý quy tắc cạnh tranh của thao tác giữ hàng; `CHECK` ngăn mọi đường ghi lưu tồn kho âm.
+`CHECK (available_quantity >= 0)` remains valuable as a final guard. The conditional atomic update enforces the reservation's concurrency rule; `CHECK` prevents any write path from storing negative stock.
 
 ### Optimistic locking
 
-**Optimistic locking** phù hợp khi xung đột không quá thường xuyên và hệ thống muốn phát hiện thay đổi đồng thời thay vì khóa bản ghi trong suốt quá trình đọc-sửa.
+**Optimistic locking** fits when conflicts are relatively infrequent and the system prefers detecting concurrent edits rather than locking records throughout read-modify cycles.
 
-Một entity persistence có thể chứa trường version:
+A persistence entity can include a version field:
 
 ```java
 @Entity
@@ -251,35 +251,35 @@ public class InventoryRecord {
 }
 ```
 
-Với JPA, `@Version` khiến câu lệnh update kiểm tra version đã đọc. Nếu transaction khác đã cập nhật bản ghi, update của transaction hiện tại không khớp version và ORM báo optimistic locking failure. Ứng dụng cần rollback transaction, tải lại trạng thái mới và quyết định retry hoặc trả lỗi xung đột theo nghiệp vụ.
+With JPA, `@Version` makes the update statement verify the version that was read. If another transaction updated the record, the current transaction's update matches zero versions and the ORM reports an optimistic locking failure. The application must roll back the transaction, reload the fresh state, and decide whether to retry or return a business conflict error.
 
-Không nên retry vô hạn. Retry chỉ an toàn khi hành động có thể thực hiện lại mà không tạo tác dụng phụ trùng lặp và khi số lần retry có giới hạn. Với thao tác thanh toán hoặc gửi thông điệp, cần idempotency và cơ chế phối hợp tương ứng.
+Do not retry indefinitely. Retries are safe only when the action can be re-executed without creating duplicate side effects and when attempts are bounded. For operations involving payments or messaging, use idempotency and corresponding coordination mechanisms.
 
 ### Pessimistic locking
 
-**Pessimistic locking** khóa bản ghi hoặc phạm vi dữ liệu để transaction khác phải chờ hoặc thất bại khi truy cập xung đột. Trong SQL, một truy vấn như `SELECT ... FOR UPDATE` có thể khóa các hàng được chọn cho đến khi transaction kết thúc, tùy hệ quản trị.
+**Pessimistic locking** locks records or data ranges so competing transactions wait or fail on conflicting access. In SQL, a query like `SELECT ... FOR UPDATE` can lock selected rows until the transaction ends, depending on the DBMS.
 
-Phương pháp này có thể phù hợp với dữ liệu tranh chấp cao hoặc khi cần đọc rồi thực hiện nhiều bước phụ thuộc cùng một trạng thái. Tuy nhiên, khóa lâu làm giảm throughput, tăng thời gian chờ và có nguy cơ deadlock. Cần giữ transaction ngắn, truy cập tài nguyên theo thứ tự nhất quán và xử lý timeout/deadlock.
+This approach can fit high-contention data or when multiple dependent steps must be executed against the same state after reading. However, holding locks long reduces throughput, increases wait times, and risks deadlocks. Keep transactions short, acquire resources in a consistent order, and handle timeouts/deadlocks.
 
-### Chọn chiến lược concurrency
+### Choosing a concurrency strategy
 
-| Chiến lược | Phù hợp khi | Chi phí và lưu ý |
+| Strategy | Best suited when | Costs and considerations |
 |---|---|---|
-| Optimistic locking | Xung đột ít hoặc vừa; có thể phát hiện và xử lý retry | Phải xử lý version conflict và retry có giới hạn |
-| Pessimistic locking | Xung đột cao hoặc cần tuần tự hóa một vùng dữ liệu | Giữ khóa lâu làm giảm khả năng xử lý đồng thời |
-| Conditional atomic update | Một quy tắc có thể biểu diễn trong một câu lệnh update | Cần kiểm tra số dòng ảnh hưởng và ánh xạ kết quả |
-| Unique/Check constraint | Duy nhất hoặc miền giá trị cần đúng ở mọi đường ghi | Phản hồi DB cần được chuyển thành lỗi phù hợp |
-| Serializable transaction | Một quy tắc phụ thuộc nhiều hàng cần mức cô lập mạnh | Có thể phát sinh serialization failure và cần retry |
+| Optimistic locking | Low-to-moderate contention; conflicts can be detected and retried | Must handle version conflicts and bounded retries |
+| Pessimistic locking | High contention or a data region needs serialization | Holding locks long reduces concurrency |
+| Conditional atomic update | A rule can be expressed in a single update statement | Must check affected row counts and map outcomes |
+| Unique/Check constraint | Uniqueness or value domains must hold across all write paths | DB errors must be translated into appropriate errors |
+| Serializable transaction | A rule spanning multiple rows needs strong isolation | Can raise serialization failures requiring retries |
 
-Không có chiến lược duy nhất phù hợp mọi tình huống. Hãy chọn theo tần suất tranh chấp, mức độ quan trọng của dữ liệu, chi phí retry, yêu cầu latency và khả năng của hệ quản trị.
+No single strategy fits every case. Choose based on contention frequency, data criticality, retry cost, latency requirements, and DBMS capabilities.
 
-## Kết hợp Domain Model và Database Constraint trong một luồng
+## Combining Domain Model and Database Constraints in One Flow
 
-Hãy xem ví dụ đặt đơn hàng có dòng hàng và giữ tồn kho.
+Consider an example of placing an order with lines and reserving inventory.
 
-### Trong Domain Model
+### In the Domain Model
 
-`OrderLine` kiểm tra số lượng dương và giá hợp lệ khi được tạo. `Order` kiểm tra chỉ đơn nháp mới được thêm dòng và chỉ đơn có dòng hàng mới được đặt. Những kiểm tra này giúp mọi caller nhận được lỗi miền rõ ràng trước khi ghi.
+`OrderLine` validates positive quantity and valid price upon creation. `Order` enforces that only draft orders can add lines and only orders with lines can be placed. These checks ensure callers receive clear domain errors before persistence.
 
 ```java
 public record OrderLine(Quantity quantity, Money unitPrice) {
@@ -318,11 +318,11 @@ public final class Order {
 }
 ```
 
-Các kiểu lỗi và `Quantity`/`Money` trong đoạn mã là minh họa. Mục tiêu là thể hiện quy tắc nằm trong mô hình miền và không cho phép caller tự gán trạng thái tùy ý.
+The error types and `Quantity`/`Money` in this snippet are illustrative. The goal is showing that rules live in the domain model and callers cannot assign arbitrary states directly.
 
-### Trong Database
+### In the Database
 
-Cơ sở dữ liệu có thể bảo vệ thêm các điều kiện đơn giản:
+The database can reinforce simple conditions:
 
 ```sql
 CREATE TABLE orders (
@@ -340,69 +340,69 @@ CREATE TABLE order_line (
 );
 ```
 
-Schema bảo vệ trạng thái thuộc tập cho phép, dòng hàng phải thuộc một đơn tồn tại, số lượng phải dương và đơn giá không âm. Quy tắc “đơn đã đặt phải có ít nhất một dòng” vẫn được bảo vệ trong hành vi `Order.place()` và transaction lưu aggregate. Nếu có nhiều đường ghi trực tiếp vào DB, cần đánh giá thêm trigger, stored procedure hoặc thiết kế lại luồng ghi; không nên giả định hai constraint trên đã kiểm tra được sự tồn tại của ít nhất một dòng hàng.
+The schema enforces allowed status values, requires each line to belong to an existing order, requires positive quantities, and forbids negative unit prices. The rule "a placed order must have at least one line" remains protected in `Order.place()` and the transaction persisting the aggregate. If direct DB write paths exist, evaluate triggers, stored procedures, or write-path redesign; never assume the two constraints above verify the presence of at least one order line.
 
-### Khi constraint bị vi phạm
+### When a constraint is violated
 
-Ngay cả khi domain model đã kiểm tra, constraint vẫn có thể bị vi phạm do cạnh tranh, dữ liệu cũ, migration, tác vụ quản trị hoặc một writer khác. Khi đó:
+Even when the domain model validates, constraints can still be violated due to contention, legacy data, migrations, admin tasks, or another writer. When that happens:
 
-1. Transaction phải rollback nếu lỗi làm transaction không còn hợp lệ.
-2. Persistence adapter nhận diện loại lỗi và constraint cụ thể nếu hệ quản trị cung cấp thông tin đó.
-3. Application layer ánh xạ sang lỗi use case hoặc kết quả phù hợp, ví dụ `EmailAlreadyRegistered`, `InsufficientStock` hoặc `ConcurrentModification`.
-4. Ghi log đủ ngữ cảnh để điều tra nhưng không lộ chi tiết nhạy cảm của dữ liệu.
-5. Không bắt mọi lỗi integrity rồi trả về cùng một thông báo; vi phạm foreign key, unique và check có nguyên nhân khác nhau.
+1. The transaction must roll back if the error leaves it invalid.
+2. The persistence adapter identifies the error type and specific constraint if the DBMS provides that metadata.
+3. The application layer maps it to a use-case error or appropriate outcome, such as `EmailAlreadyRegistered`, `InsufficientStock`, or `ConcurrentModification`.
+4. Log enough context for investigation without leaking sensitive data details.
+5. Do not catch all integrity errors and return a single generic message; foreign key, unique, and check violations have distinct causes.
 
-Tên constraint ổn định và quy ước ánh xạ lỗi giúp ứng dụng phân biệt nguyên nhân. Không nên dựa vào việc phân tích chuỗi thông báo lỗi DB nếu driver cung cấp mã SQL state hoặc tên constraint có cấu trúc.
+Stable constraint names and structured error mapping help the application distinguish root causes. Avoid parsing raw database error message strings when the driver provides SQL state codes or structured constraint names.
 
-## Khi nào dùng constraint, khi nào dùng quy tắc miền?
+## When to Use Constraints vs. Domain Rules
 
-| Loại quy tắc | Nơi bảo vệ chính | Bảo vệ bổ sung |
+| Rule type | Primary protection | Additional protection |
 |---|---|---|
-| Giá trị bắt buộc | Value Object/Entity kiểm tra ngữ nghĩa | `NOT NULL` |
-| Số lượng phải dương | `Quantity`/`OrderLine` | `CHECK (quantity > 0)` |
-| Mã định danh duy nhất | Quy tắc miền và use case | `PRIMARY KEY` hoặc `UNIQUE` |
-| Quan hệ bản ghi phải tồn tại | Aggregate/use case xác định ý nghĩa liên hệ | `FOREIGN KEY` khi cùng ranh giới lưu trữ |
-| Đơn hàng phải có dòng trước khi đặt | `Order` Aggregate Root | Transaction; cân nhắc cơ chế DB nếu có writer ngoài |
-| Tồn kho không âm | Quy tắc giữ hàng | `CHECK`, conditional update hoặc locking |
-| Không trùng lịch đặt | Chính sách đặt chỗ | Unique/exclusion constraint hoặc khóa/transaction phù hợp với DB |
-| Giảm giá theo hạng khách hàng và thời điểm | Domain policy/service | Lưu dấu vết quyết định và transaction phù hợp |
-| Quy tắc xuyên nhiều bounded context | Quy trình phối hợp/Saga và hợp đồng | Idempotency, outbox, reconciliation |
+| Mandatory value | Value Object/Entity validates semantics | `NOT NULL` |
+| Quantity must be positive | `Quantity`/`OrderLine` | `CHECK (quantity > 0)` |
+| Unique identifier | Domain rule and use case | `PRIMARY KEY` or `UNIQUE` |
+| Related record must exist | Aggregate/use case defines relationship meaning | `FOREIGN KEY` within same storage boundary |
+| Order must have lines before placement | `Order` Aggregate Root | Transaction; consider DB enforcement if external writers exist |
+| Non-negative stock | Reservation rule | `CHECK`, conditional update, or locking |
+| No double-booked schedules | Booking policy | Unique/exclusion constraint or DB-appropriate locks/transactions |
+| Discounts by customer tier and time | Domain policy/service | Persist decision audit trail and use appropriate transaction |
+| Rules across bounded contexts | Coordination workflow/Saga and contracts | Idempotency, outbox, reconciliation |
 
-Ranh giới “chính” không có nghĩa chỉ kiểm tra ở một nơi. Với những điều kiện quan trọng, domain model và DB có thể cùng bảo vệ một phần quy tắc ở các mức khác nhau. Điều cần tránh là hai nơi có hai định nghĩa khác nhau hoặc một constraint không được hiểu và ánh xạ lỗi đúng.
+"Primary" boundary does not mean checking in only one place. For critical rules, the domain model and database can both enforce parts of a rule at different layers. What to avoid is having two conflicting definitions or an unhandled constraint whose errors are misclassified.
 
-## Những sai lầm thường gặp
+## Common Mistakes
 
-| Sai lầm | Hệ quả | Cách điều chỉnh |
+| Mistake | Consequence | Adjustment |
 |---|---|---|
-| Chỉ kiểm tra trong Java rồi tin dữ liệu không thể sai | Các writer đồng thời hoặc đường ghi khác có thể phá bất biến | Dùng constraint và concurrency control phù hợp |
-| Đưa mọi quy tắc vào trigger hoặc stored procedure | Ngữ nghĩa miền khó nhìn thấy và khó kiểm thử cùng mô hình | Giữ quy tắc nghiệp vụ trong domain model; dùng DB để bảo vệ tính toàn vẹn phù hợp |
-| Nghĩ transaction mặc định giải quyết mọi race condition | Có thể vẫn gặp lost update hoặc write skew tùy isolation | Chọn isolation, version hoặc lock theo quy tắc |
-| Dùng `CHECK` thay `NOT NULL` | `NULL` có thể vẫn lọt qua biểu thức check | Khai báo cả `NOT NULL` khi bắt buộc |
-| Kiểm tra tồn kho rồi mới trừ ở hai câu lệnh tách rời | Hai request có thể cùng vượt qua kiểm tra | Dùng conditional update hoặc khóa/version |
-| Bắt mọi lỗi DB rồi báo “dữ liệu không hợp lệ” | Che giấu lỗi kỹ thuật và nguyên nhân khác nhau | Phân loại theo SQL state/constraint và ánh xạ có chủ đích |
-| Dùng FK xuyên bounded context độc lập | Tạo liên kết lưu trữ chặt giữa các context | Dùng ID qua hợp đồng tích hợp và xử lý đồng bộ |
-| Mở rộng transaction qua nhiều dịch vụ | Khó vận hành, khóa lâu hoặc cần distributed transaction | Dùng quy trình bất đồng bộ/Saga khi nghiệp vụ cho phép |
-| Retry mọi lỗi concurrency vô hạn | Tăng tải và có thể lặp tác dụng phụ | Retry giới hạn, idempotent và có chính sách backoff |
+| Checking only in Java and trusting data cannot go wrong | Concurrent writers or other write paths can break invariants | Combine with constraints and proper concurrency control |
+| Putting all rules in triggers or stored procedures | Domain semantics become obscured and hard to test alongside the model | Keep business rules in the domain model; use DB for appropriate integrity guards |
+| Assuming default transactions solve every race condition | Lost updates or write skew can still occur depending on isolation | Choose isolation, versioning, or locking per rule |
+| Using `CHECK` instead of `NOT NULL` | `NULL` can still slip past check predicates | Declare `NOT NULL` as well when required |
+| Checking stock and subtracting in two separate statements | Two requests can both pass the check | Use conditional updates or locking/versioning |
+| Catching all DB errors and returning "invalid data" | Masks technical bugs and distinct causes | Classify by SQL state/constraint and map intentionally |
+| Using FKs across independent bounded contexts | Creates tight storage coupling between contexts | Reference by ID via integration contracts and synchronize properly |
+| Stretching transactions across multiple services | Hard to operate, long locks, or requires distributed transactions | Use asynchronous workflows/Sagas when business allows |
+| Retrying concurrency errors infinitely | Amplifies load and can duplicate side effects | Bound retries, ensure idempotency, and use backoff policies |
 
-## Checklist rà soát bất biến và constraint
+## Invariant and Constraint Review Checklist
 
-Trước khi phát hành một luồng ghi quan trọng, hãy kiểm tra:
+Before releasing a critical write flow, verify:
 
-- [ ] Bất biến được mô tả bằng ngôn ngữ nghiệp vụ và có ví dụ hợp lệ/không hợp lệ.
-- [ ] Đã xác định bất biến thuộc Value Object, Entity, Aggregate hay quy trình nhiều bước.
-- [ ] Aggregate Root bảo vệ các bất biến nội bộ qua hành vi, không cho caller sửa tùy ý.
-- [ ] Các cột bắt buộc có `NOT NULL` và các miền giá trị đơn giản có `CHECK` phù hợp.
-- [ ] Các định danh duy nhất có `PRIMARY KEY`/`UNIQUE` làm lớp bảo vệ cuối.
-- [ ] Các quan hệ trong cùng ranh giới lưu trữ có foreign key phù hợp.
-- [ ] Đã kiểm tra `NULL` và semantics của constraint trong hệ quản trị đang dùng.
-- [ ] Transaction bao phủ đúng nhóm thay đổi cần nguyên tử.
-- [ ] Race condition đã được xem xét cho các luồng đọc-sửa-ghi.
-- [ ] Optimistic/pessimistic locking hoặc conditional update được chọn theo mức tranh chấp.
-- [ ] Lỗi constraint và concurrency được ánh xạ sang kết quả nghiệp vụ phù hợp.
-- [ ] Retry có giới hạn và không lặp tác dụng phụ.
-- [ ] Có log, metric và cách đối soát cho các luồng ghi quan trọng.
-- [ ] Ranh giới giữa bounded context không bị ràng buộc chặt bằng FK hoặc transaction không cần thiết.
+- [ ] Invariants are written in business language with valid and invalid examples.
+- [ ] Each invariant's scope is classified as Value Object, Entity, Aggregate, or multi-step workflow.
+- [ ] Aggregate Roots protect internal invariants via behavior, disallowing arbitrary caller mutation.
+- [ ] Mandatory columns have `NOT NULL` and simple value domains have appropriate `CHECK` constraints.
+- [ ] Unique identifiers have `PRIMARY KEY`/`UNIQUE` constraints as a final guard.
+- [ ] Relationships within the same storage boundary have appropriate foreign keys.
+- [ ] `NULL` handling and constraint semantics in the target DBMS have been verified.
+- [ ] Transactions cover the exact set of changes requiring atomicity.
+- [ ] Race conditions have been analyzed for read-modify-write flows.
+- [ ] Optimistic/pessimistic locking or conditional updates are chosen based on contention.
+- [ ] Constraint and concurrency errors are mapped to appropriate business outcomes.
+- [ ] Retries are bounded and do not duplicate side effects.
+- [ ] Logging, metrics, and reconciliation exist for critical write flows.
+- [ ] Bounded context boundaries are not tightly coupled by unnecessary FKs or transactions.
 
-## Kết luận
+## Conclusion
 
-Domain model và cơ sở dữ liệu bảo vệ bất biến ở hai góc nhìn bổ sung cho nhau. Mô hình miền diễn đạt ý nghĩa, trạng thái và hành vi; constraint bảo vệ dữ liệu đã lưu trước các đường ghi khác nhau và cạnh tranh; transaction cùng concurrency control bảo đảm các thay đổi diễn ra theo mức nhất quán mà nghiệp vụ yêu cầu. Khi đặt mỗi quy tắc đúng ranh giới, chọn constraint phù hợp và xử lý lỗi có chủ đích, hệ thống vừa dễ hiểu với chuyên gia nghiệp vụ vừa vững chắc trước các tình huống ghi dữ liệu thực tế.
+The domain model and the database protect invariants from two complementary perspectives. The domain model expresses meaning, state, and behavior; constraints safeguard stored data against alternative write paths and contention; transactions and concurrency control ensure changes occur with the consistency level the business demands. By placing each rule in the right boundary, selecting appropriate constraints, and handling errors deliberately, a system stays both expressive to domain experts and resilient under real-world write loads.

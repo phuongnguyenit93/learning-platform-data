@@ -1,60 +1,60 @@
-# Phụ thuộc nội bộ và những quan hệ ảnh hưởng thứ tự reactor trong Maven
+# Internal Dependencies and the Relationships Affecting Reactor Order in Maven
 
-Một project Maven nhiều module không phải chỉ là “chạy các thư mục theo thứ tự được ghi trong `<modules>`”. **Maven Reactor** thu thập các projects tham gia một lệnh build, xác định **quan hệ phụ thuộc có hiệu lực** giữa chúng, sắp xếp một thứ tự xây dựng hợp lệ, rồi thực hiện các lifecycle phases hoặc plugin goals trên các projects được chọn.
+A multi-module Maven project is not merely "running directories in the order written inside `<modules>`." **Maven Reactor** collects the projects participating in a build command, determines the **effective dependency relationships** between them, sorts a valid build order, and then executes lifecycle phases or plugin goals on the selected projects.
 
-Giả sử workspace có ba module:
+Suppose a workspace has three modules:
 
 ```text
-core       -> thư viện tính tiền
-service    -> dùng core để định dạng hóa đơn
-app        -> dùng service để in kết quả
+core       -> billing math library
+service    -> uses core to format invoices
+app        -> uses service to print output
 ```
 
-Nếu `service` khai báo một **project dependency** lên `core` và `app` khai báo dependency lên `service`, reactor phải xây theo chiều:
+If `service` declares a **project dependency** on `core` and `app` declares a dependency on `service`, the reactor must build in the direction:
 
 ```text
 core  --->  service  --->  app
 ```
 
-**Ngay cả khi aggregator viết `<modules>` theo thứ tự ngược là `app`, `service`, `core`, Maven vẫn nhận ra các cạnh phụ thuộc và sắp xếp lại.** Việc sửa thứ tự `<modules>` chỉ để chữa lỗi không resolve được artifact thường không giải quyết được nguyên nhân gốc: sai dependency coordinates, thiếu declaration, lỗi reactor selection hoặc lifecycle phase không tạo artifact cần thiết.
+**Even if the aggregator writes `<modules>` in the reverse order `app`, `service`, `core`, Maven still detects the dependency edges and reorders them.** Editing `<modules>` order just to fix unresolved artifact errors usually fails to address the root cause: wrong dependency coordinates, missing declaration, reactor selection error, or a lifecycle phase that has not produced the required artifact.
 
-Trong tài liệu **Apache Maven 3 – Guide to Working with Multiple Modules**, các quan hệ được dùng để reactor sorting gồm:
-1. **Project dependency** đến một module khác trong build.
-2. **Plugin declaration** tham chiếu đến một module trong build.
-3. **Plugin dependency** tham chiếu đến một module trong build.
-4. **Build extension declaration** tham chiếu đến một module trong build.
-5. **Parent relationship** khi parent cũng là một project trong reactor.
-6. Cuối cùng, **thứ tự trong `<modules>`** để quyết định giữa các projects không bị ràng buộc bởi những quan hệ trên.
+In **Apache Maven 3 – Guide to Working with Multiple Modules**, the relationships used for reactor sorting include:
+1. A **project dependency** on another module in the build.
+2. A **plugin declaration** referencing a module in the build.
+3. A **plugin dependency** referencing a module in the build.
+4. A **build extension declaration** referencing a module in the build.
+5. A **parent relationship** when the parent is also a project in the reactor.
+6. Finally, **order in `<modules>`** to decide between projects not constrained by the relationships above.
 
-**Quan trọng:** reactor chỉ xét các quan hệ **được instantiated/thực sự khai báo sử dụng**. Những entry chỉ nằm trong `<dependencyManagement>` hay `<pluginManagement>` **không tự tạo cạnh quyết định thứ tự build**.
+**Important:** the reactor considers only relationships that are **instantiated/actually declared in use**. Entries residing solely in `<dependencyManagement>` or `<pluginManagement>` **do not automatically create build-order edges**.
 
-Bài này làm rõ **aggregation, inheritance, dependency graph và reactor sorting**, thực hành **Java 17 + Maven ba module** với thứ tự module cố tình đảo ngược, thử các lệnh `-pl`, `-am`, `-amd`, `-rf`, `-N` và `-T`, rồi chẩn đoán các trường hợp lỗi do vòng phụ thuộc, phiên bản, package phase, plugin hoặc reactor subset.
+This lesson clarifies **aggregation, inheritance, dependency graph, and reactor sorting**, practices a **three-module Java 17 + Maven build** with intentionally reversed module order, tests `-pl`, `-am`, `-amd`, `-rf`, `-N`, and `-T` commands, and diagnoses failure cases caused by cycles, versions, package phase, plugins, or reactor subsets.
 
-Các lệnh và POM chính minh họa hành vi **Maven 3.9.x** với JDK 17+, Maven Compiler Plugin 3.14.1, JUnit Jupiter 5.11.4 và Maven Surefire Plugin 3.6.1. Maven 4 có mô hình subprojects và tùy chọn selection/resume được tài liệu riêng giải thích, nên **không áp mọi chi tiết dưới đây cho Maven 4 mà không kiểm tra khác biệt phiên bản**.
+The primary commands and POMs illustrate **Maven 3.9.x** behavior with JDK 17+, Maven Compiler Plugin 3.14.1, JUnit Jupiter 5.11.4, and Maven Surefire Plugin 3.6.1. Maven 4 has a subprojects model and selection/resume options explained in separate documentation, so **do not apply all details below to Maven 4 without checking version differences**.
 
-## 1. Ba lớp khái niệm: module, dependency và reactor
+## 1. Three Conceptual Layers: Module, Dependency, and Reactor
 
-| Khái niệm | Câu hỏi trả lời | Ví dụ |
+| Concept | Question Answered | Example |
 | --- | --- | --- |
-| **Maven project/module** | POM nào mô tả một đơn vị build? | `core/pom.xml` |
-| **Aggregator** | Project nào tập hợp các subprojects để chạy chung? | Root có `<modules>` |
-| **Parent POM** | Project nào cung cấp inheritance về properties, dependencies, plugins? | Các child có `<parent>` |
-| **Project dependency** | Project nào sử dụng artifact của project nào? | `service` phụ thuộc `core` |
-| **Reactor** | Maven thu thập, chọn, sắp xếp và build projects như thế nào trong một invocation? | `mvn clean verify` từ root |
-| **Repository** | Artifacts đã install/deploy được resolve ở đâu ngoài reactor? | `~/.m2/repository` hoặc remote mirror |
-| **Build lifecycle** | Khi xây một module, Maven chạy tới phase nào? | `compile`, `test`, `package`, `verify` |
+| **Maven project/module** | Which POM describes a build unit? | `core/pom.xml` |
+| **Aggregator** | Which project gathers subprojects to run together? | Root with `<modules>` |
+| **Parent POM** | Which project provides inheritance for properties, dependencies, plugins? | Children have `<parent>` |
+| **Project dependency** | Which project uses which project's artifact? | `service` depends on `core` |
+| **Reactor** | How does Maven collect, select, sort, and build projects in one invocation? | `mvn clean verify` from root |
+| **Repository** | Where are installed/deployed artifacts resolved outside the reactor? | `~/.m2/repository` or remote mirror |
+| **Build lifecycle** | When building a module, up to which phase does Maven run? | `compile`, `test`, `package`, `verify` |
 
-Cùng một module có thể vừa là child trong aggregator vừa là library dependency của một module khác. Tuy nhiên:
+The same module can be both a child in an aggregator and a library dependency of another module. However:
 
-- **Được liệt kê trong `<modules>`** chỉ có nghĩa project được aggregator thu thập, **không tự có mặt trên compile classpath** của project khác.
-- **Có `<parent>`** cho phép inheritance và tạo ràng buộc parent trong reactor, **không tự khai báo project dependency đến JAR của parent**.
-- **Có `<dependency>`** mới diễn đạt quan hệ sử dụng artifact trong project dependency graph.
-- **Có `<dependencyManagement>`** chỉ quản lý version/scope/defaults khi dependency được dùng thực tế; bản thân nó không đưa library vào classpath hay tự tạo cạnh reactor sorting.
-- **Có `<pluginManagement>`** giúp định nghĩa version/configuration khi plugin được sử dụng; bản thân entry quản lý không phải plugin declaration thực tế dùng để xét quan hệ với plugin module.
+- **Being listed in `<modules>`** only means the project is collected by the aggregator; it **does not automatically appear on another project's compile classpath**.
+- **Having `<parent>`** enables inheritance and creates a parent constraint in the reactor; it **does not automatically declare a project dependency on a parent JAR**.
+- **Having `<dependency>`** expresses artifact usage in the project dependency graph.
+- **Having `<dependencyManagement>`** only manages version/scope/defaults when a dependency is actually used; by itself it neither adds a library to the classpath nor creates a reactor sorting edge.
+- **Having `<pluginManagement>`** defines version/configuration when a plugin is used; a management entry alone is not an actual plugin declaration used to determine ordering with a plugin module.
 
-### 1.1. Aggregation không đồng nghĩa inheritance
+### 1.1. Aggregation Is Not Synonymous with Inheritance
 
-**Aggregator POM**:
+An **Aggregator POM**:
 
 ```xml
 <modules>
@@ -64,7 +64,7 @@ Cùng một module có thể vừa là child trong aggregator vừa là library 
 </modules>
 ```
 
-nói Maven thu thập ba child projects. **Parent reference** trong child:
+tells Maven to collect three child projects. A **Parent reference** in a child:
 
 ```xml
 <parent>
@@ -75,11 +75,11 @@ nói Maven thu thập ba child projects. **Parent reference** trong child:
 </parent>
 ```
 
-nói child kế thừa cấu hình từ POM đó. Hai cơ chế thường cùng nằm trên một root project, nhưng **có thể tách biệt**: một aggregator có thể tập hợp projects không kế thừa nó, và một project có thể kế thừa parent POM nhưng không được parent đó aggregate trong build hiện tại.
+tells the child to inherit configuration from that POM. Both mechanisms often sit on the same root project, yet they **can be separated**: an aggregator can gather projects that do not inherit from it, and a project can inherit a parent POM without being aggregated by that parent in the current build.
 
-### 1.2. Thứ tự liệt kê và thứ tự xây dựng
+### 1.2. Declaration Order vs. Build Order
 
-Ví dụ aggregator cố ý ghi:
+For example, the aggregator intentionally writes:
 
 ```xml
 <modules>
@@ -89,50 +89,50 @@ Ví dụ aggregator cố ý ghi:
 </modules>
 ```
 
-Thứ tự này chỉ là input thu thập projects và có thể là **tie-breaker** nếu không tồn tại ràng buộc khác. Nếu có graph:
+This order is only an input for collecting projects and can act as a **tie-breaker** if no other constraints exist. Given the graph:
 
 ```text
 app    --depends-on--> service
 service --depends-on--> core
 ```
 
-thì thứ tự xây dựng hợp lệ là `core` trước `service` trước `app`. Reactor không chạy theo ý người ghi `<modules>` khi điều đó vi phạm project dependency.
+then the valid build order is `core` before `service` before `app`. The reactor does not follow the `<modules>` writer's order when doing so violates project dependencies.
 
-## 2. Cách đọc graph mà không đảo chiều quan hệ
+## 2. How to Read the Graph Without Reversing Relationship Direction
 
-Trong bài, quy ước:
+In this lesson, the convention is:
 
-> `A --depends-on--> B` nghĩa là **A cần B**; khi build cần đặt **B trước A**.
+> `A --depends-on--> B` means **A needs B**; during the build, **B must come before A**.
 
-Ví dụ:
+Example:
 
 ```text
 app --depends-on--> service --depends-on--> core
 ```
 
-Diễn đạt thứ tự build:
+Expressing build order:
 
 ```text
 core -> service -> app
 ```
 
-Hai sơ đồ mô tả **cùng một graph**, nhưng mũi tên trong sơ đồ thứ nhất là **cần**, còn mũi tên trong sơ đồ thứ hai là **được build trước**. Luôn ghi rõ chiều khi thảo luận dependency để tránh đảo ngược.
+Both diagrams describe the **same graph**, yet the arrow in the first diagram means **needs**, whereas the arrow in the second diagram means **is built before**. Always state direction clearly when discussing dependencies to avoid inversion.
 
-Nếu hai modules không có quan hệ nào:
+If two modules have no relationship:
 
 ```text
 docs       tooling
    \        /
-    (không có project dependency)
+     (no project dependency)
 ```
 
-Maven có thể dùng thứ tự khai báo modules để phân xử khi build **tuần tự**. Nhưng khi dùng reactor parallel build `-T`, các project độc lập có thể chạy đồng thời; **thứ tự xuất hiện của log không phải một contract tuyệt đối**.
+Maven can use module declaration order to break ties during a **sequential** build. However, when using a parallel reactor build `-T`, independent projects can run concurrently; **log appearance order is not an absolute contract**.
 
-## 3. Sáu quan hệ được Reactor sorting xét đến
+## 3. Six Relationships Considered by Reactor Sorting
 
-### 3.1. Quan hệ 1: Project dependency đến module khác
+### 3.1. Relationship 1: Project Dependency on Another Module
 
-Đây là trường hợp phổ biến nhất. Trong `service/pom.xml`:
+This is the most common case. In `service/pom.xml`:
 
 ```xml
 <dependencies>
@@ -144,15 +144,15 @@ Maven có thể dùng thứ tự khai báo modules để phân xử khi build **
 </dependencies>
 ```
 
-Khi `core` là module trong reactor cùng `groupId:artifactId:version`, Maven biết `service` cần artifact của `core`. Reactor phải đặt `core` trước `service` theo ràng buộc build.
+When `core` is a module in the reactor with the same `groupId:artifactId:version`, Maven knows `service` needs `core`'s artifact. The reactor must place `core` before `service` as a build constraint.
 
-**Lưu ý:** project dependency không đòi scope `compile`. Những dependency thực sự được khai báo ở scope `test`, `provided`, `runtime`... vẫn có thể tạo quan hệ trong build graph khi trỏ đến module trong reactor, dù chúng có **classpaths/transitivity** khác nhau. Đừng nhầm reactor edge với “classpath compile giống nhau cho mọi scope”.
+**Note:** a project dependency does not require `compile` scope. Actual dependencies declared in `test`, `provided`, `runtime`, etc., still create a relationship in the build graph when pointing to a module in the reactor, even though they have different **classpaths/transitivity**. Do not confuse a reactor edge with "identical compile classpath across all scopes."
 
-Một dependency trỏ đến GAV sai hoặc version khác có thể không khớp module nào trong reactor. Khi đó Maven có thể phải resolve artifact từ repository; việc thay `<modules>` không chữa được mismatch này.
+A dependency pointing to the wrong GAV or a different version will not match any module in the reactor. Maven will then try to resolve the artifact from repositories; changing `<modules>` cannot fix this mismatch.
 
-### 3.2. Quan hệ 2: Plugin declaration tham chiếu đến module khác
+### 3.2. Relationship 2: Plugin Declaration Referencing Another Module
 
-Giả sử một module của reactor thật sự xây dựng **Maven plugin artifact** và module khác khai báo dùng plugin đó trong `<build><plugins>`:
+Suppose a module in the reactor actually builds a **Maven plugin artifact**, and another module declares that plugin in `<build><plugins>`:
 
 ```xml
 <build>
@@ -166,13 +166,13 @@ Giả sử một module của reactor thật sự xây dựng **Maven plugin art
 </build>
 ```
 
-Đây là **snippet khái niệm**, không phải phần của lab ba module. Module `custom-build-plugin` phải là Maven plugin hợp lệ, thường dùng packaging `maven-plugin` và cấu hình descriptor/goal phù hợp. Khi plugin project nằm trong reactor, plugin declaration thực tế là một quan hệ mà reactor sorting có thể sử dụng.
+This is a **conceptual snippet**, not part of the three-module lab. Module `custom-build-plugin` must be a valid Maven plugin, typically using `maven-plugin` packaging and appropriate descriptor/goal configuration. When the plugin project is in the reactor, an actual plugin declaration is a relationship reactor sorting can use.
 
-**Đừng coi plugin declaration là project dependency của code ứng dụng.** Plugin chạy trong **Maven build classloader/plugin realm**; nó không tự đưa plugin classes lên application runtime classpath.
+**Do not treat a plugin declaration as an application code project dependency.** A plugin runs inside the **Maven build classloader/plugin realm**; it does not automatically put plugin classes on the application runtime classpath.
 
-### 3.3. Quan hệ 3: Plugin dependency đến module khác
+### 3.3. Relationship 3: Plugin Dependency on Another Module
 
-Một plugin được cấu hình có thể cần một JAR helper do một module nội bộ tạo:
+A configured plugin may require a helper JAR produced by an internal module:
 
 ```xml
 <plugin>
@@ -189,13 +189,13 @@ Một plugin được cấu hình có thể cần một JAR helper do một modu
 </plugin>
 ```
 
-Đây là snippet để phân biệt **`<plugin><dependencies>`** với **project `<dependencies>`**; lab chính không có `build-helper`. Khi `build-helper` là một reactor project, plugin dependency có thể tạo ràng buộc sorting.
+This snippet distinguishes **`<plugin><dependencies>`** from **project `<dependencies>`**; the main lab has no `build-helper`. When `build-helper` is a reactor project, the plugin dependency can create a sorting constraint.
 
-Nhưng helper trong plugin realm **không trở thành dependency runtime** của Java application chỉ vì plugin dùng nó. Nếu main source muốn import một class từ helper, project cần dependency phù hợp riêng.
+However, a helper in the plugin realm **does not become a runtime dependency** of the Java application just because a plugin uses it. If main source wants to import a class from the helper, the project needs its own appropriate dependency.
 
-### 3.4. Quan hệ 4: Build extension declaration
+### 3.4. Relationship 4: Build Extension Declaration
 
-Maven hỗ trợ build extensions để mở rộng hành vi build, packaging hoặc lifecycle. Một cấu hình minh họa:
+Maven supports build extensions to extend build, packaging, or lifecycle behavior. An illustrative configuration:
 
 ```xml
 <build>
@@ -209,13 +209,13 @@ Maven hỗ trợ build extensions để mở rộng hành vi build, packaging ho
 </build>
 ```
 
-Nếu `internal-build-extension` là module của build, quan hệ này nằm trong tập reactor sorting được Maven 3 guide liệt kê.
+If `internal-build-extension` is a module in the build, this relationship is among the reactor sorting criteria listed in the Maven 3 guide.
 
-**Cảnh báo thực hành:** build extensions có thể được Maven resolve **rất sớm khi đọc/tạo project model**, trước một số phase. Vì vậy dù reactor nhận biết một quan hệ sorting, không có nghĩa một custom extension chưa từng được build sẽ **luôn tự bootstrap thành công trong cùng một invocation**. Hãy kiểm tra plugin/extension packaging, Maven version, cơ chế resolution, hoặc build/install extension trước nếu thực tế cần.
+**Practical warning:** build extensions can be resolved by Maven **very early while reading/constructing the project model**, before several phases. Therefore, even though the reactor recognizes a sorting relationship, a custom extension that has never been built before will **not always bootstrap successfully in the same invocation**. Check plugin/extension packaging, Maven version, resolution mechanisms, or build/install the extension beforehand if needed in practice.
 
-### 3.5. Quan hệ 5: Parent project ở trong reactor
+### 3.5. Relationship 5: Parent Project Inside the Reactor
 
-Một child POM có:
+A child POM has:
 
 ```xml
 <parent>
@@ -226,30 +226,30 @@ Một child POM có:
 </parent>
 ```
 
-Nếu parent project nằm trong tập project của reactor, Maven có quan hệ parent-child để xử lý build order/model. Parent thường dùng packaging `pom` và thường xuất hiện trước children trong reactor summary.
+If the parent project is in the reactor's project set, Maven has a parent-child relationship for build order/model handling. The parent usually uses `pom` packaging and usually appears before children in the reactor summary.
 
-Tuy nhiên, **parent reference không giống dependency JAR**:
-- Nó cung cấp inheritance: properties, dependencyManagement, pluginManagement và cấu hình khác.
-- Nó không tự đưa artifact Java của parent vào test/runtime classpath child.
-- Parent POM có thể đến từ repository ngoài reactor, khi đó không cần một module parent trong build hiện tại.
-- `relativePath` là hint về vị trí parent POM trên filesystem, không phải quy tắc khiến một module tự trở thành sibling dependency.
+However, **a parent reference is not like a JAR dependency**:
+- It provides inheritance: properties, dependencyManagement, pluginManagement, and other config.
+- It does not automatically put a parent's Java artifact onto the child's test/runtime classpath.
+- A parent POM can come from a repository outside the reactor, in which case no parent module is needed in the current build.
+- `relativePath` is a hint for locating the parent POM on the filesystem, not a rule turning a module into a sibling dependency.
 
-### 3.6. Quan hệ 6: Thứ tự trong `<modules>` để phân xử
+### 3.6. Relationship 6: `<modules>` Order for Tie-Breaking
 
-Sau khi xét các ràng buộc đã instantiated, Maven mới dùng thứ tự khai báo modules khi cần phân xử giữa các projects độc lập. **Không xem thứ tự trong `<modules>` là giải pháp thay thế dependency declaration.**
+After considering instantiated constraints, Maven falls back to module declaration order when breaking ties between independent projects. **Do not treat `<modules>` order as a substitute for a dependency declaration.**
 
-Ví dụ có bốn modules `core`, `service`, `app` và `docs`:
-- `service` cần `core`.
-- `app` cần `service`.
-- `docs` độc lập.
+For example, given four modules `core`, `service`, `app`, and `docs`:
+- `service` needs `core`.
+- `app` needs `service`.
+- `docs` is independent.
 
-Reactor phải bảo đảm `core` trước `service` trước `app`. Module `docs` có thể được đặt theo tie-breaker hoặc chạy đồng thời khi parallel build; không nên cố suy luận “docs phải luôn cuối” chỉ vì `<modules>` ghi nó cuối.
+The reactor must ensure `core` before `service` before `app`. Module `docs` can be placed by the tie-breaker or run concurrently during a parallel build; do not assume "`docs` must always be last" simply because `<modules>` lists it last.
 
-## 4. Hai quản lý không tạo cạnh: dependencyManagement và pluginManagement
+## 4. Two Management Elements That Do Not Create Edges: dependencyManagement and pluginManagement
 
-### 4.1. dependencyManagement chỉ quản lý khi dependency được dùng
+### 4.1. dependencyManagement Only Manages When a Dependency Is Used
 
-Giả sử parent POM chứa:
+Suppose the parent POM contains:
 
 ```xml
 <dependencyManagement>
@@ -263,9 +263,9 @@ Giả sử parent POM chứa:
 </dependencyManagement>
 ```
 
-Nó **không tự tạo project dependency từ parent đến `core`**, cũng không khiến mọi child phụ thuộc `core`.
+It **does not create a project dependency from the parent to `core`**, nor does it make every child depend on `core`.
 
-Chỉ khi child thực sự khai báo:
+Only when the child actually declares:
 
 ```xml
 <dependencies>
@@ -276,13 +276,13 @@ Chỉ khi child thực sự khai báo:
 </dependencies>
 ```
 
-thì entry quản lý mới cung cấp version và tạo một project dependency thực tế, từ đó có reactor edge nếu GAV khớp một module hiện diện.
+does the management entry supply the version and create an actual project dependency, producing a reactor edge if the GAV matches a present module.
 
-Một BOM imported qua `dependencyManagement` cũng quản lý versions, không tự biến toàn bộ artifacts được liệt kê trong BOM thành dependencies của project.
+A BOM imported via `dependencyManagement` likewise manages versions without turning all artifacts listed in the BOM into project dependencies.
 
-### 4.2. pluginManagement không tự kích hoạt custom plugin
+### 4.2. pluginManagement Does Not Automatically Trigger a Custom Plugin
 
-Ví dụ parent quản lý:
+For example, the parent manages:
 
 ```xml
 <pluginManagement>
@@ -296,13 +296,13 @@ Ví dụ parent quản lý:
 </pluginManagement>
 ```
 
-Đây chỉ là entry quản lý. Khi plugin **được instantiate** bằng declaration/goal execution thực tế trong build, reactor mới xét quan hệ plugin tương ứng.
+This is only a management entry. Only when the plugin **is instantiated** via an actual declaration/goal execution in the build does the reactor consider the corresponding plugin relationship.
 
-**Nuance:** pluginManagement vẫn có thể điều chỉnh **version/cấu hình của một plugin đã được lifecycle mặc định bind** (như Compiler/Surefire đối với packaging `jar`). Nhưng chỉ một entry management trỏ đến custom plugin module **không tự kích hoạt plugin mới**, không tự tạo một cạnh build order đến plugin module đó.
+**Nuance:** `pluginManagement` can still adjust the **version/configuration of a plugin already bound by the default lifecycle** (such as Compiler/Surefire for `jar` packaging). However, a management entry pointing to a custom plugin module alone **does not automatically activate a new plugin** or create a build-order edge to that plugin module.
 
-## 5. Lab hoàn chỉnh: reactor ba module, modules liệt kê ngược
+## 5. Complete Lab: Three-Module Reactor with Modules Listed in Reverse
 
-Ta tạo workspace:
+We create the workspace:
 
 ```text
 reactor-order-lab/
@@ -322,17 +322,17 @@ reactor-order-lab/
     └── src/main/java/dev/training/reactor/app/BillingCli.java
 ```
 
-**Phân vai:**
-- `core` chỉ phụ thuộc Java 17 standard library; xây độc lập với `service/app`.
-- `service` **thực sự phụ thuộc** `core`.
-- `app` **thực sự phụ thuộc** `service`, và sử dụng chức năng của `core` gián tiếp.
-- Root cố ý đặt `<modules>` = `app`, `service`, `core` để kiểm chứng Maven reactor **không làm theo thứ tự đó** nếu có dependency edges.
+**Roles:**
+- `core` depends only on the Java 17 standard library; builds independently of `service/app`.
+- `service` **actually depends** on `core`.
+- `app` **actually depends** on `service`, and uses `core`'s functionality indirectly.
+- Root intentionally sets `<modules>` = `app`, `service`, `core` to verify that the Maven reactor **does not follow that order** when dependency edges exist.
 
-Lab dùng Maven 3.9.x, JDK 17+, Maven Compiler Plugin 3.14.1, JAR Plugin 3.4.2, Surefire Plugin 3.6.1 và JUnit Jupiter 5.11.4. Lần đầu cần Maven Central hoặc mirror phù hợp để tải plugins/JUnit.
+The lab uses Maven 3.9.x, JDK 17+, Maven Compiler Plugin 3.14.1, JAR Plugin 3.4.2, Surefire Plugin 3.6.1, and JUnit Jupiter 5.11.4. The first run requires Maven Central or a suitable mirror to download plugins/JUnit.
 
-### 5.1. Tạo các thư mục
+### 5.1. Creating the Directories
 
-Linux/macOS, chạy từ thư mục cha:
+Linux/macOS, run from the parent directory:
 
 ```bash
 mkdir -p reactor-order-lab/core/src/main/java/dev/training/reactor/core
@@ -354,9 +354,9 @@ New-Item -ItemType Directory -Force -Path "reactor-order-lab/app/src/main/java/d
 Set-Location reactor-order-lab
 ```
 
-Tạo các tệp POM và Java **đúng đường dẫn** như từng mục sau. Các lệnh `mvn` và `java` về sau giả định working directory là root `reactor-order-lab`.
+Create the POM and Java files at the **exact paths** shown in the following subsections. Subsequent `mvn` and `java` commands assume the working directory is root `reactor-order-lab`.
 
-### 5.2. Parent/aggregator POM đầy đủ: `pom.xml`
+### 5.2. Complete Parent/Aggregator POM: `pom.xml`
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -371,7 +371,7 @@ Tạo các tệp POM và Java **đúng đường dẫn** như từng mục sau. 
     <version>1.0.0</version>
     <packaging>pom</packaging>
 
-    <!-- Cố ý đảo ngược thứ tự logic phụ thuộc -->
+    <!-- Intentionally reverse the logical dependency order -->
     <modules>
         <module>app</module>
         <module>service</module>
@@ -423,15 +423,15 @@ Tạo các tệp POM và Java **đúng đường dẫn** như từng mục sau. 
 </project>
 ```
 
-**Quan sát:**
-- Root có `<packaging>pom</packaging>`, là aggregator và parent; nó **không tạo main JAR**.
-- `<modules>` đặt `app` trước `service` trước `core` một cách cố ý, **không quyết định thứ tự nếu có dependency edges**.
-- `<dependencyManagement>` cung cấp version `1.0.0` cho internal artifacts khi children khai báo dependency; **chính management entries không tạo edges**.
-- `<pluginManagement>` ghim versions để child project dùng khi plugins được thực thi qua lifecycle/default bindings, **không sinh thêm project dependencies đến các plugin artifact này**.
-- Property `maven.compiler.release=17` yêu cầu compiler phù hợp target Java 17.
-- Root không có unit test source; không đặt `failIfNoTests=true` cho toàn bộ reactor.
+**Observations:**
+- Root has `<packaging>pom</packaging>`, acting as aggregator and parent; it **does not create a main JAR**.
+- `<modules>` intentionally places `app` before `service` before `core`; it **does not decide order when dependency edges exist**.
+- `<dependencyManagement>` supplies version `1.0.0` for internal artifacts when children declare dependencies; **the management entries themselves do not create edges**.
+- `<pluginManagement>` pins versions for child projects to use when plugins run via lifecycle/default bindings, **without generating extra project dependencies on those plugin artifacts**.
+- Property `maven.compiler.release=17` tells the compiler to target Java 17.
+- Root has no unit test sources; do not set `failIfNoTests=true` across the entire reactor.
 
-### 5.3. Core POM đầy đủ: `core/pom.xml`
+### 5.3. Complete Core POM: `core/pom.xml`
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -462,11 +462,11 @@ Tạo các tệp POM và Java **đúng đường dẫn** như từng mục sau. 
 </project>
 ```
 
-**Core không có project dependency tới `service/app`.** Việc kế thừa parent không tự thêm dependency nội bộ nào. JUnit Jupiter ở scope test để phục vụ `MoneyMathTest`; nó là dependency bên ngoài và không phải cạnh reactor giữa các module lab.
+**Core has no project dependency on `service/app`.** Inheriting the parent does not automatically add any internal dependency. JUnit Jupiter is in `test` scope to support `MoneyMathTest`; it is an external dependency and not a reactor edge between lab modules.
 
-### 5.4. Core Java source: `MoneyMath.java`
+### 5.4. Core Java Source: `MoneyMath.java`
 
-Tệp `core/src/main/java/dev/training/reactor/core/MoneyMath.java`:
+File `core/src/main/java/dev/training/reactor/core/MoneyMath.java`:
 
 ```java
 package dev.training.reactor.core;
@@ -486,11 +486,11 @@ public final class MoneyMath {
 }
 ```
 
-Đây là mã Java 17 đầy đủ. `Math.multiplyExact` phát hiện overflow bằng `ArithmeticException` thay vì âm thầm tràn `int`; phép tính `125 × 3` bằng `375`.
+This is complete Java 17 code. `Math.multiplyExact` detects overflow via `ArithmeticException` instead of silently overflowing `int`; `125 × 3` equals `375`.
 
-### 5.5. Core unit test: `MoneyMathTest.java`
+### 5.5. Core Unit Test: `MoneyMathTest.java`
 
-Tệp `core/src/test/java/dev/training/reactor/core/MoneyMathTest.java`:
+File `core/src/test/java/dev/training/reactor/core/MoneyMathTest.java`:
 
 ```java
 package dev.training.reactor.core;
@@ -515,9 +515,9 @@ class MoneyMathTest {
 }
 ```
 
-Core có **2 JUnit Jupiter tests**. Surefire plugin được bind ở phase `test` theo packaging `jar` và có version từ parent pluginManagement. Không cần tự thêm execution `surefire:test`.
+Core has **2 JUnit Jupiter tests**. The Surefire plugin is bound at the `test` phase by `jar` packaging and gets its version from the parent's `pluginManagement`. No manual `surefire:test` execution needs to be added.
 
-### 5.6. Service POM đầy đủ: `service/pom.xml`
+### 5.6. Complete Service POM: `service/pom.xml`
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -538,7 +538,7 @@ Core có **2 JUnit Jupiter tests**. Surefire plugin được bind ở phase `tes
     <packaging>jar</packaging>
 
     <dependencies>
-        <!-- Dependency thực tế: tạo cạnh reactor service -> core -->
+        <!-- Actual dependency: creates reactor edge service -> core -->
         <dependency>
             <groupId>dev.training.reactor</groupId>
             <artifactId>core</artifactId>
@@ -554,13 +554,13 @@ Core có **2 JUnit Jupiter tests**. Surefire plugin được bind ở phase `tes
 </project>
 ```
 
-Không ghi `<version>` trong dependency `core` vì parent `dependencyManagement` đã quản lý version. **Cạnh reactor vẫn tồn tại** vì `service` có entry `<dependency>` thật; `dependencyManagement` chỉ bổ sung version.
+`<version>` is omitted in the `core` dependency because parent `dependencyManagement` already manages the version. **The reactor edge still exists** because `service` has an actual `<dependency>` entry; `dependencyManagement` only supplies the version.
 
-Khi gặp lỗi kiểu “version is missing”, kiểm tra parent thực sự được resolve, project đã inherit `dependencyManagement` đúng chưa, và GAV trong dependency có khớp entry quản lý không.
+When encountering a "version is missing" error, check whether the parent is actually resolved, whether the project properly inherits `dependencyManagement`, and whether the dependency GAV matches the managed entry.
 
-### 5.7. Service Java source: `InvoiceService.java`
+### 5.7. Service Java Source: `InvoiceService.java`
 
-Tệp `service/src/main/java/dev/training/reactor/service/InvoiceService.java`:
+File `service/src/main/java/dev/training/reactor/service/InvoiceService.java`:
 
 ```java
 package dev.training.reactor.service;
@@ -576,11 +576,11 @@ public final class InvoiceService {
 }
 ```
 
-`InvoiceService` import `MoneyMath` từ `core`. Nếu xóa project dependency `core` trong POM service, compiler không bảo đảm thấy `MoneyMath`. Chỉ liệt kê cả hai modules ở root **không sửa được classpath**.
+`InvoiceService` imports `MoneyMath` from `core`. If you delete the `core` project dependency from the `service` POM, the compiler is not guaranteed to see `MoneyMath`. Simply listing both modules at root **cannot fix the classpath**.
 
-### 5.8. Service unit test: `InvoiceServiceTest.java`
+### 5.8. Service Unit Test: `InvoiceServiceTest.java`
 
-Tệp `service/src/test/java/dev/training/reactor/service/InvoiceServiceTest.java`:
+File `service/src/test/java/dev/training/reactor/service/InvoiceServiceTest.java`:
 
 ```java
 package dev.training.reactor.service;
@@ -599,9 +599,9 @@ class InvoiceServiceTest {
 }
 ```
 
-Service có **1 JUnit Jupiter test**. Khi chạy lifecycle trên service với dependencies được resolve đúng, test kiểm tra cả logic service và tương tác với compiled `core`.
+Service has **1 JUnit Jupiter test**. When running the lifecycle on `service` with properly resolved dependencies, the test verifies both service logic and interaction with compiled `core`.
 
-### 5.9. App POM đầy đủ: `app/pom.xml`
+### 5.9. Complete App POM: `app/pom.xml`
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -622,7 +622,7 @@ Service có **1 JUnit Jupiter test**. Khi chạy lifecycle trên service với d
     <packaging>jar</packaging>
 
     <dependencies>
-        <!-- Dependency thực tế: tạo cạnh reactor app -> service -->
+        <!-- Actual dependency: creates reactor edge app -> service -->
         <dependency>
             <groupId>dev.training.reactor</groupId>
             <artifactId>service</artifactId>
@@ -631,15 +631,15 @@ Service có **1 JUnit Jupiter test**. Khi chạy lifecycle trên service với d
 </project>
 ```
 
-App chỉ khai báo trực tiếp `service` vì source `BillingCli` dùng `InvoiceService`. `service` lại có compile dependency đến `core`, nên Maven dependency mechanism có thể đưa `core` vào app runtime classpath theo transitivity trong tình huống lab.
+App only declares `service` directly because `BillingCli` source uses `InvoiceService`. `service` in turn has a compile dependency on `core`, so Maven's dependency mechanism brings `core` onto the app runtime classpath transitively in the lab scenario.
 
-**Tuy nhiên:** không nên dựa quá lâu vào transitive dependency để import trực tiếp API của `core` ở app. Nếu `BillingCli` thực sự import `MoneyMath`, cân nhắc khai báo `core` là **direct dependency** của `app` để hợp đồng POM rõ ràng, tránh phụ thuộc cấu trúc implementation của `service`.
+**However:** do not rely long-term on transitive dependencies to import `core`'s API directly in `app`. If `BillingCli` actually imports `MoneyMath`, consider declaring `core` as a **direct dependency** of `app` so the POM contract is clear and avoids depending on `service`'s internal implementation structure.
 
-App không có `src/test/java` trong lab; Surefire ở app có thể không tìm thấy test nào và không fail theo policy mặc định. **Không sao chép `failIfNoTests=true` từ core/service sang mọi module** mà không có quyết định policy rõ ràng.
+App has no `src/test/java` in the lab; Surefire in `app` finds no tests and does not fail under default policy. **Do not copy `failIfNoTests=true` from core/service to every module** without a clear policy decision.
 
-### 5.10. App Java source: `BillingCli.java`
+### 5.10. App Java Source: `BillingCli.java`
 
-Tệp `app/src/main/java/dev/training/reactor/app/BillingCli.java`:
+File `app/src/main/java/dev/training/reactor/app/BillingCli.java`:
 
 ```java
 package dev.training.reactor.app;
@@ -658,23 +658,23 @@ public final class BillingCli {
 }
 ```
 
-Class Java 17 này có `main()`, chỉ import API từ module `service`. Kết quả stdout phụ thuộc phép tính `core`, nên đây là một phép thử runtime end-to-end nhỏ về ba modules.
+This Java 17 class has `main()` and imports only the API from module `service`. Its stdout depends on `core`'s calculation, making it a small end-to-end runtime check across all three modules.
 
-## 6. Chạy build và đọc Maven Reactor Build Order
+## 6. Running the Build and Reading the Maven Reactor Build Order
 
-Từ thư mục root:
+From the root directory:
 
 ```bash
 mvn -version
 mvn -B -ntp clean verify
 ```
 
-Maven thu thập root aggregator cùng ba child projects. Vì graph quan hệ:
-- Root là parent/aggregator của ba child modules.
-- `service` phụ thuộc `core`.
-- `app` phụ thuộc `service`.
+Maven collects the root aggregator along with the three child projects. Because of the relationship graph:
+- Root is the parent/aggregator of the three child modules.
+- `service` depends on `core`.
+- `app` depends on `service`.
 
-**Thứ tự hợp lệ mà Maven hiển thị trong Reactor Build Order là:**
+**The valid order Maven displays in Reactor Build Order is:**
 
 ```text
 reactor-order-lab
@@ -683,32 +683,32 @@ service
 app
 ```
 
-Đây là **thứ tự dự kiến của project entries**, không phải toàn bộ stdout Maven theo ký tự. Tên hiển thị có thể dựa vào artifactId hoặc `<name>`, và log có các dòng `[INFO]` khác. Điều đáng xác minh là **`core` trước `service` trước `app`, bất chấp `<modules>` khai báo ngược**.
+This is the **expected ordering of project entries**, not the full character-by-character Maven stdout. Displayed names may use artifactId or `<name>`, and the log contains other `[INFO]` lines. What is worth verifying is **`core` before `service` before `app`, regardless of `<modules>` being declared in reverse**.
 
-### 6.1. Những gì diễn ra trong build
+### 6.1. What Happens During the Build
 
-Với `mvn clean verify` tuần tự:
-1. Root POM project được xử lý theo các phases phù hợp với packaging `pom`.
-2. Core compile `MoneyMath` và chạy 2 unit tests, rồi tạo `core-1.0.0.jar` ở phase package.
-3. Service có thể resolve internal `core` từ reactor, compile `InvoiceService` và chạy 1 unit test, rồi tạo `service-1.0.0.jar`.
-4. App resolve internal `service` (và các dependencies cần thiết), compile `BillingCli`, tạo `app-1.0.0.jar`.
-5. Maven hoàn tất `verify` ở các module có goals tương ứng; không tự deploy artifacts vì chưa đến phase `deploy`.
+With sequential `mvn clean verify`:
+1. The root POM project is processed according to phases matching `pom` packaging.
+2. `core` compiles `MoneyMath`, runs 2 unit tests, and creates `core-1.0.0.jar` in the `package` phase.
+3. `service` resolves internal `core` from the reactor, compiles `InvoiceService`, runs 1 unit test, and creates `service-1.0.0.jar`.
+4. `app` resolves internal `service` (and required dependencies), compiles `BillingCli`, and creates `app-1.0.0.jar`.
+5. Maven finishes `verify` on modules with corresponding goals; it does not deploy artifacts because it does not reach `deploy`.
 
-Đây là mô tả **theo dependency order**. Maven may dùng reactor artifacts/classes theo phase và type; không phải cứ project đứng trước là tất cả những attached artifacts, classifiers hoặc plugin metadata sẽ tồn tại ở mọi phase.
+This description follows **dependency order**. Maven uses reactor artifacts/classes depending on phase and type; just because a project precedes another does not mean every attached artifact, classifier, or plugin metadata exists at every phase.
 
-### 6.2. Nội dung test summary mong đợi
+### 6.2. Expected Test Summary Content
 
 ```text
 core:    Tests run: 2, Failures: 0, Errors: 0, Skipped: 0
 service: Tests run: 1, Failures: 0, Errors: 0, Skipped: 0
-app:     No tests to run (theo policy/cấu hình mặc định)
+app:     No tests to run (per default policy/configuration)
 ```
 
-Đây là **mô tả thống kê**, không phải stdout Maven chính xác. Kiểm tra log goal `surefire:test`, test class names và báo cáo trong từng `target/surefire-reports` nếu CI cần assert số lượng tests.
+This is a **statistical summary**, not exact Maven stdout. Check `surefire:test` goal logs, test class names, and reports in each `target/surefire-reports` if CI needs to assert test counts.
 
-### 6.3. Kiểm tra output JARs
+### 6.3. Inspecting Output JARs
 
-Từ root sau build:
+From root after the build:
 
 ```bash
 jar --list --file core/target/core-1.0.0.jar
@@ -716,7 +716,7 @@ jar --list --file service/target/service-1.0.0.jar
 jar --list --file app/target/app-1.0.0.jar
 ```
 
-Những class entries đặc trưng:
+Representative class entries:
 
 ```text
 core JAR:    dev/training/reactor/core/MoneyMath.class
@@ -724,9 +724,9 @@ service JAR: dev/training/reactor/service/InvoiceService.class
 app JAR:     dev/training/reactor/app/BillingCli.class
 ```
 
-Đây không phải toàn bộ danh sách; JARs còn metadata khác. Trong lab, mỗi JAR chính **không tự gộp** dependencies như Shade/Assembly, nên việc app dùng core/service khi chạy Java bên ngoài Maven cần cấp classpath hợp lệ.
+This is not the complete listing; JARs contain other metadata. In the lab, each main JAR **does not bundle** dependencies like Shade/Assembly, so when `app` uses `core`/`service` outside Maven, a valid classpath must be provided.
 
-### 6.4. Chạy ứng dụng Java từ ba module outputs
+### 6.4. Running the Java Application from the Three Module Outputs
 
 Linux/macOS:
 
@@ -740,144 +740,144 @@ Windows PowerShell:
 java -cp "app\target\classes;service\target\classes;core\target\classes" dev.training.reactor.app.BillingCli
 ```
 
-**Stdout chính xác của chương trình Java `BillingCli.main`:**
+**Exact stdout of the Java program `BillingCli.main`:**
 
 ```text
 Total: 375 VND
 ```
 
-Đây là output Java application, **khác toàn bộ Maven log**. Không thêm JUnit vào runtime classpath vì app chỉ dùng code production.
+This is the Java application output, **distinct from the full Maven log**. Do not add JUnit to the runtime classpath because the app uses only production code.
 
-### 6.5. Vì sao không chạy `java -jar app/target/app-1.0.0.jar`?
+### 6.5. Why Not Run `java -jar app/target/app-1.0.0.jar`?
 
-Vì POM lab không đặt `Main-Class` vào manifest và cũng không gộp `service`/`core` vào app JAR. Nếu chạy `java -jar` đơn giản, Java launcher có thể báo không có main manifest attribute hoặc thiếu dependencies.
+Because the lab POM neither sets `Main-Class` in the manifest nor bundles `service`/`core` into the app JAR. Running a simple `java -jar` causes the Java launcher to report a missing main manifest attribute or missing dependencies.
 
-Đó **không phải lỗi reactor sorting**. Reactors sắp xếp build projects; việc package executable distribution/classpath runtime là mối quan tâm khác.
+That is **not a reactor sorting bug**. Reactors order project builds; packaging an executable distribution/runtime classpath is a separate concern.
 
-## 7. Maven reactor chọn projects như thế nào?
+## 7. How Does the Maven Reactor Select Projects?
 
-Reactor có ít nhất hai câu hỏi tách biệt:
-1. **Chọn những projects nào tham gia build?** Do aggregator, `-pl`, `-am`, `-amd`, `-rf`, `-N`... ảnh hưởng.
-2. **Sau khi chọn, sắp xếp thứ tự build nào?** Do các relationships thực tế tạo ràng buộc và modules order làm tie-break.
+The Reactor addresses at least two separate questions:
+1. **Which projects are selected to participate in the build?** Influenced by aggregator, `-pl`, `-am`, `-amd`, `-rf`, `-N`, etc.
+2. **Once selected, what build order is chosen?** Driven by constraints from actual relationships and `<modules>` order as a tie-breaker.
 
-Không trộn **selection** với **sorting**. Nếu project cần thiết đã bị loại khỏi selected reactor, Maven không thể build project đó chỉ bằng cách sắp xếp những cái còn lại.
+Do not conflate **selection** with **sorting**. If a needed project was excluded from the selected reactor, Maven cannot build it merely by sorting the remaining ones.
 
-### 7.1. `-pl` / `--projects`: chọn subset
+### 7.1. `-pl` / `--projects`: Selecting a Subset
 
-Từ root lab:
+From the lab root:
 
 ```bash
 mvn -B -ntp -pl :service test
 ```
 
-Lệnh này chủ động chọn project `service` (với selector `:artifactId`). Nó **không tự** đưa `core` vào build nếu bạn không thêm `-am`. Trên máy có local repository cũ chứa `core:1.0.0`, việc build service có thể “tình cờ” thành công với artifact cũ. Trên CI sạch, lỗi `Could not resolve dependencies` có thể xuất hiện.
+This command explicitly selects project `service` (via `:artifactId` selector). It **does not automatically** include `core` in the build if you omit `-am`. On a machine whose old local repository contains `core:1.0.0`, building `service` might "accidentally" succeed using the stale artifact. On clean CI, a `Could not resolve dependencies` error will occur.
 
-Muốn chọn module bằng đường dẫn tương đối:
+To select a module by relative path:
 
 ```bash
 mvn -B -ntp -pl service test
 ```
 
-**Phân biệt:** `-pl service` thường hiểu là đường dẫn module tên `service`, còn `-pl :service` là project theo `artifactId`. Với dự án lồng nhiều thư mục và tên artifact khác thư mục, selector `:artifactId` giúp rõ mục tiêu. Có thể dùng GAV selector `groupId:artifactId` để tránh trùng artifactId.
+**Distinction:** `-pl service` is interpreted as a module path named `service`, whereas `-pl :service` selects the project by `artifactId`. In projects nested across multiple directories where artifact names differ from folder names, the `:artifactId` selector clarifies the target. You can also use GAV selector `groupId:artifactId` to avoid duplicate artifactId ambiguity.
 
-### 7.2. `-am` / `--also-make`: thêm upstream dependencies
+### 7.2. `-am` / `--also-make`: Adding Upstream Dependencies
 
 ```bash
 mvn -B -ntp -pl :app -am clean verify
 ```
 
-Lệnh này chọn `app` và các project cần thiết trong **reactor dependency graph** để xây `app`, trong lab là `service` và `core`; Maven cũng xử lý parent/aggregator phù hợp với reactor selection.
+This command selects `app` and the projects required in the **reactor dependency graph** to build `app`, which in the lab are `service` and `core`; Maven also handles parent/aggregator appropriately for reactor selection.
 
-Thứ tự logic:
+Logical order:
 
 ```text
 core -> service -> app
 ```
 
-**`-am` không có nghĩa “build mọi module ở root”.** Nếu root còn một module `docs` độc lập và `app` không phụ thuộc nó, module đó không nhất thiết được chọn chỉ vì `-am`.
+**`-am` does not mean "build every module at root."** If root also had an independent `docs` module that `app` does not depend on, that module would not necessarily be selected just because of `-am`.
 
-`-am` chỉ có thể đưa vào các projects **đang được reactor biết đến**. Nó không tự clone một repository khác, không tự tạo project không có trong modules, và không tự khởi động database/network service.
+`-am` can only include projects **known to the reactor**. It does not clone another repository, create projects absent from `<modules>`, or start databases/network services.
 
-### 7.3. `-amd` / `--also-make-dependents`: thêm downstream consumers
+### 7.3. `-amd` / `--also-make-dependents`: Adding Downstream Consumers
 
 ```bash
 mvn -B -ntp -pl :core -amd clean verify
 ```
 
-Chọn `core` và các projects **phụ thuộc vào nó** trong reactor. Với graph lab, `service` và `app` là downstream dependents theo dependency chain. Đây là cách hữu ích để chạy kiểm tra tác động khi sửa thư viện core.
+Selects `core` and projects that **depend on it** in the reactor. With the lab graph, `service` and `app` are downstream dependents along the dependency chain. This is useful for running impact checks when modifying a core library.
 
-So sánh:
-- `-pl :app -am`: chọn app và **những gì app cần**.
-- `-pl :core -amd`: chọn core và **những gì cần core**.
-- `-pl :service -am`: chọn service và core; không bắt buộc app.
-- `-pl :service -amd`: chọn service và app; **không tự kèm upstream core chỉ vì -amd**, nên cần cẩn thận nếu local repository chưa có core artifact.
+Comparison:
+- `-pl :app -am`: selects `app` and **what `app` needs**.
+- `-pl :core -amd`: selects `core` and **what needs `core`**.
+- `-pl :service -am`: selects `service` and `core`; not necessarily `app`.
+- `-pl :service -amd`: selects `service` and `app`; **does not automatically include upstream `core` just because of `-amd`**, so be careful if the local repository lacks the `core` artifact.
 
-Có thể kết hợp `-am` và `-amd` khi phù hợp, nhưng kiểm tra tập modules được chọn thay vì giả định tất cả đều được đưa vào một cách vô hạn.
+`-am` and `-amd` can be combined when appropriate, but verify the selected module set rather than assuming everything is included unconditionally.
 
-### 7.4. `-rf` / `--resume-from`: tiếp tục từ module lỗi
+### 7.4. `-rf` / `--resume-from`: Resuming from a Failed Module
 
-Nếu reactor build dừng ở `service`:
+If a reactor build stops at `service`:
 
 ```bash
 mvn -B -ntp -rf :service verify
 ```
 
-yêu cầu tiếp tục danh sách build từ module được chỉ định theo cơ chế Maven 3. **Quan trọng:** `-rf` không có nghĩa tự rebuild mọi upstream dependency mà module lỗi cần. Nếu lần trước chỉ chạy tới `verify`, `core` có thể chưa được **install** vào local repository, nên lệnh resume từ service **có thể fail resolve core trên môi trường sạch**.
+requests continuing the build list from the specified module under Maven 3 mechanics. **Important:** `-rf` does not rebuild every upstream dependency needed by the failed module. If the previous run only reached `verify`, `core` may not be **installed** in the local repository, so resuming from `service` **can fail to resolve `core` in a clean environment**.
 
-Giải pháp:
-- Chạy lại root `mvn clean verify` khi chi phí chấp nhận được.
-- Hoặc build/install upstream artifacts đúng version một cách kiểm soát trước khi resume.
-- Hoặc dùng `-pl :service -am verify` để có upstream modules trong invocation, nếu phù hợp.
-- Đừng giải quyết bằng cách đổi dependency version về artifact cũ đang có trong local repository.
+Solutions:
+- Re-run root `mvn clean verify` when cost is acceptable.
+- Or build/install upstream artifacts at the right version in a controlled way before resuming.
+- Or use `-pl :service -am verify` to include upstream modules in the invocation, if suitable.
+- Never work around this by changing a dependency version to an old artifact sitting in the local repository.
 
-Maven 4 có thay đổi với cách chọn subprojects/resume; đối chiếu Maven 4 docs trước khi chuyển pipeline dùng `-r` hoặc các lựa chọn mới.
+Maven 4 changes subproject selection/resume behavior; consult Maven 4 docs before migrating pipelines to `-r` or newer options.
 
-### 7.5. `-N` / `--non-recursive`: chỉ build project hiện tại
+### 7.5. `-N` / `--non-recursive`: Building Only the Current Project
 
 ```bash
 mvn -B -ntp -N validate
 ```
 
-Tại root, lệnh này **không đi vào submodules**; nó chỉ xử lý root POM. Nó hữu ích cho thao tác parent metadata, nhưng **không** là lệnh kiểm chứng các Java classes trong `core`, `service`, `app`.
+At root, this command **does not descend into submodules**; it processes only the root POM. It is useful for parent metadata operations, yet is **not** a verification command for Java classes in `core`, `service`, and `app`.
 
-`-N` không xóa `<modules>` khỏi POM vĩnh viễn; nó chỉ thay đổi cách một invocation đi vào reactor.
+`-N` does not permanently remove `<modules>` from the POM; it only changes how one invocation enters the reactor.
 
-### 7.6. `-T` / `--threads`: parallel reactor build
+### 7.6. `-T` / `--threads`: Parallel Reactor Builds
 
 ```bash
 mvn -B -ntp -T 2 clean verify
 ```
 
-Cho phép Maven chạy reactor projects đồng thời khi không vi phạm dependency relationships và plugin constraints. Trong lab là chuỗi `core -> service -> app`, nên **ba module này vẫn có ràng buộc thứ tự**; thêm threads không làm `app` compile trước `service`.
+Allows Maven to run reactor projects concurrently without violating dependency relationships and plugin constraints. In the lab, the chain is linear `core -> service -> app`, so **these three modules still have ordering constraints**; adding threads will not compile `app` before `service`.
 
-Với nhiều nhánh độc lập, Maven có thể chạy chúng song song. Khi đó thứ tự timestamp/interleaving log của independent modules có thể khác nhau giữa các lần chạy.
+With multiple independent branches, Maven can run them in parallel. Log timestamps and interleaving of independent modules can then vary across runs.
 
-**Đừng nhầm `-T 2` với “hai JUnit test methods chạy đồng thời”.** `-T` là reactor/project-level parallelism; parallel JUnit/Surefire cần framework/plugin configuration riêng.
+**Do not confuse `-T 2` with "two JUnit test methods running concurrently."** `-T` is reactor/project-level parallelism; parallel JUnit/Surefire requires separate framework/plugin configuration.
 
-## 8. Lý do `-am` không thay thế lifecycle phase phù hợp
+## 8. Why `-am` Does Not Replace the Appropriate Lifecycle Phase
 
-Reactor sắp xếp projects dựa trên dependencies, nhưng **một dependency có thể cần artifact chưa được tạo ở phase hiện tại**.
+The reactor orders projects based on dependencies, yet **a dependency may require an artifact not yet created at the current phase**.
 
-Ví dụ:
-- Project producer có execution tạo **attached test JAR** bằng `maven-jar-plugin:test-jar` ở phase `package`.
-- Consumer khai báo dependency type `test-jar` với classifier `tests`.
-- Bạn chạy `mvn -pl :consumer -am test`.
+For example:
+- A producer project has an execution creating an **attached test JAR** via `maven-jar-plugin:test-jar` in the `package` phase.
+- A consumer declares a dependency of type `test-jar` with classifier `tests`.
+- You run `mvn -pl :consumer -am test`.
 
-Dù `-am` đưa producer vào reactor trước consumer, producer **chỉ chạy đến phase `test`**; attached test JAR **thường chưa được tạo** vì goal `jar:test-jar` gắn với `package`. Consumer có thể không resolve được classifier artifact trên môi trường sạch.
+Even though `-am` places the producer into the reactor before the consumer, the producer **only runs through the `test` phase**; the attached test JAR **is normally not created yet** because `jar:test-jar` binds to `package`. The consumer may fail to resolve the classifier artifact in a clean environment.
 
-**Giải pháp:** thiết kế phase/workflow để artifact cần thiết thật sự được tạo, thường là build producer qua `package/verify/install`. Không kỳ vọng topological sorting tự gọi trước mọi plugin goal thuộc phase sau.
+**Solution:** design phases/workflows so the required artifact is actually created, typically building the producer through `package`/`verify`/`install`. Do not expect topological sorting to invoke later-phase plugin goals early.
 
-Tình huống tương tự với:
-- Artifact được tạo bởi `shade:shade` hoặc `assembly:single` ở phase package.
-- Plugin artifact cần build descriptor riêng.
-- Generated sources/resources chỉ tồn tại sau một goal cụ thể.
-- Test fixtures được tạo ở phase `pre-integration-test` nhưng bị yêu cầu sớm ở `test`.
+Similar situations occur with:
+- Artifacts created by `shade:shade` or `assembly:single` in the `package` phase.
+- Plugin artifacts needing separate descriptors built.
+- Generated sources/resources existing only after a specific goal.
+- Test fixtures created in `pre-integration-test` yet needed earlier in `test`.
 
-Thứ tự reactor là **project order**, không phải lời hứa rằng mọi output của project upstream luôn có sẵn ở mọi phase.
+Reactor order is **project order**, not a promise that every upstream project output is available at every phase.
 
-## 9. GAV, version matching và dependency resolution
+## 9. GAV, Version Matching, and Dependency Resolution
 
-Để một dependency internal khớp reactor module, cần kiểm tra **artifact coordinates**:
+For an internal dependency to match a reactor module, check **artifact coordinates**:
 
 ```text
 groupId:artifactId:version
@@ -886,52 +886,52 @@ dev.training.reactor:service:1.0.0
 dev.training.reactor:app:1.0.0
 ```
 
-Các lỗi:
-1. `core` module có `version=1.0.0` nhưng consumer request `core:1.1.0`.
-2. Consumer nhập nhầm `groupId`, ví dụ `dev.training.reactors`.
-3. POM child không kế thừa parent như tưởng và lấy version khác.
-4. `dependencyManagement` trỏ version khác so với reactor project.
-5. Project không được liệt kê trong aggregator `<modules>` hoặc đang bị loại bởi `-pl`.
-6. Artifact có classifier/type khác main JAR nhưng project chỉ tạo main artifact.
-7. Maven chọn một dependency từ local/remote repository cũ vì reactor graph thiếu project tương ứng.
+Common mistakes:
+1. Module `core` has `version=1.0.0`, yet consumer requests `core:1.1.0`.
+2. Consumer mistypes `groupId`, e.g., `dev.training.reactors`.
+3. Child POM does not inherit the parent as assumed and gets a different version.
+4. `dependencyManagement` points to a different version than the reactor project.
+5. Project is omitted from aggregator `<modules>` or excluded via `-pl`.
+6. Artifact has a classifier/type other than main JAR while the project builds only the main artifact.
+7. Maven picks a stale dependency from a local/remote repository because the reactor graph lacks that project.
 
-### 9.1. Khi thấy local thành công, CI thất bại
+### 9.1. When Local Passes and CI Fails
 
-Máy dev có thể còn `core:1.0.0` từ lần `mvn install` trước. Nếu thực tế đang chạy chỉ:
+A developer's machine may still have `core:1.0.0` from an earlier `mvn install`. If you run only:
 
 ```bash
 mvn -pl :app test
 ```
 
-mà không dùng `-am`, Maven có thể lấy các internal JARs từ local repository. Khi tạo CI sạch không có artifacts đó, lỗi resolution sẽ xuất hiện. Hãy dùng root reactor build hoặc `-pl :app -am` để tránh phụ thuộc **cache tình cờ**.
+without `-am`, Maven can fetch internal JARs from the local repository. On clean CI lacking those artifacts, resolution errors appear. Use a root reactor build or `-pl :app -am` to avoid relying on **accidental cache**.
 
-### 9.2. Scope khác version
+### 9.2. Scope Differs from Version
 
-`<scope>test</scope>` không thay `groupId:artifactId:version`. Một dependency test-scope vẫn cần đúng artifact và có thể tạo dependency edge. Scope chỉ điều khiển classpath/transitivity theo Maven dependency mechanism.
+`<scope>test</scope>` does not change `groupId:artifactId:version`. A test-scope dependency still requires the right artifact and can create a dependency edge. Scope controls classpath/transitivity per Maven's dependency mechanism.
 
-### 9.3. SNAPSHOT và release mismatch
+### 9.3. SNAPSHOT and Release Mismatch
 
-Nếu parent `version=1.0-SNAPSHOT` nhưng một consumer yêu cầu `core:1.0.0`, đó là hai tọa độ khác nhau. Đừng sửa bằng cách đưa tên core lên đầu `<modules>`; phải thống nhất dependency version hoặc công bố artifact đúng version như ý thiết kế.
+If parent has `version=1.0-SNAPSHOT` while a consumer requests `core:1.0.0`, those are two different coordinates. Do not fix this by moving `core` to the top of `<modules>`; unify dependency versions or publish artifacts at the intended version.
 
-## 10. Vòng phụ thuộc giữa modules
+## 10. Dependency Cycles Between Modules
 
-Reactor yêu cầu **thứ tự topological hợp lệ**. Nếu `A` cần `B` và `B` đồng thời cần `A`:
+The reactor requires a **valid topological order**. If `A` needs `B` and `B` simultaneously needs `A`:
 
 ```text
 A --depends-on--> B
 B --depends-on--> A
 ```
 
-sẽ không thể chọn thứ tự để cả hai được xây trước nhau. Maven có thể báo lỗi graph cycle, chẳng hạn `ProjectCycleException` hoặc thông điệp rằng reactor contains a cyclic reference.
+no order can build each before the other. Maven will report a graph cycle error, such as `ProjectCycleException` or a message stating the reactor contains a cyclic reference.
 
-**Không giải quyết vòng phụ thuộc bằng cách đổi thứ tự `<modules>`.** Bạn phải sửa **thiết kế dependency graph**, ví dụ:
-- Tách API/interface chung sang module thứ ba `contracts`.
-- Đảo chiều bằng dependency inversion: module cấp cao dùng interface, implementation do module thấp/cấu hình runtime cung cấp.
-- Chuyển test utilities ra module `test-support` riêng khi test code gây vòng.
-- Thay cross-module static calls bằng SPI/ServiceLoader hoặc injection theo kiến trúc phù hợp.
-- Không thêm dependency `optional` chỉ để che vòng; optional điều khiển transitivity cho consumer, không phải cách phá dependency cycle trong reactor.
+**Never resolve a dependency cycle by changing `<modules>` order.** You must fix the **dependency graph design**, for example:
+- Extract shared APIs/interfaces into a third module `contracts`.
+- Invert direction via dependency inversion: higher-level module uses an interface, while implementation is provided by a lower module or runtime wiring.
+- Move shared test utilities into a separate `test-support` module when test code causes a cycle.
+- Replace cross-module static calls with SPI/`ServiceLoader` or injection per architecture.
+- Never add an `optional` dependency just to hide a cycle; `optional` controls transitivity for consumers, not breaking dependency cycles within the reactor.
 
-Ví dụ graph đã refactor:
+Refactored graph example:
 
 ```text
 contracts
@@ -940,157 +940,157 @@ contracts
 module-a  module-b
 ```
 
-Cả `module-a` và `module-b` dùng `contracts` nhưng không phụ thuộc lẫn nhau, nên có thể build sau `contracts` theo thứ tự ràng buộc.
+Both `module-a` and `module-b` use `contracts` without depending on each other, so they can build after `contracts` per the constraints.
 
-## 11. Plugin project và build extension: khác library dependency thế nào?
+## 11. Plugin Projects and Build Extensions: How Do They Differ from Library Dependencies?
 
-| Quan hệ | Đối tượng được dùng | Nơi hiện diện | Có tạo project dependency classpath Java ứng dụng không? |
+| Relationship | Target Used | Where Present | Creates Java Application Classpath Project Dependency? |
 | --- | --- | --- | --- |
-| `<dependencies><dependency>` | Artifact thư viện | Main/test/runtime classpath theo scope | Có, tùy scope. |
-| `<build><plugins><plugin>` | Maven plugin | Build plugin realm | Không tự tạo Java application dependency. |
-| `<plugin><dependencies>` | Dependency dành cho plugin | Plugin classloader/realm | Không tự. |
-| `<build><extensions>` | Maven build extension | Build/model/extension realm | Không tự. |
-| `<parent>` | Parent POM | Inheritance/model | Không tự. |
-| `dependencyManagement` | Quản lý dependency coordinates | POM model | Chỉ khi dependency được dùng. |
-| `pluginManagement` | Quản lý plugin version/config | POM model | Chỉ khi plugin được dùng. |
+| `<dependencies><dependency>` | Library artifact | Main/test/runtime classpath by scope | Yes, depending on scope. |
+| `<build><plugins><plugin>` | Maven plugin | Build plugin realm | Does not automatically create a Java application dependency. |
+| `<plugin><dependencies>` | Dependency for plugin | Plugin classloader/realm | Not automatically. |
+| `<build><extensions>` | Maven build extension | Build/model/extension realm | Not automatically. |
+| `<parent>` | Parent POM | Inheritance/model | Not automatically. |
+| `dependencyManagement` | Manages dependency coordinates | POM model | Only when the dependency is used. |
+| `pluginManagement` | Manages plugin version/config | POM model | Only when the plugin is used. |
 
-Tất cả quan hệ **thực sự được instantiate** có thể ảnh hưởng reactor sorting nếu target module ở reactor. Nhưng **chúng không đồng nghĩa** và không tạo cùng loại classpath.
+Every relationship that is **actually instantiated** can affect reactor sorting if the target module is in the reactor. However, **they are not synonymous** and do not populate the same classpath.
 
-### 11.1. Maven plugin module cần packaging và descriptor phù hợp
+### 11.1. A Maven Plugin Module Needs Proper Packaging and Descriptors
 
-Một Maven plugin nội bộ thường có:
+An internal Maven plugin normally has:
 
 ```xml
 <packaging>maven-plugin</packaging>
 ```
 
-cùng plugin annotations/descriptors hoặc cơ chế tương thích. Chỉ lấy một `jar` project bất kỳ, đặt trong `<build><plugins>` rồi kỳ vọng goal chạy được là sai. Phải tham khảo **Maven Plugin Tools** và Maven version hiện hành.
+along with plugin annotations/descriptors or compatible mechanisms. Taking an arbitrary `jar` project, placing it in `<build><plugins>`, and expecting a goal to run is wrong. Consult **Maven Plugin Tools** and your current Maven version.
 
-### 11.2. Build extension và bootstrapping
+### 11.2. Build Extensions and Bootstrapping
 
-Đặc biệt cẩn trọng với build extensions nội bộ vì Maven có thể cần load extension khi hình thành project model. Reactor sorting là một điều kiện cần nhưng **không phải bảo đảm mọi extension chưa tồn tại trong repository đều bootstrap được**. Dự án lớn thường phát hành extension/build parent trước, hoặc sử dụng cơ chế hỗ trợ bootstrap được xác minh riêng.
+Exercise special care with internal build extensions because Maven may need to load the extension while constructing the project model. Reactor sorting is a necessary condition, yet **does not guarantee every extension absent from repositories can bootstrap in one shot**. Large projects often publish extensions/build parents first or use a separately verified bootstrap mechanism.
 
-### 11.3. Parent version và pluginManagement không thay plugin dependency
+### 11.3. Parent Version and pluginManagement Do Not Replace Plugin Dependencies
 
-Nếu một plugin custom được **quản lý** nhưng child chưa khai báo dùng nó hoặc lifecycle chưa instantiate nó, không có plugin relationship chỉ từ entry `pluginManagement`. Đây là khác biệt quan trọng khi đọc POM lớn: phải nhìn **effective project model và executions thực tế**, không suy luận từ một đoạn management được copy vào parent.
+If a custom plugin is **managed** yet the child has not declared its use or the lifecycle has not instantiated it, there is no plugin relationship from the `pluginManagement` entry alone. This is an important distinction when reading large POMs: look at the **effective project model and actual executions**, rather than inferring from a management block copied into a parent.
 
-## 12. Failure policies khi build reactor
+## 12. Failure Policies When Building the Reactor
 
-Maven có các tùy chọn điều chỉnh cách phản ứng khi một module thất bại.
+Maven has options controlling how it reacts when a module fails.
 
-| Tùy chọn | Ý nghĩa | Lưu ý |
+| Option | Meaning | Note |
 | --- | --- | --- |
-| `-ff` / `--fail-fast` | Dừng reactor khi phát hiện failure, hành vi thường mặc định. | Giảm công việc sau lỗi; dependencies downstream thường bị skip. |
-| `-fae` / `--fail-at-end` | Tiếp tục xây các projects độc lập có thể xây, rồi báo failure cuối. | Thích hợp thu thập nhiều lỗi, nhưng vẫn không thể build downstream cần module đã fail. |
-| `-fn` / `--fail-never` | Maven tiếp tục/không trả exit failure theo cách dùng lệnh. | Rủi ro lớn trong CI; exit code 0 có thể che build failure. |
+| `-ff` / `--fail-fast` | Stop the reactor upon detecting a failure; typically default behavior. | Reduces work after an error; downstream dependents are typically skipped. |
+| `-fae` / `--fail-at-end` | Continue building independent projects that can build, then report failure at the end. | Good for collecting multiple errors, yet still cannot build downstreams needing the failed module. |
+| `-fn` / `--fail-never` | Maven continues and does not return a failure exit status per command behavior. | High risk in CI; exit code 0 can mask build failures. |
 
-Ví dụ khi muốn thu thập nhiều kết quả mà không mất cổng kiểm tra:
+Example when wanting to collect multiple results without losing the verification gate:
 
 ```bash
 mvn -B -ntp -fae clean verify
 ```
 
-Nếu `core` fail, `service/app` có thể bị skip do phụ thuộc `core`, trong khi các modules độc lập khác vẫn có thể được build. `-fae` không bắt Maven “bỏ qua mọi dependency graph”.
+If `core` fails, `service`/`app` are skipped due to depending on `core`, while other independent modules can still build. `-fae` does not tell Maven to "ignore the entire dependency graph."
 
-**Trong CI không dùng `-fn` chỉ để tránh pipeline đỏ**, trừ khi job chỉ có nhiệm vụ chẩn đoán và có gate khác kiểm tra thất bại thật. Lỗi build không biến thành thành công vì đặt cờ này.
+**In CI, do not use `-fn` just to avoid red pipelines**, unless a job is purely diagnostic and another gate checks actual failures. A build failure does not become a success by passing this flag.
 
-### 12.1. Reactor Summary là nguồn quan sát
+### 12.1. Reactor Summary Is the Source for Inspection
 
-Trong log Maven, phần `Reactor Summary` cho thấy trạng thái mỗi module: `SUCCESS`, `FAILURE`, `SKIPPED`... Nó hữu ích để xác định module đầu tiên fail, modules downstream bị ảnh hưởng và tổng trạng thái. Tuy nhiên tên hiển thị và định dạng dòng log có thể thay đổi giữa versions/plugins.
+In Maven logs, the `Reactor Summary` section shows each module's status: `SUCCESS`, `FAILURE`, `SKIPPED`, etc. It helps identify the first failing module, affected downstream modules, and overall status. However, display names and log line formatting can vary across versions/plugins.
 
-Phân tích **goal phát sinh lỗi** (compiler, surefire, jar, plugin resolution, dependency resolution) trước khi sửa reactor order.
+Analyze the **goal that produced the error** (compiler, surefire, jar, plugin resolution, dependency resolution) before changing reactor order.
 
-## 13. Chẩn đoán khi modules không được build theo kỳ vọng
+## 13. Diagnosing When Modules Do Not Build as Expected
 
-### Lỗi A — Muốn xây core trước nhưng Maven báo missing class ở service
+### Error A — Wanted Core Built First, Yet Maven Reports Missing Class in Service
 
-Nguyên nhân có thể:
-- Service thiếu project dependency thực tế tới core.
-- `groupId/artifactId/version` không trùng.
-- Compiler source import package sai.
-- Core không nằm trong selected reactor subset.
-- Core artifact type/classifier không đúng.
+Possible causes:
+- `service` lacks an actual project dependency on `core`.
+- `groupId/artifactId/version` mismatch.
+- Compiler source imports the wrong package.
+- `core` is not in the selected reactor subset.
+- `core` artifact type/classifier is wrong.
 
-**Cách xử lý:** kiểm tra `service/pom.xml` và expected GAV. Đừng chỉ đổi `<modules>`.
+**Resolution:** inspect `service/pom.xml` and expected GAV. Do not merely reorder `<modules>`.
 
-### Lỗi B — Maven vẫn chạy app trước core
+### Error B — Maven Still Runs App Before Core
 
-Trước hết xác nhận có **actual project dependency chain** `app -> service -> core`. Nếu root chỉ dùng `dependencyManagement` để liệt kê tên modules, Maven chưa có edges. `<modules>` có thể làm app chạy trước khi không có relationship khác. Khắc phục bằng cách khai báo real dependencies trong modules đúng.
+First verify there is an **actual project dependency chain** `app -> service -> core`. If root only used `dependencyManagement` to list module names, Maven has no edges yet. `<modules>` can cause `app` to run first when no other relationship exists. Fix by declaring real dependencies in the proper modules.
 
-### Lỗi C — project đã build nhưng consumer lấy artifact cũ
+### Error C — Project Built, Yet Consumer Picks Up a Stale Artifact
 
-Có thể bạn chạy `-pl :app` mà không `-am`, hoặc consumer chạy từ một Maven invocation riêng chỉ resolve repository. Dùng reactor root/`-am` để bao gồm upstream modules, hoặc install/deploy đúng version khi intentionally dùng consumer độc lập.
+You may have run `-pl :app` without `-am`, or the consumer ran in a separate Maven invocation that resolves only from repositories. Use the reactor root/`-am` to include upstream modules, or install/deploy the right version when intentionally using an independent consumer.
 
-### Lỗi D — Reactor cycle
+### Error D — Reactor Cycle
 
-`A` cần `B` và `B` cần `A`. Maven không tìm được topological order. Tách interface module, đảo chiều phụ thuộc, hoặc refactor kiến trúc. Đổi thứ tự modules, tắt tests hoặc skip plugin không phải cách giải quyết bản chất.
+`A` needs `B` and `B` needs `A`. Maven cannot find a topological order. Extract an interface module, invert dependencies, or refactor the architecture. Changing module order, disabling tests, or skipping plugins does not solve the root issue.
 
-### Lỗi E — `mvn -rf :service verify` fail dependency resolution
+### Error E — `mvn -rf :service verify` Fails Dependency Resolution
 
-`-rf` trong Maven 3 không tự build upstream modules đã bỏ qua. Nếu `core` chưa được install ở repository, service có thể không resolve artifact. Dùng root build hoặc `-pl :service -am verify`.
+`-rf` in Maven 3 does not rebuild skipped upstream modules. If `core` is not installed in the repository, `service` cannot resolve the artifact. Use a root build or `-pl :service -am verify`.
 
-### Lỗi F — `-am` đã có upstream mà classifier test JAR vẫn missing
+### Error F — `-am` Included Upstream, Yet Classifier Test JAR Is Still Missing
 
-Attached test JAR được tạo ở `package` nhưng bạn chỉ chạy tới `test`. Reactor sort đúng nhưng **phase chưa tạo artifact**. Dùng lifecycle phase phù hợp hoặc thiết kế lại publication of test utilities.
+The attached test JAR is created in `package`, whereas you ran only through `test`. Reactor sorting is right, yet **the phase has not produced the artifact**. Use the right lifecycle phase or redesign publication of test utilities.
 
-### Lỗi G — Build extension hoặc custom plugin chưa được tải
+### Error G — Build Extension or Custom Plugin Not Loaded
 
-Plugin/build extension realm có resolution requirements khác project library JAR. Có thể cần publish extension/plugin trước hoặc thay mô hình bootstrap. Đừng thêm dependency này vào main `<dependencies>` chỉ để “ép” thứ tự.
+Plugin/build extension realms have different resolution requirements from project library JARs. You may need to publish the extension/plugin first or change the bootstrap model. Never add this dependency to main `<dependencies>` just to "force" ordering.
 
-### Lỗi H — Multi-module build bị chậm dù dùng -T
+### Error H — Multi-Module Build Is Slow Despite `-T`
 
-Graph tuyến tính `core -> service -> app` ít khả năng parallel. `-T` chỉ giúp khi có các modules độc lập. Chẩn đoán reactor dependency graph và plugin thread-safety thay vì chỉ tăng số threads.
+A linear graph `core -> service -> app` offers little parallelism. `-T` only helps when independent modules exist. Diagnose the reactor dependency graph and plugin thread-safety rather than merely increasing thread counts.
 
-### Lỗi I — Root POM có modules nhưng chạy -N không thấy submodules
+### Error I — Root POM Has Modules Yet `-N` Shows No Submodules
 
-`--non-recursive` được yêu cầu, nên Maven chỉ xử lý project hiện tại. Bỏ `-N` nếu muốn reactor đi vào children.
+`--non-recursive` was requested, so Maven processes only the current project. Remove `-N` if you want the reactor to enter children.
 
-### Lỗi J — Tests không chạy ở app
+### Error J — Tests Do Not Run in App
 
-App lab không có test source. Nếu CI yêu cầu test mỗi module, cần bổ sung unit tests và cấu hình `failIfNoTests` theo module policy. Đây không phải reactor sorting bug.
+The lab app has no test sources. If CI requires tests per module, add unit tests and configure `failIfNoTests` per module policy. This is not a reactor sorting bug.
 
-## 14. Dependency tree, effective POM và reactor log dùng để kiểm tra gì?
+## 14. What Are Dependency Tree, Effective POM, and Reactor Logs Used to Check?
 
-| Công cụ | Câu hỏi được trả lời |
+| Tool | Question Answered |
 | --- | --- |
-| `mvn help:effective-pom` | Effective configuration sau inheritance, management, profiles. |
-| `mvn dependency:tree` | Project dependency graph đã resolve theo scope/version mediation. |
-| `Reactor Build Order` | Projects được Maven sắp xếp thế nào trong invocation. |
-| `Reactor Summary` | Modules nào success/failure/skipped. |
-| `mvn -pl ... -am` | Module subset gồm upstream dependencies nào. |
-| `mvn -pl ... -amd` | Module subset gồm downstream dependents nào. |
-| `jar --list` | Artifact có class/resource gì sau packaging. |
+| `mvn help:effective-pom` | Effective configuration after inheritance, management, profiles. |
+| `mvn dependency:tree` | Resolved project dependency graph with scopes/version mediation. |
+| `Reactor Build Order` | How Maven ordered participating projects in the invocation. |
+| `Reactor Summary` | Which modules succeeded/failed/skipped. |
+| `mvn -pl ... -am` | Module subset including which upstream dependencies. |
+| `mvn -pl ... -amd` | Module subset including which downstream dependents. |
+| `jar --list` | Which classes/resources an artifact contains after packaging. |
 
-**Không có một lệnh nào thay thế tất cả**:
-- `dependency:tree` không liệt kê đầy đủ plugin/build extension/parent relationships như một graph tổng của reactor.
-- `effective-pom` cho thấy config sau inheritance, nhưng không tự quyết định mọi module sẽ được chọn bởi CLI flags.
-- `Reactor Build Order` cho thấy build schedule, nhưng không chứng minh runtime classpath của Java application đã đúng.
-- `jar --list` xác nhận contents, không tự nói dependency scope/transitivity.
+**No single command replaces all others**:
+- `dependency:tree` does not list all plugin/build extension/parent relationships like a full reactor graph.
+- `effective-pom` shows post-inheritance config, yet does not dictate which modules CLI flags select.
+- `Reactor Build Order` shows the build schedule, yet does not prove the Java application's runtime classpath is complete.
+- `jar --list` confirms contents, yet does not explain dependency scopes or transitivity.
 
-### 14.1. Xem effective POM của service
+### 14.1. Viewing Effective POM of Service
 
 ```bash
 mvn -B -ntp -pl :service org.apache.maven.plugins:maven-help-plugin:3.5.1:effective-pom
 ```
 
-Kiểm tra dependency `core` đã nhận version `1.0.0` từ `dependencyManagement`. Nếu command không resolve plugin trên môi trường offline, cần plugin có trong cache hoặc repository hợp lệ; đừng coi plugin download error là lỗi sorting.
+Verify that dependency `core` received version `1.0.0` from `dependencyManagement`. If the command cannot resolve the plugin offline, the plugin must be in cache or a valid repository; do not mistake a plugin download error for a sorting error.
 
-### 14.2. Xem dependency tree từ reactor root
+### 14.2. Viewing Dependency Tree from Reactor Root
 
-Sau khi build install để artifacts có thể resolve độc lập:
+After running `install` so artifacts can resolve independently:
 
 ```bash
 mvn -B -ntp install
 mvn -B -ntp -pl :app org.apache.maven.plugins:maven-dependency-plugin:3.8.1:tree
 ```
 
-Trong graph của app, bạn nên thấy `service` và `core` theo dependency graph hiện tại, nhưng định dạng cụ thể có thể khác theo Dependency Plugin version.
+In `app`'s graph, you should see `service` and `core` per the current dependency graph, though exact formatting may vary by Dependency Plugin version.
 
-Lệnh `mvn install` ghi artifacts vào local repository; nó **không cần cho mỗi lần reactor verify**. Chỉ dùng khi muốn thử independent artifact resolution, plugin calls hoặc tình huống có consumer không nằm cùng reactor.
+`mvn install` writes artifacts to the local repository; it is **not required for every reactor verify**. Use it only when testing independent artifact resolution, direct plugin calls, or scenarios with consumers outside the reactor.
 
-## 15. Thiết kế reactor graph tốt cho dự án thật
+## 15. Designing a Good Reactor Graph for Real Projects
 
-Một cấu trúc đa module phổ biến:
+A common multi-module structure:
 
 ```text
 platform-bom       [dependencyManagement]
@@ -1101,150 +1101,150 @@ web-app            [depends on service]
 integration-tests  [depends on app/artifact or service]
 ```
 
-Đừng coi đây là template bắt buộc. Mục tiêu thiết kế là:
-- Cạnh phụ thuộc đi **một chiều** theo kiến trúc.
-- Tránh vòng phụ thuộc.
-- Phân biệt API với implementation.
-- Tách những module có lifecycle đặc biệt, như Maven plugin, generated sources, test-fixtures, distribution.
-- Sử dụng `dependencyManagement` để thống nhất versions nhưng vẫn khai báo `<dependencies>` ở nơi thực sự dùng.
-- Tránh bắt mọi module phụ thuộc một “commons” quá lớn nếu không cần.
-- Giữ parent/aggregator POM ổn định và rõ ràng.
-- Quản lý publication/repository contract khi modules được build hoặc tiêu thụ độc lập.
-- Đặt các integration-test modules ở vị trí cần artifacts được package, không dựa vào may mắn của local cache.
+Do not treat this as a mandatory template. Design goals are:
+- Dependency edges go **one way** per architecture.
+- Avoid dependency cycles.
+- Separate API from implementation.
+- Separate modules with special lifecycles, such as Maven plugins, generated sources, test fixtures, and distributions.
+- Use `dependencyManagement` to unify versions while still declaring `<dependencies>` where actually used.
+- Avoid forcing every module to depend on a bloated "commons" unless needed.
+- Keep parent/aggregator POMs stable and clear.
+- Manage publication/repository contracts when modules are built or consumed independently.
+- Place integration-test modules where packaged artifacts are needed, not relying on local cache luck.
 
-### 15.1. Tại sao nên tách API và implementation?
+### 15.1. Why Separate API and Implementation?
 
-Nếu `service` và `plugin` cần gọi nhau, bạn có thể tách những interfaces chung sang `api`. Khi đó:
-- `service` phụ thuộc `api`.
-- `plugin` phụ thuộc `api`.
-- Không cần hai bên phụ thuộc lẫn nhau.
-- Reactor có thể build `api` trước cả hai.
+If `service` and `plugin` need to call each other, extract shared interfaces into `api`. Then:
+- `service` depends on `api`.
+- `plugin` depends on `api`.
+- Neither needs to depend on the other.
+- The reactor can build `api` before both.
 
-Thiết kế đó giúp reactor sort đơn giản, build nhanh hơn và versioning rõ hơn.
+That design makes reactor sorting simple, builds faster, and versioning clearer.
 
-### 15.2. Không biến aggregator thành “dependency god object”
+### 15.2. Do Not Turn the Aggregator into a "Dependency God Object"
 
-Một root POM thường làm parent aggregator và quản lý cấu hình. Không nên đưa main code cùng một JAR khổng lồ vào parent chỉ để mọi module “nhìn thấy nhau”. Parent packaging `pom` và `<modules>` có mục tiêu điều phối build/metadata, không phải thay Maven dependency declarations.
+A root POM typically serves as parent/aggregator and manages configuration. Do not put main code and a giant JAR in the parent just so every module "sees everything else." `pom` packaging and `<modules>` coordinate builds/metadata, not replace Maven dependency declarations.
 
-## 16. CI pipeline và tránh các build xanh giả
+## 16. CI Pipelines and Avoiding False-Green Builds
 
-Một pipeline multi-module đáng tin cậy nên:
+A reliable multi-module pipeline should:
 
-1. **Chạy từ root aggregator đúng** hoặc chọn `-pl` subset với `-am` thích hợp.
-2. **Ghim JDK/Maven versions** để local/CI nhất quán.
-3. **Không dựa vào local Maven repository stale artifacts**; thử trên CI sạch hoặc local repo tách biệt khi điều tra.
-4. **Ghim versions Maven Compiler/Surefire/JAR plugins** qua parent/pluginManagement.
-5. **Kiểm tra Reactor Build Order** sau khi thêm/sửa internal dependencies.
-6. **Không chỉ đổi `<modules>`** để giải quyết lỗi classpath.
-7. **Chọn phase phù hợp** nếu consumer cần attached classifier artifacts hoặc generated resources.
-8. **Dùng `-fae` nếu muốn thu thập failures ở nhánh độc lập**, nhưng vẫn fail CI nếu có module lỗi.
-9. **Không dùng `-fn` trong release gate**.
-10. **Không assume -rf tự mang upstream artifacts** trên Maven 3.
-11. **Không suy luận -T cho phép bỏ quan hệ dependency**; song song chỉ ở những nơi graph cho phép.
-12. **Giữ unit tests và reports theo từng module**, đọc `Reactor Summary` và exit code.
-13. **Tách integration tests/quality gates** vào phases và modules thích hợp.
-14. **Theo dõi groupId/artifactId/version của mỗi module** để tránh lệch reactor/repository resolution.
-15. **Xác nhận artifact publish đúng tọa độ**, không deploy đè release immutable.
-16. **Chạy smoke test Java với classpath thực** ngoài Maven để kiểm chứng runtime dependency graph.
+1. **Run from the right root aggregator** or select a `-pl` subset with appropriate `-am`.
+2. **Pin JDK/Maven versions** so local and CI are consistent.
+3. **Avoid relying on stale artifacts in the local Maven repository**; test on clean CI or isolated local repos when investigating.
+4. **Pin Maven Compiler/Surefire/JAR plugin versions** via parent/`pluginManagement`.
+5. **Check Reactor Build Order** after adding/editing internal dependencies.
+6. **Never edit only `<modules>`** to solve classpath errors.
+7. **Pick the right phase** if consumers need attached classifier artifacts or generated resources.
+8. **Use `-fae` to collect failures on independent branches**, while still failing CI if any module fails.
+9. **Never use `-fn` in a release gate**.
+10. **Never assume `-rf` brings upstream artifacts along** in Maven 3.
+11. **Never assume `-T` lets you ignore dependency relationships**; parallelism runs only where the graph allows.
+12. **Keep unit tests and reports per module**, reading `Reactor Summary` and exit code.
+13. **Separate integration tests/quality gates** into appropriate phases and modules.
+14. **Track each module's `groupId/artifactId/version`** to avoid reactor/repository resolution mismatches.
+15. **Verify artifacts publish under exact coordinates**, never overwriting immutable releases.
+16. **Run a Java smoke test with a real classpath** outside Maven to verify the runtime dependency graph.
 
-Lệnh baseline cho lab hoặc nhiều multi-module project nhỏ:
+Baseline command for the lab or many small multi-module projects:
 
 ```bash
 mvn -B -ntp clean verify
 ```
 
-Nó xây từ root qua lifecycle đến `verify`, không làm thay deploy. Nếu pipeline còn integration environment hoặc publication constraints, cần cấu hình thêm; `verify` không tự tạo mọi service/container.
+It builds from root through the lifecycle up to `verify`, without deploying. If the pipeline has integration environments or publication constraints, add further configuration; `verify` does not automatically create external services or containers.
 
-## 17. Bài tập tự kiểm tra và đáp án
+## 17. Self-Check Exercises and Answers
 
-**Câu 1.** Reactor làm gì?
+**Q1.** What does the Reactor do?
 
-**Đáp án:** Thu thập modules, sắp xếp projects theo những relationships thực tế và build các projects được chọn.
+**Answer:** Collects modules, sorts projects by actual relationships, and builds the selected projects.
 
-**Câu 2.** Trong lab, `<modules>` ghi thứ tự `app, service, core`. Build order thực tế là gì?
+**Q2.** In the lab, `<modules>` lists `app, service, core`. What is the actual build order?
 
-**Đáp án:** Với Maven 3 chạy tuần tự và parent/graph đã khai báo, thứ tự logic là root parent → `core` → `service` → `app`.
+**Answer:** With sequential Maven 3 and the declared parent/graph, the logical order is root parent → `core` → `service` → `app`.
 
-**Câu 3.** Vì sao `service` được build sau `core`?
+**Q3.** Why does `service` build after `core`?
 
-**Đáp án:** Vì `service/pom.xml` có actual project dependency đến `core` với tọa độ được parent dependencyManagement quản lý.
+**Answer:** Because `service/pom.xml` has an actual project dependency on `core` with coordinates managed by parent `dependencyManagement`.
 
-**Câu 4.** Có `core` trong `<dependencyManagement>` của root đã khiến app phụ thuộc core chưa?
+**Q4.** Does putting `core` in root `<dependencyManagement>` make `app` depend on `core`?
 
-**Đáp án:** Chưa. Management chỉ cung cấp version/defaults, không tự tạo dependency/edge.
+**Answer:** Not yet. Management only supplies versions/defaults; it does not create a dependency/edge.
 
-**Câu 5.** `<pluginManagement>` khai báo custom plugin module có bắt reactor build module đó trước chưa?
+**Q5.** Does declaring a custom plugin module in `<pluginManagement>` force the reactor to build that module first?
 
-**Đáp án:** Không chỉ bởi entry management. Cần một plugin declaration/usage được instantiate.
+**Answer:** Not from the management entry alone. An instantiated plugin declaration/usage is required.
 
-**Câu 6.** Kể tên ít nhất bốn loại relationship được Maven 3 reactor sorting xét.
+**Q6.** Name at least four relationship types considered by Maven 3 reactor sorting.
 
-**Đáp án:** Project dependency, plugin declaration, plugin dependency, build extension; còn parent relationship khi parent trong reactor và `<modules>` order để phân xử.
+**Answer:** Project dependency, plugin declaration, plugin dependency, build extension; plus parent relationship when the parent is in the reactor, and `<modules>` order as tie-breaker.
 
-**Câu 7.** Parent POM và aggregator POM luôn là cùng một đối tượng không?
+**Q7.** Are the Parent POM and Aggregator POM always the same object?
 
-**Đáp án:** Không. Chúng thường kết hợp ở root nhưng inheritance và aggregation là hai khái niệm độc lập.
+**Answer:** No. They are often combined at root, yet inheritance and aggregation are two independent concepts.
 
-**Câu 8.** `mvn -pl :app -am clean verify` dùng để làm gì?
+**Q8.** What is `mvn -pl :app -am clean verify` used for?
 
-**Đáp án:** Chọn `app` và những reactor projects mà app cần; trong lab bao gồm `service` và `core`.
+**Answer:** Selects `app` and the reactor projects `app` needs; in the lab, that includes `service` and `core`.
 
-**Câu 9.** `mvn -pl :core -amd clean verify` khác `-am` thế nào?
+**Q9.** How does `mvn -pl :core -amd clean verify` differ from `-am`?
 
-**Đáp án:** `-amd` chọn những dependents/downstream của core; `-am` chọn dependencies/upstream của project được chỉ định.
+**Answer:** `-amd` selects dependents/downstream of `core`; `-am` selects dependencies/upstream of the specified project.
 
-**Câu 10.** Vì sao `mvn -pl :app test` đôi khi pass local nhưng fail CI?
+**Q10.** Why does `mvn -pl :app test` sometimes pass locally yet fail in CI?
 
-**Đáp án:** Có thể local repo có artifacts core/service cũ; nếu không `-am`, các upstream projects không nhất thiết được build trong invocation.
+**Answer:** The local repo may have stale `core`/`service` artifacts; without `-am`, upstream projects are not necessarily built in the invocation.
 
-**Câu 11.** `-rf :service` có tự build lại core không?
+**Q11.** Does `-rf :service` automatically rebuild `core`?
 
-**Đáp án:** Không mặc định trong Maven 3; nếu core chưa install và bị bỏ khỏi selected reactor, service có thể không resolve được dependency.
+**Answer:** Not by default in Maven 3; if `core` is not installed and is excluded from the selected reactor, `service` may fail to resolve the dependency.
 
-**Câu 12.** Có thể sửa cycle `A->B->A` chỉ bằng đổi thứ tự modules không?
+**Q12.** Can a cycle `A->B->A` be fixed merely by reordering `<modules>`?
 
-**Đáp án:** Không. Cần tách interfaces/contracts, sửa chiều dependencies hoặc refactor graph thành không vòng.
+**Answer:** No. You must extract interfaces/contracts, fix dependency direction, or refactor the graph to be acyclic.
 
-**Câu 13.** `-T 2` có chắc khiến app build trước service không?
+**Q13.** Could `-T 2` ever build `app` before `service`?
 
-**Đáp án:** Không. Parallel reactor vẫn phải tôn trọng dependencies; các module độc lập mới có thể chạy đồng thời.
+**Answer:** No. A parallel reactor must still honor dependencies; only independent modules can run concurrently.
 
-**Câu 14.** Trong lab, chính xác Java stdout khi chạy `BillingCli.main` là gì?
+**Q14.** In the lab, what is the exact Java stdout when running `BillingCli.main`?
 
-**Đáp án:** Một dòng `Total: 375 VND`.
+**Answer:** One line: `Total: 375 VND`.
 
-**Câu 15.** Root có `packaging=pom` thì tự tạo JAR không?
+**Q15.** Does a root with `packaging=pom` automatically produce a JAR?
 
-**Đáp án:** Không trong lifecycle mặc định; các child jar projects tạo artifacts riêng.
+**Answer:** Not in the default lifecycle; child `jar` projects create their own artifacts.
 
-**Câu 16.** Vì sao `mvn -pl :consumer -am test` có thể thiếu test JAR của upstream?
+**Q16.** Why can `mvn -pl :consumer -am test` miss an upstream's test JAR?
 
-**Đáp án:** Attached test JAR được tạo ở phase `package`, trong khi test phase có thể chưa tạo artifact đó; reactor sort đúng không thay lifecycle.
+**Answer:** Attached test JARs are created in the `package` phase, whereas the `test` phase has not produced that artifact yet; proper reactor sorting does not alter the lifecycle.
 
-**Câu 17.** `-fae` khác `-fn` ở điểm nào quan trọng đối với CI?
+**Q17.** How does `-fae` differ from `-fn` in a way that matters to CI?
 
-**Đáp án:** `-fae` cố hoàn thành các nhánh độc lập rồi báo failure; `-fn` có thể cho exit code 0 dù build có lỗi, không phù hợp release gate.
+**Answer:** `-fae` tries to complete independent branches and then reports failure; `-fn` can yield exit code 0 despite build errors, which is unsuitable for release gates.
 
-**Câu 18.** Project dependency và plugin dependency có đưa class lên cùng application classpath không?
+**Q18.** Do project dependencies and plugin dependencies put classes onto the same application classpath?
 
-**Đáp án:** Không. Project dependency ảnh hưởng classpath theo scope; plugin dependency nằm trong plugin realm.
+**Answer:** No. Project dependencies affect classpaths per scope; plugin dependencies live in the plugin realm.
 
-**Câu 19.** Nếu dependency `core` ở service trỏ version `1.1.0` nhưng reactor có `core:1.0.0` thì sao?
+**Q19.** If `service`'s `core` dependency points to version `1.1.0` while the reactor has `core:1.0.0`, what happens?
 
-**Đáp án:** Nó có thể không khớp reactor project, Maven phải resolve version 1.1.0 từ repository hoặc báo lỗi. Phải sửa coordinates/version, không đổi thứ tự modules.
+**Answer:** It will not match the reactor project, and Maven must resolve version `1.1.0` from repositories or fail. Fix the coordinates/version rather than reordering modules.
 
-**Câu 20.** Muốn biết module đầu tiên fail trong build nhìn ở đâu?
+**Q20.** Where do you look to find the first failing module in a build?
 
-**Đáp án:** Tên goal/error trong Maven log và `Reactor Summary`; sau đó xem stack trace/compilation diagnostics/report theo module.
+**Answer:** The goal/error name in the Maven log and `Reactor Summary`; then examine stack traces/compilation diagnostics/reports per module.
 
-## 18. Tài liệu chính thức để đối chiếu
+## 18. Official Documentation for Cross-Reference
 
-- [Apache Maven – Guide to Working with Multiple Modules (Maven 3)](https://maven.apache.org/guides/mini/guide-multiple-modules.html): reactor collection, sorting rules, instantiated relationships, `-pl`/`-am`/`-amd`/`-rf` và failure policies.
-- [Apache Maven – POM Reference](https://maven.apache.org/pom.html): `<modules>`, aggregation vs inheritance, dependencies, dependencyManagement và pluginManagement.
-- [Apache Maven – Introduction to the Dependency Mechanism](https://maven.apache.org/guides/introduction/introduction-to-dependency-mechanism.html): GAV, scopes, version mediation, transitivity và BOM.
-- [Apache Maven – Introduction to the Build Lifecycle](https://maven.apache.org/guides/introduction/introduction-to-the-lifecycle.html): goals/phases và default bindings theo packaging `jar`/`pom`.
-- [Apache Maven – Introduction to Profiles](https://maven.apache.org/guides/introduction/introduction-to-profiles.html): profile activation có thể thay đổi modules/dependencies ở những cấu hình phù hợp.
-- [Apache Maven Plugin Tools – Introduction](https://maven.apache.org/plugin-tools/): phát triển Maven plugin modules và plugin descriptors.
-- [Apache Maven JAR Plugin – jar:test-jar](https://maven.apache.org/plugins/maven-jar-plugin/test-jar-mojo.html): attached test JAR tại phase package, chú ý khi reactor consumer cần classifier.
-- [Apache Maven – Maven CLI Options Reference](https://maven.apache.org/ref/current/maven-embedder/cli.html): cú pháp và ý nghĩa các options build.
-- [Apache Maven – Maven 4 Multiple Subprojects Guide](https://maven.apache.org/guides/mini/guide-multiple-subprojects-4.html): điểm khác nhau khi dùng Maven 4, không áp dụng vô điều kiện từ Maven 3.
+- [Apache Maven – Guide to Working with Multiple Modules (Maven 3)](https://maven.apache.org/guides/mini/guide-multiple-modules.html): reactor collection, sorting rules, instantiated relationships, `-pl`/`-am`/`-amd`/`-rf`, and failure policies.
+- [Apache Maven – POM Reference](https://maven.apache.org/pom.html): `<modules>`, aggregation vs. inheritance, dependencies, `dependencyManagement`, and `pluginManagement`.
+- [Apache Maven – Introduction to the Dependency Mechanism](https://maven.apache.org/guides/introduction/introduction-to-dependency-mechanism.html): GAV, scopes, version mediation, transitivity, and BOMs.
+- [Apache Maven – Introduction to the Build Lifecycle](https://maven.apache.org/guides/introduction/introduction-to-the-lifecycle.html): goals/phases and default bindings for `jar`/`pom` packaging.
+- [Apache Maven – Introduction to Profiles](https://maven.apache.org/guides/introduction/introduction-to-profiles.html): profile activation that can alter modules/dependencies in matching setups.
+- [Apache Maven Plugin Tools – Introduction](https://maven.apache.org/plugin-tools/): developing Maven plugin modules and plugin descriptors.
+- [Apache Maven JAR Plugin – jar:test-jar](https://maven.apache.org/plugins/maven-jar-plugin/test-jar-mojo.html): attached test JAR in the `package` phase, important when reactor consumers need classifiers.
+- [Apache Maven – Maven CLI Options Reference](https://maven.apache.org/ref/current/maven-embedder/cli.html): syntax and meaning of build options.
+- [Apache Maven – Maven 4 Multiple Subprojects Guide](https://maven.apache.org/guides/mini/guide-multiple-subprojects-4.html): differences when using Maven 4; do not apply unconditionally from Maven 3.

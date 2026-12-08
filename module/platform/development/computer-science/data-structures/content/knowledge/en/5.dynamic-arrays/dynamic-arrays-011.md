@@ -1,206 +1,206 @@
-# Dọn các ô không còn dùng để tránh giữ đối tượng ngoài ý muốn
+# Clearing Unused Slots to Avoid Unintended Object Retention
 
-Trong **mảng động** (*dynamic array*), số phần tử đang sử dụng thường nhỏ hơn số ô đã cấp phát. Nhờ vùng dự phòng, thao tác thêm cuối có thể nhanh mà không phải cấp phát lại ở mỗi lần thêm. Nhưng nếu chương trình chỉ giảm biến **size** khi xóa phần tử mà **không dọn tham chiếu trong ô vừa trở thành không còn dùng**, đối tượng đã xóa về mặt logic vẫn có thể bị mảng giữ lại trong bộ nhớ.
+In a **dynamic array**, the number of elements in use is usually smaller than the number of allocated slots. Thanks to the spare region, appending at the end can be fast without reallocating on every addition. However, if a program only decrements **size** when removing an element without **clearing the reference in the slot that just became unused**, the logically deleted object can still be retained in memory by the array.
 
-Đây là một lỗi dễ bị bỏ sót: đọc các vị trí hợp lệ vẫn cho kết quả đúng, bất biến thứ tự vẫn đúng, nhưng ứng dụng sử dụng ngày càng nhiều bộ nhớ. Để hiểu và tránh lỗi, cần phân biệt **phần tử logic**, **ô lưu trữ vật lý**, **tham chiếu đến đối tượng** và **khả năng thu hồi bộ nhớ**.
+This is an easily missed bug: reading valid positions still returns correct results, ordering invariants still hold, yet the application consumes steadily more memory. To understand and prevent this bug, one must distinguish **logical elements**, **physical storage slots**, **object references**, and **memory reclamation eligibility**.
 
-Bài học thuộc chương **Mảng động** của module **COMPUTER_SCIENCE_DATA_STRUCTURES**. Nội dung đi từ bất biến **size/capacity**, cách sửa **pop/remove/clear**, tới mô hình sở hữu bộ nhớ, chi phí phân bổ và cách kiểm tra hành vi thực tế. Những nguyên tắc này còn áp dụng khi dùng mảng làm vùng chứa cho **stack, queue, heap**, hoặc khi xử lý các tham chiếu trong **bảng băm, danh sách liên kết, cây và đồ thị**.
+This lesson belongs to the **Dynamic Arrays** chapter of the **COMPUTER_SCIENCE_DATA_STRUCTURES** module. The content progresses from **size/capacity** invariants, fixing **pop/remove/clear**, to memory ownership models, amortized costs, and how to test actual behavior. These principles also apply when using arrays as backing storage for **stacks, queues, heaps**, or when handling references in **hash tables, linked lists, trees, and graphs**.
 
-## 1. Size và capacity: một mảng, hai phạm vi
+## 1. Size and capacity: one array, two ranges
 
-Một mảng động thường gồm:
+A dynamic array typically consists of:
 
-- **buffer / slots**: vùng lưu trữ đã cấp phát.
-- **size / length**: số phần tử **đang tồn tại về mặt logic**.
-- **capacity**: số ô buffer có thể chứa trước khi phải mở rộng.
+- **buffer / slots**: the allocated storage region.
+- **size / length**: number of elements **logically existing**.
+- **capacity**: number of buffer slots holdable before needing to expand.
 
-Giả sử **capacity = 6**, **size = 3**:
+Suppose **capacity = 6**, **size = 3**:
 
 ~~~text
-chỉ mục      0         1         2         3         4         5
+index        0         1         2         3         4         5
           ┌─────────┬─────────┬─────────┬─────────┬─────────┬─────────┐
-buffer    │  A      │  B      │  C      │  trống   │  trống   │  trống   │
+buffer    │  A      │  B      │  C      │  empty  │  empty  │  empty  │
           └─────────┴─────────┴─────────┴─────────┴─────────┴─────────┘
-          ◄──── 3 phần tử logic ────►◄──── 3 ô dự phòng ─────────────►
+          ◄──── 3 logical elements ─►◄──── 3 spare slots ──────────────►
 
 size = 3, capacity = 6
 ~~~
 
-**Bất biến cơ bản** là **0 ≤ size ≤ capacity**. Với mảng động thông thường lưu các phần tử liên tiếp từ đầu buffer, các chỉ mục hợp lệ đối với người dùng là **[0, size)**. Những ô **[size, capacity)** nằm ngoài phạm vi phần tử logic. Chương trình không được trả chúng như phần tử còn tồn tại, dù ô đó vẫn có nội dung vật lý.
+The **basic invariant** is **0 ≤ size ≤ capacity**. For a regular dynamic array storing elements contiguously from the start of the buffer, valid indices for the user are **[0, size)**. Slots **[size, capacity)** lie outside the logical element range. The program must not return them as existing elements, even though those slots still hold physical contents.
 
-Với mảng chứa **tham chiếu đối tượng**, nên bổ sung bất biến:
+For an array holding **object references**, an invariant should be added:
 
-> **Các ô chưa sử dụng không được giữ tham chiếu đến đối tượng đã bị loại khỏi cấu trúc.**
+> **Unused slots must not retain references to objects removed from the structure.**
 
-Một cách thực hiện là đặt tất cả ô **[size, capacity)** về **null/None** hoặc một trạng thái rỗng nội bộ. Khi cấu trúc cho phép lưu **None** như dữ liệu hợp lệ, **size**, chứ không phải kiểm tra nội dung ô có bằng None hay không, quyết định đâu là phần tử đang dùng.
+One way to enforce this is setting all slots **[size, capacity)** to **null/None** or an internal empty state. When the structure allows storing **None** as valid data, **size**—not checking whether a slot equals None—determines which elements are in use.
 
-## 2. Lỗi giữ đối tượng: giảm size nhưng quên xóa tham chiếu
+## 2. Object retention bug: decrementing size yet forgetting to clear reference
 
-Giả sử mảng chứa ba đối tượng lớn A, B, C; sau đó gọi **pop** để lấy C. Cách cài đặt thiếu bước dọn có thể xảy ra như sau:
+Suppose an array holds three large objects A, B, C; then **pop** is called to remove C. An implementation missing the cleanup step can behave like this:
 
 ~~~text
-Trước pop:
+Before pop:
 size = 3
 buffer: [ A ][ B ][ C ][   ][   ]
                       ▲
-                 phần tử cuối
+                 last element
 
-Sau pop sai:
+After buggy pop:
 size = 2
 buffer: [ A ][ B ][ C ][   ][   ]
-                  └────── ô này không còn thuộc mảng logic
-                         nhưng vẫn chứa tham chiếu đến C
+                  └────── this slot is no longer part of logical array
+                         yet still holds reference to C
 
-Sau pop đúng:
+After correct pop:
 size = 2
 buffer: [ A ][ B ][null][   ][   ]
 ~~~
 
-Đoạn mã giả lỗi:
+Buggy pseudocode:
 
 ~~~python
 def pop_buggy(self):
     if self._size == 0:
-        raise IndexError("pop từ mảng rỗng")
+        raise IndexError("pop from empty array")
     value = self._buffer[self._size - 1]
     self._size -= 1
-    return value  # Quên dọn self._buffer[self._size].
+    return value  # Forgot to clear self._buffer[self._size].
 ~~~
 
-Mảng **không còn hiển thị C** qua các chỉ mục 0 và 1, nhưng buffer vẫn có một đường tham chiếu đến C. Nếu người gọi bỏ cả giá trị trả về và không còn biến nào khác trỏ tới C, **C vẫn có thể còn sống chỉ vì ô thừa này**.
+The array **no longer exposes C** through indices 0 and 1, yet the buffer still has a reference path to C. If the caller discards the return value and no other variable points to C, **C can still stay alive solely because of this leftover slot**.
 
-Điểm quan trọng là phân biệt:
+The key point is distinguishing:
 
-1. **Xóa logic**: bỏ C khỏi tập các phần tử mà cấu trúc công bố.
-2. **Bỏ tham chiếu**: xóa liên kết từ buffer tới C để cấu trúc không còn giữ C.
-3. **Thu hồi bộ nhớ**: hệ quản lý bộ nhớ giải phóng đối tượng khi không còn lý do giữ nó.
+1. **Logical removal**: removing C from the set of elements published by the structure.
+2. **Clearing the reference**: removing the link from buffer to C so the structure no longer holds C.
+3. **Memory reclamation**: the memory manager freeing the object once no reason to keep it remains.
 
-Hai bước đầu thuộc trách nhiệm thiết kế cấu trúc. Bước thứ ba phụ thuộc ngôn ngữ, cơ chế sở hữu, bộ gom rác và các tham chiếu khác.
+The first two steps belong to the structure's design responsibility. The third depends on the language, ownership mechanism, garbage collector, and other references.
 
-## 3. Vì sao một ô ngoài size vẫn giữ đối tượng sống?
+## 3. Why does a slot beyond size keep an object alive?
 
-Trong ngôn ngữ có cơ chế quản lý bộ nhớ tự động, bộ gom rác hoặc bộ đếm tham chiếu quan tâm tới **đường tham chiếu**, chứ không tự suy luận rằng “ứng dụng chỉ cho đọc những ô trước size”.
+In languages with automatic memory management, garbage collectors or reference counters follow **reference paths**, rather than inferring that "the application only allows reading slots before size".
 
 ~~~text
-                đối tượng DynamicArray
-                        │
-                        ▼
-                 buffer/list gốc
-                   │    │    │
-                   ▼    ▼    ▼
-                   A    B    C
-                             ▲
-                    ô 2 không còn dùng
+                 DynamicArray object
+                         │
+                         ▼
+                 backing buffer/list
+                    │    │    │
+                    ▼    ▼    ▼
+                    A    B    C
+                              ▲
+                     slot 2 no longer used
 
-size = 2, nhưng buffer[2] vẫn trỏ đến C.
+size = 2, yet buffer[2] still points to C.
 ~~~
 
-Nếu mảng động tiếp tục tồn tại, buffer cũng tồn tại; C **vẫn có thể được truy cập thông qua tham chiếu nội bộ** và vì thế không đủ điều kiện thu hồi chỉ vì size đã giảm. Lỗi này thường gọi là **giữ đối tượng ngoài ý muốn** (*unintended object retention*), đôi khi được xem như một dạng **rò rỉ bộ nhớ logic**.
+As long as the dynamic array remains alive, the buffer also remains alive; C **is still reachable via the internal reference** and thus ineligible for reclamation just because size decreased. This bug is commonly called **unintended object retention**, sometimes regarded as a form of **logical memory leak**.
 
-Nó khác với trường hợp cấp phát bộ nhớ thủ công rồi quên giải phóng hoàn toàn: ở đây vẫn có một tham chiếu “hợp lệ” ở cấp hệ quản lý bộ nhớ, nhưng tham chiếu **không còn cần thiết theo ngữ nghĩa ứng dụng**.
+It differs from manual memory allocation where one forgets to free completely: here a "valid" reference still exists at the memory-management level, yet the reference **is no longer needed by application semantics**.
 
-### Không được hứa rằng đặt null sẽ giải phóng RAM ngay
+### Do not promise that setting null frees RAM immediately
 
-Đặt **buffer[index] = null** chỉ **loại bỏ một tham chiếu**. Đối tượng có thể vẫn được giữ bởi:
+Setting **buffer[index] = null** only **removes one reference**. The object may still be held by:
 
-- Biến hoặc giá trị trả về ở phía người gọi.
-- Một container khác, cache, callback, timer hoặc đối tượng đang tồn tại.
-- Những phần tử còn hoạt động khác cũng trỏ tới chính đối tượng đó.
-- Một view, iterator hoặc cấu trúc phụ trợ còn giữ buffer/đối tượng.
+- A variable or return value on the caller's side.
+- Another container, cache, callback, timer, or live object.
+- Other active elements also pointing to that same object.
+- A view, iterator, or auxiliary structure still holding the buffer/object.
 
-Ngay cả khi đối tượng đủ điều kiện thu hồi, **thời điểm thu gom không được bảo đảm** trong nhiều runtime. Bộ cấp phát cũng có thể giữ lại vùng nhớ đã giải phóng để tái sử dụng thay vì trả ngay cho hệ điều hành. Vì vậy, **dọn tham chiếu đúng** là một điều kiện quan trọng để tránh retention, nhưng **không phải cam kết bộ nhớ tiến trình giảm tức thì**.
+Even when an object becomes eligible for reclamation, **reclamation timing is not guaranteed** in many runtimes. Allocators may also retain freed memory for reuse rather than returning it immediately to the OS. Thus, **proper reference clearing** is an important condition to avoid retention, yet **not a promise that process memory drops instantaneously**.
 
-## 4. Bất biến về phạm vi sống của phần tử
+## 4. Invariants on element live range
 
-Đối với một mảng động lưu tham chiếu, một đặc tả rõ ràng có thể là:
+For a dynamic array storing references, a clear specification can be:
 
-| Phạm vi | Ý nghĩa | Bất biến đề xuất |
+| Range | Meaning | Proposed invariant |
 | --- | --- | --- |
-| **0 ≤ i < size** | Ô chứa phần tử đang dùng | Được đọc/ghi qua API của mảng; giá trị tùy miền dữ liệu, kể cả None nếu cho phép. |
-| **size ≤ i < capacity** | Ô dự phòng không có phần tử logic | Không giữ tham chiếu dữ liệu cũ; trong ví dụ đặt bằng None. |
-| **size = 0** | Mảng rỗng logic | Không còn tham chiếu do mảng giữ tới phần tử từng bị xóa. |
-| **size = capacity** | Buffer đầy | Lần append tiếp theo có thể phải mở rộng trước khi ghi. |
+| **0 ≤ i < size** | Slots holding active elements | Readable/writable via array API; values depend on data domain, including None if allowed. |
+| **size ≤ i < capacity** | Spare slots with no logical element | Hold no reference to old data; in examples set to None. |
+| **size = 0** | Logically empty array | No references retained by the array to previously deleted elements. |
+| **size = capacity** | Full buffer | Next append may have to expand before writing. |
 
-Đây là **bất biến của một thiết kế mảng động cụ thể**, không phải yêu cầu rằng mọi thư viện hay mọi bộ nhớ thô đều phải chứa các byte bằng 0. Với mảng chỉ chứa các số nguyên kiểu giá trị, việc xóa nội dung cũ không giúp bộ gom rác thu hồi một “đối tượng được trỏ tới” nếu không hề có tham chiếu. Trong C/C++, ô nhớ thô đã hết vòng đời đối tượng có thể còn mang bit cũ nhưng không có nghĩa một đối tượng vẫn tồn tại hợp lệ ở đó.
+This is an **invariant of a specific dynamic array design**, not a requirement that every library or raw memory block contain zero bytes. For an array holding only value-type integers, clearing old contents does not help a garbage collector reclaim a "pointed-to object" when no reference exists. In C/C++, raw memory slots past an object's lifetime may still hold old bits without meaning a valid object remains there.
 
-Mục tiêu thực chất là **không duy trì quyền sở hữu hoặc tham chiếu mạnh tới đối tượng không còn thuộc cấu trúc**.
+The real goal is **not maintaining ownership or strong references to objects no longer belonging to the structure**.
 
-## 5. Cài đặt pop đúng: lấy giá trị trước, dọn ô sau
+## 5. Correct pop implementation: retrieve value first, clear slot after
 
-Với mảng động có **size = n**, phần tử cuối nằm tại chỉ mục **n - 1**. Một cách cài đặt **pop** đúng là:
+For a dynamic array with **size = n**, the last element sits at index **n - 1**. A correct **pop** implementation is:
 
 ~~~python
 def pop(self):
     if self._size == 0:
-        raise IndexError("pop từ mảng rỗng")
+        raise IndexError("pop from empty array")
 
     last_index = self._size - 1
-    value = self._buffer[last_index]  # Giữ để trả lại người gọi.
-    self._buffer[last_index] = None    # Bỏ tham chiếu của buffer.
+    value = self._buffer[last_index]  # Keep to return to caller.
+    self._buffer[last_index] = None    # Drop buffer's reference.
     self._size -= 1
     return value
 ~~~
 
-Các bước cần đi theo hợp đồng:
+Steps required by the contract:
 
-1. Kiểm tra **underflow** trước khi truy cập.
-2. Lấy giá trị từ vị trí cuối hợp lệ.
-3. Ghi **None** vào ô không còn dùng.
-4. Giảm **size** và trả về giá trị.
+1. Check **underflow** before accessing.
+2. Retrieve the value from the valid last position.
+3. Write **None** into the unused slot.
+4. Decrement **size** and return the value.
 
-Với giả định đọc/ghi ô mảng O(1), **pop cuối** là **O(1) thời gian**, **O(1) bộ nhớ phụ** khi không thực hiện thu hẹp capacity. Việc dọn ô chỉ thêm **một phép gán O(1)**.
+Assuming O(1) array slot read/write, **end pop** is **O(1) time**, **O(1) auxiliary memory** when not shrinking capacity. Clearing the slot adds only **one O(1) assignment**.
 
-**Vì sao giá trị được trả về vẫn hợp lệ?** Bởi biến cục bộ **value** giữ một tham chiếu trong lúc trả kết quả, và nếu người gọi nhận kết quả thì người gọi có thể tiếp tục sở hữu/tham chiếu đối tượng ấy. Mục tiêu của dọn ô là **mảng không giữ thêm một tham chiếu ngoài ý muốn**, không phải cưỡng ép hủy đối tượng mà người gọi vẫn cần.
+**Why is the returned value still valid?** Because the local variable **value** holds a reference while returning the result, and if the caller receives the result, the caller can continue owning/referencing that object. The goal of clearing the slot is that **the array does not keep an unintended extra reference**, not to forcibly destroy an object the caller still needs.
 
-## 6. Xóa ở giữa: dịch phần tử rồi dọn ô cuối cũ
+## 6. Deleting in the middle: shift elements then clear old last slot
 
-Khi xóa phần tử tại vị trí **index**, mảng động giữ thứ tự thường cần dịch các phần tử phía sau sang trái. Trong quá trình đó, **ô cuối thuộc phạm vi cũ** có thể còn giữ tham chiếu đến phần tử đã được dời.
+When deleting the element at **index**, an order-preserving dynamic array usually needs to shift trailing elements left. During that process, the **last slot of the old range** can still hold a reference to the moved element.
 
 ~~~text
-Ban đầu:    size = 4
+Initially:  size = 4
             [A][B][C][D][  ][  ]
 
-Xóa B, dịch trái:
+Delete B, shift left:
             [A][C][D][D][  ][  ]
                      └──────┘
-                       D có hai tham chiếu trong buffer
+                       D has two references in buffer
 
-Giảm size xuống 3 nhưng không dọn:
+Decrement size to 3 without clearing:
             [A][C][D][D][  ][  ]
-                      phần tử   tham chiếu thừa
-                      hợp lệ
+                      valid    leftover
+                      element  reference
 
-Hoàn tất:
+Completed:
             [A][C][D][null][  ][  ]
             size = 3
 ~~~
 
-Mã mẫu:
+Sample code:
 
 ~~~python
 def remove_at(self, index):
     if not (0 <= index < self._size):
-        raise IndexError("index nằm ngoài phần tử đang dùng")
+        raise IndexError("index outside active elements")
 
     removed = self._buffer[index]
     for i in range(index, self._size - 1):
         self._buffer[i] = self._buffer[i + 1]
 
     self._size -= 1
-    self._buffer[self._size] = None  # Ô cuối cũ đã trở thành ô dự phòng.
+    self._buffer[self._size] = None  # Old last slot has become spare.
     return removed
 ~~~
 
-Khi chỉ giảm size mà quên dọn, **phần tử bị xóa ở giữa** không nhất thiết là đối tượng đang bị giữ bởi ô thừa: ở ví dụ này, ô thừa giữ **D**, không phải **B**. Phần tử D còn sống ở ô hợp lệ nên việc giữ thêm tham chiếu chưa chắc có hậu quả ngay, nhưng vẫn **phá bất biến ô dự phòng rỗng**. Các thao tác xóa/clear tiếp theo có thể khiến D bị giữ lại khi không còn phần tử logic nào cần nó.
+When decrementing size yet forgetting to clear, the **element deleted from the middle** is not necessarily the object held by the leftover slot: in this example, the leftover slot holds **D**, not **B**. Element D is still live in a valid slot so keeping an extra reference may not have immediate effects, yet it still **breaks the clean-spare-slot invariant**. Subsequent delete/clear calls can cause D to be retained when no logical element needs it anymore.
 
-Độ phức tạp của **remove_at** là **O(n - index)** thời gian trong trường hợp phải dịch nhiều phần tử và **O(1)** bộ nhớ phụ, ngoài giá trị trả về. Dọn ô cuối không đổi bậc phức tạp.
+The complexity of **remove_at** is **O(n - index)** time when shifting many elements and **O(1)** auxiliary memory, excluding the returned value. Clearing the last slot does not change the complexity order.
 
-Nếu **không cần duy trì thứ tự**, một biến thể là thay phần tử cần xóa bằng phần tử cuối rồi dọn ô cuối:
+If **order preservation is not required**, a variant replaces the element to delete with the last element and then clears the last slot:
 
 ~~~python
 def remove_unordered(self, index):
     if not (0 <= index < self._size):
-        raise IndexError("index không hợp lệ")
+        raise IndexError("invalid index")
 
     removed = self._buffer[index]
     last = self._size - 1
@@ -211,51 +211,51 @@ def remove_unordered(self, index):
     return removed
 ~~~
 
-**Xóa không giữ thứ tự** này là O(1) theo mô hình truy cập chỉ mục, nhưng có thể làm thay đổi vị trí của phần tử khác. Chỉ dùng nếu đặc tả cho phép; ví dụ thích hợp là một tập các phần tử không phụ thuộc vào thứ tự.
+This **unordered deletion** is O(1) in the indexed-access model, yet can alter another element's position. Use only if the specification permits; a suitable example is an order-independent set of elements.
 
-## 7. Clear và xóa nhiều phần tử: dọn đúng vùng còn sống
+## 7. Clear and multi-element deletion: clear the right live range
 
-Với cấu trúc có **n** phần tử, viết **size = 0** là đủ để khiến API báo mảng rỗng, nhưng **không đủ** để bỏ các tham chiếu trong **n ô đang dùng trước đó**.
+For a structure with **n** elements, writing **size = 0** suffices to make the API report an empty array, yet is **insufficient** to drop references in the **n previously used slots**.
 
 ~~~python
-# Lỗi retention:
+# Retention bug:
 def clear_buggy(self):
     self._size = 0
 
-# Cách làm đúng khi buffer giữ tham chiếu:
+# Right way when buffer holds references:
 def clear(self):
     for i in range(self._size):
         self._buffer[i] = None
     self._size = 0
 ~~~
 
-**Clear** kiểu này tốn **O(n)** thời gian để dọn n ô, giữ nguyên **capacity**, và thường dùng **O(1) bộ nhớ phụ**. Nếu chọn thay cả buffer bằng buffer mới rỗng, ta có thể giải phóng quyền sở hữu với buffer cũ, nhưng chi phí cấp phát, chính sách capacity và việc còn view/tham chiếu đến buffer cũ phải được xét riêng.
+This kind of **clear** takes **O(n)** time to clean n slots, preserves **capacity**, and typically uses **O(1) auxiliary memory**. If choosing to replace the entire buffer with a new empty buffer, ownership of the old buffer can be released, though allocation cost, capacity policy, and whether views/references to the old buffer remain must be evaluated separately.
 
-Với thao tác xóa **m** phần tử cuối:
+For removing the last **m** elements:
 
 ~~~python
 def truncate(self, new_size):
     if not (0 <= new_size <= self._size):
-        raise ValueError("new_size không hợp lệ")
+        raise ValueError("invalid new_size")
 
     for i in range(new_size, self._size):
         self._buffer[i] = None
     self._size = new_size
 ~~~
 
-Trường hợp này dọn **[new_size, old_size)**, tốn **O(old_size - new_size)** thời gian. Không cần xóa toàn bộ **capacity** ở mỗi lần pop hoặc truncate nếu đã duy trì bất biến rằng mọi ô dự phòng vốn rỗng.
+This case cleans **[new_size, old_size)**, taking **O(old_size - new_size)** time. There is no need to clear the entire **capacity** on every pop or truncate if the invariant that all spare slots are already empty has been maintained.
 
-Tương tự, **xóa một đoạn giữa** gồm *k* phần tử thường cần dịch phần đuôi sang trái rồi dọn **k ô cuối**; không thể chỉ thay size.
+Similarly, **deleting a middle range** of *k* elements usually requires shifting the tail left and then clearing the **last k slots**; one cannot simply change size.
 
-## 8. Ví dụ Python hoàn chỉnh: mảng động tự quản lý buffer
+## 8. Complete Python example: dynamic array managing its own buffer
 
-Python **list** đã là một kiểu mảng động cấp cao và tự xử lý tham chiếu khi dùng **pop**, **del**, **clear**. Ví dụ dưới đây **không thay thế Python list trong ứng dụng**, mà minh họa cách cài đặt riêng với **buffer được cấp phát dư** và phải tự giữ bất biến.
+Python **list** is already a high-level dynamic array type and handles references automatically on **pop**, **del**, and **clear**. The example below **does not replace Python list in applications**, but illustrates a custom implementation with an **overallocated buffer** that must maintain invariants itself.
 
 ~~~python
 class DynamicArray:
     def __init__(self, initial_capacity=4):
         if initial_capacity < 1:
-            raise ValueError("initial_capacity phải >= 1")
+            raise ValueError("initial_capacity must be >= 1")
         self._buffer = [None] * initial_capacity
         self._size = 0
 
@@ -281,7 +281,7 @@ class DynamicArray:
 
     def pop(self):
         if self._size == 0:
-            raise IndexError("pop từ mảng rỗng")
+            raise IndexError("pop from empty array")
         last = self._size - 1
         result = self._buffer[last]
         self._buffer[last] = None
@@ -290,7 +290,7 @@ class DynamicArray:
 
     def remove_at(self, index):
         if not (0 <= index < self._size):
-            raise IndexError("index ngoài phạm vi")
+            raise IndexError("index out of range")
         removed = self._buffer[index]
         for i in range(index, self._size - 1):
             self._buffer[i] = self._buffer[i + 1]
@@ -312,8 +312,8 @@ class DynamicArray:
 
 arr = DynamicArray(initial_capacity=2)
 arr.append({"name": "A"})
-arr.append(None)       # None là một phần tử logic hợp lệ.
-arr.append({"name": "C"})  # Tăng capacity từ 2 lên 4.
+arr.append(None)       # None is a valid logical element.
+arr.append({"name": "C"})  # Grows capacity from 2 to 4.
 assert len(arr) == 3 and arr.capacity == 4
 
 last = arr.pop()
@@ -332,13 +332,13 @@ arr.assert_invariants()
 assert arr.to_list() == []
 ~~~
 
-Phần **assert_invariants** nhằm kiểm tra **ô ngoài size không giữ tham chiếu** theo chính sách của lớp mẫu. **None** vẫn được phép xuất hiện trong vùng **[0, size)**; nếu chỉ kiểm tra buffer có None hay không, ta sẽ nhầm một phần tử hợp lệ là ô trống.
+**assert_invariants** verifies that **slots beyond size hold no references** according to the sample class's policy. **None** is still allowed within **[0, size)**; checking only whether the buffer contains None would mistake a valid element for an empty slot.
 
-**Lưu ý quan sát vòng đời:** trong ví dụ, biến **last** và **first** vẫn giữ các đối tượng được trả về sau khi xóa. Việc **arr** không còn giữ chúng không ngăn người gọi tiếp tục sử dụng chúng. Đây là hành vi đúng, không phải retention của mảng.
+**Lifetime observation note:** in the example, variables **last** and **first** still hold the returned objects after removal. The fact that **arr** no longer retains them does not stop the caller from continuing to use them. That is proper behavior, not array retention.
 
-## 9. Java: dọn tham chiếu trong Object[]
+## 9. Java: clearing references in Object[]
 
-Với một mảng động tổng quát lưu phần tử trong **Object[]**, nguyên tắc tương tự. Một đoạn cài đặt đơn giản:
+For a generic dynamic array storing elements in **Object[]**, the same principle applies. A simple implementation snippet:
 
 ~~~java
 import java.util.Arrays;
@@ -358,11 +358,11 @@ public final class SimpleArray<T> {
     @SuppressWarnings("unchecked")
     public T removeLast() {
         if (size == 0) {
-            throw new NoSuchElementException("Mảng rỗng");
+            throw new NoSuchElementException("Array is empty");
         }
         int last = --size;
         T old = (T) elements[last];
-        elements[last] = null; // Ngắt tham chiếu nội bộ.
+        elements[last] = null; // Break internal reference.
         return old;
     }
 
@@ -376,7 +376,7 @@ public final class SimpleArray<T> {
         if (moved > 0) {
             System.arraycopy(elements, index + 1, elements, index, moved);
         }
-        elements[--size] = null; // Dọn bản sao cuối sau khi dịch.
+        elements[--size] = null; // Clear final duplicate after shifting.
         return old;
     }
 
@@ -387,13 +387,13 @@ public final class SimpleArray<T> {
 }
 ~~~
 
-Các thao tác trên không yêu cầu giá trị **T** khác null. Một phần tử null trong phạm vi **[0, size)** là hợp lệ nếu API cho phép; slot ở ngoài phạm vi được làm sạch để không giữ đối tượng cũ.
+The operations above do not require **T** values to be non-null. A null element in **[0, size)** is valid if the API permits; out-of-range slots are cleared so old objects are not retained.
 
-Trong Java, các **tham chiếu mạnh** từ **Object[]** có thể giữ đối tượng sống đối với bộ gom rác. Việc gán **null** loại bỏ tham chiếu ấy. Đây là lý do một cài đặt mảng động cần dọn các slot khi xóa và dọn hàng loạt khi **clear**. Các thư viện chuẩn như **ArrayList** quản lý những chi tiết này bên trong API; người sử dụng nên gọi **remove/clear** theo hợp đồng thay vì tự sửa kích thước một bộ đệm nội bộ.
+In Java, **strong references** from **Object[]** can keep objects alive for the garbage collector. Assigning **null** removes that reference. This is why a dynamic array implementation must clear slots on removal and bulk-clear on **clear**. Standard libraries like **ArrayList** handle these details inside the API; users should call **remove/clear** per contract instead of manually mutating an internal buffer's size.
 
-## 10. C++: kết thúc vòng đời phần tử khác với xóa số byte
+## 10. C++: ending element lifetimes differs from zeroing bytes
 
-Trong C++, một **std::vector<T>** sở hữu các phần tử **T** được xây dựng trong phạm vi **size**. Khi gọi **pop_back** hoặc **clear**, vòng đời các phần tử bị loại khỏi vector kết thúc; với kiểu có destructor, destructor tương ứng được gọi. **Capacity** có thể vẫn được giữ để tái sử dụng mà không đồng nghĩa các đối tượng T đã bị xóa còn tồn tại.
+In C++, a **std::vector<T>** owns the **T** elements constructed within **size**. When calling **pop_back** or **clear**, the lifetimes of removed elements end; for types with destructors, the corresponding destructors are invoked. **Capacity** may still be retained for reuse without implying the deleted T objects still exist.
 
 ~~~cpp
 #include <memory>
@@ -408,168 +408,168 @@ int main() {
     items.push_back(std::make_shared<Payload>(Payload{7}));
     items.push_back(std::make_shared<Payload>(Payload{8}));
 
-    items.pop_back(); // Hủy shared_ptr cuối trong vector.
-    items.clear();    // Hủy shared_ptr còn lại trong vector.
+    items.pop_back(); // Destroys the last shared_ptr in vector.
+    items.clear();    // Destroys remaining shared_ptr in vector.
 
-    // Vector có thể còn capacity, nhưng không còn phần tử logic.
+    // Vector may still have capacity, yet no logical elements remain.
 }
 ~~~
 
-Nếu không còn **shared_ptr** nào khác sở hữu Payload, bộ đếm tham chiếu về 0 và đối tượng Payload được hủy. Nếu có một **shared_ptr** khác, đối tượng vẫn còn sống theo đúng cơ chế sở hữu.
+If no other **shared_ptr** owns Payload, the reference count drops to 0 and the Payload object is destroyed. If another **shared_ptr** exists, the object stays alive per proper ownership semantics.
 
-Với **std::vector<T*>** lưu con trỏ thô, **pop_back** chỉ xóa **giá trị con trỏ trong vector**, không tự **delete** đối tượng được cấp phát bằng **new**. Muốn vector sở hữu các đối tượng cấp phát động, nên xem xét **std::unique_ptr<T>** hoặc mô hình sở hữu thích hợp.
+With **std::vector<T*>** storing raw pointers, **pop_back** only removes the **pointer value in the vector**, and does not automatically **delete** objects allocated with **new**. If wanting the vector to own dynamically allocated objects, consider **std::unique_ptr<T>** or an appropriate ownership model.
 
-Không nên tùy tiện dùng **memset** để “dọn” một đối tượng C++ bất kỳ. Việc hủy đối tượng phải tuân theo vòng đời và destructor; ghi byte 0 vào vùng chứa kiểu không tầm thường có thể phá đối tượng hoặc dẫn tới hành vi không hợp lệ.
+One must not arbitrarily use **memset** to "clear" an arbitrary C++ object. Object destruction must follow lifetimes and destructors; writing zero bytes into storage for non-trivial types can corrupt objects or lead to invalid behavior.
 
-**Bài học liên ngôn ngữ:** ở Java/Python, mục tiêu thường là **bỏ tham chiếu mạnh**; ở C++, mục tiêu là **kết thúc sở hữu/vòng đời phần tử theo đúng kiểu và API**. Không dùng một thủ thuật xóa byte chung cho mọi trường hợp.
+**Cross-language lesson:** in Java/Python, the goal is usually **dropping strong references**; in C++, the goal is **ending element ownership/lifetimes according to the type and API**. Do not apply a single byte-zeroing trick to every case.
 
-## 11. Dọn slot có làm giảm capacity không?
+## 11. Does clearing slots reduce capacity?
 
-Không. **Dọn tham chiếu** và **thu hẹp vùng lưu trữ** là hai quyết định độc lập:
+No. **Clearing references** and **shrinking storage** are two independent decisions:
 
 ~~~text
-Ban đầu:
+Initially:
 size = 4, capacity = 8
 [A][B][C][D][ ][ ][ ][ ]
 
-Xóa C, D và dọn:
+Delete C, D and clear:
 size = 2, capacity = 8
 [A][B][ ][ ][ ][ ][ ][ ]
-       └──── buffer vẫn chứa 8 slot
+       └──── buffer still holds 8 slots
 
-Thu hẹp capacity:
+Shrink capacity:
 size = 2, capacity = 4
 [A][B][ ][ ]
 ~~~
 
-Gọi **clear** đúng sẽ bỏ tham chiếu đến các đối tượng bị xóa, nhưng **buffer chứa nhiều slot vẫn có thể được cấp phát**. Đây là chi phí **O(capacity)** cho vùng lưu trữ tham chiếu/giá trị, dù số phần tử logic đã giảm về 0.
+Calling **clear** properly drops references to deleted objects, yet **a buffer holding many slots may still remain allocated**. This is an **O(capacity)** cost for the reference/value storage region, even though logical element count dropped to 0.
 
-Ngược lại, cấp lại buffer nhỏ và chỉ sao chép các phần tử hợp lệ sẽ loại bỏ khả năng buffer mới giữ slot thừa cũ, đồng thời giảm không gian dự trữ. Nhưng sao chép **size** phần tử cần **O(size)** thời gian và có thể cần vùng nhớ tạm trong quá trình thay buffer.
+Conversely, reallocating a smaller buffer and copying only valid elements eliminates the new buffer retaining old excess slots, while reducing reserved space. Yet copying **size** elements takes **O(size)** time and may require temporary memory while swapping buffers.
 
-### Vì sao không nên thu hẹp sau mỗi pop?
+### Why not shrink after every pop?
 
-Giả sử mảng động **gấp đôi capacity khi đầy**, rồi **giảm một nửa ngay khi size ≤ capacity/2**. Khi size dao động quanh một ngưỡng:
+Suppose a dynamic array **doubles capacity when full**, then **halves it as soon as size ≤ capacity/2**. When size oscillates around a threshold:
 
 ~~~text
 capacity = 8, size = 5
-pop  -> size = 4 -> co capacity về 4, cần sao chép 4 mục
-append -> size = 5 -> nở capacity lên 8, cần sao chép 4 mục
-pop  -> lại co về 4
-append -> lại nở lên 8
+pop    -> size = 4 -> shrink capacity to 4, must copy 4 items
+append -> size = 5 -> grow capacity to 8, must copy 4 items
+pop    -> shrink to 4 again
+append -> grow to 8 again
 ...
 ~~~
 
-Hai thao tác đơn giản lặp đi lặp lại có thể kích hoạt **sao chép O(n)** liên tục. Vì vậy nhiều cài đặt chọn **ngưỡng co thấp hơn ngưỡng nở**, chẳng hạn chỉ cân nhắc giảm một nửa khi **size ≤ capacity/4**, và có thể giữ **capacity tối thiểu**. Khoảng cách giữa hai ngưỡng (*hysteresis*) tránh việc nở/co liên tục; với các giả định tăng/giảm theo hệ số phù hợp, append/pop vẫn có thể đạt **O(1) phân bổ**.
+Two simple repeated operations can trigger continuous **O(n) copying**. Therefore many implementations choose a **shrink threshold lower than the growth threshold**, e.g., only considering halving when **size ≤ capacity/4**, and possibly keeping a **minimum capacity**. The gap between thresholds (*hysteresis*) prevents repeated grow/shrink oscillation; under appropriate multiplicative grow/shrink assumptions, append/pop can still achieve **O(1) amortized**.
 
-Một số thư viện giữ capacity khi **clear**, hoặc cung cấp lệnh riêng như **shrink_to_fit / trimToSize**. Hành vi cụ thể tùy ngôn ngữ và thư viện. Chẳng hạn **std::vector::shrink_to_fit** trong C++ là một **yêu cầu thu hẹp không ràng buộc tuyệt đối**: không nên xem việc dung lượng chắc chắn giảm là bảo đảm.
+Some libraries keep capacity on **clear**, or provide dedicated commands like **shrink_to_fit / trimToSize**. Specific behavior depends on the language and library. For instance, C++ **std::vector::shrink_to_fit** is a **non-binding shrink request**: one must not treat capacity reduction as guaranteed.
 
-**Quy tắc:** luôn dọn các tham chiếu không còn dùng; còn **thu hẹp capacity** là lựa chọn chính sách hiệu năng/bộ nhớ cần phân tích riêng.
+**Rule:** always clear unused references; **shrinking capacity** is a separate performance/memory policy decision to analyze on its own.
 
-## 12. Ảnh hưởng của xóa slot tới chi phí thời gian và bộ nhớ
+## 12. Impact of slot clearing on time and memory costs
 
-Gọi **n** là size trước thao tác, **c** là capacity.
+Let **n** be size before the operation, **c** be capacity.
 
-| Thao tác | Công việc cần làm đối với tham chiếu | Thời gian điển hình | Bộ nhớ phụ thêm |
+| Operation | Work needed on references | Typical time | Extra memory |
 | --- | --- | --- | --- |
-| **append** khi còn chỗ | Ghi vào ô **size**; tăng size | O(1) | O(1) |
-| **append** lúc đầy | Cấp buffer lớn, sao chép n phần tử hợp lệ, rồi ghi mới | O(n) một lần; O(1) phân bổ với chính sách tăng hợp lý | O(n) tạm cho buffer mới |
-| **pop cuối** không co buffer | Lấy phần tử cuối, đặt ô đó về trạng thái rỗng, giảm size | O(1) | O(1) |
-| **remove_at(index)** giữ thứ tự | Dịch phần đuôi, dọn ô cuối cũ | O(n - index) | O(1) |
-| **remove_unordered(index)** | Chuyển phần tử cuối vào vị trí xóa, dọn ô cuối | O(1) | O(1) |
-| **clear** giữ buffer | Dọn n ô hợp lệ và đặt size = 0 | O(n) | O(1) |
-| **truncate(new_size)** | Dọn n − new_size ô cuối | O(n − new_size) | O(1) |
-| **thu hẹp/cấp lại buffer** | Cấp buffer nhỏ và sao chép phần tử còn dùng | O(n) nếu còn n mục | O(n) tạm khi cấp phát buffer mới |
+| **append** when room remains | Write to slot **size**; increment size | O(1) | O(1) |
+| **append** when full | Allocate larger buffer, copy n valid elements, then write new | O(n) single call; O(1) amortized under reasonable growth policy | O(n) temporary for new buffer |
+| **end pop** without shrinking buffer | Read last element, set that slot to empty state, decrement size | O(1) | O(1) |
+| **remove_at(index)** preserving order | Shift tail, clear old last slot | O(n - index) | O(1) |
+| **remove_unordered(index)** | Move last element to deleted position, clear last slot | O(1) | O(1) |
+| **clear** keeping buffer | Clear n valid slots and set size = 0 | O(n) | O(1) |
+| **truncate(new_size)** | Clear last n − new_size slots | O(n − new_size) | O(1) |
+| **shrink/reallocate buffer** | Allocate smaller buffer and copy live elements | O(n) if n items remain | O(n) temporary when allocating new buffer |
 
-Chi phí đặt một **tham chiếu** về null là O(1) trong mô hình RAM thông thường; tuy nhiên các hệ quản lý bộ nhớ có thể phát sinh chi phí nội bộ khi thay tham chiếu. Khi đo thực tế, nên phân biệt **độ trễ thao tác**, **số lần cấp phát**, **mức sử dụng bộ nhớ đang giữ**, và **kích thước buffer đã đặt trước**.
+Setting a **reference** to null costs O(1) in the standard RAM model; however, memory managers may incur internal overhead when updating references. In real benchmarks, distinguish **operation latency**, **allocation counts**, **live retained memory**, and **pre-allocated buffer size**.
 
-Lưu ý: nếu một cấu trúc dùng mảng chứa những đối tượng rất lớn bằng **giá trị**, chi phí sao chép mỗi phần tử có thể không hằng số theo kích thước đối tượng. Đánh giá O(n) ở bảng giả định sao chép một phần tử có chi phí O(1) trong mô hình đã chọn.
+Note: if a structure uses an array holding very large objects **by value**, per-element copy cost may not be constant in object size. The O(n) estimates in the table assume copying one element takes O(1) in the chosen model.
 
-## 13. Stack, queue vòng và heap cũng phải dọn tham chiếu
+## 13. Stacks, circular queues, and heaps must also clear references
 
-Nhiều cấu trúc có **API khác nhau** nhưng **lưu trữ nội bộ bằng mảng động**. Quy tắc dọn vùng không còn dùng vẫn áp dụng.
+Many structures have **different APIs** yet **use dynamic arrays internally**. The rule of clearing unused slots still applies.
 
-### Stack trên mảng
+### Array-backed stack
 
-**Stack** dùng nguyên tắc *vào sau, ra trước* (LIFO). Pop từ đỉnh tương đương pop cuối mảng:
+A **Stack** follows *last-in, first-out* (LIFO). Popping from the top corresponds to popping from the end of the array:
 
 ~~~text
-Trước pop:  top -> [A][B][C][ ][ ]
-Sau pop:           [A][B][ ][ ][ ]   (đỉnh mới là B)
+Before pop:  top -> [A][B][C][ ][ ]
+After pop:          [A][B][ ][ ][ ]   (new top is B)
 ~~~
 
-Nếu stack tự quản lý buffer, **slot của C phải được dọn**. Trường hợp stack chỉ có một phần tử là bài kiểm tra đặc biệt quan trọng: sau pop, **size = 0** và **slot cũ không giữ tham chiếu**.
+If the stack manages its own buffer, **C's slot must be cleared**. The single-element stack case is an especially important test: after pop, **size = 0** and **the old slot retains no reference**.
 
-### Queue dạng mảng vòng
+### Circular-array queue
 
-Với queue FIFO dùng mảng vòng, phần tử bị dequeue nằm ở **head**, không nhất thiết ở ô cuối buffer:
+In a FIFO queue using a circular array, the dequeued element sits at **head**, not necessarily at the physical end of the buffer:
 
 ~~~python
 def dequeue(self):
     if self._size == 0:
-        raise IndexError("queue rỗng")
+        raise IndexError("empty queue")
 
     value = self._buffer[self._head]
-    self._buffer[self._head] = None  # Dọn đúng ô vật lý vừa lấy.
+    self._buffer[self._head] = None  # Clear the exact physical slot removed.
     self._head = (self._head + 1) % len(self._buffer)
     self._size -= 1
     return value
 ~~~
 
-Ở queue vòng, những ô đang dùng có thể nằm thành **hai đoạn vật lý** khi vượt cuối buffer; không thể luôn dọn bằng **buffer[size:]** như mảng động lưu liên tiếp từ chỉ mục 0. Phải dựa vào **head, size, capacity và phép modulo** để biết chính xác các slot còn sống. Cũng cần phân biệt **queue rỗng** với **queue đầy** theo bất biến của cài đặt.
+In a circular queue, active slots can wrap around into **two physical segments** past the end of the buffer; one cannot always clear **buffer[size:]** like a dynamic array stored contiguously from index 0. One must rely on **head, size, capacity, and modulo arithmetic** to locate live slots accurately. One must also distinguish an **empty queue** from a **full queue** per the implementation's invariants.
 
-### Heap nhị phân lưu trong mảng
+### Array-stored binary heap
 
-**Heap** thường lưu *n* phần tử trong **[0, n)**. Khi lấy phần tử ở gốc, thuật toán chuyển phần tử cuối lên gốc, giảm kích thước rồi **sift down** để khôi phục bất biến heap. Sau khi lấy giá trị cuối, **ô cuối cũ phải được dọn** nếu nó chứa tham chiếu. Tổng chi phí lấy cực trị vẫn thường **O(log n)** đối với binary heap; việc dọn ô cuối O(1) không thay đổi kết luận đó.
+A **Heap** typically stores *n* elements in **[0, n)**. When extracting the root element, the algorithm moves the last element to the root, decrements size, and **sifts down** to restore the heap invariant. After taking the last value, **the old last slot must be cleared** if it holds a reference. Total cost of extracting the extremum remains typically **O(log n)** for a binary heap; the O(1) slot clear does not alter that conclusion.
 
-## 14. Phân biệt với nút liên kết, bảng băm và view
+## 14. Distinguishing linked nodes, hash tables, and views
 
-Nguyên tắc “đừng giữ tham chiếu khi không còn cần” mở rộng sang những cấu trúc khác, nhưng **cách dọn** khác nhau:
+The principle "do not keep references when no longer needed" extends to other structures, yet **how to clear** differs:
 
-| Cấu trúc | Trường hợp cần chú ý | Cách tư duy đúng |
+| Structure | Case needing attention | Right way to think |
 | --- | --- | --- |
-| **Danh sách liên kết** | Xóa nút nhưng **head/tail/next/prev** hoặc một chỉ mục phụ vẫn trỏ đến nút cũ | Cập nhật đủ liên kết theo bất biến; nút sẽ chỉ được thu hồi khi không còn tham chiếu/sở hữu cần thiết. |
-| **Cây** | Xóa nút nhưng vẫn còn tham chiếu từ nút cha, con, cache tìm kiếm | Nối lại cây đúng thuật toán, bỏ tham chiếu không cần thiết; không để phá bất biến tìm kiếm/cân bằng. |
-| **Đồ thị** | Xóa đỉnh nhưng vẫn còn các cạnh/danh sách kề hoặc map phụ trỏ tới đỉnh | Xử lý các quan hệ tới đỉnh theo chính sách xóa; cập nhật chỉ mục liên quan. |
-| **Bảng băm nối chuỗi** | Bucket/danh sách vẫn giữ mục bị xóa | Gỡ mục khỏi chuỗi hoặc cập nhật cấu trúc chứa. |
-| **Bảng băm địa chỉ mở** | Slot xóa nằm giữa chuỗi dò | Không tùy tiện đổi thành **EMPTY**; có thể phải dùng **DELETED (tombstone)** hoặc thuật toán khôi phục đường dò. |
-| **View/lát cắt** | View nhỏ vẫn tham chiếu một buffer gốc lớn | Xem xét bản sao nhỏ độc lập nếu không cần giữ buffer lớn tồn tại. |
+| **Linked list** | Node deleted yet **head/tail/next/prev** or a secondary index still points to old node | Update all links per invariants; the node is reclaimed only when no needed references/ownership remain. |
+| **Tree** | Node deleted yet references from parent, children, or lookup cache remain | Reconnect tree properly per algorithm, drop unneeded references; do not break search/balance invariants. |
+| **Graph** | Vertex deleted yet edges/adjacency lists or auxiliary maps still point to it | Process vertex relationships per deletion policy; update related indices. |
+| **Chained hash table** | Bucket/list still holds deleted entry | Unlink entry from chain or update containing structure. |
+| **Open-addressing hash table** | Deleted slot lies inside a probe sequence | Do not arbitrarily turn it into **EMPTY**; may need **DELETED (tombstone)** or probe-chain restoration. |
+| **View/slice** | Small view still references a large original buffer | Consider a small independent copy if keeping the large buffer alive is unnecessary. |
 
-**Đặc biệt với bảng băm địa chỉ mở:** việc dọn slot theo cách của mảng động có thể làm **hỏng thuật toán tìm kiếm**. Một slot đã xóa thường cần trạng thái **DELETED** để không cắt đứt đường dò của khóa khác. **Dọn tham chiếu đến giá trị đã xóa** và **giữ metadata tombstone** là hai việc có thể thực hiện đồng thời. Không đồng nhất “ô trống logic” với “slot chưa từng được sử dụng trong thuật toán băm”.
+**Especially for open-addressing hash tables:** clearing a slot the dynamic-array way can **break the lookup algorithm**. A deleted slot usually needs a **DELETED** state so it does not sever probe paths for other keys. **Clearing the reference to the deleted value** and **retaining tombstone metadata** are two things that can be done simultaneously. Do not equate a "logically empty slot" with a "slot never used in the hashing algorithm".
 
-## 15. Kiểm tra lỗi giữ tham chiếu
+## 15. Testing for reference retention bugs
 
-Một cấu trúc có thể **cho kết quả đúng** qua API công khai mà vẫn giữ đối tượng ngoài ý muốn. Vì vậy kiểm thử nên gồm hai lớp:
+A structure can **return correct results** through its public API while still retaining objects unintentionally. Testing should therefore have two layers:
 
-1. **Kiểm thử ngữ nghĩa:** thứ tự và số phần tử sau append/pop/remove/clear phải đúng.
-2. **Kiểm thử bất biến quản lý tham chiếu:** mọi slot đã ra khỏi phạm vi sống phải không còn giữ đối tượng cũ theo quy tắc cài đặt.
+1. **Semantic tests:** order and element counts after append/pop/remove/clear must be right.
+2. **Reference-management invariant tests:** every slot outside the live range must no longer hold old objects per implementation rules.
 
-### Những chuỗi thao tác dễ bộc lộ lỗi
+### Operation sequences likely to expose bugs
 
 ~~~text
-Trường hợp A:
-    append(A) -> pop() -> bỏ kết quả trả về
-    Kỳ vọng: size=0; ô đầu không còn giữ A.
+Case A:
+    append(A) -> pop() -> discard return value
+    Expected: size=0; first slot no longer holds A.
 
-Trường hợp B:
+Case B:
     append(A), append(B), append(C) -> remove_at(1)
-    Kỳ vọng: phần tử logic [A, C]; ô cuối cũ đã dọn.
+    Expected: logical elements [A, C]; old last slot cleared.
 
-Trường hợp C:
+Case C:
     append(A), append(B), append(C) -> clear()
-    Kỳ vọng: size=0; toàn bộ các ô từng được dùng đã dọn.
+    Expected: size=0; all previously used slots cleared.
 
-Trường hợp D:
-    push/pop liên tục nhiều lượt, size dao động gần 0
-    Kỳ vọng: buffer không tích lũy tham chiếu đến các đối tượng cũ.
+Case D:
+    repeated push/pop across many rounds, size oscillating near 0
+    Expected: buffer does not accumulate references to old objects.
 
-Trường hợp E:
-    queue vòng: enqueue/dequeue cho head đi qua cuối buffer nhiều lần
-    Kỳ vọng: ô vừa dequeue không còn giữ dữ liệu cũ.
+Case E:
+    circular queue: enqueue/dequeue so head wraps past buffer end multiple times
+    Expected: freshly dequeued slot no longer holds old data.
 ~~~
 
-### Quan sát vòng đời bằng weak reference
+### Observing lifetimes with weak references
 
-Ở Python, có thể dùng **weakref** để quan sát một đối tượng mà **không giữ thêm tham chiếu mạnh**. Ví dụ sau minh họa sự khác biệt của một mảng tự cài đặt:
+In Python, **weakref** can observe an object **without holding an extra strong reference**. The example below illustrates the difference in a custom array:
 
 ~~~python
 import weakref
@@ -588,7 +588,7 @@ class BuggyArray:
 
     def pop_buggy(self):
         self.size -= 1
-        return self.buffer[self.size]  # Không dọn ô!
+        return self.buffer[self.size]  # Does not clear slot!
 
 
 arr = BuggyArray()
@@ -597,53 +597,53 @@ observer = weakref.ref(obj)
 arr.append(obj)
 del obj
 
-arr.pop_buggy()   # Kết quả không được giữ ở biến nào.
+arr.pop_buggy()   # Return value not kept in any variable.
 assert arr.size == 0
-assert observer() is not None  # buffer[0] vẫn tham chiếu đối tượng.
+assert observer() is not None  # buffer[0] still references object.
 
 arr.buffer[0] = None
-# Bây giờ arr đã bỏ tham chiếu mạnh tới Payload;
-# thời điểm đối tượng được thu hồi tùy runtime và các tham chiếu khác.
+# Now arr has dropped its strong reference to Payload;
+# when the object is reclaimed depends on runtime and other references.
 ~~~
 
-Không nên kiểm tra “RAM tiến trình đã giảm ngay” để kết luận đoạn mã dọn có đúng không. Việc đo bộ nhớ bị ảnh hưởng bởi **GC, allocator, cache, vùng nhớ dự phòng và các đối tượng khác**. Trong kiểm thử tính đúng đắn nội bộ, hãy xác minh **trạng thái slot và đường tham chiếu**; trong đo hiệu năng, ghi lại cả **số phần tử sống**, **capacity**, số lần cấp phát và xu hướng bộ nhớ sau nhiều chu kỳ sử dụng.
+Do not check "did process RAM drop immediately" to conclude whether cleanup code is correct. Memory measurements are affected by **GC, allocator, caches, reserved memory, and other objects**. In internal correctness tests, verify **slot state and reference paths**; in performance measurements, record **live element count**, **capacity**, allocation counts, and memory trends over multiple usage cycles.
 
-## 16. Những ngộ nhận phổ biến
+## 16. Common misconceptions
 
-| Phát biểu dễ nhầm | Cách hiểu đúng |
+| Misleading claim | Correct understanding |
 | --- | --- |
-| “Giảm size là xóa đối tượng.” | Giảm size chỉ thay đổi phần tử logic; cần dọn tham chiếu nội bộ không còn dùng. |
-| “Ô nằm ngoài size nên bộ gom rác sẽ bỏ qua.” | Bộ gom rác thường nhìn thấy các tham chiếu trong vùng chứa vẫn còn sống, không tự hiểu quy ước size của lớp tự viết. |
-| “Đặt null chắc chắn giải phóng đối tượng ngay.” | Chỉ bỏ một tham chiếu; đối tượng có thể còn chủ sở hữu khác và GC không nhất thiết chạy ngay. |
-| “Clear phải luôn thu nhỏ capacity về 0.” | Clear có thể dọn đối tượng nhưng giữ buffer để thêm lại nhanh. Thu hẹp capacity là chính sách riêng. |
-| “Có một bản sao ở ô cuối sau khi dịch trái không sao vì D vẫn còn trong mảng.” | Có thể chưa ảnh hưởng ngay tới vòng đời D, nhưng phá bất biến ô dự phòng sạch và gây retention ở chuỗi thao tác sau. |
-| “Dùng None làm ô trống thì không lưu được None.” | Vẫn lưu được None trong phạm vi **[0, size)**; **size** xác định tính hợp lệ, không phải nội dung ô. |
-| “Cứ xóa mọi slot về null ở mọi cấu trúc.” | Bảng băm địa chỉ mở cần giữ trạng thái tombstone; C++ cần tuân thủ vòng đời đối tượng; mỗi cấu trúc có bất biến riêng. |
-| “Nếu phần tử là số nguyên thì dọn ô luôn bắt buộc để GC.” | Dữ liệu kiểu giá trị không giữ tham chiếu đến đối tượng khác; yêu cầu dọn phụ thuộc kiểu dữ liệu, ngữ nghĩa và chính sách. |
-| “Thu nhỏ capacity sau mỗi lần xóa luôn tiết kiệm hơn.” | Co/nở liên tục có thể gây nhiều lần sao chép và tăng độ trễ; cần xét tải thực tế. |
+| "Decrementing size deletes the object." | Decrementing size only changes logical elements; unused internal references must be cleared. |
+| "Slots outside size are ignored by the garbage collector." | Garbage collectors typically see live references inside the container, without inferring custom class size conventions. |
+| "Setting null definitely frees the object immediately." | It only drops one reference; other owners may remain and GC does not necessarily run immediately. |
+| "Clear must always shrink capacity to 0." | Clear can clear objects while keeping the buffer for fast re-appends. Shrinking capacity is a separate policy. |
+| "Having a copy in the last slot after shifting left is harmless because D is still in the array." | It may not affect D's lifetime immediately, yet breaks the clean-spare-slot invariant and causes retention in later deletions. |
+| "Using None as empty slot means None cannot be stored." | None can still be stored in **[0, size)**; **size** determines validity, not slot contents. |
+| "Just clear every slot to null in every structure." | Open-addressing hash tables must preserve tombstone state; C++ must respect object lifetimes; each structure has its own invariants. |
+| "If elements are integers, clearing slots is still mandatory for GC." | Value-type data holds no references to other objects; clearing requirements depend on data type, semantics, and policy. |
+| "Shrinking capacity after every deletion always saves more." | Repeated shrink/grow can trigger many copies and raise latency; evaluate real workloads. |
 
-## 17. Quy trình thực hành khi cài đặt mảng động
+## 17. Practical workflow when implementing a dynamic array
 
-Khi viết các thao tác thay đổi kích thước mảng, hãy kiểm tra theo trình tự:
+When writing operations that change array size, check in order:
 
-1. **Định nghĩa miền dữ liệu:** mảng chứa giá trị hay tham chiếu? Có cho phép **None/null** là phần tử hợp lệ? Có sở hữu đối tượng hay chỉ giữ tham chiếu?
-2. **Đặt bất biến:** **0 ≤ size ≤ capacity**; phạm vi **[0, size)** là phần tử logic, các slot ngoài phạm vi không giữ tham chiếu dữ liệu cũ.
-3. **Xác định vùng trở thành không còn dùng:** pop là **ô cuối cũ**, remove_at là **ô cuối sau dịch**, truncate là **[new_size, old_size)**, clear là **[0, old_size)**.
-4. **Dọn đúng sau cập nhật:** lấy giá trị trả về nếu cần, di chuyển dữ liệu theo thứ tự hợp lệ, dọn slot thừa và đặt size nhất quán.
-5. **Giữ chính sách capacity riêng:** chỉ thu hẹp khi có cơ sở hiệu năng/bộ nhớ; tránh các ngưỡng gây co/nở liên tục.
-6. **Kiểm tra vòng đời và các tham chiếu khác:** kết quả trả về, cache, view hay cấu trúc phụ trợ còn giữ đối tượng không?
-7. **Thử chuỗi biên:** từ rỗng → một phần tử → rỗng; xóa đầu/giữa/cuối; xóa hết; liên tục thêm/xóa; lưu giá trị null hợp lệ.
+1. **Define the data domain:** does the array hold values or references? Is **None/null** allowed as a valid element? Does it own objects or only hold references?
+2. **State invariants:** **0 ≤ size ≤ capacity**; range **[0, size)** holds logical elements, out-of-range slots hold no old data references.
+3. **Identify newly unused regions:** pop is the **old last slot**, remove_at is the **last slot after shifting**, truncate is **[new_size, old_size)**, clear is **[0, old_size)**.
+4. **Clear properly after updates:** capture return value if needed, shift data in valid order, clear leftover slots, and set size consistently.
+5. **Keep capacity policy separate:** shrink only with performance/memory justification; avoid thresholds causing continuous shrink/grow oscillation.
+6. **Check lifetimes and other references:** do return values, caches, views, or auxiliary structures still hold objects?
+7. **Test boundary sequences:** empty → single element → empty; delete front/middle/end; clear all; repeated append/pop; storing valid null values.
 
-### Câu hỏi tự kiểm tra
+### Self-check questions
 
-1. Mảng có **size = 2, capacity = 8**. Vì sao slot **buffer[5]** vẫn có thể giữ một đối tượng sống dù người dùng không được truy cập chỉ mục 5?
-2. Sau khi xóa phần tử giữa và dịch các phần tử sang trái, phải dọn slot nào? Vì sao không nhất thiết là slot chứa phần tử bị xóa ban đầu?
-3. Nếu phương thức **pop** trả về đối tượng vừa xóa, việc dọn slot có khiến đối tượng trở nên không dùng được ở phía người gọi không?
-4. Tại sao **clear** có thể tốn O(n) dù chỉ cần một phép gán **size = 0** để báo mảng rỗng?
-5. Tại sao **clear** đúng vẫn có thể không làm bộ nhớ tiến trình giảm ngay?
-6. Với một **queue vòng**, vì sao không thể luôn dọn vùng **[size, capacity)** để loại bỏ phần tử vừa dequeue?
-7. Điều gì có thể xảy ra khi một mảng động co capacity về một nửa ngay tại ngưỡng **size = capacity/2**, rồi luân phiên append/pop?
-8. Vì sao xóa slot trong bảng băm địa chỉ mở cần xử lý khác xóa ô cuối của mảng động?
-9. Khi mảng lưu các **shared_ptr** trong C++, việc xóa phần tử có tự hủy đối tượng được trỏ tới trong mọi trường hợp không?
+1. An array has **size = 2, capacity = 8**. Why can slot **buffer[5]** still keep an object alive even though users may not access index 5?
+2. After deleting a middle element and shifting elements left, which slot must be cleared? Why is it not necessarily the slot originally holding the deleted element?
+3. If **pop** returns the removed object, does clearing the slot make the object unusable on the caller's side?
+4. Why can **clear** cost O(n) even though a single assignment **size = 0** suffices to report an empty array?
+5. Why can a correct **clear** still fail to make process memory drop immediately?
+6. For a **circular queue**, why can't one always clear the range **[size, capacity)** to discard the freshly dequeued element?
+7. What can happen when a dynamic array halves capacity right at threshold **size = capacity/2**, then alternates append/pop?
+8. Why must deleting a slot in an open-addressing hash table be handled differently from deleting the last slot of a dynamic array?
+9. When an array stores **shared_ptr** in C++, does removing an element automatically destroy the pointed-to object in all cases?
 
-**Ghi nhớ:** **size** nói phần tử nào đang có; **capacity** nói đã dành bao nhiêu chỗ; **buffer** quyết định mảng còn giữ những tham chiếu nào. Khi xóa một phần tử khỏi mảng động, phải vừa cập nhật **trạng thái logic** vừa loại bỏ **quyền sở hữu/tham chiếu nội bộ không còn cần**. Dọn slot đúng giữ được bất biến và tránh giữ đối tượng ngoài ý muốn: pop cuối vẫn O(1), remove_at vẫn O(n) trong trường hợp xấu, còn clear cần O(n) để bỏ n tham chiếu. Thu hẹp dung lượng và thu hồi bộ nhớ vật lý là những vấn đề tiếp theo cần phân tích độc lập.
+**Remember:** **size** tells which elements exist; **capacity** tells how much space is reserved; **buffer** determines which references the array still holds. When removing an element from a dynamic array, one must both update **logical state** and drop **unneeded internal ownership/references**. Proper slot clearing maintains invariants and avoids unintended object retention: end pop stays O(1), remove_at stays O(n) worst-case, and clear needs O(n) to drop n references. Capacity shrinking and physical memory reclamation are subsequent issues to analyze independently.

@@ -1,32 +1,32 @@
-# Yêu cầu tương thích giữa phiên bản Ant, JDK và hệ điều hành
+# Compatibility Requirements Between Ant Version, JDK, and Operating System
 
-Khi cài đặt Apache Ant, cần kiểm tra đồng thời phiên bản Ant, Java Development Kit (JDK) và hệ điều hành. Ba thành phần này có quan hệ với nhau nhưng đảm nhiệm những vai trò khác nhau: Ant điều phối các bước build, JDK cung cấp môi trường Java và các công cụ như `javac`, còn hệ điều hành quyết định cách chương trình truy cập tệp, chạy lệnh bên ngoài và sử dụng công cụ native.
+When installing Apache Ant, you need to check the Ant version, Java Development Kit (JDK), and operating system together. These three components are related to one another but perform different roles: Ant orchestrates build steps, the JDK provides the Java environment and tools such as `javac`, and the operating system determines how programs access files, run external commands, and use native tools.
 
-Một máy có thể chạy được lệnh `ant` nhưng vẫn không biên dịch được mã nguồn Java. Ngược lại, dự án có thể biên dịch thành công trên máy phát triển nhưng thất bại trên máy CI vì phiên bản Ant, JDK hoặc công cụ hệ điều hành không giống nhau. Vì vậy, cần xác định rõ yêu cầu của cả ba thành phần trước khi chọn bộ cài đặt.
+A machine may be able to run the `ant` command yet still fail to compile Java source code. Conversely, a project may compile successfully on a development machine but fail on a CI machine because the Ant version, JDK, or operating system tools differ. Therefore, you should clearly identify the requirements of all three components before choosing an installation package.
 
-## 1. Phân biệt ba lớp tương thích
+## 1. Distinguishing the Three Compatibility Layers
 
-### 1.1. Phiên bản Ant tương thích với Java dùng để chạy Ant
+### 1.1. Ant Version Compatible with the Java Used to Run Ant
 
-Apache Ant được viết bằng Java. Khi chạy lệnh `ant`, JVM khởi động Ant và thực thi các task được khai báo trong `build.xml`. Do đó, phiên bản Ant phải chạy được trên phiên bản Java đang được chọn trong môi trường.
+Apache Ant is written in Java. When you run the `ant` command, the JVM starts Ant and executes the tasks declared in `build.xml`. Therefore, the Ant version must be able to run on the Java version selected in the environment.
 
-Ví dụ, nếu máy có nhiều JDK, lệnh `ant` có thể đang chạy bằng JDK 8 dù dự án được cấu hình để biên dịch bằng JDK 17. Kết quả phụ thuộc vào `JAVA_HOME`, thứ tự thư mục trong `PATH` và cách Ant được khởi chạy. Không nên suy luận JDK mà Ant đang sử dụng chỉ từ phiên bản Java mà ta đã cài đặt trên máy.
+For example, if a machine has multiple JDKs, the `ant` command might be running on JDK 8 even though the project is configured to compile with JDK 17. The result depends on `JAVA_HOME`, the directory order in `PATH`, and how Ant is launched. You should not infer which JDK Ant is using solely from the Java versions installed on the machine.
 
-Với các bản Ant hiện đại thuộc nhánh 1.10.x, Java 8 trở lên là mức nền tảng để chạy Ant. Các nhánh cũ có yêu cầu Java thấp hơn, nhưng khả năng làm việc với JDK mới, task mới và thư viện mở rộng có thể bị hạn chế. Khi phải duy trì một bản Ant cũ, hãy tra yêu cầu Java của đúng bản phát hành đó và kiểm tra các task mà dự án sử dụng; không lấy yêu cầu của một bản Ant khác làm căn cứ.
+For modern Ant releases in the 1.10.x branch, Java 8 or higher is the baseline requirement to run Ant. Older branches have lower Java requirements, but their ability to work with newer JDKs, newer tasks, and extension libraries may be limited. When maintaining an older Ant version, look up the Java requirement for that specific release and check the tasks used by the project; do not use the requirements of another Ant version as a basis.
 
-Ant cũng có thể chạy bằng một môi trường Java runtime phù hợp, nhưng các tác vụ biên dịch Java cần có compiler. Trong thực tế, nên cấu hình `JAVA_HOME` trỏ tới một JDK đầy đủ để cả Ant và task `javac` sử dụng được đúng công cụ.
+Ant can also run on an appropriate Java runtime environment, but Java compilation tasks require a compiler. In practice, you should configure `JAVA_HOME` to point to a full JDK so that both Ant and the `javac` task can use the proper tools.
 
-### 1.2. JDK dùng để biên dịch tương thích với phiên bản Java mục tiêu
+### 1.2. Compiler JDK Compatible with the Target Java Version
 
-Phiên bản JDK chạy Ant và phiên bản Java mà dự án muốn tạo ra không nhất thiết phải giống nhau. Cần phân biệt:
+The JDK version running Ant and the Java version that the project wants to produce do not necessarily have to be the same. You need to distinguish:
 
-- **JDK chạy Ant:** JVM dùng để khởi động Ant và các task Java.
-- **JDK biên dịch:** compiler mà task `javac` gọi để biên dịch mã nguồn.
-- **Phiên bản Java mục tiêu:** mức ngôn ngữ và bytecode mà ứng dụng cần hỗ trợ khi chạy.
+- **JDK running Ant:** the JVM used to launch Ant and Java tasks.
+- **Compiler JDK:** the compiler invoked by the `javac` task to compile source code.
+- **Target Java version:** the language level and bytecode version that the application must support at runtime.
 
-Chẳng hạn, dự án có thể được build bằng JDK 21 nhưng vẫn tạo đầu ra tương thích với Java 17 nếu compiler và cấu hình build hỗ trợ lựa chọn mục tiêu đó. Khi chạy ứng dụng, JVM phải có phiên bản bằng hoặc mới hơn phiên bản bytecode mục tiêu. Biên dịch thành công không bảo đảm ứng dụng chạy được trên một JRE/JDK quá cũ.
+For example, a project can be built with JDK 21 while still producing output compatible with Java 17 if the compiler and build configuration support selecting that target. When running the application, the JVM must be of the same version as or newer than the target bytecode version. Successful compilation does not guarantee that the application will run on an overly old JRE/JDK.
 
-Với compiler hiện đại, tùy chọn `--release` thường là cách phù hợp để chỉ định phiên bản Java mục tiêu vì nó kiểm soát cả mức ngôn ngữ, bytecode và API nền tảng được phép sử dụng. Ant cung cấp thuộc tính `release` cho task `javac` ở các phiên bản hỗ trợ thuộc tính này; compiler cũng phải hỗ trợ `--release` (được bổ sung từ JDK 9). Ví dụ sau minh họa dự án tạo đầu ra cho Java 17 bằng một JDK mới hơn:
+With modern compilers, the `--release` option is usually the appropriate way to specify the target Java version because it controls the language level, bytecode version, and permitted platform APIs. Ant provides the `release` attribute for the `javac` task in versions that support this attribute; the compiler must also support `--release` (introduced in JDK 9). The following example illustrates a project producing output for Java 17 using a newer JDK:
 
 ```xml
 <property name="src.main" value="src/main/java" />
@@ -42,47 +42,47 @@ Với compiler hiện đại, tùy chọn `--release` thường là cách phù h
 </target>
 ```
 
-Ví dụ này yêu cầu phiên bản Ant có hỗ trợ thuộc tính `release` và JDK biên dịch từ Java 9 trở lên. Nếu phải dùng JDK 8, không thể truyền `--release`; khi đó cần cấu hình `source` và `target` phù hợp, đồng thời kiểm soát API bằng boot class path hoặc một quy trình tương đương. Chỉ đặt `source` và `target` không tự ngăn mã nguồn gọi API chỉ có ở JDK mới hơn.
+This example requires an Ant version that supports the `release` attribute and a compiler JDK of Java 9 or later. If you must use JDK 8, `--release` cannot be passed; in that case, you need to configure `source` and `target` appropriately, and control the API using a boot classpath or an equivalent process. Setting `source` and `target` alone does not automatically prevent source code from calling APIs that only exist in newer JDKs.
 
-### 1.3. Ant và task phải phù hợp với hệ điều hành
+### 1.3. Ant and Tasks Must Suit the Operating System
 
-Ant được thiết kế để chạy trên nhiều hệ điều hành như Windows, Linux và macOS. Các task cơ bản như tạo thư mục, sao chép tệp, giải nén và gọi compiler Java thường có thể dùng chung. Tuy nhiên, một build Ant không đương nhiên độc lập với hệ điều hành.
+Ant is designed to run on multiple operating systems such as Windows, Linux, and macOS. Basic tasks such as creating directories, copying files, extracting archives, and invoking the Java compiler can generally be shared across platforms. However, an Ant build is not automatically operating-system independent.
 
-Khác biệt thường xuất hiện khi build sử dụng:
+Differences commonly appear when a build uses:
 
-- Lệnh hệ thống thông qua task `<exec>` hoặc `<java>` gọi chương trình bên ngoài.
-- Script `.bat`/`.cmd`, shell script `.sh`, PowerShell hoặc tiện ích riêng của hệ điều hành.
-- Trình biên dịch native, thư viện native, Docker, Git hoặc công cụ cần cài riêng.
-- Quyền thực thi, quyền ghi tệp, symbolic link và chính sách bảo mật của hệ điều hành.
-- Đường dẫn, quy tắc phân biệt chữ hoa/chữ thường, ký tự đặc biệt và kiểu xuống dòng.
+- System commands via the `<exec>` or `<java>` task calling external programs.
+- `.bat`/`.cmd` scripts, `.sh` shell scripts, PowerShell, or OS-specific utilities.
+- Native compilers, native libraries, Docker, Git, or separately installed tools.
+- Executable permissions, file write permissions, symbolic links, and operating system security policies.
+- Paths, case-sensitivity rules, special characters, and line ending styles.
 
-Ví dụ, `cmd /c` là cách gọi lệnh của Windows, còn `bash -c` thường được dùng trên Linux hoặc macOS. Nếu `build.xml` gọi trực tiếp một trong hai lệnh này mà không có nhánh xử lý theo hệ điều hành, build có thể chỉ chạy trên một nhóm máy nhất định.
+For example, `cmd /c` is the Windows way of invoking commands, whereas `bash -c` is commonly used on Linux or macOS. If `build.xml` directly calls one of these two commands without OS-specific branching, the build may only run on a specific subset of machines.
 
-## 2. Xác định bộ phiên bản cần dùng
+## 2. Determining the Required Version Set
 
-Trước tiên, hãy tìm yêu cầu của dự án. Kiểm tra `build.xml`, các tệp properties, tài liệu cài đặt và cấu hình CI để biết dự án đang dùng task nào, cần JDK nào và có gọi công cụ ngoài Ant hay không. Nếu dự án đã quy định phiên bản cụ thể thì cần tuân theo quy định đó thay vì tự nâng cấp từng thành phần riêng lẻ.
+First, look for the project's requirements. Inspect `build.xml`, properties files, setup documentation, and CI configuration to see which tasks the project uses, which JDK it needs, and whether it calls external tools outside Ant. If the project already specifies exact versions, follow those specifications instead of upgrading individual components independently.
 
-Bảng dưới đây giúp xác định các câu hỏi cần trả lời; đây không phải bảng bảo đảm mọi bản phát hành Ant đều tương thích với mọi JDK.
+The table below helps identify the questions that need answering; it is not a guarantee that every Ant release is compatible with every JDK.
 
-| Thành phần | Cần kiểm tra | Cách chọn |
+| Component | What to check | How to choose |
 |---|---|---|
-| Apache Ant | Bản Ant có chạy được trên Java dùng để khởi động hay không; task và thư viện mở rộng có hỗ trợ bản đó không | Chọn bản Ant được dự án hoặc quy trình CI hỗ trợ; kiểm tra yêu cầu Java của đúng bản phát hành |
-| JDK chạy Ant | JVM có đáp ứng yêu cầu của Ant và các task Java hay không | Đặt `JAVA_HOME` rõ ràng và kiểm tra Java thực tế mà tiến trình Ant sử dụng |
-| JDK biên dịch | Compiler có hỗ trợ cú pháp, API và tùy chọn mục tiêu của dự án hay không | Dùng JDK đáp ứng mức Java mục tiêu; ưu tiên `--release` khi có thể |
-| Java runtime triển khai | JVM đích có chạy được bytecode và API mà ứng dụng sử dụng hay không | Kiểm tra trên đúng phiên bản Java dự kiến ở môi trường triển khai |
-| Hệ điều hành | Các task, executable, quyền và đường dẫn có hoạt động trên OS đích hay không | Kiểm tra trên từng OS được hỗ trợ, nhất là nơi build gọi lệnh native |
+| Apache Ant | Whether the Ant version can run on the Java used to launch it; whether tasks and extension libraries support that version | Choose an Ant version supported by the project or CI workflow; check the Java requirement of that exact release |
+| JDK running Ant | Whether the JVM meets the requirements of Ant and the Java tasks | Set `JAVA_HOME` explicitly and verify the actual Java used by the Ant process |
+| Compiler JDK | Whether the compiler supports the project's syntax, APIs, and target options | Use a JDK that meets the target Java level; prefer `--release` when available |
+| Deployment Java runtime | Whether the target JVM can run the bytecode and APIs used by the application | Test on the exact Java version expected in the deployment environment |
+| Operating system | Whether tasks, executables, permissions, and paths work on the target OS | Test on each supported OS, especially where the build invokes native commands |
 
-Một số nguyên tắc lựa chọn hữu ích:
+Some useful selection principles:
 
-1. Ưu tiên phiên bản Ant còn được dự án hỗ trợ và có thể chạy trên JDK đã thống nhất.
-2. Dùng một JDK cụ thể cho build thay vì phụ thuộc vào JDK tình cờ đứng đầu `PATH`.
-3. Chốt phiên bản Java mục tiêu theo môi trường chạy ứng dụng, sau đó chọn compiler đủ mới để tạo đầu ra tương thích.
-4. Kiểm tra các task Ant bổ sung và công cụ bên ngoài; chúng có thể đặt ra yêu cầu cao hơn Ant lõi.
-5. Nếu hỗ trợ nhiều hệ điều hành, kiểm tra build trên từng hệ điều hành đó hoặc dùng CI để xác nhận.
+1. Prefer an Ant version that is still supported by the project and can run on the agreed-upon JDK.
+2. Use a specific JDK for the build instead of relying on whichever JDK happens to appear first in `PATH`.
+3. Lock down the target Java version according to the application's runtime environment, then choose a compiler new enough to produce compatible output.
+4. Check additional Ant tasks and external tools; they may impose higher requirements than core Ant.
+5. If multiple operating systems are supported, test the build on each OS or use CI to verify.
 
-## 3. Kiểm tra môi trường trước khi chạy build
+## 3. Verifying the Environment Before Running a Build
 
-Mở terminal mới sau khi cài đặt hoặc thay đổi biến môi trường. Chạy các lệnh sau để xem công cụ nào đang được hệ thống tìm thấy:
+Open a new terminal after installing or changing environment variables. Run the following commands to see which tools the system is finding:
 
 ```text
 java -version
@@ -91,9 +91,9 @@ ant -version
 ant -diagnostics
 ```
 
-`java -version` cho biết Java runtime được gọi qua `PATH`. `javac -version` kiểm tra compiler có sẵn. `ant -version` xác nhận lệnh Ant hoạt động và hiển thị phiên bản Ant. `ant -diagnostics` cung cấp thêm thông tin chẩn đoán về môi trường Ant, Java và các thành phần liên quan.
+`java -version` shows the Java runtime invoked via `PATH`. `javac -version` verifies that the compiler is available. `ant -version` confirms the Ant command works and prints the Ant version. `ant -diagnostics` provides additional diagnostic information about the Ant environment, Java, and related components.
 
-Trên Windows, có thể kiểm tra vị trí các lệnh và biến môi trường bằng:
+On Windows, you can check command locations and environment variables using:
 
 ```powershell
 where java
@@ -103,7 +103,7 @@ echo $env:JAVA_HOME
 echo $env:ANT_HOME
 ```
 
-Trên Linux hoặc macOS:
+On Linux or macOS:
 
 ```bash
 command -v java
@@ -113,15 +113,15 @@ echo "$JAVA_HOME"
 echo "$ANT_HOME"
 ```
 
-Nếu `java` và `javac` nằm trong các thư mục JDK khác nhau, môi trường có thể đang trộn nhiều bản Java. Hãy điều chỉnh `JAVA_HOME` và `PATH` để chúng trỏ tới bộ JDK dự kiến, sau đó mở terminal mới và kiểm tra lại. `ANT_HOME` nên trỏ tới thư mục cài Ant nếu cách cài đặt của bạn sử dụng biến này; thư mục `bin` của Ant phải được tìm thấy qua `PATH`.
+If `java` and `javac` are located in different JDK directories, the environment may be mixing multiple Java installations. Adjust `JAVA_HOME` and `PATH` so they point to the intended JDK, then open a new terminal and check again. `ANT_HOME` should point to the Ant installation directory if your installation method uses this variable; Ant's `bin` directory must be discoverable via `PATH`.
 
-Lệnh `ant -diagnostics` hữu ích khi kết quả build khác với dự kiến. Tuy vậy, thông tin chẩn đoán của lệnh chỉ phản ánh tiến trình được khởi chạy trong môi trường hiện tại. Nếu IDE hoặc CI khởi chạy Ant với cấu hình JDK riêng, cần kiểm tra cấu hình của chính IDE hoặc job CI đó.
+The `ant -diagnostics` command is useful when build results differ from expectations. However, its diagnostic output only reflects the process launched in the current environment. If an IDE or CI launches Ant with its own JDK configuration, you need to check the configuration of that specific IDE or CI job.
 
-## 4. Giữ `build.xml` có khả năng chạy trên nhiều hệ điều hành
+## 4. Keeping `build.xml` Portable Across Operating Systems
 
-### 4.1. Tránh đường dẫn cố định theo máy
+### 4.1. Avoid Machine-Specific Hardcoded Paths
 
-Không nên gắn đường dẫn như `C:\workspace\project` hoặc `/home/user/project` trực tiếp vào build. Những đường dẫn này chỉ đúng trên một máy cụ thể. Hãy dùng `${basedir}` làm gốc dự án và các thuộc tính tương đối:
+Do not hardcode paths such as `C:\workspace\project` or `/home/user/project` directly into the build. Those paths are only valid on one specific machine. Use `${basedir}` as the project root and relative properties:
 
 ```xml
 <property name="src.dir" location="${basedir}/src" />
@@ -132,13 +132,13 @@ Không nên gắn đường dẫn như `C:\workspace\project` hoặc `/home/user
 </target>
 ```
 
-Thuộc tính `location` giúp Ant xử lý đường dẫn theo môi trường đang chạy. Khi cần tập hợp nhiều đường dẫn, ưu tiên các cấu trúc `<path>` và `<pathelement>` thay vì tự nối chuỗi có dấu phân cách cố định.
+The `location` attribute helps Ant resolve paths according to the running environment. When you need to combine multiple paths, prefer `<path>` and `<pathelement>` structures instead of manually concatenating strings with fixed separators.
 
-### 4.2. Không giả định mọi hệ thống có cùng executable
+### 4.2. Do Not Assume Every System Has the Same Executables
 
-Task `<exec>` chạy chương trình được cài trên máy. Tên chương trình, tham số, cách quote và shell có thể khác nhau giữa các hệ điều hành. Ví dụ, gọi `rm -rf` sẽ không hoạt động trên Windows mặc định; gọi `del` sẽ không hoạt động như lệnh shell trên Linux.
+The `<exec>` task runs a program installed on the machine. Executable names, arguments, quoting rules, and shells can vary across operating systems. For example, calling `rm -rf` will not work on default Windows; calling `del` will not work as a shell command on Linux.
 
-Nếu bắt buộc phải gọi lệnh riêng cho từng hệ điều hành, hãy xác định hệ điều hành bằng điều kiện Ant và đặt lệnh tương ứng ở target phù hợp. Ví dụ đơn giản:
+If you must invoke OS-specific commands, detect the operating system using an Ant condition and place the corresponding command in an appropriate target. A simple example:
 
 ```xml
 <condition property="os.windows">
@@ -150,68 +150,68 @@ Nếu bắt buộc phải gọi lệnh riêng cho từng hệ điều hành, hã
 </target>
 ```
 
-Trong build thực tế, nên gom phần khác biệt vào các target riêng và giữ các target biên dịch, kiểm thử, đóng gói dùng chung. Chỉ kiểm tra tên hệ điều hành là chưa đủ nếu lệnh phụ thuộc vào phiên bản shell, kiến trúc CPU hoặc công cụ native đã cài.
+In real builds, isolate the differences into separate targets and keep compilation, testing, and packaging targets shared. Checking only the OS name is insufficient if the command depends on the shell version, CPU architecture, or installed native tools.
 
-### 4.3. Chú ý chữ hoa/chữ thường và quyền truy cập tệp
+### 4.3. Pay Attention to Case Sensitivity and File Permissions
 
-Một số hệ thống tệp trên Windows thường không phân biệt chữ hoa và chữ thường trong tên tệp, trong khi Linux thường phân biệt. Vì vậy, tham chiếu `com/example/App.java` có thể vô tình hoạt động trên một máy nhưng thất bại trên Linux nếu tên thư mục hoặc tệp thực tế khác chữ hoa/chữ thường.
+Some file systems on Windows are typically case-insensitive for filenames, whereas Linux is usually case-sensitive. Therefore, a reference to `com/example/App.java` might accidentally work on one machine yet fail on Linux if the actual directory or filename has different casing.
 
-Ngoài ra, Linux và macOS có thể yêu cầu quyền thực thi cho script. Tệp `.sh` được lưu trong Git nhưng thiếu quyền thực thi có thể gây lỗi khi CI chạy. Hãy kiểm tra quyền tệp, quyền ghi thư mục build và định dạng dòng của script. Với nội dung văn bản, nên thống nhất encoding, thường là UTF-8, và tránh phụ thuộc vào kiểu xuống dòng riêng của một hệ điều hành.
+In addition, Linux and macOS may require execute permissions for scripts. A `.sh` file stored in Git without execute permission can cause failures when CI runs. Check file permissions, write permissions on the build directory, and script line endings. For text content, standardize encoding—typically UTF-8—and avoid relying on OS-specific line ending formats.
 
-## 5. Nhận biết các lỗi tương thích thường gặp
+## 5. Recognizing Common Compatibility Errors
 
-| Biểu hiện | Nguyên nhân có thể xảy ra | Hướng kiểm tra |
+| Symptom | Possible cause | What to check |
 |---|---|---|
-| Ant không khởi động hoặc báo lỗi phiên bản class | JVM đang chạy Ant quá cũ so với bytecode của Ant hoặc thư viện được nạp | Kiểm tra `java -version`, `JAVA_HOME` và yêu cầu Java của bản Ant đang cài |
-| `javac` không tìm thấy hoặc task biên dịch không chạy | Máy chỉ có runtime, `PATH` không chứa compiler hoặc Ant dùng JDK khác với dự kiến | Kiểm tra `javac -version`, `where javac`/`command -v javac` và cấu hình JDK của IDE/CI |
-| `invalid source release` hoặc `invalid target release` | Compiler không hỗ trợ mức source/target đã cấu hình | Kiểm tra phiên bản `javac` và giá trị cấu hình trong task `javac` |
-| Không nhận thuộc tính `release` | Ant quá cũ để hỗ trợ thuộc tính đó hoặc cấu hình đang dùng task/compiler không tương thích | Kiểm tra phiên bản Ant và tài liệu task `javac`; xác nhận compiler hỗ trợ `--release` |
-| Không chạy được chương trình trong `<exec>` | Executable chưa cài, tên lệnh khác, đường dẫn sai hoặc tham số không phù hợp OS | Chạy thử lệnh trong terminal của cùng môi trường và kiểm tra target theo OS |
-| Build chỉ lỗi trên Linux | Sai khác chữ hoa/chữ thường, quyền thực thi, đường dẫn hoặc script | Kiểm tra tên tệp chính xác, quyền tệp và log của lệnh bên ngoài |
-| Build chỉ lỗi trên Windows | Đường dẫn có khoảng trắng, cách quote, dấu phân cách hoặc lệnh shell không phù hợp | Kiểm tra đối số của `<exec>`, đường dẫn cài đặt và lệnh tương đương trên Windows |
-| Chạy được trên máy cá nhân nhưng lỗi trên CI | CI dùng JDK, Ant, OS hoặc biến môi trường khác | In phiên bản công cụ trong log CI và đồng bộ cấu hình toolchain |
+| Ant fails to start or reports a class version error | The JVM running Ant is too old for Ant's bytecode or loaded libraries | Check `java -version`, `JAVA_HOME`, and the Java requirement of the installed Ant version |
+| `javac` is not found or the compile task does not run | The machine only has a runtime, `PATH` does not contain a compiler, or Ant uses a different JDK than expected | Check `javac -version`, `where javac`/`command -v javac`, and the IDE/CI JDK configuration |
+| `invalid source release` or `invalid target release` | The compiler does not support the configured source/target level | Check the `javac` version and the values configured in the `javac` task |
+| Unrecognized `release` attribute | Ant is too old to support the attribute or the configuration uses an incompatible task/compiler | Check the Ant version and `javac` task documentation; confirm the compiler supports `--release` |
+| Cannot run a program in `<exec>` | Executable is not installed, command name differs, path is wrong, or arguments do not fit the OS | Test the command in a terminal within the same environment and check OS-specific targets |
+| Build fails only on Linux | Filename casing mismatch, execute permissions, paths, or scripts | Check exact filenames, file permissions, and external command logs |
+| Build fails only on Windows | Paths with spaces, quoting, separators, or incompatible shell commands | Check `<exec>` arguments, installation paths, and Windows equivalent commands |
+| Works on a personal machine but fails on CI | CI uses a different JDK, Ant, OS, or environment variables | Print tool versions in CI logs and align toolchain configurations |
 
-Khi gặp lỗi, không nên thay đổi đồng thời Ant, JDK và cấu hình hệ điều hành vì sẽ khó xác định nguyên nhân. Hãy thu thập phiên bản thực tế, đọc thông báo lỗi đầu tiên có ý nghĩa, sau đó kiểm tra đúng lớp tương thích liên quan.
+When encountering an error, do not change Ant, the JDK, and the operating system configuration all at once, as that makes it difficult to pinpoint the root cause. Gather the actual versions, read the first meaningful error message, and then inspect the relevant compatibility layer.
 
-## 6. Kiểm tra trên máy phát triển và CI
+## 6. Testing on Development Machines and CI
 
-Một quy trình build ổn định cần tái hiện được trên các môi trường mà dự án hỗ trợ. Hãy ghi rõ phiên bản Ant, JDK, hệ điều hành và các công cụ bên ngoài trong tài liệu dự án hoặc cấu hình CI. Nếu dự án có nhiều nhánh bảo trì, ghi yêu cầu theo từng nhánh để tránh nâng cấp Ant hoặc JDK làm hỏng build cũ.
+A stable build process needs to be reproducible across the environments supported by the project. Document the exact versions of Ant, JDK, operating systems, and external tools in the project documentation or CI configuration. If the project has multiple maintenance branches, document the requirements per branch to prevent Ant or JDK upgrades from breaking older builds.
 
-Trước khi coi môi trường đã sẵn sàng, thực hiện lần lượt:
+Before considering an environment ready, perform these steps in order:
 
-1. Xác nhận `ant -version` hiển thị đúng phiên bản dự kiến.
-2. Xác nhận `java -version` và `javac -version` trỏ tới JDK mong muốn.
-3. Chạy target kiểm tra hoặc build tối thiểu để Ant đọc được `build.xml` và gọi được compiler.
-4. Chạy các target kiểm thử và đóng gói thực tế; kiểm tra cả task mở rộng và lệnh ngoài Ant.
-5. Chạy cùng quy trình trên từng hệ điều hành được công bố hỗ trợ, hoặc trên runner CI tương ứng.
-6. Kiểm tra ứng dụng bằng đúng phiên bản Java mục tiêu ở môi trường triển khai.
+1. Confirm `ant -version` displays the expected version.
+2. Confirm `java -version` and `javac -version` point to the desired JDK.
+3. Run a verification target or minimal build so Ant parses `build.xml` and invokes the compiler.
+4. Run actual test and packaging targets; verify extension tasks and external commands as well.
+5. Run the same workflow on each declared supported operating system, or on the corresponding CI runners.
+6. Test the application using the exact target Java version in the deployment environment.
 
-Nếu CI có nhiều job, hãy in các phiên bản công cụ ở đầu log của từng job. Việc này giúp nhận ra job nào đang dùng JDK hoặc Ant khác với job còn lại. Cũng cần kiểm tra cấu hình của IDE: IDE có thể dùng một JDK riêng cho Ant runner, khác với JDK được chọn cho dự án.
+If CI has multiple jobs, print tool versions at the beginning of each job's log. This helps identify which job is using a different JDK or Ant version from the others. You should also check the IDE configuration: an IDE may use a separate JDK for its Ant runner that differs from the JDK selected for the project.
 
-## 7. Ví dụ chọn môi trường
+## 7. Environment Selection Example
 
-Giả sử một dự án cần biên dịch bằng Java 17, chạy trên Windows và Linux, đồng thời dùng Ant 1.10.x. Có thể triển khai theo hướng sau:
+Suppose a project needs to compile with Java 17, run on Windows and Linux, and use Ant 1.10.x. You can set it up as follows:
 
-- Chọn một bản Ant 1.10.x được dự án xác nhận và kiểm tra yêu cầu Java của đúng bản phát hành.
-- Cài JDK đủ mới để chạy Ant và biên dịch với `--release 17`; ví dụ dùng JDK 17 hoặc JDK mới hơn đã được nhóm dự án chấp thuận.
-- Cấu hình `JAVA_HOME` nhất quán trên máy phát triển và CI.
-- Đặt `release="17"` trong task `javac` nếu phiên bản Ant và compiler hỗ trợ.
-- Dùng đường dẫn tương đối dựa trên `${basedir}` cho các thư mục dự án.
-- Rà soát mọi task `<exec>` để bảo đảm executable có mặt trên cả Windows và Linux, hoặc có target riêng cho từng OS.
-- Chạy build và kiểm thử trên runner Windows lẫn Linux; sau đó xác nhận ứng dụng chạy trên Java 17.
+- Choose an Ant 1.10.x version verified by the project and check the Java requirement for that specific release.
+- Install a JDK new enough to run Ant and compile with `--release 17`; for example, JDK 17 or a newer JDK approved by the project team.
+- Configure `JAVA_HOME` consistently across development machines and CI.
+- Set `release="17"` in the `javac` task if supported by the Ant version and compiler.
+- Use relative paths based on `${basedir}` for project directories.
+- Review all `<exec>` tasks to ensure executables exist on both Windows and Linux, or provide separate OS-specific targets.
+- Run builds and tests on both Windows and Linux runners; then confirm the application runs on Java 17.
 
-Nếu một task mở rộng chỉ hỗ trợ một JDK hoặc hệ điều hành nhất định, yêu cầu của task đó có thể quyết định bộ môi trường tối thiểu. Khi ấy cần ghi nhận giới hạn này trong tài liệu dự án và cấu hình CI để mọi thành viên biết môi trường nào được hỗ trợ.
+If an extension task only supports a specific JDK or operating system, that task's requirements can determine the minimum environment set. In that case, document this limitation in the project documentation and CI configuration so everyone knows which environments are supported.
 
-## 8. Checklist trước khi cài đặt
+## 8. Pre-Installation Checklist
 
-- [ ] Đã xác định phiên bản Ant mà dự án yêu cầu.
-- [ ] Đã kiểm tra phiên bản Java tối thiểu để chạy đúng bản Ant đó.
-- [ ] Đã xác định JDK dùng để biên dịch và phiên bản Java mục tiêu của ứng dụng.
-- [ ] Đã xác nhận compiler hỗ trợ các tùy chọn trong task `javac`.
-- [ ] Đã kiểm tra các task Ant mở rộng và công cụ native mà build sử dụng.
-- [ ] Đã xác định hệ điều hành cần hỗ trợ và các khác biệt về lệnh, đường dẫn, quyền tệp.
-- [ ] Đã cấu hình `JAVA_HOME`, `ANT_HOME` (nếu dùng) và `PATH` nhất quán.
-- [ ] Đã kiểm tra `java -version`, `javac -version`, `ant -version` và `ant -diagnostics`.
-- [ ] Đã chạy build trên môi trường phát triển và các runner CI tương ứng.
+- [ ] Identified the Ant version required by the project.
+- [ ] Checked the minimum Java version needed to run that exact Ant version.
+- [ ] Identified the compiler JDK and the application's target Java version.
+- [ ] Confirmed the compiler supports the options used in the `javac` task.
+- [ ] Checked extension Ant tasks and native tools used by the build.
+- [ ] Identified the operating systems to support and differences in commands, paths, and file permissions.
+- [ ] Configured `JAVA_HOME`, `ANT_HOME` (if used), and `PATH` consistently.
+- [ ] Verified `java -version`, `javac -version`, `ant -version`, and `ant -diagnostics`.
+- [ ] Executed the build in the development environment and on the corresponding CI runners.
 
-Khi ba lớp tương thích được xác định rõ, Ant có thể điều phối cùng một quy trình build một cách nhất quán hơn giữa máy phát triển và CI. Mỗi thay đổi phiên bản Ant, JDK hoặc hệ điều hành đều cần được đối chiếu với yêu cầu của dự án và xác nhận bằng một lần build thực tế.
+When all three compatibility layers are clearly defined, Ant can orchestrate the same build process more consistently between development machines and CI. Every change to the Ant version, JDK, or operating system should be cross-checked against project requirements and confirmed with an actual build.

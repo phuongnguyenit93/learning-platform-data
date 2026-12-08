@@ -1,49 +1,49 @@
-# Trường hợp tốt nhất, xấu nhất, trung bình và kỳ vọng
+# Best, Worst, Average, and Expected Cases
 
-**Độ phức tạp của thuật toán không nhất thiết chỉ có một giá trị.** Cùng một thuật toán với cùng kích thước đầu vào \(n\) có thể làm ít hoặc nhiều bước tùy dữ liệu cụ thể; với thuật toán dùng lựa chọn ngẫu nhiên, ngay cả trên **một đầu vào cố định** số bước cũng có thể khác nhau giữa các lần chạy. Vì vậy khi nói “thuật toán tốn \(O(n)\)” cần xác định **đang phân tích trường hợp nào, đầu vào phân bố ra sao, nguồn ngẫu nhiên nằm ở đâu và đo loại chi phí gì**.
+**An algorithm's complexity need not be a single number.** Even for the same input size \(n\), a single algorithm may take fewer or more steps depending on the specific data; for algorithms using randomized choices, even on a **fixed single input** the step count can vary across runs. Therefore, saying "the algorithm takes \(O(n)\)" requires specifying **which case is analyzed, how inputs are distributed, where randomness comes from, and what cost is measured**.
 
-Bài thuộc nhóm **Tính đúng và chi phí** của Computer Science Algorithms, chủ đề **“Trường hợp tốt nhất, xấu nhất, trung bình và kỳ vọng”**. Ta phân biệt **best case**, **worst case**, **average case**, **expected running time**, phân phối đầu vào và đồng xu ngẫu nhiên của thuật toán, tình huống xấu nhất theo kỳ vọng, phân tích chi phí bằng phép so sánh, chi phí bộ nhớ, cách dùng \(\Theta/O/\Omega\), các ví dụ **tìm kiếm tuyến tính**, **insertion sort**, **randomized quicksort**, và sự khác nhau với **amortized analysis**. Bài có chương trình **Java 17+**, đầu ra xác định, oracle độc lập và bài tập có lời giải.
+This lesson belongs to **Correctness and Cost** in Computer Science Algorithms, covering **"Best, Worst, Average, and Expected Cases."** We distinguish **best case**, **worst case**, **average case**, **expected running time**, input distributions vs. algorithmic coin flips, worst-case expected time, comparison-based cost analysis, memory cost, using \(\Theta/O/\Omega\), examples of **linear search**, **insertion sort**, **randomized quicksort**, and how this differs from **amortized analysis**. The lesson includes a **Java 17+** program, deterministic output, independent oracles, and exercises with answers.
 
-## 1. Trước hết: xác định phép đo
+## 1. First: Define the Measurement
 
-Gọi \(x\) là một đầu vào có kích thước \(n\), và \(C(x)\) là **chi phí** chạy thuật toán trên x.
+Let \(x\) be an input of size \(n\), and let \(C(x)\) be the **cost** of running the algorithm on `x`.
 
-Có nhiều cách định nghĩa chi phí:
+There are multiple ways to define cost:
 
-- **Số lần so sánh khóa:** hữu ích khi phân tích tìm kiếm và sắp xếp theo so sánh.
-- **Số lần dịch chuyển phần tử:** quan trọng đối với insertion sort.
-- **Số lần truy cập mảng, phép toán số học hoặc lời gọi hàm:** tùy mô hình chi phí.
-- **Thời gian thực tế (wall-clock):** chịu tác động bởi CPU, cache, JVM/JIT, GC, hệ điều hành và I/O.
-- **Số ô nhớ phụ hoặc độ sâu ngăn xếp:** phục vụ phân tích bộ nhớ.
+- **Key comparisons:** useful when analyzing comparison-based searching and sorting.
+- **Element shifts:** crucial for insertion sort.
+- **Array accesses, arithmetic operations, or function calls:** depending on the cost model.
+- **Wall-clock time:** affected by CPU, cache, JVM/JIT, GC, OS, and I/O.
+- **Auxiliary memory cells or stack depth:** used for space analysis.
 
-Một bảng so sánh chỉ có ý nghĩa khi **các số đo cùng định nghĩa**. Ví dụ insertion sort có thể thực hiện một số so sánh khác số lần dịch chuyển: không được gọi chung cả hai là “số bước” rồi kết luận một công thức chính xác.
+A comparison table is meaningful only when **metrics share the same definition**. For instance, insertion sort can perform a different number of comparisons than element shifts: do not lump both together as "steps" and state a single exact formula.
 
-Trong các chứng minh dưới đây, thường giả định phép so sánh và thao tác mảng có chi phí hằng số, đầu vào nằm trong RAM, và phép tính số nguyên không vượt miền kiểu dữ liệu đã chọn. Khi sang cơ sở dữ liệu, xử lý file lớn hoặc số nguyên nhiều chữ số, mô hình cần bổ sung chi phí I/O và tính toán trên số lớn.
+In the proofs below, comparisons and array operations are generally assumed to have constant cost, input resides in RAM, and integer arithmetic stays within the chosen data type's range. When moving to databases, large file processing, or multi-digit integers, the model must add I/O and big-number arithmetic costs.
 
-## 2. Trường hợp tốt nhất và xấu nhất
+## 2. Best Case and Worst Case
 
-Cho \(I_n\) là tập tất cả **đầu vào hợp lệ có kích thước n**. Với một thuật toán **xác định**, có chi phí \(C(x)\):
+Let \(I_n\) be the set of all **valid inputs of size `n`**. For a **deterministic** algorithm with cost \(C(x)\):
 
 \[
 B(n)=\min_{x\in I_n} C(x),\qquad
 W(n)=\max_{x\in I_n} C(x).
 \]
 
-Khi dùng tập vô hạn hoặc hàm chi phí không đạt cực trị, có thể viết infimum/supremum thích hợp; trong những bài toán mảng hữu hạn thông thường, dạng min/max dễ hiểu hơn.
+When using infinite sets or cost functions without extrema, appropriate infimum/supremum may be written; in typical finite array problems, min/max is clearer.
 
-- **Best case \(B(n)\):** đầu vào thuận lợi nhất trong tất cả input cùng kích thước.
-- **Worst case \(W(n)\):** đầu vào bất lợi nhất trong tất cả input cùng kích thước.
-- **Không phải “kích thước nhỏ nhất/lớn nhất”:** ta so **những input cùng n**, không lấy n=1 đối chiếu với n=1.000.000.
+- **Best case \(B(n)\):** the most favorable input among all inputs of the same size.
+- **Worst case \(W(n)\):** the least favorable input among all inputs of the same size.
+- **Not "smallest/largest size":** we compare **inputs of the same `n`**, not `n=1` against `n=1,000,000`.
 
-**Ví dụ:** tìm kiếm tuyến tính trên mảng n phần tử, cần tìm chỉ số xuất hiện **đầu tiên** của khóa. Nếu n≥1, trường hợp tốt nhất là khóa nằm ngay đầu mảng, chỉ cần một phép so sánh: \(B(n)=1\). Trường hợp xấu nhất là khóa không xuất hiện hoặc chỉ ở vị trí cuối: \(W(n)=n\).
+**Example:** linear search on an `n`-element array, finding the **first** index matching the key. If `n≥1`, the best case has the key right at the start of the array, needing just one comparison: \(B(n)=1\). The worst case has the key absent or only at the last position: \(W(n)=n\).
 
-**Quan trọng:** best case hiếm khi là một bảo đảm hữu dụng đối với mọi người dùng. Một thuật toán “tốt nhất \(O(1)\)” vẫn có thể “xấu nhất \(O(n^2)\)”. Khi yêu cầu hệ thống có giới hạn phản hồi nghiêm ngặt, worst case thường quan trọng hơn, dù best case rất đẹp.
+**Important:** best case is rarely a useful guarantee for all users. An algorithm that is "best \(O(1)\)" can still be "worst \(O(n^2)\)." When a system has strict response-time limits, worst case usually matters more, regardless of how nice the best case looks.
 
-## 3. Phân tích trường hợp trung bình phải nêu phân phối
+## 3. Average-Case Analysis Must State the Distribution
 
-“Trung bình” chỉ có nghĩa toán học khi biết **trung bình trên những input nào và với xác suất bao nhiêu**.
+"Average" has mathematical meaning only when we know **averaged over which inputs and with what probabilities**.
 
-Cho \(X\) là một biến ngẫu nhiên nhận giá trị trong \(I_n\) theo một phân phối \(D_n\). Với thuật toán xác định:
+Let \(X\) be a random variable taking values in \(I_n\) according to a distribution \(D_n\). For a deterministic algorithm:
 
 \[
 A_{D}(n)
@@ -51,53 +51,53 @@ A_{D}(n)
 =\sum_{x\in I_n}\Pr[X=x]C(x).
 \]
 
-**Average case** thường là kỳ vọng theo **phân phối input đã định nghĩa**. Nếu phân phối không được nêu, không có một đáp án average-case duy nhất. “Chọn ngẫu nhiên đồng đều từ tất cả đầu vào” cũng là một giả định phải viết rõ; hơn nữa nhiều bài toán có không gian đầu vào rất lớn hoặc không có phân phối đồng đều tự nhiên.
+**Average case** is usually the expectation over a **defined input distribution**. Without a stated distribution, there is no single average-case answer. "Choosing uniformly at random from all inputs" is also an assumption that must be written explicitly; moreover, many problems have huge input spaces or no natural uniform distribution.
 
-### Ví dụ khi phân phối khác nhau
+### Examples Under Different Distributions
 
-Cùng một mảng có n=8 phần tử:
+Given the same `n=8` element array:
 
-- Nếu mọi truy vấn đều tìm khóa ở chỉ số 0: số so sánh trung bình bằng 1.
-- Nếu truy vấn luôn tìm khóa không tồn tại: trung bình bằng 8.
-- Nếu khóa chắc chắn có mặt **đúng một lần** và vị trí xuất hiện phân bố đều trên 8 vị trí: trung bình bằng 4,5.
-- Nếu xác suất khóa có mặt là 1/2, và **khi có mặt** vị trí phân bố đều: trung bình là 6,25.
+- If every query searches for the key at index 0: average comparisons equal 1.
+- If queries always search for a nonexistent key: average equals 8.
+- If the key is guaranteed present **exactly once** and its position is uniform across all 8 slots: average equals 4.5.
+- If the probability the key is present is 1/2, and **when present** its position is uniform: average is 6.25.
 
-Không thể nói “linear search trung bình đúng n/2 so sánh” nếu chưa quy định xác suất tìm thấy, khả năng có khóa lặp lại, và vị trí khóa.
+You cannot say "linear search takes `n/2` comparisons on average" without specifying the hit probability, whether duplicate keys may exist, and key placement.
 
-### Phân phối không đồng đều
+### Nonuniform Distributions
 
-Nếu khóa có xác suất xuất hiện cao ở vị trí đầu, trung bình có thể gần hằng số. Nếu truy vấn chủ yếu thất bại, trung bình gần n. Nếu người dùng tìm những sản phẩm phổ biến trước, phân phối truy vấn thực tế có thể khác giả định uniform rất xa.
+If keys have high probability near the front, the average can be nearly constant. If queries mostly miss, the average approaches `n`. If users search popular items first, real query distributions can differ greatly from a uniform assumption.
 
-Phân tích trung bình tốt nên nói rõ **mô hình sinh dữ liệu**; kết quả benchmark trên một tập test không tự xác định phân phối của môi trường triển khai.
+Good average-case analysis should clearly state the **data generation model**; benchmark results on one test set do not by themselves establish the production environment's distribution.
 
-## 4. Kỳ vọng (expectation) là một phép toán xác suất, không phải một “ca thứ tư” hoàn toàn tách biệt
+## 4. Expectation Is a Probability Operator, Not a Separate "Fourth Case"
 
-Nhiều tài liệu dùng “expected time” khi thuật toán có lựa chọn ngẫu nhiên. Nhưng về toán học, **average case cũng được tính bằng kỳ vọng**. Điều phân biệt là **đang lấy kỳ vọng trên biến ngẫu nhiên nào**.
+Many texts use "expected time" when an algorithm makes randomized choices. Mathematically, however, **average case is also computed via expectation**. The distinction lies in **which random variable the expectation is taken over**.
 
-### Hai nguồn ngẫu nhiên
+### Two Sources of Randomness
 
-1. **Ngẫu nhiên từ đầu vào \(X\):** input được lấy theo phân phối \(D_n\); thuật toán có thể hoàn toàn xác định.
-2. **Ngẫu nhiên nội bộ của thuật toán \(R\):** chọn pivot, xáo chỉ số, lấy mẫu…; ta có thể giữ input x hoàn toàn cố định.
+1. **Randomness from input \(X\):** input is drawn from distribution \(D_n\); the algorithm itself can be completely deterministic.
+2. **Internal algorithmic randomness \(R\):** choosing a pivot, shuffling indices, sampling...; input `x` can be held completely fixed.
 
-Với thuật toán ngẫu nhiên \(C(x,R)\), ta có thể hỏi:
+For a randomized algorithm \(C(x,R)\), we can ask:
 
 \[
 \mathbb{E}_R[C(x,R)]
 \]
 
-cho **một input x cố định**, hoặc:
+for **one fixed input `x`**, or:
 
 \[
 \mathbb{E}_{X,R}[C(X,R)]
 \]
 
-khi cả input và lựa chọn ngẫu nhiên thay đổi. Nếu cơ chế sinh X và R độc lập, có thể viết kỳ vọng lồng nhau \(\mathbb{E}_X[\mathbb{E}_R[C(X,R)]]\).
+when both input and random choices vary. If `X` and `R` are generated independently, nested expectation \(\mathbb{E}_X[\mathbb{E}_R[C(X,R)]]\) can be written.
 
-**Đừng gọi kỳ vọng theo phân phối input là tự động giống kỳ vọng theo random seed**, dù kết quả Big-O tình cờ trùng nhau.
+**Do not equate expectation over an input distribution with expectation over random seeds**, even when their Big-O results happen to match.
 
-## 5. Tìm kiếm tuyến tính: công thức chính xác
+## 5. Linear Search: Exact Formulas
 
-Cho một mảng n phần tử, n≥1, tìm **vị trí đầu tiên** có giá trị bằng target:
+Given an `n`-element array, `n≥1`, find the **first position** equal to `target`:
 
 ~~~text
 LINEAR_SEARCH(A, target):
@@ -108,17 +108,17 @@ LINEAR_SEARCH(A, target):
     return NOT_FOUND
 ~~~
 
-Quy ước **chi phí = số lần so sánh A[i]==target**.
+Convention: **cost = number of `A[i]==target` comparisons**.
 
-### Best và worst
+### Best and Worst
 
-- **Best case:** target ở index 0 → 1 so sánh.
-- **Worst case:** target vắng mặt hoặc chỉ xuất hiện lần đầu ở index n−1 → n so sánh.
-- **Mảng rỗng:** n=0 → không so sánh, trả NOT_FOUND. Công thức \(B(n)=1\) chỉ dùng khi n≥1 và có input chứa target.
+- **Best case:** `target` at index 0 → 1 comparison.
+- **Worst case:** `target` absent or first appears at index `n−1` → `n` comparisons.
+- **Empty array:** `n=0` → zero comparisons, returns `NOT_FOUND`. The formula \(B(n)=1\) applies only when `n≥1` and inputs containing `target` exist.
 
-### Trung bình khi luôn có đúng một target
+### Average When Exactly One Target Is Always Present
 
-Nếu vị trí target phân bố đều trên n vị trí \(0,1,\ldots,n-1\), số so sánh là \(1,2,\ldots,n\) với xác suất \(1/n\):
+If `target`'s position is uniform over `n` slots \(0,1,\ldots,n-1\), comparison counts are \(1,2,\ldots,n\) each with probability \(1/n\):
 
 \[
 \mathbb{E}[C\mid \text{found}]
@@ -126,66 +126,66 @@ Nếu vị trí target phân bố đều trên n vị trí \(0,1,\ldots,n-1\), s
 =\frac{n+1}{2}.
 \]
 
-Đây là công thức **chính xác** trong mô hình này, không phải chỉ là xấp xỉ.
+This is an **exact** formula in this model, not merely an approximation.
 
-Với n=8, trung bình là 4,5 phép so sánh.
+For `n=8`, the average is 4.5 comparisons.
 
-### Khi truy vấn có thể thất bại
+### When Queries May Fail
 
-Đặt \(p=\Pr[\text{target found}]\). Giả sử khi tìm thấy, target xuất hiện đúng một lần và vị trí của nó phân bố đều. Khi không tìm thấy, phải so sánh n phần tử:
+Let \(p=\Pr[\text{target found}]\). Assume when found, `target` appears once at a uniform position. When absent, all `n` elements must be compared:
 
 \[
 \mathbb{E}[C]
 =p\frac{n+1}{2}+(1-p)n.
 \]
 
-Với n=8,p=0,5:
+For `n=8, p=0.5`:
 
 \[
-0,5\cdot4,5+0,5\cdot8=6,25.
+0.5\cdot4.5+0.5\cdot8=6.25.
 \]
 
-Nếu p=1, kỳ vọng 4,5; nếu p=0, kỳ vọng 8. Vì vậy **không có một average duy nhất** khi p chưa biết.
+If `p=1`, expectation is 4.5; if `p=0`, expectation is 8. Thus **there is no single average** when `p` is unknown.
 
-Nếu target có thể lặp lại, sự phân bố của **lần xuất hiện đầu tiên** mới quyết định chi phí. Phân bố đều giữa các vị trí của một target duy nhất không áp dụng nguyên xi cho trường hợp nhiều bản sao.
+If `target` may repeat, the distribution of its **first occurrence** governs cost. A uniform distribution over positions of a unique target does not apply verbatim when multiple copies exist.
 
-## 6. Tìm kiếm theo thứ tự ngẫu nhiên trên input cố định
+## 6. Random-Order Search on a Fixed Input
 
-Một phiên bản **randomized search** tạo hoán vị ngẫu nhiên đồng đều của các chỉ số 0..n−1, rồi lần lượt kiểm tra theo hoán vị này.
+A **randomized search** version generates a uniformly random permutation of indices `0..n−1`, then inspects elements in that permutation's order.
 
-Nếu target xuất hiện **đúng một lần** tại một vị trí bất kỳ, không cần giả định vị trí ấy ngẫu nhiên trong input: trong một hoán vị đồng đều, vị trí kiểm tra của target cũng đồng đều từ 1..n. Do đó:
+If `target` appears **exactly once** at an arbitrary position, there is no need to assume its position in the input is random: in a uniform permutation, `target`'s inspection rank is uniform over `1..n`. Hence:
 
 \[
 \mathbb{E}_{R}[C(x,R)]=\frac{n+1}{2}.
 \]
 
-Đây là **kỳ vọng theo ngẫu nhiên của thuật toán trên một x cố định**. Khác với công thức linear search trước, ta **không** cần giả định input có vị trí target phân bố đều.
+This is the **expectation over the algorithm's randomness on a fixed `x`**. Unlike linear search above, we do **not** need to assume the input has uniformly distributed target positions.
 
-Nếu target vắng mặt, mọi thứ tự đều phải so đủ n phần tử. Nếu có k≥1 vị trí thỏa, kỳ vọng của **vị trí thành công đầu tiên** trong hoán vị ngẫu nhiên đồng đều là:
+If `target` is absent, every order compares all `n` elements. If `k≥1` positions match, the expected rank of the **first match** in a uniformly random permutation is:
 
 \[
 \mathbb{E}[C]=\frac{n+1}{k+1}.
 \]
 
-Công thức này dùng mô hình chọn hoán vị đồng đều và kiểm tra từng vị trí không lặp lại; có thể chứng minh qua tính đối xứng của các vị trí thành công hoặc tổ hợp.
+This formula uses the model of picking a uniform permutation and checking positions without replacement; it can be proven via symmetry of matching positions or combinatorics.
 
-**Không đồng nhất chi phí tạo hoán vị với chi phí so sánh target.** Nếu phải cấp phát và xáo một mảng chỉ số dài n, tổng thời gian vẫn có phần O(n) ban đầu. Phân tích ở đây đo **số phép so sánh target**, không tuyên bố việc xáo chỉ số là miễn phí.
+**Do not equate the cost of building the permutation with target comparison cost.** If an index array of length `n` must be allocated and shuffled, total runtime still includes an initial `O(n)` part. The analysis here measures **target comparisons**, without claiming index shuffling is free.
 
-### Ví dụ n=4 bằng vét cạn
+### Example `n=4` via Exhaustive Enumeration
 
-Giữ target tại **index 0** của input. Có \(4!=24\) hoán vị thứ tự kiểm tra. Mỗi vị trí thứ 1,2,3,4 của target xuất hiện trong đúng 6 hoán vị:
+Fix `target` at **index 0** of the input. There are \(4!=24\) inspection-order permutations. Each position 1, 2, 3, 4 for `target` occurs in exactly 6 permutations:
 
 \[
 \mathbb{E}_R[C]
 =\frac{6(1+2+3+4)}{24}
-=2,5.
+=2.5.
 \]
 
-Ta sẽ kiểm công thức này bằng cách **liệt kê tất cả 24 hoán vị** trong chương trình Java, thay vì dựa vào vài phép thử ngẫu nhiên.
+We will verify this formula by **enumerating all 24 permutations** in the Java program, rather than relying on a few random trials.
 
-## 7. Insertion sort: ba kịch bản rất khác nhau
+## 7. Insertion Sort: Three Very Different Scenarios
 
-Giả mã insertion sort cho các số nguyên:
+Insertion sort pseudocode for integers:
 
 ~~~text
 INSERTION_SORT(A):
@@ -198,29 +198,29 @@ INSERTION_SORT(A):
         A[j+1] = key
 ~~~
 
-Để có công thức so sánh chính xác, ta quy định:
+To obtain exact comparison formulas, we specify:
 
-- **comparisons:** chỉ đếm mỗi lần thực sự đánh giá điều kiện khóa `A[j]>key`, **không** đếm phép kiểm `j>=0`.
-- **shifts:** đếm mỗi lần dịch một phần tử `A[j]` sang `A[j+1]` khi nó lớn hơn key.
-- Phép ghi key xuống vị trí cuối **không** được tính là shift.
-- Dùng so sánh `>` để giữ thứ tự tương đối của các khóa bằng nhau khi cài một insertion sort ổn định.
+- **comparisons:** count only each actual evaluation of the key condition `A[j]>key`, **not** the check `j>=0`.
+- **shifts:** count each shift of an element `A[j]` to `A[j+1]` when it exceeds `key`.
+- Writing `key` into its final slot is **not** counted as a shift.
+- Using `>` preserves the relative order of equal keys when implementing a stable insertion sort.
 
-### Best case — dãy đã tăng không giảm
+### Best Case — Nondecreasing Sequence
 
-Trong mỗi bước i, `A[i−1]≤key` nên thử điều kiện một lần và kết thúc. Không dịch phần tử nào.
+At every step `i`, `A[i−1]≤key`, so the condition is tested once and exits. No elements are shifted.
 
-Với n≥1:
+For `n≥1`:
 
 \[
 C_{\text{best}}(n)=n-1,\qquad
 S_{\text{best}}(n)=0.
 \]
 
-Chi phí so sánh \(\Theta(n)\) khi n tăng, với n=0 hoặc 1 có 0 phép so sánh. Dù thuật toán có vòng lặp lồng nhau, best case **không phải \(\Theta(n^2)\)**.
+Comparison cost is \(\Theta(n)\) as `n` grows; for `n=0` or `1` there are 0 comparisons. Even though the algorithm has nested loops, its best case is **not \(\Theta(n^2)\)**.
 
-### Worst case — dãy giảm nghiêm ngặt
+### Worst Case — Strictly Decreasing Sequence
 
-Mỗi phần tử mới nhỏ hơn mọi phần tử đứng trước nên phải dịch i phần tử ở bước i; cả i phép so sánh đều thành công, không có phép so sánh thất bại khi j hết mảng:
+Each new element is smaller than every preceding element, so `i` elements must shift at step `i`; all `i` comparisons succeed, with no failing key comparison when `j` runs off the array:
 
 \[
 C_{\text{worst}}(n)=S_{\text{worst}}(n)
@@ -228,11 +228,11 @@ C_{\text{worst}}(n)=S_{\text{worst}}(n)
 =\frac{n(n-1)}{2}.
 \]
 
-Vì thế cả so sánh và dịch chuyển là \(\Theta(n^2)\) trong worst case.
+Hence both comparisons and shifts are \(\Theta(n^2)\) in the worst case.
 
-### Trường hợp trung bình trên hoán vị đồng đều
+### Average Case over Uniform Permutations
 
-Giả sử n giá trị **phân biệt**, mỗi hoán vị của chúng có xác suất bằng nhau. Mỗi cặp vị trí tạo **nghịch thế (inversion)** với xác suất 1/2; có \(\binom n2\) cặp:
+Assume `n` **distinct** values, each permutation equally likely. Each pair of positions forms an **inversion** with probability 1/2; there are \(\binom n2\) pairs:
 
 \[
 \mathbb{E}[\text{shifts}]
@@ -240,14 +240,14 @@ Giả sử n giá trị **phân biệt**, mỗi hoán vị của chúng có xác
 =\frac{n(n-1)}4.
 \]
 
-**Tính tuyến tính của kỳ vọng không đòi các sự kiện nghịch thế độc lập.** Chỉ cần viết tổng các biến chỉ báo cho mỗi cặp và lấy kỳ vọng của tổng.
+**Linearity of expectation does not require the inversion events to be independent.** Simply write the sum of indicator variables per pair and take the expectation of the sum.
 
-Với phép đếm comparisons đã quy định, mỗi bước i có:
+Under our comparison counting rule, each step `i` has:
 
-- Một phép so sánh thành công cho mỗi phần tử lớn hơn key đứng trước (mỗi shift).
-- Thêm **một phép so sánh thất bại** nếu key không phải phần tử nhỏ nhất nghiêm ngặt của i+1 phần tử đầu tiên.
+- One succeeding comparison for each preceding element larger than `key` (each shift).
+- Plus **one failing comparison** if `key` is not strictly the smallest of the first `i+1` elements.
 
-Trong một hoán vị ngẫu nhiên của các giá trị phân biệt, xác suất key **là nhỏ nhất** trong i+1 phần tử đầu bằng \(1/(i+1)\). Do đó:
+In a random permutation of distinct values, the probability `key` **is the smallest** among the first `i+1` elements equals \(1/(i+1)\). Therefore:
 
 \[
 \mathbb{E}[\text{comparisons}]
@@ -256,39 +256,39 @@ Trong một hoán vị ngẫu nhiên của các giá trị phân biệt, xác su
 =\frac{n(n-1)}4+n-H_n,
 \]
 
-với \(H_n=1+1/2+\cdots+1/n\).
+where \(H_n=1+1/2+\cdots+1/n\).
 
-Từ đó **average-case comparisons và shifts đều \(\Theta(n^2)\)** dưới phân phối hoán vị đồng đều, dù best case chỉ \(\Theta(n)\).
+Thus **average-case comparisons and shifts are both \(\Theta(n^2)\)** under uniform permutations, even though the best case is only \(\Theta(n)\).
 
-### Kiểm n=4
+### Checking `n=4`
 
-\(4!=24\) hoán vị. Vét cạn cho:
+\(4!=24\) permutations. Exhaustive enumeration gives:
 
-- Tổng số comparisons trên 24 hoán vị: **118**, trung bình \(118/24=4,916666\ldots\).
-- Tổng số shifts: **72**, trung bình \(72/24=3\).
-- Công thức lý thuyết cho comparisons: \(4\cdot3/4+4-H_4=3+4-25/12=59/12=4,916666\ldots\).
+- Total comparisons across 24 permutations: **118**, average \(118/24=4.916666\ldots\).
+- Total shifts: **72**, average \(72/24=3\).
+- Theoretical comparison formula: \(4\cdot3/4+4-H_4=3+4-25/12=59/12=4.916666\ldots\).
 
-Đây là **trung bình theo phân phối input**, vì insertion sort trong ví dụ là thuật toán xác định, không bốc thăm khi chạy.
+This is an **average over input distribution**, since insertion sort here is a deterministic algorithm making no random draws at runtime.
 
-## 8. Quicksort: ngẫu nhiên hóa pivot thay đổi bảo đảm theo kỳ vọng
+## 8. Quicksort: Randomizing the Pivot Changes Expected Guarantees
 
-Quicksort chọn một pivot, partition các phần tử quanh pivot rồi đệ quy trên hai phía. Với các khóa **phân biệt** và partition bằng so sánh:
+Quicksort picks a pivot, partitions elements around the pivot, and recurses on both sides. With **distinct** keys and comparison-based partitioning:
 
-- **Best case:** pivot chia dãy thành hai phần gần bằng nhau ở mỗi mức, \(T(n)=2T(n/2)+\Theta(n)\) → \(\Theta(n\log n)\).
-- **Worst case:** pivot luôn là nhỏ nhất hoặc lớn nhất, \(T(n)=T(n-1)+\Theta(n)\) → \(\Theta(n^2)\).
-- **Randomized quicksort:** mỗi lần chọn pivot **đồng đều** trong đoạn hiện tại. Trên **một input phân biệt cố định bất kỳ**, số so sánh kỳ vọng là \(\Theta(n\log n)\).
+- **Best case:** pivot splits the sequence into roughly equal halves at every level, \(T(n)=2T(n/2)+\Theta(n)\) → \(\Theta(n\log n)\).
+- **Worst case:** pivot is always smallest or largest, \(T(n)=T(n-1)+\Theta(n)\) → \(\Theta(n^2)\).
+- **Randomized quicksort:** each step picks a pivot **uniformly** in the current segment. On **any fixed distinct-key input**, the expected comparison count is \(\Theta(n\log n)\).
 
-Sự ngẫu nhiên nằm ở **lựa chọn pivot**, không cần giả định đầu vào được xáo trước.
+The randomness lies in **pivot selection**, requiring no assumption that the input was pre-shuffled.
 
-### Công thức kỳ vọng số so sánh
+### Expected Comparison Formula
 
-Đánh số các phần tử theo thứ hạng khóa \(1,\dots,n\). Hai phần tử có thứ hạng i<j chỉ được so sánh trực tiếp nếu **pivot đầu tiên trong các phần tử hạng i..j là một trong hai đầu i hoặc j**. Với pivot đồng đều:
+Label elements by key rank \(1,\dots,n\). Two elements of ranks `i<j` are compared directly if and only if **the first pivot chosen among elements of ranks `i..j` is one of the two endpoints `i` or `j`**. With a uniform pivot:
 
 \[
-\Pr[\text{i được so với j}]=\frac{2}{j-i+1}.
+\Pr[\text{i is compared with j}]=\frac{2}{j-i+1}.
 \]
 
-Lấy tổng các biến chỉ báo so sánh trên mọi cặp và dùng tính tuyến tính của kỳ vọng:
+Summing comparison indicators over all pairs and applying linearity of expectation:
 
 \[
 \mathbb{E}[C_n]
@@ -296,31 +296,31 @@ Lấy tổng các biến chỉ báo so sánh trên mọi cặp và dùng tính t
 =2(n+1)H_n-4n.
 \]
 
-Do \(H_n=\Theta(\log n)\), số so sánh kỳ vọng là \(\Theta(n\log n)\).
+Since \(H_n=\Theta(\log n)\), the expected comparison count is \(\Theta(n\log n)\).
 
-Với n=8:
+For `n=8`:
 
 \[
-2(9)H_8-32\approx16,9214.
+2(9)H_8-32\approx16.9214.
 \]
 
-Tất nhiên **một lần chạy** không thể thực hiện 16,9214 phép so sánh; kỳ vọng là **trung bình lý thuyết** trên rất nhiều kết quả pivot. Một lần chạy sẽ dùng một số nguyên phép so sánh cụ thể.
+Of course, a **single run** cannot perform 16.9214 comparisons; expectation is the **theoretical average** across pivot outcomes. Any single run uses a specific integer number of comparisons.
 
-### Worst case vẫn tồn tại
+### Worst Case Still Exists
 
-Ngay cả khi pivot được bốc thăm đồng đều, vẫn có chuỗi lựa chọn cực kỳ xấu: mỗi lần pivot ở một đầu thứ hạng. Quicksort khi ấy làm \(\Theta(n^2)\) comparisons và ngăn xếp đệ quy có thể sâu \(\Theta(n)\). Randomization khiến chuỗi đó ít khả năng xuất hiện, **không xóa nó khỏi không gian các lần chạy**.
+Even when pivots are drawn uniformly, an extremely unlucky sequence of choices still exists: every time the pivot lands at an extreme rank. Quicksort then performs \(\Theta(n^2)\) comparisons and recursion stack depth can reach \(\Theta(n)\). Randomization makes that sequence unlikely, **not absent from the space of runs**.
 
-### Dữ liệu có nhiều khóa bằng nhau
+### Data with Many Equal Keys
 
-Công thức chính xác trên giả định **mọi key phân biệt**. Với partition hai phía dạng Lomuto và điều kiện `<=pivot`, nhiều key bằng nhau có thể tạo partition rất lệch; nếu toàn bộ key giống nhau, ngay cả random pivot cũng cho \(\Theta(n^2)\) so sánh.
+The exact formula above assumes **all keys are distinct**. With two-way Lomuto partitioning and `<=pivot`, many equal keys can produce heavily skewed partitions; if all keys are identical, even a random pivot takes \(\Theta(n^2)\) comparisons.
 
-Giải pháp thực tế thường dùng **three-way partition** (nhóm nhỏ hơn, bằng, lớn hơn pivot), giúp xử lý duplicates tốt hơn. Không áp dụng mù quáng công thức \(2(n+1)H_n-4n\) cho phiên bản code hai phía trên tập dữ liệu nhiều giá trị trùng.
+Practical solutions often use **three-way partition** (grouping less than, equal to, greater than pivot), handling duplicates well. Do not blindly apply \(2(n+1)H_n-4n\) to a two-way implementation on datasets with many duplicates.
 
-## 9. Worst-case expected khác worst-case của từng lần chạy
+## 9. Worst-Case Expected Differs from Worst Case of a Single Run
 
-Với thuật toán ngẫu nhiên, có nhiều cách đặt min/max và kỳ vọng. Phải nói chính xác đang dùng cách nào.
+For randomized algorithms, min/max and expectation can be placed in different orders. State precisely which one is meant.
 
-Đặt \(C(x,R)\) là chi phí trên input x, ngẫu nhiên nội bộ R.
+Let \(C(x,R)\) be the cost on input `x` with internal randomness `R`.
 
 **Worst-case expected time:**
 
@@ -329,7 +329,7 @@ W_{\mathrm{exp}}(n)
 =\max_{x\in I_n}\mathbb{E}_R[C(x,R)].
 \]
 
-Ta chọn input x bất lợi nhất nhưng **không** cho phép x thay đổi theo kết quả rút thăm R. Đây thường là đại lượng được nêu khi nói “randomized quicksort expected \(O(n\log n)\) on every distinct-key input”.
+We choose the most adverse input `x`, **without** allowing `x` to adapt to the random draw `R`. This is typically what is meant by "randomized quicksort takes expected \(O(n\log n)\) on every distinct-key input."
 
 **Worst over both input and random coins:**
 
@@ -338,187 +338,187 @@ W_{\mathrm{all}}(n)
 =\max_{x\in I_n,r}C(x,r).
 \]
 
-Với randomized quicksort hai phía, đại lượng này vẫn có thể là \(\Theta(n^2)\).
+For two-way randomized quicksort, this quantity can still be \(\Theta(n^2)\).
 
-**Worst-case per input draw:** nếu người tạo input thấy random seed/pivot trước khi chọn dữ liệu, mô hình adversary có thể khác mô hình chọn input trước, và bảo đảm phải xem lại.
+**Worst-case per input draw:** if an input creator sees the random seed/pivot before choosing data, the adversary model differs from choosing input beforehand, and guarantees must be re-evaluated.
 
-**Không được đổi vị trí toán tử** max và expectation tùy ý. Nói “worst-case expected” không đồng nghĩa “mọi lần chạy nhanh nhất trong một khoảng cố định”.
+**Do not swap `max` and `expectation` operators arbitrarily.** Saying "worst-case expected" does not mean "every single run finishes within a fixed narrow range."
 
-## 10. Best, worst, average, expected — đặt cạnh nhau
+## 10. Best, Worst, Average, Expected — Side by Side
 
-| Thuật toán / điều kiện | Tốt nhất | Xấu nhất | Trung bình / kỳ vọng có điều kiện |
+| Algorithm / condition | Best | Worst | Average / conditional expected |
 | --- | --- | --- | --- |
-| Linear search, n≥1 | 1 comparison | n comparisons | Khi target duy nhất, vị trí đều: (n+1)/2 |
-| Linear search, xác suất thành công p | 1 nếu có target đầu dãy | n | \(p(n+1)/2+(1-p)n\) với vị trí đều khi thành công |
-| Random-order search, target duy nhất | 1 comparison | n comparisons | Kỳ vọng theo random order: (n+1)/2 |
-| Insertion sort, khóa phân biệt | n−1 comparisons | n(n−1)/2 | Hoán vị đều: \(\Theta(n^2)\) |
-| Quicksort, pivot cực thuận/bất lợi | \(\Theta(n\log n)\) | \(\Theta(n^2)\) | Random pivot + khóa phân biệt: kỳ vọng \(\Theta(n\log n)\) |
-| Binary search trên dãy đã sắp | O(1) nếu lần thử đầu trúng | O(log n) | Phụ thuộc phân bố target; thường O(log n) |
-| Tra cứu hash table | Có thể O(1) | Có thể O(n) nếu collision xấu | Expected O(1) **dưới giả định hashing/load factor thích hợp** |
+| Linear search, `n≥1` | 1 comparison | `n` comparisons | When target unique, uniform position: `(n+1)/2` |
+| Linear search, hit probability `p` | 1 if target at front | `n` | \(p(n+1)/2+(1-p)n\) with uniform position when hit |
+| Random-order search, unique target | 1 comparison | `n` comparisons | Expected over random order: `(n+1)/2` |
+| Insertion sort, distinct keys | `n−1` comparisons | `n(n−1)/2` | Uniform permutations: \(\Theta(n^2)\) |
+| Quicksort, ideal / adversarial pivot | \(\Theta(n\log n)\) | \(\Theta(n^2)\) | Random pivot + distinct keys: expected \(\Theta(n\log n)\) |
+| Binary search on sorted array | O(1) if first probe hits | O(log n) | Depends on target distribution; typically O(log n) |
+| Hash table lookup | Can be O(1) | Can be O(n) on bad collisions | Expected O(1) **under suitable hashing / load factor assumptions** |
 
-Bảng không thể dùng để so sánh bằng một con số nếu mỗi hàng đo một chi phí khác nhau. Ký hiệu Big-O mô tả tốc độ tăng asymptotic; số lần so sánh chính xác tùy mã và cách đếm.
+The table cannot compare rows by a single number if each row measures a different cost. Big-O notation describes asymptotic growth rates; exact comparison counts depend on code and counting rules.
 
-### Binary search: “best O(1)” không có nghĩa luôn O(1)
+### Binary Search: "Best O(1)" Does Not Mean Always O(1)
 
-Binary search có thể trúng `a[mid]` ngay lần đầu, nhưng trên các target khác nó cần khoảng \(\log_2 n\) bước. Trường hợp tốt nhất không xóa worst-case O(log n).
+Binary search may hit `a[mid]` on its first probe, yet on other targets it needs roughly \(\log_2 n\) steps. The best case does not erase the O(log n) worst case.
 
-### Hash table: kỳ vọng không phải phép màu
+### Hash Table: Expectation Is Not Magic
 
-Expected O(1) cho tra cứu hash table phụ thuộc giả định về hàm băm, số phần tử, hệ số tải và cách xử lý collision. Nếu mọi khóa băm vào cùng bucket của separate chaining, một truy vấn có thể tốn O(n). Ngay cả một cài đặt phổ biến cũng không có bảo đảm expected O(1) tuyệt đối đối với mọi input/adversary nếu giả định hashing bị vi phạm.
+Expected O(1) for hash table lookup relies on assumptions about the hash function, element count, load factor, and collision handling. If every key hashes to the same separate-chaining bucket, one lookup can cost O(n). Even a popular implementation has no unconditional expected O(1) guarantee against all inputs/adversaries if hashing assumptions are violated.
 
-## 11. Ký hiệu O, Ω, Θ và “trường hợp” là hai trục khác nhau
+## 11. O, Ω, Θ Notation and "Case" Are Two Orthogonal Axes
 
-**Big-O:** cận trên asymptotic.
+**Big-O:** asymptotic upper bound.
 
 \[
 f(n)=O(g(n))
 \]
 
-nghĩa là tồn tại c,n₀ sao cho \(0\le f(n)\le c g(n)\) khi n≥n₀ (với các hàm chi phí không âm).
+means there exist `c, n₀` such that \(0\le f(n)\le c g(n)\) when `n≥n₀` (for nonnegative cost functions).
 
-**Big-Ω:** cận dưới asymptotic.
+**Big-Ω:** asymptotic lower bound.
 
-**Big-Θ:** cả cận trên và cận dưới cùng cấp.
+**Big-Θ:** both upper and lower bounds of the same order.
 
-Ta có thể nói:
+We can state:
 
-- Best-case time của insertion sort là \(\Theta(n)\).
-- Worst-case time của insertion sort là \(\Theta(n^2)\).
-- Average-case time của insertion sort dưới uniform permutations là \(\Theta(n^2)\).
-- Expected time của randomized quicksort trên mọi input phân biệt cố định là \(\Theta(n\log n)\).
+- Best-case time of insertion sort is \(\Theta(n)\).
+- Worst-case time of insertion sort is \(\Theta(n^2)\).
+- Average-case time of insertion sort under uniform permutations is \(\Theta(n^2)\).
+- Expected time of randomized quicksort on every fixed distinct-key input is \(\Theta(n\log n)\).
 
-**Không** nói “best case là Ω, worst case là O” như thể đó là cùng một khái niệm. Cả ba ký hiệu O/Ω/Θ đều có thể được áp dụng **cho bất kỳ hàm best/worst/average/expected nào**, khi ta có chứng minh thích hợp.
+**Do not** say "best case is Ω, worst case is O" as if they were the same concept. All three notations `O/Ω/Θ` can be applied **to any of best/worst/average/expected functions**, given an appropriate proof.
 
-Ví dụ worst-case insertion sort là \(O(n^2)\) và cũng là \(\Omega(n^2)\), nên là \(\Theta(n^2)\).
+For example, worst-case insertion sort is \(O(n^2)\) and also \(\Omega(n^2)\), hence \(\Theta(n^2)\).
 
-## 12. Vì sao kỳ vọng không bảo đảm mỗi lần chạy nhanh?
+## 12. Why Expectation Does Not Guarantee Every Run Is Fast
 
-Kỳ vọng là một con số trung bình, không giới hạn tối đa của từng quan sát.
+Expectation is an average number, not a maximum cap on individual observations.
 
-Ví dụ một thuật toán có:
+For example, an algorithm has:
 
-- Xác suất 99% dùng 1 bước.
-- Xác suất 1% dùng 10.000 bước.
+- 99% probability of taking 1 step.
+- 1% probability of taking 10,000 steps.
 
-Kỳ vọng:
+Expectation:
 
 \[
-0,99\cdot1+0,01\cdot10000=100,99.
+0.99\cdot1+0.01\cdot10000=100.99.
 \]
 
-Kỳ vọng khoảng 101 bước, nhưng vẫn có lần chạy tới 10.000 bước.
+The expectation is about 101 steps, yet runs of 10,000 steps still occur.
 
-Với biến ngẫu nhiên chi phí không âm T, **bất đẳng thức Markov** cho:
+For a nonnegative random cost `T`, **Markov's inequality** states:
 
 \[
 \Pr[T\ge a]\le\frac{\mathbb{E}[T]}{a}\quad (a>0).
 \]
 
-Cận này đôi khi rất lỏng. Muốn nói “chạy trong O(n log n) với xác suất ít nhất 1−1/n²” phải có phân tích **high-probability** thích hợp, không suy diễn chỉ từ \(E[T]=O(n\log n)\).
+This bound can be quite loose. Saying "runs in O(n log n) with probability at least 1−1/n²" requires an appropriate **high-probability** analysis, not an inference from \(E[T]=O(n\log n)\) alone.
 
-**Trong hệ thống realtime hoặc an toàn cao**, một vài lần chạy rất chậm có thể không chấp nhận được. Khi ấy cần nhìn worst-case latency, phân phối đuôi, giới hạn deadline hoặc chọn thuật toán có bảo đảm chặt hơn.
+**In real-time or high-safety systems**, occasional very slow runs may be unacceptable. In those cases, look at worst-case latency, tail distributions, deadline bounds, or choose an algorithm with tighter guarantees.
 
-## 13. Phân tích trung bình không phải đo benchmark tùy ý
+## 13. Average-Case Analysis Is Not Arbitrary Benchmarking
 
-Giả sử benchmark cho insertion sort trên 100 mảng và thấy trung bình 10.000 phép so sánh. Điều này là **trung bình thực nghiệm trên tập mẫu**. Nó không tự chứng minh average-case của mọi đầu vào kích thước n.
+Suppose a benchmark runs insertion sort on 100 arrays and observes an average of 10,000 comparisons. That is an **empirical sample mean**. It does not by itself prove the average case across all inputs of size `n`.
 
-Để kết nối lý thuyết và thực nghiệm:
+To connect theory and experiment:
 
-1. **Nêu cách tạo input:** đã sort, giảm, hoán vị đều, nhiều duplicates, phân phối Gaussian, dữ liệu nghiệp vụ hay đầu vào đối kháng?
-2. **Định nghĩa phép đo:** so sánh khóa, dịch chuyển, cấp phát, thời gian CPU, thời gian tường?
-3. **Giữ n cố định** khi so các kịch bản; thay n để quan sát tăng trưởng.
-4. **Ghi seed** cho bộ sinh ngẫu nhiên để tái lập lỗi.
-5. **Lặp lại nhiều lần**, tách các hiệu ứng JIT warmup, GC, tải CPU, cache.
-6. **Không dùng một đồ thị thực nghiệm** để tuyên bố một cận worst-case toán học.
-7. **Nêu phạm vi suy rộng** từ phân phối test sang phân phối production.
+1. **State how inputs are generated:** sorted, reversed, uniform permutation, heavy duplicates, Gaussian distribution, business data, or adversarial inputs?
+2. **Define the metric:** key comparisons, shifts, allocations, CPU time, wall-clock time?
+3. **Hold `n` fixed** when comparing scenarios; vary `n` to observe growth.
+4. **Record seeds** for random generators to reproduce failures.
+5. **Repeat multiple times**, separating JIT warmup, GC, CPU load, and cache effects.
+6. **Do not use an empirical plot** to claim a mathematical worst-case bound.
+7. **State generalization scope** from the test distribution to the production distribution.
 
-Với Java, benchmark nghiêm túc có thể dùng JMH để tránh các lỗi đo nóng/lạnh, dead-code elimination và thiếu warmup. Chương trình trong bài nhằm **minh họa cách đếm chi phí và kiểm tính đúng**, không phải benchmark JVM chuẩn.
+In Java, serious benchmarks can use JMH to avoid cold/warm pitfalls, dead-code elimination, and missing warmup. The program in this lesson aims to **illustrate cost counting and correctness verification**, not serve as a production JVM benchmark.
 
-## 14. So sánh average-case với amortized analysis
+## 14. Comparing Average-Case with Amortized Analysis
 
-Đây là hai khái niệm rất dễ nhầm.
+These two concepts are very easily confused.
 
-**Average-case:** trung bình chi phí của một thao tác/thuật toán **qua phân phối input hoặc nguồn ngẫu nhiên**.
+**Average-case:** mean cost of an operation/algorithm **over an input distribution or random source**.
 
-**Amortized:** tính **tổng chi phí của một dãy thao tác bất kỳ** rồi chia cho số thao tác; không bắt buộc dùng xác suất.
+**Amortized:** computes the **total cost of any valid sequence of operations** divided by the operation count; does not require probability.
 
-### Ví dụ mở rộng mảng động
+### Example: Resizing a Dynamic Array
 
-Một dynamic array có thể tăng gấp đôi sức chứa khi đầy. Một lần `append` gây cấp phát và copy n phần tử nên **worst-case append** là O(n). Nhưng trong một chuỗi m lần append, tổng số phần tử phải sao chép qua các lần mở rộng hình học là O(m). Do đó:
+A dynamic array may double its capacity when full. One `append` triggering allocation and copying `n` elements has **worst-case append** O(n). Yet across a sequence of `m` appends, the total elements copied over geometric expansions is O(m). Hence:
 
 \[
 \text{amortized cost per append}=O(1).
 \]
 
-Đây là bảo đảm trên **chuỗi thao tác**, kể cả khi các input không ngẫu nhiên. Không có giả định “mỗi lần append được chọn đồng đều”.
+This is a guarantee over **sequences of operations**, even when inputs are non-random. There is no assumption that "each append is chosen uniformly."
 
-**Randomized expected O(1)**, **average-case O(1)** và **amortized O(1)** là ba phát biểu có thể cùng xuất hiện trong một cấu trúc dữ liệu, nhưng dựa trên những chứng minh khác nhau.
+**Randomized expected O(1)**, **average-case O(1)**, and **amortized O(1)** are three statements that may coexist in one data structure, yet rest on different proofs.
 
-## 15. Chi phí thời gian và bộ nhớ là hai hàm riêng
+## 15. Time and Space Costs Are Two Separate Functions
 
-Cần phân tích **time complexity** và **space complexity** độc lập. Một thuật toán có thời gian xấu nhất O(n²) không nhất thiết dùng O(n²) RAM.
+**Time complexity** and **space complexity** must be analyzed independently. An algorithm with worst-case time O(n²) does not necessarily use O(n²) RAM.
 
-Ví dụ:
+Examples:
 
-- Linear search: thời gian 1..n comparisons, bộ nhớ phụ O(1).
-- Insertion sort tại chỗ: thời gian 1..n² theo input, bộ nhớ phụ O(1).
-- Randomized quicksort đệ quy in-place: kỳ vọng số comparisons O(n log n) trên distinct keys; ngăn xếp **kỳ vọng** O(log n) trong mô hình pivot ngẫu nhiên, **xấu nhất** O(n).
-- **Bản demo** randomized quicksort sao chép toàn bộ mảng để không sửa caller, nên **tổng bộ nhớ bổ sung** O(n) cho copy dù stack mong đợi nhỏ.
-- Random-order search demo cấp phát chỉ số hoán vị dài n → O(n) bộ nhớ phụ. Nếu cần O(1) bộ nhớ, phải dùng thiết kế khác hoặc chấp nhận thay đổi input.
+- Linear search: time 1..n comparisons, auxiliary space O(1).
+- In-place insertion sort: time 1..n² depending on input, auxiliary space O(1).
+- Recursive in-place randomized quicksort: expected comparisons O(n log n) on distinct keys; **expected** stack O(log n) in the random-pivot model, **worst** O(n).
+- **The demo version** of randomized quicksort copies the whole array to avoid mutating caller data, so **total extra memory** is O(n) for the copy even when expected stack is small.
+- Random-order search demo allocates a permutation index array of length `n` → O(n) auxiliary space. To achieve O(1) space, a different design or mutating input must be accepted.
 
-Không suy ra space complexity chỉ từ recurrence thời gian. Và không coi bản copy hoặc overhead của API là “miễn phí” nếu chương trình thực sự cấp phát nó.
+Do not deduce space complexity solely from a time recurrence. And do not treat copies or API overhead as "free" if the program actually allocates them.
 
-## 16. Một vài bẫy khi tính kỳ vọng
+## 16. A Few Traps When Computing Expectations
 
-### Tính tuyến tính của kỳ vọng
+### Linearity of Expectation
 
-Với các biến ngẫu nhiên \(X_i\):
+For random variables \(X_i\):
 
 \[
 \mathbb E\left[\sum_i X_i\right]
 =\sum_i\mathbb E[X_i].
 \]
 
-**Không cần các \(X_i\) độc lập.** Đây là lý do ta có thể đếm nghịch thế của hoán vị và so sánh từng cặp của randomized quicksort bằng biến chỉ báo.
+**The \(X_i\) need not be independent.** This is why we can count permutation inversions and pairwise comparisons in randomized quicksort using indicator variables.
 
-### Kỳ vọng của tích không tự bằng tích kỳ vọng
+### Expectation of a Product Is Not Automatically the Product of Expectations
 
-Nói chung:
+In general:
 
 \[
 \mathbb E[XY]\ne\mathbb E[X]\mathbb E[Y]
 \]
 
-nếu X,Y phụ thuộc nhau. Không được tự nhân các xác suất của những sự kiện ngẫu nhiên không độc lập.
+when `X, Y` are dependent. Never multiply probabilities of dependent random events as if they were independent.
 
-### Không đổi max và expectation
+### Do Not Swap `max` and `expectation`
 
-Thông thường:
+Usually:
 
 \[
 \max_x\mathbb E_R[C(x,R)]
 \ne \mathbb E_R[\max_x C(x,R)].
 \]
 
-Một phía có thể được dùng để phân tích adversary chọn input **trước khi thấy** random coins; phía còn lại cho phép chọn input **sau khi biết** kết quả ngẫu nhiên. Hai mô hình khác nhau.
+One side may model an adversary choosing input **before seeing** random coins; the other allows choosing input **after knowing** random outcomes. Those are different models.
 
-### Đừng biến kỳ vọng thành cam kết “luôn”
+### Do Not Turn Expectation into an "Always" Guarantee
 
-Khi tài liệu nói expected O(n log n), nên ghi rõ: **đối với input nào, trên nguồn ngẫu nhiên nào, loại chi phí gì và có giả định gì về phân phối/hàm băm/độ phân biệt của khóa**.
+When documentation states expected O(n log n), specify: **for which inputs, over which random source, which cost metric, and under what assumptions on distribution/hashing/key distinctness**.
 
-## 17. Java 17+ — chương trình đo chi phí và kiểm oracle
+## 17. Java 17+ — Cost Measurement and Oracle Verification Program
 
-Lưu file dưới tên **`ComplexityCasesDemo.java`**. Chương trình có các thành phần:
+Save the file as **`ComplexityCasesDemo.java`**. The program includes:
 
-- `SearchResult(index,comparisons)` cho linear search và random-order search.
-- `InsertionStats(sorted,comparisons,shifts)`: sort **bản sao**, đếm đúng phép so sánh khóa và dịch chuyển.
-- `QuickStats(sorted,comparisons)`: randomized quicksort chọn pivot ngẫu nhiên cho từng đoạn, sort bản sao, đếm comparisons của partition.
-- Vét cạn **24 hoán vị** n=4 để kiểm trung bình insertion sort và kỳ vọng random-order search.
-- Kiểm công thức kỳ vọng quicksort trên **8 khóa phân biệt** từ tổng điều hòa \(H_8\).
-- **600 bộ random search**, **600 bộ insertion sort** và **500 bộ quicksort**, đối chiếu với các oracle độc lập.
-- Không sửa các mảng input; có kiểm null input và dữ liệu rỗng.
+- `SearchResult(index,comparisons)` for linear search and random-order search.
+- `InsertionStats(sorted,comparisons,shifts)`: sorts a **copy**, counting exact key comparisons and shifts.
+- `QuickStats(sorted,comparisons)`: randomized quicksort picking a random pivot per segment, sorting a copy, counting partition comparisons.
+- Exhaustive **24 permutations** for `n=4` to verify insertion sort averages and random-order search expectation.
+- Verification of quicksort's theoretical expectation formula on **8 distinct keys** from the harmonic sum \(H_8\).
+- **600 random search cases**, **600 insertion sort cases**, and **500 quicksort cases**, cross-checked against independent oracles.
+- Does not mutate input arrays; checks null inputs and empty arrays.
 
-### Mã Java đầy đủ
+### Full Java Code
 
 ~~~java
 import java.util.Arrays;
@@ -879,14 +879,14 @@ public class ComplexityCasesDemo {
 }
 ~~~
 
-### Lệnh chạy
+### Run Commands
 
 ~~~bash
 javac -encoding UTF-8 ComplexityCasesDemo.java
 java ComplexityCasesDemo
 ~~~
 
-### Đầu ra dự kiến chính xác
+### Exact Expected Output
 
 ~~~text
 linear best index=0 comparisons=1
@@ -909,63 +909,63 @@ quickSortRandom=PASS (500 cases)
 invalidInput=rejected
 ~~~
 
-### Giải thích các dòng output
+### Explaining the Output Lines
 
-**Linear:** input dài 8. Target=4 ở đầu nên chỉ 1 so sánh; target=5 ở cuối và target=99 không có đều cần 8 so sánh. Giả định vị trí thành công đều cho 4,50; thêm xác suất thành công p=0,5 cho 6,25. Hai giá trị này không đo được chỉ từ một lần chạy thực tế.
+**Linear:** input of length 8. `target=4` is at the front so only 1 comparison; `target=5` at the end and `target=99` absent both need 8 comparisons. Assuming uniform hit position gives 4.50; adding hit probability `p=0.5` gives 6.25. Those two values cannot be measured from just a single real run.
 
-**Random search:** xáo thứ tự chỉ số; target=4 duy nhất tại index0 nên bất kể thứ tự kiểm tra thế nào, kết quả index vẫn là 0, nhưng số comparisons có thể thay đổi và không được in như một hằng số. Target=99 vắng mặt nên lần nào cũng phải kiểm hết 8 phần tử.
+**Random search:** shuffles index order; `target=4` appears uniquely at index 0 so regardless of inspection order, the result index stays 0, yet the comparison count can vary and is not printed as a fixed constant. `target=99` is absent, so every run checks all 8 elements.
 
-**Insertion:** mảng đã sort dài 8 cần 7 comparisons, không shifts; mảng đảo ngược cần 28 comparisons và 28 shifts. Mảng [4,1,3,2] được sắp thành [1,2,3,4], cần 6 comparisons và 4 shifts theo đúng cách đếm đã định nghĩa.
+**Insertion:** a sorted array of length 8 needs 7 comparisons, 0 shifts; a reversed array needs 28 comparisons and 28 shifts. Array `[4,1,3,2]` is sorted to `[1,2,3,4]`, needing 6 comparisons and 4 shifts under our exact counting rule.
 
-**Exhaustive:** liệt kê **mọi** hoán vị n=4 cho 24 trường hợp; trung bình comparisons của insertion sort là 118/24≈4,9167, shifts=72/24=3. Vị trí của một target cố định trong thứ tự quét random có trung bình 60/24=2,5.
+**Exhaustive:** enumerating **all** `n=4` permutations yields 24 cases; average comparisons of insertion sort is `118/24≈4.9167`, `shifts=72/24=3`. The rank of a fixed target in random scan order averages `60/24=2.5`.
 
-**Quicksort:** pivot ngẫu nhiên chọn bằng `Random.nextInt`, nhưng kết quả sắp phải đúng và giống `Arrays.sort`. Dòng lý thuyết 16,9214 đến từ công thức điều hòa, **không phải** số phép so sánh của một lượt chạy. Công thức này giả định các khóa phân biệt.
+**Quicksort:** pivots are chosen randomly using `Random.nextInt`, yet the sorted result must be right and match `Arrays.sort`. The theoretical line 16.9214 comes from the harmonic formula, **not** the comparison count of a single run. This formula assumes distinct keys.
 
-**Các dòng PASS:** đối chiếu input ngẫu nhiên với oracle độc lập: kiểm kết quả search, phép so sánh và vắng mặt; insertion sort đối chiếu `Arrays.sort` và đếm nghịch thế trực tiếp O(n²); quicksort đối chiếu `Arrays.sort` và giới hạn số comparisons. Dữ liệu test gồm mảng rỗng, duplicate keys, số âm và cực trị int.
+**The PASS lines:** compare random inputs against independent oracles: checking search result, comparison count, and absence; insertion sort against `Arrays.sort` and direct `O(n²)` inversion counting; quicksort against `Arrays.sort` and comparison bounds. Test data includes empty arrays, duplicate keys, negative numbers, and `int` extremes.
 
-**invalidInput:** một mảng null vi phạm hợp đồng; hàm ném `NullPointerException` thay vì âm thầm coi như empty.
+**invalidInput:** a `null` array violates the contract; the function throws `NullPointerException` instead of silently treating it as empty.
 
-## 18. Kiểm thử độc lập cho bốn cách phân tích
+## 18. Independent Testing for the Four Analysis Types
 
-### 18.1. Xác nhận best và worst bằng input xây dựng
+### 18.1. Confirming Best and Worst via Constructed Inputs
 
-Với linear search, đặt target ở index0 cho best; ở index n−1 hoặc vắng mặt cho worst.
+For linear search, place `target` at index 0 for best; at index `n−1` or absent for worst.
 
-Với insertion sort, đặt dãy tăng không giảm cho best; giảm nghiêm ngặt cho worst. Đừng chỉ thử một dãy ngẫu nhiên rồi đoán worst case.
+For insertion sort, use a nondecreasing sequence for best; strictly decreasing for worst. Do not just test one random sequence and guess the worst case.
 
-### 18.2. Kiểm average bằng vét cạn input nhỏ
+### 18.2. Checking Average via Small-Input Exhaustion
 
-Với n=4, liệt kê mọi hoán vị của bốn giá trị phân biệt. Đếm comparisons và shifts chính xác, chia cho 24. Đây là một cách kiểm công thức lý thuyết dưới **phân phối hoán vị đều**.
+For `n=4`, enumerate all permutations of four distinct values. Count comparisons and shifts accurately, then divide by 24. This verifies theoretical formulas under the **uniform permutation distribution**.
 
-Khi n tăng, n! quá lớn; chuyển sang mô phỏng random và/hoặc chứng minh bằng biến chỉ báo. Không thể vét cạn n=100 hoán vị trong thực tế.
+As `n` grows, `n!` becomes huge; switch to random simulation and/or indicator-variable proofs. Exhausting `n=100` permutations is infeasible in practice.
 
-### 18.3. Kiểm thuật toán ngẫu nhiên bằng oracle kết quả
+### 18.3. Checking Randomized Algorithms via Result Oracles
 
-Randomized quicksort phải sắp đúng **bất kể pivot được bốc thế nào**. Oracle `Arrays.sort` kiểm output theo giá trị, không lấy “kỳ vọng lý thuyết” làm đáp án sắp xếp.
+Randomized quicksort must sort accurately **regardless of how pivots are drawn**. The `Arrays.sort` oracle checks output by value, rather than treating "theoretical expectation" as the sorting answer.
 
-Số comparisons thay đổi theo random seed; không ép nó bằng 16,9214 khi n=8. Ta có thể kiểm cận tất định đơn giản:
+Comparison counts vary by random seed; do not assert equality to 16.9214 when `n=8`. We can check deterministic bounds:
 
 \[
 \max(0,n-1)\le C\le n(n-1)/2
 \]
 
-cho Lomuto partition trên n phần tử với mỗi lần partition k phần tử dùng k−1 comparisons.
+for Lomuto partition on `n` elements where partitioning `k` elements uses `k−1` comparisons.
 
-### 18.4. Kiểm cả tính đúng và độ phức tạp
+### 18.4. Checking Both Correctness and Complexity
 
-Một thuật toán có thể **trả đúng** nhưng làm quá nhiều phép toán; ngược lại có thể **rất nhanh** nhưng trả sai. Test nên tách:
+An algorithm can **return the right answer** yet perform too many operations; conversely, it can be **very fast** yet return the wrong answer. Tests should separate:
 
-- **Correctness:** kết quả có thỏa đặc tả?
-- **Cost contract:** số comparisons/operations có nằm trong cận hoặc công thức quy định?
-- **Performance benchmark:** trên máy thực tế với data lớn, latency/throughput có đáp ứng SLA?
+- **Correctness:** does the output satisfy the specification?
+- **Cost contract:** do comparison/operation counts lie within the specified bounds or formulas?
+- **Performance benchmark:** on real hardware with large data, do latency/throughput meet the SLA?
 
-Một test có 500 seed PASS không chứng minh upper bound cho **mọi seed**. Muốn chứng minh worst case cần lập luận cấu trúc thuật toán, không chỉ dựa trên random testing.
+Passing 500 seeds does not prove an upper bound for **all seeds**. Proving worst case requires algorithmic structural reasoning, not random testing alone.
 
-## 19. Vấn đề độ chính xác của số đo
+## 19. Measurement Precision Issues
 
-### Đếm comparisons với insertion sort
+### Counting Comparisons in Insertion Sort
 
-Nếu code viết:
+If code is written as:
 
 ~~~java
 while (j >= 0 && a[j] > key) {
@@ -974,185 +974,185 @@ while (j >= 0 && a[j] > key) {
 }
 ~~~
 
-không thể đếm số comparisons bằng số vòng lặp thành công, vì còn lần cuối `a[j]>key` thất bại khi j≥0. Cần đặt bộ đếm **bên trong vòng lặp có kiểm soát**, như mã đầy đủ đã làm.
+you cannot count comparisons by counting successful loop iterations, because there is also the final failing `a[j]>key` check when `j≥0`. The counter must be placed **inside the controlled loop**, as done in the full code.
 
-Nếu thay cách viết hoặc dùng sentinel, công thức chính xác của comparisons có thể đổi dù thứ tự asymptotic không đổi. **Trước khi chứng minh công thức chính xác, phải nêu cách đếm chính xác.**
+If you change the code structure or use a sentinel, the exact comparison formula may change even though asymptotic order remains unchanged. **Before proving an exact formula, state the exact counting rule.**
 
-### Big-O bỏ hằng số nhưng không bỏ ngữ nghĩa
+### Big-O Drops Constants but Not Semantics
 
-Hai thuật toán đều O(n log n) có thể có số phép ghi khác nhau, cache behavior khác nhau và hệ số rất khác. Big-O không dùng để dự đoán thời gian tuyệt đối cho input nhỏ.
+Two algorithms both in `O(n log n)` can have different write counts, cache behaviors, and vastly different constant factors. Big-O is not used to predict absolute time on small inputs.
 
-### Kết quả ngẫu nhiên tái lập
+### Reproducible Random Results
 
-Nếu muốn debug một lần chạy random tệ, lưu seed, input, phiên bản thuật toán và tham số. Java `Random(seed)` cho chuỗi có thể tái lập theo triển khai đã công bố; nhưng một pipeline đa luồng với thứ tự tiêu thụ RNG khác nhau có thể vẫn không tái lập chỉ bằng một seed.
+To debug a bad random run, save the seed, input, algorithm version, and parameters. Java `Random(seed)` produces reproducible sequences according to its published implementation; however, a multithreaded pipeline with varying RNG consumption orders may still not be reproducible from a single seed alone.
 
-### Đánh giá trung bình của latency
+### Evaluating Latency Averages
 
-Latency thường có phân phối lệch và đuôi dài. Chỉ báo trung bình 20 ms không nói rằng 99% request dưới 100 ms. Với sản phẩm thực tế, nên xem thêm median, p95, p99, max, deadline misses và sự thay đổi theo tải.
+Latency typically has a skewed, long-tailed distribution. Reporting a 20 ms mean does not say that 99% of requests finish under 100 ms. In production systems, examine median, p95, p99, max, deadline misses, and load variation as well.
 
-## 20. Các hiểu lầm thường gặp
+## 20. Common Misconceptions
 
-1. Gọi best case là bảo đảm thời gian chạy tối đa.
-2. So best case của thuật toán A với worst case của thuật toán B rồi kết luận A luôn tốt hơn.
-3. Nói “average O(n)” mà không xác định phân phối input.
-4. Coi average là trung bình cộng **một vài test tự chọn** nhưng không công bố cách lấy mẫu.
-5. Gọi expected time chỉ dành cho thuật toán random; average cũng dùng toán tử expectation.
-6. Không phân biệt random input với random pivot.
-7. Cho rằng randomized quicksort có worst-case O(n log n) vì kỳ vọng O(n log n).
-8. Cho rằng số comparisons của một lượt chạy phải bằng kỳ vọng thập phân.
-9. Áp công thức quicksort khóa phân biệt cho mảng toàn giá trị trùng.
-10. Đếm comparisons của insertion sort chỉ bằng số shifts.
-11. Áp công thức average của insertion sort uniform permutations cho input phần lớn đã sort.
-12. Nói linear search “trung bình n/2” khi target thường vắng mặt.
-13. Bỏ qua xác suất thành công p.
-14. Quên mảng rỗng có 0 phép so sánh.
-15. Dùng Big-O như một dấu bằng thời gian tuyệt đối.
-16. Nghĩ Big-Ω chỉ dành cho best case, Big-O chỉ dành cho worst case.
-17. Lẫn lộn chi phí một thao tác với chi phí cả chuỗi thao tác.
-18. Gọi amortized O(1) là average-case O(1) do input ngẫu nhiên.
-19. Từ average O(1) suy ra không có input O(n).
-20. Từ \(E[T]=100\) suy ra mọi lần chạy dưới 100.
-21. Dùng tính tuyến tính của expectation nhưng tự yêu cầu độc lập không cần thiết.
-22. Nhân kỳ vọng của hai biến phụ thuộc nhau như thể chúng độc lập.
-23. Đổi max và expectation mà không đổi mô hình adversary.
-24. Không ghi rõ đối tượng được đếm: comparisons, shifts, allocations, I/O hay CPU time.
-25. Bỏ chi phí copy, tạo permutation hoặc chuẩn bị dữ liệu khi so runtime.
-26. Dùng số int cho tổng phép đếm có thể vượt int trong input lớn.
-27. Không thử input đã sort, reverse, duplicate, absent và empty.
-28. Không đối chiếu output random quicksort với oracle sắp xếp độc lập.
-29. Không kiểm cận comparisons trong bộ test.
-30. Chỉ tin các con số benchmark mà không xét JVM warmup, JIT, GC và OS noise.
-31. Dùng uniform permutation mặc định cho mọi dataset nghiệp vụ.
-32. Không tách lý thuyết expected value và high-probability guarantee.
-33. Kết luận thuật toán O(n²) “luôn chạy chậm hơn” O(n log n) ở mọi n nhỏ.
-34. Không xét space complexity theo best/worst/expected riêng với time.
-35. Không nêu hiệu ứng collision khi nói hash lookup expected O(1).
-36. Dựa vào 500 lượt chạy thành công để tuyên bố chứng minh một cận toán học.
+1. Calling best case a maximum runtime guarantee.
+2. Comparing best case of algorithm A with worst case of algorithm B and concluding A is always better.
+3. Saying "average O(n)" without specifying an input distribution.
+4. Treating average as the arithmetic mean of **a few hand-picked tests** without disclosing sampling method.
+5. Thinking expected time is only for randomized algorithms; average case also uses the expectation operator.
+6. Failing to distinguish random input from random pivot.
+7. Assuming randomized quicksort has O(n log n) worst-case time because its expected time is O(n log n).
+8. Thinking a single run's comparison count must equal a fractional expectation.
+9. Applying the distinct-key quicksort formula to an array of all duplicates.
+10. Counting insertion sort comparisons simply as shift count.
+11. Applying the uniform-permutation insertion sort average formula to mostly sorted inputs.
+12. Saying linear search averages `n/2` when targets are often absent.
+13. Ignoring hit probability `p`.
+14. Forgetting an empty array performs 0 comparisons.
+15. Using Big-O as an equality for absolute runtime.
+16. Thinking Big-Ω is only for best case and Big-O is only for worst case.
+17. Confusing single-operation cost with operation-sequence cost.
+18. Calling amortized O(1) the same as average-case O(1) due to random inputs.
+19. Inferring from average O(1) that no O(n) input exists.
+20. Inferring from \(E[T]=100\) that every run takes under 100.
+21. Using linearity of expectation while imposing unnecessary independence requirements.
+22. Multiplying expectations of two dependent variables as though independent.
+23. Swapping `max` and `expectation` without changing the adversary model.
+24. Failing to state what is counted: comparisons, shifts, allocations, I/O, or CPU time.
+25. Omitting copy, permutation-creation, or data-preparation costs when comparing runtimes.
+26. Using `int` for total operation counts that can overflow `int` on large inputs.
+27. Skipping sorted, reversed, duplicate, absent, and empty test inputs.
+28. Failing to check randomized quicksort output against an independent sorting oracle.
+29. Failing to check comparison bounds in the test suite.
+30. Trusting benchmark numbers blindly without accounting for JVM warmup, JIT, GC, and OS noise.
+31. Assuming uniform permutations by default for every business dataset.
+32. Failing to separate theoretical expected value from high-probability guarantees.
+33. Concluding an O(n²) algorithm "always runs slower" than O(n log n) at all small `n`.
+34. Failing to consider space complexity across best/worst/expected separately from time.
+35. Omitting collision effects when calling hash lookup expected O(1).
+36. Relying on 500 passing runs to claim a mathematical bound is proven.
 
-## 21. Bài tập có lời giải
+## 21. Exercises with Answers
 
-**Bài 1.** Best case là gì? **Đáp án:** chi phí nhỏ nhất trên các input hợp lệ cùng kích thước n.
+**Exercise 1.** What is best case? **Answer:** the minimum cost over valid inputs of the same size `n`.
 
-**Bài 2.** Worst case là gì? **Đáp án:** chi phí lớn nhất trên các input hợp lệ cùng kích thước n.
+**Exercise 2.** What is worst case? **Answer:** the maximum cost over valid inputs of the same size `n`.
 
-**Bài 3.** Có thể so best ở n=10 với worst ở n=1.000 rồi gọi cùng hàm B(n),W(n) không? **Đáp án:** không; định nghĩa phải cố định cùng n.
+**Exercise 3.** Can we compare best at `n=10` with worst at `n=1,000` and call them the same functions `B(n), W(n)`? **Answer:** no; the definition must hold `n` fixed.
 
-**Bài 4.** Average case thiếu thông tin gì nếu chỉ biết n? **Đáp án:** phân phối input và phép đo chi phí.
+**Exercise 4.** What information is missing from "average case" if only `n` is given? **Answer:** the input distribution and cost metric.
 
-**Bài 5.** Ký hiệu \(\mathbb E_X[C(X)]\) chỉ kỳ vọng trên gì? **Đáp án:** phân phối input X.
+**Exercise 5.** What does \(\mathbb E_X[C(X)]\) take expectation over? **Answer:** the input distribution `X`.
 
-**Bài 6.** \(\mathbb E_R[C(x,R)]\) chỉ kỳ vọng trên gì? **Đáp án:** nguồn random R của thuật toán với input x cố định.
+**Exercise 6.** What does \(\mathbb E_R[C(x,R)]\) take expectation over? **Answer:** the algorithm's random source `R` for a fixed input `x`.
 
-**Bài 7.** Linear search n=8, target đầu tiên, số comparisons? **Đáp án:** 1.
+**Exercise 7.** Linear search `n=8`, target first, comparisons? **Answer:** 1.
 
-**Bài 8.** Linear search n=8, target vắng mặt, số comparisons? **Đáp án:** 8.
+**Exercise 8.** Linear search `n=8`, target absent, comparisons? **Answer:** 8.
 
-**Bài 9.** Linear search n=8, target duy nhất ở vị trí cuối, số comparisons? **Đáp án:** 8.
+**Exercise 9.** Linear search `n=8`, unique target at last position, comparisons? **Answer:** 8.
 
-**Bài 10.** Target duy nhất đều giữa 8 vị trí, average comparisons? **Đáp án:** (8+1)/2=4,5.
+**Exercise 10.** Unique target uniform across 8 positions, average comparisons? **Answer:** `(8+1)/2=4.5`.
 
-**Bài 11.** Target có mặt xác suất 1/2 và vị trí đều khi có, kỳ vọng n=8? **Đáp án:** 6,25.
+**Exercise 11.** Target present with probability 1/2 and uniform position when present, expectation for `n=8`? **Answer:** 6.25.
 
-**Bài 12.** Nếu target luôn absent thì kỳ vọng n=8? **Đáp án:** 8.
+**Exercise 12.** If target is always absent, expectation for `n=8`? **Answer:** 8.
 
-**Bài 13.** Nếu p=1 và vị trí đều thì kỳ vọng n=8? **Đáp án:** 4,5.
+**Exercise 13.** If `p=1` and position is uniform, expectation for `n=8`? **Answer:** 4.5.
 
-**Bài 14.** Với random-order search và target duy nhất tại index0, có cần input random không? **Đáp án:** không; ngẫu nhiên nằm ở thứ tự quét.
+**Exercise 14.** With random-order search and unique target at index 0, does the input need to be random? **Answer:** no; the randomness lies in the scan order.
 
-**Bài 15.** Random-order search n=4, target duy nhất, kỳ vọng comparisons? **Đáp án:** 2,5.
+**Exercise 15.** Random-order search `n=4`, unique target, expected comparisons? **Answer:** 2.5.
 
-**Bài 16.** Random-order search n=8, target xuất hiện ở k=3 vị trí, kỳ vọng? **Đáp án:** (8+1)/(3+1)=9/4=2,25.
+**Exercise 16.** Random-order search `n=8`, target occurs at `k=3` positions, expectation? **Answer:** `(8+1)/(3+1)=9/4=2.25`.
 
-**Bài 17.** Chi phí tạo random permutation có thể bỏ qua khi đánh giá wall-clock không? **Đáp án:** không; chỉ tách khỏi số comparisons target trong mô hình đã công bố.
+**Exercise 17.** Can random-permutation creation cost be ignored when evaluating wall-clock time? **Answer:** no; it is only separated from target comparison count in the declared model.
 
-**Bài 18.** Insertion sort trên mảng tăng n=8 có bao nhiêu comparisons theo định nghĩa bài? **Đáp án:** 7.
+**Exercise 18.** Insertion sort on an ascending array `n=8` takes how many comparisons by this lesson's definition? **Answer:** 7.
 
-**Bài 19.** Insertion sort trên mảng tăng n=8 có bao nhiêu shifts? **Đáp án:** 0.
+**Exercise 19.** Insertion sort on an ascending array `n=8` takes how many shifts? **Answer:** 0.
 
-**Bài 20.** Insertion sort trên mảng giảm nghiêm ngặt n=8 có bao nhiêu shifts? **Đáp án:** 8×7/2=28.
+**Exercise 20.** Insertion sort on a strictly decreasing array `n=8` takes how many shifts? **Answer:** `8×7/2=28`.
 
-**Bài 21.** Trường hợp tốt nhất insertion sort thuộc Θ nào? **Đáp án:** Θ(n) với n lớn.
+**Exercise 21.** Best case of insertion sort belongs to which Θ? **Answer:** `Θ(n)` for large `n`.
 
-**Bài 22.** Worst case insertion sort thuộc Θ nào? **Đáp án:** Θ(n²).
+**Exercise 22.** Worst case of insertion sort belongs to which Θ? **Answer:** `Θ(n²)`.
 
-**Bài 23.** Average insertion sort uniform permutations thuộc Θ nào? **Đáp án:** Θ(n²).
+**Exercise 23.** Average insertion sort under uniform permutations belongs to which Θ? **Answer:** `Θ(n²)`.
 
-**Bài 24.** Số nghịch thế kỳ vọng trên n phần tử phân biệt hoán vị đều? **Đáp án:** n(n−1)/4.
+**Exercise 24.** Expected inversions on `n` distinct elements under uniform permutations? **Answer:** `n(n−1)/4`.
 
-**Bài 25.** Cần các biến chỉ báo nghịch thế độc lập để cộng kỳ vọng không? **Đáp án:** không.
+**Exercise 25.** Must inversion indicator variables be independent to sum expectations? **Answer:** no.
 
-**Bài 26.** Với n=4, average shifts insertion sort? **Đáp án:** 3.
+**Exercise 26.** For `n=4`, average shifts of insertion sort? **Answer:** 3.
 
-**Bài 27.** Với n=4, average comparisons theo cách đếm trong bài? **Đáp án:** 59/12≈4,9167.
+**Exercise 27.** For `n=4`, average comparisons under this lesson's counting rule? **Answer:** `59/12≈4.9167`.
 
-**Bài 28.** Quicksort best-case time thường là? **Đáp án:** Θ(n log n) với partition gần cân bằng.
+**Exercise 28.** Quicksort best-case time is typically? **Answer:** `Θ(n log n)` with near-balanced partitions.
 
-**Bài 29.** Quicksort worst-case time? **Đáp án:** Θ(n²) khi partition luôn cực lệch.
+**Exercise 29.** Quicksort worst-case time? **Answer:** `Θ(n²)` when partitions are always maximally skewed.
 
-**Bài 30.** Randomized quicksort trên các khóa phân biệt có expected comparisons cấp nào? **Đáp án:** Θ(n log n).
+**Exercise 30.** Randomized quicksort on distinct keys has expected comparisons of what order? **Answer:** `Θ(n log n)`.
 
-**Bài 31.** Randomized quicksort có loại bỏ hoàn toàn khả năng chạy Θ(n²) không? **Đáp án:** không.
+**Exercise 31.** Does randomized quicksort completely eliminate the possibility of running in `Θ(n²)`? **Answer:** no.
 
-**Bài 32.** Công thức expected comparisons quicksort trên n khóa phân biệt? **Đáp án:** \(2(n+1)H_n-4n\).
+**Exercise 32.** Formula for expected comparisons of quicksort on `n` distinct keys? **Answer:** \(2(n+1)H_n-4n\).
 
-**Bài 33.** Tại sao \(H_n\) xuất hiện? **Đáp án:** cộng xác suất hai phần tử hạng i,j được so sánh, bằng 2/(j−i+1).
+**Exercise 33.** Why does \(H_n\) appear? **Answer:** summing probabilities that elements of ranks `i, j` are compared, which equals `2/(j−i+1)`.
 
-**Bài 34.** Tại n=8, kỳ vọng quicksort xấp xỉ bao nhiêu comparisons? **Đáp án:** 16,9214.
+**Exercise 34.** At `n=8`, approximately how many comparisons does quicksort expect? **Answer:** 16.9214.
 
-**Bài 35.** Quicksort Lomuto với toàn bộ key bằng nhau có giữ công thức distinct-keys không? **Đáp án:** không; partition có thể lệch và tốn Θ(n²).
+**Exercise 35.** Does Lomuto quicksort with all equal keys obey the distinct-keys formula? **Answer:** no; partitions can skew and take `Θ(n²)`.
 
-**Bài 36.** Worst-case expected time viết thế nào? **Đáp án:** \(\max_x\mathbb E_R[C(x,R)]\).
+**Exercise 36.** How is worst-case expected time written? **Answer:** \(\max_x\mathbb E_R[C(x,R)]\).
 
-**Bài 37.** Worst over all random outcomes viết thế nào? **Đáp án:** \(\max_{x,r}C(x,r)\).
+**Exercise 37.** How is worst over all random outcomes written? **Answer:** \(\max_{x,r}C(x,r)\).
 
-**Bài 38.** O và Θ có phải tên khác của worst và average không? **Đáp án:** không; là ký hiệu cận của một hàm chi phí đã chọn.
+**Exercise 38.** Are `O` and `Θ` other names for worst and average? **Answer:** no; they are bound notations for a chosen cost function.
 
-**Bài 39.** Amortized O(1) cho append mảng động có cần input ngẫu nhiên không? **Đáp án:** không, chứng minh trên tổng chi phí chuỗi thao tác.
+**Exercise 39.** Does amortized O(1) for dynamic array append require random input? **Answer:** no, it is proven on total cost across an operation sequence.
 
-**Bài 40.** Expected O(1) hash lookup có đòi giả định không? **Đáp án:** có, về hashing, collision và hệ số tải.
+**Exercise 40.** Does expected O(1) hash lookup require assumptions? **Answer:** yes, regarding hashing, collisions, and load factor.
 
-**Bài 41.** Expected 101 bước có bảo đảm lần nào cũng không quá 101 bước không? **Đáp án:** không.
+**Exercise 41.** Does expected 101 steps guarantee every run takes at most 101 steps? **Answer:** no.
 
-**Bài 42.** Markov cho biến không âm T và a>0 là gì? **Đáp án:** \(\Pr[T\ge a]\le\mathbb E[T]/a\).
+**Exercise 42.** What is Markov's inequality for nonnegative variable `T` and `a>0`? **Answer:** \(\Pr[T\ge a]\le\mathbb E[T]/a\).
 
-**Bài 43.** Khi khảo sát latency thực tế nên nhìn gì ngoài mean? **Đáp án:** median, các percentile đuôi như p95/p99, max và deadline misses.
+**Exercise 43.** When examining real latency, what should be inspected besides mean? **Answer:** median, tail percentiles like `p95/p99`, max, and deadline misses.
 
-**Bài 44.** Tại sao quét input random rồi đo có thể không phản ánh production? **Đáp án:** phân phối production có thể khác phân phối tạo test.
+**Exercise 44.** Why might scanning random inputs and measuring fail to reflect production? **Answer:** the production distribution may differ from the test-generation distribution.
 
-**Bài 45.** Vét cạn 24 hoán vị n=4 chứng minh kết quả gì? **Đáp án:** trung bình chính xác theo **uniform permutations n=4**, không phải mọi n hay mọi phân phối.
+**Exercise 45.** What does exhausting 24 permutations at `n=4` prove? **Answer:** the exact average under **uniform permutations for `n=4`**, not all `n` or all distributions.
 
-**Bài 46.** Random quicksort sort đúng trên 500 input có chứng minh bound O(n log n) cho mọi seed không? **Đáp án:** không; bound kỳ vọng cần chứng minh theo xác suất pivot.
+**Exercise 46.** Does random quicksort sorting 500 inputs accurately prove an O(n log n) bound for all seeds? **Answer:** no; the expected bound requires a proof over pivot probabilities.
 
-**Bài 47.** Với Java int, làm sao lưu tổng số phép so sánh lớn hơn 2³¹−1? **Đáp án:** dùng long cho counter và kiểm giới hạn.
+**Exercise 47.** With Java `int`, how do you store total comparison counts exceeding `2³¹−1`? **Answer:** use `long` for counters and check limits.
 
-**Bài 48.** Vì sao cần đếm comparisons của insertion sort ngay cả lần thoát while? **Đáp án:** vì lần kiểm điều kiện khóa thất bại vẫn là một lần so sánh thật.
+**Exercise 48.** Why count insertion sort comparisons even on the iteration exiting `while`? **Answer:** because the failing key condition check is still a real comparison.
 
-## 22. Checklist phân tích bài toán
+## 22. Problem Analysis Checklist
 
-1. Đã xác định input size n, tập input hợp lệ \(I_n\) và loại chi phí?
-2. Đã tách so sánh, dịch chuyển, cấp phát, I/O và thời gian thực tế?
-3. Best case có một input chứng minh đạt được?
-4. Worst case có một input chứng minh đạt được hoặc có cận chứng minh?
-5. Average case có **phân phối input** cụ thể?
-6. Có nêu target có thể absent, duplicate hay chỉ xuất hiện một lần?
-7. Nếu thuật toán random, có chỉ ra nguồn random và cách chọn?
-8. Đã phân biệt \(E_X\), \(E_R\) và \(E_{X,R}\)?
-9. Đã phân biệt max trên input trước hay sau khi random coins được rút?
-10. Có nêu worst-case expected khác worst random run?
-11. Ký hiệu O/Ω/Θ có gắn với đúng hàm chi phí đang xét?
-12. Nếu đếm comparisons, có quy định có tính lần kiểm thất bại không?
-13. Nếu dữ liệu có duplicate, công thức phân tích có còn đúng?
-14. Có tách chi phí tiền xử lý khỏi cost metric đang đếm?
-15. Có cân nhắc memory copy, auxiliary array và stack?
-16. Có dùng tuyến tính của expectation đúng mà không giả định độc lập thừa?
-17. Có tránh thay \(\mathbb E[XY]\) bằng \(\mathbb E[X]\mathbb E[Y]\) khi chưa chứng minh độc lập?
-18. Có hiểu expectation không tự cho worst-case hay high-probability bound?
-19. Có tránh nhầm average với amortized?
-20. Có tạo test best, worst, random và trường hợp biên?
-21. Có oracle độc lập so **kết quả**, không chỉ đo số bước?
-22. Có xác nhận công thức bằng vét cạn input nhỏ khi khả thi?
-23. Có ghi rõ seed, kích thước và cách sinh dữ liệu benchmark?
-24. Có phân biệt kết quả test thực nghiệm với chứng minh toán học?
-25. Có cân nhắc phân phối dữ liệu thực của hệ thống thay vì mặc định uniform?
+1. Have input size `n`, valid input set \(I_n\), and cost metric been defined?
+2. Have comparisons, shifts, allocations, I/O, and wall-clock time been separated?
+3. Does best case have an input proving achievability?
+4. Does worst case have an input proving achievability or a proven bound?
+5. Does average case have a concrete **input distribution**?
+6. Is it stated whether `target` may be absent, duplicated, or unique?
+7. If randomized, are the random source and sampling method identified?
+8. Are \(E_X\), \(E_R\), and \(E_{X,R}\) distinguished?
+9. Is taking `max` over input before vs. after drawing random coins distinguished?
+10. Is worst-case expected distinguished from worst random run?
+11. Are `O/Ω/Θ` attached to the exact cost function under consideration?
+12. When counting comparisons, is it specified whether failing checks are counted?
+13. If data has duplicates, do the analytical formulas still hold?
+14. Is preprocessing cost separated from the counted cost metric?
+15. Are memory copies, auxiliary arrays, and stack considered?
+16. Is linearity of expectation used properly without unnecessary independence assumptions?
+17. Is replacing \(\mathbb E[XY]\) with \(\mathbb E[X]\mathbb E[Y]\) avoided unless independence is proven?
+18. Is it clear that expectation does not automatically give a worst-case or high-probability bound?
+19. Is confusing average with amortized avoided?
+20. Are best, worst, random, and boundary test cases created?
+21. Is there an independent oracle checking **results**, not just step counts?
+22. Are formulas verified via small-input exhaustion where feasible?
+23. Are seeds, sizes, and benchmark data-generation methods recorded?
+24. Are empirical test results distinguished from mathematical proofs?
+25. Is the real system's data distribution considered instead of assuming uniform by default?
 
-**Kết luận:** **best case** là chi phí nhỏ nhất, **worst case** là chi phí lớn nhất trên các input cùng kích thước. **Average case** là kỳ vọng theo một **phân phối input đã nêu**; **expected cost** là kỳ vọng theo nguồn ngẫu nhiên được xác định, có thể là input, random choices của thuật toán hoặc cả hai. Linear search cho công thức trực quan; insertion sort cho thấy best Θ(n) nhưng average/worst Θ(n²); randomized quicksort cho thấy worst Θ(n²) vẫn tồn tại trong khi expected Θ(n log n) trên các khóa phân biệt. Luôn công bố **mô hình chi phí, giả định xác suất, cận nào đang chứng minh, kiểu dữ liệu và cách kiểm chứng** trước khi dùng một nhãn độ phức tạp.
+**Conclusion:** **best case** is the minimum cost, and **worst case** is the maximum cost across inputs of the same size. **Average case** is the expectation over a **stated input distribution**; **expected cost** is the expectation over a specified random source, which may be inputs, algorithmic random choices, or both. Linear search gives intuitive formulas; insertion sort shows best `Θ(n)` yet average/worst `Θ(n²)`; randomized quicksort shows worst `Θ(n²)` still exists while expected is `Θ(n log n)` on distinct keys. Always declare the **cost model, probability assumptions, which bound is proven, data types, and verification method** before applying a complexity label.

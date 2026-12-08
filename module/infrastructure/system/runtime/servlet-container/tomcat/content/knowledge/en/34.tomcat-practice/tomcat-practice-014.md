@@ -1,62 +1,62 @@
-# Thực hành graceful shutdown và chuyển lưu lượng
+# Practicing Graceful Shutdown and Traffic Shifting
 
-## 1. Mục tiêu và bối cảnh
+## 1. Objectives and Context
 
-Một Tomcat node thường không thể dừng ngay khi có lệnh restart. Tại thời điểm đó, node có thể đang xử lý giao dịch thanh toán, upload file, request tạo báo cáo, tác vụ Servlet asynchronous, kết nối WebSocket, luồng Server-Sent Events (SSE) hoặc session đăng nhập đang được load balancer gắn cố định vào node. Nếu dừng process quá sớm, client có thể nhận lỗi 502/503, request bị ngắt giữa chừng, giao dịch phải retry hoặc người dùng mất trạng thái làm việc.
+A Tomcat node usually cannot simply stop immediately upon receiving a restart command. At that instant, the node may be processing payment transactions, file uploads, report-generation requests, Servlet asynchronous tasks, WebSocket connections, Server-Sent Events (SSE) streams, or sticky login sessions pinned by a load balancer. Terminating the process too early can return 502/503 errors to clients, sever in-flight requests, force transaction retries, or drop active user state.
 
-**Graceful shutdown** là quá trình đưa một node ra khỏi luồng nhận công việc mới, cho phép công việc đang chạy kết thúc trong một khoảng thời gian có giới hạn, sau đó dừng Tomcat theo lifecycle bình thường. **Traffic shifting** là chuyển dần request hoặc kết nối từ node cũ sang node khác hoặc sang pool phiên bản mới, có kiểm soát về sức chứa và chất lượng dịch vụ.
+**Graceful shutdown** removes a node from receiving new work, lets in-flight work finish within a bounded window, and then stops Tomcat through its normal lifecycle. **Traffic shifting** progressively moves requests or connections from old nodes to surviving nodes or a new-version pool while controlling capacity and service quality.
 
-Bài học thuộc chương **Thực hành Tomcat** của module RUNTIME_SERVLET_CONTAINER_TOMCAT. Các ví dụ tập trung vào Tomcat 10.1, nhưng nguyên tắc drain, readiness, timeout và rolling deployment cũng áp dụng cho những phiên bản khác sau khi kiểm tra tài liệu tương ứng.
+This lesson belongs to the **Tomcat Practice** chapter of module `RUNTIME_SERVLET_CONTAINER_TOMCAT`. Examples center on Tomcat 10.1, though draining, readiness, timeouts, and rolling-deployment principles apply across versions once verified against matching documentation.
 
-Sau bài học, người học có thể:
+After this lesson, you will be able to:
 
-- Phân biệt graceful shutdown, immediate shutdown, connector pause, application stop và load balancer drain.
-- Chuẩn bị capacity, readiness, health checks và thời hạn chờ trước khi rút một node khỏi pool.
-- Chuyển traffic khỏi một Tomcat node mà không làm node khác quá tải.
-- Theo dõi request đang chạy, connection, thread, session, WebSocket và tác vụ bất đồng bộ.
-- Cấu hình và hiểu giới hạn của gracefulStopAwaitMillis trong Tomcat 10.1.
-- Sử dụng lifecycle/service manager đúng cách trên Linux và Windows.
-- Thiết kế rolling restart, blue-green cutover, rollback và xử lý tình huống drain bị treo.
-- Kiểm chứng rằng node cũ thực sự không còn nhận request mới trước khi dừng process.
+- Distinguish graceful shutdown, immediate shutdown, connector pause, application stop, and load balancer drain.
+- Verify capacity, readiness, health checks, and wait budgets before removing a node from a pool.
+- Shift traffic away from a Tomcat node without overloading sibling nodes.
+- Track in-flight requests, connections, threads, sessions, WebSockets, and async tasks.
+- Configure and understand the limits of `gracefulStopAwaitMillis` in Tomcat 10.1.
+- Operate lifecycle and service managers cleanly on Linux and Windows.
+- Design rolling restarts, blue-green cutovers, rollbacks, and stuck-drain remediation.
+- Verify an old node genuinely receives zero new requests before stopping the process.
 
-## 2. Hiểu các khái niệm trước khi thao tác
+## 2. Understanding Key Concepts Before Acting
 
-Các thao tác dưới đây có liên quan nhưng không thay thế cho nhau.
+These mechanisms relate to each other yet do not replace one another.
 
-| Khái niệm | Tác động chính | Có tự chờ request hoàn tất không? |
+| Concept | Primary Effect | Automatically Waits for In-Flight Requests? |
 |---|---|---|
-| Readiness false | Báo node không nên nhận traffic mới | Không; phụ thuộc load balancer/orchestrator |
-| Load balancer drain | Ngừng chọn node cho request/kết nối mới theo chính sách LB | Có thể chờ kết nối cũ, tùy LB và giao thức |
-| Connector pause | Yêu cầu Tomcat pause một Connector | Không nên coi đây là toàn bộ quy trình drain |
-| Stop một Context | Dừng một web application trong Tomcat | Không thay thế drain ở load balancer |
-| Tomcat Service/Server stop | Dừng lifecycle của container | Có thể có thời gian chờ cấu hình được |
-| SIGKILL / force kill | Kết thúc process ngay | Không |
+| Readiness false | Signals the node should not receive new traffic | No; depends on load balancer/orchestrator |
+| Load balancer drain | Stops picking the node for new requests/connections per LB policy | May wait for existing connections, depending on LB and protocol |
+| Connector pause | Instructs Tomcat to pause a Connector | Should not be treated as a full drain workflow |
+| Stop a Context | Stops one web application inside Tomcat | Does not replace load balancer draining |
+| Tomcat Service/Server stop | Stops container lifecycle | May include a configurable wait window |
+| SIGKILL / force kill | Terminates the process immediately | No |
 
-### 2.1. Readiness khác liveness
+### 2.1. Readiness vs. Liveness
 
-Readiness trả lời câu hỏi: node có đủ điều kiện nhận traffic mới không? Liveness trả lời câu hỏi: process/container còn sống và có cần được khởi động lại không?
+Readiness answers: is this node fit to receive new traffic? Liveness answers: is the process/container alive or does it need a restart?
 
-Khi chuẩn bị drain, readiness thường chuyển sang false trong khi liveness vẫn true. Nếu biến liveness thành false chỉ để loại node khỏi traffic, Kubernetes hoặc supervisor có thể restart process ngay giữa lúc drain.
+During drain preparation, readiness normally flips to false while liveness stays true. Failing liveness just to pull a node out of rotation causes Kubernetes or process supervisors to restart the process mid-drain.
 
-### 2.2. Drain không đồng nghĩa đóng mọi TCP socket ngay lập tức
+### 2.2. Drain Does Not Immediately Close All TCP Sockets
 
-Một HTTP client có thể giữ keep-alive connection và gửi nhiều request trên cùng socket. Một WebSocket hoặc SSE có thể giữ kết nối hàng giờ. LB có thể ngừng chọn node cho connection mới nhưng vẫn cho các kết nối cũ hoàn thành. Một số LB có chính sách connection draining hoặc deregistration delay; một số khác chỉ đổi trạng thái backend.
+An HTTP client can keep a persistent keep-alive connection open across multiple requests. WebSocket and SSE clients can hold connections for hours. An LB may stop routing new connections while allowing open ones to finish. Some LBs implement connection draining or deregistration delays; others simply switch backend status.
 
-Do đó phải biết chính sách của LB, proxy, ingress hoặc service mesh đang dùng. Không suy ra rằng trạng thái backend “disabled” tự động đã kết thúc mọi request trên node.
+Know the exact semantics of your LB, proxy, ingress, or service mesh. Never assume marking a backend "disabled" automatically finishes every request on the node.
 
-### 2.3. Graceful không có nghĩa là chờ vô hạn
+### 2.3. Graceful Does Not Mean Waiting Forever
 
-Một request bị treo hoặc một WebSocket client không bao giờ đóng có thể giữ node mãi mãi nếu không có deadline. Graceful shutdown cần:
+A hung request or silent WebSocket client can hold a node open forever without a deadline. Graceful shutdown requires:
 
-- Một thời hạn drain được xác định trước.
-- Metrics để biết còn công việc nào.
-- Cách yêu cầu client hoặc ứng dụng kết thúc kết nối dài hạn.
-- Một chính sách xử lý request còn dang dở khi hết deadline.
-- Một cách rollback hoặc tiếp tục phục vụ nếu không thể dừng an toàn.
+- A pre-defined drain deadline.
+- Metrics showing what work remains.
+- Mechanisms asking clients or the app to close long-lived connections.
+- A policy for unfinished work when the deadline expires.
+- A way to roll back or resume serving if stopping safely is not possible.
 
-## 3. Mô hình traffic khi có nhiều Tomcat nodes
+## 3. Traffic Model Across Multiple Tomcat Nodes
 
-Giả sử một ứng dụng chạy trên ba node sau load balancer:
+Suppose an application runs on three nodes behind a load balancer:
 
 ~~~mermaid
 flowchart TD
@@ -71,151 +71,151 @@ flowchart TD
     LB --> D
 ~~~
 
-Khi cần nâng cấp Tomcat A, mục tiêu là đưa A ra khỏi pool trước, để B và C tiếp tục phục vụ. Sau khi A đã được nâng cấp và kiểm tra, A có thể được đưa lại vào pool. Quy trình tương tự được lặp cho từng node.
+When upgrading Tomcat A, pull A out of the pool first while B and C keep serving. Once A is upgraded and verified, return A to the pool. Repeat for each remaining node.
 
 ~~~mermaid
 flowchart LR
-    S["A đang nhận traffic"] --> R["Đánh dấu A không Ready"]
-    R --> G["LB drain A"]
-    G --> W["Chờ request và connection cũ"]
+    S["A serving traffic"] --> R["Mark A not Ready"]
+    R --> G["LB drains A"]
+    G --> W["Wait for in-flight requests and connections"]
     W --> X["Stop Tomcat A"]
     X --> U["Upgrade / deploy / start"]
-    U --> H["Kiểm tra health và readiness"]
-    H --> T["Đưa A lại vào pool"]
+    U --> H["Verify health and readiness"]
+    H --> T["Return A to pool"]
 ~~~
 
-### 3.1. Capacity trước khi rút node
+### 3.1. Checking Capacity Before Draining a Node
 
-Nếu ba node đang chia tải tương đối đều, rút một node làm tải trên hai node còn lại tăng. Trước khi drain, kiểm tra:
+When three nodes split load evenly, pulling one raises load on the remaining two. Before draining, check:
 
-- CPU, heap, GC pause và memory headroom.
-- Request rate, concurrent requests, p95/p99 latency.
-- Connection pool tới database và giới hạn downstream.
-- Thread pool và queue của Tomcat.
-- WebSocket/SSE sessions và số kết nối dài hạn.
-- Các node còn lại có cùng version/configuration và đang healthy không.
+- CPU, heap, GC pauses, and memory headroom.
+- Request rate, concurrent requests, and p95/p99 latency.
+- Database connection pools and downstream limits.
+- Tomcat thread pools and queues.
+- Active WebSocket/SSE sessions and long-lived connections.
+- Whether remaining nodes match version/config and are healthy.
 
-Không bắt đầu rolling restart nếu các node còn lại đã gần giới hạn. Có thể cần scale thêm capacity hoặc chuyển traffic theo từng bước nhỏ.
+Never start a rolling restart when remaining nodes already sit near saturation. Scale out extra capacity first or shift traffic in smaller increments.
 
-### 3.2. Không drain đồng thời tất cả nodes
+### 3.2. Never Drain All Nodes Simultaneously
 
-Với một cụm nhỏ, drain hai trong ba nodes có thể làm phần còn lại quá tải. Thực hiện từng node, xác minh node trước đã trở lại Ready và pool ổn định rồi mới tiếp tục.
+In a small cluster, draining two out of three nodes at once can overload the lone survivor. Drain one node at a time, confirming the upgraded node returns to Ready with stable pools before proceeding.
 
-### 3.3. Phân biệt node drain và chuyển phiên bản
+### 3.3. Node Drain vs. Version Cutover
 
-Drain một node để restart cùng phiên bản chủ yếu thay đổi trạng thái phục vụ. Blue-green hoặc canary còn thay đổi phiên bản ứng dụng, cấu hình hoặc schema. Khi traffic chuyển sang version mới, phải kiểm tra tương thích dữ liệu và giao thức giữa hai version trong thời gian chúng cùng chạy.
+Draining a node to restart the same version alters serving state only. Blue-green or canary releases also introduce new code, configuration, or schemas. While traffic shifts across versions, verify data and protocol compatibility between old and new builds running side by side.
 
-## 4. Chuẩn bị ứng dụng trước khi drain
+## 4. Preparing the Application Before Draining
 
-Tomcat không thể tự hiểu mọi công việc nghiệp vụ của ứng dụng. Một số việc phải được thiết kế trong application.
+Tomcat cannot automatically understand every business workflow inside your application. Certain behaviors belong in application design.
 
-### 4.1. Có readiness endpoint rõ ràng
+### 4.1. Exposing a Clear Readiness Endpoint
 
-Ví dụ ứng dụng cung cấp:
+For example, the application provides:
 
 ~~~text
 GET /internal/ready
-200  -> node có thể nhận traffic mới
-503  -> node đang drain hoặc dependency chưa sẵn sàng
+200  -> node can accept new traffic
+503  -> node is draining or a dependency is not ready
 
 GET /internal/live
-200  -> process còn sống
-5xx  -> process không còn hoạt động đúng
+200  -> process is alive
+5xx  -> process is no longer healthy
 ~~~
 
-Đường dẫn chỉ là ví dụ. Endpoint readiness nên kiểm tra trạng thái ứng dụng đủ để phục vụ traffic, nhưng không thực hiện query nặng hoặc phụ thuộc vào một thao tác có thể gây quá tải.
+Paths are illustrative only. Readiness checks should verify the app is fit to serve without running heavy queries or operations capable of causing overload.
 
-Readiness endpoint phải đọc được trạng thái drain do application/service manager quản lý. Ví dụ một cờ trạng thái trong bộ nhớ hoặc một control endpoint được bảo vệ. Không cho client Internet tùy ý gọi endpoint để đưa node vào hoặc ra khỏi pool.
+Readiness must reflect drain state managed by the app or service controller—such as an in-memory flag or a protected control endpoint. Never let public Internet clients invoke control endpoints to pull nodes in or out of rotation.
 
-### 4.2. Ngừng nhận công việc nền mới
+### 4.2. Stopping New Background Work
 
-Nếu ứng dụng có scheduler, message consumer, batch worker hoặc background executor, drain HTTP traffic chưa đủ. Trước khi dừng:
+If the application runs schedulers, message consumers, batch workers, or background executors, draining HTTP alone is incomplete. Before stopping:
 
-1. Ngừng poll hoặc nhận message mới.
-2. Không bắt đầu batch mới.
-3. Để job đang chạy hoàn tất trong deadline.
-4. Commit/ack message sau khi xử lý thành công.
-5. Nếu hết deadline, để message được retry theo semantics của broker.
+1. Stop polling or consuming new messages.
+2. Stop launching new batch jobs.
+3. Let in-flight jobs finish within the deadline.
+4. Commit or ack messages only after work succeeds.
+5. On deadline expiry, let uncompleted messages retry per broker semantics.
 
-Không ack message trước khi công việc đã được lưu bền vững. Nếu process bị dừng sau ack nhưng trước khi commit dữ liệu, công việc có thể bị mất.
+Never ack a message before results are durably persisted. Killing the process after acking but before committing data loses work.
 
-### 4.3. Idempotency và retry
+### 4.3. Idempotency and Retries
 
-Client có thể không biết request đã hoàn tất hay chưa khi socket bị đóng. Với POST tạo đơn hàng, thanh toán hoặc tác vụ có side effect, hãy dùng idempotency key, transaction boundary và retry policy. Không khuyến khích client retry mù mọi POST sau 502.
+Clients cannot always tell whether a request succeeded when a socket drops mid-response. For POSTs creating orders, payments, or side effects, enforce idempotency keys, clean transaction boundaries, and bounded retry policies. Never encourage blind client retries on every POST 502.
 
-### 4.4. Lưu trạng thái cần thiết ngoài heap node
+### 4.4. Keeping Critical State Off Node Heap
 
-Session hoặc công việc nghiệp vụ quan trọng không nên chỉ tồn tại trong bộ nhớ của một node nếu hệ thống cần chuyển traffic. Có thể dùng shared database, distributed cache hoặc session replication theo kiến trúc. Việc chuyển session phải được kiểm thử thực tế; không giả định mọi object trong HttpSession đều có thể serialize hoặc tương thích giữa các phiên bản WAR.
+Sessions or critical workflow state should not reside solely in single-node memory when traffic must shift freely. Use shared databases, distributed caches, or session replication per architecture. Always test session migration in practice; never assume every `HttpSession` object is serializable or compatible across WAR versions.
 
-## 5. Kiểm tra session affinity và sticky sessions
+## 5. Checking Session Affinity and Sticky Sessions
 
-Sticky session khiến LB tiếp tục gửi một client về node đã tạo session. Điều này hữu ích khi session state nằm trong bộ nhớ node, nhưng làm drain lâu hơn.
+Sticky sessions keep a client pinned to the node that created its session. That helps when state lives in node memory, yet it prolongs draining.
 
-### 5.1. Điều gì xảy ra khi node bị disabled?
+### 5.1. What Happens When a Node Is Disabled?
 
-Một số LB ngừng tạo session mới trên node nhưng vẫn giữ các client có cookie/JSESSIONID gắn với node đó. Client có session hợp lệ có thể tiếp tục được gửi về node cũ. Điều này giúp session không mất ngay, nhưng có thể khiến drain kéo dài.
+Some load balancers stop assigning new sessions to a draining node while continuing to route clients carrying existing cookies/`JSESSIONID` routes to that node. That prevents immediate session loss at the cost of slower drain times.
 
-### 5.2. Lựa chọn chiến lược session
+### 5.2. Choosing a Session Strategy
 
-| Chiến lược | Ưu điểm | Rủi ro/cần kiểm tra |
+| Strategy | Pros | Risks / What to Verify |
 |---|---|---|
-| Sticky session, không replication | Đơn giản, ít network calls | Client phải chờ session hết hạn hoặc reconnect; node mất đột ngột có thể mất state |
-| Session replication | Có thể failover session | Serialization, replication lag, version compatibility |
-| External session store | Tách state khỏi node | Latency, availability và schema compatibility của store |
-| Stateless application | Dễ chuyển traffic | Token/claims vẫn cần expiry/revocation và bảo vệ |
+| Sticky sessions, no replication | Simple, fewer network calls | Clients wait for session expiry or reconnect; sudden node loss drops state |
+| Session replication | Supports session failover | Serialization, replication lag, version compatibility |
+| External session store | Decouples state from nodes | Store latency, availability, schema compatibility |
+| Stateless application | Easy traffic shifting | Tokens/claims still require expiry, revocation, and protection |
 
-### 5.3. Không xóa toàn bộ sessions chỉ để drain nhanh
+### 5.3. Never Wipe All Sessions Just to Drain Faster
 
-Invalidating tất cả sessions có thể làm người dùng bị logout, mất giỏ hàng hoặc mất tiến trình đang làm. Chỉ expire/invalidate session theo chính sách đã được thiết kế và thông báo; không dùng Manager expire sessions như một cách drain mặc định.
+Invalidating all sessions logs users out, drops carts, and destroys in-progress work. Expire or invalidate sessions solely per planned and communicated policy; never treat mass Manager session expiration as a routine drain step.
 
-### 5.4. JSESSIONID và route suffix
+### 5.4. JSESSIONID and Route Suffixes
 
-Trong một số cấu hình cluster, session ID có thể có route suffix, ví dụ node route. LB sử dụng route để chọn backend. Khi chuyển node, phải hiểu cách route được cập nhật và cách client nhận cookie mới. Đừng tự sửa JSESSIONID hoặc strip route bằng proxy nếu chưa hiểu session manager/cluster behavior.
+In clustered setups, session IDs can include a node route suffix. LBs read that route to pick backends. When shifting nodes, understand how routes update and how clients receive updated cookies. Never strip or rewrite `JSESSIONID` routes in a proxy without understanding session manager and cluster behavior.
 
-### 5.5. LoadBalancerDrainingValve có phạm vi hẹp
+### 5.5. LoadBalancerDrainingValve Has a Narrow Scope
 
-Tomcat có LoadBalancerDrainingValve dành cho một tình huống cụ thể của AJP-based load balancers như mod_jk hoặc mod_proxy_ajp: node đã ở trạng thái disabled/draining nhưng LB vẫn gửi request có session ID cũ không còn hợp lệ. Valve có thể loại bỏ session cookie/URL parameter rồi redirect để LB chọn node khác.
+Tomcat provides `LoadBalancerDrainingValve` for a specific scenario with AJP-based load balancers such as `mod_jk` or `mod_proxy_ajp`: when a node enters disabled/draining state yet the LB still forwards requests carrying stale session IDs. The Valve strips the session cookie/URL parameter and issues a redirect so the LB selects another node.
 
-Valve này không phải một cơ chế drain tổng quát cho mọi HTTP reverse proxy hoặc mọi LB. Chỉ cấu hình khi kiến trúc thực sự sử dụng giao thức/tích hợp được tài liệu hỗ trợ. Nếu dùng, đặt Valve trước các authentication Valves theo hướng dẫn chính thức, vì redirect phải xảy ra trước khi authentication layer tạo session mới.
+This Valve is not a universal drain mechanism for arbitrary HTTP reverse proxies or LBs. Configure it only when your architecture uses a supported protocol/integration. When used, place it before authentication Valves per official docs so the redirect fires before authentication creates a new session.
 
-## 6. Xử lý HTTP requests đang chạy
+## 6. Handling In-Flight HTTP Requests
 
-### 6.1. Request đồng bộ
+### 6.1. Synchronous Requests
 
-Request đồng bộ thường kết thúc khi Servlet trả response. Trong giai đoạn drain:
+Synchronous requests finish when the Servlet returns its response. During drain:
 
-- Không gửi request mới tới node.
-- Cho request đang xử lý hoàn tất trong deadline.
-- Theo dõi thời gian xử lý dài bất thường.
-- Xác định request có transaction đang mở.
-- Không dừng database connection hoặc executor khi request vẫn cần chúng.
+- Send zero new requests to the node.
+- Let active requests complete within the deadline.
+- Watch for abnormally slow requests.
+- Identify requests holding open database transactions.
+- Keep database pools and executors alive while active requests still depend on them.
 
-### 6.2. Request upload/download dài
+### 6.2. Long Uploads and Downloads
 
-Upload file hoặc download lớn có thể kéo dài hơn request thông thường. Cần quyết định:
+Large file transfers run longer than typical API calls. Decide:
 
-- Có cho phép upload đang chạy hoàn tất không?
-- Client có thể resume upload/download không?
-- LB timeout có đủ dài không?
-- Dữ liệu tạm được ghi ở local disk hay shared storage?
-- Nếu node bị dừng giữa upload, file tạm có được cleanup không?
+- Are in-flight uploads allowed to finish?
+- Can clients resume interrupted uploads/downloads?
+- Are LB timeouts long enough?
+- Are temporary files written to local disk or shared storage?
+- If the node stops mid-upload, are temp files cleaned up?
 
-Không giảm timeout của Connector xuống quá ngắn ngay trước khi drain; thay đổi đó có thể làm request hiện tại thất bại.
+Never slash Connector timeouts right before draining; doing so aborts legitimate active transfers.
 
-### 6.3. Servlet asynchronous processing
+### 6.3. Servlet Asynchronous Processing
 
-Một request gọi startAsync() có thể tiếp tục sau khi Servlet thread ban đầu đã được trả về pool. Chỉ nhìn số request threads active có thể khiến bạn tưởng node đã idle trong khi AsyncContext vẫn đang hoạt động.
+Requests calling `startAsync()` continue even after the initial Servlet thread returns to the pool. Watching only active request threads can falsely show the node as idle while `AsyncContext` instances remain active.
 
-Ứng dụng cần quản lý danh sách async operations hoặc cung cấp metric cho chúng. Khi drain:
+Track active async operations or expose metrics for them. When draining:
 
-1. Ngừng tạo async work mới.
-2. Chờ callback/AsyncContext hoàn tất.
-3. Nếu deadline tới, gọi complete/error theo semantics của ứng dụng.
-4. Đảm bảo callback không ghi vào resource đã đóng.
+1. Stop accepting new async work.
+2. Wait for callbacks/`AsyncContext` to finish.
+3. On deadline, call `complete` or return an error per app semantics.
+4. Guard callbacks against writing to closed resources.
 
-### 6.4. Scheduled tasks và executor do ứng dụng tạo
+### 6.4. Application-Managed Scheduled Tasks and Executors
 
-Một ExecutorService do ứng dụng tạo có thể không thuộc Tomcat Connector thread pool. Cần quản lý lifecycle trong ServletContextListener hoặc framework lifecycle:
+An `ExecutorService` created by your application sits outside Tomcat's Connector thread pool. Manage its shutdown inside `ServletContextListener` or framework lifecycle hooks:
 
 ~~~java
 import java.util.concurrent.TimeUnit;
@@ -226,174 +226,174 @@ if (!executor.awaitTermination(20, TimeUnit.SECONDS)) {
 }
 ~~~
 
-Đây là ví dụ quản lý executor trong application. Thời gian chờ và hành vi interrupt phải phù hợp với từng task; shutdownNow() chỉ gửi interrupt, không đảm bảo mọi task dừng ngay. Không gọi nó khi chưa biết task có thể rollback hoặc đóng tài nguyên an toàn hay không.
+This illustrates application executor cleanup. Match wait times and interrupt behavior to your tasks; `shutdownNow()` sends interrupts without guaranteeing instant task exit. Avoid calling it blindly without knowing whether tasks safely roll back or release resources.
 
-## 7. Xử lý WebSocket và Server-Sent Events
+## 7. Handling WebSockets and Server-Sent Events
 
-HTTP drain đơn thuần thường không kết thúc các kết nối lâu dài.
+Basic HTTP draining rarely closes long-lived streaming connections cleanly.
 
-### 7.1. WebSocket
+### 7.1. WebSockets
 
-WebSocket connection tồn tại qua nhiều message sau handshake. Khi node chuẩn bị dừng:
+WebSocket connections persist across many messages after the initial handshake. Before stopping a node:
 
-1. Đưa node ra khỏi lựa chọn cho handshake mới ở LB.
-2. Ứng dụng phát thông báo server đang bảo trì nếu protocol cho phép.
-3. Client lưu trạng thái cần thiết và chuẩn bị reconnect.
-4. Server đóng session theo close code/reason phù hợp.
-5. Client reconnect tới pool còn hoạt động và xác thực lại.
+1. Remove the node from LB selection for new handshakes.
+2. Broadcast a maintenance/reconnect notice if your protocol supports it.
+3. Have clients persist state and prepare to reconnect.
+4. Close server sessions with an appropriate close code and reason.
+5. Clients reconnect to healthy pool nodes and re-authenticate.
 
-Close code 1001 (Going Away) thường phù hợp khi endpoint/server đang rời đi. Ứng dụng cần bảo đảm message chưa được xác nhận không bị mất hoặc được client gửi lại an toàn.
+Close code `1001` (Going Away) fits server shutdowns cleanly. Ensure unacknowledged messages are either preserved or safely retried by clients.
 
 ### 7.2. SSE
 
-SSE là HTTP response stream dài hạn. Khi drain, ứng dụng có thể gửi một event báo reconnect/maintenance rồi kết thúc response. Client EventSource thường tự reconnect, nhưng phải kiểm tra retry delay, Last-Event-ID và khả năng phát lại event từ nguồn dữ liệu.
+SSE streams are long-lived HTTP responses. During drain, send a reconnect/maintenance event and close the response stream. `EventSource` clients normally reconnect automatically; verify retry intervals, `Last-Event-ID`, and event replay support from your data source.
 
-### 7.3. Heartbeat và idle timeout
+### 7.3. Heartbeats and Idle Timeouts
 
-LB/proxy có thể đóng kết nối idle trước khi Tomcat shutdown. Kiểm tra timeout của từng tầng và heartbeat interval. Khi toàn cluster restart, reconnect đồng loạt có thể tạo spike; dùng exponential backoff và jitter ở client.
+LBs and proxies can drop idle streams before Tomcat stops. Align timeouts and heartbeat intervals across every hop. When restarting an entire cluster, simultaneous client reconnects can cause thundering-herd spikes; implement exponential backoff and jitter on clients.
 
-### 7.4. WebSocket/SSE không nên làm node chờ vô hạn
+### 7.4. Never Let WebSockets/SSE Hang a Node Forever
 
-Một kết nối lâu dài có thể không bao giờ tự kết thúc. Phải có thời hạn tối đa, thông điệp drain và client behavior rõ ràng. Nếu ứng dụng không có cơ chế reconnect hoặc phục hồi state, cần đưa rủi ro mất kết nối vào maintenance plan.
+Long-lived connections may never close voluntarily. Enforce a maximum grace period, send drain signals, and define clear client reconnection behavior. If clients lack reconnect/state recovery, document the disconnect risk in maintenance plans.
 
-## 8. Chuyển traffic tại load balancer
+## 8. Shifting Traffic at the Load Balancer
 
-Load balancer là nơi chính để quyết định node nào nhận traffic mới. Tomcat không thể tự thay đổi trạng thái pool của mọi LB.
+The load balancer is the primary control point for stopping new traffic. Tomcat cannot alter pool membership inside external LBs on its own.
 
-### 8.1. Trình tự chung
+### 8.1. General Sequence
 
-1. Xác nhận các backend còn lại đủ capacity và healthy.
-2. Chuyển readiness của node sắp dừng sang false hoặc dùng API/admin action của LB.
-3. Đặt backend ở chế độ drain/disabled theo đúng sản phẩm.
-4. Xác minh LB không còn chọn node cho request/kết nối mới.
-5. Giữ các kết nối hiện có theo connection draining policy.
-6. Theo dõi active requests, sessions, connections và error rate.
-7. Khi đã đạt điều kiện drain, mới bắt đầu Tomcat stop.
+1. Verify surviving backends are healthy with sufficient spare capacity.
+2. Flip node readiness to false or call the LB's drain/admin API.
+3. Set backend state to draining/disabled per LB product semantics.
+4. Confirm the LB no longer picks the node for new requests/connections.
+5. Honor connection draining policies for existing connections.
+6. Monitor active requests, sessions, connections, and error rates.
+7. Initiate Tomcat shutdown only after drain conditions are met.
 
-### 8.2. Health check không phải lúc nào cũng là drain
+### 8.2. Health Checks Are Not Always Draining
 
-Một LB có thể loại backend khi health check fail, nhưng cũng có thể đánh dấu node unhealthy rồi đóng kết nối hiện có ngay. Một số hệ thống có chế độ drain riêng để ngừng phân phối mới và giữ kết nối đang tồn tại.
+An LB may pull a node upon health check failure while immediately severing open connections. Other LBs expose a dedicated drain state that stops new assignments while preserving active connections.
 
-Đọc tài liệu LB để biết:
+Check LB documentation for:
 
-- Drain/disable có ảnh hưởng connection hiện tại không?
-- Sticky sessions được xử lý thế nào?
-- Health check propagation mất bao lâu?
-- Deregistration delay tối đa bao nhiêu?
-- Khi hết delay, LB đóng socket hay chỉ ngừng chọn backend?
-- Có hỗ trợ graceful reload hoặc runtime API không?
+- Does drain/disable disrupt existing connections?
+- How are sticky sessions handled?
+- How long does health check propagation take?
+- What is the maximum deregistration delay?
+- When the delay ends, does the LB reset sockets or just stop selecting the backend?
+- Are graceful reloads or runtime APIs supported?
 
-### 8.3. Không dùng lệnh giả định cho mọi load balancer
+### 8.3. Never Assume Identical Commands Across Load Balancers
 
-Tên trạng thái có thể là drain, disabled, maintenance, out of rotation hoặc deregister. Không copy một lệnh HAProxy/Nginx/Cloud LB sang sản phẩm khác. Dùng API, CLI hoặc console của hệ thống thực tế và ghi lại kết quả xác nhận.
+State names vary: `drain`, `disabled`, `maintenance`, `out of rotation`, or `deregister`. Never copy HAProxy, Nginx, or cloud LB commands blindly to another system. Use the API, CLI, or console of your actual LB and confirm the resulting state.
 
-### 8.4. Ví dụ cụ thể với HAProxy Runtime API
+### 8.4. Concrete Example with the HAProxy Runtime API
 
-Nếu môi trường dùng HAProxy và đã cấu hình admin socket cục bộ có quyền truy cập hạn chế, có thể chuyển backend server sang drain:
+When using HAProxy with a restricted local admin socket, you can switch a backend server to drain:
 
 ~~~sh
 echo "set server orders_pool/orders_a state drain" |
   socat stdio /var/run/haproxy/admin.sock
 ~~~
 
-orders_pool/orders_a là tên backend/server minh họa; thay bằng tên đúng trong cấu hình đang chạy. Admin socket path cũng phải lấy từ cấu hình thực tế.
+`orders_pool/orders_a` and the admin socket path are examples; replace them with names and paths from your active configuration.
 
-Kiểm tra trạng thái/counters:
+Inspect status and counters:
 
 ~~~sh
 echo "show stat" | socat stdio /var/run/haproxy/admin.sock
 ~~~
 
-Quan sát số session/connection hiện tại của server trong thống kê và so sánh theo thời gian. Khi đã nâng cấp, kiểm tra node sẵn sàng rồi mới đưa trở lại:
+Monitor active session and connection counts for the server over time. After upgrading and verifying readiness, return the server to service:
 
 ~~~sh
 echo "set server orders_pool/orders_a state ready" |
   socat stdio /var/run/haproxy/admin.sock
 ~~~
 
-Trong HAProxy, trạng thái drain loại server khỏi lựa chọn cân bằng tải thông thường nhưng vẫn duy trì health checks và có thể tiếp tục chấp nhận một số persistent connections theo cơ chế persistence. Vì vậy, cần kiểm tra sticky/persistent behavior và số session còn lại; nếu cần chặn hoàn toàn traffic thì trạng thái maintenance có semantics khác và có thể cắt luồng đang tồn tại.
+In HAProxy, `drain` removes the server from normal load-balancing selection while keeping health checks active and potentially continuing persistent/sticky connections. Monitor sticky behavior and remaining sessions; switching to `maintenance` has different semantics and can interrupt active flows immediately.
 
-Runtime API thay đổi trạng thái trong bộ nhớ HAProxy, không tự cập nhật file cấu hình trên đĩa. Automation/reload sau đó có thể khôi phục trạng thái theo cấu hình. Hãy đồng bộ desired state vào quy trình vận hành và bảo vệ admin socket; không mở socket quản trị ra mạng không tin cậy.
+Runtime API changes live only in HAProxy's memory, not on disk. Automation or reloads can revert state back to the config file. Sync desired state in your automation and restrict access to the admin socket; never expose admin sockets to untrusted networks.
 
-### 8.5. Traffic shifting theo trọng số
+### 8.5. Weighted Traffic Shifting
 
-Khi chuyển sang pool version mới, có thể tăng tỷ lệ traffic từng bước, ví dụ:
+When migrating to a new-version pool, ramp traffic gradually, for example:
 
-| Giai đoạn | Pool cũ | Pool mới | Điều kiện |
+| Phase | Old Pool | New Pool | Gate Condition |
 |---|---:|---:|---|
-| Baseline | 100% | 0% | Ghi nhận SLO và metrics |
-| Canary | 95% | 5% | Error/latency/CPU trong ngưỡng |
-| Mở rộng | 75% | 25% | Business checks và dependency ổn định |
-| Mở rộng tiếp | 50% | 50% | Không có regression |
-| Cutover | 0% | 100% | Đạt thời gian quan sát và rollback ready |
+| Baseline | 100% | 0% | Record SLOs and baseline metrics |
+| Canary | 95% | 5% | Errors/latency/CPU within thresholds |
+| Expansion | 75% | 25% | Business checks and dependencies stable |
+| Split | 50% | 50% | Zero regressions |
+| Cutover | 0% | 100% | Observation window passed and rollback ready |
 
-Đây là tỷ lệ minh họa, không phải công thức bắt buộc. Với workload nhạy cảm hoặc ít traffic, cần thiết kế tỷ lệ và thời gian quan sát khác.
+Percentages are illustrative, not rigid rules. Adjust steps and observation windows for sensitive or low-volume workloads.
 
-### 8.6. Tránh chuyển traffic khi schema chưa tương thích
+### 8.6. Avoid Shifting Traffic Across Incompatible Schemas
 
-Nếu version mới đã thay đổi database schema, message format hoặc session serialization, old/new pools có thể không chạy song song. Dùng expand-and-contract migration:
+If a new release alters database schemas, message formats, or session serialization, old and new pools may not run concurrently. Use expand-and-contract migrations:
 
-1. Thêm schema mới theo cách version cũ vẫn đọc/ghi được.
-2. Deploy ứng dụng mới tương thích cả schema cũ và mới.
-3. Chuyển traffic và quan sát.
-4. Sau khi không còn node cũ, mới loại bỏ cột/API cũ.
+1. Expand the schema so the old version continues reading/writing safely.
+2. Deploy the new application compatible with both old and new schemas.
+3. Shift traffic and monitor.
+4. Contract by removing old columns/APIs only after all old nodes are retired.
 
-Không cutover toàn bộ chỉ vì health endpoint trả 200.
+Never complete a full cutover based solely on a health endpoint returning 200.
 
-## 9. Tomcat Connector pause và resume
+## 9. Tomcat Connector Pause and Resume
 
-Tomcat Connector có các thao tác lifecycle pause() và resume(). Chúng có thể được điều khiển qua JMX hoặc từ code quản trị có quyền phù hợp. Đây là công cụ ở tầng Tomcat, không thay thế trạng thái drain của load balancer.
+Tomcat Connectors expose `pause()` and `resume()` lifecycle methods, callable via JMX or authorized administrative code. These are Tomcat-level controls and do not replace load balancer draining.
 
-### 9.1. Khi nào cân nhắc pause?
+### 9.1. When to Consider Pausing
 
-- Cần ngăn Connector tiếp tục nhận traffic trong một quy trình vận hành đã kiểm soát.
-- Cần tạm dừng một Connector riêng biệt mà không tắt toàn bộ Server.
-- Cần phối hợp với LB drain và đo trạng thái request/connection.
+- Preventing a Connector from accepting new traffic during a controlled maintenance procedure.
+- Pausing one specific Connector without shutting down the entire Server.
+- Coordinating with LB draining while tracking request and connection metrics.
 
-### 9.2. Pause không phải nút “đảm bảo mọi request hoàn tất”
+### 9.2. Pause Does Not Guarantee All Requests Have Completed
 
-API mô tả thao tác pause/resume của Connector, nhưng ứng dụng không nên suy luận rằng mọi loại request, keep-alive, async, WebSocket hoặc SSE đều đã được drain chỉ vì gọi pause thành công. Hành vi thực tế phụ thuộc protocol handler và trạng thái connection. Phải kiểm thử trên đúng Tomcat version và Connector đang dùng.
+The API defines Connector `pause()`/`resume()`, yet you must not assume every request type, keep-alive socket, async request, WebSocket, or SSE stream is drained simply because `pause()` succeeded. Actual behavior depends on protocol handler and connection state; test on your exact Tomcat version and Connector.
 
-### 9.3. Gọi qua JMX
+### 9.3. Invoking via JMX
 
-Tomcat đăng ký các thành phần lifecycle thành MBeans. Có thể dùng JMX client hoặc JMXProxyServlet được bảo vệ để truy vấn MBean và gọi operation.
+Tomcat registers lifecycle components as MBeans. Use a JMX client or a secured `JMXProxyServlet` to inspect MBeans and invoke operations.
 
-Mẫu lệnh JMXProxy:
+JMXProxy pattern:
 
 ~~~text
 GET /manager/jmxproxy/?invoke=BEANNAME&op=pause&ps=
 GET /manager/jmxproxy/?invoke=BEANNAME&op=resume&ps=
 ~~~
 
-BEANNAME phải lấy từ JMX query trên đúng instance, không đoán tên ObjectName. Manager JMX Proxy yêu cầu quyền quản trị thích hợp. Chỉ cho phép truy cập từ management network/loopback, bảo vệ bằng authentication và TLS, không public endpoint này ra Internet.
+Fetch the exact `BEANNAME` via JMX query on the target instance rather than guessing ObjectNames. Manager JMX Proxy requires administrative roles. Restrict access to management networks or loopback with authentication and TLS; never expose Manager endpoints to the Internet.
 
-### 9.4. Trình tự điều khiển
+### 9.4. Control Sequence
 
-1. Đưa node ra khỏi LB pool.
-2. Xác nhận LB đã ngừng chọn node.
-3. Kiểm tra active requests/long-lived connections.
-4. Nếu quy trình yêu cầu, gọi Connector.pause() qua kênh quản trị.
-5. Theo dõi metrics và logs.
-6. Sau khi xác nhận điều kiện dừng, stop Tomcat.
-7. Nếu hủy kế hoạch, gọi resume() và kiểm tra traffic phục hồi trước khi đưa node lại vào LB.
+1. Pull the node from the LB pool.
+2. Verify the LB stopped selecting the node.
+3. Inspect active requests and long-lived connections.
+4. If required by procedure, invoke `Connector.pause()` via management channel.
+5. Watch metrics and logs.
+6. Once stop conditions hold, stop Tomcat.
+7. If aborting maintenance, invoke `resume()` and verify traffic recovery before re-enabling the node in the LB.
 
-### 9.5. Không pause Connector trước khi LB được cập nhật mà không có kế hoạch
+### 9.5. Avoid Unplanned Connector Pauses While LB Considers Node Healthy
 
-Nếu LB vẫn coi node healthy và tiếp tục gửi request, pause có thể làm client nhận lỗi hoặc khiến LB đánh dấu backend fail. Trong rolling maintenance, thao tác LB drain thường phải diễn ra trước.
+If the LB still marks the node healthy and forwards requests, pausing the Connector causes client errors or forces the LB to fail health checks unexpectedly. In rolling maintenance, LB draining normally comes first.
 
-## 10. Cấu hình gracefulStopAwaitMillis trong Tomcat 10.1
+## 10. Configuring gracefulStopAwaitMillis in Tomcat 10.1
 
-Tomcat 10.1 có thuộc tính gracefulStopAwaitMillis trên StandardService. Khi dừng Service, Tomcat có thể yêu cầu các protocol handlers đóng server socket theo cách graceful và chờ các connections đóng trước khi dừng container hierarchy.
+Tomcat 10.1 adds `gracefulStopAwaitMillis` on `StandardService`. When stopping the Service, Tomcat instructs protocol handlers to close server sockets gracefully and waits for active connections to close before stopping the container hierarchy.
 
-### 10.1. Điều kiện quan trọng: bindOnInit
+### 10.1. Critical Requirement: bindOnInit
 
-Thuộc tính này chỉ áp dụng cho Connectors cấu hình bindOnInit="false". Mặc định bindOnInit là true. Với bindOnInit=true, socket được bind lúc Connector init và unbind khi destroy; với false, socket được bind lúc start và unbind lúc stop.
+This attribute applies only to Connectors configured with `bindOnInit="false"`. The default for `bindOnInit` is `true`. With `bindOnInit=true`, sockets bind at Connector `init` and unbind at `destroy`; with `false`, sockets bind at `start` and unbind at `stop`.
 
-Do đó, chỉ thêm gracefulStopAwaitMillis vào Service mà giữ nguyên Connector bindOnInit mặc định không tự kích hoạt thời gian chờ như mong đợi.
+Consequently, setting `gracefulStopAwaitMillis` on `<Service>` while leaving `bindOnInit` at its default `true` will not wait as expected.
 
-### 10.2. Ví dụ cấu hình
+### 10.2. Example Configuration
 
-Đây là fragment minh họa; giữ nguyên các Engine/Host/Realm/Valve và Connector attributes phù hợp môi trường:
+Illustrative fragment only; preserve all Engine/Host/Realm/Valve and Connector settings needed by your environment:
 
 ~~~xml
 <Service name="Catalina" gracefulStopAwaitMillis="30000">
@@ -410,31 +410,31 @@ Do đó, chỉ thêm gracefulStopAwaitMillis vào Service mà giữ nguyên Conn
 </Service>
 ~~~
 
-Trong ví dụ, Service chờ tối đa 30 giây để connections đóng. Đây là timeout minh họa, phải căn cứ vào request duration, LB drain delay và thời hạn của orchestrator/service manager.
+Here the Service waits up to 30 seconds for connections to close. Choose timeouts matching your request durations, LB drain delays, and orchestrator/service manager stop windows.
 
-Nếu không khai báo gracefulStopAwaitMillis, mặc định là 0; giá trị bằng 0 hoặc nhỏ hơn có nghĩa không chờ. Chỉ tăng giá trị sau khi đã kiểm thử drain trên đúng protocol handler và workload.
+If omitted, `gracefulStopAwaitMillis` defaults to `0`; values of `0` or less mean no wait. Increase it only after testing drain behavior on your actual protocol handler and workload.
 
-### 10.3. Điều gì xảy ra khi hết thời gian?
+### 10.3. What Happens When the Timeout Expires?
 
-Nếu connections chưa đóng hết khi hết gracefulStopAwaitMillis, quá trình stop tiếp tục. Đây là deadline, không phải bảo đảm rằng mọi request đã thành công. Cần ghi nhận connections còn lại và xác định loại công việc bị giữ.
+If connections remain open when `gracefulStopAwaitMillis` expires, shutdown proceeds anyway. It is a deadline, not a guarantee every request succeeded. Log lingering connections and investigate what work remained open.
 
-### 10.4. Không đặt timeout vô hạn
+### 10.4. Never Configure an Infinite Wait
 
-Một connection treo, WebSocket không đóng hoặc client không gửi FIN có thể khiến drain không kết thúc. Dùng thời hạn có giới hạn và cơ chế xử lý riêng cho long-lived sessions.
+A stalled socket, unclosed WebSocket, or client omitting FIN would hang shutdown indefinitely. Always enforce a finite deadline alongside dedicated handling for long-lived sessions.
 
-### 10.5. Không nhầm với connectionTimeout
+### 10.5. Do Not Confuse with connectionTimeout
 
-connectionTimeout kiểm soát thời gian Connector chờ request line sau khi accept connection. keepAliveTimeout kiểm soát thời gian chờ request kế tiếp trên keep-alive connection. gracefulStopAwaitMillis là thời gian Service chờ connections đóng trong lúc stop. Ba giá trị giải quyết ba việc khác nhau.
+`connectionTimeout` governs how long the Connector waits for the request line after accepting a socket. `keepAliveTimeout` governs waiting for the next request on an idle keep-alive socket. `gracefulStopAwaitMillis` governs how long the Service waits for connections to close during shutdown. Each solves a distinct problem.
 
-### 10.6. Cấu hình này không thay thế LB drain
+### 10.6. This Setting Does Not Replace LB Draining
 
-gracefulStopAwaitMillis không tự cập nhật backend state, không chuyển sticky sessions, không phát thông báo cho WebSocket clients và không kiểm tra readiness. Hãy drain tại LB trước, sau đó dùng thời gian chờ của Tomcat như một lớp bảo vệ bổ sung.
+`gracefulStopAwaitMillis` does not update LB backend state, migrate sticky sessions, signal WebSocket clients, or flip readiness probes. Always drain at the LB first, then rely on Tomcat's wait window as defense in depth.
 
-## 11. Dừng Tomcat qua lifecycle/service manager
+## 11. Stopping Tomcat via Lifecycle/Service Managers
 
-### 11.1. Linux chạy bằng catalina.sh
+### 11.1. Linux with catalina.sh
 
-Nếu Tomcat được chạy theo shell scripts và shutdown port đang bật, lệnh stop chuẩn:
+When running via shell scripts with the shutdown port enabled, the standard stop command is:
 
 ~~~sh
 CATALINA_HOME=/opt/tomcat
@@ -443,9 +443,9 @@ export CATALINA_HOME CATALINA_BASE
 "$CATALINA_HOME/bin/catalina.sh" stop
 ~~~
 
-Lệnh gửi shutdown command theo cấu hình Server. Đảm bảo chạy đúng user, CATALINA_BASE và instance. Không gửi shutdown command tới một Tomcat khác cùng host.
+This sends the shutdown command configured on `<Server>`. Run under the matching user, `CATALINA_BASE`, and instance. Never send a shutdown command to the wrong Tomcat instance on the same host.
 
-### 11.2. Linux chạy bằng systemd
+### 11.2. Linux with systemd
 
 ~~~sh
 systemctl status tomcat-orders.service
@@ -454,11 +454,11 @@ systemctl stop tomcat-orders.service
 systemctl status tomcat-orders.service
 ~~~
 
-Tên unit là ví dụ. Đọc unit thực tế để biết ExecStop gọi catalina.sh stop, Commons Daemon hay gửi signal. TimeoutStopSec/TimeoutStopUSec phải đủ cho drain deadline cộng thời gian cleanup. Nếu timeout quá ngắn, systemd có thể chuyển sang kill theo policy của unit.
+The unit name is illustrative. Inspect your real unit file to see whether `ExecStop` invokes `catalina.sh stop`, Commons Daemon, or sends a signal. `TimeoutStopSec`/`TimeoutStopUSec` must exceed your drain deadline plus cleanup time; if too short, systemd escalates to killing the process.
 
 ### 11.3. Windows Service
 
-Tomcat Windows Service thường được quản lý bởi Apache Commons Daemon/Procrun. Xác minh tên service và StopTimeout. Lệnh ví dụ:
+Tomcat Windows Services are commonly managed via Apache Commons Daemon/Procrun. Verify the exact service name and `StopTimeout`. Example commands:
 
 ~~~powershell
 Get-Service -Name TomcatOrders
@@ -466,40 +466,40 @@ Stop-Service -Name TomcatOrders
 Get-Service -Name TomcatOrders
 ~~~
 
-Tên TomcatOrders là ví dụ. Chỉ dừng đúng service đã xác nhận thuộc node đang drain. Kiểm tra Procrun StopTimeout và logs để biết service đã thoát graceful hay bị timeout.
+`TomcatOrders` is an example name. Stop only the verified service belonging to the draining node. Check Procrun's `StopTimeout` and logs to verify graceful exit vs. timeout.
 
-### 11.4. Shutdown port
+### 11.4. Shutdown Port
 
-Server.port trong server.xml là cổng nhận shutdown command. Nếu đặt port="-1", shutdown port bị vô hiệu. Cấu hình này phù hợp với một số service managers, nhưng catalina.sh/catalina.bat stop chuẩn không thể dùng shutdown port để dừng instance.
+`Server.port` in `server.xml` receives the shutdown command. Setting `port="-1"` disables the shutdown port. That suits certain service managers, though standard `catalina.sh`/`catalina.bat stop` cannot stop the instance via the port afterward.
 
-Trước khi thay đổi shutdown port, xác minh cơ chế stop/start của service manager. Không mở shutdown port ra mạng ngoài; giữ ở loopback hoặc tắt khi lifecycle manager không cần nó.
+Before modifying the shutdown port, confirm how your service manager stops and starts Tomcat. Never expose the shutdown port externally; restrict it to loopback or disable it when unused.
 
-### 11.5. Không dùng force kill làm bước mặc định
+### 11.5. Never Use Force Kill as the Default Stop Method
 
-kill -9, taskkill /F hoặc Stop-Process -Force bỏ qua shutdown hooks và application cleanup. Chỉ dùng theo incident policy khi process thực sự không thể kết thúc và người vận hành đã chấp nhận hậu quả. Trước đó hãy thu thread dump/logs, xác định request/job đang giữ process và áp dụng deadline.
+`kill -9`, `taskkill /F`, or `Stop-Process -Force` bypass shutdown hooks and application cleanup. Reserve forced kills for incident policy when a process refuses to exit and operators accept the impact. Always capture thread dumps and logs beforehand to identify what stalled shutdown, and enforce explicit deadlines.
 
-## 12. Thiết kế thời hạn drain
+## 12. Designing the Drain Time Budget
 
-Thời hạn tổng phải bao phủ các bước, không chỉ thời gian Tomcat chờ.
+The total budget must cover every phase, not just Tomcat's internal wait.
 
-Ví dụ một ngân sách thời gian:
+Illustrative time budget:
 
-| Giai đoạn | Thời gian minh họa |
+| Phase | Illustrative Duration |
 |---|---:|
-| LB propagation và xác nhận ngừng chọn node | 10 giây |
-| Chờ HTTP requests ngắn hoàn tất | 20 giây |
-| Chờ request nghiệp vụ dài/async | 30 giây |
-| Đóng WebSocket/SSE theo protocol | 15 giây |
-| Tomcat Service graceful wait | 30 giây |
-| Process cleanup và xác minh | 10 giây |
+| LB propagation and confirmation of zero new routing | 10 seconds |
+| Waiting for short HTTP requests to finish | 20 seconds |
+| Waiting for long/async business requests | 30 seconds |
+| Closing WebSocket/SSE streams per protocol | 15 seconds |
+| Tomcat Service graceful wait | 30 seconds |
+| Process cleanup and verification | 10 seconds |
 
-Các giai đoạn có thể chạy chồng lấn tùy hệ thống. Bảng là ví dụ để thiết kế deadline, không phải cấu hình khuyến nghị chung.
+Phases may overlap depending on architecture. Treat this table as a budgeting guide rather than universal defaults.
 
-### 12.1. Timeout lồng nhau
+### 12.1. Nested Timeouts
 
-Nếu LB deregistration delay là 60 giây nhưng systemd TimeoutStopSec chỉ 30 giây, process có thể bị kill trước khi LB kết thúc drain. Nếu orchestrator terminationGracePeriodSeconds ngắn hơn application shutdown window, application hook không có đủ thời gian.
+If the LB deregistration delay is 60 seconds while systemd's `TimeoutStopSec` is 30 seconds, the process gets killed before the LB finishes draining. If an orchestrator's `terminationGracePeriodSeconds` is shorter than the app shutdown window, shutdown hooks are cut short.
 
-Xếp thứ tự hợp lý:
+Enforce proper nesting:
 
 ~~~text
 Orchestrator termination grace
@@ -508,171 +508,171 @@ Orchestrator termination grace
      + process cleanup margin
 ~~~
 
-Tổng thời gian thực tế phải phù hợp với cách orchestrator thực hiện preStop, readiness propagation và signal delivery. Không cộng máy móc nếu các giai đoạn chạy song song; hãy đo bằng thử nghiệm.
+Total budgets must reflect how the orchestrator executes `preStop`, readiness propagation, and signal delivery. Measure real execution rather than mechanically summing overlapping stages.
 
-### 12.2. Grace period không thể lớn hơn mọi timeout bên ngoài một cách tùy tiện
+### 12.2. Grace Periods Cannot Override External Timeouts Arbitrarily
 
-Client, proxy, LB và orchestrator đều có timeout riêng. Nếu request nghiệp vụ có thể kéo dài 10 phút nhưng LB chỉ giữ connection 1 phút, tăng gracefulStopAwaitMillis lên 10 phút không ngăn LB đóng connection. Phải đồng bộ contract và timeout ở các tầng.
+Clients, proxies, LBs, and orchestrators enforce their own timeouts. If a request runs 10 minutes while the LB drops connections at 1 minute, setting `gracefulStopAwaitMillis` to 10 minutes will not stop the LB from closing the connection. Align timeouts and contracts across every hop.
 
-### 12.3. Deadline và force policy
+### 12.3. Deadlines and Force Policy
 
-Khi hết deadline:
+When the deadline expires:
 
-- Nếu còn một số request an toàn để chờ thêm, đánh giá tác động tới SLO và node capacity.
-- Nếu request đang giữ transaction, xác định commit/rollback state.
-- Nếu WebSocket còn mở, gửi close/reconnect signal nếu có thể.
-- Nếu process bị kẹt, thu thread dump và logs trước escalation.
-- Không kéo dài vô hạn chỉ vì active connection count chưa về 0.
+- If safe short requests are nearly finished, weigh SLO impact and remaining cluster capacity before extending briefly.
+- If requests hold open transactions, determine commit/rollback state.
+- If WebSockets remain open, send close/reconnect signals where supported.
+- If the process is hung, capture thread dumps and logs prior to escalation.
+- Never wait indefinitely solely because active connections have not hit zero.
 
-## 13. Quan sát tiến trình drain
+## 13. Monitoring Drain Progress
 
-Không chỉ dựa vào một health endpoint. Cần xem trạng thái ở LB, Tomcat và application.
+Do not rely on a single health endpoint. Monitor the LB, Tomcat, and application simultaneously.
 
-### 13.1. Chỉ số tại load balancer
+### 13.1. Load Balancer Metrics
 
-- Backend state: active, draining, disabled hoặc deregistered.
-- Số request mới được chọn vào node.
-- Số active connections và in-flight requests.
-- Số sticky-session requests còn quay lại node.
-- Connection close/timeout/reset.
-- Upstream 5xx/502/503 và retry rate.
+- Backend state: active, draining, disabled, or deregistered.
+- New requests routed to the node.
+- Active connections and in-flight requests.
+- Sticky-session requests still returning to the node.
+- Connection closes, timeouts, and resets.
+- Upstream 5xx/502/503 and retry rates.
 
-### 13.2. Chỉ số tại Tomcat
+### 13.2. Tomcat Metrics
 
-- Connector currentThreadCount/currentThreadsBusy.
-- GlobalRequestProcessor requestCount, errorCount, processingTime, bytesReceived/bytesSent.
-- Connector connection count và protocol-specific metrics.
-- Executor activeCount/queueSize nếu dùng shared Executor.
-- JVM heap/non-heap, GC pause, CPU và thread count.
-- Application active requests, async operations và background jobs.
+- Connector `currentThreadCount`/`currentThreadsBusy`.
+- `GlobalRequestProcessor` `requestCount`, `errorCount`, `processingTime`, `bytesReceived`/`bytesSent`.
+- Connector connection counts and protocol-specific gauges.
+- Executor `activeCount`/`queueSize` if using a shared Executor.
+- JVM heap/non-heap, GC pauses, CPU, and thread counts.
+- Application active requests, async operations, and background jobs.
 
-Tên/khả năng metrics phụ thuộc JMX exporter, monitoring agent và Tomcat version. Kiểm tra đúng MBeans/attributes trên instance thực tế.
+Exact metric names depend on JMX exporters, monitoring agents, and Tomcat version. Verify MBeans and attributes on the live instance.
 
-### 13.3. Chỉ số ứng dụng
+### 13.3. Application Metrics
 
-- Request đang chạy theo route và thời gian.
-- Transaction đang mở và transaction rollback.
-- Upload/download đang hoạt động.
-- AsyncContext đang chờ.
-- WebSocket/SSE active sessions.
-- Message queue consumer in-flight/unacked.
-- Scheduled/batch jobs đang chạy.
-- Session count và session creation rate.
+- Active requests by route and duration.
+- Open transactions and rollbacks.
+- Active uploads/downloads.
+- Pending `AsyncContext` instances.
+- Active WebSocket/SSE sessions.
+- Message queue consumer in-flight/unacked counts.
+- Running scheduled/batch jobs.
+- Session count and session creation rate.
 
-### 13.4. Access logs
+### 13.4. Access Logs
 
-Access log giúp biết request cuối cùng từ client/LB tới node và response status. Có thể bổ sung request ID, node identity và duration theo policy. Không ghi token, cookie, body nhạy cảm hoặc session ID nguyên vẹn nếu không cần.
+Access logs reveal the last requests reaching the node from clients/LBs along with response statuses. Include request ID, node identity, and duration per policy. Never log tokens, cookies, sensitive payloads, or raw session IDs unnecessarily.
 
-### 13.5. Xác nhận node không còn nhận request mới
+### 13.5. Confirming the Node Receives No New Requests
 
-Sau khi LB chuyển node sang drain:
+After placing the node in drain state on the LB:
 
-1. Kiểm tra backend state trên LB.
-2. Quan sát request rate theo node giảm về 0 hoặc chỉ còn traffic được phép.
-3. So access logs với request IDs mới.
-4. Gửi một probe management được kiểm soát nếu cần, không dùng public health endpoint làm phép thử traffic routing.
-5. Kiểm tra sticky sessions và long-lived connections còn tồn tại.
+1. Confirm backend state on the LB.
+2. Watch per-node request rates drop toward 0 or approved probe traffic only.
+3. Check access logs for new request IDs.
+4. Send a controlled management probe if needed without confusing public health checks for user routing.
+5. Monitor remaining sticky sessions and long-lived connections.
 
-## 14. Thực hành rolling restart một node
+## 14. Practice: Rolling Restart of a Node
 
-Giả sử có ba nodes orders-a, orders-b, orders-c sau LB. Mục tiêu là nâng cấp orders-a trước.
+Assume three nodes—`orders-a`, `orders-b`, `orders-c`—sit behind an LB, and `orders-a` is upgraded first.
 
-### Bước 1. Ghi baseline
+### Step 1. Capture Baseline
 
-Ghi lại:
+Record:
 
 - Tomcat/JDK/WAR versions.
-- Node IDs, LB pool và health status.
-- Traffic rate, p95/p99 latency, 5xx.
-- Active sessions/connections.
-- Capacity của orders-b và orders-c.
-- Phiên bản cấu hình và rollback artifact.
+- Node IDs, LB pool membership, and health status.
+- Traffic rate, p95/p99 latency, and 5xx rates.
+- Active sessions and connections.
+- Spare capacity on `orders-b` and `orders-c`.
+- Configuration versions and rollback artifacts.
 
-### Bước 2. Xác minh pool còn lại đủ capacity
+### Step 2. Verify Remaining Pool Capacity
 
-Kiểm tra orders-b và orders-c đang healthy, kết nối database/message broker còn headroom. Nếu không đủ capacity, scale thêm hoặc hoãn restart.
+Confirm `orders-b` and `orders-c` are healthy with database and message broker headroom. If capacity is tight, scale out or defer the restart.
 
-### Bước 3. Đưa orders-a vào drain
+### Step 3. Drain orders-a
 
-Đặt backend state theo LB, hoặc chuyển readiness false nếu LB sử dụng readiness đó. Chờ config propagation và xác minh không có request mới được chọn vào orders-a.
+Switch backend state on the LB or flip readiness to false if the LB honors it. Wait for config propagation and confirm zero new requests land on `orders-a`.
 
-### Bước 4. Chờ request và connection
+### Step 4. Wait for In-Flight Requests and Connections
 
-Theo dõi HTTP, async, upload/download, WebSocket, SSE, session affinity và background jobs. Gửi thông điệp maintenance/reconnect nếu application hỗ trợ.
+Track HTTP, async, uploads/downloads, WebSockets, SSE, sticky sessions, and background jobs. Broadcast maintenance/reconnect notices where supported.
 
-### Bước 5. Xác nhận điều kiện stop
+### Step 5. Confirm Stop Criteria
 
-Điều kiện có thể gồm:
+Criteria typically include:
 
-- Không còn request nghiệp vụ đang chạy.
-- Active HTTP connections đã về ngưỡng chấp nhận.
-- WebSocket/SSE đã đóng hoặc được chuyển reconnect.
-- Job/message consumer đã dừng nhận việc mới.
-- Transaction và resource pool không có operation chưa xử lý.
-- LB vẫn giữ node ở trạng thái drain.
+- Zero active business requests remaining.
+- Active HTTP connections down to acceptable bounds.
+- WebSockets/SSE closed or reconnected elsewhere.
+- Background jobs and message consumers stopped polling.
+- No pending transactions or resource pool holds.
+- LB still holds the node in drain state.
 
-### Bước 6. Stop Tomcat
+### Step 6. Stop Tomcat
 
-Dùng catalina.sh stop, systemd hoặc Windows Service theo cách node được quản lý. Cho process thời gian cleanup đã thiết kế. Không force kill khi chưa hết deadline và chưa thu bằng chứng.
+Stop via `catalina.sh stop`, systemd, or Windows Service per node setup. Give the process its configured cleanup window. Avoid force kills before deadline expiry and evidence capture.
 
-### Bước 7. Upgrade/deploy
+### Step 7. Upgrade/Deploy
 
-Thay distribution/WAR/config theo release procedure. Kiểm tra quyền file, CATALINA_BASE, JDK, secrets, ports, JNDI resources và các cấu hình node-specific.
+Update binaries, WARs, or configs per release procedure. Verify file permissions, `CATALINA_BASE`, JDK, secrets, ports, JNDI resources, and node-specific settings.
 
-### Bước 8. Start và warm up
+### Step 8. Start and Warm Up
 
-Khởi động Tomcat, chờ startup hoàn tất, kiểm tra logs. Gọi readiness, kiểm tra database/JNDI, cache, authentication, JSP/JSTL và WebSocket endpoint. Nếu có warm-up, giới hạn load để không làm quá tải node mới.
+Start Tomcat, wait for startup completion, and inspect logs. Call readiness, verify database/JNDI, caches, auth, JSP/JSTL, and WebSocket endpoints. Keep warm-up load bounded so the cold node is not overwhelmed.
 
-### Bước 9. Canary traffic
+### Step 9. Canary Traffic
 
-Đưa một phần traffic nhỏ vào node mới nếu LB hỗ trợ. Theo dõi 5xx, latency, thread/heap, DB connections và business transactions. Đừng đưa 100% ngay sau một lần curl 200.
+Route a small traffic fraction to the updated node if the LB supports weights. Watch 5xx errors, latency, threads/heap, DB connections, and business metrics. Never jump straight to 100% after one `curl` 200.
 
-### Bước 10. Đưa node về pool
+### Step 10. Return Node to Pool
 
-Khi đạt acceptance criteria, đánh dấu node healthy/active. Xác minh traffic thực sự tới node mới và metrics ổn định.
+Once acceptance criteria pass, mark the node healthy/active. Confirm traffic flows to the upgraded node and metrics stay stable.
 
-### Bước 11. Tiếp tục node kế tiếp
+### Step 11. Proceed to the Next Node
 
-Chỉ drain orders-b khi orders-a đã hoạt động ổn định và pool còn đủ capacity. Lặp lại từng node.
+Drain `orders-b` only after `orders-a` stabilizes and pool capacity stays healthy. Repeat one node at a time.
 
-## 15. Thực hành blue-green traffic cutover
+## 15. Practice: Blue-Green Traffic Cutover
 
-Blue-green dùng hai pool:
+Blue-green uses two pools:
 
 ~~~text
-Blue  = pool version hiện tại
-Green = pool version mới
+Blue  = current version pool
+Green = new version pool
 ~~~
 
-Quy trình:
+Workflow:
 
-1. Deploy Green và chạy smoke/integration tests mà chưa nhận traffic người dùng.
-2. Xác nhận database/schema tương thích với Blue trong thời gian song song.
-3. Chuyển một tỷ lệ nhỏ traffic sang Green.
-4. Theo dõi SLO và business metrics.
-5. Tăng tỷ lệ theo từng bước.
-6. Khi Green nhận toàn bộ traffic và ổn định, drain Blue.
-7. Giữ Blue có thể khôi phục trong rollback window.
-8. Sau khi hết rollback window, mới cleanup Blue và contract schema cũ.
+1. Deploy Green and run smoke/integration tests prior to user traffic.
+2. Confirm database/schema compatibility with Blue during parallel operation.
+3. Shift a small slice of traffic to Green.
+4. Monitor SLOs and business metrics.
+5. Ramp traffic in steps.
+6. Once Green carries 100% traffic stably, drain Blue.
+7. Keep Blue ready to restore during the rollback window.
+8. Only after the rollback window passes, decommission Blue and contract old schema items.
 
-### 15.1. Session và WebSocket trong blue-green
+### 15.1. Sessions and WebSockets in Blue-Green
 
-Session được tạo trên Blue có thể không đọc được trên Green nếu session store hoặc serialized classes không tương thích. WebSocket connections đã handshake với Blue vẫn gắn với node Blue tới khi đóng. Cần chiến lược:
+Sessions created on Blue may be unreadable on Green if session stores or serialized classes diverge. WebSockets connected to Blue stay pinned to Blue nodes until closed. Plan for:
 
-- Shared/external session store có schema tương thích.
-- Client reconnect và khôi phục state.
-- Message schema backward/forward compatible.
-- LB stickiness và routing rules trong giai đoạn song song.
+- Shared/external session stores with compatible schemas.
+- Client reconnection and state restoration.
+- Backward/forward-compatible message schemas.
+- LB stickiness and routing rules during overlap.
 
-### 15.2. Khi rollback
+### 15.2. Rolling Back
 
-Nếu Green lỗi, chuyển traffic về Blue theo LB. Không cần restart toàn bộ Blue nếu nó vẫn healthy. Giữ Green ngoài pool để điều tra, lưu logs/metrics và artifact checksum. Nếu database đã thay đổi schema, rollback application phải tương thích schema mới; tránh hạ schema ngay khi chưa biết data đã được ghi theo format mới hay chưa.
+If Green fails, shift traffic back to Blue via the LB. Keep Blue running without restarting while it remains healthy. Keep Green out of rotation for investigation, preserving logs, metrics, and artifact checksums. If database schemas changed, application rollbacks must remain compatible with the new schema; never blindly run destructive schema rollbacks once new-format data may exist.
 
-## 16. Kubernetes: preStop, readiness và termination grace
+## 16. Kubernetes: preStop, Readiness, and Termination Grace
 
-Trong Kubernetes, Pod termination có thể kích hoạt readiness changes, preStop hook và gửi termination signal tới container. Thứ tự/thời gian chính xác phụ thuộc kubelet, endpoint propagation và cấu hình Pod.
+In Kubernetes, Pod termination triggers readiness removal, `preStop` hooks, and termination signals to containers. Exact timing and sequencing depend on kubelet, endpoint propagation, and Pod settings.
 
-Ví dụ minh họa:
+Illustrative fragment:
 
 ~~~yaml
 spec:
@@ -687,281 +687,281 @@ spec:
               - /opt/app/bin/drain-and-wait.sh
 ~~~
 
-Đây là fragment, không phải manifest hoàn chỉnh. Script cần:
+This is a fragment, not a complete manifest. The script should:
 
-1. Đánh dấu application readiness false.
-2. Chờ EndpointSlice/LB propagation trong khoảng giới hạn.
-3. Chờ active requests và long-lived connections theo policy.
-4. Kết thúc trước khi hết terminationGracePeriodSeconds.
+1. Mark application readiness false.
+2. Wait a bounded time for EndpointSlice/LB propagation.
+3. Wait for active requests and long-lived connections per policy.
+4. Exit before `terminationGracePeriodSeconds` elapses.
 
-### 16.1. Tránh preStop sleep cố định mà không kiểm tra trạng thái
+### 16.1. Avoid Blind Fixed Sleeps Without Checking State
 
-Một lệnh sleep 30 giây có thể quá ngắn khi endpoint propagation chậm hoặc lãng phí thời gian khi node đã drain xong. Nên poll trạng thái readiness/active requests với deadline và log lý do thoát.
+A hardcoded `sleep 30` may be too short when endpoint propagation lags or waste time when draining finishes early. Poll readiness and active request gauges with a deadline and log exit reasons.
 
-### 16.2. Signal và process
+### 16.2. Signals and Processes
 
-Container entrypoint phải truyền signal tới JVM/Tomcat process chính (exec form hoặc init phù hợp). Nếu shell wrapper giữ PID 1 và không forward signal, Tomcat có thể không nhận SIGTERM như mong đợi.
+Container entrypoints must forward signals to the main JVM/Tomcat process (`exec` form or a proper init). If a shell wrapper keeps PID 1 without forwarding signals, Tomcat may never receive `SIGTERM` as expected.
 
 ### 16.3. terminationGracePeriodSeconds
 
-Giá trị phải lớn hơn thời gian drain + shutdown + cleanup. Khi hết grace period, kubelet có thể gửi SIGKILL. Kiểm tra preStop execution time nằm trong grace period và không cộng thêm thời gian một cách sai lầm.
+Set it higher than drain + shutdown + cleanup time. Once the grace period expires, kubelet sends `SIGKILL`. Remember that `preStop` execution time runs inside `terminationGracePeriodSeconds` rather than adding onto it.
 
-### 16.4. Pod disruption budget
+### 16.4. Pod Disruption Budgets
 
-PodDisruptionBudget giúp giới hạn số Pods bị gián đoạn tự nguyện trong một số hoạt động eviction. Nó không thay thế readiness, capacity checks, application drain hoặc xử lý long-lived connections.
+`PodDisruptionBudget` caps voluntary Pod evictions during cluster operations. It does not replace readiness checks, capacity planning, application draining, or long-lived connection handling.
 
-## 17. Docker và service managers
+## 17. Docker and Service Managers
 
-### 17.1. Docker stop timeout
+### 17.1. Docker Stop Timeout
 
-Docker stop gửi signal dừng tới container và chờ timeout trước khi force kill. Cần xác minh entrypoint, signal được JVM nhận, shutdown hooks và timeout. Nếu process không phải PID 1 hoặc wrapper không forward signal, graceful shutdown có thể không chạy.
+`docker stop` sends a stop signal and waits for the timeout before force-killing. Verify your entrypoint, whether the JVM receives the signal, shutdown hook execution, and timeout sizing. If Tomcat is not PID 1 or a wrapper swallows signals, graceful shutdown will not trigger.
 
-### 17.2. Compose rolling maintenance
+### 17.2. Compose Rolling Maintenance
 
-Compose trên một host không tự tạo một LB có drain semantics đầy đủ. Nếu dùng reverse proxy phía trước, cần điều khiển proxy/backend state trước khi docker stop. Không dùng docker compose down cho cả stack khi chỉ muốn thay một Tomcat node.
+Single-host Docker Compose does not provide an LB with full drain semantics on its own. With a reverse proxy in front, update proxy/backend state before running `docker stop`. Never run `docker compose down` across the entire stack when replacing just one Tomcat node.
 
 ### 17.3. systemd TimeoutStopSec
 
-Đặt TimeoutStopSec phù hợp với tổng shutdown deadline. Nếu unit gọi catalina.sh stop, script và service manager phải phối hợp đúng; nếu unit gửi SIGTERM, xác minh Tomcat JVM xử lý signal theo cách mong muốn.
+Size `TimeoutStopSec` to fit the entire shutdown deadline. If the unit calls `catalina.sh stop`, ensure script and manager coordinate cleanly; if systemd sends `SIGTERM`, verify the Tomcat JVM handles it as expected.
 
 ### 17.4. Windows Procrun StopTimeout
 
-Procrun có StopTimeout để chờ service thoát graceful. Đảm bảo timeout đủ dài và StopMethod/StopMode phù hợp với cách service được cài đặt. Ghi logs của Commons Daemon và Tomcat để phân biệt lỗi service wrapper với lỗi ứng dụng.
+Procrun uses `StopTimeout` to wait for graceful service exit. Set the timeout sufficiently high and verify `StopMethod`/`StopMode` match how the service was installed. Check both Commons Daemon logs and Tomcat logs to distinguish wrapper errors from application errors.
 
-## 18. Failure scenarios và cách xử lý
+## 18. Failure Scenarios and Remediation
 
-| Tình huống | Dấu hiệu | Hành động |
+| Scenario | Symptoms | Action |
 |---|---|---|
-| LB vẫn gửi request mới | Request rate không giảm | Kiểm tra backend state, health propagation, sticky sessions |
-| Drain kéo dài | Active connections không giảm | Phân loại HTTP keep-alive, WebSocket, SSE, upload, async |
-| Request bị 502 khi drain | LB đóng socket quá sớm hoặc backend stop sớm | So drain delay, timeout và shutdown sequence |
-| Session mất sau chuyển node | Người dùng logout hoặc mất state | Kiểm tra stickiness, replication/store, session serialization |
-| WebSocket reconnect storm | Nhiều client reconnect cùng lúc | Backoff/jitter, gradual node rotation, close signaling |
-| Node khác quá tải | CPU/p99/5xx tăng sau khi rút node | Dừng rollout, đưa traffic/capacity về cân bằng |
-| Tomcat không stop | Thread/job/socket còn sống | Thread dump, JMX, application executor và deadline |
-| systemd force-kill | Service timeout trước Tomcat cleanup | Tăng/điều chỉnh TimeoutStopSec, sửa ExecStop |
-| Node mới không Ready | Health dependency fail | Giữ ngoài pool, kiểm tra startup logs/config/JNDI |
-| Rollback lỗi | Schema/protocol mới không tương thích | Dùng backward-compatible migration và rollback artifact |
-| Shutdown port không hoạt động | catalina.sh stop không dừng | Kiểm tra Server.port=-1 và service manager |
-| Một Connector vẫn nhận traffic | Chỉ drain HTTP nhưng AJP/HTTPS còn mở | Inventory tất cả Connectors/LB paths |
+| LB continues sending new requests | Request rate fails to drop | Check backend state, health propagation, sticky sessions |
+| Drain stalls | Active connections do not fall | Classify HTTP keep-alive, WebSocket, SSE, upload, async |
+| Requests return 502 during drain | LB closes sockets early or backend stops early | Compare drain delay, timeouts, and stop ordering |
+| Sessions lost after node switch | Users logged out or state missing | Check stickiness, replication/store, session serialization |
+| WebSocket reconnect storm | Many clients reconnect simultaneously | Add backoff/jitter, stagger node rotation, send close signals |
+| Surviving nodes overload | CPU/p99/5xx spike after pulling node | Halt rollout, rebalance traffic or add capacity |
+| Tomcat hangs on stop | Lingering threads/jobs/sockets | Capture thread dumps, check JMX, app executors, and deadlines |
+| systemd force-kills process | Service timeout shorter than Tomcat cleanup | Increase/tune `TimeoutStopSec`, verify `ExecStop` |
+| Upgraded node stays Not Ready | Health dependency failing | Keep out of pool, check startup logs/config/JNDI |
+| Rollback fails | Incompatible new schema/protocol | Use backward-compatible migrations and artifact rollback |
+| Shutdown port unresponsive | `catalina.sh stop` fails to stop | Check `Server.port=-1` and service manager |
+| Another Connector still serves traffic | HTTP drained while AJP/HTTPS stays open | Inventory every Connector and LB path |
 
-### 18.1. Request đang xử lý lâu bất thường
+### 18.1. Unusually Slow In-Flight Requests
 
-Kiểm tra access log, request URI đã làm sạch, thread dump, database query, external HTTP call và lock contention. Xác định request có thể kết thúc tự nhiên, cần cancel hay cần tiếp tục chờ. Không interrupt mọi thread cùng lúc; thread có thể đang giữ transaction hoặc tài nguyên.
+Check access logs, sanitized request URIs, thread dumps, database queries, external HTTP calls, and lock contention. Decide whether requests can finish naturally, should be canceled, or need extra wait time. Never interrupt all threads indiscriminately while some hold active transactions or resources.
 
-### 18.2. Connection count không về zero
+### 18.2. Connection Count Never Reaches Zero
 
-Phân loại connection:
+Categorize open connections:
 
-- Keep-alive idle.
+- Idle keep-alive sockets.
 - HTTP/2 multiplexed connections.
-- WebSocket.
-- SSE.
-- Client upload/download.
-- Connection đang đọc request body.
-- Connection từ health checks/monitoring.
+- WebSockets.
+- SSE streams.
+- Client uploads/downloads.
+- Connections reading request bodies.
+- Health-check and monitoring probes.
 
-Đặt keepAliveTimeout hợp lý cho workload và policy. Đừng hạ timeout ngay trong maintenance nếu chưa biết tác động tới client.
+Set `keepAliveTimeout` appropriately for workload and policy. Avoid lowering timeouts abruptly mid-maintenance without assessing client impact.
 
-### 18.3. Một số request vẫn tới node đã drain
+### 18.3. Requests Still Trickle Into a Drained Node
 
-LB có thể có propagation delay, sticky sessions hoặc client đang dùng connection đã mở. Kiểm tra request timestamps và nguồn gửi. Nếu LB dùng connection reuse tới backend, cần xem backend connection pool/connection draining behavior của LB.
+The LB may experience propagation lag, honor sticky sessions, or reuse pre-opened backend connections. Inspect request timestamps and source IPs. When LBs pool backend connections, examine their backend connection pool draining rules.
 
-### 18.4. Node đã stop nhưng client còn nhận response cũ
+### 18.4. Node Stopped While Clients Still Receive Responses
 
-Client hoặc proxy có thể retry tới node khác, cache response hoặc giữ connection. Correlate request ID, backend node ID và version để xác định response tới từ đâu. Không dùng một response 200 đơn lẻ làm bằng chứng node cũ vẫn nhận traffic.
+Clients or proxies may retry onto healthy nodes, serve cached responses, or reuse connections. Correlate request IDs, backend node IDs, and versions to see which node actually replied. Never treat a single HTTP 200 as proof the stopped node is still serving.
 
-## 19. Rollback và quyết định dừng rollout
+## 19. Rollback and Stop-Rollout Criteria
 
-### 19.1. Điều kiện dừng rollout
+### 19.1. Criteria to Halt Rollout
 
-- Error rate vượt ngưỡng.
-- p95/p99 latency tăng kéo dài.
-- Database pool exhaustion hoặc downstream throttling.
-- Readiness fail trên node mới.
-- WebSocket/SSE disconnect vượt ngưỡng.
-- Session errors hoặc authentication failures tăng.
-- Node còn lại thiếu capacity.
+- Error rate exceeds threshold.
+- Sustained p95/p99 latency spike.
+- Database pool exhaustion or downstream throttling.
+- Readiness failures on upgraded nodes.
+- Excessive WebSocket/SSE disconnects.
+- Rising session errors or authentication failures.
+- Remaining nodes running out of capacity.
 
-### 19.2. Rollback trước khi stop node cũ
+### 19.2. Rolling Back Before Stopping Old Nodes
 
-Nếu node cũ vẫn đang chạy và healthy, có thể đưa traffic về node cũ theo LB. Không cần stop node cũ cho đến khi phiên bản mới được xác minh. Nếu node cũ đã stop, khởi động lại với artifact/config cũ và xác minh readiness trước khi rejoin.
+When old nodes remain running and healthy, shift traffic back via the LB without restarting them. Keep old nodes alive until new versions pass verification. If old nodes were already stopped, start them with the previous artifact/config and verify readiness before rejoining.
 
-### 19.3. Không rollback schema một cách mù quáng
+### 19.3. Never Roll Back Schemas Blindly
 
-Nếu version mới đã ghi dữ liệu vào schema mới, rollback code có thể không đọc được. Dùng migration expand/contract và backup/restore plan đã được kiểm thử. Giữ compatibility layer trong khoảng thời gian hai version cùng tồn tại.
+If the new version wrote data to new schema structures, rolled-back code may fail to read it. Rely on expand/contract migrations alongside tested backup/restore plans. Maintain compatibility layers across overlapping releases.
 
-### 19.4. Sau rollback
+### 19.4. Post-Rollback Actions
 
-Giữ node lỗi ngoài LB, thu logs/thread dump/metrics, so config và artifact checksum, tạo incident record. Không tự động re-enable một node chỉ vì process đã start.
+Keep the faulty node out of the LB, gather logs/thread dumps/metrics, compare config and artifact checksums, and open an incident record. Never automatically re-enable a node simply because its process restarted.
 
-## 20. Bài thực hành staging: graceful shutdown có kiểm chứng
+## 20. Staging Lab: Verified Graceful Shutdown
 
-Thực hành trong môi trường test có ít nhất hai Tomcat nodes hoặc một LB giả lập. Không cố tình dừng node production để học quy trình.
+Practice in a test environment with at least two Tomcat nodes or a simulated LB. Never deliberately stop production nodes merely to rehearse procedures.
 
-### Bài 1. Đo baseline
+### Lab 1. Baseline Measurement
 
-1. Chạy hai Tomcat nodes với cùng WAR.
-2. Đưa cả hai vào LB pool.
-3. Gửi tải HTTP đều và tạo một số session.
-4. Ghi request rate, latency, 5xx, active connections và session counts.
+1. Run two Tomcat nodes with the identical WAR.
+2. Register both in the LB pool.
+3. Generate steady HTTP traffic and establish several sessions.
+4. Record request rate, latency, 5xx errors, active connections, and session counts.
 
-**Tiêu chí:** xác định được node ID trong logs và biết cách quan sát traffic phân phối.
+**Criterion:** identify each node ID in logs and observe balanced traffic distribution.
 
-### Bài 2. Drain một node
+### Lab 2. Draining One Node
 
-1. Chọn node A.
-2. Đặt readiness false hoặc chuyển A sang drain state trên LB.
-3. Xác nhận request mới được gửi tới node B.
-4. Giữ một HTTP request test có thời gian xử lý dài.
-5. Quan sát request A hoàn tất và connection count giảm.
+1. Pick node A.
+2. Set readiness false or move A into drain state on the LB.
+3. Confirm new requests route exclusively to node B.
+4. Keep a long-running test HTTP request active on A.
+5. Watch A finish that request and drop its connection count.
 
-**Tiêu chí:** node A không còn nhận công việc mới, request đang chạy được xử lý theo policy.
+**Criterion:** node A receives zero new work while in-flight requests finish per policy.
 
-### Bài 3. Kiểm tra keep-alive
+### Lab 3. Testing Keep-Alive
 
-1. Dùng client giữ HTTP keep-alive.
-2. Đưa node vào drain.
-3. Gửi request tiếp theo trên cùng client connection.
-4. Quan sát LB và Tomcat xử lý connection đã tồn tại.
+1. Use a client maintaining HTTP keep-alive.
+2. Put the node into drain state.
+3. Send another request over the existing client connection.
+4. Observe how the LB and Tomcat handle the already-open connection.
 
-**Tiêu chí:** hiểu LB drain có ảnh hưởng thế nào tới connection đã mở và request kế tiếp.
+**Criterion:** understand how LB draining affects open connections and follow-up requests.
 
-### Bài 4. Kiểm tra WebSocket/SSE
+### Lab 4. Testing WebSockets/SSE
 
-1. Mở WebSocket/SSE connection tới node A.
-2. Drain A khỏi LB.
-3. Gửi maintenance signal hoặc đóng connection theo policy.
-4. Xác nhận client reconnect tới node B.
-5. Kiểm tra state/message không bị lặp hoặc mất ngoài dự kiến.
+1. Open a WebSocket or SSE connection to node A.
+2. Drain A from the LB.
+3. Emit a maintenance signal or close the connection per policy.
+4. Confirm the client reconnects to node B.
+5. Verify state/messages are neither duplicated nor lost unexpectedly.
 
-**Tiêu chí:** không có kết nối dài hạn giữ node vô thời hạn; client phục hồi đúng contract.
+**Criterion:** long-lived connections never pin the node indefinitely, and clients recover per contract.
 
-### Bài 5. Kiểm tra gracefulStopAwaitMillis
+### Lab 5. Testing gracefulStopAwaitMillis
 
-1. Dùng Tomcat staging version hỗ trợ thuộc tính.
-2. Đặt Connector bindOnInit=false và cấu hình gracefulStopAwaitMillis.
-3. Tạo connection test đang hoạt động.
-4. Thực hiện stop bằng lifecycle manager.
-5. Quan sát thời gian chờ, log và số connection còn lại khi timeout.
+1. Use a staging Tomcat version supporting the attribute.
+2. Set `bindOnInit=false` on the Connector and configure `gracefulStopAwaitMillis`.
+3. Hold an active test connection open.
+4. Trigger stop via your lifecycle manager.
+5. Observe wait duration, logs, and remaining connections at timeout.
 
-**Tiêu chí:** phân biệt thời gian chờ của Service với LB drain và application-level graceful handling.
+**Criterion:** distinguish Service wait time from LB draining and application-level graceful handling.
 
-### Bài 6. Thử timeout
+### Lab 6. Testing Timeout Expiry
 
-1. Tạo một request test kéo dài hơn graceful wait.
-2. Bắt đầu drain.
-3. Để deadline hết.
-4. Ghi nhận request/connection còn lại và kết quả stop.
-5. Xác định cách application rollback/cancel/retry.
+1. Start a test request lasting longer than the graceful wait budget.
+2. Begin draining.
+3. Let the deadline expire.
+4. Record remaining requests/connections and the stop outcome.
+5. Verify application rollback, cancellation, or retry handling.
 
-**Tiêu chí:** hiểu rằng graceful wait có deadline và process vẫn có thể dừng khi request chưa hoàn tất.
+**Criterion:** recognize that graceful wait enforces a finite deadline and the process still stops even if work remains unfinished.
 
-### Bài 7. Rolling restart
+### Lab 7. Rolling Restart
 
 1. Drain node A.
-2. Stop, nâng cấp và start A.
-3. Kiểm tra readiness, JSP/API/DB/WebSocket.
-4. Canary traffic vào A.
-5. Đưa A về pool.
-6. Chỉ sau khi A ổn định mới lặp với B.
+2. Stop, upgrade, and start A.
+3. Verify readiness, JSP/API/DB/WebSockets.
+4. Send canary traffic to A.
+5. Return A to the pool.
+6. Only once A stabilizes, repeat for node B.
 
-**Tiêu chí:** không có thời điểm cả hai nodes cùng unavailable và không vượt capacity.
+**Criterion:** neither node is unavailable simultaneously and capacity stays within bounds.
 
-## 21. Checklist vận hành trước, trong và sau shutdown
+## 21. Pre-, During-, and Post-Shutdown Operations Checklist
 
-### Trước khi drain
+### Before Draining
 
-- [ ] Có change window, người trực và rollback owner.
-- [ ] Đúng node, service, CATALINA_BASE và Tomcat version.
-- [ ] Các nodes còn lại healthy và đủ capacity.
-- [ ] LB có chế độ drain đã được xác minh.
-- [ ] Readiness và liveness tách biệt.
-- [ ] Có metric active requests/connections/sessions.
-- [ ] Có policy cho WebSocket/SSE/async/upload/background jobs.
-- [ ] Session state và retry/idempotency đã được đánh giá.
-- [ ] Timeout của LB, Tomcat, service manager/orchestrator được đồng bộ.
-- [ ] Artifact/config cũ có thể rollback.
+- [ ] Approved change window, operator, and rollback owner assigned.
+- [ ] Confirmed target node, service, `CATALINA_BASE`, and Tomcat version.
+- [ ] Surviving nodes are healthy with adequate spare capacity.
+- [ ] LB drain behavior verified.
+- [ ] Readiness and liveness endpoints separated.
+- [ ] Metrics available for active requests/connections/sessions.
+- [ ] Policies defined for WebSockets/SSE/async/uploads/background jobs.
+- [ ] Session state and retry/idempotency behavior evaluated.
+- [ ] LB, Tomcat, and service manager/orchestrator timeouts properly nested.
+- [ ] Previous artifacts and configs staged for rollback.
 
-### Trong khi drain
+### During Draining
 
-- [ ] Đã ngừng chọn node cho traffic mới.
-- [ ] Request rate mới tới node giảm theo kỳ vọng.
-- [ ] Theo dõi sticky sessions và connection reuse.
-- [ ] Active requests/async jobs giảm.
-- [ ] WebSocket/SSE được thông báo và đóng/reconnect theo policy.
-- [ ] Background consumers ngừng nhận việc mới.
-- [ ] Không có tăng bất thường 5xx/latency trên nodes còn lại.
-- [ ] Không dừng process trước khi đạt điều kiện stop hoặc hết deadline.
+- [ ] Node excluded from new traffic selection.
+- [ ] New request rate to the node drops as expected.
+- [ ] Sticky sessions and connection reuse monitored.
+- [ ] Active requests and async jobs decreasing.
+- [ ] WebSockets/SSE notified and closing/reconnecting per policy.
+- [ ] Background consumers stopped polling new work.
+- [ ] No abnormal 5xx or latency spikes on surviving nodes.
+- [ ] Process not stopped before stop criteria pass or deadline expires.
 
-### Sau khi stop
+### After Stopping
 
-- [ ] Tomcat process đã thoát theo lifecycle manager.
-- [ ] Connector ports đóng.
-- [ ] LB vẫn giữ node ngoài pool.
-- [ ] Logs không có shutdown exception nghiêm trọng chưa xử lý.
-- [ ] Upgrade/deploy hoàn tất trên đúng CATALINA_BASE.
-- [ ] Node start và readiness pass.
-- [ ] Smoke tests và business checks pass.
-- [ ] Canary traffic không làm SLO xấu đi.
-- [ ] Node được đưa lại pool có kiểm soát.
-- [ ] Chỉ chuyển sang node kế tiếp khi pool ổn định.
+- [ ] Tomcat process exited cleanly per lifecycle manager.
+- [ ] Connector ports closed.
+- [ ] LB keeps the node out of rotation.
+- [ ] Logs show no unhandled critical shutdown exceptions.
+- [ ] Upgrade/deployment applied to the exact `CATALINA_BASE`.
+- [ ] Node started and readiness passes.
+- [ ] Smoke tests and business checks pass.
+- [ ] Canary traffic preserves SLOs.
+- [ ] Node returned to pool under observation.
+- [ ] Proceed to the next node only once the pool stabilizes.
 
-## 22. Câu hỏi tự ôn tập
+## 22. Self-Review Questions
 
-**Câu 1.** Vì sao không thể chỉ gọi catalina.sh stop khi node vẫn nằm trong LB pool?
+**Q1.** Why can you not simply run `catalina.sh stop` while a node remains in the LB pool?
 
-**Gợi ý:** LB vẫn có thể gửi request mới trong lúc shutdown; client có thể nhận lỗi và request đang chạy bị ngắt. Cần drain traffic trước.
+**Hint:** The LB may still route new requests during shutdown; clients receive errors and active requests get severed. Drain traffic first.
 
-**Câu 2.** Readiness false có tự chờ request hiện tại hoàn tất không?
+**Q2.** Does setting readiness to false automatically wait for active requests to finish?
 
-**Gợi ý:** Không. Nó chỉ báo node không nên nhận traffic mới; hành vi drain phụ thuộc LB/orchestrator.
+**Hint:** No. It only signals the node should not receive new traffic; draining depends on the LB/orchestrator.
 
-**Câu 3.** gracefulStopAwaitMillis của Tomcat 10.1 có điều kiện gì?
+**Q3.** What precondition applies to `gracefulStopAwaitMillis` in Tomcat 10.1?
 
-**Gợi ý:** Chỉ áp dụng với Connector bindOnInit=false; mặc định bindOnInit=true. Khi hết thời gian, Service tiếp tục stop.
+**Hint:** It applies only to Connectors with `bindOnInit=false`; the default is `bindOnInit=true`. Once expired, Service shutdown continues.
 
-**Câu 4.** Connector.pause() có thay thế LB drain không?
+**Q4.** Does `Connector.pause()` replace LB draining?
 
-**Gợi ý:** Không. Pause/resume là thao tác Connector; LB cần được cập nhật để ngừng chọn node và xử lý connections theo policy.
+**Hint:** No. Pause/resume acts on the Connector; the LB must still be updated to stop routing new traffic and handle connections per policy.
 
-**Câu 5.** Vì sao WebSocket cần xử lý riêng?
+**Q5.** Why do WebSockets require separate handling?
 
-**Gợi ý:** Nó là kết nối lâu dài và có thể không tự kết thúc. Ứng dụng cần signal/close/reconnect và phục hồi state.
+**Hint:** They are long-lived connections that may never terminate on their own. Apps need close signaling, reconnection, and state recovery.
 
-**Câu 6.** Vì sao sticky sessions làm drain lâu?
+**Q6.** Why do sticky sessions lengthen drain times?
 
-**Gợi ý:** LB có thể tiếp tục gửi client có JSESSIONID về node cũ dù đã ngừng tạo session mới trên node đó.
+**Hint:** The LB may keep routing clients holding `JSESSIONID` back to the old node even after stopping new session assignments there.
 
-**Câu 7.** Tomcat Manager stop Context có phải node drain không?
+**Q7.** Is stopping a Context in Tomcat Manager equivalent to node draining?
 
-**Gợi ý:** Không. Context stop làm ứng dụng unavailable; request tới Context đã stop có thể nhận 404. LB vẫn cần quản lý node/traffic.
+**Hint:** No. Stopping a Context makes the app unavailable and requests return 404. The LB must still manage node routing and traffic.
 
-**Câu 8.** Vì sao không force kill khi active connection count chưa về zero?
+**Q8.** Why should you avoid force-killing immediately whenever active connections have not reached zero?
 
-**Gợi ý:** Có thể còn request/transaction/job cần cleanup. Cần phân loại, deadline và escalation theo policy.
+**Hint:** Active requests, transactions, or jobs may still need cleanup. Classify connections, enforce deadlines, and follow escalation policy.
 
-**Câu 9.** TimeoutStopSec hoặc terminationGracePeriodSeconds nên liên hệ với drain thế nào?
+**Q9.** How should `TimeoutStopSec` or `terminationGracePeriodSeconds` relate to draining?
 
-**Gợi ý:** Phải đủ bao phủ LB propagation/drain, Tomcat wait và cleanup, có margin; tránh supervisor kill process quá sớm.
+**Hint:** It must cover LB propagation/drain, Tomcat wait, and cleanup with safety margin so supervisors do not kill the process prematurely.
 
-**Câu 10.** Vì sao không đưa node mới vào 100% traffic ngay sau khi health endpoint trả 200?
+**Q10.** Why avoid shifting 100% traffic to an upgraded node right after a health endpoint returns 200?
 
-**Gợi ý:** Cần xác minh dependencies, business flows, JSP/API, session, WebSocket, metrics và capacity qua canary.
+**Hint:** Validate dependencies, business flows, JSP/APIs, sessions, WebSockets, metrics, and capacity via canary traffic first.
 
-## 23. Kết luận
+## 23. Conclusion
 
-Graceful shutdown và traffic shifting là một quy trình phối hợp giữa load balancer, Tomcat lifecycle, ứng dụng, session store và service manager. Bắt đầu bằng việc ngừng phân phối traffic mới, sau đó theo dõi và hoàn tất công việc đang chạy, xử lý riêng kết nối dài hạn và cuối cùng mới dừng Tomcat.
+Graceful shutdown and traffic shifting coordinate the load balancer, Tomcat lifecycle, application code, session store, and service manager. Begin by halting new traffic routing, monitor and complete in-flight work, handle long-lived connections explicitly, and stop Tomcat last.
 
-Trong Tomcat 10.1, Connector có pause/resume; StandardService có gracefulStopAwaitMillis nhưng chỉ chờ connections đóng khi Connector dùng bindOnInit=false. Cấu hình này là lớp hỗ trợ cho lifecycle stop, không thay thế LB drain hoặc application-level handling. Session affinity, WebSocket/SSE, async requests và background jobs cần kế hoạch riêng.
+In Tomcat 10.1, Connectors expose `pause`/`resume`, and `StandardService` provides `gracefulStopAwaitMillis`—which waits for connections to close only when Connectors set `bindOnInit=false`. That setting supports container shutdown without replacing LB draining or application-level handling. Session affinity, WebSockets/SSE, async requests, and background jobs each require dedicated plans.
 
-Rolling restart an toàn cần capacity headroom, readiness đúng, timeout lồng nhau, metrics theo node, canary và rollback. Chỉ chuyển sang node tiếp theo khi node vừa nâng cấp đã hoạt động ổn định.
+Safe rolling restarts depend on spare capacity headroom, accurate readiness checks, properly nested timeouts, per-node telemetry, canary verification, and tested rollbacks. Move to the next node only after the newly upgraded node proves stable.
 
-## 24. Tài liệu tham khảo chính thức
+## 24. Official References
 
-- Apache Tomcat 10.1 — The Service Component (gracefulStopAwaitMillis): https://tomcat.apache.org/tomcat-10.1-doc/config/service.html
-- Apache Tomcat 10.1 — The HTTP Connector (bindOnInit, keepAliveTimeout, executor termination): https://tomcat.apache.org/tomcat-10.1-doc/config/http.html
-- Apache Tomcat 10.1 — Connector JavaDoc (pause/resume): https://tomcat.apache.org/tomcat-10.1-doc/api/org/apache/catalina/connector/Connector.html
+- Apache Tomcat 10.1 — The Service Component (`gracefulStopAwaitMillis`): https://tomcat.apache.org/tomcat-10.1-doc/config/service.html
+- Apache Tomcat 10.1 — The HTTP Connector (`bindOnInit`, `keepAliveTimeout`, executor termination): https://tomcat.apache.org/tomcat-10.1-doc/config/http.html
+- Apache Tomcat 10.1 — Connector JavaDoc (`pause`/`resume`): https://tomcat.apache.org/tomcat-10.1-doc/api/org/apache/catalina/connector/Connector.html
 - Apache Tomcat 10.1 — Lifecycle JavaDoc: https://tomcat.apache.org/tomcat-10.1-doc/api/org/apache/catalina/Lifecycle.html
 - Apache Tomcat 10.1 — Server Component (shutdown port): https://tomcat.apache.org/tomcat-10.1-doc/config/server.html
 - Apache Tomcat 10.1 — Manager App How-To (stop Context, JMX Proxy): https://tomcat.apache.org/tomcat-10.1-doc/manager-howto.html

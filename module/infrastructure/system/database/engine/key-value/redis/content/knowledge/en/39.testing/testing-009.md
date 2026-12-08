@@ -1,44 +1,44 @@
-# Kiểm thử khôi phục từ RDB, AOF và bản sao lưu
+# Testing Recovery from RDB, AOF, and Backups
 
-## 1. Có file lưu bền chưa đồng nghĩa phục hồi được dịch vụ
+## 1. Having Persistence Files Does Not Guarantee Service Recovery
 
-Một thư mục chứa `dump.rdb` hoặc một tập AOF chứng minh Redis đã tạo ra một loại artifact nào đó. Nó chưa chứng minh artifact đủ mới, đầy đủ, không bị hỏng, có thể chuyển sang máy khác và được ứng dụng đọc đúng sau khi nạp.
+A directory containing `dump.rdb` or a set of AOF files proves Redis wrote some artifact. It does not prove the artifact is recent enough, complete, uncorrupted, portable to another machine, and readable by the application after loading.
 
-Bài kiểm thử khôi phục cần trả lời ít nhất bốn câu hỏi:
+Recovery tests must answer at least four questions:
 
-1. Redis có nạp đúng bộ dữ liệu dự kiến không?
-2. Những ghi nào được giữ, mất hoặc chưa xác định theo chính sách?
-3. Mất bao lâu để ứng dụng dùng được dữ liệu, thay vì chỉ thấy process Redis chạy?
-4. Quy trình có còn thực hiện được khi không dùng máy/volume nguồn không?
+1. Does Redis load the expected dataset?
+2. Which writes are preserved, lost, or undetermined per policy?
+3. How long does it take before the application can actually serve data, rather than just seeing the Redis process start?
+4. Does the procedure still work without access to the source machine/volume?
 
-RDB, AOF và backup có vai trò khác nhau:
+RDB, AOF, and backups serve different roles:
 
-| Cơ chế | Vai trò chính trong bài |
+| Mechanism | Primary Role in This Lesson |
 | --- | --- |
-| RDB | Biểu diễn dữ liệu tại một điểm chụp |
-| AOF | Tái tạo trạng thái từ tập dữ liệu nền và các thay đổi được lưu theo định dạng tương ứng |
-| Bản sao lưu | Một artifact/bộ artifact được giữ độc lập để có thể phục hồi sau mất/hỏng nguồn |
-| Replication | Duy trì bản sao đang hoạt động theo giao thức replication, không tự là lịch sử backup |
+| RDB | Point-in-time representation of the dataset |
+| AOF | Reconstructs state from a base dataset and changes recorded in the corresponding format |
+| Backup | An artifact/artifact set stored independently to recover from source loss or corruption |
+| Replication | Maintains a live copy via replication protocol; not a backup history by itself |
 
-Một lệnh xóa nhầm có thể được phản ánh vào AOF và replica. Vì vậy, “có persistence” và “có một bản trước khi xóa nhầm để khôi phục” là hai yêu cầu khác nhau.
+An accidental delete can be propagated to both AOF and replicas. Thus, "having persistence" and "having a pre-deletion snapshot to restore from" are two different requirements.
 
-## 2. Phân biệt ba bài thử thường bị gọi chung là restart
+## 2. Distinguish Three Tests Commonly Lumped Together as "Restart"
 
-| Bài thử | Cách gây tình huống | Nó kiểm chứng điều gì? |
+| Test | How It Is Triggered | What Does It Verify? |
 | --- | --- | --- |
-| Shutdown sạch rồi bật lại | Redis có cơ hội thực hiện thủ tục dừng | Đường shutdown/startup và dữ liệu được chốt theo đường đó |
-| Process crash rồi bật lại trên storage cũ | Dừng đột ngột process, giữ volume | Khả năng nạp dữ liệu đã lưu khi không có shutdown sạch |
-| Restore từ backup sang nơi mới | Dùng artifact đã sao lưu, storage đích sạch | Khả năng phục hồi khi không phụ thuộc storage/process nguồn |
+| Clean shutdown then start | Redis gets a chance to run its shutdown procedure | Shutdown/startup path and data flushed along that path |
+| Process crash then start on old storage | Kill process abruptly, keep volume | Loading persisted data without a clean shutdown |
+| Restore from backup to a new target | Use backed-up artifacts on clean target storage | Recoverability without depending on source storage/process |
 
-Không dùng một lần shutdown sạch để kết luận khả năng chịu crash. Redis có thể flush hoặc tạo snapshot ở đường dừng; nếu test vô tình cho nó thêm cơ hội ghi, kết quả không còn phản ánh lỗi đột ngột. Các lựa chọn dừng được mô tả tại [SHUTDOWN](https://redis.io/docs/latest/commands/shutdown/).
+Never use a clean shutdown to draw conclusions about crash resilience. Redis may flush or trigger a snapshot during shutdown; if a test accidentally gives it an extra opportunity to write, results no longer reflect an abrupt crash. Shutdown options are described in [SHUTDOWN](https://redis.io/docs/latest/commands/shutdown/).
 
-Cũng không gọi khởi động lại cùng container/volume là disaster recovery hoàn chỉnh. Máy nguồn còn nguyên không kiểm tra đường tải backup, quyền đọc, khóa giải mã, provisioning và dữ liệu đích độc lập.
+Likewise, never call restarting the same container/volume complete disaster recovery. Leaving the source machine intact leaves backup download, read permissions, decryption keys, provisioning, and clean target storage untested.
 
-## 3. RPO và RTO phải có cách đo cụ thể
+## 3. RPO and RTO Require Concrete Measurements
 
-**RPO** mô tả mức mất dữ liệu chấp nhận được. **RTO** mô tả khoảng thời gian khôi phục dịch vụ theo định nghĩa vận hành.
+**RPO** describes acceptable data loss. **RTO** describes service recovery duration per operational definition.
 
-Với một workload đơn luồng có thứ tự, có thể ghi lại:
+For an ordered single-threaded workload, you can record:
 
 ```text
 last acknowledged write:   seq 120
@@ -46,32 +46,32 @@ last verified durable cut: seq 100
 recovered complete prefix: seq 117
 ```
 
-Các số đo khác nhau:
+Distinct metrics:
 
-- Số ghi đã được xác nhận nhưng không có sau phục hồi: ở ví dụ là 3 nếu seq 118–120 thực sự thiếu.
-- Checkpoint đã được kiểm chứng bền: seq 100, dùng làm mức tối thiểu theo bài thử.
-- Khoảng thời gian từ sự cố tới ghi cuối cùng được phục hồi nhất quán: một cách biểu diễn RPO theo thời gian cho workload đó.
+- Acknowledged writes missing after recovery: `3` in the example if seq `118–120` are actually absent.
+- Verified durable checkpoint: seq `100`, serving as the guaranteed floor in the test.
+- Time elapsed from incident to the last consistently recovered write: a time-based RPO view for that workload.
 
-Không chỉ lấy ID lớn nhất còn tồn tại làm số liệu nếu có lỗ hổng trước nó. Phải kiểm tra tập ID/bản ghi và tính nhất quán của prefix hoặc của các transaction nghiệp vụ.
+Never report only the highest surviving ID if gaps exist earlier. Verify the full ID/record set and consistency of prefixes or business transactions.
 
-Với RTO:
+For RTO:
 
 ```text
-phát hiện sự cố
-  → chọn đúng backup
-  → cấp môi trường đích
-  → tải/giải mã/kiểm tra artifact
-  → Redis nạp dữ liệu
-  → ứng dụng xác minh và chuyển phục vụ
+incident detected
+  -> select the right backup
+  -> provision target environment
+  -> download/decrypt/validate artifacts
+  -> Redis loads data
+  -> application verifies and resumes serving
 ```
 
-Có thể đo riêng `load_duration` của Redis, nhưng không gọi nó là RTO toàn dịch vụ nếu các bước khác chưa được tính. Chốt điểm bắt đầu/kết thúc, đơn vị và workload trước khi chạy.
+You can measure Redis `load_duration` separately, but do not call it full-service RTO if the remaining steps are excluded. Lock start/end points, units, and workload before running.
 
-## 4. Dùng oracle ngoài Redis nguồn
+## 4. Use an Oracle Outside the Source Redis
 
-**Oracle** là dữ liệu kỳ vọng độc lập để quyết định khôi phục đúng hay sai. Nếu sau crash chỉ hỏi Redis nguồn cũ để biết lẽ ra phải có gì, bài thử có thể đã mất cả thước đo lẫn dữ liệu.
+An **oracle** is an independent source of expected data used to judge whether recovery succeeded. If after a crash you query the old source Redis to find out what ought to exist, the test may have lost both its yardstick and its data.
 
-Một manifest của bài thử có thể chứa:
+A test manifest might look like:
 
 ```json
 {
@@ -84,18 +84,18 @@ Một manifest của bài thử có thể chứa:
   "longLivedExpireAtMs": 1795971600000,
   "shortLivedExpireAtMs": 1795968005000,
   "artifactFiles": [
-    {"path": "dump.rdb", "sha256": "<checksum của artifact>"}
+    {"path": "dump.rdb", "sha256": "<artifact checksum>"}
   ]
 }
 ```
 
-Các timestamp và checksum trong khối là minh họa cần được harness ghi từ lần chạy thật. Manifest của bài thử nằm ngoài instance/volume có thể bị phá; không tự lưu oracle duy nhất vào cùng Redis rồi xóa volume đó.
+Timestamps and checksums in that block are illustrative and must be recorded by the harness from a real run. Keep the manifest outside the destructible instance/volume; never store the sole oracle inside the same Redis whose volume gets wiped.
 
-Không ghi “đã ACK” trước khi thực sự nhận response. Lệnh đang bay lúc process chết có thể có kết quả chưa biết. Phân tách `acknowledged`, `notSent` và `unknown` giúp tránh kết luận sai về mất dữ liệu hoặc thực hiện lặp.
+Never mark a write "acknowledged" before actually receiving the response. In-flight commands when the process dies have unknown outcomes. Separating `acknowledged`, `notSent`, and `unknown` prevents false conclusions about data loss or duplicate execution.
 
-## 5. Dataset phải kiểm tra được nội dung, kiểu và vòng đời
+## 5. Dataset Must Verify Content, Types, and Lifecycles
 
-Một fixture nhỏ nhưng đủ ý nghĩa:
+A small yet meaningful fixture:
 
 ```redis
 SET recovery:run-id recovery-2026-11-29-a
@@ -110,23 +110,23 @@ SET recovery:deleted expected-to-be-deleted
 DEL recovery:deleted
 ```
 
-Các tên chỉ dùng trong môi trường thử nghiệm riêng. Stream ID `1-0` được chọn để có oracle xác định; nếu dùng ID tự sinh, lưu ID thật trong oracle.
+Names apply only to an isolated test environment. Stream ID `1-0` gives a deterministic oracle; if using auto-generated IDs, store the actual ID in the oracle.
 
-Fixture còn cần những key sau theo timestamp do harness tính:
+The fixture should also include keys driven by harness-computed timestamps:
 
-- Key không TTL, phải còn sau khôi phục đúng checkpoint.
-- Key có deadline xa hơn thời gian test, phải giữ deadline hợp lệ.
-- Key có deadline ngắn, chắc chắn đã qua trước lúc kiểm tra, phải thiếu.
-- Một chuỗi key theo seq 1..N để đo cut được giữ.
-- Một xóa đã xảy ra trước checkpoint để xác nhận không làm sống lại dữ liệu không mong muốn.
+- Non-expiring keys that must survive at the expected checkpoint.
+- Keys with deadlines past the test window that must retain valid deadlines.
+- Keys with short deadlines guaranteed to have passed by verification time, which must be absent.
+- Sequential keys `1..N` to measure the surviving cut.
+- A deletion executed before the checkpoint to confirm deleted data does not resurrect.
 
-Với Streams, payload được phục hồi chưa đủ chứng minh trạng thái consumer group đúng. Có thể kiểm tra group, pending entry, consumer và hành vi recovery theo hợp đồng. Không tự ACK pending chỉ vì vừa restore; tác dụng nghiệp vụ ngoài Redis có thể đã xảy ra trước sự cố.
+For Streams, payload recovery alone does not prove consumer group state is right. Verify groups, pending entries, consumers, and recovery behavior per contract. Never auto-acknowledge pending entries simply because a restore occurred; business side effects outside Redis may have already happened prior to the crash.
 
-## 6. Tách fixture RDB-only và AOF-only
+## 6. Separate RDB-Only and AOF-Only Fixtures
 
-Các đoạn sau là cấu hình cho **instance thử nghiệm**, không phải yêu cầu thay cấu hình production.
+The snippets below are configurations for **test instances**, not demands to change production configurations.
 
-RDB-only có checkpoint do test chủ động tạo:
+RDB-only with test-triggered checkpoints:
 
 ```text
 port 6379
@@ -137,9 +137,9 @@ appendonly no
 rdbchecksum yes
 ```
 
-Tắt lịch save tự động trong fixture giúp bài thử không bị một snapshot ngoài dự kiến thay checkpoint đã chọn. Test vẫn gọi BGSAVE chủ động; không phải tắt hoàn toàn khả năng tạo RDB.
+Disabling automatic save schedules in the fixture prevents unexpected background snapshots from shifting the chosen checkpoint. The test still invokes `BGSAVE` explicitly rather than disabling RDB creation altogether.
 
-AOF-only để kiểm tra chính sách định kỳ:
+AOF-only to test periodic fsync policies:
 
 ```text
 port 6379
@@ -155,37 +155,37 @@ no-appendfsync-on-rewrite no
 aof-load-truncated yes
 ```
 
-Tắt auto rewrite trong một fixture cơ bản giúp giữ thí nghiệm đơn giản; bài thử rewrite cần một fixture/kịch bản riêng. Ghi lại cả `aof-load-truncated` vì nó thay đổi cách xử lý đuôi AOF không hoàn chỉnh.
+Disabling auto-rewrite in a basic fixture keeps the experiment simple; rewrite tests require a separate fixture/scenario. Also record `aof-load-truncated` because it alters how an incomplete AOF tail is handled.
 
-Với container, `/data` phải nằm trên storage có vòng đời phù hợp. Giữ volume khi thử crash/restart; tạo volume/thư mục sạch khác khi thử restore. Một container mới không mount artifact sẽ khởi động Redis rỗng, không phải chứng minh khôi phục thành công.
+With containers, `/data` must sit on storage with the right lifecycle. Retain the volume for crash/restart tests; create a clean separate volume/directory for restore tests. A fresh container lacking mounted artifacts starts an empty Redis, not proof of successful recovery.
 
-Tên/cách hiểu các tùy chọn cần khớp phiên bản; có thể đối chiếu [redis.conf của nhánh Redis 7.4](https://raw.githubusercontent.com/redis/redis/7.4/redis.conf).
+Option names and semantics must match your version; cross-check [redis.conf for Redis 7.4](https://raw.githubusercontent.com/redis/redis/7.4/redis.conf).
 
-## 7. Bài thử RDB: tạo checkpoint, ghi thêm rồi crash
+## 7. RDB Test: Create Checkpoint, Write More, Then Crash
 
-Một kịch bản có thể tái lập:
+A reproducible scenario:
 
-| Bước | Hành động | Oracle |
+| Step | Action | Oracle |
 | --- | --- | --- |
-| 1 | Khởi động RDB-only trên storage sạch | Chưa có artifact cũ |
-| 2 | Ghi fixture và seq 1..100; tạm dừng writer | Checkpoint kỳ vọng là 100 |
-| 3 | Gọi BGSAVE và chờ lần save này thành công | Có artifact đã hoàn tất |
-| 4 | Sao lưu artifact, checksum và manifest ra nơi độc lập | Backup cut là 100 |
-| 5 | Ghi seq 101..120 và nhận ACK | Dữ liệu chỉ có trong RAM ở fixture này |
-| 6 | Dừng process đột ngột, không shutdown sạch | Giữ storage nguồn |
-| 7 | Bật lại từ RDB hoặc restore backup vào nơi mới | Seq 1..100 còn, 101..120 không thuộc cut |
+| 1 | Start RDB-only on clean storage | No prior artifacts exist |
+| 2 | Write fixture and seq `1..100`; pause writer | Expected checkpoint is `100` |
+| 3 | Invoke `BGSAVE` and wait for this save to complete | Completed artifact exists |
+| 4 | Copy artifact, checksum, and manifest to independent storage | Backup cut is `100` |
+| 5 | Write seq `101..120` and collect ACKs | Data exists only in RAM in this fixture |
+| 6 | Kill process abruptly, no clean shutdown | Keep source storage |
+| 7 | Restart from RDB or restore backup to fresh target | Seq `1..100` present; `101..120` outside cut |
 
-BGSAVE trả việc lưu nền đã bắt đầu hoặc được xử lý theo điều kiện lệnh; response đó không có nghĩa file mới đã lưu xong. Xem [BGSAVE](https://redis.io/docs/latest/commands/bgsave/).
+`BGSAVE` returns that background saving started or was handled per command rules; that reply does not mean the new file has finished writing. See [BGSAVE](https://redis.io/docs/latest/commands/bgsave/).
 
-Dừng writer ở bước chụp tạo một cut rõ ràng để test cơ bản dễ xác định. Khi viết liên tục trong BGSAVE, snapshot phản ánh điểm chụp theo cơ chế của Redis, không tự là trạng thái tại thời điểm nhận thông báo hoàn tất. Bài thử đồng thời cần oracle có điểm cắt tương ứng.
+Pausing the writer during snapshot capture creates a clean cut for basic tests. When writing continuously during `BGSAVE`, the snapshot reflects Redis's point-in-time fork semantics rather than the moment the completion notification is observed. Concurrent tests require an oracle reflecting that cut point.
 
-Không dùng `docker stop` rồi coi đó là crash đột ngột; nó thường cho process cơ hội xử lý tín hiệu dừng. Một fault injector cho fixture có thể dùng dừng cưỡng bức process/container, chẳng hạn `docker kill --signal=KILL <container-thử-nghiệm>`. Lệnh này chỉ thuộc kịch bản trên tài nguyên do bài thử sở hữu, không chạy vào môi trường đang phục vụ.
+Do not use `docker stop` as a stand-in for an abrupt crash; it typically gives the process a chance to handle shutdown signals. A fixture fault injector can force-kill the test process/container, e.g., `docker kill --signal=KILL <test-container>`. Such commands belong strictly to test-owned resources, never live environments.
 
-## 8. Chờ BGSAVE đúng lần bằng điều kiện có deadline
+## 8. Wait for the Right BGSAVE with a Bounded Condition
 
-Các field thường dùng gồm `rdb_bgsave_in_progress`, `rdb_last_bgsave_status` và `rdb_saves` trên phiên bản có cung cấp chúng. Chỉ thấy `in_progress=0` chưa đủ: một lần save mới chưa bắt đầu hoặc đã lỗi cũng có thể trả 0. Các field được mô tả trong [INFO persistence](https://redis.io/docs/latest/commands/info/).
+Commonly used fields include `rdb_bgsave_in_progress`, `rdb_last_bgsave_status`, and `rdb_saves` where supported by the version. Checking `in_progress=0` alone is insufficient: a new save that has not started or one that failed can also report `0`. Fields are documented in [INFO persistence](https://redis.io/docs/latest/commands/info/).
 
-Ví dụ helper Java 17 với Lettuce và Awaitility, trong fixture không có tác vụ save khác:
+Java 17 helper example with Lettuce and Awaitility, in a fixture with no competing save tasks:
 
 ```java
 import io.lettuce.core.api.sync.RedisCommands;
@@ -222,171 +222,171 @@ static void createVerifiedRdb(RedisCommands<String, String> redis) {
 }
 ```
 
-Nếu server không có field của phiên bản fixture, test cần báo không tương thích thay vì mặc định field thiếu bằng trạng thái thành công. Nếu có save khác chạy cạnh tranh, bộ đếm tăng không tự xác định đúng lần BGSAVE mà test đang chờ; phải quản lý fixture hoặc thêm cơ chế liên kết bằng chứng.
+If the server version lacks a field expected by the fixture, fail as incompatible rather than defaulting a missing field to success. If competing saves can run concurrently, an incrementing counter alone does not prove which `BGSAVE` completed; control the fixture or add evidence correlation.
 
-`LASTSAVE` trả timestamp giây của lần save thành công cuối, có thể hữu ích cho quan sát nhưng không phải ID duy nhất cho từng lần snapshot. Hai lần hoàn tất trong cùng độ phân giải thời gian có thể khó phân biệt chỉ bằng một phép so sánh timestamp. Xem [LASTSAVE](https://redis.io/docs/latest/commands/lastsave/).
+`LASTSAVE` returns a second-resolution Unix timestamp of the last successful save, useful for inspection but not a unique ID per snapshot. Two saves finishing within the same second cannot be distinguished by timestamp comparison alone. See [LASTSAVE](https://redis.io/docs/latest/commands/lastsave/).
 
-Sau điều kiện save, vẫn cần kiểm tra file dự kiến tồn tại, kích thước/checksum và cuối cùng là nạp artifact rồi xác minh dataset. Bộ đếm trạng thái không thay thế restore test.
+After the save condition succeeds, still check that the expected file exists, verify size/checksum, and finally load the artifact to verify the dataset. Status counters never replace an actual restore test.
 
-## 9. RDB backup và restore độc lập
+## 9. RDB Backup and Independent Restore
 
-Quy trình cơ bản:
+Basic procedure:
 
-1. Xác nhận snapshot hoàn tất và file được công bố theo cấu hình `dir`/`dbfilename`.
-2. Sao chép artifact đã hoàn tất ra kho backup của bài thử.
-3. Tính checksum, ghi run ID/checkpoint/version và metadata cần thiết.
-4. Tạo storage đích sạch, đặt RDB vào vị trí mà cấu hình restore sẽ nạp.
-5. Khởi động Redis tương thích với `appendonly no` cho bài thử RDB-only.
-6. Chờ hết loading, kết nối bằng client mới và kiểm tra oracle.
+1. Confirm snapshot completion and that the file is published under `dir`/`dbfilename`.
+2. Copy the completed artifact to the test backup store.
+3. Compute checksums and record run ID, checkpoint, version, and required metadata.
+4. Provision clean target storage and place the RDB where the restore configuration expects it.
+5. Start a compatible Redis with `appendonly no` for an RDB-only test.
+6. Wait until loading finishes, connect with a fresh client, and validate against the oracle.
 
-Redis ghi snapshot tạm rồi đổi sang tên hoàn chỉnh; RDB đã được tạo không bị sửa tại chỗ theo đường snapshot thông thường. Do đó artifact công bố có thể được sao chép khi server còn chạy, nhưng vẫn phải chọn đúng cut và kiểm tra kết quả sao chép. Cơ chế này được giải thích trong [Redis persistence và backup](https://redis.io/docs/latest/operate/oss_and_stack/management/persistence/).
+Redis writes to a temporary file and atomically renames it to the target filename; an already published RDB is not modified in place during normal snapshots. Thus, published artifacts can be copied while the server runs, provided you select the right cut and verify the copy. This mechanism is explained in [Redis persistence and backup](https://redis.io/docs/latest/operate/oss_and_stack/management/persistence/).
 
-Không để một bộ AOF cũ tồn tại trong đích khiến server nạp từ nguồn khác với artifact RDB muốn thử. Đích sạch và cấu hình persistence rõ ràng tránh test PASS nhờ dữ liệu còn sót từ lần chạy trước.
+Never leave an old AOF directory at the target that causes Redis to load from a different source than the RDB under test. Clean targets and explicit persistence settings prevent tests from passing off leftover data from prior runs.
 
-Restore vào đích mới phải thành công ngay cả khi client không còn truy cập nguồn. Đây là cách bắt lỗi phụ thuộc một đường file hoặc volume chỉ tồn tại trên máy nguồn.
+Restoring to the new target must succeed even with the source unreachable. That catches accidental dependencies on source-only paths or volumes.
 
-## 10. Bài thử AOF phải xét chính sách fsync
+## 10. AOF Tests Must Account for fsync Policy
 
-Ba chính sách có mục tiêu khác nhau:
+The three policies serve different goals:
 
-| Chính sách | Điều test cần xem |
+| Policy | What Tests Need to Examine |
 | --- | --- |
-| `always` | Đường ghi có fsync theo chính sách trước phản hồi tương ứng |
-| `everysec` | Có cửa sổ ghi chưa được fsync; đo phần được giữ và checkpoint đã xác nhận |
-| `no` | Phụ thuộc việc hệ điều hành/storage đưa buffer xuống thiết bị |
+| `always` | Write path fsyncs per policy before the corresponding reply |
+| `everysec` | An un-fsynced write window exists; measure retained data and confirmed checkpoints |
+| `no` | Relies on OS/storage flushing buffers to the device |
 
-Không hứa một SLA mất dữ liệu tuyệt đối chỉ từ tên `everysec`. Kết quả phụ thuộc cả lỗi được tạo, cấu hình rewrite/fsync, hệ điều hành và storage. Đặc biệt, **giết process Redis không xóa page cache của hệ điều hành**. Một bài SIGKILL có thể giữ toàn bộ ghi mới dù chúng chưa được bảo đảm tồn tại qua mất nguồn máy.
+Never promise an absolute data-loss SLA from the name `everysec` alone. Outcomes depend on the injected fault, rewrite/fsync interactions, OS, and storage. In particular, **killing the Redis process does not wipe the OS page cache**. A `SIGKILL` test can retain every recent write even though they were never guaranteed to survive host power loss.
 
-Vì vậy:
+Therefore:
 
-- Không yêu cầu test everysec bắt buộc phải mất một giây dữ liệu để PASS.
-- Không thấy mất dữ liệu qua nhiều lần SIGKILL chưa chứng minh an toàn trước power loss.
-- Test mất máy/VM/storage là một nhóm thực nghiệm khác, cần hạ tầng phù hợp.
-- Báo cáo loại lỗi và mức bảo đảm thực sự được kiểm tra.
+- Do not require an `everysec` test to lose one second of data in order to PASS.
+- Observing zero data loss across repeated `SIGKILL` runs does not prove safety against power loss.
+- Host/VM/storage-loss tests are a separate experimental tier requiring appropriate infrastructure.
+- Report the exact fault injected and the guarantees actually tested.
 
-Có thể đọc cách tổ chức và xử lý AOF theo phiên bản trong [mã nguồn AOF Redis 7.4](https://raw.githubusercontent.com/redis/redis/7.4/src/aof.c).
+You can read version-specific AOF handling in the [Redis 7.4 AOF source](https://raw.githubusercontent.com/redis/redis/7.4/src/aof.c).
 
-### 10.1. Tạo một durable cut có thể xác minh
+### 10.1. Create a Verifiable Durable Cut
 
-Với Redis 7.2 trở lên và AOF được bật, `WAITAOF` có thể chờ các ghi trước đó trên **cùng connection** được fsync theo yêu cầu:
+On Redis 7.2 or later with AOF enabled, `WAITAOF` can wait for earlier writes on the **same connection** to be fsynced as requested:
 
 ```redis
 SET recovery:seq:000100 value-100
 WAITAOF 1 0 5000
 ```
 
-Ví dụ yêu cầu xác nhận local, không yêu cầu replica. Cần kiểm tra response có đạt số lượng yêu cầu; timeout không được coi là checkpoint thành công. Nếu harness mở một redis-cli connection mới cho WAITAOF sau khi writer dùng connection khác, không tự gán semantics “mọi ghi của writer đó đã bền” cho lần gọi mới.
+This example requests local confirmation and zero replicas. Verify the returned count meets the requested threshold; a timeout must not count as a successful checkpoint. If the harness opens a fresh `redis-cli` connection for `WAITAOF` after a writer used another connection, do not attribute "all writes from that writer are durable" to the new call.
 
-`WAITAOF` không có ở mọi phiên bản và không tạo giao dịch nguyên tử xuyên hệ thống hay bảo đảm chống mọi lỗi storage. Nó cung cấp một bằng chứng cụ thể để đặt checkpoint cho bài thử. Xem [WAITAOF](https://redis.io/docs/latest/commands/waitaof/).
+`WAITAOF` is not present in all versions and does not provide cross-system atomic transactions or immunity to all storage failures. It supplies concrete evidence to establish a test checkpoint. See [WAITAOF](https://redis.io/docs/latest/commands/waitaof/).
 
-### 10.2. Oracle cho bài everysec
+### 10.2. Oracle for the everysec Test
 
-Một kịch bản:
+A scenario:
 
 ```text
-Ghi seq 1..100 → xác minh durable cut 100
-Ghi seq 101..120 → ghi nhận response ACK/unknown thật
-Gây crash đã định nghĩa → khởi động lại
+Write seq 1..100 -> verify durable cut 100
+Write seq 101..120 -> record actual ACK/unknown outcomes
+Inject defined crash -> restart
 ```
 
-PASS khi dữ liệu trước cut được bảo vệ theo giả định fixture, dataset phục hồi nhất quán và phần sau cut được báo cáo đúng. Các seq 101..120 có thể được giữ; không coi việc còn nhiều hơn checkpoint là lỗi. Nếu một seq sớm thiếu nhưng seq muộn vẫn có, phải điều tra lỗ hổng hoặc oracle, không chỉ ghi “mất một vài bản ghi cuối”.
+PASS when pre-cut data is preserved per fixture assumptions, the recovered dataset is consistent, and post-cut entries are accurately reported. Seq `101..120` may survive; having more than the checkpoint is not a failure. If an earlier seq is missing while a later seq is present, investigate the gap or oracle rather than reporting "lost a few trailing records".
 
-## 11. Redis 7 trở lên: AOF là một bộ nhiều file
+## 11. Redis 7+: AOF Is a Multi-File Set
 
-Định dạng AOF nhiều phần có thể gồm:
+The multi-part AOF layout includes:
 
 ```text
 appendonlydir/
   appendonly.aof.manifest
-  appendonly.aof.<n>.base.rdb       hoặc base ở định dạng tương ứng
+  appendonly.aof.<n>.base.rdb       or base in the corresponding format
   appendonly.aof.<m>.incr.aof
-  ... các phần incremental còn được manifest tham chiếu
+  ... any additional incremental parts referenced by the manifest
 ```
 
-Tên/chỉ số cụ thể lấy từ artifact thật, không hardcode giả định luôn có đúng một base và một incremental. Manifest mô tả các phần cần nạp và thứ tự. Base có thể có phần mở rộng `.rdb` do RDB preamble dù đây là một bộ AOF.
+Exact filenames and sequence numbers come from the real artifacts; never hardcode an assumption of exactly one base and one incremental file. The manifest specifies which files to load and in what order. Base files may carry a `.rdb` extension due to the RDB preamble even though they belong to an AOF set.
 
-Chỉ sao chép một file tên `appendonly.aof` theo hướng dẫn cũ có thể không đủ. Test cần kiểm tra toàn bộ tập tham chiếu và không trộn manifest của một generation với base/incremental của generation khác.
+Copying only a single file named `appendonly.aof` per legacy guides can fail. Tests must verify the entire referenced set and never mix one generation's manifest with another generation's base/incremental files.
 
-Một backup AOF đơn giản có thể làm khi nguồn đã dừng sạch/quiesce theo quy trình, sao chép cả bộ hoàn chỉnh rồi restore vào storage sạch. Đây kiểm tra khả năng restore bộ backup; không dùng đường dừng sạch đó để thay thế bài thử crash/fsync.
+A simple AOF backup can be taken after cleanly stopping/quiescing the source per procedure, copying the complete directory, and restoring to clean storage. This tests restore mechanics; never substitute that clean-stop flow for crash/fsync testing.
 
-Với backup online trên phiên bản chưa có cơ chế snapshot artifact riêng, phải phối hợp việc rewrite và sao chép theo hướng dẫn đúng phiên bản. Bài thực hành có thể tắt auto rewrite, chờ rewrite hiện tại kết thúc, ngăn manual rewrite trong cửa sổ sao chép và khôi phục chính sách sau khi xong. Chỉ quan sát một lần `aof_rewrite_in_progress=0` rồi để tác vụ khác có thể bắt đầu rewrite ngay không tạo được ranh giới an toàn.
+For online backups on versions without dedicated artifact-snapshot mechanisms, coordinate rewrites and copying according to version-specific guidance. A test procedure may disable auto-rewrite, await any active rewrite, prevent manual rewrites during the copy window, and restore the policy afterward. Merely observing `aof_rewrite_in_progress=0` once while another task can start a rewrite immediately does not create a safe copy boundary.
 
-## 12. Test rewrite: đừng để backup trộn các thế hệ file
+## 12. Rewrite Tests: Do Not Let Backups Mix File Generations
 
-Rewrite giảm/đổi biểu diễn AOF để tái tạo trạng thái, không phải xóa khả năng persistence. Với workload có ghi trong lúc rewrite, cần test:
+Rewriting compacts/transforms the AOF representation to reconstruct state rather than disabling persistence. With writes occurring during a rewrite, test:
 
-1. Có một cut nền biết trước và writer tiếp tục tạo các bản ghi theo seq.
-2. Bắt đầu rewrite có kiểm soát.
-3. Theo dõi tiến trình/kết quả rewrite bằng INFO và log theo version.
-4. Tạo lỗi tại điểm đã chọn: trước khi bộ mới được công bố hoặc sau khi công bố.
-5. Restart bằng bộ artifact Redis giữ hợp lệ, kiểm tra cut và các ghi đã xác nhận.
-6. Chạy riêng bài backup để xác nhận quy trình không sao chép lẫn file giữa hai generation.
+1. Establish a known base cut and keep a writer appending sequential records.
+2. Trigger a controlled rewrite.
+3. Track rewrite progress/outcome via `INFO` and version-appropriate logs.
+4. Inject failures at chosen points: before the new set is published or right after publication.
+5. Restart using the valid artifact set retained by Redis, checking the cut and acknowledged writes.
+6. Run a separate backup test to verify the procedure never copies mixed files from two generations.
 
-Không assertion số file hoặc số byte sau rewrite luôn nhỏ hơn một ngưỡng cố định mà không xét dataset. Mục tiêu chính là khả năng nạp và trạng thái, không chỉ file giảm kích thước.
+Do not assert that file counts or byte sizes after rewrite are always below a fixed threshold without considering the dataset. The primary objective is loadability and state integrity, not just smaller files.
 
-Các bài âm tính có ích gồm thiếu incremental được manifest tham chiếu, manifest hỏng, base sai checksum hoặc bản sao bị cắt. Bài thử nên phát hiện rõ và từ chối công bố backup hợp lệ, không tự lặng lẽ khởi động một Redis rỗng rồi báo service đã lên.
+Valuable negative tests include a missing manifest-referenced incremental file, a corrupted manifest, a base file with an invalid checksum, or a truncated copy. Tests should explicitly detect and refuse to publish an invalid backup rather than silently starting an empty Redis and reporting the service is up.
 
-## 13. Kiểm tra artifact bằng utility và bằng ứng dụng
+## 13. Inspect Artifacts via Both Utilities and the Application
 
-Có hai lớp kiểm tra bổ sung cho nhau:
+Two complementary verification layers exist:
 
-| Lớp | Ví dụ | Điều chưa thay thế được |
-| --- | --- | --- |
-| Cấu trúc artifact | Checksum và `redis-check-rdb`/`redis-check-aof` theo phiên bản | Không biết đủ dữ liệu nghiệp vụ hay không |
-| Load server | Redis nạp thành công, không còn loading | Không biết đã nạp đúng checkpoint/namespace |
-| Oracle dữ liệu | Đúng value, kiểu, TTL, seq và trạng thái nghiệp vụ | Không tự chứng minh RTO trên dataset production |
-| Đường đọc ứng dụng | Client/serializer/schema thật đọc đúng | Không tự kiểm tra mọi failure mode storage |
+| Layer | Example | What It Does Not Replace |
+|---|---|---|
+| Artifact structure | Checksums and version-matched `redis-check-rdb`/`redis-check-aof` | Does not know whether business data is complete |
+| Server load | Redis loads successfully and exits loading state | Does not know whether the right checkpoint/namespace loaded |
+| Data oracle | Correct values, types, TTLs, seqs, and business invariants | Does not prove RTO on production-scale datasets |
+| Application read path | Real client/serializer/schema reads properly | Does not test every storage failure mode |
 
-Ví dụ utility offline cho một RDB đã sao chép vào vùng kiểm tra:
+Offline utility example on an RDB copied to a staging area:
 
 ```text
 redis-check-rdb /restore-work/dump.rdb
 ```
 
-Với AOF nhiều phần, dùng công cụ cùng thế hệ và đầu vào manifest/bộ file theo cách utility hỗ trợ. Không truyền một incremental bất kỳ rồi coi PASS của nó là PASS cho cả backup. Mã utility có thể đối chiếu tại [redis-check-rdb](https://raw.githubusercontent.com/redis/redis/7.4/src/redis-check-rdb.c) và [redis-check-aof](https://raw.githubusercontent.com/redis/redis/7.4/src/redis-check-aof.c).
+For multi-part AOF, use matching-generation tools and pass the manifest/file set as supported by the utility. Never pass an arbitrary incremental file and treat its PASS as a PASS for the entire backup. Utility source can be referenced at [redis-check-rdb](https://raw.githubusercontent.com/redis/redis/7.4/src/redis-check-rdb.c) and [redis-check-aof](https://raw.githubusercontent.com/redis/redis/7.4/src/redis-check-aof.c).
 
-Giữ artifact gốc bất biến. Nếu bài thử cần sửa/cắt đuôi để đánh giá phương án cứu dữ liệu, làm trên bản làm việc, ghi rõ byte/record bị loại và so oracle sau sửa. Một thao tác `--fix` có thể đánh đổi dữ liệu; kết quả “utility đã sửa được” không tự bằng “không mất dữ liệu”.
+Keep the original artifact immutable. If a test evaluates truncation/repair options (`--fix`), operate on a working copy, log removed bytes/records, and validate against the oracle afterward. `--fix` trades away data; "utility repaired the file" does not equal "zero data loss".
 
-## 14. Đuôi AOF bị cắt và dữ liệu hỏng giữa file khác nhau
+## 14. Truncated AOF Tails Differ from Mid-File Corruption
 
-Khi process chết hoặc ghi thất bại, đuôi AOF có thể chưa hoàn chỉnh. Hành vi load phụ thuộc định dạng, vị trí hỏng và chính sách như `aof-load-truncated`.
+When a process dies or a write fails, the AOF tail may be incomplete. Load behavior depends on format, corruption location, and settings such as `aof-load-truncated`.
 
-Hai bài thử cần tách:
+Separate two tests:
 
-- **Đuôi bị cắt:** tạo bản sao artifact thử nghiệm, cắt ở ranh giới có kiểm soát; xác nhận server/tool xử lý theo policy và phần dữ liệu bị mất được báo cáo.
-- **Hỏng giữa lịch sử:** làm sai một vùng đã có; không giả định Redis có thể bỏ qua rồi tiếp tục như chưa có gì xảy ra.
+- **Truncated tail:** copy the test artifact and truncate at a controlled boundary; confirm server/tools obey policy and report lost trailing data.
+- **Mid-history corruption:** corrupt an earlier section; never assume Redis can skip over it and proceed as if nothing happened.
 
-Kiểm tra log/cảnh báo, exit code, mức dữ liệu phục hồi và việc hệ thống có ngăn artifact lỗi được gắn nhãn backup tốt hay không. Không chỉ kiểm tra port mở.
+Inspect logs/warnings, exit codes, recovered data extent, and whether the system blocks flawed artifacts from being labeled valid backups. Never check only whether the port opened.
 
-Nếu policy cho phép load một tail bị cắt, bài test có thể PASS về “khôi phục phần nhất quán theo policy” nhưng vẫn phải báo lượng dữ liệu mất. Hai tiêu chí không được gộp vào một từ “OK”.
+If policy permits loading a truncated tail, the test can PASS on "consistent recovery per policy" while still reporting the amount of lost data. Do not collapse both outcomes into a single "OK".
 
-## 15. TTL tiếp tục trôi trong thời gian offline
+## 15. TTL Continues Elapsing While Offline
 
-Một key có TTL còn 10 phút khi backup không mặc định có thêm 10 phút kể từ lúc restore. Redis lưu mốc hết hạn theo cơ chế thời gian tương ứng; thời gian offline vẫn được tính. Khi restore sau deadline, key có thể hợp lệ là không còn.
+A key with 10 minutes remaining at backup time does not automatically get 10 fresh minutes starting from restore time. Redis stores expiration deadlines using its time model; offline time still counts. When restored after the deadline, the key is legitimately gone.
 
-Bài thử nên lưu deadline kỳ vọng, không chỉ lưu “TTL ban đầu 600 giây”. Ví dụ:
+Tests should record expected deadlines rather than only "initial TTL 600 seconds". For example:
 
 ```text
-deadline của key = 12:10
-backup lúc       = 12:00
-restore xong     = 12:06
-TTL dự kiến còn khoảng 4 phút, có dung sai cho thao tác/đồng hồ
+key deadline   = 12:10
+backup taken   = 12:00
+restore done   = 12:06
+expected TTL remaining ≈ 4 minutes, with operation/clock tolerance
 ```
 
-Nếu restore xong lúc 12:12, mong key còn thêm 10 phút là một assertion sai. Đặc tính thời gian hết hạn được mô tả trong [EXPIRE](https://redis.io/docs/latest/commands/expire/).
+If restore finishes at 12:12, expecting another 10 minutes is an incorrect assertion. Expiration timing behavior is described in [EXPIRE](https://redis.io/docs/latest/commands/expire/).
 
-Các kiểm tra cần tách:
+Separate these checks:
 
-- Key không TTL vẫn không bị cấp TTL ngoài ý muốn.
-- Key dài hạn giữ deadline theo dung sai hợp lý.
-- Key đã quá hạn không được làm sống lại bằng một lần SET cấp TTL mới ngoài hợp đồng.
-- Lệch đồng hồ giữa nguồn, đích và harness được đo/giới hạn trong fixture.
+- Non-expiring keys do not accidentally acquire TTLs.
+- Long-lived keys keep deadlines within reasonable tolerance.
+- Expired keys are never resurrected by a `SET` giving them a brand-new out-of-contract TTL.
+- Clock skew between source, target, and harness is measured/bounded in the fixture.
 
-Nếu ứng dụng cần phục hồi session, presence, lock hoặc idempotency record, không chỉ kiểm tra key còn tồn tại. Deadline và bằng chứng bên ngoài có thể đã hết ý nghĩa: một lock phục hồi từ backup không chứng minh worker cũ còn sở hữu hợp lệ, còn thiếu một dấu chống lặp có thể khiến message được thực hiện lại.
+If the application restores sessions, presence, locks, or idempotency records, checking key existence alone is insufficient. Deadlines and external evidence may already be stale: a lock restored from backup does not prove the old worker still holds valid authority, while a missing deduplication marker can allow a message to run again.
 
-## 16. Verifier Java kiểm tra nội dung sau restore
+## 16. Java Verifier Checking Restored Content
 
-Một đoạn kiểm tra lõi dùng Lettuce/JUnit, chạy bằng connection **mới tới đích restore**:
+Core verification using Lettuce/JUnit over a **fresh connection to the restore target**:
 
 ```java
 import io.lettuce.core.api.sync.RedisCommands;
@@ -415,9 +415,9 @@ static void verifyCoreDataset(
 }
 ```
 
-Đây mới là verifier của phần lõi không TTL. Cần thêm seq, Streams group/PEL, deadline và các bất biến ứng dụng theo manifest; không coi sáu assertion này là đủ cho mọi loại backup.
+This only verifies the non-expiring core dataset. Add checks for sequences, Streams groups/PEL, deadlines, and application invariants per manifest; never treat these few assertions as sufficient for every backup.
 
-Với chuỗi seq được ghi tuần tự trên một connection, có thể tìm prefix đầy đủ:
+For sequentially written keys over one connection, you can find the complete prefix:
 
 ```java
 static int completePrefix(
@@ -439,60 +439,60 @@ static int completePrefix(
 }
 ```
 
-Helper này giả định mỗi seq được ghi một lần, không có xóa/TTL/ghi đồng thời khác trên các key đó. Nếu workload có nhiều luồng hoặc transaction phức tạp, cần oracle tập operation/lịch sử thích hợp thay vì áp một prefix đơn giản.
+This helper assumes each seq is written once with no deletes, TTLs, or concurrent writes on those keys. For multi-threaded workloads or complex transactions, build an operation-set/history oracle instead of a simple prefix check.
 
-Đọc bằng từng key phù hợp fixture nhỏ để rõ kết quả. Với dataset lớn, verifier có thể batch/scan và checksum chuẩn hóa theo giới hạn tải, đồng thời giữ khả năng phát hiện sai từng kiểu dữ liệu.
+Reading key-by-key suits small fixtures for clarity. For larger datasets, verifiers can batch/scan and compute canonical checksums within load limits while retaining per-type mismatch detection.
 
-## 17. Khôi phục dịch vụ, không chỉ dữ liệu lõi
+## 17. Recovering the Service, Not Just Core Data
 
-Sau khi Redis đã load, kiểm tra qua đường ứng dụng:
+Once Redis finishes loading, verify through the application path:
 
-- Codec/serializer đọc được dữ liệu theo schema đang triển khai.
-- Chỉ mục và liên kết giữa key đáp ứng bất biến cần thiết.
-- Script cache được nạp lại khi cần; không giả định EVALSHA luôn có sẵn sau restart.
-- Pending message có đường phục hồi đúng, không tạo tác dụng phụ trùng.
-- Cache có thể rebuild có giới hạn nếu một số dữ liệu không còn.
-- Client bắt đúng endpoint/role mới; không tiếp tục dùng kết nối nguồn cũ.
+- Codecs/serializers decode data under the deployed schema.
+- Secondary indexes and inter-key links satisfy required invariants.
+- Script caches reload when needed; never assume `EVALSHA` survives restarts.
+- Pending messages follow valid recovery paths without duplicate side effects.
+- Caches rebuild within bounds if some entries are gone.
+- Clients connect to the new endpoint/role rather than clinging to old source connections.
 
-Một RDB/AOF hợp lệ về cấu trúc có thể chứa dữ liệu mà ứng dụng mới không hiểu. Bài tương thích nên restore bằng version Redis được hỗ trợ và đọc bằng đúng phiên bản ứng dụng/schema cần sử dụng. Nâng Redis mới rồi nạp file vào Redis cũ không có bảo đảm tương thích ngược tự động.
+A structurally valid RDB/AOF might contain data a newer application version cannot parse. Compatibility tests should restore with supported Redis versions and read via the target application/schema version. Upgrading Redis and loading files back into an older Redis has no automatic backward-compatibility guarantee.
 
-Nếu có module, cấu hình, certificates, ACL hoặc secret để lấy backup, cần kiểm tra đường cấp chúng trong môi trường restore. File dữ liệu không thay thế toàn bộ cấu hình triển khai.
+If modules, configs, certificates, ACLs, or secrets are needed to fetch/use backups, verify their provisioning in the restore environment. Data files do not replace complete deployment configuration.
 
-## 18. Những kịch bản dễ tạo PASS giả
+## 18. Scenarios That Easily Produce False PASSes
 
-| Cách thử | Vì sao có thể sai? |
+| Test Pattern | Why It Can Be Wrong |
 | --- | --- |
-| Chỉ thấy PONG | Redis rỗng cũng có thể PONG |
-| Chỉ đếm key | Sai value/kiểu/namespace vẫn có cùng số key |
-| Restore vào volume cũ | Dữ liệu có thể đến từ lần chạy trước |
-| Có RDB và AOF nhưng không biết nguồn được nạp | Đang kiểm tra artifact khác mục tiêu |
-| Shutdown sạch cho bài crash | Đã cho cơ hội ghi thêm |
-| Checkpoint chỉ dựa vào sleep | Save/fsync có thể chưa xong hoặc test bị dư thời gian ngẫu nhiên |
-| Mất dữ liệu nhưng oracle nằm cùng nguồn | Không còn cơ sở phát hiện phần mất |
-| Sao AOF trong lúc rewrite không phối hợp | Có thể thiếu/trộn thế hệ file |
-| Không thấy mất ghi qua SIGKILL | Chưa kiểm tra power loss/storage loss |
-| Utility PASS rồi bỏ qua ứng dụng | Chưa kiểm tra schema, TTL và bất biến nghiệp vụ |
+| Checking only `PONG` | An empty Redis also responds `PONG` |
+| Counting keys only | Wrong values/types/namespaces still yield the same key count |
+| Restoring into the old volume | Data might simply linger from the prior run |
+| Both RDB and AOF present without knowing which loaded | You might be testing the wrong artifact |
+| Clean shutdown for a crash test | Gave Redis an extra chance to flush writes |
+| Sleep-based checkpoints | Save/fsync might still be running or pass by luck |
+| Losing data when oracle lives on the source | Lost the baseline needed to detect missing records |
+| Uncoordinated AOF copy during rewrite | Can miss or mix file generations |
+| Zero loss seen under `SIGKILL` | Does not verify power-loss/storage-loss safety |
+| Utility PASS while skipping application checks | Misses schema, TTL, and business invariants |
 
-Với Cluster, backup từng node không tự tạo một snapshot toàn cụm ở cùng một thời điểm nghiệp vụ. Cần xác định yêu cầu cut theo shard, metadata/topology và cách xử lý quan hệ xuyên shard. Bài standalone không đủ để kết luận khả năng restore toàn Cluster.
+In Cluster, per-node backups do not automatically form a cluster-wide snapshot at one consistent business instant. Define per-shard cut requirements, metadata/topology, and cross-shard consistency handling. Standalone tests cannot prove full-Cluster restore capability.
 
-Các phiên bản Redis mới có thể có cơ chế backup riêng; ví dụ họ lệnh BACKUP xuất hiện ở những phiên bản cao hơn fixture 7.4 của bài. Chỉ dùng khi server hỗ trợ và kiểm tra quy trình seal/copy/restore tương ứng, không đưa lệnh mới vào runbook 7.4 rồi suy nó hoạt động.
+Newer Redis versions may introduce dedicated backup commands; for instance, a `BACKUP` command family appears in versions newer than this lesson's 7.4 fixture. Use them only where supported and test the matching seal/copy/restore workflow—never drop newer commands into a 7.4 runbook assuming they work.
 
-## 19. Ma trận lỗi và báo cáo kết quả
+## 19. Failure Matrix and Test Report
 
-Một ma trận nên có ít nhất:
+A matrix should include at least:
 
-| Nhóm | Kịch bản |
+| Category | Scenarios |
 | --- | --- |
-| Checkpoint | Save thành công; save lỗi; artifact cũ không được nhận nhầm là backup mới |
-| Crash | Trước/sau cut RDB; trước/sau fsync cut AOF |
-| Rewrite | Trước/sau công bố bộ mới; writer còn ghi |
-| Artifact | Thiếu file, checksum sai, tail cắt, manifest không khớp |
-| Storage | Quyền sai, không đủ chỗ, đường mount không đúng trong fixture |
-| Restore | Đích sạch, nguồn không truy cập được, tải từ kho backup |
-| TTL/schema | Key hết hạn đúng; serializer/version ứng dụng đọc đúng |
-| Dịch vụ | Thời gian sẵn sàng, client nối lại, recovery message/idempotency |
+| Checkpoint | Save succeeds; save fails; stale artifacts cannot be mistaken for fresh backups |
+| Crash | Before/after RDB cut; before/after AOF fsync cut |
+| Rewrite | Before/after publishing new set; active writer ongoing |
+| Artifact | Missing file, bad checksum, truncated tail, mismatched manifest |
+| Storage | Wrong permissions, out of disk space, wrong mount path in fixture |
+| Restore | Clean target, unreachable source, pull from backup repository |
+| TTL/schema | Keys expire accurately; application serializer/version reads cleanly |
+| Service | Readiness time, client reconnect, message/idempotency recovery |
 
-Một báo cáo minh họa:
+An illustrative report:
 
 ```text
 RUN_ID: ...
@@ -504,36 +504,36 @@ CHECKPOINT_SEQ: ...
 ACKNOWLEDGED_SEQ: ...
 UNKNOWN_OPERATIONS: ...
 RECOVERED_COMPLETE_PREFIX: ...
-DATA_VALIDATION: PASS/FAIL, lỗi cụ thể
-TTL_VALIDATION: PASS/FAIL, deadline và dung sai
-RECOVERY_DURATION: phát hiện/tải/load/xác minh/tổng
-ACCEPTANCE: PASS/FAIL theo RPO/RTO đã định nghĩa
-LIMITS: những loại lỗi/topology chưa được kiểm tra
+DATA_VALIDATION: PASS/FAIL, exact error
+TTL_VALIDATION: PASS/FAIL, deadline and tolerance
+RECOVERY_DURATION: detect/download/load/verify/total
+ACCEPTANCE: PASS/FAIL per defined RPO/RTO
+LIMITS: untested failure modes or topologies
 ```
 
-Không chỉ lưu log “backup thành công”. Giữ bằng chứng restore gần nhất và thời điểm nó chạy; một backup mới tạo hôm nay nhưng chưa từng thử nạp có độ tin cậy khác với một bộ đã được xác minh theo quy trình.
+Never log only "backup succeeded". Retain evidence of the latest restore verification and timestamp; a fresh backup taken today that has never been test-loaded has far lower confidence than a procedure-verified set.
 
-## 20. Bài thực hành và câu hỏi tự kiểm tra
+## 20. Practice Exercises and Self-Check Questions
 
-Thực hiện lần lượt trong một môi trường thử nghiệm sở hữu riêng:
+Perform these sequentially in an owned test environment:
 
-1. Tạo fixture RDB-only, checkpoint seq 100, ghi thêm rồi crash; kiểm tra cut sau load.
-2. Sao RDB vào kho độc lập và restore sang storage sạch, không dùng volume nguồn.
-3. Chạy fixture AOF everysec với durable cut được xác nhận, báo phần sau cut thay vì bắt buộc mất dữ liệu.
-4. Thêm bài rewrite và backup nhiều file, xác minh manifest/tập file.
-5. Tạo bản sao artifact hỏng để kiểm tra quy trình phát hiện và báo lỗi.
-6. Thêm key TTL ngắn/dài và verifier theo deadline.
-7. Đo toàn bộ đường restore của một dataset lớn hơn, tách RTO tổng khỏi load time.
+1. Create an RDB-only fixture, checkpoint at seq 100, append writes, then crash; verify the post-load cut.
+2. Copy the RDB to an independent store and restore to clean storage without the source volume.
+3. Run an AOF `everysec` fixture with a verified durable cut, reporting post-cut survivors rather than forcing data loss.
+4. Add a rewrite and multi-file backup test verifying the manifest and file set.
+5. Corrupt a copy of an artifact to verify detection and error reporting.
+6. Add short/long-TTL keys and a deadline-based verifier.
+7. Measure the full restore path on a larger dataset, separating total RTO from Redis load time.
 
-Các câu hỏi cần trả lời:
+Questions to answer:
 
-1. Vì sao shutdown sạch không thay thế bài thử process crash?
-2. PONG và số lượng key chưa chứng minh những điều gì?
-3. BGSAVE trả về có nghĩa file đã lưu xong chưa?
-4. Vì sao SIGKILL giữ được mọi ghi chưa chứng minh an toàn trước mất nguồn máy?
-5. Trong AOF nhiều phần, manifest và các file được tham chiếu cần được giữ như thế nào?
-6. Key có TTL còn 10 phút lúc backup có còn 10 phút kể từ restore không?
-7. `redis-check-aof --fix` thành công có đồng nghĩa không mất dữ liệu không?
-8. Khi restore message/idempotency record từ một cut cũ, vì sao phải kiểm tra tác dụng nghiệp vụ ngoài Redis?
+1. Why does a clean shutdown not substitute for a process crash test?
+2. What do `PONG` and key counts fail to prove?
+3. Does `BGSAVE` returning mean the file has finished writing?
+4. Why does `SIGKILL` preserving all writes not prove safety against machine power loss?
+5. In a multi-part AOF, how must the manifest and referenced files be preserved?
+6. Does a key with 10 minutes of TTL remaining at backup time retain 10 minutes starting from restore?
+7. Does `redis-check-aof --fix` succeeding mean zero data was lost?
+8. When restoring messages/idempotency records from an older cut, why must you check external business side effects?
 
-Một kế hoạch khôi phục có thể tin cậy cần được thực hiện thành công từ artifact độc lập, trên một đích sạch, với oracle và tiêu chí RPO/RTO rõ ràng. RDB và AOF cung cấp cơ chế lưu dữ liệu; bài kiểm thử phải chứng minh cơ chế và quy trình vận hành đó thực sự phục hồi đúng phần dữ liệu, deadline và trách nhiệm mà ứng dụng đã cam kết.
+A trustworthy recovery plan must execute end-to-end from independent artifacts, onto a clean target, against a clear oracle and RPO/RTO criteria. RDB and AOF provide persistence mechanisms; tests must prove those mechanisms and operational procedures actually restore the data, deadlines, and commitments the application promises.

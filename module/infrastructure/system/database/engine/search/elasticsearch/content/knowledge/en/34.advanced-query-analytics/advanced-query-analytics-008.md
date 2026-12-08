@@ -1,59 +1,59 @@
-# Kiểm tra phiên bản, giấy phép và giới hạn của từng công cụ
+# Checking Versions, Licenses, and Limits for Each Tool
 
-Elasticsearch cung cấp nhiều công cụ để truy vấn và phân tích dữ liệu: Query DSL, SQL, EQL, ES|QL, aggregations, transforms, vector search, hybrid ranking và Machine Learning. Một API có thể tồn tại trong phiên bản đang chạy nhưng một phần tính năng vẫn chưa được hỗ trợ, đang ở trạng thái technical preview hoặc yêu cầu subscription cao hơn. Ngược lại, một tính năng có license phù hợp vẫn có thể không chạy vì node thiếu role, user thiếu privilege hoặc giới hạn tài nguyên đã bị chạm.
+Elasticsearch provides numerous tools for querying and analyzing data: Query DSL, SQL, EQL, ES|QL, aggregations, transforms, vector search, hybrid ranking, and Machine Learning. An API may exist in the running version while part of a feature remains unsupported, stays in technical preview, or requires a higher subscription tier. Conversely, a properly licensed feature can still fail to run because a node lacks a role, a user lacks a privilege, or an operational limit has been hit.
 
-Trước khi thiết kế một truy vấn nâng cao, cần kiểm tra bốn lớp độc lập:
+Before designing an advanced query, verify four independent layers:
 
-1. **Phiên bản:** API và đúng tính năng cần dùng đã có trong phiên bản Elasticsearch, Kibana và các node tham gia hay chưa?
-2. **Giấy phép và deployment tier:** tính năng thuộc Basic, cần subscription trả phí, trial hay có chi phí sử dụng riêng?
-3. **Quyền truy cập:** user/API key có đủ cluster privileges, index privileges và Kibana feature privileges không?
-4. **Giới hạn vận hành:** giới hạn kết quả, số bucket, kích thước vector, số candidate, memory, CPU và thời gian xử lý có phù hợp không?
+1. **Version:** Are the API and exact feature needed available in the running versions of Elasticsearch, Kibana, and all participating nodes?
+2. **License and deployment tier:** Does the feature belong to Basic, require a paid subscription or trial, or incur separate usage charges?
+3. **Access privileges:** Does the user/API key have sufficient cluster privileges, index privileges, and Kibana feature privileges?
+4. **Operational limits:** Are result limits, bucket counts, vector dimensions, candidate counts, memory, CPU, and processing times within acceptable bounds?
 
-Không nên đánh đồng bốn lớp này. Ví dụ, EQL là một query language có trong Basic nhưng user vẫn cần quyền `read` trên index. Vector search cơ bản có thể dùng trên Basic, trong khi việc gọi managed inference model hoặc sử dụng một tính năng reranking nâng cao có thể cần subscription/usage entitlement riêng.
+Do not conflate these four layers. For example, EQL is a query language included in Basic, yet a user still needs `read` privileges on the index. Basic vector search works on Basic, whereas calling managed inference models or using advanced reranking capabilities may require a separate subscription/usage entitlement.
 
-## 1. Xác định môi trường trước khi chọn công cụ
+## 1. Inspecting the Environment Before Choosing a Tool
 
-### 1.1. Kiểm tra phiên bản Elasticsearch
+### 1.1. Checking Elasticsearch Versions
 
-Gọi root endpoint để xem phiên bản của node đang nhận request:
+Call the root endpoint to see the version of the node receiving the request:
 
 ```http
 GET /
 ```
 
-Kiểm tra toàn bộ node trong cluster, vì trong rolling upgrade các node có thể tạm thời chạy những phiên bản khác nhau:
+Inspect all nodes in the cluster, because during rolling upgrades nodes may temporarily run different versions:
 
 ```http
 GET _nodes?filter_path=nodes.*.name,nodes.*.version,nodes.*.roles,nodes.*.attributes
 ```
 
-Đừng chỉ kiểm tra phiên bản của node coordinator. Một truy vấn có thể được điều phối đến data node hoặc remote cluster chưa hỗ trợ tính năng mới. Với cross-cluster search, cần kiểm tra cả cluster nguồn và cluster từ xa.
+Do not inspect only the coordinating node's version. A query may be routed to a data node or remote cluster that does not yet support a new capability. For cross-cluster search, check both the local and remote clusters.
 
-Với self-managed Elastic Stack, Elastic khuyến nghị dùng cùng phiên bản cho các thành phần trong stack như Elasticsearch, Kibana, Beats, APM Server và Logstash. Với Java/Python/.NET clients, kiểm tra compatibility policy của client tương ứng; không suy ra rằng chỉ cần server mới là mọi client cũ đều hiểu request/response của capability mới.
+For self-managed Elastic Stack deployments, Elastic recommends keeping stack components—Elasticsearch, Kibana, Beats, APM Server, and Logstash—on matching versions. For Java/Python/.NET clients, review the client compatibility policy; do not assume a newer server automatically enables older clients to understand new capability requests/responses.
 
-Tại thời điểm biên soạn bài này, trang tải chính thức của Elastic hiển thị Elasticsearch 9.5.7, phát hành ngày 23/11/2026. Đây là mốc tham khảo tại thời điểm viết bài; môi trường thực tế có thể chạy một bản 8.x, 9.x hoặc bản vá khác. Luôn dùng release notes và API reference tương ứng với phiên bản đang cài đặt.
+At the time of writing, Elastic's official download page lists Elasticsearch 9.5.7, released on November 23, 2026. This is a reference point at the time of writing; real environments may run 8.x, 9.x, or other patch versions. Always consult the release notes and API reference matching your installed version.
 
-### 1.2. Kiểm tra license trên self-managed và Cloud Hosted
+### 1.2. Checking Licenses on Self-Managed and Cloud Hosted
 
-Với self-managed hoặc cluster Cloud Hosted có License API, kiểm tra:
+For self-managed clusters or Cloud Hosted clusters exposing the License API, check:
 
 ```http
 GET _license
 ```
 
-Response cho biết loại license, trạng thái và thời hạn nếu có. License `basic` không có nghĩa mọi chức năng của sản phẩm đều miễn phí; một số nhóm như Machine Learning, LTR, advanced ranking, security hoặc cross-cluster features có yêu cầu subscription riêng.
+The response reports the license type, status, and expiration if applicable. A `basic` license does not mean every product feature is free; capabilities such as Machine Learning, LTR, advanced ranking, certain security features, or cross-cluster capabilities have separate subscription requirements.
 
-Kibana cũng cần đúng phiên bản và quyền feature tương ứng. Với deployment managed, kiểm tra trang quản lý deployment/project và feature matrix của đúng loại dịch vụ. Elastic Cloud Serverless dùng project feature tier; không nên áp dụng máy móc bảng subscription self-managed hoặc giả định mọi project có cùng khả năng.
+Kibana must also match version and feature privileges. On managed deployments, inspect the deployment/project management page and the feature matrix for that specific service type. Elastic Cloud Serverless uses project feature tiers; do not mechanically apply self-managed subscription tables or assume every project has identical capabilities.
 
-### 1.3. Kiểm tra quyền của user hoặc API key
+### 1.3. Checking User or API Key Privileges
 
-License hợp lệ không tự cấp quyền cho người dùng. Có thể kiểm tra quyền hiệu lực bằng:
+A valid license does not automatically grant permissions to users. Inspect effective privileges with:
 
 ```http
 GET _security/user/_privileges
 ```
 
-Để kiểm tra một quyền cụ thể trước khi gọi API, dùng Has Privileges API:
+To check a specific privilege before calling an API, use the Has Privileges API:
 
 ```http
 POST _security/user/_has_privileges
@@ -68,60 +68,60 @@ POST _security/user/_has_privileges
 }
 ```
 
-Ví dụ trên chỉ minh họa cách kiểm tra. Không cấp `manage_transform` hoặc quyền quản trị nếu user chỉ cần chạy query đọc. Với API key, quyền hiệu lực còn chịu giới hạn bởi quyền của owner và role descriptors được khai báo khi tạo key.
+The example above illustrates how to check privileges. Do not grant `manage_transform` or administrative privileges if a user only runs read queries. For API keys, effective permissions are further bounded by the owner's privileges and the role descriptors specified when creating the key.
 
-### 1.4. Ma trận kiểm tra nhanh
+### 1.4. Quick Verification Matrix
 
-| Lớp | Câu hỏi | Nơi kiểm tra |
+| Layer | Question | Where to Check |
 | --- | --- | --- |
-| Elasticsearch | Node nào đang chạy phiên bản nào? | `GET /`, `GET _nodes` |
-| Kibana | Kibana có cùng nhánh tương thích với Elasticsearch không? | Kibana status và release notes |
-| Plugin/model | Plugin hoặc model có hỗ trợ phiên bản này không? | Plugin list, model deployment và tài liệu tương ứng |
-| License | License hoặc project tier có quyền dùng tính năng không? | `GET _license` hoặc Cloud project feature tier |
-| Privilege | User/API key có quyền cluster, index và Kibana cần thiết không? | `_security/user/_privileges`, `_has_privileges`, Kibana roles |
-| Limit | Request có vượt giới hạn kết quả, bucket, candidate hoặc memory không? | API reference, cluster settings và metrics |
-| Preview/GA | Tính năng đã GA hay còn technical preview? | Tài liệu đúng phiên bản và release notes |
+| Elasticsearch | Which node is running which version? | `GET /`, `GET _nodes` |
+| Kibana | Is Kibana on a compatible branch with Elasticsearch? | Kibana status and release notes |
+| Plugins/models | Does the plugin or model support this version? | Plugin list, model deployment, and respective documentation |
+| License | Does the license or project tier entitle the feature? | `GET _license` or Cloud project feature tier |
+| Privilege | Does the user/API key have required cluster, index, and Kibana privileges? | `_security/user/_privileges`, `_has_privileges`, Kibana roles |
+| Limit | Does the request exceed result, bucket, candidate, or memory limits? | API reference, cluster settings, and metrics |
+| Preview/GA | Is the feature GA or still technical preview? | Version-specific documentation and release notes |
 
-## 2. Phân biệt GA, technical preview và deprecated
+## 2. Distinguishing GA, Technical Preview, and Deprecated
 
-Trạng thái phát hành ảnh hưởng trực tiếp đến khả năng vận hành:
+Release status directly impacts operational readiness:
 
-- **Generally Available (GA):** tính năng đã được phát hành chính thức theo phạm vi được mô tả trong tài liệu.
-- **Technical Preview:** giao diện hoặc hành vi có thể thay đổi, có thể có giới hạn và không nhất thiết được hưởng cùng mức hỗ trợ như tính năng GA.
-- **Experimental/opt-in:** cần bật hoặc chấp nhận rõ ràng trạng thái thử nghiệm; phải đọc điều kiện riêng của feature.
-- **Deprecated:** vẫn có thể hoạt động nhưng cần kế hoạch thay thế trước khi nâng cấp.
-- **Removed:** không còn API hoặc setting trong phiên bản hiện tại.
+- **Generally Available (GA):** the feature is officially released within the scope described in documentation.
+- **Technical Preview:** interfaces or behaviors may change, limitations may exist, and support guarantees differ from GA features.
+- **Experimental/opt-in:** requires explicit opt-in or acceptance of experimental status; read feature-specific conditions.
+- **Deprecated:** may still function, but requires a migration plan prior to upgrading.
+- **Removed:** the API or setting no longer exists in the current version.
 
-Không suy ra trạng thái GA của cả một công cụ từ một API hoặc command. ES|QL xuất hiện dưới dạng technical preview từ 8.11 và GA từ 8.14, nhưng các command, function, data source và integration mới vẫn được bổ sung qua từng release. Tương tự, vector search cơ bản đã GA trong hệ sinh thái hiện hành, nhưng một kiểu vector index, model integration hoặc GPU indexing cụ thể có thể có trạng thái và điều kiện khác.
+Do not infer GA status for an entire tool from a single API or command. ES|QL debuted in technical preview in 8.11 and reached GA in 8.14, yet new commands, functions, data sources, and integrations continue rolling out across subsequent releases. Likewise, basic vector search is GA in current ecosystems, while specific vector index formats, model integrations, or GPU indexing capabilities may carry separate statuses and conditions.
 
-## 3. Ma trận phiên bản và license của các công cụ chính
+## 3. Version and License Matrix for Major Tools
 
-Bảng dưới đây mô tả các mốc và điều kiện phổ biến. Mốc phiên bản là phiên bản giới thiệu hoặc GA của API/capability được nêu, không có nghĩa mọi command hay giới hạn trong công cụ đã hoàn thiện ở phiên bản đó.
+The table below summarizes common milestones and conditions. Version milestones denote when the stated API or capability was introduced or became GA, not that every command or limit in that tool reached completeness in that release.
 
-| Công cụ | Mốc phiên bản đáng chú ý | License/deployment | Giới hạn cần kiểm tra |
+| Tool | Notable Version Milestone | License/Deployment | Limits to Check |
 | --- | --- | --- | --- |
-| Query DSL / Search API | API cốt lõi của Elasticsearch | Basic | `from`/`size`, `max_result_window`, shard fan-out, timeout, circuit breakers |
-| Aggregations | API cốt lõi của Elasticsearch | Aggregation cơ bản thuộc Basic | `search.max_buckets`, cardinality, terms size, composite cost, memory |
-| Elasticsearch SQL | GA từ 6.3 | Basic; JDBC/ODBC kết nối tới server có license hợp lệ | Query length, fetch size, cursor timeout, array/nested limitations |
-| EQL | GA từ 7.9 | Query API cốt lõi thuộc Basic | Timestamp/event category, sequence fetch size, async retention, partial results |
-| ES|QL | Technical Preview từ 8.11; GA từ 8.14 | ES|QL cốt lõi thuộc Basic | Row truncation, field type support, shard availability, version của từng command |
-| ES|QL full-text | `MATCH`/`QSTR` preview từ 8.17, GA từ 9.1; `KQL` preview từ 8.18, GA từ 9.1 | Thuộc ES|QL core; kiểm tra trạng thái của command | Vị trí full-text command trong pipeline, field mapping và analyzer |
-| ES|QL relevance/semantic/hybrid | Các khả năng scoring, semantic và hybrid xuất hiện từ 8.18/9.0 | Phụ thuộc model/inference và capability cụ thể | Model compatibility, dimensions, ranking behavior, query limits |
-| Cross-cluster ES|QL | Technical Preview từ 8.13; GA từ 8.19 và 9.1 | Subscription/tier phụ thuộc; các cluster liên quan cần cùng tier | Phiên bản mọi remote cluster, network, privileges và remote capabilities |
-| Transforms | API được bổ sung từ 7.7; transform là Basic feature | Basic cho transform cốt lõi | Transform node, checkpoint, `max_page_search_size`, frequency, source/destination privileges |
-| Dense vector / kNN | `dense_vector` GA từ 7.6; approximate kNN từ 8.0 (ban đầu technical preview) | Vector search cốt lõi có trong Basic | Dimensions, `num_candidates`, recall, page cache, indexing/merge cost |
-| Search retrievers / RRF | Retriever abstraction và RRF từ 8.14 | Một số advanced retrievers/RRF bị giới hạn theo subscription tier; self-managed matrix hiện hành cần được kiểm tra trước khi triển khai | Candidate windows, fusion configuration, feature entitlement |
-| Learning to Rank (LTR) | Giới thiệu từ 8.12 | Chỉ một số subscription level; self-managed feature matrix xếp LTR ở tier Enterprise | Model GBDT, model deployment, feature extraction và rerank window |
-| Machine Learning anomaly detection / data frame analytics | Phụ thuộc phiên bản và loại job | Cần subscription phù hợp hoặc trial; không mặc định thuộc Basic | ML node, memory, job limits, CPU architecture và ML privileges |
-| Managed inference / ELSER / E5 / Elastic Inference Service | Capability và model phụ thuộc release | Cần subscription phù hợp hoặc trial; một số dịch vụ có usage charge | Model availability, allocation, memory, inference throughput và chi phí |
+| Query DSL / Search API | Core Elasticsearch API | Basic | `from`/`size`, `max_result_window`, shard fan-out, timeouts, circuit breakers |
+| Aggregations | Core Elasticsearch API | Basic aggregations belong to Basic | `search.max_buckets`, cardinality, terms size, composite cost, memory |
+| Elasticsearch SQL | GA since 6.3 | Basic; JDBC/ODBC connecting to servers with valid licenses | Query length, fetch size, cursor timeout, array/nested limitations |
+| EQL | GA since 7.9 | Core Query API belongs to Basic | Timestamp/event category, sequence fetch size, async retention, partial results |
+| ES|QL | Technical Preview in 8.11; GA since 8.14 | Core ES|QL belongs to Basic | Row truncation, field type support, shard availability, per-command versions |
+| ES|QL full-text | `MATCH`/`QSTR` preview in 8.17, GA in 9.1; `KQL` preview in 8.18, GA in 9.1 | Part of ES|QL core; check individual command status | Position of full-text commands in pipeline, field mappings, and analyzers |
+| ES|QL relevance/semantic/hybrid | Scoring, semantic, and hybrid capabilities appeared starting in 8.18/9.0 | Depends on specific model/inference and capability | Model compatibility, dimensions, ranking behavior, query limits |
+| Cross-cluster ES|QL | Technical Preview in 8.13; GA in 8.19 and 9.1 | Subscription/tier dependent; participating clusters must match tier | Versions of all remote clusters, networking, privileges, and remote capabilities |
+| Transforms | API added in 7.7; transforms are a Basic feature | Basic for core transforms | Transform nodes, checkpoints, `max_page_search_size`, frequency, source/destination privileges |
+| Dense vector / kNN | `dense_vector` GA since 7.6; approximate kNN since 8.0 (initially technical preview) | Core vector search included in Basic | Dimensions, `num_candidates`, recall, page cache, indexing/merge cost |
+| Search retrievers / RRF | Retriever abstraction and RRF since 8.14 | Some advanced retrievers/RRF are gated by subscription tier; check current self-managed matrix before deploying | Candidate windows, fusion configuration, feature entitlement |
+| Learning to Rank (LTR) | Introduced in 8.12 | Only certain subscription levels; self-managed feature matrix places LTR in Enterprise tier | GBDT models, model deployment, feature extraction, and rerank window |
+| Machine Learning anomaly detection / data frame analytics | Depends on version and job type | Requires appropriate subscription or trial; not included in Basic by default | ML nodes, memory, job limits, CPU architecture, and ML privileges |
+| Managed inference / ELSER / E5 / Elastic Inference Service | Capabilities and models depend on release | Requires appropriate subscription or trial; some services incur usage charges | Model availability, allocation, memory, inference throughput, and cost |
 
-Elastic cập nhật feature matrix theo deployment và subscription. Đặc biệt, các gói Platinum/Gold cũ có thể không còn được bán cho khách hàng mới; Cloud Hosted, Serverless và self-managed cũng có bảng quyền lợi khác nhau. Khi cần quyết định mua hoặc nâng tier, hãy đối chiếu trang subscription hiện hành thay vì sao chép một bảng license từ tài liệu cũ.
+Elastic updates feature matrices by deployment type and subscription. Notably, legacy Platinum/Gold tiers may no longer be sold to new customers; Cloud Hosted, Serverless, and self-managed deployments also maintain distinct entitlement tables. When making purchasing or tier-upgrade decisions, check the current subscription page rather than copying a license table from outdated documentation.
 
-## 4. Query DSL và Search API
+## 4. Query DSL and the Search API
 
-Query DSL là giao diện truy vấn cốt lõi, phù hợp cho ứng dụng cần kiểm soát chi tiết filter, scoring, sorting, pagination, highlighting và aggregations. Nó thuộc phần search cơ bản và không yêu cầu một query-language subscription riêng.
+Query DSL is the core query interface, suited for applications needing granular control over filters, scoring, sorting, pagination, highlighting, and aggregations. It belongs to core search functionality and requires no separate query-language subscription.
 
-Ví dụ truy vấn kết hợp full-text, filter và aggregation:
+Example query combining full-text, filters, and aggregations:
 
 ```http
 POST orders-*/_search
@@ -146,23 +146,23 @@ POST orders-*/_search
 }
 ```
 
-### 4.1. Giới hạn pagination
+### 4.1. Pagination Limits
 
-Search API mặc định trả 10 hit nếu không chỉ định `size`. `index.max_result_window` mặc định là 10.000 cho phân trang `from`/`size`. Tăng giới hạn này có thể làm tăng bộ nhớ và công việc trên coordinator vì Elasticsearch phải giữ các hit trung gian từ các shard.
+The Search API defaults to returning 10 hits if `size` is omitted. `index.max_result_window` defaults to 10,000 for `from`/`size` pagination. Raising this limit increases memory usage and work on the coordinating node because Elasticsearch must hold intermediate hits across shards.
 
-Với phân trang sâu, cân nhắc `search_after` và Point in Time (PIT) để giữ một view dữ liệu nhất quán trong lúc duyệt. Với workload cần xử lý lâu hoặc trả kết quả bất đồng bộ, xem Async Search thay vì tăng `max_result_window` không giới hạn.
+For deep pagination, consider `search_after` and Point in Time (PIT) to preserve a consistent view of data while iterating. For long-running or asynchronous workloads, look at Async Search instead of raising `max_result_window` without bounds.
 
-### 4.2. Giới hạn truy vấn tốn tài nguyên
+### 4.2. Limits on Expensive Queries
 
-Các query có wildcard/prefix/regexp rộng, script scoring, fuzzy với độ rộng lớn hoặc truy vấn trên nhiều shard có thể tốn CPU và heap. `search.allow_expensive_queries` có thể chặn một số query đắt, nhưng không phải bộ giới hạn tổng quát cho mọi loại truy vấn.
+Queries with broad wildcards/prefixes/regexes, script scoring, wide fuzzy matching, or queries hitting many shards can consume high CPU and heap. `search.allow_expensive_queries` blocks certain costly queries, but is not a universal guardrail for every query type.
 
-Kiểm tra cả `size`, `track_total_hits`, số shard, số concurrency, query timeout, aggregation bucket và response size. Một request trả 10 hit vẫn có thể tốn nhiều tài nguyên nếu nó phải quét lượng document lớn hoặc tạo hàng nghìn bucket.
+Also inspect `size`, `track_total_hits`, shard count, concurrency, query timeouts, aggregation buckets, and response size. Even a request returning 10 hits can be expensive if it scans huge document sets or builds thousands of buckets.
 
 ## 5. Elasticsearch SQL
 
-Elasticsearch SQL cho phép viết truy vấn dạng `SELECT`, `WHERE`, `GROUP BY`, `ORDER BY` và một số hàm SQL trên index/data stream. SQL API GA từ 6.3 và có trong Basic subscription. Có thể dùng REST API, SQL CLI, JDBC hoặc ODBC; driver cần tương thích với server và license server phải hợp lệ.
+Elasticsearch SQL enables queries using `SELECT`, `WHERE`, `GROUP BY`, `ORDER BY`, and SQL functions on indices/data streams. The SQL API has been GA since 6.3 and is included in Basic subscriptions. You can use the REST API, SQL CLI, JDBC, or ODBC; drivers must match server compatibility and the server must hold a valid license.
 
-Ví dụ:
+Example:
 
 ```http
 POST _sql?format=json
@@ -171,23 +171,23 @@ POST _sql?format=json
 }
 ```
 
-### 5.1. Giới hạn SQL cần biết
+### 5.1. Key SQL Limits to Know
 
-- `xpack.sql.max_query_length` mặc định là 1.000.000 ký tự. Query vượt giới hạn bị từ chối trước bước parse vì parser có thể dùng nhiều memory.
-- `fetch_size` mặc định là 1.000 hàng cho mỗi trang; cursor cần được giữ và xóa đúng cách.
-- `page_timeout` mặc định là 45 giây cho cursor scroll; request tiếp theo kéo dài lifetime theo cấu hình.
-- SQL không hỗ trợ mọi kiểu mapping theo cách giống Query DSL. Array/multi-valued fields, nested fields, normalized keyword và một số kiểu geo có giới hạn riêng.
-- Với `GROUP BY`, SQL dùng composite aggregation để phân trang bucket. Sort theo aggregation có thể phải thực hiện client-side và bị giới hạn số hàng.
-- Khi sort theo aggregation, SQL có giới hạn an toàn 65.535 hàng cho client-side sorting; nên dùng `LIMIT` để chỉ yêu cầu top N cần thiết.
-- Một số sub-select không thể được flatten thành một truy vấn đơn sẽ không được hỗ trợ.
+- `xpack.sql.max_query_length` defaults to 1,000,000 characters. Queries exceeding this limit are rejected before parsing because the parser can consume large amounts of memory.
+- `fetch_size` defaults to 1,000 rows per page; cursors must be tracked and closed properly.
+- `page_timeout` defaults to 45 seconds for scroll cursors; subsequent requests extend lifetime per configuration.
+- SQL does not support every mapping type the same way Query DSL does. Array/multi-valued fields, nested fields, normalized keywords, and certain geo types carry dedicated limitations.
+- With `GROUP BY`, SQL uses composite aggregations to paginate buckets. Sorting by aggregation may occur client-side and is row-bounded.
+- When sorting by aggregation, SQL enforces a safety cap of 65,535 rows for client-side sorting; use `LIMIT` to request only the needed top N.
+- Sub-selects that cannot be flattened into a single query are unsupported.
 
-Nếu query SQL không biểu đạt được quan hệ nested hoặc kiểu dữ liệu cần thiết, kiểm tra SQL limitations trước khi kết luận rằng mapping sai. Có thể chuyển sang Query DSL hoặc ES|QL nếu công cụ đó hỗ trợ đúng kiểu field và phép biến đổi.
+If an SQL query cannot express required nested relationships or data types, check SQL limitations before concluding the mapping is wrong. You can switch to Query DSL or ES|QL if that tool supports the required field types and transformations.
 
 ## 6. Event Query Language (EQL)
 
-EQL phù hợp với dữ liệu event theo thời gian, đặc biệt khi cần tìm chuỗi sự kiện hoặc quan hệ giữa các event category. EQL search API GA từ 7.9 và quyền cơ bản là index privilege `read`.
+EQL suits chronological event data, especially when detecting event sequences or relationships across event categories. The EQL Search API has been GA since 7.9, and its core requirement is the `read` index privilege.
 
-Ví dụ tìm chuỗi tiến trình khởi chạy shell rồi chạy lệnh đáng ngờ:
+Example detecting a process launching a shell and then running a suspicious command:
 
 ```http
 POST logs-endpoint.events.process-*/_eql/search
@@ -199,23 +199,23 @@ POST logs-endpoint.events.process-*/_eql/search
 }
 ```
 
-### 6.1. Điều kiện dữ liệu và giới hạn
+### 6.1. Data Requirements and Limits
 
-- Query EQL thông thường cần trường timestamp; mặc định là `@timestamp`.
-- EQL cần event category; mặc định là `event.category`. Dùng `any` nếu muốn tìm document không có category.
-- ECS không bắt buộc nhưng là schema được khuyến nghị vì EQL mặc định hiểu các field ECS.
-- Basic event search trả 10 event gần nhất theo mặc định; `size` điều khiển số hit.
-- Sequence query dùng `fetch_size` mặc định 1.000 để tìm event theo batch.
-- Async EQL search mặc định lưu kết quả 5 ngày; `keep_alive` có thể thay đổi retention.
-- Với sequence, `allow_partial_sequence_results` mặc định là `false`; cần cân nhắc kỹ khi chấp nhận kết quả thiếu shard.
+- Standard EQL queries require a timestamp field; the default is `@timestamp`.
+- EQL requires an event category; the default is `event.category`. Use `any` to match documents without a category.
+- ECS is not mandatory, though recommended because EQL understands ECS fields by default.
+- Basic event searches return the 10 most recent events by default; `size` controls hit count.
+- Sequence queries use a default `fetch_size` of 1,000 to fetch events in batches.
+- Async EQL searches retain results for 5 days by default; `keep_alive` adjusts retention.
+- For sequences, `allow_partial_sequence_results` defaults to `false`; weigh carefully before accepting partial-shard results.
 
-EQL rất phù hợp cho event correlation, nhưng không thay thế SQL hoặc ES|QL cho phân tích bảng tổng quát. Chất lượng query phụ thuộc timestamp, event category, join keys và độ đầy đủ của event stream.
+EQL excels at event correlation, but does not replace SQL or ES|QL for general tabular analytics. Query quality relies on timestamps, event categories, join keys, and event stream completeness.
 
 ## 7. ES|QL
 
-ES|QL là ngôn ngữ truy vấn dạng pipeline, dùng dấu pipe để nối các bước lọc, tính toán, nhóm, join và sắp xếp. Query API xuất hiện dưới dạng technical preview từ 8.11 và GA từ 8.14. ES|QL core nằm trong Basic subscription; từng command mới được thêm qua các release và có thể có trạng thái Preview riêng.
+ES|QL is a pipeline query language using pipes to chain filtering, computation, grouping, joining, and sorting steps. The Query API debuted in technical preview in 8.11 and became GA in 8.14. Core ES|QL resides in the Basic subscription; new commands are added across releases and may carry separate Preview statuses.
 
-Ví dụ:
+Example:
 
 ```http
 POST _query
@@ -224,49 +224,49 @@ POST _query
 }
 ```
 
-### 7.1. Mốc version của một số capability
+### 7.1. Version Milestones for Selected Capabilities
 
-| Capability | Mốc Stack version |
+| Capability | Stack Version Milestone |
 | --- | --- |
 | ES|QL Query API | Technical Preview 8.11; GA 8.14 |
-| Full-text `MATCH` và `QSTR` | Preview 8.17; GA 9.1 |
+| Full-text `MATCH` and `QSTR` | Preview 8.17; GA 9.1 |
 | `KQL` function | Preview 8.18; GA 9.1 |
-| `MATCH_PHRASE` và `FORK` | 8.19 / 9.1 |
-| `FUSE`, `KNN` và `RERANK` commands | 9.2 |
-| Relevance scoring, semantic search và hybrid search trong ES|QL | 8.18 / 9.0 |
-| Cross-cluster ES|QL | GA từ 8.19 / 9.1; trước đó là technical preview |
-| `time_zone` trong query API | 9.4 |
-| Request-body `settings` và query approximation | 9.5 |
+| `MATCH_PHRASE` and `FORK` | 8.19 / 9.1 |
+| `FUSE`, `KNN`, and `RERANK` commands | 9.2 |
+| Relevance scoring, semantic search, and hybrid search in ES|QL | 8.18 / 9.0 |
+| Cross-cluster ES|QL | GA since 8.19 / 9.1; previously technical preview |
+| `time_zone` in query API | 9.4 |
+| Request-body `settings` and query approximation | 9.5 |
 
-Đây là các mốc của những capability cụ thể. Khi sử dụng `LOOKUP JOIN`, subqueries, `FORK`, `RERANK`, `PROMQL`, data federation hoặc function mới, kiểm tra riêng release notes và trạng thái của command đó.
+These are milestones for specific capabilities. When using `LOOKUP JOIN`, subqueries, `FORK`, `RERANK`, `PROMQL`, data federation, or newer functions, check individual release notes and command statuses.
 
-Một ví dụ về giới hạn theo patch/minor version: tài liệu hiện hành ghi `KNN` trên `dense_vector` expression không được hỗ trợ đồng nhất cho tới 9.6.0 và yêu cầu mọi node tham gia chạy phiên bản đó. Vì vậy, trên cluster 9.5.x hãy dùng vector field đã được index và kiểm tra compatibility trước khi dùng KNN trên expression trong rolling upgrade hoặc cross-cluster query.
+An example of a patch/minor-version restriction: current documentation notes that `KNN` on `dense_vector` expressions is not uniformly supported until 9.6.0 and requires all participating nodes to run that version. Thus, on 9.5.x clusters, use indexed vector fields and verify compatibility before using `KNN` on expressions during rolling upgrades or cross-cluster queries.
 
-### 7.2. Giới hạn kết quả và kiểu dữ liệu
+### 7.2. Result and Data Type Limits
 
-- Query thông thường trả tối đa 1.000 hàng theo mặc định.
-- `LIMIT` có thể tăng kết quả đến 10.000 hàng theo mặc định. Trần có thể thay đổi bằng `esql.query.result_truncation_max_size`.
-- Time-series queries dùng `TS` hoặc `PROMQL` có nhóm truncation settings riêng và trần mặc định khác.
-- Giới hạn số hàng đầu ra không đồng nghĩa query chỉ đọc từng đó document. Filter và aggregation có thể vẫn xử lý toàn bộ tập dữ liệu.
-- Một số field types chưa được hỗ trợ, ví dụ `nested`, `binary`, `completion`, `rank_feature`, `rank_vectors` và một số range types.
-- `_source` phải khả dụng cho các cấu hình được ES|QL hỗ trợ.
-- Full-text functions như `MATCH`, `MATCH_PHRASE` và toán tử `:` trên indexed fields phải được đặt trong `WHERE` ngay sau `FROM` hoặc ở vị trí pipeline còn cho phép pushdown; đặt sau `STATS` có thể gây validation error.
-- Khi query nhiều index, một field cùng tên nhưng khác mapping type phải được cast về cùng một type trước khi sử dụng.
-- Query qua nhiều index/data stream cần shard hoạt động; một shard unassigned hoặc frozen index không sẵn sàng có thể làm query thất bại dù filter không nhắm tới dữ liệu của shard đó.
+- Standard queries return up to 1,000 rows by default.
+- `LIMIT` can raise output up to 10,000 rows by default. The ceiling can be adjusted via `esql.query.result_truncation_max_size`.
+- Time-series queries using `TS` or `PROMQL` have separate truncation settings and different default ceilings.
+- Limiting output rows does not mean the query only reads that many documents. Filters and aggregations may still scan the entire dataset.
+- Certain field types remain unsupported, such as `nested`, `binary`, `completion`, `rank_feature`, `rank_vectors`, and some range types.
+- `_source` must be available for configurations supported by ES|QL.
+- Full-text functions such as `MATCH`, `MATCH_PHRASE`, and the `:` operator on indexed fields must appear in a `WHERE` immediately after `FROM` or at a pipeline position where pushdown remains valid; placing them after `STATS` can trigger validation errors.
+- When querying multiple indices, a field sharing the same name with different mapping types must be cast to a common type before use.
+- Queries spanning multiple indices/data streams require active shards; an unassigned shard or unavailable frozen index can fail the query even if filters do not target that shard's data.
 
-Không tăng row limit chỉ để xuất toàn bộ dữ liệu ra client. Hãy dùng `STATS` để tính toán ở server, `KEEP`/`DROP` để giới hạn cột, filter theo thời gian/tenant và cơ chế phân trang hoặc export phù hợp.
+Do not raise row limits merely to dump entire datasets to clients. Use `STATS` to compute server-side, `KEEP`/`DROP` to trim columns, filter by time/tenant, and use appropriate pagination or export mechanisms.
 
-### 7.3. Cross-cluster ES|QL
+### 7.3. Cross-Cluster ES|QL
 
-Cross-cluster ES|QL GA từ 8.19 và 9.1. Tính năng này cần phiên bản phù hợp ở coordinator và remote clusters, quyền truy cập remote, network ổn định và subscription tier tương thích. Elastic quy định các cluster tham gia cross-cluster operations phải dùng cùng subscription tier.
+Cross-cluster ES|QL reached GA in 8.19 and 9.1. This feature requires compatible versions on coordinating and remote clusters, remote access privileges, reliable networking, and matching subscription tiers. Elastic requires clusters participating in cross-cluster operations to run the same subscription tier.
 
-Không chạy command mới trên cluster trong khi rolling upgrade còn node hoặc remote cluster chưa hỗ trợ command đó. Với capability mới, hãy đợi toàn bộ node tham gia được nâng cấp và kiểm thử trước khi bật traffic.
+Do not execute new commands on a cluster during a rolling upgrade while any node or remote cluster lacks support for that command. For new capabilities, wait until all participating nodes are upgraded and tested before enabling production traffic.
 
-## 8. Aggregations và phân tích bucket
+## 8. Aggregations and Bucket Analytics
 
-Aggregations là một phần của Search API và aggregation cơ bản có trong Basic. Có thể dùng metric aggregations, bucket aggregations, pipeline aggregations và composite aggregation để tổng hợp dữ liệu theo field, range, thời gian hoặc nhiều chiều.
+Aggregations are part of the Search API, and basic aggregations are included in Basic. You can use metric aggregations, bucket aggregations, pipeline aggregations, and composite aggregations to summarize data by field, range, time, or multiple dimensions.
 
-Ví dụ:
+Example:
 
 ```http
 POST orders-*/_search
@@ -297,30 +297,30 @@ POST orders-*/_search
 }
 ```
 
-### 8.1. Giới hạn bucket
+### 8.1. Bucket Limits
 
-`search.max_buckets` mặc định là 65.536 bucket trong một response. Request vượt giới hạn sẽ trả lỗi. Giới hạn này bảo vệ node khỏi aggregation tạo quá nhiều bucket và có thể tiêu thụ nhiều heap.
+`search.max_buckets` defaults to 65,536 buckets per response. Requests exceeding this threshold return an error. This guardrail protects nodes from aggregations generating excessive buckets that can consume large amounts of heap.
 
-`terms` aggregation mặc định trả 10 bucket hàng đầu. Thay đổi `size` không đảm bảo liệt kê đầy đủ mọi term; phân phối shard và `shard_size` có thể ảnh hưởng độ chính xác của top buckets. Khi cần duyệt tất cả bucket, cân nhắc composite aggregation.
+`terms` aggregations default to returning the top 10 buckets. Increasing `size` does not guarantee enumerating all terms; shard distribution and `shard_size` affect top-bucket accuracy. When iterating over all buckets is necessary, consider composite aggregations.
 
-Composite aggregation hỗ trợ phân trang bucket bằng `after_key`, nhưng bản thân nó là aggregation có chi phí cao và không tương thích với pipeline aggregations ở cấp kết quả tổng thể. Hãy load test với dữ liệu và cardinality gần production.
+Composite aggregations support bucket pagination via `after_key`, though they carry high cost themselves and are incompatible with top-level pipeline aggregations. Load-test with production-scale data and cardinality.
 
-### 8.2. Cách kiểm soát chi phí
+### 8.2. Controlling Cost
 
-- Lọc dữ liệu bằng query trước khi aggregate.
-- Chỉ tạo bucket trên field có mapping phù hợp, thường là `keyword`, numeric hoặc date.
-- Hạn chế số tầng sub-aggregation và cardinality cao.
-- Dùng `composite` với `after_key` thay vì đặt `terms.size` cực lớn.
-- Dùng `search.max_buckets` như một guardrail; không tăng nó trước khi đo heap và thời gian xử lý.
-- Với `scripted_metric`, kiểm tra setting allowlist nếu cluster đã bật `search.aggs.only_allowed_metric_scripts`.
+- Filter data via `query` before aggregating.
+- Bucket only on properly mapped fields, typically `keyword`, numeric, or `date`.
+- Limit sub-aggregation depth and high-cardinality dimensions.
+- Use `composite` with `after_key` instead of huge `terms.size` values.
+- Treat `search.max_buckets` as a guardrail; do not raise it before measuring heap and processing time.
+- With `scripted_metric`, check allowlist settings if the cluster enables `search.aggs.only_allowed_metric_scripts`.
 
 ## 9. Transforms
 
-Transforms tạo một destination index được tổng hợp hoặc tổ chức lại từ source index. Hai kiểu phổ biến là `pivot` và `latest`. Transform là persistent task, lưu trạng thái trong cluster state và tiếp tục từ checkpoint; source index vẫn được giữ nguyên.
+Transforms build a summarized or reshaped destination index from source indices. Two common modes are `pivot` and `latest`. Transforms run as persistent tasks, store state in cluster state, and resume from checkpoints; source indices remain intact.
 
-Transform cốt lõi là Basic feature. Cần ít nhất một transform node (node role `transform`), cùng quyền quản lý transform và quyền đọc source/ghi destination. Để quản lý transform bằng API, thường cần `transform_admin` hoặc `manage_transform`; source cần `read` và `view_index_metadata`; destination cần `create_index`, `index`, `manage` và `read`. Nếu dùng retention policy, destination còn cần `delete`.
+Core Transforms are a Basic feature. They require at least one transform node (`transform` node role), along with transform management privileges and source read / destination write privileges. Managing transforms via API typically requires `transform_admin` or `manage_transform`; source requires `read` and `view_index_metadata`; destination requires `create_index`, `index`, `manage`, and `read`. If a retention policy is configured, the destination also requires `delete`.
 
-Ví dụ tạo pivot transform:
+Example creating a pivot transform:
 
 ```http
 PUT _transform/orders-by-customer
@@ -367,24 +367,24 @@ PUT _transform/orders-by-customer
 }
 ```
 
-### 9.1. Giới hạn transform
+### 9.1. Transform Limits
 
-- `max_page_search_size` mặc định là 500 bucket cho mỗi page; giá trị tối thiểu là 10.
-- Với continuous transform, `frequency` điều khiển khoảng cách giữa các lần kiểm tra thay đổi. Giá trị tối đa được tài liệu scale mô tả là một giờ.
-- Transform có thể giảm page size tự động khi gặp áp lực memory; checkpoint vì thế có thể kéo dài hơn.
-- Nếu page size đã giảm đến mức tối thiểu mà vẫn lỗi, transform có thể chuyển sang trạng thái `failed`.
-- `index.max_terms_count` mặc định là 65.536; `max_page_search_size` lớn hơn giới hạn này có thể khiến transform thất bại trong những đường xử lý dùng terms query.
-- Destination index mặc định có thể được tạo với một primary shard; sizing destination cần được cân nhắc theo workload đọc và dung lượng.
+- `max_page_search_size` defaults to 500 buckets per page; minimum is 10.
+- For continuous transforms, `frequency` controls the interval between change checks. The maximum documented in scaling docs is one hour.
+- Transforms automatically shrink page size under memory pressure; checkpoints can consequently take longer.
+- If page size drops to the minimum and still fails, the transform can transition to `failed`.
+- `index.max_terms_count` defaults to 65,536; setting `max_page_search_size` higher than this limit can fail transforms on execution paths using `terms` queries.
+- Destination indices may be auto-created with one primary shard by default; size the destination according to read workload and data volume.
 
-Transforms phù hợp cho entity-centric index và dữ liệu tổng hợp cần đọc lặp lại. Nếu chỉ cần phân tích ad hoc, SQL, ES|QL hoặc aggregations có thể đơn giản hơn. Nếu cần cập nhật gần realtime, đo checkpoint duration và chọn `frequency` theo freshness SLO.
+Transforms suit entity-centric indices and pre-aggregated datasets read repeatedly. For ad hoc analysis, SQL, ES|QL, or aggregations may be simpler. For near-real-time updates, measure checkpoint duration and pick `frequency` according to freshness SLOs.
 
-## 10. Vector search, semantic search và hybrid search
+## 10. Vector Search, Semantic Search, and Hybrid Search
 
-### 10.1. Vector search cơ bản
+### 10.1. Basic Vector Search
 
-`dense_vector` có thể lưu embedding và hỗ trợ exact hoặc approximate kNN. Field type `dense_vector` GA từ 7.6; approximate nearest neighbor search được giới thiệu ở 8.0 dưới dạng technical preview. API `_knn_search` cũ đã được thay bằng tùy chọn `knn` trong Search API.
+`dense_vector` stores embeddings and supports exact or approximate kNN. The `dense_vector` field type has been GA since 7.6; approximate nearest neighbor search was introduced in 8.0 as technical preview. The older `_knn_search` API was superseded by the `knn` option inside the Search API.
 
-Ví dụ mapping và truy vấn:
+Example mapping and query:
 
 ```http
 PUT product-catalog
@@ -414,115 +414,115 @@ POST product-catalog/_search
 }
 ```
 
-Ví dụ dùng vector 3 chiều để request ngắn và tự nhất quán. Trong production, đặt `dims` theo embedding model thực tế; query vector phải có đúng số chiều và được tạo bởi cùng model với vector trong index.
+The example uses a 3-dimensional vector to keep the request concise and self-contained. In production, set `dims` to match your actual embedding model; query vectors must have identical dimensions and be generated by the same model used for indexed vectors.
 
-Vector search cơ bản có trong Basic subscription matrix. Tuy nhiên, managed inference, model packages, Elastic Inference Service, ELSER/E5 và các dịch vụ reranking có thể yêu cầu subscription phù hợp hoặc trial; một số dịch vụ có thêm usage charge. Việc lưu vector và việc gọi model tạo embedding là hai capability khác nhau.
+Basic vector search appears in the Basic subscription matrix. However, managed inference, model packages, Elastic Inference Service, ELSER/E5, and reranking services may require an appropriate subscription or trial, and some incur usage charges. Storing vectors and invoking embedding models are two distinct capabilities.
 
-Một số kiểu vector index có license riêng. Ví dụ, `bbq_disk` là Enterprise feature từ 9.3.0; bản 9.2.0 từng cho phép tạo index này do thiếu license enforcement, nhưng từ 9.3 trở lên index mới dùng `bbq_disk` cần Enterprise. Các capability như `rank_vectors`/MaxSim và GPU vector indexing cũng cần kiểm tra feature matrix tương ứng.
+Some vector index types carry separate licensing. For example, `bbq_disk` became an Enterprise feature starting in 9.3.0; 9.2.0 permitted creating it due to missing license enforcement, whereas from 9.3 onward new indices using `bbq_disk` require Enterprise. Capabilities like `rank_vectors`/MaxSim and GPU vector indexing also require checking their respective feature matrices.
 
-### 10.2. Giới hạn vector và kNN
+### 10.2. Vector and kNN Limits
 
-- `dense_vector.dims` không được vượt quá 4.096.
-- `dense_vector` là field đơn trị, không hỗ trợ aggregation hoặc sort thông thường.
-- Query vector phải cùng dimensions và cùng model space với document vectors.
-- `num_candidates` không được vượt quá 10.000 trên mỗi shard; tăng candidate thường cải thiện recall nhưng tăng latency.
-- `k` phải nhỏ hơn hoặc bằng `num_candidates`.
-- Approximate kNN đánh đổi độ chính xác/recall lấy latency và khả năng scale.
-- Exact kNN hoặc `script_score` duyệt toàn bộ tập ứng viên, chỉ phù hợp tập nhỏ hoặc đã filter mạnh.
-- HNSW cần vector data phù hợp trong page cache để đạt hiệu năng; indexing vector cũng tăng chi phí ingest, merge và storage.
+- `dense_vector.dims` cannot exceed 4,096.
+- `dense_vector` is single-valued and does not support standard aggregations or sorting.
+- Query vectors must share identical dimensions and model space with document vectors.
+- `num_candidates` cannot exceed 10,000 per shard; raising candidates generally improves recall at higher latency.
+- `k` must be less than or equal to `num_candidates`.
+- Approximate kNN trades accuracy/recall for latency and scalability.
+- Exact kNN or `script_score` scans the entire candidate set, suitable only for small or tightly filtered sets.
+- HNSW requires vector data to fit comfortably in page cache for performance; indexing vectors also increases ingest, merge, and storage costs.
 
-Trước production, đo recall trên bộ query có nhãn, latency p95/p99, kích thước page cache, segment count và thời gian indexing. Không chọn `num_candidates` chỉ dựa trên một ví dụ nhỏ.
+Before production, measure recall on labeled query sets, p95/p99 latency, page cache sizing, segment counts, and indexing time. Do not pick `num_candidates` from a single small example.
 
-### 10.3. Semantic và hybrid search
+### 10.3. Semantic and Hybrid Search
 
-Semantic search cần embedding model. Có thể tự tạo embedding bên ngoài rồi index vào `dense_vector`, dùng `semantic_text`, dùng Inference API hoặc deploy model trên ML node. Mỗi cách có yêu cầu phiên bản, license, network, model size và memory riêng.
+Semantic search requires an embedding model. You can generate embeddings externally and index into `dense_vector`, use `semantic_text`, use the Inference API, or deploy models on ML nodes. Each option has its own version, license, network, model size, and memory requirements.
 
-Hybrid search kết hợp lexical retrieval và vector retrieval. Retriever abstraction và RRF được giới thiệu từ 8.14. RRF giúp hợp nhất thứ hạng từ nhiều nguồn retrieval; advanced retriever/RRF capability có subscription gating và self-managed feature matrix hiện hành xếp RRF ở tier Enterprise. Không suy ra rằng mọi kiểu hybrid query đều có cùng entitlement chỉ vì kNN cơ bản chạy được trên Basic.
+Hybrid search combines lexical retrieval and vector retrieval. The retriever abstraction and RRF were introduced in 8.14. RRF merges rankings from multiple retrieval sources; advanced retriever/RRF capabilities are gated by subscription tier, and the current self-managed feature matrix places RRF in the Enterprise tier. Do not assume every hybrid query shares the same entitlement just because basic kNN runs on Basic.
 
-## 11. Learning to Rank và Machine Learning
+## 11. Learning to Rank and Machine Learning
 
 ### 11.1. Learning to Rank
 
-Learning to Rank (LTR) được giới thiệu từ 8.12 và chỉ có ở một số subscription level. LTR sử dụng mô hình GBDT đã huấn luyện để rerank kết quả ở giai đoạn hai. Quá trình huấn luyện thường thực hiện ngoài Elasticsearch, ví dụ bằng XGBoost; Elasticsearch lưu và thực thi model inference.
+Learning to Rank (LTR) was introduced in 8.12 and is available only at certain subscription levels. LTR uses a trained GBDT model to rerank results in a second stage. Model training typically occurs outside Elasticsearch, e.g., with XGBoost; Elasticsearch stores and executes model inference.
 
-LTR phù hợp khi có dữ liệu click/judgment đủ tốt, feature extraction ổn định và nhu cầu tùy chỉnh relevance cao. Nếu chưa có training data hoặc baseline relevance đáng tin, hãy tối ưu BM25, analyzer, synonym, query structure và hybrid retrieval trước.
+LTR suits workloads with sufficient click/judgment data, stable feature extraction, and strong custom relevance needs. If you lack training data or a solid relevance baseline, optimize BM25, analyzers, synonyms, query structure, and hybrid retrieval first.
 
-### 11.2. Anomaly detection và data frame analytics
+### 11.2. Anomaly Detection and Data Frame Analytics
 
-Machine Learning features yêu cầu subscription phù hợp hoặc trial. Cluster cần bật ML (mặc định `xpack.ml.enabled: true`), có ít nhất một node mang role `ml`, và user có privileges tương ứng.
+Machine Learning features require an eligible subscription or trial. Clusters need ML enabled (default `xpack.ml.enabled: true`), at least one node with the `ml` role, and appropriate user privileges.
 
-Để quản lý job qua API, full access thường cần `machine_learning_admin` cùng quyền đọc source index; data frame analytics còn cần quyền quản lý/ghi destination index. Read-only access có thể dùng `machine_learning_user` và quyền đọc. Những role ML có thể cho phép đọc kết quả anomaly job dù user không có quyền trực tiếp trên source index; hãy kiểm soát quyền này cẩn thận.
+To manage jobs via API, full access typically requires `machine_learning_admin` plus `read` on source indices; data frame analytics additionally needs manage/write privileges on destination indices. Read-only access can use `machine_learning_user` and read privileges. ML roles can grant access to anomaly job outputs even if a user lacks direct privileges on source indices; manage these permissions carefully.
 
-Trên x86_64, Machine Learning dùng SSE4.2; CPU không hỗ trợ SSE4.2 không thể chạy ML functionality. Ngoài license, cần sizing native process memory, CPU và ML node capacity. Không đặt nhiều job nặng trên node chỉ có tài nguyên vừa đủ cho search/indexing.
+On x86_64, Machine Learning uses SSE4.2; CPUs lacking SSE4.2 cannot run ML functionality. Beyond licensing, size native process memory, CPU, and ML node capacity properly. Do not pack heavy ML jobs onto nodes sized only for search and indexing.
 
-## 12. Phân biệt lỗi license, privilege, version và limit
+## 12. Distinguishing License, Privilege, Version, and Limit Errors
 
-Một request thất bại có thể có nhiều nguyên nhân khác nhau. Hãy phân loại trước khi thay đổi license hoặc cluster setting.
+A failed request can stem from several distinct causes. Classify the failure before modifying licenses or cluster settings.
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách kiểm tra |
+| Symptom | Common Cause | How to Check |
 | --- | --- | --- |
-| `403 security_exception` | Thiếu cluster/index privilege hoặc API key bị giới hạn | `_has_privileges`, role descriptor, index pattern và owner API key |
-| License/feature not available | Subscription không bao gồm capability hoặc trial hết hạn | `_license`, Cloud project tier và feature matrix |
-| Unknown field/function/command | Version chưa hỗ trợ hoặc syntax khác | API reference theo phiên bản, release notes và node versions |
-| Unsupported operation / type | Field type hoặc query operator chưa được hỗ trợ | Mapping, SQL/ES|QL limitations và Field Capabilities API |
-| Too many buckets | Vượt `search.max_buckets` | Kiểm tra số bucket, cardinality, `search.max_buckets` |
-| Result truncated | Chạm row/result window limit | SQL `fetch_size`, ES|QL `LIMIT`, Search `max_result_window` |
-| Circuit breaker exception | Query/aggregation/vector workload vượt memory budget | Nodes Stats, breaker stats, query size, concurrency và cardinality |
-| Transform failed | Thiếu transform node/privilege, page size hoặc source/destination lỗi | Transform stats, task state, logs và source/destination privileges |
-| kNN returns few or poor results | Dimension/model mismatch, filter quá chặt hoặc candidate set nhỏ | Vector mapping, embedding model, `k`, `num_candidates`, recall test |
-| Cross-cluster request fails | Version/tier/network/API key không tương thích | Remote cluster status, version của mọi node, tier và remote privileges |
+| `403 security_exception` | Missing cluster/index privilege or restricted API key | `_has_privileges`, role descriptors, index patterns, and API key owner |
+| License/feature not available | Subscription excludes capability or trial expired | `_license`, Cloud project tier, and feature matrix |
+| Unknown field/function/command | Unsupported version or syntax differences | Version-specific API reference, release notes, and node versions |
+| Unsupported operation / type | Field type or query operator unsupported | Mapping, SQL/ES|QL limitations, and Field Capabilities API |
+| Too many buckets | Exceeded `search.max_buckets` | Check bucket counts, cardinality, `search.max_buckets` |
+| Result truncated | Hit row/result window limit | SQL `fetch_size`, ES|QL `LIMIT`, Search `max_result_window` |
+| Circuit breaker exception | Query/aggregation/vector workload exceeded memory budget | Nodes Stats, breaker stats, query size, concurrency, and cardinality |
+| Transform failed | Missing transform node/privilege, page size, or source/destination error | Transform stats, task state, logs, and source/destination privileges |
+| kNN returns few or poor results | Dimension/model mismatch, overly tight filter, or small candidate set | Vector mapping, embedding model, `k`, `num_candidates`, recall test |
+| Cross-cluster request fails | Incompatible version/tier/network/API key | Remote cluster status, versions of all nodes, tiers, and remote privileges |
 
-Không tăng giới hạn ngay khi thấy lỗi `too_many_buckets`, `circuit_breaking_exception` hoặc timeout. Trước hết kiểm tra query có thể thu hẹp phạm vi, giảm concurrency, dùng phân trang hoặc chuyển phép tính sang pipeline khác không.
+Do not immediately raise limits upon seeing `too_many_buckets`, `circuit_breaking_exception`, or timeouts. First examine whether queries can narrow scope, reduce concurrency, paginate, or offload computations into another pipeline.
 
-## 13. Ví dụ kiểm tra trước khi triển khai một công cụ
+## 13. Example Pre-Deployment Check for a Tool
 
-Giả sử ứng dụng cần chạy ES|QL để tổng hợp đơn hàng trên hai cluster và dùng RRF kết hợp full-text với vector search. Checklist kiểm tra nên đi theo thứ tự:
+Suppose an application needs to run ES|QL to aggregate orders across two clusters and use RRF combining full-text and vector search. The verification checklist should proceed in order:
 
-1. Gọi `GET /` và `_nodes` để xác nhận mọi node đã ở phiên bản hỗ trợ ES|QL command đang dùng.
-2. Gọi `_license` hoặc kiểm tra project feature tier. Xác nhận cross-cluster ES|QL và RRF/advanced retriever được cấp quyền trên đúng deployment.
-3. Kiểm tra subscription tier của tất cả remote clusters; cross-cluster operations cần tier tương thích.
-4. Kiểm tra role/API key có quyền đọc mọi index và remote target.
-5. Kiểm tra mapping: field dùng `MATCH` có kiểu text phù hợp; field vector có đúng dimensions và model.
-6. Kiểm tra row truncation, `search.max_buckets`, `num_candidates`, response size và memory budget.
-7. Chạy test trên staging với query đại diện, dữ liệu tương đương và tải đồng thời.
-8. Ghi lại version, license, role, settings, kết quả test và giới hạn đã xác nhận.
+1. Call `GET /` and `_nodes` to confirm all nodes run versions supporting the ES|QL commands used.
+2. Call `_license` or check project feature tier. Confirm cross-cluster ES|QL and RRF/advanced retrievers are entitled on the target deployment.
+3. Check subscription tiers of all remote clusters; cross-cluster operations require compatible tiers.
+4. Check that roles/API keys hold `read` privileges on all indices and remote targets.
+5. Verify mappings: fields used by `MATCH` have suitable text mappings; vector fields match dimensions and models.
+6. Verify row truncation, `search.max_buckets`, `num_candidates`, response sizes, and memory budgets.
+7. Test on staging with representative queries, equivalent data, and concurrent load.
+8. Record versions, licenses, roles, settings, test results, and verified limits.
 
-Ví dụ này cho thấy một use case có thể kết hợp nhiều entitlement. Việc ES|QL cơ bản và kNN cơ bản hoạt động trên Basic không tự chứng minh cross-cluster ES|QL hoặc mọi kiểu retriever nâng cao được phép.
+This example demonstrates how one use case can span multiple entitlements. Basic ES|QL and basic kNN working on Basic does not prove cross-cluster ES|QL or every advanced retriever is permitted.
 
-## 14. Quy trình chọn công cụ theo nhu cầu
+## 14. Tool Selection Workflow by Requirement
 
-| Nhu cầu | Công cụ nên xem xét | Khi nào cần kiểm tra kỹ |
+| Need | Tool to Consider | When to Inspect Closely |
 | --- | --- | --- |
-| Search/filter/sort cho ứng dụng | Query DSL / Search API | Pagination sâu, query đắt, số shard và timeout |
-| Truy vấn dạng bảng hoặc BI | SQL | JDBC/ODBC driver, nested/array và cursor |
-| Tìm chuỗi event theo thời gian | EQL | Timestamp, event category, sequence và async retention |
-| Lọc/biến đổi/tổng hợp theo pipeline | ES|QL | Version của command, row truncation, field type và CCS |
-| Tổng hợp bucket/metric | Aggregations | `search.max_buckets`, cardinality và composite cost |
-| Tạo index tổng hợp liên tục | Transforms | Checkpoint, transform node, page size và freshness |
-| Tìm nội dung theo ý nghĩa | Vector/semantic search | Model entitlement, embedding consistency, dimensions và memory |
-| Kết hợp keyword + vector | Hybrid/RRF | Retriever version, license tier, candidate window và relevance |
-| Rerank theo dữ liệu huấn luyện | LTR | Subscription, model format, feature extraction và training data |
-| Phát hiện bất thường | ML anomaly detection | Subscription, ML node, job limits và memory |
+| Application search/filter/sort | Query DSL / Search API | Deep pagination, expensive queries, shard count, and timeouts |
+| Tabular queries or BI | SQL | JDBC/ODBC drivers, nested/array handling, and cursors |
+| Finding chronological event sequences | EQL | Timestamps, event categories, sequences, and async retention |
+| Pipeline filtering/transforming/aggregating | ES|QL | Command versions, row truncation, field types, and CCS |
+| Bucket/metric summarization | Aggregations | `search.max_buckets`, cardinality, and composite cost |
+| Continuous summary index creation | Transforms | Checkpoints, transform nodes, page size, and freshness |
+| Meaning-based content retrieval | Vector/semantic search | Model entitlements, embedding consistency, dimensions, and memory |
+| Combining keywords + vectors | Hybrid/RRF | Retriever version, license tier, candidate windows, and relevance |
+| Reranking from training data | LTR | Subscription, model format, feature extraction, and training data |
+| Anomaly detection | ML anomaly detection | Subscription, ML nodes, job limits, and memory |
 
-Chọn công cụ dựa trên cách ứng dụng sử dụng kết quả, khả năng hỗ trợ của phiên bản và chi phí vận hành. Một query language không tự động tốt hơn Query DSL cho mọi tình huống; cần đo latency, tính đúng, độ phức tạp triển khai và khả năng bảo trì.
+Choose tools based on how the application consumes outputs, version support, and operational cost. No single query language automatically outperforms Query DSL in every scenario; measure latency, correctness, implementation complexity, and maintainability.
 
-## 15. Checklist trước production
+## 15. Pre-Production Checklist
 
-- [ ] Đã ghi nhận version Elasticsearch, Kibana, plugin, client và mọi remote cluster.
-- [ ] Đã kiểm tra API/command cụ thể có mặt trong version đang chạy, không chỉ kiểm tra tên công cụ.
-- [ ] Đã phân biệt GA, technical preview, experimental, deprecated và removed.
-- [ ] Đã kiểm tra license bằng `_license` hoặc feature tier đúng loại deployment.
-- [ ] Đã đối chiếu feature matrix mới nhất cho self-managed, Cloud Hosted hoặc Serverless.
-- [ ] Đã kiểm tra cluster/index/Kibana privileges và API key effective permissions.
-- [ ] Đã kiểm tra row limit, result window, bucket limit, candidate limit và cursor/async retention.
-- [ ] Đã kiểm tra mapping, field types, timestamp, event category, vector dimensions và model ID.
-- [ ] Đã sizing CPU, heap, native memory, page cache, disk và network cho workload thực tế.
-- [ ] Đã load test query/aggregation/transform/vector search bằng dữ liệu và concurrency gần production.
-- [ ] Đã kiểm tra behavior khi partial results, shard failures, timeout và remote cluster mất kết nối.
-- [ ] Đã có alert cho license expiry, task failure, truncation, breaker, transform checkpoint và model/inference errors.
-- [ ] Đã ghi lại ngày kiểm tra, release notes, subscription tier, settings và owner phê duyệt.
+- [ ] Recorded versions of Elasticsearch, Kibana, plugins, clients, and all remote clusters.
+- [ ] Verified the specific API/commands exist in the running version, not just the tool name.
+- [ ] Distinguished GA, technical preview, experimental, deprecated, and removed statuses.
+- [ ] Checked license via `_license` or the feature tier for the exact deployment type.
+- [ ] Cross-checked the latest feature matrix for self-managed, Cloud Hosted, or Serverless.
+- [ ] Verified cluster/index/Kibana privileges and effective API key permissions.
+- [ ] Verified row limits, result windows, bucket limits, candidate limits, and cursor/async retention.
+- [ ] Verified mappings, field types, timestamps, event categories, vector dimensions, and model IDs.
+- [ ] Sized CPU, heap, native memory, page cache, disk, and network for real workloads.
+- [ ] Load-tested queries/aggregations/transforms/vector search with production-like data and concurrency.
+- [ ] Tested behavior under partial results, shard failures, timeouts, and disconnected remote clusters.
+- [ ] Configured alerts for license expiration, task failures, truncation, circuit breakers, transform checkpoints, and model/inference errors.
+- [ ] Documented verification date, release notes, subscription tier, settings, and owner sign-off.
 
-## Tài liệu tham khảo
+## References
 
 - [Elastic Downloads: Elasticsearch versions](https://www.elastic.co/downloads/elasticsearch)
 - [Elasticsearch release notes](https://www.elastic.co/docs/release-notes/elasticsearch)
@@ -544,4 +544,4 @@ Chọn công cụ dựa trên cách ứng dụng sử dụng kết quả, khả 
 - [Learning to Rank](https://www.elastic.co/docs/solutions/search/ranking/learning-to-rank-ltr)
 - [Machine Learning setup requirements](https://www.elastic.co/docs/explore-analyze/machine-learning/setting-up-machine-learning)
 
-Phiên bản, subscription và giới hạn là một phần của thiết kế truy vấn. Kiểm tra chúng trước khi chọn API sẽ giúp tránh triển khai một giải pháp phụ thuộc capability chưa có, thiếu quyền hoặc vượt ngưỡng tài nguyên. Hãy ghi lại kết quả kiểm tra theo từng môi trường và lặp lại sau mỗi lần nâng cấp hoặc thay đổi deployment tier.
+Versions, subscriptions, and limits are part of query design. Checking them before choosing an API prevents deploying solutions that rely on unavailable capabilities, lack permissions, or exceed resource bounds. Record verification results per environment and repeat them after every upgrade or deployment-tier change.

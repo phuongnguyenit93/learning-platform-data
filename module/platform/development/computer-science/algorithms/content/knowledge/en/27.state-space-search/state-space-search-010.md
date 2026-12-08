@@ -1,183 +1,183 @@
-# Tìm kiếm hai chiều và điều kiện ghép hai phía
+# Bidirectional Search and Meeting Conditions
 
-**Tìm kiếm hai chiều** (*bidirectional search*) là kỹ thuật đồng thời tìm từ **trạng thái bắt đầu** s về phía đích và từ **trạng thái đích** t theo chiều ngược của các phép chuyển. Hai nửa tìm kiếm có thể được **ghép** (*meet/join*) khi chúng đại diện cho một điểm nối hợp lệ. Mục đích phổ biến nhất là tìm đường đi ngắn nhất trong đồ thị trạng thái không trọng số với ít trạng thái được khám phá hơn BFS một chiều.
+**Bidirectional search** is a technique that searches simultaneously forward from the **start state** s toward the goal and backward from the **goal state** t along reversed transitions. The two halves can be **joined** (*meet/join*) when they represent a valid meeting point. The most common purpose is finding a shortest path in an unweighted state graph while exploring fewer states than unidirectional BFS.
 
-Điểm cốt lõi không phải chỉ là “chạy hai BFS”: phải làm rõ **điều kiện ghép hai phía**. Với bài tìm đường ngắn nhất trong một đồ thị trạng thái đầy đủ, điều kiện đơn giản nhất là **hai phía cùng tới đúng một trạng thái v**, tức `visitedFromStart[v] && visitedFromGoal[v]`. Với bài toán trạng thái có tài nguyên, ràng buộc từng nửa, hoặc kiểu **meet-in-the-middle**, hai trạng thái nửa đường còn phải **tương thích** theo các điều kiện bổ sung; ghép bừa vì trùng một vị trí có thể tạo hành trình không hợp lệ.
+The key point is not merely "running two BFSs": one must clearly specify the **two-sided meeting condition**. For finding a shortest path in a complete state graph, the simplest condition is **both sides reaching the exact same state v**, i.e., `visitedFromStart[v] && visitedFromGoal[v]`. For problems with resources, half-path constraints, or **meet-in-the-middle** setups, the two half-states must also be **compatible** under additional constraints; joining carelessly on a matching position alone can yield an invalid path.
 
-Bài học trình bày cơ sở, chứng minh tối ưu cho BFS hai chiều mở rộng theo **lớp**, cách xử lý **đồ thị có hướng**, khôi phục đường đi, khi nào **không** được dừng tại lần gặp đầu tiên, phức tạp, liên hệ với meet-in-the-middle và một chương trình **Java 17+ chạy độc lập** được kiểm chứng bằng BFS một chiều.
+This lesson presents the foundations, an optimality proof for **layer-by-layer** bidirectional BFS, handling **directed graphs**, path reconstruction, when **not** to stop on first contact, complexity, connection to meet-in-the-middle, and a standalone **Java 17+ program** verified against unidirectional BFS.
 
-## 1. Đồ thị trạng thái và ý tưởng gặp ở giữa
+## 1. State graphs and the idea of meeting in the middle
 
-Xét một bài toán có tập trạng thái S, trạng thái khởi đầu s, tập đích hoặc một đích t, và quan hệ chuyển hợp lệ:
+Consider a problem with state set S, start state s, target set or single goal t, and valid transition relation:
 
 \[
 x\longrightarrow y\quad\Longleftrightarrow\quad
-\text{một phép biến đổi hợp lệ đưa x thành y}.
+\text{a valid transformation turns x into y}.
 \]
 
-Ta coi mỗi trạng thái là một **đỉnh**; mỗi phép biến đổi là một **cạnh có hướng**. Nếu mọi phép chuyển có chi phí 1, **BFS** tìm được đường có ít bước nhất.
+Treat each state as a **vertex** and each transformation as a **directed edge**. If every transition costs 1, **BFS** finds a fewest-step path.
 
-BFS một chiều từ s khám phá lần lượt các lớp khoảng cách:
+Unidirectional BFS from s explores distance layers sequentially:
 
 ~~~text
-L0(s): trạng thái s
-L1(s): các trạng thái cách s đúng 1 bước
-L2(s): các trạng thái cách s đúng 2 bước
+L0(s): state s
+L1(s): states at distance exactly 1 from s
+L2(s): states at distance exactly 2 from s
 ...
-Ld(s): các trạng thái cách s đúng d bước
+Ld(s): states at distance exactly d from s
 ~~~
 
-Nếu t cách s khoảng d và hệ số phân nhánh trung bình là b, cây tìm kiếm lý tưởng có thể phải khám phá khoảng:
+If t is at distance d from s and the average branching factor is b, an idealized search tree may explore roughly:
 
 \[
 1+b+b^2+\cdots+b^d=O(b^d)
 \]
 
-trạng thái khi không có nhiều trạng thái trùng nhau.
+states when few duplicates collide.
 
-**Tìm kiếm hai chiều** đồng thời khám phá từ t **ngược** về s. Một đường dài d có thể được chia thành đoạn đầu khoảng \(d/2\) và đoạn cuối khoảng \(d/2\); mỗi phía chỉ cần khám phá độ sâu xấp xỉ \(d/2\). Trong mô hình phân nhánh đều, chi phí trực giác có thể giảm từ \(O(b^d)\) xuống \(O(b^{d/2})\) ở mỗi phía.
+**Bidirectional search** simultaneously explores from t **backward** toward s. A path of length d can split into a first half of roughly \(d/2\) and a second half of roughly \(d/2\); each side only needs to explore to depth around \(d/2\). In a uniform-branching model, intuitive cost can drop from \(O(b^d)\) to \(O(b^{d/2})\) per side.
 
-Đó là **ước lượng có điều kiện**, không phải cam kết cho mọi đồ thị. Nếu nhánh ngược rất lớn, đích không biết chính xác, phép chuyển ngược không dựng được, hoặc hai phía bị mất cân bằng, tìm kiếm hai chiều có thể không có lợi.
+That is a **conditional estimate**, not a guarantee for all graphs. If backward branching is huge, the goal is not explicitly known, inverse transitions cannot be constructed, or the two sides are unbalanced, bidirectional search may offer no advantage.
 
-### Một sơ đồ ngắn
+### A quick diagram
 
 ~~~text
-BFS xuôi từ s                   BFS ngược từ t
+Forward BFS from s              Backward BFS from t
 
        s                              t
       / \                            / \
      ... ...                       ... ...
         \                           /
          \           v             /
-          \-------- gặp ----------/
+          \-------- meet ---------/
 
    s -> ... -> v         v -> ... -> t
 
-Ghép hai nửa thành s -> ... -> v -> ... -> t
+Join the two halves into s -> ... -> v -> ... -> t
 ~~~
 
-**Đoạn phía t** khi được dựng ngược phải đổi chiều lúc khôi phục. Ta không được nối thành s→...→v→...→t nếu chuỗi phía t không thật sự gồm các bước xuôi hợp lệ từ v tới t.
+**The t-side segment**, built backward, must be oriented forward when reconstructing. Never join into s→...→v→...→t unless the t-side sequence actually consists of valid forward steps from v to t.
 
-## 2. Điều kiện ghép cơ bản: cùng một trạng thái
+## 2. Basic meeting condition: the same state
 
-Cho đồ thị có hướng G, đặt:
+Given directed graph G, define:
 
-- \(dist_F[v]\): số bước ngắn nhất từ s tới v.
-- \(dist_B[v]\): số bước ngắn nhất từ v tới t, tính bằng BFS từ t trên **đồ thị đảo cạnh** \(G^R\).
-- \(parent_F[v]\): tiền nhiệm của v trên một đường s→v.
-- \(parent_B[v]\): **bước kế tiếp** đi xuôi từ v về t, được ghi khi khám phá v bằng BFS trên \(G^R\).
+- \(dist_F[v]\): shortest step count from s to v.
+- \(dist_B[v]\): shortest step count from v to t, computed by BFS from t on the **reversed-edge graph** \(G^R\).
+- \(parent_F[v]\): predecessor of v on an s→v path.
+- \(parent_B[v]\): **next forward step** from v toward t, recorded when discovering v via BFS on \(G^R\).
 
-Nếu một đỉnh v đã được khám phá ở cả hai phía, hai nửa ghép được:
+If a vertex v has been discovered from both sides, the two halves join:
 
 \[
 \boxed{length(s\leadsto v\leadsto t)=dist_F[v]+dist_B[v].}
 \]
 
-Điều kiện ghép:
+Meeting condition:
 
 \[
-\boxed{dist_F[v]\ge0\ \text{và}\ dist_B[v]\ge0.}
+\boxed{dist_F[v]\ge0\ \text{and}\ dist_B[v]\ge0.}
 \]
 
-Trong BFS đồ thị không trọng số, mỗi \(dist_F,dist_B\) khi đã được gán đều là **khoảng cách ngắn nhất** tới v theo hướng tương ứng. Vì thế phép nối qua v cho một **đường đi hợp lệ** từ s tới t, và nếu v là điểm ghép tối ưu, tổng khoảng cách bằng \(dist(s,t)\).
+In unweighted BFS, each assigned \(dist_F,dist_B\) is already the **shortest distance** to v in its respective direction. Hence joining through v yields a **valid path** from s to t, and if v is an optimal meeting point, total length equals \(dist(s,t)\).
 
-Tuy nhiên, **“v đã xuất hiện ở cả hai phía” chưa tự đủ để khẳng định độ dài của v là nhỏ nhất trong tất cả điểm ghép**. Cần có quy tắc mở rộng và dừng bảo đảm rằng chưa bỏ qua một điểm ghép cho tổng ngắn hơn.
+However, **"v has appeared on both sides" is not by itself sufficient to guarantee that v's length is minimal among all meeting points**. An expansion and termination rule is required to ensure no shorter-total meeting point was missed.
 
-### Trạng thái phải được định nghĩa đầy đủ
+### States must be defined completely
 
-Nếu bài toán có trạng thái `(v, keyMask, fuel, phase)`, chỉ so `v` của hai phía là **không đủ**. Hai nửa đi tới cùng vị trí nhưng khác quyền sử dụng chìa khóa, lượng tài nguyên còn lại, thời điểm hoặc pha chuyển có thể **không tương thích**.
+If a problem has state `(v, keyMask, fuel, phase)`, comparing only `v` between both sides is **insufficient**. Two halves reaching the same location with different key permissions, remaining resources, times, or transition phases may be **incompatible**.
 
-Với BFS trạng thái đầy đủ, **trùng đúng toàn bộ trạng thái** có ý nghĩa của bài là điều kiện gặp tự nhiên, miễn là tìm kiếm ngược thật sự biểu diễn những đường từ trạng thái đó tới đích. Với biểu diễn **hai nửa khác loại**, cần một **quan hệ ghép riêng** (xem phần 11).
+With full-state BFS, **exact match on the entire meaningful state** is the natural meeting condition, provided backward search truly represents paths from that state to the goal. With **heterogeneous two-half representations**, a **custom join relation** is needed (see Section 11).
 
-## 3. Đồ thị có hướng: phía đích phải dùng cạnh đảo
+## 3. Directed graphs: the goal side must use reversed edges
 
-Nếu có cạnh hợp lệ \(u\to v\), phía xuôi được đi u→v; phía ngược bắt đầu từ t phải được phép đi **v→u trong đồ thị đảo**. Khi đó khi BFS ngược khám phá u qua v, nó biết một bước **xuôi hợp lệ** là u→v.
+If a valid edge \(u\to v\) exists, the forward side can step u→v; the backward side starting from t must traverse **v→u in the reversed graph**. Then when backward BFS discovers u from v, it knows a **valid forward step** is u→v.
 
-Đặt:
+Define:
 
 \[
 G^R=(V,\{(v,u)\mid (u,v)\in E\}).
 \]
 
-BFS từ t trên \(G^R\) tính đúng:
+BFS from t on \(G^R\) computes accurately:
 
 \[
 dist_{G^R}(t,v)=dist_G(v,t).
 \]
 
-Đây là lý do cần **danh sách hàng xóm đi vào** (*reverse adjacency*) khi graph có hướng.
+This is why **incoming neighbor lists** (*reverse adjacency*) are needed when a graph is directed.
 
-### Phản ví dụ đảo sai chiều
+### Counterexample for reversing direction wrongly
 
-Giả sử graph chỉ có:
+Suppose the graph has only:
 
 ~~~text
 8 -> 0
 ~~~
 
-Truy vấn s=0, t=8 **không có đường đi**. Nếu từ t=8 mà dùng lại cạnh **xuôi** 8→0 rồi coi 0 là điểm gặp, ta sẽ báo sai là có đường 0→8.
+Query s=0, t=8 has **no path**. If starting from t=8 and reusing the **forward** edge 8→0, treating 0 as a meeting point, we would falsely report a path 0→8.
 
-BFS ngược phải hỏi **những ai có cạnh đi vào 8**; trong graph trên không có đỉnh nào như vậy. Ngược lại, truy vấn s=8,t=0 có đường trực tiếp độ dài 1.
+Backward BFS must ask **who has an edge entering 8**; in this graph no vertex does. Conversely, query s=8, t=0 has a direct path of length 1.
 
-Đối với **đồ thị vô hướng**, mỗi cạnh u–v đi được cả hai chiều, nên adjacency phía xuôi và phía ngược tương đương. Dù vậy, code tổng quát cho **đồ thị có hướng** nên xây cả `out[u]` và `in[v]`.
+For **undirected graphs**, every edge u–v works in both directions, so forward and backward adjacencies match. Even so, general code for **directed graphs** should build both `out[u]` and `in[v]`.
 
-### Sinh tiền nhiệm với bài toán phép biến đổi trạng thái
+### Generating predecessors in state-transformation problems
 
-Nếu phép chuyển xuôi là `x -> 2*x` hoặc `x -> x+1` trong một miền trạng thái hữu hạn, phía ngược từ y phải sinh **tiền nhiệm hợp lệ**:
+If forward transitions are `x -> 2*x` or `x -> x+1` within a finite state domain, the backward side from y must generate **valid predecessors**:
 
-- Từ phép `x -> x+1`: tiền nhiệm `y-1` (nếu nằm trong miền).
-- Từ phép `x -> 2*x`: tiền nhiệm `y/2` **chỉ khi y chẵn**, và phải thuộc miền.
+- From `x -> x+1`: predecessor `y-1` (if within domain).
+- From `x -> 2*x`: predecessor `y/2` **only when y is even**, and within domain.
 
-Không phải mọi phép biến đổi có một **hàm nghịch đảo duy nhất**. Có phép không khả nghịch, có nhiều tiền nhiệm, có miền trạng thái hạn chế. Điều kiện cần cho tìm kiếm ngược là sinh **đủ các trạng thái có thể chuyển xuôi một bước vào y**, không nhất thiết có một hàm đảo.
+Not every transformation has a **unique inverse function**. Some operations are irreversible, have multiple predecessors, or have restricted domains. The requirement for backward search is generating **all states that can step forward in one move into y**, not necessarily having a one-to-one inverse function.
 
-## 4. Quy tắc dừng đúng với BFS hai chiều
+## 4. Correct stopping rule for bidirectional BFS
 
-Có nhiều cách triển khai. Bài này chọn một phiên bản dễ chứng minh:
+Multiple implementations exist. This lesson picks a readily provable variant:
 
-1. BFS xuôi từ s và BFS ngược từ t, mỗi phía có **hàng đợi và bảng khoảng cách riêng**.
-2. **Mở rộng toàn bộ một lớp** của phía xuôi.
-3. Nếu có điểm gặp, xét tất cả điểm gặp được phát hiện trong lớp đó, chọn tổng `dist_F+dist_B` nhỏ nhất (hòa thì chọn ID điểm gặp nhỏ nhất), rồi dừng.
-4. Nếu không có điểm gặp, **mở rộng toàn bộ một lớp** của phía ngược và kiểm tra như trên.
-5. Tiếp tục luân phiên **một lớp xuôi, một lớp ngược** cho đến khi gặp, hoặc một phía cạn lớp có thể mở rộng.
+1. Forward BFS from s and backward BFS from t, each with its **own queue and distance table**.
+2. **Expand one entire layer** on the forward side.
+3. If meeting points exist, examine all meeting points discovered in that layer, pick the smallest `dist_F+dist_B` sum (tie-breaking by smallest meeting vertex ID), and stop.
+4. If none met, **expand one entire layer** on the backward side and check identically.
+5. Continue alternating **one forward layer, one backward layer** until meeting or one side runs out of expandable layers.
 
-Điều quan trọng là **mỗi lượt mở rộng nguyên một lớp**, không lấy tùy tiện một đỉnh từ một bên rồi dừng ngay tại sự giao đầu tiên.
+Crucially, **each turn expands one full layer**, never popping an arbitrary single vertex from one side and stopping on the first intersection.
 
-### Vì sao cần mở rộng nguyên lớp?
+### Why expand an entire layer?
 
-BFS bảo đảm mọi đỉnh trong cùng một lớp có **cùng khoảng cách** từ phía đó. Có thể có nhiều điểm gặp ở một lớp; chọn **tổng khoảng cách nhỏ nhất** trong các điểm ấy để tránh quyết định theo thứ tự adjacency mà không có luận cứ.
+BFS guarantees all vertices in the same layer share the **same distance** from that side. Multiple meeting points can arise within one layer; picking the **minimum distance sum** among them avoids unprincipled dependence on adjacency order.
 
-Với lịch **luân phiên đồng đều các lớp** như trên, sau k−1 lượt đầy đủ, phía xuôi và phía ngược đã biết tất cả đỉnh tới độ sâu k−1. Nếu chưa có giao:
+With this **uniform alternating layer schedule**, after k−1 full turns, both forward and backward sides know all vertices up to depth k−1. If no intersection has occurred yet:
 
-- Không thể có đường s→t ngắn **≤2k−2**, vì một đường dài như vậy phải chứa một vị trí nằm cách s và t lần lượt **≤k−1**.
-- Khi mở rộng xuôi tới độ sâu k, mọi đường dài **2k−1** buộc có một điểm ở khoảng cách ≤k từ s và ≤k−1 tới t, nên nếu có đường dài 2k−1, hai phía sẽ gặp.
-- Nếu phía xuôi chưa gặp, khi mở rộng ngược tới độ sâu k, mọi đường dài **2k** cũng buộc có một điểm ở khoảng cách ≤k từ cả hai đầu, nên sẽ gặp.
+- No s→t path of length **≤2k−2** can exist, because any such path must contain a vertex at distance **≤k−1** from s and **≤k−1** from t.
+- After expanding forward to depth k, any path of length **2k−1** must have a point at distance ≤k from s and ≤k−1 to t, so if a length-(2k−1) path exists, both sides will meet.
+- If the forward side has not met yet, expanding backward to depth k ensures any path of length **2k** has a point at distance ≤k from both ends, so they will meet.
 
-Bởi vậy, **lần gặp đầu tiên sau một lớp đầy đủ** trong lịch đồng đều này tìm được khoảng cách **ngắn nhất**. Lập luận vẫn đúng với graph có hướng vì phía ngược dùng đúng \(G^R\).
+Therefore, the **first meeting after a full layer** under this uniform schedule finds the **shortest** distance. The argument holds for directed graphs because the backward side uses \(G^R\).
 
-### Khi hai phía gặp tại cạnh thay vì tại đỉnh
+### When both sides meet across an edge instead of at a vertex
 
-Có thể cài một biến thể phát hiện **cạnh băng qua hai vùng đã thăm** \((u,v)\) với u thuộc phía xuôi và v thuộc phía ngược, rồi xét ứng viên:
+One can implement a variant detecting an **edge crossing between the two visited regions** \((u,v)\) with u visited forward and v visited backward, giving candidate:
 
 \[
 dist_F[u]+1+dist_B[v].
 \]
 
-Điều kiện này cũng hợp lệ nếu **cạnh u→v có thật**, nhưng quy tắc dừng và khôi phục phải được chứng minh tương ứng. Mã Java chọn **gặp tại cùng đỉnh đã được phát hiện ở cả hai phía**, giúp giải thích ngắn gọn hơn.
+This condition is also valid if **edge u→v truly exists**, though stopping and reconstruction rules must be proven accordingly. The Java code chooses **meeting at the same vertex discovered by both sides**, keeping the explanation concise.
 
-### Tối ưu bằng chọn biên nhỏ hơn
+### Optimization by picking the smaller frontier
 
-Một biến thể thực dụng mở rộng phía có **frontier nhỏ hơn** để cân bằng số trạng thái. Tuy nhiên, khi hai bên phát triển **không cùng độ sâu**, nếu chỉ trả **ứng viên giao đầu tiên** mà không giữ **cận dưới phù hợp** cho mọi đường chưa xét, kết quả ngắn nhất không tự được bảo đảm từ lập luận ở trên.
+A practical variant expands whichever side has the **smaller frontier** to balance state counts. However, when the two sides grow at **unequal depths**, returning the **first intersection candidate** without maintaining a **proper lower bound** for unexplored paths no longer guarantees shortest length by the argument above.
 
-Muốn dùng lịch mở rộng tùy ý, cần thiết kế thêm:
-- Biến `best` giữ độ dài ứng viên nối tốt nhất đã phát hiện.
-- Một điều kiện dừng được **chứng minh** từ các khoảng cách lớp chưa xử lý và trạng thái đã chốt của hai phía.
-- Cách xét điểm gặp tại đỉnh/cạnh nhất quán với điều kiện cận đó.
+To use an arbitrary expansion schedule, you need to add:
+- A variable `best` tracking the shortest joining candidate discovered so far.
+- A **proven** stopping condition based on unprocessed layer distances and settled states of both sides.
+- Vertex/edge meeting checks consistent with that bound condition.
 
-**Không chuyển từ lịch luân phiên lớp sang lịch “luôn chọn biên nhỏ hơn” rồi giữ nguyên lập luận dừng cũ**. Bản Java cố ý dùng lịch đều để minh họa tính đúng.
+**Do not switch from alternating layers to "always expand smaller frontier" while keeping the old stopping proof.** The Java code intentionally uses uniform alternation to illustrate correctness.
 
-## 5. Ví dụ có hướng: nhiều điểm ghép và cạnh đánh lừa
+## 5. Directed example: multiple meeting points and misleading edges
 
-Xét các đỉnh 0..10 và các cung sau, **theo thứ tự thêm vào**:
+Consider vertices 0..10 and the following directed edges, **in insertion order**:
 
 ~~~text
 0->1, 0->2
@@ -191,9 +191,9 @@ Xét các đỉnh 0..10 và các cung sau, **theo thứ tự thêm vào**:
 9->10
 ~~~
 
-Đây là **đồ thị có hướng**, có chu trình 8→0 và một thành phần riêng 9→10.
+This is a **directed graph** with cycle 8→0 and a separate component 9→10.
 
-Truy vấn tìm đường từ s=0 tới t=8:
+Query from s=0 to t=8:
 
 ~~~text
                  0
@@ -207,10 +207,10 @@ Truy vấn tìm đường từ s=0 tới t=8:
                 8
                 |
                 v
-                0    (cạnh quay về 0)
+                0    (back edge to 0)
 ~~~
 
-Có nhiều đường độ dài 4:
+There are multiple paths of length 4:
 
 ~~~text
 0 -> 1 -> 3 -> 6 -> 8
@@ -219,11 +219,11 @@ Có nhiều đường độ dài 4:
 0 -> 2 -> 5 -> 7 -> 8
 ~~~
 
-Thuật toán tìm một đường ngắn nhất, **không cần liệt kê tất cả đường bằng nhau**.
+The algorithm finds one shortest path, **without needing to list all tied paths**.
 
-### Hai phía phát triển như thế nào?
+### How do the two sides grow?
 
-BFS xuôi từ 0:
+Forward BFS from 0:
 
 ~~~text
 F0 = {0}
@@ -231,7 +231,7 @@ F1 = {1,2}
 F2 = {3,4,5}
 ~~~
 
-BFS ngược từ 8 trên các **cung đảo**:
+Backward BFS from 8 along **reversed edges**:
 
 ~~~text
 B0 = {8}
@@ -239,62 +239,62 @@ B1 = {6,7}
 B2 = {3,4,5}
 ~~~
 
-Lịch luân phiên:
+Alternating schedule:
 
-| Lượt | Phía mở rộng | Trạng thái mới tới | Có giao? |
+| Turn | Expanding side | Newly reached states | Met? |
 |---|---|---|---|
-| 1 | F: độ sâu 0→1 | 1,2 | Chưa |
-| 2 | B: độ sâu 0→1 | 6,7 | Chưa |
-| 3 | F: độ sâu 1→2 | 3,4,5 | Chưa |
-| 4 | B: độ sâu 1→2 | 3,4,5 | **Có** |
+| 1 | F: depth 0→1 | 1,2 | No |
+| 2 | B: depth 0→1 | 6,7 | No |
+| 3 | F: depth 1→2 | 3,4,5 | No |
+| 4 | B: depth 1→2 | 3,4,5 | **Yes** |
 
-Mọi điểm gặp 3,4,5 đều có:
+All meeting points 3, 4, 5 have:
 
 \[
 dist_F[v]=2,\quad dist_B[v]=2,\quad
 dist_F[v]+dist_B[v]=4.
 \]
 
-Với quy tắc tie-break **điểm gặp có ID nhỏ nhất**, chọn **v=3**. Sau đó:
+Under tie-break rule **smallest meeting vertex ID**, **v=3** is chosen. Then:
 
 ~~~text
-Đoạn xuôi 0 -> 1 -> 3
-Đoạn về đích 3 -> 6 -> 8
-Đường trả về 0 -> 1 -> 3 -> 6 -> 8
-Độ dài: 4
+Forward segment  0 -> 1 -> 3
+Target segment   3 -> 6 -> 8
+Returned path    0 -> 1 -> 3 -> 6 -> 8
+Length: 4
 ~~~
 
-### Truy vấn đổi chiều
+### Reversing query direction
 
-- `8→0` có cạnh trực tiếp độ dài **1**.
-- `0→8` có độ dài **4**.
-- `0→10` **không có đường**, vì 9→10 nằm ở thành phần không thể tới từ 0.
-- `9→10` có độ dài **1**, nhưng `10→9` không có đường.
+- `8→0` has a direct edge of length **1**.
+- `0→8` has length **4**.
+- `0→10` has **no path**, because 9→10 lies in a component unreachable from 0.
+- `9→10` has length **1**, yet `10→9` has no path.
 
-Điều này chứng minh **không thể đổi vai trò hai chiều mà bỏ qua hướng cạnh**.
+This demonstrates **you cannot swap the two roles while ignoring edge directions**.
 
-## 6. Khôi phục đường đi từ hai bảng cha
+## 6. Reconstructing the path from two parent tables
 
-Muốn trả lời không chỉ độ dài mà còn **chuỗi trạng thái**, phải lưu hai bảng:
+To return not only length but also the **state sequence**, store two tables:
 
-- `parentF[v]`: tiền nhiệm trên một đường ngắn nhất **s→v**.
-- `parentB[v]`: trạng thái tiếp theo trên một đường ngắn nhất **v→t** của graph gốc.
+- `parentF[v]`: predecessor on a shortest path **s→v**.
+- `parentB[v]`: next state on a shortest path **v→t** in the original graph.
 
-Khi BFS ngược ở đỉnh u khám phá tiền nhiệm v vì graph gốc có cạnh v→u, ghi:
+When backward BFS at vertex u discovers predecessor v because the original graph has edge v→u, record:
 
 ~~~text
 parentB[v] = u
 ~~~
 
-Đó là một bước **đi xuôi từ v sang u**, không phải một bước ngược. Dùng `parentB` để bước từ điểm gặp về đích là hoàn toàn hợp lệ.
+That is a **forward step from v to u**, not a backward step. Following `parentB` from the meeting point toward the goal is completely valid.
 
-Với điểm gặp `meet`:
+Given meeting point `meet`:
 
-1. Đi từ meet ngược theo `parentF` tới s, ghi các đỉnh rồi **đảo ngược** danh sách.
-2. Đi từ `parentB[meet]` xuôi theo `parentB` tới t, **nối thêm** vào danh sách.
-3. Bắt đầu nửa sau từ `parentB[meet]`, không bắt đầu lại từ meet để tránh **lặp điểm gặp hai lần**.
+1. Walk backward from `meet` along `parentF` to s, collect vertices, and **reverse** the list.
+2. Walk forward from `parentB[meet]` along `parentB` to t, **appending** to the list.
+3. Start the second half from `parentB[meet]`, not from `meet` again, to avoid **repeating the meeting vertex twice**.
 
-Mã giả:
+Pseudocode:
 
 ~~~text
 prefix = [meet, parentF[meet], parentF[parentF[meet]], ... ,s]
@@ -309,33 +309,33 @@ while v != -1:
 path = prefix + suffix
 ~~~
 
-Khi s=t, đường ngắn nhất là `[s]`, độ dài 0, không cần mở rộng hai phía.
+When s=t, the shortest path is `[s]`, length 0, with no two-sided expansion needed.
 
-### Kiểm tra khôi phục
+### Verifying reconstruction
 
-Với đường `[v0,v1,...,vd]` phải có:
+For path `[v0,v1,...,vd]`, we must have:
 
 - `v0==s`, `vd==t`.
-- Mọi cặp liên tiếp `vi→v(i+1)` là **cạnh xuôi hợp lệ trong graph gốc**.
-- Số cạnh `path.size()-1` đúng bằng `dist_F[meet]+dist_B[meet]`.
-- Trên đồ thị không trọng số, nếu thuật toán tìm được khoảng cách ngắn nhất thì đường khôi phục phải đạt đúng khoảng cách ấy.
+- Every consecutive pair `vi→v(i+1)` is a **valid forward edge in the original graph**.
+- Edge count `path.size()-1` equals `dist_F[meet]+dist_B[meet]`.
+- On unweighted graphs, if the algorithm found the shortest distance, the reconstructed path must achieve that exact distance.
 
-Không phải mọi ứng dụng cần lưu đường; nếu chỉ hỏi “có thể tới không?” hoặc “ít bước nhất?”, có thể bỏ các bảng cha để tiết kiệm bộ nhớ.
+Not every application needs the path; if only asking "reachable?" or "fewest steps?", parent tables can be omitted to save memory.
 
-## 7. Java 17+: BFS hai chiều có hướng, điều kiện gặp và đường đi
+## 7. Java 17+: directed bidirectional BFS, meeting condition, and path
 
-Chương trình **BidirectionalStateSearchDemo.java** có thể biên dịch/chạy trực tiếp với JDK 17 trở lên. Nó dùng một graph có hướng và duy trì **hai adjacency list**: cung xuôi từ u và cung ngược để tìm tiền nhiệm.
+**BidirectionalStateSearchDemo.java** compiles and runs directly with JDK 17 or newer. It uses a directed graph maintaining **two adjacency lists**: outgoing edges from u and incoming edges for finding predecessors.
 
-Hợp đồng API:
+API contract:
 
-- `DirectedGraph(int n,int[][] edges)` nhận n≥0, các cung có hướng đầu mút trong `0..n-1`. Có thể có self-loop, cạnh song song, đồ thị không liên thông.
-- `shortestPath(s,t)` trả độ dài ngắn nhất tính theo **số cung**, danh sách đỉnh đường đi, điểm gặp và số đỉnh đã được **mở rộng khỏi queue** bởi mỗi phía.
-- `distance==-1` cùng `path=[]` nghĩa là **không tới được**; riêng `s==t` luôn trả distance 0 và path một đỉnh.
-- Nếu có nhiều đường ngắn nhất, trả một đường theo thứ tự adjacency và quy tắc **tie-break điểm gặp ID nhỏ nhất trong cùng lớp**.
-- Mã mở rộng **một lớp hoàn chỉnh phía s**, rồi **một lớp hoàn chỉnh phía t**, để dùng chứng minh dừng phần 4.
-- `expandedFromStart/expandedFromGoal` đếm số đỉnh bị lấy khỏi queue để mở rộng, không phải số đỉnh đã được phát hiện; chỉ là chỉ số chẩn đoán, không phải độ dài đường đi.
+- `DirectedGraph(int n,int[][] edges)` accepts n≥0 with directed endpoints in `0..n-1`. Allows self-loops, parallel edges, and disconnected graphs.
+- `shortestPath(s,t)` returns shortest length in **edge count**, vertex path list, meeting vertex, and number of vertices **expanded from the queue** by each side.
+- `distance==-1` with `path=[]` means **unreachable**; `s==t` always returns distance 0 and a single-vertex path.
+- If multiple shortest paths exist, returns one according to adjacency order and the **tie-break rule of smallest meeting vertex ID within the same layer**.
+- The code expands **one complete s-layer**, then **one complete t-layer**, matching the stopping proof in Section 4.
+- `expandedFromStart/expandedFromGoal` count vertices popped from queues for expansion, not discovered vertices; they are diagnostic counters, not path lengths.
 
-**Mã Java 17 hoàn chỉnh:**
+**Complete Java 17 code:**
 
 ~~~java
 import java.util.ArrayDeque;
@@ -579,14 +579,14 @@ public class BidirectionalStateSearchDemo {
 }
 ~~~
 
-Lệnh biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac BidirectionalStateSearchDemo.java
 java BidirectionalStateSearchDemo
 ~~~
 
-**Stdout đúng với dữ liệu trên:**
+**Exact stdout for the data above:**
 
 ~~~text
 0->8: distance=4, path=[0, 1, 3, 6, 8], meet=3, expanded=3/3
@@ -601,208 +601,208 @@ Invalid vertex rejected: invalid vertex
 Invalid edge rejected: invalid directed edge
 ~~~
 
-### Đọc từng phần của mã
+### Reading each part of the code
 
-**Danh sách kề:** `out[u]` lưu các đỉnh v có cạnh xuôi u→v; `incoming[v]` lưu các tiền nhiệm u có u→v. Phía ngược không được dùng `out` nếu đồ thị có hướng.
+**Adjacency lists:** `out[u]` stores vertices v with forward edge u→v; `incoming[v]` stores predecessors u with u→v. The backward side must not use `out` on directed graphs.
 
-**Bảng khoảng cách:** `forwardDist` và `backwardDist` khởi tạo -1 (chưa thăm). Nguồn s và đích t có khoảng cách 0 ở phía tương ứng.
+**Distance tables:** `forwardDist` and `backwardDist` start at -1 (unvisited). Source s and target t have distance 0 on their respective sides.
 
-**Mở rộng đúng một lớp:** `layerSize=queue.size()` được lấy **trước** vòng lặp. Mỗi phần tử đang có trong queue thuộc lớp hiện tại; các trạng thái mới chỉ được đẩy ra cuối và **không bị mở rộng ngay** trong lượt đó.
+**Expanding one exact layer:** `layerSize=queue.size()` is captured **before** the loop. Each element currently in the queue belongs to the current layer; newly discovered states are pushed to the back and **not expanded immediately** in that turn.
 
-**Điểm ghép:** ngay khi phát hiện v mới từ một phía, nếu `otherDist[v]!=-1`, có ứng viên đường đi. Hàm xét **mọi ứng viên trong lớp**, lấy tổng khoảng cách nhỏ nhất và tie-break theo ID.
+**Meeting point:** as soon as v is newly discovered from one side, if `otherDist[v]!=-1`, we have a path candidate. The function inspects **all candidates in the layer**, picking the smallest total distance and tie-breaking by ID.
 
-**Lưu cha:** Khi phía ngược khám phá v từ một đỉnh u qua `incoming[u]`, gán `backwardParent[v]=u`; đây là bước xuôi v→u trên graph gốc. Chính điều này cho phép nối đường mà không phải đảo hướng các cạnh.
+**Saving parents:** when the backward side discovers v from u via `incoming[u]`, it records `backwardParent[v]=u`; that is the forward step v→u in the original graph. This lets us stitch the path without reversing edges.
 
-**Lịch dừng:** vòng lặp một lớp xuôi rồi một lớp ngược, dừng khi tìm được giao sau một lớp hoàn chỉnh. Nếu một queue cạn mà chưa gặp, không có đường từ s đến t.
+**Stopping schedule:** loop one forward layer then one backward layer, stopping when an intersection is found after a full layer. If either queue empties without meeting, no path exists from s to t.
 
-**Không đoán chi phí bằng expanded:** hai bộ đếm là số đỉnh bị lấy khỏi queue; chi phí thật còn phụ thuộc số cạnh quét. Chẳng hạn một đỉnh có bậc ra rất lớn có thể tốn nhiều công dù chỉ tăng `expanded` một đơn vị.
+**Do not judge cost by expanded alone:** the two counters count vertices popped from queues; real work also depends on scanned edges. A vertex with huge out-degree can cost a lot of work while incrementing `expanded` by only one.
 
-## 8. Tính đúng: điều kiện ghép và độ dài ngắn nhất
+## 8. Correctness: meeting condition and shortest length
 
-Chứng minh theo ba bước.
+Proof in three steps.
 
-### Bước A — Khoảng cách ở mỗi phía đúng
+### Step A — Distances on each side are exact
 
-BFS duyệt mọi cạnh có trọng số bằng 1 theo các lớp. Khi một đỉnh v lần đầu được khám phá từ s, `forwardDist[v]` là số cạnh ít nhất từ s tới v. Khi v được khám phá từ t trên `incoming`, `backwardDist[v]` là số cạnh ít nhất từ v tới t **trên graph gốc**.
+BFS traverses edges of weight 1 in layers. When a vertex v is first discovered from s, `forwardDist[v]` is the fewest edges from s to v. When v is discovered from t via `incoming`, `backwardDist[v]` is the fewest edges from v to t **in the original graph**.
 
-### Bước B — Ghép cho một đường hợp lệ
+### Step B — Joining produces a valid path
 
-Khi v đã được cả hai phía phát hiện, nửa đầu s→v theo `forwardParent` và nửa sau v→t theo `backwardParent` đều gồm các cung xuôi hợp lệ. Độ dài tổng là `forwardDist[v]+backwardDist[v]`. Hai nửa không cần dùng cùng quy tắc chọn cha, chỉ cần mỗi nửa hợp lệ và đạt khoảng cách đã lưu.
+When v has been discovered by both sides, the first half s→v via `forwardParent` and the second half v→t via `backwardParent` both consist of valid forward edges. Total length is `forwardDist[v]+backwardDist[v]`. The two halves do not need the same parent tie-breaker, only that each half is valid and achieves its stored distance.
 
-### Bước C — Dừng ở lần gặp đầu tiên sau lớp là tối ưu
+### Step C — Stopping at the first meeting after a layer is optimal
 
-Giả sử đã mở rộng k−1 lớp của mỗi phía mà chưa gặp. Nếu có đường dài không quá \(2k-2\), trên đường đó phải tồn tại điểm z cách s ≤k−1 và cách t ≤k−1; BFS đã phát hiện z ở cả hai phía, mâu thuẫn.
+Suppose k−1 layers of each side have been expanded without meeting. If a path of length at most \(2k-2\) existed, along it there would exist a vertex z at distance ≤k−1 from s and ≤k−1 from t; BFS would have already discovered z on both sides, contradiction.
 
-Sau khi mở rộng lớp k phía s, nếu có đường độ dài \(2k-1\), lấy điểm ở vị trí k tính từ s trên đường đó: cách s ≤k, cách t ≤k−1. Hai phía phải gặp. Do không có đường ngắn hơn \(2k-1\), nếu gặp ở lượt này thì khoảng cách nhỏ nhất là \(2k-1\).
+After expanding layer k on the s-side, if a path of length \(2k-1\) exists, take the vertex at position k from s on that path: distance ≤k from s, ≤k−1 to t. Both sides must meet. Since no path shorter than \(2k-1\) exists, meeting on this turn gives minimum distance \(2k-1\).
 
-Nếu chưa gặp, mở rộng lớp k phía t. Nếu có đường dài \(2k\), điểm ở vị trí k trên đường sẽ cách s và t ≤k. Hai phía gặp, và vì không có đường dài ≤\(2k-1\), độ dài ngắn nhất lúc ấy bằng \(2k\).
+If still no meeting, expand layer k on the t-side. If a path of length \(2k\) exists, the vertex at position k on the path is at distance ≤k from both s and t. Both sides meet, and since no path of length ≤\(2k-1\) exists, the shortest length is \(2k\).
 
-Đối với s=t xử lý riêng với khoảng cách 0. Vì lịch mở rộng trong code đúng là **F lớp k rồi B lớp k**, và kiểm giao sau mỗi lớp, kết quả có đường luôn ngắn nhất.
+The s=t case is handled separately at distance 0. Because the code's expansion schedule is strictly **F layer k then B layer k**, checking for meetings after each layer, any returned path is guaranteed shortest.
 
-### Trường hợp hai nửa có trạng thái trùng ngoài điểm ghép
+### When the two halves share states outside the meeting point
 
-Trong bài shortest path cơ bản, nếu hai đường con được ghép tạo một **walk có lặp trạng thái**, thì walk đó không thể là đường ngắn nhất nếu tồn tại chu trình có độ dài dương (mỗi cạnh chi phí 1). Vì thuật toán chỉ dừng ở độ dài tối ưu, đường được dựng là đường ngắn nhất. Nếu bài toán có ràng buộc **đường đơn với tài nguyên tiêu thụ phụ thuộc các đỉnh đã ghé**, đó là một **bài trạng thái khác**: phải bảo toàn lịch sử/điều kiện tài nguyên, không thể chỉ dùng vị trí v.
+In basic shortest-path search, if two joined subpaths form a **walk with repeated states**, that walk cannot be a shortest path when cycles have positive length (each edge costs 1). Since the algorithm stops at optimal length, the constructed path is a shortest path. If a problem enforces **simple paths with consumable resources depending on visited vertices**, that is a **different state-space problem**: history/resource constraints must be preserved in the state, not just vertex v.
 
-## 9. Khi nào tìm kiếm hai chiều nhanh hơn?
+## 9. When is bidirectional search faster?
 
-Trong một **cây phân nhánh đều** với b trạng thái con ở mỗi mức và khoảng cách ngắn nhất d, BFS một phía có thể chạm tới khoảng \(b^d\) trạng thái. Tìm kiếm hai chiều cân bằng hai độ sâu xấp xỉ d/2, có thể khám phá khoảng:
+In a **uniform branching tree** with b child states per level and shortest distance d, one-sided BFS can touch roughly \(b^d\) states. Bidirectional search balancing both depths around d/2 explores roughly:
 
 \[
 O(b^{d/2})+O(b^{d/2})=O(b^{d/2}).
 \]
 
-Ví dụ nếu b=4 và d=10:
+For example, if b=4 and d=10:
 
-- Một chiều theo mô hình cây phân nhánh: mức sâu 10 có thể có \(4^{10}=1.048.576\) trạng thái.
-- Hai chiều cân bằng: mỗi phía sâu khoảng 5, mức sâu nhất mỗi phía khoảng \(4^5=1.024\) trạng thái.
+- Unidirectional tree model: depth 10 can have \(4^{10}=1,048,576\) states.
+- Balanced bidirectional: each side goes to depth ~5, with deepest level per side roughly \(4^5=1,024\) states.
 
-Đây là **minh họa lý thuyết theo cây phân nhánh**, không phải số đỉnh phải duyệt chính xác trong mọi graph. Các trạng thái lặp, hướng cạnh, cách phân bố đường tới đích, bộ nhớ và việc phát hiện giao thay đổi mạnh hiệu quả thực tế.
+This is a **theoretical branching-tree illustration**, not the exact vertex count visited in every graph. Duplicate states, edge directions, distribution of goal paths, memory, and intersection detection strongly alter practical performance.
 
-### Độ phức tạp xấu nhất
+### Worst-case complexity
 
-Với đồ thị hữu hạn có V đỉnh, E cung, xây reverse adjacency mất **O(V+E)** thời gian và bộ nhớ. Trong một truy vấn, mỗi BFS khám phá mỗi đỉnh tối đa một lần và quét các cung liên quan tối đa một lần mỗi phía:
+On a finite graph with V vertices and E edges, building reverse adjacency takes **O(V+E)** time and space. In a single query, each BFS discovers each vertex at most once and scans relevant edges at most once per side:
 
 \[
-\boxed{\text{Thời gian xấu nhất }O(V+E).}
+\boxed{\text{Worst-case time }O(V+E).}
 \]
 
-Bảng dist, parent và hai queue chiếm O(V). Cả adjacency xuôi/ngược chiếm O(V+E). Đường khôi phục có tối đa O(V) đỉnh.
+Distance tables, parent tables, and two queues take O(V). Forward/backward adjacency takes O(V+E). The reconstructed path has at most O(V) vertices.
 
-Bidirectional BFS **không cải thiện cận xấu nhất** so với BFS một chiều. Lợi ích chủ yếu là **giảm vùng tìm kiếm thực tế** khi hai phía phát triển hợp lý và gặp sớm.
+Bidirectional BFS **does not improve the worst-case asymptotic bound** over unidirectional BFS. Its main benefit is **shrinking the practical search region** when both sides grow nicely and meet early.
 
-### Các trường hợp không lợi
+### Cases where it does not help
 
-- Đích không xác định chính xác, ví dụ “tới bất cứ trạng thái thỏa thuộc tính P” mà không có cách khởi tạo phía ngược hữu hạn và đúng.
-- Không thể liệt kê tiền nhiệm hoặc phép sinh tiền nhiệm có chi phí rất lớn.
-- Một phía có hệ số phân nhánh ngược khổng lồ; không cân bằng dù khoảng cách đã chia đôi.
-- s gần t (0–1 cạnh): một BFS bình thường đã rất rẻ.
-- Cần trả lời rất nhiều truy vấn chung một nguồn s: chạy **một BFS từ s** và tái sử dụng kết quả có thể tốt hơn chạy lại bidirectional search cho mỗi đích.
-- Đồ thị có trọng số không đồng đều: BFS hai chiều không còn tìm tổng chi phí nhỏ nhất nếu giữ cách duyệt theo số cạnh.
+- Goal is not explicitly specified, e.g., "reach any state satisfying property P" with no finite, sound backward initialization.
+- Predecessors cannot be listed or computing predecessors is very expensive.
+- One side has a massive backward branching factor; unbalanced despite halving distance.
+- s is close to t (0–1 edges): a regular BFS is already cheap.
+- Many queries share the same source s: running **one BFS from s** and reusing results can outperform rerunning bidirectional search for every target.
+- Graph has non-uniform weights: bidirectional BFS no longer minimizes total cost if expanding by edge count.
 
-## 10. Ghép ở đỉnh và ghép ở cạnh
+## 10. Meeting at a vertex vs. meeting across an edge
 
-Có hai biến thể thường gặp.
+Two common variants exist.
 
-**Ghép tại đỉnh v:** khi hai phía đều đã có v, ứng viên dài:
+**Meeting at vertex v:** when both sides have reached v, candidate length is:
 
 \[
 dist_F[v]+dist_B[v].
 \]
 
-Đường: s→...→v→...→t. Đây là cách code sử dụng.
+Path: s→...→v→...→t. This is what the code uses.
 
-**Ghép qua cạnh \((u,v)\):** khi u đã có bên xuôi và v đã có bên ngược, đồng thời **có cung xuôi u→v**, ứng viên:
+**Meeting across edge \((u,v)\):** when u is on the forward side and v is on the backward side, and **forward edge u→v exists**, candidate length is:
 
 \[
 dist_F[u]+1+dist_B[v].
 \]
 
-Đường: s→...→u→v→...→t. Đây là phương án hợp lệ với điều kiện nối **u→v thực sự tồn tại và các nửa không xung đột ràng buộc khác**.
+Path: s→...→u→v→...→t. This is valid provided **u→v actually exists and the halves do not violate other constraints**.
 
-Đừng vô tình cộng 1 cho cách ghép ở **cùng một đỉnh**, hoặc quên cộng 1 khi ghép qua **một cạnh**. Nếu các nửa dài a,b:
+Do not accidentally add 1 when meeting at the **same vertex**, or forget to add 1 when meeting across **an edge**. If the halves have lengths a, b:
 
 ~~~text
-Ghép đỉnh v:  tổng = a + b
-Ghép cạnh u->v: tổng = a + 1 + b
+Meet at vertex v:   total = a + b
+Meet across edge u->v: total = a + 1 + b
 ~~~
 
-Trong tìm kiếm trạng thái tổng quát, điều kiện ghép qua cạnh còn có thể là một **phép chuyển hợp lệ** giữa hai tóm tắt trạng thái, không nhất thiết là một cung có sẵn trong graph tường minh.
+In general state-space search, an edge-meeting condition can also be a **valid transition** between two state summaries, not necessarily a prebuilt edge in an explicit graph.
 
-## 11. Điều kiện ghép khi hai phía mang tài nguyên hoặc thông tin khác nhau
+## 11. Meeting conditions when two sides carry resources or differing info
 
-Đây là phần dễ bị bỏ qua nếu chỉ biết “hai visited set giao nhau”.
+This is easily overlooked if you only know "two visited sets intersect."
 
-### 11.1. Cùng vị trí nhưng trạng thái chưa đầy đủ
+### 11.1. Same position but incomplete state
 
-Giả sử trạng thái thật sự là:
+Suppose the true state is:
 
 ~~~text
 (position, collectedKeys, remainingFuel)
 ~~~
 
-Một nửa đường tới vị trí v với `collectedKeys=01` chưa chắc ghép được với một nửa khác cần `collectedKeys=11`; nhiên liệu còn lại cũng có thể không đủ cho đoạn sau.
+A half-path reaching position v with `collectedKeys=01` might not join with another half needing `collectedKeys=11`; remaining fuel might also fall short for the second leg.
 
-Nếu định nghĩa graph trạng thái đầy đủ, hai phía phải ghép theo **trạng thái đủ thông tin**, hoặc theo một quan hệ đúng được dẫn xuất từ logic tiếp diễn. Chỉ so `position` tạo **false positive**.
+When defining a full state graph, the two sides must match on **complete states**, or by a sound relation derived from continuation logic. Comparing `position` alone creates **false positives**.
 
-### 11.2. Tổng ngân sách
+### 11.2. Total budget
 
-Nếu bài cho phép tối đa B đơn vị tài nguyên và mỗi nửa đường có chi phí/tài nguyên cộng được, một điều kiện ghép ứng viên có thể là:
+If a problem allows at most B units of a resource and each half has additive cost/resource usage, a candidate meeting condition may be:
 
 \[
 samePosition\ \land\ cost_F+cost_B\le B.
 \]
 
-Nếu yêu cầu dùng **chính xác B**, thay \(\le B\) bằng \(=B\). Tuy nhiên cần chắc chắn tài nguyên không bị **đếm hai lần tại điểm gặp**, và các ràng buộc không cộng được đã được kiểm riêng.
+If required to use **exactly B**, replace \(\le B\) with \(=B\). Be sure resources are not **double-counted at the meeting point**, and non-additive constraints are checked separately.
 
-Ví dụ: nửa trái dùng 3 năng lượng, nửa phải dùng 4, ngân sách B=6. Dù hai nửa gặp cùng vị trí, **không được ghép**, vì 3+4=7>B.
+Example: left half uses 3 energy, right half uses 4, budget B=6. Even if both halves meet at the same position, **they cannot join**, since 3+4=7>B.
 
-### 11.3. Ràng buộc không dùng trùng đối tượng
+### 11.3. Non-overlapping object constraints
 
-Trong bài duyệt đường **đơn** hoặc sử dụng các vật chỉ một lần, nếu mỗi nửa lưu tập đối tượng đã dùng:
+In **simple-path** problems or single-use items, if each half tracks the set of used objects:
 
 \[
 Used_F\cap Used_B=\varnothing
 \]
 
-có thể là điều kiện bắt buộc, sau khi quy định rõ cách **tính điểm gặp chung**. Nếu cả hai nửa đều đã tính chính đỉnh gặp v vào visited set, giao được phép chứa v nhưng không được chứa những đỉnh khác nếu yêu cầu đường đơn và biểu diễn hai nửa chỉ dùng những đường đơn.
+may be required, once how the **shared meeting point is counted** is clarified. If both halves include meeting vertex v in their visited sets, the intersection may contain v but no other vertices when simple paths are required and each half represents a simple path.
 
-Nếu không kiểm điều kiện này, hai nửa riêng lẻ hợp lệ có thể ghép thành một hành trình lặp đối tượng bị cấm.
+Without checking this condition, two individually valid halves can combine into an itinerary repeating forbidden objects.
 
-### 11.4. Điều kiện biên giữa hai nửa
+### 11.4. Boundary condition between two halves
 
-Có bài hai nửa dừng ở hai trạng thái khác nhau p,q; chúng có thể ghép nếu:
+In some problems, the two halves stop at distinct states p, q; they can join if:
 
 \[
 Compatible(p,q)=true.
 \]
 
-Ví dụ: phải có một phép chuyển **p→q**, thời điểm/khoảng cách nối thỏa giới hạn, hoặc hai phần phân công không xung đột. Trong trường hợp ấy, **không cần** `p==q`, nhưng bắt buộc có **chứng cứ nối hợp lệ**.
+For instance, a transition **p→q** must exist, joining time/distance must satisfy bounds, or two assignment halves must not conflict. In that case, `p==q` is **not required**, yet a **valid joining certificate** is mandatory.
 
-**Quy tắc chung:** biểu diễn nửa trái, biểu diễn nửa phải và điều kiện ghép phải đủ để khẳng định sau khi nối có một **lời giải hoàn chỉnh hợp lệ**. Tốc độ tìm kiếm không bù được một join predicate sai.
+**General rule:** the left-half representation, right-half representation, and join condition must suffice to guarantee that after joining we obtain a **complete valid solution**. Search speed never compensates for a broken join predicate.
 
-## 12. Liên hệ với meet-in-the-middle
+## 12. Connection to meet-in-the-middle
 
-**Bidirectional BFS** và **meet-in-the-middle (MITM)** có trực giác chung: chia bài thành hai nửa, xử lý riêng rồi **ghép các kết quả tương thích**. Nhưng chúng không phải một thuật toán đồng nhất.
+**Bidirectional BFS** and **meet-in-the-middle (MITM)** share the same intuition: split the problem into two halves, process each separately, and **join compatible results**. Yet they are not the exact same algorithm.
 
 ### Bidirectional BFS
 
-- Hai phía đi từ s và t trong graph trạng thái.
-- Bảo toàn **khoảng cách từ hai đầu**.
-- Điểm gặp thường là **cùng một trạng thái**.
-- Mục tiêu có thể là đường đi ít bước nhất.
-- Dừng theo quy tắc lớp/cận để bảo đảm tối ưu.
+- Both sides walk from s and t inside the state graph.
+- Tracks **distances from both ends**.
+- Meeting point is typically the **same state**.
+- Objective can be fewest-step paths.
+- Stops by layer/bound rules to guarantee optimality.
 
-### Meet-in-the-middle cho tổ hợp
+### Meet-in-the-middle for combinatorics
 
-Ví dụ bài **subset sum** với n số: chia dãy thành hai nửa, liệt kê các tổng của từng nửa (khoảng \(2^{n/2}\) mỗi bên), rồi tìm cặp tổng:
+For **subset sum** with n numbers: split the array into two halves, enumerate subset sums of each half (about \(2^{n/2}\) per side), and find pairs summing to target:
 
 \[
 sumLeft+sumRight=T.
 \]
 
-Ở đây **không có một đỉnh đồ thị** mà hai BFS cùng tới. Điều kiện ghép là **phương trình tổng**, không phải hai trạng thái bằng nhau. Nếu còn ràng buộc số phần tử, nhóm, thứ tự hoặc xung đột lựa chọn, phải đưa đủ điều kiện vào phép ghép.
+Here there is **no graph vertex** both BFSs walk into. The join condition is a **sum equation**, not state equality. If constraints on element counts, groups, order, or choice conflicts also apply, include all of them in the join condition.
 
-Vì vậy:
+Thus:
 
-- Trong shortest path: **join là giao trạng thái** hoặc một cạnh nối hợp lệ.
-- Trong MITM tổ hợp: **join là quan hệ tương thích** của hai tóm tắt nửa nghiệm.
-- Cả hai cần chứng minh **mọi nghiệm hợp lệ có một cách tách được xét**, và **mọi cặp ghép được đều tạo nghiệm hợp lệ**.
+- In shortest path: **join is state intersection** or a valid connecting edge.
+- In combinatorial MITM: **join is a compatibility relation** between two half-solution summaries.
+- Both must prove **every valid solution has a split that is considered**, and **every joined pair yields a valid solution**.
 
-### Chọn cấu trúc dữ liệu để ghép
+### Choosing data structures for joining
 
-- **HashSet/HashMap**: tìm trạng thái/bổ sung chính xác bằng khóa, trung bình O(1) mỗi lookup.
-- **Sắp xếp + hai con trỏ**: ghép tổng hoặc so sánh thứ tự, O(K log K) tiền xử lý và có thể O(K) quét.
-- **Bảng dist/parent bằng mảng**: tốt khi trạng thái là ID nguyên trong `0..V-1`, như Java demo.
-- **Trạng thái nén bitmask**: khi tập đối tượng nhỏ, có thể kiểm xung đột `maskL & maskR` hoặc kết hợp mask.
-- **Chỉ mục theo khóa chung**: nhóm theo vị trí, thời điểm hoặc chữ ký của biên để không xét mọi cặp \(O(|L||R|)\).
+- **HashSet/HashMap**: exact state/complement lookup by key, O(1) average per lookup.
+- **Sort + two pointers**: sum matching or order comparisons, O(K log K) preprocessing and potentially O(K) scan.
+- **Array dist/parent tables**: great when states are integer IDs in `0..V-1`, as in the Java demo.
+- **Bitmask-compressed states**: when the item set is small, test conflicts via `maskL & maskR` or combine masks.
+- **Indexing by common key**: group by position, timestamp, or boundary signature to avoid checking all \(O(|L||R|)\) pairs.
 
-Một phép ghép tốt phải **đúng trước khi nhanh**.
+A good join must be **correct before it is fast**.
 
-## 13. Bài toán có trọng số: không dùng BFS thường
+## 13. Weighted problems: do not use plain BFS
 
-Nếu mỗi bước có trọng số không âm nhưng khác nhau, số bước nhỏ nhất chưa chắc là tổng chi phí nhỏ nhất.
+If steps have differing non-negative weights, fewest edges does not necessarily mean lowest total cost.
 
-Ví dụ:
+Example:
 
 ~~~text
 s -> a  (100)
@@ -810,78 +810,78 @@ s -> b  (1)
 b -> a  (1)
 ~~~
 
-Đường ít cạnh nhất s→a có **1 cạnh nhưng chi phí 100**. Đường s→b→a có **2 cạnh nhưng chi phí 2**. BFS (một hay hai chiều) tối ưu số cạnh sẽ **không giải** bài tối thiểu tổng trọng số.
+The fewest-edge path s→a has **1 edge yet cost 100**. Path s→b→a has **2 edges yet cost 2**. BFS (one-sided or bidirectional) minimizing edge count will **not solve** total-weight minimization.
 
-Các lựa chọn:
+Options:
 
-- Trọng số tất cả bằng 1: **BFS hai chiều** như bài.
-- Trọng số chỉ 0 hoặc 1: **0–1 BFS** thích hợp; muốn làm hai chiều cần thiết kế quy tắc dừng đúng.
-- Trọng số không âm: **Dijkstra**, có thể thiết kế **bidirectional Dijkstra** với hàng đợi ưu tiên của hai phía.
-- Có cạnh âm: Dijkstra không đúng nói chung; cần giải pháp phù hợp với graph và điều kiện chu trình âm.
+- All weights equal 1: **bidirectional BFS** as in this lesson.
+- Weights only 0 or 1: **0–1 BFS** is suitable; making it bidirectional requires designing a proper stopping rule.
+- Non-negative weights: **Dijkstra**, or **bidirectional Dijkstra** with priority queues on both sides.
+- Negative edges exist: Dijkstra is wrong in general; choose a solution fitting the graph and negative-cycle conditions.
 
-### Điều kiện dừng của bidirectional Dijkstra
+### Stopping condition for bidirectional Dijkstra
 
-Một biến thể Dijkstra hai chiều giữ:
+A bidirectional Dijkstra variant maintains:
 
-- Khoảng cách tạm từ s và t (phía ngược dùng cạnh đảo).
-- Hai tập đỉnh đã **chốt** theo Dijkstra, không chỉ đã thấy.
-- Biến \(\mu\) là độ dài **ứng viên đường s→t hoàn chỉnh tốt nhất** đã được phát hiện qua điểm/cạnh nối hợp lệ.
+- Tentative distances from s and t (backward side uses reversed edges).
+- Two sets of **settled** vertices per Dijkstra, not merely discovered ones.
+- Variable \(\mu\) holding the length of the **best complete s→t path candidate** discovered via valid joining vertices/edges.
 
-Khi khoảng cách tối thiểu chưa xử lý của hai hàng đợi là \(minKey_F,minKey_B\), một điều kiện dừng kinh điển đúng **với bất biến cập nhật \(\mu\) đầy đủ và trọng số không âm** là:
+When the minimum unprocessed priorities in the two queues are \(minKey_F,minKey_B\), a classic stopping condition valid **with a complete \(\mu\)-update invariant and non-negative weights** is:
 
 \[
 \boxed{minKey_F+minKey_B\ge \mu.}
 \]
 
-Không nên chép nguyên quy tắc “gặp đầu tiên” của BFS vào Dijkstra hai chiều. Trong Dijkstra, **lần đầu gặp** của hai tập trạng thái mới nhìn thấy không nhất thiết cho đường nhỏ nhất. Cần chứng minh cận và cập nhật ứng viên khi các vùng tìm kiếm nối nhau.
+Never copy BFS's "first intersection" rule into bidirectional Dijkstra. In Dijkstra, the **first overlap** of newly discovered sets does not guarantee the shortest path. You must prove bounds and update candidates as the two search regions meet.
 
-## 14. Các lỗi thường gặp
+## 14. Common mistakes
 
-| Lỗi | Hậu quả / cách sửa |
+| Mistake | Consequence / Fix |
 |---|---|
-| Phía t dùng cung xuôi trong graph có hướng | Trả nhầm đường t→s thành s→t; dùng reverse adjacency |
-| Chỉ khởi tạo một bảng visited | Hai phía làm mất thông tin của nhau |
-| Không lưu dist riêng | Không tính được tổng khoảng cách của điểm gặp |
-| Dừng khi thấy một trạng thái có cùng vị trí nhưng khác tài nguyên | Ghép nghiệm không hợp lệ |
-| Ghép ở cạnh nhưng không kiểm cạnh có thật | Xuất một bước chuyển không tồn tại |
-| Ghép ở đỉnh nhưng cộng thêm 1 | Lệch một đơn vị |
-| Ghép qua cạnh nhưng quên cộng 1 | Lệch một đơn vị |
-| Đảo sai nửa đường phía t | In đường đi ngược cạnh |
-| Lặp điểm gặp hai lần | Danh sách đỉnh thừa, khoảng cách không khớp |
-| Không xử lý s=t | Có thể tìm vòng hoặc báo không tới được |
-| Dừng ngay ở một giao tùy ý khi lịch mở rộng không cân bằng | Có nguy cơ bỏ sót ứng viên ngắn hơn |
-| Không mở hết lớp hiện tại | Không xét đúng các ứng viên cùng mức của BFS |
-| Đếm expanded thành dist | Số đỉnh mở rộng khác số cung đường đi |
-| Coi BFS hai chiều luôn nhanh hơn một chiều | Có thể tốn thêm công sinh tiền nhiệm và bộ nhớ |
-| Áp BFS với trọng số không bằng nhau | Tối ưu số bước, không tối ưu chi phí |
-| Không kiểm ID trạng thái hợp lệ | Truy cập mảng ngoài miền |
-| Dùng reverse adjacency cho graph vô hướng mà chỉ thêm một chiều | Bỏ sót hàng xóm hợp lệ |
-| Coi visited giao nhau là đủ cho đường đơn có ràng buộc visited-mask | Có thể lặp đối tượng đã dùng |
-| Quên điều kiện ngân sách hai nửa | Ghép vượt tài nguyên |
-| Giữ hàng đợi cũ giữa các truy vấn | Trạng thái truy vấn trước rò sang truy vấn sau |
-| Không đối chiếu đường đi với cạnh gốc | Có thể in một đường vô hướng hóa sai |
-| Quên đường vô nghiệm | Cần trả path rỗng và distance=-1 theo hợp đồng |
+| t-side uses forward edges in a directed graph | Wrongly finds t→s instead of s→t; use reverse adjacency |
+| Initializing only one visited table | Both sides overwrite each other's tracking |
+| Not storing separate dists | Cannot compute total distance at meeting point |
+| Stopping on a state matching position but differing resources | Invalid joined solution |
+| Joining across an edge without checking the edge exists | Emits a nonexistent transition |
+| Adding 1 when meeting at a vertex | Off by one |
+| Forgetting to add 1 when meeting across an edge | Off by one |
+| Reversing the t-side half wrongly | Prints backward edges |
+| Repeating the meeting vertex twice | Extra vertex in list, distance mismatch |
+| Not handling s=t | May search cycles or report unreachable |
+| Stopping at an arbitrary intersection on an unbalanced schedule | Risks missing shorter candidates |
+| Not expanding the entire current layer | Fails to check equal-level BFS candidates properly |
+| Confusing expanded count with dist | Popped vertex count differs from path edge count |
+| Assuming bidirectional BFS is always faster than unidirectional | Can pay extra predecessor generation and memory |
+| Applying BFS to unequal weights | Optimizes steps, not total cost |
+| Not validating state IDs | Out-of-bounds array access |
+| Using reverse adjacency on undirected graphs but adding only one direction | Drops valid neighbors |
+| Treating overlapping visited sets as sufficient for simple-path mask constraints | Can repeat used objects |
+| Forgetting two-half budget condition | Joined path exceeds resource budget |
+| Reusing old queues across queries | Prior query state leaks into next query |
+| Not validating the path against original edges | Can print an invalid undirected-looking path |
+| Forgetting unreachable case | Must return empty path and distance=-1 per contract |
 
-### Nguy cơ hiệu năng và số học
+### Performance and arithmetic hazards
 
-Trong một graph hữu hạn ID số nguyên, `dist` không vượt số đỉnh trừ một khi có đường đi ngắn nhất đơn. Dùng `int` cho số bước thường hợp lý trong giới hạn mảng Java. Nếu trạng thái được tạo ngầm với số bước/số trạng thái vượt giới hạn số nguyên, phải chọn kiểu đếm và cấu trúc lưu phù hợp.
+In a finite integer-ID graph, `dist` never exceeds vertex count minus one for a shortest simple path. Using `int` for step count is usually sensible within Java array bounds. If states are generated implicitly with step/state counts exceeding integer limits, choose wider counters and suitable storage.
 
-Với graph rất lớn có trạng thái là chuỗi, tuple hoặc đối tượng, cần hash/equality **đúng và ổn định**. Nếu hai trạng thái logic bằng nhau nhưng có hash khác do chuẩn hóa sai, phép giao hai phía có thể thất bại dù có đường đi.
+For huge graphs where states are strings, tuples, or objects, hashing/equality must be **accurate and stable**. If two logically equal states have different hashes due to faulty canonicalization, two-sided intersection can fail even when a path exists.
 
-## 15. Kiểm thử đúng và oracle độc lập
+## 15. Correctness testing and independent oracles
 
-Với bài đường đi ít bước nhất, một **BFS một chiều chuẩn** là oracle đơn giản, độc lập với logic chia hai phía. Với mỗi truy vấn (s,t):
+For fewest-step paths, a **standard unidirectional BFS** is a simple oracle independent of two-sided splitting logic. For each query (s,t):
 
-1. Chạy BFS thường từ s trên **các cung xuôi**, lấy `distanceReference[t]`.
-2. Chạy BFS hai chiều, lấy `distanceBidirectional`.
-3. Yêu cầu hai khoảng cách **bằng nhau**, kể cả khi cả hai là -1.
-4. Nếu có đường, kiểm danh sách trả về bắt đầu s, kết thúc t và mỗi cặp kề là một **cung xuôi có thật**.
-5. Kiểm `path.size()-1==distanceBidirectional`.
-6. Thử nhiều graph **có hướng** ngẫu nhiên, bao gồm chu trình, self-loop, cạnh song song, đỉnh cô lập và thành phần một chiều.
-7. Thử s=t, đích không tới được và khi t có cạnh đi về s nhưng s không tới t.
-8. Đảo thứ tự các cung: khoảng cách phải giữ nguyên, dù **đường cụ thể hoặc điểm gặp** có thể đổi.
+1. Run plain BFS from s on **forward edges**, obtaining `distanceReference[t]`.
+2. Run bidirectional BFS, obtaining `distanceBidirectional`.
+3. Require both distances to be **equal**, including when both are -1.
+4. If a path exists, check the returned list starts at s, ends at t, and every consecutive pair is a **real forward edge**.
+5. Check `path.size()-1==distanceBidirectional`.
+6. Test many random **directed** graphs, including cycles, self-loops, parallel edges, isolated vertices, and one-way components.
+7. Test s=t, unreachable targets, and cases where t has edges to s while s cannot reach t.
+8. Reverse edge ordering: distance must stay identical, even if the **specific path or meeting vertex** changes.
 
-### Test dẫn tới lỗi đảo chiều
+### Test catching edge-reversal bugs
 
 ~~~text
 Graph: 8 -> 0
@@ -889,94 +889,94 @@ Query: 0 -> 8
 Expected: unreachable
 ~~~
 
-Nếu chạy “BFS từ t” mà vẫn đi cung xuôi 8→0, chương trình có thể thấy 0 ở phía đích và kết luận sai có đường 0→8. Đây là test rất nhỏ nhưng bắt được lỗi định hướng nghiêm trọng.
+If "BFS from t" walks forward edge 8→0, the program sees 0 from the goal side and falsely concludes path 0→8 exists. This tiny test catches severe orientation bugs.
 
-### Test gặp ở lớp chẵn và lẻ
+### Testing meetings at even and odd path lengths
 
-- Đường dài **3** có thể gặp khi phía xuôi đã mở đến độ sâu **2**, phía ngược đến độ sâu **1**.
-- Đường dài **4** có thể gặp khi hai phía cùng mở đến độ sâu **2**.
+- A path of length **3** can meet once forward has expanded depth **2** and backward has expanded depth **1**.
+- A path of length **4** can meet once both sides have expanded depth **2**.
 
-Ví dụ code:
+Code examples:
 
 ~~~text
 0->7: distance=3, meet=4
 0->8: distance=4, meet=3
 ~~~
 
-Hai trường hợp này kiểm việc dừng sau **nửa vòng xuôi** hoặc sau **nửa vòng ngược** của một chu kỳ luân phiên.
+These two cases test stopping after the **forward half-round** and after the **backward half-round** of an alternating cycle.
 
-## 16. Bài tập thực hành
+## 16. Practice exercises
 
-**Bài 1 — Truy vấn cùng đỉnh.** Nếu s=t, khoảng cách ngắn nhất là bao nhiêu?
+**Exercise 1 — Same-vertex query.** If s=t, what is the shortest distance?
 
-*Đáp án:* **0**, đường đi gồm đúng một trạng thái `[s]`.
+*Answer:* **0**, path consists of a single state `[s]`.
 
-**Bài 2 — Cạnh đảo.** Graph chỉ có cung 8→0. Tìm đường từ 0 tới 8 có nghiệm không?
+**Exercise 2 — Reversed edge.** The graph has only edge 8→0. Does a path from 0 to 8 exist?
 
-*Đáp án:* **Không**. Chiều cạnh không cho 0→8.
+*Answer:* **No**. Edge direction does not allow 0→8.
 
-**Bài 3 — Khoảng cách đối xứng?** Trên graph ví dụ, `dist(0,8)` và `dist(8,0)` có bằng nhau không?
+**Exercise 3 — Symmetric distances?** In the example graph, are `dist(0,8)` and `dist(8,0)` equal?
 
-*Đáp án:* **Không**. Lần lượt **4** và **1**, vì graph có hướng.
+*Answer:* **No**. They are **4** and **1** respectively, since the graph is directed.
 
-**Bài 4 — Vì sao phải đảo graph ở phía t?**
+**Exercise 4 — Why reverse the graph on the t-side?**
 
-*Đáp án:* Để đi từ trạng thái y tới tất cả **tiền nhiệm x** có thể chuyển xuôi x→y. Nhờ vậy bảng backwardDist[v] biểu diễn đúng khoảng cách **từ v tới t**.
+*Answer:* To step from state y to all **predecessors x** that can transition forward x→y. Thus `backwardDist[v]` accurately represents the distance **from v to t**.
 
-**Bài 5 — Ghép tại đỉnh.** Nếu distF[v]=2 và distB[v]=3, một đường qua v dài bao nhiêu cạnh?
+**Exercise 5 — Meeting at a vertex.** If distF[v]=2 and distB[v]=3, how many edges long is a path through v?
 
-*Đáp án:* **5**, bằng 2+3.
+*Answer:* **5**, equal to 2+3.
 
-**Bài 6 — Ghép qua cạnh.** Nếu có cung u→v, distF[u]=2 và distB[v]=3, đoạn nối dài mấy cạnh?
+**Exercise 6 — Meeting across an edge.** If edge u→v exists, distF[u]=2, and distB[v]=3, how many edges long is the joined path?
 
-*Đáp án:* **6**, bằng 2+1+3.
+*Answer:* **6**, equal to 2+1+3.
 
-**Bài 7 — Dừng sớm.** Có thể mở rộng ngẫu nhiên một đỉnh ở phía s rồi một đỉnh ở phía t, trả ngay giao đầu tiên mà vẫn mặc định tối ưu không?
+**Exercise 7 — Early stopping.** Can we expand one arbitrary vertex from s and one from t, returning the first overlap immediately, and expect optimality by default?
 
-*Đáp án:* **Không có bảo đảm chung**. Cần mở rộng theo lớp đồng đều như bài hoặc chứng minh một điều kiện dừng khác theo các cận khoảng cách.
+*Answer:* **No general guarantee**. You must expand by uniform layers as in this lesson or prove another stopping condition from distance bounds.
 
-**Bài 8 — Đường độ dài 3.** Vì sao có thể phát hiện đường độ dài 3 sau khi F tới lớp 2 và B tới lớp 1?
+**Exercise 8 — Length-3 path.** Why can a length-3 path be detected after F reaches layer 2 and B reaches layer 1?
 
-*Đáp án:* Một vị trí trên đường cách s 2 bước và cách t 1 bước; hai phía đã có thể khám phá nó.
+*Answer:* A vertex on the path is 2 steps from s and 1 step from t; both sides have already discovered it.
 
-**Bài 9 — Đường độ dài 4.** Đường 0→1→3→6→8 có điểm gặp minh họa nào?
+**Exercise 9 — Length-4 path.** In path 0→1→3→6→8, what is the illustrated meeting point?
 
-*Đáp án:* **3**, có distF=2, distB=2, tổng 4.
+*Answer:* **3**, with distF=2, distB=2, total 4.
 
-**Bài 10 — Tại sao parentB không đảo thêm lần nữa khi nối?**
+**Exercise 10 — Why is parentB not reversed again when joining?**
 
-*Đáp án:* Vì khi BFS ngược khám phá v từ u, nó lưu `parentB[v]=u`, và graph gốc có cung **v→u**. Bám parentB từ v chính là đi xuôi về t.
+*Answer:* Because when backward BFS discovers v from u, it stores `parentB[v]=u`, and the original graph has edge **v→u**. Following `parentB` from v literally walks forward toward t.
 
-**Bài 11 — Không tới được.** Trên graph ví dụ, `0→10` có đường không?
+**Exercise 11 — Unreachable.** In the example graph, is there a path `0→10`?
 
-*Đáp án:* **Không**, vì 9→10 nằm trong thành phần không tới được từ 0.
+*Answer:* **No**, because 9→10 lies in a component unreachable from 0.
 
-**Bài 12 — Số đỉnh mở rộng.** `expanded=3/3` có nghĩa đường đi có sáu cạnh không?
+**Exercise 12 — Expanded count.** Does `expanded=3/3` mean the path has six edges?
 
-*Đáp án:* **Không**. Nó là số đỉnh bị lấy ra mở rộng ở mỗi phía; khoảng cách ở ví dụ 0→8 chỉ **4**.
+*Answer:* **No**. Those are the number of vertices popped for expansion on each side; the distance for 0→8 is only **4**.
 
-**Bài 13 — Trạng thái phụ.** Nếu trạng thái gồm `(v,mask)`, chỉ kiểm v bằng nhau đã đủ ghép chưa?
+**Exercise 13 — Auxiliary state.** If states are `(v,mask)`, is checking equal v sufficient to join?
 
-*Đáp án:* **Chưa**. Phải bảo đảm mask và mọi ràng buộc dùng tài nguyên tương thích.
+*Answer:* **No**. You must ensure masks and all resource constraints are compatible.
 
-**Bài 14 — Ngân sách.** Nửa trái dùng 3 đơn vị, nửa phải dùng 4, ngân sách B=6. Hai nửa gặp cùng vị trí có ghép được không?
+**Exercise 14 — Budget.** Left half uses 3 units, right half uses 4, budget B=6. Can two halves meeting at the same position join?
 
-*Đáp án:* **Không**, vì 3+4=7>B.
+*Answer:* **No**, because 3+4=7>B.
 
-**Bài 15 — MITM tổng.** Với bài subset sum, điều kiện ghép hai nửa là gì?
+**Exercise 15 — MITM sum.** In subset sum, what is the join condition between the two halves?
 
-*Đáp án:* Tìm `sumLeft+sumRight==target`, không phải hai trạng thái bằng nhau.
+*Answer:* Finding `sumLeft+sumRight==target`, not matching two states.
 
-**Bài 16 — Trọng số.** Có đường 1 cạnh chi phí 100 và đường 2 cạnh chi phí 2. BFS hai chiều sẽ ưu tiên đường nào?
+**Exercise 16 — Weights.** There is a 1-edge path costing 100 and a 2-edge path costing 2. Which will bidirectional BFS prefer?
 
-*Đáp án:* Nó tối ưu **số cạnh**, nên có thể chọn đường 1 cạnh dù đắt hơn. Muốn tối ưu chi phí phải dùng thuật toán phù hợp như Dijkstra cho trọng số không âm.
+*Answer:* It optimizes **edge count**, so it can pick the 1-edge path despite higher cost. To minimize cost, use an appropriate algorithm like Dijkstra for non-negative weights.
 
-**Bài 17 — Độ phức tạp.** Với graph hữu hạn V đỉnh E cung, cận xấu nhất của BFS hai chiều là gì?
+**Exercise 17 — Complexity.** On a finite graph with V vertices and E edges, what is the worst-case bound of bidirectional BFS?
 
-*Đáp án:* **O(V+E)** thời gian, O(V+E) lưu graph và O(V) bộ nhớ truy vấn. Ưu thế thường nằm ở số trạng thái thực tế được duyệt.
+*Answer:* **O(V+E)** time, O(V+E) graph storage, and O(V) query space. Its advantage usually lies in fewer actually visited states.
 
-**Bài 18 — Định nghĩa đích.** Nếu không thể xác định các trạng thái đích hoặc tiền nhiệm của chúng, bidirectional search có luôn khả thi không?
+**Exercise 18 — Goal definition.** If goal states or their predecessors cannot be enumerated, is bidirectional search always feasible?
 
-*Đáp án:* **Không**. Nó cần một cách khởi tạo phía ngược và sinh các tiền nhiệm **đầy đủ, đúng chiều**; nếu thiếu, BFS một chiều hoặc một phương pháp khác có thể phù hợp hơn.
+*Answer:* **No**. It needs a sound backward initialization and **complete, properly oriented** predecessor generation; otherwise unidirectional BFS or another method may fit better.
 
-**Tổng kết:** Tìm kiếm hai chiều chia bài từ s tới t thành **hai BFS theo hướng đúng**: từ s trên graph gốc và từ t trên graph **đảo cạnh**. Điểm gặp hợp lệ trong shortest-path cơ bản là **một trạng thái đã được cả hai phía khám phá**; ứng viên có độ dài **distF+distB**. Bản triển khai mở rộng **mỗi phía một lớp đầy đủ theo lịch F–B đồng đều**, nên lần gặp đầu tiên sau một lớp bảo đảm khoảng cách ít bước nhất, và hai bảng cha khôi phục đường s→t đúng chiều. Nếu bài toán có thêm tài nguyên, ràng buộc visited hoặc trạng thái nửa đường khác loại, phải thiết kế **điều kiện ghép tương thích**, không chỉ so vị trí. Không dùng quy tắc BFS để tối ưu trọng số tùy ý, và không dừng tại giao đầu tiên của một lịch mở rộng bất kỳ nếu chưa chứng minh cận tối ưu.
+**Summary:** Bidirectional search splits a problem from s to t into **two properly oriented BFSs**: from s on the original graph and from t on the **reversed-edge** graph. A valid meeting point in basic shortest-path search is **a state discovered by both sides**, giving candidate length **distF+distB**. This implementation expands **one full layer per side on a uniform F–B schedule**, so the first meeting after a layer guarantees fewest steps, and the two parent tables reconstruct the s→t path in the right direction. If the problem involves extra resources, visited constraints, or heterogeneous half-states, you must design a **compatibility join condition** rather than matching position alone. Never apply BFS rules to optimize arbitrary weights, and never stop at the first intersection of an arbitrary schedule without proving optimality bounds.

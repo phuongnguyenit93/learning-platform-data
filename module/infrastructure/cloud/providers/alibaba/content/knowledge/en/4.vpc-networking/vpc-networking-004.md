@@ -1,80 +1,80 @@
-# Security Group, network ACL và nguyên tắc phân đoạn mạng trên Alibaba Cloud
+# Security Groups, Network ACLs, and Network Segmentation Principles on Alibaba Cloud
 
-## 1. Mục tiêu và bối cảnh
+## 1. Objectives and Context
 
-Trong chương **Nền tảng mạng VPC** của module **CLOUD_PROVIDERS_ALIBABA**, người học thiết kế hạ tầng Alibaba Cloud cho ứng dụng sử dụng ECS, OSS, cơ sở dữ liệu, container, serverless và các dịch vụ sự kiện. Tạo được một **Virtual Private Cloud (VPC)** và các **vSwitch** mới chỉ giải quyết phần địa chỉ và kết nối. Để hạ tầng an toàn, cần chỉ rõ **đường lưu lượng nào được phép** đi từ thành phần này sang thành phần khác.
+In the **VPC Networking Fundamentals** chapter of the **CLOUD_PROVIDERS_ALIBABA** module, learners design Alibaba Cloud infrastructure for applications using ECS, OSS, databases, containers, serverless, and event services. Creating a **Virtual Private Cloud (VPC)** and **vSwitches** only solves addressing and connectivity. To keep the infrastructure secure, you must explicitly specify **which traffic flows are permitted** from one component to another.
 
-Bài học giải thích hai cơ chế lọc lưu lượng quan trọng:
+This lesson explains two key traffic-filtering mechanisms:
 
-- **Security Group (SG)**: kiểm soát lưu lượng đến và đi của các tài nguyên/điểm kết nối mạng có hỗ trợ Security Group, tiêu biểu là ECS và elastic network interface (ENI).
-- **Network Access Control List (network ACL/NACL)**: tập quy tắc lọc lưu lượng tại phạm vi **vSwitch** được liên kết, tạo lớp kiểm soát bổ sung đối với các luồng nằm trong phạm vi hỗ trợ.
+- **Security Group (SG):** controls inbound and outbound traffic for supported network resources/connection points, notably ECS instances and elastic network interfaces (ENIs).
+- **Network Access Control List (network ACL / NACL):** a set of filtering rules at the associated **vSwitch** scope, providing an additional control layer for supported flows.
 
-Sau khi học, bạn có thể:
+After studying this lesson, you will be able to:
 
-1. Phân biệt phạm vi bảo vệ, trạng thái kết nối và cách xử lý lưu lượng trả lời của Security Group và network ACL.
-2. Lập bảng luồng mạng (**flow matrix**) từ yêu cầu nghiệp vụ, thay vì mở cổng tùy tiện.
-3. Thiết kế phân đoạn **edge / application / data / management** cho VPC và các vSwitch qua nhiều Availability Zone.
-4. Viết bộ quy tắc inbound/outbound theo IP nguồn, IP đích, giao thức và cổng.
-5. Giải thích vì sao một kết nối thất bại khi Security Group đã cho phép nhưng network ACL, route hoặc firewall khác vẫn chặn.
-6. Kiểm tra cấu hình trên môi trường thử nghiệm, lưu bằng chứng và rà soát quyền mạng định kỳ.
+1. Distinguish protection scope, connection statefulness, and return-traffic handling between Security Groups and network ACLs.
+2. Build a **flow matrix** from business requirements instead of opening ports arbitrarily.
+3. Design **edge / application / data / management** segmentation for VPCs and vSwitches across multiple Availability Zones.
+4. Author inbound/outbound rule sets by source IP, destination IP, protocol, and port.
+5. Explain why a connection fails when a Security Group allows it yet a network ACL, route, or another firewall still blocks it.
+6. Test configurations in a staging/test environment, store evidence, and review network permissions periodically.
 
-Các ví dụ dùng dải IP dành cho tài liệu và hệ thống giả định; **không phải cấu hình áp dụng nguyên xi cho production**. Các màn hình Console, tính năng của từng loại SG, network ACL và danh mục tài nguyên được bảo vệ có thể thay đổi; khi triển khai phải đối chiếu tài liệu chính thức của Alibaba Cloud cho region và dịch vụ liên quan.
+Examples use documentation-reserved IP ranges and hypothetical systems; **they are not configurations to apply verbatim in production**. Console screens, features of specific SG types, network ACLs, and supported protected resources may change; when deploying, always cross-reference official Alibaba Cloud documentation for the relevant region and services.
 
-## 2. Nhìn tổng thể: VPC, vSwitch, route và bộ lọc
+## 2. Big Picture: VPC, vSwitch, Routes, and Filters
 
-**VPC** tạo không gian mạng logic riêng trên Alibaba Cloud. **vSwitch** là mạng con của VPC, có dải CIDR riêng và gắn với một Availability Zone (AZ). Các tài nguyên đặt trong vSwitch sử dụng địa chỉ IP và kết nối phù hợp với kiến trúc VPC.
+A **VPC** creates a logical private network space on Alibaba Cloud. A **vSwitch** is a VPC subnet with its own CIDR range bound to one Availability Zone (AZ). Resources placed in a vSwitch use IP addresses and connect according to the VPC architecture.
 
-Tuy nhiên, **định tuyến (routing)** và **cho phép truy cập (authorization/filtering)** là hai việc khác nhau:
+However, **routing** and **access authorization/filtering** are two distinct concerns:
 
-- **Route table** quyết định gói tin đi qua next hop hoặc đích nào theo tuyến có hiệu lực.
-- **Security Group** kiểm soát lưu lượng tại cấp tài nguyên/ENI có áp dụng.
-- **Network ACL** lọc lưu lượng tại cấp vSwitch theo các quy tắc được hỗ trợ.
-- **Firewall của hệ điều hành**, cơ chế xác thực ứng dụng, allowlist database, chính sách load balancer hoặc các sản phẩm bảo mật khác có thể tiếp tục cho phép/từ chối.
+- **Route tables** determine which next hop or destination packets go to per effective routes.
+- **Security Groups** control traffic at the applicable resource/ENI level.
+- **Network ACLs** filter traffic at the vSwitch level according to supported rules.
+- **OS firewalls**, application authentication mechanisms, database allowlists, load balancer policies, or other security products may further allow or deny traffic.
 
-Một kết nối chỉ thành công khi **có đường đi và mọi lớp kiểm soát bắt buộc đều cho phép**. Một Security Group mở cổng TCP/443 không tự tạo EIP, không thêm route Internet và không bảo đảm dịch vụ trong máy ảo đang lắng nghe cổng 443.
+A connection succeeds only when **a route exists and every mandatory control layer permits it**. A Security Group opening TCP/443 does not create an EIP, add an Internet route, or ensure a service inside the VM is listening on port 443.
 
 ~~~mermaid
 flowchart LR
-    Client["Client / thành phần gọi"] --> Route["Đường đi qua VPC, route, gateway"]
-    Route --> ACL["Network ACL nếu áp dụng tại vSwitch"]
-    ACL --> SG["Security Group nếu áp dụng cho ENI/tài nguyên"]
-    SG --> Host["Firewall OS và dịch vụ đang nghe cổng"]
-    Host --> Result["Ứng dụng xử lý yêu cầu"]
+    Client["Client / Caller"] --> Route["Path via VPC, routes, gateways"]
+    Route --> ACL["Network ACL if applied at vSwitch"]
+    ACL --> SG["Security Group if applied to ENI/resource"]
+    SG --> Host["OS firewall and listening service"]
+    Host --> Result["Application processes request"]
 ~~~
 
-*Sơ đồ biểu diễn các lớp kiểm tra về mặt logic; thứ tự xử lý và đường thực tế phụ thuộc hướng lưu lượng, loại dịch vụ, tài nguyên, thiết kế routing và điểm áp dụng policy.*
+*This diagram illustrates logical inspection layers; physical processing order and actual paths depend on traffic direction, service type, resources, routing design, and policy enforcement points.*
 
-### 2.1. Các khái niệm cần phân biệt
+### 2.1. Concepts to Distinguish
 
-| Khái niệm | Câu hỏi mà nó giải quyết | Ví dụ |
+| Concept | Question It Addresses | Example |
 | --- | --- | --- |
-| VPC CIDR | Toàn mạng có không gian địa chỉ nào? | **10.40.0.0/16** |
-| vSwitch CIDR | Nhóm máy trong vùng/AZ có dải địa chỉ nào? | **10.40.20.0/24** |
-| Route table | Đích được định tuyến qua đâu? | Tuyến đi tới mạng nội bộ qua gateway |
-| Security Group | ENI/ECS được giao tiếp với nguồn/đích nào? | ECS ứng dụng nhận TCP/8080 từ tầng edge |
-| Network ACL | vSwitch chấp nhận/loại bỏ luồng nào theo quy tắc? | Chặn kết nối trực tiếp từ edge đến data |
-| EIP/NAT/load balancer | Lưu lượng ra/vào được chuyển tiếp, công bố hoặc phân phối ra sao? | ALB chuyển HTTPS đến backend |
-| Firewall/allowlist dịch vụ | Dịch vụ bên trong có tiếp nhận yêu cầu không? | PostgreSQL chỉ nhận client được phép |
+| VPC CIDR | What address space does the whole network have? | **10.40.0.0/16** |
+| vSwitch CIDR | What address range does a group of hosts in a zone/AZ have? | **10.40.20.0/24** |
+| Route table | Where are destinations routed through? | Route to internal network via gateway |
+| Security Group | Which sources/destinations may an ENI/ECS talk to? | App ECS receives TCP/8080 from edge tier |
+| Network ACL | Which flows does a vSwitch accept/drop by rule? | Block direct edge-to-data connections |
+| EIP/NAT/load balancer | How is inbound/outbound traffic forwarded, exposed, or distributed? | ALB forwards HTTPS to backends |
+| Service firewall/allowlist | Does the internal service accept the request? | PostgreSQL accepts only permitted clients |
 
-**Lưu ý:** Ranh giới VPC không đồng nghĩa mọi vSwitch bên trong bị cô lập lẫn nhau. Các subnet trong cùng một VPC thường có thể kết nối theo tuyến nội bộ nếu các lớp kiểm soát cho phép. Phân đoạn mạng cần được thể hiện bằng luật cụ thể.
+**Note:** A VPC boundary does not mean vSwitches inside it are isolated from each other. Subnets in the same VPC can usually connect over internal routes if control layers permit. Network segmentation must be expressed through explicit rules.
 
-## 3. Security Group: bộ lọc gần workload
+## 3. Security Group: Filtering Close to the Workload
 
-### 3.1. Security Group bảo vệ đối tượng nào?
+### 3.1. What Does a Security Group Protect?
 
-Trong Alibaba Cloud, Security Group là cơ chế quản lý lưu lượng **inbound** và **outbound** cho các tài nguyên có hỗ trợ, nổi bật là ECS và các elastic network interface. Một ECS/ENI có thể được liên kết với Security Group theo giới hạn của dịch vụ và loại SG. Các quy tắc có thể dùng dải CIDR hoặc tham chiếu Security Group khác khi tính năng, phạm vi tài khoản/VPC và cấu hình hỗ trợ.
+In Alibaba Cloud, a Security Group manages **inbound** and **outbound** traffic for supported resources, notably ECS instances and elastic network interfaces. An ECS/ENI can be associated with Security Groups subject to service and SG-type limits. Rules can reference CIDR blocks or other Security Groups when features, account/VPC scope, and configurations support it.
 
-**Inbound** là lưu lượng vào tài nguyên đang được bảo vệ, chẳng hạn máy ứng dụng nhận TCP/8080. **Outbound** là lưu lượng do tài nguyên gửi ra, chẳng hạn máy ứng dụng kết nối PostgreSQL/TCP 5432.
+**Inbound** is traffic entering the protected resource, such as an application server receiving TCP/8080. **Outbound** is traffic sent by the resource, such as an application server connecting to PostgreSQL/TCP 5432.
 
-Security Group là lớp chính để giới hạn quyền giao tiếp của **workload**. Khi workload chuyển sang vSwitch khác hoặc được triển khai thêm bản sao, mô hình quyền theo nhóm công việc thường dễ quản lý hơn mô hình chỉ ghi từng IP host, với điều kiện SG và dịch vụ hỗ trợ.
+Security Groups are the primary layer for restricting **workload** communication permissions. When workloads move to another vSwitch or scale out with more replicas, role-based permission models are generally easier to manage than per-host IP rules, provided the SG and service support it.
 
-Không nên suy luận rằng mọi dịch vụ quản lý của Alibaba Cloud đều trực tiếp chịu cùng một kiểu Security Group. Ví dụ với cơ sở dữ liệu managed, phải xem cả các cơ chế riêng như **IP whitelist**, chính sách kết nối, VPC và endpoint mà dịch vụ đó cung cấp.
+Do not assume all Alibaba Cloud managed services directly use the exact same Security Group model. For managed databases, for example, you must also check service-specific mechanisms such as **IP whitelists**, connection policies, VPCs, and endpoints provided by that service.
 
-### 3.2. Security Group có trạng thái (stateful)
+### 3.2. Security Groups Are Stateful
 
-Một đặc điểm quan trọng của Security Group là **stateful**: khi một kết nối được cho phép và được theo dõi trạng thái, lưu lượng **phản hồi của kết nối đó** được chấp nhận theo cơ chế theo dõi kết nối mà không cần tự viết một quy tắc đối ứng chỉ để nhận gói phản hồi.
+A key characteristic of Security Groups is that they are **stateful**: once a connection is permitted and tracked, **return traffic belonging to that connection** is accepted via connection tracking without requiring a separate reciprocal rule just to receive reply packets.
 
-Ví dụ ECS ứng dụng thực hiện kết nối:
+For example, an application ECS initiates a connection:
 
 ~~~text
 app-ecs       10.40.20.12:51824
@@ -83,316 +83,316 @@ app-ecs       10.40.20.12:51824
         <--TCP reply---- db-ecs 10.40.30.15:5432
 ~~~
 
-Ở cấp SG, điều cần kiểm tra gồm **outbound** của app đến TCP/5432 và **inbound** của db từ nguồn thích hợp. Khi kết nối đã được cho phép, luồng phản hồi được xử lý dựa trên trạng thái. Điều này **không** khiến Security Group trở thành cơ chế cho phép mọi kết nối mới đi theo hướng ngược lại.
+At the SG layer, verify **outbound** from app to TCP/5432 and **inbound** on db from the appropriate source. Once permitted, the reply flow is handled based on state. This does **not** make a Security Group allow arbitrary new connections initiated in the reverse direction.
 
-Không nên dựa vào tính stateful để bỏ qua yêu cầu phân quyền outbound. Outbound rộng có thể cho phép workload bị xâm nhập gửi dữ liệu ra ngoài hoặc giao tiếp với các dịch vụ ngoài phạm vi cần thiết.
+Do not rely on statefulness to skip outbound authorization. Broad outbound rules can allow a compromised workload to exfiltrate data or talk to services outside its intended scope.
 
-### 3.3. Thành phần của một quy tắc Security Group
+### 3.3. Components of a Security Group Rule
 
-Giao diện và trường cấu hình phụ thuộc loại SG, nhưng khi lập bảng thiết kế cần tối thiểu:
+UI and configuration fields depend on the SG type, but a design table needs at minimum:
 
-| Thuộc tính | Ý nghĩa | Ví dụ |
+| Attribute | Meaning | Example |
 | --- | --- | --- |
-| Hướng | Inbound hoặc outbound | Inbound |
-| Hành động | Allow hoặc Deny nếu loại quy tắc và dịch vụ hỗ trợ | Allow |
-| Giao thức | TCP, UDP, ICMP hoặc nhóm giao thức được hỗ trợ | TCP |
-| Cổng hoặc dải cổng | Cổng đích cần lọc | 8080 |
-| Nguồn/đích | CIDR hoặc SG tham chiếu được hỗ trợ | 10.40.10.0/24 |
-| Độ ưu tiên | Thứ tự xét khi có quy tắc trùng hoặc xung đột | Theo thứ tự hỗ trợ trên Console |
-| Mục đích | Lý do nghiệp vụ và người chịu trách nhiệm | ALB/backend đến app |
+| Direction | Inbound or outbound | Inbound |
+| Action | Allow or Deny if rule type and service support it | Allow |
+| Protocol | TCP, UDP, ICMP, or supported protocol group | TCP |
+| Port or port range | Destination port(s) to filter | 8080 |
+| Source/destination | CIDR or supported SG reference | 10.40.10.0/24 |
+| Priority | Evaluation order when rules overlap or conflict | Per Console-supported ordering |
+| Purpose | Business rationale and owner | ALB/backend to app |
 
-Nếu luồng đi qua NAT, proxy hoặc load balancer, hãy xác định **địa chỉ IP mà đích thực sự nhìn thấy**. Không mặc định nó luôn là IP gốc của trình duyệt người dùng.
+If traffic passes through NAT, a proxy, or a load balancer, identify **the IP address the destination actually sees**. Do not assume it is always the end user's browser IP.
 
-### 3.4. Mặc định không phải chính sách vận hành
+### 3.4. Defaults Are Not an Operational Policy
 
-Một Security Group mới có thể được tạo với quy tắc mặc định hoặc template khác nhau theo loại nhóm và cách tạo. Các loại nhóm có thể khác nhau về kết nối nội bộ, tham chiếu nhóm, số lượng và xử lý thứ tự quy tắc. Vì vậy trước khi dùng:
+A newly created Security Group may come with default rules or templates depending on group type and creation method. Group types can differ in internal connectivity, group references, quotas, and rule-priority behavior. Therefore, before using one:
 
-1. Xem **quy tắc inbound và outbound thực tế**.
-2. Kiểm tra các quy tắc ngầm định hoặc mặc định và khả năng giao tiếp giữa các thành viên nhóm.
-3. Xác định tất cả SG đang gắn với ENI/ECS và cách tổng hợp quy tắc trong trường hợp đó.
-4. Ghi lại phiên bản cấu hình hoặc IaC để có thể kiểm tra và khôi phục.
+1. Inspect the **actual inbound and outbound rules**.
+2. Check implicit or default rules and intra-group communication behavior.
+3. Identify all SGs attached to an ENI/ECS and how rules aggregate in that case.
+4. Record the configuration version or IaC so it can be audited and restored.
 
-Đừng cho rằng một nhóm có tên **sg-private** chắc chắn chỉ cho phép mạng nội bộ; tên chỉ phục vụ con người, **quy tắc hiệu lực** mới quyết định phạm vi truy cập.
+Do not assume a group named **sg-private** necessarily permits only internal networks; names are for humans—**effective rules** determine actual access scope.
 
-## 4. Network ACL: hàng rào ở phạm vi vSwitch
+## 4. Network ACL: A Barrier at the vSwitch Scope
 
-### 4.1. Network ACL gắn vào vSwitch
+### 4.1. Network ACLs Attach to vSwitches
 
-**Network ACL** gồm các quy tắc inbound và outbound dùng để lọc lưu lượng cho các vSwitch được liên kết trong VPC. Đơn vị quản lý của ACL là **subnet/vSwitch**, nên nó thích hợp để thể hiện ranh giới rộng giữa các vùng như application và data.
+A **Network ACL** consists of inbound and outbound rules used to filter traffic for associated vSwitches in a VPC. The management unit of an ACL is the **subnet/vSwitch**, making it suitable for expressing broad boundaries between zones such as application and data.
 
-Khác Security Group gắn gần workload, một network ACL ảnh hưởng các tài nguyên và luồng thuộc phạm vi áp dụng của vSwitch liên quan. Phải kiểm tra **dịch vụ, loại tài nguyên và đường đi được network ACL hỗ trợ**; không mặc định mọi endpoint managed, mọi dịch vụ hoặc mọi kiểu lưu lượng cùng vSwitch đều chịu bộ lọc giống nhau.
+Unlike Security Groups attached close to workloads, a network ACL affects resources and flows within the associated vSwitch's supported enforcement scope. You must verify **which services, resource types, and paths are supported by network ACLs**; do not assume every managed endpoint, service, or traffic type in the same vSwitch undergoes identical filtering.
 
-Nếu gắn một ACL chung cho nhiều vSwitch, sửa rule có thể ảnh hưởng nhiều ứng dụng. Việc dùng một ACL riêng cho từng ranh giới hoặc lớp mạng thường giúp thay đổi có phạm vi và trách nhiệm rõ hơn, nhưng phải cân đối số lượng rule và tính dễ vận hành.
+If one ACL is shared across many vSwitches, editing a rule can impact multiple applications. Using separate ACLs per boundary or network tier usually keeps changes scoped with clearer ownership, though rule counts and operational simplicity must be balanced.
 
-### 4.2. Network ACL không giữ trạng thái (stateless)
+### 4.2. Network ACLs Are Stateless
 
-Network ACL là **stateless**: khi một gói request được cho phép, gói phản hồi **không mặc nhiên được cho phép** chỉ vì nó thuộc cùng kết nối. Muốn kết nối hai chiều thành công, cần quy tắc phù hợp cho từng hướng qua các điểm áp dụng ACL.
+Network ACLs are **stateless**: when a request packet is permitted, the reply packet is **not automatically permitted** merely because it belongs to the same connection. For bidirectional connectivity to succeed, appropriate rules must exist for each direction across ACL enforcement points.
 
-Xét kết nối từ ứng dụng tới database:
+Consider a connection from application to database:
 
 ~~~text
-Ứng dụng: 10.40.20.12:51824
-Database:  10.40.30.15:5432
+Application: 10.40.20.12:51824
+Database:    10.40.30.15:5432
 
 Request:  10.40.20.12:51824  -> 10.40.30.15:5432
 Response: 10.40.30.15:5432   -> 10.40.20.12:51824
 ~~~
 
-Với ACL của vSwitch chứa database, ta cần suy luận về **inbound vào database TCP/5432** và **outbound trả về cổng 51824 của client**. Với ACL của vSwitch chứa ứng dụng, ta cần suy luận về **outbound đến TCP/5432** và **inbound nhận lại ở cổng 51824**. Những quy tắc liên quan có cần tạo hay không còn phụ thuộc phạm vi ACL thực sự áp dụng cho đường đi đó.
+For the database vSwitch's ACL, reason about **inbound to database TCP/5432** and **outbound returning to client port 51824**. For the application vSwitch's ACL, reason about **outbound to TCP/5432** and **inbound returning to port 51824**. Whether those specific rules must be created depends on the ACL's actual enforcement scope along that path.
 
-Cổng **51824** là ví dụ về *ephemeral port* (cổng tạm phía client). Dải ephemeral port thực tế do hệ điều hành/cấu hình mạng quyết định; không mặc định mọi hệ điều hành chỉ dùng một dải cố định. Nếu phải cấp một dải cổng phản hồi, dùng **dải được kiểm chứng** cho các client liên quan và xét ảnh hưởng của NAT, proxy và giao thức.
+Port **51824** is an example of an *ephemeral port* (client temporary port). The actual ephemeral port range is determined by the OS/network configuration; do not assume all operating systems use one fixed range. If you must open a return port range, use a **verified range** for the relevant clients and account for NAT, proxies, and protocols.
 
-### 4.3. Cấu trúc rule và độ ưu tiên
+### 4.3. Rule Structure and Priority
 
-Mỗi rule ACL thường cần xác định:
+Each ACL rule typically specifies:
 
-- **Direction:** inbound hay outbound tại vSwitch.
-- **Action:** cho phép hoặc từ chối lưu lượng khớp quy tắc.
-- **Protocol** và **destination port/range:** ví dụ TCP/5432.
-- **CIDR nguồn hoặc đích:** phụ thuộc chiều của rule.
-- **Priority/order:** quy tắc phù hợp được đánh giá theo thứ tự do sản phẩm định nghĩa.
+- **Direction:** inbound or outbound at the vSwitch.
+- **Action:** allow or deny matching traffic.
+- **Protocol** and **destination port/range:** e.g., TCP/5432.
+- **Source or destination CIDR:** depending on rule direction.
+- **Priority/order:** matching rules are evaluated in product-defined order.
 
-Các chi tiết như **số ưu tiên nhỏ hay lớn được xét trước**, phạm vi giá trị được hỗ trợ, quy tắc mặc định và hành động khi không có rule khớp cần được kiểm tra trên Console và tài liệu Alibaba Cloud hiện hành. Khi đưa ACL vào vận hành, nên đặt các rule hẹp và có chủ đích, rà soát xung đột và kiểm tra kết quả thật.
+Details such as **whether lower or higher priority numbers evaluate first**, supported value ranges, default rules, and unmatched-traffic actions must be verified in the Console and current Alibaba Cloud documentation. When operating ACLs, write narrow, intentional rules, review conflicts, and test actual results.
 
-Không nên viết một ACL với giả định giống Security Group: thiếu quy tắc phản hồi ở ACL có thể khiến TCP bị timeout dù ở hai đầu kết nối Security Group đều đã cho phép.
+Do not author an ACL assuming Security Group behavior: missing return rules in an ACL can cause TCP timeouts even when Security Groups on both ends allow the connection.
 
-## 5. So sánh Security Group và network ACL
+## 5. Comparing Security Groups and Network ACLs
 
-| Góc nhìn | Security Group | Network ACL |
+| Perspective | Security Group | Network ACL |
 | --- | --- | --- |
-| Điểm áp dụng chính | Tài nguyên/ENI có hỗ trợ, tiêu biểu ECS | vSwitch được liên kết và lưu lượng thuộc phạm vi hỗ trợ |
-| Phạm vi thiết kế | Quyền giao tiếp của workload hoặc nhóm workload | Phân đoạn theo subnet/ranh giới mạng |
-| Hướng rule | Inbound và outbound | Inbound và outbound |
-| Trạng thái kết nối | **Stateful** | **Stateless** |
-| Lưu lượng phản hồi | Có theo dõi trạng thái; không luôn cần rule đối ứng chỉ để nhận phản hồi | Cần được cho phép theo quy tắc từng hướng |
-| Cách xác định nguồn/đích | CIDR, tham chiếu SG khi được hỗ trợ | Thường theo địa chỉ/mạng và cổng được hỗ trợ |
-| Rủi ro cấu hình | Cấp quyền rộng, mở dịch vụ trực tiếp, quy tắc có hiệu lực khác tưởng tượng | Quên ephemeral port, sai thứ tự rule, ảnh hưởng diện rộng khi gắn nhiều vSwitch |
-| Vai trò thích hợp | Tuyến kiểm soát chính gần workload | Lớp bảo vệ bổ sung và giới hạn ranh giới vSwitch |
+| Primary attachment | Supported resources/ENIs, notably ECS | Associated vSwitches and traffic within supported scope |
+| Design scope | Communication permissions for a workload or workload group | Segmentation by subnet/network boundary |
+| Rule directions | Inbound and outbound | Inbound and outbound |
+| Connection state | **Stateful** | **Stateless** |
+| Return traffic | Tracked by state; does not always need a reciprocal rule solely for replies | Must be permitted by per-direction rules |
+| Source/destination matching | CIDR, SG references where supported | Typically by supported addresses/networks and ports |
+| Configuration risks | Overly broad permissions, exposing services directly, effective rules differing from assumptions | Forgetting ephemeral ports, wrong rule order, wide blast radius when shared across vSwitches |
+| Suitable role | Primary control close to workloads | Additional guardrail and vSwitch boundary restriction |
 
-**Mô hình bảo vệ nhiều lớp:** SG hẹp theo từng vai trò ứng dụng và ACL thể hiện ranh giới rộng theo vSwitch là một tổ hợp hữu ích. Nhưng việc thêm ACL không tự tạo an toàn nếu rule quá rộng, sai chiều, hoặc bỏ sót những luồng không đi qua điểm áp dụng ACL.
+**Defense-in-depth model:** narrow SGs per application role paired with ACLs expressing broad vSwitch boundaries form a useful combination. However, adding ACLs creates no security if rules are overly broad, misdirected, or miss flows that bypass the ACL enforcement point.
 
-## 6. Nguyên tắc phân đoạn mạng
+## 6. Network Segmentation Principles
 
-**Network segmentation** chia hệ thống thành các khu vực có mức độ tin cậy và nhiệm vụ khác nhau. Mục tiêu là giảm phạm vi ảnh hưởng nếu một thành phần bị xâm nhập và buộc lưu lượng giữa các khu vực đi theo **đường kết nối được cho phép rõ ràng**.
+**Network segmentation** divides a system into zones with distinct trust levels and responsibilities. The goal is to limit blast radius if a component is compromised and force traffic between zones along **explicitly permitted connection paths**.
 
-Bốn nguyên tắc:
+Four principles:
 
-1. **Tách theo chức năng và rủi ro:** edge, application, data, management; tách môi trường dev/staging/production khi phù hợp.
-2. **Chỉ mở luồng đã chứng minh được nhu cầu:** xác định cặp nguồn–đích, chiều kết nối, giao thức và cổng; mỗi rule có người chịu trách nhiệm.
-3. **Không tin cậy chỉ vì cùng VPC:** một ECS trong VPC vẫn là nguồn có thể bị xâm nhập; cần lọc kết nối ngang (*east-west traffic*).
-4. **Có khả năng kiểm toán và thay đổi an toàn:** quản lý quy tắc bằng IaC khi phù hợp, ghi nhận ngoại lệ, kiểm thử trước/sau thay đổi và định kỳ thu hồi các quyền không dùng.
+1. **Separate by function and risk:** edge, application, data, management; separate dev/staging/production environments where appropriate.
+2. **Open only proven-needed flows:** specify source–destination pair, connection direction, protocol, and port; every rule has an owner.
+3. **Do not trust solely because it is in the same VPC:** an ECS in the VPC can still be a source of compromise; filter lateral movement (*east-west traffic*).
+4. **Ensure auditability and safe changes:** manage rules as IaC where appropriate, document exceptions, test before/after changes, and periodically revoke unused permissions.
 
-Một ranh giới mạng chỉ có giá trị nếu dịch vụ thật sự đi qua đó. Nếu hai workload ở cùng vSwitch và chỉ trông chờ ACL của vSwitch để chặn kết nối ngang, phải kiểm tra phạm vi lọc thực tế; **Security Group và firewall ở workload** vẫn cần được áp dụng.
+A network boundary only has value if services genuinely traverse it. If two workloads share the same vSwitch and you rely solely on a vSwitch ACL to block lateral movement, verify actual filtering scope; **workload Security Groups and host firewalls** still need to be applied.
 
-### 6.1. Các kiểu lưu lượng cần mô hình hóa
+### 6.1. Traffic Types to Model
 
-| Loại lưu lượng | Ví dụ | Kiểm soát chính |
+| Traffic Type | Example | Primary Controls |
 | --- | --- | --- |
-| **North–south** (vào/ra môi trường) | Internet vào ALB; ECS đi tới API ngoài qua NAT | Ingress/egress, EIP/NAT, SG, ACL, WAF/load balancer khi phù hợp |
-| **East–west** (giữa thành phần nội bộ) | App gọi database; service A gọi service B | SG theo workload, ACL theo vSwitch nếu được áp dụng |
-| **Management** | Quản trị viên truy cập máy qua đường quản trị được phê duyệt | VPN/bastion/cơ chế truy cập an toàn, SG và xác thực mạnh |
-| **Platform dependencies** | DNS, NTP, registry, endpoint dịch vụ, monitoring | Lập danh sách phụ thuộc và cho phép đúng cổng/địa chỉ |
-| **Data/backup flows** | Ứng dụng gửi bản sao lưu hoặc log | Quyền mạng cộng với IAM/RAM, mã hóa và chính sách dịch vụ |
+| **North–south** (entering/leaving environment) | Internet to ALB; ECS to external API via NAT | Ingress/egress, EIP/NAT, SG, ACL, WAF/load balancer as appropriate |
+| **East–west** (between internal components) | App calling database; service A calling service B | Workload-level SG, vSwitch-level ACL if applied |
+| **Management** | Admins accessing hosts over an approved admin path | VPN/bastion/secure access mechanism, SG, and strong auth |
+| **Platform dependencies** | DNS, NTP, registries, service endpoints, monitoring | Inventory dependencies and allow exact ports/addresses |
+| **Data/backup flows** | Apps sending backups or logs | Network permissions plus IAM/RAM, encryption, and service policies |
 
-Phân đoạn mạng **không thay thế** xác thực ứng dụng hoặc phân quyền RAM. Cho phép kết nối TCP tới OSS/RDS không đồng nghĩa có quyền đọc object hay dữ liệu; RAM policy và quyền database vẫn được kiểm tra riêng.
+Network segmentation **does not replace** application authentication or RAM authorization. Permitting a TCP connection to OSS/RDS does not mean permission to read objects or data; RAM policies and database privileges are checked separately.
 
-## 7. Ví dụ kiến trúc ba tầng trên Alibaba Cloud
+## 7. Three-Tier Architecture Example on Alibaba Cloud
 
-Giả sử cần triển khai dịch vụ API và PostgreSQL chạy trên ECS trong một VPC. Chọn **VPC 10.40.0.0/16**. Mỗi AZ có một bộ vSwitch để mở rộng và tăng tính sẵn sàng.
+Suppose we deploy an API service and PostgreSQL running on ECS inside one VPC. Choose **VPC 10.40.0.0/16**. Each AZ has a set of vSwitches for scalability and availability.
 
-| Khu vực | vSwitch tại AZ-A | vSwitch tại AZ-B | Thành phần giả định |
+| Zone / Tier | vSwitch in AZ-A | vSwitch in AZ-B | Assumed Components |
 | --- | --- | --- | --- |
-| Edge | 10.40.10.0/24 | 10.40.11.0/24 | Load balancer/đầu vào được phê duyệt |
-| Application | 10.40.20.0/24 | 10.40.21.0/24 | ECS chạy API |
-| Data | 10.40.30.0/24 | 10.40.31.0/24 | ECS chạy PostgreSQL |
-| Management | 10.40.40.0/24 | 10.40.41.0/24 | Hệ thống quản trị theo chính sách |
+| Edge | 10.40.10.0/24 | 10.40.11.0/24 | Load balancer / approved entry points |
+| Application | 10.40.20.0/24 | 10.40.21.0/24 | ECS running API |
+| Data | 10.40.30.0/24 | 10.40.31.0/24 | ECS running PostgreSQL |
+| Management | 10.40.40.0/24 | 10.40.41.0/24 | Policy-governed admin systems |
 
-Dải mạng và AZ trên đây chỉ để minh họa. vSwitch thực tế phải dùng CIDR không chồng lấp, đủ địa chỉ cho mở rộng và phù hợp khả năng hỗ trợ AZ/region của dịch vụ. Khi kết nối on-premises/VPN/CEN, phải xem xét cả việc trùng CIDR với các mạng ngoài VPC.
+The network ranges and AZs above are illustrative. Actual vSwitches must use non-overlapping CIDRs, have enough addresses for growth, and match service AZ/region support. When connecting on-premises/VPN/CEN, also check for CIDR collisions with external networks.
 
 ~~~mermaid
 flowchart TD
-    Internet["Client Internet"] --> LB["Lớp edge: HTTPS 443 / load balancer"]
+    Internet["Internet Client"] --> LB["Edge tier: HTTPS 443 / load balancer"]
     LB --> APPA["Application AZ-A: TCP 8080"]
     LB --> APPB["Application AZ-B: TCP 8080"]
     APPA --> DBA["Data AZ-A: PostgreSQL 5432"]
     APPB --> DBB["Data AZ-B: PostgreSQL 5432"]
-    APPA -. "Chuyển vùng theo thiết kế HA" .-> DBB
-    APPB -. "Chuyển vùng theo thiết kế HA" .-> DBA
-    Admin["Quản trị viên qua đường truy cập an toàn"] --> Mgmt["Management"]
+    APPA -. "Cross-zone per HA design" .-> DBB
+    APPB -. "Cross-zone per HA design" .-> DBA
+    Admin["Admins via secure access path"] --> Mgmt["Management"]
     Mgmt --> APPA
     Mgmt --> APPB
     Mgmt --> DBA
     Mgmt --> DBB
 ~~~
 
-*Sơ đồ mô tả quyền kết nối có thể cần cho kiến trúc HA, không khẳng định database có tính năng đồng bộ/failover tự động. Đối với managed RDS, phải áp dụng cơ chế truy cập riêng của RDS thay cho giả định máy database ECS.*
+*This diagram depicts connection permissions that may be needed for an HA architecture; it does not claim the database provides automatic sync/failover. For managed RDS, apply RDS-specific access controls rather than assuming an ECS database host.*
 
-### 7.1. Xác định flow matrix trước khi tạo rule
+### 7.1. Define the Flow Matrix Before Creating Rules
 
-| ID | Nguồn | Đích | Giao thức/cổng đích | Mục đích | Quyết định |
+| ID | Source | Destination | Protocol/Dst Port | Purpose | Decision |
 | --- | --- | --- | --- | --- | --- |
-| F01 | Client được phục vụ | Edge/load balancer | TCP/443 | HTTPS | Cho phép tại điểm tiếp nhận phù hợp |
-| F02 | Edge/backend LB | App ECS | TCP/8080 | Gọi API backend | Cho phép đúng nguồn LB |
-| F03 | App ECS | DB ECS | TCP/5432 | Truy vấn dữ liệu | Cho phép chỉ từ nhóm app |
-| F04 | Đường quản trị tin cậy | ECS qua bastion/VPN/agent | SSH/22 hoặc cơ chế được duyệt | Quản trị | Giới hạn riêng, ưu tiên tránh SSH public |
-| F05 | App ECS | Endpoint dịch vụ cần dùng | TCP/443 và cổng thực tế | OSS, telemetry hoặc API | Cho phép theo nhu cầu, qua tuyến thích hợp |
-| F06 | Edge | DB ECS | TCP/5432 | Không có nhu cầu | Từ chối |
-| F07 | Internet | DB ECS | TCP/5432 | Không có nhu cầu | Từ chối |
-| F08 | App ECS | Mạng nội bộ bất kỳ | Mọi cổng | Không có nhu cầu | Không cấp mặc định |
+| F01 | Served clients | Edge/load balancer | TCP/443 | HTTPS | Allow at appropriate entry point |
+| F02 | Edge/backend LB | App ECS | TCP/8080 | Call backend API | Allow from verified LB source |
+| F03 | App ECS | DB ECS | TCP/5432 | Data queries | Allow only from app group |
+| F04 | Trusted admin path | ECS via bastion/VPN/agent | SSH/22 or approved mechanism | Administration | Restrict separately; avoid public SSH |
+| F05 | App ECS | Required service endpoints | TCP/443 and actual ports | OSS, telemetry, or APIs | Allow as needed via appropriate route |
+| F06 | Edge | DB ECS | TCP/5432 | No requirement | Deny |
+| F07 | Internet | DB ECS | TCP/5432 | No requirement | Deny |
+| F08 | App ECS | Arbitrary internal network | Any port | No requirement | Do not grant by default |
 
-Bảng trên là **thiết kế lưu lượng chủ động**. Một phiên TCP được cho phép còn cần luồng phản hồi hợp lệ, đặc biệt ở những điểm có network ACL stateless. Ngoài ra, tải ứng dụng qua load balancer có thể cần các luồng **health check** riêng; phải xác minh địa chỉ nguồn thực tế và yêu cầu của loại load balancer.
+The table above is the **initiated traffic design**. A permitted TCP session also needs valid return flows, especially where stateless network ACLs apply. In addition, application load balancing may require separate **health check** flows; verify actual source addresses and requirements for the load balancer type.
 
-### 7.2. Security Group theo vai trò
+### 7.2. Role-Based Security Groups
 
-Tạo các nhóm logic, tùy khả năng hỗ trợ và phương thức quản lý, ví dụ **sg-edge**, **sg-app**, **sg-db**, **sg-admin**. Thực tế tài nguyên LB managed có thể có cơ chế kiểm soát riêng; tên **sg-edge** trong mô hình là một ký hiệu phạm vi phân quyền, **không** khẳng định mọi loại LB gắn SG giống ECS.
+Create logical groups depending on product support and management style—for example **sg-edge**, **sg-app**, **sg-db**, **sg-admin**. In practice, managed LB resources may have their own control mechanisms; **sg-edge** in this model denotes a permission scope, **not** an assertion that every LB type attaches SGs just like ECS.
 
-Một bộ rule mẫu ở cấp workload ECS:
+Sample rule set at the ECS workload level:
 
-| SG bảo vệ | Hướng | Cho phép kết nối mới | Nguồn/đích dự kiến |
+| Protected SG | Direction | Permit New Connection | Expected Source/Destination |
 | --- | --- | --- | --- |
-| sg-app | Inbound | TCP/8080 | Địa chỉ backend LB đã xác minh, hoặc SG nguồn nếu tính năng hỗ trợ |
-| sg-app | Outbound | TCP/5432 | Nhóm database hoặc CIDR data cần thiết |
-| sg-app | Outbound | TCP/443 | Endpoint dịch vụ thực sự cần; egress qua tuyến hợp lệ |
-| sg-db | Inbound | TCP/5432 | App ECS/SG app được hỗ trợ |
-| sg-admin | Inbound | Cổng quản trị được phê duyệt | Chỉ VPN/bastion/đầu mối quản trị tin cậy |
+| sg-app | Inbound | TCP/8080 | Verified LB backend addresses, or source SG if supported |
+| sg-app | Outbound | TCP/5432 | Database group or required data CIDR |
+| sg-app | Outbound | TCP/443 | Genuinely required service endpoints; egress via valid route |
+| sg-db | Inbound | TCP/5432 | App ECS / supported app SG |
+| sg-admin | Inbound | Approved admin port | Only trusted VPN/bastion/admin endpoint |
 
-Đối với **sg-db**, không mở TCP/5432 từ **0.0.0.0/0**. Không cấp TCP/22 từ Internet cho mọi ECS theo mặc định. Khi tổ chức sử dụng cơ chế quản trị không yêu cầu SSH trực tiếp, có thể không cần mở cổng SSH trên mạng ứng dụng.
+For **sg-db**, never open TCP/5432 from **0.0.0.0/0**. Do not grant TCP/22 from the Internet to all ECS instances by default. When an organization uses management mechanisms that do not require direct SSH, SSH ports may not need to be opened on the application network at all.
 
-Phải kiểm tra **outbound mặc định** trên nhóm thực tế: nếu outbound mặc định rộng, bảng “cần cho phép” chưa phải bằng chứng rằng tất cả kết nối không mong muốn đã bị chặn. Các SG gắn đồng thời vào một ECS/ENI có thể ảnh hưởng kết quả; hãy kiểm tra tổng hợp quyền theo quy tắc sản phẩm.
+Check **default outbound rules** on the actual group: if default outbound is wide open, an "allowed list" table is not proof that unwanted outbound connections are blocked. Multiple SGs attached simultaneously to an ECS/ENI can affect results; check aggregated permissions per product rules.
 
-### 7.3. Network ACL theo ranh giới vSwitch
+### 7.3. vSwitch-Boundary Network ACLs
 
-Ở cấp vSwitch, một network ACL có thể giúp biểu đạt các quy tắc biên:
+At the vSwitch level, a network ACL can express perimeter rules:
 
-- **Edge vSwitch:** cho phép luồng cần cho entry point và kết nối tới application; hạn chế kết nối trực tiếp vào dải data.
-- **Application vSwitch:** cho phép lưu lượng từ edge theo cổng ứng dụng và ra data theo cổng database, cùng các phụ thuộc vận hành hợp lệ.
-- **Data vSwitch:** chỉ nhận kết nối database từ nguồn app được phê duyệt; cho phép chiều phản hồi tương ứng và luồng sao lưu/quản trị đã xét.
-- **Management vSwitch:** giới hạn nguồn quản trị và các đích quản trị, tránh trở thành cầu nối rộng vào toàn bộ VPC.
+- **Edge vSwitch:** allow flows needed for entry points and connectivity to application; restrict direct connections into the data range.
+- **Application vSwitch:** allow traffic from edge on application ports and to data on database ports, plus valid operational dependencies.
+- **Data vSwitch:** accept database connections only from approved app sources; allow corresponding return traffic and vetted backup/admin flows.
+- **Management vSwitch:** restrict admin sources and targets to avoid becoming an overly broad bridge into the entire VPC.
 
-Đây là **ý định kiểm soát** chứ chưa phải bộ rule hoàn chỉnh để nhập Console. Khi dịch sang ACL, phải ghi **từng hướng**, **cổng phản hồi**, các luồng health check/giám sát và xem các rule mặc định/các dịch vụ chịu tác động.
+This represents **control intent**, not yet a complete Console rule set. When translating to ACLs, specify **both directions**, **return ports**, health check/monitoring flows, and inspect default rules and affected services.
 
-## 8. Ví dụ chi tiết: packet đi qua SG và ACL như thế nào?
+## 8. Detailed Walkthrough: How Does a Packet Traverse SG and ACL?
 
-Chọn một kết nối thử từ **app-ecs 10.40.20.12:51824** tới **db-ecs 10.40.30.15:5432**.
+Pick a test connection from **app-ecs 10.40.20.12:51824** to **db-ecs 10.40.30.15:5432**.
 
-### 8.1. Chiều request
+### 8.1. Request Direction
 
 ~~~text
 10.40.20.12:51824  -- TCP SYN -->  10.40.30.15:5432
 ~~~
 
-Kiểm tra lần lượt:
+Inspect sequentially:
 
-1. **App OS:** tiến trình thực sự mở kết nối và firewall của máy cho phép ra ngoài.
-2. **SG app (outbound):** cho phép kết nối tới **10.40.30.15:5432** hoặc phạm vi tương ứng.
-3. **ACL tại vSwitch app (outbound, nếu áp dụng):** cho phép gói đến đích database TCP/5432.
-4. **Route/VPC:** có đường đi hợp lệ tới 10.40.30.15.
-5. **ACL tại vSwitch db (inbound, nếu áp dụng):** cho phép gói từ IP nguồn app đến TCP/5432.
-6. **SG db (inbound):** cho phép nguồn app hoặc nhóm SG app dùng TCP/5432.
-7. **DB host:** firewall và tiến trình PostgreSQL lắng nghe cổng, cấu hình xác thực DB chấp nhận yêu cầu hợp lệ.
+1. **App OS:** the process actually opens the connection and the host firewall permits outbound traffic.
+2. **App SG (outbound):** allows connecting to **10.40.30.15:5432** or the corresponding scope.
+3. **App vSwitch ACL (outbound, if applied):** allows packets to database destination TCP/5432.
+4. **Route/VPC:** a valid path exists to 10.40.30.15.
+5. **DB vSwitch ACL (inbound, if applied):** allows packets from the app source IP to TCP/5432.
+6. **DB SG (inbound):** allows the app source or app SG group on TCP/5432.
+7. **DB host:** host firewall and PostgreSQL process are listening on the port, and DB authentication settings accept valid requests.
 
-Đường đi vật lý của các bộ lọc do hạ tầng quyết định; danh sách trên là cách **kiểm tra logic** toàn bộ chốt kiểm soát.
+Physical ordering of filters is determined by infrastructure; the list above is a **logical inspection checklist** of all control gates.
 
-### 8.2. Chiều response
+### 8.2. Response Direction
 
 ~~~text
 10.40.30.15:5432  -- TCP SYN/ACK -->  10.40.20.12:51824
 ~~~
 
-Vì SG là stateful, phản hồi thuộc kết nối được theo dõi không đòi hỏi mở một quy tắc “kết nối mới” ngược chiều trên SG chỉ để nhận lại. Nhưng ACL là stateless, vì vậy:
+Because SGs are stateful, replies belonging to a tracked connection do not require opening a reverse "new connection" rule in the SG solely to receive replies. However, ACLs are stateless, so:
 
-- **ACL tại vSwitch db (outbound, nếu áp dụng):** phải cho phép gói từ db tới cổng tạm của client.
-- **ACL tại vSwitch app (inbound, nếu áp dụng):** phải cho phép gói phản hồi tới cổng tạm của app.
-- **Route chiều ngược, OS firewall và đường mạng** vẫn phải thông.
+- **DB vSwitch ACL (outbound, if applied):** must allow packets from db to the client's ephemeral port.
+- **App vSwitch ACL (inbound, if applied):** must allow reply packets to the app's ephemeral port.
+- **Reverse route, OS firewalls, and network path** must still be open.
 
-Đây là lỗi phổ biến: app có thể gửi SYN nhưng không nhận SYN/ACK, dẫn đến timeout. Không nên kết luận là database hỏng nếu chưa kiểm tra chiều trả lời.
+This is a common failure mode: the app can send SYN yet never receives SYN/ACK, causing timeouts. Do not conclude the database is broken before checking the return path.
 
-### 8.3. Bảng suy luận cho ACL hai chiều
+### 8.3. Bidirectional ACL Reasoning Table
 
-| Điểm xét | Hướng | Nguồn | Đích | Cổng đích của gói |
+| Check Point | Direction | Source | Destination | Packet Destination Port |
 | --- | --- | --- | --- | --- |
 | App vSwitch | Outbound | 10.40.20.12 | 10.40.30.15 | TCP/5432 |
 | DB vSwitch | Inbound | 10.40.20.12 | 10.40.30.15 | TCP/5432 |
 | DB vSwitch | Outbound | 10.40.30.15 | 10.40.20.12 | TCP/51824 |
 | App vSwitch | Inbound | 10.40.30.15 | 10.40.20.12 | TCP/51824 |
 
-**Quan trọng:** Đây là *mô hình lưu lượng cho một phiên cụ thể*, không phải khuyến nghị hard-code TCP/51824. Trong vận hành, client có thể chọn nhiều ephemeral port, kết nối có thể đi qua NAT, hoặc chính sách nền tảng cho phép biểu diễn dải khác. Hãy dựa trên lưu lượng thực tế và tài liệu của network ACL.
+**Important:** This is a *traffic model for one specific session*, not a recommendation to hard-code TCP/51824. In operations, clients pick various ephemeral ports, connections may traverse NAT, or platform policies may represent ranges differently. Base rules on actual traffic and network ACL documentation.
 
-### 8.4. Kết nối ngang, cùng vSwitch và nhiều SG
+### 8.4. Lateral Traffic, Same vSwitch, and Multiple SGs
 
-Nếu hai ECS ở cùng vSwitch, đừng cho rằng luôn có thể dùng ACL để phân biệt từng máy. Hãy kiểm tra rõ đường nào ACL lọc được và áp dụng SG theo ENI/workload cho kết nối ngang. Nếu hai ECS có nhiều SG hoặc dùng nhiều ENI, cần đối chiếu từng giao diện và các quy tắc hiệu lực.
+If two ECS instances share the same vSwitch, do not assume an ACL can always distinguish individual hosts. Verify clearly which paths the ACL filters and apply SGs by ENI/workload for lateral traffic. If two ECS instances have multiple SGs or multiple ENIs, inspect each interface and its effective rules.
 
-Một subnet **private** vẫn có thể chứa máy ứng dụng cần gọi API bên ngoài qua NAT hoặc PrivateLink/endpoint được hỗ trợ. Tên **private** biểu thị cách thiết kế đường kết nối; không đồng nghĩa mặc định mọi lưu lượng outbound đều bị từ chối.
+A **private** subnet can still contain application hosts that need to call external APIs via NAT or PrivateLink/supported endpoints. The label **private** indicates how connectivity paths are designed; it does not automatically imply all outbound traffic is denied.
 
-## 9. Những yếu tố thường bị quên khi phân đoạn mạng
+## 9. Factors Often Forgotten During Network Segmentation
 
-### 9.1. Health check của load balancer
+### 9.1. Load Balancer Health Checks
 
-Nếu load balancer kiểm tra backend qua TCP/8080 hoặc một endpoint health check khác, backend phải nhận được lưu lượng từ **nguồn health check** mà loại load balancer thực sự sử dụng. Nguồn gói có thể khác IP client gốc. Nếu SG/ACL chặn health check, backend có thể bị đánh dấu unhealthy dù trình duyệt vẫn kết nối được tới cổng public.
+If a load balancer checks backends over TCP/8080 or another health check endpoint, backends must accept traffic from the **health check source** that the load balancer type actually uses. The packet source may differ from the original client IP. If SGs/ACLs block health checks, backends can be marked unhealthy even when browsers appear to reach public ports.
 
-Cần đọc cấu hình listener, backend server group, health check protocol/port, subnet và dải nguồn mà sản phẩm dùng. Không mở 0.0.0.0/0 vào backend chỉ để làm health check “xanh”.
+Read the listener, backend server group, health check protocol/port, subnet, and product source ranges. Never open `0.0.0.0/0` to backends just to turn health checks "green."
 
-### 9.2. DNS, NTP, agent và giám sát
+### 9.2. DNS, NTP, Agents, and Monitoring
 
-Workload có thể cần DNS, đồng bộ thời gian, truy cập registry, metadata theo cơ chế được hỗ trợ, endpoint logging/monitoring hoặc dịch vụ quản lý khóa. Những luồng này có thể đi qua địa chỉ nội bộ của hạ tầng hoặc endpoint đặc biệt, không luôn đi qua cổng Internet thông thường.
+Workloads may require DNS, time synchronization, registry access, supported metadata mechanisms, logging/monitoring endpoints, or key management services. These flows may traverse internal infrastructure addresses or special endpoints rather than standard Internet ports.
 
-Khi siết chặt SG/ACL, cần lập danh mục dịch vụ phụ thuộc và đường kết nối thực tế. Một quy tắc outbound “chỉ cho database” có thể khiến ứng dụng không giải được DNS hoặc không truy cập được kho image, dù kết nối DB vẫn hoạt động.
+When tightening SGs/ACLs, inventory dependent services and their actual paths. An outbound rule allowing "database only" can prevent an application from resolving DNS or pulling images even while DB queries keep working.
 
-### 9.3. IPv6 và CIDR ngoài VPC
+### 9.3. IPv6 and External CIDRs
 
-Nếu bật IPv6, phải phân tích cả địa chỉ và luật IPv6; **0.0.0.0/0** chỉ biểu thị IPv4, còn **::/0** biểu thị mọi địa chỉ IPv6. Không cho rằng khóa IPv4 là đã chặn truy cập qua IPv6.
+If IPv6 is enabled, analyze IPv6 addresses and rules as well; **0.0.0.0/0** represents only IPv4, whereas **::/0** represents all IPv6 addresses. Do not assume locking down IPv4 blocks IPv6 access.
 
-Khi kết nối nhiều VPC hoặc on-premises bằng VPN/Express Connect/CEN, phải tránh trùng CIDR, quản lý route phù hợp và đánh giá cả lưu lượng từ các mạng “nội bộ nhưng khác mức tin cậy”. Không tự động cấp quyền toàn dải **10.0.0.0/8** chỉ vì đó là IP private.
+When connecting multiple VPCs or on-premises over VPN/Express Connect/CEN, avoid overlapping CIDRs, manage routes properly, and evaluate traffic from "internal yet differently trusted" networks. Do not blindly allow all of **10.0.0.0/8** just because those are private IPs.
 
-### 9.4. Managed services và container
+### 9.4. Managed Services and Containers
 
-Managed database có thể sử dụng **IP whitelist**, VPC endpoint, chính sách dịch vụ và xác thực riêng. OSS là dịch vụ object storage API, nên phân quyền chủ yếu còn liên quan RAM, bucket policy và kết nối endpoint; không nên mô hình hóa OSS như một ECS trong vSwitch data.
+Managed databases may use **IP whitelists**, VPC endpoints, service policies, and separate authentication. OSS is an object storage API service, so permissions also primarily involve RAM, bucket policies, and endpoint connectivity; do not model OSS as an ECS inside a data vSwitch.
 
-Với container/Kubernetes, lưu lượng cần kiểm soát có thể ở nhiều lớp: node/ENI/SG, network policy trong cluster khi được hỗ trợ, ingress controller và service mesh. Security Group tại node không nhất thiết phân biệt được mọi cặp pod tùy cấu hình mạng; cần thiết kế thêm kiểm soát ở cấp workload/container.
+For containers/Kubernetes, traffic controls can span multiple layers: node/ENI/SG, in-cluster network policies where supported, ingress controllers, and service meshes. Node-level Security Groups do not necessarily distinguish every pair of pods depending on network mode; add workload/container-level controls as needed.
 
-### 9.5. Quản trị và đường ứng cứu
+### 9.5. Administration and Break-Glass Paths
 
-Không nên biến management subnet thành nguồn tin cậy tuyệt đối. Đường quản trị cần MFA, phân quyền RAM/OS, audit, giới hạn người truy cập và kế hoạch **break-glass** theo chính sách tổ chức. Nếu khóa nhầm SG hoặc ACL, người vận hành phải biết kênh quản lý phù hợp để khôi phục mà không mở toàn bộ mạng trong thời gian dài.
+Do not turn the management subnet into an unconditional source of trust. Admin paths need MFA, RAM/OS authorization, auditing, restricted operator lists, and a **break-glass** plan per organizational policy. If an SG or ACL is accidentally locked out, operators must know the approved recovery channel without opening the entire network for prolonged periods.
 
-## 10. Quy trình cấu hình và thay đổi an toàn
+## 10. Safe Configuration and Change Workflow
 
-Quy trình dưới đây có thể thực hiện trên Console, IaC hoặc API được hỗ trợ. Vì tên trang và API có thể thay đổi, nội dung tập trung vào đầu ra phải có và kiểm tra thực tế.
+The workflow below can be executed in the Console, IaC, or supported APIs. Since page and API names can change, it focuses on required outcomes and real verification.
 
-### Bước 1 — Kiểm kê phạm vi
+### Step 1 — Inventory Scope
 
-Ghi lại VPC, CIDR, vSwitch, AZ, route table, ECS/ENI, load balancer, NAT/EIP, kết nối on-premises, dịch vụ managed, SG hiện có, network ACL hiện có. Kiểm tra những rule mặc định, association và route đang được áp dụng.
+Record VPCs, CIDRs, vSwitches, AZs, route tables, ECS/ENIs, load balancers, NAT/EIPs, on-premises links, managed services, existing SGs, and existing network ACLs. Check active default rules, associations, and routes.
 
-### Bước 2 — Vẽ sơ đồ luồng và xác định owner
+### Step 2 — Diagram Flows and Assign Owners
 
-Từ yêu cầu nghiệp vụ, lập **flow matrix**: nguồn, đích, protocol, port, hướng khởi tạo, môi trường, lý do, thời hạn nếu tạm thời và người phê duyệt. Mỗi cổng mở phải trả lời được “ai cần và để làm gì?”.
+From business requirements, build a **flow matrix**: source, destination, protocol, port, initiation direction, environment, rationale, expiration if temporary, and approver. Every open port should answer "who needs it and why?"
 
-### Bước 3 — Thiết kế Security Group theo vai trò
+### Step 3 — Design Role-Based Security Groups
 
-Nhóm ECS/ENI theo chức năng: app, db, bastion, worker. Ưu tiên rule hẹp theo nguồn/đích thực sự cần; dùng tham chiếu SG nếu phù hợp với khả năng sản phẩm và yêu cầu. Rà soát cả inbound lẫn outbound và các SG đang đồng thời gắn với tài nguyên.
+Group ECS/ENIs by function: app, db, bastion, worker. Prefer narrow rules by genuine source/destination; use SG references if suited to product capabilities and requirements. Review both inbound and outbound rules and all SGs attached concurrently to a resource.
 
-### Bước 4 — Thiết kế network ACL theo ranh giới
+### Step 4 — Design Boundary Network ACLs
 
-Với mỗi vSwitch cần bảo vệ, xác định ACL liên kết và các luồng phải đi qua. Mô hình hóa **request và response**, nhất là ephemeral port, DNS và health checks. Hiểu thứ tự rule, quy tắc mặc định, hành vi unmatched và điều kiện dịch vụ trước khi áp dụng.
+For each vSwitch to protect, define the associated ACL and traversing flows. Model **request and response**, especially ephemeral ports, DNS, and health checks. Understand rule priority, default rules, unmatched behavior, and service conditions before applying.
 
-### Bước 5 — Thay đổi từng phạm vi nhỏ
+### Step 5 — Roll Out Small Scoped Changes
 
-Thực hiện trước trên sandbox hoặc môi trường không ảnh hưởng sản xuất. Lưu phiên bản cấu hình IaC hoặc bản ghi thay đổi, có kế hoạch rollback đã được kiểm tra về khả năng thực hiện. Tránh cập nhật đồng thời nhiều ACL diện rộng và nhiều SG nếu khiến mất khả năng xác định nguyên nhân khi lỗi xảy ra.
+Apply first in a sandbox or non-production environment. Save IaC config versions or change records with a rollback plan whose feasibility has been tested. Avoid modifying multiple broad ACLs and multiple SGs simultaneously if doing so obscures root cause on failure.
 
-### Bước 6 — Kiểm thử hai chiều
+### Step 6 — Test Bidirectionally
 
-Kiểm tra kết nối được phép và kết nối bị cấm, bao gồm chiều phản hồi. Với dịch vụ có trạng thái, thử một **kết nối mới** sau thay đổi vì phiên đã thiết lập có thể cho kết quả khác trong thời gian theo dõi kết nối.
+Test both allowed connections and denied connections, including the return path. For stateful services, test a **new connection** after changes, as established sessions may behave differently while connection state persists.
 
-### Bước 7 — Quan sát và rà soát
+### Step 7 — Observe and Review
 
-Dùng nhật ký thay đổi cấu hình, flow logs nếu được cung cấp/cấu hình cho loại tài nguyên, trạng thái health check, metric và log ứng dụng để chẩn đoán. Alibaba Cloud có các dịch vụ quan sát và audit như CloudMonitor, ActionTrail và các khả năng flow logging tùy sản phẩm; mỗi nguồn ghi nhận **loại sự kiện khác nhau**, cần xác định phạm vi, lưu trữ và chi phí trước khi dựa vào chúng.
+Use configuration change logs, flow logs if provided/configured for the resource type, health check status, metrics, and application logs to diagnose. Alibaba Cloud provides observability and audit services such as CloudMonitor, ActionTrail, and product-specific flow logging; each captures **different event types**, so determine scope, retention, and cost before relying on them.
 
-### Bước 8 — Chốt tài liệu và kiểm tra định kỳ
+### Step 8 — Finalize Documentation and Audit Periodically
 
-Cập nhật sơ đồ, flow matrix, rule owner và ngày rà soát. Khi ứng dụng bị loại bỏ, chuyển mạng, đổi port hoặc thay nhà cung cấp kết nối, phải thu hồi/cập nhật các rule không còn cần. Kết hợp quản lý quy tắc mạng với RAM và quy trình đánh giá thay đổi để hạn chế drift.
+Update diagrams, flow matrices, rule owners, and review dates. When applications are decommissioned, re-IP'd, moved to new ports, or change connectivity providers, revoke/update unneeded rules. Combine network rule management with RAM and change-review processes to curb drift.
 
-## 11. Ví dụ mô tả quy tắc dạng khai báo
+## 11. Declarative Rule Specification Example
 
-Mẫu sau chỉ minh họa **dữ liệu thiết kế**, không phải JSON/YAML mà Alibaba Cloud Console hoặc một phiên bản Terraform cụ thể có thể nhập trực tiếp:
+The template below illustrates **design data** only, not JSON/YAML that Alibaba Cloud Console or a specific Terraform version can import directly:
 
 ~~~yaml
 vpc: training-vpc
@@ -430,162 +430,162 @@ verification:
   acl_response_paths_checked: true
 ~~~
 
-Từ mẫu trên, kỹ sư có thể chuyển thành rule SG, ACL, firewall host và các cấu hình route/endpoint phù hợp. **Deny-by-design** nghĩa là luồng phải bị chặn bằng cơ chế hiệu lực; không khẳng định mọi SG hay ACL đều có cú pháp trực tiếp tên như trên.
+From this specification, engineers can translate into SG rules, ACLs, host firewalls, and appropriate route/endpoint configurations. **Deny-by-design** means the flow must be blocked by effective controls; it does not imply every SG or ACL shares this exact syntax.
 
-### 11.1. Ví dụ lệnh kiểm tra kết nối
+### 11.1. Connectivity Test Command Examples
 
-Trên Linux ECS được phép truy cập hệ thống kiểm thử:
+On a Linux ECS authorized to access the test system:
 
 ~~~bash
-# Kiểm tra ứng dụng có đang lắng nghe TCP/8080 không
+# Check whether the app is listening on TCP/8080
 ss -lnt
 
-# Kiểm tra DNS theo địa chỉ/tên phù hợp môi trường
+# Check DNS for an environment-appropriate address/name
 getent hosts db.internal.example
 
-# Thử mở TCP tới database trong môi trường kiểm thử
+# Attempt to open TCP to the database in the test environment
 nc -vz -w 3 10.40.30.15 5432
 
-# Nếu có HTTPS endpoint kiểm thử, xác định phản hồi ứng dụng
+# If a test HTTPS endpoint exists, verify application response
 curl --connect-timeout 3 -I https://service.example.invalid
 ~~~
 
-Các địa chỉ/tên miền trong ví dụ là giả định. **Kết nối TCP được mở thành công** chỉ xác nhận đường TCP và service listener ở mức đó; không chứng minh quyền đăng nhập database, quyền truy cập dữ liệu hoặc toàn bộ API đúng. Lệnh **nc** có thể không được cài sẵn; dùng công cụ phù hợp hệ điều hành và quyền truy cập.
+Addresses/domains in examples are hypothetical. **Opening a TCP connection successfully** confirms only the TCP path and service listener at that level; it does not prove database login privileges, data access rights, or full API correctness. **nc** may not be pre-installed; use tools suited to the OS and access permissions.
 
-Trong thực hành mạng nội bộ, nên thử một ca cho phép và một ca từ chối từ **hai nguồn thử nghiệm khác nhau**; luôn ghi lại thời điểm, địa chỉ nguồn/đích và cổng đã kiểm tra.
+In internal network practice, test one positive case and one negative case from **two distinct test sources**; always record timestamp, source/destination addresses, and tested ports.
 
-## 12. Troubleshooting: kết nối bị timeout, bị từ chối hay chạy sai phạm vi?
+## 12. Troubleshooting: Timed Out, Refused, or Out of Scope?
 
-Khi một kết nối thất bại, bắt đầu bằng **dữ liệu cụ thể** thay vì mở thêm cổng. Ghi: principal/host phát sinh kết nối, source IP/source port, destination IP/destination port, protocol, thời gian, route và thông báo lỗi.
+When a connection fails, start with **concrete data** rather than opening extra ports. Record: originating principal/host, source IP/source port, destination IP/destination port, protocol, timestamp, route, and error message.
 
-### 12.1. Các triệu chứng phổ biến
+### 12.1. Common Symptoms
 
-| Triệu chứng | Giả thuyết cần kiểm tra | Bước xác minh |
+| Symptom | Hypotheses to Check | Verification Steps |
 | --- | --- | --- |
-| **Connection timed out** | SG/ACL/route/firewall chặn hoặc response bị chặn | Kiểm tra luồng request **và** response, ACL stateless, route, kiểm tra gói/log nếu có |
-| **Connection refused** | Đích có thể trả lời nhưng không có listener phù hợp hoặc firewall chủ động từ chối | Kiểm tra tiến trình, cổng đang nghe, binding IP và firewall host |
-| **DNS resolution failed** | Tên không được phân giải hoặc không đến được DNS | Kiểm tra DNS resolver, network path và cấu hình tên |
-| **Backend unhealthy** | Health check khác với request người dùng | Kiểm tra nguồn/cổng health check và quyền nhận ở backend |
-| **Chỉ một AZ lỗi** | ACL/SG/route/vSwitch khác nhau giữa các AZ | So sánh association, CIDR, rule và đường đi theo AZ |
-| **App truy cập DB được nhưng Internet cũng truy cập được DB** | EIP, SG, ACL hoặc exposure quá rộng | Kiểm tra public endpoint, SG inbound và quyền tại database |
-| **Kết nối cũ vẫn chạy, kết nối mới lỗi** | State tracking/cấu hình đã đổi | Thử kết nối mới có kiểm soát và đối chiếu thời điểm thay rule |
-| **Sau khi siết outbound ứng dụng hỏng ngẫu nhiên** | DNS, NTP, registry, telemetry hoặc API ngoài bị thiếu | Truy vết dependency và thêm đúng luồng cần thiết |
+| **Connection timed out** | SG/ACL/route/firewall drop or blocked response | Check request **and** response paths, stateless ACLs, routes, packet captures/logs if available |
+| **Connection refused** | Target reachable, yet no listener or host firewall actively rejects | Check process, listening ports, bind IP, and host firewall |
+| **DNS resolution failed** | Name unresolvable or DNS unreachable | Check DNS resolver, network path, and name configuration |
+| **Backend unhealthy** | Health check differs from user requests | Check health check source/port and backend receive permissions |
+| **Only one AZ fails** | ACL/SG/route/vSwitch differs between AZs | Compare associations, CIDRs, rules, and paths per AZ |
+| **App reaches DB, yet Internet can also reach DB** | EIP, SG, ACL, or overly broad exposure | Check public endpoints, SG inbound, and database permissions |
+| **Old connections work, new connections fail** | State tracking / configuration changed | Test a controlled new connection and correlate rule change timestamps |
+| **Random failures after tightening outbound** | Missing DNS, NTP, registry, telemetry, or external APIs | Trace dependencies and add exact required flows |
 
-### 12.2. Quy trình khoanh vùng
+### 12.2. Isolation Workflow
 
 ~~~mermaid
 flowchart TD
-    Start["Kết nối không đạt kỳ vọng"] --> Listener{"Đích đang nghe đúng IP/cổng?"}
-    Listener -->|Không| FixSvc["Kiểm tra app và firewall host"]
-    Listener -->|Có| Route{"Có đường đi/route hợp lệ cả hai chiều?"}
-    Route -->|Không| FixRoute["Kiểm tra CIDR, next hop, NAT, gateway"]
-    Route -->|Có| SG{"SG nguồn và đích cho phép kết nối mới?"}
-    SG -->|Không| FixSG["Kiểm tra rule hiệu lực, ENI, SG gắn kèm"]
-    SG -->|Có| ACL{"ACL vSwitch cho request và response?"}
-    ACL -->|Không| FixACL["Kiểm tra inbound/outbound, ephemeral port, priority"]
-    ACL -->|Có| App["Kiểm tra policy dịch vụ, auth, TLS và log"]
+    Start["Connection fails expectations"] --> Listener{"Target listening on right IP/port?"}
+    Listener -->|No| FixSvc["Check app and host firewall"]
+    Listener -->|Yes| Route{"Valid bidirectional route/path?"}
+    Route -->|No| FixRoute["Check CIDR, next hop, NAT, gateway"]
+    Route -->|Yes| SG{"Source and target SGs allow new connection?"}
+    SG -->|No| FixSG["Check effective rules, ENI, attached SGs"]
+    SG -->|Yes| ACL{"vSwitch ACL allows request and response?"}
+    ACL -->|No| FixACL["Check inbound/outbound, ephemeral ports, priority"]
+    ACL -->|Yes| App["Check service policy, auth, TLS, and logs"]
 ~~~
 
-*Sơ đồ là danh sách kiểm tra, không phải thứ tự vật lý của các bộ lọc. Một mạng có thể có nhiều điểm lỗi cùng lúc.*
+*This diagram is a troubleshooting checklist, not the physical order of filters. A network can have multiple failure points simultaneously.*
 
-Nên đối chiếu cặp địa chỉ và cổng thật thay vì chỉ xem ảnh chụp giao diện rule. Ví dụ nếu một backend nhận gói từ IP load balancer, rule chỉ cho phép CIDR của người dùng Internet sẽ không khớp theo giả định ban đầu.
+Compare actual address and port pairs rather than glancing at rule UI screenshots. For example, if a backend receives packets from a load balancer's IP, a rule permitting only Internet user CIDRs will not match as originally assumed.
 
-### 12.3. Tại sao thử ping không đủ?
+### 12.3. Why Is Ping Insufficient?
 
-**Ping** dùng ICMP, còn ứng dụng thường dùng TCP hoặc UDP. Một hệ thống có thể từ chối ICMP theo chính sách nhưng vẫn cho phép TCP/443; hoặc ping thành công nhưng dịch vụ TCP/5432 bị chặn. Luôn kiểm thử **đúng protocol/port và chiều kết nối** của nghiệp vụ.
+**Ping** uses ICMP, whereas applications typically use TCP or UDP. A system may reject ICMP by policy while still allowing TCP/443; or ping may succeed while TCP/5432 is blocked. Always test with the **exact business protocol/port and direction**.
 
-## 13. Những lỗi thiết kế đáng tránh
+## 13. Design Mistakes to Avoid
 
-### 13.1. Mở inbound rộng để “chữa cháy”
+### 13.1. Opening Broad Inbound Rules as a "Quick Fix"
 
-Ví dụ cho mọi ECS mở inbound **0.0.0.0/0:22**, **0.0.0.0/0:3389**, **0.0.0.0/0:3306** hoặc **0.0.0.0/0:5432**. Cách này mở vùng tấn công rất lớn, đặc biệt nếu máy có EIP hay public exposure tương ứng. Hãy tìm nguồn thực tế cần kết nối và giới hạn đúng CIDR/SG, kết hợp cơ chế quản trị an toàn.
+For example, opening **0.0.0.0/0:22**, **0.0.0.0/0:3389**, **0.0.0.0/0:3306**, or **0.0.0.0/0:5432** on every ECS. This creates a huge attack surface, especially if hosts have EIPs or corresponding public exposure. Identify actual legitimate sources and restrict to exact CIDRs/SGs alongside secure administration mechanisms.
 
-### 13.2. Dùng một SG cho mọi tầng
+### 13.2. Sharing One SG Across All Tiers
 
-Một SG chung cho edge, app và db khiến quyền truy cập khó phân biệt. Ngay cả khi ứng dụng hiện nhỏ, một máy bị xâm nhập có thể kết nối ngang sang hệ thống không liên quan. Tách nhóm theo vai trò; kiểm tra các quy tắc giao tiếp cùng SG và giữa SG.
+A single SG shared across edge, app, and db blurs access boundaries. Even if the application is currently small, one compromised host can move laterally to unrelated systems. Separate groups by role; inspect intra-SG and inter-SG rules.
 
-### 13.3. Cấp quyền với CIDR quá rộng
+### 13.3. Granting Permissions with Overly Broad CIDRs
 
-Cho toàn VPC **10.40.0.0/16** kết nối vào database khi chỉ một vSwitch app cần TCP/5432 làm tăng rủi ro. CIDR trong VPC **không** biểu thị mức độ tin cậy như nhau. Hãy chọn nhóm workload cụ thể hoặc CIDR nguồn hẹp được xác minh.
+Allowing the entire VPC **10.40.0.0/16** to connect to the database when only one app vSwitch needs TCP/5432 increases risk. CIDRs within a VPC do **not** imply equal trust levels. Choose specific workload groups or verified narrow source CIDRs.
 
-### 13.4. Quên chiều trả lời của network ACL
+### 13.4. Forgetting the Return Path in Network ACLs
 
-Cho inbound DB TCP/5432 nhưng không cho outbound trả về ephemeral port khiến kết nối timeout. Stateful của SG không “lan sang” ACL; mỗi cơ chế có cách đánh giá riêng.
+Allowing inbound DB TCP/5432 without permitting outbound replies to ephemeral ports causes timeouts. SG statefulness does not "carry over" to ACLs; each mechanism evaluates independently.
 
-### 13.5. Tin rằng đặt tên subnet là “private” đã đủ
+### 13.5. Believing Naming a Subnet "Private" Is Enough
 
-vSwitch tên **private-db** không tự chặn mọi truy cập. Route, endpoint public/EIP, SG, ACL và dịch vụ phải cùng thể hiện mục đích thiết kế.
+A vSwitch named **private-db** does not block any traffic on its own. Routes, public endpoints/EIPs, SGs, ACLs, and service controls must all align to enforce the design intent.
 
-### 13.6. Bỏ qua vòng đời và kiểm soát thay đổi
+### 13.6. Ignoring Lifecycle and Change Control
 
-Rule mở tạm để debug rồi không đóng, chuyển ứng dụng sang port mới nhưng giữ rule cũ, hoặc copy cấu hình từ staging sang production khiến quyền ngày càng rộng. Quản lý rule như mã nguồn khi thích hợp, gắn owner và thời gian rà soát.
+Temporary debug rules left open, apps moving to new ports while old rules remain, or staging configs copied to production cause permissions to creep outward. Manage rules as code where appropriate, with owners and review schedules.
 
-### 13.7. Chỉ kiểm tra kết nối cho phép
+### 13.7. Testing Only Allowed Connections
 
-Một cấu hình có thể cho app truy cập db thành công **và** vô tình cho edge truy cập db. Cần cả **positive test** và **negative test** để phát hiện quyền thừa.
+A configuration might let app reach db **and** accidentally let edge reach db. Both **positive tests** and **negative tests** are required to catch excess permissions.
 
-## 14. Bài thực hành có hướng dẫn
+## 14. Guided Lab Exercise
 
-**Bối cảnh:** Nhóm triển khai ứng dụng đặt ở **app ECS 10.40.20.12**, dịch vụ dữ liệu đặt ở **db ECS 10.40.30.15**. Người dùng truy cập API qua lớp edge. Mục tiêu là chỉ cho app kết nối PostgreSQL/TCP 5432; edge hoặc Internet không được kết nối trực tiếp đến db.
+**Context:** A team deploys an application at **app ECS 10.40.20.12** and a data service at **db ECS 10.40.30.15**. Users access the API through the edge tier. The objective is to allow only app to connect to PostgreSQL/TCP 5432; edge and the Internet must not connect directly to db.
 
-**Điều kiện:** Có tài khoản thử nghiệm được phê duyệt, VPC/vSwitch/ECS hoặc môi trường mô phỏng luồng mạng. Không thử mở/đóng truy cập quản trị trên production khi chưa có phương án khôi phục. Nếu chưa có tài nguyên thực, hoàn thành bằng sơ đồ, bảng rule và đánh giá giả định.
+**Prerequisites:** An authorized test account, VPC/vSwitch/ECS or network-flow simulation environment. Do not toggle admin access on production without a rollback plan. If real resources are unavailable, complete on paper with diagrams, rule tables, and hypothesis evaluations.
 
-### 14.1. Phần A — Vẽ hệ thống
+### 14.1. Part A — Diagram the System
 
-1. Vẽ VPC **10.40.0.0/16**, các vSwitch edge/app/data và route cần thiết.
-2. Ghi IP nguồn/đích, protocol/port cho **edge → app TCP/8080** và **app → db TCP/5432**.
-3. Xác định các kết nối bị cấm: **Internet → db**, **edge → db**, **app → mọi máy/port không cần thiết**.
-4. Chỉ rõ lớp nào kiểm soát tại workload và lớp nào kiểm soát tại vSwitch.
+1. Draw VPC **10.40.0.0/16**, edge/app/data vSwitches, and necessary routes.
+2. Record source/destination IPs and protocol/ports for **edge → app TCP/8080** and **app → db TCP/5432**.
+3. Identify prohibited connections: **Internet → db**, **edge → db**, **app → any unneeded host/port**.
+4. Clearly indicate which layer enforces controls at the workload vs. at the vSwitch.
 
-### 14.2. Phần B — Thiết kế Security Group
+### 14.2. Part B — Design Security Groups
 
-Ghi bảng rule dự kiến:
+Fill out the planned rule table:
 
-| Nhóm | Rule bắt buộc theo nhu cầu | Rule không nên cấp mặc định |
+| Group | Required Rules by Need | Rules to Avoid by Default |
 | --- | --- | --- |
-| sg-app | Inbound TCP/8080 từ nguồn edge đã xác minh; outbound TCP/5432 tới db | Inbound từ Internet tới mọi port |
-| sg-db | Inbound TCP/5432 từ app đã được phép | Inbound TCP/5432 từ 0.0.0.0/0 |
-| sg-admin nếu có | Chỉ quản trị từ nguồn tin cậy | SSH/RDP công khai, truy cập không có owner |
+| sg-app | Inbound TCP/8080 from verified edge source; outbound TCP/5432 to db | Inbound from Internet to any port |
+| sg-db | Inbound TCP/5432 from permitted app | Inbound TCP/5432 from 0.0.0.0/0 |
+| sg-admin (if present) | Admin access only from trusted sources | Public SSH/RDP, ownerless rules |
 
-Giải thích bằng lời vì sao không cần mở một rule cho **kết nối mới từ db tới app** chỉ để trả lời phiên TCP do app khởi tạo, khi SG đang theo dõi trạng thái.
+Explain in your own words why there is no need to open a rule for **new connections from db to app** solely to reply to a TCP session initiated by app when SGs track state.
 
-### 14.3. Phần C — Thiết kế network ACL
+### 14.3. Part C — Design Network ACLs
 
-Hoàn thành bảng bốn điểm kiểm tra cho **request và response** như mục 8.3. Giả sử app chọn cổng nguồn **51824**. Giải thích:
+Complete the four-checkpoint table for **request and response** as in Section 8.3. Assume app picks source port **51824**. Explain:
 
-- Vì sao ACL app cần xét outbound TCP/5432 và inbound TCP/51824?
-- Vì sao ACL db cần xét inbound TCP/5432 và outbound TCP/51824?
-- Nếu cổng nguồn là **52780**, rule chỉ mở **51824** sẽ dẫn tới điều gì?
-- Nếu app cần gọi DNS hoặc health check, flow matrix phải bổ sung thông tin nào?
+- Why does the app ACL need to consider outbound TCP/5432 and inbound TCP/51824?
+- Why does the db ACL need to consider inbound TCP/5432 and outbound TCP/51824?
+- If the source port is **52780**, what happens if rules only allow **51824**?
+- If app needs to call DNS or health checks, what additional details must the flow matrix include?
 
-**Yêu cầu thiết kế:** Giả sử các luồng liên quan thuộc phạm vi network ACL. Khi triển khai, xác minh thực tế về association, hỗ trợ tài nguyên, rule priority và default action trước khi cấu hình.
+**Design assumption:** Assume relevant flows fall within network ACL enforcement scope. During deployment, verify actual associations, resource support, rule priorities, and default actions before configuring.
 
-### 14.4. Phần D — Kiểm thử
+### 14.4. Part D — Testing
 
-| Kịch bản | Kết quả kỳ vọng |
+| Scenario | Expected Outcome |
 | --- | --- |
-| App ECS mở TCP đến DB ECS:5432 | Kết nối thành công nếu route, SG, ACL và DB listener đều hợp lệ |
-| Edge ECS mở TCP đến DB ECS:5432 | Bị từ chối hoặc không thiết lập được kết nối theo policy |
-| Nguồn ngoài mở TCP trực tiếp đến DB | Không thể truy cập theo thiết kế, không tồn tại đường public không mong muốn |
-| App ECS nhận response từ DB | Luồng phản hồi hợp lệ qua ACL |
-| Đổi rule ACL để chặn response trong sandbox | Kết nối mới có thể timeout, giúp nhận diện lỗi stateless |
-| App ECS gọi dịch vụ DNS/HTTPS cần thiết | Thành công nếu flow matrix đã mô tả đúng dependency |
+| App ECS opens TCP to DB ECS:5432 | Connection succeeds if route, SG, ACL, and DB listener are all valid |
+| Edge ECS opens TCP to DB ECS:5432 | Denied or fails to establish per policy |
+| External source opens TCP directly to DB | Unreachable by design; no unintended public path exists |
+| App ECS receives response from DB | Valid reply flow passes ACL |
+| Modify ACL rule to block response in sandbox | New connections may time out, demonstrating stateless behavior |
+| App ECS calls required DNS/HTTPS services | Succeeds if flow matrix properly modeled dependencies |
 
-Dùng dữ liệu thử nghiệm, ghi lại nguồn/đích/port, thời điểm, trạng thái health check và log sẵn có. Sau bài thực hành, khôi phục cấu hình sandbox theo thiết kế được phê duyệt.
+Use test data, recording source/destination/port, timestamp, health check status, and available logs. After completing the lab, restore sandbox settings to the approved design.
 
-### 14.5. Tiêu chí hoàn thành
+### 14.5. Completion Criteria
 
-- Có sơ đồ phân đoạn VPC/vSwitch và sơ đồ luồng.
-- Có bảng kết nối được phép và bị cấm theo nhu cầu nghiệp vụ.
-- Phân biệt đúng **SG stateful** và **ACL stateless**.
-- Có giải thích cho cả chiều request và response, bao gồm cổng tạm phía client.
-- Xác định được điểm áp dụng và giới hạn của SG/ACL với ECS, managed services và các đường kết nối phụ thuộc.
-- Có kết quả kiểm thử dương tính và âm tính hoặc bảng suy luận đầy đủ khi chỉ thực hành trên giấy.
+- Includes VPC/vSwitch segmentation diagram and flow diagram.
+- Includes tables of permitted and prohibited connections based on business needs.
+- Correctly distinguishes **stateful SG** from **stateless ACL**.
+- Explains both request and response directions, including client ephemeral ports.
+- Identifies enforcement points and limits of SG/ACL for ECS, managed services, and dependent paths.
+- Includes positive and negative test results, or full reasoning tables if performed on paper.
 
-## 15. Liên hệ với vận hành, mở rộng và chi phí
+## 15. Connections to Operations, Scaling, and Cost
 
-Cách phân đoạn mạng quyết định khả năng phát triển của ứng dụng trên Alibaba Cloud. Khi scale từ một ECS sang nhiều ECS hoặc nhiều AZ, quy tắc chỉ dựa vào IP từng máy dễ trở nên khó bảo trì; thiết kế nhóm theo chức năng và chính sách theo luồng giúp kiểm soát mở rộng. Khi chuyển một phần workload sang container/serverless hoặc dùng managed RDS, cần kiểm tra lại vị trí gắn SG, hỗ trợ ACL và cơ chế truy cập tương ứng.
+How you segment a network dictates how cleanly an application grows on Alibaba Cloud. When scaling from one ECS to many ECS instances or multiple AZs, rules tied solely to individual host IPs quickly become hard to maintain; function-based groups and flow-based policies keep scaling manageable. When migrating workloads to containers/serverless or using managed RDS, re-verify SG attachment points, ACL support, and respective access mechanisms.
 
-Thiết kế an toàn không đồng nghĩa tạo ra nhiều lớp mạng phức tạp nhất có thể. Một số NAT gateway, VPN, load balancer, endpoint hoặc dịch vụ ghi log có chi phí riêng; một rule sai có thể gây timeout, làm health check thất bại hoặc tạo lưu lượng đi đường không mong muốn. Vì vậy, trước mỗi thay đổi, kết hợp **tính đúng của luồng**, **mức độ cô lập**, **khả năng quan sát**, **sẵn sàng ứng cứu**, **mở rộng đa AZ** và **kiểm soát chi phí**.
+Secure design does not mean building the most complex network stack possible. Certain NAT gateways, VPNs, load balancers, endpoints, or logging services carry separate charges; a misconfigured rule can cause timeouts, fail health checks, or push traffic down unintended paths. Before every change, balance **flow correctness**, **isolation level**, **observability**, **recovery readiness**, **multi-AZ scaling**, and **cost control**.
 
-Khi xem xét một kết nối bất kỳ, hãy lần lượt hỏi: **nguồn và đích là ai, đi qua route nào, Security Group nào áp dụng, network ACL nào áp dụng, chiều phản hồi có hợp lệ, dịch vụ ở đích có sẵn sàng và được phép truy cập hay không?** Trả lời được các câu hỏi đó là nền tảng để thiết kế và vận hành phân đoạn mạng VPC an toàn trên Alibaba Cloud.
+Whenever inspecting any connection, ask sequentially: **who are source and destination, which route does it take, which Security Group applies, which network ACL applies, is the return path valid, and is the target service ready and authorized?** Being able to answer those questions forms the foundation for designing and operating secure VPC network segmentation on Alibaba Cloud.

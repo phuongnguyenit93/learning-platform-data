@@ -1,43 +1,43 @@
-# Tách truy vấn phục vụ hiển thị khỏi việc nạp aggregate để thay đổi
+# Separating Display Queries from Loading Aggregates for Mutation
 
-Trong Domain-Driven Design (DDD), Repository cung cấp cách truy cập và lưu trữ Aggregate theo ngôn ngữ của miền. Khi một use case cần thay đổi nghiệp vụ, ứng dụng thường nạp Aggregate Root qua Repository, gọi hành vi của Aggregate để bảo vệ invariant rồi lưu kết quả. Tuy nhiên, một màn hình danh sách đơn hàng hoặc dashboard thường chỉ cần vài trường dữ liệu, bộ lọc, sắp xếp và phân trang. Nạp toàn bộ Aggregate cho những truy vấn hiển thị như vậy có thể tốn tài nguyên, kéo theo nhiều quan hệ không cần thiết và làm mờ trách nhiệm của Repository.
+In Domain-Driven Design (DDD), a Repository provides a way to access and store Aggregates in the language of the domain. When a use case needs a business mutation, the application usually loads the Aggregate Root via a Repository, invokes Aggregate behavior to protect invariants, and saves the result. However, an order list screen or dashboard often needs only a few fields, filtering, sorting, and pagination. Loading full Aggregates for such display queries can waste resources, pull in unnecessary associations, and blur the Repository's responsibilities.
 
-Vì vậy, cần phân biệt hai nhu cầu: **đọc Aggregate để thực hiện thay đổi nghiệp vụ** và **truy vấn dữ liệu để hiển thị hoặc báo cáo**. Repository thường phục vụ nhu cầu thứ nhất bằng cách tải Aggregate Root có thể thực hiện hành vi. Query service hoặc read model phục vụ nhu cầu thứ hai bằng cách trả projection phù hợp với màn hình. Hai đường đi có thể dùng chung database hoặc hạ tầng lưu trữ, nhưng có mục đích và hợp đồng khác nhau.
+Therefore, we must distinguish two needs: **reading Aggregates to perform business mutations** and **querying data for display or reporting**. Repositories typically serve the first need by loading an Aggregate Root capable of executing behaviors. Query services or read models serve the second need by returning projections tailored to the screen. Both paths may share the same database or storage infrastructure, yet they have different purposes and contracts.
 
-Bài học này giải thích ranh giới giữa Repository và truy vấn hiển thị, cách thiết kế API cho mỗi phía, cách phối hợp trong application layer, và những điểm cần chú ý về transaction, phân trang, hiệu năng, tính nhất quán và bảo mật.
+This lesson explains the boundary between Repositories and display queries, how to design APIs for each side, how to coordinate them in the application layer, and key considerations around transactions, pagination, performance, consistency, and security.
 
-## 1. Hai loại nhu cầu đọc dữ liệu khác nhau
+## 1. Two Different Kinds of Data Read Needs
 
-Hãy xét hệ thống Ordering có Aggregate Root `Order`. Một use case cần xác nhận đơn hàng phải kiểm tra trạng thái, các dòng hàng và những điều kiện nghiệp vụ trước khi chuyển trạng thái. Một màn hình danh sách đơn chỉ cần mã đơn, tên khách, ngày tạo, tổng tiền và trạng thái.
+Consider an Ordering system with an `Order` Aggregate Root. A use case to confirm an order must check status, order lines, and business preconditions before transitioning state. An order list screen needs only order number, customer name, creation date, total amount, and status.
 
-Hai use case có mục đích khác nhau:
+The two use cases have different goals:
 
-- **Đọc để thay đổi (command-side):** cần một Aggregate đủ thông tin và hành vi để kiểm tra invariant, thực hiện thay đổi và lưu lại một cách nhất quán.
-- **Đọc để hiển thị (query-side):** cần dữ liệu được chọn, tính toán hoặc tổng hợp theo câu hỏi của màn hình; không cần nạp toàn bộ Aggregate và thường không thay đổi trạng thái miền.
+- **Reading to mutate (command-side):** requires an Aggregate with enough information and behavior to check invariants, perform changes, and persist consistently.
+- **Reading for display (query-side):** requires data selected, computed, or aggregated according to the screen's question; does not need to load the full Aggregate and usually does not alter domain state.
 
-| Tiêu chí | Nạp Aggregate để thay đổi | Truy vấn phục vụ hiển thị |
+| Criterion | Loading Aggregates for Mutation | Queries for Display |
 |---|---|---|
-| Mục tiêu | Thực hiện một hành vi nghiệp vụ | Trả dữ liệu cho màn hình, báo cáo hoặc API đọc |
-| Kết quả | Aggregate Root có hành vi và invariant | DTO, projection hoặc read model |
-| Phạm vi dữ liệu | Đủ dữ liệu cần thiết để thực hiện hành vi | Chỉ trường cần cho truy vấn |
-| Trách nhiệm | Repository tải/lưu Aggregate | Query service đọc và định dạng dữ liệu |
-| Thay đổi dữ liệu miền | Có thể có; phải qua hành vi Aggregate | Thông thường không thay đổi trạng thái nghiệp vụ |
-| Tối ưu | Tính nhất quán và hành vi miền | Bộ lọc, sắp xếp, phân trang, tổng hợp và tốc độ đọc |
+| Goal | Execute a business behavior | Return data for a screen, report, or read API |
+| Result | Aggregate Root with behavior and invariants | DTO, projection, or read model |
+| Data scope | Enough data required to execute behavior | Only fields needed for the query |
+| Responsibility | Repository loads/saves Aggregates | Query service reads and shapes data |
+| Domain data mutation | Possible; must go through Aggregate behavior | Typically does not mutate business state |
+| Optimization | Consistency and domain behavior | Filtering, sorting, pagination, aggregation, and read speed |
 
-Không phải mọi lệnh đọc đều cần tách thành hai hệ thống vật lý. Đây trước hết là sự phân biệt về mục đích và mô hình trả về. Một ứng dụng nhỏ có thể triển khai cả hai interface trên cùng một database và cùng một module.
+Not every read operation requires separating into two physical systems. First and foremost, this is a separation of intent and return model. A small application can implement both interfaces against the same database and within the same module.
 
-## 2. Repository trong DDD có trách nhiệm gì?
+## 2. What Is a Repository Responsible For in DDD?
 
-Repository là abstraction cho phép domain/application layer truy cập Aggregate Root như thể đang làm việc với một tập hợp đối tượng miền. Repository che giấu chi tiết lưu trữ như SQL, ORM, document store hoặc cách kết nối cơ sở dữ liệu.
+A Repository is an abstraction allowing the domain/application layer to access Aggregate Roots as if working with a collection of domain objects. The Repository hides storage details such as SQL, ORM, document stores, or database connections.
 
-Một Repository điển hình cung cấp các thao tác như:
+A typical Repository provides operations such as:
 
-- Tìm Aggregate Root theo định danh.
-- Thêm hoặc lưu một Aggregate Root.
-- Xóa Aggregate Root nếu nghiệp vụ cho phép và chính sách lưu trữ quy định như vậy.
-- Có thể cung cấp một số cách tìm Aggregate phục vụ use case, nhưng không nên trở thành bộ máy truy vấn báo cáo tổng quát.
+- Finding an Aggregate Root by identifier.
+- Adding or saving an Aggregate Root.
+- Removing an Aggregate Root if permitted by business rules and specified by storage policy.
+- Potentially providing a few Aggregate finders serving use cases, without becoming a general-purpose reporting query engine.
 
-Ví dụ interface trong Ordering:
+Example interface in Ordering:
 
 ```java
 import java.util.Optional;
@@ -49,51 +49,51 @@ public interface OrderRepository {
 }
 ```
 
-`findById()` trả về `Order` vì use case cần gọi hành vi của Aggregate. `save()` nhận Aggregate Root để lưu thay đổi. Interface không tiết lộ `EntityManager`, `Connection`, câu SQL hoặc tên bảng.
+`findById()` returns `Order` because the use case needs to invoke Aggregate behavior. `save()` accepts the Aggregate Root to persist changes. The interface does not expose `EntityManager`, `Connection`, SQL statements, or table names.
 
-### 2.1. Repository thường được định nghĩa theo Aggregate Root
+### 2.1. Repositories Are Typically Defined by Aggregate Root
 
-DDD khuyến khích Repository tập trung vào Aggregate Root, thay vì tạo một Repository cho mọi Entity con hoặc mọi bảng. Nếu `OrderLine` chỉ có vòng đời bên trong `Order`, ứng dụng thường không cần `OrderLineRepository` độc lập. Muốn thêm hoặc sửa dòng hàng, use case tải `Order`, gọi `addLine()` hoặc `changeQuantity()` rồi lưu `Order`.
+DDD encourages Repositories to center around Aggregate Roots rather than creating one Repository per child Entity or per table. If `OrderLine` only has a lifecycle inside `Order`, the application generally does not need an independent `OrderLineRepository`. To add or edit a line, the use case loads `Order`, invokes `addLine()` or `changeQuantity()`, and saves `Order`.
 
-Điều này giữ cho ranh giới nhất quán của Aggregate có ý nghĩa. Nếu một đối tượng thực sự có identity, vòng đời và invariant độc lập, cần xem xét liệu nó có nên là Aggregate Root riêng hay không; khi đó Repository riêng có thể hợp lý.
+This keeps the Aggregate's consistency boundary meaningful. If an object genuinely has an independent identity, lifecycle, and invariants, evaluate whether it should be its own Aggregate Root; in that case, a separate Repository may make sense.
 
-### 2.2. Repository không phải bản sao CRUD của database
+### 2.2. A Repository Is Not a CRUD Mirror of the Database
 
-Một interface như `GenericRepository<T>` với `findAll()`, `findByField()`, `updateColumn()` và `deleteById()` có thể hữu ích ở tầng hạ tầng hoặc trong ứng dụng CRUD đơn giản. Nhưng nếu đưa nguyên mô hình đó vào domain layer, nó dễ làm lộ cấu trúc lưu trữ và cho phép sửa dữ liệu mà không đi qua Aggregate Root.
+An interface like `GenericRepository<T>` with `findAll()`, `findByField()`, `updateColumn()`, and `deleteById()` can be useful in the infrastructure layer or in simple CRUD applications. However, placing that exact model into the domain layer easily exposes storage layout and allows modifying data without going through the Aggregate Root.
 
-Tên và chữ ký của Repository nên phản ánh cách ứng dụng làm việc với Aggregate. Những truy vấn phục vụ báo cáo hoặc tìm kiếm phức tạp thường phù hợp hơn với query service.
+Repository names and signatures should reflect how the application works with Aggregates. Queries serving reporting or complex search are generally better suited to a query service.
 
-## 3. Vì sao không nên nạp Aggregate cho mọi màn hình?
+## 3. Why Not Load Aggregates for Every Screen?
 
-Một màn hình danh sách thường cần dữ liệu đã được tổng hợp từ nhiều nguồn: thông tin đơn, tên khách hàng, số dòng, tổng tiền, nhãn trạng thái và thời điểm giao gần nhất. Nếu dùng Repository tải từng Aggregate rồi duyệt object graph để dựng màn hình, có thể phát sinh nhiều vấn đề.
+A list screen often needs data aggregated from multiple sources: order details, customer name, line count, total amount, status label, and latest delivery timestamp. Using a Repository to load each Aggregate and traverse the object graph to assemble the screen can cause several issues.
 
-### 3.1. Tải dữ liệu nhiều hơn mức cần thiết
+### 3.1. Loading More Data Than Needed
 
-Màn hình chỉ cần năm trường nhưng ORM có thể tải thêm nhiều collection và quan hệ. Điều này làm tăng lượng dữ liệu truyền từ database, số object được tạo trong bộ nhớ và thời gian chuyển đổi.
+The screen needs five fields, yet the ORM might load multiple collections and associations. This increases data transferred from the database, objects allocated in memory, and mapping overhead.
 
-### 3.2. Nhiều truy vấn nhỏ (N+1)
+### 3.2. Many Small Queries (N+1)
 
-Ứng dụng tải một danh sách đơn, sau đó truy cập khách hàng hoặc dòng hàng của từng đơn. Nếu ORM tải lazy từng quan hệ, một truy vấn ban đầu có thể kéo theo hàng chục hoặc hàng trăm truy vấn bổ sung.
+The application loads a list of orders, then accesses the customer or lines of each order. If the ORM lazily loads each association, one initial query can trigger dozens or hundreds of additional queries.
 
-### 3.3. Màn hình bị ràng buộc bởi cấu trúc Aggregate
+### 3.3. Screens Become Coupled to Aggregate Structure
 
-Màn hình thường cần một cách trình bày riêng, chẳng hạn `customerName`, `itemCount`, `totalAmount` và `lastShipmentAt`. Không nhất thiết những trường này phải nằm trong cùng một object graph của Aggregate. Nếu cố dùng Aggregate làm response model, domain model có thể bị thêm getter hoặc quan hệ chỉ để phục vụ giao diện.
+Screens often require a custom presentation shape, such as `customerName`, `itemCount`, `totalAmount`, and `lastShipmentAt`. These fields do not necessarily belong in the same Aggregate object graph. Forcing Aggregates to serve as response models can pollute the domain model with getters or associations purely for the UI.
 
-### 3.4. Phân trang và tổng hợp trở nên kém hiệu quả
+### 3.4. Pagination and Aggregation Become Inefficient
 
-Nạp toàn bộ Aggregate rồi lọc hoặc sắp xếp trong bộ nhớ khiến database không tận dụng được index, phép join, aggregate function và paging. Với dữ liệu lớn, chi phí này tăng nhanh.
+Loading full Aggregates and filtering or sorting in memory prevents the database from leveraging indexes, joins, aggregate functions, and paging. On large datasets, this cost grows rapidly.
 
-### 3.5. Đọc có thể vô tình kích hoạt logic hoặc làm lộ dữ liệu
+### 3.5. Reading Can Accidentally Trigger Logic or Leak Data
 
-Khi serialize trực tiếp Aggregate, framework có thể duyệt quan hệ lazy, tạo vòng tham chiếu hoặc trả những field nội bộ không dành cho người dùng. Tách read DTO giúp kiểm soát dữ liệu hiển thị và tránh làm lộ mô hình miền.
+When serializing an Aggregate directly, frameworks may traverse lazy associations, create circular references, or expose internal fields not intended for end users. Separating read DTOs helps control displayed data and prevents leaking the domain model.
 
-Không phải mọi truy vấn dùng Aggregate đều sai. Một trang chi tiết có thể cần tải một Aggregate để hiển thị các giá trị thuộc nó. Tuy nhiên, nếu mục tiêu chỉ là đọc, không nên nạp object graph có thể thay đổi chỉ vì đó là cách duy nhất đang có.
+Not every query using an Aggregate is wrong. A detail page might load an Aggregate to display values belonging to it. However, when the goal is strictly reading, do not load a mutable object graph merely because it is the only mechanism available.
 
-## 4. Query Service và Read Model
+## 4. Query Service and Read Model
 
-Query Service cung cấp dữ liệu theo nhu cầu đọc. Nó có thể truy vấn database bằng SQL, dùng ORM projection, gọi một read store hoặc đọc một materialized view. Kết quả thường là DTO hoặc projection chỉ chứa trường cần thiết.
+A Query Service delivers data tailored to read needs. It can query the database via SQL, use ORM projections, call a read store, or read a materialized view. Results are typically DTOs or projections containing only required fields.
 
-Ví dụ DTO cho danh sách đơn hàng:
+Example DTO for an order list:
 
 ```java
 import java.math.BigDecimal;
@@ -110,7 +110,7 @@ public record OrderListItem(
 ) {}
 ```
 
-Query Service có thể định nghĩa interface theo câu hỏi mà giao diện cần:
+A Query Service can define an interface matching the questions the UI asks:
 
 ```java
 import java.util.List;
@@ -120,11 +120,11 @@ public interface OrderQueries {
 }
 ```
 
-`OrderListItem` là read DTO. Nó không cần có hành vi `confirm()` hoặc bảo vệ invariant của Order. Nó chỉ diễn đạt dữ liệu mà màn hình cần hiển thị.
+`OrderListItem` is a read DTO. It does not need a `confirm()` behavior or to protect `Order` invariants. It simply expresses the data the screen needs to display.
 
-### 4.1. Projection là gì?
+### 4.1. What Is a Projection?
 
-Projection là cách chọn và biểu diễn một phần dữ liệu từ mô hình lưu trữ hoặc nguồn dữ liệu. Ví dụ, truy vấn có thể join `orders` với `customers`, đếm dòng hàng và trả trực tiếp `OrderListItem`.
+A projection is a way of selecting and representing a subset of data from the storage model or data source. For example, a query can join `orders` with `customers`, count order lines, and directly return `OrderListItem`.
 
 ```sql
 SELECT
@@ -147,30 +147,30 @@ ORDER BY o.placed_at DESC, o.order_id DESC
 LIMIT :pageSize OFFSET :offset;
 ```
 
-Truy vấn này minh họa cách database chọn đúng các trường cần cho màn hình, tổng hợp số dòng và phân trang. SQL thực tế cần điều chỉnh theo hệ quản trị, index, quy tắc đếm số lượng và yêu cầu phân quyền. Nếu một đơn có thể chứa nhiều loại dòng hoặc join tạo bản ghi trùng, phép đếm phải được xác định chính xác, chẳng hạn đếm distinct theo định danh dòng hàng.
+This query illustrates how the database selects exactly the fields needed for the screen, aggregates line counts, and paginates. Production SQL must be adapted to the database engine, indexes, counting rules, and authorization requirements. If an order can contain multiple line types or joins produce duplicate rows, counts must be specified accurately, such as counting distinct line identifiers.
 
-### 4.2. Read Model có thể khác Domain Model
+### 4.2. Read Models Can Differ from Domain Models
 
-Domain Model tối ưu cho việc bảo vệ quy tắc và thực hiện hành vi. Read Model tối ưu cho việc trả lời câu hỏi. Vì vậy, cùng một dữ liệu có thể có cách tổ chức khác nhau:
+The Domain Model is optimized for protecting rules and executing behavior. The Read Model is optimized for answering questions. Consequently, the same underlying data may be organized differently:
 
-- Domain Model: `Order` chứa `OrderLine`, trạng thái và các hành vi đặt, xác nhận, hủy.
-- Read Model: `OrderListItem` chứa mã đơn, tên khách, số dòng, tổng tiền và nhãn trạng thái.
-- Dashboard Model: tổng doanh thu theo ngày, số đơn theo trạng thái và giá trị trung bình.
+- Domain Model: `Order` contains `OrderLine`s, status, and behaviors to place, confirm, and cancel.
+- Read Model: `OrderListItem` contains order ID, customer name, line count, total amount, and status label.
+- Dashboard Model: daily total revenue, order counts by status, and average order value.
 
-Read Model có thể là projection tính tại thời điểm truy vấn hoặc dữ liệu được lưu sẵn (materialized/read table). Không nên đưa các trường chỉ phục vụ báo cáo vào Aggregate chỉ để tái sử dụng một class.
+A Read Model can be a projection computed at query time or pre-stored data (materialized/read table). Do not add reporting-only fields into an Aggregate just to reuse a single class.
 
-## 5. Thiết kế hai đường đi trong Application Layer
+## 5. Designing Two Paths in the Application Layer
 
-Application Service điều phối use case. Với thao tác thay đổi, nó dùng Repository để nạp Aggregate Root, gọi hành vi và lưu. Với truy vấn hiển thị, nó gọi Query Service và trả DTO.
+The Application Service orchestrates use cases. For mutating operations, it uses a Repository to load the Aggregate Root, invoke behavior, and save. For display queries, it calls a Query Service and returns DTOs.
 
-### 5.1. Command path: nạp Aggregate để thay đổi
+### 5.1. Command Path: Loading an Aggregate to Mutate
 
 ```java
 record ConfirmOrder(OrderId orderId) {}
 
 final class OrderNotFound extends RuntimeException {
     OrderNotFound(OrderId id) {
-        super("Không tìm thấy đơn hàng: " + id);
+        super("Order not found: " + id);
     }
 }
 
@@ -199,9 +199,9 @@ public final class ConfirmOrderHandler {
 }
 ```
 
-`order.confirm()` là nơi kiểm tra trạng thái và invariant của Aggregate. Repository tải và lưu Aggregate; Unit of Work hoặc transaction manager bảo đảm thay đổi được commit theo ranh giới transaction phù hợp. Một số ORM tự theo dõi dirty checking nên `save()` có thể không cần thao tác rõ ràng; interface ở đây thể hiện ý định lưu và có thể được điều chỉnh theo persistence mechanism.
+`order.confirm()` is where the Aggregate's state and invariants are checked. The Repository loads and saves the Aggregate; the Unit of Work or transaction manager ensures changes commit within the appropriate transaction boundary. Some ORMs track dirty checking automatically so `save()` may not require an explicit call; the interface here expresses save intent and can be adapted to the persistence mechanism.
 
-### 5.2. Query path: truy vấn DTO để hiển thị
+### 5.2. Query Path: Querying DTOs for Display
 
 ```java
 import java.util.List;
@@ -219,54 +219,54 @@ public final class ListOrdersHandler {
 }
 ```
 
-Query handler không tải `Order` rồi duyệt từng Aggregate. Nó gọi một abstraction dành cho truy vấn và nhận đúng dữ liệu mà màn hình cần.
+The query handler does not load `Order` and iterate through each Aggregate. It invokes a query-dedicated abstraction and receives the exact data the screen needs.
 
-### 5.3. Sơ đồ hai đường đi
+### 5.3. Diagram of the Two Paths
 
 ```mermaid
 flowchart TD
-    A[HTTP/API hoặc UI] --> B{Loại use case}
-    B -->|Thay đổi nghiệp vụ| C[Command Handler]
+    A[HTTP/API or UI] --> B{Use case type}
+    B -->|Business mutation| C[Command Handler]
     C --> D[OrderRepository]
     D --> E[Load Order Aggregate]
-    E --> F[Thực hiện hành vi và kiểm tra invariant]
-    F --> G[Save trong transaction]
-    B -->|Đọc để hiển thị| H[Query Handler]
+    E --> F[Execute behavior and check invariants]
+    F --> G[Save in transaction]
+    B -->|Read for display| H[Query Handler]
     H --> I[OrderQueries]
     I --> J[SQL / Projection / Read Model]
     J --> K[OrderListItem DTO]
     K --> A
 ```
 
-Hai đường đi có thể cùng dùng một database. Việc tách interface và kết quả trả về đã đủ để làm rõ mục đích. Chỉ khi nhu cầu mở rộng, thông lượng hoặc tính độc lập dữ liệu yêu cầu, nhóm mới cần cân nhắc tách read store hoặc triển khai CQRS đầy đủ.
+Both paths can share one database. Separating the interfaces and return types is already sufficient to clarify intent. Only when scaling, throughput, or data independence requirements demand it should a team consider separating read stores or adopting full CQRS.
 
-## 6. Phân biệt Repository, DAO và Query Service
+## 6. Distinguishing Repository, DAO, and Query Service
 
-Các khái niệm này có thể dùng cùng công nghệ ở tầng hạ tầng nhưng khác nhau về vai trò.
+These concepts may share the same underlying infrastructure technologies, yet differ in role.
 
-| Thành phần | Trọng tâm | Kết quả thường trả về | Người sử dụng điển hình |
+| Component | Focus | Typical Result | Typical Consumer |
 |---|---|---|---|
-| Repository theo DDD | Tập hợp Aggregate Root | Aggregate Root | Application/domain-facing use case |
-| DAO | Truy cập dữ liệu hoặc bảng/record | Record, entity persistence hoặc dữ liệu thô | Persistence adapter hoặc service |
-| Query Service | Trả lời câu hỏi đọc cụ thể | DTO, projection, read model | Query handler, controller, UI |
-| Read Model | Cấu trúc dữ liệu tối ưu cho đọc | Dữ liệu đã chọn/tổng hợp | Màn hình, báo cáo, API đọc |
+| DDD Repository | Collection of Aggregate Roots | Aggregate Root | Application/domain-facing use case |
+| DAO | Data or table/record access | Record, persistence entity, or raw data | Persistence adapter or service |
+| Query Service | Answering specific read questions | DTO, projection, read model | Query handler, controller, UI |
+| Read Model | Data structure optimized for reading | Selected/aggregated data | Screens, reports, read APIs |
 
-DAO không phải khái niệm sai. Một Repository implementation có thể dùng DAO hoặc ORM ở bên dưới. Điểm quan trọng là không để API persistence chi tiết chảy ngược vào domain model và không dùng một Repository tổng quát làm nơi chứa mọi truy vấn hiển thị.
+DAO is not a wrong concept. A Repository implementation can use DAOs or an ORM underneath. What matters is preventing detailed persistence APIs from flowing back into the domain model and avoiding turning a single generic Repository into the dumping ground for every display query.
 
-## 7. Phân trang, lọc và sắp xếp ở query side
+## 7. Pagination, Filtering, and Sorting on the Query Side
 
-Màn hình danh sách thường cần phân trang ổn định và lọc theo nhiều điều kiện. Những thao tác này nên được thực hiện ở nơi dữ liệu được truy vấn, thay vì tải tất cả Aggregate về rồi lọc trong bộ nhớ.
+List screens typically require stable pagination and multi-condition filtering. These operations should be performed where data is queried rather than loading all Aggregates and filtering in memory.
 
-Ví dụ kiểu phân trang:
+Example pagination types:
 
 ```java
 import java.time.Instant;
 
 public record PageRequest(int page, int size) {
     public PageRequest {
-        if (page < 0) throw new IllegalArgumentException("page phải >= 0");
+        if (page < 0) throw new IllegalArgumentException("page must be >= 0");
         if (size <= 0 || size > 200) {
-            throw new IllegalArgumentException("size không hợp lệ");
+            throw new IllegalArgumentException("invalid size");
         }
     }
 
@@ -278,7 +278,7 @@ public record PageRequest(int page, int size) {
 public record OrderFilter(String status, Instant placedAfter, Instant placedBefore) {}
 ```
 
-Với dữ liệu thay đổi liên tục, phân trang theo `OFFSET` có thể khiến bản ghi bị lặp hoặc bỏ sót giữa các trang khi có đơn mới được thêm. Có thể dùng keyset pagination dựa trên cặp khóa sắp xếp ổn định, ví dụ `placedAt` và `orderId`:
+With continuously changing data, `OFFSET`-based pagination can cause records to duplicate or be skipped between pages when new orders arrive. Keyset pagination based on a stable sort key pair, such as `placedAt` and `orderId`, can be used:
 
 ```sql
 SELECT order_id, status, placed_at, total_amount, currency
@@ -289,144 +289,144 @@ ORDER BY placed_at DESC, order_id DESC
 LIMIT :pageSize;
 ```
 
-Cú pháp tuple comparison phụ thuộc hệ quản trị. Nếu không hỗ trợ, biểu diễn điều kiện tương đương bằng các mệnh đề so sánh. Keyset pagination phù hợp cho duyệt tuần tự dữ liệu lớn; nó không thay thế mọi trường hợp cần nhảy trực tiếp đến trang bất kỳ.
+Tuple comparison syntax depends on the database engine. If unsupported, express the equivalent condition using comparison clauses. Keyset pagination fits sequential traversal over large datasets; it does not cover every case where jumping directly to an arbitrary page is needed.
 
-Các tham số lọc và sắp xếp cần được xác thực. Tên cột hoặc hướng sort không nên nối trực tiếp từ chuỗi người dùng vào SQL. Dùng whitelist cho trường sắp xếp được hỗ trợ và parameter binding cho giá trị.
+Filter and sort parameters must be validated. Column names or sort directions should never be concatenated directly from user strings into SQL. Use a whitelist for supported sort fields and parameter binding for values.
 
-## 8. Tách query không có nghĩa là CQRS đầy đủ
+## 8. Separating Queries Does Not Mean Full CQRS
 
-CQRS (Command Query Responsibility Segregation) phân biệt mô hình xử lý command và query. Tư tưởng này có thể được áp dụng ở mức đơn giản: một interface tải Aggregate để thay đổi và một query service trả projection để đọc. Hai phía vẫn có thể dùng chung database, transaction boundary hoặc deployment.
+CQRS (Command Query Responsibility Segregation) distinguishes models that process commands from those that serve queries. This idea can be applied lightly: one interface loads Aggregates for mutation and a query service returns projections for reading. Both sides can still share the same database, transaction boundary, or deployment.
 
-CQRS đầy đủ thường có mô hình ghi và mô hình đọc riêng, có thể đồng bộ qua domain event hoặc integration event. Điều này hữu ích khi hệ thống có nhu cầu đọc lớn, cấu trúc truy vấn rất khác mô hình ghi hoặc cần scale hai phía độc lập. Nhưng nó kéo theo chi phí đồng bộ, vận hành, xử lý event trễ và dữ liệu cuối cùng nhất quán.
+Full CQRS often has separate write and read models, potentially synchronized via domain events or integration events. This is helpful when the system has heavy read traffic, query structures differ vastly from write models, or both sides must scale independently. However, it brings synchronization, operational, delayed-event handling, and eventual consistency costs.
 
-Không nên triển khai event sourcing, message broker hoặc database đọc riêng chỉ vì muốn tách một truy vấn danh sách khỏi Repository. Bắt đầu bằng cách tách trách nhiệm và đo nhu cầu thực tế.
+Do not introduce event sourcing, message brokers, or a separate read database merely to split a list query out of a Repository. Start by separating responsibilities and measuring real needs.
 
-### 8.1. Một database, hai abstraction
+### 8.1. One Database, Two Abstractions
 
-Ở mức đơn giản, `OrderRepository` và `OrderQueries` có thể có implementation cùng đọc/ghi một database quan hệ. Repository dùng ORM để tái tạo Aggregate; Query Service dùng SQL projection để trả DTO. Không cần hai database hoặc hai bộ dữ liệu đồng bộ.
+At a simple level, `OrderRepository` and `OrderQueries` can have implementations reading/writing the same relational database. The Repository uses an ORM to reconstitute Aggregates; the Query Service uses SQL projections to return DTOs. Two databases or two synchronized datasets are not required.
 
-### 8.2. Read store riêng và eventual consistency
+### 8.2. Separate Read Stores and Eventual Consistency
 
-Nếu dùng read store riêng, dữ liệu đọc có thể chậm hơn dữ liệu ghi trong một khoảng thời gian. Ví dụ, command vừa xác nhận đơn nhưng dashboard chưa hiển thị trạng thái mới vì projection chưa xử lý event.
+When using a separate read store, read data can lag behind write data for a window of time. For instance, a command just confirmed an order, yet the dashboard still shows the old status because the projection has not processed the event yet.
 
-Khi đó, cần quyết định:
+In that case, decide:
 
-- Màn hình nào chấp nhận eventual consistency?
-- Màn hình nào cần đọc lại từ write store sau command?
-- Có cần trả version hoặc timestamp của projection không?
-- Làm sao xử lý event trùng, sai thứ tự hoặc thất bại?
-- Có cơ chế rebuild read model và đối soát dữ liệu không?
+- Which screens accept eventual consistency?
+- Which screens must read back from the write store after a command?
+- Should the projection return a version or timestamp?
+- How are duplicate, out-of-order, or failed events handled?
+- Is there a mechanism to rebuild read models and reconcile data?
 
-Một số use case có thể trả trạng thái vừa cập nhật trực tiếp từ command response, trong khi màn hình tổng hợp chấp nhận cập nhật chậm. Quyết định phải dựa trên kỳ vọng nghiệp vụ.
+Some use cases can return the newly updated state directly in the command response, while summary dashboards tolerate slightly delayed updates. Decisions must be grounded in business expectations.
 
-### 8.3. Không dùng projection làm nguồn quyết định invariant
+### 8.3. Do Not Use Projections as the Source for Invariant Decisions
 
-Read model có thể được cập nhật trễ hoặc chỉ chứa một phần dữ liệu. Vì vậy, kết quả query phù hợp để hiển thị, tìm kiếm hoặc gợi ý cho người dùng, nhưng không nên là căn cứ duy nhất để chấp nhận một thay đổi quan trọng.
+Read models may lag or contain only partial data. Thus, query results are appropriate for display, search, or user hints, but should not be the sole basis for approving an important mutation.
 
-Ví dụ, màn hình có thể hiển thị tồn kho khả dụng là 3 tại thời điểm đọc. Trước khi command giữ 2 sản phẩm được xử lý, một đơn khác có thể đã giữ mất 2 sản phẩm. Inventory phải kiểm tra lại số lượng trong Aggregate hoặc cơ chế ghi có thẩm quyền của nó khi xử lý `ReserveInventory`. Nếu chỉ tin projection, hệ thống có thể bán vượt tồn kho.
+For example, a screen might show available stock as 3 at read time. Before a command to reserve 2 items runs, another order might already reserve 2 items. Inventory must re-check quantities inside its Aggregate or authoritative write mechanism when handling `ReserveInventory`. Relying solely on a projection could cause overselling.
 
-Quy tắc này cũng áp dụng cho hạn mức tín dụng, số chỗ còn trống, trạng thái thanh toán và quyền phê duyệt. Query side có thể hỗ trợ trải nghiệm người dùng; quyết định cuối cùng phải được bảo vệ ở nơi sở hữu invariant, trong transaction hoặc cơ chế concurrency phù hợp.
+This rule applies equally to credit limits, remaining seats, payment status, and approval permissions. The query side supports user experience; final decisions must be protected where invariants live, inside appropriate transactions or concurrency controls.
 
-## 9. Transaction và quyền sở hữu Aggregate
+## 9. Transactions and Aggregate Ownership
 
-Repository không nên làm cho application layer quên ranh giới transaction. Một use case thay đổi Aggregate thường cần:
+Repositories should not cause the application layer to forget transaction boundaries. A use case modifying an Aggregate usually needs to:
 
-1. Bắt đầu transaction phù hợp.
-2. Tải Aggregate Root qua Repository.
-3. Gọi hành vi nghiệp vụ.
-4. Lưu thay đổi và phát domain event theo cơ chế an toàn.
-5. Commit transaction.
+1. Start an appropriate transaction.
+2. Load the Aggregate Root via the Repository.
+3. Invoke business behavior.
+4. Save changes and emit domain events safely.
+5. Commit the transaction.
 
-Nếu use case cần thay đổi nhiều Aggregate, cần xem xét lại ranh giới nghiệp vụ. Không nên mặc định tải nhiều Aggregate rồi giữ tất cả trong một transaction lớn. Có thể cần quy trình phối hợp, domain event hoặc eventual consistency.
+If a use case needs to modify multiple Aggregates, reconsider business boundaries. Avoid loading multiple Aggregates by default and holding them all in one large transaction. Coordinating workflows, domain events, or eventual consistency may be needed.
 
-Query Service thường không cần tải Aggregate hoặc giữ transaction ghi. Tuy nhiên, truy vấn báo cáo có thể cần snapshot nhất quán hoặc transaction read-only tùy database và yêu cầu dữ liệu. “Read” không có nghĩa là không cần quan tâm transaction isolation.
+Query Services typically do not need to load Aggregates or hold write transactions. However, reporting queries may require consistent snapshots or read-only transactions depending on the database and data requirements. "Read" does not mean transaction isolation can be ignored.
 
-## 10. Kiểm soát truy cập và dữ liệu nhạy cảm ở query side
+## 10. Access Control and Sensitive Data on the Query Side
 
-Projection chỉ chứa trường cần thiết giúp giảm nguy cơ trả dữ liệu thừa, nhưng không tự đảm bảo bảo mật. Query Service vẫn phải áp dụng:
+Projections containing only needed fields reduce the risk of over-exposing data, but do not guarantee security on their own. Query Services must still enforce:
 
-- Phân quyền theo người dùng, vai trò và tenant.
-- Bộ lọc phạm vi dữ liệu trước khi trả kết quả.
-- Chính sách che hoặc loại bỏ dữ liệu cá nhân không cần cho màn hình.
-- Parameter binding và whitelist cho bộ lọc/sắp xếp.
-- Giới hạn kích thước trang và kiểm soát truy vấn tốn kém.
-- Audit hoặc logging phù hợp với truy vấn nhạy cảm.
+- Authorization by user, role, and tenant.
+- Data scope filters before returning results.
+- Policies for masking or omitting personal data unnecessary for the screen.
+- Parameter binding and whitelists for filters/sorting.
+- Page size limits and controls on expensive queries.
+- Auditing or logging appropriate for sensitive queries.
 
-Ví dụ, `tenantId` nên được lấy từ ngữ cảnh xác thực đã được kiểm tra, không tin giá trị tenant do client tùy ý gửi. Nếu query join nhiều context hoặc bảng, cần đảm bảo việc lọc quyền áp dụng xuyên suốt dữ liệu trả về.
+For example, `tenantId` should come from a verified authentication context rather than trusting an arbitrary tenant value sent by the client. If a query joins multiple contexts or tables, ensure permission filtering applies consistently across all returned data.
 
-## 11. Những sai lầm thường gặp
+## 11. Common Mistakes
 
-- **Dùng Repository tải Aggregate cho mọi màn hình:** làm tăng số object, truy vấn phụ và coupling với domain model.
-- **Dùng Repository như query builder tổng quát:** interface chứa quá nhiều bộ lọc và projection khiến trách nhiệm Aggregate bị mờ.
-- **Tạo Repository cho mọi bảng:** làm lộ cấu trúc persistence và bỏ qua ranh giới Aggregate Root.
-- **Trả Aggregate trực tiếp qua API:** có thể làm lộ field nội bộ, lazy relationship hoặc cấu trúc miền không dành cho client.
-- **Dùng DTO làm domain entity:** mô hình miền bị chi phối bởi cấu trúc request/response.
-- **Đưa logic nghiệp vụ vào Query Service:** truy vấn đọc không nên trở thành nơi thay đổi trạng thái hoặc quyết định invariant.
-- **Lọc và phân trang trong bộ nhớ:** tải quá nhiều dữ liệu và không tận dụng khả năng truy vấn của database.
-- **Nhầm tách query với CQRS phân tán:** triển khai hạ tầng phức tạp trước khi có nhu cầu.
-- **Không tính eventual consistency:** màn hình có thể hiển thị dữ liệu cũ sau một command và gây hiểu nhầm cho người dùng.
-- **Bỏ qua phân quyền ở projection:** query nhanh nhưng có thể trả dữ liệu của tenant hoặc vai trò khác.
-- **Không có giới hạn trang:** truy vấn có thể trả lượng dữ liệu rất lớn và gây quá tải.
+- **Using Repositories to load Aggregates for every screen:** increases object allocations, extra queries, and coupling to the domain model.
+- **Using Repositories as general-purpose query builders:** interfaces accumulate excessive filters and projections, obscuring Aggregate responsibilities.
+- **Creating a Repository for every table:** exposes persistence layout and bypasses Aggregate Root boundaries.
+- **Returning Aggregates directly from APIs:** can expose internal fields, lazy relationships, or domain structures not meant for clients.
+- **Using DTOs as domain entities:** causes request/response structures to dictate the domain model.
+- **Putting business logic into Query Services:** read queries should not mutate state or enforce invariants.
+- **Filtering and paginating in memory:** loads excessive data and fails to leverage database query capabilities.
+- **Confusing query separation with distributed CQRS:** introducing complex infrastructure before real need exists.
+- **Ignoring eventual consistency:** screens may display stale data after a command and confuse users.
+- **Omitting authorization checks in projections:** fast queries can still leak data across tenants or roles.
+- **Lacking page size limits:** queries can return massive datasets and overload the system.
 
-## 12. Quy trình quyết định nên dùng Repository hay Query Service
+## 12. Process for Deciding Between Repository and Query Service
 
-Khi thiết kế một use case, hãy đặt các câu hỏi sau:
+When designing a use case, ask the following questions:
 
-1. Use case có cần thay đổi trạng thái nghiệp vụ không?
-2. Có cần kiểm tra invariant hoặc gọi hành vi của Aggregate không?
-3. Kết quả cần là Aggregate Root hay một hình chiếu dữ liệu cho màn hình?
-4. Màn hình cần những trường nào, có cần join hoặc tổng hợp từ nhiều nguồn không?
-5. Có cần lọc, sắp xếp, phân trang hoặc tìm kiếm toàn văn không?
-6. Dữ liệu đọc có thể trễ so với write model không?
-7. Quy tắc phân quyền và tenant được áp dụng ở đâu?
-8. Có cần read store riêng hay một projection trên cùng database đã đủ?
+1. Does the use case need to change business state?
+2. Does it need to check invariants or invoke Aggregate behaviors?
+3. Should the result be an Aggregate Root or a data projection for a screen?
+4. Which fields does the screen need, and must it join or aggregate across sources?
+5. Does it require filtering, sorting, pagination, or full-text search?
+6. Can read data lag behind the write model?
+7. Where are authorization and tenant rules enforced?
+8. Is a separate read store needed, or is a projection on the same database sufficient?
 
 ```mermaid
 flowchart TD
-    A[Use case cần dữ liệu] --> B{Có thay đổi trạng thái miền?}
-    B -->|Có| C[Repository tải Aggregate Root]
-    C --> D[Gọi hành vi và kiểm tra invariant]
-    D --> E[Lưu trong transaction]
-    B -->|Không| F{Chỉ cần dữ liệu hiển thị/tổng hợp?}
-    F -->|Có| G[Query Service]
-    G --> H[Projection hoặc Read Model]
-    H --> I[DTO cho UI/API]
-    F -->|Không rõ| J[Làm rõ mục tiêu và quy tắc use case]
+    A[Use case needs data] --> B{Mutates domain state?}
+    B -->|Yes| C[Repository loads Aggregate Root]
+    C --> D[Invoke behavior and check invariants]
+    D --> E[Save in transaction]
+    B -->|No| F{Only needs display/aggregated data?}
+    F -->|Yes| G[Query Service]
+    G --> H[Projection or Read Model]
+    H --> I[DTO for UI/API]
+    F -->|Unclear| J[Clarify use case goal and rules]
 ```
 
-Quy trình này là hướng dẫn suy nghĩ, không phải quy tắc cứng. Có use case đọc cần Aggregate vì phải thực hiện một hành vi có ý nghĩa ngay sau đó; cũng có use case command cần một số dữ liệu tham chiếu từ query service trước khi tải Aggregate. Điều quan trọng là xác định rõ dữ liệu nào phục vụ quyết định nghiệp vụ và dữ liệu nào chỉ phục vụ trình bày.
+This flow is a thinking guide, not a rigid rule. Some read use cases need an Aggregate because a meaningful behavior follows immediately; some command use cases fetch reference data from a query service before loading an Aggregate. What matters is clearly distinguishing data used for business decisions from data used solely for presentation.
 
-## 13. Checklist thiết kế Repository và truy vấn hiển thị
+## 13. Checklist for Designing Repositories and Display Queries
 
-Trước khi hoàn thiện một use case, hãy kiểm tra:
+Before finalizing a use case, check:
 
-- [ ] Repository tập trung tải/lưu Aggregate Root cần cho hành vi nghiệp vụ.
-- [ ] Application Service gọi hành vi của Aggregate thay vì sửa trực tiếp dữ liệu lưu trữ.
-- [ ] Truy vấn chỉ phục vụ hiển thị trả DTO hoặc projection phù hợp.
-- [ ] Query Service không làm lộ Aggregate mutable hoặc object graph nội bộ.
-- [ ] Truy vấn chọn đúng trường cần thiết và thực hiện lọc/phân trang ở database khi phù hợp.
-- [ ] Đã kiểm tra nguy cơ N+1 và tải quan hệ không cần thiết.
-- [ ] Bộ lọc, sort, tenant và phân quyền được xác thực.
-- [ ] Transaction của command bảo vệ thay đổi Aggregate.
-- [ ] Yêu cầu nhất quán của query được xác định rõ.
-- [ ] Chỉ triển khai read store riêng/CQRS khi có nhu cầu cụ thể.
-- [ ] DTO và read model không bị nhầm với domain model.
+- [ ] Repositories focus on loading/saving Aggregate Roots needed for business behavior.
+- [ ] Application Services invoke Aggregate behaviors instead of modifying stored data directly.
+- [ ] Display-only queries return appropriate DTOs or projections.
+- [ ] Query Services do not expose mutable Aggregates or internal object graphs.
+- [ ] Queries select only needed fields and perform filtering/pagination in the database where appropriate.
+- [ ] Risk of N+1 queries and unnecessary association loading has been checked.
+- [ ] Filters, sorting, tenant scope, and authorization are validated.
+- [ ] Command transactions protect Aggregate mutations.
+- [ ] Query consistency requirements are clearly defined.
+- [ ] Separate read stores/CQRS are introduced only when concrete needs exist.
+- [ ] DTOs and read models are not confused with domain models.
 
-## 14. Câu hỏi tự kiểm tra
+## 14. Self-Check Questions
 
-1. Repository trong DDD có trách nhiệm chính là gì?
-2. Vì sao Repository thường được định nghĩa theo Aggregate Root thay vì từng bảng?
-3. Khác biệt giữa nạp Aggregate để thay đổi và truy vấn DTO để hiển thị là gì?
-4. Vì sao dùng Aggregate cho màn hình danh sách có thể gây N+1 và tải thừa dữ liệu?
-5. Query Service và Read Model khác nhau ở vai trò nào?
-6. Một ứng dụng có cần database riêng cho read model ngay khi tách Query Service không?
-7. Khi nào nên cân nhắc CQRS đầy đủ và những chi phí nhất quán nào đi kèm?
-8. Vì sao application layer cần điều phối transaction khi tải và lưu Aggregate?
-9. Query Service cần bảo vệ tenant và quyền truy cập như thế nào?
-10. Với màn hình danh sách đơn hàng và use case xác nhận đơn, bạn sẽ thiết kế hai đường đi dữ liệu ra sao?
+1. What is the primary responsibility of a Repository in DDD?
+2. Why are Repositories typically defined by Aggregate Root rather than by table?
+3. What is the difference between loading an Aggregate for mutation and querying DTOs for display?
+4. Why can using Aggregates for a list screen cause N+1 queries and over-fetching?
+5. How do a Query Service and a Read Model differ in role?
+6. Does an application need a separate database for read models as soon as it separates a Query Service?
+7. When should full CQRS be considered, and what consistency costs come with it?
+8. Why does the application layer need to coordinate transactions when loading and saving Aggregates?
+9. How should a Query Service protect tenant boundaries and access permissions?
+10. For an order list screen and an order confirmation use case, how would you design the two data paths?
 
-## Kết luận
+## Conclusion
 
-Repository trong DDD phục vụ việc nạp và lưu Aggregate Root để thực hiện hành vi nghiệp vụ. Truy vấn phục vụ hiển thị có mục tiêu khác: trả đúng dữ liệu mà màn hình hoặc báo cáo cần, thường dưới dạng DTO, projection hoặc read model. Tách hai trách nhiệm giúp Aggregate tập trung bảo vệ invariant, còn query side được tối ưu cho lọc, sắp xếp, phân trang và tổng hợp.
+Repositories in DDD serve loading and saving Aggregate Roots to execute business behavior. Display queries have a different objective: returning the exact data a screen or report needs, typically as DTOs, projections, or read models. Separating these two responsibilities allows Aggregates to focus on protecting invariants while the query side is optimized for filtering, sorting, pagination, and aggregation.
 
-Hãy bắt đầu bằng cách xác định use case đang đọc để thay đổi hay đọc để trình bày. Dùng Repository cho đường đi cần Aggregate; dùng Query Service cho đường đi cần dữ liệu đọc chuyên biệt. Có thể triển khai cả hai trên cùng database trước, rồi chỉ mở rộng sang CQRS hoặc read store riêng khi yêu cầu về tải, cấu trúc truy vấn và tính nhất quán thực sự cần thiết.
+Start by identifying whether a use case reads to mutate or reads to present. Use a Repository for paths requiring Aggregates; use a Query Service for paths needing specialized read data. Both can be implemented on the same database initially, scaling out to CQRS or separate read stores only when load, query structure, and consistency requirements genuinely demand it.

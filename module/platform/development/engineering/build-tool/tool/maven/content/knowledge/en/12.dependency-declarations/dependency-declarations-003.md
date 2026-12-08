@@ -1,8 +1,8 @@
-# Đọc POM của thư viện để hiểu các phụ thuộc đi kèm
+# Reading a Library's POM to Understand Its Accompanying Dependencies
 
-## 1. Vì sao thêm một thư viện lại kéo theo nhiều JAR?
+## 1. Why Does Adding One Library Pull In Multiple JARs?
 
-Giả sử dự án của bạn chỉ khai một dependency:
+Suppose your project declares only one dependency:
 
 ```xml
 <dependency>
@@ -12,38 +12,38 @@ Giả sử dự án của bạn chỉ khai một dependency:
 </dependency>
 ```
 
-Tuy nhiên, `greeter-lib` cũng dùng một thư viện khác là `shared-model`. Khi Maven resolve dependency, nó không chỉ tải JAR của `greeter-lib`; Maven còn đọc **POM mô tả artifact `greeter-lib`** để tìm những dependency mà thư viện khai báo. Các dependency đủ điều kiện có thể đi vào classpath của ứng dụng dưới dạng **phụ thuộc bắc cầu (*transitive dependencies*)**.
+However, `greeter-lib` also uses another library, `shared-model`. When Maven resolves a dependency, it does not only download the `greeter-lib` JAR; Maven also reads the **POM describing the `greeter-lib` artifact** to find the dependencies that library declares. Eligible dependencies can enter the application's classpath as **transitive dependencies**.
 
 ```text
-consumer-app (ứng dụng của bạn)
+consumer-app (your application)
     |
     +-- greeter-lib:1.0.0          ← direct dependency
             |
             +-- shared-model:1.0.0 ← transitive dependency
 ```
 
-Chính POM của `greeter-lib`, không phải việc Maven tự quét bytecode trong JAR để tìm các lệnh `import`, cung cấp khai báo giúp Maven đi tiếp đến `shared-model`.
+It is `greeter-lib`'s POM—not Maven scanning bytecode inside the JAR for `import` statements—that provides the declaration enabling Maven to follow through to `shared-model`.
 
-Mục tiêu bài học:
+Lesson objectives:
 
-1. Biết tìm và đọc đúng file `.pom` của một artifact cùng phiên bản đã resolve.
-2. Phân biệt thông tin **được khai trong POM của thư viện** với dependency **thực sự có trong cây của ứng dụng**.
-3. Hiểu tác động của `scope`, `optional`, `exclusions`, `dependencyManagement`, BOM, parent POM và cơ chế chọn phiên bản.
-4. Dùng `mvn dependency:tree` để đối chiếu, điều tra các đường đi tới dependency bất ngờ.
-5. Thực hành một dự án Java 17 gồm ba module, cho thấy một dependency duy nhất có thể đưa theo dependency thứ hai.
+1. Know how to locate and read the exact `.pom` file of an artifact matching the resolved version.
+2. Distinguish information **declared in the library's POM** from dependencies **actually present in the application's tree**.
+3. Understand the impact of `scope`, `optional`, `exclusions`, `dependencyManagement`, BOMs, parent POMs, and version selection mechanisms.
+4. Use `mvn dependency:tree` to cross-check and investigate paths leading to unexpected dependencies.
+5. Practice with a three-module Java 17 project demonstrating how a single dependency can bring along a second dependency.
 
-## 2. Maven dựa vào metadata nào?
+## 2. What Metadata Does Maven Rely On?
 
-Một tọa độ artifact thường được biểu diễn bởi **groupId:artifactId:version**, kèm `type`/`classifier` khi cần. Khi bạn khai dependency tới `dev.learning:greeter-lib:1.0.0`, Maven có thể tải hai loại file riêng từ repository:
+Artifact coordinates are usually represented by **groupId:artifactId:version**, accompanied by `type`/`classifier` when needed. When you declare a dependency on `dev.learning:greeter-lib:1.0.0`, Maven may download two separate file types from the repository:
 
 ```text
-greeter-lib-1.0.0.jar   ← class/resource của thư viện
-greeter-lib-1.0.0.pom   ← metadata khai báo project và dependencies
+greeter-lib-1.0.0.jar   ← classes/resources of the library
+greeter-lib-1.0.0.pom   ← metadata declaring the project and its dependencies
 ```
 
-File có đuôi `.pom` về cơ bản là XML theo Maven Project Object Model. Tên đuôi file trong Maven repository thường là `.pom`, còn khi lập trình trong source repository nó thường mang tên `pom.xml`.
+A `.pom` file is fundamentally XML following the Maven Project Object Model. Its file extension in a Maven repository is normally `.pom`, whereas during development in a source repository it is normally named `pom.xml`.
 
-Một phần POM có thể trông như sau:
+Part of a POM may look like this:
 
 ```xml
 <project xmlns="http://maven.apache.org/POM/4.0.0">
@@ -62,17 +62,17 @@ Một phần POM có thể trông như sau:
 </project>
 ```
 
-Đây là ví dụ về **POM rút gọn**, không phải bằng chứng một artifact công khai có thật. Trong dự án thực, POM có thể chứa `<parent>`, `<properties>`, `<dependencyManagement>`, `<profiles>`, `<repositories>`, `<build>`, metadata license... Muốn suy ra chính xác bản dependency sẽ được dùng, đôi khi cần đọc thêm POM cha, BOM và POM của chính ứng dụng.
+This is an example of a **condensed POM**, not proof that a real public artifact exists. In real projects, a POM may contain `<parent>`, `<properties>`, `<dependencyManagement>`, `<profiles>`, `<repositories>`, `<build>`, license metadata, etc. To deduce the exact dependency versions that will be used, you sometimes also need to read the parent POM, BOMs, and the application's own POM.
 
-Điều quan trọng nhất: **POM của thư viện cho biết thư viện đề xuất hoặc khai báo những dependency nào; cây dependency đã resolve của ứng dụng cho biết Maven cuối cùng chọn những artifact nào.** Hai danh sách này không nhất thiết trùng nhau.
+Most importantly: **the library's POM states which dependencies the library proposes or declares; the application's resolved dependency tree states which artifacts Maven ultimately selected.** These two lists do not necessarily match.
 
-## 3. Tìm đúng POM của thư viện ở đâu?
+## 3. Where to Find the Right Library POM?
 
-### 3.1. Trong Maven local repository
+### 3.1. In the Maven Local Repository
 
-Maven mặc định lưu artifact đã tải hoặc cài tại local repository trong thư mục `~/.m2/repository` của người dùng (có thể được đổi qua settings hoặc tham số Maven).
+By default, Maven stores downloaded or installed artifacts in the local repository inside the user's `~/.m2/repository` directory (which can be changed via settings or Maven parameters).
 
-Quy tắc chuyển GAV thành đường dẫn:
+Rule for turning GAV into a path:
 
 ```text
 groupId         dev.learning       → dev/learning/
@@ -81,34 +81,34 @@ version         1.0.0              → 1.0.0/
 POM file                            greeter-lib-1.0.0.pom
 ```
 
-Vị trí thường thấy trên Linux/macOS:
+Typical location on Linux/macOS:
 
 ```text
 ~/.m2/repository/dev/learning/greeter-lib/1.0.0/greeter-lib-1.0.0.pom
 ```
 
-Trên Windows:
+On Windows:
 
 ```text
 %USERPROFILE%\.m2\repository\dev\learning\greeter-lib\1.0.0\greeter-lib-1.0.0.pom
 ```
 
-Đường dẫn Windows ở trên giả định local repository dùng vị trí mặc định. Nếu tổ chức cấu hình repository khác, hãy kiểm tra `settings.xml`, biến môi trường hoặc tham số CLI thích hợp thay vì cố đọc một file không tồn tại.
+The Windows path above assumes the local repository uses the default location. If your organization configures a different repository location, check `settings.xml`, environment variables, or appropriate CLI parameters instead of trying to read a nonexistent file.
 
-**Lưu ý:** không nên sửa trực tiếp file `.pom` trong local repository để “sửa dependency”; thay đổi đó không tái lập được trên máy khác và có thể bị ghi đè khi artifact được tải lại. Hãy sửa POM của project bạn quản lý hoặc dùng cơ chế dependency management/exclusion có chủ đích.
+**Note:** do not edit `.pom` files directly in the local repository to "fix a dependency"; such edits are not reproducible on other machines and can be overwritten when the artifact is re-downloaded. Edit the POM of the project you manage or use deliberate dependency management/exclusion mechanisms.
 
-### 3.2. Trên remote Maven repository
+### 3.2. On a Remote Maven Repository
 
-Nếu artifact được publish lên Maven Central hoặc repository nội bộ, metadata POM thường nằm tại đường dẫn dạng:
+If an artifact is published to Maven Central or an internal repository, the POM metadata normally resides at a path like:
 
 ```text
 https://repo.example.invalid/repository/maven-public/
     dev/learning/greeter-lib/1.0.0/greeter-lib-1.0.0.pom
 ```
 
-URL trên chỉ minh họa; `example.invalid` không phải endpoint tải được. Với artifact công khai, bạn có thể dùng giao diện repository hoặc URL POM từ repository chính thức. Với repository private, Maven có thể cần credentials trong `settings.xml`.
+The URL above is only illustrative; `example.invalid` is not a downloadable endpoint. For public artifacts, you can use the repository UI or the POM URL from the official repository. For private repositories, Maven may require credentials in `settings.xml`.
 
-Bạn cũng có thể yêu cầu Maven Dependency Plugin resolve một POM cụ thể, nếu artifact đó tồn tại trong repository đã cấu hình:
+You can also ask the Maven Dependency Plugin to resolve a specific POM, if that artifact exists in a configured repository:
 
 ```bash
 mvn org.apache.maven.plugins:maven-dependency-plugin:3.8.1:get \
@@ -116,32 +116,32 @@ mvn org.apache.maven.plugins:maven-dependency-plugin:3.8.1:get \
   -Dtransitive=false
 ```
 
-Dòng lệnh trên dành cho **Bash** với ký tự nối dòng `\`; trên PowerShell hãy gõ trên một dòng hoặc dùng cú pháp nối dòng của PowerShell:
+The command line above is for **Bash** with the `\` line-continuation character; in PowerShell, type it on one line or use PowerShell's line-continuation syntax:
 
 ```powershell
 mvn org.apache.maven.plugins:maven-dependency-plugin:3.8.1:get -Dartifact=dev.learning:greeter-lib:1.0.0:pom -Dtransitive=false
 ```
 
-Cú pháp artifact có dạng `groupId:artifactId:version[:packaging[:classifier]]`. `pom` chọn artifact kiểu POM; `-Dtransitive=false` yêu cầu **không** resolve toàn bộ cây dependency khi thực hiện thao tác lấy artifact. Ví dụ `dev.learning` chỉ có thể thực hiện sau khi bạn publish hoặc `mvn install` các module mẫu ở phần thực hành.
+The artifact syntax is `groupId:artifactId:version[:packaging[:classifier]]`. `pom` selects the POM-type artifact; `-Dtransitive=false` tells it **not** to resolve the entire dependency tree while fetching the artifact. The `dev.learning` example can only be executed after you publish or `mvn install` the sample modules in the hands-on section.
 
-### 3.3. Đọc đúng **phiên bản**
+### 3.3. Reading the Exact **Version**
 
-Nếu ứng dụng giải quyết `greeter-lib:1.0.0` mà bạn mở POM của `greeter-lib:1.1.0`, danh sách dependencies có thể đã thay đổi. Tương tự, cùng `artifactId` nhưng khác `groupId` có thể là một thư viện hoàn toàn khác. Khi tra cứu, luôn ghi lại **groupId, artifactId, version, type, classifier và repository đang dùng** nếu có khác biệt.
+If the application resolves `greeter-lib:1.0.0` while you open the POM of `greeter-lib:1.1.0`, the dependency list may have changed. Similarly, the same `artifactId` with a different `groupId` can be an entirely different library. When looking things up, always record **groupId, artifactId, version, type, classifier, and the repository in use** if there are differences.
 
-## 4. Đọc POM theo thứ tự nào để hiểu dependency?
+## 4. In What Order Should You Read a POM to Understand Dependencies?
 
-Khi mở file POM của thư viện, hãy đọc theo các bước:
+When opening a library's POM file, read in these steps:
 
-1. **Xác định tọa độ project:** `<groupId>`, `<artifactId>`, `<version>`, `<packaging>`. Nếu thiếu `groupId` hoặc `version` ở cấp project, xem `<parent>`.
-2. **Tìm `<dependencies>`:** đây là những dependency được project trực tiếp khai báo. Ghi lại tọa độ, `scope`, `optional`, `type`, `classifier` và `exclusions` nếu có.
-3. **Tìm `<dependencyManagement>`:** các khai báo ở đây có thể cung cấp/điều phối version và scope khi một dependency thực sự được sử dụng; **không tự bổ sung tất cả artifact ở đây vào classpath**.
-4. **Kiểm tra `<parent>` và `<properties>`:** version có thể là `${some.version}`, hoặc dependency được kế thừa từ parent. Đọc biểu thức XML mà chưa resolve property có thể khiến bạn kết luận sai version.
-5. **Kiểm tra BOM imports:** một POM khác với `type=pom` và `scope=import` trong `dependencyManagement` có thể quản lý version cho cả nhóm thư viện.
-6. **Đối chiếu với ứng dụng:** dùng `dependency:tree` trên POM ứng dụng vì scope, exclusions, dependency management và xung đột version của consumer quyết định cây cuối cùng.
+1. **Identify project coordinates:** `<groupId>`, `<artifactId>`, `<version>`, `<packaging>`. If `groupId` or `version` is missing at the project level, check `<parent>`.
+2. **Locate `<dependencies>`:** these are the dependencies directly declared by the project. Note coordinates, `scope`, `optional`, `type`, `classifier`, and `exclusions` if present.
+3. **Locate `<dependencyManagement>`:** entries here can provide/coordinate versions and scopes when a dependency is actually used; **they do not automatically add every listed artifact to the classpath**.
+4. **Check `<parent>` and `<properties>`:** versions may be `${some.version}`, or dependencies may be inherited from the parent. Reading XML expressions without resolving properties can lead you to the wrong version conclusion.
+5. **Check BOM imports:** another POM with `type=pom` and `scope=import` in `dependencyManagement` can manage versions for an entire group of libraries.
+6. **Cross-check with the application:** run `dependency:tree` on the application POM because the consumer's scope, exclusions, dependency management, and version conflicts determine the final tree.
 
-### Phân biệt `dependencies` và `dependencyManagement`
+### Distinguishing `dependencies` and `dependencyManagement`
 
-Ví dụ POM có:
+Suppose a POM has:
 
 ```xml
 <dependencyManagement>
@@ -155,26 +155,26 @@ Ví dụ POM có:
 </dependencyManagement>
 ```
 
-Điều đó **không có nghĩa** `transport-api:4.2.0` tự xuất hiện trong runtime classpath. Khi `transport-api` được dùng theo một khai báo dependency hoặc xuất hiện transitively, quản lý dependency có thể ảnh hưởng version được chọn. Cấu hình `dependencyManagement` của chính consumer có thể ghi đè việc chọn version của dependency bắc cầu. Cơ chế này khác việc khai một dependency trực tiếp.
+That **does not mean** `transport-api:4.2.0` automatically appears on the runtime classpath. When `transport-api` is used via a dependency declaration or appears transitively, dependency management can affect the selected version. The consumer's own `dependencyManagement` configuration can override version selection for transitive dependencies. This mechanism differs from declaring a direct dependency.
 
-Phần `dependencyManagement` **không điều khiển transitives của Maven plugin** trong `<build><plugins>`. Dependency dùng để chạy compiler/test plugin là một hệ thống riêng với project dependencies; đừng nghĩ thêm `dependencyManagement` của ứng dụng chắc chắn sửa được dependency của một plugin.
+The `dependencyManagement` section **does not control transitives of Maven plugins** in `<build><plugins>`. Dependencies used to run compiler/test plugins belong to a separate system from project dependencies; do not assume adding application `dependencyManagement` will definitely fix a plugin's dependency.
 
-## 5. Tại sao một dependency trong POM chưa chắc đi theo consumer?
+## 5. Why Might a Dependency in a POM Not Follow Along to the Consumer?
 
-Maven không đưa mọi khai báo bên trong POM thư viện vào classpath của ứng dụng theo cùng một cách. Một số thông tin cần đọc cẩn thận:
+Maven does not place every declaration inside a library's POM onto the application's classpath in the same way. Several fields must be read carefully:
 
-| Trường trong `<dependency>` | Ý nghĩa | Tác động thường gặp đối với consumer |
+| Field in `<dependency>` | Meaning | Common Impact on Consumer |
 | --- | --- | --- |
-| `<scope>compile</scope>` | Cần cho biên dịch và chạy; là scope mặc định nếu không chỉ định | Có khả năng xuất hiện transitively ở classpath phù hợp |
-| `<scope>runtime</scope>` | Không cần để compile mã chính của thư viện, nhưng cần khi chạy | Có thể xuất hiện ở runtime/test classpath của consumer |
-| `<scope>provided</scope>` | Thư viện kỳ vọng môi trường cung cấp dependency | Thông thường không truyền như transitive dependency đến consumer |
-| `<scope>test</scope>` | Dành cho biên dịch/chạy test của thư viện | Không truyền xuống consumer trong việc dùng thư viện bình thường |
-| `<optional>true</optional>` | Dependency tùy chọn của thư viện | Không được tự động kéo qua dependency tới thư viện đó |
-| `<exclusions>` | Loại một transitive dependency ở nhánh được chỉ định | Một đường đến artifact bị chặn; artifact vẫn có thể đi vào từ nhánh khác |
-| `<type>`, `<classifier>` | Chọn dạng artifact khác JAR mặc định nếu cần | Ảnh hưởng artifact nào được resolve; không suy từ artifactId |
-| `<version>` | Version mà tác giả thư viện khai | Có thể bị mediation hoặc dependencyManagement của consumer thay đổi |
+| `<scope>compile</scope>` | Needed for compiling and running; the default scope if unspecified | Likely to appear transitively on matching classpaths |
+| `<scope>runtime</scope>` | Not needed to compile the library's main code, but needed at runtime | Can appear on the consumer's runtime/test classpath |
+| `<scope>provided</scope>` | Library expects the environment to provide the dependency | Normally not propagated as a transitive dependency to the consumer |
+| `<scope>test</scope>` | Meant for compiling/running the library's tests | Does not propagate down to the consumer in normal library usage |
+| `<optional>true</optional>` | Optional dependency of the library | Not pulled automatically through the dependency on that library |
+| `<exclusions>` | Excludes a transitive dependency on the specified branch | One path to the artifact is blocked; the artifact can still enter from another branch |
+| `<type>`, `<classifier>` | Selects an artifact form other than the default JAR if needed | Affects which artifact is resolved; do not guess from `artifactId` |
+| `<version>` | Version declared by the library author | Can be changed by mediation or the consumer's `dependencyManagement` |
 
-Ví dụ thư viện khai:
+Suppose a library declares:
 
 ```xml
 <dependencies>
@@ -207,24 +207,24 @@ Ví dụ thư viện khai:
 </dependencies>
 ```
 
-Đây chỉ là **đoạn POM minh họa** với các tọa độ `org.example` giả định, không phải project runnable độc lập.
+This is only an **illustrative POM snippet** with hypothetical `org.example` coordinates, not a standalone runnable project.
 
-Khi consumer khai dependency vào thư viện ấy, thông thường:
+When a consumer declares a dependency on that library, normally:
 
-- `core-api` có thể được kéo theo để compile/run.
-- `jdbc-adapter` có thể được kéo theo theo nhánh runtime.
-- `optional-metrics` không tự truyền đến consumer nếu chỉ phụ thuộc vào thư viện trên; consumer muốn tính năng ấy phải tự khai dependency thích hợp.
-- `junit-jupiter` dùng để test thư viện, không tự thành test dependency của consumer chỉ vì consumer dùng thư viện.
+- `core-api` may be pulled in for compile/run.
+- `jdbc-adapter` may be pulled in along the runtime branch.
+- `optional-metrics` does not propagate automatically to the consumer solely from depending on the library above; a consumer wanting that feature must declare the appropriate dependency itself.
+- `junit-jupiter` is for testing the library, and does not automatically become a test dependency of the consumer just because the consumer uses the library.
 
-**Điều kiện cuối cùng vẫn phụ thuộc nhánh graph, scope áp dụng qua chuỗi dependency, exclusions và quản lý version của consumer.** Không chỉ nhìn một dòng `scope` rồi khẳng định mọi module sẽ có artifact ở tất cả classpath.
+**The final outcome still depends on graph branches, scope applied across the dependency chain, exclusions, and consumer version management.** Do not look at a single `scope` line and claim every module will have the artifact on all classpaths.
 
-### Đọc `optional=true` cho đúng
+### Reading `optional=true` Correctly
 
-`optional=true` không có nghĩa thư viện không sử dụng dependency. Nó có nghĩa **downstream consumer không tự động thừa hưởng dependency ấy** qua nhánh này. Nếu consumer cần chức năng tùy chọn, khai dependency một cách tường minh với version và scope phù hợp.
+`optional=true` does not mean the library does not use the dependency. It means **downstream consumers do not automatically inherit that dependency** via this branch. If a consumer needs the optional functionality, declare the dependency explicitly with the appropriate version and scope.
 
-### Đọc `exclusions` cho đúng
+### Reading `exclusions` Correctly
 
-Ví dụ consumer không muốn nhận `legacy-logger` từ `greeter-lib`:
+For example, a consumer does not want to receive `legacy-logger` from `greeter-lib`:
 
 ```xml
 <dependency>
@@ -240,11 +240,11 @@ Ví dụ consumer không muốn nhận `legacy-logger` từ `greeter-lib`:
 </dependency>
 ```
 
-`exclusions` được khai **trên một cạnh dependency**, không phải lệnh cấm một artifact trên toàn hệ thống. Nếu một nhánh khác cũng mang `legacy-logger` vào, nó vẫn có thể xuất hiện. Hơn nữa, loại một dependency đang cần cho chức năng thật có thể dẫn đến lỗi `ClassNotFoundException`/`NoClassDefFoundError` khi chạy; phải hiểu tác dụng trước khi exclude.
+`exclusions` is declared **on a single dependency edge**, not as a system-wide ban on an artifact. If another branch also brings in `legacy-logger`, it can still appear. Moreover, excluding a dependency actually needed for real functionality can cause `ClassNotFoundException`/`NoClassDefFoundError` at runtime; understand its effect before excluding.
 
-## 6. Version thực tế: POM thư viện không có tiếng nói cuối cùng
+## 6. Actual Version: The Library's POM Does Not Have the Final Say
 
-Giả sử:
+Suppose:
 
 ```text
 consumer-app
@@ -254,16 +254,16 @@ consumer-app
     └── json-api:3.0.0
 ```
 
-Cùng một `groupId:artifactId` đi đến hai version. Maven sử dụng các quy tắc dependency mediation và dependency management; nó **không tự chọn bản mới nhất** trong mọi trường hợp.
+The same `groupId:artifactId` arrives at two versions. Maven applies dependency mediation and dependency management rules; it **does not automatically pick the latest release** in every case.
 
-Các quy tắc cơ bản:
+Basic rules:
 
-- **Nearest definition:** thông thường Maven chọn định nghĩa gần consumer hơn trong cây dependency.
-- **Cùng độ sâu:** trong trường hợp hòa về khoảng cách, declaration được gặp trước theo thứ tự xét dependency có thể được chọn.
-- **Direct declaration:** consumer có thể khai trực tiếp version muốn dùng; đây là một định nghĩa ở độ sâu gần nhất.
-- **Dependency management:** consumer có thể kiểm soát version của những dependency (kể cả transitives thích hợp) mà nó quản lý; quản lý dependency có thể ưu tiên hơn quy tắc nearest khi resolve.
+- **Nearest definition:** Maven usually selects the definition closer to the consumer in the dependency tree.
+- **Equal depth:** in a distance tie, the declaration encountered first in dependency traversal order may be chosen.
+- **Direct declaration:** the consumer can declare the desired version directly; this is a definition at the nearest depth.
+- **Dependency management:** the consumer can control versions of managed dependencies (including applicable transitives); dependency management can take precedence over the nearest rule during resolution.
 
-Ví dụ nếu consumer khai trực tiếp:
+For example, if the consumer directly declares:
 
 ```xml
 <dependency>
@@ -273,9 +273,9 @@ Ví dụ nếu consumer khai trực tiếp:
 </dependency>
 ```
 
-thì consumer đã nói rõ version cần dùng cho dependency của mình, thay vì chỉ trông cậy version mà thư viện trung gian kéo theo. Đây là ví dụ XML minh họa, chưa chỉ ra một thư viện có thật.
+then the consumer has explicitly stated the version needed for its dependency, rather than relying solely on what intermediate libraries pull in. This is an illustrative XML example, not referencing a real library.
 
-Để quản lý version mà không tự thêm dependency vào project:
+To manage the version without automatically adding the dependency to the project:
 
 ```xml
 <dependencyManagement>
@@ -289,11 +289,11 @@ thì consumer đã nói rõ version cần dùng cho dependency của mình, thay
 </dependencyManagement>
 ```
 
-Sau đó **dùng `mvn dependency:tree` kiểm chứng** version được chọn và nhánh nào dẫn đến nó. Không tự đánh giá an toàn tương thích chỉ vì một version đã được ép: nếu API/ABI khác nhau, chương trình vẫn có thể gặp lỗi runtime.
+Then **use `mvn dependency:tree` to verify** the selected version and which branch leads to it. Do not assume compatibility is safe simply because a version was forced: if API/ABI differ, the program can still encounter runtime errors.
 
-### BOM không phải gói tất cả dependency vào ứng dụng
+### A BOM Does Not Bundle Every Dependency into the Application
 
-Một BOM theo kiểu Maven 3 phổ biến là POM có `<dependencyManagement>` cho một nhóm phiên bản. Consumer import nó bằng:
+A common Maven 3-style BOM is a POM containing `<dependencyManagement>` for a group of versions. A consumer imports it with:
 
 ```xml
 <dependencyManagement>
@@ -309,11 +309,11 @@ Một BOM theo kiểu Maven 3 phổ biến là POM có `<dependencyManagement>` 
 </dependencyManagement>
 ```
 
-BOM trên là ví dụ giả định. Import có tác dụng quản lý metadata/version tương ứng, **không đồng nghĩa tất cả artifact BOM nêu đều tự có trong classpath**.
+The BOM above is a hypothetical example. Importing manages the corresponding metadata/versions; **it does not mean all artifacts listed in the BOM are automatically on the classpath**.
 
-## 7. POM của thư viện có thể cần parent và thuộc tính để hiểu đầy đủ
+## 7. A Library's POM May Require Its Parent and Properties to Be Fully Understood
 
-Rất nhiều thư viện không tự chứa mọi version trong file POM của chúng. Ví dụ:
+Many libraries do not hardcode every version inside their own POM file. For example:
 
 ```xml
 <parent>
@@ -333,22 +333,22 @@ Rất nhiều thư viện không tự chứa mọi version trong file POM của 
 </dependencies>
 ```
 
-Đây là đoạn trích POM con, không phải XML project hoàn chỉnh. Nó minh họa:
+This is a child POM excerpt, not a complete project XML. It illustrates:
 
-- `groupId` và `version` của project có thể kế thừa từ parent.
-- `${project.version}` là biểu thức Maven được đánh giá trong ngữ cảnh project; không nên đọc nó như một version literal của artifact.
-- Parent POM có thể chứa `<dependencyManagement>`, `<properties>` hoặc `<dependencies>` được kế thừa.
-- POM child và parent cần resolve được để Maven xây dựng effective model của artifact.
+- `groupId` and `version` of a project can be inherited from the parent.
+- `${project.version}` is a Maven expression evaluated in the project context; do not read it as a literal artifact version.
+- The parent POM can contain inherited `<dependencyManagement>`, `<properties>`, or `<dependencies>`.
+- Both child and parent POMs must be resolvable for Maven to build the artifact's effective model.
 
-**Quan trọng:** `mvn help:effective-pom` từ **ứng dụng consumer** giúp bạn xem effective POM của ứng dụng, không tự thay thế việc đọc toàn bộ POM của từng thư viện. Nếu cần hiểu vì sao thư viện khai version cụ thể, đọc POM thư viện và các parent/BOM liên quan; sau đó xem **`dependency:tree` của consumer** để biết version cuối cùng được chọn trong graph.
+**Important:** running `mvn help:effective-pom` from the **consumer application** shows the application's effective POM, and does not automatically substitute for reading each library's full POM. If you need to understand why a library declares a specific version, read the library's POM and related parent/BOMs; then inspect **`dependency:tree` of the consumer** to see the final version selected in the graph.
 
-Trong POM có `<profiles>`, những dependency/profile có điều kiện không phải lúc nào cũng được kích hoạt. Trạng thái profile và nguồn giá trị thuộc tính có thể ảnh hưởng effective model; đừng chỉ dựa vào một XML fragment mà kết luận về classpath cuối cùng.
+In POMs with `<profiles>`, conditional dependencies/profiles are not always active. Profile state and property value sources can affect the effective model; do not draw conclusions about the final classpath from a single XML fragment alone.
 
-## 8. Thực hành Java 17: tạo ba module và đọc POM của thư viện
+## 8. Java 17 Practice: Create Three Modules and Read a Library's POM
 
-Để không phụ thuộc một thư viện ngoài đang thay đổi, chúng ta tạo **thư viện nhỏ tại chỗ**, cài nó vào Maven local repository và quan sát consumer nhận một dependency bắc cầu.
+To avoid depending on an external library that may change, we create a **small local library**, install it into the Maven local repository, and observe the consumer receiving a transitive dependency.
 
-### 8.1. Cấu trúc
+### 8.1. Structure
 
 ```text
 dependency-lab/
@@ -364,7 +364,7 @@ dependency-lab/
     └── src/main/java/dev/learning/app/Main.java
 ```
 
-Luồng dependency:
+Dependency flow:
 
 ```text
 consumer-app:1.0.0
@@ -372,7 +372,7 @@ consumer-app:1.0.0
             └── shared-model:1.0.0
 ```
 
-`consumer-app` không khai trực tiếp `shared-model`; dependency này chỉ đi theo qua POM của `greeter-lib`. Ví dụ sử dụng dependency scope mặc định `compile` để dễ quan sát.
+`consumer-app` does not directly declare `shared-model`; this dependency only follows through `greeter-lib`'s POM. The example uses the default `compile` scope for ease of observation.
 
 ### 8.2. Root POM — `dependency-lab/pom.xml`
 
@@ -410,9 +410,9 @@ consumer-app:1.0.0
 </project>
 ```
 
-Root POM có packaging `pom`, giữ thông tin parent và modules. Compiler Plugin version `3.13.0` được khai ở root để các module con kế thừa cấu hình; thuộc tính `maven.compiler.release` nhắm tới Java 17.
+The root POM has `pom` packaging and holds the parent and module information. Compiler Plugin version `3.13.0` is declared at the root so child modules inherit the configuration; the `maven.compiler.release` property targets Java 17.
 
-### 8.3. Module dữ liệu — `shared-model/pom.xml`
+### 8.3. Data Module — `shared-model/pom.xml`
 
 ```xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -431,7 +431,7 @@ Root POM có packaging `pom`, giữ thông tin parent và modules. Compiler Plug
 </project>
 ```
 
-`groupId` và `version` được kế thừa từ parent. Nếu Maven không thể tìm parent theo `../pom.xml` hoặc local repository thì việc dựng model của module sẽ lỗi.
+`groupId` and `version` are inherited from the parent. If Maven cannot find the parent via `../pom.xml` or the local repository, building the module model will fail.
 
 File `shared-model/src/main/java/dev/learning/model/Greeting.java`:
 
@@ -448,7 +448,7 @@ public final class Greeting {
 }
 ```
 
-### 8.4. Module thư viện — `greeter-lib/pom.xml`
+### 8.4. Library Module — `greeter-lib/pom.xml`
 
 ```xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -475,7 +475,7 @@ public final class Greeting {
 </project>
 ```
 
-Đây là **POM quan trọng nhất của bài**: `greeter-lib` khai trực tiếp `shared-model` trong `<dependencies>`, không khai `optional=true` và không đặt scope khác. Scope mặc định là `compile` nên dependency này đủ điều kiện truyền tiếp đến consumer.
+This is **the most important POM in the lesson**: `greeter-lib` directly declares `shared-model` inside `<dependencies>`, without setting `optional=true` and without specifying another scope. The default scope is `compile`, so this dependency is eligible to propagate to the consumer.
 
 File `greeter-lib/src/main/java/dev/learning/greeter/Greeter.java`:
 
@@ -494,7 +494,7 @@ public final class Greeter {
 }
 ```
 
-### 8.5. Module ứng dụng — `consumer-app/pom.xml`
+### 8.5. Application Module — `consumer-app/pom.xml`
 
 ```xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -521,7 +521,7 @@ public final class Greeter {
 </project>
 ```
 
-Chú ý ở `consumer-app/pom.xml` **chỉ có dependency `greeter-lib`**; không có dependency `shared-model`.
+Notice that `consumer-app/pom.xml` **only has the `greeter-lib` dependency**; there is no `shared-model` dependency.
 
 File `consumer-app/src/main/java/dev/learning/app/Main.java`:
 
@@ -540,22 +540,22 @@ public final class Main {
 }
 ```
 
-`Main` chỉ import API công khai của `greeter-lib`. Nó không trực tiếp import `Greeting`; đây là cách thiết kế phù hợp nếu ứng dụng chỉ sử dụng API của thư viện trung gian.
+`Main` only imports the public API of `greeter-lib`. It does not directly import `Greeting`; this is an appropriate design if the application only uses the intermediate library's API.
 
-### 8.6. Build và cài ba module vào local repository
+### 8.6. Building and Installing the Three Modules into the Local Repository
 
-Yêu cầu: JDK 17+, Maven 3.x tương thích, có thể tải các plugin Maven khi build lần đầu.
+Requirements: JDK 17+, compatible Maven 3.x, ability to download Maven plugins on the first build.
 
-Từ thư mục `dependency-lab/` chứa root `pom.xml`:
+From the `dependency-lab/` directory containing the root `pom.xml`:
 
 ```bash
 mvn -version
 mvn clean install
 ```
 
-Vì root POM khai các module, Maven reactor xây dựng parent và các module theo thứ tự phụ thuộc: `shared-model` trước `greeter-lib`, rồi `consumer-app`. Phase `install` cài artifact (và POM tương ứng) vào local repository cho các lời gọi Maven khác có thể resolve chúng.
+Because the root POM declares the modules, the Maven reactor builds the parent and modules in dependency order: `shared-model` before `greeter-lib`, then `consumer-app`. The `install` phase installs the artifacts (and corresponding POMs) into the local repository so other Maven invocations can resolve them.
 
-Sau khi thành công, có thể xem các file đã được cài:
+After success, you can inspect the installed files:
 
 ```text
 ~/.m2/repository/dev/learning/
@@ -565,17 +565,17 @@ Sau khi thành công, có thể xem các file đã được cài:
 └── consumer-app/1.0.0/consumer-app-1.0.0.pom
 ```
 
-Hãy mở `greeter-lib-1.0.0.pom` vừa cài. Bạn sẽ thấy thông tin project và dependency `shared-model`, đúng như khai báo trong `greeter-lib/pom.xml`. Với các bản Maven/consumer POM khác nhau, những phần XML có thể được sinh/chỉnh dạng khi publish, nên hãy dựa vào nội dung thực tế của artifact đang dùng.
+Open the newly installed `greeter-lib-1.0.0.pom`. You will see the project info and the `shared-model` dependency, exactly as declared in `greeter-lib/pom.xml`. With different Maven/consumer-POM versions, parts of the XML may be generated/formatted upon publishing, so rely on the actual contents of the artifact in use.
 
-### 8.7. Xem cây dependency thực sự của ứng dụng
+### 8.7. Viewing the Application's Actual Dependency Tree
 
-Từ root `dependency-lab/`, sau bước install, chạy:
+From the `dependency-lab/` root, after the install step, run:
 
 ```bash
 mvn -f consumer-app/pom.xml org.apache.maven.plugins:maven-dependency-plugin:3.8.1:tree
 ```
 
-Phần cây phụ thuộc **kỳ vọng** là:
+The **expected** dependency tree portion is:
 
 ```text
 dev.learning:consumer-app:jar:1.0.0
@@ -583,63 +583,63 @@ dev.learning:consumer-app:jar:1.0.0
     \ - dev.learning:shared-model:jar:1.0.0:compile
 ```
 
-Trong log thực, plugin thường vẽ nhánh bằng `+-`, `\-`, khoảng trắng và tiền tố `[INFO]`. Các dòng trên minh họa **nội dung quan hệ**, không khẳng định từng ký tự log giống hệt giữa các phiên bản và môi trường.
+In real logs, the plugin normally draws branches using `+-`, `\-`, spaces, and `[INFO]` prefixes. The lines above illustrate the **relational content**, without claiming identical log characters across versions and environments.
 
-Đọc cây từ trên xuống: `consumer-app` trực tiếp phụ thuộc `greeter-lib`; `greeter-lib` phụ thuộc `shared-model`; Maven mang `shared-model` vào kết quả cuối cùng dù POM ứng dụng không khai nó.
+Reading the tree from top to bottom: `consumer-app` directly depends on `greeter-lib`; `greeter-lib` depends on `shared-model`; Maven brings `shared-model` into the final result even though the application POM does not declare it.
 
-Nếu sử dụng prefix plugin trong một project đã có version plugin thích hợp:
+If using the plugin prefix in a project that already has a suitable plugin version:
 
 ```bash
 mvn -f consumer-app/pom.xml dependency:tree
 ```
 
-Đó là dạng gọn của cùng mục đích. Dạng tọa độ plugin đầy đủ ở trên giúp cố định phiên bản `3.8.1` trong bài thực hành.
+That is the short form for the same purpose. The full plugin coordinate form above pins version `3.8.1` for the lab.
 
-### 8.8. Chạy Java để kiểm tra các JAR trên classpath
+### 8.8. Running Java to Verify the JARs on the Classpath
 
-Với dự án này, ứng dụng có các class trong **ba JAR riêng biệt**. JAR của `consumer-app` không phải *fat JAR* và không tự chứa `greeter-lib`/`shared-model`, vì vậy muốn chạy trực tiếp bằng `java` cần cung cấp cả ba JAR.
+In this project, the application's classes live in **three separate JARs**. The `consumer-app` JAR is not a *fat JAR* and does not bundle `greeter-lib`/`shared-model`, so running it directly with `java` requires supplying all three JARs.
 
-**Bash trên Linux/macOS** (từ root `dependency-lab/`):
+**Bash on Linux/macOS** (from the `dependency-lab/` root):
 
 ```bash
 java -cp "consumer-app/target/consumer-app-1.0.0.jar:greeter-lib/target/greeter-lib-1.0.0.jar:shared-model/target/shared-model-1.0.0.jar" dev.learning.app.Main
 ```
 
-**Windows PowerShell** (dùng dấu `;` phân cách classpath):
+**Windows PowerShell** (using `;` as the classpath separator):
 
 ```powershell
 java -cp "consumer-app\target\consumer-app-1.0.0.jar;greeter-lib\target\greeter-lib-1.0.0.jar;shared-model\target\shared-model-1.0.0.jar" dev.learning.app.Main
 ```
 
-Dòng **stdout chính xác của chương trình**:
+The **exact stdout line of the program**:
 
 ```text
 Xin chao tu thu vien!
 ```
 
-Lệnh Java này là phép kiểm tra runtime; Maven giải quyết dependency lúc build, nhưng khi chạy với `java -cp` thủ công, chính bạn phải cung cấp classpath đầy đủ. Trong ứng dụng thực tế, có thể dùng plugin launch, container, Spring Boot packaging hoặc cơ chế assembly/shade phù hợp thay vì tự nối đường dẫn JAR.
+This Java command is a runtime verification; Maven resolves dependencies at build time, whereas when running manually with `java -cp`, you must supply the complete classpath yourself. In real applications, you can use a launch plugin, container, Spring Boot packaging, or an appropriate assembly/shade mechanism instead of concatenating JAR paths manually.
 
-### 8.9. Thí nghiệm về dependency trực tiếp và gián tiếp
+### 8.9. Experiment on Direct vs. Indirect Dependencies
 
-Nếu bạn sửa `Main.java` để **trực tiếp import `dev.learning.model.Greeting`**, nó vẫn có thể compile nhờ `shared-model` đang có trên compile classpath theo đường transitive. Nhưng đây là coupling với thư viện mà POM ứng dụng không trực tiếp khai; nếu `greeter-lib` đổi hoặc bỏ dependency `shared-model`, build của ứng dụng có thể đột ngột thất bại.
+If you edit `Main.java` to **directly import `dev.learning.model.Greeting`**, it may still compile because `shared-model` is present on the compile classpath transitively. However, this couples your code to a library that the application's POM does not directly declare; if `greeter-lib` changes or drops the `shared-model` dependency, the application's build can suddenly fail.
 
-**Quy tắc bảo trì tốt:** nếu source của bạn **trực tiếp sử dụng API của một artifact**, cân nhắc khai artifact đó **trực tiếp** trong `consumer-app/pom.xml`. Transitive dependencies có ích nhưng không nên thay thế khai báo những dependency mà mã của bạn thực sự dùng.
+**Good maintenance rule:** if your source **directly uses an artifact's API**, consider declaring that artifact **directly** in `consumer-app/pom.xml`. Transitive dependencies are useful, but should not replace declarations for dependencies your code genuinely uses.
 
-## 9. Điều tra dependency bất ngờ trong dự án thực tế
+## 9. Investigating Unexpected Dependencies in Real Projects
 
-Quy trình gợi ý:
+Recommended workflow:
 
-**Bước 1 — xác định artifact xuất hiện:** đọc cả GAV, type, classifier và scope từ `dependency:tree`. Nếu Maven chọn version khác mong đợi, lưu lại version thực tế ấy để điều tra.
+**Step 1 — identify the appearing artifact:** read the full GAV, type, classifier, and scope from `dependency:tree`. If Maven chose a different version than expected, record that actual version for investigation.
 
-**Bước 2 — tìm đường đi từ ứng dụng:** xem nhánh nào mang artifact đó vào; có thể có nhiều đường đi khác nhau, và Maven chỉ hiển thị các node đã chọn theo thuật toán resolve.
+**Step 2 — find the path from the application:** see which branch brings that artifact in; there may be multiple paths, and Maven only displays the nodes selected by the resolution algorithm.
 
-**Bước 3 — mở POM của dependency trực tiếp trung gian:** nhìn `<dependencies>`, `scope`, `optional`, `exclusions` và source POM parent/BOM nếu cần. Đây là câu hỏi: “Thư viện nào khai nó và khai như thế nào?”
+**Step 3 — open the POM of the intermediate direct dependency:** look at `<dependencies>`, `scope`, `optional`, `exclusions`, and parent/BOM POM sources if needed. This answers: "Which library declared it, and how?"
 
-**Bước 4 — xem POM consumer:** đọc dependency management, BOM, exclusions, direct declarations và profiles. Đây là câu hỏi: “Consumer có làm thay đổi kết quả không?”
+**Step 4 — inspect the consumer POM:** read dependency management, BOMs, exclusions, direct declarations, and profiles. This answers: "Did the consumer alter the result?"
 
-**Bước 5 — chạy lại `dependency:tree` sau thay đổi:** xác minh graph đã đổi đúng như dự kiến; chạy compile/test/integration tests để phát hiện API incompatibility.
+**Step 5 — re-run `dependency:tree` after changes:** verify the graph changed as intended; run compile/test/integration tests to detect API incompatibility.
 
-Một số lệnh thực tế:
+Some practical commands:
 
 ```bash
 mvn dependency:tree
@@ -649,56 +649,56 @@ mvn dependency:analyze
 mvn help:effective-pom
 ```
 
-- `-Dincludes` có thể lọc theo tọa độ để tìm artifact/nhánh liên quan; cú pháp lọc đầy đủ trong tài liệu Maven Dependency Plugin.
-- `-Dscope=runtime` lọc cây theo mục đích runtime; không tự sửa dependency.
-- `dependency:analyze` hỗ trợ phát hiện một số dependency được dùng nhưng chỉ được khai transitively hoặc được khai mà không dùng theo phân tích bytecode; đây là **tín hiệu hỗ trợ**, không phải chứng cứ tuyệt đối (ví dụ reflection và dynamic loading có thể khó phát hiện).
-- `help:effective-pom` giúp xem POM hiệu lực của **project đang chạy Maven**.
+- `-Dincludes` can filter by coordinates to locate relevant artifacts/branches; full filter syntax is in the Maven Dependency Plugin documentation.
+- `-Dscope=runtime` filters the tree for runtime purposes; it does not edit dependencies.
+- `dependency:analyze` helps detect some dependencies that are used yet only transitively declared, or declared yet unused according to bytecode analysis; this is a **supporting signal**, not absolute proof (e.g., reflection and dynamic loading can be hard to detect).
+- `help:effective-pom` shows the effective POM of the **project running Maven**.
 
-**Không sửa version hoặc exclusions chỉ dựa vào cây mà chưa có test.** Việc loại thư viện dễ thấy là “thừa” có thể làm tính năng khác lỗi ở runtime, đặc biệt trong ứng dụng dùng reflection, service loader hoặc SPI.
+**Do not change versions or exclusions based solely on the tree without tests.** Removing a library that looks "redundant" can break other features at runtime, especially in applications using reflection, service loaders, or SPI.
 
-## 10. Một số cạm bẫy đặc biệt khi đọc POM
+## 10. Special Pitfalls When Reading POMs
 
-### 10.1. Thư viện có POM nhưng dependency không được tải
+### 10.1. Library Has a POM Entry, but the Dependency Is Not Downloaded
 
-Đọc thấy một dependency trong `<dependencies>` nhưng nó không có trong `dependency:tree` của consumer có thể do `scope=test/provided`, `optional=true`, `exclusions`, profile không kích hoạt hoặc mediation loại một version. Trước khi kết luận plugin lỗi, kiểm tra từng yếu tố đó.
+Seeing a dependency in `<dependencies>` that is absent from the consumer's `dependency:tree` can be caused by `scope=test/provided`, `optional=true`, `exclusions`, inactive profiles, or mediation dropping a version. Before concluding the plugin is broken, check each of those factors.
 
-### 10.2. Cây có dependency nhưng file POM đang mở không thấy
+### 10.2. Tree Shows a Dependency, but the Open POM File Does Not
 
-Dependency có thể đến từ **nhánh khác**, từ parent hoặc từ dependency transitively xa hơn. Có thể bạn đang mở POM của **version khác** với version thực tế. Hãy đọc GAV và đường nhánh trong tree rồi lần ngược từng POM.
+The dependency may come from **another branch**, from a parent, or from a further transitive dependency. You might also have opened the POM of a **different version** from the resolved one. Read the GAV and branch path in the tree and trace back through each POM.
 
-### 10.3. Có nhiều đường tới cùng artifact
+### 10.3. Multiple Paths Lead to the Same Artifact
 
-Maven hòa giải xung đột version theo quy tắc và cấu hình đã nêu. Đừng suy ra “hai đường là Maven sẽ đưa hai phiên bản JAR vào classpath”. Cây cuối cùng thường có một version được chọn cho cùng artifact coordinates phù hợp; các tool/phiên bản có thể có chế độ hiển thị các node bị loại khi debug.
+Maven mediates version conflicts according to the stated rules and configuration. Do not conclude "two paths means Maven puts two JAR versions on the classpath." The final tree normally has one selected version for matching artifact coordinates; tools/versions may offer modes to display omitted nodes when debugging.
 
-### 10.4. Parent/BOM làm version trông “biến mất”
+### 10.4. Parent/BOM Makes the Version Look "Missing"
 
-Nếu `<dependency>` không có `<version>`, có thể version được cung cấp bởi `dependencyManagement` từ POM hiện tại, parent hoặc BOM. Nếu property chứa `${lib.version}`, phải tìm nguồn giá trị thực. Không thay mọi version bằng bản tự đoán khi chưa hiểu cách project quản lý dependency.
+If a `<dependency>` lacks `<version>`, the version may be provided by `dependencyManagement` from the current POM, parent, or BOM. If a property holds `${lib.version}`, you must find the real value's source. Do not replace every missing version with a guessed one before understanding how the project manages dependencies.
 
-### 10.5. Plugin dependency không phải project dependency
+### 10.5. Plugin Dependencies Are Not Project Dependencies
 
-POM có `<build><plugins>` chứa Maven Compiler Plugin, Surefire hay Shade Plugin. Các plugin có dependency riêng phục vụ **chạy plugin**, nhưng chúng không tự trở thành compile/runtime dependency của ứng dụng. Kiểm tra đúng graph: project dependencies và plugin dependencies là hai phạm vi khác nhau.
+A POM's `<build><plugins>` contains Maven Compiler Plugin, Surefire, or Shade Plugin. Plugins have their own dependencies for **running the plugin**, which do not automatically become compile/runtime dependencies of the application. Inspect the right graph: project dependencies and plugin dependencies are two separate scopes.
 
-### 10.6. POM metadata khác file JAR
+### 10.6. POM Metadata Differs from the JAR File
 
-POM không mô tả toàn bộ class hay bảo đảm một JAR có tất cả class mà bạn mong muốn. Ngược lại, một JAR có thể mang code đã shaded/relocated. Nếu vấn đề là `ClassNotFoundException`, hãy kết hợp dependency graph, nội dung JAR, classpath thực và hướng dẫn của nhà phát hành.
+A POM does not describe every class or guarantee that a JAR contains all classes you expect. Conversely, a JAR may carry shaded/relocated code. If the issue is `ClassNotFoundException`, combine inspecting the dependency graph, JAR contents, actual classpath, and the publisher's guide.
 
-## 11. Checklist trước khi kết luận “thư viện này mang theo gì?”
+## 11. Checklist Before Concluding "What Does This Library Bring Along?"
 
-- [ ] Đã xác định đúng **GAV/type/classifier/version** của thư viện mà ứng dụng resolve.
-- [ ] Đã tìm đúng file `.pom` trong local/remote repository, không chỉ mở trang README.
-- [ ] Đã đọc `<dependencies>` và phân biệt direct với transitive.
-- [ ] Đã xét `scope`, `optional`, `exclusions` cho từng dependency đáng chú ý.
-- [ ] Đã phân biệt `dependencyManagement` và BOM với dependency thật sự được đưa vào graph.
-- [ ] Đã theo dấu parent POM/properties nếu version hoặc groupId được kế thừa.
-- [ ] Đã kiểm tra `mvn dependency:tree` của **consumer**, không chỉ tree của thư viện.
-- [ ] Đã xét xung đột version và chính sách quản lý version của ứng dụng.
-- [ ] Nếu source dùng API của artifact transitively, đã đánh giá việc khai direct dependency.
-- [ ] Khi đổi version hoặc exclusion, đã chạy build/test và kiểm tra runtime.
-- [ ] Không chỉnh POM trong `~/.m2/repository` để “vá” dependency cho riêng máy cá nhân.
+- [ ] Identified the exact **GAV/type/classifier/version** of the library resolved by the application.
+- [ ] Located the exact `.pom` file in the local/remote repository, not just read a README page.
+- [ ] Read `<dependencies>` and distinguished direct from transitive.
+- [ ] Checked `scope`, `optional`, and `exclusions` for each notable dependency.
+- [ ] Distinguished `dependencyManagement` and BOMs from dependencies actually added to the graph.
+- [ ] Traced parent POM/properties if version or `groupId` is inherited.
+- [ ] Checked `mvn dependency:tree` of the **consumer**, not just the library's own tree.
+- [ ] Checked version conflicts and the application's version management policies.
+- [ ] If source code uses APIs of a transitive artifact, evaluated declaring it as a direct dependency.
+- [ ] When changing a version or exclusion, ran build/tests and verified runtime.
+- [ ] Did not edit POMs inside `~/.m2/repository` to "patch" dependencies locally on a personal machine.
 
-**Ghi nhớ:** POM của thư viện là **bản khai dependencies đầu vào**; Maven Resolver kết hợp các POM trên graph với scope, optional, exclusion, parent/BOM và dependency management của **consumer** để quyết định **classpath cuối cùng**. Muốn biết “thư viện này có thể kéo theo gì”, hãy đọc POM; muốn biết “ứng dụng đang thực sự dùng gì”, hãy chạy `dependency:tree`.
+**Remember:** a library's POM is an **input declaration of dependencies**; Maven Resolver combines POMs across the graph with the **consumer's** scope, `optional`, exclusions, parent/BOM, and dependency management to determine the **final classpath**. To know "what this library can pull in," read its POM; to know "what the application is actually using," run `dependency:tree`.
 
-## Tài liệu chính thức
+## Official References
 
 - [Apache Maven — Introduction to the Dependency Mechanism](https://maven.apache.org/guides/introduction/introduction-to-dependency-mechanism.html)
 - [Apache Maven — Introduction to Optional and Excludes Dependencies](https://maven.apache.org/guides/introduction/introduction-to-optional-and-excludes-dependencies.html)

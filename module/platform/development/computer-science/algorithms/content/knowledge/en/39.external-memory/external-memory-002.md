@@ -1,19 +1,19 @@
-# Chọn kích thước lô theo bộ nhớ khả dụng
+# Choosing Batch Size Based on Available Memory
 
-## 1. Vấn đề: xử lý dữ liệu lớn hơn RAM
+## 1. Problem: Processing Data Larger Than RAM
 
-Trong các thuật toán **ngoài bộ nhớ (external-memory)**, dữ liệu được giữ chủ yếu trên đĩa hoặc kho lưu trữ và chuyển từng phần vào bộ nhớ chính để xử lý. Một tác vụ đọc log, sort tệp lớn, ETL, hash aggregation hoặc import dữ liệu có thể thất bại khi cố giữ cả tập dữ liệu trong RAM. Giải pháp thường là chia thành **lô (batch/chunk)**, xử lý và ghi kết quả của lô hiện tại trước khi chuyển sang lô sau.
+In **external-memory** algorithms, data is stored primarily on disk or external storage and moved into main memory in chunks for processing. A task that reads logs, sorts large files, runs ETL, performs hash aggregation, or imports data can fail if it attempts to hold the entire dataset in RAM. The usual solution is to split work into **batches/chunks**, processing and writing out the current batch before moving to the next.
 
-Nhưng lô quá nhỏ hoặc quá lớn đều có chi phí:
+However, batches that are either too small or too large both carry costs:
 
-- **Quá nhỏ:** tạo nhiều tệp trung gian, tốn nhiều lần đọc/ghi và overhead khởi tạo; external merge sort có thể cần thêm nhiều lượt trộn.
-- **Quá lớn:** dễ hết heap/RAM, tăng thời gian garbage collection, gây đổi trang hoặc thậm chí bị container OOM-kill.
-- **Không xét dữ liệu biến dài:** một lô 1.000 JSON lớn có thể tốn nhiều bộ nhớ hơn 100.000 số nguyên 32-bit.
-- **Không xét concurrency:** nhiều worker mỗi worker giữ một lô có thể dùng nhiều RAM hơn giới hạn của toàn ứng dụng.
+- **Too small:** creates many intermediate files, incurs excessive read/write cycles and startup overhead; external merge sort may require extra merge passes.
+- **Too large:** easily exhausts heap/RAM, increases garbage collection time, causes paging, or even triggers container OOM-kills.
+- **Ignoring variable-length data:** a batch of 1,000 large JSON records can consume far more memory than 100,000 32-bit integers.
+- **Ignoring concurrency:** multiple workers each holding a batch can consume more RAM than the entire application's limit.
 
-Tư duy đúng là **lập ngân sách bằng byte**, tính các cấu trúc phải tồn tại đồng thời, dự phòng biến động, chọn lô vừa ngân sách và đánh giá thông lượng/độ trễ bằng số đo thật.
+The right mindset is **budgeting in bytes**, accounting for all structures that must coexist simultaneously, reserving headroom for variance, sizing the batch to fit the budget, and evaluating throughput/latency with real measurements.
 
-Câu hỏi trung tâm: nếu thuật toán được cấp M byte bộ nhớ làm việc, có chi phí cố định F byte, dự phòng S byte và một bản ghi thực sự chiếm r byte, số bản ghi tối đa một lô là bao nhiêu?
+The central question: if an algorithm is allocated M bytes of working memory, has F bytes of fixed overhead, S bytes of safety reserve, and each record actually occupies r bytes, what is the maximum number of records per batch?
 
 ~~~text
 F + S + batchCount*r <= M
@@ -21,103 +21,103 @@ F + S + batchCount*r <= M
 batchCount <= floor((M-F-S)/r)
 ~~~
 
-Công thức chỉ an toàn khi F và r bao gồm đủ **bộ đệm, cấu trúc phụ và bản sao tạm**; nếu r chỉ là độ dài lưu trên đĩa hoặc kích thước trung bình, đây chỉ là ước lượng thô, chưa phải bảo đảm.
+This formula is safe only if F and r sufficiently include **buffers, auxiliary structures, and temporary copies**; if r is merely the on-disk serialized length or an average size, this is only a rough estimate, not a guarantee.
 
-Bài này trình bày công thức, ứng dụng vào **external merge sort**, cách tính số run và fan-in, quản lý file descriptor, xử lý hàng biến độ dài, backpressure, kiểm chứng tính đúng, rồi triển khai ví dụ Java 17 chạy với các tệp thực.
+This lesson presents the formula, its application to **external merge sort**, computing run counts and fan-in, managing file descriptors, handling variable-length rows, backpressure, verifying correctness, and implementing a Java 17 example running on real files.
 
-## 2. Mô hình bộ nhớ ngoài N–M–B
+## 2. The N–M–B External Memory Model
 
-Trong mô hình I/O cổ điển, ta phân biệt:
+In the classical I/O model, we distinguish:
 
 ~~~text
-N: kich thuoc du lieu / so phan tu
-M: bo nho trong RAM danh cho thuat toan
-B: block du lieu chuyen qua moi lan I/O
+N: dataset size / number of elements
+M: internal RAM available to the algorithm
+B: data block transferred per I/O operation
 ~~~
 
-Khi dùng công thức theo byte, phải đổi **N, M và B về cùng đơn vị**. Với một mảng N số nguyên có dấu 32-bit được lưu nhị phân, kích thước tệp là `4*N` byte.
+When applying byte-based formulas, **N, M, and B must be converted to the same unit**. For an array of N 32-bit signed integers stored in binary, the file size is `4*N` bytes.
 
-CPU thao tác trên dữ liệu trong RAM rất nhanh, nhưng đọc/ghi từ bộ nhớ thứ cấp có độ trễ và chi phí khác biệt. Thuật toán external-memory cố gắng giảm **số block truyền** và ưu tiên đọc/ghi tuần tự khi có thể.
+The CPU operates on data in RAM very quickly, whereas reading/writing secondary storage has distinct latency and cost. External-memory algorithms strive to reduce **block transfers** and favor sequential reads/writes whenever possible.
 
-### Đừng nhầm kích thước block với kích thước buffer Java
+### Do Not Confuse Block Size with Java Buffer Size
 
-Một `BufferedInputStream` có thể đọc trước nhiều byte vào mảng. Gọi `readInt()` nhiều lần không có nghĩa mỗi lần chạm thiết bị vật lý. Hệ điều hành còn có page cache, filesystem có read-ahead, thiết bị lưu trữ có cache và lịch trình riêng.
+A `BufferedInputStream` can prefetch many bytes into an array. Calling `readInt()` repeatedly does not mean each call touches the physical device. The operating system also has a page cache, the filesystem has read-ahead, and storage devices have their own caches and schedulers.
 
-Vì vậy **số byte đọc/ghi logic** từ code, số lệnh gọi API và **I/O vật lý thực tế** là những đại lượng khác nhau. Mô hình I/O giúp lập luận thuật toán, nhưng benchmark mới xác định hiệu năng trên hệ thống thật.
+Therefore, **logical bytes read/written** by code, API call counts, and **actual physical I/O** are distinct quantities. The I/O model aids algorithmic reasoning, while benchmarking determines performance on a real system.
 
-### Đơn vị thường gặp
+### Common Units
 
-- 1 KiB = 1.024 byte.
-- 1 MiB = 1.048.576 byte.
-- 1 MB = 1.000.000 byte.
-- Java `int` là 32-bit; một giá trị ghi bằng `DataOutputStream.writeInt` tạo 4 byte, dạng big-endian.
-- Java `long` có 64 bit; số phần tử/byte hoặc checksum lớn nên dùng `long` để tránh tràn các phép nhân trung gian.
+- 1 KiB = 1,024 bytes.
+- 1 MiB = 1,048,576 bytes.
+- 1 MB = 1,000,000 bytes.
+- Java `int` is 32-bit; a value written via `DataOutputStream.writeInt` produces 4 bytes, big-endian.
+- Java `long` is 64-bit; record/byte counts or large checksums should use `long` to avoid overflow in intermediate multiplications.
 
-Một lô gồm một triệu `int` có 4.000.000 byte **payload**, nhưng mảng Java còn header, còn stream và mã thuật toán có overhead khác. Không được dùng `payloadBytes == peakProcessMemory`.
+A batch of one million `int`s has 4,000,000 bytes of **payload**, yet Java arrays also have headers, and streams and algorithm code have additional overhead. Never treat `payloadBytes == peakProcessMemory`.
 
-## 3. Ngân sách RAM phải trừ những gì?
+## 3. What Must Be Subtracted from the RAM Budget?
 
-Một kế hoạch bộ nhớ nên tách các phần:
+A memory plan should separate its components:
 
 ~~~text
 Mwork = S + F + I + O + P + H
 
 S: safety reserve / headroom
-F: fixed overhead cua thuat toan
-I: bo dem dau vao dang ton tai
-O: bo dem dau ra dang ton tai
-P: payload lo ban ghi
+F: fixed algorithm overhead
+I: active input buffers
+O: active output buffers
+P: batch record payload
 H: heap, index, hashmap, metadata, sort workspace...
 ~~~
 
-Các pha khác nhau có cách phân bổ khác nhau. Trong **tạo run** của external sort, cần một mảng phần tử, một input buffer và một output buffer. Trong **merge k run**, cần k input buffers, một output buffer và một hàng đợi ưu tiên chứa trạng thái đầu mỗi run; không cần giữ cả k run trong RAM.
+Different phases allocate memory differently. During **run generation** in external sort, we need one element array, one input buffer, and one output buffer. During a **k-way merge**, we need k input buffers, one output buffer, and a priority queue holding the head state of each run; we do not need to keep all k runs in RAM.
 
-### Mwork không nhất thiết là RAM toàn máy
+### Mwork Is Not Necessarily Whole-Machine RAM
 
-Trong Java, `-Xmx` giới hạn heap tối đa, không bao hàm tất cả native memory, thread stack, direct memory, page cache hay hệ điều hành. Một container có memory limit riêng; các tác vụ đồng thời còn chia sẻ quota đó.
+In Java, `-Xmx` limits the maximum heap, excluding native memory, thread stacks, direct memory, page cache, and the OS. A container has its own memory limit; concurrent tasks also share that quota.
 
-Do vậy hãy xác định **Mwork là ngân sách cho phần thuật toán đang lập kế hoạch**, không mặc định là toàn bộ RAM khả dụng. Mã minh họa dùng `workingBytes` là một mức kế hoạch, **không phải cơ chế cưỡng chế sử dụng bộ nhớ cứng của JVM**.
+Hence, define **Mwork as the budget for the specific algorithm being planned**, rather than assuming all available RAM. The demonstration code uses `workingBytes` as a planning level, **not a hard JVM memory-enforcement mechanism**.
 
-### Safety reserve có ý nghĩa gì?
+### What Is the Purpose of the Safety Reserve?
 
-Kích thước object, tình trạng GC, buffer tạm, giải nén và concurrency có thể làm memory peak cao hơn tính toán nominal. Chừa S byte để hấp thụ chênh lệch.
+Object sizes, GC behavior, temporary buffers, decompression, and concurrency can push peak memory above nominal calculations. Reserve S bytes to absorb discrepancies.
 
-Một tỷ lệ phần trăm dự phòng chỉ là điểm khởi đầu. Phải đo trên input khó, có outlier và trong môi trường triển khai thực tế rồi điều chỉnh. Bỏ hoàn toàn dự phòng thường là cách tăng nguy cơ OOM, chứ không phải tối ưu hiệu năng.
+A percentage reserve is only a starting point. Measure on difficult inputs with outliers in the actual deployment environment and adjust accordingly. Eliminating the reserve entirely increases OOM risk rather than optimizing performance.
 
-### Phân biệt peak với tổng cộng theo thời gian
+### Distinguish Peak Usage from Cumulative Over Time
 
-Nếu các pha read, transform, sort, write **tuần tự** và trả lại bộ nhớ giữa pha, peak là giá trị lớn nhất trong số các pha. Nếu pipeline chạy **đồng thời** và giữ nhiều batch trong queue, các phần dùng RAM đồng thời phải được **cộng**.
+If read, transform, sort, and write phases execute **sequentially** and release memory between phases, the peak is the maximum across the phases. If a pipeline runs **concurrently** and retains multiple batches in queues, all concurrently held memory must be **summed**.
 
-## 4. Công thức cho lô bản ghi cố định
+## 4. Formula for Fixed-Size Record Batches
 
-Giả sử mỗi bản ghi được giữ trong một `int[]`, phần tử có payload 4 byte. Gọi:
+Suppose each record is stored in an `int[]` with a 4-byte payload per element. Let:
 
 ~~~text
 Mwork: working-memory budget
 S: safety reserve
 F: fixed workspace overhead allowance
-I: input buffer cho run generation
-O: output buffer cho run generation
+I: input buffer for run generation
+O: output buffer for run generation
 
 payloadBytes = Mwork - S - F - I - O
 
 runCapacity = floor(payloadBytes / 4)
 ~~~
 
-Nếu `payloadBytes < 4`, ngân sách không đủ chứa dù chỉ một số nguyên theo mô hình; phải điều chỉnh hoặc từ chối. Nếu lô có `c` bản ghi, mảng lưu lô cần khoảng `4*c` byte payload, còn header/overhead phải nằm trong F/S.
+If `payloadBytes < 4`, the budget cannot hold even a single integer under the model; adjust or reject it. If a batch holds `c` records, the array storing the batch needs roughly `4*c` payload bytes, while headers/overhead must be covered by F/S.
 
-### Ví dụ 2 MiB cho thuật toán
+### Example: 2 MiB for the Algorithm
 
-| Khoản | Bytes | Quy đổi |
+| Item | Bytes | Conversion |
 | --- | ---: | --- |
-| Mwork | 2.097.152 | 2 MiB |
-| S | 524.288 | 512 KiB |
-| F | 262.144 | 256 KiB |
-| I | 65.536 | 64 KiB |
-| O | 65.536 | 64 KiB |
-| Còn cho payload | 1.179.648 | 1.125 KiB |
-| Payload mỗi int | 4 | byte |
-| Sức chứa lô | 294.912 | số int |
+| Mwork | 2,097,152 | 2 MiB |
+| S | 524,288 | 512 KiB |
+| F | 262,144 | 256 KiB |
+| I | 65,536 | 64 KiB |
+| O | 65,536 | 64 KiB |
+| Remaining for payload | 1,179,648 | 1,125 KiB |
+| Payload per int | 4 | bytes |
+| Batch capacity | 294,912 | ints |
 
 ~~~text
 2,097,152 - 524,288 - 262,144 - 65,536 - 65,536
@@ -126,7 +126,7 @@ Nếu `payloadBytes < 4`, ngân sách không đủ chứa dù chỉ một số n
 floor(1,179,648 / 4) = 294,912
 ~~~
 
-Giả sử có 700.000 int:
+Suppose there are 700,000 ints:
 
 ~~~text
 inputBytes = 700,000 * 4 = 2,800,000
@@ -138,15 +138,15 @@ run2: 110,176 ints
 numberOfRuns = ceil(700000/294912) = 3
 ~~~
 
-**Lô cuối chỉ có số phần tử thực sự đọc**, không thêm số 0 hay bản ghi giả để đủ capacity, vì như vậy sẽ làm thay đổi dữ liệu.
+**The final batch contains only the records actually read**; do not pad with zeros or dummy records to fill capacity, as doing so alters the data.
 
-### Số bản ghi không có nghĩa byte
+### Record Count Does Not Mean Bytes
 
-Nếu thay `int[]` bằng `List<String>` hoặc `ArrayList<Record>`, số byte mỗi bản ghi lớn và khó xác định hơn, nên công thức phải đổi theo kiểu biểu diễn mới. Không lấy 4 byte/record từ ví dụ để áp cho JSON hay đối tượng Java.
+If `int[]` is replaced with `List<String>` or `ArrayList<Record>`, bytes per record are much larger and harder to pin down, so the formula must change for the new representation. Never take 4 bytes/record from this example and apply it to JSON or Java objects.
 
-## 5. Bản ghi biến độ dài và giới hạn byte linh hoạt
+## 5. Variable-Length Records and Dynamic Byte Limits
 
-Giả sử có ba dòng JSON với dung lượng lưu trữ:
+Suppose three JSON lines have storage sizes:
 
 ~~~text
 rowA:       80 bytes
@@ -154,19 +154,19 @@ rowB:      250 bytes
 rowC: 8,000,000 bytes
 ~~~
 
-Chọn lô 10.000 dòng dựa vào average 200 byte có thể thất bại khi gặp bản ghi cực lớn.
+Picking a batch of 10,000 lines based on a 200-byte average can fail upon encountering a huge record.
 
-### Số byte raw và heap là hai chuyện khác nhau
+### Raw Bytes and Heap Usage Are Two Different Things
 
-- Một chuỗi có ký tự Unicode có số byte UTF-8 khác số ký tự.
-- Parse JSON tạo nhiều map/list/string/number object.
-- Có thể đồng thời giữ raw bytes, decoded text, parsed object, transformed object và serialization buffer.
-- Một số phép sort tạo chỉ số hoặc bản sao tạm.
-- Dữ liệu nén có thể nở ra rất nhiều khi giải nén.
+- A string with Unicode characters has a different UTF-8 byte count than character count.
+- Parsing JSON creates many map/list/string/number objects.
+- Raw bytes, decoded text, parsed objects, transformed objects, and serialization buffers may coexist simultaneously.
+- Some sorting routines create index arrays or temporary copies.
+- Compressed data can expand substantially upon decompression.
 
-Để ước lượng an toàn, cần **cận trên hợp lý** cho chi phí xử lý mỗi record hoặc giới hạn byte động với cơ chế overflow.
+For safe estimation, use a **reasonable upper bound** on per-record processing cost or a dynamic byte limit with an overflow mechanism.
 
-### Ghép batch theo byte
+### Assembling Batches by Bytes
 
 ~~~text
 batch = empty
@@ -191,27 +191,27 @@ if batch not empty:
     processAndRelease(batch)
 ~~~
 
-Cần tính cả vùng tạm phát sinh khi **processAndRelease**. Không được hiểu `estimateRetainedBytes()` là phép đo exact của JVM nếu chỉ dựa trên kích thước dữ liệu serialized.
+Include temporary workspace allocated during **processAndRelease**. Never treat `estimateRetainedBytes()` as an exact JVM measurement if it relies solely on serialized data size.
 
-### Quá lớn so với một batch
+### Larger Than a Single Batch
 
-Nếu một record vượt ngân sách ngay cả khi đứng riêng, có thể stream từng phần nếu ngữ nghĩa cho phép, giữ payload trên đĩa rồi xử lý theo offset, hoặc báo lỗi có lý do. **Không tự truncate record** vì như thế thay dữ liệu.
+If a single record exceeds the budget even on its own, stream it in pieces if semantics allow, keep the payload on disk and process by offset, or fail with a clear error. **Never silently truncate a record**, as that alters data.
 
-## 6. Backpressure và nhiều lô cùng tồn tại
+## 6. Backpressure and Multiple Concurrent Batches
 
-Ngay cả khi mỗi batch riêng lẻ vừa RAM, hệ thống có thể OOM nếu giữ quá nhiều batch trong bộ đệm giữa các công đoạn.
+Even if each individual batch fits in RAM, a system can OOM if too many batches sit buffered between stages.
 
-Ví dụ:
+Example:
 
 ~~~text
 reader -> queue -> 4 processors -> queue -> writer
 ~~~
 
-Nếu reader tạo batch nhanh hơn writer tiêu thụ và queue không giới hạn, bộ nhớ backlog sẽ tăng.
+If the reader produces batches faster than the writer consumes them and queues are unbounded, backlog memory will grow.
 
-### Ngân sách đồng thời
+### Concurrency Budget
 
-Một cận lập kế hoạch:
+A planning bound:
 
 ~~~text
 peakMemory
@@ -221,25 +221,25 @@ peakMemory
   + safetyReserve
 ~~~
 
-Cần biết **bao nhiêu worker có thể đang xử lý cùng lúc**, mỗi worker đang giữ những cấu trúc nào, queue có bao nhiêu batch, và có bao nhiêu bản sao của cùng dữ liệu.
+Know **how many workers can process simultaneously**, what structures each worker retains, how many batches sit in queues, and how many copies of the same data exist.
 
-### Backpressure đúng mục đích
+### Purposeful Backpressure
 
-Đặt queue có giới hạn theo số batch hoặc byte. Khi đạt ngưỡng, reader tạm dừng đến khi consumer giải phóng vùng nhớ; không tạo thêm batch chỉ để tiết kiệm thời gian chờ I/O.
+Use queues bounded by batch count or bytes. Upon hitting the threshold, the reader pauses until consumers free memory; do not keep creating batches solely to avoid I/O wait time.
 
-Giảm batch size nhưng tăng concurrency từ một worker lên mười worker có thể **tăng** peak RAM. Bài toán tối ưu phải xét cặp `(batchSize, concurrency)`.
+Reducing batch size while increasing concurrency from one worker to ten can **increase** peak RAM. Optimization must consider the pair `(batchSize, concurrency)`.
 
-### Thời gian và độ trễ
+### Time and Latency
 
-Lô lớn có thể tăng throughput do giảm overhead một batch; nhưng thời gian chờ lô đầy và thời gian xử lý trước khi có output cũng tăng. Một hệ thống tương tác có SLA độ trễ thấp có thể chọn batch nhỏ hơn cấu hình đạt throughput cao nhất.
+Larger batches can raise throughput by amortizing per-batch overhead, yet wait time to fill a batch and processing time before emitting output also rise. An interactive system with a tight latency SLA may choose a smaller batch than the throughput-maximizing configuration.
 
-## 7. External merge sort: cách chia và trộn lô
+## 7. External Merge Sort: Splitting and Merging Batches
 
-Một thuật toán ngoại bộ phổ biến là **external merge sort**:
+A standard out-of-memory algorithm is **external merge sort**:
 
-1. **Sinh run:** đọc một lô không vượt `runCapacity`, sort trong RAM, ghi vào một tệp đã sắp xếp. Lặp đến cuối input.
-2. **Trộn run:** chọn tối đa k run, mở một stream cho mỗi run và một output stream, dùng priority queue giữ phần tử đầu của mỗi run, xuất ra run lớn hơn.
-3. Tiếp tục cho đến khi chỉ còn một run cuối; đó là tệp kết quả đã sort.
+1. **Run generation:** read a batch not exceeding `runCapacity`, sort in RAM, write to a sorted file. Repeat until input ends.
+2. **Merging runs:** pick up to k runs, open one stream per run plus one output stream, use a priority queue holding the head element of each run, and emit a larger run.
+3. Continue until only one final run remains; that is the sorted output file.
 
 ~~~text
 unsorted input file
@@ -256,40 +256,40 @@ batch 2 -> sort -> run2
         final sorted file
 ~~~
 
-### Bất biến khi sinh run
+### Run Generation Invariant
 
-Mỗi run chứa đúng đa tập các phần tử đọc được trong một lô, đã được sắp xếp. Các run hợp lại chứa **toàn bộ input một lần**, không mất và không thêm bản ghi.
+Each run contains the exact multiset of elements read in one batch, sorted. Together, all runs contain **every input record once**, with no missing or extra records.
 
-### Vì sao tạo run có ích?
+### Why Is Creating Runs Useful?
 
-Ta cần RAM chỉ đủ để sort **một lô**, còn dữ liệu gốc và các run nằm trên đĩa. Mỗi run được ghi/đọc theo kiểu tuần tự. Điều này khác với việc đọc cả tệp 700.000 int vào một mảng rồi mới gọi `Arrays.sort`.
+We only need enough RAM to sort **one batch**, while the original data and runs stay on disk. Each run is written and read sequentially. This differs from reading an entire 700,000-int file into one array before calling `Arrays.sort`.
 
-### Số run
+### Number of Runs
 
-Với N_records phần tử và capacity c≥1:
+With N_records elements and capacity c≥1:
 
 ~~~text
 initialRuns = ceil(N_records/c)
 ~~~
 
-Đối với N_records=0, không có run và output phải rỗng. Đối với 1..c phần tử, chỉ có một run và không cần pass trộn.
+For N_records=0, there are no runs and output must be empty. For 1..c elements, there is only one run and no merge pass is needed.
 
-## 8. Fan-in của merge: RAM và file descriptor
+## 8. Merge Fan-In: RAM and File Descriptors
 
-Trong một phép trộn **k-way**, ta thường cần:
+In a **k-way** merge, we typically need:
 
-- k input buffers, mỗi buffer I byte.
-- Một output buffer O byte.
-- Một head/metadata cho mỗi run, ước lượng H byte/run.
-- Fixed overhead F và safety reserve S.
+- k input buffers, each I bytes.
+- One output buffer of O bytes.
+- A head/metadata entry per run, estimated at H bytes/run.
+- Fixed overhead F and safety reserve S.
 
-Điều kiện memory:
+Memory constraint:
 
 ~~~text
 S + F + O + k*(I+H) <= Mwork
 ~~~
 
-Và nếu chỉ dành tối đa D tệp mở đồng thời cho một phép merge, cần:
+And if at most D simultaneously open files are allowed for a merge, we need:
 
 ~~~text
 k input files + 1 output file <= D
@@ -297,7 +297,7 @@ k input files + 1 output file <= D
 k <= D-1
 ~~~
 
-Từ đó:
+Hence:
 
 ~~~text
 k_memory = floor((Mwork-S-F-O)/(I+H))
@@ -305,9 +305,9 @@ k_files  = D-1
 k        = min(k_memory, k_files, numberOfRuns)
 ~~~
 
-Để giảm số run trong một pass phải có **k≥2**. Nếu k=1, gom một run thành một run không có tiến triển.
+To reduce the number of runs in a pass, we must have **k≥2**. If k=1, merging one run into one run makes no progress.
 
-### Tính cho cấu hình 2 MiB
+### Calculation for the 2 MiB Configuration
 
 ~~~text
 Mwork-S-F-O
@@ -320,26 +320,26 @@ H = 128 bytes/run (estimate)
 k_memory = floor(1,245,184 / 65,664) = 18
 ~~~
 
-Nhưng cấu hình demo chỉ dành **D=3 file**, gồm hai input và một output:
+However, the demo configuration permits only **D=3 files**, comprising two inputs and one output:
 
 ~~~text
 k_files = 3-1 = 2
 mergeFanIn = min(18,2,3) = 2
 ~~~
 
-Ở đây **giới hạn file descriptor**, không phải RAM, quyết định số run được trộn cùng lúc. Trong hệ thống thật phải tính cả file logs, sockets, các luồng merge khác và file limit toàn process.
+Here the **file descriptor limit**, not RAM, caps how many runs can merge concurrently. In real systems, also account for log files, sockets, other merge threads, and the process-wide file limit.
 
-`H=128 byte/run` chỉ là **ước lượng lập kế hoạch**, không phải kích thước object Java được bảo đảm. Cần đo thực tế và sử dụng S để hấp thụ chênh lệch.
+`H=128 bytes/run` is only a **planning estimate**, not a guaranteed Java object size. Measure in practice and rely on S to absorb discrepancies.
 
-## 9. Số pass, run lẻ và I/O logic
+## 9. Pass Count, Odd Runs, and Logical I/O
 
-Với R run ban đầu, fan-in k≥2, số vòng merge trong mô hình thường có cận khoảng:
+With R initial runs and fan-in k≥2, the number of merge passes in the model is approximately bounded by:
 
 ~~~text
 passes = ceil(log_base_k(R))   (R>1)
 ~~~
 
-Khi R=3 và k=2:
+When R=3 and k=2:
 
 ~~~text
 initial:
@@ -357,69 +357,69 @@ pass2:
 merge passes = 2
 ~~~
 
-Nếu nhóm cuối của một pass chỉ có **một run**, có thể chuyển nó thẳng sang pass tiếp theo thay vì đọc/ghi lại. Đây là một cách tránh I/O không cần thiết.
+If the last group of a pass contains **only one run**, it can be carried straight into the next pass without re-reading or rewriting it. This avoids unnecessary I/O.
 
-### Logical bytes được chuyển
+### Logical Bytes Transferred
 
-Sinh run cần đọc input và ghi run:
+Run generation reads the input and writes the runs:
 
 ~~~text
 2,800,000 read + 2,800,000 write
 = 5,600,000 bytes
 ~~~
 
-Pass 1 trộn hai run đầu:
+Pass 1 merges the first two runs:
 
 ~~~text
 2 * 589,824 * 4 = 4,718,592 bytes
 ~~~
 
-Pass 2 trộn toàn bộ dữ liệu:
+Pass 2 merges all data:
 
 ~~~text
 2 * 700,000 * 4 = 5,600,000 bytes
 ~~~
 
-Tổng lưu lượng **đọc + ghi logic cho các pha sort**:
+Total **logical read + write traffic for the sort phases**:
 
 ~~~text
 5,600,000 + 4,718,592 + 5,600,000
 = 15,918,592 bytes
 ~~~
 
-Không bao gồm bước tạo input, bước kiểm output, file metadata, page cache và mọi I/O vật lý ngoài mô hình. Nếu tăng giới hạn file mở lên D=4 (vẫn đủ bộ nhớ cho k=3), có thể merge cả ba run trong một pass, giảm I/O trung gian.
+This excludes input creation, output verification, file metadata, page cache, and physical I/O outside the model. Increasing the open-file limit to D=4 (with memory already sufficient for k=3) merges all three runs in a single pass, eliminating intermediate I/O.
 
-### Lô quá nhỏ có thể làm nổ số pass
+### Too-Small Batches Can Explode Pass Counts
 
-Nếu chỉ đọc 1.000 int mỗi lô, 700.000 int tạo **700 run**. Với k=2, số tầng merge khoảng `ceil(log₂ 700)=10`, so với 2 tầng của capacity=294.912. Rất nhiều tệp và pass khiến overhead tăng.
+Reading only 1,000 ints per batch from 700,000 ints produces **700 runs**. With k=2, merge levels jump to `ceil(log₂ 700)=10`, versus 2 levels at capacity=294,912. Many files and passes inflate overhead.
 
-## 10. Độ phức tạp trong mô hình I/O
+## 10. Complexity in the I/O Model
 
-Trong mô hình truyền block B, external merge sort có chi phí I/O tiệm cận thường phát biểu:
+In the B-block transfer model, external merge sort has asymptotic I/O cost commonly stated as:
 
 ~~~text
 O((N/B) * (1 + log_(M/B)(N/B)))
 ~~~
 
-với các giả thiết kinh điển như M đủ lớn so với B, dữ liệu được chia thành block và có thể trộn nhiều run cùng lúc. Cần dùng **đơn vị nhất quán**, không nhầm N_records với N_bytes.
+under standard assumptions such as M sufficiently larger than B, data partitioned into blocks, and multiway merging available. Always use **consistent units**, without confusing N_records with N_bytes.
 
-### Chi phí CPU
+### CPU Cost
 
-Một run có c phần tử cần khoảng O(c log c) phép so sánh khi sort thông thường. Một phép trộn k-way với priority queue cần O(N_merge log k) phép thao tác heap. Nhưng khi storage chậm, số pass và lượng I/O thường là biến quyết định.
+A run of c elements needs roughly O(c log c) comparisons with standard sorting. A k-way merge using a priority queue takes O(N_merge log k) heap operations. When storage is slow, however, pass count and I/O volume usually dominate.
 
-### Khi nào tăng batch không cải thiện?
+### When Does Increasing Batch Size Not Help?
 
-- Dữ liệu được parse/giải nén chậm khiến CPU-bound.
-- Sort object nặng gây GC.
-- Storage/network đã bão hòa, hoặc page cache không đủ.
-- Nhiều worker tranh cùng disk.
-- Tệp run quá lớn khiến đường đi write/read có độ trễ cao hoặc thiếu disk space.
+- Parsing/decompression is slow, making the job CPU-bound.
+- Heavy object sorting triggers severe GC.
+- Storage/network is already saturated, or page cache is insufficient.
+- Multiple workers contend for the same disk.
+- Run files become too large, causing high-latency read/write paths or exhausting disk space.
 
-Vì vậy **cận lý thuyết không thay thế benchmark**. Đo peak memory và throughput trên input đại diện trước khi chọn cấu hình sản xuất.
+Thus **theoretical bounds do not replace benchmarks**. Measure peak memory and throughput on representative inputs before choosing a production configuration.
 
-## 11. Ví dụ đầu vào cố định và kết quả chuẩn
+## 11. Fixed Input Example and Reference Results
 
-Ví dụ Java trong bài tạo một tệp nhị phân gồm 700.000 số nguyên có dấu 32-bit:
+The Java example in this lesson creates a binary file of 700,000 32-bit signed integers:
 
 ~~~text
 value(i) = ((i*37) mod 10007) - 5000
@@ -427,9 +427,9 @@ value(i) = ((i*37) mod 10007) - 5000
 i = 0..699999
 ~~~
 
-Miền giá trị là `[−5000,5006]`. Nhiều giá trị trùng nhau; việc chỉ kiểm min/max và tổng **không đủ chứng minh bảo toàn đa tập**.
+The value domain is `[−5000,5006]`. Many duplicates occur; checking only min/max and sum **does not prove multiset preservation**.
 
-### Kế hoạch lô và merge
+### Batch and Merge Plan
 
 ~~~text
 working budget:       2 MiB
@@ -447,7 +447,7 @@ merge passes:             2
 input file size:    2800000 bytes
 ~~~
 
-Tính độc lập bằng một vòng lặp trên công thức phát sinh dữ liệu:
+Computed independently via a loop over the data generation formula:
 
 ~~~text
 count = 700000
@@ -456,27 +456,27 @@ max   = 5006
 sum   = 1897415
 ~~~
 
-Checksum tổng 1.897.415 chỉ là một đối chứng phụ. Mã sẽ tính **tần suất kỳ vọng** cho mọi giá trị từ input generator, quét output và so tần suất chính xác; đồng thời kiểm output không giảm và số bản ghi không thay đổi.
+The sum checksum 1,897,415 is only a secondary cross-check. The code computes **expected frequencies** for every value from the input generator, scans the output, and checks exact frequencies, while verifying nondecreasing order and unchanged record count.
 
-### Tái lập được
+### Reproducibility
 
-Dùng công thức số nguyên thay vì RNG giúp kết quả kiểm thử xác định và không phụ thuộc seed. Nếu benchmark bằng dữ liệu ngẫu nhiên, cần công bố seed, phân phối giá trị và điều kiện thử nghiệm.
+Using an integer formula instead of an RNG makes test results deterministic and seed-independent. When benchmarking with random data, publish the seed, value distribution, and test conditions.
 
-## 12. Java 17: external sort theo batch budget
+## 12. Java 17: Budget-Driven External Sort
 
-Chương trình sau dùng **tệp binary thật** và `DataInputStream/DataOutputStream`; đây không chỉ là giả mã.
+The following program uses **real binary files** and `DataInputStream/DataOutputStream`; this is not pseudocode.
 
-- `Budget.runCapacity`: tính tối đa số int có thể giữ trong mảng theo ngân sách.
-- `Budget.mergeFanIn`: chặn số run đang trộn theo memory buffers và file cap.
-- `createRuns` bên trong `externalSort`: mỗi lô được đọc vào `int[]`, sort và ghi một run đã sắp xếp.
-- `mergeSorted`: priority queue giữ **một head mỗi run**, không load toàn run.
-- `externalSort`: trộn theo pass cho đến một run; có xử lý input rỗng và carry run lẻ.
-- `audit`: so sortedness, số record, min/max, checksum và bảng tần suất độc lập.
-- `finally`: xóa tệp tạm do chương trình tạo khi luồng Java còn hoạt động; không bảo đảm dọn được sau crash hoặc kill cứng.
+- `Budget.runCapacity`: computes the maximum ints holdable in an array under the budget.
+- `Budget.mergeFanIn`: caps concurrently merged runs by memory buffers and file limit.
+- `createRuns` inside `externalSort`: each batch is read into `int[]`, sorted, and written as a sorted run.
+- `mergeSorted`: priority queue holds **one head per run**, without loading whole runs.
+- `externalSort`: merges in passes down to one run; handles empty input and carries singleton runs.
+- `audit`: verifies sortedness, record count, min/max, checksum, and an independent frequency table.
+- `finally`: deletes temporary files created by the program while the JVM thread runs; cleanup is not guaranteed after a crash or hard kill.
 
-Bài này không phải hệ thống chống lỗi ghi dữ liệu production: nếu cần xuất bản output có tính giao dịch, hãy ghi output tạm riêng rồi công bố khi đã xác minh đúng, với cơ chế atomic move và recovery phù hợp filesystem.
+This lesson does not build a production fault-tolerant output pipeline: for transactional output publishing, write to a temporary output and publish only after verification, using atomic move and filesystem-appropriate recovery.
 
-**Lưu thành tệp `BatchSizingExternalSortDemo.java`:**
+**Save as `BatchSizingExternalSortDemo.java`:**
 
 ~~~java
 import java.io.BufferedInputStream;
@@ -869,14 +869,14 @@ public class BatchSizingExternalSortDemo {
 }
 ~~~
 
-### Biên dịch/chạy
+### Compile and Run
 
 ~~~bash
 javac BatchSizingExternalSortDemo.java
 java BatchSizingExternalSortDemo
 ~~~
 
-**Stdout dự kiến đúng theo dữ liệu và ngân sách:**
+**Expected stdout matching the data and budget:**
 
 ~~~text
 run capacity = 294912
@@ -896,72 +896,72 @@ invalid budget: not enough memory for one record
 all checks passed = true
 ~~~
 
-**Giới hạn minh họa:** `Budget` dự trù các buffer, mảng dữ liệu và một phần overhead theo mô hình, nhưng không đo/tự áp đặt toàn bộ memory process. Java object headers, quản lý stream, garbage collection, native memory và OS cache có thể làm footprint thực cao hơn. Chương trình cũng không tự đặt disk quota hay bảo đảm khôi phục đầy đủ khi process bị kill.
+**Demonstration limits:** `Budget` reserves space for buffers, data arrays, and partial overhead per the model, but does not measure or enforce total process memory. Java object headers, stream bookkeeping, garbage collection, native memory, and OS cache can raise actual footprint. The program also does not enforce a disk quota or guarantee complete recovery if the process is killed.
 
-## 13. Chứng minh tính đúng của hai pha sort
+## 13. Proof of Correctness for Both Sort Phases
 
-### Run generation
+### Run Generation
 
-Mỗi lô đọc tối đa c bản ghi thực tế, sắp xếp chúng bằng `Arrays.sort(chunk,0,used)` rồi ghi đúng `used` phần tử. Vì `unread` giảm đúng `used`, mọi bản ghi input thuộc đúng một run. Mỗi run đã tăng dần; các run hợp lại chứa đúng đa tập input.
+Each batch reads up to c actual records, sorts them with `Arrays.sort(chunk,0,used)`, and writes exactly `used` elements. Because `unread` decreases by exactly `used`, every input record belongs to exactly one run. Each run is ascending; together the runs contain the exact input multiset.
 
-### K-way merge
+### K-Way Merge
 
-Bất biến: priority queue chứa **phần tử chưa xuất nhỏ nhất** của mỗi run còn dữ liệu. Mỗi run đã sort nên phần tử nhỏ nhất trong toàn bộ dữ liệu chưa xuất nằm trong một trong các head.
+Invariant: the priority queue holds the **smallest unemitted element** of each non-exhausted run. Because each run is sorted, the overall smallest unemitted element across all remaining data sits among these heads.
 
-Lấy head nhỏ nhất toàn queue làm output tiếp theo. Sau khi xuất head của run i, lấy phần tử tiếp theo của đúng run i để phục hồi bất biến. Vì vậy output không giảm, không bỏ/nhân đôi phần tử.
+Removing the queue's minimum head yields the next output element. After emitting the head of run i, reading the next element from that same run i restores the invariant. Hence the output is nondecreasing, with no dropped or duplicated elements.
 
-Các pass trộn mỗi nhóm run theo nguyên tắc ấy, còn nhóm một run giữ nguyên. Chúng duy trì tính đúng của đa tập. Khi chỉ còn một run, run đó đã sort và chứa toàn bộ input, nên là đáp án chính xác.
+Each merge pass merges groups of runs by this rule, while singleton groups carry over unchanged. This preserves the multiset. When one run remains, it is sorted and contains the entire input, so it is the exact answer.
 
-### Giá trị bằng nhau
+### Equal Values
 
-Với các số nguyên, các giá trị bằng nhau không có payload khác để phân biệt. Nếu dữ liệu thực là `(key,record)` và cần stable sort, phải thiết kế cách giữ thứ tự tương đối cho các bản ghi có key bằng nhau, ví dụ lưu original ordinal và xử lý tie theo ordinal. Không suy ra tính stable từ demo sort `int` này.
+For plain integers, equal values have no separate payload to distinguish them. If real data consists of `(key,record)` and requires a stable sort, one must preserve relative order for equal-key records, e.g., storing original ordinals and breaking ties by ordinal. Do not infer stability from this `int` sorting demo.
 
-## 14. Kiểm chứng output bằng oracle độc lập
+## 14. Verifying Output with an Independent Oracle
 
-Chỉ biết tệp được sắp xếp **không chứng minh** đã giữ đủ dữ liệu: tệp bỏ mất một số phần tử vẫn có thể tăng dần. Chỉ biết checksum cũng không đủ vì hai đa tập khác nhau có thể cùng tổng.
+Knowing a file is sorted **does not prove** all data was preserved: a file missing some elements can still be ascending. Knowing only a checksum is also insufficient because two different multisets can share the same sum.
 
-Demo kiểm:
+The demo verifies:
 
-1. **Count:** số byte output đúng `700000*4`.
-2. **Sortedness:** mỗi giá trị đọc không nhỏ hơn giá trị trước.
-3. **Range:** mọi giá trị output thuộc miền `[−5000,5006]`.
-4. **Exact multiset:** tạo bảng tần suất kỳ vọng từ công thức input, so với bảng tần suất output.
-5. **Checksum/min/max:** in thêm để phát hiện chênh lệch trong debug.
+1. **Count:** output byte size equals `700000*4`.
+2. **Sortedness:** each read value is no smaller than the previous value.
+3. **Range:** every output value lies in `[−5000,5006]`.
+4. **Exact multiset:** builds expected frequency counts from the input formula and compares against output frequencies.
+5. **Checksum/min/max:** additionally printed to detect discrepancies during debugging.
 
-Bảng tần suất có 10.007 phần tử `int`, khoảng 40 KiB payload, nhưng thuộc **giai đoạn kiểm thử sau khi sort**, không phải payload mà external sort cần giữ lúc tạo run.
+The frequency table has 10,007 `int` entries, about 40 KiB of payload, belonging to the **post-sort verification stage**, not payload retained by external sort during run creation.
 
-Trên dữ liệu production có khóa không giới hạn và N quá lớn, không thể luôn có một frequency array nhỏ. Khi ấy kiểm thử bằng tập input nhỏ và oracle khác ý tưởng, integrity check nhiều tầng, hoặc cơ chế kiểm dữ liệu mạnh hơn là cần thiết.
+On production datasets with unbounded keys and huge N, a small frequency array is not always feasible. In such cases, test small inputs with a structurally independent oracle, multi-level integrity checks, or stronger data verification mechanisms.
 
-### Không thay chứng minh bằng ví dụ
+### Do Not Substitute Examples for Proofs
 
-Test 700.000 int là một trường hợp dữ liệu lớn và có giá trị trùng. Chứng minh tổng quát vẫn dựa trên bất biến run và merge. Một output đúng không chứng minh không có lỗi ở case input rỗng, thiếu byte, bộ nhớ thiếu hoặc tệp nhiều run hơn.
+The 700,000-int test is a large case containing duplicates. General correctness still rests on run and merge invariants. One correct output does not prove the absence of bugs on empty inputs, truncated bytes, insufficient memory, or larger run counts.
 
-## 15. Lô quá nhỏ, quá lớn và điểm cân bằng
+## 15. Too Small, Too Large, and the Balance Point
 
-### Lô nhỏ
+### Small Batches
 
-Tạo nhiều tệp run, tăng chi phí metadata, open/close, số pass merge, chi phí request và overhead cố định trên mỗi lô. Với k=2, tăng run từ 3 lên 700 sẽ tăng số pass từ 2 lên khoảng 10.
+Create many run files, increasing metadata cost, open/close operations, merge passes, request overhead, and fixed per-batch overhead. With k=2, increasing runs from 3 to 700 raises pass count from 2 to roughly 10.
 
-### Lô lớn
+### Large Batches
 
-Có thể giảm số run và pass, nhưng tăng peak heap, GC, bộ nhớ lưu dữ liệu tạm và thời gian chờ một lô hoàn thành. Nếu vượt giới hạn thì throughput thực có thể **giảm mạnh** do paging/GC hoặc task thất bại.
+Reduce runs and passes, yet increase peak heap, GC activity, temporary data retention, and latency to finish a batch. Exceeding limits can cause throughput to **collapse** due to paging/GC or task failures.
 
-### Cách benchmark
+### How to Benchmark
 
-Thử các cấu hình batch capacity khác nhau trong phạm vi RAM được phép, giữ cố định cùng input, máy và số worker. Ghi:
+Test various batch capacities within allowed RAM while keeping input, machine, and worker count fixed. Record:
 
-- Thông lượng bản ghi/giây và số byte/giây.
-- Peak heap/RSS và GC pauses.
-- Số run và merge passes.
-- Disk read/write bytes logic và quan sát, thời gian chờ I/O.
-- Số file descriptors mở đỉnh và dung lượng disk tạm.
-- Latency đến output đầu tiên, throughput toàn hệ thống.
+- Throughput in records/sec and bytes/sec.
+- Peak heap/RSS and GC pauses.
+- Number of runs and merge passes.
+- Logical and observed disk read/write bytes, plus I/O wait time.
+- Peak open file descriptors and temporary disk usage.
+- Latency to first output and overall system throughput.
 
-Không kết luận một kích thước là tối ưu chỉ dựa vào Big-O hoặc một lần đo. Ở máy khác, storage và GC khác có thể dẫn đến lựa chọn khác.
+Never conclude a size is optimal from Big-O or a single measurement. Different machines, storage, and GC configurations can shift the optimal choice.
 
-## 16. Khi có nhiều worker đồng thời
+## 16. With Multiple Concurrent Workers
 
-Nếu p worker xử lý batch cùng lúc, tổng bộ nhớ không còn là một lô:
+If p workers process batches concurrently, total memory is no longer a single batch:
 
 ~~~text
 totalApprox
@@ -971,19 +971,19 @@ totalApprox
  + safetyReserve
 ~~~
 
-Ví dụ 8 worker mỗi worker dùng 80 MiB đã cần khoảng 640 MiB **chỉ riêng các worker**, trước khi cộng queue, runtime và dự phòng. Nếu container chỉ có 512 MiB, kế hoạch không hợp lệ dù từng worker chạy đơn lẻ ổn.
+For example, 8 workers each using 80 MiB already require about 640 MiB **for the workers alone**, before adding queues, runtime, and reserve. In a 512 MiB container, the plan is invalid even if a single worker runs fine alone.
 
-### File cap khi merge song song
+### File Cap Under Parallel Merges
 
-Một merge k-way cần `k+1` tệp mở. Nếu chạy p merges đồng thời, phần này có thể cần `p*(k+1)` descriptor, chưa tính các tài nguyên khác. Không dùng một giới hạn tệp mở của **một** merge làm giới hạn cho **toàn** hệ thống.
+One k-way merge needs `k+1` open files. Running p concurrent merges can need `p*(k+1)` descriptors, excluding other resources. Do not treat the open-file limit of **one** merge as the limit for the **entire** system.
 
-### Queue hữu hạn
+### Bounded Queues
 
-Giới hạn backlog theo byte hoặc số batch, dừng producer khi consumer chưa kịp xử lý. Nếu chỉ điều chỉnh batch size nhưng queue không chặn, dữ liệu tích tụ vẫn gây OOM.
+Bound backlogs by bytes or batch count, pausing producers when consumers fall behind. Tuning batch size while leaving queues unbounded still leads to OOM from backlog buildup.
 
-## 17. Bản ghi biến dài, streaming và điều chỉnh thích nghi
+## 17. Variable-Length Records, Streaming, and Adaptive Tuning
 
-Trong CSV/JSON/log, chọn batch theo **số byte thực tế được giữ** hoặc ước lượng có kiểm chứng; không chỉ đếm số dòng.
+For CSV/JSON/logs, size batches by **actual retained bytes** or verified estimates rather than line counts alone.
 
 ~~~text
 targetBatchBytes
@@ -998,160 +998,160 @@ else:
     release batch
 ~~~
 
-Nếu quá trình parse tạo các object có overhead lớn, byte trên đĩa chỉ là **một phần** chi phí. Lấy trung bình của vài dòng đầu không phải cận trên cho mọi dòng. Có thể dùng giới hạn byte mềm, size histogram, cùng một lối xử lý overflow rõ ràng.
+When parsing allocates objects with heavy overhead, on-disk bytes are only **part** of the cost. Averaging the first few lines does not upper-bound all lines. Soft byte limits, size histograms, and an explicit overflow path can be used.
 
-### Điều chỉnh thích nghi
+### Adaptive Adjustment
 
-Theo dõi memory peak, GC pressure và tốc độ I/O. Nếu gần hạn mức, giảm lô hoặc concurrency; nếu lô quá nhỏ, overhead lớn và còn headroom ổn định, tăng lô theo bước nhỏ. Có **min/max và hysteresis** để tránh batch size dao động liên tục.
+Monitor peak memory, GC pressure, and I/O speed. When nearing limits, shrink batch size or concurrency; if batches are too small with high overhead and stable headroom, grow batches in small steps. Use **min/max bounds and hysteresis** to avoid constant oscillation.
 
-### Một record quá lớn
+### Single Oversized Record
 
-Nếu một bản ghi duy nhất lớn hơn payload budget, cần streaming từng mảnh nếu ngữ nghĩa cho phép, externalize payload lớn, hoặc báo lỗi rõ. Không được cắt bớt dữ liệu để “vừa RAM” nếu đầu ra đòi chính xác.
+If a single record exceeds the payload budget, stream it incrementally if semantics permit, externalize large payloads, or fail with a clear error. Never truncate data just to "fit in RAM" when exact output is required.
 
-## 18. Ứng dụng trong các workload khác
+## 18. Applications in Other Workloads
 
 ### ETL
 
-Nhiều dòng CSV/JSON được đọc, chuẩn hóa rồi bulk insert. Cần tính parse overhead, query parameter limit và transaction size, ngoài memory. Một batch DB quá lớn có thể tăng thời gian khóa/rollback; quá nhỏ tăng commit overhead.
+CSV/JSON rows are read, normalized, and bulk-inserted. Account for parse overhead, query parameter limits, and transaction size in addition to memory. Too large a DB batch lengthens lock/rollback times; too small increases commit overhead.
 
-### Hash aggregation
+### Hash Aggregation
 
-Bảng hash lưu **số nhóm distinct**, không chỉ một batch dữ liệu đầu vào. Với khóa phân bố lệch, một partition có thể vượt RAM; phải dùng spill/partitioning và kiểm skew. Chọn lô theo byte input thuần chưa đủ cho bảng hash.
+A hash table stores **distinct groups**, not just one input batch. Under skewed keys, a single partition can exceed RAM; use spilling/partitioning and skew handling. Sizing batches purely by input bytes is insufficient for hash tables.
 
-### Hash join và sort-merge join
+### Hash Join and Sort-Merge Join
 
-Hash join phải lưu build-side hash table hoặc partition của nó. Sort-merge join dùng run, buffer và quy trình merge. Đừng dùng cùng công thức cho hai loại state nếu chi phí cấu trúc khác nhau.
+Hash join retains the build-side hash table or its partitions. Sort-merge join uses runs, buffers, and a merge pipeline. Do not apply the same formula to both operators when their state costs differ.
 
-### Machine learning
+### Machine Learning
 
-Một batch có thể tạo activation tensors, gradients và workspace nhiều lần kích thước input. Memory bound phụ thuộc sequence length, model, dtype và framework. Kích thước batch không thể chọn chỉ từ số mẫu hay dung lượng file.
+One batch can allocate activation tensors, gradients, and workspace several times the input size. Memory bounds depend on sequence length, model, dtype, and framework. Batch size cannot be chosen solely from sample count or file size.
 
-### Streaming logs
+### Streaming Logs
 
-Có thể flush batch khi đạt **ngưỡng số byte, số bản ghi hoặc thời gian tối đa**, để không phải chờ lô đầy mãi trong giờ ít dữ liệu. Khi có offset và exactly-once semantics, cần xử lý đúng thứ tự, retry và checkpoint.
+Flush batches on hitting **thresholds for byte count, record count, or max elapsed time**, avoiding indefinite waits during low-traffic hours. With offsets and exactly-once semantics, handle ordering, retries, and checkpointing properly.
 
-## 19. Sai lầm phổ biến và ca biên
+## 19. Common Mistakes and Edge Cases
 
-| Sai lầm | Vấn đề | Hướng sửa |
+| Mistake | Problem | Remedy |
 | --- | --- | --- |
-| Chọn một số record cố định cho mọi dataset | Không xét kích thước | Dùng byte budget |
-| Dùng độ dài ký tự làm số byte UTF-8 | Sai với Unicode | Đếm byte encoding |
-| Chỉ tính payload mà bỏ header/object | Đánh giá RAM quá thấp | Đo footprint, dự phòng |
-| Dùng toàn bộ RAM làm Mwork | Quên JVM/OS/task khác | Tách working budget |
-| Không tính buffer in/out | M vượt giới hạn | Trừ buffer trước |
-| Không tính nhiều run reader | Merge OOM | Fan-in theo RAM |
-| Quên giới hạn file mở | Too many open files | Chặn k+1 và concurrency |
-| k=1 vẫn mong giảm run | Không tiến triển | Bắt k≥2 |
-| Tạo quá nhiều run nhỏ | I/O nhiều pass | Tăng lô nếu có thể |
-| Nhân đôi batch qua queue | Peak tăng | Backpressure |
-| Tính theo record size trung bình | Outlier gây OOM | Cận/overflow path |
-| Không xử lý record quá lớn | Crash hoặc loop | Spill/stream/reject |
-| Quên lô cuối chưa đầy | Sai số bản ghi | Ghi đúng used |
-| Không xét input rỗng | Lỗi chỉ số | Output rỗng |
-| Chỉ kiểm checksum | Không bắt mọi lỗi | Count, sorted, multiset |
-| Trộn run chưa sort | Output sai | Giữ bất biến |
-| Dùng `int` cho số byte lớn | Overflow | Dùng `long` |
-| Nhầm MiB với MB | Sai ngân sách | Ghi rõ đơn vị |
-| Dùng một k cho mọi worker | Tổng file cap vượt | Tính global |
-| Không dự trù dung lượng đĩa tạm | Đầy đĩa | Disk-space budget |
-| Không dọn tệp khi lỗi | Rò rỉ dung lượng | Cleanup/recovery |
-| Gọi working budget là hard heap limit | Khẳng định sai | Đo RSS/heap thật |
-| Tăng batch mà không đo GC | Có thể chậm hơn | Benchmark |
-| In ra “đã tối ưu” sau một phép đo | Không chứng minh | Báo điều kiện thử nghiệm |
+| Fixed record count for every dataset | Ignores sizes | Use a byte budget |
+| Using character length as UTF-8 bytes | Wrong for Unicode | Count encoded bytes |
+| Counting only payload without headers/objects | Underestimates RAM | Measure footprint, add reserve |
+| Setting Mwork to entire machine RAM | Ignores JVM/OS/other tasks | Carve out a working budget |
+| Omitting in/out buffers | Exceeds memory limit | Subtract buffers first |
+| Ignoring multiple run readers | Merge OOM | Bound fan-in by RAM |
+| Forgetting open-file limits | Too many open files | Cap k+1 and concurrency |
+| Expecting k=1 to reduce runs | Zero progress | Enforce k≥2 |
+| Creating too many tiny runs | Excessive multi-pass I/O | Increase batch size if feasible |
+| Multiplying batches in queues | Higher memory peak | Apply backpressure |
+| Sizing from average record size | Outliers cause OOM | Use upper bounds / overflow path |
+| Ignoring oversized single records | Crash or hang | Spill/stream/reject |
+| Padding incomplete final batch | Wrong record count | Write exact used count |
+| Ignoring empty input | Index error | Produce empty output |
+| Checking only checksum | Misses subtle errors | Check count, sortedness, multiset |
+| Merging unsorted runs | Corrupted output | Preserve run invariant |
+| Using `int` for large byte totals | Integer overflow | Use `long` |
+| Confusing MiB with MB | Wrong budget | State units explicitly |
+| Applying single-worker k globally | Exceeds global file cap | Budget globally |
+| Failing to provision temp disk space | Disk full | Maintain disk-space budget |
+| Leaking temp files on errors | Storage leak | Cleanup/recovery |
+| Calling working budget a hard heap limit | False claim | Measure real RSS/heap |
+| Increasing batch without measuring GC | Can degrade speed | Benchmark |
+| Claiming "optimal" after one run | Unproven | Report test conditions |
 
-### Ca biên cần test
+### Edge Cases to Test
 
-- N=0: 0 run, 0 pass, output rỗng.
-- N đúng bằng capacity: một run, không merge.
-- N=capacity+1: phải có hai run.
-- N=2·capacity+1: có ba run, với k=2 cần hai pass.
-- Số byte input không chia hết cho 4: tệp binary sai cấu trúc.
-- Trọng số/giá trị âm, trùng và nằm ở biên của kiểu số.
-- Budget quá nhỏ để chứa một bản ghi, hoặc không đủ mở hai input và một output.
-- Có nhiều run hơn khả năng open file; không được mở tất cả một lúc.
-- Số file tạm và disk space phải được quản lý ngay cả khi chương trình gặp exception.
+- N=0: 0 runs, 0 passes, empty output.
+- N equal to capacity: one run, no merge.
+- N=capacity+1: must produce two runs.
+- N=2·capacity+1: three runs; with k=2 requires two passes.
+- Input bytes not divisible by 4: malformed binary file.
+- Negative values, duplicates, and numeric type boundaries.
+- Budget too small for one record, or insufficient to open two inputs and one output.
+- More runs than open-file capacity; must never open all at once.
+- Temp file counts and disk space must be managed even on exceptions.
 
-### Tệp tạm và lỗi hệ thống
+### Temporary Files and System Failures
 
-`finally` giúp dọn file nếu luồng Java đi qua `finally`, nhưng không xử lý được mọi trường hợp mất điện/process kill. Với production, dùng scratch dir được quản lý, dọn rác theo job ID, output tạm và quy trình publish an toàn khi kết quả đã hoàn chỉnh.
+`finally` cleans up files if the Java thread executes `finally`, but does not cover power loss or hard process kills. In production, use managed scratch directories, job-ID-based garbage collection, temporary outputs, and safe publish procedures once results are complete.
 
-## 20. Bài tập và checklist cuối
+## 20. Exercises and Final Checklist
 
-### Bài tập
+### Exercises
 
-1. Phân biệt in-memory sort và external merge sort.
-2. Định nghĩa N, M, B trong mô hình bộ nhớ ngoài.
-3. Quy đổi 2 MiB thành byte.
-4. Phân biệt MB và MiB.
-5. Nêu tất cả khoản S,F,I,O,P,H.
-6. Giải thích vì sao Mwork không đồng nghĩa toàn RAM máy.
-7. Với Mwork=2MiB,S=512KiB,F=256KiB,I=O=64KiB, tính payload.
-8. Chia payload cho 4 để tính capacity int.
-9. Tính kích thước file của 700.000 int.
-10. Chia thành ba run và nêu độ dài run cuối.
-11. Giải thích tại sao lô cuối không được đệm thêm số.
-12. So 1.000 int/lô với 294.912 int/lô về số run.
-13. Nêu phản ví dụ chọn batch theo số dòng trung bình.
-14. Đếm byte của một UTF-8 string chứa ký tự đa byte.
-15. Giải thích vì sao heap object lớn hơn serialized bytes.
-16. Thiết kế batch builder theo giới hạn byte thay vì count.
-17. Nêu ba cách xử lý một record quá lớn.
-18. Chứng minh bất biến mỗi run đã sort.
-19. Chứng minh merge chọn head nhỏ nhất luôn đúng.
-20. Chứng minh merge bảo toàn đa tập.
-21. Tính fan-in từ Mwork,S,F,O,I và H.
-22. Giải thích giới hạn D file.
-23. Vì sao D=3 làm k=2?
-24. Mô phỏng hai merge passes khi R=3.
-25. Tính bytes đọc/ghi run generation.
-26. Tính I/O pass 1 chỉ merge 589.824 int.
-27. Tính tổng logical I/O là 15.918.592 bytes.
-28. Điều gì thay đổi nếu được phép mở 4 file?
-29. Vì sao k=1 không giảm số run?
-30. Viết giả mã trộn k run với PriorityQueue.
-31. Chứng minh priority queue không chứa toàn bộ dữ liệu.
-32. Tạo và đọc tệp binary int trong Java.
-33. Kiểm số byte file chia hết cho 4.
-34. Kiểm số lượng output record sau sort.
-35. Kiểm output không giảm.
-36. Chứng minh checksum đơn lẻ không đủ kiểm đa tập.
-37. Thiết kế oracle theo frequency array cho miền hẹp.
-38. Kiểm case N=capacity+1.
-39. Test input rỗng và input lỗi 3 byte.
-40. Tạo budget khiến capacity<1 rồi kiểm exception.
-41. Giải thích việc cleanup tệp tạm trong `finally`.
-42. Nêu giới hạn cleanup khi process bị kill.
-43. Ước lượng peak memory khi có 8 worker.
-44. Thiết kế bounded queue với backpressure.
-45. So throughput và latency của batch lớn/nhỏ.
-46. Đề xuất benchmark có đo peak RSS, heap và GC.
-47. Chọn batch cho ETL JSON với bản ghi biến dài.
-48. Chọn batch cho hash aggregation có nhiều nhóm.
-49. Giải thích vì sao ML batch còn tốn activation memory.
-50. Thiết kế flush theo byte/count/time cho stream.
-51. Xác định khi nào phải dùng spill-to-disk.
-52. Nêu rủi ro thiếu disk space cho run trung gian.
-53. Phân biệt I/O logic và số I/O vật lý.
-54. Lập kế hoạch phối hợp batch size và concurrency.
-55. Nêu vì sao không có một capacity tối ưu cho mọi dataset.
-56. Viết checklist kiểm tra memory/headroom/file cap trước triển khai.
+1. Distinguish in-memory sort from external merge sort.
+2. Define N, M, and B in the external-memory model.
+3. Convert 2 MiB to bytes.
+4. Distinguish MB from MiB.
+5. List all components S, F, I, O, P, H.
+6. Explain why Mwork does not equal total machine RAM.
+7. Given Mwork=2MiB, S=512KiB, F=256KiB, I=O=64KiB, compute payload bytes.
+8. Divide payload by 4 to find int capacity.
+9. Compute the file size of 700,000 ints.
+10. Split into three runs and state the length of the final run.
+11. Explain why the final batch must not be padded with extra numbers.
+12. Compare 1,000 ints/batch vs. 294,912 ints/batch in run count.
+13. Give a counterexample to sizing batches by average line count.
+14. Count bytes of a UTF-8 string containing multibyte characters.
+15. Explain why heap objects exceed serialized bytes.
+16. Design a batch builder bounded by bytes instead of count.
+17. Name three ways to handle an oversized record.
+18. Prove the sortedness invariant of each run.
+19. Prove that merge choosing the smallest head is always correct.
+20. Prove that merge preserves the multiset.
+21. Compute fan-in from Mwork, S, F, O, I, and H.
+22. Explain the D-file limit.
+23. Why does D=3 yield k=2?
+24. Trace two merge passes when R=3.
+25. Compute read/write bytes for run generation.
+26. Compute pass-1 I/O merging only 589,824 ints.
+27. Compute total logical I/O of 15,918,592 bytes.
+28. What changes if 4 files may be opened?
+29. Why does k=1 fail to reduce run count?
+30. Write pseudocode for k-way merge with a PriorityQueue.
+31. Prove the priority queue does not hold the entire dataset.
+32. Create and read a binary int file in Java.
+33. Verify a file's byte count is divisible by 4.
+34. Verify output record count after sorting.
+35. Verify output is nondecreasing.
+36. Prove a checksum alone cannot verify multiset preservation.
+37. Design a frequency-array oracle for a narrow domain.
+38. Test the N=capacity+1 case.
+39. Test empty input and an invalid 3-byte input.
+40. Construct a budget yielding capacity<1 and verify the exception.
+41. Explain temp file cleanup in `finally`.
+42. State cleanup limitations when a process is killed.
+43. Estimate peak memory with 8 workers.
+44. Design a bounded queue with backpressure.
+45. Compare throughput and latency for large vs. small batches.
+46. Propose a benchmark measuring peak RSS, heap, and GC.
+47. Choose batches for JSON ETL with variable-length records.
+48. Choose batches for hash aggregation with many groups.
+49. Explain why ML batches also incur activation memory.
+50. Design byte/count/time flushing for streams.
+51. Identify when spill-to-disk is required.
+52. State the risk of running out of temp disk space for intermediate runs.
+53. Distinguish logical I/O from physical I/O counts.
+54. Plan coordinated tuning of batch size and concurrency.
+55. Explain why no single capacity is optimal for every dataset.
+56. Write a pre-deployment checklist for memory, headroom, and file caps.
 
 ### Checklist
 
-- Đã thống nhất byte, KiB, MiB, số record chưa?
-- Mwork là **ngân sách thuật toán**, không nhầm với toàn heap?
-- Đã trừ safety, fixed state, input/output buffer, workspace?
-- Record size là cận trên hay chỉ trung bình?
-- Có xử lý record vượt lô và backpressure?
-- Có tính toàn bộ batch đồng thời cùng queue?
-- Run cuối ghi đúng số phần tử thực?
-- Merge fan-in chặn bởi cả RAM và file descriptor?
-- Đã có `k≥2` khi cần trộn nhiều run?
-- Đã kiểm input format, sortedness, count và multiset?
-- Đã đo peak memory, I/O, throughput và thời gian GC?
-- Đã dự phòng disk tạm, cleanup và recovery khi lỗi?
+- Have bytes, KiB, MiB, and record counts been made consistent?
+- Is Mwork an **algorithm budget**, not confused with the entire heap?
+- Have safety, fixed state, input/output buffers, and workspace been subtracted?
+- Is record size an upper bound or merely an average?
+- Are oversized records and backpressure handled?
+- Are all concurrent batches and queues summed?
+- Does the final run write the exact actual record count?
+- Is merge fan-in bounded by both RAM and file descriptors?
+- Is `k≥2` enforced whenever multiple runs must be merged?
+- Have input format, sortedness, count, and multiset been checked?
+- Have peak memory, I/O, throughput, and GC times been measured?
+- Are temp disk space, cleanup, and failure recovery provisioned?
 
-**Kết luận:** Kích thước lô là kết quả **lập ngân sách theo byte** và **đánh đổi chi phí**. Với bản ghi cố định:
+**Conclusion:** Batch size is the outcome of **byte budgeting** and **cost trade-offs**. For fixed-size records:
 
 ~~~text
 runCapacity
@@ -1165,4 +1165,4 @@ mergeFanIn
     )
 ~~~
 
-Lô lớn hơn có thể giảm số run/pass nhưng tăng peak memory và latency; lô nhỏ hơn dễ khống chế RAM nhưng tăng I/O và overhead. Với bản ghi biến dài, các cấu trúc bổ sung và worker song song, luôn dùng byte budget, đo thực tế và backpressure/spill. **Đừng coi một công thức lập kế hoạch là giới hạn RAM cứng**, và đừng đánh đổi tính đúng của dữ liệu để làm lô vừa bộ nhớ.
+Larger batches can reduce runs and passes at the cost of higher peak memory and latency; smaller batches keep RAM tightly controlled at the expense of higher I/O and overhead. For variable-length records, auxiliary structures, and concurrent workers, always use a byte budget, measure in practice, and apply backpressure or spilling. **Never mistake a planning formula for a hard RAM limit**, and never trade data correctness just to squeeze a batch into memory.

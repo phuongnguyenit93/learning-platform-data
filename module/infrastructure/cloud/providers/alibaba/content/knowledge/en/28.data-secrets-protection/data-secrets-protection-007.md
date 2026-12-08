@@ -1,269 +1,269 @@
-# Phân loại dữ liệu và lựa chọn vị trí lưu trữ
+# Data Classification and Storage Location Selection
 
-> **Chương:** Bảo vệ dữ liệu và bí mật  
+> **Chapter:** Data and Secrets Protection  
 > **Module:** CLOUD_PROVIDERS_ALIBABA  
-> **Bối cảnh:** Xây dựng, triển khai và vận hành ứng dụng trên Alibaba Cloud, từ tài khoản/RAM, VPC, ECS, OSS và cơ sở dữ liệu đến container, serverless, giám sát, bảo mật và kiểm soát chi phí.
+> **Context:** Building, deploying, and operating applications on Alibaba Cloud, from accounts/RAM, VPC, ECS, OSS, and databases to containers, serverless, monitoring, security, and cost control.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Xác định **tài sản dữ liệu** và gắn **mức độ nhạy cảm** dựa trên tác động nếu bị truy cập, thay đổi, mất hoặc tiết lộ.
-2. Phân biệt ba quyết định: **dữ liệu thuộc loại gì**, **lưu trên dịch vụ nào** và **lưu trong region/AZ nào**.
-3. Chọn OSS, ApsaraDB RDS/PolarDB, NAS, Tablestore, đĩa ECS và dịch vụ chuyên biệt đúng kiểu truy cập, tính nhất quán và vòng đời dữ liệu.
-4. Đánh giá vị trí lưu theo **yêu cầu pháp lý, nơi người dùng, mạng ứng dụng, khả năng khôi phục, giới hạn tính năng, chi phí và nguy cơ truyền dữ liệu xuyên biên giới**.
-5. Thiết kế các lớp bảo vệ bằng **RAM, VPC, mã hóa, KMS, backup, logging, retention và xóa dữ liệu** tương ứng mức độ nhạy cảm.
-6. Thực hành phân loại một hệ thống cửa hàng trực tuyến, lập **data inventory/data flow** và giải thích quyết định lưu trữ trước khi tạo tài nguyên.
+1. Identify **data assets** and assign **sensitivity levels** based on the impact of unauthorized access, alteration, loss, or disclosure.
+2. Separate three decisions: **what type the data is**, **which service stores it**, and **which region/AZ holds it**.
+3. Select OSS, ApsaraDB RDS/PolarDB, NAS, Tablestore, ECS disks, and specialized services according to access patterns, consistency, and data lifecycle.
+4. Evaluate storage locations against **legal requirements, user proximity, application networking, recoverability, feature limits, cost, and cross-border data transfer risks**.
+5. Design protection layers using **RAM, VPC, encryption, KMS, backups, logging, retention, and deletion** matched to sensitivity levels.
+6. Practice classifying an online store system, building a **data inventory/data flow**, and justifying storage decisions before provisioning resources.
 
-**Tình huống xuyên suốt:** Ứng dụng bán hàng chạy Spring Boot trên ECS/ACK, dùng ALB, ApsaraDB RDS cho đơn hàng, OSS cho ảnh và tệp đính kèm, Simple Log Service (SLS) cho log, KMS để quản lý khóa. Phần lớn người mua ở Việt Nam, nhưng không thể suy ra mọi dữ liệu đều được phép đặt trong bất kỳ region nào chỉ dựa vào vị trí khách hàng. Người thiết kế phải biết dữ liệu nào đang lưu ở đâu, ai được đọc và chuyện gì xảy ra khi sao lưu hoặc chuyển vùng.
+**Running scenario:** An e-commerce application runs Spring Boot on ECS/ACK, using ALB, ApsaraDB RDS for orders, OSS for images and attachments, Simple Log Service (SLS) for logs, and KMS for key management. Most buyers are in Vietnam, yet one cannot assume every dataset is allowed in any region based solely on customer location. Architects must know where each dataset resides, who can read it, and what happens during backups or cross-region transfers.
 
-## 2. Ba quyết định phải tách bạch
+## 2. Three Decisions That Must Be Separated
 
-**Phân loại dữ liệu (classification)** trả lời: dữ liệu quan trọng đến mức nào, ai được phép sử dụng và cần kiểm soát gì?
+**Data classification** answers: how critical is this data, who may use it, and what controls are required?
 
-**Chọn phương tiện lưu trữ (storage service/type)** trả lời: dữ liệu là quan hệ, object, file chia sẻ, cache hay log; ứng dụng cần latency, truy vấn, giao dịch, dung lượng và thời gian khôi phục như thế nào?
+**Storage medium selection (service/type)** answers: is the data relational, object, shared file, cache, or log; what latency, queries, transactions, capacity, and recovery times does the app need?
 
-**Chọn vị trí địa lý và vùng khả dụng (region/AZ)** trả lời: dữ liệu đặt tại khu vực nào, có thể được sao chép đi đâu, ứng dụng và người dùng kết nối từ đâu, và điều kiện pháp lý nào giới hạn việc truyền/lưu?
+**Geographic and availability placement (region/AZ)** answers: where is the data physically hosted, where can it be replicated, where do apps and users connect from, and what legal constraints restrict transfer/storage?
 
-Không nên dùng một câu như “dữ liệu nhạy cảm nên lưu trên OSS Archive tại Singapore” làm kết luận hoàn chỉnh. **Nhạy cảm** liên quan quyền truy cập và kiểm soát; **Archive** liên quan tần suất/độ trễ đọc; **Singapore** là quyết định về vị trí và phạm vi pháp lý.
+Never use a single sentence like "sensitive data should go on OSS Archive in Singapore" as a complete conclusion. **Sensitivity** governs access control and safeguards; **Archive** governs access frequency and retrieval latency; **Singapore** is a geographic and jurisdictional placement decision.
 
 ~~~mermaid
 flowchart TD
-    A["Xác định dữ liệu và owner"] --> B["Phân loại: nhạy cảm, tính toàn vẹn, khả dụng"]
-    B --> C["Xác định yêu cầu: giao dịch, đọc/ghi, RPO/RTO, retention"]
-    C --> D["Chọn kiểu lưu trữ: RDS / OSS / NAS / Tablestore / ..."]
-    D --> E["Chọn region, AZ và đường mạng"]
-    E --> F["Thiết kế IAM, encryption, backup, log và xóa"]
-    F --> G["Kiểm chứng & lập hồ sơ"]
-    G --> H["Rà soát định kỳ khi dữ liệu hoặc sản phẩm thay đổi"]
+    A["Identify data and owner"] --> B["Classify: confidentiality, integrity, availability"]
+    B --> C["Define requirements: transactions, read/write, RPO/RTO, retention"]
+    C --> D["Select storage type: RDS / OSS / NAS / Tablestore / ..."]
+    D --> E["Select region, AZ, and network path"]
+    E --> F["Design IAM, encryption, backup, logging, and deletion"]
+    F --> G["Verify & document"]
+    G --> H["Review periodically as data or products evolve"]
 ~~~
 
-Một sản phẩm có thể có nhiều loại dữ liệu với **quyền và vòng đời khác nhau**; không nhất thiết phải đặt mọi thứ cùng bucket hay cùng lớp lưu trữ.
+One product can hold multiple data types with **different permissions and lifecycles**; not everything belongs in the same bucket or storage class.
 
-## 3. Lập danh mục dữ liệu trước khi triển khai
+## 3. Building a Data Inventory Before Implementation
 
-**Data inventory** là bảng kiểm kê tối thiểu để tránh quên bản sao và điểm rò rỉ. Với mỗi tập dữ liệu, nên biết:
+A **data inventory** is the minimum catalog to avoid overlooking copies and leak paths. For every dataset, record:
 
-| Thuộc tính | Nội dung cần ghi |
+| Attribute | What to Record |
 | --- | --- |
-| **Asset / dataset ID** | Tên ổn định như orders-db, customer-uploads hoặc prod-app-logs |
-| **Business owner** | Nhóm quyết định mục đích xử lý và quyền truy cập |
-| **Technical custodian** | Nhóm vận hành nền tảng, database, storage hoặc ứng dụng |
-| **Purpose & legal basis** | Mục đích dùng và cơ sở xử lý theo yêu cầu pháp lý áp dụng |
-| **Data subjects / source** | Khách hàng, nhân viên, đối tác; dữ liệu tự nhập hay nhập từ nơi khác |
-| **Fields / format** | Tên trường, JSON, SQL, PDF, ảnh, log hoặc dữ liệu sự kiện |
-| **Sensitivity** | Public, Internal, Confidential, Restricted theo chính sách nội bộ |
-| **Read/write pattern** | QPS, độ lớn object, giao dịch, truy cập thời gian thực hay hiếm khi đọc |
+| **Asset / dataset ID** | Stable name such as `orders-db`, `customer-uploads`, or `prod-app-logs` |
+| **Business owner** | Group deciding processing purposes and access rights |
+| **Technical custodian** | Team operating platform, database, storage, or application |
+| **Purpose & legal basis** | Usage purpose and legal basis under applicable regulations |
+| **Data subjects / source** | Customers, employees, partners; user-entered or ingested elsewhere |
+| **Fields / format** | Field names, JSON, SQL, PDF, images, logs, or event payloads |
+| **Sensitivity** | Public, Internal, Confidential, Restricted per internal policy |
+| **Read/write pattern** | QPS, object sizes, transactions, real-time vs. rare reads |
 | **Primary location** | Alibaba Cloud account, region, service, bucket/instance/table |
-| **Derived copies** | Snapshot, backup, replica, export, pipeline ETL, log, cache |
-| **Retention & deletion** | Thời gian giữ, luật giữ bắt buộc, chủ thể có quyền yêu cầu xóa |
-| **Recovery** | Mức mất dữ liệu chấp nhận (RPO) và thời gian phục hồi (RTO) |
-| **Access & encryption** | Principal được phép, phương thức mã hóa, khóa và người quản lý |
-| **Cross-border flows** | Vị trí nguồn/đích, lý do, phê duyệt và phạm vi dữ liệu chuyển |
+| **Derived copies** | Snapshots, backups, replicas, exports, ETL pipelines, logs, caches |
+| **Retention & deletion** | Retention period, mandatory holds, subject deletion rights |
+| **Recovery** | Acceptable data loss (RPO) and recovery time objective (RTO) |
+| **Access & encryption** | Authorized principals, encryption method, keys, and key custodians |
+| **Cross-border flows** | Source/destination locations, rationale, approvals, and transferred scope |
 
-**Phạm vi kiểm kê phải bao gồm dữ liệu phụ.** Ảnh chụp màn hình lỗi, bản xuất CSV gửi hỗ trợ khách hàng, SQL slow query, log chứa email, bản sao kiểm thử, file đính kèm ticket, bảng phân tích và backup có thể mang thông tin nhạy cảm như hệ thống nguồn.
+**Inventory scope must include secondary data.** Error screenshots, CSV exports sent to customer support, SQL slow queries, logs containing emails, test copies, ticket attachments, analytics tables, and backups can carry the same sensitive data as the source system.
 
-## 4. Xây dựng thang phân loại dữ liệu
+## 4. Building a Data Classification Scale
 
-Không có một thang bốn mức áp dụng mặc định cho mọi doanh nghiệp. Bảng sau là **mô hình đào tạo do tổ chức tự định nghĩa**; nếu có khung luật, hợp đồng hoặc chuẩn nội bộ khác thì ánh xạ lại theo yêu cầu đó.
+No single four-tier scale applies universally by default across every enterprise. The table below is an **organization-defined training model**; if another statutory framework, contract, or internal standard applies, map to it accordingly.
 
-| Mức đề xuất | Ví dụ của cửa hàng | Tác động nếu lộ/đổi/mất | Kiểm soát điển hình |
+| Suggested Tier | Store Example | Impact If Exposed / Altered / Lost | Typical Controls |
 | --- | --- | --- | --- |
-| **Public (Công khai)** | Mô tả sản phẩm, ảnh marketing đã duyệt, chính sách bán hàng công bố | Thấp về bảo mật; vẫn cần chống sửa nội dung | Quy trình duyệt phát hành, CDN/cache, kiểm soát ghi, backup hợp lý |
-| **Internal (Nội bộ)** | Hướng dẫn vận hành, báo cáo hệ thống đã loại dữ liệu khách, thống kê tổng hợp | Ảnh hưởng vận hành hoặc hoạt động nội bộ | Chỉ nhân viên được cấp quyền, log truy cập, chia môi trường |
-| **Confidential (Mật)** | Email/số điện thoại khách, địa chỉ giao hàng, hợp đồng, báo cáo doanh thu chi tiết | Ảnh hưởng quyền riêng tư, tài chính, pháp lý | Quyền tối thiểu, mã hóa, mạng riêng, retention, kiểm toán, che dữ liệu |
-| **Restricted (Hạn chế đặc biệt)** | Khóa API, private key, token dài hạn, dữ liệu xác thực, bí mật thanh toán hoặc dữ liệu đặc biệt nhạy cảm | Có thể dẫn đến chiếm quyền, gian lận hoặc hậu quả nghiêm trọng | Secret manager/KMS, vai trò riêng, hạn chế xuất, xoay vòng, log/audit, phê duyệt tiếp cận |
+| **Public** | Product descriptions, approved marketing images, published store policies | Low confidentiality impact; still requires protection against tampering | Release approval workflow, CDN/cache, write controls, sensible backups |
+| **Internal** | Operational runbooks, system reports stripped of customer data, aggregated stats | Impacts operations or internal activities | Authorized employees only, access logs, environment separation |
+| **Confidential** | Customer emails/phones, shipping addresses, contracts, detailed revenue reports | Privacy, financial, or legal impact | Least privilege, encryption, private networking, retention, auditing, masking |
+| **Restricted** | API keys, private keys, long-lived tokens, authentication data, payment secrets, or specially regulated data | Can enable account takeover, fraud, or severe harm | Secret manager/KMS, dedicated roles, export restrictions, rotation, logging/auditing, access approval |
 
-**Hai điểm dễ nhầm:**
+**Two common misconceptions:**
 
-- **Public không có nghĩa ai cũng được sửa.** Quyền đọc ảnh sản phẩm có thể công khai, nhưng quyền ghi bucket phải hạn chế.
-- **“Dữ liệu không có tên người” chưa chắc vô danh.** Device ID, địa chỉ IP, thông tin vị trí, tổ hợp trường hoặc embedding có thể cho phép liên kết trở lại chủ thể. Cần đánh giá bối cảnh và khả năng tái nhận dạng.
+- **Public does not mean anyone can modify it.** Reading product images may be public, yet bucket write permissions must remain restricted.
+- **"Data without person names" is not automatically anonymous.** Device IDs, IP addresses, location data, field combinations, or embeddings can enable re-identification. Evaluate context and re-identification risk.
 
-### 4.1. Phân loại theo cả tính bảo mật, toàn vẹn và khả dụng
+### 4.1. Classifying Across Confidentiality, Integrity, and Availability
 
-Đối với mỗi dataset, đánh giá ba chiều:
+Evaluate each dataset along three dimensions:
 
-| Chiều | Câu hỏi | Ví dụ |
+| Dimension | Question | Example |
 | --- | --- | --- |
-| **Confidentiality** | Nếu người không được phép đọc, hậu quả gì? | Rò rỉ địa chỉ khách hoặc token thanh toán |
-| **Integrity** | Nếu bị sửa lén, hậu quả gì? | Sai giá hoặc sai trạng thái đơn hàng |
-| **Availability** | Nếu mất truy cập vài giờ, hậu quả gì? | Không thể checkout, không xem được chứng từ |
+| **Confidentiality** | What happens if an unauthorized party reads it? | Leaked customer addresses or payment tokens |
+| **Integrity** | What happens if it is covertly modified? | Altered prices or order statuses |
+| **Availability** | What happens if access is lost for hours? | Unable to check out, unable to view invoices |
 
-Ví dụ **catalogue sản phẩm** có thể Public về bảo mật nhưng **cao về toàn vẹn và khả dụng**. **Secret của đối tác thanh toán** có mức bảo mật rất cao dù kích thước chỉ vài byte. **Bản ghi đơn hàng** có thể vừa Confidential, vừa đòi hỏi tính toàn vẹn cao do liên quan sổ sách.
+For example, a **product catalog** may be Public for confidentiality yet **high for integrity and availability**. **Payment partner secrets** have very high confidentiality despite being only bytes long. **Order records** may be both Confidential and high-integrity because they tie to financial ledgers.
 
-### 4.2. Nguyên tắc kế thừa mức nhạy cảm
+### 4.2. Sensitivity Inheritance Rules
 
-- **Bản sao/backup/snapshot** kế thừa ít nhất mức độ nhạy cảm của dữ liệu nguồn cho đến khi có đánh giá khác.
-- **Bảng JOIN** hoặc bản xuất CSV nhiều nguồn thường có mức độ bằng **mức cao nhất** của các nguồn, trừ khi có kiểm chứng giảm nhạy cảm.
-- **Masking** như hiển thị 4 số cuối không tự biến toàn bộ dataset thành Public; phải xem những trường khác còn nhận diện được không.
-- **Dữ liệu suy diễn** (score khách hàng, vector embedding, log hành vi) phải được xem xét lại, không tự coi an toàn chỉ vì khác cấu trúc bảng gốc.
-- Khi nghi ngờ, đánh dấu tạm mức cao hơn và yêu cầu **data owner** phân loại lại, tránh mặc định dữ liệu là Public.
+- **Copies/backups/snapshots** inherit at least the sensitivity level of their source data until assessed otherwise.
+- **JOIN tables** or multi-source CSV exports generally assume the **highest classification** among their sources unless verified de-sensitization occurred.
+- **Masking** such as showing the last 4 digits does not automatically turn an entire dataset into Public; check whether remaining fields still identify individuals.
+- **Derived data** (customer scores, vector embeddings, behavioral logs) must be re-evaluated—never assume safety merely because it differs structurally from source tables.
+- When in doubt, temporarily mark higher and ask the **data owner** to reclassify rather than defaulting to Public.
 
-## 5. Ví dụ phân loại dữ liệu cửa hàng
+## 5. Store Data Classification Example
 
-| Dataset | Trường hoặc ví dụ | Mức gợi ý | Dịch vụ lưu trữ gợi ý |
+| Dataset | Fields or Examples | Suggested Tier | Suggested Storage Service |
 | --- | --- | --- | --- |
-| Catalogue đã duyệt | SKU, tên sản phẩm, ảnh public | Public | RDS/PolarDB cho metadata; OSS Standard cho ảnh |
-| Nội dung CMS chưa công bố | Banner sắp ra mắt, lịch khuyến mãi | Internal/Confidential tùy bối cảnh | RDS hoặc OSS private |
-| Hồ sơ khách hàng | Họ tên, số điện thoại, địa chỉ | Confidential | RDS trong VPC, backup mã hóa |
-| Đơn hàng và lịch sử giao dịch | Mã đơn, tổng tiền, địa chỉ giao | Confidential, integrity cao | RDS/PolarDB có giao dịch, HA và PITR nếu hỗ trợ |
-| Token/secret đối tác thanh toán | Client secret, credential ký giao dịch | Restricted | KMS Secrets Manager/Secret Manager phù hợp, không lưu plaintext trong Git hoặc DB |
-| Ảnh giấy tờ do khách tải lên | Hình ảnh chứa thông tin nhận dạng | Restricted hoặc Confidential theo chính sách | OSS private, mã hóa, URL truy cập ngắn hạn |
-| Nhật ký truy cập | IP, session ID, đường dẫn và mã lỗi | Internal/Confidential tùy nội dung | SLS có retention và masking |
-| Backup DB | Bản sao của dữ liệu đơn hàng/khách | Ít nhất Confidential | Cơ chế backup RDS, kho backup được kiểm soát |
-| Báo cáo chỉ tiêu đã tổng hợp | Tổng doanh thu theo ngày, không nhận dạng cá nhân | Internal (sau đánh giá) | Analytics store/SLS/OSS tùy hình thức |
-| Dữ liệu học máy | Lịch sử duyệt và embedding | Confidential khi có khả năng liên hệ người dùng | Kho dữ liệu/OSS private theo mục đích và quyền |
+| Approved catalog | SKU, product name, public images | Public | RDS/PolarDB for metadata; OSS Standard for images |
+| Unpublished CMS content | Upcoming banners, promo schedules | Internal/Confidential depending on context | RDS or private OSS |
+| Customer profiles | Full name, phone number, address | Confidential | RDS in VPC, encrypted backups |
+| Orders and transaction history | Order ID, total amount, shipping address | Confidential, high integrity | RDS/PolarDB with transactions, HA, and PITR if supported |
+| Payment partner tokens/secrets | Client secrets, transaction signing credentials | Restricted | KMS Secrets Manager / appropriate secret manager; never plaintext in Git or DB |
+| Customer-uploaded ID photos | Images containing identity documents | Restricted or Confidential per policy | Private OSS, encryption, short-lived access URLs |
+| Access logs | IP, session ID, paths, error codes | Internal/Confidential depending on content | SLS with retention and masking |
+| DB backups | Copies of order/customer data | At least Confidential | RDS backup mechanisms, controlled backup vault |
+| Aggregated KPI reports | Daily total revenue, no personal identifiers | Internal (post-review) | Analytics store/SLS/OSS depending on format |
+| Machine learning data | Browsing history and embeddings | Confidential if linkable to users | Private data warehouse/OSS per purpose and permissions |
 
-**Thông tin thẻ thanh toán:** ưu tiên **payment service provider** phù hợp để tokenization và giảm phạm vi dữ liệu nhạy cảm phải tự xử lý. Không tự lưu CVV hoặc thông tin thẻ ngoài phạm vi cho phép. Quy định chuyên ngành có thể yêu cầu kiểm soát riêng ngoài thang bốn mức này.
+**Payment card data:** prefer an appropriate **payment service provider** for tokenization and minimizing the sensitive data scope you handle directly. Never store CVVs or card data outside permitted boundaries. Industry standards may mandate dedicated controls beyond this four-tier scale.
 
-## 6. Chọn dịch vụ lưu trữ theo cách dùng dữ liệu
+## 6. Choosing a Storage Service by Data Access Pattern
 
-Việc chọn loại lưu trữ là quyết định **kiến trúc ứng dụng**, sau khi xác định đặc tính dữ liệu. Alibaba Cloud cung cấp nhiều sản phẩm với hành vi khác nhau:
+Selecting storage type is an **application architecture** decision made after identifying data characteristics. Alibaba Cloud offers products with distinct behaviors:
 
-| Kiểu nhu cầu | Lựa chọn thường xét | Lý do | Lưu ý an toàn |
+| Need Pattern | Typical Options | Why | Security Notes |
 | --- | --- | --- | --- |
-| Bảng quan hệ và giao dịch ACID | **ApsaraDB RDS, PolarDB** | SQL, index, transaction, ràng buộc và tính nhất quán | VPC, tài khoản DB tối thiểu, mã hóa và backup |
-| Object/ảnh/video/PDF/bản xuất | **Object Storage Service (OSS)** | Truy cập qua object key/API, lưu trữ dung lượng lớn, nhiều storage class | Bucket private, Block Public Access, mã hóa, lifecycle |
-| File dùng chung nhiều máy | **File Storage NAS** | Giao diện file/NFS/SMB tùy dịch vụ, hỗ trợ mount | VPC và chính sách mount/ACL, bảo vệ dữ liệu trên file |
-| Block storage cho OS/app | **Elastic Block Storage / cloud disk** | Cấp đĩa cho ECS hoặc volume cho workload hỗ trợ | Snapshot, encryption, access OS và lifecycle disk |
-| Dữ liệu key-value hoặc hàng rộng | **Tablestore** | Truy vấn khóa/phạm vi hoặc mô hình NoSQL phù hợp | Đọc hỗ trợ truy vấn/thông lượng từng sản phẩm |
-| Cache/session tạm | **Tair/Redis** | Truy cập độ trễ thấp, TTL | Không mặc định coi cache là nguồn dữ liệu bền vững |
-| Logs và sự kiện | **Simple Log Service (SLS)** | Thu thập, truy vấn, lập chỉ mục, retention | Chặn secret/PII, phân quyền query và export |
-| Analytical/ETL | **MaxCompute, Hologres, AnalyticDB hoặc OSS data lake** | Truy vấn phân tích, dữ liệu lớn | Phân vùng dataset, kiểm soát export, data lineage |
-| Credential hoặc khóa | **KMS và Secrets Manager** | Quản lý khóa, bí mật và phân quyền/rotation | Phân quyền sử dụng key, tránh ghi secret vào log |
+| Relational tables & ACID transactions | **ApsaraDB RDS, PolarDB** | SQL, indexes, transactions, constraints, consistency | VPC, least-privilege DB accounts, encryption, backups |
+| Objects/images/videos/PDFs/exports | **Object Storage Service (OSS)** | Key/API access, massive capacity, multiple storage classes | Private bucket, Block Public Access, encryption, lifecycle |
+| Shared files across servers | **File Storage NAS** | File/NFS/SMB interfaces per service, mountable | VPC and mount/ACL policies, file-level protection |
+| Block storage for OS/apps | **Elastic Block Storage / cloud disk** | Disks for ECS or volumes for supported workloads | Snapshots, encryption, OS access, disk lifecycle |
+| Key-value or wide-row data | **Tablestore** | Key/range queries or suitable NoSQL models | Verify query/throughput support per product |
+| Temporary cache/sessions | **Tair/Redis** | Low-latency access, TTL | Never treat cache as durable source-of-truth by default |
+| Logs and events | **Simple Log Service (SLS)** | Collection, querying, indexing, retention | Block secrets/PII, scope query and export permissions |
+| Analytical/ETL | **MaxCompute, Hologres, AnalyticDB, or OSS data lake** | Analytical queries, big data | Partition datasets, control exports, track data lineage |
+| Credentials or keys | **KMS and Secrets Manager** | Key/secret management, authorization, and rotation | Scope key usage, avoid logging secrets |
 
-Bảng là **hướng lựa chọn ban đầu**, không phải cam kết mọi tính năng khả dụng tại tất cả region. Cần kiểm tra phiên bản, tính sẵn có, SLA và phí của đúng sản phẩm trước khi quyết định.
+This table is an **initial selection guide**, not a promise every feature is available in all regions. Check exact product versions, availability, SLAs, and pricing before deciding.
 
-### 6.1. Khi nào không nên dùng một loại lưu trữ?
+### 6.1. When Not to Use a Storage Type
 
-- **OSS không thay thế trực tiếp RDS** nếu hệ thống cần transaction đa bản ghi, JOIN hay cập nhật đồng thời với ràng buộc mạnh.
-- **Đĩa ECS** không tự có đủ cơ chế quản trị backup/HA như một managed database. Tệp quan trọng ở local filesystem có thể bị mất khi thay/huỷ instance nếu chưa có chiến lược tách volume và sao lưu.
-- **Cache Redis/Tair** không phải vị trí duy nhất cho đơn hàng hay khóa bí mật cần lưu bền vững, trừ khi có thiết kế nhất quán, độ bền và lưu trữ phù hợp đã được kiểm chứng.
-- **Kho Archive/Deep Cold Archive** không phù hợp cho ảnh trang sản phẩm cần đọc tức thì hoặc log phục vụ ứng cứu sự cố trong vài phút.
+- **OSS does not directly replace RDS** if the system needs multi-record transactions, JOINs, or concurrent updates with strict constraints.
+- **ECS disks** lack built-in managed database backup/HA workflows. Critical files on local filesystems can be lost on instance replacement/termination without separate volume and backup strategies.
+- **Redis/Tair caches** are not the sole storage for orders or persistent secret keys unless backed by verified consistency, durability, and persistence designs.
+- **Archive/Deep Cold Archive** is unsuitable for product page images needing instant reads or incident-response logs needed within minutes.
 
-## 7. Lựa chọn region: nơi dữ liệu được đặt về mặt địa lý
+## 7. Choosing Regions: Geographic Placement of Data
 
-**Region** là phạm vi triển khai địa lý của tài nguyên. **Zone (AZ)** là vùng khả dụng độc lập trong một region. Chọn đúng region quan trọng với bảo mật, chi phí, hiệu năng và tuân thủ.
+A **Region** is a geographic deployment scope for resources. A **Zone (AZ)** is an isolated availability zone within a region. Choosing the right region matters for security, cost, performance, and compliance.
 
-### 7.1. Các câu hỏi cần trả lời trước khi chọn region
+### 7.1. Questions to Answer Before Picking a Region
 
-1. **Pháp lý và hợp đồng:** Những loại dữ liệu nào có hạn chế lưu trữ, sao chép, truy cập hoặc chuyển ra ngoài quốc gia/lãnh thổ? Có cần tư vấn pháp chế hoặc DPO?
-2. **Vị trí ứng dụng:** ECS/ACK và DB dùng kết nối riêng có ở cùng region không? Băng thông, RTT và chi phí liên vùng ra sao?
-3. **Vị trí người dùng:** Khách hàng truy cập từ đâu? Có dùng CDN/ESA để phục vụ nội dung tĩnh gần người dùng được không?
-4. **Tính sẵn có của dịch vụ:** Region có loại ECS, phiên bản RDS, OSS redundancy, KMS/HSM và dịch vụ audit cần dùng không?
-5. **Độ bền và hồi phục:** Yêu cầu chịu lỗi một AZ hay cả region? RPO/RTO thực tế là bao nhiêu?
-6. **Luồng dữ liệu phụ:** Backup, log, monitoring, cross-region replication, hỗ trợ kỹ thuật, dịch vụ AI hoặc SaaS có đưa dữ liệu sang vùng khác không?
-7. **Chi phí:** Giá lưu trữ/IOPS, truy xuất và egress/cross-region khác nhau thế nào?
+1. **Legal and contractual:** which datasets have restrictions on storage, replication, access, or transfer outside a country/territory? Is legal or DPO review needed?
+2. **Application location:** are ECS/ACK and the DB over private networking in the same region? What are inter-region bandwidth, RTT, and transfer fees?
+3. **User location:** where do customers connect from? Can CDN/ESA serve static public content closer to users?
+4. **Service availability:** does the region offer the required ECS types, RDS editions, OSS redundancy, KMS/HSM, and audit services?
+5. **Durability and recovery:** must the system survive one AZ failure or an entire region outage? What are the real RPO/RTO targets?
+6. **Secondary data flows:** do backups, logs, monitoring, cross-region replication, technical support, AI services, or SaaS integrations send data elsewhere?
+7. **Cost:** how do storage/IOPS, retrieval, and egress/cross-region prices differ?
 
-**Không được suy diễn yêu cầu cư trú dữ liệu từ quốc gia của người dùng.** Một tập dữ liệu của khách Việt Nam có thể chịu nhiều quy định tùy ngành, chủ thể, mục đích xử lý và loại dữ liệu. Trước khi dùng region bên ngoài Việt Nam hoặc đưa dữ liệu xuyên biên giới, cần xác định nghĩa vụ pháp lý cụ thể và điều kiện hợp đồng với tư vấn có thẩm quyền; không coi lựa chọn region của nhà cung cấp là bằng chứng tự động tuân thủ pháp luật.
+**Never infer data residency requirements solely from user nationality.** A dataset of Vietnamese customers may be governed by varying rules depending on industry, entity, processing purpose, and data category. Before using a region outside Vietnam or transferring data cross-border, verify exact legal obligations and contract terms with qualified counsel; never treat a provider's region option as automatic proof of legal compliance.
 
-### 7.2. Ví dụ quyết định region có điều kiện
+### 7.2. Conditional Region Decision Example
 
-Một shop chủ yếu phục vụ khách Việt Nam có thể đánh giá **Singapore** như một phương án gần khu vực cho hệ thống web, nhưng phải xác minh **yêu cầu pháp lý/cross-border**, khả năng dịch vụ, chi phí và độ trễ đo được. Nếu một dataset có yêu cầu lưu ở vị trí khác, có thể cần **phân tách pipeline hoặc chọn nền tảng/địa điểm khác** thay vì để dịch vụ tự do sao chép.
+An online shop primarily serving Vietnamese buyers might evaluate **Singapore** as a nearby regional option for its web tier, yet must verify **legal/cross-border requirements**, service features, costs, and measured latency. If one dataset must stay elsewhere, you may need **separate pipelines or different platforms/locations** rather than letting services replicate freely.
 
-Với dữ liệu giao dịch, thường đặt **ứng dụng và DB chính trong cùng region** để tránh latency/chi phí truyền giữa vùng và đơn giản hóa mạng nội bộ. CDN giúp đưa bản sao nội dung **được phép công khai** gần khách, nhưng **không làm thay đổi nơi lưu DB gốc**. Edge cache cũng là bản sao dữ liệu cần kiểm soát vòng đời và phân bố địa lý.
+For transactional data, **co-locate applications and primary DBs in the same region** to avoid cross-region latency/transfer fees and simplify private networking. CDNs place copies of **approved public content** closer to users without changing where the primary DB lives. Edge caches are still data copies requiring lifecycle and geographic distribution oversight.
 
-### 7.3. Region là lựa chọn khó đổi
+### 7.3. Regions Are Hard to Change
 
-Theo tài liệu OSS cập nhật 2026, **region của bucket không thể đổi sau khi tạo**. Muốn thay region phải tạo bucket ở đích, di chuyển hoặc sao chép đối tượng rồi thay ứng dụng/cấu hình truy cập. RDS cũng có **region cố định khi tạo instance**; có thể có tùy chọn dịch chuyển AZ trong cùng region tùy sản phẩm.
+Per OSS documentation updated in 2026, **a bucket's region cannot be changed after creation**. Changing regions requires creating a destination bucket, moving/copying objects, and updating application/access configurations. RDS also fixes its **region at instance creation**; moving AZs within the same region may be an option depending on product.
 
-Do đó, quyết định region nên là một **kiến trúc có ghi nhận và phê duyệt**, không chỉ là lựa chọn mặc định đầu tiên trong console.
+Consequently, region choice should be a **documented and approved architectural decision**, not just the first default selected in the console.
 
-## 8. Chọn AZ, dự phòng và khả năng khôi phục
+## 8. Choosing AZs, Redundancy, and Recoverability
 
-Vị trí địa lý gắn chặt với **khả năng chịu lỗi**. Cần phân biệt:
+Geographic placement ties directly to **fault tolerance**. Distinguish:
 
-- **High availability (HA):** hệ thống tiếp tục phục vụ hoặc nhanh chóng failover khi một node/AZ hỏng.
-- **Durability:** xác suất dữ liệu được giữ nguyên vẹn trong thời gian dài.
-- **Backup:** một bản sao có thể dùng khôi phục phiên bản cũ/hệ thống sau sự cố.
-- **Disaster recovery (DR):** quy trình khôi phục khi có hỏng hóc diện rộng, có mục tiêu RPO/RTO và diễn tập.
+- **High availability (HA):** system keeps serving or fails over quickly when a node/AZ fails.
+- **Durability:** probability data remains intact over long periods.
+- **Backup:** a copy usable to restore prior versions/systems after an incident.
+- **Disaster recovery (DR):** procedures to recover from wide-scale failures with defined RPO/RTO targets and drills.
 
-**HA không thay thế backup.** Nếu xóa nhầm bản ghi hoặc ransomware mã hóa dữ liệu nguồn, một cơ chế replica đồng bộ cũng có thể sao chép trạng thái xấu đó. **Backup cũng không tự tạo HA:** khôi phục từ backup mất thời gian.
+**HA does not replace backups.** If records are accidentally deleted or ransomware encrypts source data, synchronous replication mirrors that damaged state too. **Backups do not automatically provide HA either:** restoring from backups takes time.
 
-### 8.1. OSS: LRS, ZRS và sao chép liên vùng
+### 8.1. OSS: LRS, ZRS, and Cross-Region Replication
 
-- **LRS (Locally Redundant Storage):** sao lưu nhiều bản trong một AZ/đơn vị lưu trữ địa phương theo mô hình sản phẩm; không nên coi là chống lỗi cả AZ.
-- **ZRS (Zone-Redundant Storage):** bản sao được phân tán giữa các AZ trong cùng region khi region/storage class hỗ trợ; có thể nâng khả dụng trước lỗi một AZ.
-- **SRR (Same-Region Replication):** chủ động sao chép sang một bucket khác trong cùng region.
-- **CRR (Cross-Region Replication):** chủ động sao chép sang bucket ở region khác; **bất đồng bộ**, có độ trễ và có thể phát sinh phí/cross-border transfer.
+- **LRS (Locally Redundant Storage):** stores multiple copies within a single AZ/local storage unit per product model; should not be treated as resilient against an entire AZ outage.
+- **ZRS (Zone-Redundant Storage):** distributes replicas across AZs within the same region where supported by region/storage class; improves availability across a single AZ failure.
+- **SRR (Same-Region Replication):** actively replicates to another bucket in the same region.
+- **CRR (Cross-Region Replication):** actively replicates to a bucket in another region; **asynchronous**, has lag, and can incur fees/cross-border transfers.
 
-**Cẩn trọng với xóa và phiên bản:** khi cấu hình CRR/SRR, chọn có sao chép **delete marker** hoặc xóa phiên bản hay không. Nếu mục tiêu là chống xóa nhầm, việc sao chép mọi thao tác DELETE có thể phá mục đích bản sao dự phòng. Xem xét **versioning, retention/immutability** theo sản phẩm trước khi cấu hình.
+**Be careful with deletions and versioning:** when configuring CRR/SRR, choose whether to replicate **delete markers** or version deletions. If your goal is protection against accidental deletion, replicating every DELETE defeats the backup copy's purpose. Review **versioning and retention/immutability** per product before enabling.
 
-**CRR không tự động bật**, và việc bật CRR có thể trái với chính sách vị trí dữ liệu dù giúp chịu lỗi region. Quyết định replication phải được owner dữ liệu, bảo mật và pháp chế chấp thuận khi cần.
+**CRR is not enabled automatically**, and enabling CRR may violate data residency policies even though it helps regional resilience. Replication decisions must be approved by the data owner, security, and legal when required.
 
-### 8.2. RDS: HA và backup theo RPO/RTO
+### 8.2. RDS: HA and Backups Matched to RPO/RTO
 
-Đối với database:
+For databases:
 
-1. Chọn phiên bản/edition hỗ trợ HA hoặc multi-zone nếu yêu cầu.
-2. Bật/tùy chỉnh backup, điểm khôi phục theo thời gian (PITR) nếu engine và gói hỗ trợ.
-3. Xác minh backup nằm ở đâu, giữ bao lâu và có bản sao/chiến lược vùng khác hay không.
-4. Định kỳ **thử restore vào môi trường tách biệt**, kiểm tra dữ liệu và quyền truy cập sau khôi phục.
-5. Nếu dùng read replica, nhận biết độ trễ sao chép và rằng read replica không phải backup lịch sử.
+1. Select a version/edition supporting HA or multi-zone if required.
+2. Enable/tune backups and point-in-time recovery (PITR) where supported by engine and tier.
+3. Verify where backups live, how long they are kept, and whether cross-region backup/DR strategies exist.
+4. Periodically **test restores into an isolated environment**, verifying data and post-restore permissions.
+5. If using read replicas, recognize replication lag and remember a read replica is not a historical backup.
 
-| Mục tiêu ví dụ | Giải pháp cần đánh giá |
+| Example Goal | Solutions to Evaluate |
 | --- | --- |
-| Tránh gián đoạn khi một node/AZ lỗi | Managed DB HA/multi-zone |
-| Khôi phục đơn hàng bị xóa nhầm | Backup + PITR theo khả năng DB |
-| Chịu sự cố cả region | DR liên vùng, replication/backup phù hợp, runbook failover |
-| Ngăn xóa độc hại | Isolated backups, quyền tối thiểu, bảo vệ version/retention |
+| Avoid outage if one node/AZ fails | Managed DB HA/multi-zone |
+| Recover accidentally deleted orders | Backups + PITR per DB capabilities |
+| Survive whole-region outage | Cross-region DR, suitable replication/backups, failover runbook |
+| Prevent malicious deletion | Isolated backups, least privilege, version/retention protection |
 
-**RPO =** lượng dữ liệu tối đa chấp nhận mất, tính theo thời gian. **RTO =** thời gian tối đa chấp nhận đến khi phục vụ trở lại. Một yêu cầu RPO 5 phút và RTO 30 phút khác hoàn toàn với “backup mỗi đêm”; cần tính khả năng kỹ thuật và chi phí trước khi cam kết.
+**RPO =** maximum tolerable data loss measured in time. **RTO =** maximum tolerable downtime until service resumes. A 5-minute RPO and 30-minute RTO differ drastically from "nightly backups"; calculate technical feasibility and cost before committing.
 
-## 9. OSS storage class khác với region và phân loại nhạy cảm
+## 9. OSS Storage Classes Differ from Regions and Sensitivity Classification
 
-Alibaba Cloud OSS có năm **storage class** chính. Theo tài liệu tháng 09/2026:
+Alibaba Cloud OSS has five main **storage classes**. Per September 2026 documentation:
 
-| Lớp OSS | Hành vi truy cập | Giữ tối thiểu tính phí | Tình huống hợp lý |
+| OSS Class | Access Behavior | Minimum Billable Duration | Sensible Use Cases |
 | --- | --- | --- | --- |
-| **Standard** | Đọc theo thời gian thực, truy cập thường xuyên | Không có thời hạn tối thiểu | Ảnh đang phục vụ, object nghiệp vụ nóng |
-| **Infrequent Access (IA)** | Đọc theo thời gian thực, có phí retrieval | 30 ngày | File ít đọc, bản sao kiểm tra định kỳ |
-| **Archive** | Có lựa chọn đọc trực tiếp hoặc restore tùy chế độ/khả năng | 60 ngày | Bản lưu ít sử dụng, truy xuất không thường xuyên |
-| **Cold Archive** | Cần restore trước khi đọc, có thể mất hàng giờ | 180 ngày | Lưu trữ lạnh, chấp nhận trì hoãn |
-| **Deep Cold Archive** | Cần restore lâu, khoảng nhiều giờ đến hàng ngày | 180 ngày | Dữ liệu lưu lâu, rất ít khi truy xuất |
+| **Standard** | Real-time reads, frequent access | No minimum duration | Active serving images, hot business objects |
+| **Infrequent Access (IA)** | Real-time reads, retrieval fees apply | 30 days | Rarely read files, periodic audit copies |
+| **Archive** | Direct read or restore options depending on mode/capabilities | 60 days | Low-frequency archives, occasional access |
+| **Cold Archive** | Requires restore before reading; can take hours | 180 days | Cold storage accepting retrieval delay |
+| **Deep Cold Archive** | Long restore time, roughly hours to days | 180 days | Long-term archival, very rarely accessed |
 
-**Lưu ý về phí:** các lớp lạnh có thể có **phí truy xuất, số request, mức dung lượng tối thiểu, phí xóa/chuyển sớm**. Deep Cold Archive không phù hợp cho tập dữ liệu phải truy cập ngay để xử lý sự cố.
+**Fee note:** colder classes may incur **retrieval fees, per-request fees, minimum object sizes, and early deletion/transition charges**. Deep Cold Archive is unsuitable for datasets needed immediately during incident response.
 
-**Không có quan hệ “Restricted = Deep Cold Archive”.** Một credential đang dùng có thể thuộc mức Restricted và phải đọc nhanh, nhưng vẫn phải nằm trong dịch vụ quản lý secret được thiết kế cho credential. Một file public hiếm khi đọc có thể phù hợp với Archive tùy nhu cầu.
+**There is no rule saying "Restricted = Deep Cold Archive".** An active credential is Restricted and must be read rapidly, yet belongs in a secrets manager designed for credentials. A rarely read public file might fit Archive depending on needs.
 
-**Lifecycle rule** có thể chuyển object sang lớp ít truy cập theo độ tuổi hoặc chính sách được hỗ trợ, nhưng cần tính cả lịch **retention và xóa thực sự**. Đổi lớp lưu trữ không đồng nghĩa xóa dữ liệu hết hạn.
+**Lifecycle rules** can transition objects to colder classes by age or delete objects/versions where supported, but must cover **retention and actual deletion**. Changing storage classes does not delete expired data.
 
-## 10. Biện pháp bảo vệ tương ứng từng mức dữ liệu
+## 10. Protection Measures Matched to Each Data Tier
 
-| Kiểm soát | Public | Internal | Confidential | Restricted |
+| Control | Public | Internal | Confidential | Restricted |
 | --- | --- | --- | --- | --- |
-| **Truy cập** | Đọc công khai có chủ đích; ghi có quản lý | Chỉ nhóm nội bộ | Theo vai trò và nhiệm vụ | Cấp hẹp, đánh giá từng principal |
-| **Mạng** | CDN/endpoint phù hợp | Tài nguyên private khi có thể | Private VPC và endpoint được phép | Tách mạng/tài khoản khi phù hợp |
-| **Mã hóa at rest** | Theo tiêu chuẩn tổ chức | Bật mặc định nơi hỗ trợ | Bắt buộc theo chính sách | Bắt buộc; quản lý khóa chặt |
-| **Mã hóa in transit** | HTTPS/TLS | TLS | TLS | TLS và các ràng buộc cao hơn nếu yêu cầu |
-| **Log truy cập** | Log thay đổi và download quan trọng | Audit truy cập | Audit đọc/ghi/xuất | Audit chi tiết và cảnh báo bất thường |
-| **Sao lưu** | Theo RTO/RPO | Theo RTO/RPO | Mã hóa, kiểm thử restore | Bảo vệ tách biệt, quyền khôi phục hạn chế |
-| **Export** | Theo license/quy trình | Chỉ người được phép | Duyệt/che dữ liệu khi cần | Kiểm soát đặc biệt, hạn chế nhân bản |
-| **Retention** | Theo nhu cầu sản phẩm | Theo quy định nội bộ | Theo mục đích/pháp lý | Tối thiểu cần thiết, quy trình hủy an toàn |
+| **Access** | Intentional public reads; controlled writes | Internal groups only | Role-based and task-scoped | Narrowly granted, evaluated per principal |
+| **Networking** | CDN/appropriate endpoints | Private resources where possible | Private VPC and authorized endpoints | Network/account isolation when appropriate |
+| **Encryption at rest** | Per organizational standard | Enabled by default where supported | Mandatory per policy | Mandatory; strict key governance |
+| **Encryption in transit** | HTTPS/TLS | TLS | TLS | TLS plus stricter constraints if required |
+| **Access logging** | Log edits and key downloads | Access audit | Read/write/export audit | Detailed audit and anomaly alerts |
+| **Backups** | Per RTO/RPO | Per RTO/RPO | Encrypted, restore-tested | Isolated protection, restricted restore rights |
+| **Exports** | Per license/process | Authorized personnel only | Approved/masked when needed | Special controls, restrict duplication |
+| **Retention** | Per product need | Per internal policy | Per purpose/legal rules | Minimum required, secure destruction workflow |
 
-Bảng trên là **chuẩn thực hành đề xuất**, không đại diện một tiêu chuẩn chứng nhận hay chính sách Alibaba Cloud mặc định.
+This table is a **recommended best-practice baseline**, not an official certification standard or default Alibaba Cloud policy.
 
-### 10.1. RAM và quyền tối thiểu
+### 10.1. RAM and Least Privilege
 
-- Ưu tiên **RAM role / temporary credentials** cho ứng dụng chạy trên ECS/ACK/Function Compute theo cơ chế được hỗ trợ.
-- Tách quyền đọc ảnh public, ghi nội dung CMS, đọc hồ sơ khách, quản trị database và vận hành backup.
-- Với OSS private, cấp phép theo **bucket/object prefix, operation và điều kiện** phù hợp, thay vì cấp quyền quản trị tất cả OSS.
-- Định kỳ rà soát principal không còn được dùng và quyền cấp qua bucket policy, RAM policy, access point hoặc vai trò liên tài khoản.
-- Quyền **quản trị KMS key**, quyền **sử dụng key** và quyền **đọc dữ liệu** nên tách khi mô hình hỗ trợ; có quyền đọc object chưa chắc có quyền giải mã bằng customer-managed key.
+- Prefer **RAM roles / temporary credentials** for apps on ECS/ACK/Function Compute via supported mechanisms.
+- Separate permissions for reading public images, writing CMS content, reading customer profiles, administering DBs, and operating backups.
+- For private OSS, grant access by **bucket/object prefix, operation, and condition**, instead of broad administrative access across all OSS.
+- Periodically review unused principals and grants across bucket policies, RAM policies, access points, and cross-account roles.
+- Separate **KMS key administration**, **key usage**, and **data read** permissions when supported; permission to read an object should not guarantee permission to decrypt via a customer-managed key.
 
-### 10.2. Mã hóa và quản lý khóa
+### 10.2. Encryption and Key Management
 
-**Object Storage Service** hỗ trợ **SSE-OSS**, **SSE-KMS**, mã hóa ở phía client và TLS khi truyền dữ liệu. Với SSE-KMS, cần xác minh người gọi có quyền sử dụng khóa để đọc object. SSE-KMS mã hóa **nội dung object**, không nên giả định tự mã hóa mọi **metadata** trong hệ thống.
+**Object Storage Service** supports **SSE-OSS**, **SSE-KMS**, client-side encryption, and TLS in transit. With SSE-KMS, confirm callers have key permissions needed to read objects. SSE-KMS encrypts **object content**—do not assume it automatically encrypts all **metadata** across the system.
 
-**KMS là dịch vụ theo region**; khả năng dùng key software/HSM có thể khác theo region. Khi di chuyển dữ liệu được mã hóa hoặc bật CRR, phải kiểm tra cách dùng key ở nguồn và đích, quyền role replication và phương án khôi phục key.
+**KMS is a regional service**; software/HSM key options vary by region. When migrating encrypted data or enabling CRR, check key availability at source and destination, replication role permissions, and key recovery plans.
 
-**Đối với RDS**, chọn các tùy chọn encryption/TDE theo engine, edition và khả năng dịch vụ. Mã hóa at rest **không thay thế** kiểm soát tài khoản DB, SQL permission, audit và tránh đưa thông tin nhạy cảm ra log.
+**For RDS**, choose encryption/TDE options per engine, edition, and service support. Encryption at rest **does not replace** DB account controls, SQL privileges, auditing, or keeping sensitive data out of logs.
 
-### 10.3. Secrets không phải tệp thông thường
+### 10.3. Secrets Are Not Ordinary Files
 
-AccessKey, private key, password kết nối DB và credential đối tác thanh toán cần cơ chế quản lý secret. Không dùng biến môi trường hoặc source code làm nơi lưu bền vững khi có phương án tốt hơn.
+AccessKeys, private keys, DB connection passwords, and payment partner credentials require dedicated secrets management. Never use environment variables or source code for durable secret storage when better options exist.
 
-Một mẫu chuỗi truy cập:
+Example access chain pattern:
 
 ~~~mermaid
 sequenceDiagram
@@ -271,263 +271,263 @@ sequenceDiagram
     participant RAM as RAM role / STS
     participant KMS as KMS Secrets Manager
     participant DB as RDS private endpoint
-    App->>RAM: Lấy danh tính/credential tạm thời
-    RAM-->>App: Quyền theo role
-    App->>KMS: Đọc bí mật được phép
-    KMS-->>App: Credential hiện hành
-    App->>DB: Kết nối TLS và xác thực
-    DB-->>App: Phản hồi nghiệp vụ
+    App->>RAM: Obtain temporary identity/credentials
+    RAM-->>App: Scoped role permissions
+    App->>KMS: Read authorized secret
+    KMS-->>App: Current credential
+    App->>DB: Connect over TLS and authenticate
+    DB-->>App: Business response
 ~~~
 
-**Sơ đồ mang tính khái niệm.** API, phương thức lấy credential và hỗ trợ xoay vòng phải kiểm tra với runtime, SDK và sản phẩm thực tế. Không ghi giá trị secret vào stdout, exception, trace, request log hoặc nội dung báo cáo.
+**Conceptual diagram.** Exact APIs, credential fetching methods, and rotation support must be checked against your runtime, SDK, and actual product. Never write secret values to stdout, exceptions, traces, request logs, or reports.
 
-## 11. Data Security Center hỗ trợ phân loại và kiểm soát thế nào?
+## 11. How Does Data Security Center Support Classification and Controls?
 
-**Data Security Center (DSC)** là dịch vụ Alibaba Cloud giúp phát hiện và phân loại dữ liệu nhạy cảm trên các **data assets được kết nối/ủy quyền**. Theo tài liệu năm 2026, DSC có khả năng quét, gắn nhãn, xem kết quả phân loại, đánh giá cấu hình rủi ro và các chức năng audit tùy phiên bản/phạm vi.
+**Data Security Center (DSC)** is an Alibaba Cloud service that discovers and classifies sensitive data across **connected/authorized data assets**. Per 2026 documentation, DSC supports scanning, tagging, viewing classification results, assessing configuration risks, and auditing depending on edition/scope.
 
-Các bước thực tế:
+Practical steps:
 
-1. **Khoanh vùng tài sản** cần đánh giá: OSS bucket, RDS/PolarDB, MaxCompute, self-managed database trên ECS hoặc loại nguồn hỗ trợ.
-2. **Cấp quyền tối thiểu** để DSC quét dữ liệu, kiểm tra account và region hỗ trợ, mô hình tính phí và tác động truy vấn.
-3. **Chọn template nhận diện:** mẫu theo lĩnh vực hoặc template tùy chỉnh cho định dạng dữ liệu của doanh nghiệp.
-4. **Chạy sensitive data identification task** và xem loại dữ liệu/mức nhạy cảm được gợi ý.
-5. **Xác minh false positive/false negative** với data owner; công cụ nhận diện theo pattern không hiểu toàn bộ nghiệp vụ.
-6. **Đồng bộ nhãn** sang object tag hoặc công cụ quản trị phù hợp nếu tính năng hỗ trợ; áp chính sách RAM/bucket theo nhãn được kiểm chứng.
-7. **Rà soát định kỳ** khi có bảng mới, schema mới, bucket mới, import dữ liệu hoặc luồng tích hợp mới.
+1. **Scope assets** to evaluate: OSS buckets, RDS/PolarDB, MaxCompute, self-managed DBs on ECS, or supported source types.
+2. **Grant least privilege** for DSC to scan data; verify supported accounts/regions, pricing model, and query impact.
+3. **Select detection templates:** industry templates or custom templates tailored to your enterprise data formats.
+4. **Run sensitive data identification tasks** and review suggested data types/sensitivity levels.
+5. **Verify false positives/false negatives** with data owners; pattern-based scanners do not understand full business context.
+6. **Sync labels** to object tags or governance tools if supported; enforce RAM/bucket policies based on verified labels.
+7. **Review periodically** whenever new tables, schemas, buckets, data imports, or integrations appear.
 
-Với OSS, tài liệu DSC mô tả khả năng ghi tag nhạy cảm **SensitiveLevelForSDDP** lên object sau khi quét và dùng điều kiện RAM dựa trên object tag. **Không dùng tên tag/giá trị chưa xác minh để tự động chặn production**: cần xem template, version, quyền, kết quả quét và thử nghiệm ảnh hưởng của policy.
+For OSS, DSC docs describe writing the sensitivity tag **SensitiveLevelForSDDP** onto objects post-scan and using RAM conditions based on object tags. **Never use unverified tag names/values to auto-block production**: inspect templates, versions, permissions, scan outputs, and test policy impact first.
 
-Một quy trình phát hiện tự động chỉ có giá trị nếu đi kèm **quyền sở hữu, xử lý và đánh giá lại**. “Không phát hiện PII” có thể chỉ là template chưa nhận diện được định dạng tùy chỉnh hoặc nguồn dữ liệu chưa được kết nối.
+Automated discovery only adds value alongside **ownership, remediation, and re-evaluation**. "No PII detected" may merely mean templates missed custom formats or a data source was never connected.
 
-## 12. Data flow và nguy cơ copy xuyên region
+## 12. Data Flows and Cross-Region Copy Risks
 
-Xem ví dụ pipeline vận hành sau:
+Consider this operational pipeline example:
 
 ~~~mermaid
 flowchart LR
-    U["Khách hàng"] --> A["ALB / ứng dụng (region A)"]
-    A --> DB["RDS đơn hàng (region A)"]
-    A --> OSS["OSS tệp khách (region A)"]
-    A --> LOG["SLS logs (region A hoặc cấu hình riêng)"]
-    DB --> BK["RDS backup / snapshot"]
-    OSS -. "CRR nếu được bật" .-> R["OSS replica (region B)"]
-    LOG --> AUDIT["Hệ thống phân tích / xuất log"]
-    DB -. "Export ETL có kiểm soát" .-> DWH["Kho báo cáo"]
-    BK --> RESTORE["Khôi phục thử vào môi trường tách biệt"]
+    U["Customer"] --> A["ALB / app (region A)"]
+    A --> DB["Orders RDS (region A)"]
+    A --> OSS["Customer files OSS (region A)"]
+    A --> LOG["SLS logs (region A or custom config)"]
+    DB --> BK["RDS backups / snapshots"]
+    OSS -. "CRR if enabled" .-> R["OSS replica (region B)"]
+    LOG --> AUDIT["Analytics / log export system"]
+    DB -. "Controlled ETL export" .-> DWH["Reporting warehouse"]
+    BK --> RESTORE["Test restore into isolated env"]
 ~~~
 
-Bản đồ dữ liệu phải ghi cả **region ở những nhánh không hiển thị với người dùng**:
+Data maps must track **regions along paths invisible to end users**:
 
-- **CRR/SRR:** cấu hình từng rule; CRR có thể mang dữ liệu ra khỏi quốc gia/region gốc.
-- **RDS backups:** kiểm tra vị trí backup mặc định và các tùy chọn sao lưu/DR liên vùng; đừng suy rằng mọi bản backup chỉ ở cùng AZ.
-- **SLS và security logs:** một số tích hợp tạo project/Logstore theo region hoặc có tùy chọn **global log storage region**; phải kiểm tra tài liệu tích hợp và cấu hình thực tế.
-- **Monitoring/APM:** request headers, trace attributes, URL query và message body có thể chứa PII hoặc secret dù “chỉ là telemetry”.
-- **Data analytics/AI:** quá trình nạp dữ liệu vào dịch vụ truy vấn, vector store hoặc dịch vụ mô hình có thể tạo bản sao phụ.
-- **Developer tooling:** backup xuất ra laptop, file đính kèm ticket, kết quả CI và snapshot môi trường test đều là vị trí lưu trữ thực tế.
+- **CRR/SRR:** configured per rule; CRR can carry data outside the origin country/region.
+- **RDS backups:** inspect default backup locations and cross-region backup/DR options; never assume every backup stays in the same AZ.
+- **SLS and security logs:** some integrations create projects/Logstores per region or have a **global log storage region** option; check integration docs and actual config.
+- **Monitoring/APM:** request headers, trace attributes, URL queries, and message bodies can contain PII or secrets despite being "just telemetry".
+- **Data analytics/AI:** ingesting data into query engines, vector stores, or model services can create secondary copies.
+- **Developer tooling:** backups exported to laptops, ticket attachments, CI artifacts, and test environment snapshots are real storage locations.
 
-**Với dữ liệu bị giới hạn địa lý, cần thiết kế “allowed region set” theo dataset** rồi kiểm soát từng đường sao chép và truy cập. Một bucket đặt đúng region nhưng tự động CRR sang region không được phép vẫn có thể vi phạm chính sách.
+**For geographically restricted data, define an "allowed region set" per dataset** and govern every copy and access path. A bucket in the right region that auto-replicates via CRR to a disallowed region can still violate policy.
 
-### 12.1. Bản ghi quyết định lưu trữ (ADR) mẫu
+### 12.1. Sample Storage Architectural Decision Record (ADR)
 
 ~~~yaml
-# Ví dụ định hướng thiết kế: KHÔNG phải cấu hình API Alibaba Cloud.
+# Design illustration only: NOT an Alibaba Cloud API config.
 dataset_id: customer-orders-prod
 data_owner: commerce-team
 classification: Confidential
 integrity_requirement: High
 availability_requirement: High
-retention_policy: "Theo lịch đã được phê duyệt"
+retention_policy: "Per approved schedule"
 primary_store:
   service: ApsaraDB RDS
-  region: "<region được phê duyệt>"
+  region: "<approved region>"
   network: Private VPC
-  high_availability: "Chọn edition/AZ theo RTO"
+  high_availability: "Choose edition/AZ per RTO"
 encryption:
   in_transit: TLS
-  at_rest: "Bật tính năng phù hợp engine"
+  at_rest: "Enable engine-appropriate feature"
   key_owner: security-platform
 access:
-  app_identity: "RAM role/DB account theo quyền tối thiểu"
-  human_access: "Qua quy trình phê duyệt"
+  app_identity: "Least-privilege RAM role/DB account"
+  human_access: "Via approval workflow"
 backups:
-  rpo_target: "15 phút (yêu cầu giả định)"
-  rto_target: "60 phút (yêu cầu giả định)"
-  restore_test: "Hàng quý hoặc theo chính sách"
+  rpo_target: "15 minutes (hypothetical target)"
+  rto_target: "60 minutes (hypothetical target)"
+  restore_test: "Quarterly or per policy"
 cross_region_replication:
   permitted: false
-  exception_process: "Data owner + legal + security approve"
+  exception_process: "Data owner + legal + security approval"
 observability:
-  logs: "Không ghi địa chỉ và token vào log"
-  audit: "Truy cập DB và thay đổi cấu hình được ghi nhận"
-review_date: "Theo kỳ quản trị dữ liệu"
+  logs: "Do not log addresses or tokens"
+  audit: "DB access and config changes recorded"
+review_date: "Per data governance cycle"
 ~~~
 
-**RPO/RTO trong ví dụ là mục tiêu đề bài**, chưa chứng minh một gói RDS cụ thể có thể đáp ứng. Cần thực nghiệm restore và đo thời gian thực.
+**RPO/RTO values in the example are scenario targets**, not proof a given RDS tier meets them. Run real restore drills and measure actual times.
 
-## 13. Vòng đời dữ liệu: tạo, sử dụng, lưu, lưu trữ lạnh và hủy
+## 13. Data Lifecycle: Create, Use, Store, Cold Archive, and Destroy
 
-Một chính sách lưu trữ có vòng đời rõ ràng:
+A storage policy defines a clear lifecycle:
 
 ~~~text
 Collect/Create
   -> Classify & Label
   -> Store & Encrypt
   -> Use / Update / Share (least privilege)
-  -> Retain / Archive (theo nghĩa vụ)
-  -> Restore hoặc Export được kiểm soát
+  -> Retain / Archive (per obligation)
+  -> Controlled Restore or Export
   -> Expire / Delete / Verify deletion
 ~~~
 
-### 13.1. Định nghĩa retention từ mục đích và yêu cầu
+### 13.1. Defining Retention from Purpose and Requirements
 
-Không mặc định “càng lâu càng tốt”. Với từng dataset:
+Never default to "keep forever". For each dataset:
 
-- Cần dữ liệu để làm gì và **khi nào mục đích đó kết thúc**?
-- Có nghĩa vụ pháp lý/kiểm toán yêu cầu giữ tối thiểu hay đang có legal hold?
-- Có quyền yêu cầu xóa/chỉnh sửa và ngoại lệ nào?
-- Dữ liệu được giữ cả ở **production, backup, replicas, logs, BI và cache** trong bao lâu?
-- Ai có quyền thực hiện xóa và ai có quyền duyệt ngoại lệ?
+- Why is the data needed, and **when does that purpose end**?
+- Are there statutory/audit minimum retention rules or active legal holds?
+- What deletion/correction rights and exceptions apply?
+- How long is data retained across **production, backups, replicas, logs, BI, and caches**?
+- Who can execute deletion and who can approve exceptions?
 
-Đối với OSS, lifecycle có thể **chuyển storage class** hoặc **xóa object/phiên bản** theo điều kiện hỗ trợ. Nhưng với versioning, việc xóa current version có thể chỉ tạo delete marker; bản cũ vẫn còn. Phải kiểm tra rule cho **noncurrent versions**, retention/immutability và bản sao đích.
+In OSS, lifecycle rules can **transition storage classes** or **delete objects/versions** under supported conditions. However, with versioning enabled, deleting the current version may only insert a delete marker while prior versions remain. Check rules for **noncurrent versions**, retention/immutability locks, and replication targets.
 
-### 13.2. Thực hành với môi trường test
+### 13.2. Practices for Test Environments
 
-Chuyển dữ liệu production sang staging để tái hiện lỗi có thể lộ toàn bộ hồ sơ khách. Thay vào đó:
+Copying production data into staging to reproduce bugs can expose every customer record. Instead:
 
-1. Dùng dữ liệu **synthetic** hoặc bản đã **mask/anonymize** có kiểm chứng.
-2. Áp quyền tối thiểu cho tester và giới hạn truy cập ngoài mạng cần thiết.
-3. Cấp riêng tài khoản, key, bucket và RDS cho từng môi trường.
-4. Đặt lifecycle ngắn, tự dọn dữ liệu thử theo lịch.
-5. Không để bản sao production trong CI artifact, build cache hoặc log test.
+1. Use **synthetic** data or verified **masked/anonymized** datasets.
+2. Apply least privilege for testers and restrict access outside needed networks.
+3. Provision separate accounts, keys, buckets, and RDS instances per environment.
+4. Set short lifecycles to auto-purge test data on schedule.
+5. Never leave production copies in CI artifacts, build caches, or test logs.
 
-## 14. Phương pháp ra quyết định lưu trữ theo các cổng kiểm tra
+## 14. Gated Decision Framework for Storage Selection
 
-Có thể dùng 7 cổng để phê duyệt quyết định:
+Use 7 gates to approve storage decisions:
 
-| Cổng | Câu hỏi phải trả lời | Kết quả cần có |
+| Gate | Question to Answer | Required Output |
 | --- | --- | --- |
-| **1. Data owner** | Dữ liệu nào, ai quyết định mục đích? | Data inventory và người phê duyệt |
-| **2. Sensitivity** | Public/Internal/Confidential/Restricted; tác động C/I/A? | Nhãn và chính sách kiểm soát |
-| **3. Legal/residency** | Region nào được phép? Có cross-border flows nào? | Allowed regions, ràng buộc hợp đồng |
-| **4. Functional store** | Cần SQL/transaction, object, file, cache hay analytics? | Dịch vụ lưu trữ phù hợp |
-| **5. Access & security** | Ai đọc/ghi? Mạng và mã hóa ra sao? | RAM, VPC, bucket policy, KMS, audit |
-| **6. Resilience & lifecycle** | RPO/RTO, HA, backup, retention, delete? | Kế hoạch restore, lifecycle, DR |
-| **7. Cost & validation** | Tổng chi phí và bằng chứng cấu hình? | Dự toán, kiểm thử và hồ sơ ADR |
+| **1. Data owner** | What data is it, and who determines purpose? | Data inventory and approver |
+| **2. Sensitivity** | Public/Internal/Confidential/Restricted; C/I/A impact? | Labels and control baseline |
+| **3. Legal/residency** | Which regions are allowed? Any cross-border flows? | Allowed regions, contract constraints |
+| **4. Functional store** | Need SQL/transactions, objects, files, cache, or analytics? | Suitable storage service |
+| **5. Access & security** | Who reads/writes? What networking and encryption apply? | RAM, VPC, bucket policies, KMS, audits |
+| **6. Resilience & lifecycle** | RPO/RTO, HA, backups, retention, deletion? | Restore plan, lifecycle, DR |
+| **7. Cost & validation** | Total cost and config evidence? | Budget estimate, tests, and ADR record |
 
-Nếu cổng 3 không đạt, **không dùng lý do latency tốt hoặc giá rẻ để bỏ qua**. Nếu cổng 4 không đạt, ví dụ dùng OSS thay database giao dịch, cần đổi dịch vụ dù đã chọn region đúng.
+If Gate 3 fails, **never bypass it for better latency or lower price**. If Gate 4 fails—such as using OSS instead of a transactional database—change the storage service even if the region is right.
 
-### 14.1. Ví dụ các quyết định nên và không nên
+### 14.1. Examples of Recommended vs. Avoided Decisions
 
-| Bài toán | Phương án nên cân nhắc | Phương án không nên mặc định |
+| Scenario | Approach to Consider | Approach to Avoid by Default |
 | --- | --- | --- |
-| Ảnh catalogue được phép công khai | OSS Standard + CDN, bucket private nếu CDN có origin authentication, quyền ghi hạn chế | Bucket public-read-write cho mọi object |
-| Ảnh giấy tờ khách tải lên | OSS private + encryption + signed URL thời hạn ngắn + audit | Cùng bucket public với ảnh catalogue |
-| Đơn hàng cần transaction | RDS/PolarDB trong VPC, HA + backup đã thử restore | Chỉ ghi file JSON trên ổ local ECS |
-| Audit logs dùng khi xử lý sự cố | SLS theo region được phê duyệt, retention phù hợp, loại secret | Đưa mọi request body và Authorization header vào log |
-| File backup hiếm đọc | Kho backup mã hóa, kiểm tra thời gian restore; OSS lớp lạnh khi phù hợp | Deep Cold Archive cho mục tiêu hồi phục trong vài phút |
-| Token đối tác | KMS Secrets Manager và quyền/rotation | File YAML có token thật trong repository |
-| Replica DR ở region khác | Chỉ bật sau phê duyệt residency và thử failover | CRR mặc định cho mọi dữ liệu, không phân loại |
+| Publicly approved catalog images | OSS Standard + CDN, private bucket if CDN uses origin auth, restricted writes | Public-read-write bucket for all objects |
+| Customer-uploaded ID photos | Private OSS + encryption + short-lived signed URLs + audits | Same public bucket as catalog images |
+| Orders needing transactions | RDS/PolarDB in VPC, HA + restore-tested backups | Writing JSON files to local ECS disk |
+| Audit logs for incident response | SLS in approved region, right retention, stripped secrets | Logging all request bodies and Authorization headers |
+| Rarely read backup files | Encrypted backup vault with tested restore times; cold OSS if suitable | Deep Cold Archive for minute-scale recovery targets |
+| Partner tokens | KMS Secrets Manager with scoped access/rotation | YAML files holding real tokens in Git |
+| Cross-region DR replicas | Enable only after residency approval and failover tests | Enabling CRR blindly for all data without classification |
 
-## 15. Bài thực hành: phân loại và chọn nơi lưu cho ứng dụng shop
+## 15. Hands-on Lab: Classifying and Choosing Storage for a Shop App
 
-**Điều kiện:** Không cần tạo tài nguyên có phí để hoàn thành phần thiết kế. Nếu có tài khoản Alibaba Cloud, chỉ thực hiện trên dữ liệu thử và quyền được cấp.
+**Conditions:** No paid resources need to be provisioned to complete the design portion. If using an Alibaba Cloud account, test only with dummy data within granted permissions.
 
-### Phần A — Kiểm kê và phân loại
+### Part A — Inventory and Classification
 
-Tạo bảng cho ít nhất 8 dataset: catalogue, ảnh sản phẩm, account khách, đơn hàng, giỏ hàng, file đính kèm, logs, secrets và backup. Với mỗi dataset, ghi:
+Create a table covering at least 8 datasets: catalog, product images, customer accounts, orders, shopping carts, attachments, logs, secrets, and backups. For each dataset, record:
 
-- Owner và người dùng được phép.
-- Mức phân loại và lý do theo bảo mật/toàn vẹn/khả dụng.
-- Tần suất đọc, cập nhật, tính nhất quán, dự kiến dung lượng.
-- Phạm vi region được phép và có thể sao chép ra ngoài không.
-- Retention, xóa, RPO/RTO và chi phí quan trọng.
+- Owner and permitted consumers.
+- Classification tier and rationale across confidentiality/integrity/availability.
+- Read/update frequency, consistency needs, and projected volume.
+- Allowed region scope and whether external replication is permitted.
+- Retention, deletion, RPO/RTO, and major cost drivers.
 
-### Phần B — Thiết kế trên giấy
+### Part B — Paper Design
 
-1. Chọn **dịch vụ lưu chính** cho mỗi dataset và giải thích tại sao.
-2. Chọn **region có điều kiện**, nêu dữ kiện pháp lý cần xác minh và lý do gần ứng dụng/người dùng.
-3. Chọn **AZ/HA/backup** cho RDS, LRS/ZRS và storage class cho OSS.
-4. Vẽ luồng **ingress → ECS/ACK → RDS/OSS → SLS → backup/ETL** và đánh dấu điểm tạo bản sao.
-5. Thiết kế **access matrix** cho ít nhất: end user, app role, support operator, DB admin, backup role và auditor.
-6. Ghi rõ nơi lưu credential, cách rotation và cách xử lý key khi di chuyển dữ liệu.
+1. Pick the **primary storage service** per dataset and justify why.
+2. Pick a **conditional region**, listing legal facts to verify and app/user proximity rationale.
+3. Choose **AZ/HA/backups** for RDS, plus LRS/ZRS and storage class for OSS.
+4. Trace **ingress → ECS/ACK → RDS/OSS → SLS → backup/ETL** and mark every copy creation point.
+5. Design an **access matrix** covering at least: end user, app role, support operator, DB admin, backup role, and auditor.
+6. Specify where credentials live, how they rotate, and how keys are handled during data migration.
 
-### Phần C — Kiểm tra có điều khiển trên console
+### Part C — Controlled Console Verification
 
-Nếu tài khoản cho phép, thực hiện bằng tài nguyên **dev/test**:
+If your account allows, verify using **dev/test** resources:
 
-1. Vào OSS Console, mở/create bucket **private** trong region được phép. Kiểm tra **Block Public Access**, bucket ACL và encryption option. Không upload dữ liệu thật.
-2. Quan sát cấu hình **Region, Storage Class, LRS/ZRS** và xác nhận tính không đổi của region sau tạo.
-3. Tạo object văn bản giả lập; thử truy cập anonymous và xác nhận việc chặn theo chính sách; sau đó kiểm tra bằng RAM role/user được phép.
-4. Xem **Lifecycle** và **CRR/SRR** ở chế độ đọc. Không bật replication khi chưa xác nhận đích, phí và quyền dữ liệu.
-5. Xem DSC nếu có quyền/dịch vụ đã kích hoạt; thử template nhận diện trên dataset giả, ghi lại kết quả và giới hạn.
-6. Nếu có môi trường RDS test, kiểm tra engine/edition, vùng, cấu hình backup, TDE và các mục network security.
-7. Dọn tài nguyên thử theo quy trình và xác minh không để lại object/phiên bản/backup ngoài ý muốn.
+1. Open OSS Console and inspect/create a **private** bucket in an allowed region. Check **Block Public Access**, bucket ACL, and encryption options. Never upload real data.
+2. Observe **Region, Storage Class, LRS/ZRS** settings and confirm region immutability post-creation.
+3. Create a dummy text object; test anonymous access and confirm policy denial; then test with an authorized RAM role/user.
+4. Inspect **Lifecycle** and **CRR/SRR** in read-only mode. Do not enable replication without confirming target, fees, and data permissions.
+5. Inspect DSC if permitted/enabled; test a detection template on a dummy dataset and note results and limitations.
+6. If a test RDS exists, inspect engine/edition, region, backup settings, TDE, and network security settings.
+7. Clean up test resources per policy and verify no stray objects, versions, or backups remain.
 
-**Không thử với dữ liệu cá nhân thật, credential thật hoặc bucket production.** Các bước console thay đổi theo region, quyền và loại sản phẩm.
+**Never test with real personal data, real credentials, or production buckets.** Console steps vary by region, permissions, and product edition.
 
-### Phần D — Báo cáo và tiêu chí đạt
+### Part D — Report and Passing Criteria
 
-Báo cáo nên gồm một **ADR một trang**, sơ đồ data flow, bảng phân loại và một checklist bảo vệ. Bài đạt khi người học:
+The report should include a **one-page ADR**, data flow diagram, classification table, and protection checklist. Learners pass when they:
 
-- Phân loại đúng ít nhất 8 dataset và giải thích **tác động C/I/A**.
-- Nêu được sự khác biệt **OSS storage class vs region/AZ vs sensitivity classification**.
-- Chọn database transaction phù hợp, phân biệt object storage và secret manager.
-- Chỉ rõ ít nhất **3 bản sao phụ** có thể chứa dữ liệu nhạy cảm.
-- Giải thích tại sao **CRR cần phê duyệt residency** và khác ZRS.
-- Có phương án **RAM least privilege, mã hóa, backup/restore, retention và xóa**.
-- Tính được ảnh hưởng sơ bộ của storage class lạnh tới thời gian restore và tổng chi phí.
+- Correctly classify at least 8 datasets and explain **C/I/A impacts**.
+- Explain differences between **OSS storage class vs. region/AZ vs. sensitivity classification**.
+- Pick a proper transactional database and distinguish object storage from secrets managers.
+- Identify at least **3 secondary copies** that could hold sensitive data.
+- Explain why **CRR needs residency approval** and differs from ZRS.
+- Provide plans for **RAM least privilege, encryption, backup/restore, retention, and deletion**.
+- Estimate preliminary impact of cold storage classes on restore times and total cost.
 
-## 16. Sai lầm phổ biến và cách sửa
+## 16. Common Mistakes and Fixes
 
-| Sai lầm | Nguy cơ | Cách cải thiện |
+| Mistake | Risk | How to Improve |
 | --- | --- | --- |
-| “Mọi dữ liệu ở OSS đều an toàn vì dùng cloud” | Public ACL, policy quá rộng, URL lộ | Private bucket, Block Public Access, IAM, audit |
-| Nhầm **storage class** với **phân loại nhạy cảm** | Đưa secret vào Archive hoặc ảnh public vào hệ thống phức tạp | Chọn mức bảo vệ và access pattern riêng |
-| Chọn region theo giá mà bỏ qua residency | Vi phạm quy định hoặc hợp đồng | Xác minh allowed regions trước khi tạo |
-| Cho rằng ZRS = DR liên vùng | Không chịu được lỗi cả region | Bổ sung DR/backup có kiểm soát |
-| Bật CRR tự động cho dữ liệu hạn chế | Dữ liệu đi tới region không được phép | Phê duyệt điểm đến và chính sách replica |
-| Chỉ phân loại bảng RDS, bỏ log và CSV | Rò PII qua SLS, export và file hỗ trợ | Inventory toàn bộ luồng và bản sao |
-| Lưu token như file config | Lộ khóa qua Git/backup và snapshot | KMS/Secrets Manager, role và rotation |
-| Mã hóa nhưng ai cũng có quyền decrypt | Không giảm được rủi ro truy cập trái phép | Phân quyền key, data và mạng |
-| Bật backup nhưng không thử restore | Không đạt RTO/RPO đã hứa | Diễn tập restore, xác nhận backup và quyền |
-| Chọn Deep Cold để tiết kiệm nhưng cần mở tệp ngay | Hỏng quy trình hỗ trợ/sự cố | Dự báo retrieval time/fee và giữ lớp nóng phù hợp |
-| Xóa object nhưng bỏ qua versioning/replica | Bản sao nhạy cảm vẫn tồn tại | Xác minh policy với mọi phiên bản và đích |
-| Dùng dữ liệu production cho staging | Rò rỉ qua quyền dev/test | Synthetic/masked data, tách môi trường |
+| "Everything in OSS is safe because it's cloud" | Public ACLs, overly broad policies, leaked URLs | Private buckets, Block Public Access, IAM, auditing |
+| Confusing **storage class** with **sensitivity tier** | Putting secrets in Archive or public images into complex pipelines | Choose protection controls and access patterns separately |
+| Picking region by price while ignoring residency | Regulatory or contract violations | Verify allowed regions before provisioning |
+| Assuming ZRS = cross-region DR | Cannot survive an entire region outage | Add controlled cross-region DR/backups |
+| Enabling auto CRR for restricted data | Data crosses into disallowed regions | Approve destinations and replication policies |
+| Classifying only RDS tables, ignoring logs and CSVs | PII leaks via SLS, exports, and support files | Inventory all flows and copies |
+| Storing tokens as config files | Keys leak via Git/backups and snapshots | KMS/Secrets Manager, roles, and rotation |
+| Encrypting yet letting everyone decrypt | Fails to reduce unauthorized access risk | Scope keys, data, and networking separately |
+| Enabling backups without testing restores | Fails promised RTO/RPO | Run restore drills, verify backups and permissions |
+| Picking Deep Cold to save money when instant opens are needed | Breaks support/incident workflows | Forecast retrieval time/fees and keep appropriate hot tiers |
+| Deleting objects while ignoring versioning/replicas | Sensitive copies still persist | Verify rules across all versions and targets |
+| Using production data in staging | Leaks via dev/test permissions | Synthetic/masked data, separate environments |
 
-## 17. Câu hỏi tự kiểm tra
+## 17. Self-Check Questions
 
-1. Vì sao **phân loại dữ liệu**, **storage class** và **region** là ba quyết định khác nhau?
-2. Catalogue Public có cần kiểm soát quyền ghi, mã hóa hoặc backup không? Vì sao?
-3. Khi một báo cáo tổng hợp kết hợp dữ liệu đặt hàng và thông tin khách, làm sao xác định mức nhạy cảm của báo cáo?
-4. Một bucket OSS có ZRS tại region A. Dữ liệu đã được sao lưu an toàn tại region B chưa?
-5. Sự khác biệt giữa RDS backup, read replica và HA là gì?
-6. Một file Excel có email khách được xuất từ RDS vào OSS rồi gửi cho nhân viên hỗ trợ. Những vị trí/copy nào phải được đưa vào inventory?
-7. Tại sao SSE-KMS không thay thế bucket private, RAM least privilege và audit?
-8. Những yếu tố nào khiến **Cold Archive/Deep Cold Archive** không phù hợp với dữ liệu cần đọc ngay?
-9. Một khách hàng Việt Nam dùng dịch vụ xuyên biên giới. Chỉ biết vị trí người dùng có đủ để ra quyết định region không?
-10. Vì sao CRR có thể giúp DR nhưng cũng làm tăng nguy cơ vi phạm chính sách vị trí dữ liệu?
-11. Tại sao không nên coi “DSC không tìm thấy thông tin nhạy cảm” là chứng nhận dataset hoàn toàn không có PII?
-12. RPO và RTO ảnh hưởng đến quyết định lưu trữ và ngân sách thế nào?
+1. Why are **data classification**, **storage class**, and **region** three distinct decisions?
+2. Does a Public catalog still need write controls, encryption, or backups? Why?
+3. When an aggregate report combines order data and customer info, how do you determine the report's sensitivity tier?
+4. An OSS bucket uses ZRS in region A. Is the data safely backed up in region B?
+5. What are the differences among RDS backup, read replica, and HA?
+6. An Excel file with customer emails is exported from RDS to OSS and sent to support staff. Which locations/copies must enter the inventory?
+7. Why doesn't SSE-KMS replace private buckets, RAM least privilege, and auditing?
+8. What factors make **Cold Archive/Deep Cold Archive** unsuitable for data needing immediate reads?
+9. A Vietnamese customer uses a cross-border service. Is knowing user location alone enough to choose a region?
+10. Why can CRR assist DR while simultaneously increasing data-residency violation risk?
+11. Why shouldn't "DSC found no sensitive data" be treated as certification that a dataset has zero PII?
+12. How do RPO and RTO influence storage choices and budgets?
 
-**Gợi ý đáp án:** (1) Sensitivity quy định kiểm soát, storage class quy định đặc tính truy cập, region quy định vị trí địa lý. (2) Có; Public về đọc không có nghĩa cho phép sửa hoặc mất dữ liệu. (3) Xét kết hợp, khả năng tái nhận dạng và mức cao nhất của nguồn. (4) Chưa; ZRS trong một region, CRR là cơ chế liên vùng riêng. (5) Khôi phục lịch sử, bản sao phục vụ đọc và khả dụng dịch vụ có mục đích khác nhau. (6) RDS, OSS, CSV máy nhân viên, log, backup/replica. (7) Mã hóa at rest không ngăn chủ thể được cấp quyền đọc dữ liệu. (8) Thời gian restore, phí retrieval và hạn lưu tối thiểu. (9) Chưa; phải xác minh luật, hợp đồng và data flow. (10) Tạo bản sao ra đích mới. (11) Công cụ có giới hạn phạm vi quét/template và false negatives. (12) RPO/RTO càng chặt càng cần cơ chế và chi phí khôi phục phù hợp.
+**Answer hints:** (1) Sensitivity drives controls, storage class drives access characteristics, region drives geographic placement. (2) Yes; public read does not permit tampering or data loss. (3) Assess combined fields, re-identification risk, and highest source sensitivity. (4) No; ZRS stays within one region, while CRR is a separate cross-region mechanism. (5) Point-in-time recovery, read scaling copy, and service availability serve distinct purposes. (6) RDS, OSS, staff workstation CSV, logs, backups/replicas. (7) Encryption at rest does not stop authorized callers from reading plaintext. (8) Restore duration, retrieval fees, and minimum retention periods. (9) No; verify laws, contracts, and actual data flows. (10) Creates copies in a new destination region. (11) Scanners have coverage/template limits and false negatives. (12) Tighter RPO/RTO require stronger recovery mechanisms and higher budgets.
 
-## 18. Tài liệu chính thức và đọc tiếp
+## 18. Official Documentation and Further Reading
 
-Các đường dẫn đã được đối chiếu với **Alibaba Cloud Documentation Center** (tài liệu cập nhật năm 2026). Khi triển khai thực tế cần kiểm tra phiên bản sản phẩm, region, loại tài khoản, chính sách giá và yêu cầu pháp lý của tổ chức:
+Links were cross-checked against **Alibaba Cloud Documentation Center** (2026 documentation). In real deployments, verify product versions, regions, account types, pricing policies, and organizational legal requirements:
 
-1. [Data Security Center — Classify and grade sensitive data](https://www.alibabacloud.com/help/en/dsc/data-security-center/getting-started/quick-start) — cách nhận diện dữ liệu nhạy cảm trên tài sản được kết nối.
-2. [Data Security Center — What is DSC](https://www.alibabacloud.com/help/en/dsc/data-security-center/product-overview/) — chức năng phân loại, kiểm toán và đánh giá rủi ro.
-3. [DSC — Synchronize sensitivity level tags to OSS objects](https://www.alibabacloud.com/help/en/dsc/data-security-center/user-guide/synchronize-sensitivity-level-tags-to-oss) — đồng bộ nhãn phục vụ chính sách kiểm soát truy cập.
-4. [Object Storage Service — Create a bucket](https://www.alibabacloud.com/help/en/oss/user-guide/create-a-bucket-4) — region, quyền và storage class khi tạo bucket.
-5. [Object Storage Service — Storage classes](https://www.alibabacloud.com/help/en/oss/user-guide/overview-53/) — Standard, IA, Archive, Cold Archive và Deep Cold Archive.
-6. [OSS — Data redundancy types](https://www.alibabacloud.com/help/en/oss/user-guide/overview-of-storage-redundancy-types/) — LRS và ZRS theo vùng/sản phẩm.
-7. [OSS — Cross-region replication](https://www.alibabacloud.com/help/en/oss/user-guide/cross-region-replication-with-the-same-account) — sao chép bất đồng bộ giữa các region và chính sách xóa.
-8. [OSS — Block public access](https://www.alibabacloud.com/help/en/oss/user-guide/block-public-access) — chặn quyền truy cập anonymous ngoài ý muốn.
-9. [OSS — Server-side encryption](https://www.alibabacloud.com/help/en/oss/user-guide/server-side-encryption-8) — SSE-OSS và SSE-KMS.
-10. [ApsaraDB RDS — Regions and zones FAQ](https://www.alibabacloud.com/help/en/rds/support/faq-about-regions-and-zones) — vị trí RDS, kết nối và thay đổi zone.
-11. [Key Management Service — Supported regions](https://www.alibabacloud.com/help/en/kms/key-management-service/product-overview/supported-regions) — KMS theo region và loại key instance.
-12. [Key Management Service — Manage RAM secrets](https://www.alibabacloud.com/help/en/kms/key-management-service/user-guide/manage-and-use-ram-secrets) — quản lý và rotation credential thay vì hardcode.
+1. [Data Security Center — Classify and grade sensitive data](https://www.alibabacloud.com/help/en/dsc/data-security-center/getting-started/quick-start) — identifying sensitive data across connected assets.
+2. [Data Security Center — What is DSC](https://www.alibabacloud.com/help/en/dsc/data-security-center/product-overview/) — classification, auditing, and risk assessment capabilities.
+3. [DSC — Synchronize sensitivity level tags to OSS objects](https://www.alibabacloud.com/help/en/dsc/data-security-center/user-guide/synchronize-sensitivity-level-tags-to-oss) — syncing tags for access control policies.
+4. [Object Storage Service — Create a bucket](https://www.alibabacloud.com/help/en/oss/user-guide/create-a-bucket-4) — region, permissions, and storage class on bucket creation.
+5. [Object Storage Service — Storage classes](https://www.alibabacloud.com/help/en/oss/user-guide/overview-53/) — Standard, IA, Archive, Cold Archive, and Deep Cold Archive.
+6. [OSS — Data redundancy types](https://www.alibabacloud.com/help/en/oss/user-guide/overview-of-storage-redundancy-types/) — LRS and ZRS by region/product.
+7. [OSS — Cross-region replication](https://www.alibabacloud.com/help/en/oss/user-guide/cross-region-replication-with-the-same-account) — asynchronous cross-region replication and deletion policies.
+8. [OSS — Block public access](https://www.alibabacloud.com/help/en/oss/user-guide/block-public-access) — blocking unintended anonymous access.
+9. [OSS — Server-side encryption](https://www.alibabacloud.com/help/en/oss/user-guide/server-side-encryption-8) — SSE-OSS and SSE-KMS.
+10. [ApsaraDB RDS — Regions and zones FAQ](https://www.alibabacloud.com/help/en/rds/support/faq-about-regions-and-zones) — RDS placement, connectivity, and zone changes.
+11. [Key Management Service — Supported regions](https://www.alibabacloud.com/help/en/kms/key-management-service/product-overview/supported-regions) — KMS by region and key instance types.
+12. [Key Management Service — Manage RAM secrets](https://www.alibabacloud.com/help/en/kms/key-management-service/user-guide/manage-and-use-ram-secrets) — managing and rotating credentials instead of hardcoding.
 
 ---
 
-**Ghi nhớ:** Chọn nơi lưu dữ liệu an toàn bắt đầu từ **biết dữ liệu là gì và ai chịu trách nhiệm**, sau đó mới chọn **dịch vụ, region, AZ, storage class, đường sao chép và biện pháp bảo vệ**. Một thiết kế hoàn chỉnh phải trả lời được **dữ liệu ở đâu, ai có thể đọc/đổi, vì sao cần lưu và làm sao khôi phục hoặc xóa khi cần**.
+**Remember:** Choosing secure storage starts with **knowing what the data is and who owns it**, followed by choosing **service, region, AZ, storage class, replication paths, and safeguards**. A complete design answers **where data lives, who can read/alter it, why it must be kept, and how to restore or destroy it when needed**.

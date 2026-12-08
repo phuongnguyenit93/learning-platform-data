@@ -1,77 +1,77 @@
-# Phạm vi bài học, kiến thức Java cần có và kết quả học tập mong đợi
+# Lesson Scope, Required Java Knowledge, and Expected Learning Outcomes
 
-## 1. Bài học này đặt nền tảng cho điều gì?
+## 1. What Foundation Does This Lesson Set?
 
-**Abstract Factory** là một mẫu thiết kế khởi tạo (*Creational Design Pattern*) trong lập trình hướng đối tượng. Mẫu này cung cấp một **giao diện để tạo các họ đối tượng có liên quan hoặc phụ thuộc lẫn nhau**, trong khi mã sử dụng sản phẩm không phải chỉ định lớp triển khai cụ thể.
+**Abstract Factory** is a *Creational Design Pattern* in object-oriented programming. This pattern provides **an interface for creating families of related or dependent objects**, while the code using the products does not have to specify concrete implementation classes.
 
-Bài học thuộc chương **Tổng quan** của chủ đề học **Abstract Factory trong Design Pattern**. Mục tiêu ở đây là giúp bạn hiểu **mình sẽ học gì, cần biết Java đến mức nào và phải làm được những gì sau khi học**. Những phần sau đi sâu vào thiết kế hợp đồng, cài đặt, vòng đời và đánh đổi; bạn chưa cần nắm hết các chủ đề đó để bắt đầu.
+This lesson belongs to the **Overview** chapter of the **Abstract Factory in Design Patterns** learning topic. The goal here is to help you understand **what you will learn, what level of Java you need to know, and what you should be able to do after studying**. Subsequent sections go deeper into contract design, implementation, lifecycle, and trade-offs; you do not need to master all those topics yet to begin.
 
-Một ví dụ gần gũi là ứng dụng có hai bộ giao diện **Light** và **Dark**. Mỗi bộ cần các thành phần phù hợp với nhau, chẳng hạn một `Button` và một `Checkbox`.
+A familiar example is an application with two UI themes: **Light** and **Dark**. Each theme needs components that match each other, such as a `Button` and a `Checkbox`.
 
-| Loại sản phẩm | Họ Light | Họ Dark |
+| Product type | Light family | Dark family |
 |---|---|---|
 | Button | `LightButton` | `DarkButton` |
 | Checkbox | `LightCheckbox` | `DarkCheckbox` |
 
-Ứng dụng cần tạo **cả một bộ sản phẩm tương thích**: khi chọn Dark, nút và ô chọn đều phải theo Dark. Thay vì để từng màn hình tự chọn `new DarkButton(...)` hay `new DarkCheckbox(...)`, ta có thể giao trách nhiệm đó cho một `DarkGUIFactory`. Màn hình nhận đối tượng dưới các kiểu chung `Button` và `Checkbox`, nên không cần biết tên lớp thực tế.
+The application needs to create **an entire suite of compatible products**: when Dark is chosen, both the button and checkbox must follow Dark. Rather than letting each screen pick `new DarkButton(...)` or `new DarkCheckbox(...)` itself, we can delegate that responsibility to a `DarkGUIFactory`. The screen receives objects under the shared types `Button` and `Checkbox`, so it does not need to know actual class names.
 
-Từ ví dụ này, có ba khái niệm nền tảng:
+From this example, there are three foundational concepts:
 
-- **Loại sản phẩm (*product type*)**: một vai trò mà client cần, như `Button` hoặc `Checkbox`.
-- **Họ sản phẩm (*product family*)**: tập hợp các biến thể được thiết kế để làm việc nhất quán với nhau, như bộ Light hoặc bộ Dark.
-- **Factory**: đối tượng đảm nhận việc cung cấp các loại sản phẩm thuộc một họ; factory Light và factory Dark có thể cùng tuân theo một hợp đồng tạo sản phẩm.
+- **Product type**: a role that a client needs, such as `Button` or `Checkbox`.
+- **Product family**: a collection of variants designed to work consistently together, such as the Light suite or Dark suite.
+- **Factory**: an object responsible for supplying product types belonging to one family; the Light factory and Dark factory can adhere to the same product creation contract.
 
-**Câu hỏi trung tâm của khóa học:** Làm thế nào để thay toàn bộ họ đối tượng đang dùng mà không phải thay đổi logic của các thành phần sử dụng chúng?
+**Central question of the course:** How can you swap out an entire family of objects in use without having to modify the logic of the components using them?
 
-## 2. Phạm vi kiến thức sẽ học
+## 2. Scope of Knowledge Covered
 
-Trong chủ đề này, bạn sẽ đi từ việc nhận diện vấn đề đến triển khai và đánh giá Abstract Factory. Các nhóm kiến thức chính gồm:
+In this topic, you will progress from identifying the problem to implementing and evaluating Abstract Factory. The main knowledge areas include:
 
-| Nhóm nội dung | Bạn sẽ tìm hiểu | Kỹ năng sau khi học |
+| Knowledge area | What you will explore | Skills after learning |
 |---|---|---|
-| **Bản chất và động cơ** | Vì sao tạo nhiều sản phẩm liên quan bằng constructor trực tiếp có thể làm client phụ thuộc implementation | Nhận biết khi nào nên cân nhắc Abstract Factory |
-| **Cấu trúc và cộng tác** | `AbstractFactory`, `ConcreteFactory`, `AbstractProduct`, `ConcreteProduct`, client và cách chúng tương tác | Giải thích được sơ đồ lớp và đường đi của lời gọi tạo sản phẩm |
-| **Thiết kế interface** | Phương thức của factory trả về product interface, contract chung và tính nhất quán của họ | Định nghĩa API tạo sản phẩm an toàn về kiểu |
-| **Hiện thực Java** | `interface`, `implements`, `@Override`, constructor, đa hình và tiêm factory cho client | Viết chương trình có từ hai họ sản phẩm trở lên |
-| **Tái cấu trúc mã cũ** | Gom thao tác tạo cùng họ vào concrete factory rồi trích xuất abstract factory | Chuyển mã nhiều nhánh `new` sang phụ thuộc abstraction |
-| **Vòng đời và tài nguyên** | Tạo mới, chia sẻ, cache, trạng thái mutable và trách nhiệm đóng tài nguyên | Lựa chọn cách quản lý sản phẩm phù hợp |
-| **Chi phí và đánh đổi** | Số interface, lớp, factory khi thêm họ hoặc thêm loại sản phẩm | Ước lượng tác động của việc mở rộng cấu trúc |
-| **Kiểm thử và thực hành** | Kiểm tra contract, đúng họ, client độc lập với concrete class | Chứng minh thiết kế đáp ứng yêu cầu bằng ví dụ và test |
+| **Nature and motivation** | Why creating multiple related products via direct constructors can couple clients to implementations | Recognize when to consider Abstract Factory |
+| **Structure and collaboration** | `AbstractFactory`, `ConcreteFactory`, `AbstractProduct`, `ConcreteProduct`, client, and how they interact | Explain class diagrams and the call path of product creation |
+| **Interface design** | Factory methods returning product interfaces, shared contracts, and family consistency | Define type-safe product creation APIs |
+| **Java implementation** | `interface`, `implements`, `@Override`, constructors, polymorphism, and injecting a factory into a client | Write a program with two or more product families |
+| **Refactoring legacy code** | Grouping same-family creation into concrete factories and extracting an abstract factory | Migrate code with multiple `new` branches to depend on abstractions |
+| **Lifecycle and resources** | Fresh creation, sharing, caching, mutable state, and resource-closing responsibilities | Choose appropriate ways to manage products |
+| **Costs and trade-offs** | Number of interfaces, classes, and factories when adding a family or adding a product type | Estimate the impact of extending the structure |
+| **Testing and practice** | Verifying contracts, correct family, and client independence from concrete classes | Prove the design meets requirements with examples and tests |
 
-Những nội dung trên cùng phục vụ một mục tiêu: **giảm phụ thuộc vào lớp cụ thể khi hệ thống cần nhiều họ sản phẩm tương thích**. Abstract Factory không nhằm thay thế mọi constructor hoặc mọi factory đơn lẻ trong chương trình.
+These topics all serve one goal: **reducing coupling to concrete classes when a system needs multiple compatible product families**. Abstract Factory is not meant to replace every constructor or every standalone factory in a program.
 
-### Những điều chưa nằm trong trọng tâm ban đầu
+### Things Outside the Initial Focus
 
-Để giữ đường học rõ ràng, bạn **chưa cần**:
+To keep the learning path clear, you **do not yet need to**:
 
-- Nắm chi tiết các thư viện GUI như JavaFX, Swing, Android UI hoặc trình dựng giao diện web.
-- Hiểu sâu framework dependency injection như Spring; có thể bắt đầu bằng truyền factory qua constructor.
-- Biết trước tất cả mẫu thiết kế GoF. So sánh với Factory Method, Builder hoặc các cách tạo đơn giản sẽ dễ hơn sau khi hiểu Abstract Factory.
-- Thành thạo đa luồng, cache phân tán hoặc object pool; chúng là các vấn đề bổ sung khi sản phẩm có trạng thái hoặc tài nguyên phức tạp.
-- Tạo một kiến trúc plugin hoàn chỉnh hoặc hệ thống sản xuất quy mô lớn ngay trong bài đầu.
+- Master details of GUI libraries such as JavaFX, Swing, Android UI, or web UI frameworks.
+- Deeply understand dependency injection frameworks such as Spring; you can start by passing a factory through a constructor.
+- Know all GoF design patterns beforehand. Comparing with Factory Method, Builder, or simpler creation approaches will be easier after understanding Abstract Factory.
+- Be proficient in multithreading, distributed caching, or object pools; these are additional concerns when products have complex state or resources.
+- Build a full plugin architecture or large-scale production system in the very first lesson.
 
-Ví dụ của chủ đề sẽ chủ yếu mô phỏng sản phẩm bằng Java thuần, để việc đánh giá đúng hay sai phụ thuộc vào **hợp đồng và cách tổ chức đối tượng**, không phụ thuộc thư viện bên ngoài.
+Examples in this topic will mainly simulate products in plain Java, so judging right from wrong relies on **contracts and object organization**, without relying on external libraries.
 
-## 3. Kiến thức Java cần có trước khi bắt đầu
+## 3. Required Java Knowledge Before Starting
 
-Bạn nên đọc và sửa được mã Java hướng đối tượng đơn giản, biết biên dịch và chạy một lớp có `main`. Bảng sau chia rõ mức độ cần thiết.
+You should be able to read and edit simple object-oriented Java code, and know how to compile and run a class with `main`. The table below distinguishes the required levels.
 
-| Kiến thức | Mức độ | Cách dùng trong Abstract Factory |
+| Knowledge | Level | How it is used in Abstract Factory |
 |---|---|---|
-| Biến, kiểu dữ liệu, phương thức, điều kiện | **Bắt buộc** | Truyền tham số, xử lý lựa chọn họ sản phẩm |
-| Class, object và constructor | **Bắt buộc** | Hiểu `new DarkButton(...)` thực sự khởi tạo gì |
-| `interface` và `implements` | **Bắt buộc** | Định nghĩa `GUIFactory`, `Button`, `Checkbox` và lớp triển khai |
-| `@Override` và chữ ký phương thức | **Bắt buộc** | Kiểm tra concrete factory/product hiện thực đúng contract |
-| Đa hình (*polymorphism*) | **Bắt buộc** | Gán `new DarkGUIFactory()` cho biến kiểu `GUIFactory` |
-| `private`, `final` và đóng gói | **Nên biết** | Giữ chi tiết triển khai và trạng thái của product |
-| Truyền phụ thuộc qua constructor | **Nên biết** | Client nhận factory thay vì tự tạo concrete product |
-| Ngoại lệ như `IllegalArgumentException` | **Nên biết** | Quy định cách xử lý cấu hình hoặc đầu vào không hợp lệ |
-| `record`, `enum`, `switch expression` | **Có thể học thêm** | Rút gọn mô hình dữ liệu và chọn factory trong Java hiện đại |
-| Generics, collections, thread safety | **Chưa bắt buộc** | Có ích khi thiết kế cache, registry hoặc quản lý tài nguyên về sau |
+| Variables, data types, methods, conditionals | **Required** | Passing arguments, handling product family selection |
+| Classes, objects, and constructors | **Required** | Understanding what `new DarkButton(...)` actually instantiates |
+| `interface` and `implements` | **Required** | Defining `GUIFactory`, `Button`, `Checkbox`, and implementation classes |
+| `@Override` and method signatures | **Required** | Checking that concrete factories/products properly implement contracts |
+| Polymorphism | **Required** | Assigning `new DarkGUIFactory()` to a variable of type `GUIFactory` |
+| `private`, `final`, and encapsulation | **Recommended** | Keeping product implementation details and state hidden |
+| Passing dependencies via constructor | **Recommended** | Client receives a factory instead of instantiating concrete products itself |
+| Exceptions like `IllegalArgumentException` | **Recommended** | Defining how invalid configuration or input is handled |
+| `record`, `enum`, `switch expression` | **Optional to learn** | Concisely modeling data and selecting factories in modern Java |
+| Generics, collections, thread safety | **Not yet required** | Useful later when designing caches, registries, or resource management |
 
-### Tự kiểm tra ba kiến thức quan trọng nhất
+### Self-Check on the Three Most Important Concepts
 
-**Một: phân biệt class và interface.** Bạn cần hiểu `Button` có thể mô tả khả năng sử dụng sản phẩm, còn `DarkButton` cài đặt khả năng đó:
+**One: distinguishing a class from an interface.** You need to understand that `Button` can describe the capability to use a product, while `DarkButton` implements that capability:
 
 ```java
 interface Button {
@@ -86,16 +86,16 @@ final class DarkButton implements Button {
 }
 ```
 
-**Hai: hiểu đa hình.** Lời gán dưới đây hợp lệ vì `DarkButton` triển khai `Button`:
+**Two: understanding polymorphism.** The assignment below is valid because `DarkButton` implements `Button`:
 
 ```java
 Button button = new DarkButton();
 System.out.println(button.render()); // Dark button
 ```
 
-Biến `button` có **kiểu khai báo** là `Button`; đối tượng thực tế có **kiểu runtime** là `DarkButton`. Phương thức `render()` được gọi theo implementation của đối tượng.
+The variable `button` has **declared type** `Button`; the actual object has **runtime type** `DarkButton`. The `render()` method is invoked according to the object's implementation.
 
-**Ba: hiểu constructor injection ở mức cơ bản.** Client có thể nhận một interface thông qua constructor:
+**Three: understanding constructor injection at a basic level.** A client can receive an interface via its constructor:
 
 ```java
 final class Screen {
@@ -110,20 +110,20 @@ final class Screen {
     }
 }
 
-// Một thành phần bên ngoài chọn implementation:
+// An external component selects the implementation:
 Screen screen = new Screen(new DarkButton());
 screen.show();
 ```
 
-Trong Abstract Factory, ý tưởng tương tự được áp dụng cho **factory**: thay vì truyền sẵn một nút, client có thể nhận một `GUIFactory` để yêu cầu nhiều sản phẩm thuộc cùng họ khi cần.
+In Abstract Factory, the same idea applies to the **factory**: instead of passing a pre-built button, the client can receive a `GUIFactory` to request multiple products belonging to the same family when needed.
 
-Nếu bạn thấy còn khó ở ba ví dụ nhỏ này, nên ôn lại interface, constructor và đa hình trước khi viết một factory có nhiều phương thức.
+If you still find these three small examples difficult, review interfaces, constructors, and polymorphism before writing a factory with multiple methods.
 
-## 4. Ví dụ nhập môn: hai họ sản phẩm, một client
+## 4. Introductory Example: Two Product Families, One Client
 
-Ví dụ sau đủ để chạy độc lập với **Java 17+**. Nó dùng `Button` và `Checkbox` làm **AbstractProduct**, `GUIFactory` làm **AbstractFactory**, hai concrete factory tạo hai họ Light/Dark và `SettingsScreen` làm client.
+The following example is self-contained and runs with **Java 17+**. It uses `Button` and `Checkbox` as **AbstractProduct**, `GUIFactory` as **AbstractFactory**, two concrete factories creating the Light/Dark families, and `SettingsScreen` as the client.
 
-Đặt toàn bộ đoạn mã vào file **`Demo.java`**:
+Place the entire code snippet in **`Demo.java`**:
 
 ```java
 // AbstractProduct A
@@ -142,7 +142,7 @@ interface GUIFactory {
     Checkbox createCheckbox(boolean checked);
 }
 
-// ConcreteProducts thuộc họ Light
+// ConcreteProducts belonging to the Light family
 record LightButton(String text) implements Button {
     @Override
     public String render() {
@@ -157,7 +157,7 @@ record LightCheckbox(boolean checked) implements Checkbox {
     }
 }
 
-// ConcreteProducts thuộc họ Dark
+// ConcreteProducts belonging to the Dark family
 record DarkButton(String text) implements Button {
     @Override
     public String render() {
@@ -172,7 +172,7 @@ record DarkCheckbox(boolean checked) implements Checkbox {
     }
 }
 
-// Mỗi ConcreteFactory tạo đủ các loại sản phẩm của cùng họ
+// Each ConcreteFactory creates all product types of the same family
 final class LightGUIFactory implements GUIFactory {
     @Override
     public Button createButton(String text) {
@@ -197,7 +197,7 @@ final class DarkGUIFactory implements GUIFactory {
     }
 }
 
-// Client chỉ dùng abstraction, không biết tên concrete products
+// Client only uses abstractions, does not know concrete product names
 final class SettingsScreen {
     private final GUIFactory factory;
 
@@ -206,14 +206,14 @@ final class SettingsScreen {
     }
 
     void show() {
-        Button save = factory.createButton("Lưu");
+        Button save = factory.createButton("Save");
         Checkbox notifications = factory.createCheckbox(true);
         System.out.println(save.render());
         System.out.println(notifications.render());
     }
 }
 
-// Điểm khởi tạo ứng dụng quyết định họ sản phẩm
+// Application startup point decides the product family
 public class Demo {
     public static void main(String[] args) {
         GUIFactory factory = new DarkGUIFactory();
@@ -225,140 +225,140 @@ public class Demo {
 }
 ```
 
-Biên dịch và chạy trong thư mục chứa `Demo.java`:
+Compile and run in the directory containing `Demo.java`:
 
 ```powershell
 javac -encoding UTF-8 Demo.java
 java Demo
 ```
 
-Kết quả mong đợi:
+Expected output:
 
 ```text
-Dark button: Lưu
+Dark button: Save
 Dark checkbox: true
-Light button: Lưu
+Light button: Save
 Light checkbox: true
 ```
 
-### Đọc chương trình theo đúng vai trò
+### Reading the Program by Role
 
-1. `GUIFactory` khai báo **hai loại sản phẩm cần tạo** thông qua `createButton` và `createCheckbox`.
-2. Hai phương thức factory trả về **`Button`** và **`Checkbox`**, không buộc client biết các lớp Light/Dark.
-3. `DarkGUIFactory` trả `DarkButton` và `DarkCheckbox`; `LightGUIFactory` trả hai sản phẩm Light.
-4. `SettingsScreen` nhận `GUIFactory` qua constructor, rồi dùng những phương thức chung để làm việc.
-5. `Demo.main` là **điểm lựa chọn factory**. Khi chuyển từ Dark sang Light, mã của `SettingsScreen` giữ nguyên.
+1. `GUIFactory` declares **the two product types to create** via `createButton` and `createCheckbox`.
+2. Both factory methods return **`Button`** and **`Checkbox`**, not forcing the client to know Light/Dark classes.
+3. `DarkGUIFactory` returns `DarkButton` and `DarkCheckbox`; `LightGUIFactory` returns the two Light products.
+4. `SettingsScreen` receives `GUIFactory` via its constructor, then uses those common methods to work.
+5. `Demo.main` is **the factory selection point**. When switching from Dark to Light, the code of `SettingsScreen` remains unchanged.
 
 ```mermaid
 flowchart LR
-    M["Demo.main: chọn factory"] --> S["SettingsScreen"]
+    M["Demo.main: select factory"] --> S["SettingsScreen"]
     S --> F["GUIFactory"]
     F -. "LightGUIFactory" .-> L["LightButton + LightCheckbox"]
     F -. "DarkGUIFactory" .-> D["DarkButton + DarkCheckbox"]
 ```
 
-**Điều ví dụ muốn chứng minh:** một client dùng được nhiều họ sản phẩm **mà không phải sửa các lời gọi tạo và sử dụng sản phẩm**. Ở chương trình lớn hơn, factory được chọn dựa vào cấu hình, tham số chạy hoặc cơ chế tiêm phụ thuộc; vai trò của client vẫn như cũ.
+**What the example aims to demonstrate:** a single client can use multiple product families **without modifying product creation and usage calls**. In a larger program, the factory is selected based on configuration, runtime arguments, or a dependency injection mechanism; the client's role stays the same.
 
-**Giới hạn của ví dụ:** `render()` chỉ trả chuỗi; đây không phải code tạo widget đồ họa. Các `record` trong ví dụ chứa dữ liệu bất biến và factory tạo mới mỗi lần gọi. Abstract Factory không bắt buộc tất cả concrete product phải là `record`, bất biến hoặc luôn cấp phát mới.
+**Limitations of the example:** `render()` only returns a string; this is not code that creates graphical widgets. The `record` types in the example hold immutable data and the factory creates a new instance on each call. Abstract Factory does not require all concrete products to be `record`s, immutable, or always freshly allocated.
 
-## 5. Các câu hỏi cốt lõi cần giải đáp trong quá trình học
+## 5. Core Questions to Answer During Learning
 
-Khi đọc ví dụ ban đầu, hãy chú ý từng câu hỏi sau. Chúng giúp phân biệt việc hiểu cú pháp Java với việc hiểu **lý do tồn tại của mẫu thiết kế**.
+When reading the introductory example, pay attention to each of the following questions. They help distinguish understanding Java syntax from understanding **why the design pattern exists**.
 
-### Vì sao không để client gọi `new`?
+### Why Not Let the Client Call `new`?
 
-Một ứng dụng rất nhỏ hoàn toàn có thể gọi constructor trực tiếp. Abstract Factory phát huy giá trị khi có **nhiều họ**, nhiều loại sản phẩm liên quan và nhiều client cần dùng các bộ sản phẩm đó. Nếu từng client tự chọn `new DarkButton` và `new DarkCheckbox`, khi thêm họ HighContrast sẽ phải sửa điều kiện và constructor tại nhiều nơi.
+A very small application can certainly call constructors directly. Abstract Factory delivers value when there are **multiple families**, multiple related product types, and multiple clients needing those product suites. If each client chooses `new DarkButton` and `new DarkCheckbox` itself, adding a HighContrast family will require editing conditionals and constructors in many places.
 
-Với Abstract Factory, việc chọn lớp cụ thể được tập trung ở concrete factory. Phần lớn client chỉ làm việc qua hợp đồng đã có.
+With Abstract Factory, concrete class selection is centralized in concrete factories. Most clients work solely through existing contracts.
 
-### Vì sao phải có cả product interface?
+### Why Must There Also Be Product Interfaces?
 
-Giả sử `GUIFactory.createButton()` trả về `DarkButton`. Khi ấy client vẫn phụ thuộc vào lớp Dark ở kiểu dữ liệu và API sử dụng. Trả về `Button` giúp client sử dụng chung các biến thể Light/Dark với kiểm tra kiểu của Java.
+Suppose `GUIFactory.createButton()` returned `DarkButton`. Then the client would still depend on the Dark class in its data type and API usage. Returning `Button` enables the client to use Light/Dark variants interchangeably with Java's type checking.
 
-### Vì sao gọi là một *họ* sản phẩm?
+### Why Is It Called a Product *Family*?
 
-Một concrete factory phải tạo những sản phẩm được thiết kế để **đi cùng nhau**. `DarkGUIFactory` trả `DarkButton` và `LightCheckbox` có thể vẫn đúng kiểu Java nếu cả hai implements các product interface, nhưng sai yêu cầu nhất quán giao diện. Đó là lỗi ở **hợp đồng nghiệp vụ của họ sản phẩm**, không phải lỗi cú pháp.
+A concrete factory must create products designed to **go together**. `DarkGUIFactory` returning `DarkButton` and `LightCheckbox` might still type-check in Java if both implement the product interfaces, yet violate UI consistency requirements. That is a bug in **the product family's business contract**, not a syntax error.
 
-### Khi nào Abstract Factory không phù hợp?
+### When Is Abstract Factory Not Suitable?
 
-Nếu chương trình chỉ có một loại sản phẩm, ít biến thể và không có yêu cầu tạo một bộ sản phẩm tương thích, dùng constructor, một factory method hoặc một strategy đơn giản có thể dễ hiểu hơn. Abstract Factory mang thêm interface và lớp; lợi ích phải tương xứng với nhu cầu thay thế họ sản phẩm.
+If a program has only one product type, few variants, and no requirement to create a compatible product suite, using a constructor, a factory method, or a simple strategy may be easier to understand. Abstract Factory introduces extra interfaces and classes; the benefit must outweigh the need to swap product families.
 
-### Thêm họ mới và thêm loại sản phẩm khác gì nhau?
+### How Do Adding a New Family and Adding a New Product Type Differ?
 
-Với hai loại `Button` và `Checkbox`, thêm họ **HighContrast** thường cần thêm concrete products và một concrete factory. Hợp đồng `GUIFactory` và mã `SettingsScreen` có thể giữ nguyên.
+With two types `Button` and `Checkbox`, adding a **HighContrast** family usually requires adding concrete products and one concrete factory. The `GUIFactory` contract and `SettingsScreen` code can remain unchanged.
 
-Ngược lại, thêm **loại sản phẩm mới** như `Dialog` cần thêm product interface, phương thức `createDialog()` trong `GUIFactory` và các concrete dialog cho từng họ. Các concrete factory hiện hữu cũng phải được cập nhật. Đây là một đánh đổi quan trọng của pattern mà bạn sẽ tập ước lượng.
+Conversely, adding a **new product type** such as `Dialog` requires adding a product interface, a `createDialog()` method in `GUIFactory`, and concrete dialogs for each family. Existing concrete factories must also be updated. This is an important trade-off of the pattern that you will practice estimating.
 
-## 6. Kết quả học tập mong đợi
+## 6. Expected Learning Outcomes
 
-Kết quả học tập cần **quan sát và kiểm chứng được**. Khi hoàn thành chủ đề, bạn nên đạt những năng lực sau:
+Learning outcomes must be **observable and verifiable**. Upon completing this topic, you should achieve the following competencies:
 
-| Mã | Kết quả học tập | Minh chứng có thể kiểm tra |
+| Code | Learning outcome | Verifiable evidence |
 |---|---|---|
-| **LO1 — Nhận diện** | Phân biệt họ sản phẩm, loại sản phẩm và dấu hiệu cần Abstract Factory | Vẽ đúng ma trận Light/Dark × Button/Checkbox; giải thích vì sao các sản phẩm trong một họ phải tương thích |
-| **LO2 — Giải thích cấu trúc** | Nêu đúng vai trò AbstractFactory, ConcreteFactory, AbstractProduct, ConcreteProduct và Client | Gắn đúng vai trò cho các kiểu trong mã hoặc sơ đồ |
-| **LO3 — Thiết kế contract** | Viết factory interface trả về product interface phù hợp | `GUIFactory` khai báo các phương thức tạo `Button` và `Checkbox`, không trả về các lớp Light/Dark |
-| **LO4 — Hiện thực Java** | Xây dựng ít nhất hai concrete factory, mỗi factory tạo đủ sản phẩm thuộc một họ | Chương trình Java biên dịch, chạy và cho kết quả Light/Dark nhất quán |
-| **LO5 — Tái cấu trúc** | Chuyển mã client đang chọn constructor trực tiếp sang nhận factory qua abstraction | Client không còn nhánh chọn concrete product; hành vi trước/sau được giữ |
-| **LO6 — Mở rộng** | Thêm một họ sản phẩm mới mà không thay logic client | Thêm HighContrast và chỉ thay nơi đăng ký/chọn factory nếu contract vẫn đủ |
-| **LO7 — Kiểm tra** | Phát hiện factory trả sai họ hoặc sản phẩm không đúng contract | Có kiểm thử đúng loại, đúng họ, kết quả và trạng thái khi cần |
-| **LO8 — Đánh giá** | Nhận xét chi phí interface/lớp, vòng đời và thời điểm không nên dùng pattern | Giải thích được đánh đổi khi thêm họ, thêm loại sản phẩm hoặc chia sẻ instance |
+| **LO1 — Identify** | Distinguish product families, product types, and signals needing Abstract Factory | Draw the Light/Dark x Button/Checkbox matrix accurately; explain why products in a family must be compatible |
+| **LO2 — Explain structure** | State the roles of AbstractFactory, ConcreteFactory, AbstractProduct, ConcreteProduct, and Client accurately | Label roles accurately for types in code or diagrams |
+| **LO3 — Design contracts** | Write factory interfaces returning appropriate product interfaces | `GUIFactory` declares methods creating `Button` and `Checkbox`, without returning Light/Dark classes |
+| **LO4 — Implement in Java** | Build at least two concrete factories, each creating all products belonging to one family | Java program compiles, runs, and produces consistent Light/Dark results |
+| **LO5 — Refactor** | Convert client code choosing direct constructors into receiving a factory via abstraction | Client no longer has concrete product selection branches; before/after behavior is preserved |
+| **LO6 — Extend** | Add a new product family without changing client logic | Add HighContrast and only change factory registration/selection if contracts still suffice |
+| **LO7 — Verify** | Detect factories returning the wrong family or products violating contracts | Have tests checking right types, right family, outcomes, and state when needed |
+| **LO8 — Evaluate** | Assess interface/class costs, lifecycles, and when not to use the pattern | Explain trade-offs when adding a family, adding a product type, or sharing instances |
 
-Bạn **không cần thuộc lòng mọi tên lớp trong ví dụ**. Điều quan trọng là có thể thay Button/Checkbox bằng một bộ sản phẩm khác (ví dụ `QueryBuilder` và `TypeMapper` cho mỗi hệ cơ sở dữ liệu) và vẫn áp dụng đúng mối quan hệ **loại sản phẩm ↔ họ sản phẩm ↔ factory**.
+You **do not need to memorize every class name in the examples**. What matters is being able to replace Button/Checkbox with another product suite (such as `QueryBuilder` and `TypeMapper` for each database system) and still properly apply the relationship **product type <-> product family <-> factory**.
 
-## 7. Lộ trình học và cách tự kiểm tra tiến độ
+## 7. Learning Roadmap and How to Self-Check Progress
 
-Một trình tự học hữu ích là:
+A helpful learning sequence is:
 
-1. **Hiểu vấn đề:** vẽ các họ và loại sản phẩm; xác định vì sao client không nên tự ghép các concrete product.
-2. **Nắm cấu trúc:** tìm vai trò của từng interface và class trong sơ đồ, rồi lần theo một lời gọi `factory.createButton(...)`.
-3. **Viết một họ:** implement đầy đủ các concrete product cho họ Dark và concrete factory tương ứng.
-4. **Viết họ thứ hai:** thêm Light, giữ nguyên client và kiểm tra khả năng thay thế.
-5. **Thực hành refactor:** bắt đầu từ một client có điều kiện tạo sản phẩm trực tiếp; đưa việc chọn factory ra ngoài.
-6. **Mở rộng và kiểm thử:** thêm họ HighContrast, thử cả đầu vào hợp lệ và không hợp lệ.
-7. **Đánh giá:** tính số lớp/interface tăng thêm, xác định đối tượng nào cần tạo mới hoặc có thể dùng lại, cân nhắc có đáng dùng pattern không.
+1. **Understand the problem:** map out the families and product types; identify why clients should not pair concrete products themselves.
+2. **Grasp the structure:** locate the role of each interface and class in the diagram, then trace a `factory.createButton(...)` call.
+3. **Write one family:** implement all concrete products for the Dark family and the corresponding concrete factory.
+4. **Write the second family:** add Light, keep the client unchanged, and verify substitutability.
+5. **Practice refactoring:** start from a client with direct product creation conditionals; move factory selection outside.
+6. **Extend and test:** add the HighContrast family, testing both valid and invalid inputs.
+7. **Evaluate:** count the additional classes/interfaces, determine which objects need fresh creation or can be reused, and weigh whether the pattern is worthwhile.
 
-Bạn có thể tự đánh giá ở mỗi chặng bằng câu hỏi ngắn:
+You can self-assess at each milestone with a short question:
 
-| Sau chặng | Câu hỏi tự kiểm tra |
+| After milestone | Self-check question |
 |---|---|
-| Hiểu vấn đề | `Button` và `DarkButton` khác nhau ở vai trò nào? |
-| Nắm cấu trúc | `GUIFactory` được client gọi để tạo sản phẩm, còn `Button` được dùng để làm gì? |
-| Viết factory | Nếu `DarkGUIFactory.createCheckbox()` trả `LightCheckbox`, điều gì sai? |
-| Refactor | Vị trí nào trong ứng dụng nên chọn `LightGUIFactory` hoặc `DarkGUIFactory`? |
-| Mở rộng | Thêm một họ mới có bắt buộc sửa `SettingsScreen` không? Vì sao? |
-| Đánh giá | Có một loại sản phẩm duy nhất và chỉ một họ cố định, có cần Abstract Factory không? |
+| Understand the problem | In what role do `Button` and `DarkButton` differ? |
+| Grasp the structure | `GUIFactory` is called by the client to create products, while what is `Button` used for? |
+| Write a factory | If `DarkGUIFactory.createCheckbox()` returns `LightCheckbox`, what is wrong? |
+| Refactor | Where in the application should `LightGUIFactory` or `DarkGUIFactory` be chosen? |
+| Extend | Does adding a new family require editing `SettingsScreen`? Why or why not? |
+| Evaluate | With a single product type and only one fixed family, is Abstract Factory needed? |
 
-Đừng dùng số lượng class đã tạo làm thước đo duy nhất. Một thiết kế tốt còn phải **đúng hợp đồng, đúng họ, dễ kiểm thử và có phạm vi phụ thuộc rõ ràng**.
+Do not use the number of classes created as the sole metric. A good design must also have **sound contracts, consistent families, easy testability, and clear dependency scopes**.
 
-## 8. Bài tập định hướng đầu vào
+## 8. Diagnostic Warm-Up Exercises
 
-Trước khi học sâu, thử tự làm ba bài tập nhỏ. Chúng giúp xác định kiến thức Java và cách hiểu pattern hiện tại của bạn.
+Before diving deep, try these three short exercises on your own. They help gauge your current Java knowledge and understanding of the pattern.
 
-### Bài tập A — Đọc mã và xác định vai trò
+### Exercise A — Read Code and Identify Roles
 
-Từ ví dụ `Demo.java` ở phần 4, hãy ghi tên:
+From the `Demo.java` example in section 4, name:
 
-- Một AbstractFactory.
-- Hai AbstractProduct.
-- Một ConcreteFactory.
-- Hai ConcreteProduct do factory đó tạo.
-- Một Client chỉ phụ thuộc vào abstraction.
+- One AbstractFactory.
+- Two AbstractProducts.
+- One ConcreteFactory.
+- Two ConcreteProducts created by that factory.
+- One Client that depends only on abstractions.
 
 <details>
-<summary>Gợi ý đáp án</summary>
+<summary>Suggested answer</summary>
 
 - AbstractFactory: `GUIFactory`.
-- AbstractProduct: `Button` và `Checkbox`.
+- AbstractProduct: `Button` and `Checkbox`.
 - ConcreteFactory: `DarkGUIFactory`.
-- ConcreteProduct: `DarkButton` và `DarkCheckbox`.
+- ConcreteProduct: `DarkButton` and `DarkCheckbox`.
 - Client: `SettingsScreen`.
 
 </details>
 
-### Bài tập B — Kiểm tra hiểu biết về Java
+### Exercise B — Check Java Understanding
 
-Xét đoạn mã:
+Consider the snippet:
 
 ```java
 GUIFactory factory = new DarkGUIFactory();
@@ -366,38 +366,37 @@ Button button = factory.createButton("OK");
 System.out.println(button.render());
 ```
 
-Trả lời: kiểu khai báo của `factory` và `button` là gì? Concrete class nào được sử dụng khi chương trình chạy? Vì sao lời gọi `button.render()` hợp lệ?
+Answer: what are the declared types of `factory` and `button`? Which concrete classes are used when the program runs? Why is the call `button.render()` valid?
 
 <details>
-<summary>Gợi ý đáp án</summary>
+<summary>Suggested answer</summary>
 
-- `factory` có kiểu khai báo `GUIFactory`, nhưng tham chiếu tới `DarkGUIFactory`.
-- `button` có kiểu khai báo `Button`; trong ví dụ này, factory tạo `DarkButton`.
-- `render()` là phương thức có trong product interface `Button`, nên Java cho phép gọi mà không cần ép kiểu về `DarkButton`.
+- `factory` has declared type `GUIFactory`, but references `DarkGUIFactory`.
+- `button` has declared type `Button`; in this example, the factory creates `DarkButton`.
+- `render()` is a method declared in the product interface `Button`, so Java allows calling it without casting to `DarkButton`.
 
 </details>
 
-### Bài tập C — Dự đoán tác động của việc thêm họ
+### Exercise C — Predict the Impact of Adding a Family
 
-Giả sử hệ thống cần bổ sung **HighContrast** với Button và Checkbox. Hãy liệt kê những kiểu mới dự kiến và những thành phần hiện tại có thể giữ nguyên.
+Suppose the system needs to add **HighContrast** with Button and Checkbox. List the expected new types and existing components that can remain unchanged.
 
 <details>
-<summary>Gợi ý đáp án</summary>
+<summary>Suggested answer</summary>
 
-Theo cấu trúc một implementation cho mỗi ô của ma trận, cần ba kiểu mới: `HighContrastButton`, `HighContrastCheckbox` và `HighContrastGUIFactory`. Các interface `GUIFactory`, `Button`, `Checkbox` cùng mã `SettingsScreen` vẫn có thể giữ nguyên; nơi cấu hình/chọn factory cần biết họ HighContrast mới.
+Following the structure of one implementation per matrix cell, three new types are needed: `HighContrastButton`, `HighContrastCheckbox`, and `HighContrastGUIFactory`. The interfaces `GUIFactory`, `Button`, `Checkbox`, along with `SettingsScreen` code, can stay unchanged; the configuration/factory selection point needs to know about the new HighContrast family.
 
 </details>
 
-## 9. Checklist trước khi chuyển sang phần triển khai chi tiết
+## 9. Checklist Before Moving to Detailed Implementation
 
-- [ ] Tôi phân biệt được **loại sản phẩm** (`Button`) và **biến thể thuộc một họ** (`DarkButton`).
-- [ ] Tôi hiểu vì sao một concrete factory cần cung cấp **đủ các sản phẩm liên quan** thuộc cùng họ.
-- [ ] Tôi đọc được cú pháp `interface`, `implements`, `@Override`, constructor và lời gọi phương thức trong Java.
-- [ ] Tôi hiểu biến kiểu `GUIFactory` có thể tham chiếu đến `DarkGUIFactory` hoặc `LightGUIFactory`.
-- [ ] Tôi hiểu vì sao factory interface nên trả về **product interface**.
-- [ ] Tôi có thể xác định nơi **chọn factory** và nơi **sử dụng factory** trong ví dụ.
-- [ ] Tôi giải thích được một trường hợp dùng Abstract Factory có ích và một trường hợp nó có thể quá phức tạp.
-- [ ] Tôi biết đầu ra mong đợi của quá trình học là **mã chạy được, hợp đồng nhất quán, kiểm thử được và giải thích được đánh đổi**.
+- [ ] I can distinguish a **product type** (`Button`) from a **variant belonging to a family** (`DarkButton`).
+- [ ] I understand why a concrete factory must supply **all related products** belonging to the same family.
+- [ ] I can read `interface`, `implements`, `@Override`, constructors, and method calls in Java.
+- [ ] I understand a variable of type `GUIFactory` can reference `DarkGUIFactory` or `LightGUIFactory`.
+- [ ] I understand why a factory interface should return **product interfaces**.
+- [ ] I can identify where the **factory is selected** and where the **factory is used** in the example.
+- [ ] I can explain one case where using Abstract Factory is helpful and one case where it may be overly complex.
+- [ ] I know the expected learning outcomes are **runnable code, consistent contracts, testability, and explained trade-offs**.
 
-**Ghi nhớ:** Bước đầu của việc học Abstract Factory không phải học thuộc khuôn mẫu UML. Hãy nắm **các loại sản phẩm**, **các họ sản phẩm tương thích** và **hai hợp đồng tạo/sử dụng**: `GUIFactory` tạo ra `Button` và `Checkbox`, còn client dùng những sản phẩm đó qua interface. Khi đã thành thạo class, interface và đa hình trong Java, bạn có nền tảng để triển khai, mở rộng, tái cấu trúc và đánh giá Abstract Factory một cách có chủ đích.
-
+**Remember:** The first step in learning Abstract Factory is not memorizing a UML template. Grasp **the product types**, **the compatible product families**, and **the two creation/usage contracts**: `GUIFactory` creates `Button` and `Checkbox`, while the client uses those products through interfaces. Once comfortable with classes, interfaces, and polymorphism in Java, you have the foundation to implement, extend, refactor, and evaluate Abstract Factory deliberately.

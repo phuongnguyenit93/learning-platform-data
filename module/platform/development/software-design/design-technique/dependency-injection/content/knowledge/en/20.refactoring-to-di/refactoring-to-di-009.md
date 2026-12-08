@@ -1,21 +1,21 @@
-# Chuyển vòng đời và quyền đóng tài nguyên mà không làm thay đổi hành vi
+# Transferring Lifecycle and Resource Closing Ownership Without Changing Behavior
 
-Khi refactor mã Java sang **Dependency Injection (DI)**, thao tác thường thấy là chuyển `new SomeClient(...)` ra khỏi một service và truyền `SomeClient` vào constructor. Về mặt cấu trúc, service đã nhận collaborator từ bên ngoài. Nhưng nếu service cũ **tự tạo và tự đóng client**, còn phiên bản mới chỉ được inject client mà vẫn gọi `client.close()`, thay đổi đó có thể gây lỗi nghiêm trọng: một service vô tình đóng tài nguyên mà nhiều service khác cũng đang dùng.
+When refactoring Java code to **Dependency Injection (DI)**, a common step is moving `new SomeClient(...)` out of a service and passing `SomeClient` into its constructor. Structurally, the service now receives its collaborator from outside. Yet if the old service **both created and closed the client**, and the refactored service accepts an injected client while still calling `client.close()`, that change causes a serious bug: one service accidentally closes a resource other services are still using.
 
-Ngược lại, nếu sau refactor **không ai đóng client nữa**, chương trình có thể rò socket, connection pool, file descriptor hoặc thread. Cùng một phép tính nghiệp vụ có thể trả kết quả đúng trong bài kiểm thử đơn giản nhưng ứng dụng lại hỏng sau vài request hoặc khi shutdown.
+Conversely, if after refactoring **nobody closes the client anymore**, the program can leak sockets, connection pools, file descriptors, or threads. The same business calculation may return correct results in a simple test while breaking the application after a few requests or during shutdown.
 
-Bài học trong chương **Refactor sang DI** tập trung vào một mục tiêu cụ thể:
+This lesson in the **Refactoring to DI** chapter focuses on a concrete goal:
 
-> **Di chuyển trách nhiệm tạo, sở hữu và giải phóng tài nguyên tới đúng ranh giới vòng đời, trong khi giữ nguyên hành vi quan sát được của use case và các cam kết tài nguyên vốn có.**
+> **Transfer resource creation, ownership, and release responsibility to the proper lifecycle boundary while preserving observable use-case behavior and existing resource guarantees.**
 
-Ta sẽ thực hành bằng Java 17 thuần, dùng **constructor injection**, **composition root**, `AutoCloseable`, `try-with-resources` và fake ghi sự kiện. Sau đó mới liên hệ với quản lý scope và vòng đời trong DI container.
+We will practice in plain Java 17 using **constructor injection**, a **composition root**, `AutoCloseable`, `try-with-resources`, and an event-recording fake. Afterward we connect these ideas to scope and lifecycle management in DI containers.
 
-## 1. Vì sao chỉ thay `new` bằng constructor injection là chưa đủ?
+## 1. Why replacing `new` with constructor injection alone is not enough
 
-Giả sử `ReportExporter` ghi báo cáo vào một hệ thống lưu trữ. Phiên bản cũ tự tạo client:
+Suppose `ReportExporter` writes reports to a storage system. The legacy version instantiates its own client:
 
 ```java
-// Phác họa mã trước refactor.
+// Sketch of code before refactoring.
 final class ReportExporter implements AutoCloseable {
     private final StorageClient client;
 
@@ -36,15 +36,15 @@ final class ReportExporter implements AutoCloseable {
 }
 ```
 
-Ở phiên bản cũ, service thực hiện **hai vai trò**:
+In the legacy version, the service plays **two roles**:
 
-- **Consumer:** dùng `StorageClient` để mở session và xuất báo cáo.
-- **Owner:** tạo `StorageClient` và chịu trách nhiệm gọi `close()` khi kết thúc.
+- **Consumer:** uses `StorageClient` to open sessions and export reports.
+- **Owner:** creates `StorageClient` and is responsible for calling `close()` at the end.
 
-Một thay đổi nửa chừng dễ mắc phải:
+An easy mistake during a half-finished refactoring:
 
 ```java
-// Phản ví dụ: client được inject nhưng service vẫn tự đóng.
+// Counterexample: client is injected yet the service still closes it.
 final class ReportExporter implements AutoCloseable {
     private final StorageClient client;
 
@@ -53,110 +53,110 @@ final class ReportExporter implements AutoCloseable {
     }
 
     void export(Report report) {
-        // Sử dụng client...
+        // Uses client...
     }
 
     @Override
     public void close() {
-        client.close(); // Ai bảo đảm service sở hữu client này?
+        client.close(); // Who guaranteed the service owns this client?
     }
 }
 ```
 
-Nếu composition root cấp **cùng một client** cho `ReportExporter` và `AuditWriter`, đóng exporter có thể làm audit writer mất kết nối. Một biến thể nguy hiểm khác là bỏ `close()` khỏi exporter nhưng composition root không đóng client. Cả hai đều là thay đổi hành vi vận hành, dù phần logic xuất báo cáo không đổi.
+If the composition root supplies **the same client** to both `ReportExporter` and `AuditWriter`, closing the exporter cuts off the audit writer's connection. Another dangerous variant removes `close()` from the exporter while the composition root forgets to close the client. Both alter operational behavior even though report-export logic did not change.
 
-**DI không tự chuyển quyền sở hữu.** Constructor injection chỉ cho biết service nhận một collaborator; ai có quyền đóng tài nguyên phải được xác định bằng hợp đồng rõ ràng.
+**DI does not automatically transfer ownership.** Constructor injection only states that the service receives a collaborator; who has the authority to close a resource must be defined by an explicit contract.
 
-## 2. Phân biệt owner, consumer, borrower và scope
+## 2. Distinguishing owner, consumer, borrower, and scope
 
-| Khái niệm | Trách nhiệm chính | Ví dụ |
+| Concept | Primary responsibility | Example |
 |---|---|---|
-| **Owner (chủ sở hữu)** | Quản lý toàn bộ thời gian sống của tài nguyên; đóng khi hết hạn và cleanup nếu khởi động thất bại | Composition root tạo và đóng storage client |
-| **Consumer (bên sử dụng)** | Gọi hành vi của collaborator đã nhận; không mặc nhiên được đóng collaborator | `ReportExporter` gọi `client.openSession()` |
-| **Borrower (bên mượn)** | Sử dụng tài nguyên trong phạm vi được cấp; tuân thủ quy tắc trả lại/kết thúc | Một transaction mượn connection từ pool |
-| **Scope (ranh giới sử dụng)** | Quy định instance được chia sẻ trong bao lâu và khi nào kết thúc | Application, request, transaction |
-| **Lifecycle boundary** | Điều phối tạo, sẵn sàng, dừng nhận việc và giải phóng | `main`, startup coordinator, request boundary |
+| **Owner** | Manages the resource's entire lifetime; closes it at expiration and cleans up if startup fails | Composition root creates and closes storage client |
+| **Consumer** | Invokes methods on the received collaborator; does not automatically own closing it | `ReportExporter` calls `client.openSession()` |
+| **Borrower** | Uses a resource within a granted span; obeys return/release rules | A transaction borrowing a connection from a pool |
+| **Scope** | Governs how long an instance is shared and when it ends | Application, request, transaction |
+| **Lifecycle boundary** | Coordinates creation, readiness, stopping intake, and release | `main`, startup coordinator, request boundary |
 
-Tại mọi điểm refactor, hãy hỏi **hai câu riêng**:
+At every refactoring point, ask **two separate questions**:
 
-1. **Đối tượng nào cần tài nguyên để thực thi nghiệp vụ?** Đó là consumer và mối quan hệ cần thể hiện qua constructor hoặc method.
-2. **Ai đảm bảo tài nguyên được giải phóng đúng một lần và đúng thời điểm?** Đó là owner theo hợp đồng hoặc cơ chế quản lý scope.
+1. **Which object needs the resource to perform business work?** That is the consumer, and the relationship belongs in a constructor or method.
+2. **Who guarantees the resource is released exactly once at the right moment?** That is the owner by contract or scope manager.
 
-Một service có thể **sở hữu session do chính nó mở trong một lời gọi**, đồng thời chỉ **mượn client dùng chung được inject**. Không có mâu thuẫn: ownership có thể khác nhau giữa các cấp tài nguyên.
+A single service can **own a session it opens during one call** while merely **borrowing an injected shared client**. There is no contradiction: ownership can differ across resource tiers.
 
-## 3. Bảng bất biến phải giữ trước và sau refactor
+## 3. Table of invariants to preserve before and after refactoring
 
-“Không thay đổi hành vi” cần được cụ thể hóa. Chỉ so sánh giá trị trả về là chưa đủ.
+"Without changing behavior" needs concrete definition. Comparing return values alone is insufficient.
 
-| Bất biến cần bảo toàn | Câu hỏi kiểm chứng |
+| Invariant to preserve | Verification question |
 |---|---|
-| **Kết quả nghiệp vụ** | Cùng đầu vào thì trả cùng kết quả hoặc lỗi theo hợp đồng hiện hành? |
-| **Side effect** | Số lần ghi/gửi/cập nhật và thứ tự của chúng có thay đổi không? |
-| **Thời điểm cấp tài nguyên** | Client vẫn được tạo một lần cho một phiên ứng dụng hay vô tình tạo mỗi request? |
-| **Phạm vi dùng session** | Mỗi thao tác vẫn mở session riêng và kết thúc đúng lúc? |
-| **Thứ tự đóng** | Consumer ngừng sử dụng trước khi dependency bị đóng? |
-| **Lỗi và cleanup** | Khi ghi thất bại, session vẫn đóng; khi startup lỗi, client đã mở được dọn? |
-| **Không đóng nhầm tài nguyên dùng chung** | Một consumer kết thúc có làm consumer khác mất client không? |
-| **Thread safety** | Việc chia sẻ mới có làm lộ state mutable giữa các request không? |
-| **Tương thích API** | Caller vốn gọi `close()` hoặc dùng `try-with-resources` có cần được di chuyển đúng cách không? |
+| **Business outcomes** | Do identical inputs yield identical results or errors per existing contract? |
+| **Side effects** | Did the number of writes/sends/updates or their ordering change? |
+| **Resource allocation timing** | Is the client still created once per app session rather than accidentally per request? |
+| **Session scope** | Does each operation still open its own session and close it promptly? |
+| **Closing order** | Do consumers stop using the dependency before it is closed? |
+| **Errors and cleanup** | When writing fails, does the session still close; when startup fails, are opened clients cleaned up? |
+| **No closing shared resources prematurely** | Does one consumer finishing deprive another consumer of the client? |
+| **Thread safety** | Does new sharing expose mutable state across concurrent requests? |
+| **API compatibility** | Must callers that used to invoke `close()` or `try-with-resources` be migrated properly? |
 
-Đây là **characterization tests**: các phép thử ghi nhận hành vi hiện hữu để làm mốc cho refactor. Chúng không chứng minh mọi hành vi cũ đều đúng hoặc mong muốn. Nếu mã cũ đang rò tài nguyên, việc sửa leak là một thay đổi có chủ ý cần được ghi nhận và kiểm thử riêng, thay vì tuyên bố “hoàn toàn không đổi”.
+These form **characterization tests**: checks recording existing behavior as a baseline for refactoring. They do not prove all old behavior was ideal or bug-free. If legacy code leaked resources, fixing the leak is an intentional change that should be documented and tested separately rather than claimed as "zero behavioral change."
 
-### Đồ thị trước và sau
+### Before and after diagrams
 
 ```text
-Trước:
+Before:
 
 main
   └── LegacyReportExporter
-          ├── tự new StorageClient      [owner]
-          ├── open StorageSession       [owner của session]
-          └── close StorageClient
+          ├── self-instantiates StorageClient [owner]
+          ├── opens StorageSession              [session owner]
+          └── closes StorageClient
 
 
-Sau:
+After:
 
-main / composition root            [owner của client]
+main / composition root            [client owner]
   ├── new StorageClient
-  ├── new ReportExporter(client)    [consumer của client]
-  │       └── open StorageSession   [owner của session theo mỗi lần gọi]
-  └── close StorageClient khi ứng dụng kết thúc
+  ├── new ReportExporter(client)    [client consumer]
+  │       └── opens StorageSession  [per-call session owner]
+  └── closes StorageClient when application ends
 ```
 
-Bản refactor đúng không chỉ chuyển vị trí dòng `new`; nó chuyển **quyền và trách nhiệm đóng client** sang composition root, đồng thời **giữ session là tài nguyên theo lời gọi**.
+A proper refactoring does not merely relocate `new`; it transfers **authority and responsibility for closing the client** to the composition root while **keeping sessions as per-call resources**.
 
-## 4. Quy trình refactor an toàn theo từng bước
+## 4. Safe step-by-step refactoring workflow
 
-Thay vì thay toàn bộ graph trong một lần, hãy thực hiện từng thay đổi nhỏ.
+Instead of altering the whole graph in one pass, make small incremental steps.
 
-### Bước 1 — Khoanh vùng tài nguyên và nơi gọi `close()`
+### Step 1 — Map resources and `close()` call sites
 
-Đọc code đang có và lập một bảng:
+Read the existing code and build a table:
 
-| Tài nguyên | Được tạo tại đâu? | Ai dùng? | Hiện ai đóng? | Scope thực tế |
+| Resource | Where created? | Who uses it? | Who closes it now? | Actual scope |
 |---|---|---|---|---|
-| `StorageClient` | Constructor exporter | Exporter | Exporter.close() | Một phiên exporter |
-| `StorageSession` | Bên trong `export(...)` | Một lần xuất | `try-with-resources` | Một lời gọi |
-| `ExecutorService` nếu có | `main` hoặc factory | Nhiều client/worker | Startup/shutdown coordinator | Ứng dụng |
-| Connection mượn từ pool | `DataSource.getConnection()` | Transaction | Scope transaction | Một đơn vị công việc |
+| `StorageClient` | Exporter constructor | Exporter | `Exporter.close()` | One exporter session |
+| `StorageSession` | Inside `export(...)` | One export call | `try-with-resources` | Single call |
+| `ExecutorService` if any | `main` or factory | Multiple clients/workers | Startup/shutdown coordinator | Application |
+| Connection borrowed from pool | `DataSource.getConnection()` | Transaction | Transaction scope | One unit of work |
 
-Hãy xác nhận client cũ được **tạo mỗi request, mỗi service instance hay một lần cho toàn ứng dụng**. Nếu ngay lúc refactor đổi từ “mỗi service một client” sang “các service cùng chia sẻ một client”, đó là một quyết định mới về scope và concurrency, cần kiểm thử độc lập.
+Confirm whether the old client was **created per request, per service instance, or once per application**. If you simultaneously switch from "one client per service" to "services sharing one client," that is a new scope and concurrency decision requiring independent testing.
 
-### Bước 2 — Ghi lại hành vi hiện hữu
+### Step 2 — Record existing behavior
 
-Chụp lại:
+Capture:
 
-- API đầu vào, đầu ra và kiểu lỗi.
-- Thứ tự `client.open` → `session.open` → `write` → `session.close` → `client.close` ở đường thành công.
-- Đường lỗi khi `write` ném exception.
-- Số lần mở/đóng trên nhiều lời gọi.
-- Vấn đề nếu đóng một resource khi consumer khác còn dùng.
+- Input APIs, outputs, and error types.
+- Order `client.open` → `session.open` → `write` → `session.close` → `client.close` on the happy path.
+- Error path when `write` throws an exception.
+- Open/close counts across multiple calls.
+- What breaks if a resource closes while another consumer still uses it.
 
-Nên dùng fake/event log thay vì yêu cầu network thật, giúp kiểm thử nhanh và ổn định.
+Prefer fakes/event logs over requiring real network I/O so tests remain fast and reliable.
 
-### Bước 3 — Tách sử dụng khỏi việc tạo
+### Step 3 — Separate use from creation
 
-Thay constructor nhận settings rồi tự `new` client bằng constructor nhận `StorageClient`:
+Replace the constructor taking settings and calling `new` on the client with one accepting `StorageClient`:
 
 ```java
 final class ReportExporter {
@@ -166,27 +166,27 @@ final class ReportExporter {
         this.client = Objects.requireNonNull(client, "client");
     }
 
-    // Các thao tác nghiệp vụ vẫn dùng client như trước.
+    // Business operations still use client as before.
 }
 ```
 
-Không thay thuật toán xuất báo cáo cùng lúc. Chỉ thay **đường cấp collaborator**.
+Do not alter the report-export algorithm at the same time. Change only **how the collaborator is supplied**.
 
-### Bước 4 — Chuyển quyền đóng client sang owner mới
+### Step 4 — Move client closing authority to the new owner
 
-Composition root hoặc một `Application` được root tạo ra sở hữu client:
+The composition root or an `Application` created by the root owns the client:
 
 ```java
 StorageClient client = createStorageClient(settings);
 ReportExporter exporter = new ReportExporter(client);
 
-// Khi dừng ứng dụng: trước tiên ngừng mọi lời gọi exporter,
-// sau đó chủ sở hữu mới gọi client.close().
+// At application shutdown: first stop all calls to exporter,
+// then the new owner invokes client.close().
 ```
 
-Đối tượng được inject vào exporter được xem là **borrowed dependency**. Exporter không được tự đóng client. Nếu caller bên ngoài trước đây gọi `exporter.close()`, cần có kế hoạch chuyển điểm đóng về **owner** mới hoặc giữ một façade tương thích trong giai đoạn di chuyển.
+The object injected into the exporter is a **borrowed dependency**. The exporter must not close the client. If external callers previously called `exporter.close()`, plan how to move closing to the **new owner** or keep a compatibility facade during transition.
 
-### Bước 5 — Giữ nguyên scope của session mỗi lời gọi
+### Step 5 — Preserve per-call session scope
 
 ```java
 String export(String reportId) {
@@ -197,29 +197,29 @@ String export(String reportId) {
 }
 ```
 
-Session được tạo lúc xử lý, không phải lúc xây exporter. `try-with-resources` đóng session kể cả khi `write(...)` ném exception.
+The session is created during processing, not when constructing the exporter. `try-with-resources` closes the session even if `write(...)` throws an exception.
 
-### Bước 6 — Bảo vệ trường hợp startup thất bại
+### Step 6 — Guard against startup failure
 
-Nếu root tạo client rồi gặp lỗi khi tạo một service khác, nó phải đóng client đã tạo. Nếu client factory mở dở socket nhưng **chưa trả client thành công**, factory chịu trách nhiệm dọn phần cấp phát dở của chính nó.
+If the root creates a client and then fails while constructing another service, it must close the client already created. If a client factory opens a socket halfway and **never returns a client**, the factory is responsible for cleaning up its own partial allocation.
 
-### Bước 7 — So sánh hành vi bằng test, rồi mới mở rộng graph
+### Step 7 — Compare behavior via tests before expanding the graph
 
-Sau khi hai phiên bản trả cùng kết quả và có cùng chuỗi sự kiện cần thiết, mới xét tối ưu chia sẻ client, thêm pool, đổi timeout, sửa retry hoặc chuyển sang DI container. Những thay đổi này **có thể làm đổi hành vi** và không nên trộn vào cùng bản refactor cấu trúc.
+Once both versions return the same results and produce the same required event sequences, consider optimizations like client sharing, pooling, tuning timeouts, adding retries, or adopting a DI container. Those changes **can alter behavior** and should not be mixed into structural ownership refactoring.
 
-## 5. Ví dụ Java 17 hoàn chỉnh: chuyển owner nhưng giữ hành vi
+## 5. Complete Java 17 example: transferring owner while preserving behavior
 
-Ví dụ xây một client giả ghi chuỗi sự kiện. Nó có hai tầng tài nguyên:
+The example builds a simulated client recording an event trace. It has two resource tiers:
 
-- `StorageClient` sống suốt một phiên sử dụng ứng dụng.
-- `StorageSession` được mở và đóng **theo mỗi lần xuất báo cáo**.
+- `StorageClient` lives for an entire application session.
+- `StorageSession` opens and closes **per report export**.
 
-Có hai cách lắp ghép dùng chung một logic xuất báo cáo:
+Two wiring styles share identical export logic:
 
-- `LegacyReportExporter` tự tạo và sở hữu client (trước refactor).
-- `ReportExporter` chỉ nhận client qua constructor; `Application` sở hữu và đóng client (sau refactor).
+- `LegacyReportExporter` instantiates and owns the client (before refactoring).
+- `ReportExporter` receives the client via constructor; `Application` owns and closes the client (after refactoring).
 
-Lưu toàn bộ mã dưới đây thành `OwnershipRefactorDemo.java` (Java 17 trở lên):
+Save the full code below as `OwnershipRefactorDemo.java` (Java 17 or later):
 
 ```java
 import java.util.ArrayList;
@@ -228,7 +228,7 @@ import java.util.Objects;
 
 public final class OwnershipRefactorDemo {
 
-    // Fake ghi lại thứ tự sự kiện; ví dụ chạy tuần tự.
+    // Fake recording event order; this example runs sequentially.
     static final class Trace {
         private final List<String> events = new ArrayList<>();
 
@@ -308,7 +308,7 @@ public final class OwnershipRefactorDemo {
         }
     }
 
-    // Logic xuất báo cáo được giữ nguyên trong cả hai nhánh.
+    // Export logic kept identical across both branches.
     static String writeReport(
             StorageClient client, String reportId) {
         Objects.requireNonNull(client, "client");
@@ -323,7 +323,7 @@ public final class OwnershipRefactorDemo {
         }
     }
 
-    // Trước: exporter tự tạo và tự đóng client.
+    // Before: exporter instantiates and closes its own client.
     static final class LegacyReportExporter implements AutoCloseable {
         private final StorageClient ownedClient;
 
@@ -342,7 +342,7 @@ public final class OwnershipRefactorDemo {
         }
     }
 
-    // Sau: exporter nhận một client được mượn, KHÔNG đóng nó.
+    // After: exporter accepts a borrowed client and NEVER closes it.
     static final class ReportExporter {
         private final StorageClient client;
 
@@ -356,7 +356,7 @@ public final class OwnershipRefactorDemo {
         }
     }
 
-    // Owner ở cấp ứng dụng.
+    // Application-level owner.
     static final class Application implements AutoCloseable {
         private final ReportExporter exporter;
         private final StorageClient ownedClient;
@@ -370,7 +370,7 @@ public final class OwnershipRefactorDemo {
         }
 
         String export(String reportId) {
-            // Client từ chối lời gọi sau khi bị đóng.
+            // Client rejects calls after it has been closed.
             return exporter.export(reportId);
         }
 
@@ -383,7 +383,7 @@ public final class OwnershipRefactorDemo {
         }
     }
 
-    // Composition root: tạo, lắp, bàn giao owner.
+    // Composition root: creates, wires, and hands over ownership.
     static Application bootstrap(
             Trace trace,
             boolean failOnWrite,
@@ -393,7 +393,7 @@ public final class OwnershipRefactorDemo {
             new TracedStorageClient(trace, failOnWrite);
 
         try {
-            // Mô phỏng lỗi khi lắp phần tiếp theo của graph.
+            // Simulate failure while wiring the next part of the graph.
             if (failAfterClientCreation) {
                 throw new IllegalStateException("startup failed");
             }
@@ -402,7 +402,7 @@ public final class OwnershipRefactorDemo {
             return new Application(exporter, client);
 
         } catch (RuntimeException | Error startupFailure) {
-            // Root vẫn là owner khi việc bàn giao chưa hoàn tất.
+            // Root remains owner if handover did not complete.
             try {
                 client.close();
             } catch (RuntimeException | Error cleanupFailure) {
@@ -441,14 +441,14 @@ public final class OwnershipRefactorDemo {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```bash
 javac OwnershipRefactorDemo.java
 java OwnershipRefactorDemo
 ```
 
-Kết quả dự kiến:
+Expected output:
 
 ```text
 old=EXPORTED REP-7
@@ -457,34 +457,34 @@ same-events=true
 events=[client.open, session.open, write REP-7, session.close, client.close]
 ```
 
-Kết quả chứng minh rằng việc chuyển owner **không cần đổi kết quả nghiệp vụ hoặc thời điểm đóng session**. Đến khi cả hai phiên đã hoàn tất, client đều được đóng một lần.
+The output shows that transferring ownership **need not alter business outcomes or session closing timing**. By the end of both runs, the client is closed exactly once.
 
-### Chính xác điều gì thay đổi?
+### What precisely changed?
 
-Trong `LegacyReportExporter`, constructor tạo `TracedStorageClient`, rồi `close()` của exporter trực tiếp đóng client. Vì vậy, **exporter vừa là consumer vừa là owner**.
+In `LegacyReportExporter`, the constructor created `TracedStorageClient`, and the exporter's `close()` closed the client directly. Hence **the exporter was both consumer and owner**.
 
-Ở phiên bản mới, `ReportExporter` nhận `StorageClient` qua constructor và **không có `close()`**. `bootstrap(...)` tạo client và chuyển quyền quản lý thành công cho `Application`. `Application.close()` đóng client.
+In the new version, `ReportExporter` receives `StorageClient` via constructor and **has no `close()` method**. `bootstrap(...)` creates the client and hands management off to `Application`. `Application.close()` closes the client.
 
-Điểm đáng chú ý là sau refactor **không hề đổi**:
+Crucially, after refactoring, **none of the following changed**:
 
-- `writeReport(...)` vẫn kiểm tra `reportId` trước khi mở session.
-- Mỗi `export(...)` vẫn mở đúng một session và đóng khi kết thúc.
-- Lỗi `write failed` vẫn có thể truyền ra caller.
-- Client vẫn sống từ lúc tạo exporter/app đến lúc owner đóng nó.
+- `writeReport(...)` still validates `reportId` before opening a session.
+- Each `export(...)` still opens exactly one session and closes it upon completion.
+- `write failed` errors still propagate to callers.
+- The client still lives from exporter/app creation until its owner closes it.
 
-Ví dụ chủ ý để **cùng helper `writeReport(...)`** phục vụ hai phiên nhằm cô lập thay đổi ownership. Trong mã thực tế, hãy dùng characterization tests để so sánh đường xử lý hiện hữu, thay vì đồng thời viết lại nghiệp vụ.
+The example intentionally shares **one `writeReport(...)` helper** between both versions to isolate the ownership change. In real code, use characterization tests to compare existing paths instead of rewriting business logic simultaneously.
 
-### Điều gì *chưa* được phép suy ra từ ví dụ?
+### What may *not* be concluded from this example?
 
-`TracedStorageClient` là fake; nó không có socket hay pool thật. Hai phiên có chuỗi sự kiện giống nhau **không chứng minh** một SDK production sẽ an toàn khi chia sẻ giữa nhiều thread hoặc chịu đóng khi request đang chạy.
+`TracedStorageClient` is a fake; it holds no real sockets or pools. Identical event traces across both runs **do not prove** a production SDK is safe to share across threads or tolerates closing while requests are in flight.
 
-`Trace` dùng `ArrayList` và các cờ `boolean` để code dễ hiểu; chương trình chạy tuần tự. Với ứng dụng xử lý nhiều request đồng thời, cần thiết kế đồng bộ và shutdown/drain riêng trước khi đổi phạm vi chia sẻ client.
+`Trace` uses `ArrayList` and `boolean` flags for readability; the program runs sequentially. For applications handling concurrent requests, design proper synchronization and shutdown/draining before changing client sharing scope.
 
-## 6. Kiểm thử hành vi trước/sau trên cả đường lỗi
+## 6. Testing before/after behavior on error paths too
 
-Một phép thử “happy path” chỉ chứng minh một lần xuất thành công. Refactor quyền sở hữu cần kiểm tra thêm **đường lỗi, nhiều lần gọi và startup thất bại**.
+A "happy path" check only proves one export succeeded. Ownership refactoring must also test **error paths, repeated calls, and startup failures**.
 
-Lưu chương trình sau thành `OwnershipRefactorCheck.java` cạnh file demo:
+Save the program below as `OwnershipRefactorCheck.java` next to the demo file:
 
 ```java
 import java.util.List;
@@ -500,7 +500,7 @@ public final class OwnershipRefactorCheck {
     }
 
     public static void main(String[] args) {
-        // 1. Đường thành công: trước và sau có cùng thứ tự sự kiện.
+        // 1. Happy path: before and after share identical event order.
         var before = new OwnershipRefactorDemo.Trace();
         String oldResult;
 
@@ -532,7 +532,7 @@ public final class OwnershipRefactorCheck {
         expect(before.snapshot(), success);
         expect(after.snapshot(), success);
 
-        // 2. Khi write lỗi, session và client vẫn được đóng.
+        // 2. When write fails, session and client still close.
         var oldFailure = new OwnershipRefactorDemo.Trace();
         boolean oldFailed = false;
 
@@ -570,7 +570,7 @@ public final class OwnershipRefactorCheck {
         expect(oldFailure.snapshot(), error);
         expect(newFailure.snapshot(), error);
 
-        // 3. Hai lời gọi dùng chung client, session vẫn tách biệt.
+        // 3. Two calls share client while keeping sessions separate.
         var multiple = new OwnershipRefactorDemo.Trace();
 
         var app = OwnershipRefactorDemo
@@ -584,7 +584,7 @@ public final class OwnershipRefactorCheck {
         } finally {
             app.close();
         }
-        app.close(); // Hợp đồng idempotent của Application mẫu.
+        app.close(); // Idempotent contract of sample Application.
 
         expect(multiple.snapshot(), List.of(
             "client.open",
@@ -597,7 +597,7 @@ public final class OwnershipRefactorCheck {
             "client.close"
         ));
 
-        // 4. Refactor không được làm mất đường cleanup khi startup lỗi.
+        // 4. Refactoring must not drop cleanup on startup failure.
         var startup = new OwnershipRefactorDemo.Trace();
         boolean startupFailed = false;
 
@@ -615,7 +615,7 @@ public final class OwnershipRefactorCheck {
         expect(startup.snapshot(), List.of(
             "client.open", "client.close"));
 
-        // 5. Input sai không được mở session.
+        // 5. Invalid input must not open a session.
         var invalid = new OwnershipRefactorDemo.Trace();
 
         try (var validApp = OwnershipRefactorDemo
@@ -625,7 +625,7 @@ public final class OwnershipRefactorCheck {
                 throw new AssertionError(
                     "Invalid report ID was accepted");
             } catch (IllegalArgumentException expected) {
-                // Dữ liệu sai bị từ chối trước khi mở session.
+                // Invalid input rejected before opening session.
             }
         }
 
@@ -637,28 +637,28 @@ public final class OwnershipRefactorCheck {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac OwnershipRefactorDemo.java OwnershipRefactorCheck.java
 java OwnershipRefactorCheck
 ```
 
-Kết quả dự kiến: `PASS`.
+Expected output: `PASS`.
 
-Các test tách rõ yêu cầu của một refactor an toàn:
+The tests isolate key requirements of a safe refactoring:
 
-1. **Kết quả và thứ tự side effect** giống nhau ở đường thành công.
-2. **Lỗi nghiệp vụ** không bị nuốt và tài nguyên vẫn được đóng.
-3. **Một client dài hạn, nhiều session ngắn hạn** vẫn giữ đúng ranh giới.
-4. **Startup lỗi sau khi mở client** phải cleanup trước khi ném lỗi.
-5. **Input không hợp lệ** không gây I/O thừa.
+1. **Identical outcomes and side-effect order** on the happy path.
+2. **Business errors** are not swallowed and resources still close.
+3. **One long-lived client, multiple short-lived sessions** preserve proper boundaries.
+4. **Startup failure after opening the client** cleans up before throwing.
+5. **Invalid input** causes no unnecessary I/O.
 
-Lưu ý: Đây là chương trình kiểm thử bằng fake và chuỗi sự kiện, không phải chứng nhận tương đương tuyệt đối của tất cả hành vi. Cần thêm integration test khi client là HTTP, JDBC, SMTP hoặc một SDK có lifecycle riêng.
+Note: This is a verification program using fakes and event traces, not a blanket proof of equivalence for every behavior. Add integration tests when the client is HTTP, JDBC, SMTP, or an SDK with its own lifecycle.
 
-## 7. Chuyển ownership mà không làm thay đổi API caller
+## 7. Transferring ownership without changing the caller API
 
-Trong demo, caller cũ sử dụng:
+In the demo, legacy callers wrote:
 
 ```java
 try (LegacyReportExporter exporter = new LegacyReportExporter(...)) {
@@ -666,7 +666,7 @@ try (LegacyReportExporter exporter = new LegacyReportExporter(...)) {
 }
 ```
 
-Sau refactor, caller sử dụng:
+After refactoring, callers write:
 
 ```java
 try (Application app = bootstrap(...)) {
@@ -674,18 +674,18 @@ try (Application app = bootstrap(...)) {
 }
 ```
 
-Đây là thay đổi **đường API quản lý vòng đời**, dù kết quả nghiệp vụ giữ nguyên. Trong ứng dụng thực tế có nhiều caller, không thể giả định mọi nơi đều cập nhật đồng thời.
+That changes the **lifecycle management API**, even though business outputs remain identical. In real applications with many callers, you cannot assume every site updates simultaneously.
 
-Một cách di chuyển theo giai đoạn:
+A staged migration path:
 
-- **Giai đoạn A — giữ façade tương thích:** tạo một wrapper vẫn implement `AutoCloseable`, nhưng wrapper đó **thực sự sở hữu** cả client và service mới. Các caller cũ tiếp tục gọi `close()` trên wrapper.
-- **Giai đoạn B — chuyển caller sang root/scope mới:** code startup sở hữu client và truyền service không sở hữu tài nguyên cho những nơi cần dùng.
-- **Giai đoạn C — loại bỏ API cũ khi không còn caller:** chỉ khi test và việc tìm call site chứng minh đường cũ đã được thay thế.
+- **Phase A — keep a compatibility facade:** create a wrapper still implementing `AutoCloseable` that **truly owns** both the client and the new service. Old callers continue invoking `close()` on the wrapper.
+- **Phase B — migrate callers to the new root/scope:** startup code owns the client and passes the non-owning service to consumers.
+- **Phase C — remove the old API when no callers remain:** only once tests and call-site audits confirm the old path is replaced.
 
-Ví dụ façade chuyển tiếp:
+Transition facade example:
 
 ```java
-// Minh họa độc lập: wrapper là OWNER, service chỉ BORROW.
+// Standalone illustration: wrapper is OWNER, service only BORROWS.
 final class LegacyExporterFacade implements AutoCloseable {
     private final StorageClient ownedClient;
     private final ReportExporter exporter;
@@ -706,57 +706,57 @@ final class LegacyExporterFacade implements AutoCloseable {
 }
 ```
 
-Đây là **pseudocode** vì `StorageSettings` và `createClient(...)` là thành phần của ứng dụng thực, chưa định nghĩa trong file demo. Khi constructor façade có thêm bước có thể thất bại sau `createClient(...)`, phải có `try`/`catch` để cleanup client đã mở.
+This is **pseudocode** because `StorageSettings` and `createClient(...)` are real-app components not defined in the demo file. Whenever the facade constructor has steps that can fail after `createClient(...)`, add `try`/`catch` to clean up the already opened client.
 
-Façade chỉ là giải pháp quá độ khi cần tương thích. **Không giữ mã cũ và mới cùng là owner của một client**: hai owner độc lập có thể đóng hai lần hoặc đóng sớm.
+A facade is a temporary measure when compatibility is required. **Never let both legacy code and new code own the same client**: two independent owners risk double-closing or closing prematurely.
 
-## 8. Không đồng thời thay đổi scope dùng chung
+## 8. Do not simultaneously alter sharing scope
 
-Một refactor mang tên “đưa client vào DI” thường bị gộp với “đăng ký client thành singleton toàn ứng dụng”. Hai quyết định này độc lập:
+A refactoring billed as "moving the client to DI" often gets conflated with "registering the client as an application-wide singleton." Those two decisions are independent:
 
 ```text
-Trước:
+Before:
   Exporter A → Client A
   Exporter B → Client B
 
-Sau, chỉ chuyển ownership (giữ scope):
+After, ownership transfer only (scope preserved):
   Root → Client A → Exporter A
   Root → Client B → Exporter B
 
-Một thay đổi khác, cần đánh giá riêng:
-  Root → Client chung → Exporter A
-                    └→ Exporter B
+A different change requiring separate evaluation:
+  Root → Shared Client → Exporter A
+                      └→ Exporter B
 ```
 
-Gộp hai client thành một có thể thay đổi:
+Merging two clients into one can alter:
 
-- Số connection hoặc pool được mở.
-- State như cookie/session/authentication/cache.
-- Tính an toàn luồng khi hai consumer chạy đồng thời.
-- Thứ tự shutdown và quyền đóng.
-- Giới hạn rate limit, retry budget hoặc throughput.
-- Khả năng cô lập lỗi giữa các consumer.
+- Number of open connections or pools.
+- State such as cookies, sessions, authentication, or caches.
+- Thread safety when two consumers run concurrently.
+- Shutdown ordering and close authority.
+- Rate limits, retry budgets, or throughput.
+- Fault isolation between consumers.
 
-Vì vậy, khi chỉ muốn **di chuyển trách nhiệm tạo/đóng**, hãy giữ **cùng cardinality và lifetime** trước; tối ưu chia sẻ là bước tiếp theo có kiểm thử load và integration riêng.
+Therefore, when intending only to **move creation/closing responsibility**, keep **the same cardinality and lifetime** first; sharing optimizations belong in a subsequent step with load and integration testing.
 
-Ngược lại, nếu client trước đây là một singleton toàn cục nhưng chuyển sang factory tạo mới mỗi request, ứng dụng có thể tăng số connection và thay đổi hiệu năng. DI không yêu cầu transient, singleton hay request scope cố định; scope phải khớp hợp đồng của tài nguyên và hành vi mong muốn.
+Conversely, if a client used to be a global singleton and switches to a per-request factory, the app may multiply connection counts and alter performance. DI does not prescribe fixed transient, singleton, or request scopes; scope must match the resource's contract and desired behavior.
 
-## 9. Trường hợp nhà cung cấp trả về tài nguyên ngắn hạn
+## 9. When a provider returns short-lived resources
 
-Một use case thường cần hai cấp tài nguyên:
+A use case often spans two resource tiers:
 
 ```text
 ApplicationRoot
-   └── StorageClient dùng chung
+   └── Shared StorageClient
          ├── export(R1) → StorageSession #1 → close
          ├── export(R2) → StorageSession #2 → close
-         └── shutdown                     → client.close
+         └── shutdown                       → client.close
 ```
 
-Không nên inject một `StorageSession` sống theo request vào singleton exporter:
+Never inject a request-scoped `StorageSession` into a singleton exporter:
 
 ```java
-// Sai phạm vi nếu một session chỉ hợp lệ cho một request.
+// Wrong scope if a session is valid for only one request.
 final class BadExporter {
     private final StorageSession session;
 
@@ -766,7 +766,7 @@ final class BadExporter {
 }
 ```
 
-Nếu session phải được tạo ở thời điểm gọi, có thể inject `StorageClient` với `openSession()` như ví dụ, hoặc inject một **factory/provider có hợp đồng hẹp**:
+If sessions must be opened at call time, inject `StorageClient` exposing `openSession()` as in the example, or inject a **narrowly contracted factory/provider**:
 
 ```java
 @FunctionalInterface
@@ -789,46 +789,46 @@ final class SessionBasedExporter {
 }
 ```
 
-Đây là phác họa thiết kế khi `StorageSession` đã tồn tại và có import `Objects`. Factory không tự bảo đảm session được đóng: caller nhận session phải thực hiện trách nhiệm theo hợp đồng. Nếu `sessions.open()` lỗi **trước khi trả session**, factory phải cleanup phần tài nguyên đã cấp phát nội bộ.
+This is a design sketch assuming `StorageSession` exists and `Objects` is imported. The factory does not close the session itself: the caller receiving the session must fulfill that contract. If `sessions.open()` fails **before returning a session**, the factory must clean up any internally allocated resources.
 
-Khi client nằm sau connection pool, `StorageSession.close()` hoặc `Connection.close()` có thể mang nghĩa **trả tài nguyên về pool** thay vì đóng socket vật lý. Không suy luận nghĩa của `close()` chỉ từ tên API; cần xem hợp đồng thư viện.
+When a client sits in front of a connection pool, `StorageSession.close()` or `Connection.close()` may mean **returning the resource to the pool** rather than closing a physical socket. Never infer what `close()` does from API names alone; check the library's contract.
 
-## 10. Thứ tự đóng theo dependency graph
+## 10. Closing order along the dependency graph
 
-Khi graph có nhiều tầng:
+When a graph has multiple layers:
 
 ```text
 QueueWorker → ReportExporter → StorageClient → ConnectionPool
 ```
 
-thứ tự tạo thường từ dependency nền tới consumer:
+creation order normally runs from underlying dependencies outward to consumers:
 
 ```text
 ConnectionPool → StorageClient → ReportExporter → QueueWorker
 ```
 
-và thứ tự dừng/đóng thường ngược lại:
+and stop/close order normally runs in reverse:
 
 ```text
-QueueWorker → ReportExporter (ngừng dùng client)
+QueueWorker → ReportExporter (stops using client)
             → StorageClient → ConnectionPool
 ```
 
-**Điều kiện chính:** khi đóng một dependency, không được còn consumer nào đang sử dụng nó. Nếu worker bất đồng bộ vẫn chạy callback, chỉ gọi `worker.close()` nhưng chưa chờ dừng hẳn có thể chưa đủ.
+**Primary condition:** when closing a dependency, no consumers may still be using it. If an async worker still runs callbacks, calling `worker.close()` without waiting for completion may not suffice.
 
-Một quy trình shutdown thực tế thường có các bước:
+A practical shutdown sequence typically includes:
 
-1. **Ngừng nhận công việc mới** tại listener/queue consumer.
-2. **Drain hoặc hủy có kiểm soát** các công việc đang chạy theo deadline.
-3. **Kết thúc session/transaction** còn thuộc phạm vi request.
-4. **Dừng các consumer nền** đang dùng client/pool.
-5. **Đóng tài nguyên dùng chung** theo thứ tự ngược quan hệ phụ thuộc.
+1. **Stop accepting new work** at listeners/queue consumers.
+2. **Drain or cancel in-flight work** in a controlled manner within a deadline.
+3. **Finish sessions/transactions** still belonging to active requests.
+4. **Stop background consumers** using clients/pools.
+5. **Close shared resources** in reverse dependency order.
 
-Một graph có nhiều nhánh cần chú ý tài nguyên chung được đóng **một lần** sau khi **mọi** consumer đã ngừng sử dụng. Nếu sử dụng DI container, cần kiểm tra thứ tự destroy hook, lazy/scope behavior và cách framework xử lý shutdown lỗi. Container không thể tự biết mọi callback tùy biến của ứng dụng đã hoàn tất.
+Graphs with multiple branches must ensure shared resources close **once** after **all** consumers have stopped using them. With a DI container, inspect destroy hook ordering, lazy/scope behaviors, and how the framework handles shutdown errors. Containers cannot automatically know when custom application callbacks have finished.
 
-## 11. Xử lý exception khi giải phóng và startup thất bại
+## 11. Handling exceptions during release and startup failures
 
-`try-with-resources` bảo đảm gọi `close()` trên resource đã mở thành công khi rời block, kể cả khi phần thân ném exception. Nếu cả phần thân và `close()` đều lỗi, Java giữ exception từ phần thân làm lỗi chính và gắn lỗi đóng dưới dạng **suppressed exception**.
+`try-with-resources` guarantees calling `close()` on a successfully opened resource upon leaving the block, even when the body throws an exception. If both the body and `close()` fail, Java preserves the body's exception as the primary failure and attaches the closing failure as a **suppressed exception**.
 
 ```java
 try (AutoCloseable session = () -> {
@@ -842,124 +842,124 @@ try (AutoCloseable session = () -> {
 }
 ```
 
-Trong phần `bootstrap(...)` của demo, nếu khởi động thất bại, client được đóng trước khi ném lại lỗi ban đầu. Nếu cleanup cũng ném `RuntimeException` hoặc `Error`, mã thêm lỗi cleanup vào suppressed. Đây là cách giữ **nguyên nhân khởi động thất bại**, đồng thời không mất tín hiệu sự cố trong cleanup.
+In the demo's `bootstrap(...)`, if startup fails, the client closes before rethrowing the original error. If cleanup also throws `RuntimeException` or `Error`, the code attaches cleanup errors as suppressed. This preserves the **root cause of startup failure** without losing cleanup failure signals.
 
-Nếu một bước tạo tài nguyên thất bại **trước khi trả instance**, composition root chưa có tài nguyên để đóng. Factory/constructor chịu trách nhiệm dọn phần đã cấp phát dở, ví dụ một socket mở thành công nhưng bước bắt tay TLS thất bại.
+If constructing a resource fails **before returning an instance**, the composition root has nothing to close. The factory/constructor is responsible for cleaning up partial allocations—such as a socket opened successfully whose TLS handshake failed.
 
-Một nguyên tắc hữu ích khi quản lý nhiều tài nguyên là **đăng ký owner ngay sau khi tạo thành công**, rồi giải phóng theo thứ tự ngược. Tuy nhiên, stack LIFO chỉ đúng khi thứ tự tạo tương ứng dependency và quyền sở hữu rõ; với nhiều nhánh chia sẻ hoặc lifecycle bất đồng bộ, có thể cần coordinator đầy đủ hơn.
+A useful discipline when managing multiple resources is **registering ownership immediately after successful creation**, then releasing in reverse order. However, a LIFO stack only works when creation order matches dependencies and ownership is clear; branched sharing or asynchronous lifecycles may need a fuller coordinator.
 
-## 12. Phân biệt refactor hành vi và thay đổi chủ ý về vận hành
+## 12. Distinguishing behavioral refactoring from intentional operational improvements
 
-Có hai mục tiêu hay bị trộn:
+Two goals are commonly conflated:
 
-**Mục tiêu A — refactor cấu trúc không đổi hành vi đã cam kết.** Chuyển `new Client` và `client.close()` từ service sang composition root; giữ nguyên thời điểm mở session, kết quả, lỗi, số lần gọi và phạm vi tài nguyên.
+**Goal A — structural refactoring preserving promised behavior.** Move `new Client` and `client.close()` from the service to the composition root; keep session opening timing, outputs, errors, call counts, and resource scopes unchanged.
 
-**Mục tiêu B — cải thiện vận hành.** Dùng pool chung, thêm retry/timeout, lazy init, health check, đổi shutdown deadline hoặc xử lý lỗi tốt hơn.
+**Goal B — operational improvements.** Share pools, add retries/timeouts, lazy-init, health checks, adjust shutdown deadlines, or improve error handling.
 
-B có thể có lợi nhưng có khả năng **thay đổi hành vi**. Ví dụ:
+Goal B can be valuable yet **changes behavior**. For instance:
 
-| Thay đổi bổ sung | Hành vi có thể khác |
+| Additional change | Behavior that may differ |
 |---|---|
-| Gộp hai client thành một shared client | Concurrency, cache/session state, số kết nối |
-| Từ tạo client khi có service sang lazy creation | Thời điểm phát hiện lỗi cấu hình/kết nối |
-| Thêm retry | Số lần gọi và side effect; timeout tổng |
-| Thêm fallback khi client lỗi | Kết quả nghiệp vụ khi lỗi |
-| Đổi request scope thành singleton | Phạm vi state và nguy cơ data leak |
-| Đổi thứ tự close | Có thể flush thiếu hoặc làm consumer gặp tài nguyên đã đóng |
-| Đổi phương thức `close()` thành no-op | Rò tài nguyên nếu không chuyển owner thực sự |
+| Merging two clients into one shared client | Concurrency, cache/session state, connection count |
+| Switching from eager client creation to lazy creation | When configuration/connection errors surface |
+| Adding retries | Call counts and side effects; total timeout |
+| Adding fallback on client failure | Business outcome on errors |
+| Changing request scope to singleton | State visibility and data leak risks |
+| Reordering close calls | Missed flushes or consumers hitting closed resources |
+| Turning `close()` into a no-op | Resource leaks if ownership did not truly move |
 
-Nên tách các thay đổi đó thành commit/PR hoặc bước triển khai riêng, có kiểm thử và kế hoạch rollback. Đổi ownership mà đồng thời đổi pooling có thể làm khó xác định lỗi đến từ đâu khi sản phẩm xảy ra sự cố.
+Separate those changes into distinct commits/PRs or rollout steps with tests and rollback plans. Changing ownership and pooling simultaneously makes diagnosing production incidents much harder.
 
-## 13. Nếu chuyển sang DI container thì sao?
+## 13. What when moving to a DI container?
 
-Trong Java thuần, composition root quản lý client như `bootstrap(...)` đã minh họa. Khi chuyển sang DI container, có thể để container tạo và quản lý một client application-scoped, inject nó cho nhiều service và gọi destroy hook lúc application context đóng.
+In plain Java, the composition root manages clients as `bootstrap(...)` demonstrated. Moving to a DI container lets the container construct and manage an application-scoped client, inject it into multiple services, and invoke destroy hooks when the application context closes.
 
-Tuy nhiên, các câu hỏi vẫn không thay đổi:
+Still, the core questions remain identical:
 
-- **Container có thật sự sở hữu instance đó không?** Một instance được tạo ở bên ngoài rồi đăng ký vào container có thể có quy tắc disposal khác với instance container tự tạo.
-- **Scope là gì?** Singleton thường có nghĩa một instance trong một application context/registration, không phải toàn JVM.
-- **Ai đóng tài nguyên transient?** Không được giả định container nào cũng theo dõi mọi instance `AutoCloseable` giống nhau.
-- **Consumer có còn giữ tham chiếu sau khi scope đóng không?** Cần tránh captive dependency.
-- **Thứ tự shutdown?** Container có biết các consumer bất đồng bộ phải drain trước khi đóng client không?
-- **Khi khởi tạo một phần graph bị lỗi?** Các bean/resource đã tạo được cleanup thế nào?
+- **Does the container actually own the instance?** An instance created externally and registered with the container may follow different disposal rules than one the container instantiated.
+- **What is the scope?** Singleton typically means one instance per application context/registration, not JVM-wide.
+- **Who closes transient resources?** Never assume every container tracks every `AutoCloseable` instance identically.
+- **Does a consumer retain a reference after scope closes?** Avoid captive dependencies.
+- **Shutdown ordering?** Does the container know async consumers must drain before closing the client?
+- **What if wiring part of the graph fails?** How are already-created beans/resources cleaned up?
 
-Tránh inject toàn bộ container vào `ReportExporter` rồi gọi `getBean(StorageClient.class)` trong mỗi method. Đó là kiểu **Service Locator**, làm phụ thuộc khó quan sát. Consumer nên giữ constructor injection tường minh; container chỉ đảm nhiệm phần composition và lifecycle đã được cấu hình.
+Avoid injecting the entire container into `ReportExporter` and calling `getBean(StorageClient.class)` in every method. That is the **Service Locator** pattern, obscuring dependencies. Consumers should keep explicit constructor injection; the container handles only configured composition and lifecycles.
 
-**Quan trọng:** annotation như `@PreDestroy` hay interface destroy của một framework có thể hỗ trợ đóng, nhưng cơ chế và thứ tự cụ thể tùy framework/version. Chỉ chuyển owner sang container khi đã xác nhận hợp đồng đóng và đã kiểm thử shutdown.
+**Important:** annotations like `@PreDestroy` or framework destroy interfaces can assist closing, yet exact mechanics and ordering vary by framework and version. Transfer ownership to a container only after confirming its disposal contract and testing shutdown.
 
-## 14. Danh sách kiểm tra trước khi chấp nhận refactor
+## 14. Pre-acceptance checklist for the refactoring
 
-Có thể dùng bảng sau trong code review hoặc mô tả PR:
+Use this table in code reviews or PR descriptions:
 
-| Hạng mục | Câu hỏi xác nhận |
+| Item | Verification question |
 |---|---|
-| **Đường cấp phụ thuộc** | Service đã nhận client qua constructor thay vì tự tạo? |
-| **Một owner rõ ràng** | Client có đúng một nơi chịu trách nhiệm đóng cuối cùng? |
-| **Không double-close** | Consumer không tự đóng shared client được inject? |
-| **Không leak** | Owner đóng client ở thành công, lỗi startup và shutdown? |
-| **Đúng scope** | Client vẫn sống lâu như trước; session vẫn sống đúng một lời gọi? |
-| **Đúng thứ tự** | Worker/listener dừng trước khi tài nguyên nền bị đóng? |
-| **Đường thành công** | Kết quả và side effect không thay đổi ngoài kế hoạch? |
-| **Đường lỗi** | Exception và cleanup vẫn được quan sát đúng? |
-| **Input sai** | Có bị từ chối trước I/O như trước không? |
-| **Tương thích API** | Caller của `close()` cũ đã được di chuyển hoặc giữ façade? |
-| **Concurrency** | Có vô tình chia sẻ client vốn không thread-safe không? |
-| **Giám sát** | Có đủ log/metrics để phát hiện rò tài nguyên, shutdown lỗi? |
-| **Rollback** | Có thể quay lại wiring cũ nếu triển khai gặp sự cố? |
+| **Dependency supply path** | Does the service accept the client via constructor instead of creating it itself? |
+| **Single clear owner** | Does the client have exactly one place responsible for final closing? |
+| **No double-close** | Does the consumer avoid closing an injected shared client? |
+| **No leaks** | Does the owner close the client on success, startup failure, and shutdown? |
+| **Proper scope** | Does the client live as long as before; do sessions live strictly per call? |
+| **Proper ordering** | Do workers/listeners stop before underlying resources close? |
+| **Happy path** | Did outputs and side effects remain unchanged unless planned? |
+| **Error paths** | Are exceptions and cleanup still observed properly? |
+| **Invalid input** | Is invalid input still rejected before I/O? |
+| **API compatibility** | Were callers of legacy `close()` migrated or covered by a facade? |
+| **Concurrency** | Was a non-thread-safe client accidentally shared? |
+| **Observability** | Are logs/metrics sufficient to catch resource leaks or failed shutdowns? |
+| **Rollback** | Can you revert to old wiring if deployment hits issues? |
 
-Không phải mọi mục đều cần một test riêng, nhưng từng mục quan trọng phải có bằng chứng: unit/characterization test, integration test, quan sát lifecycle hoặc phân tích hợp đồng của thư viện.
+Not every item demands a separate test, yet every critical item requires evidence: unit/characterization tests, integration tests, lifecycle observation, or library contract analysis.
 
-## 15. Các lỗi thường gặp
+## 15. Common mistakes
 
-| Sai lầm | Hậu quả | Cách làm phù hợp |
+| Mistake | Consequence | Better practice |
 |---|---|---|
-| Chỉ đổi `new` thành tham số constructor, giữ nguyên `client.close()` trong service | Consumer đóng nhầm dependency dùng chung | Tách owner khỏi consumer |
-| Bỏ `close()` của service nhưng không có owner mới | Rò pool, thread, socket | Composition root hoặc scope có trách nhiệm close |
-| Gộp nhiều client thành singleton trong cùng refactor | Thay đổi state/concurrency không được kiểm thử | Giữ lifetime trước, tối ưu chia sẻ sau |
-| Đưa session ngắn hạn vào constructor singleton | Dùng session qua nhiều request hoặc sau khi đã đóng | Inject client/factory và mở session trong thao tác |
-| Đóng pool ngay khi một request kết thúc | Các request khác đang dùng pool bị lỗi | Root/container sở hữu shared pool |
-| Mất cleanup khi một bước bootstrap lỗi | Rò tài nguyên đã tạo thành công | `try`/`catch` và đóng theo owner |
-| Gọi `close()` trên factory result khi chưa tạo thành công | Có thể không có instance hợp lệ | Factory dọn cấp phát dở của chính nó |
-| Test chỉ so sánh giá trị trả về | Bỏ qua leak, double-close, sai thứ tự side effect | Ghi trace mở/dùng/đóng ở cả đường lỗi |
-| Trộn thay đổi retry, timeout và pooling với chuyển owner | Khó chứng minh hành vi không đổi | Tách thành bước triển khai độc lập |
-| Nghĩ DI container tự bảo đảm shutdown hoàn chỉnh | Callback/worker còn chạy sau khi bean đã đóng | Thiết kế stop/drain/dispose rõ ràng |
+| Changing `new` to a constructor parameter while keeping `client.close()` in the service | Consumer accidentally closes a shared dependency | Separate owner from consumer |
+| Removing `close()` from the service without adding a new owner | Leaks pools, threads, sockets | Composition root or scope owns closing |
+| Merging separate clients into a singleton in the same refactoring | Untested state/concurrency shifts | Preserve lifetime first; optimize sharing later |
+| Passing a short-lived session to a singleton constructor | Reuses session across requests or after closure | Inject client/factory and open session per operation |
+| Closing a pool right when one request finishes | Other active requests using the pool fail | Root/container owns shared pools |
+| Dropping cleanup when a bootstrap step fails | Leaks already-created resources | `try`/`catch` and close under owner |
+| Calling `close()` on a factory result when creation failed | Valid instance may not exist | Factory cleans up its own partial allocation |
+| Tests comparing only return values | Misses leaks, double-closes, wrong side-effect order | Trace open/use/close across error paths too |
+| Mixing retry, timeout, and pooling changes with ownership transfer | Hard to prove behavior stayed unchanged | Split into independent rollout steps |
+| Assuming a DI container automatically guarantees clean shutdown | Callbacks/workers keep running after bean disposal | Design stop/drain/dispose explicitly |
 
-## 16. Bài tập thực hành
+## 16. Practice exercises
 
-**Bài tập 1 — Xác định owner hiện hành.** Một service tự tạo `HttpClient` ở constructor, mỗi method tạo một request object. Nó implement `AutoCloseable` để đóng client. Hãy vẽ graph ownership hiện tại và đề xuất vị trí tạo/đóng client sau refactor, chưa thay đổi số instance hoặc scope.
+**Exercise 1 — Identifying the current owner.** A service instantiates `HttpClient` in its constructor and creates a request object per method. It implements `AutoCloseable` to close the client. Sketch the current ownership graph and propose where the client should be created/closed after refactoring, without changing instance counts or scope yet.
 
-**Bài tập 2 — Giữ thứ tự tài nguyên.** Từ `OwnershipRefactorDemo`, gọi hai lần `export(...)` trước khi đóng app. Viết danh sách sự kiện dự kiến. Vì sao chỉ có một `client.open` và một `client.close` nhưng có hai cặp `session.open` / `session.close`?
+**Exercise 2 — Preserving resource ordering.** Using `OwnershipRefactorDemo`, call `export(...)` twice before closing the app. Write the expected event list. Why is there only one `client.open` and one `client.close`, yet two pairs of `session.open` / `session.close`?
 
-**Bài tập 3 — Kiểm tra đường lỗi.** Cho `TracedStorageClient` ném `IllegalStateException("write failed")` trong `write(...)`. Xác minh `session.close` và `client.close` vẫn xảy ra; lỗi gốc phải tới caller, không bị chuyển thành kết quả `EXPORTED ...`.
+**Exercise 3 — Checking error paths.** Configure `TracedStorageClient` to throw `IllegalStateException("write failed")` inside `write(...)`. Verify `session.close` and `client.close` still occur; the original exception must reach the caller rather than becoming `EXPORTED ...`.
 
-**Bài tập 4 — Chuyển caller cũ.** Một module dùng `try (LegacyReportExporter e = ...)`. Thiết kế façade tương thích `AutoCloseable` để tiếp tục cung cấp API `export(...)` và `close()`, nhưng bên trong delegating cho `ReportExporter` không sở hữu client. Ai là owner trong giai đoạn chuyển tiếp?
+**Exercise 4 — Migrating legacy callers.** A module uses `try (LegacyReportExporter e = ...)`. Design an `AutoCloseable` compatibility facade still providing `export(...)` and `close()`, delegating internally to a non-owning `ReportExporter`. Who is the owner during the transition phase?
 
-**Bài tập 5 — Bắt lỗi khởi động.** Thêm một bước tạo `MetricsCollector` sau `StorageClient` trong `bootstrap(...)`, rồi mô phỏng bước đó thất bại. Hãy bảo đảm client đã tạo được đóng. Nếu `MetricsCollector` tạo dở một thread trước khi ném lỗi, ai chịu trách nhiệm dọn thread chưa bàn giao?
+**Exercise 5 — Catching startup failures.** Add a `MetricsCollector` creation step after `StorageClient` in `bootstrap(...)`, then simulate that step failing. Ensure the created client still closes. If `MetricsCollector` starts a thread halfway before throwing, who is responsible for cleaning up that unhanded thread?
 
-**Bài tập 6 — Phân biệt refactor và tối ưu.** Sau khi chuyển owner thành công, muốn dùng chung một client cho hai exporter. Hãy lập danh sách test mới cần có: thread safety, request isolation, shutdown ordering, số kết nối, lỗi khi một exporter ngừng dùng và exporter còn lại tiếp tục.
+**Exercise 6 — Distinguishing refactoring from optimization.** After successfully transferring ownership, you want two exporters to share one client. List the new tests required: thread safety, request isolation, shutdown ordering, connection counts, and failure when one exporter stops while the other continues.
 
-**Bài tập 7 — Kiểm chứng với DI container.** Khi chuyển client sang singleton bean, xác định bean được container tự tạo hay do caller cấp. Đọc hợp đồng destroy tương ứng; viết integration test đóng context sau khi dừng worker và xác minh tài nguyên thực được đóng đúng một lần.
+**Exercise 7 — Verifying with a DI container.** When converting the client to a singleton bean, determine whether the container instantiates the bean or receives a caller-provided instance. Read its disposal contract; write an integration test closing the context after stopping workers and verify the real resource closes exactly once.
 
-### Câu hỏi tự kiểm tra
+### Self-check questions
 
-1. Nhận một client qua constructor có đồng nghĩa service sở hữu client đó không?
-2. Vì sao kết quả nghiệp vụ đúng vẫn chưa đủ chứng minh refactor giữ nguyên hành vi?
-3. Nếu trước kia mỗi service có client riêng, đổi sang một singleton chung có phải refactor thuần túy không?
-4. Khi `export(...)` mở session từ client được inject, ai đóng session và ai đóng client?
-5. Nếu client được tạo xong nhưng bước lắp graph tiếp theo thất bại, ai chịu trách nhiệm cleanup?
-6. Nếu factory thất bại trước khi trả tài nguyên, vì sao composition root không thể tự đóng instance chưa nhận được?
-7. Vì sao phải dừng worker trước khi đóng pool đang được worker sử dụng?
-8. Khi caller cũ phụ thuộc vào `close()`, có thể dùng façade tương thích như thế nào?
-9. Nếu một close thất bại trong lúc xử lý lỗi ban đầu, tại sao cần suppressed exceptions?
-10. DI container có thay thế hoàn toàn việc xác định ownership không?
+1. Does receiving a client via constructor mean the service owns that client?
+2. Why isn't a correct business return value enough to prove refactoring preserved behavior?
+3. If each service previously had its own client, is switching to one shared singleton a pure refactoring?
+4. When `export(...)` opens a session from an injected client, who closes the session and who closes the client?
+5. If a client is created successfully yet a subsequent graph-wiring step fails, who is responsible for cleanup?
+6. If a factory fails before returning a resource, why can't the composition root close the unreceived instance?
+7. Why must workers stop before closing a pool they use?
+8. When legacy callers rely on `close()`, how can a compatibility facade help?
+9. If a close call fails while handling an initial error, why are suppressed exceptions needed?
+10. Does a DI container eliminate the need to define ownership?
 
-**Gợi ý:** (1) Không; (2) còn side effect, scope, thứ tự và cleanup; (3) không, có thay đổi concurrency/lifetime; (4) caller/scope của session và owner của client; (5) composition root; (6) factory phải dọn phần mở dở; (7) tránh dùng dependency đã đóng; (8) wrapper thực sự sở hữu client mới và delegate cho service; (9) giữ lỗi gốc mà không mất thông tin cleanup; (10) không.
+**Hints:** (1) No; (2) side effects, scopes, ordering, and cleanup also matter; (3) no, concurrency/lifetimes shift; (4) caller/scope of session and owner of client; (5) composition root; (6) factory must clean up partial allocations; (7) avoid hitting closed dependencies; (8) wrapper owns the new client and delegates to the service; (9) preserves original failure without losing cleanup diagnostics; (10) no.
 
-## Ghi nhớ
+## Key takeaways
 
-- **Chuyển sang DI không chỉ là thay `new` bằng constructor parameter.** Phải chuyển rõ quyền tạo và đóng tài nguyên tới owner phù hợp.
-- **Consumer không mặc nhiên là owner:** service dùng client được inject không tự ý đóng client chung; session mở theo từng lời gọi vẫn cần đóng đúng scope.
-- **Bảo toàn hành vi bằng bằng chứng:** so sánh kết quả, lỗi, số lần mở/ghi/đóng, thứ tự sự kiện và xử lý khi startup thất bại.
-- **Không trộn đổi scope với chuyển ownership:** giữ nguyên lifetime/cardinality trước, rồi tối ưu dùng chung hoặc pooling bằng bước riêng.
-- **Đóng theo quan hệ phụ thuộc:** ngừng consumer và drain công việc trước khi đóng tài nguyên nền; xử lý lỗi cleanup và suppressed exceptions.
-- **Composition root hay DI container đều phải có hợp đồng sở hữu rõ**, kể cả khi container tự quản lý bean. Constructor injection giữ business service dễ kiểm thử bằng Java thuần.
+- **Refactoring to DI is more than swapping `new` for constructor parameters.** Explicitly move resource creation and closing authority to the proper owner.
+- **Consumers are not owners by default:** services using an injected client do not close shared clients themselves; per-call sessions still close within their call scope.
+- **Prove behavior preservation with evidence:** compare results, errors, open/write/close counts, event ordering, and startup failure handling.
+- **Do not mix scope changes with ownership transfer:** keep lifetimes and cardinality identical first, then optimize sharing or pooling in a separate step.
+- **Close in dependency order:** stop consumers and drain work before closing underlying resources; handle cleanup errors and suppressed exceptions.
+- **Both composition roots and DI containers need clear ownership contracts**, even when a container manages bean lifecycles. Constructor injection keeps business services easy to test in plain Java.

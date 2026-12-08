@@ -1,29 +1,29 @@
-# Đọc bảng lan truyền scope qua phụ thuộc bắc cầu trong Maven
+# Reading the Maven transitive dependency scope propagation table
 
-## 1. Phân biệt scope khai báo với scope nhận được trong dự án tiêu thụ
+## 1. Distinguishing declared scope from received scope in a consuming project
 
-Trong một ứng dụng Java, Maven giải quyết không chỉ những dependency được khai báo trực tiếp mà còn những dependency do các thư viện đó khai báo. Những thư viện phía sau gọi là **transitive dependencies** (phụ thuộc bắc cầu). Scope của chúng khi được nhìn từ ứng dụng **có thể khác** scope gốc trong POM của thư viện trung gian.
+In a Java application, Maven resolves not only directly declared dependencies, but also the dependencies declared by those libraries. The downstream libraries are called **transitive dependencies**. Their scope when viewed from the application **can differ** from the original scope in the intermediate library's POM.
 
-Xét sơ đồ:
+Consider the diagram:
 
 ```text
-Dự án P  --(scope A)-->  thư viện A  --(scope B)-->  thư viện B
-                        trực tiếp                  bắc cầu đối với P
+Project P  --(scope A)-->  library A  --(scope B)-->  library B
+                            direct                   transitive for P
 ```
 
-Ở đây, P khai báo dependency vào A. Chính POM của A khai báo dependency vào B. Chúng ta cần trả lời câu hỏi: **Khi Maven xây classpath cho P, B có scope gì?**
+Here, P declares a dependency on A. A's own POM declares a dependency on B. We need to answer: **When Maven builds classpaths for P, what scope does B have?**
 
-Đáp án không chỉ dựa vào dòng `<scope>` trong POM của B hoặc của A. Ta phải kết hợp:
+The answer does not rely solely on the `<scope>` line in B's or A's POM. You must combine:
 
-1. Scope của cạnh **P → A** (dependency A nhìn từ project P).
-2. Scope của cạnh **A → B** (dependency B được khai báo trong POM của A).
-3. Bảng lan truyền scope do Maven quy định.
+1. The scope of edge **P → A** (dependency A viewed from project P).
+2. The scope of edge **A → B** (dependency B declared in A's POM).
+3. The scope propagation table defined by Maven.
 
-Nếu B bị loại qua nhánh P → A → B, B vẫn có thể được khai báo trực tiếp trong P hoặc đến qua một đường khác. Vì vậy, **một cạnh bị loại không có nghĩa B biến mất khỏi toàn bộ graph**.
+If B is omitted along branch P → A → B, B may still be declared directly in P or arrive via another path. Therefore, **an omitted edge does not mean B disappears from the entire graph**.
 
-## 2. Bảng lan truyền scope 4×4 chuẩn của Maven
+## 2. Maven's standard 4×4 scope propagation table
 
-Tài liệu chính thức **Apache Maven — Introduction to the Dependency Mechanism** cung cấp bảng sau. Hàng bên trái là scope của **dependency trực tiếp A tại P**; cột phía trên là scope của **dependency B tại A**; ô giao nhau là **scope của B tại P**.
+The official **Apache Maven — Introduction to the Dependency Mechanism** documentation provides the following table. The left row is the scope of **direct dependency A in P**; the top column is the scope of **dependency B in A**; the intersecting cell is the **scope of B in P**.
 
 | Scope P → A ↓ / Scope A → B → | **compile** | **provided** | **runtime** | **test** |
 | --- | --- | --- | --- | --- |
@@ -32,91 +32,91 @@ Tài liệu chính thức **Apache Maven — Introduction to the Dependency Mech
 | **runtime** | **runtime** | **—** | **runtime** | **—** |
 | **test** | **test** | **—** | **test** | **—** |
 
-Ý nghĩa của dấu **`—`**: Maven **không đưa B vào P qua nhánh A này**. Đây không phải scope thứ năm; không phải scope `provided`, cũng không phải một lệnh exclusion áp dụng toàn cục.
+Meaning of **`—`**: Maven **does not bring B into P through this A branch**. This is not a fifth scope; it is not `provided`, nor is it a global exclusion rule.
 
-Đọc đủ tám ô có kết quả:
+Reading all eight non-empty cells:
 
-- `A=compile`, `B=compile` → **B=compile** tại P.
-- `A=compile`, `B=runtime` → **B=runtime** tại P.
-- `A=provided`, `B=compile` → **B=provided** tại P.
-- `A=provided`, `B=runtime` → **B=provided** tại P.
-- `A=runtime`, `B=compile` → **B=runtime** tại P.
-- `A=runtime`, `B=runtime` → **B=runtime** tại P.
-- `A=test`, `B=compile` → **B=test** tại P.
-- `A=test`, `B=runtime` → **B=test** tại P.
+- `A=compile`, `B=compile` → **B=compile** in P.
+- `A=compile`, `B=runtime` → **B=runtime** in P.
+- `A=provided`, `B=compile` → **B=provided** in P.
+- `A=provided`, `B=runtime` → **B=provided** in P.
+- `A=runtime`, `B=compile` → **B=runtime** in P.
+- `A=runtime`, `B=runtime` → **B=runtime** in P.
+- `A=test`, `B=compile` → **B=test** in P.
+- `A=test`, `B=runtime` → **B=test** in P.
 
-**Hai cột B=provided và B=test chỉ gồm dấu gạch ngang.** Nếu A khai báo B bằng `provided` hoặc `test`, B không được truyền vào P qua cạnh ấy theo bảng này.
+**The two columns B=provided and B=test contain only dashes.** If A declares B with `provided` or `test`, B is not propagated to P across that edge according to this table.
 
-### 2.1. Thứ tự hàng và cột không thể đổi chỗ
+### 2.1. Row and column order cannot be swapped
 
-Đôi khi người mới học thấy hai scope trên đường và cố gắng tự tính “scope hạn chế hơn sẽ thắng”. Cách đó sai. Hãy so:
-
-```text
-P --provided--> A --compile--> B    → B là provided trong P
-P --compile-->  A --provided--> B   → B bị loại qua A
-```
-
-Hoặc:
+Sometimes learners see two scopes along a path and try to compute "the more restrictive scope wins." That approach is wrong. Compare:
 
 ```text
-P --test-->    A --compile--> B     → B là test trong P
-P --compile--> A --test-->    B     → B bị loại qua A
+P --provided--> A --compile--> B    → B is provided in P
+P --compile-->  A --provided--> B   → B is omitted via A
 ```
 
-Scope **gắn với cạnh có hướng**. Khi đảo hai scope, ta đã đổi câu hỏi nên có thể nhận kết quả khác.
+Or:
 
-### 2.2. Ví dụ thường gặp nhất
+```text
+P --test-->    A --compile--> B     → B is test in P
+P --compile--> A --test-->    B     → B is omitted via A
+```
+
+Scope is **attached to directed edges**. Swapping the two scopes changes the question and can produce a different result.
+
+### 2.2. Most common examples
 
 ```text
 P (compile) → A (runtime dependency B) → B
 ```
 
-Điền hàng `compile` và cột `runtime` nhận `runtime`. Nghĩa là B **không cần ở compile classpath chính** của P, nhưng được đưa vào runtime/test classpath của P.
+Intersecting row `compile` and column `runtime` gives `runtime`. That means B **is not needed on P's main compile classpath**, yet is added to P's runtime/test classpaths.
 
-Ngược lại:
+Conversely:
 
 ```text
 P (test) → A (compile dependency B) → B
 ```
 
-Điền hàng `test` và cột `compile` nhận `test`. B cần để **test của P hoạt động**, nhưng không phải dependency compile/runtime sản phẩm của P.
+Intersecting row `test` and column `compile` gives `test`. B is needed for **P's tests to run**, yet is not a production compile/runtime dependency of P.
 
-## 3. Hai bảng phải đọc theo thứ tự: scope propagation rồi classpath
+## 3. Two tables must be read in order: scope propagation then classpath
 
-Bảng ở phần 2 cho biết **scope hiệu lực của B**. Sau khi có scope đó, dùng bảng classpath để biết nó xuất hiện vào giai đoạn nào.
+The table in section 2 gives the **effective scope of B**. Once you have that scope, use the classpath table to see which stages include it.
 
-| Scope hiệu lực tại P | Compile classpath chính | Runtime classpath chính | Test classpath |
+| Effective scope in P | Main compile classpath | Main runtime classpath | Test classpath |
 | --- | --- | --- | --- |
-| `compile` | Có | Có | Có |
-| `provided` | Có | Không | Có |
-| `runtime` | Không | Có | Có |
-| `test` | Không | Không | Có |
+| `compile` | Yes | Yes | Yes |
+| `provided` | Yes | No | Yes |
+| `runtime` | No | Yes | Yes |
+| `test` | No | No | Yes |
 
-Ví dụ:
+Examples:
 
-- Tra bảng propagation được B=`compile` → B dùng trong compile, runtime và test.
-- Tra được B=`provided` → B có ở compile và test, nhưng Maven không đưa B vào runtime classpath chính.
-- Tra được B=`runtime` → B chỉ vào runtime/test, không vào compile classpath chính.
-- Tra được B=`test` → B phục vụ test compile/test execution, không xuất hiện trong compile/runtime sản phẩm.
-- Tra được dấu `—` → B không được kéo vào qua đường A, nên không thể suy ra B có mặt ở classpath nào từ đường đó.
+- Propagation lookup gives B=`compile` → B is used in compile, runtime, and test.
+- Lookup gives B=`provided` → B is in compile and test, while Maven omits B from the main runtime classpath.
+- Lookup gives B=`runtime` → B enters runtime/test only, not the main compile classpath.
+- Lookup gives B=`test` → B serves test compile/test execution, absent from production compile/runtime.
+- Lookup gives `—` → B is not pulled in via A, so you cannot infer B's presence on any classpath from that path.
 
-**Không nhầm compile classpath với test-compile classpath:** test-compile thường nhìn thấy cả dependency dùng cho test, còn compile của mã trong `src/main/java` chỉ cần những dependency phù hợp cho sản phẩm.
+**Do not confuse the compile classpath with the test-compile classpath:** `test-compile` normally sees test dependencies as well, whereas compiling `src/main/java` only needs dependencies suitable for production.
 
-### 3.1. Scope của dependency trực tiếp khác scope sau lan truyền
+### 3.1. Direct dependency scope differs from propagated scope
 
-Nếu P khai báo trực tiếp dependency `<scope>test</scope>`, chính dependency trực tiếp đó là `test` tại P. Nhưng nếu B được A khai báo `compile`, trong P **B trở thành test** qua quan hệ P→A→B khi A được P khai báo ở `test`.
+If P directly declares a dependency with `<scope>test</scope>`, that direct dependency itself is `test` in P. Yet if B is declared `compile` by A, in P **B becomes `test`** through P→A→B when P declares A as `test`.
 
-Vì vậy, dòng `org.apache.commons:commons-lang3:jar:3.14.0:test` trong `dependency:tree` của P **không có nghĩa Commons Lang được A khai báo ở test scope**. Cần nhìn đúng POM trung gian.
+Thus, a line `org.apache.commons:commons-lang3:jar:3.14.0:test` in P's `dependency:tree` **does not mean Commons Lang was declared in `test` scope by A**. You must check the intermediate POM.
 
-## 4. Hiểu sâu từng hàng trong bảng
+## 4. Understanding each row in depth
 
-### 4.1. Hàng A = compile
+### 4.1. Row A = compile
 
-Project P cần A để biên dịch và chạy. Nếu A khai báo B là compile, B được lan truyền thành compile. Ví dụ B là kiểu dữ liệu mà API công khai của A sử dụng, nên P có thể cần B để biên dịch khi sử dụng A.
+Project P needs A to compile and run. If A declares B as `compile`, B propagates as `compile`. For example, B provides types used in A's public API, so P may need B to compile when using A.
 
-Nếu A khai báo B ở runtime, P nhận B ở runtime: B phục vụ thực thi các tính năng của A mà P không phải compile trực tiếp theo B.
+If A declares B at `runtime`, P receives B at `runtime`: B powers execution of A's features without P needing to compile directly against B.
 
-Nếu A khai báo B ở provided hoặc test, **P không nhận B qua cạnh A**. Chẳng hạn API Servlet được container cung cấp hoặc JUnit dùng để test chính A không mặc nhiên trở thành dependency của mọi project tiêu thụ A.
+If A declares B at `provided` or `test`, **P does not receive B across edge A**. For instance, a container-supplied Servlet API or JUnit used to test A itself does not automatically become a dependency of every project consuming A.
 
 ```text
 A=compile; B=compile   → compile
@@ -125,9 +125,9 @@ A=compile; B=runtime   → runtime
 A=compile; B=test      → —
 ```
 
-### 4.2. Hàng A = provided
+### 4.2. Row A = provided
 
-P biên dịch với A nhưng dự kiến JDK/container sẽ cung cấp A lúc chạy. Theo bảng, dependency compile hoặc runtime của A sẽ mang scope provided tại P:
+P compiles against A while expecting the JDK/container to supply A at runtime. Per the table, A's `compile` or `runtime` dependencies carry `provided` scope in P:
 
 ```text
 A=provided; B=compile   → provided
@@ -136,13 +136,13 @@ A=provided; B=runtime   → provided
 A=provided; B=test      → —
 ```
 
-Đây là điểm dễ nhầm: tài liệu Maven gọi scope `provided` là **không transitive** khi project bị một project khác tiêu thụ. Nhưng câu đó **không đồng nghĩa cả hàng A=provided là dấu gạch ngang**. Từ góc nhìn của project hiện tại P, B ở compile/runtime phía sau A vẫn có thể được nhận là `provided`.
+This is an easy point to misread: Maven docs describe `provided` scope as **non-transitive** when a project is consumed by another project. However, that statement **does not mean the entire `A=provided` row is dashes**. From the perspective of current project P, compile/runtime B behind A can still be received as `provided`.
 
-Điều này chỉ hợp lý khi runtime/container thật sự cung cấp các lớp cần thiết. Đừng gắn provided chỉ để giảm kích thước artifact mà không có cơ chế cấp dependency lúc chạy.
+This only makes sense when the runtime/container actually supplies the needed classes. Do not mark something `provided` just to shrink the artifact without a runtime provisioning mechanism.
 
-### 4.3. Hàng A = runtime
+### 4.3. Row A = runtime
 
-P chỉ cần A khi thực thi, không dùng API của A trực tiếp để compile mã sản phẩm. Các dependency compile và runtime do A khai báo đều chuyển thành runtime trong P.
+P only needs A at execution time, without directly using A's APIs to compile production code. Both `compile` and `runtime` dependencies declared by A become `runtime` in P.
 
 ```text
 A=runtime; B=compile   → runtime
@@ -151,11 +151,11 @@ A=runtime; B=runtime   → runtime
 A=runtime; B=test      → —
 ```
 
-Ví dụ gần gũi là JDBC driver: ứng dụng có thể compile theo API `java.sql` của JDK, còn thư viện driver thực chỉ được cần ở runtime. Nếu mã sản phẩm lại import trực tiếp một class chỉ có runtime scope, compile có thể lỗi vì class không nằm trong compile classpath.
+A familiar example is a JDBC driver: the app compiles against the JDK's `java.sql` API, while the actual driver library is needed only at runtime. If production code directly imports a class that only has `runtime` scope, compilation fails because the class is not on the compile classpath.
 
-### 4.4. Hàng A = test
+### 4.4. Row A = test
 
-P chỉ cần A trong unit/integration test. Để A chạy được trong test, B nếu là dependency compile/runtime của A thì được đưa vào P với scope test.
+P only needs A in unit/integration tests. For A to run during tests, any `compile`/`runtime` dependencies of A are brought into P with `test` scope.
 
 ```text
 A=test; B=compile   → test
@@ -164,41 +164,41 @@ A=test; B=runtime   → test
 A=test; B=test      → —
 ```
 
-Đó là lý do một bộ test helper có thể kéo theo thư viện mình cần nhưng thư viện ấy không tự động thành runtime dependency của sản phẩm P.
+That is why a test helper package can pull in the libraries it needs without turning them into runtime dependencies of product P.
 
-**Không suy ra** tất cả dependency của A đều bị loại chỉ vì A có scope test. B compile và runtime vẫn được lan truyền ở scope test.
+**Do not infer** that all of A's dependencies are dropped simply because A has `test` scope. `compile` and `runtime` dependencies B still propagate at `test` scope.
 
-## 5. Bảng tình huống có đáp án và ý nghĩa
+## 5. Scenario table with answers and implications
 
-Hãy coi P là project đang xét và đường duy nhất đang phân tích là P→A→B.
+Treat P as the project under consideration and P→A→B as the sole path being analyzed.
 
-| Trường hợp | Scope P→A | Scope A→B | Kết quả B ở P | Hệ quả classpath |
+| Scenario | Scope P→A | Scope A→B | Resulting B in P | Classpath consequence |
 | --- | --- | --- | --- | --- |
-| API thư viện phụ thuộc API khác | `compile` | `compile` | `compile` | Compile, runtime, test |
-| API thư viện cần driver lúc chạy | `compile` | `runtime` | `runtime` | Runtime, test |
-| Thư viện A cần servlet API từ container | `compile` | `provided` | `—` | Không lan qua A |
-| P chỉ compile với A do container cung cấp | `provided` | `compile` | `provided` | Compile, test |
-| P cần A ở provided, A cần B khi chạy | `provided` | `runtime` | `provided` | Compile, test |
-| P chỉ cần A lúc chạy | `runtime` | `compile` | `runtime` | Runtime, test |
-| P dùng test helper A, A dùng B để compile | `test` | `compile` | `test` | Test |
-| P dùng test helper A, A cần B lúc chạy | `test` | `runtime` | `test` | Test |
-| A test với JUnit nhưng P dùng A để compile | `compile` | `test` | `—` | Không kéo JUnit qua A |
+| Library API depends on another API | `compile` | `compile` | `compile` | Compile, runtime, test |
+| Library API needs a driver at runtime | `compile` | `runtime` | `runtime` | Runtime, test |
+| Library A needs Servlet API from container | `compile` | `provided` | `—` | Does not propagate via A |
+| P only compiles with container-supplied A | `provided` | `compile` | `provided` | Compile, test |
+| P needs A as provided, A needs B when running | `provided` | `runtime` | `provided` | Compile, test |
+| P only needs A when running | `runtime` | `compile` | `runtime` | Runtime, test |
+| P uses test helper A, A uses B to compile | `test` | `compile` | `test` | Test |
+| P uses test helper A, A needs B when running | `test` | `runtime` | `test` | Test |
+| A tests with JUnit while P uses A to compile | `compile` | `test` | `—` | Does not pull JUnit via A |
 
-Điểm đặc biệt là bảng này trả lời **sự lan truyền một dependency trên một nhánh**. Nếu B còn được khai báo trực tiếp ở P, hoặc xuất hiện qua A2, Maven sẽ xem cả graph và áp dụng thêm các quy tắc dependency resolution.
+Crucially, this table answers **the propagation of one dependency along one branch**. If B is also declared directly in P, or arrives via A2, Maven evaluates the whole graph and applies additional dependency resolution rules.
 
-## 6. Ví dụ Maven Java 17 chạy được: test helper kéo theo Commons Lang
+## 6. Runnable Java 17 Maven example: test helper pulling in Commons Lang
 
-Bài thực hành này cố tình chọn nhánh **A=test, B=compile → B=test** để thấy sự lan truyền scope.
+This exercise intentionally picks the **A=test, B=compile → B=test** branch to demonstrate scope propagation.
 
-Ta tạo ba Maven project trong một Reactor:
+We create three Maven projects in one Reactor:
 
-- Root `scope-lab` có `packaging=pom`, chia sẻ phiên bản dependency/plugin và liệt kê modules.
-- Module `helper` dùng Apache Commons Lang để xử lý tên, khai báo Commons Lang ở **compile scope**.
-- Module `app` có mã sản phẩm không dùng helper, nhưng **test của app** dùng helper. Vì vậy app khai báo `helper` ở **test scope**; Commons Lang từ helper cũng trở thành **test scope đối với app**.
+- Root `scope-lab` has `packaging=pom`, shares dependency/plugin versions, and lists modules.
+- Module `helper` uses Apache Commons Lang for name formatting, declaring Commons Lang in **compile scope**.
+- Module `app` has production code that does not use `helper`, whereas **app's tests** use `helper`. Thus `app` declares `helper` in **test scope**; Commons Lang from `helper` also takes **`test` scope from `app`'s perspective**.
 
-Các bản cụ thể trong ví dụ: Java 17, Commons Lang 3.14.0, JUnit Jupiter 5.10.2, Maven Compiler Plugin 3.13.0 và Maven Surefire Plugin 3.2.5. Đây là mốc ví dụ có tài liệu, **không phải tuyên bố phiên bản mới nhất**.
+Specific versions in the example: Java 17, Commons Lang 3.14.0, JUnit Jupiter 5.10.2, Maven Compiler Plugin 3.13.0, and Maven Surefire Plugin 3.2.5. These are documented example versions, **not claims of being the latest**.
 
-### 6.1. Cây thư mục
+### 6.1. Directory tree
 
 ```text
 scope-lab/
@@ -212,7 +212,7 @@ scope-lab/
     └── src/test/java/demo/app/GreeterTest.java
 ```
 
-### 6.2. Root pom.xml: POM cha kiêm aggregator
+### 6.2. Root `pom.xml`: parent POM and aggregator
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -276,11 +276,11 @@ scope-lab/
 </project>
 ```
 
-Root có hai vai trò khác nhau: `<modules>` tập hợp project cho Maven Reactor, `<parent>` trong POM con cho phép kế thừa `dependencyManagement` và `pluginManagement`. Chúng **không tự thêm dependency giữa helper và app**.
+Root serves two distinct roles: `<modules>` aggregates projects for the Maven Reactor, while `<parent>` in child POMs enables inheriting `dependencyManagement` and `pluginManagement`. They **do not automatically create a dependency between `helper` and `app`**.
 
-### 6.3. helper/pom.xml và lớp Greeter
+### 6.3. `helper/pom.xml` and `Greeter` class
 
-Tệp `scope-lab/helper/pom.xml`:
+File `scope-lab/helper/pom.xml`:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -308,9 +308,9 @@ Tệp `scope-lab/helper/pom.xml`:
 </project>
 ```
 
-Commons Lang không khai báo `<scope>` nên mặc định **compile** trong module helper; version được quản lý ở POM cha.
+Commons Lang omits `<scope>`, so it defaults to **compile** in `helper`; the version is managed in the parent POM.
 
-Tệp `scope-lab/helper/src/main/java/demo/helper/Greeter.java`:
+File `scope-lab/helper/src/main/java/demo/helper/Greeter.java`:
 
 ```java
 package demo.helper;
@@ -331,11 +331,11 @@ public final class Greeter {
 }
 ```
 
-Greeter thật sự import `StringUtils` từ Commons Lang. Vì vậy helper **cần** Commons Lang ở compile scope, không chỉ runtime.
+`Greeter` genuinely imports `StringUtils` from Commons Lang. Hence `helper` **needs** Commons Lang in `compile` scope, not merely `runtime`.
 
-### 6.4. app/pom.xml: helper có test scope
+### 6.4. `app/pom.xml`: `helper` has `test` scope
 
-Tệp `scope-lab/app/pom.xml`:
+File `scope-lab/app/pom.xml`:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -370,20 +370,20 @@ Tệp `scope-lab/app/pom.xml`:
 </project>
 ```
 
-Hướng scope trong ví dụ:
+Scope direction in this example:
 
 ```text
 app --(test)--> helper --(compile)--> commons-lang3
 
-Hàng A=test, cột B=compile của bảng: B=test
-=> commons-lang3 có scope test từ góc nhìn app
+Row A=test, column B=compile of the table: B=test
+=> commons-lang3 has scope test from app's perspective
 ```
 
-JUnit Jupiter trực tiếp mang scope test tại app và version được quản lý trong parent. Không phải app tự khai báo Commons Lang; Commons Lang được đưa đến qua helper.
+JUnit Jupiter directly carries `test` scope in `app` with its version managed in the parent. `app` does not declare Commons Lang itself; Commons Lang arrives through `helper`.
 
-### 6.5. Main.java không phụ thuộc test helper
+### 6.5. `Main.java` does not depend on the test helper
 
-Tệp `scope-lab/app/src/main/java/demo/app/Main.java`:
+File `scope-lab/app/src/main/java/demo/app/Main.java`:
 
 ```java
 package demo.app;
@@ -398,11 +398,11 @@ public final class Main {
 }
 ```
 
-Mã sản phẩm chỉ dùng JDK. Đây là thiết kế đúng khi helper chỉ dùng để kiểm thử. Nếu Main import `Greeter`, scope `test` của helper **không** đưa helper vào compile classpath chính của app, nên compile mã sản phẩm sẽ không còn hợp lệ.
+Production code uses only the JDK. This is the proper design when `helper` is only for testing. If `Main` imported `Greeter`, `helper`'s `test` scope **would not** place `helper` on `app`'s main compile classpath, making main code compilation fail.
 
-### 6.6. GreeterTest.java dùng helper và Commons Lang gián tiếp
+### 6.6. `GreeterTest.java` uses `helper` and Commons Lang indirectly
 
-Tệp `scope-lab/app/src/test/java/demo/app/GreeterTest.java`:
+File `scope-lab/app/src/test/java/demo/app/GreeterTest.java`:
 
 ```java
 package demo.app;
@@ -427,80 +427,80 @@ class GreeterTest {
 }
 ```
 
-`GreeterTest` gọi helper; trong helper, `StringUtils` của Commons Lang xử lý đầu vào. Để test chạy, cần đủ `helper:test` và `commons-lang3:test` trên test classpath của app.
+`GreeterTest` calls `helper`; inside `helper`, Commons Lang's `StringUtils` processes the input. For the tests to run, both `helper:test` and `commons-lang3:test` are needed on `app`'s test classpath.
 
-### 6.7. Build và đọc dependency tree
+### 6.7. Building and reading the dependency tree
 
-Từ thư mục `scope-lab/`, với JDK 17 và Maven đủ khả năng tải plugin/dependency:
+From `scope-lab/`, with JDK 17 and Maven able to download plugins/dependencies:
 
 ```bash
 mvn -B clean verify
 ```
 
-Maven Reactor nhận hai module, build helper trước app theo dependency thực. Surefire của app thực thi **2 unit test**, kỳ vọng 0 failure và 0 error khi các tệp được tạo đúng.
+Maven Reactor picks up both modules and builds `helper` before `app` per the real dependency. `app`'s Surefire executes **2 unit tests**, expected to report 0 failures and 0 errors when the files are created properly.
 
-Xem scope Maven thực tế gán cho graph của app:
+Inspect the actual scopes Maven assigned to `app`'s graph:
 
 ```bash
 mvn -pl :app -am org.apache.maven.plugins:maven-dependency-plugin:3.6.1:tree
 ```
 
-Sơ đồ rút gọn của **phần app trong dependency tree**:
+Condensed diagram of **the `app` portion of the dependency tree**:
 
 ```text
 demo:app:jar:1.0.0
 +- demo:helper:jar:1.0.0:test
 |  \- org.apache.commons:commons-lang3:jar:3.14.0:test
 \- org.junit.jupiter:junit-jupiter:jar:5.10.2:test
-   \- ... các artifact JUnit bắc cầu ...
+   \- ... transitive JUnit artifacts ...
 ```
 
-Đây là sơ đồ ý nghĩa, **không phải stdout Maven nguyên văn**. Plugin có thể in thêm module và các dependency khác. Dòng `commons-lang3:...:test` là kết quả lan truyền scope qua helper.
+This is a conceptual diagram, **not verbatim Maven stdout**. The plugin may print other modules and additional dependencies. The `commons-lang3:...:test` line is the result of scope propagation through `helper`.
 
-Chạy Main sau build:
+Run `Main` after building:
 
 ```bash
 java -cp app/target/classes demo.app.Main
 ```
 
-Stdout **của lệnh `java`** là:
+Stdout **of the `java` command** is:
 
 ```text
 Main uses no test helper.
 ```
 
-Đây là ví dụ cố ý: Main không dùng helper, nên không cần cung cấp Commons Lang vào runtime classpath của Main. Điều này **không** chứng minh mọi ứng dụng đều có thể chạy chỉ với `target/classes`; nếu Main thực sự dùng dependency runtime, phải cung cấp JAR tương ứng bằng launcher/đóng gói phù hợp.
+This is intentional: `Main` does not use `helper`, so Commons Lang does not need to be supplied on `Main`'s runtime classpath. That **does not** prove every application can run with only `target/classes`; if `Main` actually uses runtime dependencies, you must supply the matching JARs via an appropriate launcher/packaging setup.
 
-### 6.8. Đổi một ô để quan sát kết quả khác
+### 6.8. Flipping one cell to observe a different outcome
 
-Trong `app/pom.xml`, chỉ đổi `<scope>test</scope>` của dependency **`demo:helper`** thành `<scope>compile</scope>`. **Không đổi JUnit**, vẫn ở test scope.
+In `app/pom.xml`, change only `<scope>test</scope>` of dependency **`demo:helper`** to `<scope>compile</scope>`. **Leave JUnit unchanged** in `test` scope.
 
-Lúc này:
+Now:
 
 ```text
 app --(compile)--> helper --(compile)--> commons-lang3
 
-Hàng A=compile, cột B=compile => B=compile
+Row A=compile, column B=compile => B=compile
 ```
 
-Sau `mvn -B clean verify`, dòng tương ứng trong `dependency:tree` của app sẽ có ý nghĩa:
+After `mvn -B clean verify`, the corresponding lines in `app`'s `dependency:tree` will effectively show:
 
 ```text
 demo:helper:jar:1.0.0:compile
 org.apache.commons:commons-lang3:jar:3.14.0:compile
 ```
 
-Đây là mô tả hai dòng được chọn, không phải toàn bộ output nguyên văn. Bởi `Main` vẫn không import helper, stdout của Main vẫn như cũ; nhưng **compile/runtime classpaths của app đã rộng hơn**. Điều cần quan sát là Maven dependency tree, không chỉ kết quả in ra màn hình.
+This describes the two selected lines, not the entire verbatim output. Because `Main` still does not import `helper`, `Main`'s stdout stays the same; however, **`app`'s compile/runtime classpaths have widened**. What you are observing is Maven's dependency tree, not just console text.
 
-Một thí nghiệm bổ sung: nếu cập nhật Main để gọi `Greeter.greet("maven")`, app với `helper:test` sẽ không compile mã chính; với `helper:compile`, compiler có thể dùng helper và Commons Lang trên compile classpath. Cần cấu hình runtime classpath đúng nếu muốn chạy Main có sử dụng helper.
+An extra experiment: if you update `Main` to call `Greeter.greet("maven")`, `app` with `helper:test` will fail to compile main code; with `helper:compile`, the compiler sees `helper` and Commons Lang on the compile classpath. Remember to configure a proper runtime classpath if you actually run `Main` using `helper`.
 
-## 7. Khi nào áp dụng bảng là chưa đủ?
+## 7. When applying the table alone is not enough
 
-Bảng 4×4 giải thích propagation **trên một nhánh**, nhưng dependency graph Maven còn có các cơ chế khác.
+The 4×4 table explains propagation **along one branch**, while Maven's dependency graph also involves other mechanisms.
 
-### 7.1. dependencyManagement
+### 7.1. `dependencyManagement`
 
-`dependencyManagement` cho phép quản lý version, scope và một số thông tin dependency hiệu lực theo quy tắc Maven. Ví dụ parent quản lý Commons Lang:
+`dependencyManagement` allows managing versions, scopes, and certain effective dependency attributes per Maven rules. For example, a parent managing Commons Lang:
 
 ```xml
 <dependencyManagement>
@@ -514,13 +514,13 @@ Bảng 4×4 giải thích propagation **trên một nhánh**, nhưng dependency 
 </dependencyManagement>
 ```
 
-Đây là đoạn POM chứ không phải file đầy đủ. Nó **không tự tạo dependency** nếu không có đường direct/transitive liên quan. Khi có management thay đổi thông tin scope/version của dependency, cần nhìn effective graph thay vì áp bảng lên dữ liệu trước khi Maven giải quyết.
+This is a POM snippet, not a full file. It **does not create a dependency** if there is no matching direct/transitive path. When management alters a dependency's scope/version, inspect the effective graph instead of applying the table to raw pre-resolution data.
 
-Cách thiết kế bền vững: **module nào import trực tiếp API của thư viện nào thì nên khai báo dependency trực tiếp vào thư viện đó** với scope phù hợp, không dựa vào một đường bắc cầu tình cờ.
+Sustainable design: **whichever module directly imports a library's API should declare a direct dependency on that library** with the appropriate scope, rather than relying on an accidental transitive path.
 
-### 7.2. optional
+### 7.2. `optional`
 
-Dependency `optional=true` được dùng khi thư viện A cần B cho tính năng tùy chọn nhưng không muốn B tự động lan tới project tiêu thụ A.
+`optional=true` dependencies are used when library A needs B for an optional feature without wanting B to propagate automatically to projects consuming A.
 
 ```xml
 <dependency>
@@ -531,11 +531,11 @@ Dependency `optional=true` được dùng khi thư viện A cần B cho tính n�
 </dependency>
 ```
 
-Tọa độ `com.example` chỉ là ví dụ khái niệm. Nếu P sử dụng tính năng cần B, P phải khai báo B trực tiếp. Bảng propagation không khiến optional dependency tự lan truyền.
+The `com.example` coordinates are conceptual only. If P uses the feature needing B, P must declare B directly. The propagation table does not make optional dependencies propagate automatically.
 
-### 7.3. exclusions
+### 7.3. `exclusions`
 
-`<exclusions>` chặn dependency bắc cầu qua một cạnh cụ thể:
+`<exclusions>` cuts a transitive dependency across a specific edge:
 
 ```xml
 <dependency>
@@ -551,11 +551,11 @@ Tọa độ `com.example` chỉ là ví dụ khái niệm. Nếu P sử dụng t
 </dependency>
 ```
 
-Các tọa độ ở đoạn này là minh họa, không phải artifact của ví dụ Java phần 6. Nếu `old-library` còn được kéo từ một đường khác, nó vẫn có thể xuất hiện. Dấu `—` trong bảng cũng chỉ nói một nhánh, tương tự **không phải lệnh cấm artifact trên toàn graph**.
+Coordinates in this snippet are illustrative, not artifacts from the section 6 Java example. If `old-library` is still pulled in via another path, it can still appear. Similarly, `—` in the table speaks only to one branch and **is not a graph-wide ban on the artifact**.
 
-### 7.4. Version conflict và mediation
+### 7.4. Version conflicts and mediation
 
-Một artifact có thể xuất hiện qua nhiều đường với version khác nhau:
+An artifact can appear across multiple paths with different versions:
 
 ```text
 app
@@ -563,118 +563,118 @@ app
 └── library-c:2.0 --> common-api:2.0
 ```
 
-Trong Maven 3, quy tắc phổ biến là **nearest definition**: đường gần hơn thường thắng; nếu bằng độ sâu, thứ tự khai báo có thể ảnh hưởng. Version management và dependency trực tiếp cũng có thể thay đổi lựa chọn. Bảng scope không thay thế cơ chế chọn version và thu gọn graph.
+In Maven 3, the common rule is **nearest definition**: the shorter path usually wins; at equal depth, declaration order can break the tie. Version management and direct dependencies can also alter the choice. The scope table does not replace version selection or graph reduction.
 
-Một số lỗi như `NoSuchMethodError` xuất phát từ version runtime được chọn chứ không phải nhầm scope. Cần nhìn cả dependency tree và classpath thực tế.
+Some errors like `NoSuchMethodError` stem from the selected runtime version rather than a wrong scope. Inspect both the dependency tree and the actual runtime classpath.
 
-### 7.5. system và import không nằm trong bảng 4×4
+### 7.5. `system` and `import` are not in the 4×4 table
 
-Maven còn có scope `system` và `import`, nhưng không được tự thêm chúng vào bảng bằng suy luận:
+Maven also has `system` and `import` scopes, which must not be added to the table by guesswork:
 
-- `system` dùng JAR tại `systemPath` cục bộ, Maven không phân giải qua repository như dependency thông thường; dễ làm local/CI khác nhau và nên tránh nếu có thể.
-- `import` chỉ hợp lệ cho dependency kiểu `pom` ở `dependencyManagement` để nhập BOM. Đây không phải dependency runtime/compile/test.
+- `system` uses a JAR at a local `systemPath` that Maven does not resolve through repositories like normal dependencies; prone to local/CI divergence and best avoided when possible.
+- `import` is only valid for `pom`-type dependencies in `dependencyManagement` to import a BOM. It is not a runtime/compile/test dependency.
 
-Một BOM không tự đưa tất cả thư viện được quản lý lên classpath. Đừng coi `import` là một ô scope mới.
+A BOM does not automatically put all managed libraries onto the classpath. Do not treat `import` as another scope cell.
 
-## 8. Classpath, Reactor và đóng gói: tránh kết luận sai từ bảng
+## 8. Classpath, Reactor, and packaging: avoid wrong conclusions from the table
 
-Trong dự án nhiều module, Maven Reactor quyết định **thứ tự xây các project có dependency thực**. `<modules>` ở root không tự tạo dependency giữa app và helper. Một module dùng helper phải khai báo dependency vào tọa độ của helper trong POM, đúng `groupId:artifactId:version` và scope.
+In multi-module projects, the Maven Reactor determines the **build order of projects with real dependencies**. `<modules>` in the root does not automatically create a dependency between `app` and `helper`. A module using `helper` must declare a dependency on `helper`'s coordinates in its POM with the right `groupId:artifactId:version` and scope.
 
-Lệnh:
+The command:
 
 ```bash
 mvn -pl :app -am verify
 ```
 
-chọn app và các module liên quan cần được build trong Reactor. Nếu chỉ dùng `-pl :app` từ môi trường sạch mà thiếu artifact helper trong repository, Maven có thể không giải quyết được helper. Sự cố này thuộc **tập project trong Reactor/artifact availability**, khác hoàn toàn với câu hỏi **scope bắc cầu**.
+selects `app` and related modules needing to be built in the Reactor. If you run only `-pl :app` from a clean environment without `helper`'s artifact in the repository, Maven may fail to resolve `helper`. That failure belongs to **Reactor project selection/artifact availability**, completely distinct from **transitive scope**.
 
-**Dependency tree không đồng nghĩa nội dung JAR.** Khi packaging mặc định là `jar`, project JAR không tự gom mọi dependency JAR vào trong. Mặc dù scope `compile` và `runtime` xác định dependency cần khi chạy, launcher ứng dụng vẫn phải được cung cấp JAR đúng cách: classpath, distribution, plugin đóng gói, container image hoặc runtime của framework.
+**Dependency tree does not equal JAR contents.** With default `jar` packaging, a project JAR does not automatically bundle all dependency JARs inside. Even though `compile` and `runtime` scopes mark dependencies needed at runtime, the app launcher still must be given the JARs properly: classpath, distribution, packaging plugin, container image, or framework runtime.
 
-Ngược lại, `mvn test` dùng test classpath có thể chạy thành công, trong khi `java -cp target/classes ...` thiếu dependency runtime và thất bại. Đây chưa chắc do bảng scope sai; có thể do cách khởi động Java ngoài Maven không đưa dependency vào classpath.
+Conversely, `mvn test` using the test classpath can succeed while `java -cp target/classes ...` lacks runtime dependencies and fails. That does not necessarily mean the scope table is wrong; it may simply be that launching Java outside Maven omitted dependencies from the classpath.
 
-## 9. Lệnh Maven để kiểm tra scope đã được tính
+## 9. Maven commands to check computed scopes
 
-Tại một project đang có POM, dùng Maven Dependency Plugin:
+In a project with a POM, use Maven Dependency Plugin:
 
 ```bash
 mvn org.apache.maven.plugins:maven-dependency-plugin:3.6.1:tree
 ```
 
-Trong Reactor có nhiều module, xác định chính xác phần cây của project muốn xét. Lệnh:
+In a multi-module Reactor, target the exact project tree you want to inspect. The command:
 
 ```bash
 mvn -pl :app -am org.apache.maven.plugins:maven-dependency-plugin:3.6.1:tree
 ```
 
-có thể chạy goal với các project được chọn và các project cần xây cùng. Đừng nhầm scope trong cây của module helper với scope của artifact đó trong **cây app**.
+runs the goal on the selected projects and those needed to build alongside them. Do not confuse the scope in `helper`'s tree with that artifact's scope in **`app`'s tree**.
 
-Một dòng output có dạng:
+An output line looks like:
 
 ```text
 +- org.apache.commons:commons-lang3:jar:3.14.0:test
 ```
 
-Phần cuối `test` mô tả scope được Maven chọn **cho project đang hiển thị**. Để biết scope khai báo gốc, mở POM của project trực tiếp chứa dependency đó, hoặc xem effective POM khi inheritance/management làm thay đổi dữ liệu ban đầu.
+The trailing `test` describes the scope Maven selected **for the project being displayed**. To find the originally declared scope, inspect the POM of the project directly declaring that dependency, or view the effective POM when inheritance/management alters the original values.
 
-Khi cần kiểm tra cấu hình đã kế thừa và quản lý dependency:
+When checking inherited settings and dependency management:
 
 ```bash
 mvn help:effective-pom
 ```
 
-Khi cần kiểm tra compiler/test thực sự có dependency nào, đối chiếu `dependency:tree`, các goal/phase Maven sử dụng, Surefire reports và cách chương trình được chạy. Cấu hình IDE có thể che thiếu dependency trong POM; CI sạch là phép thử tái lập tốt.
+When verifying which dependencies the compiler/tests actually see, cross-check `dependency:tree`, Maven goals/phases executed, Surefire reports, and how the program is launched. IDE settings can mask missing POM dependencies; a clean CI build is a good reproducibility test.
 
-## 10. Các hiểu lầm phổ biến và cách xử lý
+## 10. Common misconceptions and how to handle them
 
-| Hiểu lầm | Thực tế | Hành động phù hợp |
+| Misconception | Reality | Appropriate action |
 | --- | --- | --- |
-| “Scope của B trong A luôn được giữ ở P.” | Scope có thể đổi qua bảng lan truyền. | Tra hàng P→A và cột A→B. |
-| “A=test làm tất cả dependency của A bị bỏ.” | B compile/runtime qua A=test trở thành test. | Đọc đúng hàng test. |
-| “A=provided làm tất cả B bị bỏ.” | B compile/runtime qua A=provided thành provided. | Đọc đúng hàng provided. |
-| “A=compile, B=provided tạo B=provided.” | Cột provided cho dấu `—`. | Kết luận B bị loại qua A. |
-| “A=runtime, B=compile tạo B=compile.” | B trở thành runtime. | Kiểm tra runtime/test classpath. |
-| “B=test ở P chứng minh B là test ở A.” | B có thể là compile ở A nhưng được chuyển thành test ở P. | Xem POM A và tree P. |
-| “Một nhánh có dấu — thì B không tồn tại trong P.” | B có thể có nhánh khác hoặc direct declaration. | Kiểm tra toàn graph. |
-| “Đã có version trong dependencyManagement tức B được thêm.” | Management không tạo dependency. | Kiểm tra `dependencies` thực tế. |
-| “Maven có import scope trên classpath.” | import chỉ dùng BOM trong management. | Đừng dùng import như dependency JAR. |
-| “Chạy test được thì sản phẩm chắc có đủ JAR runtime.” | Test classpath có thể rộng hơn runtime app. | Kiểm tra cách đóng gói/chạy thực tế. |
+| "B's scope in A is always kept in P." | Scope can change per the propagation table. | Look up row P→A and column A→B. |
+| "A=test drops all of A's dependencies." | Compile/runtime B via A=test becomes `test`. | Read the `test` row properly. |
+| "A=provided drops all of B." | Compile/runtime B via A=provided becomes `provided`. | Read the `provided` row properly. |
+| "A=compile, B=provided yields B=provided." | The `provided` column gives `—`. | Conclude B is omitted via A. |
+| "A=runtime, B=compile yields B=compile." | B becomes `runtime`. | Check runtime/test classpaths. |
+| "B=test in P proves B is `test` in A." | B can be `compile` in A and become `test` in P. | Check A's POM and P's tree. |
+| "One branch showing `—` means B doesn't exist in P." | B may arrive via another branch or direct declaration. | Check the full graph. |
+| "Having a version in `dependencyManagement` means B is added." | Management does not add dependencies. | Check actual `<dependencies>`. |
+| "Maven puts `import` scope on the classpath." | `import` is only for BOMs in management. | Do not use `import` as a JAR dependency. |
+| "If tests run, the product surely has all runtime JARs." | Test classpath can be broader than app runtime. | Inspect actual packaging/launch setup. |
 
-Lỗi Java thường cần phân biệt:
+Common Java errors to distinguish:
 
-- `package ... does not exist` trong compile: class chỉ có ở test/runtime scope hoặc dependency chưa được khai báo cho module nguồn.
-- `ClassNotFoundException` / `NoClassDefFoundError` khi chạy: có thể thiếu JAR trên classpath runtime, do optional/exclusions/scope hoặc launcher không cấp thư viện.
-- `NoSuchMethodError` sau nâng version: thường cần kiểm tra version mediation và binary compatibility.
-- Test chỉ fail trên CI: ngoài scope, còn xem profile, Surefire, JDK, mạng và điều kiện môi trường test.
+- `package ... does not exist` during compile: the class exists only in `test`/`runtime` scope or the dependency is undeclared for the source module.
+- `ClassNotFoundException` / `NoClassDefFoundError` at runtime: a JAR may be missing on the runtime classpath due to `optional`/`exclusions`/scope or the launcher omitting libraries.
+- `NoSuchMethodError` after a version bump: usually check version mediation and binary compatibility.
+- Tests failing only in CI: beyond scope, check profiles, Surefire, JDK, network, and test environment conditions.
 
-Không giải quyết những lỗi này bằng việc copy JAR thủ công vào source tree hoặc chỉ thêm thư viện trong cấu hình IDE, vì điều đó làm Maven build thiếu khả năng tái lập.
+Never fix these errors by manually copying JARs into the source tree or adding libraries only in IDE settings, as doing so ruins Maven build reproducibility.
 
-## 11. Quy trình 5 bước để đọc bảng đúng trong bài tập và dự án thật
+## 11. 5-step procedure to read the table accurately in exercises and real projects
 
-1. **Xác định P, A, B:** P là project cần tính scope; A là dependency trực tiếp; B là dependency do A khai báo.
-2. **Tìm scope của P→A:** lấy từ dependency của P, nếu vắng `<scope>` mặc định là compile trừ khi management thay đổi thông tin hiệu lực.
-3. **Tìm scope của A→B:** lấy từ dependency của A, có xét các quy tắc quản lý POM hiệu lực.
-4. **Tra hàng/cột trong bảng 4×4:** nếu nhận `compile`, `provided`, `runtime` hoặc `test`, tiếp tục suy ra classpath; nếu `—`, B chỉ bị loại qua nhánh đó.
-5. **Kiểm chứng Maven thực tế:** đọc `dependency:tree` của đúng project, kiểm tra optional/exclusions/management/conflict và chạy build hoặc test tương ứng.
+1. **Identify P, A, B:** P is the project whose scope you are calculating; A is the direct dependency; B is the dependency declared by A.
+2. **Find P→A's scope:** from P's dependency declaration; if `<scope>` is absent, default is `compile` unless management alters the effective value.
+3. **Find A→B's scope:** from A's dependency declaration, factoring in effective POM management rules.
+4. **Look up row/column in the 4×4 table:** if the cell gives `compile`, `provided`, `runtime`, or `test`, derive the classpaths; if `—`, B is omitted along that specific branch only.
+5. **Verify with actual Maven:** read `dependency:tree` for the target project, inspect optional/exclusions/management/conflicts, and run the corresponding build or tests.
 
-Thử tự giải:
+Try solving on your own:
 
 ```text
 P --provided--> A --runtime--> B
-Hàng provided, cột runtime => B=provided trong P
-B có ở compile/test classpath P, không ở runtime classpath chính
+Row provided, column runtime => B=provided in P
+B is on P's compile/test classpaths, not on the main runtime classpath
 ```
 
 ```text
 P --compile--> A --test--> B
-Hàng compile, cột test => B bị loại qua nhánh A
-Nếu P cần B trực tiếp, P phải khai báo dependency đúng scope
+Row compile, column test => B is omitted via branch A
+If P needs B directly, P must declare the dependency with the right scope
 ```
 
-**Kết luận:** bảng transitive dependency scope không hỏi “một artifact có scope tuyệt đối là gì”, mà hỏi **“scope của B khi nó đi đến project P theo đường P→A→B là gì?”**. Bài tập đúng là bài tập gắn scope với **từng cạnh có hướng** và kiểm tra kết quả từ project đang xét.
+**Conclusion:** the transitive dependency scope table does not ask "what is an artifact's absolute scope?", it asks **"what is B's scope when it reaches project P along path P→A→B?"**. Getting it right means associating scopes with **directed edges** and evaluating results from the perspective of the project in question.
 
-### Tài liệu chính thức
+### Official documentation
 
-- [Apache Maven — Introduction to the Dependency Mechanism, bảng scope bắc cầu](https://maven.apache.org/guides/introduction/introduction-to-dependency-mechanism.html)
+- [Apache Maven — Introduction to the Dependency Mechanism, transitive scope table](https://maven.apache.org/guides/introduction/introduction-to-dependency-mechanism.html)
 - [Apache Maven — POM Reference](https://maven.apache.org/pom.html)
 - [Apache Maven — Guide to Working with Multiple Modules](https://maven.apache.org/guides/mini/guide-multiple-modules.html)
 - [Apache Maven Dependency Plugin 3.6.1 — dependency:tree](https://maven.apache.org/plugins-archives/maven-dependency-plugin-3.6.1/tree-mojo.html)

@@ -1,227 +1,227 @@
-# Concurrent payment load
+# Concurrent Payment Load
 
-## 1. Mục tiêu: thanh toán đúng khi nhiều yêu cầu cùng đến
+## 1. Objective: Correct Payments When Multiple Requests Arrive Together
 
-**Concurrent payment load** là kiểm thử tải thanh toán khi nhiều yêu cầu thực thi chồng lấn. Trong chương **Load Testing** của module bảo mật logic nghiệp vụ, câu hỏi không chỉ là hệ thống xử lý được bao nhiêu request mỗi giây, mà còn là các quy tắc nghiệp vụ có tiếp tục được giữ khi xuất hiện tranh chấp, timeout và retry hay không.
+**Concurrent payment load** is payment load testing when multiple requests execute concurrently. In the **Load Testing** chapter of the business logic security module, the question is not only how many requests per second the system handles, but also whether business rules continue to hold under contention, timeouts, and retries.
 
-Những lỗi cần phát hiện gồm:
+Bugs to uncover include:
 
-- Hai request cùng thấy đơn chưa trả tiền rồi cùng tạo khoản thu.
-- Retry sau timeout bị hiểu thành một giao dịch mới.
-- Nội dung thanh toán khác số tiền hoặc người thụ hưởng đã được duyệt.
-- Cạnh tranh làm chi vượt số dư, vượt hạn mức hoặc ghi ledger không đầy đủ.
-- Đường xử lý nhanh dưới tải bỏ qua quyền theo đối tượng hoặc tenant.
-- API phản hồi nhanh nhưng hàng đợi tăng mãi, hoặc công việc đã tiếp nhận không được hoàn tất.
+- Two requests both seeing an unpaid order and both creating a capture.
+- A retry after timeout being interpreted as a new transaction.
+- Payment details differing from the approved amount or payee.
+- Contention causing spending beyond balance, exceeding limits, or incomplete ledger postings.
+- A fast path under load bypassing object-level or tenant-level authorization.
+- The API responding fast while queues grow indefinitely, or accepted work failing to complete.
 
-Một hệ thống trả về ít lỗi HTTP vẫn có thể thu tiền hai lần. Ngược lại, nhiều phản hồi xung đột có thể là hành vi bảo vệ đúng khi nhiều request cùng thanh toán một đơn.
+A system returning few HTTP errors can still double-charge. Conversely, many conflict responses can be proper protective behavior when multiple requests try to pay the same order.
 
-Bài học trình bày cách xây workload, quan sát kết quả tiền tệ, dùng ví dụ k6 và đối soát sau tải. Các số liệu cấu hình là minh họa cho thiết kế kiểm thử, không phải kết quả đo của hệ thống hiện tại.
+This lesson explains how to build workloads, observe monetary outcomes, use k6 examples, and run post-load reconciliation. Configured numbers illustrate test design and are not measurements of the current system.
 
-## 2. Xác định hợp đồng thanh toán trước khi tăng tải
+## 2. Define the Payment Contract Before Ramping Load
 
-Xét hệ thống có nhiều tenant, mỗi đơn cần được phê duyệt trước khi thanh toán. Hợp đồng mẫu:
+Consider a multi-tenant system where each order requires approval before payment. Sample contract:
 
-1. Actor phải có quyền thanh toán đúng đơn trong tenant phù hợp.
-2. Số tiền, loại tiền và người thụ hưởng phải khớp nội dung được phép thực hiện.
-3. Mỗi đơn có tối đa một khoản thu thành công.
-4. Retry cùng thao tác không tạo tác dụng thu tiền mới.
-5. Một key khác không cho phép thu lại đơn đã trả tiền.
-6. Trạng thái, payment operation, ledger và ý định phát lệnh phải phối hợp đúng qua transaction.
-7. Nếu chưa rõ kết quả bên ngoài do timeout, hệ thống giữ khả năng đối soát thay vì tùy tiện coi như chưa thu.
-8. Quá tải có thể làm hệ thống từ chối tiếp nhận theo hợp đồng, nhưng không được làm mất kiểm soát tiền hoặc quyền.
+1. The actor must be authorized to pay the specific order in the proper tenant.
+2. Amount, currency, and payee must match the approved details.
+3. Each order has at most one successful capture.
+4. Retrying the same operation creates no new capture effect.
+5. A different key does not allow re-capturing an already-paid order.
+6. Order state, payment operation, ledger, and command-dispatch intent must coordinate properly through transactions.
+7. When external outcomes are unclear due to timeouts, the system preserves reconcilability rather than arbitrarily assuming no capture occurred.
+8. Overload may cause the system to reject admission per contract, but must not break monetary or authorization controls.
 
-Mô hình rút gọn:
+Simplified model:
 
 ```mermaid
 stateDiagram-v2
     [*] --> APPROVED
-    APPROVED --> PAYMENT_PENDING: Claim thao tác hợp lệ
-    PAYMENT_PENDING --> PAID: Xác nhận thu tiền
-    PAYMENT_PENDING --> RECONCILING: Chưa rõ kết quả
-    RECONCILING --> PAID: Tìm được khoản thu
-    RECONCILING --> FAILED: Xác nhận thất bại cuối cùng
-    PAYMENT_PENDING --> FAILED: Thất bại cuối cùng
+    APPROVED --> PAYMENT_PENDING: Claim valid operation
+    PAYMENT_PENDING --> PAID: Confirm capture
+    PAYMENT_PENDING --> RECONCILING: Outcome unknown
+    RECONCILING --> PAID: Capture found
+    RECONCILING --> FAILED: Confirm terminal failure
+    PAYMENT_PENDING --> FAILED: Terminal failure
 ```
 
-Sơ đồ bắt đầu ở đơn đã duyệt để tập trung vào tải thanh toán. Kiểm thử bỏ phê duyệt vẫn cần có trong workload bảo mật riêng.
+The diagram starts at an approved order to focus on payment load. Testing approval bypass must still exist in a separate security workload.
 
-Sản phẩm có thể cho phép tạo lần thử mới sau thất bại cuối cùng. Khi đó phải mô tả ranh giới giữa **lần thử** và **nghĩa vụ thanh toán của đơn**: có thể có nhiều lần thử thất bại, nhưng không được có hai khoản thu thành công trái hợp đồng.
+A product may allow creating a new attempt after a terminal failure. In that case, define the boundary between an **attempt** and an **order's payment obligation**: there may be multiple failed attempts, but never two successful captures violating the contract.
 
-## 3. Phân biệt request, operation và khoản thu
+## 3. Distinguish Requests, Operations, and Captures
 
-Ba bộ đếm sau không tương đương:
+These three counters are not equivalent:
 
-| Đối tượng | Ý nghĩa | Khi retry |
+| Object | Meaning | On Retry |
 | --- | --- | --- |
-| HTTP request | Một lần client gửi yêu cầu | Có thể tăng nhiều lần |
-| Payment operation | Thao tác nghiệp vụ được hệ thống ghi nhận | Retry có thể tìm lại operation cũ |
-| Khoản thu thành công | Tác dụng tiền tệ đã xảy ra tại nhà cung cấp | Không được nhân đôi vì retry |
+| HTTP request | One client request transmission | May increment many times |
+| Payment operation | Business operation recorded by the system | Retry may look up the existing operation |
+| Successful capture | Monetary effect that occurred at the provider | Must not be duplicated by retries |
 
-Giả sử 100 request cùng thanh toán một đơn. Kết quả đúng có thể là một operation, một khoản thu và 99 phản hồi cho biết đang xử lý hoặc trả lại kết quả đã có.
+Suppose 100 requests try to pay one order concurrently. The right outcome may be one operation, one capture, and 99 responses indicating in-progress or returning the existing result.
 
-Không lấy 100 phản hồi `200` hoặc `202` làm “100 thanh toán thành công”. Cần đếm operation và khoản thu theo định danh nghiệp vụ.
+Do not treat 100 `200` or `202` responses as "100 successful payments." Count operations and captures by business identity.
 
-Idempotency key cũng có phạm vi: có thể theo tenant, principal và loại thao tác, tùy hợp đồng. Một chuỗi key trùng giữa hai tenant không tự có nghĩa là cùng một thanh toán.
+Idempotency keys also have a scope: they may be scoped by tenant, principal, and operation type depending on the contract. An identical key string across two tenants does not automatically mean the same payment.
 
-Các quy tắc sau cần được kiểm tra tách biệt:
+The following rules must be tested separately:
 
-- Cùng key, cùng nội dung: không lặp tác dụng.
-- Cùng key, khác nội dung có ý nghĩa: không thực hiện nhầm hoặc dùng nhầm kết quả.
-- Khác key, cùng đơn: vẫn giữ giới hạn một khoản thu thành công.
-- Khác đơn, các ý định hợp lệ riêng biệt: không bị gộp nhầm chỉ vì cùng số tiền.
+- Same key, same payload: do not repeat effects.
+- Same key, meaningfully different payload: do not mis-execute or reuse the wrong result.
+- Different key, same order: still enforce at most one successful capture.
+- Different orders, distinct valid intents: do not conflate them merely because they share an amount.
 
-## 4. Bất biến và tiêu chí đạt
+## 4. Invariants and Pass Criteria
 
-### 4.1. Bất biến nghiệp vụ
+### 4.1. Business Invariants
 
-| Mã | Điều kiện | Nguồn bằng chứng |
+| ID | Condition | Evidence Source |
 | --- | --- | --- |
-| C1 | Mỗi đơn tối đa một khoản thu thành công | Sổ khoản thu độc lập của nhà cung cấp mô phỏng |
-| C2 | Số tiền, loại tiền và người nhận đúng nội dung đã duyệt | Snapshot phê duyệt, operation và khoản thu |
-| C3 | Actor và tenant được phép | Principal, đối tượng và quyết định phân quyền |
-| C4 | Không trừ hoặc ghi nhận tiền nhiều lần cho cùng tác dụng | Ledger và định danh giao dịch |
-| C5 | Không chi vượt số dư hoặc giới hạn tổng hợp | Số dư, tiền giữ chỗ và hạn mức |
-| C6 | Retry hoặc giao lại thông điệp không tạo tác dụng trùng | Operation, key, outbox và consumer |
-| C7 | Đơn và các bản ghi liên quan không ở trạng thái mâu thuẫn khi hội tụ | Trạng thái, ledger và kết quả bên ngoài |
-| C8 | Công việc đã tiếp nhận có thể được truy vết và khôi phục | Operation, backlog, trạng thái đối soát |
+| C1 | At most one successful capture per order | Independent capture ledger of simulated provider |
+| C2 | Amount, currency, and recipient match approved details | Approval snapshot, operation, and capture |
+| C3 | Actor and tenant are authorized | Principal, object, and authorization decision |
+| C4 | No multiple debits or ledger postings for the same effect | Ledger and transaction identity |
+| C5 | No spending beyond balance or aggregate limit | Balance, holds/reservations, and limits |
+| C6 | Retries or message redeliveries create no duplicate effects | Operation, key, outbox, and consumer |
+| C7 | Order and related records are not inconsistent upon convergence | State, ledger, and external outcome |
+| C8 | Accepted work can be traced and recovered | Operation, backlog, and reconciliation state |
 
-Không cho phép “một tỷ lệ nhỏ thu trùng” như một ngân sách lỗi thông thường. Một vi phạm tiền tệ đã được xác nhận là thất bại về tính đúng của ca kiểm thử.
+Do not allow "a small rate of double-charging" as a routine error budget. A confirmed monetary violation is a correctness failure of the test case.
 
-### 4.2. Chỉ tiêu hiệu năng và khả năng hoàn tất
+### 4.2. Performance and Completion Metrics
 
-Chốt riêng:
+Specify separately:
 
-- Độ trễ tiếp nhận HTTP theo phân vị.
-- Thời gian từ tiếp nhận hợp lệ đến kết quả nghiệp vụ cuối.
-- Tốc độ tạo **operation mới hợp lệ**.
-- Tốc độ hoàn tất **khoản thu duy nhất**.
-- Tỷ lệ từ chối theo hợp đồng, timeout và lỗi hạ tầng.
-- Độ dài hàng đợi, tuổi công việc cũ nhất và thời gian xử lý hết sau tải.
-- Mức sử dụng tài nguyên của ứng dụng, database, worker và bộ tạo tải.
+- HTTP admission latency percentiles.
+- Time from valid admission to final business outcome.
+- Creation rate of **valid new operations**.
+- Completion rate of **unique captures**.
+- Contractual rejection rates, timeouts, and infrastructure errors.
+- Queue depth, oldest job age, and post-load drain time.
+- Resource utilization of application, database, workers, and load generator.
 
-Một ngưỡng như “p95 tiếp nhận dưới 500 ms” chỉ có ý nghĩa khi gắn với workload, môi trường, dữ liệu và cấu hình nhà cung cấp cụ thể. Không áp dụng số đó như chuẩn chung.
+A threshold like "admission p95 under 500 ms" is meaningful only when tied to a specific workload, environment, data, and provider configuration. Do not apply it as a universal benchmark.
 
-Độ trễ thấp trên toàn bộ response có thể bị chi phối bởi những request trùng được từ chối rất nhanh. Phải tách nhóm tiếp nhận mới, replay, xung đột và từ chối quá tải.
+Low overall response latency can be skewed by duplicate requests rejected very quickly. Separate new admissions, replays, conflicts, and overload rejections.
 
-## 5. Thiết kế các workload khác nhau
+## 5. Designing Distinct Workloads
 
-### 5.1. Nhiều đơn độc lập
+### 5.1. Many Independent Orders
 
-Mỗi iteration thanh toán một đơn mới đủ điều kiện. Mục tiêu là đo năng lực xử lý công việc thật khi mức tranh chấp trên một đơn thấp.
+Each iteration pays a fresh eligible order. The goal is to measure real work capacity when per-order contention is low.
 
-Nếu dùng lại các đơn đã trả tiền từ lần chạy trước, phần lớn request có thể chỉ truy vấn kết quả cũ. RPS cao lúc đó không phản ánh năng lực thanh toán mới.
+If already-paid orders from a prior run are reused, most requests may merely look up cached results. High RPS then does not reflect new-payment capacity.
 
-### 5.2. Cùng đơn, cùng key
+### 5.2. Same Order, Same Key
 
-Nhiều request dùng cùng order ID, cùng key và cùng nội dung. Mục tiêu là kiểm tra điều phối idempotency trong lúc operation đầu còn đang xử lý.
+Multiple requests use the same order ID, same key, and same payload. The goal is to test idempotency coordination while the first operation is still in flight.
 
-Đo cả thời gian chờ của request trùng và số tác dụng cuối cùng. Không chỉ thử khi khoản thu đầu đã hoàn tất, vì đường replay từ cache có thể dễ hơn đường tranh chấp ban đầu.
+Measure both duplicate wait times and final effect counts. Do not test only after the first capture finishes, because cached replay paths can be easier than initial contention paths.
 
-### 5.3. Cùng đơn, nhiều key
+### 5.3. Same Order, Multiple Keys
 
-Nhiều request dùng cùng đơn nhưng key khác nhau. Workload này kiểm tra ràng buộc nghiệp vụ ở tầng đơn, ngoài lớp lưu kết quả theo key.
+Multiple requests target the same order with different keys. This workload tests order-level business constraints beyond key-based result storage.
 
-Một kho idempotency hoạt động đúng cho từng key vẫn có thể cho phép hai khoản thu nếu mỗi key tạo một operation độc lập không được phối hợp.
+An idempotency store that works per key can still permit two captures if each key creates an uncoordinated independent operation.
 
-### 5.4. Nhiều đơn dùng chung nguồn tiền hoặc hạn mức
+### 5.4. Multiple Orders Sharing a Funding Source or Limit
 
-Mỗi đơn riêng lẻ có thể hợp lệ nhưng tổng tác động vượt số dư ví, hạn mức ngày hoặc ngân sách chung.
+Each order individually may be valid, yet their combined effect exceeds wallet balance, daily limit, or shared budget.
 
-Ví dụ, hai đơn cùng trừ 60.000 đồng từ ví có 100.000 đồng. Cần giữ giới hạn không âm và xử lý tiền giữ chỗ an toàn; chỉ kiểm tra “mỗi đơn một khoản thu” chưa đủ.
+For example, two orders each debiting 60,000 VND from a wallet with 100,000 VND. Non-negative limits and safe holds must be preserved; checking only "one capture per order" is insufficient.
 
-### 5.5. Tải pha trộn và biến thể bảo mật
+### 5.5. Mixed Load and Security Variants
 
-Sau khi hiểu từng nhóm độc lập, có thể pha trộn theo một phân bố được mô tả rõ:
+Once individual groups are understood, mix them according to a well-documented distribution:
 
-| Nhóm | Ví dụ tỷ trọng minh họa | Mục tiêu |
+| Group | Illustrative Share | Objective |
 | --- | ---: | --- |
-| Đơn mới hợp lệ | 70% | Công việc thanh toán thật |
-| Retry cùng key | 15% | Đường idempotency |
-| Nhiều key cho cùng đơn | 10% | Ràng buộc chống thu trùng |
-| Request sai quyền hoặc thiếu điều kiện | 5% | Kiểm soát nghiệp vụ dưới tải |
+| New valid orders | 70% | Real payment processing |
+| Same-key retries | 15% | Idempotency path |
+| Multiple keys on same order | 10% | Anti-double-capture constraint |
+| Unauthorized or ineligible requests | 5% | Business controls under load |
 
-Các tỷ trọng trên không phải phân bố mặc định. Tách kết quả của request cố tình không hợp lệ khỏi tỷ lệ thất bại của thanh toán hợp lệ.
+These shares are not a default distribution. Separate outcomes of intentionally invalid requests from failure rates of valid payments.
 
-Nếu chỉ dùng một đơn nóng, hệ thống có thể đang đo khả năng chờ khóa hoặc trả xung đột. Nếu chỉ dùng đơn độc lập, nó có thể không bao giờ chạm lỗi tranh chấp cần tìm.
+Using only one hot order may measure lock waiting or conflict responses. Using only independent orders may never trigger the contention bugs you need to find.
 
-## 6. Chọn mô hình tạo tải và mô tả tải thực đạt
+## 6. Choosing a Load Model and Reporting Actual Achieved Load
 
-**Mô hình đóng** giữ một tập virtual users; mỗi VU bắt đầu iteration tiếp khi iteration trước của nó xong. Khi response chậm hơn, tốc độ gửi có thể tự giảm.
+A **closed model** maintains a set of virtual users; each VU starts the next iteration when its previous one finishes. When responses slow down, send rate drops automatically.
 
-**Mô hình mở** lập lịch iteration theo tốc độ đến, tương đối độc lập với thời gian hoàn tất iteration trước. Nó phù hợp khi mục tiêu là kiểm tra hệ thống trước một arrival rate cụ thể. Xem [Grafana k6 — Open and closed models](https://grafana.com/docs/k6/latest/using-k6/scenarios/concepts/open-vs-closed/).
+An **open model** schedules iterations by arrival rate, relatively independent of previous iteration completion time. It fits when testing the system against a specific arrival rate. See [Grafana k6 — Open and closed models](https://grafana.com/docs/k6/latest/using-k6/scenarios/concepts/open-vs-closed/).
 
-Cần phân biệt:
+Distinguish:
 
 ```text
-iteration được lập lịch
-    -> iteration thực sự bắt đầu
-    -> HTTP request được gửi
-    -> operation mới được tiếp nhận
-    -> khoản thu duy nhất hoàn tất
+scheduled iteration
+    -> actually started iteration
+    -> HTTP request sent
+    -> new operation accepted
+    -> unique capture completed
 ```
 
-Một iteration có thể gửi một hoặc nhiều request. Arrival rate theo iteration không tự bằng RPS nếu trong iteration còn có đăng nhập, polling hoặc retry.
+One iteration may send one or multiple requests. Iteration arrival rate does not automatically equal RPS if an iteration also logs in, polls, or retries.
 
-Với hệ thống tương đối ổn định, có thể dùng quan hệ xấp xỉ `L = lambda * W` để ước lượng số công việc đồng thời, nhưng phải dùng cùng ranh giới đo. Không trộn tốc độ HTTP tiếp nhận với thời gian xử lý cuối của worker rồi gọi kết quả là số HTTP connection cần thiết.
+For relatively steady systems, you can approximate concurrency via `L = lambda * W`, provided you use the same measurement boundary. Do not mix HTTP admission rate with worker completion time and call the result the required HTTP connection count.
 
-Ghi lại tải cấu hình và tải thực đạt. Nếu bộ tạo tải thiếu VU, hết CPU hoặc mạng bị giới hạn, một biểu đồ latency đẹp có thể chỉ cho thấy nó chưa tạo đủ tải.
+Record both configured and actual achieved load. If the generator lacks VUs, exhausts CPU, or hits network limits, a pretty latency chart may just show it failed to generate enough load.
 
-Trong k6, `dropped_iterations` phản ánh iteration chưa được bắt đầu do giới hạn executor, như thiếu VU cho arrival-rate hoặc hết thời lượng cho nhóm iteration hữu hạn. Nó cần được đọc cùng cấu hình và trạng thái hệ thống. Xem [Grafana k6 — Dropped iterations](https://grafana.com/docs/k6/latest/using-k6/scenarios/concepts/dropped-iterations/).
+In k6, `dropped_iterations` reflects iterations that failed to start due to executor limits, such as insufficient VUs for arrival-rate or duration expiry for finite iterations. Read it alongside configuration and system state. See [Grafana k6 — Dropped iterations](https://grafana.com/docs/k6/latest/using-k6/scenarios/concepts/dropped-iterations/).
 
-## 7. Chuẩn bị dữ liệu và môi trường có thể đối soát
+## 7. Preparing Data and a Reconcilable Environment
 
-### 7.1. Dữ liệu trước tải
+### 7.1. Pre-Load Data
 
-Mỗi đơn thuộc workload hợp lệ cần có:
+Each order in the valid workload needs:
 
-- Tenant và actor có quyền thật trên đơn.
-- Phê duyệt đúng phiên bản nội dung và còn hiệu lực tại điểm quyết định theo chính sách.
-- Số tiền, loại tiền, người thụ hưởng và payment method kiểm thử.
-- Trạng thái chưa trả tiền, không có operation đang xử lý ngoài kế hoạch.
-- ID riêng cho phạm vi chạy và quan hệ với các request dự kiến.
+- Tenant and actor with genuine authorization on the order.
+- Approval matching the exact payload version and still valid at the policy decision point.
+- Amount, currency, payee, and test payment method.
+- Unpaid status, with no unexpected in-flight operations.
+- Run-scoped IDs and mappings to expected requests.
 
-Tạo trạng thái bằng luồng ứng dụng hoặc fixture bảo toàn đầy đủ quan hệ nghiệp vụ. Chỉ cập nhật `status = APPROVED` trong database có thể bỏ qua chính dữ liệu mà kiểm soát thanh toán cần.
+Create state through application flows or fixtures preserving all business relationships. Simply setting `status = APPROVED` directly in the database can bypass the very data payment controls rely on.
 
-Dùng nhóm đơn riêng cho warm-up và nhóm đo chính. Nếu warm-up đã thanh toán các đơn của nhóm đo, kết quả chính có thể chỉ còn replay hoặc xung đột.
+Use separate order sets for warm-up and primary measurement. If warm-up already paid the measurement orders, main results may show only replays or conflicts.
 
-Danh sách fixture cũng là bản kê kỳ vọng: đơn nào phải được thu, đơn nào cố tình bị từ chối, số tiền nào được phép và request nào thuộc cùng một ý định thanh toán.
+The fixture manifest is also the expected ledger: which orders should be captured, which should intentionally be rejected, what amounts are permitted, and which requests belong to the same payment intent.
 
-### 7.2. Môi trường
+### 7.2. Environment
 
-Giữ thật những thành phần bảo vệ bất biến: xác thực, phân quyền, policy phê duyệt, transaction, database, constraint, kho idempotency và worker trong phạm vi kiểm thử.
+Keep real components that protect invariants: authentication, authorization, approval policy, transactions, database, constraints, idempotency store, and in-scope workers.
 
-Dùng database cùng loại với môi trường triển khai cho các kết luận về khóa và tranh chấp. Ghi cấu hình connection pool, số instance ứng dụng, worker, cache và vị trí lưu key.
+Use the same database engine as deployment for locking and contention conclusions. Record connection pool settings, application instance count, workers, caches, and key storage locations.
 
-Một test chỉ có một instance có thể bỏ sót lỗi dùng khóa trong bộ nhớ tiến trình. Nếu triển khai nhiều instance, cần có chiến dịch phản ánh đường request đi qua chúng.
+A single-instance test can miss bugs caused by per-process in-memory locks. If deployed across multiple instances, run campaigns reflecting request routing across them.
 
-Nhà cung cấp mô phỏng nên ghi được:
+The simulated provider should record:
 
-- Số lần nhận request.
-- Operation hoặc định danh idempotency mà ứng dụng gửi.
-- Khoản thu thực sự được chấp nhận.
-- Số tiền, loại tiền, merchant và người thụ hưởng.
-- Trường hợp đã thu nhưng phản hồi bị mất.
-- Callback trùng, chậm hoặc đến khác thứ tự.
+- Request receipt counts.
+- Operation or idempotency identifiers sent by the application.
+- Actually accepted captures.
+- Amount, currency, merchant, and payee.
+- Cases captured with lost responses.
+- Duplicate, delayed, or out-of-order callbacks.
 
-Một mock luôn trả thành công ngay có thể làm operation đầu kết thúc quá nhanh, giảm cửa sổ tranh chấp và che mất hành vi retry.
+A mock that always succeeds instantaneously can finish the first operation too fast, shrinking the contention window and masking retry behavior.
 
-### 7.3. Phân bổ dữ liệu
+### 7.3. Data Allocation
 
-Với workload đơn độc lập, mỗi iteration cần được cấp một đơn mới theo kế hoạch. Không dùng phép modulo trên một danh sách nhỏ rồi vô tình biến test năng lực thanh toán mới thành test replay.
+For independent-order workloads, each iteration must receive a fresh planned order. Do not apply modulo over a small list and inadvertently turn a new-payment capacity test into a replay test.
 
-Với workload tranh chấp, lặp order ID là có chủ đích; key được giữ hoặc đổi theo nhóm. Mô tả cả phân bố thời gian: những request dùng cùng đơn có thực sự chồng lấn lúc operation còn pending hay chỉ quay lại sau khi hoàn tất?
+For contention workloads, repeating order IDs is intentional; keys are kept or rotated by group. Describe the timing distribution too: do requests targeting the same order actually overlap while pending, or arrive only after completion?
 
-Danh sách định trước giúp đối soát số công việc phải có. Đối với arrival-rate dài, cần đủ dữ liệu hoặc cơ chế cấp fixture không làm thay đổi loại workload khi danh sách cạn.
+A pre-generated manifest enables reconciling expected work. For long arrival-rate runs, provision enough data or a fixture allocation mechanism that does not change workload type when the list runs out.
 
-## 8. Ví dụ k6: một tập request hữu hạn chạy đồng thời
+## 8. k6 Example: Concurrent Finite Request Set
 
-Ví dụ dưới dùng `shared-iterations`: một tập iteration được chia cho các VU, mỗi iteration lấy một dòng dữ liệu. Nó phù hợp cho chiến dịch hữu hạn có bản kê rõ ràng; không giữ một RPS cố định.
+The example below uses `shared-iterations`: a set of iterations is shared across VUs, each taking one data row. It fits finite campaigns with an explicit manifest; it does not maintain a fixed RPS.
 
-Theo tài liệu k6, `scenario.iterationInTest` giúp chọn dòng dữ liệu riêng trong một scenario; nếu có nhiều scenario, cần phân chia dữ liệu phù hợp. Xem [Grafana k6 — Data parameterization](https://grafana.com/docs/k6/latest/examples/data-parameterization/).
+Per k6 documentation, `scenario.iterationInTest` selects a unique data row within a single scenario; with multiple scenarios, partition data appropriately. See [Grafana k6 — Data parameterization](https://grafana.com/docs/k6/latest/examples/data-parameterization/).
 
-### 8.1. Dữ liệu minh họa
+### 8.1. Illustrative Data
 
-Tệp dữ liệu của ví dụ là một mảng. Ba dòng dưới cố tình cùng dùng một đơn:
+The example data file is an array. The three rows below intentionally target the same order:
 
 ```json
 [
@@ -249,27 +249,27 @@ Tệp dữ liệu của ví dụ là một mảng. Ba dòng dưới cố tình c
 ]
 ```
 
-Đây chỉ là cấu trúc nhỏ để đọc hiểu. Workload độc lập cần nhiều order ID khác nhau; workload tranh chấp cần số lần lặp và lịch gửi phù hợp với mục tiêu.
+This is a minimal structure for readability. Independent workloads need many distinct order IDs; contention workloads need repetition counts and schedules suited to the goal.
 
-Token được ánh xạ từ nhãn actor qua biến môi trường `TEST_TOKENS_JSON`, thay vì đưa vào bản kê dữ liệu chia sẻ. Token phải hợp lệ cho môi trường kiểm thử và còn hiệu lực trong khoảng đo. Nếu test có refresh token, tính cả lưu lượng đó vào kế hoạch.
+Tokens are mapped from actor labels via the `TEST_TOKENS_JSON` environment variable rather than stored in shared data manifests. Tokens must be valid for the test environment and remain valid through the measurement window. If the test refreshes tokens, factor that traffic into the plan.
 
-### 8.2. Hợp đồng API giả định của script
+### 8.2. Assumed API Contract of the Script
 
-Ví dụ giả định:
+Illustrative assumptions:
 
-| HTTP | Code trong JSON | Ý nghĩa |
+| HTTP | JSON Code | Meaning |
 | --- | --- | --- |
-| 202 | `PAYMENT_ACCEPTED` | Tiếp nhận operation |
-| 200 | `EXISTING_OPERATION` | Trả lại operation đã có |
-| 409 | `PAYMENT_IN_PROGRESS` hoặc `ORDER_ALREADY_PAID` | Bảo vệ khỏi thao tác trùng |
-| 429 | `RATE_LIMITED` | Từ chối theo chính sách tốc độ |
-| 503 | `OVERLOADED` | Từ chối tiếp nhận theo hợp đồng quá tải |
+| 202 | `PAYMENT_ACCEPTED` | Operation accepted |
+| 200 | `EXISTING_OPERATION` | Existing operation returned |
+| 409 | `PAYMENT_IN_PROGRESS` or `ORDER_ALREADY_PAID` | Protected against duplicate operation |
+| 429 | `RATE_LIMITED` | Rejected per rate policy |
+| 503 | `OVERLOADED` | Shed per overload contract |
 
-Ba nhóm đầu trả `operationId`. Các tên endpoint và code này là ví dụ, cần sửa theo API thực tế.
+The first three groups return `operationId`. These endpoint names and codes are examples; adapt them to the real API.
 
-Script mặc định dùng cho tải bình thường: 429 hoặc 503 là ngoài kỳ vọng. Biến `ALLOW_OVERLOAD=true` chỉ bật phân loại hai phản hồi từ chối đã được hợp đồng cho phép trong chiến dịch quá tải; tiêu chí về tỷ lệ tiếp nhận và hoàn tất vẫn phải kiểm tra riêng.
+By default the script targets normal load: 429 or 503 are unexpected. Setting `ALLOW_OVERLOAD=true` only enables classifying those two contractually permitted rejections in overload campaigns; admission and completion criteria must still be checked separately.
 
-### 8.3. Script minh họa
+### 8.3. Illustrative Script
 
 ```javascript
 import http from 'k6/http';
@@ -414,51 +414,51 @@ export default function () {
 }
 ```
 
-Các giá trị `profile` nên thuộc một tập nhỏ đã xác định. Script chuẩn hóa tên endpoint và không đưa order ID hoặc key vào metric tag. Những ID cụ thể dùng trong trace hoặc log có kiểm soát; không tạo một chuỗi thời gian riêng cho từng đơn.
+Values of `profile` should come from a small defined set. The script normalizes the endpoint name and keeps order IDs and keys out of metric tags. Specific IDs belong in traces or controlled logs; do not create a separate time series per order.
 
-Header phục vụ quan sát không phải bằng chứng phân quyền. Quyền của request vẫn phải do server kiểm tra từ principal và đối tượng.
+Observability headers are not authorization evidence. Request permissions must still be enforced server-side from the principal and target object.
 
-### 8.4. Giới hạn của kết quả script
+### 8.4. Limitations of Script Results
 
-Script kiểm tra hợp đồng tiếp nhận, không chứng minh khoản thu cuối cùng đúng. Toàn bộ request có thể nhận xung đột do fixture sai, trong khi các check HTTP vẫn đạt. Bước đối soát phải xác minh số đơn hợp lệ thực sự được xử lý và hoàn tất.
+The script validates the admission contract; it does not prove final captures are correct. Every request could receive a conflict due to a broken fixture while all HTTP checks pass. Reconciliation must verify how many valid orders were actually processed and completed.
 
-Trong k6, `http_req_failed` mặc định có thể tính những phản hồi như 409 là thất bại HTTP. Đối chiếu metric đó với phân loại nghiệp vụ; không đơn giản cho phép mọi mã 409 hoặc tắt toàn bộ đo lỗi.
+In k6, `http_req_failed` may count responses like 409 as HTTP failures by default. Cross-check that metric against business classification; do not simply allow all 409s or disable all failure tracking.
 
-Ví dụ không tự retry khi timeout. Các lần gửi lại có thể được biểu diễn thành các dòng dữ liệu cùng key trong chiến dịch này. Một chiến dịch kiểm tra retry thực tế cần mô hình thời gian chờ, giới hạn lần thử và cách tìm lại operation.
+The example does not automatically retry on timeout. Retries can be modeled as additional rows with the same key in this campaign. A realistic retry campaign needs wait models, attempt caps, and operation lookup logic.
 
-`shared-iterations` cũng không bảo đảm mọi request cùng đơn chạm đúng một cửa sổ race. Dùng thêm kiểm thử tích hợp có điều khiển lịch cho race cần tái hiện ổn định, và dùng kiểm thử tải để khảo sát hành vi khi nhiều xung đột xảy ra tự nhiên.
+`shared-iterations` also does not guarantee all same-order requests hit the exact same race window. Complement it with schedule-controlled integration tests for reliably reproducing races, and use load tests to observe behavior when many conflicts happen naturally.
 
-## 9. Đo theo từng giai đoạn thay vì chỉ một biểu đồ latency
+## 9. Measure Stage by Stage Instead of One Latency Chart
 
-### 9.1. Các mốc thời gian
+### 9.1. Timeline Milestones
 
 ```text
-Client gửi
-    -> API quyết định tiếp nhận hoặc từ chối
-    -> operation chờ worker
-    -> nhà cung cấp xử lý
-    -> callback hoặc đối soát cập nhật kết quả
-    -> trạng thái và ledger hội tụ
+Client sends
+    -> API decides accept or reject
+    -> operation waits for worker
+    -> provider processes
+    -> callback or reconciliation updates outcome
+    -> state and ledger converge
 ```
 
-Các khoảng thời gian cần phân biệt:
+Intervals to distinguish:
 
-| Khoảng đo | Ý nghĩa |
+| Measurement | Meaning |
 | --- | --- |
-| HTTP request duration | Thời gian chờ response trong ranh giới HTTP đã chọn |
-| Admission latency | Thời gian đến quyết định tiếp nhận hoặc từ chối |
-| Queue wait | Thời gian operation đợi trước khi được xử lý |
-| Provider latency | Thời gian chờ hoặc tìm lại kết quả ở nhà cung cấp |
-| End-to-end completion | Thời gian từ điểm bắt đầu đã định đến kết quả nghiệp vụ cuối |
-| Drain time | Thời gian xử lý hết công việc liên quan sau khi dừng tạo tải |
+| HTTP request duration | Time waiting for response across the chosen HTTP boundary |
+| Admission latency | Time to accept/reject decision |
+| Queue wait | Time operation waits before processing starts |
+| Provider latency | Time waiting on or looking up outcome at provider |
+| End-to-end completion | Time from defined start to final business outcome |
+| Drain time | Time to finish remaining related work after stopping load |
 
-Không trừ timestamp của hai máy rồi mặc định đó là độ trễ chính xác nếu chưa kiểm soát đồng bộ đồng hồ. Dùng trace hoặc các mốc đo có nguồn thời gian phù hợp với ranh giới đang đánh giá.
+Do not subtract timestamps from two machines and assume accurate latency without controlling clock skew. Use traces or measurements from time sources appropriate to the boundary being evaluated.
 
-HTTP duration của request trả `202` không bao gồm toàn bộ thời gian hoàn tất thanh toán. API có thể rất nhanh trong khi worker đang chậm dần.
+HTTP duration of a `202` response excludes full payment completion time. The API can be very fast while workers fall steadily behind.
 
-### 9.2. Throughput và mẫu số
+### 9.2. Throughput and Denominators
 
-Ghi riêng:
+Record separately:
 
 ```text
 requestsSent
@@ -472,39 +472,39 @@ terminalBusinessFailures
 unresolvedOperations
 ```
 
-Một tỷ lệ thành công cần nói rõ mẫu số. “99% thành công” trên response không đồng nghĩa 99% đơn hợp lệ được thu đúng.
+A success rate must state its denominator. "99% success" across responses does not mean 99% of valid orders were captured correctly.
 
-Ví dụ, nếu hệ thống gửi ra 1.000 request/s nhưng 900 là replay, năng lực thanh toán mới không phải 1.000 operation/s. Cũng không lấy 100 operation mới/s làm tốc độ khoản thu hoàn tất nếu worker chỉ hoàn tất 80/s.
+For example, if the system sends 1,000 requests/s and 900 are replays, new-payment capacity is not 1,000 operations/s. Nor is 100 new operations/s the capture completion rate if workers complete only 80/s.
 
-Trong một giai đoạn ổn định, nếu tiếp nhận mới 100 operation/s nhưng hoàn tất 80 operation/s, backlog có thể tăng xấp xỉ 20 operation/s khi không có đường kết thúc khác. Bài toán phải dùng operation, không trộn số request trùng vào tốc độ đến.
+In a steady phase, if 100 new operations/s are admitted and 80 operations/s complete, backlog can grow by roughly 20 operations/s when no other terminal path exists. Calculations must use operations, not mix duplicate requests into arrival rates.
 
-### 9.3. Độ trễ và lỗi
+### 9.3. Latency and Errors
 
-Báo cáo phân vị theo nhóm kết quả và kèm số mẫu. Một p99 trên quá ít mẫu không đại diện tốt cho đuôi phân bố.
+Report percentiles by outcome group alongside sample counts. A p99 over too few samples does not represent the tail well.
 
-Timeout cần được ghi thành một kết quả chưa biết tại phía client; thời gian response bị cắt tại giới hạn timeout không phản ánh thời gian cuối cùng của operation. Tiếp tục đối soát operation thay vì loại chúng khỏi báo cáo rồi chỉ tính latency của các request nhanh.
+Timeouts must be recorded as client-side undetermined outcomes; response time truncated at the timeout limit does not reflect final operation duration. Continue reconciling those operations instead of dropping them and measuring latency only on fast requests.
 
-Với request cố tình sai quyền hoặc thiếu phê duyệt, tách nhóm khỏi thanh toán hợp lệ. Tuy vậy, mọi tác dụng tiền phát sinh từ nhóm bị cấm vẫn là lỗi nghiêm trọng về tính đúng.
+Separate intentionally unauthorized or unapproved requests from valid payments. Even so, any monetary effect arising from forbidden requests is a critical correctness failure.
 
-## 10. Đối soát sau tải là một phần bắt buộc của kiểm thử
+## 10. Post-Load Reconciliation Is Mandatory
 
-### 10.1. Chờ phạm vi công việc hội tụ
+### 10.1. Wait for In-Scope Work to Converge
 
-Sau khi ngừng tạo request:
+After stopping request generation:
 
-1. Ghi lại thời điểm kết thúc giai đoạn gửi và số request thực gửi.
-2. Cho worker, callback và đối soát tiếp tục trong thời hạn đã đặt.
-3. Theo dõi các operation, outbox và tác vụ liên quan đến tập đơn kiểm thử.
-4. Đọc trạng thái nhất quán và sổ khoản thu độc lập.
-5. So sánh với bản kê fixture và snapshot được phép.
+1. Record the send-phase end time and actual requests sent.
+2. Allow workers, callbacks, and reconciliation to continue within a set deadline.
+3. Monitor operations, outbox, and tasks related to the test order set.
+4. Read consistent state and the independent capture ledger.
+5. Compare against the fixture manifest and approved snapshots.
 
-Không cần toàn bộ hệ thống đứng yên nếu còn công việc không liên quan. Cần xác định đúng phạm vi đơn và operation của chiến dịch.
+The entire system need not be idle if unrelated work exists. Accurately scope the campaign's orders and operations.
 
-Nếu hết hạn mà vẫn có kết quả chưa rõ, báo rõ số lượng và tuổi operation. Có thể kết luận không đạt chỉ tiêu hoàn tất; chưa được tự khẳng định chúng đã thất bại tài chính hoặc không có khoản thu trùng.
+If undetermined outcomes remain at the deadline, report their count and age. You may conclude completion targets failed; do not assume they failed financially or produced no duplicate captures.
 
-### 10.2. Phát hiện thu trùng từ phía nhà cung cấp
+### 10.2. Detecting Duplicate Captures from the Provider Side
 
-SQL dưới đây minh họa trên bảng xuất dữ liệu của simulator và bảng phạm vi kiểm thử. Đây không phải schema của dự án hiện tại.
+The SQL below illustrates querying simulator export tables and a test-scope table. This is not the schema of the current project.
 
 ```sql
 WITH captures AS (
@@ -526,170 +526,170 @@ GROUP BY tenant_id, order_id
 HAVING COUNT(*) > 1;
 ```
 
-Định danh khoản thu cần đủ phạm vi của nhà cung cấp, chẳng hạn cả provider account và charge ID. Không đếm mỗi lần giao lại callback như một khoản thu mới.
+Capture identity must cover full provider scope, such as both provider account and charge ID. Do not count each callback redelivery as a new capture.
 
-Đối chiếu toàn bộ khoản thu liên quan đến tập đơn, không chỉ những dòng vô tình có đúng header run ID. Một retry hoặc callback thiếu header quan sát vẫn có thể gây thu trùng.
+Reconcile all captures associated with the order set, not only rows carrying the run ID header. A retry or callback missing observability headers can still cause double capture.
 
-Với fixture mới, mỗi đơn chưa có khoản thu trước chiến dịch. Nếu buộc dùng lại dữ liệu, lưu baseline và phân biệt tác dụng trước, trong và sau chiến dịch.
+With a fresh fixture, each order has zero captures prior to the campaign. If data reuse is unavoidable, record a baseline and separate effects before, during, and after the campaign.
 
-Dữ liệu xuất cần liên kết đúng operation với khoản thu; không chỉ tin một trường order ID tự khai mà không đối chiếu quan hệ và tài khoản tích hợp.
+Exported data must accurately link operations to captures; do not trust a self-reported order ID field without verifying relationships and integration accounts.
 
-### 10.3. Đối chiếu nội dung được phép
+### 10.3. Reconciling Authorized Details
 
-Với mỗi khoản thu, xác minh:
+For each capture, verify:
 
 ```text
 actual.amount   = approvedSnapshot.amount
 actual.currency = approvedSnapshot.currency
 actual.payee    = approvedSnapshot.payee
-actual.tenant   = tenant được phép
+actual.tenant   = authorized tenant
 ```
 
-Nếu nhà cung cấp trừ phí từ tiền nhận ròng, phân biệt số tiền thu từ khách với số tiền thực nhận sau phí. Không so sánh nhầm gross và net rồi báo sai lệch giả.
+If the provider deducts fees from net proceeds, distinguish gross customer charge from net settled amount. Do not compare gross against net and report false mismatches.
 
-Kiểm tra cả dữ liệu phê duyệt còn phù hợp tại điểm chấp nhận thao tác và snapshot operation không bị sửa ngoài ý muốn sau đó.
+Also verify that approval data remained valid when the operation was accepted and the operation snapshot was not unintentionally altered afterward.
 
-### 10.4. Đối chiếu ledger và trạng thái
+### 10.4. Reconciling Ledger and State
 
-Các quan hệ cần kiểm tra:
+Relations to verify:
 
-- Mỗi khoản thu thật có đúng tác dụng ghi nhận tương ứng trong ledger.
-- Giao lại callback không tạo thêm một tác dụng ledger.
-- Đơn `PAID` gắn với khoản thu đã được xác nhận phù hợp.
-- Không có đơn được báo chưa trả tiền trong khi khoản thu thật bị bỏ quên sau thời hạn hội tụ.
-- Không có tiền giữ chỗ bị tiêu thụ hoặc giải phóng hai lần.
-- Tổng các ngăn tiền và dòng qua ranh giới khớp mô hình kế toán theo từng loại tiền.
+- Each real capture has the exact corresponding ledger effect.
+- Callback redeliveries create no extra ledger effect.
+- `PAID` orders link to confirmed matching captures.
+- No order is reported unpaid while a real capture sits neglected past the convergence deadline.
+- No hold/reservation is consumed or released twice.
+- Bucket totals and cross-boundary flows balance per currency under the accounting model.
 
-Ledger cân bằng tổng vẫn có thể chứa hai lần trừ và hai lần cộng trùng. Kiểm tra thêm định danh nghiệp vụ và biến động đúng của từng tài khoản.
+A ledger whose totals balance can still contain two duplicate debits and two duplicate credits. Also check business identifiers and per-account movements.
 
-### 10.5. Đối chiếu khả năng hoàn tất
+### 10.5. Reconciling Completion Capability
 
-Trong workload không chủ động gây lỗi, simulator luôn thành công và không cho phép từ chối quá tải, mỗi đơn hợp lệ dự kiến phải có đúng một khoản thu sau khi hội tụ.
+In fault-free workloads where the simulator always succeeds and overload rejections are disallowed, every expected valid order should have exactly one capture after convergence.
 
-Trong workload quá tải có cho phép từ chối tiếp nhận, tách:
+In overload workloads permitting admission rejection, separate:
 
-- Công việc được xác nhận đã tiếp nhận.
-- Request bị từ chối theo hợp đồng.
-- Request timeout hoặc mất phản hồi, cần truy ra kết quả thật.
+- Work confirmed accepted.
+- Requests rejected per contract.
+- Timed-out or lost-response requests requiring resolution of true outcomes.
 
-Một request timeout có thể đã được tiếp nhận và thu tiền. Không loại đơn đó khỏi đối soát chỉ vì client không thấy `202`.
+A timed-out request may have been accepted and captured. Do not exclude that order from reconciliation just because the client never saw `202`.
 
-Nếu mọi request chỉ nhận xung đột nhưng các đơn mới không có khoản thu nào, kiểm thử không đạt mục tiêu hoàn tất dù bộ check HTTP có thể xanh.
+If every request received conflicts while new orders produced zero captures, the test fails completion objectives even if HTTP checks are green.
 
-## 11. Chủ động gây lỗi khi có tải
+## 11. Injecting Faults Under Load
 
-Sau khi có baseline không lỗi, thêm từng loại lỗi để hiểu nguyên nhân thay vì bật tất cả cùng lúc.
+After establishing a fault-free baseline, introduce one fault type at a time to isolate root causes rather than enabling all at once.
 
-| Tình huống | Kỳ vọng về tính đúng | Dấu hiệu cần quan sát |
+| Scenario | Correctness Expectation | Signals to Observe |
 | --- | --- | --- |
-| Nhà cung cấp chậm | Không cho request sau tạo khoản thu độc lập trái phép | Operation pending, lock wait và số khoản thu |
-| Đã thu nhưng mất phản hồi | Retry hoặc đối soát tìm lại kết quả, không thu thêm | Định danh gửi sang provider và charge ID |
-| API commit rồi mất response | Client retry liên kết đúng operation đã có | Request ID, key và operation |
-| Worker chết sau gửi lệnh | Giao lại công việc không nhân tác dụng | Outbox, số lần gửi và sổ khoản thu |
-| Cache idempotency chậm hoặc không khả dụng | Cơ chế thay thế hoặc từ chối vẫn bảo vệ bất biến | Lỗi cache, operation và constraint dữ liệu |
-| Khóa phân tán hết TTL khi operation còn chạy | Không có chủ thể thứ hai tạo tác dụng trùng | Vòng đời khóa và tính duy nhất của khoản thu |
-| Read replica trễ | Quyết định cuối không dựa vào dữ liệu cũ theo cách cho phép thu trùng | Nguồn đọc, claim và trạng thái ghi |
-| Nhà cung cấp giới hạn tốc độ | Retry có kiểm soát, không làm backlog tăng ngoài khả năng khôi phục | Tốc độ thử lại và tuổi công việc |
-| Chạy nhiều instance | Kiểm soát không phụ thuộc khóa riêng trong một tiến trình | Phân bố request và kết quả theo instance |
+| Slow provider | Do not let later requests create unauthorized independent captures | Pending operations, lock waits, capture counts |
+| Captured but response lost | Retry or reconciliation recovers outcome without charging again | Identifiers sent to provider and charge IDs |
+| API commits then loses response | Client retry links to existing operation | Request ID, key, and operation |
+| Worker crashes after sending command | Task redelivery does not duplicate effect | Outbox, send counts, capture ledger |
+| Idempotency cache slow or down | Fallback or rejection still protects invariants | Cache errors, operations, data constraints |
+| Distributed lock TTL expires while operation runs | No second actor creates duplicate effect | Lock lifecycle and capture uniqueness |
+| Read replica lag | Final decision does not rely on stale reads allowing double capture | Read source, claim, and write state |
+| Provider rate-limits | Controlled retries without unrecoverable backlog growth | Retry rate and job age |
+| Multi-instance execution | Controls do not rely on single-process locks | Per-instance request distribution and outcomes |
 
-Một lock có TTL không tự bảo đảm thao tác cũ đã dừng khi khóa hết hạn. Bài kiểm thử cần kéo dài bước bên ngoài hoặc điều khiển lỗi để kiểm tra trường hợp đó; chỉ xác minh “đã gọi acquire lock” là chưa đủ.
+A TTL lock does not guarantee the old operation stopped when the lock expired. Tests must lengthen external steps or inject faults to verify that case; checking only that "acquire lock was called" is insufficient.
 
-Không đổi idempotency key gửi sang provider sau mỗi timeout của cùng operation. Nếu cần thử lại bằng một operation mới sau thất bại cuối cùng, điều kiện cho phép phải rõ và có bằng chứng rằng lần trước không còn kết quả chưa xác định.
+Do not change the idempotency key sent to the provider after each timeout of the same operation. If retrying via a new operation after terminal failure is allowed, conditions must be explicit with evidence that no undetermined outcome remains from the prior attempt.
 
-Một chiến dịch cố tình gây timeout sẽ có tiêu chí phân loại lỗi truyền tải khác script baseline. Kết quả quyết định vẫn là các bất biến tài chính, khả năng tìm lại trạng thái và giới hạn thời gian khôi phục.
+An intentional timeout campaign will classify transport errors differently from baseline scripts. Decisive pass criteria remain financial invariants, state recoverability, and recovery time bounds.
 
-## 12. Quy trình thực hiện một chiến dịch có thể so sánh
+## 12. Workflow for a Comparable Campaign
 
-| Giai đoạn | Việc chính | Điều cần ghi |
+| Phase | Key Work | What to Record |
 | --- | --- | --- |
-| Chốt giả thuyết | Chọn năng lực đơn mới, tranh chấp hoặc khôi phục | Workload, bất biến và tiêu chí đạt |
-| Chuẩn bị | Tạo fixture và bản kê; kiểm tra token, quyền, approval | Tập đơn, key, snapshot và baseline |
-| Smoke | Gửi ít request để xác minh hợp đồng và đối soát | Kết quả từng bước và dữ liệu cuối |
-| Warm-up | Làm ổn định các thành phần cần thiết bằng dữ liệu riêng | Thời gian và phạm vi loại khỏi phép đo |
-| Tăng tải | Tăng từng mức theo cùng workload | Tải đặt, tải thực đạt và tài nguyên |
-| Giữ mức | Đo ở trạng thái đủ ổn định | Phân vị, backlog, throughput và lỗi |
-| Giảm hoặc dừng gửi | Quan sát hệ thống xử lý công việc còn lại | Drain time và operation chưa rõ |
-| Đối soát | So bản kê, provider, ledger và trạng thái | Vi phạm bất biến và số công việc hoàn tất |
-| Lưu bằng chứng | Giữ cấu hình và dữ liệu tái hiện | Phiên bản mã, môi trường, seed và run ID |
+| Lock hypothesis | Pick new-order capacity, contention, or recovery | Workload, invariants, pass criteria |
+| Preparation | Create fixtures and manifests; verify tokens, permissions, approvals | Order set, keys, snapshots, baseline |
+| Smoke | Send small batch to verify contract and reconciliation | Step outcomes and final data |
+| Warm-up | Stabilize required components using dedicated data | Duration and scope excluded from metrics |
+| Ramp up | Increase steps under the same workload | Target load, actual load, resources |
+| Steady hold | Measure at a sufficiently steady state | Percentiles, backlog, throughput, errors |
+| Ramp down / stop | Observe system draining remaining work | Drain time and undetermined operations |
+| Reconcile | Compare manifest, provider, ledger, and state | Invariant violations and completed work |
+| Preserve evidence | Save configuration and reproduction data | Code version, environment, seed, run ID |
 
-Một số chiến dịch riêng có thể tập trung vào burst hoặc thời gian dài:
+Specialized campaigns may focus on bursts or endurance:
 
-- **Burst:** tăng số request cùng đơn trong lúc operation còn pending để khảo sát tranh chấp.
-- **Soak:** chạy đủ dài để quan sát backlog tích lũy, dữ liệu idempotency, cache và giữ chỗ không được giải phóng.
-- **Recovery:** dừng gây lỗi rồi đo hệ thống có xử lý hết công việc đã nhận trong thời hạn hay không.
+- **Burst:** spike same-order requests while operations are pending to probe contention.
+- **Soak:** run long enough to observe backlog accumulation, idempotency data growth, caches, and unreleased holds.
+- **Recovery:** stop fault injection and measure whether accepted work finishes within the deadline.
 
-Khi thay đổi workload, số instance, pool, provider latency hoặc chính sách retry, ghi lại như một biến độc lập. Không gọi hai kết quả là cải thiện chỉ vì cấu hình sau đã giảm số công việc mới cần làm.
+When changing workload, instance count, pool size, provider latency, or retry policy, log it as an independent variable. Do not call two runs an improvement if the second configuration simply reduced new work required.
 
-Nếu tăng tải đến mức phát hiện thu trùng hoặc sai số tiền, lưu trạng thái và chuyển sang tái hiện ở mức nhỏ hơn. Một ca hồi quy có lịch thực thi rõ sẽ hữu ích hơn việc tiếp tục tạo nhiều sai lệch giống nhau.
+If ramping load uncovers double capture or wrong amounts, preserve state and pivot to a smaller reproduction. A regression test with an explicit execution schedule is more useful than repeatedly generating identical discrepancies.
 
-## 13. Đọc kết quả theo nguyên nhân
+## 13. Reading Results by Root Cause
 
-### 13.1. RPS cao nhưng khoản thu mới thấp
+### 13.1. High RPS but Low New Captures
 
-Có thể workload chủ yếu là replay, xung đột hoặc từ chối nhanh. Kiểm tra số đơn mới, operation mới và khoản thu duy nhất trước khi kết luận tăng năng lực.
+The workload may consist mostly of replays, conflicts, or fast rejections. Check new orders, new operations, and unique captures before claiming higher capacity.
 
-### 13.2. HTTP nhanh nhưng backlog tăng
+### 13.2. Fast HTTP but Growing Backlog
 
-Có thể API chỉ đẩy việc sang worker. So tốc độ tiếp nhận operation với tốc độ kết thúc, tuổi công việc và drain time. Hệ thống chưa đạt năng lực bền vững ở mức đó nếu backlog tiếp tục tăng.
+The API may simply be offloading work to workers. Compare operation admission rate against completion rate, job age, and drain time. The system has not reached sustainable capacity at that rate if backlog keeps rising.
 
-### 13.3. Latency tăng trên đơn nóng
+### 13.3. Rising Latency on Hot Orders
 
-Có thể có chờ khóa, truy vấn lặp hoặc nhiều request cùng chờ một operation. Kiểm tra lock wait, pool và thời gian từng giai đoạn.
+Look for lock waits, repeated queries, or many requests waiting on one operation. Inspect lock waits, pools, and per-stage durations.
 
-Việc chuyển sang trả kết quả đang xử lý có thể giảm chờ HTTP, nhưng vẫn phải giữ cơ chế phối hợp tạo tác dụng ở backend.
+Switching to returning in-progress responses may reduce HTTP waits, yet backend coordination for effect creation must still hold.
 
-### 13.4. Request lỗi nhưng nhà cung cấp có khoản thu
+### 13.4. Request Failed Yet Provider Shows a Capture
 
-Có thể commit hoặc tác dụng bên ngoài đã xảy ra trước khi mất response. Cần truy operation và kiểm tra retry; không tự tạo khoản thu mới để “bù request thất bại”.
+Commit or external side effects may have occurred before response loss. Trace the operation and inspect retries; do not create a new capture to "compensate for a failed request."
 
-### 13.5. Thu trùng chỉ khi nhiều instance
+### 13.5. Double Capture Only Across Multiple Instances
 
-Có thể kiểm soát dùng trạng thái riêng của từng instance hoặc cache không có ràng buộc đủ mạnh. Giảm test về hai instance, một đơn và vài request để tìm cửa sổ lỗi.
+Controls may rely on per-instance local state or weakly constrained caches. Shrink the test to two instances, one order, and a few requests to pinpoint the race window.
 
-### 13.6. Nhiều dropped iterations nhưng server còn nhẹ
+### 13.6. High Dropped Iterations While Server Is Idle
 
-Có thể bộ tạo tải thiếu VU, bão hòa CPU, thiếu dữ liệu hoặc script làm quá nhiều công việc cục bộ. Chưa đủ cơ sở kết luận hệ thống đã đạt giới hạn xử lý.
+The generator may lack VUs, saturate CPU, lack data, or do too much local script work. There is insufficient basis to claim the system hit its processing limit.
 
-### 13.7. Tải hợp lệ bị ảnh hưởng bởi nhóm tranh chấp
+### 13.7. Valid Load Degraded by Contention Traffic
 
-Theo dõi riêng độ trễ và tỷ lệ hoàn tất của tenant hoặc nhóm đơn độc lập. Một số đơn nóng không nên làm mất hoàn toàn khả năng xử lý công việc hợp lệ khác ngoài chính sách cách ly đã công bố.
+Monitor latency and completion rate separately for independent tenants or order groups. Hot orders should not completely starve other valid work outside stated isolation policies.
 
-Kiểm soát tốc độ theo tài khoản hoặc tenant, giới hạn công việc đang chờ và cơ chế chống retry dồn dập có thể giúp bảo vệ năng lực phục vụ. Cần kiểm thử tác dụng của chúng bằng workload phù hợp, không chỉ thêm cấu hình rồi giả định có hiệu quả.
+Per-account or per-tenant rate controls, pending-work caps, and retry-storm protections help preserve service capacity. Test their effects with proper workloads rather than adding config and assuming it works.
 
-## 14. Hướng cải thiện gắn với bằng chứng
+## 14. Evidence-Backed Improvements
 
-Tùy nguyên nhân, thay đổi có thể gồm:
+Depending on root cause, changes may include:
 
-- Claim trạng thái và phiên bản nguyên tử trước khi tạo operation.
-- Ràng buộc dữ liệu cho phép ngăn các thao tác đang hoạt động hoặc kết quả thành công xung đột theo hợp đồng.
-- Gắn key và fingerprint với đúng phạm vi, đồng thời giữ định danh operation ổn định khi retry.
-- Lưu snapshot nội dung đã được phép thay vì đọc lại dữ liệu có thể đổi sau phê duyệt.
-- Đặt quyền theo đối tượng và tenant tại ranh giới tạo tác dụng.
-- Ghi thay đổi nghiệp vụ với ý định phát lệnh trong cùng transaction khi kiến trúc dùng outbox.
-- Thiết kế consumer, ledger và tích hợp provider chịu được giao lại.
-- Giữ transaction database ngắn, tránh giữ khóa trong suốt một lời gọi mạng chậm khi không có thiết kế phù hợp.
-- Tách năng lực API, worker và provider; điều chỉnh concurrency theo nút nghẽn đã đo.
-- Từ chối tiếp nhận có kiểm soát khi không còn khả năng hoàn tất trong giới hạn đã công bố.
+- Atomic state and version claims before creating operations.
+- Data constraints preventing conflicting active operations or successful outcomes per contract.
+- Properly scoping keys and fingerprints while keeping operation IDs stable across retries.
+- Persisting snapshots of authorized details rather than re-reading mutable post-approval data.
+- Enforcing object-level and tenant-level authorization at the effect-creation boundary.
+- Writing business changes and dispatch intent in the same transaction under outbox architectures.
+- Making consumers, ledgers, and provider integrations tolerant of redelivery.
+- Keeping database transactions short, avoiding holding locks across slow network calls without suitable design.
+- Decoupling API, worker, and provider capacity; tuning concurrency to measured bottlenecks.
+- Shedding load controllably when unable to complete within published bounds.
 
-Một unique constraint theo key client chưa đủ thay cho ràng buộc theo nghĩa vụ thanh toán. Một transaction cũng chưa đủ nếu hai transaction vẫn cùng đọc trạng thái cũ rồi tạo hai thao tác không xung đột ở database.
+A unique constraint on client key alone does not substitute for constraints on the payment obligation. A transaction alone also falls short if two transactions both read stale state and insert non-conflicting database records.
 
-Sau thay đổi, chạy lại chiến dịch cùng điều kiện cần so sánh, kiểm tra cả hiệu năng và đối soát. Cải thiện tốc độ không được đánh đổi bằng việc bỏ kiểm tra phê duyệt, quyền hoặc tính duy nhất.
+After changes, re-run the campaign under comparable conditions, checking both performance and reconciliation. Speedups must never trade away approval checks, authorization, or uniqueness.
 
-## 15. Checklist cho concurrent payment load
+## 15. Checklist for Concurrent Payment Load
 
-Một thiết kế kiểm thử đủ cơ sở cần trả lời được:
+A well-grounded test design must answer:
 
-- “Thành công” đang đếm response, operation hay khoản thu thực tế?
-- Đã tách đơn độc lập, cùng key, khác key cùng đơn và nguồn tiền dùng chung chưa?
-- Dữ liệu hợp lệ có phê duyệt đúng nội dung, đúng quyền và đúng tenant không?
-- Tải đặt và tải thực đạt khác nhau bao nhiêu, có iteration chưa bắt đầu không?
-- Request cùng đơn có thực sự chồng lấn trong lúc pending không?
-- Có đo riêng độ trễ tiếp nhận, thời gian hoàn tất và drain time không?
-- Có giữ số tiền, loại tiền và người thụ hưởng đúng snapshot được phép không?
-- Có đối soát sổ khoản thu độc lập, ledger, giữ chỗ và trạng thái không?
-- Có kiểm tra retry sau mất phản hồi và hoạt động qua nhiều instance không?
-- Có phân biệt từ chối quá tải hợp lệ với thất bại hoặc kết quả chưa xác định không?
-- Có phát hiện trường hợp mọi request trả xung đột nhưng không có đơn mới nào hoàn tất không?
-- Có đủ bằng chứng để rút một lỗi dưới tải thành ca hồi quy nhỏ và tái hiện được không?
+- Is "success" counting responses, operations, or actual captures?
+- Have independent orders, same-key, different-key same-order, and shared-funding workloads been separated?
+- Do valid fixtures carry valid approvals, permissions, and tenant bindings?
+- How much do configured and actual load differ, and were any iterations dropped?
+- Did same-order requests actually overlap while pending?
+- Are admission latency, completion time, and drain time measured separately?
+- Are amount, currency, and payee preserved against the authorized snapshot?
+- Are the independent capture ledger, ledger postings, holds, and states reconciled?
+- Were retries after lost responses and multi-instance execution tested?
+- Are valid overload rejections separated from failures and undetermined outcomes?
+- Are cases detected where every request gets a conflict while zero new orders complete?
+- Is there enough evidence to distill a load bug into a small reproducible regression test?
 
-Kết quả cần chứng minh rằng hệ thống tiếp nhận và hoàn tất được một mức công việc xác định, trong khi mỗi khoản thu vẫn có đúng nguồn cho phép, đúng nội dung và đúng số lần theo quy tắc nghiệp vụ.
+Results must demonstrate that the system admits and completes a defined volume of work while each capture comes from an authorized source, matches approved details, and executes the exact number of times permitted by business rules.

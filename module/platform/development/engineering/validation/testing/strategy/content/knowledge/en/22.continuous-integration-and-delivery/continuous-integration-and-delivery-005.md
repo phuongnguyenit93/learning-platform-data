@@ -1,434 +1,434 @@
-# Tách lỗi sản phẩm, lỗi kiểm thử và lỗi hạ tầng trong kết quả pipeline
+# Separating Product Defects, Test Defects, and Infrastructure Failures in Pipeline Results
 
-Khi pipeline CI/CD thất bại, trạng thái màu đỏ chỉ cho biết một bước không hoàn tất theo điều kiện đã đặt. Nó chưa cho biết nguyên nhân nằm ở sản phẩm, mã kiểm thử hay hạ tầng chạy kiểm thử. Nếu nhóm kết luận quá sớm, lỗi sản phẩm có thể bị gắn nhãn “CI chập chờn”, lỗi kiểm thử có thể làm chặn phát hành không cần thiết, còn sự cố hạ tầng có thể bị sửa bằng cách thay đổi mã ứng dụng.
+When a CI/CD pipeline fails, the red status only indicates that a step did not finish under its configured conditions. It does not reveal whether the root cause lies in the product, the test code, or the testing infrastructure. If a team jumps to conclusions too early, a real product bug may be dismissed as "flaky CI", a broken test may block a release unnecessarily, or an infrastructure outage may trigger misguided changes to application code.
 
-Phân loại đúng cần dựa trên bằng chứng và khả năng tái hiện trong điều kiện được kiểm soát. Mục tiêu là xác định điều gì đã thất bại, phạm vi bị ảnh hưởng, ai cần hành động và liệu pipeline có đủ bằng chứng để tiếp tục hay không. Một kết quả chưa rõ nguyên nhân phải được giữ ở trạng thái chưa xác định hoặc cần điều tra; không nên tự động coi đó là lỗi sản phẩm, lỗi kiểm thử hay lỗi hạ tầng.
+Accurate triage requires evidence and controlled reproducibility. The objective is to identify what failed, the blast radius, who needs to act, and whether the pipeline has enough evidence to proceed. An outcome whose cause remains unclear must stay marked as unknown or under investigation; never automatically assume it is a product defect, test defect, or infrastructure failure.
 
-## 1. Ba nhóm nguyên nhân chính
+## 1. Three Main Cause Categories
 
-### Lỗi sản phẩm (product defect)
+### Product Defect
 
-Lỗi sản phẩm xảy ra khi phần mềm hoặc cấu hình thuộc phạm vi sản phẩm không đáp ứng yêu cầu, hợp đồng, quy tắc nghiệp vụ hoặc thuộc tính chất lượng đã xác định. Lỗi có thể nằm trong mã ứng dụng, cấu hình sản phẩm, migration, schema, thuật toán, quyền truy cập hoặc cách xử lý lỗi.
+A product defect occurs when software or configuration owned by the product fails to meet requirements, contracts, business rules, or defined quality attributes. The fault may lie in application code, product config, migrations, schemas, algorithms, access controls, or error handling.
 
-Ví dụ:
+Examples:
 
-- API trả về `200 OK` nhưng số tiền được tính sai.
-- Người dùng không có quyền vẫn xóa được tài nguyên.
-- Consumer xử lý cùng một thông điệp hai lần và tạo hai giao dịch.
-- Ứng dụng không phục hồi sau khi phụ thuộc bị timeout.
-- Một thay đổi làm hỏng tương thích với consumer đang được hỗ trợ.
+- An API returns `200 OK` yet calculates the wrong amount.
+- An unauthorized user can still delete a resource.
+- A consumer processes the same message twice and creates two transactions.
+- The application fails to recover after a dependency timeout.
+- A change breaks compatibility with a supported consumer.
 
-Lỗi sản phẩm có thể chỉ xuất hiện ở một điều kiện hiếm, tải cao hoặc thứ tự sự kiện cụ thể. Việc không tái hiện được ngay không đủ để kết luận đó không phải lỗi sản phẩm.
+Product defects may appear only under rare conditions, high load, or specific event ordering. Being unable to reproduce immediately does not prove it is not a product defect.
 
-### Lỗi kiểm thử (test defect)
+### Test Defect
 
-Lỗi kiểm thử xảy ra khi mã, dữ liệu, cấu hình hoặc giả định của chính hoạt động kiểm thử không đúng. Test có thể kiểm tra sai yêu cầu, tạo dữ liệu không hợp lệ, sử dụng assertion sai, phụ thuộc thứ tự chạy hoặc thao tác với giao diện theo cách không còn phù hợp.
+A test defect occurs when the code, data, configuration, or assumptions of the test itself are incorrect. A test might check outdated requirements, generate invalid data, assert the wrong condition, depend on execution order, or interact with a UI in an obsolete way.
 
-Ví dụ:
+Examples:
 
-- Assertion mong đợi trạng thái `PENDING` trong khi tiêu chí hiện hành yêu cầu `PROCESSING`.
-- Test dùng dữ liệu hết hạn nhưng lại kỳ vọng giao dịch được chấp nhận.
-- Mock trả về phản hồi không thể xuất hiện theo hợp đồng thật.
-- Test UI tìm phần tử theo selector đã đổi dù hành vi người dùng vẫn đúng.
-- Test không dọn dữ liệu nên lần chạy sau thất bại do bản ghi trùng.
+- An assertion expects `PENDING` when current requirements mandate `PROCESSING`.
+- A test supplies expired data while expecting the transaction to succeed.
+- A mock returns a response impossible under the real contract.
+- A UI test looks up an element by a changed selector even though user behavior works.
+- A test fails to clean up data, causing the next run to fail on duplicate records.
 
-Lỗi kiểm thử không có nghĩa sản phẩm chắc chắn đúng. Khi phát hiện test sai, nhóm vẫn cần xác định liệu có một lỗi sản phẩm độc lập đang bị che khuất hay không.
+A test defect does not prove the product is bug-free. When a faulty test is found, the team must still verify whether an independent product defect is being masked underneath.
 
-### Lỗi hạ tầng (infrastructure failure)
+### Infrastructure Failure
 
-Lỗi hạ tầng xảy ra khi môi trường hoặc dịch vụ hỗ trợ pipeline không cung cấp điều kiện cần thiết để build, triển khai hoặc thực thi kiểm thử. Phạm vi có thể gồm runner, mạng, registry, kho artifact, database thử nghiệm, broker, container runtime, secret manager, DNS hoặc dịch vụ phụ thuộc của môi trường.
+An infrastructure failure occurs when the environment or supporting pipeline services fail to provide the conditions needed to build, deploy, or execute tests. Scope may include runners, networks, registries, artifact stores, test databases, brokers, container runtimes, secret managers, DNS, or environment dependencies.
 
-Ví dụ:
+Examples:
 
-- Runner hết dung lượng đĩa hoặc bị dừng giữa chừng.
-- Không tải được dependency do registry tạm thời không sẵn sàng.
-- Database test không thể kết nối vì DNS hoặc chứng thư hết hạn.
-- Container không khởi động vì node thiếu tài nguyên.
-- Secret của môi trường kiểm thử hết hạn hoặc bị thu hồi ngoài dự kiến.
+- A runner runs out of disk space or terminates mid-job.
+- Dependencies fail to download due to temporary registry unavailability.
+- The test database is unreachable due to DNS or an expired certificate.
+- A container fails to start because a node lacks resources.
+- Test environment secrets expire or are unexpectedly revoked.
 
-Lỗi hạ tầng có thể làm test thất bại trước khi mã sản phẩm được thực thi. Tuy nhiên, cấu hình hạ tầng nằm trong phạm vi sản phẩm hoặc cấu hình triển khai do ứng dụng sở hữu có thể được xem là lỗi sản phẩm. Cần xác định ranh giới trách nhiệm trước khi phân loại.
+Infrastructure failures can fail a test before product code even runs. However, infrastructure or deployment configs owned by the application may be considered product defects. Clarify ownership boundaries before classifying.
 
-## 2. Phân biệt nguyên nhân với triệu chứng
+## 2. Distinguishing Root Causes from Symptoms
 
-Thông báo lỗi là triệu chứng quan sát được, không nhất thiết là nguyên nhân gốc.
+An error message is an observed symptom, not necessarily the root cause.
 
-| Triệu chứng | Những khả năng cần điều tra |
+| Symptom | Possibilities to Investigate |
 | --- | --- |
-| HTTP 500 | Lỗi logic sản phẩm, dữ liệu không hợp lệ, dependency lỗi, cấu hình sai hoặc test tạo trạng thái không đúng |
-| Timeout | Hiệu năng sản phẩm, deadlock, runner quá tải, mạng chập chờn hoặc timeout test đặt quá ngắn |
-| Không tìm thấy phần tử UI | Giao diện thay đổi ngoài dự kiến, selector lỗi thời, render chậm hoặc môi trường dùng sai build |
-| Build không tải được thư viện | Registry/ mạng lỗi, thông tin xác thực, phiên bản dependency không tồn tại hoặc cấu hình build sai |
-| Test thất bại chỉ khi chạy song song | Race condition sản phẩm, dữ liệu test dùng chung, tài nguyên hạ tầng dùng chung hoặc test phụ thuộc thứ tự |
-| Test chạy lại thì đạt | Lỗi thoáng qua trong sản phẩm, test không ổn định, dữ liệu biến động hoặc sự cố hạ tầng tạm thời |
+| HTTP 500 | Product logic bug, invalid data, broken dependency, bad config, or test creating invalid state |
+| Timeout | Product performance issue, deadlock, overloaded runner, flaky network, or overly short test timeout |
+| UI element not found | Unexpected UI change, stale selector, slow rendering, or wrong build deployed in environment |
+| Build cannot download libraries | Registry/network failure, bad credentials, nonexistent dependency version, or wrong build config |
+| Test fails only in parallel runs | Product race condition, shared test data, shared infrastructure resources, or order-dependent test |
+| Test passes on retry | Transient product bug, unstable test, shifting data, or temporary infrastructure glitch |
 
-Không nên phân loại chỉ dựa vào tên exception hoặc một dòng log cuối cùng. Ví dụ `Connection refused` có thể do dịch vụ sản phẩm không khởi động, test trỏ sai cổng, container bị dừng hoặc mạng nội bộ bị chặn. Cần kiểm tra chuỗi sự kiện trước khi kết luận.
+Never classify based purely on an exception name or the final log line. For instance, `Connection refused` could mean the product service failed to boot, the test pointed to the wrong port, the container crashed, or internal networking blocked traffic. Examine the full event sequence before concluding.
 
-## 3. Bằng chứng cần thu thập trước khi phân loại
+## 3. Evidence to Collect Before Classifying
 
-Mỗi lần pipeline thất bại nên giữ đủ thông tin để tái dựng điều kiện chạy. Các bằng chứng quan trọng gồm:
+Every failed pipeline run should preserve enough information to reconstruct execution conditions. Key evidence includes:
 
-- **Định danh lần chạy:** pipeline ID, job ID, attempt, commit, branch, pull request và thời điểm.
-- **Phiên bản:** build ứng dụng, image/container, dependency, test package và cấu hình.
-- **Môi trường:** runner, hệ điều hành, tài nguyên, network, endpoint, database, broker và vùng triển khai.
-- **Dữ liệu:** fixture, seed, namespace, trạng thái ban đầu và mã bản ghi liên quan.
-- **Kết quả test:** tên test, bước thất bại, assertion, expected/actual, stack trace và thời gian.
-- **Log và trace:** log có cấu trúc, correlation ID, trace ID, span, request ID và thông tin phụ thuộc.
-- **Lịch sử:** lần chạy trước đó, thay đổi gần nhất, kết quả trên build tương tự và trạng thái các dịch vụ.
-- **Tác động:** test nào bị ảnh hưởng, tầng kiểm thử nào bị chặn và quyết định phát hành nào đang chờ.
+- **Run identifiers:** pipeline ID, job ID, attempt, commit, branch, pull request, and timestamp.
+- **Versions:** application build, image/container, dependencies, test package, and configuration.
+- **Environment:** runner, OS, resources, network, endpoints, database, broker, and deployment region.
+- **Data:** fixtures, seeds, namespaces, initial state, and relevant record IDs.
+- **Test output:** test name, failing step, assertion, expected/actual values, stack trace, and duration.
+- **Logs and traces:** structured logs, correlation ID, trace ID, spans, request ID, and dependency info.
+- **History:** prior runs, recent changes, results on similar builds, and service health.
+- **Impact:** affected tests, blocked verification layer, and pending release decisions.
 
-Log và artifact cần được làm sạch thông tin xác thực và dữ liệu nhạy cảm. Chỉ giữ thông tin cần thiết để điều tra; không đưa token, mật khẩu hoặc dữ liệu cá nhân vào ticket hay log chỉ để thuận tiện.
+Logs and artifacts must be scrubbed of credentials and sensitive data. Keep only what is needed for investigation; never dump tokens, passwords, or personal data into tickets or logs for convenience.
 
-## 4. Quy trình phân loại có hệ thống
+## 4. A Systematic Triage Process
 
-Một quy trình nhất quán giúp nhóm không vội vàng đổ lỗi cho sản phẩm, test hoặc hạ tầng.
+A consistent process prevents premature blame on the product, tests, or infrastructure.
 
-1. **Xác định bước thất bại:** build, cài dependency, khởi tạo môi trường, deploy, setup dữ liệu, thực thi test hay thu thập kết quả?
-2. **Xác định phạm vi ảnh hưởng:** một test, một job, một runner, một dịch vụ hay nhiều pipeline cùng lúc?
-3. **Kiểm tra điều kiện chạy:** commit, build, cấu hình, dữ liệu, quyền, phiên bản và tài nguyên có đúng không?
-4. **Đọc bằng chứng gần thời điểm lỗi:** xem log trước lỗi, stack trace, trace và trạng thái phụ thuộc, không chỉ dòng cuối.
-5. **So sánh với lần chạy thành công:** điều gì thay đổi ở mã, dữ liệu, môi trường, runner hoặc dịch vụ?
-6. **Tái hiện có kiểm soát:** chạy lại đúng commit và điều kiện; nếu cần, cô lập test hoặc phụ thuộc để phân biệt nguyên nhân.
-7. **Phân loại tạm thời:** product, test, infrastructure hoặc unknown, kèm bằng chứng và mức tin cậy.
-8. **Chỉ định người điều tra:** có chủ sở hữu, thời hạn và bước tiếp theo cụ thể.
-9. **Xác minh sau khắc phục:** chạy lại bước liên quan và kiểm tra xem lỗi đã được giải quyết mà không che giấu lỗi khác.
-10. **Cập nhật hồ sơ:** lưu nguyên nhân, hành động, kết quả và bài học để giảm tái diễn.
+1. **Identify the failing step:** build, dependency install, environment setup, deploy, data setup, test execution, or result collection?
+2. **Assess blast radius:** a single test, a job, one runner, one service, or multiple pipelines simultaneously?
+3. **Verify execution conditions:** are commit, build, config, data, permissions, versions, and resources accurate?
+4. **Read evidence around the failure:** inspect logs leading up to the error, stack traces, distributed traces, and dependency states—not just the last line.
+5. **Compare against passing runs:** what changed across code, data, environment, runners, or services?
+6. **Reproduce under control:** re-run on the exact commit and conditions; isolate the test or dependency if needed to separate causes.
+7. **Assign provisional classification:** product, test, infrastructure, or unknown, with supporting evidence and confidence level.
+8. **Assign an investigator:** specify owner, deadline, and concrete next steps.
+9. **Verify post-fix:** re-run affected steps and confirm the issue is resolved without masking other faults.
+10. **Update records:** document root cause, action taken, outcome, and lessons to prevent recurrence.
 
-Phân loại ban đầu có thể thay đổi khi có thêm bằng chứng. Hãy ghi “nghi ngờ lỗi hạ tầng” hoặc “chưa xác định” nếu chưa đủ căn cứ, thay vì biến phỏng đoán thành kết luận.
+Initial classifications may change as more evidence arrives. Record "suspected infrastructure error" or "unknown" when evidence is insufficient rather than turning guesses into conclusions.
 
-## 5. Cây quyết định chẩn đoán ban đầu
+## 5. Initial Diagnostic Decision Tree
 
 ```mermaid
 flowchart TD
-    A[Pipeline thất bại] --> B{Bước nào thất bại?}
-    B -->|Build / dependency / deploy| C[Kiểm tra mã, cấu hình và dịch vụ hỗ trợ]
-    B -->|Test execution| D[Kiểm tra test, sản phẩm và môi trường]
-    B -->|Artifact / report| E[Kiểm tra runner, lưu trữ và bước tổng hợp]
-    C --> F{Có bằng chứng sản phẩm vi phạm yêu cầu?}
+    A[Pipeline failed] --> B{Which step failed?}
+    B -->|Build / dependency / deploy| C[Check code, config, and supporting services]
+    B -->|Test execution| D[Check test, product, and environment]
+    B -->|Artifact / report| E[Check runner, storage, and aggregation step]
+    C --> F{Evidence product violates requirement?}
     D --> F
-    E --> G{Có lỗi tài nguyên hoặc dịch vụ nền?}
-    F -->|Có| H[Lỗi sản phẩm]
-    F -->|Không / chưa rõ| I{Test hoặc dữ liệu kiểm thử sai?}
-    I -->|Có| J[Lỗi kiểm thử]
-    I -->|Không / chưa rõ| G
-    G -->|Có| K[Lỗi hạ tầng]
-    G -->|Không / chưa rõ| L[Unknown - tiếp tục điều tra]
+    E --> G{Resource or platform service error?}
+    F -->|Yes| H[Product defect]
+    F -->|No / unclear| I{Test or test data incorrect?}
+    I -->|Yes| J[Test defect]
+    I -->|No / unclear| G
+    G -->|Yes| K[Infrastructure failure]
+    G -->|No / unclear| L[Unknown - continue investigating]
 ```
 
-Sơ đồ chỉ là hướng dẫn phân loại ban đầu. Trong thực tế, một lần pipeline có thể chứa nhiều nguyên nhân cùng lúc, ví dụ runner quá tải làm test timeout, đồng thời test cũng có lỗi chờ cố định. Khi đó, cần ghi nhiều phát hiện riêng và phân biệt nguyên nhân trực tiếp với yếu tố góp phần.
+This diagram is an initial triage guide only. In practice, a single pipeline failure can involve multiple causes at once—for example, an overloaded runner triggers test timeouts alongside a test using fixed waits. In such cases, log separate findings and distinguish direct causes from contributing factors.
 
-## 6. Dấu hiệu thường gặp của lỗi sản phẩm
+## 6. Common Signs of Product Defects
 
-Những dấu hiệu sau làm tăng khả năng nguyên nhân thuộc sản phẩm:
+The following signs increase the likelihood of a product fault:
 
-- Test có dữ liệu, trạng thái và môi trường hợp lệ nhưng kết quả thực tế vi phạm yêu cầu.
-- Cùng lỗi xuất hiện ổn định trên nhiều runner hoặc môi trường tương đương.
-- Log cho thấy ứng dụng xử lý sai dữ liệu, trạng thái, quyền hoặc hợp đồng.
-- Lỗi bắt đầu sau một thay đổi sản phẩm có liên quan.
-- Một test độc lập hoặc kiểm tra thủ công có thể xác minh cùng hành vi sai.
-- Có tác động thực tế như ghi dữ liệu sai, phát sự kiện sai, trả kết quả sai hoặc vi phạm tiêu chí chất lượng.
+- Test provides valid data, state, and environment, yet actual results violate requirements.
+- The exact same error reproduces consistently across multiple runners or equivalent environments.
+- Logs show the application mishandling data, state, permissions, or contracts.
+- The failure began immediately after a related product change.
+- An independent test or manual check reproduces the same incorrect behavior.
+- Observable real-world impact exists, such as corrupt writes, wrong events, bad responses, or breached quality criteria.
 
-Ví dụ: integration test gửi cùng một khóa idempotency hai lần. Dữ liệu đầu vào hợp lệ, database và broker hoạt động bình thường, nhưng hệ thống tạo hai khoản thu. Nếu kết quả tái hiện được và vi phạm yêu cầu chỉ ghi nhận một giao dịch, đây là bằng chứng mạnh về lỗi sản phẩm.
+Example: an integration test sends the same idempotency key twice. Input data is valid and both database and broker work normally, yet the system creates two charges. If reproducible and violating the single-transaction requirement, this is strong evidence of a product defect.
 
-### Cần xem xét cả lỗi cấu hình thuộc sản phẩm
+### Also Inspect Product-Owned Configuration Errors
 
-Không phải lỗi sản phẩm nào cũng nằm trong mã nguồn. Các ví dụ:
+Not every product defect lives in application source code. Examples:
 
-- Giá trị mặc định của timeout ứng dụng không phù hợp với hợp đồng.
-- Cấu hình phân quyền của endpoint bị thiếu trong manifest do sản phẩm quản lý.
-- Migration phát hành làm thay đổi dữ liệu ngoài dự kiến.
-- Feature flag được bật sai trong cấu hình phát hành thuộc quyền sở hữu của nhóm sản phẩm.
+- Default application timeout settings conflict with the contract.
+- Endpoint authorization configuration is missing from a product-managed manifest.
+- A release migration alters data unexpectedly.
+- A feature flag is misconfigured in release configs owned by the product team.
 
-Ranh giới cần dựa trên trách nhiệm và hợp đồng. Cấu hình runner hoặc node CI thường thuộc hạ tầng; cấu hình ứng dụng được đóng gói và phát hành cùng sản phẩm thường thuộc sản phẩm.
+Boundaries should follow ownership and contracts. CI runner or node configurations usually belong to infrastructure; application configs packaged and released with the product usually belong to the product.
 
-## 7. Dấu hiệu thường gặp của lỗi kiểm thử
+## 7. Common Signs of Test Defects
 
-Những dấu hiệu sau gợi ý cần kiểm tra chính test hoặc dữ liệu test:
+The following signs suggest inspecting the test or test data:
 
-- Expected value không khớp yêu cầu hoặc tài liệu hiện hành.
-- Test dựa vào thứ tự, thời gian hoặc trạng thái không được bảo đảm.
-- Selector, locator hoặc API test helper đã lỗi thời.
-- Fixture thiếu trường bắt buộc, dùng dữ liệu trùng hoặc sai múi giờ.
-- Mock/stub không còn phản ánh hợp đồng thật.
-- Assertion kiểm tra chi tiết triển khai thay vì hành vi được cam kết.
-- Test thất bại trước khi gọi tới thành phần sản phẩm cần kiểm tra.
-- Test chạy riêng đạt nhưng thất bại khi song song do chia sẻ tài khoản, file hoặc bản ghi.
+- Expected values do not match current requirements or documentation.
+- The test relies on unguaranteed ordering, timing, or state.
+- Selectors, locators, or API test helpers are outdated.
+- Fixtures omit required fields, collide on duplicate keys, or use wrong timezones.
+- Mocks/stubs no longer reflect the real contract.
+- Assertions check implementation details rather than committed behavior.
+- The test fails before ever invoking the product component under test.
+- The test passes in isolation yet fails in parallel due to shared accounts, files, or records.
 
-Ví dụ: một test kiểm tra danh sách đơn hàng kỳ vọng phần tử đầu tiên là `ORD-100`, nhưng API không cam kết thứ tự nếu không có tham số sort. Nếu sản phẩm trả về đúng tập đơn hàng nhưng thứ tự khác, lỗi nằm ở giả định của test. Nếu yêu cầu thực sự quy định thứ tự theo thời gian và API trả sai, đó có thể là lỗi sản phẩm.
+Example: a test checking an order list expects the first item to be `ORD-100`, even though the API does not guarantee ordering without a sort parameter. If the product returns the right set in a different order, the bug lies in the test's assumption. If requirements actually mandate chronological ordering and the API returns the wrong order, it may be a product defect.
 
-### Kiểm tra assertion và test oracle
+### Checking Assertions and Test Oracles
 
-Test oracle là cơ sở để xác định kết quả đúng. Khi test thất bại, cần xác minh:
+A test oracle is the basis for determining correctness. When a test fails, verify:
 
-- Kết quả mong đợi được lấy từ yêu cầu, hợp đồng hoặc quy tắc nào?
-- Assertion có kiểm tra đúng trường và đúng đơn vị không?
-- Có nhầm giữa null, rỗng, thiếu trường hoặc giá trị mặc định không?
-- Test có giả định thời gian, thứ tự, độ chính xác hoặc trạng thái không được bảo đảm không?
-- Dữ liệu tạo ra có thực sự đại diện cho trường hợp đang kiểm tra không?
+- Which requirement, contract, or rule defines the expected result?
+- Does the assertion check the right field and unit?
+- Is there confusion among null, empty, missing fields, or default values?
+- Does the test assume unguaranteed timing, ordering, precision, or state?
+- Does generated data genuinely represent the scenario under test?
 
-Không sửa expected value chỉ để làm test đạt. Nếu yêu cầu hoặc hợp đồng thay đổi, cần cập nhật tiêu chí có phê duyệt và lưu liên kết thay đổi.
+Never change expected values solely to make a test pass. When requirements or contracts change, update criteria with proper approval and link the change record.
 
-## 8. Dấu hiệu thường gặp của lỗi hạ tầng
+## 8. Common Signs of Infrastructure Failures
 
-Những dấu hiệu sau gợi ý vấn đề ở môi trường hoặc dịch vụ nền:
+The following signs point to environment or platform service issues:
 
-- Nhiều job không liên quan cùng thất bại trên một runner hoặc một vùng.
-- Runner mất kết nối, hết CPU/bộ nhớ/đĩa hoặc bị hệ thống quản lý dừng.
-- Registry, package repository, artifact store hoặc secret manager không sẵn sàng.
-- Container, database, broker hoặc dịch vụ thử nghiệm không khởi động được.
-- Chứng thư, DNS, firewall hoặc route mạng thay đổi ngoài dự kiến.
-- Lỗi biến mất khi chuyển sang runner khỏe mạnh mà không đổi commit hay test.
-- Log hạ tầng cho thấy sự cố ở thời điểm trùng với pipeline failure.
+- Multiple unrelated jobs fail simultaneously on one runner or region.
+- Runners disconnect, exhaust CPU/memory/disk, or get terminated by the orchestrator.
+- Registries, package repositories, artifact stores, or secret managers are unreachable.
+- Containers, databases, brokers, or test services fail to boot.
+- Certificates, DNS, firewalls, or network routes change unexpectedly.
+- The failure disappears when switching to a healthy runner with zero code or test changes.
+- Infrastructure logs show an incident matching the pipeline failure timestamp.
 
-Ví dụ: các test tích hợp thất bại với `Connection refused`, đồng thời log cho thấy database container bị OOM-kill trước khi test bắt đầu. Đây là bằng chứng cho lỗi môi trường kiểm thử. Tuy nhiên, nếu ứng dụng sử dụng bộ nhớ vượt giới hạn do một thay đổi sản phẩm, cần điều tra liệu nguyên nhân gốc là hành vi sản phẩm hay cấu hình tài nguyên của runner.
+Example: integration tests fail with `Connection refused` while logs show the database container was OOM-killed before tests began. That points to a test-environment failure. However, if a product change caused excessive memory usage, investigate whether the root cause is product behavior or runner resource sizing.
 
-### Hạ tầng và cấu hình môi trường
+### Infrastructure vs. Environment Configuration
 
-Cần phân biệt:
+Distinguish:
 
-- **Hạ tầng CI:** runner, agent, container runtime, network, cache, registry và artifact storage.
-- **Môi trường kiểm thử:** database, broker, dịch vụ mock, sandbox, dữ liệu dùng chung và endpoint.
-- **Cấu hình sản phẩm:** biến môi trường, feature flag, timeout, quyền và cấu hình được triển khai cùng ứng dụng.
+- **CI infrastructure:** runners, agents, container runtime, networking, caches, registries, and artifact storage.
+- **Test environment:** databases, brokers, mock services, sandboxes, shared data, and endpoints.
+- **Product configuration:** environment variables, feature flags, timeouts, permissions, and configs deployed with the application.
 
-Những lớp này có thể tương tác. Ghi rõ lớp nào thuộc đội nào và thay đổi nào đã xảy ra giúp phân công xử lý đúng.
+These layers can interact. Clarifying which layer belongs to which team and what changed speeds up proper assignment.
 
-## 9. Điều tra timeout và lỗi không ổn định
+## 9. Investigating Timeouts and Non-Deterministic Failures
 
-Timeout là một trong những triệu chứng dễ bị phân loại sai nhất. Cần xác định timeout xảy ra ở đâu:
+Timeouts are among the most frequently misclassified symptoms. Identify where the timeout occurred:
 
-- Test runner chờ quá thời hạn?
-- Client HTTP dừng chờ trước khi server hoàn tất?
-- Ứng dụng chờ database hoặc dịch vụ bên ngoài?
-- Broker consumer không xử lý kịp?
-- Runner bị thiếu tài nguyên và làm chậm toàn bộ tiến trình?
-- Timeout có phải tiêu chí sản phẩm đã cam kết hay chỉ là giá trị test đặt ra?
+- Did the test runner wait past its limit?
+- Did the HTTP client abort before the server finished?
+- Did the application hang waiting on a database or external service?
+- Did a broker consumer fall behind?
+- Was the runner resource-starved, slowing every process?
+- Is the timeout a committed product SLO or merely an arbitrary test threshold?
 
-Để điều tra, ghi lại thời điểm bắt đầu/kết thúc, thời gian từng bước, trạng thái dịch vụ, tài nguyên runner, request ID và trace. Nếu ứng dụng xử lý lâu hơn SLO trong môi trường đại diện, đó có thể là lỗi hiệu năng sản phẩm. Nếu runner bị treo hoặc thiếu tài nguyên ngoài dự kiến, đó có thể là lỗi hạ tầng. Nếu test đặt timeout thấp hơn yêu cầu hoặc dùng sleep không phù hợp, đó có thể là lỗi kiểm thử.
+To investigate, record start/end timestamps, per-step durations, service states, runner utilization, request IDs, and traces. If the application exceeds its SLO in a representative environment, it may be a product performance defect. If the runner hung or starved unexpectedly, it may be an infrastructure failure. If the test set a timeout tighter than requirements or used unsuitable sleeps, it may be a test defect.
 
-### Flaky test và rerun
+### Flaky Tests and Reruns
 
-Test flaky cho kết quả khác nhau trong những lần chạy được cho là tương đương mà không có thay đổi giải thích được. Rerun có thể giúp thu thập thêm bằng chứng, nhưng không nên biến một lần thất bại thành PASS mà xóa lịch sử.
+Flaky tests yield different outcomes across supposedly equivalent runs without an obvious change. Reruns can gather extra evidence, yet must never turn an initial failure into a clean PASS that erases history.
 
-Quy tắc thực hành:
+Practical rules:
 
-1. Giữ kết quả lần chạy đầu.
-2. Ghi rõ lý do rerun và điều kiện có thay đổi hay không.
-3. So sánh log, trace, dữ liệu, runner và thời điểm giữa các lần.
-4. Xác định rerun thành công có do môi trường phục hồi, test không ổn định hay lỗi sản phẩm chỉ xuất hiện gián đoạn.
-5. Phân loại nguyên nhân với mức tin cậy và tạo hành động khắc phục.
+1. Preserve the first run's outcome.
+2. Document why a rerun occurred and whether any conditions changed.
+3. Compare logs, traces, data, runners, and timestamps across attempts.
+4. Determine whether a passing rerun resulted from environment recovery, an unstable test, or an intermittent product bug.
+5. Classify root cause with confidence level and create remediation actions.
 
-Nếu một lỗi sản phẩm chỉ xảy ra 1 trong 20 lần do race condition, rerun 19 lần đạt không chứng minh test sai. Ngược lại, nếu test thất bại do selector không đồng bộ với giao diện nhưng ứng dụng vẫn đúng, đó có thể là lỗi test. Cần phân tích cơ chế, không dựa vào đa số lần chạy.
+If a product race condition occurs 1 in 20 times, 19 passing reruns do not prove the test is wrong. Conversely, if a test fails due to an unsynchronized UI selector while the app works fine, it may be a test defect. Analyze the mechanism rather than voting by majority runs.
 
-## 10. Điều tra failure theo từng giai đoạn pipeline
+## 10. Investigating Failures by Pipeline Stage
 
-Vị trí thất bại cung cấp manh mối đầu tiên:
+The failure point provides the first clue:
 
-| Giai đoạn | Kiểm tra trước tiên | Khả năng nguyên nhân |
+| Stage | Inspect First | Potential Causes |
 | --- | --- | --- |
-| Checkout source | Repository, quyền, branch, commit, mạng | Credential, quyền, network hoặc cấu hình pipeline |
-| Cài dependency | Lockfile, phiên bản, registry, cache, chứng thư | Dependency không tồn tại, registry lỗi, cấu hình build sai |
-| Compile/build | Compiler, source, generated code, plugin | Lỗi mã, tương thích toolchain hoặc cấu hình build |
-| Unit test | Test case, assertion, fixture, mã vừa đổi | Lỗi sản phẩm cục bộ hoặc lỗi test |
-| Start service | Container, port, config, secret, health check | Lỗi sản phẩm khởi động hoặc môi trường |
-| Integration test | Database, broker, API, dữ liệu và contract | Lỗi sản phẩm ở ranh giới, test setup hoặc hạ tầng |
-| Deploy/staging | Manifest, image, quota, policy, migration | Cấu hình sản phẩm, lỗi triển khai hoặc hạ tầng |
-| E2E | Hành trình, trạng thái bất đồng bộ, browser, dependency | Lỗi sản phẩm xuyên dịch vụ, test timing hoặc môi trường |
-| Publish artifact/report | Quyền ghi, dung lượng, đường dẫn và dịch vụ lưu trữ | Hạ tầng CI hoặc cấu hình pipeline |
+| Checkout source | Repository, permissions, branch, commit, network | Credentials, permissions, network, or pipeline config |
+| Install dependencies | Lockfile, versions, registry, cache, certs | Missing dependency, registry outage, wrong build config |
+| Compile/build | Compiler, source, generated code, plugins | Code error, toolchain compatibility, or build config |
+| Unit tests | Test cases, assertions, fixtures, newly changed code | Local product bug or test defect |
+| Start service | Container, port, config, secrets, health check | Product startup failure or environment issue |
+| Integration tests | Database, broker, API, data, and contracts | Boundary product defect, test setup, or infrastructure |
+| Deploy/staging | Manifest, image, quota, policy, migrations | Product config, deployment bug, or infrastructure |
+| E2E | Journeys, async states, browser, dependencies | Cross-service product bug, test timing, or environment |
+| Publish artifact/report | Write permissions, disk space, paths, storage service | CI infrastructure or pipeline config |
 
-Đây là thứ tự điều tra, không phải quy tắc phân loại tự động. Một lỗi compile có thể do mã sản phẩm hoặc toolchain; một lỗi deploy có thể do manifest sản phẩm sai hoặc cluster không sẵn sàng.
+This is an investigation order, not an automatic classification rule. A compile error can stem from product code or the toolchain; a deploy error can stem from a bad product manifest or an unavailable cluster.
 
-## 11. Cô lập nguyên nhân bằng các phép thử có kiểm soát
+## 11. Isolating Causes with Controlled Experiments
 
-Khi chưa rõ nguyên nhân, thay đổi một yếu tố mỗi lần giúp phân biệt các giả thuyết.
+When the cause is unclear, changing one variable at a time separates hypotheses.
 
-### So sánh trên runner khác
+### Comparing Across Different Runners
 
-Chạy cùng commit, image và dữ liệu trên một runner khác có cấu hình tương đương. Nếu chỉ một runner thất bại, điều tra tài nguyên, cache, trạng thái tiến trình và cấu hình riêng của runner đó. Nếu nhiều runner thất bại theo cùng cách, xem xét sản phẩm, test hoặc phụ thuộc chung.
+Run the exact same commit, image, and data on an equivalent runner. If only one runner fails, inspect resources, caches, running processes, and runner-specific config. If multiple runners fail identically, look at the product, tests, or shared dependencies.
 
-### Chạy test riêng và chạy song song
+### Running Tests Standalone vs. in Parallel
 
-Chạy test riêng giúp kiểm tra phụ thuộc thứ tự hoặc dữ liệu dùng chung. Sau đó chạy song song với cùng điều kiện để tìm race condition. Nếu test chỉ thất bại khi song song, nguyên nhân có thể ở test fixture, tài nguyên dùng chung hoặc logic đồng thời của sản phẩm.
+Running a test standalone checks for order dependencies or shared data. Next, run in parallel under identical conditions to surface race conditions. If a test fails only in parallel, check test fixtures, shared resources, or product concurrency logic.
 
-Không nên chỉ chạy riêng rồi kết luận đã khắc phục nếu pipeline thực tế chạy song song. Điều kiện tái hiện phải phản ánh cách hệ thống được sử dụng.
+Never run standalone and declare the issue fixed if the real pipeline runs in parallel. Reproduction conditions must match how the system operates.
 
-### So sánh commit trước và sau
+### Comparing Before and After Commits
 
-Chạy cùng bộ kiểm thử trên commit gần nhất đã đạt và commit hiện tại trong môi trường tương đương. Nếu failure chỉ xuất hiện sau thay đổi, xem xét vùng mã, dependency, cấu hình và migration liên quan. Nếu cả hai commit đều thất bại, kiểm tra thay đổi hạ tầng hoặc phụ thuộc chung.
+Run the same test suite on the last known passing commit and the current commit in equivalent environments. If failures start after the change, examine changed code, dependencies, configs, and migrations. If both commits fail, check infrastructure changes or shared dependencies.
 
-Việc so sánh cần tránh thay đổi đồng thời nhiều yếu tố. Nếu runner, image và database đều khác, không thể biết yếu tố nào gây ra khác biệt.
+Avoid changing multiple factors simultaneously during comparisons. If runner, image, and database all differ, you cannot isolate which change caused the difference.
 
-### Thay test double bằng phụ thuộc thật hoặc ngược lại
+### Swapping Test Doubles for Real Dependencies (or Vice Versa)
 
-Khi nghi ngờ hợp đồng mock sai, chạy kiểm thử hợp đồng hoặc tích hợp với phụ thuộc thật trong môi trường kiểm soát. Nếu test double trả kết quả khác provider thật, cần sửa test double hoặc hợp đồng. Nếu cả hai cho cùng hành vi sai so với yêu cầu, có thể là lỗi sản phẩm.
+When suspecting a stale mock contract, run contract or integration tests against real dependencies in a controlled environment. If the test double disagrees with the real provider, fix the test double or contract. If both show the same incorrect behavior against requirements, it may be a product defect.
 
-Không nên kết nối production hoặc tạo tác động thật chỉ để chẩn đoán. Dùng sandbox, container hoặc môi trường được phê duyệt.
+Never point diagnostics at production or cause real side effects. Use sandboxes, containers, or approved test environments.
 
-## 12. Phân loại khi có nhiều nguyên nhân cùng lúc
+## 12. Classifying When Multiple Causes Coexist
 
-Một pipeline có thể thất bại vì nhiều nguyên nhân liên quan:
+A pipeline can fail due to interconnected causes:
 
-- Runner thiếu bộ nhớ khiến dịch vụ test khởi động chậm.
-- Test đặt timeout quá thấp và không chờ theo điều kiện.
-- Ứng dụng có memory leak khiến dịch vụ bị OOM khi chạy đủ lâu.
+- A memory-starved runner slows test service startup.
+- A test sets too short a timeout without condition-based waiting.
+- The application leaks memory, causing OOM crashes over longer runs.
 
-Trong trường hợp này, không nên ép toàn bộ sự kiện vào một nhãn. Có thể ghi:
+In this situation, avoid forcing everything under one label. Record:
 
-- Nguyên nhân trực tiếp của lần chạy: runner bị OOM.
-- Yếu tố góp phần: cấu hình bộ nhớ runner thấp hơn mức cần thiết.
-- Nghi ngờ sản phẩm: mức sử dụng bộ nhớ tăng theo thời gian, cần xác minh bằng bài soak test.
-- Lỗi kiểm thử: timeout không phản ánh mục tiêu đo và cần được điều chỉnh sau khi thống nhất tiêu chí.
+- Direct cause of the run: runner hit OOM.
+- Contributing factor: runner memory limit configured below needed baseline.
+- Suspected product issue: memory footprint grows over time; verify with a soak test.
+- Test defect: timeout fails to reflect measurement targets and needs adjustment after aligning criteria.
 
-Phân biệt nguyên nhân trực tiếp, yếu tố góp phần và rủi ro chưa xác minh giúp tránh kết luận một chiều. Nếu có lỗi sản phẩm độc lập, vẫn cần tạo defect riêng ngay cả khi sự cố hạ tầng cũng tồn tại.
+Separating direct causes, contributing factors, and unverified risks avoids one-sided conclusions. If an independent product defect exists, file a separate defect ticket even when an infrastructure incident occurred simultaneously.
 
-## 13. Quyền sở hữu và trách nhiệm xử lý
+## 13. Ownership and Remediation Accountability
 
-Phân loại chỉ có ích khi dẫn đến hành động và người chịu trách nhiệm.
+Triage only matters when it drives action and clear ownership.
 
-| Nhóm | Trách nhiệm thường gặp | Ví dụ hành động |
+| Team | Typical Responsibilities | Example Actions |
 | --- | --- | --- |
-| Product/development | Điều tra và sửa hành vi sản phẩm, cấu hình ứng dụng, migration hoặc contract | Sửa logic, bổ sung kiểm thử, phát hành build mới |
-| Test/QA | Sửa test oracle, fixture, selector, test helper và chiến lược chờ | Cập nhật assertion, cô lập dữ liệu, bổ sung bằng chứng |
-| Platform/CI/Infrastructure | Duy trì runner, mạng, registry, secret, artifact store và môi trường dùng chung | Khôi phục dịch vụ, tăng dung lượng, sửa agent hoặc cấu hình nền |
-| Service owner | Điều tra dịch vụ phụ thuộc hoặc sandbox thuộc quyền sở hữu | Khôi phục endpoint, cập nhật hợp đồng hoặc dữ liệu thử |
-| Incident/release owner | Điều phối khi ảnh hưởng tới cổng phát hành hoặc nhiều nhóm | Đánh giá rủi ro, quyết định dừng/tiếp tục theo thẩm quyền |
+| Product/development | Investigate and fix product behavior, app config, migrations, or contracts | Fix logic, add tests, release new build |
+| Test/QA | Fix test oracles, fixtures, selectors, helpers, and wait strategies | Update assertions, isolate data, add evidence |
+| Platform/CI/Infrastructure | Maintain runners, network, registries, secrets, artifact stores, shared envs | Restore services, scale capacity, fix agents or base configs |
+| Service owner | Investigate dependent services or sandboxes they own | Restore endpoints, update contracts or test data |
+| Incident/release owner | Coordinate when release gates or multiple teams are impacted | Assess risk, decide halt/proceed per authority |
 
-Một người điều phối nên được chỉ định cho failure chưa rõ nguyên nhân. Trách nhiệm điều phối không đồng nghĩa người đó phải tự sửa mọi thành phần; họ bảo đảm điều tra có tiến triển và các nhóm liên quan phối hợp.
+An unassigned failure of unclear origin needs a designated coordinator. Coordinating does not mean fixing every piece personally; it means ensuring investigation progresses and relevant teams collaborate.
 
-Không nên chuyển ticket sang nhóm khác chỉ dựa trên phỏng đoán. Hãy kèm log, thời điểm, bước tái hiện, phạm vi ảnh hưởng và lý do nghi ngờ.
+Never toss tickets to another team on a hunch alone. Include logs, timestamps, reproduction steps, blast radius, and rationale for suspicion.
 
-## 14. Thiết kế pipeline để hỗ trợ chẩn đoán
+## 14. Designing Pipelines for Easier Diagnosis
 
-Pipeline có thể được thiết kế để phân loại dễ hơn ngay từ đầu:
+Pipelines can be structured upfront to simplify classification:
 
-- Tách job build, unit, integration, E2E, deploy và publish artifact để biết bước nào thất bại.
-- Ghi commit, image digest, dependency lock, phiên bản test và cấu hình vào kết quả.
-- Thu thập log, report, trace và trạng thái dịch vụ ngay cả khi job thất bại.
-- Kiểm tra health/readiness của phụ thuộc trước khi bắt đầu test.
-- Dùng dữ liệu và namespace riêng cho từng job hoặc lần chạy.
-- Ghi rõ timeout, retry và số lần attempt.
-- Phân biệt failure do assertion với failure do setup/teardown.
-- Cung cấp mã lỗi hoặc nhãn phân loại có quy tắc, nhưng vẫn cho phép trạng thái unknown.
-- Giữ artifact đủ lâu để điều tra theo chính sách và loại bỏ bí mật.
+- Split build, unit, integration, E2E, deploy, and publish-artifact jobs so the failing stage is obvious.
+- Record commit, image digest, dependency lock, test version, and configuration in results.
+- Collect logs, reports, traces, and service status even when a job fails.
+- Verify dependency health/readiness before starting tests.
+- Isolate data and namespaces per job or run.
+- Log timeouts, retries, and attempt counts explicitly.
+- Distinguish assertion failures from setup/teardown failures.
+- Provide structured error codes or triage tags while retaining an `unknown` state.
+- Retain artifacts long enough for investigation per policy while scrubbing secrets.
 
-### Không tự động retry mọi failure
+### Do Not Automatically Retry Every Failure
 
-Retry tự động có thể hữu ích với lỗi tạm thời đã được hiểu rõ, nhưng có thể che giấu lỗi sản phẩm hoặc làm tăng tải.
+Automated retries help with well-understood transient glitches, yet can mask product defects or amplify load.
 
-Chỉ retry khi:
+Retry only when:
 
-- Có loại lỗi được xác định là tạm thời và có cơ chế giới hạn.
-- Thao tác an toàn khi chạy lại hoặc có idempotency.
-- Kết quả lần chạy đầu vẫn được giữ.
-- Số lần retry, thời gian chờ và điều kiện dừng rõ ràng.
-- Failure sau retry vẫn được phân loại và báo cáo đúng.
+- Failure type is explicitly identified as transient and bounded.
+- Operations are safe to re-run or idempotent.
+- First-attempt results remain preserved.
+- Retry count, backoff, and stop conditions are clear.
+- Failures persisting after retries are still classified and reported accurately.
 
-Không nên retry tự động assertion sai, lỗi dữ liệu, vi phạm hợp đồng hoặc lỗi bảo mật. Các lỗi đó cần hành động điều tra.
+Never auto-retry wrong assertions, data corruption, contract violations, or security failures. Those demand investigation.
 
-### Giữ kết quả và artifact của lần chạy đầu
+### Preserving First-Attempt Results and Artifacts
 
-Với mọi retry, pipeline nên giữ:
+On every retry, the pipeline should preserve:
 
-- Attempt đầu và trạng thái ban đầu.
-- Lý do retry và chính sách được áp dụng.
-- Kết quả của từng attempt.
-- Runner và môi trường từng attempt.
-- Kết luận phân loại cuối cùng cùng bằng chứng.
+- The initial attempt and its original status.
+- Retry reason and applied policy.
+- Results of every individual attempt.
+- Runner and environment for each attempt.
+- Final classification conclusion with evidence.
 
-Như vậy, dashboard có thể thể hiện test đạt sau retry nhưng vẫn cảnh báo rằng lần đầu thất bại và nguyên nhân chưa được giải quyết.
+This way, dashboards can reflect a pass after retry while alerting that attempt 1 failed and its underlying cause remains unresolved.
 
-## 15. Trạng thái kết quả và ngôn ngữ báo cáo
+## 15. Result States and Reporting Language
 
-Không nên chỉ dùng PASS/FAIL cho mọi tình huống. Một bộ trạng thái rõ giúp tránh hiểu nhầm:
+Avoid reducing every outcome to PASS/FAIL. A clear status taxonomy prevents misinterpretation:
 
-| Trạng thái | Ý nghĩa | Cách xử lý |
+| Status | Meaning | Handling |
 | --- | --- | --- |
-| PASS | Test chạy trong điều kiện hợp lệ và đáp ứng tiêu chí | Lưu bằng chứng và tiếp tục pipeline theo chính sách |
-| PRODUCT_FAIL | Bằng chứng cho thấy sản phẩm vi phạm yêu cầu | Tạo/liên kết defect và đánh giá cổng phát hành |
-| TEST_FAIL | Test, oracle, fixture hoặc test setup có lỗi | Sửa test, xác minh lại kỳ vọng và chạy lại |
-| INFRA_FAIL | Hạ tầng hoặc dịch vụ môi trường không đáp ứng điều kiện | Khôi phục môi trường và chạy lại có kiểm soát |
-| BLOCKED | Không thể bắt đầu hoặc hoàn tất do thiếu điều kiện | Ghi blocker, chủ sở hữu và tác động |
-| UNKNOWN | Chưa đủ bằng chứng để phân loại | Điều tra tiếp, không tự động coi là pass |
-| SKIPPED | Test không được thực hiện theo quy tắc hoặc quyết định rõ | Ghi lý do và khoảng trống bằng chứng |
+| PASS | Test ran under valid conditions and met criteria | Store evidence and proceed per policy |
+| PRODUCT_FAIL | Evidence shows the product violated requirements | File/link defect and evaluate release gates |
+| TEST_FAIL | Test, oracle, fixture, or test setup is faulty | Fix test, re-verify expectations, and re-run |
+| INFRA_FAIL | Infrastructure or environment services failed preconditions | Restore environment and re-run under control |
+| BLOCKED | Cannot start or finish due to missing preconditions | Record blocker, owner, and impact |
+| UNKNOWN | Insufficient evidence to classify | Continue investigating; never auto-treat as pass |
+| SKIPPED | Test omitted by rule or explicit decision | Record rationale and evidence gap |
 
-Các nhãn này là mô hình tham khảo; công cụ CI có thể chỉ hỗ trợ success, failure, cancelled hoặc skipped. Nhóm có thể lưu phân loại chi tiết trong report, annotation hoặc hệ thống quản lý lỗi.
+These labels serve as a reference model; CI tools may natively expose only success, failure, cancelled, or skipped. Teams can store granular classifications in reports, annotations, or issue trackers.
 
-Ngôn ngữ báo cáo cần mô tả điều đã biết:
+Reporting language should state verified facts:
 
-- Tốt: “Integration test `PaymentRetryTest` thất bại ở attempt 1 do database container bị OOM-kill trước khi test gửi yêu cầu; chưa có bằng chứng về lỗi sản phẩm. Hạ tầng đang được điều tra.”
-- Chưa đủ: “CI lỗi, chạy lại sau.”
-- Tốt: “Test xác minh quyền Viewer gọi API xóa đơn nhận `200` và dữ liệu bị xóa; tái hiện trên hai runner cùng build. Đã phân loại là lỗi sản phẩm, mức độ cao.”
-- Chưa đủ: “Test đỏ nên backend sai.”
+- Good: "Integration test `PaymentRetryTest` failed on attempt 1 because the database container was OOM-killed before the request was sent; no evidence of a product defect yet. Infrastructure is investigating."
+- Insufficient: "CI broken, rerunning later."
+- Good: "Test verifying Viewer role calling order-delete API received `200` and data was deleted; reproduced across two runners on the same build. Classified as a high-severity product defect."
+- Insufficient: "Test is red so backend is broken."
 
-## 16. Ví dụ tổng hợp: pipeline của dịch vụ thanh toán
+## 16. Comprehensive Example: Payment Service Pipeline
 
-Giả sử pipeline có các job: compile, unit tests, database integration, API contract tests, E2E và publish artifact.
+Suppose a pipeline runs jobs for compile, unit tests, database integration, API contract tests, E2E, and publish artifact.
 
-### Tình huống A: assertion về số tiền thất bại
+### Scenario A: Amount Assertion Fails
 
-Test gửi đơn có hai sản phẩm và mã giảm giá. Expected total là 180.000 VND nhưng API trả 175.000 VND. Dữ liệu hợp lệ, build đúng và database hoạt động.
+A test submits an order with two items and a discount code. Expected total is 180,000 VND, but the API returns 175,000 VND. Data is valid, build matches, and the database is healthy.
 
-Điều tra:
+Investigation:
 
-1. Kiểm tra quy tắc giá và tiêu chí mong đợi.
-2. Xác minh test oracle và phép tính độc lập.
-3. Tái hiện trên commit trước và sau thay đổi.
-4. Kiểm tra log tính phí và các thành phần áp dụng ưu đãi.
+1. Check pricing rules and expected criteria.
+2. Verify the test oracle via independent calculation.
+3. Reproduce on commits before and after the change.
+4. Inspect pricing logs and discount application components.
 
-Nếu yêu cầu và phép tính xác nhận tổng đúng là 180.000 VND, còn ứng dụng trả 175.000 VND trên các lần chạy ổn định, đây là lỗi sản phẩm. Nếu expected value của test tính sai do áp dụng nhầm thứ tự ưu đãi, đó là lỗi kiểm thử.
+If requirements and calculation confirm 180,000 VND while the app consistently returns 175,000 VND, it is a product defect. If the test's expected value miscalculated discount order, it is a test defect.
 
-### Tình huống B: API contract test thất bại vì mock
+### Scenario B: API Contract Test Fails Over Mock
 
-Consumer test kỳ vọng trường `paymentStatus`, nhưng hợp đồng mới quy định `status`. Provider verification và API contract hiện hành đều xác nhận `status` là trường đúng.
+A consumer test expects `paymentStatus`, whereas the new contract specifies `status`. Both provider verification and the current API contract confirm `status` is correct.
 
-Điều tra:
+Investigation:
 
-1. Xác định phiên bản hợp đồng đang được pipeline sử dụng.
-2. Kiểm tra mock server và fixture có được cập nhật không.
-3. Xem consumer có còn dùng trường cũ hay không.
-4. Phân biệt thay đổi hợp đồng được phê duyệt với thay đổi ngoài dự kiến.
+1. Identify which contract version the pipeline uses.
+2. Check whether mock servers and fixtures were updated.
+3. Check if the consumer still uses the old field.
+4. Distinguish an approved contract update from an unintended breaking change.
 
-Nếu consumer test đang dùng fixture cũ trong khi consumer đã cập nhật, lỗi nằm ở test. Nếu provider tự ý thay đổi trường mà không có kế hoạch tương thích và consumer đang hỗ trợ vẫn phụ thuộc trường cũ, có thể là lỗi sản phẩm hoặc thay đổi contract không tương thích.
+If the consumer test uses an outdated fixture while the consumer has already migrated, the fault lies in the test. If the provider unilaterally changed the field without a compatibility plan while supported consumers still rely on the old field, it may be a product defect or breaking contract change.
 
-### Tình huống C: integration job không kết nối được database
+### Scenario C: Integration Job Cannot Connect to Database
 
-Log cho thấy database container chưa sẵn sàng, health check thất bại và runner hết bộ nhớ.
+Logs show the database container was unready, health checks failed, and the runner ran out of memory.
 
-Điều tra:
+Investigation:
 
-1. Kiểm tra tài nguyên runner và log container.
-2. Xác minh database image và health check có đúng không.
-3. So sánh với job khác trên runner khỏe mạnh.
-4. Kiểm tra test có bắt đầu trước khi database readiness đạt không.
+1. Inspect runner resources and container logs.
+2. Verify database image and health check config.
+3. Compare against another job on a healthy runner.
+4. Check whether tests started before database readiness completed.
 
-Nếu database không khởi động do runner thiếu bộ nhớ ngoài dự kiến, phân loại hạ tầng. Nếu test setup không chờ readiness theo hợp đồng của môi trường, có thể có lỗi kiểm thử. Nếu ứng dụng yêu cầu cấu hình database không hợp lệ trong manifest do sản phẩm sở hữu, cần xem là lỗi cấu hình sản phẩm.
+If the database failed to boot due to unexpected runner memory exhaustion, classify as infrastructure. If test setup failed to wait for readiness per environment contract, a test defect may be present. If the app specified an invalid database config in a product-owned manifest, treat as a product configuration defect.
 
-### Tình huống D: E2E thất bại một lần nhưng đạt khi chạy lại
+### Scenario D: E2E Fails Once Then Passes on Rerun
 
-Attempt đầu chờ đơn chuyển sang `PAID` trong 5 giây rồi timeout. Attempt sau đạt sau 2 giây.
+Attempt 1 waits 5 seconds for an order to transition to `PAID` and times out. Attempt 2 succeeds in 2 seconds.
 
-Điều tra:
+Investigation:
 
-1. Giữ trace và trạng thái của attempt đầu.
-2. Xem thời gian xử lý từng dịch vụ, broker lag và số lần retry.
-3. Xác minh 5 giây có phù hợp với tiêu chí và môi trường không.
-4. Kiểm tra trạng thái cuối, sự kiện trùng và giao dịch đối soát.
+1. Preserve traces and state from attempt 1.
+2. Inspect per-service latencies, broker lag, and retry counts.
+3. Verify whether 5 seconds matches criteria and environment specs.
+4. Check final state, duplicate events, and reconciliation records.
 
-Nếu hệ thống có SLO hoàn tất trong 3 giây và attempt đầu mất 8 giây do consumer xử lý chậm, đây có thể là lỗi hiệu năng hoặc độ tin cậy sản phẩm. Nếu test dùng sleep/timeout không phù hợp với điều kiện đã thống nhất, đó có thể là lỗi test. Nếu broker của môi trường test bị gián đoạn, đó có thể là hạ tầng. Rerun đạt không đủ để tự chọn một trong các kết luận này.
+If the system has a 3-second completion SLO and attempt 1 took 8 seconds due to a slow consumer, this may indicate a product performance or reliability defect. If the test used unsuitable sleeps/timeouts relative to agreed conditions, it may be a test defect. If the test broker experienced a blip, it may be infrastructure. Passing on rerun alone cannot prove any of these conclusions.
 
-## 17. Đo lường chất lượng phân loại
+## 17. Measuring Triage Quality
 
-Nhóm có thể theo dõi quy trình phân loại để cải thiện khả năng chẩn đoán:
+Teams can track their triage process to improve diagnostic effectiveness:
 
-- Thời gian từ failure đến khi được phân loại.
-- Tỷ lệ failure còn ở trạng thái unknown sau một khoảng thời gian.
-- Tỷ lệ phân loại bị thay đổi sau khi có thêm bằng chứng.
-- Số lần retry trước khi xác định nguyên nhân.
-- Tỷ lệ failure được liên kết với defect, test issue hoặc incident hạ tầng.
-- Thời gian xử lý theo từng nhóm nguyên nhân.
-- Tỷ lệ lỗi tương tự tái diễn sau khi đã có hành động khắc phục.
+- Time from failure to classification.
+- Percentage of failures remaining `unknown` after a given interval.
+- Rate of classifications revised after new evidence emerges.
+- Average retries before root cause is identified.
+- Failure distribution across product defects, test issues, and infrastructure incidents.
+- Resolution time per cause category.
+- Recurrence rate of similar failures after remediation.
 
-Cần đọc các chỉ số cùng bối cảnh. Tỷ lệ unknown tăng có thể phản ánh dữ liệu log tốt hơn và nhóm phát hiện những tình huống phức tạp; thời gian phân loại giảm có thể do quy trình tốt hơn hoặc do nhóm gắn nhãn quá sớm. Không nên đặt mục tiêu buộc mọi failure phải được phân loại trong vài phút nếu bằng chứng chưa đủ.
+Interpret metrics with context. A rising `unknown` rate might reflect richer logs exposing complex scenarios; faster triage time might stem from better workflows or premature labeling. Avoid forcing teams to classify every failure within minutes when evidence is lacking.
 
-## 18. Mẫu báo cáo phân loại pipeline failure
+## 18. Pipeline Failure Triage Report Template
 
 ```text
 PIPELINE: checkout-ci / run 58214 / attempt 1
@@ -456,73 +456,73 @@ NEXT ACTION:
 RELEASE IMPACT: Payment integration gate remains unresolved
 ```
 
-Mẫu này thể hiện rằng nhóm có thể ghi nhiều giả thuyết nhưng chưa kết luận khi chưa có bằng chứng. Khi xác định nguyên nhân, cập nhật trường classification, lý do, người xử lý và kết quả xác minh.
+This template illustrates recording multiple hypotheses without premature conclusions while evidence is incomplete. Once root cause is confirmed, update classification, rationale, owner, and verification results.
 
-## 19. Tiêu chí đóng điều tra
+## 19. Investigation Closure Criteria
 
-Một pipeline failure chỉ nên được đóng khi:
+A pipeline failure should only be closed when:
 
-- Nguyên nhân hoặc giới hạn chưa thể xác định đã được ghi rõ.
-- Có bằng chứng hỗ trợ phân loại, không chỉ dựa vào suy đoán.
-- Hành động khắc phục có chủ sở hữu và đã được xác minh.
-- Kết quả lần chạy ban đầu và các lần retry được giữ lại.
-- Các lỗi sản phẩm độc lập không bị bỏ qua vì có lỗi hạ tầng hoặc test.
-- Test được sửa vẫn kiểm tra đúng yêu cầu và không làm yếu assertion không có căn cứ.
-- Môi trường được khôi phục và có thể chạy lại trong điều kiện cần thiết.
-- Tác động tới merge, release hoặc triển khai được đánh giá theo chính sách.
-- Bài học hoặc biện pháp phòng ngừa tái diễn được ghi nhận khi phù hợp.
+- Root cause—or explicit limits on what remains undetermined—is documented.
+- Evidence supports the classification rather than guesswork.
+- Remediation has an owner and is verified.
+- Initial run results and retry history remain preserved.
+- Independent product defects are not ignored simply because infrastructure or test faults also occurred.
+- Fixed tests still validate the true requirement without unjustified assertion weakening.
+- The environment is restored and re-runnable under required conditions.
+- Impact on merge, release, or deployment is evaluated per policy.
+- Lessons learned or preventive controls are recorded where appropriate.
 
-Nếu nguyên nhân vẫn unknown nhưng cần tiếp tục phát hành, đó là quyết định quản lý rủi ro riêng. Người có thẩm quyền phải biết khoảng trống bằng chứng và phê duyệt theo quy trình; pipeline không nên tự chuyển unknown thành pass.
+If root cause remains unknown yet a release must proceed, that is an explicit risk-management decision. Authorized owners must acknowledge the evidence gap and approve per process; the pipeline must never auto-convert `unknown` into `pass`.
 
-## 20. Những sai lầm thường gặp
+## 20. Common Pitfalls
 
-- **Gắn mọi failure vào sản phẩm:** làm tăng thời gian điều tra và tạo ticket không có căn cứ.
-- **Gắn mọi timeout vào hạ tầng:** bỏ sót vấn đề hiệu năng, deadlock hoặc xử lý chậm của ứng dụng.
-- **Gắn mọi rerun-to-pass vào flaky test:** có thể che giấu lỗi sản phẩm thoáng qua.
-- **Sửa assertion để pipeline xanh:** làm mất khả năng phát hiện lỗi nếu không xác minh lại oracle.
-- **Bỏ kết quả attempt đầu:** mất bằng chứng quan trọng về sự cố không ổn định.
-- **Retry mọi lỗi:** che lỗi xác định và có thể lặp tác động không an toàn.
-- **Không ghi phiên bản và môi trường:** không thể tái hiện hoặc so sánh.
-- **Không có trạng thái unknown:** buộc nhóm chọn một nguyên nhân khi chưa đủ bằng chứng.
-- **Chuyển ticket không có dữ liệu:** nhóm nhận không thể bắt đầu điều tra.
-- **Đóng sự cố khi chỉ khôi phục tạm thời:** nguyên nhân gốc vẫn tồn tại và có thể tái diễn.
+- **Blaming the product for every failure:** wastes investigation time and creates unfounded tickets.
+- **Blaming infrastructure for every timeout:** misses application performance issues, deadlocks, or slow processing.
+- **Calling every rerun-to-pass a flaky test:** can hide intermittent product bugs.
+- **Changing assertions to turn the pipeline green:** removes defect-detection power without re-verifying the oracle.
+- **Discarding attempt 1 results:** loses vital evidence on intermittent issues.
+- **Retrying every error:** masks deterministic failures and risks unsafe duplicate side effects.
+- **Omitting versions and environment details:** prevents reproduction and comparison.
+- **Lacking an `unknown` state:** forces teams to guess a label without sufficient evidence.
+- **Handing off tickets without data:** leaves the receiving team unable to start investigating.
+- **Closing incidents on temporary recovery:** leaves the root cause intact to recur.
 
-## 21. Checklist phân loại pipeline failure
+## 21. Pipeline Failure Triage Checklist
 
-- [ ] Xác định chính xác job, bước, test và attempt thất bại.
-- [ ] Ghi commit, build, dependency, cấu hình và môi trường.
-- [ ] Thu thập log, report, stack trace, trace ID và trạng thái phụ thuộc.
-- [ ] Kiểm tra dữ liệu, fixture, quyền và trạng thái ban đầu.
-- [ ] Phân biệt triệu chứng với nguyên nhân gốc.
-- [ ] Kiểm tra test oracle, assertion, selector, mock và điều kiện chờ.
-- [ ] Kiểm tra runner, tài nguyên, mạng, registry, database, broker và secret.
-- [ ] So sánh với lần chạy thành công và commit trước đó trong điều kiện tương đương.
-- [ ] Tái hiện có kiểm soát và chỉ thay đổi một yếu tố mỗi lần.
-- [ ] Ghi phân loại product/test/infrastructure/unknown cùng bằng chứng và độ tin cậy.
-- [ ] Giữ kết quả lần chạy đầu và lịch sử retry.
-- [ ] Chỉ định người sở hữu, hành động tiếp theo và thời hạn.
-- [ ] Xác minh sau khắc phục và đánh giá ảnh hưởng tới merge/release.
+- [ ] Identify exact failing job, step, test, and attempt.
+- [ ] Record commit, build, dependencies, configuration, and environment.
+- [ ] Collect logs, reports, stack traces, trace IDs, and dependency health.
+- [ ] Verify data, fixtures, permissions, and initial state.
+- [ ] Separate symptoms from root causes.
+- [ ] Audit test oracle, assertions, selectors, mocks, and wait conditions.
+- [ ] Inspect runner, resources, network, registry, database, broker, and secrets.
+- [ ] Compare against passing runs and prior commits under equivalent conditions.
+- [ ] Reproduce under control while varying one factor at a time.
+- [ ] Record classification (`product`/`test`/`infrastructure`/`unknown`) with evidence and confidence.
+- [ ] Preserve first-run results and retry history.
+- [ ] Assign an owner, next action, and timeline.
+- [ ] Verify post-fix and assess impact on merge/release.
 
-## 22. Những điểm cần ghi nhớ
+## 22. Key Takeaways
 
-- Pipeline failure là triệu chứng; cần điều tra trước khi kết luận nguyên nhân.
-- Lỗi sản phẩm là hành vi hoặc cấu hình thuộc sản phẩm vi phạm yêu cầu hay hợp đồng.
-- Lỗi kiểm thử nằm ở test, oracle, fixture, dữ liệu hoặc giả định kiểm thử không đúng.
-- Lỗi hạ tầng nằm ở runner, mạng, dịch vụ nền hoặc môi trường hỗ trợ không đáp ứng điều kiện.
-- Timeout, HTTP 500, selector không tìm thấy và rerun-to-pass đều có thể có nhiều nguyên nhân.
-- Thu thập bằng chứng về commit, build, môi trường, dữ liệu, log, trace và lịch sử trước khi phân loại.
-- Tái hiện có kiểm soát, thay đổi một yếu tố mỗi lần và giữ nguyên kết quả attempt đầu.
-- Có thể có nhiều nguyên nhân cùng lúc; phân biệt nguyên nhân trực tiếp, yếu tố góp phần và rủi ro chưa xác minh.
-- Gán chủ sở hữu và hành động cụ thể; không chuyển ticket chỉ dựa trên suy đoán.
-- Trạng thái unknown hoặc blocked phải được giữ rõ ràng khi chưa đủ bằng chứng; không tự động coi là pass.
+- A pipeline failure is a symptom; investigate before concluding the root cause.
+- A product defect is product-owned behavior or configuration violating requirements or contracts.
+- A test defect lies in the test, oracle, fixture, data, or flawed test assumptions.
+- An infrastructure failure lies in runners, networks, platform services, or supporting environments failing preconditions.
+- Timeouts, HTTP 500s, missing selectors, and rerun-to-pass outcomes can all stem from multiple causes.
+- Gather evidence on commit, build, environment, data, logs, traces, and history before classifying.
+- Reproduce under control, vary one factor at a time, and preserve attempt 1 outcomes.
+- Multiple causes can coexist; distinguish direct causes, contributing factors, and unverified risks.
+- Assign clear owners and concrete actions; never pass tickets based purely on guesses.
+- Keep `unknown` or `blocked` explicit when evidence is lacking; never auto-treat as pass.
 
-## Câu hỏi tự kiểm tra
+## Self-Check Questions
 
-1. Vì sao trạng thái pipeline đỏ chưa đủ để kết luận sản phẩm có lỗi?
-2. Hãy nêu ví dụ một lỗi có cùng triệu chứng timeout nhưng có thể thuộc sản phẩm, kiểm thử hoặc hạ tầng.
-3. Khi một test thất bại ở attempt đầu nhưng đạt sau rerun, cần giữ và so sánh những bằng chứng nào?
-4. Một assertion mong đợi thứ tự phần tử mà API không cam kết. Đây là lỗi gì và cần xác minh điều gì trước khi sửa test?
-5. Làm thế nào phân biệt runner hết tài nguyên với ứng dụng có memory leak?
-6. Một pipeline có cả lỗi test setup và lỗi sản phẩm. Nhóm nên ghi nhận và phân công như thế nào?
-7. Vì sao không nên tự động retry assertion failure hoặc lỗi hợp đồng?
-8. Hãy viết một báo cáo phân loại pipeline failure với triệu chứng, bằng chứng, giả thuyết, trạng thái, chủ sở hữu và hành động tiếp theo.
+1. Why is a red pipeline status insufficient to conclude the product has a defect?
+2. Give an example where the exact same timeout symptom could stem from the product, tests, or infrastructure.
+3. When a test fails on attempt 1 yet passes on rerun, what evidence must be preserved and compared?
+4. An assertion expects an element ordering not guaranteed by the API. What defect category is this, and what must be verified before modifying the test?
+5. How can you distinguish a resource-starved runner from an application memory leak?
+6. A pipeline exhibits both a test-setup bug and a product defect. How should the team log and assign them?
+7. Why should assertion failures or contract violations not be automatically retried?
+8. Draft a pipeline failure triage report including symptom, evidence, hypotheses, status, owner, and next action.

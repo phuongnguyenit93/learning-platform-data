@@ -1,116 +1,116 @@
-# HPA và co giãn node pool theo nhu cầu
+# HPA and On-Demand Node Pool Scaling
 
-## 1. Bài toán: ứng dụng tăng tải nhưng cluster không tự có thêm năng lực
+## 1. The Problem: Traffic Spikes Yet the Cluster Does Not Gain Compute Capacity Automatically
 
-Một hệ thống bán hàng trên **Alibaba Cloud** chạy API Spring Boot trong **Container Service for Kubernetes (ACK)**. Bình thường có ba Pod `shop-api` hoạt động ổn định. Vào lúc khuyến mãi, số request tăng gấp sáu: CPU tăng, độ trễ p95 vượt mục tiêu và nhiều request nhận 503. Người vận hành muốn Kubernetes tự tăng số Pod, đồng thời tự bổ sung ECS worker node nếu cluster không còn chỗ đặt Pod mới, rồi thu hẹp hợp lý sau giờ cao điểm.
+An e-commerce system on **Alibaba Cloud** runs a Spring Boot API in **Container Service for Kubernetes (ACK)**. Normally, three `shop-api` Pods handle steady load. During a flash promotion, request volume jumps sixfold: CPU climbs, p95 latency breaches its target, and users see 503 errors. Operators want Kubernetes to scale out Pods automatically, provision additional ECS worker nodes when existing capacity fills up, and safely scale back down after peak hours.
 
-Có hai vòng co giãn riêng biệt:
+There are two separate scaling loops:
 
-- **Horizontal Pod Autoscaler (HPA):** tăng/giảm **replicas** của một workload theo metric như CPU, memory hoặc metric ứng dụng.
-- **ACK node scaling:** tăng/giảm **worker nodes** trong những **node pool** đã bật auto scaling khi Pod không thể schedule lên năng lực hiện có hoặc node đủ điều kiện thu hồi.
+- **Horizontal Pod Autoscaler (HPA):** Increases or decreases a workload's **replicas** based on CPU, memory, or application metrics.
+- **ACK node scaling:** Adds or removes **worker nodes** in auto-scaling-enabled **node pools** when Pods cannot schedule onto current capacity or when underutilized nodes qualify for reclamation.
 
-**Không thể chỉ bật HPA rồi mặc định có thêm ECS.** Nếu thiếu CPU/memory *allocatable*, ENI/Pod IP hoặc node phù hợp, các Pod do HPA tạo thêm có thể mãi **Pending**. Ngược lại, thêm node mới không tự tăng replicas đang có; nếu workload chỉ có ba Pod, ba Pod đó không tự phân bố tải sang node mới.
+**Merely enabling HPA does not automatically provision extra ECS instances.** Without spare *allocatable* CPU/memory, ENI/Pod IPs, or matching nodes, new Pods added by HPA stay **Pending**. Conversely, adding a new node does not raise replica counts; if the workload stays at three Pods, those three Pods do not split across the new node on their own.
 
-Trong module **CLOUD_PROVIDERS_ALIBABA**, người học triển khai và vận hành ứng dụng từ RAM, VPC, ECS, OSS, database đến container, serverless, sự kiện, giám sát, bảo mật, mở rộng và kiểm soát chi phí. Bài thuộc chương **Triển khai và vận hành Kubernetes**, hướng dẫn phối hợp autoscaling tại tầng ứng dụng với auto scaling tài nguyên ACK.
+In the **CLOUD_PROVIDERS_ALIBABA** module, learners deploy and operate applications across RAM, VPC, ECS, OSS, databases, containers, serverless, events, monitoring, security, scaling, and cost control. This lesson in the **Kubernetes Deployment and Operations** chapter shows how to coordinate application-level autoscaling with ACK node resource scaling.
 
-**Mục tiêu học tập:**
+**Learning objectives:**
 
-1. Phân biệt HPA, VPA, CronHPA, Cluster Autoscaler và node instant scaling.
-2. Giải thích metric pipeline, **resource requests**, công thức HPA, min/max và `behavior`.
-3. Tạo Deployment, Service, HPA `autoscaling/v2` và PodDisruptionBudget (PDB) có thể đánh giá bằng `kubectl`.
-4. Bật co giãn node pool trong ACK, chọn **node auto scaling** hoặc **node instant scaling (ACK GOATScaler)** phù hợp.
-5. Hiểu mối liên hệ **HPA → Pending/Unschedulable Pod → node pool mở rộng → Pod Ready → ALB/Service nhận traffic**.
-6. Tính năng lực node từ **allocatable**, DaemonSet overhead, requests, AZ, ENI/Pod IP, quota và giới hạn instance stock.
-7. Thiết kế **readiness, graceful termination, PDB, topology spreading, cooldown/stabilization**, tránh dao động và mất request.
-8. Chẩn đoán lỗi HPA `unknown`, thiếu metric, Pending do scheduler, scale-out thất bại, scale-in bị chặn và chi phí tăng.
+1. Distinguish HPA, VPA, CronHPA, Cluster Autoscaler, and node instant scaling.
+2. Explain the metrics pipeline, **resource requests**, the HPA formula, min/max bounds, and `behavior`.
+3. Author a Deployment, Service, `autoscaling/v2` HPA, and PodDisruptionBudget (PDB) verifiable via `kubectl`.
+4. Enable node pool scaling in ACK and choose appropriately between **node auto scaling** and **node instant scaling (ACK GOATScaler)**.
+5. Trace the end-to-end chain: **HPA → Pending/Unschedulable Pod → node pool scale-out → Pod Ready → ALB/Service receives traffic**.
+6. Size node capacity from **allocatable**, DaemonSet overhead, requests, AZs, ENI/Pod IPs, quotas, and instance stock limits.
+7. Design **readiness, graceful termination, PDBs, topology spreading, and cooldown/stabilization** to prevent flapping and dropped requests.
+8. Diagnose HPA `unknown`, missing metrics, scheduler Pending, failed scale-out, blocked scale-in, and runaway costs.
 
-**Phạm vi:** bài tập trung **ACK Managed Cluster** và workload dạng Deployment HTTP. Các giá trị CPU, thời gian, ngưỡng, node count và chi phí đều là **số minh họa**, không phải một lần benchmark hay SLA thực tế. Tính năng phải được xác minh theo phiên bản ACK/Kubernetes, Region và node pool.
+**Scope:** Focuses on **ACK Managed Clusters** and HTTP Deployment workloads. CPU values, timings, thresholds, node counts, and costs are **illustrative figures**, not benchmarks or SLAs. Verify feature support against your actual ACK/Kubernetes version, Region, and node pools.
 
-## 2. Hai tầng autoscaling phối hợp như thế nào?
+## 2. How Do the Two Autoscaling Layers Work Together?
 
 ~~~mermaid
 flowchart TB
-    USER["Người dùng tăng request"] --> APP["Service / ALB → shop-api Pods"]
+    USER["Traffic spike from users"] --> APP["Service / ALB → shop-api Pods"]
     APP --> MET["Metrics: CPU, memory, RPS, latency"]
     MET --> HPA["HPA controller"]
-    HPA --> DEP["Deployment.spec.replicas tăng"]
+    HPA --> DEP["Deployment.spec.replicas increases"]
     DEP --> SCHED["Kubernetes Scheduler"]
-    SCHED --> FIT{"Có node đáp ứng requests, affinity, IP?"}
-    FIT -->|Có| READY["Pod Scheduled → Ready"]
-    FIT -->|Không| PENDING["Pod Pending / Unschedulable"]
-    PENDING --> SCALER["ACK node autoscaler hoặc GOATScaler"]
+    SCHED --> FIT{"Nodes satisfy requests, affinity, IPs?"}
+    FIT -->|Yes| READY["Pod Scheduled → Ready"]
+    FIT -->|No| PENDING["Pod Pending / Unschedulable"]
+    PENDING --> SCALER["ACK node autoscaler or GOATScaler"]
     SCALER --> POOL["Auto node pool + ECS/ESS"]
     POOL --> NEW["Worker Node Ready"]
     NEW --> SCHED
     READY --> APP
-    MET -. "Tải giảm" .-> DOWN["HPA giảm replicas"]
-    DOWN --> EVICT["Node trống/underutilized, nếu có thể drain"]
+    MET -. "Load drops" .-> DOWN["HPA reduces replicas"]
+    DOWN --> EVICT["Idle/underutilized node, drainable"]
     EVICT --> SCALER
 ~~~
 
-### 2.1. Phân công trách nhiệm
+### 2.1. Division of Responsibilities
 
-| Thành phần | Điều khiển | Tín hiệu thường dùng | Không tự làm |
+| Component | Controls | Typical Signals | Does Not Do |
 | --- | --- | --- | --- |
-| **Deployment/ReplicaSet** | Số Pod thực tế theo `replicas` | Giá trị mong muốn trong `spec.replicas` | Không đo workload để quyết định scale |
-| **HPA** | Replica count của Deployment/StatefulSet qua `scale` subresource | CPU, memory, custom/external metric | Không tạo ECS worker node |
-| **Scheduler** | Gán Pod vào node thích hợp | `requests`, `affinity`, taints, topology, volumes | Không nâng số replicas |
-| **ACK node auto scaling / Cluster Autoscaler** | Số worker node trong pool Auto | Pods không schedule được, mức sử dụng tài nguyên **requests** và khả năng drain | Không chọn chỉ vì CPU thực đang 90% |
-| **ACK node instant scaling / GOATScaler** | Số worker node trong pool Auto, theo sự kiện | Pods không schedule được, mô phỏng/sẵn hàng tài nguyên | Không cùng chạy với Cluster Autoscaler |
-| **ESS (Auto Scaling)** | Hạ tầng ECS theo điều phối của ACK node scaling | Scaling group/configuration do ACK quản lý | Không nên chỉnh tay mà bỏ qua điều khiển ACK |
-| **Service/ALB Ingress** | Phân phối request tới Pod Ready | Service endpoints và health | Không bảo đảm RDS còn capacity khi thêm Pod |
+| **Deployment/ReplicaSet** | Actual Pod count matching `replicas` | Desired value in `spec.replicas` | Measure load to decide scaling |
+| **HPA** | Replica count of Deployment/StatefulSet via `scale` subresource | CPU, memory, custom/external metrics | Create ECS worker nodes |
+| **Scheduler** | Binds Pods to eligible nodes | `requests`, `affinity`, taints, topology, volumes | Increase replica count |
+| **ACK node auto scaling / Cluster Autoscaler** | Worker node count in Auto pools | Unschedulable Pods, **requested** utilization, drainability | Scale solely because real ECS CPU hits 90% |
+| **ACK node instant scaling / GOATScaler** | Worker node count in Auto pools, event-driven | Unschedulable Pods, resource simulation/inventory | Run concurrently alongside Cluster Autoscaler |
+| **ESS (Auto Scaling)** | Underlying ECS lifecycle driven by ACK node scaling | ACK-managed scaling groups/configs | Should not be manually edited bypassing ACK |
+| **Service/ALB Ingress** | Routes requests to Ready Pods | Service endpoints and target health | Guarantee RDS capacity as Pods increase |
 
-**Hiểu đúng điều kiện kích hoạt node scale-out:** node autoscaler theo mô hình Kubernetes thường xem **Pod chưa schedule được do thiếu tài nguyên hoặc ràng buộc node**, rồi mô phỏng xem một node của pool nào có thể chứa Pod đó. Nó **không** chỉ dựa vào ngưỡng CPU sử dụng thực tế của ECS giống các quy tắc scaling truyền thống.
+**Understand node scale-out triggers accurately:** Kubernetes-style node autoscalers watch **Pods that are unschedulable due to insufficient resources or node constraints**, then simulate which pool can fit them. They do **not** scale merely on raw ECS CPU utilization like traditional VM scaling rules.
 
-### 2.2. Độ trễ của hai tầng không giống nhau
+### 2.2. Latency Across the Two Layers Differs
 
-Một HPA có thể đưa replica count từ 3 lên 6 khá nhanh, nhưng nếu thiếu node thì còn thời gian tạo ECS, boot OS, kubelet join, kéo image, chạy init containers, ứng dụng startup và readiness. Bởi vậy:
+HPA can bump `replicas` from 3 to 6 fairly quickly, yet if nodes are lacking, provisioning adds ECS creation, OS boot, kubelet join, image pulls, init containers, app startup, and readiness time. Thus:
 
 ~~~text
-Thời gian phản ứng end-to-end ≈
-    thời gian metric cập nhật / HPA quyết định
-  + thời gian scheduler thử đặt Pod
-  + thời gian node scaling nếu thiếu capacity
-  + thời gian ECS boot, image pull, Pod start
+End-to-end reaction time ≈
+    metric update / HPA decision delay
+  + scheduler placement attempt
+  + node scaling duration if capacity is lacking
+  + ECS boot, image pull, and Pod startup
   + readiness / traffic warming
 ~~~
 
-HPA không phải cơ chế bảo đảm tăng capacity **tức thì**. Workload nhận spike cực ngắn có thể cần baseline replicas, scheduled pre-scaling, queue buffering hoặc cơ chế bảo vệ lưu lượng.
+HPA does not guarantee **instantaneous** capacity. Workloads facing abrupt spikes may need higher baseline replicas, scheduled pre-scaling, queue buffering, or traffic shedding.
 
-## 3. Các phương án co giãn trong ACK năm 2026
+## 3. Scaling Options in ACK in 2026
 
-ACK tách **workload scaling** và **compute resource scaling**. Tài liệu Alibaba Cloud cập nhật tháng 9/2026 nêu những lựa chọn sau:
+ACK separates **workload scaling** from **compute resource scaling**. Alibaba Cloud documentation updated September 2026 lists these options:
 
-| Nhu cầu | Công cụ | Nhận xét |
+| Need | Tool | Notes |
 | --- | --- | --- |
-| Tăng số Pod khi CPU/RPS tăng | **HPA** | Phù hợp online service biến động |
-| Tăng Pod trước khung giờ cố định | **CronHPA** | Có thể phối hợp HPA theo cơ chế được ACK hỗ trợ; tránh hai controller giành cùng `replicas` |
-| Right-size CPU/memory request | **VPA** | Điều chỉnh requests/limits theo khả năng/khuyến nghị; tránh tranh chấp cùng metric với HPA |
-| Thêm ECS khi Pod không schedule được | **Node auto scaling** | Component **`cluster-autoscaler`**, cơ chế đánh giá định kỳ |
-| Thêm ECS phản ứng theo sự kiện và quy mô lớn | **Node instant scaling** | Component **`ack-goatscaler`/ACK GOATScaler**, tối ưu cung cấp node theo tín hiệu scheduling |
-| Thử tăng node tạm hoặc thay đổi baseline | **Manual node pool scaling** | Không phải tự động theo tải |
-| Nhận Pod không cần chờ ECS node | **ECI/virtual node** nếu được hỗ trợ | Lựa chọn khác với ECS node pool, có giới hạn và billing riêng |
+| Scale Pods when CPU/RPS rises | **HPA** | Suited to fluctuating online services |
+| Pre-scale Pods before fixed schedules | **CronHPA** | Can pair with HPA via ACK-supported patterns; avoid two controllers fighting over `replicas` |
+| Right-size CPU/memory requests | **VPA** | Adjusts requests/limits per support/mode; avoid fighting HPA on the same metric |
+| Add ECS when Pods are unschedulable | **Node auto scaling** | **`cluster-autoscaler`** component, periodic evaluation |
+| Event-driven, large-scale ECS provisioning | **Node instant scaling** | **`ack-goatscaler` / ACK GOATScaler**, optimized scheduling-driven provisioning |
+| Temporary manual node increase or baseline change | **Manual node pool scaling** | Not load-driven automation |
+| Run Pods without waiting for ECS nodes | **ECI / virtual nodes** (if supported) | Distinct from ECS node pools with separate limits and billing |
 
-**Cập nhật quan trọng:** **node instant scaling không phải chỉ là tên mới của Cluster Autoscaler**. Hai phương án có component, một số giới hạn và cách xử lý scale khác nhau. ACK chỉ cho phép **một** giải pháp node scaling hoạt động trong cùng cluster; không triển khai song song `cluster-autoscaler` và ACK GOATScaler.
+**Important update:** **Node instant scaling is not simply a rebrand of Cluster Autoscaler.** The two options use different components, have distinct constraints, and handle scaling differently. ACK allows **only one** node scaling solution active per cluster; never run `cluster-autoscaler` and ACK GOATScaler together.
 
-Trong ACK, khi tạo/chỉnh node pool **Scaling Mode = Auto**, hệ thống có thể dùng node instant scaling mặc định cho cluster từ Kubernetes 1.24 trở lên theo hướng dẫn console năm 2026; còn cluster cũ có thể dùng node auto scaling. **Hãy đọc Node Scaling Plan thực tế**, không suy ra add-on đang chạy chỉ từ việc node pool có nhãn Auto.
+In ACK, when configuring a node pool with **Scaling Mode = Auto**, clusters running Kubernetes 1.24+ may default to node instant scaling per 2026 console workflows, while older clusters may use node auto scaling. **Inspect the active Node Scaling Plan**, rather than guessing which add-on is running from the pool's Auto label alone.
 
-### 3.1. Chọn Cluster Autoscaler hay GOATScaler?
+### 3.1. Choosing Cluster Autoscaler vs. GOATScaler
 
-| Tiêu chí | Node auto scaling | Node instant scaling |
+| Criterion | Node Auto Scaling | Node Instant Scaling |
 | --- | --- | --- |
 | Component | `cluster-autoscaler` | ACK GOATScaler |
-| Cách hoạt động | Duyệt trạng thái cluster theo chu kỳ | Phản ứng theo sự kiện scheduling và tối ưu provisioning |
-| Phạm vi | Pool đã bật Auto | Pool đã bật Auto |
-| Trường hợp phù hợp | Cluster nhỏ/vừa, yêu cầu tương thích rộng và không cần tăng cực nhanh | Cluster nhiều pool/node, scale liên tục, cần tối ưu tốc độ/tồn kho |
-| Scale-in | Đánh giá tài nguyên có thể giải phóng và an toàn eviction | Đánh giá ngưỡng, delay và khả năng eviction theo cơ chế GOATScaler |
-| Giới hạn đặc thù | Một số ràng buộc scheduler/PV/tài nguyên mở rộng | Yêu cầu Kubernetes >=1.24; một số feature/mode và scale-in policy khác |
+| Mechanism | Periodic cluster state scan | Event-driven on scheduling failures with provisioning optimization |
+| Scope | Pools with Auto enabled | Pools with Auto enabled |
+| Best fit | Small/medium clusters needing broad compatibility without extreme burst speed | Multi-pool/large clusters scaling frequently where provisioning speed/stock handling matters |
+| Scale-in | Evaluates reclaimable requested resources and safe eviction | Evaluates thresholds, delays, and eviction rules per GOATScaler |
+| Specific limits | Certain scheduler/PV/extended-resource constraints | Requires Kubernetes ≥ 1.24; different features, modes, and scale-in policies |
 
-Các mức tốc độ như “45 giây” trong tài liệu là **số tham chiếu từ thử nghiệm/điều kiện sản phẩm**, không phải thời gian tạo node đo được ở mọi Region, instance family hay workload. Việc có image lớn, ENI/IP thiếu hoặc thiếu ECS stock có thể làm tăng trễ hoặc thất bại.
+Speed figures like "45 seconds" in documentation are **reference figures from specific product tests**, not guaranteed creation times across every Region, instance family, or workload. Large images, ENI/IP shortages, or ECS stock limits can delay or block provisioning.
 
-## 4. HPA là một vòng điều khiển Kubernetes
+## 4. HPA as a Kubernetes Control Loop
 
-HPA theo dõi metric của workload hỗ trợ scale, tính **desired replicas** và cập nhật `scale` subresource của Deployment hoặc StatefulSet. Controller Deployment/ReplicaSet thực hiện việc tạo/xóa Pod thực tế.
+HPA monitors metrics for a scalable workload, calculates **desired replicas**, and patches the `scale` subresource of the Deployment or StatefulSet. The Deployment/ReplicaSet controller then creates or deletes Pods.
 
 ~~~mermaid
 sequenceDiagram
@@ -119,24 +119,24 @@ sequenceDiagram
     participant HPA as HPA controller
     participant API as Kubernetes API Server
     participant DEP as Deployment controller
-    APP->>MET: Container resource metrics (theo pipeline)
-    HPA->>MET: Lấy CPU/memory hoặc custom metric
+    APP->>MET: Container resource metrics (via pipeline)
+    HPA->>MET: Fetch CPU/memory or custom metrics
     MET-->>HPA: Metric samples
-    HPA->>HPA: Tính desiredReplicas, áp policy và giới hạn
+    HPA->>HPA: Compute desiredReplicas, apply policies & bounds
     HPA->>API: Update scale subresource
-    API->>DEP: Replica target thay đổi
-    DEP->>APP: Tạo hoặc thu hẹp Pods
+    API->>DEP: Replica target changes
+    DEP->>APP: Scale Pods out or in
 ~~~
 
-Để HPA hoạt động:
+For HPA to function:
 
-1. Workload là **scalable target** (ví dụ Deployment), có Pod đang chạy và resource requests hợp lệ cho metric loại `Utilization`.
-2. **Resource Metrics API** (`metrics.k8s.io`) hoạt động; ACK có thành phần thu thập metrics tương thích (ví dụ `metrics-server` theo cấu hình/phiên bản).
-3. Với **custom/external metrics**, cần thêm **metrics adapter** cung cấp đúng Kubernetes Metrics API; ví dụ Prometheus Adapter kết nối Alibaba Cloud Managed Service for Prometheus theo cấu hình.
-4. RBAC/controller có quyền đọc metrics và cập nhật scale; **không** tạo thêm HPA thứ hai cho cùng workload.
-5. Có cơ sở capacity: Pod `requests`, `maxReplicas`, node pool và giới hạn tài nguyên backend đều được lập kế hoạch.
+1. The target is a **scalable workload** (e.g., Deployment) with running Pods and valid resource requests for `Utilization` metrics.
+2. The **Resource Metrics API** (`metrics.k8s.io`) works; ACK provides a compatible collector (such as `metrics-server` depending on version/config).
+3. For **custom/external metrics**, deploy a **metrics adapter** exposing the Kubernetes Metrics API—for instance, Prometheus Adapter wired to Alibaba Cloud Managed Service for Prometheus.
+4. RBAC allows the controller to read metrics and update scale; **never** attach a second HPA to the same target.
+5. Capacity foundations exist: Pod `requests`, `maxReplicas`, node pools, and downstream backend limits are planned.
 
-### 4.1. `requests` khác `limits` như thế nào?
+### 4.1. How `requests` Differ from `limits`
 
 ~~~yaml
 resources:
@@ -148,17 +148,17 @@ resources:
     memory: 1Gi
 ~~~
 
-- **CPU request `250m`**: scheduler dùng để dành năng lực khoảng **0,25 vCPU**; HPA CPU `averageUtilization` dùng **mức CPU thực tế / CPU request** làm tỷ lệ.
-- **CPU limit `1`**: container không dùng vượt 1 vCPU theo cgroup enforcement; CPU có thể bị throttling. HPA không lấy CPU limit làm mẫu số khi tính `averageUtilization`.
-- **Memory request `512Mi`**: scheduler dùng khi xếp Pod; nếu memory limit 1 GiB, vượt giới hạn có thể bị OOMKilled.
-- **Không đặt request** cho resource đang dùng metric Utilization khiến HPA không thể tính phần trăm đúng cho những Pod/container liên quan. Nếu Pod có nhiều container, kiểm tra requests ở từng container.
-- **Request quá thấp** làm HPA báo utilization cao và scheduler nhét nhiều Pod lên node; **request quá cao** tạo Pending và có thể khiến node autoscaler tăng ECS không cần thiết.
+- **CPU request `250m`:** Used by the scheduler to reserve roughly **0.25 vCPU**; HPA CPU `averageUtilization` computes **actual CPU usage / CPU request**.
+- **CPU limit `1`:** Caps container usage at 1 vCPU via cgroup enforcement; exceeding it triggers CPU throttling. HPA does not use CPU limit as its denominator for `averageUtilization`.
+- **Memory request `512Mi`:** Used by the scheduler during placement; exceeding a 1 GiB memory limit risks `OOMKilled`.
+- **Omitting requests** for a `Utilization`-scaled resource prevents HPA from computing percentages on affected containers/Pods. For multi-container Pods, check requests on every container.
+- **Too-low requests** inflate HPA utilization and let the scheduler overpack nodes; **too-high requests** cause Pending Pods and can trigger unnecessary ECS scale-outs.
 
-Một Pod có sidecar/service mesh agent phải cộng cả request của các container (và tính init container theo quy tắc Kubernetes), chứ không chỉ request của Spring Boot chính.
+Pods with sidecars or service mesh agents sum requests across all containers (and factor in init containers per Kubernetes rules), not just the main Spring Boot container.
 
-## 5. Công thức và ví dụ tính số Pod từ HPA
+## 5. HPA Formula and Calculation Example
 
-Ở mức nguyên tắc, Kubernetes tính:
+Conceptually, Kubernetes computes:
 
 \[
 \text{desiredReplicas} =
@@ -169,56 +169,56 @@ Một Pod có sidecar/service mesh agent phải cộng cả request của các c
 \right\rceil
 \]
 
-Sau đó áp dụng dung sai (*tolerance*), giới hạn `minReplicas/maxReplicas`, chính sách tốc độ scale, readiness và stabilization. **Đây là công thức khái quát**; controller thực tế còn xử lý metric thiếu, Pod chưa Ready, nhiều metric và giới hạn phiên bản.
+It then applies tolerance bands, `minReplicas`/`maxReplicas` clamps, rate-limiting policies, readiness handling, and stabilization windows. **This is a high-level formula**; the real controller handles missing metrics, unready Pods, multiple metrics, and version-specific nuances.
 
-**Ví dụ CPU:**
+**CPU example:**
 
-- Workload có **4 replicas**.
-- Mỗi Pod request CPU **250m**.
-- CPU usage trung bình **180m/Pod**.
-- Mức sử dụng hiện tại so với request là \(180/250 = 72\%\).
+- Workload has **4 replicas**.
+- Each Pod requests **250m** CPU.
+- Average CPU usage is **180m/Pod**.
+- Current utilization relative to request is \(180/250 = 72\%\).
 - HPA target `averageUtilization: 60`.
 
-Khi đó:
+Then:
 
 \[
 \left\lceil 4\times\frac{72}{60}\right\rceil
 =\left\lceil 4.8\right\rceil = 5\text{ Pods}.
 \]
 
-HPA đề xuất **5 Pod**, nếu không bị hạn chế bởi `behavior`/`maxReplicas` hoặc trạng thái metrics.
+HPA proposes **5 Pods**, subject to `behavior`, `maxReplicas`, and metric readiness rules.
 
-| Trường hợp (current replicas = 4) | Utilization thực | Target | Desired theo công thức | Nhận xét |
+| Case (current replicas = 4) | Actual Utilization | Target | Formula Desired | Notes |
 | --- | ---: | ---: | ---: | --- |
-| CPU ổn định | 58% | 60% | 4 | Trong vùng tolerance mặc định, thường giữ nguyên |
-| CPU cao | 90% | 60% | 6 | Scale-out nếu không chạm max |
-| CPU rất cao | 180% | 60% | 12 | Có thể bị giới hạn max/rate |
-| CPU thấp | 24% | 60% | 2 | Scale-in có stabilization window |
-| CPU thiếu metrics | `unknown` | 60% | Chưa xác định | Điều tra Metrics API/requests |
+| Steady CPU | 58% | 60% | 4 | Within default tolerance band, typically unchanged |
+| High CPU | 90% | 60% | 6 | Scales out unless capped by max |
+| Very high CPU | 180% | 60% | 12 | May be capped by max or rate policy |
+| Low CPU | 24% | 60% | 2 | Scale-in waits for stabilization window |
+| Missing CPU metrics | `unknown` | 60% | Unknown | Investigate Metrics API / requests |
 
-**Chú ý HPA không scale theo số request HTTP một cách tự nhiên.** Nếu muốn điều khiển theo **requests/second**, **queue length**, active connections hoặc latency, phải cung cấp metric thích hợp (custom/external) và adapter; một số metric như độ trễ p95 có đặc điểm phi tuyến, cần kiểm chứng khả năng scale thực tế.
+**Note that HPA does not natively scale on HTTP request counts.** To scale by **requests/second**, **queue length**, active connections, or latency, expose appropriate custom/external metrics and an adapter; nonlinear metrics like p95 latency require careful testing for stable control loops.
 
-### 5.1. Nhiều metric trong một HPA
+### 5.1. Multiple Metrics in One HPA
 
-Ví dụ HPA được cấp cả CPU và memory:
+Suppose an HPA tracks both CPU and memory:
 
-- CPU gợi ý 6 replicas.
-- Memory gợi ý 8 replicas.
-- HPA chọn **8** (giá trị lớn nhất) nếu cả hai metric hợp lệ.
-- Nếu một metric bị lỗi mà metric còn lại đề xuất **scale down**, Kubernetes thường **bỏ qua scale down** để tránh hạ capacity khi thiếu dữ liệu; một số tình huống vẫn có thể scale up.
+- CPU recommends 6 replicas.
+- Memory recommends 8 replicas.
+- HPA picks **8** (the maximum) when both metrics are valid.
+- If one metric errors while the other proposes **scaling down**, Kubernetes typically **skips scaling down** to avoid dropping capacity blindly; scaling up may still proceed in certain cases.
 
-**Memory không phải metric tốt cho mọi ứng dụng Java.** JVM giữ heap/cache có thể không giảm sử dụng memory khi RPS giảm, dẫn tới HPA không scale-in dù traffic đã thấp. CPU, request rate, queue length và concurrency thường cần được xem xét theo profile ứng dụng.
+**Memory is often a poor HPA signal for Java apps.** The JVM retains heap and caches, rarely releasing memory promptly when RPS drops—preventing HPA from scaling back in after traffic subsides. Evaluate CPU, request rate, queue depth, and concurrency per app profile.
 
-## 6. HPA `behavior`: tránh tăng giảm giật cục
+## 6. HPA `behavior`: Preventing Thrashing
 
-HPA có thể dao động nếu metric biến động mạnh. Trong `autoscaling/v2`, trường `behavior` cho phép đặt:
+HPA can oscillate when metrics spike and drop rapidly. In `autoscaling/v2`, `behavior` configures:
 
-- **`scaleUp.stabilizationWindowSeconds`**: khoảng thời gian cân nhắc recommendation trước tăng replica (mặc định thường 0 trong Kubernetes).
-- **`scaleDown.stabilizationWindowSeconds`**: giữ một phần lịch sử recommendation để không thu hẹp quá sớm (mặc định thường **300 giây**).
-- **`policies`**: hạn tốc độ tăng/giảm bằng số Pod cố định hoặc phần trăm trong chu kỳ.
-- **`selectPolicy`**: chọn policy cho phép thay đổi lớn nhất (`Max`), nhỏ nhất (`Min`) hoặc vô hiệu (`Disabled`) tùy tình huống.
+- **`scaleUp.stabilizationWindowSeconds`:** Window to look back at past recommendations before scaling up (default typically 0 in Kubernetes).
+- **`scaleDown.stabilizationWindowSeconds`:** Holds recent recommendations to avoid premature scale-in (default typically **300 seconds**).
+- **`policies`:** Caps scale rate by fixed Pod count or percentage per period.
+- **`selectPolicy`:** Chooses the policy permitting the largest change (`Max`), smallest change (`Min`), or disables scaling (`Disabled`).
 
-Ví dụ (chính sách minh họa cho API HTTP):
+Example (illustrative policy for an HTTP API):
 
 ~~~yaml
 behavior:
@@ -244,17 +244,17 @@ behavior:
         periodSeconds: 60
 ~~~
 
-Ở đây, scale-up có thể chọn policy cho phép thay đổi lớn hơn, còn scale-down chọn mức **thận trọng hơn**. Không coi cấu hình này tối ưu cho mọi workload; ứng dụng có request ngắn, cache nặng hoặc queue dài sẽ cần chính sách khác.
+Here, scale-up picks the faster policy while scale-down picks the **more conservative** one. Do not treat these values as optimal for every workload; apps with short requests, heavy caches, or deep queues need tailored policies.
 
-### 6.1. Có nên đặt `minReplicas: 1`?
+### 6.1. Should You Set `minReplicas: 1`?
 
-Một Pod có thể đủ cho lab nhưng là **điểm lỗi đơn** đối với dịch vụ production. Đặt `minReplicas` theo SLO, số AZ và khả năng readiness. Ví dụ dịch vụ cần HA hai AZ có thể bắt đầu từ **3 replicas** để duy trì capacity khi bảo trì một Pod; vẫn phải kiểm tra topology và backend HA.
+One Pod works for labs, yet it is a **single point of failure** in production. Size `minReplicas` to SLOs, AZ counts, and readiness behavior. For example, a service needing two-AZ HA might start at **3 replicas** to retain capacity during single-Pod maintenance—still verifying topology and backend HA.
 
-HPA thông thường **không tự scale về 0** bằng CPU utilization trong cấu hình cơ bản. Nếu workload cần scale-to-zero, xem mô hình event-based như KEDA/Knative/serverless theo tính năng được ACK hỗ trợ, chứ không đặt `minReplicas: 0` rồi mặc định HPA CPU hoạt động.
+Standard CPU-based HPA **does not scale to 0**. For scale-to-zero workloads, evaluate event-driven frameworks like KEDA, Knative, or serverless options supported by ACK rather than setting `minReplicas: 0` on a CPU HPA.
 
-## 7. Deployment mẫu: requests, readiness và termination an toàn
+## 7. Sample Deployment: Safe Requests, Readiness, and Termination
 
-Ví dụ ứng dụng `shop-api` chạy trên ACK với artifact do đội CI/CD đưa lên **Container Registry (ACR)**. Image trong ví dụ là **placeholder**, cần thay bằng image thật có endpoint `/actuator/health/readiness` và `/actuator/health/liveness`.
+Example `shop-api` running on ACK with artifacts pushed by CI/CD to **Container Registry (ACR)**. The image below is a **placeholder**; substitute a real image exposing `/actuator/health/readiness` and `/actuator/health/liveness`.
 
 ~~~yaml
 apiVersion: apps/v1
@@ -337,17 +337,17 @@ spec:
       targetPort: http
 ~~~
 
-**Giải thích thiết kế:**
+**Design notes:**
 
-- `requests` là đầu vào của **scheduler** và HPA CPU utilization, không nên để trống.
-- `replicas: 3` là **baseline lúc tạo Deployment**; sau khi HPA hoạt động, HPA điều khiển số replicas qua `scale`, nên tránh GitOps liên tục ép `spec.replicas` trở lại 3.
-- `readinessProbe` chỉ đưa Pod vào danh sách endpoint có thể phục vụ khi ứng dụng Ready; không dùng liveness để thay readiness.
-- `startupProbe` giúp quá trình khởi động Java dài không bị liveness giết quá sớm.
-- `maxSurge: 1` có thể tạo Pod bổ sung trong rollout; phải tính thêm node/Pod IP.
-- `topologySpreadConstraints` với `ScheduleAnyway` **ưu tiên** trải Pod qua AZ, không bắt buộc đạt ràng buộc cứng. Khi cần HA nghiêm ngặt có thể dùng chính sách khác nhưng phải kiểm tác động tới Pending và autoscaler.
-- Termination grace 45 giây chỉ là một giới hạn tổng; app còn phải xử lý **SIGTERM**, dừng nhận request mới và chờ request đang chạy hoàn tất.
+- `requests` feed both the **scheduler** and HPA CPU utilization—never omit them.
+- `replicas: 3` is the **initial baseline**; once HPA is active, HPA owns `scale`, so configure GitOps not to overwrite `spec.replicas` back to 3.
+- `readinessProbe` admits Pods into Service endpoints only once ready; never substitute liveness for readiness.
+- `startupProbe` shields slow Java startups from premature liveness restarts.
+- `maxSurge: 1` spawns an extra Pod during rollouts; budget node capacity and Pod IPs.
+- `topologySpreadConstraints` with `ScheduleAnyway` **prefers** cross-AZ distribution without hard blocking. For strict HA, adjust rules carefully after testing Pending and autoscaler impacts.
+- A 45-second `terminationGracePeriodSeconds` is only an upper ceiling; the app must also trap **SIGTERM**, stop taking new requests, and complete in-flight work.
 
-Với Spring Boot Actuator, cần bật probes và bảo vệ endpoint theo đúng phiên bản ứng dụng. Ví dụ `application.yml`:
+For Spring Boot Actuator, enable probes and secure endpoints per version. Example `application.yml`:
 
 ~~~yaml
 management:
@@ -362,9 +362,9 @@ management:
         include: health,info
 ~~~
 
-Phải kiểm tra endpoint thực sự trả `200` khi Ready. Đừng đưa thông tin dependency, secret hoặc stacktrace vào public health response.
+Verify endpoints actually return `200` when Ready. Never expose dependency internals, secrets, or stack traces in public health responses.
 
-## 8. HPA YAML `autoscaling/v2` cho Deployment
+## 8. `autoscaling/v2` HPA YAML for Deployment
 
 ~~~yaml
 apiVersion: autoscaling/v2
@@ -409,9 +409,9 @@ spec:
       selectPolicy: Min
 ~~~
 
-**Không** viết hai HPA điều khiển cùng `shop-api`, vì chúng có thể liên tục ghi đè replica count lẫn nhau. Tương tự, nếu CI/CD/Argo CD liên tục sửa `Deployment.spec.replicas`, có thể xuất hiện cuộc đua với HPA; hãy chọn rõ **source of truth** và cấu hình GitOps tránh đồng bộ giá trị replicas đang do HPA sở hữu.
+**Never** attach two HPAs to the same `shop-api` Deployment, as they will overwrite each other's replica counts. Likewise, if CI/CD or Argo CD continuously reconciles `Deployment.spec.replicas`, it will race with HPA; define a single **source of truth** and ignore `replicas` drift in GitOps when HPA owns scaling.
 
-### 8.1. Kiểm tra trạng thái HPA
+### 8.1. Inspecting HPA Status
 
 ~~~bash
 kubectl -n shop get hpa
@@ -422,22 +422,22 @@ kubectl -n shop top pods
 kubectl -n shop get events --sort-by=.lastTimestamp
 ~~~
 
-Nếu cột `TARGETS` là `<unknown>/60%`, cần đọc **Conditions/Events** của HPA thay vì liên tục nâng `maxReplicas`. Một số lý do gồm metrics-server lỗi, thiếu CPU request, Pod chưa Ready hoặc metrics API không được đăng ký.
+If `TARGETS` displays `<unknown>/60%`, inspect **Conditions/Events** on the HPA rather than raising `maxReplicas`. Common causes include broken metrics-server, missing CPU requests, unready Pods, or an unregistered metrics API.
 
-## 9. Custom metrics: không phải lúc nào CPU là tín hiệu tốt nhất
+## 9. Custom Metrics: CPU Is Not Always the Best Signal
 
-API có thể bị nghẽn vì **database, queue, external API, I/O hoặc giới hạn kết nối** khi CPU chỉ 20%. HPA CPU lúc đó có thể không thêm Pod dù p95 latency đã tệ.
+An API can bottleneck on **databases, queues, external APIs, I/O, or connection pools** while CPU stays at 20%. CPU-based HPA will not scale out even as p95 latency spikes.
 
-| Workload | Metric có thể cân nhắc | Rủi ro khi chọn sai |
+| Workload | Candidate Metrics | Risk If Mischosen |
 | --- | --- | --- |
-| Web/API xử lý CPU-bound | CPU utilization / per-pod RPS | RPS cao nhưng request nhẹ không phản ánh DB bottleneck |
-| API có giới hạn concurrency | Active requests/pod hoặc in-flight count | Kết nối giữ lâu không đồng nghĩa CPU cao |
-| Worker xử lý hàng đợi | Queue backlog, tuổi message, lag/consumer | Tăng worker quá nhiều có thể làm DB/API ngoài quá tải |
-| Java service nhiều cache | CPU/RPS/p95; memory để cảnh báo/rightsizing | Memory không giảm sau tải, HPA không scale-in |
-| GPU inference | GPU metric qua adapter được hỗ trợ | Không đo cả GPU memory/queue sẽ chọn sai instance |
-| Event-driven, tải bằng 0 phần lớn thời gian | Event/queue-based scaling | CPU HPA không hỗ trợ scale-to-zero như mong đợi |
+| CPU-bound Web/API | CPU utilization / per-pod RPS | High RPS of cheap requests misses DB bottlenecks |
+| Concurrency-limited API | Active requests/pod or in-flight count | Long-lived open connections may show low CPU |
+| Queue worker | Queue backlog, message age, consumer lag | Over-scaling workers can overwhelm downstream DB/APIs |
+| Cache-heavy Java service | CPU/RPS/p95; memory for alerts/rightsizing | Retained memory blocks scale-in after peak |
+| GPU inference | GPU metrics via supported adapter | Ignoring GPU memory/queues picks wrong instances |
+| Event-driven, mostly idle | Event/queue-based scaling | CPU HPA cannot scale to zero as expected |
 
-Khi dùng **Alibaba Cloud Managed Service for Prometheus**, Prometheus Adapter có thể cung cấp `custom.metrics.k8s.io` hoặc `external.metrics.k8s.io` cho HPA, nếu cài đặt và ánh xạ đúng. Dưới đây là **mẫu cấu hình khái niệm** cho Pods metric `http_requests_per_second`; tên metric phải được adapter thật expose:
+With **Alibaba Cloud Managed Service for Prometheus**, Prometheus Adapter can expose `custom.metrics.k8s.io` or `external.metrics.k8s.io` to HPA once deployed and mapped. Below is a **conceptual configuration** for Pod metric `http_requests_per_second`; your real adapter must expose that exact metric name:
 
 ~~~yaml
 apiVersion: autoscaling/v2
@@ -462,196 +462,196 @@ spec:
           averageValue: "100"
 ~~~
 
-**Mẫu thay thế HPA CPU**, không dùng đồng thời với `shop-api-hpa` ở mục 8. Nếu adapter chưa triển khai, mẫu này sẽ không lấy được metric; các endpoint metrics và tên metric không được tự tạo chỉ bằng HPA YAML.
+**This replaces the CPU HPA**, rather than running concurrently with `shop-api-hpa` from Section 8. Without an active adapter, this HPA cannot fetch metrics; HPA YAML alone does not create metric endpoints.
 
 ### 9.1. HPA + CronHPA + VPA
 
-ACK có **CronHPA** để dự báo tải theo thời gian và có thể kết hợp với HPA theo giải pháp sản phẩm. Tuy nhiên không được chạy hai controller độc lập **cùng tranh quyền ghi replicas** mà không dùng cơ chế kết hợp chính thức. Cũng không nên để **VPA tự tăng CPU requests** trong khi HPA **đồng thời dùng chính CPU utilization** để scale, bởi mẫu số của HPA đổi liên tục; nếu dùng VPA, cân nhắc chế độ recommendation-only hoặc các metric độc lập.
+ACK supports **CronHPA** for scheduled pre-scaling and provides official integration patterns with HPA. Never run two independent controllers **competing to write `replicas`** without using the supported combined mode. Similarly, never let **VPA auto-adjust CPU requests** while HPA **scales on CPU utilization**, since HPA's denominator would keep shifting; prefer VPA recommendation-only mode or orthogonal metrics.
 
-## 10. HPA không thay thế capacity của node pool
+## 10. HPA Does Not Replace Node Pool Capacity
 
-Giả sử `shop-api` đang có **3 Pods**, mỗi Pod request CPU 500m, memory 1 GiB. HPA muốn **12 Pods** vì CPU utilization cao. Scheduler cố xếp thêm 9 Pod:
+Suppose `shop-api` runs **3 Pods**, each requesting 500m CPU and 1 GiB memory. High CPU causes HPA to target **12 Pods**. The scheduler attempts to place 9 new Pods:
 
 ~~~mermaid
 flowchart TB
-    H["HPA: desiredReplicas 3 → 12"] --> D["Deployment tạo thêm 9 Pod"]
-    D --> S{"Node đang có đủ allocatable & ràng buộc?"}
-    S -->|Đủ| R["Pods Scheduled/Ready"]
-    S -->|Thiếu| P["Pod Pending: FailedScheduling"]
-    P --> A["ACK node scaling phân tích unschedulable Pods"]
-    A --> POOL{"Pool Auto phù hợp + min/max + quota/stock/IP?"}
-    POOL -->|Có| N["ESS tạo ECS node, kubelet join"]
+    H["HPA: desiredReplicas 3 → 12"] --> D["Deployment creates 9 new Pods"]
+    D --> S{"Existing nodes have allocatable & match constraints?"}
+    S -->|Yes| R["Pods Scheduled/Ready"]
+    S -->|No| P["Pod Pending: FailedScheduling"]
+    P --> A["ACK node scaling inspects unschedulable Pods"]
+    A --> POOL{"Eligible Auto pool + min/max + quota/stock/IP?"}
+    POOL -->|Yes| N["ESS provisions ECS node, kubelet joins"]
     N --> R
-    POOL -->|Không| F["Pending kéo dài, cần sửa capacity/scheduling"]
+    POOL -->|No| F["Prolonged Pending, fix capacity/scheduling"]
 ~~~
 
-**Bật node scaling không có nghĩa tăng node mỗi khi HPA tăng Pod.** Nếu scheduler vẫn xếp được Pod lên node hiện có, không cần node mới. Chỉ khi scheduler báo **Unschedulable** do điều kiện mà autoscaler có thể xử lý thì việc mở node mới mới có ý nghĩa.
+**Enabling node scaling does not add a node every time HPA adds a Pod.** If existing nodes fit the new Pods, no new node is created. Provisioning triggers only when the scheduler flags **Unschedulable** for reasons the autoscaler can resolve.
 
-### 10.1. Khi nào Pending không dẫn tới tạo node?
+### 10.1. When Pending Does Not Trigger Node Creation
 
-- Pod chờ PVC hoặc Secret/ConfigMap chưa tồn tại; **node mới không giải quyết**.
-- `nodeSelector` chỉ nhận node GPU nhưng pool Auto chỉ chứa CPU node.
-- Pod yêu cầu 12 vCPU khi instance type lớn nhất của pool chỉ có 8 vCPU, chưa trừ system reserve.
-- Taint/toleration, topology/affinity hoặc PV bị ràng buộc AZ mà node pool không đáp ứng.
-- Quota instance, vCPU, ENI/IP/vSwitch, ECS stock hoặc RAM service role không cho tạo node.
-- Node pool đã chạm **maximum nodes**.
+- The Pod is waiting on a missing PVC, Secret, or ConfigMap; **new nodes won't help**.
+- `nodeSelector` asks for GPU nodes while the Auto pool only provides CPU nodes.
+- A Pod requests 12 vCPU when the pool's largest instance type is 8 vCPU before system reserves.
+- Taints/tolerations, topology/affinity, or AZ-bound PVs cannot be satisfied by any Auto pool.
+- Instance, vCPU, ENI/IP/vSwitch quotas, ECS stock, or RAM service role permissions block node creation.
+- The node pool has reached **maximum nodes**.
 
-**Nguyên tắc:** scale Pods theo workload; scale **nodes theo khả năng schedule**. Khi các Pod bị Pending, đọc Events của scheduler trước khi kết luận hết ECS.
+**Rule of thumb:** Scale Pods for workload demand; scale **nodes for scheduling feasibility**. When Pods go Pending, inspect scheduler Events before assuming ECS is out of capacity.
 
-## 11. ACK node pool: khai báo mức min/max và nguồn ECS
+## 11. ACK Node Pools: Configuring Min/Max and ECS Sources
 
-**Node pool** là nhóm node có cấu hình ECS/OS/container runtime/vSwitch, nhãn/taints và quy tắc vận hành tương tự nhau. Auto scaling chỉ áp dụng cho các pool được bật **Scaling Mode = Auto**. Một pool có thể là baseline để chạy system workloads; pool khác tăng theo nhu cầu ứng dụng hoặc GPU.
+A **node pool** groups worker nodes sharing ECS/OS/runtime/vSwitch specs, labels/taints, and lifecycle settings. Auto scaling applies only to pools set to **Scaling Mode = Auto**. One pool can serve as a baseline for system workloads, while others scale dynamically for apps or GPUs.
 
-| Thuộc tính node pool | Ví dụ lab | Câu hỏi cần trả lời |
+| Node Pool Attribute | Lab Example | Question to Answer |
 | --- | --- | --- |
-| Scaling Mode | `Auto` | Cluster-level node scaling component đã bật chưa? |
-| Min nodes | `2` | Có đủ baseline phục vụ HA/system Pods không? |
-| Max nodes | `8` | Đủ peak workload nhưng chặn chi phí? |
-| Instance types | Nhiều lựa chọn tương đương | Nếu một family thiếu stock thì có fallback không? |
-| vSwitches/AZ | Hai hoặc ba AZ | IP còn trống theo từng AZ? |
-| Image/OS | Hệ điều hành ACK hỗ trợ | Node boot và join nhanh, đủ bản vá? |
-| Storage | System/data disk cho node | Dữ liệu tạm có thể bị xóa khi scale-in? |
-| Labels | `workload=web`, `pool=general` | Workload nào được schedule? |
-| Taints | Chỉ đặt khi có mục tiêu cô lập | Pod có tolerations phù hợp? |
-| Billing | Pay-as-you-go cho elastic capacity | Có dùng Spot/ràng buộc gián đoạn không? |
-| RAM role/SG | Role và network theo ACK | Có quyền ESS/ECS, NAT/ACR, CNI? |
+| Scaling Mode | `Auto` | Is the cluster-level node scaling component enabled? |
+| Min nodes | `2` | Enough baseline capacity for HA and system Pods? |
+| Max nodes | `8` | Covers peak load while capping costs? |
+| Instance types | Multiple comparable types | Is there a fallback if one instance family lacks stock? |
+| vSwitches/AZs | Two or three AZs | Are spare IPs available in each AZ? |
+| Image/OS | ACK-supported OS | Does it boot, join quickly, and include patches? |
+| Storage | System/data disks for nodes | Is ephemeral data safe to lose on scale-in? |
+| Labels | `workload=web`, `pool=general` | Which workloads may schedule here? |
+| Taints | Set only when isolating workloads | Do target Pods carry matching tolerations? |
+| Billing | Pay-as-you-go for elastic capacity | Are Spot VMs / interruption risks acceptable? |
+| RAM role/SG | ACK-compliant role and networking | Permissions for ESS/ECS, NAT/ACR, CNI? |
 
-**Min/Max là của node pool** và có thể có nhiều pool; **Min/Max của HPA là số Pod của workload**. Không lấy `HPA maxReplicas=15` và suy `nodePool.maxNodes=15` nếu một node chứa được nhiều Pod hoặc có DaemonSet overhead.
+**Min/Max belong to the node pool** (and multiple pools can exist); **HPA Min/Max govern workload Pod counts**. Never set `nodePool.maxNodes=15` blindly just because `HPA maxReplicas=15`, since one node can host multiple Pods alongside DaemonSet overhead.
 
-### 11.1. Hai lựa chọn tự co giãn node trên ACK
+### 11.1. Two Node Scaling Options on ACK
 
-1. **Node auto scaling:** chọn **Node Scaling Plan: Auto Scaling**; ACK triển khai/vận hành `cluster-autoscaler` và sử dụng ESS để tạo ECS khi Pods unschedulable.
-2. **Node instant scaling:** chọn **Node Scaling Plan: Instant Scaling**; ACK dùng **GOATScaler**, giải quyết nhanh hơn một số trường hợp scale nhiều pool/node và theo dõi tồn kho ECS.
+1. **Node auto scaling:** Choose **Node Scaling Plan: Auto Scaling**; ACK runs `cluster-autoscaler` and uses ESS to provision ECS instances for unschedulable Pods.
+2. **Node instant scaling:** Choose **Node Scaling Plan: Instant Scaling**; ACK uses **GOATScaler**, accelerating multi-pool/large-scale scaling and tracking ECS inventory.
 
-ACK Managed Cluster và ACK Dedicated Cluster có yêu cầu **RAM authorization** khác nhau. Trên console, làm theo precheck và grant service role đúng, không tự cấp `AdministratorAccess` cho toàn đội chỉ để sửa một lỗi scaler.
+ACK Managed Clusters and ACK Dedicated Clusters have different **RAM authorization** requirements. Complete the console prechecks and grant the proper service roles—never grant `AdministratorAccess` to the whole team just to unblock a scaler.
 
-### 11.2. Không thao tác trực tiếp lên ESS group do ACK quản lý
+### 11.2. Never Modify ACK-Managed ESS Groups Manually
 
-ACK tích hợp với **Elastic Compute Service (ECS)** và **Auto Scaling (ESS)** để tạo/gỡ worker. Những thay đổi bằng tay trong ESS, ECS, tags hoặc scaling group ngoài luồng có thể tạo **configuration drift** với ACK. Thực hiện scaling qua **ACK Node Pools**, giữ IaC khai báo nhất quán và rà event thay đổi khi cần.
+ACK orchestrates **Elastic Compute Service (ECS)** and **Auto Scaling (ESS)** to add and remove workers. Manual edits inside ESS, ECS tags, or scaling groups outside ACK cause **configuration drift**. Manage scaling through **ACK Node Pools**, keep declarative IaC consistent, and audit change events when troubleshooting.
 
-### 11.3. Điều chỉnh node pool có áp dụng ngược không?
+### 11.3. Do Node Pool Edits Apply Retroactively?
 
-Theo tài liệu quản lý node pool, một số thay đổi cấu hình (instance type, system disk, image, vSwitch) chủ yếu ảnh hưởng **node mới được tạo**, không làm toàn bộ node cũ tự thay đổi. Muốn nâng image/OS hoặc đổi cấu hình cho node hiện có, cần cơ chế upgrade/node replacement riêng, có drain, PDB và kiểm soát SLO.
+Per node pool management docs, certain configuration updates (instance types, system disks, OS images, vSwitches) primarily apply to **newly created nodes** rather than retrofitting running nodes. To upgrade OS images or swap instance specs on existing nodes, use controlled node pool upgrade/replacement workflows with drains, PDBs, and SLO monitoring.
 
-## 12. Cách bật node autoscaling trên ACK Console
+## 12. Enabling Node Autoscaling in the ACK Console
 
-Đây là hướng dẫn khái quát trên **ACK Managed Cluster**; tên menu có thể khác theo edition/phiên bản:
+General workflow on an **ACK Managed Cluster** (menu labels may vary slightly by edition/version):
 
-1. Vào **ACK → Clusters → chọn cluster → Nodes → Node Pools**.
-2. Tại **Node Scaling**, chọn **Enable** hoặc Edit nếu đã bật. Nếu chưa kích hoạt **ESS/Auto Scaling**, hoàn tất precheck/kích hoạt theo yêu cầu.
-3. Hoàn tất **RAM service-role authorization** được console yêu cầu.
-4. Chọn **Node Scaling Plan = Auto Scaling** (`cluster-autoscaler`) **hoặc** **Instant Scaling** (ACK GOATScaler), không chạy song song.
-5. Chọn chính sách scale-in, timeout/trigger delay và các tùy chọn nâng cao theo giải pháp; đọc cảnh báo về mất dữ liệu tại node khi scale-in.
-6. Tạo hoặc chỉnh node pool: **Scaling Mode = Auto**, chọn **min/max nodes**, instance types, vSwitches theo AZ, image, disk, SG, labels/taints và billing phù hợp.
-7. Đảm bảo một Pending Pod có requests, affinity và volume phù hợp **ít nhất một cấu hình node pool**, và pool chưa max.
-8. Kiểm tra add-on `cluster-autoscaler` hoặc `ack-goatscaler` đã hoạt động; thu metrics/logs và test trong sandbox.
+1. Open **ACK → Clusters → select cluster → Nodes → Node Pools**.
+2. Under **Node Scaling**, click **Enable** (or Edit if active). Activate **ESS/Auto Scaling** and complete prechecks if prompted.
+3. Complete the required **RAM service-role authorization**.
+4. Select **Node Scaling Plan = Auto Scaling** (`cluster-autoscaler`) **or** **Instant Scaling** (ACK GOATScaler)—never both.
+5. Configure scale-in policies, thresholds/trigger delays, and advanced options; review warnings about local node data loss on scale-in.
+6. Create or edit a node pool: set **Scaling Mode = Auto**, configure **min/max nodes**, instance types, multi-AZ vSwitches, OS image, disk, SGs, labels/taints, and billing mode.
+7. Ensure Pending Pods' requests, affinities, and volumes match **at least one Auto pool** below its max node limit.
+8. Verify the `cluster-autoscaler` or `ack-goatscaler` add-on is healthy, collect metrics/logs, and test in a sandbox.
 
-**Về billing:** node pool Auto có thể **release ECS pay-as-you-go** khi thu hẹp. Subscription instances có thể chỉ bị rời cluster chứ không hoàn lại/không release theo cơ chế sản phẩm, vì thế không dùng giả định “scale-in = hết mọi phí”. Với node mới, tính cả system/data disk, EIP/NAT, logging, traffic và quota.
+**Billing note:** Auto pools can **release pay-as-you-go ECS instances** on scale-in. Subscription instances may simply be removed from the cluster without refund/release per product behavior, so never assume "scale-in = zero charges." For new nodes, also factor in system/data disks, EIP/NAT, logging, network traffic, and quotas.
 
-## 13. Quy hoạch dung lượng từ `allocatable`, không phải tổng vCPU
+## 13. Capacity Planning from `allocatable`, Not Raw vCPU
 
-Giả sử chọn một ECS worker **4 vCPU/8 GiB RAM**, nhưng kubelet/system daemons và ACK networking đã dự trữ một phần. Để minh họa, node chỉ còn:
+Suppose an ECS worker has **4 vCPU / 8 GiB RAM**, from which kubelet/system daemons and ACK networking reserve a slice. Illustratively, the node retains:
 
 ~~~text
-Node capacity (spec tổng):
+Node capacity (raw spec):
   cpu=4000m, memory=8192Mi
 
-Node allocatable (giả định sau reserve):
+Node allocatable (assumed after reserves):
   cpu=3500m, memory=7168Mi
 
-DaemonSet/system Pods requests (giả định):
+DaemonSet/system Pod requests (assumed):
   cpu=300m, memory=768Mi
 
-Năng lực còn để schedule application Pods:
+Remaining capacity for application Pods:
   cpu=3200m, memory=6400Mi
 ~~~
 
-Nếu mỗi Pod `shop-api` request **500m CPU và 1.024Mi memory**, bỏ qua giới hạn Pod IP/ENI và overhead khác, số Pod mỗi node:
+If each `shop-api` Pod requests **500m CPU and 1,024Mi memory**, ignoring Pod IP/ENI limits and extra overhead, Pods per node:
 
 \[
 \min\left(
 \left\lfloor\frac{3200}{500}\right\rfloor,
 \left\lfloor\frac{6400}{1024}\right\rfloor
 \right)
-=\min(6,6)=6\text{ Pod}.
+=\min(6,6)=6\text{ Pods}.
 \]
 
-Nếu HPA cần **18 replicas** thì về mặt requests cần **ít nhất 3 node** cỡ đó. Nhưng **3 node không đảm bảo HA** khi một node bị lỗi: cần headroom N+1 hoặc dự phòng AZ, và tính DaemonSet/kubelet, hệ thống, Pod tối đa/node, network và workload khác.
+If HPA needs **18 replicas**, requests alone require **at least 3 nodes** of this size. Yet **3 nodes do not provide HA** if one node fails: budget N+1 headroom or AZ redundancy, plus DaemonSets/kubelet, system Pods, max-pods-per-node, networking, and other workloads.
 
-### 13.1. Kịch bản mất AZ
+### 13.1. AZ Outage Scenario
 
-Có 12 Pod phân bố đều trên 2 AZ, mỗi AZ 2 node:
+Suppose 12 Pods are split evenly across 2 AZs, 2 nodes per AZ:
 
-- Nếu AZ-A mất, các Pod AZ-A có thể cần được tái tạo ở AZ-B.
-- AZ-B cần **đủ node IP/ENI/Pod IP** và tài nguyên schedulable để chứa replicas thay thế.
-- Node pool tối đa 8 node **tổng** không đồng nghĩa AZ-B có thể tăng tới 8 node nếu chỉ có một vSwitch ít IP hoặc ECS stock hạn chế.
-- Pod gắn **zonally bound disk PVC** có thể không thể schedule ở AZ khác dù CPU còn thừa.
+- If AZ-A goes down, AZ-A's Pods must reschedule onto AZ-B.
+- AZ-B needs **enough node IPs/ENIs/Pod IPs** and schedulable capacity to absorb replacement replicas.
+- A pool max of 8 nodes **total** does not mean AZ-B can grow to 8 nodes if its vSwitch lacks IPs or ECS stock runs out.
+- Pods bound to **zonal Cloud Disk PVCs** cannot move to another AZ even when CPU is plentiful.
 
-Nếu SLO yêu cầu không suy giảm khi mất AZ, dự toán capacity của **AZ còn sống ngay trước sự cố**, không chỉ trông đợi autoscaler khởi động ECS sau khi outage xảy ra.
+If your SLO forbids degradation during an AZ loss, size surviving-AZ capacity **before the outage**, rather than waiting for the autoscaler to boot ECS instances after disaster strikes.
 
-### 13.2. Chi phí và tỷ lệ packing
+### 13.2. Cost and Packing Ratios
 
-Với Pods nhỏ, **kube-system/DaemonSet overhead** chiếm tỷ trọng lớn trên node rất nhỏ. Với Pods lớn, số Pod/node thấp và việc scale-in dễ bị ngăn vì chưa có node đủ chỗ nhận Pod di chuyển. Chọn instance family theo benchmark latency, memory, ENI quota và network; không chỉ theo giá vCPU/giờ.
+With tiny Pods, **kube-system/DaemonSet overhead** consumes a large share of very small nodes. With huge Pods, Pods-per-node drops and scale-in gets blocked because remaining nodes lack contiguous space for evicted Pods. Choose instance families using benchmarks for latency, memory, ENI limits, and networking—not just hourly vCPU price.
 
-## 14. Scheduling policy ảnh hưởng trực tiếp đến node autoscaling
+## 14. Scheduling Policies Directly Impact Node Autoscaling
 
-Node autoscaler chỉ mở được capacity mà scheduler **có thể sử dụng**. Vì thế, `requests`, affinity, taints, zone và volumes là một phần của chiến lược scaling.
+Node autoscalers only provision capacity that the scheduler **can actually use**. Thus, `requests`, affinity, taints, zones, and volumes are integral to scaling design.
 
-| Cơ chế | Tác dụng | Lỗi khi sai |
+| Mechanism | Effect | Failure Mode When Misconfigured |
 | --- | --- | --- |
-| `nodeSelector` | Chỉ chạy trên node có label tương ứng | Không pool Auto nào có label đó → Pending |
-| `nodeAffinity` | Chọn instance/pool/zone phù hợp | Constraint quá chặt làm scaler không tìm được pool |
-| `taints/tolerations` | Cô lập GPU/critical/system pool | Pod không toleration, pool tăng cũng không dùng được |
-| `topologySpreadConstraints` | Phân tán Pod giữa node/AZ | `DoNotSchedule` cứng có thể tạo Pending khi AZ thiếu stock |
-| `podAntiAffinity` | Tránh đồng vị trí replica | Required anti-affinity có thể vượt số node hoặc AZ khả dụng |
-| PVC/CSI topology | Đảm bảo volume attach tại AZ/loại disk | Node mới khác AZ không giúp được |
-| Priority/Preemption | Ưu tiên workload quan trọng | Có thể đẩy workload khác ra ngoài, gây biến động tải |
-| Namespace quota | Giới hạn CPU/memory/Pods namespace | Quota không được gỡ chỉ bằng thêm node |
+| `nodeSelector` | Restricts Pods to nodes with matching label | No Auto pool carries that label → Pending |
+| `nodeAffinity` | Targets instance/pool/zone | Overly narrow rules leave scaler with no eligible pool |
+| `taints/tolerations` | Isolates GPU/critical/system pools | Pod lacks toleration; scaled nodes remain unusable |
+| `topologySpreadConstraints` | Spreads Pods across nodes/AZs | Hard `DoNotSchedule` causes Pending when an AZ lacks stock |
+| `podAntiAffinity` | Separates replicas | Required anti-affinity exceeds available nodes or AZs |
+| PVC/CSI topology | Binds volumes to AZ/disk type | New nodes in another AZ cannot attach volume |
+| Priority/Preemption | Favors critical workloads | Evicts lower-priority workloads, causing churn |
+| Namespace quota | Caps namespace CPU/memory/Pods | Adding nodes never bypasses namespace quota |
 
-### 14.1. Trường hợp Pod “quá lớn”
+### 14.1. "Oversized" Pod Case
 
-Một Pod request 8 vCPU/32 GiB có thể **không** được xếp lên pool dùng ECS 4 vCPU/8 GiB, ngay cả khi pool maxNodes là 100. Node autoscaler không “gộp” nhiều node để tạo một Pod đủ lớn. Cần chọn **instance family lớn hơn**, giảm requests nếu đang đặt sai hoặc chia workload thành nhiều Pod nhỏ hơn nếu app hỗ trợ.
+A Pod requesting 8 vCPU / 32 GiB **cannot** schedule onto a pool of 4 vCPU / 8 GiB ECS instances, even with `maxNodes: 100`. Node autoscalers cannot merge two small nodes into one big slot. Choose a **larger instance family**, fix inflated requests, or split work into smaller Pods if supported.
 
-### 14.2. Không lạm dụng hard topology constraints
+### 14.2. Do Not Overuse Hard Topology Constraints
 
-Đặt `whenUnsatisfiable: DoNotSchedule` có ích khi bắt buộc phân tán AZ, nhưng cũng làm Pod Pending khi một AZ không thể tạo ECS. Trong môi trường có ràng buộc mạnh, phải chuẩn bị node pool/vSwitch/instance stock đúng AZ và test failover. Với một lab giáo dục, `ScheduleAnyway` giúp minh họa scheduler mà ít nguy cơ deadlock.
+`whenUnsatisfiable: DoNotSchedule` enforces strict AZ dispersion yet leaves Pods Pending whenever one AZ cannot supply ECS instances. For strict environments, provision node pools, vSwitches, and stock checks in every AZ and test failover. In educational labs, `ScheduleAnyway` demonstrates scheduler behavior with lower deadlock risk.
 
-## 15. Scale-in an toàn: không chỉ là giảm số Pod và release ECS
+## 15. Safe Scale-In: More Than Just Dropping Pods and Releasing ECS
 
-Scale-out chủ yếu liên quan thời gian cấp capacity. **Scale-in** có nguy cơ làm mất request, gãy kết nối dài, gián đoạn tác vụ nền hoặc xóa dữ liệu nằm trên local disk. Quy trình cần phối hợp giữa **HPA, Kubernetes eviction, application graceful shutdown và ACK node scaling**.
+Scale-out mainly involves provisioning latency. **Scale-in** risks dropping live requests, severing long connections, interrupting background tasks, or wiping local disk data. Safe scale-in coordinates **HPA, Kubernetes eviction, graceful app shutdown, and ACK node scaling**.
 
 ~~~mermaid
 sequenceDiagram
     participant H as HPA
     participant D as Deployment
     participant S as Kubernetes Service / Ingress
-    participant P as Pod ứng dụng
+    participant P as App Pod
     participant N as ACK Node Scaler
     participant E as ECS worker
-    H->>D: Giảm desired replicas (sau stabilization)
-    D->>P: Pod vào Terminating, phát SIGTERM
-    P->>P: Ngừng nhận việc mới, hoàn tất request đang chạy
-    S->>S: Endpoint không Ready, dừng gửi request mới khi cập nhật
-    D->>P: Hết termination grace thì container bị dừng
-    N->>N: Node ít dùng, mô phỏng eviction/rescheduling
-    N->>E: Cordon/Drain theo cơ chế ACK
-    N->>E: Release node nếu đủ điều kiện
+    H->>D: Lower desired replicas (after stabilization)
+    D->>P: Pod enters Terminating, sends SIGTERM
+    P->>P: Stop new work, finish in-flight requests
+    S->>S: Endpoint becomes NotReady, stops new traffic on sync
+    D->>P: Force stop if termination grace expires
+    N->>N: Underutilized node, simulate eviction/rescheduling
+    N->>E: Cordon/Drain per ACK workflow
+    N->>E: Release node if eligible
 ~~~
 
-**Thứ tự thực tế không nhất thiết hoàn toàn như sơ đồ.** ACK scaler và Deployment controller chạy độc lập, Service endpoint thay đổi bất đồng bộ và ứng dụng phải tự xử lý shutdown. `terminationGracePeriodSeconds` không phải bảo đảm toàn bộ request được hoàn tất nếu client/proxy hoặc node có timeout thấp hơn.
+**Actual ordering is not strictly lockstep as drawn.** ACK's scaler and the Deployment controller run independently, Service endpoints update asynchronously, and apps must manage their own shutdown. `terminationGracePeriodSeconds` does not guarantee every request completes if clients, proxies, or nodes enforce shorter timeouts.
 
-### 15.1. Một server cần chuẩn bị gì để scale-in?
+### 15.1. What Must a Server Prepare for Scale-In?
 
-1. Bật **readiness endpoint** cho phép rút Pod khỏi load balancing khi đang ngừng phục vụ.
-2. Xử lý **SIGTERM**: không nhận job mới, chờ request đang xử lý, đóng connection pool và flush logs theo giới hạn thời gian.
-3. Với HTTP keepalive, WebSocket, SSE, gRPC streaming: hỗ trợ **reconnect và resume/idempotency**, vì không thể giữ một connection vĩnh viễn khi node bị release.
-4. Đặt `terminationGracePeriodSeconds` phù hợp thời lượng request và `preStop` chỉ khi cần, không cộng thêm `sleep` một cách mù quáng.
-5. Không lưu session, upload dang dở hoặc queue state chỉ trong RAM/hostPath của node sẽ bị xóa.
-6. Theo dõi thời gian drain và tỷ lệ lỗi trước/sau hoạt động scale-in.
+1. Expose a **readiness endpoint** that pulls the Pod out of load balancing during shutdown.
+2. Handle **SIGTERM**: reject new jobs, drain in-flight requests, close connection pools, and flush logs within budget.
+3. For HTTP keep-alive, WebSockets, SSE, and gRPC streams: support **reconnects and resume/idempotency**, as connections cannot stay pinned forever when nodes release.
+4. Set `terminationGracePeriodSeconds` to match request durations and use `preStop` deliberately rather than adding arbitrary `sleep` blindly.
+5. Never keep sessions, partial uploads, or queue state solely in RAM/`hostPath` on ephemeral nodes.
+6. Track drain durations and error rates before and after scale-in events.
 
-### 15.2. PDB bảo vệ điều gì?
+### 15.2. What Does PDB Protect?
 
-**PodDisruptionBudget (PDB)** giới hạn số Pod có thể bị gián đoạn đồng thời trong các **voluntary disruptions** sử dụng eviction API, như drain node được thực hiện đúng quy trình.
+A **PodDisruptionBudget (PDB)** caps how many Pods can be disrupted concurrently during **voluntary disruptions** through the Eviction API, such as compliant node drains.
 
 ~~~yaml
 apiVersion: policy/v1
@@ -666,122 +666,122 @@ spec:
       app: shop-api
 ~~~
 
-Với HPA có `minReplicas: 3`, PDB `minAvailable: 2` cho phép một số hoạt động bảo trì tự nguyện làm gián đoạn tối đa số Pod phù hợp khi còn ít nhất hai Pod khỏe.
+With HPA `minReplicas: 3`, PDB `minAvailable: 2` lets voluntary maintenance disrupt Pods only as long as at least two healthy Pods remain.
 
-**Nhưng PDB có giới hạn:**
+**However, PDB has limits:**
 
-- PDB **không ngăn Pod mất đột ngột** do ECS chết, mất AZ hoặc OOM.
-- PDB **không trực tiếp hạn chế Deployment rolling update** theo cùng cách nó hạn chế eviction; Deployment có chiến lược `maxUnavailable` riêng.
-- PDB có thể **ngăn node scale-in** nếu không còn cách evict Pod mà vẫn đạt budget. Đó có thể là kết quả **đúng** để giữ sẵn sàng, không phải autoscaler hỏng.
-- Nếu đặt `minAvailable` bằng số replicas nhỏ nhất, drain có thể bị chặn vô thời hạn, cần thiết kế headroom hoặc maintenance procedure.
+- PDB **does not stop sudden Pod losses** from ECS failures, AZ outages, or OOM kills.
+- PDB **does not directly throttle Deployment rolling updates** the way it throttles evictions; Deployments use `maxUnavailable`.
+- PDB can **block node scale-in** if evicting a Pod would breach the budget. That may be the **intended behavior** to protect availability, not a broken autoscaler.
+- Setting `minAvailable` equal to minimum replicas can block drains indefinitely; leave headroom or plan maintenance windows.
 
-### 15.3. Cẩn trọng với dữ liệu cục bộ
+### 15.3. Caution with Local Data
 
-ACK cảnh báo node được thu hẹp có thể bị release, làm dữ liệu **hostPath, ephemeral filesystem và local disk** mất. Đối với ứng dụng bán hàng:
+ACK warns that scaled-in nodes may be released, wiping **hostPath, ephemeral filesystems, and local disks**. For an e-commerce app:
 
-| Loại dữ liệu | Nơi nên đặt | Ghi chú scale-in |
+| Data Type | Where to Store | Scale-In Consideration |
 | --- | --- | --- |
-| Session đăng nhập | Redis/session store hoặc token stateless có kiểm soát | Không phụ thuộc một Pod |
-| Đơn hàng | RDS và backup/PITR phù hợp | Không đặt duy nhất trên volume cục bộ |
-| Ảnh/tệp upload | OSS hoặc NAS/PV theo yêu cầu | Upload đang dở phải có cơ chế resume |
-| Job/queue state | Message queue + idempotency | Worker bị dừng có thể chạy lại job |
-| Log | SLS/centralized logging | Flush đúng hạn trước termination |
-| Cache | Redis hoặc cache có thể tái tạo | Có thể để local nếu chấp nhận mất |
+| Login sessions | Redis/session store or controlled stateless tokens | Independent of any single Pod |
+| Orders | RDS with backups/PITR | Never store solely on local volumes |
+| Uploaded images/files | OSS or NAS/PV as required | Partial uploads must support resume |
+| Job/queue state | Message queue + idempotency | Interrupted workers can safely retry |
+| Logs | SLS / centralized logging | Flush promptly before termination |
+| Caches | Redis or rebuildable cache | Local only if loss is acceptable |
 
-StatefulSet/PVC có thể cần AZ cố định và attach hạn chế; không giả định một node mới ở AZ khác tự gắn được volume cũ. Với dữ liệu quan trọng, xem riêng kiến trúc storage và quy trình backup.
+StatefulSets/PVCs may have AZ affinity and attach limits; never assume a new node in another AZ can reattach an existing volume. Design storage architecture and backups separately for critical state.
 
-## 16. Sự khác biệt khi scale-in giữa Cluster Autoscaler và GOATScaler
+## 16. Scale-In Differences Between Cluster Autoscaler and GOATScaler
 
-Hai giải pháp ACK có những tham số và annotation **khác nhau**. Không copy cấu hình từ bài blog về `cluster-autoscaler` rồi mong GOATScaler đọc cùng annotation.
+The two ACK solutions use **different parameters and annotations**. Never copy `cluster-autoscaler` annotations from a blog post and expect GOATScaler to honor them.
 
-| Tình huống | Node auto scaling (Cluster Autoscaler) | Node instant scaling (GOATScaler) |
+| Scenario | Node Auto Scaling (Cluster Autoscaler) | Node Instant Scaling (GOATScaler) |
 | --- | --- | --- |
-| Xác định node có thể xóa | Đánh giá sử dụng requests và khả năng evict/reschedule | Đánh giá threshold, trigger delay và ràng buộc eviction |
-| Chặn thu hẹp một node | Annotation `cluster-autoscaler.kubernetes.io/scale-down-disabled: "true"` theo tài liệu | Annotation `goatscaler.io/scale-down-disabled: "true"` |
-| Ngăn evict một Pod | `cluster-autoscaler.kubernetes.io/safe-to-evict: "false"` trong các điều kiện hỗ trợ | `goatscaler.io/safe-to-evict: "false"` |
-| PDB và kube-system | Có thể cản scale-in | Có thể cản scale-in |
-| Node mới thêm quá gần | Có các thời gian bảo vệ/cooldown theo config | Tài liệu GOATScaler nêu bảo vệ node mới trong một khoảng thời gian |
-| Tháo node cưỡng bức | Không nên làm theo tutorial khi chưa đánh giá | Có cơ chế taint force-delete nhưng **không dùng cho lab thông thường**, có thể gây mất dữ liệu |
+| Identify removable nodes | Evaluates request utilization and eviction/rescheduling feasibility | Evaluates thresholds, trigger delays, and eviction constraints |
+| Block scale-in on a node | `cluster-autoscaler.kubernetes.io/scale-down-disabled: "true"` per docs | `goatscaler.io/scale-down-disabled: "true"` |
+| Prevent Pod eviction | `cluster-autoscaler.kubernetes.io/safe-to-evict: "false"` under supported conditions | `goatscaler.io/safe-to-evict: "false"` |
+| PDBs and `kube-system` | Can block scale-in | Can block scale-in |
+| Newly added nodes | Protected by cooldown/scale-down-unneeded windows per config | GOATScaler docs specify protection windows for new nodes |
+| Force node removal | Avoid copying tutorials without assessment | Offers taint-based force-delete, **unsuitable for normal labs** due to data loss risk |
 
-Đọc các annotation như **cơ chế bảo vệ có chủ đích**, không thêm đại trà để giữ node mãi và ngăn tiết kiệm. Với GOATScaler, lệnh cho ví dụ node đã có quyền:
+Treat annotations as **intentional safeguards**, not something to sprinkle everywhere and block cost savings permanently. With GOATScaler, on an authorized node:
 
 ~~~bash
-# CHỈ đọc để xem annotation trong sandbox hoặc môi trường quản trị được phép.
+# READ-ONLY inspection of annotations in an authorized sandbox/admin environment.
 kubectl describe node <node-name>
 
-# Ví dụ thao tác bảo vệ node theo GOATScaler, chỉ dùng khi đã phê duyệt:
+# GOATScaler node protection example; use only with approval:
 # kubectl annotate node <node-name> goatscaler.io/scale-down-disabled=true
 ~~~
 
-Nếu không rõ cluster dùng giải pháp nào, xem **Node Scaling Plan/add-on hiện hành trong ACK console**. Chưa biết add-on thì không thay annotation quy mô lớn.
+If unsure which scaler your cluster runs, check the **Node Scaling Plan / active add-ons in the ACK console**. Never apply bulk annotations without confirming the active add-on.
 
-## 17. SLO và capacity buffer: scale kịp lúc mới có ích
+## 17. SLOs and Capacity Buffers: Scaling Only Helps If It Arrives in Time
 
-HPA tăng số Pod dựa trên **metric đã xuất hiện**, nhưng người dùng cần ứng dụng chịu tải ngay lúc traffic spike. Để giảm trễ:
+HPA scales Pods in response to **observed metrics**, whereas users expect capacity ready the moment traffic spikes. To cut reaction lag:
 
-- Giữ **baseline Pods** và một phần **node capacity trống** cho burst nhỏ.
-- Với khuyến mãi định trước, dùng **scheduled pre-scaling/CronHPA hoặc tăng node pool trước giờ cao điểm** theo cơ chế được hỗ trợ.
-- Giảm thời gian **image pull** bằng image gọn, registry ACR gần Region, cache và đúng egress.
-- Tránh Spring Boot startup quá lâu bằng cấu hình/lifecycle hợp lý, readiness chính xác, kiểm soát DB migrations.
-- Tối ưu Pod `requests` dựa trên load test, vì requests quá cao tạo Pending không cần thiết, quá thấp tạo overcommit.
-- Cấu hình ALB/Ingress, RDS, Redis và queue cũng phải đủ năng lực; chỉ thêm Pod không nâng số DB connections an toàn.
+- Keep **baseline Pods** and a slice of **spare node headroom** for minor bursts.
+- For scheduled sales, use **scheduled pre-scaling / CronHPA or pre-expand node pools before peak** via supported mechanisms.
+- Speed up **image pulls** with slim images, same-Region ACR registries, caches, and reliable egress.
+- Trim Spring Boot startup latency via lean initialization, accurate readiness, and controlled DB migrations.
+- Tune Pod `requests` from load tests: inflated requests cause unnecessary Pending Pods, while undersized requests cause overcommit.
+- Scale ALB/Ingress, RDS, Redis, and queues alongside Pods; adding Pods alone does not safely raise DB connection capacity.
 
-### 17.1. Ví dụ quyết định baseline
+### 17.1. Baseline Sizing Example
 
-Giả định:
+Assumptions:
 
-- Peak có thể đạt **1.000 request/giây** trong vài giây.
-- Mỗi Pod phục vụ **100 request/giây** ở mục tiêu p95/5xx đã benchmark.
-- Node mới và Pod Ready cần tổng cộng **60–180 giây** theo đo đạc riêng.
+- Peak reaches **1,000 requests/second** within seconds.
+- Each Pod sustains **100 requests/second** within benchmarked p95/5xx SLOs.
+- Provisioning a new node plus Pod Ready takes **60–180 seconds** per internal measurements.
 
-Nếu giữ 3 Pods, capacity ban đầu theo giả định chỉ khoảng 300 RPS; trước khi node mới sẵn sàng, ứng dụng có thể quá tải. Với giờ flash sale đã biết, nên **pre-scale lên ít nhất 10 Pods** cộng headroom thay vì chỉ chờ HPA phản ứng. Các số này chỉ minh họa cách suy nghĩ; không dùng làm benchmark chung cho Spring Boot hoặc ACK.
+Keeping only 3 baseline Pods yields ~300 RPS initially; before new nodes join, the app saturates. For a scheduled flash sale, **pre-scale the baseline to at least 10 Pods** plus headroom instead of waiting on reactive HPA. Treat these figures as a thinking exercise, not universal Spring Boot or ACK benchmarks.
 
-### 17.2. HPA sử dụng CPU request, không phản ánh trực tiếp RPS
+### 17.2. HPA Using CPU Requests Does Not Directly Reflect RPS
 
-Nếu một endpoint gọi RDS trong 300 ms nhưng chỉ dùng 5 ms CPU, tăng concurrency có thể làm latency tăng mà CPU vẫn thấp. Ngược lại, một job mã hóa tệp CPU-bound có thể làm CPU cao nhưng request người dùng không nhiều. Chọn HPA metric theo *bottleneck* thật; kết hợp SLO/error budget để đánh giá.
+If an endpoint waits 300 ms on RDS while burning only 5 ms of CPU, surging concurrency spikes latency while CPU stays low. Conversely, a CPU-bound encryption job spikes CPU with modest user traffic. Match HPA metrics to the **true bottleneck** and evaluate against SLOs/error budgets.
 
-## 18. Các rủi ro tài nguyên cloud khi ACK tự thêm node
+## 18. Cloud Resource Risks When ACK Provisions Nodes
 
-Node autoscaling được kích hoạt bởi scheduler nhưng cuối cùng phải **tạo ECS thật**. Những giới hạn sau không thể được sửa bằng một thay đổi HPA:
+Node autoscaling is triggered by the scheduler, yet ultimately **provisions real ECS VMs**. The following cloud limits cannot be solved by tweaking HPA:
 
-| Hạ tầng | Khi thiếu | Cách phòng ngừa |
+| Infrastructure Layer | When Exhausted | Prevention |
 | --- | --- | --- |
-| **VPC/vSwitch IP** | ECS/ENI mới không nhận IP | Sizing từng AZ, dự phòng cho rollout và failover |
-| **Terway Pod vSwitch IP** | Node chạy nhưng Pod CNI báo lỗi cấp IP | Pod vSwitch đủ rộng, thêm pool theo quy trình |
-| **ENI/private IP per ECS** | Pod không có IP dù node còn CPU | Chọn instance family/mode phù hợp |
-| **ECS instance stock** | ESS không tạo được loại máy mong muốn | Nhiều instance types, nhiều AZ, fallback hợp lệ |
-| **vCPU/ECS quotas** | Scale-out bị hạn chế ngay khi yêu cầu | Quota Center và tăng hạn trước cao điểm |
-| **RAM service role** | Component không có quyền tạo node | Authorize đúng managed role, audit |
-| **ACR/image registry/NAT** | ECS vào cluster nhưng Pod `ImagePullBackOff` | Private registry, NAT/endpoint, image pull secret |
-| **CSI/ESSD AZ limits** | Pod Stateful/PVC không attach được | Chọn đúng zone/disk topology |
-| **RDS/Redis/service quotas** | Thêm Pod làm tăng downstream connections | Connection pooling, rate limit, circuit breaker |
-| **Load balancer/Ingress** | Pod Ready nhưng client vẫn timeout | Kiểm tra Service endpoints, ALB listener/backend và routing |
+| **VPC/vSwitch IPs** | New ECS/ENIs fail IP allocation | Size per AZ with headroom for rollouts and failover |
+| **Terway Pod vSwitch IPs** | Node boots, yet CNI fails Pod IP assignment | Size Pod vSwitches generously; add IP pools per workflow |
+| **ENIs/private IPs per ECS** | Pods lack IPs despite spare node CPU | Choose instance families/modes with adequate ENI density |
+| **ECS instance stock** | ESS cannot launch the chosen instance type | Configure multiple equivalent instance types across AZs |
+| **vCPU/ECS quotas** | Scale-out hits account limits | Check Quota Center and request increases ahead of peaks |
+| **RAM service role** | Scaler lacks permission to launch nodes | Grant proper managed roles and audit regularly |
+| **ACR/registry/NAT** | ECS joins cluster, yet Pods hit `ImagePullBackOff` | Private registry endpoints, NAT, image pull secrets |
+| **CSI/ESSD AZ limits** | Stateful Pods/PVCs fail attachment | Align zone/disk topology |
+| **RDS/Redis/service quotas** | Extra Pods exhaust downstream connections | Connection pooling, rate limits, circuit breakers |
+| **Load balancer/Ingress** | Pods Ready, yet clients time out | Verify Service endpoints, ALB listeners/backends, and routes |
 
-### 18.1. Nguyên tắc kiểm tra theo AZ
+### 18.1. Per-AZ Checking Rule
 
-Không lấy tổng IP còn dư trong VPC để khẳng định hai AZ đều có capacity. Một Terway pod vSwitch AZ-A hết IP có thể khiến Pod tại AZ-A không khởi tạo, dù pod vSwitch AZ-B vẫn dư. Một PVC gắn với cloud disk AZ-A không thể tùy tiện di chuyển sang AZ-B để tận dụng CPU.
+Never use aggregate free VPC IPs to assume both AZs have room. If Terway's Pod vSwitch in AZ-A runs out of IPs, Pods in AZ-A fail even while AZ-B has plenty. A PVC bound to an AZ-A cloud disk cannot move arbitrarily to AZ-B just to use spare CPU.
 
-### 18.2. Mạng riêng và nguồn image
+### 18.2. Private Networks and Image Sources
 
-Node và Pod private thường cần đường truy cập ACR, OSS, SLS và API được phép qua endpoint private hoặc **NAT Gateway/EIP**. Với Terway, SNAT có thể cần bao phủ cả **node vSwitch và Pod vSwitch**; với Flannel, chủ yếu là node vSwitch theo datapath. Sau khi thêm subnet mới, phải cập nhật các route/SG/SNAT tương ứng, nếu không Pod mới có thể chỉ chạy nội bộ.
+Private nodes and Pods typically reach ACR, OSS, SLS, and approved APIs via private endpoints or **NAT Gateway/EIP**. With Terway, SNAT may need to cover both **node vSwitches and Pod vSwitches**; with Flannel, mainly node vSwitches depending on datapath. Whenever adding new subnets, update routes, security groups, and SNAT rules accordingly so new Pods do not lose external access.
 
-## 19. Metric, log và các lệnh kiểm tra trước khi thử scale
+## 19. Metrics, Logs, and Pre-Scaling Verification Commands
 
-### 19.1. Kiểm tra Kubernetes Resource Metrics API
+### 19.1. Checking the Kubernetes Resource Metrics API
 
 ~~~bash
 kubectl get apiservice v1beta1.metrics.k8s.io
 kubectl top nodes
 kubectl top pods -A
 
-# Khi metrics không khả dụng:
+# When metrics are unavailable:
 kubectl describe apiservice v1beta1.metrics.k8s.io
 kubectl -n kube-system get pods -o wide
 ~~~
 
-Nếu APIService `Available=False` hoặc `kubectl top` báo metrics unavailable, phải kiểm tra thành phần metrics của ACK, certificate/connectivity/RBAC và logs của chính nó. Không sửa HPA `averageUtilization` để bù cho metrics mất.
+If the APIService shows `Available=False` or `kubectl top` errors out, inspect ACK's metrics component, certificates/connectivity/RBAC, and logs. Never tweak HPA `averageUtilization` to compensate for broken metrics.
 
-### 19.2. Quan sát HPA và scheduler
+### 19.2. Observing HPA and Scheduler
 
 ~~~bash
 kubectl -n shop get hpa shop-api-hpa -w
@@ -793,37 +793,37 @@ kubectl describe node <node-name>
 kubectl get nodes -L topology.kubernetes.io/zone -o wide
 ~~~
 
-Các lệnh minh họa yêu cầu thay `<node-name>` và namespace thật. Chúng không làm tăng replicas hay sửa cấu hình, phù hợp cho quan sát có quyền.
+Replace `<node-name>` and namespace with live values. These commands are read-only and safe for authorized observation.
 
-### 19.3. Đọc Events đúng tầng
+### 19.3. Reading Events at the Right Layer
 
-| Event/condition | Diễn giải ban đầu | Điều tra tiếp |
+| Event/Condition | Initial Interpretation | Next Investigation |
 | --- | --- | --- |
-| HPA `AbleToScale=True`, `ScalingActive=True` | Có thể điều khiển replicas, metrics hợp lệ | So current/target/desired và `behavior` |
-| HPA `FailedGetResourceMetric` | Lỗi lấy resource metrics hoặc thiếu request | Metrics API, Pod resources, readiness |
-| HPA `ScalingActive=False` | HPA không thể tính metric/scale | `kubectl describe hpa` |
-| Pod `FailedScheduling` | Scheduler chưa xếp được | `Insufficient cpu/memory`, taints/affinity/PVC |
-| Pod `FailedCreatePodSandBox` | Tạo sandbox/CNI lỗi | Terway/Flannel, pod IP, ENI, node networking |
-| Pod `ImagePullBackOff` | Registry/auth/egress không phù hợp | ACR credentials, NAT, image reference |
-| Node provisioning failed | Scaler/ESS chưa tạo node | Quota, stock, IP, permissions, max nodes |
-| PDB eviction bị từ chối | Drain làm số Pod Ready thấp hơn budget | PDB, app replicas, scheduling room |
+| HPA `AbleToScale=True`, `ScalingActive=True` | Able to adjust replicas with valid metrics | Compare current/target/desired and `behavior` |
+| HPA `FailedGetResourceMetric` | Failed fetching resource metrics or missing requests | Metrics API, Pod resources, readiness |
+| HPA `ScalingActive=False` | HPA cannot compute metrics or scale | `kubectl describe hpa` |
+| Pod `FailedScheduling` | Scheduler cannot place Pod | `Insufficient cpu/memory`, taints/affinity/PVC |
+| Pod `FailedCreatePodSandBox` | Sandbox/CNI setup failure | Terway/Flannel, Pod IPs, ENIs, node networking |
+| Pod `ImagePullBackOff` | Registry/auth/egress failure | ACR credentials, NAT, image reference |
+| Node provisioning failed | Scaler/ESS failed to launch node | Quotas, stock, IPs, permissions, max nodes |
+| PDB eviction rejected | Drain would drop Ready Pods below budget | PDB, app replicas, scheduling headroom |
 
-**Không đánh đồng `Pending` với autoscaler hoạt động.** Chỉ những Pod có thể được giải quyết bằng node mới và được scaler hỗ trợ mới kích hoạt node provisioning.
+**Do not equate `Pending` with a working node autoscaler.** Only Pending Pods solvable by adding a supported pool's node trigger provisioning.
 
-## 20. Lab A: quan sát HPA điều chỉnh replicas
+## 20. Lab A: Observing HPA Adjust Replicas
 
-**Phạm vi:** cluster **sandbox/staging** được phê duyệt, đủ quyền tạo namespace và Deployment, có Resource Metrics API hoạt động. Bài chỉ cung cấp manifest và lệnh; không tự tạo tài nguyên Alibaba Cloud.
+**Scope:** Approved **sandbox/staging** cluster with permission to create namespaces and Deployments and a working Resource Metrics API. This guide supplies manifests and commands only; it does not create cloud resources automatically.
 
-### 20.1. Mục tiêu lab
+### 20.1. Lab Objectives
 
-- Tạo Deployment HTTP đơn giản.
-- Thiết lập `requests.cpu`, HPA CPU mục tiêu 50%.
-- Tạo tải **nhỏ, có giới hạn** để quan sát sự thay đổi replicas.
-- Đọc `kubectl get/describe hpa` và hiểu trường hợp không scale.
+- Deploy a simple HTTP Deployment.
+- Configure `requests.cpu` and a 50% CPU HPA target.
+- Apply **small, bounded** load to observe replica changes.
+- Inspect `kubectl get/describe hpa` and understand non-scaling cases.
 
-Để tiết kiệm công dựng image Java, bài dùng image `registry.k8s.io/hpa-example` của ví dụ Kubernetes. **Nếu cluster ở Region không kéo được image này**, chuẩn bị một bản image đã được phê duyệt trong ACR/private mirror hoặc một ứng dụng demo tương đương. Không bỏ kiểm soát registry và không mở network public tùy tiện.
+To avoid building a custom Java image, the lab uses Kubernetes' `registry.k8s.io/hpa-example` image. **If your Region cannot pull that image**, stage an approved copy in ACR/private mirror or substitute an equivalent demo app. Never disable registry controls or open public networks recklessly.
 
-### 20.2. Manifest lab
+### 20.2. Lab Manifest
 
 ~~~yaml
 apiVersion: v1
@@ -902,12 +902,12 @@ spec:
       stabilizationWindowSeconds: 120
 ~~~
 
-Các thông số requests/limits và `scaleDown` được chọn **cho mục đích học**, không phải cấu hình production tốt nhất cho ứng dụng thực tế.
+These requests/limits and `scaleDown` settings are chosen **for learning**, not as ideal production defaults.
 
-### 20.3. Triển khai và quan sát
+### 20.3. Deploy and Observe
 
 ~~~bash
-# Giả định người học đã lưu manifest trên vào file ack-scale-lab.yaml.
+# Assumes the learner saved the manifest above to ack-scale-lab.yaml.
 kubectl apply -f ack-scale-lab.yaml
 
 kubectl -n ack-scale-lab rollout status deployment/php-apache
@@ -918,22 +918,22 @@ kubectl -n ack-scale-lab describe hpa php-apache
 kubectl -n ack-scale-lab top pods
 ~~~
 
-Nếu HPA `TARGETS <unknown>/50%`, đọc Events, kiểm requests và Resource Metrics API. Đừng tạo tải cho đến khi endpoint demo Ready.
+If HPA shows `TARGETS <unknown>/50%`, inspect Events, requests, and the Resource Metrics API. Do not generate load until the demo endpoint is Ready.
 
-### 20.4. Tạo tải có giới hạn
+### 20.4. Generate Bounded Load
 
-Sau khi xác nhận đúng sandbox, có thể chạy **một Pod** sinh lưu lượng thấp, tự dừng sau tối đa **600 request**:
+Once confirmed in the sandbox, run **a single Pod** sending light traffic, stopping automatically after at most **600 requests**:
 
 ~~~bash
-# Chỉ dùng ở ACK lab được phê duyệt; không chạy trên public/prod endpoint.
+# Use ONLY in an approved ACK lab; never run against public/prod endpoints.
 kubectl -n ack-scale-lab run load-generator \
   --image=busybox:1.36 --restart=Never --rm -it -- \
   /bin/sh -c 'i=0; while [ "$i" -lt 600 ]; do wget -q -O- http://php-apache/ > /dev/null; i=$((i+1)); sleep 0.2; done'
 ~~~
 
-Theo cấu hình, lệnh này gửi tối đa khoảng **5 request/giây** trong khoảng **2 phút** cộng độ trễ request, không phải công cụ load test hiệu năng. HPA **có thể không scale** nếu CPU không vượt target; khi đó kết quả không phải lỗi. Có thể giảm/đổi cấu hình **trong sandbox được phép** để nghiên cứu, nhưng không bỏ giới hạn thời gian/tốc độ và không làm tăng chi phí ngoài budget.
+This command sends at most ~**5 requests/second** for roughly **2 minutes** plus request latency—it is not a performance benchmark tool. HPA **might not scale** if CPU stays below target; that is not an error. You may tune parameters **within the approved sandbox** to study behavior, but keep time/rate bounds and stay within budget.
 
-Mở cửa sổ quan sát khác:
+Watch from another terminal:
 
 ~~~bash
 kubectl -n ack-scale-lab get hpa php-apache -w
@@ -941,30 +941,30 @@ kubectl -n ack-scale-lab get pods -o wide
 kubectl -n ack-scale-lab describe hpa php-apache
 ~~~
 
-**Kỳ vọng kiểm chứng:** HPA thấy CPU tăng sẽ điều chỉnh replicas trong 2–6; sau khi tải dừng, hệ thống có thể chờ stabilization trước khi giảm. Nếu không có biến động vì tải nhẹ, nêu điều kiện môi trường và dữ liệu đo được, **không tự báo lab đã scale thành công**.
+**Verification expectation:** If CPU rises past target, HPA adjusts replicas between 2 and 6; after load stops, it waits out the stabilization window before scaling in. If light load triggers no change, document environmental conditions and observed metrics—**never falsely report that scaling occurred**.
 
-### 20.5. Dọn lab
+### 20.5. Clean Up the Lab
 
 ~~~bash
-# Chỉ xóa namespace lab do bạn tạo, sau khi xác minh không chứa tài nguyên của người khác.
+# Delete ONLY the lab namespace you created after verifying no shared workloads exist.
 kubectl delete namespace ack-scale-lab
 ~~~
 
-Phải kiểm tra các Deployment/Pod mẫu đã biến mất, node pool có quay về mức phù hợp sau delay và không còn tài nguyên phát sinh phí ngoài ý muốn.
+Verify demo Deployments/Pods are gone, node pools return to expected counts after delay, and no stray billed resources remain.
 
-## 21. Lab B: khi HPA tăng Pods nhưng ACK cần thêm worker nodes
+## 21. Lab B: When HPA Adds Pods and ACK Must Provision Worker Nodes
 
-**Mục tiêu:** hiểu tầng scheduler/node scaling, không dùng CPU load không kiểm soát để buộc node mới xuất hiện. Lab này cần **node pool Auto** được cấu hình trong ACK và có budget. Không thực hiện trên production.
+**Goal:** Understand the scheduler/node-scaling boundary without using runaway CPU load to force new nodes. Requires an **Auto node pool** configured in ACK with an approved budget. Never run in production.
 
-### 21.1. Chuẩn bị node pool
+### 21.1. Prepare the Node Pool
 
-1. Bật một giải pháp node scaling từ ACK console (`cluster-autoscaler` hoặc GOATScaler).
-2. Tạo node pool `web-elastic-lab` với **min=1, max=3** cho sandbox nhỏ (chỉ ví dụ, tùy capacity/quota).
-3. Chọn pay-as-you-go ECS, hai vSwitch/AZ nếu được hỗ trợ, đủ node IP, Pod IP và quotas.
-4. Chọn node type có **allocatable** đủ cho ít nhất một Pod demo sau overhead.
-5. Kiểm component/node scaling logs và xác minh quyền ESS trước khi kiểm thử.
+1. Enable a node scaling solution from the ACK console (`cluster-autoscaler` or GOATScaler).
+2. Create node pool `web-elastic-lab` with **min=1, max=3** for a small sandbox (illustrative example, subject to capacity/quotas).
+3. Select pay-as-you-go ECS, two vSwitches/AZs if supported, with enough node IPs, Pod IPs, and quotas.
+4. Pick an instance type whose **allocatable** fits at least one demo Pod after overhead.
+5. Inspect node scaling logs and verify ESS permissions before testing.
 
-### 21.2. Một workload kiểm capacity
+### 21.2. A Capacity-Probing Workload
 
 ~~~yaml
 apiVersion: apps/v1
@@ -994,13 +994,13 @@ spec:
               memory: 512Mi
 ~~~
 
-Trong sandbox có node pool nhỏ, tăng replicas **từng đợt và có giới hạn**, ví dụ lên 4 rồi 8. **Không** gắn HPA vào `capacity-probe`, để việc thay đổi trực tiếp replicas không tranh quyền điều khiển.
+In a small sandbox pool, increase replicas **in bounded steps**, e.g., to 4 and then 8. **Do not** attach an HPA to `capacity-probe` so manual scaling does not race with HPA.
 
 ~~~bash
 kubectl apply -f capacity-probe.yaml
 kubectl -n ack-scale-lab get pods -l app=capacity-probe -o wide
 
-# Chỉ khi đã xác nhận ngân sách, max node, permission và đủ khả năng phục hồi:
+# Only after confirming budget, max nodes, permissions, and recovery ability:
 kubectl -n ack-scale-lab scale deployment/capacity-probe --replicas=8
 
 kubectl -n ack-scale-lab get pods -l app=capacity-probe -o wide
@@ -1008,11 +1008,11 @@ kubectl -n ack-scale-lab get events --sort-by=.lastTimestamp
 kubectl get nodes -o wide
 ~~~
 
-**Không bảo đảm 8 replicas sẽ kích hoạt node scale-out**: nếu cluster hiện còn chỗ, tất cả có thể chạy ngay. Nếu Pod Pending do node không đủ requests, kiểm tra ACK scaling activity để thấy scaler có tìm được node pool phù hợp hay không. Nếu Pending vì image pull, PVC, quota hay Pod quá lớn, autoscaler có thể không tạo node.
+**8 replicas are not guaranteed to trigger node scale-out**: if the cluster already has free room, all 8 may run immediately. If Pods go Pending due to insufficient node request capacity, inspect ACK scaling activity to see if the scaler matched an eligible pool. If Pending stems from image pull, PVC, quota, or an oversized Pod, the autoscaler will not add nodes.
 
-### 21.3. Quan sát scale-in sau lab
+### 21.3. Observing Scale-In After the Lab
 
-Giảm replicas `capacity-probe` về 2 rồi xem node autoscaler có đánh giá node nhàn rỗi và drain được không:
+Scale `capacity-probe` back down to 2 and watch whether the node autoscaler identifies idle nodes and drains them:
 
 ~~~bash
 kubectl -n ack-scale-lab scale deployment/capacity-probe --replicas=2
@@ -1020,272 +1020,272 @@ kubectl -n ack-scale-lab get pods -l app=capacity-probe -o wide
 kubectl get nodes -o wide
 ~~~
 
-Node **không nhất thiết biến mất ngay** do scale-in delay, PDB, Pod hệ thống, local storage, min nodes hoặc cơ chế GOATScaler. Không tắt các cơ chế an toàn chỉ để ép một kịch bản demo thành công.
+Nodes **do not vanish immediately** due to scale-in delays, PDBs, system Pods, local storage, `minNodes`, or GOATScaler protections. Never disable safety mechanisms just to force a demo script to finish faster.
 
-### 21.4. Dọn môi trường
+### 21.4. Clean Up the Environment
 
-Xóa riêng Deployment demo, xác minh node pool/min/max, logs và hóa đơn. Nếu namespace dùng chung Lab A chỉ được xóa sau khi **không còn workload của người khác**:
+Delete the demo Deployment and verify node pool counts, min/max settings, logs, and billing. Only delete the namespace shared with Lab A after confirming **no other user's workloads remain**:
 
 ~~~bash
 kubectl -n ack-scale-lab delete deployment capacity-probe
 kubectl -n ack-scale-lab get all
 ~~~
 
-## 22. Bảng kiểm thử HPA và node scaling từ đầu đến cuối
+## 22. End-to-End HPA and Node Scaling Test Matrix
 
-| ID | Tình huống | Kỳ vọng |
+| ID | Scenario | Expected Result |
 | --- | --- | --- |
-| H01 | HPA CPU có đủ requests và metrics | HPA hiển thị target hiện tại/đích hợp lệ |
-| H02 | CPU tăng đủ thời gian | Replicas tăng nhưng không vượt `maxReplicas` |
-| H03 | CPU giảm | Replicas giảm theo stabilization/rate policy, không dưới `minReplicas` |
-| H04 | Thiếu CPU requests | HPA lỗi tính utilization; phải sửa manifest |
-| H05 | Metrics API mất | HPA báo `unknown`/failed metric; alert và fallback capacity |
-| H06 | Có hai HPA cùng target | Phát hiện cấu hình sai, chỉ giữ một HPA |
-| H07 | HPA cần Pod thêm và node còn chỗ | Pod Scheduled; **không cần** thêm ECS |
-| N01 | HPA thêm Pod nhưng node hết allocatable | Pod Pending/Unschedulable; node scaler đánh giá pool Auto |
-| N02 | Pool Auto có chỗ, vSwitch/IP/stock hợp lệ | Có node mới, Pod chuyển Running/Ready |
-| N03 | Pool chạm `maxNodes` | Không thể tăng vượt max; có cảnh báo thiếu capacity |
-| N04 | Pod request lớn hơn một node pool có thể phục vụ | Không tạo nhiều node vô ích để chứa một Pod quá lớn |
-| N05 | PVC ràng buộc AZ không phù hợp | Pending, không có node tương thích; cần xử lý topology |
-| N06 | Một AZ hết Pod vSwitch IP Terway | CNI cấp IP thất bại; alert theo AZ |
-| N07 | RAM role/scaling component lỗi | Node provisioning fails và có log/alert |
-| D01 | Tải giảm, replicas giảm | Có thể gom workload và xét node scale-in |
-| D02 | PDB không cho evict thêm | Node scale-in bị hoãn; SLO tiếp tục được bảo vệ |
-| D03 | Node bị scale-in với Pod có local hostPath state | Phải kiểm chứng dữ liệu không quan trọng hoặc đã externalize |
-| D04 | Chạy rollout trong lúc autoscaling | Pods mới Ready trước khi xóa cũ; không vi phạm SLO |
-| C01 | HPA vượt tải backend RDS | Phát hiện DB saturation, không chỉ tăng Pods |
-| C02 | Giờ cao điểm kết thúc | Capacity/chi phí quay về baseline theo policy, không còn orphan ECS |
+| H01 | CPU HPA with valid requests and metrics | HPA shows valid current/target values |
+| H02 | Sustained CPU spike | Replicas increase without exceeding `maxReplicas` |
+| H03 | CPU drops | Replicas shrink per stabilization/rate policies, never below `minReplicas` |
+| H04 | Missing CPU requests | HPA fails utilization math; manifest must be fixed |
+| H05 | Metrics API outage | HPA reports `unknown`/failed metric; alerts fire and fallback capacity holds |
+| H06 | Two HPAs on one target | Misconfiguration flagged; retain only one HPA |
+| H07 | HPA adds Pods while nodes have room | Pods scheduled; **no** extra ECS launched |
+| N01 | HPA adds Pods and nodes lack allocatable | Pods Pending/Unschedulable; node scaler evaluates Auto pool |
+| N02 | Auto pool has headroom, IPs, stock | New node joins; Pods become Running/Ready |
+| N03 | Pool hits `maxNodes` | Cannot scale past max; capacity exhaustion alert fires |
+| N04 | Single Pod request exceeds pool node size | No futile multi-node scaling for an unplaceable Pod |
+| N05 | PVC bound to incompatible AZ | Pending with no eligible node; fix topology |
+| N06 | One AZ exhausts Terway Pod vSwitch IPs | CNI IP allocation fails; per-AZ IP alert fires |
+| N07 | RAM role / scaler component failure | Node provisioning fails with logged errors/alerts |
+| D01 | Load falls, replicas drop | Workloads consolidate and node scale-in is evaluated |
+| D02 | PDB blocks further eviction | Node scale-in deferred; SLO stays protected |
+| D03 | Node scaled in with local `hostPath` Pod | Verify data is disposable or externalized |
+| D04 | Rollout runs during autoscaling | New Pods Ready before old Pods removed; SLO maintained |
+| C01 | HPA overloads backend RDS | DB saturation detected rather than blindly adding Pods |
+| C02 | Peak window ends | Capacity/cost returns to baseline per policy with no orphan ECS |
 
-**Tiêu chí nghiệm thu:** báo cáo phải có **timestamp, replicas hiện tại/mong muốn, Pending reasons, số node theo pool/AZ, health của Pods, latency/error rate và hoạt động ESS/GOATScaler**, không chỉ ảnh chụp `kubectl get hpa`.
+**Acceptance criteria:** Reports must capture **timestamps, current/desired replicas, Pending reasons, nodes per pool/AZ, Pod health, latency/error rates, and ESS/GOATScaler activity**—not merely a screenshot of `kubectl get hpa`.
 
-## 23. Runbook: khi HPA hoặc node pool “không scale”
+## 23. Runbook: When HPA or the Node Pool "Refuses to Scale"
 
-### 23.1. HPA không tăng replicas
+### 23.1. HPA Does Not Increase Replicas
 
-1. Kiểm `kubectl get hpa` và `kubectl describe hpa`; xác định `TARGETS` là số hay `unknown`.
-2. Kiểm `scaleTargetRef` đúng Deployment/namespace, không có HPA thứ hai điều khiển nó.
-3. Kiểm metrics-server/adapter, Resource Metrics API, Prometheus mapping và RBAC tương ứng.
-4. Kiểm **CPU/memory requests** cho toàn bộ containers được dùng trong metric; tránh request 0/thiếu.
-5. So current vs target, **tolerance**, min/max và rate/stabilization.
-6. Kiểm Pods chưa Ready hoặc thiếu metrics; thuật toán HPA có thể thận trọng để tránh scale sai.
-7. Đo CPU/RPS/latency thật. Nếu CPU thấp nhưng backend DB nghẽn, sửa metric hoặc downstream chứ không ép CPU target xuống vô hạn.
+1. Run `kubectl get hpa` and `kubectl describe hpa`; check if `TARGETS` is numeric or `unknown`.
+2. Verify `scaleTargetRef` points to the right Deployment/namespace with no duplicate HPA.
+3. Check metrics-server/adapter, Resource Metrics API, Prometheus mappings, and RBAC.
+4. Confirm **CPU/memory requests** are set on all containers used in the metric; avoid zero/missing requests.
+5. Compare current vs. target, **tolerance**, min/max bounds, and rate/stabilization windows.
+6. Check for unready Pods or missing samples; HPA acts conservatively to avoid false scaling.
+7. Measure real CPU/RPS/latency. If CPU is low while DB is bottlenecked, change the metric or fix downstream instead of lowering CPU targets endlessly.
 
-### 23.2. HPA đã tăng replicas, Pod lại Pending
+### 23.2. HPA Scaled Replicas, Yet Pods Are Pending
 
-1. `kubectl describe pod` để đọc chính xác `FailedScheduling`, `Insufficient cpu/memory`, affinity/taints/PVC.
-2. Kiểm node `Allocatable` và tổng `Allocated resources` trong `kubectl describe node`.
-3. Đối chiếu requests của Pod với instance type nhỏ nhất/lớn nhất mà node pool Auto có thể tạo.
-4. Kiểm node pool có **Scaling Mode Auto** và component cluster-level đã bật không.
-5. Kiểm pool min/max, vSwitch/AZ, RAM role, ECS quotas/stock, IP/ENI và scaling activities.
-6. Với GOATScaler, xem event `ProvisionNode`/`ProvisionNodeFailed` và logs add-on; với Cluster Autoscaler xem logs tương ứng.
-7. Nếu node có nhưng Pod không Ready, kiểm `ImagePullBackOff`, CNI, startup/readiness; đó **không còn là lỗi thiếu node**.
+1. Run `kubectl describe pod` to read exact `FailedScheduling`, `Insufficient cpu/memory`, affinity/taints/PVC messages.
+2. Check node `Allocatable` and `Allocated resources` in `kubectl describe node`.
+3. Compare Pod requests against the smallest and largest instance types allowed in Auto node pools.
+4. Confirm the pool uses **Scaling Mode Auto** and cluster-level node scaling is enabled.
+5. Check pool min/max, vSwitches/AZs, RAM roles, ECS quotas/stock, IPs/ENIs, and scaling activities.
+6. For GOATScaler, inspect `ProvisionNode`/`ProvisionNodeFailed` events and add-on logs; for Cluster Autoscaler, check its logs.
+7. If nodes exist yet Pods stay unready, check `ImagePullBackOff`, CNI, and startup/readiness—it is **no longer a missing-node issue**.
 
-### 23.3. Node không scale-in khi tải giảm
+### 23.3. Nodes Do Not Scale In After Load Drops
 
-1. Kiểm HPA đã giảm replicas chưa; `minReplicas`, memory metric và scale-down stabilization có giữ Pods không?
-2. Kiểm node pool `minNodes`, scale-in threshold/delay và chính sách chỉ xóa node trống.
-3. Đánh giá PDB, Pods trong kube-system, DaemonSets, local storage, `safe-to-evict` và annotation bảo vệ node.
-4. Kiểm `nodeAffinity`, zone-bound PVC và khả năng **đặt lại tất cả Pods** ở node còn lại.
-5. Kiểm node pool có **subscription ECS** hoặc billing đặc thù không release như dự kiến.
-6. Không cưỡng bức xóa node khi chưa có kế hoạch draining/backup; đặt mục tiêu tiết kiệm chi phí **sau** bảo toàn dữ liệu và SLO.
+1. Verify HPA actually lowered replicas; check if `minReplicas`, memory metrics, or scale-down stabilization keep Pods high.
+2. Check node pool `minNodes`, scale-in thresholds/delays, and empty-node-only policies.
+3. Check PDBs, `kube-system` Pods, DaemonSets, local storage, `safe-to-evict`, and node-protection annotations.
+4. Check `nodeAffinity`, zone-bound PVCs, and whether **all remaining Pods fit** onto fewer nodes.
+5. Verify whether the pool uses **subscription ECS** or billing modes that do not release nodes as expected.
+6. Never force-delete nodes without a draining/backup plan; place data integrity and SLOs **ahead** of cost savings.
 
-## 24. Quan sát, cảnh báo và giới hạn hiệu quả
+## 24. Observability, Alerting, and Efficiency Limits
 
-Một dashboard vận hành autoscaling nên nhìn **bốn tầng**:
+An autoscaling operations dashboard should span **four layers**:
 
-| Tầng | Metrics/tín hiệu | Khi nào cảnh báo? |
+| Layer | Metrics/Signals | When to Alert |
 | --- | --- | --- |
-| **Người dùng/SLO** | RPS, p95/p99 latency, HTTP 5xx, success rate | SLO vượt ngưỡng, kể cả CPU bình thường |
-| **Ứng dụng/HPA** | HPA desired/current, CPU utilization vs target, `ScalingActive`, restart/OOM, Ready Pods | `unknown` lâu, desired=max, lỗi Pod |
-| **Scheduler/Node** | Pending/Unschedulable Pods, node allocatable, resource requests, capacity by AZ, PDB blocked | Pending kéo dài hoặc autoscaler không tạo node |
-| **Cloud/ESS** | Node pool current/min/max, scaling activity failed, ECS quota/stock, ENI/Pod IP, NAT/EIP | Scale-out fail, IP sắp hết, chi phí tăng bất thường |
+| **User/SLO** | RPS, p95/p99 latency, HTTP 5xx, success rate | SLO breached even if CPU looks normal |
+| **Application/HPA** | HPA desired/current, CPU utilization vs. target, `ScalingActive`, restarts/OOM, Ready Pods | Prolonged `unknown`, `desired=max`, Pod failures |
+| **Scheduler/Node** | Pending/Unschedulable Pods, node allocatable, resource requests, per-AZ capacity, PDB blocks | Prolonged Pending or scaler not adding nodes |
+| **Cloud/ESS** | Node pool current/min/max, failed scaling activities, ECS quota/stock, ENI/Pod IPs, NAT/EIP | Failed scale-out, low IP headroom, abnormal cost spikes |
 
-Trong ACK, kết hợp **CloudMonitor**, **Managed Service for Prometheus**, **SLS/Log Center**, events Kubernetes và **ActionTrail** cho thay đổi cấu hình. Khi điều tra, lưu cùng `clusterId`, namespace, workload, nodePoolId, AZ, thời điểm UTC và correlation ID request để nối metric ứng dụng với activity hạ tầng.
+On ACK, combine **CloudMonitor**, **Managed Service for Prometheus**, **SLS/Log Center**, Kubernetes events, and **ActionTrail** for config changes. During investigations, record `clusterId`, namespace, workload, `nodePoolId`, AZ, UTC timestamp, and request correlation IDs to link app metrics with infrastructure events.
 
-### 24.1. Các cảnh báo nên có
+### 24.1. Recommended Alerts
 
-- HPA `desiredReplicas` đạt `maxReplicas` nhưng p95/5xx vẫn vượt SLO.
-- HPA metrics `unknown` kéo dài hoặc `ScalingActive=False`.
-- Pod Pending/Unschedulable vượt ngưỡng thời gian.
-- Node auto scaling provisioning thất bại do stock/quota/IP hoặc role.
-- VPC node vSwitch / Terway Pod vSwitch còn IP dưới mức headroom cho peak.
-- Node pool chạm `maxNodes` liên tục.
-- OOMKilled, `CrashLoopBackOff`, `ImagePullBackOff`, readiness failures tăng trong scale event.
-- Chi phí ECS, NAT, ALB và logs tăng vượt budget hoặc không hạ sau peak.
+- HPA `desiredReplicas` hits `maxReplicas` while p95/5xx still breach SLO.
+- HPA metrics stay `unknown` or `ScalingActive=False`.
+- Pods remain Pending/Unschedulable past threshold.
+- Node auto scaling provisioning fails due to stock/quota/IPs or IAM roles.
+- VPC node vSwitch or Terway Pod vSwitch free IPs drop below peak headroom.
+- Node pool repeatedly hits `maxNodes`.
+- `OOMKilled`, `CrashLoopBackOff`, `ImagePullBackOff`, or readiness failures spike during scaling events.
+- ECS, NAT, ALB, and log spend exceeds budget or fails to drop post-peak.
 
-### 24.2. Những con số không nên tối ưu riêng lẻ
+### 24.2. Metrics Never to Optimize in Isolation
 
-Không chỉ tối ưu “CPU trung bình gần 100%” vì sẽ không còn buffer cho spike. Không chỉ tối ưu “số node ít nhất” vì một node quá tải có thể làm tăng lỗi toàn dịch vụ. Không chỉ tối ưu “HPA tăng thật nhanh” nếu image pull và backend DB khiến Pods không Ready.
+Never optimize solely for "average CPU near 100%"—you eliminate spike buffer. Never optimize solely for "minimum node count"—one overloaded node breaks service reliability. Never optimize solely for "fastest HPA scale-up" if image pulls and backend DB saturation prevent Pods from becoming Ready.
 
-Phải đo **latency, error rate, time-to-ready, time-to-scale-out và cost-per-request** đồng thời.
+Measure **latency, error rate, time-to-ready, time-to-scale-out, and cost-per-request** together.
 
-## 25. Chi phí: HPA giảm Pods chưa chắc làm hóa đơn giảm
+## 25. Cost: Fewer Pods from HPA Does Not Automatically Shrink the Bill
 
-Giả định một cluster đã có 10 ECS worker trong pool cố định. HPA giảm từ 40 xuống 12 Pod; nếu node pool ở **Manual** hoặc scaler không thể thu hẹp, vẫn còn **10 ECS được tính phí**. HPA tiết kiệm CPU/RAM allocatable, nhưng chi phí compute chỉ giảm khi các ECS dư được release theo chính sách phù hợp.
+Suppose a cluster runs 10 ECS workers in a fixed pool. HPA scales down from 40 to 12 Pods; if the node pool is **Manual** or the scaler cannot drain/remove nodes, **all 10 ECS instances remain billed**. HPA frees allocatable CPU/RAM, yet compute spend drops only when surplus ECS instances are actually released per policy.
 
-Mô hình chi phí đơn giản:
+Simplified cost model:
 
 ~~~text
 Monthly total ≈
     Σ(ECS node instance-hours × price)
   + ECS disks / snapshots
-  + ACK cluster management fee (nếu edition có)
+  + ACK cluster management fee (if applicable to edition)
   + ALB / NLB / CLB + EIP / Internet traffic
   + NAT Gateway / bandwidth / cross-zone transfer
   + RDS / Redis / OSS / ACR
   + CloudMonitor / Managed Service for Prometheus / SLS logs
-  + operating overhead
+  + operational overhead
 ~~~
 
-| Quyết định | Lợi ích | Cần giám sát |
+| Decision | Benefit | What to Monitor |
 | --- | --- | --- |
-| HPA min phù hợp | Giảm Pods khi tải thấp | Không giảm dưới HA baseline |
-| Node pool Auto | Giảm ECS khi có node dư | PDB, scale-in delay, billing/disk data |
-| Nhiều ECS instance types/AZ | Giảm nguy cơ thiếu stock | Tính ổn định, capacity và giá thực |
-| Image gọn, startup nhanh | Giảm thời gian scale-out | App readiness, test image/version |
-| Scheduled pre-scaling | Chịu spike dự đoán được | Khoảng thời gian trả phí thêm |
-| Spot ECS cho workload chịu gián đoạn | Có thể rẻ hơn | Bị thu hồi; cần fallback capacity |
-| Externalize session/storage | Scale-in an toàn | RDS/Redis/OSS cũng phát sinh phí |
-| Tối ưu retention logs | Giảm phí SLS | Không phá yêu cầu audit/truy nguyên |
+| Appropriate HPA min | Cuts Pods during low load | Never drop below HA baseline |
+| Auto node pools | Releases idle ECS instances | PDBs, scale-in delays, billing/local disk data |
+| Multiple ECS instance types/AZs | Lowers out-of-stock risk | Stability, capacity, and real pricing |
+| Slim images, fast startup | Cuts scale-out lag | App readiness, image/version testing |
+| Scheduled pre-scaling | Absorbs predictable spikes | Extra billed idle window |
+| Spot ECS for interruption-tolerant work | Potential cost savings | Reclamations; maintain fallback capacity |
+| Externalize sessions/storage | Safe scale-in | RDS/Redis/OSS also incur costs |
+| Tune log retention | Lowers SLS bill | Preserve audit/traceability requirements |
 
-**Không có một cấu hình min/max tối ưu chung.** Chọn theo SLO, peak dự kiến, khả năng failover, giá thực tại Region và cách tính phí của từng sản phẩm. Node instant scaling có thể tối ưu fragmentation, nhưng vẫn có thể thiếu stock hoặc bị hạn bởi quota.
+**No single min/max setup fits every workload.** Choose according to SLOs, expected peaks, failover needs, regional pricing, and product billing rules. Node instant scaling can reduce fragmentation, yet it remains subject to ECS stock and quotas.
 
-## 26. Case study: Spring Boot flash sale trên ACK
+## 26. Case Study: Spring Boot Flash Sale on ACK
 
-**Bối cảnh giả định:** cửa hàng tại Việt Nam phục vụ bình thường 200 RPS và có flash sale 1.200 RPS trong hai giờ. `shop-api` là Java/Spring Boot Deployment sau ALB Ingress, RDS lưu đơn hàng, Redis lưu session/cache, OSS chứa ảnh và ACR lưu image. Workload có những đặc điểm:
+**Assumed scenario:** A Vietnamese storefront normally serves 200 RPS and runs a two-hour flash sale at 1,200 RPS. `shop-api` is a Java/Spring Boot Deployment behind ALB Ingress, with RDS for orders, Redis for sessions/cache, OSS for images, and ACR for container images. Workload assumptions:
 
-- Một Pod phục vụ ổn định **120 RPS** tại p95 theo giả định load test.
-- Một Pod request **500m CPU và 1 GiB memory**.
-- Thời gian sẵn sàng Pod mới từ khi được schedule là **25 giây** theo giả định.
-- Một node 4 vCPU/8 GiB có **6 Pod slots** sau khi trừ resource reserved như ví dụ mục 13.
-- Cluster có **2 AZ** và có yêu cầu bảo vệ trải nghiệm khi một node lỗi.
+- One Pod steadily serves **120 RPS** within p95 per assumed load tests.
+- One Pod requests **500m CPU and 1 GiB memory**.
+- New Pod time-to-Ready once scheduled is **25 seconds** (assumed).
+- Each 4 vCPU / 8 GiB node holds **6 Pod slots** after system reserves as in Section 13.
+- The cluster spans **2 AZs** and must survive a single node loss.
 
-### 26.1. Tính số Pods
+### 26.1. Calculating Pods
 
 \[
-\text{Pods tại peak} \approx
+\text{Pods at peak} \approx
 \left\lceil \frac{1200}{120}\right\rceil
-=10\text{ Pod}.
+=10\text{ Pods}.
 \]
 
-Cộng margin **30%** cho bất ổn và deploy:
+Add a **30%** margin for variance and deployments:
 
 \[
-N_{\text{planned}}=\lceil10\times1.30\rceil=13\text{ Pod}.
+N_{\text{planned}}=\lceil10\times1.30\rceil=13\text{ Pods}.
 \]
 
-Chọn `HPA minReplicas=3`, `maxReplicas=15` là một thiết kế khởi đầu để kiểm thử, **không** bảo đảm flash sale nếu đột ngột tăng từ 3 lên 13 trước khi các Pod mới Ready. Trước giờ sale, có thể pre-scale baseline lên **13 Pods** theo lịch và trả về HPA bình thường sau khi peak hết.
+Setting `HPA minReplicas=3, maxReplicas=15` is a reasonable starting test configuration, yet it **will not survive** an instant jump from 3 to 13 before new Pods become Ready. Ahead of the flash sale, pre-scale the baseline to **13 Pods** on schedule, then return control to normal HPA afterward.
 
-### 26.2. Tính nodes
+### 26.2. Calculating Nodes
 
-Với **6 Pod/node** theo giả định:
+At **6 Pods/node** (assumed):
 
 \[
-\text{Số node để chạy 13 Pods} =
-\left\lceil \frac{13}{6} \right\rceil = 3\text{ node}.
+\text{Nodes required for 13 Pods} =
+\left\lceil \frac{13}{6} \right\rceil = 3\text{ nodes}.
 \]
 
-Ba node có thể đủ **resource requests**, nhưng chưa chắc đủ **HA/AZ failover**. Nếu một node mất, hai node còn lại chỉ có 12 slots theo giả định, thấp hơn 13. Vì vậy cần **N+1 capacity** hoặc chấp nhận thời gian tạo node mới; một thiết kế có thể duy trì **4 node ở peak** và phân tán đa AZ. Khi mất cả một AZ, có thể cần nhiều hơn, phải tính riêng số node còn sống.
+Three nodes cover **resource requests**, yet may lack **HA/AZ failover** headroom. If one node dies, two remaining nodes offer only 12 slots (< 13). Maintain **N+1 capacity** or accept node-boot delay; one design keeps **4 nodes at peak** spread across AZs. Surviving a full AZ failure requires sizing surviving-AZ nodes separately.
 
-### 26.3. Cấu hình đề xuất để thí nghiệm
+### 26.3. Recommended Configuration to Test
 
-1. Node pool general pay-as-you-go `min=2`, `max=8`, hai AZ với IP/ENI đủ và nhiều ECS types tương đương.
-2. HPA CPU `target=60%`, `min=3`, `max=15`, scale-down stabilization 300 giây; dùng RPS metric nếu benchmark chứng minh CPU không dự báo nghẽn.
-3. `readiness`, `startupProbe`, graceful SIGTERM, PDB `minAvailable=2`, topology spread ở cả hai AZ.
-4. Redis/RDS/OSS ngoài node; RDS connection pool có giới hạn chung khi thêm nhiều Pods.
-5. Trước flash sale: tạo capacity đủ trước, kiểm tra ACK scaling activities và Kubernetes Pending, không chờ scale-out phút đầu.
-6. Sau sale: giảm pre-scale policy, để HPA thu hẹp Pod, theo dõi node scaler drain/scale-in và kiểm tra billing.
-7. Log và metrics: HPA/Pod/node pool, ALB 5xx, p95, queue lag, RDS saturation và SLS.
+1. General pay-as-you-go node pool `min=2`, `max=8`, across two AZs with adequate IPs/ENIs and multiple equivalent ECS types.
+2. CPU HPA `target=60%`, `min=3`, `max=15`, scale-down stabilization 300s; switch to RPS metrics if benchmarks show CPU misses bottlenecks.
+3. `readiness`, `startupProbe`, graceful `SIGTERM`, PDB `minAvailable=2`, and two-AZ topology spread.
+4. Keep Redis/RDS/OSS external; cap RDS connection pools so Pod scale-out does not overload the DB.
+5. Before the flash sale: pre-warm capacity, inspect ACK scaling activities and Pending Pods rather than waiting for minute-one scale-out.
+6. After the sale: disable pre-scale overrides, let HPA scale in Pods, monitor node drain/scale-in, and verify billing.
+7. Logs and metrics: HPA/Pods/node pools, ALB 5xx, p95, queue lag, RDS saturation, and SLS.
 
-### 26.4. Những điều kiện làm mô hình thất bại
+### 26.4. Failure Modes for This Model
 
-| Tình huống | Hệ quả | Phương án |
+| Scenario | Consequence | Mitigation |
 | --- | --- | --- |
-| Node pool chạm maxNodes | 13 Pods có thể Pending nếu thiếu slots | Kiểm tra dự toán và hạn max trước peak |
-| Một pod vSwitch Terway hết IP | Pod không nhận IP dù CPU còn | Mở rộng pod pool đúng AZ; giám sát IP |
-| `requests` CPU quá cao | Scheduler tưởng thiếu capacity | Benchmark/rightsizing và kiểm rollout |
-| RDS max connections bị vượt | Thêm Pods làm lỗi nhanh hơn | Giới hạn pool, xem RDS metric và backpressure |
-| HPA memory-only cho JVM | Giữ nhiều Pods sau peak | Xem CPU/RPS + resource rightsizing |
-| PDB quá nghiêm | Node scale-in không xảy ra | Thiết kế PDB/replicas phù hợp, không xóa cưỡng bức |
-| HPA chạy cùng GitOps ép replicas | Dao động dù traffic ổn định | Định rõ ownership của scale target |
-| Một AZ mất mà AZ khác thiếu node IP | Không phục hồi theo SLO | Dự phòng AZ, diễn tập failover |
+| Node pool hits `maxNodes` | 13 Pods may go Pending if slots run out | Verify math and raise max ahead of peak |
+| One Terway Pod vSwitch runs out of IPs | Pods get no IP despite free CPU | Expand Pod IP pools per AZ; monitor IP headroom |
+| CPU `requests` set too high | Scheduler thinks capacity is full | Benchmark/right-size and validate rollouts |
+| RDS `max_connections` exceeded | More Pods accelerate failures | Bound pools, watch RDS metrics, add backpressure |
+| Memory-only HPA on JVM | Keeps excess Pods post-peak | Use CPU/RPS + resource right-sizing |
+| Overly strict PDB | Blocks node scale-in | Align PDB with replica count; never force-delete |
+| HPA running alongside GitOps overriding replicas | Oscillates even under flat traffic | Establish clear `scale` ownership |
+| One AZ fails while surviving AZ lacks IPs | Fails to recover within SLO | Pre-reserve AZ headroom and run failover drills |
 
-**Kết quả đạt:** khi thực nghiệm có kiểm soát, 95th-percentile latency và success rate trong SLO, Pod Ready đạt mục tiêu, node pool không chạm quota, replica count thu hẹp hợp lý sau tải và không mất dữ liệu khi node bị release.
+**Passing outcome:** Under controlled testing, p95 latency and success rates stay within SLO, Pods reach Ready cleanly, node pools stay within quotas, replicas scale back down smoothly after peak, and zero data is lost on node release.
 
-## 27. Những sai lầm thường gặp
+## 27. Common Mistakes
 
-| Sai lầm | Vì sao sai | Cách đúng |
+| Mistake | Why It Is Wrong | Correct Practice |
 | --- | --- | --- |
-| “CPU ECS cao thì ACK chắc chắn thêm node” | Node scaling chủ yếu xem Unschedulable Pods | HPA tạo nhu cầu Pod, node scaler tạo capacity khi cần |
-| “Bật HPA là tự tạo ECS” | HPA chỉ sửa replicas | Bật và cấu hình node pool Auto/ACK node scaling |
-| “Bật node scaling là ứng dụng có thêm replicas” | Node mới chỉ tăng nơi có thể schedule | Có HPA hoặc kế hoạch replicas |
-| Không đặt CPU requests | HPA utilization không tính được | Đặt requests thực tế cho các container |
-| Dùng CPU limits làm mẫu số HPA | Mẫu số là CPU requests | Đọc đúng HPA metric |
-| HPA có hai controller cùng target | Tranh chấp `spec.replicas` | Một HPA/target và ownership GitOps rõ |
-| `minReplicas: 1` cho API HA | Một Pod là SPOF | Baseline theo SLO/AZ/PDB |
-| Chỉ bật HPA memory cho JVM nhiều cache | Memory không giảm sau traffic | Đo CPU/RPS/concurrency phù hợp |
-| Coi mọi Pending là thiếu node | Có thể là PVC/taints/quota/image/secret | Đọc Events và scheduler reason |
-| Chọn node pool min/max bằng số HPA replicas | Pod/node packing không 1:1 | Tính allocatable/requests/overhead/ENI |
-| Max node cao nhưng Pod vSwitch nhỏ | Pod thiếu IP | Kiểm IP/ENI từng AZ |
-| Chạy `cluster-autoscaler` và GOATScaler đồng thời | Không được ACK hỗ trợ | Chọn một Node Scaling Plan |
-| Scale-in bằng cách xóa ECS thủ công | Dữ liệu/log/Pods có thể mất | ACK node pool + drain/PDB |
-| Xem PDB bảo vệ mất AZ | PDB không chặn involuntary disruption | HA thật, replicas và AZ capacity |
-| Lưu session trên `hostPath` | Scale-in xóa node làm mất session | Redis/OSS/RDS hoặc thiết kế stateful phù hợp |
-| Xem giảm Pod là giảm phí ECS | Node vẫn chạy nếu pool Manual hoặc drain bị chặn | Kiểm scaling activities, node count và billing |
-| Chọn image lớn mà cần phản ứng tức thì | Image pull/boot tăng thời gian Ready | ACR, image gọn, capacity buffer |
-| Thử load vô hạn trên production | Sự cố/chi phí ngoài ý muốn | Lab rate-limited và budget |
+| "High ECS CPU means ACK will definitely add nodes." | Node scaling watches Unschedulable Pods | HPA creates Pod demand; node scaler adds capacity when needed |
+| "Enabling HPA automatically creates ECS." | HPA only edits replica counts | Enable and configure Auto node pools / ACK node scaling |
+| "Enabling node scaling gives the app more replicas." | New nodes only provide scheduling space | Configure HPA or manual replica targets |
+| Omitting CPU requests | HPA cannot compute CPU utilization | Declare realistic requests on every container |
+| Using CPU limits as HPA's denominator | HPA uses CPU requests | Read and size against requests |
+| Two controllers targeting one HPA workload | Race over `spec.replicas` | Single HPA per target and clean GitOps ownership |
+| `minReplicas: 1` for HA APIs | Single Pod is a SPOF | Size baseline to SLO/AZ/PDB needs |
+| Memory-only HPA for cache-heavy JVMs | Memory rarely drops after traffic fades | Measure CPU/RPS/concurrency signals |
+| Treating every Pending Pod as missing nodes | Could be PVC/taints/quota/image/secret | Inspect Events and scheduler messages |
+| Setting node pool min/max equal to HPA replicas | Pod-to-node packing is not 1:1 | Compute from allocatable/requests/overhead/ENIs |
+| High `maxNodes` with tiny Pod vSwitch | Pods run out of IPs | Audit IPs/ENIs per AZ |
+| Running `cluster-autoscaler` and GOATScaler together | Unsupported on ACK | Choose one Node Scaling Plan |
+| Scaling in by deleting ECS manually | Risks losing data/logs/Pods | Use ACK node pools + drains/PDBs |
+| Expecting PDB to survive AZ outages | PDB does not block involuntary disruptions | Use multi-AZ HA, replicas, and capacity |
+| Storing sessions in `hostPath` | Scale-in node release wipes data | Use Redis/OSS/RDS or proper stateful design |
+| Assuming fewer Pods automatically lowers ECS bill | Nodes stay billed if pool is Manual or drain blocks | Watch scaling activities, node count, and billing |
+| Huge container images with instant scale targets | Slow pulls and boots delay Ready | Use ACR, slim images, and capacity buffers |
+| Running unbounded load tests in production | Causes outages and surprise bills | Use rate-limited labs and budgets |
 
-## 28. Câu hỏi tự kiểm tra
+## 28. Self-Check Questions
 
-**1. HPA và ACK node auto scaling khác nhau thế nào?** HPA tăng/giảm replicas theo metrics, ACK scaler tăng/giảm ECS worker nodes theo nhu cầu scheduling và các điều kiện scale-in.
+**1. How do HPA and ACK node auto scaling differ?** HPA scales workload replicas from metrics; ACK node scalers add/remove ECS worker nodes based on scheduling demand and scale-in rules.
 
-**2. Khi HPA muốn 10 Pods và node còn đủ chỗ, ACK có bắt buộc tạo node không?** Không; scheduler có thể xếp các Pod mới lên node hiện có.
+**2. When HPA asks for 10 Pods and existing nodes have room, must ACK create a node?** No; the scheduler places new Pods on existing nodes.
 
-**3. CPU HPA target 60% được tính theo CPU request hay CPU limit?** Theo CPU **request**, không theo limit.
+**3. Is a 60% CPU HPA target calculated against CPU request or CPU limit?** Against CPU **request**, not limit.
 
-**4. Vì sao `kubectl get hpa` hiển thị `unknown`?** Có thể metrics-server/API lỗi, thiếu requests hoặc Pod không có metrics phù hợp; đọc HPA Conditions/Events.
+**4. Why might `kubectl get hpa` show `unknown`?** Possible metrics-server/API failure, missing requests, or missing Pod metrics; check HPA Conditions/Events.
 
-**5. Vì sao HPA scale Pods nhưng nhiều Pod Pending?** Node thiếu allocatable hoặc ràng buộc affinity/taints/PVC/IP/quota/stock ngăn scheduling.
+**5. Why can Pods go Pending after HPA scales up?** Nodes lack allocatable capacity, or affinity/taints/PVC/IP/quota/stock rules block scheduling.
 
-**6. HPA giảm Pods thì node pool có luôn giảm ngay không?** Không. Scale-in có delay, minNodes, PDB, scheduling constraint và khả năng drain.
+**6. When HPA scales Pods down, does the node pool shrink immediately?** No. Scale-in obeys stabilization delays, `minNodes`, PDBs, scheduling constraints, and drain checks.
 
-**7. Cluster Autoscaler và GOATScaler có thể chạy đồng thời không?** Không; theo tài liệu ACK, chỉ một component node scaling hoạt động trong cluster.
+**7. Can Cluster Autoscaler and GOATScaler run simultaneously?** No; per ACK docs, only one node scaling component can be active per cluster.
 
-**8. PDB có bảo vệ khi một AZ mất đột ngột không?** Không; PDB chủ yếu kiểm soát voluntary disruptions/evictions.
+**8. Does a PDB protect against sudden AZ loss?** No; PDB primarily governs voluntary disruptions/evictions.
 
-**9. Có thể ép maxReplicas lên 100 để xử lý RDS nghẽn không?** Không nên; tăng Pods có thể làm DB connection saturation nặng hơn.
+**9. Should you bump `maxReplicas` to 100 to fix an RDS bottleneck?** No; adding Pods can worsen DB connection saturation.
 
-**10. Vì sao phải tính Node allocatable chứ không phải tổng 4 vCPU/8 GiB?** OS, kubelet, networking và system Pods sử dụng/dự trữ một phần tài nguyên.
+**10. Why calculate from Node allocatable instead of raw 4 vCPU / 8 GiB?** The OS, kubelet, networking, and system Pods reserve a portion of raw capacity.
 
-**11. Thêm một ECS worker mới có tự tăng Pod replicas không?** Không. Replica count do workload controller/HPA quản lý.
+**11. Does adding a new ECS worker automatically increase Pod replicas?** No. Workload controllers/HPA manage replica counts.
 
-**12. HPA CPU có tự scale tới 0 khi không có traffic không?** Không trong cấu hình HPA cơ bản; cần cơ chế event-driven/scale-to-zero chuyên biệt nếu muốn.
+**12. Does CPU-based HPA scale to 0 on zero traffic?** Not in basic HPA configurations; use dedicated event-driven/scale-to-zero tools if needed.
 
-**13. Vì sao một Pod request 8 vCPU không chạy được trên hai node 4 vCPU?** Scheduler xếp **một Pod lên một node**; tài nguyên của nhiều node không gộp thành một Pod.
+**13. Why can't an 8-vCPU Pod run across two 4-vCPU nodes?** The scheduler places **one Pod onto one node**; resources cannot be pooled across nodes for a single Pod.
 
-**14. Điều gì xảy ra với file trên hostPath khi node bị release?** Dữ liệu local có thể mất; cần externalize hoặc backup theo đúng chính sách.
+**14. What happens to `hostPath` files when a node is released?** Local data can be lost; externalize or back up data per policy.
 
-**15. Khi nào nên pre-scale thay vì chỉ HPA?** Khi spike có lịch rõ và thời gian Pod/node provisioning dài hơn mức chờ mà SLO cho phép.
+**15. When should you pre-scale instead of relying purely on HPA?** When traffic spikes follow known schedules and Pod/node provisioning takes longer than SLOs allow.
 
-## 29. Tài liệu tham khảo chính thức
+## 29. Official Documentation References
 
-Các tài liệu dưới đây dùng để đối chiếu tính năng theo **ACK edition, Kubernetes version, node pool mode, Region** và ngày cập nhật. Không suy từ một ví dụ về số giây scale-out, giới hạn instance hoặc giá rằng mọi cluster đều có kết quả giống nhau:
+Verify features against your **ACK edition, Kubernetes version, node pool mode, Region**, and update date. Never assume a sample scale-out time, instance cap, or price applies identically to every cluster:
 
-1. [Alibaba Cloud ACK – Auto scaling overview](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/auto-scaling-overview/) – phân biệt workload scaling/compute scaling, HPA, CronHPA, node scaling.
-2. [Alibaba Cloud ACK – Using Horizontal Pod Autoscaling (HPA)](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/horizontal-pod-autoscaling) – requests, min/max replicas, CPU/memory và console.
-3. [Alibaba Cloud ACK – Node scaling overview](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/overview-of-node-scaling/) – unschedulable Pod, node auto scaling, GOATScaler, điều kiện chọn giải pháp.
-4. [Alibaba Cloud ACK – Enable node autoscaling](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/auto-scaling-of-nodes) – thiết lập Cluster Autoscaler, node pool Auto, quyền dịch vụ.
-5. [Alibaba Cloud ACK – Enable node instant scaling](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/enable-node-instant-scaling) – GOATScaler, Node Scaling Plan, scale-in settings và event.
-6. [Alibaba Cloud ACK – Node auto scaling FAQ](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/faq-about-node-auto-scaling) – scheduling constraint, route/instance, scale-in, Pod requests và PDB.
-7. [Alibaba Cloud ACK – Node instant scaling FAQ](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/faq-about-node-instant-scaling) – GOATScaler limits, annotations và scale-in blocked.
-8. [Alibaba Cloud ACK – Create and manage node pools](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/create-a-node-pool) – Scaling Mode Auto/Manual, min/max nodes, vSwitches và config rollout.
-9. [Alibaba Cloud ACK – Manually scale node pools](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/scale-a-node-pool) – Expected Nodes và ảnh hưởng đến ECS/disk khi scale-in.
-10. [Alibaba Cloud ACK – Workload auto scaling FAQ](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/faq-about-workload-auto-scaling) – lỗi HPA `unknown` và scale behavior.
-11. [Alibaba Cloud ACK – HPA using GPU metrics](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/enable-auto-scaling-based-on-gpu-metrics-1) – Prometheus Adapter, Custom Metrics API và GPU.
-12. [Kubernetes – Horizontal Pod Autoscaling](https://kubernetes.io/docs/concepts/workloads/autoscaling/horizontal-pod-autoscale/) – thuật toán, CPU requests, metric tolerance, multiple metrics, `behavior`/stabilization.
-13. [Kubernetes – Horizontal Pod Autoscaling walkthrough](https://kubernetes.io/docs/tasks/run-application/horizontal-pod-autoscale-walkthrough/) – ví dụ `hpa-example` và lệnh quan sát.
-14. [Kubernetes – Pod Disruptions](https://kubernetes.io/docs/concepts/workloads/pods/disruptions/) – PDB, eviction, voluntary/involuntary disruptions.
+1. [Alibaba Cloud ACK – Auto scaling overview](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/auto-scaling-overview/) – distinguishes workload scaling and compute scaling, HPA, CronHPA, and node scaling.
+2. [Alibaba Cloud ACK – Using Horizontal Pod Autoscaling (HPA)](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/horizontal-pod-autoscaling) – requests, min/max replicas, CPU/memory, and console.
+3. [Alibaba Cloud ACK – Node scaling overview](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/overview-of-node-scaling/) – unschedulable Pods, node auto scaling, GOATScaler, selection criteria.
+4. [Alibaba Cloud ACK – Enable node autoscaling](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/auto-scaling-of-nodes) – configuring Cluster Autoscaler, Auto pools, service roles.
+5. [Alibaba Cloud ACK – Enable node instant scaling](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/enable-node-instant-scaling) – GOATScaler, Node Scaling Plan, scale-in settings, and events.
+6. [Alibaba Cloud ACK – Node auto scaling FAQ](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/faq-about-node-auto-scaling) – scheduling constraints, routes/instances, scale-in, Pod requests, and PDBs.
+7. [Alibaba Cloud ACK – Node instant scaling FAQ](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/faq-about-node-instant-scaling) – GOATScaler limits, annotations, and blocked scale-in.
+8. [Alibaba Cloud ACK – Create and manage node pools](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/create-a-node-pool) – Auto/Manual Scaling Mode, min/max nodes, vSwitches, config rollouts.
+9. [Alibaba Cloud ACK – Manually scale node pools](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/scale-a-node-pool) – Expected Nodes and ECS/disk effects on scale-in.
+10. [Alibaba Cloud ACK – Workload auto scaling FAQ](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/faq-about-workload-auto-scaling) – HPA `unknown` errors and scaling behavior.
+11. [Alibaba Cloud ACK – HPA using GPU metrics](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/enable-auto-scaling-based-on-gpu-metrics-1) – Prometheus Adapter, Custom Metrics API, and GPUs.
+12. [Kubernetes – Horizontal Pod Autoscaling](https://kubernetes.io/docs/concepts/workloads/autoscaling/horizontal-pod-autoscale/) – algorithm, CPU requests, tolerance, multiple metrics, `behavior`/stabilization.
+13. [Kubernetes – Horizontal Pod Autoscaling walkthrough](https://kubernetes.io/docs/tasks/run-application/horizontal-pod-autoscale-walkthrough/) – `hpa-example` and inspection commands.
+14. [Kubernetes – Pod Disruptions](https://kubernetes.io/docs/concepts/workloads/pods/disruptions/) – PDBs, eviction, voluntary/involuntary disruptions.
 15. [Kubernetes – Resource Management for Pods and Containers](https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/) – requests, limits, capacity/allocatable, OOM/throttling.
-16. [Kubernetes – Assign Pods to Nodes](https://kubernetes.io/docs/concepts/scheduling-eviction/assign-pod-node/) – node selector, node affinity, anti-affinity, topology.
+16. [Kubernetes – Assign Pods to Nodes](https://kubernetes.io/docs/concepts/scheduling-eviction/assign-pod-node/) – node selectors, node affinity, anti-affinity, topology.
 
-**Tổng kết:** một chiến lược co giãn ACK an toàn cần **hai vòng điều khiển phối hợp**: HPA chọn số **Pod** cần phục vụ lưu lượng, còn ACK node scaling tạo năng lực **ECS worker node** để scheduler đặt các Pod đó. Hiệu quả thực tế phụ thuộc **metrics chính xác, resource requests phù hợp, node pool Auto có min/max và ECS stock đủ, VPC/ENI/Pod IP theo AZ, readiness, PDB/drain, backend data capacity, giám sát SLO và kiểm soát phí**. Không tuyên bố “autoscaling thành công” chỉ từ một lần tăng replica count; phải chứng minh Pod Ready, người dùng được phục vụ và hệ thống thu hẹp an toàn sau tải.
+**Summary:** A safe ACK scaling strategy relies on **two coordinated control loops**: HPA selects the **Pod** count needed for traffic, while ACK node scaling supplies **ECS worker node** capacity so the scheduler can place those Pods. Real-world effectiveness depends on **accurate metrics, calibrated resource requests, Auto node pools with enough min/max and ECS stock, per-AZ VPC/ENI/Pod IPs, readiness, PDB/drains, downstream data capacity, SLO monitoring, and cost controls**. Never declare "autoscaling works" solely from an increased replica count; verify Pods become Ready, users are served cleanly, and the cluster shrinks safely once load subsides.

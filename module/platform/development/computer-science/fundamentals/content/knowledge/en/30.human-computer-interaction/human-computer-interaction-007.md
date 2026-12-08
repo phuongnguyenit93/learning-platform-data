@@ -1,547 +1,547 @@
-# Nguyên mẫu, đánh giá khả dụng và quan sát người dùng thực hiện nhiệm vụ
+# Prototypes, Usability Evaluation, and Task Observation
 
-Khi thiết kế một ứng dụng, lập trình viên có thể tạo giao diện hoạt động đúng theo đặc tả nhưng người dùng vẫn không hoàn thành được việc cần làm. Nút “Xác nhận” có thể không rõ tác dụng; bộ lọc có thể ẩn ở nơi khó tìm; hệ thống có thể lưu dữ liệu thành công nhưng không cho người dùng biết. Những vấn đề đó xuất hiện ở điểm giao nhau giữa cách con người suy nghĩ, thao tác và cách chương trình phản hồi.
+When designing an application, developers may build an interface that satisfies every technical specification yet still leaves users unable to complete their work. A "Confirm" button's effect may be unclear; filters may be tucked where nobody looks; the system may save data successfully without telling the user. These issues arise at the intersection between how humans think and act and how software responds.
 
-**Nguyên mẫu (prototype)** cho phép thử ý tưởng khi chi phí sửa đổi còn thấp. **Đánh giá khả dụng (usability evaluation)** giúp xác định người dùng có hoàn thành mục tiêu một cách hiệu quả, ít tốn công sức và với trải nghiệm phù hợp hay không. **Quan sát thực hiện nhiệm vụ** cung cấp bằng chứng về các bước họ thực sự làm, những chỗ gặp trở ngại và nguyên nhân có thể dẫn đến trở ngại.
+A **prototype** lets teams test ideas while changes are still inexpensive. **Usability evaluation** determines whether users can achieve their goals effectively, efficiently, and with an appropriate experience. **Task observation** supplies evidence of the steps users actually take, where obstacles appear, and what may cause them.
 
-Bài này thuộc chương **Tương tác người và máy** của **COMPUTER_SCIENCE_FUNDAMENTALS**. Các kiến thức liên hệ trực tiếp với nền tảng khoa học máy tính: biểu diễn trạng thái giao diện, thiết kế luồng tương tác, xử lý đầu vào, phản hồi bất đồng bộ, quản lý dữ liệu, kiểm thử và cải tiến hệ thống dựa trên bằng chứng.
+This lesson belongs to the **Human-Computer Interaction** chapter of **COMPUTER_SCIENCE_FUNDAMENTALS**. Its concepts tie directly to computer science foundations: UI state representation, interaction flow design, input handling, asynchronous feedback, data management, testing, and evidence-based system improvement.
 
-## 1. Kết quả học tập
+## 1. Learning Outcomes
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Phân biệt nguyên mẫu với sản phẩm hoàn chỉnh và lựa chọn độ chi tiết phù hợp với câu hỏi cần kiểm chứng.
-- Chuyển một mục tiêu của người dùng thành luồng thao tác, kịch bản nhiệm vụ và tiêu chí quan sát.
-- Lập kế hoạch một buổi đánh giá khả dụng có người tham gia, hạn chế câu hỏi dẫn dắt và bảo vệ thông tin của họ.
-- Ghi nhận kết quả nhiệm vụ, thời gian, lỗi thao tác, hành vi, lời nói và bối cảnh quan sát một cách nhất quán.
-- Phân biệt phát hiện quan sát được với suy đoán về nguyên nhân; tổng hợp phát hiện thành đề xuất cải tiến.
-- Giải thích vì sao đánh giá khả dụng bổ sung cho kiểm thử chức năng, kiểm thử khả năng truy cập và các phương pháp đánh giá khác.
+- Distinguish prototypes from finished products and choose a fidelity level matched to the question being tested.
+- Translate a user goal into a task flow, test scenario, and observable criteria.
+- Plan a usability evaluation session with participants while avoiding leading questions and protecting participant privacy.
+- Consistently record task outcomes, timings, interaction errors, actions, spoken comments, and observation context.
+- Separate direct observations from causal hypotheses; synthesize findings into actionable improvement proposals.
+- Explain how usability evaluation complements functional testing, accessibility testing, and other evaluation methods.
 
-## 2. Khả dụng là gì và tại sao cần quan sát?
+## 2. What Is Usability and Why Observe?
 
-Một giao diện **khả dụng** khi người dùng phù hợp có thể đạt được mục tiêu xác định trong bối cảnh sử dụng cụ thể. Ba chiều thường được xét là:
+An interface is **usable** when target users can achieve specified goals in a defined context of use. Three dimensions are commonly examined:
 
-| Chiều đánh giá | Câu hỏi trọng tâm | Ví dụ |
+| Dimension | Core Question | Example |
 | --- | --- | --- |
-| **Hiệu quả (effectiveness)** | Người dùng có đạt đúng mục tiêu không? | Có đăng ký đúng lớp, đúng lịch học không? |
-| **Hiệu suất (efficiency)** | Người dùng tiêu tốn bao nhiêu thời gian, bước thao tác hoặc công sức? | Có phải mở lại trang ba lần để tìm bộ lọc? |
-| **Sự hài lòng (satisfaction)** | Trải nghiệm có được người dùng cảm nhận là dễ hiểu, tin cậy và phù hợp không? | Người dùng có lo lắng vì không biết đăng ký đã lưu chưa? |
+| **Effectiveness** | Do users reach the exact intended goal? | Did they enroll in the right class and schedule? |
+| **Efficiency** | How much time, steps, or effort does it cost? | Did they have to reopen the page three times to find a filter? |
+| **Satisfaction** | Does the experience feel understandable, trustworthy, and suitable? | Did users feel anxious wondering whether registration was saved? |
 
-Khả dụng không phải một thuộc tính bất biến của màn hình. Một trang có thể dễ dùng với người đã quen hệ thống nhưng khó dùng với người mới, hoặc hoạt động tốt trên máy tính có bàn phím nhưng gây trở ngại trên điện thoại và với trình đọc màn hình. Vì vậy, **người dùng, nhiệm vụ và bối cảnh** luôn cần được xác định cùng nhau.
+Usability is not a fixed property of a screen. A page can be easy for returning users yet confusing for newcomers, or smooth on a desktop with a keyboard yet frustrating on a phone or with a screen reader. Therefore, **users, tasks, and context** must always be defined together.
 
-### 2.1. “Chạy đúng” và “dùng được” là hai câu hỏi khác nhau
+### 2.1. "Runs Correctly" and "Usable" Are Different Questions
 
-Giả sử chức năng đăng ký lớp học có quy tắc: nhấn nút “Đăng ký” sẽ ghi học viên vào cơ sở dữ liệu nếu còn chỗ. Kiểm thử chức năng xác nhận quy tắc được thực hiện đúng. Đánh giá khả dụng có thể phát hiện:
+Suppose a course registration feature implements the rule: clicking "Enroll" inserts the learner into the database if seats remain. Functional tests confirm the rule works. Usability evaluation may still uncover that:
 
-- Học viên không tìm thấy nút “Đăng ký” vì nút nằm dưới phần mô tả quá dài.
-- Học viên nhầm “Lưu lựa chọn” với “Đăng ký chính thức”.
-- Nút vẫn hiển thị như có thể nhấn khi hệ thống đang xử lý, dẫn đến nhấn nhiều lần.
-- Đăng ký thành công nhưng không có thông báo, khiến học viên nghĩ thao tác thất bại.
-- Người dùng chỉ dùng bàn phím không đưa tiêu điểm đến bộ lọc hoặc thông báo lỗi.
+- Learners cannot find the "Enroll" button because it sits beneath an overly long description.
+- Learners confuse "Save choice" with "Official enrollment".
+- The button still appears clickable while processing, causing repeated clicks.
+- Registration succeeds with no confirmation notice, making learners think it failed.
+- Keyboard-only users cannot move focus to filters or error messages.
 
-Các lỗi trên có thể tồn tại ngay cả khi mọi unit test về xử lý đăng ký đều vượt qua. Ngược lại, kiểm tra người dùng không thay thế được kiểm thử logic, dữ liệu hoặc bảo mật.
+These defects can exist even when every unit test on enrollment logic passes. Conversely, user testing does not replace logic, data integrity, or security testing.
 
-### 2.2. Quan sát hành vi có ích hơn chỉ hỏi ý kiến ở đâu?
+### 2.2. Where Observing Behavior Beats Simply Asking Opinions
 
-Khi được hỏi “Bạn có thấy giao diện dễ dùng không?”, một người có thể trả lời “có” dù vừa mất nhiều thời gian hoặc cần trợ giúp. Họ có thể muốn lịch sự, quên chi tiết thao tác hoặc chưa nhận ra kết quả sai. Quan sát thực hiện nhiệm vụ cho biết:
+When asked "Did you find the interface easy to use?", someone may answer "yes" despite taking a long time or needing help. They might want to be polite, forget friction details, or not realize their outcome was wrong. Observing task execution reveals:
 
-- Người dùng **bắt đầu từ đâu**, chọn chức năng nào và có đi vòng lại không.
-- Họ **chú ý hay bỏ qua** thông tin, thuật ngữ, lỗi và trạng thái phản hồi nào.
-- Lúc nào họ **ngập ngừng**, thử lại hoặc yêu cầu giải thích.
-- Kết quả cuối cùng có **khớp yêu cầu** hay chỉ giống như đã thành công.
+- Where users **start**, which controls they pick, and whether they backtrack.
+- Which information, terms, errors, and status signals they **notice or overlook**.
+- When they **hesitate**, retry, or ask for clarification.
+- Whether the final outcome **actually meets requirements** rather than merely looking successful.
 
-Lời kể, biểu cảm và hành vi đều hữu ích, nhưng cần ghi rõ chúng là bằng chứng nào. Ví dụ “người tham gia dừng 12 giây trước nút Tiếp tục” là quan sát; “họ sợ nút này” là giả thuyết cần được kiểm chứng thêm.
+Spoken remarks, facial cues, and actions are all valuable, provided you track which kind of evidence each represents. For example, "the participant paused 12 seconds before the Continue button" is an observation; "they were afraid of the button" is a hypothesis needing further verification.
 
-## 3. Nguyên mẫu: thử ý tưởng trước khi hoàn thiện hệ thống
+## 3. Prototypes: Testing Ideas Before Building the Full System
 
-**Prototype** là một biểu diễn có chủ đích của thiết kế để khám phá, trao đổi hoặc kiểm chứng một số đặc điểm của sản phẩm. Nó có thể là bản phác trên giấy, sơ đồ khung, các màn hình có thể nhấn nối với nhau hoặc một chương trình thử nghiệm có dữ liệu giả lập.
+A **prototype** is an intentional representation of a design created to explore, communicate, or validate selected product characteristics. It can be paper sketches, wireframes, clickable linked screens, or a test build backed by mock data.
 
-Mục tiêu không phải tạo vẻ ngoài đẹp ngay từ đầu, mà là trả lời một câu hỏi thiết kế cụ thể bằng chi phí hợp lý.
+The goal is not polished visuals upfront, but answering concrete design questions at reasonable cost.
 
-### 3.1. Các mức độ nguyên mẫu
+### 3.1. Prototype Fidelity Levels
 
-| Dạng nguyên mẫu | Có thể kiểm tra tốt | Giới hạn cần nhớ |
+| Prototype Type | Works Well for Testing | Limitations to Remember |
 | --- | --- | --- |
-| Phác thảo trên giấy | Cấu trúc màn hình, vị trí thông tin, thứ tự thao tác | Không tái hiện chính xác tốc độ, trạng thái động hoặc thao tác thiết bị |
-| Wireframe độ chi tiết thấp | Bố cục, điều hướng, phân cấp nội dung | Hình thức và nội dung chưa hoàn thiện có thể ảnh hưởng nhận thức |
-| Nguyên mẫu có thể nhấn | Luồng qua nhiều màn hình, nhãn nút, đường đi chính | Liên kết giả lập có thể che khuất hành vi khi gặp dữ liệu lỗi |
-| Nguyên mẫu tương tác độ chi tiết cao | Phản hồi tức thời, trạng thái, vi tương tác, bố cục gần thực tế | Tốn công hơn, dễ khiến nhóm ngại sửa ý tưởng |
-| Bản xây dựng thử với dữ liệu an toàn | Hành vi thực tế của biểu mẫu, bộ lọc, trạng thái chờ và một phần xử lý | Chưa chắc có hiệu năng, dữ liệu, bảo mật và hạ tầng như sản phẩm thật |
+| Paper sketches | Screen structure, info placement, step sequence | Does not replicate speed, dynamic states, or real device input |
+| Low-fidelity wireframes | Layout, navigation, content hierarchy | Unfinished visuals and copy may affect comprehension |
+| Clickable prototypes | Multi-screen flows, button labels, primary paths | Hardcoded links can mask behavior on invalid data |
+| High-fidelity interactive prototypes | Instant feedback, state changes, micro-interactions, near-real layout | Higher effort; teams may become reluctant to discard flawed ideas |
+| Test build with safe mock data | Real form behavior, filters, loading states, partial logic | May lack production performance, real data, security, and infrastructure |
 
-Độ chi tiết không tự động quyết định nguyên mẫu tốt hay kém. Một tờ giấy có thể đủ để kiểm tra liệu người dùng hiểu các mục trong menu; nguyên mẫu có thể nhấn sẽ phù hợp hơn nếu cần kiểm tra họ có đi được từ danh sách lớp đến màn xác nhận không.
+Higher fidelity does not automatically make a prototype better. A sheet of paper can suffice to test whether users understand menu items; a clickable prototype fits better when checking whether they can navigate from a class list to confirmation.
 
-### 3.2. Độ trung thực theo nhiều chiều
+### 3.2. Fidelity Varies Across Dimensions
 
-“Độ trung thực” (fidelity) có thể khác nhau theo từng khía cạnh:
+"Fidelity" can differ along distinct axes:
 
-- **Hình ảnh:** màu sắc, khoảng cách, kiểu chữ, biểu tượng có giống sản phẩm dự kiến không?
-- **Nội dung:** nhãn, câu hướng dẫn và thông báo có dùng đúng ngôn ngữ của người dùng không?
-- **Tương tác:** thao tác nhấn, nhập, cuộn, quay lại và xác nhận có phản hồi giống thực tế không?
-- **Dữ liệu và logic:** bộ lọc có tính toán kết quả đúng không, có trạng thái hết chỗ hoặc lỗi mạng không?
-- **Bối cảnh:** thử nghiệm có dùng kích thước màn hình, thiết bị, điều kiện và kỹ năng tương tự môi trường thật không?
+- **Visuals:** do colors, spacing, typography, and icons resemble the intended product?
+- **Content:** do labels, hints, and messages use real user language?
+- **Interaction:** do taps, typing, scrolling, back navigation, and confirmation respond realistically?
+- **Data and logic:** do filters compute accurate results, and do full-class or network-error states exist?
+- **Context:** does testing match target screen sizes, devices, conditions, and user skills?
 
-Một nguyên mẫu có thể trông đẹp nhưng chỉ mô phỏng “đường đi thành công”; khi kiểm tra khả dụng, cần chủ động xác định những trạng thái chưa được dựng để tránh suy diễn rằng sản phẩm đã hỗ trợ chúng.
+A prototype can look polished while simulating only the "happy path"; during usability testing, explicitly note unimplemented states so nobody assumes the product already handles them.
 
-### 3.3. Nguyên mẫu để bỏ đi và nguyên mẫu tiến hóa
+### 3.3. Throwaway vs. Evolutionary Prototypes
 
-**Nguyên mẫu thăm dò/để bỏ đi** (throwaway prototype) dùng để tìm hiểu vấn đề hoặc so sánh phương án rồi được thay thế. **Nguyên mẫu tiến hóa** (evolutionary prototype) được cải tiến dần và có thể trở thành một phần của hệ thống thực.
+**Throwaway prototypes** explore a problem or compare alternatives and are then discarded. **Evolutionary prototypes** are refined iteratively and may evolve into part of the real system.
 
-Đừng mặc định rằng bản thử nhanh có thể triển khai trực tiếp. Mã nguyên mẫu thường bỏ qua khả năng xử lý lỗi, kiểm thử, phân quyền, khả năng truy cập và quản lý trạng thái dữ liệu. Nếu định phát triển nguyên mẫu thành sản phẩm, các phần đó phải được đánh giá và hoàn thiện.
+Never assume a quick prototype is production-ready. Prototype code typically omits error handling, tests, authorization, accessibility, and robust state management. If evolving a prototype into production, those gaps must be systematically evaluated and completed.
 
-## 4. Từ nhu cầu người dùng đến nguyên mẫu có thể kiểm chứng
+## 4. From User Needs to a Testable Prototype
 
-Hãy xét ứng dụng đăng ký lớp học trực tuyến. Người dùng muốn **tìm lớp còn chỗ vào buổi tối và đăng ký đúng lịch**.
+Consider an online class registration app. Users want to **find an evening class with open seats and enroll in the right schedule**.
 
-### 4.1. Xác định đối tượng, mục tiêu và bối cảnh
+### 4.1. Define Users, Goals, and Context
 
-Trước khi vẽ màn hình, cần mô tả:
+Before drawing screens, document:
 
-- **Người dùng:** học viên mới, có thể chưa biết mã lớp hoặc tên học phần chính xác.
-- **Mục tiêu:** đăng ký một lớp phù hợp về thời gian, còn chỗ và nhận xác nhận.
-- **Bối cảnh:** tra cứu bằng điện thoại trong thời gian nghỉ; có thể gặp kết nối mạng chậm.
-- **Ràng buộc:** một học viên không được đăng ký trùng, lớp hết chỗ không thể nhận đăng ký mới.
-- **Điều chưa biết:** học viên tìm bằng tên môn hay bộ lọc thời gian? Họ có hiểu khác biệt giữa “Chọn lớp” và “Đăng ký” không?
+- **Users:** new learners who may not know exact class codes or course titles.
+- **Goal:** enroll in a schedule-fitting class with open seats and receive confirmation.
+- **Context:** browsing on a mobile phone during a break; possibly slow connectivity.
+- **Constraints:** a learner cannot double-enroll, and full classes cannot accept new enrollments.
+- **Unknowns:** do learners search by course title or filter by time? Do they understand the difference between "Select class" and "Enroll"?
 
-Các giả định về người dùng cần đến từ thông tin nghiên cứu hoặc được công khai là giả định ban đầu, không tự trình bày như sự thật đã được xác nhận. Bài học dùng tình huống giả định để minh họa.
+User assumptions should come from prior research or be explicitly flagged as initial hypotheses, never presented as verified facts. This lesson uses a hypothetical scenario for illustration.
 
-### 4.2. Thiết kế luồng và trạng thái
+### 4.2. Design Flow and States
 
-Một luồng chính có thể là:
+A primary flow might look like:
 
 ```mermaid
 flowchart TD
-    A[Trang danh sách lớp] --> B[Nhập từ khóa hoặc chọn bộ lọc]
-    B --> C[Danh sách lớp phù hợp]
-    C --> D[Chi tiết lớp]
-    D --> E{Lớp còn chỗ?}
-    E -->|Không| F[Thông báo hết chỗ và lựa chọn khác]
-    E -->|Có| G[Xác nhận đăng ký]
-    G --> H{Máy chủ phản hồi?}
-    H -->|Thành công| I[Hiển thị mã đăng ký và lịch học]
-    H -->|Lỗi| J[Thông báo lỗi và cách thử lại]
+    A[Class listing page] --> B[Enter keyword or select filters]
+    B --> C[Matching class list]
+    C --> D[Class details]
+    D --> E{Seats available?}
+    E -->|No| F[Show full notice and alternatives]
+    E -->|Yes| G[Confirm enrollment]
+    G --> H{Server response?}
+    H -->|Success| I[Display enrollment code and schedule]
+    H -->|Error| J[Show error message and retry option]
 ```
 
-Sơ đồ làm rõ các điểm cần dựng trong nguyên mẫu: bộ lọc, thông tin chỗ còn trống, màn xác nhận, tiến trình đang chờ, phản hồi thành công và lỗi. Nếu chỉ vẽ ba màn hình đẹp mà thiếu nhánh “hết chỗ” hoặc “lỗi”, nhóm sẽ không kiểm tra được cách người dùng xử lý những tình huống này.
+This diagram highlights what the prototype must include: filters, seat availability info, confirmation screen, loading indicator, and success/error feedback. Drawing only three pretty screens without the "full" or "error" branches leaves the team blind to how users handle those situations.
 
-Một wireframe văn bản đơn giản:
+A simple text wireframe:
 
 ```text
 +--------------------------------------------------+
-| ĐĂNG KÝ LỚP HỌC                                  |
-| [Tìm tên môn học.............................]   |
-| [Buổi học: Tối  v] [Còn chỗ: Có  v] [Lọc]        |
+| CLASS REGISTRATION                               |
+| [Search course name.........................]    |
+| [Session: Evening v] [Open seats: Yes v] [Filter]|
 |--------------------------------------------------|
-| Nhập môn lập trình - Thứ 3, 19:00 - Còn 12 chỗ  |
-| [Xem chi tiết]                                   |
+| Intro to Programming - Tue, 19:00 - 12 seats left|
+| [View details]                                   |
 |--------------------------------------------------|
-| Cấu trúc dữ liệu - Thứ 5, 19:00 - Hết chỗ        |
-| [Xem chi tiết]                                   |
+| Data Structures - Thu, 19:00 - Full              |
+| [View details]                                   |
 +--------------------------------------------------+
 ```
 
-Wireframe này giúp nhóm thảo luận vị trí của bộ lọc và nhãn trạng thái. Nó chưa chứng minh rằng các nhãn đã dễ hiểu hoặc kích thước mục tiêu nhấn đáp ứng khả năng truy cập.
+This wireframe helps the team discuss filter placement and status labels. It does not yet verify whether labels are intuitive or touch targets meet accessibility sizing.
 
-### 4.3. Chọn đúng điều cần kiểm chứng
+### 4.3. Choose the Right Questions to Test
 
-Trước khi đánh giá, hãy viết câu hỏi kiểm chứng có thể quan sát:
+Before evaluating, write observable test hypotheses:
 
-| Giả thuyết cần kiểm tra | Dấu hiệu cần quan sát |
+| Hypothesis to Test | Observable Signals |
 | --- | --- |
-| Học viên tìm được lớp buổi tối mà không cần hướng dẫn | Người dùng tự chọn bộ lọc, tìm được lớp đúng lịch |
-| Trạng thái “Hết chỗ” đủ rõ | Người dùng không cố đăng ký lớp đã đầy và biết chuyển lựa chọn |
-| Bước xác nhận giúp tránh đăng ký nhầm | Người dùng kiểm tra tên lớp, ngày giờ trước khi xác nhận |
-| Phản hồi sau thao tác rõ ràng | Người dùng nhận biết đăng ký đã thành công hoặc thất bại |
+| Learners find evening classes without guidance | Users apply filters on their own and locate the right schedule |
+| "Full" status is clear enough | Users do not attempt to enroll in full classes and switch options |
+| Confirmation step prevents accidental enrollment | Users verify class name, date, and time before confirming |
+| Post-action feedback is clear | Users correctly identify whether enrollment succeeded or failed |
 
-Giả thuyết cần được tách khỏi cách tổ chức buổi thử: không nên tiết lộ sẵn vị trí nút cần tìm hoặc hành vi mà người thiết kế muốn thấy.
+Keep hypotheses separate from test moderation: never reveal button locations or hint at the behavior designers hope to see.
 
-## 5. Đánh giá khả dụng: kiểm tra ai, làm việc gì và trong điều kiện nào?
+## 5. Usability Evaluation: Who, What, and Under What Conditions?
 
-Một **buổi kiểm tra khả dụng dựa trên nhiệm vụ** (task-based usability test) cho người tham gia thực hiện việc có ý nghĩa với họ trên nguyên mẫu hoặc hệ thống, trong khi người nghiên cứu quan sát. Hoạt động có thể được điều phối trực tiếp (moderated) hoặc từ xa/tự thực hiện (unmoderated).
+A **task-based usability test** asks participants to perform meaningful tasks on a prototype or system while researchers observe. Sessions can be moderated live or conducted remotely/unmoderated.
 
-### 5.1. Xác định câu hỏi nghiên cứu
+### 5.1. Define Research Questions
 
-Câu hỏi tốt tập trung vào rủi ro sử dụng, ví dụ:
+Good questions focus on usability risks, such as:
 
-- Học viên mới có tìm và đăng ký được lớp phù hợp mà không cần gợi ý không?
-- Họ có phân biệt được bộ lọc thời gian với bộ lọc còn chỗ không?
-- Họ có hiểu trạng thái khi gửi yêu cầu đăng ký không?
-- Điểm nào khiến họ phải dừng, đổi hướng hoặc thử lại?
+- Can new learners find and enroll in a suitable class without hints?
+- Do they distinguish the time filter from the seat-availability filter?
+- Do they understand the status while an enrollment request is submitting?
+- Where do they pause, backtrack, or retry?
 
-Không nên đặt mục tiêu chung chung như “chứng minh giao diện tốt”. Một phép thử có giá trị ngay cả khi phát hiện nhiều vấn đề, vì những phát hiện đó giúp giảm rủi ro cho sản phẩm.
+Avoid vague goals like "prove the interface is good". A test is valuable even when it uncovers many problems, because findings reduce product risk.
 
-### 5.2. Chọn người tham gia phù hợp
+### 5.2. Select Appropriate Participants
 
-Tuyển người đại diện cho **đặc điểm và mục tiêu sử dụng** đã xác định; cân nhắc người mới, người dùng thường xuyên, thiết bị, mức quen công nghệ và nhu cầu hỗ trợ tiếp cận. Nếu sản phẩm phục vụ nhiều nhóm có hành vi khác nhau, nên có kế hoạch quan sát từng nhóm quan trọng.
+Recruit people representing defined **user traits and goals**; consider newcomers, frequent users, devices, tech familiarity, and accessibility needs. If the product serves distinct user groups with different behaviors, plan to observe each key group.
 
-Không có một số lượng người tham gia cố định bảo đảm tìm ra mọi vấn đề. Một vòng nhỏ có thể hữu ích để phát hiện sớm các vấn đề lớn và lặp lại nhanh, nhưng không nên suy diễn thống kê về toàn bộ người dùng từ vài người thuận tiện được mời. Khi mục tiêu là ước lượng tỷ lệ thành công đáng tin cậy hoặc so sánh hai thiết kế bằng thống kê, cần thiết kế mẫu và cỡ mẫu riêng.
+No fixed participant number guarantees catching every problem. A small round helps spot major issues early and iterate rapidly, yet should not be generalized statistically to the entire user population. When the goal is estimating reliable success rates or statistically comparing two designs, design dedicated sampling and sample sizes.
 
-### 5.3. Viết nhiệm vụ theo mục tiêu, tránh chỉ đường
+### 5.3. Write Goal-Oriented Tasks, Avoid Step-by-Step Instructions
 
-Ví dụ nhiệm vụ **dẫn dắt**:
+Example of a **leading** task:
 
-> “Hãy bấm vào bộ lọc Buổi học, chọn Tối, nhấn Lọc, mở lớp Nhập môn lập trình và nhấn Đăng ký.”
+> "Click the Session filter, choose Evening, click Filter, open Intro to Programming, and click Enroll."
 
-Câu này vô tình kiểm tra khả năng làm theo hướng dẫn thay vì khả năng khám phá giao diện. Một nhiệm vụ **trung lập** phù hợp hơn:
+This accidentally tests following instructions rather than interface discoverability. A **neutral** task works much better:
 
-> “Bạn muốn học một lớp nhập môn lập trình vào buổi tối trong tuần tới. Hãy tìm một lớp còn chỗ, hoàn tất đăng ký và cho biết lịch học cuối cùng.”
+> "You want to take an introductory programming class in the evening next week. Find a class with open seats, complete enrollment, and state the final schedule."
 
-Người tham gia nên biết **mục tiêu và bối cảnh**, nhưng không được chỉ sẵn trình tự nút cần nhấn, trừ khi nghiên cứu thực sự muốn kiểm tra việc làm theo chỉ dẫn.
+Participants should know the **goal and context**, never the button sequence—unless the study specifically tests following written instructions.
 
-### 5.4. Định nghĩa hoàn thành và thất bại trước buổi thử
+### 5.4. Define Completion and Failure Before Testing
 
-Đối với nhiệm vụ trên, nhóm có thể quy định:
+For the task above, a team might define:
 
-- **Hoàn thành độc lập:** chọn đúng lớp còn chỗ, có lịch buổi tối và nhận xác nhận đăng ký, không được người điều phối chỉ cách làm.
-- **Hoàn thành có hỗ trợ:** đạt mục tiêu sau khi người điều phối đưa gợi ý mang tính thao tác; phải ghi nhận loại hỗ trợ.
-- **Không hoàn thành:** đăng ký nhầm lớp, bỏ dở, hoặc không đạt mục tiêu trong thời hạn đã xác định trước.
-- **Kết quả chưa thể đánh giá:** nguyên mẫu thiếu tính năng bắt buộc hoặc gặp sự cố kỹ thuật khiến nhiệm vụ không thể thực hiện; phân loại riêng.
+- **Independent completion:** picks a valid evening class with open seats and receives confirmation, without operational hints from the facilitator.
+- **Assisted completion:** reaches the goal after the facilitator gives an operational hint; log the type of help given.
+- **Failed / incomplete:** enrolls in the wrong class, abandons, or fails within a preset time limit.
+- **Not evaluable:** prototype lacked a required feature or suffered a technical failure blocking the task; classify separately.
 
-Không nên gộp “đã nhấn nút Đăng ký” với “đăng ký thành công”. Điều kiện đạt phải dựa trên kết quả nhiệm vụ; cách phân loại hỗ trợ phải thống nhất giữa các người tham gia.
+Do not equate "clicked Enroll" with "enrollment succeeded". Pass conditions must reflect task outcomes, and help rules must stay consistent across participants.
 
-## 6. Chuẩn bị buổi quan sát có trách nhiệm
+## 6. Preparing a Responsible Observation Session
 
-### 6.1. Kế hoạch tối thiểu
+### 6.1. Minimum Plan
 
-| Thành phần | Cần chuẩn bị |
+| Component | What to Prepare |
 | --- | --- |
-| Mục tiêu nghiên cứu | Những quyết định thiết kế cần được hỗ trợ bằng kết quả quan sát |
-| Người tham gia | Tiêu chí tuyển chọn và bối cảnh sử dụng |
-| Nhiệm vụ | Tình huống ngắn, tự nhiên, không chỉ trước đường đi |
-| Nguyên mẫu | Luồng chính và các trạng thái lỗi cần thử |
-| Thiết bị, dữ liệu | Màn hình, trình duyệt, môi trường an toàn, tài khoản thử |
-| Tiêu chí | Hoàn thành, hỗ trợ, thời gian, lỗi và dấu hiệu lúng túng |
-| Người điều phối/quan sát | Vai trò, câu hỏi trung lập và định dạng ghi chép |
-| Quyền riêng tư | Cách xin đồng ý, phương thức ghi âm/hình, lưu và xóa dữ liệu |
+| Research goals | Design decisions needing evidence from observation |
+| Participants | Recruitment criteria and usage context |
+| Tasks | Short, natural scenarios that do not give away the path |
+| Prototype | Main flows plus error states to test |
+| Devices and data | Screens, browsers, safe environment, test accounts |
+| Criteria | Completion, assistance, timing, errors, and confusion cues |
+| Facilitator / observer | Roles, neutral prompts, and note-taking format |
+| Privacy | Consent process, recording rules, data storage and deletion |
 
-**Chạy thử (pilot)** với một người phù hợp trước khi nghiên cứu chính thức: kiểm tra câu chữ nhiệm vụ, đường dẫn, dữ liệu giả, đồng hồ đo, công cụ ghi chép và thời lượng. Phiên pilot có thể phát hiện lỗi trong chính phương pháp thử mà không phản ánh lỗi giao diện.
+Run a **pilot session** with a suitable person before formal testing: check task wording, links, mock data, timers, note templates, and session duration. A pilot catches flaws in the test setup itself rather than UI defects.
 
-### 6.2. Đạo đức và sự tự nguyện
+### 6.2. Ethics and Voluntary Participation
 
-Giải thích mục đích buổi đánh giá, loại dữ liệu sẽ ghi, ai có thể xem kết quả, cách bảo quản và thời điểm xóa. **Xin đồng ý riêng trước khi ghi âm, ghi hình hoặc quay màn hình.** Cho phép từ chối ghi hình hoặc dừng tham gia theo quy trình đã thông báo; không ép người tham gia tiết lộ dữ liệu cá nhân hay thông tin đăng nhập thật.
+Explain the evaluation purpose, what data will be recorded, who can access results, how it is stored, and when it will be deleted. **Obtain explicit consent before audio, video, or screen recording.** Allow participants to decline recording or stop at any time per stated policy; never pressure participants into exposing personal data or real login credentials.
 
-Sử dụng dữ liệu và tài khoản thử; nếu phải dùng dữ liệu có tính nhận dạng, chỉ thu tối thiểu theo nhu cầu nghiên cứu và quy định áp dụng. Khi báo cáo, ưu tiên mã người tham gia như `P01` thay cho tên thật. Không ghi lại mật khẩu hoặc thông tin thanh toán.
+Use mock data and test accounts; if identifiable data is unavoidable, collect the minimum necessary under applicable rules. In reports, use participant codes like `P01` instead of real names. Never record passwords or payment details.
 
-Người nghiên cứu cũng cần tránh làm người tham gia cảm thấy bị kiểm tra năng lực cá nhân. Thông điệp nên là: **“Chúng tôi đang đánh giá thiết kế; mọi khó khăn bạn gặp đều giúp cải thiện sản phẩm.”**
+Researchers must also prevent participants from feeling personally tested. The message should be: **"We are evaluating the design; any difficulty you run into helps improve the product."**
 
-### 6.3. Phân công vai trò
+### 6.3. Dividing Roles
 
-Trong buổi điều phối trực tiếp:
+In a live moderated session:
 
-- **Người điều phối** đọc nhiệm vụ, giữ thái độ trung lập, hỏi làm rõ khi cần và bảo vệ quyền lợi người tham gia.
-- **Người quan sát/ghi chép** theo dõi thời điểm, chuỗi hành động, phát ngôn và các sự kiện quan trọng; tránh tự ý can thiệp.
-- **Người phụ trách kỹ thuật** nếu có, xử lý trục trặc của nguyên mẫu nhưng không chỉ cách sử dụng giao diện.
+- **Facilitator** reads tasks, stays neutral, asks clarifying questions when needed, and protects participant well-being.
+- **Observer/note-taker** logs timestamps, action sequences, quotes, and key events without interfering unprompted.
+- **Technical support** (if present) resolves prototype glitches without teaching how to use the UI.
 
-Một người có thể kiêm nhiều vai trò khi nguồn lực hạn chế, nhưng sẽ khó vừa trò chuyện vừa ghi chép chính xác mọi thao tác.
+One person can wear multiple hats under tight resources, though conversing smoothly while logging every action accurately is difficult.
 
-## 7. Điều phối và quan sát người dùng thực hiện nhiệm vụ
+## 7. Moderating and Observing Task Execution
 
-### 7.1. Trình tự một buổi thử có điều phối
+### 7.1. Flow of a Moderated Session
 
-1. **Giới thiệu ngắn:** mô tả mục đích, quyền tham gia, phương thức ghi nhận; nhấn mạnh giao diện là đối tượng được đánh giá.
-2. **Làm quen:** hỏi vài câu về bối cảnh và cách người tham gia thường đăng ký lớp; tránh khởi đầu bằng câu hỏi khiến họ đoán kết quả mong đợi.
-3. **Giao nhiệm vụ:** đưa tình huống và mục tiêu; xác nhận họ hiểu yêu cầu mà chưa tiết lộ cách làm.
-4. **Quan sát:** để họ tự thực hiện, ghi mốc thời gian, hành động và các dấu hiệu gặp khó khăn.
-5. **Hỏi làm rõ có chừng mực:** dùng câu hỏi mở sau một bước hoặc ở thời điểm thích hợp, không phá hỏng khả năng hoàn thành độc lập.
-6. **Kết thúc nhiệm vụ:** ghi kết quả theo tiêu chí đã định; hỏi ngắn về cảm nhận và điểm gây khó hiểu.
-7. **Tổng kết:** cảm ơn, giải thích các thông tin cần thiết và thực hiện cam kết xử lý dữ liệu.
+1. **Brief introduction:** explain purpose, participant rights, recording method; stress that the interface is what is being tested.
+2. **Warm-up:** ask a few context questions about how they normally register for classes; avoid leading questions hinting at expected outcomes.
+3. **Present task:** share scenario and goal; verify comprehension without revealing how to execute.
+4. **Observe:** let them act independently, noting timestamps, steps, and signs of friction.
+5. **Measured probing:** use open questions after a step or at suitable moments without spoiling independent completion.
+6. **Wrap-up task:** log outcome per criteria; ask briefly about impressions and confusing spots.
+7. **Debrief:** thank participant, answer questions, and follow data-handling commitments.
 
-### 7.2. Kỹ thuật nghĩ thành lời (think-aloud)
+### 7.2. Think-Aloud Technique
 
-Có thể đề nghị người tham gia diễn đạt điều họ đang cố làm, mong đợi điều gì và thấy gì, chẳng hạn: “Tôi nghĩ phần này sẽ hiển thị lịch học.” Cách này hỗ trợ hiểu suy nghĩ ở thời điểm thao tác, nhưng cũng có thể làm chậm hoặc thay đổi cách họ thực hiện nhiệm vụ.
+You can ask participants to voice what they are trying to do, expect, and observe—for instance, "I think this section will show the class schedule." This reveals thought processes in real time, though talking can slow or alter how they execute tasks.
 
-Nếu một người im lặng, lời nhắc trung lập có thể là “Bạn đang nghĩ gì lúc này?”. Tránh những lời như “Bạn có thấy bộ lọc ở góc phải không?” vì đã tiết lộ vị trí giải pháp. Không ép nói liên tục khi việc nói làm gián đoạn tác vụ đòi hỏi tập trung; khi cần đo thời gian tự nhiên, có thể quan sát im lặng rồi phỏng vấn lại sau.
+If someone falls silent, a neutral prompt is "What are you thinking right now?". Avoid prompts like "Did you notice the filter in the top right?" since that reveals the solution. Do not force constant narration when talking disrupts concentration-heavy tasks; when natural timing matters, observe silently and interview afterward.
 
-### 7.3. Những gì cần ghi nhận
+### 7.3. What to Record
 
-Một biểu mẫu ghi chép hữu ích phân biệt **sự kiện** với **diễn giải**:
+A useful note template separates **facts** from **interpretations**:
 
-| Thời điểm | Quan sát trực tiếp | Trích lời người tham gia | Diễn giải tạm thời |
+| Timestamp | Direct Observation | Participant Quote | Tentative Interpretation |
 | --- | --- | --- | --- |
-| 00:18 | P01 mở menu “Danh mục” rồi đóng | “Không rõ buổi tối nằm ở đâu” | Bộ lọc thời gian có thể khó phát hiện |
-| 00:42 | P01 cuộn qua hai lớp đã hết chỗ | “Tưởng lớp nào cũng đăng ký được” | Trạng thái chỗ trống có thể chưa đủ nổi bật |
-| 01:11 | P01 nhấn “Xác nhận” hai lần | “Không biết đã gửi chưa” | Thiếu phản hồi khi chờ máy chủ |
-| 01:25 | P01 thấy thông báo thành công và đọc lại lịch | “À, xong rồi” | Thông báo cuối giúp nhận biết kết quả |
+| 00:18 | P01 opened "Categories" menu then closed it | "Not sure where evening classes are" | Time filter may be hard to discover |
+| 00:42 | P01 scrolled past two full classes | "Thought all listed classes were open" | Seat availability cue may lack prominence |
+| 01:11 | P01 clicked "Confirm" twice | "Don't know if it went through" | Missing feedback while waiting for server |
+| 01:25 | P01 saw success banner and re-read schedule | "Oh, it's done" | Final notice helped confirm outcome |
 
-Đây là **dữ liệu minh họa**, không phải kết quả nghiên cứu người dùng thật. Thời điểm nên được tính tương đối từ lúc bắt đầu nhiệm vụ và dùng cùng quy tắc giữa các phiên.
+This is **illustrative data**, not real user research results. Timestamps should measure relative elapsed time from task start using the same rule across sessions.
 
-### 7.4. Xử lý khi người tham gia bị kẹt
+### 7.4. Handling Stuck Participants
 
-Điều phối viên không nên lập tức giải cứu khi người tham gia gặp khó, vì chính điểm kẹt là thông tin quan trọng. Tuy vậy, cần có giới hạn hợp lý để tránh gây căng thẳng hoặc lãng phí thời gian.
+Facilitators should not rush to rescue struggling participants, since friction points are valuable evidence. Still, set sensible limits to avoid undue frustration or wasted time.
 
-Quy trình gợi ý: để người dùng tự khám phá trong khoảng thời gian đã quy định; nếu họ đề nghị giúp đỡ, ghi rõ thời điểm và câu hỏi; hỏi trung lập như “Bạn mong hệ thống làm gì ở đây?”; khi buộc phải hướng dẫn, ghi nhận rằng nhiệm vụ đã cần hỗ trợ. Dừng hoặc chuyển tiếp nếu người tham gia muốn dừng, quá căng thẳng hoặc có sự cố nghiên cứu.
+Suggested protocol: let users explore for a predefined period; if they ask for help, log timestamp and question; ask neutrally, "What would you expect the system to do here?"; when stepping in becomes necessary, mark the task as assisted. Pause or move on if the participant wants to stop, appears distressed, or hits a study blocker.
 
-**Không biến sự im lặng thành bằng chứng chắc chắn rằng người dùng bối rối.** Im lặng, đọc nội dung, phân tâm hay suy tính đều có thể gây chậm. Kết hợp thao tác, ngữ cảnh và câu hỏi làm rõ trước khi kết luận.
+**Never treat silence as proof of confusion.** Silence can mean reading, thinking, distraction, or careful checking. Combine actions, context, and follow-up questions before drawing conclusions.
 
-## 8. Đo lường khả dụng từ dữ liệu quan sát
+## 8. Measuring Usability From Observational Data
 
-Đo lường có ý nghĩa khi định nghĩa rõ đơn vị, điều kiện và cách tính trước buổi thử. Các chỉ số phổ biến:
+Measurement is meaningful when units, conditions, and formulas are defined before testing. Common metrics:
 
-| Chỉ số | Cách xác định | Cần lưu ý |
+| Metric | How It Is Defined | Things to Watch |
 | --- | --- | --- |
-| Tỷ lệ hoàn thành độc lập | Số người hoàn thành không cần trợ giúp / số người được đánh giá hợp lệ | Phải định nghĩa thành công; tách lỗi nguyên mẫu làm nhiệm vụ không thể thử |
-| Thời gian hoàn thành | Từ mốc bắt đầu tới khi đạt tiêu chí kết thúc | Ghi riêng trường hợp thất bại và bị giới hạn thời gian |
-| Số lỗi thao tác | Số sự kiện đã định nghĩa trước: chọn nhầm lớp, đăng ký trùng, nhập sai không được xử lý... | Không phải mọi lần bấm lại hoặc quay lui đều là lỗi |
-| Số lần cần hỗ trợ | Số gợi ý tác động đến đường giải quyết | Chuẩn hóa cách ghi “hỗ trợ” giữa các điều phối viên |
-| Mức độ dễ thực hiện tự báo cáo | Ví dụ thang 1–7 cho một câu hỏi cụ thể sau nhiệm vụ | Trình bày câu hỏi, đầu mút thang đo và cách tổng hợp rõ ràng |
-| Phát hiện định tính | Điểm kẹt, đường đi vòng, cách hiểu sai nhãn, nhận xét | Cần bằng chứng và bối cảnh, không gộp tùy tiện thành số liệu |
+| Independent completion rate | Unassisted completions / valid evaluated sessions | Must define success; separate prototype bugs blocking execution |
+| Completion time | From start cue to reaching end criterion | Keep failed and timed-out attempts separate |
+| Interaction errors | Predefined error events: wrong class, duplicate submit, unhandled input errors | Not every click-back or exploration is an error |
+| Assistance count | Hints influencing the solution path | Standardize what counts as "assistance" across facilitators |
+| Self-reported ease | E.g., 1–7 scale on one post-task question | Report exact wording, scale anchors, and aggregation clearly |
+| Qualitative findings | Friction points, detours, misread labels, comments | Back with evidence and context; avoid forcing into arbitrary numbers |
 
-Công thức tỷ lệ hoàn thành độc lập:
+Formula for independent completion rate:
 
 \[
-\text{Tỷ lệ hoàn thành độc lập}
-= \frac{\text{Số người hoàn thành độc lập}}{\text{Số người được đánh giá hợp lệ}}\times 100\%.
+\text{Independent completion rate}
+= \frac{\text{Unassisted completions}}{\text{Valid evaluated participants}}\times 100\%.
 \]
 
-### 8.1. Ví dụ tính toán với dữ liệu giả định
+### 8.1. Calculation Example With Hypothetical Data
 
-Sáu người thử cùng một nhiệm vụ trong điều kiện tương tự, giới hạn tối đa 180 giây:
+Six testers perform the same task under comparable conditions with a 180-second cap:
 
-| Mã | Kết quả | Thời gian quan sát (giây) | Ghi chú |
+| ID | Outcome | Observed Time (sec) | Notes |
 | --- | --- | ---: | --- |
-| P01 | Hoàn thành độc lập | 64 | Tìm trực tiếp bằng từ khóa |
-| P02 | Hoàn thành độc lập | 78 | Dùng bộ lọc thời gian |
-| P03 | Hoàn thành độc lập | 90 | Quay lại chi tiết lớp một lần |
-| P04 | Hoàn thành độc lập | 110 | Đọc kỹ bước xác nhận |
-| P05 | Hoàn thành có hỗ trợ | 145 | Được chỉ vị trí bộ lọc |
-| P06 | Không hoàn thành | 180 (giới hạn) | Chọn lớp hết chỗ, không tìm được lớp khác |
+| P01 | Independent completion | 64 | Found directly via keyword search |
+| P02 | Independent completion | 78 | Used time filter |
+| P03 | Independent completion | 90 | Returned to class details once |
+| P04 | Independent completion | 110 | Read confirmation step carefully |
+| P05 | Assisted completion | 145 | Facilitator pointed out filter location |
+| P06 | Incomplete | 180 (cap) | Picked a full class, could not find another |
 
-Từ bộ dữ liệu minh họa:
+From this illustrative dataset:
 
-- Tỷ lệ hoàn thành **độc lập** = `4 / 6 × 100% ≈ 66,7%`.
-- Tỷ lệ hoàn thành **có tính cả hỗ trợ** = `5 / 6 × 100% ≈ 83,3%`, nhưng không được trình bày như tỷ lệ tự làm được.
-- Trung vị thời gian **của bốn người hoàn thành độc lập** = `(78 + 90) / 2 = 84 giây`.
-- Thời gian 180 giây của P06 là thời gian chạm giới hạn, **không phải thời gian hoàn thành**.
+- **Independent** completion rate = `4 / 6 × 100% ≈ 66.7%`.
+- Completion rate **including assistance** = `5 / 6 × 100% ≈ 83.3%`, which must never be presented as unassisted completion.
+- Median time **for the four independent completions** = `(78 + 90) / 2 = 84 seconds`.
+- P06's 180 seconds is a timeout cap, **not a completion time**.
 
-Các con số trên chỉ mô tả sáu phiên thử giả định; chúng không chứng minh rằng 66,7% người dùng thực tế của sản phẩm có thể hoàn thành nhiệm vụ. Với mẫu nhỏ, thay đổi một người đã khiến tỷ lệ biến động lớn. Cũng cần tránh so sánh trung bình thời gian của nhóm hoàn thành với nhóm thất bại như thể đó là cùng một loại đại lượng.
+These numbers describe only six hypothetical sessions; they do not prove 66.7% of real users can finish the task. With small samples, shifting one participant swings percentages sharply. Avoid averaging times across completed and failed runs as if they represent the same quantity.
 
-### 8.2. Không chỉ dựa vào số liệu
+### 8.2. Do Not Rely on Numbers Alone
 
-Hai người đều hoàn thành nhiệm vụ trong 80 giây có thể có trải nghiệm rất khác nhau: một người hành động tự tin; người kia thử nhiều đường, may mắn tới đúng màn hình và không chắc kết quả. Vì thế, **số đo hành vi và ghi nhận định tính bổ sung cho nhau**.
+Two people finishing in 80 seconds can have vastly different experiences: one acts confidently; the other stumbles through detours, lands on the right screen by luck, and remains unsure of the result. Thus, **behavioral metrics and qualitative notes complement one another**.
 
-Với khảo sát chuẩn hóa như System Usability Scale (SUS), chỉ dùng nguyên bộ câu hỏi và cách chấm phù hợp nếu nhóm thực sự áp dụng công cụ đó. Không tự coi một câu hỏi mức độ hài lòng là điểm SUS, và không suy diễn độ chính xác thống kê khi cỡ mẫu chưa phù hợp.
+For standardized questionnaires like the System Usability Scale (SUS), use the full instrument and official scoring only if genuinely applying it. Never pass off a single satisfaction rating as a SUS score, and avoid claiming statistical precision without adequate sample size.
 
-## 9. Từ ghi chép đến phát hiện và quyết định thiết kế
+## 9. From Notes to Findings and Design Decisions
 
-### 9.1. Tách bốn lớp suy luận
+### 9.1. Separate Four Layers of Reasoning
 
-Nên ghi rõ từng lớp:
+Document each layer explicitly:
 
-1. **Bằng chứng:** “P01, P03, P05 mở menu ‘Danh mục’ trước khi tìm bộ lọc thời gian.”
-2. **Mẫu hành vi:** “Nhiều người trong nhóm quan sát ban đầu đi tới menu khác trước bộ lọc.”
-3. **Giả thuyết nguyên nhân:** “Vị trí hoặc nhãn của bộ lọc thời gian chưa đủ rõ.”
-4. **Đề xuất:** “Đưa bộ lọc gần ô tìm kiếm, đổi nhãn thành ‘Khung giờ học’, rồi kiểm tra lại.”
+1. **Evidence:** "P01, P03, P05 opened the 'Categories' menu before finding the time filter."
+2. **Behavioral pattern:** "Several participants in the initial test round checked another menu before the filter."
+3. **Root-cause hypothesis:** "The time filter's placement or label is not clear enough."
+4. **Recommendation:** "Move the filter beside the search bar, rename it 'Class schedule', and re-test."
 
-Ba người cùng gặp vấn đề là dấu hiệu đáng chú ý trong vòng thử đó, nhưng không đủ để kết luận chính xác tần suất trong toàn bộ quần thể. Quan trọng là có bằng chứng cụ thể, mức ảnh hưởng tới nhiệm vụ và phương án kiểm chứng sau sửa.
+Three participants hitting the same snag is a strong signal in that round, though insufficient to estimate exact population prevalence. What matters is concrete evidence, task impact, and a plan to re-verify after fixing.
 
-### 9.2. Ưu tiên vấn đề theo tác động
+### 9.2. Prioritize Issues by Impact
 
-Không nhất thiết sửa trước thứ được nhắc nhiều nhất. Có thể xét kết hợp:
+You do not always fix the most frequent complaint first. Weigh together:
 
-- **Mức ảnh hưởng:** lỗi có làm người dùng không thể hoàn thành, tạo dữ liệu sai hoặc phát sinh hậu quả nghiêm trọng không?
-- **Tần suất trong các phiên đã quan sát:** có bao nhiêu người hoặc bao nhiêu lần gặp, với điều kiện thử nào?
-- **Khả năng phục hồi:** người dùng có tự khắc phục được không, hay phải gọi hỗ trợ?
-- **Mức độ tin cậy của bằng chứng:** quan sát trực tiếp, phát biểu của người dùng hay chỉ là giả thuyết?
-- **Chi phí và rủi ro của thay đổi:** cải tiến có ảnh hưởng logic, nội dung hoặc khả năng truy cập ở nơi khác không?
+- **Severity / impact:** does it block completion, corrupt data, or cause serious harm?
+- **Observed frequency:** how many participants or attempts encountered it, and under what conditions?
+- **Recoverability:** can users recover on their own, or must they call support?
+- **Confidence of evidence:** direct observation, user comment, or pure hypothesis?
+- **Cost and risk of change:** might the fix break logic, copy, or accessibility elsewhere?
 
-Ví dụ một lỗi khiến người dùng đăng ký nhầm lớp có thể được ưu tiên cao hơn việc nút có màu chưa thống nhất, ngay cả khi vấn đề màu xuất hiện thường xuyên hơn.
+For example, a defect causing users to enroll in the wrong class outweighs inconsistent button colors, even if the color inconsistency appears on more screens.
 
-Bảng tổng hợp giả định:
+Hypothetical summary table:
 
-| Phát hiện | Bằng chứng | Đề xuất kiểm chứng | Mức ưu tiên dự kiến |
+| Finding | Evidence | Verification Proposal | Expected Priority |
 | --- | --- | --- | --- |
-| Người dùng khó tìm bộ lọc giờ học | Đi vòng qua menu khác; yêu cầu trợ giúp | Đổi vị trí và nhãn bộ lọc, thử lại nhiệm vụ | Cao |
-| Đăng ký có thể bị nhấn lặp khi đang xử lý | Nhấn xác nhận hai lần vì thiếu phản hồi | Hiển thị tiến trình, vô hiệu hóa nhấn lặp, kiểm tra xử lý idempotent phía máy chủ | Cao |
-| Thông báo cuối chưa giúp kiểm tra lịch | Người dùng phải quay lại chi tiết | Hiển thị tên lớp, giờ học, trạng thái trong xác nhận | Trung bình/cao |
-| Khoảng cách giữa hai thẻ lớp chưa đều | Quan sát bố cục không nhất quán | Chỉnh hệ thống khoảng cách, kiểm tra lại trên thiết bị | Thấp nếu không cản trở thao tác |
+| Users struggle to locate time filter | Detoured through other menu; asked for help | Relocate and relabel filter, re-test task | High |
+| Submit may be double-clicked while loading | Clicked confirm twice due to missing feedback | Show progress, lock duplicate clicks, verify server idempotency | High |
+| Final message omits schedule verification | Users navigated back to details | Display class name, time, status inside confirmation | Medium/High |
+| Uneven spacing between two class cards | Visual layout inconsistency observed | Align spacing tokens, re-check across devices | Low if non-blocking |
 
-Ưu tiên này là ví dụ phương pháp, cần thay bằng đánh giá của nhóm dựa trên dữ liệu thật.
+These priorities illustrate the method and should be replaced with team judgment grounded in real data.
 
-### 9.3. Báo cáo dễ hành động
+### 9.3. Actionable Findings Reports
 
-Một phát hiện có thể viết theo cấu trúc:
+A finding can follow this structure:
 
 ```text
-Mã: U-03
-Nhiệm vụ: Tìm và đăng ký lớp buổi tối
-Quan sát: P01, P03, P05 mở menu "Danh mục" trước khi tìm đúng bộ lọc.
-Tác động: Tăng thao tác vòng; một người cần hướng dẫn mới hoàn thành.
-Giả thuyết: Nhãn/vị trí bộ lọc không khớp cách người dùng tìm khung giờ.
-Đề xuất: Đặt bộ lọc "Khung giờ" cạnh ô tìm kiếm.
-Xác minh: Dựng nguyên mẫu sửa đổi và thử lại cùng mục tiêu với người phù hợp.
-Giới hạn: Kết quả từ vòng quan sát nhỏ; chưa suy ra tỷ lệ toàn bộ người dùng.
+ID: U-03
+Task: Find and enroll in an evening class
+Observation: P01, P03, P05 opened the "Categories" menu before finding the right filter.
+Impact: Extra detour steps; one participant needed guidance to finish.
+Hypothesis: Filter label/placement does not match how users search for time slots.
+Proposal: Place a "Time slot" filter right beside the search bar.
+Verification: Build updated prototype and re-test the same goal with target users.
+Limitation: Results from a small observation round; not generalized to overall user rates.
 ```
 
-Đừng chỉ viết “Bộ lọc khó dùng”. Một báo cáo hiệu quả phải cho nhóm biết **đã xảy ra điều gì, ảnh hưởng đến ai, bằng chứng là gì và sẽ kiểm chứng hướng sửa ra sao**.
+Never write merely "Filter is hard to use." Effective reports tell the team **what happened, who it affected, what the evidence is, and how the fix will be verified**.
 
-## 10. Lặp lại: thiết kế → thử nghiệm → cải tiến
+## 10. Iterate: Design → Test → Improve
 
-Vòng cải tiến có thể biểu diễn như sau:
+The improvement loop can be drawn as:
 
 ```mermaid
 flowchart LR
-    A[Xác định nhiệm vụ và rủi ro] --> B[Tạo nguyên mẫu]
-    B --> C[Quan sát người dùng]
-    C --> D[Phân tích bằng chứng]
-    D --> E[Ưu tiên vấn đề]
-    E --> F[Sửa thiết kế]
+    A[Identify tasks and risks] --> B[Build prototype]
+    B --> C[Observe users]
+    C --> D[Analyze evidence]
+    D --> E[Prioritize issues]
+    E --> F[Revise design]
     F --> B
 ```
 
-Sau khi sửa, cần kiểm tra liệu vấn đề cũ đã giảm hay chưa và có phát sinh vấn đề mới không. Nếu so sánh trước và sau, phải chú ý khác biệt về người tham gia, nhiệm vụ, mức quen giao diện, thiết bị và phiên bản nguyên mẫu. Khi dùng cùng một người để thử hai phiên bản, hiệu ứng học thuộc đường đi có thể khiến phiên bản sau trông nhanh hơn dù thiết kế không thực sự tốt hơn.
+After revising, check whether old issues dropped and whether new ones appeared. When comparing before and after, watch differences in participants, tasks, familiarity, devices, and prototype versions. Testing two versions with the same participant introduces learning effects that can make the second version look faster even without real improvement.
 
-**Một phiên đánh giá không phải cuộc thi tìm ra thiết kế thắng cuộc.** Nó là cách giảm bất định về khả năng sử dụng và đưa quyết định tiếp theo dựa trên chứng cứ.
+**An evaluation session is not a contest to crown a winning design.** It is a way to reduce uncertainty about usability and guide next decisions with evidence.
 
-## 11. Phân biệt với các phương pháp đánh giá khác
+## 11. Distinguishing Other Evaluation Methods
 
-| Phương pháp | Cách thực hiện | Trả lời tốt câu hỏi |
+| Method | How It Works | Questions It Answers Best |
 | --- | --- | --- |
-| Kiểm tra khả dụng theo nhiệm vụ | Người tham gia dùng nguyên mẫu; ghi kết quả và hành vi | Người dùng thực tế có làm được việc và gặp trở ngại ở đâu? |
-| Đánh giá theo nguyên tắc (heuristic evaluation) | Người có chuyên môn rà giao diện theo bộ nguyên tắc | Có lỗi thiết kế dễ dự báo nào nên kiểm tra trước? |
-| Cognitive walkthrough | Người đánh giá đi qua từng bước như người mới học | Ở mỗi bước người mới có biết phải làm gì và nhận ra kết quả không? |
-| Phỏng vấn | Hỏi về mục tiêu, ngữ cảnh và trải nghiệm | Người dùng mô tả nhu cầu, mong đợi và cách làm việc ra sao? |
-| Phân tích log hành vi | Xem sự kiện trong hệ thống đang vận hành | Người dùng thật thường đi theo luồng nào, rơi ở bước nào? |
-| Thử nghiệm A/B | Phân bổ ngẫu nhiên các phiên bản theo thiết kế thí nghiệm phù hợp | Một thay đổi có tác động đo lường được lên chỉ số cụ thể không? |
-| Kiểm tra khả năng truy cập | Kết hợp kiểm tra kỹ thuật, tiêu chuẩn và người sử dụng công nghệ hỗ trợ | Người có các nhu cầu tiếp cận khác nhau có thao tác được không? |
+| Task-based usability testing | Participants use a prototype; log outcomes and behavior | Can real users get the job done, and where do they struggle? |
+| Heuristic evaluation | Experts inspect UI against established usability principles | Which predictable design flaws should we catch early? |
+| Cognitive walkthrough | Evaluators step through as first-time learners | At each step, will newcomers know what to do and recognize results? |
+| Interviews | Ask about goals, context, and past experiences | How do users describe needs, expectations, and workflows? |
+| Behavioral log analysis | Examine events from a live system | Which paths do real users follow, and where do they drop off? |
+| A/B testing | Randomly assign variants in a controlled experiment | Does a change produce a measurable impact on a specific metric? |
+| Accessibility evaluation | Combine technical audits, standards, and assistive-tech users | Can people with diverse accessibility needs operate the system? |
 
-Các phương pháp hỗ trợ nhau. Đánh giá nguyên tắc có thể phát hiện những vấn đề cần sửa trước buổi thử; quan sát người dùng có thể phát hiện hành vi mà người thiết kế không dự kiến; log giúp xác định vấn đề trong môi trường thật; A/B cần điều kiện và cỡ mẫu đủ phù hợp để suy luận.
+These methods support one another. Heuristic reviews catch obvious defects before user sessions; user observation uncovers unexpected behaviors; logs reveal live production patterns; A/B tests require suitable conditions and sample sizes for causal inference.
 
-### 11.1. Khả năng truy cập là một phần của khả dụng
+### 11.1. Accessibility Is Part of Usability
 
-Một thiết kế dễ dùng với chuột chưa chắc dùng được bằng bàn phím hoặc trình đọc màn hình. Khi tạo nguyên mẫu có thể tương tác, hãy quan tâm:
+An interface easy to use with a mouse may fail completely with a keyboard or screen reader. When building interactive prototypes, check:
 
-- Thứ tự tiêu điểm và khả năng thao tác **chỉ bằng bàn phím**.
-- Nhãn và hướng dẫn nhập liệu có thể đọc được bằng công nghệ hỗ trợ.
-- Thông báo lỗi có thể nhận biết mà không phụ thuộc duy nhất vào màu.
-- Tương phản, kích thước mục tiêu thao tác và khả năng phóng to nội dung.
-- Không giới hạn thời gian một cách không cần thiết hoặc làm mất dữ liệu đang nhập.
+- Focus order and **keyboard-only** operation.
+- Labels and input instructions readable by assistive technologies.
+- Error messages perceivable without relying solely on color.
+- Contrast, touch-target sizing, and text zoom.
+- Avoiding unnecessary time limits or losing entered data.
 
-Nguyên mẫu trên giấy không thể xác minh đầy đủ những yếu tố này. Bản tương tác hoặc bản triển khai cần được kiểm tra bằng công cụ và với người dùng phù hợp trong điều kiện thực tế.
+Paper prototypes cannot verify these properties thoroughly. Interactive builds or live systems must be checked with tools and appropriate users under realistic conditions.
 
-## 12. Liên hệ với khoa học máy tính và thiết kế hệ thống
+## 12. Connections to Computer Science and System Design
 
-### 12.1. Giao diện là một hệ thống có trạng thái
+### 12.1. An Interface Is a Stateful System
 
-Từ góc nhìn lập trình, một luồng đăng ký có thể có các trạng thái:
+From a programming perspective, a registration flow can have these states:
 
 ```text
 IDLE -> FILTERING -> READY -> SUBMITTING -> SUCCESS
                                   |           |
                                   |           +-> ERROR -> READY
-                                  +-> DISABLED (nếu lớp hết chỗ)
+                                  +-> DISABLED (if class is full)
 ```
 
-Đối với mỗi trạng thái, cần biết:
+For every state, know:
 
-- Người dùng nhìn thấy tín hiệu nào?
-- Hành động nào được phép?
-- Điều gì làm chuyển trạng thái?
-- Lỗi nào có thể xảy ra?
-- Thông tin nào phải được giữ khi quay lại?
+- What signals does the user see?
+- Which actions are allowed?
+- What triggers state transitions?
+- Which errors can occur?
+- What data must survive when going back?
 
-Ví dụ khi chuyển từ `READY` sang `SUBMITTING`, ứng dụng cần hiển thị tiến trình và ngăn việc gửi yêu cầu trùng lặp không chủ đích. Tuy vậy, **chỉ vô hiệu hóa nút ở giao diện là chưa đủ để bảo vệ dữ liệu**: phía máy chủ vẫn cần kiểm tra điều kiện và cơ chế xử lý thích hợp cho yêu cầu lặp.
+For example, moving from `READY` to `SUBMITTING` requires displaying progress and preventing accidental duplicate requests. However, **disabling a UI button alone cannot protect data integrity**: the server must still validate conditions and handle duplicate requests properly.
 
-### 12.2. Độ trễ mạng thay đổi cảm nhận của người dùng
+### 12.2. Network Latency Shapes User Perception
 
-Một chức năng đúng về mặt cơ sở dữ liệu nhưng phản hồi chậm, thiếu tiến trình hoặc thông báo chung chung có thể khiến người dùng nhấn lại và bỏ dở. Vì thế, quan sát nên bao gồm trạng thái chờ, mất kết nối, hết chỗ giữa lúc chọn và xác nhận, cũng như cách hệ thống giúp người dùng phục hồi.
+A database-correct feature with slow responses, missing progress cues, or vague error messages can drive users to click repeatedly or abandon. Observation should therefore cover waiting states, lost connections, seats filling between selection and confirmation, and how the system supports recovery.
 
-Ở đây, khoa học máy tính và tương tác người–máy gặp nhau: **trạng thái, tính nhất quán, mạng, xử lý lỗi và phản hồi giao diện** quyết định cùng một trải nghiệm.
+Here computer science and HCI converge: **state, consistency, networking, error handling, and UI feedback** jointly determine the same user experience.
 
-### 12.3. Độ phức tạp của thuật toán không phản ánh toàn bộ chi phí thao tác
+### 12.3. Algorithmic Complexity Does Not Capture Total Interaction Cost
 
-Một truy vấn lọc chạy trong vài mili giây không đồng nghĩa người dùng tìm được lớp nhanh. Thời gian thực hiện nhiệm vụ còn phụ thuộc cấu trúc điều hướng, cách diễn đạt, số lựa chọn, việc phải ghi nhớ thông tin và khả năng nhận biết trạng thái.
+A filter query running in milliseconds does not mean users find a class quickly. Task time also depends on navigation structure, wording, choice overload, memory burden, and status visibility.
 
-Vì vậy, khi tối ưu sản phẩm, cần đánh giá đồng thời chi phí tính toán của hệ thống và chi phí nhận thức, thao tác của con người.
+When optimizing products, evaluate both computational cost and human cognitive/operational cost together.
 
-## 13. Các sai lầm thường gặp
+## 13. Common Pitfalls
 
-| Sai lầm | Hệ quả | Cách điều chỉnh |
+| Pitfall | Consequence | Adjustment |
 | --- | --- | --- |
-| Chỉ hỏi “Bạn thích giao diện này chứ?” | Thu được cảm nhận chung nhưng ít biết nguyên nhân của lỗi | Giao nhiệm vụ có mục tiêu, quan sát hành vi trước khi hỏi cảm nhận |
-| Chỉ dẫn từng nút cần nhấn | Che giấu khả năng người dùng không tự tìm ra đường đi | Viết nhiệm vụ theo kết quả mong muốn |
-| Chỉ thử đường đi thành công | Không thấy lỗi ở trạng thái chờ, hết chỗ, lỗi dữ liệu | Dựng và thử thêm trạng thái biên quan trọng |
-| Điều phối viên giải cứu quá sớm | Mất bằng chứng về điểm kẹt và cách người dùng tự phục hồi | Đặt nguyên tắc can thiệp, ghi mọi trợ giúp |
-| Gộp hoàn thành có trợ giúp vào hoàn thành độc lập | Tỷ lệ thành công bị thổi phồng | Báo cáo riêng từng loại kết quả |
-| Thấy hai người gặp lỗi rồi khẳng định “mọi người đều bị” | Suy rộng vượt quá dữ liệu | Nêu rõ mẫu, ngữ cảnh và giới hạn |
-| Chỉ chỉnh màu sắc sau khi ghi nhận lỗi nghiệp vụ | Không giải quyết nguyên nhân gốc | Liên hệ phát hiện với mục tiêu và luồng thao tác |
-| Chỉ dùng người trong nhóm làm người thử | Người tham gia đã hiểu trước thuật ngữ và luồng | Tuyển người phù hợp với nhóm mục tiêu |
-| Ghi lại tài khoản thật hoặc thông tin nhạy cảm | Gây rủi ro riêng tư | Dùng tài khoản thử, xin đồng ý và giảm dữ liệu thu thập |
-| Sửa nhiều thứ rồi không đánh giá lại | Không rõ thay đổi có thực sự cải thiện trải nghiệm | Thử nghiệm vòng tiếp theo với tiêu chí tương ứng |
+| Asking only "Do you like this interface?" | Yields vague opinions with little insight into error causes | Assign goal-driven tasks and observe behavior before asking impressions |
+| Dictating every button to click | Hides whether users can discover paths themselves | Frame tasks around desired outcomes |
+| Testing only the happy path | Misses bugs in loading, full-class, or invalid-data states | Build and test critical edge states |
+| Facilitator rescuing too early | Loses evidence on friction points and self-recovery | Set clear intervention rules and log all assistance |
+| Mixing assisted and unassisted completions | Inflates reported success rates | Report each outcome category separately |
+| Seeing two errors and claiming "everyone fails here" | Overgeneralizes beyond observed data | State sample, context, and limitations clearly |
+| Tweaking colors after observing domain logic confusion | Fails to address root cause | Tie findings back to goals and task flows |
+| Using only team members as testers | Insiders already know terminology and flows | Recruit people matching target users |
+| Recording real accounts or sensitive data | Creates privacy risks | Use mock accounts, obtain consent, minimize data collection |
+| Changing many things without re-testing | Unclear whether revisions helped | Run a follow-up test round with matching criteria |
 
-## 14. Bài thực hành: đánh giá nguyên mẫu đăng ký lớp học
+## 14. Hands-On Exercise: Evaluating a Class Registration Prototype
 
-**Đề bài:** nhóm của bạn có một nguyên mẫu đăng ký lớp học. Hãy kiểm tra xem người mới có thể tìm và đăng ký một lớp buổi tối còn chỗ hay không.
+**Prompt:** Your team has a class registration prototype. Verify whether newcomers can find and enroll in an evening class with open seats.
 
-### Bước 1. Xác định câu hỏi
+### Step 1. Define Questions
 
-Viết hai câu hỏi có thể trả lời qua quan sát, ví dụ:
+Write two questions answerable via observation, such as:
 
-- Người mới có tự tìm được bộ lọc thời gian không?
-- Sau khi nhấn đăng ký, họ có nhận biết trạng thái cuối cùng không?
+- Can newcomers locate the time filter on their own?
+- After clicking enroll, do they recognize the final status?
 
-### Bước 2. Tạo nguyên mẫu
+### Step 2. Build the Prototype
 
-Tạo phác thảo hoặc nguyên mẫu có thể nhấn cho ít nhất các màn: danh sách lớp, chi tiết lớp, xác nhận, thành công và lỗi/hết chỗ. Nếu không mô phỏng được một phần hệ thống, ghi rõ giới hạn trước buổi thử.
+Create sketches or a clickable prototype covering at least: class list, class details, confirmation, success, and error/full-class screens. If part of the system is unsimulated, document its scope before testing.
 
-### Bước 3. Viết kịch bản trung lập
+### Step 3. Write a Neutral Scenario
 
-Dùng nhiệm vụ:
+Use the task:
 
-> “Bạn muốn học lập trình vào buổi tối. Hãy tìm một lớp còn chỗ, hoàn tất đăng ký và cho biết lịch mà bạn vừa chọn.”
+> "You want to study programming in the evening. Find a class with open seats, complete registration, and tell us the schedule you just picked."
 
-Không nói cho người tham gia biết tên bộ lọc, vị trí nút hoặc trình tự thao tác.
+Do not tell participants filter names, button locations, or step sequences.
 
-### Bước 4. Quan sát và ghi dữ liệu
+### Step 4. Observe and Log Data
 
-Dùng bảng sau cho từng phiên:
+Use this sheet per session:
 
-| Trường | Giá trị cần ghi |
+| Field | What to Record |
 | --- | --- |
-| Mã người tham gia | P01, P02...; không ghi tên thật trong dữ liệu phân tích |
-| Thiết bị và bối cảnh | Điện thoại/máy tính; điều kiện đáng chú ý |
-| Kết quả | Độc lập / Có hỗ trợ / Thất bại / Không đánh giá được |
-| Thời gian | Quy tắc bắt đầu/kết thúc nhất quán |
-| Điểm kẹt | Thời điểm, thao tác, trang và phát ngôn |
-| Lần hỗ trợ | Nội dung gợi ý đã đưa ra |
-| Cảm nhận sau nhiệm vụ | Câu trả lời cho một câu hỏi mở hoặc thang đo đã xác định |
+| Participant ID | P01, P02...; never store real names in analysis logs |
+| Device and context | Phone/desktop; notable conditions |
+| Outcome | Independent / Assisted / Failed / Not evaluable |
+| Time | Consistent start/end timing rule |
+| Friction points | Timestamp, action, screen, and quote |
+| Assistance count | Exact hint provided |
+| Post-task impression | Answer to a defined open question or rating scale |
 
-Thực hiện các bước theo nguyên tắc tự nguyện, có đồng ý và dùng dữ liệu giả lập. Nếu thiếu người tham gia phù hợp, có thể chạy phiên thử với người học khác để luyện kỹ năng điều phối, nhưng phải báo cáo rõ giới hạn của mẫu.
+Follow voluntary consent principles and mock data rules. If target participants are unavailable, practice moderating with fellow learners while explicitly reporting sample limitations.
 
-### Bước 5. Rút ra hai phát hiện có bằng chứng
+### Step 5. Extract Two Evidence-Backed Findings
 
-Với mỗi phát hiện, ghi: quan sát, tác động đến nhiệm vụ, giả thuyết nguyên nhân, thay đổi đề xuất và cách kiểm tra lại. Chỉ đề xuất sửa đổi sau khi đã tách được điều quan sát khỏi suy đoán.
+For each finding, record: observation, task impact, causal hypothesis, proposed change, and re-verification plan. Propose edits only after separating observation from speculation.
 
-### Bước 6. Cải tiến và thử lại
+### Step 6. Revise and Re-Test
 
-Dựng một nguyên mẫu sửa đổi; thử lại nhiệm vụ với người dùng phù hợp. Khi so sánh các vòng, nêu rõ khác biệt về người tham gia, thiết bị và mức quen giao diện. Đừng coi vài con số tăng giảm là bằng chứng chắc chắn về tác động nếu điều kiện thử chưa tương đương.
+Build an updated prototype and re-test the task with suitable users. When comparing rounds, document differences in participants, devices, and interface familiarity. Do not treat small numeric shifts as proof of impact if test conditions were not comparable.
 
-**Sản phẩm cần nộp:** một nguyên mẫu có ghi phạm vi hoạt động, kịch bản nhiệm vụ, bảng ghi chép các phiên thử, ít nhất hai phát hiện có bằng chứng và một phiên bản cải tiến kèm kế hoạch kiểm tra lại.
+**Deliverable:** a prototype with documented scope, neutral task script, session log sheet, at least two evidence-backed findings, and an updated version with a re-testing plan.
 
-## 15. Tự kiểm tra kiến thức
+## 15. Knowledge Self-Check
 
-**Câu 1.** Vì sao có thể đánh giá khả dụng khi sản phẩm chưa hoàn thành?
+**Q1.** Why can usability be evaluated before a product is finished?
 
-*Gợi ý:* nguyên mẫu giúp kiểm tra các giả thuyết về bố cục, từ ngữ và luồng thao tác sớm; câu hỏi nghiên cứu quyết định mức độ hoàn thiện cần thiết.
+*Hint:* prototypes test layout, wording, and flow hypotheses early; research questions dictate the fidelity needed.
 
-**Câu 2.** Một người tham gia chỉ đăng ký được lớp sau khi điều phối viên chỉ vị trí bộ lọc. Nhiệm vụ này có được tính là “hoàn thành độc lập” không?
+**Q2.** A participant enrolls only after the facilitator points out the filter location. Should this count as "independent completion"?
 
-*Gợi ý:* không; nên ghi “hoàn thành có hỗ trợ”, kèm thời điểm và nội dung hỗ trợ để báo cáo không che giấu vấn đề.
+*Hint:* no; record "assisted completion" along with timestamp and help details so reports do not hide friction.
 
-**Câu 3.** Vì sao “người dùng không hiểu nút” là kết luận cần thận trọng?
+**Q3.** Why should a conclusion like "users don't understand the button" be stated cautiously?
 
-*Gợi ý:* đây là diễn giải. Cần ghi thao tác, lời nói và ngữ cảnh cụ thể rồi đặt giả thuyết về nguyên nhân để kiểm tra.
+*Hint:* it is an interpretation. Log exact actions, quotes, and context, then frame a causal hypothesis to test.
 
-**Câu 4.** Nguyên mẫu trên giấy có thể kiểm tra đầy đủ khả năng điều hướng bằng bàn phím và thông báo lỗi cho trình đọc màn hình không?
+**Q4.** Can paper prototypes fully test keyboard navigation and screen reader error announcements?
 
-*Gợi ý:* không; những đặc điểm đó cần nguyên mẫu tương tác hoặc hệ thống có cấu trúc và hành vi thích hợp để thử.
+*Hint:* no; those behaviors require an interactive prototype or built system with real structure and semantics.
 
-**Câu 5.** Nếu tỷ lệ hoàn thành của sáu người thử là 4/6, có thể kết luận tỷ lệ thành công của toàn bộ người dùng là 66,7% không?
+**Q5.** If 4 out of 6 testers complete a task, can you conclude the overall product success rate is 66.7%?
 
-*Gợi ý:* không; đó là thống kê mô tả của mẫu quan sát, chịu ảnh hưởng lớn của cách tuyển chọn, bối cảnh và cỡ mẫu.
+*Hint:* no; that is a descriptive statistic of the observed sample, heavily shaped by recruitment, context, and sample size.
 
-**Câu 6.** Vì sao cần thử lại sau khi sửa nguyên mẫu?
+**Q6.** Why re-test after modifying a prototype?
 
-*Gợi ý:* thay đổi chỉ là giả thuyết cải tiến; cần xác minh vấn đề cũ có giảm và không phát sinh trở ngại mới.
+*Hint:* design changes are hypotheses; re-testing confirms old issues decreased without introducing new obstacles.
 
-## 16. Ghi nhớ
+## 16. Key Takeaways
 
-Nguyên mẫu giúp đặt ý tưởng vào một hình thức có thể thử; đánh giá khả dụng chuyển câu hỏi “thiết kế có dùng được không?” thành nhiệm vụ và tiêu chí quan sát cụ thể; ghi chép người dùng thực hiện nhiệm vụ giúp nhóm hiểu hành vi thật thay vì chỉ dựa vào suy đoán. Kết quả có giá trị khi **phân biệt quan sát với diễn giải**, báo cáo đúng giới hạn của mẫu, bảo vệ người tham gia và dùng bằng chứng để quyết định vòng thiết kế tiếp theo. Trong phát triển phần mềm, kiểm thử logic bảo vệ tính đúng của chương trình; quan sát sử dụng giúp kiểm tra liệu con người có thực sự đạt được mục tiêu với chương trình đó hay không.
+Prototypes put ideas into a testable form; usability evaluation turns "does this design work?" into concrete tasks and observable criteria; observing task execution reveals real user behavior instead of relying on guesswork. Results carry value when you **separate observation from interpretation**, report sample limits honestly, protect participants, and let evidence guide the next design cycle. In software development, functional tests guard program correctness; task observation checks whether real people actually achieve their goals with that program.

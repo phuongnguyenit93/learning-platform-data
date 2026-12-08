@@ -1,29 +1,29 @@
-# Giới hạn mã dùng chung, thư viện quá rộng và giao diện không cần thiết
+# Limiting Shared Code, Overly Broad Libraries, and Unnecessary Interfaces
 
-Bài học này thuộc module `SOFTWARE_DESIGN_ARCHITECTURE_ARCHITECTURAL_PATTERN_LAYERED`, nhằm giúp người học tổ chức phần mềm theo kiến trúc phân tầng. Trong chương **Tổ chức phụ thuộc và lắp ráp ứng dụng**, ta xem xét cách giới hạn phần mã được chia sẻ, chọn thư viện theo đúng nhu cầu và quyết định khi nào cần một interface. Những lựa chọn này ảnh hưởng trực tiếp đến mức độ gắn kết, phạm vi thay đổi và khả năng kiểm thử của các tầng.
+This lesson belongs to the `SOFTWARE_DESIGN_ARCHITECTURE_ARCHITECTURAL_PATTERN_LAYERED` module, aimed at helping learners organize software with layered architecture. In the **Dependency Organization and Application Composition** chapter, we examine how to limit shared code, choose libraries tailored to actual needs, and decide when an interface is necessary. These choices directly affect cohesion, change scope, and testability across layers.
 
-## 1. Chia sẻ mã không phải mục tiêu tự thân
+## 1. Code Sharing Is Not a Goal in Itself
 
-Khi hai nơi có đoạn mã giống nhau, phản xạ thường gặp là đưa chúng vào một lớp `CommonUtils` hoặc module `shared`. Cách làm đó có thể giảm lặp mã, nhưng cũng tạo thêm một phụ thuộc mà nhiều thành phần phải cùng mang theo. Nếu hai đoạn mã giống nhau chỉ tình cờ có cùng vài dòng nhưng phục vụ hai khái niệm khác nhau, việc ép chúng dùng chung có thể khiến thay đổi của bên này ảnh hưởng bên kia.
+When two places have similar code snippets, the common reflex is extracting them into a `CommonUtils` class or `shared` module. That approach can reduce duplication, yet also introduces a dependency that multiple components must carry together. If two similar snippets happen to share a few lines by coincidence while serving two different concepts, forcing them to share can cause changes on one side to break the other.
 
-Ví dụ, hai module cùng cần chuẩn hóa một mã định danh. Ban đầu cả hai đều gọi `trim()` và chuyển chữ hoa. Sau đó mã khách hàng cần giữ nguyên chữ thường vì phân biệt hoa thường, còn mã kho vẫn cần chuẩn hóa chữ hoa. Nếu hai quy tắc bị gom vào `StringUtils.normalizeCode(...)`, thay đổi để phục vụ một module có thể làm hỏng module còn lại.
+For example, two modules both need to normalize an identifier code. Initially both call `trim()` and convert to uppercase. Later, customer codes must preserve lowercase because they are case-sensitive, while warehouse codes still need uppercase normalization. If both rules were merged into `StringUtils.normalizeCode(...)`, changing it for one module can break the other module.
 
-Trước khi tạo mã dùng chung, hãy hỏi:
+Before creating shared code, ask:
 
-- Hai nơi có đang giải quyết cùng một khái niệm nghiệp vụ hoặc kỹ thuật không?
-- Quy tắc của chúng có cùng ý nghĩa và cùng lý do thay đổi không?
-- Có thể mô tả một hợp đồng ổn định mà cả hai bên thực sự cần không?
-- Lợi ích giảm lặp có lớn hơn chi phí phụ thuộc, phối hợp phiên bản và bảo trì không?
+- Are both places solving the same business or technical concept?
+- Do their rules share the same meaning and the same reason to change?
+- Can a stable contract be described that both sides genuinely need?
+- Does the benefit of reducing duplication outweigh dependency, version coordination, and maintenance costs?
 
-Nếu câu trả lời chưa rõ, giữ hai cách triển khai riêng có thể là lựa chọn hợp lý. Một ít mã trùng lặp có kiểm soát thường rẻ hơn một abstraction sai, đặc biệt khi hai luồng nghiệp vụ còn có thể phát triển theo hướng khác nhau.
+If the answer is unclear, keeping two separate implementations can be a reasonable choice. A little controlled duplication is often cheaper than the wrong abstraction, especially when two business flows may still evolve in different directions.
 
-## 2. Chia sẻ theo khái niệm và phạm vi sở hữu
+## 2. Sharing by Concept and Ownership Scope
 
-Mã dùng chung nên có phạm vi nhỏ, chủ sở hữu rõ và một mục đích cụ thể. Có thể chia sẻ một value object như `Money`, một quy tắc định dạng thời gian đã được thống nhất, hoặc một hợp đồng sự kiện được nhiều module cùng tiêu thụ. Những thành phần này có ngữ nghĩa xác định và người dùng biết mình đang phụ thuộc vào điều gì.
+Shared code should have a small scope, clear owner, and specific purpose. You can share a value object such as `Money`, an agreed time-formatting rule, or an event contract consumed by multiple modules. Such components have defined semantics and consumers know what they are depending on.
 
-Ngược lại, module `common` chứa mọi thứ từ xử lý chuỗi, ngày tháng, truy cập database đến gửi email thường trở thành nơi phụ thuộc tập trung. Các module chỉ cần một hàm nhỏ nhưng phải tham chiếu cả gói lớn; thay đổi trong common có thể kéo theo build, kiểm thử và phát hành nhiều thành phần không liên quan.
+Conversely, a `common` module containing everything from string handling and dates to database access and email sending often becomes a dependency hub. Modules needing just one tiny function end up referencing a huge package; changes in common can trigger building, testing, and releasing many unrelated components.
 
-Một cấu trúc có phạm vi rõ có thể là:
+A clearly scoped structure might look like:
 
 ```text
 orders/
@@ -39,21 +39,21 @@ shared-kernel/
   identifiers/
 ```
 
-`shared-kernel` chỉ nên chứa những khái niệm thật sự được các module cùng sở hữu và có quy tắc thay đổi được phối hợp. Nó không phải nơi để đặt mọi lớp chưa biết thuộc module nào. Nếu hai module chỉ cần trao đổi thông tin, đôi khi một DTO hoặc event contract nhỏ ở ranh giới tích hợp phù hợp hơn việc chia sẻ cả mô hình miền.
+`shared-kernel` should contain only concepts genuinely co-owned by modules with coordinated change rules. It is not a dumping ground for any class whose module is unclear. If two modules merely need to exchange information, sometimes a small DTO or event contract at the integration boundary is more appropriate than sharing an entire domain model.
 
-### Khi nào nên trích xuất?
+### When Should You Extract?
 
-Giả sử `Order` và `Shipment` đều có mã định danh. Không nên tạo ngay một lớp cha `BaseEntity` chỉ để hai lớp dùng chung một trường `id`. Nếu hai loại mã có vòng đời, quy tắc sinh hoặc định dạng khác nhau, chúng không nhất thiết là cùng một khái niệm. Nếu chúng thực sự dùng chung một kiểu `OrderId` hoặc `ShipmentId` có hành vi cụ thể, hãy chia sẻ kiểu đó thay vì một lớp cha tổng quát.
+Suppose `Order` and `Shipment` both have an identifier. Do not immediately create a `BaseEntity` superclass just so both classes share an `id` field. If the two identifiers have different lifecycles, generation rules, or formats, they are not necessarily the same concept. If they genuinely share a specific `OrderId` or `ShipmentId` type with concrete behavior, share that type rather than a generic superclass.
 
-Trích xuất khi có một khái niệm ổn định, nhiều nơi có cùng nhu cầu và abstraction giúp diễn đạt quy tắc tốt hơn. Tránh trích xuất chỉ vì hai đoạn mã hiện tại trông giống nhau.
+Extract when a stable concept exists, multiple places share the same need, and an abstraction expresses rules better. Avoid extracting solely because two code snippets currently look alike.
 
-## 3. Giới hạn bề mặt phụ thuộc vào thư viện
+## 3. Limiting Library Dependency Surface Area
 
-Thư viện giúp tái sử dụng mã đã được kiểm chứng, nhưng mỗi dependency đều mang theo API, phiên bản, cây phụ thuộc bắc cầu và yêu cầu vận hành. Một thư viện quá rộng có thể khiến module phụ thuộc vào nhiều khả năng mà nó không sử dụng.
+Libraries enable reusing battle-tested code, yet every dependency brings along APIs, versions, transitive dependency trees, and operational requirements. An overly broad library can make a module depend on many capabilities it does not use.
 
-Ví dụ, một module chỉ cần một kiểu dữ liệu đơn giản để biểu diễn kết quả phân trang. Nếu hợp đồng application công khai trực tiếp `Pageable` và `Page` của Spring Data, mọi caller của hợp đồng đó phải biết Spring Data. Khi cần thay persistence adapter hoặc dùng use case từ một tiến trình không chạy Spring, kiểu framework đã lan ra ngoài tầng lưu trữ.
+For example, a module only needs a simple data type to represent paginated results. If the application contract exposes Spring Data's `Pageable` and `Page` directly, every caller of that contract must know Spring Data. When needing to swap persistence adapters or run a use case from a non-Spring process, framework types have spread beyond the storage layer.
 
-Thay vào đó, có thể định nghĩa kiểu nhỏ thuộc hợp đồng ứng dụng:
+Instead, small types owned by the application contract can be defined:
 
 ```java
 package com.example.orders.application;
@@ -77,29 +77,29 @@ public record PageResult<T>(
 ) {}
 ```
 
-Adapter Spring Data chuyển đổi `PageRequestData` thành `PageRequest` khi gọi repository và chuyển `Page` thành `PageResult` trước khi trả về. Application chỉ phụ thuộc vào hợp đồng có kích thước vừa đủ.
+The Spring Data adapter converts `PageRequestData` into `PageRequest` when calling the repository and converts `Page` into `PageResult` before returning. Application depends only on a right-sized contract.
 
-Điều đó không có nghĩa phải bọc mọi thư viện. Nếu một ứng dụng nhỏ chủ động chấp nhận Spring Data ở tầng application, dùng trực tiếp `Pageable` có thể giảm mã chuyển đổi. Cần nhận thức rõ đây là một quyết định gắn kết framework và giới hạn nó trong phạm vi phù hợp.
+That does not mean every library must be wrapped. If a small application knowingly accepts Spring Data in the application layer, using `Pageable` directly can reduce mapping code. This simply needs to be recognized as a framework-coupling decision and kept within an appropriate scope.
 
-### Chọn dependency theo khả năng thực sự cần
+### Choosing Dependencies Based on Actual Capabilities Needed
 
-Khi thêm thư viện, hãy kiểm tra:
+When adding a library, verify:
 
-- Module cần API nào của thư viện, và có thể dùng một artifact nhỏ hơn không?
-- Dependency là compile/runtime/test hay chỉ cần trong một adapter?
-- Có dependency bắc cầu nào được đưa vào dù module không sử dụng không?
-- API của thư viện có bị lộ trong public method, DTO hoặc interface của module không?
-- Việc cập nhật phiên bản có ảnh hưởng tương thích, bảo mật hoặc vận hành không?
+- Which APIs of the library does the module need, and can a smaller artifact be used?
+- Is the dependency compile/runtime/test, or needed only inside one adapter?
+- Are transitive dependencies brought in even though the module does not use them?
+- Are the library's APIs exposed in public methods, DTOs, or interfaces of the module?
+- Will version upgrades affect compatibility, security, or operations?
 
-Với Gradle, cấu hình `implementation` thường giữ dependency ở phạm vi triển khai của module, trong khi `api` chủ ý đưa dependency vào compile classpath của người tiêu thụ thư viện. Không nên dùng `api` theo thói quen nếu kiểu của dependency không phải một phần hợp đồng công khai. Với Maven, cũng cần xem xét dependency scope và dependency transitive được công bố.
+With Gradle, the `implementation` configuration typically keeps a dependency within the module's implementation scope, whereas `api` intentionally puts the dependency on consumers' compile classpaths. Do not use `api` out of habit if the dependency's types are not part of the public contract. With Maven, also inspect dependency scopes and published transitive dependencies.
 
-Ví dụ module persistence có thể phụ thuộc Spring Data JPA, trong khi module domain chỉ dùng Java chuẩn. Nếu domain import `JpaRepository` hoặc annotation ORM, dependency kỹ thuật đã vượt khỏi ranh giới dự kiến.
+For example, a persistence module may depend on Spring Data JPA, while the domain module uses only standard Java. If domain imports `JpaRepository` or ORM annotations, technical dependencies have crossed the intended boundary.
 
-## 4. Adapter giúp cô lập thư viện bên ngoài
+## 4. Adapters Help Isolate External Libraries
 
-Khi một thư viện hoặc dịch vụ ngoài cần được thay thế, kiểm thử hoặc cấu hình độc lập, adapter có thể chuyển API của nó thành một hợp đồng nhỏ do ứng dụng hoặc miền sở hữu.
+When an external library or service needs to be swappable, testable, or configured independently, an adapter can translate its API into a small contract owned by application or domain.
 
-Ví dụ use case cần gửi yêu cầu thanh toán. Hợp đồng ứng dụng có thể chỉ mô tả khả năng cần thiết:
+For example, a use case needs to send a payment request. The application contract may describe only the required capability:
 
 ```java
 package com.example.orders.application;
@@ -109,7 +109,7 @@ public interface PaymentGateway {
 }
 ```
 
-Use case sử dụng hợp đồng:
+The use case uses the contract:
 
 ```java
 public class PayOrderService {
@@ -127,7 +127,7 @@ public class PayOrderService {
 }
 ```
 
-Adapter ở hạ tầng chuyển đổi hợp đồng đó sang SDK của nhà cung cấp:
+The adapter in infrastructure translates that contract to the provider's SDK:
 
 ```java
 @Component
@@ -150,23 +150,23 @@ class AcmePaymentGateway implements PaymentGateway {
 }
 ```
 
-`AcmePaymentsClient` và `AcmeChargeResponse` là kiểu của SDK bên ngoài, chỉ xuất hiện trong adapter. Nếu đổi nhà cung cấp, adapter có thể được thay mà use case vẫn làm việc với `PaymentGateway`, miễn là ngữ nghĩa của hợp đồng vẫn phù hợp.
+`AcmePaymentsClient` and `AcmeChargeResponse` are types from the external SDK, appearing only inside the adapter. If switching providers, the adapter can be replaced while the use case continues working with `PaymentGateway`, provided contract semantics remain suitable.
 
-Không phải mọi dependency đều cần adapter riêng. Hãy tạo ranh giới khi thư viện là chi tiết có khả năng thay đổi, có giao thức riêng, khó kiểm thử hoặc không nên xuất hiện trong API của tầng bên trong. Với một thư viện nhỏ, ổn định và được chấp nhận ở phạm vi module, lớp bọc thêm có thể không đem lại giá trị.
+Not every dependency needs a separate adapter. Create a boundary when a library is a volatile detail, has a proprietary protocol, is hard to test, or should not appear in inner-layer APIs. For a small, stable library accepted within the module scope, an extra wrapper may add no value.
 
-## 5. Interface không phải thứ cần tạo cho mọi lớp
+## 5. Interfaces Are Not Something to Create for Every Class
 
-Một interface hữu ích khi nó thể hiện một hợp đồng có ý nghĩa độc lập với một implementation cụ thể. Các lý do phổ biến gồm:
+An interface is useful when it expresses a meaningful contract independent of one concrete implementation. Common reasons include:
 
-- Có nhiều implementation hợp lệ, chẳng hạn lưu file cục bộ và lưu object storage.
-- Cần tách hệ thống ngoài để kiểm thử use case bằng fake hoặc stub.
-- Cần đảo chiều phụ thuộc: tầng ứng dụng sở hữu port, tầng hạ tầng hiện thực port.
-- Cần một điểm mở rộng có chủ đích, ví dụ nhiều chiến lược tính phí theo loại hợp đồng.
-- Muốn định nghĩa API nhỏ mà caller cần, trong khi implementation có nhiều chi tiết hơn.
+- Multiple valid implementations exist, such as local file storage and object storage.
+- External systems need to be decoupled to test use cases with fakes or stubs.
+- Dependency direction needs inverting: the application layer owns the port, the infrastructure layer implements the port.
+- An intentional extension point is needed, such as multiple pricing strategies by contract type.
+- You want to define the small API callers need, while the implementation contains many more details.
 
-Interface không tự động làm code dễ thay thế. Nếu interface chỉ sao chép từng phương thức của một lớp và luôn chỉ có một implementation, không có ranh giới kiểm thử hay khả năng thay thế thực tế, nó có thể chỉ làm tăng số file và số bước điều hướng khi đọc code.
+Interfaces do not automatically make code easy to change. If an interface merely mirrors every method of a class, always has only one implementation, and provides no test boundary or real substitutability, it may only increase file count and navigation steps when reading code.
 
-Ví dụ abstraction không cần thiết:
+Example of an unnecessary abstraction:
 
 ```java
 public interface OrderNumberFormatter {
@@ -181,19 +181,19 @@ public class DefaultOrderNumberFormatter implements OrderNumberFormatter {
 }
 ```
 
-Nếu cách định dạng là quy tắc cố định của một module và không có nhu cầu thay thế, có thể dùng một lớp cụ thể hoặc phương thức trong value object. Interface chỉ đáng giữ khi nó tạo ra một ranh giới mà caller cần.
+If formatting is a fixed rule of one module with no need for substitution, a concrete class or a method on a value object can be used. An interface is only worth keeping when it creates a boundary callers need.
 
-### Đừng tạo interface chỉ để mock
+### Do Not Create Interfaces Just to Mock
 
-Một số đội tạo interface cho mọi service với lý do muốn mock trong unit test. Nhưng có thể kiểm thử service bằng cách tiêm một collaborator thật nhẹ, dùng fake ở ranh giới cần kiểm soát hoặc kiểm thử trực tiếp hành vi mà không mock mọi lớp nội bộ.
+Some teams create interfaces for every service in order to mock them in unit tests. However, a service can be tested by injecting a lightweight real collaborator, using fakes at controlled boundaries, or testing behavior directly without mocking every internal class.
 
-Nếu một lớp là logic thuần, ít phụ thuộc và không có hiệu ứng phụ, kiểm thử trực tiếp nó thường đơn giản hơn việc tạo một interface chỉ để thay nó bằng mock. Mock quá sâu còn có thể khiến test xác nhận cách triển khai hiện tại thay vì hành vi cần giữ.
+If a class is pure logic, has few dependencies, and has no side effects, testing it directly is usually simpler than creating an interface just to replace it with a mock. Over-mocking can also cause tests to verify current implementation details rather than preserved behavior.
 
-## 6. Interface nên mô tả nhu cầu của caller
+## 6. Interfaces Should Describe the Caller's Needs
 
-Một hợp đồng tốt không nhất thiết phản chiếu đầy đủ API của implementation. Nó chỉ nên cung cấp những thao tác mà bên gọi thực sự cần.
+A good contract does not need to mirror the full API of its implementation. It should provide only the operations the caller genuinely needs.
 
-Ví dụ, use case chỉ cần tìm và lưu một đơn hàng:
+For example, a use case only needs to find and save an order:
 
 ```java
 public interface OrderRepository {
@@ -202,13 +202,13 @@ public interface OrderRepository {
 }
 ```
 
-Không nên buộc use case phụ thuộc vào một interface repository khổng lồ chứa hàng chục truy vấn, thao tác batch, truy vấn báo cáo và API quản trị nếu nó chỉ cần hai thao tác. Có thể chia các port theo vai trò hoặc use case, miễn là ranh giới phản ánh nhu cầu thật và không tạo ra hàng loạt interface vụn vặt khó quản lý.
+Do not force a use case to depend on a giant repository interface containing dozens of queries, batch operations, reporting queries, and admin APIs if it only needs two operations. Ports can be split by role or use case, as long as boundaries reflect real needs and do not spawn dozens of fragmented, hard-to-manage interfaces.
 
-Một interface cũng nên tránh để lộ chi tiết implementation. Ví dụ `OrderRepository` không nên nhận `EntityManager`, `JpaSpecificationExecutor`, `HttpServletRequest` hoặc một kiểu SDK thanh toán. Nếu kiểu đó xuất hiện trong hợp đồng, chi tiết kỹ thuật đã rò rỉ sang caller.
+An interface should also avoid leaking implementation details. For instance, `OrderRepository` should not accept `EntityManager`, `JpaSpecificationExecutor`, `HttpServletRequest`, or a payment SDK type. If such types appear in the contract, technical details have leaked to the caller.
 
-## 7. Composition root: nơi lắp ráp implementation
+## 7. Composition Root: Where Implementations Are Wired
 
-Khi dùng interface và adapter, ứng dụng cần một nơi chọn implementation cụ thể và kết nối các dependency. Nơi đó thường được gọi là **composition root**. Trong ứng dụng Spring Boot, cấu hình bean và dependency injection thường đảm nhiệm vai trò này.
+When using interfaces and adapters, the application needs a place to select concrete implementations and wire dependencies. That place is typically called the **composition root**. In a Spring Boot application, bean configuration and dependency injection usually fulfill this role.
 
 ```java
 @Configuration
@@ -220,65 +220,65 @@ class PaymentConfiguration {
 }
 ```
 
-`PayOrderService` chỉ nhận `PaymentGateway`. Composition root quyết định cung cấp `AcmePaymentGateway`. Khi chạy integration test, cấu hình có thể cung cấp một implementation khác. Việc chọn implementation tập trung tại điểm lắp ráp giúp các lớp nghiệp vụ không tự khởi tạo SDK hoặc tự quyết định môi trường đang dùng.
+`PayOrderService` accepts only `PaymentGateway`. The composition root decides to supply `AcmePaymentGateway`. When running integration tests, configuration can supply a different implementation. Centralizing implementation selection at the wiring point keeps business classes from instantiating SDKs themselves or deciding the running environment themselves.
 
-Không nên gọi `new AcmePaymentsClient(...)` trong domain entity hoặc application service. Làm vậy khiến lớp nghiệp vụ tự tạo dependency, khó kiểm soát vòng đời, cấu hình và thay thế trong kiểm thử.
+Do not call `new AcmePaymentsClient(...)` inside domain entities or application services. Doing so makes business classes create dependencies themselves, hindering lifecycle control, configuration, and test substitution.
 
-## 8. Tránh module dùng chung trở thành trung tâm phụ thuộc
+## 8. Avoiding Shared Modules Becoming Dependency Hubs
 
-Một module được nhiều module khác sử dụng cần có API công khai nhỏ và ổn định. Nếu module `common` phụ thuộc ngược vào `orders`, `inventory` hoặc Spring Web để hỗ trợ một tiện ích, đồ thị phụ thuộc sẽ trở nên khó hiểu và có thể tạo vòng phụ thuộc.
+A module used by many other modules needs a small and stable public API. If a `common` module depends backward on `orders`, `inventory`, or Spring Web to support a utility, the dependency graph becomes hard to understand and can form dependency cycles.
 
-Hãy ưu tiên đồ thị phụ thuộc có hướng rõ ràng:
+Prefer a clearly directed dependency graph:
 
 ```mermaid
 flowchart TD
-    O[Orders] --> S[Shared Kernel nhỏ]
+    O[Orders] --> S[Small Shared Kernel]
     I[Inventory] --> S
     A[Application Composition] --> O
     A --> I
     A --> P[Infrastructure Adapters]
 ```
 
-Shared Kernel không biết các module nghiệp vụ sử dụng nó. Composition module có thể phụ thuộc vào các module cụ thể để lắp ráp ứng dụng, trong khi Domain không cần phụ thuộc ngược vào composition root.
+Shared Kernel does not know the business modules using it. The composition module can depend on concrete modules to wire the application, whereas Domain does not need to depend backward on the composition root.
 
-Khi module dùng chung thay đổi thường xuyên hoặc cần release đồng bộ với mọi caller, đó là dấu hiệu phạm vi chia sẻ có thể quá rộng. Hãy xem xét chuyển một thành phần về module sở hữu khái niệm đó, tạo một hợp đồng tích hợp nhỏ hoặc tách API ổn định khỏi implementation.
+When a shared module changes frequently or requires synchronized releases with every caller, that signals the sharing scope may be too broad. Consider moving components back to the module owning that concept, creating a small integration contract, or separating stable APIs from implementations.
 
-## 9. Cách đánh giá một abstraction trước khi giữ lại
+## 9. How to Evaluate an Abstraction Before Keeping It
 
-Một interface, base class hoặc module dùng chung nên trả lời được các câu hỏi sau:
+An interface, base class, or shared module should be able to answer these questions:
 
-1. Nó đại diện cho khái niệm hoặc hợp đồng nào?
-2. Ai là caller và caller thực sự cần những phương thức nào?
-3. Có nhiều implementation hoặc một ranh giới cần kiểm soát không?
-4. Thay đổi của abstraction sẽ ảnh hưởng đến những module nào?
-5. Nó có kéo theo dependency framework hoặc thư viện không cần thiết không?
-6. Có thể thay bằng mã đơn giản hơn mà vẫn giữ được khả năng kiểm thử và thay đổi cần thiết không?
+1. Which concept or contract does it represent?
+2. Who are the callers, and which methods do callers genuinely need?
+3. Are there multiple implementations or a boundary needing control?
+4. Which modules will changes to this abstraction impact?
+5. Does it pull in unnecessary framework or library dependencies?
+6. Could it be replaced with simpler code while keeping required testability and flexibility?
 
-Nếu không xác định được caller, ý nghĩa hoặc lý do thay đổi, abstraction có thể đang được tạo quá sớm. Hãy bắt đầu từ nhu cầu thực tế, sau đó trích xuất khi một hợp đồng ổn định xuất hiện.
+If callers, meaning, or reasons to change cannot be identified, the abstraction may have been created prematurely. Start from real needs, then extract when a stable contract emerges.
 
-## 10. Kiểm tra phụ thuộc và bảo trì
+## 10. Checking Dependencies and Maintenance
 
-Quy tắc về dependency nên được thể hiện trong cấu trúc module và kiểm tra tự động khi hệ thống đủ lớn. Có thể dùng module boundary của Gradle/Maven, Java Platform Module System hoặc ArchUnit để phát hiện:
+Dependency rules should be reflected in module structure and checked automatically when the system is large enough. Gradle/Maven module boundaries, the Java Platform Module System, or ArchUnit can be used to detect:
 
-- Domain import package của Spring Web, Spring Data hoặc SDK bên ngoài.
-- Module nghiệp vụ phụ thuộc vào module triển khai của một module khác thay vì API được công bố.
-- Shared module phụ thuộc ngược vào module caller.
-- Vòng phụ thuộc giữa các package hoặc module.
-- Kiểu thư viện implementation bị lộ qua API công khai ngoài dự kiến.
+- Domain importing Spring Web, Spring Data, or external SDK packages.
+- A business module depending on another module's implementation module instead of its published API.
+- Shared modules depending backward on calling modules.
+- Dependency cycles between packages or modules.
+- Implementation library types unexpectedly exposed through public APIs.
 
-Ngoài kiểm tra tĩnh, hãy xem dependency tree khi thêm thư viện, kiểm tra kích thước artifact và theo dõi phiên bản có lỗ hổng hoặc không còn được hỗ trợ. Không cần tạo quy trình kiểm tra phức tạp cho một ứng dụng nhỏ; mức kiểm soát nên tương xứng với số module, số người bảo trì và chi phí của một thay đổi phụ thuộc.
+Beyond static checks, inspect the dependency tree when adding libraries, check artifact size, and monitor versions with vulnerabilities or end-of-support status. No complex checking pipeline is needed for a small application; governance should be proportionate to module count, maintainer count, and the cost of a dependency change.
 
-## 11. Ví dụ quyết định nhanh
+## 11. Quick Decision Examples
 
-| Tình huống | Quyết định thường hợp lý | Lý do |
+| Situation | Usually Reasonable Decision | Rationale |
 |---|---|---|
-| Hai module có hai quy tắc chuẩn hóa mã khác nhau | Giữ triển khai riêng | Cùng vài dòng code nhưng khác ngữ nghĩa |
-| Nhiều module dùng cùng kiểu `Money` với quy tắc tiền tệ thống nhất | Cân nhắc chia sẻ value object | Có chung khái niệm và bất biến |
-| Use case cần gọi một nhà cung cấp thanh toán | Tạo port và adapter | Cô lập giao thức ngoài và hỗ trợ thay thế/kiểm thử |
-| Lớp thuần Java chỉ có một cách định dạng ổn định | Dùng lớp cụ thể hoặc phương thức | Interface có thể không tạo ra ranh giới hữu ích |
-| Module application công khai `Pageable` dù muốn độc lập Spring Data | Dùng kiểu phân trang riêng | Hạn chế framework lan qua hợp đồng |
-| Module common chứa cả email, SQL, chuỗi và nghiệp vụ đơn hàng | Tách theo khái niệm và chủ sở hữu | Giảm phụ thuộc không liên quan và tránh vòng phụ thuộc |
+| Two modules have two different code-normalization rules | Keep separate implementations | Similar lines of code yet different semantics |
+| Multiple modules use the same `Money` type with unified currency rules | Consider sharing value object | Shared concept and invariants |
+| Use case needs to call a payment provider | Create port and adapter | Isolates external protocol and supports swapping/testing |
+| Pure Java class with one stable formatting rule | Use concrete class or method | An interface may not create a useful boundary |
+| Application module exposes `Pageable` despite wanting Spring Data independence | Use dedicated pagination type | Limits framework bleeding across contracts |
+| Common module holds email, SQL, strings, and order business logic | Split by concept and owner | Reduces unrelated dependencies and prevents dependency cycles |
 
-## 12. Ghi nhớ
+## 12. Key Takeaways
 
-Chỉ chia sẻ mã khi các nơi thực sự dùng chung một khái niệm và quy tắc ổn định; tránh biến `common` thành nơi chứa mọi thứ. Chọn thư viện theo API cần dùng, giới hạn dependency trong module phù hợp và không để kiểu framework lan qua hợp đồng nếu muốn giữ ranh giới độc lập. Interface có giá trị khi thể hiện nhu cầu của caller, tạo điểm thay thế, kiểm thử hoặc đảo chiều phụ thuộc; không cần tạo một interface cho mỗi lớp chỉ để có thêm abstraction. Composition root là nơi chọn và lắp ráp implementation. Hãy đánh giá mỗi abstraction bằng caller, lý do thay đổi, phạm vi ảnh hưởng và chi phí bảo trì, rồi giữ đồ thị phụ thuộc nhỏ, rõ hướng và dễ kiểm tra.
+Share code only when places genuinely share a stable concept and rule; avoid turning `common` into a catch-all. Choose libraries based on needed APIs, confine dependencies to appropriate modules, and keep framework types out of contracts if wanting independent boundaries. Interfaces are valuable when expressing caller needs, creating substitution points, enabling testing, or inverting dependencies; there is no need to create an interface for every class just to add abstractions. The composition root is where implementations are chosen and wired. Evaluate every abstraction by its callers, reasons to change, blast radius, and maintenance cost, then keep the dependency graph small, clearly directed, and easy to verify.

@@ -1,50 +1,50 @@
-# Biến đổi Fenwick để cập nhật đoạn và truy vấn tổng
+# Adapting Fenwick Trees for Range Updates and Range Sum Queries
 
-Fenwick tree (còn gọi là **Binary Indexed Tree — BIT**) thường được giới thiệu với hai thao tác: cộng một giá trị vào một vị trí và tính tổng tiền tố. Bằng cách đổi góc nhìn từ mảng giá trị sang **mảng hiệu**, ta có thể dùng Fenwick để cập nhật cả một đoạn. Nếu duy trì thêm một Fenwick thứ hai, ta còn trả lời được tổng trên một đoạn sau các lần cập nhật đoạn.
+A Fenwick tree (also called a **Binary Indexed Tree — BIT**) is usually introduced with two operations: adding a value at one position and computing a prefix sum. By shifting perspective from the value array to its **difference array**, we can use a Fenwick tree to update an entire range. By maintaining a second Fenwick tree, we can also answer range sum queries after range updates.
 
-Có ba mô hình cần phân biệt:
+Three models must be distinguished:
 
-- **Cập nhật một điểm, truy vấn tổng đoạn:** Fenwick chuẩn.
-- **Cập nhật cộng một đoạn, truy vấn một điểm:** một Fenwick trên mảng hiệu.
-- **Cập nhật cộng một đoạn, truy vấn tổng đoạn:** hai Fenwick trên mảng hiệu có trọng số.
+- **Point update, range sum query:** standard Fenwick tree.
+- **Range-add update, point query:** one Fenwick tree over the difference array.
+- **Range-add update, range sum query:** two weighted Fenwick trees over the difference array.
 
-Bài học thuộc chương **Truy vấn đoạn** của học phần **COMPUTER_SCIENCE_DATA_STRUCTURES**. Học phần xây dựng nền tảng về mảng, danh sách liên kết, stack, queue, bảng băm, cây, heap và đồ thị; nhấn mạnh bất biến, thao tác và độ phức tạp thời gian/bộ nhớ để lựa chọn cấu trúc phù hợp. Bài này tập trung vào **biến đổi Fenwick để cập nhật đoạn và truy vấn tổng**, gồm mảng hiệu, suy dẫn công thức hai BIT, chỉ số biên `r+1`, cài đặt Python, ví dụ tính tay và các giới hạn của kỹ thuật.
+This lesson belongs to the **Range Queries** chapter of the **COMPUTER_SCIENCE_DATA_STRUCTURES** course. The course builds foundations in arrays, linked lists, stacks, queues, hash tables, trees, heaps, and graphs, emphasizing invariants, operations, and time/space complexity for selecting suitable structures. This lesson focuses on **adapting Fenwick trees for range updates and sum queries**, including difference arrays, deriving the two-BIT formula, the `r+1` boundary index, Python implementations, hand-traced examples, and limitations of the technique.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Nhắc lại cách Fenwick hỗ trợ cập nhật điểm và truy vấn tổng tiền tố.
-- Biến cập nhật cộng trên đoạn thành hai cập nhật điểm trên mảng hiệu.
-- Dùng một BIT để cập nhật đoạn và truy vấn giá trị tại một điểm.
-- Dùng hai BIT để cập nhật đoạn và truy vấn tổng tiền tố/tổng đoạn.
-- Tự suy ra công thức `prefix_sum(p) = p * sum(B1,p) - sum(B2,p)`.
-- Xử lý đúng chỉ số 1-based và cập nhật tại vị trí `n+1`.
-- Phân tích thời gian `O(log n)` và bộ nhớ `O(n)`.
-- Nhận biết khi nào Fenwick phù hợp và khi nào nên chọn segment tree.
+- Recall how Fenwick trees support point updates and prefix sum queries.
+- Convert a range addition update into two point updates on a difference array.
+- Use one BIT for range updates and single-point value queries.
+- Use two BITs for range updates and prefix/range sum queries.
+- Derive the formula `prefix_sum(p) = p * sum(B1,p) - sum(B2,p)` yourself.
+- Correctly handle 1-based indexing and updates at position `n+1`.
+- Analyze `O(log n)` time and `O(n)` space complexity.
+- Recognize when Fenwick trees are suitable and when to choose a segment tree.
 
-## 1. Fenwick chuẩn: cập nhật điểm, truy vấn tổng
+## 1. Standard Fenwick Tree: Point Update, Sum Query
 
-Fenwick tree lưu các tổng của những đoạn con có độ dài là lũy thừa của hai. Nó không lưu mọi tổng đoạn; thay vào đó, mỗi ô đại diện cho một đoạn xác định bởi chỉ số và phép `lowbit`.
+A Fenwick tree stores sums of subranges whose lengths are powers of two. It does not store every range sum; instead, each cell represents a range determined by its index and the `lowbit` operation.
 
-Với chỉ số 1-based:
+With 1-based indexing:
 
 `lowbit(i) = i & -i`
 
-Hai thao tác cơ bản:
+Two basic operations:
 
-- `add(i, delta)`: cộng `delta` vào phần tử tại vị trí `i`.
-- `prefix_sum(i)`: tính tổng các phần tử từ `1` đến `i`.
+- `add(i, delta)`: add `delta` to the element at position `i`.
+- `prefix_sum(i)`: compute the sum of elements from `1` to `i`.
 
-Tổng đoạn được tính bằng hiệu hai tổng tiền tố:
+Range sums are computed as the difference of two prefix sums:
 
 `range_sum(l, r) = prefix_sum(r) - prefix_sum(l-1)`.
 
-### 1.1. Cập nhật và truy vấn
+### 1.1. Updates and Queries
 
-Khi cập nhật vị trí `i`, Fenwick đi qua các nút cha bằng cách cộng `lowbit(i)`:
+When updating position `i`, Fenwick steps through parent nodes by adding `lowbit(i)`:
 
 `i += i & -i`
 
-Khi truy vấn tổng tiền tố, Fenwick đi ngược qua các đoạn đã lưu bằng cách trừ `lowbit(i)`:
+When querying a prefix sum, Fenwick steps backward across stored ranges by subtracting `lowbit(i)`:
 
 `i -= i & -i`
 
@@ -62,35 +62,35 @@ prefix_sum(i):
     return result
 ```
 
-Mỗi thao tác thăm `O(log n)` ô. Fenwick chuẩn rất phù hợp khi cập nhật điểm và truy vấn tổng đoạn.
+Each operation visits `O(log n)` cells. Standard Fenwick trees fit point updates and range sum queries very well.
 
-## 2. Mảng hiệu: biến cập nhật đoạn thành cập nhật điểm
+## 2. Difference Arrays: Turning Range Updates into Point Updates
 
-Giả sử mảng gốc là `A[1..n]`. Định nghĩa mảng hiệu `D`:
+Suppose the original array is `A[1..n]`. Define the difference array `D`:
 
 - `D[1] = A[1]`.
-- Với `i > 1`: `D[i] = A[i] - A[i-1]`.
+- For `i > 1`: `D[i] = A[i] - A[i-1]`.
 
-Ta có thể khôi phục phần tử gốc bằng tổng tiền tố:
+We can recover original elements via prefix sums:
 
 `A[p] = D[1] + D[2] + ... + D[p]`.
 
-Nói cách khác, `A[p]` chính là `prefix_sum(D,p)`.
+In other words, `A[p]` is simply `prefix_sum(D,p)`.
 
-### 2.1. Vì sao cập nhật đoạn chỉ đổi hai vị trí?
+### 2.1. Why Does a Range Update Only Change Two Positions?
 
-Giả sử cộng `x` vào mọi phần tử trong đoạn `[l,r]`.
+Suppose we add `x` to every element in range `[l,r]`.
 
-Trong mảng hiệu:
+In the difference array:
 
-- `D[l] += x`: giá trị từ vị trí `l` trở đi tăng thêm `x`.
-- `D[r+1] -= x`: từ vị trí sau `r`, phần tăng thêm phải kết thúc.
+- `D[l] += x`: values from position `l` onward increase by `x`.
+- `D[r+1] -= x`: starting after `r`, the added amount must end.
 
-Các hiệu ở giữa không đổi vì cả hai phần tử kề nhau cùng tăng `x`:
+Differences in between stay unchanged because adjacent elements both increase by `x`:
 
 `(A[i] + x) - (A[i-1] + x) = A[i] - A[i-1]`.
 
-Vì vậy:
+Therefore:
 
 ```text
 range_add(l, r, x):
@@ -98,68 +98,68 @@ range_add(l, r, x):
     D[r + 1] -= x
 ```
 
-Một cập nhật trên `r-l+1` phần tử đã trở thành hai cập nhật điểm.
+An update across `r-l+1` elements becomes two point updates.
 
-### 2.2. Dùng một Fenwick
+### 2.2. Using One Fenwick Tree
 
-Ta xây Fenwick trên mảng hiệu `D`.
+We build a Fenwick tree over the difference array `D`.
 
-- Cập nhật cộng `x` vào `[l,r]`: gọi `add(l,+x)` và `add(r+1,-x)`.
-- Lấy giá trị tại `p`: gọi `prefix_sum(p)` trên BIT của `D`.
+- Range update adding `x` to `[l,r]`: call `add(l,+x)` and `add(r+1,-x)`.
+- Read value at `p`: call `prefix_sum(p)` on the BIT of `D`.
 
-Do `A[p] = Σ D[i]` với `i <= p`, một BIT là đủ để truy vấn một điểm.
+Since `A[p] = Σ D[i]` for `i <= p`, one BIT suffices to answer point queries.
 
-| Thao tác | Cách thực hiện | Độ phức tạp |
+| Operation | Implementation | Complexity |
 | --- | --- | --- |
-| Cộng `x` vào `[l,r]` | Hai lần `add` tại `l` và `r+1` | `O(log n)` |
-| Đọc `A[p]` | `prefix_sum(p)` trên `D` | `O(log n)` |
+| Add `x` to `[l,r]` | Two `add` calls at `l` and `r+1` | `O(log n)` |
+| Read `A[p]` | `prefix_sum(p)` on `D` | `O(log n)` |
 
-### 2.3. Ví dụ
+### 2.3. Example
 
-Cho mảng ban đầu:
+Given initial array:
 
 `A = [2, 4, 1, 5, 3]`.
 
-Mảng hiệu tương ứng:
+Corresponding difference array:
 
 `D = [2, 2, -3, 4, -2]`.
 
-Cộng `3` vào đoạn `[2,4]`:
+Add `3` to range `[2,4]`:
 
-- `D[2] += 3`, nên `D[2] = 5`.
-- `D[5] -= 3`, nên `D[5] = -5`.
+- `D[2] += 3`, so `D[2] = 5`.
+- `D[5] -= 3`, so `D[5] = -5`.
 
-Mảng hiệu mới:
+New difference array:
 
 `D = [2, 5, -3, 4, -5]`.
 
-Lấy tổng tiền tố của `D` đến vị trí `3`:
+Take prefix sum of `D` up to position `3`:
 
 `A[3] = 2 + 5 - 3 = 4`.
 
-Mảng mới là `[2, 7, 4, 8, 3]`, nên giá trị tại vị trí `3` đúng là `4`.
+The new array is `[2, 7, 4, 8, 3]`, so the value at position `3` is indeed `4`.
 
-## 3. Từ cập nhật đoạn/truy vấn điểm đến cập nhật đoạn/truy vấn tổng
+## 3. From Range Update / Point Query to Range Update / Range Sum
 
-Một BIT trên `D` trả lời được `A[p]`, nhưng nếu cần tổng đoạn thì phải tính:
+One BIT over `D` answers `A[p]`, but if we need a range sum we must compute:
 
 `A[1] + A[2] + ... + A[p]`.
 
-Mỗi `A[j]` lại là một tổng tiền tố của `D`. Ta cần biến tổng của các tổng tiền tố thành một biểu thức chỉ gồm một vài truy vấn BIT.
+Each `A[j]` is itself a prefix sum of `D`. We need to turn this sum of prefix sums into an expression involving only a few BIT queries.
 
-Đây là lý do dùng **hai Fenwick tree**.
+This is why **two Fenwick trees** are used.
 
-### 3.1. Suy dẫn công thức tổng tiền tố
+### 3.1. Deriving the Prefix Sum Formula
 
-Từ định nghĩa mảng hiệu:
+From the difference array definition:
 
-`A[j] = Σ D[i]` với `1 <= i <= j`.
+`A[j] = Σ D[i]` for `1 <= i <= j`.
 
-Tổng tiền tố của mảng gốc đến `p`:
+Prefix sum of the original array up to `p`:
 
 `S(p) = A[1] + A[2] + ... + A[p]`.
 
-Thay biểu thức của `A[j]`:
+Substitute the expression for `A[j]`:
 
 ```text
 S(p)
@@ -170,25 +170,25 @@ S(p)
  + (D[1] + ... + D[p])
 ```
 
-Đếm số lần mỗi `D[i]` xuất hiện:
+Count how many times each `D[i]` appears:
 
-- `D[1]` xuất hiện `p` lần.
-- `D[2]` xuất hiện `p-1` lần.
-- `D[3]` xuất hiện `p-2` lần.
-- `D[p]` xuất hiện `1` lần.
+- `D[1]` appears `p` times.
+- `D[2]` appears `p-1` times.
+- `D[3]` appears `p-2` times.
+- `D[p]` appears `1` time.
 
-Do đó:
+Therefore:
 
 ```text
 S(p) = p*D[1] + (p-1)*D[2] + ... + 1*D[p]
      = Σ (p-i+1) * D[i], i=1..p
 ```
 
-Tách hệ số:
+Split the coefficient:
 
 `p-i+1 = p-(i-1)`.
 
-Suy ra:
+Which yields:
 
 ```text
 S(p)
@@ -196,44 +196,44 @@ S(p)
        i<=p           i<=p
 ```
 
-Ta chỉ cần duy trì hai tổng tiền tố:
+We only need to maintain two prefix sums:
 
 - `B1(p) = Σ D[i]`.
 - `B2(p) = Σ (i-1) * D[i]`.
 
-Vậy:
+Thus:
 
 `S(p) = p * B1(p) - B2(p)`.
 
-### 3.2. Ý nghĩa của hai BIT
+### 3.2. Meaning of the Two BITs
 
-Ta dùng:
+We use:
 
-- Fenwick thứ nhất lưu giá trị `D[i]`.
-- Fenwick thứ hai lưu giá trị `(i-1) * D[i]`.
+- First Fenwick tree storing `D[i]`.
+- Second Fenwick tree storing `(i-1) * D[i]`.
 
-Khi một phần tử mảng hiệu `D[i]` thay đổi một lượng `delta`, ta cập nhật đồng thời:
+When a difference array element `D[i]` changes by `delta`, update both simultaneously:
 
-- BIT 1 tại `i` thêm `delta`.
-- BIT 2 tại `i` thêm `(i-1) * delta`.
+- BIT 1 at `i` adds `delta`.
+- BIT 2 at `i` adds `(i-1) * delta`.
 
-Khi cộng `x` vào đoạn `[l,r]`, mảng hiệu đổi ở hai vị trí:
+When adding `x` to range `[l,r]`, the difference array changes at two positions:
 
-| Vị trí | Thay đổi `D` | BIT 1 | BIT 2 |
+| Position | Change in `D` | BIT 1 | BIT 2 |
 | ---: | ---: | ---: | ---: |
 | `l` | `+x` | `+x` | `+(l-1)x` |
 | `r+1` | `-x` | `-x` | `-rx` |
 
-Sau đó:
+Then:
 
-- Tổng tiền tố đến `p`: `prefix_sum(p) = p * query(BIT1,p) - query(BIT2,p)`.
-- Tổng đoạn `[l,r]`: `prefix_sum(r) - prefix_sum(l-1)`.
+- Prefix sum up to `p`: `prefix_sum(p) = p * query(BIT1,p) - query(BIT2,p)`.
+- Range sum `[l,r]`: `prefix_sum(r) - prefix_sum(l-1)`.
 
-Mỗi BIT vẫn chỉ cần cập nhật điểm và truy vấn tổng tiền tố.
+Each BIT still requires only point updates and prefix sum queries.
 
-## 4. Cài đặt Fenwick cơ bản
+## 4. Basic Fenwick Implementation
 
-Trước tiên, cài đặt Fenwick 1-based. Trong bài này, cấu trúc có thể nhận cập nhật tại `n+1` để lưu thay đổi kết thúc đoạn ở cuối mảng. Vì vậy ta cấp sức chứa `n+1`, nhưng các truy vấn dữ liệu gốc chỉ đến `n`.
+First, implement a 1-based Fenwick tree. In this lesson, the structure may receive updates at `n+1` to record the end of a range reaching the end of the array. Therefore we allocate capacity `n+1`, though queries over original data only go up to `n`.
 
 ```python
 class Fenwick:
@@ -262,11 +262,11 @@ class Fenwick:
         return result
 ```
 
-Với `Fenwick(n+1)`, mảng `bit` có `n+2` ô theo chỉ số Python. Ô Fenwick tại chỉ số `n+1` có thể nhận delta của biên phải; `prefix_sum(p)` với `p <= n` không đọc phần tử ở vị trí `n+1`.
+With `Fenwick(n+1)`, the `bit` array has `n+2` Python slots. The Fenwick cell at index `n+1` can accept the right-boundary delta; `prefix_sum(p)` with `p <= n` never reads position `n+1`.
 
-## 5. Cài đặt một BIT: cập nhật đoạn, truy vấn điểm
+## 5. Single-BIT Implementation: Range Update, Point Query
 
-Lớp sau lưu mảng hiệu:
+The class below stores the difference array:
 
 ```python
 class RangeAddPointQuery:
@@ -274,7 +274,7 @@ class RangeAddPointQuery:
         if n < 0:
             raise ValueError("n must be non-negative")
         self.n = n
-        # Dùng n+1 để nhận cập nhật tại r+1 khi r == n.
+        # Use n+1 to accept updates at r+1 when r == n.
         self.bit = Fenwick(n + 1)
 
     def range_add(self, left: int, right: int, delta: int) -> None:
@@ -290,9 +290,9 @@ class RangeAddPointQuery:
         return self.bit.prefix_sum(index)
 ```
 
-Lớp này giả định mảng ban đầu toàn số `0`. Nếu có mảng ban đầu khác `0`, cần nạp mảng hiệu ban đầu vào BIT trước khi thực hiện truy vấn.
+This class assumes an initially all-zero array. If a non-zero initial array exists, load its initial difference array into the BIT before running queries.
 
-Ví dụ:
+Example:
 
 ```python
 values = RangeAddPointQuery(5)
@@ -304,9 +304,9 @@ assert [values.point_query(i) for i in range(1, 6)] == [
 ]
 ```
 
-## 6. Cài đặt hai BIT: cập nhật đoạn, truy vấn tổng đoạn
+## 6. Two-BIT Implementation: Range Update, Range Sum Query
 
-Ta đóng gói hai Fenwick trong một lớp. Hàm nội bộ `_add_difference(i, delta)` cập nhật `D[i]` và đồng thời cập nhật BIT có trọng số.
+We wrap both Fenwick trees in one class. Helper `_add_difference(i, delta)` updates `D[i]` and simultaneously updates the weighted BIT.
 
 ```python
 class RangeAddRangeSum:
@@ -314,7 +314,7 @@ class RangeAddRangeSum:
         if n < 0:
             raise ValueError("n must be non-negative")
         self.n = n
-        # Cả hai BIT nhận được cập nhật tại n+1.
+        # Both BITs accept updates at n+1.
         self.bit1 = Fenwick(n + 1)
         self.bit2 = Fenwick(n + 1)
 
@@ -347,9 +347,9 @@ class RangeAddRangeSum:
         return self.range_sum(index, index)
 ```
 
-Các chỉ số công khai của mảng là 1-based. Nếu ứng dụng đang dùng chỉ số 0-based, hãy chuyển `left` và `right` sang 1-based tại biên API một cách nhất quán.
+The public array indices are 1-based. If an application uses 0-based indexing, convert `left` and `right` to 1-based consistently at the API boundary.
 
-### 6.1. Kiểm tra bằng ví dụ
+### 6.1. Verification Example
 
 ```python
 tree = RangeAddRangeSum(5)
@@ -357,7 +357,7 @@ tree = RangeAddRangeSum(5)
 tree.range_add(2, 4, 3)
 tree.range_add(3, 5, -1)
 
-# Mảng logic sau hai cập nhật: [0, 3, 2, 2, -1]
+# Logical array after two updates: [0, 3, 2, 2, -1]
 assert tree.point_query(1) == 0
 assert tree.point_query(2) == 3
 assert tree.point_query(3) == 2
@@ -370,73 +370,73 @@ assert tree.range_sum(1, 5) == 6
 assert tree.range_sum(2, 2) == 3
 ```
 
-### 6.2. Tính tay một truy vấn
+### 6.2. Hand-Tracing a Query
 
-Sau hai cập nhật:
+After two updates:
 
-- Cộng `3` vào `[2,4]`.
-- Cộng `-1` vào `[3,5]`.
+- Add `3` to `[2,4]`.
+- Add `-1` to `[3,5]`.
 
-Mảng logic là:
+The logical array is:
 
 `A = [0, 3, 2, 2, -1]`.
 
-Mảng hiệu, tính cả vị trí kết thúc `n+1`, là:
+The difference array, including boundary position `n+1`, is:
 
 `D = [0, 3, -1, 0, -3, 1]`.
 
-Để tính tổng tiền tố đến `p=4`:
+To compute the prefix sum up to `p=4`:
 
 - `B1(4) = D[1]+D[2]+D[3]+D[4] = 2`.
 - `B2(4) = 0*D[1] + 1*D[2] + 2*D[3] + 3*D[4] = 1`.
 - `S(4) = 4*2 - 1 = 7`.
 
-Đúng với `0+3+2+2 = 7`.
+Matches `0+3+2+2 = 7`.
 
-Tổng đoạn `[3,5]`:
+Range sum `[3,5]`:
 
 `S(5) - S(2) = 6 - 3 = 3`.
 
-## 7. Vì sao phải cập nhật tại `r+1`?
+## 7. Why Update at `r+1`?
 
-Mảng hiệu mô tả nơi một thay đổi bắt đầu và nơi thay đổi đó kết thúc.
+The difference array marks where a change begins and where that change ends.
 
-Khi cộng `x` vào `[l,r]`:
+When adding `x` to `[l,r]`:
 
-- Từ `l`, mọi giá trị được cộng thêm `x`.
-- Sau `r`, giá trị không còn được cộng thêm `x`.
+- From `l`, every value has `x` added.
+- After `r`, values no longer receive `x`.
 
-Do đó phải đặt `-x` tại `r+1`. Nếu quên cập nhật này, mọi phần tử sau `r` cũng bị tăng sai.
+Hence `-x` must be placed at `r+1`. If you forget this update, all elements after `r` are erroneously incremented as well.
 
-Ví dụ `n=5`, cộng `2` vào `[2,4]`:
+Example `n=5`, adding `2` to `[2,4]`:
 
 ```text
-Mảng gốc:
+Original array:
 index:  1  2  3  4  5
 value:  0  0  0  0  0
 
-Mảng sau:
+Updated array:
 value:  0  2  2  2  0
 
-Mảng hiệu thay đổi:
+Difference array changes:
 D[2] += 2
 D[5] -= 2
 ```
 
-Nếu `r=n`, vị trí `r+1=n+1` nằm ngoài miền phần tử của mảng gốc nhưng vẫn cần cho công thức hiệu. Vì thế code cấp Fenwick có sức chứa `n+1`. Truy vấn chỉ đọc đến `n`, nên sentinel `n+1` không làm thay đổi tổng các phần tử hợp lệ.
+If `r=n`, position `r+1=n+1` lies outside the original array element domain yet is still required by the difference formula. Therefore the code gives the Fenwick tree capacity `n+1`. Queries only read up to `n`, so sentinel `n+1` does not affect the sum of valid elements.
 
-## 8. Khởi tạo từ một mảng có sẵn
+## 8. Initializing from an Existing Array
 
-Các lớp ở trên bắt đầu với mảng toàn `0`. Nếu có mảng ban đầu `A`, có thể xây mảng hiệu:
+The classes above start with an all-zero array. If an initial array `A` is given, build the difference array:
 
 - `D[1] = A[1]`.
 - `D[i] = A[i] - A[i-1]`.
 
-Sau đó nạp `D[i]` vào BIT 1 và `(i-1)D[i]` vào BIT 2.
+Then load `D[i]` into BIT 1 and `(i-1)D[i]` into BIT 2.
 
-Cách đơn giản nhất là gọi `_add_difference(i, D[i])` cho từng vị trí. Việc này tốn `O(n log n)`. Nếu cần tối ưu khởi tạo, có thể xây từng mảng Fenwick từ mảng giá trị tương ứng trong `O(n)` bằng quy trình build tuyến tính.
+The simplest way is calling `_add_difference(i, D[i])` for each position. This takes `O(n log n)`. If initialization must be optimized, each Fenwick array can be built from its respective value array in `O(n)` using the linear build procedure.
 
-Pseudocode build tuyến tính cho một Fenwick:
+Linear build pseudocode for one Fenwick tree:
 
 ```text
 build(bit, values[1..n]):
@@ -447,139 +447,139 @@ build(bit, values[1..n]):
             bit[parent] += bit[i]
 ```
 
-Áp dụng hai lần:
+Apply twice:
 
 - `values1[i] = D[i]`.
 - `values2[i] = (i-1) * D[i]`.
 
-Nếu muốn lưu cả cập nhật tại `n+1`, có thể xây trên kích thước `n+1` với `D[n+1] = -A[n]`. Phần tử này không ảnh hưởng truy vấn tiền tố đến `n`, nhưng giữ đầy đủ ranh giới của mảng hiệu.
+If you want to store the update at `n+1` too, build over size `n+1` with `D[n+1] = -A[n]`. That element does not affect prefix queries up to `n`, while keeping the difference array boundaries complete.
 
-## 9. Bảng độ phức tạp
+## 9. Complexity Table
 
-Gọi `n` là số phần tử của mảng:
+Let `n` be the number of elements in the array:
 
-| Cấu trúc | Thao tác | Độ phức tạp |
+| Structure | Operation | Complexity |
 | --- | --- | --- |
-| Fenwick chuẩn | Cập nhật điểm | `O(log n)` |
-| Fenwick chuẩn | Tổng tiền tố | `O(log n)` |
-| Fenwick chuẩn | Tổng đoạn | `O(log n)` |
-| Một BIT trên mảng hiệu | Cập nhật cộng đoạn | `O(log n)` |
-| Một BIT trên mảng hiệu | Truy vấn điểm | `O(log n)` |
-| Hai BIT trên mảng hiệu | Cập nhật cộng đoạn | `O(log n)` |
-| Hai BIT trên mảng hiệu | Tổng tiền tố | `O(log n)` |
-| Hai BIT trên mảng hiệu | Tổng đoạn | `O(log n)` |
+| Standard Fenwick | Point update | `O(log n)` |
+| Standard Fenwick | Prefix sum | `O(log n)` |
+| Standard Fenwick | Range sum | `O(log n)` |
+| One BIT on difference array | Range-add update | `O(log n)` |
+| One BIT on difference array | Point query | `O(log n)` |
+| Two BITs on difference array | Range-add update | `O(log n)` |
+| Two BITs on difference array | Prefix sum | `O(log n)` |
+| Two BITs on difference array | Range sum | `O(log n)` |
 
-Hai BIT dùng hai mảng có kích thước tuyến tính, nên bộ nhớ là `O(n)`. Hằng số bộ nhớ lớn gần gấp đôi so với một BIT, nhưng vẫn thường gọn hơn segment tree có nhiều nút và metadata.
+Two BITs use two linear-sized arrays, so space is `O(n)`. The memory constant is nearly double that of a single BIT, yet still typically more compact than a segment tree with many nodes and metadata.
 
-Khởi tạo bằng cách chèn từng phần tử hiệu tốn `O(n log n)`; build Fenwick tuyến tính có thể giảm phần khởi tạo xuống `O(n)`.
+Initializing by inserting each difference element takes `O(n log n)`; linear Fenwick construction can reduce initialization to `O(n)`.
 
-## 10. Giới hạn và các biến thể khác
+## 10. Limitations and Other Variants
 
-### 10.1. Kỹ thuật này phù hợp với phép cộng
+### 10.1. This Technique Fits Addition
 
-Các công thức dựa trên tính chất cộng và phép trừ để khôi phục tổng đoạn từ hai tổng tiền tố. Không thể thay phép cộng bằng `min`, `max`, `gcd` hoặc một phép gộp bất kỳ rồi giữ nguyên công thức hai BIT.
+The formulas rely on properties of addition and subtraction to recover range sums from two prefix sums. You cannot replace addition with `min`, `max`, `gcd`, or an arbitrary combine operation and keep the same two-BIT formula.
 
-Fenwick có thể hỗ trợ một số phép toán khác trong những điều kiện riêng, nhưng biến thể cập nhật đoạn/truy vấn tổng ở bài này dựa trên tổng cộng.
+Fenwick trees can support certain other operations under specific conditions, but the range-update/range-sum variant in this lesson relies on additive sums.
 
-### 10.2. Cập nhật cộng đoạn không phải gán đoạn
+### 10.2. Range Add Is Not Range Assignment
 
-`range_add(l,r,x)` có nghĩa cộng thêm `x` vào mọi phần tử. Nó không có nghĩa gán tất cả phần tử trong đoạn bằng `x`.
+`range_add(l,r,x)` means adding `x` to every element. It does not mean setting every element in the range to `x`.
 
-Gán đoạn có thể cần biết giá trị cũ của từng phần tử hoặc một cấu trúc hỗ trợ lazy propagation với phép gán. Hai BIT trên mảng hiệu không trực tiếp cung cấp phép gán đoạn tổng quát trong `O(log n)`.
+Range assignment may require knowing old values of individual elements or a structure supporting lazy propagation for assignment. Two BITs on a difference array do not directly provide general range assignment in `O(log n)`.
 
-### 10.3. Truy vấn min/max đoạn
+### 10.3. Range Min/Max Queries
 
-Hai BIT ở đây duy trì tổng. Nếu cần:
+The two BITs here maintain sums. If you need:
 
-- Cộng đoạn, lấy min/max đoạn.
-- Gán đoạn, lấy tổng đoạn.
-- Nhiều loại cập nhật lazy phức tạp.
+- Range addition, range min/max queries.
+- Range assignment, range sum queries.
+- Multiple complex lazy update types.
 
-Segment tree có lazy propagation thường là lựa chọn phù hợp hơn vì mỗi nút lưu thông tin của đoạn và có thể trì hoãn cập nhật cho các con.
+A segment tree with lazy propagation is usually the better choice because each node stores range information and can defer updates to its children.
 
-### 10.4. Chỉ số và kiểu số
+### 10.4. Indexing and Numeric Types
 
-- Công thức trong bài dùng chỉ số 1-based.
-- Nếu API bên ngoài dùng 0-based, cộng `1` cho cả hai đầu đoạn trước khi gọi.
-- Với số nguyên lớn, chọn kiểu số đủ rộng để tránh overflow.
-- Với số thực, sai số làm tròn có thể tích lũy qua nhiều lần cập nhật; cần chọn kiểu số và tolerance phù hợp.
-- Với `n=0`, không có đoạn hợp lệ để cập nhật hoặc truy vấn điểm; code cần từ chối các thao tác đó.
+- Formulas in this lesson use 1-based indexing.
+- If the external API uses 0-based indexing, add `1` to both endpoints before calling.
+- For large integers, pick a wide enough numeric type to prevent overflow.
+- For floating-point numbers, rounding error can accumulate across many updates; choose appropriate numeric types and tolerances.
+- With `n=0`, no valid range exists to update or point-query; code must reject those operations.
 
-## 11. So sánh với segment tree lazy propagation
+## 11. Comparison with Lazy Propagation Segment Trees
 
-| Tiêu chí | Hai Fenwick | Segment tree lazy |
+| Criterion | Two Fenwicks | Lazy segment tree |
 | --- | --- | --- |
-| Cập nhật cộng đoạn | `O(log n)` | `O(log n)` |
-| Truy vấn tổng đoạn | `O(log n)` | `O(log n)` |
-| Bộ nhớ | `O(n)` với hai BIT | Thường `O(n)` với mảng khoảng `4n` |
-| Code cho range-add/range-sum | Công thức gọn sau khi suy dẫn | Cần node và lazy tag |
-| Gán đoạn | Không hỗ trợ trực tiếp theo mô hình này | Hỗ trợ với lazy tag phù hợp |
-| Min/max đoạn | Không hỗ trợ trực tiếp | Hỗ trợ với node và phép gộp phù hợp |
-| Cập nhật điểm, truy vấn tổng | Rất tự nhiên | Làm được nhưng nhiều cấu trúc hơn |
+| Range-add update | `O(log n)` | `O(log n)` |
+| Range sum query | `O(log n)` | `O(log n)` |
+| Memory | `O(n)` with two BITs | Usually `O(n)` with ~`4n` array |
+| Code for range-add/range-sum | Compact formulas once derived | Needs node and lazy tag |
+| Range assignment | Not directly supported in this model | Supported with suitable lazy tag |
+| Range min/max | Not directly supported | Supported with suitable node and combine |
+| Point update, sum query | Very natural | Works, but heavier structure |
 
-Nếu bài toán chỉ cần cộng một đoạn và truy vấn tổng đoạn, hai Fenwick thường ngắn và nhẹ. Nếu bài toán có nhiều loại cập nhật hoặc truy vấn, segment tree linh hoạt hơn.
+If a problem only needs adding to a range and querying range sums, two Fenwick trees are typically shorter and lighter. If a problem has multiple update or query types, a segment tree is more flexible.
 
-## 12. Những lỗi thường gặp
+## 12. Common Mistakes
 
-| Sai lầm | Hậu quả | Cách tránh |
+| Mistake | Consequence | How to avoid |
 | --- | --- | --- |
-| Dùng chỉ số 0-based trực tiếp với công thức 1-based | `lowbit(0)=0`, vòng cập nhật có thể không tiến | Chuyển chỉ số sang 1-based |
-| Quên cập nhật `r+1` | Giá trị tăng lan ra ngoài đoạn | Luôn thêm delta đối dấu tại `r+1` |
-| BIT chỉ có sức chứa `n` | Cập nhật tại `n+1` bị bỏ hoặc lỗi | Cấp sức chứa `n+1` hoặc xử lý biên có chủ đích |
-| Dùng một BIT cho range-add/range-sum | Truy vấn tổng đoạn không có đủ thông tin | Dùng hai BIT với trọng số `(i-1)` |
-| Dùng sai hệ số của BIT 2 | Tổng tiền tố bị lệch theo chỉ số | Dùng `B2[i] = (i-1) * D[i]` và `p*B1-B2` |
-| Cập nhật BIT 1 nhưng quên BIT 2 | Hai tổng không còn cùng biểu diễn mảng hiệu | Cập nhật cả hai trong một hàm nội bộ |
-| Truy vấn `prefix_sum(0)` bằng cách truy cập BIT không kiểm soát | Có thể sai biên hoặc lỗi chỉ số | Định nghĩa rõ tổng tiền tố rỗng bằng `0` |
-| Nhầm cộng đoạn với gán đoạn | Kết quả không đúng khi giá trị cũ khác nhau | Đọc đúng ngữ nghĩa cập nhật |
-| Dùng Fenwick cho min/max tùy ý | Không thể khôi phục tổng đoạn theo công thức đã suy dẫn | Chọn segment tree hoặc cấu trúc phù hợp |
-| Không kiểm tra `left <= right` | Cập nhật/truy vấn khoảng không hợp lệ | Validate biên ở API |
+| Using 0-based indices directly with 1-based formulas | `lowbit(0)=0`, update loop may stall | Convert indices to 1-based |
+| Forgetting to update `r+1` | Added value leaks past the range | Always add opposite-sign delta at `r+1` |
+| Allocating BIT with capacity `n` only | Update at `n+1` dropped or errors | Allocate capacity `n+1` or handle boundary intentionally |
+| Using one BIT for range-add/range-sum | Range sum query lacks sufficient info | Use two BITs with weight `(i-1)` |
+| Using wrong factor in BIT 2 | Prefix sum is skewed by index | Use `B2[i] = (i-1) * D[i]` and `p*B1-B2` |
+| Updating BIT 1 but forgetting BIT 2 | Both sums no longer represent the same difference array | Update both inside one internal helper |
+| Querying `prefix_sum(0)` with unchecked BIT access | Potential boundary bug or index error | Explicitly define empty prefix sum as `0` |
+| Confusing range add with range assign | Incorrect result when prior values differ | Check update semantics carefully |
+| Using Fenwick for arbitrary min/max | Cannot recover range via derived formula | Pick segment tree or suitable structure |
+| Not checking `left <= right` | Updates/queries an invalid interval | Validate bounds at the API |
 
-## 13. Bài tập vận dụng
+## 13. Practice Exercises
 
-**Bài 1 — Mảng hiệu.** Cho `A=[3,5,5,2,7]` theo chỉ số 1-based. Hãy tính mảng hiệu `D`.
+**Exercise 1 — Difference array.** Given `A=[3,5,5,2,7]` in 1-based indexing. Compute the difference array `D`.
 
-**Bài 2 — Cập nhật đoạn.** Với `D` ở Bài 1, cộng `4` vào đoạn `[2,4]`. Hai vị trí nào của `D` thay đổi và thay đổi bao nhiêu?
+**Exercise 2 — Range update.** Using `D` from Exercise 1, add `4` to range `[2,4]`. Which two positions of `D` change and by how much?
 
-**Bài 3 — Truy vấn điểm.** Vì sao một BIT trên `D` có thể trả lời giá trị `A[p]` bằng một tổng tiền tố?
+**Exercise 3 — Point query.** Why can a single BIT over `D` answer `A[p]` using one prefix sum?
 
-**Bài 4 — Suy dẫn.** Từ `A[j]=Σ(i<=j)D[i]`, hãy giải thích vì sao `D[i]` xuất hiện `p-i+1` lần trong tổng `A[1]+...+A[p]`.
+**Exercise 4 — Derivation.** From `A[j]=Σ(i<=j)D[i]`, explain why `D[i]` appears `p-i+1` times in the sum `A[1]+...+A[p]`.
 
-**Bài 5 — Hai BIT.** Nếu `B1` lưu `D[i]` và `B2` lưu `(i-1)D[i]`, hãy viết công thức tính tổng tiền tố `A[1..p]`.
+**Exercise 5 — Two BITs.** If `B1` stores `D[i]` and `B2` stores `(i-1)D[i]`, write the formula for prefix sum `A[1..p]`.
 
-**Bài 6 — Cập nhật biên.** Khi cộng `x` vào `[l,r]`, các delta cần áp dụng lên BIT 1 và BIT 2 tại `l` và `r+1` là gì?
+**Exercise 6 — Boundary updates.** When adding `x` to `[l,r]`, what deltas must be applied to BIT 1 and BIT 2 at `l` and `r+1`?
 
-**Bài 7 — Ví dụ.** Mảng ban đầu toàn `0`, cộng `3` vào `[2,4]`, rồi cộng `-1` vào `[3,5]`. Mảng cuối và tổng `[3,5]` là bao nhiêu?
+**Exercise 7 — Example.** Starting with an all-zero array, add `3` to `[2,4]`, then add `-1` to `[3,5]`. What are the final array and the sum of `[3,5]`?
 
-**Bài 8 — Độ phức tạp.** Vì sao range-add và range-sum đều là `O(log n)` dù dùng hai BIT?
+**Exercise 8 — Complexity.** Why are range-add and range-sum still `O(log n)` even though two BITs are used?
 
-**Bài 9 — Khởi tạo.** Nếu mảng ban đầu không phải toàn `0`, cần chuyển nó thành mảng hiệu như thế nào? Cách chèn từng phần tử hiệu có chi phí bao nhiêu?
+**Exercise 9 — Initialization.** If the initial array is not all zeros, how should it be converted into a difference array? What is the cost of inserting each difference element?
 
-**Bài 10 — Giới hạn.** Vì sao hai BIT này không trực tiếp hỗ trợ range assignment hoặc range minimum query?
+**Exercise 10 — Limitations.** Why don't these two BITs directly support range assignment or range minimum queries?
 
-**Bài 11 — Chọn cấu trúc.** Một bài toán cần cộng đoạn và lấy tổng đoạn, không có cập nhật gán hay truy vấn min/max. Bạn chọn hai Fenwick hay segment tree? Nêu lý do.
+**Exercise 11 — Choosing a structure.** A problem needs range addition and range sum queries, with no assignment updates or min/max queries. Would you pick two Fenwick trees or a segment tree? Explain why.
 
-**Bài 12 — Biên `n+1`.** Nếu `r=n`, tại sao vẫn tạo delta tại `n+1` dù không có phần tử mảng ở vị trí đó?
+**Exercise 12 — Boundary `n+1`.** If `r=n`, why is a delta still created at `n+1` even though no array element exists at that position?
 
 <details>
-<summary>Gợi ý đáp án</summary>
+<summary>Answer Hints</summary>
 
 1. `D=[3,2,0,-3,5]`.
-2. `D[2] += 4` và `D[5] -= 4`; mảng hiệu mới là `[3,6,0,-3,1]`.
-3. Vì `A[p]=D[1]+...+D[p]`, chính là tổng tiền tố của mảng hiệu.
-4. `D[i]` xuất hiện trong `A[i], A[i+1], ..., A[p]`, có `p-i+1` tổng chứa nó.
+2. `D[2] += 4` and `D[5] -= 4`; new difference array is `[3,6,0,-3,1]`.
+3. Because `A[p]=D[1]+...+D[p]`, which is the prefix sum of the difference array.
+4. `D[i]` appears in `A[i], A[i+1], ..., A[p]`, so `p-i+1` terms include it.
 5. `S(p)=p*sum(B1,p)-sum(B2,p)`.
-6. Tại `l`: BIT 1 thêm `x`, BIT 2 thêm `(l-1)x`. Tại `r+1`: BIT 1 thêm `-x`, BIT 2 thêm `-rx`.
-7. Mảng cuối `[0,3,2,2,-1]`; tổng `[3,5]` bằng `2+2-1=3`.
-8. Mỗi cập nhật gọi số hằng lần `add` trên hai BIT; mỗi truy vấn tổng gọi số hằng lần `prefix_sum`. Mỗi thao tác con là `O(log n)`.
-9. `D[1]=A[1]`, `D[i]=A[i]-A[i-1]`. Chèn từng phần tử hiệu vào hai BIT tốn `O(n log n)`; có thể build tuyến tính trong `O(n)`.
-10. Công thức dựa trên phép cộng và phép trừ để duy trì tổng có trọng số; min/max không có phép nghịch đảo tương ứng, còn gán đoạn cần mô hình cập nhật khác.
-11. Hai Fenwick thường gọn và đơn giản hơn cho đúng hai thao tác cộng đoạn/tổng đoạn; segment tree phù hợp nếu cần mở rộng sang gán, min/max hoặc lazy update phức tạp.
-12. `D[n+1] -= x` đánh dấu phần tăng thêm kết thúc ngay sau phần tử cuối. Nó giữ đúng mô hình mảng hiệu; truy vấn hợp lệ chỉ đến `n` nên delta này không ảnh hưởng kết quả hiện tại.
+6. At `l`: BIT 1 adds `x`, BIT 2 adds `(l-1)x`. At `r+1`: BIT 1 adds `-x`, BIT 2 adds `-rx`.
+7. Final array `[0,3,2,2,-1]`; sum of `[3,5]` equals `2+2-1=3`.
+8. Each update calls `add` a constant number of times on two BITs; each sum query calls `prefix_sum` a constant number of times. Each sub-operation is `O(log n)`.
+9. `D[1]=A[1]`, `D[i]=A[i]-A[i-1]`. Inserting each difference element into two BITs takes `O(n log n)`; linear build can achieve `O(n)`.
+10. The formula relies on addition and subtraction to maintain a weighted sum; min/max lacks a corresponding inverse, while range assignment requires a different update model.
+11. Two Fenwick trees are typically more compact and simpler for just range add / range sum; a segment tree fits if extending to assignment, min/max, or complex lazy updates.
+12. `D[n+1] -= x` marks where the increment ends right after the last element. It keeps the difference array model accurate; valid queries only reach `n`, so this delta does not affect current results.
 
 </details>
 
-## 14. Ghi nhớ
+## 14. Key Takeaways
 
-**Mảng hiệu biến cập nhật cộng trên một đoạn thành hai cập nhật điểm.** Một Fenwick lưu `D` là đủ cho cập nhật đoạn và truy vấn một điểm, vì `A[p]` là tổng tiền tố của `D`.
+**A difference array turns a range addition update into two point updates.** One Fenwick tree storing `D` suffices for range updates and point queries, since `A[p]` is the prefix sum of `D`.
 
-Để truy vấn tổng đoạn, dùng hai Fenwick: BIT 1 lưu `D[i]`, BIT 2 lưu `(i-1)D[i]`. Tổng tiền tố là `p * query(BIT1,p) - query(BIT2,p)`; tổng `[l,r]` là hiệu hai tổng tiền tố. Mỗi cập nhật đoạn và truy vấn tổng đoạn đều tốn `O(log n)`, bộ nhớ `O(n)`. Hãy giữ chỉ số 1-based, xử lý delta ở `r+1`, và chọn segment tree khi cần các phép cập nhật/truy vấn rộng hơn tổng cộng.
+To query range sums, use two Fenwick trees: BIT 1 stores `D[i]`, and BIT 2 stores `(i-1)D[i]`. The prefix sum is `p * query(BIT1,p) - query(BIT2,p)`; the sum of `[l,r]` is the difference of two prefix sums. Both range updates and range sum queries take `O(log n)` time and `O(n)` memory. Keep 1-based indexing, handle the delta at `r+1`, and choose a segment tree when updates or queries go beyond additive sums.

@@ -1,423 +1,423 @@
-# Test authentication, token và key rotation
+# Testing Authentication, Tokens, and Key Rotation
 
-Authentication, token và key rotation là một chuỗi kiểm soát liên quan trực tiếp đến việc API xác định caller, giới hạn quyền và thu hồi credential khi cần. Một endpoint có thể kiểm tra JWT đúng ở trường hợp bình thường nhưng vẫn chấp nhận token sai audience, token đã hết hạn do clock skew, ID token thay cho access token hoặc token được ký bằng key đã bị thu hồi. Tương tự, key rotation có thể làm API ngừng xác thực người dùng hợp lệ nếu public key mới chưa được phân phối, hoặc tiếp tục chấp nhận token giả mạo nếu public key cũ bị giữ quá lâu sau khi private key bị lộ.
+Authentication, tokens, and key rotation form an interconnected chain of controls governing how an API identifies callers, bounds permissions, and revokes credentials when needed. An endpoint may validate JWTs properly under normal conditions yet still accept tokens with the wrong audience, expired tokens due to clock skew, ID tokens in place of access tokens, or tokens signed with a revoked key. Similarly, key rotation can break authentication for legitimate users if the new public key has not propagated, or continue accepting forged tokens if an old public key is retained too long after a private key compromise.
 
-Kiểm thử cần bao phủ toàn bộ vòng đời: cấp credential, xác minh, sử dụng, refresh, hết hạn, thu hồi, xoay vòng key và xử lý sự cố. Mục tiêu là chứng minh hệ thống chỉ chấp nhận credential đúng nguồn, đúng mục đích, đúng thời hạn và đúng phạm vi; đồng thời có thể chuyển key mà không tạo khoảng thời gian xác thực sai hoặc làm mất khả năng thu hồi.
+Testing must cover the entire lifecycle: credential issuance, verification, usage, refresh, expiration, revocation, key rotation, and incident response. The goal is to prove the system accepts only credentials from the right source, for the intended purpose, within validity bounds, and within scope—while also rotating keys without introducing windows of incorrect validation or breaking revocation.
 
-Trong phạm vi bảo mật API, cần kiểm tra cả authentication tại gateway/resource server lẫn authorization tại endpoint, object và workflow. Token hợp lệ chỉ xác nhận một danh tính hoặc client theo issuer; nó không tự chứng minh caller có quyền đọc mọi object, gọi mọi chức năng hay thực hiện mọi chuyển trạng thái nghiệp vụ.
+Within API security, testing must examine both authentication at the gateway/resource server and authorization at the endpoint, object, and workflow layers. A valid token only establishes a caller or client identity according to an issuer; it does not by itself prove the caller is authorized to read every object, call every function, or perform every business state transition.
 
-## 1. Mục tiêu và phạm vi kiểm thử
+## 1. Objectives and Testing Scope
 
-Một kế hoạch kiểm thử nên trả lời được các câu hỏi:
+A test plan should answer the following questions:
 
-- API có từ chối request thiếu credential, credential sai định dạng hoặc credential không hợp lệ không?
-- Token có được xác minh bằng issuer, audience, thuật toán và key đã cấu hình không?
-- Token hết hạn, chưa có hiệu lực, bị thu hồi hoặc dùng sai loại có bị từ chối không?
-- Scope, role, tenant và object authorization có được kiểm tra ở đúng endpoint không?
-- Refresh token có rotation, chống replay và thu hồi session không?
-- API key có được lưu, giới hạn và thu hồi an toàn không?
-- Certificate/mTLS có được xác minh theo chain, identity và trạng thái hiệu lực không?
-- Key rotation có overlap đúng, cập nhật cache và loại bỏ key cũ đúng thời điểm không?
-- Khi key hoặc secret bị compromise, hệ thống có thể chặn credential cũ nhanh và có thể kiểm chứng không?
-- Log, trace, error response và test artifact có tránh lộ token hoặc key không?
+- Does the API reject requests with missing, malformed, or invalid credentials?
+- Are tokens verified against the configured issuer, audience, algorithms, and keys?
+- Are expired, not-yet-valid, revoked, or wrong-type tokens rejected?
+- Are scopes, roles, tenants, and object authorizations enforced on the right endpoints?
+- Do refresh tokens implement rotation, replay resistance, and session revocation?
+- Are API keys stored, scoped, and revoked safely?
+- Are certificates/mTLS verified for chain, identity, and validity status?
+- Does key rotation maintain proper overlap, refresh caches, and remove old keys on schedule?
+- When a key or secret is compromised, can the system block old credentials rapidly and verifiably?
+- Do logs, traces, error responses, and test artifacts avoid leaking tokens or keys?
 
-### 1.1. Phân biệt các khái niệm
+### 1.1. Distinguishing Key Concepts
 
-| Khái niệm | Câu hỏi | Ví dụ |
+| Concept | Question | Example |
 |---|---|---|
-| Authentication | Caller là ai hoặc workload nào? | Xác minh JWT, API key, session hoặc client certificate |
-| Authorization | Caller được làm gì trên resource nào? | Scope, role, tenant/object policy |
-| Token validation | Credential có đúng cấu trúc, chữ ký, issuer, audience và thời hạn? | Kiểm tra JWT access token |
-| Token lifecycle | Credential được cấp, refresh, thu hồi và hết hạn ra sao? | Refresh token rotation |
-| Key management | Key được tạo, lưu, phân phối, xoay vòng và thu hồi thế nào? | JWKS và signing key version |
+| Authentication | Who is the caller or workload? | Verifying JWT, API key, session, or client certificate |
+| Authorization | What may the caller do on which resource? | Scopes, roles, tenant/object policies |
+| Token validation | Does the credential have valid structure, signature, issuer, audience, and lifetime? | Validating a JWT access token |
+| Token lifecycle | How are credentials issued, refreshed, revoked, and expired? | Refresh token rotation |
+| Key management | How are keys generated, stored, distributed, rotated, and revoked? | JWKS and signing key versions |
 
-Một test suite chỉ xác minh token signature là chưa đủ. Nó có thể bỏ sót lỗi phân quyền, token replay, refresh-token reuse, key cache cũ hoặc credential vẫn được chấp nhận sau khi thu hồi.
+A test suite that verifies only token signatures is insufficient. It can miss authorization flaws, token replay, refresh-token reuse, stale key caches, or credentials still accepted after revocation.
 
-## 2. Lập inventory authentication trước khi test
+## 2. Building an Authentication Inventory Before Testing
 
-Liệt kê từng loại endpoint và cơ chế xác thực áp dụng. Không giả định toàn bộ API dùng cùng một loại token.
+Catalog each endpoint category and its applicable authentication mechanism. Never assume the entire API uses a single token type.
 
-| Loại endpoint | Cơ chế thường gặp | Nội dung cần kiểm tra |
+| Endpoint Category | Common Mechanism | What to Check |
 |---|---|---|
-| Public/read-only | Anonymous hoặc API key giới hạn | Rate limit, dữ liệu công khai, không có quyền ghi ngoài chủ đích |
-| User API | OAuth 2.0 access token/JWT hoặc opaque token | Issuer, audience, expiry, scope, user/tenant context |
-| Admin API | User token có role/scope đặc biệt, step-up/MFA | Privilege boundary, session age, audit |
-| Service-to-service | Client credentials, workload identity hoặc mTLS | Client identity, audience, scope, certificate binding |
-| Webhook ingress | HMAC/asymmetric signature, timestamp | Raw body, signature, replay và key rotation |
-| Legacy integration | API key hoặc Basic authentication qua TLS | Key storage, expiry, restriction và migration |
+| Public/read-only | Anonymous or scoped API key | Rate limits, public data only, no unintended write access |
+| User API | OAuth 2.0 access token/JWT or opaque token | Issuer, audience, expiry, scope, user/tenant context |
+| Admin API | User token with privileged role/scope, step-up/MFA | Privilege boundaries, session age, auditing |
+| Service-to-service | Client credentials, workload identity, or mTLS | Client identity, audience, scope, certificate binding |
+| Webhook ingress | HMAC/asymmetric signature, timestamp | Raw body, signature, replay protection, and key rotation |
+| Legacy integration | API key or Basic authentication over TLS | Key storage, expiry, restrictions, and migration |
 
-Với mỗi nhóm, ghi rõ issuer/provider, audience/resource server, thuật toán hoặc loại credential, thời hạn, cơ chế thu hồi, nguồn key, cache policy và owner. Inventory cũng cần chỉ ra endpoint nào được phép anonymous, endpoint nào cần user identity và endpoint nào chỉ nhận workload identity.
+For each group, document issuer/provider, audience/resource server, algorithms or credential types, lifetimes, revocation mechanisms, key sources, cache policies, and owners. The inventory should also identify which endpoints permit anonymous access, which require user identities, and which accept only workload identities.
 
-### 2.1. Xây dựng test principal
+### 2.1. Creating Test Principals
 
-Chuẩn bị các identity kiểm thử đại diện:
+Prepare representative test identities:
 
 - Anonymous caller.
-- User đã xác thực nhưng không có permission.
-- User có quyền đọc nhưng không có quyền ghi.
-- User thuộc tenant A và user thuộc tenant B.
-- Tenant administrator và system administrator.
-- API client chỉ có scope đọc.
-- Workload identity của service A và service B.
-- Credential đã hết hạn, bị thu hồi hoặc thuộc môi trường khác.
+- Authenticated user lacking permissions.
+- User with read permission but no write permission.
+- User in tenant A and user in tenant B.
+- Tenant administrator and system administrator.
+- API client holding read-only scope.
+- Workload identities for service A and service B.
+- Expired, revoked, or cross-environment credentials.
 
-Không dùng tài khoản production thật hoặc token production trong automated test. Tạo identity và key riêng cho môi trường test, có thể tái tạo và thu hồi sau mỗi đợt kiểm thử.
+Never use real production accounts or production tokens in automated tests. Provision dedicated identities and keys for the test environment that can be recreated and revoked after each test run.
 
-## 3. Kiểm thử authentication ở HTTP boundary
+## 3. Testing Authentication at the HTTP Boundary
 
-Kiểm tra các trường hợp request cơ bản trước khi đi sâu vào claim hoặc chữ ký.
+Verify baseline request handling before testing claims or signatures in depth.
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected Result |
 |---|---|
-| Không có Authorization header ở endpoint cần auth | Từ chối theo contract, thường là 401 |
-| Header không có scheme hoặc thiếu credential | Từ chối; không tự suy đoán loại token |
-| Dùng scheme không được hỗ trợ | Từ chối |
-| Bearer token rỗng hoặc chỉ có khoảng trắng | Từ chối |
-| Header bị lặp hoặc có nhiều credential mâu thuẫn | Từ chối theo quy tắc parser rõ ràng |
-| Token bị cắt, thêm ký tự hoặc sai encoding | Từ chối |
-| Credential gửi qua query string | Không chấp nhận nếu contract không cho phép; tránh token trong URL |
-| Token trong cookie ở endpoint chỉ nhận Bearer header | Không tự động coi cookie là credential hợp lệ |
-| Header kích thước quá lớn | Từ chối có giới hạn; không gây tiêu thụ tài nguyên không kiểm soát |
+| Missing `Authorization` header on protected endpoint | Rejected per contract, typically `401` |
+| Header missing scheme or missing credential | Rejected; do not guess token type |
+| Unsupported authentication scheme | Rejected |
+| Empty or whitespace-only Bearer token | Rejected |
+| Duplicate headers or conflicting credentials | Rejected per explicit parser rules |
+| Truncated token, extra characters, or bad encoding | Rejected |
+| Credential sent in query string | Rejected unless explicitly permitted by contract; avoid tokens in URLs |
+| Token in cookie on Bearer-only endpoint | Do not automatically treat cookies as valid credentials |
+| Oversized header | Rejected within bounds; no uncontrolled resource consumption |
 
-Không để parser chọn credential đầu tiên hoặc cuối cùng khi có nhiều Authorization header. Proxy và application phải có cách xử lý nhất quán đối với duplicate header, khoảng trắng, comma và header normalization.
+Do not let parsers silently pick the first or last credential when multiple `Authorization` headers are present. Proxies and applications must handle duplicate headers, whitespace, commas, and header normalization consistently.
 
-### 3.1. Kiểm tra authentication failure không gây side effect
+### 3.1. Verifying Authentication Failures Cause No Side Effects
 
-Với mọi request không xác thực được:
+For every unauthenticated request:
 
-- Không tạo, sửa hoặc xóa domain object.
-- Không enqueue job nghiệp vụ.
-- Không gọi provider bằng credential server-side.
-- Không ghi nhận operation như đã thành công.
-- Không trả dữ liệu riêng tư trong response.
-- Ghi audit/security event ở mức cần thiết, không lưu token nguyên văn.
+- Do not create, modify, or delete domain objects.
+- Do not enqueue business jobs.
+- Do not call providers using server-side credentials.
+- Do not record the operation as successful.
+- Do not return private data in responses.
+- Log audit/security events as required without storing raw tokens.
 
-Kiểm tra cả đường đi qua gateway và đường gọi trực tiếp application nếu kiến trúc có thể để lộ origin. Nếu gateway đã xác thực rồi truyền identity header, application phải xác minh nguồn gateway và không tin header do client tự gửi.
+Test both paths through the gateway and direct calls to the application if the architecture could expose the origin. If the gateway authenticates and forwards identity headers, the application must verify the gateway origin and never trust client-supplied identity headers.
 
-## 4. Kiểm thử JWT access token
+## 4. Testing JWT Access Tokens
 
-JWT thường gồm header, payload và signature. Việc decode payload thành công không có nghĩa token hợp lệ. Resource server phải xác minh chữ ký và các claim bắt buộc theo contract.
+JWTs typically consist of a header, payload, and signature. Successfully decoding the payload does not mean the token is valid. Resource servers must verify signatures and required claims per contract.
 
-### 4.1. Kiểm tra signature và thuật toán
+### 4.1. Verifying Signatures and Algorithms
 
-Tạo test case cho:
+Create test cases for:
 
-- Token có chữ ký hợp lệ bằng key được tin cậy.
-- Token bị sửa một byte ở header, payload hoặc signature.
-- Token ký bằng key không thuộc issuer đã cấu hình.
-- Token dùng thuật toán không nằm trong allowlist.
-- Token dùng thuật toán `none` hoặc thiếu signature khi API yêu cầu chữ ký.
-- Token tạo nhầm kiểu thuật toán đối xứng/bất đối xứng.
-- Token có `kid` không tồn tại.
-- Token có `kid` hợp lệ nhưng key thuộc issuer khác.
-- Token chứa header `jku` hoặc `x5u` trỏ đến URL do attacker kiểm soát.
-- Token có JSON header/payload bất thường, duplicate claim hoặc cấu trúc quá lớn.
+- Token with a valid signature using a trusted key.
+- Token with one byte modified in the header, payload, or signature.
+- Token signed by a key not belonging to the configured issuer.
+- Token using an algorithm outside the allowlist.
+- Token using algorithm `none` or missing a signature when the API requires signatures.
+- Token suffering from symmetric/asymmetric algorithm confusion.
+- Token carrying a nonexistent `kid`.
+- Token carrying a valid `kid` belonging to another issuer's key.
+- Token containing `jku` or `x5u` headers pointing to an attacker-controlled URL.
+- Token with malformed JSON header/payload, duplicate claims, or oversized structure.
 
-Resource server phải pin thuật toán được chấp nhận theo cấu hình tin cậy. Không chọn thuật toán chỉ vì header JWT yêu cầu. `kid` chỉ được dùng để tìm key trong JWKS/keystore của issuer đã cấu hình; không được dùng để tạo đường dẫn file, secret path hoặc URL tùy ý.
+Resource servers must pin accepted algorithms via trusted configuration. Never choose the verification algorithm solely because the JWT header requests it. `kid` must only look up keys within the configured issuer's JWKS/keystore; never use it to construct arbitrary file paths, secret paths, or URLs.
 
-Không tải key từ `jku`/`x5u` do token gửi đến trừ khi protocol và trust model được thiết kế riêng, có allowlist và kiểm soát SSRF chặt chẽ. Với OAuth/OIDC thông thường, JWKS URI phải đến từ cấu hình issuer tin cậy hoặc metadata được xác minh.
+Never fetch keys from `jku`/`x5u` headers inside incoming tokens unless the protocol and trust model are explicitly designed for it with strict allowlists and SSRF controls. In standard OAuth/OIDC, JWKS URIs must come from trusted issuer configuration or verified metadata.
 
-### 4.2. Kiểm tra claim bắt buộc
+### 4.2. Verifying Required Claims
 
-| Claim | Test âm | Kết quả mong đợi |
+| Claim | Negative Test | Expected Result |
 |---|---|---|
-| `iss` | Issuer sai hoặc thiếu khi bắt buộc | Từ chối |
-| `aud` | Audience không chứa API hiện tại | Từ chối |
-| `exp` | Token đã hết hạn | Từ chối sau clock skew được cho phép |
-| `nbf` | Token chưa đến thời điểm hiệu lực | Từ chối |
-| `iat` | Issued-at ở tương lai bất hợp lý | Từ chối theo policy |
-| `sub` | Subject thiếu hoặc sai kiểu khi bắt buộc | Từ chối |
-| `scope`/`scp` | Scope thiếu hoặc sai định dạng | Xác thực có thể thành công, authorization phải từ chối action cần scope |
-| `client_id`/`azp` | Client không được phép | Từ chối theo policy |
-| `jti` | Token có ID bị phát lại khi protocol yêu cầu chống replay | Từ chối hoặc phát hiện duplicate |
-| `typ`/token-use | Dùng ID token thay access token | Từ chối |
+| `iss` | Wrong or missing issuer when required | Rejected |
+| `aud` | Audience omits the current API | Rejected |
+| `exp` | Expired token | Rejected beyond allowed clock skew |
+| `nbf` | Token not yet valid | Rejected |
+| `iat` | Issued-at unreasonably far in the future | Rejected per policy |
+| `sub` | Missing or wrong-type subject when required | Rejected |
+| `scope`/`scp` | Missing or malformed scope | Authentication may succeed; authorization must deny actions requiring the scope |
+| `client_id`/`azp` | Disallowed client | Rejected per policy |
+| `jti` | Replayed token ID when replay protection is required | Rejected or duplicate detected |
+| `typ`/token-use | ID token used instead of access token | Rejected |
 
-Không phải mọi claim đều bắt buộc trong mọi profile JWT. Test phải dựa trên contract của issuer và loại token. Ví dụ, `scope` thường liên quan authorization; token có thể được xác thực nhưng không được phép gọi endpoint yêu cầu scope đó.
+Not every claim is mandatory in every JWT profile. Tests must align with the issuer's contract and token type. For instance, `scope` typically governs authorization; a token may pass authentication yet be denied on endpoints requiring that scope.
 
-### 4.3. Token confusion
+### 4.3. Token Confusion
 
-Một hệ thống có thể phát hành nhiều loại JWT: access token, ID token, password reset token, email verification token hoặc service token. Không để một loại token được dùng thay loại khác chỉ vì cùng được ký bởi một issuer.
+A system may issue multiple JWT types: access tokens, ID tokens, password reset tokens, email verification tokens, or service tokens. Never allow one token type to substitute for another merely because the same issuer signed both.
 
-Kiểm tra:
+Check:
 
-- ID token không được dùng như access token cho API.
-- Password reset token không được dùng để gọi endpoint nghiệp vụ.
-- Token dành cho API A không được dùng cho API B nếu audience khác.
-- Token user không được dùng làm workload identity.
-- Token test/staging không được chấp nhận ở production.
-- Token có claim `token_use` hoặc `typ` không đúng bị từ chối.
+- ID tokens cannot be used as API access tokens.
+- Password reset tokens cannot invoke business endpoints.
+- Tokens intended for API A cannot call API B when audiences differ.
+- User tokens cannot act as workload identities.
+- Test/staging tokens are rejected in production.
+- Tokens with wrong `token_use` or `typ` claims are rejected.
 
-Phân tách issuer, audience, key set hoặc token profile khi cần. Đừng chỉ dựa vào tên claim do client tự cung cấp; claim phải nằm trong token đã được xác minh và được diễn giải theo profile tin cậy.
+Separate issuers, audiences, key sets, or token profiles as needed. Never rely solely on client-supplied claim names; claims must reside inside verified tokens and be interpreted against a trusted profile.
 
-### 4.4. Scope hợp lệ không đồng nghĩa có quyền trên mọi object
+### 4.4. Valid Scope Does Not Imply Access to Every Object
 
-Sau khi token hợp lệ, test authorization riêng:
+Once a token is valid, test authorization independently:
 
-- Token có scope đọc không gọi được endpoint ghi.
-- Token có role tenant admin chỉ tác động object thuộc tenant.
-- Token của user A không đọc được object của user B nếu policy không cho phép.
-- Tenant claim không được dùng nếu membership đã bị thu hồi theo yêu cầu consistency.
-- Thay object ID trong URL/body không vượt qua object-level authorization.
+- Read-scoped tokens cannot call write endpoints.
+- Tenant-admin tokens can act only on objects within their tenant.
+- User A's token cannot read User B's objects unless policy allows.
+- Tenant claims must not be honored if membership was revoked under consistency requirements.
+- Swapping object IDs in URLs/bodies does not bypass object-level authorization.
 
-## 5. Kiểm thử opaque token và token introspection
+## 5. Testing Opaque Tokens and Token Introspection
 
-Opaque token không chứa claim có thể tự xác minh như JWT; resource server thường gọi authorization server/introspection endpoint hoặc dùng gateway có trạng thái xác minh.
+Opaque tokens contain no self-verifiable claims like JWTs; resource servers typically call an authorization server/introspection endpoint or use a stateful validating gateway.
 
-Kiểm tra:
+Check:
 
-- Token active hợp lệ được chấp nhận.
-- Token inactive, expired hoặc revoked bị từ chối.
-- Introspection response thiếu field bắt buộc hoặc sai kiểu bị xử lý an toàn.
-- Introspection endpoint timeout/5xx có fallback đúng policy.
-- Client không thể giả mạo introspection response.
-- Cache introspection có TTL phù hợp và invalidation khi revoke.
-- Token của issuer/client khác không được chấp nhận.
-- Scope/audience/resource được kiểm tra theo endpoint.
+- Valid active tokens are accepted.
+- Inactive, expired, or revoked tokens are rejected.
+- Introspection responses missing required fields or having wrong types are handled safely.
+- Introspection timeouts/5xx responses follow the configured fallback policy.
+- Clients cannot spoof introspection responses.
+- Introspection caches enforce appropriate TTLs and invalidate upon revocation.
+- Tokens from other issuers/clients are rejected.
+- Scopes/audiences/resources are enforced per endpoint.
 
-Nếu introspection service không khả dụng, không tự coi token là active. Có thể dùng kết quả cache còn hạn trong một khoảng thời gian được phê duyệt cho action rủi ro thấp; action nhạy cảm cần fail closed hoặc step-up theo policy. Ghi rõ maximum staleness vì cache dài làm chậm thu hồi.
+If the introspection service is unavailable, never default to treating tokens as active. Approved cached results within validity bounds may be used for low-risk actions; sensitive actions should fail closed or require step-up per policy. Document maximum staleness because long caches delay revocation.
 
-## 6. Kiểm thử access token và refresh token lifecycle
+## 6. Testing Access Token and Refresh Token Lifecycles
 
-Access token thường có thời hạn ngắn để giới hạn tác động khi bị lộ. Refresh token có thời hạn dài hơn và quyền đổi lấy access token mới, vì vậy cần được bảo vệ chặt hơn.
+Access tokens typically have short lifetimes to bound exposure upon compromise. Refresh tokens live longer and carry authority to mint new access tokens, so they require stricter protection.
 
-### 6.1. Access token
+### 6.1. Access Tokens
 
-Kiểm tra:
+Check:
 
-- TTL đúng với profile và môi trường.
-- `exp`, `nbf`, `iat` được xử lý đúng.
-- Token không được chấp nhận trước `nbf` hoặc sau `exp` ngoài clock skew.
-- Token bị thu hồi hoặc session version cũ bị từ chối theo policy.
-- Logout/disable account có hiệu lực theo SLA thu hồi đã công bố.
-- Token có audience khác không dùng được ở API hiện tại.
-- Token không chứa dữ liệu nhạy cảm không cần thiết.
-- Token bị copy sang client hoặc log không được lộ qua response/debug.
+- TTL matches profile and environment.
+- `exp`, `nbf`, and `iat` are handled accurately.
+- Tokens are rejected before `nbf` or past `exp` outside clock skew.
+- Revoked tokens or outdated session versions are rejected per policy.
+- Logout/account disablement takes effect within the published revocation SLA.
+- Tokens with a different audience cannot access the current API.
+- Tokens omit unnecessary sensitive data.
+- Tokens copied to clients or logs are never exposed in responses/debug output.
 
-JWT access token có thể được xác minh offline nên khó thu hồi tức thời nếu không có denylist, session version, introspection hoặc access token ngắn hạn. Hãy kiểm tra hành vi thực tế thay vì giả định logout tự động vô hiệu hóa mọi JWT đã phát hành.
+Because JWT access tokens can be verified offline, immediate revocation is difficult without denylists, session versions, introspection, or short lifetimes. Verify actual behavior rather than assuming logout automatically invalidates all issued JWTs.
 
-### 6.2. Refresh token rotation
+### 6.2. Refresh Token Rotation
 
-Với refresh token rotation, mỗi lần sử dụng hợp lệ sẽ phát hành refresh token mới và vô hiệu hóa token cũ. Điều này giảm rủi ro replay token đã bị đánh cắp.
-
-Test:
-
-1. Refresh token hiện hành đổi được access token mới và refresh token mới.
-2. Refresh token cũ bị từ chối sau khi đã dùng.
-3. Gửi lại refresh token cũ phát hiện reuse theo policy.
-4. Reuse có thể thu hồi toàn bộ token family/session liên quan.
-5. Hai request refresh đồng thời không tạo hai nhánh token hợp lệ ngoài chủ đích.
-6. Refresh token hết hạn hoặc bị revoke không thể tạo access token mới.
-7. Logout/revoke session làm refresh token không còn hiệu lực.
-8. Client mất response sau khi server rotate phải có cách xử lý an toàn, không mở lại token cũ vô thời hạn.
-
-### 6.3. Refresh token reuse detection
-
-Nếu token cũ được dùng lại sau khi rotation, có thể token đã bị sao chép. Server nên ghi security event và áp dụng policy thu hồi phù hợp. Không chỉ trả lỗi rồi tiếp tục chấp nhận token family hiện tại.
-
-Test cả trường hợp retry mạng hợp lệ: client gửi refresh, server rotate thành công nhưng response bị mất. Thiết kế cần xác định có grace window, idempotency hoặc client recovery flow nào được hỗ trợ. Grace window phải hẹp, ràng buộc với client/session và không cho phép attacker replay tùy ý.
-
-### 6.4. Lưu refresh token
-
-Nếu server lưu refresh token, nên lưu hash hoặc verifier phù hợp thay vì token nguyên văn khi kiến trúc cho phép. Gắn token với family/session, client, thời điểm cấp, expiry, trạng thái revoked và thông tin phát hiện reuse. Không log token trong audit hoặc exception.
-
-## 7. Kiểm thử API key
-
-API key thường đại diện cho application/client hoặc tích hợp, không nhất thiết đại diện cho người dùng cuối. Một API key hợp lệ vẫn cần scope, quota, tenant mapping và object policy thích hợp.
-
-Các test:
-
-- Key đúng được chấp nhận trong đúng môi trường.
-- Key sai, thiếu, hết hạn hoặc revoked bị từ chối.
-- Key của tenant A không truy cập dữ liệu tenant B.
-- Key chỉ đọc không thực hiện thao tác ghi.
-- Key bị giới hạn IP/network hoặc endpoint nếu policy yêu cầu.
-- Key cũ bị vô hiệu sau rotation.
-- Key không xuất hiện trong URL, log, trace hoặc error response.
-- Key không được trả lại sau lần tạo ban đầu nếu quy trình yêu cầu one-time reveal.
-- Thay prefix/key ID không làm hệ thống đọc nhầm credential khác.
-
-### 7.1. Lưu trữ API key
-
-API key có entropy cao nên có thể lưu dạng hash/HMAC để so sánh khi nhận request; không cần lưu plaintext để hiển thị lại. Một thiết kế thường dùng:
-
-- Public identifier/prefix để tìm record.
-- Secret portion có entropy đủ cao.
-- Hash hoặc HMAC có server-side pepper được quản lý riêng.
-- Metadata về owner, scope, tenant, created-at, expiry và last-used.
-- Trạng thái active/revoked và version.
-
-Nếu dùng HMAC pepper, bảo vệ pepper trong KMS/secret manager và có kế hoạch rotation. So sánh verifier theo cách phù hợp; không ghi key vào database plaintext chỉ để tiện hiển thị.
-
-### 7.2. API key rotation
-
-Cho phép phát hành key mới, cập nhật client, xác minh sử dụng key mới, rồi thu hồi key cũ. Có thể hỗ trợ một overlap window ngắn với hai key cùng hợp lệ. Theo dõi last-used của từng key để xác nhận không còn client sử dụng key cũ trước khi revoke.
-
-Không giữ key cũ vô thời hạn vì một client chưa được nâng cấp. Nếu buộc phải có overlap dài, cần owner, deadline và alert rõ ràng.
-
-## 8. Kiểm thử mTLS và certificate-based authentication
-
-mTLS xác thực client ở tầng TLS bằng certificate. Với API service-to-service, cần kiểm tra cả certificate chain lẫn identity mà certificate đại diện.
+With refresh token rotation, each valid use issues a new refresh token and invalidates the previous one. This limits replay risk from stolen tokens.
 
 Test:
 
-- Certificate hợp lệ, chain đến CA được tin cậy và đúng SAN/identity được chấp nhận.
-- Certificate tự ký hoặc CA không tin cậy bị từ chối.
-- Certificate hết hạn hoặc chưa đến thời điểm hiệu lực bị từ chối.
-- SAN không khớp service identity bị từ chối.
-- Certificate có EKU/key usage không phù hợp bị từ chối.
-- Certificate bị revoke được xử lý theo CRL/OCSP hoặc cơ chế revocation được triển khai.
-- Certificate của staging không được dùng cho production.
-- Proxy không được giả mạo identity header nếu không có mTLS/workload identity hợp lệ.
+1. A current refresh token exchanges for a new access token and a new refresh token.
+2. The old refresh token is rejected after use.
+3. Resubmitting the old refresh token triggers reuse detection per policy.
+4. Reuse revokes the entire associated token family/session.
+5. Two concurrent refresh requests do not spawn two valid token branches unintentionally.
+6. Expired or revoked refresh tokens cannot mint new access tokens.
+7. Logout/session revocation invalidates refresh tokens.
+8. Clients losing responses after server rotation recover safely without reopening old tokens indefinitely.
 
-### 8.1. Certificate rotation
+### 6.3. Refresh Token Reuse Detection
 
-Quy trình rotation thường gồm:
+If an old token is reused after rotation, the token may have been stolen. The server should emit a security event and enforce appropriate revocation policies—not merely return an error while keeping the active token family alive.
 
-1. Cấp certificate mới với identity/SAN phù hợp.
-2. Cập nhật trust bundle hoặc allowlist nếu CA/issuer thay đổi.
-3. Triển khai certificate mới đến workload.
-4. Xác minh handshake và identity trên tất cả instance/region.
-5. Theo dõi lỗi handshake và traffic dùng certificate cũ.
-6. Thu hồi hoặc ngừng tin certificate cũ sau overlap window.
+Also test legitimate network retries: the client sends a refresh request, the server rotates successfully, yet the response drops. The design must specify whether a grace window, idempotency, or client recovery flow is supported. Any grace window must be narrow, bound to the client/session, and prevent arbitrary attacker replay.
 
-Nếu CA root/intermediate được thay đổi, cần phân phối trust anchor mới trước khi chuyển client certificate. Không tắt peer verification để vượt qua lỗi rotation.
+### 6.4. Storing Refresh Tokens
 
-## 9. Key rotation cho JWT/JWKS
+When storing refresh tokens server-side, store hashes or appropriate verifiers instead of plaintext tokens whenever architecture permits. Associate tokens with family/session, client, issuance time, expiry, revocation status, and reuse-detection metadata. Never log tokens in audits or exceptions.
 
-Key rotation là thay signing key hoặc encryption key theo lịch, khi key gần hết vòng đời hoặc khi có dấu hiệu compromise. Với JWT ký bất đối xứng, issuer giữ private key để ký; resource server thường chỉ cần public key để xác minh.
+## 7. Testing API Keys
 
-### 9.1. Rotation bình thường theo giai đoạn
+API keys typically represent applications/clients or integrations rather than end users. Even a valid API key requires appropriate scopes, quotas, tenant mappings, and object policies.
 
-Quy trình tham khảo:
+Tests:
 
-1. Tạo key pair mới trong KMS/HSM hoặc hệ thống quản lý key.
-2. Công bố public key mới trong JWKS với `kid` mới.
-3. Chờ các resource server refresh JWKS và xác nhận key mới đã được nhận.
-4. Bắt đầu ký token mới bằng private key mới.
-5. Giữ public key cũ trong JWKS trong khoảng overlap.
-6. Chờ token ký bằng key cũ hết hạn theo maximum token lifetime, clock skew, JWKS cache TTL và propagation margin.
-7. Gỡ public key cũ khỏi JWKS.
-8. Xác minh token mới vẫn hợp lệ và token cũ hết hạn bị từ chối.
-9. Lưu audit về key version, actor, thời điểm và kết quả.
+- Valid keys are accepted in their designated environment.
+- Wrong, missing, expired, or revoked keys are rejected.
+- Tenant A's key cannot access Tenant B's data.
+- Read-only keys cannot execute write operations.
+- Keys respect IP/network or endpoint restrictions when required by policy.
+- Old keys become invalid after rotation.
+- Keys never appear in URLs, logs, traces, or error responses.
+- Keys are never returned again after initial creation when one-time reveal is required.
+- Swapping prefixes/key IDs does not cause the system to misread another credential.
 
-Không xóa public key cũ ngay khi bắt đầu ký bằng key mới, vì token cũ còn hợp lệ có thể bị từ chối sớm. Ngược lại, không giữ key cũ lâu hơn cần thiết vì nó kéo dài khả năng chấp nhận token được ký bằng private key cũ.
+### 7.1. Storing API Keys
 
-### 9.2. Tính overlap window
+API keys carry high entropy and can be stored as hashes/HMACs for request verification; plaintext storage for re-display is unnecessary. A common design uses:
 
-Overlap cần đủ cho token hợp lệ đã phát hành trước thời điểm chuyển. Hãy tính từ lần cuối issuer ký token bằng key cũ:
+- A public identifier/prefix for record lookup.
+- A secret portion with sufficient entropy.
+- A hash or HMAC using a separately managed server-side pepper.
+- Metadata for owner, scope, tenant, `created-at`, expiry, and `last-used`.
+- Active/revoked status and version.
+
+If using an HMAC pepper, protect the pepper inside a KMS/secret manager with a rotation plan. Compare verifiers appropriately; never store plaintext keys in databases purely for display convenience.
+
+### 7.2. API Key Rotation
+
+Allow issuing a new key, updating clients, verifying traffic on the new key, and revoking the old key. A short overlap window where both keys remain valid may be supported. Track `last-used` per key to confirm clients have migrated off the old key before revocation.
+
+Never retain old keys indefinitely because a single client has not upgraded. If a long overlap is unavoidable, assign an owner, deadline, and explicit alerts.
+
+## 8. Testing mTLS and Certificate-Based Authentication
+
+mTLS authenticates clients at the TLS layer using certificates. For service-to-service APIs, verify both the certificate chain and the identity represented by the certificate.
+
+Test:
+
+- Valid certificates chaining to a trusted CA with matching SAN/identity are accepted.
+- Self-signed certificates or untrusted CAs are rejected.
+- Expired or not-yet-valid certificates are rejected.
+- SAN mismatches against service identity are rejected.
+- Certificates with inappropriate EKU/key usage are rejected.
+- Revoked certificates are handled per CRL/OCSP or the deployed revocation mechanism.
+- Staging certificates cannot authenticate against production.
+- Proxies cannot spoof identity headers without valid mTLS/workload identity.
+
+### 8.1. Certificate Rotation
+
+A typical rotation workflow includes:
+
+1. Issuing a new certificate with the proper identity/SAN.
+2. Updating trust bundles or allowlists if the CA/issuer changes.
+3. Deploying the new certificate to workloads.
+4. Verifying handshakes and identities across all instances/regions.
+5. Monitoring handshake errors and traffic using the old certificate.
+6. Revoking or distrusting the old certificate after the overlap window.
+
+If root/intermediate CAs change, distribute the new trust anchor before switching client certificates. Never disable peer verification to work around rotation failures.
+
+## 9. Key Rotation for JWT/JWKS
+
+Key rotation replaces signing or encryption keys on schedule, near end-of-life, or upon signs of compromise. With asymmetric JWT signing, the issuer holds the private key to sign; resource servers typically need only the public key to verify.
+
+### 9.1. Planned Phased Rotation
+
+Reference workflow:
+
+1. Generate a new key pair in KMS/HSM or key management system.
+2. Publish the new public key in JWKS with a new `kid`.
+3. Wait for resource servers to refresh JWKS and confirm the new key is loaded.
+4. Begin signing new tokens with the new private key.
+5. Retain the old public key in JWKS during the overlap period.
+6. Wait for tokens signed with the old key to expire, accounting for maximum token lifetime, clock skew, JWKS cache TTL, and propagation margin.
+7. Remove the old public key from JWKS.
+8. Verify new tokens remain valid and expired old tokens are rejected.
+9. Record audit logs for key version, actor, timestamp, and outcome.
+
+Never delete the old public key immediately upon signing with the new key, as valid in-flight tokens will be rejected prematurely. Conversely, do not retain the old key longer than necessary, as it prolongs acceptance of tokens signed by the old private key.
+
+### 9.2. Calculating the Overlap Window
+
+Overlap must cover valid tokens issued right before cutover. Measure from the last moment the issuer signs with the old key:
 
 `overlap >= maximum access-token lifetime + accepted clock skew + JWKS cache/propagation margin`
 
-Đây là cách ước lượng cho rotation bình thường, không phải công thức cố định cho mọi hệ thống. Cần tính thêm thời gian rollout, cache của CDN/proxy, vùng mạng chậm và quy tắc token đặc biệt. Nếu access token có TTL khác nhau theo client, dùng giới hạn lớn nhất được phép.
+This is an estimate for routine rotation, not a universal formula for every system. Account for rollout duration, CDN/proxy caches, slow network regions, and special token rules. If access token TTLs vary by client, use the highest permitted bound.
 
-### 9.3. Kiểm tra JWKS cache
+### 9.3. Testing the JWKS Cache
 
-Resource server thường cache JWKS để tránh gọi issuer cho mỗi request. Kiểm tra:
+Resource servers typically cache JWKS to avoid calling the issuer on every request. Check:
 
-- Cache refresh theo Cache-Control/TTL hoặc policy đã định.
-- Key mới được nhận trong thời gian rollout.
-- Khi gặp `kid` chưa biết, verifier có thể refresh JWKS có giới hạn.
-- Unknown `kid` không gây request storm đến issuer.
-- Cache không giữ public key đã bị thu hồi quá thời hạn cho phép.
-- Nhiều instance/region cập nhật nhất quán.
-- JWKS endpoint timeout/5xx có fallback an toàn.
-- JWKS response sai schema hoặc chứa key trùng `kid` được xử lý an toàn.
+- Cache refreshes per `Cache-Control`/TTL or defined policy.
+- New keys are picked up within rollout timeframes.
+- Upon encountering an unknown `kid`, verifiers perform rate-limited JWKS refreshes.
+- Unknown `kid` values do not trigger request storms against the issuer.
+- Caches do not retain revoked public keys beyond allowed limits.
+- Multiple instances/regions update consistently.
+- JWKS endpoint timeouts/5xx responses fail safely.
+- Malformed JWKS responses or duplicate `kid` entries are handled safely.
 
-Không cho mỗi token có `kid` ngẫu nhiên kích hoạt một lần fetch không giới hạn. Có thể throttle refresh, negative-cache unknown key trong thời gian ngắn và giới hạn concurrency. Negative cache cũng cần TTL ngắn để key mới vừa được publish không bị từ chối quá lâu.
+Never let every token with a random `kid` trigger an unbounded fetch. Throttle refreshes, short-term negative-cache unknown keys, and bound concurrency. Negative caches also need short TTLs so newly published keys are not rejected for too long.
 
-### 9.4. Kiểm tra key selection
+### 9.4. Verifying Key Selection
 
-- `kid` phải được tra cứu trong JWKS của issuer đã cấu hình.
-- Key phải có `kty`, `use`, `key_ops` và thuật toán phù hợp với policy.
-- Không chấp nhận key có mục đích encryption nếu endpoint chỉ xác minh signature.
-- Không chọn key theo URL hoặc filesystem path do token cung cấp.
-- Không chấp nhận key trùng `kid` gây mơ hồ.
-- Không suy đoán thuật toán từ key hoặc header token.
+- `kid` must be looked up inside the configured issuer's JWKS.
+- Keys must match policy on `kty`, `use`, `key_ops`, and algorithm.
+- Reject encryption keys on endpoints performing signature verification.
+- Never select keys from token-supplied URLs or filesystem paths.
+- Reject ambiguous duplicate `kid` keys.
+- Never infer algorithms from keys or token headers.
 
-## 10. Emergency rotation khi signing key bị compromise
+## 10. Emergency Rotation Upon Signing Key Compromise
 
-Rotation bình thường ưu tiên overlap để tránh gián đoạn. Khi private signing key bị lộ, mục tiêu đổi khác: chặn token giả mạo càng sớm càng tốt. Không giữ key bị compromise chỉ để chờ hết TTL.
+Routine rotation prioritizes overlap to avoid disruption. When a private signing key leaks, the priority flips: block forged tokens as quickly as possible. Never keep a compromised key trusted merely to wait out TTLs.
 
-Runbook khẩn cấp cần:
+An emergency runbook must:
 
-1. Xác nhận key ID/version bị ảnh hưởng và phạm vi issuer.
-2. Dừng ký bằng key bị compromise.
-3. Thu hồi hoặc đánh dấu key không còn được tin cậy trong resource server.
-4. Phát hành key pair mới và công bố public key mới.
-5. Invalidate JWKS cache hoặc kích hoạt cơ chế emergency deny theo `kid`.
-6. Thu hồi session/refresh token hoặc token family có nguy cơ.
-7. Đánh giá token đã phát hành trong khoảng thời gian compromise.
-8. Theo dõi các request dùng key ID cũ và từ chối chúng.
-9. Xác minh mọi instance/region đã nhận emergency policy.
-10. Điều tra nguồn lộ key và lưu audit/incident evidence.
+1. Identify the affected key ID/version and issuer scope.
+2. Halt signing with the compromised key.
+3. Revoke or mark the key untrusted in resource servers.
+4. Issue a new key pair and publish the new public key.
+5. Invalidate JWKS caches or activate an emergency deny list by `kid`.
+6. Revoke at-risk sessions/refresh tokens or token families.
+7. Audit tokens issued during the compromise window.
+8. Monitor and reject requests presenting the old key ID.
+9. Verify every instance/region received the emergency policy.
+10. Investigate the leak source and preserve audit/incident evidence.
 
-Nếu attacker có private key, họ có thể ký JWT giả với claim tùy ý. Chỉ xóa key khỏi JWKS không đủ nếu resource server đang giữ cache cũ. Cần cơ chế truyền thay đổi khẩn cấp và xác minh trạng thái thực tế của cache/instance.
+If attackers possess the private key, they can forge JWTs with arbitrary claims. Simply deleting the key from JWKS is insufficient while resource servers hold stale caches. You need rapid emergency propagation and verification of actual cache/instance states.
 
-### 10.1. Key revocation và token revocation là hai việc khác nhau
+### 10.1. Key Revocation and Token Revocation Are Distinct
 
-Thu hồi signing key có thể làm mọi token được ký bằng key đó mất hiệu lực, kể cả token hợp lệ. Thu hồi một session/token cụ thể cần cơ chế khác như token denylist, session version, introspection hoặc refresh-token family revocation.
+Revoking a signing key invalidates all tokens signed by that key, including legitimate ones. Revoking a specific session/token requires separate mechanisms such as token denylists, session versions, introspection, or refresh-token family revocation.
 
-Chọn biện pháp theo phạm vi sự cố:
+Choose controls matching incident scope:
 
-| Sự cố | Biện pháp |
+| Incident | Control |
 |---|---|
-| Một refresh token bị đánh cắp | Revoke token/family và phát hiện reuse |
-| Một user bị khóa | Revoke session/token theo user hoặc kiểm tra account state |
-| API key bị lộ | Revoke key cụ thể và cấp key mới |
-| Một signing private key bị lộ | Emergency key revocation, cache invalidation và đánh giá token đã ký |
-| KMS/HSM hoặc issuer bị xâm nhập | Incident response diện rộng, rotate key, kiểm tra issuer trust và token/session |
+| One stolen refresh token | Revoke token/family and detect reuse |
+| One locked user | Revoke user sessions/tokens or check account state |
+| Leaked API key | Revoke the specific key and issue a new one |
+| Compromised signing private key | Emergency key revocation, cache invalidation, and audit of signed tokens |
+| Compromised KMS/HSM or issuer | Broad incident response, key rotation, and verification of issuer trust and sessions/tokens |
 
-## 11. Clock skew, cache và trạng thái phân tán
+## 11. Clock Skew, Caches, and Distributed State
 
-Token validation phụ thuộc thời gian. Nếu các node lệch đồng hồ, cùng một token có thể hợp lệ ở region này nhưng hết hạn ở region khác.
+Token validation depends on time. If nodes experience clock drift, the same token may be valid in one region and expired in another.
 
-Kiểm thử:
+Test:
 
-- Đồng hồ nhanh/chậm trong giới hạn cho phép.
-- `exp` vừa qua thời điểm hiện tại.
-- `nbf` vừa vượt qua thời điểm hiện tại.
-- Token có `iat` ở tương lai.
-- NTP/time source mất kết nối.
-- Node/region có clock drift khác nhau.
-- JWKS cache refresh chậm.
-- Revocation event bị trễ giữa các region.
+- Clocks ahead/behind within allowed skew bounds.
+- `exp` just past the current timestamp.
+- `nbf` just crossed by the current timestamp.
+- Tokens with future `iat`.
+- Loss of NTP/time synchronization.
+- Nodes/regions with differing clock drift.
+- Delayed JWKS cache refreshes.
+- Delayed revocation event propagation across regions.
 
-Chỉ cho phép clock skew nhỏ, được định nghĩa rõ và giám sát. Không tăng skew lớn để che lỗi đồng bộ thời gian. Các action nhạy cảm cần trạng thái thu hồi mới nhất nên có cơ chế kiểm tra tập trung hoặc fail closed khi dữ liệu quá stale.
+Allow only small, clearly defined, monitored clock skew. Never widen skew broadly to mask time-sync bugs. Sensitive actions requiring up-to-date revocation state should check a central store or fail closed when data is overly stale.
 
-### 11.1. Cache revocation
+### 11.1. Revocation Caching
 
-Nếu resource server cache trạng thái token/session, cần xác định:
+If resource servers cache token/session state, define:
 
-- TTL tối đa.
-- Invalidation khi logout/disable account.
-- Propagation lag giữa các region.
-- Hành vi khi revocation store lỗi.
-- Cách xác minh cache đã nhận key/session revoke.
+- Maximum TTL.
+- Invalidation on logout/account disablement.
+- Inter-region propagation lag.
+- Behavior when the revocation store fails.
+- Verification that caches received key/session revocations.
 
-Test sau khi revoke token: gọi ngay, gọi sau khi cache refresh, gọi qua instance khác và gọi qua region dự phòng. Ghi rõ thời gian tối đa token còn được chấp nhận sau revoke; đây là một security SLO cần được thống nhất.
+Test immediately after token revocation, after cache refresh, across different instances, and across failover regions. Document the maximum duration a token remains accepted post-revocation; this is a security SLO requiring agreement.
 
-## 12. Kiểm thử authorization sau authentication
+## 12. Testing Authorization After Authentication
 
-Một token hợp lệ không đồng nghĩa mọi request đều được phép. Với mỗi endpoint, test riêng:
+A valid token does not imply every request is allowed. For each endpoint, test separately:
 
-- Principal không có function permission.
-- Scope chỉ đọc gọi endpoint ghi.
-- User thuộc tenant A thay ID sang object tenant B.
-- User bị thu hồi membership nhưng token cũ vẫn còn hạn.
-- Role thay đổi trong khi access token cũ còn hiệu lực.
-- API client gọi endpoint dành cho user hoặc ngược lại.
-- Token có claim tenant không còn khớp membership hiện tại.
-- Workflow state không cho phép action dù caller có role.
+- Principal lacking function permission.
+- Read-only scope calling a write endpoint.
+- Tenant A user swapping an ID to Tenant B's object.
+- User whose membership was revoked while an old token remains unexpired.
+- Role changes while an existing access token remains valid.
+- API client calling a user-only endpoint or vice versa.
+- Token carrying a tenant claim no longer matching current membership.
+- Workflow state disallowing the action despite caller role.
 
-Nếu role/permission nằm trong JWT, cần quyết định chấp nhận độ trễ cập nhật đến hết TTL hay có session version/introspection. Không mặc định claim trong token luôn phản ánh trạng thái mới nhất.
+If roles/permissions reside inside JWTs, decide whether staleness up to TTL expiry is acceptable or whether session versions/introspection are required. Never assume claims in a token always reflect current state.
 
-## 13. Kiểm thử trong Spring Security
+## 13. Testing in Spring Security
 
-Spring Security cung cấp test support để kiểm tra authentication context và authorization rule. Cần hiểu mỗi cách test đang xác minh lớp nào.
+Spring Security provides test support for verifying authentication contexts and authorization rules. Understand which layer each test actually exercises.
 
-### 13.1. Mock JWT cho authorization test
+### 13.1. Mock JWT for Authorization Tests
 
-Ví dụ dùng MockMvc:
+Example using MockMvc:
 
 ~~~java
 mockMvc.perform(get("/api/invoices")
@@ -431,178 +431,178 @@ mockMvc.perform(post("/api/invoices")
     .andExpect(status().isForbidden());
 ~~~
 
-Test này hữu ích để xác minh endpoint mapping và authorization dựa trên authorities. Tuy nhiên, request post-processor `jwt()` tạo authentication cho test; nó không kiểm tra chữ ký JWT thật, JWKS, issuer hoặc key rotation. Không dùng nó làm bằng chứng rằng cryptographic validation hoạt động.
+This test is useful for verifying endpoint mappings and authority-based authorization. However, the `jwt()` request post-processor injects a test authentication directly; it does not test real JWT signatures, JWKS, issuers, or key rotation. Never treat it as proof that cryptographic validation works.
 
-### 13.2. Test JWT signature thực
+### 13.2. Testing Real JWT Signatures
 
-Với test tích hợp decoder/resource server:
+For decoder/resource server integration tests:
 
-- Tạo RSA/EC test key pair riêng trong test.
-- Ký JWT bằng private test key.
-- Cấu hình decoder chỉ tin public test key/JWKS test.
-- Gửi token qua HTTP Authorization header thực.
-- Thay payload sau khi ký và xác nhận bị từ chối.
-- Ký token bằng key khác và xác nhận bị từ chối.
-- Thay issuer/audience/expiry và xác nhận validator từ chối.
-- Cập nhật JWKS test endpoint để mô phỏng rotation và cache refresh.
+- Generate dedicated RSA/EC test key pairs inside the test.
+- Sign JWTs using the test private key.
+- Configure the decoder to trust only the test public key/test JWKS.
+- Send tokens via real HTTP `Authorization` headers.
+- Tamper with the payload post-signing and verify rejection.
+- Sign tokens with a different key and verify rejection.
+- Alter issuer/audience/expiry and verify the validator rejects them.
+- Update the test JWKS endpoint to simulate rotation and cache refresh.
 
-Không dùng private key production hoặc gọi JWKS production trong CI. Có thể dùng mock JWKS server nội bộ hoặc test fixture deterministic.
+Never use production private keys or query production JWKS in CI. Use an internal mock JWKS server or deterministic test fixtures.
 
-### 13.3. Test AuthenticationEntryPoint và error response
+### 13.3. Testing AuthenticationEntryPoint and Error Responses
 
-Xác minh:
+Verify:
 
-- Token thiếu/sai/hết hạn trả status theo contract.
-- Bearer challenge được giữ nguyên qua gateway.
-- Response không chứa raw token hoặc exception chi tiết.
-- Authentication failure không bị chuyển thành 403 một cách nhầm lẫn.
-- Authorization denial trả status phù hợp nhưng không lộ object ngoài tenant.
+- Missing/invalid/expired tokens return statuses per contract.
+- Bearer challenges are preserved through gateways.
+- Responses omit raw tokens or detailed exceptions.
+- Authentication failures are not mistakenly converted into `403`.
+- Authorization denials return appropriate statuses without leaking cross-tenant objects.
 
-### 13.4. Test API key và mTLS
+### 13.4. Testing API Keys and mTLS
 
-MockMvc đơn thuần không xác minh TLS handshake. Với mTLS, cần integration test ở server/proxy thực hoặc test harness có client certificate để kiểm tra trust chain, SAN, expiry và revocation. API key cần test qua filter thực tế với key hash trong test store, bao gồm rotation và revoke.
+MockMvc alone does not verify TLS handshakes. For mTLS, run integration tests against a real server/proxy or test harness with client certificates to verify trust chains, SANs, expiry, and revocation. API keys must be tested through the actual filter against hashed keys in a test store, including rotation and revocation.
 
-## 14. Ma trận test tổng hợp
+## 14. Comprehensive Test Matrix
 
-| Nhóm | Test case | Kết quả mong đợi |
+| Category | Test Case | Expected Result |
 |---|---|---|
-| HTTP authentication | Missing/malformed/duplicate credential | Bị từ chối rõ ràng |
-| JWT signature | Modified payload/signature | Bị từ chối |
-| Algorithm | `none`, algorithm ngoài allowlist, key-type confusion | Bị từ chối |
-| Issuer/audience | Issuer/audience sai | Bị từ chối |
-| Time claims | Expired, future `nbf`/`iat` | Bị từ chối theo skew policy |
-| Token type | ID token hoặc reset token gọi API | Bị từ chối |
-| Scope | Token hợp lệ thiếu scope | Authentication thành công, authorization từ chối |
-| Opaque token | Inactive/revoked/introspection timeout | Không mặc định active |
-| Refresh | Refresh token reuse/concurrent refresh | Phát hiện replay, không tạo nhiều family hợp lệ |
-| API key | Wrong/expired/revoked/cross-tenant | Bị từ chối |
-| mTLS | Wrong CA/SAN/expired/revoked certificate | Handshake hoặc authentication bị từ chối |
-| JWKS rotation | New key publish, old key overlap, old key removal | Token mới hợp lệ, token cũ hợp lệ đúng cửa sổ |
-| JWKS failure | Timeout, malformed response, unknown `kid` flood | Không fail open; refresh có giới hạn |
-| Emergency revoke | Compromised `kid` và stale cache | Token ký bằng key bị chặn trong SLA |
-| Clock | Drift giữa instance/region | Quyết định nhất quán theo skew policy |
-| Authorization | BOLA, role/scope, stale membership | Không truy cập ngoài quyền |
-| Logging | Token/key trong exception/trace | Không có credential plaintext |
+| HTTP authentication | Missing/malformed/duplicate credentials | Explicitly rejected |
+| JWT signature | Modified payload/signature | Rejected |
+| Algorithm | `none`, disallowed algorithm, key-type confusion | Rejected |
+| Issuer/audience | Wrong issuer/audience | Rejected |
+| Time claims | Expired, future `nbf`/`iat` | Rejected per skew policy |
+| Token type | ID token or reset token calling API | Rejected |
+| Scope | Valid token lacking scope | Authentication succeeds, authorization denies |
+| Opaque token | Inactive/revoked/introspection timeout | Does not default to active |
+| Refresh | Refresh token reuse/concurrent refresh | Replay detected, no multiple valid families created |
+| API key | Wrong/expired/revoked/cross-tenant | Rejected |
+| mTLS | Wrong CA/SAN/expired/revoked certificate | Handshake or authentication rejected |
+| JWKS rotation | New key published, old key overlap, old key removed | New tokens valid, old tokens valid only within window |
+| JWKS failure | Timeout, malformed response, unknown `kid` flood | Does not fail open; bounded refreshes |
+| Emergency revoke | Compromised `kid` and stale cache | Tokens signed by key blocked within SLA |
+| Clock | Drift across instances/regions | Consistent decisions per skew policy |
+| Authorization | BOLA, role/scope, stale membership | No unauthorized access |
+| Logging | Tokens/keys in exceptions/traces | No plaintext credentials |
 
-## 15. Kiểm thử hiệu năng và khả năng chịu lỗi
+## 15. Testing Performance and Fault Tolerance
 
-Authentication và key management nằm trên đường đi của request nên cần kiểm tra cả độ trễ và khả năng chịu lỗi:
+Authentication and key management sit on the request path, so verify both latency and resilience:
 
-- JWKS refresh không xảy ra trên mọi request.
-- Unknown `kid` không tạo request storm.
-- Introspection cache giảm latency nhưng không vượt maximum staleness.
-- Secret manager/KMS outage không làm resource server tự chấp nhận token.
-- Rotation nhiều key không làm verifier tải key không giới hạn.
-- Token quá lớn bị giới hạn trước khi parse tốn tài nguyên.
-- Certificate chain quá sâu hoặc bất thường không gây CPU exhaustion.
-- Concurrent refresh không tạo race condition.
-- Revocation event được phân phối trong thời gian mục tiêu.
+- JWKS refreshes do not occur on every request.
+- Unknown `kid` values do not trigger request storms.
+- Introspection caches reduce latency without exceeding maximum staleness.
+- Secret manager/KMS outages do not cause resource servers to accept tokens unconditionally.
+- Rotating multiple keys does not cause verifiers to load unbounded keys.
+- Oversized tokens are bounded before expensive parsing.
+- Deep or malformed certificate chains do not cause CPU exhaustion.
+- Concurrent refreshes do not create race conditions.
+- Revocation events propagate within target timeframes.
 
-Đặt timeout, connection pool, retry budget và circuit breaker cho JWKS/introspection/KMS dependency. Không retry vô hạn hoặc chuyển sang chế độ bỏ qua chữ ký khi dependency lỗi.
+Configure timeouts, connection pools, retry budgets, and circuit breakers for JWKS/introspection/KMS dependencies. Never retry infinitely or fall back to skipping signature verification when dependencies fail.
 
-## 16. Audit, logging và monitoring
+## 16. Auditing, Logging, and Monitoring
 
-Theo dõi:
+Monitor:
 
-- Authentication success/failure theo issuer, client và endpoint template.
-- Token validation reason code ở mức không tiết lộ dữ liệu nhạy cảm.
-- Unknown `kid`, JWKS fetch, cache age và refresh failure.
-- Token expired/issuer/audience mismatch.
-- Refresh token reuse và family revocation.
-- API key created/rotated/revoked và last-used.
-- Certificate expiry, handshake failure và trust bundle version.
-- Signing key version, rotation event và propagation lag.
+- Authentication successes/failures by issuer, client, and endpoint template.
+- Token validation reason codes without disclosing sensitive data.
+- Unknown `kid`, JWKS fetches, cache age, and refresh failures.
+- Expired token and issuer/audience mismatches.
+- Refresh token reuse and family revocations.
+- API key creation/rotation/revocation and `last-used`.
+- Certificate expiries, handshake failures, and trust bundle versions.
+- Signing key versions, rotation events, and propagation lag.
 - Emergency denylist/cache invalidation status.
-- Authorization denial và access attempt cross-tenant.
+- Authorization denials and cross-tenant access attempts.
 
-Không ghi access token, refresh token, API key, private key hoặc toàn bộ Authorization header. Nếu cần correlation, ghi token ID/jti đã giả danh hóa hoặc fingerprint an toàn theo policy, không ghi credential gốc. Audit key management cần actor, key ID/version, action, thời điểm, approval/change reference và kết quả.
+Never log access tokens, refresh tokens, API keys, private keys, or full `Authorization` headers. When correlation is needed, log pseudonymized token IDs/`jti` or safe policy-compliant fingerprints rather than raw credentials. Key management audits must record actor, key ID/version, timestamp, approval/change reference, and outcome.
 
-### 16.1. Alert cần có
+### 16.1. Required Alerts
 
-- Token được ký bằng `kid` không còn được tin cậy.
-- Unknown `kid` tăng bất thường.
-- JWKS cache vượt maximum staleness.
-- Resource server không nhận key version mới.
-- Refresh token reuse vượt baseline.
-- API key cũ vẫn được dùng sau rotation deadline.
-- Certificate sắp hết hạn hoặc bị revoke nhưng vẫn xuất hiện traffic.
-- Một issuer đột ngột có audience mismatch tăng mạnh.
-- Emergency revoke chưa lan đến mọi instance/region.
-- Authentication failure tăng sau deployment hoặc config change.
+- Tokens signed with an untrusted `kid`.
+- Unusual spikes in unknown `kid` values.
+- JWKS cache exceeding maximum staleness.
+- Resource servers failing to pick up a new key version.
+- Refresh token reuse exceeding baseline.
+- Old API keys still used past rotation deadlines.
+- Certificates nearing expiry or revoked yet still sending traffic.
+- Sudden surge in audience mismatches from an issuer.
+- Emergency revocations failing to reach all instances/regions.
+- Authentication failures spiking after deployments or config changes.
 
-## 17. Quy trình kiểm thử key rotation
+## 17. Key Rotation Testing Procedures
 
-### 17.1. Rotation định kỳ
+### 17.1. Routine Rotation
 
-1. Dùng test issuer và key pair mới.
-2. Publish public key mới vào JWKS.
-3. Xác nhận tất cả verifier nhận key mới.
-4. Phát token mới bằng key mới.
-5. Xác nhận token mới hợp lệ ở mọi instance/region.
-6. Xác nhận token cũ vẫn hợp lệ trong overlap.
-7. Chờ token cũ hết hạn cộng skew/cache margin.
-8. Remove key cũ khỏi JWKS.
-9. Xác nhận token cũ bị từ chối sau khi cache cập nhật.
-10. Xác nhận token mới vẫn hợp lệ và audit đầy đủ.
+1. Use a test issuer and new key pair.
+2. Publish the new public key to JWKS.
+3. Confirm all verifiers load the new key.
+4. Mint new tokens using the new key.
+5. Confirm new tokens validate across all instances/regions.
+6. Confirm old tokens remain valid during overlap.
+7. Wait for old tokens to expire plus skew/cache margins.
+8. Remove the old key from JWKS.
+9. Confirm old tokens are rejected after caches refresh.
+10. Confirm new tokens stay valid and audit logs are complete.
 
-### 17.2. Rotation khi compromise
+### 17.2. Compromise Rotation
 
-1. Đánh dấu key cũ compromised trong test environment.
-2. Ngừng ký bằng key cũ.
-3. Kích hoạt emergency deny theo `kid`.
-4. Invalidate JWKS cache trên các verifier.
-5. Publish key mới và chuyển issuer.
-6. Gọi API qua mọi instance/region bằng token ký key cũ.
-7. Xác nhận token cũ bị từ chối trong SLA.
-8. Xác nhận token mới được chấp nhận.
-9. Thu hồi session/refresh token liên quan theo incident policy.
-10. Kiểm tra log/audit không chứa private key hoặc token plaintext.
+1. Mark the old key compromised in the test environment.
+2. Stop signing with the old key.
+3. Activate emergency deny by `kid`.
+4. Invalidate JWKS caches on verifiers.
+5. Publish the new key and switch the issuer.
+6. Call the API across all instances/regions using tokens signed by the old key.
+7. Confirm old tokens are rejected within SLA.
+8. Confirm new tokens are accepted.
+9. Revoke related sessions/refresh tokens per incident policy.
+10. Verify logs/audits contain no private keys or plaintext tokens.
 
-Không dùng overlap thông thường trong bài test compromise nếu điều đó khiến key đã lộ tiếp tục được tin cậy.
+Do not use normal overlap periods in compromise tests if doing so keeps a leaked key trusted.
 
-## 18. Những sai lầm thường gặp
+## 18. Common Mistakes
 
-- **Chỉ decode JWT:** payload đọc được nhưng chữ ký/claim chưa được xác minh.
-- **Tin thuật toán trong header:** attacker có thể khai thác algorithm confusion.
-- **Tin `kid` hoặc URL trong token:** có thể tạo key lookup ngoài trust boundary hoặc SSRF.
-- **Không kiểm tra audience:** token dành cho service khác được chấp nhận.
-- **Dùng ID token làm access token:** token confusion giữa các protocol.
-- **Không kiểm tra expiry/nbf/clock skew:** token hết hạn hoặc chưa hiệu lực vẫn được dùng.
-- **Dựa hoàn toàn vào JWT offline:** logout/disable account không thu hồi token ngay.
-- **Không rotate refresh token:** refresh token bị đánh cắp có thể tái sử dụng lâu dài.
-- **Không phát hiện refresh-token reuse:** bỏ qua dấu hiệu replay.
-- **Giữ API key plaintext:** database/log bị lộ làm lộ credential trực tiếp.
-- **Chia sẻ key giữa môi trường:** token staging có thể được chấp nhận ở production.
-- **Xóa public key quá sớm:** token hợp lệ đang lưu hành bị từ chối.
-- **Giữ public key compromise quá lâu:** token giả mạo tiếp tục được chấp nhận.
-- **JWKS cache không có giới hạn:** key cũ được tin vô thời hạn.
-- **Unknown `kid` gây fetch vô hạn:** attacker tạo tải lên issuer.
-- **Chỉ dùng Mock JWT test:** không kiểm tra signature, JWKS hoặc rotation thật.
-- **Không test mọi region:** một số instance vẫn giữ key hoặc revocation state cũ.
-- **Log Authorization header:** token bị lộ trong hệ thống quan sát.
+- **Decoding JWTs only:** payload reads fine while signatures/claims go unverified.
+- **Trusting the algorithm in the header:** attackers can exploit algorithm confusion.
+- **Trusting `kid` or URLs in tokens:** can trigger out-of-boundary key lookups or SSRF.
+- **Skipping audience checks:** tokens issued for another service get accepted.
+- **Using ID tokens as access tokens:** protocol token confusion.
+- **Skipping expiry/`nbf`/clock skew checks:** expired or future tokens are accepted.
+- **Relying purely on offline JWTs:** logout/account disablement does not revoke tokens immediately.
+- **Not rotating refresh tokens:** stolen refresh tokens can be replayed long-term.
+- **Not detecting refresh-token reuse:** misses signs of replay.
+- **Storing API keys in plaintext:** database/log leaks expose credentials directly.
+- **Sharing keys across environments:** staging tokens may be accepted in production.
+- **Deleting public keys too early:** valid in-flight tokens fail.
+- **Keeping compromised public keys too long:** forged tokens remain accepted.
+- **Unbounded JWKS caches:** old keys remain trusted indefinitely.
+- **Unknown `kid` causing unbounded fetches:** attackers overload the issuer.
+- **Testing only with mock JWTs:** leaves signatures, JWKS, and rotation untested.
+- **Not testing every region:** some instances retain stale keys or revocation state.
+- **Logging `Authorization` headers:** tokens leak into observability platforms.
 
-## 19. Checklist trước khi phát hành
+## 19. Pre-Release Checklist
 
-- [ ] Inventory endpoint và authentication mechanism đã được lập.
-- [ ] Test missing, malformed, duplicate và credential sai.
-- [ ] JWT signature được xác minh bằng thuật toán allowlist.
-- [ ] Issuer, audience, expiry, not-before và token type được kiểm tra.
-- [ ] `kid` chỉ lookup trong key set của issuer tin cậy; không dùng URL tùy ý từ token.
-- [ ] Test ID token/access token confusion và cross-environment token.
-- [ ] Scope/function/object/tenant authorization được test riêng.
-- [ ] Opaque token introspection có timeout, cache TTL và fail-safe rõ ràng.
-- [ ] Refresh token rotation, reuse detection, concurrent refresh và logout được test.
-- [ ] API key lưu verifier/hash, có scope, owner, expiry, rotation và revoke.
-- [ ] mTLS kiểm tra chain, SAN, EKU, expiry và revocation.
-- [ ] JWKS key mới được publish trước khi bắt đầu ký token mới.
-- [ ] Overlap tính đến token TTL, clock skew, JWKS cache và propagation.
-- [ ] Key cũ bị gỡ sau cửa sổ hợp lệ; compromise dùng emergency revoke riêng.
-- [ ] JWKS unknown `kid`, cache invalidation và multi-region propagation được test.
-- [ ] Clock skew và revocation propagation có giới hạn được giám sát.
-- [ ] Test thực tế qua decoder/gateway; phân biệt test mock authorization với crypto integration test.
-- [ ] Không dùng production key/token trong CI hoặc test fixture.
-- [ ] Log/trace/error không chứa token, API key hoặc private key.
-- [ ] Có audit và alert cho key rotation, refresh reuse, key compromise và stale cache.
-- [ ] Có runbook định kỳ và khẩn cấp, bao gồm xác minh mọi instance đã nhận policy.
+- [ ] Endpoint and authentication mechanism inventory is complete.
+- [ ] Missing, malformed, duplicate, and invalid credentials are tested.
+- [ ] JWT signatures are verified against an algorithm allowlist.
+- [ ] Issuer, audience, expiry, not-before, and token type are enforced.
+- [ ] `kid` lookups are restricted to the trusted issuer's key set without arbitrary token URLs.
+- [ ] ID token/access token confusion and cross-environment tokens are tested.
+- [ ] Scope/function/object/tenant authorizations are tested separately.
+- [ ] Opaque token introspection defines clear timeouts, cache TTLs, and fail-safe behavior.
+- [ ] Refresh token rotation, reuse detection, concurrent refreshes, and logout are tested.
+- [ ] API keys store verifiers/hashes with scopes, owners, expiries, rotation, and revocation.
+- [ ] mTLS verifies chain, SAN, EKU, expiry, and revocation.
+- [ ] New JWKS keys are published before signing new tokens.
+- [ ] Overlap accounts for token TTL, clock skew, JWKS cache, and propagation.
+- [ ] Old keys are removed after the valid window; compromises follow emergency revocation.
+- [ ] JWKS unknown `kid`, cache invalidation, and multi-region propagation are tested.
+- [ ] Clock skew and revocation propagation are bounded and monitored.
+- [ ] Real tests run through decoders/gateways; mock authorization tests are distinct from crypto integration tests.
+- [ ] Production keys/tokens are excluded from CI and test fixtures.
+- [ ] Logs/traces/errors exclude tokens, API keys, and private keys.
+- [ ] Audits and alerts cover key rotation, refresh reuse, key compromise, and stale caches.
+- [ ] Routine and emergency runbooks exist, including verifying policy rollout across all instances.
 
-Kiểm thử authentication, token và key rotation phải chứng minh cả hai trạng thái: credential hợp lệ tiếp tục hoạt động trong giới hạn đã định, còn credential sai, hết hạn, bị thu hồi hoặc được ký bằng key không còn tin cậy đều bị từ chối. Khi test bao phủ HTTP boundary, token profile, refresh/replay, API key, mTLS, JWKS cache, rotation bình thường và emergency revocation, API sẽ có bằng chứng tốt hơn rằng danh tính và trust key được duy trì an toàn trong suốt vòng đời.
+Testing authentication, tokens, and key rotation must prove both sides: legitimate credentials continue working within defined bounds, while invalid, expired, revoked, or untrusted-key credentials are rejected. When tests cover HTTP boundaries, token profiles, refresh/replay, API keys, mTLS, JWKS caches, routine rotation, and emergency revocation, the API achieves stronger assurance that identities and trust keys remain secure across their entire lifecycle.

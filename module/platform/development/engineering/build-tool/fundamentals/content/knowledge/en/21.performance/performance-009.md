@@ -1,409 +1,409 @@
-# Đánh giá cải tiến hiệu năng cùng độ ổn định và tính đúng
+# Evaluating Performance Improvements Alongside Stability and Correctness
 
-Một thay đổi trong build script có thể làm build nhanh hơn nhưng vẫn là một thay đổi xấu nếu nó khiến output sai, bỏ qua kiểm tra cần thiết hoặc làm kết quả lúc đúng lúc sai. Ví dụ, bật chạy song song có thể rút ngắn thời gian build nhưng tạo race condition giữa các task; dùng build cache có thể giảm thời gian biên dịch nhưng trả lại output cũ nếu task khai báo thiếu input; bỏ integration test có thể làm pipeline nhanh hơn nhưng giảm khả năng phát hiện lỗi.
+A change in a build script can make builds faster yet still be a bad change if it produces wrong outputs, skips required checks, or yields intermittent pass/fail results. For example, enabling parallel execution can cut build time while introducing race conditions across tasks; enabling the build cache can reduce compile time while returning stale outputs if a task under-declares inputs; skipping integration tests can speed up a pipeline while reducing defect detection.
 
-Vì vậy, đánh giá một cải tiến hiệu năng cần xem xét đồng thời ba khía cạnh:
+Therefore, evaluating a performance improvement requires examining three dimensions together:
 
-- **Hiệu năng:** build hoặc ứng dụng hoàn thành nhanh hơn, dùng ít CPU/RAM/I/O hơn, hoặc xử lý được nhiều công việc hơn.
-- **Độ ổn định:** kết quả và thời gian thực hiện không dao động bất thường; build không phát sinh lỗi ngẫu nhiên, race condition hoặc phụ thuộc trạng thái máy.
-- **Tính đúng:** output, hành vi và các kiểm tra bắt buộc vẫn đáp ứng yêu cầu sau khi tối ưu.
+- **Performance:** the build or application finishes faster, uses less CPU/RAM/I/O, or handles more work.
+- **Stability:** results and execution times do not fluctuate abnormally; the build does not develop random failures, race conditions, or machine-state dependencies.
+- **Correctness:** outputs, behaviors, and mandatory checks still satisfy requirements after optimization.
 
-Không nên chấp nhận một cải tiến chỉ vì một lần chạy nhanh hơn. Cần có baseline, phép đo lặp lại, so sánh trong điều kiện tương đương và bằng chứng rằng tính đúng cùng độ ổn định vẫn được giữ.
+Do not accept an optimization solely because one run was faster. You need a baseline, repeated measurements, equivalent comparison conditions, and evidence that both correctness and stability remain intact.
 
-## 1. Phân biệt hiệu năng build và hiệu năng ứng dụng
+## 1. Distinguishing Build Performance and Application Performance
 
-Trong một dự án Java, từ “hiệu năng” có thể nói đến hai đối tượng khác nhau.
+In a Java project, the word "performance" can refer to two different targets.
 
-**Hiệu năng build** là thời gian và tài nguyên mà Gradle/Maven sử dụng để biên dịch, kiểm thử, đóng gói và tạo artifact. Ví dụ: thời gian `compileJava`, thời gian cấu hình Gradle, số task được khôi phục từ cache, hoặc tổng thời gian CI.
+**Build performance** is the time and resources Gradle/Maven consumes to compile, test, package, and produce artifacts. Examples: `compileJava` duration, Gradle configuration time, tasks restored from cache, or total CI duration.
 
-**Hiệu năng ứng dụng** là tốc độ và mức tiêu thụ tài nguyên khi chương trình đã chạy. Ví dụ: latency của API, throughput, thời gian khởi động JVM, CPU/RAM của service hoặc thời gian truy vấn database.
+**Application performance** is the speed and resource consumption of the running program. Examples: API latency, throughput, JVM startup time, service CPU/RAM, or database query duration.
 
-Hai loại có thể liên quan nhưng không thay thế nhau. Build nhanh hơn không chứng minh ứng dụng chạy nhanh hơn; tối ưu code runtime không nhất thiết làm build nhanh hơn.
+The two can relate, yet neither substitutes for the other. A faster build does not prove the application runs faster; optimizing runtime code does not necessarily speed up the build.
 
-| Đối tượng | Câu hỏi đo lường | Chỉ số thường dùng |
+| Target | Measurement Question | Common Metrics |
 |---|---|---|
-| Build | Mất bao lâu để tạo artifact và chạy verification? | Wall-clock time, task duration, configuration time |
-| Incremental build | Thay đổi nhỏ cần chạy lại bao nhiêu công việc? | Thời gian sau thay đổi, số task `UP-TO-DATE`/`FROM-CACHE` |
-| CI pipeline | Một commit cần bao lâu để có kết quả? | Job duration, queue time, cache hit, retry/failure rate |
-| Ứng dụng | Một request mất bao lâu và hệ thống xử lý được bao nhiêu request? | Latency p50/p95/p99, throughput, error rate |
-| Tài nguyên | Build hoặc ứng dụng dùng bao nhiêu tài nguyên? | CPU, peak memory, GC, disk/network I/O |
+| Build | How long does it take to produce artifacts and run verification? | Wall-clock time, task duration, configuration time |
+| Incremental build | How much work must re-run after a small change? | Duration after edit, `UP-TO-DATE`/`FROM-CACHE` task counts |
+| CI pipeline | How long until a commit gets a result? | Job duration, queue time, cache hits, retry/failure rate |
+| Application | How long does one request take and how many requests can the system handle? | Latency p50/p95/p99, throughput, error rate |
+| Resources | How many resources do the build or application consume? | CPU, peak memory, GC, disk/network I/O |
 
-Trước khi thử tối ưu, hãy xác định đúng đối tượng. Nếu mục tiêu là rút ngắn vòng phản hồi của lập trình viên, cần đo incremental build và test feedback. Nếu mục tiêu là giảm thời gian phát hành, cần đo toàn bộ CI pipeline và các bước verification/release.
+Before attempting optimizations, identify the right target. If the goal is shortening developer feedback loops, measure incremental builds and test feedback. If the goal is shortening release cycles, measure the entire CI pipeline and verification/release steps.
 
-## 2. Ba điều kiện để một cải tiến được xem là thành công
+## 2. Three Conditions for a Successful Improvement
 
-Một cải tiến chỉ nên được chấp nhận khi đồng thời đạt các điều kiện cần thiết.
+An improvement should be accepted only when all required conditions are met simultaneously.
 
-| Điều kiện | Bằng chứng cần có | Ví dụ không đạt |
+| Condition | Required Evidence | Failing Example |
 |---|---|---|
-| Nhanh hơn hoặc tiết kiệm tài nguyên hơn | Phép đo so sánh với baseline trong điều kiện tương đương | Một lần chạy nhanh hơn do cache nóng tình cờ |
-| Ổn định | Nhiều lần chạy có độ dao động chấp nhận được, không có lỗi ngẫu nhiên | Task song song lúc pass lúc fail |
-| Đúng | Test, output, artifact và hợp đồng build vẫn hợp lệ | Bỏ integration test khiến build nhanh nhưng lỗi không còn bị phát hiện |
+| Faster or more resource-efficient | Comparative measurement against baseline under equivalent conditions | A single run looks faster due to an accidentally warm cache |
+| Stable | Multiple runs show acceptable variance with no intermittent errors | Parallel tasks intermittently pass and fail |
+| Correct | Tests, outputs, artifacts, and build contracts remain valid | Dropping integration tests speeds up builds while hiding bugs |
 
-Ví dụ, một task code generation giảm thời gian từ 40 giây xuống 8 giây. Nếu task mới không khai báo schema là input, khi schema đổi Gradle có thể dùng output cũ. Con số thời gian tốt hơn nhưng kết quả không đúng; cải tiến đó không thể chấp nhận.
+For example, a code generation task drops from 40 seconds to 8 seconds. If the new task fails to declare its schema as an input, Gradle may reuse stale outputs when the schema changes. The timing looks better, yet correctness is broken; that optimization is unacceptable.
 
-## 3. Thiết lập baseline trước khi thay đổi
+## 3. Establishing a Baseline Before Making Changes
 
-Baseline là kết quả đo của hệ thống trước khi áp dụng tối ưu. Không có baseline, rất khó xác định thay đổi có thực sự cải thiện hay chỉ trùng với một lần máy chạy nhanh.
+A baseline is a measurement of the system before applying an optimization. Without a baseline, it is hard to know whether a change truly improved performance or merely coincided with a fast machine run.
 
-Trước khi đo, ghi lại:
+Before measuring, record:
 
-- Commit hoặc revision đang được build.
-- Phiên bản Gradle/Maven Wrapper, JDK và toolchain.
-- Hệ điều hành, CPU, RAM và loại runner/agent.
-- Dependency lock và repository được sử dụng.
-- Các tham số build, biến môi trường và profile.
-- Cache đang bật hay tắt; daemon có nóng hay không.
-- Lệnh chính xác, ví dụ `./gradlew clean build` hay `./gradlew test`.
-- Test suite nào được chạy và có task nào bị skip hay không.
+- Commit or revision being built.
+- Gradle/Maven Wrapper version, JDK, and toolchain.
+- OS, CPU, RAM, and runner/agent type.
+- Dependency lock state and repositories used.
+- Build flags, environment variables, and profiles.
+- Whether caches are enabled or disabled; whether the daemon is warm.
+- Exact command, such as `./gradlew clean build` or `./gradlew test`.
+- Which test suites ran and whether any tasks were skipped.
 
-Không so sánh một build cold trên máy A với một build warm trên máy B rồi kết luận thay đổi code đã tăng tốc. Môi trường và trạng thái cache là một phần của điều kiện đo.
+Do not compare a cold build on machine A with a warm build on machine B and claim code changes caused a speedup. Environment and cache state are part of measurement conditions.
 
-### 3.1. Chọn kịch bản đại diện
+### 3.1. Choosing Representative Scenarios
 
-Một dự án thường có nhiều loại build:
+A project typically has multiple build types:
 
-| Kịch bản | Mô phỏng điều gì? | Ví dụ lệnh Gradle |
+| Scenario | What Does It Simulate? | Example Gradle Command |
 |---|---|---|
-| Clean build | Build từ output project sạch | `./gradlew clean build` |
-| Warm build | Chạy lại khi output và daemon đã được chuẩn bị | `./gradlew build` |
-| Incremental build | Thay đổi một phần source/resource rồi build lại | Sửa một class rồi chạy `./gradlew classes` |
-| Test feedback | Thời gian từ thay đổi đến kết quả test | `./gradlew test` |
-| CI verification | Luồng kiểm tra gần với pipeline | `./gradlew clean check` |
-| Cache restore | Khôi phục output từ build cache | `./gradlew build --build-cache` trong workspace phù hợp |
+| Clean build | Building from clean project outputs | `./gradlew clean build` |
+| Warm build | Re-running when outputs and daemon are prepared | `./gradlew build` |
+| Incremental build | Editing a subset of sources/resources and rebuilding | Edit one class then run `./gradlew classes` |
+| Test feedback | Time from change to test results | `./gradlew test` |
+| CI verification | Flow matching the verification pipeline | `./gradlew clean check` |
+| Cache restore | Restoring outputs from the build cache | `./gradlew build --build-cache` in an appropriate workspace |
 
-Không phải mọi kịch bản đều cần đo trong mọi dự án. Hãy chọn những luồng ảnh hưởng trực tiếp đến người dùng build hoặc chi phí CI.
+Not every scenario needs measuring on every project. Pick the flows directly affecting build users or CI costs.
 
-### 3.2. Đo cold và warm riêng biệt
+### 3.2. Measuring Cold and Warm Separately
 
-Cold build có thể bao gồm thời gian khởi động daemon, tải dependency, cấu hình project và tạo output lần đầu. Warm build thường tận dụng daemon, dependency cache, configuration cache hoặc build cache.
+Cold builds can include daemon startup, dependency downloads, project configuration, and first-time output creation. Warm builds leverage the daemon, dependency cache, configuration cache, or build cache.
 
-Hai kết quả trả lời hai câu hỏi khác nhau. Đừng gộp chúng thành một con số trung bình duy nhất.
+The two results answer different questions. Do not merge them into a single average.
 
-Ví dụ bảng ghi nhận:
+Example recording table:
 
-| Lần đo | Clean build | Incremental build | Cache state |
+| Run | Clean Build | Incremental Build | Cache State |
 |---|---:|---:|---|
-| Baseline 1 | 92 s | 18 s | Cold / warm theo kịch bản |
-| Baseline 2 | 89 s | 17 s | Cùng điều kiện |
-| Baseline 3 | 95 s | 19 s | Cùng điều kiện |
+| Baseline 1 | 92 s | 18 s | Cold / warm per scenario |
+| Baseline 2 | 89 s | 17 s | Same conditions |
+| Baseline 3 | 95 s | 19 s | Same conditions |
 
-Các số trên chỉ minh họa cách ghi kết quả, không phải ngưỡng chuẩn cho mọi dự án.
+These numbers illustrate recording format only, not standard thresholds for every project.
 
-## 4. Chọn chỉ số hiệu năng phù hợp
+## 4. Choosing the Right Performance Metrics
 
-Thời gian tổng thể là chỉ số dễ hiểu nhất, nhưng không phải lúc nào cũng đủ để giải thích nguyên nhân.
+Total duration is the easiest metric to grasp, though not always sufficient to explain root causes.
 
-### 4.1. Wall-clock time
+### 4.1. Wall-Clock Time
 
-Wall-clock time là thời gian thực tế từ lúc bắt đầu đến khi lệnh hoàn tất. Đây thường là chỉ số quan trọng nhất đối với lập trình viên và CI vì nó phản ánh thời gian chờ.
+Wall-clock time is the elapsed real time from command start to completion. This is usually the primary metric for developers and CI because it reflects actual wait time.
 
-Có thể đo bằng `time` trên Linux/macOS:
+Measure with `time` on Linux/macOS:
 
 ```bash
 time ./gradlew clean build
 ```
 
-PowerShell có thể đo bằng `Measure-Command`:
+PowerShell can measure with `Measure-Command`:
 
 ```powershell
 Measure-Command { .\gradlew.bat clean build }
 ```
 
-Khi đo, hãy dùng cùng shell, cùng lệnh và cùng điều kiện cache. Đảm bảo output không bị ảnh hưởng bởi một job nặng khác chạy trên cùng máy.
+When measuring, use the same shell, command, and cache conditions. Ensure measurements are not distorted by another heavy job sharing the machine.
 
-### 4.2. Task duration và configuration time
+### 4.2. Task Duration and Configuration Time
 
-Tổng thời gian build có thể bị chi phối bởi một task cụ thể hoặc bởi configuration phase. Nếu chỉ nhìn wall-clock, bạn biết build chậm nhưng chưa biết cần tối ưu ở đâu.
+Total build time can be dominated by a single task or by the configuration phase. Looking only at wall-clock tells you the build is slow without showing where to optimize.
 
-Với Gradle, có thể tạo profile:
+With Gradle, generate a profile:
 
 ```bash
 ./gradlew build --profile
 ```
 
-Gradle tạo báo cáo profile trong thư mục reports của project, thường dưới `build/reports/profile/`. Báo cáo có thể cho biết thời gian cấu hình, task execution và một số thông tin liên quan đến build.
+Gradle writes a profile report in the project's reports directory, typically under `build/reports/profile/`. Reports show configuration time, task execution, and related build details.
 
-Có thể dùng Build Scan nếu tổ chức cho phép:
+Use Build Scan if organization policy allows:
 
 ```bash
 ./gradlew build --scan
 ```
 
-Build Scan cung cấp thông tin chi tiết về task, dependency, cache và môi trường. Việc upload dữ liệu scan cần tuân theo chính sách dữ liệu của tổ chức; không bật tùy tiện nếu build chứa thông tin nội bộ nhạy cảm.
+Build Scans provide detailed task, dependency, cache, and environment data. Uploading scan data must follow organizational data policies; do not enable casually if builds hold sensitive internal data.
 
-### 4.3. CPU, memory, disk và network
+### 4.3. CPU, Memory, Disk, and Network
 
-Một thay đổi có thể giảm thời gian nhưng tăng mạnh peak memory hoặc I/O. Điều đó có thể làm CI thiếu ổn định khi nhiều job chạy đồng thời.
+A change can reduce duration while sharply spiking peak memory or I/O. That can destabilize CI when multiple jobs run concurrently.
 
-Các chỉ số nên cân nhắc:
+Metrics to consider:
 
-- CPU utilization và thời gian CPU.
-- Peak heap/non-heap memory hoặc tổng RSS của tiến trình.
-- Garbage collection count/time khi JVM chịu tải.
-- Disk read/write và số lượng file được tạo.
-- Network bytes và thời gian tải dependency/cache.
-- Số lượng worker/process đồng thời.
+- CPU utilization and CPU time.
+- Peak heap/non-heap memory or total process RSS.
+- Garbage collection count/time under JVM load.
+- Disk reads/writes and created file counts.
+- Network bytes and dependency/cache download durations.
+- Concurrent worker/process count.
 
-Ví dụ, tăng `max-workers` có thể rút ngắn build trên máy nhiều CPU nhưng làm RAM tăng vượt giới hạn runner. Khi đó pipeline có thể bị OOM hoặc chậm hơn do tranh chấp tài nguyên.
+For instance, raising `max-workers` can shorten builds on multi-core hosts while pushing RAM past runner limits. Pipelines can then fail with OOMs or slow down due to resource contention.
 
-### 4.4. Cache effectiveness
+### 4.4. Cache Effectiveness
 
-Khi đánh giá build cache hoặc configuration cache, cần theo dõi:
+When evaluating build cache or configuration cache, track:
 
-- Số task `FROM-CACHE`.
-- Số task `UP-TO-DATE`.
-- Task nào không cacheable và lý do.
-- Cache miss do input thay đổi hay do task implementation không ổn định.
-- Thời gian tải output từ remote cache so với thực thi task.
+- Count of `FROM-CACHE` tasks.
+- Count of `UP-TO-DATE` tasks.
+- Which tasks are non-cacheable and why.
+- Cache misses caused by input changes vs. unstable task implementations.
+- Remote cache download duration vs. task execution duration.
 
-Cache hit rate cao không tự động đồng nghĩa build nhanh hơn. Với output rất nhỏ, tải remote cache có thể tốn thời gian hơn chạy task. Cần đo cả latency khôi phục output và thời gian thực thi thực tế.
+A high cache hit rate does not automatically mean faster builds. For very small outputs, fetching from remote cache can take longer than executing the task. Measure both restore latency and actual execution time.
 
-## 5. Đo lặp lại và xử lý dao động
+## 5. Repeated Measurements and Handling Variance
 
-Một lần đo không đủ để đánh giá cải tiến. Thời gian build có thể thay đổi do CPU scheduling, antivirus, filesystem cache, network, background process, daemon state và tải CI.
+A single run cannot evaluate an improvement. Build times vary due to CPU scheduling, antivirus, filesystem cache, network, background processes, daemon state, and CI load.
 
-Hãy chạy nhiều lần theo cùng quy trình. Với tập số đo:
+Run multiple times following the same procedure. Given sample measurements:
 
 ```text
-Baseline:  92, 89, 95, 91, 90 giây
-Candidate: 74, 76, 73, 75, 77 giây
+Baseline:  92, 89, 95, 91, 90 seconds
+Candidate: 74, 76, 73, 75, 77 seconds
 ```
 
-Có thể so sánh median, min/max và độ phân tán. Median thường ít bị một lần chạy bất thường chi phối hơn mean. Tuy nhiên, vẫn cần xem toàn bộ phân bố để phát hiện outlier và độ dao động.
+Compare medians, min/max, and spread. The median is generally less skewed by one anomalous run than the mean. Still, inspect the entire distribution to spot outliers and variance.
 
-| Thống kê | Ý nghĩa |
+| Statistic | Meaning |
 |---|---|
-| Minimum | Lần nhanh nhất; dễ bị ảnh hưởng bởi điều kiện thuận lợi bất thường |
-| Mean | Trung bình; nhạy với outlier |
-| Median (p50) | Giá trị giữa; hữu ích để mô tả lần chạy điển hình |
-| p90/p95 | Thể hiện các lần chạy chậm ở đuôi phân bố |
-| Standard deviation | Mức phân tán quanh mean |
-| Failure rate | Tỷ lệ lần chạy thất bại |
+| Minimum | Fastest run; easily skewed by unusually favorable conditions |
+| Mean | Average; sensitive to outliers |
+| Median (p50) | Middle value; useful for describing a typical run |
+| p90/p95 | Captures slow tail runs in the distribution |
+| Standard deviation | Spread around the mean |
+| Failure rate | Proportion of failed runs |
 
-Với CI, p95 hoặc tỷ lệ job vượt deadline có thể quan trọng hơn min. Một cải tiến làm median giảm nhưng p95 tăng mạnh có thể khiến trải nghiệm của một số developer hoặc pipeline xấu đi.
+In CI, p95 or the rate of jobs missing deadlines can matter more than minimum time. An improvement that lowers median yet spikes p95 can worsen developer or pipeline experience.
 
-### 5.1. Dùng cùng số lần chạy cho baseline và candidate
+### 5.1. Using Equal Sample Counts for Baseline and Candidate
 
-Một phương pháp thực tế:
+A practical approach:
 
-1. Chọn một commit baseline và một commit candidate.
-2. Dùng cùng runner class, JDK, Gradle/Maven version và cache policy.
-3. Chạy mỗi cấu hình nhiều lần.
-4. Xen kẽ thứ tự chạy baseline/candidate nếu có thể để giảm ảnh hưởng nhiệt độ CPU hoặc tải máy theo thời gian.
-5. Ghi lại mọi lần chạy, kể cả lỗi và timeout.
-6. So sánh median, p95 và độ phân tán.
+1. Pick one baseline commit and one candidate commit.
+2. Use the same runner class, JDK, Gradle/Maven version, and cache policy.
+3. Run each configuration multiple times.
+4. Interleave baseline/candidate runs if possible to reduce CPU thermal drift or time-varying machine load.
+5. Record every run, including failures and timeouts.
+6. Compare median, p95, and spread.
 
-Không xóa các lần chạy chậm chỉ vì chúng làm kết quả kém đẹp. Nếu có lý do loại một lần đo, hãy ghi rõ lý do như runner bị gián đoạn hoặc job khác chiếm CPU.
+Do not discard slow runs just to make numbers look cleaner. If there is a valid reason to exclude a run, document it explicitly, such as runner interruption or another job starving CPU.
 
-## 6. Thiết kế thí nghiệm A/B cho thay đổi build
+## 6. Designing A/B Experiments for Build Changes
 
-Khi thay một cơ chế như parallel execution, configuration cache, build cache hoặc incremental task, hãy thay đổi từng yếu tố chính một lần nếu mục tiêu là xác định nguyên nhân.
+When changing a mechanism such as parallel execution, configuration cache, build cache, or incremental tasks, vary one primary factor at a time if your goal is causal attribution.
 
-Ví dụ đánh giá configuration cache:
+Example evaluating configuration cache:
 
-| Biến thể | Cấu hình | Điều cần đo |
+| Variant | Setting | Metrics to Measure |
 |---|---|---|
-| A | Configuration cache tắt | Configuration time, total time |
-| B | Configuration cache bật | Configuration time, total time, cache reuse/failure |
+| A | Configuration cache disabled | Configuration time, total time |
+| B | Configuration cache enabled | Configuration time, total time, cache reuse/failures |
 
-Đảm bảo cả A và B chạy cùng task, cùng source revision và cùng dependency state. Nếu đồng thời bật configuration cache, remote build cache, parallelism và thay JDK, bạn khó biết yếu tố nào tạo ra cải tiến hoặc lỗi.
+Ensure both A and B run the same tasks, source revision, and dependency state. Enabling configuration cache, remote build cache, parallelism, and swapping JDKs simultaneously makes it hard to tell which change caused improvements or bugs.
 
-### 6.1. Kiểm soát biến gây nhiễu
+### 6.1. Controlling Confounding Variables
 
-Các biến có thể làm kết quả sai lệch:
+Variables that can skew results:
 
-- Gradle daemon đang nóng hay chưa.
-- Dependency cache có sẵn hay không.
-- Remote cache có dữ liệu hay không.
-- Build chạy trong container hay host.
-- Runner có cùng CPU/RAM quota hay không.
-- Antivirus hoặc indexing service đang hoạt động.
-- Mạng hoặc repository manager có tải khác nhau.
-- Có test retry hoặc task bị skip hay không.
+- Whether the Gradle daemon is warm.
+- Whether the dependency cache is populated.
+- Whether the remote cache already holds data.
+- Whether builds run in a container or on bare host.
+- Whether runners share identical CPU/RAM quotas.
+- Whether antivirus or indexing services are active.
+- Whether network or repository manager load differs.
+- Whether tests retry or tasks are skipped.
 
-Ghi lại trạng thái các biến này trong kết quả đo. Nếu không thể giữ giống nhau, hãy phân nhóm số liệu theo kịch bản thay vì so sánh trực tiếp.
+Record the state of these variables in measurement logs. If they cannot be held identical, group metrics by scenario rather than comparing directly.
 
-## 7. Đánh giá incremental build và task avoidance
+## 7. Evaluating Incremental Builds and Task Avoidance
 
-Incremental build là một trong những luồng quan trọng nhất của trải nghiệm developer. Sau một thay đổi nhỏ, build tool nên chỉ thực hiện những công việc cần thiết.
+Incremental builds are central to developer experience. After a small edit, the build tool should perform only required work.
 
-Ví dụ, khi sửa một file Java không liên quan đến module khác, Gradle có thể chỉ biên dịch phần bị ảnh hưởng và chạy các test liên quan theo cấu hình. Nếu một task custom không khai báo input/output đúng, nó có thể luôn chạy lại hoặc tệ hơn là không chạy khi input đã thay đổi.
+For instance, editing a Java file unrelated to other modules lets Gradle recompile only affected parts and run relevant tests per configuration. If a custom task misdeclares inputs/outputs, it may re-run constantly or worse, skip running when inputs changed.
 
-Khi đánh giá cải tiến incremental build, hãy đo:
+When evaluating incremental build improvements, measure:
 
-- Thời gian sau thay đổi một class.
-- Thời gian sau thay đổi resource.
-- Thời gian sau thay đổi dependency/build script.
-- Số task chạy lại.
-- Số task `UP-TO-DATE`/`FROM-CACHE`.
-- Output có phản ánh thay đổi mới không.
+- Time after modifying one class.
+- Time after modifying a resource.
+- Time after modifying a dependency/build script.
+- Count of re-executed tasks.
+- Count of `UP-TO-DATE`/`FROM-CACHE` tasks.
+- Whether outputs accurately reflect the new edit.
 
-Không chỉ đo thời gian. Cần xác nhận thay đổi source thật sự xuất hiện trong class file hoặc artifact mới.
+Do not measure time alone. Verify the source change actually appears in compiled classes or updated artifacts.
 
-### 7.1. Kiểm tra task graph
+### 7.1. Inspecting the Task Graph
 
-Có thể dùng:
+You can use:
 
 ```bash
 ./gradlew build --dry-run
 ```
 
-`--dry-run` giúp quan sát task nào được lên lịch mà không thực thi task action. Nó hữu ích để hiểu graph nhưng không phải phép đo thời gian build thực tế.
+`--dry-run` shows which tasks are scheduled without executing task actions. It is useful for inspecting the graph, not for timing real builds.
 
-Để xem task outcome và cache behavior, chạy lệnh thật với log:
+To observe task outcomes and caching behavior, run the real command with logging:
 
 ```bash
 ./gradlew build --info
 ```
 
-### 7.2. Không tối ưu bằng cách bỏ dependency sai
+### 7.2. Never Optimize by Removing Required Dependencies
 
-Nếu một task mất nhiều thời gian, bỏ dependency của nó khỏi lifecycle có thể làm build nhanh hơn nhưng khiến output thiếu hoặc kiểm tra không còn chạy. Trước khi bỏ task, cần xác định task đó có phải một phần của hợp đồng build không và có thể thay thế bằng kiểm tra nhẹ hơn mà vẫn bảo đảm yêu cầu hay không.
+If a task is slow, dropping its dependency from a lifecycle can shorten builds while causing missing outputs or skipped checks. Before removing a task, verify whether it is part of the build contract and whether a lighter check can satisfy the exact requirement.
 
-## 8. Đánh giá parallel execution
+## 8. Evaluating Parallel Execution
 
-Chạy song song có thể giảm wall-clock time khi các task độc lập và máy có đủ tài nguyên. Nhưng nó cũng làm lộ race condition nếu task chia sẻ file hoặc trạng thái không được quản lý.
+Running in parallel can cut wall-clock time when tasks are independent and hardware has spare capacity. Yet it also exposes race conditions when tasks share unmanaged files or state.
 
-Gradle có thể chạy task song song giữa project khi bật parallel execution:
+Gradle can run tasks concurrently across projects when parallel execution is enabled:
 
 ```properties
 org.gradle.parallel=true
 ```
 
-Hoặc dùng tùy chọn phù hợp của Gradle khi chạy. Cần đo trước/sau và quan sát peak memory, CPU, I/O cùng failure rate.
+Or via appropriate Gradle CLI flags. Measure before/after and monitor peak memory, CPU, I/O, and failure rates.
 
-Một task an toàn khi chạy song song nên:
+A parallel-safe task should:
 
-- Có output directory riêng hoặc ghi file không xung đột.
-- Không phụ thuộc thứ tự task khác nếu không khai báo dependency.
-- Không sửa chung một file từ nhiều task.
-- Không dùng mutable global state không được đồng bộ.
-- Khai báo input/output và quan hệ task chính xác.
-- Không thực hiện tác dụng phụ ngoài phạm vi task mà không kiểm soát.
+- Have an isolated output directory or non-conflicting output files.
+- Never rely on another task's ordering without a declared dependency.
+- Never mutate a shared file across multiple tasks.
+- Never use unsynchronized mutable global state.
+- Declare accurate inputs/outputs and task relationships.
+- Avoid uncontrolled side effects outside task boundaries.
 
-Nếu parallelism làm build nhanh hơn 15% nhưng thỉnh thoảng tạo output hỏng, cải tiến đó chưa đạt. Cần sửa race hoặc giới hạn song song cho task cụ thể rồi đo lại.
+If parallelism speeds up builds by 15% yet occasionally produces corrupted outputs, the change fails evaluation. Fix races or bound parallelism for specific tasks, then re-measure.
 
-## 9. Đánh giá build cache mà không đánh đổi tính đúng
+## 9. Evaluating Build Cache Without Compromising Correctness
 
-Build cache có thể giảm đáng kể thời gian build, nhưng chỉ an toàn khi task output được xác định từ các input đã khai báo.
+The build cache can substantially reduce build durations, but only safely when task outputs are deterministically derived from declared inputs.
 
-Một task cacheable cần:
+A cacheable task must:
 
-- Khai báo mọi file/property/classpath ảnh hưởng output.
-- Khai báo output rõ ràng.
-- Không đọc hostname, thời gian hiện tại hoặc biến môi trường tùy tiện.
-- Chuẩn hóa đường dẫn nếu task relocatable.
-- Tạo output xác định cho cùng input.
-- Không có side effect không thể khôi phục chỉ từ output.
+- Declare all files, properties, and classpaths affecting outputs.
+- Declare explicit outputs.
+- Never read hostnames, current timestamps, or arbitrary environment variables.
+- Normalize paths if the task is relocatable.
+- Produce deterministic outputs for identical inputs.
+- Have no side effects that cannot be restored from outputs alone.
 
-Khi thử bật cache, hãy kiểm tra cả trường hợp cache miss và cache hit:
+When testing cache enablement, verify both cache misses and cache hits:
 
 ```bash
 ./gradlew clean build --build-cache --info
 ```
 
-Sau đó chạy lại hoặc build ở workspace khác để xem task nào được khôi phục. Kiểm tra output sau cache restore bằng test hoặc so sánh checksum/nội dung phù hợp.
+Then re-run or build in another workspace to verify which tasks restore from cache. Validate restored outputs with tests or checksum/content comparisons.
 
-### 9.1. Kiểm tra tính đúng sau cache restore
+### 9.1. Verifying Correctness After Cache Restore
 
-Một quy trình kiểm tra có thể là:
+A verification sequence might be:
 
-1. Build từ input A và tạo output O.
-2. Lưu checksum hoặc nội dung kỳ vọng của O.
-3. Build lại với cùng input và xác nhận cache restore.
-4. So sánh output được khôi phục với O.
-5. Thay đổi một input quan trọng thành B.
-6. Xác nhận cache key thay đổi hoặc task chạy lại.
-7. Kiểm tra output mới phản ánh B.
+1. Build from input A to produce output O.
+2. Record expected checksum or contents of O.
+3. Rebuild with identical inputs and confirm cache restore.
+4. Compare restored output against O.
+5. Change one critical input to B.
+6. Confirm the cache key changes or the task re-executes.
+7. Verify the new output reflects B.
 
-Nếu task dùng biến môi trường làm input nhưng không khai báo, bước 5 có thể phát hiện cache trả output cũ. Đây là lỗi tính đúng, dù hiệu năng có vẻ rất tốt.
+If a task reads an undeclared environment variable, step 5 can catch the cache returning stale output. That is a correctness bug regardless of how fast timings look.
 
-## 10. Đánh giá configuration cache
+## 10. Evaluating Configuration Cache
 
-Configuration cache giảm chi phí configuration phase bằng cách lưu trạng thái cấu hình có thể tái sử dụng. Nó không phải build cache và không thay thế task output cache.
+The configuration cache lowers configuration phase costs by storing reusable configuration state. It is not the build cache and does not replace task output caching.
 
-Có thể thử:
+You can test:
 
 ```bash
 ./gradlew build --configuration-cache
 ```
 
-Chạy lần đầu để tạo configuration cache, sau đó chạy lại cùng build để đo thời gian configuration reuse. Cần kiểm tra Gradle có báo reuse cache hay phải cấu hình lại.
+Run once to store the configuration cache, then re-run the same build to measure configuration reuse duration. Verify Gradle reports reusing the cache rather than re-configuring.
 
-Một thay đổi có thể làm build nhanh hơn nhưng phá configuration cache nếu plugin/task truy cập trạng thái không tương thích. Không nên chỉ bỏ qua warning hoặc tắt tính năng để che vấn đề nếu configuration cache là mục tiêu của dự án.
+A change can appear faster while breaking configuration cache if plugins/tasks access incompatible state. Do not simply suppress warnings or disable the feature to hide issues when configuration caching is a project goal.
 
-Khi đánh giá:
+When evaluating:
 
-- Đo lần đầu và lần reuse riêng biệt.
-- Chạy cùng task graph và cùng tham số.
-- Kiểm tra task/plugin compatibility.
-- Xác nhận output vẫn đúng sau reuse.
-- Theo dõi invalidation khi build script hoặc input cấu hình thay đổi.
+- Measure store runs and reuse runs separately.
+- Run identical task graphs and arguments.
+- Check task/plugin compatibility.
+- Verify outputs remain correct after reuse.
+- Monitor invalidation when build scripts or configuration inputs change.
 
-## 11. Kiểm tra độ ổn định của test sau tối ưu
+## 11. Checking Test Stability After Optimization
 
-Một cải tiến build có thể thay đổi thứ tự task, số worker hoặc cách test được chạy. Điều này có thể làm lộ flaky test hoặc tạo lỗi mới.
+A build optimization can alter task ordering, worker counts, or how tests run. This can expose flaky tests or introduce new bugs.
 
-Độ ổn định cần được đo bằng:
+Stability should be measured via:
 
-- Tỷ lệ test pass/fail qua nhiều lần chạy.
-- Số lần retry.
-- Test có timeout hoặc treo không.
-- Thời gian test p50/p95.
-- Sự khác biệt khi chạy song song và tuần tự.
-- Sự khác biệt giữa local và CI.
+- Test pass/fail rates across repeated runs.
+- Retry counts.
+- Whether tests time out or hang.
+- Test p50/p95 durations.
+- Differences between parallel and sequential execution.
+- Differences between local and CI runs.
 
-Nếu test chỉ pass khi chạy tuần tự, cần tìm shared state, port, file hoặc database dùng chung. Không nên mặc định tăng timeout hoặc retry là sửa được nguyên nhân.
+If tests pass only sequentially, locate shared state, ports, files, or databases. Do not assume raising timeouts or adding retries fixes root causes.
 
-### 11.1. Phân biệt flaky test với regression thật
+### 11.1. Distinguishing Flaky Tests from Real Regressions
 
-Khi test fail sau tối ưu:
+When a test fails after an optimization:
 
-1. Giữ lại log và test report của lần fail.
-2. Chạy lại đúng commit và đúng môi trường để xác định có tái hiện không.
-3. Kiểm tra thay đổi có ảnh hưởng thứ tự task, thread, process hoặc cache không.
-4. Xác minh test data và tài nguyên ngoài có trạng thái sạch không.
-5. Kiểm tra output build có thay đổi ngoài dự kiến không.
+1. Preserve logs and test reports from the failing run.
+2. Re-run on the exact commit and environment to check reproducibility.
+3. Check whether the change altered task ordering, threads, processes, or caches.
+4. Verify test data and external resources start in a clean state.
+5. Inspect build outputs for unexpected changes.
 
-Nếu failure tái hiện ổn định, xử lý như regression. Nếu chỉ xuất hiện ngẫu nhiên, điều tra flaky/race; không loại bỏ kết quả fail khỏi số liệu hiệu năng.
+If the failure reproduces consistently, treat it as a regression. If intermittent, investigate flakiness/races; never strip failing runs from performance datasets.
 
-## 12. Tính đúng của artifact sau tối ưu
+## 12. Artifact Correctness After Optimization
 
-Sau khi thay đổi build pipeline, hãy xác nhận artifact vẫn đáp ứng hợp đồng:
+After modifying a build pipeline, verify artifacts still satisfy contracts:
 
-- Class và resource bắt buộc có mặt.
-- Manifest/Main-Class hoặc module metadata đúng.
-- Dependency/runtime classpath được phân giải chính xác.
-- Version, classifier và extension đúng.
-- Không thiếu generated source/resource.
-- Test và static analysis bắt buộc vẫn chạy.
-- Artifact có thể khởi động hoặc được consumer sử dụng.
+- Required classes and resources are present.
+- Manifest/`Main-Class` or module metadata are accurate.
+- Dependencies/runtime classpaths resolve accurately.
+- Version, classifier, and extension match expectations.
+- No generated sources/resources are missing.
+- Mandatory tests and static analysis still execute.
+- Artifacts start up or work for consumers.
 
-Với thư viện, có thể tạo consumer sample project để compile và chạy API công khai từ artifact đã publish vào repository thử nghiệm. Với ứng dụng, có thể chạy smoke test trên JAR/WAR/distribution đã đóng gói.
+For libraries, test a consumer sample project compiling and exercising public APIs against artifacts published to a test repository. For applications, run smoke tests against the packaged JAR/WAR/distribution.
 
-Đây là cách phát hiện tình huống build nhanh hơn do vô tình bỏ qua một task package, resource generation hoặc verification.
+This catches cases where a build speeds up by accidentally skipping a packaging, resource generation, or verification task.
 
-## 13. Đo hiệu năng ứng dụng sau thay đổi code
+## 13. Measuring Application Performance After Code Changes
 
-Nếu cải tiến nằm trong Java application runtime chứ không phải build pipeline, cần đo các chỉ số runtime phù hợp.
+When an improvement targets the Java application runtime rather than the build pipeline, measure runtime metrics instead.
 
-### 13.1. Latency và throughput
+### 13.1. Latency and Throughput
 
-- **Latency:** thời gian xử lý một request hoặc operation.
-- **Throughput:** số request/operation hoàn thành trong một đơn vị thời gian.
-- **Error rate:** tỷ lệ request thất bại hoặc trả kết quả sai.
-- **Resource usage:** CPU, memory, GC, thread, connection pool và I/O.
+- **Latency:** time to handle a single request or operation.
+- **Throughput:** requests/operations completed per unit of time.
+- **Error rate:** proportion of failed or incorrect responses.
+- **Resource usage:** CPU, memory, GC, threads, connection pools, and I/O.
 
-Không nên chỉ nhìn average latency. Một thay đổi có thể cải thiện average nhưng làm p99 xấu đi do một số request bị block hoặc GC pause dài.
+Never rely solely on average latency. A change can improve average latency while degrading p99 due to blocked requests or long GC pauses.
 
-### 13.2. Microbenchmark và JMH
+### 13.2. Microbenchmarks and JMH
 
-Với một đoạn code JVM nhỏ, không nên đo bằng cách gọi `System.nanoTime()` quanh một vòng lặp tùy ý rồi kết luận. JVM có JIT compilation, dead-code elimination, warmup, GC và các yếu tố khác làm kết quả sai lệch.
+For small JVM code snippets, do not wrap an arbitrary loop in `System.nanoTime()` and draw conclusions. JIT compilation, dead-code elimination, warm-up, GC, and other JVM effects distort naive timing loops.
 
-JMH (Java Microbenchmark Harness) được thiết kế cho microbenchmark JVM. Nó hỗ trợ warmup, measurement iterations, forks và tiêu thụ kết quả để giảm một số sai lệch phổ biến.
+JMH (Java Microbenchmark Harness) is built for JVM microbenchmarking. It manages warm-up, measurement iterations, forks, and result consumption (`Blackhole`) to avoid common pitfalls.
 
-Ví dụ benchmark rút gọn:
+Abbreviated benchmark example:
 
 ```java
 import java.util.concurrent.TimeUnit;
@@ -424,188 +424,188 @@ public class ParserBenchmark {
 }
 ```
 
-Đây là ví dụ minh họa cấu trúc benchmark; một benchmark thực tế cần cấu hình JMH plugin/dependency, warmup, measurement, forks và dữ liệu đại diện. Không dùng kết quả microbenchmark để dự đoán trực tiếp latency của toàn bộ service.
+This illustrates benchmark structure only; real benchmarks need JMH plugin/dependency setup, warm-up, measurement iterations, forks, and representative inputs. Never predict full service latency directly from microbenchmark numbers.
 
-### 13.3. Load test và kiểm tra dưới tải
+### 13.3. Load Testing Under Realistic Load
 
-Với API/service, cần kiểm tra ở mức tải gần thực tế:
+For APIs/services, test under realistic load profiles:
 
-- Tải thấp để xác định latency cơ bản.
-- Tải mục tiêu để đo throughput và p95/p99.
-- Tải cao để quan sát saturation và error rate.
-- Soak test để phát hiện memory leak hoặc suy giảm theo thời gian.
+- Low load to establish baseline latency.
+- Target load to measure throughput and p95/p99.
+- High load to observe saturation and error rates.
+- Soak tests to catch memory leaks or degradation over time.
 
-Điều kiện so sánh phải tương đương: cùng dữ liệu, cùng cấu hình, cùng hardware quota và cùng mức tải. Đồng thời xác nhận response đúng, không chỉ đo tốc độ trả lời.
+Keep comparison conditions equivalent: identical data, configuration, hardware quotas, and load levels. Always verify response correctness, not just response speed.
 
-## 14. Đánh giá trade-off hiệu năng và tài nguyên
+## 14. Evaluating Performance and Resource Trade-Offs
 
-Không phải cải tiến nào giảm wall-clock cũng tốt hơn trên mọi khía cạnh.
+Not every change that cuts wall-clock time improves every dimension.
 
-| Thay đổi | Lợi ích có thể có | Rủi ro cần đo |
+| Change | Potential Benefit | Risks to Measure |
 |---|---|---|
-| Tăng parallel workers | Giảm thời gian chờ | Tăng RAM/CPU contention, race condition |
-| Bật build cache | Giảm task execution | Cache miss, remote download chậm, output sai nếu input thiếu |
-| Bật configuration cache | Giảm configuration time | Plugin incompatibility, invalidation thường xuyên |
-| Tăng heap | Giảm GC hoặc OOM trong một số trường hợp | Chiếm RAM runner, ảnh hưởng job khác |
-| Tăng test parallelism | Giảm thời gian test | Shared state, port/data conflict, flaky test |
-| Giảm test suite | Build nhanh hơn | Mất coverage hành vi và quality gate |
-| Dùng dependency động ít kiểm soát | Có thể nhận bản mới tự động | Build không tái lập, cache thay đổi theo thời gian |
-| Tắt một bước kiểm tra | Giảm thời gian pipeline | Giảm khả năng phát hiện lỗi |
+| Increasing parallel workers | Shorter wait times | Higher RAM/CPU contention, race conditions |
+| Enabling build cache | Less task execution | Cache misses, slow remote downloads, stale outputs if inputs missing |
+| Enabling configuration cache | Lower configuration time | Plugin incompatibility, frequent invalidation |
+| Raising heap | Fewer GC pauses or OOMs in some cases | Consumes runner RAM, starves other jobs |
+| Increasing test parallelism | Faster test runs | Shared state, port/data conflicts, flaky tests |
+| Shrinking test suite | Faster builds | Lost behavioral coverage and quality gates |
+| Using unpinned dynamic dependencies | Automatic pickup of new releases | Non-reproducible builds, shifting caches over time |
+| Disabling a check step | Shorter pipeline | Reduced defect detection |
 
-Khi lựa chọn, hãy xem tổng chi phí: thời gian, tài nguyên, độ tin cậy và rủi ro phát hành. Một build nhanh hơn vài giây nhưng tăng failure rate hoặc gây rework thường không phải cải tiến thực tế.
+When deciding, weigh total cost: time, resources, reliability, and release risk. Shaving a few seconds off builds while raising failure rates or causing rework is rarely a net gain.
 
-## 15. Đặt ngưỡng và quality gate cho hiệu năng
+## 15. Setting Performance Thresholds and Quality Gates
 
-Không nên đặt một ngưỡng chung cho mọi dự án. Ngưỡng cần dựa trên baseline, SLA nội bộ và chi phí của việc chậm.
+Do not apply one rigid threshold across every project. Base thresholds on baselines, internal SLAs, and the real cost of slowness.
 
-Ví dụ chính sách:
+Policy examples:
 
-- Incremental compile không được tăng quá một tỷ lệ nhất định so với baseline.
-- CI verification p95 phải nằm dưới thời gian cho phép.
-- Test failure rate phải bằng 0 đối với test bắt buộc.
-- Không được tăng số flaky test hoặc số lần retry.
-- Peak memory phải nằm trong giới hạn runner.
-- Artifact checksum/reproducibility hoặc smoke test phải đạt theo hợp đồng.
+- Incremental compilation must not regress beyond a defined percentage above baseline.
+- CI verification p95 must stay below an allowed duration.
+- Test failure rate must remain 0 for mandatory tests.
+- Flaky tests or retry counts must not increase.
+- Peak memory must remain within runner limits.
+- Artifact checksums/reproducibility or smoke tests must pass per contract.
 
-Khi đo performance regression, nên dùng ngưỡng có biên độ để tránh báo động do nhiễu nhỏ. Với hệ thống có dữ liệu ổn định và đo lặp nhiều lần, có thể dùng kiểm định thống kê hoặc confidence interval. Với pipeline ít lần chạy, hãy báo rõ độ không chắc chắn thay vì khẳng định một thay đổi nhỏ là cải thiện có ý nghĩa.
+When tracking performance regressions, include tolerance bands to avoid false alarms from minor noise. With stable metrics and repeated samples, statistical tests or confidence intervals can help. With small sample counts, report uncertainty clearly rather than claiming minor differences are significant improvements.
 
-## 16. Báo cáo kết quả thí nghiệm
+## 16. Reporting Experiment Results
 
-Một báo cáo cải tiến nên giúp reviewer trả lời:
+An optimization report should let reviewers answer:
 
-1. Vấn đề ban đầu là gì?
-2. Đo ở kịch bản nào và trên môi trường nào?
-3. Baseline và candidate khác nhau ở điểm nào?
-4. Có bao nhiêu lần chạy và thống kê nào được dùng?
-5. Thời gian, CPU, RAM, cache hit và failure rate thay đổi ra sao?
-6. Test, output và artifact có được xác nhận đúng không?
-7. Có trade-off hoặc giới hạn nào?
-8. Cách tái hiện phép đo là gì?
+1. What was the initial problem?
+2. Under which scenario and environment was it measured?
+3. How do baseline and candidate differ?
+4. How many runs were executed and which statistics were used?
+5. How did duration, CPU, RAM, cache hits, and failure rates change?
+6. Were tests, outputs, and artifacts verified for correctness?
+7. What trade-offs or limitations exist?
+8. How can the measurement be reproduced?
 
-Ví dụ bảng báo cáo:
+Example report table:
 
-| Chỉ số | Baseline | Candidate | Thay đổi |
+| Metric | Baseline | Candidate | Change |
 |---|---:|---:|---:|
 | Clean build median | 120 s | 98 s | -18.3% |
 | Incremental build median | 24 s | 15 s | -37.5% |
 | Build p95 | 132 s | 106 s | -19.7% |
 | Peak memory | 2.1 GB | 2.4 GB | +14.3% |
-| Test pass rate | 100% | 100% | Không đổi |
-| Flaky/retry count | 0 | 0 | Không đổi |
-| Artifact smoke test | Pass | Pass | Không đổi |
+| Test pass rate | 100% | 100% | Unchanged |
+| Flaky/retry count | 0 | 0 | Unchanged |
+| Artifact smoke test | Pass | Pass | Unchanged |
 
-Các con số trên chỉ minh họa định dạng báo cáo. Khi báo cáo thật, phải ghi số lần đo, máy/runner, cache state và command chính xác. Nếu peak memory tăng, cần đánh giá xem mức tăng có phù hợp giới hạn tài nguyên không.
+These numbers illustrate table formatting only. Real reports must list exact sample counts, machine/runner specs, cache state, and exact commands. If peak memory rises, assess whether the increase fits resource limits.
 
-## 17. Những lỗi thường gặp khi đánh giá tối ưu
+## 17. Common Mistakes When Evaluating Optimizations
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách xử lý |
+| Observation | Common Cause | How to Address |
 |---|---|---|
-| Một lần build nhanh hơn nhiều | Cache nóng, máy ít tải hoặc dependency đã có sẵn | Chạy nhiều lần với baseline/candidate trong điều kiện tương đương |
-| Median giảm nhưng CI vẫn hay chậm | p95/p99 hoặc queue time tăng | Theo dõi phân bố và queue time, không chỉ median |
-| Build nhanh hơn nhưng artifact sai | Task bị bỏ qua hoặc cache key thiếu input | Kiểm tra task graph, input/output và artifact contents |
-| Bật parallel làm test lúc pass lúc fail | Shared state hoặc race condition | Cô lập tài nguyên, khai báo dependency và kiểm thử lặp |
-| Cache hit cao nhưng build không nhanh | Tải remote cache chậm hơn thực thi task | Đo restore time, task duration và kích thước output |
-| Tối ưu local nhưng CI không cải thiện | Runner, cache policy hoặc môi trường khác | Đo trên CI đại diện và kiểm soát khác biệt môi trường |
-| Tắt test làm pipeline xanh nhanh | Quality gate bị loại khỏi graph | Khôi phục test bắt buộc và tìm cách tối ưu thực thi test |
-| Benchmark JVM cho kết quả bất thường | Không warmup, dead-code elimination hoặc GC | Dùng JMH và workload đại diện |
-| Retry làm tỷ lệ pass tăng | Flaky test bị che chứ chưa được sửa | Theo dõi retry riêng và xử lý nguyên nhân gốc |
-| Chỉ kiểm tra exit code build | Không xác nhận nội dung/hành vi artifact | Thêm test, checksum, consumer test hoặc smoke test phù hợp |
+| One build looks much faster | Warm caches, low machine load, or cached dependencies | Run baseline/candidate multiple times under identical conditions |
+| Median drops yet CI still feels slow | p95/p99 or queue time increased | Track distributions and queue times, not median alone |
+| Build is faster yet artifacts are wrong | Tasks skipped or cache keys missing inputs | Inspect task graph, inputs/outputs, and artifact contents |
+| Enabling parallel makes tests intermittent | Shared state or race conditions | Isolate resources, declare dependencies, test repeatedly |
+| High cache hit rate yet no speedup | Remote cache download slower than task execution | Measure restore time, task duration, and output sizes |
+| Local speedup fails to improve CI | Different runners, cache policies, or environments | Benchmark on representative CI and control environmental differences |
+| Turning off tests makes pipeline green fast | Quality gates dropped from graph | Restore mandatory tests and optimize test execution properly |
+| JVM benchmark yields bizarre numbers | Missing warm-up, dead-code elimination, or GC | Use JMH with representative workloads |
+| Retries boost pass rate | Flaky tests masked rather than fixed | Track retries separately and resolve root causes |
+| Checking only build exit code | Artifact contents/behavior left unverified | Add tests, checksums, consumer tests, or smoke tests |
 
-## 18. Quy trình đánh giá một cải tiến hiệu năng
+## 18. Workflow for Evaluating a Performance Improvement
 
-Có thể áp dụng trình tự sau cho một thay đổi build hoặc runtime:
+Apply the following sequence to a build or runtime change:
 
-1. **Xác định mục tiêu:** rút ngắn clean build, incremental build, test feedback, CI hay latency ứng dụng.
-2. **Chọn chỉ số:** wall-clock, p50/p95, CPU, memory, cache hit, throughput hoặc error rate.
-3. **Ghi baseline:** commit, toolchain, máy, cache state, command và test suite.
-4. **Tạo candidate có phạm vi rõ:** thay đổi một yếu tố chính để dễ quy kết nguyên nhân.
-5. **Chạy lặp lại:** ghi tất cả lần đo, lỗi, timeout và retry.
-6. **So sánh thống kê:** median, p95, độ phân tán và tài nguyên.
-7. **Kiểm tra độ ổn định:** chạy lại test, kiểm tra race/flaky và khác biệt local/CI.
-8. **Kiểm tra tính đúng:** xác nhận test bắt buộc, task graph, output và artifact.
-9. **Đánh giá trade-off:** xem RAM, I/O, network, chi phí cache và độ phức tạp vận hành.
-10. **Tài liệu hóa:** command, môi trường, dữ liệu và kết quả đủ để người khác tái hiện.
-11. **Đưa vào CI có kiểm soát:** theo dõi regression sau khi áp dụng rộng rãi.
+1. **Define the goal:** shorten clean builds, incremental builds, test feedback, CI, or application latency.
+2. **Choose metrics:** wall-clock, p50/p95, CPU, memory, cache hits, throughput, or error rate.
+3. **Record baseline:** commit, toolchain, machine, cache state, command, and test suite.
+4. **Create a scoped candidate:** vary one primary factor for clean causal attribution.
+5. **Run repeatedly:** record every run, failure, timeout, and retry.
+6. **Compare statistics:** median, p95, spread, and resource consumption.
+7. **Check stability:** re-run tests, check for races/flakiness, and compare local vs. CI.
+8. **Verify correctness:** confirm mandatory tests, task graph, outputs, and artifacts.
+9. **Assess trade-offs:** review RAM, I/O, network, cache costs, and operational complexity.
+10. **Document:** commands, environment, raw data, and outcomes sufficient for reproduction.
+11. **Roll out carefully to CI:** monitor for regressions after broad adoption.
 
-## 19. Ví dụ đánh giá bật Gradle build cache
+## 19. Example: Evaluating Gradle Build Cache Enablement
 
-Giả sử một project có nhiều task compile và code generation. Mục tiêu là giảm thời gian CI trên các commit chỉ thay đổi một phần source.
+Suppose a project has many compile and code generation tasks. The goal is cutting CI duration on commits touching only a subset of sources.
 
-### Bước 1: Ghi baseline
+### Step 1: Record Baseline
 
 ```bash
 ./gradlew clean build --no-build-cache
 ```
 
-Chạy nhiều lần trong môi trường chuẩn, lưu tổng thời gian, task duration và test report. Đảm bảo đây là baseline tương ứng với cách build hiện tại.
+Run multiple times in a standardized environment, saving total duration, task durations, and test reports. This establishes the baseline for current build behavior.
 
-### Bước 2: Bật cache
+### Step 2: Enable Cache
 
 ```bash
 ./gradlew clean build --build-cache --info
 ```
 
-Ghi lại task nào được lưu hoặc khôi phục. Nếu task không cacheable, tìm nguyên nhân và xem có thể mô hình hóa input/output đầy đủ hay không.
+Record which tasks are stored or restored. If a task is not cacheable, investigate why and whether inputs/outputs can be modeled completely.
 
-### Bước 3: Kiểm tra incremental và cache restore
+### Step 3: Verify Incremental and Cache Restore
 
-Build lần đầu để tạo entry, sau đó chạy lại hoặc checkout cùng revision ở workspace khác. Xác nhận task `FROM-CACHE` và so sánh output.
+Run an initial build to populate entries, then re-run or check out the same revision in another workspace. Verify `FROM-CACHE` outcomes and compare outputs.
 
-### Bước 4: Kiểm tra thay đổi input
+### Step 4: Verify Input Changes
 
-Sửa một file source, resource hoặc schema quan trọng. Xác nhận task liên quan chạy lại và output mới phản ánh thay đổi. Đây là bước cần thiết để phát hiện input bị khai báo thiếu.
+Modify a critical source file, resource, or schema. Confirm affected tasks re-run and new outputs reflect the edit. This step catches missing input declarations.
 
-### Bước 5: Xác nhận test và artifact
+### Step 5: Verify Tests and Artifacts
 
-Chạy `check`, kiểm tra report, kiểm tra JAR và chạy smoke test. Không chỉ ghi nhận thời gian build.
+Run `check`, inspect reports, inspect JAR contents, and run smoke tests. Do not record build time alone.
 
-### Bước 6: Kết luận
+### Step 6: Decide
 
-Chỉ chấp nhận cải tiến khi thời gian/chi phí giảm, cache restore đúng, test ổn định và artifact vẫn đúng. Nếu một task không an toàn để cache, giữ task đó ngoài cache và tối ưu các task khác.
+Accept the improvement only when time/cost drops, cache restores accurately, tests remain stable, and artifacts remain valid. If a task is unsafe to cache, keep it uncached and optimize other tasks.
 
-## 20. Ví dụ đánh giá test parallelism
+## 20. Example: Evaluating Test Parallelism
 
-Giả sử unit test mất 8 phút. Candidate tăng số fork từ 1 lên 4.
+Suppose unit tests take 8 minutes. A candidate increases forks from 1 to 4.
 
-Đo trước/sau:
+Before/after measurements:
 
-| Chỉ số | 1 fork | 4 forks |
+| Metric | 1 fork | 4 forks |
 |---|---:|---:|
 | Test duration median | 480 s | 190 s |
 | Peak memory | 1.0 GB | 2.8 GB |
-| Test failure | 0/10 | 1/10 |
-| Retry needed | 0 | 1 |
+| Test failures | 0/10 | 1/10 |
+| Retries needed | 0 | 1 |
 
-Các số liệu trên chỉ minh họa. Dù thời gian giảm mạnh, candidate có một lần test failure và memory tăng gần ba lần. Không nên kết luận cải tiến thành công cho đến khi xác định nguyên nhân failure, kiểm tra tài nguyên runner và chạy lặp lại ổn định.
+These figures are illustrative only. Despite the major speedup, the candidate suffered one test failure and nearly tripled memory usage. Do not declare success until identifying the failure's root cause, verifying runner headroom, and achieving stable repeated runs.
 
-Nếu nguyên nhân là test dùng chung port, có thể cấp port ngẫu nhiên hoặc cô lập fixture. Nếu database test bị chia sẻ, dùng schema/database riêng theo worker. Sau khi sửa, đo lại với cùng số fork và cùng điều kiện.
+If the failure stemmed from tests sharing a port, switch to dynamic ports or isolate fixtures. If a test database was shared, assign dedicated schemas/databases per worker. Once fixed, re-measure with the same fork count and conditions.
 
-## 21. Phân biệt tối ưu thật với việc giảm mức bảo đảm
+## 21. Distinguishing True Optimization from Weakened Guarantees
 
-Một số thay đổi làm thời gian giảm nhưng thực chất bỏ đi công việc:
+Some changes cut duration simply by dropping work:
 
-- Bỏ integration test khỏi `check`.
-- Dùng `-x test` trong CI.
-- Đánh dấu task luôn `UP-TO-DATE` dù input thay đổi.
-- Tắt kiểm tra checksum/dependency verification.
-- Không chạy smoke test sau đóng gói.
-- Dùng cache mà task khai báo thiếu input.
-- Giảm timeout hoặc bỏ assertion để test pass.
+- Removing integration tests from `check`.
+- Passing `-x test` in CI.
+- Marking tasks permanently `UP-TO-DATE` even when inputs change.
+- Disabling checksum/dependency verification.
+- Skipping post-package smoke tests.
+- Caching tasks with undeclared inputs.
+- Raising timeouts or removing assertions so tests pass.
 
-Những thay đổi này không cải thiện hiệu năng của cùng một hợp đồng build; chúng thay đổi hợp đồng. Nếu dự án cần phân chia kiểm tra nhanh và đầy đủ, hãy định nghĩa các entry point rõ ràng, ví dụ `fastCheck` cho feedback nhanh và `check` cho verification đầy đủ. CI/release vẫn phải chạy bộ kiểm tra được cam kết.
+These changes do not optimize performance for the same build contract; they alter the contract. If a project needs both fast checks and thorough checks, define explicit entry points, such as `fastCheck` for rapid feedback and `check` for full verification. CI and releases must still run the committed verification suite.
 
-## 22. Nguyên tắc cần ghi nhớ
+## 22. Principles to Remember
 
-- Đo đúng đối tượng: build performance khác application runtime performance.
-- Ghi baseline trước khi thay đổi và giữ điều kiện đo tương đương.
-- Đo nhiều lần; theo dõi median, p95, độ phân tán và failure rate thay vì chỉ nhìn một lần nhanh nhất.
-- Theo dõi CPU, RAM, disk/network và cache behavior cùng wall-clock time.
-- Phân biệt clean, warm, incremental, cache restore và CI build.
-- Dùng Gradle profile/Build Scan hoặc log phù hợp để tìm bottleneck; không dùng `--dry-run` làm benchmark thực thi.
-- Kiểm tra task graph và input/output để bảo đảm incremental build/cache không bỏ sót thay đổi.
-- Chạy lại test và kiểm tra artifact sau khi bật parallelism, cache hoặc configuration cache.
-- Không chấp nhận retry/flaky test tăng lên như một cái giá mặc định cho build nhanh hơn.
-- Đánh giá trade-off giữa thời gian, tài nguyên, độ ổn định và tính đúng.
-- Lưu command, môi trường và kết quả để người khác có thể tái hiện phép đo.
+- Measure the right target: build performance differs from application runtime performance.
+- Record baselines before making changes and hold measurement conditions equivalent.
+- Run multiple iterations; track median, p95, spread, and failure rates instead of cherry-picking the fastest run.
+- Monitor CPU, RAM, disk/network, and caching behavior alongside wall-clock time.
+- Distinguish clean, warm, incremental, cache restore, and CI builds.
+- Use Gradle profiles/Build Scans or appropriate logs to locate bottlenecks; never use `--dry-run` as an execution benchmark.
+- Inspect task graphs and inputs/outputs so incremental builds and caches never miss edits.
+- Re-run tests and inspect artifacts after enabling parallelism, caching, or configuration caching.
+- Never accept increased retries or flaky tests as a default price for faster builds.
+- Weigh trade-offs across time, resources, stability, and correctness.
+- Save commands, environments, and results so others can reproduce measurements.
 
-Một cải tiến hiệu năng có giá trị khi nó giảm thời gian hoặc tài nguyên trong điều kiện đo có thể lặp lại, đồng thời giữ cho build ổn định và sản phẩm đúng. Baseline, phép đo lặp, kiểm tra output và test report tạo thành bằng chứng để quyết định có nên áp dụng thay đổi hay không.
+A performance improvement is valuable only when it cuts time or resource usage under reproducible conditions while keeping builds stable and products correct. Baselines, repeated runs, output checks, and test reports form the evidence required to decide whether a change should be adopted.

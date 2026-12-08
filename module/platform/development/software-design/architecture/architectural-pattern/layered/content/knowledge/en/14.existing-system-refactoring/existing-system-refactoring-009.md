@@ -1,78 +1,78 @@
-# Đánh giá kết quả bằng chi phí thay đổi, kết dính và khả năng kiểm thử
+# Evaluating Results by Cost of Change, Cohesion, and Testability
 
-Trong module **SOFTWARE_DESIGN_ARCHITECTURE_ARCHITECTURAL_PATTERN_LAYERED** (Học tổ chức phần mềm theo kiến trúc phân tầng), cải tiến hệ thống hiện có không kết thúc khi mã nguồn đã được chia thành nhiều package hoặc service nhỏ hơn. Cần đánh giá xem cấu trúc mới có giúp nhóm thay đổi phần mềm an toàn và ít tốn công hơn hay không. Bài học này tập trung vào ba góc nhìn: chi phí thay đổi, độ kết dính và khả năng kiểm thử.
+In the **SOFTWARE_DESIGN_ARCHITECTURE_ARCHITECTURAL_PATTERN_LAYERED** module (Learning Software Organization with Layered Architecture), improving an existing system does not end once source code is split into smaller packages or services. You must evaluate whether the new structure helps the team change software safely and with less effort. This lesson focuses on three lenses: cost of change, cohesion, and testability.
 
-Ta dùng một hệ thống quản lý đơn hàng làm ví dụ. Ban đầu, một lớp `OrderService` xử lý HTTP request, tính giá, kiểm tra tồn kho, cập nhật trạng thái, lưu JPA entity và gửi email. Sau một đợt refactor, trách nhiệm được tách thành controller, application use case, mô hình miền và các adapter. Việc có thêm lớp chưa chứng minh kiến trúc tốt hơn. Kết quả cần được đánh giá bằng những thay đổi mà nhóm thực sự phải thực hiện, mức độ lan truyền của thay đổi và khả năng phát hiện lỗi.
+Consider an order management system as an example. Originally, a single `OrderService` handled HTTP requests, calculated prices, checked inventory, updated statuses, persisted JPA entities, and sent emails. After a round of refactoring, responsibilities were split into controllers, application use cases, domain models, and adapters. Having more classes does not automatically prove a better architecture. Results must be evaluated by the actual changes the team has to make, how far changes propagate, and how reliably defects are caught.
 
-## 1. Đánh giá refactor bằng kết quả có thể quan sát
+## 1. Evaluating refactoring by observable outcomes
 
-Refactor là thay đổi cấu trúc bên trong nhằm cải thiện thiết kế mà vẫn giữ hành vi được quan sát từ bên ngoài. Vì vậy, đánh giá cần trả lời hai câu hỏi:
+Refactoring modifies internal structure to improve design while preserving externally observable behavior. Therefore, evaluation must answer two questions:
 
-1. Hành vi hiện tại có được giữ nguyên trong phạm vi refactor không?
-2. Cấu trúc mới có làm những thay đổi tương lai trở nên dễ dự đoán, ít rủi ro và dễ kiểm tra hơn không?
+1. Was existing behavior preserved within the refactoring scope?
+2. Does the new structure make future changes more predictable, lower risk, and easier to verify?
 
-Một đợt refactor có thể làm số lớp tăng lên nhưng chi phí thay đổi giảm. Ngược lại, nó cũng có thể tạo nhiều interface, mapper và service chuyển tiếp mà không làm trách nhiệm rõ hơn.
+A refactoring can increase class count while lowering the cost of change. Conversely, it can also introduce many interfaces, mappers, and pass-through services without making responsibilities any clearer.
 
-| Góc nhìn | Điều cần đánh giá | Dấu hiệu cải thiện |
+| Lens | What to evaluate | Signs of improvement |
 |---|---|---|
-| Chi phí thay đổi | Một yêu cầu mới cần sửa bao nhiêu phần và mất bao nhiêu công sức? | Thay đổi tập trung, ít sửa chéo, review và triển khai dễ hơn |
-| Độ kết dính (cohesion) | Các thành phần trong một module có phục vụ cùng một mục đích rõ ràng không? | Logic liên quan nằm gần nhau, ít lý do thay đổi không liên quan |
-| Khả năng kiểm thử (testability) | Có thể kiểm tra quy tắc và use case với mức cô lập phù hợp không? | Test nhanh, rõ, ổn định và phát hiện lỗi có ý nghĩa |
-| Tính an toàn khi thay đổi | Có phát hiện được hồi quy và giới hạn phạm vi ảnh hưởng không? | Hợp đồng rõ, test đúng tầng, ít lỗi lan sang chức năng khác |
+| Cost of change | How many parts must be edited and how much effort does a new requirement take? | Changes are localized, fewer cross-cutting edits, easier reviews and deployments |
+| Cohesion | Do components inside a module serve a single clear purpose? | Related logic sits together, fewer unrelated reasons to change |
+| Testability | Can rules and use cases be tested with appropriate isolation? | Tests are fast, clear, stable, and catch meaningful bugs |
+| Safety of change | Are regressions caught and is blast radius contained? | Clear contracts, tests at the right layers, fewer bugs spilling into other features |
 
-Không có một chỉ số duy nhất mô tả đầy đủ chất lượng kiến trúc. Cần kết hợp số liệu, ví dụ thay đổi thực tế, phản hồi của người phát triển và bằng chứng từ kiểm thử.
+No single metric captures architectural quality completely. Combine metrics, real change examples, developer feedback, and test evidence.
 
-## 2. Đo chi phí thay đổi bằng các công việc thực tế
+## 2. Measuring cost of change through real tasks
 
-Chi phí thay đổi là công sức và rủi ro cần bỏ ra để điều chỉnh phần mềm khi yêu cầu thay đổi. Không nên chỉ đếm số dòng code hoặc số file sửa. Một thay đổi chạm nhiều file có thể vẫn hợp lý nếu mỗi file thuộc một trách nhiệm cần thiết; một thay đổi chỉ sửa một file có thể rất rủi ro nếu file đó chứa nhiều chính sách không liên quan.
+Cost of change is the effort and risk required to adapt software when requirements change. Do not merely count lines of code or edited files. A change touching multiple files can still be reasonable if each file owns a necessary responsibility; a change editing only one file can be very risky if that file bundles multiple unrelated policies.
 
-Có thể theo dõi một số dấu hiệu:
+Several signals can be tracked:
 
-- **Thời gian từ lúc bắt đầu đến khi hoàn tất thay đổi:** gồm tìm hiểu, sửa mã, viết test, review và sửa hồi quy.
-- **Số thành phần phải hiểu hoặc sửa:** controller, service, entity, repository, batch job, message consumer và các adapter khác.
-- **Số nơi chứa cùng một quy tắc:** nếu chính sách giảm giá được lặp ở API, tác vụ nền và báo cáo, mỗi lần đổi chính sách đều phải tìm đủ các bản sao.
-- **Phạm vi kiểm thử hồi quy:** một thay đổi nhỏ có buộc chạy hoặc sửa rất nhiều test không liên quan không?
-- **Số lỗi phát sinh sau thay đổi:** đặc biệt là lỗi do một module khác bị ảnh hưởng ngoài dự kiến.
-- **Độ khó khi review:** reviewer có thể xác định quy tắc thay đổi và tác động của nó qua một luồng rõ ràng không?
+- **Time from starting to completing a change:** includes understanding, coding, writing tests, reviewing, and fixing regressions.
+- **Number of components to understand or modify:** controllers, services, entities, repositories, batch jobs, message consumers, and other adapters.
+- **Number of places holding the same rule:** if a discount policy is duplicated across the API, background job, and reports, every policy change requires hunting down all copies.
+- **Regression testing scope:** does a small change force running or updating many unrelated tests?
+- **Post-change defect count:** especially bugs caused by another module being affected unexpectedly.
+- **Review difficulty:** can reviewers trace the changed rule and its impact through a clear flow?
 
-Ví dụ, yêu cầu mới là áp dụng phí giao hàng theo khu vực. Trước refactor, logic có thể nằm rải rác trong `OrderController`, `OrderService`, `CheckoutBatchJob` và `OrderEntity`. Nhóm phải tìm từng vị trí để tránh tính phí khác nhau giữa đặt hàng trực tuyến và xử lý đơn hàng theo lô.
+For example, a new requirement introduces zone-based shipping fees. Before refactoring, logic might be scattered across `OrderController`, `OrderService`, `CheckoutBatchJob`, and `OrderEntity`. The team must inspect every location to avoid calculating different fees between online orders and batch order processing.
 
-Sau refactor, nếu việc tính phí được tập trung trong một chính sách được application use case sử dụng, thay đổi có thể chỉ cần cập nhật chính sách và các test liên quan. Chi phí giảm vì quy tắc có một nơi sở hữu rõ ràng, không phải vì số dòng code ít hơn.
+After refactoring, if fee calculation is centralized in a policy used by application use cases, the change may only require updating the policy and its associated tests. Cost drops because the rule has a single clear owner—not because there are fewer lines of code.
 
-### So sánh bằng một bảng thay đổi
+### Comparing via a change table
 
-| Công việc | Trước refactor | Sau refactor có ranh giới rõ |
+| Task | Before refactoring | After refactoring with clear boundaries |
 |---|---|---|
-| Tìm nơi tính phí | Tìm nhiều controller/job/service | Tìm chính sách định giá |
-| Sửa quy tắc | Cập nhật nhiều bản sao | Cập nhật một nơi có trách nhiệm |
-| Kiểm tra | Test qua nhiều đường gọi, setup phức tạp | Test chính sách và use case theo phạm vi |
-| Rủi ro | Một đường xử lý có thể bị bỏ sót | Các đường vào dùng chung quy tắc |
-| Review | Khó biết thay đổi ảnh hưởng nơi nào | Hợp đồng và dependency dễ lần theo |
+| Locate fee calculation | Search multiple controllers/jobs/services | Locate the pricing policy |
+| Modify rule | Update multiple copies | Update one responsible component |
+| Verify | Test across multiple call paths with heavy setup | Test policy and use case within scope |
+| Risk | One processing path could be missed | Entry points share the same rule |
+| Review | Hard to see where the change impacts | Contracts and dependencies are easy to trace |
 
-Bảng này là ví dụ về dấu hiệu mong đợi, không phải cam kết rằng mọi refactor đều làm giảm số file hoặc thời gian ngay lập tức. Đợt đầu có thể cần thêm test, adapter và mapper nên chi phí ngắn hạn tăng. Hãy đánh giá lợi ích trên các thay đổi lặp lại trong tương lai.
+This table illustrates expected signals, not a guarantee that every refactoring reduces file counts or time immediately. Initial rounds may add tests, adapters, and mappers, temporarily raising short-term effort. Evaluate payoff across repeated future changes.
 
-## 3. Phạm vi lan truyền của thay đổi và coupling
+## 3. Change propagation and coupling
 
-Coupling (mức độ phụ thuộc) mô tả một thành phần cần biết hoặc bị ảnh hưởng bởi thành phần khác đến mức nào. Khi coupling cao, một thay đổi ở nơi này dễ buộc nơi khác thay đổi theo.
+Coupling describes how much one component needs to know about or is affected by another component. When coupling is high, changing one place tends to force changes elsewhere.
 
-Trong hệ thống phân tầng, một số phụ thuộc là tự nhiên: controller gọi application use case; application sử dụng abstraction cần thiết; adapter triển khai các abstraction để kết nối database hoặc dịch vụ ngoài. Vấn đề xuất hiện khi phụ thuộc đi qua ranh giới không phù hợp hoặc nhiều module cùng biết chi tiết nội bộ của nhau.
+In a layered system, some dependencies are natural: controllers call application use cases; application uses necessary abstractions; adapters implement abstractions to connect to databases or external services. Problems appear when dependencies cross inappropriate boundaries or multiple modules know each other's internal details.
 
-Ví dụ, nếu controller tự tạo `OrderJpaEntity`, gọi `EntityManager` và cập nhật trạng thái, nó phụ thuộc vào cấu trúc persistence. Nếu schema đổi hoặc JPA được thay bằng JDBC, tầng trình bày cũng phải sửa.
+For example, if a controller instantiates `OrderJpaEntity`, calls `EntityManager`, and mutates status directly, it depends on persistence structure. If the schema changes or JPA is replaced by JDBC, the presentation layer must also change.
 
-Có thể đánh giá coupling qua câu hỏi:
+Evaluate coupling using these questions:
 
-- Một thay đổi nghiệp vụ có buộc sửa nhiều package không?
-- Module có import các class triển khai cụ thể từ tầng khác không?
-- Có vòng phụ thuộc giữa các package hoặc module không?
-- Một thay đổi trong schema có làm thay đổi DTO API ngoài ý muốn không?
-- Nhiều thành phần có phải biết thứ tự gọi và chi tiết của nhau không?
-- Có một lớp trung tâm mà mọi chức năng đều phải sửa khi thêm quy tắc mới không?
+- Does a business change force edits across multiple packages?
+- Do modules import concrete implementation classes from other layers?
+- Are there circular dependencies between packages or modules?
+- Does a schema change unexpectedly alter API DTOs?
+- Must several components know each other's call ordering and internal details?
+- Is there a central class that every feature must edit whenever a new rule is added?
 
-Không nên coi mọi dependency là xấu. Một use case cần gọi repository là quan hệ hợp lý. Mục tiêu là làm phụ thuộc có chủ đích, hướng vào hợp đồng ổn định và giới hạn hiểu biết về chi tiết triển khai.
+Do not treat every dependency as bad. A use case calling a repository is a valid relationship. The goal is making dependencies deliberate, pointing toward stable contracts, and limiting knowledge of implementation details.
 
-### Ví dụ: phụ thuộc vào chi tiết thay vì hợp đồng
+### Example: depending on details instead of contracts
 
-Thiết kế gắn chặt:
+Tightly coupled design:
 
 ```java
 @RestController
@@ -90,9 +90,9 @@ class OrderController {
 }
 ```
 
-Controller biết entity và repository cụ thể. Nó còn tự đặt trạng thái, nên chính sách tạo đơn nằm ở tầng trình bày.
+The controller knows both the entity and concrete repository. It also sets the status itself, placing order creation policy in the presentation layer.
 
-Thiết kế hướng vào hợp đồng use case:
+Design targeting a use case contract:
 
 ```java
 @RestController
@@ -111,84 +111,84 @@ class OrderController {
 }
 ```
 
-Controller chỉ phụ thuộc hợp đồng ứng dụng. Use case phối hợp nghiệp vụ và persistence qua các abstraction phù hợp. Nếu cách lưu trữ thay đổi, controller không cần biết.
+The controller depends only on the application contract. The use case coordinates business logic and persistence through suitable abstractions. If storage changes, the controller does not need to know.
 
-Việc tạo interface không tự động làm coupling thấp. Nếu interface chỉ sao chép nguyên vẹn API của một class cụ thể hoặc mọi caller vẫn phụ thuộc vào chi tiết của adapter, ranh giới chưa có nhiều giá trị. Hãy đánh giá xem abstraction có biểu đạt nhu cầu của bên gọi và che được chi tiết mà bên gọi không cần biết hay không.
+Introducing an interface does not automatically reduce coupling. If the interface copies a concrete class's API verbatim or callers still depend on adapter details, the boundary adds little value. Assess whether the abstraction expresses caller needs and hides details callers do not need to know.
 
-## 4. Độ kết dính: một module có tập trung vào một mục đích không?
+## 4. Cohesion: does a module focus on a single purpose?
 
-Cohesion (độ kết dính) mô tả mức độ các phần tử trong một module cùng phục vụ một nhiệm vụ hoặc khái niệm liên quan. Module có cohesion tốt thường có trách nhiệm dễ diễn đạt bằng một câu và các thay đổi trong module có lý do tương đồng.
+Cohesion measures how closely elements inside a module serve one task or related concept. A cohesive module typically has a responsibility describable in one sentence, and changes inside it share similar reasons.
 
-Ví dụ, `OrderPricingPolicy` chứa quy tắc tính giá, giảm giá và phí giao hàng có thể có cohesion tốt nếu các quy tắc này cùng phục vụ quyết định giá đơn hàng. Một lớp `OrderService` chứa xử lý HTTP, gửi email, tính giá, tạo PDF, truy vấn báo cáo và đồng bộ kho có cohesion thấp vì các chức năng thay đổi vì nhiều lý do khác nhau.
+For instance, `OrderPricingPolicy` containing pricing, discount, and shipping fee rules can have high cohesion if those rules together serve order pricing decisions. An `OrderService` containing HTTP handling, email sending, pricing, PDF generation, reporting queries, and inventory sync has low cohesion because those capabilities change for unrelated reasons.
 
-Dấu hiệu cohesion thấp:
+Signs of low cohesion:
 
-- Tên module chung chung như `CommonService`, `Manager` hoặc `Utils` nhưng chứa nhiều nghiệp vụ không liên quan.
-- Một thay đổi về phí giao hàng buộc sửa cùng lớp với thay đổi template email.
-- Một class có nhiều dependency không cùng phục vụ một use case hoặc khái niệm.
-- Phương thức trong cùng module thường dùng những nhóm dữ liệu hoàn toàn khác nhau.
-- Người đọc không thể giải thích ngắn gọn module chịu trách nhiệm gì.
+- Generic module names like `CommonService`, `Manager`, or `Utils` holding unrelated business logic.
+- A shipping fee change requires editing the same class as an email template change.
+- A class has many dependencies that do not serve the same use case or concept.
+- Methods in the same module consistently operate on completely disjoint subsets of data.
+- Readers cannot briefly explain what the module is responsible for.
 
-Dấu hiệu cohesion tốt:
+Signs of high cohesion:
 
-- Các class cùng bảo vệ một nhóm quy tắc hoặc phục vụ một capability.
-- Dữ liệu và hành vi thường thay đổi cùng nhau nằm gần nhau.
-- Module có API công khai nhỏ, nội bộ được che giấu.
-- Người sửa một chính sách có thể tìm được các test và thành phần liên quan.
-- Module có thể được hiểu mà không cần đọc toàn bộ hệ thống.
+- Classes together protect a group of rules or serve one capability.
+- Data and behavior that tend to change together sit close together.
+- The module has a small public API with internal details hidden.
+- Anyone modifying a policy can easily locate related tests and components.
+- The module can be understood without reading the entire system.
 
-### Cohesion không đồng nghĩa với gom tất cả vào một lớp
+### Cohesion does not mean cramming everything into one class
 
-Một class nhỏ không nhất thiết có cohesion tốt, và một module có nhiều class vẫn có thể kết dính cao. Ví dụ, package `order.pricing` có thể chứa `PriceCalculator`, `DiscountPolicy`, `ShippingFeePolicy` và các value object liên quan. Chúng có nhiều class nhưng cùng phục vụ năng lực định giá.
+A small class is not necessarily cohesive, and a module with multiple classes can still be highly cohesive. For example, package `order.pricing` can hold `PriceCalculator`, `DiscountPolicy`, `ShippingFeePolicy`, and related value objects. Though split into several classes, they all serve the pricing capability.
 
-Ngược lại, tạo một package cho mỗi class hoặc một service cho mỗi phương thức có thể chia nhỏ quá mức. Nếu các lớp luôn thay đổi cùng nhau, phụ thuộc qua lại chặt và không có lý do độc lập để tách, ranh giới có thể đang quá vụn.
+Conversely, creating one package per class or one service per method can over-fragment the codebase. If classes always change together, depend tightly on one another, and lack independent reasons to separate, boundaries may be too granular.
 
-## 5. Đánh giá bằng lý do thay đổi và khả năng cô lập
+## 5. Evaluating by reasons to change and isolability
 
-Một cách thực tế để đánh giá cohesion và coupling là xem lịch sử thay đổi hoặc mô phỏng các yêu cầu thường gặp:
+A practical way to assess cohesion and coupling is examining change history or simulating common requests:
 
-- Thay đổi cách tính giá có thường đi cùng thay đổi giao diện không?
-- Thay đổi schema có buộc sửa application service và controller không?
-- Thêm kênh đầu vào mới (REST, message, batch) có cần sao chép quy tắc nghiệp vụ không?
-- Thay đổi nhà cung cấp email có làm các lớp đơn hàng phải sửa không?
-- Một module có thể được kiểm thử bằng hợp đồng của nó mà không cần dựng toàn bộ hệ thống không?
+- Does changing pricing logic frequently coincide with UI/API changes?
+- Do schema changes force edits to application services and controllers?
+- Does adding a new input channel (REST, messaging, batch) require duplicating business rules?
+- Does changing the email provider force order classes to change?
+- Can a module be tested via its contract without standing up the whole system?
 
-Có thể ghi lại các thay đổi trong một khoảng thời gian và lập bản đồ file/package thường cùng thay đổi. Nếu các thành phần thường xuyên thay đổi cùng nhau nhưng không cùng trách nhiệm, có thể có coupling ẩn. Nếu một quy tắc thường phải cập nhật ở nhiều nơi, có thể đang có duplication hoặc thiếu một chủ sở hữu rõ ràng.
+You can log changes over a period and map files/packages that often change together. If components frequently change together without sharing a responsibility, hidden coupling may exist. If a rule must regularly be updated in multiple places, duplication or missing ownership is likely present.
 
-Tuy nhiên, co-change không phải bằng chứng tuyệt đối. Một tính năng lớn có thể chạm nhiều module hợp lý; một module ổn định có thể ít thay đổi vì chưa có yêu cầu. Hãy kết hợp lịch sử Git với hiểu biết nghiệp vụ và phỏng vấn người thực hiện thay đổi.
+However, co-change is not absolute proof. A large feature can legitimately touch multiple modules; a stable module may change rarely simply because no new requirements arrived. Combine Git history with domain knowledge and discussions with developers making the changes.
 
-## 6. Khả năng kiểm thử là phép thử của ranh giới kiến trúc
+## 6. Testability as a litmus test for architectural boundaries
 
-Một thiết kế có khả năng kiểm thử tốt cho phép kiểm tra quy tắc và use case với setup vừa đủ, kết quả rõ ràng và ít phụ thuộc vào hạ tầng không liên quan.
+A well-testable design enables verifying rules and use cases with right-sized setup, clear outcomes, and minimal dependence on unrelated infrastructure.
 
-Ví dụ, quy tắc "đơn đã giao không được hủy" nên kiểm tra được bằng unit test cho mô hình `Order`, không cần khởi động Spring, kết nối database và gửi HTTP request. Ngược lại, mapping JPA và transaction cần integration test với database thực tế hoặc database kiểm thử tương thích.
+For instance, the rule "a shipped order cannot be cancelled" should be testable via unit tests on the `Order` model—without booting Spring, connecting to a database, or sending HTTP requests. Conversely, JPA mappings and transactions need integration tests with a real or compatible test database.
 
-Các câu hỏi đánh giá:
+Evaluation questions:
 
-- Có thể tạo đối tượng nghiệp vụ hợp lệ mà không khởi động framework không?
-- Có thể thay adapter bên ngoài bằng fake hoặc stub không?
-- Test có kiểm tra kết quả thay vì xác minh quá nhiều lời gọi nội bộ không?
-- Có thể kiểm tra lỗi và trạng thái sau lỗi không?
-- Test có chạy nhanh, ổn định và không phụ thuộc thứ tự chạy không?
-- Khi test thất bại, có xác định được tầng hoặc quy tắc gây lỗi không?
+- Can valid business objects be constructed without starting the framework?
+- Can external adapters be swapped with fakes or stubs?
+- Do tests assert outcomes rather than over-verifying internal call chains?
+- Can error paths and post-error state be tested easily?
+- Are tests fast, deterministic, and independent of execution order?
+- When a test fails, is it clear which layer or rule broke?
 
-Nếu muốn kiểm tra một quy tắc nhỏ nhưng phải khởi động cả ứng dụng và database, đó có thể là dấu hiệu logic nghiệp vụ đang phụ thuộc quá nhiều vào framework hoặc persistence. Nhưng không phải mọi test đều cần cô lập tối đa: integration test là cần thiết để xác minh adapter, transaction, constraint và cấu hình thực tế.
+Needing to boot the entire application and database just to verify a small rule signals that business logic is too tightly coupled to frameworks or persistence. Yet not every test demands maximum isolation: integration tests are essential to verify adapters, transactions, constraints, and real configuration.
 
-### Chọn đúng loại test
+### Choosing the right test type
 
-| Loại test | Điều nên xác minh | Setup thường gặp |
+| Test type | What to verify | Common setup |
 |---|---|---|
-| Domain unit test | Bất biến, phép tính, chuyển trạng thái | Java object thuần |
-| Application test | Điều phối use case, kết quả và lỗi | Fake/mock các port |
-| Adapter integration test | SQL, mapping, HTTP client, message adapter | Database hoặc dịch vụ kiểm thử |
+| Domain unit test | Invariants, calculations, state transitions | Plain Java objects |
+| Application test | Use case orchestration, outcomes, and errors | Fake/mock ports |
+| Adapter integration test | SQL, mapping, HTTP clients, message adapters | Test database or test service |
 | Controller test | HTTP contract, validation, response mapping | Spring MVC test |
-| End-to-end test | Luồng quan trọng qua nhiều thành phần | Ứng dụng và hạ tầng kiểm thử |
+| End-to-end test | Critical flows spanning multiple components | Application and test infrastructure |
 
-Thiết kế tốt không nhằm loại bỏ mock hoặc integration test. Nó giúp mỗi test dùng đúng mức phụ thuộc cần thiết và kiểm tra đúng hợp đồng.
+Good design does not aim to eliminate mocks or integration tests. It ensures each test uses only the dependencies it needs and verifies the right contract.
 
-## 7. Ví dụ trước và sau: tách quy tắc giảm giá
+## 7. Before-and-after example: extracting a discount rule
 
-Giả sử trước refactor, một lớp `OrderService` vừa lấy sản phẩm, vừa tính giảm giá, vừa cập nhật đơn và gửi email:
+Suppose before refactoring, an `OrderService` fetched products, calculated discounts, updated orders, and sent emails:
 
 ```java
 @Service
@@ -222,9 +222,9 @@ class OrderService {
 }
 ```
 
-Lớp này có nhiều lý do thay đổi: schema sản phẩm, chính sách VIP, quy trình tạo đơn, template email và cơ chế gửi email. Test có thể cần mock JPA repository và mail sender; nếu kiểm tra giảm giá, test phải dựng cả lớp với các dependency không liên quan.
+This class has multiple reasons to change: product schema, VIP policy, order creation workflow, email template, and email delivery mechanism. Tests may need to mock both the JPA repository and mail sender; even testing the discount requires instantiating the whole class with unrelated dependencies.
 
-Sau refactor, có thể đặt chính sách giảm giá ở một thành phần miền có trách nhiệm rõ:
+After refactoring, the discount policy can live in a domain component with a clear responsibility:
 
 ```java
 public interface DiscountPolicy {
@@ -244,7 +244,7 @@ public final class StandardDiscountPolicy implements DiscountPolicy {
 }
 ```
 
-Application use case điều phối:
+The application use case orchestrates:
 
 ```java
 @Service
@@ -280,9 +280,9 @@ public class PlaceOrderService implements PlaceOrderUseCase {
 }
 ```
 
-Ví dụ chỉ minh họa hướng phân chia trách nhiệm; hệ thống thực tế cần xác định rõ tiền tệ, làm tròn, thời điểm chốt giá và cách phát thông báo sau commit. Nếu thông báo phải được gửi sau khi transaction thành công, có thể dùng transactional outbox hoặc cơ chế after-commit phù hợp.
+This example only illustrates responsibility separation; production systems must explicitly define currency, rounding, price-locking timing, and post-commit notifications. If notifications must be sent after transaction success, a transactional outbox or an appropriate after-commit mechanism can be used.
 
-Sau refactor, chính sách giảm giá có thể được test trực tiếp:
+After refactoring, the discount policy can be tested directly:
 
 ```java
 @Test
@@ -298,122 +298,121 @@ void appliesVipDiscount() {
 }
 ```
 
-Test use case kiểm tra tổng tiền được tính và đơn được lưu đúng. Test adapter kiểm tra repository lưu dữ liệu đúng. Không cần một test duy nhất verify tất cả lời gọi theo thứ tự để chứng minh chính sách giảm giá hoạt động.
+Use case tests verify totals are computed and orders saved properly. Adapter tests verify repositories persist data properly. You do not need a single test verifying every mock call sequence just to prove the discount policy works.
 
-### Kết quả thiết kế cần quan sát
+### Observable design outcomes
 
-| Tiêu chí | Trước | Sau |
+| Criterion | Before | After |
 |---|---|---|
-| Trách nhiệm | Một service làm nhiều việc | Policy, use case và adapter có vai trò rõ |
-| Thay đổi chính sách giảm giá | Sửa lớp điều phối lớn | Sửa policy và test liên quan |
-| Thay nhà cung cấp email | Có thể ảnh hưởng service đặt hàng | Thay adapter thông báo |
-| Test quy tắc giảm giá | Setup repository và mail sender | Test trực tiếp policy |
-| Coupling | Service phụ thuộc JPA và mail framework | Use case phụ thuộc abstraction |
-| Cohesion | Nhiều lý do thay đổi trong một class | Logic định giá tập trung hơn |
+| Responsibilities | One service does many things | Policy, use case, and adapter have clear roles |
+| Changing discount policy | Edit large orchestrator class | Edit policy and related tests |
+| Swapping email provider | Risk affecting order placement service | Swap notification adapter |
+| Testing discount rule | Set up repository and mail sender | Test policy directly |
+| Coupling | Service depends on JPA and mail framework | Use case depends on abstractions |
+| Cohesion | Multiple reasons to change in one class | Pricing logic is more focused |
 
-Refactor chỉ có giá trị nếu các ranh giới mới thật sự giảm hiểu biết không cần thiết và hỗ trợ thay đổi. Nếu `DiscountPolicy` chỉ là một lớp chuyển tiếp nhưng chính sách vẫn nằm trong `OrderService`, hoặc application service tiếp tục phụ thuộc trực tiếp JPA và mail sender, kết quả chưa đạt mục tiêu.
+Refactoring has value only if new boundaries genuinely reduce unnecessary knowledge and support change. If `DiscountPolicy` is merely a pass-through while logic still lives inside `OrderService`, or the application service still directly depends on JPA and the mail sender, the goal has not yet been achieved.
 
-## 8. Đo lường trước và sau mà không chạy theo một con số
+## 8. Measuring before and after without chasing a single number
 
-Có thể lập baseline trước refactor rồi so sánh sau khi hoàn tất. Baseline nên bao gồm các ví dụ thay đổi đại diện và các chỉ số liên quan:
+You can establish a baseline before refactoring and compare after completion. A baseline should include representative change examples and relevant indicators:
 
-| Chỉ số | Cách thu thập | Cách diễn giải |
+| Indicator | How to collect | How to interpret |
 |---|---|---|
-| Lead time của thay đổi | Thời gian từ lúc nhận yêu cầu đến khi sẵn sàng phát hành | Giảm có thể cho thấy việc tìm hiểu và triển khai dễ hơn |
-| Số module cùng phải sửa | Ghi lại package/module bị thay đổi cho từng yêu cầu | Ít lan truyền hơn có thể cho thấy ranh giới tốt hơn |
-| Số nơi chứa cùng quy tắc | Tìm các bản triển khai trùng lặp và xác minh bằng review | Ít bản sao giúp giảm nguy cơ lệch chính sách |
-| Thời gian chạy test liên quan | Đo thời gian unit, integration và end-to-end | Test nhanh hơn giúp phản hồi sớm, nhưng không được bỏ test cần thiết |
-| Tỷ lệ test thất bại do thay đổi không liên quan | Phân loại nguyên nhân các test bị ảnh hưởng | Giảm có thể phản ánh test ít phụ thuộc cấu trúc |
-| Lỗi hồi quy sau phát hành | Theo dõi lỗi theo loại thay đổi và phạm vi ảnh hưởng | Giảm cho thấy kiểm soát rủi ro tốt hơn nếu khối lượng thay đổi tương đương |
-| Số dependency giữa module | Phân tích dependency graph hoặc công cụ kiến trúc | Dùng để tìm coupling bất thường, không phải mục tiêu tối ưu độc lập |
+| Change lead time | Time from receiving a requirement to release readiness | Reduction suggests easier comprehension and implementation |
+| Number of modules edited together | Track packages/modules modified per request | Less spread suggests better boundaries |
+| Locations holding the same rule | Search for duplicate implementations and verify in reviews | Fewer copies reduce policy divergence risk |
+| Relevant test execution time | Measure unit, integration, and end-to-end times | Faster tests speed up feedback, without dropping needed tests |
+| Test breakage from unrelated changes | Categorize root causes of broken tests | Reduction suggests tests depend less on structure |
+| Post-release regressions | Track bugs by change type and blast radius | Reduction suggests better risk control at comparable change volume |
+| Inter-module dependencies | Analyze dependency graphs or architecture tools | Used to spot unusual coupling, not as a standalone optimization goal |
 
-Không nên đặt KPI kiểu "mỗi thay đổi chỉ được sửa tối đa ba file" hoặc "coverage phải đạt 90% bằng mọi giá". Những mục tiêu đơn giản có thể dẫn đến chia module giả tạo, test yếu hoặc tránh sửa những nơi cần thiết. Chỉ số là tín hiệu để điều tra, không thay thế đánh giá kỹ thuật.
+Avoid KPI targets like "every change may touch at most three files" or "coverage must hit 90% at all costs." Simplistic targets incentivize artificial module splits, weak tests, or avoiding necessary edits. Metrics are investigation signals, not substitutes for engineering judgment.
 
-### So sánh các thay đổi tương đương
+### Comparing equivalent changes
 
-Để phép so sánh có ý nghĩa, hãy chọn một số yêu cầu tương tự trước và sau refactor, ví dụ:
+For meaningful comparison, pick similar requirements before and after refactoring, such as:
 
-- Thêm một quy tắc giảm giá.
-- Thêm một trạng thái đơn hàng.
-- Thay nhà cung cấp email.
-- Thêm một kênh đầu vào mới cho use case.
-- Thay cách truy vấn danh sách đơn hàng.
+- Adding a discount rule.
+- Adding an order status.
+- Switching email providers.
+- Adding a new input channel for a use case.
+- Changing how order lists are queried.
 
-Ghi lại thời gian tìm hiểu, số thành phần thay đổi, loại test phải chạy và các lỗi phát sinh. Nếu chỉ so sánh một thay đổi nhỏ trước refactor với một tính năng lớn sau refactor, kết luận sẽ sai lệch.
+Record investigation time, number of modified components, types of tests executed, and defects introduced. Comparing a minor pre-refactoring tweak against a major post-refactoring feature will skew conclusions.
 
-## 9. Dùng test để bảo vệ hành vi trong suốt quá trình refactor
+## 9. Using tests to protect behavior throughout refactoring
 
-Đánh giá cấu trúc mới chỉ có ý nghĩa khi hành vi được bảo vệ. Trước khi di chuyển logic, cần hiểu những gì hệ thống đang làm, kể cả các hành vi chưa được tài liệu hóa.
+Evaluating a new structure only makes sense when behavior is protected. Before relocating logic, understand what the system currently does—including undocumented behaviors.
 
-Có thể dùng characterization test (test ghi nhận hành vi hiện tại) cho các luồng quan trọng. Test này mô tả kết quả hiện tại để phát hiện thay đổi ngoài ý muốn trong quá trình refactor. Sau khi xác nhận hành vi đúng theo yêu cầu, có thể bổ sung hoặc điều chỉnh test để thể hiện quy tắc mong muốn.
+Use characterization tests (tests recording current behavior) for critical flows. These tests capture current results to detect unintended changes during refactoring. Once behavior is confirmed against requirements, tests can be augmented or adjusted to express desired rules.
 
-Một quy trình an toàn:
+A safe sequence:
 
-1. Chọn một luồng có rủi ro hoặc thay đổi thường xuyên.
-2. Ghi lại input, output, trạng thái lưu và các tác động bên ngoài quan trọng.
-3. Viết test bảo vệ hành vi quan sát được.
-4. Tách một trách nhiệm nhỏ, giữ test chạy xanh.
-5. Kiểm tra dependency và nơi sở hữu quy tắc sau khi di chuyển.
-6. Lặp lại với thay đổi nhỏ, review được.
-7. So sánh chi phí thay đổi và khả năng kiểm thử trên yêu cầu tiếp theo.
+1. Select a high-risk or frequently changing flow.
+2. Record inputs, outputs, persisted state, and critical external effects.
+3. Write tests protecting observable behavior.
+4. Extract one small responsibility while keeping tests green.
+5. Inspect dependencies and rule ownership after moving code.
+6. Repeat in small, reviewable steps.
+7. Compare cost of change and testability on the next requirement.
 
-Không nên viết test để đóng băng mọi hành vi cũ. Hệ thống cũ có thể chứa bug hoặc hành vi không mong muốn. Khi phát hiện, cần phân biệt hành vi đang được client phụ thuộc với lỗi cần sửa, thống nhất thay đổi và cập nhật test theo yêu cầu mới.
+Do not write tests to freeze every legacy quirk. Legacy systems may contain bugs or undesired behaviors. When found, separate behavior clients rely on from bugs that need fixing, align on the change, and update tests to the new requirement.
 
-## 10. Phân biệt cải thiện thiết kế với tăng độ phức tạp
+## 10. Distinguishing design improvement from added complexity
 
-Một refactor có thể trông "kiến trúc hơn" vì có thêm nhiều lớp:
+A refactoring can look "more architectural" simply by adding layers:
 
-- `OrderController` gọi `OrderFacade`.
-- `OrderFacade` gọi `OrderManager`.
-- `OrderManager` gọi `OrderCoordinator`.
-- `OrderCoordinator` chỉ gọi `OrderService`.
+- `OrderController` calls `OrderFacade`.
+- `OrderFacade` calls `OrderManager`.
+- `OrderManager` calls `OrderCoordinator`.
+- `OrderCoordinator` merely calls `OrderService`.
 
-Nếu các lớp này chỉ chuyển tiếp dữ liệu, không sở hữu quy tắc, không che giấu chi tiết và không tạo hợp đồng hữu ích, chi phí đọc mã tăng nhưng chi phí thay đổi không giảm.
+If these classes only forward data without owning rules, hiding details, or providing useful contracts, code reading cost goes up while cost of change does not drop.
 
-Một số dấu hiệu overengineering:
+Signs of overengineering:
 
-- Mỗi thao tác CRUD có nhiều interface và implementation một-một không có lý do thay thế.
-- Mapper được tạo chỉ để đổi tên một trường duy nhất và không có khả năng tái sử dụng.
-- Một domain service chỉ gọi một repository mà không chứa quyết định nghiệp vụ.
-- Package quá nhỏ khiến người đọc phải mở nhiều file để hiểu một hành động.
-- Các lớp có dependency vòng hoặc phải biết cấu trúc nội bộ của nhau.
-- Test cần dựng nhiều mock chỉ để chạy một phép tính đơn giản.
+- Every CRUD operation has one-to-one interfaces and implementations with no reason to substitute them.
+- Mappers created solely to rename a single field with no reuse value.
+- A domain service that only calls a repository without making any business decisions.
+- Packages so tiny that readers must open many files to understand one action.
+- Classes with circular dependencies or needing to know each other's internal structure.
+- Tests requiring many mocks just to run a simple calculation.
 
-Tuy nhiên, không nên loại bỏ abstraction chỉ vì nó làm tăng số file. Một port cho cổng thanh toán có giá trị vì nó che giao thức và cho phép kiểm thử; một domain policy có giá trị khi nó gom quy tắc thay đổi độc lập; một repository interface có giá trị khi nó tách use case khỏi công nghệ lưu trữ. Đánh giá dựa trên vai trò thực tế của ranh giới.
+However, do not discard an abstraction merely because it adds files. A payment gateway port adds value by hiding protocols and enabling testing; a domain policy adds value when it consolidates independently changing rules; a repository interface adds value when it decouples use cases from storage technology. Judge by the actual role of the boundary.
 
-## 11. Đánh giá theo nhiều chiều, không tối ưu cục bộ
+## 11. Evaluating across multiple dimensions without local optimization
 
-Một module có thể có cohesion cao nhưng coupling với module khác cũng cao. Ví dụ, `OrderPricing` tập trung toàn bộ logic định giá nhưng mọi module khác phải truy cập field nội bộ hoặc gọi nhiều phương thức theo thứ tự riêng. Khi đó, cohesion bên trong tốt nhưng hợp đồng bên ngoài chưa tốt.
+A module can have high cohesion yet high coupling to other modules. For instance, `OrderPricing` centralizes all pricing logic, yet every other module must access internal fields or call multiple methods in a specific order. Internal cohesion is high, yet external contracts are poor.
 
-Một test có thể rất nhanh nhưng chỉ mock mọi collaborator và không kiểm tra persistence hoặc transaction. Khả năng kiểm thử unit tốt chưa chứng minh hệ thống tích hợp đúng.
+A test suite can be fast yet mock every collaborator without checking persistence or transactions. Strong unit testability does not prove the integrated system works properly.
 
-Một thay đổi có thể sửa ít file nhưng làm tăng logic điều kiện trong một class lớn. Số file giảm không đồng nghĩa chi phí thay đổi giảm.
+A change can touch very few files while piling conditional logic into one big class. Fewer edited files do not mean lower cost of change.
 
-Vì vậy, đánh giá cần cân bằng:
+Evaluation must therefore stay balanced:
 
-- Cohesion tốt giúp trách nhiệm rõ.
-- Coupling có kiểm soát giúp thay đổi ít lan truyền.
-- Testability tốt giúp phát hiện lỗi sớm và refactor an toàn.
-- Chi phí thay đổi thực tế cho thấy các đặc tính đó có mang lại lợi ích hay không.
+- Good cohesion keeps responsibilities clear.
+- Controlled coupling limits change propagation.
+- Good testability catches bugs early and enables safe refactoring.
+- Actual cost of change reveals whether those qualities deliver real benefits.
 
-Không có một kiến trúc phân tầng duy nhất phù hợp mọi ứng dụng. Có dự án chỉ cần controller, application service, domain model và persistence adapter ở mức đơn giản; có dự án cần thêm policy, module boundary hoặc read model chuyên biệt. DDD cũng không phải điều kiện bắt buộc. Chọn mức phân tách tương xứng với độ phức tạp nghiệp vụ, quy mô nhóm và tốc độ thay đổi.
+There is no single layered architecture suited to every application. One project needs only simple controllers, application services, domain models, and persistence adapters; another needs policies, module boundaries, or specialized read models. DDD is not mandatory either. Choose a level of separation proportional to business complexity, team size, and rate of change.
 
-## 12. Checklist review kết quả refactor
+## 12. Checklist for reviewing refactoring outcomes
 
-Khi review một đợt cải tiến, hãy hỏi:
+When reviewing an improvement effort, ask:
 
-1. Hành vi nghiệp vụ và hợp đồng API có được giữ nguyên hoặc thay đổi có chủ đích không?
-2. Một yêu cầu thay đổi đi qua những module nào? Các module đó có thực sự cần thay đổi không?
-3. Mỗi module có trách nhiệm đủ rõ để mô tả bằng một câu không?
-4. Quy tắc nghiệp vụ có một nơi sở hữu rõ ràng hay vẫn bị lặp ở nhiều đường vào?
-5. Các tầng có phụ thuộc vào abstraction phù hợp không, hay còn biết chi tiết triển khai không cần thiết?
-6. Có dependency vòng hoặc các class trung tâm phải biết quá nhiều module không?
-7. Có thể kiểm thử quy tắc miền mà không khởi động hạ tầng không?
-8. Test use case có kiểm tra kết quả và trạng thái quan sát được không?
-9. Các hành vi phụ thuộc database, transaction và dịch vụ ngoài có integration test phù hợp không?
-10. Test có đủ ổn định để hỗ trợ refactor hay đang khóa vào chuỗi gọi nội bộ?
-11. Thời gian và phạm vi thay đổi đại diện có cải thiện so với baseline không?
-12. Số lớp, interface và abstraction mới có giải quyết một vấn đề cụ thể không?
+1. Were business behaviors and API contracts preserved or changed deliberately?
+2. Which modules does a typical change cross? Did all those modules actually need to change?
+3. Does each module have a responsibility clear enough to state in one sentence?
+4. Do business rules have a clear single owner instead of being duplicated across entry points?
+5. Do layers depend on appropriate abstractions, or do they still know unnecessary implementation details?
+6. Are there circular dependencies or central classes that must know too many modules?
+7. Can domain rules be tested without starting infrastructure?
+8. Do use case tests verify observable outcomes and state?
+9. Do behaviors depending on databases, transactions, and external services have proper integration tests?
+10. Are tests stable enough to support refactoring, or are they locked to internal call sequences?
+11. Have lead time and blast radius for representative changes improved compared to the baseline?
+12. Does each new class, interface, and abstraction solve a concrete problem?
 
-Một đợt refactor thành công làm cho trách nhiệm dễ hiểu hơn, quy tắc có chủ sở hữu rõ hơn và các thay đổi tương lai ít gây tác động ngoài dự kiến. Hãy đánh giá bằng ví dụ thay đổi thật, dependency thực tế và khả năng kiểm thử, thay vì chỉ dựa vào số package, số class hoặc một tỷ lệ coverage. 
-
+A successful refactoring makes responsibilities easier to understand, rules clearly owned, and future changes less likely to cause unexpected side effects. Evaluate using real change examples, actual dependencies, and testability—rather than package counts, class counts, or a raw coverage percentage.

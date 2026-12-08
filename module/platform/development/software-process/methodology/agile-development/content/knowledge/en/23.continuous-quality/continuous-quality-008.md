@@ -1,849 +1,849 @@
-# Duy trì tiêu chí hoàn tất khi thời hạn gây áp lực
+# Maintaining Completion Criteria Under Deadline Pressure
 
-## 1. Một Sprint sắp hết hạn: “gần xong” có thật sự là xong?
+## 1. A Sprint Is Ending Soon: Is "Almost Done" Actually Done?
 
-Nhóm phát triển nền tảng học trực tuyến chuẩn bị mở đăng ký cho một chương trình học miễn phí. Sprint chỉ còn hai ngày làm việc, trong khi nhóm đã hoàn thành phần lớn giao diện và API. Người phụ trách chiến dịch đề nghị:
+An online learning platform team prepares to open registration for a free study program. Only two workdays remain in the Sprint while most of the UI and API are built. A campaign manager suggests:
 
-> “Ngày khai giảng đã ấn định. Cứ đánh dấu Done và phát hành trước; kiểm thử lỗi đăng ký trùng và kiểm tra phân quyền sẽ làm trong Sprint sau.”
+> "The launch date is locked. Mark it Done and release now; we'll test duplicate-enrollment bugs and check permissions next Sprint."
 
-Đề nghị này nghe có vẻ thực dụng, nhưng có thể tạo ra hậu quả trực tiếp: một người học đăng ký hai lần, tài khoản A xem dữ liệu của tài khoản B hoặc giao diện báo thành công dù dịch vụ chưa lưu được. Nếu phần mềm có rủi ro như vậy, việc đổi nhãn từ “đang kiểm thử” sang “Done” **không biến nó thành sản phẩm hoàn tất**.
+This proposal sounds pragmatic, yet risks direct harm: one learner registers twice, account A reads account B's data, or the UI shows success even though storage failed. While software carries those risks, relabeling "in testing" to "Done" **does not make it finished product**.
 
-Trong Scrum, **Definition of Done (DoD)** là mô tả chính thức về trạng thái của **Increment** khi đáp ứng những thước đo chất lượng cần thiết của sản phẩm. DoD là **commitment của Increment**, giúp mọi người hiểu thống nhất thế nào là công việc hoàn tất. Nếu một Product Backlog Item (PBI) chưa đạt DoD thì nó **không được coi là một phần của Increment**.
+In Scrum, the **Definition of Done (DoD)** is a formal description of the state of the **Increment** when it meets the quality measures required for the product. DoD is the **commitment of the Increment**, giving everyone a shared understanding of completed work. If a Product Backlog Item (PBI) fails DoD, it **cannot be considered part of an Increment**.
 
-Áp lực thời hạn đặt ra câu hỏi quan trọng hơn “làm sao đóng hết ticket?”:
+Deadline pressure raises a far more important question than "how do we close every ticket?":
 
-> **Phần giá trị nào có thể hoàn tất thật, đủ an toàn và đạt tiêu chí chất lượng trước thời hạn? Nếu không thể, nhóm cần nói rõ điều gì và quyết định lại điều gì?**
+> **Which valuable slice can genuinely finish, stay safe, and satisfy quality criteria before the deadline? And if not possible, what must the team make transparent and re-decide?**
 
-Chủ đề thuộc chương **Chất lượng liên tục** của module **AGILE_DEVELOPMENT**. Tư duy Agile không phải chấp nhận thay đổi bằng cách hạ chất lượng, mà là giao kết quả tăng dần, nhận phản hồi sớm, thích ứng kế hoạch và cải tiến dòng công việc. User story, backlog, Scrum, Kanban và các thực hành XP có thể cùng hỗ trợ việc này.
+This topic belongs to the **Continuous Quality** chapter of **AGILE_DEVELOPMENT**. Agile thinking does not embrace change by cutting quality—it delivers results incrementally, gathers early feedback, adapts plans, and improves workflow. User stories, backlogs, Scrum, Kanban, and XP practices work together toward this end.
 
-## 2. Phân biệt những khái niệm thường bị trộn lẫn
+## 2. Distinguishing Commonly Confused Concepts
 
-Khi thời hạn đến gần, tranh luận thường trở nên rối vì “hoàn tất”, “chấp nhận”, “phát hành” và “đạt mục tiêu” bị dùng thay cho nhau.
+As deadlines loom, discussions turn chaotic when "done", "accepted", "released", and "goal met" get used interchangeably.
 
-| Khái niệm | Câu hỏi cần trả lời | Ví dụ về đăng ký khóa học |
+| Concept | Question to Answer | Course Enrollment Example |
 | --- | --- | --- |
-| **Acceptance criteria** | Một PBI phải thể hiện hành vi cụ thể nào? | Gửi lại yêu cầu không tạo đăng ký đang có hiệu lực trùng |
-| **Definition of Done (DoD)** | Những điều kiện chất lượng cần thiết nào phải đạt để công việc là một phần Increment? | Kiểm thử cần thiết đạt, tích hợp đúng, kiểm tra quyền truy cập phù hợp |
-| **Sprint Goal** | Vì sao Sprint này có giá trị, toàn nhóm cùng hướng tới kết quả gì? | Người học đăng ký được khóa miễn phí và biết rõ kết quả |
-| **Sprint Backlog** | Developers dự định làm gì và làm thế nào để hướng tới Sprint Goal? | Các PBI được chọn và kế hoạch giao Increment |
-| **Release criteria / điều kiện phát hành** | Cần thêm điều kiện gì trước khi cho người dùng sử dụng trong bối cảnh thực? | Phê duyệt vận hành, mốc chiến dịch, yêu cầu hợp đồng nếu áp dụng |
-| **Deadline / thời hạn** | Thời điểm nào phải có quyết định hoặc kết quả? | Ngày chương trình mở nhận đăng ký |
-| **Definition of Ready (DoR)** | Nhóm có thỏa thuận nào để xem một PBI đủ rõ cho bước tiếp theo? | Quy tắc đăng ký và câu hỏi nghiệp vụ đã được làm rõ |
+| **Acceptance criteria** | Which specific behavior must a PBI exhibit? | Resent requests do not create duplicate active enrollments |
+| **Definition of Done (DoD)** | Which essential quality criteria make work part of an Increment? | Required tests pass, cleanly integrated, access controls verified |
+| **Sprint Goal** | Why does this Sprint hold value; what shared outcome does the team pursue? | Learners can register for free courses and see accurate outcomes |
+| **Sprint Backlog** | What do Developers plan to build and how to reach the Sprint Goal? | Selected PBIs and plan to deliver the Increment |
+| **Release criteria** | What extra conditions apply before exposing to live users? | Ops approval, campaign dates, contractual terms if applicable |
+| **Deadline** | By when is a decision or outcome needed? | Date the program opens registration |
+| **Definition of Ready (DoR)** | What team agreement signals a PBI is clear enough to start? | Enrollment rules and business questions clarified |
 
-**DoR không phải thành phần bắt buộc của Scrum Guide**, còn **DoD là commitment chính thức của Increment**. Acceptance criteria thường do các bên liên quan làm rõ cho từng PBI, nhưng không thay thế DoD. Release criteria tùy sản phẩm và tổ chức, không mặc định đồng nhất với DoD.
+**DoR is not a mandatory element of the Scrum Guide**, whereas **DoD is the official commitment of the Increment**. Acceptance criteria are clarified per PBI by stakeholders, yet never replace DoD. Release criteria depend on product and organization, not automatically identical to DoD.
 
-### 2.1. Một PBI đạt acceptance criteria nhưng chưa đạt DoD
+### 2.1. A PBI Passing Acceptance Criteria Yet Failing DoD
 
-Chức năng hiển thị thông báo “Đã đăng ký” có vẻ đúng ở trường hợp thông thường. Tuy nhiên, kiểm thử tích hợp khi dịch vụ lưu dữ liệu lỗi chưa được chạy. Nó có thể đã thỏa một số ví dụ chấp nhận, nhưng **chưa được coi là Done** nếu kiểm thử đó thuộc tiêu chuẩn chất lượng áp dụng.
+The feature displays "Enrolled" cleanly on normal cases. However, integration tests for persistence failures have not run. It may satisfy several acceptance examples yet **cannot be considered Done** if those checks belong to applicable quality standards.
 
-### 2.2. Một PBI Done chưa có nghĩa Sprint Goal đã đạt
+### 2.2. A Done PBI Does Not Mean the Sprint Goal Is Met
 
-Nhóm có thể hoàn thành ba PBI liên quan đến giao diện, cấu hình và ghi log nhưng luồng đăng ký xuyên hệ thống chưa hoạt động. **Số PBI Done không tự chứng minh Sprint Goal đã đạt**, vì mục tiêu là kết quả chung có giá trị.
+A team might finish three PBIs covering UI, configs, and logging while end-to-end enrollment still fails. **Done PBI counts alone never prove the Sprint Goal is met**, since the goal represents a cohesive valuable outcome.
 
-### 2.3. Done không đồng nghĩa đã phát hành công khai
+### 2.3. Done Does Not Equal Publicly Released
 
-Một Increment đáp ứng DoD là **có thể sử dụng được** theo nghĩa chất lượng sản phẩm. Nhóm có thể phát hành khi phù hợp, kể cả trước Sprint Review; Sprint Review không phải cổng bắt buộc để phát hành. Nhưng tổ chức có thể yêu cầu kiểm soát vận hành, phê duyệt hoặc điều kiện triển khai riêng. Vì vậy:
+A DoD-compliant Increment is **usable** in product-quality terms. Teams may release whenever fitting, even prior to Sprint Review; Sprint Review is not a mandatory release gate. Yet organizations may enforce operational controls, approvals, or deployment windows. Therefore:
 
-- **Không đạt DoD:** Không gọi là Increment hoàn tất và không phát hành như chức năng đã Done.
-- **Đạt DoD:** Có thể là phần Increment hoàn tất, nhưng việc đưa tới người dùng còn phụ thuộc quyết định và chính sách phát hành áp dụng.
+- **Fails DoD:** Never call it a completed Increment or release it as finished functionality.
+- **Meets DoD:** Qualifies as part of a completed Increment, while user release still follows applicable decisions and release policies.
 
-## 3. Vì sao DoD quan trọng hơn khi áp lực tăng?
+## 3. Why Does DoD Matter More Under Rising Pressure?
 
-DoD có thể được xem là **ranh giới bảo vệ độ tin cậy của kết quả**. Nó giúp nhóm tránh một hiện tượng phổ biến: mỗi người dùng từ “Done” theo một nghĩa khác nhau.
+DoD acts as a **protective boundary for outcome trustworthiness**. It prevents a common trap: everyone using "Done" to mean different things.
 
-| Khi thiếu chuẩn hoàn tất chung | Khi DoD rõ và được tôn trọng |
+| Without Shared Completion Standards | With Clear, Respected DoD |
 | --- | --- |
-| “Developer đã code xong” được hiểu là tính năng đã hoàn tất | Mọi người biết phần nào đã được kiểm chứng và tích hợp |
-| Kiểm thử, bảo mật hoặc vận hành bị đẩy sang cuối | Các hoạt động cần thiết được tính trong công việc tới Done |
-| Tiến độ báo cáo lạc quan nhưng tồn nhiều việc dở | Sprint Backlog minh bạch phần Done và phần còn rủi ro |
-| Các lỗi xuất hiện khi mở cho người dùng | Nhiều rủi ro được phát hiện sớm trong phát triển |
-| Sprint sau phải trả chi phí sửa việc Sprint trước | Dòng giao phần tăng dần bền vững hơn |
-| Có tranh cãi “ai đã hứa xong?” | Trạng thái hoàn tất dựa trên bằng chứng và tiêu chuẩn chung |
+| "Developer finished coding" gets treated as feature complete | Everyone knows what is verified and integrated |
+| Testing, security, or operations get pushed to the end | Necessary activities are budgeted into reaching Done |
+| Rosy progress charts hide piles of half-finished work | Sprint Backlog exposes what is Done vs. still risky |
+| Bugs erupt when opened to users | Many risks surface early during development |
+| Next Sprint pays rework costs for last Sprint's shortcuts | Incremental delivery stays sustainable |
+| Arguments erupt over "who promised it was finished?" | Completion rests on shared evidence and standards |
 
-Không có DoD nào bảo đảm phần mềm tuyệt đối không còn lỗi; điều đó không thực tế. DoD là **ngưỡng chất lượng được xác lập cho sản phẩm**, có thể tiến hóa khi nhóm học được rủi ro mới hoặc nâng tiêu chuẩn. Nhưng nó phải được dùng **thành thật và nhất quán**, không trở thành tùy chọn bị xóa đi vào ngày cuối.
+No DoD guarantees zero bugs; that is unrealistic. DoD is an **established quality floor for the product**, evolving as teams uncover new risks or raise bars. Yet it must be applied **honestly and consistently**, never deleted as an optional item on the last day.
 
-### 3.1. Chuyển rủi ro sang tương lai không phải tự động tiết kiệm thời gian
+### 3.1. Deferring Risk Never Automatically Saves Time
 
-Giả sử nhóm bỏ kiểm thử quyền truy cập để tiết kiệm một buổi. Sau phát hành, một lỗi phân quyền xuất hiện. Nhóm có thể phải:
+Suppose a team skips authorization tests to save half a day. Post-release, a permission bug surfaces. Now the team must:
 
-1. Ứng cứu sự cố và ngăn tác động tiếp diễn.
-2. Điều tra dữ liệu và mức ảnh hưởng.
-3. Sửa mã, kiểm thử lại, triển khai bản khắc phục.
-4. Trao đổi với người dùng hoặc bên có thẩm quyền khi cần.
-5. Tạm dừng công việc giá trị khác và khôi phục niềm tin.
+1. Run incident response and contain ongoing harm.
+2. Audit data and impact scope.
+3. Patch code, retest, and deploy fixes.
+4. Notify affected users or authorities where required.
+5. Pause other valuable work and rebuild trust.
 
-**Không thể khẳng định mọi kiểm thử đều tránh được mọi lỗi**, nhưng các kiểm tra quan trọng giúp giảm khả năng để rủi ro đã biết lọt qua. Một quyết định “nhanh hôm nay” có thể làm thời gian giao giá trị những tuần sau dài hơn.
+**No test suite catches every possible bug**, yet vital checks drastically cut the odds of known risks escaping. A "fast today" shortcut often makes true value delivery slower in coming weeks.
 
-### 3.2. DoD không phải lý do để làm mọi thứ thật cầu kỳ
+### 3.2. DoD Is Not an Excuse for Needless Bureaucracy
 
-Ngược lại, DoD cũng không nên trở thành danh sách vô hạn các hoạt động không phù hợp. Nhóm cần dựa trên **rủi ro và tiêu chuẩn cần thiết cho sản phẩm**. Nếu tổ chức có tiêu chuẩn DoD áp dụng, Scrum Team phải tuân thủ tối thiểu tiêu chuẩn đó. Khi chưa có tiêu chuẩn tổ chức, Scrum Team tạo DoD phù hợp. Nhiều Scrum Team làm chung một sản phẩm cần thống nhất và tuân thủ **một DoD chung**.
+Conversely, DoD should not bloat into an endless list of irrelevant tasks. Anchor it to **risk and needed product standards**. If organizational DoD standards apply, the Scrum Team meets them at minimum. Otherwise, the Scrum Team defines a fitting DoD. Multiple Scrum Teams on one product must agree on and follow **one shared DoD**.
 
-Việc định nghĩa DoD tốt cần đủ cụ thể để kiểm chứng, nhưng không buộc một cách triển khai duy nhất cho mọi thay đổi. Ví dụ “các kiểm tra bảo mật áp dụng đã đạt” có thể phù hợp hơn quy tắc “mọi thay đổi đều phải chạy một phép thử nặng như nhau”, miễn các nghĩa vụ bắt buộc được giữ.
+A strong DoD is concrete enough to verify without forcing one rigid ceremony onto trivial edits. Saying "applicable security checks pass" works better than "every tweak runs the same massive test harness", provided mandatory obligations stay intact.
 
-## 4. Scrum quy định gì khi Sprint gặp áp lực thời hạn?
+## 4. What Does Scrum Specify Under Deadline Pressure?
 
-Trong Sprint, Scrum nêu những giới hạn quan trọng:
+During a Sprint, Scrum sets clear boundaries:
 
-- **Không thực hiện thay đổi gây nguy hiểm cho Sprint Goal.**
-- **Chất lượng không được giảm.**
-- **Product Backlog được làm rõ thêm** khi cần.
-- **Phạm vi có thể được làm rõ và thương lượng lại với Product Owner** khi nhóm học được thông tin mới.
+- **No changes are made that would endanger the Sprint Goal.**
+- **Quality does not decrease.**
+- **The Product Backlog is refined as needed.**
+- **Scope may be clarified and renegotiated with the Product Owner as more is learned.**
 
-Đây không phải yêu cầu “khóa toàn bộ PBI đã chọn”. Scrum Team cùng hướng tới Sprint Goal; Developers điều chỉnh kế hoạch thực hiện và trao đổi với Product Owner về phạm vi. Điều cần tránh là **thay chất lượng bằng tiến độ đẹp trên giấy**.
+This does not mean "freeze every selected PBI." The Scrum Team aligns around the Sprint Goal; Developers adapt their execution plan and renegotiate scope with the Product Owner. What must never happen is **trading quality for pretty paperwork progress**.
 
-### 4.1. Ba commitments của Scrum
+### 4.1. Scrum's Three Commitments
 
-| Artifact | Commitment | Vai trò khi có áp lực |
+| Artifact | Commitment | Role Under Pressure |
 | --- | --- | --- |
-| **Product Backlog** | **Product Goal** | Giữ hướng dài hạn cho quyết định ưu tiên |
-| **Sprint Backlog** | **Sprint Goal** | Giữ mục tiêu duy nhất để biết điều gì nên làm trước |
-| **Increment** | **Definition of Done** | Giữ ngưỡng chất lượng của phần kết quả thật sự hoàn tất |
+| **Product Backlog** | **Product Goal** | Preserves long-term direction for priority choices |
+| **Sprint Backlog** | **Sprint Goal** | Holds single objective showing what matters most first |
+| **Increment** | **Definition of Done** | Guards the quality floor of truly completed work |
 
-Một Sprint Backlog có thể thay đổi **How**, sắp xếp lại công việc và làm rõ **What**. Nhưng điều chỉnh không có nghĩa bỏ yêu cầu chất lượng để giữ một danh sách nhiệm vụ đã chọn.
+A Sprint Backlog can adapt **How**, reorder tasks, and clarify **What**. Adaptation never means dropping quality standards just to check off an original task list.
 
-### 4.2. Nếu PBI chưa đạt DoD khi Sprint kết thúc
+### 4.2. If a PBI Misses DoD at Sprint End
 
-Theo Scrum Guide, nếu PBI chưa đáp ứng DoD, nó **không thể được phát hành hoặc trình bày như một phần Increment tại Sprint Review**; công việc được trả về Product Backlog để cân nhắc tiếp. Trạng thái cần được trình bày trung thực.
+Per the Scrum Guide, if a PBI fails DoD, it **cannot be released or even presented at the Sprint Review as part of an Increment**; it returns to the Product Backlog for future consideration. Status must stay truthful.
 
-Nhóm có thể trao đổi về công việc chưa hoàn tất, rủi ro hoặc những gì đã học trong Sprint Review. Điều bị cấm về mặt ý nghĩa là **đại diện phần chưa Done như Increment hoàn tất**.
+The team can discuss unfinished work, risks, and insights during Sprint Review. What is strictly barred in spirit is **passing off undone work as a finished Increment**.
 
-Không nên tự động chuyển nguyên PBI chưa Done sang Sprint sau như một lời hứa bất biến. Product Owner tiếp tục quản lý Product Backlog; ở Sprint Planning tiếp theo Developers lựa chọn công việc qua trao đổi và dự báo năng lực thực tế.
+Never auto-carry incomplete PBIs wholesale into the next Sprint like a fixed promise. The Product Owner continues managing the Product Backlog; at the next Sprint Planning, Developers select work via conversation and realistic capacity forecasts.
 
-### 4.3. Nếu Sprint Goal thật sự lỗi thời
+### 4.3. If the Sprint Goal Truly Becomes Obsolete
 
-Nếu Sprint Goal trở nên **không còn giá trị**, Scrum cho phép hủy Sprint và **chỉ Product Owner** có thẩm quyền quyết định việc hủy. Việc PBI bị chậm hoặc ước lượng sai không tự làm Sprint Goal lỗi thời; thông thường nhóm cần kiểm tra, thích ứng và trao đổi phạm vi trước.
+If the Sprint Goal becomes **obsolete**, Scrum allows canceling the Sprint, and **only the Product Owner** holds authority to cancel. A slow PBI or misestimation does not automatically make a Sprint Goal obsolete; teams first inspect, adapt, and negotiate scope.
 
-### 4.4. Việc phát triển sản phẩm luôn có ràng buộc thực tế
+### 4.4. Product Development Always Has Real-World Constraints
 
-Scrum không xóa các quy định về bảo mật, pháp lý, hợp đồng, vận hành hoặc an toàn. Nếu một thời hạn liên quan nghĩa vụ bắt buộc, nhóm phải đưa vấn đề tới người có thẩm quyền phù hợp thay vì tự diễn giải rằng “Agile cho phép linh hoạt”.
+Scrum does not erase security, legal, contractual, operational, or safety mandates. When a deadline touches binding obligations, escalate to proper organizational authorities rather than assuming "Agile lets us stay flexible."
 
-## 5. Đánh đổi đúng: phạm vi, thời gian, năng lực và rủi ro
+## 5. Making Sound Trade-Offs: Scope, Time, Capacity, and Risk
 
-Khi có deadline, nhóm thường đối diện bốn biến:
+Near deadlines, teams juggle four variables:
 
-1. **Phạm vi:** Có thể giao bao nhiêu hành vi có giá trị?
-2. **Thời gian:** Khi nào cần Increment hoặc quyết định phát hành?
-3. **Năng lực:** Những chuyên môn, môi trường và quyền truy cập nào khả dụng?
-4. **Chất lượng và rủi ro:** Những điều kiện nào không được bỏ qua?
+1. **Scope:** how much valuable behavior can ship?
+2. **Time:** when is an Increment or release decision needed?
+3. **Capacity:** which skills, environments, and access are available?
+4. **Quality and risk:** which conditions cannot be compromised?
 
-Điều cần nhớ là **chất lượng cần thiết không nên trở thành biến cắt giảm tùy tiện**. Thay vào đó, nhóm có thể chọn **phạm vi nhỏ hơn nhưng hoàn tất thật**, làm rõ thứ tự ưu tiên, giảm WIP và chuyển nguồn lực hợp lý.
+Remember: **essential quality must never become an arbitrary cut variable**. Instead, teams choose **smaller scope genuinely completed**, sharpen priorities, limit WIP, and rebalance effort reasonably.
 
-| Lựa chọn | Có thể làm gì? | Điều kiện cần giữ |
+| Option | What Can Be Done? | Condition to Preserve |
 | --- | --- | --- |
-| **Giảm phạm vi tính năng** | Hoãn email phụ, dashboard hoặc bộ lọc nâng cao | Phần còn lại vẫn tạo kết quả có nghĩa, không bỏ điều kiện bắt buộc |
-| **Chia PBI theo lát cắt dọc** | Giao một luồng người dùng hoạt động từ UI tới dữ liệu | Mỗi phần được gọi Done phải tự đáp ứng DoD |
-| **Thay thứ tự công việc** | Ưu tiên kiểm thử tích hợp và review của phần gần Done | Không làm nguy hiểm Sprint Goal |
-| **Điều chỉnh cách phối hợp** | Pair, hỗ trợ gỡ nghẽn, chuyển năng lực khỏi việc chưa thiết yếu | Tôn trọng kỹ năng, quyền truy cập và nhịp làm bền vững |
-| **Giảm WIP** | Ngừng mở việc mới, tập trung hoàn tất | Không giấu item đang làm hoặc làm đẹp chỉ số |
-| **Thương lượng mốc/phạm vi với bên liên quan** | Minh bạch kết quả khả thi và phương án thay thế | Đúng thẩm quyền, không che rủi ro |
-| **Không phát hành phần chưa đủ chất lượng** | Giữ sản phẩm an toàn, chọn phương án vận hành khác | Tuyên bố chính xác điều đạt và chưa đạt |
+| **Trim feature scope** | Defer secondary emails, dashboards, or advanced filters | Remaining slice delivers meaningful value without dropping mandatory controls |
+| **Slice PBIs vertically** | Ship one working UI-to-data user flow | Each Done slice meets DoD independently |
+| **Reorder work** | Prioritize integration testing and reviews on nearly-Done items | Never endanger Sprint Goal |
+| **Adjust collaboration** | Pair, swarm bottlenecks, shift capacity off low-value items | Respect skills, permissions, and sustainable pace |
+| **Limit WIP** | Stop starting new work; focus on finishing | Never hide active items or massage stats |
+| **Negotiate dates/scope with stakeholders** | Transparently share feasible outcomes and alternatives | Proper authority; zero hidden risk |
+| **Withhold unsafe release** | Keep product safe; pick alternative operational plan | Report accurately what passed and failed |
 
-**Làm thêm giờ** có thể xảy ra trong tình huống đặc biệt theo quy định và lựa chọn có thẩm quyền, nhưng không phải chiến lược mặc định để vá kế hoạch quá tải. Kéo dài làm việc liên tục có thể tăng lỗi, giảm khả năng suy nghĩ và làm nhịp giao hàng kém bền vững.
+**Overtime** can occur in exceptional cases per policy and authorized decisions, yet is never a default fix for overloaded plans. Chronic crunch drives more bugs, poorer judgment, and unsustainable delivery.
 
-### 5.1. “Cắt scope” khác “cắt DoD”
+### 5.1. "Cutting Scope" Differs From "Cutting DoD"
 
-Giả sử PBI ban đầu gồm: đăng ký khóa, hiển thị xác nhận trong ứng dụng, gửi email thông báo và tạo thống kê chiến dịch.
+Suppose an initial PBI includes: course registration, in-app confirmation, notification email, and campaign analytics.
 
-- **Cắt phạm vi hợp lệ:** Nếu email và thống kê không thiết yếu cho Sprint Goal hoặc nghĩa vụ đã được thống nhất, trao đổi với Product Owner để ưu tiên luồng đăng ký và xác nhận trong ứng dụng trước.
-- **Cắt chất lượng không hợp lệ:** Bỏ kiểm tra phân quyền, bỏ kiểm thử chống đăng ký trùng hoặc cho giao diện báo thành công giả để giảm thời gian.
+- **Valid scope cut:** If emails and analytics are non-essential to the Sprint Goal or commitments, agree with the Product Owner to deliver registration and in-app confirmation first.
+- **Invalid quality cut:** Skipping authorization checks, skipping duplicate-enrollment tests, or letting UI show fake success to save time.
 
-Phạm vi có thể nhỏ đi **theo giá trị**; DoD vẫn áp dụng **cho phần được gọi là hoàn tất**.
+Scope can shrink **around value**; DoD still governs **whatever is called complete**.
 
-### 5.2. “Cắt test” có phải luôn là cắt DoD?
+### 5.2. Does "Cutting Tests" Always Equal Cutting DoD?
 
-Không nên suy đơn giản rằng mọi bài test từng tồn tại đều là điều kiện bất biến, cũng không nên lặng lẽ bỏ test vì áp lực. Cần phân biệt:
+Never assume every legacy test ever written is sacred, nor quietly drop tests under pressure. Distinguish:
 
-- Test bắt buộc theo DoD, nghĩa vụ an toàn hoặc chất lượng: **không được bỏ để gọi Done**.
-- Test trùng lặp, lỗi thời hoặc không còn kiểm chứng rủi ro nào: có thể được **cải tiến có chủ đích**, với bằng chứng và thống nhất thích hợp.
-- Test chưa phù hợp hoặc flaky: phải xử lý để **duy trì độ tin cậy của bằng chứng**; việc rerun cho xanh hoặc cách ly vô thời hạn không giải quyết rủi ro.
+- Tests required by DoD, safety, or quality mandates: **cannot be skipped to declare Done**.
+- Redundant, obsolete tests guarding zero real risk: may be **intentionally pruned** with evidence and alignment.
+- Broken or flaky tests: must be fixed to **keep evidence reliable**; endless reruns or silent quarantine leave risk unresolved.
 
-Nâng hiệu quả kiểm tra là cải tiến kỹ thuật; **che giấu lỗ hổng kiểm chứng** là giảm chất lượng.
+Improving test efficiency is engineering discipline; **hiding verification gaps** is lowering quality.
 
-## 6. Một cây quyết định khi thời hạn sắp tới
+## 6. Decision Tree When Deadlines Loom
 
-Nhóm có thể dùng luồng suy nghĩ sau để tránh quyết định bốc đồng:
+Use this decision path to avoid impulsive shortcuts:
 
 ~~~mermaid
 flowchart TD
-    A["Còn ít thời gian trước mốc cần giao"] --> B["Kiểm tra Sprint Goal, phần Done và rủi ro"]
-    B --> C{"Phần giá trị cốt lõi đã đạt DoD?"}
-    C -->|"Có"| D["Đánh giá điều kiện phát hành và phạm vi dùng được"]
-    C -->|"Chưa"| E["Xác định điều kiện DoD và hành vi còn thiếu"]
-    E --> F{"Có thể hoàn tất lát cắt có giá trị trong năng lực còn lại?"}
-    F -->|"Có"| G["Giảm WIP, tập trung làm và kiểm chứng phần đó"]
-    F -->|"Không"| H["Trao đổi PO và bên có thẩm quyền về phạm vi/mốc"]
-    G --> I{"Đã đạt DoD thực tế?"}
-    I -->|"Có"| D
-    I -->|"Chưa"| H
-    H --> J["Minh bạch phần không Done; chọn phương án tiếp theo"]
-    D --> K{"Đạt điều kiện phát hành áp dụng?"}
-    K -->|"Có"| L["Phát hành có kiểm soát khi phù hợp"]
-    K -->|"Chưa"| M["Giữ Increment Done và xử lý cổng phát hành"]
+    A["Little time left before deadline"] --> B["Check Sprint Goal, Done work, and risks"]
+    B --> C{"Core value slice meets DoD?"}
+    C -->|"Yes"| D["Check release criteria and usable scope"]
+    C -->|"No"| E["Identify missing DoD criteria and behavior"]
+    E --> F{"Can a valuable slice finish within remaining capacity?"}
+    F -->|"Yes"| G["Cut WIP, swarm to build and verify that slice"]
+    F -->|"No"| H["Consult PO and authorities on scope/date"]
+    G --> I{"Actually meets DoD?"}
+    I -->|"Yes"| D
+    I -->|"No"| H
+    H --> J["Keep undone work transparent; pick next plan"]
+    D --> K{"Meets applicable release criteria?"}
+    K -->|"Yes"| L["Controlled release where fitting"]
+    K -->|"No"| M["Keep Increment Done and resolve release gates"]
 ~~~
 
-Sơ đồ không thay thế đánh giá chuyên môn. Với sự cố an toàn hoặc nghĩa vụ pháp lý nghiêm trọng, cần áp dụng quy trình có thẩm quyền ngay cả khi luồng quyết định thông thường chưa hoàn tất.
+This flowchart does not replace specialist judgment. Serious safety incidents or legal breaches demand authorized response immediately even mid-flow.
 
-### 6.1. Hỏi theo bằng chứng, không theo cảm giác
+### 6.1. Ask With Evidence, Not Feelings
 
-Tránh câu “chỉ còn vài lỗi nhỏ”. Thay bằng:
+Avoid "just a few tiny bugs left." Say instead:
 
-> “Luồng đăng ký hiện đã lưu dữ liệu ở trường hợp cơ bản. Kiểm thử hai yêu cầu gửi đồng thời vẫn thất bại: có thể tạo hai bản ghi đang có hiệu lực. Đây là điều kiện chưa đạt để phần đăng ký được coi là Done. Nhóm đang đánh giá sửa lỗi và kiểm chứng trước mốc phát hành.”
+> "Enrollment currently persists in single-user trials. Concurrent dual-request tests still fail, creating two active records. That fails our Done bar for enrollment. The team is assessing fix and re-verification effort before launch."
 
-Mô tả được hành vi, kiểm tra và ảnh hưởng sẽ hỗ trợ quyết định tốt hơn ước lượng chủ quan như “90% xong”.
+Specific behavior, check status, and impact inform far better decisions than subjective guesses like "90% done."
 
-## 7. Thiết kế Definition of Done đủ rõ trước khi chịu áp lực
+## 7. Defining Clear DoD Before Pressure Hits
 
-DoD cần được hiểu **từ đầu công việc**, không chỉ được mở ra để xem vào cuối Sprint. Một DoD hữu ích là tiêu chuẩn chất lượng có thể kiểm chứng, áp dụng cho Increment của sản phẩm.
+DoD must be understood **from day one**, not cracked open at Sprint end. Effective DoDs state verifiable quality standards applied to the product's Increment.
 
-### 7.1. Một DoD minh họa cho nền tảng học trực tuyến
+### 7.1. Illustrative DoD for an Online Learning Platform
 
-| Nhóm chất lượng | Ví dụ điều kiện cần đạt khi áp dụng | Loại bằng chứng |
+| Quality Area | Example Applicable Condition | Evidence Type |
 | --- | --- | --- |
-| **Đúng nghiệp vụ** | Các hành vi quan trọng và trường hợp lỗi đã thống nhất được kiểm chứng | Acceptance tests, review ví dụ nghiệp vụ |
-| **Mã và cấu trúc** | Thay đổi được review theo chính sách, không đưa lỗi cấu trúc nghiêm trọng đã biết | Pull request, kiểm tra liên quan |
-| **Tích hợp** | Giao diện, API, dữ liệu và các dịch vụ liên quan hoạt động cùng nhau | Integration/contract tests |
-| **Hồi quy** | Những luồng cốt lõi không bị phá vỡ theo phạm vi rủi ro | Tập kiểm thử phù hợp |
-| **Bảo mật và phân quyền** | Kiểm tra quyền truy cập và các yêu cầu an toàn áp dụng đã đạt | Security review, test phân quyền |
-| **Dữ liệu** | Thay đổi schema/migration an toàn theo yêu cầu, không làm sai dữ liệu hiện có | Migration test, kiểm tra tính nhất quán |
-| **Khả năng truy cập** | Giao diện đáp ứng yêu cầu accessibility áp dụng | Kiểm tra kỹ thuật và sử dụng |
-| **Vận hành** | Có bằng chứng đủ để cấu hình, giám sát và xử lý lỗi theo chuẩn | Smoke test, logs/metrics, hướng dẫn cần thiết |
-| **Minh bạch** | Trạng thái và các vấn đề còn lại không bị che giấu | Kết quả pipeline, review, ghi chú rủi ro |
+| **Business accuracy** | Core behaviors and agreed error cases verified | Acceptance tests, business example reviews |
+| **Code & structure** | Changes reviewed per policy; no severe known structural flaws | Pull requests, relevant static checks |
+| **Integration** | UI, API, data, and dependent services cooperate | Integration/contract tests |
+| **Regression** | Core flows remain unbroken across risk scope | Appropriate regression suites |
+| **Security & authz** | Access controls and applicable safety checks pass | Security reviews, authorization tests |
+| **Data** | Schema/migration changes safe; existing data intact | Migration tests, consistency checks |
+| **Accessibility** | UI meets applicable accessibility criteria | Technical and usability checks |
+| **Operations** | Config, monitoring, and error handling ready per standards | Smoke tests, logs/metrics, needed docs |
+| **Transparency** | Status and open issues never hidden | Pipeline outcomes, reviews, risk notes |
 
-Đây là **bảng ví dụ** để tham khảo, không phải danh sách Scrum bắt buộc cho mọi sản phẩm hoặc từng thay đổi. DoD thực tế phải dựa vào chất lượng cần thiết và tiêu chuẩn tổ chức, không mặc định tất cả dòng trong bảng cần cùng một dạng kiểm tra cho mọi PBI.
+This is an **illustrative table**, not a mandatory Scrum checklist for every product or edit. Actual DoD depends on product quality needs and organizational standards, without forcing identical checks onto every trivial PBI.
 
-### 7.2. “Kiểm thử đã chạy” cần chính xác tới mức nào?
+### 7.2. How Precise Must "Tested" Be?
 
-Một tiêu chí mơ hồ như “đã test” dễ bị diễn giải thành “tôi đã bấm thử một lần”. Có thể làm rõ:
+Vague rules like "tested" invite "I clicked it once." Clarify:
 
-- Loại kiểm tra bắt buộc theo rủi ro của hạng mục.
-- Môi trường và dữ liệu có tính đại diện phù hợp.
-- Cách ghi nhận kết quả và xử lý khi kiểm tra thất bại.
-- Trách nhiệm review và xác minh.
-- Điều kiện ứng xử khi chưa có môi trường hoặc có test flaky.
+- Required test types matching item risk.
+- Sufficiently representative environment and data.
+- How results are logged and failures handled.
+- Review and sign-off responsibilities.
+- Protocol when environments are down or tests turn flaky.
 
-Không nhất thiết liệt kê từng câu lệnh công cụ trong DoD. Nhóm có thể lưu chi tiết thực thi tại pipeline hoặc hướng dẫn kỹ thuật, nhưng **nghĩa của tiêu chí cần nhất quán**.
+No need to hardcode CLI commands inside DoD. Store execution details in pipelines or engineering guides while keeping **criterion meaning consistent**.
 
-### 7.3. DoD có được thay đổi không?
+### 7.3. Can DoD Evolve?
 
-DoD có thể **được cải tiến** khi nhóm học thêm về rủi ro, công nghệ và chất lượng mong đợi. Ví dụ, sau một sự cố đăng ký trùng, nhóm bổ sung kiểm tra tính đồng thời vào tiêu chuẩn liên quan.
+DoD can **improve** as teams learn new risks, technologies, and quality expectations. For instance, after a duplicate-enrollment bug, teams add concurrency checks to relevant standards.
 
-Điều khác hoàn toàn với việc tự ý **hạ chuẩn ngay khi trễ hạn**. Trong Sprint, chất lượng không được giảm. Nếu có đề xuất thay đổi DoD, cần minh bạch lý do, điều kiện tổ chức và tác động; việc sửa mô tả không làm một vấn đề chưa giải quyết biến mất.
+That differs completely from **lowering standards mid-crunch**. Inside a Sprint, quality never decreases. Proposed DoD edits require clear rationale, organizational alignment, and impact analysis—rewriting criteria never makes an unresolved bug vanish.
 
-## 8. Cắt theo lát cắt dọc để giao ít hơn nhưng hoàn tất thật
+## 8. Vertical Slicing: Deliver Less Scope, Finish Completely
 
-Một lỗi lập kế hoạch thường gặp là chia công việc theo thành phần kỹ thuật:
+A frequent planning mistake splits work by technical layers:
 
 ~~~text
-PBI 1: Xây toàn bộ giao diện đăng ký.
-PBI 2: Xây toàn bộ API đăng ký.
-PBI 3: Xây schema và migration.
-PBI 4: Cuối Sprint mới kiểm thử xuyên hệ thống.
+PBI 1: Build full enrollment UI.
+PBI 2: Build full enrollment API.
+PBI 3: Build schema and migrations.
+PBI 4: End-of-Sprint cross-system test.
 ~~~
 
-Nhìn vào bảng, ba PBI đầu có thể báo “xong” trong khi người học **vẫn chưa đăng ký được**. Cách chia này làm tăng rủi ro tích hợp và dễ đẩy kiểm thử sang cuối kỳ.
+Notice the first three PBIs can report "done" while learners **still cannot enroll**. This amplifies integration risk and pushes testing to the end.
 
-Thử chia theo **lát cắt dọc có hành vi người dùng**:
+Split by **usable vertical slices**:
 
 ~~~text
-Lát cắt A: Người học đã đăng nhập đăng ký một khóa miễn phí
-            và thấy trạng thái xác nhận đúng.
-Lát cắt B: Người học xem được khóa vừa đăng ký trong danh sách.
-Lát cắt C: Người học xử lý trạng thái lỗi hoặc đăng ký lặp rõ ràng.
-Lát cắt D: Người học nhận email hoặc thống kê bổ sung nếu có giá trị.
+Slice A: Logged-in learner enrolls in a free course
+         and sees accurate confirmation status.
+Slice B: Learner views newly enrolled course in My Courses.
+Slice C: Learner sees clear handling of error or duplicate states.
+Slice D: Learner receives confirmation email or campaign stats if valuable.
 ~~~
 
-Việc chia thực tế cần xét **điều kiện bắt buộc**. Ví dụ, nếu chống đăng ký trùng và phân quyền là điều kiện chất lượng của lát cắt A, không được tách chúng thành “làm sau khi đã Done A”. Một lát cắt dọc có thể nhỏ về số tính năng, nhưng vẫn phải **đúng và đủ an toàn cho phạm vi đó**.
+Practical slicing must honor **mandatory conditions**. If duplicate prevention and access control belong to Slice A's quality floor, never split them into "do after A is Done." A vertical slice can stay small in features while staying **accurate and safe for that scope**.
 
-### 8.1. Ví dụ cắt bớt phạm vi nhưng không cắt an toàn
+### 8.1. Example: Trimming Scope Without Trimming Safety
 
-Ban đầu Product Owner mong muốn:
+Initially the Product Owner wants:
 
-1. Đăng ký khóa miễn phí qua giao diện.
-2. Xác nhận đúng trạng thái.
-3. Email xác nhận.
-4. Thống kê lượt đăng ký cho quản trị viên.
-5. Bộ lọc hiển thị chiến dịch đăng ký.
+1. Enroll in free course via UI.
+2. Accurate status confirmation.
+3. Confirmation email.
+4. Admin enrollment analytics.
+5. Campaign filter controls.
 
-Nếu Sprint Goal là “người học đăng ký được khóa miễn phí và biết chắc kết quả”, có thể trao đổi để **ưu tiên 1–2**, với mọi kiểm tra DoD cần thiết. Những phần 3–5 có thể nằm ở Product Backlog để cân nhắc sau **nếu chúng không phải ràng buộc bắt buộc hoặc điều kiện thiết yếu của mục tiêu**.
+If the Sprint Goal is "learners enroll in free courses and trust the confirmation", negotiate **prioritizing 1–2** with full DoD verification. Items 3–5 remain in the Product Backlog for later **if not binding constraints or essential goal conditions**.
 
-### 8.2. Cẩn trọng với cụm từ “Minimum Viable”
+### 8.2. Be Careful With "Minimum Viable"
 
-“Viable” không có nghĩa “thiếu kiểm thử cũng được”. Một phiên bản phạm vi tối thiểu phải đủ giá trị để sử dụng đúng mục đích đã định và **đáp ứng điều kiện chất lượng áp dụng**. Nếu hệ thống có nguy cơ mất dữ liệu hoặc vi phạm quyền tài khoản, giảm tính năng không cho phép bỏ qua rủi ro đó.
+"Viable" never means "skip testing." Minimum scope must remain usable for its intended purpose and **meet applicable quality criteria**. If data loss or account exposure looms, trimming features never permits ignoring those risks.
 
-### 8.3. Đừng chia nhỏ chỉ để làm đẹp số Done
+### 8.3. Don't Split Just to Inflate Done Counts
 
-Nếu một hành vi không sử dụng được độc lập, chia thành mười ticket “API xong”, “UI xong”, “DB xong” rồi cộng mười điểm có thể làm **throughput trông cao** mà giá trị không tăng. Có thể dùng technical task để lập kế hoạch, nhưng **Increment và DoD** mới cho biết phần sản phẩm hoàn tất.
+Splitting one indivisible behavior into ten tickets—"API done", "UI done", "DB done"—inflates **apparent throughput** without adding value. Use technical tasks for planning if helpful, yet **Increments and DoD** measure true finished product.
 
-## 9. Ví dụ xuyên suốt: còn hai ngày trước khi mở đăng ký
+## 9. End-to-End Example: Two Days Before Enrollment Opens
 
-### 9.1. Bối cảnh giả định
+### 9.1. Hypothetical Context
 
-Scrum Team làm Sprint mười ngày làm việc. Mục tiêu Sprint:
+A Scrum Team runs ten-day Sprints. Sprint Goal:
 
-> “Người học đã đăng nhập có thể đăng ký khóa miễn phí và nhận xác nhận đáng tin cậy trước đợt khai giảng.”
+> "Logged-in learners can enroll in free courses and receive trustworthy confirmation before program launch."
 
-Đến cuối ngày làm việc thứ tám, còn hai ngày:
+End of workday eight, two days left:
 
-| PBI | Trạng thái thực tế | Rủi ro đối với mục tiêu |
+| PBI | Actual Status | Risk to Goal |
 | --- | --- | --- |
-| **A — Đăng ký và lưu dữ liệu** | Đã chạy trường hợp cơ bản; kiểm thử đồng thời phát hiện đăng ký trùng | **Chưa Done**, lỗi tính nhất quán quan trọng |
-| **B — Xác nhận trong ứng dụng** | Giao diện hiện thành công khi API trả thành công; xử lý timeout chưa rõ | **Chưa Done**, có thể thông báo sai |
-| **C — Danh sách khóa đã đăng ký** | Đã đạt DoD với những quy tắc đã thống nhất | **Done**, nhưng chưa đủ cho toàn Sprint Goal |
-| **D — Email xác nhận** | Chưa bắt đầu; dịch vụ email bên ngoài chưa sẵn | Cần biết có bắt buộc theo giá trị hoặc cam kết không |
-| **E — Báo cáo chiến dịch** | Có prototype nhưng chưa tích hợp và kiểm thử | Chưa Done; ít trực tiếp hỗ trợ Sprint Goal |
+| **A — Save enrollment** | Basic case works; concurrent test catches duplicates | **Not Done**, major consistency bug |
+| **B — In-app confirmation** | UI confirms on API success; timeout display unclear | **Not Done**, risks false message |
+| **C — Enrolled course list** | Meets DoD for agreed rules | **Done**, yet insufficient alone for Sprint Goal |
+| **D — Confirmation email** | Not started; external email service unready | Unclear if mandatory by value or commitment |
+| **E — Campaign report** | Prototype exists; unintegrated and untested | Not Done; peripheral to Sprint Goal |
 
-Một bên liên quan nói “C đã Done, A và B gần xong, vậy cứ phát hành”. Scrum Team cần kiểm tra **những điều kiện cần thiết cho hành vi cốt lõi**, không suy diễn từ số ticket.
+A stakeholder says "C is Done, A and B are almost done—let's ship." The Scrum Team checks **essential conditions for core behavior**, not ticket counts.
 
-### 9.2. Những quyết định Developers có thể chủ động thực hiện
+### 9.2. Actions Developers Can Take Proactively
 
-Developers kiểm tra Sprint Goal, Sprint Backlog và trạng thái CI:
+Developers inspect the Sprint Goal, Sprint Backlog, and CI status:
 
-1. Tạm **không mở thêm E**; tập trung vào A và B.
-2. Hai người phối hợp sửa chống đăng ký trùng và viết kiểm thử tái hiện.
-3. Một người xử lý timeout và trạng thái chưa xác nhận của B.
-4. Người có chuyên môn phù hợp hỗ trợ review, kiểm thử tích hợp và phân quyền.
-5. Cập nhật Sprint Backlog để thể hiện việc bị chặn, rủi ro và hành động tiếp theo.
+1. Pause **starting E**; focus entirely on A and B.
+2. Pair two people on fixing duplicate writes and adding reproduction tests.
+3. Have one person resolve B's timeout and unconfirmed state.
+4. Pull qualified peers into reviews, integration checks, and authorization tests.
+5. Update Sprint Backlog visibly with blocks, risks, and next steps.
 
-Tự quản nghĩa là Developers chọn **How** và điều chỉnh kế hoạch; không phải họ tự tuyên bố những điều kiện chất lượng đã đạt dù test vẫn đỏ.
+Self-management means Developers choose **How** and adapt plans—not declaring quality met while tests stay red.
 
-### 9.3. Những câu hỏi cần trao đổi với Product Owner
+### 9.3. Questions to Discuss With the Product Owner
 
-Product Owner giúp làm rõ:
+The Product Owner helps clarify:
 
-- Email D có thật sự là điều kiện bắt buộc của đợt đăng ký hay chỉ là giá trị bổ sung?
-- Có thể giao luồng đăng ký và xác nhận trong ứng dụng trước, để email cho lần sau không?
-- Nếu hệ thống chưa đáp ứng chất lượng trước ngày khai giảng, cần phương án vận hành/kinh doanh nào?
-- Người dùng cần kết quả nào để tránh hiểu lầm rằng đã được đăng ký?
+- Is email D strictly mandatory for launch, or secondary value?
+- Can we ship enrollment + in-app confirmation first and email later?
+- If safety criteria fail before launch day, which operational/business fallback applies?
+- What status messaging prevents learners assuming they succeeded falsely?
 
-Những vấn đề hợp đồng, pháp lý hoặc vận hành vượt quyền Product Owner và Developers cần được đưa tới người có thẩm quyền tương ứng.
+Contractual, legal, or operational questions beyond PO and Developer authority escalate to fitting decision-makers.
 
-### 9.4. Hai khả năng kết quả đúng đắn
+### 9.4. Two Honest Outcomes
 
-**Khả năng 1 — A và B đạt DoD trước hạn:** Scrum Team có thể trình bày Increment cho luồng đăng ký phù hợp; quyết định phát hành còn phụ thuộc những điều kiện phát hành áp dụng. D và E chưa Done không được gọi là Increment hoàn tất. Tình trạng đạt Sprint Goal được đánh giá dựa trên kết quả thực tế.
+**Outcome 1 — A and B meet DoD before deadline:** Scrum Team presents the Increment for the core enrollment flow; public release still checks applicable release criteria. Unfinished D and E are not counted as completed Increments. Sprint Goal status reflects actual results.
 
-**Khả năng 2 — A vẫn lỗi đăng ký trùng:** Không gọi A là Done hoặc phát hành như chức năng hoàn tất. Nhóm minh bạch rủi ro, đề xuất phương án khả thi theo thẩm quyền: dời mốc chức năng, dùng quy trình đăng ký thay thế đã được kiểm soát, thu hẹp thông điệp ra mắt hoặc điều chỉnh kế hoạch sản phẩm. **Không đánh đổi dữ liệu người học để giữ hình ảnh tiến độ.**
+**Outcome 2 — A still fails duplicate-enrollment checks:** Never mark A Done or ship as finished. Team exposes the risk and proposes authorized options: delay feature activation, run a controlled interim intake process, narrow launch messaging, or adapt product plans. **Never gamble learner data just to project schedule compliance.**
 
-### 9.5. Gherkin để làm rõ một phần tiêu chí chấp nhận
+### 9.5. Gherkin Clarifying Key Acceptance Criteria
 
 ~~~gherkin
-Tính năng: Đăng ký khóa học miễn phí
+Feature: Free course enrollment
 
-  Tình huống: Đăng ký thành công và xác nhận đúng
-    Cho trước người học đã đăng nhập
-    Và khóa "Java nhập môn" đang mở đăng ký miễn phí
-    Và người học chưa có đăng ký đang có hiệu lực cho khóa này
-    Khi người học đăng ký "Java nhập môn"
-    Thì hệ thống ghi nhận một đăng ký hợp lệ
-    Và giao diện xác nhận đăng ký thành công
+  Scenario: Successful enrollment and accurate confirmation
+    Given the learner is logged in
+    And course "Introductory Java" is open for free enrollment
+    And the learner has no active enrollment for this course
+    When the learner enrolls in "Introductory Java"
+    Then the system persists one valid enrollment
+    And the UI confirms enrollment succeeded
 
-  Tình huống: Gửi hai yêu cầu gần đồng thời
-    Cho trước người học đã đăng nhập
-    Và khóa "Java nhập môn" đang mở đăng ký
-    Khi hai yêu cầu đăng ký cùng khóa đến gần đồng thời
-    Thì hệ thống không tạo hai đăng ký đang có hiệu lực trùng nhau
-    Và phản hồi tuân theo quy tắc đã được thống nhất
+  Scenario: Two near-simultaneous requests
+    Given the learner is logged in
+    And course "Introductory Java" is open for enrollment
+    When two enrollment requests for the same course arrive near-simultaneously
+    Then the system does not create two duplicate active enrollments
+    And responses follow agreed business rules
 
-  Tình huống: Không xác nhận được kết quả ghi
-    Cho trước dịch vụ không thể xác nhận đã lưu đăng ký
-    Khi người học gửi yêu cầu đăng ký
-    Thì giao diện không thông báo chắc chắn rằng đăng ký thành công
-    Và người học được hướng dẫn kiểm tra hoặc thử lại phù hợp
+  Scenario: Persistence outcome unconfirmed
+    Given the service cannot confirm saving the enrollment
+    When the learner submits an enrollment request
+    Then the UI never asserts definitively that enrollment succeeded
+    And the learner receives appropriate guidance to check or retry
 
-  Tình huống: Không xem dữ liệu đăng ký của tài khoản khác
-    Cho trước người học A đã đăng nhập
-    Và một đăng ký thuộc tài khoản B
-    Khi A tìm cách xem dữ liệu đăng ký của B
-    Thì hệ thống từ chối theo chính sách phân quyền
-    Và không tiết lộ dữ liệu riêng của B
+  Scenario: No viewing another account's enrollment data
+    Given learner A is logged in
+    And an enrollment belongs to account B
+    When A attempts to view B's enrollment details
+    Then the system denies access per authorization policy
+    And reveals no private data of B
 ~~~
 
-Gherkin là **mô tả hành vi**, không tự trở thành kiểm thử chạy được. Muốn kiểm chứng cần cấu hình dữ liệu, bước thực thi và môi trường phù hợp. Những tình huống này là **ví dụ minh họa**, không thay thế DoD hoặc các nghĩa vụ khác của sản phẩm.
+Gherkin is a **behavior description**, not executable tests on its own without data setup, test glue, and environments. These scenarios are **illustrative examples**, never replacing DoD or broader product obligations.
 
-## 10. Cách làm việc hằng ngày để không đẩy chất lượng tới cuối Sprint
+## 10. Daily Habits Preventing Late-Sprint Quality Pileups
 
-DoD chỉ được tôn trọng khi các hoạt động cần thiết nằm **trong dòng công việc**, không phải hàng chờ tách biệt vào cuối kỳ.
+DoD holds up only when needed work lives **inside daily flow**, never queued at Sprint end.
 
-### 10.1. Trước khi kéo PBI vào thực hiện
+### 10.1. Before Pulling a PBI
 
-- Làm rõ những ví dụ nghiệp vụ quan trọng và câu hỏi còn thiếu.
-- Xem phụ thuộc về API, dữ liệu, quyền, môi trường và con người.
-- Xem DoD áp dụng để dự báo công việc **đến Done**, không chỉ thời gian viết mã.
-- Chia PBI đủ nhỏ để nhận phản hồi sớm và kiểm thử xuyên hệ thống khi có thể.
-- Xác định rủi ro nào cần **spike hoặc thử nghiệm giới hạn** trước khi cam kết sâu.
+- Clarify key business examples and open questions.
+- Check API, data, permission, environment, and people dependencies.
+- Budget full work **to Done** against DoD, not just typing code.
+- Slice PBIs thin enough for early feedback and cross-system testing.
+- Flag risks needing a **timeboxed spike** before deep commitments.
 
-### 10.2. Trong quá trình thực hiện
+### 10.2. During Execution
 
-- Viết hoặc cập nhật kiểm thử phù hợp khi tạo hành vi mới.
-- Tích hợp các thay đổi nhỏ thường xuyên.
-- Review và kiểm thử xuyên suốt, không đợi riêng một “ngày QA”.
-- Theo dõi các hạng mục chờ review/CI hoặc bị chặn.
-- Khi có lỗi, ưu tiên sửa nguyên nhân và kiểm chứng, không tạo báo cáo xanh giả.
-- Cộng tác để hoàn tất lát cắt gần Done trước khi kéo nhiều việc mới.
+- Write or update fitting tests alongside new behavior.
+- Integrate small changes continuously.
+- Review and verify continuously rather than waiting for a "QA day."
+- Monitor items stalled in review/CI or blocked.
+- When bugs hit, fix root cause and verify rather than faking green status.
+- Swarm to finish nearly-Done slices before pulling more work.
 
-### 10.3. Tại Daily Scrum
+### 10.3. At Daily Scrum
 
-Daily Scrum là sự kiện 15 phút của Developers để kiểm tra tiến độ hướng **Sprint Goal** và điều chỉnh **Sprint Backlog**. Một chuỗi câu hỏi có ích:
+Daily Scrum is Developers' 15-minute event to inspect progress toward the **Sprint Goal** and adapt the **Sprint Backlog**. Helpful prompts:
 
-1. Phần Increment nào đã **thực sự Done**?
-2. Điều kiện chất lượng nào đang cản phần giá trị cốt lõi?
-3. Công việc đang bị chặn tại review, kiểm thử, dữ liệu hoặc môi trường?
-4. Hôm nay nhóm có thể cùng hoàn tất item nào trước khi mở việc mới?
-5. Có thay đổi phạm vi nào cần trao đổi với Product Owner?
+1. Which Increment pieces are **genuinely Done**?
+2. Which quality criteria currently threaten core value?
+3. Is work stalled in review, testing, data, or environments?
+4. Which item can we swarm to finish today before starting new work?
+5. Do any scope questions need Product Owner alignment?
 
-**Daily Scrum không phải buổi báo cáo cho Scrum Master hoặc quản lý.** Developers chọn cấu trúc trao đổi phù hợp, miễn tạo được kế hoạch hành động hướng Sprint Goal.
+**Daily Scrum is not a status report to the Scrum Master or managers.** Developers choose any effective format that produces an actionable plan toward the Sprint Goal.
 
-### 10.4. Tại Sprint Retrospective
+### 10.4. At Sprint Retrospective
 
-Nếu Sprint nào cũng gặp lỗi “đến ngày cuối mới thấy test thất bại”, nhóm cần tìm vấn đề hệ thống:
+If every Sprint ends with "tests failed on the last day", hunt systemic causes:
 
-- Story quá lớn hoặc phụ thuộc mơ hồ?
-- Kiểm thử tích hợp chỉ chạy ở cuối?
-- Môi trường thiếu ổn định?
-- Review quá lâu vì chỉ một người có quyền?
-- DoD không rõ và không được đưa vào ước lượng?
-- Quá nhiều WIP khiến không item nào kịp Done?
+- Oversized stories or hidden dependencies?
+- Integration tests run only at the end?
+- Unstable environments?
+- Single-person review bottlenecks?
+- Vague DoD omitted from capacity plans?
+- Excess WIP preventing items from finishing?
 
-Retrospective nên kết thúc bằng **cải tiến khả thi**, có cách kiểm tra hiệu quả trong những Sprint tiếp theo.
+Retrospectives should conclude with **feasible improvements** paired with ways to check effectiveness in coming Sprints.
 
-## 11. Thực hành XP giúp giữ DoD khi thời gian ít
+## 11. XP Practices That Protect DoD Under Tight Timelines
 
-**Extreme Programming (XP)** cung cấp những kỷ luật kỹ thuật giúp thay đổi an toàn ngay cả khi kế hoạch thường xuyên biến động.
+**Extreme Programming (XP)** offers engineering disciplines enabling safe changes even when plans shift fast.
 
-| Thực hành | Tác dụng với chất lượng liên tục | Cảnh báo |
+| Practice | Continuous Quality Benefit | Warning |
 | --- | --- | --- |
-| **Test-Driven Development (TDD)** | Làm rõ hành vi và nhận phản hồi nhanh khi thay đổi | Không thay thế kiểm thử tích hợp, nghiệp vụ và bảo mật |
-| **Continuous Integration (CI)** | Phát hiện sớm lỗi khi mã từ nhiều người được ghép | CI chỉ trên nhánh riêng nhiều tuần vẫn có rủi ro tích hợp muộn |
-| **Pair programming** | Chia sẻ hiểu biết, xem xét quyết định và lỗi gần thời điểm tạo ra | Không bắt buộc mọi task phải làm cặp |
-| **Refactoring** | Giảm độ phức tạp và chi phí thay đổi mà bảo vệ hành vi | Không đồng nghĩa viết lại toàn bộ vì sở thích kiến trúc |
-| **Simple design** | Giảm chức năng và cấu trúc chưa cần thiết | Không phải bỏ ràng buộc dữ liệu hoặc kiểm soát lỗi |
-| **Small releases** | Phân phối giá trị nhỏ, nhận phản hồi thường xuyên | Mỗi phần phát hành vẫn phải đáp ứng chất lượng áp dụng |
-| **Collective ownership** | Giảm nghẽn khi một người vắng hoặc một phần mã cần hỗ trợ | Vẫn phải giữ quyền hạn và quy tắc bảo mật |
+| **Test-Driven Development (TDD)** | Clarifies behavior and speeds change feedback | Does not replace integration, business, or risk-based security checks |
+| **Continuous Integration (CI)** | Catches merge errors early across contributors | CI running only on long isolated branches still risks late integration pain |
+| **Pair programming** | Shares context, catches design/logic bugs at creation | Not every task requires pairing |
+| **Refactoring** | Cuts complexity and change cost while guarding behavior | Never means wholesale rewrites for architectural whim |
+| **Simple design** | Avoids unneeded complexity and unused features | Never means dropping data constraints or error guards |
+| **Small releases** | Delivers small value often for fast feedback | Every released slice must still meet quality standards |
+| **Collective ownership** | Removes single-person bottlenecks | Must still honor permissions and security rules |
 
-### 11.1. TDD và bài toán đăng ký trùng
+### 11.1. TDD and Duplicate Enrollment
 
-Ví dụ, trước khi sửa logic lưu đăng ký, Developers có thể viết một bài kiểm thử mô phỏng hai yêu cầu đồng thời và thấy nó thất bại. Sau khi thêm cơ chế nhất quán phù hợp ở tầng dữ liệu, kiểm thử chạy lại để xác nhận.
+Before fixing duplicate writes, Developers can write a failing test simulating two concurrent requests. After adding proper data-layer consistency mechanisms, re-running the test proves the fix.
 
-Lưu ý: một unit test thuần không kiểm chứng được mọi đặc tính đồng thời của database thật. Cần **integration/concurrency test** cho ranh giới rủi ro nếu có liên quan.
+Note: pure unit tests never validate real database concurrency mechanics. Add **integration/concurrency tests** at the risky boundary where relevant.
 
-### 11.2. CI không chỉ nhằm “đèn xanh”
+### 11.2. CI Means More Than "Green Lights"
 
-Một pipeline xanh chỉ chứng minh **các kiểm tra đã cấu hình** đạt ở điều kiện thử tương ứng. Nếu pipeline không có kiểm thử phân quyền, trạng thái xanh không bảo đảm phân quyền đúng. Nếu test flaky và mọi người rerun tới khi xanh, nhóm mất niềm tin vào phản hồi.
+A green pipeline proves only **configured checks** passed under test conditions. If authorization tests are absent, green CI never proves permissions hold. If flaky tests get rerun to green, trust collapses.
 
-Khi pipeline đỏ:
+When CI goes red:
 
-1. Xác nhận lỗi thuộc mã, dữ liệu, môi trường hay công cụ.
-2. Giữ minh bạch về trạng thái chưa đạt.
-3. Sửa hoặc hoàn nguyên thay đổi theo chính sách để khôi phục trạng thái chung.
-4. Kiểm chứng lại các điều kiện cần thiết.
-5. Cải thiện test hoặc quy trình để hạn chế lỗi lặp lại.
+1. Isolate whether failure is code, data, environment, or tooling.
+2. Keep unmet status transparent.
+3. Fix or revert per policy to restore healthy shared mainline.
+4. Re-verify required criteria.
+5. Strengthen tests or workflow to prevent repeats.
 
-### 11.3. Kiểm tra nhiều tầng theo rủi ro
+### 11.3. Risk-Aligned Multi-Layer Checks
 
-| Tầng | Ví dụ kiểm chứng | Điều chưa bảo đảm |
+| Layer | Verification Example | What Remains Unproven |
 | --- | --- | --- |
-| Unit test | Quy tắc trả trạng thái khi đăng ký trùng | DB không tạo dữ liệu trùng khi concurrent |
-| Contract test | Frontend hiểu trạng thái API thực trả | Luồng người dùng từ đầu tới cuối thành công |
-| Integration test | API, dữ liệu và môi trường thử hoạt động cùng nhau | Toàn bộ trải nghiệm sản phẩm dễ hiểu |
-| Acceptance/end-to-end | Người học đăng ký và thấy kết quả đúng | Không có mọi lỗi bảo mật hoặc vận hành |
-| Security test/review | Quyền tài khoản và dữ liệu được bảo vệ trong rủi ro áp dụng | Không tồn tại bất kỳ lỗ hổng nào |
-| Observability/smoke test | Sau phát hành phát hiện lỗi quan trọng | Outcome người dùng đã cải thiện |
+| Unit test | Rule returning duplicate status | DB prevents duplicates under real concurrency |
+| Contract test | Frontend interprets real API status codes | End-to-end user flow works |
+| Integration test | API, data, and test environment cooperate | Product UX is intuitive |
+| Acceptance/E2E | Learner enrolls and sees accurate outcome | Security or ops readiness across all edge cases |
+| Security test/review | Accounts and data protected across applied risks | Zero vulnerabilities exist anywhere |
+| Observability/smoke | Post-release catches critical failures | User outcomes improved |
 
-Không có số lượng test hoặc tỷ lệ coverage “chuẩn Agile” áp dụng cho mọi nhóm. **Chọn bằng chứng theo rủi ro và DoD**, đồng thời duy trì vòng phản hồi đủ nhanh.
+There is no universal "Agile test count or coverage percentage." **Select evidence by risk and DoD**, keeping feedback loops fast.
 
-## 12. Kanban giúp nhìn thấy phần chất lượng đang bị nghẽn
+## 12. Kanban Exposes Where Quality Is Bottlenecked
 
-Trong một Sprint hoặc hệ thống Kanban, nhóm có thể trực quan hóa dòng:
+Inside a Sprint or Kanban system, visualize flow explicitly:
 
 ~~~text
-Sẵn sàng        Đang phát triển        Review / CI        Kiểm thử        Done
+Ready           Developing            Review / CI        Testing          Done
 --------------- --------------------- ------------------ ---------------- ---------------
-Email bổ sung   Xử lý đăng ký lặp     Sửa trạng thái API  Phân quyền      Danh sách khóa
-Báo cáo         Xác nhận lỗi mạng     Migration dữ liệu
+Extra email     Handle repeat signup  Fix API status     Permissions      Course list
+Reports         Confirm network fail  Data migration
 ~~~
 
-Nếu nhiều item nằm ở **Review/CI** và **Kiểm thử**, Developers tiếp tục kéo thêm việc mới vào phát triển có thể làm tăng WIP mà không tăng Increment Done.
+When items stack up in **Review/CI** and **Testing**, Developers pulling new items only inflates WIP without creating Done Increments.
 
-### 12.1. Những tín hiệu nên quan sát
+### 12.1. Signals Worth Watching
 
-- **WIP:** Có bao nhiêu item đã bắt đầu nhưng chưa Done?
-- **Work Item Age:** Mỗi item còn dở đã tồn tại bao lâu từ mốc bắt đầu?
-- **Cycle Time:** Các item đã Done mất bao lâu từ bắt đầu đến hoàn tất?
-- **Throughput:** Có bao nhiêu item thật sự Done theo khoảng thời gian?
-- **Blocked Time:** Thời gian bị chặn ở phụ thuộc nào?
-- **Test/review queue:** Hàng chờ chất lượng có phải nút nghẽn?
+- **WIP:** How many items started yet remain undone?
+- **Work Item Age:** How long has each open item been sitting since starting?
+- **Cycle Time:** How long did Done items take from start to finish?
+- **Throughput:** How many items genuinely hit Done per interval?
+- **Blocked Time:** How long did dependencies stall progress?
+- **Test/review queues:** Are quality steps forming the constraint?
 
-**Work Item Age không phải phần trăm hoàn thành.** Một item đã ở trong luồng chín ngày không đồng nghĩa 90% Done hoặc chắc sẽ xong ngày mai.
+**Work Item Age is not percentage complete.** An item in flight for nine days does not mean 90% Done or finishing tomorrow.
 
-### 12.2. Trực quan hóa để chọn hành động
+### 12.2. Visualizing to Choose Action
 
-Ví dụ:
+Example:
 
-| Item | Tuổi hiện tại | Trạng thái | Hành động có ích |
+| Item | Current Age | Status | Helpful Action |
 | --- | ---: | --- | --- |
-| A — Chống đăng ký trùng | 7 ngày | Chờ integration test | Ưu tiên môi trường và dữ liệu kiểm thử |
-| B — Xác nhận lỗi mạng | 5 ngày | Review | Người phù hợp hỗ trợ review và test |
-| C — Email phụ | 1 ngày | Đang phát triển | Xem lại ưu tiên nếu A/B chặn mục tiêu |
-| D — Danh sách khóa | Đã Done | Đạt DoD | Giữ bằng chứng; không mở lại vì cần tăng số task |
+| A — Prevent duplicates | 7 days | Awaiting integration test | Prioritize test environment and data |
+| B — Network error feedback | 5 days | Review | Qualified peer assists review and test |
+| C — Secondary email | 1 day | Developing | Pause if A/B block goal |
+| D — Course list | Done | Meets DoD | Preserve evidence; never reopen just to boost counts |
 
-Một giải pháp phù hợp có thể là **ngừng bắt đầu C và cùng hoàn tất A/B**, tùy mức độ thiết yếu và thẩm quyền quyết định phạm vi. Việc này tốt hơn “đẩy mọi người bận 100%” nếu hàng chờ chất lượng là nút nghẽn.
+A sound move may be **pausing C to finish A and B together**, per goal criticality and scope authority. That outperforms "keeping everyone 100% busy" while quality queues choke.
 
-## 13. Feature flag và phát hành từng phần có giúp giữ chất lượng?
+## 13. Do Feature Flags and Staged Releases Protect Quality?
 
-**Có thể**, nếu được dùng để kiểm soát phạm vi tiếp cận hoặc tách thời điểm tích hợp mã khỏi thời điểm bật hành vi cho người dùng. Nhưng flag không biến mã chưa đủ chất lượng thành Done.
+**Potentially yes**, when isolating exposure or decoupling code integration from user activation. Yet flags never transform subpar code into Done.
 
-### 13.1. Một tình huống hợp lệ
+### 13.1. A Valid Use Case
 
-Nhóm đã hoàn tất luồng đăng ký cốt lõi, còn một trải nghiệm email phụ chưa xong. Nếu được phê duyệt theo giá trị và ràng buộc, nhóm có thể phát hành **luồng cốt lõi đã đạt DoD** trong khi giữ email ngoài phạm vi và không khẳng định email đã hoàn tất.
+Core enrollment meets DoD while secondary emails remain unfinished. With proper value and constraint approval, the team ships the **DoD-compliant core flow** while keeping emails disabled and clearly uncounted as Done.
 
-### 13.2. Một tình huống không hợp lệ
+### 13.2. An Invalid Use Case
 
-Luồng đăng ký còn lỗi làm trùng dữ liệu. Nhóm bật flag cho “một nhóm người dùng nhỏ” nhưng không có cơ chế kiểm soát hậu quả, chỉ để tuyên bố đã giao đúng hạn. **Phát hành giới hạn không tự động làm một lỗi dữ liệu nghiêm trọng trở nên chấp nhận được.**
+Enrollment still allows duplicate records. The team toggles a flag for "a small group" lacking containment just to claim on-time launch. **Limited rollout never makes a serious data defect acceptable.**
 
-### 13.3. Rủi ro của flag
+### 13.3. Risks of Feature Flags
 
-- Tạo nhiều tổ hợp bật/tắt khó kiểm thử.
-- Cấu hình sai môi trường làm tính năng được bật ngoài dự định.
-- Mã cũ và mã mới cùng tồn tại lâu gây khó bảo trì.
-- Người dùng nhận trạng thái không nhất quán khi chuyển flag.
-- Hệ thống thiếu quan sát hoặc cách rollback phù hợp.
+- Combinatorial on/off states hard to test completely.
+- Misconfigured environments exposing features prematurely.
+- Old and new branches coexisting long-term, hurting maintainability.
+- Inconsistent user states during mid-session flag flips.
+- Missing observability or safe rollback paths.
 
-Nhóm cần có chính sách kiểm thử các trạng thái liên quan, phân quyền thay đổi flag và dọn bỏ flag khi không còn cần. Không đánh đồng **feature flag** với **miễn DoD**.
+Maintain policies to test active combinations, restrict flag permissions, and remove stale flags. Never equate **feature flags** with **DoD exemption**.
 
-### 13.4. Increment Done và release-ready cần được nói chính xác
+### 13.4. Distinguish Increment Done From Release-Ready Accurately
 
-Nếu một Increment đã đạt DoD nhưng chưa được phát hành vì chờ lịch kinh doanh, nó vẫn có thể là phần sản phẩm hoàn tất. Nếu chưa đạt DoD, việc để trong nhánh riêng, sau flag hoặc ở môi trường staging **không làm nó thành Done**.
+An Increment meeting DoD yet held for marketing timing remains completed product work. Unfinished code sitting on a branch, behind a flag, or on staging **is still not Done**.
 
-## 14. Chất lượng liên tục trong những thay đổi có rủi ro đặc biệt
+## 14. Continuous Quality on High-Risk Changes
 
-Thời hạn thường tạo áp lực lớn nhất tại các vùng có chi phí sai cao.
+Deadlines apply maximum pressure exactly where mistakes cost most.
 
-| Loại thay đổi | Rủi ro điển hình | Bằng chứng và kiểm soát cần cân nhắc |
+| Change Type | Typical Risk | Controls & Evidence to Consider |
 | --- | --- | --- |
-| **Thanh toán** | Thu tiền sai, ghi nhận trùng | Quy tắc giao dịch, idempotency, kiểm thử lỗi, đối soát |
-| **Quyền truy cập** | Lộ dữ liệu tài khoản khác | Authorization ở server, test quyền, review bảo mật |
-| **Migration dữ liệu** | Mất hoặc sai dữ liệu cũ | Kế hoạch migration/khôi phục, thử dữ liệu đại diện |
-| **Tích hợp API** | Hợp đồng giữa client/server lệch | Contract test, chiến lược tương thích |
-| **Tính đồng thời** | Ghi đè, trạng thái không nhất quán | Concurrency/integration test, ràng buộc DB khi phù hợp |
-| **Khả năng vận hành** | Không phát hiện lỗi sau deploy | Logs/metrics, smoke test, quan sát và xử lý sự cố |
-| **Hiệu năng** | Nghẽn khi chiến dịch có nhiều người dùng | Kiểm tra tải theo yêu cầu và năng lực thực tế |
-| **Accessibility** | Người dùng không tiếp cận được chức năng | Kiểm tra khả năng tiếp cận theo tiêu chuẩn áp dụng |
+| **Payments** | Wrong charges, duplicate ledger entries | Transaction invariants, idempotency, failure tests, reconciliation |
+| **Permissions** | Cross-account data leaks | Server-side authz, permission tests, security review |
+| **Data migrations** | Lost or corrupted legacy records | Migration/recovery plan, representative data trials |
+| **API integration** | Client/server contract drift | Contract tests, compatibility strategy |
+| **Concurrency** | Lost updates, inconsistent state | Concurrency/integration tests, fitting DB constraints |
+| **Operability** | Blind outages post-deploy | Logs/metrics, smoke tests, observability, incident readiness |
+| **Performance** | Bottlenecks under campaign surges | Load testing matching requirements and real capacity |
+| **Accessibility** | Users locked out of core tasks | Accessibility checks per applicable standard |
 
-Ví dụ, kiểm thử lỗi đăng ký trùng có thể là tiêu chí bắt buộc với luồng ghi dữ liệu, nhưng không nhất thiết áp dụng cùng cách cho một thay đổi màu nền. Cách làm chất lượng liên tục cần **phân loại rủi ro**, không gom mọi thay đổi vào một quy trình cứng không có ý nghĩa.
+For example, duplicate-enrollment checks are mandatory on state writes yet unnecessary for background color tweaks. Continuous quality requires **risk triage**, not forcing every tiny tweak through identical heavy hoops.
 
-### 14.1. Khi khẩn cấp thật sự
+### 14.1. Genuine Emergencies
 
-Nếu đang có sự cố production gây hại, nhóm có thể cần quy trình **ứng cứu/hotfix khẩn cấp** với quyền quyết định và kiểm soát đặc biệt. Điều đó không đồng nghĩa “muốn nhanh thì được tắt mọi kiểm tra”.
+During active production harm, teams may invoke **emergency/hotfix procedures** with dedicated decision rights and controls. That never means "turn off all checks for speed."
 
-Một luồng khẩn cấp an toàn có thể gồm:
+A safe emergency path includes:
 
-1. Xác định mức độ ảnh hưởng và trách nhiệm chỉ huy sự cố.
-2. Ưu tiên ngăn tác động tiếp tục, ví dụ tắt khả năng gây hại qua cơ chế đã được phê duyệt.
-3. Kiểm chứng thay đổi khắc phục ở mức phù hợp với rủi ro và yêu cầu bắt buộc.
-4. Có người phê duyệt, kế hoạch giám sát và khôi phục theo quy định.
-5. Sau sự cố, xem lại nguyên nhân và cải tiến DoD/pipeline khi cần.
+1. Assess impact severity and incident command ownership.
+2. Contain ongoing harm first, e.g., disable faulty paths via approved controls.
+3. Verify the fix proportionally to risk and mandatory obligations.
+4. Obtain authorized sign-off, monitoring, and recovery plans per policy.
+5. Post-incident, analyze root causes and harden DoD/pipelines where needed.
 
-**Không khẳng định mọi hotfix đều phải có cùng bộ kiểm tra như một thay đổi lớn thông thường**, nhưng cũng không được xem quy trình khẩn là giấy phép bỏ chất lượng hoặc che rủi ro.
+**Emergency hotfixes need not run identical multi-hour suites as standard features**, yet emergency rules never license reckless quality cuts or hidden risks.
 
-## 15. Minh bạch tiến độ bằng bằng chứng thay vì phần trăm cảm tính
+## 15. Evidence-Based Transparency Over Gut-Feel Percentages
 
-Khi thời hạn đến gần, bên liên quan cần biết **có thể quyết định gì**, không chỉ nghe “chúng tôi đã hoàn thành 95%”.
+Near deadlines, stakeholders need to know **which decisions are possible**, not "we're 95% done."
 
-### 15.1. Một bản cập nhật hữu ích
+### 15.1. A Useful Status Update
 
-> **Sprint Goal:** Người học đăng ký khóa miễn phí và nhận xác nhận đáng tin cậy.  
-> **Increment đã Done:** Danh sách khóa đã đăng ký theo phạm vi đã thống nhất.  
-> **Chưa Done:** Đăng ký từ giao diện tới dữ liệu; kiểm thử đồng thời phát hiện đăng ký trùng.  
-> **Rủi ro:** Nếu phát hành hiện trạng, một người học có thể tạo nhiều đăng ký đang có hiệu lực.  
-> **Hành động:** Developers tập trung sửa và kiểm tra dữ liệu; dừng mở công việc phụ.  
-> **Quyết định cần phối hợp:** Xác nhận email phụ có thể để sau không; chuẩn bị phương án vận hành nếu không đủ chất lượng trước ngày khai giảng.  
-> **Mốc kiểm tra tiếp:** Sau khi có kết quả integration/concurrency test và review.
+> **Sprint Goal:** Learners enroll in free courses and get trustworthy confirmation.  
+> **Done Increments:** Enrolled course list within agreed scope.  
+> **Not Done:** End-to-end enrollment persistence; concurrent tests caught duplicate records.  
+> **Risk:** Shipping as-is lets one learner hold multiple active enrollments.  
+> **Action:** Developers focus on fixing and verifying data rules; secondary work paused.  
+> **Decisions needed:** Confirm deferring secondary email; align operational fallback if safety isn't met before launch day.  
+> **Next check:** Once integration/concurrency tests and reviews finish.
 
-Tránh nói “chắc chắn xong ngày mai” khi còn phụ thuộc chưa được kiểm chứng. Nếu cần dự báo, nêu **giả định, mức bất định và điều kiện phải thỏa**.
+Avoid promising "definitely done tomorrow" while dependencies stay unverified. Forecasts should state **assumptions, uncertainty, and required conditions**.
 
-### 15.2. Tách bốn trạng thái trong báo cáo
+### 15.2. Four Clear Status Labels
 
-| Trạng thái | Diễn giải chính xác |
+| Status | Accurate Interpretation |
 | --- | --- |
-| **Chưa bắt đầu** | Công việc chưa tiêu thụ năng lực thực hiện |
-| **Đang làm / đang kiểm chứng** | Có hoạt động hoặc mã, nhưng chưa đạt DoD |
-| **Done** | Phần công việc đáp ứng DoD và thuộc Increment |
-| **Đã phát hành** | Increment được đưa tới phạm vi người dùng theo chính sách phát hành |
+| **Not started** | No implementation capacity consumed yet |
+| **In progress / verifying** | Active work or code exists, DoD unmet |
+| **Done** | Meets DoD and belongs to Increment |
+| **Released** | Increment delivered to target users per release policy |
 
-Một item Done có thể chưa phát hành; một item đang làm không nên được đổi sang Done chỉ vì đã merge mã. Những nhãn rõ ràng giúp giảm hiểu lầm giữa Scrum Team và stakeholder.
+A Done item may stay unreleased; an in-progress item never flips to Done just because code merged. Crisp labels prevent Scrum Team–stakeholder misunderstandings.
 
-### 15.3. Truyền đạt quyết định khó mà không đổ lỗi
+### 15.3. Communicating Tough Calls Without Blame
 
-Thay vì: “QA chưa test xong nên không kịp.”
+Instead of: "QA hasn't finished testing so we're late."
 
-Nên nói: “Nhóm chưa có bằng chứng đạt tiêu chuẩn chất lượng cho xử lý đăng ký đồng thời. Tình trạng này đe dọa sự tin cậy của dữ liệu, nên chúng tôi chưa thể coi luồng là Done. Developers đang phối hợp xử lý và sẽ báo kết quả kiểm chứng.”
+Say: "We lack verified quality evidence for concurrent enrollment safety. Because this threatens data reliability, we cannot mark the flow Done yet. Developers are collaborating on the fix and will report verification results."
 
-Chất lượng là **trách nhiệm chung**. Khi hàng chờ QA, review hoặc môi trường bị nghẽn, xem nguyên nhân ở **dòng công việc** thay vì quy kết cho cá nhân.
+Quality is a **shared responsibility**. When QA, review, or environment queues stall, fix **workflow causes** rather than blaming individuals.
 
-## 16. Dự báo khi có thời hạn: nhìn khả năng Done, không chỉ tốc độ code
+## 16. Forecasting Under Deadlines: Track Ability to Reach Done, Not Coding Speed
 
-Ước lượng và dự báo luôn có bất định. Một số nguồn:
+Estimates and forecasts always carry uncertainty. Sources include:
 
-- PBI lớn hơn dự kiến vì điều kiện biên.
-- Môi trường tích hợp không sẵn.
-- Một dịch vụ ngoài lỗi hoặc thay đổi hợp đồng.
-- Dữ liệu cũ chứa tình huống không được dự báo.
-- Người có quyền phê duyệt vắng mặt.
-- Kiểm thử phát hiện hành vi nghiệp vụ chưa rõ.
+- PBIs proving bigger due to edge cases.
+- Unavailable integration environments.
+- Partner outages or contract shifts.
+- Legacy records carrying unexpected anomalies.
+- Absent approvers.
+- Testing uncovering unclarified business rules.
 
-**Số story point hoặc thời gian gõ mã đã hoàn tất** không đủ kết luận công việc sẽ đạt DoD trước hạn.
+**Completed story points or coding hours** never prove work will meet DoD by the deadline.
 
-### 16.1. Một cách dự báo có điều kiện
+### 16.1. Conditional Forecasting Example
 
-Giả sử vào ngày thứ tám của Sprint mười ngày:
+Day eight of a ten-day Sprint:
 
-| Công việc còn lại để PBI A đạt Done | Tình trạng | Điều kiện |
+| Remaining Work for PBI A to Reach Done | Status | Condition |
 | --- | --- | --- |
-| Sửa lỗi đăng ký trùng | Đang thực hiện | Cần thống nhất xử lý idempotency |
-| Chạy kiểm thử hai yêu cầu gần đồng thời | Chưa đạt | Cần môi trường và dữ liệu kiểm tra |
-| Review thay đổi dịch vụ và dữ liệu | Chưa hoàn tất | Người review phù hợp cần sẵn |
-| Kiểm tra toàn bộ luồng đăng ký | Chưa hoàn tất | Phụ thuộc các bước trên |
+| Fix duplicate-enrollment bug | In progress | Needs aligned idempotency rule |
+| Run concurrent dual-request test | Failing | Needs test environment and data |
+| Review service and data changes | Pending | Qualified reviewer available |
+| Verify full enrollment flow | Pending | Blocked by above steps |
 
-Từ bảng, có thể nói “**có rủi ro không Done trước hạn**” với cơ sở cụ thể. Không nên cộng ước lượng từng task rồi mặc định tất cả hoạt động có thể chạy song song hoặc không gặp lỗi.
+From this table, the team can state **"risk of missing Done by deadline"** with concrete evidence. Never sum task hours assuming zero errors and seamless parallelism.
 
-### 16.2. Dữ liệu luồng giúp gì?
+### 16.2. How Flow Data Helps
 
-Trong Kanban hoặc Scrum có dùng quản lý luồng, nhóm có thể nhìn:
+In Kanban or flow-enabled Scrum, inspect:
 
-- **Throughput:** Số hạng mục thật sự Done theo kỳ.
-- **Cycle Time:** Thời gian từ bắt đầu tới Done cho item hoàn tất.
-- **Work Item Age:** Tuổi của item đang dở để phát hiện nguy cơ kéo dài.
-- **WIP:** Mức công việc đang mở có gây hàng chờ?
-- **Service Level Expectation (SLE):** Kỳ vọng thời gian hoàn tất theo một mức xác suất/kỳ vọng đã được diễn đạt rõ cho loại item tương đồng.
+- **Throughput:** Items genuinely hitting Done per period.
+- **Cycle Time:** Time from start to Done for finished items.
+- **Work Item Age:** Age of in-flight items flagging stall risk.
+- **WIP:** Open work creating queues.
+- **Service Level Expectation (SLE):** Clear probabilistic completion expectation for comparable items.
 
-SLE là kỳ vọng theo phân bố, **không phải bảo đảm một PBI sẽ xong đúng hạn**. Tuổi item bằng 90% mốc SLE không có nghĩa đã hoàn thành 90% công việc. Dữ liệu có thể giúp nhóm **thấy rủi ro và điều chỉnh**, không thay thế đánh giá các điều kiện chất lượng thực tế.
+SLE expresses a distribution expectation, **not a guarantee any single PBI finishes on date**. Being at 90% of SLE age never implies 90% finished. Data helps teams **spot risk and adapt**, never replacing concrete quality checks.
 
-### 16.3. Không bịa xác suất cho một mốc cố định
+### 16.3. Don't Fabricate Precision Probabilities
 
-Nếu nhóm chưa có dữ liệu hoặc mô hình phù hợp, không nên nói “có 87% khả năng sẽ kịp thứ Sáu”. Nên trình bày **kịch bản, giả định, phụ thuộc và phương án khi không đạt**.
+Without solid data and models, avoid claiming "87% chance we finish Friday." Present **scenarios, assumptions, dependencies, and contingency plans**.
 
-## 17. Trách nhiệm ra quyết định khi cần đánh đổi
+## 17. Decision Accountability Under Trade-Off Pressure
 
-Scrum có **một Product Owner, một Scrum Master và Developers** trong Scrum Team. Khi thời hạn gây áp lực, vai trò rõ giúp nhóm tránh vừa đổ lỗi vừa ra quyết định sai thẩm quyền.
+A Scrum Team holds **one Product Owner, one Scrum Master, and Developers**. Under deadline stress, clear accountabilities stop blame games and unauthorized calls.
 
-| Quyết định | Trách nhiệm phù hợp |
+| Decision | Appropriate Accountability |
 | --- | --- |
-| Sắp thứ tự Product Backlog, tối đa hóa giá trị sản phẩm | **Product Owner** |
-| Chọn PBI trong Sprint Planning qua trao đổi với Product Owner | **Developers** |
-| Tạo và điều chỉnh kế hoạch How trong Sprint | **Developers** |
-| Cùng xây và hướng tới Sprint Goal | **Cả Scrum Team** |
-| Giữ chất lượng theo Definition of Done | **Developers**, trong trách nhiệm chung của Scrum Team |
-| Làm rõ/thương lượng phạm vi khi học thêm | **Developers cộng tác với Product Owner** |
-| Hỗ trợ áp dụng Scrum, loại bỏ trở ngại và cải thiện hiệu quả | **Scrum Master** |
-| Hủy Sprint khi Sprint Goal lỗi thời | **Chỉ Product Owner** |
-| Chấp nhận/điều chỉnh nghĩa vụ pháp lý, hợp đồng, an toàn đặc biệt | **Người có thẩm quyền tương ứng của tổ chức**, không tự suy đoán từ Scrum |
+| Order Product Backlog, maximize product value | **Product Owner** |
+| Select Sprint Planning PBIs with Product Owner | **Developers** |
+| Create and adapt the Sprint plan (How) | **Developers** |
+| Collaborate toward Sprint Goal | **Entire Scrum Team** |
+| Uphold Definition of Done quality | **Developers**, within whole Scrum Team accountability |
+| Clarify/renegotiate scope as more is learned | **Developers collaborating with Product Owner** |
+| Support Scrum adoption, remove impediments, improve effectiveness | **Scrum Master** |
+| Cancel Sprint if Sprint Goal becomes obsolete | **Product Owner only** |
+| Accept/adjust legal, contractual, or special safety obligations | **Appropriate organizational authorities**, never assumed from Scrum |
 
-### 17.1. Product Owner không thể “ký cho qua DoD”
+### 17.1. Product Owner Cannot "Sign Off Waiving DoD"
 
-Product Owner có thể thương lượng phạm vi và quyết định ưu tiên giá trị, nhưng không được biến phần chưa đạt DoD thành Increment bằng một lời chấp thuận hình thức. Đặc biệt, các chuẩn tổ chức hoặc nghĩa vụ pháp lý vẫn có hiệu lực.
+The Product Owner negotiates scope and value priority, yet cannot turn sub-standard work into an Increment through verbal sign-off. Organizational standards and legal mandates remain binding.
 
-### 17.2. Scrum Master không phải người cưỡng ép đóng ticket
+### 17.2. Scrum Master Does Not Force Ticket Closures
 
-Scrum Master hỗ trợ nhóm cải thiện Scrum, tự quản và xử lý trở ngại. Nếu Scrum Master trở thành người kiểm tra ai “chậm task” rồi yêu cầu hạ kiểm thử để đạt velocity, vai trò đã lệch khỏi mục đích.
+The Scrum Master fosters Scrum, self-management, and impediment removal. Policing who is "behind on tasks" or pressuring skipped tests to hit velocity violates the accountability completely.
 
-### 17.3. Developers có quyền đề xuất đánh đổi kỹ thuật
+### 17.3. Developers Propose Technical Trade-Offs
 
-Developers chọn phương án, chia công việc, hỗ trợ nhau, kiểm thử và tích hợp. Khi một thay đổi ảnh hưởng giá trị/phạm vi, cần trao đổi với Product Owner; khi vượt quyền kỹ thuật hoặc an toàn, cần hỏi đúng người có thẩm quyền. **Tự quản không phải tự miễn trách nhiệm chất lượng**.
+Developers pick architecture, split tasks, pair, test, and integrate. When choices affect value or scope, align with the Product Owner; when exceeding technical/safety authority, consult rightful owners. **Self-management is never self-exemption from quality.**
 
-## 18. Nợ kỹ thuật phát sinh thế nào khi cố “kịp hạn”?
+## 18. How Technical Debt Accumulates When Rushing to "Make Dates"
 
-Không phải mọi lựa chọn ngắn hạn đều là nợ kỹ thuật. Nhưng liên tục bỏ qua các cải tiến cần thiết hoặc để chất lượng chưa hoàn tất tích tụ có thể khiến thay đổi sau này tốn công hơn.
+Not every shortcut is technical debt. Yet repeatedly skipping needed refactoring or letting unverified work pile up raises future change costs.
 
-### 18.1. Phân biệt “nợ kỹ thuật” với “việc chưa Done”
+### 18.1. Separating "Technical Debt" From "Undone Work"
 
-- **Việc chưa Done:** Một PBI còn thiếu điều kiện DoD. Không được gọi nó là Increment hoàn tất rồi dán nhãn “nợ kỹ thuật” để hợp thức hóa.
-- **Nợ kỹ thuật:** Một cấu trúc hoặc quyết định kỹ thuật có chi phí tương lai đã được nhận diện, trong khi phần công việc hiện tại vẫn **đáp ứng chuẩn chất lượng áp dụng**; có thể cần ghi backlog và quản lý rủi ro.
+- **Undone work:** A PBI missing DoD criteria. Never declare it a finished Increment and slap a "technical debt" label on it to rationalize shortcuts.
+- **Technical debt:** A conscious structural or technical choice carrying known future cost, while current work **still meets applicable quality standards**; logged and risk-managed in backlog.
 
-Ví dụ, chọn một cấu trúc triển khai đơn giản nhưng dễ refactor sau có thể là đánh đổi có trách nhiệm nếu không vi phạm DoD và yêu cầu hiện tại. Bỏ kiểm tra phân quyền bắt buộc thì không.
+Choosing a simple implementation easily refactored later can be a responsible trade-off if DoD and requirements hold. Skipping mandatory authorization checks is not.
 
-### 18.2. Làm thế nào để đầu tư vào chất lượng khi backlog luôn đầy?
+### 18.2. Investing in Quality When the Backlog Is Full
 
-1. Nêu **hậu quả cụ thể** của nút nghẽn hoặc cấu trúc khó thay đổi.
-2. Dùng bằng chứng: lỗi lặp, thời gian chờ, sự cố hoặc chi phí làm lại.
-3. Đề xuất một **cải tiến nhỏ** với mục tiêu đo được.
-4. Cộng tác với Product Owner về thứ tự ưu tiên và rủi ro sản phẩm.
-5. Thực hiện, kiểm chứng và điều chỉnh theo kết quả.
+1. State **concrete consequences** of the bottleneck or rigid structure.
+2. Back it with evidence: recurring bugs, wait times, outages, rework costs.
+3. Propose a **small improvement** with measurable goals.
+4. Align with the Product Owner on backlog order and product risk.
+5. Execute, verify, and adjust from results.
 
-Một câu hỏi như “Có nên xây framework test mới?” nên được nối với vấn đề thật: “Kiểm thử tích hợp đăng ký mất nhiều ngày để chạy, khiến PBI thường không Done vào cuối Sprint.”
+Questions like "Should we build a new test framework?" connect directly to pain: "Enrollment integration checks take days to run, keeping PBIs from Done at Sprint end."
 
-### 18.3. Không có tỷ lệ “phải dành X% cho chất lượng” áp dụng chung
+### 18.3. No Universal "Reserve X% for Quality" Rule
 
-Một nhóm có thể thử thỏa thuận dành năng lực cho cải tiến pipeline hoặc xử lý nợ kỹ thuật, nhưng **Scrum không quy định một tỷ lệ cố định**. Các chuẩn an toàn và DoD vẫn phải được đáp ứng ở mọi trường hợp; công việc cải tiến ngoài DoD được ưu tiên theo giá trị và rủi ro thực tế.
+Teams can agree to dedicate capacity to pipeline improvements or debt payoff, yet **Scrum mandates no fixed percentage**. Safety bars and DoD hold universally; extra improvement work prioritizes against real value and risk.
 
-## 19. Những hiểu lầm khi thời hạn gây áp lực
+## 19. Common Misconceptions Under Deadline Pressure
 
-**1. “Chất lượng có thể giảm trong Sprint để bảo vệ Sprint Goal.”** Scrum xác định chất lượng không được giảm; cần điều chỉnh kế hoạch và thương lượng phạm vi đúng trách nhiệm.
+**1. "Quality can drop mid-Sprint to save the Sprint Goal."** Scrum states quality does not decrease; adapt plans and negotiate scope responsibly instead.
 
-**2. “Product Owner có thể ký miễn DoD cho một PBI.”** Chấp thuận giá trị không biến phần chưa đạt chuẩn thành Increment.
+**2. "Product Owner can waive DoD for a PBI."** Value acceptance never turns non-compliant work into an Increment.
 
-**3. “Code đã merge tức là Done.”** Merge chỉ là một bước; cần kiểm tra mọi điều kiện DoD áp dụng.
+**3. "Merged code means Done."** Merging is one step; all applicable DoD criteria must pass.
 
-**4. “CI xanh nghĩa là chắc chắn đạt DoD.”** Pipeline chỉ kiểm tra những gì được cấu hình; có thể thiếu bảo mật, nghiệp vụ, tích hợp hoặc vận hành.
+**4. "Green CI proves DoD is met."** Pipelines only run configured checks, potentially missing security, business rules, integration, or ops.
 
-**5. “95% task xong tương đương Sprint Goal đạt 95%.”** Task không đại diện trực tiếp cho kết quả người dùng hoặc mức đạt mục tiêu.
+**5. "95% of tasks done means 95% of Sprint Goal achieved."** Tasks never directly measure user outcomes or goal attainment.
 
-**6. “Nếu một kiểm thử thất bại, chỉ cần bỏ test để qua mốc.”** Che lỗi không phải cải tiến chất lượng.
+**6. "Test failing? Delete the test to hit the date."** Masking defects never improves quality.
 
-**7. “Tất cả bài test phải chạy giống hệt nhau cho mọi thay đổi.”** Kiểm chứng cần theo rủi ro, nghĩa vụ và DoD; không tạo nghi thức không có giá trị.
+**7. "Every edit must run identical tests."** Scale verification to risk, obligations, and DoD; avoid empty rituals.
 
-**8. “Đến ngày cuối mới cần nghĩ về DoD.”** Tiêu chuẩn hoàn tất phải ảnh hưởng cách chia PBI, thiết kế, kiểm thử, tích hợp và dự báo từ đầu.
+**8. "Think about DoD only on the last day."** Completion standards shape slicing, design, testing, integration, and forecasts from the start.
 
-**9. “Giảm scope nghĩa là bỏ bảo mật hoặc xử lý lỗi.”** Bỏ chức năng không thiết yếu khác với bỏ điều kiện chất lượng của chức năng còn lại.
+**9. "Cutting scope means cutting security or error handling."** Deferring non-essential features differs completely from stripping safety on remaining features.
 
-**10. “Sprint Backlog là hợp đồng khóa cứng từng PBI.”** Phạm vi có thể được làm rõ và thương lượng với Product Owner khi học thêm; Sprint Goal định hướng các điều chỉnh.
+**10. "Sprint Backlog is a rigid PBI contract."** Scope clarifies and renegotiates with the Product Owner as learning grows; the Sprint Goal guides adjustments.
 
-**11. “PBI chưa Done tự động trở thành cam kết của Sprint sau.”** Product Backlog cần được xem xét và chọn lại theo ưu tiên/năng lực.
+**11. "Undone PBIs auto-commit into next Sprint."** Product Backlog must be re-evaluated and selected afresh per priority and capacity.
 
-**12. “Sprint Goal khó đạt thì Developers có thể tự hủy Sprint.”** Chỉ Product Owner có quyền hủy nếu Sprint Goal trở nên lỗi thời.
+**12. "Sprint Goal looks hard so Developers cancel the Sprint."** Only the Product Owner may cancel if the Sprint Goal becomes obsolete.
 
-**13. “Release nhỏ cho ít người thì lỗi dữ liệu nghiêm trọng có thể chấp nhận.”** Phát hành giới hạn không xóa nghĩa vụ chất lượng và an toàn.
+**13. "Small release for few users permits serious data bugs."** Narrow rollout never cancels safety and quality obligations.
 
-**14. “Feature flag cho phép gọi mã chưa kiểm chứng là Done.”** Flag kiểm soát tiếp cận, không tự thay thế DoD.
+**14. "Feature flags let unfinished code count as Done."** Flags control exposure; they never replace DoD.
 
-**15. “Done luôn đồng nghĩa đã triển khai production.”** Increment có thể Done trước khi phát hành; cần phân biệt ranh giới.
+**15. "Done always means deployed to production."** Increments can reach Done before release; distinguish the boundaries.
 
-**16. “QA chịu trách nhiệm chất lượng, Developers chỉ viết mã.”** Developers cùng chịu trách nhiệm tạo Increment đáp ứng DoD; kiểm thử là năng lực cộng tác.
+**16. "QA owns quality; Developers just code."** Developers share accountability for DoD-compliant Increments; testing is a collaborative capability.
 
-**17. “Làm thêm giờ là phương án tốt nhất khi deadline sát.”** Đây không phải cách xử lý bền vững cho kế hoạch quá tải và nút nghẽn lặp lại.
+**17. "Overtime is the best answer near deadlines."** Crunch never sustainably solves chronic over-commitment and bottlenecks.
 
-**18. “Càng nhiều WIP càng tận dụng được năng lực.”** Hàng chờ review, test và tích hợp có thể tăng; giảm WIP giúp hoàn tất công việc thật.
+**18. "Higher WIP maximizes utilization."** Review, testing, and integration queues swell; lower WIP speeds real finishing.
 
-**19. “Velocity là thước đo giá trị của cá nhân.”** Velocity không phải chỉ số Scrum bắt buộc và không thay thế chất lượng, Increment hay outcome.
+**19. "Velocity measures individual worth."** Velocity is not a Scrum requirement and never replaces quality, Increments, or outcomes.
 
-**20. “Một lần hotfix khẩn có thể bỏ mọi quy trình kiểm tra.”** Khẩn cấp cần quy trình ứng cứu phù hợp rủi ro và thẩm quyền, không phải miễn kiểm soát.
+**20. "Urgent hotfixes bypass all checks."** Emergencies follow risk-matched, authorized response—never zero controls.
 
-**21. “DoD không bao giờ được cải tiến.”** DoD có thể phát triển để phản ánh rủi ro và tiêu chuẩn, nhưng không nên bị hạ vì áp lực thời hạn.
+**21. "DoD must never change."** DoD evolves to reflect new risks and bars, yet never drops mid-Sprint under deadline stress.
 
-**22. “Không phát hành đúng hạn nghĩa là Agile thất bại.”** Có thể có sai lầm kế hoạch cần học, nhưng phát hành phần chưa an toàn để giữ ngày hứa còn có thể gây hại lớn hơn.
+**22. "Missing a target launch date means Agile failed."** Planning lessons may apply, yet shipping unsafe software to protect a date often causes far worse harm.
 
-**23. “Có thể gọi phần dang dở là technical debt rồi xem như Done.”** Việc chưa đạt DoD vẫn là chưa Done; nợ kỹ thuật không phải nhãn hợp thức hóa công việc chưa hoàn tất.
+**23. "Call unfinished work technical debt and mark Done."** Unmet DoD stays undone; debt labels never legitimize incomplete work.
 
-**24. “Nếu không kịp Sprint, cứ giấu phần test còn thiếu để stakeholder khỏi lo.”** Minh bạch là điều kiện để ra quyết định có trách nhiệm và thích ứng.
+**24. "Hide missing tests so stakeholders don't worry."** Transparency enables responsible, adaptive decisions.
 
-## 20. Bài tập tình huống: ngày mở chương trình không thể dời?
+## 20. Case Exercise: Launch Date Cannot Move?
 
-Một Scrum Team đang phát triển nền tảng học trực tuyến, Sprint còn **hai ngày làm việc**. Product Owner đã trao đổi với bộ phận kinh doanh về ngày khai giảng; bên kinh doanh nói “không thể thay đổi lịch marketing”.
+A Scrum Team builds an online learning platform with **two workdays left** in the Sprint. The Product Owner spoke with business leads about launch day; business says "marketing schedule cannot move."
 
-**Sprint Goal:** Người học mới có thể đăng ký khóa miễn phí và nhận xác nhận đáng tin cậy.
+**Sprint Goal:** New learners can register for free courses and get trustworthy confirmation.
 
-**Tình trạng thực tế:**
+**Current status:**
 
-| Hạng mục | Trạng thái | Vấn đề |
+| Item | Status | Issue |
 | --- | --- | --- |
-| A — Lưu đăng ký | Integration test đỏ | Hai request gần đồng thời tạo bản ghi trùng |
-| B — Hiển thị xác nhận | Chưa đạt DoD | Timeout có thể hiện thông báo thành công sai |
-| C — Danh sách khóa | Đạt DoD | Đã dùng được theo phạm vi xác định |
-| D — Email xác nhận | Chưa bắt đầu | Chưa rõ có bắt buộc theo chính sách chiến dịch không |
-| E — Dashboard chiến dịch | Prototype nội bộ | Chưa có khả năng tích hợp, kiểm thử |
+| A — Persist registration | Integration test red | Near-simultaneous requests create duplicates |
+| B — Display confirmation | Fails DoD | Timeouts can show false success |
+| C — Course list | Meets DoD | Usable within defined scope |
+| D — Confirmation email | Not started | Unclear if mandatory per campaign policy |
+| E — Campaign dashboard | Internal prototype | Lacks integration and tests |
 
-**Áp lực:** Một người quản lý đề nghị đánh dấu A/B “Done có điều kiện”, bỏ concurrency test và triển khai ngay vì có thể sửa sau.
+**Pressure:** A manager proposes marking A/B "Conditionally Done", dropping concurrency tests, and deploying immediately since fixes can follow later.
 
-### Câu hỏi
+### Questions
 
-1. Điều gì khiến đề nghị “Done có điều kiện” không phù hợp với ý nghĩa DoD?
-2. Những việc nào Developers có thể **chủ động thay đổi kế hoạch** ngay hôm nay?
-3. Những quyết định nào cần **Product Owner** hoặc người có thẩm quyền liên quan tham gia?
-4. Nêu hai cách **giảm scope hợp lệ**, cùng điều kiện trước khi áp dụng.
-5. Nếu A/B chưa đạt DoD khi Sprint kết thúc, phải báo cáo và xử lý backlog thế nào?
-6. Có thể phát hành C riêng không? Những điều gì cần xem trước khi quyết định?
-7. Nếu mốc marketing cố định nhưng phần đăng ký chưa an toàn, đề xuất một phương án kinh doanh/vận hành thay thế có trách nhiệm.
-8. Những chỉ số nào sẽ giúp nhóm phát hiện vấn đề sớm hơn ở Sprint sau?
-9. Nếu muốn cải thiện DoD, nhóm nên làm thế nào mà không biến việc này thành hạ chuẩn khi trễ hạn?
-10. Viết một thông báo ngắn cho bên kinh doanh về kết quả và quyết định cần đưa ra.
+1. Why does "Conditionally Done" conflict with DoD?
+2. Which plan adjustments can Developers **make proactively today**?
+3. Which decisions require **Product Owner** or relevant organizational authorities?
+4. Give two valid **scope cuts** and prerequisites before applying them.
+5. If A/B fail DoD at Sprint end, how must status be reported and backlog updated?
+6. Can C release independently? What must be checked before deciding?
+7. If marketing dates stay fixed while registration remains unsafe, propose a responsible business/operational alternative.
+8. Which signals would catch these issues earlier next Sprint?
+9. How can the team strengthen DoD without turning it into deadline corner-cutting?
+10. Draft a brief stakeholder update for business explaining outcomes and needed decisions.
 
-### Gợi ý lời giải
+### Suggested Answers
 
-**Câu 1:** A/B còn lỗi quan trọng và chưa đáp ứng chất lượng đã xác định. Dán nhãn “Done có điều kiện” không tạo Increment. Nếu test concurrency hoặc xử lý trạng thái lỗi là điều kiện chất lượng áp dụng, không được bỏ để đạt mốc.
+**Q1:** A/B carry severe bugs and fail agreed quality bars. Stamping "Conditionally Done" creates no Increment. If concurrency or error-state handling are required quality conditions, skipping them to hit dates is invalid.
 
-**Câu 2:** Developers có thể giảm WIP, dừng E, cùng sửa A và B, ưu tiên review/kiểm thử xuyên hệ thống, chuẩn bị dữ liệu test và kiểm tra quyền tài khoản. Họ cập nhật Sprint Backlog, minh bạch trở ngại và đánh giá khả năng đạt Sprint Goal.
+**Q2:** Developers cut WIP, halt E, swarm on A and B, prioritize cross-system review/tests, ready test data, and verify account permissions. Update Sprint Backlog, expose blockers, and inspect Sprint Goal risk.
 
-**Câu 3:** Product Owner cần trao đổi giá trị, thứ tự ưu tiên và việc D/E có thể hoãn. Nếu email D là nghĩa vụ hợp đồng hoặc mốc chiến dịch có điều kiện pháp lý/vận hành, phải tham vấn đúng người có thẩm quyền. Không tự tuyên bố được miễn chuẩn.
+**Q3:** Product Owner aligns value, priority, and whether D/E can defer. If email D is a contractual obligation or legal/ops launch gate, consult rightful authorities—never waive standards unilaterally.
 
-**Câu 4:** Có thể hoãn **E** vì không trực tiếp giúp người học đăng ký. Có thể hoãn **D** nếu xác nhận trong ứng dụng đủ đáp ứng Sprint Goal **và** D không phải yêu cầu bắt buộc. Cả hai phải trao đổi đúng trách nhiệm; A/B vẫn cần đạt DoD.
+**Q4:** Defer **E** (not directly needed for learner registration). Defer **D** if in-app confirmation satisfies the Sprint Goal **and** D is non-mandatory. Both require proper accountability alignment; A/B still must meet DoD.
 
-**Câu 5:** A/B không là phần Increment Done và không được giới thiệu như kết quả đã hoàn tất. Minh bạch rủi ro; công việc trở lại Product Backlog để xem xét, làm rõ và sắp thứ tự. Không tự động coi là cam kết bất biến của Sprint kế tiếp.
+**Q5:** A/B are excluded from Done Increments and never presented as finished. Expose risks; items return to Product Backlog for inspection, refinement, and ordering. Never auto-lock them into next Sprint.
 
-**Câu 6:** C có thể là một Increment Done nếu đã đạt DoD, nhưng phát hành riêng chỉ hữu ích khi có giá trị và điều kiện vận hành phù hợp. Phải xem phụ thuộc của C vào dữ liệu đăng ký thật, quyền truy cập và rủi ro khiến người dùng hiểu sai trạng thái; không phát hành chỉ vì “đã có một PBI xanh”.
+**Q6:** C can be a Done Increment if compliant with DoD, yet standalone release makes sense only when valuable and operationally sound. Check C's dependency on real registration data, permissions, and user confusion risk—never release just because "one PBI is green."
 
-**Câu 7:** Nhóm có thể đề xuất dời thời điểm bật chức năng đăng ký, điều chỉnh thông điệp marketing, mở trang giới thiệu khóa trước hoặc dùng quy trình đăng ký thay thế được kiểm soát **nếu có thiết kế và phê duyệt phù hợp**. Không tự tạo quy trình thu thập dữ liệu người học ngoài kiểm soát.
+**Q7:** Propose delaying registration activation, updating marketing copy, opening course-preview pages first, or using a controlled interim signup mechanism **with proper design and approval**. Never invent unmanaged personal-data collection workarounds.
 
-**Câu 8:** Theo dõi hàng chờ review/test, WIP, work item age, thời gian tới kết quả CI, cycle time tới DoD, tỷ lệ flaky và lỗi tích hợp phát hiện muộn. Xem cùng chất lượng và kết quả người dùng, không dùng làm KPI quy trách nhiệm cá nhân.
+**Q8:** Track review/test queues, WIP, work item age, CI feedback latency, cycle time to DoD, flaky rate, and late integration bugs—always alongside product quality and user outcomes, never as personal KPIs.
 
-**Câu 9:** Xem DoD trong Retrospective hoặc hoạt động cải tiến phù hợp, dùng bằng chứng về lỗi và rủi ro, làm rõ tiêu chí kiểm chứng, thống nhất đúng trách nhiệm và tiêu chuẩn tổ chức. Không hạ DoD chỉ để gọi phần đang lỗi là Done.
+**Q9:** Review DoD in Retrospective or fitting improvement sessions using bug/risk evidence, sharpen verification bars, and align across authorities and org standards. Never lower DoD to label broken work Done.
 
-**Câu 10 — Thông báo minh họa:**
+**Q10 — Illustrative Message:**
 
-> “Tính năng đăng ký chưa đáp ứng tiêu chuẩn hoàn tất: kiểm thử ghi nhận trường hợp tạo đăng ký trùng và thông báo thành công không chính xác khi dịch vụ lỗi. Nhóm đang ưu tiên khắc phục hai rủi ro này, không coi chức năng là Done hoặc phát hành như đã an toàn. Danh sách khóa đã hoàn tất theo tiêu chuẩn, nhưng chưa thay thế luồng đăng ký cốt lõi. Chúng tôi cần cùng xác nhận ưu tiên email, phương án cho mốc khai giảng và điều kiện phát hành phù hợp. Kết quả kiểm chứng sẽ là cơ sở cho quyết định tiếp theo.”
+> "Course registration does not yet meet completion standards: testing uncovered duplicate-record creation and inaccurate success messages during service faults. The team is prioritizing fixing these two risks and cannot declare the feature Done or safely releasable. The course list meets standards yet cannot substitute for core registration. We need alignment on email priority, launch-day contingency options, and release conditions. Upcoming test outcomes will guide our next decision."
 
-## 21. Bài tập nhanh: thiết kế một cuộc trao đổi 15 phút
+## 21. Quick Exercise: Designing a 15-Minute Alignment Chat
 
-Hãy dùng cấu trúc sau trong Daily Scrum hoặc một buổi phối hợp ngắn khi Sprint đang có rủi ro. Đây là **gợi ý thực hành**, không phải mẫu ba câu hỏi bắt buộc của Scrum:
+Use this structure in Daily Scrum or a brief alignment sync when a Sprint faces risk. This is a **practical guide**, not Scrum's mandatory three-question myth:
 
-| Phút minh họa | Nội dung | Kết quả cần có |
+| Illustrative Minutes | Focus | Needed Outcome |
 | --- | --- | --- |
-| 0–3 | Nhìn Sprint Goal và những Increment thực sự Done | Thống nhất giá trị đã có/chưa có |
-| 3–6 | Nhìn các hạng mục chưa đạt DoD và trở ngại | Chọn rủi ro quan trọng nhất |
-| 6–10 | Quyết định cùng hoàn tất và giảm WIP | Hành động, người phối hợp, bước kiểm chứng |
-| 10–13 | Xác định phạm vi hoặc câu hỏi cần Product Owner làm rõ | Có người trao đổi đúng thẩm quyền |
-| 13–15 | Cập nhật Sprint Backlog và mốc kiểm tra lại | Kế hoạch có thể hành động cho ngày tiếp theo |
+| 0–3 | Inspect Sprint Goal and genuinely Done Increments | Align on what value exists vs. missing |
+| 3–6 | Inspect non-DoD items and impediments | Pick top risk |
+| 6–10 | Decide swarming and WIP reduction | Actions, pairs, verification steps |
+| 10–13 | Flag scope/questions needing Product Owner clarity | Owner assigned to consult proper authority |
+| 13–15 | Update Sprint Backlog and next checkpoint | Actionable plan for next day |
 
-Thảo luận sâu về lỗi kỹ thuật có thể diễn ra sau Daily Scrum giữa những người cần tham gia. Nếu một vấn đề an toàn nghiêm trọng xuất hiện vào buổi chiều, **không cần chờ Daily Scrum sáng hôm sau** mới xử lý.
+Deep technical debugging happens right after Daily Scrum among needed peers. If a severe safety flaw hits mid-afternoon, **never wait until next morning's Daily Scrum** to act.
 
-### Mẫu working agreement ngắn
+### Short Working Agreement Template
 
-> “Chúng tôi chỉ đánh dấu một PBI là Done khi đáp ứng Definition of Done áp dụng. Khi thời hạn có rủi ro, Developers cùng nhìn Sprint Goal, giảm WIP và ưu tiên hoàn tất lát cắt có giá trị. Mọi điều chỉnh phạm vi được trao đổi với Product Owner; nghĩa vụ an toàn, bảo mật và vận hành được xử lý theo đúng thẩm quyền. Kết quả kiểm thử thất bại được minh bạch, không bị xóa để làm đẹp tiến độ. Phần chưa Done được trình bày trung thực và xem xét lại trong Product Backlog.”
+> "We mark a PBI Done only upon meeting applicable Definition of Done. Under deadline risk, Developers refocus on the Sprint Goal, cut WIP, and swarm to finish a valuable slice. Scope changes align with the Product Owner; safety, security, and operational duties escalate to rightful owners. Failed checks stay transparent rather than deleted to pretty up progress. Incomplete work is reported honestly and re-evaluated in the Product Backlog."
 
-## 22. Checklist trước khi nói “đã Done” dưới áp lực deadline
+## 22. Pre-"Done" Checklist Under Deadline Pressure
 
-### Về giá trị và phạm vi
+### Value and Scope
 
-1. **Sprint Goal:** Kết quả chung cần đạt có còn rõ ràng không?
-2. **Phạm vi:** Những tính năng nào thiết yếu và tính năng nào có thể thương lượng?
-3. **Lát cắt:** Phần dự định gọi Done có thể sử dụng có nghĩa, không chỉ là task kỹ thuật rời?
-4. **Ưu tiên:** Product Owner đã được trao đổi về thay đổi phạm vi quan trọng?
-5. **Ràng buộc:** Những nghĩa vụ pháp lý, hợp đồng, dữ liệu và vận hành có được xác minh?
+1. **Sprint Goal:** Is the shared desired outcome still clear?
+2. **Scope:** Which features are vital versus negotiable?
+3. **Slicing:** Is the slice slated for Done meaningfully usable, not isolated technical tasks?
+4. **Priority:** Has the Product Owner aligned on major scope shifts?
+5. **Constraints:** Have legal, contractual, data, and operational duties been verified?
 
-### Về chất lượng của phần định gọi Done
+### Quality of the Slice Claimed Done
 
-6. **Acceptance criteria:** Các hành vi và tình huống lỗi quan trọng đã được kiểm chứng?
-7. **DoD:** Đã đáp ứng toàn bộ tiêu chuẩn chất lượng áp dụng, không chỉ “code xong”?
-8. **Tích hợp:** Các thành phần đã hoạt động cùng nhau theo phạm vi cần thiết?
-9. **Bảo mật:** Quyền truy cập và dữ liệu có được bảo vệ theo chuẩn áp dụng?
-10. **Dữ liệu:** Có nguy cơ trùng, mất, ghi đè hoặc migration sai chưa xử lý?
-11. **Kiểm thử:** Kết quả có đáng tin; test đỏ hoặc flaky chưa bị che giấu?
-12. **Review:** Những kiểm tra/chấp thuận chuyên môn cần thiết đã đạt?
-13. **Vận hành:** Lỗi có thể quan sát và xử lý theo yêu cầu?
-14. **Bằng chứng:** Có cách xem kết quả thay vì chỉ lời nói “chắc ổn”?
+6. **Acceptance criteria:** Are key behaviors and failure modes verified?
+7. **DoD:** Are all applicable quality criteria satisfied, beyond "coded"?
+8. **Integration:** Do components cooperate across required scope?
+9. **Security:** Are access controls and data guarded per applicable standards?
+10. **Data:** Are duplicate, loss, overwrite, or migration risks resolved?
+11. **Testing:** Are signals trustworthy without masking red or flaky tests?
+12. **Review:** Have needed peer/specialist approvals completed?
+13. **Operations:** Are errors observable and handleable per requirements?
+14. **Evidence:** Can we inspect real results instead of relying on "probably fine"?
 
-### Về kế hoạch và công bố
+### Planning and Reporting
 
-15. **WIP:** Có đang mở quá nhiều công việc thay vì hoàn tất?
-16. **Nút nghẽn:** Đã có hành động gỡ review, test, môi trường hoặc phụ thuộc?
-17. **Dự báo:** Mốc hoàn tất có được nêu cùng giả định và bất định?
-18. **Phân biệt trạng thái:** Done, chưa Done và đã phát hành có được trình bày chính xác?
-19. **Phát hành:** Những điều kiện release riêng có được đánh giá?
-20. **Ứng phó:** Nếu không đủ chất lượng đúng hạn, đã có phương án thay thế có thẩm quyền?
-21. **Trách nhiệm:** Không dùng cá nhân làm vật chịu lỗi thay cho vấn đề hệ thống?
-22. **Cải tiến:** Nhóm có xem lại nguyên nhân gây áp lực vào Retrospective?
+15. **WIP:** Are we starting too much instead of finishing?
+16. **Bottlenecks:** Are actions underway to clear review, test, environment, or dependency blocks?
+17. **Forecast:** Are completion estimates paired with assumptions and uncertainty?
+18. **Status distinction:** Are Done, undone, and released reported accurately?
+19. **Release:** Are distinct release criteria evaluated?
+20. **Contingency:** If quality isn't ready on time, do authorized fallback options exist?
+21. **Accountability:** Avoid blaming individuals for systemic issues?
+22. **Improvement:** Will the team inspect deadline pressure causes at Retrospective?
 
-## 23. Tổng kết: linh hoạt ở phạm vi, nhất quán ở chất lượng
+## 23. Summary: Flexible on Scope, Consistent on Quality
 
-Khi thời hạn gây áp lực, giữ DoD không có nghĩa nhóm cứng nhắc bám một kế hoạch ban đầu. Điều cần bảo vệ là **ý nghĩa của kết quả hoàn tất**.
+Holding DoD under deadline pressure never means clinging rigidly to an initial plan. What must stay protected is **the integrity of completed results**.
 
-| Phản ứng dễ gây hại | Phản ứng thích ứng có trách nhiệm |
+| Harmful Reaction | Responsible Adaptive Response |
 | --- | --- |
-| Gắn nhãn Done khi kiểm thử còn đỏ | Minh bạch phần chưa đạt DoD và ưu tiên khắc phục |
-| Bỏ phân quyền hoặc kiểm tra dữ liệu để giao nhanh | Giữ các điều kiện chất lượng cần thiết |
-| Cố làm toàn bộ scope dù không còn khả thi | Thương lượng phạm vi, giao lát cắt có giá trị đã Done |
-| Mở thêm nhiều việc để mọi người bận | Giảm WIP, cùng hoàn tất công việc gần Done |
-| Chỉ báo % task hoặc story point | Báo bằng Increment thực tế, rủi ro và bước tiếp theo |
-| Tuyên bố tính năng “release-ready” vì đã merge | Phân biệt Done, điều kiện phát hành và người dùng đã tiếp cận |
-| Che thiếu sót để tránh cuộc trao đổi khó | Nêu bằng chứng và đề xuất quyết định đúng thẩm quyền |
-| Dồn kiểm thử sang Sprint sau | Tích hợp, review và kiểm chứng liên tục theo DoD |
-| Coi deadline là thất bại cá nhân | Xem lại ước lượng, WIP, phụ thuộc và dòng công việc để cải tiến |
+| Mark Done while tests stay red | Expose unmet DoD and prioritize fixes |
+| Skip authz or data checks to ship fast | Preserve mandatory quality criteria |
+| Force full scope despite infeasibility | Negotiate scope; finish a smaller valuable Done slice |
+| Open more work so everyone stays busy | Cut WIP; swarm nearly-Done work |
+| Report % of tasks or story points | Report real Increments, risks, and next steps |
+| Call feature "release-ready" upon merge | Separate Done, release criteria, and user exposure |
+| Hide gaps to dodge tough talks | Share evidence and propose authorized decisions |
+| Push testing into next Sprint | Integrate, review, and verify continuously per DoD |
+| Treat missed dates as personal failure | Inspect estimates, WIP, dependencies, and flow to improve |
 
-**Ghi nhớ:** **Definition of Done là ngưỡng chất lượng của Increment, không phải công tắc có thể tắt khi sát hạn.** Trong Scrum, chất lượng không được giảm trong Sprint; phạm vi có thể được làm rõ và thương lượng với Product Owner khi học thêm. Kết hợp user story nhỏ, backlog theo giá trị, CI, kiểm thử, refactoring và quản lý WIP giúp nhóm **hoàn tất ít hơn nhưng đúng hơn**, phát hiện rủi ro sớm và giao phần tăng dần đáng tin cậy. Khi một phần chưa đạt DoD, minh bạch điều đó và chọn kế hoạch tiếp theo có trách nhiệm mới thực sự là cách làm Agile thích ứng và bền vững.
+**Takeaway:** **Definition of Done is the quality floor of the Increment, not a switch to flip off near deadlines.** In Scrum, quality never drops during a Sprint; scope clarifies and renegotiates with the Product Owner as learning grows. Pairing thin user stories, value-ordered backlogs, CI, testing, refactoring, and WIP limits helps teams **finish less yet get it right**, surface risks early, and ship trustworthy Increments. Whenever work falls short of DoD, making that transparent and choosing the next responsible plan is what true adaptive, sustainable Agile looks like.

@@ -1,41 +1,41 @@
-# Has Child, Has Parent và truy vấn quan hệ cha-con
+# Has Child, Has Parent, and parent-child relationship queries
 
-## 1. Khi document cần biểu diễn quan hệ cha-con
+## 1. When documents need to represent a parent-child relationship
 
-Trong module **DATABASE_ENGINE_SEARCH_ELASTICSEARCH**, Elasticsearch được dùng để lập chỉ mục document, tìm kiếm toàn văn, phân tích dữ liệu, xây dựng Query DSL, relevance scoring, aggregation, vector search và tích hợp Java hoặc Spring Data Elasticsearch. Phần lớn mô hình tìm kiếm nên ưu tiên document tự chứa hoặc denormalize dữ liệu để mỗi truy vấn đọc được nhanh. Tuy nhiên, có trường hợp một thực thể cha có rất nhiều thực thể con, các thực thể con thay đổi độc lập và ứng dụng cần tìm cha dựa trên điều kiện ở con, hoặc tìm con dựa trên thuộc tính của cha.
+In the **DATABASE_ENGINE_SEARCH_ELASTICSEARCH** module, Elasticsearch is used for document indexing, full-text search, data analysis, building Query DSL, relevance scoring, aggregations, vector search, and Java or Spring Data Elasticsearch integration. Most search models should favor self-contained or denormalized documents so every read query is fast. However, there are cases where a parent entity has very many child entities, the children change independently, and the application needs to find parents based on conditions on children, or find children based on attributes of the parent.
 
-Ví dụ sàn thương mại điện tử có:
+For example, an e-commerce platform has:
 
-- **Product**: sản phẩm, tên, thương hiệu, mô tả, trạng thái.
-- **Offer**: một chào bán của người bán, giá, tồn kho, thời gian giao hàng.
+- **Product**: item, name, brand, description, status.
+- **Offer**: a seller's listing, price, inventory, delivery time.
 
-Một sản phẩm có thể có hàng trăm hoặc hàng nghìn offer. Giá và tồn kho của từng offer thay đổi liên tục; nếu lưu tất cả offer thành một mảng trong product, mỗi lần một seller đổi giá có thể phải cập nhật document sản phẩm lớn. Nếu tách offer thành document độc lập, ta cần cách tìm:
+A single product can have hundreds or thousands of offers. The price and inventory of each offer change constantly; if all offers are stored as an array inside the product, every time a seller updates a price, the large product document would have to be updated. If offers are split into independent documents, we need a way to ask:
 
-- Product nào có ít nhất một offer đang còn hàng và giá dưới 200.000?
-- Offer nào thuộc product của thương hiệu Acme?
+- Which products have at least one offer in stock priced under 200,000?
+- Which offers belong to products from brand Acme?
 
-Elasticsearch cung cấp quan hệ **parent-child** qua field kiểu `join`, cùng hai query:
+Elasticsearch provides **parent-child** relationships via a `join` field type, along with two queries:
 
-- `has_child`: tìm **parent document** có child document thỏa điều kiện.
-- `has_parent`: tìm **child document** có parent document thỏa điều kiện.
+- `has_child`: finds **parent documents** whose child documents satisfy a condition.
+- `has_parent`: finds **child documents** whose parent document satisfies a condition.
 
-Đây là join giữa các document trong **cùng một index**, không phải SQL join tùy ý giữa nhiều index hoặc nhiều bảng.
+This is a join between documents within **the same index**, not an arbitrary SQL join across multiple indices or tables.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Thiết kế mapping quan hệ bằng field `join`.
-2. Index parent và child vào cùng shard bằng routing đúng.
-3. Viết `has_child`, `has_parent` và `parent_id` query.
-4. Dùng `min_children`, `max_children`, `score_mode`, `score` và `inner_hits`.
-5. Cập nhật, đọc và xóa child mà không quên routing.
-6. Đánh giá khi nào parent-child hợp lý, khi nào nên dùng `nested` hoặc denormalization.
-7. Nhận diện chi phí global ordinals, giới hạn join query và các lỗi cấu hình thường gặp.
+1. Design relationship mappings using the `join` field.
+2. Index parents and children into the same shard using proper routing.
+3. Write `has_child`, `has_parent`, and `parent_id` queries.
+4. Use `min_children`, `max_children`, `score_mode`, `score`, and `inner_hits`.
+5. Update, read, and delete children without omitting routing.
+6. Evaluate when parent-child is appropriate versus `nested` or denormalization.
+7. Identify global ordinals cost, join query limitations, and common configuration mistakes.
 
-## 2. Mô hình parent-child trong Elasticsearch
+## 2. The parent-child model in Elasticsearch
 
-### 2.1. Field join khai báo loại quan hệ
+### 2.1. The join field declares relationship types
 
-Một index chỉ có **một field mapping kiểu join**. Field này khai báo tên các relation. Ví dụ:
+An index can have only **one `join` field mapping**. This field declares the relation names. Example:
 
 ```json
 {
@@ -50,15 +50,15 @@ Một index chỉ có **một field mapping kiểu join**. Field này khai báo 
 }
 ```
 
-Trong đó:
+Where:
 
-- `catalog_relation` là tên field join.
-- `product` là tên relation của document cha.
-- `offer` là tên relation của document con.
+- `catalog_relation` is the join field name.
+- `product` is the parent document's relation name.
+- `offer` is the child document's relation name.
 
-Tên `product` và `offer` là tên quan hệ do ứng dụng chọn, không phải tên bảng hay mapping type như các phiên bản Elasticsearch rất cũ.
+The names `product` and `offer` are chosen by the application, not table names or mapping types from very old Elasticsearch versions.
 
-Một parent document ghi tên relation trực tiếp:
+A parent document records its relation name directly:
 
 ```json
 {
@@ -66,7 +66,7 @@ Một parent document ghi tên relation trực tiếp:
 }
 ```
 
-Một child document ghi tên relation và ID của parent:
+A child document records its relation name and its parent's ID:
 
 ```json
 {
@@ -77,9 +77,9 @@ Một child document ghi tên relation và ID của parent:
 }
 ```
 
-Giá trị `parent` ở đây là `_id` của document cha, không phải một field tùy ý như `product_id` trong `_source`. Ta có thể lưu `product_id` riêng để phục vụ nghiệp vụ, nhưng join field vẫn cần `parent` để Elasticsearch hiểu quan hệ.
+The `parent` value here is the `_id` of the parent document, not an arbitrary field like `product_id` in `_source`. You can still store `product_id` separately for business logic, but the join field requires `parent` so Elasticsearch understands the relationship.
 
-### 2.2. Quan hệ một-nhiều
+### 2.2. One-to-many relationship
 
 ```mermaid
 flowchart TD
@@ -89,7 +89,7 @@ flowchart TD
     P --> O3["Offer o-1003<br/>seller C"]
 ```
 
-Một parent có thể có nhiều child. Mỗi child chỉ có **một parent** trong quan hệ đã khai báo. Có thể khai báo nhiều loại child cho cùng một parent, ví dụ:
+One parent can have many children. Each child has only **one parent** in the declared relationship. You can declare multiple child types for the same parent, for example:
 
 ```json
 {
@@ -102,13 +102,13 @@ Một parent có thể có nhiều child. Mỗi child chỉ có **một parent**
 }
 ```
 
-Trong ví dụ này `product` là cha của cả `offer` và `review`. Các relation vẫn dùng chung một join field.
+In this example, `product` is the parent of both `offer` and `review`. All relations still share the same join field.
 
-### 2.3. Parent và child phải ở cùng shard
+### 2.3. Parent and child must reside on the same shard
 
-Đây là điều kiện bắt buộc. Elasticsearch phân phối document theo shard; join chỉ có thể thực hiện khi parent và child liên quan nằm cùng shard.
+This is a mandatory requirement. Elasticsearch distributes documents across shards; joins can only execute when related parents and children sit on the same shard.
 
-Khi index child, truyền routing bằng ID của parent:
+When indexing a child, pass `routing` equal to the parent's ID:
 
 ```http
 PUT /catalog/_doc/o-1001?routing=p-100
@@ -120,9 +120,9 @@ PUT /catalog/_doc/o-1001?routing=p-100
 }
 ```
 
-Trong ví dụ, parent có `_id = p-100`, do đó child có `routing=p-100`. Parent mặc định được route theo `_id`; nếu parent dùng custom routing khác `_id`, child phải dùng đúng routing của parent, không tự suy ra từ ID.
+In this example, the parent has `_id = p-100`, so the child uses `routing=p-100`. Parents are routed by `_id` by default; if a parent uses custom routing different from `_id`, the child must use that exact parent routing rather than inferring from the ID.
 
-Khi GET, UPDATE hoặc DELETE child, cũng phải gửi lại cùng routing:
+When performing GET, UPDATE, or DELETE on a child, you must pass the same routing:
 
 ```http
 GET /catalog/_doc/o-1001?routing=p-100
@@ -135,52 +135,52 @@ POST /catalog/_update/o-1001?routing=p-100
 DELETE /catalog/_doc/o-1001?routing=p-100
 ```
 
-Quên routing có thể dẫn tới `routing_missing_exception` khi mapping yêu cầu routing, hoặc thao tác tìm nhầm shard và báo không tìm thấy document. Tốt nhất hãy lưu parent ID/routing key trong mô hình ứng dụng để mọi thao tác child dùng nhất quán.
+Forgetting routing can trigger `routing_missing_exception` when the mapping requires routing, or hit the wrong shard and report document not found. Best practice is storing the parent ID/routing key in the application model so all child operations use it consistently.
 
-### 2.4. Các giới hạn cần nhớ
+### 2.4. Constraints to keep in mind
 
-- Parent và child phải nằm trong **cùng một index** và cùng shard.
-- Mỗi index chỉ có một field mapping kiểu `join`.
-- Một parent có thể có nhiều child; mỗi child chỉ có một parent.
-- Có thể thêm relation mới vào join field hiện có, nếu mapping và mô hình dữ liệu cho phép.
-- Chỉ thêm child cho một element đã được khai báo là parent.
-- Nhiều tầng quan hệ có thể khai báo được, nhưng Elastic không khuyến nghị dùng để mô phỏng một relational database; mỗi tầng tăng chi phí bộ nhớ và tính toán.
+- Parent and child must reside in **the same index** and on the same shard.
+- Each index can have only one `join` mapping field.
+- A parent can have many children; each child has only one parent.
+- New relations can be added to an existing join field if the mapping and data model allow it.
+- You can only add a child to an element already declared as a parent.
+- Multiple hierarchy levels can be declared, though Elastic advises against modeling a relational database; each level adds memory and computation cost.
 
-## 3. Chọn parent-child hay nested?
+## 3. Choosing parent-child or nested?
 
-Hai cấu trúc này phục vụ hai hình dạng dữ liệu khác nhau:
+These two structures fit two different data shapes:
 
-| Tiêu chí | `nested` | Parent-child (`join`) |
+| Criterion | `nested` | Parent-child (`join`) |
 | --- | --- | --- |
-| Vị trí dữ liệu | Object con nằm trong cùng document gốc dưới dạng nested array | Parent và child là các document riêng trong cùng index |
-| Mục tiêu | Giữ quan hệ giữa các object trong một mảng | Quan hệ một-nhiều giữa các document độc lập |
-| Cập nhật child | Thường phải cập nhật/reindex document gốc chứa nested object | Có thể cập nhật riêng child document |
-| Truy vấn | `nested` query trả về root document | `has_child` trả parent; `has_parent` trả child |
-| Chi phí | Nested object được lưu như document nội bộ Lucene; update root có thể ảnh hưởng toàn bộ nested block | Join query và global ordinals tăng chi phí query, heap và refresh |
-| Khi phù hợp | Mảng object có số lượng vừa phải, thường được đọc cùng parent | Child nhiều, thay đổi độc lập và thực sự cần truy vấn hai chiều qua quan hệ |
+| Data location | Child objects live inside the same root document as a nested array | Parent and child are separate documents in the same index |
+| Purpose | Preserve correlation across fields within an array element | One-to-many relationship across independent documents |
+| Updating a child | Usually requires updating/reindexing the root document containing the nested object | Child documents can be updated independently |
+| Querying | `nested` query returns root documents | `has_child` returns parents; `has_parent` returns children |
+| Cost | Nested objects are stored as internal Lucene docs; updating root affects the whole nested block | Join queries and global ordinals increase query, heap, and refresh costs |
+| When suitable | Moderate-sized object arrays typically read together with parent | Many children, changing independently, genuinely needing bidirectional relational queries |
 
-**Denormalization vẫn là lựa chọn ưu tiên cho hiệu năng.** Nếu có thể sao chép các thuộc tính cần tìm từ parent vào child hoặc tổng hợp thuộc tính child vào parent trong pipeline ghi, truy vấn thường đơn giản và nhanh hơn. Chỉ chọn parent-child khi lợi ích cập nhật độc lập và mô hình một-nhiều đủ lớn để bù chi phí join.
+**Denormalization remains the preferred option for performance.** If searchable parent attributes can be copied into children or child attributes aggregated into parents during write pipelines, queries are usually simpler and faster. Only choose parent-child when the benefit of independent updates and large one-to-many cardinality outweighs the join cost.
 
-Ví dụ:
+Examples:
 
-- Product có vài thuộc tính ổn định và 5 offer: có thể lưu offer trong product hoặc denormalize.
-- Product có hàng nghìn offer thay đổi liên tục, cần truy vấn từng offer độc lập: parent-child có thể đáng cân nhắc.
-- Các dòng địa chỉ trong một hồ sơ thường được đọc cùng hồ sơ: `nested` thường phù hợp hơn.
+- A product with stable attributes and 5 offers: store offers in the product or denormalize.
+- A product with thousands of offers changing constantly that must be queried independently: parent-child may be worth considering.
+- Address lines in a profile typically read alongside the profile: `nested` is usually a better fit.
 
-## 4. Hai query có hướng trả kết quả ngược nhau
+## 4. Two queries returning opposite sides of the relation
 
-### 4.1. has_child: điều kiện nằm ở child, kết quả là parent
+### 4.1. has_child: condition on child, result is parent
 
-Luồng logic:
+Logical flow:
 
 ```mermaid
 flowchart LR
-    A["Query trên Offer"] --> B["Tìm child thỏa điều kiện"]
-    B --> C["Theo quan hệ join tìm Product cha"]
-    C --> D["Trả Product document"]
+    A["Query on Offer"] --> B["Find matching children"]
+    B --> C["Follow join relation to parent Product"]
+    C --> D["Return Product documents"]
 ```
 
-Ví dụ: tìm product có ít nhất một offer còn hàng với giá không quá 200.000:
+Example: find products with at least one in-stock offer priced at most 200,000:
 
 ```http
 GET /catalog/_search
@@ -207,20 +207,20 @@ GET /catalog/_search
 }
 ```
 
-`type` là tên relation child trong mapping (`offer`). Query bên trong chạy trên document offer. Parent product được trả về nếu có child match.
+`type` is the child relation name in the mapping (`offer`). The inner query runs on offer documents. The parent product is returned if a child matches.
 
-### 4.2. has_parent: điều kiện nằm ở parent, kết quả là child
+### 4.2. has_parent: condition on parent, result is child
 
-Luồng logic:
+Logical flow:
 
 ```mermaid
 flowchart LR
-    A["Query trên Product"] --> B["Tìm parent thỏa điều kiện"]
-    B --> C["Theo quan hệ join tìm Offer con"]
-    C --> D["Trả Offer documents"]
+    A["Query on Product"] --> B["Find matching parents"]
+    B --> C["Follow join relation to child Offers"]
+    C --> D["Return Offer documents"]
 ```
 
-Ví dụ: tìm tất cả offer thuộc sản phẩm thương hiệu Acme đang hoạt động:
+Example: find all offers belonging to active products from brand Acme:
 
 ```http
 GET /catalog/_search
@@ -241,21 +241,21 @@ GET /catalog/_search
 }
 ```
 
-`parent_type` là tên relation parent trong mapping (`product`). Query bên trong chạy trên product; những offer có parent match sẽ được trả về.
+`parent_type` is the parent relation name in the mapping (`product`). The inner query runs on products; offers whose parent matches are returned.
 
-### 4.3. Bảng phân biệt nhanh
+### 4.3. Quick distinction table
 
-| Câu hỏi nghiệp vụ | Query |
+| Business question | Query |
 | --- | --- |
-| Sản phẩm nào có offer còn hàng? | `has_child` |
-| Sản phẩm nào có ít nhất ba offer đủ điều kiện? | `has_child` + `min_children: 3` |
-| Offer nào thuộc sản phẩm thương hiệu Acme? | `has_parent` |
-| Offer nào thuộc product có tên chứa “runner”? | `has_parent` với `match` trên field tên product |
-| Tìm tất cả child của parent ID cụ thể đã biết | `parent_id` |
+| Which products have an in-stock offer? | `has_child` |
+| Which products have at least three qualifying offers? | `has_child` + `min_children: 3` |
+| Which offers belong to brand Acme products? | `has_parent` |
+| Which offers belong to products whose name contains "runner"? | `has_parent` with `match` on the product name field |
+| Find all children of a specific known parent ID | `parent_id` |
 
-## 5. Tham số của has_child
+## 5. Parameters of has_child
 
-Một query `has_child` có dạng:
+A `has_child` query looks like:
 
 ```json
 {
@@ -273,35 +273,35 @@ Một query `has_child` có dạng:
 }
 ```
 
-Các tham số chính:
+Main parameters:
 
-| Tham số | Ý nghĩa |
+| Parameter | Meaning |
 | --- | --- |
-| `type` | Bắt buộc. Tên relation child trong join mapping. |
-| `query` | Bắt buộc. Query chạy trên child document. |
-| `score_mode` | Cách tổng hợp score từ child match lên parent. |
-| `min_children` | Số child tối thiểu phải match để parent được trả về. |
-| `max_children` | Giới hạn số child match tối đa được chấp nhận cho một parent; parent vượt ngưỡng bị loại. |
-| `ignore_unmapped` | Nếu `true`, bỏ qua relation không được map thay vì báo lỗi khi truy vấn nhiều index không cùng schema. Mặc định `false`. |
-| `inner_hits` | Trả thêm các child document đã match bên trong mỗi parent hit. |
+| `type` | Required. Child relation name in the join mapping. |
+| `query` | Required. Query executed on child documents. |
+| `score_mode` | How scores from matching children are aggregated onto the parent. |
+| `min_children` | Minimum number of matching children required for the parent to be returned. |
+| `max_children` | Maximum number of matching children permitted for a parent; parents exceeding this are excluded. |
+| `ignore_unmapped` | If `true`, ignores unmapped relations instead of erroring when querying across multiple indices with differing schemas. Defaults to `false`. |
+| `inner_hits` | Also returns the matching child documents inside each parent hit. |
 
 ### 5.1. score_mode
 
-`score_mode` quyết định score của child ảnh hưởng thế nào tới parent:
+`score_mode` determines how child scores affect the parent:
 
-| Giá trị | Cách tính |
+| Value | Calculation |
 | --- | --- |
-| `none` (mặc định) | Không dùng score child; parent được gán score 0 từ query này. |
-| `avg` | Trung bình score của các child match. |
-| `max` | Score cao nhất trong các child match. |
-| `min` | Score thấp nhất trong các child match. |
-| `sum` | Tổng score của các child match. |
+| `none` (default) | Ignores child scores; parent gets score 0 from this query. |
+| `avg` | Average score of matching children. |
+| `max` | Highest score among matching children. |
+| `min` | Lowest score among matching children. |
+| `sum` | Sum of scores of matching children. |
 
-Ví dụ dùng `max` khi muốn product được xếp hạng theo offer phù hợp nhất. Dùng `avg` khi muốn đánh giá mức độ phù hợp trung bình của các offer. `sum` có thể khiến product có nhiều child match nhận điểm cao hơn; cần xem xét thiên lệch theo số lượng offer.
+For example, use `max` when products should rank by their best-matching offer. Use `avg` when evaluating average relevance across offers. `sum` can cause products with many matching children to score higher; watch out for bias based on offer count.
 
-### 5.2. min_children và max_children
+### 5.2. min_children and max_children
 
-Ví dụ product chỉ được trả về nếu có ít nhất hai offer còn hàng:
+Example returning a product only if it has at least two in-stock offers:
 
 ```http
 GET /catalog/_search
@@ -320,11 +320,11 @@ GET /catalog/_search
 }
 ```
 
-`min_children` và `max_children` đếm số child **match query bên trong**, không đếm toàn bộ child liên kết với parent. Nếu parent có 100 offer nhưng chỉ 1 offer còn hàng, `min_children: 2` sẽ loại parent đó.
+`min_children` and `max_children` count children **matching the inner query**, not total children linked to the parent. If a parent has 100 offers but only 1 is in stock, `min_children: 2` excludes that parent.
 
-## 6. Tham số của has_parent
+## 6. Parameters of has_parent
 
-Một query `has_parent` có dạng:
+A `has_parent` query looks like:
 
 ```json
 {
@@ -340,23 +340,23 @@ Một query `has_parent` có dạng:
 }
 ```
 
-Các tham số chính:
+Main parameters:
 
-| Tham số | Ý nghĩa |
+| Parameter | Meaning |
 | --- | --- |
-| `parent_type` | Bắt buộc. Tên relation parent trong join mapping. |
-| `query` | Bắt buộc. Query chạy trên parent document. |
-| `score` | Mặc định `false`; nếu `true`, score của parent được tổng hợp vào score của child. |
-| `ignore_unmapped` | Bỏ qua relation parent không được map khi truy vấn nhiều index; mặc định `false`. |
-| `inner_hits` | Trả parent document phù hợp bên trong mỗi child hit. |
+| `parent_type` | Required. Parent relation name in the join mapping. |
+| `query` | Required. Query executed on parent documents. |
+| `score` | Defaults to `false`; if `true`, the parent's score is propagated into the child's score. |
+| `ignore_unmapped` | Ignores unmapped parent relations when querying across multiple indices; defaults to `false`. |
+| `inner_hits` | Returns the matching parent document inside each child hit. |
 
-Khi `score: false`, score của parent bị bỏ qua; child nhận score bằng boost của query `has_parent` (mặc định là 1). Khi `score: true`, score của parent query được truyền vào child để xếp hạng.
+When `score: false`, the parent score is ignored; the child receives the `has_parent` query's boost (defaulting to 1). When `score: true`, the parent query's score is passed to the child for ranking.
 
-Chọn `score: true` khi độ liên quan của parent có ý nghĩa đối với thứ hạng child, ví dụ offer thuộc sản phẩm có tiêu đề khớp query tốt hơn. Nếu chỉ dùng điều kiện parent như brand, active hoặc category để lọc, thường không cần truyền score.
+Choose `score: true` when parent relevance matters to child ranking—such as offers belonging to products whose title matches a query better. If parent conditions are only filters like brand, active, or category, propagating scores is usually unnecessary.
 
-## 7. inner_hits: xem document ở phía quan hệ đã match
+## 7. inner_hits: inspecting matched documents on the other side of the relation
 
-Kết quả `has_child` mặc định trả parent. Nếu giao diện cần hiển thị offer cụ thể đã làm product thỏa điều kiện, dùng `inner_hits`:
+`has_child` returns parents by default. If the UI needs to show the specific offers that qualified the product, use `inner_hits`:
 
 ```http
 GET /catalog/_search
@@ -395,9 +395,9 @@ GET /catalog/_search
 }
 ```
 
-Mỗi parent hit có thêm phần `inner_hits.matching_offers` chứa những child match, có thể giới hạn số lượng, sắp xếp và chọn `_source` cần trả.
+Each parent hit includes `inner_hits.matching_offers` containing matching children, which can be capped, sorted, and source-filtered.
 
-Với `has_parent`, `inner_hits` cho phép xem parent phù hợp trong mỗi child hit:
+With `has_parent`, `inner_hits` lets you inspect the matching parent inside each child hit:
 
 ```http
 GET /catalog/_search
@@ -423,11 +423,11 @@ GET /catalog/_search
 }
 ```
 
-`inner_hits` giúp hiển thị ngữ cảnh quan hệ nhưng cũng làm response lớn hơn. Giới hạn `size`, `_source` và số parent hit theo nhu cầu UI; không trả hàng trăm child cho mỗi parent nếu chỉ cần một vài offer tiêu biểu.
+`inner_hits` provides relational context at the cost of larger responses. Cap `size`, `_source`, and parent hit counts according to UI requirements; do not return hundreds of children per parent if only a few representative offers are needed.
 
-## 8. parent_id: tìm child theo ID của parent đã biết
+## 8. parent_id: finding children by a known parent ID
 
-Nếu đã biết parent ID và chỉ cần lấy các child của parent đó, không cần dùng `has_parent` với một query phức tạp. Dùng `parent_id`:
+If you already know the parent ID and only need its children, you do not need `has_parent` with a complex query. Use `parent_id`:
 
 ```http
 GET /catalog/_search?routing=p-100
@@ -441,25 +441,25 @@ GET /catalog/_search?routing=p-100
 }
 ```
 
-- `type` là relation child.
-- `id` là `_id` của parent.
-- `routing=p-100` giới hạn search vào shard chứa parent và các child nếu parent được route bằng ID đó.
+- `type` is the child relation.
+- `id` is the parent's `_id`.
+- `routing=p-100` restricts the search to the shard holding the parent and its children, assuming the parent was routed by that ID.
 
-`parent_id` trả các child gắn với parent đã biết. Nó không tìm parent dựa trên điều kiện ở child như `has_child`.
+`parent_id` returns children attached to a known parent. Unlike `has_child`, it does not find parents based on child conditions.
 
-## 9. Thực hành: Product và Offer
+## 9. Hands-on lab: Product and Offer
 
-Bài lab dùng index riêng `lab_parent_child_006`. Trước khi tạo, chạy riêng request `HEAD` ở bước 1. Chỉ chạy `PUT` nếu index chưa tồn tại; nếu tên đã được người khác sử dụng, chọn tên khác và thay nhất quán mọi request. Các lệnh tạo/xóa chỉ dành cho môi trường học tập.
+This lab uses a dedicated index `lab_parent_child_006`. Before creating it, run the `HEAD` check in step 1 separately. Only run `PUT` if the index does not already exist; if the name is in use, pick another name and update all requests consistently. Create/delete commands are solely for learning environments.
 
-### Bước 1 — Kiểm tra và tạo index
+### Step 1 — Check and create the index
 
-Chạy request kiểm tra trước:
+Run the check request first:
 
 ```http
 HEAD /lab_parent_child_006
 ```
 
-Chỉ khi index chưa tồn tại mới chạy:
+Only if the index does not exist, run:
 
 ```http
 PUT /lab_parent_child_006
@@ -498,9 +498,9 @@ PUT /lab_parent_child_006
 }
 ```
 
-`_routing.required: true` buộc mọi document phải có routing. Vì vậy cả parent và child đều được index với routing tường minh. Parent dùng chính ID của nó; child dùng ID parent.
+`_routing.required: true` forces every document to specify routing. Thus both parents and children are indexed with explicit routing: parents use their own ID, and children use their parent's ID.
 
-### Bước 2 — Index hai product cha
+### Step 2 — Index two parent products
 
 ```http
 PUT /lab_parent_child_006/_doc/p-100?routing=p-100&refresh=wait_for
@@ -520,11 +520,11 @@ PUT /lab_parent_child_006/_doc/p-200?routing=p-200&refresh=wait_for
 }
 ```
 
-Hai document có relation `product`. Do mapping yêu cầu routing, mỗi parent được index với routing bằng `_id` của chính nó.
+Both documents have relation `product`. Because the mapping requires routing, each parent is indexed with `routing` equal to its own `_id`.
 
-### Bước 3 — Index các offer con
+### Step 3 — Index child offers
 
-Offer `o-1001`, `o-1002` và `o-1003` thuộc product `p-100`, vì vậy cả ba đều dùng `routing=p-100`:
+Offers `o-1001`, `o-1002`, and `o-1003` belong to product `p-100`, so all three use `routing=p-100`:
 
 ```http
 PUT /lab_parent_child_006/_doc/o-1001?routing=p-100&refresh=wait_for
@@ -561,7 +561,7 @@ PUT /lab_parent_child_006/_doc/o-1003?routing=p-100&refresh=wait_for
 }
 ```
 
-Offer `o-2001` thuộc product `p-200`, do đó dùng `routing=p-200`:
+Offer `o-2001` belongs to product `p-200`, so it uses `routing=p-200`:
 
 ```http
 PUT /lab_parent_child_006/_doc/o-2001?routing=p-200&refresh=wait_for
@@ -576,7 +576,7 @@ PUT /lab_parent_child_006/_doc/o-2001?routing=p-200&refresh=wait_for
 }
 ```
 
-Kiểm tra dữ liệu:
+Verify data:
 
 ```http
 GET /lab_parent_child_006/_search
@@ -587,9 +587,9 @@ GET /lab_parent_child_006/_search
 }
 ```
 
-Kỳ vọng có sáu document: hai product và bốn offer. Response của child có `_routing` bằng ID parent; `_source.catalog_relation` có `name: offer` và `parent` tương ứng.
+Expect six documents: two products and four offers. Child responses show `_routing` equal to the parent ID; `_source.catalog_relation` contains `name: offer` and the corresponding `parent`.
 
-### Bước 4 — Tìm product có ít nhất hai offer còn hàng dưới 200.000
+### Step 4 — Find products with at least two in-stock offers under 200,000
 
 ```http
 GET /lab_parent_child_006/_search
@@ -625,16 +625,16 @@ GET /lab_parent_child_006/_search
 }
 ```
 
-Kỳ vọng chỉ product `p-100` được trả về:
+Expect only product `p-100` to be returned:
 
-- `o-1001`: còn hàng, giá 175.000.
-- `o-1002`: còn hàng, giá 190.000.
-- `o-1003`: giá thấp hơn nhưng `available=false`, không thỏa query.
-- `p-200` chỉ có một offer còn hàng, không đủ `min_children: 2`.
+- `o-1001`: in stock, price 175,000.
+- `o-1002`: in stock, price 190,000.
+- `o-1003`: lower price, but `available=false`, failing the query.
+- `p-200` has only one in-stock offer, falling short of `min_children: 2`.
 
-Trong kết quả, `inner_hits.qualifying_offers` hiển thị hai offer đã giúp product thỏa điều kiện.
+In the results, `inner_hits.qualifying_offers` displays the two offers that qualified the product.
 
-### Bước 5 — Tìm offer thuộc product của thương hiệu Acme
+### Step 5 — Find offers belonging to Acme brand products
 
 ```http
 GET /lab_parent_child_006/_search
@@ -672,9 +672,9 @@ GET /lab_parent_child_006/_search
 }
 ```
 
-Kỳ vọng hai offer `o-1001` và `o-1002` được trả về. `o-1003` bị loại vì không còn hàng; offer `o-2001` bị loại vì parent thuộc thương hiệu `summit`. `inner_hits.product_context` cung cấp thông tin product cha.
+Expect two offers, `o-1001` and `o-1002`, to be returned. `o-1003` is excluded because it is out of stock; `o-2001` is excluded because its parent belongs to brand `summit`. `inner_hits.product_context` provides parent product details.
 
-### Bước 6 — Lấy mọi offer của một product đã biết
+### Step 6 — Retrieve all offers for a known product
 
 ```http
 GET /lab_parent_child_006/_search?routing=p-100
@@ -691,9 +691,9 @@ GET /lab_parent_child_006/_search?routing=p-100
 }
 ```
 
-Kỳ vọng ba offer của `p-100`, kể cả offer không còn hàng. Đây là truy vấn trực tiếp theo parent ID, không lọc trạng thái offer.
+Expect all three offers of `p-100`, including the out-of-stock offer. This is a direct lookup by parent ID without filtering offer availability.
 
-### Bước 7 — Đọc và cập nhật một child đúng routing
+### Step 7 — Read and update a child with proper routing
 
 ```http
 GET /lab_parent_child_006/_doc/o-1003?routing=p-100
@@ -708,63 +708,63 @@ POST /lab_parent_child_006/_update/o-1003?routing=p-100&refresh=wait_for
 GET /lab_parent_child_006/_doc/o-1003?routing=p-100
 ```
 
-Kết quả GET đầu tiên đọc child trên shard của parent. Update chỉ thay đổi `available`, không cần gửi lại toàn bộ document. GET cuối xác nhận giá trị mới.
+The first GET reads the child on the parent's shard. Update modifies only `available` without resending the whole document. The final GET confirms the updated value.
 
-### Bước 8 — Kiểm tra mapping và dọn lab
+### Step 8 — Check mapping and clean up the lab
 
 ```http
 GET /lab_parent_child_006/_mapping
 GET /lab_parent_child_006/_count
 ```
 
-Chỉ khi đã xác nhận index chứa đúng dữ liệu lab của mình và không còn cần đối chiếu mới xóa:
+Only after confirming the index contains only your own lab data and is no longer needed for verification, delete it:
 
 ```http
 DELETE /lab_parent_child_006
 ```
 
-Lệnh này xóa toàn bộ index, product, offer và mapping. Không dùng wildcard, không xóa index ứng dụng hoặc data directory/Docker volume để dọn bài thực hành.
+This command deletes the entire index, products, offers, and mapping. Never use wildcards, delete application indices, or delete data directories/Docker volumes to clean up a lab.
 
-## 10. Vòng đời dữ liệu và các thao tác cần routing
+## 10. Data lifecycle and operations requiring routing
 
-| Thao tác | Parent | Child |
+| Operation | Parent | Child |
 | --- | --- | --- |
-| Index | Routing mặc định là `_id`; lab có thể truyền rõ `routing=parent_id` | Bắt buộc routing bằng ID của parent hoặc routing gốc đã dùng cho parent |
-| GET | Routing theo parent | Phải truyền đúng routing |
-| Update | Routing theo parent | Phải truyền đúng routing |
-| Delete | Routing theo parent | Phải truyền đúng routing |
-| Search toàn index | Không bắt buộc routing | Không bắt buộc routing |
-| Search một quan hệ cha đã biết | Có thể giới hạn bằng routing | `parent_id` query có thể kết hợp `?routing=parent_id` để chỉ tìm shard tương ứng |
+| Index | Default routing is `_id`; lab can pass `routing=parent_id` explicitly | Must route with parent's ID or the original routing used for the parent |
+| GET | Routed by parent | Must pass exact routing |
+| Update | Routed by parent | Must pass exact routing |
+| Delete | Routed by parent | Must pass exact routing |
+| Index-wide search | Routing not required | Routing not required |
+| Search a known parent relationship | Can narrow with routing | `parent_id` query can combine `?routing=parent_id` to hit only the relevant shard |
 
-Join field không phải hệ quản trị quan hệ. Không dựa vào nó để có foreign key constraint, transaction nhiều document hoặc cascade delete giống RDBMS. Ứng dụng cần quản lý vòng đời:
+A join field is not a relational database management system. Do not rely on it for foreign key constraints, multi-document transactions, or RDBMS-style cascade deletes. Applications must manage the lifecycle:
 
-- Tạo parent trước, sau đó tạo child với routing đúng.
-- Khi đổi parent của một child, cần có quy trình chuyển quan hệ có kiểm soát, bảo đảm xóa/ghi lại child với routing mới.
-- Khi xóa parent, không giả định Elasticsearch tự động cascade xóa mọi child. Ứng dụng cần xác định và xóa/di chuyển child theo chính sách nghiệp vụ trước hoặc sau thao tác parent.
-- Khi reindex hoặc tạo index mới, phải giữ đúng `_id`, join metadata và routing của từng document.
+- Create the parent first, then create children with the right routing.
+- When reassigning a child's parent, run a controlled migration process ensuring the child is deleted/re-written with the new routing.
+- When deleting a parent, do not assume Elasticsearch automatically cascade-deletes children. The application must locate and delete/migrate children according to business rules before or after the parent operation.
+- When reindexing or creating a new index, preserve `_id`, join metadata, and routing for every document.
 
-## 11. Hiệu năng: join query và global ordinals
+## 11. Performance: join queries and global ordinals
 
-### 11.1. Join query có chi phí đáng kể
+### 11.1. Join queries carry significant overhead
 
-`has_child` và `has_parent` cần kết hợp quan hệ giữa nhiều document. Chúng thường chậm hơn query term/full-text thông thường; hiệu năng suy giảm khi số lượng child match hoặc số parent match tăng. Mỗi join query trong một search có thể làm thời gian truy vấn tăng đáng kể.
+`has_child` and `has_parent` must resolve relationships across multiple documents. They are typically slower than standard term/full-text queries; performance degrades as the number of matching children or matching parents grows. Each join query inside a search can noticeably increase query latency.
 
-Không dùng parent-child chỉ vì dữ liệu có quan hệ cha-con. Trước khi triển khai, hãy so sánh với:
+Do not use parent-child merely because your source data has a parent-child relationship. Before adopting it, compare against:
 
-- Denormalize các thuộc tính cần tìm vào document đọc.
-- `nested` nếu child là object con nằm trong một document và được truy vấn cùng parent.
-- Tách index theo mục tiêu tìm kiếm và đồng bộ dữ liệu qua ingest/CDC.
-- Query hai bước từ ứng dụng nếu tập ID trung gian nhỏ và có giới hạn rõ ràng.
+- Denormalizing searchable attributes into read documents.
+- `nested` if children are sub-objects inside one document queried alongside the parent.
+- Splitting indices by search purpose and syncing data via ingest/CDC.
+- Two-step queries in the application if the intermediate ID set is small and strictly bounded.
 
 ### 11.2. Global ordinals
 
-Join field sử dụng **global ordinals** để tăng tốc join. Elasticsearch mặc định xây dựng global ordinals một cách eager khi shard refresh có thay đổi. Việc này có thể:
+The join field uses **global ordinals** to accelerate joins. By default, Elasticsearch builds global ordinals eagerly whenever a shard refresh sees changes. This can:
 
-- Tăng thời gian refresh sau khi index/update nhiều document.
-- Dùng thêm heap memory.
-- Tạo độ trễ khi số lượng parent ID lớn và ordinals cần được xây dựng lại.
+- Increase refresh times after indexing/updating many documents.
+- Consume additional heap memory.
+- Introduce delays when parent ID cardinality is large and ordinals must be rebuilt.
 
-Nếu join được dùng thường xuyên, eager loading thường giúp tránh độ trễ bất ngờ ở truy vấn đầu tiên sau refresh. Nếu join hiếm khi được dùng nhưng ingest diễn ra liên tục, có thể cấu hình `eager_global_ordinals: false` ngay trong join field khi tạo mapping:
+If joins are used frequently, eager loading helps avoid sudden latency spikes on the first query after a refresh. If joins are used rarely while ingestion is continuous, you can configure `eager_global_ordinals: false` on the join field at mapping creation:
 
 ```json
 {
@@ -778,76 +778,76 @@ Nếu join được dùng thường xuyên, eager loading thường giúp tránh
 }
 ```
 
-Khi `eager_global_ordinals: false`, chi phí xây dựng ordinals được chuyển sang thời điểm truy vấn join hoặc aggregation đầu tiên cần chúng. Điều này giảm việc refresh phải xây dựng ngay nhưng có thể tạo latency spike ở query đầu tiên. Hãy đo cả ingest/refresh và search latency trước khi chọn.
+With `eager_global_ordinals: false`, ordinal construction shifts to the first join query or aggregation that needs them. This avoids eager work on refresh, though it can trigger a latency spike on the first query. Measure both ingest/refresh and search latency before deciding.
 
-Có thể quan sát fielddata/global ordinals của join field bằng:
+You can monitor fielddata/global ordinals for a join field with:
 
 ```http
 GET /_stats/fielddata?human&fields=catalog_relation%23product
 GET /_nodes/stats/indices/fielddata?human&fields=catalog_relation%23product
 ```
 
-### 11.3. Query đắt và cấu hình cluster
+### 11.3. Expensive queries and cluster settings
 
-Joining queries không được thực thi nếu `search.allow_expensive_queries` được đặt thành `false`. Nếu query bị từ chối, kiểm tra cấu hình cluster và chính sách vận hành trước khi thay đổi; không bật expensive queries chỉ để che một mô hình dữ liệu chưa phù hợp.
+Joining queries will not run if `search.allow_expensive_queries` is set to `false`. If a query is rejected, inspect cluster configuration and operational policy before altering it; do not enable expensive queries simply to mask an unsuitable data model.
 
-### 11.4. Sort theo field phía bên kia quan hệ
+### 11.4. Sorting by fields on the other side of the relation
 
-Không thể dùng standard sort options để trực tiếp sort parent hit theo field của child hoặc child hit theo field của parent thông qua `has_child`/`has_parent`.
+You cannot use standard sort options to directly sort parent hits by a child field or child hits by a parent field through `has_child`/`has_parent`.
 
-Các lựa chọn:
+Alternatives:
 
-- Dùng `inner_hits.sort` để sắp xếp những child/parent được trả kèm trong mỗi hit.
-- Dùng `function_score`/`script_score` để đưa giá trị liên quan vào `_score`, rồi sort theo `_score` nếu bài toán phù hợp và đã đánh giá chi phí.
-- Denormalize field cần sort vào document kết quả nếu đây là truy vấn phổ biến.
+- Use `inner_hits.sort` to sort the children/parents returned inside each hit.
+- Use `function_score`/`script_score` to fold relevant values into `_score` and sort by `_score` if appropriate and benchmarked.
+- Denormalize the sort field onto the target document if that sort is a common query.
 
-Lưu ý `inner_hits.sort` chỉ sắp xếp danh sách inner hits; nó không tự sắp xếp danh sách parent/child hit ở cấp ngoài theo field của document liên quan.
+Note that `inner_hits.sort` only sorts the inner hits list; it does not sort the outer parent/child hits by fields from related documents.
 
-## 12. Các lỗi thường gặp
+## 12. Common pitfalls
 
-| Hiện tượng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Fix |
 | --- | --- | --- |
-| `has_child`/`has_parent` báo lỗi relation | Sai `type` hoặc `parent_type` so với mapping | Đọc mapping join field và dùng đúng tên relation. |
-| Không tìm thấy child bằng GET/UPDATE/DELETE | Thiếu hoặc sai `routing` | Dùng đúng routing của parent; lưu routing key trong ứng dụng. |
-| Child không được join với parent mong muốn | Parent và child nằm khác shard hoặc parent ID sai | Index child với routing của parent và kiểm tra join metadata. |
-| Query trả parent dù offer không còn hàng | Child query chưa lọc `available` | Đưa điều kiện vào query bên trong `has_child`. |
-| Parent không thỏa `min_children` | Số child match ít hơn ngưỡng | Kiểm tra query con trước, rồi đếm số child thực sự match. |
-| Kết quả có parent nhưng thiếu offer cần hiển thị | Không bật `inner_hits` hoặc `inner_hits.size` quá nhỏ | Thêm inner hits và giới hạn số lượng phù hợp. |
-| Điểm số parent bằng 0 | `score_mode: none` mặc định | Chọn `avg`, `max`, `min` hoặc `sum` nếu cần score child. |
-| Child không mang score của parent | `score: false` mặc định trong `has_parent` | Đặt `score: true` khi điểm parent có ý nghĩa. |
-| Query bị từ chối vì expensive | `search.allow_expensive_queries: false` | Xem lại mô hình, chính sách cluster và lựa chọn denormalize/nested. |
-| Refresh hoặc query đầu tiên chậm | Global ordinals rebuild | Đo heap/refresh, cân nhắc eager loading và tần suất join. |
+| `has_child`/`has_parent` reports relation error | Wrong `type` or `parent_type` compared to mapping | Check the join field mapping and use exact relation names. |
+| Child not found on GET/UPDATE/DELETE | Missing or wrong `routing` | Use the parent's exact routing; store the routing key in the app. |
+| Child fails to join with expected parent | Parent and child on different shards or wrong parent ID | Index the child with the parent's routing and verify join metadata. |
+| Query returns parents even with out-of-stock offers | Child query forgot to filter `available` | Place the condition inside the `has_child` inner query. |
+| Parent fails `min_children` | Fewer matching children than threshold | Test the inner query first, then count actually matching children. |
+| Parent returned without offers to display | `inner_hits` not enabled or `inner_hits.size` too small | Add `inner_hits` with a suitable size cap. |
+| Parent score is 0 | Default `score_mode: none` | Pick `avg`, `max`, `min`, or `sum` if child scores are needed. |
+| Child lacks parent score | Default `score: false` in `has_parent` | Set `score: true` when parent score matters. |
+| Query rejected as expensive | `search.allow_expensive_queries: false` | Re-evaluate data model, cluster policy, and denormalize/`nested` options. |
+| Slow refreshes or slow first queries | Global ordinals rebuild | Measure heap/refresh, evaluate eager loading and join frequency. |
 
-`ignore_unmapped: true` hữu ích khi query trên nhiều index mà một số index không có relation cần tìm. Tuy nhiên, nó có thể làm index không có mapping đó trả về rỗng mà không báo lỗi; chỉ bật khi hành vi bỏ qua là chủ đích.
+`ignore_unmapped: true` is helpful when querying across multiple indices where some lack the target relation. However, it can cause unmapped indices to return empty results without raising an error; enable it only when skipping is intentional.
 
-## 13. Checklist thiết kế trước production
+## 13. Pre-production design checklist
 
-1. Quan hệ có thực sự là one-to-many với số lượng child lớn và child thay đổi độc lập không?
-2. Denormalization hoặc nested có giải quyết được use case với chi phí thấp hơn không?
-3. Parent/child có cùng index và cùng shard không?
-4. ID parent có ổn định, duy nhất và routing key có được lưu nhất quán không?
-5. Tất cả CRUD child có truyền routing đúng không?
-6. Query có dùng đúng `type`/`parent_type`, `min_children`, `max_children` và `score_mode` không?
-7. UI có cần `inner_hits`; đã giới hạn số inner hit và `_source` chưa?
-8. Đã đo số lượng parent/child, cardinality, global ordinals heap, refresh latency và search latency chưa?
-9. Đã kiểm tra `search.allow_expensive_queries` và chính sách query của cluster chưa?
-10. Ứng dụng có quy trình xử lý tạo, chuyển parent, xóa parent và dọn child không?
-11. Reindex, snapshot/restore và migration có bảo toàn routing cùng join metadata không?
+1. Is the relationship genuinely one-to-many with large child counts and independently changing children?
+2. Can denormalization or `nested` solve the use case at lower cost?
+3. Are parents and children in the same index and on the same shard?
+4. Are parent IDs stable and unique, and are routing keys stored consistently?
+5. Do all child CRUD operations pass the proper routing?
+6. Do queries use the right `type`/`parent_type`, `min_children`, `max_children`, and `score_mode`?
+7. Does the UI need `inner_hits`, and are inner-hit counts and `_source` capped?
+8. Have parent/child counts, cardinality, global ordinals heap, refresh latency, and search latency been measured?
+9. Have `search.allow_expensive_queries` and cluster query policies been verified?
+10. Does the application handle creation, parent reassignment, parent deletion, and child cleanup workflows?
+11. Do reindex, snapshot/restore, and migration processes preserve routing and join metadata?
 
-## 14. Bài tập củng cố
+## 14. Reinforcement exercises
 
-1. **Mapping:** tạo quan hệ `course` → `enrollment`; xác định field nào thuộc course, field nào thuộc enrollment và khai báo join field.
-2. **Routing:** index một course và ba enrollment. Thử bỏ `routing` khi index child trong index có `_routing.required: true`; giải thích lỗi và sửa request.
-3. **Has child:** tìm course có ít nhất hai enrollment với `status=active`. Dùng `min_children` và `inner_hits` để hiển thị enrollment đã match.
-4. **Has parent:** tìm enrollment thuộc course có `category=backend` và `published=true`. So sánh `score:false` với `score:true`.
-5. **Parent ID:** khi đã biết course ID, lấy tất cả enrollment bằng `parent_id` query và routing phù hợp.
-6. **Nested hay join:** so sánh danh sách địa chỉ giao hàng trong một customer với offer của product do nhiều seller cập nhật độc lập. Chọn cấu trúc và giải thích chi phí.
-7. **Global ordinals:** quan sát refresh latency và heap khi tăng số lượng parent ID; thử `eager_global_ordinals:false` trên index lab riêng và so sánh thời điểm phát sinh độ trễ.
-8. **Vòng đời:** mô tả thứ tự thao tác khi xóa một product có nhiều offer để tránh child mồ côi.
+1. **Mapping:** create a `course` → `enrollment` relation; decide which fields belong to `course`, which belong to `enrollment`, and declare the join field.
+2. **Routing:** index one course and three enrollments. Try omitting `routing` when indexing a child in an index with `_routing.required: true`; explain the error and fix the request.
+3. **Has child:** find courses with at least two enrollments having `status=active`. Use `min_children` and `inner_hits` to show matching enrollments.
+4. **Has parent:** find enrollments belonging to courses with `category=backend` and `published=true`. Compare `score: false` against `score: true`.
+5. **Parent ID:** given a known course ID, fetch all enrollments using `parent_id` and appropriate routing.
+6. **Nested vs. join:** compare a list of shipping addresses inside a customer against product offers updated independently by many sellers. Choose a structure and explain the costs.
+7. **Global ordinals:** observe refresh latency and heap as parent ID count grows; test `eager_global_ordinals: false` in a separate lab index and compare when latency occurs.
+8. **Lifecycle:** describe the sequence of operations when deleting a product that has many offers to avoid orphan children.
 
-**Tiêu chí hoàn thành:** người học thiết kế đúng join mapping, route child cùng shard với parent, phân biệt được hướng trả kết quả của `has_child` và `has_parent`, dùng được `parent_id`/`inner_hits`, giải thích score mode và nêu được lý do cần cân nhắc denormalization trước khi dùng join.
+**Completion criteria:** learners design valid join mappings, route children onto the same shard as their parent, distinguish the result directions of `has_child` and `has_parent`, apply `parent_id`/`inner_hits`, explain score modes, and articulate why denormalization should be considered before joins.
 
-## 15. Tài liệu tham khảo chính thức
+## 15. Official references
 
 - [Elastic — Join field type](https://www.elastic.co/docs/reference/elasticsearch/mapping-reference/parent-join)
 - [Elastic — Has child query](https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-has-child-query)
@@ -857,4 +857,4 @@ Lưu ý `inner_hits.sort` chỉ sắp xếp danh sách inner hits; nó không t�
 - [Elastic — Retrieve inner hits](https://www.elastic.co/docs/reference/elasticsearch/rest-apis/retrieve-inner-hits)
 - [Elastic — Eager global ordinals](https://www.elastic.co/docs/reference/elasticsearch/mapping-reference/eager-global-ordinals)
 
-Hành vi query, mapping, routing và global ordinals cần được đối chiếu theo **phiên bản Elasticsearch đang chạy**. Hãy benchmark với số lượng parent/child và tần suất cập nhật gần production trước khi quyết định sử dụng parent-child.
+Query behavior, mappings, routing, and global ordinals should be verified against **the exact Elasticsearch version running**. Benchmark with near-production parent/child counts and update frequencies before committing to parent-child.

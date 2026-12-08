@@ -1,56 +1,56 @@
-# Di chuyển môi trường tự quản lý sang dịch vụ quản lý và đánh giá giới hạn
+# Migrating from Self-Managed to Managed Services and Evaluating Limits
 
-Chuyển Elasticsearch từ hạ tầng tự quản lý sang dịch vụ quản lý giúp giảm công việc cấp phát máy chủ, cài đặt node, vá lỗi hệ điều hành và duy trì nền tảng. Đổi lại, đội ngũ vận hành phải làm việc trong phạm vi cấu hình, tính năng, quota và quy trình mà nhà cung cấp cho phép. Một cluster đang chạy ổn định trên máy chủ riêng vì thế chưa chắc có thể chuyển nguyên trạng sang managed service.
+Moving Elasticsearch from self-managed infrastructure to a managed service reduces server provisioning, node installation, OS patching, and platform maintenance work. In return, operations teams must work within the configuration boundaries, features, quotas, and procedures permitted by the provider. Consequently, a cluster running stably on dedicated servers cannot always move as-is to a managed service.
 
-Mục tiêu của migration là giữ được dữ liệu và hành vi nghiệp vụ, đáp ứng yêu cầu hiệu năng và bảo mật, đồng thời hiểu rõ trách nhiệm vận hành sau khi chuyển đổi. Trước khi chọn phương án di chuyển, cần kiểm kê workload, xác nhận giới hạn dịch vụ đích và thử nghiệm các luồng quan trọng trên một môi trường đại diện.
+The goal of migration is preserving data and business behavior, meeting performance and security requirements, and clearly understanding post-migration operational responsibilities. Before choosing a migration strategy, inventory the workload, confirm target service limits, and test critical flows in a representative environment.
 
-## Mục tiêu
+## Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt mô hình Elasticsearch tự quản lý, managed deployment và dịch vụ serverless.
-- Đánh giá mức độ phù hợp của dịch vụ đích theo tính năng, giới hạn cấu hình, tài nguyên, mạng, bảo mật và chi phí.
-- Thu thập dữ liệu thực tế để sizing môi trường đích.
-- Chọn snapshot/restore, cross-cluster replication, remote reindex hoặc pipeline ETL theo yêu cầu migration.
-- Lập kế hoạch đồng bộ cuối, cutover, xác minh dữ liệu và rollback.
-- Xác định trách nhiệm của nhóm ứng dụng và nhà cung cấp sau khi chuyển đổi.
+- Distinguish between self-managed Elasticsearch, managed deployments, and serverless services.
+- Evaluate target service fit across features, configuration limits, resources, networking, security, and cost.
+- Collect production metrics to size the target environment.
+- Choose snapshot/restore, cross-cluster replication, remote reindex, or ETL pipelines according to migration requirements.
+- Plan final synchronization, cutover, data verification, and rollback.
+- Define responsibilities between the application team and the provider after migration.
 
-## 1. Hiểu sự khác nhau giữa self-managed và managed service
+## 1. Understanding Differences Between Self-Managed and Managed Services
 
-Với Elasticsearch tự quản lý, đội ngũ sở hữu hoặc vận hành máy chủ, hệ điều hành, network, storage, tiến trình Elasticsearch, cấu hình node, plugin và lịch nâng cấp. Nhóm có thể kiểm soát sâu topology và nhiều tham số, nhưng phải tự chịu trách nhiệm về tính sẵn sàng, backup, vá lỗi, mở rộng và khôi phục.
+In self-managed Elasticsearch, your team owns or operates servers, operating systems, networks, storage, Elasticsearch processes, node settings, plugins, and upgrade schedules. The team retains deep control over topology and parameters, but bears responsibility for availability, backups, patching, scaling, and recovery.
 
-Với managed service, nhà cung cấp quản lý một phần hoặc phần lớn lớp hạ tầng. Người dùng thường thao tác qua console, API quản trị và endpoint dịch vụ. Phạm vi quyền kiểm soát tùy mô hình sản phẩm:
+In a managed service, the provider manages part or most of the infrastructure layer. Users typically interact via a console, management APIs, and service endpoints. Control boundaries depend on the product model:
 
-| Mô hình | Phần nhà cung cấp thường quản lý | Phần khách hàng vẫn cần quản lý |
+| Model | Typically Managed by Provider | Still Managed by Customer |
 | --- | --- | --- |
-| Self-managed | Có thể chỉ cung cấp hạ tầng hoặc máy ảo | Hệ điều hành, Elasticsearch, topology, plugin, backup, bảo mật và vận hành toàn bộ stack |
-| Managed deployment | Hạ tầng, provisioning, một phần vá lỗi, giám sát nền tảng và một số thao tác vận hành | Kích thước deployment, cấu hình được hỗ trợ, dữ liệu, index, quyền truy cập, workload, backup policy và ứng dụng |
-| Serverless managed service | Hạ tầng và phần lớn việc điều phối compute/storage được trừu tượng hóa | Project, dữ liệu, schema, workload, quyền truy cập, giới hạn API/dịch vụ, chi phí và tích hợp |
+| Self-managed | May provide only underlying infrastructure or VMs | OS, Elasticsearch, topology, plugins, backups, security, and full stack operations |
+| Managed deployment | Infrastructure, provisioning, partial patching, platform monitoring, and some ops tasks | Deployment sizing, supported configs, data, indices, access control, workloads, backup policies, and applications |
+| Serverless managed service | Infrastructure and most compute/storage orchestration are abstracted | Projects, data, schemas, workloads, access control, API/service limits, cost, and integrations |
 
-Tên gọi managed không đồng nghĩa nhà cung cấp chịu trách nhiệm cho mọi thành phần. Cần đọc mô hình trách nhiệm chung để biết ai quản lý Elasticsearch version, lịch bảo trì, backup, restore, mã hóa, network, sự cố và yêu cầu hỗ trợ.
+The label "managed" does not mean the provider handles every component. Read the shared responsibility model to understand who manages Elasticsearch versions, maintenance schedules, backups, restores, encryption, networking, incidents, and support tickets.
 
-Một managed deployment có thể cho phép chọn phiên bản, vùng triển khai, dung lượng và một số loại node hoặc cấu hình. Dịch vụ serverless thường che giấu node và shard topology, đồng thời áp dụng giới hạn theo project hoặc workload. Các lựa chọn cụ thể khác nhau giữa Elastic Cloud và dịch vụ của từng cloud provider.
+A managed deployment may let you pick versions, regions, capacity, and certain node types or settings. Serverless services typically abstract away node and shard topology while enforcing project- or workload-level limits. Exact options differ across Elastic Cloud and individual cloud provider offerings.
 
-Nếu đích đến là một sản phẩm tương thích Elasticsearch do nhà cung cấp khác vận hành, cần xác định chính xác distribution và phiên bản. Ví dụ, một dịch vụ dựa trên OpenSearch không phải lúc nào cũng tương thích hoàn toàn với Elasticsearch; API, plugin, security model, query, snapshot và client cần được kiểm chứng riêng.
+If the destination is an Elasticsearch-compatible product operated by another vendor, verify the exact distribution and version. For example, an OpenSearch-based service is not always fully compatible with Elasticsearch; APIs, plugins, security models, queries, snapshots, and clients must be verified separately.
 
-## 2. Xác định yêu cầu trước khi chọn dịch vụ
+## 2. Defining Requirements Before Selecting a Service
 
-Bắt đầu từ yêu cầu của hệ thống thay vì chọn dịch vụ chỉ theo giá hoặc mức độ tiện lợi. Ghi rõ các mục sau:
+Start from system requirements rather than selecting a service purely on price or convenience. Document these items clearly:
 
-- Dữ liệu: dung lượng hiện tại, tốc độ tăng trưởng, thời gian lưu giữ, số lượng index/data stream và tỷ lệ dữ liệu nóng/lạnh.
-- Workload ghi: events mỗi giây, kích thước document, bulk size, số luồng ghi, ingest pipeline và yêu cầu độ trễ.
-- Workload đọc: truy vấn mỗi giây, concurrency, aggregation, sort, phân trang, vector search và thời gian phản hồi mục tiêu.
-- Khả năng sẵn sàng: số vùng lỗi, yêu cầu chịu lỗi, cửa sổ bảo trì và thời gian gián đoạn có thể chấp nhận.
-- Khôi phục: Recovery Point Objective (RPO), Recovery Time Objective (RTO), tần suất snapshot và thời gian restore.
-- Bảo mật: vị trí dữ liệu, mã hóa, private networking, SSO, RBAC, audit log, quản lý secret và yêu cầu tuân thủ.
-- Tích hợp: ứng dụng, client library, Kibana, Logstash, Beats, Elastic Agent, Kafka, SIEM và hệ thống quan sát.
-- Ngân sách: compute, storage, snapshot, network egress, support plan, môi trường phi production và chi phí vận hành.
+- Data: current storage size, growth rate, retention period, index/data stream counts, and hot/cold ratios.
+- Write workload: events per second, document size, bulk size, concurrent writers, ingest pipelines, and latency targets.
+- Read workload: queries per second, concurrency, aggregations, sorting, pagination, vector search, and target response times.
+- Availability: fault zones, fault-tolerance expectations, maintenance windows, and tolerable disruption.
+- Recovery: Recovery Point Objective (RPO), Recovery Time Objective (RTO), snapshot frequency, and restore duration.
+- Security: data residency, encryption, private networking, SSO, RBAC, audit logs, secret management, and compliance needs.
+- Integrations: applications, client libraries, Kibana, Logstash, Beats, Elastic Agent, Kafka, SIEM, and observability tools.
+- Budget: compute, storage, snapshots, network egress, support plans, non-production environments, and ongoing ops effort.
 
-Tách yêu cầu bắt buộc khỏi yêu cầu mong muốn. Ví dụ, private connectivity và một plugin tự phát triển có thể là điều kiện bắt buộc; dashboard tùy chỉnh có thể được thay thế bằng giải pháp khác. Việc phân loại này giúp loại sớm dịch vụ không phù hợp.
+Separate mandatory requirements from nice-to-haves. For instance, private connectivity and a custom plugin may be hard requirements, whereas a custom dashboard can be replaced. This classification filters out unsuitable services early.
 
-## 3. Kiểm kê cluster nguồn
+## 3. Inventorying the Source Cluster
 
-Trước migration, lưu lại phiên bản và trạng thái cluster, cấu hình, plugin, index, data stream và workload. Các API sau hỗ trợ thu thập thông tin ban đầu:
+Before migrating, capture the source cluster's version, state, configurations, plugins, indices, data streams, and workloads. These APIs assist initial collection:
 
 ```http
 GET /
@@ -68,145 +68,145 @@ GET /_ilm/policy
 GET /_ingest/pipeline
 ```
 
-Một số API hoặc trường phản hồi có thể thay đổi theo phiên bản và quyền truy cập. Hãy dùng API được phiên bản nguồn hỗ trợ và lưu kết quả cùng thời điểm thu thập.
+Some APIs or response fields vary by version and access privileges. Use APIs supported by the source version and store outputs with collection timestamps.
 
-Ngoài số liệu từ API, cần quan sát trong khoảng thời gian đại diện cho chu kỳ tải cao và thấp. Thu thập dung lượng lưu trữ, tốc độ tăng trưởng, indexing rate, search rate, latency, CPU, heap, garbage collection, disk I/O, network traffic, số shard, kích thước shard và thời gian chạy tác vụ định kỳ.
+Beyond API outputs, observe metrics across representative peak and off-peak cycles. Capture storage usage, growth rate, indexing rate, search rate, latency, CPU, heap, garbage collection, disk I/O, network traffic, shard counts, shard sizes, and scheduled task runtimes.
 
-Lập inventory theo từng thành phần:
+Build a per-component inventory:
 
-| Thành phần | Thông tin cần ghi nhận | Lý do |
+| Component | Information to Record | Reason |
 | --- | --- | --- |
-| Cluster và node | Version, topology, node role, vùng lỗi, tài nguyên | Xác định upgrade path và cách bố trí trên đích |
-| Index và data stream | Mapping, settings, template, shard, replica, lifecycle | Chuẩn bị index tương ứng và kiểm tra giới hạn |
-| Plugin | Tên, version, chức năng, phụ thuộc | Xác minh có trên dịch vụ đích hoặc cần thay thế |
-| Ingest | Pipeline, processor, enrich, script | Kiểm tra processor và quyền cấu hình được hỗ trợ |
-| Query | Query DSL, aggregation, script, vector search | Kiểm thử tương thích và hiệu năng |
-| Security | User, role, API key, TLS, SSO, audit | Lập kế hoạch tái tạo danh tính và quyền |
-| Kibana | Saved objects, spaces, alert, connector, dashboard | Chuẩn bị chuyển cấu hình giao diện và vận hành |
-| Backup | Repository, snapshot policy, retention, restore test | Chọn phương án chuyển dữ liệu và phục hồi |
+| Cluster and nodes | Versions, topology, node roles, fault zones, resources | Determine upgrade path and target layout |
+| Indices and data streams | Mappings, settings, templates, shards, replicas, lifecycle | Prepare matching indices and check limits |
+| Plugins | Names, versions, functions, dependencies | Verify availability on target or plan replacements |
+| Ingest | Pipelines, processors, enrich, scripts | Check supported processors and config permissions |
+| Queries | Query DSL, aggregations, scripts, vector search | Test compatibility and performance |
+| Security | Users, roles, API keys, TLS, SSO, audit | Plan recreating identities and permissions |
+| Kibana | Saved objects, spaces, alerts, connectors, dashboards | Prepare UI and operational config migration |
+| Backup | Repositories, snapshot policies, retention, restore tests | Select data transfer and recovery strategy |
 
-Không đưa mật khẩu, API key hoặc private key vào inventory. Chỉ ghi loại credential, nơi quản lý và cách cấp mới an toàn.
+Never put passwords, API keys, or private keys into the inventory. Record only credential types, secret manager locations, and how to issue new ones securely.
 
-## 4. Đánh giá giới hạn của dịch vụ đích
+## 4. Evaluating Target Service Limits
 
-Đây là bước quyết định migration có khả thi hay không. Đối chiếu từng yêu cầu của cluster nguồn với tài liệu dịch vụ đích, giới hạn theo gói dịch vụ, vùng triển khai và phiên bản. Không dùng một con số quota tìm thấy trên blog hoặc tài liệu của gói khác để lập sizing.
+This step determines whether migration is feasible. Cross-check every source cluster requirement against the target service's documentation—by service tier, region, and version. Never size using quota numbers found on a blog post or in documentation for a different tier.
 
-### Giới hạn về tính năng và quyền điều khiển
+### Feature and Control Limits
 
-Kiểm tra các khả năng sau:
+Check these capabilities:
 
-- Plugin: dịch vụ có cài plugin cần thiết không, phiên bản nào được hỗ trợ, có cho phép plugin tùy chỉnh không?
-- Cấu hình: có thể đặt node setting, cluster setting, index setting và dynamic setting nào? Setting nào bị khóa hoặc chỉ nhà cung cấp thay đổi?
-- Node và filesystem: có quyền truy cập shell, file system, custom dictionary, keystore, JVM option hoặc thư mục plugin không?
-- Node role và topology: có thể tách workload ingest, coordinating, master hoặc data tier theo cách hệ thống yêu cầu không?
-- API và tính năng: có hỗ trợ API, query, aggregation, script, transform, ILM, data stream, vector search, machine learning và cross-cluster capability đang sử dụng không?
-- Snapshot: hỗ trợ repository nào, chính sách snapshot ra sao, có thể restore snapshot từ nguồn không và có giới hạn kích thước hoặc thời gian không?
-- Kibana và tích hợp: có hỗ trợ các tính năng, connector, alerting và saved object mà hệ thống đang dùng không?
+- Plugins: does the service install needed plugins, which versions are supported, and are custom plugins permitted?
+- Configuration: which node, cluster, index, and dynamic settings can be set? Which settings are locked or provider-only?
+- Nodes and filesystem: is there shell access, filesystem access, custom dictionaries, keystore access, JVM options, or plugin directories?
+- Node roles and topology: can ingest, coordinating, master, or data tiers be separated as required?
+- APIs and features: are the APIs, queries, aggregations, scripts, transforms, ILM, data streams, vector search, machine learning, and cross-cluster features you use supported?
+- Snapshots: which repositories are supported, what are snapshot policies, can source snapshots be restored, and are there size or duration limits?
+- Kibana and integrations: are your features, connectors, alerting, and saved objects supported?
 
-Một plugin không có trên dịch vụ đích có thể buộc phải thay đổi analyzer, ingest pipeline hoặc ứng dụng. Nếu workload phụ thuộc custom analyzer hoặc native library, hãy tạo thử nghiệm sớm để tránh phát hiện incompatibility sau khi đã chuyển phần lớn dữ liệu.
+A plugin missing on the target service may force redesigning analyzers, ingest pipelines, or applications. If workloads rely on custom analyzers or native libraries, prototype early to avoid discovering incompatibility after moving most of the data.
 
-### Giới hạn tài nguyên và quota
+### Resource and Quota Limits
 
-Đọc giới hạn về compute, storage, số project/deployment, số node hoặc đơn vị capacity, dung lượng tối đa, số shard, kích thước request, bulk payload, concurrency, throughput, tốc độ autoscaling, retention và snapshot. Dịch vụ serverless có thể biểu diễn giới hạn theo data volume, workload, ingest/search capacity hoặc mức tiêu thụ thay vì node và shard mà người dùng tự quản lý.
+Review limits on compute, storage, projects/deployments, nodes or capacity units, max storage, shard counts, request sizes, bulk payloads, concurrency, throughput, autoscaling rates, retention, and snapshots. Serverless services may express limits in data volume, workload, ingest/search capacity, or consumption rather than user-managed nodes and shards.
 
-Phân biệt ba loại giới hạn:
+Distinguish three limit categories:
 
-- Giới hạn cứng: không thể vượt qua trong gói hoặc kiến trúc hiện tại; cần đổi thiết kế hoặc dịch vụ.
-- Giới hạn cấu hình: có thể tăng qua console, API quản trị hoặc yêu cầu nhà cung cấp, đôi khi cần thêm chi phí.
-- Khuyến nghị vận hành: không phải quota bắt buộc nhưng vượt ngưỡng có thể gây suy giảm hiệu năng hoặc tăng rủi ro.
+- Hard limits: cannot be exceeded on the current tier or architecture; require redesign or a different service.
+- Configurable limits: adjustable via console, management APIs, or provider support requests, sometimes at extra cost.
+- Operational recommendations: not hard quotas, though exceeding them degrades performance or raises risk.
 
-Ghi lại giá trị, đơn vị, phạm vi áp dụng, cách tăng quota và nguồn tài liệu cho mỗi giới hạn. Nếu không tìm thấy thông tin công khai, cần hỏi nhà cung cấp hoặc kiểm chứng bằng thử nghiệm được hỗ trợ; không tự điền giá trị ước đoán.
+Record values, units, applicability scopes, quota-increase procedures, and documentation links for each limit. If public documentation lacks an answer, ask the provider or verify through a supported test; never fill in guessed numbers.
 
-### Giới hạn về mạng và bảo mật
+### Network and Security Limits
 
-Xác nhận dịch vụ đích đáp ứng kết nối từ ứng dụng và từ cluster nguồn trong giai đoạn migration:
+Confirm the target service meets connectivity requirements from applications and from the source cluster during migration:
 
-- Public endpoint, IP allowlist, private endpoint, VPC/VNet peering hoặc private link.
-- TLS version, CA certificate, hostname verification và cách xoay vòng certificate.
-- Authentication, API key, SSO, role-based access control và quyền quản trị.
-- Audit log, mã hóa at-rest, key management và yêu cầu data residency.
-- Kết nối outbound cần thiết cho snapshot repository, remote reindex, CCR hoặc tích hợp bên ngoài.
-- Giới hạn kết nối, timeout, rate limit, request size và chính sách chống lạm dụng.
+- Public endpoints, IP allowlists, private endpoints, VPC/VNet peering, or Private Link.
+- TLS versions, CA certificates, hostname verification, and certificate rotation.
+- Authentication, API keys, SSO, role-based access control, and administrative permissions.
+- Audit logs, encryption at rest, key management, and data residency rules.
+- Outbound connectivity needed for snapshot repositories, remote reindex, CCR, or external integrations.
+- Connection limits, timeouts, rate limits, request size limits, and abuse protections.
 
-Đường truyền phải cho phép luồng dữ liệu migration theo cả chiều cần thiết. Với remote reindex hoặc CCR, kiểm tra DNS, firewall, TLS, authentication và allowlist của dịch vụ đích. Thử kết nối từ đúng môi trường chạy migration thay vì chỉ kiểm tra từ máy phát triển.
+Network paths must allow migration data flow in all required directions. For remote reindex or CCR, verify DNS, firewalls, TLS, authentication, and target service allowlists. Test connectivity from the exact migration runner environment rather than just a developer laptop.
 
-### Giới hạn về vận hành và hỗ trợ
+### Operational and Support Limits
 
-Làm rõ ai chịu trách nhiệm nâng cấp version, vá bảo mật, bảo trì, theo dõi cluster health, điều chỉnh capacity, backup, restore, xử lý sự cố và hỗ trợ ngoài giờ. Kiểm tra maintenance window, SLA, support response, khả năng xuất log, metric và audit event.
+Clarify who owns version upgrades, security patches, maintenance, cluster health monitoring, capacity scaling, backups, restores, incident response, and after-hours support. Check maintenance windows, SLAs, support response times, and export capabilities for logs, metrics, and audit events.
 
-Một số thao tác cần quyền quản trị hạ tầng trên self-managed có thể trở thành yêu cầu hỗ trợ nhà cung cấp. Đưa thời gian chờ và quy trình escalation vào runbook để tránh phụ thuộc vào thao tác không thể tự thực hiện khi có sự cố.
+Actions that required infrastructure admin access in self-managed environments may become provider support tickets. Build lead times and escalation paths into runbooks so incident response never stalls waiting on permissions you no longer hold.
 
-## 5. Sizing và dự báo chi phí
+## 5. Sizing and Cost Forecasting
 
-Không sizing môi trường đích chỉ dựa trên tổng dung lượng index hiện tại. Dung lượng lưu trữ, số replica, retention, tốc độ ghi, độ phức tạp truy vấn và yêu cầu phục hồi đều ảnh hưởng đến tài nguyên cần thiết.
+Do not size the target environment based solely on current index disk usage. Storage capacity, replica counts, retention, write rates, query complexity, and recovery needs all affect required resources.
 
-### Ước lượng dung lượng
+### Estimating Storage
 
-Tính dung lượng primary data theo dữ liệu thực tế sau khi mapping và ingest, sau đó cộng phần replica, overhead, tăng trưởng và khoảng trống cần thiết cho merge, recovery hoặc reindex. Công thức lập kế hoạch đơn giản:
+Calculate primary data size from realistic post-mapping, post-ingest volumes, then add replicas, overhead, growth, and headroom for merges, recovery, or reindexing. A simple planning formula:
 
 `D_plan = D_primary × (1 + R) × (1 + G) + D_overhead`
 
-Trong đó:
+Where:
 
-- `D_primary` là dung lượng primary shard hiện tại hoặc dự kiến sau khi tối ưu.
-- `R` là tỷ lệ replica cần duy trì.
-- `G` là phần tăng trưởng dự kiến trong thời hạn lập kế hoạch.
-- `D_overhead` là phần dự phòng cho hoạt động vận hành, merge, restore hoặc migration.
+- `D_primary` is current or projected post-optimization primary shard size.
+- `R` is the replica ratio to maintain.
+- `G` is expected growth over the planning horizon.
+- `D_overhead` is buffer for operations, merges, restores, or migration.
 
-Công thức chỉ là ước lượng khởi đầu. Với dịch vụ serverless hoặc dịch vụ tính phí theo dữ liệu/compute, cách tính billable storage có thể khác dung lượng disk của cluster tự quản lý. Dùng calculator và định nghĩa billing chính thức của nhà cung cấp.
+This formula is only a starting estimate. For serverless or consumption-billed services, billable storage calculations may differ from self-managed disk usage. Use the provider's official calculator and billing definitions.
 
-Nếu phải giữ cluster nguồn hoạt động trong thời gian migration, tính cả dung lượng tạm thời ở hai môi trường và chi phí network egress. Reindex có thể làm tăng dữ liệu đích do thay đổi mapping, replica hoặc chiến lược shard.
+If the source cluster must stay active during migration, budget for temporary dual-environment capacity and network egress fees. Reindexing can also expand target volume due to changed mappings, replicas, or shard strategies.
 
-### Ước lượng compute và workload
+### Estimating Compute and Workload
 
-Dùng metric theo giờ và theo ngày để xác định tải cao điểm. Tách indexing và search để biết workload nào tiêu thụ CPU, heap, I/O và network nhiều nhất. Kiểm thử các truy vấn tốn tài nguyên, aggregation lớn, vector search, ingest pipeline và batch job trên môi trường đích.
+Use hourly and daily metrics to pinpoint peak load. Separate indexing and search to see which workload consumes the most CPU, heap, I/O, and network. Benchmark expensive queries, heavy aggregations, vector search, ingest pipelines, and batch jobs on the target environment.
 
-Không suy ra capacity chỉ từ số core hoặc heap của cluster nguồn. Managed service có thể dùng phần cứng, cache, tiering và cơ chế autoscaling khác. Kết quả benchmark với dữ liệu và truy vấn đại diện là căn cứ tốt hơn.
+Do not deduce capacity solely from source core counts or heap size. Managed services may use different hardware, caches, tiering, and autoscaling mechanics. Benchmarks on representative data and queries are a better basis.
 
-### Ước lượng tổng chi phí
+### Estimating Total Cost
 
-Tổng chi phí nên bao gồm:
+Total cost should include:
 
-- Compute hoặc capacity cho search, ingest và tác vụ nền.
-- Storage của dữ liệu, replica, snapshot và bản sao dự phòng.
-- Network egress, liên vùng, liên vùng địa lý và kết nối private.
-- Support plan, tính năng bảo mật, observability và add-on.
-- Môi trường development, staging, disaster recovery và thời gian chạy song song.
-- Chi phí vận hành còn lại như sửa ứng dụng, migration, kiểm thử và đào tạo.
+- Compute or capacity for search, ingest, and background jobs.
+- Storage for data, replicas, snapshots, and standby copies.
+- Network egress, cross-AZ, cross-region traffic, and private links.
+- Support plans, security features, observability, and add-ons.
+- Development, staging, disaster recovery, and parallel-run overlap windows.
+- Residual engineering/ops costs like app refactoring, migration effort, testing, and training.
 
-So sánh theo cùng một chu kỳ thời gian và cùng yêu cầu SLO. Một dịch vụ có đơn giá thấp nhưng cần capacity lớn hơn, snapshot đắt hơn hoặc phí egress cao hơn có thể làm tổng chi phí tăng.
+Compare options over the same time horizon and SLOs. A service with lower unit pricing yet higher required capacity, costlier snapshots, or steep egress fees can cost more overall.
 
-## 6. Chọn phương án di chuyển dữ liệu
+## 6. Choosing a Data Migration Strategy
 
-Không có một phương pháp phù hợp cho mọi cluster. Quyết định phụ thuộc vào phiên bản nguồn/đích, dung lượng, downtime cho phép, network, loại dữ liệu và tính năng được dịch vụ đích hỗ trợ.
+No single method fits every cluster. The decision depends on source/target versions, data size, tolerable downtime, network, data types, and target service support.
 
-| Phương án | Phù hợp khi | Điểm cần kiểm tra |
+| Method | Best When | Key Checks |
 | --- | --- | --- |
-| Snapshot và restore | Cần chuyển lượng dữ liệu lớn, giữ cấu trúc index và có thể dành cửa sổ đồng bộ | Tương thích phiên bản, repository được hỗ trợ, feature state, quyền truy cập và khả năng restore |
-| Cross-cluster replication (CCR) | Cần đồng bộ liên tục và giảm downtime khi cutover | Tính năng/licensing, phiên bản, remote cluster, network, follower index và giới hạn dịch vụ đích |
-| Remote reindex | Cần chọn lọc index hoặc chuyển đổi document trong lúc đọc từ cluster nguồn | Kết nối remote, allowlist, tốc độ, mapping/index settings phải chuẩn bị riêng |
-| Logstash hoặc ETL/API | Cần biến đổi, lọc, chuẩn hóa hoặc chuyển từ nhiều nguồn | Checkpoint, retry, idempotency, thứ tự, throughput và xử lý lỗi |
-| Export/import theo ứng dụng | Dữ liệu có quy tắc nghiệp vụ đặc thù hoặc cần kiểm soát theo từng bản ghi | Tốc độ, tính đầy đủ, mapping, document ID và khả năng chạy lại |
+| Snapshot and restore | Moving large data volumes while keeping index structures, with a sync window available | Version compatibility, supported repositories, feature states, access rights, and restore capability |
+| Cross-cluster replication (CCR) | Continuous sync needed to minimize cutover downtime | Licensing/feature support, versions, remote cluster networking, follower indices, and target limits |
+| Remote reindex | Selecting specific indices or transforming documents while pulling from source | Remote connectivity, allowlists, throttling; mappings/index settings must be pre-created |
+| Logstash or ETL/API | Transforming, filtering, normalizing, or consolidating from multiple sources | Checkpoints, retries, idempotency, ordering, throughput, and error handling |
+| Application-level export/import | Data follows custom business rules or needs per-record control | Speed, completeness, mappings, document IDs, and rerunnability |
 
-### Snapshot và restore
+### Snapshot and Restore
 
-Snapshot thường là lựa chọn tốt khi cần chuyển lượng dữ liệu lớn và giữ lại cấu trúc index. Tuy nhiên, snapshot không phải file dump có thể sao chép tùy ý. Nguồn và đích phải hỗ trợ định dạng snapshot, repository và đường nâng cấp tương ứng.
+Snapshots are usually a strong choice for moving large data volumes while preserving index layouts. However, snapshots are not portable raw dumps. Both source and target must support the snapshot format, repository type, and upgrade path.
 
-Với dịch vụ managed, không giả định dịch vụ đích truy cập được thư mục local hoặc repository nội bộ của cluster nguồn. Có thể cần repository object storage được cả hai phía hỗ trợ, credential riêng và chính sách mạng phù hợp. Xác nhận chính xác loại repository, quyền truy cập và quy trình đăng ký repository theo tài liệu dịch vụ.
+With managed services, never assume the target can read local directories or internal repositories on the source cluster. You may need an object storage repository supported by both sides, dedicated credentials, and appropriate network policies. Verify exact repository types, access permissions, and registration steps in service documentation.
 
-Lập kế hoạch riêng cho index data, data stream, template, feature state và cluster state. Chỉ restore global state khi đã hiểu tác động của nó lên cấu hình đích. Không mặc định snapshot sẽ chuyển mọi user, role, API key, secret, cấu hình tích hợp và saved object theo cách mong muốn. Các đối tượng bảo mật và cấu hình dịch vụ có thể cần tạo lại bằng API quản trị hoặc công cụ migration riêng.
+Plan separately for index data, data streams, templates, feature states, and cluster state. Restore global state only when you understand its impact on target configs. Never assume snapshots transfer all users, roles, API keys, secrets, integration settings, and saved objects as desired. Security objects and service configs often need recreation via management APIs or dedicated migration tools.
 
-### Cross-cluster replication
+### Cross-Cluster Replication
 
-CCR có thể duy trì follower index ở cluster đích từ leader index ở cluster nguồn. Nó hữu ích khi cần giảm thời gian dừng ghi, nhưng chỉ dùng được khi phiên bản, license, topology và dịch vụ đích hỗ trợ. Kiểm tra yêu cầu kết nối remote, quyền, giới hạn follower, mapping, index setting và các loại index được hỗ trợ.
+CCR keeps follower indices on the target cluster synced from leader indices on the source cluster. It helps minimize write freezes, though it works only when versions, licenses, topologies, and target services support it. Check remote connection requirements, permissions, follower limits, mappings, index settings, and supported index types.
 
-CCR đồng bộ dữ liệu index; nó không tự chuyển toàn bộ cluster configuration, template, pipeline, user, role, dashboard hoặc ứng dụng. Các thành phần đó vẫn cần migration riêng. Khi đến thời điểm cutover, dừng hoặc kiểm soát ghi vào leader, đợi follower bắt kịp, xác minh và chuyển ứng dụng sang đích theo quy trình đã thử.
+CCR replicates index data; it does not automatically migrate full cluster configurations, templates, pipelines, users, roles, dashboards, or applications. Those still require separate migration. At cutover, pause or control writes to the leader, wait for followers to catch up, verify, and point applications to the target using a rehearsed procedure.
 
-### Remote reindex và ETL
+### Remote Reindex and ETL
 
-Remote reindex phù hợp khi cần đọc document từ cluster nguồn và ghi vào index đích đã chuẩn bị. Hãy tạo mapping, setting, analyzer và template ở đích trước khi chạy. Reindex không tự sao chép toàn bộ cấu hình index nguồn.
+Remote reindex fits when pulling documents from the source cluster into prepared target indices. Create mappings, settings, analyzers, and templates on the target before running. Reindexing does not automatically copy all source index settings.
 
-Ví dụ request minh họa cho một remote reindex; endpoint, xác thực và cấu hình kết nối phải điều chỉnh theo phiên bản và chính sách của dịch vụ:
+Illustrative remote reindex request; endpoints, auth, and connectivity settings must be adapted to your service version and policies:
 
 ```http
 POST /_reindex?wait_for_completion=false
@@ -227,123 +227,123 @@ POST /_reindex?wait_for_completion=false
 }
 ```
 
-Không lưu credential thật trong script, shell history hoặc tài liệu. Cấp quyền chỉ đọc trên nguồn và quyền ghi đúng index trên đích. Điều chỉnh batch size, slicing và throttling sau khi đo tải. Theo dõi task, lỗi từng document, retry và số lượng đã xử lý; không xem HTTP request được chấp nhận là bằng chứng toàn bộ migration đã thành công.
+Never store real credentials in scripts, shell history, or documentation. Grant read-only permissions on source and scoped write permissions on target. Tune batch sizes, slicing, and throttling after measuring load. Monitor tasks, per-document errors, retries, and processed counts; never treat request acceptance as proof the entire migration succeeded.
 
-Với ETL hoặc Logstash, thiết kế checkpoint và xử lý chạy lại. Nếu job bị gián đoạn, cần biết điểm tiếp tục và cách tránh ghi trùng hoặc bỏ sót document. Dùng document ID ổn định khi nghiệp vụ yêu cầu cập nhật cùng một bản ghi.
+For ETL or Logstash, design checkpoints and rerun handling. If a job aborts, you must know where to resume and how to avoid duplicate or dropped documents. Use stable document IDs when updates overwrite the same business record.
 
-## 7. Chuẩn bị môi trường đích
+## 7. Preparing the Target Environment
 
-Trước khi nạp dữ liệu, tạo một deployment hoặc project thử nghiệm gần với cấu hình production. Hoàn thành các việc sau:
+Before ingesting data, provision a test deployment or project close to production specs. Complete these steps:
 
-1. Chọn region và network topology phù hợp yêu cầu latency, data residency và kết nối ứng dụng.
-2. Chọn version và xác nhận tương thích với snapshot, client, plugin và công cụ migration.
-3. Thiết lập identity, role, API key, TLS và private connectivity.
-4. Tạo index template, component template, mapping, analyzer và ingest pipeline được hỗ trợ.
-5. Cấu hình data tier, retention, lifecycle và snapshot policy theo khả năng dịch vụ.
-6. Thiết lập monitoring, alerting, log export và ngưỡng cảnh báo chi phí/capacity.
-7. Kiểm tra endpoint từ ứng dụng, pipeline và máy chạy migration.
+1. Select regions and network topologies matching latency, data residency, and app connectivity needs.
+2. Select versions and verify compatibility with snapshots, clients, plugins, and migration tools.
+3. Configure identities, roles, API keys, TLS, and private connectivity.
+4. Create supported index templates, component templates, mappings, analyzers, and ingest pipelines.
+5. Configure data tiers, retention, lifecycle, and snapshot policies within service capabilities.
+6. Set up monitoring, alerting, log exports, and cost/capacity alert thresholds.
+7. Test endpoints from applications, pipelines, and migration runners.
 
-Tạo riêng credential cho ứng dụng và migration. Credential migration chỉ nên tồn tại trong thời gian cần thiết, có quyền tối thiểu và được thu hồi sau cutover.
+Create separate credentials for applications and migration. Migration credentials should exist only as long as needed, carry least privilege, and be revoked post-cutover.
 
-Nếu dịch vụ đích giới hạn một setting hoặc plugin cần thiết, giải quyết bằng thiết kế thay thế trước khi nhập dữ liệu. Không chờ tới lúc ứng dụng chạy trên đích mới phát hiện không thể tái tạo analyzer hoặc pipeline.
+If the target service restricts a needed setting or plugin, implement an architectural workaround before importing data. Do not wait until apps point at the target to discover an analyzer or pipeline cannot be recreated.
 
-## 8. Thực hiện migration theo từng giai đoạn
+## 8. Executing Migration in Phases
 
-Một kế hoạch an toàn nên chia thành các giai đoạn có tiêu chí hoàn tất rõ ràng.
+A safe plan divides work into phases with explicit exit criteria.
 
-### Giai đoạn A: Thử nghiệm và đo kiểm
+### Phase A: Pilot Testing and Benchmarking
 
-Chọn tập dữ liệu đại diện gồm index lớn, index có mapping phức tạp, data stream, pipeline và các truy vấn quan trọng. Chạy thử toàn bộ phương án migration, đo thời gian truyền, tốc độ indexing, thời gian restore, dung lượng sau chuyển và chi phí phát sinh.
+Select a representative dataset covering large indices, complex mappings, data streams, pipelines, and key queries. Dry-run the full migration method and measure transfer time, indexing rate, restore time, post-migration storage, and incurred costs.
 
-Kiểm tra kết quả search theo truy vấn nghiệp vụ chuẩn. Đo p50, p95 và p99 latency, throughput, lỗi, CPU/capacity và thời gian xử lý ingest. Tối ưu sizing và batch size dựa trên số liệu.
+Verify search outputs against baseline business queries. Measure p50, p95, and p99 latencies, throughput, errors, CPU/capacity, and ingest times. Tune sizing and batch sizes based on data.
 
-### Giai đoạn B: Đồng bộ ban đầu
+### Phase B: Initial Sync
 
-Chụp snapshot hoặc bắt đầu replication/reindex theo phương án đã chọn. Nếu ứng dụng vẫn ghi vào nguồn, cần có cơ chế đồng bộ thay đổi phát sinh trong lúc chuyển dữ liệu. Ghi lại thời điểm bắt đầu, phạm vi index, checkpoint, số document và lỗi.
+Capture snapshots or launch replication/reindex per plan. If applications keep writing to the source, ensure incremental changes are captured and synced. Log start time, index scope, checkpoints, document counts, and errors.
 
-Không để job migration chạy không giới hạn trên production. Thiết lập throttling để bảo vệ cluster nguồn và theo dõi tác động lên workload hiện tại.
+Never run unthrottled migration jobs against production. Set throttling limits to protect the source cluster and monitor live workload impact.
 
-### Giai đoạn C: Đồng bộ cuối và cutover
+### Phase C: Final Sync and Cutover
 
-Trước cutover, thông báo cửa sổ thay đổi và xác nhận các nhóm phụ thuộc đã sẵn sàng. Một trình tự phổ biến:
+Before cutover, announce the change window and confirm dependent teams are ready. A common sequence:
 
-1. Tạm dừng luồng ghi hoặc đưa ứng dụng vào chế độ read-only theo thiết kế.
-2. Chạy lần đồng bộ cuối hoặc đợi replication bắt kịp.
-3. Xác minh document count, mẫu dữ liệu, mapping, template, data stream và các truy vấn quan trọng.
-4. Chuyển endpoint, secret hoặc cấu hình client sang dịch vụ đích.
-5. Chạy smoke test cho đọc, ghi, bulk, search, aggregation và pipeline.
-6. Theo dõi error rate, latency, indexing backlog, capacity và chi phí sau chuyển đổi.
+1. Pause writes or place applications into read-only mode per design.
+2. Execute the final sync pass or wait for replication catch-up.
+3. Verify document counts, sample data, mappings, templates, data streams, and critical queries.
+4. Switch endpoints, secrets, or client configurations to the target service.
+5. Run smoke tests covering reads, writes, bulk, search, aggregations, and pipelines.
+6. Monitor error rates, latency, indexing backlogs, capacity, and spend post-cutover.
 
-Nếu dùng alias để chuyển hướng index trong cùng cluster, có thể thực hiện thao tác alias atomically. Khi chuyển giữa hai cluster, alias không tự chuyển endpoint của ứng dụng; cần cập nhật cấu hình kết nối hoặc tầng proxy/service discovery.
+While aliases switch indices atomically within one cluster, migrating across two clusters means aliases do not redirect application traffic; update client connection settings or proxy/service discovery layers instead.
 
-Tránh dual-write tùy tiện. Nếu phải ghi đồng thời vào hai cluster, thiết kế idempotency, retry, xử lý thứ tự và đối soát để tránh dữ liệu lệch. Một khoảng thời gian ghi kép mà không có cơ chế reconciliation có thể tạo ra hai tập dữ liệu khác nhau.
+Avoid ad-hoc dual-writes. If dual-writing to both clusters is unavoidable, design idempotency, retries, ordering, and reconciliation to prevent divergence. Unreconciled dual-write windows easily produce two inconsistent datasets.
 
-### Giai đoạn D: Ổn định và kết thúc
+### Phase D: Stabilization and Decommissioning
 
-Giữ cluster nguồn ở trạng thái có thể khôi phục trong khoảng thời gian rollback đã thống nhất, đồng thời chặn các thao tác làm mất khả năng đối soát. Khi hệ thống đích đạt tiêu chí ổn định, thu hồi credential migration, cập nhật runbook, backup policy, dashboard, cảnh báo và tài liệu vận hành. Chỉ dừng nguồn sau khi chủ hệ thống xác nhận dữ liệu và quy trình khôi phục đã được nghiệm thu.
+Keep the source cluster recoverable throughout the agreed rollback window while blocking changes that break reconciliation. Once the target meets stability criteria, revoke migration credentials and update runbooks, backup policies, dashboards, alerts, and operational docs. Decommission the source only after system owners sign off on data and recovery readiness.
 
-## 9. Xác minh tính đầy đủ và tính đúng đắn của dữ liệu
+## 9. Verifying Data Completeness and Accuracy
 
-So sánh document count là cần thiết nhưng chưa đủ. Hai index có cùng số document vẫn có thể khác nội dung, mapping hoặc hành vi truy vấn.
+Comparing document counts is necessary but insufficient. Two indices with identical counts can still differ in payloads, mappings, or query behavior.
 
-Dùng nhiều lớp kiểm tra:
+Apply layered verification:
 
-- Phạm vi: tất cả index, data stream, backing index và alias cần thiết đã có mặt.
-- Số lượng: so sánh document count theo index, theo tenant hoặc theo khoảng thời gian.
-- Nội dung: lấy mẫu document theo ID, kiểm tra field, timestamp, nested object và giá trị quan trọng.
-- Cấu trúc: so sánh mapping, analyzer, template, pipeline, lifecycle và setting được hỗ trợ.
-- Truy vấn: chạy bộ query chuẩn, so sánh kết quả, sort, aggregation, scoring và phân trang.
-- Tính nhất quán: kiểm tra document mới/cập nhật/xóa trong giai đoạn đồng bộ cuối.
-- Vận hành: xác nhận snapshot, restore, alert, monitoring và quyền truy cập.
+- Scope: all required indices, data streams, backing indices, and aliases exist.
+- Counts: compare document counts per index, tenant, or time range.
+- Content: sample documents by ID and verify fields, timestamps, nested objects, and key values.
+- Structure: compare supported mappings, analyzers, templates, pipelines, lifecycles, and settings.
+- Queries: run baseline query suites and compare results, sorts, aggregations, scoring, and pagination.
+- Consistency: verify documents created/updated/deleted during final sync.
+- Operations: confirm snapshots, restores, alerts, monitoring, and access privileges.
 
-Với dữ liệu lớn, có thể đối soát theo partition hoặc khoảng thời gian và tạo checksum từ các trường nghiệp vụ ổn định. Xác định rõ cách xử lý document bị thay đổi trong lúc kiểm tra để tránh kết luận sai do hai lần đọc diễn ra ở thời điểm khác nhau.
+For large datasets, reconcile by partition or time window and compute checksums over stable business fields. Define how to handle documents mutated during verification so checks on different timestamps are not misread as mismatches.
 
-Kiểm tra riêng các luồng đặc thù như nested field, routing, parent-child, vector field, ingest pipeline, data stream rollover và lifecycle. Không phải mọi thuộc tính của index nguồn đều tự xuất hiện trên index đích khi dùng reindex.
+Test specialized flows separately: nested fields, routing, parent-child, vector fields, ingest pipelines, data stream rollovers, and lifecycle actions. Not every source index property transfers automatically during reindexing.
 
-## 10. Rollback và khôi phục
+## 10. Rollback and Recovery
 
-Rollback phải được thiết kế trước cutover. Xác định điều kiện kích hoạt, người có quyền quyết định, thời gian tối đa và cách xử lý các ghi phát sinh sau khi chuyển sang đích.
+Design rollback before cutover. Specify trigger conditions, decision makers, maximum rollback window, and how writes made after switching to the target are handled.
 
-Nếu đích đã nhận ghi mới, quay lại nguồn có thể làm mất dữ liệu. Cần một trong các chiến lược đã được kiểm thử: giữ ghi kép có đối soát, replay thay đổi từ log/event source, đồng bộ ngược nếu được hỗ trợ, hoặc chấp nhận cửa sổ read-only trong thời gian phục hồi. Không giả định có thể đảo chiều CCR hoặc restore snapshot để lấy lại các ghi mới mà không có kế hoạch riêng.
+Once the target receives live writes, reverting to the source can lose data. Have one tested strategy ready: reconciled dual-write, replaying changes from logs/event sources, reverse replication if supported, or accepting a read-only window during recovery. Never assume you can reverse CCR or restore snapshots to recover new writes without a concrete plan.
 
-Snapshot và restore là một phần của kế hoạch phục hồi nhưng không thay thế runbook rollback. Kiểm tra thực tế thời gian restore, quyền truy cập repository, phiên bản tương thích và khả năng khôi phục cấu hình bảo mật/tích hợp.
+Snapshots and restores are part of recovery planning, not a substitute for a rollback runbook. Actually test restore durations, repository access, version compatibility, and restoring security/integration configs.
 
-## 11. Những giới hạn thường bị bỏ sót
+## 11. Frequently Overlooked Limits
 
-**Plugin và custom analyzer.** Một plugin hoạt động trên self-managed có thể không được dịch vụ managed cho phép. Kiểm tra analyzer, tokenizer, token filter và native extension phụ thuộc plugin.
+**Plugins and custom analyzers.** A plugin working on self-managed may be disallowed on a managed service. Check analyzers, tokenizers, token filters, and native extensions tied to plugins.
 
-**Cấu hình cấp node.** Các tham số JVM, filesystem, bootstrap hoặc network có thể bị khóa. Xác định liệu cấu hình có thể thay thế bằng API, cấu hình deployment hay cần thay đổi kiến trúc.
+**Node-level settings.** JVM flags, filesystem paths, bootstrap settings, or network tuning may be locked. Determine whether settings have API/deployment equivalents or require architectural changes.
 
-**Shard và topology.** Dịch vụ serverless có thể không cho kiểm soát shard hoặc node theo cách cũ. Thiết kế index và workload theo mô hình capacity mà dịch vụ cung cấp.
+**Shards and topology.** Serverless offerings may hide shard or node controls. Design indices and workloads around the service's capacity model.
 
-**Snapshot và restore.** Không phải repository hoặc định dạng snapshot nào cũng được dịch vụ đích hỗ trợ. Thử restore một snapshot đại diện trước khi chọn đây là phương án chính.
+**Snapshots and restores.** Not every repository type or snapshot format is supported by the target. Test restoring a representative snapshot before committing to this path.
 
-**Bảo mật và danh tính.** User, role, API key, SSO, audit và secret có thể được quản lý qua control plane riêng. Lập kế hoạch tái tạo quyền và xoay credential.
+**Security and identities.** Users, roles, API keys, SSO, audits, and secrets may live in a separate control plane. Plan permission recreation and credential rotation.
 
-**Kibana và hệ sinh thái.** Dashboard, alert, connector, saved object và integration có thể cần xuất/nhập hoặc cấu hình lại riêng.
+**Kibana and ecosystem.** Dashboards, alerts, connectors, saved objects, and integrations may need separate export/import or reconfiguration.
 
-**Network egress và quota.** Di chuyển dữ liệu liên vùng có thể bị giới hạn throughput hoặc phát sinh chi phí lớn. Xác nhận đường truyền, quota và phí trước khi chạy migration quy mô lớn.
+**Network egress and quotas.** Cross-region data transfers can hit throughput caps or generate large bills. Confirm bandwidth, quotas, and pricing before large-scale migrations.
 
-**Autoscaling và chi phí.** Autoscaling không loại bỏ mọi giới hạn. Workload tăng đột ngột có thể bị giới hạn hoặc làm bill tăng nhanh; cần đặt ngưỡng cảnh báo và thử tải.
+**Autoscaling and spend.** Autoscaling does not remove every limit. Traffic bursts may still throttle or spike bills; configure budget alerts and load test beforehand.
 
-## 12. Checklist đánh giá và cutover
+## 12. Evaluation and Cutover Checklist
 
-- [ ] Đã xác định chính xác loại dịch vụ, distribution, version, region và gói dịch vụ đích.
-- [ ] Đã phân loại yêu cầu bắt buộc và mong muốn của hệ thống.
-- [ ] Đã kiểm kê index, data stream, mapping, template, pipeline, plugin, query và tích hợp.
-- [ ] Đã đo workload qua chu kỳ tải đại diện và có số liệu tăng trưởng.
-- [ ] Đã đối chiếu giới hạn tính năng, cấu hình, quota, network, security và support.
-- [ ] Đã xác nhận phương án thay thế cho plugin hoặc setting không được hỗ trợ.
-- [ ] Đã sizing và ước lượng chi phí gồm storage, compute, snapshot, egress và môi trường chạy song song.
-- [ ] Đã thử migration trên dữ liệu đại diện và đo thời gian, throughput, lỗi, dung lượng.
-- [ ] Đã xác minh document, mapping, query, pipeline, security và quyền truy cập trên đích.
-- [ ] Đã có kế hoạch đồng bộ cuối, cutover, rollback và người chịu trách nhiệm.
-- [ ] Đã kiểm thử snapshot/restore và cập nhật runbook, dashboard, alert.
-- [ ] Đã thu hồi credential migration và xác nhận cluster nguồn có thể ngừng theo quyết định của chủ hệ thống.
+- [ ] Target service type, distribution, version, region, and tier confirmed.
+- [ ] Mandatory requirements separated from nice-to-haves.
+- [ ] Indices, data streams, mappings, templates, pipelines, plugins, queries, and integrations inventoried.
+- [ ] Workload measured across representative cycles with growth projections.
+- [ ] Feature, configuration, quota, network, security, and support limits cross-checked.
+- [ ] Workarounds validated for unsupported plugins or settings.
+- [ ] Sizing and cost estimated across storage, compute, snapshots, egress, and parallel run.
+- [ ] Migration tested on representative data with measured duration, throughput, errors, and size.
+- [ ] Documents, mappings, queries, pipelines, security, and access verified on target.
+- [ ] Final sync, cutover, rollback plans, and owners established.
+- [ ] Snapshot/restore tested and runbooks, dashboards, and alerts updated.
+- [ ] Migration credentials revoked and source retirement approved by system owners.
 
-## 13. Tài liệu tham khảo
+## 13. References
 
-Giới hạn và tính năng của managed service thay đổi theo sản phẩm, region, phiên bản và gói dịch vụ. Luôn mở tài liệu khớp với dịch vụ đích và kiểm tra các trang về quota/limits, compatibility, networking, snapshots và billing tại thời điểm lập kế hoạch.
+Managed service limits and features evolve by product, region, version, and tier. Always consult documentation matching your exact target service and check quota/limits, compatibility, networking, snapshots, and billing pages when planning.
 
 - [Elastic Cloud documentation](https://www.elastic.co/guide/en/cloud/current/index.html)
 - [Elastic Cloud Hosted documentation](https://www.elastic.co/guide/en/cloud/current/ec-overview.html)
@@ -352,4 +352,4 @@ Giới hạn và tính năng của managed service thay đổi theo sản phẩm
 - [Elasticsearch reindex API](https://www.elastic.co/guide/en/elasticsearch/reference/current/docs-reindex.html)
 - [Cross-cluster replication](https://www.elastic.co/guide/en/elasticsearch/reference/current/xpack-ccr.html)
 
-Một migration thành công cần chứng minh ba điều: dịch vụ đích đáp ứng giới hạn và yêu cầu của workload, dữ liệu cùng hành vi nghiệp vụ đã được xác minh, và nhóm vận hành hiểu rõ trách nhiệm mới. Hãy dùng inventory, thử nghiệm đại diện và kế hoạch cutover có thể diễn tập để đưa ra quyết định dựa trên bằng chứng.
+A successful migration proves three things: the target service satisfies workload limits and requirements, data and business behavior are verified, and operations understands its new responsibilities. Use inventories, representative pilots, and rehearsable cutover plans to make evidence-based decisions.

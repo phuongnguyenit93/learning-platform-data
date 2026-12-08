@@ -1,29 +1,29 @@
-# Chọn theo luồng điều khiển của một lời gọi
+# Selecting by Control Flow of a Call
 
-## 1. Bài toán: cùng một phương thức nhưng khác ngữ cảnh gọi
+## 1. The problem: the same method, different calling contexts
 
-Một **pointcut** trong lập trình hướng khía cạnh (Aspect-Oriented Programming — AOP) chọn những **join point** mà một hành vi cắt ngang cần áp dụng. Nhiều pointcut cơ bản chọn theo thông tin tĩnh: tên và chữ ký phương thức, kiểu khai báo, mức truy cập hoặc annotation. Tuy nhiên, đôi khi yêu cầu không nằm ở **phương thức nào**, mà là **phương thức đó được gọi trong luồng xử lý nào**.
+A **pointcut** in Aspect-Oriented Programming (AOP) selects the **join points** where a cross-cutting behavior should apply. Many basic pointcuts select using static information: method name and signature, declaring type, visibility, or annotations. Sometimes, however, the requirement is not **which method**, but **within which processing flow that method is called**.
 
-Ví dụ, ứng dụng có thao tác `reserve()` để giữ tồn kho. Phương thức này có thể chạy ở hai tình huống:
+For example, an application has a `reserve()` operation to hold inventory. This method may run in two situations:
 
-- Được gọi **bên trong một lần xử lý `checkout()`** để hoàn tất đơn hàng.
-- Được gọi **trực tiếp** từ một luồng nghiệp vụ khác, không liên quan đến thanh toán.
+- Called **inside a `checkout()` execution** to complete an order.
+- Called **directly** from another business flow unrelated to payment checkout.
 
-Nếu một chính sách ghi sự kiện chỉ muốn quan sát thao tác giữ kho thuộc quá trình thanh toán, pointcut chọn mọi `reserve()` theo tên sẽ quá rộng. Ta muốn diễn đạt:
+If an event-logging policy wants to observe inventory reservation only during checkout, a pointcut selecting every `reserve()` by name is too broad. We want to express:
 
-> “Chọn join point `reserve()` **khi nó đang nằm trong luồng điều khiển động của một lời gọi `checkout()` đã được chọn**.”
+> “Select the `reserve()` join point **when it lies within the dynamic control flow of a selected `checkout()` call**.”
 
-Đây là ý tưởng của **pointcut theo luồng điều khiển (control-flow pointcut)**. Một nhóm khái niệm phổ biến là `cflow(P)` và `cflowbelow(P)`, trong đó `P` là pointcut xác định **điểm bắt đầu** của phạm vi quan sát. Không phải mọi công cụ AOP đều hỗ trợ các toán tử hay cú pháp này; trong bài, chúng được dùng để giải thích *ngữ nghĩa* trước khi xét giới hạn triển khai.
+This is the idea behind **control-flow pointcuts**. A common pair of concepts is `cflow(P)` and `cflowbelow(P)`, where `P` is a pointcut specifying the **starting point** of the observed scope. Not every AOP tool supports these operators or syntax; in this lesson, they are used to explain *semantics* before examining implementation limits.
 
-## 2. “Luồng điều khiển” là gì?
+## 2. What is “control flow”?
 
-**Luồng điều khiển động** là những gì đang thực sự chạy theo chuỗi gọi và quay về tại thời điểm hiện tại. Nếu `checkout()` gọi `reserve()`, rồi `reserve()` gọi `audit()`, thì trong lúc `audit()` được thực thi đồng bộ, cả `checkout()` và `reserve()` vẫn đang hoạt động phía ngoài.
+**Dynamic control flow** refers to what is actually executing along active call-and-return chains at the current moment. If `checkout()` calls `reserve()`, and `reserve()` calls `audit()`, then while `audit()` runs synchronously, both `checkout()` and `reserve()` are still active on the outside.
 
 ~~~text
 Caller
   |
   v
-checkout()             <- điểm bắt đầu P
+checkout()             <- starting point P
   |
   +--> reserve()
   |      |
@@ -35,35 +35,35 @@ checkout()             <- điểm bắt đầu P
 return
 ~~~
 
-Một lần gọi `audit()` khác từ bên ngoài `checkout()` có thể đi tới **cùng một phương thức**, nhưng không nằm trong luồng điều khiển này.
+Another `audit()` call from outside `checkout()` may reach the **exact same method**, yet it does not lie in this control flow.
 
-Cần phân biệt:
+Distinguish:
 
-| Đặc điểm | Khớp tĩnh theo chữ ký | Khớp động theo luồng điều khiển |
+| Characteristic | Static signature matching | Dynamic control-flow matching |
 | --- | --- | --- |
-| Câu hỏi chính | “Đây là phương thức/điểm nào?” | “Điểm này đang chạy bên trong chuỗi gọi nào?” |
-| Dữ liệu quyết định | Kiểu, tên, modifier, annotation, v.v. | Trạng thái ngăn xếp gọi và điểm bắt đầu đang hoạt động |
-| Hai lần gọi cùng phương thức | Thường có cùng kết quả khi xét điều kiện tĩnh | Có thể một lần khớp, lần còn lại không |
-| Thời điểm đánh giá | Có thể xác định trước ở nhiều trường hợp | Phụ thuộc đường thực thi tại runtime |
-| Chi phí | Có thể tối ưu nhiều thông tin tĩnh | Có thể cần theo dõi hoạt động của luồng thực thi |
-| Mục đích | Chọn nhóm API, lớp và vai trò kỹ thuật | Chọn hành vi khi đang ở trong một tiến trình nghiệp vụ cụ thể |
+| Primary question | “Which method/point is this?” | “Inside which call chain is this point running?” |
+| Deciding data | Type, name, modifiers, annotations, etc. | Call-stack state and active starting point |
+| Two calls to the same method | Usually give the same result for static conditions | One may match while the other does not |
+| Evaluation time | Can be determined ahead of time in many cases | Depends on runtime execution path |
+| Cost | Can heavily optimize static information | May require tracking execution-flow activity |
+| Purpose | Select API groups, classes, and technical roles | Select behavior while inside a specific business process |
 
-Không nên hiểu “luồng điều khiển” như **luồng dữ liệu** hoặc “đồ thị nơi một phương thức *có khả năng* gọi tới phương thức khác”. Đồ thị lời gọi tĩnh cho biết khả năng; cflow quan tâm **lời gọi nào đang diễn ra thật** tại đúng thời điểm join point xuất hiện.
+Do not confuse “control flow” with **data flow** or “a graph showing where one method *might potentially* call another”. Static call graphs indicate possibility; cflow cares about **which calls are actually active** at the exact moment a join point occurs.
 
-## 3. Ngữ nghĩa của `cflow(P)`
+## 3. Semantics of `cflow(P)`
 
-Cho `P` là pointcut chọn những join point đóng vai trò **điểm gốc** của luồng cần theo dõi. Trong mô hình AOP có hỗ trợ khái niệm này:
+Let `P` be a pointcut selecting the join points that act as the **root** of the tracked flow. In an AOP model supporting this concept:
 
-**`cflow(P)` chọn các join point diễn ra trong luồng điều khiển của join point khớp `P`, bao gồm chính điểm khớp `P`.**
+**`cflow(P)` selects join points occurring within the control flow of a join point matching `P`, including the matching point `P` itself.**
 
-Điều đó có nghĩa:
+This means:
 
-1. Khi chưa có join point nào khớp `P` đang hoạt động, một join point bên ngoài không được chọn chỉ vì cùng tên với một lời gọi trong tương lai.
-2. Khi vào join point gốc khớp `P`, gốc đó **nằm trong `cflow(P)`**.
-3. Trong khi gốc chưa kết thúc, các join point xảy ra bên dưới theo luồng gọi đồng bộ có thể thuộc `cflow(P)`.
-4. Khi gốc kết thúc bình thường hoặc rời đi vì ngoại lệ, phạm vi của lần kích hoạt ấy kết thúc; các join point về sau không còn thuộc phạm vi ấy, trừ khi có một gốc khác đang hoạt động.
+1. When no join point matching `P` is active, an outside join point is not selected merely for sharing a name with a future call.
+2. Upon entering a root join point matching `P`, that root **is in `cflow(P)`**.
+3. While the root has not exited, join points occurring below it along synchronous calls can belong to `cflow(P)`.
+4. When the root finishes normally or exits via exception, the scope of that activation ends; subsequent join points no longer belong to that scope unless another root is active.
 
-Ví dụ với `P` là “execution của `checkout()`”:
+Example with `P` as “execution of `checkout()`”:
 
 ~~~text
 POINT checkout              cflow(P) = true
@@ -72,55 +72,55 @@ POINT checkout              cflow(P) = true
   POINT audit               cflow(P) = true
 RETURN FROM checkout
 
-POINT reserve (gọi riêng)  cflow(P) = false
-  POINT audit              cflow(P) = false
+POINT reserve (called alone) cflow(P) = false
+  POINT audit                cflow(P) = false
 ~~~
 
-Sơ đồ nêu ngữ nghĩa khái niệm. Nó không chỉ ra kiểu join point của từng công nghệ; chẳng hạn “method call” có thể được xem là một điểm tại caller, còn “method execution” ở callee.
+The diagram illustrates conceptual semantics. It does not dictate the join point kinds of any particular technology; for example, “method call” may be viewed as a point at the caller, while “method execution” sits at the callee.
 
-Nếu cần quan sát **chỉ các lời gọi `audit()` trong quá trình checkout**, pointcut tổng hợp có thể mô tả:
+If you need to observe **only `audit()` calls during checkout**, the composite pointcut can be described as:
 
 ~~~text
 isAuditJoinPoint AND cflow(checkoutStart)
 ~~~
 
-Ở đây `isAuditJoinPoint` là điều kiện chọn đối tượng cần quan sát, còn `checkoutStart` xác định **phạm vi ngữ cảnh**. Hai vai trò này khác nhau: bỏ điều kiện `isAuditJoinPoint` có thể khiến mọi join point bên trong checkout đều được chọn.
+Here `isAuditJoinPoint` selects the target points to observe, while `checkoutStart` defines the **contextual scope**. These two roles differ: omitting `isAuditJoinPoint` could select every join point inside checkout.
 
-## 4. Khác biệt của `cflowbelow(P)`
+## 4. How `cflowbelow(P)` differs
 
-**`cflowbelow(P)`** mô tả các join point **nằm bên dưới một join point khớp `P` đang hoạt động**, **không bao gồm chính điểm gốc khớp `P` của lần kích hoạt đó**.
+**`cflowbelow(P)`** describes join points **strictly below an active join point matching `P`**, **excluding that activation's root point `P` itself**.
 
-Với `P` chọn lần vào `checkout()` từ bên ngoài:
+With `P` selecting external entries into `checkout()`:
 
-| Join point | `cflow(P)` | `cflowbelow(P)` | Lý do |
+| Join point | `cflow(P)` | `cflowbelow(P)` | Reason |
 | --- | --- | --- | --- |
-| Điểm vào `checkout()` gốc | Có | Không | `cflow` gồm gốc; `cflowbelow` không gồm chính gốc ấy |
-| `reserve()` gọi bên trong `checkout()` | Có | Có | Nằm thấp hơn gốc đang hoạt động |
-| `audit()` gọi sâu từ `reserve()` | Có | Có | Vẫn ở trong ngăn xếp có gốc |
-| `audit()` gọi trực tiếp ngoài checkout | Không | Không | Không có gốc đang hoạt động |
-| `reserve()` sau khi checkout kết thúc | Không | Không | Phạm vi gốc đã kết thúc |
+| Entry into root `checkout()` | Yes | No | `cflow` includes the root; `cflowbelow` excludes that root itself |
+| `reserve()` called inside `checkout()` | Yes | Yes | Lies lower than the active root |
+| `audit()` called deeply from `reserve()` | Yes | Yes | Still on the stack under the root |
+| `audit()` called directly outside checkout | No | No | No active root |
+| `reserve()` after checkout returns | No | No | Root scope has ended |
 
-### 4.1. Vì sao cần loại bỏ điểm gốc?
+### 4.1. Why exclude the root point?
 
-Có những chính sách cần áp dụng **chỉ cho thao tác con** của một tác vụ, không áp dụng trực tiếp lên điểm bắt đầu. Chẳng hạn muốn đo mọi thao tác kho và audit thực hiện *bên dưới checkout* nhưng không tính cả điểm `checkout()` vào một bộ đếm join point. Lúc đó `cflowbelow(P)` diễn đạt đúng hơn `cflow(P)`.
+Some policies apply **only to sub-operations** of a task, not directly to the starting point itself. For instance, you may want to measure all inventory and audit operations performed *below checkout* without counting `checkout()` itself in a join-point counter. In that case `cflowbelow(P)` expresses the intent more accurately than `cflow(P)`.
 
-### 4.2. Đệ quy và nhiều điểm gốc lồng nhau
+### 4.2. Recursion and multiple nested roots
 
-Với đệ quy, `checkout()` có thể gọi một `checkout()` khác khi lần ngoài chưa kết thúc. **Lần `checkout()` bên trong** vẫn là join point khớp `P`, nhưng nó đồng thời **nằm bên dưới gốc khớp `P` phía ngoài**. Vì vậy, trong ngữ nghĩa luồng động, có thể có một join point mang nhãn `P` mà vẫn thuộc `cflowbelow(P)` do đang ở dưới **một gốc khác**.
+With recursion, `checkout()` can call another `checkout()` while the outer one has not finished. The **inner `checkout()`** is still a join point matching `P`, yet it simultaneously **lies below the outer root matching `P`**. Therefore, under dynamic flow semantics, a join point labeled `P` can still belong to `cflowbelow(P)` because it lies under **another root**.
 
-Không nên phát biểu đơn giản rằng “mọi điểm khớp `P` đều bị `cflowbelow(P)` loại trừ” trong mọi trường hợp. Cách diễn đạt chính xác hơn là **loại chính điểm gốc của phạm vi đang xét; những điểm khớp `P` lồng bên trong có thể nằm dưới một gốc ngoài**.
+Do not state overly simply that “every point matching `P` is excluded by `cflowbelow(P)`” in all cases. A more accurate phrasing is **it excludes the root point of the scope being evaluated; nested points matching `P` can lie below an outer root**.
 
-### 4.3. Không coi “below” là một tầng trực tiếp
+### 4.3. Do not treat “below” as one direct level
 
-`cflowbelow(P)` không chỉ chọn lời gọi con trực tiếp. Một join point nằm sâu nhiều tầng (`checkout → reserve → audit → persist`) vẫn có thể khớp vì nó thuộc phần dưới trong cùng luồng điều khiển. Nếu yêu cầu chỉ chọn **callee trực tiếp** của một lời gọi, đó là bài toán khác, không được giải quyết chỉ bằng “below”.
+`cflowbelow(P)` does not select only direct child calls. A join point several layers deep (`checkout → reserve → audit → persist`) can still match because it lies in the lower part of the same control flow. If the requirement is to select only the **immediate callee** of a call, that is a different problem and is not solved by “below” alone.
 
-## 5. Kết hợp pointcut luồng điều khiển với lựa chọn mục tiêu
+## 5. Combining control-flow pointcuts with target selection
 
-Một điểm dễ gây lỗi là chỉ viết quy tắc phạm vi và quên điều kiện chọn đối tượng. Ví dụ mục tiêu:
+A common mistake is writing only the scope rule and forgetting the target selection condition. Example goal:
 
-> “Ghi metrics cho những lần `reserve()` diễn ra khi `checkout()` đang chạy, nhưng không ghi metrics cho mọi phương thức khác của checkout.”
+> “Record metrics for `reserve()` executions occurring while `checkout()` is running, without recording metrics for every other method of checkout.”
 
-Mô tả khái niệm:
+Conceptual description:
 
 ~~~text
 P = execution(checkout(...))
@@ -129,29 +129,29 @@ Q = execution(reserve(...))
 selected = Q AND cflowbelow(P)
 ~~~
 
-Các từ `execution`, `AND` và ký hiệu dấu ba chấm trong sơ đồ là **ký pháp giải thích**, không bảo đảm là cú pháp chung của mọi AOP engine.
+The words `execution`, `AND`, and ellipsis notation in the sketch are **explanatory notation**, not guaranteed common syntax across all AOP engines.
 
-Ý nghĩa: `Q` xác định *loại join point cần can thiệp*; `cflowbelow(P)` xác định *ngữ cảnh cần có tại thời điểm xảy ra*. Nếu `reserve()` chạy từ một đường gọi khác, `Q` vẫn đúng nhưng điều kiện ngữ cảnh sai, nên không được chọn. Nếu một `audit()` chạy trong checkout, ngữ cảnh đúng nhưng `Q` sai, nó cũng không thuộc pointcut tổng hợp này.
+Meaning: `Q` specifies *the kind of join point to advise*; `cflowbelow(P)` specifies *the required context when it occurs*. If `reserve()` runs from another call path, `Q` still matches, yet the context condition is false, so it is not selected. If `audit()` runs inside checkout, the context matches, yet `Q` is false, so it is also excluded from this composite pointcut.
 
-Có thể dùng các phép ghép khác khi cơ chế cho phép:
+Other combinations can be used when supported:
 
-| Mô tả | Kết quả mong muốn |
+| Description | Intended result |
 | --- | --- |
-| `Q AND cflow(P)` | Chọn `Q` khi thuộc luồng của `P`, có thể gồm gốc nếu gốc cũng khớp `Q` |
-| `Q AND cflowbelow(P)` | Chọn `Q` nằm dưới điểm gốc `P` |
-| `Q AND NOT cflow(P)` | Chọn `Q` khi **không** ở trong luồng của `P` |
-| `(Q OR R) AND cflow(P)` | Chọn `Q` hoặc `R` nhưng chỉ trong ngữ cảnh `P` |
-| `Q AND cflow(P) AND inBoundary(B)` | Chọn `Q` trong luồng `P` và phạm vi `B` đã định nghĩa |
+| `Q AND cflow(P)` | Select `Q` while in `P`'s flow, possibly including the root if the root also matches `Q` |
+| `Q AND cflowbelow(P)` | Select `Q` strictly below root `P` |
+| `Q AND NOT cflow(P)` | Select `Q` when **not** in `P`'s flow |
+| `(Q OR R) AND cflow(P)` | Select `Q` or `R`, but only within `P`'s context |
+| `Q AND cflow(P) AND inBoundary(B)` | Select `Q` within `P`'s flow and the defined boundary `B` |
 
-Phủ định rộng `NOT cflow(P)` có thể chọn vô số join point không liên quan. Hãy luôn giới hạn nó bằng bộ chọn mục tiêu như `Q` để quy tắc diễn đạt đúng ý định và tránh overhead.
+A broad negation `NOT cflow(P)` can select countless unrelated join points. Always constrain it with a target selector like `Q` so the rule expresses intent accurately and avoids overhead.
 
-## 6. Ví dụ Java 17+ chạy được: mô phỏng cflow và cflowbelow
+## 6. Runnable Java 17+ example: simulating cflow and cflowbelow
 
-Ví dụ sau dùng **JDK dynamic proxy** và **`ThreadLocal` ghi độ sâu các lần `checkout()` đang hoạt động** để *mô phỏng trực quan* điểm gốc của luồng điều khiển. Đây **không phải engine AOP đầy đủ** và không khẳng định tên `cflow` là một API tích hợp của Java. Nó cho thấy cách một **bộ chọn có ngữ cảnh** thay đổi kết quả ở các lần gọi khác nhau.
+The following example uses a **JDK dynamic proxy** and a **`ThreadLocal` tracking the depth of active `checkout()` calls** to *visually simulate* the root of a control flow. This is **not a full AOP engine** and does not imply `cflow` is a built-in Java API. It demonstrates how a **context-aware selector** changes outcomes across different invocations.
 
-Để mọi lời gọi nội bộ cũng đi qua proxy, `Core` nhận một tham chiếu `calls` trỏ tới interface proxy. Nếu gọi `this.reserve()` trực tiếp, proxy sẽ không quan sát lời gọi ấy. Mô hình này chỉ theo dõi **lời gọi đồng bộ qua proxy trên cùng thread**.
+So that internal calls also pass through the proxy, `Core` receives a `calls` reference pointing to the proxy interface. Calling `this.reserve()` directly would prevent the proxy from observing that call. This model tracks only **synchronous calls through the proxy on the same thread**.
 
-Tạo file `ControlFlowPointcutDemo.java`:
+Create file `ControlFlowPointcutDemo.java`:
 
 ~~~java
 import java.lang.reflect.InvocationTargetException;
@@ -259,14 +259,14 @@ public final class ControlFlowPointcutDemo {
 }
 ~~~
 
-Lệnh biên dịch và chạy:
+Compile and run commands:
 
 ~~~bash
 javac --release 17 -encoding UTF-8 ControlFlowPointcutDemo.java
 java ControlFlowPointcutDemo
 ~~~
 
-Đầu ra chính xác, đã kiểm chứng với Java 17 language target:
+Exact output, verified with Java 17 language target:
 
 ~~~text
 POINT audit cflow=false cflowbelow=false
@@ -298,204 +298,204 @@ POINT audit cflow=false cflowbelow=false
 CORE audit after-error
 ~~~
 
-### 6.1. Giải thích năm đoạn quan trọng
+### 6.1. Explaining five key segments
 
-1. **`audit("outside")`:** không có `checkout()` nào đang hoạt động, nên cả `cflow` lẫn `cflowbelow` đều `false`.
-2. **Điểm `checkout("A-1")`:** đây là gốc vừa được chọn, vì vậy `cflow=true` nhưng `cflowbelow=false`. Bộ đếm độ sâu được tăng trước khi gọi vào target.
-3. **`reserve()` và `audit()` lồng nhau:** khi checkout còn hoạt động, các lời gọi qua proxy nằm **dưới gốc** nên cả hai cờ là `true`. `audit("checkout A-1")` dù được gọi trực tiếp từ checkout cũng thuộc `cflowbelow`.
-4. **`reserve("B-2")` gọi độc lập:** nó có cùng chữ ký với `reserve("A-1")` nhưng không nằm dưới checkout đang hoạt động; vì vậy cờ đều `false`. Đây chính là giá trị của pointcut theo ngữ cảnh.
-5. **`checkout("bad")` có ngoại lệ:** trong `finally`, bộ đếm được phục hồi, sau đó `audit("after-error")` chạy bên ngoài với cả hai cờ `false`. Nếu quên cleanup khi lỗi, lời gọi sau có thể bị nhận nhầm vào luồng cũ.
+1. **`audit("outside")`:** no `checkout()` is active, so both `cflow` and `cflowbelow` are `false`.
+2. **The `checkout("A-1")` point:** this is the newly selected root, so `cflow=true` yet `cflowbelow=false`. The depth counter is incremented before calling the target.
+3. **Nested `reserve()` and `audit()`:** while checkout remains active, calls via the proxy lie **below the root**, so both flags are `true`. Even `audit("checkout A-1")`, called directly from checkout, belongs to `cflowbelow`.
+4. **Standalone `reserve("B-2")`:** it has the same signature as `reserve("A-1")` yet is not under an active checkout; thus both flags are `false`. That is the core value of contextual pointcuts.
+5. **`checkout("bad")` with exception:** in `finally`, the counter is restored, and afterward `audit("after-error")` runs outside with both flags `false`. Forgetting cleanup on error would falsely attach later calls to the old flow.
 
-### 6.2. Vì sao dùng bộ đếm thay vì boolean?
+### 6.2. Why use a counter instead of a boolean?
 
-Nếu `checkout()` gọi lồng một `checkout()` khác, đặt cờ `true` khi vào rồi đặt `false` khi ra sẽ sai: inner checkout kết thúc có thể xóa trạng thái mà outer checkout vẫn đang hoạt động. **Đếm độ sâu** và khôi phục `depthAtEntry` trong `finally` cho phép quản lý phạm vi lồng nhau an toàn hơn.
+If `checkout()` makes a nested call to another `checkout()`, setting a flag to `true` on entry and `false` on exit would be wrong: the inner checkout finishing would clear the state while the outer checkout is still running. **Depth counting** and restoring `depthAtEntry` in `finally` manage nested scopes more safely.
 
-Ví dụ chỉ xét một điểm gốc là `checkout()` và xử lý `cflowbelow` qua `depthAtEntry > 0`. Trong một engine AOP thực, việc khớp điểm gốc, precedence và tính toán các điểm thuộc luồng có thể được thực hiện khác; không xem ví dụ proxy này như đặc tả cho mọi công cụ.
+The example considers only one root `checkout()` and handles `cflowbelow` via `depthAtEntry > 0`. In a real AOP engine, matching roots, precedence, and computing points in flow may be implemented differently; do not treat this proxy example as a specification for all tools.
 
-### 6.3. Những giới hạn của ví dụ
+### 6.3. Limitations of the example
 
-- Chỉ intercept phương thức được gọi qua interface proxy `Operations`.
-- Bộ chọn gốc ở đây so tên `checkout`; ứng dụng thật cần xét chữ ký/overload/annotation để tránh khớp nhầm.
-- Dữ liệu trong `ThreadLocal` thuộc **thread hiện tại**, không tự động theo một tác vụ chuyển thread.
-- Proxy quan sát các điểm vào phương thức, không tự phát hiện constructor, truy cập field, lời gọi trực tiếp tới target hoặc join point được bytecode weaving hỗ trợ sâu hơn.
-- Không có advice tách riêng; chương trình in kết quả lựa chọn tại handler để minh họa semantics. Muốn thực hiện chính sách, kết hợp điều kiện ngữ cảnh với một bộ chọn join point mục tiêu và đặt advice vào đó.
+- Intercepts only methods called through the `Operations` interface proxy.
+- The root selector here compares the name `checkout`; real applications must inspect signatures/overloads/annotations to avoid false matches.
+- Data in `ThreadLocal` belongs to the **current thread** and does not automatically follow tasks switching threads.
+- Proxies observe method entries and do not automatically detect constructors, field accesses, direct calls to targets, or join points supported deeper by bytecode weaving.
+- There is no separate advice; the program prints selection results in the handler to illustrate semantics. To enforce a policy, combine the context condition with a target join point selector and place advice there.
 
-## 7. Khác biệt giữa cflow và đồ thị gọi tĩnh
+## 7. Difference between cflow and static call graphs
 
-Giả sử mã có thể đi theo hai đường:
+Suppose code can follow two paths:
 
 ~~~text
 Path A: checkout() -> reserve() -> audit()
 Path B: adminTask() -> reserve() -> audit()
 ~~~
 
-Nếu chỉ phân tích source hoặc đồ thị gọi, cả hai đường đều có `reserve()` gọi `audit()`. Một pointcut tĩnh chỉ chọn `audit()` sẽ khớp cả hai. Nhưng `cflow(checkout)` **chỉ đúng trên Path A khi một checkout đang thực sự hoạt động**.
+Looking only at source or a call graph, both paths have `reserve()` calling `audit()`. A static pointcut selecting `audit()` matches both. However, `cflow(checkout)` is **true only along Path A while a checkout is actually active**.
 
-Cũng không phải cứ code của `checkout()` từng tạo ra một tác vụ thì những công việc xảy ra sau đó đều nằm dưới stack của checkout. **Nguồn gốc dữ liệu** và **ngăn xếp điều khiển hiện tại** là hai mối quan hệ khác nhau. Muốn theo một request xuyên qua tác vụ bất đồng bộ hoặc hàng đợi, có thể cần correlation ID hoặc context propagation, không thể chỉ dựa vào `cflow` trên một stack đồng bộ.
+Nor does the fact that `checkout()` once created a task mean everything happening later lies on checkout's stack. **Data provenance** and **the current control stack** are two different relationships. To follow a request across async tasks or queues, you may need correlation IDs or context propagation rather than relying solely on `cflow` over a synchronous stack.
 
-Cách tự hỏi giúp chọn đúng phương pháp:
+Questions that help pick the right approach:
 
-- “Một phương thức được khai báo trong class nào?” → pointcut theo metadata tĩnh.
-- “Một phương thức được gọi khi `checkout()` vẫn đang nằm trên đường gọi?” → pointcut theo luồng điều khiển.
-- “Một tác vụ có cùng request ID với checkout ban đầu dù chạy sau, ở thread khác?” → cần theo ngữ cảnh tương quan/phân tán; không mặc định `cflow` đáp ứng.
-- “Một đối số có cùng đối tượng đã xuất hiện trong lời gọi gốc?” → bài toán identity/value flow khác với chỉ theo call stack.
+- “In which class is a method declared?” → static metadata pointcut.
+- “Is a method called while `checkout()` is still on the call path?” → control-flow pointcut.
+- “Does a task share the same request ID as the initial checkout even if run later on another thread?” → needs correlation/distributed context; do not assume `cflow` suffices.
+- “Is an argument the same object that appeared in the root call?” → an identity/value-flow problem distinct from merely tracking the call stack.
 
-## 8. Đệ quy, reentrancy và ngoại lệ
+## 8. Recursion, reentrancy, and exceptions
 
-### 8.1. Đệ quy và sự lồng nhau
+### 8.1. Recursion and nesting
 
-Trong thuật toán đệ quy, điểm gốc `P` có thể được kích hoạt nhiều lần trước khi lần đầu trả về. Nếu dùng một cờ boolean đơn giản, kết thúc một lần bên trong có thể làm mất trạng thái lần ngoài. Cấu trúc stack hoặc **depth counter** là mô hình phù hợp để biểu diễn có bao nhiêu phạm vi gốc đang hoạt động.
+In recursive algorithms, the root `P` can be activated multiple times before the first invocation returns. With a simple boolean flag, an inner completion would wipe out the outer state. A stack or **depth counter** is the right model for representing how many root scopes are active.
 
-**`cflowbelow(P)` không đơn giản là NOT P.** Một lần kích hoạt `P` lồng bên trong có thể vừa thuộc tập `P` vừa nằm dưới lần `P` bên ngoài. Khi viết pointcut cho đệ quy, cần xác định muốn áp dụng trên **mọi cấp** hay chỉ **đỉnh đầu tiên** của call chain.
+**`cflowbelow(P)` is not simply NOT P.** An inner activation of `P` can simultaneously belong to set `P` and lie below an outer `P`. When writing pointcuts for recursion, decide whether you want to apply at **every level** or only the **topmost entry** of the call chain.
 
-### 8.2. Ngoại lệ và cleanup
+### 8.2. Exceptions and cleanup
 
-Khi lời gọi gốc ném ngoại lệ, các khối `finally` dọn trạng thái nên được thực thi trong phạm vi đã đi vào. Nếu cơ chế tự quản lý cflow, ta cần tin vào hợp đồng về kết thúc phạm vi; khi tự mô phỏng như ví dụ, buộc phải đặt cập nhật trạng thái trong `try/finally`.
+When a root call throws an exception, `finally` cleanup blocks should execute for entered scopes. If the mechanism manages cflow itself, you rely on its scope-termination contract; when simulating it as in the example, state updates must live inside `try/finally`.
 
-Lưu ý: việc chính advice ghi sự kiện gây ngoại lệ có thể ảnh hưởng quá trình tháo stack. Nếu mục đích chỉ là đo lường, hãy có chính sách lỗi độc lập cho logging/metrics để không vô tình che ngoại lệ gốc.
+Note: if logging advice itself throws an exception, it can disrupt stack unwinding. When the goal is purely measurement, maintain an independent error policy for logging/metrics so the original exception is not accidentally masked.
 
-### 8.3. Gọi lặp vào cùng target và thứ tự advice
+### 8.3. Repeated calls into the target and advice ordering
 
-Nếu cùng một join point bị bao bởi nhiều advice `around`, mỗi advice có thể gọi `proceed` hoặc đổi đường thực thi. Khi retry, một target có thể chạy nhiều lần dưới cùng một gốc hoặc dưới nhiều gốc khác nhau, tùy vị trí advice retry. Vì vậy, **cflow theo số lần kích hoạt thực tế**, không theo ý định “chỉ thực hiện một lần” của caller.
+If the same join point is wrapped by multiple `around` advices, each may call `proceed` or alter execution paths. With retries, a target may execute multiple times under the same root or under different roots, depending on where retry advice sits. Thus, **cflow tracks actual activations**, not the caller's “execute only once” intent.
 
-Hãy xác minh thứ tự advice và số lần target thực thi khi có cache, retry, kiểm quyền hoặc giao dịch, đặc biệt khi chính sách cắt ngang có tác dụng phụ.
+Verify advice ordering and target execution counts when caches, retries, authorization, or transactions are present—especially when cross-cutting policies have side effects.
 
-## 9. Cflow với bất đồng bộ, thread, coroutine và tác vụ phân tán
+## 9. Cflow with asynchrony, threads, coroutines, and distributed tasks
 
-Luồng điều khiển động của lời gọi đồng bộ thường dựa trên trạng thái call stack tại thời điểm join point xảy ra. Khi chuyển sang **thread khác, callback sau này, event loop hoặc tiến trình khác**, việc giữ nguyên stack đang hoạt động không được bảo đảm. Ví dụ:
+Dynamic control flow of synchronous calls typically rests on call-stack state when the join point occurs. Moving to **another thread, a later callback, an event loop, or another process** does not guarantee keeping the active stack intact. Example:
 
 ~~~text
 Thread A:
 checkout()
   submitAsync(task)
-  return                  <- phạm vi checkout kết thúc
+  return                  <- checkout scope ends
 
-Thread B (về sau):
+Thread B (later):
 task()
   reserve()
   audit()
 ~~~
 
-Ở Thread B, không thể chỉ nhìn tên `reserve()` rồi kết luận `cflow(checkout)` đúng theo call stack của Thread A. Nếu cần tiếp tục theo dõi “cùng thao tác checkout”, hãy xem xét **truyền ngữ cảnh** qua tác vụ: request ID, trace ID hoặc một token đại diện cho workflow, kèm quy tắc vòng đời và cleanup rõ ràng.
+On Thread B, you cannot look at the name `reserve()` and conclude `cflow(checkout)` holds on Thread A's call stack. If you must continue tracking “the same checkout operation”, consider **explicit context propagation** across tasks: request ID, trace ID, or a workflow token, with clear lifecycle and cleanup rules.
 
-Cần phân biệt:
+Distinguish:
 
-| Cơ chế | Theo dõi | Phù hợp khi |
+| Mechanism | Tracks | Appropriate when |
 | --- | --- | --- |
-| Control-flow pointcut | Join point nằm dưới một điểm gốc đang hoạt động | Tác vụ/lời gọi đồng bộ trong đường thực thi có thể quan sát |
-| Thread-local state | Dữ liệu gắn với thread | Cần ngữ cảnh trong thread hiện tại; phải xử lý pool/reuse |
-| Context propagation | Ngữ cảnh chuyển giữa các tác vụ/thread | Tác vụ bất đồng bộ cần giữ correlation |
-| Distributed tracing | Quan hệ các span/trace giữa tiến trình | Theo dõi luồng phân tán qua mạng và dịch vụ |
+| Control-flow pointcut | Join points below an active root | Synchronous calls/tasks within an observable execution path |
+| Thread-local state | Data bound to a thread | Context needed on the current thread; must handle pools/reuse |
+| Context propagation | Context transferred across tasks/threads | Async tasks needing correlation preserved |
+| Distributed tracing | Span/trace relationships across processes | Tracking distributed flows over networks and services |
 
-Các công nghệ AOP khác nhau có thể mở rộng hoặc diễn giải phạm vi theo mô hình riêng. **Không tự suy luận rằng toán tử tên `cflow` tự động truyền qua thread hoặc tiến trình**. Chỉ coi một cơ chế có khả năng đó khi tài liệu và kiểm thử của chính công cụ xác nhận.
+Different AOP technologies may extend or interpret flow scopes in their own models. **Do not assume an operator named `cflow` automatically crosses threads or processes.** Assume that capability only when the specific tool's documentation and tests confirm it.
 
-`ThreadLocal` cũng cần được xóa hoặc khôi phục ở phạm vi phù hợp, đặc biệt với thread pool dùng lại thread. Nếu không, lời gọi không liên quan sau đó có thể bị chọn nhầm.
+`ThreadLocal` must also be cleared or restored at proper boundaries, especially with thread pools reusing threads. Otherwise, subsequent unrelated calls may be wrongly selected.
 
-## 10. Giới hạn theo công nghệ AOP
+## 10. Limitations by AOP technology
 
-### 10.1. Không phải mọi pointcut engine hỗ trợ `cflow`
+### 10.1. Not every pointcut engine supports `cflow`
 
-Có những engine chỉ hỗ trợ khớp chữ ký, annotation hoặc lời gọi qua proxy. Có những engine hỗ trợ điều kiện pointcut động, nhưng không có cú pháp `cflow` hay `cflowbelow`. Một bộ máy weaving có thể có ngôn ngữ pointcut phong phú hơn, tuy nhiên vẫn phải kiểm tra phạm vi join point thực tế.
+Some engines support only signature matching, annotations, or proxy-based invocations. Others support dynamic pointcut conditions without `cflow` or `cflowbelow` syntax. A bytecode weaving engine may offer a richer pointcut language, yet you must still verify actual join-point coverage.
 
-Một phép thử khả năng tối thiểu:
+A minimal capability check:
 
-1. Công cụ có toán tử chọn theo luồng động hay chỉ metadata tĩnh?
-2. Toán tử có hỗ trợ loại join point gốc cần dùng (call/execution) không?
-3. Nó có làm rõ **bao gồm hay loại trừ gốc** không?
-4. Phạm vi weaving có bao gồm tất cả phương thức/lớp cần quan sát không?
-5. Có giới hạn do classloader, module, proxy, lời gọi nội bộ, `private` hoặc `final` không?
-6. Nó có bảo toàn ngữ nghĩa khi exception, recursion, thread switch và nested pointcut không?
-7. Điều kiện runtime được đánh giá thế nào và chi phí ước lượng ra sao?
+1. Does the tool have dynamic flow operators or only static metadata?
+2. Does the operator support the required root join point kind (call/execution)?
+3. Does it clarify **inclusion vs. exclusion of the root**?
+4. Does weaving scope cover all methods/classes needing observation?
+5. Are there limits from classloaders, modules, proxies, self-invocations, `private`, or `final`?
+6. Does it preserve semantics across exceptions, recursion, thread switches, and nested pointcuts?
+7. How are runtime conditions evaluated and what is the estimated cost?
 
-### 10.2. Method call khác method execution
+### 10.2. Method call differs from method execution
 
-Một số mô hình AOP phân biệt:
+Some AOP models distinguish:
 
-- **Call join point:** nơi mã caller thực hiện lời gọi tới phương thức.
-- **Execution join point:** nơi thân phương thức được thực thi ở phía callee.
+- **Call join point:** where caller code issues the call to a method.
+- **Execution join point:** where the method body executes on the callee side.
 
-Điểm được chọn làm gốc `P` sẽ quyết định ranh giới của cflow bắt đầu và kết thúc. Nếu chọn call join point, một số vị trí quanh lệnh gọi có thể nằm trong phạm vi khác với execution join point. Cần chọn điểm gốc phù hợp với ý định quan sát và không tùy tiện coi hai loại tương đương.
+The point chosen as root `P` determines where the cflow boundary begins and ends. Choosing a call join point may place certain surrounding locations in a different scope than an execution join point. Choose the root kind matching your observation intent and do not arbitrarily treat the two as equivalent.
 
-### 10.3. Proxy và lời gọi nội bộ
+### 10.3. Proxies and self-invocation
 
-Proxy thường chỉ quan sát lời gọi **đi qua proxy**. Lời gọi `this.reserve()` bên trong target có thể bỏ qua proxy, khiến lời gọi ấy không tạo join point theo mô hình proxy dù nó xảy ra trên call stack Java. Khi cần quan sát sâu, kiểm tra khả năng của công cụ và đường lời gọi thực; không dùng “cflow có vẻ đúng” để bỏ qua giới hạn can thiệp.
+Proxies typically observe only calls **passing through the proxy**. A call `this.reserve()` inside the target can bypass the proxy, preventing it from creating a proxy-level join point even though it occurs on the Java call stack. When deep observation is needed, verify tool capabilities and real call paths; do not let “cflow seems right” hide interception limits.
 
-Trong ví dụ chạy được, `Core` cố ý gọi `calls.reserve()` và `calls.audit()` qua proxy để ta nhìn được các điểm lồng nhau. Điều này chỉ là kỹ thuật minh họa, không phải yêu cầu thiết kế áp dụng cho mọi codebase.
+In the runnable example, `Core` intentionally calls `calls.reserve()` and `calls.audit()` via the proxy so nested points are visible. That is an illustrative technique, not a design requirement for every codebase.
 
-### 10.4. Chi phí tại runtime
+### 10.4. Runtime overhead
 
-Một pointcut theo metadata tĩnh có thể được quyết định trước ở nhiều trường hợp. Một pointcut theo luồng động thường cần biết “gốc `P` có đang hoạt động hay không”, dẫn đến việc duy trì trạng thái, kiểm tra mỗi join point hoặc thao tác bổ sung khi vào/ra vùng chọn.
+A static-metadata pointcut can often be decided ahead of time. A dynamic control-flow pointcut generally needs to know “is root `P` currently active?”, leading to state maintenance, checks at join points, or extra work upon entering/exiting selected regions.
 
-Chi phí thực phụ thuộc engine, số join point, phương pháp triển khai và tần suất gọi. Không khẳng định `cflow` luôn đắt một mức cố định; thay vào đó, đo overhead thực tế dưới tải đại diện, giới hạn bộ chọn mục tiêu `Q`, và tránh phủ định/điều kiện rộng không cần thiết.
+Actual cost depends on the engine, join point count, implementation approach, and call frequency. Do not assert that `cflow` always carries a fixed high cost; instead, measure actual overhead under representative load, constrain target selector `Q`, and avoid unnecessary broad negations/conditions.
 
-### 10.5. Không che khuất hợp đồng nghiệp vụ
+### 10.5. Do not obscure business contracts
 
-Nếu một chức năng chỉ được phép chạy khi checkout đang hoạt động vì **bất biến nghiệp vụ**, cần cân nhắc biểu diễn bất biến đó trong API và logic nghiệp vụ. Pointcut theo cflow thích hợp hơn cho những **chính sách cắt ngang phụ thuộc ngữ cảnh** như audit/metrics/tracing, không nên biến việc có/không có advice thành cơ chế duy nhất bảo vệ dữ liệu miền nếu ranh giới đó có thể bị bỏ qua.
+If an operation is permitted only during checkout due to a **business invariant**, consider expressing that invariant in the API and business logic. Control-flow pointcuts are better suited for **context-dependent cross-cutting policies** like auditing/metrics/tracing rather than turning advice presence into the sole safeguard for domain data when boundaries might be bypassed.
 
-## 11. Thiết kế một control-flow pointcut có thể bảo trì
+## 11. Designing a maintainable control-flow pointcut
 
-Một quy trình thực hành:
+A practical workflow:
 
-1. **Xác định chính sách:** cần chọn log, metrics hoặc quan sát gì? Viết một câu diễn đạt ngữ cảnh, ví dụ “ghi audit ở thao tác kho chỉ trong quy trình checkout đồng bộ”.
-2. **Chọn gốc `P`:** đây là join point biểu thị rõ “checkout bắt đầu”; phân biệt call/execution và overload, tránh chọn quá rộng vì cùng tên.
-3. **Chọn mục tiêu `Q`:** phương thức hoặc join point nào trong luồng cần advice? `Q` giúp tránh gắn advice vào mọi điểm dưới gốc.
-4. **Quyết định `cflow` hay `cflowbelow`:** có muốn tính cả join point gốc vào tập chọn không?
-5. **Liệt kê đường khớp và đường không khớp:** gọi lồng một tầng, nhiều tầng, độc lập, đệ quy, ném lỗi, tự gọi `this`, bất đồng bộ.
-6. **Xác minh khả năng công cụ:** pointcut theo ngữ cảnh, weaving, proxy, runtime binding, visibility và module/classloader.
-7. **Đo tác dụng phụ:** advice có làm thay đổi kết quả, số lần chạy, ngoại lệ, độ trễ hoặc lượng dữ liệu log không?
-8. **Kiểm thử theo đường chạy thực tế:** kiểm tra cùng một phương thức `reserve` khi được gọi từ checkout và khi được gọi độc lập; xác minh cleanup sau lỗi.
+1. **Define the policy:** what logs, metrics, or observations are needed? Write one sentence stating context, e.g., “audit inventory operations only within synchronous checkout processing”.
+2. **Choose root `P`:** the join point clearly representing “checkout starts”; distinguish call/execution and overloads, avoiding overly broad name matches.
+3. **Choose target `Q`:** which methods or join points inside the flow need advice? `Q` prevents attaching advice to every point below the root.
+4. **Decide `cflow` vs. `cflowbelow`:** should the root join point itself be included in the selected set?
+5. **List matching and non-matching paths:** single-level nesting, multi-level nesting, standalone calls, recursion, thrown errors, `this` self-calls, async work.
+6. **Verify tool capabilities:** contextual pointcuts, weaving, proxies, runtime binding, visibility, and modules/classloaders.
+7. **Measure side effects:** does advice change outcomes, execution counts, exceptions, latency, or log volume?
+8. **Test along real execution paths:** test the same `reserve` method when called from checkout vs. called independently; verify cleanup after errors.
 
-Ví dụ bảng test cho `Q AND cflowbelow(P)` với `P=checkout`, `Q=reserve`:
+Example test table for `Q AND cflowbelow(P)` with `P=checkout`, `Q=reserve`:
 
-| Trường hợp | Kỳ vọng |
+| Scenario | Expectation |
 | --- | --- |
-| `checkout → reserve` trên đường gọi quan sát được | Khớp |
-| `checkout → helper → reserve` nhiều tầng | Khớp |
-| `reserve` gọi độc lập | Không khớp |
-| `reserve` gọi sau khi checkout trả về | Không khớp |
-| `checkout` là điểm gốc nhưng không khớp `reserve` | Không khớp `Q` |
-| `checkout` ném lỗi, sau đó `reserve` gọi độc lập | Không khớp; cleanup phải đúng |
-| Checkout đệ quy | Xác định rõ quan hệ với gốc bên ngoài |
-| `checkout` tạo task chạy trên thread khác | Tùy mô hình công cụ; không tự nhận là cùng cflow |
-| `this.reserve()` bỏ qua proxy | Không kỳ vọng proxy tạo join point cho reserve |
+| `checkout → reserve` on an observable call path | Matches |
+| `checkout → helper → reserve` multi-level | Matches |
+| `reserve` called independently | Does not match |
+| `reserve` called after checkout returns | Does not match |
+| `checkout` is the root but does not match `reserve` | Does not match `Q` |
+| `checkout` throws error, then `reserve` called independently | Does not match; cleanup must be correct |
+| Recursive checkout | Clarify relationship with outer root |
+| `checkout` spawns a task on another thread | Tool-model dependent; do not assume same cflow |
+| `this.reserve()` bypasses proxy | Do not expect proxy to emit join point for reserve |
 
-### Khi một flow có nhiều gốc
+### When a flow has multiple roots
 
-Nếu có hai lần `checkout()` nằm lồng nhau, quy tắc `cflow(checkout)` có thể đúng do **ít nhất một gốc** đang hoạt động. Nếu chính sách yêu cầu chỉ gắn sự kiện với *một* lần checkout cụ thể, boolean/depth không đủ phân biệt danh tính của gốc. Khi đó cần một context token hoặc stack của **định danh tác vụ**, cùng quy tắc truyền/khôi phục ngữ cảnh an toàn.
+If two `checkout()` calls are nested, `cflow(checkout)` can be true because **at least one root** is active. If a policy requires associating events strictly with *one* specific checkout instance, booleans/depths cannot distinguish root identities. You then need a context token or stack of **task identifiers**, along with safe propagation/restoration rules.
 
-Đây là điểm khác nhau giữa kiểm tra **“có nằm trong một checkout?”** và **“nằm trong checkout có ID X?”**. Loại thứ hai đòi hỏi binding ngữ cảnh hoặc chính sách bổ sung ngoài toán tử cflow thuần túy.
+This is the difference between checking **“inside a checkout?”** and **“inside checkout with ID X?”**. The second requires context binding or extra policy beyond pure cflow operators.
 
-## 12. Những lỗi hiểu sai phổ biến
+## 12. Common misconceptions
 
-- **Cho rằng cflow chọn phương thức theo tên:** nó chọn dựa trên trạng thái luồng động; thường cần kết hợp một pointcut mục tiêu theo tên/chữ ký.
-- **Nhầm `cflow` với `cflowbelow`:** thứ nhất tính cả điểm gốc; thứ hai chọn các điểm dưới gốc.
-- **Hiểu `cflowbelow` chỉ chọn con trực tiếp:** nó có thể chọn điểm ở sâu nhiều tầng trong ngăn xếp.
-- **Coi `cflowbelow(P)` là `NOT P`:** đệ quy/lồng nhau cho thấy điều này không đúng.
-- **Nhìn đồ thị source rồi suy ra runtime cflow:** khả năng gọi không chứng minh lời gọi đó đang hoạt động.
-- **Đặt cờ boolean không khôi phục khi lỗi:** trạng thái rò rỉ sang lời gọi sau, đặc biệt nguy hiểm trên thread pool.
-- **Bỏ qua self-invocation hoặc đường gọi trực tiếp:** proxy không quan sát mọi lời gọi của target.
-- **Cho rằng một task bất đồng bộ vẫn nằm trên stack gốc:** cần ngữ cảnh được truyền rõ nếu muốn theo dõi giữa thread.
-- **Dùng `NOT cflow(P)` quá rộng:** có thể áp advice lên cả hệ thống ngoài ý muốn.
-- **Tin mọi công cụ đều có cùng cú pháp cflow:** pointcut model, loại join point và weaving khác nhau.
-- **Đặt nghiệp vụ quan trọng chỉ trong advice có ngữ cảnh:** làm quy tắc miền khó nhìn thấy và dễ bị bỏ qua bởi những đường không được can thiệp.
+- **Thinking cflow selects methods by name:** it selects based on dynamic flow state; it usually must be paired with a target pointcut by name/signature.
+- **Confusing `cflow` with `cflowbelow`:** the first includes the root point; the second selects points below the root.
+- **Thinking `cflowbelow` selects only direct children:** it can select points many levels deep on the stack.
+- **Treating `cflowbelow(P)` as `NOT P`:** recursion/nesting shows this is false.
+- **Reading source call graphs and inferring runtime cflow:** call possibility does not prove that call is currently active.
+- **Setting boolean flags without restoring on error:** state leaks to subsequent calls, especially dangerous on thread pools.
+- **Ignoring self-invocation or direct call paths:** proxies do not observe every call on a target.
+- **Assuming an async task stays on the original stack:** explicit context propagation is required to track across threads.
+- **Using `NOT cflow(P)` too broadly:** can apply advice across the whole system unintentionally.
+- **Believing all tools share identical cflow syntax:** pointcut models, join point kinds, and weaving mechanisms vary.
+- **Placing critical business rules solely in contextual advice:** obscures domain rules and risks bypass on uninstrumented paths.
 
-## 13. Câu hỏi tự kiểm tra
+## 13. Self-check questions
 
-**Câu 1.** `reserve()` được gọi trực tiếp và cũng được gọi từ `checkout()`. Có thể dùng pointcut chỉ theo chữ ký `reserve()` để phân biệt hai tình huống không?  
-**Trả lời:** Không. Chữ ký giống nhau; cần thêm điều kiện ngữ cảnh luồng điều khiển hoặc ngữ cảnh runtime tương đương.
+**Q1.** `reserve()` is called directly and also called from `checkout()`. Can a pointcut based solely on the `reserve()` signature distinguish the two situations?  
+**Answer:** No. The signature is identical; you need a control-flow context condition or equivalent runtime context.
 
-**Câu 2.** Pointcut `P` chọn `checkout()`. Chính điểm gốc này có thuộc `cflow(P)` và `cflowbelow(P)` không?  
-**Trả lời:** Thuộc `cflow(P)`, nhưng không thuộc `cflowbelow(P)` do *chính lần kích hoạt gốc đó*. Nếu một `checkout` khác lồng dưới gốc ngoài, nó có thể thuộc `cflowbelow(P)` nhờ gốc ngoài.
+**Q2.** Pointcut `P` selects `checkout()`. Does this root point itself belong to `cflow(P)` and `cflowbelow(P)`?  
+**Answer:** It belongs to `cflow(P)`, but not `cflowbelow(P)` with respect to *that same root activation*. If another `checkout` is nested beneath an outer root, it can belong to `cflowbelow(P)` via the outer root.
 
-**Câu 3.** Một `audit()` gọi sâu ba tầng dưới checkout có thuộc `cflowbelow(P)` không?  
-**Trả lời:** Có thể có, nếu nó là một join point được công cụ quan sát và luồng gốc vẫn đang hoạt động; “below” không giới hạn một tầng.
+**Q3.** Does an `audit()` called three levels deep under checkout belong to `cflowbelow(P)`?  
+**Answer:** Possibly yes, if it is a tool-observable join point and the root flow is still active; “below” is not limited to one level.
 
-**Câu 4.** Checkout tạo một `CompletableFuture` rồi trả về, còn `reserve()` chạy sau trên thread khác. Có thể mặc định `cflow(checkout)` đúng ở `reserve()` không?  
-**Trả lời:** Không. Call stack động có thể đã kết thúc hoặc khác thread; cần kiểm tra hợp đồng công nghệ và cơ chế truyền ngữ cảnh nếu muốn theo dõi quan hệ tác vụ.
+**Q4.** Checkout creates a `CompletableFuture` and returns, while `reserve()` runs later on another thread. Can we assume `cflow(checkout)` holds at `reserve()`?  
+**Answer:** No. The dynamic call stack may already have ended or reside on a different thread; check tool contracts and context-propagation mechanisms if task correlation is needed.
 
-**Câu 5.** Tại sao trong ví dụ cần `finally` và bộ đếm độ sâu?  
-**Trả lời:** `finally` đảm bảo phục hồi trạng thái trên nhánh lỗi; bộ đếm giữ được các phạm vi gốc lồng nhau mà boolean đơn giản có thể xử lý sai.
+**Q5.** Why are `finally` and a depth counter needed in the example?  
+**Answer:** `finally` guarantees state restoration on error paths; the depth counter preserves nested root scopes that a simple boolean would corrupt.
 
-## 14. Tổng kết
+## 14. Summary
 
-**Pointcut theo luồng điều khiển** lựa chọn join point dựa trên **ngữ cảnh lời gọi đang diễn ra tại runtime**, thay vì chỉ dựa trên chữ ký hoặc vị trí khai báo. Ý tưởng `cflow(P)` gồm điểm gốc khớp `P` và những điểm thuộc luồng thực thi của nó; `cflowbelow(P)` chọn những điểm ở bên dưới gốc. Trong thực tế, cần kết hợp điều kiện chọn mục tiêu, chọn đúng loại join point gốc, bảo toàn trạng thái khi ngoại lệ/đệ quy, và hiểu giới hạn của proxy, weaving, thread cùng tác vụ bất đồng bộ. Kiểm thử cả đường trong luồng và ngoài luồng mới chứng minh advice áp dụng đúng ý định.
+**Control-flow pointcuts** select join points based on **active runtime calling context** rather than solely on signatures or declaration locations. Conceptually, `cflow(P)` includes the root matching `P` and points in its execution flow; `cflowbelow(P)` selects points strictly beneath the root. In practice, combine them with target selection conditions, choose the right root join point kind, preserve state across exceptions/recursion, and understand the limits of proxies, weaving, threads, and async tasks. Testing both in-flow and out-of-flow paths is essential to prove advice applies as intended.

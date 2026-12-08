@@ -1,36 +1,36 @@
-# Biến đổi cây
+# Tree Transformations
 
-Trong quá trình xây dựng một ngôn ngữ miền đặc thù (Domain-Specific Language — DSL), chương trình thường được chuyển từ văn bản hoặc giao diện đồ họa thành một cấu trúc cây để công cụ có thể phân tích và xử lý. Cây này có thể là cây phân tích cú pháp, cây cú pháp trừu tượng (Abstract Syntax Tree — AST), hoặc một mô hình cây đã được bổ sung thông tin kiểu và ngữ nghĩa. **Biến đổi cây** (*tree transformation* hoặc *AST transformation*) là hoạt động tạo ra một cấu trúc cây mới từ cây hiện có theo một quy tắc xác định.
+While building a Domain-Specific Language (DSL), programs are typically converted from text or a graphical interface into a tree structure so tools can analyze and process them. This tree may be a parse tree, an Abstract Syntax Tree (AST), or a tree model augmented with type and semantic info. **Tree transformation** (or **AST transformation**) is the operation of creating a new tree structure from an existing tree according to defined rules.
 
-Biến đổi cây được dùng ở nhiều giai đoạn của pipeline DSL: chuẩn hóa cú pháp, mở rộng cú pháp rút gọn, kiểm tra và làm rõ cấu trúc, hạ cấp về một mô hình đơn giản hơn, tối ưu biểu thức, bổ sung thông tin phục vụ thực thi hoặc chuyển chương trình sang dạng trung gian và mã đích. Mỗi biến đổi cần có mục tiêu rõ ràng và phải giữ đúng ý nghĩa của chương trình theo ngữ nghĩa DSL.
+Tree transformations are used across many stages of a DSL pipeline: normalizing syntax, expanding shorthand syntax, validating and clarifying structure, lowering to a simpler model, optimizing expressions, augmenting info for execution, or translating the program into an intermediate form and target code. Each transformation must have a clear goal and preserve program meaning under the DSL's semantics.
 
-Ví dụ, DSL cho phép người dùng viết:
+For example, a DSL lets users write:
 
 ~~~text
 unless order.isCancelled then approveOrder;
 ~~~
 
-Đây là cú pháp rút gọn tương đương với:
+This is shorthand syntax equivalent to:
 
 ~~~text
 if not order.isCancelled then approveOrder;
 ~~~
 
-Một phép biến đổi *desugaring* có thể thay nút `UnlessRule` bằng nút `ConditionalRule` có điều kiện `Not(PropertyAccess(order, isCancelled))`. Sau biến đổi, các bước kiểm tra và thực thi chỉ cần xử lý một dạng điều kiện chuẩn.
+A *desugaring* transformation can replace the `UnlessRule` node with a `ConditionalRule` node having the condition `Not(PropertyAccess(order, isCancelled))`. After the transformation, validation and execution steps only need to handle one canonical conditional form.
 
-## 1. Cây cú pháp và nhu cầu biến đổi
+## 1. Syntax Trees and the Need for Transformation
 
-### Cây biểu diễn chương trình
+### Trees Represent Programs
 
-Một DSL dạng văn bản thường đi qua các bước phân tích từ vựng và cú pháp để tạo cây. Với DSL đồ họa, công cụ có thể tạo cây từ các khối, nút và kết nối trên giao diện. Cấu trúc cây thể hiện các thành phần và quan hệ cha–con của chương trình.
+A text-based DSL typically passes through lexical and syntactic analysis to build a tree. For a graphical DSL, tools can build a tree from blocks, nodes, and connections in the UI. The tree structure expresses components and parent–child relationships of the program.
 
-Ví dụ biểu thức:
+For example, the expression:
 
 ~~~text
 total + tax * rate
 ~~~
 
-có thể được biểu diễn thành AST:
+can be represented as an AST:
 
 ~~~text
 Add
@@ -40,84 +40,84 @@ Add
     └── Name(rate)
 ~~~
 
-Cấu trúc này cho biết phép nhân nằm trong vế phải của phép cộng. Một công cụ có thể duyệt cây để kiểm tra kiểu, tính toán hằng, sinh mã hoặc chuyển biểu thức sang dạng khác.
+This structure indicates multiplication sits on the right side of addition. A tool can traverse the tree to type-check, fold constants, generate code, or convert the expression into another form.
 
-### Biến đổi cây là gì?
+### What Is Tree Transformation?
 
-Biến đổi cây là thao tác nhận một cây hoặc một nút cây làm đầu vào, áp dụng một hoặc nhiều quy tắc, rồi tạo ra cây kết quả. Tùy mục đích, phép biến đổi có thể:
+Tree transformation is an operation taking a tree or tree node as input, applying one or more rules, and producing a result tree. Depending on purpose, a transformation can:
 
-- Thay một nút bằng nút khác.
-- Thay đổi một thuộc tính hoặc giá trị literal.
-- Thêm, xóa, sắp xếp lại hoặc gộp các nút con.
-- Thay một cấu trúc phức tạp bằng cấu trúc đơn giản hơn.
-- Mở rộng cú pháp rút gọn thành các cấu trúc chuẩn.
-- Chuyển cây từ mô hình trừu tượng này sang mô hình trung gian khác.
+- Replace one node with another node.
+- Modify an attribute or literal value.
+- Add, remove, reorder, or merge child nodes.
+- Replace a complex construct with a simpler construct.
+- Expand shorthand syntax into canonical structures.
+- Convert a tree from one abstract model to another intermediate model.
 
-Một phép biến đổi có thể chỉ tác động đến một phần cây hoặc tạo lại toàn bộ cây. Kết quả có thể cùng loại AST với đầu vào, hoặc thuộc một mô hình cây khác phù hợp với giai đoạn tiếp theo.
+A transformation may affect only part of a tree or rebuild the entire tree. The result can be the same AST type as the input, or belong to a different tree model suited for the next stage.
 
-### Phân biệt biến đổi cây với duyệt cây
+### Distinguishing Tree Transformation from Tree Traversal
 
-**Duyệt cây** (*tree traversal*) là quá trình đi qua các nút theo một thứ tự nhất định. **Biến đổi cây** sử dụng việc duyệt để tìm và thay đổi cấu trúc. Một lượt duyệt có thể chỉ thu thập thông tin, chẳng hạn đếm số nút hoặc tìm định danh; nó chưa chắc tạo cây mới.
+**Tree traversal** is the process of visiting nodes in a defined order. **Tree transformation** uses traversal to locate and alter structure. A traversal pass may only gather information, such as counting nodes or finding identifiers; it does not necessarily create a new tree.
 
-Ví dụ:
+For example:
 
-- Duyệt để đếm số lần dùng `order.total`: thao tác phân tích, không nhất thiết thay đổi cây.
-- Duyệt để thay `2 + 3` bằng `5`: thao tác biến đổi cây.
-- Duyệt để gắn kiểu `Money` cho biểu thức: có thể là cập nhật metadata hoặc tạo cây đã phân giải, tùy thiết kế.
+- Traversing to count occurrences of `order.total`: an analysis operation, not necessarily altering the tree.
+- Traversing to replace `2 + 3` with `5`: a tree transformation operation.
+- Traversing to attach type `Money` to an expression: could be updating metadata or building a resolved tree, depending on design.
 
-Phân biệt hai hoạt động này giúp API rõ ràng: visitor thường dùng để quan sát hoặc tính kết quả; transformer thường dùng để tạo cấu trúc mới.
+Distinguishing these two activities keeps APIs clear: visitors are usually used to observe or compute results; transformers are used to build new structures.
 
-## 2. Vì sao DSL cần biến đổi cây?
+## 2. Why Do DSLs Need Tree Transformations?
 
-Biến đổi cây không chỉ là kỹ thuật tối ưu. Nó là cơ chế quan trọng để tổ chức ngữ nghĩa và tách cách người dùng viết chương trình khỏi cách hệ thống xử lý chương trình.
+Tree transformation is not merely an optimization technique. It is a key mechanism for organizing semantics and separating how users write programs from how the system executes programs.
 
-### Chuẩn hóa nhiều cách viết
+### Normalizing Multiple Ways of Writing
 
-Một DSL có thể hỗ trợ nhiều cú pháp tương đương để người dùng dễ viết. Ví dụ, `isPaid` có thể là cú pháp rút gọn cho `payment.status == ACCEPTED`. Parser hoặc một pass chuẩn hóa có thể chuyển các dạng này về một biểu diễn chung.
+A DSL may support multiple equivalent syntaxes for user convenience. For instance, `isPaid` can be shorthand for `payment.status == ACCEPTED`. The parser or a normalization pass can translate these forms into one common representation.
 
-### Mở rộng cú pháp thuận tiện
+### Expanding Convenient Syntax
 
-Các cấu trúc như `unless`, `between`, `within`, `for each` hoặc biểu thức miền đặc thù có thể được chuyển thành những cấu trúc cơ bản hơn. Người dùng có cú pháp giàu ý nghĩa; trình thực thi chỉ cần hỗ trợ một tập cấu trúc cốt lõi.
+Constructs such as `unless`, `between`, `within`, `for each`, or domain-specific expressions can be translated into more fundamental constructs. Users get expressive syntax; the runtime only needs to support a core set of constructs.
 
-### Tách mô hình cấp cao và cấp thấp
+### Separating High-Level and Low-Level Models
 
-Mô hình cấp cao thường gần với thuật ngữ nghiệp vụ, chẳng hạn `ReserveInventory` hoặc `ApproveOrder`. Khi hạ cấp (*lowering*), các nút này có thể được chuyển thành lời gọi dịch vụ, điều kiện, thao tác dữ liệu hoặc cấu trúc điều khiển cụ thể.
+High-level models are usually close to business terms, such as `ReserveInventory` or `ApproveOrder`. During *lowering*, these nodes can be converted into service calls, conditions, data operations, or specific control structures.
 
-### Tối ưu chương trình
+### Optimizing Programs
 
-Biến đổi có thể rút gọn biểu thức, loại bỏ phép tính thừa, hợp nhất điều kiện hoặc tạo cấu trúc thuận lợi cho trình thực thi. Ví dụ, `x * 1` có thể được rút gọn thành `x` nếu kiểu và ngữ nghĩa phép nhân cho phép.
+Transformations can simplify expressions, eliminate redundant computations, merge conditions, or create structures favorable to the runtime. For example, `x * 1` can be simplified to `x` if types and multiplication semantics permit.
 
-### Tạo mã cho nền tảng đích
+### Generating Code for Target Platforms
 
-Một DSL có thể chạy trên nhiều nền tảng. Các pass biến đổi AST thành mô hình trung gian hoặc cây của nền tảng đích, sau đó trình sinh mã chuyển cây đó thành Java, SQL, cấu hình workflow hoặc định dạng khác.
+A DSL may run on multiple platforms. Passes transform the AST into an intermediate model or target-platform tree, and then a code generator translates that tree into Java, SQL, workflow configuration, or another format.
 
-### Bổ sung thông tin phục vụ công cụ
+### Augmenting Information for Tooling
 
-Một pass có thể gắn kiểu, tham chiếu đã phân giải, metadata, thông tin kiểm toán hoặc vị trí nguồn vào các nút. Đây là dạng làm giàu mô hình (*model enrichment*). Có hệ thống xem đây là biến đổi cây; hệ thống khác giữ AST bất biến và lưu kết quả trong các bảng phụ trợ.
+A pass can attach types, resolved references, metadata, audit info, or source locations to nodes. This is a form of *model enrichment*. Some systems treat this as a tree transformation; others keep the AST immutable and store results in auxiliary tables.
 
-## 3. Các loại biến đổi cây thường gặp
+## 3. Common Kinds of Tree Transformations
 
-| Loại biến đổi | Mục đích | Ví dụ |
+| Transformation kind | Purpose | Example |
 |---|---|---|
-| Desugaring | Mở rộng cú pháp rút gọn thành cấu trúc cơ bản. | `unless c then a` thành `if not c then a`. |
-| Normalization | Đưa các cách biểu diễn tương đương về dạng chuẩn. | Chuẩn hóa alias trạng thái hoặc biểu thức điều kiện. |
-| Constant folding | Tính trước biểu thức chỉ chứa hằng. | `2 + 3` thành `5`. |
-| Simplification | Loại bỏ thành phần dư thừa theo quy tắc an toàn. | `x and true` thành `x`. |
-| Lowering | Chuyển cấu trúc cấp cao thành cấu trúc cấp thấp hơn. | `ReserveInventory(order)` thành kiểm tra tồn và lời gọi kho. |
-| Inlining | Thay lời gọi hoặc tham chiếu bằng nội dung tương ứng. | Mở rộng macro hoặc quy tắc dùng chung. |
-| Dead-code elimination | Loại bỏ cấu trúc không thể ảnh hưởng kết quả. | Xóa nhánh `if false` nếu không có tác dụng phụ. |
-| Instrumentation | Bổ sung thao tác theo dõi hoặc kiểm toán. | Chèn ghi log trước và sau một hành động. |
-| Code generation preparation | Chuyển AST sang mô hình thuận tiện cho backend. | Chuyển biểu thức miền thành biểu thức của IR. |
+| Desugaring | Expand shorthand syntax into core structures. | `unless c then a` into `if not c then a`. |
+| Normalization | Bring equivalent representations into canonical form. | Normalize status aliases or condition expressions. |
+| Constant folding | Pre-compute expressions containing only constants. | `2 + 3` into `5`. |
+| Simplification | Remove redundant components via safe rules. | `x and true` into `x`. |
+| Lowering | Convert high-level structures into lower-level ones. | `ReserveInventory(order)` into stock check and warehouse call. |
+| Inlining | Replace calls or references with corresponding content. | Expand macros or shared rules. |
+| Dead-code elimination | Remove constructs that cannot affect results. | Delete `if false` branch if side-effect-free. |
+| Instrumentation | Add monitoring or audit operations. | Insert logging before and after an action. |
+| Code generation preparation | Convert AST into a model convenient for the backend. | Convert domain expressions into IR expressions. |
 
-Không phải mọi pass đều nên gộp vào một bước. Tách các mục tiêu độc lập giúp dễ kiểm tra, đo hiệu năng và xác định lỗi phát sinh ở giai đoạn nào.
+Not every pass should be merged into a single step. Separating independent goals makes testing, benchmarking, and pinpointing where errors arise easier.
 
-## 4. Các chiến lược duyệt cây
+## 4. Tree Traversal Strategies
 
-Để biến đổi cây, công cụ phải quyết định thứ tự đi qua các nút. Thứ tự này có thể ảnh hưởng đến kết quả, nhất là khi phép biến đổi của nút cha phụ thuộc vào kết quả đã biến đổi của nút con.
+To transform a tree, the tool must decide the order in which to visit nodes. This order can affect the result, especially when transforming a parent node depends on the already-transformed results of child nodes.
 
-### Pre-order: duyệt từ cha xuống con
+### Pre-order: Top-Down Traversal
 
-Pre-order xử lý nút hiện tại trước, sau đó mới đi xuống các nút con.
+Pre-order processes the current node first, then descends to child nodes.
 
 ~~~text
 visit(node):
@@ -126,13 +126,13 @@ visit(node):
         visit(child)
 ~~~
 
-Chiến lược này phù hợp khi cần quyết định có thay thế toàn bộ một nhánh trước khi đi sâu hay không, hoặc khi thông tin từ nút cha xác định ngữ cảnh của các nút con.
+This strategy suits cases where you must decide whether to replace an entire branch before descending, or when info from a parent node sets the context for child nodes.
 
-Ví dụ, nếu gặp nút `UnlessRule`, transformer có thể thay toàn bộ nút bằng cấu trúc `ConditionalRule` rồi tiếp tục biến đổi cây mới. Tuy nhiên, cần xác định rõ liệu các nút con mới có được duyệt trong cùng pass hay được xử lý ở pass kế tiếp.
+For example, upon encountering an `UnlessRule` node, the transformer can replace the entire node with a `ConditionalRule` structure and then continue transforming the new tree. However, it must be clearly specified whether newly created child nodes are traversed in the same pass or handled in the next pass.
 
-### Post-order: duyệt từ con lên cha
+### Post-order: Bottom-Up Traversal
 
-Post-order xử lý các nút con trước, sau đó mới xử lý nút cha.
+Post-order processes child nodes first, then processes the parent node.
 
 ~~~text
 visit(node):
@@ -141,9 +141,9 @@ visit(node):
     process(node)
 ~~~
 
-Chiến lược này phù hợp với constant folding và simplification. Khi xử lý nút `Add`, các biểu thức con đã được biến đổi nên công cụ có thể biết liệu cả hai vế đã trở thành literal hay chưa.
+This strategy suits constant folding and simplification. When processing an `Add` node, subexpressions have already been transformed, so the tool knows whether both sides have become literals.
 
-Ví dụ:
+For example:
 
 ~~~text
 Add
@@ -153,23 +153,23 @@ Add
     └── Number(4)
 ~~~
 
-Sau khi biến đổi nút con, cây có thể trở thành:
+After transforming child nodes, the tree can become:
 
 ~~~text
 Add(Number(2), Number(12))
 ~~~
 
-Sau đó nút cha được rút gọn thành `Number(14)`.
+Then the parent node simplifies to `Number(14)`.
 
-### Duyệt theo chiều rộng (breadth-first)
+### Breadth-First Traversal
 
-Breadth-first xử lý các nút theo từng tầng: gốc, các con trực tiếp, rồi đến các tầng sâu hơn. Nó hữu ích khi cần phân tích cấu trúc theo mức, tìm nút gần gốc nhất hoặc xử lý các phần tử cùng cấp. Tuy nhiên, với nhiều phép biến đổi đệ quy phụ thuộc kết quả con, post-order thường tự nhiên hơn.
+Breadth-first processes nodes level by level: root, direct children, then deeper layers. It is useful when analyzing structure by depth, finding the node closest to the root, or processing sibling elements together. However, for many recursive transformations depending on child results, post-order is usually more natural.
 
-### Duyệt có chọn lọc
+### Selective Traversal
 
-Không phải pass nào cũng cần đi qua mọi loại nút. Một transformer có thể chỉ xử lý biểu thức, chỉ xử lý khai báo, hoặc bỏ qua các nhánh đã được đánh dấu là không cần phân tích. Duyệt có chọn lọc giúp giảm công việc và thể hiện rõ phạm vi của pass.
+Not every pass needs to visit every node kind. A transformer might process only expressions, only declarations, or skip branches marked as not needing analysis. Selective traversal reduces work and makes the pass's scope explicit.
 
-### Sơ đồ thứ tự duyệt
+### Traversal Order Diagram
 
 ~~~mermaid
 flowchart TD
@@ -180,17 +180,17 @@ flowchart TD
     C --> F[Leaf B1]
 ~~~
 
-Với cây trên, pre-order thăm `Root, Child A, Leaf A1, Leaf A2, Child B, Leaf B1`; post-order thăm `Leaf A1, Leaf A2, Child A, Leaf B1, Child B, Root`; breadth-first thăm `Root, Child A, Child B, Leaf A1, Leaf A2, Leaf B1`.
+For the tree above, pre-order visits `Root, Child A, Leaf A1, Leaf A2, Child B, Leaf B1`; post-order visits `Leaf A1, Leaf A2, Child A, Leaf B1, Child B, Root`; breadth-first visits `Root, Child A, Child B, Leaf A1, Leaf A2, Leaf B1`.
 
-## 5. Visitor và Transformer
+## 5. Visitor and Transformer
 
-Visitor và Transformer là hai mẫu thiết kế thường dùng để tổ chức thao tác trên AST.
+Visitor and Transformer are two design patterns commonly used to organize operations on ASTs.
 
-### Visitor: duyệt và thu thập kết quả
+### Visitor: Traversing and Collecting Results
 
-Visitor thường định nghĩa một phương thức cho từng loại nút. Nó cho phép thêm các thao tác như kiểm tra, in cây, đếm phần tử hoặc phân tích mà không cần đặt tất cả logic vào các lớp AST.
+A Visitor typically defines a method for each node kind. It allows adding operations like checking, printing trees, counting elements, or analyzing without placing all logic inside AST classes.
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ~~~java
 interface ExprVisitor<R> {
@@ -204,13 +204,13 @@ interface Expr {
 }
 ~~~
 
-Một visitor tính giá trị biểu thức có thể trả về `BigDecimal`; visitor in cây có thể trả về `String`; visitor đếm nút có thể trả về `Integer`.
+An evaluation visitor can return `BigDecimal`; a tree-printing visitor can return `String`; a node-counting visitor can return `Integer`.
 
-Visitor không nhất thiết tạo cây mới. Nó có thể chỉ đọc cấu trúc và trả về kết quả tổng hợp.
+A Visitor does not necessarily create a new tree. It can simply read structure and return an aggregated result.
 
-### Transformer: tạo cấu trúc mới
+### Transformer: Creating New Structures
 
-Transformer thường trả về một nút hoặc cây mới. Mỗi phương thức nhận một nút, biến đổi các nút con rồi quyết định giữ nguyên hay tạo nút thay thế.
+A Transformer usually returns a new node or tree. Each method takes a node, transforms child nodes, and decides whether to keep the original or create a replacement node.
 
 ~~~java
 interface ExprTransformer {
@@ -220,24 +220,24 @@ interface ExprTransformer {
 }
 ~~~
 
-Với AST bất biến, transformer tạo nút mới khi có thay đổi. Nếu cây con không đổi, nó có thể tái sử dụng nút cũ. Cách làm này giảm việc cấp phát không cần thiết và giữ được cấu trúc chia sẻ.
+With an immutable AST, the transformer creates new nodes when changes occur. If a subtree is unchanged, it can reuse the old node. This reduces unnecessary allocations and preserves shared structure.
 
-### So sánh
+### Comparison
 
-| Tiêu chí | Visitor | Transformer |
+| Criterion | Visitor | Transformer |
 |---|---|---|
-| Mục tiêu | Quan sát, phân tích hoặc tính kết quả trên cây. | Tạo cây mới hoặc thay đổi cấu trúc cây. |
-| Giá trị trả về | Có thể là số liệu, kết quả kiểm tra, chuỗi hoặc không có. | Thường là nút hoặc cây sau biến đổi. |
-| Thay đổi AST | Thường không. | Có. |
-| Ví dụ | Đếm biểu thức, kiểm tra tên, in cây. | Desugaring, constant folding, lowering. |
+| Goal | Observe, analyze, or compute results on the tree. | Create a new tree or modify tree structure. |
+| Return value | Can be metrics, check results, strings, or void. | Usually the transformed node or tree. |
+| Modifies AST | Usually no. | Yes. |
+| Example | Counting expressions, checking names, printing trees. | Desugaring, constant folding, lowering. |
 
-Một số thư viện gọi cả hai là visitor và dùng kiểu trả về để biểu diễn biến đổi. Điều quan trọng là hợp đồng của API phải nói rõ phương thức có tạo cấu trúc mới hay chỉ quan sát.
+Some libraries call both visitors and use return types to express transformations. What matters is that the API contract states clearly whether methods build new structure or merely observe.
 
-## 6. Quy tắc viết lại cây (tree rewriting)
+## 6. Tree Rewriting Rules
 
-Biến đổi cây thường được diễn đạt bằng các quy tắc viết lại (*rewrite rules*). Mỗi quy tắc xác định một mẫu cấu trúc cần tìm và cấu trúc thay thế.
+Tree transformations are often expressed using *rewrite rules*. Each rule defines a structural pattern to match and a replacement structure.
 
-Ví dụ:
+For example:
 
 ~~~text
 Add(Number(a), Number(b))  -> Number(a + b)
@@ -246,32 +246,32 @@ And(x, Boolean(true))       -> x
 Not(Not(x))                 -> x
 ~~~
 
-Vế trái là mẫu cần khớp; vế phải là cấu trúc thay thế. Các biến như `a`, `b`, `x` đại diện cho các nút hoặc giá trị phù hợp.
+The left-hand side is the pattern to match; the right-hand side is the replacement structure. Variables such as `a`, `b`, `x` represent matching nodes or values.
 
-### Khớp mẫu
+### Pattern Matching
 
-Một quy tắc chỉ áp dụng khi nút hiện tại có cấu trúc tương ứng. Ví dụ, quy tắc `Add(Number(a), Number(b))` chỉ khớp khi cả hai con trực tiếp của `Add` là số literal. Nó không khớp với `Add(Name(x), Number(2))`.
+A rule applies only when the current node has a matching structure. For instance, the rule `Add(Number(a), Number(b))` matches only when both direct children of `Add` are numeric literals. It does not match `Add(Name(x), Number(2))`.
 
-Khớp mẫu có thể xét thêm kiểu và metadata. Chẳng hạn, `Multiply(x, Number(1)) -> x` chỉ an toàn nếu `1` là đơn vị nhân của kiểu dữ liệu đang xét và phép nhân không có tác dụng phụ.
+Pattern matching can also consider types and metadata. For example, `Multiply(x, Number(1)) -> x` is safe only if `1` is the multiplicative identity of the data type in question and multiplication has no side effects.
 
-### Điều kiện áp dụng (side condition)
+### Side Conditions
 
-Một rewrite rule có thể cần điều kiện bổ sung. Ví dụ, phép cộng hai literal tiền chỉ được gộp khi cùng loại tiền:
+A rewrite rule may require extra conditions. For instance, adding two money literals can only be merged when they share the same currency:
 
 ~~~text
 Add(Money(a, USD), Money(b, USD))
     -> Money(a + b, USD)
 ~~~
 
-Nếu hai giá trị khác đơn vị tiền tệ, quy tắc không được áp dụng trừ khi DSL có quy định chuyển đổi tỷ giá. Side condition ngăn phép biến đổi làm mất ý nghĩa miền.
+If the two values have different currencies, the rule must not apply unless the DSL specifies exchange rate conversion. Side conditions prevent transformations from breaking domain meaning.
 
-### Một quy tắc có thể áp dụng ở nhiều vị trí
+### A Rule Can Match at Multiple Locations
 
-Với cây lớn, quy tắc có thể khớp ở nút gốc hoặc ở bất kỳ nút con nào. Một chiến lược rewrite cần xác định thứ tự tìm vị trí và thứ tự áp dụng quy tắc. Ví dụ, nếu cả `Not(Not(x))` và `Not(Boolean(true))` đều có thể được rút gọn, thứ tự áp dụng có thể ảnh hưởng đến số lượt cần thiết, dù kết quả cuối cùng có thể giống nhau.
+In a large tree, a rule can match at the root or any child node. A rewrite strategy must define the order of finding match sites and applying rules. For example, if both `Not(Not(x))` and `Not(Boolean(true))` can be simplified, application order may affect the number of passes required, even if the final result is the same.
 
-## 7. Ví dụ biến đổi AST bằng Java
+## 7. Java Example of AST Transformation
 
-Giả sử DSL hỗ trợ biểu thức số học đơn giản. AST được mô hình hóa bằng các kiểu bất biến:
+Suppose a DSL supports simple arithmetic expressions. The AST is modeled with immutable types:
 
 ~~~java
 import java.math.BigDecimal;
@@ -288,9 +288,9 @@ record AddExpr(Expr left, Expr right) implements Expr {}
 record MultiplyExpr(Expr left, Expr right) implements Expr {}
 ~~~
 
-### Transformer tính hằng
+### Constant-Folding Transformer
 
-Một transformer post-order có thể biến đổi các con trước, sau đó xử lý nút cha:
+A post-order transformer can transform children first, then handle the parent node:
 
 ~~~java
 final class ConstantFolder {
@@ -330,9 +330,9 @@ final class ConstantFolder {
 }
 ~~~
 
-Đây là ví dụ minh họa cho Java hiện đại có hỗ trợ pattern matching trong `switch`; cú pháp cụ thể phụ thuộc phiên bản Java. Trong triển khai thực tế, nhánh `left == right` không cần thiết cho phép cộng ở ví dụ này và có thể bỏ; transformer chỉ nên giữ logic phục vụ quy tắc đã định nghĩa. Khi cây có vị trí nguồn hoặc kiểu đã phân giải, các thông tin đó cũng cần được giữ hoặc tính lại theo chính sách của pass.
+This is an illustrative example for modern Java supporting pattern matching in `switch`; exact syntax depends on the Java version. In a real implementation, the `left == right` branch is unnecessary for addition in this example and can be omitted; the transformer should retain only logic serving defined rules. When the tree carries source locations or resolved types, that info must also be preserved or recomputed per pass policy.
 
-Đầu vào:
+Input:
 
 ~~~text
 Add(
@@ -341,17 +341,17 @@ Add(
 )
 ~~~
 
-Kết quả sau post-order constant folding:
+Result after post-order constant folding:
 
 ~~~text
 Number(14)
 ~~~
 
-Các nút `Multiply` được xử lý trước, tạo `Number(12)`. Sau đó nút `Add` nhận hai literal `2` và `12`, rồi tạo `Number(14)`.
+The `Multiply` nodes are processed first, creating `Number(12)`. Then the `Add` node receives literals `2` and `12`, producing `Number(14)`.
 
-### Transformer giữ lại nhánh không đổi
+### Transformer Retaining Unchanged Branches
 
-Với AST bất biến, có thể tạo lại nút chỉ khi một trong các con đã thay đổi:
+With an immutable AST, a node can be recreated only when one of its children changed:
 
 ~~~java
 private Expr transformAdd(AddExpr add) {
@@ -366,21 +366,21 @@ private Expr transformAdd(AddExpr add) {
 }
 ~~~
 
-Cách này cho phép chia sẻ lại các nút không đổi. So sánh bằng tham chiếu chỉ phù hợp nếu transformer giữ lại đúng đối tượng cũ khi không có thay đổi. Với mô hình có equality theo giá trị, cần cân nhắc chi phí so sánh và cách nhận biết thay đổi.
+This enables sharing unchanged nodes. Reference comparison is suitable only if the transformer returns the exact old object when no change occurred. For models with value-based equality, comparison costs and change-detection strategies should be considered.
 
-## 8. Desugaring: mở rộng cú pháp rút gọn
+## 8. Desugaring: Expanding Shorthand Syntax
 
-Desugaring là phép biến đổi một cấu trúc cú pháp thuận tiện hoặc giàu ý nghĩa thành một cấu trúc cơ bản hơn mà DSL đã định nghĩa ngữ nghĩa rõ ràng.
+Desugaring is transforming a convenient or expressive syntactic construct into a simpler core construct whose semantics the DSL has clearly defined.
 
-### Ví dụ `unless`
+### Example: `unless`
 
-DSL cho phép:
+The DSL allows:
 
 ~~~text
 unless order.isCancelled then approveOrder;
 ~~~
 
-AST trước biến đổi:
+AST before transformation:
 
 ~~~text
 UnlessRule
@@ -388,7 +388,7 @@ UnlessRule
 └── action: ActionCall(approveOrder)
 ~~~
 
-AST sau desugaring:
+AST after desugaring:
 
 ~~~text
 ConditionalRule
@@ -396,23 +396,23 @@ ConditionalRule
 └── action: ActionCall(approveOrder)
 ~~~
 
-Sau pass này, các bước kiểm tra và thực thi không cần biết `UnlessRule` tồn tại. Chúng chỉ xử lý `ConditionalRule` và `Not`.
+After this pass, checking and execution steps do not need to know `UnlessRule` exists. They only handle `ConditionalRule` and `Not`.
 
-### Ví dụ cú pháp `between`
+### Example: `between` Syntax
 
-DSL cho phép:
+The DSL allows:
 
 ~~~text
 when age between 18 and 65 then allow;
 ~~~
 
-Có thể được mở rộng thành:
+Can be expanded to:
 
 ~~~text
 when age >= 18 and age <= 65 then allow;
 ~~~
 
-AST sau biến đổi:
+AST after transformation:
 
 ~~~text
 And
@@ -420,17 +420,17 @@ And
 └── LessThanOrEqual(Name(age), Number(65))
 ~~~
 
-Khi mở rộng, cần xác định cận có bao gồm hay không, cách xử lý giá trị null, kiểu dữ liệu và trường hợp biên. Từ `between` trong một miền có thể mang nghĩa khác nhau; không được tự suy luận ngữ nghĩa chỉ từ tên cú pháp.
+When expanding, define whether bounds are inclusive, how null values are handled, data types, and boundary cases. The word `between` in a domain can carry different meanings; semantics must never be guessed from the syntax name alone.
 
-### Giữ nguồn gốc của cú pháp rút gọn
+### Preserving Provenance of Shorthand Syntax
 
-Sau desugaring, lỗi có thể phát sinh trong nút được tạo ra. Công cụ nên giữ thông tin nguồn gốc (*source origin*) để thông báo lỗi trỏ về câu lệnh `unless` hoặc `between` ban đầu, thay vì hiển thị một cấu trúc nội bộ mà người dùng chưa từng viết.
+After desugaring, errors may arise in generated nodes. Tools should keep *source origin* info so error messages point to the original `unless` or `between` statement rather than displaying an internal construct the user never wrote.
 
-## 9. Normalization: đưa cây về dạng chuẩn
+## 9. Normalization: Bringing Trees into Canonical Form
 
-Normalization chuyển các biểu diễn tương đương hoặc gần tương đương về một dạng thống nhất. Nó giúp các bước sau đơn giản hơn vì không cần xử lý nhiều biến thể.
+Normalization converts equivalent or nearly equivalent representations into a unified form. It simplifies later steps because they do not need to handle multiple variants.
 
-Ví dụ, nếu DSL cho phép:
+For example, if a DSL allows:
 
 ~~~text
 order.paid
@@ -438,54 +438,54 @@ order.paymentAccepted
 order.payment.status == ACCEPTED
 ~~~
 
-và cả ba được định nghĩa cùng ý nghĩa, normalization có thể đưa chúng về một biểu thức chuẩn như:
+and all three are defined with the same meaning, normalization can bring them into a canonical expression such as:
 
 ~~~text
 PaymentAccepted(order)
 ~~~
 
-Hoặc chuẩn hóa thành một nút `PaymentStatusCheck` có tham chiếu rõ ràng đến đơn hàng.
+Or normalize into a `PaymentStatusCheck` node with an explicit reference to the order.
 
-### Các dạng chuẩn hóa phổ biến
+### Common Forms of Normalization
 
-- Chuẩn hóa tên alias thành định danh chuẩn.
-- Chuẩn hóa biểu thức điều kiện về dạng có cấu trúc nhất quán.
-- Chuẩn hóa đơn vị đo hoặc literal theo quy ước miền.
-- Chuẩn hóa cấu trúc danh sách và thứ tự khai báo khi thứ tự không có ý nghĩa.
-- Mở rộng cú pháp viết tắt.
-- Chuẩn hóa tham chiếu tên thành symbol ID hoặc đối tượng đã phân giải.
+- Normalizing alias names into canonical identifiers.
+- Normalizing conditional expressions into a consistent structural form.
+- Normalizing measurement units or literals per domain conventions.
+- Normalizing list structures and declaration order when order has no meaning.
+- Expanding abbreviated syntax.
+- Normalizing name references into symbol IDs or resolved objects.
 
-### Không phải mọi cách viết tương tự đều tương đương
+### Not Every Similar Spelling Is Equivalent
 
-Ví dụ, `a + b` và `b + a` có thể tương đương với số học thông thường, nhưng chưa chắc tương đương với kiểu có phép cộng quá tải, chuỗi, số dấu phẩy động hoặc phép toán có tác dụng phụ. Normalization chỉ được áp dụng khi ngữ nghĩa của DSL bảo đảm phép biến đổi hợp lệ.
+For instance, `a + b` and `b + a` may be equivalent in ordinary arithmetic, yet not necessarily equivalent for types with overloaded addition, strings, floating-point numbers, or operations with side effects. Normalization should only apply when DSL semantics guarantee the transformation is valid.
 
-## 10. Constant folding và simplification
+## 10. Constant Folding and Simplification
 
-Constant folding tính trước các biểu thức chỉ phụ thuộc vào giá trị hằng. Simplification áp dụng các đồng nhất thức để rút gọn cấu trúc.
+Constant folding pre-computes expressions depending solely on constant values. Simplification applies identities to reduce structure.
 
-### Constant folding
+### Constant Folding
 
-Ví dụ:
+For example:
 
 ~~~text
 2 + 3 * 4
 ~~~
 
-AST ban đầu:
+Initial AST:
 
 ~~~text
 Add(Number(2), Multiply(Number(3), Number(4)))
 ~~~
 
-Sau folding:
+After folding:
 
 ~~~text
 Number(14)
 ~~~
 
-### Simplification biểu thức logic
+### Simplifying Logical Expressions
 
-Một số quy tắc logic cơ bản:
+Some basic logical rules:
 
 ~~~text
 And(x, true)       -> x
@@ -497,37 +497,37 @@ If(true, a, b)     -> a
 If(false, a, b)    -> b
 ~~~
 
-Những quy tắc này chỉ an toàn khi logic DSL có ngữ nghĩa boolean hai giá trị và việc đánh giá biểu thức không gây tác dụng phụ. Nếu DSL có giá trị `unknown`, `null`, logic ba giá trị hoặc short-circuit có thể quan sát được, cần điều chỉnh quy tắc.
+These rules are safe only when DSL logic has two-valued Boolean semantics and evaluating expressions causes no side effects. If the DSL has `unknown`, `null`, three-valued logic, or observable short-circuiting, rules must be adjusted.
 
-### Phép biến đổi có thể làm thay đổi hành vi nếu không cẩn thận
+### Transformations That Can Alter Behavior If Applied Carelessly
 
-Xét:
+Consider:
 
 ~~~text
 checkA() and checkB()
 ~~~
 
-Nếu `and` dùng short-circuit, `checkB()` chỉ được gọi khi `checkA()` trả về true. Việc sắp xếp lại thành `checkB() and checkA()` có thể làm thay đổi tác dụng phụ hoặc ngoại lệ. Do đó, luật giao hoán của logic không tự động áp dụng cho mọi biểu thức DSL.
+If `and` uses short-circuiting, `checkB()` is called only when `checkA()` returns true. Reordering to `checkB() and checkA()` can alter side effects or exceptions. Thus, commutativity of logic does not apply automatically to every DSL expression.
 
-Tương tự, `x * 0 -> 0` có thể không an toàn nếu `x` có thể gây lỗi khi đánh giá hoặc có tác dụng phụ. Cần xác định ngữ nghĩa đánh giá và loại biểu thức trước khi áp dụng luật tối ưu.
+Similarly, `x * 0 -> 0` can be unsafe if `x` can raise an error upon evaluation or has side effects. Evaluation semantics and expression kinds must be determined before applying optimization rules.
 
-## 11. Lowering: chuyển cấu trúc cấp cao thành cấp thấp
+## 11. Lowering: Converting High-Level Constructs to Low-Level Ones
 
-Lowering là biến đổi cây từ một mô hình trừu tượng giàu ý nghĩa sang mô hình có cấu trúc đơn giản hơn, gần với cách thực thi hoặc nền tảng đích.
+Lowering is transforming a tree from an expressive abstract model into a model with simpler structure closer to execution or the target platform.
 
-Ví dụ DSL cấp cao:
+High-level DSL example:
 
 ~~~text
 reserveInventory for order;
 ~~~
 
-AST cấp cao:
+High-level AST:
 
 ~~~text
 ReserveInventory(order)
 ~~~
 
-AST sau lowering có thể gồm:
+AST after lowering might consist of:
 
 ~~~text
 Sequence
@@ -540,141 +540,141 @@ Sequence
 └── RecordReservationResult
 ~~~
 
-Ở cấp cao, người dùng chỉ cần khai báo mục tiêu giữ hàng. Ở cấp thấp, mô hình thể hiện các bước kiểm tra, gọi dịch vụ, xử lý lỗi và ghi nhận kết quả.
+At the high level, the user only declares the goal of reserving inventory. At the low level, the model expresses check steps, service calls, error handling, and recording results.
 
-### Lợi ích của lowering
+### Benefits of Lowering
 
-- Giảm số cấu trúc đặc thù cần hỗ trợ trong backend.
-- Tách mô hình nghiệp vụ khỏi nền tảng thực thi.
-- Cho phép nhiều backend dùng chung frontend và các pass cấp cao.
-- Tạo cơ hội kiểm tra các ràng buộc trước khi sinh mã.
-- Làm rõ tác dụng phụ, luồng điều khiển và dữ liệu cần truyền.
+- Reduces the number of specialized constructs backends must support.
+- Decouples the business model from the execution platform.
+- Allows multiple backends to share the frontend and high-level passes.
+- Creates opportunities to validate constraints before code generation.
+- Makes side effects, control flow, and data passing explicit.
 
-### Nhiều tầng IR
+### Multiple IR Layers
 
-Một hệ thống có thể dùng nhiều biểu diễn trung gian (*Intermediate Representation — IR*):
+A system can use multiple *Intermediate Representations (IRs)*:
 
 ~~~mermaid
 flowchart LR
-    A[AST cấp cao] --> B[AST đã chuẩn hóa]
+    A[High-level AST] --> B[Normalized AST]
     B --> C[Domain IR]
     C --> D[Control-flow IR]
     D --> E[Java / SQL / Workflow backend]
 ~~~
 
-Mỗi IR nên có mục đích và tập cấu trúc được hỗ trợ rõ ràng. Không nên tạo quá nhiều tầng nếu chúng không đem lại lợi ích về kiểm tra, tái sử dụng hoặc sinh mã.
+Each IR should have a clear purpose and set of supported constructs. Do not create too many layers if they bring no benefits in validation, reuse, or code generation.
 
-## 12. Các phép biến đổi tối ưu thường gặp
+## 12. Common Optimization Transformations
 
-Sau khi chương trình được kiểm tra và hạ cấp đến mức phù hợp, công cụ có thể áp dụng các phép tối ưu. Một số kỹ thuật thường gặp trong compiler cũng có thể hữu ích cho DSL.
+Once a program has been validated and lowered to an appropriate level, tools can apply optimizations. Several common compiler techniques can also be useful for DSLs.
 
-### Dead-code elimination
+### Dead-Code Elimination
 
-Loại bỏ cấu trúc không thể được thực thi hoặc không ảnh hưởng đến kết quả theo ngữ nghĩa DSL.
+Removes constructs that cannot execute or cannot affect results under DSL semantics.
 
-Ví dụ:
+For example:
 
 ~~~text
 if false then approveOrder;
 ~~~
 
-có thể được thay bằng cấu trúc rỗng nếu điều kiện là hằng và việc đánh giá điều kiện không có tác dụng phụ.
+can be replaced with an empty construct if the condition is constant and evaluating it has no side effects.
 
-### Common subexpression elimination
+### Common Subexpression Elimination
 
-Nếu cùng một biểu thức được tính nhiều lần và việc tính có tính thuần (*pure*), công cụ có thể tính một lần rồi dùng lại kết quả.
+If the same expression is computed multiple times and the computation is *pure*, tools can compute it once and reuse the result.
 
 ~~~text
 if order.total > threshold and order.total > minimum then ...
 ~~~
 
-Hai truy cập `order.total` có thể được dùng chung nếu dữ liệu không thay đổi giữa các lần đánh giá và truy cập không có tác dụng phụ. Trong DSL có trạng thái biến đổi hoặc truy cập dữ liệu động, điều kiện này cần được chứng minh.
+The two accesses to `order.total` can be shared if data does not change between evaluations and access has no side effects. In DSLs with mutable state or dynamic data access, this condition must be proven.
 
 ### Inlining
 
-Một lời gọi đến quy tắc hoặc macro có thể được thay bằng nội dung của nó. Inlining giảm chi phí gọi hoặc giúp tối ưu liên tục, nhưng có thể làm cây lớn hơn và khiến thông tin nguồn phức tạp hơn.
+A call to a rule or macro can be replaced with its body. Inlining reduces call overhead or enables further optimizations, yet can enlarge the tree and complicate source info.
 
-### Loop unrolling
+### Loop Unrolling
 
-Với vòng lặp có số lần lặp nhỏ và biết tĩnh, công cụ có thể thay vòng lặp bằng các bản sao của thân vòng lặp. Điều này có thể giúp backend nhưng làm tăng kích thước mã và cần giữ đúng thứ tự tác dụng phụ.
+For loops with a small, statically known iteration count, tools can replace the loop with copies of the loop body. This can help backends, yet increases code size and must preserve side-effect ordering.
 
-### Strength reduction
+### Strength Reduction
 
-Thay phép toán tốn kém bằng phép toán đơn giản hơn khi có điều kiện phù hợp. Ví dụ, phép nhân với lũy thừa của hai có thể được chuyển thành phép dịch bit trong một số kiểu số nguyên và backend nhất định. Với DSL nghiệp vụ, chỉ áp dụng khi mô hình kiểu và ngữ nghĩa số học bảo đảm tương đương.
+Replaces an expensive operation with a simpler operation under suitable conditions. For example, multiplying by a power of two can be converted to a bit shift in certain integer types and backends. For business DSLs, apply only when type models and arithmetic semantics guarantee equivalence.
 
-## 13. Thiết kế một pipeline gồm nhiều pass
+## 13. Designing a Multi-Pass Pipeline
 
-Một compiler hoặc interpreter DSL thường tổ chức biến đổi thành các **pass** riêng. Mỗi pass có đầu vào, đầu ra và điều kiện áp dụng rõ ràng.
+A DSL compiler or interpreter usually organizes transformations into distinct **passes**. Each pass has clear inputs, outputs, and applicability conditions.
 
-Ví dụ pipeline:
+Example pipeline:
 
 ~~~mermaid
 flowchart TD
-    A[Source DSL] --> B[Lexer và Parser]
-    B --> C[AST thô]
+    A[Source DSL] --> B[Lexer and Parser]
+    B --> C[Raw AST]
     C --> D[Desugaring]
-    D --> E[AST chuẩn hóa]
-    E --> F[Phân giải tên và kiểm tra kiểu]
-    F --> G[AST đã phân giải]
-    G --> H[Kiểm tra quy tắc miền]
+    D --> E[Normalized AST]
+    E --> F[Name resolution and type checking]
+    F --> G[Resolved AST]
+    G --> H[Domain rule validation]
     H --> I[Lowering]
     I --> J[IR]
     J --> K[Optimization passes]
-    K --> L[Code generation hoặc Interpreter]
+    K --> L[Code generation or Interpreter]
 ~~~
 
-Thứ tự chính xác phụ thuộc DSL. Ví dụ, một số cú pháp rút gọn cần thông tin kiểu để mở rộng chính xác; khi đó desugaring có thể cần diễn ra sau một phần phân tích ngữ nghĩa. Pipeline không phải công thức cố định cho mọi ngôn ngữ.
+Exact ordering depends on the DSL. For instance, some shorthand syntaxes need type info to expand accurately; in that case, desugaring may need to happen after partial semantic analysis. A pipeline is not a fixed recipe for every language.
 
-### Hợp đồng của một pass
+### Contract of a Pass
 
-Một pass nên mô tả:
+A pass should specify:
 
-- Loại cây đầu vào mà pass chấp nhận.
-- Loại cây đầu ra và các bất biến được bảo đảm.
-- Những loại nút pass có thể tạo, xóa hoặc thay đổi.
-- Pass có cần symbol table, kiểu hoặc metadata không.
-- Pass có thể phát sinh diagnostic hay không.
-- Pass có bảo toàn source span hoặc origin theo cách nào.
-- Pass có thể thất bại và cách báo lỗi.
+- Input tree kind accepted by the pass.
+- Output tree kind and guaranteed invariants.
+- Which node kinds the pass may create, delete, or modify.
+- Whether the pass needs symbol tables, types, or metadata.
+- Whether the pass can emit diagnostics.
+- How the pass preserves source spans or origins.
+- How the pass can fail and report errors.
 
-Ví dụ, `DesugaringPass` có thể cam kết rằng đầu ra không còn `UnlessRule` hoặc `BetweenExpr`, trong khi `TypeCheckingPass` có thể cam kết mọi biểu thức đã được gắn kiểu hợp lệ hoặc có diagnostic tương ứng.
+For instance, `DesugaringPass` can guarantee its output contains no `UnlessRule` or `BetweenExpr`, while `TypeCheckingPass` can guarantee every expression is typed or has a corresponding diagnostic.
 
-### Điều kiện đầu vào và đầu ra
+### Preconditions and Postconditions
 
-Không nên chạy một pass trên cây chưa thỏa các điều kiện mà nó giả định. Ví dụ, pass tối ưu phép toán số học cần biết kiểu của toán hạng; nếu chưa phân giải kiểu, phép biến đổi có thể chọn sai quy tắc.
+Do not run a pass on a tree that does not yet satisfy its assumed preconditions. For example, an arithmetic optimization pass needs operand types; if types are not yet resolved, the transformation can pick the wrong rule.
 
-Có thể mô hình hóa các trạng thái cây khác nhau bằng kiểu riêng, chẳng hạn `ParsedAst`, `ResolvedAst`, `TypedAst` và `LoweredIr`. Cách này giúp trình biên dịch phát hiện việc gọi pass sai giai đoạn ngay từ lúc biên dịch nếu ngôn ngữ triển khai hỗ trợ kiểu phù hợp.
+Different tree states can be modeled with distinct types, such as `ParsedAst`, `ResolvedAst`, `TypedAst`, and `LoweredIr`. This lets the compiler catch out-of-order pass invocations at compile time if the implementation language supports suitable types.
 
-## 14. Thứ tự pass và tương tác giữa các phép biến đổi
+## 14. Pass Ordering and Interactions Between Transformations
 
-Thứ tự pass có thể ảnh hưởng đến tính đúng đắn và hiệu quả.
+Pass ordering can affect correctness and efficiency.
 
-Ví dụ, nếu một pass chuẩn hóa biến `order.paid` thành `PaymentAccepted(order)`, pass kiểm tra kiểu có thể chỉ cần xử lý dạng chuẩn. Ngược lại, nếu việc chuẩn hóa cần biết kiểu của `order`, kiểm tra tên và kiểu phải chạy trước.
+For example, if a normalization pass turns `order.paid` into `PaymentAccepted(order)`, the type-checking pass may only need to handle the canonical form. Conversely, if normalization needs to know the type of `order`, name and type checking must run first.
 
-Một số câu hỏi cần đặt ra:
+Questions to ask:
 
-- Pass nào tạo ra loại nút mà pass tiếp theo xử lý?
-- Pass nào cần symbol table hoặc thông tin kiểu?
-- Pass nào có thể loại bỏ thông tin nguồn mà pass sau còn cần?
-- Pass nào có thể tạo cấu trúc mới cần được kiểm tra lại?
-- Hai pass có thể đổi thứ tự mà vẫn giữ kết quả không?
-- Có pass nào cần chạy lặp đến khi không còn thay đổi không?
+- Which pass creates the node kinds handled by the next pass?
+- Which pass needs the symbol table or type info?
+- Which pass might strip source info still needed by a later pass?
+- Which pass might produce new structures requiring re-validation?
+- Can two passes be swapped while preserving the same result?
+- Does any pass need to iterate until no changes remain?
 
-### Phụ thuộc giữa pass
+### Dependencies Between Passes
 
-Có thể mô tả phụ thuộc như một đồ thị có hướng. Nếu `TypeCheck` cần AST đã được `NameResolution` xử lý, cạnh phụ thuộc là `NameResolution -> TypeCheck`. Pipeline phải tôn trọng thứ tự topo của đồ thị này.
+Dependencies can be described as a directed graph. If `TypeCheck` needs an AST already processed by `NameResolution`, the dependency edge is `NameResolution -> TypeCheck`. The pipeline must respect a topological ordering of this graph.
 
-Không nên sắp xếp pass chỉ theo tên hoặc theo tiện ích triển khai. Thứ tự phải xuất phát từ điều kiện đầu vào và đầu ra của chúng.
+Do not order passes solely by name or implementation convenience. Ordering must derive from their preconditions and postconditions.
 
-### Chạy lại pass
+### Re-running Passes
 
-Một số pass chỉ cần chạy một lần. Một số phép rewrite có thể tạo cơ hội cho quy tắc khác áp dụng, vì vậy cần chạy lặp đến khi cây ổn định. Nếu chạy lặp, cần có điều kiện dừng rõ ràng và giới hạn an toàn.
+Some passes only need to run once. Some rewrites can expose opportunities for other rules to apply, requiring iteration until the tree stabilizes. If iterating, clear termination conditions and safety limits are needed.
 
-## 15. Fixed point và hệ thống viết lại
+## 15. Fixed Points and Rewriting Systems
 
-Một phép biến đổi có thể được áp dụng lặp đi lặp lại cho đến khi không còn quy tắc nào thay đổi cây. Kết quả khi đó được gọi là **điểm bất động** (*fixed point*) của phép biến đổi.
+A transformation can be applied repeatedly until no rule modifies the tree further. The resulting state is called the **fixed point** of the transformation.
 
-Ví dụ, bộ rút gọn biểu thức:
+For example, an expression simplifier:
 
 ~~~text
 Add(Number(0), x) -> x
@@ -682,131 +682,131 @@ Multiply(Number(1), x) -> x
 Not(Not(x)) -> x
 ~~~
 
-Một lượt biến đổi có thể làm lộ ra cơ hội rút gọn ở nút cha hoặc nút con. Công cụ có thể tiếp tục chạy đến khi cây không đổi.
+One pass of transformation can uncover simplification opportunities at a parent or child node. Tools can keep running until the tree stops changing.
 
-### Điều kiện dừng
+### Termination Conditions
 
-Có thể dừng khi:
+Iteration can stop when:
 
-- Pass không tạo ra thay đổi nào.
-- Cấu trúc cây mới bằng cấu trúc cây cũ theo phép so sánh đã chọn.
-- Không còn rule nào khớp.
-- Đạt giới hạn số lượt hoặc ngân sách thời gian.
+- The pass produces no changes.
+- The new tree structure equals the old tree structure under the chosen equality check.
+- No rules match anymore.
+- An iteration limit or time budget is reached.
 
-Giới hạn số lượt là biện pháp bảo vệ khi hệ thống rewrite không bảo đảm hội tụ. Nếu đạt giới hạn, công cụ cần báo trạng thái phù hợp thay vì giả vờ đã chuẩn hóa hoàn toàn.
+An iteration limit is a safeguard when a rewrite system does not guarantee convergence. If the limit is hit, the tool must report the appropriate status rather than pretending full normalization completed.
 
-### Nguy cơ vòng lặp vô hạn
+### Risk of Infinite Loops
 
-Nếu có hai quy tắc:
+If there are two rules:
 
 ~~~text
 Add(x, 0) -> x
 x -> Add(x, 0)
 ~~~
 
-thì hệ thống có thể thay đổi qua lại vô hạn. Quy tắc thứ hai quá rộng và làm mất tính kết thúc.
+then the system can oscillate back and forth endlessly. The second rule is overly broad and breaks termination.
 
-Để tránh vòng lặp:
+To prevent loops:
 
-- Chỉ định hướng rewrite về một dạng chuẩn có độ phức tạp giảm.
-- Định nghĩa thứ tự ưu tiên và phạm vi quy tắc.
-- Kiểm tra cây có thay đổi thật sự trước khi lặp.
-- Dùng giới hạn lượt hoặc phát hiện chu kỳ khi hệ thống phức tạp.
-- Kiểm thử các nhóm rule có khả năng tương tác.
+- Direct rewrites strictly toward a normal form of reduced complexity.
+- Define rule priority ordering and scope.
+- Check whether the tree actually changed before iterating.
+- Use iteration limits or cycle detection in complex systems.
+- Test groups of rules likely to interact.
 
-### Termination và confluence
+### Termination and Confluence
 
-Hai thuộc tính lý thuyết quan trọng của hệ thống rewrite là:
+Two important theoretical properties of rewrite systems are:
 
-- **Termination:** mọi chuỗi áp dụng quy tắc đều kết thúc.
-- **Confluence:** nếu một cấu trúc có thể được biến đổi theo nhiều đường khác nhau, các đường đó có thể hội tụ về cùng một dạng kết quả (sau các bước rewrite tiếp theo).
+- **Termination:** every sequence of rule applications terminates.
+- **Confluence:** if a structure can be transformed along multiple different paths, those paths can converge to the same result form (after subsequent rewrite steps).
 
-Nếu hệ thống có cả termination và confluence, dạng chuẩn đạt được thường không phụ thuộc thứ tự áp dụng quy tắc. Trong thực tế, không phải DSL nào cũng cần chứng minh đầy đủ hai thuộc tính này, nhưng cần hiểu nguy cơ khi nhiều rule chồng lấn hoặc xung đột.
+If a system has both termination and confluence, the achieved normal form usually does not depend on rule application order. In practice, not every DSL needs formal proofs of both properties, yet one must understand the risks when multiple rules overlap or conflict.
 
-## 16. Bảo toàn ngữ nghĩa khi biến đổi
+## 16. Preserving Semantics During Transformations
 
-Một phép biến đổi đúng cần giữ hành vi quan sát được của chương trình theo ngữ nghĩa DSL, trừ khi mục tiêu của pass là thay đổi hành vi theo một đặc tả đã được phê duyệt.
+A correct transformation must preserve observable program behavior per DSL semantics, unless the goal of the pass is to change behavior according to an approved specification.
 
-### Semantic preservation
+### Semantic Preservation
 
-Hai cây được xem là tương đương ngữ nghĩa nếu chúng tạo ra cùng kết quả quan sát được trong mọi ngữ cảnh được DSL cho phép. “Kết quả” không chỉ là giá trị cuối; có thể bao gồm:
+Two trees are considered semantically equivalent if they produce the same observable results in every context permitted by the DSL. "Result" is not only the final value; it can include:
 
-- Thứ tự tác dụng phụ.
-- Sự kiện được phát ra.
-- Trạng thái miền được cập nhật.
-- Ngoại lệ hoặc lỗi nghiệp vụ.
-- Quyền truy cập và hành vi kiểm toán.
-- Tương tác với hệ thống bên ngoài.
+- Order of side effects.
+- Emitted events.
+- Updated domain state.
+- Exceptions or business errors.
+- Access permissions and audit behavior.
+- Interactions with external systems.
 
-Ví dụ, biến đổi:
+For example, transforming:
 
 ~~~text
 logOrder();
 approveOrder();
 ~~~
 
-thành:
+into:
 
 ~~~text
 approveOrder();
 logOrder();
 ~~~
 
-có thể giữ trạng thái cuối của đơn nhưng thay đổi thứ tự log và phê duyệt. Nếu log được dùng cho kiểm toán hoặc phê duyệt có thể thất bại, hai chương trình không tương đương.
+might keep the final order state yet alter the order of logging and approval. If logs are used for auditing or approval can fail, the two programs are not equivalent.
 
-### Các giả định cần làm rõ
+### Assumptions to Clarify
 
-Trước khi áp dụng một luật, cần xác định:
+Before applying a rule, determine:
 
-- Biểu thức có thuần hay có tác dụng phụ?
-- Đánh giá có short-circuit không?
-- Giá trị có thể là null hoặc unknown không?
-- Phép toán có thể ném lỗi không?
-- Dữ liệu có thể thay đổi giữa hai lần đọc không?
-- Có ràng buộc về thứ tự sự kiện hoặc giao dịch không?
-- Kiểu dữ liệu có quy tắc làm tròn, tràn số hoặc đơn vị riêng không?
+- Is the expression pure or does it have side effects?
+- Is evaluation short-circuiting?
+- Can values be null or unknown?
+- Can operations throw errors?
+- Can data change between two reads?
+- Are there event-ordering or transaction constraints?
+- Do data types have specific rounding, overflow, or unit rules?
 
-Các giả định này quyết định phép biến đổi nào là an toàn.
+These assumptions determine which transformations are safe.
 
-### Ví dụ với số học và kiểu miền
+### Example with Arithmetic and Domain Types
 
-Với số nguyên không giới hạn, `x + 0 -> x` thường hợp lệ. Với kiểu số nguyên có tràn số, phép toán vẫn có thể tương đương tùy quy tắc tràn. Với kiểu `Money`, phép cộng có thể yêu cầu cùng đơn vị tiền. Với `Duration`, phép cộng có thể có quy tắc riêng về múi giờ hoặc lịch làm việc. Không nên áp dụng các luật số học tổng quát nếu DSL định nghĩa phép toán miền khác.
+For unbounded integers, `x + 0 -> x` is usually valid. For integer types with overflow, the operation may still be equivalent depending on overflow rules. For a `Money` type, addition may require matching currencies. For `Duration`, addition may have special timezone or work-calendar rules. General arithmetic laws must not be applied if the DSL defines different domain operations.
 
-## 17. Bất biến của cây trước và sau biến đổi
+## 17. Tree Invariants Before and After Transformation
 
-Mỗi mô hình cây thường có các bất biến cấu trúc. Pass phải giữ các bất biến đó hoặc chuyển cây sang một mô hình mới có bất biến riêng.
+Each tree model usually has structural invariants. Passes must preserve those invariants or convert the tree into a new model with its own invariants.
 
-Ví dụ với AST chính sách:
+Example for a policy AST:
 
-- Mỗi `Rule` phải có đúng một điều kiện và một hành động.
-- Điều kiện phải trả về boolean sau kiểm tra kiểu.
-- Mọi `Reference` phải trỏ đến một khai báo hoặc thành phần miền hợp lệ.
-- Mỗi `Policy` có tên hợp lệ và danh sách quy tắc.
-- Không có nút `UnlessRule` sau desugaring.
-- Không có biểu thức hằng chưa được folding nếu pass constant folding cam kết xử lý hết phạm vi hỗ trợ.
+- Each `Rule` must have exactly one condition and one action.
+- Conditions must return boolean after type checking.
+- Every `Reference` must point to a valid declaration or domain component.
+- Each `Policy` has a valid name and list of rules.
+- No `UnlessRule` nodes remain after desugaring.
+- No unfolded constant expressions remain if the constant-folding pass guarantees handling its full supported scope.
 
-Có thể mô tả hợp đồng pass bằng bảng:
+Pass contracts can be described in a table:
 
-| Pass | Điều kiện đầu vào | Bất biến đầu ra |
+| Pass | Preconditions | Output invariants |
 |---|---|---|
-| Desugaring | AST parse hợp lệ, các cú pháp mở rộng đã được nhận diện. | Không còn cú pháp rút gọn thuộc phạm vi pass. |
-| Name resolution | Khai báo và phạm vi đã được xây dựng. | Tham chiếu hợp lệ được liên kết đến symbol. |
-| Type checking | Tên và kiểu miền có thể được tra cứu. | Biểu thức được gắn kiểu hoặc có diagnostic. |
-| Normalization | AST có đủ thông tin cần cho quy tắc chuẩn hóa. | Cấu trúc thuộc phạm vi pass ở dạng chuẩn. |
-| Lowering | AST cấp cao đã qua kiểm tra cần thiết. | Chỉ còn các cấu trúc được IR đích hỗ trợ. |
-| Code generation | IR hợp lệ và đã được hạ cấp đầy đủ. | Mã đích tuân theo hợp đồng backend. |
+| Desugaring | Valid parsed AST, expanded syntaxes recognized. | No shorthand syntax within pass scope remains. |
+| Name resolution | Declarations and scopes built. | Valid references are linked to symbols. |
+| Type checking | Names and domain types can be looked up. | Expressions are typed or have diagnostics. |
+| Normalization | AST has enough info required for normalization rules. | Structures in pass scope are in canonical form. |
+| Lowering | High-level AST passed required checks. | Only constructs supported by target IR remain. |
+| Code generation | Valid IR and fully lowered. | Target code complies with backend contract. |
 
-Nếu một pass tạo ra AST vi phạm bất biến, lỗi có thể chỉ xuất hiện ở pass sau và rất khó truy tìm nguyên nhân. Có thể dùng assertion hoặc validator nội bộ trong môi trường phát triển để phát hiện sớm.
+If a pass produces an AST violating invariants, bugs may surface only in a later pass and become hard to trace. Assertions or internal validators can be used in development environments to catch them early.
 
-## 18. AST bất biến và AST có thể thay đổi
+## 18. Immutable vs. Mutable ASTs
 
-Có hai cách tổ chức cây thường gặp.
+There are two common ways to organize trees.
 
-### AST mutable
+### Mutable AST
 
-AST mutable cho phép thay trực tiếp thuộc tính hoặc danh sách con của nút. Cách này có thể đơn giản và hiệu quả trong một số trình biên dịch, nhưng dễ tạo trạng thái trung gian không hợp lệ nếu nhiều pass cùng truy cập hoặc một phép biến đổi thất bại giữa chừng.
+A mutable AST allows modifying node attributes or child lists directly. This can be simple and efficient in some compilers, yet easily creates invalid intermediate states if multiple passes access it or a transformation fails halfway.
 
-Ví dụ:
+For example:
 
 ~~~java
 class AddNode {
@@ -817,11 +817,11 @@ class AddNode {
 add.left = new NumberNode(5);
 ~~~
 
-Thay đổi trực tiếp có thể làm các tham chiếu khác đến cùng nút nhìn thấy kết quả mới. Điều này cần được kiểm soát nếu cây được chia sẻ.
+Direct mutation can cause other references to the same node to observe the new result. This must be controlled if the tree is shared.
 
-### AST immutable
+### Immutable AST
 
-AST immutable không cho phép thay đổi nút sau khi tạo. Transformer tạo nút mới khi cần thay đổi và có thể tái sử dụng các nhánh không đổi.
+An immutable AST forbids modifying nodes after creation. Transformers create new nodes when changes are needed and can reuse unchanged branches.
 
 ~~~java
 record AddNode(Expr left, Expr right) implements Expr {}
@@ -829,87 +829,87 @@ record AddNode(Expr left, Expr right) implements Expr {}
 Expr rewritten = new AddNode(newLeft, newRight);
 ~~~
 
-Ưu điểm:
+Advantages:
 
-- Dễ suy luận vì nút không đổi sau khi tạo.
-- Có thể chia sẻ cấu trúc giữa các phiên bản cây.
-- Hạn chế lỗi do cập nhật một phần.
-- Phù hợp với xử lý song song nếu dữ liệu phụ trợ cũng an toàn luồng.
+- Easy to reason about because nodes do not change after creation.
+- Structure can be shared across tree versions.
+- Reduces bugs from partial updates.
+- Suits parallel processing if auxiliary data is also thread-safe.
 
-Chi phí là phải cấp phát nút mới khi có thay đổi. Kỹ thuật structural sharing giúp giảm chi phí bằng cách giữ lại các nhánh không đổi.
+The cost is allocating new nodes on change. Structural sharing helps reduce cost by retaining unchanged branches.
 
-### Chọn cách nào?
+### Which to Choose?
 
-AST mutable có thể phù hợp với compiler truyền thống cần hiệu năng và kiểm soát bộ nhớ chặt. AST immutable thường phù hợp với thư viện phân tích, công cụ IDE, xử lý đồng thời và pipeline cần lưu nhiều phiên bản cây. Có thể kết hợp: AST đầu vào bất biến, IR nội bộ mutable trong pass tối ưu, rồi xuất ra mô hình bất biến ở ranh giới.
+Mutable ASTs can suit traditional compilers needing tight performance and memory control. Immutable ASTs typically suit analysis libraries, IDE tools, concurrent processing, and pipelines needing to store multiple tree versions. Hybrid designs are possible: immutable input AST, mutable internal IR inside an optimization pass, then emitting an immutable model at the boundary.
 
-## 19. Vị trí nguồn và nguồn gốc sau biến đổi
+## 19. Source Locations and Provenance After Transformation
 
-Biến đổi cây có thể tạo nút không xuất hiện trực tiếp trong văn bản ban đầu. Nếu không giữ liên kết nguồn, lỗi ở giai đoạn sau khó được giải thích cho người dùng.
+Tree transformations can create nodes that do not appear directly in the original text. Without retaining source links, errors in later stages are hard to explain to users.
 
-### Kế thừa span
+### Inheriting Spans
 
-Khi một nút được thay bằng một nút tương đương, nút mới có thể kế thừa span của nút cũ. Ví dụ, `UnlessRule` được thay bằng `ConditionalRule`; toàn bộ cấu trúc mới có thể mang span của câu lệnh `unless` ban đầu.
+When a node is replaced by an equivalent node, the new node can inherit the old node's span. For instance, `UnlessRule` is replaced by `ConditionalRule`; the entire new structure can carry the span of the original `unless` statement.
 
-### Span của nút tổng hợp
+### Spans of Synthesized Nodes
 
-Một cú pháp rút gọn có thể tạo nhiều nút mới. Những nút này có thể cùng tham chiếu đến span của cú pháp gốc hoặc giữ origin riêng để phân biệt.
+A shorthand syntax can generate multiple new nodes. These nodes can all reference the span of the original syntax or keep distinct origins to differentiate them.
 
-### Nguồn gốc của mã được sinh
+### Provenance of Generated Code
 
-Khi lowering tạo các nút gọi dịch vụ hoặc kiểm tra điều kiện, chúng có thể mang metadata liên kết đến hành động DSL ban đầu. Trình sinh mã có thể dùng metadata đó để tạo source map.
+When lowering produces service-call or condition-check nodes, they can carry metadata linking back to the original DSL action. The code generator can use that metadata to build a source map.
 
-### Không gán vị trí giả
+### Do Not Assign Fake Locations
 
-Nếu một nút được tạo ra hoàn toàn bởi tối ưu hóa và không tương ứng với một đoạn nguồn cụ thể, không nên tùy tiện gán vị trí đầu tệp. Có thể dùng origin của nút cha, đánh dấu là generated hoặc lưu nhiều nguồn liên quan.
+If a node is created entirely by optimization and corresponds to no concrete source snippet, do not arbitrarily assign the start of the file. One can use the parent node's origin, mark it generated, or store multiple related origins.
 
-## 20. Biến đổi cây và symbol table
+## 20. Tree Transformations and Symbol Tables
 
-Một số phép biến đổi cần biết định danh đang tham chiếu đến khai báo nào. Khi đó, AST thường được liên kết với **symbol table** hoặc mô hình ngữ nghĩa đã phân giải.
+Some transformations need to know which declaration an identifier references. In that case, the AST is usually linked with a **symbol table** or resolved semantic model.
 
-Ví dụ:
+For example:
 
 ~~~text
 let threshold = 100;
 when order.total > threshold then approveOrder;
 ~~~
 
-Tên `threshold` cần được phân giải đến khai báo cụ thể. Nếu transformer inline hằng, nó có thể thay tham chiếu bằng literal `100`, nhưng chỉ khi biết khai báo đó bất biến và giá trị không thay đổi.
+The name `threshold` must be resolved to a concrete declaration. If a constant-inlining transformer replaces the reference with literal `100`, it can do so only when knowing that declaration is immutable and its value does not change.
 
-### Tránh thay tên theo văn bản
+### Avoid Text-Based Name Replacement
 
-Không nên biến đổi tên chỉ bằng cách tìm và thay chuỗi. Hai định danh cùng văn bản có thể thuộc hai phạm vi khác nhau. Một phép rename hoặc inline phải dựa trên symbol identity và phạm vi, không chỉ dựa trên lexeme.
+Names should not be transformed simply by string find-and-replace. Two identically spelled identifiers can belong to different scopes. A rename or inline operation must rely on symbol identity and scope, not merely on lexemes.
 
-### Capture và phạm vi tên
+### Capture and Name Scoping
 
-Khi biến đổi cấu trúc có binding, chẳng hạn lambda, biểu thức `let` hoặc macro, cần tránh làm thay đổi cách các tên được liên kết. Nếu một biến được đưa vào phạm vi có cùng tên với biến hiện có, có thể xảy ra variable capture.
+When transforming constructs with bindings, such as lambdas, `let` expressions, or macros, avoid changing how names bind. If a variable is brought into a scope containing an existing variable of the same name, variable capture can occur.
 
-Ví dụ:
+For example:
 
 ~~~text
 let x = 10 in
     map(items, item -> item.price + x)
 ~~~
 
-Nếu inline hoặc di chuyển biểu thức vào một phạm vi có biến `x` khác, tham chiếu có thể bị đổi nghĩa. Transformer cần dùng symbol ID, đổi tên alpha hoặc cơ chế capture-avoiding substitution khi cần.
+If inlining or moving the expression into a scope with a different `x` variable, the reference can change meaning. Transformers must use symbol IDs, alpha renaming, or capture-avoiding substitution when needed.
 
-## 21. Phân biệt biến đổi cú pháp với biến đổi mô hình miền
+## 21. Distinguishing Syntactic Transformations from Domain Model Transformations
 
-Trong DSL, không phải mọi thay đổi cây đều là phép biến đổi cú pháp. Một số thao tác thay đổi cấu trúc biểu diễn; một số khác thay đổi mô hình miền hoặc nội dung nghiệp vụ.
+In a DSL, not every tree change is a syntactic transformation. Some operations alter representational structure; others alter the domain model or business content.
 
-- **Biến đổi cú pháp:** đổi `unless` thành `if not`, hoặc chuẩn hóa cách viết biểu thức.
-- **Biến đổi mô hình:** thêm một trạng thái, quan hệ hoặc thuộc tính vào mô hình miền.
-- **Biến đổi ngữ nghĩa:** thay đổi cách một cấu trúc được diễn giải hoặc thực thi.
-- **Biến đổi triển khai:** hạ cấp nút miền thành lời gọi API hoặc cấu trúc backend.
+- **Syntactic transformation:** turning `unless` into `if not`, or normalizing expression syntax.
+- **Model transformation:** adding a state, relationship, or attribute to the domain model.
+- **Semantic transformation:** changing how a construct is interpreted or executed.
+- **Implementation transformation:** lowering domain nodes into API calls or backend structures.
 
-Ví dụ, đổi `PaymentAccepted` thành `PaymentSettled` chỉ là rename nếu hai thuật ngữ được xác định tương đương. Nếu `settled` có nghĩa thanh toán đã đối soát hoàn tất, còn `accepted` chỉ là cổng thanh toán chấp nhận giao dịch, đây là thay đổi ngữ nghĩa nghiệp vụ. Không thể coi đó là một phép đổi tên cây đơn giản.
+For example, changing `PaymentAccepted` to `PaymentSettled` is a mere rename only if both terms are defined identically. If `settled` means payment has completed reconciliation while `accepted` means only that the payment gateway accepted the transaction, that is a business semantic change. It cannot be treated as a simple tree rename.
 
-## 22. Kiểm thử biến đổi cây
+## 22. Testing Tree Transformations
 
-Một pass cần được kiểm thử cả cấu trúc đầu ra lẫn ngữ nghĩa. Chỉ kiểm tra rằng pass không ném exception là chưa đủ.
+A pass must be tested for both output structure and semantics. Checking only that the pass throws no exceptions is insufficient.
 
-### Kiểm thử ví dụ đầu vào–đầu ra
+### Input–Output Example Tests
 
-Cho một AST đầu vào xác định, kiểm tra AST sau biến đổi có cấu trúc mong đợi.
+Given a specific input AST, check that the post-transformation AST has the expected structure.
 
 ~~~text
 Input:
@@ -919,9 +919,9 @@ Expected:
 Number(5)
 ~~~
 
-### Kiểm thử trường hợp không áp dụng
+### Non-Applicability Tests
 
-Đưa vào cấu trúc không khớp quy tắc và xác nhận transformer giữ nguyên cây hoặc chỉ biến đổi các nhánh con hợp lệ.
+Provide constructs not matching rules and verify the transformer leaves the tree unchanged or transforms only valid subtrees.
 
 ~~~text
 Input:
@@ -931,44 +931,44 @@ Expected:
 Add(Name(x), Number(3))
 ~~~
 
-### Kiểm thử ngữ nghĩa tương đương
+### Semantic Equivalence Tests
 
-Với các đầu vào mẫu, thực thi chương trình trước và sau biến đổi trong cùng ngữ cảnh rồi so sánh kết quả quan sát được. Với các DSL có tác dụng phụ, cần so sánh cả thứ tự sự kiện, lỗi và thay đổi trạng thái.
+With sample inputs, execute the program before and after transformation in the same context and compare observable results. For DSLs with side effects, compare event ordering, errors, and state mutations too.
 
-### Kiểm thử tính ổn định
+### Stability Tests
 
-Nếu pass được kỳ vọng là idempotent, áp dụng hai lần phải cho kết quả tương đương với áp dụng một lần:
+If a pass is expected to be idempotent, applying it twice must produce a result equivalent to applying it once:
 
 ~~~text
 T(T(tree)) == T(tree)
 ~~~
 
-### Kiểm thử property-based
+### Property-Based Tests
 
-Sinh nhiều cây ngẫu nhiên theo metamodel, áp dụng pass và kiểm tra các thuộc tính như:
+Generate many random trees conforming to the metamodel, apply the pass, and check properties such as:
 
-- Cây đầu ra vẫn hợp lệ theo metamodel.
-- Không còn loại nút mà pass cam kết loại bỏ.
-- Các span hợp lệ hoặc có origin được quy định.
-- Không có tham chiếu bị mất hoặc trỏ đến symbol không hợp lệ.
-- Hành vi được bảo toàn trong các trường hợp có thể thực thi.
+- The output tree remains valid per the metamodel.
+- None of the node kinds the pass promises to eliminate remain.
+- Spans are valid or have specified origins.
+- No references are lost or point to invalid symbols.
+- Behavior is preserved across executable cases.
 
-### Kiểm thử hồi quy
+### Regression Tests
 
-Lưu các chương trình DSL đại diện và kết quả AST/IR mong đợi. Khi thay đổi rule hoặc pass, chạy lại bộ ví dụ để phát hiện khác biệt ngoài ý muốn.
+Store representative DSL programs and expected AST/IR outputs. When changing rules or passes, re-run the suite to catch unintended diffs.
 
-## 23. Đo lường và gỡ lỗi pipeline biến đổi
+## 23. Profiling and Debugging Transformation Pipelines
 
-Khi một chương trình cho kết quả sai, cần biết pass nào đã tạo ra cấu trúc gây lỗi. Có thể hỗ trợ gỡ lỗi bằng cách:
+When a program yields the wrong result, one must know which pass produced the faulty structure. Debugging can be supported by:
 
-- Lưu hoặc in cây sau mỗi pass trong chế độ debug.
-- Ghi tên pass, thời gian chạy và số nút được thay đổi.
-- Gắn ID hoặc origin cho các nút quan trọng.
-- Tạo diff giữa AST trước và sau biến đổi.
-- Cho phép tắt từng pass để khoanh vùng nguyên nhân.
-- Lưu diagnostic của từng pass cùng source span.
+- Saving or printing the tree after each pass in debug mode.
+- Logging pass name, execution time, and count of modified nodes.
+- Attaching IDs or origins to important nodes.
+- Generating diffs between ASTs before and after transformation.
+- Allowing individual passes to be toggled off to isolate causes.
+- Storing diagnostics of each pass along with source spans.
 
-Ví dụ log:
+Log example:
 
 ~~~text
 Pass: Desugaring
@@ -982,31 +982,31 @@ Pass: ConstantFolding
   Output contains constant arithmetic: 0
 ~~~
 
-Các số chỉ minh họa. Thông tin đo lường giúp phát hiện pass quá chậm, không có tác dụng hoặc tạo quá nhiều nút mới.
+Numbers are illustrative. Metrics help identify passes that are too slow, ineffective, or allocating too many new nodes.
 
-## 24. Hiệu năng và khả năng mở rộng
+## 24. Performance and Scalability
 
-Với AST lớn, cách duyệt và tạo cây có ảnh hưởng đáng kể đến hiệu năng.
+For large ASTs, how trees are traversed and built significantly impacts performance.
 
-### Độ phức tạp
+### Complexity
 
-Một lượt duyệt qua toàn bộ cây thường có độ phức tạp (O(n)), với `n` là số nút. Nếu mỗi nút tạo một bản sao sâu của toàn bộ cây con, tổng chi phí có thể lớn hơn nhiều. Nên tạo lại đúng các nhánh bị ảnh hưởng và tái sử dụng phần còn lại khi có thể.
+A single traversal across an entire tree usually has complexity O(n), where `n` is the number of nodes. If every node creates a deep copy of its entire subtree, total cost can be much higher. Recreate only affected branches and reuse the rest whenever possible.
 
-### Tránh duyệt lặp không cần thiết
+### Avoiding Unnecessary Repeated Traversals
 
-Nếu nhiều pass chỉ cần thu thập thông tin tương tự, có thể kết hợp chúng trong một lượt phân tích. Tuy nhiên, không nên gộp các pass có phụ thuộc hoặc mục tiêu khác nhau chỉ để giảm số lần duyệt; tính rõ ràng và khả năng kiểm tra cũng quan trọng.
+If multiple passes only gather similar info, they can be combined into one analysis pass. However, do not merge passes with different dependencies or goals merely to reduce pass counts; clarity and testability also matter.
 
-### Structural sharing
+### Structural Sharing
 
-Với cây bất biến, các nhánh không đổi có thể được chia sẻ giữa cây cũ và cây mới. Cách này tiết kiệm bộ nhớ và hữu ích khi IDE cần giữ nhiều phiên bản AST.
+With immutable trees, unchanged branches can be shared between the old tree and the new tree. This saves memory and is helpful when an IDE needs to keep multiple AST versions.
 
-### Tránh đệ quy quá sâu
+### Avoiding Excessive Recursion Depth
 
-Một DSL cho phép biểu thức lồng rất sâu có thể gây tràn stack nếu transformer dùng đệ quy. Có thể dùng stack tường minh hoặc giới hạn độ sâu đầu vào. Nếu DSL nhận chương trình không đáng tin cậy, cần xem xét giới hạn tài nguyên và cách xử lý cây cực lớn.
+A DSL allowing deeply nested expressions can overflow the stack if transformers use recursion. Use an explicit stack or bound input depth. If a DSL accepts untrusted programs, consider resource limits and how extremely large trees are handled.
 
-## 25. Ví dụ tổng hợp: biến đổi chính sách đơn hàng
+## 25. Comprehensive Example: Transforming an Order Policy
 
-Giả sử DSL cho phép mô tả:
+Suppose a DSL allows describing:
 
 ~~~text
 policy OrderPolicy {
@@ -1017,86 +1017,86 @@ policy OrderPolicy {
 }
 ~~~
 
-Một pipeline có thể thực hiện:
+A pipeline might perform:
 
-1. Parser tạo AST có `Policy`, `UnlessRule`, `ConditionalRule`, `And`, `Equal`, `PropertyAccess` và `ActionCall`.
-2. Desugaring chuyển `UnlessRule` thành `ConditionalRule` với điều kiện `Not(...)`.
-3. Normalization chuẩn hóa alias `ACCEPTED` về enum symbol đã phân giải.
-4. Name resolution liên kết `order`, các thuộc tính và `approveOrder` đến định nghĩa tương ứng.
-5. Type checking xác nhận các biểu thức điều kiện trả về boolean và hành động phù hợp ngữ cảnh.
-6. Domain validation kiểm tra chính sách có đáp ứng quy tắc xác nhận đơn.
-7. Lowering chuyển `approveOrder` thành các bước kiểm tra và cập nhật trạng thái cụ thể.
-8. Optimization có thể rút gọn biểu thức hoặc loại bỏ cấu trúc thừa nếu điều kiện cho phép.
-9. Backend sinh mã hoặc interpreter thực thi IR.
+1. The parser creates an AST with `Policy`, `UnlessRule`, `ConditionalRule`, `And`, `Equal`, `PropertyAccess`, and `ActionCall`.
+2. Desugaring converts `UnlessRule` into `ConditionalRule` with a `Not(...)` condition.
+3. Normalization resolves alias `ACCEPTED` to the resolved enum symbol.
+4. Name resolution binds `order`, properties, and `approveOrder` to corresponding definitions.
+5. Type checking verifies condition expressions return boolean and actions fit context.
+6. Domain validation checks whether the policy satisfies order-approval rules.
+7. Lowering translates `approveOrder` into concrete check and state-update steps.
+8. Optimization can simplify expressions or eliminate redundant constructs if conditions permit.
+9. The backend generates code or the interpreter executes the IR.
 
-Sơ đồ:
+Diagram:
 
 ~~~mermaid
 flowchart TD
-    A[AST có UnlessRule] --> B[Desugaring]
-    B --> C[AST chỉ còn ConditionalRule]
-    C --> D[Resolve names và types]
+    A[AST with UnlessRule] --> B[Desugaring]
+    B --> C[AST with only ConditionalRule]
+    C --> D[Resolve names and types]
     D --> E[Typed AST]
     E --> F[Domain validation]
     F --> G[Lowering]
     G --> H[Order workflow IR]
     H --> I[Optimization]
-    I --> J[Interpreter hoặc Code Generator]
+    I --> J[Interpreter or Code Generator]
 ~~~
 
-Mỗi pass cần giữ thông tin nguồn để nếu lỗi xảy ra ở bước kiểm tra kiểu, lowering hoặc thực thi, công cụ vẫn có thể dẫn người dùng về câu lệnh DSL ban đầu. Đồng thời, mỗi pass cần giữ bất biến đầu ra để bước tiếp theo có thể dựa vào hợp đồng rõ ràng.
+Each pass must preserve source info so if an error arises during type checking, lowering, or execution, tools can still guide users back to the original DSL statement. Simultaneously, each pass must preserve output invariants so the next step can rely on a clear contract.
 
-## 26. Những lỗi thiết kế thường gặp
+## 26. Common Design Mistakes
 
-**Dùng một pass làm quá nhiều việc.** Một pass vừa desugar, kiểm tra kiểu, tối ưu và sinh mã khiến khó xác định lỗi và khó kiểm thử. Nên tách theo mục tiêu và hợp đồng.
+**Using one pass for too many jobs.** A single pass that desugars, type-checks, optimizes, and generates code makes isolating bugs and testing hard. Separate by goal and contract.
 
-**Không xác định thứ tự duyệt.** Biến đổi nút cha trước hay sau nút con có thể tạo kết quả khác nhau. Cần chọn pre-order, post-order hoặc chiến lược khác theo yêu cầu.
+**Not defining traversal order.** Transforming parent nodes before or after child nodes can yield different results. Pick pre-order, post-order, or another strategy as required.
 
-**Áp dụng rewrite rule quá rộng.** Một quy tắc tổng quát có thể khớp cả trường hợp có tác dụng phụ hoặc kiểu dữ liệu đặc biệt. Cần side condition dựa trên kiểu và ngữ nghĩa.
+**Applying overly broad rewrite rules.** A generic rule may match cases with side effects or special data types. Add side conditions based on types and semantics.
 
-**Không kiểm soát việc lặp pass.** Các rule có thể tạo vòng lặp hoặc không hội tụ. Cần điều kiện dừng, giới hạn và kiểm thử tương tác giữa các rule.
+**Failing to control pass iteration.** Rules can loop or fail to converge. Add termination conditions, limits, and tests for rule interactions.
 
-**Làm mất source span.** Cây mới không còn liên kết với văn bản gốc khiến thông báo lỗi và gỡ lỗi khó sử dụng.
+**Losing source spans.** The new tree loses links to original text, making error messages and debugging hard to use.
 
-**Biến đổi định danh theo chuỗi.** Rename hoặc inline chỉ dựa vào tên văn bản có thể thay nhầm tham chiếu ở phạm vi khác. Cần dùng symbol identity và hiểu phạm vi.
+**Transforming identifiers by string.** Renaming or inlining solely by textual names can replace references in other scopes by mistake. Use symbol identity and understand scope.
 
-**Không bảo toàn tác dụng phụ.** Sắp xếp lại điều kiện hoặc hành động có thể đổi thứ tự sự kiện, ngoại lệ và trạng thái miền.
+**Failing to preserve side effects.** Reordering conditions or actions can change the order of events, exceptions, and domain state.
 
-**Tối ưu trước khi biết kiểu.** Phép biến đổi số học hoặc logic có thể sai khi kiểu có quy tắc đặc biệt. Cần chạy sau các bước cung cấp thông tin cần thiết.
+**Optimizing before knowing types.** Arithmetic or logical transformations can be wrong when types have special rules. Run after steps providing required info.
 
-**Tạo quá nhiều bản sao cây.** Sao chép sâu ở mọi pass có thể làm tăng thời gian và bộ nhớ. Cân nhắc AST bất biến với structural sharing hoặc cập nhật có kiểm soát.
+**Creating too many tree copies.** Deep-copying on every pass increases time and memory. Consider immutable ASTs with structural sharing or controlled updates.
 
-**Không xác minh bất biến đầu ra.** Một pass có thể tạo AST không hợp lệ nhưng lỗi chỉ xuất hiện ở backend. Nên có validator hoặc assertion trong giai đoạn phát triển.
+**Not verifying output invariants.** A pass can produce an invalid AST whose error surfaces only in the backend. Use validators or assertions during development.
 
-## 27. Quy trình thiết kế một phép biến đổi cây
+## 27. Workflow for Designing a Tree Transformation
 
-Trước khi triển khai một pass, hãy xác định:
+Before implementing a pass, define:
 
-1. **Mục tiêu:** vấn đề nào cần giải quyết — chuẩn hóa, mở rộng cú pháp, tối ưu hay lowering?
-2. **Phạm vi nút:** những loại nút nào có thể được đọc, thay thế, tạo hoặc xóa?
-3. **Điều kiện đầu vào:** cần AST đã parse, đã resolve tên, đã gắn kiểu hay đã kiểm tra quy tắc miền?
-4. **Quy tắc rewrite:** mẫu nào được khớp và cấu trúc nào thay thế?
-5. **Điều kiện phụ:** kiểu, tác dụng phụ, quyền hoặc dữ liệu nào phải được xác nhận?
-6. **Chiến lược duyệt:** pre-order, post-order, breadth-first hoặc chọn lọc?
-7. **Chính sách lặp:** chạy một lần hay đến fixed point? Điều kiện dừng là gì?
-8. **Bất biến đầu ra:** những cấu trúc nào phải còn hoặc không còn sau pass?
-9. **Nguồn gốc:** span, symbol reference và metadata được giữ hoặc tạo như thế nào?
-10. **Kiểm thử:** có ví dụ đúng, sai, biên, tác dụng phụ và kiểm thử tương đương ngữ nghĩa không?
-11. **Hiệu năng:** độ phức tạp, số lần duyệt, cấp phát và giới hạn độ sâu ra sao?
+1. **Goal:** which problem must be solved — normalization, syntax expansion, optimization, or lowering?
+2. **Node scope:** which node kinds may be read, replaced, created, or deleted?
+3. **Preconditions:** does it need a parsed AST, resolved names, attached types, or domain-rule validation?
+4. **Rewrite rules:** which patterns are matched and what structures replace them?
+5. **Side conditions:** which types, side effects, permissions, or data must be verified?
+6. **Traversal strategy:** pre-order, post-order, breadth-first, or selective?
+7. **Iteration policy:** single run or fixed point? What is the stopping condition?
+8. **Output invariants:** which constructs must remain or be gone after the pass?
+9. **Provenance:** how are spans, symbol references, and metadata preserved or created?
+10. **Testing:** are there valid, invalid, boundary, side-effect, and semantic equivalence tests?
+11. **Performance:** what are complexity, traversal count, allocations, and depth limits?
 
-Một pass được thiết kế tốt có thể được hiểu và kiểm tra độc lập. Khi có nhiều pass, các hợp đồng rõ ràng giúp nhóm ghép chúng thành pipeline mà không phải dựa vào những giả định ngầm.
+A well-designed pass can be understood and tested independently. When multiple passes exist, clear contracts let teams compose them into a pipeline without relying on implicit assumptions.
 
-## 28. Kết quả cần có sau khi thiết kế biến đổi cây
+## 28. Deliverables Needed After Designing Tree Transformations
 
-Một thiết kế biến đổi cây cho DSL thường cần các đầu ra sau:
+A tree transformation design for a DSL usually needs the following deliverables:
 
-- **Đặc tả các pass:** mục tiêu, đầu vào, đầu ra và thứ tự phụ thuộc.
-- **Bộ quy tắc viết lại:** mẫu khớp, cấu trúc thay thế và điều kiện áp dụng.
-- **Chiến lược duyệt:** quy tắc xử lý cha/con và cách xử lý nút mới được tạo.
-- **Bất biến của từng giai đoạn:** các cấu trúc được phép và các cấu trúc phải được loại bỏ.
-- **Chính sách bảo toàn ngữ nghĩa:** điều kiện bảo đảm kết quả và tác dụng phụ không thay đổi.
-- **Chính sách source origin:** cách giữ vị trí nguồn, tham chiếu và nguồn gốc của nút sinh.
-- **Bộ kiểm thử:** ví dụ AST trước/sau, kiểm thử biên, kiểm thử idempotence và kiểm thử ngữ nghĩa.
-- **Công cụ quan sát:** khả năng in cây, so sánh cây và ghi nhận thống kê từng pass.
+- **Pass specifications:** goals, inputs, outputs, and dependency ordering.
+- **Rewrite rule set:** matching patterns, replacement structures, and applicability conditions.
+- **Traversal strategy:** parent/child processing rules and how newly created nodes are handled.
+- **Stage invariants:** permitted constructs and constructs that must be eliminated.
+- **Semantic preservation policy:** conditions ensuring results and side effects do not change.
+- **Source origin policy:** how source locations, references, and origins of generated nodes are kept.
+- **Test suite:** before/after AST examples, edge tests, idempotence tests, and semantic tests.
+- **Observability tools:** ability to print trees, diff trees, and record per-pass statistics.
 
-Biến đổi cây là cầu nối giữa cấu trúc người dùng viết và biểu diễn mà DSL có thể kiểm tra, tối ưu hoặc thực thi. Khi quy tắc rewrite, thứ tự duyệt, bất biến và yêu cầu bảo toàn ngữ nghĩa được xác định rõ, pipeline có thể mở rộng mà vẫn dễ hiểu và dễ kiểm soát.
+Tree transformation is the bridge between the structure a user writes and a representation the DSL can validate, optimize, or execute. When rewrite rules, traversal order, invariants, and semantic preservation requirements are clearly defined, the pipeline can scale while remaining easy to understand and control.

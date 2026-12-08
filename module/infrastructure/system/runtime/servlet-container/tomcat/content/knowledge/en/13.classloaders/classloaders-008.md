@@ -1,6 +1,6 @@
-# ClassCastException do lớp cùng tên được nạp bởi loader khác nhau
+# ClassCastException Caused by Same-Named Classes Loaded by Different Loaders
 
-Trong ứng dụng web chạy trên Apache Tomcat, một thông báo như sau thoạt nhìn có vẻ vô lý:
+In web applications running on Apache Tomcat, a message like the following looks absurd at first glance:
 
 ~~~text
 java.lang.ClassCastException:
@@ -8,63 +8,63 @@ java.lang.ClassCastException:
   class com.example.contract.OrderEvent
 ~~~
 
-Tên class ở hai vế giống hệt nhau, nhưng JVM vẫn từ chối phép ép kiểu. Đây là lỗi có thể xảy ra khi hai bản class mang **cùng tên nhị phân (binary name)** được định nghĩa bởi **hai classloader khác nhau**. Bản class nằm trong WAR, một bản trong thư viện dùng chung của Tomcat, hoặc một bản thuộc classloader của lần triển khai ứng dụng trước. Với JVM, chúng là hai kiểu riêng biệt.
+The class names on both sides are identical, yet the JVM still rejects the cast. This error can happen when two copies of a class carrying the **same binary name** are defined by **two different classloaders**. One copy sits in the WAR, another in Tomcat's shared libraries, or another belongs to the classloader of a previous application deployment. To the JVM, they are two separate types.
 
-Hiểu lỗi này đòi hỏi phân biệt tên class, đối tượng `Class` ở runtime và classloader đã **định nghĩa** class. Trong module học kiến trúc và vận hành Apache Tomcat, đây là kiến thức thiết yếu để tổ chức `WEB-INF/lib`, thư viện dùng chung, plugin, JNDI, vòng đời Context và quy trình redeploy an toàn. Nó cũng giúp xử lý sự cố production mà không phải thử đổi thứ tự JAR một cách ngẫu nhiên.
+Understanding this error requires distinguishing class names, runtime `Class` objects, and the classloader that **defined** the class. In this module on Apache Tomcat architecture and operations, this is essential knowledge for organizing `WEB-INF/lib`, shared libraries, plugins, JNDI, Context lifecycles, and safe redeploy workflows. It also lets you resolve production incidents without randomly shuffling JAR order.
 
-## 1. JVM xác định danh tính một class bằng gì?
+## 1. How does the JVM determine a class's identity?
 
-Trong Java, **chỉ giống tên package và tên class là chưa đủ để trở thành cùng một kiểu**. Một class được xác định tại runtime bởi cặp:
+In Java, **matching package and class names alone is not enough to be the same type**. A class is identified at runtime by the pair:
 
 ~~~text
 (binary name, defining classloader)
 ~~~
 
-Ví dụ:
+For example:
 
 ~~~text
 (com.example.contract.OrderEvent, WebappClassLoader@A)
 (com.example.contract.OrderEvent, WebappClassLoader@B)
 ~~~
 
-Hai cặp trên không giống nhau vì defining classloader khác nhau. Do đó:
+These two pairs are not equal because their defining classloaders differ. Consequently:
 
-- Hai class có thể có bytecode giống hệt và cùng tên nhưng `Class<?>` object khác nhau.
-- Một instance tạo từ class do loader A định nghĩa không tự nhiên là instance của class cùng tên do loader B định nghĩa.
-- `instanceof` và ép kiểu sử dụng quan hệ kiểu thực sự của JVM, không chỉ so sánh chuỗi tên.
-- Các method có tham số, field, interface và generic runtime boundary cũng có thể bị ảnh hưởng khi hai phía nhìn thấy các type khác nhau.
+- Two classes can have identical bytecode and the same name yet be distinct `Class<?>` objects.
+- An instance created from a class defined by loader A is not automatically an instance of the same-named class defined by loader B.
+- `instanceof` and casting evaluate actual JVM type relationships, not string name equality.
+- Method parameters, fields, interfaces, and generic runtime boundaries can also be affected when the two sides see different types.
 
-Ví dụ kiểm tra:
+Verification example:
 
 ~~~java
 Class<?> typeA = objectFromA.getClass();
 Class<?> typeB = objectFromB.getClass();
 
-System.out.println(typeA.getName().equals(typeB.getName())); // Có thể true
-System.out.println(typeA == typeB);                         // Có thể false
+System.out.println(typeA.getName().equals(typeB.getName())); // May be true
+System.out.println(typeA == typeB);                         // May be false
 System.out.println(typeA.getClassLoader());
 System.out.println(typeB.getClassLoader());
 ~~~
 
-Phương thức `getName()` trả về tên. Phép `==` giữa hai đối tượng `Class` kiểm tra hai tham chiếu có trỏ tới đúng một runtime class hay không. Khi loader khác nhau, hai class không có cùng danh tính, dù được build từ cùng một file `.java`.
+`getName()` returns the name. `==` between two `Class` objects checks whether both references point to the exact same runtime class. When loaders differ, the two classes lack the same identity even if built from the exact same `.java` file.
 
-### 1.1. Defining loader và initiating loader
+### 1.1. Defining loader and initiating loader
 
-JVM phân biệt *defining classloader* (loader thực sự định nghĩa class, thường thông qua `defineClass`) với *initiating classloader* (loader khởi đầu một yêu cầu nạp class, có thể ủy quyền cho loader khác).
+The JVM distinguishes the *defining classloader* (the loader that actually defines the class, typically via `defineClass`) from the *initiating classloader* (the loader that initiates a class load request and may delegate to another loader).
 
-Giả sử webapp A yêu cầu nạp `java.lang.String`. Webapp loader có thể khởi đầu yêu cầu, nhưng class do bootstrap loader định nghĩa. Do đó không thể kết luận hai class khác nhau chỉ vì mã của hai webapp đã gọi `loadClass` từ các loader khác nhau. **Phải xác định loader định nghĩa thực tế của từng `Class`.**
+Suppose webapp A requests loading `java.lang.String`. The webapp loader may initiate the request, yet the bootstrap loader defines the class. Therefore, you cannot conclude two classes differ merely because code in two webapps called `loadClass` on different loaders. **You must identify the actual defining loader of each `Class`.**
 
-JVM cho phép loader ủy quyền theo quan hệ parent, nhưng parent chỉ là cơ chế tổ chức việc tìm class. Danh tính class vẫn dựa trên defining loader chứ không dựa trên đường dẫn file hoặc thời điểm gọi `loadClass`.
+The JVM allows loaders to delegate along parent relationships, but parents are only a lookup organization mechanism. Class identity remains anchored to the defining loader, not file paths or when `loadClass` was called.
 
-### 1.2. Package, module và tên file không quyết định danh tính
+### 1.2. Package, module, and filename do not determine identity
 
-Hai class có cùng `com.example.OrderEvent`, cùng checksum JAR, cùng phiên bản Maven và cùng `package` vẫn có thể khác kiểu nếu mỗi loader tự định nghĩa một bản. Ngược lại, nếu hai webapp cùng tham chiếu một class do Common loader định nghĩa, chúng có thể sử dụng đúng một runtime type đó.
+Two classes sharing `com.example.OrderEvent`, the same JAR checksum, the same Maven version, and the same `package` can still be distinct types if each loader defines its own copy. Conversely, if two webapps both reference a class defined by the Common loader, they share that exact single runtime type.
 
-Java 9 trở lên có Java Platform Module System (JPMS); thông báo ngoại lệ có thể thêm tên module. Module ảnh hưởng khả năng truy cập và tổ chức mã, nhưng không thay thế quy tắc danh tính cơ bản của class là tên nhị phân và defining classloader.
+Java 9 and later include the Java Platform Module System (JPMS); exception messages may include module names. Modules affect access rules and code organization, but do not replace the fundamental class identity rule of binary name plus defining classloader.
 
-## 2. Ví dụ thông báo lỗi và cách đọc
+## 2. Example error message and how to read it
 
-Trên JVM hiện đại, lỗi có thể kèm thông tin classloader như:
+On modern JVMs, the error can include classloader details such as:
 
 ~~~text
 java.lang.ClassCastException:
@@ -76,24 +76,24 @@ java.lang.ClassCastException:
    java.net.URLClassLoader @7c93...)
 ~~~
 
-Đây là thông báo minh họa; lớp loader, định dạng chi tiết và mã nhận dạng thay đổi theo JVM/Tomcat. Các thông tin cần đọc là:
+This is an illustrative message; loader classes, exact formatting, and identifiers vary by JVM/Tomcat. Key details to inspect:
 
-| Dấu hiệu | Ý nghĩa |
+| Clue | Meaning |
 |---|---|
-| Tên type hai vế giống nhau | Có thể đang tồn tại hai runtime class cùng binary name |
-| `ParallelWebappClassLoader` | Thường liên quan classloader của một web application Tomcat |
-| `URLClassLoader` hoặc loader do framework tạo | Có thể là plugin loader, loader của thư viện hoặc loader tùy biến |
-| Hai định danh loader khác nhau | Bằng chứng quan trọng về ranh giới nạp class |
-| `unnamed module` | Thông tin module runtime; tự nó không phải nguyên nhân lỗi |
-| Stack trace chỉ vào phép cast hoặc lời gọi library | Nơi sự khác biệt kiểu được quan sát, chưa chắc nơi tạo duplicate class |
+| Same type name on both sides | Two runtime classes likely share the same binary name |
+| `ParallelWebappClassLoader` | Typically associated with a Tomcat web application's classloader |
+| `URLClassLoader` or framework-created loader | Could be a plugin loader, library loader, or custom loader |
+| Two different loader identifiers | Crucial evidence of a class-loading boundary |
+| `unnamed module` | Runtime module metadata; not the root cause by itself |
+| Stack trace pointing at a cast or library call | Where the type mismatch surfaced, not necessarily where the duplicate class originated |
 
-Với JVM cũ, thông báo có thể chỉ ghi "X cannot be cast to X", không in nguồn classloader. Khi đó phải ghi log bổ sung từ code hoặc kiểm tra artifact để xác định hai phiên bản runtime type.
+On older JVMs, the message may say only "X cannot be cast to X" without printing classloader details. In that case, add logging from code or inspect artifacts to confirm the two runtime type copies.
 
-Lưu ý: `ClassCastException` cũng xảy ra với các type khác tên và không có quan hệ kế thừa; không phải mọi lỗi cast đều do classloader. Chẩn đoán chỉ nên đi đến kết luận duplicate loader khi có bằng chứng về class identity.
+Note: `ClassCastException` also happens with differently named types lacking an inheritance relationship; not every cast error involves classloaders. Only conclude duplicate loaders when backed by class identity evidence.
 
-## 3. Cấu trúc classloader của Tomcat
+## 3. Tomcat's classloader structure
 
-Tomcat tổ chức classloader nhằm cô lập ứng dụng với nhau và phân biệt mã của container với mã của ứng dụng:
+Tomcat structures classloaders to isolate applications from one another and separate container code from application code:
 
 ~~~mermaid
 flowchart TD
@@ -107,44 +107,44 @@ flowchart TD
     WB --> CB[WEB-INF/classes and WEB-INF/lib of admin]
 ~~~
 
-Sơ đồ đã đơn giản hóa các classloader của JVM để nhấn mạnh quan hệ của Tomcat. Tên và chi tiết Java platform/system loader có thể thay đổi theo JDK và cách Tomcat được khởi động.
+This diagram simplifies JVM classloaders to highlight Tomcat relationships. Platform/system loader names and details vary with JDK and how Tomcat is started.
 
-| Loader / phạm vi | Mã thường nhìn thấy | Điều cần nhớ |
+| Loader / scope | Typically visible code | What to remember |
 |---|---|---|
-| Bootstrap / platform | API và class nền tảng Java | Không đóng gói bản `java.*` thay thế trong WAR |
-| System | Bootstrap classes và mã khởi động Tomcat | Không dùng làm nơi chứa dependency ứng dụng tùy tiện |
-| Common | Các thư viện container dùng chung theo `common.loader` | Thường gồm `$CATALINA_BASE/lib` và `$CATALINA_HOME/lib` |
-| Webapp A | `WEB-INF/classes` và `WEB-INF/lib/*.jar` của ứng dụng A | Có thể định nghĩa class cùng tên với webapp B |
-| Webapp B | Class và JAR của ứng dụng B | Classloader riêng, độc lập với A |
+| Bootstrap / platform | Java platform APIs and classes | Do not package replacement `java.*` copies in a WAR |
+| System | Bootstrap classes and Tomcat startup code | Do not use as an arbitrary holding area for app dependencies |
+| Common | Container libraries shared via `common.loader` | Typically includes `$CATALINA_BASE/lib` and `$CATALINA_HOME/lib` |
+| Webapp A | `WEB-INF/classes` and `WEB-INF/lib/*.jar` of app A | Can define classes with the same names as webapp B |
+| Webapp B | Classes and JARs of app B | Separate classloader, independent of A |
 
-Thông thường mỗi Context có một WebappClassLoader riêng. Khi Context reload/redeploy, Tomcat có thể tạo một classloader **mới**; class cùng tên của phiên bản cũ và mới vì thế cũng là các type khác nhau.
+Normally each Context has its own WebappClassLoader. When a Context reloads/redeploys, Tomcat creates a **new** classloader; same-named classes from the old and new versions are therefore distinct types as well.
 
-### 3.1. Chiến lược nạp class của WebappClassLoader
+### 3.1. WebappClassLoader class-loading strategy
 
-WebappClassLoader của Tomcat thường **ưu tiên mã ứng dụng** (`WEB-INF/classes`, rồi JAR trong `WEB-INF/lib`) trước các thư viện Common cho nhiều class ứng dụng. Đây là cách *webapp-first* (hay delegate=false theo cấu hình Loader phổ biến), khác với parent-first của nhiều loader Java thông thường.
+Tomcat's WebappClassLoader generally **prioritizes application code** (`WEB-INF/classes`, then JARs in `WEB-INF/lib`) ahead of Common libraries for many application classes. This is *webapp-first* (or `delegate=false` in standard Loader configuration), unlike the parent-first behavior of many regular Java loaders.
 
-Tuy nhiên, có ngoại lệ quan trọng: class nền tảng Java và các API mà container phải cung cấp theo specification như Servlet/JSP/EL/WebSocket được nạp theo quy tắc bảo vệ phù hợp. Không diễn giải webapp-first thành quyền thay thế mọi class của Tomcat.
+However, important exceptions exist: Java platform classes and specification APIs the container must provide—such as Servlet/JSP/EL/WebSocket—are loaded under appropriate protective rules. Do not interpret webapp-first as permission to replace every Tomcat class.
 
-Ví dụ một cùng tên `com.example.contract.OrderEvent` nằm trong:
+For example, the same name `com.example.contract.OrderEvent` exists in:
 
 ~~~text
 $CATALINA_BASE/lib/contracts.jar
 $CATALINA_BASE/webapps/orders/WEB-INF/lib/contracts.jar
 ~~~
 
-Common loader có thể định nghĩa một bản từ `lib/contracts.jar`. Webapp loader của orders có thể định nghĩa một bản khác từ JAR của chính webapp. **Cả hai lớp cùng tên có thể cùng tồn tại**.
+The Common loader can define one copy from `lib/contracts.jar`. Orders' webapp loader can define another copy from the webapp's own JAR. **Both copies of the same-named class can coexist.**
 
-### 3.2. Có nên bật delegate=true?
+### 3.2. Should you enable delegate=true?
 
-Tomcat hỗ trợ cấu hình `<Loader delegate="true" />` trong Context để thay đổi quy tắc delegation cho WebappClassLoader. Khi đó, loader có thể ưu tiên parent trước với nhiều class hơn.
+Tomcat supports `<Loader delegate="true" />` in Context configuration to change WebappClassLoader delegation rules, causing the loader to prioritize the parent first for more classes.
 
-Không nên bật `delegate=true` như giải pháp đầu tiên khi gặp ClassCastException. Nó có thể chỉ khiến ứng dụng chọn bản thư viện khác, che giấu duplicate JAR và làm xuất hiện `NoSuchMethodError`, `LinkageError` hoặc lỗi không tương thích phiên bản. Cách sửa bền vững là xác định **một chủ sở hữu của API/type được chia sẻ** rồi đóng gói dependency theo ranh giới đó.
+Do not enable `delegate=true` as your first fix for a ClassCastException. It can simply make the application pick up a different library copy, mask duplicate JARs, and introduce `NoSuchMethodError`, `LinkageError`, or version incompatibilities. The sustainable fix is identifying **a single owner for the shared API/type** and packaging dependencies along that boundary.
 
-## 4. Ba tình huống điển hình trong Tomcat
+## 4. Three typical scenarios in Tomcat
 
-### 4.1. Trùng contract JAR giữa Common và WEB-INF/lib
+### 4.1. Duplicate contract JAR between Common and WEB-INF/lib
 
-Giả sử thư viện `contracts.jar` định nghĩa:
+Suppose `contracts.jar` defines:
 
 ~~~java
 package com.example.contract;
@@ -162,7 +162,7 @@ public class OrderEvent {
 }
 ~~~
 
-Thư viện `shared-service.jar` ở Common loader tạo một `OrderEvent` theo bản `contracts.jar` ở Common. Ứng dụng orders đồng thời đóng gói bản `contracts.jar` trong `WEB-INF/lib` rồi nạp `OrderEvent` từ webapp loader.
+A `shared-service.jar` library in the Common loader creates an `OrderEvent` using Common's `contracts.jar`. Simultaneously, the orders application packages `contracts.jar` in `WEB-INF/lib` and loads `OrderEvent` via the webapp loader.
 
 ~~~mermaid
 flowchart LR
@@ -174,27 +174,27 @@ flowchart LR
     CAST --> EX[ClassCastException]
 ~~~
 
-Đường truyền đối tượng là yếu tố kích hoạt: nếu hai loader chỉ giữ hai class riêng mà không trao đổi object, lỗi có thể chưa xuất hiện. Khi ứng dụng cố cast object được tạo dưới loader Common thành class do webapp loader định nghĩa, cast thất bại.
+Object exchange is the trigger: if both loaders keep two separate copies without exchanging objects, the error may not surface. When the application tries to cast an object created under the Common loader to the class defined by the webapp loader, the cast fails.
 
-**Hướng sửa:** Đưa contract API cần dùng xuyên ranh giới về một loader chung, loại bản duplicate khỏi phạm vi không nên sở hữu, và bảo đảm phía tạo lẫn phía nhận tham chiếu cùng một `Class`. Không di chuyển tất cả dependency ứng dụng lên Common một cách máy móc.
+**How to fix:** Place the contract API that crosses the boundary in a single shared loader, remove the duplicate copy from the scope that should not own it, and ensure both producer and consumer reference the exact same `Class`. Do not mechanically move all application dependencies into Common.
 
-### 4.2. Hai web application trao đổi object trực tiếp
+### 4.2. Two web applications exchanging objects directly
 
-Giả sử `orders.war` và `reports.war` đều chứa:
+Suppose both `orders.war` and `reports.war` contain:
 
 ~~~text
 WEB-INF/lib/contracts.jar
 ~~~
 
-Mỗi Context có classloader riêng. `com.example.contract.OrderEvent` trong orders và class cùng tên trong reports có thể là hai runtime type khác nhau. Một object đi từ Context orders sang reports thông qua API bridge, registry toàn cục hoặc mã container-level sẽ không tự động cast sang class của reports.
+Each Context has its own classloader. `com.example.contract.OrderEvent` in orders and the same-named class in reports are two distinct runtime types. An object passing from orders to reports through an API bridge, global registry, or container-level code will not automatically cast to reports' class.
 
-Đây là lý do Tomcat cố ý cô lập các webapp. Nếu cần giao tiếp giữa các ứng dụng, ưu tiên HTTP API, messaging hoặc định dạng dữ liệu trung lập (JSON, Protocol Buffers, Avro...) theo hợp đồng rõ ràng. Bên nhận sẽ deserialize dữ liệu thành type **do chính loader của nó định nghĩa**.
+This is why Tomcat intentionally isolates webapps. If communication between applications is needed, prefer HTTP APIs, messaging, or neutral data formats (JSON, Protocol Buffers, Avro, etc.) with an explicit contract. The receiver deserializes data into types **defined by its own loader**.
 
-Chỉ chia sẻ Java object trực tiếp khi kiến trúc thực sự đòi hỏi và có một contract type được định nghĩa ở loader chung. Việc bật `crossContext` trong Tomcat không hợp nhất classloader của hai Context.
+Only share Java objects directly when architecture truly requires it and a contract type is defined in a shared loader. Enabling `crossContext` in Tomcat does not merge two Contexts' classloaders.
 
-### 4.3. Reload/redeploy làm đổi class identity
+### 4.3. Reload/redeploy changes class identity
 
-Một trường hợp khó phát hiện xảy ra sau khi deploy phiên bản mới:
+A subtle case occurs after deploying a new version:
 
 ~~~text
 Before redeploy:
@@ -204,25 +204,25 @@ After redeploy:
   com.example.contract.OrderEvent @ WebappClassLoader#new
 ~~~
 
-Dù cả hai trỏ tới cùng đường dẫn JAR và bytecode giống nhau, `#old` khác `#new`. Một object còn sống từ lần triển khai trước có thể không cast được thành type của lần triển khai mới.
+Even when both point to the exact same JAR path and bytecode, `#old` differs from `#new`. An object still alive from the previous deployment cannot be cast to the new deployment's type.
 
-Vì sao object cũ còn tồn tại?
+Why would old objects still exist?
 
-- Thread do ứng dụng tạo chưa dừng, giữ reference tới class hoặc callback cũ.
-- ThreadLocal/MDC trên worker thread không được cleanup.
-- MBean, timer, scheduler, logging appender hoặc listener đăng ký toàn cục chưa được gỡ.
-- Cache/registry `static` ở thư viện được Common loader nạp giữ object của webapp.
-- Plugin manager hoặc background executor giữ instance có classloader cũ.
+- Threads created by the application were not stopped, retaining references to old classes or callbacks.
+- ThreadLocal/MDC entries on worker threads were not cleaned up.
+- Globally registered MBeans, timers, schedulers, logging appenders, or listeners were not unregistered.
+- `static` caches/registries in a library loaded by the Common loader retained webapp objects.
+- A plugin manager or background executor retained instances from the old classloader.
 
-Ngoài ClassCastException, kiểu leak này còn làm heap tăng qua mỗi lần redeploy. Khởi động lại Tomcat có thể làm triệu chứng tạm biến mất nhưng không sửa được nguyên nhân quản lý vòng đời.
+Besides ClassCastException, this kind of leak also causes heap growth across redeploys. Restarting Tomcat may make symptoms vanish temporarily, but does not fix lifecycle management root causes.
 
-## 5. Thí nghiệm Java: cùng tên, cùng bytecode, khác kiểu
+## 5. Java experiment: same name, same bytecode, different types
 
-Thí nghiệm sau dùng Java thuần để tái hiện cơ chế trước khi xét Tomcat. Nó tạo hai URLClassLoader độc lập, cùng nạp một file `Payload.class`.
+The following experiment uses plain Java to reproduce the mechanism before examining Tomcat. It creates two independent URLClassLoaders, both loading the same `Payload.class` file.
 
-### 5.1. Class dùng chung
+### 5.1. Shared class
 
-Tạo file `src/com/example/dto/Payload.java`:
+Create `src/com/example/dto/Payload.java`:
 
 ~~~java
 package com.example.dto;
@@ -237,9 +237,9 @@ public class Payload {
 }
 ~~~
 
-### 5.2. Chương trình dùng hai classloader
+### 5.2. Program using two classloaders
 
-Tạo `ClassIdentityDemo.java`:
+Create `ClassIdentityDemo.java`:
 
 ~~~java
 import java.net.URL;
@@ -279,11 +279,11 @@ public class ClassIdentityDemo {
 }
 ~~~
 
-Lưu ý: truyền `null` làm parent cho URLClassLoader trong ví dụ để hai loader chỉ chia sẻ các class nền tảng qua bootstrap, không ủy quyền cho application classloader đang chạy demo. Đây là thiết lập phục vụ thí nghiệm, không phải đề xuất cấu hình parent loader cho ứng dụng production.
+Note: `null` is passed as the parent to URLClassLoader in this example so both loaders share only platform classes via bootstrap rather than delegating to the application classloader running the demo. This setup is for experimentation, not a recommendation for parent loader configuration in production applications.
 
-### 5.3. Compile và chạy
+### 5.3. Compile and run
 
-Từ thư mục chứa `src` và `ClassIdentityDemo.java`:
+From the directory containing `src` and `ClassIdentityDemo.java`:
 
 ~~~bash
 mkdir -p classes
@@ -292,7 +292,7 @@ javac ClassIdentityDemo.java
 java ClassIdentityDemo
 ~~~
 
-Kết quả cốt lõi dự kiến:
+Expected core output:
 
 ~~~text
 Same name: true
@@ -304,45 +304,45 @@ Expected ClassCastException:
 java.lang.ClassCastException: ...
 ~~~
 
-Mã hash và chuỗi thông báo thay đổi theo JVM. `typeB.cast(valueFromA)` thất bại dù cả hai loader dùng **cùng file** `Payload.class`. Thí nghiệm chứng minh vấn đề nằm ở định danh classloader, không nhất thiết nằm ở sự khác nhau giữa hai phiên bản JAR.
+Hash codes and message formatting vary by JVM. `typeB.cast(valueFromA)` fails even though both loaders read the **exact same** `Payload.class` file. The experiment proves the issue lies in classloader identity, not necessarily differences between two JAR versions.
 
-### 5.4. Thử thay đổi và dự đoán
+### 5.4. Try varying and predicting
 
-Nếu cả `typeA` và `typeB` được nạp qua cùng `loaderA`, chúng tham chiếu tới cùng `Class` và `typeB.isInstance(valueFromA)` là true. Nếu `loaderB` là child của `loaderA` và ủy quyền yêu cầu nạp `Payload` cho parent, nó cũng có thể nhận đúng `Class` do `loaderA` định nghĩa. Tuy nhiên, nếu child tự định nghĩa lại class thay vì delegate, ta lại có hai type khác nhau.
+If both `typeA` and `typeB` are loaded via the same `loaderA`, they reference the same `Class` and `typeB.isInstance(valueFromA)` is true. If `loaderB` is a child of `loaderA` and delegates the `Payload` load request to its parent, it also receives the exact `Class` defined by `loaderA`. However, if the child redefines the class locally instead of delegating, you again get two different types.
 
-Điều này cũng giải thích vì sao việc thay đổi delegation có thể làm triệu chứng đổi đi, nhưng **loại bỏ duplicate definition và thống nhất ownership** mới là mục tiêu thiết kế.
+This also explains why changing delegation can change symptoms, yet **eliminating duplicate definitions and unifying ownership** is the true design goal.
 
-## 6. Ranh giới API/implementation: thiết kế đúng để chia sẻ object
+## 6. API/implementation boundaries: designing properly to share objects
 
-Khi plugin hoặc service thuộc loader khác cần tương tác với ứng dụng, nên xác định nơi đặt **contract** trước khi quyết định đặt implementation.
+When plugins or services in different loaders must interact with an application, determine where to place the **contract** before deciding where to place implementations.
 
-Một mô hình:
+One pattern:
 
 ~~~text
 Tomcat Common loader
-  ├── plugin-api.jar             (interface/DTO thật sự cần chia sẻ)
-  └── plugin-manager.jar         (quản lý vòng đời plugin)
+  ├── plugin-api.jar             (interfaces/DTOs truly needing sharing)
+  └── plugin-manager.jar         (manages plugin lifecycle)
 
 Orders WebappClassLoader
-  ├── WEB-INF/classes           (ứng dụng)
+  ├── WEB-INF/classes           (application)
   └── WEB-INF/lib/orders-impl.jar
 
 Reports WebappClassLoader
-  ├── WEB-INF/classes           (ứng dụng khác)
+  ├── WEB-INF/classes           (another application)
   └── WEB-INF/lib/reports-impl.jar
 ~~~
 
-Trong mô hình này, nếu một interface như `com.example.spi.TaskHandler` nằm ở Common và **không bị định nghĩa lặp** trong webapp, implementation ở webapp có thể implement chính interface đó. Interface do Common loader định nghĩa trở thành hợp đồng kiểu duy nhất khi trao đổi với mã ở Common.
+In this model, if an interface like `com.example.spi.TaskHandler` lives in Common and is **not defined redundantly** inside webapps, implementations inside webapps can implement that exact interface. The interface defined by the Common loader becomes the single type contract when interacting with Common-tier code.
 
-Tuy vậy, các class implementation thuộc webapp không nên bị giữ vô thời hạn trong singleton ở Common. Registry cần hủy đăng ký và xóa tham chiếu khi Context dừng, nếu không classloader của ứng dụng không được garbage collect khi redeploy.
+Even so, webapp implementation classes must not be retained indefinitely in Common-level singletons. Registries must unregister and remove references when the Context stops, otherwise the application's classloader will not be garbage collected on redeploy.
 
-Khi không cần tương tác qua Java object trực tiếp, cách ít ràng buộc classloader hơn là dùng DTO thuần ở ranh giới dịch vụ: một bên serialize thành JSON hoặc một định dạng hợp đồng, bên kia parse thành object của loader riêng. Không coi serialization là cách vượt kiểm tra kiểu tùy tiện; vẫn phải xác thực dữ liệu và áp dụng schema/version phù hợp.
+When direct Java object interaction is unnecessary, a less classloader-coupled approach is using plain DTOs at service boundaries: one side serializes to JSON or a contract format, and the other parses into objects of its own loader. Do not treat serialization as a way to bypass type safety arbitrarily; always validate data and apply proper schemas/versioning.
 
-## 7. Chẩn đoán ngay tại vị trí xảy ra phép cast
+## 7. Diagnosing right at the cast site
 
-Khi gặp lỗi trong thực tế, nên thu thập **hai đối tượng `Class<?>` ở hai phía của phép cast**, không chỉ nhìn vào tên class trong exception.
+When encountering an error in practice, capture **both `Class<?>` objects on either side of the cast**, rather than looking solely at the class name in the exception.
 
-Giả sử một service trả về `Object value`, còn Servlet muốn sử dụng `OrderEvent`:
+Suppose a service returns `Object value`, and a Servlet expects `OrderEvent`:
 
 ~~~java
 Object value = sharedService.loadEvent();
@@ -360,11 +360,11 @@ System.out.println("Actual loader: " + actualType.getClassLoader());
 System.out.println("Expected loader: " + expectedType.getClassLoader());
 ~~~
 
-Nếu tên giống nhau nhưng `actualType == expectedType` là false, hãy tiếp tục tìm nguồn định nghĩa. `isAssignableFrom` và `isInstance` phản ánh quan hệ kiểu thật: một subclass có thể được chấp nhận mà không cần cùng `Class` object, nhưng hai class cùng tên do hai loader độc lập định nghĩa thường không có quan hệ gán kiểu đó.
+If the names match yet `actualType == expectedType` is false, trace their defining origins next. `isAssignableFrom` and `isInstance` reflect real type assignability: a subclass is accepted without being the identical `Class` object, whereas two same-named classes defined by two independent loaders lack that assignability relationship.
 
-### 7.1. Ghi nguồn bytecode bằng CodeSource
+### 7.1. Recording bytecode origin with CodeSource
 
-JVM thường cho phép truy ra URL của class hoặc JAR đã định nghĩa một class qua protection domain:
+The JVM generally lets you trace the URL of the class or JAR that defined a class via its protection domain:
 
 ~~~java
 import java.security.CodeSource;
@@ -393,14 +393,14 @@ public final class ClassOrigin {
 }
 ~~~
 
-Sử dụng ở hai phía:
+Use on both sides:
 
 ~~~java
 ClassOrigin.print("actual", value.getClass());
 ClassOrigin.print("expected", OrderEvent.class);
 ~~~
 
-Kết quả có thể tương tự:
+Output may resemble:
 
 ~~~text
 == actual ==
@@ -414,24 +414,24 @@ defining loader: ParallelWebappClassLoader
 code source: file:/opt/tomcat/webapps/orders/WEB-INF/lib/contracts.jar
 ~~~
 
-Đây chỉ là ví dụ kết quả. `CodeSource` có thể bằng null; class sinh động, class bootstrap hoặc các chế độ classloading đặc biệt không nhất thiết có URL nguồn thuận tiện. Với security policy hạn chế, truy vấn protection domain cũng có thể bị giới hạn. Hãy xử lý trường hợp không có nguồn và không để code diagnostic làm hỏng request.
+This is example output only. `CodeSource` can be null; dynamically generated classes, bootstrap classes, or special classloading modes do not always expose a convenient source URL. Under restrictive security policies, querying protection domains may also be restricted. Handle missing origins gracefully and never let diagnostic code break requests.
 
-Khi ghi log production, nên dùng logger có request ID thay vì `System.out`. Không gửi đường dẫn nội bộ, đường dẫn secret hoặc thông tin triển khai chi tiết trở lại HTTP response cho client.
+When logging in production, use a logger with a request ID rather than `System.out`. Never return internal paths, secret paths, or detailed deployment internals in HTTP responses to clients.
 
-### 7.2. So sánh loader từ chính type, không chỉ TCCL
+### 7.2. Compare loaders from the types themselves, not only TCCL
 
-Có thể xem thread context classloader (TCCL):
+You can inspect the thread context classloader (TCCL):
 
 ~~~java
 ClassLoader tccl = Thread.currentThread().getContextClassLoader();
 System.out.println("TCCL: " + tccl);
 ~~~
 
-TCCL là loader mà framework/SPI có thể dùng để tìm class và resource trong bối cảnh thread hiện tại. Nó **không nhất thiết** là defining loader của `value.getClass()` hoặc `OrderEvent.class`. Vì vậy, log TCCL hữu ích để tìm nguyên nhân discovery nhưng không thay thế kiểm tra hai runtime type thực tế.
+The TCCL is the loader frameworks/SPIs may use to find classes and resources in the current thread's context. It is **not necessarily** the defining loader of `value.getClass()` or `OrderEvent.class`. Thus, logging TCCL helps investigate discovery causes, but does not replace checking the two actual runtime types.
 
-### 7.3. Liệt kê resource cùng tên
+### 7.3. Listing duplicate resources
 
-Một class có thể xuất hiện ở nhiều URL. Để tìm resource class có thể nhìn thấy từ một loader:
+A class can exist at multiple URLs. To find class resources visible from a loader:
 
 ~~~java
 import java.net.URL;
@@ -446,11 +446,11 @@ while (locations.hasMoreElements()) {
 }
 ~~~
 
-Nếu có nhiều URL, đó là tín hiệu cần kiểm tra duplicate class/JAR. Tuy nhiên, `getResources` chỉ liệt kê tài nguyên mà loader hiện tại có thể nhìn thấy theo thuật toán tìm kiếm của nó; nó **không chứng minh** một đối tượng cụ thể đã được định nghĩa từ URL nào. Để xác nhận nguồn của object, dùng `value.getClass()` và `CodeSource` như trên.
+Multiple URLs signal that duplicate classes/JARs must be investigated. However, `getResources` only lists resources visible to the current loader according to its search algorithm; it **does not prove** which URL defined a particular object. To confirm an object's origin, use `value.getClass()` and `CodeSource` as shown above.
 
-## 8. Kiểm tra nội dung WAR và thư viện dùng chung
+## 8. Inspecting WAR contents and shared libraries
 
-Trong Tomcat độc lập, cần xem xét ít nhất ba nơi:
+In standalone Tomcat, inspect at least three locations:
 
 ~~~text
 $CATALINA_BASE/lib/
@@ -458,29 +458,29 @@ $CATALINA_HOME/lib/
 <deployed-app>/WEB-INF/lib/
 ~~~
 
-Các đường dẫn thực tế phụ thuộc `catalina.properties`, `common.loader`, CATALINA_BASE/CATALINA_HOME và cấu hình Host. Một số ứng dụng dùng `WEB-INF/classes` hoặc JAR được cung cấp bằng custom resource set; cần đưa các nguồn này vào kiểm kê nếu chúng xuất hiện trong log.
+Actual paths depend on `catalina.properties`, `common.loader`, CATALINA_BASE/CATALINA_HOME, and Host configuration. Some applications use `WEB-INF/classes` or JARs provided via custom resource sets; include those sources in your inventory if they appear in logs.
 
-### 8.1. Kiểm tra JAR trong WAR
+### 8.1. Checking JARs in the WAR
 
-Liệt kê file của WAR:
+List files in the WAR:
 
 ~~~bash
 jar tf orders.war
 ~~~
 
-Tìm dấu hiệu dependency trùng:
+Look for duplicate dependency clues:
 
 ~~~bash
 jar tf orders.war | grep 'WEB-INF/lib/.*contracts.*\.jar'
 ~~~
 
-Trên Windows PowerShell:
+On Windows PowerShell:
 
 ~~~powershell
 jar tf orders.war | Select-String 'WEB-INF/lib/.*contracts.*\.jar'
 ~~~
 
-`jar tf` chỉ liệt kê entry của archive, chưa kiểm tra class bên trong mỗi JAR lồng nhau. Nếu cần kiểm tra cụ thể, giải nén WAR vào thư mục kiểm tra riêng rồi xem nội dung JAR:
+`jar tf` only lists archive entries, without checking classes inside each nested JAR. If needed, extract the WAR into a separate inspection directory and inspect the JAR contents:
 
 ~~~bash
 mkdir -p inspect-war
@@ -489,67 +489,67 @@ jar xf ../orders.war
 jar tf WEB-INF/lib/contracts.jar | grep 'com/example/contract/OrderEvent.class'
 ~~~
 
-Chỉ dùng thư mục kiểm tra tách biệt; đừng giải nén đè vào thư mục Context đang chạy. Với executable JAR Spring Boot, class và dependency thường nằm trong `BOOT-INF/classes` và `BOOT-INF/lib`, nên đường dẫn kiểm tra khác WAR truyền thống.
+Use only a separate inspection directory; never unpack on top of a running Context directory. With Spring Boot executable JARs, classes and dependencies typically live under `BOOT-INF/classes` and `BOOT-INF/lib`, so inspection paths differ from traditional WARs.
 
-### 8.2. Kiểm tra thư viện cấp Tomcat
+### 8.2. Checking Tomcat-level libraries
 
-Ví dụ Linux:
+Linux example:
 
 ~~~bash
 find "$CATALINA_BASE/lib" "$CATALINA_HOME/lib" \
   -type f -name '*.jar' -print
 ~~~
 
-Nếu hai biến trỏ cùng vị trí, kết quả có thể bị lặp; cần xử lý khi tổng hợp. Không chỉ tìm tên `contracts.jar`: hai JAR tên khác nhau vẫn có thể chứa cùng file `com/example/contract/OrderEvent.class`.
+If both variables point to the same location, results may contain duplicates; deduplicate when summarizing. Do not search only for the filename `contracts.jar`: differently named JARs can still contain the exact same `com/example/contract/OrderEvent.class` file.
 
-Tìm nguồn class theo `CodeSource` là bước nhanh nhất nếu có thể tái hiện. Sau đó kiểm tra xem tại sao JAR ấy hiện diện trong phạm vi loader đó.
+Locating the class origin via `CodeSource` is the fastest step when reproducible. Then investigate why that JAR exists within that loader's scope.
 
-### 8.3. Kiểm tra cây dependency của Maven và Gradle
+### 8.3. Checking Maven and Gradle dependency trees
 
-Với Maven:
+With Maven:
 
 ~~~bash
 mvn dependency:tree
 mvn dependency:tree -Dincludes=com.example:contracts
 ~~~
 
-Với Gradle:
+With Gradle:
 
 ~~~bash
 ./gradlew dependencies --configuration runtimeClasspath
 ./gradlew dependencyInsight --dependency contracts --configuration runtimeClasspath
 ~~~
 
-Đây là lệnh minh họa dùng khi làm việc trong dự án thật; cấu hình runtime và dependency coordinates phải phù hợp build tool. Cây dependency giúp phát hiện các đường dẫn transitive, nhưng **không liệt kê** đầy đủ JAR đã được quản trị viên đặt thủ công trong Tomcat Common loader. Vì vậy luôn so sánh cả artifact build và môi trường runtime.
+These are illustrative commands for real projects; runtime configurations and dependency coordinates must match your build tool. Dependency trees uncover transitive paths, yet **do not list** JARs placed manually by administrators in Tomcat's Common loader. Always compare both build artifacts and the runtime environment.
 
-Nếu một dependency chỉ cần thiết ở runtime do Tomcat cung cấp, scope `provided` trong Maven hoặc cấu hình tương ứng của Gradle có thể giúp tránh đóng gói trùng vào WAR. Chỉ đánh dấu `provided` khi đã xác nhận container thực sự cung cấp dependency phù hợp ở môi trường đích; nếu không ứng dụng có thể gặp `ClassNotFoundException`.
+If a runtime dependency is provided by Tomcat, Maven's `provided` scope or Gradle's equivalent prevents redundant packaging into the WAR. Only mark a dependency `provided` once you confirm the target container actually supplies a compatible copy; otherwise the application will hit `ClassNotFoundException`.
 
-## 9. Phân biệt lỗi classloader với lỗi phiên bản API
+## 9. Distinguishing classloader errors from API version errors
 
-Các lỗi sau có thể liên quan classpath/classloader nhưng biểu hiện khác nhau:
+The following errors can involve classpaths/classloaders, yet manifest differently:
 
-| Ngoại lệ hoặc triệu chứng | Nguyên nhân điển hình | Kiểm tra đầu tiên |
+| Exception or symptom | Typical cause | First check |
 |---|---|---|
-| `ClassCastException: X cannot be cast to X` | Hai runtime class cùng binary name nhưng khác defining loader | Log `actual.getClassLoader()` và `expected.getClassLoader()` |
-| `ClassCastException: X cannot be cast to Y` | Type không tương thích; có thể không liên quan duplicate loader | Kiểm tra inheritance/interface và loader nếu nghi ngờ |
-| `NoClassDefFoundError` / `ClassNotFoundException` | Class không tìm được hoặc không thể khởi tạo/link đúng | Nguồn class, dependency bị thiếu và lỗi nguyên nhân |
-| `NoSuchMethodError` | Code đang chạy với binary API khác bản dùng lúc biên dịch | Dependency version và bytecode thực tế |
-| `LinkageError: loader constraint violation` | Các type được nạp ở ranh giới loader vi phạm ràng buộc liên kết | Type trong method signature, defining loader mỗi bên |
-| `ServiceConfigurationError: ... not a subtype` | Provider SPI không implement cùng runtime interface mà consumer mong đợi | API của provider/consumer và service file |
-| `IllegalArgumentException: argument type mismatch` khi reflection | Argument runtime không tương thích tham số method; có thể liên quan loader | `Method.getParameterTypes()` và `arg.getClass()` |
-| Lỗi chỉ xuất hiện sau redeploy | Classloader cũ vẫn bị giữ bởi thread/cache/registry | Classloader identity trước/sau deploy và tham chiếu tồn tại |
+| `ClassCastException: X cannot be cast to X` | Two runtime classes share a binary name but have different defining loaders | Log `actual.getClassLoader()` and `expected.getClassLoader()` |
+| `ClassCastException: X cannot be cast to Y` | Incompatible types; may be unrelated to duplicate loaders | Check inheritance/interfaces, and loaders if suspected |
+| `NoClassDefFoundError` / `ClassNotFoundException` | Class cannot be found or properly initialized/linked | Class origin, missing dependencies, and root-cause error |
+| `NoSuchMethodError` | Runtime code differs from the binary API used at compile time | Dependency versions and actual bytecode |
+| `LinkageError: loader constraint violation` | Types loaded across loader boundaries violate linkage constraints | Types in method signatures and each side's defining loader |
+| `ServiceConfigurationError: ... not a subtype` | SPI provider does not implement the exact runtime interface expected by consumer | Provider/consumer APIs and service descriptor file |
+| `IllegalArgumentException: argument type mismatch` during reflection | Runtime argument incompatible with method parameter; may involve loaders | `Method.getParameterTypes()` and `arg.getClass()` |
+| Error appears only after redeploy | Old classloader retained by threads/caches/registries | Classloader identities before/after deploy and lingering references |
 
-Đừng sửa tất cả bằng cách tăng version của một thư viện. Một `NoSuchMethodError` có thể được giải quyết bằng version alignment; trong khi `X cannot be cast to X` đòi hỏi xác định ai định nghĩa type và object đi qua boundary nào.
+Do not try to fix everything by bumping a library version. A `NoSuchMethodError` may be solved by version alignment, whereas `X cannot be cast to X` requires identifying who defines the type and which boundary the object crosses.
 
-### 9.1. Vì sao lỗi có thể xuất hiện trễ?
+### 9.1. Why can the error surface late?
 
-Tomcat có thể deploy thành công dù tồn tại duplicate class. JVM chỉ thực sự kiểm tra một số quan hệ kiểu khi code thực hiện cast, truy cập method, link signature hoặc framework load provider. Do đó cùng WAR có thể chạy nhiều giờ rồi mới lỗi khi một chức năng hiếm gặp gọi plugin hoặc cache trả object đến từ loader khác.
+Tomcat can deploy successfully even when duplicate classes exist. The JVM only checks certain type relationships when code performs a cast, invokes a method, links a signature, or when a framework loads a provider. Consequently, the same WAR can run for hours before failing when a rarely executed path invokes a plugin or cache returning an object from another loader.
 
-Hãy tìm **đường truyền object tới vị trí cast**, không chỉ tìm duplicate JAR. Hỏi: ai tạo object, ai giữ object, ai gọi method, ai chọn loader cho expected type? Hai câu trả lời "cùng tên class" và "cùng file JAR" chưa đủ giải thích tại sao object vượt qua boundary.
+Trace **the object's path to the cast site**, not just duplicate JARs. Ask: who creates the object, who holds it, who invokes the method, and who selects the loader for the expected type? Saying "same class name" and "same JAR file" is not enough to explain how an object crossed a boundary.
 
-## 10. TCCL, SPI và framework discovery
+## 10. TCCL, SPI, and framework discovery
 
-Nhiều framework sử dụng thread context classloader để tìm provider và resource. Ví dụ `ServiceLoader`:
+Many frameworks use the thread context classloader to locate providers and resources. Example `ServiceLoader`:
 
 ~~~java
 import java.util.ServiceLoader;
@@ -562,50 +562,50 @@ for (TaskHandler provider : providers) {
 }
 ~~~
 
-Trong ví dụ này, `TaskHandler.class` là **type contract** mà consumer mong đợi. `ServiceLoader` có thể dùng TCCL để phát hiện provider; nhưng class implement contract vẫn phải implement **chính runtime interface** của `TaskHandler.class`. Nếu plugin loader nạp thêm một bản `TaskHandler`, provider có thể bị đánh giá không phải subtype.
+In this example, `TaskHandler.class` is the **type contract** expected by the consumer. `ServiceLoader` may use the TCCL to discover providers, yet the implementing class must still implement the **exact runtime interface** of `TaskHandler.class`. If a plugin loader loads another copy of `TaskHandler`, the provider will be judged not a subtype.
 
-Một số hệ thống plugin chủ động đặt TCCL khi chạy mã plugin:
+Some plugin systems explicitly set the TCCL when executing plugin code:
 
 ~~~java
 Thread thread = Thread.currentThread();
 ClassLoader previous = thread.getContextClassLoader();
 try {
     thread.setContextClassLoader(pluginLoader);
-    // Chạy hoạt động discovery/callback theo hợp đồng plugin.
+    // Run discovery/callback operations per plugin contract.
 } finally {
     thread.setContextClassLoader(previous);
 }
 ~~~
 
-Thay TCCL có thể thay đổi việc **tìm** provider/resource; nó không biến các class cùng tên thuộc hai loader thành cùng kiểu. Luôn khôi phục TCCL trong `finally` vì Tomcat tái sử dụng worker thread. Không giữ TCCL trỏ đến loader cũ sau undeploy, vì điều đó có thể cản trở garbage collection.
+Changing the TCCL can change how providers/resources are **found**; it does not turn same-named classes from two loaders into the same type. Always restore the TCCL in `finally` because Tomcat reuses worker threads. Never leave a TCCL pointing to an old loader after undeploy, as that can block garbage collection.
 
-### 10.1. Dynamic proxy và reflection
+### 10.1. Dynamic proxies and reflection
 
-Java dynamic proxy được tạo dựa trên interface `Class` cụ thể và một classloader. Nếu consumer nghĩ tới interface cùng tên nhưng do loader khác định nghĩa, `instanceof` hoặc cast có thể thất bại. Tương tự, reflection có thể tìm được một method có tên đúng nhưng tham số nhận một `Class` khác identity với argument thực tế.
+A Java dynamic proxy is created against specific interface `Class` objects and a classloader. If a consumer expects an interface of the same name defined by a different loader, `instanceof` or casting can fail. Similarly, reflection may find a method with the right name whose parameter expects a `Class` with a different identity than the actual argument.
 
-Khi debug proxy, log:
+When debugging proxies, log:
 
-- Các interface từ `proxy.getClass().getInterfaces()`.
-- Defining loader của proxy class và từng interface.
-- Runtime class của object/argument truyền vào.
-- Những method signature thực tế từ `Method.getParameterTypes()`.
+- Interfaces from `proxy.getClass().getInterfaces()`.
+- Defining loaders of the proxy class and each interface.
+- Runtime class of the passed object/argument.
+- Actual method parameter signatures from `Method.getParameterTypes()`.
 
-Không cố sửa bằng `Class.forName` ở loader bất kỳ rồi ép kiểu tiếp; hãy xác định contract type mà cả hai phía cần chia sẻ.
+Do not try to work around it with `Class.forName` in an arbitrary loader and keep casting; define the contract type that both sides must share.
 
-## 11. Reload, undeploy và memory leak
+## 11. Reload, undeploy, and memory leaks
 
-Tomcat có cơ chế tạo WebappClassLoader mới cho một lần triển khai mới. Classloader cũ chỉ có thể được garbage collect khi không còn object, thread hoặc registry giữ tham chiếu tới classloader đó hay các class/object mà nó định nghĩa.
+Tomcat creates a new WebappClassLoader for each new deployment. The old classloader can only be garbage collected when no objects, threads, or registries hold references to that classloader or to the classes/objects it defined.
 
-Ví dụ nguy cơ:
+Risk example:
 
 ~~~java
-// Mã ứng dụng được gọi khi Context khởi động:
+// Application code called at Context startup:
 GlobalRegistry.register(new OrderEventListener());
 ~~~
 
-Nếu `GlobalRegistry` được Common loader định nghĩa và giữ listener trong `static List`, registry sống lâu hơn Context. Khi redeploy, listener cũ vẫn được giữ trong Common registry và classloader cũ không được giải phóng.
+If `GlobalRegistry` is defined by the Common loader and stores listeners in a `static List`, the registry outlives the Context. On redeploy, the old listener remains retained in the Common registry and the old classloader is never freed.
 
-Hướng quản lý vòng đời:
+Lifecycle management pattern:
 
 ~~~java
 public class AppLifecycleListener implements ServletContextListener {
@@ -627,141 +627,141 @@ public class AppLifecycleListener implements ServletContextListener {
 }
 ~~~
 
-Ví dụ giả định registry có API `unregister` và implementation thread-safe. Trong ứng dụng thật, cần đảm bảo registry không giữ tham chiếu sau khi remove và không có callback đang chạy. Các tài nguyên khác như executor, timer, MBean, shutdown hook, JDBC driver đăng ký thủ công, ThreadLocal và logging listener cũng phải được cleanup theo quyền sở hữu.
+This example assumes the registry offers a thread-safe `unregister` API. In real applications, ensure the registry holds no references after removal and no callbacks are still in flight. Other resources such as executors, timers, MBeans, shutdown hooks, manually registered JDBC drivers, ThreadLocals, and logging listeners must also be cleaned up by their owners.
 
-Tomcat có thể phát hiện hoặc cảnh báo một số leak của webapp classloader, nhưng không thể sửa hết lỗi ứng dụng tự đăng ký callback vào hệ thống bên ngoài. Nếu lỗi chỉ xảy ra sau vài lần redeploy và biến mất khi restart cả JVM, đặc biệt nên kiểm tra classloader cũ và tham chiếu còn sống.
+Tomcat can detect or warn about certain webapp classloader leaks, yet cannot fix every case where an application registers callbacks into external systems. If an error occurs only after several redeploys and disappears when restarting the whole JVM, inspect old classloaders and surviving references in particular.
 
-### 11.1. Không giữ HttpServletRequest hoặc webapp object trong static global
+### 11.1. Do not store HttpServletRequest or webapp objects in global statics
 
-Một field `static` thuộc class do **webapp loader** định nghĩa chỉ tồn tại trong phạm vi loader ấy; sau redeploy sẽ có bản static field mới. Tuy nhiên, một field `static` thuộc class do **Common loader** định nghĩa sống lâu theo Tomcat process và có thể giữ object của bất kỳ webapp nào. Đây là khác biệt quan trọng khi phân tích memory leak.
+A `static` field belonging to a class defined by a **webapp loader** lives only within that loader's scope; after redeploy, a fresh static field exists. However, a `static` field belonging to a class defined by the **Common loader** lives for the lifetime of the Tomcat process and can retain objects from any webapp. This is a critical distinction when analyzing memory leaks.
 
-Không đăng ký request, response, session object hoặc bean của webapp vào cache/registry toàn JVM nếu không có giới hạn vòng đời rõ ràng. Nếu cần lưu metadata, ưu tiên identifier hoặc dữ liệu bất biến không giữ reference tới object/classloader của ứng dụng.
+Do not register requests, responses, session objects, or webapp beans into JVM-wide caches/registries without explicit lifecycle bounds. If metadata must be stored, prefer identifiers or immutable data that hold no references to application objects/classloaders.
 
-## 12. Chiến lược sửa lỗi theo từng nguyên nhân
+## 12. Fix strategies by root cause
 
-| Nguyên nhân đã xác nhận | Hướng sửa ưu tiên | Điều cần tránh |
+| Confirmed root cause | Preferred fix | What to avoid |
 |---|---|---|
-| Contract JAR bị đóng gói ở cả Common và WAR | Chọn một loader chủ sở hữu contract, loại bản không cần thiết và kiểm thử cả hai phía | Chỉ đổi tên JAR hoặc bật delegate tùy tiện |
-| Hai WAR trao đổi Java object trực tiếp | Dùng API/message có schema hoặc contract đặt ở loader chung có kiểm soát | Coi crossContext là cơ chế hợp nhất classloader |
-| Provider SPI có bản interface riêng | Đặt interface contract ở loader có thể chia sẻ và tránh duplicate API trong provider | Chỉ đổi TCCL mà không kiểm tra `provider instanceof interface` |
-| Plugin loader tự nạp lại API parent | Cấu hình plugin loader delegate API cho parent; chỉ cô lập implementation | Parent=null cho mọi class mà không có allowlist |
-| Webapp loader cũ còn tồn tại sau redeploy | Hủy callback, registry, thread, MBean và ThreadLocal khi stop | Restart JVM làm giải pháp duy nhất |
-| Dependency transitive kéo thêm một API cũ | Loại trừ dependency trùng và dùng version phù hợp với owner | Dựa vào thứ tự file JAR may rủi |
-| `javax.servlet` và `jakarta.servlet` lẫn lộn | Chọn đúng Tomcat/Servlet generation và build lại dependency | Cast/đổi tên package thủ công tại runtime |
+| Contract JAR packaged in both Common and WAR | Choose one owner loader for the contract, remove the unnecessary copy, and test both sides | Merely renaming JARs or flipping delegate arbitrarily |
+| Two WARs exchanging Java objects directly | Use schema-backed APIs/messaging or a contract placed in a controlled shared loader | Treating crossContext as a classloader merger |
+| SPI provider carries its own copy of the interface | Place contract interface in a shareable loader and avoid duplicating API in provider | Only changing TCCL without checking `provider instanceof interface` |
+| Plugin loader reloads parent APIs locally | Configure plugin loader to delegate APIs to parent; isolate only implementation | Setting parent=null for all classes without an allowlist |
+| Old webapp loader lingers after redeploy | Unregister callbacks, registries, threads, MBeans, and ThreadLocals on stop | Using JVM restart as the sole fix |
+| Transitive dependency pulls in an old API | Exclude the duplicate dependency and align version with the owner | Relying on lucky JAR file ordering |
+| `javax.servlet` and `jakarta.servlet` mixed | Match the Tomcat/Servlet generation and rebuild dependencies | Manually casting or renaming packages at runtime |
 
-### 12.1. Chọn nơi đặt contract type
+### 12.1. Choosing where to place contract types
 
-Trong ứng dụng độc lập không cần giao tiếp Java object với container plugin hoặc webapp khác, thường để domain class **bên trong WAR** là đơn giản và an toàn nhất. Không có lý do đưa toàn bộ domain/library lên Common.
+In standalone applications that do not exchange Java objects with container plugins or other webapps, keeping domain classes **inside the WAR** is usually simplest and safest. There is no reason to push all domain classes/libraries into Common.
 
-Trong hệ thống plugin do container quản lý, contract API dùng xuyên boundary có thể được đặt ở Common. Khi đó, webapp dùng contract do Common cung cấp, còn implementation và dependency nội bộ vẫn thuộc webapp. Quyết định này đòi hỏi quản lý version chặt chẽ: một nâng cấp contract ở Common có thể ảnh hưởng nhiều ứng dụng.
+In container-managed plugin systems, contract APIs crossing boundaries can live in Common. Webapps then consume the Common-provided contract while keeping implementations and internal dependencies inside the webapp. This requires strict version governance: upgrading a contract in Common can affect multiple applications.
 
-Trong kiến trúc nhiều service, ưu tiên hợp đồng qua mạng và một schema có version; đó là cách cô lập version và lifecycle giữa các JVM/Context tốt hơn.
+In multi-service architectures, prefer network contracts and versioned schemas; that provides better version and lifecycle isolation across JVMs/Contexts.
 
-### 12.2. Đồng bộ code và cấu hình deploy
+### 12.2. Aligning code and deployment config
 
-Giải pháp thực sự thường cần cả thay đổi build và thay đổi hạ tầng:
+The real fix often requires both build changes and infrastructure updates:
 
-1. Cập nhật POM/Gradle để dependency scope/exclusion đúng.
-2. Kiểm tra artifact sau build không còn copy trùng ngoài dự định.
-3. Kiểm tra Common lib của đúng CATALINA_BASE/CATALINA_HOME đang chạy.
-4. Nếu thay JAR ở Common loader, lên kế hoạch restart Tomcat vì class đã được nạp trong JVM không tự được thay thế chỉ bằng copy file.
-5. Nếu chỉ thay WAR, redeploy Context theo quy trình và đảm bảo cleanup.
-6. Kiểm tra lại `ClassOrigin` hoặc log tương đương trên runtime mới.
+1. Update POM/Gradle so dependency scopes and exclusions are accurate.
+2. Verify post-build artifacts contain no unintended duplicate copies.
+3. Check Common lib of the exact running CATALINA_BASE/CATALINA_HOME.
+4. If updating JARs in the Common loader, plan a Tomcat restart because classes already loaded in the JVM are not replaced merely by overwriting files on disk.
+5. If replacing only the WAR, redeploy the Context procedurally and ensure proper cleanup.
+6. Re-verify `ClassOrigin` or equivalent logs on the new runtime.
 
-Không copy đè JAR khi nó đang được JVM sử dụng rồi kết luận class mới đã có hiệu lực. Trạng thái runtime phụ thuộc những class đã nạp, loader lifetime và chính sách deploy.
+Do not overwrite a JAR while the JVM is using it and conclude the new classes are active. Runtime state depends on loaded classes, loader lifetimes, and deployment policies.
 
-## 13. Quy trình xử lý sự cố trên production
+## 13. Production incident response workflow
 
-Khi một `ClassCastException` cùng tên xuất hiện trong Tomcat:
+When a same-named `ClassCastException` appears in Tomcat:
 
-1. **Ghi nhận bối cảnh:** timestamp, Context path, artifact version, request ID, stack trace và việc có redeploy/restart gần đây không.
-2. **Xác định cast boundary:** dòng code/framework thực hiện cast và object nào đi vào từ plugin, JNDI, callback, cache, Webapp khác hoặc lớp dùng chung.
-3. **Log hai runtime type:** `actual.getClass()`, expected `Class`, defining loader và CodeSource của cả hai.
-4. **Kiểm kê JAR:** so sánh `WEB-INF/classes`, `WEB-INF/lib`, Common lib và classloader tùy biến; kiểm tra đường dẫn lẫn phiên bản.
-5. **Kiểm tra dependency tree:** tìm bản transitively included, shading không nhất quán, exclusion hoặc scope sai.
-6. **Kiểm tra lifecycle:** nếu lỗi chỉ xảy ra sau redeploy, tìm worker thread/callback/registry giữ object từ classloader cũ.
-7. **Sửa ownership:** để contract có một runtime owner hoặc chuyển giao tiếp sang dữ liệu trung lập; không chỉ thay đổi thứ tự classpath.
-8. **Thử nghiệm:** build lại, deploy staging, thực hiện đúng luồng gây lỗi và thử reload/redeploy nhiều lần nếu có nguy cơ leak.
-9. **Xác minh production:** đối chiếu loader identity mới, tỷ lệ lỗi, heap sau redeploy và phiên bản artifact trên mọi node.
+1. **Capture context:** timestamp, Context path, artifact version, request ID, stack trace, and whether a recent redeploy/restart occurred.
+2. **Identify the cast boundary:** the line of code/framework performing the cast and where the object entered from (plugin, JNDI, callback, cache, another Webapp, or shared layer).
+3. **Log both runtime types:** `actual.getClass()`, expected `Class`, defining loaders, and CodeSources of both.
+4. **Inventory JARs:** compare `WEB-INF/classes`, `WEB-INF/lib`, Common lib, and custom classloaders; check paths and versions.
+5. **Inspect dependency trees:** look for transitive inclusions, inconsistent shading, exclusions, or wrong scopes.
+6. **Check lifecycle:** if the error occurs only after redeploy, look for worker threads/callbacks/registries retaining objects from old classloaders.
+7. **Fix ownership:** give the contract a single runtime owner or switch communication to neutral data; do not merely reorder the classpath.
+8. **Test:** rebuild, deploy to staging, exercise the exact failing flow, and run multiple reload/redeploy cycles if leaks are possible.
+9. **Verify in production:** verify new loader identities, error rates, post-redeploy heap behavior, and artifact versions across all nodes.
 
-Không bật class loading debug log tràn lan trong production lâu dài. Nếu cần log JVM class loading, tùy JDK có thể dùng `-verbose:class` hoặc cơ chế unified logging như `-Xlog:class+load=info`; hãy áp dụng ở staging hoặc trong một khoảng chẩn đoán có kiểm soát vì log có thể rất lớn.
+Do not leave verbose class-loading debug logs enabled in production long-term. If JVM class-loading logs are needed, depending on JDK you can use `-verbose:class` or unified logging such as `-Xlog:class+load=info`; apply in staging or a controlled diagnostic window because logs can be huge.
 
-### 13.1. Ví dụ tình huống điều tra
+### 13.1. Example investigation scenario
 
-Một API `/orders/export` chạy bình thường lúc mới deploy. Sau ba lần redeploy, API đôi khi báo:
+An `/orders/export` API works normally after a fresh deploy. After three redeploys, the API intermittently throws:
 
 ~~~text
 com.example.export.ExportJob cannot be cast to
 com.example.export.ExportJob
 ~~~
 
-Khi thu log, actual type đến từ `ParallelWebappClassLoader@old`, expected type đến từ `ParallelWebappClassLoader@new`. Điều tra thấy scheduler cũ chưa dừng và vẫn gửi `ExportJob` vào một registry cấp Common.
+When logs are captured, the actual type comes from `ParallelWebappClassLoader@old`, while the expected type comes from `ParallelWebappClassLoader@new`. Investigation reveals an old scheduler was never stopped and kept submitting `ExportJob` instances into a Common-level registry.
 
-Giải pháp là dừng scheduler ở `contextDestroyed`, hủy đăng ký listener/registry, xóa queue giữ object cũ và bảo đảm lần redeploy mới không nhận dữ liệu Java object từ loader cũ. Thay một JAR bằng bản giống hệt sẽ không sửa vấn đề này vì bytecode không phải nguồn gây khác identity.
+The fix is stopping the scheduler in `contextDestroyed`, unregistering listeners/registries, draining queues holding old objects, and ensuring the new deployment never receives Java objects from the old loader. Replacing a JAR with an identical copy would not fix this because bytecode is not why the identities differed.
 
-### 13.2. Khi nào cần thread dump hoặc heap analysis?
+### 13.2. When are thread dumps or heap analysis needed?
 
-Nếu nghi classloader leak sau redeploy, thread dump giúp tìm thread do ứng dụng cũ tạo còn chạy hoặc đang chờ. Heap analysis (khi được phép và đã đánh giá chi phí) giúp tìm đường tham chiếu giữ WebappClassLoader cũ, ví dụ static registry, timer, executor hoặc ThreadLocal. Một heap dump có thể chứa dữ liệu nhạy cảm, vì vậy cần bảo vệ theo chính sách vận hành và không thu thập tùy tiện.
+If a classloader leak after redeploy is suspected, thread dumps help locate threads created by the old application that are still running or waiting. Heap analysis (when authorized and after assessing impact) reveals reference paths retaining the old WebappClassLoader, such as static registries, timers, executors, or ThreadLocals. A heap dump can contain sensitive data, so protect it under operational policies and never collect it casually.
 
-Để khẳng định đã sửa, cần xác minh loader cũ không còn bị giữ sau khi Context dừng và hệ thống đã có cơ hội garbage collect. Không chỉ kiểm tra việc exception biến mất trong một request.
+To confirm a fix, verify the old loader is no longer retained after the Context stops and the system has had a chance to garbage collect. Do not check only whether the exception disappeared on a single request.
 
-## 14. Các bẫy và cách hiểu sai
+## 14. Pitfalls and misconceptions
 
-**“Hai class có cùng checksum, chắc chắn ép kiểu được.”** Sai. Bytecode giống nhau không thay đổi danh tính defining loader.
+**"Both classes have the same checksum, so they can definitely be cast."** False. Identical bytecode does not change defining loader identity.
 
-**“Tên class giống nên ClassCastException là bug của JVM.”** Sai. JVM cố ý cô lập class theo loader. Cơ chế này cho phép hai webapp dùng các version khác nhau trong cùng Tomcat.
+**"The class names are the same, so ClassCastException is a JVM bug."** False. The JVM intentionally isolates classes by loader. This mechanism lets two webapps use different versions inside the same Tomcat.
 
-**“Bật delegate=true luôn sửa được.”** Không chắc. Nó có thể chuyển lỗi sang version/API không tương thích và phá cô lập ứng dụng.
+**"Enabling delegate=true always fixes it."** Not necessarily. It may shift the error to incompatible versions/APIs and break application isolation.
 
-**“TCCL đang là webapp loader nên object cũng do loader đó tạo.”** Không nhất thiết. Phải xem `object.getClass().getClassLoader()`.
+**"The TCCL is the webapp loader, so the object must have been created by that loader."** Not necessarily. Check `object.getClass().getClassLoader()`.
 
-**“Mọi lỗi classloader đều do hai JAR khác version.”** Không. Cùng một bytecode có thể sinh hai class khác nhau; version mismatch cũng có thể tạo ra lỗi khác như `NoSuchMethodError`.
+**"Every classloader error comes from two JARs with different versions."** False. The exact same bytecode can yield two distinct classes; version mismatches can also cause other errors like `NoSuchMethodError`.
 
-**“Lỗi biến mất sau restart Tomcat nghĩa là đã sửa.”** Không. Restart xóa classloader cũ, registry và thread, nên có thể che giấu leak chỉ xuất hiện qua các lần redeploy.
+**"The error vanished after restarting Tomcat, so it's fixed."** False. Restarting wipes old classloaders, registries, and threads, masking leaks that surface only across redeploys.
 
-**“Dùng reflection hoặc ép qua Object sẽ vượt qua cast.”** Không. Reflection, `Class.cast` và method invocation cuối cùng vẫn kiểm tra tính tương thích của runtime type. Ép qua `Object` không thay đổi class identity.
+**"Using reflection or casting through Object bypasses the cast."** False. Reflection, `Class.cast`, and method invocations still enforce runtime type compatibility. Casting through `Object` does not alter class identity.
 
-**“Đặt tất cả JAR trong Common để chia sẻ sẽ tốt hơn.”** Không. Điều này làm nhiều ứng dụng phụ thuộc chung version và tăng rủi ro xung đột, leak, lỗi bảo mật hoặc nâng cấp dây chuyền.
+**"Putting all JARs in Common to share them is better."** False. This couples multiple applications to a single version and heightens conflict, leak, security, and cascading upgrade risks.
 
-**“Mọi object có cùng interface tên giống nhau đều giao tiếp được.”** Không. Interface `com.example.spi.TaskHandler` cũng phải là cùng runtime interface được định nghĩa ở cùng loader.
+**"Any objects implementing an interface with the same name can interoperate."** False. The `com.example.spi.TaskHandler` interface itself must also be the exact same runtime interface defined in the same loader.
 
-## 15. Thực hành kiểm chứng
+## 15. Verification exercises
 
-### Bài tập 1: Chứng minh class identity
+### Exercise 1: Proving class identity
 
-Chạy chương trình `ClassIdentityDemo` ở mục 5. Dự đoán trước các giá trị của `typeA.getName().equals(typeB.getName())`, `typeA == typeB` và `typeB.isInstance(valueFromA)`, rồi giải thích vì sao ba kết quả không mâu thuẫn.
+Run the `ClassIdentityDemo` program from Section 5. Predict the values of `typeA.getName().equals(typeB.getName())`, `typeA == typeB`, and `typeB.isInstance(valueFromA)` beforehand, then explain why the three results do not contradict each other.
 
-Tiếp theo, sửa chương trình để nạp cả hai type bằng `loaderA`. So sánh kết quả. Thử cấu hình `loaderB` ủy quyền cho `loaderA`, rồi nêu điều kiện để class được định nghĩa một lần.
+Next, modify the program to load both types using `loaderA`. Compare the results. Try configuring `loaderB` to delegate to `loaderA`, then state the condition for the class to be defined once.
 
-### Bài tập 2: Xử lý duplicate contract JAR
+### Exercise 2: Handling a duplicate contract JAR
 
-Giả lập hai bản `contracts.jar`: một trong `$CATALINA_BASE/lib`, một trong `orders.war/WEB-INF/lib`. Xác định nơi sẽ đặt contract nếu chỉ orders dùng nó; nếu một plugin cấp Common cần trao đổi object với orders thì lựa chọn có gì khác? Giải thích quyết định bằng class identity và phạm vi dependency.
+Simulate two copies of `contracts.jar`: one in `$CATALINA_BASE/lib` and one in `orders.war/WEB-INF/lib`. Decide where the contract should live if only orders uses it; if a Common-level plugin must exchange objects with orders, how does that choice change? Explain the decision using class identity and dependency scope.
 
-### Bài tập 3: Chẩn đoán sự cố sau redeploy
+### Exercise 3: Diagnosing a post-redeploy failure
 
-Một báo cáo lỗi xuất hiện sau lần reload thứ ba. Thông báo có hai `ParallelWebappClassLoader` khác identity; checksum JAR hai phía giống nhau. Lập kế hoạch thu bằng chứng từ registry, thread, MBean và TCCL; đề xuất cleanup trong lifecycle và cách xác minh loader cũ được giải phóng.
+An error report appears after the third reload. The message shows two `ParallelWebappClassLoader` instances with different identities; JAR checksums on both sides match. Plan how to collect evidence from registries, threads, MBeans, and TCCL; propose lifecycle cleanup and how to verify the old loader is freed.
 
-### Bài tập 4: Phân biệt cast và version mismatch
+### Exercise 4: Distinguishing cast errors from version mismatches
 
-Đối chiếu hai tình huống: (a) `ClassCastException` với cùng binary name và hai loader khác nhau; (b) `NoSuchMethodError` khi gọi method chỉ có ở phiên bản thư viện mới. Với mỗi trường hợp, xác định log cần thu, nguồn JAR phải kiểm tra và giải pháp nào có khả năng tác dụng.
+Contrast two situations: (a) `ClassCastException` with identical binary names and two different loaders; (b) `NoSuchMethodError` when calling a method present only in a newer library version. For each case, identify which logs to collect, which JAR origins to inspect, and which fix is likely to work.
 
-## 16. Checklist để phòng tránh
+## 16. Prevention checklist
 
-- Xác định đúng phạm vi owner của mỗi contract API trước khi đóng gói JAR.
-- Không đặt tùy tiện cùng contract JAR ở cả Common và WEB-INF/lib khi object phải đi qua hai loader.
-- Giữ dependency nội bộ ứng dụng trong WEB-INF/lib; chỉ chia sẻ ở Common khi cần thiết và quản lý version tập trung.
-- Kiểm tra Maven/Gradle dependency tree và **nội dung artifact build thực tế**.
-- Với plugin/SPI, đảm bảo interface phía provider và consumer là cùng runtime `Class`.
-- Với nhiều WAR, ưu tiên HTTP/message và schema thay cho chia sẻ domain object trực tiếp.
-- Không coi TCCL và CodeSource là danh tính class; luôn đối chiếu defining loader.
-- Không dùng `delegate=true` như bản vá tổng quát.
-- Cleanup thread, ThreadLocal, scheduler, listener, MBean và registry khi Context dừng.
-- Test cả startup mới lẫn reload/redeploy nhiều lần nếu có callback hoặc mã dùng chung.
-- Khi debug, lưu stack trace, actual/expected `Class`, loader identity, CodeSource và artifact version.
-- Sau sửa lỗi, xác nhận duplicate definition đã được loại bỏ hoặc được cô lập có chủ đích.
+- Identify the proper owner scope for each contract API before packaging JARs.
+- Do not arbitrarily place the same contract JAR in both Common and WEB-INF/lib when objects cross between the two loaders.
+- Keep application-internal dependencies in WEB-INF/lib; share in Common only when necessary and manage versions centrally.
+- Inspect Maven/Gradle dependency trees and **the actual built artifact contents**.
+- For plugins/SPIs, ensure the interface on provider and consumer sides is the exact same runtime `Class`.
+- Across multiple WARs, prefer HTTP/messaging and schemas instead of sharing domain objects directly.
+- Do not treat TCCL or CodeSource as class identity; always compare defining loaders.
+- Do not use `delegate=true` as a generic patch.
+- Clean up threads, ThreadLocals, schedulers, listeners, MBeans, and registries when the Context stops.
+- Test both fresh startup and multiple reload/redeploy cycles whenever callbacks or shared code exist.
+- When debugging, record the stack trace, actual/expected `Class`, loader identities, CodeSources, and artifact versions.
+- After fixing, confirm duplicate definitions are eliminated or intentionally isolated.
 
-## 17. Ghi nhớ
+## 17. Key takeaways
 
-**Với JVM, một class không chỉ là tên `com.example.Type`; đó là cặp (binary name, defining classloader).** Vì vậy, hai class trùng tên và trùng bytecode vẫn không ép kiểu được nếu được định nghĩa bởi hai classloader độc lập. Tomcat có Common loader cho các thư viện chia sẻ và WebappClassLoader riêng cho từng Context; mỗi lần redeploy cũng có thể tạo webapp loader mới.
+**To the JVM, a class is not just the name `com.example.Type`; it is the pair `(binary name, defining classloader)`.** Therefore, two classes with identical names and identical bytecode still cannot be cast to each other if defined by two independent classloaders. Tomcat has a Common loader for shared libraries and a separate WebappClassLoader for each Context; each redeploy can also create a new webapp loader.
 
-Khi gặp `ClassCastException: X cannot be cast to X`, thu thập `actual.getClass()` và expected `Class`, so sánh defining loader cùng CodeSource, rồi lần theo object crossing boundary. Khắc phục bằng thiết kế contract ownership rõ ràng, loại dependency trùng không cần thiết và cleanup tài nguyên gắn với classloader. Các bước đó xử lý nguyên nhân gốc thay vì chỉ làm triệu chứng tạm biến mất sau restart.
+When encountering `ClassCastException: X cannot be cast to X`, capture `actual.getClass()` and expected `Class`, compare defining loaders and CodeSources, and trace where the object crossed a boundary. Fix it through clear contract ownership, removing unnecessary duplicate dependencies, and cleaning up resources bound to the classloader. These steps address the root cause instead of merely making symptoms vanish temporarily after a restart.

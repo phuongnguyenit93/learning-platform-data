@@ -1,35 +1,35 @@
-# Bảo vệ AJP bằng giới hạn mạng, xác thực và thuộc tính cho phép
+# Securing AJP with Network Restrictions, Authentication, and Allowed Attributes
 
-## 1. AJP là gì và vì sao cần bảo vệ riêng?
+## 1. What is AJP and why does it need dedicated protection?
 
-AJP (*Apache JServ Protocol*) là giao thức nhị phân để web server hoặc reverse proxy chuyển request đến Tomcat. Một kiến trúc thường gặp là Apache HTTP Server nhận kết nối từ Internet, xử lý TLS và nội dung tĩnh, sau đó chuyển request động qua AJP đến Tomcat.
+AJP (*Apache JServ Protocol*) is a binary protocol for web servers or reverse proxies to forward requests to Tomcat. A common architecture places Apache HTTP Server facing the Internet, handling TLS and static content, and forwarding dynamic requests over AJP to Tomcat.
 
-Trong Tomcat, AJP được cung cấp bởi AJP Connector, thường dùng giao thức `AJP/1.3` và cổng mặc định `8009`. Connector này là một điểm truy cập vào container: request đi qua AJP vẫn có thể được định tuyến đến Engine, Host, Context và Servlet như request HTTP thông thường. Vì vậy, bất kỳ máy nào truy cập được cổng AJP đều cần được xem là một thành phần có khả năng gửi request đến ứng dụng.
+In Tomcat, AJP is provided by the AJP Connector, typically using the `AJP/1.3` protocol and default port `8009`. This Connector is an entry point into the container: requests arriving over AJP are still routed to Engine, Host, Context, and Servlet just like ordinary HTTP requests. Therefore, any machine able to reach the AJP port must be treated as capable of submitting requests to the application.
 
-AJP thường được triển khai trên mạng backend tin cậy. Giao thức không tự cung cấp lớp mã hóa TLS cho kết nối; shared secret giúp xác thực request từ proxy nhưng không mã hóa dữ liệu trên đường truyền. Nếu AJP đi qua mạng không tin cậy, cần bảo vệ bằng VPN hoặc tunnel được mã hóa, hoặc cân nhắc dùng HTTP/HTTPS giữa proxy và Tomcat.
+AJP is typically deployed over trusted backend networks. The protocol does not natively provide a TLS encryption layer for the connection; a shared secret authenticates requests from the proxy but does not encrypt data on the wire. If AJP traverses an untrusted network, protect it with a VPN or encrypted tunnel, or consider HTTP/HTTPS between the proxy and Tomcat.
 
-Một AJP Connector bị phơi ra mạng công cộng hoặc mạng nội bộ quá rộng có thể làm lộ bề mặt tấn công lớn. Lịch sử Tomcat từng có lỗ hổng Ghostcat (CVE-2020-1938), trong đó cấu hình AJP không an toàn trên các phiên bản bị ảnh hưởng có thể dẫn đến đọc file hoặc xử lý file include trái phép. Sự cố này là lý do quan trọng để cập nhật Tomcat, giới hạn AJP theo mạng và kiểm soát các thuộc tính request được proxy chuyển tiếp.
+An AJP Connector exposed to the public Internet or an overly broad internal network creates a large attack surface. Tomcat's history includes the Ghostcat vulnerability (CVE-2020-1938), where insecure AJP configurations on affected versions could allow arbitrary file reads or unauthorized file includes. That incident is a major reason to keep Tomcat patched, restrict AJP at the network layer, and control request attributes forwarded by proxies.
 
-## 2. Xác định có thực sự cần AJP không
+## 2. Verify whether AJP is actually needed
 
-Trước khi bật Connector, hãy xác định reverse proxy đang sử dụng giao thức backend nào. Nginx, HAProxy, ingress controller hoặc Apache HTTP Server có thể chuyển request bằng HTTP/1.1 hoặc HTTPS đến Tomcat. AJP chỉ nên được giữ khi hệ thống có nhu cầu tương thích hoặc lợi ích vận hành cụ thể.
+Before enabling the Connector, check which backend protocol your reverse proxy uses. Nginx, HAProxy, ingress controllers, or Apache HTTP Server can forward requests using HTTP/1.1 or HTTPS to Tomcat. AJP should only be kept when there is a specific compatibility requirement or operational benefit.
 
-Nếu không có proxy hoặc ứng dụng nào cần AJP, hãy xóa hoặc comment AJP Connector khỏi `server.xml`, sau đó restart Tomcat và xác minh cổng AJP không còn listen. Việc tắt một giao thức không sử dụng giúp giảm số điểm truy cập và tránh cấu hình mặc định bị bỏ quên.
+If no proxy or application requires AJP, remove or comment out the AJP Connector in `server.xml`, restart Tomcat, and verify the AJP port is no longer listening. Disabling an unused protocol reduces entry points and prevents forgotten default configurations.
 
-Nếu cần AJP, hãy xác định rõ:
+If AJP is required, clearly define:
 
-- Máy hoặc nhóm máy proxy nào được phép kết nối.
-- Địa chỉ IP/interface riêng mà Tomcat sẽ bind.
-- Shared secret được quản lý và luân chuyển như thế nào.
-- Những request attribute nào proxy thực sự cần chuyển tiếp.
-- Ai chịu trách nhiệm TLS ở chặng client–proxy và proxy–Tomcat.
-- Cách giám sát, thu hồi quyền truy cập và xử lý khi proxy bị thay thế.
+- Which proxy host or group of proxy hosts may connect.
+- Which private IP/interface Tomcat will bind to.
+- How the shared secret is managed and rotated.
+- Which request attributes the proxy genuinely needs to forward.
+- Who handles TLS on the client–proxy and proxy–Tomcat legs.
+- How access is monitored, revoked, and updated when proxies are replaced.
 
-## 3. Giới hạn địa chỉ bind của AJP Connector
+## 3. Restricting the AJP Connector bind address
 
-Không nên để AJP lắng nghe trên mọi interface nếu chỉ có một reverse proxy cần truy cập. Có thể bind vào loopback khi proxy chạy cùng máy, hoặc bind vào IP private dành riêng cho backend khi proxy ở máy khác.
+Do not let AJP listen on all interfaces if only a reverse proxy needs access. Bind to loopback when the proxy runs on the same machine, or bind to a dedicated backend private IP when the proxy is on another host.
 
-Ví dụ proxy và Tomcat cùng máy:
+Example with proxy and Tomcat on the same machine:
 
 ```xml
 <Connector
@@ -40,7 +40,7 @@ Ví dụ proxy và Tomcat cùng máy:
     secretRequired="true" />
 ```
 
-Nếu proxy ở máy riêng, ví dụ proxy có IP `10.20.0.5` và Tomcat có IP backend `10.20.0.10`, có thể bind Connector vào IP backend:
+If the proxy is on a separate host, for example proxy IP `10.20.0.5` and Tomcat backend IP `10.20.0.10`, bind the Connector to the backend IP:
 
 ```xml
 <Connector
@@ -51,47 +51,47 @@ Nếu proxy ở máy riêng, ví dụ proxy có IP `10.20.0.5` và Tomcat có IP
     secretRequired="true" />
 ```
 
-`address` giới hạn interface mà Connector mở socket. Đây là lớp bảo vệ đầu tiên, nhưng không thay thế firewall. Chỉ bind vào IP private không bảo đảm mọi máy trong subnet đều đáng tin cậy; cần tiếp tục giới hạn IP nguồn ở host firewall, firewall mạng hoặc security group.
+`address` restricts which interface the Connector opens its socket on. That is the first layer of defense, but it does not replace a firewall. Binding only to a private IP does not make every machine in the subnet trustworthy; continue restricting source IPs at the host firewall, network firewall, or security group.
 
-Các bản Tomcat sau những cập nhật bảo mật năm 2020 đã thay đổi một số mặc định AJP, bao gồm xu hướng bind loopback và yêu cầu cấu hình secret. Không dựa vào mặc định vì hành vi có thể khác giữa phiên bản hoặc bản phân phối. Hãy khai báo `address`, `secret` và chính sách request attributes rõ ràng trong cấu hình đang triển khai.
+Tomcat releases following the 2020 security updates changed several AJP defaults, including defaulting toward loopback binding and requiring secret configuration. Do not rely on defaults since behavior varies across versions or distributions. Explicitly declare `address`, `secret`, and the request attributes policy in your deployed config.
 
-## 4. Giới hạn nguồn truy cập bằng firewall
+## 4. Restricting access sources with firewalls
 
-Firewall nên chỉ cho phép proxy hợp lệ truy cập TCP/8009. Ví dụ với UFW trên máy Tomcat:
+Firewalls should allow only authorized proxies to reach TCP/8009. Example with UFW on the Tomcat host:
 
 ```bash
 sudo ufw allow from 10.20.0.5 to 10.20.0.10 port 8009 proto tcp
 sudo ufw status numbered
 ```
 
-Nếu proxy chạy cùng máy và Connector chỉ bind `127.0.0.1`, không cần mở cổng AJP trên interface mạng ngoài. Nếu dùng firewall ở cloud hoặc data center, tạo rule tương đương: nguồn là IP/subnet proxy được duyệt, đích là IP backend Tomcat, giao thức TCP, cổng đích 8009.
+If the proxy runs on the same host and the Connector binds only `127.0.0.1`, do not open the AJP port on external network interfaces. When using cloud or data center firewalls, create the equivalent rule: source is the approved proxy IP/subnet, destination is Tomcat's backend IP, protocol TCP, destination port 8009.
 
-Không dùng rule cho phép toàn bộ subnet nếu chỉ có một hoặc vài proxy cần truy cập. Nếu proxy có nhiều node hoặc địa chỉ thay đổi theo autoscaling, quản lý danh sách nguồn bằng security group hoặc nhóm mạng có chủ sở hữu rõ ràng. Khi thay proxy, cập nhật ACL đồng bộ với quá trình chuyển đổi và thu hồi rule của node cũ sau khi xác nhận không còn traffic.
+Do not allow an entire subnet when only one or a few proxies need access. If proxies span multiple nodes or change IPs via autoscaling, manage source lists with clearly owned security groups or network groups. When replacing proxies, update ACLs in step with the cutover and revoke old node rules once traffic drains.
 
-Trên Windows Firewall, tạo inbound rule chỉ cho phép TCP/8009 từ địa chỉ IP của proxy. Kiểm tra cả Windows Firewall trên máy Tomcat và firewall mạng ở giữa. Một lớp firewall cấu hình đúng không bù được cho lớp khác đang mở rộng quá mức.
+On Windows Firewall, create an inbound rule permitting TCP/8009 only from the proxy's IP address. Check both Windows Firewall on the Tomcat host and any network firewalls in between. One properly configured firewall layer cannot compensate for another overly permissive layer.
 
-## 5. Dùng shared secret để xác thực proxy
+## 5. Using a shared secret to authenticate the proxy
 
-Thuộc tính `secret` cấu hình một shared secret cho AJP Connector. Proxy phải gửi đúng secret trong request AJP; Tomcat từ chối request nếu secret không khớp. Secret cần có độ ngẫu nhiên cao, đủ dài, khác nhau giữa các môi trường và được lưu như thông tin xác thực nhạy cảm.
+The `secret` attribute configures a shared secret for the AJP Connector. The proxy must send the matching secret in AJP requests; Tomcat rejects requests if the secret does not match. Secrets must have high entropy, sufficient length, differ across environments, and be stored as sensitive credentials.
 
-Có thể tạo secret ngẫu nhiên bằng OpenSSL:
+You can generate a random secret with OpenSSL:
 
 ```bash
 openssl rand -hex 32
 ```
 
-Không dùng chuỗi dễ đoán như `tomcat`, `password`, tên ứng dụng hoặc secret mặc định dùng chung cho mọi máy chủ. Không commit secret thật vào Git, ticket, tài liệu hướng dẫn hoặc log. Hạn chế quyền đọc file chứa secret và chỉ cấp cho tài khoản vận hành Tomcat cùng proxy cần sử dụng.
+Do not use guessable strings like `tomcat`, `password`, application names, or default secrets shared across servers. Never commit real secrets to Git, tickets, guides, or logs. Restrict read permissions on files holding secrets to only the service accounts running Tomcat and the proxy.
 
-Hai thuộc tính `secret` và `secretRequired` có vai trò khác nhau:
+`secret` and `secretRequired` serve different roles:
 
-| Thuộc tính | Ý nghĩa | Lưu ý |
+| Attribute | Meaning | Notes |
 |---|---|---|
-| `secret` | Giá trị shared secret mà request AJP phải cung cấp khi Connector được cấu hình secret. | Đây là giá trị dùng để kiểm tra request đến. |
-| `secretRequired` | Quyết định Connector có được phép khởi động khi chưa cấu hình `secret` hay không. | `true` buộc phải khai báo secret khi khởi động; tự nó không phải công tắc xác thực request. |
+| `secret` | Shared secret value that AJP requests must supply when the Connector has a secret configured. | This value is checked against incoming requests. |
+| `secretRequired` | Controls whether the Connector may start when `secret` is unconfigured. | `true` enforces declaring a secret at startup; by itself it is not a request-authentication switch. |
 
-Trong cấu hình production, giữ `secretRequired="true"` và đặt `secret` thực tế. Nếu đặt `secretRequired="false"` nhưng không cấu hình `secret`, Connector có thể khởi động mà không có shared secret; đây không phải cách bật xác thực. Chỉ cân nhắc chế độ không secret trong môi trường cô lập đặc biệt đã có lớp kiểm soát khác và được đánh giá rõ ràng.
+In production configs, keep `secretRequired="true"` and set a real `secret`. Setting `secretRequired="false"` without configuring `secret` lets the Connector start without a shared secret; that is not how to enable authentication. Only consider secretless operation in specially isolated environments with other controls and an explicit risk assessment.
 
-Secret phải giống nhau ở hai đầu kết nối nhưng không nên xuất hiện trong file cấu hình dùng chung không bảo vệ. Với Apache mod_jk, worker có thể nhận secret qua thuộc tính `worker.<name>.secret` trong `workers.properties`. Ví dụ:
+The secret must match at both ends of the connection, yet should not live in unprotected shared config files. With Apache `mod_jk`, a worker can receive the secret via `worker.<name>.secret` in `workers.properties`. Example:
 
 ```properties
 worker.list=tomcatA
@@ -102,15 +102,15 @@ worker.tomcatA.port=8009
 worker.tomcatA.secret=REPLACE_WITH_THE_SAME_RANDOM_SECRET
 ```
 
-Đây là ví dụ cho mod_jk; nếu dùng mod_proxy_ajp hoặc proxy khác, hãy cấu hình cơ chế gửi secret theo đúng phiên bản module đang chạy. Không giả định mọi reverse proxy hỗ trợ cùng cú pháp hoặc cùng cách lưu secret.
+This is an example for `mod_jk`; if using `mod_proxy_ajp` or another proxy, configure secret transmission per the syntax supported by your module version. Do not assume every reverse proxy uses identical syntax or secret storage.
 
-## 6. Thuộc tính allowedRequestAttributesPattern
+## 6. The allowedRequestAttributesPattern attribute
 
-AJP có thể chuyển các request attribute từ web server đến Tomcat. Những attribute này khác với HTTP header, query parameter và cookie. Nếu không kiểm soát, proxy có thể gửi các tên attribute không nằm trong dự kiến của ứng dụng hoặc container.
+AJP can transfer request attributes from the web server to Tomcat. These attributes differ from HTTP headers, query parameters, and cookies. Left uncontrolled, a proxy could send attribute names unexpected by the application or container.
 
-`allowedRequestAttributesPattern` là biểu thức chính quy xác định tên request attribute mà AJP Connector chấp nhận. Nếu không cấu hình pattern, các request attribute được chuyển qua AJP không được cho phép theo mặc định của các phiên bản có cơ chế bảo vệ này. Khi cần attribute cụ thể, chỉ thêm đúng tên đã được xác nhận.
+`allowedRequestAttributesPattern` is a regular expression defining which request attribute names the AJP Connector accepts. If no pattern is configured, forwarded request attributes over AJP are disallowed by default in versions implementing this safeguard. When specific attributes are needed, add only the exact verified names.
 
-Ví dụ cho phép một số attribute thường được dùng để truyền thông tin cổng client và thông tin TLS từ proxy:
+Example allowing several attributes commonly used to pass client port and TLS metadata from a proxy:
 
 ```xml
 <Connector
@@ -122,47 +122,47 @@ Ví dụ cho phép một số attribute thường được dùng để truyền 
     allowedRequestAttributesPattern="AJP_REMOTE_PORT|AJP_LOCAL_ADDR|AJP_SSL_PROTOCOL|AJP_SSL_CIPHER" />
 ```
 
-Pattern trên chỉ là ví dụ. Tên attribute thực tế phụ thuộc web server/module và cấu hình tích hợp. Hãy ghi nhận request attribute nào proxy gửi, ứng dụng nào đọc và lý do cần thiết trước khi thêm vào danh sách. Không dùng pattern rộng như `.*` chỉ để làm cho request hết lỗi; cách đó vô hiệu hóa lợi ích của allowlist.
+The pattern above is only an example. Actual attribute names depend on the web server/module and integration settings. Document which request attributes the proxy sends, which applications read them, and why they are necessary before adding them to the list. Do not use a broad pattern like `.*` just to stop errors; doing so defeats the allowlist.
 
-Thuộc tính này kiểm soát **tên request attribute qua AJP**. Nó không phải allowlist cho địa chỉ IP, không lọc HTTP header, không lọc URL và không thay thế xác thực shared secret. Ba lớp này giải quyết các rủi ro khác nhau:
+This attribute controls **request attribute names over AJP**. It is not an IP allowlist, does not filter HTTP headers, does not filter URLs, and does not replace shared-secret authentication. These three layers address distinct risks:
 
-- Firewall và `address`: máy nào có thể mở kết nối đến Connector.
-- `secret`: request AJP có cung cấp thông tin xác thực đúng không.
-- `allowedRequestAttributesPattern`: request được phép mang theo những attribute nào.
+- Firewall and `address`: which machines can open connections to the Connector.
+- `secret`: whether the AJP request supplies valid authentication.
+- `allowedRequestAttributesPattern`: which attributes a request is allowed to carry.
 
-Nếu ứng dụng hoặc proxy cần một attribute tùy chỉnh, hãy chọn pattern khớp chính xác tên đó. Tránh biểu thức quá rộng; kiểm tra cách Java regular expression được áp dụng trên phiên bản Tomcat đang chạy và thử với cả tên hợp lệ lẫn tên cần bị từ chối.
+If an application or proxy requires a custom attribute, pick a pattern matching that exact name. Avoid overly permissive expressions; test how Java regular expressions are evaluated on your running Tomcat version using both valid names and names that should be rejected.
 
-## 7. Các thuộc tính AJP khác cần xem xét
+## 7. Other AJP attributes to review
 
-Ngoài các thuộc tính bảo vệ chính, một số cấu hình Connector có ảnh hưởng đến bề mặt truy cập và cách request được xử lý:
+Beyond the core security attributes, several Connector settings affect exposure and request handling:
 
-| Thuộc tính | Tác dụng | Khuyến nghị |
+| Attribute | Effect | Recommendation |
 |---|---|---|
-| `address` | Địa chỉ local mà AJP Connector bind. | Khai báo loopback hoặc IP backend cụ thể. |
-| `port` | Cổng TCP AJP. | Chọn cổng riêng và không mở công khai. |
-| `secret` | Shared secret để xác thực request AJP. | Dùng secret ngẫu nhiên, bảo vệ và luân chuyển có kế hoạch. |
-| `secretRequired` | Buộc cấu hình secret trước khi Connector khởi động. | Giữ `true` trong triển khai thông thường. |
-| `allowedRequestAttributesPattern` | Allowlist tên request attribute được chuyển qua AJP. | Chỉ cho phép các tên thực sự cần thiết. |
-| `tomcatAuthentication` | Quyết định Tomcat có thực hiện container authentication hay sử dụng thông tin người dùng do web server chuyển đến. | Chỉ tắt khi đã thiết kế và tin cậy cơ chế xác thực tại proxy. |
-| `packetSize` | Kích thước packet AJP tối đa. | Chỉ tăng khi có nhu cầu đã đo; cấu hình tương thích với proxy. |
-| `maxConnections` | Giới hạn số kết nối đồng thời mà endpoint quản lý. | Đặt theo capacity và số proxy node. |
-| `connectionTimeout` | Thời gian chờ dữ liệu kết nối theo cơ chế Connector. | Đặt phù hợp với proxy và timeout backend. |
+| `address` | Local address the AJP Connector binds to. | Specify loopback or a specific backend IP. |
+| `port` | AJP TCP port. | Choose a dedicated port and do not expose publicly. |
+| `secret` | Shared secret authenticating AJP requests. | Use a random secret, protect it, and rotate on a schedule. |
+| `secretRequired` | Requires a secret before the Connector starts. | Keep `true` in standard deployments. |
+| `allowedRequestAttributesPattern` | Allowlist of request attribute names passed over AJP. | Allow only strictly required names. |
+| `tomcatAuthentication` | Determines whether Tomcat performs container authentication or trusts user identity passed by the web server. | Disable only when proxy-level authentication is thoroughly designed and trusted. |
+| `packetSize` | Maximum AJP packet size. | Raise only for measured needs; align config with the proxy. |
+| `maxConnections` | Limit on concurrent connections managed by the endpoint. | Size per capacity and proxy node count. |
+| `connectionTimeout` | Data wait timeout on connections per Connector rules. | Align with proxy and backend timeouts. |
 
-`tomcatAuthentication="false"` có thể khiến Tomcat tin cậy remote user do web server chuyển qua AJP. Chỉ dùng khi AJP Connector đã được giới hạn chặt vào proxy đáng tin cậy, proxy xác thực người dùng đúng cách và không cho client bên ngoài tự ghi đè thông tin user. Nếu không có nhu cầu ủy quyền xác thực, giữ mặc định để Tomcat tự thực hiện authentication theo cấu hình ứng dụng.
+`tomcatAuthentication="false"` lets Tomcat trust the remote user forwarded by the web server over AJP. Use it only when the AJP Connector is strictly restricted to trusted proxies, the proxy authenticates users properly, and external clients cannot overwrite user identity. Without an explicit auth delegation requirement, keep the default so Tomcat handles authentication per application config.
 
-Không tăng `packetSize` để xử lý một lỗi chưa rõ nguyên nhân. Nếu cần truyền chứng thư client hoặc dữ liệu TLS lớn qua AJP, xác minh giới hạn ở cả proxy và Tomcat rồi đặt cùng giá trị theo tài liệu tương ứng. Packet lớn hơn làm tăng lượng dữ liệu mỗi request và không thay thế kiểm soát attribute.
+Do not raise `packetSize` to work around an undiagnosed error. If you must forward client certificates or large TLS metadata over AJP, check limits on both the proxy and Tomcat and set matching values per docs. Larger packets increase per-request data volume and do not replace attribute controls.
 
-## 8. TLS và ranh giới tin cậy giữa proxy với Tomcat
+## 8. TLS and the trust boundary between proxy and Tomcat
 
-Trong kiến trúc AJP truyền thống, client kết nối HTTPS đến Apache HTTP Server; Apache giải mã TLS rồi chuyển request qua AJP đến Tomcat. Khi đó AJP backend thường là plaintext. Shared secret không mã hóa URL, header, cookie, body hay dữ liệu ứng dụng trên mạng backend.
+In a classic AJP architecture, clients connect over HTTPS to Apache HTTP Server; Apache decrypts TLS and forwards requests over AJP to Tomcat. Backend AJP traffic is therefore normally plaintext. The shared secret does not encrypt URLs, headers, cookies, bodies, or application data on the backend network.
 
-Nếu backend chỉ nằm trên loopback hoặc mạng private được kiểm soát, plaintext có thể phù hợp với mô hình đe dọa đã đánh giá. Nếu lưu lượng đi qua mạng dùng chung hoặc vùng mạng không tin cậy, hãy dùng VPN/tunnel mã hóa, bảo vệ mạng chuyên dụng hoặc chuyển sang HTTPS backend. Không xem việc đặt secret là tương đương với TLS.
+If the backend runs only over loopback or a tightly controlled private network, plaintext may fit your assessed threat model. If traffic traverses shared networks or untrusted zones, use a VPN/encrypted tunnel, dedicated network isolation, or switch to an HTTPS backend. Never treat setting a secret as equivalent to TLS.
 
-Khi proxy kết thúc TLS, Tomcat cần nhận được thông tin scheme/secure và thông tin client phù hợp nếu ứng dụng tạo URL tuyệt đối, redirect hoặc cookie bảo mật. Cần cấu hình proxy và Connector nhất quán, chỉ tin các thông tin chuyển tiếp từ proxy được phép. Nếu client có thể kết nối trực tiếp vào AJP hoặc backend HTTP, họ có thể giả mạo một số thông tin mà ứng dụng tưởng là do proxy cung cấp.
+When a proxy terminates TLS, Tomcat still needs accurate scheme/secure state and client metadata if the app generates absolute URLs, redirects, or secure cookies. Configure the proxy and Connector consistently, trusting forwarded data only from authorized proxies. If clients can reach AJP or backend HTTP directly, they can forge metadata the application assumes came from the proxy.
 
-## 9. Cấu hình mẫu theo nguyên tắc least privilege
+## 9. Least-privilege configuration example
 
-Ví dụ một proxy duy nhất ở `10.20.0.5` chuyển request đến Tomcat tại `10.20.0.10`. Tomcat chỉ mở AJP trên địa chỉ backend, yêu cầu secret và chỉ chấp nhận bốn request attribute đã xác nhận:
+Suppose a single proxy at `10.20.0.5` forwards requests to Tomcat at `10.20.0.10`. Tomcat opens AJP only on the backend address, requires a secret, and accepts only four verified request attributes:
 
 ```xml
 <Connector
@@ -176,74 +176,74 @@ Ví dụ một proxy duy nhất ở `10.20.0.5` chuyển request đến Tomcat t
     connectionTimeout="20000" />
 ```
 
-Trên firewall của Tomcat, chỉ cho phép nguồn `10.20.0.5` đến TCP/8009. Trên proxy, cấu hình backend trỏ đến `10.20.0.10:8009` và gửi cùng shared secret. Mọi request đi đến Tomcat phải qua proxy đã được quản lý.
+On Tomcat's firewall, allow only source `10.20.0.5` to TCP/8009. On the proxy, point the backend to `10.20.0.10:8009` and send the matching shared secret. All requests reaching Tomcat must traverse the managed proxy.
 
-Các địa chỉ, giới hạn kết nối và attribute trong ví dụ chỉ mang tính minh họa. Trong môi trường nhiều proxy node, bổ sung đúng các IP backend source đã được duyệt. Nếu không cần `AJP_REMOTE_PORT` hoặc các attribute TLS, hãy bỏ chúng khỏi pattern. Không sao chép cấu hình ví dụ vào production mà chưa xác minh danh sách attribute thực tế.
+The addresses, connection limits, and attributes in this example are illustrative. In multi-node proxy environments, add only the approved backend source IPs. If `AJP_REMOTE_PORT` or TLS attributes are unnecessary, omit them from the pattern. Never copy example configurations to production without verifying the actual list of required attributes.
 
-## 10. Triển khai và luân chuyển secret an toàn
+## 10. Safe secret deployment and rotation
 
-Secret AJP là thông tin xác thực dùng chung giữa Tomcat và proxy. Quy trình quản lý nên có chủ sở hữu, nơi lưu trữ và lịch luân chuyển rõ ràng:
+The AJP secret is a shared credential between Tomcat and the proxy. Its lifecycle process should define ownership, storage, and a rotation schedule:
 
-1. Tạo secret ngẫu nhiên cho từng môi trường hoặc cụm backend.
-2. Lưu secret trong secret manager hoặc kho cấu hình được mã hóa và giới hạn quyền đọc.
-3. Cấp secret cho Tomcat và proxy qua cơ chế triển khai an toàn; tránh đưa vào log hoặc command line công khai.
-4. Kiểm tra quyền file cấu hình, backup và quyền truy cập của tài khoản chạy service.
-5. Khi luân chuyển, lập kế hoạch cập nhật hai đầu có kiểm soát để tránh proxy gửi secret mới trong khi Tomcat vẫn dùng secret cũ.
-6. Xác nhận kết nối thành công bằng log và metric, sau đó thu hồi secret cũ khỏi kho lưu trữ và cấu hình không còn dùng.
+1. Generate unique random secrets per environment or backend cluster.
+2. Store secrets in a secret manager or encrypted config store with restricted read access.
+3. Deliver secrets to Tomcat and the proxy through secure deployment mechanisms; avoid exposing them in logs or public command lines.
+4. Audit permissions on config files, backups, and service accounts.
+5. During rotation, plan a coordinated dual-end update so the proxy does not send a new secret while Tomcat still expects the old one.
+6. Verify connectivity via logs and metrics, then retire the old secret from stores and unused configs.
 
-Nếu hệ thống không hỗ trợ giai đoạn chấp nhận hai secret đồng thời, việc đổi secret cần một cửa sổ triển khai phối hợp hoặc cập nhật đồng thời theo cơ chế được hỗ trợ. Không ghi secret mới vào chat, issue công khai hoặc commit để tiện đồng bộ.
+If the system does not support accepting two secrets simultaneously, changing the secret requires a coordinated deployment window or simultaneous update via supported mechanisms. Never paste new secrets into chat, public issues, or commits for convenience.
 
-## 11. Kiểm tra cấu hình AJP sau khi triển khai
+## 11. Verifying AJP configuration after deployment
 
-Kiểm tra theo từng lớp thay vì chỉ thử mở trang web:
+Verify layer by layer rather than merely loading a web page:
 
-**Kiểm tra socket và địa chỉ bind**
+**Check socket and bind address**
 
 ```bash
 ss -ltnp | grep ':8009'
 ```
 
-Xác nhận tiến trình Java chỉ listen trên địa chỉ dự kiến, ví dụ `127.0.0.1:8009` hoặc `10.20.0.10:8009`, không phải `0.0.0.0:8009` hay địa chỉ public ngoài ý muốn.
+Confirm the Java process listens only on the intended address, such as `127.0.0.1:8009` or `10.20.0.10:8009`, rather than `0.0.0.0:8009` or an unintended public address.
 
-**Kiểm tra firewall**
+**Check firewall**
 
-Từ máy proxy, xác nhận có thể kết nối đến IP/cổng backend. Từ một máy không được cấp quyền, xác nhận kết nối bị từ chối hoặc timeout theo chính sách mạng. Chỉ thực hiện thử nghiệm từ các máy được phép quản trị.
+From the proxy host, confirm connectivity to the backend IP/port. From an unauthorized machine, confirm connections are refused or timed out per network policy. Perform tests only from authorized administrative hosts.
 
-**Kiểm tra secret và request attribute**
+**Check secret and request attributes**
 
-Gửi request qua proxy đã cấu hình secret và xác nhận Tomcat xử lý đúng. Sau đó kiểm tra log khi proxy dùng secret sai hoặc gửi một attribute không nằm trong allowlist; request cần bị từ chối và log phải đủ thông tin để điều tra mà không ghi lộ secret.
+Send requests through the proxy configured with the secret and confirm Tomcat processes them properly. Then verify logs when the proxy uses a wrong secret or sends an attribute outside the allowlist; requests should be rejected and logs should contain enough detail to investigate without leaking the secret.
 
-**Kiểm tra đường đi thực tế**
+**Check the end-to-end path**
 
-Truy cập ứng dụng qua URL public của proxy, kiểm tra access log ở proxy và Tomcat, xác nhận Host, scheme, client address và thông tin xác thực được truyền đúng. Đảm bảo không có đường truy cập trực tiếp ngoài dự kiến đến AJP hoặc HTTP backend.
+Access the application through the proxy's public URL, inspect proxy and Tomcat access logs, and confirm Host, scheme, client address, and authentication state are passed accurately. Ensure no unexpected direct access paths exist to AJP or backend HTTP.
 
-## 12. Xử lý sự cố thường gặp
+## 12. Troubleshooting common issues
 
-| Triệu chứng | Nguyên nhân có thể | Hướng kiểm tra |
+| Symptom | Possible cause | What to check |
 |---|---|---|
-| Tomcat không khởi động AJP Connector | `secretRequired=true` nhưng thiếu `secret`, địa chỉ bind không tồn tại hoặc cổng đã bị chiếm. | Kiểm tra log startup, secret injection, IP bind và tiến trình đang dùng cổng. |
-| Proxy kết nối AJP nhưng Tomcat từ chối request | Secret không khớp hoặc proxy không gửi secret theo cú pháp đúng. | Đối chiếu cấu hình hai đầu, phiên bản module và log Connector; không in secret ra log. |
-| Request bị từ chối khi truyền SSL attribute | Tên attribute chưa được cho phép bởi `allowedRequestAttributesPattern`. | Xác định tên chính xác proxy gửi và bổ sung riêng tên cần thiết. |
-| Proxy không kết nối được đến cổng 8009 | Connector bind sai IP, firewall chặn, route hoặc port sai. | Kiểm tra socket trên Tomcat, ACL nguồn và kết nối từ proxy. |
-| AJP hoạt động ở staging nhưng lỗi ở production | Khác phiên bản Tomcat/proxy, secret, IP source hoặc allowlist attribute. | So sánh cấu hình đã triển khai và log hai môi trường. |
-| Ứng dụng nhận sai scheme hoặc thông tin người dùng | Proxy không truyền đúng thuộc tính, `tomcatAuthentication` đặt không phù hợp hoặc backend bị truy cập trực tiếp. | Kiểm tra trust boundary, cấu hình xác thực và header/attribute do proxy tạo. |
-| AJP port xuất hiện trên public interface | Connector bind mọi interface hoặc cấu hình mặc định phiên bản cũ. | Bind vào loopback/private IP, áp dụng firewall và kiểm tra lại socket. |
+| Tomcat fails to start AJP Connector | `secretRequired=true` with missing `secret`, nonexistent bind address, or port already in use. | Check startup logs, secret injection, bind IP, and process holding the port. |
+| Proxy connects to AJP but Tomcat rejects requests | Secret mismatch or proxy not sending secret with valid syntax. | Compare configs on both ends, module version, and Connector logs; do not print secrets to logs. |
+| Requests rejected when passing SSL attributes | Attribute name not permitted by `allowedRequestAttributesPattern`. | Identify exact name sent by proxy and add only that needed name. |
+| Proxy cannot connect to port 8009 | Connector bound to wrong IP, firewall blocking, routing, or wrong port. | Check socket on Tomcat, source ACLs, and connectivity from proxy. |
+| AJP works in staging but fails in production | Differing Tomcat/proxy versions, secrets, source IPs, or attribute allowlists. | Compare deployed configs and logs across both environments. |
+| App receives wrong scheme or user info | Proxy not forwarding expected attributes, `tomcatAuthentication` misset, or direct backend access. | Check trust boundaries, auth config, and proxy-generated headers/attributes. |
+| AJP port appears on public interface | Connector bound to all interfaces or legacy version defaults. | Bind to loopback/private IP, enforce firewall rules, and re-check sockets. |
 
-Khi có lỗi, không giải quyết bằng cách bỏ secret, đặt `allowedRequestAttributesPattern=".*"` hoặc mở firewall cho toàn mạng. Hãy xác định chính xác lớp đang từ chối: kết nối TCP, shared secret, request attribute hay định tuyến ứng dụng.
+When errors occur, never resolve them by removing the secret, setting `allowedRequestAttributesPattern=".*"`, or opening the firewall to the whole network. Pinpoint the exact layer rejecting traffic: TCP connection, shared secret, request attributes, or application routing.
 
-## 13. Checklist bảo vệ AJP trong production
+## 13. Production AJP hardening checklist
 
-- Xác nhận AJP thực sự cần thiết; tắt Connector nếu không sử dụng.
-- Cập nhật Tomcat lên bản vá bảo mật còn được hỗ trợ.
-- Bind Connector vào loopback hoặc IP private cụ thể bằng `address`.
-- Chỉ cho phép IP proxy đã được duyệt truy cập TCP/8009 qua firewall/security group.
-- Cấu hình `secret` ngẫu nhiên, duy nhất theo môi trường và giữ `secretRequired="true"`.
-- Cấu hình secret tương ứng ở module proxy và bảo vệ file chứa credential.
-- Đặt `allowedRequestAttributesPattern` theo allowlist tối thiểu; tránh `.*`.
-- Chỉ tắt `tomcatAuthentication` khi đã xác minh proxy là điểm xác thực đáng tin cậy.
-- Không xem shared secret là mã hóa; bảo vệ đường truyền backend bằng mạng private hoặc tunnel/TLS khi cần.
-- Giám sát lỗi kết nối, lỗi secret, request bị từ chối và thay đổi cấu hình Connector.
-- Thử nghiệm cả trường hợp hợp lệ và trường hợp bị từ chối trước khi đưa vào production.
-- Có quy trình luân chuyển secret và thu hồi quyền truy cập của proxy cũ.
+- Confirm AJP is genuinely needed; disable the Connector if unused.
+- Keep Tomcat updated with supported security patches.
+- Bind the Connector to loopback or a specific private IP via `address`.
+- Allow only approved proxy IPs to access TCP/8009 via firewalls/security groups.
+- Configure a random, environment-unique `secret` and keep `secretRequired="true"`.
+- Configure the matching secret on the proxy module and protect credential files.
+- Set `allowedRequestAttributesPattern` to a minimal allowlist; avoid `.*`.
+- Disable `tomcatAuthentication` only after verifying the proxy is a trusted authentication point.
+- Never treat a shared secret as encryption; protect backend transport with private networks or tunnels/TLS when needed.
+- Monitor connection failures, secret mismatches, rejected requests, and Connector config changes.
+- Test both valid and rejected cases before deploying to production.
+- Maintain procedures to rotate secrets and revoke access for decommissioned proxies.
 
-AJP chỉ nên được mở cho reverse proxy được tin cậy và có nhu cầu thực sự. Kết hợp bind address, firewall, shared secret và allowlist request attribute giúp giảm bề mặt tấn công theo từng lớp; cập nhật Tomcat, bảo vệ đường truyền và giám sát cấu hình giúp duy trì ranh giới tin cậy đó trong vận hành production.
+AJP should be exposed only to trusted reverse proxies when genuinely required. Combining bind address, firewall, shared secret, and a request attribute allowlist reduces the attack surface layer by layer; keeping Tomcat patched, protecting transport, and monitoring configuration maintains that trust boundary in production operations.

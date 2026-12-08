@@ -1,622 +1,622 @@
-# Quản lý phiên bản, người rà soát và lịch cập nhật
+# Managing Versions, Reviewers, and Update Schedules
 
-Tài liệu chiến lược kiểm thử chỉ hữu ích khi phản ánh đúng sản phẩm, kiến trúc, rủi ro và cách làm việc hiện tại. Một chiến lược được viết tốt nhưng không được cập nhật có thể khiến nhóm kiểm thử ưu tiên sai, chạy những kiểm tra không còn phù hợp hoặc bỏ sót thay đổi quan trọng. Tài liệu không có chủ sở hữu, không ghi lịch sử thay đổi và không xác định người rà soát cũng khó được tin cậy khi cần đưa ra quyết định phát hành hoặc giải trình sau sự cố.
+A test strategy document is only useful when it accurately reflects the current product, architecture, risks, and ways of working. A well-written strategy that is not updated can cause the testing team to misprioritize, run outdated checks, or overlook major changes. A document without an owner, change history, or designated reviewers is also hard to trust when making release decisions or explaining actions after an incident.
 
-Quản lý phiên bản, người rà soát và lịch cập nhật tạo thành cơ chế duy trì độ tin cậy của tài liệu. Quản lý phiên bản cho biết nội dung nào đang có hiệu lực, thay đổi ra sao và có thể khôi phục hoặc đối chiếu phiên bản cũ như thế nào. Phân công người rà soát bảo đảm các nội dung được xem xét bởi đúng chuyên môn và người có thẩm quyền. Lịch cập nhật xác định thời điểm rà soát định kỳ và những sự kiện buộc tài liệu phải được xem xét sớm hơn.
+Version management, reviewers, and update schedules form the mechanism that maintains a document's trustworthiness. Version management indicates what content is currently effective, how it changed, and how older versions can be restored or compared. Assigning reviewers ensures content is examined by people with the right expertise and authority. Update schedules define periodic review dates and events that force early re-examination.
 
-Trong chiến lược kiểm thử, tài liệu cần được quản lý như một sản phẩm có vòng đời. Mỗi tài liệu quan trọng cần có mục đích, phạm vi, chủ sở hữu, người rà soát, trạng thái, phiên bản hoặc lịch sử thay đổi, ngày hiệu lực và điều kiện xem xét lại. Cơ chế này giúp nhóm biết tài liệu nào đang được áp dụng, ai chịu trách nhiệm và khi nào cần cập nhật.
+In a test strategy, documentation must be managed like a product with a lifecycle. Every important document needs a purpose, scope, owner, reviewers, status, version or change history, effective date, and re-evaluation conditions. This mechanism tells the team which document applies, who is accountable, and when updates are required.
 
-## 1. Vì sao cần quản lý vòng đời tài liệu chiến lược?
+## 1. Why Manage the Strategy Document Lifecycle?
 
-Chiến lược kiểm thử thường liên quan đến nhiều nhóm và nhiều quyết định: phạm vi kiểm thử, tầng kiểm thử, môi trường, dữ liệu, công cụ, tiêu chí vào/ra, cách quản lý lỗi, chỉ số chất lượng và điều kiện phát hành. Các nội dung này thay đổi theo sản phẩm và tổ chức.
+A test strategy often spans multiple teams and decisions: testing scope, test levels, environments, data, tools, entry/exit criteria, defect management, quality metrics, and release conditions. These elements evolve alongside the product and organization.
 
-Một tài liệu không được quản lý có thể gặp các vấn đề:
+An unmanaged document can suffer from:
 
-- Nhiều bản sao cùng tồn tại và mỗi nhóm dùng một bản khác nhau.
-- Không rõ bản nào đã được phê duyệt hoặc còn hiệu lực.
-- Thay đổi quan trọng không có lý do hoặc người chịu trách nhiệm.
-- Nội dung kỹ thuật được cập nhật nhưng quy trình liên quan vẫn cũ.
-- Người rà soát không có chuyên môn phù hợp hoặc chỉ được thêm tên cho đủ thủ tục.
-- Tài liệu đã quá hạn nhưng không ai nhận ra.
-- Không thể xác định quyết định nào dựa trên phiên bản tài liệu nào.
-- Một bản nháp bị hiểu nhầm là quy định đã có hiệu lực.
-- Các ngoại lệ tạm thời không được xem xét lại và trở thành thông lệ.
+- Multiple copies coexisting, with each team following a different version.
+- Unclear which version has been approved or remains effective.
+- Major changes lacking rationale or an accountable party.
+- Technical content updated while related processes remain outdated.
+- Reviewers lacking suitable expertise or merely added as a formality.
+- Overdue documents going unnoticed.
+- Inability to tell which decision relied on which document version.
+- Drafts mistaken for active regulations.
+- Temporary exceptions never revisited and becoming informal norms.
 
-Quản lý vòng đời giúp giảm các rủi ro này bằng cách tạo một nguồn thông tin có thể truy vết. Khi xảy ra sự cố, nhóm có thể biết chiến lược nào được áp dụng tại thời điểm đó, ai đã rà soát, quyết định nào được phê duyệt và nội dung nào đã thay đổi sau đó.
+Lifecycle management mitigates these risks by establishing a traceable source of information. When an incident occurs, the team can identify which strategy applied at that time, who reviewed it, which decisions were approved, and what changed afterward.
 
-### Mục tiêu quản lý
+### Management goals
 
-Một cơ chế quản lý tốt cần bảo đảm:
+A sound management mechanism must ensure:
 
-1. Có một vị trí chính thức để tìm tài liệu hiện hành.
-2. Mỗi tài liệu có chủ sở hữu chịu trách nhiệm về tính phù hợp.
-3. Người rà soát được chọn theo nội dung và tác động.
-4. Thay đổi có lý do, bằng chứng và lịch sử.
-5. Trạng thái nháp, đang rà soát, đã phê duyệt và hết hiệu lực được phân biệt.
-6. Tài liệu được xem xét theo lịch và theo sự kiện.
-7. Phiên bản cũ vẫn có thể tra cứu khi cần đối chiếu.
-8. Người sử dụng biết tài liệu nào áp dụng cho dự án, sản phẩm hoặc phiên bản nào.
+1. An official location exists to find the current document.
+2. Each document has an owner responsible for its fitness.
+3. Reviewers are chosen based on content and impact.
+4. Changes include reasons, evidence, and history.
+5. Draft, in-review, approved, and expired statuses are distinguished.
+6. Documents are reviewed on schedule and upon trigger events.
+7. Older versions remain searchable for comparison when needed.
+8. Users know which document applies to which project, product, or version.
 
-## 2. Phân loại tài liệu và mức kiểm soát phù hợp
+## 2. Classifying Documents and Appropriate Control Levels
 
-Không phải tài liệu nào cũng cần quy trình phê duyệt giống nhau. Một ghi chú làm việc của cá nhân không cần cùng mức kiểm soát với chiến lược kiểm thử cấp tổ chức hoặc tiêu chuẩn phát hành.
+Not every document needs the same approval workflow. An individual's working note does not require the same control level as an organization-wide test strategy or release standard.
 
-Có thể phân loại theo mức ảnh hưởng:
+Documents can be classified by impact:
 
-| Loại tài liệu | Ví dụ | Mức kiểm soát gợi ý |
+| Document Type | Example | Suggested Control Level |
 |---|---|---|
-| Chiến lược cấp tổ chức | Chính sách kiểm thử, nguyên tắc chất lượng, mô hình quản trị | Chủ sở hữu, rà soát liên chức năng, phê duyệt chính thức, lịch định kỳ |
-| Chiến lược cấp sản phẩm/dự án | Phạm vi, tầng kiểm thử, môi trường, tiêu chí phát hành | Chủ sở hữu sản phẩm/kỹ thuật, test lead và nhóm phụ thuộc rà soát |
-| Quy trình vận hành | Quy trình triage, quản lý test data, release gate | Chủ quy trình, người thực thi và nhóm vận hành rà soát |
-| Hướng dẫn kỹ thuật | Cấu hình runner, cách chạy suite, hướng dẫn công cụ | Maintainer kỹ thuật, review theo thay đổi |
-| Biểu mẫu và checklist | Test plan, risk register, release readiness checklist | Chủ sở hữu biểu mẫu, rà soát khi quy trình hoặc trường dữ liệu thay đổi |
-| Ghi chú tham khảo | Bài học kinh nghiệm, ghi chú điều tra | Người viết và người phụ trách chủ đề; có thể không cần phê duyệt chính thức |
+| Organization-level strategy | Test policy, quality principles, governance model | Owner, cross-functional review, formal approval, periodic schedule |
+| Product / project-level strategy | Scope, test levels, environments, release criteria | Product/technical owner, test lead, and dependent teams review |
+| Operational procedures | Triage process, test data management, release gates | Process owner, executors, and operations team review |
+| Technical guides | Runner config, how to run suites, tool guides | Technical maintainer, change-driven review |
+| Templates and checklists | Test plan, risk register, release readiness checklist | Template owner, reviewed when process or fields change |
+| Reference notes | Lessons learned, investigation notes | Author and topic lead; may not require formal approval |
 
-Mức kiểm soát nên tương xứng với hậu quả nếu nội dung sai hoặc lỗi thời. Tài liệu ảnh hưởng đến bảo mật, dữ liệu, tuân thủ hoặc quyền phát hành cần cơ chế rà soát chặt hơn tài liệu hướng dẫn một công cụ ít rủi ro.
+The level of control should match the consequences if content is wrong or stale. Documents affecting security, data, compliance, or release authority need stricter review mechanisms than guides for a low-risk tool.
 
-### Phân biệt tài liệu chính thức và tài liệu tham khảo
+### Distinguishing official documents from reference documents
 
-Tài liệu chính thức quy định hoặc mô tả cách tổ chức cam kết thực hiện. Nó cần chủ sở hữu, trạng thái và quy trình phê duyệt rõ ràng. Tài liệu tham khảo hỗ trợ hiểu biết hoặc cung cấp ví dụ; nó không tự tạo ra nghĩa vụ nếu chưa được chỉ định là chuẩn áp dụng.
+Official documents stipulate or describe practices the organization commits to follow. They require clear owners, statuses, and approval workflows. Reference documents aid understanding or supply examples; they do not create obligations unless designated as an applicable standard.
 
-Hãy ghi rõ loại tài liệu ở phần đầu. Không nên để một trang wiki chứa nhiều ghi chú không có trạng thái khiến người đọc không biết nội dung nào là quy định và nội dung nào chỉ là gợi ý.
+Clearly state the document type at the top. Avoid wiki pages mixing unstatused notes where readers cannot distinguish mandates from suggestions.
 
-## 3. Thiết lập nguồn lưu trữ chính thức
+## 3. Establishing the Authoritative Storage Location
 
-Tài liệu cần có một vị trí chính thức để tránh nhiều bản sao cạnh tranh. Tùy tổ chức, nguồn chính có thể là repository Git, hệ thống quản lý tài liệu, wiki có kiểm soát phiên bản hoặc nền tảng quản trị chất lượng.
+Documentation needs one official location to avoid competing copies. Depending on the organization, the source of truth may be a Git repository, document management system, version-controlled wiki, or quality governance platform.
 
-Dù dùng công cụ nào, cần xác định:
+Regardless of tool, specify:
 
-- Vị trí chuẩn để tìm bản hiện hành.
-- Quyền đọc, sửa, phê duyệt và lưu trữ.
-- Cách đề xuất thay đổi.
-- Cách ghi lịch sử và so sánh phiên bản.
-- Cách gắn tài liệu với sản phẩm, dự án hoặc release.
-- Cách tìm bản cũ và xác định trạng thái hiệu lực.
-- Cách sao lưu và khôi phục.
-- Cách xử lý bản xuất ra PDF hoặc bản sao ngoại tuyến.
+- Standard location to find the current version.
+- Read, edit, approve, and archive permissions.
+- How to propose changes.
+- How to log history and compare versions.
+- How to bind documents to products, projects, or releases.
+- How to locate old versions and check effective status.
+- Backup and recovery procedures.
+- Handling exported PDFs or offline copies.
 
-### Một nguồn chính, nhiều bản phân phối
+### One source of truth, multiple distribution formats
 
-Có thể có nhiều định dạng phân phối như Markdown, PDF hoặc bản in, nhưng cần chỉ định một nguồn có thẩm quyền. Bản PDF xuất ra nên ghi phiên bản, ngày tạo và đường dẫn đến nguồn chính. Nếu người dùng sửa bản PDF hoặc bản tải xuống, thay đổi đó không tự động cập nhật nguồn chính.
+Multiple distribution formats like Markdown, PDF, or print may exist, yet one authoritative source must be designated. Exported PDFs should record version, generation date, and path to the source of truth. If users edit a PDF or downloaded copy, those edits do not automatically update the source of truth.
 
-Không nên để các nhóm tự duy trì những bản sao độc lập mà không có quy trình đồng bộ. Nếu một nhóm cần bản địa hóa hoặc tùy biến, hãy xác định rõ nội dung nào kế thừa từ chuẩn chung, nội dung nào là phần bổ sung và ai chịu trách nhiệm đồng bộ.
+Avoid letting teams maintain independent copies without a sync process. If a team needs localization or customization, clearly define what inherits from the shared standard, what is additive, and who owns synchronization.
 
-### Cấu trúc lưu trữ có thể tìm kiếm
+### Searchable storage structure
 
-Một cấu trúc thư mục hoặc không gian tài liệu nên phản ánh cách người dùng tìm nội dung, chẳng hạn:
+A folder or documentation space structure should mirror how users search for content, such as:
 
-- Cấp tổ chức hoặc lĩnh vực.
-- Sản phẩm hoặc dự án.
-- Chủ đề như strategy, planning, execution, reporting.
-- Loại tài liệu hoặc trạng thái.
-- Lịch sử hoặc tài liệu đã hết hiệu lực.
+- Organization or domain level.
+- Product or project.
+- Topics such as strategy, planning, execution, reporting.
+- Document type or status.
+- History or expired documents.
 
-Tránh tạo cấu trúc quá sâu hoặc dùng tên không có ý nghĩa với người sử dụng. Tài liệu nên có tiêu đề, mô tả ngắn, từ khóa và liên kết liên quan để tìm kiếm.
+Avoid overly deep nesting or meaningless names. Documents should have titles, short descriptions, keywords, and related links to support search.
 
-## 4. Xác định chủ sở hữu và vai trò liên quan
+## 4. Defining Owners and Related Roles
 
-Mỗi tài liệu cần có một chủ sở hữu nội dung (document owner). Chủ sở hữu chịu trách nhiệm bảo đảm tài liệu có mục đích rõ, còn phù hợp và được rà soát đúng hạn. Việc một người viết tài liệu không đồng nghĩa người đó luôn là chủ sở hữu lâu dài.
+Every document needs a document owner. The owner is accountable for ensuring the document has a clear purpose, remains relevant, and is reviewed on time. Being the original author does not automatically make someone the long-term owner.
 
-### Các vai trò chính
+### Key roles
 
-- **Author (người soạn):** tạo hoặc đề xuất nội dung, giải thích thay đổi và cung cấp bằng chứng.
-- **Document owner (chủ sở hữu):** chịu trách nhiệm cuối cùng về tính phù hợp, phạm vi và lịch rà soát.
-- **Reviewer (người rà soát):** kiểm tra tính chính xác, đầy đủ, khả thi và tác động trong chuyên môn của mình.
-- **Approver (người phê duyệt):** chấp nhận nội dung chính thức theo thẩm quyền được giao.
-- **Maintainer (người duy trì):** cập nhật liên kết, metadata, định dạng, công cụ và các sửa đổi nhỏ được ủy quyền.
-- **Reader/user (người sử dụng):** áp dụng tài liệu, phản hồi khi phát hiện nội dung sai hoặc khó thực hiện.
-- **Records/document controller (người quản lý hồ sơ):** hỗ trợ kiểm soát trạng thái, lưu trữ, quyền truy cập và yêu cầu audit nếu tổ chức có vai trò này.
+- **Author:** creates or proposes content, explains changes, and supplies evidence.
+- **Document owner:** bears ultimate accountability for relevance, scope, and review schedule.
+- **Reviewer:** checks accuracy, completeness, feasibility, and impact within their expertise.
+- **Approver:** formally accepts content under delegated authority.
+- **Maintainer:** updates links, metadata, formatting, tooling, and authorized minor edits.
+- **Reader / user:** applies the document and gives feedback when spotting errors or impractical steps.
+- **Records / document controller:** assists with status control, retention, access rights, and audit needs if the organization has this role.
 
-Trong nhóm nhỏ, một người có thể giữ nhiều vai trò. Tuy nhiên, với tài liệu rủi ro cao, nên có sự rà soát độc lập và người phê duyệt có thẩm quyền phù hợp.
+In small teams, one person may hold multiple roles. However, for high-risk documents, independent review and properly authorized approvers are recommended.
 
-### Trách nhiệm của chủ sở hữu
+### Owner responsibilities
 
-Chủ sở hữu cần:
+The owner must:
 
-1. Xác định mục đích, đối tượng và phạm vi áp dụng.
-2. Chọn người rà soát có chuyên môn liên quan.
-3. Đảm bảo các giả định và phụ thuộc được ghi rõ.
-4. Xem xét ý kiến và xử lý bất đồng.
-5. Đề xuất phê duyệt hoặc từ chối thay đổi.
-6. Theo dõi lịch cập nhật và trigger ngoài lịch.
-7. Xem xét tài liệu khi sản phẩm hoặc quy trình thay đổi.
-8. Chuyển giao quyền sở hữu khi thay đổi vai trò.
-9. Xác nhận tài liệu cũ được thay thế hoặc lưu trữ đúng cách.
+1. Define purpose, target audience, and applicability scope.
+2. Select reviewers with relevant expertise.
+3. Ensure assumptions and dependencies are explicitly recorded.
+4. Review feedback and resolve disagreements.
+5. Propose approval or rejection of changes.
+6. Track update schedules and off-cycle triggers.
+7. Re-examine the document when products or processes change.
+8. Hand over ownership upon role transitions.
+9. Confirm old documents are properly superseded or archived.
 
-Không nên gán chủ sở hữu cho một nhóm chung chung mà không có người điều phối. Nếu chủ sở hữu là một nhóm, cần chỉ định người đại diện chịu trách nhiệm theo dõi.
+Avoid assigning ownership to a generic team without a coordinator. If a team owns a document, designate a representative responsible for tracking.
 
-## 5. Chọn người rà soát theo nội dung và rủi ro
+## 5. Selecting Reviewers by Content and Risk
 
-Người rà soát cần có đủ hiểu biết để đánh giá nội dung thuộc phạm vi của họ. Một tài liệu chiến lược kiểm thử có thể cần nhiều góc nhìn:
+Reviewers must have enough expertise to assess content within their domain. A test strategy document may require multiple perspectives:
 
-- Test lead hoặc QA manager: phạm vi, chiến lược, mức bao phủ và tính khả thi.
-- Product owner hoặc business owner: luồng nghiệp vụ, mức ưu tiên và tác động người dùng.
-- Technical lead hoặc architect: kiến trúc, phụ thuộc, khả năng tích hợp và rủi ro kỹ thuật.
-- Developer/service owner: tính khả thi của test ở từng thành phần và khả năng hỗ trợ.
-- DevOps/platform engineer: pipeline, runner, môi trường, observability và rollback.
-- Security/privacy specialist: xác thực, phân quyền, dữ liệu, bí mật và yêu cầu bảo mật.
-- Operations/SRE: vận hành, độ tin cậy, cảnh báo, khôi phục và readiness.
-- Compliance/legal representative: yêu cầu hợp đồng, quy định và lưu trữ khi có liên quan.
+- Test lead or QA manager: scope, strategy, coverage, and feasibility.
+- Product owner or business owner: business flows, priorities, and user impact.
+- Technical lead or architect: architecture, dependencies, integration capability, and technical risks.
+- Developer / service owner: testability per component and support capability.
+- DevOps / platform engineer: pipelines, runners, environments, observability, and rollbacks.
+- Security / privacy specialist: authentication, authorization, data, secrets, and security rules.
+- Operations / SRE: operations, reliability, alerting, recovery, and readiness.
+- Compliance / legal representative: contractual, regulatory, and retention needs when relevant.
 
-Không cần mời tất cả vai trò vào mọi lần sửa. Hãy chọn người dựa trên phần thay đổi. Sửa lỗi chính tả có thể chỉ cần maintainer; thay đổi tiêu chí release gate có thể cần test lead, kỹ thuật, sản phẩm và người có thẩm quyền phát hành.
+There is no need to invite every role for every edit. Select reviewers based on what changed. Fixing typos may need only a maintainer; changing release gate criteria may need the test lead, engineering, product, and release authority.
 
-### Ma trận rà soát gợi ý
+### Suggested review matrix
 
-| Nội dung thay đổi | Người rà soát chính | Vai trò cần tham vấn |
+| Changed Content | Primary Reviewer | Roles to Consult |
 |---|---|---|
-| Phạm vi và ưu tiên kiểm thử | Test lead | Product owner, service owner |
-| Tiêu chí vào/ra và release gate | QA manager hoặc release owner | Product, engineering, operations |
-| Kiến trúc môi trường và pipeline | Platform/technical lead | Test automation, service owner |
-| Test data và quyền truy cập | Data/security owner | QA, privacy, operations |
-| Chiến lược bảo mật | Security lead | Architect, product, engineering |
-| Performance và resilience | SRE/performance specialist | Architect, service owner |
-| Chính sách và tuân thủ | Policy owner | Compliance, legal, security |
-| Lịch và metadata tài liệu | Document owner | Maintainer, document controller |
+| Testing scope and priorities | Test lead | Product owner, service owner |
+| Entry/exit criteria and release gates | QA manager or release owner | Product, engineering, operations |
+| Environment and pipeline architecture | Platform / technical lead | Test automation, service owner |
+| Test data and access permissions | Data / security owner | QA, privacy, operations |
+| Security strategy | Security lead | Architect, product, engineering |
+| Performance and resilience | SRE / performance specialist | Architect, service owner |
+| Policy and compliance | Policy owner | Compliance, legal, security |
+| Document schedule and metadata | Document owner | Maintainer, document controller |
 
-Ma trận này là gợi ý. Cơ cấu thực tế cần phản ánh quyền quyết định của tổ chức. Người được hỏi ý kiến không nhất thiết là người có quyền phê duyệt.
+This matrix is suggestive. Actual setup must reflect organizational decision authority. Consulted parties do not necessarily hold approval authority.
 
-## 6. Dùng RACI hoặc mô hình trách nhiệm tương đương
+## 6. Using RACI or Equivalent Responsibility Models
 
-RACI giúp làm rõ ai thực hiện, ai chịu trách nhiệm cuối cùng, ai cần được tham vấn và ai chỉ cần được thông báo.
+RACI clarifies who executes, who holds final accountability, who must be consulted, and who only needs informing.
 
-- **R – Responsible:** trực tiếp thực hiện công việc.
-- **A – Accountable:** chịu trách nhiệm cuối cùng và quyết định kết quả.
-- **C – Consulted:** cung cấp ý kiến hai chiều trước quyết định.
-- **I – Informed:** được thông báo sau hoặc trong quá trình thay đổi.
+- **R – Responsible:** directly performs the work.
+- **A – Accountable:** holds ultimate accountability and decides outcomes.
+- **C – Consulted:** provides two-way input before decisions.
+- **I – Informed:** notified during or after changes.
 
-Ví dụ cho một tài liệu chiến lược kiểm thử:
+Example for a test strategy document:
 
-| Hoạt động | Author | Document owner | Reviewer | Approver | Reader |
+| Activity | Author | Document owner | Reviewer | Approver | Reader |
 |---|---|---|---|---|---|
-| Đề xuất thay đổi | R | A | C | I | C |
-| Soạn nội dung | R | A | C | I | I |
-| Rà soát chuyên môn | C | A | R | I | C |
-| Xử lý ý kiến | R | A | C | I | I |
-| Phê duyệt | I | R | C | A | I |
-| Công bố phiên bản | R | A | I | I | I |
-| Rà soát định kỳ | R | A | C | I | C |
-| Lưu trữ bản cũ | R | A | I | I | I |
+| Propose change | R | A | C | I | C |
+| Draft content | R | A | C | I | I |
+| Subject-matter review | C | A | R | I | C |
+| Address feedback | R | A | C | I | I |
+| Approve | I | R | C | A | I |
+| Publish version | R | A | I | I | I |
+| Periodic review | R | A | C | I | C |
+| Archive old version | R | A | I | I | I |
 
-Mỗi hoạt động nên có một vai trò A rõ ràng. Nếu có nhiều người cùng được đánh dấu A, trách nhiệm cuối cùng có thể bị phân tán. Với tài liệu có yêu cầu độc lập, người soạn không nên tự phê duyệt thay đổi ảnh hưởng lớn mà không có review phù hợp.
+Each activity should have one clear A role. Multiple A designations dilute final accountability. For documents requiring independence, the author should not self-approve high-impact changes without proper review.
 
-## 7. Thiết kế quy ước phiên bản
+## 7. Designing Versioning Conventions
 
-Quy ước phiên bản cần giúp người đọc nhận biết mức độ thay đổi và truy xuất đúng bản. Không có một cách đánh số bắt buộc cho mọi tổ chức, nhưng cần thống nhất và áp dụng nhất quán.
+Versioning conventions should help readers gauge change magnitude and trace exact editions. No single numbering scheme fits every organization, yet it must be agreed upon and applied consistently.
 
-### Phiên bản theo mức thay đổi
+### Versioning by change magnitude
 
-Có thể dùng cấu trúc MAJOR.MINOR.PATCH:
+A MAJOR.MINOR.PATCH structure can be used:
 
-- **MAJOR:** thay đổi lớn về chính sách, phạm vi, trách nhiệm, tiêu chí hoặc cách áp dụng; có thể yêu cầu người dùng điều chỉnh quy trình.
-- **MINOR:** bổ sung hoặc sửa nội dung có ý nghĩa nhưng không thay đổi nền tảng chính sách.
-- **PATCH:** sửa lỗi nhỏ, liên kết, định dạng hoặc diễn đạt mà không làm thay đổi ý nghĩa.
+- **MAJOR:** major changes to policy, scope, responsibilities, criteria, or application methods; may require users to adjust processes.
+- **MINOR:** meaningful additions or edits without altering foundational policy.
+- **PATCH:** minor fixes, links, formatting, or wording tweaks without altering meaning.
 
-Ví dụ:
+Examples:
 
-- 1.0.0: phiên bản đầu tiên được phê duyệt.
-- 1.1.0: bổ sung hướng dẫn kiểm thử contract và trách nhiệm owner.
-- 1.1.1: sửa liên kết và lỗi chính tả.
-- 2.0.0: thay đổi tiêu chí release gate và mô hình phê duyệt.
+- 1.0.0: first approved version.
+- 1.1.0: added contract testing guidelines and owner duties.
+- 1.1.1: fixed links and spelling errors.
+- 2.0.0: altered release gate criteria and approval workflow.
 
-Đây là quy ước nội bộ gợi ý. Nếu tổ chức dùng revision number, ngày hiệu lực hoặc mã tài liệu, hãy ghi rõ cách ánh xạ giữa các giá trị.
+This is a suggested internal convention. If the organization uses revision numbers, effective dates, or document codes, clearly document how values map.
 
-### Không tăng phiên bản cho mọi thay đổi như nhau
+### Do not bump versions identically for all changes
 
-Một sửa lỗi định dạng không cần được đối xử như thay đổi chính sách. Ngược lại, thay đổi tiêu chí chặn phát hành không nên được ghi như một sửa đổi nhỏ. Hãy mô tả mức ảnh hưởng, khả năng tương thích và hành động người sử dụng cần thực hiện.
+A formatting fix should not be treated like a policy overhaul. Conversely, changing release-blocking criteria should not be logged as a minor tweak. Describe impact scope, compatibility, and actions users must take.
 
-### Phiên bản tài liệu và phiên bản sản phẩm
+### Document version vs. product version
 
-Hai loại phiên bản này phục vụ mục đích khác nhau:
+These two versions serve different purposes:
 
-- Phiên bản tài liệu cho biết nội dung chiến lược đã thay đổi ra sao.
-- Phiên bản sản phẩm cho biết phần mềm hoặc release nào chịu ảnh hưởng.
+- Document version tracks how strategy content changed.
+- Product version indicates which software or release is affected.
 
-Một tài liệu có thể áp dụng cho nhiều phiên bản sản phẩm; một release có thể tham chiếu nhiều tài liệu. Hãy ghi phạm vi hiệu lực rõ, ví dụ sản phẩm, dự án, nhánh phát triển, loại release hoặc ngày áp dụng.
+One document may apply to multiple product versions; one release may reference multiple documents. Explicitly state applicability scope, such as product, project, development branch, release type, or effective dates.
 
-### Ngày hiệu lực và ngày rà soát
+### Effective date and review date
 
-Ngày tài liệu được sửa không nhất thiết là ngày nó có hiệu lực. Có thể một chính sách được phê duyệt hôm nay nhưng chỉ áp dụng từ đầu chu kỳ tiếp theo. Ghi riêng:
+The date a document is edited is not necessarily when it takes effect. A policy approved today might take effect at the start of the next cycle. Record separately:
 
-- Ngày tạo.
-- Ngày cập nhật nội dung.
-- Ngày phê duyệt.
-- Ngày hiệu lực.
-- Ngày rà soát gần nhất.
-- Ngày rà soát tiếp theo.
+- Creation date.
+- Content update date.
+- Approval date.
+- Effective date.
+- Last review date.
+- Next review date.
 
-Các mốc này giúp tránh áp dụng nhầm chính sách chưa có hiệu lực hoặc tiếp tục dùng bản đã hết hiệu lực.
+These timestamps prevent prematurely applying un-effective policies or continuing to use expired ones.
 
-## 8. Ghi nhận lịch sử thay đổi có thể truy vết
+## 8. Recording Traceable Change History
 
-Mỗi thay đổi có ý nghĩa cần trả lời: thay đổi gì, vì sao, ai đề xuất, ai rà soát, ai phê duyệt và khi nào có hiệu lực.
+Every meaningful change must answer: what changed, why, who proposed it, who reviewed it, who approved it, and when it takes effect.
 
-Một change log có thể có các trường:
+A change log can include these fields:
 
-| Trường | Nội dung |
+| Field | Content |
 |---|---|
-| Version | Phiên bản tài liệu |
-| Date | Ngày thay đổi hoặc hiệu lực |
-| Change summary | Nội dung thay đổi |
-| Reason | Lý do và bối cảnh |
-| Impact | Nhóm, quy trình hoặc release bị ảnh hưởng |
-| Author | Người đề xuất/soạn |
-| Reviewer | Người rà soát |
-| Approver | Người phê duyệt |
-| Reference | Ticket, incident, ADR hoặc yêu cầu liên quan |
+| Version | Document version |
+| Date | Change or effective date |
+| Change summary | What changed |
+| Reason | Rationale and context |
+| Impact | Affected teams, processes, or releases |
+| Author | Proposer / author |
+| Reviewer | Reviewer |
+| Approver | Approver |
+| Reference | Related ticket, incident, ADR, or requirement |
 | Status | Draft, approved, effective, superseded |
 
-Ví dụ:
+Example:
 
-| Version | Ngày hiệu lực | Thay đổi | Lý do |
+| Version | Effective Date | Change | Reason |
 |---|---|---|---|
-| 1.0.0 | 2026-01-15 | Ban hành chiến lược kiểm thử ban đầu | Thiết lập cách kiểm thử cho sản phẩm |
-| 1.1.0 | 2026-04-01 | Bổ sung contract test và owner cho API | Thêm dịch vụ tích hợp |
-| 1.1.1 | 2026-04-08 | Sửa liên kết và thuật ngữ | Chuẩn hóa tài liệu |
-| 2.0.0 | 2026-09-01 | Thay đổi release gate và cơ chế phê duyệt | Điều chỉnh quy trình phát hành |
+| 1.0.0 | 2026-01-15 | Issued initial test strategy | Establish testing approach for product |
+| 1.1.0 | 2026-04-01 | Added contract tests and API owners | Added integrated services |
+| 1.1.1 | 2026-04-08 | Fixed links and terminology | Documentation standardization |
+| 2.0.0 | 2026-09-01 | Changed release gates and approval workflow | Adjusted release process |
 
-Ngày và phiên bản trong bảng chỉ minh họa cách ghi. Dữ liệu thực tế phải lấy từ lịch sử thay đổi đã được phê duyệt.
+Dates and versions in this table illustrate formatting only. Actual entries must derive from approved change history.
 
-### Ghi lý do thay đổi
+### Recording change rationale
 
-Một dòng “updated testing section” không đủ để hiểu tác động. Lý do nên liên hệ với sự kiện hoặc bằng chứng, chẳng hạn:
+A line reading "updated testing section" fails to convey impact. Rationale should tie to events or evidence, such as:
 
-- Thay đổi kiến trúc hoặc ranh giới dịch vụ.
-- Incident hoặc defect đã xảy ra.
-- Thay đổi mức rủi ro hoặc yêu cầu khách hàng.
-- Kết quả đo lường cho thấy chính sách hiện tại không hiệu quả.
-- Công cụ hoặc nền tảng hết hỗ trợ.
-- Kết quả audit hoặc yêu cầu tuân thủ.
-- Thay đổi vai trò, tổ chức hoặc quy trình phát hành.
+- Architectural or service boundary changes.
+- Incidents or defects that occurred.
+- Changes in risk levels or customer requirements.
+- Metrics showing current policy is ineffective.
+- Tools or platforms reaching end of support.
+- Audit findings or compliance requirements.
+- Changes in roles, organization, or release processes.
 
-Liên kết đến ticket hoặc quyết định kỹ thuật giúp người đọc tìm bằng chứng gốc mà không cần chép toàn bộ nội dung vào change log.
+Linking to tickets or technical decisions lets readers locate source evidence without copying everything into the change log.
 
-## 9. Quy trình đề xuất, rà soát và phê duyệt thay đổi
+## 9. Change Proposal, Review, and Approval Process
 
-Một quy trình thống nhất giúp thay đổi tài liệu có thể kiểm tra và không bị công bố nhầm.
+A consistent workflow keeps document changes auditable and prevents accidental publication.
 
-### Các bước điển hình
+### Typical steps
 
-1. **Đề xuất:** người dùng hoặc owner nêu vấn đề, lý do và phạm vi thay đổi.
-2. **Phân loại:** xác định tài liệu, mức ảnh hưởng và nhóm cần tham gia.
-3. **Soạn thảo:** author cập nhật bản nháp, đánh dấu nội dung thay đổi và liên kết bằng chứng.
-4. **Rà soát:** reviewer đánh giá tính chính xác, đầy đủ, khả thi và tác động.
-5. **Xử lý ý kiến:** author trả lời, sửa hoặc giải thích vì sao không áp dụng góp ý.
-6. **Phê duyệt:** approver xác nhận nội dung, phiên bản và ngày hiệu lực.
-7. **Công bố:** cập nhật nguồn chính thức, metadata, change log và liên kết.
-8. **Thông báo:** gửi thông tin đến người bị ảnh hưởng qua kênh nội bộ phù hợp.
-9. **Theo dõi áp dụng:** xác nhận nhóm đã biết thay đổi và xử lý các phụ thuộc.
-10. **Lưu trữ:** giữ phiên bản cũ ở trạng thái superseded hoặc archived.
+1. **Propose:** user or owner states the issue, reason, and change scope.
+2. **Triage:** identify affected documents, impact level, and teams needing involvement.
+3. **Draft:** author updates draft, highlights changes, and links evidence.
+4. **Review:** reviewers evaluate accuracy, completeness, feasibility, and impact.
+5. **Resolve feedback:** author responds, edits, or explains why suggestions are not applied.
+6. **Approve:** approver confirms content, version, and effective date.
+7. **Publish:** update authoritative source, metadata, change log, and links.
+8. **Notify:** send updates to affected parties via appropriate internal channels.
+9. **Track adoption:** verify teams are aware and resolve dependencies.
+10. **Archive:** retain older version in superseded or archived status.
 
-### Tiêu chí hoàn tất rà soát
+### Review completion criteria
 
-Một thay đổi chỉ nên chuyển sang phê duyệt khi:
+A change should advance to approval only when:
 
-- Mục đích và phạm vi rõ ràng.
-- Nội dung không mâu thuẫn với phần khác của tài liệu.
-- Các thuật ngữ và vai trò được dùng nhất quán.
-- Bằng chứng hoặc lý do thay đổi có thể truy xuất.
-- Tác động đến quy trình, công cụ và nhóm liên quan đã được đánh giá.
-- Các ý kiến quan trọng đã được xử lý.
-- Metadata và change log đã sẵn sàng.
-- Ngày hiệu lực và kế hoạch thông báo đã xác định.
+- Purpose and scope are clear.
+- Content does not contradict other parts of the document.
+- Terms and roles are used consistently.
+- Evidence or rationale for change is traceable.
+- Impact on related processes, tools, and teams has been assessed.
+- Major feedback has been addressed.
+- Metadata and change log are ready.
+- Effective date and communication plan are defined.
 
-Không cần biến mọi sửa lỗi chính tả thành một cuộc họp lớn. Quy trình có thể phân luồng theo mức rủi ro, nhưng phải giữ được lịch sử và trách nhiệm.
+Do not turn every typo fix into a big meeting. Workflows can route by risk level while preserving history and accountability.
 
-## 10. Quản lý trạng thái tài liệu
+## 10. Managing Document Statuses
 
-Trạng thái giúp người đọc biết nội dung có thể được áp dụng hay chưa. Cần định nghĩa trạng thái và điều kiện chuyển trạng thái.
+Statuses tell readers whether content can be applied yet. Define statuses and transition rules.
 
-| Trạng thái | Ý nghĩa | Có được dùng làm chuẩn hiện hành? |
+| Status | Meaning | Usable as Current Standard? |
 |---|---|---|
-| Draft | Đang soạn, chưa được rà soát đầy đủ | Không |
-| In review | Đang được người được chỉ định rà soát | Không |
-| Approved | Đã được phê duyệt, chờ ngày hiệu lực nếu có | Theo ngày hiệu lực |
-| Effective/Published | Đang có hiệu lực và là bản chính thức | Có |
-| Superseded | Đã được phiên bản mới thay thế | Không |
-| Archived | Lưu để tra cứu lịch sử, không còn áp dụng | Không |
-| Withdrawn | Bị rút do không còn phù hợp hoặc có vấn đề | Không |
+| Draft | Under authoring, not fully reviewed | No |
+| In review | Under review by designated reviewers | No |
+| Approved | Approved, awaiting effective date if applicable | According to effective date |
+| Effective / Published | In effect and authoritative edition | Yes |
+| Superseded | Replaced by a newer version | No |
+| Archived | Stored for historical lookup, no longer active | No |
+| Withdrawn | Retracted because no longer suitable or problematic | No |
 
-Một tài liệu ở trạng thái Approved có thể chưa có hiệu lực nếu ngày áp dụng nằm trong tương lai. Hệ thống lưu trữ nên hiển thị rõ trạng thái và ngày để người dùng không hiểu nhầm.
+An Approved document might not yet be effective if its effective date lies in the future. Storage systems should display status and dates clearly to avoid confusion.
 
-### Không xóa lịch sử cũ
+### Do not delete old history
 
-Khi một tài liệu bị thay thế, giữ lại phiên bản cũ cùng metadata và đường dẫn đến phiên bản thay thế. Điều này hỗ trợ audit, điều tra incident và hiểu vì sao một quyết định trước đây được đưa ra.
+When a document is replaced, keep the older version alongside metadata and a pointer to the replacement. This supports audits, incident investigations, and understanding past decisions.
 
-Nếu nội dung cũ chứa thông tin nhạy cảm hoặc sai nghiêm trọng, áp dụng chính sách sửa/thu hồi có kiểm soát và giữ dấu vết cần thiết theo yêu cầu lưu trữ của tổ chức.
+If old content contains sensitive info or severe errors, apply controlled redaction/retraction policies while keeping needed audit trails per organizational retention rules.
 
-## 11. Rà soát định kỳ theo mức độ rủi ro
+## 11. Risk-Based Periodic Reviews
 
-Lịch cập nhật nên phản ánh tốc độ thay đổi và hậu quả nếu tài liệu lỗi thời. Không nên đặt cùng chu kỳ cho mọi loại tài liệu.
+Update schedules should reflect rate of change and consequences of staleness. Do not impose identical cycles on all document types.
 
-Ví dụ về chu kỳ gợi ý:
+Suggested cadence examples:
 
-| Loại tài liệu | Chu kỳ xem xét gợi ý | Lý do |
+| Document Type | Suggested Review Cadence | Reason |
 |---|---|---|
-| Chiến lược kiểm thử cấp tổ chức | 6–12 tháng | Thay đổi chậm hơn nhưng ảnh hưởng rộng |
-| Chiến lược sản phẩm/dự án | Mỗi release lớn hoặc 3–6 tháng | Kiến trúc và phạm vi sản phẩm thay đổi thường xuyên hơn |
-| Release gate và tiêu chí chất lượng | Mỗi quý hoặc khi thay đổi quy trình | Ảnh hưởng trực tiếp quyết định phát hành |
-| Hướng dẫn pipeline và môi trường | 1–3 tháng hoặc sau thay đổi nền tảng | Công cụ và cấu hình có thể thay đổi nhanh |
-| Quy trình dữ liệu và bảo mật | Theo chu kỳ chính sách, tối thiểu theo yêu cầu kiểm soát | Có thể chịu yêu cầu tuân thủ hoặc rủi ro cao |
-| Biểu mẫu và checklist | 6 tháng hoặc khi phát sinh nhu cầu mới | Cần phù hợp với dữ liệu và quy trình hiện tại |
+| Organization-level test strategy | 6–12 months | Changes slowly yet has broad impact |
+| Product / project strategy | Every major release or 3–6 months | Architecture and product scope shift more frequently |
+| Release gates and quality criteria | Quarterly or upon process change | Directly impacts release decisions |
+| Pipeline and environment guides | 1–3 months or after platform changes | Tools and configurations evolve rapidly |
+| Data and security procedures | Per policy cycle, minimum per control needs | May face compliance needs or high risks |
+| Templates and checklists | 6 months or when new needs arise | Must match current data and workflows |
 
-Đây là ví dụ để thiết kế lịch, không phải quy định mặc định. Tổ chức cần chọn chu kỳ theo mức độ rủi ro, tần suất thay đổi và yêu cầu pháp lý/hợp đồng.
+These are schedule-design examples, not default mandates. Organizations must set cycles based on risk, change frequency, and legal/contractual obligations.
 
-### Định nghĩa ngày rà soát tiếp theo
+### Defining the next review date
 
-Mỗi tài liệu nên có ngày rà soát tiếp theo hoặc quy tắc tính ngày đó. Khi đến hạn, owner cần xác nhận một trong các kết quả:
+Every document should carry a next review date or calculation rule. When due, the owner confirms one of these outcomes:
 
-- Reviewed, no change: đã rà soát và chưa cần sửa.
-- Updated: đã cập nhật và chuyển qua quy trình phê duyệt.
-- Review deferred: hoãn có lý do, người chấp nhận và ngày mới.
-- Superseded: tài liệu đã được thay thế.
-- Withdrawn: tài liệu bị rút.
+- Reviewed, no change: checked and no edits needed yet.
+- Updated: edited and routed through approval workflow.
+- Review deferred: postponed with rationale, acceptor, and new date.
+- Superseded: document has been replaced.
+- Withdrawn: document was retracted.
 
-Không cập nhật ngày rà soát mới chỉ để làm dashboard hết cảnh báo nếu thực tế chưa có hoạt động xem xét.
+Do not bump the review date merely to clear dashboard alerts without actually reviewing the content.
 
-## 12. Cập nhật theo sự kiện, không chỉ theo lịch
+## 12. Event-Driven Updates, Not Only Scheduled Ones
 
-Một số thay đổi có thể làm tài liệu lỗi thời ngay sau lần rà soát định kỳ. Vì vậy, cần có trigger yêu cầu xem xét ngoài lịch.
+Some changes make documentation stale immediately after a periodic review. Therefore, triggers requiring off-schedule review are essential.
 
-Các trigger thường gặp:
+Common triggers:
 
-- Thay đổi kiến trúc, ranh giới dịch vụ hoặc luồng dữ liệu.
-- Thêm hoặc loại bỏ chức năng quan trọng.
-- Thay đổi nền tảng CI/CD, runner, môi trường hoặc công cụ kiểm thử.
-- Thay đổi API, schema, giao thức hoặc dịch vụ tích hợp.
-- Incident nghiêm trọng hoặc lỗi lọt production.
-- Thay đổi tiêu chí phát hành, SLA hoặc mức rủi ro.
-- Thay đổi luật, hợp đồng, chính sách bảo mật hoặc yêu cầu audit.
-- Thay đổi cơ cấu nhóm, owner hoặc quyền phê duyệt.
-- Chỉ số chất lượng vượt ngưỡng trong nhiều kỳ.
-- Công cụ hoặc phiên bản runtime hết hỗ trợ.
-- Phát hiện tài liệu mâu thuẫn, không thể thực hiện hoặc không còn được sử dụng.
+- Changes to architecture, service boundaries, or data flows.
+- Adding or removing critical features.
+- Changes to CI/CD platforms, runners, environments, or testing tools.
+- Changes to APIs, schemas, protocols, or integrated services.
+- Critical incidents or defects escaping to production.
+- Changes to release criteria, SLAs, or risk levels.
+- Changes to laws, contracts, security policies, or audit requirements.
+- Changes in team structure, owners, or approval authority.
+- Quality metrics breaching thresholds across consecutive periods.
+- Tools or runtime versions reaching end of support.
+- Discovering contradictory, unexecutable, or unused documentation.
 
-### Trigger cần gắn với quy trình thay đổi khác
+### Triggers must hook into other change processes
 
-Ví dụ, khi một ADR thay đổi kiến trúc, ticket hoặc mẫu ADR có thể có bước xác định tài liệu kiểm thử liên quan cần xem xét. Khi incident được đóng, phần post-incident review có thể ghi rõ chiến lược, checklist hoặc release gate nào cần cập nhật.
+For example, when an ADR alters architecture, the ticket or ADR template can include a step identifying related test documentation needing review. When an incident closes, the post-incident review can specify which strategy, checklist, or release gate needs updating.
 
-Nếu không gắn trigger với quy trình đang diễn ra, việc cập nhật phụ thuộc vào trí nhớ của cá nhân và dễ bị bỏ sót.
+Without tying triggers to ongoing workflows, updates rely on individual memory and are easily missed.
 
-### Phân biệt rà soát và cập nhật
+### Distinguishing review from update
 
-Không phải mọi lần rà soát đều phải thay đổi nội dung. Owner có thể kết luận tài liệu vẫn phù hợp và ghi nhận ngày, người rà soát, bằng chứng đã xem. Điều quan trọng là chứng minh việc xem xét đã diễn ra, không phải tạo ra một diff cho mỗi kỳ.
+Not every review must alter content. The owner may conclude the document remains accurate and log the date, reviewer, and reviewed evidence. What matters is proving the check took place, not forcing a diff every cycle.
 
-## 13. Lập lịch và điều phối hoạt động rà soát
+## 13. Scheduling and Coordinating Reviews
 
-Lịch rà soát cần được nhìn thấy và có thể thực hiện. Có thể dùng calendar, issue tracker, repository automation hoặc hệ thống quản lý tài liệu.
+Review schedules must be visible and actionable. Use calendars, issue trackers, repository automation, or document management systems.
 
-Một lịch nên ghi:
+A schedule should track:
 
-- Tài liệu và phiên bản hiện hành.
+- Document and current version.
 - Owner.
-- Reviewer dự kiến.
-- Ngày rà soát đến hạn.
-- Mức rủi ro hoặc mức ưu tiên.
-- Trigger gần nhất.
-- Trạng thái công việc.
-- Ngày phê duyệt hoặc ngày hiệu lực dự kiến.
-- Liên kết đến ticket và tài liệu.
+- Expected reviewers.
+- Review due date.
+- Risk or priority level.
+- Latest trigger.
+- Work status.
+- Expected approval or effective date.
+- Links to tickets and documents.
 
-### Lên lịch ngược từ ngày đến hạn
+### Scheduling backward from the due date
 
-Hãy dành thời gian cho việc mời reviewer, thu thập ý kiến, xử lý bất đồng và phê duyệt. Nếu chỉ đặt lịch đúng ngày hết hạn, owner có thể không còn đủ thời gian để hoàn tất quy trình.
+Allow lead time for inviting reviewers, gathering comments, resolving disagreements, and obtaining approvals. Scheduling reviews only on the expiration day leaves insufficient time to finish the process.
 
-Ví dụ với một tài liệu cần rà soát trong tháng:
+Example for a document due for review within a month:
 
-1. Trước hạn 3 tuần: owner xác nhận phạm vi và người rà soát.
-2. Trước hạn 2 tuần: gửi bản nháp và bằng chứng.
-3. Trước hạn 1 tuần: hoàn tất review và xử lý góp ý.
-4. Trước hạn 2 ngày: phê duyệt, cập nhật change log và thông báo.
-5. Ngày đến hạn: xác nhận trạng thái và lưu bằng chứng rà soát.
+1. 3 weeks prior: owner confirms scope and reviewers.
+2. 2 weeks prior: sends draft and evidence.
+3. 1 week prior: completes review and addresses comments.
+4. 2 days prior: approves, updates change log, and notifies.
+5. Due date: confirms status and saves review evidence.
 
-Thời gian này chỉ là ví dụ. Tài liệu phức tạp hoặc cần nhiều bên có thể cần chu kỳ dài hơn.
+Timelines are illustrative only. Complex or cross-team documents may require longer cycles.
 
-### Tránh dồn tất cả tài liệu vào cùng một thời điểm
+### Avoid piling all documents onto the same deadline
 
-Nếu hàng trăm tài liệu cùng đến hạn cuối quý, owner và reviewer có thể quá tải. Phân tán lịch theo nhóm sản phẩm, mức rủi ro hoặc tháng. Tài liệu rủi ro cao nên có ưu tiên và nguồn lực phù hợp.
+If hundreds of documents fall due at quarter-end, owners and reviewers get overloaded. Stagger schedules by product group, risk tier, or month. High-risk documents deserve prioritized slots and capacity.
 
-## 14. Quản lý tài liệu phụ thuộc và tính nhất quán
+## 14. Managing Dependent Documents and Consistency
 
-Một chiến lược kiểm thử thường liên kết với nhiều tài liệu khác: kiến trúc, test plan, release plan, quy trình incident, security policy, hướng dẫn CI và tiêu chuẩn dữ liệu. Thay đổi một tài liệu có thể khiến tài liệu khác không còn nhất quán.
+A test strategy typically links to many other documents: architecture, test plans, release plans, incident procedures, security policies, CI guides, and data standards. Editing one document can leave others inconsistent.
 
-### Tạo bản đồ phụ thuộc
+### Mapping dependencies
 
-Với tài liệu quan trọng, ghi các liên kết:
+For critical documents, record links to:
 
-- Tài liệu nguồn hoặc chính sách cấp cao hơn.
-- Tài liệu triển khai chi tiết.
-- Quy trình được tài liệu này tham chiếu.
-- Nhóm hoặc vai trò áp dụng.
-- Công cụ hoặc hệ thống có cấu hình phụ thuộc.
-- Tài liệu cần xem xét khi nội dung thay đổi.
+- Parent source documents or higher-level policies.
+- Detailed implementation documents.
+- Workflows referenced by this document.
+- Applicable teams or roles.
+- Tools or systems with dependent configurations.
+- Documents requiring review when content changes.
 
-Ví dụ, thay đổi release gate có thể ảnh hưởng đến test strategy, release checklist, pipeline configuration, hướng dẫn triage và mẫu báo cáo readiness.
+For instance, changing release gates may impact the test strategy, release checklist, pipeline configuration, triage guide, and readiness report template.
 
-### Phân tích tác động trước khi phê duyệt
+### Analyzing impact before approval
 
-Khi thay đổi nội dung, hãy hỏi:
+When changing content, ask:
 
-1. Có tài liệu nào khác dựa vào quy tắc này không?
-2. Có pipeline hoặc công cụ nào cần cấu hình lại không?
-3. Có nhóm nào cần được thông báo hoặc đào tạo không?
-4. Có dữ liệu, dashboard hoặc báo cáo nào cần đổi định nghĩa không?
-5. Có quyết định hoặc ngoại lệ cũ nào không còn hợp lệ không?
+1. Do other documents rely on this rule?
+2. Do any pipelines or tools need reconfiguration?
+3. Do any teams need notification or training?
+4. Do any datasets, dashboards, or reports need definition changes?
+5. Are any older decisions or exceptions rendered invalid?
 
-Không nên sửa một tài liệu chính thức rồi để các tài liệu liên quan tiếp tục chỉ dẫn cách làm cũ.
+Never update an official document while leaving linked documents pointing to obsolete practices.
 
-### Quản lý thuật ngữ và định nghĩa
+### Managing terminology and definitions
 
-Nếu nhiều tài liệu dùng các thuật ngữ như release ready, smoke test, flaky test hoặc severity, cần có định nghĩa thống nhất hoặc liên kết đến glossary chính thức. Khi một thuật ngữ thay đổi nghĩa, xem xét các tài liệu sử dụng nó để tránh mâu thuẫn.
+If multiple documents use terms like release ready, smoke test, flaky test, or severity, maintain consistent definitions or link to an official glossary. When a term changes meaning, check documents using it to prevent contradictions.
 
-## 15. Kiểm soát phiên bản trong Git và quy trình pull request
+## 15. Version Control in Git and Pull Request Workflows
 
-Với tài liệu dạng văn bản như Markdown, Git hỗ trợ lịch sử, diff, review và liên kết với mã nguồn. Có thể quản lý tài liệu cùng repository sản phẩm hoặc trong repository riêng tùy phạm vi và quyền truy cập.
+For text-based docs like Markdown, Git supports history, diffs, reviews, and links to source code. Docs can live in the product repository or a separate repository depending on scope and access permissions.
 
-### Quy trình đề xuất thay đổi
+### Change proposal workflow
 
-1. Tạo branch hoặc change request.
-2. Sửa đúng tài liệu và metadata.
-3. Kiểm tra diff để bảo đảm thay đổi đúng phạm vi.
-4. Mở pull request với mục đích, lý do, tác động và reviewer.
-5. Nhận review và xử lý comment.
-6. Được approver chấp thuận theo quy định.
-7. Merge vào nhánh chính thức.
-8. Gắn tag hoặc phiên bản tài liệu nếu cần.
-9. Công bố đường dẫn và thông báo thay đổi.
-10. Lưu liên kết giữa PR, commit, ticket và quyết định.
+1. Create a branch or change request.
+2. Edit the exact document and metadata.
+3. Inspect the diff to ensure scope stays focused.
+4. Open a pull request stating purpose, reason, impact, and reviewers.
+5. Receive reviews and address comments.
+6. Obtain approver sign-off per policy.
+7. Merge into the official branch.
+8. Tag or version the document if needed.
+9. Publish path and announce the change.
+10. Save links across PR, commit, ticket, and decision.
 
-### Review tài liệu cũng cần có chất lượng
+### Document reviews also require quality
 
-Người review nên kiểm tra:
+Reviewers should check:
 
-- Nội dung có đúng với thực tế kỹ thuật và nghiệp vụ không?
-- Người đọc có thể thực hiện được không?
-- Phạm vi và ngoại lệ có rõ không?
-- Thuật ngữ có nhất quán không?
-- Ví dụ và code có còn hợp lệ không?
-- Link và tham chiếu có hoạt động không?
-- Có dữ liệu nhạy cảm hoặc thông tin không nên công khai không?
-- Thay đổi có ảnh hưởng tài liệu hoặc quy trình khác không?
+- Does content match technical and business reality?
+- Can readers execute it?
+- Are scope and exceptions clear?
+- Is terminology consistent?
+- Are examples and code still valid?
+- Do links and references work?
+- Is any sensitive or restricted data exposed?
+- Does the change affect other documents or workflows?
 
-Review tài liệu không nên chỉ sửa câu chữ. Với tài liệu chiến lược, điều quan trọng là tính đúng, tính áp dụng và hệ quả của quy tắc.
+Document reviews should not stop at wording edits. For strategy docs, accuracy, applicability, and rule consequences matter most.
 
-### Quy tắc bảo vệ nhánh
+### Branch protection rules
 
-Tài liệu chính thức có thể dùng branch protection hoặc cơ chế tương đương:
+Official documentation can use branch protection or equivalents:
 
-- Yêu cầu ít nhất một review phù hợp.
-- Yêu cầu reviewer chuyên môn cho phần nhạy cảm.
-- Chặn merge khi còn comment bắt buộc chưa xử lý.
-- Ghi nhận người phê duyệt.
-- Giới hạn quyền merge hoặc publish.
-- Dùng CODEOWNERS hoặc danh sách owner nếu phù hợp.
+- Require at least one appropriate review.
+- Require domain reviewers for sensitive sections.
+- Block merge while mandatory comments remain unresolved.
+- Record approvers.
+- Restrict merge or publish permissions.
+- Use CODEOWNERS or owner lists where helpful.
 
-Không nên áp dụng cơ chế kỹ thuật một cách máy móc. Quyền và số lượng review cần phù hợp với mức rủi ro và cách tổ chức vận hành.
+Avoid applying technical controls mechanically. Permissions and review counts must match risk levels and how the organization operates.
 
-## 16. Quản lý tài liệu hết hiệu lực và thay thế
+## 16. Managing Expired and Superseded Documents
 
-Tài liệu cũ cần được xử lý có chủ đích để người dùng không tiếp tục áp dụng nhầm.
+Old documents must be handled intentionally so users do not continue applying them by mistake.
 
-### Khi nào cần thay thế hoặc rút tài liệu?
+### When to supersede or withdraw a document?
 
-- Nội dung được hợp nhất vào tài liệu khác.
-- Sản phẩm hoặc quy trình không còn tồn tại.
-- Chính sách mới thay thế hoàn toàn quy tắc cũ.
-- Nội dung sai hoặc có thể gây hành động nguy hiểm.
-- Không còn owner và không thể xác nhận tính phù hợp.
-- Yêu cầu pháp lý hoặc hợp đồng thay đổi.
+- Content is merged into another document.
+- The product or process no longer exists.
+- A new policy completely replaces old rules.
+- Content is wrong or could cause dangerous actions.
+- No owner exists and fitness cannot be verified.
+- Legal or contractual requirements changed.
 
-### Quy trình đóng vòng đời
+### Lifecycle closure steps
 
-1. Owner đề xuất supersede hoặc withdraw.
-2. Xác định tài liệu thay thế hoặc lý do rút.
-3. Xác định người dùng và nhóm bị ảnh hưởng.
-4. Thông báo ngày hết hiệu lực.
-5. Cập nhật liên kết từ tài liệu cũ sang bản mới.
-6. Lưu bản cũ theo chính sách lưu trữ.
-7. Gỡ tài liệu khỏi danh sách tài liệu hiện hành.
-8. Cập nhật các liên kết, template và quy trình phụ thuộc.
+1. Owner proposes superseding or withdrawing.
+2. Identify the replacing document or withdrawal reason.
+3. Identify affected users and teams.
+4. Announce the expiration date.
+5. Update links from the old document to the new edition.
+6. Store the old edition per retention policy.
+7. Remove the document from active document listings.
+8. Update dependent links, templates, and processes.
 
-Không xóa bản cũ ngay khi có bản mới. Lịch sử có thể cần cho audit hoặc điều tra một quyết định trong quá khứ.
+Do not delete the old edition immediately upon releasing a new one. History may be required for audits or investigating past decisions.
 
-### Tránh liên kết chết và bản sao không kiểm soát
+### Avoiding dead links and uncontrolled copies
 
-Nếu tài liệu cũ được tải xuống hoặc in ra, trang chính thức nên có thông báo rằng bản sao có thể lỗi thời và chỉ nguồn chính thức mới xác định trạng thái hiện hành. Với bản in, có thể ghi version, ngày xuất và trạng thái kiểm soát bản sao theo chính sách tổ chức.
+If older documents are downloaded or printed, the official page should note that copies may be outdated and only the authoritative source determines current status. Printed copies can show version, export date, and copy control status per organizational policy.
 
-## 17. Đo hiệu quả quản lý tài liệu
+## 17. Measuring Document Management Effectiveness
 
-Quản lý tài liệu cũng cần được đo để biết quy trình có hoạt động hay không. Chỉ đếm số tài liệu đã cập nhật không cho biết chúng có đúng, hữu ích hoặc được người dùng áp dụng.
+Document governance also needs measurement to see whether processes work. Counting updated documents alone does not tell whether they are accurate, useful, or adopted.
 
-Một số chỉ số có thể theo dõi:
+Trackable metrics include:
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| Review on-time rate | Tỷ lệ tài liệu được rà soát đúng hạn |
-| Overdue document count | Số tài liệu quá hạn |
-| Owner coverage | Tỷ lệ tài liệu quan trọng có owner rõ ràng |
-| Reviewer coverage | Tỷ lệ thay đổi quan trọng có review phù hợp |
-| Approval lead time | Thời gian từ đề xuất đến phê duyệt |
-| Change adoption | Mức độ nhóm liên quan đã tiếp nhận thay đổi |
-| Stale reference count | Số liên kết hoặc hướng dẫn đã lỗi thời |
-| Superseded document usage | Tần suất người dùng còn truy cập hoặc sử dụng tài liệu cũ |
-| Review action closure | Tỷ lệ hành động sau review được đóng đúng hạn |
+| Review on-time rate | Percentage of documents reviewed on schedule |
+| Overdue document count | Number of past-due documents |
+| Owner coverage | Percentage of critical documents with clear owners |
+| Reviewer coverage | Percentage of major changes with appropriate reviews |
+| Approval lead time | Time from proposal to approval |
+| Change adoption | Extent to which affected teams adopted the change |
+| Stale reference count | Number of outdated links or guides |
+| Superseded document usage | Frequency users still access or follow old docs |
+| Review action closure | Percentage of post-review actions closed on time |
 
-### Diễn giải chỉ số cẩn trọng
+### Interpreting metrics cautiously
 
-Review on-time rate cao không bảo đảm nội dung chính xác nếu reviewer chỉ xác nhận hình thức. Approval lead time dài có thể do quy trình phức tạp, reviewer thiếu thời gian hoặc thay đổi không đủ rõ. Cần kết hợp chỉ số định lượng với phản hồi người dùng, kết quả audit, incident và chất lượng thực thi.
+A high review on-time rate does not guarantee accuracy if reviewers rubber-stamp. Long approval lead times may stem from complex workflows, reviewer overload, or unclear changes. Combine quantitative metrics with user feedback, audit findings, incidents, and execution quality.
 
-Không nên tạo mục tiêu khiến owner chỉ cập nhật ngày rà soát để tránh tài liệu bị đánh dấu quá hạn. Mục tiêu cần khuyến khích đánh giá thực chất và giải quyết các hành động được phát hiện.
+Avoid setting targets that incentivize owners to just bump review dates to clear overdue flags. Metrics should encourage substantive reviews and resolving identified actions.
 
-## 18. Ví dụ thực hành: cập nhật chiến lược kiểm thử sau thay đổi kiến trúc
+## 18. Practical Example: Updating the Test Strategy After an Architecture Change
 
-Giả sử một sản phẩm chuyển từ kiến trúc nguyên khối sang nhiều dịch vụ và thêm message broker. Chiến lược kiểm thử hiện tại tập trung vào API test và E2E, chưa mô tả rõ contract test, kiểm thử sự kiện, retry và tính idempotent.
+Suppose a product migrates from a monolith to multiple services and adds a message broker. The current test strategy focuses on API tests and E2E, lacking clear guidance on contract testing, event testing, retries, and idempotency.
 
-### Xác định trigger và phạm vi
+### Identifying triggers and scope
 
-Thay đổi kiến trúc là trigger ngoài lịch. Document owner mở change request và xác định các phần cần xem xét:
+The architecture change acts as an off-schedule trigger. The document owner opens a change request and identifies sections to review:
 
-- Phân tầng kiểm thử và trách nhiệm theo dịch vụ.
-- Contract test giữa producer và consumer.
-- Kiểm thử message ordering, duplicate và retry.
-- Dữ liệu test và cách cô lập queue/topic.
-- Readiness của broker và worker.
-- Observability, correlation ID và bằng chứng điều tra.
-- Tiêu chí phát hành khi có nhiều dịch vụ triển khai độc lập.
+- Test layering and per-service responsibilities.
+- Contract tests between producers and consumers.
+- Testing message ordering, duplicates, and retries.
+- Test data and queue/topic isolation.
+- Broker and worker readiness.
+- Observability, correlation IDs, and investigation evidence.
+- Release criteria when multiple services deploy independently.
 
-### Chọn reviewer
+### Selecting reviewers
 
-- Test lead rà soát phạm vi và độ bao phủ.
-- Architect rà soát ranh giới dịch vụ và hợp đồng.
-- Platform engineer rà soát môi trường broker và pipeline.
-- Service owner rà soát cách kiểm tra consumer/producer.
-- SRE rà soát quan sát, retry và khả năng phục hồi.
-- Release owner rà soát tác động đến gate phát hành.
+- Test lead reviews scope and coverage.
+- Architect reviews service boundaries and contracts.
+- Platform engineer reviews broker environment and pipelines.
+- Service owner reviews consumer/producer testing methods.
+- SRE reviews observability, retries, and recoverability.
+- Release owner reviews impact on release gates.
 
-Mỗi reviewer được giao câu hỏi cụ thể và thời hạn. Chủ sở hữu xử lý các ý kiến mâu thuẫn và ghi lý do nếu không áp dụng một đề xuất.
+Each reviewer receives specific questions and a deadline. The owner resolves conflicting feedback and logs reasons when suggestions are declined.
 
-### Ghi phiên bản và hiệu lực
+### Recording version and effectiveness
 
-Nếu thay đổi bổ sung một tầng kiểm thử và hướng dẫn mới nhưng không thay đổi nguyên tắc phát hành cốt lõi, tổ chức có thể dùng minor version theo quy ước đã chọn. Nếu thay đổi tiêu chí release gate hoặc quyền quyết định, có thể cần major version.
+If the change adds a test layer and new guides without changing core release principles, the organization can use a minor version per convention. If it changes release gate criteria or decision authority, a major version may be needed.
 
-Phiên bản, ngày phê duyệt, ngày hiệu lực và các nhóm bị ảnh hưởng được ghi vào metadata và change log. Tài liệu cũ được đánh dấu superseded khi bản mới có hiệu lực.
+Version, approval date, effective date, and affected teams go into metadata and the change log. The old version is marked superseded when the new edition takes effect.
 
-### Theo dõi áp dụng
+### Tracking adoption
 
-Sau công bố, owner theo dõi:
+After publishing, the owner monitors:
 
-- Các nhóm dịch vụ đã cập nhật test plan.
-- Pipeline có job contract/integration mới.
-- Checklist release đã tham chiếu đúng quy tắc.
-- Nhóm vận hành đã có dashboard và cảnh báo cần thiết.
-- Các vấn đề phát sinh khi áp dụng được ghi thành hành động.
+- Service teams updated their test plans.
+- Pipelines include new contract/integration jobs.
+- Release checklists reference updated rules.
+- Operations teams have needed dashboards and alerts.
+- Issues emerging during adoption are logged as actions.
 
-Sau một chu kỳ phát hành, owner đánh giá liệu tài liệu có giúp phát hiện lỗi tích hợp và hỗ trợ vận hành tốt hơn không. Kết quả đó trở thành đầu vào cho lần rà soát tiếp theo.
+After one release cycle, the owner evaluates whether the documentation improved integration defect detection and operational support. Those findings feed the next review.
 
-## 19. Những sai lầm thường gặp
+## 19. Common Mistakes
 
-- **Không có owner:** mọi người nghĩ người khác sẽ cập nhật và tài liệu bị bỏ quên.
-- **Một người tự soạn và tự phê duyệt mọi thay đổi:** thiếu góc nhìn độc lập với nội dung rủi ro cao.
-- **Đánh số phiên bản tùy tiện:** người đọc không biết thay đổi có ảnh hưởng đến cách áp dụng hay không.
-- **Không ghi ngày hiệu lực:** bản đã phê duyệt nhưng chưa áp dụng bị dùng nhầm.
-- **Chỉ rà soát theo lịch:** bỏ lỡ thay đổi kiến trúc, incident hoặc yêu cầu mới.
-- **Chỉ cập nhật ngày rà soát:** không có bằng chứng nội dung đã được xem xét.
-- **Lưu nhiều bản chính thức:** tạo mâu thuẫn và không rõ nguồn nào có thẩm quyền.
-- **Xóa phiên bản cũ:** mất khả năng đối chiếu quyết định và audit.
-- **Không đánh giá tài liệu phụ thuộc:** thay đổi một quy tắc nhưng các hướng dẫn khác vẫn cũ.
-- **Review chỉ tập trung vào câu chữ:** bỏ qua tính đúng và khả năng thực hiện.
-- **Mời quá nhiều reviewer không có mục tiêu:** kéo dài phê duyệt và làm loãng trách nhiệm.
-- **Không xử lý comment bắt buộc:** merge nội dung khi các vấn đề quan trọng vẫn mở.
-- **Không thông báo thay đổi:** người dùng tiếp tục làm theo phiên bản cũ.
-- **Không theo dõi ngoại lệ:** ngoại lệ tạm thời trở thành chính sách không chính thức.
-- **Đo số lượng thay đổi thay vì chất lượng:** khuyến khích sửa vụn vặt để đạt chỉ tiêu.
+- **No owner:** everyone assumes someone else will update it, leaving the doc neglected.
+- **One person authoring and approving all changes:** lacks independent perspective on high-risk content.
+- **Arbitrary version numbering:** readers cannot tell whether changes alter application rules.
+- **Omitting effective dates:** approved but not-yet-active editions get used mistakenly.
+- **Schedule-only reviews:** misses architecture shifts, incidents, or new requirements.
+- **Only updating the review date:** no evidence content was actually examined.
+- **Keeping multiple official copies:** creates contradictions and blurs authority.
+- **Deleting old versions:** loses ability to trace decisions and perform audits.
+- **Ignoring dependent documents:** updating one rule while linked guides stay outdated.
+- **Reviews focused only on wording:** misses correctness and executability.
+- **Inviting too many unfocused reviewers:** stalls approvals and dilutes accountability.
+- **Leaving mandatory comments unresolved:** merging content with major issues still open.
+- **Failing to announce changes:** users continue following the old version.
+- **Not tracking exceptions:** temporary waivers turn into informal policies.
+- **Measuring change count instead of quality:** encourages trivial edits to hit targets.
 
-## 20. Mẫu metadata và change log cho tài liệu chiến lược
+## 20. Metadata and Change Log Templates for Strategy Documentation
 
-Có thể dùng một phần đầu tài liệu theo mẫu sau:
+A document header can use the template below:
 
 ~~~yaml
 document_id: TEST-STRATEGY-001
-title: Chiến lược kiểm thử sản phẩm
+title: Product Test Strategy
 document_type: strategy
 scope:
   product: order-platform
@@ -638,9 +638,9 @@ approver:
 source_of_truth: internal-document-repository
 ~~~
 
-Đây là ví dụ minh họa. Tên trường, cách định danh, định dạng ngày và vai trò phải theo quy ước tài liệu của tổ chức. Không đưa thông tin cá nhân hoặc dữ liệu truy cập nhạy cảm vào metadata công khai.
+This is an illustrative example. Field names, identifiers, date formats, and roles must match organizational documentation conventions. Never place personal details or sensitive access info in public metadata.
 
-### Mẫu change log
+### Change log template
 
 ~~~text
 Version:
@@ -659,49 +659,49 @@ Next review date:
 Supersedes:
 ~~~
 
-Mẫu cần đủ gọn để được sử dụng thường xuyên. Nếu biểu mẫu quá dài hoặc trùng dữ liệu với hệ thống quản lý thay đổi, có thể lưu metadata trong công cụ và chỉ liên kết từ tài liệu.
+Templates must stay concise enough for regular use. If forms grow too long or duplicate change management systems, store metadata in the tool and link to it from the document.
 
-## 21. Danh sách kiểm tra quản lý phiên bản, reviewer và lịch cập nhật
+## 21. Checklist for Managing Versions, Reviewers, and Update Schedules
 
-**Nguồn chính và trạng thái**
+**Source of truth and status**
 
-- Có một nguồn chính thức cho bản hiện hành không?
-- Tài liệu có phân biệt draft, review, approved, effective, superseded và archived không?
-- Có ngày phê duyệt, ngày hiệu lực và ngày rà soát không?
-- Phiên bản cũ có thể tra cứu mà không bị nhầm là bản hiện hành không?
+- Is there one authoritative source for the current edition?
+- Does the document distinguish draft, review, approved, effective, superseded, and archived?
+- Are approval, effective, and review dates recorded?
+- Can older versions be queried without being mistaken for the current edition?
 
-**Vai trò và rà soát**
+**Roles and reviews**
 
-- Mỗi tài liệu quan trọng có document owner cụ thể không?
-- Người soạn, reviewer, approver và maintainer có trách nhiệm rõ không?
-- Reviewer có chuyên môn phù hợp với nội dung thay đổi không?
-- Thay đổi rủi ro cao có review độc lập và phê duyệt đúng thẩm quyền không?
-- Có cách xử lý ý kiến bất đồng và comment chưa giải quyết không?
+- Does every critical document have a specific document owner?
+- Are responsibilities clear for author, reviewer, approver, and maintainer?
+- Do reviewers possess expertise suited to the changed content?
+- Do high-risk changes receive independent review and properly authorized approval?
+- Is there a way to handle disagreements and unresolved comments?
 
-**Phiên bản và lịch sử**
+**Versions and history**
 
-- Quy ước version có được định nghĩa và áp dụng nhất quán không?
-- Thay đổi có lý do, tác động, người thực hiện và liên kết bằng chứng không?
-- Ngày hiệu lực có được phân biệt với ngày sửa không?
-- Tài liệu có change log hoặc lịch sử Git có thể truy vết không?
-- Bản PDF hoặc bản phân phối có tham chiếu nguồn chính không?
+- Is the versioning convention defined and applied consistently?
+- Do changes include reason, impact, executor, and evidence links?
+- Is the effective date separated from the edit date?
+- Does the document have a traceable change log or Git history?
+- Do PDFs or distributed copies reference the source of truth?
 
-**Lịch cập nhật và trigger**
+**Update schedules and triggers**
 
-- Chu kỳ rà soát có phù hợp với mức rủi ro và tốc độ thay đổi không?
-- Có ngày rà soát tiếp theo và owner theo dõi không?
-- Các trigger như incident, thay đổi kiến trúc, công cụ hoặc chính sách có được liên kết với quy trình cập nhật không?
-- Lịch có đủ thời gian cho review, sửa đổi và phê duyệt không?
-- Việc hoãn rà soát có lý do, người chấp nhận và ngày mới không?
+- Do review cadences fit risk levels and rates of change?
+- Is there a next review date and an owner tracking it?
+- Are triggers like incidents, architectural shifts, tools, or policies tied to update workflows?
+- Does the schedule leave enough time for review, revisions, and approval?
+- Do review deferrals record reasons, acceptors, and new dates?
 
-**Tính nhất quán và cải thiện**
+**Consistency and improvement**
 
-- Tài liệu phụ thuộc đã được xem xét khi có thay đổi chưa?
-- Người dùng bị ảnh hưởng có được thông báo và hướng dẫn áp dụng không?
-- Tài liệu hết hiệu lực có được đánh dấu và lưu trữ đúng cách không?
-- Có theo dõi review on-time, owner coverage, approval lead time và hành động sau review không?
-- Có thu thập phản hồi và kết quả sử dụng thực tế để cải thiện tài liệu không?
+- Were dependent documents examined when changes occurred?
+- Were affected users notified and guided on adoption?
+- Are expired documents properly marked and archived?
+- Are review on-time rate, owner coverage, approval lead time, and post-review actions tracked?
+- Are user feedback and real usage outcomes collected to improve documentation?
 
-## Kết luận
+## Conclusion
 
-Quản lý phiên bản, người rà soát và lịch cập nhật giúp tài liệu chiến lược kiểm thử duy trì giá trị theo thời gian. Mỗi tài liệu cần có nguồn chính thức, chủ sở hữu, vai trò rà soát và phê duyệt, quy ước phiên bản, trạng thái, ngày hiệu lực và lịch xem xét. Rà soát định kỳ cần được bổ sung bằng trigger từ thay đổi kiến trúc, incident, công cụ, chính sách và rủi ro mới. Khi change log ghi rõ lý do và tác động, reviewer được chọn đúng chuyên môn, phiên bản cũ được lưu có kiểm soát và người dùng được thông báo, tổ chức có thể truy vết quyết định, tránh áp dụng tài liệu lỗi thời và duy trì chiến lược kiểm thử phù hợp với thực tế.
+Managing versions, reviewers, and update schedules keeps a test strategy document valuable over time. Every document needs an authoritative source, owner, review and approval roles, versioning convention, status, effective date, and review schedule. Periodic reviews must be supplemented by triggers from architectural shifts, incidents, tools, policies, and new risks. When change logs record rationale and impact, reviewers match needed expertise, older versions remain under controlled retention, and users are notified, the organization can trace decisions, avoid applying stale guidance, and keep the test strategy aligned with reality.

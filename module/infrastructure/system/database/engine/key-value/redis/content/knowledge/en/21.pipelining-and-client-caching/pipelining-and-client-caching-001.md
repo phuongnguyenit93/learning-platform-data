@@ -1,72 +1,72 @@
-# Độ trễ mạng và lý do sử dụng pipeline trong Redis
+# Network Latency and Why to Use Pipelining in Redis
 
-Redis thường thực thi những lệnh nhỏ như GET, SET, HGET hoặc INCR rất nhanh. Tuy nhiên, một dịch vụ Java gửi hàng nghìn lệnh Redis theo cách **gửi một lệnh, đợi phản hồi, rồi mới gửi lệnh tiếp theo** vẫn có thể chậm. Nguyên nhân không nhất thiết là CPU Redis mà thường là **round-trip time (RTT)** và thời gian chờ giữa client với server.
+Redis typically executes small commands such as GET, SET, HGET, or INCR very quickly. However, a Java service that sends thousands of Redis commands in a **send one command, wait for the reply, then send the next command** pattern can still be slow. The root cause is not necessarily Redis CPU, but often **round-trip time (RTT)** and the waiting time between the client and the server.
 
-**Redis pipelining** cho phép gửi nhiều command qua một connection **trước khi chờ nhận reply của từng command**. Server vẫn xử lý các lệnh, trả các kết quả tương ứng, còn client phải đọc và kiểm tra các reply. Pipeline thường cải thiện **throughput**, nhất là khi có nhiều thao tác nhỏ và RTT đáng kể, nhưng không tự tạo tính nguyên tử, không làm lệnh nặng chạy nhanh hơn và không loại bỏ nhu cầu kiểm soát lỗi.
+**Redis pipelining** allows sending multiple commands over a single connection **without waiting to receive the reply for each individual command**. The server still processes the commands and returns the corresponding results, while the client must read and inspect the replies. Pipelining typically improves **throughput**, especially when there are many small operations and significant RTT, but it does not automatically provide atomicity, does not make heavy commands run faster, and does not eliminate the need for error handling.
 
-Bài thuộc chương **Pipeline và cache máy khách** của module Redis, liên hệ với thiết kế key, cache, giao dịch, Redis Cluster, client Java, chẩn đoán hiệu năng và độ tin cậy của thao tác ghi.
+This lesson belongs to the **Pipelining and Client-Side Caching** chapter of the Redis module, connecting with key design, caching, transactions, Redis Cluster, Java clients, performance diagnostics, and write reliability.
 
-## 1. Những khái niệm cần phân biệt
+## 1. Concepts to Distinguish
 
-| Thuật ngữ | Ý nghĩa | Điều cần chú ý |
+| Term | Meaning | What to Watch Out For |
 | --- | --- | --- |
-| **RTT** | Thời gian một lượt yêu cầu/đáp ứng đi qua đường mạng | Bao gồm phần đi và về, không chỉ thời gian server chạy lệnh |
-| **Network latency** | Độ trễ trên đường truyền | Có thể biến động do proxy, TLS, congestion, mạng giữa vùng |
-| **Bandwidth** | Lượng dữ liệu có thể truyền mỗi giây | Bandwidth cao không xóa RTT |
-| **Server execution time** | Thời gian Redis thực thi lệnh | Khác thời gian mà Java nhìn thấy |
-| **End-to-end latency** | Thời gian xử lý request quan sát tại ứng dụng | Bao gồm xếp hàng, mạng, Redis, parse và business logic |
-| **Throughput** | Số thao tác hoàn tất trong một đơn vị thời gian | Thường đo operations/second |
-| **Concurrency** | Số công việc cùng đang chờ hoặc xử lý | Không đồng nhất với số Redis command chạy CPU song song |
-| **Pipeline depth** | Số command có thể đang chờ reply | Cần giới hạn để tránh quá tải |
-| **Batch size** | Số command được gom thành một nhóm flush/await | Không nhất thiết đúng bằng số TCP packet |
+| **RTT** | Time for one request/response round trip over the network | Includes both directions, not just the time the server runs the command |
+| **Network latency** | Delay across the transmission path | Can fluctuate due to proxies, TLS, congestion, or cross-zone networks |
+| **Bandwidth** | Amount of data that can be transmitted per second | High bandwidth does not eliminate RTT |
+| **Server execution time** | Time Redis takes to execute a command | Differs from the time observed by Java |
+| **End-to-end latency** | Request processing time observed at the application | Includes queueing, network, Redis, parsing, and business logic |
+| **Throughput** | Number of operations completed per unit of time | Usually measured in operations/second |
+| **Concurrency** | Number of tasks waiting or being processed simultaneously | Not identical to the number of Redis commands running on CPU in parallel |
+| **Pipeline depth** | Number of commands allowed to be awaiting replies | Must be bounded to avoid overload |
+| **Batch size** | Number of commands grouped into a single flush/await batch | Does not necessarily equal the number of TCP packets |
 
-**Pipeline là tối ưu cách sử dụng mạng và I/O**, không phải thuật toán tăng tốc bản thân một command.
+**Pipelining is an optimization of network and I/O usage**, not an algorithm that speeds up a single command itself.
 
-## 2. Một request Redis đi qua những thành phần nào?
+## 2. What Components Does a Redis Request Pass Through?
 
 ~~~mermaid
 flowchart LR
-    A["Service Java"] --> B["Serialize RESP, gửi TCP"]
+    A["Java Service"] --> B["Serialize RESP, send TCP"]
     B --> C["Network, proxy, TLS"]
-    C --> D["Redis đọc và parse"]
-    D --> E["Redis thực thi command"]
+    C --> D["Redis reads and parses"]
+    D --> E["Redis executes command"]
     E --> F["Encode response"]
-    F --> G["Network trả reply"]
-    G --> H["Java decode và xử lý"]
+    F --> G["Network returns reply"]
+    G --> H["Java decodes and processes"]
 ~~~
 
-Có thể mô hình hóa thời gian một request đơn giản:
+The time for a single request can be modeled simply:
 
 \[
 T_{\mathrm{request}}\approx T_{\mathrm{clientQueue}}+RTT+T_{\mathrm{server}}+T_{\mathrm{serialization}}
 \]
 
-Mô hình này để hình dung nguyên nhân, không phải công thức chính xác cho mọi driver và hệ điều hành. Thực tế còn có kernel buffers, packet loss, congestion control, scheduler, GC, socket pool và nhiều thao tác chồng lấn.
+This model is for visualizing the causes, not an exact formula for every driver and operating system. In practice, there are also kernel buffers, packet loss, congestion control, schedulers, GC, socket pools, and overlapping operations.
 
-Giả sử số liệu **chỉ để minh họa**:
+Suppose the numbers **for illustration only**:
 
-| Thành phần | Thời gian |
+| Component | Time |
 | --- | ---: |
-| RTT giữa pod Java và Redis | 2 ms |
-| Một GET nhỏ được server xử lý | 0,04 ms |
-| Chi phí khác | Tạm bỏ qua |
-| Tổng mỗi lần gọi đồng bộ | Khoảng 2,04 ms |
+| RTT between Java pod and Redis | 2 ms |
+| One small GET processed by server | 0.04 ms |
+| Other overhead | Ignored for now |
+| Total per synchronous call | About 2.04 ms |
 
-Redis thực thi GET chỉ mất một phần rất nhỏ của tổng thời gian. Vì vậy tối ưu thêm vài microsecond trong command có thể kém hiệu quả hơn việc giảm số lần **Java phải đợi một RTT hoàn chỉnh**.
+Redis executing GET takes only a tiny fraction of the total time. Therefore, optimizing a few more microseconds inside the command can be less effective than reducing the number of times **Java has to wait for a full RTT**.
 
-### 2.1. RTT và bandwidth không giống nhau
+### 2.1. RTT and Bandwidth Are Not the Same
 
-Mạng 10 Gbit/s vẫn có thể có RTT vài mili giây khi đi qua nhiều lớp hạ tầng. Nếu client chỉ gửi **một command đang chờ**, kết nối có thể không tận dụng hết bandwidth.
+A 10 Gbit/s network can still have an RTT of several milliseconds when traversing multiple infrastructure layers. If the client only sends **one command in flight**, the connection may fail to utilize the available bandwidth.
 
-Ngược lại, pipeline có thể đã loại bỏ hầu hết thời gian chờ nhưng vẫn không nhanh hơn nếu reply rất lớn và network bandwidth đã bão hòa.
+Conversely, pipelining may have eliminated most waiting time yet still not go faster if the replies are very large and network bandwidth is already saturated.
 
-### 2.2. Thời gian Redis server và thời gian Java không giống nhau
+### 2.2. Redis Server Time and Java Time Are Not the Same
 
-Redis SLOWLOG và latency metric phía server không đo toàn bộ thời gian mạng và queueing ở client. Nếu SLOWLOG ít lệnh chậm nhưng API mất nhiều mili giây, hãy kiểm tra **số round trip, kết nối và phía Java** trước khi kết luận Redis cần thêm CPU.
+Redis SLOWLOG and server-side latency metrics do not measure the full network time and client-side queueing. If SLOWLOG shows few slow commands while the API takes many milliseconds, inspect **the number of round trips, connections, and the Java side** before concluding Redis needs more CPU.
 
-## 3. Vòng lặp đồng bộ và chi phí RTT lặp lại
+## 3. Synchronous Loops and Repeated RTT Cost
 
-Ví dụ Java muốn đọc 1.000 key:
+For example, Java wants to read 1,000 keys:
 
 ~~~java
 for (String key : keys) {
@@ -75,7 +75,7 @@ for (String key : keys) {
 }
 ~~~
 
-Với API đồng bộ kiểu này, Java thường **chờ reply GET key1** trước khi gọi GET key2.
+With this synchronous API style, Java typically **waits for the reply to GET key1** before calling GET key2.
 
 ~~~text
 Client                           Redis
@@ -90,25 +90,25 @@ GET key1000 --------------------->
         <------------------------ value1000
 ~~~
 
-Với N command, RTT gần như cố định và thời gian server xử lý mỗi command là S:
+With N commands, a nearly constant RTT, and server execution time per command S:
 
 \[
 T_{\mathrm{seq}}\approx N(RTT+S)
 \]
 
-Với **N = 1.000**, **RTT = 2 ms**, **S = 0,04 ms**:
+With **N = 1,000**, **RTT = 2 ms**, **S = 0.04 ms**:
 
 \[
 T_{\mathrm{seq}}\approx1000(2+0.04)=2040\text{ ms}
 \]
 
-Nghĩa là mất khoảng **2,04 giây** trong mô hình, dù server chỉ dành **40 ms** để thực thi các command.
+That means it takes about **2.04 seconds** in the model, even though the server only spends **40 ms** executing the commands.
 
-Đây không phải dự đoán cố định cho Redis thật: client có thể mở nhiều connection, có caching, response khác nhau, tải thay đổi hoặc bước xử lý business logic riêng.
+This is not a fixed prediction for real Redis: clients may open multiple connections, have caching, varying responses, changing load, or their own business logic processing steps.
 
-## 4. Pipeline thay đổi luồng giao tiếp thế nào?
+## 4. How Does Pipelining Change the Communication Flow?
 
-Pipeline cho phép client **gửi nhiều command trước khi đợi reply**:
+Pipelining allows the client to **send multiple commands before waiting for replies**:
 
 ~~~text
 Client                           Redis
@@ -125,29 +125,29 @@ GET key100 ---------------------->
         <------------------------ value100
 ~~~
 
-Hình trên minh họa ý tưởng, không có nghĩa Redis phải đợi nhận đủ 100 command mới bắt đầu xử lý. Reply có thể đến trong khi client vẫn gửi thêm command.
+The diagram above illustrates the concept; it does not mean Redis must wait until all 100 commands arrive before starting to process. Replies can arrive while the client is still sending additional commands.
 
-Các đặc điểm:
+Key characteristics:
 
-1. Client có thể có nhiều **in-flight commands** trên một connection.
-2. Redis vẫn xử lý command theo giao thức của connection và tạo reply tương ứng.
-3. Client phải đọc đúng reply và gắn chúng với command đã gửi.
-4. Pipeline giảm những lần **chờ một RTT trước khi gửi command kế tiếp**.
-5. Tổng số command server cần xử lý về cơ bản **không giảm** chỉ nhờ pipeline.
+1. The client can have multiple **in-flight commands** on a single connection.
+2. Redis still processes commands according to the connection's protocol and produces corresponding replies.
+3. The client must read the replies correctly and match them to the commands sent.
+4. Pipelining reduces the number of times it **waits an RTT before sending the next command**.
+5. The total number of commands the server must process essentially **does not decrease** from pipelining alone.
 
-### 4.1. Pipeline không bảo đảm một TCP packet
+### 4.1. Pipelining Does Not Guarantee a Single TCP Packet
 
-TCP là byte stream; lệnh có thể bị chia vào nhiều packet hoặc gộp nhiều lệnh vào một packet. Pipelining là quyết định **không block ứng dụng sau mỗi command**, không phải quy tắc một batch luôn nằm trong một packet.
+TCP is a byte stream; commands may be split across multiple packets or coalesced into one packet. Pipelining is a decision **not to block the application after each command**, not a rule that a batch always fits into one packet.
 
-Việc giảm số syscall hoặc số packet trong một số client là lợi ích có thể xuất hiện, nhưng không phải một cam kết giao thức.
+Reducing the number of syscalls or packets in some clients is a benefit that may appear, but it is not a protocol guarantee.
 
-### 4.2. Một GET vẫn có một reply
+### 4.2. One GET Still Has One Reply
 
-Pipeline 100 GET thường tạo **100 phản hồi**. Điều này khác **MGET**, vốn là một command đa key trả về danh sách kết quả trong một phản hồi.
+Pipelining 100 GETs typically produces **100 replies**. This differs from **MGET**, which is a single multi-key command returning a list of results in one reply.
 
-## 5. Ước lượng lợi ích theo độ sâu batch
+## 5. Estimating Gains by Batch Depth
 
-Nếu N command được chia thành các batch B command và ứng dụng đợi nhận kết quả mỗi batch trước khi gửi batch kế tiếp:
+If N commands are split into batches of B commands and the application waits to receive each batch's results before sending the next batch:
 
 \[
 T_{\mathrm{pipe}}\approx
@@ -157,16 +157,16 @@ T_{\mathrm{transfer}}+
 T_{\mathrm{client}}
 \]
 
-Trong đó:
+Where:
 
-- \(B\): số command mỗi batch.
-- \(S\): thời gian server thực thi mỗi command.
-- \(T_{\mathrm{transfer}}\): thời gian truyền bytes thực tế.
-- \(T_{\mathrm{client}}\): serialize, decode, queueing và ghép kết quả.
+- \(B\): number of commands per batch.
+- \(S\): server execution time per command.
+- \(T_{\mathrm{transfer}}\): actual byte transfer time.
+- \(T_{\mathrm{client}}\): serialization, decoding, queueing, and matching results.
 
-Công thức chỉ cho thấy **phần chờ RTT bị giảm**; Redis có thể xử lý và network có thể truyền song song một phần nên không xem nó là phép đo chính xác.
+The formula only shows **the reduced RTT waiting portion**; Redis processing and network transfer can partially overlap, so do not treat it as an exact measurement.
 
-Giả sử:
+Suppose:
 
 ~~~text
 N = 1000
@@ -175,55 +175,55 @@ RTT = 2 ms
 S = 0.04 ms
 ~~~
 
-Ước lượng bỏ qua overhead:
+Estimate ignoring overhead:
 
 \[
 T_{\mathrm{pipe}}\approx10\times2+1000\times0.04=60\text{ ms}
 \]
 
-So với 2.040 ms tuần tự, sự khác biệt chủ yếu đến từ việc không chờ **1.000 round trip**.
+Compared to 2,040 ms sequentially, the difference mainly comes from not waiting for **1,000 round trips**.
 
-**Không kết luận mọi pipeline nhanh hơn 34 lần.** Khi Redis CPU, bandwidth, client parsing hoặc output buffering trở thành giới hạn mới, tốc độ có thể thấp hơn đáng kể.
+**Do not conclude that every pipeline is 34x faster.** Once Redis CPU, bandwidth, client parsing, or output buffering becomes the new bottleneck, speed can be significantly lower.
 
-## 6. Throughput không đồng nghĩa latency từng request
+## 6. Throughput Does Not Mean Per-Request Latency
 
-Một batch lớn có thể giúp hoàn thành nhiều operation mỗi giây, nhưng một lệnh vào đầu batch có thể đợi lâu **trước khi client quyết định flush**.
+A large batch can help complete more operations per second, yet a command arriving at the start of a batch may wait a long time **before the client decides to flush**.
 
-Ví dụ hệ thống chỉ có 20 command/giây nhưng code đợi gom đủ 500 command. Nếu không có timeout flush, request đầu có thể phải chờ rất lâu dù Redis rảnh.
+For example, a system only receives 20 commands/second, but the code waits to accumulate 500 commands. Without a flush timeout, the first request may have to wait a very long time even though Redis is idle.
 
-Một cơ chế batch cần có **hai điều kiện flush**:
+A batching mechanism needs **two flush conditions**:
 
-- Đạt số command tối đa, ví dụ 64.
-- Hoặc đạt thời gian đợi tối đa, ví dụ 2 ms.
+- Reaching the maximum number of commands, e.g., 64.
+- Or reaching the maximum wait time, e.g., 2 ms.
 
-Các giá trị là **chỉ số minh họa**, cần điều chỉnh theo SLA và workload.
+These values are **illustrative numbers** and must be tuned according to SLA and workload.
 
-### 6.1. Nhìn cả latency p99
+### 6.1. Watch p99 Latency as Well
 
-| Metric | Mục đích |
+| Metric | Purpose |
 | --- | --- |
-| Operations/second | Throughput của Redis commands |
-| End-to-end p50/p95/p99 | Trải nghiệm thực của API |
-| Queue delay trước flush | Thời gian request nằm trong batch queue |
-| In-flight commands | Tải đang chờ phản hồi |
-| Batch size / bytes | Kích thước workload mỗi flush |
-| Redis CPU/memory | Khả năng tiếp nhận tải |
-| Connection pool wait | Thời gian chờ connection |
+| Operations/second | Throughput of Redis commands |
+| End-to-end p50/p95/p99 | Actual API experience |
+| Queue delay before flush | Time a request sits in the batch queue |
+| In-flight commands | Load currently awaiting replies |
+| Batch size / bytes | Workload size per flush |
+| Redis CPU/memory | Capacity to absorb load |
+| Connection pool wait | Time waiting for a connection |
 
-Nếu throughput tăng 3 lần nhưng p99 vượt deadline, cấu hình pipeline có thể **không đạt mục tiêu sản phẩm**.
+If throughput increases 3x while p99 exceeds the deadline, the pipeline configuration may **fail product goals**.
 
-## 7. Pipeline không phải MULTI/EXEC
+## 7. Pipeline Is Not MULTI/EXEC
 
-| Đặc tính | **Pipeline** | **MULTI/EXEC** |
+| Characteristic | **Pipeline** | **MULTI/EXEC** |
 | --- | --- | --- |
-| Mục tiêu | Tránh RTT lặp, tăng throughput | Thực thi transaction gồm các command được QUEUED |
-| Atomicity | Không có chỉ vì pipeline | EXEC thực thi các command liên tiếp theo semantics Redis |
-| Client khác có thể xen lệnh? | Có thể, giữa các command | Không xen vào chuỗi lệnh thực thi bởi EXEC |
-| Lỗi một lệnh | Lệnh khác vẫn có thể chạy | Runtime error cũng không rollback các lệnh thành công |
-| Cần cùng connection | Để giữ mapping replies và trạng thái client | Để giữ trạng thái transaction |
-| Retry sau mất reply | Có thể có nhiều command bất định | Có thể không biết EXEC đã thực thi |
+| Goal | Avoid repeated RTT, increase throughput | Execute a transaction of QUEUED commands |
+| Atomicity | None just from pipelining | EXEC executes commands sequentially per Redis semantics |
+| Can other clients interleave commands? | Yes, between commands | No interleaving during the command sequence executed by EXEC |
+| Error in one command | Other commands can still run | Runtime errors do not roll back successful commands either |
+| Requires same connection | To preserve reply mapping and client state | To preserve transaction state |
+| Retry after lost reply | May leave multiple commands uncertain | May not know whether EXEC already executed |
 
-Ví dụ gửi trong pipeline:
+Example sent in a pipeline:
 
 ~~~redis
 SET lab:p:counter 0
@@ -231,30 +231,30 @@ INCR lab:p:counter
 GET lab:p:counter
 ~~~
 
-Redis nhận và xử lý theo thứ tự trên connection đó, nhưng **client khác có thể ghi vào lab:p:counter giữa các command**. Pipeline không tạo một snapshot nguyên tử.
+Redis receives and processes them in order on that connection, but **another client can write to lab:p:counter between commands**. Pipelining does not create an atomic snapshot.
 
-Nếu cần logic optimistic locking, dùng **WATCH/MULTI/EXEC**, một script hoặc data model phù hợp. Không chọn pipeline làm biện pháp chống lost update.
+If optimistic locking logic is needed, use **WATCH/MULTI/EXEC**, a script, or an appropriate data model. Do not choose pipelining as a safeguard against lost updates.
 
-### 7.1. Pipeline có thể kết hợp với transaction
+### 7.1. Pipelining Can Be Combined with Transactions
 
-Có thể gửi MULTI, những lệnh QUEUED và EXEC mà không đợi từng reply riêng. Khi ấy:
+You can send MULTI, the QUEUED commands, and EXEC without waiting for each individual reply. In that case:
 
-- **MULTI/EXEC** tạo ngữ nghĩa transaction.
-- **Pipeline** giảm overhead mạng khi gửi chuỗi command.
+- **MULTI/EXEC** provides transaction semantics.
+- **Pipelining** reduces network overhead when sending the command sequence.
 
-Kết hợp không làm mất các rủi ro của EXEC: nếu connection rớt sau khi cố gửi EXEC và client không nhận reply, trạng thái thực thi có thể **không xác định**.
+Combining them does not eliminate the risks of EXEC: if the connection drops after attempting to send EXEC and the client receives no reply, the execution state may be **unknown**.
 
-## 8. Pipeline khác MGET, MSET và lệnh batch chuyên dụng
+## 8. Pipeline Differs from MGET, MSET, and Dedicated Batch Commands
 
-Nếu Redis đã có command multi-key/multi-field phù hợp, hãy cân nhắc nó trước khi tạo một pipeline gồm hàng trăm command riêng.
+If Redis already has an appropriate multi-key/multi-field command, consider it before building a pipeline of hundreds of separate commands.
 
-### 8.1. MGET so với pipeline nhiều GET
+### 8.1. MGET vs. Pipelining Multiple GETs
 
 ~~~redis
 MGET profile:1:name profile:2:name profile:3:name
 ~~~
 
-So sánh:
+Comparison:
 
 ~~~text
 Pipeline:
@@ -262,27 +262,27 @@ Pipeline:
   GET profile:2:name
   GET profile:3:name
 
-Một command:
+Single command:
   MGET profile:1:name profile:2:name profile:3:name
 ~~~
 
-MGET chỉ có một command dispatch và một kết quả tổng hợp, giảm chi phí protocol so với nhiều GET. Nhưng MGET phù hợp với **String keys**, không truy cập một field tùy ý của nhiều Hash khác nhau.
+MGET has only one command dispatch and one combined result, reducing protocol overhead compared to multiple GETs. However, MGET suits **String keys**, not accessing arbitrary fields across different Hashes.
 
-Trên Redis Cluster, **multi-key command** thường có ràng buộc cùng hash slot. Pipeline các GET single-key có thể xử lý nhiều slot nếu **cluster-aware client** định tuyến đến node đúng.
+On Redis Cluster, **multi-key commands** usually carry a same-hash-slot constraint. Pipelining single-key GETs can span multiple slots if a **cluster-aware client** routes them to the right nodes.
 
-### 8.2. MSET khác pipeline các SET
+### 8.2. MSET Differs from Pipelining SETs
 
 ~~~redis
 MSET cache:user:1 Alice cache:user:2 Bob
 ~~~
 
-MSET có semantics ghi nhiều key của một command Redis. Pipeline nhiều SET **không mặc nhiên mang cùng atomicity** với MSET.
+MSET has the multi-key write semantics of a single Redis command. Pipelining multiple SETs **does not automatically carry the same atomicity** as MSET.
 
-Nếu mỗi SET cần TTL riêng, điều kiện NX/XX riêng hoặc keys phân tán, pipeline có thể linh hoạt hơn; cần cân nhắc đúng key design và tính nhất quán.
+If each SET needs its own TTL, separate NX/XX conditions, or distributed keys, pipelining can be more flexible; key design and consistency must be weighed properly.
 
-### 8.3. HMGET qua nhiều Hash
+### 8.3. HMGET Across Multiple Hashes
 
-Nếu mỗi user là một Hash, ứng dụng có thể pipeline:
+If each user is a Hash, the application can pipeline:
 
 ~~~redis
 HMGET user:1 name plan status
@@ -290,13 +290,13 @@ HMGET user:2 name plan status
 HMGET user:3 name plan status
 ~~~
 
-Đây là **ba command** được gửi liên tiếp mà không chờ từng reply. Một HMGET áp dụng cho **một Hash**, nên phù hợp khi mỗi record thuộc một key khác nhau.
+These are **three commands** sent consecutively without waiting for each reply. One HMGET applies to **one Hash**, so it fits when each record lives in a separate key.
 
-Không chọn HGETALL nếu chỉ cần 3 trong 40 fields và payload thừa làm tăng network bytes.
+Do not choose HGETALL if you only need 3 out of 40 fields and the excess payload increases network bytes.
 
-## 9. RESP, thứ tự replies và lỗi từng command
+## 9. RESP, Reply Ordering, and Per-Command Errors
 
-Redis dùng **RESP (Redis Serialization Protocol)**. Trên một connection bình thường, các command được nhận theo thứ tự và replies được tương ứng với các command theo thứ tự đó.
+Redis uses **RESP (Redis Serialization Protocol)**. On a normal connection, commands are received in order and replies correspond to those commands in that same order.
 
 ~~~text
 Command 1: SET lab:p:counter 0
@@ -308,18 +308,18 @@ Reply 2: 1
 Reply 3: "1"
 ~~~
 
-Mô tả này giả định không có thao tác đồng thời của client khác trên key. Với pipeline, thứ tự command trên một connection vẫn được bảo toàn, nhưng không ngăn client khác xen lệnh.
+This description assumes no concurrent operations by other clients on the key. With pipelining, command order on a single connection is preserved, but it does not stop other clients from interleaving commands.
 
-### 9.1. WRONGTYPE không rollback pipeline
+### 9.1. WRONGTYPE Does Not Roll Back a Pipeline
 
-Giả sử:
+Suppose:
 
 ~~~bash
 redis-cli SET lab:p:counter 0
 redis-cli LPUSH lab:p:list item
 ~~~
 
-Một pipeline gửi:
+A pipeline sends:
 
 ~~~text
 INCR lab:p:counter    -> 1
@@ -327,19 +327,19 @@ INCR lab:p:list       -> WRONGTYPE
 GET lab:p:counter     -> "1"
 ~~~
 
-Dù INCR trên List lỗi, INCR counter trước đó đã thực thi và GET sau đó vẫn có thể trả kết quả.
+Even though INCR on the List fails, the preceding INCR on the counter already executed and the subsequent GET can still return a result.
 
-**Không chỉ kiểm tra số command đã enqueue.** Ứng dụng cần xét **reply hoặc Future của từng command**, bao gồm lỗi Redis và timeout.
+**Do not only check the number of enqueued commands.** The application must inspect **each command's reply or Future**, including Redis errors and timeouts.
 
-### 9.2. RESP3 push notifications
+### 9.2. RESP3 Push Notifications
 
-Một số khả năng như client-side caching/tracking hoặc subscription có thể tạo **push messages**. Driver hỗ trợ RESP3 cần tách những push messages khỏi replies của command thông thường.
+Certain capabilities such as client-side caching/tracking or subscriptions can produce **push messages**. Drivers supporting RESP3 must separate push messages from normal command replies.
 
-Không tự viết parser cho connection có tracking rồi giả định mọi message đến luôn là reply của command kế tiếp.
+Do not write a custom parser for a connection with tracking and assume every incoming message is always the reply to the next command.
 
-## 10. Head-of-line blocking
+## 10. Head-of-Line Blocking
 
-Pipeline có thể chứa một command rất chậm:
+A pipeline might contain a very slow command:
 
 ~~~text
 GET fast:1
@@ -348,51 +348,51 @@ GET fast:2
 GET fast:3
 ~~~
 
-Những command đứng sau có thể phải chờ trong thứ tự xử lý/nhận replies trên connection; vì vậy p99 của GET có thể xấu dù GET rất nhẹ.
+Subsequent commands may have to wait in the processing/reply-receiving order on the connection; therefore, GET p99 can degrade even though GET is lightweight.
 
-### 10.1. Tránh đưa blocking command vào pipeline nhanh
+### 10.1. Avoid Mixing Blocking Commands into Fast Pipelines
 
-Những command như:
+Commands such as:
 
 ~~~redis
 BLPOP queue:jobs 0
 XREAD BLOCK 5000 STREAMS stream:events $
 ~~~
 
-có thể giữ connection ở trạng thái block/chờ. **Không trộn chúng với pipeline GET/SET có deadline thấp** trên cùng connection.
+can keep the connection in a blocked/waiting state. **Do not mix them with low-deadline GET/SET pipelines** on the same connection.
 
-Dùng connection hoặc pool riêng cho blocking workers, tránh để một consumer giữ socket phục vụ HTTP API.
+Use separate connections or pools for blocking workers, avoiding having a consumer hold a socket that serves HTTP APIs.
 
-### 10.2. Nhiều connection không tạo thêm CPU vô hạn
+### 10.2. More Connections Do Not Create Unlimited CPU
 
-Concurrency và pipelining có thể giúp che RTT, nhưng Redis vẫn chịu giới hạn CPU, memory bandwidth, event loop, shard và network. Tăng hàng nghìn connection không phải cách thay thế thiết kế batch hợp lý.
+Concurrency and pipelining can help hide RTT, but Redis is still constrained by CPU, memory bandwidth, the event loop, shards, and the network. Spinning up thousands of connections is no substitute for sensible batch design.
 
-## 11. Batch size, client buffer và backpressure
+## 11. Batch Size, Client Buffers, and Backpressure
 
-Client có thể gửi rất nhiều command trước khi đọc reply. Redis có thể phải giữ dữ liệu trong **output buffer**, còn Java giữ futures và kết quả. Nếu enqueue không giới hạn, RAM có thể tăng và network bị nghẽn.
+A client can send a huge number of commands before reading replies. Redis may have to hold data in the **output buffer**, while Java holds futures and results. If enqueuing is unbounded, RAM can grow and the network can saturate.
 
-Dấu hiệu:
+Symptoms:
 
-- Redis memory hoặc output buffer tăng.
-- Java heap/GC tăng.
-- Tail latency xấu dần dù throughput cao.
-- Socket timeout hoặc disconnect nhiều hơn.
-- Một lần lỗi làm hàng nghìn write có trạng thái UNKNOWN.
+- Redis memory or output buffer grows.
+- Java heap/GC increases.
+- Tail latency worsens despite high throughput.
+- More socket timeouts or disconnects occur.
+- A single failure leaves thousands of writes in an UNKNOWN state.
 
-### 11.1. Giới hạn nhiều chiều
+### 11.1. Multi-Dimensional Limits
 
-| Ngưỡng | Ví dụ thử nghiệm |
+| Threshold | Trial Example |
 | --- | --- |
-| Command tối đa/batch | 64–256 |
-| Bytes tối đa/batch | Do payload và RAM quyết định |
-| Thời gian gom batch | Vài mili giây theo SLA |
-| In-flight commands | Một mức trần có backpressure |
-| Concurrent batch workers | Căn theo Redis CPU/connections |
-| Timeout | Bao gồm network, server và xử lý reply |
+| Max commands/batch | 64–256 |
+| Max bytes/batch | Determined by payload and RAM |
+| Batch accumulation time | A few milliseconds per SLA |
+| In-flight commands | A ceiling with backpressure |
+| Concurrent batch workers | Sized to Redis CPU/connections |
+| Timeout | Covers network, server, and reply handling |
 
-Đây là **ví dụ chính sách**, không phải giới hạn được Redis khuyến nghị cho mọi hệ thống.
+These are **policy examples**, not limits recommended by Redis for every system.
 
-### 11.2. Luồng bounded pipeline
+### 11.2. Bounded Pipeline Flow
 
 ~~~text
 repeat for each chunk (size <= maxBatch):
@@ -403,33 +403,33 @@ repeat for each chunk (size <= maxBatch):
     release in-flight budget
 ~~~
 
-Khi producer đẩy công việc nhanh hơn Redis xử lý, phải **áp backpressure hoặc rate limit**, không để queue tăng vô hạn.
+When a producer pushes work faster than Redis can process it, you must **apply backpressure or rate limiting**, never letting queues grow without bound.
 
-### 11.3. Batch lớn không phải luôn tốt
+### 11.3. Larger Batches Are Not Always Better
 
-Batch nhỏ hơn có thể giảm tail latency, memory và khả năng một lần reconnect ảnh hưởng đến quá nhiều commands. Nên benchmark nhiều batch depth thay vì dùng một con số cố định từ ví dụ.
+Smaller batches can reduce tail latency, memory usage, and the blast radius of a single reconnect affecting too many commands. Benchmark multiple batch depths instead of copying a fixed number from an example.
 
-## 12. Khi nào nên sử dụng pipeline?
+## 12. When Should You Use Pipelining?
 
-| Workload | Pipeline phù hợp? | Lý do |
+| Workload | Is Pipelining Suitable? | Reason |
 | --- | --- | --- |
-| Ghi hàng trăm cache keys độc lập | Thường phù hợp | Giảm số lần chờ RTT |
-| Đọc nhiều Hash bằng HMGET | Thường phù hợp | Mỗi Hash cần command riêng |
-| Đọc vài String keys cùng slot | Cân nhắc MGET trước | Một command có thể rẻ hơn |
-| Một request chỉ GET một key | Ít lợi ích | Không có chuỗi chờ RTT để giảm |
-| Cập nhật nhiều số dư phụ thuộc nhau | Không dùng pipeline để đảm bảo đúng | Cần transaction/idempotency |
-| Một Lua script nặng | Không giải quyết bottleneck | Server execution vẫn tốn CPU |
-| XREADGROUP BLOCK liên tục | Kết nối riêng | Lệnh có thể block |
-| Nhiều key qua Redis Cluster | Có điều kiện | Cần driver route theo hash slot |
-| Dữ liệu nóng có thể cache tại client | Xem xét client-side caching | Cache hit có thể bỏ request Redis |
+| Writing hundreds of independent cache keys | Often suitable | Reduces RTT waits |
+| Reading multiple Hashes with HMGET | Often suitable | Each Hash needs its own command |
+| Reading a few String keys in the same slot | Consider MGET first | A single command can be cheaper |
+| One request reading only one key | Little benefit | No chain of RTT waits to eliminate |
+| Updating multiple interdependent balances | Do not use pipelining for correctness | Needs transactions/idempotency |
+| One heavy Lua script | Does not solve the bottleneck | Server execution still consumes CPU |
+| Continuous XREADGROUP BLOCK | Dedicated connection | Command can block |
+| Multiple keys across Redis Cluster | Conditional | Driver must route by hash slot |
+| Hot data cacheable at the client | Consider client-side caching | Cache hits can skip Redis requests |
 
-**Tình huống tốt nhất** là nhiều lệnh nhỏ, độc lập hoặc có thể kiểm soát từng reply, trên đường mạng có RTT đáng kể.
+**The best-fit scenario** is many small, independent commands—or commands whose replies can each be checked individually—over a network path with noticeable RTT.
 
-## 13. Benchmark với redis-benchmark -P
+## 13. Benchmarking with redis-benchmark -P
 
-Redis có công cụ **redis-benchmark** cho phép thử pipeline depth.
+Redis provides the **redis-benchmark** tool to test pipeline depth.
 
-Trên môi trường local/staging:
+On a local/staging environment:
 
 ~~~bash
 redis-benchmark -h 127.0.0.1 -p 6379 \
@@ -442,58 +442,58 @@ redis-benchmark -h 127.0.0.1 -p 6379 \
   -n 100000 -c 1 -P 64 -t set,get -q
 ~~~
 
-Giải thích:
+Explanation:
 
-- **-n 100000**: lượng request benchmark theo semantics công cụ.
-- **-c 1**: một client đồng thời, giúp nhìn ảnh hưởng pipeline depth.
-- **-P 1**: gần hành vi request/reply tuần tự.
-- **-P 16**, **-P 64**: thử pipeline sâu hơn.
-- **-t set,get**: chỉ chạy các benchmark SET và GET.
-- **-q**: tóm tắt output.
+- **-n 100000**: number of benchmark requests per tool semantics.
+- **-c 1**: one concurrent client, making the effect of pipeline depth easy to see.
+- **-P 1**: close to sequential request/reply behavior.
+- **-P 16**, **-P 64**: test deeper pipelines.
+- **-t set,get**: run only the SET and GET benchmarks.
+- **-q**: quiet summary output.
 
-Cú pháp/metric có thể thay đổi giữa phiên bản redis-benchmark; dùng **redis-benchmark --help** nếu bản cài đặt khác.
+Syntax/metrics can vary across redis-benchmark versions; run **redis-benchmark --help** if your installation differs.
 
-**Không chạy benchmark tải lớn trên production**. Các test có thể tạo/ghi key và tiêu thụ tài nguyên của Redis.
+**Do not run heavy load benchmarks against production.** The tests can create/overwrite keys and consume Redis resources.
 
-### 13.1. Đo từ đúng đường mạng
+### 13.1. Measure from the Right Network Path
 
-Trên máy ứng dụng hoặc một host có network path giống production:
+On the application machine or a host with a production-like network path:
 
 ~~~bash
 redis-cli -h 127.0.0.1 -p 6379 PING
 redis-cli -h 127.0.0.1 -p 6379 --latency
 ~~~
 
-Các lệnh minh họa local Redis. Với triển khai thực tế, cần thay host/port và dùng phương thức xác thực/TLS phù hợp. **--latency** đo một số đặc tính phản hồi, không thay thế metric end-to-end của Java. Dừng phép đo lặp bằng Ctrl+C.
+These commands illustrate local Redis. For real deployments, replace host/port and use appropriate authentication/TLS. **--latency** measures certain response characteristics and does not replace Java end-to-end metrics. Stop the continuous measurement with Ctrl+C.
 
-### 13.2. So sánh công bằng
+### 13.2. Fair Comparisons
 
-Giữ ổn định:
+Keep constant:
 
-1. Redis server, dataset và độ lớn value.
-2. Số client -c.
-3. Tổng số requests -n.
-4. Đường mạng và tình trạng tải nền.
-5. Kích thước command/reply.
-6. Thời điểm warmup.
-7. Ngân sách timeout và số lần lặp.
+1. Redis server, dataset, and value size.
+2. Number of clients `-c`.
+3. Total requests `-n`.
+4. Network path and background load.
+5. Command/reply sizes.
+6. Warmup timing.
+7. Timeout budget and iteration count.
 
-Đo throughput cùng p95/p99 nếu công cụ cung cấp. Nếu throughput đạt trần nhưng p99 tăng, đừng tiếp tục tăng pipeline depth.
+Measure throughput alongside p95/p99 if the tool provides them. If throughput plateaus while p99 climbs, stop increasing pipeline depth.
 
-### 13.3. Bảng minh họa, không phải phép đo thật
+### 13.3. Illustrative Table, Not Real Measurements
 
-| Pipeline depth | RTT giả định | Throughput giả định | Nhận xét |
+| Pipeline Depth | Assumed RTT | Assumed Throughput | Observation |
 | ---: | ---: | ---: | --- |
-| 1 | 2 ms | 450 ops/s | RTT chi phối |
-| 16 | 2 ms | 4.800 ops/s | Ít chờ RTT hơn |
-| 64 | 2 ms | 11.500 ops/s | CPU/network bắt đầu quan trọng |
-| 512 | 2 ms | 12.000 ops/s | Thêm RAM/latency nhưng ít throughput |
+| 1 | 2 ms | 450 ops/s | RTT dominates |
+| 16 | 2 ms | 4,800 ops/s | Fewer RTT waits |
+| 64 | 2 ms | 11,500 ops/s | CPU/network begin to matter |
+| 512 | 2 ms | 12,000 ops/s | More RAM/latency for little extra throughput |
 
-Số liệu chỉ để tập phân tích xu hướng. Các phép đo thật phải được ghi từ môi trường thực tế, không sao chép bảng làm benchmark production.
+These figures are only for practicing trend analysis. Real measurements must be recorded from your actual environment; do not copy this table as a production benchmark.
 
 ## 14. Spring Data Redis: executePipelined
 
-**StringRedisTemplate** có thể thực thi nhiều command trong một callback pipeline. Ví dụ đọc nhiều String keys:
+**StringRedisTemplate** can execute multiple commands in a pipeline callback. Example reading multiple String keys:
 
 ~~~java
 import java.util.ArrayList;
@@ -541,18 +541,18 @@ public final class BatchProfileReader {
 }
 ~~~
 
-**Ý nghĩa đoạn code:**
+**What the code means:**
 
-- Callback gửi các GET mà không chờ một kết quả đồng bộ thông thường sau từng lệnh.
-- **executePipelined** thu replies sau khi chạy callback, theo cơ chế của Spring Data Redis.
-- Callback phải trả **null**; kết quả của pipeline nằm trong danh sách được trả về.
-- StringRedisTemplate dùng serializer String phù hợp. Với RedisTemplate cấu hình khác, kiểu phản hồi cần được kiểm tra.
-- GET key không tồn tại có thể trả null; cần map theo **vị trí key đầu vào**.
-- Ngưỡng 100 là giới hạn minh họa của ứng dụng, không phải giới hạn Redis.
+- The callback sends the GETs without waiting for a normal synchronous result after each command.
+- **executePipelined** collects replies after running the callback, per Spring Data Redis mechanics.
+- The callback must return **null**; the pipeline results are in the returned list.
+- StringRedisTemplate uses an appropriate String serializer. With a differently configured RedisTemplate, the reply type must be checked.
+- GET on a non-existent key can return null; map results by **input key position**.
+- The threshold of 100 is an illustrative application limit, not a Redis limit.
 
-### 14.1. Không viết logic phụ thuộc GET ngay trong callback
+### 14.1. Do Not Write Logic Depending on GET Inside the Callback
 
-Không giả định code dạng:
+Do not assume code like:
 
 ~~~text
 pipeline:
@@ -561,17 +561,17 @@ pipeline:
         SET key next
 ~~~
 
-có giá trị GET đồng bộ khả dụng ngay. Khi cần tính lệnh tiếp theo từ reply của lệnh trước, hãy tách thành pha đọc rồi quyết định, hoặc dùng một script/transaction phù hợp.
+has the synchronous GET value available immediately. When the next command must be computed from the previous command's reply, split into a read-then-decide phase, or use an appropriate script/transaction.
 
-### 14.2. Batching nhiều HMGET
+### 14.2. Batching Multiple HMGETs
 
-Có thể gửi nhiều HMGET trong callback pipeline để đọc những field đã chọn của nhiều Hash. Mỗi reply tương ứng với command đã gửi và chứa các field theo thứ tự yêu cầu; khi có lỗi/null, không tự dịch vị trí của các reply còn lại.
+You can send multiple HMGETs inside a pipeline callback to read selected fields from multiple Hashes. Each reply corresponds to the command sent and contains the fields in the requested order; on errors/nulls, do not shift the positions of the remaining replies.
 
-## 15. Lettuce async API và flushCommands
+## 15. Lettuce Async API and flushCommands
 
-Lettuce hỗ trợ async Redis commands. **Gửi nhiều async commands trước khi await các Future** đã có thể tạo hiệu ứng pipelining theo cách driver xử lý I/O; không nhất thiết phải tắt auto-flush mới được gọi là pipeline.
+Lettuce supports async Redis commands. **Sending multiple async commands before awaiting the Futures** can already produce pipelining effects depending on how the driver handles I/O; disabling auto-flush is not strictly required for it to count as pipelining.
 
-Để minh họa một batch có kiểm soát:
+To illustrate a controlled batch:
 
 ~~~java
 import java.util.ArrayList;
@@ -602,7 +602,7 @@ public final class LettuceBatchReader {
             RedisAsyncCommands<String, String> cmd = connection.async();
             List<RedisFuture<String>> futures = new ArrayList<>();
 
-            // Dedicated connection, không chia sẻ cho workflow khác.
+            // Dedicated connection, not shared with other workflows.
             connection.setAutoFlushCommands(false);
             try {
                 for (String key : keys) {
@@ -626,16 +626,16 @@ public final class LettuceBatchReader {
 }
 ~~~
 
-### 15.1. Những ràng buộc quan trọng
+### 15.1. Important Constraints
 
-- Khi **auto-flush = false**, những command có thể được giữ lại cho tới **flushCommands()**.
-- Nếu quên flush, Future có thể timeout dù Redis khỏe.
-- **Không chia sẻ connection đang tắt auto-flush giữa các thread**; command của tác vụ khác có thể bị giữ ngoài ý muốn.
-- Nếu batch timeout hoặc connection lỗi, không trả về pool một connection có trạng thái chưa được làm sạch.
-- Mã ví dụ đóng connection sau batch để dễ hiểu; production nên quản lý vòng đời **RedisClient** và connection hiệu quả, không tạo RedisClient mới cho mỗi HTTP request.
-- Không xem Future của command trước hoàn thành là bằng chứng mọi command sau đã chạy.
+- When **auto-flush = false**, commands may be held until **flushCommands()**.
+- If you forget to flush, the Future can time out even when Redis is healthy.
+- **Do not share a connection with auto-flush disabled across threads**; another task's commands may be held back unintentionally.
+- If a batch times out or the connection errors, do not return a connection with an unclean state to the pool.
+- The example code closes the connection after the batch for clarity; production should manage **RedisClient** and connection lifecycles efficiently, not create a new RedisClient per HTTP request.
+- Do not treat an earlier command's Future completing as proof that all later commands have run.
 
-### 15.2. Vì sao synchronous loop không giống async pipeline?
+### 15.2. Why Is a Synchronous Loop Not Like an Async Pipeline?
 
 ~~~java
 for (String key : keys) {
@@ -643,11 +643,11 @@ for (String key : keys) {
 }
 ~~~
 
-Cách gọi đồng bộ trong loop thường chờ reply từng command. Với async, nếu enqueue tất cả lệnh rồi mới await, nhiều command có thể cùng đang chờ xử lý/response.
+Synchronous calls in a loop typically wait for each command's reply. With async, if you enqueue all commands and then await them, multiple commands can be awaiting processing/responses concurrently.
 
-## 16. Pipeline write: lỗi mạng và retry
+## 16. Pipelining Writes: Network Errors and Retries
 
-Pipeline ghi dữ liệu có rủi ro khác pipeline chỉ đọc.
+Write pipelines carry different risks from read-only pipelines.
 
 ~~~text
 SET cache:1 value1
@@ -656,15 +656,15 @@ LPUSH queue:events event42
 SET cache:2 value2
 ~~~
 
-Nếu connection bị ngắt giữa batch:
+If the connection drops mid-batch:
 
-- Một số command có thể đã thực thi.
-- Một số command có thể chưa được Redis nhận.
-- Một số reply có thể đã về tới client, phần còn lại bị mất.
-- Pipeline không rollback các lệnh trước đó.
-- Một command chưa nhận reply **không mặc nhiên thất bại**.
+- Some commands may have executed.
+- Some commands may not have reached Redis yet.
+- Some replies may have reached the client while the rest were lost.
+- Pipelining does not roll back earlier commands.
+- A command without a received reply **did not necessarily fail**.
 
-### 16.1. Phân loại reply từng command
+### 16.1. Classifying Each Command's Reply
 
 ~~~text
 CONFIRMED_SUCCESS
@@ -672,27 +672,27 @@ CONFIRMED_ERROR
 UNKNOWN
 ~~~
 
-**UNKNOWN** nghĩa là không có đủ bằng chứng để khẳng định command đã chạy hay chưa.
+**UNKNOWN** means there is not enough evidence to confirm whether the command ran or not.
 
-| Command | Hệ quả nếu gửi lại |
+| Command | Consequence If Resent |
 | --- | --- |
-| GET | Không tạo write, nhưng dữ liệu có thể đã thay đổi |
-| SET cùng key và value | Trạng thái cuối thường giống; TTL và workflow cần kiểm tra |
-| SADD cùng member | Tập không có member trùng |
-| INCRBY | Có thể tăng thêm lần nữa |
-| LPUSH/RPUSH | Có thể chèn phần tử trùng |
-| XADD key * | Có thể tạo entry mới |
-| ZINCRBY | Có thể cộng score thêm lần nữa |
+| GET | Causes no write, though data may have changed |
+| SET same key and value | Final state is usually the same; TTL and workflows need checking |
+| SADD same member | Set does not gain duplicate members |
+| INCRBY | Can increment again |
+| LPUSH/RPUSH | Can insert duplicate elements |
+| XADD key * | Can create a new entry |
+| ZINCRBY | Can add score again |
 
-### 16.2. Idempotency theo operation ID
+### 16.2. Idempotency by Operation ID
 
-Nếu batch chứa những thao tác non-idempotent, ứng dụng nên mang theo **operation ID** và có điểm xử lý dedup/idempotent hoặc nguồn sự thật giúp đối soát. Không chỉ đọc một marker riêng rồi retry các lệnh rời rạc vì có thể xảy ra race và lỗi giữa marker với hiệu ứng.
+If a batch contains non-idempotent operations, the application should carry an **operation ID** and have a dedup/idempotency handler or source of truth for reconciliation. Do not merely read a separate marker and retry scattered commands, as races and failures can occur between the marker and the effect.
 
-Nếu một request HTTP bị timeout nhưng Redis vẫn đang thực thi, retry ở gateway, service và driver có thể khiến thao tác bị gửi nhiều lần. Retry phải dựa trên **ngữ nghĩa của nghiệp vụ**, không chỉ exception.
+If an HTTP request times out while Redis is still executing, retries at the gateway, service, and driver can cause the operation to be sent multiple times. Retries must be based on **business semantics**, not just exceptions.
 
-## 17. Redis Cluster và pipeline nhiều hash slots
+## 17. Redis Cluster and Multi-Hash-Slot Pipelines
 
-Trong Redis Cluster, mỗi key nằm trong một **hash slot**. Pipeline có nhiều lệnh single-key nhắm tới những slot khác nhau:
+In Redis Cluster, each key belongs to a **hash slot**. A pipeline with multiple single-key commands targeting different slots:
 
 ~~~redis
 GET user:1:name
@@ -700,71 +700,71 @@ GET user:2:name
 GET user:3:name
 ~~~
 
-Những lệnh này có thể cần gửi đến các primary khác nhau. Một connection tới một node không tự thực thi toàn bộ lệnh ở các slot khác.
+may need to be sent to different primaries. A single connection to one node does not automatically execute all commands in other slots.
 
-### 17.1. Client cluster-aware phải làm gì?
+### 17.1. What Must a Cluster-Aware Client Do?
 
-1. Xác định hash slot của từng key.
-2. Gắn command vào connection đúng node.
-3. Gửi pipeline theo từng connection/node.
-4. Xử lý MOVED/ASK, topology refresh và reconnect.
-5. Ghép kết quả về danh sách logic mà application mong đợi.
-6. Chịu được tình huống một node lỗi trong khi node khác đã thực thi lệnh.
+1. Determine the hash slot of each key.
+2. Assign the command to the connection for the right node.
+3. Pipeline per connection/node.
+4. Handle MOVED/ASK, topology refresh, and reconnect.
+5. Reassemble results into the logical list expected by the application.
+6. Tolerate scenarios where one node errors while another node has already executed its commands.
 
-Khả năng cụ thể phụ thuộc Lettuce/Spring Data Redis hoặc driver Cluster đang dùng. Không tự coi mọi driver đều tái định tuyến pipeline thành công qua failover.
+Exact capabilities depend on Lettuce/Spring Data Redis or the Cluster driver in use. Do not assume every driver automatically reroutes a pipeline successfully across failovers.
 
-### 17.2. Multi-key commands khác single-key pipeline
+### 17.2. Multi-Key Commands Differ from Single-Key Pipelines
 
-MGET/MSET nhiều key và transaction đa key trên Cluster thường chịu ràng buộc **cùng hash slot**. Pipeline nhiều GET từng key có thể phân tán qua nodes nếu client được thiết kế phù hợp, nhưng **không thành một transaction cross-slot**.
+Multi-key MGET/MSET and multi-key transactions on Cluster normally carry a **same hash slot** constraint. Pipelining multiple single-key GETs can span across nodes if the client is designed for it, but it **does not become a cross-slot transaction**.
 
-Ví dụ hash tag:
+Hash tag example:
 
 ~~~text
 user:{tenant42}:1
 user:{tenant42}:2
 ~~~
 
-Cùng tag giúp hai key cùng slot, nhưng có thể gây hot shard. Không ép toàn bộ dữ liệu vào một slot chỉ để thuận tiện pipeline.
+The same tag places both keys in the same slot, which can cause a hot shard. Do not force all data into a single slot just for pipeline convenience.
 
-## 18. Client-side caching khác pipelining
+## 18. Client-Side Caching Differs from Pipelining
 
-Trong cùng chương, **pipeline** và **client-side caching** giải quyết hai vấn đề khác nhau.
+Within the same chapter, **pipelining** and **client-side caching** solve two different problems.
 
-| Cơ chế | Mục tiêu | Redis có nhận command không? |
+| Mechanism | Goal | Does Redis Receive Commands? |
 | --- | --- | --- |
-| Pipelining | Tránh chờ từng RTT | **Có**, mỗi command vẫn được gửi |
-| MGET/MSET | Giảm số command, gom dữ liệu | Có, nhưng ít command hơn |
-| Client-side caching | Trả lời ngay từ cache gần Java | **Không** nếu cache hit được dùng |
-| Connection pooling | Tránh tạo connection lặp lại | Command vẫn được gửi |
+| Pipelining | Avoid waiting per RTT | **Yes**, every command is still sent |
+| MGET/MSET | Reduce command count, group data | Yes, but fewer commands |
+| Client-side caching | Answer immediately from a cache near Java | **No** if a cache hit is used |
+| Connection pooling | Avoid recreating connections repeatedly | Commands are still sent |
 
-Redis có **CLIENT TRACKING** trong những phiên bản phù hợp để hỗ trợ thông báo invalidation cho client-side caching. Cache tại client phải xử lý invalidation, thời gian sống, reconnect và consistency contract.
+Redis provides **CLIENT TRACKING** in supported versions to deliver invalidation notifications for client-side caching. Client caching must handle invalidation, lifetimes, reconnects, and the consistency contract.
 
-Một pipeline 100 GET vẫn gửi 100 GET tới Redis. Một client cache có 100% cache hit có thể tránh hoàn toàn các GET ấy, nhưng có nguy cơ dữ liệu stale nếu invalidation bị bỏ sót hoặc thiết kế không đúng.
+A pipeline of 100 GETs still sends 100 GETs to Redis. A client cache with a 100% cache hit rate can avoid those GETs entirely, but carries the risk of stale data if invalidations are missed or misdesigned.
 
-### 18.1. Có thể kết hợp cả hai
+### 18.1. Both Can Be Combined
 
-Một API có thể:
+An API can:
 
-1. Lookup cache cục bộ.
-2. Thu thập các cache miss.
-3. Gộp miss theo MGET hoặc pipeline GET.
-4. Nhận reply, cập nhật cache cục bộ.
-5. Xử lý invalidation/tracking để dữ liệu không bị stale ngoài ngưỡng cho phép.
+1. Look up the local cache.
+2. Collect cache misses.
+3. Batch misses with MGET or pipelined GETs.
+4. Receive replies and update the local cache.
+5. Handle invalidation/tracking so data does not go stale beyond acceptable bounds.
 
-Đừng dùng cache máy khách cho dữ liệu bảo mật hoặc số dư cực nhạy cảm chỉ vì benchmark cho thấy ít RTT hơn. Phải xác định yêu cầu **read-your-writes** và độ mới dữ liệu trước.
+Do not use client-side caching for security data or highly sensitive balances solely because benchmarks show fewer RTTs. Define **read-your-writes** and freshness requirements first.
 
-## 19. Runbook khi pipeline không nhanh như kỳ vọng
+## 19. Runbook When a Pipeline Is Not as Fast as Expected
 
-### 19.1. Đo từ phía ứng dụng
+### 19.1. Measure from the Application Side
 
-- Redis có cùng zone/region với Java không?
-- RTT thật từ đúng pod/VM là bao nhiêu?
-- Có TLS proxy, packet loss, NAT hoặc network congestion?
-- Code có chờ từng sync GET/SET trong loop không?
-- Đã dùng lệnh bulk phù hợp chưa?
-- Batch queue delay và flush timeout có quá cao không?
+- Is Redis in the same zone/region as Java?
+- What is the actual RTT from the exact pod/VM?
+- Are there TLS proxies, packet loss, NAT, or network congestion?
+- Is the code waiting for each sync GET/SET in a loop?
+- Are appropriate bulk commands being used?
+- Are batch queue delay and flush timeout too high?
 
-### 19.2. Đo Redis
+### 19.2. Measure Redis
 
 ~~~bash
 redis-cli INFO clients
@@ -774,21 +774,21 @@ redis-cli INFO commandstats
 redis-cli SLOWLOG GET 10
 ~~~
 
-**SLOWLOG không đo toàn bộ network latency**, nên ít lệnh trong SLOWLOG chưa chứng minh ứng dụng không chậm do round trip hoặc connection pool.
+**SLOWLOG does not measure full network latency**, so having few entries in SLOWLOG does not prove the application isn't slow due to round trips or the connection pool.
 
-### 19.3. Quan sát output buffers và memory
+### 19.3. Observe Output Buffers and Memory
 
-Nếu pipeline sâu, cần xem số connection, pending requests, memory phía Java, output buffer và network replies. Server có thể cần giữ rất nhiều reply trong khi client chưa đọc; không xem RAM tăng là vô hại chỉ vì Redis đang xử lý lệnh nhanh.
+For deep pipelines, inspect connection counts, pending requests, Java-side memory, output buffers, and network replies. The server may have to hold many replies while the client has not read them yet; do not treat rising RAM as harmless just because Redis is processing commands quickly.
 
-### 19.4. Không tăng batch một cách mù quáng
+### 19.4. Do Not Blindly Increase Batch Size
 
-Nếu tăng depth 64 → 256 → 1024 mà throughput chỉ tăng ít nhưng p99, heap, timeout tăng mạnh, chọn depth nhỏ hơn. Cần benchmark trên workload tương tự production chứ không chỉ SET/GET key rất nhỏ trong localhost.
+If increasing depth 64 → 256 → 1024 barely increases throughput while p99, heap, and timeouts jump sharply, choose a smaller depth. Benchmark on a production-like workload rather than only tiny SET/GET keys on localhost.
 
-## 20. Case study: đọc 1.000 user profiles
+## 20. Case Study: Reading 1,000 User Profiles
 
-Một API cần trả name, plan, status cho 1.000 user IDs. Mỗi user được lưu thành một Redis Hash.
+An API needs to return name, plan, and status for 1,000 user IDs. Each user is stored as a Redis Hash.
 
-### 20.1. Cách gọi tuần tự
+### 20.1. Sequential Calling Approach
 
 ~~~text
 for each user:
@@ -796,9 +796,9 @@ for each user:
     wait response
 ~~~
 
-Nếu RTT 2 ms, 1.000 lượt chờ mạng có thể chi phối tổng thời gian.
+With a 2 ms RTT, 1,000 network waits can dominate the total time.
 
-### 20.2. Thiết kế pipeline theo chunk
+### 20.2. Chunked Pipeline Design
 
 ~~~text
 validate 1000 user IDs
@@ -813,43 +813,43 @@ for each chunk:
 return DTO list
 ~~~
 
-Những trường hợp cần xử lý:
+Cases to handle:
 
-- Key không tồn tại: trường null theo contract.
-- Hash thiếu plan/status: trả null/default có chủ đích.
-- Một command lỗi: không đánh tráo reply của user khác.
-- Một batch GET timeout: có thể retry read nếu chấp nhận dữ liệu biến đổi.
-- Redis Cluster nhiều slot: cluster-aware routing.
-- Deadline HTTP: giới hạn tổng độ trễ và số command in-flight.
-- User ID không hợp lệ: validate namespace để không đọc key ngoài quyền.
+- Non-existent key: null fields per contract.
+- Hash missing plan/status: return null/default intentionally.
+- One command errors: do not mix up another user's reply.
+- A GET batch times out: reads can be retried if changing data is acceptable.
+- Multi-slot Redis Cluster: cluster-aware routing.
+- HTTP deadline: bound total latency and in-flight commands.
+- Invalid user ID: validate namespace so unauthorized keys are not read.
 
-### 20.3. Tối ưu theo dữ liệu thực
+### 20.3. Optimize for Real Data
 
-Nếu chỉ cần một String field trên nhiều key cùng slot, **MGET** có thể hiệu quả hơn. Nếu hầu hết user profiles được đọc nhiều lần và ít thay đổi, có thể thử client-side caching. Nếu thông tin cực nhạy cảm và liên tục thay đổi, cache local có thể không phù hợp.
+If only one String field is needed across many keys in the same slot, **MGET** can be more effective. If most user profiles are read frequently and rarely change, you can test client-side caching. If the data is highly sensitive and constantly changing, a local cache may not be appropriate.
 
-Một giải pháp tốt phải cân bằng **throughput, latency, correctness, memory và security**.
+A good solution balances **throughput, latency, correctness, memory, and security**.
 
-## 21. Bài thực hành
+## 21. Lab Exercises
 
-Dùng Redis local/staging với prefix **lab:p:**. Không chạy redis-benchmark tải lớn hoặc fault injection trên production.
+Use local/staging Redis with the prefix **lab:p:**. Do not run heavy redis-benchmark loads or fault injection on production.
 
-### Bài 1 — Tính thời gian RTT
+### Exercise 1 — Calculate RTT Time
 
-Giả sử 500 GET, RTT 3 ms, mỗi GET mất 0,05 ms trên Redis:
+Suppose 500 GETs, RTT 3 ms, each GET takes 0.05 ms on Redis:
 
 \[
 T_{\mathrm{seq}}\approx500(3+0.05)=1525\text{ ms}
 \]
 
-Nếu chia batch 50:
+If split into batches of 50:
 
 \[
 T_{\mathrm{pipe}}\approx10(3)+500(0.05)=55\text{ ms}
 \]
 
-Nêu những chi phí bị bỏ qua trong phép tính thứ hai.
+List the costs omitted in the second calculation.
 
-### Bài 2 — Benchmark -P
+### Exercise 2 — Benchmark -P
 
 ~~~bash
 redis-benchmark -n 100000 -c 1 -P 1 -t set,get -q
@@ -857,71 +857,71 @@ redis-benchmark -n 100000 -c 1 -P 16 -t set,get -q
 redis-benchmark -n 100000 -c 1 -P 64 -t set,get -q
 ~~~
 
-Ghi lại throughput và, nếu công cụ hỗ trợ, latency distribution. Chạy lặp trên cùng môi trường, tránh đem số liệu giả định từ bài làm kết quả thực.
+Record throughput and, if the tool supports it, latency distribution. Run repeatedly on the same environment, avoiding treating illustrative figures from the lesson as real results.
 
-### Bài 3 — executePipelined
+### Exercise 3 — executePipelined
 
-Tạo 100 String keys lab:p:name:1 đến lab:p:name:100, dùng Spring Data Redis executePipelined. Xóa thử một key rồi kiểm tra vị trí null trong danh sách kết quả.
+Create 100 String keys `lab:p:name:1` to `lab:p:name:100`, using Spring Data Redis `executePipelined`. Delete one key as a test and verify the null position in the result list.
 
-### Bài 4 — Một lỗi giữa batch
+### Exercise 4 — One Error Mid-Batch
 
 ~~~bash
 redis-cli SET lab:p:counter 0
 redis-cli LPUSH lab:p:list value
 ~~~
 
-Trong pipeline thử INCR counter, INCR list, GET counter. Quan sát lỗi WRONGTYPE và kiểm tra counter đã tăng.
+In a pipeline, try INCR counter, INCR list, GET counter. Observe the WRONGTYPE error and verify that counter incremented.
 
-### Bài 5 — So MGET với pipeline GET
+### Exercise 5 — Compare MGET with Pipelined GETs
 
-Tạo 100 String keys cùng slot trên Redis Cluster hoặc trên Redis standalone. So synchronous GET, pipelined GET và MGET về throughput, latency, reply size và memory.
+Create 100 String keys in the same slot on Redis Cluster or on standalone Redis. Compare synchronous GET, pipelined GET, and MGET on throughput, latency, reply size, and memory.
 
-### Bài 6 — Thử nhiều batch depth
+### Exercise 6 — Test Multiple Batch Depths
 
-Thay depth 1, 16, 64, 256. Đo p50/p95/p99, Java heap, Redis CPU/output buffers. Tìm điểm tăng depth không còn tăng throughput đáng kể.
+Vary depth 1, 16, 64, 256. Measure p50/p95/p99, Java heap, and Redis CPU/output buffers. Find the point where increasing depth no longer meaningfully increases throughput.
 
-### Bài 7 — Lettuce auto-flush
+### Exercise 7 — Lettuce Auto-Flush
 
-Dùng ví dụ Java ở mục 15 trong môi trường test. Thử không gọi flushCommands và để Future timeout, sau đó sửa. Giải thích vì sao connection đang tắt auto-flush không được dùng chung.
+Use the Java example in section 15 in a test environment. Try omitting `flushCommands` and letting the Future time out, then fix it. Explain why a connection with auto-flush disabled must not be shared.
 
-### Bài 8 — Pipeline write và timeout
+### Exercise 8 — Pipelined Writes and Timeouts
 
-Giả lập mất reply sau một batch gồm INCRBY và LPUSH. Giải thích vì sao retry toàn bộ batch là nguy hiểm và đề xuất operation ID/idempotency.
+Simulate a lost reply after a batch containing INCRBY and LPUSH. Explain why retrying the whole batch is dangerous and propose an operation ID/idempotency scheme.
 
-### Bài 9 — Redis Cluster
+### Exercise 9 — Redis Cluster
 
-Dùng 100 key trên nhiều slot, gửi GET qua cluster-aware client. Xem cách kết quả được ghép lại; mô tả hành vi mong muốn nếu một node báo MOVED/ASK hoặc failover.
+Use 100 keys across multiple slots and send GETs through a cluster-aware client. Observe how results are reassembled; describe expected behavior if a node reports MOVED/ASK or fails over.
 
-### Bài 10 — Thiết kế dịch vụ cache
+### Exercise 10 — Cache Service Design
 
-Giả sử 50 Java pods, mỗi pod có 2.000 GET/giây, RTT trung bình 2 ms và API yêu cầu p99 dưới 30 ms. Đề xuất kích thước batch, flush deadline, max in-flight, kết nối theo node, client cache cho key nóng, monitoring và retry policy. Trình bày cách kiểm chứng trước khi rollout.
+Suppose 50 Java pods, each serving 2,000 GET/second, average RTT 2 ms, and the API requires p99 under 30 ms. Propose batch size, flush deadline, max in-flight, per-node connections, client cache for hot keys, monitoring, and retry policy. Present how to verify before rollout.
 
-### Câu hỏi tự đánh giá
+### Self-Assessment Questions
 
-1. RTT khác bandwidth như thế nào?
-2. Vì sao Redis xử lý một GET nhanh vẫn có thể khiến Java request chậm?
-3. Vòng lặp đồng bộ 1.000 GET thường phải chờ bao nhiêu lần reply?
-4. Pipeline giảm số lệnh server xử lý hay giảm số lần chờ?
-5. Pipeline có bắt buộc gom toàn bộ commands vào một TCP packet không?
-6. Redis có gửi một reply cho từng GET được pipeline không?
-7. Vì sao pipeline không phải transaction?
-8. Lỗi WRONGTYPE ở một command có rollback các command trước trong pipeline không?
-9. MGET khác pipeline các GET ở điểm gì?
-10. Vì sao batch quá lớn có thể làm p99 xấu đi?
-11. Điều kiện flush theo size và deadline giải quyết vấn đề gì?
-12. Khi nào cần backpressure?
-13. Vì sao không nên dùng chung connection cho BLPOP và pipeline GET?
-14. Spring executePipelined trả replies ở đâu?
-15. Lettuce async có thể pipeline mà không tắt auto-flush không?
-16. Khi tắt auto-flush, tại sao cần flushCommands?
-17. Mất kết nối sau gửi INCRBY có thể tạo trạng thái nào?
-18. Vì sao retry pipeline write khác retry GET?
-19. Redis Cluster ảnh hưởng việc route pipeline như thế nào?
-20. Client-side caching khác pipeline ở điều gì?
-21. Có thể dựa vào ops/sec để kết luận p99 tốt không?
-22. Những metric nào giúp phân biệt RTT cao và Redis CPU bão hòa?
-23. Khi nào nên chọn HMGET + pipeline thay vì HGETALL tuần tự?
-24. Vì sao pipeline không phù hợp để tự đảm bảo tính đúng khi chuyển số dư?
-25. Nếu MGET trả payload rất lớn, pipeline nhỏ hơn có thể có lợi ở điểm nào?
+1. How does RTT differ from bandwidth?
+2. Why can Redis executing a GET fast still make a Java request slow?
+3. How many replies does a synchronous loop of 1,000 GETs normally wait for?
+4. Does pipelining reduce the number of commands the server processes or the number of waits?
+5. Must pipelining pack all commands into a single TCP packet?
+6. Does Redis send one reply for each pipelined GET?
+7. Why is a pipeline not a transaction?
+8. Does a WRONGTYPE error on one command roll back preceding commands in a pipeline?
+9. How does MGET differ from pipelined GETs?
+10. Why can an overly large batch worsen p99?
+11. What problem do size-based and deadline-based flush conditions solve?
+12. When is backpressure needed?
+13. Why shouldn't you share a connection between BLPOP and pipelined GETs?
+14. Where does Spring `executePipelined` return replies?
+15. Can Lettuce async pipeline without disabling auto-flush?
+16. When auto-flush is disabled, why is `flushCommands` needed?
+17. What state can losing a connection after sending INCRBY create?
+18. Why does retrying pipelined writes differ from retrying GETs?
+19. How does Redis Cluster affect pipeline routing?
+20. How does client-side caching differ from pipelining?
+21. Can you rely on ops/sec alone to conclude p99 is good?
+22. Which metrics help distinguish high RTT from saturated Redis CPU?
+23. When should you choose HMGET + pipeline instead of sequential HGETALL?
+24. Why is pipelining unsuitable on its own for ensuring correctness when transferring balances?
+25. If MGET returns a very large payload, where can smaller pipelines have an advantage?
 
-**Điểm cần nhớ:** **Redis pipelining** giảm thời gian chờ **RTT lặp lại** bằng cách cho phép nhiều command được gửi trước khi client chờ reply. Nó **không tự giảm số command, không tự cung cấp tính nguyên tử và không tự làm lệnh nặng nhanh hơn**. Để áp dụng tốt, hãy chọn workload phù hợp, benchmark batch depth, giới hạn pending commands, kiểm tra từng reply, thiết kế retry an toàn và phân biệt pipelining với MGET, MULTI/EXEC và client-side caching. Trên Java/Redis Cluster, tối ưu mạng chỉ có giá trị khi vẫn bảo đảm correctness, giới hạn RAM và latency p99 của ứng dụng.
+**Key Takeaway:** **Redis pipelining** reduces **repeated RTT** waiting time by allowing multiple commands to be sent before the client waits for replies. It **does not reduce command count, does not provide atomicity, and does not make heavy commands faster**. To apply it well, choose suitable workloads, benchmark batch depth, limit pending commands, inspect every reply, design safe retries, and distinguish pipelining from MGET, MULTI/EXEC, and client-side caching. On Java/Redis Cluster, network optimization is only valuable when correctness, RAM limits, and application p99 latency remain protected.

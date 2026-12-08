@@ -1,97 +1,97 @@
-# Maven Enforcer Plugin và xác định điều kiện build được chấp nhận
+# Maven Enforcer Plugin and Defining Acceptable Build Conditions
 
-## 1. Vì sao dự án Maven cần một cổng chất lượng ngay từ đầu?
+## 1. Why Does a Maven Project Need a Quality Gate from the Start?
 
-Một dự án có thể chạy tốt trên laptop nhưng thất bại hoặc tạo ra artifact khác trên CI vì hai lập trình viên sử dụng phiên bản Maven/JDK khác nhau, một dependency bị cấm xuất hiện trong cây phụ thuộc, profile phát hành chưa được bật hoặc một tệp chính sách thiết yếu không tồn tại. Những khác biệt này thường không được Java compiler phát hiện: code vẫn biên dịch, nhưng điều kiện để **được phép build** chưa đạt.
+A project may run fine on a laptop yet fail or produce a different artifact on CI because two developers use different Maven/JDK versions, a prohibited dependency appears in the dependency tree, a release profile was not enabled, or an essential policy file is missing. These discrepancies are often not detected by the Java compiler: the code still compiles, but the conditions required to **be eligible to build** have not been met.
 
-**Maven Enforcer Plugin** biến một số điều kiện thành **quy tắc kiểm tra tự động (rules)**. Khi một rule ở mức lỗi không đạt, Maven kết thúc build với trạng thái thất bại và chỉ ra chính sách bị vi phạm. Ví dụ:
+The **Maven Enforcer Plugin** turns a set of conditions into **automated validation rules**. When an ERROR-level rule fails, Maven terminates the build with a failure status and reports the violated policy. For example:
 
-- Chỉ chấp nhận Maven **3.9.x**, không tự động chấp nhận Maven 4 khi chưa kiểm thử.
-- Yêu cầu **JDK chạy Maven** là Java 17 trở lên.
-- Chỉ chấp nhận `quality.channel` có giá trị `dev`, `ci` hoặc `release`.
-- Yêu cầu có tệp `policy/BUILD-POLICY.md` trong repository.
-- Không cho phép artifact `commons-codec:commons-codec` trong dependency tree của demo (đây chỉ là **một chính sách minh họa**, không phải khẳng định thư viện đó có lỗ hổng).
-- Khi xây phiên bản phát hành thật, có thể thêm điều kiện **không dùng SNAPSHOT**.
+- Accept only Maven **3.9.x**, without automatically accepting Maven 4 before it has been tested.
+- Require the **JDK running Maven** to be Java 17 or newer.
+- Accept only `quality.channel` values of `dev`, `ci`, or `release`.
+- Require the file `policy/BUILD-POLICY.md` to exist in the repository.
+- Disallow the artifact `commons-codec:commons-codec` in the demo's dependency tree (this is **an illustrative policy only**, not a claim that the library has vulnerabilities).
+- When building an actual release version, you can add a condition **forbidding SNAPSHOTs**.
 
-Nhờ đặt goal `enforcer:enforce` ở phase `validate`, những điều kiện này được kiểm tra **trước các bước compile, test và package** trong vòng đời Maven thông thường.
+By binding the `enforcer:enforce` goal to the `validate` phase, these conditions are checked **before the compile, test, and package steps** in the standard Maven lifecycle.
 
-Tuy nhiên cần hiểu một giới hạn quan trọng:
+However, it is important to understand a key limitation:
 
-> **Enforcer quyết định các điều kiện build được chấp nhận theo những rule bạn đã cấu hình; Enforcer không chứng minh code đúng, không thay thế test/coverage/static analysis, không tự quét CVE và không tự xác nhận artifact deploy an toàn.**
+> **Enforcer decides acceptable build conditions according to the rules you have configured; Enforcer does not prove code correctness, does not replace tests/coverage/static analysis, does not scan CVEs on its own, and does not by itself certify that an artifact is safe to deploy.**
 
-Bài này dùng **Maven Enforcer Plugin 3.6.3**, Maven **3.9.x**, Java **17+**, Maven Compiler Plugin 3.13.0, Surefire Plugin 3.5.2, JAR Plugin 3.4.2 và JUnit Jupiter 5.11.4. Các ví dụ và giới hạn rule được đối chiếu với tài liệu chính thức của Enforcer 3.6.3.
+This lesson uses **Maven Enforcer Plugin 3.6.3**, Maven **3.9.x**, Java **17+**, Maven Compiler Plugin 3.13.0, Surefire Plugin 3.5.2, JAR Plugin 3.4.2, and JUnit Jupiter 5.11.4. The examples and rule limitations are verified against the official Enforcer 3.6.3 documentation.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, bạn có thể:
-1. Giải thích Enforcer Plugin kiểm tra điều gì và chạy ở thời điểm nào.
-2. Viết **tiêu chí chấp nhận build** đo được, thay vì một yêu cầu mơ hồ kiểu “build phải sạch”.
-3. Cấu hình `requireMavenVersion`, `requireJavaVersion`, `requireProperty`, `requireFilesExist` và `bannedDependencies`.
-4. Hiểu Maven version ranges, regex property, tọa độ dependency và phạm vi transitive.
-5. Phân biệt `fail`, `failFast`, `level=WARN`, `skip` và `failIfNoRules`.
-6. Cài đặt project Java 17/JUnit 5 hoàn chỉnh, test baseline PASS và cố ý tạo các rule violations.
-7. Đánh giá `dependencyConvergence`, `requireUpperBoundDeps`, `requirePluginVersions`, `requireReleaseVersion` và `requireReleaseDeps` đúng phạm vi.
-8. Đặt policy trong parent/multi-module Maven Reactor mà không vô tình bỏ kiểm tra ở module con.
-9. Phối hợp Enforcer với CI, Maven Wrapper, dependency analysis, tests và quy trình release.
-10. Troubleshoot khi rule fail, khi build “xanh” giả do skip, hoặc khi máy local khác CI.
+After this lesson, you will be able to:
+1. Explain what the Enforcer Plugin checks and when it runs.
+2. Write measurable **build acceptance criteria**, instead of a vague requirement like "the build must be clean."
+3. Configure `requireMavenVersion`, `requireJavaVersion`, `requireProperty`, `requireFilesExist`, and `bannedDependencies`.
+4. Understand Maven version ranges, property regexes, dependency coordinates, and transitive scope.
+5. Distinguish `fail`, `failFast`, `level=WARN`, `skip`, and `failIfNoRules`.
+6. Set up a complete Java 17/JUnit 5 project, run a passing baseline test, and intentionally trigger rule violations.
+7. Evaluate `dependencyConvergence`, `requireUpperBoundDeps`, `requirePluginVersions`, `requireReleaseVersion`, and `requireReleaseDeps` within their proper scope.
+8. Place policies in a parent/multi-module Maven Reactor without accidentally skipping checks in child modules.
+9. Coordinate Enforcer with CI, Maven Wrapper, dependency analysis, tests, and the release workflow.
+10. Troubleshoot rule failures, false "green" builds caused by skipping, or differences between local machines and CI.
 
-## 2. Cổng chất lượng là hợp đồng có thể kiểm chứng
+## 2. A Quality Gate Is a Verifiable Contract
 
-### 2.1. Từ mô tả sang tiêu chí có thể chấm
+### 2.1. From Prose to Checkable Criteria
 
-Yêu cầu mơ hồ:
+A vague requirement:
 
 ```text
-Nhóm phải sử dụng Maven và Java phù hợp.
-Không được dùng dependency xấu.
-Cấu hình CI phải đầy đủ.
+The team must use an appropriate version of Maven and Java.
+Bad dependencies must not be used.
+CI configuration must be complete.
 ```
 
-Không thể tự động đánh giá chính xác vì không nêu phiên bản, tập library hoặc biến cấu hình. Thay bằng **hợp đồng build**:
+This cannot be evaluated automatically and accurately because it does not specify versions, library sets, or configuration variables. Replace it with a **build contract**:
 
-| Điều kiện được chấp nhận | Cách kiểm tra bằng Enforcer | Ví dụ vi phạm |
+| Acceptable Condition | How Enforcer Checks It | Violation Example |
 | --- | --- | --- |
-| Maven thuộc dải 3.9.x | `requireMavenVersion` | Maven 3.8.8 hoặc 4.0 |
-| JDK dùng để chạy Maven từ 17 trở lên | `requireJavaVersion` | Maven chạy bằng JDK 11 |
-| `quality.channel` thuộc `dev/ci/release` | `requireProperty` với regex | `-Dquality.channel=nightly` |
-| `policy/BUILD-POLICY.md` tồn tại | `requireFilesExist` | File bị đổi tên hoặc chưa checkout |
-| Artifact bị cấm không xuất hiện | `bannedDependencies` | Thêm `commons-codec:commons-codec` |
-| Dependencies có versions nhất quán (nếu nhóm yêu cầu) | `dependencyConvergence` | Hai tuyến transitive đòi versions khác nhau |
-| Không mang SNAPSHOT vào bản phát hành | `requireReleaseDeps` và `requireReleaseVersion` | Release job nhận dependency/project `-SNAPSHOT` |
+| Maven in the 3.9.x range | `requireMavenVersion` | Maven 3.8.8 or 4.0 |
+| JDK used to run Maven is 17 or newer | `requireJavaVersion` | Maven running on JDK 11 |
+| `quality.channel` is `dev/ci/release` | `requireProperty` with regex | `-Dquality.channel=nightly` |
+| `policy/BUILD-POLICY.md` exists | `requireFilesExist` | File renamed or not checked out |
+| Banned artifact does not appear | `bannedDependencies` | Adding `commons-codec:commons-codec` |
+| Dependencies have consistent versions (if required by team) | `dependencyConvergence` | Two transitive paths require different versions |
+| No SNAPSHOTs carried into a release | `requireReleaseDeps` and `requireReleaseVersion` | Release job receives `-SNAPSHOT` dependency/project |
 
-Bảng là **mẫu chính sách**, không phải Maven tự suy ra các quy tắc trên. Bạn phải khai báo chúng vào POM và bảo đảm execution thực sự chạy trong CI.
+This table is a **policy template**; Maven does not infer these rules automatically. You must declare them in the POM and ensure the execution actually runs in CI.
 
-### 2.2. “Được build” và “được release” không giống nhau
+### 2.2. "Buildable" and "Releasable" Are Not the Same
 
-Có thể phân thành ba cấp:
+This can be divided into three levels:
 
-1. **Build eligibility:** Máy dùng Maven/JDK hợp lệ, các metadata bắt buộc tồn tại, dependency policy không bị vi phạm.
-2. **Code quality:** Source compile được, unit/integration tests đạt, coverage và static checks qua ngưỡng đã công bố.
-3. **Release readiness:** Artifact có version, provenance, dependency/licensing/security status, approvals và deployment checks phù hợp.
+1. **Build eligibility:** The machine uses a valid Maven/JDK, required metadata exists, and dependency policies are not violated.
+2. **Code quality:** Source compiles, unit/integration tests pass, and coverage and static checks meet published thresholds.
+3. **Release readiness:** The artifact has the proper version, provenance, dependency/licensing/security status, approvals, and deployment checks.
 
-Enforcer rất mạnh cho **cấp 1** và một phần ràng buộc của **cấp 3** (ví dụ cấm SNAPSHOT, ban library). Nhưng riêng `mvn validate` chỉ chứng minh những Enforcer rules ở phase này PASS; nó **không chạy compile/tests/package**. Muốn xác minh chuỗi kiểm soát sâu hơn, chạy phase như `mvn verify` cùng những plugins chất lượng tương ứng.
+Enforcer is very strong for **level 1** and a subset of constraints for **level 3** (for example, forbidding SNAPSHOTs, banning libraries). However, `mvn validate` alone only proves that the Enforcer rules in this phase PASS; it **does not run compile/tests/package**. To verify a deeper chain of controls, run a phase such as `mvn verify` along with the corresponding quality plugins.
 
-## 3. Enforcer vận hành trong Maven lifecycle như thế nào?
+## 3. How Does Enforcer Operate in the Maven Lifecycle?
 
-### 3.1. Goal `enforcer:enforce`
+### 3.1. The `enforcer:enforce` Goal
 
-Goal chính:
+Primary goal:
 
 ```text
 org.apache.maven.plugins:maven-enforcer-plugin:3.6.3:enforce
 ```
 
-Theo metadata plugin 3.6.3:
-- Goal chạy **một lần cho mỗi module** mà nó được thực thi.
-- Có default binding phase `validate`.
-- Hỗ trợ Maven parallel builds theo thiết kế goal.
-- Cần Maven project để thực thi.
-- Đọc cấu hình các rule dưới `<rules>`.
+According to the plugin 3.6.3 metadata:
+- The goal runs **once per module** on which it is executed.
+- Its default binding phase is `validate`.
+- It supports Maven parallel builds by goal design.
+- It requires a Maven project to execute.
+- It reads rule configurations under `<rules>`.
 
-Lifecycle điển hình:
+Typical lifecycle:
 
 ```text
-validate              -> Enforcer kiểm tra policy
+validate              -> Enforcer checks policy
    |
 generate-sources
    |
@@ -103,16 +103,16 @@ test                  -> Surefire Plugin
    |
 package               -> JAR/WAR Plugin
    |
-verify                -> các kiểm tra bổ sung
+verify                -> additional checks
    |
-install / deploy      -> xuất bản artifact khi được yêu cầu
+install / deploy      -> publish artifact when requested
 ```
 
-Không phải mọi plugin mặc định đều được bind tự động. Enforcer goal có default phase `validate` **không có nghĩa Enforcer tự chạy nếu POM không có plugin execution phù hợp**.
+Not every plugin is bound automatically by default. The fact that the Enforcer goal has a default phase of `validate` **does not mean Enforcer runs automatically if the POM lacks an appropriate plugin execution**.
 
-### 3.2. Cấu hình execution
+### 3.2. Configuring an Execution
 
-Một phần `<build><plugins>`:
+A `<build><plugins>` fragment:
 
 ```xml
 <plugin>
@@ -138,35 +138,35 @@ Một phần `<build><plugins>`:
 </plugin>
 ```
 
-Đây chỉ là fragment; chưa có `<project>`, groupId hay source. `<phase>validate</phase>` làm mục đích rõ ràng, dù goal này đã có default phase validate. `<version>3.6.3</version>` ghim plugin version độc lập với Maven runtime version được rule kiểm tra.
+This is only a fragment; it does not yet include `<project>`, groupId, or source files. `<phase>validate</phase>` makes the intent explicit, even though this goal already defaults to the `validate` phase. `<version>3.6.3</version>` pins the plugin version independently of the Maven runtime version checked by the rule.
 
-Đặt `<configuration>` ở **plugin level** trong ví dụ có lợi vì cả execution lifecycle và lệnh gọi goal trực tiếp có thể dùng cùng policy. Nếu đặt config chỉ trong một execution ID, gọi goal trực tiếp không nhất thiết lấy cấu hình của execution đó; khi cần gọi chính xác một execution, phải hiểu `default-cli` hoặc goal@execution syntax tương ứng.
+Placing `<configuration>` at the **plugin level** in the example is advantageous because both the lifecycle execution and direct goal invocations can use the same policy. If you place the configuration only inside a single execution ID, invoking the goal directly will not necessarily pick up that execution's configuration; when you need to invoke a specific execution, you must understand `default-cli` or the corresponding `goal@execution` syntax.
 
-### 3.3. Enforcer có thể dừng sớm nhưng không bỏ qua project model construction
+### 3.3. Enforcer Can Stop Early, but Does Not Skip Project Model Construction
 
-Enforcer chạy trong `validate`, nhưng Maven vẫn phải đọc và tạo effective POM, resolve những plugin cần để chạy goal và làm một số bước khởi tạo trước khi rule được thực thi. Nếu POM XML sai, parent không resolve, plugin không tải được hoặc Maven chạy bằng JDK **không khởi động được**, lỗi có thể xuất hiện **trước Enforcer message**.
+Enforcer runs during `validate`, yet Maven still has to read and build the effective POM, resolve the plugins needed to run the goal, and perform initialization steps before any rule is executed. If the POM XML is malformed, the parent cannot be resolved, a plugin cannot be downloaded, or Maven runs on a JDK **that fails to start**, an error may appear **before any Enforcer message**.
 
-Ví dụ `requireJavaVersion` yêu cầu JDK 17 nhưng plugin/runtime Maven không thể start trên một JRE quá cũ; Enforcer không thể “cứu” bootstrap đã lỗi. Tương tự, bannedDependencies có thể cần dependency resolution và fail vì repository/network, không phải vì dependency bị cấm.
+For example, `requireJavaVersion` requires JDK 17, but the Maven plugin/runtime may fail to start on an overly old JRE; Enforcer cannot "rescue" a failed bootstrap. Similarly, `bannedDependencies` may trigger dependency resolution and fail due to repository/network issues rather than a banned dependency.
 
-**Không cam kết mọi build fail đều xuất hiện dưới nhãn Enforcer.** Hãy phân biệt vấn đề khởi tạo Maven, rule violation và các phase compile/test/package.
+**Never promise that every build failure will appear under an Enforcer label.** Distinguish between Maven initialization issues, rule violations, and compile/test/package phase failures.
 
-## 4. Maven version ranges và quy tắc về môi trường
+## 4. Maven Version Ranges and Environment Rules
 
 ### 4.1. requireMavenVersion
 
-`requireMavenVersion` dùng cú pháp **Enforcer version range**. Một số ví dụ:
+`requireMavenVersion` uses **Enforcer version range** syntax. Some examples:
 
-| Range | Ý nghĩa |
+| Range | Meaning |
 | --- | --- |
-| `[3.9.0,)` | Maven từ 3.9.0 trở lên |
-| `[3.9.0,4.0.0)` | Từ 3.9.0, chưa đến 4.0.0 |
-| `[3.9.11]` | Chỉ Maven 3.9.11 |
-| `(,4.0.0)` | Bất kỳ phiên bản thấp hơn 4.0.0 |
-| `(3.9.0,)` | Lớn hơn 3.9.0, không bao gồm 3.9.0 |
+| `[3.9.0,)` | Maven 3.9.0 or newer |
+| `[3.9.0,4.0.0)` | From 3.9.0 up to, but excluding, 4.0.0 |
+| `[3.9.11]` | Only Maven 3.9.11 |
+| `(,4.0.0)` | Any version strictly lower than 4.0.0 |
+| `(3.9.0,)` | Greater than 3.9.0, excluding 3.9.0 |
 
-Dấu `[` hoặc `]` là cận **bao gồm**; `(` hoặc `)` là cận **không bao gồm**. Cú pháp Enforcer có một điều chỉnh đáng chú ý: giá trị đơn `3.9.0` được hiểu như **mức tối thiểu**, thay vì “Maven chọn 3.9.0 làm recommended version” như một số cách dùng Maven version constraint khác. Khi viết policy, nên dùng dấu ngoặc tường minh để tránh hiểu nhầm.
+Square brackets `[` or `]` denote **inclusive** bounds; parentheses `(` or `)` denote **exclusive** bounds. Enforcer syntax has a notable adjustment: a single bare value like `3.9.0` is interpreted as a **minimum version**, rather than "Maven prefers 3.9.0 as a recommended version" as in some other Maven version constraint contexts. When writing policies, use explicit brackets to avoid ambiguity.
 
-Ví dụ:
+Example:
 
 ```xml
 <requireMavenVersion>
@@ -175,7 +175,7 @@ Ví dụ:
 </requireMavenVersion>
 ```
 
-Việc khóa major Maven là một **quyết định tương thích của dự án**, không phải nhận định Maven 4 không tốt. Khi CI đã được kiểm thử trên Maven 4, có thể mở rộng range phù hợp.
+Locking the Maven major version is a **project compatibility decision**, not a claim that Maven 4 is bad. Once CI has been tested on Maven 4, the range can be widened accordingly.
 
 ### 4.2. requireJavaVersion
 
@@ -186,31 +186,31 @@ Việc khóa major Maven là một **quyết định tương thích của dự �
 </requireJavaVersion>
 ```
 
-Rule này kiểm tra **Java runtime thực sự chạy Maven**. Nó không tương đương:
-- `maven.compiler.release=17`: yêu cầu compiler sinh code theo Java 17 API/bytecode;
-- `java.version` property tùy framework/parent: chỉ có tác dụng khi plugin được cấu hình sử dụng;
-- Java toolchain riêng: có thể dùng compiler JDK khác với JDK chạy Maven;
-- JVM thực tế ở production: được xác định bởi nơi triển khai.
+This rule checks the **Java runtime actually running Maven**. It is not equivalent to:
+- `maven.compiler.release=17`: instructs the compiler to emit code targeting Java 17 API/bytecode;
+- a `java.version` property defined by a framework/parent: takes effect only when a plugin is configured to use it;
+- a separate Java toolchain: can use a compiler JDK different from the JDK running Maven;
+- the actual JVM in production: determined by the deployment environment.
 
-Ví dụ `mvn -version` in Java 21, Compiler Plugin có `<release>17</release>`: `requireJavaVersion [17,)` PASS, source biên dịch theo Java 17 target. Nhưng điều đó **không bảo đảm mọi dependency JAR được chọn đều tương thích Java 17**, vì có thể có thư viện biên dịch bytecode mới hơn. Enforcer 3.6.3 có thêm built-in rule liên quan bytecode version; khi áp dụng hãy đọc docs rule và kiểm chứng runtime.
+For example, if `mvn -version` prints Java 21 and the Compiler Plugin has `<release>17</release>`: `requireJavaVersion [17,)` PASSes, and the source compiles to a Java 17 target. However, that **does not guarantee all selected dependency JARs are Java 17-compatible**, because a library could be compiled to newer bytecode. Enforcer 3.6.3 adds built-in rules related to bytecode versions; when applying them, read the rule documentation and verify at runtime.
 
-### 4.3. requireJavaVendor, requireOS và tính di động
+### 4.3. requireJavaVendor, requireOS, and Portability
 
-Enforcer còn có `requireJavaVendor`/`requireOS`. Chỉ áp dụng nếu sản phẩm **thực sự** yêu cầu vendor cụ thể, OS family hoặc architecture. Một library Java thuần thường không nên cấm Windows hoặc Linux chỉ vì nhóm phát triển đang dùng một hệ điều hành.
+Enforcer also provides `requireJavaVendor`/`requireOS`. Apply them only if the product **genuinely** requires a specific vendor, OS family, or architecture. A pure Java library should generally not forbid Windows or Linux just because the development team happens to use one OS.
 
-Nếu phải build native component trên Linux x86_64, OS rule có thể là điều kiện hợp lý. Nhưng đừng khóa OS cho project không cần để tránh gây hỏng local developer workflow. Hãy đưa lý do và phạm vi vào README chính sách.
+If you must build a native component on Linux x86_64, an OS rule can be a reasonable condition. Do not lock the OS unnecessarily for projects that do not need it, to avoid breaking local developer workflows. Document the rationale and scope in the policy README.
 
-## 5. Kiểm tra properties và tệp bắt buộc
+## 5. Checking Properties and Required Files
 
-### 5.1. requireProperty và regex
+### 5.1. requireProperty and Regex
 
-Enforcer `requireProperty` có các tham số:
-- `property`: tên Maven property cần kiểm tra.
-- `message`: thông điệp khi property thiếu.
-- `regex`: Java regular expression để kiểm tra value.
-- `regexMessage`: thông điệp khi value không khớp pattern.
+Enforcer `requireProperty` accepts these parameters:
+- `property`: name of the Maven property to check.
+- `message`: message when the property is missing.
+- `regex`: Java regular expression to validate the value.
+- `regexMessage`: message when the value does not match the pattern.
 
-Regex được áp dụng cho **toàn bộ giá trị** (giống full match), không chỉ một substring. Ví dụ:
+The regex is applied to the **entire value** (like a full match), not just a substring. Example:
 
 ```xml
 <requireProperty>
@@ -221,13 +221,13 @@ Regex được áp dụng cho **toàn bộ giá trị** (giống full match), kh
 </requireProperty>
 ```
 
-Giá trị `ci` PASS; `staging` FAIL; `ci-extra` FAIL. Ở đây dấu `^...$` là tùy chọn vì regex matching đã kiểm tra toàn value, nhưng bạn có thể thêm nếu team muốn thể hiện rõ.
+The value `ci` PASSes; `staging` FAILs; `ci-extra` FAILs. Here `^...$` anchors are optional because regex matching already checks the whole value, though you may add them if the team wants to make it explicit.
 
-**Lưu ý:** một property dùng để mô tả channel **không tự chứng minh project đã đạt tiêu chuẩn release**. Nếu `quality.channel=release` chỉ là một biến, một lệnh `-Dquality.channel=release` có thể vượt qua rule property nhưng chưa chắc test, dependency, Git tag, snapshot rules hay approval đạt. Chính sách release thật cần checks bổ sung ở POM/CI.
+**Note:** A property used to describe a channel **does not by itself prove that the project meets release standards**. If `quality.channel=release` is just a variable, passing `-Dquality.channel=release` can satisfy the property rule without guaranteeing that tests, dependencies, Git tags, snapshot rules, or approvals pass. A real release policy needs additional checks in the POM/CI.
 
-### 5.2. CLI properties và POM properties
+### 5.2. CLI Properties and POM Properties
 
-Nếu POM có:
+If the POM has:
 
 ```xml
 <properties>
@@ -235,23 +235,23 @@ Nếu POM có:
 </properties>
 ```
 
-thì mặc định `mvn validate` PASS khi các rule khác đạt. Lệnh:
+then by default `mvn validate` PASSes when the other rules pass. The command:
 
 ```bash
 mvn -Dquality.channel=nightly validate
 ```
 
-đưa Maven user property `quality.channel=nightly` vào session; với regex trên, Enforcer báo FAIL. Lệnh:
+passes the Maven user property `quality.channel=nightly` into the session; against the regex above, Enforcer reports FAIL. The command:
 
 ```bash
 mvn -Dquality.channel=ci validate
 ```
 
-PASS rule property.
+PASSes the property rule.
 
-Đây là cách tạo default hợp lý cho local development mà vẫn cho CI truyền một channel có ý nghĩa. Đừng đặt credentials dưới dạng property để in ra log Enforcer; giá trị nhạy cảm nên được quản lý bằng secret stores/CI controls và không đưa vào bài ví dụ.
+This provides a sensible default for local development while still allowing CI to pass a meaningful channel. Never put credentials in properties that get printed to Enforcer logs; sensitive values should be managed via secret stores/CI controls and excluded from example lessons.
 
-### 5.3. requireFilesExist: kiểm tra file, không kiểm tra chất lượng file
+### 5.3. requireFilesExist: Checking File Existence, Not File Quality
 
 ```xml
 <requireFilesExist>
@@ -262,25 +262,25 @@ PASS rule property.
 </requireFilesExist>
 ```
 
-`requireFilesExist` kiểm tra đường dẫn file cần thiết có tồn tại hay không. Mặc định **mọi file** trong danh sách đều phải tồn tại; option `satisfyAny=true` có thể chấp nhận chỉ một file khi chính sách yêu cầu kiểu “A hoặc B”.
+`requireFilesExist` checks whether the required file path exists. By default **every file** in the list must exist; the `satisfyAny=true` option allows accepting just one file when a policy requires "A or B."
 
-**Đừng dùng `requireFilesExist` ở phase validate để bắt một file chỉ được sinh ở phase package** — file đó chưa có trong clean build. Rule có thể bị cấu hình sai dù pipeline bình thường hoàn toàn đúng. Với file generated, hãy đặt kiểm tra vào phase sau khi file được tạo hoặc chọn rule khác.
+**Do not use `requireFilesExist` in the `validate` phase to require a file that is only generated in the `package` phase** — that file does not exist yet during a clean build. The rule would be misconfigured even though the normal pipeline is completely valid. For generated files, place the check in a phase after the file is created or choose a different rule.
 
-Tệp có tồn tại **không bảo đảm nội dung hợp lệ**. Nếu cần kiểm tra checksum, nội dung quy định hoặc schema, xem các built-in rules `requireFileChecksum`/`requireTextFileChecksum` và các plugin chuyên dụng; một file Markdown rỗng cũng có thể vượt qua requireFilesExist.
+File existence **does not guarantee valid contents**. If you need to verify checksums, prescribed contents, or schemas, look at the built-in `requireFileChecksum`/`requireTextFileChecksum` rules and dedicated plugins; even an empty Markdown file can pass `requireFilesExist`.
 
-### 5.4. Những giá trị thay đổi theo environment
+### 5.4. Environment-Specific Values
 
-Một số policy không nên đặt `requireProperty` vào tất cả builds. Ví dụ chỉ production deploy mới yêu cầu:
-- mã môi trường deploy;
-- credentials cấp bởi secret manager;
-- URL artifact repository nội bộ;
+Some policies should not place `requireProperty` on every build. For example, only a production deployment requires:
+- deployment environment identifier;
+- credentials supplied by a secret manager;
+- internal artifact repository URL;
 - release approval ID.
 
-Nếu áp dụng những điều kiện này cho mọi local `mvn validate`, người phát triển không thể chạy unit test offline. Hãy tách **core build policy** khỏi **release/deploy policy** bằng Maven profiles, CI jobs hoặc rule level; nhưng không để một profile phát hành vô tình bị bỏ qua trên job chính thức.
+If you enforce these conditions on every local `mvn validate`, developers cannot run offline unit tests. Separate the **core build policy** from the **release/deploy policy** using Maven profiles, CI jobs, or rule levels, while ensuring that a release profile cannot be accidentally omitted on an official release job.
 
-## 6. bannedDependencies: loại artifact khỏi cây phụ thuộc
+## 6. bannedDependencies: Excluding Artifacts from the Dependency Tree
 
-### 6.1. Cấu hình cơ bản
+### 6.1. Basic Configuration
 
 ```xml
 <bannedDependencies>
@@ -292,19 +292,19 @@ Nếu áp dụng những điều kiện này cho mọi local `mvn validate`, ng�
 </bannedDependencies>
 ```
 
-Rule kiểm tra dependency graph và FAIL nếu artifact match `excludes`. `searchTransitive=true` (mặc định) kiểm cả dependency được kéo gián tiếp bởi các dependencies khác. Có thể đặt false khi chỉ muốn kiểm direct dependencies, nhưng như vậy sẽ **bỏ qua thư viện bị cấm nếu nó xuất hiện qua một tuyến transitive**.
+This rule inspects the dependency graph and FAILs if any artifact matches `excludes`. `searchTransitive=true` (the default) also checks dependencies pulled in indirectly by other dependencies. You can set it to `false` when you only want to check direct dependencies, but doing so will **miss a banned library if it enters via a transitive path**.
 
-**Lựa chọn `commons-codec:commons-codec` chỉ phục vụ thí nghiệm.** Không suy ra thư viện này hiện có CVE hoặc phải bị cấm ở mọi dự án. Trong thực tế, tổ chức nên định nghĩa denylist có lý do, scope và cách thay thế, đồng thời cập nhật theo policy/SCA.
+**The choice of `commons-codec:commons-codec` is strictly for demonstration.** Do not infer that this library currently has CVEs or must be banned in every project. In practice, an organization should define a denylist with documented rationale, scope, and approved alternatives, and maintain it alongside policy/SCA reviews.
 
-### 6.2. Tọa độ dùng trong bannedDependencies
+### 6.2. Coordinates Used in bannedDependencies
 
-Tài liệu 3.6.3 mô tả dạng:
+The 3.6.3 documentation describes the format:
 
 ```text
 groupId[:artifactId][:version][:type][:scope][:classifier]
 ```
 
-Có thể dùng wildcard trong từng phần. Ví dụ:
+Wildcards can be used in each segment. Example:
 
 ```xml
 <excludes>
@@ -313,24 +313,24 @@ Có thể dùng wildcard trong từng phần. Ví dụ:
 </excludes>
 ```
 
-**Lưu ý khác với Shade artifactSet:** Ở `bannedDependencies`, phần thứ ba là **version**, không phải type/classifier như trong Shade patterns. Một rule gõ nhầm định dạng có thể không cấm artifact dự định. Cần đối chiếu tài liệu của **chính rule** bạn dùng.
+**Note the difference from Shade `artifactSet`:** In `bannedDependencies`, the third segment is **version**, not type/classifier as in Shade patterns. A mistyped rule format can fail to ban the intended artifact. Always check the documentation for **the exact rule** you are using.
 
-Với version pattern:
-- `com.example:lib:1.2` trong Enforcer bannedDependencies có nghĩa cấm version **1.2 trở lên** theo cú pháp tài liệu rule, không đơn giản là đúng một version.
-- `com.example:lib:[1.2]` là ví dụ chỉ đúng **version 1.2**.
-- `com.example:lib:[1.2,2.0)` có thể dùng cho version interval.
+For version patterns:
+- `com.example:lib:1.2` in Enforcer `bannedDependencies` means banning version **1.2 and above** according to the rule's documented syntax, not simply that single exact version.
+- `com.example:lib:[1.2]` is an example matching only **version 1.2**.
+- `com.example:lib:[1.2,2.0)` can be used for a version interval.
 
-Tránh chính sách mơ hồ kiểu “chặn tất cả phiên bản cũ” mà thiếu cận phiên bản rõ.
+Avoid vague policies like "block all old versions" without clear version bounds.
 
-### 6.3. includes của bannedDependencies không phải whitelist của Maven dependencies
+### 6.3. `includes` in bannedDependencies Is Not a Maven Dependency Whitelist
 
-Trong rule `bannedDependencies`:
-- `excludes`: **tập bị cấm**.
-- `includes`: **ngoại lệ cho tập bị cấm**.
+In the `bannedDependencies` rule:
+- `excludes`: **the banned set**.
+- `includes`: **exceptions to the banned set**.
 
-Nếu artifact không match bất kỳ exclude nào, việc có tên ở includes **không bắt buộc** nó phải được dùng hoặc có mặt. Đây là behavior khác với Shade Plugin `artifactSet.includes` và một số plugin filters.
+If an artifact does not match any exclude, listing it in `includes` **does not require** it to be used or present. This differs from Shade Plugin's `artifactSet.includes` and certain other plugin filters.
 
-Ví dụ:
+Example:
 
 ```xml
 <bannedDependencies>
@@ -343,24 +343,24 @@ Ví dụ:
 </bannedDependencies>
 ```
 
-Khi policy chấp nhận `legacy-compat:2.0` như ngoại lệ, hãy ghi rõ lý do, thời hạn và test. Đừng mở rộng wildcard quá lớn hoặc dùng bao gồm để vô tình vô hiệu hóa toàn bộ excludes.
+When a policy allows `legacy-compat:2.0` as an exception, document the reason, expiration date, and tests. Do not use overly broad wildcards or includes that inadvertently disable the entire exclude list.
 
-### 6.4. BannedDependency rule không phải vulnerability scanner
+### 6.4. The bannedDependencies Rule Is Not a Vulnerability Scanner
 
-Enforcer kiểm tra **tọa độ và phiên bản theo pattern bạn cấu hình**. Nó không tự lấy một database CVE, phân tích license, xác minh provenance/SBOM hay xem thư viện có bị khai thác không. Với security supply chain, dùng thêm:
-- dependency scanning/SCA phù hợp;
-- SBOM generation và vulnerability monitoring;
+Enforcer checks **coordinates and versions against patterns you configure**. It does not fetch a CVE database, analyze licenses, verify provenance/SBOMs, or determine whether a library is exploitable. For supply-chain security, combine it with:
+- appropriate dependency scanning / SCA;
+- SBOM generation and vulnerability monitoring;
 - license compliance;
-- repository allowlist và checksum/signature verification;
-- review upgrades và dependency tree.
+- repository allowlists and checksum/signature verification;
+- upgrade and dependency tree reviews.
 
-Enforcer là một lớp **policy enforcement**, không phải hệ thống threat intelligence.
+Enforcer is a **policy enforcement** layer, not a threat intelligence system.
 
-## 7. dependencyConvergence và requireUpperBoundDeps khác nhau thế nào?
+## 7. How Do dependencyConvergence and requireUpperBoundDeps Differ?
 
-### 7.1. Dependency convergence
+### 7.1. Dependency Convergence
 
-Giả sử graph có:
+Suppose the graph contains:
 
 ```text
 your-app
@@ -368,67 +368,67 @@ your-app
   └── library-B -> common-lib:2.0
 ```
 
-`dependencyConvergence` muốn các tuyến phụ thuộc cùng dùng một version của artifact, không chỉ chấp nhận phiên bản Maven chọn cuối cùng khi các nhánh còn bất đồng. Nếu dependency mediation/management chưa làm graph hội tụ, rule có thể fail.
+`dependencyConvergence` requires all dependency paths to agree on the same version of an artifact, rather than simply accepting whatever final version Maven selects while branches still disagree. If dependency mediation/management has not made the graph converge, the rule can fail.
 
-Cấu hình ví dụ:
+Example configuration:
 
 ```xml
 <dependencyConvergence/>
 ```
 
-Nên thêm rule này khi team muốn kiểm soát transitive version disagreement chặt chẽ, nhưng phải xử lý version alignment qua `dependencyManagement` hoặc nâng dependencies. Không vô hiệu hóa rule bằng một ignore list khổng lồ chỉ để build xanh.
+Add this rule when the team wants strict control over transitive version disagreements, and resolve mismatches through `dependencyManagement` or upgrading dependencies. Do not disable the rule with a giant ignore list just to keep the build green.
 
-### 7.2. Upper bound dependencies
+### 7.2. Upper Bound Dependencies
 
-`requireUpperBoundDeps` kiểm tra dependency version được giải quyết **không thấp hơn version cao nhất được yêu cầu trong các tuyến transitive liên quan**.
+`requireUpperBoundDeps` checks that the resolved dependency version is **not lower than the highest version requested along any relevant transitive path**.
 
-Ví dụ:
-- Library A yêu cầu common-lib 1.0.
-- Library B yêu cầu common-lib 2.0.
-- Maven thực tế chọn common-lib 1.0 vì nearest-wins.
-- Upper-bound rule FAIL vì version được chọn thấp hơn 2.0.
+Example:
+- Library A requires `common-lib` 1.0.
+- Library B requires `common-lib` 2.0.
+- Maven actually selects `common-lib` 1.0 because of nearest-wins.
+- The upper-bound rule FAILs because the selected version is lower than 2.0.
 
-Nếu Maven chọn common-lib 2.0, upper-bound requirement có thể PASS **ngay khi những tuyến khai báo vẫn không giống nhau**; policy convergence vẫn có thể yêu cầu kiểm tra thêm. Đây là điểm khác biệt giữa hai rule.
+If Maven selects `common-lib` 2.0, the upper-bound requirement can PASS **even when the declared paths still disagree**; a convergence policy may still require further alignment. That is the distinction between the two rules.
 
-Cấu hình:
+Configuration:
 
 ```xml
 <requireUpperBoundDeps/>
 ```
 
-Tài liệu built-in rule nói `excludedScopes` mặc định gồm `test` và `provided`. Nếu team cần kiểm tra cả các scope này, hãy cấu hình phù hợp. Ngược lại, `dependencyConvergence` có những tùy chọn khác; đừng copy thẳng mọi excludes và mặc định chúng có cùng ý nghĩa.
+The built-in rule documentation states that `excludedScopes` defaults to `test` and `provided`. If the team needs to check those scopes as well, configure them accordingly. Conversely, `dependencyConvergence` has different options; do not copy all excludes directly and assume they share identical semantics.
 
-### 7.3. Quy tắc nào phù hợp?
+### 7.3. Which Rule Fits Best?
 
-- **requireUpperBoundDeps:** hợp lý khi muốn tránh tình trạng phiên bản thực dùng **thấp hơn** yêu cầu của dependency khác.
-- **dependencyConvergence:** hợp lý khi muốn **mọi tuyến** cùng một version để giảm mơ hồ và nâng độ nhất quán.
-- **bannedDependencies:** loại phiên bản/artifact không được phép do policy.
-- **Maven dependencyManagement/BOM:** công cụ **điều phối version**; các rule chủ yếu **kiểm tra** quyết định đó.
+- **requireUpperBoundDeps:** appropriate when you want to prevent the resolved version from being **lower** than what another dependency requires.
+- **dependencyConvergence:** appropriate when you want **all paths** to use the exact same version to reduce ambiguity and improve consistency.
+- **bannedDependencies:** removes disallowed versions/artifacts per policy.
+- **Maven `dependencyManagement`/BOM:** the mechanism that **controls version selection**; the rules primarily **verify** that decision.
 
-Kết hợp phải có lý do, nhất là với những graph lớn có nhiều versions hợp lệ. Khi rule fail, hãy đọc cả dependency paths trong báo cáo thay vì chỉ chèn một exclusion ngẫu nhiên.
+Combine them with clear justification, especially in large graphs with multiple valid versions. When a rule fails, inspect all dependency paths in the report rather than blindly inserting an exclusion.
 
-## 8. Những built-in rules hữu ích khác
+## 8. Other Useful Built-In Rules
 
-| Rule | Điều kiện được kiểm soát | Dùng khi nào? |
+| Rule | Condition Controlled | When to Use? |
 | --- | --- | --- |
-| `requirePluginVersions` | Plugins cần có version kiểm soát | Muốn build tái lập giữa Maven runtimes |
-| `banDuplicatePomDependencyVersions` | Tránh khai báo dependency trùng trong POM | Chống sai sót model maintenance |
-| `requireReleaseVersion` | Project không phải SNAPSHOT | Release pipeline |
-| `requireReleaseDeps` | Dependencies không chứa SNAPSHOT theo options | Release pipeline |
-| `requireSameVersions` | Một nhóm dependencies/plugins đồng phiên bản | Align các plugin của cùng hệ sinh thái |
-| `requireNoRepositories` | Kiểm soát repositories trong POM | Doanh nghiệp dùng settings/mirror tập trung |
-| `bannedRepositories` | Chặn repository URL không được cho phép | Supply-chain policy |
-| `requireProfileIdsExist` | Profile được chỉ định trên CLI thực sự tồn tại | Tránh typo profile bị bỏ qua |
-| `requireActiveProfile` | Một profile cần thiết đang active | Một số job dùng policy dựa trên profile |
-| `requireEnvironmentVariable` | Có biến môi trường bắt buộc | Jobs triển khai cần environment flag |
-| `reactorModuleConvergence` | Một số best practices cho reactor nhiều module | Monorepo có nhiều parent/modules |
-| `requireJavaVendor` | JDK vendor hợp lệ | Khi sản phẩm có chứng nhận theo vendor |
+| `requirePluginVersions` | Plugins must have controlled versions | When reproducible builds across Maven runtimes are desired |
+| `banDuplicatePomDependencyVersions` | Avoid duplicate dependency declarations in a POM | Prevent model maintenance mistakes |
+| `requireReleaseVersion` | Project is not a SNAPSHOT | Release pipeline |
+| `requireReleaseDeps` | Dependencies contain no SNAPSHOTs per options | Release pipeline |
+| `requireSameVersions` | A group of dependencies/plugins share the same version | Align plugins from the same ecosystem |
+| `requireNoRepositories` | Control repositories declared in POM | Enterprises using centralized settings/mirrors |
+| `bannedRepositories` | Block disallowed repository URLs | Supply-chain policy |
+| `requireProfileIdsExist` | Profiles specified on CLI actually exist | Prevent silent typos in profile names |
+| `requireActiveProfile` | A required profile is active | Jobs relying on profile-based policies |
+| `requireEnvironmentVariable` | Required environment variable exists | Deployment jobs requiring an environment flag |
+| `reactorModuleConvergence` | Best practices for multi-module reactors | Monorepos with multiple parents/modules |
+| `requireJavaVendor` | Valid JDK vendor | When a product is certified for a specific vendor |
 
-### 8.1. requirePluginVersions không giống pin Maven version
+### 8.1. requirePluginVersions Is Not the Same as Pinning the Maven Version
 
-Khi dùng `requirePluginVersions`, nó kiểm tra versions của plugins trong `<plugins>`, `<pluginManagement>` và parents, tùy cấu hình. Mặc định `banMavenDefaults=true` có thể bắt bạn khai báo **cả những lifecycle plugins** mà Maven có default từ super POM/lifecycle. Vì vậy với một project mẫu đơn giản, bật rule này ngay với default có thể tạo thêm vi phạm không liên quan bài học.
+When using `requirePluginVersions`, it checks the versions of plugins in `<plugins>`, `<pluginManagement>`, and parent POMs, depending on configuration. By default `banMavenDefaults=true` can require you to declare **even lifecycle plugins** that Maven provides defaults for via the super POM/lifecycle. Consequently, on a simple sample project, enabling this rule with defaults may surface extra violations unrelated to the current lesson.
 
-Cấu hình nhẹ hơn:
+A lighter configuration:
 
 ```xml
 <requirePluginVersions>
@@ -439,11 +439,11 @@ Cấu hình nhẹ hơn:
 </requirePluginVersions>
 ```
 
-Đây là **fragment bổ sung**, không nằm trong POM runnable chính. `banMavenDefaults=false` cho phép một số plugin defaults từ Maven/lifecycle; nếu tổ chức muốn reproducibility nghiêm ngặt, có thể giữ true và khai báo versions đầy đủ. Cần hiểu khác biệt giữa một **plugin declaration** và plugin được lifecycle mapping chọn gián tiếp.
+This is an **optional supplemental fragment**, not part of the main runnable POM. `banMavenDefaults=false` permits certain default plugin versions from Maven/lifecycle; if an organization requires strict reproducibility, keep it `true` and declare all versions explicitly. Understand the difference between an explicit **plugin declaration** and a plugin selected indirectly via lifecycle mapping.
 
-### 8.2. requireReleaseVersion và requireReleaseDeps
+### 8.2. requireReleaseVersion and requireReleaseDeps
 
-Hai rule không giống nhau:
+These two rules are not the same:
 
 ```xml
 <requireReleaseVersion/>
@@ -452,12 +452,12 @@ Hai rule không giống nhau:
 </requireReleaseDeps>
 ```
 
-- `requireReleaseVersion`: project hiện tại không được có version `*-SNAPSHOT`; default cũng có thể kiểm parent snapshot theo option.
-- `requireReleaseDeps`: dependency graph không được có SNAPSHOT dependencies; mặc định search transitive true. Có option `onlyWhenRelease` để chỉ áp dụng khi project version là release.
+- `requireReleaseVersion`: the current project must not have a `*-SNAPSHOT` version; by default it can also check parent snapshots depending on options.
+- `requireReleaseDeps`: the dependency graph must not contain SNAPSHOT dependencies; `searchTransitive` defaults to `true`. There is an `onlyWhenRelease` option to apply it only when the project version is a release.
 
-**Quan trọng:** project demo có version `1.0.0-SNAPSHOT`. Nếu thêm `requireReleaseVersion` vào core policy của POM runnable, baseline `mvn validate` sẽ FAIL theo đúng thiết kế. Vì thế phần chính không đặt release-only checks; chúng thuộc release profile/job khác.
+**Important:** The demo project has version `1.0.0-SNAPSHOT`. If you add `requireReleaseVersion` to the core policy of the runnable POM, the baseline `mvn validate` will FAIL as designed. That is why the main section omits release-only checks; they belong in a separate release profile/job.
 
-Nếu cần release profile minh họa:
+If an illustrative release profile is needed:
 
 ```xml
 <profiles>
@@ -493,17 +493,17 @@ Nếu cần release profile minh họa:
 </profiles>
 ```
 
-Đây là **đoạn bổ sung đặt trong `<project>`**, không phải một POM hoàn chỉnh. Khi thêm vào POM main, phải đảm bảo execution IDs và plugin configuration không bị merge theo cách vô tình chạy cả bộ core rules hai lần. Hãy đọc effective POM để thấy thực tế. Chạy `mvn -Prelease-policy verify` với project version SNAPSHOT **được kỳ vọng thất bại**, đúng vì version chưa phải release. Không tự đổi version chỉ để pass rồi gọi đó là sản phẩm sẵn sàng phát hành: CI còn phải kiểm tra tests, artifacts và release permissions.
+This is an **additional snippet placed inside `<project>`**, not a complete POM. When adding it to the main POM, make sure execution IDs and plugin configurations do not merge in a way that accidentally runs the core rules twice. Inspect the effective POM to see the actual result. Running `mvn -Prelease-policy verify` on a SNAPSHOT project version **is expected to fail**, precisely because the version is not a release yet. Never change the version solely to pass and then call the artifact ready for release: CI must still check tests, artifacts, and release permissions.
 
-### 8.3. EnforceBytecodeVersion: checks khác requireJavaVersion
+### 8.3. EnforceBytecodeVersion: Checks Different from requireJavaVersion
 
-Enforcer 3.6.3 đưa thêm rule kiểm tra bytecode version của dependencies. Điều này giải quyết lớp rủi ro khác với `requireJavaVersion` (JDK chạy Maven) và `maven.compiler.release` (bytecode của code project). Khi áp dụng, đọc docs phiên bản 3.6.3 để thiết lập bytecode target/ignored artifacts phù hợp.
+Enforcer 3.6.3 includes rules to check the bytecode version of dependencies. This addresses a different risk class from `requireJavaVersion` (the JDK running Maven) and `maven.compiler.release` (the project's own compiled bytecode). When applying it, read the 3.6.3 documentation to configure the appropriate bytecode target and ignored artifacts.
 
-Trong ví dụ đơn giản có Java 17/JUnit 5, không thêm rule bytecode để tránh tạo điều kiện ngầm về versions của transitive dependencies. Khi sản phẩm bắt buộc chạy trên JRE 17 nhưng được build trên JDK mới hơn, kiểm tra bytecode dependency là một phần đáng cân nhắc.
+In the simple Java 17/JUnit 5 example, the bytecode rule is omitted to avoid imposing implicit constraints on transitive dependency versions. When an application must run on JRE 17 while being built on a newer JDK, dependency bytecode checking is well worth considering.
 
-## 9. Ví dụ Maven 3.9 / Java 17 hoàn chỉnh: chính sách chấp nhận build
+## 9. Complete Maven 3.9 / Java 17 Example: Build Acceptance Policy
 
-### 9.1. Cấu trúc thư mục
+### 9.1. Directory Structure
 
 ```text
 enforcer-policy-lab/
@@ -517,9 +517,9 @@ enforcer-policy-lab/
         └── java/com/example/quality/AppTest.java
 ```
 
-Project là JAR Java thuần, không cần Spring Boot, Docker, database hay dịch vụ ngoài. Test dùng JUnit Jupiter. Tệp policy là nguồn dữ liệu bắt buộc cho rule `requireFilesExist`; việc thiếu file này làm `validate` FAIL.
+The project is a plain Java JAR, requiring no Spring Boot, Docker, database, or external services. Tests use JUnit Jupiter. The policy file is a required input for the `requireFilesExist` rule; missing this file causes `validate` to FAIL.
 
-### 9.2. `pom.xml` đầy đủ
+### 9.2. Complete `pom.xml`
 
 ```xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -622,24 +622,24 @@ Project là JAR Java thuần, không cần Spring Boot, Docker, database hay d�
 </project>
 ```
 
-**Tại sao POM hợp lệ và có thể chạy?**
+**Why is this POM valid and runnable?**
 
-1. `groupId/artifactId/version/packaging` hợp lệ cho Maven JAR project.
-2. `maven.compiler.release=17` yêu cầu compiler mục tiêu Java 17; JDK chạy Maven phải từ Java 17 để rule PASS.
-3. JUnit Jupiter ở `scope=test`, còn code ứng dụng không cần dependency production.
-4. Maven Compiler, Surefire, JAR plugins đều có versions được ghim.
-5. Enforcer **3.6.3** có execution bind `enforce` vào phase `validate`. Do đó `mvn validate`, `mvn test` hoặc `mvn verify` đều phải vượt cổng này.
-6. `<fail>true</fail>` giữ việc vi phạm rule ở mức ERROR làm Maven thất bại.
-7. `<failFast>false</failFast>` cho phép plugin thu thập nhiều rule violations trong một lần chạy thay vì chỉ dừng ở rule đầu.
-8. `<failIfNoRules>true</failIfNoRules>` ngăn build giả xanh nếu vô tình xóa toàn bộ rules khỏi execution.
-9. `requireFilesExist` trỏ tới file trong chính project, không phụ thuộc thư mục shell hiện tại theo path tương đối.
-10. Rule cấm Commons Codec nhưng dependency hiện có chỉ JUnit Jupiter; project không dùng Codec trong code, nên baseline không vi phạm.
-11. Cấu hình đặt ở plugin level, có thể tái sử dụng khi gọi goal trực tiếp cùng Maven project.
-12. `quality.channel=dev` chỉ là giá trị mặc định của bài, không phải bằng chứng qua kiểm soát release thật.
+1. `groupId/artifactId/version/packaging` are valid for a Maven JAR project.
+2. `maven.compiler.release=17` tells the compiler to target Java 17; the JDK running Maven must be Java 17+ for the rule to PASS.
+3. JUnit Jupiter is in `scope=test`, and the application code needs no production dependencies.
+4. Maven Compiler, Surefire, and JAR plugins all have pinned versions.
+5. Enforcer **3.6.3** has an execution binding `enforce` to the `validate` phase. Therefore `mvn validate`, `mvn test`, or `mvn verify` must all pass this gate.
+6. `<fail>true</fail>` keeps rule violations at ERROR level, failing the Maven build.
+7. `<failFast>false</failFast>` allows the plugin to collect multiple rule violations in a single run instead of stopping at the first failure.
+8. `<failIfNoRules>true</failIfNoRules>` prevents false-green builds if all rules are accidentally removed from the execution.
+9. `requireFilesExist` points to a file inside the project itself, independent of the shell's current working directory via relative paths.
+10. The rule bans Commons Codec, while the only declared dependency is JUnit Jupiter; the project does not use Codec in code, so the baseline has no violation.
+11. The configuration is placed at the plugin level so it can be reused when invoking the goal directly on the same Maven project.
+12. `quality.channel=dev` is merely the lesson's default value, not evidence of passing real release controls.
 
 ### 9.3. `policy/BUILD-POLICY.md`
 
-Tạo file:
+Create the file:
 
 ```markdown
 # Build acceptance policy
@@ -654,9 +654,9 @@ The default build must satisfy these conditions:
 - A successful release requires additional testing and approval gates.
 ```
 
-Đây là file thật phải tạo cùng project, không phải chỉ một tên trong POM. Trong dự án lớn, có thể đưa các thông tin build policy vào tài liệu version-controlled; nên review thay đổi file và POM cùng nhau vì Enforcer chỉ kiểm tra sự **tồn tại**, không tự so sánh hai danh sách này.
+This is a real file that must be created alongside the project, not just a name in the POM. In larger projects, build policy details can be kept in version-controlled documentation; changes to the file and the POM should be reviewed together because Enforcer only checks **existence**, and does not automatically compare the two lists.
 
-Nếu file bị xóa hoặc đổi tên, `mvn validate` FAIL ngay cả khi Java source không đổi.
+If the file is deleted or renamed, `mvn validate` FAILs even when the Java source is unchanged.
 
 ### 9.4. `src/main/java/com/example/quality/App.java`
 
@@ -680,7 +680,7 @@ public final class App {
 }
 ```
 
-Code sử dụng `String.isBlank()` và `String.strip()` có trong Java 17. Không có filesystem, HTTP, thời gian hoặc biến môi trường nên stdout là cố định. Đây là source ứng dụng thật, biên dịch được độc lập bằng Java 17; Enforcer chỉ quyết định build có được phép đi tới compiler hay không.
+The code uses `String.isBlank()` and `String.strip()`, which are available in Java 17. It has no filesystem, HTTP, clock, or environment variable dependencies, so stdout is deterministic. This is real application source code, independently compilable with Java 17; Enforcer only decides whether the build is permitted to reach the compiler.
 
 ### 9.5. `src/test/java/com/example/quality/AppTest.java`
 
@@ -704,15 +704,15 @@ final class AppTest {
 }
 ```
 
-Surefire Plugin 3.5.2 hỗ trợ JUnit Jupiter; class có hậu tố `Test` được phát hiện theo convention. Hai test methods không phụ thuộc network hoặc resource khác. Chúng giúp phân biệt hai cổng:
-- `validate` kiểm tra Enforcer conditions.
-- `test` kiểm tra business logic.
+Surefire Plugin 3.5.2 supports JUnit Jupiter; classes with the `Test` suffix are discovered by convention. Neither test method depends on network or external resources. They help distinguish the two gates:
+- `validate` checks Enforcer conditions.
+- `test` checks business logic.
 
-Chạy `mvn validate` không chạy hai test này; chạy `mvn test` hoặc `mvn verify` sẽ chạy.
+Running `mvn validate` does not run these two tests; running `mvn test` or `mvn verify` runs them.
 
-### 9.6. Baseline: kiểm tra environment rồi build
+### 9.6. Baseline: Check the Environment Then Build
 
-Tại thư mục `enforcer-policy-lab`:
+In the `enforcer-policy-lab` directory:
 
 ```bash
 mvn -version
@@ -721,14 +721,14 @@ mvn validate
 mvn clean verify
 ```
 
-Với Maven 3.9.x, Maven chạy bằng JDK 17+, file policy tồn tại, `quality.channel=dev` và chưa có Commons Codec trong graph:
-- Enforcer rules PASS ở `validate`.
-- Java code được compile.
-- Surefire chạy **2 tests**, **0 failures/errors/skipped**.
-- JAR được tạo tại `target/enforcer-policy-lab-1.0.0-SNAPSHOT.jar`.
-- Maven kết thúc `BUILD SUCCESS` khi không có lỗi khác.
+With Maven 3.9.x, Maven running on JDK 17+, the policy file present, `quality.channel=dev`, and no Commons Codec in the graph:
+- Enforcer rules PASS at `validate`.
+- Java code is compiled.
+- Surefire runs **2 tests**, **0 failures/errors/skipped**.
+- The JAR is created at `target/enforcer-policy-lab-1.0.0-SNAPSHOT.jar`.
+- Maven finishes with `BUILD SUCCESS` when no other errors occur.
 
-Dạng tóm tắt mong đợi (không phải toàn bộ Maven console):
+Expected summary shape (not the full Maven console output):
 
 ```text
 Enforcer: all configured ERROR rules passed
@@ -736,69 +736,69 @@ Surefire: Tests run: 2, Failures: 0, Errors: 0, Skipped: 0
 BUILD SUCCESS
 ```
 
-Dòng Enforcer phía trên là **diễn giải**, không đảm bảo được Maven in nguyên văn vì format và logging của goal có thể khác giữa môi trường. Trong log thật, kiểm tra execution ID `enforce-build-policy` và thông tin rules.
+The Enforcer line above is **paraphrased**, not guaranteed to be printed verbatim by Maven since goal formatting and logging can vary across environments. In real logs, inspect the execution ID `enforce-build-policy` and rule output.
 
-### 9.7. Chạy code sau khi build
+### 9.7. Running the Code After Building
 
 ```bash
 java -cp target/classes com.example.quality.App
 ```
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ```text
 Hello, Maven
 ```
 
-Không dùng `java -jar target/enforcer-policy-lab-1.0.0-SNAPSHOT.jar` để mong chạy entry point: POM không khai báo manifest `Main-Class`. Dùng `java -cp` như trên. Kết quả cho biết code chạy đúng, **không phải tự nó chứng minh Maven/Java policy**; phần đó đã được Enforcer xác nhận trong build.
+Do not use `java -jar target/enforcer-policy-lab-1.0.0-SNAPSHOT.jar` expecting to run an entry point: the POM does not declare a `Main-Class` manifest entry. Use `java -cp` as shown above. The output shows that the code runs correctly, **not by itself proving the Maven/Java policy**; that part was verified by Enforcer during the build.
 
-### 9.8. Test nhanh chỉ cổng chất lượng
+### 9.8. Quick Test of Only the Quality Gate
 
 ```bash
 mvn validate
 ```
 
-Đây là lệnh ít bước hơn `mvn verify`, hữu ích để kiểm tra các rule sớm trước các job build dài. Nó vẫn có thể cần resolve plugin/dependencies và không nhất thiết chạy được offline nếu repository/cache chưa đủ. `mvn validate` PASS chỉ có nghĩa **những rule được bind vào validate** PASS, không có nghĩa Java code đã được compile hay tests đã chạy.
+This command executes fewer steps than `mvn verify`, making it useful for checking rules early before long build jobs. It may still need to resolve plugins/dependencies and will not necessarily run offline if the repository/cache is incomplete. A `mvn validate` PASS only means **the rules bound to `validate` passed**, not that Java code compiled or tests ran.
 
-## 10. Bốn thí nghiệm vi phạm và cách sửa đúng
+## 10. Four Violation Experiments and Proper Fixes
 
-Mỗi thí nghiệm dưới đây là **một thay đổi có chủ đích**, không thuộc POM hoàn chỉnh sau cùng. Thực hiện riêng từng thí nghiệm, quan sát lỗi rồi **khôi phục** trạng thái baseline trước khi chuyển sang thí nghiệm kế tiếp.
+Each experiment below is **an intentional modification**, not part of the final clean POM. Perform each experiment individually, observe the failure, and **restore** the baseline state before moving on to the next one.
 
-### 10.1. Sai property: quality.channel=nightly
+### 10.1. Wrong Property: quality.channel=nightly
 
 ```bash
 mvn -Dquality.channel=nightly validate
 ```
 
-Vì regex chỉ nhận `dev|ci|release`, Enforcer `requireProperty` FAIL và Maven trả mã lỗi. Một thông báo có thể nhắc:
+Because the regex only accepts `dev|ci|release`, Enforcer `requireProperty` FAILs and Maven returns a nonzero exit code. A message such as this may appear:
 
 ```text
 Allowed: dev, ci, release.
 ```
 
-Đây là thông điệp `regexMessage` do POM khai báo, không đảm bảo toàn bộ log có đúng một dòng như vậy. **Cách sửa** không phải tắt Enforcer mà là dùng channel đúng:
+This is the `regexMessage` declared in the POM, not a guarantee that the entire log consists of that exact line. **The fix** is not to disable Enforcer, but to pass a valid channel:
 
 ```bash
 mvn -Dquality.channel=ci validate
 ```
 
-Nếu chính sách thực tế cho phép `nightly`, hãy cập nhật regex và tài liệu policy qua code review, rồi xác minh CI các channel khác vẫn đúng.
+If real policy actually permits `nightly`, update the regex and policy documentation through code review, then verify that CI behavior for the other channels remains correct.
 
-### 10.2. Thiếu file policy
+### 10.2. Missing Policy File
 
-Tạm thời đổi tên hoặc di chuyển `policy/BUILD-POLICY.md` ra khỏi đường dẫn được yêu cầu (lưu ý khôi phục ngay sau thử nghiệm). Chạy:
+Temporarily rename or move `policy/BUILD-POLICY.md` out of the required path (be sure to restore it immediately after testing). Run:
 
 ```bash
 mvn validate
 ```
 
-`requireFilesExist` FAIL vì file không còn tồn tại. Cách khắc phục là **khôi phục file đúng vị trí** hoặc thay đổi policy có phê duyệt; không tạo file rỗng để đánh lừa một quy định vốn yêu cầu nội dung thực tế.
+`requireFilesExist` FAILs because the file no longer exists. The fix is to **restore the file to its proper path** or change the policy with approval; do not create an empty dummy file to bypass a requirement that actually expects real content.
 
-Nếu file thực sự chỉ được tạo tại phase sau, thì yêu cầu `requireFilesExist` trong validate là thiết kế sai. Phải đổi phase hoặc cách tạo file; không disable toàn bộ cổng chất lượng.
+If the file is genuinely generated only in a later phase, then requiring `requireFilesExist` during `validate` is a design mistake. Change the phase or how the file is generated; do not disable the entire quality gate.
 
-### 10.3. Dependency bị cấm được thêm vào POM
+### 10.3. Adding a Banned Dependency to the POM
 
-Tạm thêm vào `<dependencies>`:
+Temporarily add to `<dependencies>`:
 
 ```xml
 <dependency>
@@ -808,64 +808,64 @@ Tạm thêm vào `<dependencies>`:
 </dependency>
 ```
 
-Chạy:
+Run:
 
 ```bash
 mvn validate
 ```
 
-`bannedDependencies` dự kiến FAIL vì GAV match `commons-codec:commons-codec`. Nếu lỗi mạng hoặc repository xảy ra trước, đó không phải bằng chứng Enforcer đã kiểm tra rule; hãy đảm bảo dependency resolve thành công mới kết luận.
+`bannedDependencies` is expected to FAIL because the GAV matches `commons-codec:commons-codec`. If a network or repository error occurs beforehand, that is not evidence that Enforcer checked the rule; make sure dependency resolution succeeds before drawing conclusions.
 
-**Cách sửa cho bài demo:** xóa dependency vừa thêm. Với project thật, trước tiên xác minh vì sao artifact cần thiết, có alternative được phép không và denylist có đang quá rộng không. Không nên đổi artifactId giả, loại transitive tùy tiện hoặc tắt rule chỉ để build xanh.
+**Fix for the demo:** remove the dependency you just added. For a real project, first verify why the artifact is needed, whether an approved alternative exists, and whether the denylist is overly broad. Do not spoof an `artifactId`, arbitrarily exclude transitive dependencies, or disable the rule just to turn the build green.
 
-### 10.4. Maven hoặc JDK ngoài phạm vi
+### 10.4. Maven or JDK Out of Range
 
-Nếu `mvn -version` đang dùng Maven 3.8.8 hoặc Maven 4, rule `requireMavenVersion [3.9.0,4.0.0)` sẽ không chấp nhận. Nếu Maven chạy bằng JDK 11, `requireJavaVersion [17,)` không chấp nhận.
+If `mvn -version` shows Maven 3.8.8 or Maven 4, `requireMavenVersion [3.9.0,4.0.0)` rejects it. If Maven runs on JDK 11, `requireJavaVersion [17,)` rejects it.
 
-**Không giả lập JDK thật bằng `-Djava.version=17`**. Rule kiểm tra runtime mà Maven dùng; thay đổi một project property không làm đổi JVM đang chạy. Khắc phục bằng:
-- Maven Wrapper chỉ tới Maven distribution được hỗ trợ, hoặc cài Maven phù hợp;
-- cấu hình `JAVA_HOME`/toolchain/CI image đúng JDK;
-- chạy `mvn -version` lại để xác minh.
+**Do not spoof the real JDK with `-Djava.version=17`.** The rule checks the runtime Maven uses; overriding a project property does not change the running JVM. Fix this by:
+- using a Maven Wrapper pointing to a supported Maven distribution, or installing a compatible Maven version;
+- configuring `JAVA_HOME`/toolchain/CI image with the right JDK;
+- running `mvn -version` again to verify.
 
-Hãy nhớ có thể Maven/plugin fail ở bootstrap trước khi Enforcer kiểm tra nếu runtime quá cũ. Trường hợp đó vẫn là build không đạt, nhưng chẩn đoán cần nhìn lỗi gốc.
+Keep in mind that Maven/plugins may fail during bootstrap before Enforcer even runs if the runtime is too old. That is still a failed build, but diagnosis must inspect the root error.
 
-## 11. fail, failFast, WARN, skip và failIfNoRules
+## 11. fail, failFast, WARN, skip, and failIfNoRules
 
-### 11.1. fail=true: có vi phạm ERROR thì build fail
+### 11.1. fail=true: ERROR Violations Fail the Build
 
 ```xml
 <fail>true</fail>
 ```
 
-Đây là default của goal 3.6.3. Khi ít nhất một rule ở level ERROR không đạt, Enforcer báo error và Maven build FAIL. Đây là lựa chọn cho **policy bắt buộc**.
+This is the default in goal 3.6.3. When at least one ERROR-level rule fails, Enforcer reports an error and the Maven build FAILs. This is the right setting for **mandatory policies**.
 
-Có thể truyền:
+You can pass:
 
 ```bash
 mvn -Denforcer.fail=false validate
 ```
 
-Tham số này khiến violations được ghi ở mức cảnh báo thay vì làm build fail theo behavior plugin. **Đây là một override để chẩn đoán**, không nên mặc định cho release CI, vì khiến chính sách không còn chặn artifact.
+This parameter causes violations to be logged as warnings instead of failing the build according to plugin behavior. **This is a diagnostic override**, not something to default in release CI, because it prevents the policy from blocking artifacts.
 
-### 11.2. failFast=false: báo nhiều lỗi cùng lúc
+### 11.2. failFast=false: Report Multiple Errors at Once
 
 ```xml
 <failFast>false</failFast>
 ```
 
-Lựa chọn này cho Enforcer chạy thêm rules để thu thập nhiều vi phạm trong một lần execute, giúp developer sửa nhiều lỗi. Nếu `failFast=true`, plugin dừng sau rule đầu tiên không PASS. Đừng nhầm `failFast` với Maven Reactor option `--fail-fast/-ff`; hai tham số tác động hai tầng khác nhau.
+This option tells Enforcer to continue running remaining rules to collect multiple violations in a single execution, helping developers fix several issues at once. If `failFast=true`, the plugin stops after the first rule that does not PASS. Do not confuse Enforcer's `failFast` with the Maven Reactor option `--fail-fast`/`-ff`; the two parameters operate at different levels.
 
-Ví dụ:
+Example:
 
 ```bash
 mvn -Denforcer.failFast=true validate
 ```
 
-Có thể hữu ích để khoanh vùng, nhưng không làm một rule xấu trở thành tốt.
+This can be useful for isolating issues, though it does not turn a bad rule into a good one.
 
-### 11.3. level=WARN chỉ áp dụng cho rule đó
+### 11.3. level=WARN Applies Only to That Rule
 
-Từng rule có thể đặt:
+Individual rules can set:
 
 ```xml
 <requirePluginVersions>
@@ -874,35 +874,35 @@ Từng rule có thể đặt:
 </requirePluginVersions>
 ```
 
-Ở mức WARN, vi phạm rule này cảnh báo, **không làm build fail**, trong khi những rule khác mặc định ERROR vẫn chặn build. Đây là cách rollout rule mới theo giai đoạn: đo mức độ vi phạm trước, sau đó chuyển sang ERROR khi team đã chuẩn bị.
+At WARN level, violating this rule logs a warning **without failing the build**, while other rules defaulting to ERROR still block the build. This enables phased rule rollout: measure violation volume first, then promote to ERROR once the team is ready.
 
-**Không nhầm `level=WARN` với `fail=false`:** `WARN` điều chỉnh mức một rule, còn `fail=false` điều chỉnh behavior của goal cho violations theo tham số plugin.
+**Do not confuse `level=WARN` with `fail=false`:** `WARN` adjusts the severity of a single rule, whereas `fail=false` alters the goal's behavior for violations across the plugin parameter.
 
-### 11.4. skip và các rủi ro bảo vệ CI
+### 11.4. skip and CI Protection Risks
 
 ```bash
 mvn -Denforcer.skip=true verify
 ```
 
-`enforcer.skip` điều khiển bỏ qua toàn bộ Enforcer checks trong goal; build có thể tiếp tục tới compile/test/package mà **không xác nhận policy**. Trong CI quan trọng, phải quản lý ai được truyền flags, kiểm tra command line và không dùng skip như một cách chữa lâu dài.
+`enforcer.skip` controls skipping all Enforcer checks in the goal; the build can proceed to compile/test/package **without verifying policies**. In critical CI pipelines, control who can pass flags, inspect the command line, and never use skip as a permanent workaround.
 
 ```xml
 <failIfNoRules>true</failIfNoRules>
 ```
 
-Mặc định là true từ Enforcer 3.2.0: nếu không còn rule nào được chọn/cấu hình, goal sẽ fail. Điều này giúp tránh sai sót khi refactor POM khiến Enforcer chạy nhưng chẳng kiểm tra gì. Tuy vậy nếu `enforcer.skip=true` được truyền, chính sách vẫn có thể bị bỏ qua; `failIfNoRules` không phải một cơ chế chống mọi bypass.
+This defaults to `true` since Enforcer 3.2.0: if no rules are selected/configured, the goal fails. This prevents mistakes during POM refactoring where Enforcer runs without checking anything. However, if `enforcer.skip=true` is passed, the policy can still be bypassed; `failIfNoRules` is not a defense against every bypass.
 
-### 11.5. Chọn rule theo ID hoặc tên
+### 11.5. Selecting Rules by ID or Name
 
-Enforcer 3.6.3 hỗ trợ user properties `enforcer.rules` (rulesToExecute) và `enforcer.skipRules` (rulesToSkip), cho phép kiểm tra/loại các rules theo danh sách matching. Các rules có thể có `ruleName` để phân biệt cấu hình khi cần. Đây là cơ chế hữu ích để debug một rule cụ thể, nhưng **không nên cho một release job tùy ý bỏ nhóm policy bắt buộc**.
+Enforcer 3.6.3 supports user properties `enforcer.rules` (`rulesToExecute`) and `enforcer.skipRules` (`rulesToSkip`), allowing rules to be filtered or excluded by matching names. Rules can define `ruleName` to distinguish configurations when needed. This is a helpful mechanism for debugging a specific rule, but **a release job should not arbitrarily skip mandatory policy groups**.
 
-Đừng sử dụng ví dụ từ phiên bản Enforcer quá cũ với property `rules` mà mặc định behavior giống 3.6.3: docs hiện hành ưu tiên `enforcer.rules`.
+Do not use examples from very old Enforcer versions with a `rules` property while assuming identical behavior in 3.6.3: current docs favor `enforcer.rules`.
 
-## 12. Multi-module: Enforcer hoạt động ở đâu trong Maven Reactor?
+## 12. Multi-Module: Where Does Enforcer Run in the Maven Reactor?
 
-### 12.1. Parent plugin config có thể được kế thừa
+### 12.1. Parent Plugin Config Can Be Inherited
 
-Giả sử:
+Suppose we have:
 
 ```text
 root (parent + aggregator, packaging=pom)
@@ -911,38 +911,38 @@ root (parent + aggregator, packaging=pom)
 └── app
 ```
 
-Đặt Enforcer Plugin vào `<build><plugins>` của **parent POM** có thể làm plugin configuration và execution được kế thừa bởi các module con theo Maven inheritance (trừ khi cấu hình inherited=false/merge khác). Goal `enforcer:enforce` theo docs chạy **mỗi module** có execution tương ứng. Vì vậy parent có thể kiểm JDK/Maven trên từng module, còn dependency rules phản ánh graph của từng module.
+Placing the Enforcer Plugin in `<build><plugins>` of the **parent POM** causes the plugin configuration and execution to be inherited by child modules via Maven inheritance (unless configured otherwise with `inherited=false` or different merge settings). According to the docs, the `enforcer:enforce` goal runs **per module** that has the execution. Thus, the parent can enforce JDK/Maven versions on every module, while dependency rules reflect each module's own graph.
 
-Nhưng `<pluginManagement>` đơn thuần **không tự kích hoạt goal ở mọi module**. Nó quản lý version/configuration cho plugin được sử dụng; phải có `<build><plugins>` hoặc execution activation phù hợp. Một root aggregator không phải parent của các module cũng **không tự truyền rules** vào child POMs.
+However, `<pluginManagement>` alone **does not automatically activate the goal in every module**. It only manages versions/configuration when the plugin is used; there must be an explicit `<build><plugins>` entry or execution activation. Likewise, a root aggregator that is not the parent of the modules **does not automatically propagate rules** into child POMs.
 
-### 12.2. requireFilesExist với project.basedir trong multi-module
+### 12.2. requireFilesExist with project.basedir in Multi-Module Builds
 
-Ví dụ rule:
+A rule like:
 
 ```xml
 <file>${project.basedir}/policy/BUILD-POLICY.md</file>
 ```
 
-được thực thi ở module `api` sẽ dùng `api/policy/BUILD-POLICY.md`, không dùng root/policy file. Nếu chỉ root có file policy, các modules con có thể FAIL dù developer nghĩ đường dẫn là root.
+executed in module `api` resolves to `api/policy/BUILD-POLICY.md`, not the root policy file. If only the root has the policy file, child modules can FAIL even though the developer thought the path pointed to root.
 
-Có ba chiến lược:
-1. Mỗi module giữ một `policy/BUILD-POLICY.md` riêng, nếu policy thực sự per-module.
-2. Dùng một property/path rõ ràng trỏ tới policy **ở aggregator root**, được kiểm chứng với cấu trúc monorepo và Maven versions cụ thể.
-3. Chỉ chạy file rule ở root trong một execution riêng, còn JDK/Maven/dependency rules kế thừa cho modules (đồng thời đảm bảo root policy **thực sự được chạy** trong CI).
+There are three strategies:
+1. Each module maintains its own `policy/BUILD-POLICY.md`, if the policy is genuinely per-module.
+2. Use an explicit property/path pointing to the policy **at the aggregator root**, verified against your specific monorepo layout and Maven versions.
+3. Run the file rule only at the root in a separate execution, while inheriting JDK/Maven/dependency rules into child modules (and ensure the root policy **actually runs** in CI).
 
-Không vô tình đặt `<inherited>false</inherited>` cho **toàn bộ Enforcer** nếu bạn vẫn muốn child dependencies bị kiểm tra. Và đừng quên rằng `mvn -pl :app verify` có thể không thực thi lifecycle trên aggregator root; một cổng chất lượng **chỉ ở root** có thể bị bỏ qua trong partial builds. Khi thiết kế, hãy thử cả full reactor và `-pl`.
+Do not accidentally set `<inherited>false</inherited>` on **the entire Enforcer plugin** if you still want child dependencies checked. Also keep in mind that `mvn -pl :app verify` may not execute the lifecycle on the aggregator root; a quality gate **placed only on root** can be skipped during partial builds. When designing, test both the full reactor and `-pl`.
 
-### 12.3. Dependency rules theo từng module
+### 12.3. Per-Module Dependency Rules
 
-`bannedDependencies` thường kiểm dependency graph của module đang chạy. Nếu một module `api` dùng library bị cấm nhưng module `app` không trực tiếp dùng, hãy xác định Enforcer có thực thi ở `api` không. Một lệnh chỉ chạy `-pl :app` không mặc nhiên xác minh mọi module trong repository; những module không tham gia lần build không có cơ hội chạy rule của chúng.
+`bannedDependencies` inspects the dependency graph of the module currently executing. If module `api` uses a banned library while module `app` does not depend on it directly, verify whether Enforcer executes on `api`. A command running only `-pl :app` does not inherently verify every module in the repository; modules excluded from the build have no chance to run their rules.
 
-Vì thế kết quả “policy PASS” luôn có **scope**: phiên bản policy, project, active modules, profiles, Maven command và môi trường. Trong CI mono-repo, full build hoặc matrix of modules là cách làm rõ coverage.
+Therefore, a "policy PASS" result always has a **scope**: policy version, project, active modules, profiles, Maven command, and environment. In a monorepo CI setup, a full build or a module matrix makes coverage explicit.
 
-## 13. CI: thiết kế cổng chất lượng không bị “xanh giả”
+## 13. CI: Designing Quality Gates Without False Greens
 
-### 13.1. Pipeline ba bước
+### 13.1. Three-Step Pipeline
 
-Một pipeline Maven thông thường có thể chia:
+A typical Maven pipeline can be split as:
 
 ```text
 Step 1 - Policy
@@ -958,101 +958,101 @@ Step 3 - Artifact checks and release
     release approval, publish
 ```
 
-Lưu ý `clean verify` đã bao gồm phase validate trong cùng invocation, nên **Step 1 là fast feedback tùy chọn** nếu team muốn phát hiện policy fail sớm. Chạy hai lệnh sẽ kiểm policy hai lần; nếu latency quan trọng, có thể chỉ dùng `clean verify`.
+Note that `clean verify` already includes the `validate` phase in the same invocation, so **Step 1 is optional fast feedback** if the team wants to catch policy failures early. Running both commands checks the policy twice; if latency matters, using just `clean verify` suffices.
 
-- `-B` là batch mode dành cho CI.
-- `-ntp` làm Maven ít hiển thị tiến trình download.
-- `quality.channel=ci` giúp phân biệt job CI với local.
-- `mvn verify` đi qua compilation/tests/package và các plugins khác đã cấu hình.
+- `-B` enables batch mode for CI.
+- `-ntp` suppresses verbose download progress logs.
+- `quality.channel=ci` distinguishes CI jobs from local builds.
+- `mvn verify` runs through compilation/tests/package and any other configured plugins.
 
-**Tuyệt đối không tự suy ra release-ready chỉ vì build `validate` PASS.** Chúng ta còn cần test coverage, security scanning, artifact provenance, publishing policy và kiểm thử runtime.
+**Never infer release-readiness merely because `validate` PASSed.** You still need test coverage, security scanning, artifact provenance, publishing policy, and runtime verification.
 
-### 13.2. Maven Wrapper và Enforcer là hai lớp bổ sung
+### 13.2. Maven Wrapper and Enforcer Are Complementary Layers
 
-Maven Wrapper (`mvnw`/`mvnw.cmd`) có thể cố định Maven distribution mà repository muốn dùng; Enforcer `requireMavenVersion` kiểm phiên bản Maven **đã chạy thực tế**. Chúng bổ sung nhau:
-- Wrapper giúp developer/CI khởi chạy đúng Maven version theo cấu hình project.
-- Enforcer giúp ngăn build bằng Maven runtime không phù hợp, kể cả khi người dùng gọi trực tiếp `mvn`.
+The Maven Wrapper (`mvnw`/`mvnw.cmd`) pins the Maven distribution the repository intends to use; Enforcer `requireMavenVersion` verifies the Maven version **actually running**. They complement each other:
+- The Wrapper helps developers and CI launch the configured Maven version for the project.
+- Enforcer prevents builds on an unsupported Maven runtime, even if someone invokes `mvn` directly.
 
-Wrapper không tự cố định JDK đang chạy Maven, nên vẫn cần JDK configuration/toolchain và `requireJavaVersion` khi phù hợp. Đồng thời Enforcer range không tự tải/cài Maven Wrapper hoặc JDK.
+The Wrapper does not pin the JDK running Maven, so you still need JDK configuration/toolchains and `requireJavaVersion` where appropriate. Likewise, an Enforcer range does not automatically download or install Maven Wrapper or a JDK.
 
-### 13.3. Profiles dev, CI và release
+### 13.3. dev, CI, and release Profiles
 
-Một convention:
-- Local dev mặc định `quality.channel=dev`, core rules chạy.
+One convention:
+- Local dev defaults to `quality.channel=dev`, running core rules.
 - CI test: `quality.channel=ci`, core rules + tests/coverage/analysis.
 - CI release: `quality.channel=release`, core rules + release-only checks + security/deploy approvals.
 
-Nhưng **đặt property channel không tự bật Maven profile** có cùng tên. Nếu muốn thực thi release-only Enforcer rules, phải kích hoạt profile (ví dụ `-Prelease-policy`) hoặc cấu hình CI gọi execution/goal rõ ràng. Đừng nhầm `-Dquality.channel=release` với `-Prelease-policy`.
+However, **setting a channel property does not automatically activate a Maven profile** of the same name. To run release-only Enforcer rules, you must activate the profile (for example `-Prelease-policy`) or configure CI to invoke the explicit execution/goal. Do not confuse `-Dquality.channel=release` with `-Prelease-policy`.
 
-### 13.4. Bảo vệ khỏi việc skip gate
+### 13.4. Guarding Against Gate Skipping
 
-Một pipeline có thể bị làm “xanh” giả nếu truyền:
+A pipeline can be turned falsely "green" by passing:
 - `-Denforcer.skip=true`;
 - `-Denforcer.fail=false`;
-- cấu hình `<level>WARN</level>` cho rule bắt buộc;
-- `-DskipTests` hoặc `-Dmaven.test.skip=true` để bỏ test;
-- `-pl` chỉ build subset modules nhưng vẫn báo toàn repository PASS;
-- `-Prelease-policy` bị quên;
-- build đọc snapshot JAR cũ trong cache.
+- `<level>WARN</level>` on a mandatory rule;
+- `-DskipTests` or `-Dmaven.test.skip=true` to bypass tests;
+- `-pl` building only a subset of modules while claiming the whole repository PASSed;
+- forgetting `-Prelease-policy`;
+- reading stale snapshot JARs from a local cache.
 
-Chính sách CI tốt cần **giới hạn quyền sửa workflow, review POM, không cho job publish bỏ required checks**, đồng thời lưu command line, tool versions, test results và build artifact metadata.
+A sound CI policy **restricts workflow edits, reviews POM changes, prevents publish jobs from bypassing required checks**, and records the exact command line, tool versions, test results, and build artifact metadata.
 
-### 13.5. Enforcer không thay các plugin quality khác
+### 13.5. Enforcer Does Not Replace Other Quality Plugins
 
-| Nhiệm vụ | Thành phần phù hợp |
+| Responsibility | Appropriate Component |
 | --- | --- |
 | Maven/JDK version, dependency denylist, required property/file | Enforcer |
-| Unit/integration test | Surefire/Failsafe |
-| Coverage đo và check ngưỡng | JaCoCo và policy CI |
-| Kiểm tra format/style | Checkstyle/Spotless hoặc công cụ tương đương |
-| Static analysis | PMD/SpotBugs/Sonar hoặc tương đương |
-| Kiểm tra phụ thuộc dễ tổn thương | SCA/Dependency scanning và dữ liệu CVE |
-| Tạo SBOM và kiểm nguồn gốc | CycloneDX/SPDX tooling, signing/provenance workflow |
-| Kiểm thử deploy/runtime | Integration/environment smoke tests |
+| Unit/integration tests | Surefire/Failsafe |
+| Coverage measurement and threshold checks | JaCoCo and CI policy |
+| Formatting/style checks | Checkstyle/Spotless or equivalent |
+| Static analysis | PMD/SpotBugs/Sonar or equivalent |
+| Vulnerable dependency scanning | SCA/Dependency scanning and CVE data |
+| SBOM generation and provenance checks | CycloneDX/SPDX tooling, signing/provenance workflows |
+| Deployment/runtime testing | Integration/environment smoke tests |
 
-Đưa tất cả các mục trên vào một “Enforcer check” duy nhất sẽ tạo cảm giác an toàn sai. Hãy coi Enforcer là **một lớp chính sách** trong hệ thống cổng chất lượng nhiều lớp.
+Cramming all of these into a single "Enforcer check" creates a false sense of security. Treat Enforcer as **one policy layer** inside a multi-layered quality gate system.
 
-## 14. Troubleshooting theo triệu chứng
+## 14. Symptom-Based Troubleshooting
 
-| Triệu chứng | Nguyên nhân khả dĩ | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| `mvn validate` không chạy Enforcer | Chưa khai báo execution, plugin chỉ trong pluginManagement | Đưa plugin vào `build/plugins`, bind enforce |
-| Enforcer nói Maven không đúng version | Range không bao gồm bản Maven đang chạy | Chạy `mvn -version`, dùng Wrapper hoặc điều chỉnh policy có review |
-| Enforcer báo JDK quá cũ | Maven dùng `JAVA_HOME` khác JDK kỳ vọng | Kiểm tra `mvn -version`, CI image/toolchain |
-| `maven.compiler.release=17` nhưng build policy PASS trên JDK 21 | Đúng: Java chạy Maven >=17 | Compiler target và runtime versions là hai kiểm tra khác |
-| `requireProperty` FAIL dù nhìn thấy property trong POM | CLI/profile override, regex full match, property sai tên | Xem effective POM/user properties, sửa nguồn |
-| `quality.channel=nightly` FAIL | Không match `dev|ci|release` | Chọn channel đúng hoặc sửa policy qua review |
-| `requireFilesExist` FAIL ở module con | `project.basedir` của module, file chỉ ở root | Cấu hình path/per-module rule đúng |
-| File được tạo ở `package` nhưng validate yêu cầu nó | Kiểm tra quá sớm | Đổi phase/check hoặc cách tạo file |
-| bannedDependencies FAIL vì transitive | `searchTransitive=true` | Xem dependency tree và tuyến kéo artifact vào |
-| Library bị cấm vẫn xuất hiện | Pattern sai GAV/version/scope hoặc rule không chạy | Đối chiếu rule docs và dependency tree |
-| Banned rule `includes` không bắt buộc một library được dùng | Includes chỉ là ngoại lệ cho excludes | Dùng rule đúng mục tiêu thay vì whitelist giả |
-| `dependencyConvergence` FAIL | Hai tuyến dependency dùng versions khác nhau | Dùng dependencyManagement/BOM/nâng dependency |
-| `requireUpperBoundDeps` FAIL | Version Maven resolve thấp hơn transitive upper bound | Đọc dependency paths, sửa version mediation |
-| `requirePluginVersions` FAIL dù project không khai báo plugin | Default lifecycle plugin chưa pin, banMavenDefaults | Pin plugins hoặc điều chỉnh policy có chủ đích |
-| Enforcer kiểm tra một lần ở root, không ở modules | Plugin config không được child kế thừa/activation sai | Kiểm tra inheritance và effective POM từng module |
-| `mvn -pl :app verify` PASS nhưng module khác vi phạm | Module khác không thuộc active reactor selection | Build đủ modules hoặc matrix |
-| Build chạy dù rule báo WARN | Rule đặt `level=WARN` hoặc fail=false | Chuyển thành ERROR theo quality policy |
-| Build không chạy bất kỳ rule nào nhưng xanh | Enforcer skip, plugin không được bind, hoặc config lỗi | Đọc execution log và failIfNoRules |
-| Lệnh debug goal trực tiếp không thấy rules | Config chỉ ở một execution cụ thể | Đặt config ở plugin level hoặc gọi đúng execution |
-| `-Denforcer.skip=true` làm policy biến mất | Skip all Enforcer rules | Bỏ cờ, khóa CI required checks |
-| Maven không tải plugin trước khi Enforcer chạy | Repository/network/parent/bootstrap | Sửa resolution trước khi chẩn đoán rule |
-| Build pass nhưng tests không chạy | Chỉ validate hoặc tests bị skip | Chạy verify, kiểm Surefire/Failsafe reports |
+| `mvn validate` does not run Enforcer | Missing execution, plugin only in `pluginManagement` | Put plugin in `build/plugins`, bind `enforce` |
+| Enforcer says Maven version is wrong | Range excludes the running Maven version | Run `mvn -version`, use Wrapper, or review/update policy |
+| Enforcer reports JDK is too old | Maven uses a different `JAVA_HOME` than expected | Check `mvn -version`, CI image/toolchain |
+| `maven.compiler.release=17` but policy PASSes on JDK 21 | Expected: Maven runtime Java is >= 17 | Compiler target and runtime versions are separate checks |
+| `requireProperty` FAILs even though property is in POM | CLI/profile override, full-match regex, typo in property name | Check effective POM/user properties, fix source |
+| `quality.channel=nightly` FAILs | Does not match `dev|ci|release` | Pick valid channel or update policy via review |
+| `requireFilesExist` FAILs in child module | `project.basedir` resolves to module, file is only at root | Fix path or per-module rule scope |
+| File created in `package` is required in `validate` | Check runs too early | Change phase/check or how file is created |
+| `bannedDependencies` FAILs due to transitive dep | `searchTransitive=true` | Inspect dependency tree and incoming path |
+| Banned library still slips through | Wrong GAV/version/scope pattern or rule not running | Check rule docs and dependency tree |
+| `includes` in banned rule doesn't enforce library presence | `includes` is only an exception to `excludes` | Use an appropriate rule instead of a pseudo-whitelist |
+| `dependencyConvergence` FAILs | Two dependency paths request different versions | Use `dependencyManagement`/BOM/upgrade dependencies |
+| `requireUpperBoundDeps` FAILs | Maven-resolved version is lower than transitive upper bound | Inspect dependency paths, fix version mediation |
+| `requirePluginVersions` FAILs though project declares no plugins | Default lifecycle plugins unpinned, `banMavenDefaults` | Pin plugins or adjust policy intentionally |
+| Enforcer runs once at root, not in modules | Plugin config not inherited or wrong activation | Check inheritance and effective POM per module |
+| `mvn -pl :app verify` PASSes while another module violates | Other module outside active reactor selection | Build all required modules or use a matrix |
+| Build continues despite rule reporting WARN | Rule set to `level=WARN` or `fail=false` | Switch to ERROR per quality policy |
+| Build runs no rules yet passes green | Enforcer skipped, plugin unbound, or config error | Check execution logs and `failIfNoRules` |
+| Direct goal invocation doesn't see rules | Config placed inside a specific execution only | Place config at plugin level or invoke the exact execution |
+| `-Denforcer.skip=true` makes policy vanish | Skips all Enforcer rules | Remove flag, lock CI required checks |
+| Maven fails downloading plugins before Enforcer runs | Repository/network/parent/bootstrap issue | Fix resolution before diagnosing rules |
+| Build passes but tests did not run | Only `validate` ran or tests were skipped | Run `verify`, check Surefire/Failsafe reports |
 
-### 14.1. Quy trình điều tra ngắn
+### 14.1. Short Investigation Workflow
 
-1. Chạy `mvn -version`; ghi Maven runtime và JDK mà Maven đang dùng.
-2. Chạy `mvn validate`; xem goal `enforcer:enforce` có thực thi không.
-3. Đọc rule bị fail và thông điệp được POM cấu hình; tránh suy diễn từ dòng `BUILD FAILURE` chung chung.
-4. Kiểm tra `pom.xml`, parent POM và `help:effective-pom` để biết rule/phase/versions có hiệu lực.
-5. Với property, so xem giá trị đến từ POM, CLI `-D`, Maven profile hay CI.
-6. Với file, kiểm đường dẫn đã resolve theo `project.basedir` và phase tạo file.
-7. Với dependency, chạy `dependency:tree`, tìm direct/transitive paths và điều chỉnh graph/policy.
-8. Khi muốn tiếp tục build để điều tra lỗi khác, có thể dùng Enforcer WARN/fail=false **tạm thời ngoài release pipeline**, ghi rõ rằng build chưa qua gate.
-9. Sau khi sửa, chạy lại `mvn clean verify` và kiểm tests/artifact thật.
-10. Nếu nhiều module, kiểm tra reactor scope và những modules có execution Enforcer.
+1. Run `mvn -version`; note both the Maven runtime and the JDK Maven uses.
+2. Run `mvn validate`; verify whether `enforcer:enforce` executes.
+3. Read the failed rule and the POM-configured message; avoid guessing from the generic `BUILD FAILURE` line.
+4. Inspect `pom.xml`, the parent POM, and `help:effective-pom` to confirm effective rules, phases, and versions.
+5. For properties, check whether the value comes from the POM, CLI `-D`, a Maven profile, or CI.
+6. For files, verify the path resolved against `project.basedir` and the phase when the file is created.
+7. For dependencies, run `dependency:tree`, trace direct/transitive paths, and adjust the graph or policy.
+8. When you need to continue the build to investigate other errors, you may **temporarily** use Enforcer WARN/`fail=false` **outside the release pipeline**, clearly noting the build has not passed the gate.
+9. After fixing, re-run `mvn clean verify` and verify actual tests and artifacts.
+10. In multi-module projects, verify reactor scope and which modules carry the Enforcer execution.
 
-### 14.2. Lệnh kiểm tra cấu hình
+### 14.2. Configuration Inspection Commands
 
 ```bash
 mvn -version
@@ -1063,94 +1063,94 @@ mvn org.apache.maven.plugins:maven-dependency-plugin:3.10.0:tree
 mvn clean verify
 ```
 
-`help:effective-pom` cho thấy POM sau inheritance/profile; `help:describe` mô tả metadata goal; `dependency:tree` hỗ trợ chẩn đoán artifact. Lưu ý khi Enforcer đang FAIL ở validate, **một số lệnh cũng có thể kích hoạt policy hoặc không tới được phase tiếp theo**, tùy cách bạn gọi goal/lifecycle và build environment. Không nên giả định mọi lệnh debug bỏ qua Enforcer.
+`help:effective-pom` displays the POM after inheritance/profiles; `help:describe` shows goal metadata; `dependency:tree` helps diagnose artifacts. Note that when Enforcer is already FAILing at `validate`, **some commands may also trigger the policy or fail to reach later phases**, depending on how you invoke goals/lifecycle and your build environment. Do not assume every debug command bypasses Enforcer.
 
-`mvn -X` có thể giúp xem property resolution và dependency graph, nhưng debug logs có thể chứa đường dẫn, repository URLs và credentials; hãy lọc thông tin nhạy cảm trước khi chia sẻ.
+`mvn -X` can help inspect property resolution and the dependency graph, though debug logs may include paths, repository URLs, and credentials; redact sensitive details before sharing.
 
-## 15. Các ngộ nhận phổ biến
+## 15. Common Misconceptions
 
-**“Khai báo Enforcer Plugin version là đủ để mọi build tự kiểm tra.”** Sai: cần plugin goal execution trong lifecycle hoặc gọi goal trực tiếp.
+**"Declaring the Enforcer Plugin version is enough for every build to check automatically."** False: you need a plugin goal execution in the lifecycle or a direct goal invocation.
 
-**“Enforcer chỉ chạy khi `mvn enforce`.”** Sai: nếu bind `enforce` vào validate, mọi lệnh lifecycle đi qua validate sẽ kích hoạt.
+**"Enforcer only runs when calling `mvn enforce`."** False: if `enforce` is bound to `validate`, every lifecycle command passing through `validate` triggers it.
 
-**“requireJavaVersion xác minh bytecode mà compiler tạo.”** Sai: nó kiểm JVM chạy Maven; bytecode target là vấn đề Compiler Plugin, dependency bytecode có rule riêng.
+**"requireJavaVersion verifies the bytecode emitted by the compiler."** False: it checks the JVM running Maven; bytecode target is handled by the Compiler Plugin, and dependency bytecode has a separate rule.
 
-**“build.policy file có mặt nghĩa là build policy được thực thi đúng.”** Sai: `requireFilesExist` chỉ kiểm sự tồn tại.
+**"Having a build.policy file present means the build policy is properly enforced."** False: `requireFilesExist` only checks existence.
 
-**“bannedDependencies tự cập nhật CVE từ internet.”** Sai: nó kiểm artifact coordinates/version patterns đã được cấu hình.
+**"bannedDependencies automatically pulls CVE updates from the internet."** False: it checks configured artifact coordinates/version patterns.
 
-**“includes của bannedDependencies là whitelist bắt buộc dependency phải xuất hiện.”** Sai: includes chỉ tạo ngoại lệ cho excludes.
+**"includes in bannedDependencies is a whitelist requiring the dependency to be present."** False: `includes` only carves exceptions out of `excludes`.
 
-**“`-Denforcer.skip=true` là cách sửa lỗi policy.”** Sai: đó là cách bỏ kiểm tra, không sửa nguyên nhân.
+**"`-Denforcer.skip=true` is how you fix a policy error."** False: that disables the check without fixing the root cause.
 
-**“`level=WARN` vẫn chặn phát hành.”** Sai: WARN cảnh báo mà không fail build từ rule đó.
+**"`level=WARN` still blocks releases."** False: WARN warns without failing the build from that rule.
 
-**“`failFast=false` nghĩa là policy không fail.”** Sai: nó chỉ cho phép kiểm tiếp nhiều rules; nếu có ERROR, `fail=true` vẫn làm build fail.
+**"`failFast=false` means the policy won't fail."** False: it only allows checking additional rules; if any ERROR exists, `fail=true` still fails the build.
 
-**“`mvn validate` PASS là code và test đạt.”** Sai: validate không mặc nhiên compile hoặc chạy tests.
+**"`mvn validate` PASS means code and tests pass."** False: `validate` does not compile code or run tests by default.
 
-**“Enforcer ở root POM luôn kiểm tất cả modules bất kể -pl.”** Sai: cần xét inheritance và reactor selection.
+**"Enforcer in the root POM always checks all modules regardless of `-pl`."** False: inheritance and reactor selection both matter.
 
-**“requireReleaseVersion và requireReleaseDeps là cùng một điều.”** Sai: một rule kiểm version project, rule còn lại kiểm SNAPSHOT dependencies.
+**"requireReleaseVersion and requireReleaseDeps are the same thing."** False: one checks the project's own version, while the other checks SNAPSHOT dependencies.
 
-## 16. Bài tập tự đánh giá
+## 16. Self-Check Exercises
 
-**Bài 1 — cổng môi trường.** Maven 3.8.8, JDK 17: `requireMavenVersion [3.9.0,4.0.0)` và `requireJavaVersion [17,)` có cùng PASS không? **Không**, Maven version FAIL dù JDK PASS.
+**Exercise 1 — Environment gate.** Maven 3.8.8, JDK 17: do `requireMavenVersion [3.9.0,4.0.0)` and `requireJavaVersion [17,)` both PASS? **No**, Maven version FAILs even though JDK PASSes.
 
-**Bài 2 — property regex.** Với `quality.channel=dev|ci|release`, truyền `-Dquality.channel=staging` có được chấp nhận không? **Không**.
+**Exercise 2 — Property regex.** With `quality.channel=dev|ci|release`, is `-Dquality.channel=staging` accepted? **No**.
 
-**Bài 3 — Maven 4.** POM yêu cầu `[3.9.0,4.0.0)`. Maven 4.0.0 PASS? **Không**, cận 4.0.0 loại trừ.
+**Exercise 3 — Maven 4.** POM requires `[3.9.0,4.0.0)`. Does Maven 4.0.0 PASS? **No**, the 4.0.0 bound is exclusive.
 
-**Bài 4 — phase.** Vì sao nên bind rule môi trường vào validate? **Chặn sớm** trước compile/test/package, tiết kiệm công build sai.
+**Exercise 4 — Phase.** Why bind environment rules to `validate`? **Fail early** before compile/test/package, saving wasted build effort.
 
-**Bài 5 — file.** `requireFilesExist` kiểm `policy/BUILD-POLICY.md` có chứng minh Markdown đúng nội dung pháp lý không? **Không**, chỉ kiểm tồn tại.
+**Exercise 5 — File.** Does `requireFilesExist` checking `policy/BUILD-POLICY.md` prove the Markdown contains legally valid content? **No**, it only checks existence.
 
-**Bài 6 — transitive.** POM không khai Commons Codec trực tiếp nhưng một dependency kéo nó vào. Với `searchTransitive=true`, bannedDependencies có phát hiện không? **Có**, nếu artifact được resolve trong graph rule kiểm và match exclude pattern.
+**Exercise 6 — Transitive.** The POM does not declare Commons Codec directly, but another dependency pulls it in. With `searchTransitive=true`, does `bannedDependencies` catch it? **Yes**, if the artifact resolves in the checked graph and matches the exclude pattern.
 
-**Bài 7 — ignore cờ.** `mvn verify -Denforcer.skip=true` thành công có chứng minh Enforcer PASS không? **Không**, Enforcer đã bị skip.
+**Exercise 7 — Ignoring flags.** Does `mvn verify -Denforcer.skip=true` succeeding prove Enforcer PASSed? **No**, Enforcer was skipped.
 
-**Bài 8 — WARN.** Một rule `level=WARN` không đạt nhưng các ERROR rules đều PASS. Build có nhất thiết FAIL không? **Không**, warning không fail build.
+**Exercise 8 — WARN.** A `level=WARN` rule fails while all ERROR rules PASS. Must the build FAIL? **No**, a warning does not fail the build.
 
-**Bài 9 — failFast.** `failFast=false` có đồng nghĩa bỏ qua lỗi không? **Không**; nó cho phép thu thập nhiều violations hơn.
+**Exercise 9 — failFast.** Does `failFast=false` mean errors are ignored? **No**; it simply allows collecting more violations.
 
-**Bài 10 — release.** Project version `1.0.0-SNAPSHOT`, bật `requireReleaseVersion`. Kết quả? **FAIL** theo đúng policy; đổi thành version release và kiểm các checks khác trước khi publish.
+**Exercise 10 — Release.** Project version is `1.0.0-SNAPSHOT`, and `requireReleaseVersion` is enabled. Result? **FAIL** as required by policy; change to a release version and run remaining checks before publishing.
 
-**Bài 11 — dependency conflict.** Graph yêu cầu lib:1.0 và lib:2.0, Maven chọn lib:1.0. Rule nào có thể phát hiện chọn thấp hơn upper bound? **requireUpperBoundDeps**.
+**Exercise 11 — Dependency conflict.** The graph requires `lib:1.0` and `lib:2.0`, and Maven picks `lib:1.0`. Which rule catches picking below the upper bound? **`requireUpperBoundDeps`**.
 
-**Bài 12 — convergence.** Nếu Maven chọn lib:2.0 nhưng các nhánh vẫn khai version khác nhau, upperBoundDeps và dependencyConvergence có nhất thiết giống kết quả? **Không**.
+**Exercise 12 — Convergence.** If Maven selects `lib:2.0` while branches still declare different versions, must `requireUpperBoundDeps` and `dependencyConvergence` yield the same result? **No**.
 
-**Bài 13 — multi-module.** Parent rule dùng `${project.basedir}/policy/...`, nhưng file chỉ ở root. Điều gì xảy ra khi rule kế thừa xuống module con? **File path trỏ vào module con**, có thể FAIL nếu không có file.
+**Exercise 13 — Multi-module.** The parent rule uses `${project.basedir}/policy/...`, while the file exists only at root. What happens when the rule is inherited by child modules? **The file path resolves inside each child module**, and can FAIL if missing there.
 
-**Bài 14 — test.** `mvn validate` PASS, `mvn verify` FAIL ở JUnit test. Điều này có mâu thuẫn không? **Không**: hai tầng quality gate khác nhau.
+**Exercise 14 — Tests.** `mvn validate` PASSes, `mvn verify` FAILs at a JUnit test. Is this contradictory? **No**: they are two distinct quality gate layers.
 
-**Bài 15 — khởi tạo Maven.** Parent POM không resolve nên Enforcer chưa kịp chạy. Có thể coi đó là rule FAIL không? **Không chính xác**; đó là lỗi dựng model/resolve trước Enforcer, dù kết quả tổng build vẫn FAILED.
+**Exercise 15 — Maven initialization.** The parent POM fails to resolve so Enforcer never runs. Can this accurately be called an Enforcer rule failure? **Not accurately**; it is a model-building/resolution failure before Enforcer, even though the overall build status is FAILED.
 
-## 17. Checklist đưa Maven Enforcer vào dự án thật
+## 17. Checklist for Adopting Maven Enforcer in a Real Project
 
-- [ ] Đã định nghĩa từng **điều kiện chấp nhận** thành một yêu cầu đo/kiểm được.
-- [ ] Đã chọn và ghim Maven Enforcer Plugin version.
-- [ ] Đã khai báo `<executions><execution><goal>enforce</goal>` trong `<build><plugins>`.
-- [ ] Đã xác nhận goal được chạy ở `validate` hoặc phase phù hợp với dữ liệu cần kiểm.
-- [ ] Đã tách điều kiện Maven runtime, JDK runtime và Java compiler release.
-- [ ] Đã dùng version ranges tường minh, không vô tình loại một bản Maven/JDK được hỗ trợ.
-- [ ] Đã kiểm tra regex/property values từ POM, profiles và CLI trong CI.
-- [ ] Đã xác minh đường dẫn của requireFilesExist tại từng module và thời điểm file được tạo.
-- [ ] Đã xác định dependency denylist có lý do; searchTransitive phù hợp.
-- [ ] Đã phân biệt version graph convergence, upper-bound check và dependency mediation.
-- [ ] Đã kiểm soát `fail`, `failFast`, `failIfNoRules`, `level` và bỏ skip flags trên CI bắt buộc.
-- [ ] Khi dùng parent POM, đã xác nhận inheritance và pluginManagement activation.
-- [ ] Khi dùng `-pl`/multi-module, đã xác nhận phạm vi module được kiểm tra.
-- [ ] Đã phân biệt development policy và release-only policy.
-- [ ] Đã chạy `mvn clean verify` để kiểm code/tests, không dừng ở validate.
-- [ ] Đã có SCA/security/license/SBOM và runtime tests nếu hệ thống yêu cầu.
-- [ ] Đã sử dụng Maven Wrapper/CI images phù hợp mà không chỉ dựa vào Enforcer.
-- [ ] Đã thử ít nhất một tình huống rule PASS và một tình huống FAIL.
-- [ ] Đã bảo vệ workflow CI khỏi skip rule và báo “build xanh” khi chưa qua cổng.
-- [ ] Đã lập kế hoạch bảo trì version ranges, denylist và plugin versions khi nâng Maven/JDK.
+- [ ] Defined each **acceptance condition** as a measurable/checkable requirement.
+- [ ] Selected and pinned the Maven Enforcer Plugin version.
+- [ ] Declared `<executions><execution><goal>enforce</goal>` inside `<build><plugins>`.
+- [ ] Verified the goal runs in `validate` or a phase matching the data being checked.
+- [ ] Separated Maven runtime, JDK runtime, and Java compiler release conditions.
+- [ ] Used explicit version ranges without accidentally excluding supported Maven/JDK releases.
+- [ ] Checked regex/property values from POMs, profiles, and CLI in CI.
+- [ ] Verified `requireFilesExist` paths in each module and when files are generated.
+- [ ] Defined dependency denylists with rationale and appropriate `searchTransitive` settings.
+- [ ] Distinguished version graph convergence, upper-bound checks, and dependency mediation.
+- [ ] Controlled `fail`, `failFast`, `failIfNoRules`, `level`, and disallowed skip flags in mandatory CI.
+- [ ] When using a parent POM, verified inheritance and `pluginManagement` activation.
+- [ ] When using `-pl`/multi-module builds, verified which modules are checked.
+- [ ] Separated development policies from release-only policies.
+- [ ] Ran `mvn clean verify` to verify code/tests rather than stopping at `validate`.
+- [ ] Included SCA/security/license/SBOM and runtime tests when required by the system.
+- [ ] Used Maven Wrapper/CI images appropriately rather than relying solely on Enforcer.
+- [ ] Tested at least one PASS case and one FAIL case for the rules.
+- [ ] Protected CI workflows against skipping rules or reporting false "green builds" when gates are bypassed.
+- [ ] Planned maintenance for version ranges, denylists, and plugin versions when upgrading Maven/JDK.
 
-**Kết luận:** Maven Enforcer Plugin cho phép biến những yêu cầu về **môi trường, cấu hình và dependencies** thành cổng quyết định build có được tiếp tục hay không. Điều quan trọng không nằm ở số lượng rules, mà là **điều kiện được viết chính xác, phase đặt đúng, báo lỗi hữu ích, không bị skip trong CI**, và được kết hợp với các chất lượng khác như test, coverage, security scanning và release approval. Một `mvn validate` PASS là **cổng điều kiện ban đầu**, không phải giấy chứng nhận sản phẩm đã sẵn sàng phát hành.
+**Conclusion:** The Maven Enforcer Plugin turns **environment, configuration, and dependency** requirements into a gate deciding whether a build may proceed. What matters is not the number of rules, but **clearly written conditions, the right lifecycle phase, actionable error messages, no CI bypasses**, and pairing it with other quality controls such as tests, coverage, security scanning, and release approvals. A passing `mvn validate` is an **initial entry gate**, not a certificate that the product is ready to ship.
 
-### Tài liệu chính thức
+### Official Documentation
 
 - [Apache Maven Enforcer Plugin 3.6.3 — Usage](https://maven.apache.org/enforcer/maven-enforcer-plugin/usage.html)
 - [Apache Maven Enforcer Plugin 3.6.3 — enforcer:enforce](https://maven.apache.org/enforcer/maven-enforcer-plugin/enforce-mojo.html)

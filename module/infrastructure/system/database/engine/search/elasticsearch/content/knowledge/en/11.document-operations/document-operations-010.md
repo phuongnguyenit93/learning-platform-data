@@ -1,43 +1,43 @@
-# Xử lý xung đột, timeout và yêu cầu được gửi lại
+# Handling Conflicts, Timeouts, and Retried Requests
 
-**Chương:** Thao tác document  
+**Chapter:** Document Operations  
 **Module:** DATABASE_ENGINE_SEARCH_ELASTICSEARCH  
-**Phạm vi bài học:** Xử lý an toàn các lệnh lập chỉ mục, cập nhật và xóa document qua REST API Elasticsearch khi nhiều tác nhân ghi đồng thời, mạng bị gián đoạn, client hết thời gian chờ hoặc yêu cầu được thử lại. Kết nối các khái niệm optimistic concurrency control, `_seq_no`/`_primary_term`, `retry_on_conflict`, idempotency, Bulk API, near real-time search và tích hợp Java/Spring Data Elasticsearch.
+**Lesson scope:** Safely handling document index, update, and delete operations via the Elasticsearch REST API when multiple writers act concurrently, networks drop, clients time out, or requests are retried. Connects optimistic concurrency control, `_seq_no`/`_primary_term`, `retry_on_conflict`, idempotency, the Bulk API, near real-time search, and Java/Spring Data Elasticsearch integration.
 
-## 1. Vì sao thành công, xung đột và timeout không thể xử lý giống nhau?
+## 1. Why Can't Success, Conflict, and Timeout Be Handled the Same Way?
 
-Giả sử dịch vụ đồng bộ sản phẩm gửi yêu cầu giảm tồn kho:
+Suppose a product sync service sends a request to decrement inventory:
 
 ~~~text
-Sản phẩm SKU-42: stock = 10
-Ứng dụng gửi thao tác: giảm stock đi 1
-Elasticsearch xử lý thành công nhưng mạng đứt trước khi ứng dụng nhận response
-Ứng dụng không biết thao tác đã được thực hiện và gửi lại
-Nếu gửi lại phép trừ: stock có thể trở thành 8 thay vì 9
+Product SKU-42: stock = 10
+Application sends operation: decrement stock by 1
+Elasticsearch processes it successfully, yet network drops before app receives response
+Application doesn't know whether the operation ran and resends it
+If subtraction runs again: stock may become 8 instead of 9
 ~~~
 
-Trong tình huống khác, hai dịch vụ cùng đọc phiên bản document cũ rồi đồng thời ghi những giá trị mới. Nếu cả hai ghi không có điều kiện, thao tác đến sau có thể ghi đè dữ liệu của thao tác trước.
+In another scenario, two services read the same older document version and concurrently write new values. If both write unconditionally, the later operation can overwrite the earlier operation's data.
 
-Hai vấn đề cần giải quyết:
+Two distinct problems must be solved:
 
-1. **Xung đột ghi đồng thời:** Có người đã thay đổi document kể từ khi ứng dụng đọc nó. Cần nhận diện điều kiện ghi không còn đúng, lấy trạng thái mới và quyết định cách xử lý.
-2. **Trạng thái kết quả chưa xác định:** Request có thể đã đến server và được áp dụng nhưng response bị mất. Cần biết gửi lại có an toàn không, và làm thế nào đối soát kết quả.
+1. **Concurrent write conflict:** Someone modified the document since the application read it. You must detect that the write precondition no longer holds, read the latest state, and decide how to proceed.
+2. **Ambiguous outcome state:** A request may have reached the server and been applied while the response was lost. You must know whether resending is safe and how to reconcile the outcome.
 
-Một **HTTP 409** cho biết một điều kiện xung đột không được thỏa mãn; không có nghĩa Elasticsearch chậm hoặc cần đợi ngẫu nhiên rồi gửi lại cùng payload. Một **client timeout** lại không chứng minh thao tác thất bại; không nên xem nó tương đương với lỗi `409`.
+An **HTTP 409** signals that a conflict precondition was not met; it does not mean Elasticsearch is slow or that you should wait randomly and resend the exact same payload. Conversely, a **client timeout** does not prove the operation failed; never treat it as equivalent to `409`.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt `index`, `create`, `update`, `delete` và các thao tác Bulk về nguy cơ ghi đè/lặp lại.
-- Dùng `if_seq_no` và `if_primary_term` để bảo vệ ghi có điều kiện.
-- Giải thích đúng `retry_on_conflict` của Update API và những điều nó **không** đảm bảo.
-- Phân loại connect timeout, response timeout, giới hạn `timeout` phía Elasticsearch và yêu cầu đã được xử lý nhưng mất response.
-- Thiết kế request idempotent, dùng `_id` ổn định, mã thao tác và phiên bản nguồn khi phù hợp.
-- Đọc lỗi từng item của Bulk API, chỉ retry phần cần thiết và tránh tạo document trùng.
-- Xây lớp Java/Spring Data Elasticsearch có deadline, backoff, observability và kiểm thử các tình huống lỗi.
+- Distinguish `index`, `create`, `update`, `delete`, and Bulk actions by their overwrite/duplication risks.
+- Use `if_seq_no` and `if_primary_term` to guard conditional writes.
+- Accurately explain the Update API's `retry_on_conflict` and what it **does not** guarantee.
+- Differentiate connect timeouts, response timeouts, Elasticsearch-side `timeout` bounds, and requests applied despite lost responses.
+- Design idempotent requests using stable `_id` values, operation IDs, and source versions where appropriate.
+- Inspect per-item Bulk API errors, retry only what is appropriate, and avoid duplicate documents.
+- Build a Java/Spring Data Elasticsearch layer with deadlines, backoff, observability, and failure-scenario tests.
 
-## 2. Vòng đời một thao tác ghi document
+## 2. Lifecycle of a Document Write Operation
 
 ~~~mermaid
 sequenceDiagram
@@ -47,70 +47,70 @@ sequenceDiagram
     participant P as Elasticsearch primary shard
     participant R as Replica shard
     C->>H: PUT /catalog/_doc/SKU-42
-    H->>P: Chuyển request
-    P->>P: Kiểm tra điều kiện ghi và áp dụng thao tác
-    P->>R: Replicate thao tác
-    R-->>P: Phản hồi theo cơ chế replication
-    P-->>H: Kết quả ghi + metadata
-    H-->>C: HTTP response hoặc bị mất/timeout
+    H->>P: Forward request
+    P->>P: Check write preconditions & apply operation
+    P->>R: Replicate operation
+    R-->>P: Acknowledge per replication mechanics
+    P-->>H: Write outcome + metadata
+    H-->>C: HTTP response or lost/timeout
 ~~~
 
-Sơ đồ khái niệm, không diễn tả mọi bước nội bộ của Elasticsearch. Phản hồi có thể bị mất **sau khi** primary đã áp dụng ghi; một số lỗi replica còn được phản ánh qua metadata của thao tác ghi. Vì vậy cần phân biệt rõ:
+This conceptual diagram omits internal Elasticsearch steps. The response can be lost **after** the primary has applied the write; some replica failures are also reflected in write metadata. Therefore clearly separate:
 
-- **Request chưa thiết lập được kết nối:** thường chưa gửi qua kết nối đó, nhưng phải kiểm tra client có retry ngầm hoặc đường mạng khác không.
-- **Request đã được gửi nhưng chưa nhận response:** kết quả **chưa biết**.
-- **Nhận HTTP 2xx kèm phản hồi hợp lệ:** Elasticsearch đã chấp nhận thao tác theo hợp đồng API; vẫn cần xem các trường kết quả và tình trạng shard.
-- **Nhận HTTP lỗi có payload:** kiểm tra mã, loại lỗi và thao tác; không phải lỗi nào cũng có thể retry.
+- **Request failed to establish connection:** usually not sent over that connection, though check for implicit client retries or alternate network paths.
+- **Request sent without receiving a response:** outcome is **unknown**.
+- **Received HTTP 2xx with valid payload:** Elasticsearch accepted the operation per API contract; still inspect result fields and shard status.
+- **Received HTTP error with payload:** check status code, error type, and operation; not every error is retryable.
 
-### Đừng đồng nhất ghi và tìm kiếm
+### Do Not Conflate Writing with Searching
 
-Elasticsearch là hệ thống tìm kiếm near real-time. Ghi document thành công **không bảo đảm** một `_search` ngay sau đó đã thấy thay đổi: search cần refresh phù hợp. Ngược lại, `GET /{index}/_doc/{id}` thường hỗ trợ realtime GET mặc định và hữu ích khi kiểm tra trạng thái một document.
+Elasticsearch is a near real-time search engine. A successful document write **does not guarantee** an immediate `_search` sees the change: search needs an appropriate refresh. Conversely, `GET /{index}/_doc/{id}` supports real-time GET by default and helps inspect a single document's state.
 
-`refresh=wait_for` chờ thay đổi có thể nhìn thấy đối với search; nó **không** biến một yêu cầu ghi thành thao tác exactly-once và cũng không phải cơ chế backup hay giao dịch với cơ sở dữ liệu bên ngoài.
+`refresh=wait_for` waits until changes become visible to search; it **does not** make a write request an exactly-once operation, nor is it a backup mechanism or a transaction with an external database.
 
-## 3. Những thao tác document có tính chất retry khác nhau
+## 3. Document Operations Have Different Retry Properties
 
-| API/thao tác | Ý nghĩa | Gửi lại cùng request khi response bị mất | Rủi ro |
+| API / Operation | Meaning | Resending Same Request After Lost Response | Risk |
 |---|---|---|---|
-| `PUT /index/_doc/{id}` | Index/thay thế nội dung document theo `_id` | Có thể hội tụ về cùng nội dung nếu không có writer khác, payload không thay đổi | Retry muộn có thể ghi đè một phiên bản mới hơn |
-| `PUT /index/_create/{id}` | Chỉ tạo khi `_id` chưa tồn tại | Retry có thể trả `409` nếu lần đầu đã tạo | `409` cũng có thể do bản ghi khác đã tồn tại; cần đối chiếu |
-| `POST /index/_doc` | Tạo document với ID tự sinh | **Không nên retry mù quáng** nếu không có ID/khóa dedup | Dễ tạo nhiều document giống nhau |
-| `POST /index/_update/{id}` với `doc` | Áp dụng cập nhật một phần | Có thể cùng trạng thái cuối trong một số trường hợp | Có thể ghi đè thay đổi đồng thời; thao tác không mặc nhiên idempotent |
-| `POST /index/_update/{id}` với script tăng/giảm | Read-modify-write ở server | **Không an toàn khi gửi lại nguyên request sau timeout** | Tăng/giảm hai lần nếu lần đầu đã áp dụng |
-| `DELETE /index/_doc/{id}` | Xóa document theo ID | Lặp lại thường hội tụ về trạng thái không tồn tại | Nếu có writer tạo lại giữa hai lần, retry có thể xóa dữ liệu mới |
-| Bulk `index`, `create`, `update`, `delete` | Nhiều thao tác trong một HTTP request | Phải xét **từng item** và độ an toàn từng loại thao tác | Phản hồi có thể thành công một phần; mất toàn bộ response tạo trạng thái không chắc chắn |
+| `PUT /index/_doc/{id}` | Index/replace document content by `_id` | Can converge to the same content if no other writer intervenes and payload is unchanged | A late retry can overwrite a newer version |
+| `PUT /index/_create/{id}` | Create only when `_id` is absent | Retry may return `409` if the first attempt succeeded | `409` could also mean another record already existed; reconcile |
+| `POST /index/_doc` | Create document with auto-generated ID | **Do not retry blindly** without an ID/dedup key | Easily creates duplicate documents |
+| `POST /index/_update/{id}` with `doc` | Apply a partial update | May converge to same final state in some cases | Can overwrite concurrent changes; not inherently idempotent |
+| `POST /index/_update/{id}` with increment/decrement script | Server-side read-modify-write | **Unsafe to resend raw request after timeout** | Increments/decrements twice if the first attempt applied |
+| `DELETE /index/_doc/{id}` | Delete document by ID | Repeating generally converges to absent state | If another writer recreates it in between, retry could delete newer data |
+| Bulk `index`, `create`, `update`, `delete` | Multiple operations in one HTTP call | Must evaluate **each item** and its operation safety | Response can partially succeed; losing entire response creates ambiguity |
 
-**Idempotent** nghĩa là áp dụng cùng thao tác nhiều lần cho ra trạng thái đích tương đương một lần, trong điều kiện giả định cụ thể. Nó **không** đồng nghĩa với việc Elasticsearch bảo đảm xử lý request đúng một lần, không ghi log trùng hay không có thay đổi trung gian.
+**Idempotent** means applying the same operation multiple times yields the same target state as applying it once under specific assumptions. It does **not** mean Elasticsearch guarantees processing the request once, avoids duplicate logs, or prevents intermediate state changes.
 
-## 4. Xung đột phiên bản và optimistic concurrency control
+## 4. Version Conflicts and Optimistic Concurrency Control
 
-Một document có thể được nhiều tác nhân cập nhật: dịch vụ đồng bộ dữ liệu, người quản trị, tác vụ nền, webhook từ hệ thống khác. Nếu hai người đọc cùng một giá trị rồi ghi lại, hệ thống có thể xuất hiện **lost update**.
+A single document can be modified by many actors: sync services, admins, background jobs, or external webhooks. If two actors read the same value and then write back, **lost updates** can happen.
 
-Ví dụ:
+Example:
 
 ~~~text
-T0: Product SKU-42 có price_cents=100000 và stock=10
-T1: Worker A đọc SKU-42
-T2: Worker B đọc SKU-42
-T3: Worker A ghi price_cents=90000
-T4: Worker B gửi nguyên document cũ, chỉ sửa stock=9
-Kết quả nếu không bảo vệ: price_cents có thể trở lại 100000
+T0: Product SKU-42 has price_cents=100000 and stock=10
+T1: Worker A reads SKU-42
+T2: Worker B reads SKU-42
+T3: Worker A writes price_cents=90000
+T4: Worker B sends the whole old document, changing only stock=9
+Result without protection: price_cents may revert to 100000
 ~~~
 
-Elasticsearch cung cấp **optimistic concurrency control (OCC)** bằng hai metadata:
+Elasticsearch provides **optimistic concurrency control (OCC)** via two metadata fields:
 
-- `_seq_no` (**sequence number**): thứ tự thao tác được primary shard gán trong cơ chế quản lý ghi.
-- `_primary_term`: thế hệ primary shard, thay đổi khi có chuyển đổi primary liên quan.
+- `_seq_no` (**sequence number**): operation sequence assigned by the primary shard during write management.
+- `_primary_term`: primary shard generation, incrementing on relevant primary transitions.
 
-Kết hợp `if_seq_no` và `if_primary_term` giúp yêu cầu ghi được thực hiện **chỉ khi document vẫn ở phiên bản mà client đã quan sát**. Nếu document đã đổi, Elasticsearch trả **version conflict**, thường là HTTP `409 Conflict`.
+Combining `if_seq_no` and `if_primary_term` ensures a write executes **only if the document remains at the exact version observed by the client**. If it changed, Elasticsearch returns a **version conflict**, typically HTTP `409 Conflict`.
 
-### 4.1. Đọc metadata trước khi ghi
+### 4.1. Reading Metadata Before Writing
 
 ~~~http
 GET /catalog-operations-lab/_doc/SKU-42
 ~~~
 
-Response minh họa rút gọn:
+Abbreviated illustrative response:
 
 ~~~json
 {
@@ -128,9 +128,9 @@ Response minh họa rút gọn:
 }
 ~~~
 
-**Số 7 và 1 chỉ là dữ liệu minh họa.** Khi thực hành, phải lấy `_seq_no` và `_primary_term` thực tế từ response; không copy các giá trị này sang một cluster khác.
+**The numbers `7` and `1` are illustrative only.** When practicing, take actual `_seq_no` and `_primary_term` values from your response; never copy these numbers onto another cluster.
 
-### 4.2. Ghi có điều kiện
+### 4.2. Conditional Write
 
 ~~~http
 PUT /catalog-operations-lab/_doc/SKU-42?if_seq_no=7&if_primary_term=1
@@ -141,29 +141,29 @@ PUT /catalog-operations-lab/_doc/SKU-42?if_seq_no=7&if_primary_term=1
 }
 ~~~
 
-Nếu phiên bản hiện tại vẫn khớp điều kiện, thao tác được chấp nhận. Nếu writer khác đã thay đổi document, Elasticsearch trả conflict; client phải **đọc lại phiên bản mới và quyết định nghiệp vụ** chứ không đơn giản thay `if_seq_no` bằng một số tùy ý.
+If the current version still matches the precondition, the operation is accepted. If another writer modified the document, Elasticsearch returns a conflict; the client must **re-read the newer version and resolve business rules** rather than arbitrarily swapping in a different `if_seq_no`.
 
-### 4.3. `_version` khác gì `_seq_no`/`_primary_term`?
+### 4.3. How Does `_version` Differ from `_seq_no`/`_primary_term`?
 
-`_version` phản ánh version của document và có vai trò ở một số cơ chế cập nhật, nhưng với API ghi đồng thời hiện đại, cặp `_seq_no` + `_primary_term` là cơ chế OCC được hướng dẫn cho các thao tác có điều kiện.
+`_version` reflects the document's version and serves certain update mechanisms, yet for modern concurrent writes, the `_seq_no` + `_primary_term` pair is the recommended OCC mechanism for conditional operations.
 
-Đối với luồng dữ liệu nguồn có số phiên bản tăng đơn điệu, Elasticsearch còn có **external versioning** trong một số Index API. Chỉ dùng khi hiểu rõ thứ tự sự kiện, chính sách phiên bản và điều kiện API. Không đồng nhất external version của MySQL/kafka với sequence number nội bộ của Elasticsearch.
+For source streams carrying monotonically increasing version numbers, Elasticsearch also supports **external versioning** on certain Index APIs. Use it only when event ordering, version policies, and API constraints are clearly understood. Never confuse MySQL/Kafka external versions with Elasticsearch's internal sequence numbers.
 
-### 4.4. Khi conflict xảy ra, xử lý thế nào?
+### 4.4. How Should Conflicts Be Handled?
 
-| Nghiệp vụ | Hành động phù hợp |
+| Business Case | Appropriate Action |
 |---|---|
-| Người quản trị sửa thông tin sản phẩm | Đọc lại, hiển thị xung đột hoặc hợp nhất trường có kiểm soát |
-| Đồng bộ snapshot đầy đủ từ nguồn dữ liệu | So phiên bản nguồn; bỏ sự kiện cũ hoặc nạp lại trạng thái mới nhất |
-| Cập nhật một phần không ghi đè các trường khác | Cân nhắc Update API, OCC và quy tắc merge rõ ràng |
-| Tăng bộ đếm không yêu cầu exactly-once | Có thể dùng script/atomic update kết hợp quy tắc retry phù hợp |
-| Trừ tồn kho, thanh toán, hạn mức | Dùng nguồn dữ liệu giao dịch có bảo đảm phù hợp; không dựa chỉ vào retry Elasticsearch |
+| Admin edits product details | Re-read, show conflict, or perform controlled field merge |
+| Syncing full snapshots from a data source | Compare source version; skip stale events or reload latest state |
+| Partial update without overwriting other fields | Consider Update API, OCC, and explicit merge rules |
+| Non-critical counter without strict exactly-once | Consider script/atomic updates with appropriate retry rules |
+| Inventory deduction, payments, quotas | Use a transactional source of truth with proper guarantees; never rely solely on Elasticsearch retries |
 
-Conflict có thể là tín hiệu hệ thống đang **bảo vệ dữ liệu** chứ không phải sự cố hạ tầng. Một luồng có tỷ lệ 409 tăng cao cho thấy nhiều writer tranh chấp, nhưng không nên che nó bằng retry vô hạn.
+Conflicts can signal that the system is **protecting data** rather than suffering an infrastructure failure. A rising 409 rate indicates contention among writers, which should not be masked with infinite retries.
 
-## 5. `retry_on_conflict` của Update API: hữu ích nhưng có giới hạn
+## 5. Update API's `retry_on_conflict`: Useful Yet Limited
 
-Update API thường đọc trạng thái hiện hành, áp dụng thay đổi và ghi lại document. Nếu có xung đột trong khoảng thời gian đó, Elasticsearch có thể retry thao tác **trong server** theo tham số `retry_on_conflict`.
+The Update API internally reads current state, applies changes, and reindexes the document. If a conflict arises during that window, Elasticsearch can retry the operation **server-side** via `retry_on_conflict`.
 
 ~~~http
 POST /catalog-operations-lab/_update/SKU-42?retry_on_conflict=3
@@ -178,21 +178,21 @@ POST /catalog-operations-lab/_update/SKU-42?retry_on_conflict=3
 }
 ~~~
 
-Truy vấn trên giả định `views` là trường số đã tồn tại. `retry_on_conflict=3` cho phép Elasticsearch thử lại cập nhật khi gặp conflict do ghi đồng thời, trong giới hạn chỉ định. Nó **không** có nghĩa:
+This query assumes `views` is an existing numeric field. `retry_on_conflict=3` allows Elasticsearch to retry the update upon concurrent write conflicts up to the specified limit. It **does not** mean:
 
-- Client có quyền gửi lại request này vô hạn sau timeout.
-- Elasticsearch khử trùng lặp hai HTTP request có cùng nội dung.
-- Mỗi increment chỉ được tính đúng một lần nếu response đầu tiên bị mất.
-- Lỗi mạng, thiếu quyền, mapping sai hoặc cluster quá tải đều được giải quyết.
+- The client can safely resend this request endlessly after timeouts.
+- Elasticsearch deduplicates two HTTP requests with identical bodies.
+- Every increment is applied only once if the first response is lost.
+- Network failures, missing permissions, bad mappings, or cluster overload are fixed.
 
-**Ranh giới rất quan trọng:**
+**Critical boundary:**
 
-- *Retry nội bộ vì xung đột:* một request Update API đang được xử lý có thể phải đọc phiên bản mới rồi chạy lại phép cập nhật để tránh ghi trên dữ liệu cũ.
-- *Retry từ client do không nhận response:* đó là **một request mới**. Nếu request trước đã áp dụng, script cộng 1 có thể được thực thi **lần thứ hai**.
+- *Internal retry on conflict:* a single in-flight Update API request re-reads the newer version and re-runs the update to avoid writing over stale state.
+- *Client retry after missing response:* this is **a brand-new request**. If the prior attempt already applied, a `+1` script can execute **a second time**.
 
-Nếu nghiệp vụ cần exactly-once cho một sự kiện, phải có **cơ chế nhận diện và ghi nhận sự kiện đã xử lý** theo một hợp đồng bền vững; không chỉ thêm `retry_on_conflict`.
+If business logic needs exactly-once semantics per event, implement **durable tracking of processed event identifiers**; never rely solely on `retry_on_conflict`.
 
-### 5.1. Cập nhật từng phần và nguy cơ lost update
+### 5.1. Partial Updates and Lost Update Risk
 
 ~~~http
 POST /catalog-operations-lab/_update/SKU-42
@@ -203,22 +203,22 @@ POST /catalog-operations-lab/_update/SKU-42
 }
 ~~~
 
-Một partial update chỉ thay những field chỉ định (theo ngữ nghĩa merge của Update API), phù hợp hơn gửi lại toàn bộ document khi chỉ đổi giá. Tuy nhiên hai tác nhân cập nhật **cùng field** vẫn cần chính sách xung đột, kiểm tra thời điểm và phiên bản.
+A partial update modifies only specified fields (per Update API merge semantics), which is safer than resending the whole document when only changing a price. Still, two actors modifying **the same field** need a conflict, timestamp, or version policy.
 
-Trường hợp dùng `doc_as_upsert` hay `upsert` khi document không tồn tại cần được thiết kế riêng: nó có thể biến sự cố thiếu document thành hành vi tạo document, không phải cách chữa conflict chung.
+Using `doc_as_upsert` or `upsert` when a document is absent must be designed carefully: it turns a missing-document error into document creation rather than acting as a general conflict resolution tool.
 
-### 5.2. Bảng phân biệt hai tầng retry
+### 5.2. Comparing Two Layers of Retries
 
-| Loại retry | Ai thực hiện? | Khi nào phù hợp? | Không giải quyết |
+| Retry Type | Who Executes It? | When Appropriate? | Does Not Solve |
 |---|---|---|---|
-| `retry_on_conflict` | Elasticsearch trong một Update API | Tranh chấp ghi vào cùng document và phép cập nhật có thể chạy lại trên bản mới | Request HTTP được gửi trùng sau timeout |
-| Retry HTTP của Java client | Ứng dụng/transport | Lỗi tạm thời, thao tác an toàn để lặp, còn deadline | Exactly-once cho script có side effect |
-| Retry item trong Bulk | Ứng dụng sau khi đọc item response | Một số item lỗi tạm thời và có thể thử lại | Item chưa rõ trạng thái do cả response Bulk bị mất |
-| Retry từ gateway/message broker | Hạ tầng ngoài ứng dụng | Theo contract của hệ thống | Có thể nhân số lần gọi nếu không phối hợp |
+| `retry_on_conflict` | Elasticsearch inside one Update API call | Write contention on one document where the update safely reapplies onto a fresh copy | Duplicate HTTP requests sent after timeouts |
+| Java client HTTP retry | Application / transport | Transient failures, safe-to-replay actions, remaining deadline | Exactly-once for scripts with side effects |
+| Bulk per-item retry | Application after reading item responses | Individual items hitting transient failures safe to replay | Ambiguous items when the whole Bulk response was lost |
+| Gateway / broker retry | Infrastructure outside app | Per system contract | Can multiply call attempts if uncoordinated |
 
-## 6. Timeout phía client và timeout phía Elasticsearch
+## 6. Client-Side Timeouts vs. Elasticsearch-Side Timeouts
 
-Có nhiều đồng hồ hoạt động trên đường ghi:
+Multiple clocks govern the write path:
 
 ~~~mermaid
 flowchart LR
@@ -228,21 +228,21 @@ flowchart LR
     D --> E["Shard availability / cluster coordination"]
 ~~~
 
-Các đồng hồ này không tương đương:
+These timers are not equivalent:
 
-| Cơ chế | Đang giới hạn điều gì? | Sau khi hết hạn |
+| Mechanism | What It Bounds | On Expiration |
 |---|---|---|
-| Connect timeout của client | Thời gian thiết lập kết nối tới endpoint | Client báo lỗi kết nối |
-| Read/response timeout của client | Thời gian chờ dữ liệu phản hồi theo ngữ nghĩa thư viện | Client không nhận response; trạng thái ghi có thể chưa biết |
-| Total deadline ở ứng dụng | Tổng thời gian người dùng/nghiệp vụ có thể chờ | Ngừng tiếp tục/không retry khi hết ngân sách |
-| Gateway/load-balancer timeout | Thời gian trung gian chờ upstream | Có thể trả HTTP 504 hoặc đóng kết nối |
-| `timeout` của Index/Update/Delete API | Thời gian chờ những điều kiện cụ thể ở phía server, ví dụ shard active hoặc cluster metadata theo API | Có thể trả lỗi; **không phải** hạn tổng xử lý từng byte của request |
-| `wait_for_active_shards` | Số bản sao shard cần active trước khi bắt đầu thao tác ghi | Chờ theo `timeout` hoặc báo lỗi nếu điều kiện không đạt |
-| `refresh=wait_for` | Chờ refresh làm thay đổi searchable | Có thể khiến request chờ lâu hơn; không thay thế transaction/dedup |
+| Client connect timeout | Time to establish TCP/TLS connection to endpoint | Client reports connection error |
+| Client read/response timeout | Time waiting for response data per library semantics | Client receives no response; write outcome may be unknown |
+| Application total deadline | Total time the user/business workflow can wait | Stop continuing/retrying once budget is spent |
+| Gateway/load-balancer timeout | Time intermediary waits on upstream | May return HTTP 504 or close connection |
+| Index/Update/Delete API `timeout` | Server-side wait for specific conditions such as active shards or cluster metadata per API | May return an error; **not** a byte-by-byte total request cap |
+| `wait_for_active_shards` | Number of active shard copies required before starting write | Waits up to `timeout` or fails if unmet |
+| `refresh=wait_for` | Wait for refresh making change searchable | Can prolong request duration; does not replace transactions/dedup |
 
-Với Search API, `timeout` còn có ngữ nghĩa liên quan đến thực thi search và có thể ảnh hưởng kết quả một phần. **Không lấy ngữ nghĩa timeout của `_search` áp dụng cho `PUT /_doc` hoặc Bulk API.**
+In the Search API, `timeout` also relates to search execution and can produce partial results. **Never apply `_search` timeout semantics to `PUT /_doc` or the Bulk API.**
 
-### 6.1. Ví dụ dùng curl
+### 6.1. Example Using curl
 
 ~~~bash
 curl --silent --show-error \
@@ -255,44 +255,44 @@ curl --silent --show-error \
   --data '{"sku":"SKU-42","price_cents":100000,"stock":10,"views":0}'
 ~~~
 
-Trong ví dụ:
+In this example:
 
-- `--connect-timeout 2` và `--max-time 5` thuộc **curl**, không thuộc Elasticsearch.
-- `timeout=3s` là **tham số phía Elasticsearch của thao tác ghi**, không phải tổng hard deadline của toàn bộ HTTP request.
-- `wait_for_active_shards=1` yêu cầu primary shard active trước khi xử lý; không có nghĩa toàn bộ replica đã hoàn tất thành công hoặc dữ liệu đã được backup.
-- Nếu curl kết thúc vì timeout, **không kết luận** document chắc chắn chưa được tạo/ghi đè.
+- `--connect-timeout 2` and `--max-time 5` belong to **curl**, not Elasticsearch.
+- `timeout=3s` is an **Elasticsearch write-API parameter**, not a hard ceiling for the entire HTTP call.
+- `wait_for_active_shards=1` requires the primary shard to be active before proceeding; it does not mean all replicas finished or data is backed up.
+- If curl terminates with a timeout, **never conclude** the document definitely was not created/overwritten.
 
-`<API_KEY>` và domain là placeholder. Dùng xác thực/TLS phù hợp, không ghi API key thật vào lịch sử shell hoặc log.
+`<API_KEY>` and domain are placeholders. Use proper authentication/TLS and avoid leaking real API keys into shell history or logs.
 
-### 6.2. Thao tác ghi trả thành công nhưng một replica thất bại
+### 6.2. Write Succeeds Yet a Replica Fails
 
-Index API có thể trả metadata `_shards` mô tả số shard copy thành công/thất bại. Khi nhận response, kiểm tra `result`, `_seq_no`, `_primary_term` (khi có) và `_shards` để đánh giá tình trạng theo API.
+The Index API can return `_shards` metadata showing how many shard copies succeeded or failed. Check `result`, `_seq_no`, `_primary_term` (when present), and `_shards` in the response to assess status per API contract.
 
-Một primary ghi thành công và một replica có sự cố **không tự đồng nghĩa** với document chưa ghi vào primary. Việc khôi phục replica và mức độ đảm bảo durability/sẵn sàng phải được theo dõi riêng với trạng thái lệnh ghi.
+A primary succeeding while a replica fails **does not mean** the primary lacks the document. Replica recovery and durability/availability guarantees must be monitored independently from individual write status.
 
-## 7. Trạng thái chưa xác định khi response bị mất
+## 7. Unknown State When a Response Is Lost
 
-Đây là tình huống nguy hiểm nhất đối với client có retry tự động:
+This is the most dangerous scenario for clients with automatic retries:
 
 ~~~mermaid
 sequenceDiagram
     participant C as Client
     participant E as Elasticsearch
     C->>E: POST _update/SKU-42 (views += 1)
-    E->>E: Đã cập nhật views thành 11
-    E--xC: Response bị mất trên mạng
-    Note over C,E: Client timeout, không biết đã ghi hay chưa
-    C->>E: Retry cùng script (views += 1)
-    E->>E: views thành 12
+    E->>E: Updated views to 11
+    E--xC: Response lost on network
+    Note over C,E: Client times out, unsure whether write applied
+    C->>E: Retry same script (views += 1)
+    E->>E: views becomes 12
     E-->>C: HTTP 200
-    Note over C,E: Hai lần tác động từ một ý định của người dùng
+    Note over C,E: Two mutations from one user intent
 ~~~
 
-Ứng dụng phải coi kết quả là **UNKNOWN**, không mặc định `FAILED`. Dưới đây là ba cách thiết kế khác nhau:
+Applications must treat this outcome as **UNKNOWN**, never defaulting to `FAILED`. Below are three design patterns:
 
-### 7.1. Ghi lại trạng thái đầy đủ với `_id` ổn định
+### 7.1. Writing Full State with a Deterministic `_id`
 
-Khi bản ghi của Elasticsearch là projection của một nguồn dữ liệu đáng tin cậy, mỗi lần đồng bộ nên gửi **snapshot trạng thái hiện hành** với `_id` ổn định:
+When an Elasticsearch record is a projection of a trusted source, each sync should send the **current full state snapshot** using a deterministic `_id`:
 
 ~~~http
 PUT /catalog-operations-lab/_doc/SKU-42
@@ -304,11 +304,11 @@ PUT /catalog-operations-lab/_doc/SKU-42
 }
 ~~~
 
-Nếu không có writer khác và nội dung không đổi, gửi lại thường đưa document về cùng trạng thái mong muốn. Nhưng nếu một thao tác mới đã cập nhật `views=12` trong khoảng giữa, retry payload cũ có thể **ghi lùi dữ liệu**. Do đó snapshot idempotency cần kết hợp **thứ tự/phiên bản dữ liệu nguồn** hoặc cơ chế OCC thích hợp.
+If no other writer intervenes and content is unchanged, resending converges to the same desired state. However, if a newer operation updated `views=12` in between, retrying an old payload can **revert data backwards**. Therefore, snapshot idempotency needs **source ordering/versioning** or proper OCC.
 
-### 7.2. Dùng `op_type=create` hoặc `_create` cho sự kiện bất biến
+### 7.2. Using `op_type=create` or `_create` for Immutable Events
 
-Khi mỗi sự kiện có ID duy nhất và không được ghi đè, dùng `_create`:
+When every event has a unique ID and must never be overwritten, use `_create`:
 
 ~~~http
 PUT /catalog-operations-lab/_create/event-2026-001
@@ -319,19 +319,19 @@ PUT /catalog-operations-lab/_create/event-2026-001
 }
 ~~~
 
-Nếu response đầu tiên bị mất, retry cùng ID có thể trả HTTP 409 do document đã tồn tại. **Đây có thể là tín hiệu sự kiện đã được ghi**, nhưng phải xác nhận document hiện có thực sự thuộc cùng event (hoặc so hash/payload/operation ID), không coi mọi 409 là thành công.
+If the first response was lost, retrying the same ID may return HTTP 409 because the document already exists. **This can indicate the event was already written**, yet you must confirm the existing document belongs to that exact event (comparing hashes/payload/operation ID) rather than blindly treating all 409s as success.
 
-Document event bất biến có thể dùng cho audit hoặc dedup ở một mức nào đó, nhưng việc tạo event trong Elasticsearch không tự tạo giao dịch nguyên tử với MySQL, broker hay hệ thống bên ngoài.
+Immutable event documents help with auditing or basic deduplication, though creating an event in Elasticsearch does not create an atomic transaction with MySQL, a broker, or external systems.
 
-### 7.3. Truy vấn đối soát sau timeout
+### 7.3. Reconciling via Query After Timeout
 
 ~~~http
 GET /catalog-operations-lab/_doc/SKU-42
 ~~~
 
-Realtime GET thường có thể quan sát trạng thái mới sớm hơn search. Tuy nhiên kiểm tra field `stock=9` không chứng minh tuyệt đối **chính request timeout** đã ghi giá trị đó: một request đồng thời khác cũng có thể tạo cùng giá trị. Với yêu cầu mạnh, cần bổ sung **operation ID**, source version hoặc audit record bền vững.
+Real-time GET usually observes new states sooner than search. Still, seeing `stock=9` does not prove **your timed-out request** wrote that value: a concurrent request could also have produced the same value. For strong guarantees, attach an **operation ID**, source version, or durable audit log.
 
-Một bản thiết kế phù hợp cho đồng bộ:
+A well-structured sync payload:
 
 ~~~json
 {
@@ -343,45 +343,45 @@ Một bản thiết kế phù hợp cho đồng bộ:
 }
 ~~~
 
-Các field `source_revision` và `last_sync_event_id` do **ứng dụng định nghĩa**, không phải metadata tự động của Elasticsearch. Chúng cho phép phân tích khi request bị gửi lại, nhưng vẫn cần ràng buộc ghi và luật thứ tự để không cho bản ghi cũ ghi đè bản mới.
+`source_revision` and `last_sync_event_id` are **application-defined fields**, not automatic Elasticsearch metadata. They help investigate retried requests, yet still require write preconditions and ordering rules so stale records cannot overwrite newer ones.
 
-## 8. Thiết kế retry theo loại lỗi, không theo cảm tính
+## 8. Designing Retries by Error Class, Not Gut Feeling
 
-| Tín hiệu | Ý nghĩa điển hình | Hành vi khuyến nghị |
+| Signal | Typical Meaning | Recommended Behavior |
 |---|---|---|
-| HTTP 2xx hợp lệ | Thao tác được chấp nhận theo response | Kiểm tra `result`, metadata và `_shards` khi cần |
-| HTTP 400 | Request, mapping hoặc kiểu dữ liệu không hợp lệ | Sửa request/dữ liệu; không retry cùng payload vô hạn |
-| HTTP 401/403 | Chưa xác thực hoặc không có quyền | Khắc phục xác thực/phân quyền; không tăng số lần gửi |
-| HTTP 404 | Ví dụ Update/Delete nhắm document không tồn tại | Phân biệt hành vi nghiệp vụ: thiếu, đã xóa, sai index/ID |
-| HTTP 409 | Conflict của `_create` hoặc OCC/version | Đối soát ID/version; đọc lại dữ liệu, merge/resolve nếu cần |
-| HTTP 429 | Bị giới hạn tài nguyên/từ chối do quá tải tùy endpoint | Retry có giới hạn, backoff/jitter, giảm concurrency; chỉ nếu thao tác an toàn |
-| HTTP 5xx | Lỗi server/gateway tạm thời **hoặc** lỗi khác | Xem loại lỗi và trạng thái; không mặc nhiên retry mọi 5xx |
-| HTTP 502/503/504 tại gateway | Upstream lỗi hoặc hết thời gian chờ | Có thể đã đến Elasticsearch; xác minh idempotency trước retry |
-| Connect/response timeout | Client không nhận kịp phản hồi | Phân biệt mức chắc chắn request đã gửi; coi tình huống không rõ là UNKNOWN |
-| Bulk HTTP 200 nhưng `errors=true` | Một số item trong Bulk thất bại | Xem `items`, phân loại từng item, retry có chọn lọc |
+| Valid HTTP 2xx | Operation accepted per response | Inspect `result`, metadata, and `_shards` as needed |
+| HTTP 400 | Invalid request, mapping, or data type | Fix request/data; do not retry same payload endlessly |
+| HTTP 401/403 | Unauthenticated or unauthorized | Fix auth/permissions; do not increase attempt counts |
+| HTTP 404 | E.g. Update/Delete targeting missing document | Distinguish business cases: missing, deleted, wrong index/ID |
+| HTTP 409 | Conflict from `_create` or OCC/version | Reconcile ID/version; re-read and merge/resolve if needed |
+| HTTP 429 | Resource throttled or rejected due to overload per endpoint | Bounded retry with backoff/jitter, reduce concurrency; only if safe to repeat |
+| HTTP 5xx | Transient server/gateway error **or** other failure | Inspect error type and state; never blindly retry every 5xx |
+| HTTP 502/503/504 at gateway | Upstream error or timeout | May have reached Elasticsearch; verify idempotency before retrying |
+| Connect/response timeout | Client did not receive timely reply | Assess certainty of transmission; treat ambiguous state as UNKNOWN |
+| Bulk HTTP 200 with `errors=true` | Some Bulk items failed | Inspect `items`, classify per item, selectively retry |
 
-**Quy trình ba câu hỏi trước mỗi retry:**
+**Three-question checklist before every retry:**
 
-1. **Có an toàn nếu thao tác đã chạy rồi không?** Đặc biệt quan trọng với increment, decrement, script có tác dụng phụ hoặc ghi auto-generated ID.
-2. **Lỗi có khả năng tự phục hồi không?** Mapping sai, thiếu quyền và conflict nghiệp vụ không tự hết khi chờ thêm.
-3. **Có còn deadline và ngân sách retry không?** Nếu không, dừng và trả trạng thái rõ ràng, đồng thời ghi nhận phục vụ đối soát.
+1. **Is it safe if the operation already ran?** Crucial for increments, decrements, scripts with side effects, or auto-generated IDs.
+2. **Is the error recoverable?** Bad mappings, missing permissions, and business conflicts do not heal by waiting.
+3. **Are deadline and retry budget still available?** If not, stop, return a clear status, and record for reconciliation.
 
-### 8.1. Backoff, jitter và giới hạn số lần
+### 8.1. Backoff, Jitter, and Attempt Caps
 
-Một chính sách minh họa cho request **đã được chứng minh có thể gửi lại an toàn**:
+An illustrative policy for requests **proven safe to replay**:
 
-- Tối đa 2–3 lần thử bao gồm lần đầu, tùy deadline và mức ưu tiên.
-- Backoff tăng dần với jitter nhằm tránh hàng loạt client gửi lại cùng thời điểm.
-- Giới hạn số request đồng thời, connection pool và số item Bulk đang bay.
-- Không retry ở **cả gateway, HTTP client, service và message broker** mà không tính tổng số lần thực tế.
-- Nếu server có chỉ dẫn chờ phù hợp, áp dụng trong giới hạn chính sách ứng dụng.
+- At most 2–3 total attempts including the initial try, based on deadline and priority.
+- Exponential backoff with jitter to avoid thundering herds.
+- Limit concurrent requests, connection pools, and in-flight Bulk items.
+- Avoid stacking retries simultaneously across **gateway, HTTP client, service, and message broker** without accounting for multiplicative amplification.
+- Respect server retry hints within application policy bounds.
 
-Ví dụ 3 tầng mỗi tầng retry 3 lần có thể tạo nhiều lần gọi thực tế hơn rất nhiều so với dự kiến. Cần có **retry budget ở điểm điều phối**.
+For example, 3 layers each retrying 3 times multiplies actual call volume dramatically. Maintain a **retry budget at the orchestrating layer**.
 
-### 8.2. Pseudocode cho ứng dụng Java
+### 8.2. Pseudocode for Java Applications
 
 ~~~java
-// PSEUDOCODE: không phải code hoàn chỉnh hay API của một version client cụ thể.
+// PSEUDOCODE: not compilable code or a specific client version's API.
 WriteOutcome writeWithBoundedRetry(WriteCommand command, Deadline deadline) {
     int maxAttempts = 3;
     for (int attempt = 1; attempt <= maxAttempts; attempt++) {
@@ -403,7 +403,7 @@ WriteOutcome writeWithBoundedRetry(WriteCommand command, Deadline deadline) {
                 return WriteOutcome.failed(response.error());
             }
         } catch (ResponseTimeoutOrConnectionLost ex) {
-            // Có thể server đã áp dụng thao tác rồi.
+            // The server may already have applied the operation.
             if (!command.isSafeToReplay()) {
                 return WriteOutcome.unknown(ex);
             }
@@ -417,15 +417,15 @@ WriteOutcome writeWithBoundedRetry(WriteCommand command, Deadline deadline) {
 }
 ~~~
 
-`Deadline`, `WriteCommand`, `isSafeToReplay` và `WriteOutcome` là **kiểu minh họa do ứng dụng tự thiết kế**. Không copy nguyên ví dụ để biên dịch. Trong mã thật cần xử lý lỗi đã phân tích theo transport, mã HTTP, API, JSON response và cơ chế cancel của thư viện.
+`Deadline`, `WriteCommand`, `isSafeToReplay`, and `WriteOutcome` are **illustrative application-designed types**. Do not copy verbatim to compile. In real code, inspect parsed transport exceptions, HTTP codes, API responses, and library cancellation hooks.
 
-Điểm kiến trúc: **an toàn để retry là thuộc tính của thao tác và hợp đồng dữ liệu**, không phải một cờ mặc định của HTTP client.
+Architectural takeaway: **safety to retry is a property of the operation and data contract**, not a default flag on an HTTP client.
 
-## 9. Bulk API: kiểm tra từng item, không chỉ HTTP status
+## 9. Bulk API: Check Each Item, Not Just the HTTP Status
 
-Bulk được dùng để lập chỉ mục số lượng lớn, thường qua Java client, pipeline ingest hoặc quy trình reindex. Một Bulk request **không phải giao dịch all-or-nothing** trên nhiều document.
+Bulk is used for high-volume indexing via Java clients, ingestion pipelines, or reindexing. One Bulk request is **not an all-or-nothing transaction** across documents.
 
-Ví dụ:
+Example:
 
 ~~~http
 POST /_bulk
@@ -438,9 +438,9 @@ POST /_bulk
 {"delete":{"_index":"catalog-operations-lab","_id":"SKU-old"}}
 ~~~
 
-Payload Bulk là **NDJSON**; mỗi action cần dòng metadata và, trừ `delete`, dòng source/update tương ứng. Payload thực gửi phải kết thúc bằng newline và dùng Content-Type `application/x-ndjson` ở REST client thích hợp. Mỗi item có thể thành công hoặc thất bại độc lập.
+Bulk payloads are **NDJSON**; every action needs a metadata line and, except `delete`, a matching source/update line. Actual payloads must end with a newline and set `Content-Type: application/x-ndjson` in REST clients. Each item succeeds or fails independently.
 
-Response minh họa rút gọn:
+Abbreviated illustrative response:
 
 ~~~json
 {
@@ -462,7 +462,7 @@ Response minh họa rút gọn:
         "status": 409,
         "error": {
           "type": "version_conflict_engine_exception",
-          "reason": "Document đã tồn tại; nội dung chỉ để minh họa"
+          "reason": "Document already exists; illustrative text only"
         }
       }
     },
@@ -486,24 +486,24 @@ Response minh họa rút gọn:
 }
 ~~~
 
-**Đây là JSON giả lập để học cách đọc từng item**, không phải kết quả bảo đảm của payload trên. Trạng thái `404` của Delete có thể được diễn giải là đã đạt trạng thái đích “không còn document” trong một số workflow, nhưng vẫn phải xét khả năng có writer khác tái tạo document.
+**This is mock JSON for learning how to read per-item results**, not a guaranteed output of the payload above. Delete's `404` status may be interpreted as having reached the desired "document absent" state in some workflows, though watch out for concurrent writers recreating it.
 
-### 9.1. Quy tắc retry Bulk
+### 9.1. Bulk Retry Rules
 
-1. **Có response Bulk hợp lệ:** đọc `errors` rồi duyệt `items`, kết hợp thứ tự action/payload gốc để biết item nào lỗi.
-2. **Lỗi 429/503 tạm thời tại item:** chỉ retry item có thể lặp an toàn, dùng backoff và giới hạn concurrency.
-3. **Lỗi 400 do mapping:** cách sửa là thay dữ liệu/mapping, không gửi lại cùng item vô hạn.
-4. **Lỗi 409 trên `create`:** đối soát xem document đã tồn tại do lần gửi trước hay một ID không hợp lệ/đụng ID.
-5. **Script update không idempotent:** không tự động đưa vào retry queue chỉ vì lỗi tạm thời nếu chưa có cơ chế dedup hoặc xác định trạng thái.
-6. **Mất toàn bộ Bulk response:** không biết item nào đã thành công; cần đối soát bằng ID/version/operation metadata hoặc dựng lại snapshot trạng thái nguồn.
+1. **Valid Bulk response received:** check `errors`, then iterate `items` matched in order against original actions/payloads to identify failed items.
+2. **Transient 429/503 on an item:** retry only items safe to repeat, using backoff and concurrency caps.
+3. **400 mapping error:** fix the data or mapping rather than endlessly resending the same item.
+4. **409 on `create`:** reconcile whether the document exists from an earlier attempt or due to an invalid/colliding ID.
+5. **Non-idempotent script update:** never enqueue automatically for retry on transient errors without deduplication or state verification.
+6. **Entire Bulk response lost:** you do not know which items succeeded; reconcile by ID/version/operation metadata or rebuild from authoritative source snapshots.
 
-### 9.2. Không trộn ngữ nghĩa retry vào một batch tùy ý
+### 9.2. Do Not Arbitrarily Mix Retry Semantics in One Batch
 
-Một batch có thể chứa lệnh `index` snapshot tương đối an toàn, `create` immutable event, `update` increment và `delete`. Khi response mất, **mỗi nhóm cần chiến lược đối soát khác nhau**. Trong hệ thống quan trọng, nên tách batch theo loại thao tác và khả năng retry, hoặc ghi metadata nghiệp vụ đủ để phân biệt.
+A batch could mix relatively safe snapshot `index` commands, immutable event `create` commands, increment `update` commands, and `delete` commands. When a response is lost, **each group needs a different reconciliation strategy**. In critical systems, split batches by operation type and retryability, or attach sufficient business metadata to differentiate them.
 
-### 9.3. `retry_on_conflict` trong Bulk update
+### 9.3. `retry_on_conflict` in Bulk Updates
 
-Trong Bulk, tham số `retry_on_conflict` được đặt trên **dòng action metadata** của `update`, ví dụ:
+In Bulk, `retry_on_conflict` is set on the `update` **action metadata line**, for example:
 
 ~~~http
 POST /_bulk
@@ -511,13 +511,13 @@ POST /_bulk
 {"doc":{"stock":9}}
 ~~~
 
-Nó giải quyết conflict khi xử lý Update API item; nó không tự đảm bảo toàn bộ Bulk request idempotent sau timeout.
+It handles conflicts during execution of that Update API item; it does not make the entire Bulk request idempotent after a timeout.
 
-## 10. Retry ở các thao tác quy mô lớn: `_update_by_query` và `_delete_by_query`
+## 10. Retries in Large-Scale Operations: `_update_by_query` and `_delete_by_query`
 
-Hai API này duyệt nhiều document rồi áp dụng cập nhật/xóa theo kết quả truy vấn. Trong thời gian xử lý, document có thể bị writer khác cập nhật, tạo version conflict.
+These two APIs scan many documents and apply updates/deletes across query matches. While running, concurrent writers can modify documents, causing version conflicts.
 
-Ví dụ chỉ thực hiện trên môi trường thử:
+Example for test environments only:
 
 ~~~http
 POST /catalog-operations-lab/_update_by_query?conflicts=proceed
@@ -534,17 +534,17 @@ POST /catalog-operations-lab/_update_by_query?conflicts=proceed
 }
 ~~~
 
-`conflicts=proceed` có nghĩa là **bỏ qua document gặp version conflict và tiếp tục những document khác**, không phải tự retry cho đến khi tất cả document thành công. Cần kiểm tra `version_conflicts`, `failures`, `updated`, `noops`, `total` và các thống kê thích hợp của response.
+`conflicts=proceed` means **skip conflicted documents and continue processing remaining ones**, not auto-retry until all documents succeed. Inspect `version_conflicts`, `failures`, `updated`, `noops`, `total`, and related statistics in the response.
 
-Với `_delete_by_query`, nguyên tắc tương tự: nếu dùng `conflicts=proceed`, một số document có thể không bị xóa do version conflict. Không coi một HTTP 200 là bằng chứng mọi document dự định xóa đã được xử lý.
+For `_delete_by_query`, the same holds: with `conflicts=proceed`, some matching documents may remain undeleted due to version conflicts. Never treat HTTP 200 as proof every intended document was processed.
 
-Nếu client hết thời gian chờ trong tác vụ chạy lâu, cần kiểm tra cơ chế async task, task ID và trạng thái công việc theo API tương ứng. Tránh bấm chạy lại toàn bộ job khi chưa biết tiến trình trước đã làm đến đâu. Với tác vụ bất đồng bộ, quản lý thời gian sống của task result và quyền truy cập task API theo chính sách.
+If the client times out during a long-running operation, inspect async task mechanisms, task IDs, and job status via the Tasks API. Avoid restarting the whole job without checking how far the previous run got. For async tasks, manage task result retention and access privileges per policy.
 
-## 11. Lab: tạo xung đột và kiểm tra hành vi retry an toàn
+## 11. Lab: Creating Conflicts and Testing Safe Retry Behavior
 
-**Môi trường:** Elasticsearch phát triển/staging có quyền tạo và xóa một index thử nghiệm; dùng Kibana Dev Tools hoặc REST client. Không dùng hệ thống production để ép conflict, timeout hoặc làm mất kết nối.
+**Environment:** development/staging Elasticsearch where you have permission to create and delete a test index; use Kibana Dev Tools or a REST client. Never use production systems to force conflicts, timeouts, or network drops.
 
-### Bước 1 — Tạo index kiểm thử
+### Step 1 — Create the Test Index
 
 ~~~http
 PUT /catalog-operations-lab
@@ -578,19 +578,19 @@ PUT /catalog-operations-lab/_doc/SKU-42?refresh=wait_for
 }
 ~~~
 
-Tham số một primary/không replica là cấu hình lab đơn node, không phải mặc định nên dùng trong production.
+One primary / zero replicas is a single-node lab configuration, not a production default.
 
-### Bước 2 — Đọc cặp `_seq_no`/`_primary_term`
+### Step 2 — Read the `_seq_no`/`_primary_term` Pair
 
 ~~~http
 GET /catalog-operations-lab/_doc/SKU-42
 ~~~
 
-Ghi lại giá trị **thật** của `_seq_no` và `_primary_term` từ response, gọi là `S` và `T`. Đây là phiên bản tham chiếu của thử nghiệm.
+Record the **actual** `_seq_no` and `_primary_term` values from the response, calling them `S` and `T`. This is the reference version for the test.
 
-### Bước 3 — Mô phỏng hai writer dùng cùng phiên bản
+### Step 3 — Simulate Two Writers Using the Same Version
 
-Đầu tiên, dùng giá trị `S`/`T` thật thay vào URL bên dưới:
+First, substitute your real `S`/`T` values into the URL below:
 
 ~~~http
 PUT /catalog-operations-lab/_doc/SKU-42?if_seq_no=<S>&if_primary_term=<T>
@@ -605,7 +605,7 @@ PUT /catalog-operations-lab/_doc/SKU-42?if_seq_no=<S>&if_primary_term=<T>
 }
 ~~~
 
-`<S>`/`<T>` là placeholder, **không gửi nguyên chữ**. Request đầu dự kiến thành công nếu chưa có writer khác ghi. Sau đó gửi **lại cùng cặp S/T** nhưng dùng nội dung khác:
+`<S>`/`<T>` are placeholders; **do not send them literally**. The first request succeeds assuming no other writer intervened. Next, resend **the same S/T pair** with different content:
 
 ~~~http
 PUT /catalog-operations-lab/_doc/SKU-42?if_seq_no=<S>&if_primary_term=<T>
@@ -620,19 +620,19 @@ PUT /catalog-operations-lab/_doc/SKU-42?if_seq_no=<S>&if_primary_term=<T>
 }
 ~~~
 
-Request thứ hai dự kiến **409 version conflict**, vì phiên bản S/T không còn là phiên bản hiện hành. Không sửa request thứ hai thành ghi vô điều kiện nếu mục tiêu là bảo vệ giá trị `price_cents=90000`.
+The second request is expected to return **409 version conflict**, because S/T is no longer current. Do not change the second request into an unconditional write if your goal is protecting `price_cents=90000`.
 
-### Bước 4 — Xử lý conflict có chủ đích
+### Step 4 — Handle the Conflict Deliberately
 
 ~~~http
 GET /catalog-operations-lab/_doc/SKU-42
 ~~~
 
-Lấy phiên bản mới, kiểm tra giá hiện hành, stock và `source_revision`. Quyết định nghiệp vụ là muốn giảm tồn kho trên **trạng thái mới** hay từ chối thay đổi; sau đó dùng OCC mới hoặc Update API với điều kiện phù hợp.
+Fetch the new version and inspect current price, stock, and `source_revision`. Decide by business logic whether to deduct inventory on the **new state** or reject the change; then use the new OCC tokens or Update API with proper conditions.
 
-**Không copy một bản `_source` cũ rồi ghi lại toàn document** nếu không muốn làm mất thay đổi của writer khác.
+**Do not copy an old `_source` and overwrite the whole document** unless you want to wipe out the other writer's changes.
 
-### Bước 5 — Thử Update API và `retry_on_conflict`
+### Step 5 — Test Update API and `retry_on_conflict`
 
 ~~~http
 POST /catalog-operations-lab/_update/SKU-42?retry_on_conflict=3
@@ -649,9 +649,9 @@ POST /catalog-operations-lab/_update/SKU-42?retry_on_conflict=3
 GET /catalog-operations-lab/_doc/SKU-42
 ~~~
 
-Quan sát `views` tăng 1. Nếu gửi lại chính request một lần nữa, `views` có thể tăng thêm 1: **đó là minh họa tính không idempotent của phép cộng**, không phải lỗi Elasticsearch.
+Observe `views` increase by 1. If you resend the exact same request once more, `views` increases by another 1: **this illustrates the non-idempotency of addition**, not an Elasticsearch bug.
 
-### Bước 6 — Kiểm thử `_create` với ID ổn định
+### Step 6 — Test `_create` with a Stable ID
 
 ~~~http
 PUT /catalog-operations-lab/_create/event-demo-001
@@ -662,27 +662,27 @@ PUT /catalog-operations-lab/_create/event-demo-001
 }
 ~~~
 
-Gửi lại đúng request một lần nữa. Kỳ vọng lần thứ hai trả **409** vì ID đã tồn tại. Dùng:
+Send the exact same request again. The second call should return **409** because the ID already exists. Run:
 
 ~~~http
 GET /catalog-operations-lab/_doc/event-demo-001
 ~~~
 
-Đối chiếu event ID và nội dung nguồn. Trong thiết kế idempotency thực tế, một xung đột `_create` được chấp nhận như “sự kiện đã có” **chỉ khi xác thực** rằng document đó tương ứng đúng cùng một ý định.
+Compare the event ID and source content. In real idempotency designs, a `_create` conflict is accepted as "event already applied" **only after verifying** the stored document represents the exact same intent.
 
-### Bước 7 — Thực nghiệm client timeout an toàn
+### Step 7 — Safely Experiment with Client Timeouts
 
-Trong REST client của môi trường staging, đặt một deadline client đủ ngắn để mô phỏng việc không nhận phản hồi, hoặc dùng fault injection ở tầng mạng. **Không giả định một truy vấn rất nhỏ sẽ luôn timeout nếu đặt `timeout=1ms` trong Elasticsearch.**
+In a staging REST client, configure a tight client deadline to simulate missing a response, or use network-layer fault injection. **Do not assume a tiny write will always time out just by setting `timeout=1ms` in Elasticsearch.**
 
-Với mục tiêu quan sát, dùng request ghi snapshot theo `_id` ổn định (tránh script cộng/trừ trong bài kiểm thử mất response). Sau timeout:
+For observation, use a snapshot write with a deterministic `_id` (avoid increment/decrement scripts in lost-response tests). After the timeout:
 
-1. Ghi nhận loại lỗi client: connect, read, total deadline hay gateway.
-2. Gọi `GET /catalog-operations-lab/_doc/SKU-42` để đối chiếu nội dung và `last_sync_event_id`.
-3. Phân loại `UNKNOWN` nếu không thể xác nhận, thay vì tự báo `FAILED`.
-4. Chỉ retry khi thao tác đã được thiết kế an toàn trong bối cảnh nhiều writer.
-5. Giữ correlation ID để tìm log của request trước.
+1. Classify the client error: connect, read, total deadline, or gateway.
+2. Call `GET /catalog-operations-lab/_doc/SKU-42` to inspect content and `last_sync_event_id`.
+3. Classify as `UNKNOWN` if unconfirmed rather than declaring `FAILED`.
+4. Retry only when the operation is safe across concurrent writers.
+5. Keep a correlation ID to trace logs from the initial attempt.
 
-### Bước 8 — Thử Bulk và kiểm tra item response
+### Step 8 — Test Bulk and Inspect Item Responses
 
 ~~~http
 POST /_bulk
@@ -694,28 +694,28 @@ POST /_bulk
 {"doc":{"status":"active"}}
 ~~~
 
-Kỳ vọng item `create` có thể conflict vì ID `event-demo-001` đã được tạo ở bước 6, trong khi item `index` và `update` có thể thành công. Kiểm tra `errors`, từng `items[].status` và `items[].error`; không kết luận Bulk thất bại toàn bộ chỉ vì một item lỗi.
+Expect the `create` item to conflict because `event-demo-001` was created in step 6, while `index` and `update` can succeed. Check `errors`, each `items[].status`, and `items[].error`; never assume the entire Bulk failed because one item errored.
 
-### Bước 9 — Dọn tài nguyên thử nghiệm
+### Step 9 — Clean Up Test Resources
 
 ~~~http
 DELETE /catalog-operations-lab
 ~~~
 
-Chỉ xóa index lab do bạn tạo, sau khi xác nhận không có dữ liệu nghiệp vụ cần giữ. Không áp dụng các lệnh phá dữ liệu hoặc giả lập mất node cho cluster production.
+Delete only the lab index you created, after confirming no business data needs to be kept. Never run destructive commands or simulate node failures on a production cluster.
 
-## 12. Thiết kế tích hợp Java và Spring Data Elasticsearch
+## 12. Java and Spring Data Elasticsearch Integration Design
 
-Tại tầng Java, nên có một **lớp adapter ghi** thống nhất để phân biệt:
+At the Java layer, provide a unified **write adapter layer** distinguishing:
 
-- **Business conflict:** ví dụ bản ghi đã được người khác sửa. Trả lỗi có nghĩa nghiệp vụ hoặc merge theo điều kiện; không giấu 409 bằng retry vô hạn.
-- **Transport uncertainty:** request có thể đã được áp dụng nhưng response bị mất. Trả trạng thái `UNKNOWN`, tạo nhiệm vụ đối soát hoặc thực hiện retry có điều kiện.
-- **Transient overload:** có thể chờ và thử lại nếu thao tác có thể lặp an toàn, trong deadline cho phép.
-- **Permanent invalid request:** mapping sai, validation/permission lỗi. Ghi nhận và sửa dữ liệu hoặc cấu hình.
+- **Business conflict:** e.g., record edited by someone else. Return a meaningful business error or conditionally merge; never hide 409 behind infinite retries.
+- **Transport uncertainty:** request may have applied while response was lost. Return `UNKNOWN`, enqueue reconciliation, or perform conditional replay.
+- **Transient overload:** wait and retry if the operation is safe to repeat within the remaining deadline.
+- **Permanent invalid request:** bad mapping, validation/permission failure. Log and fix data or configuration.
 
-### 12.1. Tách DTO từ nguồn dữ liệu và lệnh Elasticsearch
+### 12.1. Separate Source-System DTOs from Elasticsearch Commands
 
-Một API sản phẩm cần tránh tình trạng request bị gửi lại thay đổi state ngoài ý muốn:
+A product API should prevent retried requests from mutating state unexpectedly:
 
 ~~~json
 {
@@ -730,115 +730,115 @@ Một API sản phẩm cần tránh tình trạng request bị gửi lại thay 
 }
 ~~~
 
-Đây là **hợp đồng ứng dụng minh họa**, không phải payload trực tiếp của Index API. Adapter chuyển thành request Elasticsearch theo chính sách OCC và lưu metadata cần đối soát.
+This is an **illustrative application contract**, not a raw Index API payload. The adapter translates it into an Elasticsearch request per OCC policy and tracks metadata for reconciliation.
 
-### 12.2. Khi nào Java client nên bật retry tự động?
+### 12.2. When Should a Java Client Enable Automatic Retries?
 
-Kiểm tra **phiên bản và hành vi cụ thể của transport/client**:
+Inspect the **specific version and behavior of your transport/client**:
 
-- Có retry mặc định ở lớp HTTP, load balancer hoặc gateway không?
-- Retry lỗi connection nào? Có thể request đã gửi đi chưa?
-- Có truyền cùng một body vào lần retry và body có được lặp lại an toàn không?
-- Có áp dụng deadline tổng không?
-- Có xử lý `429`/backpressure từ Elasticsearch hay không?
+- Are default retries active at the HTTP, load-balancer, or gateway layer?
+- Which connection errors trigger retries? Could the request already have been sent?
+- Is the exact same body re-sent on retry, and is that body safe to repeat?
+- Is an overall deadline enforced?
+- Are `429` / Elasticsearch backpressure signals handled?
 
-Không dựa vào tên phương thức `retry()` của một thư viện để kết luận nó hiểu tính idempotent nghiệp vụ. Với Spring Data Elasticsearch, các abstraction như `ElasticsearchOperations` và repository giúp thao tác document, nhưng **không tự giải quyết xung đột khi nguồn dữ liệu bên ngoài đã thay đổi**.
+Do not read a library method named `retry()` and assume it understands business idempotency. In Spring Data Elasticsearch, abstractions like `ElasticsearchOperations` and repositories simplify document calls, yet **do not automatically resolve conflicts when an external source changed**.
 
-### 12.3. Đồng bộ từ DB quan hệ và message broker
+### 12.3. Syncing from a Relational DB and Message Broker
 
-Elasticsearch thường phù hợp làm **read/search projection**, không phải nguồn dữ liệu giao dịch cuối cùng cho tồn kho, thanh toán hoặc số dư.
+Elasticsearch fits best as a **read/search projection**, not the authoritative transactional store for inventory, payments, or balances.
 
-Một thiết kế đáng cân nhắc:
+A sound architecture:
 
 ~~~mermaid
 flowchart LR
-    DB["CSDL giao dịch"] --> O["Outbox / CDC event có ID và revision"]
+    DB["Transactional DB"] --> O["Outbox / CDC event with ID & revision"]
     O --> W["Indexing worker"]
-    W --> V{"Event mới hơn phiên bản đã áp dụng?"}
-    V -- Không --> S["Bỏ qua/ghi nhận duplicate hoặc sự kiện cũ"]
-    V -- Có --> E["Elasticsearch index theo _id ổn định"]
+    W --> V{"Event newer than applied version?"}
+    V -- No --> S["Skip/log duplicate or stale event"]
+    V -- Yes --> E["Elasticsearch index with stable _id"]
     E --> A["Search alias"]
     A --> API["Spring Search API"]
 ~~~
 
-Để thực thi nhánh kiểm tra revision an toàn khi nhiều writer, cần có **điều kiện ghi nguyên tử** hoặc điều phối thứ tự theo key; một lần `GET` rồi `PUT` vô điều kiện **không đủ**, vì một sự kiện khác có thể chen vào giữa hai thao tác.
+To implement the revision-check branch safely under multiple writers, you need **atomic conditional writes** or key-ordered routing; a simple unconditional `GET` then `PUT` **is not enough**, as another event can interleave between the two calls.
 
-Nên ưu tiên một pipeline có thứ tự theo document ID, đồng thời cân nhắc ngoại lệ retry muộn và cơ chế versioning phù hợp. Khi cần bảo vệ nguồn dữ liệu giao dịch, hãy kiểm chứng quy tắc đó ở hệ thống nguồn, không dựa duy nhất vào indexing Elasticsearch.
+Prefer pipelines partitioned in order by document ID, while still accounting for late retries and proper versioning. When transactional data invariants must be protected, enforce them in the authoritative source rather than relying solely on Elasticsearch indexing.
 
-## 13. Observability: đo đúng loại sự cố
+## 13. Observability: Measuring the Right Failure Modes
 
-| Tên metric ứng dụng gợi ý | Ý nghĩa |
+| Suggested Application Metric Name | Meaning |
 |---|---|
-| `es_document_write_total{outcome="applied"}` | Số thao tác nhận phản hồi thành công |
-| `es_document_conflict_total` | Số lần gặp xung đột 409 có phân loại |
-| `es_document_unknown_total` | Số thao tác chưa biết kết quả do mất response/timeout |
-| `es_document_retry_total{reason="..."}` | Số lần retry theo nguyên nhân |
-| `es_document_request_duration_ms` | Độ trễ quan sát từ ứng dụng |
-| `es_bulk_item_failure_total{status="..."}` | Lỗi từng item Bulk |
-| `es_reconciliation_pending` | Số thao tác chờ đối soát |
+| `es_document_write_total{outcome="applied"}` | Operations receiving successful responses |
+| `es_document_conflict_total` | Classified 409 conflicts |
+| `es_document_unknown_total` | Operations with unknown outcomes from lost response/timeout |
+| `es_document_retry_total{reason="..."}` | Retry attempts by reason |
+| `es_document_request_duration_ms` | Latency observed from the application |
+| `es_bulk_item_failure_total{status="..."}` | Per-item Bulk failures |
+| `es_reconciliation_pending` | Operations awaiting reconciliation |
 
-Đây là **tên metric ứng dụng đề xuất**, không phải metric tích hợp sẵn của Elasticsearch.
+These are **suggested application metric names**, not built-in Elasticsearch metrics.
 
-Nên log có cấu trúc các thông tin không nhạy cảm:
+Log structured, non-sensitive details:
 
-- Correlation/request ID, operation ID, loại thao tác `index`/`update`/`delete`/`bulk`.
-- Index/alias, document ID (khi phù hợp quy định dữ liệu), source revision hoặc key đã băm.
-- Thời điểm gửi, deadline, thời gian chờ, số lần thử, kết quả HTTP và loại lỗi.
-- Metadata `_seq_no`/`_primary_term` hoặc tình trạng `_shards` khi có.
-- Trong Bulk: tổng số item, số thành công, số thất bại theo nguyên nhân, tổng retry và số thao tác UNKNOWN.
+- Correlation/request ID, operation ID, operation type `index`/`update`/`delete`/`bulk`.
+- Index/alias, document ID (where permitted by data policy), source revision, or hashed key.
+- Dispatch time, deadline, wait duration, attempt count, HTTP status, and error type.
+- `_seq_no`/`_primary_term` metadata or `_shards` state when available.
+- For Bulk: total items, successes, failures by reason, total retries, and UNKNOWN operations.
 
-Elasticsearch có thể hỗ trợ header `X-Opaque-Id` để tương quan request với log/trace khi được cấu hình và quyền cho phép. Không ghi API key, nguyên văn document chứa thông tin nhạy cảm, mật khẩu hoặc dữ liệu cá nhân vào metric labels.
+Elasticsearch supports the `X-Opaque-Id` header to correlate requests with logs/traces when configured and authorized. Never put API keys, raw documents holding sensitive data, passwords, or PII into metric labels.
 
-**Chỉ số cần cảnh báo:** tỷ lệ 409 tăng đột biến, 429/rejections, lượng request UNKNOWN chưa được đối soát, số lần retry bình quân, p95/p99 write latency, lỗi Bulk theo loại, tình trạng replication/shard và tồn đọng đồng bộ từ nguồn.
+**Alerting signals:** spikes in 409 rates, 429/rejections, growing unreconciled UNKNOWN requests, rising average retries, p95/p99 write latency, Bulk errors by category, replication/shard degradation, and sync lag from the source.
 
-## 14. Các bẫy thường gặp
+## 14. Common Pitfalls
 
-| Ngộ nhận | Vì sao nguy hiểm? | Cách làm đúng |
+| Misconception | Why It Is Dangerous | Correct Practice |
 |---|---|---|
-| “HTTP timeout là ghi thất bại” | Server có thể đã xử lý xong | Phân loại UNKNOWN, đối soát và replay an toàn |
-| “HTTP 409 thì cứ retry nguyên request” | Điều kiện/version đã đổi | Đọc lại, resolve conflict, kiểm tra luật nghiệp vụ |
-| “`retry_on_conflict=3` cho phép client retry vô hạn” | Không khử trùng lặp các HTTP request | Tách retry nội bộ của Update với replay phía client |
-| “`PUT` cùng ID luôn idempotent trong mọi trường hợp” | Retry muộn có thể ghi đè thay đổi mới | Dùng revision/OCC hoặc điều phối thứ tự |
-| “Script increment chạy hai lần vẫn là một hành động” | Có thể cộng/trừ hai lần | Dùng operation ID và hệ thống kiểm soát exactly-once phù hợp |
-| “Bulk HTTP 200 nghĩa là mọi item thành công” | Mỗi item có status/error riêng | Duyệt `errors` và `items` |
-| “Có một item lỗi thì phải gửi lại cả Bulk” | Có thể nhân bản các item đã thành công | Chọn item retry theo loại và tính idempotent |
-| “`create` conflict luôn nghĩa là request trước đã ghi” | Có thể ID đã tồn tại từ trước với nội dung khác | Đối chiếu event ID/hash và nguồn sự thật |
-| “`conflicts=proceed` đảm bảo mọi document được update” | Nó bỏ qua document conflict | Kiểm tra `version_conflicts` và đối soát |
-| “`refresh=wait_for` đảm bảo exactly-once” | Refresh chỉ liên quan search visibility | Tách visibility, durability và dedup |
-| “Tăng timeout là đủ để sửa mọi lỗi ghi” | Mapping, quyền và tranh chấp vẫn tồn tại | Phân loại lỗi rồi sửa nguyên nhân |
-| “DELETE retry luôn vô hại” | Có thể xóa bản được writer khác tái tạo | Dùng OCC/điều phối khi có concurrency |
-| “GET sau timeout chứng minh request của tôi đã chạy” | Writer khác có thể tạo cùng trạng thái | Dùng operation ID, source revision và audit khi cần |
+| "HTTP timeout means the write failed" | Server may have finished processing | Classify as UNKNOWN, reconcile, and replay safely |
+| "On HTTP 409, just retry the raw request" | Preconditions/version already changed | Re-read, resolve conflict, check business rules |
+| "`retry_on_conflict=3` allows unlimited client retries" | Does not deduplicate separate HTTP calls | Separate Update's internal retries from client replay |
+| "`PUT` with the same ID is always idempotent" | Late retries can overwrite newer edits | Use revisions/OCC or ordered routing |
+| "Running an increment script twice still counts once" | Can add/subtract twice | Use operation IDs and proper exactly-once controls |
+| "Bulk HTTP 200 means every item succeeded" | Each item has its own status/error | Inspect `errors` and `items` |
+| "If one item fails, resend the entire Bulk" | Can duplicate already-succeeded items | Retry selectively by error type and idempotency |
+| "`create` conflict always means my previous request wrote it" | ID may have existed earlier with different data | Verify event ID/hash against authoritative source |
+| "`conflicts=proceed` guarantees every document updated" | It skips conflicted documents | Inspect `version_conflicts` and reconcile |
+| "`refresh=wait_for` guarantees exactly-once" | Refresh governs search visibility only | Separate visibility, durability, and deduplication |
+| "Raising timeouts fixes all write errors" | Mapping, permission, and contention errors persist | Classify errors and fix root causes |
+| "Retrying DELETE is always harmless" | Can delete a record recreated by another writer | Use OCC/coordination under concurrency |
+| "GET after timeout proves my request ran" | Another writer could have produced the same state | Use operation IDs, source revisions, and audit records |
 
-## 15. Câu hỏi tự kiểm tra
+## 15. Self-Check Questions
 
-1. Vì sao client timeout không đủ để kết luận thao tác ghi đã thất bại?
-2. Điểm khác nhau giữa `PUT /_doc/{id}` và `PUT /_create/{id}` về kết quả khi retry là gì?
-3. Vì sao `POST /_doc` dùng ID tự sinh có nguy cơ tạo document trùng khi response bị mất?
-4. `_seq_no` và `_primary_term` phối hợp bảo vệ thao tác ghi như thế nào?
-5. Tại sao conflict 409 thường nên dẫn đến việc đọc lại document thay vì chỉ tăng retry count?
-6. `retry_on_conflict` của Update API khác retry HTTP ở client ra sao?
-7. Nếu script `views += 1` bị gửi hai lần do mất response, chuyện gì có thể xảy ra?
-8. Khi nào một lệnh `DELETE` được lặp lại có thể gây sai kết quả dù xóa document được coi là idempotent về trạng thái đích?
-9. Tại sao `timeout=3s` của Index API không đồng nghĩa hard deadline 3 giây của curl?
-10. Vì sao `wait_for_active_shards=1` không bảo đảm tất cả replica khỏe mạnh hoặc snapshot đã an toàn?
-11. Trong Bulk HTTP 200, vì sao phải xem cả `errors` lẫn từng `items[].status`?
-12. Khi nhận `409` của một `create` với event ID cố định, cần kiểm tra gì trước khi xem là duplicate hợp lệ?
-13. `conflicts=proceed` trong `_update_by_query` có thực hiện retry xung đột không?
-14. Vì sao một luồng CDC có revision tăng dần vẫn cần điều kiện ghi nguyên tử hoặc xử lý thứ tự theo key?
-15. Những metric và trường log nào giúp tách conflict nghiệp vụ, overload và network timeout?
+1. Why is a client timeout insufficient to conclude a write failed?
+2. How do `PUT /_doc/{id}` and `PUT /_create/{id}` differ on retry?
+3. Why does `POST /_doc` with auto-generated IDs risk creating duplicate documents when a response is lost?
+4. How do `_seq_no` and `_primary_term` work together to protect writes?
+5. Why should a 409 conflict normally trigger re-reading the document instead of merely raising the retry count?
+6. How does Update API's `retry_on_conflict` differ from client-side HTTP retries?
+7. If a `views += 1` script is sent twice due to a lost response, what can happen?
+8. When can repeating a `DELETE` produce the wrong outcome even though deletion converges in final state?
+9. Why is the Index API's `timeout=3s` not equivalent to curl's 3-second hard deadline?
+10. Why does `wait_for_active_shards=1` not guarantee all replicas are healthy or snapshots are safe?
+11. On a Bulk HTTP 200, why inspect both `errors` and every `items[].status`?
+12. When receiving `409` on a `create` with a deterministic event ID, what must you verify before treating it as a valid duplicate?
+13. Does `conflicts=proceed` in `_update_by_query` retry conflicted documents?
+14. Why does a CDC stream with increasing revisions still need atomic conditional writes or per-key ordering?
+15. Which metrics and log fields help separate business conflicts, overload, and network timeouts?
 
-### Bài tập tình huống
+### Scenario Exercise
 
-Một hệ thống thương mại điện tử dùng PostgreSQL làm nguồn sự thật, Elasticsearch làm chỉ mục tìm kiếm. Message broker giao sự kiện ít nhất một lần (*at-least-once delivery*); worker có thể khởi động lại bất cứ lúc nào. Có những sự kiện đến không đúng thứ tự, và một số Bulk request kết thúc bằng client timeout. Doanh nghiệp không chấp nhận sản phẩm cũ ghi đè giá mới, không muốn có duplicate sản phẩm và cần xuất báo cáo tỷ lệ đồng bộ thành công.
+An e-commerce platform uses PostgreSQL as its source of truth and Elasticsearch as its search index. The message broker delivers events with *at-least-once delivery*; workers can restart at any time. Events occasionally arrive out of order, and some Bulk requests end with client timeouts. The business cannot tolerate stale prices overwriting newer prices, wants zero duplicate products, and needs accurate sync success-rate reporting.
 
-Hãy thiết kế:
+Design:
 
-1. Cấu trúc event có `event_id`, `sku`, `source_revision` và snapshot trạng thái tương ứng.
-2. Cách chọn Elasticsearch `_id` ổn định, xử lý sự kiện cũ và sự kiện gửi trùng.
-3. Cơ chế OCC hoặc điều phối thứ tự đủ mạnh để tránh retry muộn ghi lùi dữ liệu.
-4. Chiến lược Bulk per-item retry cho `429`, `409`, mapping error và mất toàn bộ response.
-5. Chính sách deadline, backoff, jitter, giới hạn concurrency và hàng đợi đối soát.
-6. Bộ metric, log/correlation ID, dashboard và cảnh báo khi nhiều thao tác ở trạng thái UNKNOWN.
-7. Bộ kiểm thử cho concurrent writers, lost response, stale revision, duplicate event và recovery sau restart.
+1. An event schema including `event_id`, `sku`, `source_revision`, and corresponding state snapshot.
+2. Deterministic Elasticsearch `_id` selection, stale-event handling, and duplicate-event handling.
+3. OCC or ordering coordination strong enough to prevent late retries from reverting data.
+4. Per-item Bulk retry strategies for `429`, `409`, mapping errors, and lost whole responses.
+5. Policies for deadlines, backoff, jitter, concurrency caps, and a reconciliation queue.
+6. Metrics, structured logs/correlation IDs, dashboards, and alerts when UNKNOWN operations accumulate.
+7. A test suite covering concurrent writers, lost responses, stale revisions, duplicate events, and recovery after restarts.
 
-**Tiêu chí hoàn thành bài học:** Người học có thể phân biệt đúng xung đột phiên bản, lỗi hạ tầng và thao tác có kết quả chưa xác định; dùng `if_seq_no`/`if_primary_term` để ngăn lost update; nêu chính xác giới hạn `retry_on_conflict`; và thiết kế lại yêu cầu một cách có điều kiện, kiểm tra Bulk từng item, đối soát an toàn sau timeout. Mọi ví dụ cần được thử trên phiên bản Elasticsearch/Java client thực tế trước khi triển khai.
+**Lesson completion criteria:** Learners can accurately distinguish version conflicts, infrastructure errors, and ambiguous outcomes; use `if_seq_no`/`if_primary_term` to prevent lost updates; state the exact boundaries of `retry_on_conflict`; and design conditional requests, item-level Bulk inspection, and safe post-timeout reconciliation. Every example should be tested against your actual Elasticsearch and Java client versions before deployment.

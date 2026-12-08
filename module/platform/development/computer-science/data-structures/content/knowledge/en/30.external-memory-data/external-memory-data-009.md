@@ -1,69 +1,69 @@
-# So sánh B+-tree với LSM-tree theo tải tra cứu và cập nhật
+# Comparing B+-Trees and LSM-Trees Under Lookup and Update Workloads
 
-## 1. Vì sao phải chọn cấu trúc dữ liệu ngoài bộ nhớ?
+## 1. Why Must We Choose External-Memory Data Structures?
 
-Khi dữ liệu lớn hơn RAM, hệ thống không thể giữ toàn bộ index và bản ghi trong bộ nhớ chính. Mỗi truy vấn có thể phải đọc các page từ SSD hoặc đĩa; mỗi cập nhật có thể ghi lại một hay nhiều page. Chi phí I/O thường lớn hơn nhiều so với phép so sánh hoặc phép tính số học trong CPU.
+When data exceeds RAM, systems cannot keep all indexes and records in main memory. Every query may have to read pages from an SSD or disk; every update may rewrite one or more pages. I/O cost is typically far greater than CPU comparisons or arithmetic operations.
 
-Hai cấu trúc chỉ mục phổ biến cho workload này là:
+Two common index structures for this workload are:
 
-- **B+-tree:** cây tìm kiếm nhiều nhánh, các khóa dữ liệu nằm ở lá và lá thường được liên kết theo thứ tự. Cập nhật thường sửa page tại chỗ, được bảo vệ bằng write-ahead log (WAL).
-- **LSM-tree (Log-Structured Merge-tree):** gom cập nhật trong bộ nhớ rồi ghi thành các file đã sắp xếp bất biến (SSTable); các file được hợp nhất dần qua compaction.
+- **B+-tree:** a multi-way search tree where data keys reside at the leaves and leaves are usually linked in order. Updates typically modify pages in place, protected by a write-ahead log (WAL).
+- **LSM-tree (Log-Structured Merge-tree):** buffers updates in memory and writes them out as immutable sorted files (SSTables); files are gradually merged via compaction.
 
-B+-tree thường có lợi thế khi cần point lookup và range scan ổn định, đặc biệt khi index được cache tốt. LSM-tree thường có lợi thế khi workload ghi lớn và có thể gom ghi tuần tự, nhưng phải quản lý read amplification, write amplification và compaction.
+B+-trees generally have an advantage when predictable point lookups and range scans are needed, especially when the index caches well. LSM-trees generally have an advantage under heavy write workloads that can be batched sequentially, though read amplification, write amplification, and compaction must be managed.
 
-Không có cấu trúc nào thắng trong mọi tình huống. Quyết định phụ thuộc tỷ lệ đọc/ghi, kiểu truy vấn, độ trễ đuôi, kích thước dữ liệu, RAM dành cho cache và chính sách compaction.
+Neither structure wins in every scenario. The choice depends on read/write ratios, query types, tail latency, dataset size, RAM dedicated to caching, and compaction policies.
 
-Trong module **COMPUTER_SCIENCE_DATA_STRUCTURES**, người học xây dựng nền tảng qua mảng, danh sách liên kết, stack, queue, bảng băm, cây, heap và đồ thị; trọng tâm là bất biến, thao tác và độ phức tạp thời gian/bộ nhớ để lựa chọn cấu trúc phù hợp. Bài thuộc chương **Dữ liệu ngoài bộ nhớ** này tập trung vào so sánh B+-tree và LSM-tree theo tải tra cứu và cập nhật.
+In the **COMPUTER_SCIENCE_DATA_STRUCTURES** module, learners build foundations across arrays, linked lists, stacks, queues, hash tables, trees, heaps, and graphs; the focus is on invariants, operations, and time/space complexity to select appropriate structures. This lesson in the **External-Memory Data** chapter focuses on comparing B+-trees and LSM-trees under lookup and update workloads.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Giải thích mô hình I/O và vì sao page access chi phối chi phí.
-2. Mô tả cấu trúc và đường đi đọc/ghi của B+-tree.
-3. Mô tả memtable, SSTable, manifest và compaction trong LSM-tree.
-4. Phân biệt point lookup, range scan và write-heavy workload.
-5. Phân tích read, write và space amplification.
-6. Giải thích vai trò của Bloom filter, tombstone và block index.
-7. Chọn cấu trúc dựa trên workload và yêu cầu latency.
+1. Explain the I/O model and why page accesses dominate cost.
+2. Describe the structure and read/write paths of a B+-tree.
+3. Describe memtables, SSTables, manifests, and compaction in an LSM-tree.
+4. Distinguish point lookups, range scans, and write-heavy workloads.
+5. Analyze read, write, and space amplification.
+6. Explain the roles of Bloom filters, tombstones, and block indexes.
+7. Choose a structure based on workload and latency requirements.
 
-## 2. Mô hình external-memory và chi phí I/O
+## 2. The External-Memory Model and I/O Cost
 
-Trong mô hình external-memory đơn giản:
+In a simple external-memory model:
 
-- N: số bản ghi.
-- B: số bản ghi hoặc entry có thể chứa trong một page/block.
-- M: số entry có thể giữ trong RAM.
-- Một lần đọc/ghi page được tính là một I/O.
+- N: number of records.
+- B: number of records or entries that fit in one page/block.
+- M: number of entries that fit in RAM.
+- One page read/write counts as one I/O.
 
-RAM có tốc độ truy cập nhanh nhưng dung lượng hữu hạn. SSD/đĩa có dung lượng lớn hơn nhưng một lần truy cập block thường đắt hơn nhiều phép toán CPU. Vì vậy, mục tiêu là giảm số page I/O và tận dụng locality.
+RAM offers fast access but finite capacity. SSDs/disks offer larger capacity, yet a single block access is usually far costlier than many CPU operations. Thus, the goal is minimizing page I/Os and leveraging locality.
 
-### 2.1. Chiều cao cây và fanout
+### 2.1. Tree Height and Fanout
 
-Nếu một node B+-tree có fanout trung bình F, chiều cao gần:
+If a B+-tree node has average fanout F, height is close to:
 
 \[
 h\approx\lceil\log_F N\rceil.
 \]
 
-F lớn vì một page có thể chứa nhiều separator key và child pointer. Do đó cây thường rất nông.
+F is large because a single page holds many separator keys and child pointers. Consequently, the tree is typically very shallow.
 
-Ví dụ minh họa: page 16 KiB, mỗi separator và child reference trung bình chiếm khoảng 16 byte, fanout lý thuyết xấp xỉ một nghìn trước khi tính header, slot table và fill factor. Với N rất lớn, chỉ vài tầng có thể đủ để định vị leaf.
+Illustrative example: with 16 KiB pages and each separator plus child reference averaging about 16 bytes, theoretical fanout is roughly one thousand before accounting for headers, slot tables, and fill factor. Even for huge N, just a few levels suffice to locate a leaf.
 
-### 2.2. Cache thay đổi số I/O
+### 2.2. Caching Changes Actual I/Os
 
-Root và các node trên thường được giữ trong RAM. Nếu root và internal pages đã cache, point lookup có thể chỉ cần một lần đọc leaf page. Vì vậy, không nên đồng nhất chiều cao cây với số lần đọc đĩa thực tế.
+The root and upper nodes are usually retained in RAM. If the root and internal pages are cached, a point lookup may need only a single leaf page read. Therefore, do not equate tree height with actual disk reads.
 
-### 2.3. CPU và I/O
+### 2.3. CPU and I/O
 
-LSM-tree có thể cần kiểm tra nhiều index/filter và merge nhiều iterator; B+-tree có thể cần page split hoặc latch. Một benchmark chỉ đếm CPU comparisons sẽ bỏ qua chi phí quan trọng nhất: page read/write, cache miss và flush/compaction.
+An LSM-tree may need to check multiple indexes/filters and merge multiple iterators; a B+-tree may incur page splits or latches. A benchmark counting only CPU comparisons ignores the biggest costs: page reads/writes, cache misses, and flushes/compaction.
 
-## 3. B+-tree lưu dữ liệu như thế nào?
+## 3. How Does a B+-Tree Store Data?
 
-B+-tree là cây tìm kiếm nhiều nhánh:
+A B+-tree is a multi-way search tree:
 
-- Node trong chứa separator keys và con trỏ tới child pages.
-- Leaf pages chứa key và value hoặc row pointer.
-- Các leaf thường được nối thành danh sách theo thứ tự khóa.
-- Mỗi node có giới hạn kích thước tương ứng page/block.
+- Internal nodes hold separator keys and pointers to child pages.
+- Leaf pages hold keys and values or row pointers.
+- Leaves are usually linked in key order.
+- Each node has a size limit matching a page/block.
 
 ~~~text
                          [ 20 | 40 ]
@@ -73,100 +73,100 @@ B+-tree là cây tìm kiếm nhiều nhánh:
                   <-------- leaf links -------->
 ~~~
 
-Sơ đồ rút gọn: node gốc phân vùng khóa thành các khoảng. Các leaf chứa dữ liệu theo thứ tự và được liên kết để quét range.
+Simplified diagram: the root node partitions keys into intervals. Leaves hold ordered data and are linked for range scans.
 
-### 3.1. Separator key
+### 3.1. Separator Keys
 
-Separator trong node trong định hướng tìm kiếm tới child phù hợp. Tùy biến thể và quy ước triển khai, separator có thể là bản sao của khóa nhỏ nhất ở child phải hoặc một giá trị phân cách tương đương. Điều quan trọng là invariant phân vùng khóa giữa các child luôn đúng.
+Separators in internal nodes guide searches to the right child. Depending on the variant and implementation convention, a separator may be a copy of the smallest key in the right child or an equivalent dividing value. What matters is that the key-partitioning invariant across children always holds.
 
-### 3.2. Leaf page và linked leaves
+### 3.2. Leaf Pages and Linked Leaves
 
-Leaf pages chứa bản ghi theo thứ tự khóa. Sau khi tìm leaf đầu tiên của một range, hệ thống có thể đi qua các leaf kế tiếp mà không quay lại root cho mỗi bản ghi.
+Leaf pages store records in key order. After locating the first leaf of a range, the system can step through subsequent leaves without returning to the root for every record.
 
-### 3.3. Fanout và fill factor
+### 3.3. Fanout and Fill Factor
 
-Fanout cao làm cây nông hơn. Nhưng page phải dành chỗ cho header, slot array, key, pointer và payload. Page thường không được lấp đầy tuyệt đối để còn chỗ cho insert; fill factor ảnh hưởng dung lượng và tần suất split.
+High fanout makes the tree shallower. However, pages must leave room for headers, slot arrays, keys, pointers, and payloads. Pages are usually not packed 100% full so space remains for insertions; fill factor affects storage footprint and split frequency.
 
-## 4. Đọc trong B+-tree
+## 4. Reads in a B+-Tree
 
-### 4.1. Point lookup
+### 4.1. Point Lookup
 
-Để tìm khóa k:
+To find key k:
 
-1. Đọc root nếu chưa có trong cache.
-2. Dùng separator keys chọn child.
-3. Lặp qua các internal pages tới leaf.
-4. Tìm k trong leaf page.
-5. Trả value hoặc row pointer.
+1. Read the root if not already in cache.
+2. Use separator keys to pick the child.
+3. Traverse internal pages down to a leaf.
+4. Search for k within the leaf page.
+5. Return the value or row pointer.
 
-Chi phí worst-case theo mô hình page I/O:
+Worst-case cost in the page I/O model:
 
 \[
 O(\log_F N)
 \]
 
-page reads, nếu không tính cache. Khi internal levels được cache, truy vấn có thể chỉ cần một leaf read.
+page reads, ignoring caching. When internal levels are cached, a query may take just one leaf read.
 
-### 4.2. Range scan
+### 4.2. Range Scan
 
-Để đọc các khóa trong [a, b]:
+To read keys in [a, b]:
 
-1. Tìm leaf chứa khóa đầu tiên không nhỏ hơn a.
-2. Quét các entry trong leaf.
-3. Theo leaf sibling pointer sang trang kế tiếp.
-4. Dừng khi khóa vượt b.
+1. Locate the leaf containing the first key not less than a.
+2. Scan entries in that leaf.
+3. Follow the leaf sibling pointer to the next page.
+4. Stop when a key exceeds b.
 
-Nếu kết quả chiếm K bản ghi và mỗi leaf chứa khoảng B bản ghi:
+If results occupy K records and each leaf holds about B records:
 
 \[
 O(\log_F N+K/B)
 \]
 
-page I/O, bỏ qua chi phí cache và các page không đầy. B+-tree rất phù hợp với range query vì leaf được sắp xếp và liên kết.
+page I/Os, ignoring caching and partially full pages. B+-trees excel at range queries because leaves are sorted and linked.
 
-### 4.3. Covering index
+### 4.3. Covering Index
 
-Nếu index chứa đủ các cột cần trả về, truy vấn có thể tránh đọc data pages riêng. Đây là covering index; nó có thể giảm I/O đáng kể nhưng làm index lớn hơn và tăng chi phí cập nhật.
+If an index already includes all columns needed by the query, the query can avoid reading separate data pages. This is a covering index; it can cut I/O dramatically at the cost of a larger index and higher update overhead.
 
-## 5. Cập nhật trong B+-tree
+## 5. Updates in a B+-Tree
 
 ### 5.1. Insert
 
-1. Tìm leaf page chứa vị trí của khóa.
-2. Chèn entry nếu page còn chỗ.
-3. Nếu page đầy, split thành hai page.
-4. Thêm separator vào parent.
-5. Nếu parent đầy, split tiếp lên trên.
-6. Nếu root split, tạo root mới.
+1. Find the leaf page where the key belongs.
+2. Insert the entry if the page has room.
+3. If the page is full, split it into two pages.
+4. Add a separator to the parent.
+5. If the parent is full, continue splitting upward.
+6. If the root splits, create a new root.
 
-Insert thông thường ghi một leaf page; split có thể làm nhiều page và ancestor pages phải cập nhật. Page split có thể tạo write amplification cục bộ và phân mảnh nếu fill factor không phù hợp.
+A normal insert writes one leaf page; a split can require updating multiple pages and ancestor pages. Page splits can cause localized write amplification and fragmentation if fill factor is poorly tuned.
 
 ### 5.2. Delete
 
-Delete xóa entry khỏi leaf. Nếu occupancy thấp hơn ngưỡng:
+Deleting removes the entry from the leaf. If occupancy drops below a threshold:
 
-- Redistribute entry từ sibling nếu có thể.
-- Merge hai sibling nếu phù hợp.
-- Cập nhật separator ở parent.
-- Có thể làm thay đổi cấu trúc ở các tầng trên.
+- Redistribute entries from a sibling if possible.
+- Merge two siblings if appropriate.
+- Update the separator in the parent.
+- Possibly propagate structural changes upward.
 
-Một số engine trì hoãn merge hoặc dùng cơ chế cleanup khác để tránh split/merge liên tục khi workload dao động.
+Some engines defer merges or use alternative cleanup mechanisms to avoid thrashing splits/merges when workloads fluctuate.
 
-### 5.3. WAL và crash recovery
+### 5.3. WAL and Crash Recovery
 
-B+-tree thường sửa page tại chỗ. Trước khi page dữ liệu được ghi bền vững, hệ thống ghi log đủ thông tin theo quy tắc WAL. Sau crash, recovery dùng log để redo/undo hoặc phục hồi trạng thái nhất quán.
+B+-trees normally modify pages in place. Before data pages are durably flushed, the system logs sufficient information under WAL rules. After a crash, recovery replays/undoes logs to restore a consistent state.
 
-WAL là cơ chế bảo đảm durability/recovery; bản thân B+-tree không tự cung cấp ACID nếu thiếu transaction, locking/MVCC và logging đúng.
+The WAL is the mechanism ensuring durability/recovery; a B+-tree by itself does not provide ACID without transactions, locking/MVCC, and proper logging.
 
-### 5.4. Chi phí ghi
+### 5.4. Write Cost
 
-Một insert nhỏ có thể tạo random page write tới leaf và có thể split. Nếu nhiều insert nằm rải rác trong keyspace, cache và storage phải xử lý nhiều page khác nhau. Bù lại, dữ liệu được cập nhật ngay trong index và point lookup sau đó có thể đi tới một đường cây duy nhất.
+A small insert can trigger a random page write to a leaf and possibly a split. If many inserts scatter across the keyspace, caches and storage must touch many different pages. On the flip side, data is updated immediately inside the index, and subsequent point lookups follow a single tree path.
 
-Insert theo thứ tự khóa tăng dần thường tập trung nhiều hơn ở rightmost leaf và có thể tận dụng locality tốt hơn insert ngẫu nhiên. Tuy vậy, rightmost leaf có thể thành điểm nóng khi nhiều writer đồng thời; page split và WAL vẫn cần được xử lý.
+Monotonically increasing key inserts concentrate near the rightmost leaf and can exhibit better locality than random inserts. However, the rightmost leaf can become a hotspot under concurrent writers; page splits and WAL still must be handled.
 
-## 6. LSM-tree lưu dữ liệu như thế nào?
+## 6. How Does an LSM-Tree Store Data?
 
-LSM-tree tổ chức dữ liệu thành các vùng ghi mới và các file đã sắp xếp:
+An LSM-tree organizes data into fresh write buffers and sorted files:
 
 ~~~text
              Writes
@@ -189,266 +189,266 @@ LSM-tree tổ chức dữ liệu thành các vùng ghi mới và các file đã 
        L1, L2, ... levels
 ~~~
 
-Các thành phần thường gặp:
+Common components:
 
-- **WAL:** log tuần tự để khôi phục cập nhật chưa flush.
-- **Memtable:** cấu trúc trong RAM nhận insert/update, thường là skip list, tree hoặc cấu trúc có thứ tự.
-- **Immutable memtable:** memtable đã đóng, không nhận ghi mới và chờ flush.
-- **SSTable:** file bất biến, chứa key/value được sắp xếp.
-- **Manifest/version metadata:** mô tả SSTable nào thuộc level nào và phạm vi khóa của chúng.
-- **Compaction:** đọc các file đã sắp xếp, merge và ghi file mới theo chính sách level/tier.
+- **WAL:** sequential log to recover un-flushed updates.
+- **Memtable:** in-RAM structure receiving inserts/updates, typically a skip list, tree, or ordered structure.
+- **Immutable memtable:** sealed memtable accepting no new writes while awaiting flush.
+- **SSTable:** immutable file holding sorted key/value pairs.
+- **Manifest/version metadata:** records which SSTables belong to which level and their key bounds.
+- **Compaction:** reads sorted files, merges them, and writes new files according to level/tier policies.
 
-### 6.1. Write path
+### 6.1. Write Path
 
-Một write điển hình:
+A typical write:
 
-1. Append record vào WAL.
-2. Thêm key/value hoặc tombstone vào memtable.
-3. Khi memtable đầy, chuyển nó thành immutable memtable.
-4. Flush immutable memtable thành SSTable mới, thường ở Level 0.
-5. Compaction hợp nhất SSTable giữa các level.
+1. Append a record to the WAL.
+2. Add the key/value or tombstone to the memtable.
+3. When the memtable fills up, freeze it into an immutable memtable.
+4. Flush the immutable memtable into a new SSTable, usually in Level 0.
+5. Compaction merges SSTables across levels.
 
-Ghi vào WAL và flush SSTable chủ yếu là sequential I/O. Điều này thường hiệu quả trên storage so với sửa rải rác nhiều page tại chỗ.
+Appending to the WAL and flushing SSTables are mostly sequential I/O. This is often more storage-friendly than scattered in-place page modifications.
 
-### 6.2. Update cùng key
+### 6.2. Updating the Same Key
 
-LSM thường giữ nhiều phiên bản của cùng key ở các vùng khác nhau. Mỗi record có sequence number/timestamp hoặc thứ tự tương đương để xác định bản mới nhất. Compaction có thể loại bỏ bản cũ khi không còn snapshot nào cần nó.
+LSMs commonly keep multiple versions of the same key across different regions. Each record carries a sequence number/timestamp or equivalent ordering to identify the newest version. Compaction can drop old versions once no snapshot needs them.
 
-## 7. Đọc trong LSM-tree
+## 7. Reads in an LSM-Tree
 
-### 7.1. Point lookup
+### 7.1. Point Lookup
 
-Để tìm key k, hệ thống thường kiểm tra theo thứ tự dữ liệu mới tới cũ:
+To locate key k, the system typically checks data sources from newest to oldest:
 
-1. Memtable hiện hành.
-2. Các immutable memtable chưa flush.
-3. SSTable ở Level 0.
-4. Các level sâu hơn theo thứ tự có thể chứa key.
+1. Active memtable.
+2. Un-flushed immutable memtables.
+3. Level 0 SSTables.
+4. Deeper levels in an order that may hold the key.
 
-Nếu tìm thấy nhiều phiên bản, chọn bản có sequence number mới nhất phù hợp snapshot. Nếu một vùng mới hơn có tombstone, tombstone có thể chứng minh rằng key đã bị xóa và chặn việc trả lại value cũ từ file sâu hơn.
+If multiple versions are found, pick the newest sequence number visible to the snapshot. If a newer region holds a tombstone, the tombstone proves the key was deleted and prevents returning an older value from a deeper file.
 
-### 7.2. Vì sao read amplification xuất hiện?
+### 7.2. Why Does Read Amplification Occur?
 
-Một key có thể không nằm trong memtable hoặc file SSTable đầu tiên được kiểm tra. Nếu dữ liệu đã phân tán qua nhiều file/level, một truy vấn phải kiểm tra nhiều metadata hoặc block trước khi kết luận.
+A key may not reside in the memtable or the first SSTable checked. If data is spread across many files/levels, a query must check multiple metadata entries or blocks before concluding.
 
-Với leveled compaction, các level sâu thường được tổ chức sao cho phạm vi key của các SSTable trong cùng level ít chồng lấn hoặc không chồng lấn theo thiết kế. Level 0 có thể có nhiều file chồng lấn. Với tiered compaction, nhiều run ở cùng mức có thể chồng lấn nhiều hơn.
+With leveled compaction, deeper levels are organized so SSTable key ranges within the same level have minimal or no overlap by design. Level 0 may hold multiple overlapping files. With tiered compaction, many runs at the same tier can overlap more heavily.
 
-Số lần kiểm tra file không đồng nghĩa với số lần đọc đĩa: Bloom filter, block cache và index block có thể tránh I/O cho nhiều file.
+Checking a file does not automatically mean a disk read: Bloom filters, block caches, and index blocks can avoid I/O for many files.
 
-### 7.3. Bloom filter
+### 7.3. Bloom Filters
 
-Bloom filter là cấu trúc xác suất dùng để kiểm tra một key có thể tồn tại trong một SSTable hay chắc chắn không tồn tại:
+A Bloom filter is a probabilistic structure testing whether a key may exist in an SSTable or is definitely absent:
 
-- Nếu filter trả **not present**, key chắc chắn không có trong file (với filter đúng).
-- Nếu filter trả **possibly present**, file có thể chứa key; cần tra index/data block.
-- False positive có thể xảy ra; false negative không được phép trong thiết kế chuẩn.
+- If the filter returns **not present**, the key is definitely absent from the file (given a valid filter).
+- If the filter returns **possibly present**, the file might hold the key; check the index/data block.
+- False positives can happen; false negatives are disallowed in standard designs.
 
-Bloom filter đặc biệt hữu ích cho negative lookup và dữ liệu nằm ở file cũ. Nó giảm số lần đọc file vô ích nhưng không thay thế index và không làm point lookup luôn O(1).
+Bloom filters are particularly effective for negative lookups and data sitting in older files. They cut useless file reads, yet do not replace indexes and do not make point lookups always O(1).
 
-### 7.4. Block index và cache
+### 7.4. Block Indexes and Caching
 
-Trong SSTable, block index ánh xạ key/range tới data block. Filter và index block thường được cache trong RAM. Nếu filter báo có thể tồn tại, hệ thống dùng index để định vị block cần đọc thay vì quét cả file.
+Within an SSTable, the block index maps keys/ranges to data blocks. Filter and index blocks are usually cached in RAM. If the filter reports possibly present, the system uses the index to locate the target block instead of scanning the entire file.
 
-### 7.5. Cận chi phí point lookup
+### 7.5. Point Lookup Cost Bounds
 
-Với leveled LSM, một key thường có tối đa một SSTable ứng viên trong mỗi level sâu, cộng các file L0 có thể overlap. Vì vậy số nguồn cần xét tăng theo số level và số file L0 liên quan; Bloom filter giảm số data block phải đọc nhưng không loại bỏ chi phí kiểm tra metadata. Với tiered compaction, nhiều run ở cùng tầng có thể chứa cùng key range nên số ứng viên có thể lớn hơn.
+In a leveled LSM, a key typically has at most one candidate SSTable per deep level, plus potentially overlapping L0 files. Thus, the number of candidate sources scales with level count and relevant L0 files; Bloom filters cut data-block reads without eliminating metadata checks. With tiered compaction, many runs at the same tier can cover the same key range, increasing candidate counts.
 
-## 8. Range scan trong LSM-tree
+## 8. Range Scans in an LSM-Tree
 
-Range query cần kết hợp nhiều nguồn dữ liệu có thứ tự:
+Range queries must combine multiple ordered data sources:
 
-- Memtable và immutable memtables.
-- Nhiều SSTable thuộc các level khác nhau.
-- Có thể có nhiều run chồng lấn ở L0 hoặc tiered levels.
+- Memtable and immutable memtables.
+- Multiple SSTables across levels.
+- Potentially multiple overlapping runs in L0 or tiered levels.
 
-Mỗi nguồn cung cấp một iterator đã sắp xếp. Hệ thống dùng k-way merge để phát ra key theo thứ tự và chọn phiên bản mới nhất của mỗi key.
+Each source exposes a sorted iterator. The system uses a k-way merge to emit keys in order and pick the newest version of each key.
 
-### 8.1. K-way merge
+### 8.1. K-Way Merge
 
-Với k iterator và K kết quả, min-heap có thể chọn key nhỏ nhất tiếp theo:
+With k iterators and K output entries, a min-heap selects the next smallest key:
 
-- Khởi tạo heap: O(k) hoặc O(k log k), tùy cách build.
-- Mỗi lần lấy phần tử và đẩy phần tử kế tiếp từ iterator đó: O(log k).
-- Tổng merge CPU: O(K log k), chưa tính I/O và decode.
+- Heap initialization: O(k) or O(k log k), depending on build method.
+- Popping an item and pushing the next item from that iterator: O(log k).
+- Total merge CPU: O(K log k), excluding I/O and decoding.
 
-Nếu một range giao với nhiều SSTable, scan có thể phải mở và merge nhiều nguồn. Compaction tốt giúp giảm số nguồn cần phối hợp.
+If a range intersects many SSTables, scanning may have to open and merge many sources. Effective compaction reduces the number of sources to coordinate.
 
-### 8.2. Ví dụ merge hai run
+### 8.2. Example of Merging Two Runs
 
 ~~~text
 Run A:  1, 4, 7, 10
 Run B:  2, 4, 8, 11
 
-Merge theo key:
+Merge by key:
         1, 2, 4, 7, 8, 10, 11
 
-Tại key 4, phải xét sequence/version để chọn giá trị mới nhất.
+At key 4, sequence/version must be checked to pick the newest value.
 ~~~
 
-### 8.3. So sánh với B+-tree
+### 8.3. Comparison with B+-Trees
 
-B+-tree tìm leaf đầu tiên rồi quét các leaf liền kề. LSM-tree mở nhiều iterator và merge. Vì vậy B+-tree thường có đường đi range scan đơn giản và locality tốt; LSM có thể scan hiệu quả nếu số run nhỏ, block lớn tuần tự và compaction duy trì overlap hợp lý.
+A B+-tree finds the first leaf and scans adjacent leaves. An LSM-tree opens multiple iterators and merges them. Hence B+-trees typically have a simpler range-scan path and good locality; LSMs can scan efficiently when run counts are small, blocks are large and sequential, and compaction keeps overlap low.
 
-Chi phí I/O range scan của LSM phụ thuộc số SSTable/block giao với khoảng truy vấn và lượng dữ liệu phải giải mã. Ngoài I/O, merge K kết quả từ k iterator có chi phí CPU xấp xỉ O(K log k). Không có một cận O(log N + K/B) cố định cho mọi LSM nếu chưa biết overlap và layout của các run.
+LSM range-scan I/O cost depends on how many SSTables/blocks intersect the query interval and how much data must be decoded. Beyond I/O, merging K outputs from k iterators costs roughly O(K log k) CPU. There is no single fixed O(log N + K/B) bound for all LSMs without knowing run overlap and layout.
 
-## 9. Compaction: trái tim của LSM-tree
+## 9. Compaction: The Heart of an LSM-Tree
 
-Compaction hợp nhất các SSTable đã sắp xếp, loại bỏ phiên bản cũ không còn cần thiết, áp dụng tombstone và ghi file mới. Đây là công việc nền nhưng có thể cạnh tranh I/O và CPU với truy vấn.
+Compaction merges sorted SSTables, discards obsolete versions no longer needed, applies tombstones, and writes new files. It runs in the background yet can compete with queries for I/O and CPU.
 
-### 9.1. Leveled compaction
+### 9.1. Leveled Compaction
 
-Trong leveled compaction:
+In leveled compaction:
 
-- Mỗi level có giới hạn dung lượng.
-- SSTable ở level sâu hơn thường có key ranges được tổ chức để tránh overlap trong cùng level.
-- Khi một file được chọn compact, hệ thống đọc các file giao nhau ở level đích và merge chúng.
-- Level sâu có tổng dữ liệu lớn hơn level trước theo size ratio T.
+- Each level has a capacity cap.
+- SSTables in deeper levels are organized with non-overlapping key ranges within the same level.
+- When a file is chosen for compaction, the system reads overlapping files in the target level and merges them.
+- Deeper levels hold more total data than the preceding level by a size ratio T.
 
-Ưu điểm:
+Pros:
 
-- Point lookup thường kiểm tra ít file hơn ở các level sâu.
-- Range scan ít phải merge các run chồng lấn hơn.
-- Space amplification thường được kiểm soát tốt hơn tiered trong cấu hình phổ biến.
+- Point lookups generally inspect fewer files in deep levels.
+- Range scans merge fewer overlapping runs.
+- Space amplification is generally tighter than tiered in common setups.
 
-Nhược điểm:
+Cons:
 
-- Một logical write có thể được ghi lại qua nhiều level.
-- Compaction tạo nhiều I/O nền và write amplification cao hơn.
+- A single logical write may be rewritten across multiple levels.
+- Compaction creates more background I/O and higher write amplification.
 
-### 9.2. Tiered (size-tiered) compaction
+### 9.2. Tiered (Size-Tiered) Compaction
 
-Trong tiered compaction:
+In tiered compaction:
 
-- Nhiều SSTable/run có kích thước tương đương được giữ cùng một tầng.
-- Khi đủ số run, chúng được merge thành run lớn hơn ở tầng tiếp theo.
+- Multiple similarly sized SSTables/runs coexist in the same tier.
+- Once enough runs accumulate, they are merged into a larger run at the next tier.
 
-Ưu điểm:
+Pros:
 
-- Thường giảm lượng ghi lại dữ liệu so với leveled.
-- Hợp với workload ghi lớn và append-heavy.
+- Generally reduces data rewrites compared to leveled.
+- Suits heavy-write and append-heavy workloads.
 
-Nhược điểm:
+Cons:
 
-- Nhiều run có thể cùng chứa key range giống nhau.
-- Point lookup và range scan có thể phải kiểm tra/merge nhiều nguồn.
-- Space amplification có thể cao hơn trong một số cấu hình.
+- Multiple runs may share overlapping key ranges.
+- Point lookups and range scans may inspect/merge more sources.
+- Space amplification can be higher in some configurations.
 
-### 9.3. Không có một chính sách compaction tối ưu tuyệt đối
+### 9.3. No Single Universal Optimal Policy
 
-Leveled thường ưu tiên read amplification thấp; tiered thường ưu tiên write amplification thấp hơn. Các engine có thể dùng hybrid, universal compaction hoặc chính sách riêng theo level. Tên gọi và chi tiết cụ thể phụ thuộc sản phẩm.
+Leveled generally prioritizes low read amplification; tiered generally prioritizes lower write amplification. Engines may use hybrid, universal compaction, or per-level policies. Naming and exact rules depend on the product.
 
-## 10. Ba loại amplification
+## 10. Three Types of Amplification
 
-Amplification mô tả lượng công việc vật lý so với dữ liệu logic mà ứng dụng yêu cầu.
+Amplification describes physical work relative to the logical data requested by the application.
 
-### 10.1. Write amplification (WA)
+### 10.1. Write Amplification (WA)
 
 \[
-WA=\frac{\text{bytes ghi vật lý}}{\text{bytes ghi logic từ ứng dụng}}.
+WA=\frac{\text{physical bytes written}}{\text{logical bytes written by application}}.
 \]
 
-Ví dụ ứng dụng cập nhật 1 GB dữ liệu nhưng WAL, flush và compaction ghi tổng cộng 8 GB:
+For example, if an application updates 1 GB of data while WAL, flushes, and compaction write 8 GB total:
 
 \[
 WA=8.
 \]
 
-WA cao làm tăng write traffic, tiêu thụ băng thông storage và có thể ảnh hưởng tuổi thọ SSD.
+High WA increases write traffic, consumes storage bandwidth, and can affect SSD endurance.
 
-### 10.2. Read amplification (RA)
+### 10.2. Read Amplification (RA)
 
-Read amplification có thể đo theo số file/block được kiểm tra hoặc số byte đọc vật lý trên số byte logic trả về. Cần nêu rõ cách đo vì mỗi hệ thống định nghĩa metric khác nhau.
+Read amplification can be measured by files/blocks inspected or physical bytes read divided by logical bytes returned. Clarify the measurement method because different systems define the metric differently.
 
-RA cao có thể làm tăng latency point lookup và chi phí merge range scan.
+High RA can increase point-lookup latency and range-scan merge cost.
 
-### 10.3. Space amplification (SA)
+### 10.3. Space Amplification (SA)
 
 \[
-SA=\frac{\text{physical bytes đang chiếm dụng}}{\text{bytes của dữ liệu live logic}}.
+SA=\frac{\text{physical bytes currently occupied}}{\text{bytes of live logical data}}.
 \]
 
-Space amplification bao gồm nhiều phiên bản chưa compact, tombstone, block slack và metadata. Leveled compaction thường kiểm soát SA tốt hơn tiered, nhưng còn phụ thuộc size ratio, số level và trạng thái compaction.
+Space amplification includes uncompacted older versions, tombstones, block slack, and metadata. Leveled compaction usually controls SA better than tiered, though size ratios, level counts, and compaction state also matter.
 
-### 10.4. Quan hệ đánh đổi
+### 10.4. Trade-Off Relationships
 
-| Tối ưu mục tiêu | Hệ quả có thể gặp |
+| Optimization goal | Possible consequence |
 | --- | --- |
-| Giảm WA | Giữ nhiều run hơn, RA/SA có thể tăng |
-| Giảm RA | Compact thường xuyên hơn, WA có thể tăng |
-| Giảm SA | Compact/cleanup nhiều hơn, tăng I/O nền |
+| Reduce WA | Retain more runs; RA/SA may rise |
+| Reduce RA | Compact more aggressively; WA may rise |
+| Reduce SA | More compaction/cleanup; higher background I/O |
 
-Không nên chỉ tối ưu một chỉ số. Cần đo cả ba trên workload thực tế.
+Do not optimize only one metric. Measure all three on realistic workloads.
 
-## 11. Bloom filter sizing
+## 11. Bloom Filter Sizing
 
-Với Bloom filter chuẩn, nếu có n phần tử và m bit, số hash function tối ưu gần:
+For a standard Bloom filter with n elements and m bits, the optimal hash function count is close to:
 
 \[
 k=\frac{m}{n}\ln 2.
 \]
 
-False positive probability xấp xỉ:
+Approximate false-positive probability:
 
 \[
 p\approx(1-e^{-kn/m})^k.
 \]
 
-Số bit trên mỗi key để đạt xác suất false positive mục tiêu p:
+Bits per key needed to hit target false-positive probability p:
 
 \[
 \frac{m}{n}\approx-\frac{\ln p}{(\ln 2)^2}.
 \]
 
-Ví dụ p = 1% cần xấp xỉ 9,6 bit/key và khoảng 7 hash functions. Đây là ước lượng lý thuyết; triển khai thực tế còn phụ thuộc hash scheme, alignment và metadata.
+For example, p = 1% needs roughly 9.6 bits/key and around 7 hash functions. This is a theoretical estimate; real implementations also depend on hashing schemes, alignment, and metadata.
 
-Bloom filter lớn hơn giảm false positives nhưng dùng nhiều RAM/disk hơn. Nếu workload chủ yếu là positive lookups, lợi ích có thể thấp hơn negative-heavy workload.
+Larger Bloom filters reduce false positives at the cost of more RAM/disk. If a workload consists mostly of positive lookups, the payoff may be lower than for negative-heavy workloads.
 
-## 12. Tombstone và xóa dữ liệu trong LSM
+## 12. Tombstones and Deletions in LSMs
 
-SSTable bất biến nên không thể xóa trực tiếp một record đã ghi trong file cũ. Thay vào đó, LSM ghi một **tombstone** đại diện cho thao tác xóa:
+Because SSTables are immutable, a record written in an older file cannot be erased directly. Instead, the LSM writes a **tombstone** representing the deletion:
 
 ~~~text
-SSTable cũ:       key=42, value="old"
-Memtable mới:     key=42, TOMBSTONE
+Old SSTable:       key=42, value="old"
+New Memtable:      key=42, TOMBSTONE
 
-Point lookup: thấy tombstone mới hơn -> trả "not found"
-Compaction: loại record cũ và tombstone khi an toàn
+Point lookup: sees newer tombstone -> returns "not found"
+Compaction: removes old record and tombstone when safe
 ~~~
 
-### 12.1. Vì sao không xóa tombstone ngay?
+### 12.1. Why Not Drop Tombstones Immediately?
 
-Nếu một SSTable sâu hơn vẫn còn bản value cũ, xóa tombstone quá sớm có thể làm value cũ xuất hiện trở lại khi lookup. Tombstone chỉ được loại khi compaction có thể chứng minh không còn bản cũ liên quan ở level/partition khác và không còn snapshot cần nhìn nó.
+If an older value still exists in a deeper SSTable, dropping a tombstone too early can make the old value reappear during lookups. Tombstones are dropped only when compaction can prove no related older version remains in other levels/partitions and no active snapshot still needs to see it.
 
-### 12.2. Range tombstone
+### 12.2. Range Tombstones
 
-Một số engine hỗ trợ tombstone cho cả khoảng khóa. Chúng giúp xóa range lớn gọn hơn, nhưng làm lookup/compaction phức tạp vì phải xét phạm vi và thứ tự phiên bản.
+Some engines support tombstones spanning an entire key range. They make bulk range deletes cleaner, yet complicate lookups/compaction because key intervals and version orders must be checked.
 
-### 12.3. Delete trong B+-tree
+### 12.3. Deletions in B+-Trees
 
-B+-tree thường xóa entry khỏi leaf và cập nhật page/ancestor theo chính sách occupancy. Với MVCC, record cũ có thể còn tồn tại tạm thời cho snapshot đang đọc; vacuum/cleanup thu hồi sau. Do đó delete logic và reclaim vật lý cũng có thể khác thời điểm.
+B+-trees normally remove entries from leaves and update pages/ancestors per occupancy policies. Under MVCC, old records may temporarily persist for active snapshots; vacuum/cleanup reclaims them later. Thus, logical deletion and physical reclamation can also occur at different times.
 
-## 13. So sánh đường đi đọc và ghi
+## 13. Comparing Read and Write Paths
 
-| Thao tác | B+-tree | LSM-tree |
+| Operation | B+-tree | LSM-tree |
 | --- | --- | --- |
-| Point lookup | Đi từ root tới leaf; internal pages có thể cache | Kiểm tra memtable và các SSTable có thể chứa key; dùng filter/index |
-| Range scan | Tìm leaf đầu, đi qua leaf links | Mở nhiều iterator, merge các run theo key/version |
-| Insert | Sửa leaf page, có thể split và ghi ancestor | WAL + memtable; flush SSTable; compaction nền |
-| Update key có sẵn | Tìm và sửa entry/page; có thể tạo WAL/page write | Thêm phiên bản mới; bản cũ được xử lý sau |
-| Delete | Xóa entry, redistribute/merge hoặc đánh dấu theo engine | Ghi tombstone; loại dữ liệu cũ khi compaction an toàn |
-| Recovery | WAL và page recovery | WAL replay, manifest/version metadata và SSTable |
+| Point lookup | Root-to-leaf traversal; internal pages may be cached | Check memtable and candidate SSTables; use filters/indexes |
+| Range scan | Locate first leaf, follow leaf links | Open multiple iterators, merge runs by key/version |
+| Insert | Modify leaf page, possibly split and write ancestors | WAL + memtable; SSTable flush; background compaction |
+| Update existing key | Locate and modify entry/page; may cause WAL/page writes | Append new version; old version cleaned up later |
+| Delete | Remove entry, redistribute/merge or mark per engine | Write tombstone; purge old data when compaction proves safe |
+| Recovery | WAL and page recovery | WAL replay, manifest/version metadata, and SSTables |
 
-### 13.1. Tính ổn định của latency
+### 13.1. Latency Stability
 
-B+-tree thường có đường đi point lookup dễ dự đoán theo chiều cao cây. Split, latch contention, cache miss và checkpoint vẫn có thể tạo spike.
+B+-trees typically have predictable point-lookup paths bounded by tree height. Splits, latch contention, cache misses, and checkpoints can still create spikes.
 
-LSM-tree có thể có latency ghi thấp khi append vào WAL/memtable, nhưng flush hoặc compaction có thể cạnh tranh I/O, CPU và bandwidth. Nếu compaction tụt lại phía sau, số file tăng và read latency có thể xấu đi.
+LSM-trees can achieve low write latency when appending to WAL/memtable, yet flushes or compaction can compete for I/O, CPU, and bandwidth. If compaction falls behind, file counts grow and read latency can degrade.
 
-Do đó, so sánh phải xem p95/p99 latency, không chỉ throughput trung bình.
+Therefore, compare p95/p99 latency, not average throughput alone.
 
-## 14. Ví dụ k-way merge các run của LSM
+## 14. Example: K-Way Merge of LSM Runs
 
-Mỗi run dưới đây là danh sách record đã sắp xếp theo key. Record có dạng (key, sequence, value); value=None đại diện tombstone trong ví dụ. Giả sử sequence number xác định thứ tự mới/cũ toàn cục.
+Each run below is a list of records sorted by key. Records have the form `(key, sequence, value)`; `value=None` represents a tombstone in this example. Assume sequence numbers define global newest/oldest order.
 
 ~~~python
 import heapq
@@ -509,436 +509,436 @@ assert merge_latest([run_a, run_b]) == [
 ]
 ~~~
 
-Key 4 có sequence 8 là tombstone nên kết quả không chứa key đó. Ví dụ minh họa nguyên tắc merge/visibility; engine thực tế còn phải xét snapshot sequence, range tombstone, comparator, duplicate versions và compaction rules.
+Key 4 with sequence 8 is a tombstone, so the output omits that key. The example illustrates merge/visibility principles; real engines must also handle snapshot sequences, range tombstones, comparators, duplicate versions, and compaction rules.
 
-### 14.1. Chi phí
+### 14.1. Cost
 
-Với k run và K key được phát ra:
+With k runs and K emitted keys:
 
-- Heap chứa tối đa một head cho mỗi run.
-- Mỗi lần lấy key kế tiếp cần O(log k) thao tác heap.
-- CPU merge xấp xỉ O(K log k), chưa tính đọc block, giải mã và xử lý nhiều version.
-- Bộ nhớ merge iterator thường O(k) ngoài buffer block.
+- The heap holds at most one head per run.
+- Fetching the next key requires O(log k) heap operations.
+- Merge CPU is roughly O(K log k), excluding block reads, decoding, and multi-version handling.
+- Merge iterator memory is typically O(k) plus block buffers.
 
-Nếu có nhiều run, cả chi phí heap lẫn số nguồn I/O đều tăng.
+With many runs, both heap overhead and I/O source counts rise.
 
-## 15. Mô hình hóa point lookup
+## 15. Modeling Point Lookups
 
-Một lookup LSM đơn giản có thể xem như kiểm tra nguồn mới trước, nguồn cũ sau:
+A simple LSM lookup can be viewed as checking newer sources first and older sources later:
 
 ~~~text
 get(key):
-  nếu key có trong mutable memtable:
-      trả phiên bản phù hợp snapshot
-  nếu key có trong immutable memtable:
-      trả phiên bản phù hợp snapshot
-  với mỗi SSTable có thể chứa key, từ mới tới cũ:
-      nếu Bloom filter nói "not present":
-          bỏ qua file
-      dùng block index để tìm data block
-      nếu có record phù hợp:
-          cập nhật ứng viên mới nhất
-  nếu ứng viên mới nhất là tombstone:
-      trả not found
-  nếu có value:
-      trả value
-  trả not found
+  if key in mutable memtable:
+      return version matching snapshot
+  if key in immutable memtable:
+      return version matching snapshot
+  for each SSTable that may contain key, newest to oldest:
+      if Bloom filter says "not present":
+          skip file
+      use block index to locate data block
+      if matching record found:
+          update newest candidate
+  if newest candidate is tombstone:
+      return not found
+  if value present:
+      return value
+  return not found
 ~~~
 
-Engine có thể dừng sớm nếu thứ tự nguồn và metadata chứng minh không còn phiên bản mới hơn cần xét. Với snapshot isolation, phải xét sequence number và snapshot boundary thay vì đơn giản lấy record mới nhất toàn cục.
+Engines can short-circuit early if source ordering and metadata guarantee no newer version remains. With snapshot isolation, sequence numbers and snapshot boundaries must be checked rather than simply picking the globally newest record.
 
-Trong B+-tree, point lookup thường theo một đường root-to-leaf. Nếu internal pages được cache, số page read thực tế có thể gần một leaf read. Nhưng index lớn hơn RAM, cache miss hoặc tree latch contention vẫn làm tăng latency.
+In a B+-tree, point lookups normally follow a single root-to-leaf path. If internal pages are cached, actual page reads can be near one leaf read. Still, indexes larger than RAM, cache misses, or tree latch contention can increase latency.
 
-## 16. Đánh giá theo workload
+## 16. Evaluation by Workload
 
-### 16.1. Read-heavy, point lookup
+### 16.1. Read-Heavy, Point Lookup
 
-B+-tree thường phù hợp khi:
+B+-trees often fit well when:
 
-- Cần point lookup có latency ổn định.
-- Working set/index vừa RAM hoặc upper levels được cache.
-- Update không quá dày đặc.
-- Muốn tránh kiểm tra nhiều SSTable cho mỗi key.
+- Point lookups need stable latency.
+- Working set/index fits in RAM or upper levels are cached.
+- Updates are not overly dense.
+- You want to avoid checking multiple SSTables per key.
 
-LSM vẫn có thể phù hợp nếu Bloom filter và block cache hiệu quả, số level/run được kiểm soát và workload chủ yếu đọc các key tồn tại.
+LSMs can still fit well if Bloom filters and block caches are effective, level/run counts are controlled, and queries mostly read existing keys.
 
-### 16.2. Read-heavy, range scan
+### 16.2. Read-Heavy, Range Scan
 
-B+-tree thường có lợi thế vì leaf pages nối theo thứ tự và range scan đi tuần tự qua các leaf.
+B+-trees typically hold an edge because leaf pages are linked in order and range scans step sequentially across leaves.
 
-LSM có thể phục vụ range scan tốt nếu số run ít, block index hiệu quả và compaction duy trì mức overlap thấp. Nếu phải merge nhiều nguồn, CPU và I/O có thể tăng.
+LSMs can serve range scans well if run counts are low, block indexes are effective, and compaction keeps overlap low. If many sources must be merged, CPU and I/O can rise.
 
-### 16.3. Write-heavy, random key updates
+### 16.3. Write-Heavy, Random Key Updates
 
-LSM thường đáng cân nhắc vì write path chủ yếu append WAL và ghi memtable trong RAM; flush tạo SSTable tuần tự. Compaction là chi phí ghi lại dữ liệu về sau.
+LSMs are often worth considering because the write path mainly appends WAL and updates the memtable in RAM; flushes create SSTables sequentially. Compaction defers data rewriting to the background.
 
-B+-tree vẫn có thể đạt throughput cao với buffer pool, group commit, batching và storage nhanh, nhưng random page modifications và split có thể tạo I/O phân tán.
+B+-trees can still achieve high throughput with buffer pools, group commit, batching, and fast storage, yet random page modifications and splits can produce scattered I/O.
 
-### 16.4. Append-heavy time series
+### 16.4. Append-Heavy Time Series
 
-LSM thường hợp với dữ liệu append theo thời gian, nhất là khi truy vấn theo time range và block/level được thiết kế theo timestamp. B+-tree cũng phù hợp khi cần cập nhật bản ghi theo key và range scan có trật tự.
+LSMs often suit time-ordered appends, especially when queries filter by time range and blocks/levels align with timestamps. B+-trees also suit workloads needing keyed record updates and ordered range scans.
 
-### 16.5. Workload hỗn hợp
+### 16.5. Mixed Workloads
 
-Nếu có cả point lookup, range scan và ghi liên tục, cần benchmark theo tỷ lệ thực. Có thể điều chỉnh:
+With concurrent point lookups, range scans, and continuous writes, benchmark with realistic ratios. Tunables include:
 
 - B+-tree: page size, fill factor, cache size, batching, index coverage.
-- LSM: leveled/tiered compaction, size ratio, memtable size, Bloom filter bits/key, block size và compaction bandwidth.
+- LSM: leveled/tiered compaction, size ratio, memtable size, Bloom filter bits/key, block size, and compaction bandwidth.
 
-## 17. Leveled và tiered: chọn chính sách compaction
+## 17. Leveled vs. Tiered: Picking a Compaction Policy
 
-| Tiêu chí | Leveled | Tiered |
+| Criterion | Leveled | Tiered |
 | --- | --- | --- |
-| SSTable trong level sâu | Thường ít overlap theo key range | Có thể có nhiều run overlap |
-| Point lookup | Thường kiểm tra ít file hơn | Có thể kiểm tra nhiều run |
-| Range scan | Ít nguồn hơn trong level sâu | Có thể merge nhiều nguồn |
-| Write amplification | Thường cao hơn | Thường thấp hơn |
-| Space amplification | Thường thấp hơn | Có thể cao hơn |
-| Mục tiêu phổ biến | Cân bằng đọc và dung lượng | Ưu tiên ghi throughput |
+| SSTables in deep levels | Typically little key-range overlap | May have multiple overlapping runs |
+| Point lookup | Typically inspects fewer files | May inspect many runs |
+| Range scan | Fewer sources in deep levels | May merge many sources |
+| Write amplification | Typically higher | Typically lower |
+| Space amplification | Typically lower | Can be higher |
+| Common objective | Balance reads and space | Prioritize write throughput |
 
-Các nhận xét là xu hướng của chính sách phổ biến, không phải bảo đảm tuyệt đối cho mọi engine. Kích thước level, số run, file overlap, compression và compaction scheduling đều ảnh hưởng kết quả.
+These observations reflect typical policy trends, not strict guarantees across every engine. Level sizes, run counts, file overlap, compression, and compaction scheduling all affect outcomes.
 
-### 17.1. Size ratio
+### 17.1. Size Ratio
 
-Gọi T là size ratio giữa các level liên tiếp. Nếu mỗi level sâu lớn hơn level trước khoảng T lần, số level xấp xỉ:
+Let T be the size ratio between consecutive levels. If each deeper level is roughly T times larger than the previous one, the number of levels is approximately:
 
 \[
 L\approx\left\lceil\log_T\left(\frac{N}{M}\right)\right\rceil,
 \]
 
-trong đó N là dung lượng dữ liệu trên disk và M là dung lượng memtable/đơn vị khởi đầu theo mô hình đơn giản.
+where N is on-disk data size and M is memtable/base unit size in a simplified model.
 
-T lớn có thể giảm số level nhưng tăng số dữ liệu phải merge ở mỗi lần compaction. T nhỏ tạo nhiều level hơn và có thể thay đổi write/read amplification.
+A larger T reduces level count yet increases the amount of data merged per compaction. A smaller T creates more levels and shifts write/read amplification.
 
-### 17.2. Compaction debt
+### 17.2. Compaction Debt
 
-Nếu tốc độ ghi tạo SSTable nhanh hơn tốc độ compaction xử lý, backlog tích lũy. Hệ thống có thể gặp:
+If the write rate produces SSTables faster than compaction processes them, a backlog builds up. The system may experience:
 
-- Nhiều file L0 hoặc nhiều run.
-- Point lookup phải kiểm tra thêm file.
-- Disk space tăng do dữ liệu cũ chưa được hợp nhất.
-- Compaction sau đó phải chạy mạnh hơn và cạnh tranh I/O.
+- Many L0 files or many runs.
+- Point lookups forced to inspect more files.
+- Growing disk footprint from unmerged old data.
+- Heavier subsequent compaction competing for I/O.
 
-Vì vậy cần theo dõi pending compaction bytes, số file mỗi level, compaction throughput và thời gian backlog tồn tại.
+Therefore, track pending compaction bytes, file counts per level, compaction throughput, and backlog duration.
 
-Khi backlog vượt ngưỡng an toàn, một số engine sẽ throttle hoặc stall write để tránh L0/file count và disk usage tăng mất kiểm soát. Đây là lý do write benchmark phải chạy đủ lâu để compaction bắt kịp, thay vì chỉ đo burst ngắn khi memtable còn chỗ.
+When backlog exceeds safety thresholds, some engines throttle or stall writes to prevent unbounded L0/file counts and disk usage. This is why write benchmarks must run long enough for compaction to catch up, rather than measuring short bursts while memtables still have room.
 
-## 18. Transactions, snapshots và durability
+## 18. Transactions, Snapshots, and Durability
 
-B+-tree và LSM-tree là cấu trúc lưu trữ/index. Tính ACID phụ thuộc thêm vào transaction manager, logging, concurrency control và recovery.
+B+-trees and LSM-trees are storage/index structures. ACID properties additionally depend on transaction managers, logging, concurrency control, and recovery.
 
-### 18.1. B+-tree
+### 18.1. B+-Tree
 
-- WAL bảo vệ cập nhật page và hỗ trợ recovery.
-- Locking hoặc MVCC điều phối reader/writer.
-- Page split/merge phải được log và publish theo quy tắc nhất quán.
-- Checkpoint giúp giới hạn lượng WAL cần replay.
+- WAL protects page modifications and enables recovery.
+- Locking or MVCC coordinates readers and writers.
+- Page splits/merges must be logged and published under consistency rules.
+- Checkpoints bound the amount of WAL needing replay.
 
-### 18.2. LSM-tree
+### 18.2. LSM-Tree
 
-- WAL bảo vệ dữ liệu đã acknowledge nhưng chưa flush.
-- Sequence number/version hỗ trợ chọn record nhìn thấy theo snapshot.
-- Immutable SSTable giúp reader tiếp tục dùng file cũ trong khi compaction tạo file mới.
-- Manifest/version edit phải publish nguyên tử hoặc theo protocol recovery an toàn.
-- File cũ chỉ được xóa khi không còn reader/snapshot cần chúng.
+- WAL protects acknowledged data not yet flushed.
+- Sequence numbers/versions determine which records are visible to a snapshot.
+- Immutable SSTables allow readers to continue reading old files while compaction produces new ones.
+- Manifest/version edits must be published atomically or via a safe recovery protocol.
+- Old files are deleted only when no reader/snapshot still needs them.
 
-### 18.3. Đọc nhất quán khi compaction
+### 18.3. Consistent Reads During Compaction
 
-Compaction không nên làm reader mất file đang dùng. Engine thường tạo file output mới, publish metadata version mới rồi trì hoãn xóa file input đến khi reader cũ không còn tham chiếu. Đây là quản lý phiên bản file, gần với ý tưởng snapshot và structural sharing.
+Compaction must never pull files out from under active readers. Engines typically create new output files, publish new version metadata, and defer deleting input files until old readers release their references. This is file versioning, akin to snapshots and structural sharing.
 
-## 19. Chọn cấu trúc theo workload
+## 19. Choosing a Structure by Workload
 
-| Workload | Lựa chọn khởi đầu | Lý do và điều cần đo |
+| Workload | Starting choice | Rationale and what to measure |
 | --- | --- | --- |
-| Point lookup nhiều, cập nhật vừa phải | B+-tree | Một đường root-to-leaf; đo cache hit và leaf I/O |
-| Range scan lớn, có thứ tự | B+-tree | Leaf links và locality; đo page fill và sequential scan |
-| Ghi liên tục, nhiều key rải rác | LSM-tree | WAL/memtable và flush tuần tự; đo compaction WA |
-| Append-only event/time series | LSM-tree | Gom ghi theo thứ tự; đo range scan qua các level |
-| Negative lookup rất nhiều | LSM với Bloom filter | Filter giảm đọc file không chứa key; đo false positive |
-| Đọc/ghi hỗn hợp, latency đuôi chặt | Benchmark cả hai | B+-tree split/cache và LSM compaction spike đều quan trọng |
-| Dataset vừa RAM | Có thể chưa cần external-memory index | Hash/tree trong RAM có thể đủ; tính chi phí vận hành |
-| Range update/delete lớn | Tùy engine và semantics | Cần xét range tombstone, page cleanup, compaction và snapshot |
+| Heavy point lookups, moderate updates | B+-tree | Single root-to-leaf path; measure cache hits and leaf I/O |
+| Large ordered range scans | B+-tree | Leaf links and locality; measure page fill and sequential scans |
+| Continuous writes, scattered keys | LSM-tree | Sequential WAL/memtable and flushes; measure compaction WA |
+| Append-only events/time series | LSM-tree | Batched ordered writes; measure range scans across levels |
+| Heavy negative lookups | LSM with Bloom filters | Filters skip files lacking the key; measure false positives |
+| Mixed reads/writes, tight tail latency | Benchmark both | B+-tree splits/cache and LSM compaction spikes both matter |
+| Dataset fits in RAM | May not need external-memory index | In-RAM hash/tree may suffice; factor operational cost |
+| Bulk range updates/deletes | Depends on engine and semantics | Examine range tombstones, page cleanup, compaction, and snapshots |
 
-### 19.1. Quy tắc lựa chọn sơ bộ
+### 19.1. Preliminary Selection Guidelines
 
-- Ưu tiên B+-tree khi truy vấn point/range cần đường đi ổn định, cập nhật không quá dày và dữ liệu có lợi từ leaf locality.
-- Ưu tiên LSM khi write throughput là mục tiêu chính, dữ liệu có thể ghi theo batch và hệ thống đủ tài nguyên chạy compaction nền.
-- Nếu cả hai đều có vẻ phù hợp, benchmark với phân bố key, tỷ lệ update, cache size và concurrency giống production.
+- Favor B+-trees when point/range queries need steady paths, updates are moderate, and data benefits from leaf locality.
+- Favor LSMs when write throughput is primary, data can be batched, and the system has headroom for background compaction.
+- If both look plausible, benchmark using production-like key distributions, update rates, cache budgets, and concurrency.
 
-### 19.2. Không quyết định chỉ bằng tỷ lệ đọc/ghi
+### 19.2. Do Not Decide by Read/Write Ratio Alone
 
-Hai workload đều 90% đọc nhưng có thể khác nhau:
+Two workloads that are both 90% reads can behave very differently:
 
-- Workload A đọc key tồn tại, working set nằm trong cache.
-- Workload B thường hỏi key không tồn tại và SSTable phân tán qua nhiều level.
+- Workload A reads existing keys, with the working set fitting in cache.
+- Workload B frequently queries nonexistent keys, with SSTables spread across many levels.
 
-Bloom filter có thể giúp LSM ở B. B+-tree có thể có lợi thế ở A nếu leaf/internal pages cache tốt. Phải đo cả key hit ratio, range size và phân bố truy cập.
+Bloom filters can help an LSM on B. A B+-tree can have an edge on A if leaf/internal pages cache well. Measure key hit ratios, range sizes, and access distributions too.
 
-## 20. Tuning và vận hành
+## 20. Tuning and Operations
 
-### 20.1. B+-tree
+### 20.1. B+-Tree
 
-- **Page size:** page lớn tăng fanout và giảm chiều cao nhưng có thể tăng lượng dữ liệu đọc dư.
-- **Fill factor:** để trống chỗ cho insert, giảm split gần hạn.
-- **Buffer pool:** giữ root/internal/leaf hot pages.
-- **Batching/group commit:** gộp WAL và I/O.
-- **Index coverage:** thêm cột để tránh data-page lookup, đổi lại index lớn và update đắt.
-- **Vacuum/cleanup:** thu hồi version/page không còn cần sau delete hoặc MVCC.
+- **Page size:** larger pages raise fanout and shrink height, yet can read excess bytes.
+- **Fill factor:** leave room for inserts, cutting immediate splits.
+- **Buffer pool:** retain hot root/internal/leaf pages.
+- **Batching/group commit:** coalesce WAL and I/O.
+- **Index coverage:** add columns to skip data-page lookups, at the cost of larger indexes and pricier updates.
+- **Vacuum/cleanup:** reclaim obsolete versions/pages after deletes or MVCC.
 
-### 20.2. LSM-tree
+### 20.2. LSM-Tree
 
-- **Memtable size:** lớn hơn có thể giảm số lần flush và file mới, nhưng dùng thêm RAM và có thể tăng recovery time.
-- **Bloom filter bits/key:** tăng RAM để giảm false positives.
-- **Block size:** ảnh hưởng compression, cache và random read.
-- **Compaction style:** leveled/tiered/hybrid thay đổi RA, WA và SA.
-- **Compaction bandwidth:** quá thấp tạo debt; quá cao cạnh tranh foreground I/O.
-- **Write buffer count:** nhiều immutable memtable giúp hấp thụ burst nhưng tăng memory pressure.
-- **Compression:** giảm disk bytes nhưng dùng CPU encode/decode.
+- **Memtable size:** larger sizes cut flushes and new files, using more RAM and potentially lengthening recovery time.
+- **Bloom filter bits/key:** trade RAM to cut false positives.
+- **Block size:** impacts compression, caching, and random reads.
+- **Compaction style:** leveled/tiered/hybrid shifts RA, WA, and SA.
+- **Compaction bandwidth:** too low builds debt; too high starves foreground I/O.
+- **Write buffer count:** more immutable memtables absorb bursts at higher memory pressure.
+- **Compression:** saves disk bytes while spending CPU on encode/decode.
 
-### 20.3. Theo dõi metric
+### 20.3. Monitoring Metrics
 
-| Metric | Dùng để phát hiện |
+| Metric | Used to detect |
 | --- | --- |
-| B+-tree page split rate | Insert phân tán, fill factor hoặc page size không phù hợp |
-| Buffer pool hit ratio | Working set vượt cache hoặc locality kém |
-| Leaf page read/write | Chi phí point/range và cập nhật |
-| LSM L0 file count | Compaction backlog hoặc flush quá nhanh |
-| Pending compaction bytes | Nợ compaction |
-| Bloom filter false positive rate | Filter sizing hoặc workload |
-| Write amplification | Chi phí ghi vật lý so với ghi logic |
-| Read amplification | Số file/block/byte phải kiểm tra |
-| Space amplification | Dữ liệu cũ/tombstone/overlap chưa được thu hồi |
-| p95/p99 latency | Spike do split, cache miss hoặc compaction |
+| B+-tree page split rate | Scattered inserts, unsuitable fill factor, or poor page size |
+| Buffer pool hit ratio | Working set exceeding cache or poor locality |
+| Leaf page reads/writes | Point/range and update costs |
+| LSM L0 file count | Compaction backlog or overly fast flushes |
+| Pending compaction bytes | Compaction debt |
+| Bloom filter false-positive rate | Filter sizing or workload shifts |
+| Write amplification | Physical write cost vs. logical writes |
+| Read amplification | Files/blocks/bytes inspected |
+| Space amplification | Unreclaimed old data/tombstones/overlap |
+| p95/p99 latency | Spikes from splits, cache misses, or compaction |
 
-## 21. Các lỗi thường gặp
+## 21. Common Mistakes
 
-| Lỗi | Hậu quả | Cách tránh |
+| Mistake | Consequence | How to avoid |
 | --- | --- | --- |
-| So sánh số phép so sánh thay vì page I/O | Đánh giá sai external-memory workload | Dùng mô hình page/block và đo I/O |
-| Cho rằng B+-tree luôn đọc nhiều tầng đĩa | Bỏ qua internal pages trong cache | Đo cache hit theo từng tầng |
-| Cho rằng LSM luôn ghi nhanh | Bỏ qua compaction và WAL | Đo sustained throughput khi compaction chạy |
-| Chỉ xem point lookup | Bỏ qua range scan merge nhiều run | Benchmark cả range query |
-| Bỏ qua Bloom filter | Ước lượng read amplification quá cao hoặc sai | Đo false positives và filter memory |
-| Tin Bloom filter không có false positive | Dự đoán sai số lần đọc file | Phân biệt false positive và false negative |
-| Xóa tombstone quá sớm | Value cũ có thể xuất hiện lại | Chỉ drop khi compaction chứng minh an toàn |
-| Không theo dõi compaction debt | File/space/read amplification tăng dần | Theo dõi backlog và compaction throughput |
-| Coi leveled luôn tốt hơn tiered | Có thể làm write amplification quá cao | Chọn theo SLA và workload |
-| Không tính WAL/metadata vào I/O | Báo cáo amplification thấp giả tạo | Định nghĩa rõ phạm vi đo |
-| Chỉ đo throughput trung bình | Bỏ lỡ compaction/split latency spike | Đo p95/p99 và tải sustained |
-| Cho rằng B+-tree tự có ACID | Thiếu recovery/concurrency protocol | Kết hợp WAL, transaction và locking/MVCC |
-| Cho rằng SSTable immutable là đủ để recovery | Bỏ qua WAL/manifest publish | Thiết kế protocol durability đầy đủ |
-| Quên snapshot khi compaction | Reader có thể mất file đang đọc | Quản lý file version và deferred deletion |
+| Comparing CPU comparisons instead of page I/O | Misjudging external-memory workloads | Use a page/block model and measure I/O |
+| Assuming B+-trees always read all disk levels | Ignoring cached internal pages | Measure per-level cache hit rates |
+| Assuming LSM writes are always fast | Ignoring compaction and WAL | Measure sustained throughput with compaction active |
+| Testing only point lookups | Ignoring multi-run range-scan merges | Benchmark range queries too |
+| Ignoring Bloom filters | Overestimating or misjudging read amplification | Measure false positives and filter memory |
+| Believing Bloom filters have zero false positives | Mispredicting file read counts | Distinguish false positives from false negatives |
+| Dropping tombstones too early | Old values can reappear | Drop only when compaction proves safe |
+| Ignoring compaction debt | File/space/read amplification climbs | Track backlog and compaction throughput |
+| Assuming leveled always beats tiered | Can cause excessive write amplification | Choose per SLA and workload |
+| Excluding WAL/metadata from I/O | Artificially low amplification reports | Define measurement scope clearly |
+| Measuring only average throughput | Missing compaction/split latency spikes | Measure p95/p99 and sustained load |
+| Assuming B+-trees provide ACID automatically | Missing recovery/concurrency protocols | Combine with WAL, transactions, and locking/MVCC |
+| Assuming immutable SSTables suffice for recovery | Neglecting WAL/manifest publication | Design a complete durability protocol |
+| Forgetting snapshots during compaction | Readers lose files mid-scan | Use file versioning and deferred deletion |
 
-## 22. Mini project: chọn index cho dịch vụ sự kiện
+## 22. Mini Project: Choosing an Index for an Event Service
 
-**Bối cảnh:** Một dịch vụ ghi hàng trăm nghìn sự kiện mỗi giây, key là event ID hoặc timestamp, đồng thời hỗ trợ tra cứu một event và đọc các sự kiện trong khoảng thời gian.
+**Context:** A service ingests hundreds of thousands of events per second, keyed by event ID or timestamp, while supporting single-event lookups and reading events over time intervals.
 
-### 22.1. Yêu cầu
+### 22.1. Requirements
 
-- Ghi bền vững trước khi xác nhận thành công.
-- Hỗ trợ point lookup theo event ID.
-- Hỗ trợ range scan theo timestamp.
-- Có delete/retention theo thời gian.
-- Đo throughput, p95/p99 latency, disk bytes và memory.
-- Xác định chi phí compaction hoặc page split.
+- Durable writes before acknowledging success.
+- Support point lookups by event ID.
+- Support range scans by timestamp.
+- Time-based deletion/retention.
+- Measure throughput, p95/p99 latency, disk bytes, and memory.
+- Quantify compaction or page-split costs.
 
-### 22.2. Hai phương án
+### 22.2. Two Approaches
 
-**Phương án A — B+-tree**
+**Option A — B+-Tree**
 
-- Index event ID và/hoặc timestamp.
-- Dùng leaf pages để quét range.
-- Dùng WAL, buffer pool và group commit.
-- Theo dõi split rate, page fill, cache hit và random write I/O.
+- Index event ID and/or timestamp.
+- Use leaf pages for range scans.
+- Use WAL, buffer pool, and group commit.
+- Track split rate, page fill, cache hits, and random write I/O.
 
-**Phương án B — LSM-tree**
+**Option B — LSM-Tree**
 
-- Append event vào WAL và memtable.
-- Flush SSTable theo thứ tự key.
-- Dùng Bloom filter cho point lookup.
-- Dùng leveled hoặc tiered compaction.
-- Theo dõi pending compaction, write amplification, L0 files và range merge cost.
+- Append events to WAL and memtable.
+- Flush SSTables in key order.
+- Use Bloom filters for point lookups.
+- Use leveled or tiered compaction.
+- Track pending compaction, write amplification, L0 files, and range merge cost.
 
-### 22.3. Ma trận thử nghiệm
+### 22.3. Test Matrix
 
-Thử ít nhất các workload:
+Test at least these workloads:
 
-1. 95% point read, 5% update.
-2. 50% point read, 50% insert.
-3. 90% append, 10% range scan.
-4. Negative lookup chiếm 50% point queries.
-5. Burst write rồi idle để xem compaction catch-up.
-6. Retention delete theo time range.
+1. 95% point reads, 5% updates.
+2. 50% point reads, 50% inserts.
+3. 90% appends, 10% range scans.
+4. Negative lookups comprising 50% of point queries.
+5. Burst writes followed by idle time to observe compaction catch-up.
+6. Retention deletions by time range.
 
-Giữ cùng dataset, key distribution, concurrency, cache budget và storage device.
+Keep dataset, key distribution, concurrency, cache budget, and storage device constant.
 
-### 22.4. Tiêu chí hoàn thành
+### 22.4. Completion Criteria
 
-Project đạt yêu cầu khi báo cáo:
+The project succeeds when it reports:
 
-- Throughput và p50/p95/p99 latency.
-- Số page/file/block đọc cho point và range query.
+- Throughput and p50/p95/p99 latency.
+- Pages/files/blocks read for point and range queries.
 - Write/read/space amplification.
-- Peak RAM và disk footprint.
-- Hành vi khi burst write và compaction backlog.
-- Lý do chọn B+-tree, LSM hoặc hybrid cho từng SLA.
+- Peak RAM and disk footprint.
+- Behavior under burst writes and compaction backlog.
+- Rationale for selecting B+-tree, LSM, or a hybrid for each SLA.
 
-## 23. Bài tập tự luyện và gợi ý
+## 23. Practice Exercises and Hints
 
-### Bài 1 — External-memory
+### Exercise 1 — External-Memory
 
-Vì sao số page I/O thường quan trọng hơn số phép so sánh CPU khi dữ liệu lớn hơn RAM?
+Why do page I/Os usually matter more than CPU comparisons when data exceeds RAM?
 
-**Gợi ý:** Một lần đọc block từ storage đắt hơn nhiều phép toán trong RAM.
+**Hint:** A single block read from storage costs far more than many in-RAM operations.
 
-### Bài 2 — Fanout
+### Exercise 2 — Fanout
 
-Vì sao B+-tree có thể rất nông dù chứa nhiều bản ghi?
+Why can a B+-tree stay very shallow even with huge record counts?
 
-**Gợi ý:** Mỗi node chứa nhiều separator và child pointer nên fanout lớn.
+**Hint:** Each node holds many separators and child pointers, giving a large fanout.
 
-### Bài 3 — Point lookup B+-tree
+### Exercise 3 — B+-Tree Point Lookup
 
-Point lookup trong B+-tree đi qua những phần nào?
+Which parts of a B+-tree does a point lookup traverse?
 
-**Gợi ý:** Root, internal pages, leaf page.
+**Hint:** Root, internal pages, leaf page.
 
-### Bài 4 — Range scan B+-tree
+### Exercise 4 — B+-Tree Range Scan
 
-Vì sao linked leaves hữu ích cho range query?
+Why are linked leaves helpful for range queries?
 
-**Gợi ý:** Sau khi tìm leaf đầu tiên, có thể quét các leaf tiếp theo theo thứ tự.
+**Hint:** Once the first leaf is located, subsequent leaves can be scanned sequentially in order.
 
-### Bài 5 — Page split
+### Exercise 5 — Page Split
 
-Khi leaf page đầy và insert thêm key, B+-tree làm gì?
+When a leaf page is full and a new key is inserted, what does a B+-tree do?
 
-**Gợi ý:** Split page và đẩy separator lên parent.
+**Hint:** Split the page and push a separator up to the parent.
 
-### Bài 6 — WAL
+### Exercise 6 — WAL
 
-WAL giải quyết vấn đề gì khi B+-tree sửa page tại chỗ?
+What problem does a WAL solve when a B+-tree updates pages in place?
 
-**Gợi ý:** Recovery sau crash và bảo đảm log được ghi trước data page.
+**Hint:** Crash recovery and ensuring logs are written before data pages.
 
-### Bài 7 — Memtable
+### Exercise 7 — Memtable
 
-Memtable trong LSM-tree nằm ở đâu và nhận thao tác gì?
+Where does the memtable live in an LSM-tree and what operations does it accept?
 
-**Gợi ý:** Trong RAM; nhận insert/update/delete mới.
+**Hint:** In RAM; accepts new inserts, updates, and deletes.
 
-### Bài 8 — SSTable
+### Exercise 8 — SSTable
 
-SSTable có đặc điểm quan trọng nào?
+What are the key characteristics of an SSTable?
 
-**Gợi ý:** File bất biến, chứa record đã sắp xếp theo key.
+**Hint:** Immutable file containing records sorted by key.
 
-### Bài 9 — Flush
+### Exercise 9 — Flush
 
-Khi memtable đầy, dữ liệu đi đâu?
+When a memtable fills up, where does its data go?
 
-**Gợi ý:** Immutable memtable rồi flush thành SSTable.
+**Hint:** Becomes an immutable memtable, then flushed to an SSTable.
 
-### Bài 10 — Compaction
+### Exercise 10 — Compaction
 
-Compaction thực hiện những việc gì?
+What tasks does compaction perform?
 
-**Gợi ý:** Merge SSTable, xử lý version/tombstone và ghi file mới.
+**Hint:** Merges SSTables, resolves versions/tombstones, and writes new files.
 
-### Bài 11 — Read amplification
+### Exercise 11 — Read Amplification
 
-Vì sao point lookup LSM có thể kiểm tra nhiều file?
+Why can an LSM point lookup check multiple files?
 
-**Gợi ý:** Một key có thể nằm ở memtable hoặc nhiều SSTable/level.
+**Hint:** A key may reside in the memtable or across multiple SSTables/levels.
 
-### Bài 12 — Bloom filter
+### Exercise 12 — Bloom Filter
 
-Bloom filter trả not present có ý nghĩa gì?
+What does a Bloom filter returning "not present" mean?
 
-**Gợi ý:** Key chắc chắn không có trong file nếu filter được xây đúng.
+**Hint:** The key is definitely absent from the file if the filter is built properly.
 
-### Bài 13 — False positive
+### Exercise 13 — False Positive
 
-Bloom filter false positive gây hậu quả gì?
+What happens on a Bloom filter false positive?
 
-**Gợi ý:** Hệ thống đọc/kiểm tra thêm một file dù key không có.
+**Hint:** The system reads/checks an extra file even though the key is absent.
 
-### Bài 14 — Tombstone
+### Exercise 14 — Tombstone
 
-Vì sao LSM cần tombstone thay vì xóa ngay record trong SSTable?
+Why does an LSM need tombstones instead of deleting records directly from SSTables?
 
-**Gợi ý:** SSTable bất biến; tombstone che bản cũ cho tới khi compaction an toàn.
+**Hint:** SSTables are immutable; tombstones shadow old versions until compaction proves safe.
 
-### Bài 15 — Write amplification
+### Exercise 15 — Write Amplification
 
-Ứng dụng ghi 2 GB nhưng storage ghi tổng 10 GB. WA là bao nhiêu?
+An application writes 2 GB while storage writes 10 GB total. What is WA?
 
-**Gợi ý:** 5.
+**Hint:** 5.
 
-### Bài 16 — Leveled compaction
+### Exercise 16 — Leveled Compaction
 
-Leveled compaction thường tối ưu khía cạnh nào?
+What aspect does leveled compaction typically optimize?
 
-**Gợi ý:** Giảm overlap/read amplification, đổi lại write amplification cao hơn.
+**Hint:** Reduces overlap/read amplification in exchange for higher write amplification.
 
-### Bài 17 — Tiered compaction
+### Exercise 17 — Tiered Compaction
 
-Tiered compaction thường có lợi thế gì?
+What advantage does tiered compaction typically offer?
 
-**Gợi ý:** Giảm lượng ghi lại dữ liệu, phù hợp workload ghi lớn.
+**Hint:** Reduces data rewrites, fitting write-heavy workloads.
 
-### Bài 18 — Range scan LSM
+### Exercise 18 — LSM Range Scan
 
-Vì sao LSM phải merge nhiều iterator?
+Why must an LSM merge multiple iterators?
 
-**Gợi ý:** Dữ liệu nằm trong nhiều memtable/SSTable đã sắp xếp.
+**Hint:** Data is spread across multiple sorted memtables and SSTables.
 
-### Bài 19 — Snapshot
+### Exercise 19 — Snapshots
 
-Khi compaction tạo SSTable mới, vì sao chưa thể xóa file cũ ngay?
+When compaction produces a new SSTable, why can't old files always be deleted immediately?
 
-**Gợi ý:** Reader/snapshot cũ có thể vẫn đang tham chiếu file cũ.
+**Hint:** Older readers/snapshots may still reference the old files.
 
-### Bài 20 — Chọn cấu trúc
+### Exercise 20 — Choosing a Structure
 
-Một hệ thống ghi liên tục, key phân tán, có nhiều batch insert và chấp nhận compaction nền. Cấu trúc nào đáng thử trước?
+A system receives continuous writes with scattered keys, batch inserts, and tolerates background compaction. Which structure should be tested first?
 
-**Gợi ý:** LSM-tree; vẫn phải đo read amplification, compaction debt và p99 latency.
+**Hint:** LSM-tree; still measure read amplification, compaction debt, and p99 latency.
 
-## 24. Checklist và tổng kết
+## 24. Checklist and Summary
 
-Trước khi chọn B+-tree hay LSM-tree, hãy kiểm:
+Before choosing between a B+-tree and an LSM-tree, check:
 
-1. **Data size:** dữ liệu và index có vượt RAM?
-2. **I/O model:** page/block size và số I/O thực tế là bao nhiêu?
-3. **Read mix:** point lookup, negative lookup hay range scan chiếm ưu thế?
-4. **Write mix:** insert, update, delete hay append-only?
-5. **Key distribution:** key ngẫu nhiên, tăng dần hay có hotspot?
-6. **Cache:** root/internal pages, filters và block index có nằm trong RAM?
-7. **B+-tree:** fanout, fill factor, split rate và buffer pool hit ratio?
-8. **LSM:** memtable size, số SSTable/run và overlap theo level?
-9. **Bloom:** bits/key và false positive rate?
-10. **Compaction:** leveled, tiered hay hybrid; backlog có tăng?
-11. **Amplification:** đã đo WA, RA và SA với định nghĩa rõ?
-12. **Delete:** tombstone/page cleanup có an toàn với snapshot?
-13. **Range scan:** có phải merge nhiều nguồn hoặc đi qua leaf pages?
-14. **Durability:** WAL, manifest và recovery protocol có đáp ứng SLA?
-15. **Concurrency:** locking/MVCC và file/page lifecycle có an toàn?
-16. **Latency:** đã đo p50/p95/p99 dưới tải sustained và burst?
-17. **Resources:** RAM cache, CPU compression và I/O compaction có đủ?
-18. **Operations:** có metric để phát hiện split, cache miss và compaction debt?
+1. **Data size:** do data and indexes exceed RAM?
+2. **I/O model:** what are the page/block size and actual I/O counts?
+3. **Read mix:** do point lookups, negative lookups, or range scans dominate?
+4. **Write mix:** inserts, updates, deletes, or append-only?
+5. **Key distribution:** random keys, monotonically increasing, or skewed hotspots?
+6. **Cache:** do root/internal pages, filters, and block indexes fit in RAM?
+7. **B+-tree:** fanout, fill factor, split rate, and buffer pool hit ratio?
+8. **LSM:** memtable size, SSTable/run counts, and per-level overlap?
+9. **Bloom:** bits/key and false-positive rate?
+10. **Compaction:** leveled, tiered, or hybrid; is backlog growing?
+11. **Amplification:** have WA, RA, and SA been measured with clear definitions?
+12. **Deletes:** are tombstones/page cleanups safe with snapshots?
+13. **Range scans:** merging multiple sources or stepping across leaf pages?
+14. **Durability:** do WAL, manifest, and recovery protocols meet SLAs?
+15. **Concurrency:** are locking/MVCC and file/page lifecycles safe?
+16. **Latency:** have p50/p95/p99 been measured under sustained and burst loads?
+17. **Resources:** are RAM cache, compression CPU, and compaction I/O sufficient?
+18. **Operations:** are metrics in place to catch splits, cache misses, and compaction debt?
 
-### Những điểm cần nhớ
+### Key Takeaways
 
-- B+-tree lưu dữ liệu theo thứ tự trong leaf pages; internal nodes dẫn đường và linked leaves hỗ trợ range scan.
-- B+-tree point lookup cần O(log_F N) page I/O trong worst case nếu không tính cache; upper levels thường được cache.
-- B+-tree cập nhật page tại chỗ, có thể split/merge và cần WAL/recovery.
-- LSM ghi vào WAL/memtable, flush thành SSTable bất biến và merge bằng compaction.
-- LSM có thể đạt write throughput cao nhờ ghi tuần tự, nhưng compaction tạo write amplification.
-- Point lookup LSM có thể kiểm tra nhiều nguồn; Bloom filter giúp bỏ qua file chắc chắn không chứa key.
-- Range scan LSM merge nhiều iterator; số run/overlap ảnh hưởng CPU và I/O.
-- Tombstone che record cũ và chỉ được loại khi compaction chứng minh an toàn.
-- Leveled thường giảm read amplification; tiered thường giảm write amplification hơn.
-- Quyết định phải xét read/write mix, range scan, cache, WA/RA/SA, compaction debt và p95/p99 latency.
+- B+-trees store ordered data in leaf pages; internal nodes route lookups and linked leaves support range scans.
+- B+-tree point lookups take O(log_F N) page I/Os worst-case without caching; upper levels are usually cached.
+- B+-trees update pages in place, may split/merge, and require WAL/recovery.
+- LSMs write to WAL/memtables, flush immutable SSTables, and merge via compaction.
+- LSMs can achieve high write throughput via sequential writes, yet compaction creates write amplification.
+- LSM point lookups may check multiple sources; Bloom filters skip files guaranteed not to hold the key.
+- LSM range scans merge multiple iterators; run counts and overlap impact CPU and I/O.
+- Tombstones shadow old records and are purged only when compaction proves safe.
+- Leveled usually lowers read amplification; tiered usually lowers write amplification.
+- Decisions must weigh read/write mix, range scans, caching, WA/RA/SA, compaction debt, and p95/p99 latency.
 
-**Kết luận:** B+-tree phù hợp khi cần truy vấn theo thứ tự với đường point lookup và range scan ổn định, còn LSM-tree phù hợp khi muốn gom nhiều cập nhật thành ghi tuần tự và có thể trả chi phí compaction nền. B+-tree chuyển chi phí sang page split, random writes và WAL; LSM chuyển một phần chi phí ghi sang read amplification, write amplification và space amplification. Bloom filter, checkpoint, cache và chính sách compaction có thể thay đổi đáng kể kết quả. Hãy chọn theo workload thực tế, đo cả I/O, CPU, bộ nhớ và latency đuôi, rồi mới quyết định cấu trúc cho hệ thống.
+**Conclusion:** B+-trees suit ordered queries needing steady point-lookup and range-scan paths, whereas LSM-trees suit batching many updates into sequential writes when background compaction costs are acceptable. B+-trees shift costs to page splits, random writes, and WAL; LSMs shift part of write costs into read, write, and space amplification. Bloom filters, checkpoints, caches, and compaction policies can shift outcomes dramatically. Choose based on realistic workloads, measure I/O, CPU, memory, and tail latency, and only then commit to a structure for your system.

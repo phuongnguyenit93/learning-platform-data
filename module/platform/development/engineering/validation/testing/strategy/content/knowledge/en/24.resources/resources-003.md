@@ -1,295 +1,295 @@
-# Nguồn lực: Sử dụng ước lượng ba điểm khi cần thể hiện độ bất định
+# Resources: Using Three-Point Estimation to Express Uncertainty
 
-## 1. Vì sao một con số duy nhất thường không đủ?
+## 1. Why a Single Number Is Usually Not Enough
 
-Khi lập kế hoạch kiểm thử, nhóm cần ước lượng công sức, thời gian, nhân lực và tài nguyên hỗ trợ. Một con số duy nhất như “5 ngày” có thể tạo cảm giác chắc chắn hơn mức hiểu biết thực tế. Công việc có thể kéo dài hơn do dữ liệu khó chuẩn bị, môi trường chưa ổn định, defect phát sinh hoặc chuyên gia cần thiết chưa sẵn sàng.
+When planning testing, a team needs to estimate effort, duration, staffing, and supporting resources. A single number like "5 days" can create a false sense of certainty beyond what is actually known. Work can take longer due to hard-to-prepare data, unstable environments, emerging defects, or unavailable specialists.
 
-**Ước lượng ba điểm (three-point estimation)** biểu diễn một công việc bằng ba khả năng:
+**Three-point estimation** represents a task using three possibilities:
 
-- **Lạc quan (Optimistic — O):** thời lượng hoặc công sức nếu các điều kiện thuận lợi và ít trở ngại.
-- **Khả dĩ nhất (Most likely — M):** kết quả có khả năng xảy ra nhất trong điều kiện đã nêu.
-- **Bi quan (Pessimistic — P):** thời lượng hoặc công sức nếu các trở ngại hợp lý xuất hiện, nhưng vẫn trong phạm vi giả định.
+- **Optimistic (O):** duration or effort if conditions are favorable with few obstacles.
+- **Most likely (M):** the most probable outcome under the stated conditions.
+- **Pessimistic (P):** duration or effort if justifiable obstacles appear, yet still within assumed bounds.
 
-Ba điểm không phải ba cam kết khác nhau. Chúng mô tả khoảng bất định để nhóm hiểu điều gì có thể thay đổi và lập kế hoạch với nhận thức thực tế hơn.
+The three points are not three separate commitments. They describe an uncertainty range so the team understands what might shift and plans more realistically.
 
-Trong **VALIDATION_TESTING_STRATEGY**, ước lượng ba điểm hữu ích khi lập kế hoạch cho hoạt động kiểm thử có độ biến động đáng kể, chẳng hạn thiết kế test cho yêu cầu mới, chuẩn bị dữ liệu phức tạp, tích hợp môi trường, phân tích defect, kiểm thử hiệu năng hoặc phối hợp với nhà cung cấp. Nó cũng giúp dự báo nhu cầu nhân lực, thiết bị, môi trường và thời gian dự phòng.
+In **VALIDATION_TESTING_STRATEGY**, three-point estimation is useful when planning testing activities with notable variability, such as designing tests for new requirements, preparing complex data, integrating environments, analyzing defects, performance testing, or coordinating with vendors. It also helps forecast staffing, devices, environments, and contingency time.
 
-## 2. Ba điểm O, M và P
+## 2. The Three Points: O, M, and P
 
-### 2.1. Điểm lạc quan — O
+### 2.1. Optimistic — O
 
-O là kịch bản thuận lợi nhưng vẫn khả thi, dựa trên điều kiện cụ thể:
+O is a favorable yet plausible scenario based on specific conditions:
 
-- Yêu cầu và acceptance criteria đã rõ.
-- Dữ liệu có sẵn hoặc dễ tạo.
-- Môi trường hoạt động ổn định.
-- Người có kỹ năng phù hợp sẵn sàng.
-- Không phát hiện vấn đề lớn cần điều tra.
+- Requirements and acceptance criteria are clear.
+- Data is available or easy to generate.
+- Environments operate stably.
+- People with the right skills are available.
+- No major issues requiring deep investigation emerge.
 
-Không dùng O như mục tiêu bắt buộc hoặc “thời gian tối thiểu tuyệt đối” nếu không có căn cứ. Nó mô tả một trường hợp tốt có thể xảy ra khi các giả định thuận lợi giữ đúng.
+Do not use O as a mandatory target or an "absolute minimum time" without basis. It describes a good case achievable when favorable assumptions hold.
 
-### 2.2. Điểm khả dĩ nhất — M
+### 2.2. Most Likely — M
 
-M là kết quả được xem là có khả năng xảy ra nhất khi xét điều kiện thông thường:
+M is the outcome considered most probable under normal conditions:
 
-- Có một số câu hỏi cần làm rõ.
-- Một phần dữ liệu hoặc môi trường cần chuẩn bị.
-- Có thể phát sinh lỗi nhỏ và phải điều tra.
-- Công việc diễn ra theo cách nhóm thường gặp.
+- A few questions need clarification.
+- Some data or environment setup is required.
+- Minor defects may occur and need investigation.
+- Work proceeds as the team typically experiences.
 
-M không nhất thiết bằng trung bình của O và P. Nếu phần lớn lần thực hiện trước đây tập trung quanh một giá trị, M có thể nằm gần một đầu của khoảng ước lượng.
+M does not necessarily equal the midpoint of O and P. If most past runs cluster around one end, M may sit closer to one side of the estimate range.
 
-### 2.3. Điểm bi quan — P
+### 2.3. Pessimistic — P
 
-P là kịch bản bất lợi có cơ sở, ví dụ:
+P is a well-founded unfavorable scenario, for example:
 
-- Một phụ thuộc chưa ổn định.
-- Dữ liệu phải tạo lại hoặc làm sạch.
-- Có nhiều vòng sửa test hoặc làm rõ yêu cầu.
-- Một defect cần phối hợp nhiều nhóm.
-- Thiết bị, license hoặc môi trường bị giới hạn.
+- A dependency is unstable.
+- Data must be regenerated or cleaned up.
+- Multiple rounds of test fixes or requirement clarifications occur.
+- A defect requires multi-team coordination.
+- Devices, licenses, or environments are constrained.
 
-P không nên là một con số tùy tiện để “cộng thật nhiều buffer”. Hãy nêu các sự kiện có thể khiến công việc đi tới P. Nếu có một rủi ro hiếm nhưng tác động rất lớn nằm ngoài P, cần ghi riêng và đánh giá như một rủi ro hoặc kịch bản bổ sung.
+P should not be an arbitrary number chosen to "pad heavily with buffer." State the events that could push the task to P. If a rare but massive-impact risk lies outside P, document and evaluate it separately as an additional risk or scenario.
 
-### 2.4. Giữ cùng đơn vị và cùng phạm vi
+### 2.4. Keep Consistent Units and Scope
 
-O, M và P phải đo cùng một đại lượng và cùng phạm vi:
+O, M, and P must measure the same quantity over the same scope:
 
-- Cùng là giờ công, ngày công hoặc ngày lịch.
-- Cùng bao gồm hoặc loại trừ thời gian review, chờ môi trường và sửa lỗi.
-- Cùng giả định về nhân lực, kỹ năng và công cụ.
-- Cùng phạm vi đầu ra và tiêu chí hoàn tất.
+- All in person-hours, person-days, or calendar days.
+- All consistently include or exclude review time, environment wait time, and bug fixing.
+- All share the same assumptions about staffing, skills, and tools.
+- All cover the same output scope and completion criteria.
 
-Không so sánh O là ngày công của một kỹ sư với P là ngày lịch của cả nhóm. Nếu cần ước lượng cả effort lẫn elapsed time, lập hai bộ ước lượng riêng và ghi rõ các phụ thuộc.
+Do not compare O as one engineer's person-days with P as the whole team's calendar days. If estimating both effort and elapsed time, create two separate estimate sets and explicitly note dependencies.
 
-## 3. Công thức ước lượng ba điểm
+## 3. Three-Point Estimation Formulas
 
-Có nhiều cách chuyển ba điểm thành một giá trị kỳ vọng. Hai cách thường gặp là PERT có trọng số và trung bình tam giác.
+There are several ways to convert three points into an expected value. Two common approaches are weighted PERT and triangular averaging.
 
-### 3.1. PERT có trọng số
+### 3.1. Weighted PERT
 
-PERT (Program Evaluation and Review Technique) đặt trọng số lớn hơn cho M:
+PERT (Program Evaluation and Review Technique) places higher weight on M:
 
 \[
 E = \frac{O + 4M + P}{6}
 \]
 
-Trong đó:
+Where:
 
-- \(E\) là giá trị kỳ vọng dùng để lập kế hoạch.
-- \(O\) là ước lượng lạc quan.
-- \(M\) là ước lượng khả dĩ nhất.
-- \(P\) là ước lượng bi quan.
+- \(E\) is the expected value used for planning.
+- \(O\) is the optimistic estimate.
+- \(M\) is the most likely estimate.
+- \(P\) is the pessimistic estimate.
 
-Độ lệch chuẩn xấp xỉ thường dùng:
+Common approximate standard deviation:
 
 \[
 \sigma = \frac{P-O}{6}
 \]
 
-Phương sai xấp xỉ:
+Approximate variance:
 
 \[
 \sigma^2 = \left(\frac{P-O}{6}\right)^2
 \]
 
-PERT phù hợp khi muốn nhấn mạnh kịch bản khả dĩ nhất và có một phân phối ước lượng lệch quanh M. Công thức độ lệch chuẩn là xấp xỉ dựa trên mô hình PERT; không nên diễn giải nó như một khoảng tin cậy chính xác nếu chưa kiểm chứng giả định phân phối.
+PERT fits when emphasizing the most likely scenario with a distribution skewed around M. The standard deviation formula is a PERT-model approximation; do not interpret it as an exact confidence interval without validating distribution assumptions.
 
-### 3.2. Trung bình tam giác
+### 3.2. Triangular Average
 
-Phương pháp tam giác coi ba điểm là ba tham số của phân phối tam giác:
+The triangular method treats the three points as parameters of a triangular distribution:
 
 \[
 E_{\text{triangular}} = \frac{O+M+P}{3}
 \]
 
-Phương pháp này đơn giản và cho trọng số bằng nhau đối với ba điểm. Nó có thể phù hợp khi nhóm chỉ cần một giá trị kỳ vọng đơn giản và không muốn dùng trọng số PERT.
+This method is simple and gives equal weight to all three points. It fits when a team only needs a straightforward expected value without PERT weighting.
 
-### 3.3. Chọn phương pháp và giữ nhất quán
+### 3.3. Choose a Method and Stay Consistent
 
-| Phương pháp | Công thức kỳ vọng | Đặc điểm |
+| Method | Expected Value Formula | Characteristics |
 | --- | --- | --- |
-| PERT | \((O+4M+P)/6\) | Nhấn mạnh giá trị khả dĩ nhất |
-| Tam giác | \((O+M+P)/3\) | Đơn giản, trọng số ba điểm bằng nhau |
+| PERT | \((O+4M+P)/6\) | Emphasizes the most likely value |
+| Triangular | \((O+M+P)/3\) | Simple, equal weight across all three points |
 
-Không chọn công thức sau khi nhìn kết quả chỉ để có con số thuận lợi. Nhóm nên thống nhất phương pháp theo loại công việc, cách dữ liệu lịch sử được hiệu chỉnh và mục đích ra quyết định. Nếu so sánh nhiều dự án hoặc nhiều lần ước lượng, hãy dùng cùng một phương pháp hoặc ghi rõ sự khác biệt.
+Do not pick a formula after seeing the results just to get a favorable number. The team should standardize the method by work type, historical calibration, and decision-making purpose. When comparing multiple projects or estimate revisions, use the same method or explicitly note differences.
 
-## 4. Ví dụ tính toán cho một hoạt động kiểm thử
+## 4. Calculation Example for a Testing Activity
 
-Giả sử nhóm cần thiết kế và chạy một đợt regression test cho dịch vụ đặt lịch. Các giá trị được ước lượng bằng ngày công (person-days):
+Suppose a team needs to design and run a regression pass for a scheduling service. Values are estimated in person-days:
 
-| Công việc | O | M | P |
+| Work Item | O | M | P |
 | --- | ---: | ---: | ---: |
-| Thiết kế test và review yêu cầu | 2 | 3 | 6 |
-| Chuẩn bị môi trường và dữ liệu | 1 | 2 | 5 |
-| Thực thi test và thu thập bằng chứng | 3 | 5 | 9 |
-| Phân tích defect và xác nhận lại | 1 | 2 | 6 |
+| Test design and requirement review | 2 | 3 | 6 |
+| Environment and data preparation | 1 | 2 | 5 |
+| Test execution and evidence collection | 3 | 5 | 9 |
+| Defect analysis and re-verification | 1 | 2 | 6 |
 
-Áp dụng PERT cho từng công việc:
+Applying PERT to each item:
 
-| Công việc | Phép tính | E (ngày công) |
+| Work Item | Calculation | E (person-days) |
 | --- | --- | ---: |
-| Thiết kế test | \((2+4×3+6)/6\) | 3,33 |
-| Môi trường và dữ liệu | \((1+4×2+5)/6\) | 2,33 |
-| Thực thi test | \((3+4×5+9)/6\) | 5,33 |
-| Phân tích và xác nhận | \((1+4×2+6)/6\) | 2,50 |
-| **Tổng kỳ vọng** | **Tổng các E** | **13,50** |
+| Test design | \((2+4\times 3+6)/6\) | 3.33 |
+| Environment and data | \((1+4\times 2+5)/6\) | 2.33 |
+| Test execution | \((3+4\times 5+9)/6\) | 5.33 |
+| Analysis and verification | \((1+4\times 2+6)/6\) | 2.50 |
+| **Total expected** | **Sum of E values** | **13.50** |
 
-Nhóm có thể dùng khoảng tổng đơn giản từ 7 ngày công ở kịch bản lạc quan đến 26 ngày công ở kịch bản bi quan để nhìn thấy biên của các ước lượng công việc. Tổng kỳ vọng PERT là 13,5 ngày công.
+The team can use a simple sum range from 7 person-days in the optimistic scenario to 26 person-days in the pessimistic scenario to visualize the estimate boundaries. Total PERT expected effort is 13.5 person-days.
 
-Con số 13,5 không có nghĩa công việc chắc chắn hoàn tất sau 13,5 ngày lịch. Đây là tổng effort kỳ vọng. Thời gian lịch còn phụ thuộc số người, kỹ năng, khả năng làm song song, lịch nghỉ, thời gian chờ môi trường và các phụ thuộc.
+The number 13.5 does not mean the work will surely finish in 13.5 calendar days. It is the total expected effort. Calendar duration also depends on headcount, skills, parallelization, leave calendars, environment wait times, and dependencies.
 
-## 5. Phân biệt công sức, thời lượng và năng lực nguồn lực
+## 5. Distinguish Effort, Duration, and Resource Capacity
 
-Ba đại lượng này liên quan nhưng không thể thay thế cho nhau.
+These three quantities are related but not interchangeable.
 
-### 5.1. Công sức (effort)
+### 5.1. Effort
 
-Effort là lượng lao động cần để hoàn thành công việc, thường đo bằng giờ công hoặc ngày công. Ví dụ, thiết kế test cần 3 ngày công của kỹ sư kiểm thử.
+Effort is the amount of labor required to complete work, typically measured in person-hours or person-days. For example, test design needs 3 person-days of a test engineer's time.
 
-### 5.2. Thời lượng (duration)
+### 5.2. Duration
 
-Duration là thời gian lịch từ lúc bắt đầu đến khi hoàn tất. Một công việc 6 ngày công có thể kéo dài 3 ngày nếu có hai người làm song song và công việc có thể chia tách; cũng có thể kéo dài hơn 6 ngày lịch nếu người thực hiện chỉ dành một phần thời gian hoặc phải chờ phụ thuộc.
+Duration is calendar time from start to completion. A 6-person-day task may take 3 days if two people work in parallel on divisible tasks; it may also take longer than 6 calendar days if the assignee works part-time on it or waits on dependencies.
 
-### 5.3. Năng lực (capacity)
+### 5.3. Capacity
 
-Capacity là thời gian hoặc khối lượng công việc mà nguồn lực có thể cung cấp trong một khoảng thời gian:
+Capacity is the time or volume of work a resource can provide within a period:
 
-- Một kỹ sư toàn thời gian có lịch làm việc 5 ngày/tuần có capacity danh nghĩa 5 ngày công/tuần.
-- Nếu chỉ dành 60% thời gian cho dự án, capacity kế hoạch là khoảng 3 ngày công/tuần trước khi trừ họp, nghỉ và công việc hỗ trợ khác.
-- Một môi trường staging chỉ có thể được đặt trước 20 giờ/tuần là một giới hạn capacity khác với effort của kỹ sư.
+- A full-time engineer working 5 days/week has a nominal capacity of 5 person-days/week.
+- If dedicating 60% of their time to the project, planned capacity is roughly 3 person-days/week before subtracting meetings, leave, and other support work.
+- A staging environment reservable for only 20 hours/week is a capacity constraint distinct from engineer effort.
 
-Khi lập kế hoạch, phải chuyển effort thành duration dựa trên capacity thực tế và trình tự phụ thuộc. Không chia effort cho số người một cách máy móc nếu công việc cần chuyên môn riêng hoặc không thể thực hiện song song.
+When planning, convert effort into duration based on actual capacity and dependency sequences. Do not divide effort mechanically by headcount if work requires specific expertise or cannot be parallelized.
 
-### 5.4. Lập kế hoạch theo vai trò và kỹ năng
+### 5.4. Plan by Role and Skill
 
-Không phải mọi ngày công đều hoán đổi được. Ví dụ:
+Not all person-days are fungible. For example:
 
-- Kỹ sư automation xây dựng framework và script.
-- Chuyên gia domain xác nhận oracle và quy tắc nghiệp vụ.
-- Kỹ sư performance thiết kế workload và phân tích bottleneck.
-- Kỹ sư môi trường cấp phát cluster, network và credential.
-- Người kiểm thử bảo mật xác nhận quyền và cấu hình.
+- Automation engineers build frameworks and scripts.
+- Domain experts confirm oracles and business rules.
+- Performance engineers design workloads and analyze bottlenecks.
+- Environment engineers provision clusters, networks, and credentials.
+- Security testers verify permissions and configurations.
 
-Ước lượng theo vai trò khi kỹ năng là ràng buộc. Nếu P tăng vì chuyên gia chỉ có thể tham gia một vài khung giờ, ghi đây là phụ thuộc capacity thay vì cộng chung vào effort kỹ thuật.
+Estimate by role when skills are a constraint. If P rises because a specialist is only available during a few windows, log this as a capacity dependency rather than lumping it into technical effort.
 
-## 6. Dùng ước lượng ba điểm để lập kế hoạch nguồn lực
+## 6. Using Three-Point Estimates for Resource Planning
 
-### 6.1. Xác định nguồn lực cần thiết
+### 6.1. Identify Required Resources
 
-Ngoài nhân lực, hoạt động kiểm thử có thể cần:
+Beyond staffing, testing activities may require:
 
-- Môi trường test, staging hoặc performance riêng.
-- Thiết bị di động, trình duyệt và license.
-- CI runner, máy ảo, container hoặc cluster.
-- Database, message broker và service sandbox.
-- Dataset, tài khoản, secret và công cụ quản lý dữ liệu.
-- Công cụ quan sát, lưu trace, video và artifact.
-- Hỗ trợ từ nhóm sản phẩm, vận hành, bảo mật hoặc nhà cung cấp.
+- Dedicated test, staging, or performance environments.
+- Mobile devices, browsers, and licenses.
+- CI runners, VMs, containers, or clusters.
+- Databases, message brokers, and service sandboxes.
+- Datasets, accounts, secrets, and data management tools.
+- Observability tools, trace storage, video, and artifacts.
+- Support from product, operations, security, or vendor teams.
 
-Với mỗi nguồn lực, cần ước lượng đại lượng phù hợp. Ví dụ:
+For each resource, estimate the appropriate metric. For example:
 
-| Nguồn lực | Đại lượng có thể ước lượng | Yếu tố bất định |
+| Resource | Metric to Estimate | Uncertainty Factors |
 | --- | --- | --- |
-| Nhân lực kiểm thử | Ngày công theo vai trò | Phạm vi test, độ rõ yêu cầu, số defect |
-| Môi trường staging | Giờ/ngày sử dụng | Thời gian cấp phát, xung đột lịch, readiness |
-| Thiết bị | Số thiết bị hoặc ngày thiết bị | Ma trận hỗ trợ, thiết bị sẵn có |
-| CI runner | Giờ runner hoặc số job đồng thời | Thời lượng suite, retry, tải nền |
-| Dataset | Giờ chuẩn bị và dung lượng | Chất lượng nguồn, quan hệ dữ liệu, cleanup |
-| Sandbox provider | Số lượt gọi hoặc cửa sổ sử dụng | Quota, lịch bảo trì, rate limit |
+| Testing staff | Person-days by role | Test scope, requirement clarity, defect count |
+| Staging environment | Usage hours/days | Provisioning time, schedule conflicts, readiness |
+| Devices | Device count or device-days | Support matrix, device availability |
+| CI runners | Runner-hours or concurrent jobs | Suite duration, retries, background load |
+| Datasets | Preparation hours and size | Source quality, data relations, cleanup |
+| Provider sandbox | Call count or usage windows | Quotas, maintenance schedule, rate limits |
 
-### 6.2. Tách effort thực hiện khỏi thời gian chờ
+### 6.2. Separate Execution Effort from Wait Time
 
-Một nhóm có thể cần 2 ngày công để cấu hình môi trường, nhưng phải chờ 4 ngày lịch để nhà cung cấp cấp quyền. Nếu gộp hai đại lượng thành “6 ngày công”, kế hoạch nhân lực sẽ sai.
+A team may need 2 person-days to configure an environment, yet wait 4 calendar days for a vendor to grant permissions. Combining both into "6 person-days" distorts staffing plans.
 
-Hãy ghi riêng:
+Record separately:
 
-- Effort để thực hiện công việc.
-- Lead time hoặc thời gian chờ phụ thuộc.
-- Thời gian chiếm dụng tài nguyên.
-- Ngày bắt đầu sớm nhất và mốc sẵn sàng cần có.
+- Effort to perform the work.
+- Lead time or dependency wait time.
+- Resource occupancy duration.
+- Earliest start date and required readiness milestone.
 
-Ước lượng ba điểm có thể áp dụng cho từng đại lượng, nhưng phải ghi đúng tên và đơn vị.
+Three-point estimation can apply to each metric, provided names and units remain accurate.
 
-### 6.3. Kiểm tra giới hạn tài nguyên
+### 6.3. Check Resource Limits
 
-Sau khi có kỳ vọng và khoảng ước lượng, kiểm tra:
+Once expected values and ranges are ready, verify:
 
-- Có đủ người với đúng kỹ năng trong cửa sổ cần thiết không?
-- Môi trường có đủ capacity cho test song song không?
-- License hoặc thiết bị có bị dùng chung không?
-- Sandbox có đủ quota không?
-- Có thể chia test theo nhóm hoặc theo thời gian không?
-- Nếu kịch bản P xảy ra, tài nguyên bổ sung nào cần được kích hoạt?
+- Are enough people with the right skills available in the needed window?
+- Does the environment have capacity for parallel testing?
+- Are licenses or devices shared across teams?
+- Does the sandbox have sufficient quota?
+- Can tests be split by group or scheduled across time?
+- If scenario P occurs, what extra resources must be triggered?
 
-Không chỉ kiểm tra tổng số người. Một dự án có thể đủ tổng ngày công nhưng vẫn trễ nếu tất cả công việc cần cùng một chuyên gia hoặc cùng một môi trường.
+Do not check total headcount alone. A project can have plenty of total person-days and still slip if all tasks need the same specialist or the same environment.
 
-## 7. Quy trình thực hiện ước lượng ba điểm
+## 7. Steps to Perform Three-Point Estimation
 
-### 7.1. Bước 1 — Chia nhỏ công việc
+### 7.1. Step 1 — Break Down Work
 
-Phân rã phạm vi thành các work package đủ rõ để người ước lượng hiểu đầu vào, đầu ra và điều kiện hoàn tất. Ví dụ:
+Split the scope into work packages clear enough for estimators to understand inputs, outputs, and completion criteria. For example:
 
-- Phân tích yêu cầu và rủi ro.
-- Thiết kế test case.
-- Chuẩn bị dữ liệu.
-- Cấp phát và xác minh môi trường.
-- Viết automation.
-- Thực thi test.
-- Phân tích và phân loại defect.
-- Retest và regression.
-- Báo cáo bằng chứng.
+- Requirement and risk analysis.
+- Test case design.
+- Data preparation.
+- Environment provisioning and verification.
+- Automation authoring.
+- Test execution.
+- Defect analysis and triage.
+- Retest and regression.
+- Evidence reporting.
 
-Không ước lượng một mục quá lớn như “test toàn bộ sản phẩm” nếu các phần có mức bất định khác nhau. Chia nhỏ giúp xác định nguyên nhân của khoảng chênh lệch O–P.
+Do not estimate one massive item like "test the entire product" when sub-parts carry different uncertainties. Breakdown reveals what drives the O–P spread.
 
-### 7.2. Bước 2 — Xác định giả định và loại trừ
+### 7.2. Step 2 — Define Assumptions and Exclusions
 
-Với mỗi work package, ghi:
+For each work package, document:
 
-- Đầu vào đã sẵn sàng hay chưa.
-- Mức độ ổn định của yêu cầu.
-- Số lượng luồng, dữ liệu hoặc nền tảng.
-- Người và kỹ năng cần thiết.
-- Phụ thuộc bên ngoài.
-- Công việc nào được tính trong estimate.
-- Công việc nào nằm ngoài phạm vi.
+- Whether inputs are ready.
+- Stability level of requirements.
+- Number of flows, data variants, or platforms.
+- Required people and skills.
+- External dependencies.
+- What work is included in the estimate.
+- What work is out of scope.
 
-Nếu giả định thay đổi, ước lượng cần được xem xét lại. Ví dụ, estimate chuẩn bị dữ liệu giả định schema đã ổn định; khi schema đổi nhiều lần, O/M/P ban đầu không còn phù hợp.
+If assumptions change, revisit the estimate. For example, a data-prep estimate assumes a stable schema; if the schema changes repeatedly, the original O/M/P values no longer hold.
 
-### 7.3. Bước 3 — Thu thập cơ sở ước lượng
+### 7.3. Step 3 — Gather Estimation Basis
 
-Ưu tiên dùng:
+Prioritize using:
 
-- Dữ liệu actual từ công việc tương tự.
-- Kết quả các lần chạy test trước.
-- Kích thước và độ phức tạp của phạm vi.
-- Số lượng nền tảng, vai trò và biến thể dữ liệu.
-- Kinh nghiệm của người trực tiếp thực hiện.
-- Các defect và trở ngại đã xảy ra trong quá khứ.
+- Actual data from analogous tasks.
+- Results from previous test runs.
+- Scope size and complexity.
+- Number of platforms, roles, and data variants.
+- Experience of the direct executors.
+- Past defects and obstacles encountered.
 
-Nếu chưa có dữ liệu lịch sử, hãy ghi rõ estimate dựa trên chuyên gia và mức tin cậy còn hạn chế. Có thể thực hiện một discovery spike nhỏ để giảm bất định trước khi lập kế hoạch chi tiết.
+If historical data is missing, state explicitly that the estimate relies on expert judgment with limited confidence. Run a small discovery spike to reduce uncertainty before finalizing detailed plans.
 
-### 7.4. Bước 4 — Ước lượng độc lập
+### 7.4. Step 4 — Estimate Independently
 
-Khi có nhiều người tham gia, có thể yêu cầu họ ước lượng độc lập trước khi thảo luận. Cách này giảm ảnh hưởng của người nói đầu tiên hoặc áp lực đồng thuận.
+When multiple people participate, ask them to estimate independently before discussing. This reduces anchoring on the first speaker or conformity pressure.
 
-Sau đó:
+Then:
 
-1. So sánh O, M và P của từng người.
-2. Tìm hiểu lý do khác biệt.
-3. Kiểm tra giả định, phạm vi và dữ liệu lịch sử.
-4. Thống nhất một bộ ba điểm có căn cứ.
-5. Ghi lại các bất đồng hoặc rủi ro chưa giải quyết.
+1. Compare everyone's O, M, and P values.
+2. Explore reasons behind differences.
+3. Examine assumptions, scope, and historical data.
+4. Agree on a well-reasoned set of three points.
+5. Record unresolved disagreements or risks.
 
-Không lấy trung bình cơ học của các con số nếu người ước lượng đang giả định phạm vi khác nhau.
+Do not take a mechanical average if estimators are assuming different scopes.
 
-### 7.5. Bước 5 — Tính kỳ vọng và độ phân tán
+### 7.5. Step 5 — Compute Expected Value and Spread
 
-Chọn PERT hoặc tam giác theo quy ước đã thống nhất. Nếu dùng PERT, tính E và độ lệch chuẩn xấp xỉ cho từng work package. Giữ cả ba điểm trong hồ sơ; không chỉ lưu giá trị kỳ vọng.
+Pick PERT or triangular per agreed convention. If using PERT, calculate E and approximate standard deviation for each work package. Keep all three points in the record; do not store only the expected value.
 
-### 7.6. Bước 6 — Tổng hợp và kiểm tra phụ thuộc
+### 7.6. Step 6 — Aggregate and Check Dependencies
 
-Với các công việc có thể xem là độc lập, tổng kỳ vọng bằng tổng kỳ vọng từng công việc. Nếu dùng PERT và giả định độc lập, có thể cộng phương sai để ước lượng phương sai tổng:
+For tasks that can be treated as independent, total expected effort equals the sum of individual expected values. Under PERT and independence assumptions, variances can be summed to estimate total variance:
 
 \[
 E_{\text{total}} = \sum_i E_i
@@ -297,211 +297,211 @@ E_{\text{total}} = \sum_i E_i
 
 \[
 \sigma^2_{\text{total}} = \sum_i \sigma_i^2
-\quad \text{(khi các công việc độc lập)}
+\quad \text{(when tasks are independent)}
 \]
 
-Nếu các công việc cùng chịu một yếu tố như môi trường chưa ổn định hoặc yêu cầu thay đổi, bất định có tương quan. Khi đó, phương sai tổng có thêm các thành phần hiệp phương sai:
+If tasks share a common driver like an unstable environment or changing requirements, uncertainties are correlated. Total variance then includes covariance terms:
 
 \[
 \operatorname{Var}(T)=\sum_i \operatorname{Var}(T_i)
 +2\sum_{i<j}\operatorname{Cov}(T_i,T_j)
 \]
 
-Không nên giả định độc lập khi nhiều hạng mục phụ thuộc cùng một dịch vụ, chuyên gia hoặc quyết định.
+Do not assume independence when multiple items depend on the same service, specialist, or decision.
 
-### 7.7. Bước 7 — Chuyển thành kế hoạch nguồn lực
+### 7.7. Step 7 — Translate Into a Resource Plan
 
-Ánh xạ effort và duration sang:
+Map effort and duration onto:
 
-- Người/nhóm theo vai trò.
-- Thời điểm cần từng kỹ năng.
-- Cửa sổ sử dụng môi trường và thiết bị.
-- Capacity của CI, sandbox và license.
-- Mốc chuẩn bị, thực thi, retest và báo cáo.
-- Phương án khi kịch bản bi quan xảy ra.
+- People/teams by role.
+- Timing when each skill is needed.
+- Environment and device usage windows.
+- CI, sandbox, and license capacity.
+- Milestones for preparation, execution, retest, and reporting.
+- Contingency plans if the pessimistic scenario materializes.
 
-Kế hoạch cần thể hiện các ràng buộc và đường găng. Không cộng tất cả ngày công rồi xem đó là ngày hoàn thành.
+The plan must show constraints and the critical path. Do not sum all person-days and treat that as the completion date.
 
-### 7.8. Bước 8 — Rà soát và cập nhật
+### 7.8. Step 8 — Review and Update
 
-Khi có actual hoặc thông tin mới:
+When actuals or new information arrive:
 
-- So sánh actual với O/M/P và E.
-- Ghi lý do chênh lệch.
-- Cập nhật giả định hoặc estimate phần việc còn lại.
-- Điều chỉnh capacity và mốc nguồn lực.
-- Lưu phiên bản estimate để thấy chất lượng dự báo theo thời gian.
+- Compare actuals with O/M/P and E.
+- Document reasons for variance.
+- Update assumptions or estimates for remaining work.
+- Adjust capacity and resource milestones.
+- Version estimates to observe forecast quality over time.
 
-Không viết lại ước lượng ban đầu để làm cho dự báo trông chính xác. Giữ baseline và ghi forecast mới riêng.
+Do not rewrite the original estimate to make the forecast look accurate. Keep the baseline and record new forecasts separately.
 
-## 8. Đọc và quản lý độ bất định
+## 8. Interpreting and Managing Uncertainty
 
-### 8.1. Khoảng O–P cho biết điều gì?
+### 8.1. What Does the O–P Range Indicate?
 
-Độ rộng \(P-O\) cho thấy khoảng bất định được nhóm mô tả. Khoảng càng rộng thường cho thấy:
+The width \(P-O\) indicates the uncertainty range described by the team. A wider spread typically signals:
 
-- Phạm vi hoặc yêu cầu chưa rõ.
-- Thiếu dữ liệu lịch sử.
-- Phụ thuộc bên ngoài chưa chắc chắn.
-- Công việc có nhiều nhánh hoặc điều kiện.
-- Khả năng phát sinh defect hoặc vòng lặp sửa đổi cao.
+- Unclear scope or requirements.
+- Lack of historical data.
+- Uncertain external dependencies.
+- High branching or conditional complexity.
+- High likelihood of defects or rework loops.
 
-Khoảng hẹp không tự động đồng nghĩa estimate chính xác. Nếu nhóm thiếu thông tin và đặt O, M, P quá gần nhau, độ bất định có thể đang bị đánh giá thấp.
+A narrow range does not automatically mean an accurate estimate. If a team lacks data and sets O, M, and P too close together, uncertainty may be underestimated.
 
-### 8.2. Độ lệch chuẩn không tự động là khoảng tin cậy
+### 8.2. Standard Deviation Is Not Automatically a Confidence Interval
 
-Với PERT, \(\sigma=(P-O)/6\) là độ lệch chuẩn xấp xỉ theo mô hình. Không nên tự động nói “E ± 1σ là 68% chắc chắn” hoặc “P là P90” nếu chưa xác định và kiểm chứng phân phối, cách lấy mẫu cùng các giả định.
+Under PERT, \(\sigma=(P-O)/6\) is a model-based approximate standard deviation. Do not automatically claim "E ± 1σ is 68% certain" or "P is P90" without identifying and verifying the distribution, sampling approach, and assumptions.
 
-Nếu quyết định cần một mức xác suất cụ thể như P80 hoặc P90, cần có mô hình phân phối phù hợp, dữ liệu lịch sử hoặc mô phỏng Monte Carlo đã được hiệu chỉnh. Ba điểm đơn lẻ không đủ để bảo đảm một xác suất chính xác.
+If a decision demands a specific probability level like P80 or P90, you need an appropriate distribution model, historical data, or a calibrated Monte Carlo simulation. Three points alone cannot guarantee an exact probability.
 
-### 8.3. Khi nào dùng mô phỏng Monte Carlo?
+### 8.3. When to Use Monte Carlo Simulation
 
-Monte Carlo có thể hữu ích khi:
+Monte Carlo can help when:
 
-- Nhiều work package có khoảng ước lượng khác nhau.
-- Các công việc có phụ thuộc hoặc có thể chạy song song.
-- Nhóm cần xác suất đạt một mốc ngày hoặc giới hạn ngân sách.
-- Có thể mô hình hóa phân phối và tương quan hợp lý.
+- Multiple work packages carry varying estimate ranges.
+- Tasks have dependencies or can run in parallel.
+- The team needs the probability of meeting a date or budget limit.
+- Distributions and correlations can be reasonably modeled.
 
-Mỗi lần mô phỏng lấy một giá trị từ phân phối của từng công việc, tính lịch hoặc tổng effort theo phụ thuộc, rồi lặp nhiều lần. Kết quả là phân phối của tổng, có thể đọc các percentile như P50, P80 hoặc P90.
+Each simulation draws a value from each task's distribution, computes the schedule or total effort following dependencies, and repeats many times. The output is a distribution of totals from which percentiles like P50, P80, or P90 can be read.
 
-Mô phỏng không làm dữ liệu đầu vào trở nên đúng. Nếu O/M/P thiếu căn cứ hoặc mô hình tương quan sai, kết quả Monte Carlo chỉ tạo ra vẻ chính xác giả tạo.
+Simulation does not make bad inputs right. If O/M/P lack basis or correlation models are wrong, Monte Carlo merely produces an illusion of precision.
 
-### 8.4. Phân biệt bất định có thể ước lượng và rủi ro chưa mô hình hóa
+### 8.4. Distinguish Estimable Uncertainty from Unmodeled Risks
 
-Three-point estimate mô tả các kịch bản đã nghĩ tới. Nó không bao phủ mọi sự kiện bất ngờ. Ví dụ, nhà cung cấp ngừng dịch vụ dài ngày hoặc thay đổi pháp lý có thể vượt khỏi P đã đặt.
+Three-point estimates describe foreseen scenarios. They do not cover every surprise event. For instance, a prolonged vendor outage or regulatory change may exceed the stated P.
 
-Với rủi ro tác động lớn:
+For high-impact risks:
 
-- Ghi riêng rủi ro và điều kiện kích hoạt.
-- Ước lượng xác suất/tác động nếu có cơ sở.
-- Xác định biện pháp giảm thiểu hoặc phương án thay thế.
-- Không giấu rủi ro hiếm trong một P quá lớn nhưng không giải thích.
+- Log the risk and trigger condition separately.
+- Estimate probability/impact if grounded in evidence.
+- Define mitigation or fallback options.
+- Do not bury rare risks inside an unexplained, inflated P.
 
-## 9. Dùng kết quả để lập dự phòng và quyết định
+## 9. Using Results for Buffers and Decisions
 
-### 9.1. Không cộng buffer tùy tiện
+### 9.1. Do Not Add Arbitrary Buffers
 
-Buffer nên dựa trên nguồn bất định và mức rủi ro:
+Buffers should be grounded in sources of uncertainty and risk levels:
 
-- Dự phòng cho vòng sửa lỗi dựa trên dữ liệu lịch sử.
-- Dự phòng thời gian chờ cho nhà cung cấp dựa trên lead time.
-- Dự phòng capacity môi trường cho giờ cao điểm hoặc chạy lại.
-- Dự phòng chuyên gia cho các mốc review bắt buộc.
+- Bug-fix loop buffer based on historical data.
+- Vendor wait-time buffer based on lead times.
+- Environment capacity buffer for peak hours or reruns.
+- Specialist buffer for mandatory review gates.
 
-Nếu đã đưa một rủi ro vào P, không cộng thêm toàn bộ tác động đó lần nữa vào buffer mà không giải thích. Tránh double-counting.
+If a risk is already baked into P, do not add its full impact a second time into a separate buffer without explanation. Avoid double-counting.
 
-### 9.2. Chọn mức kế hoạch theo hậu quả của việc trễ
+### 9.2. Choose Planning Levels by Delay Consequences
 
-Giá trị kỳ vọng phù hợp cho dự báo trung tâm, nhưng một mốc cam kết có thể cần mức bảo thủ hơn tùy hậu quả:
+Expected values suit central forecasts, while committed milestones may need a more conservative target depending on consequences:
 
-- Mốc nội bộ có thể dùng E để theo dõi forecast.
-- Mốc phụ thuộc nhiều nhóm có thể cần một percentile đã được hiệu chỉnh.
-- Mốc phát hành bắt buộc có thể cần phương án dự phòng và điều kiện go/no-go.
+- Internal milestones can use E to track forecasts.
+- Cross-team milestones may need a calibrated percentile.
+- Mandatory release dates may require fallback plans and go/no-go criteria.
 
-Không gọi một con số là “cam kết 90%” nếu chưa có mô hình và dữ liệu hỗ trợ.
+Do not call a number a "90% commitment" without a supporting model and data.
 
-### 9.3. Ưu tiên giảm bất định trước khi tăng nguồn lực
+### 9.3. Prioritize Reducing Uncertainty Before Adding Staff
 
-Nếu P rất lớn vì yêu cầu chưa rõ, tăng thêm người có thể không rút ngắn thời gian. Có thể hiệu quả hơn khi:
+If P is huge due to unclear requirements, adding people may not shorten timelines. More effective actions include:
 
-- Làm rõ acceptance criteria.
-- Thử nghiệm kỹ thuật ngắn.
-- Xác minh sandbox hoặc quyền truy cập sớm.
-- Tạo dataset mẫu.
-- Kiểm tra tương thích công cụ.
-- Chia work package lớn thành phần nhỏ hơn.
+- Clarifying acceptance criteria.
+- Running a brief technical spike.
+- Verifying sandboxes or access permissions early.
+- Creating sample datasets.
+- Checking tool compatibility.
+- Splitting large work packages into smaller ones.
 
-Sau hoạt động giảm bất định, cập nhật O/M/P cho phần còn lại.
+After uncertainty-reduction activities, update O/M/P for the remaining work.
 
-## 10. Ví dụ tổng hợp: lập kế hoạch regression campaign
+## 10. Comprehensive Example: Planning a Regression Campaign
 
-Giả sử nhóm có một kỹ sư kiểm thử được phân bổ 75% thời gian trong bốn tuần làm việc. Capacity danh nghĩa là:
+Suppose a team has one test engineer allocated at 75% time over four working weeks. Nominal capacity is:
 
 \[
-5 \text{ ngày/tuần} \times 4 \text{ tuần} \times 0{,}75
-= 15 \text{ ngày công}
+5 \text{ days/week} \times 4 \text{ weeks} \times 0.75
+= 15 \text{ person-days}
 \]
 
-Ước lượng PERT của chiến dịch là 13,5 ngày công. So sánh sơ bộ cho thấy capacity danh nghĩa đủ cho effort kỳ vọng, nhưng chưa thể kết luận lịch chắc chắn đáp ứng vì:
+The campaign's PERT estimate is 13.5 person-days. Initial comparison suggests nominal capacity covers expected effort, yet schedule certainty cannot be claimed yet because:
 
-- Kỹ sư có thể cần họp, hỗ trợ production hoặc nghỉ.
-- Công việc có thể chờ môi trường hoặc chuyên gia domain.
-- Một số nhiệm vụ có thể không làm song song.
-- Kịch bản bi quan lên tới 26 ngày công theo tổng P của các hạng mục.
+- The engineer may face meetings, production support, or leave.
+- Work may wait on environments or domain experts.
+- Some tasks cannot run in parallel.
+- The pessimistic scenario reaches 26 person-days based on the sum of P values.
 
-Nhóm nên:
+The team should:
 
-1. Xác nhận 15 ngày công là capacity thực sau khi trừ các nghĩa vụ khác.
-2. Đặt lịch môi trường và review chuyên gia trước khi bắt đầu.
-3. Ưu tiên test có rủi ro cao để có tín hiệu sớm.
-4. Theo dõi actual theo từng work package.
-5. Chuẩn bị phương án giảm phạm vi hoặc bổ sung capacity nếu các yếu tố kích hoạt kịch bản P xuất hiện.
+1. Confirm whether 15 person-days represents real capacity after subtracting other obligations.
+2. Book environments and specialist reviews before starting.
+3. Prioritize high-risk tests for early signals.
+4. Track actuals per work package.
+5. Prepare scope-reduction or capacity-addition options if P triggers emerge.
 
-Ví dụ này cho thấy ước lượng ba điểm không chỉ tạo một con số; nó giúp nhóm thấy khoảng cách giữa effort dự kiến, capacity và rủi ro lịch.
+This example shows that three-point estimation does more than yield one number; it exposes gaps between expected effort, capacity, and schedule risk.
 
-## 11. Mẫu ghi nhận ước lượng ba điểm
+## 11. Three-Point Estimation Record Template
 
 ~~~text
 Work package:
-Đầu ra / điều kiện hoàn tất:
-Phạm vi bao gồm:
-Phạm vi loại trừ:
+Output / completion criteria:
+In scope:
+Out of scope:
 
-Đại lượng ước lượng: effort / duration / resource usage
-Đơn vị:
-O — Lạc quan:
-M — Khả dĩ nhất:
-P — Bi quan:
-Phương pháp: PERT / Triangular
-Giá trị kỳ vọng:
-Độ lệch chuẩn/phương sai (nếu dùng):
+Estimated metric: effort / duration / resource usage
+Unit:
+O — Optimistic:
+M — Most likely:
+P — Pessimistic:
+Method: PERT / Triangular
+Expected value:
+Standard deviation / variance (if used):
 
-Giả định:
-Yếu tố làm tăng P:
-Phụ thuộc và tương quan:
-Nguồn dữ liệu lịch sử:
-Người ước lượng / người rà soát:
-Ngày ước lượng / phiên bản:
+Assumptions:
+Factors increasing P:
+Dependencies and correlations:
+Historical data source:
+Estimator / reviewer:
+Estimation date / version:
 
-Vai trò và capacity cần:
-Môi trường / thiết bị / license:
-Lead time bên ngoài:
-Điều kiện kích hoạt phương án dự phòng:
-Actual sau khi hoàn tất:
-Lý do chênh lệch và bài học:
+Required roles and capacity:
+Environments / devices / licenses:
+External lead time:
+Contingency trigger condition:
+Actual upon completion:
+Variance rationale and lessons learned:
 ~~~
 
-## 12. Các sai lầm thường gặp
+## 12. Common Mistakes
 
-| Sai lầm | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Remedy |
 | --- | --- | --- |
-| Dùng O làm cam kết | Kế hoạch thiếu thực tế | Dùng O như kịch bản thuận lợi, trình bày cả khoảng |
-| Đặt P tùy ý rất lớn | Estimate mất ý nghĩa | Gắn P với trở ngại có cơ sở và phạm vi |
-| Ba điểm dùng đơn vị khác nhau | Kết quả tính toán vô nghĩa | Chuẩn hóa đại lượng và đơn vị |
-| Nhầm effort với duration | Lịch và nhân lực sai | Ước lượng riêng effort, lead time và capacity |
-| Cộng ngày công rồi chia số người | Bỏ qua kỹ năng và phụ thuộc | Lập lịch theo vai trò, capacity và đường găng |
-| Chỉ lưu giá trị E | Mất thông tin bất định | Giữ O, M, P, giả định và phương pháp |
-| Coi PERT là xác suất chính xác | Tạo độ tin cậy giả | Nêu rõ giả định; hiệu chỉnh bằng actual |
-| Giả định mọi công việc độc lập | Đánh giá thấp rủi ro chung | Ghi tương quan và mô hình hóa dependency |
-| Cộng buffer trùng với rủi ro đã tính | Dự phòng bị tính hai lần | Theo dõi rủi ro và buffer riêng, ghi cách tính |
-| Không cập nhật khi phạm vi đổi | Forecast lỗi thời | Phiên bản hóa estimate và cập nhật phần còn lại |
+| Using O as a commitment | Unrealistic plans | Treat O as a favorable case; present the full range |
+| Setting P arbitrarily huge | Estimates lose meaning | Tie P to justified obstacles and scope |
+| Mixing units across the three points | Calculation becomes meaningless | Standardize metric and units |
+| Confusing effort with duration | Wrong schedules and staffing | Estimate effort, lead time, and capacity separately |
+| Summing person-days and dividing by headcount | Ignores skills and dependencies | Schedule by role, capacity, and critical path |
+| Saving only E | Loses uncertainty context | Keep O, M, P, assumptions, and method |
+| Treating PERT as exact probability | Creates false confidence | State assumptions; calibrate with actuals |
+| Assuming all tasks are independent | Underestimates shared risk | Record correlations and model dependencies |
+| Double-counting buffer on top of priced-in risk | Contingency counted twice | Track risks and buffers separately with clear math |
+| Failing to update when scope changes | Outdated forecasts | Version estimates and update remaining work |
 
-## 13. Checklist sử dụng ước lượng ba điểm
+## 13. Checklist for Using Three-Point Estimation
 
-- [ ] Công việc đã được chia thành work package có đầu ra rõ.
-- [ ] O, M và P dùng cùng đại lượng, đơn vị và phạm vi.
-- [ ] Mỗi điểm có giả định và cơ sở thực tế.
-- [ ] P phản ánh trở ngại hợp lý, không phải buffer tùy tiện.
-- [ ] Phương pháp PERT hoặc tam giác được chọn nhất quán.
-- [ ] Giá trị kỳ vọng không bị diễn giải thành cam kết chắc chắn.
-- [ ] Effort, duration, lead time và capacity được phân biệt.
-- [ ] Nhu cầu nhân lực được phân theo vai trò và kỹ năng.
-- [ ] Môi trường, thiết bị, license, runner và sandbox được xem xét.
-- [ ] Phụ thuộc và tương quan giữa công việc được ghi nhận.
-- [ ] Rủi ro ngoài khoảng O–P được quản lý riêng.
-- [ ] Buffer không tính trùng tác động đã nằm trong P.
-- [ ] Actual được so sánh với estimate để cải thiện hiệu chỉnh.
-- [ ] Thay đổi phạm vi hoặc giả định kích hoạt cập nhật estimate.
+- [ ] Work is split into work packages with clear outputs.
+- [ ] O, M, and P share the same metric, unit, and scope.
+- [ ] Each point has explicit assumptions and realistic grounding.
+- [ ] P reflects plausible obstacles, not arbitrary buffer.
+- [ ] PERT or triangular method is applied consistently.
+- [ ] Expected value is not interpreted as a guaranteed commitment.
+- [ ] Effort, duration, lead time, and capacity are distinguished.
+- [ ] Staffing needs are broken down by role and skill.
+- [ ] Environments, devices, licenses, runners, and sandboxes are considered.
+- [ ] Dependencies and task correlations are recorded.
+- [ ] Risks outside the O–P range are managed separately.
+- [ ] Buffers do not double-count impacts already included in P.
+- [ ] Actuals are compared against estimates to improve calibration.
+- [ ] Scope or assumption changes trigger estimate updates.
 
-Ước lượng ba điểm giúp nhóm biểu diễn sự không chắc chắn một cách minh bạch thay vì che nó sau một con số duy nhất. Khi O, M và P có cơ sở, đơn vị nhất quán và được chuyển thành kế hoạch theo capacity cùng phụ thuộc thực tế, nhóm có thể dự báo nguồn lực tốt hơn, chuẩn bị phương án cho kịch bản bất lợi và học từ chênh lệch giữa dự báo với kết quả thực tế.
+Three-point estimation helps a team express uncertainty transparently rather than hiding it behind a single figure. When O, M, and P are grounded, unit-consistent, and translated into plans using realistic capacity and dependencies, the team can better forecast resources, prepare for adverse scenarios, and learn from variances between forecasts and actual outcomes.

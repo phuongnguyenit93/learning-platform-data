@@ -1,100 +1,100 @@
-# Kiểm thử quyền truy cập, session và cách ly người dùng
+# Testing Access Control, Sessions, and User Isolation
 
-## Mục tiêu
+## Objectives
 
-Ứng dụng MVC phải bảo đảm mỗi người dùng chỉ thực hiện được những thao tác họ được phép và chỉ nhìn thấy dữ liệu thuộc phạm vi của mình. Một endpoint có thể hoạt động đúng về mặt kỹ thuật nhưng vẫn gây lộ dữ liệu nếu Controller chỉ kiểm tra người dùng đã đăng nhập mà quên kiểm tra quyền trên tài nguyên cụ thể. Tương tự, một session được quản lý sai có thể khiến trạng thái đăng nhập hoặc dữ liệu của người này bị dùng nhầm cho người khác.
+An MVC application must ensure each user can perform only the actions they are permitted to perform and view only data within their own scope. An endpoint can work technically yet still leak data if the Controller checks only that the user is authenticated while forgetting to verify permissions on the specific resource. Likewise, mismanaged sessions can cause one person's login state or data to be applied mistakenly to someone else.
 
-Kiểm thử bảo mật cần xác nhận cả đường đi được phép và đường đi bị từ chối. Người dùng có quyền phải truy cập được tài nguyên hợp lệ; người dùng khác, người chưa đăng nhập hoặc người có vai trò thấp hơn phải bị từ chối theo đúng chính sách. Các kiểm thử cũng cần xác nhận session được tạo, thay đổi, hết hạn và hủy đúng cách, đồng thời dữ liệu không bị rò rỉ giữa người dùng hoặc tenant.
+Security testing must verify both permitted paths and denied paths. Authorized users must reach valid resources; other users, unauthenticated callers, or lower-privileged roles must be rejected according to policy. Tests must also confirm that sessions are created, rotated, expired, and invalidated properly, and that data never leaks across users or tenants.
 
-Bài học này giải thích cách kiểm thử authentication, authorization, quyền trên từng tài nguyên, session lifecycle và user isolation trong ứng dụng MVC. Các ví dụ sử dụng Java, Spring Security, MockMvc và các tầng persistence.
+This lesson explains how to test authentication, authorization, per-resource permissions, session lifecycles, and user isolation in an MVC application. Examples use Java, Spring Security, MockMvc, and persistence layers.
 
-Sau khi học, người học có thể:
+After this lesson, learners will be able to:
 
-- Phân biệt authentication và authorization khi thiết kế test.
-- Kiểm thử quyền ở route, method, tài nguyên và từng trường dữ liệu.
-- Phát hiện lỗi truy cập ngang, truy cập vượt quyền và IDOR/BOLA.
-- Thiết kế test chứng minh người dùng và tenant không truy cập dữ liệu của nhau.
-- Kiểm thử session, login, logout, timeout và session fixation.
-- Sử dụng Spring Security Test và MockMvc để tạo ngữ cảnh người dùng.
-- Kết hợp unit test, MVC test và integration test với database.
-- Kiểm tra cả status response lẫn việc dữ liệu và tác dụng phụ không bị thay đổi trái phép.
+- Distinguish authentication from authorization when designing tests.
+- Test permissions at route, method, resource, and field levels.
+- Detect horizontal privilege escalation, vertical privilege escalation, and IDOR/BOLA flaws.
+- Design tests proving users and tenants cannot access each other's data.
+- Test sessions, login, logout, timeouts, and session fixation.
+- Use Spring Security Test and MockMvc to establish user security contexts.
+- Combine unit tests, MVC tests, and database integration tests.
+- Assert both HTTP response status and that data and side effects are not mutated unauthorizedly.
 
-## 1. Vì sao cần kiểm thử quyền truy cập và cách ly người dùng?
+## 1. Why test access control and user isolation?
 
-Giả sử một ứng dụng quản lý hồ sơ cho phép người dùng xem và cập nhật thông tin cá nhân. Endpoint có thể nhận một ID:
+Suppose a profile management application lets users view and update personal information. Endpoints might accept an ID:
 
     GET /profiles/42
     PATCH /profiles/42
 
-Nếu server chỉ xác nhận request đã đăng nhập, Alice có thể đổi ID thành hồ sơ của Bob và đọc hoặc sửa dữ liệu của Bob. Đây là lỗi phân quyền ở cấp đối tượng. Việc endpoint yêu cầu đăng nhập không có nghĩa là mọi người dùng đã đăng nhập đều được truy cập mọi tài nguyên.
+If the server verifies only that the request is authenticated, Alice can swap the ID to Bob's profile and read or overwrite Bob's data. This is an object-level authorization flaw. Requiring login on an endpoint does not mean every logged-in user may access every resource.
 
-Một lỗi khác có thể xuất hiện khi ứng dụng lưu currentUser trong biến static hoặc tái sử dụng một đối tượng chứa dữ liệu theo request. Request của Alice có thể vô tình nhận dữ liệu của Bob khi nhiều request chạy song song hoặc khi trạng thái không được dọn đúng cách.
+Another defect arises when an application stores `currentUser` in a static variable or reuses an object holding per-request state. Alice's request could accidentally receive Bob's data when concurrent requests run or state is not cleared properly.
 
-Các kiểm thử cần trả lời:
+Tests must answer:
 
-- Người chưa đăng nhập có thể gọi endpoint cần xác thực không?
-- Người đã đăng nhập nhưng thiếu quyền có thể gọi endpoint quản trị không?
-- Người dùng A có đọc hoặc sửa tài nguyên của người dùng B không?
-- Tenant A có truy cập dữ liệu của tenant B không?
-- Người dùng có thể gửi thêm trường như ownerId hoặc role để tự nâng quyền không?
-- Session cũ có còn hợp lệ sau logout hoặc khi đăng nhập không?
-- Một request mới có thể thừa hưởng danh tính hoặc dữ liệu từ request trước không?
+- Can unauthenticated callers invoke endpoints requiring authentication?
+- Can authenticated users lacking privileges invoke administrative endpoints?
+- Can User A read or modify User B's resources?
+- Can Tenant A access Tenant B's data?
+- Can users submit extra fields such as `ownerId` or `role` to escalate their own privileges?
+- Does an old session remain valid after logout or login?
+- Can a subsequent request inherit identity or data from an earlier request?
 
-Các câu hỏi này phải được kiểm tra ở nhiều tầng. Chỉ kiểm thử status HTTP có thể bỏ sót lỗi khi server trả 403 nhưng vẫn thực hiện một tác dụng phụ trước đó.
+These questions must be verified across multiple layers. Asserting HTTP status alone can miss bugs where the server returns 403 after already executing a side effect.
 
-## 2. Phân biệt authentication và authorization
+## 2. Distinguishing authentication and authorization
 
-Authentication (xác thực) xác định người gọi là ai. Authorization (phân quyền) quyết định người đó được làm gì trên tài nguyên nào.
+Authentication determines who the caller is. Authorization decides what that caller is allowed to do on which resources.
 
-| Khái niệm | Câu hỏi | Ví dụ |
+| Concept | Question | Example |
 |---|---|---|
-| Authentication | Người gọi đã đăng nhập bằng danh tính nào? | Alice có phiên đăng nhập hợp lệ |
-| Authorization | Alice có quyền xem báo cáo quản trị không? | Chỉ ADMIN được xem báo cáo |
-| Object-level authorization | Alice có quyền trên hồ sơ cụ thể này không? | Alice chỉ sửa hồ sơ do Alice sở hữu |
-| Tenant isolation | Dữ liệu có thuộc tenant hiện tại không? | Tenant A không đọc đơn hàng của tenant B |
-| Field-level authorization | Người dùng có được sửa trường này không? | Người dùng không tự đổi role hoặc ownerId |
+| Authentication | Under which identity is the caller logged in? | Alice has a valid login session |
+| Authorization | Is Alice allowed to view admin reports? | Only `ADMIN` can view reports |
+| Object-level authorization | Does Alice have access to this specific profile? | Alice can edit only profiles owned by Alice |
+| Tenant isolation | Does this data belong to the current tenant? | Tenant A cannot read Tenant B's orders |
+| Field-level authorization | Is the user allowed to modify this field? | Users cannot change their own `role` or `ownerId` |
 
-Một test authentication có thể chứng minh người chưa đăng nhập bị chuyển đến trang login hoặc nhận 401. Nó chưa chứng minh người đã đăng nhập chỉ truy cập được tài nguyên thuộc quyền của mình.
+An authentication test proves unauthenticated callers redirect to login or receive 401. It does not prove authenticated users can access only resources within their own permissions.
 
-### Hai chiều kiểm thử bắt buộc
+### Two mandatory test dimensions
 
-Với mỗi chính sách quan trọng, nên có ít nhất:
+For every critical policy, include at least:
 
-1. Test dương: người có quyền thực hiện được thao tác.
-2. Test âm: người không có quyền bị từ chối và không gây thay đổi dữ liệu.
+1. Positive test: an authorized user succeeds.
+2. Negative test: an unauthorized user is rejected and causes no data mutation.
 
-Nếu chỉ viết test âm, cấu hình có thể vô tình chặn tất cả mọi người. Nếu chỉ viết test dương, lỗ hổng phân quyền có thể vẫn tồn tại.
+Writing only negative tests risks letting a configuration that blocks everyone pass. Writing only positive tests leaves authorization holes undetected.
 
-## 3. Xác định chính sách quyền trước khi viết test
+## 3. Define access policies before writing tests
 
-Test cần dựa trên chính sách rõ ràng. Đừng suy ra quyền từ tên endpoint hoặc vai trò mặc định.
+Tests must be grounded in an explicit policy. Never infer permissions from endpoint names or default roles.
 
-Ví dụ một hệ thống quản lý khóa học có chính sách:
+Example policy for a course management system:
 
-| Actor | Xem khóa học công khai | Xem đăng ký của mình | Xem mọi đăng ký | Duyệt đăng ký |
+| Actor | View public courses | View own enrollments | View all enrollments | Approve enrollments |
 |---|---:|---:|---:|---:|
-| Anonymous | Có | Không | Không | Không |
-| Student | Có | Có | Không | Không |
-| Instructor | Có | Theo khóa học được phân công | Không | Có trong khóa học được phân công |
-| Admin | Có | Có | Có | Có |
+| Anonymous | Yes | No | No | No |
+| Student | Yes | Yes | No | No |
+| Instructor | Yes | For assigned courses | No | Yes for assigned courses |
+| Admin | Yes | Yes | Yes | Yes |
 
-Bảng này mô tả quyền ở mức chức năng. Khi truy cập một đăng ký cụ thể, ứng dụng còn phải kiểm tra quan hệ giữa actor và tài nguyên. Ví dụ, một Instructor chỉ được duyệt đăng ký của khóa học mình phụ trách.
+This table describes feature-level permissions. When accessing a specific enrollment, the application must also check the relationship between actor and resource—for example, an Instructor can approve enrollments only for courses they teach.
 
-### RBAC, permission và policy
+### RBAC, permissions, and policies
 
-- RBAC (Role-Based Access Control) gán quyền theo vai trò như STUDENT, INSTRUCTOR hoặc ADMIN.
-- Permission-based access dùng quyền cụ thể như registration:read hoặc course:approve.
-- Attribute-based access control (ABAC) xét thuộc tính của actor, tài nguyên và ngữ cảnh, ví dụ chủ sở hữu, tenant, trạng thái hoặc thời gian.
+- RBAC (Role-Based Access Control) assigns access via roles such as `STUDENT`, `INSTRUCTOR`, or `ADMIN`.
+- Permission-based access uses fine-grained authorities such as `registration:read` or `course:approve`.
+- Attribute-based access control (ABAC) evaluates attributes of the actor, resource, and context, such as owner, tenant, status, or time.
 
-Một ứng dụng có thể kết hợp các cách này. Test nên phản ánh chính sách thực tế, ví dụ một user có role INSTRUCTOR nhưng chỉ được duyệt tài nguyên thuộc course được phân công.
+An application may combine these models. Tests must reflect the real policy—for instance, a user with role `INSTRUCTOR` who may approve resources only within assigned courses.
 
 ### Deny by default
 
-Khi chưa có quy tắc cho phép rõ ràng, hệ thống nên từ chối. Trong test, cần kiểm tra endpoint mới hoặc route chưa khai báo quyền không vô tình trở thành public. Cũng cần xác nhận các đường dẫn tĩnh, login và tài nguyên công khai được cho phép đúng phạm vi.
+In the absence of an explicit allow rule, the system should deny access. In tests, check that newly added endpoints or routes without explicit rules do not accidentally become public. Also confirm static assets, login routes, and intentional public endpoints remain accessible within their intended scope.
 
-## 4. Các lớp phân quyền cần kiểm thử trong MVC
+## 4. Authorization layers to test in MVC
 
-Một request có thể đi qua nhiều lớp kiểm soát:
+A request can pass through several enforcement layers:
 
     Browser / API Client
              |
@@ -117,92 +117,92 @@ Một request có thể đi qua nhiều lớp kiểm soát:
              v
        Repository / Database
 
-Mỗi lớp có mục đích khác nhau:
+Each layer serves a distinct purpose:
 
-- Security filter xác thực request và áp dụng quy tắc chung.
-- URL authorization bảo vệ nhóm endpoint theo path và method.
-- Method security có thể bảo vệ phương thức service hoặc controller.
-- Object-level policy quyết định actor có quyền trên tài nguyên cụ thể không.
-- Repository có thể giới hạn truy vấn theo owner hoặc tenant để tránh tải nhầm dữ liệu.
-- Database constraint và row-level security có thể tạo thêm lớp bảo vệ nếu hệ thống dùng chúng.
+- Security filters authenticate requests and enforce global rules.
+- URL authorization protects endpoint groups by path and HTTP method.
+- Method security can guard service or controller methods.
+- Object-level policies decide whether an actor has rights over a specific resource.
+- Repositories can scope queries by owner or tenant to prevent loading out-of-bounds records.
+- Database constraints and row-level security add defense-in-depth where used.
 
-Không cần lặp mọi quy tắc ở tất cả các tầng. Tuy nhiên, test phải chứng minh ranh giới quan trọng được bảo vệ. Nếu application service được gọi từ nhiều adapter, quyền trên tài nguyên không nên chỉ tồn tại trong một Controller.
+You do not need to duplicate every rule at every single layer. However, tests must verify critical boundaries are protected. If an application service is called from multiple adapters, resource permissions must not live solely inside one Controller.
 
-### Không coi việc ẩn nút là phân quyền
+### Do not treat hidden buttons as authorization
 
-Ẩn nút Edit trong View chỉ cải thiện giao diện. Người dùng vẫn có thể gửi request thủ công. Test phải gọi trực tiếp endpoint hoặc use case với actor không có quyền để chứng minh server từ chối.
+Hiding an Edit button in the View improves UX only. Users can still craft requests manually. Tests must invoke the endpoint or use case directly with an unauthorized actor to prove the server rejects it.
 
-## 5. Truy cập ngang, truy cập dọc và IDOR/BOLA
+## 5. Horizontal access, vertical access, and IDOR/BOLA
 
-Hai nhóm lỗi phân quyền thường gặp:
+Two common classes of authorization flaws:
 
-**Horizontal privilege escalation** (truy cập ngang) xảy ra khi một người dùng truy cập dữ liệu hoặc hành động thuộc về người dùng khác có cùng mức quyền. Ví dụ, Alice xem hóa đơn của Bob bằng cách thay ID trong URL.
+**Horizontal privilege escalation** occurs when a user accesses data or actions belonging to another user at the same privilege level—for example, Alice viewing Bob's invoice by altering a URL ID.
 
-**Vertical privilege escalation** (truy cập dọc) xảy ra khi người dùng có quyền thấp thực hiện thao tác dành cho vai trò cao hơn. Ví dụ, Student gọi endpoint duyệt đăng ký vốn chỉ dành cho Instructor.
+**Vertical privilege escalation** occurs when a lower-privileged user performs actions restricted to a higher role—for example, a Student calling an enrollment approval endpoint reserved for Instructors.
 
-IDOR (Insecure Direct Object Reference) và BOLA (Broken Object Level Authorization) mô tả các tình huống server không kiểm tra quyền đúng cách khi client tham chiếu đến một đối tượng bằng ID hoặc khóa khác.
+IDOR (Insecure Direct Object Reference) and BOLA (Broken Object Level Authorization) describe cases where the server fails to enforce permissions when a client references objects by ID or key.
 
-### Test truy cập ngang
+### Testing horizontal access
 
-Chuẩn bị hai người dùng và hai tài nguyên:
+Set up two users and two resources:
 
-- Alice sở hữu profile A.
-- Bob sở hữu profile B.
+- Alice owns profile A.
+- Bob owns profile B.
 
-Kiểm tra:
+Verify:
 
-- Alice đọc profile A thành công.
-- Alice đọc profile B bị từ chối theo chính sách.
-- Alice cập nhật profile B bị từ chối.
-- Dữ liệu profile B không thay đổi sau request bị từ chối.
-- Bob vẫn đọc được profile B sau đó.
+- Alice reads profile A successfully.
+- Alice reading profile B is rejected per policy.
+- Alice updating profile B is rejected.
+- Profile B's data remains unchanged after the rejected request.
+- Bob can still read profile B afterward.
 
-Test cuối cùng rất quan trọng: nó chứng minh request của Alice không gây ra thay đổi âm thầm dù response có thể đã trả lỗi.
+That final check is vital: it proves Alice's request caused no silent mutation even if an error response was returned.
 
-### Test truy cập dọc
+### Testing vertical access
 
-Chuẩn bị một Student và một Admin:
+Set up a Student and an Admin:
 
-- Student gọi endpoint xem chức năng dành cho Student thành công.
-- Student gọi endpoint quản trị bị từ chối.
-- Student không thể thay role của mình bằng request body.
-- Admin gọi endpoint quản trị thành công.
-- Các quyền khác không bị mở rộng chỉ vì user có một role hợp lệ.
+- Student invokes student-level endpoints successfully.
+- Student invoking admin endpoints is rejected.
+- Student cannot elevate their own role via the request body.
+- Admin invokes admin endpoints successfully.
+- Other privileges are not implicitly granted just because a user holds one valid role.
 
-### Chọn 403 hay 404
+### Choosing 403 vs. 404
 
-Khi actor không có quyền truy cập một tài nguyên, ứng dụng có thể trả 403 Forbidden hoặc 404 Not Found theo chính sách. Trả 404 có thể tránh tiết lộ tài nguyên có tồn tại hay không. Test nên kiểm tra đúng chính sách đã chọn, không giả định mọi ứng dụng phải dùng cùng status.
+When an actor lacks permission to access a resource, an application may return `403 Forbidden` or `404 Not Found` per policy. Returning 404 avoids disclosing whether a resource exists. Tests should verify the chosen policy rather than assuming every application uses the same status code.
 
-Điều quan trọng hơn status là dữ liệu không bị trả về, thao tác không được thực hiện và không có tác dụng phụ.
+More important than the status code is that no data is returned, the operation does not execute, and zero side effects occur.
 
-## 6. Thiết kế ma trận test actor – resource – action
+## 6. Designing an actor – resource – action test matrix
 
-Một ma trận giúp tìm các tổ hợp chưa được kiểm thử.
+A matrix uncovers untested combinations.
 
-| Actor | Tài nguyên thuộc actor | Tài nguyên của user khác | Tài nguyên tenant khác | Hành động quản trị |
+| Actor | Own resource | Another user's resource | Another tenant's resource | Admin action |
 |---|---|---|---|---|
-| Anonymous | Không truy cập dữ liệu riêng | Không truy cập | Không truy cập | Không truy cập |
-| Student A | Được phép theo chính sách | Bị từ chối | Bị từ chối | Bị từ chối |
-| Student B | Được phép theo chính sách | Bị từ chối | Bị từ chối | Bị từ chối |
-| Instructor A | Theo khóa học được giao | Theo phân công | Bị từ chối | Chỉ quyền được giao |
-| Admin | Theo phạm vi quản trị | Theo phạm vi quản trị | Theo phạm vi quản trị | Được phép |
+| Anonymous | No private data access | No access | No access | No access |
+| Student A | Permitted per policy | Denied | Denied | Denied |
+| Student B | Permitted per policy | Denied | Denied | Denied |
+| Instructor A | Per assigned course | Per assignment | Denied | Only assigned permissions |
+| Admin | Per admin scope | Per admin scope | Per admin scope | Permitted |
 
-Không nhất thiết phải viết một test cho mọi ô trong ma trận. Hãy chọn các trường hợp bao phủ từng quy tắc và từng ranh giới có rủi ro cao. Với hệ thống nhiều vai trò, có thể dùng parameterized test để chạy cùng một kịch bản cho nhiều actor.
+You do not necessarily need one test method per cell. Choose cases covering each rule and high-risk boundary. For systems with many roles, parameterized tests can run the same scenario across multiple actors.
 
-### Bao phủ cả action và resource
+### Covering both action and resource
 
-Một người dùng có thể được phép đọc nhưng không được phép cập nhật. Một Instructor có thể xem danh sách đăng ký của khóa học mình phụ trách nhưng không được xem khóa học của Instructor khác. Vì vậy, test cần kết hợp:
+A user may be permitted to read but not update. An Instructor may view enrollments for assigned courses but not for another Instructor's course. Therefore, combine:
 
 - Actor.
 - Action: read, create, update, delete, approve, export.
-- Resource: owner, tenant, trạng thái và quan hệ.
-- Context: session, thời gian hoặc trạng thái quy trình nếu có.
+- Resource: owner, tenant, state, and relationships.
+- Context: session, time, or workflow state where relevant.
 
-## 7. Kiểm thử quyền route và method với Spring Security
+## 7. Testing route and method security with Spring Security
 
-Spring Security Test cung cấp các cách tạo SecurityContext cho MockMvc mà không cần thực hiện đăng nhập thật ở mọi test.
+Spring Security Test lets you populate `SecurityContext` for MockMvc without running a real login flow in every test.
 
-Ví dụ với annotation:
+Annotation example:
 
     @WebMvcTest(AdminController.class)
     @Import(SecurityConfig.class)
@@ -226,18 +226,18 @@ Ví dụ với annotation:
         }
     }
 
-Ví dụ giả định cấu hình ứng dụng trả 403 cho user đã xác thực nhưng thiếu quyền. Với form login, request chưa xác thực có thể được chuyển hướng đến trang đăng nhập; với REST API, có thể trả 401. Hãy kiểm tra đúng AuthenticationEntryPoint của ứng dụng.
+The example assumes the application returns 403 for authenticated users lacking authority. With form login, unauthenticated requests may redirect to the login page; with REST APIs, they may return 401. Assert your application's actual `AuthenticationEntryPoint` behavior.
 
-@WithMockUser tạo một người dùng giả trong SecurityContext để kiểm thử authorization. Nó không thực hiện quy trình đăng nhập, không kiểm tra mật khẩu và không chứng minh session fixation hoặc cookie được cấu hình đúng.
+`@WithMockUser` injects a mock user into `SecurityContext` to test authorization. It does not execute the login workflow, check password hashing, or prove session fixation and cookies are configured accurately.
 
-### Roles và authorities
+### Roles and authorities
 
-Trong Spring Security:
+In Spring Security:
 
-- Roles thường được ánh xạ thành authority có tiền tố ROLE_.
-- Authorities là các quyền cụ thể được khai báo trực tiếp.
+- Roles are typically mapped to authorities prefixed with `ROLE_`.
+- Authorities are explicit permission strings declared directly.
 
-Ví dụ:
+Example:
 
     @Test
     @WithMockUser(authorities = "course:approve")
@@ -247,17 +247,17 @@ Ví dụ:
                 .andExpect(status().isOk());
     }
 
-Khi dùng thuộc tính roles, Spring Security tự thêm tiền tố ROLE_. Không truyền giá trị ROLE_ADMIN vào thuộc tính roles vì có thể tạo tiền tố kép. Nếu ứng dụng dùng permission cụ thể, hãy dùng authorities và test đúng tên quyền mà policy kiểm tra.
+When using the `roles` attribute, Spring Security automatically adds the `ROLE_` prefix. Never pass `ROLE_ADMIN` into `roles`, as that creates a double prefix. When your application uses granular permissions, use `authorities` and test the exact permission names checked by policies.
 
-### Dùng request post processor
+### Using request post-processors
 
-Có thể đặt user cho từng request:
+You can supply users per request:
 
     mockMvc.perform(get("/admin/reports")
             .with(user("student").roles("STUDENT")))
         .andExpect(status().isForbidden());
 
-Hoặc:
+Or:
 
     mockMvc.perform(get("/courses/42")
             .with(user("reviewer")
@@ -265,11 +265,11 @@ Hoặc:
                             new SimpleGrantedAuthority("course:read"))))
         .andExpect(status().isOk());
 
-Cách này hữu ích khi một test cần chạy nhiều request với actor khác nhau hoặc khi muốn tạo danh tính có authority cụ thể.
+This is handy when a single test issues multiple requests as different actors or needs an identity with specific authorities.
 
-## 8. Kiểm thử method security
+## 8. Testing method security
 
-Một số ứng dụng dùng annotation như @PreAuthorize để bảo vệ phương thức:
+Some applications use annotations such as `@PreAuthorize` to protect methods:
 
     @Service
     public class ReportService {
@@ -280,26 +280,26 @@ Một số ứng dụng dùng annotation như @PreAuthorize để bảo vệ ph�
         }
     }
 
-Cần bật method security trong cấu hình ứng dụng, ví dụ bằng @EnableMethodSecurity. Test phải chạy qua Spring proxy để annotation được áp dụng. Gọi trực tiếp một object được tạo bằng new trong unit test không kiểm tra được interceptor của Spring.
+Method security must be enabled in application configuration, such as via `@EnableMethodSecurity`. Tests must run through the Spring proxy for annotations to take effect. Calling a plain object created with `new` in a unit test bypasses Spring's security interceptor.
 
-Có thể kiểm thử:
+You can verify:
 
-- User có role ADMIN gọi thành công.
-- User có role STUDENT bị từ chối.
-- User chưa xác thực bị từ chối nếu phương thức yêu cầu authentication.
-- Repository hoặc dependency tạo báo cáo không được gọi khi access bị từ chối.
+- A user with role `ADMIN` succeeds.
+- A user with role `STUDENT` is denied.
+- An unauthenticated user is denied when authentication is required.
+- The repository or report-generation dependency is never invoked when access is denied.
 
-Nếu test trực tiếp method security, dùng Spring integration test hoặc cấu hình test context có proxy. Unit test cho policy logic vẫn có thể gọi policy object trực tiếp.
+When testing method security directly, use a Spring integration test or a test context with proxies active. Unit tests for policy logic can still invoke policy objects directly.
 
-### Không chỉ test annotation
+### Do not test annotations alone
 
-Annotation có thể đúng nhưng method được gọi từ một đường khác không qua proxy hoặc policy chỉ kiểm tra role mà quên quyền trên tài nguyên. Hãy kết hợp test method security với test use case và endpoint thật.
+Annotations can be right while a method is invoked through an internal self-call bypassing the proxy, or a policy checks only roles while overlooking resource ownership. Combine method security tests with real use case and endpoint tests.
 
-## 9. Kiểm thử quyền trên từng tài nguyên
+## 9. Testing per-resource permissions
 
-Quyền truy cập đối tượng (object-level authorization) là trọng tâm của các lỗi IDOR/BOLA. Test cần tạo dữ liệu thuộc nhiều owner và xác nhận truy vấn cũng như thao tác được giới hạn theo actor.
+Object-level authorization is central to preventing IDOR/BOLA vulnerabilities. Tests must create data owned by multiple actors and confirm queries and mutations are scoped by actor.
 
-Một query service có thể nhận actor ID và resource ID:
+A query service might accept an actor ID and a resource ID:
 
     public record GetProfileQuery(
             UUID actorId,
@@ -328,37 +328,37 @@ Một query service có thể nhận actor ID và resource ID:
         }
     }
 
-Trong một ứng dụng, có thể dùng truy vấn giới hạn ngay từ repository, chẳng hạn tìm theo cả profile ID và owner ID. Cách đó giảm khả năng vô tình tải dữ liệu không thuộc actor và có thể tránh một số đường truy cập sai.
+In some applications, queries can be scoped directly in the repository—for example, looking up by both profile ID and owner ID. That reduces the chance of accidentally loading out-of-scope records and blocks certain misrouted access paths.
 
     Optional<Profile> findByIdAndOwnerId(
             UUID profileId,
             UUID ownerId);
 
-Dù dùng cách nào, quyền vẫn cần được xác định theo policy của ứng dụng. Không dùng ID do client gửi làm bằng chứng sở hữu.
+Either way, access must be determined by the application's policy. Never treat a client-supplied ID as proof of ownership.
 
-### Test không chỉ kiểm tra response
+### Tests must verify more than the response
 
-Một test cho request cập nhật hồ sơ của người khác nên xác nhận:
+A test for updating someone else's profile should confirm:
 
-1. Response bị từ chối theo chính sách.
-2. Use case hoặc repository update không được gọi, nếu từ chối xảy ra ở lớp web.
-3. Nếu policy nằm trong Application Service, không có thay đổi được lưu.
-4. Nội dung hồ sơ gốc vẫn giữ nguyên.
-5. Owner hợp lệ vẫn có thể đọc và cập nhật tài nguyên của mình.
+1. The response is denied per policy.
+2. The use case or repository update is not invoked when rejected at the web layer.
+3. If enforcement happens inside the Application Service, no changes are persisted.
+4. Original profile data remains intact.
+5. The rightful owner can still read and update their own resource.
 
-Nếu test chỉ xác nhận status 403, nó có thể bỏ sót lỗi code đã cập nhật dữ liệu trước khi phát hiện quyền không hợp lệ.
+Asserting only status 403 can miss bugs where code mutated data before discovering the permission failure.
 
-## 10. Kiểm thử cách ly tenant
+## 10. Testing tenant isolation
 
-Trong hệ thống multi-tenant, một người dùng thường thuộc về một tenant hoặc tổ chức. Mỗi query và command phải giới hạn dữ liệu theo tenant hiện tại.
+In multi-tenant systems, users typically belong to a tenant or organization. Every query and command must scope data to the active tenant.
 
-Ví dụ, Tenant A và Tenant B cùng có một đơn hàng với ID riêng. User của Tenant A không được đọc, sửa hoặc xóa đơn hàng của Tenant B.
+For example, Tenant A and Tenant B each have their own orders with distinct IDs. Users in Tenant A must not read, update, or delete Tenant B's orders.
 
-### Xác định tenant từ nguồn đáng tin cậy
+### Resolve tenant from trusted sources
 
-Tenant ID nên được lấy từ principal hoặc security context đã được xác thực, hoặc từ một cơ chế tenant resolution đã được kiểm tra. Không tin tenantId gửi trong request body hoặc query parameter nếu người dùng có thể tự thay đổi giá trị đó.
+The tenant ID should come from the authenticated principal or security context, or from a tested tenant-resolution mechanism. Never trust a `tenantId` passed in a request body or query parameter if users can alter it arbitrarily.
 
-Ví dụ command nội bộ:
+Example internal command:
 
     public record GetInvoiceQuery(
             UUID actorId,
@@ -366,7 +366,7 @@ Ví dụ command nội bộ:
             UUID invoiceId) {
     }
 
-Controller lấy actor và tenant từ principal:
+Controller reads actor and tenant from the principal:
 
     @GetMapping("/invoices/{invoiceId}")
     public InvoiceResponse detail(
@@ -382,54 +382,54 @@ Controller lấy actor và tenant từ principal:
         return InvoiceResponse.from(details);
     }
 
-Query repository có thể giới hạn theo tenant:
+Query repository can scope by tenant:
 
     Optional<Invoice> findByIdAndTenantId(
             UUID invoiceId,
             UUID tenantId);
 
-### Test cách ly tenant
+### Testing tenant isolation
 
-Tạo tối thiểu:
+Create at minimum:
 
-- User A thuộc Tenant A.
-- User B thuộc Tenant B.
-- Invoice A thuộc Tenant A.
-- Invoice B thuộc Tenant B.
+- User A in Tenant A.
+- User B in Tenant B.
+- Invoice A in Tenant A.
+- Invoice B in Tenant B.
 
-Kiểm tra:
+Verify:
 
-- User A đọc Invoice A thành công.
-- User A không đọc Invoice B.
-- User A không cập nhật hoặc xóa Invoice B.
-- User A gửi tenantId của Tenant B trong request cũng không đổi được tenant context.
-- User B vẫn đọc và sửa Invoice B theo quyền.
-- Danh sách, tìm kiếm, export, count và autocomplete đều giới hạn theo tenant.
+- User A reads Invoice A successfully.
+- User A cannot read Invoice B.
+- User A cannot update or delete Invoice B.
+- Sending Tenant B's `tenantId` in User A's request does not switch tenant context.
+- User B can still read and edit Invoice B as permitted.
+- Lists, searches, exports, counts, and autocompletes are all scoped by tenant.
 
-Đừng chỉ test endpoint chi tiết theo ID. Lỗi tenant leak thường xuất hiện trong endpoint tìm kiếm, báo cáo, thống kê, export hoặc truy vấn phụ.
+Do not test only ID-based detail endpoints. Tenant leaks frequently appear in search, reporting, statistics, export, and secondary lookup endpoints.
 
-### Kiểm tra khóa và ràng buộc dữ liệu
+### Checking keys and data constraints
 
-Với dữ liệu tenant, cần xem xét unique constraint có bao gồm tenant ID hay không. Ví dụ, mã hóa đơn có thể duy nhất trong từng tenant chứ không nhất thiết duy nhất toàn hệ thống. Test integration nên xác nhận truy vấn, index và constraint phản ánh đúng mô hình tenant.
+For multi-tenant data, verify whether unique constraints should include tenant ID—for instance, invoice numbers may be unique per tenant rather than globally. Integration tests should confirm queries, indexes, and constraints match the tenant model.
 
-Nếu database dùng row-level security, cần test cả cấu hình session/database role và cách transaction đặt tenant context. Không chỉ dựa vào test repository giả lập.
+If the database enforces row-level security, test both the database role/session configuration and how transactions set the tenant context—never rely solely on simulated repository tests.
 
-## 11. Kiểm thử field-level authorization và mass assignment
+## 11. Testing field-level authorization and mass assignment
 
-Một user có thể được phép cập nhật tên hiển thị nhưng không được đổi role, owner ID hoặc trạng thái duyệt. Nếu request bind trực tiếp vào entity, client có thể gửi thêm trường nhạy cảm.
+A user may be allowed to update their display name while forbidden from changing their role, owner ID, or approval status. If requests bind directly to entities, clients can inject sensitive fields.
 
-Ví dụ request hợp lệ:
+Example allowed request:
 
     public record UpdateProfileRequest(
             String displayName,
             String phoneNumber) {
     }
 
-Không đưa các trường role, tenantId, ownerId hoặc accountStatus vào DTO cập nhật công khai nếu người dùng không được thay đổi chúng.
+Keep `role`, `tenantId`, `ownerId`, and `accountStatus` out of public update DTOs whenever users are not permitted to modify them.
 
-### Test trường bị cấm
+### Testing forbidden fields
 
-Gửi request có thêm trường role:
+Send a request containing an extra `role` field:
 
     mockMvc.perform(patch("/profiles/me")
             .with(user("alice").roles("USER"))
@@ -443,32 +443,32 @@ Gửi request có thêm trường role:
                 """))
         .andExpect(status().is2xxSuccessful());
 
-Ví dụ trên chỉ kiểm tra việc cập nhật trường được phép nếu serializer bỏ qua trường lạ. Nếu API chọn chính sách từ chối trường không khai báo, test cần kỳ vọng 400. Dù chính sách nào, sau request phải xác nhận role của Alice vẫn không đổi.
+The example above checks updating the permitted field when the serializer ignores unknown fields. If the API chooses to reject undeclared fields, expect 400. Either way, verify afterward that Alice's role remains unchanged.
 
-Không coi việc serializer bỏ qua trường lạ là đủ. Test phải đọc lại dữ liệu để xác nhận trường nhạy cảm không bị thay đổi. Nếu request DTO vô tình chứa role, test này sẽ phát hiện lỗi.
+Do not treat the serializer ignoring unknown fields as sufficient proof. Tests must read back persisted state to confirm sensitive fields did not change. If a request DTO accidentally includes `role`, this test catches it.
 
-### Kiểm tra quyền theo trường
+### Testing per-field permissions
 
-Một số vai trò có thể được phép sửa trường khác nhau. Ví dụ Instructor được sửa mô tả khóa học nhưng chỉ Admin được thay trạng thái xuất bản. Có thể tách command hoặc dùng policy rõ ràng cho từng hành động. Test cần chứng minh user thường không thay được trường đặc quyền qua API, form hoặc endpoint khác.
+Different roles may edit different fields—for example, Instructors can edit course descriptions, while only Admins can change publication status. Separate commands or explicit per-action policies can enforce this. Tests must prove regular users cannot modify privileged fields through any API, form, or secondary endpoint.
 
-## 12. Kiểm thử session lifecycle
+## 12. Testing session lifecycle
 
-Session là trạng thái duy trì giữa nhiều HTTP request. Với ứng dụng MVC dùng session cookie, test cần xác nhận vòng đời session phù hợp với chính sách bảo mật.
+A session maintains state across multiple HTTP requests. For MVC applications using session cookies, tests must verify the session lifecycle adheres to security policy.
 
-Các mốc chính:
+Key milestones:
 
-1. Trước đăng nhập: người dùng chưa có SecurityContext đã xác thực.
-2. Sau đăng nhập: request tiếp theo nhận diện đúng user.
-3. Khi xác thực thành công: session fixation protection được áp dụng.
-4. Khi logout: SecurityContext và session được xử lý theo cấu hình.
-5. Khi session hết hạn: request tiếp theo không còn được xem là đã đăng nhập.
-6. Khi đăng nhập bằng tài khoản khác: dữ liệu và quyền của user cũ không được giữ lại.
+1. Before login: the caller has no authenticated `SecurityContext`.
+2. After login: subsequent requests recognize the authenticated user.
+3. On successful authentication: session fixation protection runs.
+4. On logout: `SecurityContext` and session are cleared/invalidated per configuration.
+5. On session expiration: subsequent requests are no longer treated as logged in.
+6. When logging in as a different account: data and permissions from the previous user are not retained.
 
-### Kiểm thử đăng nhập
+### Testing login
 
-@WithMockUser hữu ích để kiểm tra authorization, nhưng nó không kiểm tra form login, password encoder, authentication provider hoặc session được tạo ra như thế nào.
+`@WithMockUser` is handy for testing authorization, yet it skips testing form login, password encoders, authentication providers, and session creation.
 
-Để kiểm tra quy trình đăng nhập, hãy gửi request qua endpoint login thật trong test context, dùng tài khoản test và password encoder được cấu hình:
+To test the login workflow, submit a request through the real login endpoint in the test context using a test user and the configured password encoder:
 
     mockMvc.perform(post("/login")
             .with(csrf())
@@ -476,96 +476,96 @@ Các mốc chính:
             .param("password", "test-password"))
         .andExpect(status().is3xxRedirection());
 
-Sau khi login thành công, dùng session từ response/request test để gửi request tiếp theo và xác nhận danh tính đã được lưu đúng. Chi tiết lấy session phụ thuộc cách MockMvc test được thiết lập; có thể dùng MockHttpSession và MvcResult để giữ trạng thái giữa các request.
+After a successful login, carry the session from the response/request to a follow-up request and confirm the identity is preserved. Exact session extraction depends on your MockMvc setup; `MockHttpSession` and `MvcResult` can preserve state across requests.
 
-### Kiểm thử session fixation
+### Testing session fixation
 
-Session fixation xảy ra khi ứng dụng tiếp tục sử dụng một session ID do client đã biết trước cả sau khi người dùng đăng nhập. Kẻ tấn công có thể cố gắng khiến nạn nhân dùng một session ID mà kẻ tấn công biết.
+Session fixation happens when an application keeps using a client-known session ID even after the user authenticates. An attacker may try to trick a victim into using a session ID known to the attacker.
 
-Spring Security có session fixation protection trong cấu hình servlet thông thường. Sau khi authentication thành công, session ID nên được thay đổi hoặc session mới được tạo theo chiến lược cấu hình.
+Spring Security includes session fixation protection in standard servlet configurations. Upon successful authentication, the session ID should rotate or a new session should be created per the configured strategy.
 
-Một test nên:
+A test should:
 
-- Tạo session trước đăng nhập.
-- Gửi login request qua filter chain.
-- Xác nhận authentication thành công.
-- Xác nhận session ID được thay đổi hoặc session cũ không còn là session xác thực theo chiến lược.
-- Xác nhận request sau login có danh tính đúng.
+- Establish a session before login.
+- Send a login request through the filter chain.
+- Verify authentication succeeds.
+- Verify the session ID changed or the old session is no longer authenticated per strategy.
+- Verify subsequent requests carry the right identity.
 
-MockMvc hữu ích để kiểm tra hành vi filter, nhưng việc xác nhận cookie/session ID ở cấp container nên có integration test chạy với servlet container thật nếu đó là yêu cầu quan trọng của hệ thống.
+MockMvc helps test filter behavior, while verifying container-level cookies and session IDs merits an integration test running in a real servlet container when critical to system requirements.
 
-### Kiểm thử logout
+### Testing logout
 
-Logout cần xóa hoặc vô hiệu hóa trạng thái xác thực theo cấu hình. Với Spring Security, endpoint logout mặc định thường dùng POST khi CSRF protection bật.
+Logout must clear or invalidate authentication state per configuration. With Spring Security, the default logout endpoint typically expects POST when CSRF protection is enabled.
 
-Test cần:
+Tests should:
 
-- Đăng nhập thành công.
-- Gửi POST logout với CSRF token.
-- Gửi request tiếp theo bằng session cũ.
-- Xác nhận request được xem là anonymous hoặc bị chuyển đến login/401.
-- Xác nhận dữ liệu riêng tư không còn truy cập được qua session cũ.
+- Log in successfully.
+- Send POST logout with a CSRF token.
+- Send a follow-up request using the old session.
+- Verify the follow-up request is treated as anonymous or redirected to login/401.
+- Verify private data is no longer accessible through the old session.
 
-Không chỉ kiểm tra redirect sau logout. Phải kiểm tra request kế tiếp.
+Never check only the post-logout redirect. Always test the subsequent request.
 
-### Kiểm thử timeout
+### Testing timeout
 
-Session hết hạn sau khoảng thời gian không hoạt động theo cấu hình. Test với MockMvc có thể mô phỏng trạng thái session, nhưng thời điểm hết hạn thực tế phụ thuộc container và session store.
+Sessions expire after a configured period of inactivity. MockMvc tests can simulate session state, though real expiration behavior depends on the servlet container and session store.
 
-Integration test nên xác nhận:
+Integration tests should confirm:
 
-- Session hết hạn bị từ chối.
-- Người dùng được yêu cầu đăng nhập lại.
-- Session mới không thừa hưởng dữ liệu riêng tư của session cũ.
-- Request đang mở nhưng gửi sau timeout nhận phản hồi phù hợp.
+- Expired sessions are rejected.
+- Users are prompted to re-authenticate.
+- New sessions inherit zero private data from expired sessions.
+- Requests arriving after timeout receive the expected response.
 
-Không cần chờ timeout thật trong mọi test. Có thể cấu hình khoảng thời gian ngắn trong test profile hoặc mô phỏng session invalidation, đồng thời giữ ít nhất một test tích hợp cho hành vi container khi cần.
+You do not need to wait out real production timeouts in every test. Configure a short timeout in a test profile or simulate session invalidation, while keeping at least one integration test covering container behavior where needed.
 
-## 13. Kiểm thử cách ly session giữa người dùng
+## 13. Testing session isolation across users
 
-Mỗi request phải được xử lý với SecurityContext và session phù hợp. Không lưu danh tính hiện tại trong biến static hoặc singleton có thể bị ghi đè bởi request khác.
+Every request must run with its own matching `SecurityContext` and session. Never store current identity in static variables or singletons that another request could overwrite.
 
-Một test cách ly session nên tạo hai session độc lập:
+A session isolation test should create two independent sessions:
 
     MockHttpSession aliceSession = new MockHttpSession();
     MockHttpSession bobSession = new MockHttpSession();
 
-Sau khi đăng nhập Alice và Bob theo hai luồng riêng, gửi request dùng từng session và xác nhận:
+After logging Alice and Bob in through separate flows, send requests with each session and verify:
 
-- Session Alice luôn đại diện Alice.
-- Session Bob luôn đại diện Bob.
-- Request của Alice không trả dữ liệu riêng tư của Bob.
-- Logout Alice không làm logout Bob.
-- Thay đổi dữ liệu của Alice không thay đổi dữ liệu hiển thị của Bob.
-- Request tiếp theo không thừa hưởng principal từ session trước.
+- Alice's session always represents Alice.
+- Bob's session always represents Bob.
+- Alice's requests never return Bob's private data.
+- Logging Alice out does not log Bob out.
+- Mutating Alice's data does not alter what Bob sees.
+- Subsequent requests never inherit principals from prior sessions.
 
-Đây là mô tả cấu trúc test. Khi viết test thật, hãy dùng luồng login và session repository của ứng dụng thay vì chỉ gắn một session rỗng rồi giả định nó đã được xác thực.
+This outlines the test structure. In real tests, run through the application's login flow and session repository rather than attaching an empty session and assuming authentication occurred.
 
-### Kiểm thử song song
+### Concurrent testing
 
-Một số lỗi chỉ xuất hiện khi request chạy đồng thời. Có thể chạy hai request song song với hai principal khác nhau và dữ liệu riêng biệt để tìm:
+Some leaks appear only under concurrent requests. Run two concurrent requests with distinct principals and separate data to catch:
 
-- ThreadLocal không được dọn.
-- MDC hoặc SecurityContext bị rò giữa thread.
-- Biến mutable dùng chung chứa actor hiện tại.
-- Cache không phân vùng theo user hoặc tenant.
-- Repository query thiếu điều kiện owner/tenant.
-- Session store ghi đè dữ liệu giữa hai người dùng.
+- Uncleaned `ThreadLocal` variables.
+- MDC or `SecurityContext` leaking across threads.
+- Shared mutable fields holding the current actor.
+- Caches not partitioned by user or tenant.
+- Repository queries missing owner/tenant filters.
+- Session stores overwriting entries across two users.
 
-Spring Security lưu SecurityContext theo cơ chế gắn với request/thread và cung cấp tích hợp cho tác vụ bất đồng bộ. Code tự tạo thread hoặc executor cần truyền context có chủ đích và dọn context sau khi xử lý.
+Spring Security binds `SecurityContext` to the request/thread and provides integration for async tasks. Code spawning custom threads or executors must propagate context explicitly and clear it afterward.
 
-Không dùng một test song song thiếu kiểm soát rồi kết luận hệ thống an toàn. Hãy tạo dữ liệu riêng, đồng bộ điểm bắt đầu và xác nhận kết quả của từng actor.
+Do not run an uncontrolled parallel test and declare the system safe. Seed isolated data, synchronize start points, and assert outcomes for each actor.
 
-## 14. Kiểm thử CSRF cùng session và quyền truy cập
+## 14. Testing CSRF alongside sessions and access control
 
-CSRF và authorization giải quyết các vấn đề khác nhau nhưng cùng ảnh hưởng đến request thay đổi trạng thái.
+CSRF and authorization solve different problems yet both govern state-changing requests:
 
-- CSRF kiểm tra request có token hợp lệ trong ngữ cảnh session hay không.
-- Authorization kiểm tra actor có quyền thực hiện hành động trên tài nguyên hay không.
+- CSRF verifies the request carries a valid token bound to the current session.
+- Authorization verifies the actor is permitted to perform the action on the resource.
 
-Một request cần cả hai điều kiện. Token hợp lệ không cấp thêm quyền. User có quyền cũng không được bỏ qua CSRF token khi ứng dụng dùng cookie session và cấu hình yêu cầu token.
+A request must satisfy both. A valid CSRF token grants no extra privileges. An authorized user still cannot omit the CSRF token when cookie-based sessions require CSRF protection.
 
-Với MockMvc, có thể dùng Spring Security Test:
+With MockMvc, use Spring Security Test:
 
     mockMvc.perform(post("/profiles/42")
             .with(user("alice").roles("USER"))
@@ -578,21 +578,21 @@ Với MockMvc, có thể dùng Spring Security Test:
                 """))
         .andExpect(status().isOk());
 
-Các test bổ sung:
+Additional cases to test:
 
-- Thiếu CSRF token: bị từ chối trước Controller.
-- Token hợp lệ nhưng actor không sở hữu tài nguyên: bị từ chối bởi authorization.
-- Actor có quyền nhưng payload vi phạm validation: nhận lỗi validation.
-- Actor có quyền và token hợp lệ: thao tác thành công.
-- Không có session: nhận phản hồi authentication phù hợp.
+- Missing CSRF token: rejected before the Controller.
+- Valid token but actor does not own resource: rejected by authorization.
+- Authorized actor with invalid payload: returns validation error.
+- Authorized actor with valid token: succeeds.
+- No session: receives expected authentication challenge.
 
-Tách các điều kiện này giúp xác định test thất bại ở lớp nào và tránh nhầm lỗi 403 do CSRF với lỗi 403 do phân quyền.
+Separating these cases identifies exactly which layer failed and avoids confusing a 403 from CSRF with a 403 from authorization.
 
-## 15. Kiểm thử với MockMvc và Spring Security Test
+## 15. Testing with MockMvc and Spring Security Test
 
-Để dùng các helper như @WithMockUser, user(), csrf() hoặc jwt(), dự án thường cần dependency Spring Security Test cùng phiên bản với Spring Security đang sử dụng.
+To use helpers like `@WithMockUser`, `user()`, `csrf()`, or `jwt()`, projects typically include the Spring Security Test dependency matching their Spring Security version.
 
-Một cấu hình MVC test có thể như sau:
+An MVC test configuration might look like:
 
     @WebMvcTest(ProfileController.class)
     @Import(SecurityConfig.class)
@@ -622,95 +622,95 @@ Một cấu hình MVC test có thể như sau:
         }
     }
 
-Đây là ví dụ minh họa. Tên endpoint, response và AuthenticationEntryPoint cần khớp với cấu hình ứng dụng. Trong các phiên bản Spring Boot mới, @MockBean có thể được thay bằng cơ chế bean override tương ứng của phiên bản; dùng annotation phù hợp với stack của dự án.
+This is an illustrative example. Endpoint paths, responses, and `AuthenticationEntryPoint` behavior must match your application configuration. In newer Spring Boot versions, `@MockBean` can be replaced with the corresponding bean override annotation; use whichever matches your stack.
 
-### @WithMockUser và @WithUserDetails
+### @WithMockUser and @WithUserDetails
 
-- @WithMockUser tạo một user giả với username, roles hoặc authorities được khai báo.
-- @WithUserDetails tải user qua UserDetailsService của test context, hữu ích khi cần kiểm tra mapping user thực tế.
-- user() tạo Authentication cho một request cụ thể.
-- jwt() tạo JWT Authentication giả cho endpoint dùng OAuth2 Resource Server.
+- `@WithMockUser` creates a mock user with the declared username, roles, or authorities.
+- `@WithUserDetails` loads a user via the test context's `UserDetailsService`, useful when verifying real user mapping.
+- `user()` builds an `Authentication` for an individual request.
+- `jwt()` builds a mock JWT `Authentication` for OAuth2 Resource Server endpoints.
 
-Các helper này không thay thế test đăng nhập thật. Hãy dùng chúng để tập trung vào authorization; dùng integration test cho authentication provider, session và cookie.
+These helpers do not replace real login tests. Use them to focus on authorization, and use integration tests for authentication providers, sessions, and cookies.
 
-### Kiểm thử JWT Resource Server
+### Testing JWT Resource Servers
 
-Nếu API dùng bearer JWT thay vì session, có thể dùng request post processor jwt():
+If an API uses bearer JWTs instead of sessions, use the `jwt()` request post-processor:
 
     mockMvc.perform(get("/api/reports")
             .with(jwt().authorities(
                     new SimpleGrantedAuthority("report:read"))))
         .andExpect(status().isOk());
 
-Test này xác nhận quyền sau khi JWT Authentication đã được tạo trong test. Nó không xác nhận chữ ký token, issuer, audience hoặc cấu hình decoder thực tế. Những phần đó cần integration test riêng với decoder và cấu hình bảo mật.
+This test verifies permissions after a JWT `Authentication` is constructed in the test. It does not verify token signatures, issuer, audience, or real decoder configuration—those require dedicated integration tests with the decoder and security config.
 
-## 16. Kiểm thử ở các tầng khác nhau
+## 16. Testing across different layers
 
-Không một loại test nào đủ cho mọi yêu cầu. Hãy phân chia trách nhiệm:
+No single test type covers every requirement. Divide responsibilities across layers:
 
-| Loại test | Phạm vi | Điều chứng minh |
+| Test type | Scope | What it proves |
 |---|---|---|
-| Unit test policy | Access policy, ownership rule | Quy tắc cho phép/từ chối theo actor và resource |
-| Application service test | Use case và repository port giả lập | Không thực hiện hành động khi actor thiếu quyền |
-| MVC slice test | Filter, route, controller và response | Authentication/authorization ở ranh giới HTTP |
-| Persistence integration test | Repository, ORM, database | Query giới hạn owner/tenant và constraint hoạt động |
-| Full integration test | Login, session, cookie, container | Session lifecycle, fixation, logout và timeout |
-| Concurrency test | Nhiều request đồng thời | Không rò session hoặc dữ liệu giữa actor |
+| Policy unit test | Access policies, ownership rules | Allow/deny rules per actor and resource |
+| Application service test | Use cases with fake/mock repository ports | No action executed when actor lacks permission |
+| MVC slice test | Filters, routes, controllers, and responses | Authentication/authorization at the HTTP boundary |
+| Persistence integration test | Repositories, ORM, database | Owner/tenant query scoping and constraints work |
+| Full integration test | Login, sessions, cookies, container | Session lifecycle, fixation, logout, and timeouts |
+| Concurrency test | Concurrent requests | Zero session or data leaks across actors |
 
-### Unit test policy
+### Policy unit tests
 
-Kiểm tra các trường hợp như owner, non-owner, admin, tenant khác và tài nguyên ở trạng thái không cho phép. Test nên nhanh và không cần web server.
+Cover owner, non-owner, admin, cross-tenant, and disallowed-state cases. Tests should run fast with no web server.
 
-### Application service test
+### Application service tests
 
-Dùng fake repository hoặc mock để xác nhận use case kiểm tra quyền trước khi ghi dữ liệu. Nếu access policy từ chối, verify rằng phương thức save không được gọi.
+Use fake repositories or mocks to confirm use cases verify permissions before writing data. When the access policy denies, verify `save` is never called.
 
-### MVC slice test
+### MVC slice tests
 
-Kiểm tra SecurityFilterChain, URL authorization, method security được tích hợp và response status. Dùng user/authorities giả lập.
+Verify `SecurityFilterChain`, URL authorization, integrated method security, and response status using simulated users/authorities.
 
-### Persistence integration test
+### Persistence integration tests
 
-Dùng database test phù hợp để xác nhận truy vấn theo owner và tenant thực sự giới hạn dữ liệu. H2 có thể không mô phỏng đầy đủ hành vi của database sản xuất, đặc biệt với row-level security, collation, constraint hoặc SQL đặc thù. Với tính năng phụ thuộc database cụ thể, dùng Testcontainers hoặc môi trường tích hợp tương ứng.
+Use an appropriate test database to verify owner- and tenant-scoped queries really restrict rows. H2 may not faithfully simulate production databases, especially for row-level security, collation, constraints, or dialect-specific SQL. Use Testcontainers or a matching integration environment for database-dependent policies.
 
-### Full integration test
+### Full integration tests
 
-Kiểm tra login/logout, session fixation, cookie flags và timeout qua servlet container. Đây là nơi xác minh hành vi không được mô phỏng đầy đủ trong MockMvc.
+Verify login/logout, session fixation, cookie flags, and timeouts through a servlet container. This covers behaviors MockMvc does not fully emulate.
 
-## 17. Kiểm thử truy vấn, cache và tác vụ bất đồng bộ
+## 17. Testing queries, caches, and background jobs
 
-Cách ly người dùng có thể bị phá vỡ ở những nơi không trực tiếp nhìn thấy trong Controller.
+User isolation can break in places not directly visible inside Controllers.
 
-### Repository query
+### Repository queries
 
-Kiểm tra mọi truy vấn đọc và ghi có áp dụng owner/tenant filter theo đúng policy. Các endpoint export, search, count, autocomplete và report cần được đưa vào phạm vi test.
+Verify every read and write query applies owner/tenant filters per policy. Include export, search, count, autocomplete, and reporting endpoints in test coverage.
 
-### Cache
+### Caches
 
-Nếu cache kết quả theo resource ID nhưng dữ liệu phụ thuộc người dùng hoặc tenant, key có thể thiếu user/tenant context. Test nên gọi cùng endpoint với hai actor và xác nhận response không bị lấy từ cache của actor trước.
+If results are cached by resource ID while data depends on user or tenant, keys missing user/tenant context can leak data. Tests should invoke the same endpoint as two actors and verify one never receives a cached response built for the other.
 
-Ví dụ, cache key của dashboard có thể cần chứa tenant ID và phạm vi quyền. Không nên dùng một key toàn cục cho dữ liệu riêng tư.
+For instance, a dashboard cache key may need to include tenant ID and permission scope. Never use a single global key for private data.
 
-### Tác vụ nền và message consumer
+### Background jobs and message consumers
 
-Một tác vụ bất đồng bộ có thể chạy sau khi request kết thúc. Nếu nó cần actor hoặc tenant context, phải truyền dữ liệu cần thiết rõ ràng vào message/job và kiểm tra lại quyền hoặc tính hợp lệ theo chính sách. Không phụ thuộc vào ThreadLocal hoặc SecurityContext của request ban đầu sau khi request đã kết thúc.
+An asynchronous task can run after the HTTP request finishes. When it needs actor or tenant context, pass the required metadata explicitly in the job/message payload and re-verify permissions or validity per policy. Never depend on the original request's `ThreadLocal` or `SecurityContext` after the request ends.
 
-Test nên xác nhận message của tenant A không làm worker truy cập dữ liệu tenant B và context được dọn sau khi xử lý.
+Tests should confirm a message for Tenant A never lets a worker access Tenant B's data and that context is cleared once processing finishes.
 
-## 18. Dữ liệu test an toàn và có khả năng lặp lại
+## 18. Safe, repeatable test data
 
-Test bảo mật cần dữ liệu được kiểm soát:
+Security tests require controlled data:
 
-- Tạo user và resource bằng factory hoặc fixture có tên rõ ràng.
-- Dùng ID khác nhau cho từng user và tenant.
-- Không dùng tài khoản thật hoặc dữ liệu production.
-- Không dùng password thật hoặc token thật.
-- Xác định rõ role, authority, owner và tenant của từng fixture.
-- Dọn dữ liệu hoặc rollback transaction theo chiến lược test.
-- Không dựa vào thứ tự test chạy.
-- Không chia sẻ mutable fixture giữa các test song song.
+- Create users and resources using clearly named factories or fixtures.
+- Assign distinct IDs to every user and tenant.
+- Never use real accounts or production data.
+- Never use real passwords or real tokens.
+- Explicitly define each fixture's roles, authorities, owner, and tenant.
+- Clean up data or roll back transactions according to test strategy.
+- Never depend on test execution order.
+- Never share mutable fixtures across parallel tests.
 
-Một fixture tốt giúp người đọc hiểu ngay quan hệ:
+Good fixtures make relationships immediately clear:
 
     alice = user("alice", tenantA)
     bob = user("bob", tenantA)
@@ -720,87 +720,87 @@ Một fixture tốt giúp người đọc hiểu ngay quan hệ:
     bobProfile = profile(owner=bob, tenant=tenantA)
     carolProfile = profile(owner=carol, tenant=tenantB)
 
-Từ đó test có thể mô tả chính xác Alice được xem hồ sơ nào, không được xem hồ sơ nào và dữ liệu tenant nào cần được cách ly.
+From there, tests clearly express which profiles Alice may view, which are forbidden, and which tenant data must stay isolated.
 
-## 19. Các lỗi thường gặp khi kiểm thử bảo mật
+## 19. Common mistakes in security testing
 
-### Chỉ kiểm tra route cần đăng nhập
+### Checking only that a route requires login
 
-Một route yêu cầu authenticated user vẫn có thể lộ tài nguyên của người dùng khác. Cần test object-level authorization.
+A route requiring an authenticated user can still expose another user's resources. Test object-level authorization.
 
-### Chỉ kiểm tra status 403
+### Checking only status 403
 
-Status đúng chưa chứng minh không có tác dụng phụ. Hãy đọc lại database hoặc xác nhận repository không được gọi.
+The right status does not prove zero side effects occurred. Read back the database or verify the repository was never invoked.
 
-### Dùng cùng một user cho mọi test
+### Using a single user across all tests
 
-Test không thể phát hiện lỗi truy cập ngang nếu không có ít nhất hai actor và tài nguyên thuộc các actor khác nhau.
+Tests cannot catch horizontal access bugs without at least two actors owning separate resources.
 
-### Dùng @WithMockUser để kết luận session an toàn
+### Using @WithMockUser to conclude sessions are secure
 
-Annotation này tạo SecurityContext giả. Nó không kiểm tra login, session fixation, cookie, logout hoặc timeout.
+This annotation injects a mock `SecurityContext`. It tests neither login, session fixation, cookies, logout, nor timeouts.
 
-### Bỏ qua tenant trong test
+### Omitting tenants in tests
 
-Hệ thống multi-tenant cần fixture thuộc nhiều tenant và kiểm tra cả read, write, search, export và report.
+Multi-tenant systems need fixtures across multiple tenants and tests for reads, writes, searches, exports, and reports.
 
-### Test chỉ theo role
+### Testing roles alone
 
-Role có thể chưa đủ để quyết định quyền trên resource. Cần kiểm tra ownership, assignment, trạng thái và tenant.
+A role alone may not decide resource access. Test ownership, assignments, resource state, and tenant scope.
 
-### Tin ID do client gửi
+### Trusting client-supplied IDs
 
-ID hợp lệ không chứng minh quyền truy cập. Test phải thay ID sang tài nguyên của actor khác.
+A valid ID does not prove permission. Tests must swap IDs to another actor's resource.
 
-### Không test field nhạy cảm
+### Skipping tests for sensitive fields
 
-Request có thể thêm role, ownerId hoặc tenantId. Test phải xác nhận server bỏ qua hoặc từ chối trường ngoài hợp đồng và dữ liệu đặc quyền không đổi.
+Requests can inject `role`, `ownerId`, or `tenantId`. Tests must confirm the server ignores or rejects out-of-contract fields and leaves privileged data untouched.
 
-### Dùng H2 cho mọi kiểm thử database
+### Using H2 for all database tests
 
-Database in-memory có thể không mô phỏng row-level security hoặc constraint đặc thù. Dùng integration test với database tương thích khi chính sách bảo mật phụ thuộc tính năng của database sản xuất.
+In-memory databases may not replicate row-level security or specific constraints. Use integration tests with a compatible database when security policies rely on production database features.
 
-### Để trạng thái test rò sang test khác
+### Leaking test state across tests
 
-SecurityContext, session hoặc fixture dùng chung có thể khiến kết quả phụ thuộc thứ tự chạy. Dọn context, session và dữ liệu sau mỗi test; kiểm tra riêng các kịch bản song song.
+Shared `SecurityContext`, sessions, or fixtures can make results order-dependent. Clear contexts, sessions, and data after each test, and explicitly test parallel scenarios.
 
-## 20. Quy trình xây dựng bộ test quyền truy cập và session
+## 20. Workflow for building an access control and session test suite
 
-Khi thêm một chức năng MVC, có thể thực hiện theo trình tự:
+When adding an MVC feature, follow this sequence:
 
-1. Viết ma trận actor, action, resource và tenant.
-2. Xác định endpoint public, authenticated và restricted.
-3. Xác định policy ở cấp object, field và tenant.
-4. Tạo fixture có ít nhất hai user và hai phạm vi dữ liệu khi cần.
-5. Viết test dương cho actor có quyền.
-6. Viết test âm cho anonymous, non-owner, role thấp và tenant khác.
-7. Xác nhận request bị từ chối không đọc hoặc ghi dữ liệu ngoài phạm vi.
-8. Kiểm thử CSRF cùng authorization cho request thay đổi trạng thái dùng cookie session.
-9. Kiểm thử login, session rotation, logout và timeout bằng test phù hợp.
-10. Bổ sung persistence integration test cho query filter và constraint.
-11. Kiểm tra cache, export, search và tác vụ nền có giữ đúng context.
-12. Chạy test song song có kiểm soát để tìm lỗi rò context.
+1. Build an actor, action, resource, and tenant matrix.
+2. Identify public, authenticated, and restricted endpoints.
+3. Define policies at object, field, and tenant levels.
+4. Create fixtures with at least two users and two data scopes where needed.
+5. Write positive tests for authorized actors.
+6. Write negative tests for anonymous callers, non-owners, lower roles, and other tenants.
+7. Verify denied requests neither read nor mutate out-of-scope data.
+8. Test CSRF alongside authorization for cookie-session state-changing requests.
+9. Test login, session rotation, logout, and timeouts using appropriate tests.
+10. Add persistence integration tests for query filters and constraints.
+11. Verify caches, exports, searches, and background jobs preserve context properly.
+12. Run controlled parallel tests to uncover context leaks.
 
-## 21. Checklist trước khi phát hành
+## 21. Pre-release checklist
 
-- Anonymous user không truy cập được endpoint riêng tư.
-- User đã đăng nhập nhưng thiếu role/authority bị từ chối.
-- User không đọc, sửa hoặc xóa tài nguyên của user khác.
-- Quyền trên từng object được kiểm tra ở use case hoặc policy phù hợp.
-- Tenant context lấy từ nguồn đã xác thực, không tin tenant ID tùy ý từ client.
-- Danh sách, search, count, export và report đều được giới hạn theo owner/tenant.
-- Trường role, ownerId và tenantId không thể bị sửa qua mass assignment.
-- Request bị từ chối không tạo side effect.
-- Session của user này không được dùng cho user khác.
-- Session ID được bảo vệ khi đăng nhập theo chính sách session fixation.
-- Logout làm mất quyền sử dụng session cũ.
-- Session timeout được xử lý đúng.
-- CSRF và authorization được test độc lập và kết hợp.
-- Cache và tác vụ bất đồng bộ không làm rò dữ liệu giữa actor.
-- Test dùng dữ liệu giả lập, không phụ thuộc thứ tự và có thể chạy lặp lại.
+- Anonymous users cannot access private endpoints.
+- Authenticated users lacking required roles/authorities are denied.
+- Users cannot read, edit, or delete another user's resources.
+- Object-level permissions are enforced in the appropriate use case or policy.
+- Tenant context is derived from authenticated sources, never trusting arbitrary client-sent tenant IDs.
+- Lists, searches, counts, exports, and reports are scoped by owner/tenant.
+- `role`, `ownerId`, and `tenantId` cannot be modified via mass assignment.
+- Denied requests produce no side effects.
+- One user's session cannot be used for another user.
+- Session IDs are protected on login per session fixation policy.
+- Logout invalidates reuse of the old session.
+- Session timeouts are handled properly.
+- CSRF and authorization are tested both independently and in combination.
+- Caches and async jobs do not leak data across actors.
+- Tests use mock data, are order-independent, and are repeatable.
 
-## Kết luận
+## Conclusion
 
-Kiểm thử quyền truy cập và cách ly người dùng phải chứng minh server chỉ cho phép actor thực hiện hành động trên đúng tài nguyên và trong đúng phạm vi dữ liệu. Authentication xác định danh tính; authorization kiểm tra quyền theo route, method, object, field và tenant. Session lifecycle bảo đảm danh tính không bị giữ lại hoặc dùng nhầm giữa các request và người dùng.
+Testing access control and user isolation must prove the server lets actors perform actions only on authorized resources within their proper data scope. Authentication establishes identity; authorization enforces permissions by route, method, object, field, and tenant. Session lifecycle management ensures identities are never retained or misapplied across requests and users.
 
-Trong MVC, Spring Security Test và MockMvc giúp kiểm tra filter, route và method security; unit test xác nhận policy; integration test xác nhận truy vấn, transaction và session thực tế. Kết hợp các tầng test, dùng nhiều actor và dữ liệu thuộc nhiều phạm vi, đồng thời xác nhận request bị từ chối không tạo tác dụng phụ sẽ giúp phát hiện IDOR/BOLA, privilege escalation và rò rỉ dữ liệu trước khi phát hành.
+In MVC, Spring Security Test and MockMvc verify filters, routes, and method security; unit tests verify policies; and integration tests validate real queries, transactions, and sessions. Combining test layers, testing multiple actors across multiple scopes, and confirming rejected requests trigger zero side effects catches IDOR/BOLA, privilege escalation, and data leaks before release.

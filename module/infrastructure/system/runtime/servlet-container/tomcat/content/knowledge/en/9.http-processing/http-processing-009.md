@@ -1,14 +1,14 @@
-# Ghi phản hồi, kết thúc request và tái sử dụng kết nối
+# Writing the Response, Finishing the Request, and Connection Reuse
 
-Sau khi Servlet xử lý xong nghiệp vụ, Tomcat vẫn phải hoàn tất một chuỗi công việc ở tầng HTTP: xác định status và header, mã hóa body, ghi dữ liệu ra socket, kết thúc response và quyết định kết nối TCP có thể tiếp tục phục vụ request kế tiếp hay phải đóng. Đây là phần nối giữa vòng đời Servlet với cách HTTP/1.1 và HTTP/2 truyền dữ liệu trên mạng.
+After a Servlet finishes business processing, Tomcat still has HTTP-layer work to complete: finalizing status and headers, encoding the body, writing bytes to the socket, concluding the response, and deciding whether the TCP connection can stay open for the next request or must be closed. This bridges the Servlet lifecycle with how HTTP/1.1 and HTTP/2 transmit data over the network.
 
-Một response được tạo đúng ở tầng ứng dụng chưa chắc đã được gửi ngay. Tomcat có thể giữ dữ liệu trong response buffer, bổ sung header, áp dụng compression hoặc transfer coding rồi mới ghi ra socket. Khi response đã **commit**, status và header không còn được thay đổi. Khi request kết thúc, Tomcat có thể tái sử dụng TCP connection nếu giao thức, framing của response, trạng thái request body và chính sách keep-alive cho phép.
+A response built correctly at the application layer is not necessarily transmitted immediately. Tomcat may buffer body bytes, add headers, apply compression or transfer coding, and only then write to the socket. Once a response has **committed**, status and headers can no longer change. When the request finishes, Tomcat can reuse the TCP connection if the protocol, response framing, request body consumption state, and keep-alive policies permit.
 
-Hiểu rõ các bước này giúp tránh lỗi response bị cắt, Content-Length sai, header không cập nhật được, client mở quá nhiều TCP connection hoặc backend giữ connection lâu hơn cần thiết.
+Understanding these steps prevents truncated responses, incorrect `Content-Length` values, headers failing to update, clients opening excessive TCP connections, or backends holding connections longer than necessary.
 
-## 1. Đường đi từ Servlet tới response trên mạng
+## 1. Path from Servlet to Network Response
 
-Ở mức khái quát, response đi qua các lớp sau:
+At a high level, the response traverses these layers:
 
 ~~~mermaid
 flowchart TD
@@ -20,13 +20,13 @@ flowchart TD
     F --> G[Client]
 ~~~
 
-Servlet thao tác trên HttpServletResponse. Tomcat quản lý buffer và trạng thái response; Coyote biểu diễn response ở tầng protocol; các output filters có thể xử lý compression hoặc framing; Endpoint ghi byte xuống socket.
+Servlets interact with `HttpServletResponse`. Tomcat manages buffering and response state; Coyote represents the response at the protocol layer; output filters handle compression or framing; the Endpoint writes bytes to the socket.
 
-Tên lớp nội bộ và cách triển khai thay đổi theo phiên bản, Connector và protocol. Điều quan trọng là ứng dụng làm việc với Servlet API, còn container chịu trách nhiệm chuyển response thành dữ liệu HTTP hợp lệ.
+Internal class names and implementations vary by version, Connector, and protocol. The core boundary is that applications code against the Servlet API, while the container turns the response into valid HTTP wire output.
 
-## 2. Tạo response: status, header và body
+## 2. Building the Response: Status, Headers, and Body
 
-Một response HTTP gồm status line hoặc status metadata tương đương, header fields và body nếu status/method cho phép.
+An HTTP response consists of a status line (or equivalent status metadata), header fields, and a body if permitted by the status and method.
 
 ~~~http
 HTTP/1.1 200 OK
@@ -36,7 +36,7 @@ Content-Length: 27
 {"result":"created","id":7}
 ~~~
 
-Ứng dụng thường thiết lập status và header trước, sau đó ghi body:
+Applications normally configure status and headers first, then write the body:
 
 ~~~java
 response.setStatus(HttpServletResponse.SC_CREATED);
@@ -46,37 +46,37 @@ response.setHeader("Cache-Control", "no-store");
 response.getWriter().write("{\"result\":\"created\",\"id\":7}");
 ~~~
 
-Trong thực tế, nên dùng JSON serializer thay vì ghép chuỗi thủ công. Ví dụ trên chỉ minh họa thứ tự cấu hình response.
+In production code, use a JSON serializer rather than manual string concatenation. This snippet illustrates response configuration order.
 
-Các API thường dùng:
+Common APIs:
 
-| API | Tác dụng |
+| API | Effect |
 |---|---|
-| setStatus(code) | Đặt HTTP status |
-| setHeader(name, value) | Đặt hoặc thay giá trị header |
-| addHeader(name, value) | Thêm một giá trị header khác |
-| setContentType(type) | Đặt media type của response |
-| setCharacterEncoding(name) | Chọn charset cho nội dung ký tự |
-| setContentLength(length) | Khai báo kích thước body theo byte, kiểu int |
-| setContentLengthLong(length) | Khai báo kích thước body theo byte, kiểu long |
-| getOutputStream() | Ghi body dạng byte |
-| getWriter() | Ghi body dạng ký tự |
+| `setStatus(code)` | Sets the HTTP status code |
+| `setHeader(name, value)` | Sets or replaces a header value |
+| `addHeader(name, value)` | Appends another value for the header |
+| `setContentType(type)` | Sets the response media type |
+| `setCharacterEncoding(name)` | Selects the charset for character output |
+| `setContentLength(length)` | Declares body size in bytes as an `int` |
+| `setContentLengthLong(length)` | Declares body size in bytes as a `long` |
+| `getOutputStream()` | Writes binary body data |
+| `getWriter()` | Writes character body data |
 
-Đối với dữ liệu nhị phân như PDF, ảnh hoặc archive, dùng ServletOutputStream. Với văn bản, dùng Writer và đặt charset trước khi lấy Writer. Một response không được sử dụng đồng thời cả getWriter() và getOutputStream(); lựa chọn một cách ghi phù hợp với nội dung.
+For binary content such as PDFs, images, or archives, use `ServletOutputStream`. For text content, use `Writer` and configure the charset before obtaining the `Writer`. A single response cannot use both `getWriter()` and `getOutputStream()`; pick the one suited to the payload.
 
-### 2.1. Content-Type và charset
+### 2.1. Content-Type and Charset
 
-Content-Type mô tả định dạng representation được gửi, ví dụ application/json, text/html hoặc application/pdf. Với nội dung văn bản, charset xác định cách chuyển ký tự thành byte.
+`Content-Type` describes the media format being sent, such as `application/json`, `text/html`, or `application/pdf`. For textual content, `charset` specifies how characters map to bytes.
 
-Nếu gọi getWriter() trước rồi mới đặt character encoding, thay đổi charset có thể không còn hiệu lực vì Writer đã được tạo. Hãy đặt setCharacterEncoding hoặc setContentType có charset trước khi lấy Writer và trước khi response commit.
+If you obtain `getWriter()` first and set character encoding afterward, the charset change may have no effect because the `Writer` has already been created. Always call `setCharacterEncoding` or `setContentType` with a charset before calling `getWriter()` and before response commitment.
 
-Không phải mọi media type đều cần tham số charset. Ví dụ JSON thường được trao đổi dưới dạng UTF-8; hãy tuân theo định dạng và hợp đồng API thay vì thêm charset tùy tiện.
+Not every media type expects a charset parameter. JSON, for instance, is normally exchanged in UTF-8; follow the media type specification and API contract rather than appending charset parameters arbitrarily.
 
-### 2.2. Content-Length là số byte
+### 2.2. Content-Length Is Byte Count
 
-Content-Length mô tả số byte của message body, không phải số ký tự Java. Với UTF-8, một ký tự có thể được mã hóa thành nhiều byte. Nếu ứng dụng tự tính Content-Length bằng String.length(), giá trị có thể sai.
+`Content-Length` specifies the byte length of the message body, not the Java character count. In UTF-8, a single character may encode to multiple bytes. Computing `Content-Length` via `String.length()` can yield the wrong value.
 
-Ví dụ khi đã có byte array:
+Example starting from a byte array:
 
 ~~~java
 import java.nio.charset.StandardCharsets;
@@ -88,32 +88,32 @@ response.setContentLengthLong(body.length);
 response.getOutputStream().write(body);
 ~~~
 
-Nếu dùng Writer, để container quản lý độ dài/framing thường an toàn hơn việc tự tính byte. Nếu tự đặt Content-Length, phải bảo đảm số byte thực tế gửi đúng bằng giá trị khai báo. Gửi thiếu byte có thể khiến client chờ thêm dữ liệu hoặc đánh giá response bị cắt; gửi thừa byte có thể làm framing sai và ảnh hưởng request tiếp theo trên cùng connection.
+When using `Writer`, letting the container handle length and framing is usually safer than computing bytes manually. If setting `Content-Length` yourself, ensure the exact number of bytes sent matches the declared value. Sending fewer bytes can stall clients or cause truncation errors; sending more bytes corrupts framing and breaks subsequent requests on the same connection.
 
-## 3. Response buffer và thời điểm commit
+## 3. Response Buffering and Commit Timing
 
-Tomcat thường buffer response body trước khi ghi xuống socket. Buffer cho phép ứng dụng thay đổi status/header trong lúc response chưa được gửi, đồng thời giúp container xác định cách framing response.
+Tomcat usually buffers the response body before writing to the socket. Buffering lets the application adjust status or headers while output has not yet been transmitted, and helps the container determine framing.
 
-Các API quan trọng:
+Key APIs:
 
-- setBufferSize(size): yêu cầu kích thước buffer response; phải gọi trước khi ghi body.
-- getBufferSize(): lấy kích thước buffer hiện tại.
-- isCommitted(): kiểm tra response đã commit hay chưa.
-- flushBuffer(): yêu cầu đẩy buffer và commit response.
-- resetBuffer(): xóa nội dung body đang buffer nếu response chưa commit.
-- reset(): xóa buffer và đặt lại status/header nếu response chưa commit.
+- `setBufferSize(size)`: requests a response buffer size; must be called before writing body output.
+- `getBufferSize()`: returns the current buffer size.
+- `isCommitted()`: checks whether the response has committed.
+- `flushBuffer()`: flushes the buffer and commits the response.
+- `resetBuffer()`: clears buffered body bytes while uncommitted.
+- `reset()`: clears the buffer and resets status/headers while uncommitted.
 
-Response có thể commit khi:
+A response can commit when:
 
-1. Ứng dụng gọi flushBuffer().
-2. Writer hoặc output stream được flush.
-3. Buffer đầy và container phải gửi dữ liệu để tiếp tục ghi.
-4. Container hoàn tất response và cần gửi phần dữ liệu còn lại.
-5. Một API như sendError() hoặc sendRedirect() chuyển response sang trạng thái kết thúc theo hợp đồng Servlet.
+1. The application calls `flushBuffer()`.
+2. The writer or output stream is flushed.
+3. The buffer fills up and the container must transmit bytes to accept further writes.
+4. The container finishes the response and transmits remaining buffered bytes.
+5. APIs such as `sendError()` or `sendRedirect()` finalize the response per Servlet contract.
 
-Sau khi response commit, ứng dụng không thể đổi status hoặc header đã gửi. Nếu cần xử lý lỗi trước commit, có thể reset buffer rồi tạo response lỗi mới. Sau commit, thường chỉ có thể kết thúc/đóng luồng và ghi log.
+Once committed, the application cannot alter already-sent status or headers. To recover from an error before commit, reset the buffer and write a fresh error response. After commit, you can normally only close/finish the stream and log the failure.
 
-### 3.1. Ví dụ buffer trước khi commit
+### 3.1. Buffer Example Before Commit
 
 ~~~java
 import java.io.PrintWriter;
@@ -124,44 +124,44 @@ response.setContentType("text/plain");
 response.setCharacterEncoding("UTF-8");
 
 PrintWriter writer = response.getWriter();
-writer.write("Đang tạo báo cáo...");
+writer.write("Generating report...");
 
 if (!response.isCommitted()) {
     response.setHeader("X-Report-State", "ready");
 }
 
-writer.write("\nHoàn tất.");
+writer.write("\nComplete.");
 ~~~
 
-Đặt buffer size trước khi lấy Writer hoặc ghi body. Kích thước 16 KiB chỉ là ví dụ; buffer lớn hơn không tự động làm response nhanh hơn và có thể tăng bộ nhớ tiêu thụ khi nhiều request đồng thời.
+Set buffer size before obtaining the `Writer` or writing body output. A 16 KiB size is merely an example; larger buffers do not automatically improve latency and increase memory footprint under high concurrency.
 
-### 3.2. resetBuffer và reset
+### 3.2. resetBuffer and reset
 
-resetBuffer() xóa dữ liệu body chưa commit nhưng giữ status và header. reset() xóa body buffer và đặt lại status/header về trạng thái ban đầu theo Servlet API.
+`resetBuffer()` clears uncommitted body data while retaining status and headers. `reset()` clears the body buffer and resets status and headers back to their initial state per Servlet API.
 
-Hai thao tác này chỉ hợp lệ khi response chưa commit. Gọi sau commit có thể ném IllegalStateException. Không dùng reset() như cách sửa response đã gửi một phần tới client.
+Both are valid only while the response is uncommitted; calling them after commit can throw `IllegalStateException`. Never treat `reset()` as a way to undo data already sent to a client.
 
-## 4. Kết thúc response trong Servlet
+## 4. Concluding the Response in a Servlet
 
-### 4.1. Trả về từ service method
+### 4.1. Returning from the service Method
 
-Với request đồng bộ, khi doGet/doPost hoặc service kết thúc, container tiến hành hoàn tất response nếu ứng dụng chưa chuyển request sang asynchronous mode. Container xử lý phần buffer còn lại, áp dụng framing và kết thúc response.
+For synchronous requests, once `doGet`/`doPost` or `service` returns (and the request has not entered async mode), the container finalizes the response. It flushes remaining buffered content, applies framing, and completes the response.
 
-Việc method trả về không có nghĩa mọi byte đã được client nhận ngay lập tức. Dữ liệu có thể vẫn đang được ghi qua socket hoặc nằm trong buffer của hệ điều hành và mạng. Ứng dụng không được tự đóng socket kết nối của Tomcat.
+Returning from the method does not guarantee the client has received every byte yet. Bytes may still be flushing over the socket or sitting in OS and network buffers. Applications must never close Tomcat's underlying connection socket directly.
 
-### 4.2. flushBuffer không phải đóng connection
+### 4.2. flushBuffer Does Not Close the Connection
 
-flushBuffer() commit và đẩy response buffer theo API Servlet. Nó không có nghĩa TCP connection đã đóng hoặc client đã nhận đủ dữ liệu. Sau khi flush, ứng dụng có thể tiếp tục ghi body nếu response còn hợp lệ, nhưng không thể sửa status/header.
+`flushBuffer()` commits and flushes the Servlet response buffer. It does not mean the TCP connection has closed or that the client has received the complete payload. After flushing, the application can write more body data while the response remains valid, though status and headers can no longer change.
 
-Không flush sau từng byte hoặc từng dòng nếu không cần streaming. Flush quá thường xuyên có thể tạo nhiều lần ghi nhỏ, tăng overhead và làm giảm hiệu quả buffering.
+Avoid flushing after every byte or line unless streaming requires it. Overly frequent flushes create small writes, add syscall overhead, and reduce buffering efficiency.
 
-### 4.3. sendError và sendRedirect
+### 4.3. sendError and sendRedirect
 
-sendError(status) yêu cầu container tạo response lỗi. Container có thể xóa buffer hiện tại và gọi error-page mapping nếu được cấu hình. Sau sendError, ứng dụng không nên tiếp tục ghi body như một response thành công.
+`sendError(status)` instructs the container to generate an error response. The container clears the current buffer and invokes mapped error pages if configured. After `sendError`, the application should not write normal body output.
 
-sendRedirect(location) tạo redirect response và đặt Location header. Response được chuyển sang trạng thái kết thúc theo Servlet API. Hãy cung cấp URL hợp lệ và tránh tạo redirect dựa trên dữ liệu người dùng chưa được kiểm tra.
+`sendRedirect(location)` builds a redirect response and sets the `Location` header, transitioning the response to completion per Servlet API. Supply a valid URI and never build redirects from unvalidated user input.
 
-Ví dụ:
+Example:
 
 ~~~java
 if (order == null) {
@@ -173,37 +173,37 @@ response.sendRedirect(request.getContextPath() + "/orders/" + order.getId());
 return;
 ~~~
 
-Sau sendError hoặc sendRedirect, nên return để tránh code tiếp tục ghi vào response đã được container xử lý.
+Return promptly after `sendError` or `sendRedirect` so subsequent code does not accidentally write to a container-handled response.
 
-### 4.4. AsyncContext và thời điểm kết thúc
+### 4.4. AsyncContext and Completion Timing
 
-Nếu Servlet gọi request.startAsync(), việc service method trả về chưa kết thúc request. Request và response vẫn còn hiệu lực cho tới khi async cycle hoàn tất bằng complete() hoặc được dispatch theo quy trình async.
+If a Servlet calls `request.startAsync()`, returning from `service()` does not end the request. Request and response remain active until the async cycle finishes via `complete()` or dispatches further via async dispatch rules.
 
-Với async request:
+For async requests:
 
-1. Servlet bắt đầu asynchronous mode.
-2. Công việc bất đồng bộ tiếp tục xử lý hoặc chờ I/O.
-3. Ứng dụng ghi response khi phù hợp.
-4. Ứng dụng gọi AsyncContext.complete() khi đã hoàn tất.
-5. Container finalize response và giải phóng tài nguyên request.
+1. Servlet enters asynchronous mode.
+2. Async work executes or waits on I/O.
+3. Application writes the response when ready.
+4. Application calls `AsyncContext.complete()` once finished.
+5. Container finalizes the response and releases request resources.
 
-Không gọi complete() trước khi callback hoặc tác vụ nền ghi xong dữ liệu. Không ghi vào response sau khi complete. Khi timeout hoặc lỗi xảy ra, phải phối hợp các nhánh callback để tránh complete nhiều lần và giải phóng tài nguyên đúng một lần.
+Do not call `complete()` before background work finishes writing output, and never write to the response after `complete()`. Coordinate timeout and error callbacks so completion runs once and resources are released cleanly.
 
-## 5. Framing response: Content-Length, chunked và kết thúc connection
+## 5. Response Framing: Content-Length, Chunked, and Connection Close
 
-HTTP cần biết body kết thúc ở đâu để client có thể phân biệt response hiện tại với dữ liệu tiếp theo trên cùng connection.
+HTTP requires an unambiguous end-of-body boundary so the client can separate the current response from subsequent data on the same connection.
 
 ### 5.1. Content-Length
 
-Khi biết trước kích thước body, server có thể gửi Content-Length. Client đọc đúng số byte đó rồi xem response đã hoàn tất. Đây thường là lựa chọn đơn giản cho response có kích thước xác định.
+When the body size is known upfront, the server can send `Content-Length`. The client reads that exact byte count to know the response is finished. This is the simplest framing for fixed-size responses.
 
-Ứng dụng chỉ nên tự đặt Content-Length khi có thể bảo đảm kích thước byte chính xác. Nếu compression hoặc một output filter làm thay đổi representation sau khi ứng dụng tính độ dài, container/proxy cần quản lý framing tương ứng; không giữ một Content-Length cũ không còn đúng.
+Applications should set `Content-Length` only when they can guarantee the exact byte count. If compression or an output filter modifies the representation after the application computes length, the container/proxy must manage framing; never leave a stale `Content-Length` attached.
 
-### 5.2. Chunked transfer coding trong HTTP/1.1
+### 5.2. Chunked Transfer Coding in HTTP/1.1
 
-Nếu response HTTP/1.1 có body nhưng chưa biết trước kích thước, server có thể dùng Transfer-Encoding: chunked. Body được chia thành các chunk, mỗi chunk có kích thước và phần dữ liệu, sau cùng là chunk độ dài bằng 0.
+When an HTTP/1.1 response has a body whose size is unknown upfront, the server can use `Transfer-Encoding: chunked`. The body is sent as a sequence of size-prefixed chunks ending with a zero-length chunk.
 
-Ví dụ minh họa dạng wire:
+Illustrative wire format:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -218,58 +218,58 @@ Hello
 
 ~~~
 
-Ứng dụng Servlet không nên tự ghi các dòng chunk hoặc tự đặt Transfer-Encoding: chunked. Tomcat quản lý framing ở tầng protocol khi cần. Nếu ứng dụng tự thêm transfer coding trong khi container cũng đóng gói body, response có thể bị hỏng.
+Servlet applications must never write chunk size lines manually or set `Transfer-Encoding: chunked`. Tomcat manages protocol-level framing automatically when needed. Double-chunking corrupts the response.
 
-### 5.3. Kết thúc bằng đóng connection
+### 5.3. Connection-Close Delimiting
 
-Trong một số trường hợp HTTP/1.1 không thể xác định độ dài body bằng Content-Length hoặc chunked, response có thể được phân định bằng việc đóng connection. Khi đó, connection không thể được tái sử dụng cho request tiếp theo.
+In HTTP/1.1 cases where length cannot be determined by `Content-Length` or chunked coding, the response can be delimited by closing the connection. In that mode, the connection cannot be reused for another request.
 
-Đóng connection là cách xác định điểm kết thúc kém hiệu quả hơn với traffic nhiều request, vì client phải thiết lập TCP connection mới cho lần gọi tiếp theo và có thể phải thực hiện lại TLS handshake.
+Connection-close framing is inefficient for multi-request traffic because the client must open a fresh TCP connection and potentially repeat TLS handshakes on the next call.
 
-### 5.4. HTTP/2 không dùng chunked transfer coding
+### 5.4. HTTP/2 Does Not Use Chunked Transfer Coding
 
-HTTP/2 dùng frame DATA và stream state để xác định dữ liệu kết thúc. Không dùng Transfer-Encoding: chunked như HTTP/1.1. Các header connection-specific như Connection, Keep-Alive, Proxy-Connection và Transfer-Encoding không được sử dụng trong HTTP/2.
+HTTP/2 uses `DATA` frames and stream state to mark message termination. It does not use `Transfer-Encoding: chunked`. Connection-specific headers such as `Connection`, `Keep-Alive`, `Proxy-Connection`, and `Transfer-Encoding` are prohibited in HTTP/2.
 
-Tomcat hoặc reverse proxy chuyển đổi framing khi hai hop dùng protocol khác nhau. Ví dụ client dùng HTTP/2 tới proxy, còn proxy kết nối backend Tomcat bằng HTTP/1.1; mỗi hop có quy tắc framing riêng.
+Tomcat or a reverse proxy translates framing when hops use different protocols—such as HTTP/2 from client to proxy and HTTP/1.1 from proxy to Tomcat—with each hop obeying its own framing rules.
 
-## 6. Các response không có body
+## 6. Responses Without a Body
 
-Không phải response nào cũng được phép chứa body. Một số trường hợp phổ biến:
+Not every response is permitted to carry a body. Common cases include:
 
-| Method/status | Quy tắc body |
+| Method/status | Body rule |
 |---|---|
-| HEAD | Không gửi response body; header mô tả representation tương ứng với GET có thể vẫn xuất hiện |
-| 1xx Informational | Không có body trong response informational |
-| 204 No Content | Không có body |
-| 304 Not Modified | Không có body |
-| 205 Reset Content | Không có body theo semantics của status |
+| `HEAD` | No response body sent; metadata headers matching `GET` may still appear |
+| `1xx` Informational | No body in informational responses |
+| `204 No Content` | No body |
+| `304 Not Modified` | No body |
+| `205 Reset Content` | No body per status semantics |
 
-Không ghi body cho các response yêu cầu không có body. Đặc biệt, không gửi Content-Length hoặc framing không phù hợp với status/method. Tomcat có thể loại bỏ body hoặc điều chỉnh response theo protocol, nhưng ứng dụng nên tạo response đúng ngay từ đầu.
+Do not write body output for bodyless responses, and avoid emitting `Content-Length` or framing headers inconsistent with the status/method. Tomcat may strip bodies or normalize responses per protocol, but applications should build compliant responses directly.
 
-Ví dụ endpoint chỉ xác nhận thành công:
+Example endpoint acknowledging success without a payload:
 
 ~~~java
 response.setStatus(HttpServletResponse.SC_NO_CONTENT);
 return;
 ~~~
 
-Không gọi getWriter() rồi ghi một chuỗi rỗng cho 204; không cần body.
+Do not obtain `getWriter()` just to write an empty string for a `204`; no body is needed.
 
-## 7. Quyết định có giữ kết nối HTTP/1.1 hay không
+## 7. Deciding Whether to Keep an HTTP/1.1 Connection Open
 
-Sau khi response hoàn tất, Tomcat phải xác định connection có thể được dùng cho request tiếp theo hay cần đóng. Việc giữ connection thường được gọi là **HTTP persistent connection** hoặc **keep-alive**.
+Once a response completes, Tomcat determines whether the connection can serve another request or must close. Keeping the connection open is known as **HTTP persistent connection** or **keep-alive**.
 
-HTTP/1.1 mặc định sử dụng persistent connection nếu không có điều kiện yêu cầu đóng. Client có thể gửi Connection: close để yêu cầu đóng sau response. Server cũng có thể quyết định đóng vì giới hạn, timeout, lỗi protocol hoặc framing không an toàn.
+HTTP/1.1 uses persistent connections by default unless something requires closure. A client can send `Connection: close` to request closure after the response. The server can also close the connection due to limits, timeouts, protocol errors, or unsafe framing.
 
-Các điều kiện thường ảnh hưởng quyết định:
+Factors affecting the decision:
 
-- Request và response dùng phiên bản/giao thức nào.
-- Có header Connection: close hay không.
-- Response body được phân định rõ bằng Content-Length hoặc chunked hay không.
-- Request body trước đó đã được đọc hết hoặc xử lý bỏ phần còn lại an toàn hay chưa.
-- Đã đạt giới hạn số request trên một connection hay chưa.
-- Connection có vượt keep-alive timeout hoặc gặp lỗi socket hay không.
-- Server đang shutdown hoặc cần đóng connection theo chính sách vận hành hay không.
+- Which protocol/version the request and response use.
+- Whether `Connection: close` is present.
+- Whether the response body is cleanly delimited by `Content-Length` or chunked coding.
+- Whether the prior request body was fully consumed or safely discarded.
+- Whether the per-connection request limit has been reached.
+- Whether the connection hit a keep-alive timeout or socket error.
+- Whether the server is shutting down or draining connections per policy.
 
 ~~~mermaid
 flowchart TD
@@ -286,15 +286,15 @@ flowchart TD
     G -->|No| X
 ~~~
 
-Sơ đồ là mô hình quyết định khái quát. Chi tiết xử lý phụ thuộc phiên bản Tomcat và protocol implementation.
+This diagram shows the conceptual decision flow. Exact handling depends on the Tomcat version and protocol implementation.
 
-## 8. HTTP keep-alive trong Tomcat Connector
+## 8. HTTP Keep-Alive in Tomcat Connectors
 
 ### 8.1. keepAliveTimeout
 
-keepAliveTimeout xác định thời gian Tomcat chờ request tiếp theo trên một persistent connection sau khi response trước đã hoàn tất. Đây là thời gian chờ idle giữa các request, không phải timeout tổng của một request đang chạy.
+`keepAliveTimeout` defines how long Tomcat waits for the next request on a persistent connection after the previous response finishes. It is the idle timeout between requests, not the total timeout for an active request.
 
-Ví dụ:
+Example:
 
 ~~~xml
 <Connector
@@ -303,15 +303,15 @@ Ví dụ:
     keepAliveTimeout="15000" />
 ~~~
 
-Giá trị 15000 là 15 giây. Nếu không cấu hình riêng, hành vi có thể kế thừa hoặc phụ thuộc connectionTimeout và phiên bản. Hãy kiểm tra tài liệu Connector đúng nhánh Tomcat trước khi áp dụng.
+`15000` represents 15 seconds. If omitted, behavior inherits from or depends on `connectionTimeout` and the Tomcat version. Check the Connector reference for your Tomcat branch before tuning.
 
-Timeout quá ngắn làm client phải mở connection mới thường xuyên. Timeout quá dài giữ nhiều socket idle, tiêu thụ file descriptor, connection slots và bộ nhớ. Cần cân bằng theo traffic, connection pool phía client và reverse proxy.
+Too short a timeout forces clients to open new connections frequently. Too long a timeout leaves many idle sockets holding file descriptors, connection slots, and memory. Balance against traffic patterns, client connection pools, and reverse proxies.
 
 ### 8.2. maxKeepAliveRequests
 
-maxKeepAliveRequests giới hạn số request được xử lý trên một persistent connection trước khi Tomcat đóng connection. Thuộc tính này giúp giới hạn thời gian sống và mức sử dụng lại của một socket.
+`maxKeepAliveRequests` caps how many requests a persistent connection serves before Tomcat closes it. This bounds socket lifetime and reuse.
 
-Ví dụ:
+Example:
 
 ~~~xml
 <Connector
@@ -320,15 +320,15 @@ Ví dụ:
     maxKeepAliveRequests="100" />
 ~~~
 
-100 chỉ là ví dụ, không phải giá trị tối ưu chung. Một số phiên bản cho phép giá trị -1 để không giới hạn số request; hãy xác minh hành vi của phiên bản đang chạy. Đặt giới hạn quá thấp làm tăng TCP/TLS handshake; đặt quá cao có thể khiến một số connection sống lâu, dù vẫn chịu timeout và các giới hạn khác.
+`100` is an illustrative value, not a universal optimum. Some versions allow `-1` for unlimited requests; verify behavior for your running version. Too low a limit increases TCP/TLS handshakes; too high a limit allows long-lived connections, though they remain subject to timeouts and other limits.
 
 ### 8.3. Connection: close
 
-Nếu ứng dụng hoặc thành phần trung gian cần kết thúc connection sau response, có thể sử dụng Connection: close trong HTTP/1.1. Tuy nhiên, không nên thêm header này vào mọi response nếu muốn tận dụng keep-alive.
+If an application or intermediary needs to close the connection after a response, it can use `Connection: close` in HTTP/1.1. However, avoid adding this header to every response when keep-alive reuse is desired.
 
-Thông thường, để Tomcat tự quản lý persistent connection dựa trên protocol và Connector configuration. Ứng dụng không cần gửi Connection: keep-alive cho HTTP/1.1 vì persistent connection đã là mặc định. Không gửi các connection-specific headers này trong HTTP/2.
+Normally, let Tomcat manage persistent connections per protocol and Connector settings. Applications do not need to send `Connection: keep-alive` in HTTP/1.1 because persistence is already the default. Never emit connection-specific headers in HTTP/2.
 
-### 8.4. Ví dụ cấu hình Connector tổng hợp
+### 8.4. Combined Connector Configuration Example
 
 ~~~xml
 <Connector
@@ -343,24 +343,24 @@ Thông thường, để Tomcat tự quản lý persistent connection dựa trên
     acceptCount="100" />
 ~~~
 
-Các giá trị chỉ minh họa mối quan hệ giữa timeout, số request trên connection, connection limit và worker thread. Cần benchmark và giám sát trước khi dùng trong production. Nếu Connector sử dụng shared Executor, kiểm tra giới hạn thread ở Executor thay vì giả định maxThreads trên Connector đang điều khiển pool.
+These values illustrate the interplay among timeouts, per-connection request limits, connection limits, and worker threads. Benchmark and monitor before applying in production. If the Connector references a shared `Executor`, check thread limits on the `Executor` rather than assuming `maxThreads` on the Connector governs the pool.
 
-## 9. HTTP keep-alive khác TCP keepalive
+## 9. HTTP Keep-Alive vs TCP Keepalive
 
-Hai khái niệm có tên gần giống nhau nhưng thuộc hai lớp khác nhau:
+Despite similar names, these two concepts belong to different network layers:
 
-| Khái niệm | Lớp | Mục đích |
+| Concept | Layer | Purpose |
 |---|---|---|
-| HTTP persistent connection | HTTP | Giữ một TCP connection để gửi nhiều HTTP request/response |
-| TCP keepalive | TCP/socket | Gửi probe ở tầng TCP để phát hiện peer hoặc connection idle không còn phản hồi theo cấu hình hệ điều hành |
+| HTTP persistent connection | HTTP | Keeps a TCP connection open to exchange multiple HTTP requests/responses |
+| TCP keepalive | TCP/socket | Sends TCP-layer probes to detect unresponsive peers or dead idle connections per OS settings |
 
-keepAliveTimeout và maxKeepAliveRequests của Tomcat liên quan tới persistent HTTP connection. TCP SO_KEEPALIVE là tùy chọn socket và có chu kỳ probe riêng, thường dài hơn nhiều so với timeout HTTP. Bật TCP keepalive không thay thế keepAliveTimeout, và giữ HTTP connection không đồng nghĩa TCP keepalive probe đang bật.
+Tomcat's `keepAliveTimeout` and `maxKeepAliveRequests` govern persistent HTTP connections. TCP `SO_KEEPALIVE` is a socket option with its own OS probe intervals, usually far longer than HTTP timeouts. Enabling TCP keepalive does not replace `keepAliveTimeout`, and keeping an HTTP connection open does not mean TCP keepalive probes are active.
 
-Trong hạ tầng có NAT, firewall hoặc load balancer, idle timeout của thiết bị trung gian cũng có thể đóng connection trước Tomcat. Cần đồng bộ timeout giữa client, proxy, load balancer và backend.
+In infrastructures with NAT, firewalls, or load balancers, intermediary idle timeouts can also close connections before Tomcat does. Align timeouts across client, proxy, load balancer, and backend.
 
-## 10. Tái sử dụng connection diễn ra như thế nào?
+## 10. How Connection Reuse Happens
 
-Với HTTP/1.1 keep-alive, client có thể gửi request tiếp theo trên cùng TCP connection sau khi response trước đã được phân định đầy đủ. Tomcat giữ socket, đưa nó về trạng thái chờ I/O và tiếp tục parse request kế tiếp khi dữ liệu đến.
+With HTTP/1.1 keep-alive, a client can send its next request over the same TCP connection once the preceding response is completely delimited. Tomcat keeps the socket open, returns it to I/O wait, and parses the next request when bytes arrive.
 
 ~~~mermaid
 sequenceDiagram
@@ -378,43 +378,43 @@ sequenceDiagram
     T-xC: Close TCP connection
 ~~~
 
-Việc tái sử dụng connection giảm số lần TCP handshake và, với HTTPS, có thể giảm số lần TLS handshake. Nó cũng giảm chi phí accept socket mới và có thể cải thiện latency khi client gửi nhiều request tới cùng origin.
+Reusing connections reduces TCP handshakes and, for HTTPS, reduces TLS handshakes. It also avoids new socket accept overhead and improves latency when clients issue multiple requests to the same origin.
 
-Tuy nhiên, một connection idle vẫn chiếm tài nguyên socket và một số trạng thái trong Tomcat, kernel, proxy và client. Keep-alive cần được giới hạn bằng timeout và chính sách số request.
+Still, an idle connection holds socket state across Tomcat, the kernel, proxies, and clients. Bound keep-alive with timeouts and request limits.
 
-### 10.1. Request body phải được xử lý trước request kế tiếp
+### 10.1. Request Bodies Must Be Handled Before the Next Request
 
-HTTP/1.1 dùng một luồng byte liên tục. Nếu body của request trước chưa được tiêu thụ hết, Tomcat phải xử lý phần còn lại theo quy tắc protocol trước khi parse request kế tiếp. Nếu không, byte còn lại có thể bị hiểu nhầm thành request mới và gây mất đồng bộ framing.
+HTTP/1.1 runs over a continuous byte stream. If a prior request's body was not fully consumed, Tomcat must handle the leftover bytes per protocol rules before parsing the next request. Otherwise, leftover bytes could be misparsed as a new request and break framing synchronization.
 
-Tomcat có thể đọc bỏ phần body còn lại trong giới hạn maxSwallowSize. Nếu lượng dữ liệu còn lại vượt giới hạn hoặc connection không thể đồng bộ an toàn, Tomcat có thể đóng connection. Vì vậy, việc ứng dụng trả lỗi sớm khi client vẫn đang upload có thể dẫn tới connection bị đóng dù response lỗi đã được tạo.
+Tomcat can read and discard leftover body bytes up to `maxSwallowSize`. If remaining data exceeds that cap or the connection cannot be safely resynchronized, Tomcat closes the connection. Consequently, an application returning an early error while a client is still uploading can result in connection closure even though the error response was generated.
 
-Ứng dụng không nên đọc body tùy tiện hoặc bỏ dở stream mà không hiểu hành vi container. Với upload, phối hợp giới hạn body, timeout và chính sách swallow để bảo vệ server và giữ connection khi có thể.
+Applications should not read bodies partially or abandon streams without understanding container behavior. For uploads, coordinate body limits, timeouts, and swallow policies to protect the server while preserving connections when safe.
 
-### 10.2. Client connection pool
+### 10.2. Client Connection Pools
 
-Tái sử dụng connection còn phụ thuộc client. HTTP client thường có connection pool theo origin, giới hạn số connection đồng thời, số connection idle và thời gian giữ idle. Nếu client đóng socket sau mỗi request, Tomcat không thể tái sử dụng connection đó cho request tiếp theo.
+Connection reuse also depends on the client. HTTP clients normally maintain per-origin connection pools with limits on max connections, idle connections, and idle TTLs. If a client closes the socket after each request, Tomcat cannot reuse it.
 
-Ở phía client, pool cần loại bỏ connection đã hết hạn hoặc bị proxy đóng. Nếu client gửi request trên socket stale, có thể gặp connection reset hoặc lỗi I/O; client có thể retry theo chính sách, nhưng chỉ retry an toàn với method/idempotency phù hợp.
+On the client side, the pool must evict expired connections or sockets closed by a proxy. If a client writes to a stale socket, it can hit connection resets or I/O errors; clients may retry according to policy, though retries are safe only for idempotent methods or guarded operations.
 
-## 11. HTTP/2: tái sử dụng connection theo stream
+## 11. HTTP/2: Reusing Connections Across Streams
 
-HTTP/2 cũng sử dụng connection lâu dài, nhưng nhiều request/response có thể chạy đồng thời trên các stream riêng trong cùng một connection. Một stream kết thúc không làm TCP connection đóng nếu các stream khác còn hoạt động hoặc connection vẫn được giữ.
+HTTP/2 also uses long-lived connections, yet multiple requests and responses execute concurrently on independent streams within a single connection. Finishing one stream does not close the TCP connection while other streams remain active or the connection stays open.
 
 | HTTP/1.1 | HTTP/2 |
 |---|---|
-| Nhiều request thường được gửi nối tiếp trên một connection nếu không dùng pipelining | Nhiều stream được multiplex đồng thời trên một connection |
-| Mỗi response có framing theo Content-Length, chunked hoặc đóng connection | Frame DATA và trạng thái stream xác định phần kết thúc |
-| Connection: close/keep-alive là header điều khiển ở HTTP/1.1 | Không dùng connection-specific headers như Connection hoặc Keep-Alive |
-| Một response chậm có thể làm request sau trên cùng connection phải chờ nếu dùng tuần tự | Các stream có thể tiến triển độc lập hơn, vẫn chịu flow control và giới hạn tài nguyên |
+| Multiple requests are normally sent sequentially on a connection without pipelining | Multiple streams are multiplexed concurrently over one connection |
+| Each response uses `Content-Length`, chunked coding, or connection close | `DATA` frames and stream state mark completion |
+| `Connection: close`/`keep-alive` are HTTP/1.1 control headers | Connection-specific headers such as `Connection` and `Keep-Alive` are unused |
+| A slow response blocks subsequent sequential requests on the same connection | Streams progress more independently, subject to flow control and resource limits |
 
-Không đếm số HTTP/2 request bằng số TCP connection. Một connection có thể mang nhiều stream và nhiều response đồng thời. Tomcat cần quản lý stream state, flow control và giới hạn stream phù hợp.
+Never count HTTP/2 requests by counting TCP connections. A single connection can carry many concurrent streams and responses. Tomcat must manage stream state, flow control, and stream concurrency limits accordingly.
 
-## 12. Reverse proxy và hai chặng connection
+## 12. Reverse Proxies and Two Connection Legs
 
-Khi Tomcat nằm sau reverse proxy, thường tồn tại hai connection độc lập:
+When Tomcat runs behind a reverse proxy, two independent connection legs exist:
 
-1. Client tới reverse proxy.
-2. Reverse proxy tới Tomcat.
+1. Client to reverse proxy.
+2. Reverse proxy to Tomcat.
 
 ~~~mermaid
 flowchart LR
@@ -423,120 +423,120 @@ flowchart LR
     T --> A[Web application]
 ~~~
 
-Proxy có thể nhận HTTP/2 từ client nhưng dùng HTTP/1.1 tới Tomcat. Client-side keep-alive và backend keep-alive có timeout, pool và số connection khác nhau.
+The proxy may speak HTTP/2 with clients while speaking HTTP/1.1 to Tomcat. Client-side keep-alive and backend keep-alive have distinct timeouts, pools, and connection counts.
 
-Các điểm cần kiểm tra:
+Checkpoints to verify:
 
-- Idle timeout của client có dài hơn hay ngắn hơn proxy.
-- Backend pool có tái sử dụng connection tới Tomcat hay không.
-- Proxy có gửi Connection: close hoặc đóng backend socket sau mỗi request không.
-- Timeout đọc/ghi backend có phù hợp với thời gian xử lý ứng dụng không.
-- Khi proxy đóng connection idle, Tomcat có phát hiện và giải phóng socket tương ứng không.
-- Health check và draining khi deploy có cho phép request đang chạy hoàn tất hay không.
+- Whether client idle timeouts are longer or shorter than proxy timeouts.
+- Whether the proxy's backend pool reuses connections to Tomcat.
+- Whether the proxy sends `Connection: close` or closes backend sockets after every request.
+- Whether backend read/write timeouts fit application processing durations.
+- Whether Tomcat detects and cleans up sockets promptly when the proxy closes idle connections.
+- Whether health checks and deployment draining let in-flight requests finish.
 
-Không nhất thiết đặt mọi timeout bằng nhau. Hãy thiết kế theo vai trò của từng hop và bảo đảm proxy không giữ một connection lâu hơn khả năng backend hỗ trợ.
+Timeouts across hops do not have to be identical. Size each hop for its role and ensure the proxy never holds a connection idle longer than the backend permits.
 
-## 13. Đóng connection và shutdown
+## 13. Closing Connections and Shutdown
 
-Tomcat có thể đóng connection trong các tình huống:
+Tomcat can close connections when:
 
-- Client gửi Connection: close.
-- maxKeepAliveRequests đã đạt giới hạn.
-- keepAliveTimeout hết hạn khi chờ request kế tiếp.
-- Request/response framing không hợp lệ hoặc không thể đồng bộ.
-- Socket gặp lỗi, client reset hoặc network path bị ngắt.
-- Server/Connector đang shutdown hoặc đang drain connection.
-- Chính sách proxy, firewall hoặc load balancer đóng connection idle.
+- The client sends `Connection: close`.
+- `maxKeepAliveRequests` is reached.
+- `keepAliveTimeout` expires while awaiting the next request.
+- Request/response framing is invalid or cannot resynchronize.
+- A socket error, client reset, or network interruption occurs.
+- The server/Connector is shutting down or draining connections.
+- A proxy, firewall, or load balancer closes idle connections.
 
-Khi dừng Tomcat, Connector ngừng nhận kết nối mới theo quy trình shutdown. Request đang chạy có thể được cho thời gian hoàn tất tùy cách dừng và cấu hình. Ứng dụng nên hỗ trợ graceful shutdown: ngừng nhận traffic mới ở load balancer, chờ request đang chạy, đóng worker nền và giải phóng tài nguyên.
+During shutdown, Connectors stop accepting new connections per the shutdown sequence. In-flight requests may be given time to finish depending on shutdown method and configuration. Applications should support graceful shutdown: remove the instance from load-balancer rotation, wait for active requests, stop background workers, and release resources.
 
-Không nên coi việc TCP connection đóng là bằng chứng response đã được client xử lý nghiệp vụ thành công. Client có thể đã nhận một phần response rồi mất mạng; với thao tác ghi dữ liệu, cần idempotency key hoặc cơ chế xác nhận ở tầng ứng dụng nếu client phải retry an toàn.
+Never treat a closed TCP connection as proof that the client processed the business result. A client can receive part of a response and lose connectivity; for write operations, use idempotency keys or application-level confirmation if clients may retry safely.
 
-## 14. Chẩn đoán response bị lỗi hoặc connection không được tái sử dụng
+## 14. Diagnosing Broken Responses or Failed Connection Reuse
 
-| Triệu chứng | Nguyên nhân có thể | Hướng kiểm tra |
+| Symptom | Possible cause | What to check |
 |---|---|---|
-| Header thay đổi không có tác dụng | Response đã commit | Kiểm tra isCommitted(), flushBuffer và buffer overflow |
-| Client báo response bị cắt | Content-Length lớn hơn số byte thực gửi, client disconnect hoặc lỗi socket | So sánh Content-Length với byte thực tế, xem log proxy/Tomcat |
-| Client chờ mãi mới biết response kết thúc | Body framing không rõ hoặc connection-close delimiting | Kiểm tra Content-Length, chunked và connection state |
-| Request sau bị parse lỗi trên cùng connection | Request body trước chưa được đọc hết hoặc framing sai | Kiểm tra body consumption, maxSwallowSize và Content-Length |
-| Mỗi request tạo TCP connection mới | Client/proxy gửi close, timeout quá ngắn hoặc pool không bật | Xem header Connection và cấu hình pool/timeout |
-| Nhiều socket idle | keepAliveTimeout dài, client giữ pool hoặc proxy giữ backend pool | Kiểm tra số connection, idle age và timeout từng hop |
-| Response bị duplicate hoặc thiếu byte | Logic ghi lặp, retry sai hoặc offset streaming sai | Kiểm tra code ghi, async callback và request ID |
-| HTTP/2 hoạt động nhưng số request lớn hơn connection | Nhiều stream dùng chung một connection | Theo dõi stream metrics thay vì chỉ đếm TCP socket |
-| Response gzip có Content-Length không đúng | Compression/output filter thay đổi số byte sau khi ứng dụng tính length | Để container/proxy quản lý framing hoặc tính đúng representation cuối |
+| Header updates have no effect | Response already committed | Check `isCommitted()`, `flushBuffer()`, and buffer overflow |
+| Client reports truncated response | `Content-Length` larger than bytes sent, client disconnect, or socket error | Compare `Content-Length` against actual bytes; check proxy/Tomcat logs |
+| Client hangs waiting for response end | Ambiguous body framing or connection-close delimiting | Check `Content-Length`, chunked coding, and connection state |
+| Next request on same connection fails parsing | Prior request body not fully consumed or framing mismatch | Check body consumption, `maxSwallowSize`, and `Content-Length` |
+| Every request opens a new TCP connection | Client/proxy sends `close`, timeout too short, or pooling disabled | Inspect `Connection` headers and pool/timeout settings |
+| High idle socket count | Long `keepAliveTimeout`, client pools, or proxy backend pools | Inspect connection counts, idle ages, and per-hop timeouts |
+| Duplicate bytes or missing bytes in response | Double writes, unsafe retries, or streaming offset bug | Check write paths, async callbacks, and request IDs |
+| HTTP/2 active but requests far exceed connections | Multiplexed streams sharing one connection | Monitor stream metrics rather than counting TCP sockets alone |
+| Gzipped response has mismatched `Content-Length` | Compression/output filter changed byte size after length was set | Let container/proxy manage framing or compute final compressed size |
 
-### 14.1. Quan sát response bằng curl
+### 14.1. Observing Responses with curl
 
-Xem status, header và quá trình kết nối:
+Inspect status, headers, and connection lifecycle:
 
 ~~~bash
 curl -v --http1.1 https://app.example.com/orders
 ~~~
 
-Yêu cầu đóng connection sau response:
+Request connection closure after the response:
 
 ~~~bash
 curl -v --http1.1 -H "Connection: close" https://app.example.com/orders
 ~~~
 
-So sánh header, status và log giữa hai trường hợp. curl verbose có thể hiển thị việc kết nối được mở mới hay tái sử dụng trong các lệnh có nhiều URL/transfer. Tránh gửi token hoặc dữ liệu nhạy cảm khi chia sẻ log verbose.
+Compare headers, status, and logs across both runs. Verbose `curl` output shows whether connections are opened fresh or reused across multiple URLs/transfers. Redact tokens or sensitive data before sharing verbose logs.
 
-### 14.2. Quan sát socket ở máy Tomcat
+### 14.2. Inspecting Sockets on the Tomcat Host
 
-Trên Linux:
+On Linux:
 
 ~~~bash
 ss -tanp
 ~~~
 
-Đếm trạng thái ESTABLISHED:
+List `ESTABLISHED` connections:
 
 ~~~bash
 ss -tan state established
 ~~~
 
-Lọc theo cổng backend:
+Filter by backend port:
 
 ~~~bash
 ss -tan '( sport = :8080 or dport = :8080 )'
 ~~~
 
-Các lệnh trên cho thấy trạng thái TCP tại thời điểm kiểm tra, nhưng không tự cho biết một socket đang idle keep-alive hay đang phục vụ request. Cần đối chiếu access log, metrics Connector, proxy metrics và thời gian sống connection.
+These commands show TCP state at a point in time, though they do not distinguish an idle keep-alive socket from one actively serving a request. Correlate with access logs, Connector metrics, proxy metrics, and connection lifetimes.
 
-### 14.3. Kiểm tra log và metrics
+### 14.3. Checking Logs and Metrics
 
-Theo dõi:
+Track:
 
-- Số connection đang mở, số connection mới và connection bị đóng.
-- Thời gian xử lý request và thời gian chờ keep-alive.
-- Số request trung bình trên mỗi connection.
-- Tỷ lệ response có Connection: close.
-- Số response lỗi, response bị reset và lỗi ghi socket.
-- Số worker thread bận và queue của Executor.
-- Số connection backend trong pool của reverse proxy.
+- Open connection counts, new connections, and closed connections.
+- Request processing duration and keep-alive idle wait times.
+- Average requests served per connection.
+- Rate of responses carrying `Connection: close`.
+- Error responses, reset connections, and socket write failures.
+- Busy worker threads and Executor queue depth.
+- Backend connection counts in reverse proxy pools.
 
-Access log thường ghi từng request HTTP, không phải một dòng cho mỗi TCP connection. Một connection keep-alive có thể tạo nhiều access log entry; không dùng số dòng access log để suy ra số socket.
+Access logs record individual HTTP requests rather than one line per TCP connection. A single keep-alive connection can produce many access log entries; never infer socket count from access log line counts.
 
-## 15. Checklist cấu hình production
+## 15. Production Configuration Checklist
 
-- Đặt status, Content-Type, charset và header trước khi response commit.
-- Không tự tính Content-Length từ số ký tự; chỉ đặt khi biết chính xác số byte.
-- Để Tomcat quản lý chunked transfer coding và framing protocol.
-- Không ghi body cho HEAD, 1xx, 204, 304 và các response không có body theo semantics HTTP.
-- Chỉ flush khi cần streaming hoặc cần commit có chủ đích.
-- Để persistent connection hoạt động mặc định nếu kiến trúc cần tái sử dụng.
-- Chọn keepAliveTimeout và maxKeepAliveRequests theo traffic và giới hạn socket.
-- Đồng bộ idle timeout giữa client, reverse proxy, load balancer và Tomcat.
-- Đảm bảo request body được đọc hết hoặc được xử lý bỏ an toàn trước khi reuse connection.
-- Với async request, chỉ complete sau khi response đã được tạo xong.
-- Giám sát connection, request, response framing, socket error và worker pool.
-- Kiểm thử cả client nhanh, client chậm, client đóng sớm và proxy restart.
+- Set status, `Content-Type`, charset, and headers before response commit.
+- Never compute `Content-Length` from character count; set it only when byte count is exact.
+- Let Tomcat manage chunked transfer coding and protocol framing.
+- Never write bodies for `HEAD`, `1xx`, `204`, `304`, or other bodyless HTTP semantics.
+- Flush only when streaming or intentional commit is required.
+- Leave persistent connections enabled by default when reuse is desired.
+- Size `keepAliveTimeout` and `maxKeepAliveRequests` to match traffic and socket limits.
+- Align idle timeouts across client, reverse proxy, load balancer, and Tomcat.
+- Ensure request bodies are fully read or safely swallowed before connection reuse.
+- For async requests, call `complete()` only after response generation finishes.
+- Monitor connections, requests, framing errors, socket errors, and worker pools.
+- Test fast clients, slow clients, early disconnects, and proxy restarts.
 
-## 16. Ghi nhớ
+## 16. Summary
 
-Response đi qua các bước: **Servlet tạo status/header/body → Tomcat buffer và commit → Coyote đóng gói HTTP → Endpoint ghi socket → container hoàn tất request**. Commit là ranh giới quan trọng: sau đó không thể thay status hoặc header.
+A response follows the path: **Servlet sets status/headers/body → Tomcat buffers and commits → Coyote frames HTTP → Endpoint writes to socket → container finalizes request**. Commit is the point of no return: afterward, status and headers cannot change.
 
-HTTP/1.1 có thể phân định body bằng Content-Length, chunked transfer coding hoặc đóng connection. Connection chỉ có thể được tái sử dụng khi framing và trạng thái request/response cho phép, không có yêu cầu close và các giới hạn keep-alive chưa bị chạm. Tomcat dùng keepAliveTimeout và maxKeepAliveRequests để quản lý thời gian idle và số request trên một connection.
+HTTP/1.1 delimits bodies via `Content-Length`, chunked transfer coding, or closing the connection. Connections can be reused only when framing and request/response state allow, no `close` is requested, and keep-alive limits have not been reached. Tomcat manages idle duration and per-connection request caps via `keepAliveTimeout` and `maxKeepAliveRequests`.
 
-Phân biệt HTTP keep-alive với TCP keepalive; phân biệt số TCP connection với số HTTP request và HTTP/2 stream. Khi gặp response bị cắt hoặc connection không được reuse, kiểm tra byte framing, request body còn lại, header Connection, timeout và pool ở cả hai phía proxy/backend.
+Distinguish HTTP keep-alive from TCP keepalive, and distinguish TCP connection counts from HTTP request and HTTP/2 stream counts. When troubleshooting truncated responses or missing connection reuse, inspect byte framing, unconsumed request bodies, `Connection` headers, timeouts, and pools on both proxy and backend sides.

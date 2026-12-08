@@ -1,72 +1,72 @@
-# Chống confused deputy khi truyền credential
+# Preventing Confused Deputy When Passing Credentials
 
-Một API service thường cần gọi dịch vụ khác thay mặt người dùng hoặc để hoàn tất một nghiệp vụ. Ví dụ, ứng dụng nhận yêu cầu tải hóa đơn từ khách hàng rồi gọi `document-service`; một backend nhận URL để lấy ảnh từ đối tác; hoặc một service dùng API key của tổ chức để gọi nhà cung cấp thanh toán. Nếu service sử dụng credential có quyền rộng mà không ràng buộc credential đó với người yêu cầu, hành động và tài nguyên đích, attacker có thể khiến service dùng quyền của chính nó để truy cập dữ liệu hoặc thực hiện thao tác mà người gọi không được phép.
+An API service often needs to call another service on behalf of a user or to complete a business operation. For instance, an application receives a customer request to download an invoice and calls `document-service`; a backend receives a URL to fetch an image from a partner; or a service uses an organization API key to call a payment provider. If a service uses a broadly privileged credential without binding that credential to the requester, action, and target resource, an attacker can trick the service into using its own authority to access data or perform actions the caller is not allowed to perform.
 
-Đây là tình huống **confused deputy**: một thành phần có thẩm quyền hợp lệ bị lợi dụng làm trung gian để dùng thẩm quyền đó sai mục đích. Rủi ro tăng lên khi credential được chuyển tiếp qua nhiều service, khi service nhận URL/đích đến do client kiểm soát hoặc khi hệ thống dùng một service account chung cho nhiều người dùng.
+This is a **confused deputy** scenario: a legitimately authorized component is abused as an intermediary to misuse that authority. The risk grows when credentials are forwarded across multiple services, when a service accepts client-controlled URLs/destinations, or when a system uses a shared service account across many users.
 
-Trong API Security, truyền credential phải giữ rõ danh tính của người dùng cuối, danh tính service thực hiện request, phạm vi ủy quyền, audience của token và tài nguyên đích. Không phải credential nào service đang giữ cũng được phép gửi tiếp; không phải service nào xác thực được cũng được phép truy cập mọi object.
+In API Security, credential propagation must keep the end user's identity, the identity of the service making the request, the delegation scope, the token audience, and the target resource explicit. Not every credential a service holds may be forwarded; not every authenticated service is permitted to access every object.
 
-Sau bài học, người đọc có thể:
+After this lesson, the reader will be able to:
 
-- Giải thích confused deputy và ambient authority trong luồng gọi API.
-- Phân biệt token relay, token exchange, delegated credential và service credential.
-- Thiết kế credential theo audience, scope, actor, subject và thời hạn tối thiểu.
-- Ngăn client điều khiển việc chọn credential, downstream hoặc đích gửi credential.
-- Tránh rò rỉ token qua redirect, URL, log, trace, exception và proxy.
-- Kiểm thử service caller hợp lệ nhưng user cuối không có quyền trên tài nguyên.
+- Explain confused deputy and ambient authority in API call flows.
+- Distinguish token relay, token exchange, delegated credentials, and service credentials.
+- Design credentials with minimal audience, scope, actor, subject, and lifetime.
+- Prevent clients from controlling credential selection, downstream targets, or credential destinations.
+- Prevent token leaks through redirects, URLs, logs, traces, exceptions, and proxies.
+- Test scenarios with a valid calling service where the end user lacks permission on the resource.
 
-## 1. Confused deputy khi service truyền credential
+## 1. Confused Deputy When Services Propagate Credentials
 
-Giả sử một ứng dụng có API cho phép khách hàng xem hóa đơn:
+Consider an application providing an API for customers to view invoices:
 
 ```mermaid
 flowchart LR
-    U[Khách hàng A] --> G[API Gateway]
+    U[Customer A] --> G[API Gateway]
     G --> O[Order Service]
     O --> D[Document Service]
-    D --> S[(Kho tài liệu)]
+    D --> S[(Document Store)]
 ```
 
-`document-service` có service credential được phép đọc mọi hóa đơn trong hệ thống. `order-service` gọi nó để lấy hóa đơn của khách hàng A. Nếu `order-service` chỉ gửi `invoiceId` và `document-service` chỉ xác minh token của `order-service`, người gọi có thể thay ID sang hóa đơn của khách hàng B. Document service đã xác thực đúng caller service, nhưng bỏ qua quyền của end user trên hóa đơn.
+`document-service` holds a service credential authorized to read every invoice in the system. `order-service` calls it to fetch Customer A's invoice. If `order-service` only sends `invoiceId` and `document-service` only verifies `order-service`'s token, a caller could swap the ID to Customer B's invoice. Document service properly authenticated the calling service, yet omitted end-user authorization on the invoice.
 
-Một biến thể khác xảy ra khi backend có API key của nhà cung cấp. Client gửi `providerAccount`, `resourceId` hoặc URL tùy ý; backend dùng API key quyền cao để truy cập tài nguyên tương ứng rồi trả kết quả. Khi đó client không trực tiếp sở hữu API key, nhưng điều khiển cách backend sử dụng credential đó.
+Another variant occurs when a backend holds a provider API key. The client sends an arbitrary `providerAccount`, `resourceId`, or URL; the backend uses its high-privilege API key to access the corresponding resource and returns the result. Here the client does not possess the API key directly, yet controls how the backend exercises that credential.
 
-### 1.1. Vì sao gọi là deputy?
+### 1.1. Why Is It Called a Deputy?
 
-Deputy là thành phần được cấp quyền để thực hiện một công việc hợp lệ. Nó trở thành confused deputy khi không phân biệt được:
+A deputy is a component granted authority to perform a legitimate task. It becomes a confused deputy when it fails to distinguish between:
 
-- Quyền mà chính service cần để vận hành.
-- Quyền mà người dùng cuối đã được ủy quyền.
-- Quyền mà request cụ thể đang yêu cầu.
-- Tài nguyên mà credential có thể truy cập so với tài nguyên mà caller được phép chọn.
+- The permissions the service itself needs to operate.
+- The permissions the end user has been authorized for.
+- The permissions requested by the specific incoming request.
+- The resources the credential can access versus the resources the caller is allowed to select.
 
-Service có thể có quyền kỹ thuật rộng hơn người dùng. Nếu service dùng quyền rộng đó mà không áp dụng policy theo subject, action và resource, nó trở thành một đường vòng vượt qua authorization.
+A service often holds broader technical privileges than a user. If the service exercises those broad privileges without enforcing policy over subject, action, and resource, it becomes a bypass around authorization.
 
-### 1.2. Ambient authority
+### 1.2. Ambient Authority
 
-Ambient authority là quyền có sẵn trong môi trường thực thi mà code có thể vô tình sử dụng, ví dụ API key nằm trong biến môi trường, service account có quyền đọc mọi bucket hoặc credential được gắn tự động vào mọi request HTTP đi ra.
+Ambient authority is privilege implicitly available in the execution environment that code can unintentionally use—such as an API key stored in an environment variable, a service account permitted to read every bucket, or a credential automatically attached to every outbound HTTP request.
 
-Một hàm nhận `url` nhưng không nhận rõ credential hoặc policy có thể âm thầm dùng credential toàn cục. Người gọi hàm không thấy quyền nào đang được sử dụng, còn code bên trong có thể truy cập tài nguyên vượt quá mục đích ban đầu.
+A function accepting a `url` without explicitly accepting credentials or policy can silently use a global credential. Callers do not see which authority is being used, while inner code can access resources beyond the original intent.
 
-Giảm ambient authority bằng cách truyền dependency và quyền một cách tường minh: client riêng cho từng dịch vụ, credential riêng theo workload, interface giới hạn thao tác, token ngắn hạn và policy kiểm tra trước khi gọi ra ngoài.
+Reduce ambient authority by passing dependencies and authority explicitly: separate clients per service, per-workload credentials, narrow-operation interfaces, short-lived tokens, and policy checks before making outbound calls.
 
-## 2. Phân biệt các loại credential và danh tính
+## 2. Distinguishing Credential Types and Identities
 
-Trong một request nhiều service, có thể tồn tại đồng thời nhiều danh tính:
+Multiple identities can coexist in a multi-service request:
 
-| Thành phần | Ví dụ | Ý nghĩa |
+| Component | Example | Meaning |
 |---|---|---|
-| Subject/end user | `user-A` | Người dùng cuối mà hành động phục vụ hoặc tác động tới |
-| Actor/calling service | `order-service` | Workload trực tiếp gửi request downstream |
-| Client application | `web-bff` | Ứng dụng khởi tạo luồng truy cập |
-| Service credential | Token của `order-service` | Chứng minh workload được xác thực và có quyền gọi API nhất định |
-| Delegated token | Token đại diện user A tới `document-api` | Mang quyền được ủy quyền cho một resource server cụ thể |
-| Resource/audience | `document-api` | API mà token được phát hành để sử dụng |
-| Object | Invoice `INV-200` | Tài nguyên cụ thể cần kiểm tra quyền |
+| Subject/end user | `user-A` | The end user whom the action serves or affects |
+| Actor/calling service | `order-service` | The workload directly sending the downstream request |
+| Client application | `web-bff` | The application initiating the access flow |
+| Service credential | `order-service`'s token | Proves the workload is authenticated and allowed to call certain APIs |
+| Delegated token | Token representing user A to `document-api` | Carries delegated authority for a specific resource server |
+| Resource/audience | `document-api` | The API for which the token was issued |
+| Object | Invoice `INV-200` | The specific resource requiring an authorization check |
 
-Không gộp tất cả thành một trường `userId` hoặc một token chung. Service identity chứng minh ai đang kết nối; user identity chứng minh chủ thể cuối; delegated authority mô tả phạm vi hành động được phép thay mặt chủ thể đó.
+Do not collapse everything into a single `userId` field or one shared token. Service identity proves who is connecting; user identity proves the end principal; delegated authority describes the allowed scope of actions on behalf of that principal.
 
-Một quyết định truy cập có thể được mô tả:
+An access decision can be expressed as:
 
 ```text
 subject = user-A
@@ -76,98 +76,98 @@ audience = document-api
 resource = invoice INV-200
 context = tenant T-1, request-id R-123
 
-ALLOW khi:
-  actor được phép gọi document-api cho delegated action này
-  AND subject có quyền invoice:read
-  AND invoice INV-200 thuộc phạm vi subject được truy cập
-  AND token có audience/scope phù hợp
-  AND trạng thái nghiệp vụ cho phép đọc
+ALLOW when:
+  actor is allowed to call document-api for this delegated action
+  AND subject has invoice:read permission
+  AND invoice INV-200 is within subject's accessible scope
+  AND token has matching audience/scope
+  AND business state permits reading
 ```
 
-Token hợp lệ không tự động cho phép mọi object ID. Scope `invoice:read` có thể cho phép gọi chức năng đọc hóa đơn, nhưng service vẫn cần kiểm tra user A có quyền trên hóa đơn cụ thể hay không.
+A valid token does not automatically grant access to every object ID. A scope like `invoice:read` may permit invoking the invoice-reading function, but the service still needs to verify whether user A has permission on the specific invoice.
 
-## 3. Những mẫu truyền credential và khi nào sử dụng
+## 3. Credential Propagation Patterns and When to Use Them
 
-### 3.1. Token relay: chuyển tiếp access token của user
+### 3.1. Token Relay: Forwarding the User Access Token
 
-Gateway hoặc BFF chuyển tiếp access token người dùng tới downstream. Downstream tự xác minh token và áp dụng authorization theo subject.
+The gateway or BFF forwards the user's access token to downstream services. Downstream verifies the token itself and enforces authorization by subject.
 
-Ưu điểm là giữ được danh tính người dùng cuối mà không cần tin một header user ID do upstream tự khai báo. Tuy nhiên, token phải được phát hành cho audience phù hợp với downstream. Token dành riêng cho `order-api` không mặc nhiên được dùng ở `document-api`.
+The benefit is preserving end-user identity without trusting a self-asserted upstream user ID header. However, the token must be issued for an audience appropriate for the downstream service. A token scoped exclusively to `order-api` must not be accepted by default at `document-api`.
 
-Khi relay:
+When relaying:
 
-- Chỉ chuyển token đến service nằm trong luồng tin cậy và cần token đó.
-- Kiểm tra issuer, chữ ký, thời hạn, audience và scope tại resource server.
-- Không chuyển tiếp token tới URL hoặc host do client cung cấp.
-- Không forward toàn bộ header `Authorization` một cách mù quáng qua mọi hop.
-- Không ghi token vào log, URL, trace attribute hoặc thông báo lỗi.
-- Downstream vẫn kiểm tra quyền trên object và property.
+- Forward the token only to trusted services in the flow that require it.
+- Verify issuer, signature, expiration, audience, and scopes at the resource server.
+- Never forward tokens to client-supplied URLs or hosts.
+- Never blindly forward the entire `Authorization` header across every hop.
+- Never log tokens in logs, URLs, trace attributes, or error messages.
+- Downstream must still enforce object- and property-level authorization.
 
-Token relay phù hợp khi token ban đầu đã có audience/scope đúng và kiến trúc muốn downstream tự đánh giá quyền user. Nếu không, dùng token exchange hoặc cơ chế delegation phù hợp.
+Token relay fits when the original token already carries the right audience/scopes and the architecture expects downstream services to evaluate user permissions directly. Otherwise, use token exchange or an appropriate delegation mechanism.
 
-### 3.2. Token exchange: đổi token cho downstream
+### 3.2. Token Exchange: Exchanging Tokens for Downstream
 
-Khi access token ban đầu không dành cho downstream hoặc có scope không phù hợp, một service được phép có thể trao đổi token để lấy token mới cho resource server đích. OAuth 2.0 Token Exchange được mô tả trong RFC 8693.
+When the initial access token is not intended for the downstream service or has unsuitable scopes, an authorized service can exchange it for a new token scoped to the target resource server. OAuth 2.0 Token Exchange is defined in RFC 8693.
 
-Ví dụ logic:
+Logical example:
 
 ```text
-Token đầu vào:
+Inbound token:
   subject = user-A
   audience = order-api
   scope = order:read
 
-Order service yêu cầu token cho:
+Order service requests token for:
   audience = document-api
   scope = invoice:read
 
-Authorization server phát hành delegated token:
+Authorization server issues delegated token:
   subject = user-A
-  actor/client = order-service (theo profile được cấu hình)
+  actor/client = order-service (per configured profile)
   audience = document-api
   scope = invoice:read
-  expiry = thời hạn ngắn
+  expiry = short lifetime
 ```
 
-Authorization server phải kiểm soát client nào được exchange, subject token nào được chấp nhận, audience/resource nào được yêu cầu và scope nào có thể cấp. Downstream xác minh token mới rồi kiểm tra object cụ thể.
+The authorization server must control which clients can exchange tokens, which subject tokens are accepted, which audiences/resources can be requested, and which scopes can be granted. Downstream verifies the new token and checks the specific object.
 
-Không tự tạo token bằng cách sao chép claim của user rồi ký bằng khóa của service. Không tăng scope trong quá trình exchange chỉ vì service có quyền rộng hơn user. Token exchange chỉ an toàn khi authorization server thực thi policy delegation.
+Never mint tokens yourself by copying user claims and signing with a service key. Never escalate scopes during exchange just because the calling service has broader privileges than the user. Token exchange is only safe when the authorization server enforces delegation policy.
 
-### 3.3. Service credential: hành động bằng quyền của workload
+### 3.3. Service Credentials: Acting Under Workload Authority
 
-OAuth Client Credentials, workload identity hoặc mTLS phù hợp khi service thực hiện công việc bằng quyền của chính nó, không đại diện cho end user cụ thể. Ví dụ job định kỳ dọn dữ liệu hết hạn hoặc service health check.
+OAuth Client Credentials, workload identity, or mTLS are appropriate when a service acts under its own authority rather than on behalf of a specific end user—such as periodic cleanup jobs or service health checks.
 
-Nếu một user khởi tạo thao tác trên dữ liệu riêng, service credential đơn thuần không mang quyền user. Khi đó cần delegated token hoặc một user context có xác minh và policy tương đương. Không gửi `X-User-Id: user-A` kèm service token rồi mặc định rằng service đã được phép hành động thay user A.
+If a user initiates an operation on private data, a bare service credential carries no user authority. In that case, use a delegated token or a verified user context with equivalent policy enforcement. Never send `X-User-Id: user-A` alongside a service token and assume the service is authorized to act on user A's behalf.
 
-Service credential cần được giới hạn theo workload, API, action, môi trường và thời hạn. Tách credential giữa dev, staging và production; tránh một API key dùng chung cho nhiều service hoặc nhiều tenant.
+Service credentials must be scoped by workload, API, action, environment, and lifetime. Separate credentials across dev, staging, and production; avoid sharing one API key across multiple services or tenants.
 
-### 3.4. Signed assertion hoặc user context
+### 3.4. Signed Assertions or User Context
 
-Một số hệ thống dùng service token để xác thực workload và signed assertion riêng để truyền subject/tenant/action. Downstream xác minh chữ ký assertion, issuer, audience, thời hạn và mối liên hệ với service caller.
+Some systems use a service token to authenticate the workload and a separate signed assertion to carry subject/tenant/action. Downstream verifies the assertion signature, issuer, audience, expiration, and binding to the calling service.
 
-Nếu dùng header nội bộ như `X-User-Id`, gateway phải xóa header cùng tên do client bên ngoài gửi trước khi tự tạo header tin cậy. Downstream chỉ chấp nhận header qua kết nối và service identity đã xác minh, đồng thời phải có trust boundary rõ ràng. Header không ký, không ràng buộc nguồn và không có expiry rất dễ bị giả mạo.
+If using internal headers such as `X-User-Id`, the gateway must strip any identically named headers sent by external clients before setting trusted headers. Downstream must accept these headers only over authenticated connections and verified service identities, with a strict trust boundary. Unsigned, unbound, non-expiring headers are trivial to spoof.
 
-Không coi user context là quyền truy cập. Assertion chứng minh nguồn gốc của context; authorization service vẫn phải đánh giá subject/action/resource.
+Do not confuse user context with authorization. An assertion proves the origin of the context; the authorization service must still evaluate subject/action/resource.
 
-## 4. Không forward credential theo đích đến do client kiểm soát
+## 4. Never Forward Credentials to Client-Controlled Destinations
 
-Một lỗi nghiêm trọng là nhận URL từ client rồi gắn credential của backend vào request:
+A critical vulnerability is accepting a URL from a client and attaching backend credentials to the outbound request:
 
 ```java
-// Không an toàn: URL do caller kiểm soát nhưng backend gắn credential đặc quyền.
+// Unsafe: URL is caller-controlled while backend attaches privileged credentials.
 HttpRequest request = HttpRequest.newBuilder(URI.create(requestUrl))
         .header("Authorization", "Bearer " + serviceAccessToken)
         .GET()
         .build();
 ```
 
-Nếu `requestUrl` trỏ tới server của attacker, backend có thể gửi service token ra ngoài. Nếu URL trỏ tới địa chỉ nội bộ, request có thể trở thành SSRF và dùng quyền mạng của backend để truy cập dịch vụ không nên công khai.
+If `requestUrl` points to an attacker-controlled server, the backend can exfiltrate the service token. If the URL points to an internal address, the request can become SSRF and abuse the backend's network access to reach non-public services.
 
-### 4.1. Chọn đích đến từ cấu hình tin cậy
+### 4.1. Selecting Destinations from Trusted Configuration
 
-Ưu tiên nhận một resource ID hoặc tên đối tác đã đăng ký thay vì URL tùy ý. Server tự ánh xạ ID đó sang base URL đã cấu hình và credential phù hợp.
+Prefer accepting a registered resource ID or partner identifier instead of an arbitrary URL. The server maps that ID to a configured base URL and matching credential.
 
-Ví dụ:
+Example:
 
 ```java
 PartnerConfig partner = partnerRegistry.requireEnabled(partnerId);
@@ -176,96 +176,96 @@ Credential credential = credentialProvider.forPartner(partner.id());
 partnerClient.fetch(target, credential);
 ```
 
-`partnerRegistry`, `baseUri` và credential phải đến từ cấu hình có thẩm quyền; `partnerId` phải được kiểm tra caller có quyền dùng tích hợp đó. `validatedResourceId` cần được encode/validate theo hợp đồng URL, tránh cho phép path traversal hoặc thay đổi host.
+`partnerRegistry`, `baseUri`, and credentials must come from authoritative configuration; `partnerId` must be checked to ensure the caller is permitted to use that integration. `validatedResourceId` must be URL-encoded and validated per contract to prevent path traversal or host alteration.
 
-### 4.2. Nếu buộc phải nhận URL
+### 4.2. If Accepting a URL Is Unavoidable
 
-Nếu nghiệp vụ cần truy cập URL do user gửi, không gắn credential nội bộ mặc định. Có thể dùng một fetcher cách ly không có secret, giới hạn mạng egress và chỉ trả nội dung đã kiểm tra. Nếu phải dùng credential của một đối tác, chỉ cho phép hostname đã đăng ký và credential được ràng buộc với đúng đối tác.
+If a business feature requires fetching a user-supplied URL, never attach default internal credentials. Use an isolated fetcher with no secrets, restricted network egress, and content validation. If a partner credential must be used, allow only registered hostnames and credentials strictly bound to that partner.
 
-Các kiểm soát cần thiết:
+Required controls:
 
-- Chỉ cho phép scheme cần thiết, thường là `https`; từ chối `file:`, `gopher:`, `ftp:` và scheme không dùng.
-- Parse URL bằng thư viện chuẩn; từ chối user-info, port không được phép và hostname ngoài allowlist.
-- Kiểm tra DNS và mọi địa chỉ IPv4/IPv6; chặn loopback, private, link-local, multicast, reserved và metadata endpoint.
-- Chống DNS rebinding bằng cách bảo đảm địa chỉ được kiểm tra cũng là địa chỉ được kết nối; cân nhắc egress proxy.
-- Tắt redirect hoặc kiểm tra lại từng redirect; không gửi credential qua redirect sang host khác.
-- Đặt timeout, giới hạn response size, content type và số lần gọi.
-- Chặn truy cập mạng nội bộ ở firewall/security group, không chỉ bằng validation ứng dụng.
+- Allow only required schemes, typically `https`; reject `file:`, `gopher:`, `ftp:`, and unused schemes.
+- Parse URLs with a standard library; reject user-info, disallowed ports, and non-allowlisted hostnames.
+- Check DNS and all resolved IPv4/IPv6 addresses; block loopback, private, link-local, multicast, reserved, and metadata endpoints.
+- Mitigate DNS rebinding by ensuring the validated IP is the exact IP connected to, or use an egress proxy.
+- Disable redirects or re-validate every redirect; never send credentials across redirects to other hosts.
+- Set timeouts, response size limits, content-type limits, and call limits.
+- Block internal network access at the firewall/security group level, not solely in application validation.
 
-### 4.3. Redirect và credential forwarding
+### 4.3. Redirects and Credential Forwarding
 
-HTTP client có thể tự động follow redirect. Không giả định thư viện luôn loại bỏ `Authorization` khi redirect sang host khác; hành vi phụ thuộc client và cấu hình. Với request mang credential, nên tắt redirect tự động hoặc kiểm tra scheme/host/port ở từng hop. Nếu đích đến thay đổi, phải xác định credential có được phép gửi tới đích mới hay không.
+HTTP clients may automatically follow redirects. Never assume a library always strips `Authorization` when redirecting to a different host; behavior depends on the client and configuration. For requests carrying credentials, disable automatic redirects or verify scheme/host/port at every hop. If the destination changes, determine whether the credential is authorized for the new target.
 
-Không forward header nhạy cảm như `Authorization`, `Cookie`, `Proxy-Authorization` hoặc custom API key qua redirect không được kiểm soát. Cũng cần kiểm tra redirect tương đối, redirect nhiều bước và redirect quay về địa chỉ nội bộ.
+Never forward sensitive headers like `Authorization`, `Cookie`, `Proxy-Authorization`, or custom API keys across uncontrolled redirects. Also check relative redirects, multi-hop redirects, and redirects pointing back to internal addresses.
 
-## 5. Ràng buộc credential theo audience, scope và thời hạn
+## 5. Constraining Credentials by Audience, Scope, and Lifetime
 
-Một credential an toàn cần có phạm vi hẹp:
+A secure credential should be narrowly scoped:
 
-- **Audience/resource:** token chỉ dùng cho API dự kiến, ví dụ `document-api`, không dùng chung mọi service.
-- **Scope/action:** chỉ cấp `invoice:read` nếu cần đọc hóa đơn; không cấp `document:*` hoặc `admin:*` cho tiện.
-- **Subject/actor:** giữ rõ user cuối và service thực hiện hành động theo profile token được hỗ trợ.
-- **Tenant/resource scope:** giới hạn tenant hoặc resource khi authorization server và API hỗ trợ.
-- **Expiry:** access token ngắn hạn; không dùng credential tồn tại lâu hơn nhu cầu.
-- **Sender constraint:** với hệ thống cần mức bảo vệ cao, cân nhắc mTLS-bound token hoặc DPoP để giảm khả năng dùng token bị đánh cắp ở client khác.
+- **Audience/resource:** tokens should target only the intended API, such as `document-api`, rather than all services.
+- **Scope/action:** grant only `invoice:read` when reading invoices is needed; never grant `document:*` or `admin:*` for convenience.
+- **Subject/actor:** preserve both the end user and the acting service per the supported token profile.
+- **Tenant/resource scope:** restrict tenant or resource scope when supported by the authorization server and API.
+- **Expiry:** keep access tokens short-lived; never issue credentials that outlive their need.
+- **Sender constraint:** for high-assurance systems, consider mTLS-bound tokens or DPoP to reduce the usability of stolen tokens from other clients.
 
-Scope thường mô tả loại chức năng, không nhất thiết biểu diễn toàn bộ quyền trên từng object. Ví dụ `invoice:read` không có nghĩa user được đọc mọi invoice. Downstream vẫn kiểm tra owner, tenant, assignment và trạng thái.
+Scopes usually describe functional capabilities, not full per-object permissions. For instance, `invoice:read` does not mean the user can read every invoice. Downstream must still check owner, tenant, assignment, and state.
 
-Không đưa token vào query string. URL có thể bị ghi trong access log, browser history, proxy, tracing hoặc analytics. Dùng `Authorization` header qua TLS và không log giá trị header này.
+Never place tokens in query strings. URLs can be captured in access logs, browser history, proxies, traces, or analytics. Send credentials via `Authorization` headers over TLS and redact them from logs.
 
-## 6. Tránh credential substitution và confused deputy qua header/body
+## 6. Avoiding Credential Substitution and Confused Deputy via Headers/Body
 
-Không để caller tự chọn credential mà server sẽ sử dụng. Các thiết kế rủi ro gồm:
+Never let callers select which credential the server uses. Risky patterns include:
 
-- Client gửi `apiKey`, `accessToken` hoặc `Authorization` trong JSON body để backend dùng thay.
-- Client gửi `tenantId`, `accountId` hoặc `partnerAccount` rồi backend tự chọn credential quyền cao theo giá trị đó mà không kiểm tra quyền.
-- Client gửi tên secret hoặc secret reference để backend tải credential tùy ý.
-- Header `X-User-Id`, `X-Role`, `X-Tenant-Id` được tin mà không xác minh nguồn.
-- Một endpoint generic cho phép caller chỉ định host, path, method và header rồi backend gửi request với credential nội bộ.
+- The client sends `apiKey`, `accessToken`, or `Authorization` inside a JSON body for the backend to use instead.
+- The client sends `tenantId`, `accountId`, or `partnerAccount` and the backend picks a high-privilege credential by that value without checking permissions.
+- The client sends a secret name or secret reference so the backend loads an arbitrary credential.
+- Headers like `X-User-Id`, `X-Role`, or `X-Tenant-Id` are trusted without verifying origin.
+- A generic endpoint lets callers specify host, path, method, and headers, and the backend dispatches the request with internal credentials.
 
-Thay vào đó, client chỉ gửi định danh nghiệp vụ nằm trong allowlist. Server xác định credential theo principal và cấu hình tích hợp tin cậy, kiểm tra quyền sử dụng tích hợp và xây dựng request downstream từ template đã kiểm soát.
+Instead, clients should only send allowlisted business identifiers. The server selects credentials based on the authenticated principal and trusted integration config, verifies permission to use the integration, and builds the downstream request from a controlled template.
 
-Nếu nghiệp vụ yêu cầu user kết nối tài khoản của chính họ, credential phải được gắn với user/tenant cụ thể, lưu trong secret/token vault, mã hóa khi lưu và chỉ lấy sau khi authorization thành công. Không dùng credential của một tenant để phục vụ request của tenant khác.
+If the business flow requires users to connect their own accounts, credentials must be bound to the specific user/tenant, stored in a secret/token vault, encrypted at rest, and retrieved only after successful authorization. Never use one tenant's credential to serve another tenant's request.
 
-## 7. Quản lý credential an toàn trong ứng dụng
+## 7. Secure Credential Management in Applications
 
-### 7.1. Lưu trữ và truy cập secret
+### 7.1. Secret Storage and Access
 
-Không commit API key, client secret, private key hoặc refresh token vào repository, image/container, file cấu hình công khai hay log. Dùng secret manager hoặc workload identity để cấp credential. Phân quyền đọc secret theo service và môi trường; ứng dụng chỉ lấy đúng secret cần thiết.
+Never commit API keys, client secrets, private keys, or refresh tokens into repositories, container images, public config files, or logs. Use a secret manager or workload identity to provision credentials. Restrict secret-read permissions by service and environment; applications should fetch only the exact secrets they require.
 
-Không dùng một secret chung cho mọi service. Tách credential theo:
+Never share a single secret across all services. Segregate credentials by:
 
-- Service/workload và môi trường.
-- Đối tác hoặc resource server.
-- Mục đích/action.
-- Tenant nếu mô hình tích hợp yêu cầu credential riêng theo tenant.
+- Service/workload and environment.
+- Partner or resource server.
+- Purpose/action.
+- Tenant if the integration model requires per-tenant credentials.
 
-### 7.2. Luân chuyển và thu hồi
+### 7.2. Rotation and Revocation
 
-Thiết kế rotation trước khi có sự cố: hỗ trợ giai đoạn overlap giữa credential cũ/mới, cập nhật consumer, xác minh hoạt động và thu hồi credential cũ. Khi phát hiện lộ token/key, thu hồi hoặc rotate, kiểm tra log sử dụng, xác định phạm vi dữ liệu và hạn chế quyền còn lại.
+Design rotation before an incident happens: support an overlap window between old and new credentials, update consumers, verify operation, and revoke the old credential. When token/key exposure is detected, revoke or rotate, audit usage logs, determine data scope, and restrict remaining access.
 
-Không lưu refresh token trong log hoặc queue không được bảo vệ. Nếu cần refresh, dùng OAuth client/credential manager có lifecycle và concurrency control để tránh nhiều request đồng thời làm refresh token bị xoay vòng hoặc vô hiệu hóa.
+Never store refresh tokens in logs or unprotected queues. When refreshing is needed, use an OAuth client/credential manager with proper lifecycle and concurrency controls so parallel requests do not race and invalidate rotating refresh tokens.
 
-### 7.3. Giảm thời gian và phạm vi tồn tại của credential
+### 7.3. Minimizing Credential Lifetime and Exposure
 
-Chỉ lấy credential ngay trước khi gọi dịch vụ cần nó; không giữ token trong object toàn cục hoặc thread-local lâu hơn cần thiết. Cache token theo issuer/audience/scope/client phù hợp và tôn trọng expiry. Không dùng token có scope rộng làm fallback khi token delegated không lấy được.
+Fetch credentials just before calling the service that needs them; avoid keeping tokens in global objects or thread-locals longer than necessary. Cache tokens keyed by issuer/audience/scope/client and respect expiration. Never fall back to a broad-scope token when a delegated token cannot be obtained.
 
-Nếu token exchange hoặc authorization service lỗi, thao tác nhạy cảm nên fail closed. Không tự chuyển sang service credential quyền cao để “giúp request tiếp tục chạy”.
+If token exchange or the authorization service fails, sensitive operations should fail closed. Never switch to a high-privilege service credential to "keep the request going."
 
-## 8. Ví dụ luồng an toàn với Spring Boot
+## 8. Secure Flow Example with Spring Boot
 
-Giả sử user A gọi endpoint xem hóa đơn. Gateway xác thực user; order service gọi document service bằng delegated token dành riêng cho `document-api`.
+Suppose user A calls an endpoint to view an invoice. The gateway authenticates the user; the order service calls the document service using a delegated token issued specifically for `document-api`.
 
-Luồng xử lý:
+Processing flow:
 
-1. Gateway xác minh access token user và loại bỏ các header identity do client tự gửi.
-2. Order service xác minh user context và kiểm tra quyền đọc order.
-3. Order service yêu cầu token exchange với audience `document-api` và scope `invoice:read`.
-4. Authorization server chỉ cấp token nếu client, subject và scope đáp ứng policy.
-5. Document service xác minh token, lấy subject và actor, truy vấn invoice trong tenant scope.
-6. Document service kiểm tra user A có quyền đọc invoice cụ thể và trả DTO giới hạn field.
+1. The gateway verifies the user access token and strips client-supplied identity headers.
+2. The order service verifies user context and checks permission to read the order.
+3. The order service requests a token exchange for audience `document-api` and scope `invoice:read`.
+4. The authorization server issues the token only if client, subject, and scope satisfy policy.
+5. The document service verifies the token, extracts subject and actor, and queries the invoice within tenant scope.
+6. The document service checks whether user A is authorized to read the specific invoice and returns a field-bounded DTO.
 
-Ví dụ service layer tại document service:
+Example service layer in the document service:
 
 ```java
 @Transactional(readOnly = true)
@@ -284,106 +284,106 @@ public InvoiceResponse getInvoice(UUID invoiceId,
 }
 ```
 
-`DelegatedPrincipal` là principal được tạo từ token đã xác minh, không phải object bind từ request body. `subject` đại diện user A; `actor` ghi nhận order service; tenant được lấy từ claim/context đáng tin cậy và đối chiếu với dữ liệu object. `requireCanReadInvoice` kiểm tra quan hệ, action và trạng thái nghiệp vụ. Service authentication vẫn cần được thực hiện ở lớp resource server hoặc workload identity.
+`DelegatedPrincipal` is constructed from the verified token, not bound from the request body. `subject` represents user A; `actor` records the order service; tenant is derived from trusted claims/context and matched against the object's data. `requireCanReadInvoice` validates relationships, actions, and business state. Service authentication must still be enforced at the resource server or workload identity layer.
 
-Ví dụ này không có nghĩa token exchange tự kiểm tra invoice ID. Token exchange cấp phạm vi ủy quyền; document service vẫn quyết định user có quyền trên object cụ thể hay không.
+This example does not imply that token exchange itself validates the invoice ID. Token exchange grants delegated authority scope; the document service still decides whether the user has permission on the specific object.
 
-## 9. Kiểm soát HTTP client và proxy
+## 9. Controlling HTTP Clients and Proxies
 
-Tạo HTTP client riêng cho từng upstream với base URL, credential provider và policy rõ ràng. Tránh một generic client nhận bất kỳ URL và bộ header nào từ caller.
+Create dedicated HTTP clients per upstream with explicit base URLs, credential providers, and policies. Avoid a generic client that takes arbitrary URLs and headers from callers.
 
-Các nguyên tắc:
+Principles:
 
-- Gắn credential tại lớp client biết rõ host/audience, không gắn global interceptor vào mọi request đi ra.
-- Chỉ forward header đã allowlist; loại bỏ cookie và authorization không cần thiết.
-- Không chuyển tiếp credential khi host, scheme hoặc port thay đổi.
-- Giới hạn redirect, timeout, response size, connection pool và số request đồng thời.
-- Không cho caller điều khiển `Host`, `X-Forwarded-*`, proxy settings hoặc DNS resolution tùy ý.
-- Dùng TLS và xác minh certificate; mTLS khi cần xác thực workload hai chiều.
-- Phân biệt lỗi xác thực upstream với lỗi quyền của end user; không retry bằng credential khác có quyền rộng hơn.
+- Attach credentials in a client layer aware of the host/audience, rather than attaching a global interceptor to all outbound requests.
+- Forward only allowlisted headers; strip unnecessary cookies and authorization headers.
+- Never forward credentials when host, scheme, or port changes.
+- Bound redirects, timeouts, response size, connection pools, and concurrent requests.
+- Do not let callers control `Host`, `X-Forwarded-*`, proxy settings, or arbitrary DNS resolution.
+- Use TLS and verify certificates; use mTLS when mutual workload authentication is needed.
+- Distinguish upstream authentication errors from end-user authorization errors; never retry using another broader-privilege credential.
 
-Nếu service đóng vai trò proxy, cần định nghĩa rõ API proxy có cho phép method/path/header nào. Không để endpoint trở thành “open proxy có credential” mà caller có thể dùng để gọi tài nguyên nội bộ hoặc bên ngoài.
+If a service acts as a proxy, strictly define which methods, paths, and headers the proxy endpoint allows. Do not let an endpoint become an "authenticated open proxy" that callers can abuse to reach internal or external resources.
 
-## 10. Log, trace và thông báo lỗi không được làm lộ credential
+## 10. Logs, Traces, and Error Messages Must Not Leak Credentials
 
-Credential có thể rò rỉ ngoài request body:
+Credentials can leak outside the request body:
 
-- Access log ghi nguyên header `Authorization`.
-- HTTP client log toàn bộ request/response headers ở mức debug.
-- Trace attribute lưu token hoặc query string có secret.
-- Exception message chứa URL kèm query parameter hoặc thông tin xác thực.
-- Redirect URL, error page hoặc callback echo lại credential.
-- Crash dump hoặc diagnostic endpoint phơi bày biến môi trường.
+- Access logs recording raw `Authorization` headers.
+- HTTP clients logging full request/response headers at debug level.
+- Trace attributes capturing tokens or query strings containing secrets.
+- Exception messages containing URLs with query parameters or authentication details.
+- Redirect URLs, error pages, or callbacks echoing credentials back.
+- Crash dumps or diagnostic endpoints exposing environment variables.
 
-Hãy cấu hình redaction cho `Authorization`, `Cookie`, `Set-Cookie`, API key, client secret và token. Log request ID, upstream name, audience, action và kết quả xác thực ở dạng an toàn thay vì token thô. Nếu cần nhận diện token trong audit, dùng fingerprint/hash có kiểm soát, không dùng giá trị credential.
+Configure redaction for `Authorization`, `Cookie`, `Set-Cookie`, API keys, client secrets, and tokens. Log request ID, upstream name, audience, action, and authentication outcome safely instead of raw tokens. If identifying a token in audit logs is needed, use a controlled fingerprint/hash rather than the credential value.
 
-Thông báo lỗi cho client nên tổng quát. Không trả upstream response body có thể chứa credential, stack trace hoặc chi tiết hệ thống. Không phản chiếu token không hợp lệ về client để “debug”.
+Error messages returned to clients should be generic. Never return upstream response bodies that might contain credentials, stack traces, or system details. Never reflect invalid tokens back to the client for "debugging."
 
-## 11. Kiểm thử chống confused deputy khi truyền credential
+## 11. Testing Confused Deputy Prevention in Credential Propagation
 
-Kiểm thử phải tách xác thực service, delegation và quyền trên object. Ma trận tối thiểu:
+Tests must separate service authentication, delegation, and object authorization. Minimum matrix:
 
-| Service caller | User context | Đích/resource | Kết quả mong đợi |
+| Calling service | User context | Target/resource | Expected outcome |
 |---|---|---|---|
-| Service không hợp lệ | User có quyền | Document API | Từ chối service authentication |
-| Service hợp lệ | Thiếu user/delegation | Invoice nhạy cảm | Từ chối nếu endpoint yêu cầu delegated user |
-| Service hợp lệ | User A có quyền | Invoice của A | Cho phép trong scope/audience phù hợp |
-| Service hợp lệ | User A không có quyền | Invoice của B | Từ chối dù service credential có quyền đọc rộng |
-| Service hợp lệ | Token sai audience | Document API | Từ chối token |
-| Service hợp lệ | Token thiếu scope | `invoice:read` | Từ chối |
-| Service hợp lệ | Header `X-User-Id` do client giả mạo | Invoice của B | Header ngoài không được tin; từ chối |
-| Service hợp lệ | User A | URL do client trỏ tới host attacker | Không gửi service credential tới host đó |
-| Service hợp lệ | User A | Redirect sang host khác | Không forward credential sang host mới |
-| Service hợp lệ | User A | URL tới loopback/private/metadata IP | Chặn theo SSRF/egress policy |
-| Service hợp lệ | User A | Token hết hạn/revoked | Từ chối; không fallback sang quyền service rộng |
-| Service hợp lệ | User A | Tenant B resource | Từ chối và không lộ dữ liệu |
+| Invalid service | Authorized user | Document API | Reject service authentication |
+| Valid service | Missing user/delegation | Sensitive invoice | Reject if endpoint requires a delegated user |
+| Valid service | Authorized user A | User A's invoice | Allow within matching scope/audience |
+| Valid service | Unauthorized user A | User B's invoice | Reject even if service credential has broad read privileges |
+| Valid service | Wrong-audience token | Document API | Reject token |
+| Valid service | Token missing scope | `invoice:read` | Reject |
+| Valid service | Client-spoofed `X-User-Id` header | User B's invoice | External header is untrusted; reject |
+| Valid service | User A | Client URL pointing to attacker host | Do not send service credential to that host |
+| Valid service | User A | Redirect to different host | Do not forward credential to new host |
+| Valid service | User A | URL to loopback/private/metadata IP | Block per SSRF/egress policy |
+| Valid service | User A | Expired/revoked token | Reject; do not fall back to broad service privilege |
+| Valid service | User A | Tenant B resource | Reject without leaking data |
 
-Các test quan trọng:
+Key tests:
 
-1. Gửi cùng service token nhưng thay subject/object; xác minh object authorization vẫn được thực hiện.
-2. Gửi token đúng chữ ký nhưng sai audience, issuer, expiry hoặc scope.
-3. Thử token exchange yêu cầu scope lớn hơn policy cho phép.
-4. Thử dùng service credential của workload A tại API dành cho workload B.
-5. Giả mạo user/tenant header ở request ngoài; gateway phải xóa và tạo lại context tin cậy.
-6. Dùng URL độc hại, redirect, DNS thay đổi và địa chỉ private; xác minh credential không bị gửi ra ngoài.
-7. Kiểm tra log, trace, exception và response không chứa token/secret.
-8. Kiểm tra cache token tách theo audience/scope/client và không dùng token hết hạn.
-9. Kiểm tra downstream từ chối khi token exchange hoặc policy service không khả dụng.
-10. Kiểm tra audit ghi được subject, actor, action và resource mà không ghi credential.
+1. Send the same service token while swapping subject/object; verify object authorization still executes.
+2. Send a validly signed token with the wrong audience, issuer, expiry, or scope.
+3. Attempt a token exchange requesting scopes broader than policy permits.
+4. Attempt to use workload A's service credential at an API restricted to workload B.
+5. Spoof user/tenant headers in an external request; the gateway must strip them and rebuild trusted context.
+6. Use malicious URLs, redirects, DNS changes, and private addresses; verify credentials are not sent out.
+7. Verify logs, traces, exceptions, and responses do not contain tokens or secrets.
+8. Verify token caches are keyed by audience/scope/client and do not serve expired tokens.
+9. Verify downstream rejects requests when token exchange or the policy service is unavailable.
+10. Verify audits record subject, actor, action, and resource without recording credentials.
 
-Test cốt lõi là: **service caller có credential hợp lệ nhưng user cuối không có quyền trên object phải bị từ chối, và credential đặc quyền không được dùng để vượt qua quyết định đó.**
+The core test is: **a calling service with a valid credential where the end user lacks permission on the object must be rejected, and privileged credentials must never be used to bypass that decision.**
 
-## 12. Giám sát và ứng phó sự cố
+## 12. Monitoring and Incident Response
 
-Theo dõi các tín hiệu:
+Monitor these signals:
 
-- Một service credential được dùng từ workload, network hoặc thời điểm bất thường.
-- Một service account truy cập nhiều tenant hoặc nhiều object không liên quan.
-- Token exchange tăng đột biến, yêu cầu audience/scope bất thường hoặc bị từ chối nhiều lần.
-- Downstream thường xuyên nhận request có service token nhưng thiếu subject/delegation context.
-- HTTP client gửi credential tới host ngoài allowlist hoặc gặp redirect bất thường.
-- Tỷ lệ `401`/`403` tăng ở một hop trong chuỗi gọi.
-- Credential xuất hiện trong log/trace hoặc hệ thống phát hiện secret scanning.
+- A service credential used from an unusual workload, network, or time.
+- A service account accessing multiple unrelated tenants or objects.
+- Spikes in token exchanges, unusual audience/scope requests, or repeated rejections.
+- Downstream frequently receiving requests with a service token but missing subject/delegation context.
+- HTTP clients sending credentials to non-allowlisted hosts or encountering unusual redirects.
+- Rising `401`/`403` rates at a specific hop in the call chain.
+- Credentials appearing in logs/traces or flagged by secret scanning.
 
-Audit nên ghi subject, actor service, client, audience, scope/action, resource ID, tenant, request ID và quyết định allow/deny. Không ghi token hoặc secret thô. Khi có nghi ngờ lộ credential, thu hồi/rotate, xác định các service và resource đã bị truy cập, kiểm tra audit trail, vô hiệu hóa đường proxy bị lợi dụng và bổ sung regression test.
+Audits should record subject, actor service, client, audience, scope/action, resource ID, tenant, request ID, and allow/deny decision. Never record raw tokens or secrets. When credential exposure is suspected, revoke/rotate, identify accessed services and resources, inspect the audit trail, disable any abused proxy path, and add regression tests.
 
-## 13. Checklist triển khai
+## 13. Implementation Checklist
 
-- [ ] Đã phân biệt subject/end user, actor service, client application và resource server.
-- [ ] Mỗi credential có owner, mục đích, audience, scope và vòng đời rõ ràng.
-- [ ] Chọn token relay, token exchange hoặc service credential theo đúng loại hành động.
-- [ ] Không dùng service credential quyền rộng thay cho delegated user context.
-- [ ] Token/assertion được xác minh issuer, signature, audience, expiry và scope.
-- [ ] Service sở hữu tài nguyên kiểm tra quyền trên object, tenant, relationship và trạng thái.
-- [ ] Client không thể chọn credential hoặc secret reference tùy ý.
-- [ ] Không forward `Authorization`/cookie qua host hoặc redirect không tin cậy.
-- [ ] URL do client kiểm soát không được nhận credential đặc quyền; SSRF và egress được giới hạn.
-- [ ] HTTP client có allowlist host, timeout, response limit và redirect policy.
-- [ ] Secret được lưu trong secret manager, phân quyền tối thiểu và có quy trình rotation/revocation.
-- [ ] Log, trace, exception và response đã redaction credential.
-- [ ] Có test service hợp lệ + user không có quyền, sai audience/scope, spoofed context và redirect.
-- [ ] Khi delegation/policy không xác minh được, thao tác nhạy cảm fail closed.
+- [ ] Subject/end user, actor service, client application, and resource server are clearly distinguished.
+- [ ] Every credential has an explicit owner, purpose, audience, scope, and lifecycle.
+- [ ] Token relay, token exchange, or service credential is chosen to match the action type.
+- [ ] Broad-privilege service credentials are not used in place of delegated user context.
+- [ ] Tokens/assertions are verified for issuer, signature, audience, expiry, and scope.
+- [ ] The resource-owning service checks permissions on object, tenant, relationship, and state.
+- [ ] Clients cannot arbitrarily select credentials or secret references.
+- [ ] `Authorization`/cookies are not forwarded across untrusted hosts or redirects.
+- [ ] Client-controlled URLs never receive privileged credentials; SSRF and egress are restricted.
+- [ ] HTTP clients enforce host allowlists, timeouts, response limits, and redirect policies.
+- [ ] Secrets are stored in a secret manager with least-privilege access and rotation/revocation processes.
+- [ ] Logs, traces, exceptions, and responses redact credentials.
+- [ ] Tests cover valid service + unauthorized user, wrong audience/scope, spoofed context, and redirects.
+- [ ] Sensitive operations fail closed when delegation or policy cannot be verified.
 
-## Kết luận
+## Conclusion
 
-Chống confused deputy khi truyền credential đòi hỏi service hiểu rõ nó đang hành động bằng quyền của ai, cho ai, tới API nào và trên tài nguyên nào. Hãy tách service identity khỏi end-user identity, dùng token relay hoặc token exchange đúng audience/scope, giới hạn credential theo workload và không gắn secret vào đích đến do client điều khiển. Service sở hữu tài nguyên vẫn phải kiểm tra quyền trên từng object; credential hợp lệ chỉ mở đường cho giao tiếp, không thay thế authorization nghiệp vụ.
+Preventing confused deputy attacks during credential propagation requires services to know whose authority they are exercising, on whose behalf, toward which API, and on which resource. Separate service identity from end-user identity, use token relay or token exchange with strict audience/scope, scope credentials per workload, and never attach secrets to client-controlled destinations. The resource-owning service must still enforce per-object authorization; a valid credential merely enables communication and never replaces business authorization.

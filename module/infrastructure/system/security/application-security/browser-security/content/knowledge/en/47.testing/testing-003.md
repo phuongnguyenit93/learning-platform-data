@@ -1,76 +1,76 @@
 # CORS test
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt origin với site và xác định chính xác khi nào hai URL là cross-origin.
-- Thiết kế một phép thử CORS có thể tái hiện bằng hai origin cục bộ.
-- Kiểm tra simple request, preflight request và response trong DevTools.
-- Đọc và đánh giá các header Access-Control-Allow-Origin, Access-Control-Allow-Methods, Access-Control-Allow-Headers, Access-Control-Allow-Credentials và Access-Control-Expose-Headers.
-- Kiểm tra request có credentials, cookie SameSite và giới hạn của wildcard.
-- Phân biệt lỗi CORS ở trình duyệt với lỗi HTTP, lỗi mạng, xác thực và phân quyền ở máy chủ.
-- Viết ma trận kiểm thử để xác minh cấu hình CORS trước khi triển khai.
+- Distinguish origin from site and determine accurately when two URLs are cross-origin.
+- Design a reproducible CORS test using two local origins.
+- Inspect simple requests, preflight requests, and responses in DevTools.
+- Read and evaluate `Access-Control-Allow-Origin`, `Access-Control-Allow-Methods`, `Access-Control-Allow-Headers`, `Access-Control-Allow-Credentials`, and `Access-Control-Expose-Headers`.
+- Test credentialed requests, `SameSite` cookies, and wildcard limitations.
+- Separate browser CORS errors from HTTP errors, network errors, authentication, and server-side authorization.
+- Write a test matrix to verify CORS configuration before deployment.
 
-## 1. CORS test kiểm tra điều gì?
+## 1. What does a CORS test verify?
 
-Cross-Origin Resource Sharing (CORS) là cơ chế mà máy chủ dùng các response header để cho trình duyệt biết JavaScript từ một origin có được phép đọc response của một request cross-origin hay không. CORS được triển khai bởi trình duyệt dựa trên giao thức HTTP và Fetch; máy chủ cần trả các header phù hợp với chính sách truy cập mà ứng dụng mong muốn.
+Cross-Origin Resource Sharing (CORS) is a mechanism where servers use response headers to tell the browser whether JavaScript from a given origin is allowed to read the response of a cross-origin request. CORS is enforced by the browser based on HTTP and Fetch specifications; servers must return headers matching the application's intended access policy.
 
-Một bài CORS test kiểm tra đồng thời ba điều:
+A CORS test checks three things simultaneously:
 
-1. **Trình duyệt gửi request nào?** Request có phải simple request hay cần preflight bằng OPTIONS? Có gửi credentials không?
-2. **Máy chủ trả header nào?** Origin, method, request header và credentials có được cho phép chính xác không?
-3. **JavaScript nhận được gì?** Response có được trình duyệt cho phép đọc hay bị chặn bởi CORS check?
+1. **Which request does the browser send?** Is the request a simple request or does it require an `OPTIONS` preflight? Are credentials sent?
+2. **Which headers does the server return?** Are origin, method, request headers, and credentials allowed accurately?
+3. **What does JavaScript receive?** Does the browser allow reading the response or block it via CORS checks?
 
-CORS không phải cơ chế xác thực hoặc phân quyền nghiệp vụ. Một response có Access-Control-Allow-Origin hợp lệ chỉ cho phép JavaScript trong origin được chỉ định đọc response theo chính sách CORS. Máy chủ vẫn phải xác thực người dùng, kiểm tra quyền trên từng tài nguyên và xác thực dữ liệu đầu vào.
+CORS is not an authentication or business-authorization mechanism. A response with a valid `Access-Control-Allow-Origin` only permits JavaScript in the specified origin to read the response under CORS policy. The server must still authenticate users, check per-resource permissions, and validate input data.
 
-CORS cũng không ngăn mọi request cross-origin được gửi đi. Một số request đơn giản có thể đến máy chủ dù JavaScript không đọc được response. Với request cần preflight, trình duyệt gửi OPTIONS trước và chỉ gửi request thực tế nếu preflight thành công. Sự khác nhau này rất quan trọng khi đánh giá CSRF.
+CORS also does not prevent every cross-origin request from being sent. Certain simple requests can reach the server even when JavaScript cannot read the response. For requests requiring preflight, the browser sends `OPTIONS` first and only sends the actual request if preflight succeeds. This difference is critical when evaluating CSRF.
 
-## 2. Chuẩn bị môi trường kiểm thử
+## 2. Preparing the test environment
 
-### 2.1. Origin được xác định như thế nào?
+### 2.1. How is origin defined?
 
-Một origin gồm ba thành phần:
+An origin consists of three components:
 
-- Scheme: giao thức như http hoặc https.
-- Host: tên miền hoặc địa chỉ IP.
-- Port: cổng kết nối.
+- Scheme: protocol such as `http` or `https`.
+- Host: domain name or IP address.
+- Port: connection port.
 
-Hai URL có origin khác nhau nếu khác ít nhất một trong ba thành phần này.
+Two URLs have different origins if at least one of these three components differs.
 
-| URL A | URL B | Kết quả |
+| URL A | URL B | Result |
 |---|---|---|
-| http://app.example.test | http://api.example.test | Khác host, cross-origin |
-| https://app.example.test | http://app.example.test | Khác scheme, cross-origin |
-| https://app.example.test | https://app.example.test:8443 | Khác port, cross-origin |
-| http://127.0.0.1:5500 | http://127.0.0.1:8000 | Khác port, cross-origin |
-| https://app.example.test/path-a | https://app.example.test/path-b | Cùng origin |
-| https://app.example.test:443 | https://app.example.test | Cùng origin theo port mặc định |
+| `http://app.example.test` | `http://api.example.test` | Different host, cross-origin |
+| `https://app.example.test` | `http://app.example.test` | Different scheme, cross-origin |
+| `https://app.example.test` | `https://app.example.test:8443` | Different port, cross-origin |
+| `http://127.0.0.1:5500` | `http://127.0.0.1:8000` | Different port, cross-origin |
+| `https://app.example.test/path-a` | `https://app.example.test/path-b` | Same origin |
+| `https://app.example.test:443` | `https://app.example.test` | Same origin by default port |
 
-Đường dẫn và query string không tham gia xác định origin. Port mặc định được chuẩn hóa theo scheme. Cần chú ý rằng khái niệm site dùng trong một số quy tắc cookie, chẳng hạn SameSite, khác với origin: hai cổng khác nhau có thể là hai origin nhưng vẫn cùng schemeful site vì port không tham gia phép so sánh site.
+Paths and query strings do not participate in determining origin. Default ports are normalized by scheme. Note that the concept of *site* used in some cookie rules, such as `SameSite`, differs from *origin*: two different ports can be two origins while still belonging to the same schemeful site because ports do not enter site comparison.
 
-Trong bài thực hành, ta dùng ba địa chỉ loopback:
+In this lab, we use three loopback addresses:
 
-| Thành phần | Địa chỉ | Vai trò |
+| Component | Address | Role |
 |---|---|---|
-| Trang được phép | http://127.0.0.1:5500 | Origin gọi API hợp lệ |
-| Trang bị từ chối | http://127.0.0.1:5501 | Origin dùng để kiểm tra allowlist |
-| API thử nghiệm | http://127.0.0.1:8000 | Máy chủ trả response CORS |
+| Allowed page | `http://127.0.0.1:5500` | Origin making valid API calls |
+| Denied page | `http://127.0.0.1:5501` | Origin used to verify allowlist |
+| Test API | `http://127.0.0.1:8000` | Server returning CORS responses |
 
-Ba cổng khác nhau tạo ba origin khác nhau. Tất cả dịch vụ chỉ lắng nghe trên địa chỉ loopback 127.0.0.1, không mở ra mạng LAN hoặc Internet.
+Three different ports create three distinct origins. All services listen only on loopback `127.0.0.1`, never exposed to the LAN or Internet.
 
-### 2.2. Công cụ cần có
+### 2.2. Required tools
 
-- Node.js phiên bản còn được hỗ trợ, dùng module HTTP tích hợp sẵn, không cần cài package.
-- Một trình duyệt hiện đại như Chrome, Edge hoặc Firefox.
-- DevTools với các thẻ Console và Network.
-- Terminal để chạy máy chủ và gửi request kiểm tra header bằng curl.exe.
+- A supported version of Node.js, using the built-in `http` module without installing packages.
+- A modern browser such as Chrome, Edge, or Firefox.
+- DevTools with the Console and Network tabs.
+- Terminal to run the server and send header-check requests with `curl.exe`.
 
-Không dùng tài khoản thật, token thật, cookie thật hoặc dữ liệu cá nhân trong lab. Môi trường này chỉ dành cho kiểm thử trên máy cục bộ.
+Never use real accounts, real tokens, real cookies, or personal data in the lab. This environment is solely for local machine testing.
 
-## 3. Dựng hai origin và một API thử nghiệm
+## 3. Setting up two origins and a test API
 
-Tạo tệp cors-lab.js trong một thư mục tạm. Ví dụ dưới đây tạo hai trang giống nhau trên cổng 5500 và 5501, cùng API trên cổng 8000. API chỉ cho phép origin 5500 đọc response theo CORS.
+Create `cors-lab.js` in a temporary directory. The example below serves two identical pages on ports 5500 and 5501, alongside an API on port 8000. The API allows only origin 5500 to read responses via CORS.
 
 ~~~javascript
 const http = require("node:http");
@@ -131,21 +131,21 @@ const page = [
   "<title>CORS test</title>",
   "<body>",
   "<h1>CORS test</h1>",
-  "<p>Origin hiện tại: <strong id='origin'></strong></p>",
+  "<p>Current origin: <strong id='origin'></strong></p>",
   "<button id='public'>GET public wildcard</button>",
   "<button id='simple'>GET allowlist</button>",
   "<button id='simple-post'>POST text/plain</button>",
   "<button id='preflight'>POST JSON + custom header</button>",
   "<button id='set-cookie'>Set cookie</button>",
-  "<button id='whoami'>Kiểm tra cookie</button>",
+  "<button id='whoami'>Check cookie</button>",
   "<button id='wildcard-credentials'>Wildcard + credentials</button>",
-  "<pre id='output'>Chưa chạy phép thử.</pre>",
+  "<pre id='output'>No test run yet.</pre>",
   "<script>",
   "const API = 'http://127.0.0.1:8000';",
   "const output = document.querySelector('#output');",
   "document.querySelector('#origin').textContent = location.origin;",
   "async function run(label, action) {",
-  "  output.textContent = label + ': đang chạy...';",
+  "  output.textContent = label + ': running...';",
   "  try {",
   "    const result = await action();",
   "    output.textContent = label + ': ' + JSON.stringify(result, null, 2);",
@@ -323,98 +323,98 @@ api.listen(8000, HOST, () => {
 });
 ~~~
 
-Khởi chạy trong terminal tại thư mục chứa tệp:
+Start it in a terminal inside the directory containing the file:
 
 ~~~powershell
 node .\cors-lab.js
 ~~~
 
-Mở trang được cho phép:
+Open the allowed page:
 
 ~~~text
 http://127.0.0.1:5500/
 ~~~
 
-Mở thêm trang dùng để kiểm tra origin bị từ chối:
+Also open the page used to test a denied origin:
 
 ~~~text
 http://127.0.0.1:5501/
 ~~~
 
-Hai trang dùng cùng giao diện, nhưng API chỉ cho phép origin cổng 5500. Để dừng máy chủ, quay lại terminal và nhấn Ctrl+C.
+Both pages share the same UI, yet the API only allows origin port 5500. To stop the servers, return to the terminal and press Ctrl+C.
 
-Mã lab chỉ lắng nghe trên loopback, dùng dữ liệu minh họa và không thực hiện thao tác nhạy cảm. Không triển khai mã này thành máy chủ công khai.
+The lab code listens only on loopback, uses illustrative data, and performs no sensitive operations. Do not deploy this code as a public server.
 
-## 4. Kiểm tra simple request
+## 4. Testing simple requests
 
-### 4.1. Simple request là gì?
+### 4.1. What is a simple request?
 
-Một request thuộc nhóm CORS-safelisted request có thể được gửi mà không cần preflight nếu đáp ứng các điều kiện của Fetch. Các điều kiện thường gặp:
+A CORS-safelisted request can be sent without a preflight if it satisfies Fetch's conditions. Common conditions:
 
-- Method là GET, HEAD hoặc POST.
-- Các request header nằm trong danh sách safelisted và giá trị đáp ứng giới hạn tương ứng. Các tên thường gặp gồm Accept, Accept-Language, Content-Language, Content-Type và Range; Range chỉ được safelist trong dạng byte range đơn được Fetch cho phép.
-- Nếu có Content-Type, giá trị media type thuộc một trong các nhóm application/x-www-form-urlencoded, multipart/form-data hoặc text/plain, đồng thời không vi phạm các điều kiện bổ sung của Fetch.
-- Request không chứa các header không safelisted như Authorization hoặc X-Demo-Key.
+- Method is `GET`, `HEAD`, or `POST`.
+- Request headers are in the safelisted header list and values meet their respective limits. Common names include `Accept`, `Accept-Language`, `Content-Language`, `Content-Type`, and `Range`; `Range` is only safelisted in the single byte range format allowed by Fetch.
+- If `Content-Type` is present, its media type belongs to `application/x-www-form-urlencoded`, `multipart/form-data`, or `text/plain`, and does not violate additional Fetch conditions.
+- The request does not contain non-safelisted headers such as `Authorization` or `X-Demo-Key`.
 
-Không phải mọi POST đều là simple request. POST với Content-Type application/json thường cần preflight; POST có header tùy chỉnh cũng cần preflight.
+Not every `POST` is a simple request. A `POST` with `Content-Type` `application/json` typically requires preflight; a `POST` with custom headers also requires preflight.
 
-### 4.2. Thử GET từ origin được phép
+### 4.2. Trying GET from an allowed origin
 
-Mở trang ở cổng 5500, mở DevTools, chọn Network và bấm GET allowlist.
+Open the page on port 5500, open DevTools, select Network, and click **GET allowlist**.
 
-Kết quả mong đợi:
+Expected results:
 
-1. Trình duyệt gửi GET đến http://127.0.0.1:8000/simple.
-2. Request có header Origin: http://127.0.0.1:5500.
-3. Không có OPTIONS preflight trước request này.
-4. Response chứa Access-Control-Allow-Origin: http://127.0.0.1:5500.
-5. JavaScript đọc được JSON và header X-Trace-Id vì response khai báo Access-Control-Expose-Headers.
+1. The browser sends `GET` to `http://127.0.0.1:8000/simple`.
+2. The request includes header `Origin: http://127.0.0.1:5500`.
+3. No `OPTIONS` preflight precedes this request.
+4. The response contains `Access-Control-Allow-Origin: http://127.0.0.1:5500`.
+5. JavaScript reads the JSON and the `X-Trace-Id` header because the response declares `Access-Control-Expose-Headers`.
 
-Trong Network, kiểm tra Request Headers và Response Headers. Mở Console để xem lỗi nếu fetch bị reject.
+In Network, inspect Request Headers and Response Headers. Open Console to see errors if `fetch` rejects.
 
-### 4.3. Thử wildcard cho tài nguyên công khai
+### 4.3. Testing wildcard for public resources
 
-Bấm GET public wildcard. API trả:
+Click **GET public wildcard**. The API returns:
 
 ~~~http
 Access-Control-Allow-Origin: *
 Content-Type: application/json; charset=utf-8
 ~~~
 
-Cả origin 5500 và 5501 đều có thể đọc response này vì endpoint công khai không dùng credentials. Đây là cách phù hợp cho tài nguyên thực sự công khai và không phụ thuộc cookie hoặc thông tin xác thực của người dùng.
+Both origins 5500 and 5501 can read this response because the public endpoint does not use credentials. This is appropriate for genuinely public resources that do not depend on cookies or user credentials.
 
-Không dùng wildcard cho dữ liệu cá nhân, dữ liệu theo tài khoản hoặc response có credentials. Wildcard không chứng minh người gọi là người dùng hợp lệ và không thay thế authorization.
+Do not use wildcards for personal data, per-account data, or credentialed responses. A wildcard does not prove the caller is an authorized user and does not replace authorization.
 
-Bấm Wildcard + credentials để kiểm tra trường hợp sai. Endpoint cố ý trả cả Access-Control-Allow-Origin: * và Access-Control-Allow-Credentials: true; vì fetch dùng credentials: include, trình duyệt từ chối cho JavaScript đọc response. Đây là test âm để quan sát lỗi trong Console và Network.
+Click **Wildcard + credentials** to test the invalid case. The endpoint intentionally returns both `Access-Control-Allow-Origin: *` and `Access-Control-Allow-Credentials: true`; because `fetch` uses `credentials: include`, the browser refuses to let JavaScript read the response. This is a negative test to observe errors in Console and Network.
 
-### 4.4. Thử POST không cần preflight
+### 4.4. Trying POST without preflight
 
-Từ trang 5500, bấm POST text/plain. Request dùng method POST và Content-Type text/plain, không thêm header tùy chỉnh. Trình duyệt có thể gửi request trực tiếp mà không gửi OPTIONS.
+From page 5500, click **POST text/plain**. The request uses `POST` and `Content-Type` `text/plain`, without custom headers. The browser can send the request directly without sending `OPTIONS`.
 
-Trong Network, kiểm tra:
+In Network, check:
 
-- Chỉ có request POST đến /simple-post.
-- Request Content-Type là text/plain.
-- Response có Access-Control-Allow-Origin đúng origin.
-- JavaScript đọc được response JSON.
+- Only the `POST` request to `/simple-post` occurs.
+- Request `Content-Type` is `text/plain`.
+- The response has `Access-Control-Allow-Origin` matching the origin.
+- JavaScript reads the JSON response.
 
-Điểm cần ghi nhận: request đã đến server trước khi trình duyệt quyết định JavaScript có được đọc response hay không. Đây là lý do một website có thể vẫn cần chống CSRF dù đã cấu hình CORS chặt.
+Point to note: the request already reached the server before the browser decided whether JavaScript could read the response. This is why a website may still need CSRF protection even with strict CORS configuration.
 
-## 5. Kiểm tra preflight request
+## 5. Testing preflight requests
 
-### 5.1. Khi nào trình duyệt gửi OPTIONS?
+### 5.1. When does the browser send OPTIONS?
 
-Trình duyệt gửi preflight khi request không đáp ứng điều kiện CORS-safelisted. Một số nguyên nhân phổ biến:
+The browser sends a preflight when a request does not meet CORS-safelisted criteria. Common reasons:
 
-- Dùng method như PUT, PATCH hoặc DELETE.
-- Dùng Content-Type application/json.
-- Gửi header tùy chỉnh như X-Demo-Key.
-- Gửi Authorization.
-- Dùng request header hoặc thuộc tính khác khiến request không còn thuộc nhóm safelisted.
+- Using methods such as `PUT`, `PATCH`, or `DELETE`.
+- Using `Content-Type` `application/json`.
+- Sending custom headers such as `X-Demo-Key`.
+- Sending `Authorization`.
+- Using other request headers or properties that take the request outside the safelisted set.
 
-Preflight là request OPTIONS do trình duyệt tạo. Nó mô tả origin, method dự kiến và danh sách request header mà request thực tế muốn sử dụng.
+A preflight is a browser-generated `OPTIONS` request. It describes the origin, intended method, and list of request headers the actual request wants to use.
 
-Ví dụ request preflight tương ứng với nút POST JSON:
+Example preflight request corresponding to the **POST JSON** button:
 
 ~~~http
 OPTIONS /update HTTP/1.1
@@ -424,7 +424,7 @@ Access-Control-Request-Method: POST
 Access-Control-Request-Headers: content-type,x-demo-key
 ~~~
 
-Máy chủ cần phản hồi cho phép đúng origin, method và các header được yêu cầu. Với lab, response hợp lệ có dạng:
+The server must respond permitting the exact origin, method, and requested headers. For the lab, a valid response looks like:
 
 ~~~http
 HTTP/1.1 204 No Content
@@ -436,66 +436,66 @@ Access-Control-Max-Age: 60
 Vary: Origin, Access-Control-Request-Method, Access-Control-Request-Headers
 ~~~
 
-Sau khi preflight thành công, trình duyệt mới gửi POST thực tế. Request OPTIONS không mang cookie hoặc HTTP credentials của request thực tế. Khi request thực tế dùng credentials, response preflight cần cho phép credentials bằng Access-Control-Allow-Credentials: true để trình duyệt chấp nhận luồng đó.
+Only after preflight succeeds does the browser send the actual `POST`. `OPTIONS` requests do not carry cookies or HTTP credentials of the actual request. When the actual request uses credentials, the preflight response must permit credentials via `Access-Control-Allow-Credentials: true` for the browser to accept that flow.
 
-### 5.2. Thử POST JSON và header tùy chỉnh
+### 5.2. Trying POST JSON and custom header
 
-Từ trang 5500, bấm POST JSON + custom header.
+From page 5500, click **POST JSON + custom header**.
 
-Trong Network, lọc theo từ khóa update hoặc OPTIONS. Bạn cần nhìn thấy hai request:
+In Network, filter by `update` or `OPTIONS`. You should see two requests:
 
-1. OPTIONS /update: preflight.
-2. POST /update: request thực tế sau khi preflight được chấp nhận.
+1. `OPTIONS /update`: preflight.
+2. `POST /update`: actual request after preflight is accepted.
 
-Kiểm tra các trường:
+Check the fields:
 
-| Trường | Giá trị mong đợi |
+| Field | Expected value |
 |---|---|
-| Origin | http://127.0.0.1:5500 |
-| Access-Control-Request-Method | POST |
-| Access-Control-Request-Headers | content-type,x-demo-key |
-| Access-Control-Allow-Origin | http://127.0.0.1:5500 |
-| Access-Control-Allow-Methods | Có POST |
-| Access-Control-Allow-Headers | Có Content-Type và X-Demo-Key |
+| `Origin` | `http://127.0.0.1:5500` |
+| `Access-Control-Request-Method` | `POST` |
+| `Access-Control-Request-Headers` | `content-type,x-demo-key` |
+| `Access-Control-Allow-Origin` | `http://127.0.0.1:5500` |
+| `Access-Control-Allow-Methods` | Includes `POST` |
+| `Access-Control-Allow-Headers` | Includes `Content-Type` and `X-Demo-Key` |
 
-Thứ tự chữ hoa/chữ thường của tên header không phân biệt khi so khớp. Danh sách header trong request có thể được trình duyệt chuẩn hóa về chữ thường.
+Header name casing is case-insensitive during matching. The header list in the request may be normalized to lowercase by the browser.
 
-### 5.3. Thử origin không nằm trong allowlist
+### 5.3. Testing an origin outside the allowlist
 
-Mở http://127.0.0.1:5501/ và bấm GET allowlist.
+Open `http://127.0.0.1:5501/` and click **GET allowlist**.
 
-Kết quả mong đợi:
+Expected results:
 
-- Server nhận GET /simple.
-- Response không có Access-Control-Allow-Origin phù hợp.
-- JavaScript không được đọc response và fetch reject.
-- Console hiển thị thông báo CORS tương ứng.
+- The server receives `GET /simple`.
+- The response lacks a matching `Access-Control-Allow-Origin`.
+- JavaScript cannot read the response and `fetch` rejects.
+- Console displays the corresponding CORS message.
 
-Đây là simple request nên request vẫn có thể đến server. Tiếp theo, bấm POST JSON + custom header. Trình duyệt gửi OPTIONS, API trả 403 vì origin không được cho phép, và POST thực tế không được gửi.
+Because this is a simple request, it can still reach the server. Next, click **POST JSON + custom header**. The browser sends `OPTIONS`, the API returns 403 because the origin is disallowed, and the actual `POST` is not sent.
 
-So sánh hai tình huống giúp phân biệt:
+Comparing the two cases helps distinguish:
 
-- Simple request: request có thể đã được gửi, nhưng response bị chặn khỏi JavaScript.
-- Request cần preflight: nếu OPTIONS thất bại, request thực tế không được gửi theo luồng CORS.
+- Simple request: the request may have been sent, while the response is withheld from JavaScript.
+- Preflighted request: if `OPTIONS` fails, the actual request is not sent under the CORS flow.
 
 ### 5.4. Preflight cache
 
-Trình duyệt có thể lưu kết quả preflight theo Access-Control-Max-Age, trong giới hạn do trình duyệt áp dụng. Khi thay đổi cấu hình allowlist hoặc header, một phép thử có thể vẫn dùng kết quả đã cache.
+Browsers can cache preflight results according to `Access-Control-Max-Age`, within browser-imposed caps. After changing allowlist or header configurations, a test may still hit a cached result.
 
-Khi kết quả không khớp cấu hình vừa sửa:
+When results do not match updated configuration:
 
-- Kiểm tra Network xem có OPTIONS mới không.
-- Đợi preflight cache hết hạn hoặc thay đổi test case để tạo tổ hợp method/header mới.
-- Thử trong hồ sơ trình duyệt sạch nếu cần.
-- Phân biệt preflight cache với HTTP cache thông thường; thao tác Disable cache không phải lúc nào cũng xóa preflight cache.
+- Check Network to see whether a new `OPTIONS` request was sent.
+- Wait for the preflight cache to expire or modify the test case to create a new method/header combination.
+- Test in a clean browser profile if necessary.
+- Distinguish preflight cache from regular HTTP cache; "Disable cache" does not always clear preflight cache.
 
-## 6. Kiểm tra credentials và cookie
+## 6. Testing credentials and cookies
 
-### 6.1. Request credentials hoạt động thế nào?
+### 6.1. How do credentialed requests work?
 
-Fetch mặc định dùng credentials: same-origin. Với request cross-origin, cookie và HTTP credentials không được gửi theo mặc định. Nếu chức năng cần gửi cookie, client phải dùng credentials: include và server phải trả các header CORS tương ứng.
+`fetch` defaults to `credentials: same-origin`. For cross-origin requests, cookies and HTTP credentials are not sent by default. If a feature requires sending cookies, the client must use `credentials: include` and the server must return matching CORS headers.
 
-Ví dụ:
+Example:
 
 ~~~javascript
 const response = await fetch("https://api.example.test/account", {
@@ -506,7 +506,7 @@ const response = await fetch("https://api.example.test/account", {
 const data = await response.json();
 ~~~
 
-Response cho credentialed request phải chỉ định origin cụ thể và cho phép credentials:
+Responses to credentialed requests must specify an exact origin and allow credentials:
 
 ~~~http
 Access-Control-Allow-Origin: https://app.example.test
@@ -514,489 +514,488 @@ Access-Control-Allow-Credentials: true
 Vary: Origin
 ~~~
 
-Giá trị của Access-Control-Allow-Credentials phải là chuỗi true viết thường. Response dùng Access-Control-Allow-Origin: * sẽ không được chấp nhận cho request có credentials mode include.
+The value of `Access-Control-Allow-Credentials` must be the lowercase string `true`. A response using `Access-Control-Allow-Origin: *` will not be accepted for requests with `credentials` mode `include`.
 
-### 6.2. Thử cookie trong lab
+### 6.2. Trying cookies in the lab
 
-Từ trang 5500:
+From page 5500:
 
-1. Bấm Set cookie.
-2. Sau khi request thành công, bấm Kiểm tra cookie.
-3. API trả cookieReceived: true nếu trình duyệt gửi cookie lab_session.
-4. Mở Network để kiểm tra request /set-cookie và /whoami.
-5. Quan sát rằng JavaScript không đọc được header Set-Cookie trực tiếp.
+1. Click **Set cookie**.
+2. After the request succeeds, click **Check cookie**.
+3. The API returns `cookieReceived: true` if the browser sent the `lab_session` cookie.
+4. Open Network to inspect `/set-cookie` and `/whoami`.
+5. Observe that JavaScript cannot read the `Set-Cookie` header directly.
 
-Cookie trong lab có HttpOnly và SameSite=Lax. Hai trang và API dùng cùng host 127.0.0.1, chỉ khác port. Chúng là các origin khác nhau nhưng cùng site theo cách so sánh scheme và site của cookie. Vì vậy, bài này minh họa CORS cross-origin cùng site; nó không mô phỏng đầy đủ cookie third-party giữa hai site khác nhau.
+The lab cookie has `HttpOnly` and `SameSite=Lax`. Both pages and the API share host `127.0.0.1`, differing only by port. They are distinct origins yet same-site under cookie scheme-and-site comparison. Therefore, this exercise illustrates same-site cross-origin CORS; it does not fully simulate third-party cookies between two distinct sites.
 
-Nếu thử với hai site khác nhau, cần đánh giá thêm:
+When testing across two different sites, also evaluate:
 
-- SameSite=Strict hoặc Lax có thể ngăn cookie được gửi trong một số ngữ cảnh cross-site.
-- SameSite=None thường cần Secure.
-- Chính sách chặn third-party cookie của trình duyệt có thể ngăn cookie dù CORS header đúng.
-- Domain, Path, Secure, HttpOnly, thời hạn cookie và chính sách partitioning cũng ảnh hưởng kết quả.
-- credentials: include không vượt qua chính sách cookie của trình duyệt.
+- `SameSite=Strict` or `Lax` may prevent cookies from being sent in certain cross-site contexts.
+- `SameSite=None` typically requires `Secure`.
+- Browser third-party cookie blocking policies may withhold cookies even when CORS headers are correct.
+- `Domain`, `Path`, `Secure`, `HttpOnly`, cookie expiration, and partitioning policies also affect outcomes.
+- `credentials: include` does not override browser cookie policies.
 
-CORS thành công không có nghĩa cookie chắc chắn được gửi. Hãy kiểm tra Request Headers và cookie storage, đồng thời xem chính sách cookie của trình duyệt.
+CORS succeeding does not guarantee cookies were sent. Inspect Request Headers and cookie storage while checking browser cookie policies.
 
-### 6.3. Header response có credentials và wildcard
+### 6.3. Response headers with credentials and wildcard
 
-Cấu hình sau không hợp lệ cho credentialed request:
+The following configuration is invalid for credentialed requests:
 
 ~~~http
 Access-Control-Allow-Origin: *
 Access-Control-Allow-Credentials: true
 ~~~
 
-Trình duyệt từ chối cho JavaScript đọc response vì origin wildcard không được dùng với credentials mode include. Cần phản hồi origin cụ thể sau khi kiểm tra allowlist.
+The browser denies JavaScript access to the response because wildcard origins cannot be used with `credentials` mode `include`. Return the specific origin after checking an allowlist.
 
-Không phản chiếu tùy tiện Origin nhận được. Nếu server luôn sao chép giá trị Origin vào Access-Control-Allow-Origin, website bất kỳ có thể được cấp quyền đọc response. Hãy so khớp origin đã parse với allowlist chính xác, gồm scheme, host và port.
+Do not arbitrarily reflect the incoming `Origin`. If a server blindly copies `Origin` into `Access-Control-Allow-Origin`, any website could be allowed to read responses. Parse and compare the origin against an exact allowlist covering scheme, host, and port.
 
-## 7. Kiểm tra từng CORS response header
+## 7. Testing each CORS response header
 
-| Header | Dùng để làm gì? | Cách kiểm thử |
+| Header | Purpose | How to test |
 |---|---|---|
-| Access-Control-Allow-Origin | Cho phép một origin đọc response hoặc dùng wildcard cho tài nguyên công khai | So khớp chính xác scheme, host và port |
-| Access-Control-Allow-Methods | Khai báo method được phép trong preflight | Thử method có trong và ngoài danh sách |
-| Access-Control-Allow-Headers | Khai báo request header được phép trong preflight | Thử header safelisted, header tùy chỉnh và Authorization |
-| Access-Control-Allow-Credentials | Cho phép response được đọc trong request có credentials mode include | Kiểm tra giá trị true và origin cụ thể |
-| Access-Control-Expose-Headers | Cho JavaScript đọc thêm response header ngoài danh sách safelisted | Thử response.headers.get với header tùy chỉnh |
-| Access-Control-Max-Age | Giới hạn thời gian cache kết quả preflight | Thay đổi policy và kiểm tra preflight cache |
-| Vary: Origin | Báo cache rằng response phụ thuộc Origin | Kiểm tra response động qua CDN hoặc shared cache |
+| `Access-Control-Allow-Origin` | Allows an origin to read the response or uses wildcard for public resources | Match scheme, host, and port accurately |
+| `Access-Control-Allow-Methods` | Declares allowed methods during preflight | Try methods inside and outside the list |
+| `Access-Control-Allow-Headers` | Declares allowed request headers during preflight | Try safelisted headers, custom headers, and `Authorization` |
+| `Access-Control-Allow-Credentials` | Permits reading responses on requests with `credentials` mode `include` | Verify `true` and specific origin |
+| `Access-Control-Expose-Headers` | Exposes additional response headers beyond safelisted ones to JavaScript | Call `response.headers.get` with a custom header |
+| `Access-Control-Max-Age` | Limits how long preflight results are cached | Change policy and test preflight caching |
+| `Vary: Origin` | Tells caches that responses depend on `Origin` | Test dynamic responses through a CDN or shared cache |
 
 ### 7.1. Access-Control-Allow-Origin
 
-Server có thể trả một origin cụ thể:
+The server can return a specific origin:
 
 ~~~http
 Access-Control-Allow-Origin: https://app.example.test
 ~~~
 
-Hoặc wildcard cho tài nguyên công khai:
+Or wildcard for public resources:
 
 ~~~http
 Access-Control-Allow-Origin: *
 ~~~
 
-Không được trả nhiều origin phân tách bằng dấu phẩy trong cùng một header. Nếu cần cho phép nhiều origin, server phải kiểm tra Origin với allowlist rồi phản hồi lại một origin phù hợp cho request đó. Khi response thay đổi theo Origin, cần có Vary: Origin để cache không phục vụ nhầm response của origin này cho origin khác.
+Do not return multiple comma-separated origins in a single header. If multiple origins must be supported, the server should validate `Origin` against an allowlist and echo the single matching origin for that request. When responses vary by `Origin`, include `Vary: Origin` so caches do not serve one origin's response to another.
 
-### 7.2. Access-Control-Allow-Methods và Access-Control-Allow-Headers
+### 7.2. Access-Control-Allow-Methods and Access-Control-Allow-Headers
 
-Hai header này chủ yếu phục vụ preflight. Danh sách phải bao gồm method và request header mà trình duyệt báo trong Access-Control-Request-Method và Access-Control-Request-Headers.
+These two headers primarily serve preflights. Their lists must include the method and request headers the browser reports in `Access-Control-Request-Method` and `Access-Control-Request-Headers`.
 
-Không nhầm Access-Control-Allow-Headers với danh sách response header mà JavaScript được đọc. Đối với response header, dùng Access-Control-Expose-Headers.
+Do not confuse `Access-Control-Allow-Headers` with the list of response headers JavaScript may read. For response headers, use `Access-Control-Expose-Headers`.
 
-Wildcard trong Access-Control-Allow-Headers và Access-Control-Allow-Methods có quy tắc riêng khi request dùng credentials. Để tránh cấu hình khó đoán, nên khai báo rõ method và header cần dùng. Authorization cần được liệt kê tường minh; không dựa vào wildcard để cho phép header này.
+Wildcards in `Access-Control-Allow-Headers` and `Access-Control-Allow-Methods` have special rules when requests use credentials. To avoid unpredictable configurations, explicitly list the needed methods and headers. `Authorization` must be listed explicitly; do not rely on a wildcard to permit it.
 
 ### 7.3. Access-Control-Expose-Headers
 
-JavaScript chỉ đọc được các response header nằm trong CORS-safelisted response headers hoặc được máy chủ công khai qua Access-Control-Expose-Headers.
+JavaScript can only read response headers in the CORS-safelisted response headers list or exposed explicitly by the server via `Access-Control-Expose-Headers`.
 
-Ví dụ:
+Example:
 
 ~~~http
 Access-Control-Expose-Headers: X-Trace-Id, X-Request-Region
 ~~~
 
-Sau đó:
+Then:
 
 ~~~javascript
 const traceId = response.headers.get("X-Trace-Id");
 ~~~
 
-Set-Cookie là forbidden response-header name và không thể được JavaScript đọc thông qua Access-Control-Expose-Headers. Dùng Network hoặc công cụ kiểm tra cookie của trình duyệt để xác minh Set-Cookie.
+`Set-Cookie` is a forbidden response-header name and cannot be read by JavaScript via `Access-Control-Expose-Headers`. Use Network or browser cookie inspection tools to verify `Set-Cookie`.
 
-## 8. Kiểm thử cấu hình sai và lỗi thường gặp
+## 8. Testing misconfigurations and common errors
 
-| Cấu hình hoặc tình huống | Triệu chứng trong trình duyệt | Cách xác minh |
+| Configuration or situation | Browser symptom | How to verify |
 |---|---|---|
-| Thiếu Access-Control-Allow-Origin | Fetch reject dù server có thể trả HTTP 200 | Xem response header và Origin request |
-| Origin sai scheme, host hoặc port | Một môi trường chạy được, môi trường khác bị chặn | So sánh location.origin với giá trị allowlist |
-| Dùng wildcard cùng credentials include | Console báo wildcard không được phép với credentials | Kiểm tra ACAO và ACAC |
-| Thiếu method trong preflight response | OPTIONS không đạt CORS check, request thật không gửi | So sánh Access-Control-Request-Method với ACAM |
-| Thiếu request header trong allowlist | Preflight bị chặn khi có header tùy chỉnh | So sánh ACR-Headers với ACAH |
-| Không xử lý OPTIONS | Server trả 404, 405 hoặc redirect | Xem request OPTIONS trong Network |
-| OPTIONS yêu cầu đăng nhập cookie | Preflight thất bại vì preflight không mang credentials | Cho OPTIONS kiểm tra policy CORS mà không đòi cookie; xác thực request thực tế |
-| Origin động nhưng thiếu Vary: Origin | Cache có thể trả header của origin khác | Kiểm tra cache/CDN và response Vary |
-| Dùng Access-Control-Expose-Headers sai | Fetch thành công nhưng JavaScript đọc header trả null | Kiểm tra safelisted response headers và ACEH |
-| Cookie không được gửi | CORS thành công nhưng server không thấy cookie | Kiểm tra credentials mode, SameSite, Secure và cookie policy |
-| Redirect ở preflight hoặc giữa các bước | Trình duyệt báo lỗi CORS hoặc redirect không được chấp nhận | Xem status, Location và chuỗi request |
-| Server trả 401/403 | JavaScript có thể thấy lỗi CORS hoặc HTTP tùy header trên response lỗi | Kiểm tra status và CORS header cả trên response lỗi |
+| Missing `Access-Control-Allow-Origin` | Fetch rejects even though server may return HTTP 200 | Check response headers and request `Origin` |
+| Origin wrong scheme, host, or port | Works in one environment, blocked in another | Compare `location.origin` with allowlist entries |
+| Wildcard used with `credentials` `include` | Console reports wildcard disallowed with credentials | Check ACAO and ACAC |
+| Method missing from preflight response | `OPTIONS` fails CORS check; actual request not sent | Compare `Access-Control-Request-Method` with ACAM |
+| Request header missing from allowlist | Preflight blocked when custom header is present | Compare ACR-Headers with ACAH |
+| `OPTIONS` unhandled | Server returns 404, 405, or redirect | Inspect `OPTIONS` request in Network |
+| `OPTIONS` requires login cookie | Preflight fails because preflights do not carry credentials | Have `OPTIONS` check CORS policy without requiring cookies; authenticate the actual request |
+| Dynamic origin missing `Vary: Origin` | Cache may serve headers from a different origin | Check cache/CDN and response `Vary` |
+| Incorrect `Access-Control-Expose-Headers` | Fetch succeeds yet JavaScript reads `null` for the header | Check safelisted response headers and ACEH |
+| Cookie not sent | CORS succeeds yet server sees no cookie | Check credentials mode, `SameSite`, `Secure`, and cookie policy |
+| Redirect during preflight or mid-flow | Browser reports CORS error or disallowed redirect | Inspect status, `Location`, and request chain |
+| Server returns 401/403 | JavaScript may see CORS or HTTP error depending on headers on error response | Check status and CORS headers on error responses as well |
 
-CORS error trong Console thường không cho biết toàn bộ nguyên nhân. Luôn xem Network để xác định request đã gửi hay chưa, status nào được trả, response header có gì và lỗi xảy ra ở OPTIONS hay request thực tế.
+Console CORS errors often do not explain the full cause. Always inspect Network to see whether the request was sent, what status was returned, which response headers were present, and whether the failure occurred at `OPTIONS` or the actual request.
 
-## 9. Kiểm thử bằng DevTools
+## 9. Testing with DevTools
 
-### 9.1. Quy trình quan sát
+### 9.1. Observation workflow
 
-1. Mở DevTools trước khi chạy test.
-2. Chọn Network và bật Preserve log nếu cần theo dõi chuyển hướng.
-3. Xóa danh sách request cũ.
-4. Bấm một nút lab để tạo đúng một request.
-5. Lọc theo tên endpoint hoặc OPTIONS.
-6. Mở từng request, xem Headers, Payload, Response và Timing.
-7. Ghi lại Origin, method, request headers, status và CORS response headers.
-8. Đối chiếu kết quả với giả thuyết của test case.
-9. Chụp bằng chứng đã che token, cookie, query nhạy cảm và dữ liệu người dùng.
+1. Open DevTools before running tests.
+2. Select Network and enable **Preserve log** if tracking redirects is needed.
+3. Clear old request entries.
+4. Click one lab button to trigger a single request.
+5. Filter by endpoint name or `OPTIONS`.
+6. Open each request and inspect Headers, Payload, Response, and Timing.
+7. Record `Origin`, method, request headers, status, and CORS response headers.
+8. Compare outcomes against the test case hypothesis.
+9. Capture evidence with tokens, cookies, sensitive queries, and user data masked.
 
-### 9.2. Đọc preflight trong Network
+### 9.2. Reading preflight in Network
 
-Trong request OPTIONS, tập trung vào:
+In an `OPTIONS` request, focus on:
 
-- Request URL và Origin.
-- Access-Control-Request-Method.
-- Access-Control-Request-Headers.
-- Status code của response.
-- Access-Control-Allow-Origin.
-- Access-Control-Allow-Methods.
-- Access-Control-Allow-Headers.
-- Access-Control-Allow-Credentials nếu luồng có credentials.
-- Vary và Access-Control-Max-Age.
+- Request URL and `Origin`.
+- `Access-Control-Request-Method`.
+- `Access-Control-Request-Headers`.
+- Response status code.
+- `Access-Control-Allow-Origin`.
+- `Access-Control-Allow-Methods`.
+- `Access-Control-Allow-Headers`.
+- `Access-Control-Allow-Credentials` if the flow uses credentials.
+- `Vary` and `Access-Control-Max-Age`.
 
-Nếu OPTIONS thành công nhưng POST không xuất hiện, kiểm tra xem có lỗi JavaScript trước khi fetch, lỗi mạng hoặc request bị hủy hay không. Nếu POST xuất hiện nhưng response không đọc được, kiểm tra CORS header trên chính response POST, không chỉ response OPTIONS.
+If `OPTIONS` succeeds yet `POST` does not appear, check for JavaScript errors before `fetch`, network errors, or aborted requests. If `POST` appears yet its response is unreadable, inspect the CORS headers on the `POST` response itself, not just the `OPTIONS` response.
 
-### 9.3. Đọc lỗi Console
+### 9.3. Reading Console errors
 
-Một số thông báo thường gặp:
+Common messages:
 
-- No Access-Control-Allow-Origin header: response thiếu ACAO hoặc response lỗi không có CORS header.
-- The value of Access-Control-Allow-Origin must not be the wildcard when credentials mode is include: dùng wildcard với credentialed request.
-- Request header field is not allowed by Access-Control-Allow-Headers: thiếu header trong ACAH.
-- Method is not allowed by Access-Control-Allow-Methods: thiếu method trong ACAM.
-- Response to preflight request doesn't pass access control check: preflight trả status hoặc header không hợp lệ.
+- `No 'Access-Control-Allow-Origin' header`: response lacks ACAO or an error response lacks CORS headers.
+- `The value of the 'Access-Control-Allow-Origin' header in the response must not be the wildcard '*' when the request's credentials mode is 'include'`: wildcard used on a credentialed request.
+- `Request header field ... is not allowed by Access-Control-Allow-Headers`: header missing from ACAH.
+- `Method ... is not allowed by Access-Control-Allow-Methods`: method missing from ACAM.
+- `Response to preflight request doesn't pass access control check`: preflight returned invalid status or headers.
 
-Thông báo có thể khác theo trình duyệt và phiên bản. Dùng Network để tìm request đầu tiên thất bại.
+Exact messages vary across browsers and versions. Use Network to locate the first failing request.
 
-## 10. Kiểm tra header bằng curl
+## 10. Checking headers with curl
 
-curl.exe có thể gửi header Origin và hiển thị response header:
+`curl.exe` can send an `Origin` header and print response headers:
 
 ~~~powershell
 curl.exe -i -H "Origin: http://127.0.0.1:5500" http://127.0.0.1:8000/simple
 ~~~
 
-Kiểm tra preflight:
+Check preflight:
 
 ~~~powershell
 curl.exe -i -X OPTIONS http://127.0.0.1:8000/update -H "Origin: http://127.0.0.1:5500" -H "Access-Control-Request-Method: POST" -H "Access-Control-Request-Headers: content-type,x-demo-key"
 ~~~
 
-Kiểm tra origin bị từ chối:
+Check a denied origin:
 
 ~~~powershell
 curl.exe -i -H "Origin: http://127.0.0.1:5501" http://127.0.0.1:8000/simple
 ~~~
 
-Khi đọc kết quả, xác nhận status, ACAO, ACAC, ACAM, ACAH và Vary. Với preflight, kiểm tra response có cho phép method và header đã yêu cầu hay không.
+When reading output, verify status, ACAO, ACAC, ACAM, ACAH, and `Vary`. For preflight, check whether the response allows the requested method and headers.
 
-curl không thực thi chính sách CORS của trình duyệt. Nó sẽ hiển thị response kể cả khi một trình duyệt sẽ chặn JavaScript đọc response. Người gọi curl cũng có thể tự đặt Origin, vì vậy Origin không phải bằng chứng xác thực danh tính. Dùng curl để kiểm tra cấu hình HTTP phía server; dùng trình duyệt để xác minh hành vi CORS thực tế.
+`curl` does not enforce browser CORS policy. It displays the response even when a browser would block JavaScript from reading it. A `curl` caller can also set any `Origin`, so `Origin` is not proof of caller identity. Use `curl` to verify server-side HTTP configuration; use a browser to verify actual CORS behavior.
 
-## 11. CORS và CSRF: hai mục tiêu kiểm thử khác nhau
+## 11. CORS and CSRF: two different test goals
 
-CORS và CSRF thường bị nhầm lẫn vì cả hai đều liên quan request cross-origin, nhưng chúng giải quyết vấn đề khác nhau.
+CORS and CSRF are often confused because both involve cross-origin requests, yet they address different problems:
 
-- CORS kiểm soát JavaScript của origin nào được đọc response cross-origin.
-- CSRF là hành vi khiến trình duyệt của người dùng gửi request đã được xác thực ngoài ý muốn đến một website.
-- SameSite cookie giúp hạn chế việc cookie được gửi trong một số ngữ cảnh cross-site.
-- CSRF token, kiểm tra Origin/Referer phù hợp và xác nhận bổ sung bảo vệ thao tác thay đổi trạng thái ở phía server.
-- Xác thực và authorization vẫn phải được kiểm tra trên từng API.
+- CORS controls which origin's JavaScript may read cross-origin responses.
+- CSRF causes a user's browser to send an unintended authenticated request to a website.
+- `SameSite` cookies help restrict sending cookies in certain cross-site contexts.
+- CSRF tokens, appropriate `Origin`/`Referer` checks, and secondary confirmation protect state-changing actions server-side.
+- Authentication and authorization must still be enforced on every API.
 
-Một HTML form có thể gửi một số request cross-origin đơn giản mà không cần preflight. Trình duyệt có thể chặn JavaScript đọc response nhưng request vẫn tới server. Nếu endpoint thay đổi dữ liệu chỉ dựa vào cookie phiên và không có kiểm soát CSRF phù hợp, ứng dụng vẫn có thể bị tấn công.
+An HTML form can send certain simple cross-origin requests without a preflight. The browser may prevent JavaScript from reading the response, yet the request still reaches the server. If a state-changing endpoint relies solely on session cookies without proper CSRF controls, the application can still be attacked.
 
-Không thêm CORS allowlist rồi coi đó là biện pháp chống CSRF. Cần kiểm thử độc lập endpoint có thay đổi trạng thái, cách server xác minh CSRF token, cookie SameSite, Origin/Referer và quyền của tài khoản.
+Do not add a CORS allowlist and treat it as CSRF protection. Independently test state-changing endpoints, server-side CSRF token verification, `SameSite` cookies, `Origin`/`Referer`, and account permissions.
 
-## 12. CORS và bảo mật API
+## 12. CORS and API security
 
-Một cấu hình CORS đúng vẫn có thể đi cùng một API không an toàn. Khi kiểm thử API, hãy tách các lớp sau:
+A valid CORS configuration can still accompany an insecure API. When testing APIs, separate these layers:
 
-| Lớp | Câu hỏi kiểm tra |
+| Layer | Question to check |
 |---|---|
-| Network | DNS, TLS, kết nối và route có hoạt động không? |
-| HTTP | Server trả status và response body nào? |
-| CORS | Browser có cho JavaScript đọc response không? |
-| Authentication | Request có danh tính hợp lệ không? |
-| Authorization | Danh tính đó có quyền truy cập tài nguyên này không? |
-| CSRF | Request dùng cookie phiên có được bảo vệ khỏi hành động giả mạo không? |
-| Validation | Body, query và header có được kiểm tra không? |
-| Rate limiting | API có giới hạn tần suất phù hợp không? |
+| Network | Are DNS, TLS, connectivity, and routing working? |
+| HTTP | Which status and response body does the server return? |
+| CORS | Does the browser allow JavaScript to read the response? |
+| Authentication | Does the request carry a valid identity? |
+| Authorization | Does that identity have permission to access this resource? |
+| CSRF | Are cookie-authenticated requests protected from forged actions? |
+| Validation | Are body, query, and headers validated? |
+| Rate limiting | Does the API enforce appropriate rate limits? |
 
-CORS allowlist không nên dùng để quyết định một người dùng có được đọc dữ liệu tài khoản hay không. Một client ngoài trình duyệt có thể gọi API trực tiếp. Máy chủ phải dựa trên session, token hoặc cơ chế xác thực phù hợp và kiểm tra quyền nghiệp vụ.
+A CORS allowlist must not be used to decide whether a user may read account data. Non-browser clients can call APIs directly. The server must rely on sessions, tokens, or appropriate authentication and enforce business authorization.
 
-Không phản chiếu Origin tùy tiện. Tránh kiểm tra bằng chuỗi con hoặc hậu tố lỏng lẻo như chỉ tìm thấy trusted.example trong origin. Hãy parse URL và so sánh origin đã chuẩn hóa với allowlist đầy đủ. Không cho phép null một cách mặc định; opaque origin có thể gửi Origin: null trong một số ngữ cảnh như tài liệu sandbox hoặc file.
+Do not arbitrarily reflect `Origin`. Avoid loose substring or suffix checks such as merely finding `trusted.example` in the origin. Parse the URL and compare the normalized origin against a complete allowlist. Never allow `null` by default; opaque origins can send `Origin: null` in contexts such as sandboxed documents or `file:` pages.
 
-## 13. Ma trận kiểm thử CORS
+## 13. CORS test matrix
 
-Dùng ma trận sau để kiểm thử API trước khi triển khai. Điền kết quả thực tế, status, header và ảnh chụp Network cho mỗi ca.
+Use the following matrix to test APIs before deployment. Record actual outcomes, status, headers, and Network screenshots for each case.
 
-| ID | Origin | Method | Request header / credentials | Kết quả mong đợi |
+| ID | Origin | Method | Request headers / credentials | Expected result |
 |---|---|---|---|---|
-| CORS-01 | Được phép | GET | Header safelisted | Không preflight; JavaScript đọc response |
-| CORS-02 | Không được phép | GET | Header safelisted | Request có thể đến server; JavaScript không đọc response |
-| CORS-03 | Được phép | POST | Content-Type: text/plain | Không preflight nếu không có header ngoài safelist |
-| CORS-04 | Được phép | POST | Content-Type: application/json | Có OPTIONS; POST chỉ gửi khi preflight hợp lệ |
-| CORS-05 | Được phép | POST | X-Demo-Key | Có OPTIONS; ACAH phải cho phép header |
-| CORS-06 | Được phép | PUT | Method PUT | OPTIONS thất bại vì PUT chưa được allowlist; request thực tế không gửi |
-| CORS-07 | Không được phép | POST | JSON hoặc header tùy chỉnh | OPTIONS bị từ chối; request thực tế không gửi |
-| CORS-08 | Được phép | GET | credentials: include, cookie phù hợp | ACAO cụ thể, ACAC true và cookie policy cho phép |
-| CORS-09 | Được phép | GET | credentials: include, ACAO là * | Trình duyệt không cho JavaScript đọc response |
-| CORS-10 | Được phép | GET | Đọc X-Trace-Id | Chỉ đọc được nếu header được expose |
-| CORS-11 | Được phép | GET | Response theo Origin động | Có Vary: Origin |
-| CORS-12 | Origin null | GET | Opaque origin | Bị từ chối nếu null không nằm trong policy rõ ràng |
+| CORS-01 | Allowed | `GET` | Safelisted headers | No preflight; JavaScript reads response |
+| CORS-02 | Disallowed | `GET` | Safelisted headers | Request may reach server; JavaScript cannot read response |
+| CORS-03 | Allowed | `POST` | `Content-Type: text/plain` | No preflight if no non-safelisted headers |
+| CORS-04 | Allowed | `POST` | `Content-Type: application/json` | `OPTIONS` sent; `POST` sent only if preflight is valid |
+| CORS-05 | Allowed | `POST` | `X-Demo-Key` | `OPTIONS` sent; ACAH must allow header |
+| CORS-06 | Allowed | `PUT` | Method `PUT` | `OPTIONS` fails because `PUT` is not allowlisted; actual request not sent |
+| CORS-07 | Disallowed | `POST` | JSON or custom header | `OPTIONS` rejected; actual request not sent |
+| CORS-08 | Allowed | `GET` | `credentials: include`, valid cookie | Specific ACAO, ACAC `true`, and cookie policy permits |
+| CORS-09 | Allowed | `GET` | `credentials: include`, ACAO `*` | Browser denies JavaScript from reading response |
+| CORS-10 | Allowed | `GET` | Read `X-Trace-Id` | Readable only if header is exposed |
+| CORS-11 | Allowed | `GET` | Dynamic response by `Origin` | Includes `Vary: Origin` |
+| CORS-12 | `Origin` `null` | `GET` | Opaque origin | Rejected unless `null` is covered by an explicit policy |
 
-### 13.1. Tiêu chí PASS
+### 13.1. PASS criteria
 
-Một ca kiểm thử chỉ PASS khi:
+A test case passes only when:
 
-- Request được gửi đúng như dự kiến.
-- Nếu có preflight, OPTIONS chứa đúng Origin, method và request header dự kiến.
-- Server trả status và CORS response header phù hợp với policy.
-- Trình duyệt cho phép hoặc chặn JavaScript đọc response đúng như mong đợi.
-- Với credentials, request header, cookie policy, ACAO và ACAC đều phù hợp.
-- Không có dữ liệu nhạy cảm xuất hiện trong log, URL hoặc ảnh chụp bằng chứng.
-- Kết quả được ghi lại với browser, version, origin và thời điểm kiểm thử.
+- Requests are sent as expected.
+- If preflight occurs, `OPTIONS` contains the expected `Origin`, method, and request headers.
+- The server returns status and CORS response headers matching policy.
+- The browser permits or blocks JavaScript response reading as expected.
+- With credentials, request headers, cookie policy, ACAO, and ACAC all align.
+- No sensitive data appears in logs, URLs, or evidence screenshots.
+- Results are recorded with browser, version, origin, and test timestamp.
 
-Không đánh dấu PASS chỉ vì curl nhận HTTP 200. Phải xác minh trong trình duyệt, vì curl không áp dụng CORS enforcement.
+Do not mark PASS simply because `curl` received HTTP 200. Verify in a browser because `curl` does not enforce CORS.
 
-### 13.2. Mẫu ghi nhận kết quả
+### 13.2. Result recording template
 
-| Trường | Giá trị cần ghi |
+| Field | Values to record |
 |---|---|
-| Test ID | CORS-xx |
-| Ngày giờ | Thời điểm thực hiện và múi giờ |
-| Browser | Tên và phiên bản |
+| Test ID | `CORS-xx` |
+| Date/time | Execution timestamp and timezone |
+| Browser | Name and version |
 | Frontend origin | Scheme, host, port |
-| API URL | URL endpoint |
-| Method | GET, POST, PUT, PATCH, DELETE... |
-| Request headers | Danh sách header liên quan |
-| Credentials | omit, same-origin hoặc include |
-| Preflight | Có/không; status và response header |
-| Actual response | Status và CORS response header |
-| Console | Thông báo lỗi hoặc không có lỗi |
-| Kết quả | PASS/FAIL và lý do |
-| Bằng chứng | Ảnh Network đã che dữ liệu nhạy cảm |
+| API URL | Endpoint URL |
+| Method | `GET`, `POST`, `PUT`, `PATCH`, `DELETE`... |
+| Request headers | Relevant headers |
+| Credentials | `omit`, `same-origin`, or `include` |
+| Preflight | Yes/no; status and response headers |
+| Actual response | Status and CORS response headers |
+| Console | Error message or no error |
+| Result | PASS/FAIL and reason |
+| Evidence | Network screenshot with sensitive data masked |
 
-## 14. Cách xử lý khi kết quả không như mong đợi
+## 14. Troubleshooting unexpected results
 
-Đi theo thứ tự từ request đến response:
+Proceed in order from request to response:
 
-1. **Xác định origin thực tế.** Đọc location.origin ở trang gọi API, không tự suy ra từ hostname nhìn thấy trên thanh địa chỉ.
-2. **Xác định request có được gửi không.** Network có OPTIONS, request thực tế hay không có request nào?
-3. **Nếu có OPTIONS, kiểm tra preflight trước.** Đối chiếu Access-Control-Request-Method và Access-Control-Request-Headers với ACAM và ACAH.
-4. **Nếu request thực tế được gửi, kiểm tra response thực tế.** CORS header phải có trên response mà JavaScript muốn đọc, bao gồm response lỗi nếu ứng dụng cần đọc lỗi đó.
-5. **Kiểm tra credentials.** Xem fetch credentials mode, ACAO, ACAC, cookie attributes và chính sách cookie của browser.
-6. **Kiểm tra cache và redirect.** Xem preflight cache, Vary, CDN, proxy và Location.
-7. **Kiểm tra Console và server log.** Ghép thời điểm request, request ID và status để tìm đúng lỗi.
-8. **Lặp lại với một ca tối giản.** Bỏ header tùy chỉnh hoặc credentials để cô lập nguyên nhân, rồi thêm từng điều kiện trở lại.
+1. **Determine the actual origin.** Read `location.origin` on the page calling the API rather than guessing from the hostname visible in the address bar.
+2. **Determine whether a request was sent.** Does Network show `OPTIONS`, the actual request, or no request at all?
+3. **If `OPTIONS` occurred, check preflight first.** Compare `Access-Control-Request-Method` and `Access-Control-Request-Headers` against ACAM and ACAH.
+4. **If the actual request was sent, inspect the actual response.** CORS headers must exist on the response JavaScript intends to read, including error responses if the app needs to read those errors.
+5. **Check credentials.** Inspect fetch credentials mode, ACAO, ACAC, cookie attributes, and browser cookie policies.
+6. **Check caching and redirects.** Inspect preflight cache, `Vary`, CDNs, proxies, and `Location`.
+7. **Check Console and server logs.** Match request timestamps, request IDs, and statuses to pinpoint the exact error.
+8. **Repeat with a minimal case.** Strip custom headers or credentials to isolate the cause, then re-introduce each condition one by one.
 
-Một số tình huống cần phân biệt:
+Cases to distinguish:
 
-- Nếu Console báo CORS nhưng server log có request, có thể request đã tới server và response bị chặn.
-- Nếu chỉ có OPTIONS và không có POST, preflight có thể thất bại.
-- Nếu không có OPTIONS lẫn request thực tế, xem lại code phía client, DNS, TLS, mixed content hoặc lỗi JavaScript trước khi fetch.
-- Nếu server trả 401 hoặc 403, kiểm tra authentication và authorization. Response lỗi cũng cần CORS header nếu frontend được phép đọc nội dung lỗi.
-- Nếu curl hoạt động nhưng browser thất bại, kiểm tra preflight, Origin, credentials, cookie và redirect trong DevTools.
+- If Console reports CORS yet server logs contain the request, the request likely reached the server and the response was blocked.
+- If only `OPTIONS` appears with no `POST`, preflight likely failed.
+- If neither `OPTIONS` nor the actual request appears, check client-side code, DNS, TLS, mixed content, or JavaScript errors prior to `fetch`.
+- If the server returns 401 or 403, check authentication and authorization. Error responses also need CORS headers if the frontend is allowed to read error details.
+- If `curl` succeeds while the browser fails, check preflight, `Origin`, credentials, cookies, and redirects in DevTools.
 
-## 15. Những lỗi thiết kế cần tránh
+## 15. Design mistakes to avoid
 
-**Phản chiếu mọi Origin.** Trả lại bất kỳ Origin nào nhận được có thể cấp quyền đọc response cho website do kẻ tấn công kiểm soát. Dùng allowlist rõ ràng.
+**Reflecting every `Origin`.** Returning any received `Origin` can grant response-reading permission to attacker-controlled websites. Use an explicit allowlist.
 
-**Dùng wildcard cho response nhạy cảm.** Wildcard phù hợp với dữ liệu thực sự công khai. Với dữ liệu gắn với người dùng hoặc credentials, chỉ định origin cụ thể và kiểm tra danh tính, quyền ở server.
+**Using wildcards for sensitive responses.** Wildcards fit genuinely public data. For user-tied data or credentials, specify an exact origin and enforce server-side identity and permission checks.
 
-**Cho phép mọi method và header theo thói quen.** Chỉ cho phép những method và request header cần thiết. Authorization cần được khai báo rõ.
+**Allowing all methods and headers out of habit.** Allow only required methods and request headers. `Authorization` must be declared explicitly.
 
-**Coi preflight là lớp xác thực.** OPTIONS không xác thực người dùng và không thay thế authorization. Request có thể được gửi từ client không áp dụng CORS.
+**Treating preflight as an authentication layer.** `OPTIONS` does not authenticate users and does not replace authorization. Requests can arrive from clients that do not enforce CORS.
 
-**Bỏ kiểm tra CSRF vì đã có CORS.** Simple request có thể được gửi mà không cần preflight. Endpoint thay đổi trạng thái vẫn cần phòng vệ CSRF.
+**Skipping CSRF checks because CORS is configured.** Simple requests can be sent without preflight. State-changing endpoints still require CSRF protection.
 
-**Không thêm Vary: Origin khi response động.** Cache có thể dùng response của origin này cho origin khác. Cấu hình cache phải phù hợp với cách server phản hồi origin.
+**Omitting `Vary: Origin` on dynamic responses.** Caches may serve one origin's response to another origin. Cache configuration must match how the server responds to origins.
 
-**Coi credentials: include là đủ để gửi cookie.** SameSite, Secure, third-party cookie blocking, partitioning và domain/path vẫn có thể ngăn cookie.
+**Assuming `credentials: include` guarantees cookies are sent.** `SameSite`, `Secure`, third-party cookie blocking, partitioning, and domain/path can still withhold cookies.
 
-**Chỉ kiểm tra trên một trình duyệt.** Hãy kiểm tra các trình duyệt mục tiêu và phiên bản được hỗ trợ vì thông báo lỗi, cache và chính sách cookie có thể khác nhau.
+**Testing on only one browser.** Test all target browsers and supported versions because error messages, caches, and cookie policies can differ.
 
-## 16. Checklist trước khi đóng một CORS test
+## 16. Pre-closure checklist for a CORS test
 
-- [ ] Ghi rõ origin của frontend và API.
-- [ ] Kiểm tra origin khác scheme, host và port.
-- [ ] Thử simple GET và simple POST.
-- [ ] Thử Content-Type application/json và custom request header để kích hoạt preflight.
-- [ ] Kiểm tra OPTIONS status, ACAO, ACAM, ACAH và ACAC.
-- [ ] Xác minh request thực tế có được gửi sau preflight hay không.
-- [ ] Thử origin được phép và origin bị từ chối.
-- [ ] Thử credentials include và kiểm tra cookie policy.
-- [ ] Kiểm tra wildcard với credentials bị từ chối.
-- [ ] Kiểm tra Access-Control-Expose-Headers.
-- [ ] Kiểm tra Vary: Origin khi response động.
-- [ ] Kiểm tra response 401/403 và redirect.
-- [ ] Xác minh CSRF độc lập với CORS.
-- [ ] Đối chiếu kết quả curl với hành vi thực tế trong browser.
-- [ ] Lưu bằng chứng đã che thông tin nhạy cảm và ghi browser/version.
+- [ ] Clearly record frontend and API origins.
+- [ ] Test cross-scheme, cross-host, and cross-port origins.
+- [ ] Test simple `GET` and simple `POST`.
+- [ ] Test `Content-Type` `application/json` and custom request headers to trigger preflight.
+- [ ] Check `OPTIONS` status, ACAO, ACAM, ACAH, and ACAC.
+- [ ] Verify whether the actual request is sent after preflight.
+- [ ] Test both allowed and denied origins.
+- [ ] Test `credentials` `include` and inspect cookie policies.
+- [ ] Verify wildcard with credentials is rejected.
+- [ ] Test `Access-Control-Expose-Headers`.
+- [ ] Verify `Vary: Origin` on dynamic responses.
+- [ ] Check 401/403 responses and redirects.
+- [ ] Verify CSRF independently from CORS.
+- [ ] Cross-check `curl` results against actual browser behavior.
+- [ ] Save masked evidence and record browser/version.
 
-## 17. Câu hỏi tự kiểm tra
+## 17. Self-check questions
 
-### Câu 1
+### Question 1
 
-Hai trang có URL http://127.0.0.1:5500 và http://127.0.0.1:8000. Chúng có cùng origin không?
+Two pages have URLs `http://127.0.0.1:5500` and `http://127.0.0.1:8000`. Do they share the same origin?
 
-A. Có, vì host giống nhau.  
-B. Không, vì port khác nhau.  
-C. Có, vì đều dùng HTTP.  
-D. Chỉ khác origin khi path khác nhau.
+A. Yes, because the host is the same.  
+B. No, because the ports differ.  
+C. Yes, because both use HTTP.  
+D. They differ in origin only when paths differ.
 
-**Đáp án: B.** Origin gồm scheme, host và port. Hai cổng khác nhau tạo hai origin khác nhau.
+**Answer: B.** An origin consists of scheme, host, and port. Two different ports create two distinct origins.
 
-### Câu 2
+### Question 2
 
-Một GET cross-origin dùng các header safelisted. Khi server thiếu Access-Control-Allow-Origin, điều gì có thể xảy ra?
+A cross-origin `GET` uses safelisted headers. When the server omits `Access-Control-Allow-Origin`, what can happen?
 
-A. Trình duyệt luôn chặn request trước khi gửi.  
-B. Request có thể đến server nhưng JavaScript không được đọc response.  
-C. Server tự động trả 401.  
-D. Trình duyệt tự thêm ACAO.
+A. The browser always blocks the request before sending it.  
+B. The request may reach the server, yet JavaScript cannot read the response.  
+C. The server automatically returns 401.  
+D. The browser automatically adds ACAO.
 
-**Đáp án: B.** CORS check có thể chặn quyền đọc response sau khi simple request đã được gửi.
+**Answer: B.** CORS checks can block reading the response after a simple request has already been sent.
 
-### Câu 3
+### Question 3
 
-POST dùng Content-Type application/json thường có đặc điểm gì?
+What typically characterizes a `POST` using `Content-Type` `application/json`?
 
-A. Luôn là simple request.  
-B. Thường cần preflight vì Content-Type này không nằm trong CORS-safelisted Content-Type values.  
-C. Không được trình duyệt hỗ trợ.  
-D. Chỉ chạy khi có cookie.
+A. Always a simple request.  
+B. Typically requires preflight because this `Content-Type` is not among CORS-safelisted `Content-Type` values.  
+C. Not supported by browsers.  
+D. Runs only when cookies are present.
 
-**Đáp án: B.** Trình duyệt thường gửi OPTIONS trước request JSON.
+**Answer: B.** Browsers typically send `OPTIONS` before a JSON request.
 
-### Câu 4
+### Question 4
 
-Header nào cho server biết method mà request thực tế muốn dùng trong preflight?
+Which header tells the server which method the actual request intends to use during preflight?
 
-A. Access-Control-Allow-Methods.  
-B. Access-Control-Request-Method.  
-C. Access-Control-Expose-Headers.  
-D. Vary.
+A. `Access-Control-Allow-Methods`.  
+B. `Access-Control-Request-Method`.  
+C. `Access-Control-Expose-Headers`.  
+D. `Vary`.
 
-**Đáp án: B.** Request OPTIONS chứa Access-Control-Request-Method; server phản hồi bằng Access-Control-Allow-Methods.
+**Answer: B.** The `OPTIONS` request carries `Access-Control-Request-Method`; the server replies with `Access-Control-Allow-Methods`.
 
-### Câu 5
+### Question 5
 
-Một request dùng credentials: include. Response nào phù hợp?
+A request uses `credentials: include`. Which response is valid?
 
-A. Access-Control-Allow-Origin: * và Access-Control-Allow-Credentials: true.  
-B. Access-Control-Allow-Origin: origin cụ thể và Access-Control-Allow-Credentials: true.  
-C. Chỉ cần Access-Control-Allow-Methods.  
-D. Không cần CORS header.
+A. `Access-Control-Allow-Origin: *` and `Access-Control-Allow-Credentials: true`.  
+B. `Access-Control-Allow-Origin:` specific origin and `Access-Control-Allow-Credentials: true`.  
+C. Only `Access-Control-Allow-Methods` is needed.  
+D. No CORS headers needed.
 
-**Đáp án: B.** Credentialed request yêu cầu origin cụ thể và ACAC có giá trị true.
+**Answer: B.** Credentialed requests require a specific origin and ACAC set to `true`.
 
-### Câu 6
+### Question 6
 
-Preflight request có mang cookie phiên của request thực tế không?
+Do preflight requests carry the session cookies of the actual request?
 
-A. Có, luôn gửi toàn bộ cookie.  
-B. Không, CORS preflight request không mang credentials của request thực tế.  
-C. Chỉ mang cookie HttpOnly.  
-D. Chỉ mang cookie SameSite=None.
+A. Yes, always sends all cookies.  
+B. No, CORS preflight requests do not carry credentials of the actual request.  
+C. Carries only `HttpOnly` cookies.  
+D. Carries only `SameSite=None` cookies.
 
-**Đáp án: B.** Server không nên yêu cầu cookie đăng nhập để xử lý OPTIONS preflight.
+**Answer: B.** Servers should not require login cookies to process `OPTIONS` preflights.
 
-### Câu 7
+### Question 7
 
-JavaScript gọi response.headers.get("X-Trace-Id") nhưng nhận null dù response có header đó. Nguyên nhân có thể là gì?
+JavaScript calls `response.headers.get("X-Trace-Id")` and receives `null` even though the response includes that header. What could be the cause?
 
-A. Header không được expose qua Access-Control-Expose-Headers.  
-B. Header luôn bị trình duyệt xóa khỏi Network.  
-C. Request phải dùng POST.  
-D. Phải bật credentials: include.
+A. The header was not exposed via `Access-Control-Expose-Headers`.  
+B. Headers are always stripped from Network by browsers.  
+C. The request must use `POST`.  
+D. `credentials: include` must be enabled.
 
-**Đáp án: A.** Header không thuộc safelisted response headers cần được server expose.
+**Answer: A.** Headers outside safelisted response headers must be exposed by the server.
 
-### Câu 8
+### Question 8
 
-Tại sao server cần Vary: Origin khi Access-Control-Allow-Origin thay đổi theo Origin request?
+Why does a server need `Vary: Origin` when `Access-Control-Allow-Origin` changes based on the request's `Origin`?
 
-A. Để bật TLS.  
-B. Để cache phân biệt response theo Origin và tránh dùng nhầm response.  
-C. Để buộc browser gửi cookie.  
-D. Để bỏ qua preflight.
+A. To enable TLS.  
+B. So caches distinguish responses by `Origin` and avoid serving the wrong response.  
+C. To force browsers to send cookies.  
+D. To skip preflight.
 
-**Đáp án: B.** Vary giúp cache hiểu response phụ thuộc request header Origin.
+**Answer: B.** `Vary` tells caches that the response depends on the `Origin` request header.
 
-### Câu 9
+### Question 9
 
-curl nhận HTTP 200 nhưng fetch trong browser báo CORS. Kết luận phù hợp nhất là gì?
+`curl` receives HTTP 200 yet `fetch` in the browser reports a CORS error. What is the best conclusion?
 
-A. curl đã chứng minh CORS hoạt động.  
-B. curl không áp dụng CORS enforcement; cần kiểm tra response header và luồng request trong browser.  
-C. Browser luôn sai khi khác curl.  
-D. Chỉ cần đổi method sang POST.
+A. `curl` proved CORS works.  
+B. `curl` does not enforce CORS; inspect response headers and the request flow in the browser.  
+C. The browser is always wrong when it differs from `curl`.  
+D. Simply switch the method to `POST`.
 
-**Đáp án: B.** curl kiểm tra HTTP response, còn browser thực thi CORS.
+**Answer: B.** `curl` tests HTTP responses, whereas browsers enforce CORS.
 
-### Câu 10
+### Question 10
 
-Vì sao cấu hình CORS không thay thế CSRF token?
+Why does CORS configuration not replace CSRF tokens?
 
-A. Vì CORS chỉ áp dụng với HTTPS.  
-B. Vì một số request cross-origin đơn giản vẫn có thể được gửi dù response bị chặn khỏi JavaScript.  
-C. Vì CSRF chỉ xảy ra trên cùng origin.  
-D. Vì preflight luôn gửi cookie.
+A. Because CORS applies only to HTTPS.  
+B. Because some simple cross-origin requests can still be sent even if JavaScript is blocked from reading the response.  
+C. Because CSRF occurs only on the same origin.  
+D. Because preflights always send cookies.
 
-**Đáp án: B.** CSRF bảo vệ thao tác được xác thực; CORS chủ yếu kiểm soát việc đọc response.
+**Answer: B.** CSRF protects authenticated state changes; CORS primarily governs response reading.
 
-### Câu 11
+### Question 11
 
-Một server cho phép mọi origin bằng cách sao chép nguyên văn Origin request vào Access-Control-Allow-Origin. Rủi ro chính là gì?
+A server allows all origins by copying the request's `Origin` verbatim into `Access-Control-Allow-Origin`. What is the main risk?
 
-A. Không thể gửi OPTIONS.  
-B. Website không tin cậy có thể được phép đọc response nếu các điều kiện CORS khác phù hợp.  
-C. Trình duyệt sẽ tự đổi host.  
-D. Cookie tự động bị xóa.
+A. Unable to send `OPTIONS`.  
+B. Untrusted websites may be permitted to read responses if other CORS conditions align.  
+C. The browser automatically changes host.  
+D. Cookies are automatically deleted.
 
-**Đáp án: B.** Server cần xác minh Origin với allowlist thay vì phản chiếu tùy ý.
+**Answer: B.** Servers must validate `Origin` against an allowlist instead of reflecting it arbitrarily.
 
-### Câu 12
+### Question 12
 
-Nếu OPTIONS thất bại, request POST cần preflight sẽ thế nào?
+If `OPTIONS` fails, what happens to a preflighted `POST` request?
 
-A. Browser vẫn gửi POST rồi bỏ qua response.  
-B. Browser không gửi request thực tế theo luồng CORS.  
-C. Browser chuyển POST thành GET.  
-D. Server tự động thử lại bằng curl.
+A. The browser still sends `POST` and ignores the response.  
+B. The browser does not send the actual request under the CORS flow.  
+C. The browser converts `POST` into `GET`.  
+D. The server automatically retries via `curl`.
 
-**Đáp án: B.** Preflight phải thành công trước khi browser gửi request thực tế.
+**Answer: B.** Preflight must succeed before the browser sends the actual request.
 
-## 18. Thuật ngữ cần nhớ
+## 18. Key terms to remember
 
-| Thuật ngữ | Ý nghĩa |
+| Term | Meaning |
 |---|---|
-| Origin | Bộ ba scheme, host và port |
-| Cross-origin | Hai URL có ít nhất một thành phần origin khác nhau |
-| Same-site | Khái niệm dùng trong một số chính sách cookie, khác với origin |
-| CORS | Cơ chế chia sẻ tài nguyên cross-origin do browser thực thi theo response header |
-| Simple request | Request đáp ứng điều kiện CORS-safelisted nên không cần preflight |
-| Preflight | Request OPTIONS kiểm tra method và header dự kiến |
-| Credentials mode | Chế độ Fetch quyết định việc gửi credentials trong request |
-| Allowlist | Danh sách origin được máy chủ cho phép |
-| ACAO | Access-Control-Allow-Origin |
-| ACAM | Access-Control-Allow-Methods |
-| ACAH | Access-Control-Allow-Headers |
-| ACAC | Access-Control-Allow-Credentials |
-| ACEH | Access-Control-Expose-Headers |
-| Vary | Response header hướng dẫn cache phân biệt biến thể response theo request header |
-| CSRF | Giả mạo request đã được xác thực từ trình duyệt người dùng |
-| Opaque origin | Origin không có bộ ba scheme/host/port thông thường, có thể được biểu diễn là null |
+| Origin | Tuple of scheme, host, and port |
+| Cross-origin | Two URLs differing in at least one origin component |
+| Same-site | Concept used in certain cookie policies, distinct from origin |
+| CORS | Cross-origin resource sharing mechanism enforced by browsers via response headers |
+| Simple request | Request meeting CORS-safelisted criteria and thus requiring no preflight |
+| Preflight | `OPTIONS` request checking intended method and headers |
+| Credentials mode | Fetch setting controlling credential inclusion in requests |
+| Allowlist | List of origins permitted by the server |
+| ACAO | `Access-Control-Allow-Origin` |
+| ACAM | `Access-Control-Allow-Methods` |
+| ACAH | `Access-Control-Allow-Headers` |
+| ACAC | `Access-Control-Allow-Credentials` |
+| ACEH | `Access-Control-Expose-Headers` |
+| `Vary` | Response header instructing caches to vary cached variants by request header |
+| CSRF | Forging authenticated requests from a user's browser |
+| Opaque origin | Origin lacking a normal scheme/host/port tuple, which may be serialized as `null` |
 
-## Tài liệu tham khảo
+## References
 
-- WHATWG — [Fetch Standard: CORS protocol](https://fetch.spec.whatwg.org/#http-cors-protocol): định nghĩa CORS protocol, preflight và các thuật toán kiểm tra.
-- MDN Web Docs — [Cross-Origin Resource Sharing (CORS)](https://developer.mozilla.org/en-US/docs/Web/HTTP/CORS): tổng quan CORS, simple request, preflight và response header.
-- MDN Web Docs — [CORS errors](https://developer.mozilla.org/en-US/docs/Web/HTTP/CORS/Errors): cách nhận diện và xử lý lỗi CORS trong trình duyệt.
-- MDN Web Docs — [Access-Control-Allow-Origin](https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/Access-Control-Allow-Origin): cú pháp và cách dùng ACAO.
-- MDN Web Docs — [Access-Control-Allow-Credentials](https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/Access-Control-Allow-Credentials): yêu cầu khi response được dùng với credentials.
-- MDN Web Docs — [Access-Control-Allow-Headers](https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/Access-Control-Allow-Headers): kiểm soát request header trong preflight.
-- MDN Web Docs — [Access-Control-Expose-Headers](https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/Access-Control-Expose-Headers): công khai response header cho JavaScript.
-- MDN Web Docs — [Using Fetch](https://developer.mozilla.org/en-US/docs/Web/API/Fetch_API/Using_Fetch): Fetch, credentials và xử lý response.
-- OWASP — [Cross-Site Request Forgery Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html): phòng vệ CSRF và mối quan hệ với request cross-origin.
+- WHATWG — [Fetch Standard: CORS protocol](https://fetch.spec.whatwg.org/#http-cors-protocol): defines the CORS protocol, preflight, and checking algorithms.
+- MDN Web Docs — [Cross-Origin Resource Sharing (CORS)](https://developer.mozilla.org/en-US/docs/Web/HTTP/CORS): overview of CORS, simple requests, preflight, and response headers.
+- MDN Web Docs — [CORS errors](https://developer.mozilla.org/en-US/docs/Web/HTTP/CORS/Errors): how to identify and troubleshoot CORS errors in browsers.
+- MDN Web Docs — [Access-Control-Allow-Origin](https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/Access-Control-Allow-Origin): syntax and usage of ACAO.
+- MDN Web Docs — [Access-Control-Allow-Credentials](https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/Access-Control-Allow-Credentials): requirements when responses are used with credentials.
+- MDN Web Docs — [Access-Control-Allow-Headers](https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/Access-Control-Allow-Headers): controlling request headers during preflight.
+- MDN Web Docs — [Access-Control-Expose-Headers](https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/Access-Control-Expose-Headers): exposing response headers to JavaScript.
+- MDN Web Docs — [Using Fetch](https://developer.mozilla.org/en-US/docs/Web/API/Fetch_API/Using_Fetch): Fetch, credentials, and response handling.
+- OWASP — [Cross-Site Request Forgery Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html): CSRF defenses and their relationship to cross-origin requests.
 
-CORS là chính sách được browser thực thi, còn cấu hình server và kiểm soát truy cập ứng dụng cần được đánh giá riêng. Khi kiểm thử thực tế, đối chiếu hành vi với Fetch Standard và tài liệu của các trình duyệt mục tiêu.
-
+CORS is a browser-enforced policy, while server configuration and application access controls must be evaluated independently. During actual testing, cross-check observed behavior against the Fetch Standard and documentation for target browsers.

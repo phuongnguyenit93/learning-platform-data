@@ -1,159 +1,159 @@
-# Caching Gradle User Home với khóa, phạm vi và quyền phù hợp trong CI/CD
+# Caching Gradle User Home with Proper Keys, Scope, and Permissions in CI/CD
 
-## 1. Mục tiêu và bối cảnh
+## 1. Goal and Context
 
-Bài thuộc nhóm **Tích hợp CI/CD** của chủ đề **Build Tool Gradle**. Trên CI runner mới cho mỗi job, Gradle có thể phải tải lại Gradle distribution, dependencies từ Maven, plugin JARs, Kotlin DSL scripts và artifact transforms. Tải lại mọi thứ ở từng workflow run làm build chậm, tốn băng thông và gây áp lực lên repository. Vì vậy **Gradle User Home caching** là một biện pháp quan trọng để tăng tốc CI/CD.
+This lesson belongs to the **CI/CD Integration** group of the **Gradle Build Tool** topic. On a fresh CI runner for every job, Gradle may have to re-download the Gradle distribution, Maven dependencies, plugin JARs, Kotlin DSL scripts, and artifact transforms. Re-downloading everything on every workflow run slows down builds, wastes bandwidth, and puts pressure on repositories. Therefore, **Gradle User Home caching** is an important measure to speed up CI/CD.
 
-Tuy nhiên, `~/.gradle` không chỉ chứa file cache vô hại: nó có thể chứa `gradle.properties` với mật khẩu, `init.d` với scripts được thực thi, downloaded plugin code và nội dung private Maven artifacts. Một cache “hit” nhưng được ghi từ code không tin cậy có thể gây **cache poisoning** hoặc rò rỉ dữ liệu khi privileged release job khôi phục. Do đó, một chiến lược đúng phải đồng thời giải quyết **cache key**, **cache scope**, **quyền đọc/ghi**, **file được cache**, **tính tái hiện** và **bảo mật**.
+However, `~/.gradle` does not only contain harmless cache files: it can contain `gradle.properties` with passwords, `init.d` with executed scripts, downloaded plugin code, and private Maven artifact contents. A cache "hit" written from untrusted code can cause **cache poisoning** or data leaks when a privileged release job restores it. Consequently, a sound strategy must simultaneously address **cache key**, **cache scope**, **read/write permissions**, **cached files**, **reproducibility**, and **security**.
 
-Kết thúc bài, bạn có thể:
+By the end of this lesson, you will be able to:
 
-1. Xác định `GRADLE_USER_HOME` và các thư mục đáng cache, phân biệt với `GRADLE_HOME` và project `.gradle`.
-2. Thiết kế cache key theo OS, CPU architecture, JDK, Gradle Wrapper, dependency lockfiles và policy schema.
-3. Phân biệt key với CI branch/repository scope và read/write authorization.
-4. Dùng `gradle/actions/setup-gradle@v6` và `cache-provider: basic` đúng cách trên GitHub Actions.
-5. Tách PR từ fork/read-only với trusted default-branch cache writer.
-6. So sánh phương án manual `actions/cache/restore@v4` / `save@v4` và tránh double caching.
-7. Thiết kế policy cho GitLab CI, Jenkins và containerized runners.
-8. Hiểu `GRADLE_RO_DEP_CACHE`, locking và cách chia sẻ cache an toàn giữa containers.
-9. Phân biệt dependency cache, local/remote Build Cache, Configuration Cache và task up-to-date checks.
-10. Chạy một Java 17/JUnit lab, kiểm tra stdout, cache restore/save logs, network downloads và Gradle task outcomes.
-11. Phòng tránh credentials leakage, untrusted cache injection, checksum bypass và shared runner contamination.
-12. Chẩn đoán cache miss/hit giả, repository identity, retention, cleanup, quota, key rotation và caching trên CI ephemeral.
+1. Identify `GRADLE_USER_HOME` and directories worth caching, distinguishing them from `GRADLE_HOME` and project `.gradle`.
+2. Design cache keys based on OS, CPU architecture, JDK, Gradle Wrapper, dependency lockfiles, and policy schema.
+3. Distinguish keys from CI branch/repository scope and read/write authorization.
+4. Use `gradle/actions/setup-gradle@v6` and `cache-provider: basic` properly on GitHub Actions.
+5. Separate fork/read-only PRs from trusted default-branch cache writers.
+6. Compare the manual `actions/cache/restore@v4` / `save@v4` approach and avoid double caching.
+7. Design policies for GitLab CI, Jenkins, and containerized runners.
+8. Understand `GRADLE_RO_DEP_CACHE`, locking, and how to share caches safely across containers.
+9. Distinguish dependency cache, local/remote Build Cache, Configuration Cache, and task up-to-date checks.
+10. Run a Java 17/JUnit lab, inspect stdout, cache restore/save logs, network downloads, and Gradle task outcomes.
+11. Prevent credentials leakage, untrusted cache injection, checksum bypass, and shared runner contamination.
+12. Diagnose false cache misses/hits, repository identity, retention, cleanup, quota, key rotation, and caching on ephemeral CI.
 
-**Nguyên tắc:** Cache là **bản sao để tăng tốc**, không phải nguồn chân lý về dependency graph, artifact integrity hoặc quyền truy cập.
+**Principle:** Cache is **a copy for acceleration**, not the source of truth for the dependency graph, artifact integrity, or access permissions.
 
-## 2. Gradle User Home là gì?
+## 2. What Is Gradle User Home?
 
-Mặc định:
+Default:
 
 ~~~text
 Linux/macOS:  ~/.gradle
 Windows:      C:\Users\<user>\.gradle
 ~~~
 
-Có thể thay đổi bằng biến môi trường:
+It can be changed via an environment variable:
 
 ~~~bash
 export GRADLE_USER_HOME="$HOME/.gradle"
 ~~~
 
-hoặc đặt riêng cho CI:
+or set specifically for CI:
 
 ~~~bash
 export GRADLE_USER_HOME="$PWD/.gradle-ci"
 ./gradlew test --console=plain
 ~~~
 
-Trên Windows PowerShell:
+On Windows PowerShell:
 
 ~~~powershell
 $env:GRADLE_USER_HOME = Join-Path (Get-Location) ".gradle-ci"
 .\gradlew.bat test --console=plain
 ~~~
 
-Gradle CLI còn hỗ trợ:
+The Gradle CLI also supports:
 
 ~~~bash
 ./gradlew --gradle-user-home /path/to/isolated-home test
 ~~~
 
-Phân biệt rõ:
+Distinguish clearly:
 
-| Đường dẫn/khái niệm | Chứa gì | Có phải Gradle User Home? |
+| Path/Concept | Contents | Is It Gradle User Home? |
 | --- | --- | --- |
-| `GRADLE_USER_HOME` | Global caches, downloaded distributions, có thể có credentials/init scripts | Có |
-| `GRADLE_HOME` | Thư mục cài đặt một Gradle distribution | Không |
-| `<root>/.gradle` | Project-local history và Configuration Cache | Không |
-| `<root>/build` | Compiled classes, test reports, JAR và generated outputs | Không |
-| `~/.m2/repository` | Maven local repository | Không |
-| `GRADLE_RO_DEP_CACHE` | Shared read-only dependency cache snapshot | Không; là nguồn phụ được cấu hình riêng |
+| `GRADLE_USER_HOME` | Global caches, downloaded distributions, possibly credentials/init scripts | Yes |
+| `GRADLE_HOME` | Installation directory of a Gradle distribution | No |
+| `<root>/.gradle` | Project-local history and Configuration Cache | No |
+| `<root>/build` | Compiled classes, test reports, JARs, and generated outputs | No |
+| `~/.m2/repository` | Maven local repository | No |
+| `GRADLE_RO_DEP_CACHE` | Shared read-only dependency cache snapshot | No; it is a separately configured secondary source |
 
-Nếu action cache `$HOME/.gradle` nhưng Gradle process lại sử dụng `GRADLE_USER_HOME=/tmp/work/.gradle`, bạn có thể thấy cache restore thành công trong logs mà Gradle vẫn tải lại dependencies. **Khớp chính xác đường dẫn được restore và đường dẫn Gradle đọc**.
+If the cache action caches `$HOME/.gradle` while the Gradle process uses `GRADLE_USER_HOME=/tmp/work/.gradle`, you might see cache restore succeed in logs while Gradle still re-downloads dependencies. **Match the restored path and the path Gradle reads exactly**.
 
-## 3. Những thư mục trong User Home
+## 3. Directories Inside User Home
 
-Cấu trúc tham khảo:
+Reference structure:
 
 ~~~text
 GRADLE_USER_HOME/
 ├── caches/
-│   ├── modules-2/          Downloaded modules/JAR/POM và metadata
+│   ├── modules-2/          Downloaded modules/JAR/POM and metadata
 │   ├── build-cache-1/      Local task-output Build Cache
 │   ├── <gradle-version>/   Kotlin DSL/scripts/generated Gradle JARs
-│   ├── transforms-N/       Artifact transforms (N là format)
-│   └── jars-N/             Instrumented JARs (N là format)
+│   ├── transforms-N/       Artifact transforms (N is format)
+│   └── jars-N/             Instrumented JARs (N is format)
 ├── wrapper/
 │   └── dists/              Gradle Wrapper distributions
-├── daemon/                 Daemon logs và runtime state
-├── jdks/                   Java toolchains được provision khi có
+├── daemon/                 Daemon logs and runtime state
+├── jdks/                   Provisioned Java toolchains if any
 ├── notifications/
-├── gradle.properties       Có thể chứa secret values
+├── gradle.properties       May contain secret values
 └── init.d/                 Initialization scripts
 ~~~
 
-Tên thư mục format caches thay đổi theo Gradle version. Không viết pipeline phụ thuộc tuyệt đối vào một con số của `transforms-N` hoặc `jars-N` nếu không kiểm tra Gradle Wrapper.
+Cache format directory names change across Gradle versions. Do not write pipelines that rigidly depend on a specific number in `transforms-N` or `jars-N` without checking the Gradle Wrapper.
 
-### 3.1. Phần nên cache
+### 3.1. What Should Be Cached
 
-- `caches/modules-2`: dependency artifact và metadata cache; thường là phần có tác động rõ nhất lên network downloads.
-- `wrapper/dists`: tránh tải lại Gradle distribution theo Wrapper.
-- Một số version-specific Kotlin DSL/script caches và artifact transforms: có thể lợi khi build nặng, nhưng cần đo dung lượng và tính portable.
-- `notifications` và selected Gradle state mà action chuyên dụng biết xử lý, theo version/provider hiện hành.
+- `caches/modules-2`: dependency artifact and metadata cache; typically has the clearest impact on network downloads.
+- `wrapper/dists`: avoids re-downloading the Gradle distribution via the Wrapper.
+- Certain version-specific Kotlin DSL/script caches and artifact transforms: can benefit heavy builds, but size and portability must be measured.
+- `notifications` and selected Gradle state that dedicated actions know how to handle, per the current version/provider.
 
-### 3.2. Phần không nên đưa vào cache chia sẻ
+### 3.2. What Should NOT Be Put into Shared Cache
 
-- `gradle.properties` khi có username/password/private repository tokens.
-- `init.d` chứa init scripts có thể thực thi code khi Gradle khởi chạy.
-- Signing keys, keystores, SSH keys hoặc environment files chứa secrets.
+- `gradle.properties` when it contains usernames/passwords/private repository tokens.
+- `init.d` containing init scripts that can execute code when Gradle starts.
+- Signing keys, keystores, SSH keys, or environment files containing secrets.
 - `daemon` logs, worker state, transient files, Gradle lock files.
-- Tất cả project `build/` như một phần không kiểm soát của User Home cache.
-- Toàn bộ `.gradle/configuration-cache` của project mà không có encryption/trust policy.
-- File tùy tiện dưới home mà plugin tự tạo nhưng không rõ provenance.
+- All project `build/` directories as an uncontrolled part of the User Home cache.
+- The entire project `.gradle/configuration-cache` without an encryption/trust policy.
+- Arbitrary files under home created by plugins with unclear provenance.
 
-**Không dùng “cache cả `~/.gradle`” làm mặc định**. Ưu tiên `gradle/actions/setup-gradle` hoặc selective directories qua action cache phù hợp.
+**Do not use "cache all of `~/.gradle`" as the default**. Prefer `gradle/actions/setup-gradle` or selective directories via an appropriate cache action.
 
-## 4. Các lớp cache trong một Gradle CI job
+## 4. Cache Layers in a Gradle CI Job
 
-| Cơ chế | Chức năng | Dấu hiệu |
+| Mechanism | Function | Signal |
 | --- | --- | --- |
-| Dependency Cache | Downloaded dependencies, metadata, artifact transforms | Ít Maven/JAR downloads hơn |
-| Gradle distribution cache | Wrapper distribution đã tải | Không phải download Gradle ZIP mỗi run |
-| Up-to-date checks | Local task inputs/outputs hợp lệ | `UP-TO-DATE` |
-| Build Cache | Khôi phục task outputs theo fingerprint/cache key | `FROM-CACHE` |
-| Configuration Cache | Reuse configured task graph/state | `Configuration cache entry reused` |
+| Dependency Cache | Downloaded dependencies, metadata, artifact transforms | Fewer Maven/JAR downloads |
+| Gradle distribution cache | Downloaded Wrapper distribution | No Gradle ZIP download on every run |
+| Up-to-date checks | Valid local task inputs/outputs | `UP-TO-DATE` |
+| Build Cache | Restores task outputs by fingerprint/cache key | `FROM-CACHE` |
+| Configuration Cache | Reuses configured task graph/state | `Configuration cache entry reused` |
 
-Phân biệt:
+Distinction:
 
 ~~~text
 Gradle User Home caching:
-  -> giúp không tải lại dependencies/distribution
+  -> avoids re-downloading dependencies/distribution
 
 Build Cache:
-  -> giúp không phải biên dịch hoặc tạo lại task outputs
+  -> avoids recompiling or regenerating task outputs
 
 Configuration Cache:
-  -> giúp không tính lại configuration task graph
+  -> avoids recomputing the configuration task graph
 
 Up-to-date:
-  -> giúp không thực thi task action khi outputs hiện có vẫn hợp lệ
+  -> avoids executing task actions when existing outputs remain valid
 ~~~
 
-Một CI job mới có cache User Home từ hôm trước nhưng **không** có `build/classes/java/main`, nên `compileJava` vẫn có thể chạy. Ngược lại, Build Cache remote có thể restore class outputs mà một private Maven dependency vẫn cần tải vì dependency cache thiếu. Đừng gộp các con số thành “cache hit” duy nhất.
+A new CI job may have yesterday's User Home cache yet **no** `build/classes/java/main`, so `compileJava` can still run. Conversely, a remote Build Cache may restore class outputs while a private Maven dependency still needs downloading because the dependency cache is missing. Do not lump all numbers into a single "cache hit".
 
-## 5. Cache key, cache scope và permissions
+## 5. Cache Key, Cache Scope, and Permissions
 
-Ba khái niệm độc lập:
+Three independent concepts:
 
-**Cache key**: chuỗi định danh archive/entry, do workflow/action tạo.
+**Cache key**: identifier string for an archive/entry, constructed by the workflow/action.
 
 ~~~text
 gradle-v2-linux-x64-jdk17-wrapperhash-lockhash
 ~~~
 
-**Cache scope**: repository, branch, PR merge ref, namespace, workflow hoặc protected environment do CI platform kiểm soát. Một job có key đúng vẫn có thể bị từ chối restore nếu ở scope không được phép.
+**Cache scope**: repository, branch, PR merge ref, namespace, workflow, or protected environment controlled by the CI platform. A job with the exact key can still be denied a restore if it is in a disallowed scope.
 
-**Permissions**: quyền đọc hoặc tạo/ghi/evict cache theo actor, event type và provider rules. Không mặc định `contents: read` của GitHub token là đủ để kiểm soát toàn bộ Cache API, vì cache service có policies và tokens riêng.
+**Permissions**: rights to read or create/write/evict cache entries based on actor, event type, and provider rules. Do not assume `contents: read` on a GitHub token is enough to govern the entire Cache API, because the cache service has its own policies and tokens.
 
 ~~~text
            Key match?
@@ -176,23 +176,23 @@ gradle-v2-linux-x64-jdk17-wrapperhash-lockhash
          Save archive
 ~~~
 
-Một key prefix `main-` **không phải permission boundary**. Cần ràng buộc writer bằng workflow/event, protected branches, secret access rules và cache provider permissions.
+A key prefix `main-` **is not a permission boundary**. Writers must be constrained via workflow/event, protected branches, secret access rules, and cache provider permissions.
 
-## 6. Thiết kế cache key có chủ đích
+## 6. Designing Purposeful Cache Keys
 
-Với manual caching, những yếu tố thường quan trọng:
+For manual caching, factors that commonly matter:
 
-1. **OS**: Linux, Windows, macOS có path/native artifact differences.
-2. **Architecture**: x64, arm64 đặc biệt với native dependencies/transform artifacts.
-3. **JDK vendor/major**: Temurin 17, Java 21 hoặc toolchain variants.
-4. **Gradle Wrapper**: file `gradle/wrapper/gradle-wrapper.properties`.
-5. **Dependency locks**: root/subproject `gradle.lockfile` khi có.
-6. **Version catalog**: `gradle/libs.versions.toml` nếu dùng.
-7. **Dependency verification metadata**: nếu changes ảnh hưởng policy/graph.
-8. **Cache schema prefix**: `gradle-v1`, `gradle-v2` để rotate chủ động.
-9. **Trust tier**: trusted base build và untrusted feature/PR entries khi cần isolate.
+1. **OS**: Linux, Windows, macOS have path/native artifact differences.
+2. **Architecture**: x64, arm64, especially for native dependencies/transform artifacts.
+3. **JDK vendor/major**: Temurin 17, Java 21, or toolchain variants.
+4. **Gradle Wrapper**: `gradle/wrapper/gradle-wrapper.properties` file.
+5. **Dependency locks**: root/subproject `gradle.lockfile` when present.
+6. **Version catalog**: `gradle/libs.versions.toml` if used.
+7. **Dependency verification metadata**: if changes affect policy/graph.
+8. **Cache schema prefix**: `gradle-v1`, `gradle-v2` for intentional rotation.
+9. **Trust tier**: separating trusted base builds and untrusted feature/PR entries when isolation is required.
 
-Ví dụ conceptual:
+Conceptual example:
 
 ~~~text
 gradle-v3-Linux-X64-temurin17-wrapperA-lockB
@@ -200,11 +200,11 @@ gradle-v3-Windows-X64-temurin17-wrapperA-lockB
 gradle-v3-Linux-ARM64-temurin21-wrapperA-lockB
 ~~~
 
-**Key quá chặt** có commit SHA mỗi run thường gây miss liên tục. **Key quá rộng** dùng chung OS/JDK/trust tiers có nguy cơ khôi phục cache không tương thích hoặc không an toàn.
+**Overly tight keys** containing a commit SHA on every run typically cause constant misses. **Overly broad keys** shared across OS/JDK/trust tiers risk restoring incompatible or unsafe caches.
 
-### 6.1. Restore-key prefix là chiến lược fallback
+### 6.1. Restore-Key Prefixes as a Fallback Strategy
 
-Ví dụ:
+Example:
 
 ~~~text
 Exact:
@@ -214,65 +214,65 @@ Fallback:
   gradle-v3-Linux-X64-temurin17-
 ~~~
 
-Khi exact key chưa tồn tại, action có thể tìm entry phù hợp prefix trong **scope được CI cho phép**. Gradle vẫn resolve missing dependencies. Không đặt fallback `gradle-` quá rộng nếu nó nối các OS/trust tiers khác nhau.
+When the exact key does not exist yet, the action can look for an entry matching the prefix within the **CI-allowed scope**. Gradle will still resolve missing dependencies. Do not set a fallback as broad as `gradle-` if it bridges different OS/trust tiers.
 
-### 6.2. Có cần hash mọi build.gradle.kts?
+### 6.2. Should Every `build.gradle.kts` Be Hashed?
 
-Không nhất thiết. Một thay đổi nhỏ ở task description không cần xóa toàn bộ downloaded JAR cache. Cache action chuyên dụng có eviction/Gradle internal metadata logic; manual key thường nên hash những dependency/Wrapper-related files. Khi dependency graph đổi, Gradle có thể tải artifacts thiếu vào home restore từ một fallback.
+Not necessarily. A minor change to a task description should not wipe out the entire downloaded JAR cache. Dedicated cache actions implement eviction/Gradle internal metadata logic; manual keys should generally hash dependency/Wrapper-related files. When the dependency graph changes, Gradle can download missing artifacts into the home restored from a fallback.
 
-### 6.3. Kết hợp architecture/version đúng mục đích
+### 6.3. Combining Architecture/Version Intentionally
 
-`wrapper/dists` có thể giống giữa JDK 17/21, nhưng nếu manual cache key tách JDK thì nhận trade-off giữa kích thước/logic đơn giản và hit rate. Với Gradle-specific action, tốt hơn dùng cơ chế caching nó đã triển khai thay vì tạo một key phức tạp phủ trùm toàn home.
+`wrapper/dists` may be identical between JDK 17/21, but if a manual cache key separates JDKs, you accept the trade-off between simplicity/size and hit rate. With a Gradle-specific action, it is better to use the caching mechanism it implements rather than crafting one complex key covering the entire home.
 
-## 7. Trust matrix cho branch và CI event
+## 7. Trust Matrix for Branches and CI Events
 
-| Loại job | Cache restore | Cache save | Secrets |
+| Job Type | Cache Restore | Cache Save | Secrets |
 | --- | --- | --- | --- |
-| Protected default branch `push` | Có từ trusted namespace | **Được phép** theo policy | Least privilege |
-| Trusted release | Chỉ cache đáng tin | Có thể read-only hoặc scope riêng | Release credentials có kiểm soát |
-| Feature branch | Đọc default-branch cache nếu scope cho phép | Thường read-only | Không có release secrets |
-| Pull request từ fork | Restore chỉ từ các scopes được phép, cân nhắc read-only | **Không được ghi trusted cache** | Không có production secrets |
-| `pull_request_target` có untrusted checkout | Nên cách ly/bypass cache | Không cho chạm trusted namespace | Không chạy PR code với privileged secrets |
-| Self-hosted multi-tenant runners | Theo từng tenant/job | Chỉ trusted writers | Không dùng chung credentials/home |
-| Cache warming job | Đọc/ghi thuộc trusted scope | Có | Quyền tối thiểu cần cho dependency source |
+| Protected default branch `push` | Yes, from trusted namespace | **Allowed** per policy | Least privilege |
+| Trusted release | Only trusted cache | Can be read-only or separate scope | Controlled release credentials |
+| Feature branch | Read default-branch cache if scope allows | Usually read-only | No release secrets |
+| Pull request from fork | Restore only from allowed scopes, consider read-only | **Must not write trusted cache** | No production secrets |
+| `pull_request_target` with untrusted checkout | Should isolate/bypass cache | Do not touch trusted namespace | Do not run PR code with privileged secrets |
+| Self-hosted multi-tenant runners | Per tenant/job | Only trusted writers | Do not share credentials/home |
+| Cache warming job | Read/write in trusted scope | Yes | Minimal permissions needed for dependency sources |
 
-**Đừng chạy Gradle code không tin cậy trong privileged workflow chỉ vì cần cache.** PR có thể sửa build scripts, plugin versions hoặc Wrapper URL: những nội dung này là executable code, không chỉ Java source an toàn.
+**Do not run untrusted Gradle code in a privileged workflow just because caching is needed.** A PR can modify build scripts, plugin versions, or the Wrapper URL: those contents are executable code, not just harmless Java source.
 
-### 7.1. Vì sao PR từ fork nguy hiểm?
+### 7.1. Why Are Fork PRs Dangerous?
 
-Untrusted PR có thể:
+An untrusted PR can:
 
-1. Sửa build script để tải một plugin độc hại.
-2. Chèn file vào shared Gradle cache nếu writer scope quá rộng.
-3. Đợi trusted release job restore archive.
-4. Khi Gradle nạp plugin/init scripts, mã độc có cơ hội đọc secrets hoặc thao túng artifacts.
+1. Modify a build script to download a malicious plugin.
+2. Inject files into a shared Gradle cache if the writer scope is too broad.
+3. Wait for a trusted release job to restore the archive.
+4. When Gradle loads plugins/init scripts, malicious code gains an opportunity to read secrets or tamper with artifacts.
 
-Đây là **cache poisoning**. Hạn chế quyền ghi và không share caches qua trust boundaries là tuyến phòng vệ đầu tiên.
+This is **cache poisoning**. Restricting write permissions and not sharing caches across trust boundaries is the first line of defense.
 
-### 7.2. GitHub Actions branch scopes
+### 7.2. GitHub Actions Branch Scopes
 
-GitHub Actions Cache còn có cơ chế scope theo branch/default branch/PR merge ref. Caches của `pull_request` có restrictions riêng và không đương nhiên cho phép overwrite default-branch entries. Một số low-trust triggers đến default-branch scope có write restrictions. Tuy nhiên policies có thể thay theo event/organization settings.
+GitHub Actions Cache also enforces scoping by branch/default branch/PR merge ref. `pull_request` caches have separate restrictions and cannot automatically overwrite default-branch entries. Some low-trust triggers have write restrictions relative to the default-branch scope. However, policies can vary by event/organization settings.
 
-Vẫn nên thiết kế `cache-read-only` tường minh trong workflow và kiểm tra các event như `workflow_run`, `issue_comment`, `pull_request_target` trước khi cho phép privileged secrets.
+It is still best to configure `cache-read-only` explicitly in workflows and inspect events like `workflow_run`, `issue_comment`, and `pull_request_target` before allowing privileged secrets.
 
-## 8. GitHub Actions: dùng setup-gradle làm cache owner
+## 8. GitHub Actions: Using `setup-gradle` as the Cache Owner
 
-Trên GitHub, hướng triển khai đơn giản thường là:
+On GitHub, the straightforward implementation is usually:
 
-1. `actions/checkout` lấy source.
-2. `actions/setup-java` chọn JDK nhưng không bật Gradle cache riêng.
-3. `gradle/actions/setup-gradle` quản lý User Home cache và Gradle diagnostics.
-4. Chạy Gradle Wrapper: `./gradlew test`.
+1. `actions/checkout` checks out source.
+2. `actions/setup-java` selects the JDK without enabling its own Gradle cache.
+3. `gradle/actions/setup-gradle` manages User Home caching and Gradle diagnostics.
+4. Run Gradle Wrapper: `./gradlew test`.
 
-Tài liệu hành động `setup-gradle@v6` hiện hành có `cache-provider`:
+Current `setup-gradle@v6` documentation provides `cache-provider`:
 
-- `basic`: open-source cache provider dựa trên GitHub Actions Cache.
-- `enhanced`: provider tối ưu với availability/cost model riêng.
-- `external`: báo action không restore/save User Home vì external cache system đã làm.
+- `basic`: open-source cache provider backed by GitHub Actions Cache.
+- `enhanced`: optimized provider with its own availability/cost model.
+- `external`: informs the action not to restore/save User Home because an external cache system already handles it.
 
-Ví dụ dùng `basic` để không phụ thuộc nhà cung cấp caching thương mại.
+The example uses `basic` to avoid depending on commercial caching providers.
 
-### 8.1. Workflow đầy đủ: .github/workflows/gradle-ci.yml
+### 8.1. Complete Workflow: `.github/workflows/gradle-ci.yml`
 
 ~~~yaml
 name: Gradle Java CI
@@ -311,19 +311,19 @@ jobs:
         run: ./gradlew test --no-daemon --console=plain
 ~~~
 
-**Điều kiện:** Repository có Wrapper JAR, Wrapper properties và `gradlew` executable; Gradle version hỗ trợ JDK được chọn. Thay `main` nếu default/protected branch thực tế có tên khác.
+**Prerequisites:** Repository contains the Wrapper JAR, Wrapper properties, and an executable `gradlew`; Gradle version supports the selected JDK. Replace `main` if the actual default/protected branch has a different name.
 
-Ý nghĩa bảo mật:
+Security implications:
 
-- Trusted `push` vào `main` có thể **ghi cache**; PR hoặc feature branch **chỉ đọc** theo access scope.
-- `permissions: contents: read` giảm quyền repo token, nhưng **không tự thay** CI cache write restrictions.
-- Job không được cấp signing/Maven publish secrets.
-- Gradle Wrapper pin Gradle version mà project yêu cầu, thay vì chọn bản Gradle tùy ý trên runner.
-- `--no-daemon` có thể thích hợp job ngắn, nhưng **không phải điều kiện của cache hit**.
+- Trusted `push` to `main` can **write cache**; PRs or feature branches are **read-only** within access scope.
+- `permissions: contents: read` reduces repo token permissions, but **does not automatically replace** CI cache write restrictions.
+- The job is not granted signing/Maven publish secrets.
+- Gradle Wrapper pins the Gradle version required by the project instead of picking an arbitrary Gradle on the runner.
+- `--no-daemon` can be suitable for short jobs, but **is not a condition for a cache hit**.
 
-### 8.2. Không tạo double caching
+### 8.2. Avoid Creating Double Caching
 
-Không thêm vào cùng job:
+Do not add to the same job:
 
 ~~~yaml
 - uses: actions/setup-java@v5
@@ -333,31 +333,31 @@ Không thêm vào cùng job:
     cache: gradle
 ~~~
 
-khi đã dùng `gradle/actions/setup-gradle`. Cũng không dùng một `actions/cache@v4` khác restore/save `$HOME/.gradle` trong cùng workflow job.
+when `gradle/actions/setup-gradle` is already used. Likewise, do not use another `actions/cache@v4` to restore/save `$HOME/.gradle` in the same workflow job.
 
-Nếu đã có external caching do tổ chức quản lý, dùng `cache-provider: external` (hoặc disable theo docs) để tránh hai cache owners tranh nhau cùng files.
+If an organization-managed external caching mechanism already exists, use `cache-provider: external` (or disable per docs) to avoid two cache owners competing over the same files.
 
-### 8.3. setup-gradle phát hiện pre-existing User Home
+### 8.3. `setup-gradle` Detects Pre-Existing User Home
 
-Nếu runner đã có `$GRADLE_USER_HOME/caches` trước khi setup-gradle restore, action có thể tránh overwrite và ghi thông báo cache disabled vì home đã có nội dung. Không bật `cache-overwrite-existing: true` một cách máy móc trên self-hosted runner: phải biết ai sở hữu cache và những credentials/init scripts nào đã ở đó.
+If a runner already has `$GRADLE_USER_HOME/caches` before `setup-gradle` restores, the action may avoid overwriting and log that caching is disabled because the home is non-empty. Do not mechanically enable `cache-overwrite-existing: true` on self-hosted runners: you must know who owns the cache and what credentials/init scripts might already be there.
 
-**Cách tốt hơn:** dùng ephemeral/private Gradle User Home cho job, không thực hiện cache restore chồng và chọn một owner rõ ràng.
+**Better approach:** use an ephemeral/private Gradle User Home per job, avoid overlapping cache restores, and pick one clear owner.
 
-### 8.4. Pin action versions
+### 8.4. Pin Action Versions
 
-Các major tags `@v6`/`@v5` trong bài cho dễ đọc. Với policy security cao, nên pin full reviewed commit SHA, theo dõi Dependabot updates và kiểm tra supply-chain provenance. Không tự tạo một SHA không được xác minh.
+Major tags `@v6`/`@v5` in the lesson improve readability. Under strict security policies, pin full reviewed commit SHAs, monitor Dependabot updates, and check supply-chain provenance. Do not invent an unverified SHA.
 
-## 9. Configuration Cache trong GitHub Actions và encryption key
+## 9. Configuration Cache in GitHub Actions and Encryption Keys
 
-Configuration Cache mặc định là **project-local**:
+Configuration Cache is **project-local** by default:
 
 ~~~text
 <project>/.gradle/configuration-cache/
 ~~~
 
-Không phải `$GRADLE_USER_HOME/caches/modules-2`. Tài liệu `setup-gradle` nêu việc save/restore Configuration Cache qua action cần cung cấp `cache-encryption-key`.
+Not `$GRADLE_USER_HOME/caches/modules-2`. `setup-gradle` documentation states that saving/restoring Configuration Cache via the action requires supplying `cache-encryption-key`.
 
-Trong cùng setup-gradle step, có thể bổ sung:
+In the same `setup-gradle` step, you can add:
 
 ~~~yaml
 - name: Configure Gradle caching
@@ -368,29 +368,29 @@ Trong cùng setup-gradle step, có thể bổ sung:
     cache-encryption-key: ${{ secrets.GRADLE_ENCRYPTION_KEY }}
 ~~~
 
-**Đây là step thay thế**, không phải step thứ hai thêm vào workflow để tạo double caching.
+**This is a replacement step**, not a second step added to the workflow creating double caching.
 
-Để tạo key một lần trên máy quản trị tin cậy:
+To generate a key once on a trusted admin machine:
 
 ~~~bash
 openssl rand -base64 16
 ~~~
 
-Lưu output thành GitHub Actions secret `GRADLE_ENCRYPTION_KEY`, **không in key trong CI logs**. Nếu fork PR không được cấp secret, action không thể save/restore encrypted Configuration Cache như trusted main job; điều đó bình thường. **Không cấp privileged secret cho PR chỉ để cải thiện cache hit rate.**
+Store the output as the GitHub Actions secret `GRADLE_ENCRYPTION_KEY`, and **do not print the key in CI logs**. If a fork PR is not granted the secret, the action cannot save/restore the encrypted Configuration Cache like the trusted `main` job; that is normal. **Do not grant privileged secrets to PRs just to improve cache hit rate.**
 
-### 9.1. Encryption không thay permissions
+### 9.1. Encryption Does Not Replace Permissions
 
-Một actor có cả cache bytes và encryption key có thể giải mã. Phải phân quyền cache storage, key và CI environment. Không upload project `.gradle/configuration-cache` vào public artifact store.
+An actor holding both the cache bytes and the encryption key can decrypt it. Access controls must protect the cache storage, the key, and the CI environment. Do not upload project `.gradle/configuration-cache` to a public artifact store.
 
-### 9.2. Configuration Cache không đồng nghĩa Build Cache
+### 9.2. Configuration Cache Is Not Build Cache
 
-`Configuration cache entry reused` nghĩa Gradle không cấu hình lại task graph tương ứng; `:compileJava FROM-CACHE` nghĩa task output được khôi phục từ Build Cache. Các cơ chế này có thể cùng xuất hiện nhưng không quyết định lẫn nhau.
+`Configuration cache entry reused` means Gradle skipped reconfiguring the corresponding task graph; `:compileJava FROM-CACHE` means the task output was restored from the Build Cache. These mechanisms can appear together but do not determine one another.
 
-## 10. Phương án thay thế: manual actions/cache với key tường minh
+## 10. Alternative: Manual `actions/cache` with Explicit Keys
 
-Khi cần custom keys/prefix/restore policy, có thể dùng `actions/cache/restore@v4` và `actions/cache/save@v4`. **Phương án này thay thế setup-gradle User Home caching, không dùng đồng thời.**
+When custom keys/prefixes/restore policies are needed, you can use `actions/cache/restore@v4` and `actions/cache/save@v4`. **This approach replaces `setup-gradle` User Home caching; do not use both concurrently.**
 
-### 10.1. Workflow manual cache hoàn chỉnh
+### 10.1. Complete Manual Cache Workflow
 
 ~~~yaml
 name: Gradle Manual Cache
@@ -441,73 +441,73 @@ jobs:
           key: gradle-v2-${{ runner.os }}-${{ runner.arch }}-jdk17-${{ hashFiles('gradle/wrapper/gradle-wrapper.properties', 'gradle/libs.versions.toml', 'gradle.lockfile') }}
 ~~~
 
-Điểm kỹ thuật:
+Technical points:
 
-- `GRADLE_USER_HOME` được đặt trong workspace, khớp cache path.
-- Chỉ cache dependency `modules-2` và Gradle distributions, không cache secrets, `init.d`, daemon hoặc toàn bộ project outputs.
-- Key phân tách OS, architecture và JDK 17, còn hash chứa Gradle Wrapper và relevant dependency configuration files.
-- `restore-keys` chỉ fallback trong cùng OS/arch/JDK prefix.
-- PR chỉ restore. Save step chỉ được gọi trên trusted `push main`.
-- GitHub Cache API vẫn thực thi branch/repository scope rules của nó.
-- Không dùng setup-java `cache: gradle`, setup-gradle cache hay một second cache owner trong job.
+- `GRADLE_USER_HOME` is placed inside the workspace, matching the cache paths.
+- Only dependency `modules-2` and Gradle distributions are cached—not secrets, `init.d`, daemon, or full project outputs.
+- The key separates OS, architecture, and JDK 17, while the hash covers the Gradle Wrapper and relevant dependency configuration files.
+- `restore-keys` falls back only within the same OS/arch/JDK prefix.
+- PRs only restore. The save step is invoked only on trusted `push main`.
+- GitHub Cache API still enforces its branch/repository scope rules.
+- Do not use `setup-java` `cache: gradle`, `setup-gradle` caching, or a second cache owner in the job.
 
-### 10.2. Khi repo có nhiều lockfiles
+### 10.2. When a Repo Has Multiple Lockfiles
 
-Ví dụ trên đọc root `gradle.lockfile` nếu có. Một multi-project build có thể có nhiều lockfiles/independent builds, nên cần mở rộng hash pattern theo file thực tế. Nếu file được nêu không tồn tại, `hashFiles` không băm file đó. Không dùng hash của toàn bộ Java sources như dependency cache key.
+The example above reads root `gradle.lockfile` if present. A multi-project build may have multiple lockfiles/independent builds, so expand the hash pattern to match actual files. If a listed file does not exist, `hashFiles` omits it from the hash. Do not hash all Java sources as the dependency cache key.
 
-### 10.3. Tại sao tách restore và save?
+### 10.3. Why Separate Restore and Save?
 
-Tách bước cho phép read-only jobs không có bất cứ save action nào. Trong một workflow sử dụng `actions/cache@v4` thống nhất, lưu ý action auto-save có thể không biểu đạt policy rõ bằng restore/save riêng. Khi exact key đã tồn tại, cache có thể immutable và save không tạo entry mới; không coi việc cache key already exists là build failure.
+Separating the steps ensures read-only jobs have no save action at all. In a workflow using unified `actions/cache@v4`, note that auto-save might not express policy as clearly as separate restore/save steps. When the exact key already exists, caches can be immutable and save skips creating a new entry; do not treat "cache key already exists" as a build failure.
 
-### 10.4. Restore fallback không bảo đảm offline build
+### 10.4. Fallback Restore Does Not Guarantee Offline Builds
 
-Một fallback entry có thể thiếu JUnit plugin, Maven module mới hoặc metadata repository đúng. Gradle vẫn phải resolve dependencies và tải những gì thiếu. Không dùng `--offline` như workaround mặc định khi restore partial cache.
+A fallback entry may lack a JUnit plugin, a new Maven module, or the right repository metadata. Gradle still has to resolve dependencies and download what is missing. Do not use `--offline` as a default workaround when restoring a partial cache.
 
-## 11. Gradle dependency cache và repository identity
+## 11. Gradle Dependency Cache and Repository Identity
 
-Dependency Cache không chỉ là JAR files; nó có:
+The Dependency Cache is not just JAR files; it contains:
 
-1. Content-addressed downloaded artifact store.
-2. Binary metadata store gồm module descriptors, resolved versions và repository origins.
+1. A content-addressed downloaded artifact store.
+2. A binary metadata store including module descriptors, resolved versions, and repository origins.
 
-Những điểm cần nhớ:
+Key points to remember:
 
-- Gradle ghi nhận repository identity (URL/type/layout). Cùng tọa độ Maven từ repositories khác nhau không tự được coi là cùng nguồn dữ liệu.
-- Artifact có thể được giữ theo checksum, không dựa đơn thuần vào filename.
-- Dynamic versions và changing/SNAPSHOT dependencies có metadata TTL.
-- `--refresh-dependencies` làm Gradle xem lại metadata, có thể dùng checksums/HEAD để tránh tải lại file giống hệt.
-- `--offline` chỉ dùng cache đã có; thiếu module sẽ fail.
-- Cache metadata format thay đổi theo Gradle release, cần Wrapper compatibility.
-- Nếu tự copy dependency cache, không copy `*.lock` hay `gc.properties`.
-- Dependency locks và verification metadata mới là những thành phần quan trọng cho reproducible build, không phải sự tồn tại của cache key.
+- Gradle records repository identity (URL/type/layout). The same Maven coordinates from different repositories are not automatically treated as the same data source.
+- Artifacts can be stored by checksum, not merely by filename.
+- Dynamic versions and changing/SNAPSHOT dependencies have metadata TTLs.
+- `--refresh-dependencies` makes Gradle recheck metadata, potentially using checksums/HEAD requests to avoid re-downloading identical files.
+- `--offline` only uses existing cached artifacts; missing modules will fail.
+- Cache metadata formats change across Gradle releases, requiring Wrapper compatibility.
+- If copying the dependency cache manually, do not copy `*.lock` or `gc.properties`.
+- Dependency locks and verification metadata—not the existence of a cache key—are what matter for reproducible builds.
 
-### 11.1. `--refresh-dependencies` không đồng nghĩa xóa mọi JAR
+### 11.1. `--refresh-dependencies` Does Not Mean Deleting Every JAR
 
 ~~~bash
 ./gradlew test --refresh-dependencies --console=plain
 ~~~
 
-Gradle sẽ kiểm tra lại resolution state, nhưng không buộc download lại mọi artifact nếu checksums/metadata cho biết file không đổi. Đừng thêm flag này vào mọi CI build vô điều kiện vì có thể tăng network requests không cần thiết.
+Gradle revalidates resolution state, but does not force re-downloading every artifact if checksums/metadata show the file is unchanged. Do not add this flag unconditionally to every CI build, as it increases unnecessary network requests.
 
-### 11.2. `--offline` là một chính sách riêng
+### 11.2. `--offline` Is a Separate Policy
 
 ~~~bash
 ./gradlew test --offline --console=plain
 ~~~
 
-Lệnh phù hợp khi cần air-gapped build hoặc verify prefetch coverage. Cache hit của CI archive **chưa đủ** chứng minh mọi dependency đều có sẵn để chạy offline.
+Suitable when an air-gapped build or prefetch coverage verification is needed. A CI archive cache hit **is not enough** to prove all dependencies are available to run offline.
 
-### 11.3. Repositories private
+### 11.3. Private Repositories
 
-Cache có thể chứa **private library JARs** dù không cache token. Với fork PR hoặc public CI artifact storage, chính nội dung JAR nội bộ cũng có thể là sensitive. Cân nhắc isolation: low-trust jobs không nên có quyền đọc cache chứa proprietary modules nếu không được phê duyệt.
+A cache can contain **private library JARs** even without caching tokens. For fork PRs or public CI artifact storage, internal JAR contents themselves can be sensitive. Consider isolation: low-trust jobs should not have read access to caches containing proprietary modules unless approved.
 
-## 12. Chia sẻ cache giữa container builds và file locking
+## 12. Sharing Caches Across Container Builds and File Locking
 
-Gradle dependency cache có file-based locking. Việc nhiều Gradle processes cùng truy cập writable metadata cache chỉ được hỗ trợ đúng khi chúng có thể giao tiếp nhau, điều thường không bảo đảm giữa containers độc lập hoặc network filesystem.
+Gradle's dependency cache uses file-based locking. Concurrent access to a writable metadata cache by multiple Gradle processes is only properly supported when they can communicate with each other, which is generally not guaranteed across independent containers or network filesystems.
 
-**Không mount cùng một writable `~/.gradle/caches/modules-2` vào nhiều concurrent containers rồi trông cậy hoàn toàn vào locks.**
+**Do not mount the same writable `~/.gradle/caches/modules-2` into multiple concurrent containers and rely solely on locks.**
 
-### 12.1. Per-job writable home
+### 12.1. Per-Job Writable Home
 
 ~~~text
 Container A: GRADLE_USER_HOME=/work/A/gradle-home (writable)
@@ -515,11 +515,11 @@ Container B: GRADLE_USER_HOME=/work/B/gradle-home (writable)
 Container C: GRADLE_USER_HOME=/work/C/gradle-home (writable)
 ~~~
 
-Mỗi job có state và permissions riêng.
+Each job has its own state and permissions.
 
-### 12.2. Trusted read-only dependency cache
+### 12.2. Trusted Read-Only Dependency Cache
 
-Gradle hỗ trợ `GRADLE_RO_DEP_CACHE` trỏ tới một read-only directory có `modules-2`:
+Gradle supports `GRADLE_RO_DEP_CACHE` pointing to a read-only directory containing `modules-2`:
 
 ~~~text
 /opt/trusted-gradle-deps/
@@ -536,61 +536,61 @@ Container B:
   GRADLE_USER_HOME=/work/B/gradle-home
 ~~~
 
-Các containers có thể đọc shared immutable snapshot; dependencies còn thiếu được tải vào writable per-job home. Đây không phải cách ghi vào một shared writable cache.
+Containers can read the shared immutable snapshot; missing dependencies are downloaded into the writable per-job home. This is not a way to write into a shared writable cache.
 
-**Điều kiện:** seed bằng trusted job, copy `modules-2` thành snapshot không bị writer chỉnh trong lúc readers sử dụng, bỏ `*.lock`/`gc.properties`, xác minh Gradle version compatibility. Feature này được mô tả là incubating trong Gradle docs hiện hành, nên kiểm tra Wrapper version.
+**Conditions:** seed via a trusted job, copy `modules-2` as a snapshot that is not modified by a writer while readers use it, exclude `*.lock`/`gc.properties`, and verify Gradle version compatibility. This feature is described as incubating in current Gradle docs, so check your Wrapper version.
 
-## 13. Quyền filesystem của Gradle User Home
+## 13. Filesystem Permissions of Gradle User Home
 
-Trên POSIX, Gradle Security docs khuyến nghị User Home owner-only và `gradle.properties` private:
+On POSIX, Gradle Security docs recommend making User Home owner-only and `gradle.properties` private:
 
 ~~~bash
 chmod 700 "$GRADLE_USER_HOME"
 chmod 600 "$GRADLE_USER_HOME/gradle.properties"
 ~~~
 
-Chạy `chmod 600` chỉ khi file tồn tại. Trên Windows dùng NTFS ACLs thay vì POSIX `chmod`.
+Run `chmod 600` only if the file exists. On Windows, use NTFS ACLs instead of POSIX `chmod`.
 
 Security checklist:
 
-- Không chia sẻ writable User Home giữa hai CI users/tenants khác trust.
-- Không cache `gradle.properties`, `init.d` hoặc signing keys.
-- Không cho PR code thực thi trong self-hosted runner có tokens của job trước.
-- Hạn chế permissions của S3/GCS/blob container dùng lưu cache.
-- Không cho low-trust actors xóa/ghi trusted cache entries.
-- Bảo vệ environment variables và repository credentials riêng từng job.
-- Trên reused runners, kiểm soát cleanup và ephemeral workspaces.
-- Đối chiếu cache provenance, who-wrote-it, scope và last update time.
+- Do not share a writable User Home between two CI users/tenants with different trust levels.
+- Do not cache `gradle.properties`, `init.d`, or signing keys.
+- Do not let PR code execute on a self-hosted runner holding tokens from a previous job.
+- Restrict permissions on S3/GCS/blob containers used for caching.
+- Do not allow low-trust actors to delete/write trusted cache entries.
+- Isolate environment variables and repository credentials per job.
+- On reused runners, enforce cleanup and ephemeral workspaces.
+- Audit cache provenance, who wrote it, scope, and last update time.
 
-### 13.1. `init.d` đặc biệt nguy hiểm
+### 13.1. `init.d` Is Especially Dangerous
 
-Gradle initialization scripts có thể được nạp và chạy trước project tasks. Nếu untrusted job ghi một script vào shared home mà release job restore, có nguy cơ thực thi code với privileged credentials. Đây là lý do nguy cơ cache poisoning **không thể giải quyết chỉ bằng cache key**.
+Gradle initialization scripts can load and execute before project tasks. If an untrusted job writes a script into a shared home that a release job later restores, code risks executing with privileged credentials. This is why **cache poisoning cannot be solved by cache keys alone**.
 
-### 13.2. Cache đọc cũng cần kiểm tra tin cậy
+### 13.2. Read-Only Caches Also Require Trust Verification
 
-Một PR chỉ read-only không bảo đảm downloaded executable artifacts an toàn nếu cache nó đọc đã bị poisoned bởi một actor khác. Kết hợp trusted writer, dependency verification và plugin/Wrapper integrity checks.
+A read-only PR does not guarantee downloaded executable artifacts are safe if the cache it reads was already poisoned by another actor. Combine trusted writers, dependency verification, and plugin/Wrapper integrity checks.
 
-## 14. Bảo vệ Gradle Wrapper và dependencies
+## 14. Protecting Gradle Wrapper and Dependencies
 
-Giữ các file quan trọng trong review:
+Keep critical files under review:
 
 ~~~text
 gradle/wrapper/gradle-wrapper.properties
 gradle/wrapper/gradle-wrapper.jar
 gradle/verification-metadata.xml
-gradle.lockfile (hoặc lockfiles ở subprojects)
+gradle.lockfile (or lockfiles in subprojects)
 gradle/libs.versions.toml
 ~~~
 
-Gradle Wrapper phải tải một distribution đáng tin. Nếu tổ chức kiểm soát hash distribution ZIP, dùng `distributionSha256Sum` với checksum thật, không điền một giá trị giả. Dependency Verification giúp đối chiếu checksums/signatures theo metadata policy; dependency locking giúp cố định dependency versions.
+Gradle Wrapper must download a trusted distribution. If your organization checks the distribution ZIP hash, use `distributionSha256Sum` with the real checksum, never a dummy value. Dependency Verification checks checksums/signatures against a metadata policy; dependency locking pins dependency versions.
 
-**Lưu ý:** Cache key phân loại entry; **checksum/signature** mới đánh giá binary identity/integrity theo nguồn tin cậy. Một cache hit không thay dependency verification.
+**Note:** Cache keys classify entries; **checksums/signatures** assess binary identity/integrity against a trusted source. A cache hit does not replace dependency verification.
 
-## 15. Bài lab Java 17 xác minh tính đúng đắn sau cache restore
+## 15. Java 17 Lab Verifying Correctness After Cache Restore
 
-Mục đích là chứng minh build tạo kết quả đúng khi User Home mới, User Home đã warm và CI cache được restore.
+The purpose is to prove the build produces the right result across a fresh User Home, a warm User Home, and a restored CI cache.
 
-Cấu trúc:
+Structure:
 
 ~~~text
 gradle-cache-ci-lab/
@@ -603,15 +603,15 @@ gradle-cache-ci-lab/
 └── gradle/wrapper/...
 ~~~
 
-Yêu cầu: JDK 17, Gradle Wrapper hợp lệ, Maven Central hoặc mirror được phép để tải JUnit trên cold run.
+Requirements: JDK 17, valid Gradle Wrapper, Maven Central or an allowed mirror to download JUnit on a cold run.
 
-### 15.1. settings.gradle.kts
+### 15.1. `settings.gradle.kts`
 
 ~~~kotlin
 rootProject.name = "gradle-cache-ci-lab"
 ~~~
 
-### 15.2. build.gradle.kts hoàn chỉnh
+### 15.2. Complete `build.gradle.kts`
 
 ~~~kotlin
 import org.gradle.api.tasks.compile.JavaCompile
@@ -650,9 +650,9 @@ application {
 }
 ~~~
 
-`application` tạo Java/Application conventions và Gradle `run` task. JUnit BOM version được pin cho reproducible example; nó không được tuyên bố là release mới nhất.
+`application` creates Java/Application conventions and the Gradle `run` task. The JUnit BOM version is pinned for a reproducible example; it is not claimed to be the latest release.
 
-### 15.3. src/main/java/demo/Greeting.java
+### 15.3. `src/main/java/demo/Greeting.java`
 
 ~~~java
 package demo;
@@ -671,7 +671,7 @@ public final class Greeting {
 }
 ~~~
 
-### 15.4. src/test/java/demo/GreetingTest.java
+### 15.4. `src/test/java/demo/GreetingTest.java`
 
 ~~~java
 package demo;
@@ -691,7 +691,7 @@ class GreetingTest {
 }
 ~~~
 
-### 15.5. Chạy bằng Gradle Wrapper
+### 15.5. Running via Gradle Wrapper
 
 Linux/macOS:
 
@@ -707,15 +707,15 @@ PowerShell:
 .\gradlew.bat test run --console=plain
 ~~~
 
-**Dòng chính xác do Java main in ra:**
+**Exact line printed by Java `main`:**
 
 ~~~text
 Xin chào từ Gradle CI!
 ~~~
 
-JUnit có một test method, expected pass. Những dòng `> Task ...`/`BUILD SUCCESSFUL` khác nhau theo Gradle version, caches và console settings. Task `run` có thể thực thi mỗi invocation do in console, trong khi compile/test tasks có thể `UP-TO-DATE`; không coi đó là User Home cache miss.
+JUnit has one test method, expected to pass. Lines like `> Task ...`/`BUILD SUCCESSFUL` vary by Gradle version, caches, and console settings. The `run` task may execute on every invocation because it prints to the console, whereas compile/test tasks may report `UP-TO-DATE`; do not mistake that for a User Home cache miss.
 
-### 15.6. Biên dịch/chạy Java 17 thuần
+### 15.6. Compiling/Running Pure Java 17
 
 ~~~bash
 mkdir -p out
@@ -732,11 +732,11 @@ javac -encoding UTF-8 --release 17 -d out src\main\java\demo\Greeting.java
 java -cp out demo.Greeting
 ~~~
 
-**Stdout** vẫn là `Xin chào từ Gradle CI!`. Lệnh `javac/java` nằm ngoài Gradle chỉ xác minh source/Java output, **không chứng minh cache User Home đã restore đúng**.
+**Stdout** remains `Xin chào từ Gradle CI!`. `javac`/`java` commands outside Gradle only verify source/Java output and **do not prove the User Home cache restored properly**.
 
-## 16. Lab cold vs warm dependency cache
+## 16. Lab: Cold vs Warm Dependency Cache
 
-### 16.1. Dùng home test riêng để không đụng dữ liệu cá nhân
+### 16.1. Using a Separate Test Home to Avoid Touching Personal Data
 
 Linux/macOS:
 
@@ -752,46 +752,46 @@ $env:GRADLE_USER_HOME = Join-Path (Get-Location) ".gradle-ci-lab"
 .\gradlew.bat test --console=plain
 ~~~
 
-Thêm `.gradle-ci-lab/` vào `.gitignore` nếu dùng dài hạn. Không commit cache hoặc secret files.
+Add `.gradle-ci-lab/` to `.gitignore` if kept long-term. Never commit cache or secret files.
 
-### 16.2. Quan sát cache directory
+### 16.2. Inspecting the Cache Directory
 
 ~~~bash
 du -sh "$GRADLE_USER_HOME/caches/modules-2"
 du -sh "$GRADLE_USER_HOME/wrapper/dists"
 ~~~
 
-Nếu directory chưa tồn tại, `du` có thể lỗi—đó là điều bình thường với cold home.
+If the directory does not exist yet, `du` may fail—that is normal with a cold home.
 
-### 16.3. Thực nghiệm
+### 16.3. Experiment
 
-1. Chạy build với cold User Home: Gradle có thể download distribution/JUnit/plugin artifacts.
-2. Cache `modules-2`/`wrapper/dists` theo workflow policy.
-3. Trong fresh runner/job cùng trust tier/OS/JDK, restore đúng key.
-4. Chạy cùng Wrapper và `./gradlew test run`.
-5. Quan sát action logs: cache hit/exact key/fallback/restored size.
-6. Quan sát Gradle downloads và build duration.
-7. Kiểm tra JUnit pass và Java stdout đúng.
-8. So với một cold runner tương tự để lượng hóa lợi ích.
+1. Run the build with a cold User Home: Gradle downloads distribution/JUnit/plugin artifacts.
+2. Cache `modules-2`/`wrapper/dists` per workflow policy.
+3. In a fresh runner/job with the same trust tier/OS/JDK, restore the right key.
+4. Run the same Wrapper and `./gradlew test run`.
+5. Observe action logs: cache hit/exact key/fallback/restored size.
+6. Observe Gradle downloads and build duration.
+7. Verify JUnit passes and Java stdout is exact.
+8. Compare with a similar cold runner to quantify the benefit.
 
-**Cẩn trọng khi benchmark:** Daemon/JIT warmup, Maven Central response time và Build Cache khác nhau cũng ảnh hưởng duration. Một cache archive 3 GB mất nhiều thời gian tải/giải nén có thể không hiệu quả hơn việc chỉ cache modules.
+**Benchmarking caution:** Daemon/JIT warmup, Maven Central response times, and a separate Build Cache also affect duration. A 3 GB cache archive that takes longer to download/extract may be less effective than caching only modules.
 
-### 16.4. Khi cache hit mà Gradle vẫn tải dependencies
+### 16.4. When Cache Hits Yet Gradle Still Downloads Dependencies
 
-- Archive chỉ chứa một phần artifacts.
-- Project thêm library/plugin version mới.
-- Metadata TTL của dynamic/changing dependency hết.
-- Repository URL/type/layout thay đổi.
-- CI Gradle User Home path khác path đã restore.
-- JDK/Gradle Wrapper không tương thích một phần cache format.
-- Restore theo fallback key, không có exact dependency set.
-- Gradle plugin portal cache khác Maven Central state.
+- The archive contains only part of the artifacts.
+- The project added a new library/plugin version.
+- The metadata TTL of a dynamic/changing dependency expired.
+- Repository URL/type/layout changed.
+- CI's `GRADLE_USER_HOME` path differs from the restored path.
+- JDK/Gradle Wrapper is partially incompatible with the cache format.
+- Restored via a fallback key without the exact dependency set.
+- Gradle plugin portal cache state differs from Maven Central state.
 
-Restore archive thành công **không** có nghĩa Gradle không cần network. Dùng `--info` khi cần, nhưng tránh log secrets.
+A successful archive restore **does not** mean Gradle needs zero network access. Use `--info` when needed, while avoiding logging secrets.
 
-## 17. GitLab CI: phân quyền bằng cache policy
+## 17. GitLab CI: Access Control via Cache Policy
 
-GitLab CI có `cache:key`, `cache:paths`, `cache:policy` cùng cache backend/runner permissions. Một ví dụ read-only cho untrusted branches:
+GitLab CI provides `cache:key`, `cache:paths`, and `cache:policy` alongside cache backend/runner permissions. A read-only example for untrusted branches:
 
 ~~~yaml
 image: eclipse-temurin:17-jdk
@@ -817,9 +817,9 @@ gradle-test:
     - ./gradlew test --no-daemon --console=plain
 ~~~
 
-**Ý nghĩa:** `policy: pull` chỉ restore, không upload. `prefix` dựa branch slug giúp tách caches nhưng cũng làm feature branch có thể không nhận common default-branch cache.
+**Meaning:** `policy: pull` only restores without uploading. A `prefix` based on branch slug isolates caches, though it also means feature branches may not receive a common default-branch cache.
 
-Một **trusted seed job** trên protected default branch có thể dùng cache block với:
+A **trusted seed job** on a protected default branch can use a cache block with:
 
 ~~~yaml
 cache:
@@ -833,17 +833,17 @@ cache:
   policy: pull-push
 ~~~
 
-Đây là fragment thay thế cho một **job được rules bảo đảm chỉ chạy trên trusted protected branch**. Không ghép hai cache blocks vào cùng job. Khi muốn PRs đọc seed cache, thiết kế GitLab `fallback_keys` và protected/non-protected cache separation có chủ đích; không giả định mọi MR có quyền đọc private/protected caches.
+This is an alternative fragment for a **job guaranteed by `rules` to run only on a trusted protected branch**. Do not combine both cache blocks in the same job. If PRs should read the seed cache, design GitLab `fallback_keys` and protected/non-protected cache separation intentionally; do not assume every MR has permission to read private/protected caches.
 
-### 17.1. GitLab runner backend cũng là security boundary
+### 17.1. GitLab Runner Backend Is Also a Security Boundary
 
-Dù YAML `policy: pull`, một runner dùng object storage bucket với credentials quá rộng có thể vẫn là rủi ro. Kiểm tra CI runner, object storage, protected branch rules và cache key collision. Không đưa release secrets vào job chạy mã fork.
+Even with YAML `policy: pull`, a runner using an object storage bucket with overly broad credentials can still be a risk. Audit the CI runner, object storage, protected branch rules, and cache key collisions. Never expose release secrets to jobs running fork code.
 
-## 18. Jenkins và self-hosted runners
+## 18. Jenkins and Self-Hosted Runners
 
-Jenkins caching phụ thuộc runner lifecycle, persistent volumes hoặc artifact-cache plugin; không có một `setup-gradle` action tiêu chuẩn giống GitHub.
+Jenkins caching depends on runner lifecycle, persistent volumes, or an artifact-cache plugin; there is no standard `setup-gradle` action like on GitHub.
 
-Một shell step trên Linux agent có thể dùng:
+A shell step on a Linux agent can use:
 
 ~~~bash
 export GRADLE_USER_HOME="$WORKSPACE/.gradle-ci"
@@ -851,40 +851,40 @@ export GRADLE_USER_HOME="$WORKSPACE/.gradle-ci"
 ./gradlew test --no-daemon --console=plain
 ~~~
 
-**Đoạn này chỉ cô lập User Home**, chưa tự làm cross-build caching. Một backend/volume riêng phải lưu selected dirs từ trusted jobs và restore đúng key/scope.
+**This snippet only isolates User Home**; it does not automatically provide cross-build caching. A separate backend/volume must store selected directories from trusted jobs and restore the matching key/scope.
 
-Yêu cầu cho Jenkins/self-hosted:
+Requirements for Jenkins/self-hosted:
 
-- Một writable Gradle User Home riêng theo job/tenant.
-- File permission owner-only, không giữ credentials từ job khác.
-- Không để PR chạy trên release runner có signing keys.
-- Không mount một shared writable cache vào concurrent containers.
-- Chọn trusted writer/readonly readers.
-- Có lifecycle cleanup và cache retention.
-- Secret injection qua credentials store; không save secrets vào archive.
+- A dedicated writable Gradle User Home per job/tenant.
+- Owner-only file permissions, retaining no credentials from other jobs.
+- Never run PRs on a release runner holding signing keys.
+- Never mount a shared writable cache across concurrent containers.
+- Designate trusted writers / read-only readers.
+- Have lifecycle cleanup and cache retention.
+- Inject secrets through a credentials store; never save secrets in archives.
 
-### 18.1. `stash/unstash` không tự tạo global cache
+### 18.1. `stash/unstash` Does Not Automatically Create a Global Cache
 
-Jenkins stash thường phục vụ truyền files giữa stages/nodes trong một pipeline, không phải cơ chế persist dependency cache qua mọi build/repo. Đừng giả định “đã stash” nghĩa cold runner tuần sau không tải lại Maven dependencies.
+Jenkins `stash` is typically for passing files between stages/nodes within one pipeline, not for persisting a dependency cache across all builds/repos. Do not assume "stashed" means next week's cold runner won't re-download Maven dependencies.
 
-## 19. Remote Build Cache là cấu hình riêng
+## 19. Remote Build Cache Is a Separate Configuration
 
-Nếu muốn tránh biên dịch lại Java trên fresh workers, dùng Gradle **Build Cache** cho task outputs. Một trusted remote Build Cache thường có policy:
+To avoid recompiling Java on fresh workers, use Gradle **Build Cache** for task outputs. A trusted remote Build Cache usually has a policy:
 
 ~~~text
 Trusted main:
   read + push validated task outputs
 
 Feature branch / PR:
-  read only, không push vào privileged namespace
+  read only, do not push to privileged namespace
 
 Release:
-  read trusted cache, hoặc bypass khi security policy yêu cầu
+  read trusted cache, or bypass when security policy requires
 ~~~
 
-Đây là **quyền riêng** so với Gradle User Home dependency cache. User Home cache giảm dependency downloads; Build Cache giảm task work. Không cho untrusted jobs có remote Build Cache push credentials, không cache task outputs chứa secrets.
+This is **a separate permission** from the Gradle User Home dependency cache. User Home cache reduces dependency downloads; Build Cache reduces task work. Do not give untrusted jobs remote Build Cache push credentials, and do not cache task outputs containing secrets.
 
-Mảnh `settings.gradle.kts` chỉ minh họa local Build Cache:
+A `settings.gradle.kts` fragment illustrating only local Build Cache:
 
 ~~~kotlin
 buildCache {
@@ -894,21 +894,21 @@ buildCache {
 }
 ~~~
 
-Nó **không** khai báo remote cache. Muốn remote cần `HttpBuildCache` backend, HTTPS URL, credentials và writer policy thật, không được giả mạo endpoint rồi tuyên bố runnable.
+It **does not** declare a remote cache. Remote caching requires an `HttpBuildCache` backend, HTTPS URL, credentials, and a real writer policy—never fabricate a dummy endpoint and claim it runnable.
 
-### 19.1. Tại sao cacheable task chưa chắc luôn an toàn?
+### 19.1. Why Isn't a Cacheable Task Always Safe?
 
-Một custom task có thể đọc environment/untracked file, tạo output phụ thuộc timestamp hoặc gọi remote mutating API. Nếu cache output không phản ánh semantic inputs, Build Cache hit có thể làm output sai. Task cacheability phải được đánh giá riêng, không suy ra từ việc dependency cache hit.
+A custom task might read environment/untracked files, produce timestamp-dependent outputs, or call a mutating remote API. If the cache output does not reflect semantic inputs, a Build Cache hit can yield wrong outputs. Task cacheability must be evaluated separately, not inferred from dependency cache hits.
 
-## 20. Configuration Cache trên CI là một lớp riêng
+## 20. Configuration Cache on CI Is a Separate Layer
 
-`<root>/.gradle/configuration-cache` lưu configured task graph/state, có thể có secret-bearing fields và phải đáp ứng requirements về serialization. User Home action caching không phải mặc nhiên tương đương Configuration Cache restore.
+`<root>/.gradle/configuration-cache` stores the configured task graph/state, may contain secret-bearing fields, and must satisfy serialization requirements. User Home action caching is not automatically equivalent to Configuration Cache restore.
 
-Khi `gradle/actions/setup-gradle` có `cache-encryption-key`, action có thể save/restore Configuration Cache theo mechanisms được hỗ trợ. Không tự archive project-local state vào public cache chỉ để tăng tốc.
+When `gradle/actions/setup-gradle` has `cache-encryption-key`, the action can save/restore Configuration Cache via supported mechanisms. Do not manually archive project-local state into a public cache just for speed.
 
-Nếu CI ephemeral không restore Configuration Cache, mỗi run có thể ghi `Configuration cache entry stored` nhưng **không có cross-job reuse**. Điều đó không có nghĩa dependency/User Home caching thất bại.
+If ephemeral CI does not restore the Configuration Cache, each run may print `Configuration cache entry stored` yet achieve **no cross-job reuse**. That does not mean dependency/User Home caching failed.
 
-## 21. Security: chống cache poisoning và rò rỉ credentials
+## 21. Security: Preventing Cache Poisoning and Credential Leaks
 
 Threat model:
 
@@ -933,24 +933,24 @@ Credential leak, artifact tampering, compromised release
 
 Defense-in-depth:
 
-1. PRs không được write trusted caches.
-2. Release workflows không restore caches thiếu provenance.
-3. Tránh `pull_request_target` checkout PR code rồi chạy Gradle với secrets.
-4. Không chia sẻ `gradle.properties`, `init.d`, signing keys, daemon logs.
-5. Pin/validate Gradle Wrapper, dependency verification và locks.
-6. HTTPS Maven/plugin repositories, giảm repository substitution/dependency confusion.
-7. Cache writer identities và branch scopes được audit.
-8. CI tokens least privilege, secrets chỉ cấp vào trusted jobs.
-9. Self-hosted runners tách tenant/home/container isolation.
-10. Không coi cached binary là được xác thực chỉ vì key trùng.
-11. Đánh giá private artifacts trong cache có được phép lộ cho fork PR không.
-12. Khi có incident, rotate cache namespace/key và revoke/rotate secrets liên quan.
+1. PRs must not write trusted caches.
+2. Release workflows must not restore caches lacking provenance.
+3. Avoid `pull_request_target` checking out PR code and running Gradle with secrets.
+4. Do not share `gradle.properties`, `init.d`, signing keys, or daemon logs.
+5. Pin/validate Gradle Wrapper, dependency verification, and locks.
+6. Use HTTPS Maven/plugin repositories to reduce repository substitution/dependency confusion.
+7. Audit cache writer identities and branch scopes.
+8. Keep CI tokens least-privilege, supplying secrets only to trusted jobs.
+9. Isolate tenants/homes/containers on self-hosted runners.
+10. Do not treat a cached binary as verified merely because the key matched.
+11. Assess whether private artifacts in cache could be exposed to fork PRs.
+12. On an incident, rotate the cache namespace/key and revoke/rotate related secrets.
 
-**Read-only là điều kiện cần, không phải điều kiện đủ**: nếu cache nguồn đã bị poisoned, quyền đọc có thể vẫn mang mã độc vào build.
+**Read-only is necessary, not sufficient**: if the source cache is already poisoned, read access can still bring malicious code into the build.
 
-## 22. Cache retention, cleanup và quota
+## 22. Cache Retention, Cleanup, and Quota
 
-Gradle định kỳ cleanup những artifacts/version-specific caches không được dùng; CI cache action cũng có cleanup. Trong `setup-gradle@v6`, các modes chính gồm:
+Gradle periodically cleans up unused artifacts/version-specific caches; CI cache actions also perform cleanup. In `setup-gradle@v6`, the main modes include:
 
 ~~~yaml
 with:
@@ -958,80 +958,80 @@ with:
   cache-cleanup: on-success
 ~~~
 
-Đây là **fragment cấu hình của setup-gradle step**, không phải workflow tự chạy. Các giá trị:
+This is a **configuration fragment of the `setup-gradle` step**, not a standalone runnable workflow. Values:
 
-- `on-success`: cố dọn stale entries trước save nếu Gradle builds trong job thành công.
-- `always`: thử cleanup ngay cả khi build fail.
-- `never`: không thực hiện cleanup do action.
+- `on-success`: attempts to clean stale entries before saving if Gradle builds in the job succeeded.
+- `always`: attempts cleanup even if the build failed.
+- `never`: performs no action-driven cleanup.
 
-Khi action caching disabled/read-only, cleanup behavior khác với writable cache mode. Kiểm tra docs version-specific trước khi điều chỉnh.
+When action caching is disabled/read-only, cleanup behavior differs from writable cache mode. Check version-specific docs before tuning.
 
-Đo:
+Measure:
 
 - Cache restore/download duration.
 - Cache upload duration.
 - Archive size (modules vs transforms).
-- Gradle distribution/JUnit download count.
-- CI storage quota và eviction frequency.
-- Build duration và task outcomes tách riêng.
-- Hit exact key, fallback key hay miss.
+- Gradle distribution/JUnit download counts.
+- CI storage quota and eviction frequency.
+- Build duration and task outcomes separately.
+- Exact key hit, fallback key hit, or miss.
 - Cache-writing job/actor/trust tier.
 
-Một archive lớn không luôn nhanh hơn việc tải vài JAR qua Maven mirror nhanh. Giữ một cache owner và chỉ những dirs có ROI rõ.
+A huge archive is not always faster than downloading a few JARs over a fast Maven mirror. Keep a single cache owner and only directories with clear ROI.
 
-### 22.1. Key rotation
+### 22.1. Key Rotation
 
-Tăng prefix `gradle-v2` lên `gradle-v3` khi:
+Increment the prefix from `gradle-v2` to `gradle-v3` when:
 
-- Thay cache schema/contents.
-- Nâng Gradle/JDK lớn làm cache cũ kém tương thích.
-- Có corruption/security incident.
-- Cần tách trust tier hoặc backend.
-- Muốn loại bỏ cache cũ khỏi restore fallback.
+- Changing cache schema/contents.
+- Major Gradle/JDK upgrades make older caches poorly compatible.
+- A corruption/security incident occurs.
+- Separating trust tiers or backends.
+- Excluding old caches from restore fallback.
 
-Không tăng version prefix ở mọi commit nếu mục tiêu là tái sử dụng.
+Do not bump the version prefix on every commit when reuse is the goal.
 
-## 23. CI troubleshooting
+## 23. CI Troubleshooting
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách kiểm tra |
+| Symptom | Common Cause | How to Check |
 | --- | --- | --- |
-| Restore cache hit nhưng Gradle download JAR | Entry partial, repo identity/TTL, dependency mới | Action logs + Gradle `--info` |
-| Cache luôn miss | Key đổi, branch scope, path mismatch | Key/restore logs, GRADLE_USER_HOME |
-| PR không thấy cache main | GitHub scopes hoặc event access restrictions | Đọc CI cache access docs |
-| PR có quyền ghi trusted cache | Policy lỗi | Bật read-only, protected writer jobs |
-| Fork PR không reuse Configuration Cache | Không có encryption secret | Expected; không leak key |
-| Self-hosted setup-gradle disabled cache | Pre-existing User Home | Chỉ một owner, isolate runner |
-| Cache action reports key already exists | Immutable entry | Không cần overwrite; rotate có chủ đích |
-| `--offline` fail sau restore | Thiếu dependencies | Prefetch đúng module hoặc resolve online |
-| `--refresh-dependencies` vẫn dùng JAR cũ | Hash/metadata giống | Expected; không đồng nghĩa redownload |
-| Build vẫn chậm khi cache hit | Compile/test tasks chạy trong fresh workspace | Tách Build Cache và Dependency Cache |
-| Cache archive quá lớn | Transforms/outputs không phù hợp | Selective caching, cleanup/metrics |
-| Gradle file locks lỗi ở Docker | Shared writable dependency cache | Writable per-job home, RO snapshot |
-| Different Java/Gradle cache incompatibility | Key không tách platform/version | OS/arch/JDK/Wrapper partition |
-| Private artifacts lộ qua cache | Scope overly permissive | Tenant/trust isolation, cache content review |
-| Secrets trong cache files | Cache toàn User Home | Không cache gradle.properties/init.d/keys |
-| Build Cache remote bị poisoned | Untrusted push quyền | Read-only PR, trusted writer identities |
-| JUnit test fail dù cache restore hit | Build correctness issue riêng | Xem test reports, dependency graph |
-| `UP-TO-DATE` nhưng cache action miss | Project outputs đã có từ workspace | Task snapshot không phải User Home cache |
-| Action provider defaults bất ngờ | setup-gradle v6 uses different provider | Chọn `cache-provider` tường minh |
-| CI logs thiếu cache diagnostics | Cache action disabled/scope issue | Inspect action summary/permissions |
+| Cache restore hits yet Gradle downloads JARs | Partial entry, repo identity/TTL, new dependency | Action logs + Gradle `--info` |
+| Cache always misses | Key changed, branch scope, path mismatch | Key/restore logs, `GRADLE_USER_HOME` |
+| PR does not see `main` cache | GitHub scopes or event access restrictions | Read CI cache access docs |
+| PR has write access to trusted cache | Misconfigured policy | Enable read-only, protected writer jobs |
+| Fork PR does not reuse Configuration Cache | Missing encryption secret | Expected; do not leak key |
+| Self-hosted `setup-gradle` disables cache | Pre-existing User Home | Single owner only, isolate runner |
+| Cache action reports key already exists | Immutable entry | No overwrite needed; rotate intentionally |
+| `--offline` fails after restore | Missing dependencies | Prefetch exact modules or resolve online |
+| `--refresh-dependencies` still uses old JAR | Matching hash/metadata | Expected; does not force re-download |
+| Build still slow on cache hit | Compile/test tasks run in fresh workspace | Separate Build Cache and Dependency Cache |
+| Cache archive too large | Unsuitable transforms/outputs cached | Selective caching, cleanup/metrics |
+| Gradle file lock errors in Docker | Shared writable dependency cache | Per-job writable home, RO snapshot |
+| Different Java/Gradle cache incompatibility | Key does not separate platform/version | Partition by OS/arch/JDK/Wrapper |
+| Private artifacts leaked via cache | Overly permissive scope | Tenant/trust isolation, cache content review |
+| Secrets inside cache files | Cached entire User Home | Exclude `gradle.properties`/`init.d`/keys |
+| Remote Build Cache poisoned | Weak untrusted push permissions | Read-only PRs, trusted writer identities |
+| JUnit test fails despite cache restore hit | Separate build correctness issue | Inspect test reports, dependency graph |
+| `UP-TO-DATE` yet cache action missed | Project outputs already present in workspace | Task snapshot is not User Home cache |
+| Unexpected action provider defaults | `setup-gradle` v6 uses a different provider | Explicitly choose `cache-provider` |
+| CI logs lack cache diagnostics | Cache action disabled/scope issue | Inspect action summary/permissions |
 
-### 23.1. Quy trình xử lý một cache miss
+### 23.1. Procedure for Handling a Cache Miss
 
-1. Action đã restore cache hay chưa? Exact/fallback/miss?
-2. Job có quyền đọc scope ấy không?
-3. `GRADLE_USER_HOME` của Gradle đúng path restored không?
-4. Archive có `modules-2` và Wrapper artifacts cần thiết không?
-5. Maven/plugin repository identity có thay đổi không?
-6. Có JDK/Gradle Wrapper upgrade/metadata TTL/lock update không?
-7. Network downloads là artifacts mới hay cùng artifacts cũ?
-8. Java/JUnit tests và outputs có đúng không?
-9. Restore/upload thời gian có thật sự cải thiện build không?
-10. Có security evidence để trust cache writer không?
+1. Did the action restore a cache? Exact/fallback/miss?
+2. Does the job have permission to read that scope?
+3. Does Gradle's `GRADLE_USER_HOME` match the restored path?
+4. Does the archive contain `modules-2` and required Wrapper artifacts?
+5. Did Maven/plugin repository identity change?
+6. Was there a JDK/Gradle Wrapper upgrade/metadata TTL/lock update?
+7. Are network downloads new artifacts or the same old artifacts?
+8. Are Java/JUnit tests and outputs correct?
+9. Do restore/upload times actually improve the build?
+10. Is there security evidence to trust the cache writer?
 
-**Không xóa bừa `~/.gradle`** của shared runner khi chỉ có cache miss; việc đó có thể xóa credentials và gây hậu quả cho jobs khác. Trước khi can thiệp, phải xác định home owner và phạm vi.
+**Do not blindly delete `~/.gradle`** on a shared runner upon a simple cache miss; doing so can wipe credentials and disrupt other jobs. Before intervening, identify the home owner and scope.
 
-## 24. Quy trình kiểm tra trên CI theo trust boundary
+## 24. CI Verification Flow Across Trust Boundaries
 
 ~~~text
 Trusted default branch push
@@ -1071,131 +1071,131 @@ Run Gradle tests in isolated runner
 Never write trusted cache
 ~~~
 
-Một cache service outage **không nên** thay đổi build output nếu artifact repositories đáng tin còn sẵn. Cache miss trước hết là performance issue; luôn kiểm tra cả timing và correctness.
+A cache service outage **should not** alter build output as long as trusted artifact repositories remain available. A cache miss is primarily a performance issue; always verify both timing and correctness.
 
-### 24.1. Release job có thể cần bypass cache
+### 24.1. Release Jobs May Need to Bypass Cache
 
-Nếu provenance của cached bytes không thể xác nhận, release/signer job nên dùng trusted verified dependency sources và không restore untrusted caches. Hiệu năng không ưu tiên hơn software supply-chain integrity.
+If the provenance of cached bytes cannot be confirmed, a release/signing job should use trusted verified dependency sources and avoid restoring untrusted caches. Performance never takes priority over software supply-chain integrity.
 
-## 25. Bài tập tự kiểm tra và đáp án
+## 25. Self-Check Exercises and Answers
 
-**Câu 1.** `GRADLE_USER_HOME` và project `.gradle` có giống nhau không?
+**Q1.** Are `GRADLE_USER_HOME` and project `.gradle` the same?
 
-**Đáp án:** Không. User Home giữ caches/global state, còn project `.gradle` giữ local task history và Configuration Cache của build.
+**Answer:** No. User Home holds global caches/state, while project `.gradle` holds local task history and the build's Configuration Cache.
 
-**Câu 2.** Vì sao không cache nguyên `~/.gradle`?
+**Q2.** Why should you not cache the entire `~/.gradle`?
 
-**Đáp án:** Có thể bao gồm credentials, init scripts, logs, locks và dữ liệu không portable.
+**Answer:** It can include credentials, init scripts, logs, locks, and non-portable data.
 
-**Câu 3.** Cache key có thay CI access scope không?
+**Q3.** Does a cache key replace CI access scope?
 
-**Đáp án:** Không. Key và branch/repository scope là hai cơ chế khác; quyền restore/save do CI platform kiểm soát.
+**Answer:** No. Keys and branch/repository scope are two separate mechanisms; restore/save permissions are enforced by the CI platform.
 
-**Câu 4.** PR từ fork có nên save cache mà release job sẽ restore?
+**Q4.** Should a PR from a fork save a cache that a release job will restore?
 
-**Đáp án:** Không. Tách trust tiers, cho read-only nếu phù hợp và không cấp secrets.
+**Answer:** No. Separate trust tiers, use read-only where appropriate, and do not grant secrets.
 
-**Câu 5.** Trong GitHub Actions setup-gradle@v6, `cache-provider: basic` khác `enhanced` thế nào?
+**Q5.** In GitHub Actions `setup-gradle@v6`, how does `cache-provider: basic` differ from `enhanced`?
 
-**Đáp án:** Basic là cache provider open-source dựa trên GitHub Actions Cache; enhanced là provider khác với khả năng/availability/cost riêng.
+**Answer:** Basic is an open-source cache provider built on GitHub Actions Cache; enhanced is a different provider with its own capabilities/availability/cost model.
 
-**Câu 6.** Khi dùng setup-gradle, có bật `actions/setup-java cache: gradle` cùng lúc không?
+**Q6.** When using `setup-gradle`, should `actions/setup-java cache: gradle` be enabled simultaneously?
 
-**Đáp án:** Không, tránh hai cache owners cho cùng User Home.
+**Answer:** No, avoid having two cache owners for the same User Home.
 
-**Câu 7.** `cache-read-only: true` có cấm restore không?
+**Q7.** Does `cache-read-only: true` forbid restoring?
 
-**Đáp án:** Không; nó cấm save qua action đó, còn restore vẫn tùy scope.
+**Answer:** No; it forbids saving via that action, while restoring still depends on scope.
 
-**Câu 8.** Vì sao fork PR có thể không cache Configuration Cache?
+**Q8.** Why might a fork PR not cache Configuration Cache?
 
-**Đáp án:** Không được cung cấp `GRADLE_ENCRYPTION_KEY`, nên action không save/restore encrypted entry như trusted workflow.
+**Answer:** It is not supplied `GRADLE_ENCRYPTION_KEY`, so the action cannot save/restore encrypted entries like a trusted workflow.
 
-**Câu 9.** Có nên mount cùng writable modules-2 cache vào nhiều Docker containers không?
+**Q9.** Should the same writable `modules-2` cache be mounted into multiple Docker containers?
 
-**Đáp án:** Không nên. Dùng per-job writable home và trusted read-only dependency snapshot nếu cần.
+**Answer:** No. Use per-job writable homes and a trusted read-only dependency snapshot if needed.
 
-**Câu 10.** `GRADLE_RO_DEP_CACHE` có thay `GRADLE_USER_HOME` không?
+**Q10.** Does `GRADLE_RO_DEP_CACHE` replace `GRADLE_USER_HOME`?
 
-**Đáp án:** Không; nó là read-only dependency source phụ.
+**Answer:** No; it is a secondary read-only dependency source.
 
-**Câu 11.** `--refresh-dependencies` có chắc tải lại mọi JAR không?
+**Q11.** Does `--refresh-dependencies` definitely re-download every JAR?
 
-**Đáp án:** Không; Gradle có thể tái dùng file nếu checksums/metadata chứng minh không đổi.
+**Answer:** No; Gradle can reuse files if checksums/metadata show they have not changed.
 
-**Câu 12.** Cache restore hit có chứng minh CI sẽ chạy offline không?
+**Q12.** Does a cache restore hit prove CI will run offline?
 
-**Đáp án:** Không; cache có thể thiếu một dependency hoặc plugin artifact.
+**Answer:** No; the cache may be missing a dependency or plugin artifact.
 
-**Câu 13.** `compileJava` chạy lại dù User Home cache hit là lỗi?
+**Q13.** Is `compileJava` running again despite a User Home cache hit an error?
 
-**Đáp án:** Không. Fresh workspace có thể thiếu outputs, cần compile.
+**Answer:** No. A fresh workspace may lack outputs and need to compile.
 
-**Câu 14.** Read-only cache có bảo vệ tuyệt đối khỏi cache poisoning không?
+**Q14.** Does a read-only cache completely protect against cache poisoning?
 
-**Đáp án:** Không. Nó ngăn job ghi; nếu cache nguồn đã chứa malicious bytes, job vẫn có thể đọc phải.
+**Answer:** No. It prevents the job from writing; if the source cache already contains malicious bytes, the job can still read them.
 
-**Câu 15.** File permission nào phù hợp trên POSIX?
+**Q15.** What file permissions are appropriate on POSIX?
 
-**Đáp án:** `chmod 700` cho User Home và `chmod 600` cho `gradle.properties` nếu chứa secrets.
+**Answer:** `chmod 700` for User Home and `chmod 600` for `gradle.properties` if it contains secrets.
 
-**Câu 16.** Java 17 lab in gì?
+**Q16.** What does the Java 17 lab print?
 
-**Đáp án:** Chính xác `Xin chào từ Gradle CI!`.
+**Answer:** Exactly `Xin chào từ Gradle CI!`.
 
-**Câu 17.** `actions/cache/save@v4` được chạy khi nào trong workflow mẫu?
+**Q17.** When does `actions/cache/save@v4` run in the sample workflow?
 
-**Đáp án:** Chỉ khi event là trusted `push` vào `refs/heads/main`, theo điều kiện của step.
+**Answer:** Only when the event is a trusted `push` to `refs/heads/main`, per the step condition.
 
-**Câu 18.** Vì sao GitLab `cache:policy: pull` phù hợp PR?
+**Q18.** Why is GitLab `cache:policy: pull` suitable for PRs?
 
-**Đáp án:** Nó chỉ restore cache, không upload vào cache store.
+**Answer:** It only restores the cache and does not upload to the cache store.
 
-**Câu 19.** Một archive có chứa private artifacts nhưng không có token thì đã an toàn để share public chưa?
+**Q19.** If an archive contains private artifacts without tokens, is it safe to share publicly?
 
-**Đáp án:** Chưa. Nội dung artifact có thể là tài sản nhạy cảm.
+**Answer:** No. Artifact contents themselves can be sensitive assets.
 
-**Câu 20.** Vì sao CI nên đo cache archive download time?
+**Q20.** Why should CI measure cache archive download time?
 
-**Đáp án:** Archive quá lớn có thể mất thời gian hơn những dependencies cần tải.
+**Answer:** An overly large archive can take more time than downloading the needed dependencies.
 
-**Câu 21.** Một cache key có full commit SHA làm gì với hit rate?
+**Q21.** What does a cache key containing the full commit SHA do to hit rate?
 
-**Đáp án:** Dễ miss mỗi commit nếu không có restore prefix fallback.
+**Answer:** It easily misses on every commit unless a restore prefix fallback exists.
 
-**Câu 22.** Khi nào nên rotate cache schema prefix?
+**Q22.** When should the cache schema prefix be rotated?
 
-**Đáp án:** Khi đổi Gradle/JDK, cache contents, trust policy hoặc xử lý corruption/security incident.
+**Answer:** When upgrading Gradle/JDK, changing cache contents or trust policy, or handling a corruption/security incident.
 
-## 26. Checklist triển khai thực tế
+## 26. Practical Implementation Checklist
 
-1. Pin Gradle Wrapper/JDK và xác minh nguồn JAR/ZIP.
-2. Xác định `GRADLE_USER_HOME` thực tế của CI process.
-3. Chỉ cache directories cần thiết, bắt đầu với `modules-2` và Wrapper distributions.
-4. Không cache User Home `gradle.properties`, `init.d`, signing keys hoặc daemon logs.
-5. Chọn đúng một cache owner cho mỗi job.
-6. Với GitHub, ưu tiên setup-gradle, chọn provider có chủ đích.
-7. Tách OS/arch/JDK/Wrapper/dependency lock state trong manual cache key.
-8. Không dùng restore fallback xuyên platform/trust tiers.
-9. Có một hoặc ít trusted writers; PRs là read-only.
-10. Không cấp production secrets cho untrusted Gradle build.
-11. Không chạy untrusted checkout bằng privileged `pull_request_target`.
-12. Tách private artifacts/secret scopes khỏi public/fork access.
-13. Có independent writable home theo container/tenant.
-14. Nếu cần shared dependencies, seed trusted read-only snapshot.
-15. Không copy `*.lock` hoặc `gc.properties` khi tự phát tán dependency cache.
-16. Dùng dependency locking/verification/HTTPS repositories theo policy.
-17. Không mặc định cache project Configuration Cache như User Home.
-18. Cung cấp encryption key qua secret store khi cache Configuration Cache trên CI.
-19. Quản lý remote Build Cache read/write riêng nếu sử dụng.
-20. Kiểm tra action logs và Gradle `--info` khi cần.
-21. Chạy Java/JUnit tests để xác minh correctness độc lập cache hit.
-22. Benchmark cold/warm cùng JDK/Wrapper/network conditions.
-23. Dọn cache/đo quota và rotate prefix có kiểm soát.
-24. Xem cache là supply-chain input cần trust provenance.
-25. Giữ một uncached/verified build path để phục vụ điều tra và release audit.
+1. Pin Gradle Wrapper/JDK and verify JAR/ZIP origins.
+2. Identify the actual `GRADLE_USER_HOME` of the CI process.
+3. Cache only necessary directories, starting with `modules-2` and Wrapper distributions.
+4. Never cache User Home `gradle.properties`, `init.d`, signing keys, or daemon logs.
+5. Choose exactly one cache owner per job.
+6. On GitHub, prefer `setup-gradle` and pick the provider intentionally.
+7. Partition OS/arch/JDK/Wrapper/dependency lock state in manual cache keys.
+8. Never use restore fallbacks across platforms/trust tiers.
+9. Have one or a few trusted writers; keep PRs read-only.
+10. Never grant production secrets to untrusted Gradle builds.
+11. Never run untrusted checkouts via privileged `pull_request_target`.
+12. Separate private artifacts/secret scopes from public/fork access.
+13. Provide an independent writable home per container/tenant.
+14. If shared dependencies are needed, seed a trusted read-only snapshot.
+15. Do not copy `*.lock` or `gc.properties` when distributing a dependency cache manually.
+16. Use dependency locking/verification/HTTPS repositories per policy.
+17. Do not cache project Configuration Cache as User Home by default.
+18. Supply an encryption key via a secret store when caching Configuration Cache on CI.
+19. Manage remote Build Cache read/write separately if used.
+20. Inspect action logs and Gradle `--info` when needed.
+21. Run Java/JUnit tests to verify correctness independently of cache hits.
+22. Benchmark cold/warm under identical JDK/Wrapper/network conditions.
+23. Clean up caches/measure quotas and rotate prefixes in a controlled way.
+24. Treat caches as supply-chain inputs requiring trusted provenance.
+25. Keep an uncached/verified build path for investigations and release audits.
 
-## 27. Sơ đồ tổng kết
+## 27. Summary Diagram
 
 ~~~text
                   CI workflow
@@ -1223,8 +1223,8 @@ Nếu provenance của cached bytes không thể xác nhận, release/signer job
                       |
                  Dependency cache
                       |
-                      +----> Build Cache (task outputs, riêng)
-                      +----> Configuration Cache (task graph, riêng)
+                      +----> Build Cache (task outputs, separate)
+                      +----> Configuration Cache (task graph, separate)
                       +----> Up-to-date checks (project outputs)
                       |
                       v
@@ -1241,12 +1241,12 @@ Nếu provenance của cached bytes không thể xác nhận, release/signer job
              Save selected     No trusted cache write
              cache safely
 
-Key không phải permission.
-Read-only không thay checksum verification.
-Cache hit không thay test correctness.
+Key is not a permission.
+Read-only does not replace checksum verification.
+Cache hit does not replace test correctness.
 ~~~
 
-## 28. Tài liệu chính thức
+## 28. Official Documentation
 
 1. Gradle — Gradle-managed Directories and Caches: https://docs.gradle.org/current/userguide/directory_layout.html
 2. Gradle — Dependency Caching: https://docs.gradle.org/current/userguide/dependency_caching.html
@@ -1267,6 +1267,6 @@ Cache hit không thay test correctness.
 17. GitHub Actions — Workflow syntax and permissions: https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax
 18. GitLab CI — Caching: https://docs.gitlab.com/ci/caching/
 
-**Phiên bản và phạm vi:** Các nguồn `/current/` phản ánh Gradle hiện hành, không phải mọi Gradle Wrapper cũ. Ví dụ GitHub dùng `gradle/actions/setup-gradle@v6` với `cache-provider: basic` theo tài liệu gần đây; CI action versions và GitLab runner permissions có thể thay đổi. Khi triển khai thật, phải kiểm tra Gradle Wrapper/JDK và action/provider versions đang dùng, không sao chép cache policy mà chưa xác minh branch protection và quyền truy cập.
+**Versions and Scope:** `/current/` sources reflect current Gradle, not every legacy Gradle Wrapper. For example, the GitHub setup uses `gradle/actions/setup-gradle@v6` with `cache-provider: basic` per recent documentation; CI action versions and GitLab runner permissions may change. In real deployments, verify your active Gradle Wrapper/JDK and action/provider versions, and never copy a cache policy without verifying branch protection and access permissions.
 
-**Kết luận:** Một Gradle CI cache đúng không chỉ giúp tải ít hơn. Nó có **key vừa đủ ổn định, phạm vi trùng trust boundary, quyền ghi dành cho trusted jobs, private User Home cho từng worker, artifact verification, selective files, cleanup và kết quả test đúng**. Tốc độ chỉ có ý nghĩa khi không đánh đổi khả năng tái hiện hoặc an toàn chuỗi cung ứng.
+**Conclusion:** A proper Gradle CI cache does more than just download less. It has **a sufficiently stable key, a scope aligned with the trust boundary, write permissions restricted to trusted jobs, a private User Home per worker, artifact verification, selective files, cleanup, and verified test results**. Speed only has value when it does not sacrifice reproducibility or supply-chain security.

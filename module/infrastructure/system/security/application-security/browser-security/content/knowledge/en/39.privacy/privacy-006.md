@@ -1,369 +1,369 @@
-# Browser fingerprinting: nhận diện trình duyệt qua các tín hiệu kỹ thuật
+# Browser fingerprinting: identifying browsers via technical signals
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Giải thích browser fingerprinting và phân biệt nó với cookie, session và đăng nhập.
-2. Phân biệt fingerprinting thụ động với fingerprinting chủ động.
-3. Nhận diện các nhóm tín hiệu như HTTP headers, user agent, màn hình, ngôn ngữ, font, canvas, WebGL, audio và đặc điểm thiết bị.
-4. Giải thích entropy, uniqueness, stability và linkability của một fingerprint.
-5. Hiểu vì sao fingerprint thường mang tính xác suất và có thể thay đổi theo thời gian.
-6. Đánh giá rủi ro theo dõi xuyên site, ghép nối dữ liệu và phân loại nhầm người dùng.
-7. Hiểu giới hạn của private browsing, xóa cookie, VPN và đổi IP.
-8. Áp dụng các biện pháp giảm fingerprinting ở browser và trong thiết kế ứng dụng.
-9. Cân bằng mục tiêu chống gian lận với quyền riêng tư, tính minh bạch và giảm thu thập dữ liệu.
-10. Kiểm tra các bề mặt fingerprinting bằng DevTools và quy trình audit có kiểm soát.
+1. Explain browser fingerprinting and distinguish it from cookies, sessions, and authentication.
+2. Distinguish passive fingerprinting from active fingerprinting.
+3. Identify signal groups such as HTTP headers, user agent, screen, language, fonts, canvas, WebGL, audio, and device characteristics.
+4. Explain entropy, uniqueness, stability, and linkability of a fingerprint.
+5. Understand why fingerprints are typically probabilistic and can change over time.
+6. Evaluate risks of cross-site tracking, data linkage, and misclassifying users.
+7. Understand the limitations of private browsing, clearing cookies, VPNs, and changing IPs.
+8. Apply fingerprinting-reduction measures in browsers and application design.
+9. Balance fraud-prevention goals with privacy, transparency, and data minimization.
+10. Inspect fingerprinting surfaces using DevTools and controlled audit procedures.
 
-> **Bối cảnh:** Module Browser Security phân tích ranh giới bảo mật giữa trình duyệt, origin, cookie và ứng dụng web để hiểu Same-Origin Policy, CORS và các cơ chế cách ly; đồng thời thực hành phòng vệ XSS, CSRF, clickjacking bằng CSP, Trusted Types và security headers. Fingerprinting liên quan đến quyền riêng tư vì một website có thể kết hợp nhiều tín hiệu từ browser, thiết bị và mạng để nhận diện hoặc liên kết hoạt động của một trình duyệt, kể cả khi cookie bị xóa.
+> **Context:** The Browser Security module analyzes security boundaries between the browser, origin, cookie, and web application to understand the Same-Origin Policy, CORS, and isolation mechanisms, while practicing XSS, CSRF, and clickjacking defenses using CSP, Trusted Types, and security headers. Fingerprinting relates to privacy because a website can combine multiple signals from the browser, device, and network to identify or link a browser's activity, even when cookies are cleared.
 
-## 1. Browser fingerprinting là gì?
+## 1. What is browser fingerprinting?
 
-Browser fingerprinting là kỹ thuật thu thập và kết hợp các đặc điểm mà browser hoặc thiết bị để lộ để tạo ra một tập tín hiệu nhận diện. Tập tín hiệu đó có thể giúp một website hoặc hệ thống phân tích suy đoán một trình duyệt có giống lần truy cập trước hay không.
+Browser fingerprinting is a technique that collects and combines characteristics exposed by a browser or device to construct a set of identifying signals. That signal set can help a website or analytics system infer whether a browser matches a previous visit.
 
-Các tín hiệu có thể gồm:
+Signals may include:
 
-- User-Agent hoặc User-Agent Client Hints.
-- Ngôn ngữ, locale và timezone.
-- Kích thước màn hình, viewport, độ sâu màu và pixel ratio.
-- Hệ điều hành, kiến trúc CPU và số logical processors mà browser công khai.
-- Khả năng hỗ trợ API, codec và feature của browser.
-- Font, canvas rendering và WebGL behavior.
-- Audio processing và một số khác biệt trong rendering.
-- Đặc điểm mạng hoặc IP mà server quan sát được.
+- `User-Agent` or User-Agent Client Hints.
+- Language, locale, and timezone.
+- Screen dimensions, viewport, color depth, and pixel ratio.
+- Operating system, CPU architecture, and exposed logical processor count.
+- Supported browser APIs, codecs, and features.
+- Fonts, canvas rendering, and WebGL behavior.
+- Audio processing and rendering differences.
+- Network or IP characteristics observed by the server.
 
-Không có một trường đơn lẻ nào nhất thiết xác định duy nhất một người. Giá trị fingerprint đến từ việc kết hợp nhiều tín hiệu, so sánh chúng với dữ liệu đã quan sát và đánh giá khả năng hai lần truy cập thuộc cùng một browser.
+No single field necessarily identifies an individual uniquely. A fingerprint's value comes from combining multiple signals, comparing them with previously observed data, and estimating the likelihood that two visits belong to the same browser.
 
-### Fingerprint không phải cookie
+### A fingerprint is not a cookie
 
-Cookie là dữ liệu browser lưu và gửi theo domain, path, expiry, SameSite và các quy tắc cookie. Fingerprint được suy ra từ các tín hiệu browser/device/network; nó có thể được tính lại mà không cần một cookie định danh.
+Cookies are data stored and sent by the browser according to domain, path, expiry, `SameSite`, and cookie rules. A fingerprint is derived from browser/device/network signals; it can be recomputed without storing an identifying cookie.
 
-| Cơ chế | Cách nhận diện | Có thể mất khi xóa cookie? |
+| Mechanism | How identification works | Lost when clearing cookies? |
 | --- | --- | --- |
-| Session cookie | Giá trị session do server cấp | Thường có thể mất nếu cookie đó bị xóa hoặc hết hạn |
-| Persistent cookie | Identifier được lưu trong browser | Có thể mất khi xóa cookie/site data |
-| Local storage identifier | Giá trị do ứng dụng lưu theo origin | Có thể mất khi xóa site data |
-| Browser fingerprint | Kết hợp tín hiệu browser, thiết bị và mạng | Không nhất thiết; tín hiệu có thể vẫn còn |
+| Session cookie | Server-issued session value | Usually lost if that cookie is cleared or expires |
+| Persistent cookie | Identifier stored in the browser | Can be lost when clearing cookies/site data |
+| Local storage identifier | Application-stored value per origin | Can be lost when clearing site data |
+| Browser fingerprint | Combination of browser, device, and network signals | Not necessarily; signals may remain observable |
 
-Xóa cookie có thể loại bỏ một số identifier trực tiếp nhưng không bảo đảm browser trở nên không thể liên kết.
+Clearing cookies can remove direct identifiers, yet does not guarantee the browser becomes unlinkable.
 
-### Fingerprint không phải xác thực
+### A fingerprint is not authentication
 
-Fingerprint không phải password, session token hoặc bằng chứng mật mã về danh tính. Nhiều người có thể có fingerprint tương tự; cùng một người cũng có thể tạo ra fingerprint khác khi đổi browser, thiết bị, màn hình, mạng hoặc cài đặt privacy.
+A fingerprint is not a password, session token, or cryptographic proof of identity. Many users can share similar fingerprints; the same user can also produce different fingerprints when switching browsers, devices, monitors, networks, or privacy settings.
 
-Không dùng fingerprint làm yếu tố xác thực duy nhất, không dùng nó để thay MFA và không coi fingerprint match là bằng chứng chắc chắn người dùng là chủ tài khoản.
+Never use a fingerprint as the sole authentication factor, never use it to replace MFA, and do not treat a fingerprint match as conclusive proof that the user is the account owner.
 
-## 2. Fingerprinting thụ động và chủ động
+## 2. Passive and active fingerprinting
 
 ### Passive fingerprinting
 
-Passive fingerprinting sử dụng thông tin server nhận được trong quá trình kết nối bình thường, không cần trang chạy thêm nhiều API để dò thiết bị.
+Passive fingerprinting uses information the server receives during normal connection establishment without needing the page to invoke extra APIs to probe the device.
 
-Ví dụ:
+Examples:
 
-- IP address và thông tin mạng do server quan sát.
-- HTTP request headers như Accept-Language.
-- User-Agent hoặc Client Hints nếu browser gửi.
-- TLS handshake characteristics ở tầng hạ tầng.
-- Một số metadata của request hoặc giao thức.
+- IP address and network details observed by the server.
+- HTTP request headers such as `Accept-Language`.
+- `User-Agent` or Client Hints if sent by the browser.
+- TLS handshake characteristics at the infrastructure layer.
+- Certain request or protocol metadata.
 
-Passive fingerprinting có thể diễn ra ở reverse proxy, CDN, load balancer hoặc server trước khi JavaScript của trang chạy.
+Passive fingerprinting can occur at a reverse proxy, CDN, load balancer, or server before page JavaScript runs.
 
 ### Active fingerprinting
 
-Active fingerprinting chủ động gọi API hoặc thực hiện thao tác rendering để quan sát khác biệt:
+Active fingerprinting proactively invokes APIs or performs rendering operations to observe differences:
 
-- Đọc navigator.language, navigator.languages hoặc screen dimensions.
-- Kiểm tra sự tồn tại và hành vi của browser APIs.
-- Vẽ canvas rồi quan sát pixel output.
-- Khởi tạo WebGL và truy vấn khả năng rendering.
-- Dùng Web Audio API để quan sát khác biệt xử lý âm thanh.
-- Kiểm tra font hoặc cách browser render text.
-- Đọc các đặc điểm thiết bị mà browser cho phép truy cập.
+- Reading `navigator.language`, `navigator.languages`, or screen dimensions.
+- Probing the existence and behavior of browser APIs.
+- Drawing on a canvas and inspecting pixel output.
+- Initializing WebGL and querying rendering capabilities.
+- Using the Web Audio API to observe audio processing differences.
+- Checking fonts or how the browser renders text.
+- Reading device characteristics exposed by the browser.
 
-Một trang có thể kết hợp nhiều phép đo nhỏ thành một vector đặc trưng. API được gọi và giá trị trả về phụ thuộc browser, phiên bản, quyền, policy và chế độ privacy.
+A page can combine many small measurements into a feature vector. Which APIs are callable and what values they return depend on browser, version, permissions, policies, and privacy mode.
 
-### Kết hợp passive và active
+### Combining passive and active signals
 
-Server có thể kết hợp IP/header với dữ liệu JavaScript gửi lên. Nếu nhiều bên cùng thu thập hoặc chia sẻ dữ liệu, khả năng liên kết hoạt động giữa các website có thể tăng lên.
+Servers can combine IP/headers with data sent up by JavaScript. When multiple parties collect or share data, the ability to correlate activity across websites increases.
 
-Không nên giả định fingerprinting chỉ xảy ra ở JavaScript. Một số tín hiệu xuất hiện ở tầng HTTP/TLS hoặc được thu thập từ SDK và script bên thứ ba.
+Do not assume fingerprinting happens only in JavaScript. Some signals appear at the HTTP/TLS layer or are collected by third-party SDKs and scripts.
 
-## 3. Các tín hiệu browser thường bị kết hợp
+## 3. Browser signals commonly combined
 
-### User-Agent và Client Hints
+### User-Agent and Client Hints
 
-User-Agent từng cung cấp nhiều chi tiết về browser, engine, hệ điều hành và thiết bị. Các browser hiện đại có thể giảm độ chi tiết hoặc chuẩn hóa một số thành phần để hạn chế passive fingerprinting.
+Traditional `User-Agent` strings exposed extensive browser, engine, OS, and device details. Modern browsers may reduce granularity or standardize certain components to limit passive fingerprinting.
 
-User-Agent Client Hints cung cấp một số thông tin theo cơ chế có kiểm soát hơn, có thể gồm browser brand, platform hoặc thông tin thiết bị bổ sung khi được yêu cầu và browser cho phép.
+User-Agent Client Hints provide select information through a more controlled mechanism, potentially including browser brand, platform, or extra device info when requested and permitted by the browser.
 
-Ứng dụng nên:
+Applications should:
 
-- Chỉ yêu cầu Client Hints thật sự cần cho chức năng.
-- Không thu thập thông tin model/version chi tiết để nhận diện nếu không có mục đích hợp lệ.
-- Không dựa vào User-Agent để quyết định quyền truy cập hoặc xác thực.
-- Dùng feature detection thay cho suy luận browser identity khi kiểm tra khả năng API.
+- Request only Client Hints genuinely needed for functionality.
+- Avoid collecting detailed model/version strings for identification without a valid purpose.
+- Never rely on `User-Agent` for access-control or authentication decisions.
+- Use feature detection instead of inferring browser identity when checking API support.
 
-### Ngôn ngữ, locale và timezone
+### Language, locale, and timezone
 
-Các giá trị như navigator.language, navigator.languages, Intl locale và timezone có thể góp phần phân biệt môi trường.
+Values such as `navigator.language`, `navigator.languages`, `Intl` locale, and timezone can help distinguish environments.
 
-Một giá trị riêng lẻ thường không duy nhất. Nhưng kết hợp nhiều ngôn ngữ, timezone và định dạng có thể làm tập tín hiệu hẹp hơn.
+A single value is rarely unique. Yet combining multiple languages, timezone, and formatting settings can narrow down the signal set.
 
-Ứng dụng chỉ nên dùng locale/timezone cho mục đích chức năng như định dạng ngày giờ hoặc ngôn ngữ giao diện. Không thu thập danh sách locale dài để tạo identifier.
+Applications should use locale/timezone strictly for functional purposes such as date formatting or UI language. Do not collect long locale lists to build identifiers.
 
-### Screen và viewport
+### Screen and viewport
 
-Các thuộc tính như screen.width, screen.height, devicePixelRatio, innerWidth, innerHeight và colorDepth có thể phản ánh cấu hình màn hình.
+Properties such as `screen.width`, `screen.height`, `devicePixelRatio`, `innerWidth`, `innerHeight`, and `colorDepth` can reflect display configuration.
 
-Các giá trị thay đổi khi:
+These values change when:
 
-- Người dùng đổi màn hình.
-- Browser thay đổi zoom hoặc cửa sổ.
-- Thiết bị chuyển giữa chế độ portrait và landscape.
-- Hệ điều hành thay đổi scaling.
+- The user switches monitors.
+- Browser zoom or window size changes.
+- The device rotates between portrait and landscape.
+- The OS changes display scaling.
 
-Một số browser có thể làm tròn hoặc giảm độ chính xác để hạn chế fingerprinting. Vì vậy, các giá trị này không ổn định tuyệt đối.
+Some browsers round or reduce precision to limit fingerprinting. Therefore, these values are not strictly stable.
 
 ### Hardware hints
 
-Các thuộc tính như navigator.hardwareConcurrency hoặc navigator.deviceMemory có thể cung cấp gợi ý về tài nguyên thiết bị. Browser có thể giảm độ chính xác, giới hạn hoặc không hỗ trợ các thuộc tính này.
+Properties like `navigator.hardwareConcurrency` or `navigator.deviceMemory` can hint at device resources. Browsers may reduce precision, cap values, or omit support for these properties.
 
-Không dùng chúng để suy ra chính xác model máy, hiệu năng thật hoặc danh tính người dùng. Nếu cần tối ưu hiệu năng, đo khả năng thực tế của tác vụ và cho phép người dùng điều chỉnh.
+Do not use them to deduce exact hardware models, true performance, or user identity. If performance tuning is needed, measure actual task throughput and let users adjust settings.
 
-### Font và rendering
+### Fonts and rendering
 
-Font được cài trên hệ điều hành và cách browser rasterize chữ có thể tạo ra khác biệt. Tuy nhiên, browser có thể giới hạn font enumeration hoặc chuẩn hóa rendering.
+OS-installed fonts and how the browser rasterizes text can create differences. However, browsers may restrict font enumeration or standardize rendering.
 
-Không cần quét danh sách font cài đặt của người dùng cho một website thông thường. Hãy dùng web font hoặc font stack phù hợp với giao diện.
+A typical website has no need to scan a user's installed fonts. Use web fonts or standard CSS font stacks suited to the UI.
 
-## 4. Canvas, WebGL và Audio fingerprinting
+## 4. Canvas, WebGL, and Audio fingerprinting
 
 ### Canvas fingerprinting
 
-Canvas fingerprinting thường vẽ một nội dung gồm text, shape, gradient hoặc hình ảnh rồi đọc pixel output. Kết quả có thể khác nhau theo:
+Canvas fingerprinting typically draws text, shapes, gradients, or images and reads back the pixel output. Results can vary by:
 
-- Browser và rendering engine.
-- Hệ điều hành.
-- GPU và driver.
-- Font và cách rasterize.
-- Color management và scaling.
+- Browser and rendering engine.
+- Operating system.
+- GPU and driver.
+- Fonts and rasterization pipeline.
+- Color management and scaling.
 
-Một phép đo canvas không phải định danh ổn định tuyệt đối. Cập nhật driver, browser hoặc font có thể làm output thay đổi.
+A canvas measurement is not an immutable identifier. Driver, browser, or font updates can alter the output.
 
-Website không cần đọc pixel canvas chỉ để hiển thị hình ảnh hoặc biểu đồ. Chỉ dùng readback khi chức năng thật sự cần, chẳng hạn xử lý ảnh trong editor.
+Websites do not need pixel readback merely to display graphics or charts. Only read pixels back when functionality genuinely requires it, such as image editing.
 
 ### WebGL fingerprinting
 
-WebGL cung cấp khả năng render đồ họa tăng tốc. Khác biệt về GPU, driver, shader compiler và browser implementation có thể tạo ra kết quả rendering khác nhau.
+WebGL provides hardware-accelerated graphics rendering. Differences across GPUs, drivers, shader compilers, and browser implementations can yield distinct rendering outputs.
 
-Một số thông tin renderer có thể bị browser ẩn, chuẩn hóa hoặc giới hạn. Việc truy vấn renderer details không được hỗ trợ giống nhau trên mọi browser.
+Certain renderer details may be masked, standardized, or restricted by browsers. Querying renderer details is not uniformly supported across browsers.
 
-Nếu ứng dụng cần WebGL để render, chỉ dùng capability cần thiết cho đồ họa. Không thu thập renderer string hoặc kết quả benchmark để tạo identifier nếu không có lý do rõ ràng.
+If an application needs WebGL for rendering, query only the capabilities needed for graphics. Do not collect renderer strings or benchmark outputs to build identifiers without clear justification.
 
 ### Audio fingerprinting
 
-Web Audio API có thể tạo hoặc xử lý tín hiệu âm thanh. Khác biệt trong floating-point processing, audio pipeline và thiết bị có thể làm kết quả đo khác nhau.
+The Web Audio API can synthesize or process audio signals. Differences in floating-point arithmetic, audio pipelines, and hardware can alter measurement outputs.
 
-Không khởi tạo audio graph chỉ để nhận diện browser. Nếu ứng dụng xử lý âm thanh, giới hạn việc đo và chỉ dùng dữ liệu phục vụ tính năng mà người dùng yêu cầu.
+Do not spin up an audio graph solely to identify browsers. If an application processes audio, minimize measurements and use data strictly for the user-requested feature.
 
-### Fingerprinting không đồng nghĩa với quyền camera/microphone
+### Fingerprinting does not grant camera/microphone permission
 
-Fingerprinting có thể dùng thông tin khả năng API hoặc metadata mà browser công khai; nó không mặc nhiên được quyền thu âm hoặc bật camera. getUserMedia vẫn chịu secure context, Permissions Policy và quyền người dùng.
+Fingerprinting can use exposed API capabilities or metadata; it does not automatically gain permission to record audio or enable the camera. `getUserMedia` remains subject to secure context, Permissions Policy, and user consent.
 
-Tuy nhiên, việc liệt kê thiết bị, đọc device labels hoặc truy cập media khi được cấp quyền có thể làm tăng lượng thông tin lộ ra. Chỉ yêu cầu permission khi chức năng cần.
+Nevertheless, enumerating devices, reading device labels, or accessing media once permitted can expose additional information. Request permissions only when features require them.
 
-## 5. Entropy, uniqueness và độ ổn định
+## 5. Entropy, uniqueness, and stability
 
-### Entropy là gì?
+### What is entropy?
 
-Entropy mô tả mức độ bất định của một biến. Với một tập tín hiệu, entropy có thể dùng để ước lượng lượng thông tin mà tập đó cung cấp về môi trường browser.
+Entropy describes the uncertainty of a variable. For a signal set, entropy can estimate how much information that set reveals about the browser environment.
 
-Công thức Shannon:
+Shannon formula:
 
     H(X) = -Σ p(x) log2 p(x)
 
-Nếu một tín hiệu có nhiều giá trị phổ biến gần như nhau, entropy có thể cao hơn một tín hiệu mà gần như mọi browser đều có cùng giá trị.
+If a signal has many roughly equally common values, its entropy can be higher than a signal where nearly every browser shares the same value.
 
-Ví dụ minh họa:
+Illustrative examples:
 
-- Một giá trị phổ biến như ngôn ngữ English có thể phân biệt ít browser trong một tập lớn.
-- Một tổ hợp hiếm gồm browser version, timezone, viewport và khả năng đồ họa có thể hẹp tập ứng viên hơn.
+- A common value such as English language distinguishes very few browsers in a large population.
+- A rare combination of browser version, timezone, viewport, and graphics capabilities narrows the candidate set much further.
 
-Không cộng entropy từng thuộc tính một cách máy móc. Các tín hiệu thường tương quan: browser version liên quan engine, hệ điều hành liên quan font, viewport liên quan độ phân giải và scaling.
+Do not mechanically add the entropy of individual attributes. Signals are frequently correlated: browser version correlates with engine, OS correlates with fonts, viewport correlates with resolution and scaling.
 
-### Uniqueness không đồng nghĩa stability
+### Uniqueness does not imply stability
 
-Một fingerprint có thể hiếm ở thời điểm hiện tại nhưng thay đổi ngay sau khi người dùng:
+A fingerprint may be rare at one point in time yet change immediately when the user:
 
-- Cập nhật browser.
-- Cập nhật hệ điều hành hoặc driver.
-- Cắm màn hình khác.
-- Thay đổi font hoặc cài đặt ngôn ngữ.
-- Chuyển sang browser profile khác.
-- Bật tính năng chống fingerprinting.
+- Updates the browser.
+- Updates the OS or drivers.
+- Connects a different monitor.
+- Changes fonts or language settings.
+- Switches to another browser profile.
+- Enables anti-fingerprinting protections.
 
-Một tín hiệu ổn định trong thời gian dài có thể hữu ích cho liên kết, nhưng nếu quá phổ biến thì không phân biệt được nhiều người.
+A long-term stable signal may aid correlation, yet if it is overly common it fails to distinguish many users.
 
 ### Linkability
 
-Linkability là khả năng liên kết hai phiên hoặc hai hoạt động được quan sát ở các thời điểm/ngữ cảnh khác nhau.
+Linkability is the ability to connect two sessions or two activities observed at different times or contexts.
 
-Ví dụ, nếu một tổ hợp tín hiệu đủ ổn định xuất hiện trên hai website, một bên có thể suy đoán hai lần truy cập đến từ cùng môi trường browser dù cookie khác nhau.
+For example, if a sufficiently stable signal combination appears on two websites, an actor may infer that both visits came from the same browser environment even with different cookies.
 
-Linkability không chứng minh chắc chắn đó là cùng một người. Thiết bị dùng chung, NAT, máy ảo hoặc cấu hình phổ biến có thể tạo false match.
+Linkability does not prove with certainty that it is the same person. Shared devices, NAT, virtual machines, or common configurations can produce false matches.
 
-### Fingerprint là xác suất, không phải định danh tuyệt đối
+### Fingerprints are probabilistic, not absolute identifiers
 
-Hệ thống có thể tính điểm tương đồng giữa fingerprint mới và fingerprint cũ. Ngưỡng quyết định càng chặt có thể giảm false match nhưng tăng false reject; ngưỡng rộng có thể tăng khả năng liên kết nhưng dễ ghép nhầm.
+Systems may compute a similarity score between a new fingerprint and a prior one. Stricter thresholds reduce false matches but increase false rejections; looser thresholds increase correlation at the cost of misattribution.
 
-Không chuyển điểm tương đồng thành kết luận danh tính chắc chắn. Nếu dùng cho chống gian lận, cần thêm tín hiệu độc lập và cơ chế review phù hợp.
+Do not convert a similarity score into a deterministic identity conclusion. If used for fraud prevention, incorporate independent signals and an appropriate review process.
 
-## 6. Theo dõi xuyên site và ghép nối dữ liệu
+## 6. Cross-site tracking and data linkage
 
-Fingerprinting trở nên nhạy cảm khi được dùng để liên kết hoạt động giữa các website hoặc dịch vụ.
+Fingerprinting becomes sensitive when used to link activity across websites or services.
 
-Một luồng thường gặp:
+A common flow:
 
-1. Website A tải SDK phân tích bên thứ ba.
-2. SDK đọc các tín hiệu browser mà policy cho phép.
-3. SDK gửi dữ liệu về một dịch vụ tập trung.
-4. Cùng SDK xuất hiện trên website B.
-5. Dịch vụ so sánh tín hiệu và suy đoán hai phiên có thể thuộc cùng browser.
-6. Dữ liệu được ghép với tài khoản, quảng cáo hoặc hồ sơ đã có.
+1. Website A loads a third-party analytics SDK.
+2. The SDK reads browser signals allowed by policy.
+3. The SDK transmits the data to a central service.
+4. The same SDK appears on website B.
+5. The service compares signals and infers the two sessions likely belong to the same browser.
+6. The data is merged with accounts, ads, or existing profiles.
 
-### Third-party script mở rộng trust boundary
+### Third-party scripts expand the trust boundary
 
-Script bên thứ ba chạy trong trang thường có quyền JavaScript của origin nhúng, trừ khi được cô lập bằng kiến trúc khác. Nó có thể đọc nhiều thông tin mà trang có quyền đọc, gửi dữ liệu ra ngoài và tương tác với DOM.
+Third-party scripts running in a page usually hold the JavaScript privileges of the embedding origin unless isolated via a different architecture. They can read most information the page itself can read, exfiltrate data, and interact with the DOM.
 
-Biện pháp:
+Controls:
 
-- Kiểm kê script bên thứ ba và mục đích thu thập.
-- Chỉ tải SDK cần thiết.
-- Giới hạn quyền script qua CSP và kiểm soát dependency.
-- Dùng sandboxed iframe hoặc kiến trúc cô lập phù hợp khi có thể.
-- Tránh đưa dữ liệu định danh vào URL hoặc referrer.
-- Kiểm tra network request của SDK và chính sách retention.
+- Inventory third-party scripts and their collection purposes.
+- Load only essential SDKs.
+- Constrain script privileges via CSP and dependency management.
+- Use sandboxed iframes or isolated architectures where feasible.
+- Avoid putting identifying data in URLs or referrers.
+- Audit SDK network requests and retention policies.
 
-### Partitioning giảm linkability nhưng không xóa fingerprint
+### Partitioning reduces linkability but does not erase fingerprints
 
-Browser có thể phân vùng một số storage hoặc network state theo top-level site để hạn chế một bên thứ ba dùng chung identifier giữa các website.
+Browsers can partition certain storage or network state by top-level site to prevent third parties from sharing identifiers across websites.
 
-Partitioning giúp giảm một số hình thức tracking dựa trên storage, nhưng không tự loại bỏ tín hiệu browser/device mà trang vẫn có thể quan sát. Fingerprinting có thể tiếp tục dựa trên các tín hiệu đó.
+Partitioning mitigates storage-based tracking, yet does not automatically remove browser/device signals observable by the page. Fingerprinting can still operate on those signals.
 
-Không coi partitioned storage là bằng chứng browser không thể bị liên kết xuyên site.
+Do not treat partitioned storage as proof that a browser cannot be linked cross-site.
 
-## 7. Fingerprinting và các ranh giới Browser Security
+## 7. Fingerprinting and Browser Security boundaries
 
 ### Same-Origin Policy
 
-Same-Origin Policy kiểm soát việc document/script truy cập tài nguyên của origin khác theo các quy tắc browser. Nó không bảo đảm website không thể quan sát bất kỳ đặc điểm nào của browser hoặc thiết bị.
+The Same-Origin Policy governs cross-origin resource access by documents/scripts per browser rules. It does not prevent websites from observing characteristics of the browser or device.
 
-Một số API trả về thông tin môi trường ngay trong origin hiện tại. Website có thể kết hợp chúng mà không cần đọc DOM của origin khác.
+Many APIs expose environment details directly within the current origin. Websites can combine them without reading another origin's DOM.
 
 ### CORS
 
-CORS kiểm soát việc JavaScript đọc response cross-origin qua các API mạng như Fetch/XHR. CORS không phải cơ chế chống fingerprinting tổng quát và không ngăn server quan sát IP hoặc request headers mà browser gửi tới server đó.
+CORS governs whether JavaScript reads cross-origin responses through network APIs such as Fetch/XHR. CORS is not a general anti-fingerprinting mechanism and does not stop a server from observing the IP or request headers sent by the browser.
 
 ### Permissions Policy
 
-Permissions Policy có thể hạn chế các feature nhạy cảm như camera, microphone, geolocation trong document/iframe. Nó không ẩn mọi thuộc tính navigator, screen hoặc mọi khác biệt rendering.
+`Permissions-Policy` can restrict sensitive features such as camera, microphone, and geolocation inside a document/iframe. It does not hide all `navigator`, `screen`, or rendering differences.
 
 ### CSP
 
-CSP có thể hạn chế script và endpoint mà trang được phép kết nối. Điều này giúp giảm khả năng SDK không mong muốn chạy hoặc gửi dữ liệu ra ngoài, nhưng CSP không làm browser trở nên đồng nhất và không tự loại bỏ fingerprinting từ code được phép chạy.
+CSP can restrict which scripts run and which endpoints a page can connect to. This helps prevent unwanted SDKs from executing or exfiltrating data, yet CSP does not homogenize browsers or stop fingerprinting by authorized scripts.
 
-### Cookie và Web Storage
+### Cookies and Web Storage
 
-Cookie, localStorage và sessionStorage là các kho lưu trữ có quy tắc riêng. Xóa chúng không xóa mọi tín hiệu browser/device mà một website có thể đọc lại.
+Cookies, `localStorage`, and `sessionStorage` are storage stores with their own rules. Clearing them does not remove browser/device signals a website can recompute.
 
-## 8. Các biện pháp giảm fingerprinting ở browser
+## 8. Anti-fingerprinting measures in browsers
 
-### Giảm độ chi tiết tín hiệu
+### Reducing signal granularity
 
-Browser có thể chuẩn hóa hoặc giảm độ chính xác của một số thuộc tính:
+Browsers may standardize or reduce precision of certain properties:
 
-- Giảm chi tiết User-Agent.
-- Giới hạn Client Hints.
-- Làm tròn kích thước màn hình hoặc viewport.
-- Giới hạn font enumeration.
-- Ẩn hoặc chuẩn hóa thông tin GPU.
-- Giới hạn số liệu hardware.
-- Giới hạn quyền truy cập API nhạy cảm.
+- Reducing `User-Agent` detail.
+- Limiting Client Hints.
+- Rounding screen or viewport dimensions.
+- Restricting font enumeration.
+- Masking or standardizing GPU info.
+- Capping hardware metrics.
+- Gating sensitive APIs behind permissions.
 
-Hành vi cụ thể phụ thuộc browser, phiên bản và cài đặt privacy.
+Exact behavior varies by browser, version, and privacy settings.
 
-### Tăng tính đồng nhất giữa người dùng
+### Increasing uniformity across users
 
-Một chiến lược là làm nhiều browser trông giống nhau hơn ở các bề mặt phổ biến. Nếu nhiều người dùng có cùng bộ giá trị mặc định, hệ thống khó phân biệt họ hơn.
+One strategy is making many browsers look more alike across common surfaces. If most users share the same default values, distinguishing individuals becomes harder.
 
-Một số browser tập trung vào anti-fingerprinting có thể chuẩn hóa nhiều tín hiệu cùng lúc. Điều này có thể làm giảm compatibility của một số website hoặc thay đổi hành vi đồ họa.
+Some anti-fingerprinting-focused browsers standardize multiple signals simultaneously. This can reduce compatibility on some websites or alter graphics behavior.
 
-### Randomization có thể có trade-off
+### Randomization involves trade-offs
 
-Một số cơ chế có thể thêm noise hoặc thay đổi kết quả một cách có kiểm soát. Nhưng randomization không tự động tốt trong mọi trường hợp:
+Some mechanisms add controlled noise or perturb results. However, randomization is not automatically beneficial in every situation:
 
-- Nếu mỗi lần truy cập tạo ra giá trị ngẫu nhiên độc nhất, giá trị đó có thể trở thành một fingerprint mới.
-- Nếu noise không nhất quán giữa các API, tổ hợp tín hiệu có thể lại khác thường.
-- Nếu thay đổi quá mạnh, ứng dụng hợp lệ có thể gặp lỗi rendering hoặc xác thực thiết bị.
+- If every visit produces a unique random value, that value itself becomes a new fingerprint.
+- If noise is inconsistent across APIs, the resulting combination may look anomalous.
+- Excessive perturbation can break legitimate applications or device verification.
 
-Vì vậy, biện pháp anti-fingerprinting thường cần phối hợp nhiều API và được thiết kế ở cấp browser, thay vì ứng dụng tự randomize một vài thuộc tính.
+Consequently, anti-fingerprinting defenses usually require coordinated changes across APIs at the browser level rather than applications randomly altering a few attributes.
 
-### Partitioning và ephemeral state
+### Partitioning and ephemeral state
 
-Browser có thể phân vùng storage/network state hoặc xóa một số state khi kết thúc phiên. Điều này làm giảm khả năng bên thứ ba dùng lại identifier lưu trữ.
+Browsers can partition storage/network state or clear certain state at session end. This reduces third parties' ability to reuse stored identifiers.
 
-Partitioning và xóa state là lớp bổ sung. Chúng không thay thế việc giảm tín hiệu và kiểm soát script.
+Partitioning and state clearing are complementary layers. They do not replace signal reduction and script governance.
 
-## 9. Người dùng có thể làm gì để giảm theo dõi?
+## 9. What can users do to reduce tracking?
 
-Các lựa chọn sau có thể giảm một số dạng tracking, nhưng không bảo đảm ẩn danh tuyệt đối:
+The following options reduce certain forms of tracking, though they do not guarantee absolute anonymity:
 
-- Dùng browser có tính năng chống fingerprinting và cập nhật phiên bản.
-- Giữ cấu hình browser phổ biến, tránh cài quá nhiều extension làm môi trường khác thường.
-- Hạn chế third-party cookies và cross-site tracking theo cài đặt browser.
-- Chặn hoặc giới hạn script bên thứ ba khi phù hợp.
-- Dùng profile riêng cho các hoạt động cần tách biệt.
-- Kiểm soát quyền camera, microphone, location và notification.
-- Không cài extension không rõ nguồn gốc.
-- Dùng VPN nếu mục tiêu là thay đổi IP công khai, nhưng hiểu rằng VPN không ẩn các tín hiệu browser khác.
+- Use browsers with anti-fingerprinting features and keep them updated.
+- Keep common browser configurations and avoid installing excessive extensions that make the environment stand out.
+- Restrict third-party cookies and cross-site tracking in browser settings.
+- Block or limit third-party scripts where appropriate.
+- Use separate profiles to isolate distinct activities.
+- Manage camera, microphone, location, and notification permissions.
+- Never install extensions from untrusted sources.
+- Use a VPN if the goal is changing public IP, while understanding VPNs do not hide other browser signals.
 
-### Private browsing không xóa fingerprint
+### Private browsing does not erase fingerprints
 
-Private/Incognito mode thường tạo phiên storage tạm thời và xóa một số dữ liệu khi đóng cửa sổ riêng tư. Nó không nhất thiết làm browser/device signals biến mất.
+Private/Incognito mode typically creates a temporary storage session and deletes certain data when the last private window closes. It does not necessarily make browser/device signals disappear.
 
-Website vẫn có thể quan sát một số thuộc tính browser, request headers, rendering behavior và IP của kết nối. Các browser có thể áp dụng anti-tracking bổ sung trong private mode, nhưng không nên xem đó là bảo đảm ẩn danh.
+Websites can still observe browser properties, request headers, rendering behavior, and connection IP. Browsers may enable extra anti-tracking measures in private mode, yet it should not be viewed as an anonymity guarantee.
 
-### Xóa cookie/site data có giới hạn
+### Clearing cookies/site data has limits
 
-Xóa cookie có thể xóa identifier trực tiếp. Tuy nhiên, website có thể tính lại một tập tín hiệu từ môi trường hiện tại. Nếu người dùng đăng nhập lại cùng tài khoản, tài khoản đó cũng có thể liên kết các phiên theo cách khác.
+Clearing cookies removes direct stored identifiers. However, websites can recompute signals from the current environment. If a user signs back into the same account, the account itself links sessions another way.
 
-### VPN chỉ thay đổi một phần tín hiệu
+### VPNs alter only part of the signal set
 
-VPN thường thay đổi IP mà server nhìn thấy và có thể thay đổi tuyến mạng/độ trễ. Nó không nhất thiết thay đổi browser version, font, screen, WebGL, audio hoặc locale.
+A VPN typically changes the IP observed by the server and may alter routing/latency. It does not necessarily alter browser version, fonts, screen, WebGL, audio, or locale.
 
-VPN không phải công cụ chống fingerprinting toàn diện.
+A VPN is not a comprehensive anti-fingerprinting tool.
 
-## 10. Thiết kế ứng dụng tôn trọng quyền riêng tư
+## 10. Privacy-respecting application design
 
-Nhà phát triển nên giảm việc tạo và lưu fingerprint nếu không có mục đích rõ ràng.
+Developers should avoid generating and storing fingerprints without a clear purpose.
 
 ### Data minimization
 
-Trước khi thu thập tín hiệu, hãy trả lời:
+Before collecting signals, answer:
 
-1. Tính năng nào thực sự cần dữ liệu này?
-2. Có thể dùng feature detection hoặc dữ liệu tổng hợp ít nhạy cảm hơn không?
-3. Có cần lưu qua nhiều phiên không?
-4. Có cần chia sẻ với bên thứ ba không?
-5. Thời hạn retention là bao lâu?
-6. Người dùng có được thông báo và có lựa chọn phù hợp không?
+1. Which feature truly requires this data?
+2. Can feature detection or less sensitive aggregate data be used instead?
+3. Does it need to persist across sessions?
+4. Does it need to be shared with third parties?
+5. What is the retention period?
+6. Are users informed and given appropriate choices?
 
-Không thu thập toàn bộ navigator, screen, hardware và rendering signals chỉ vì có thể truy cập được.
+Do not collect every `navigator`, `screen`, hardware, and rendering signal merely because they are readable.
 
-### Dùng feature detection thay fingerprint
+### Use feature detection instead of fingerprinting
 
-Nếu mục tiêu là xác định browser có hỗ trợ một tính năng, kiểm tra trực tiếp feature:
+If the goal is checking whether a browser supports a feature, test the feature directly:
 
     const supportsWebRTC =
       typeof window.RTCPeerConnection === "function";
@@ -371,165 +371,165 @@ Nếu mục tiêu là xác định browser có hỗ trợ một tính năng, ki�
     const supportsMediaCapture =
       Boolean(navigator.mediaDevices?.getUserMedia);
 
-Không cần xây dựng một identifier từ danh sách hàng chục thuộc tính để quyết định có hiển thị nút gọi video hay không.
+You do not need to build an identifier from dozens of attributes just to decide whether to display a video call button.
 
-### Tránh lưu fingerprint lâu dài
+### Avoid long-term storage of fingerprints
 
-Nếu có use case chống gian lận cần một số tín hiệu:
+If a fraud-prevention use case requires certain signals:
 
-- Chỉ thu thập các tín hiệu liên quan.
-- Ưu tiên đánh giá rủi ro ngắn hạn thay vì định danh dài hạn.
-- Không lưu raw high-entropy values nếu không cần.
-- Giới hạn retention và quyền truy cập.
-- Không chia sẻ với mục đích quảng cáo hoặc profiling ngoài mục đích đã thông báo.
-- Cho phép quy trình khiếu nại khi hệ thống đánh giá nhầm.
+- Collect only relevant signals.
+- Favor short-term risk evaluation over long-term identifiers.
+- Avoid storing raw high-entropy values unless needed.
+- Limit retention and access controls.
+- Do not share for advertising or profiling outside stated purposes.
+- Provide an appeal workflow when systems misclassify users.
 
-### Không dùng fingerprint làm khóa tài khoản
+### Do not use fingerprints to lock accounts
 
-Không tự động khóa tài khoản chỉ vì fingerprint thay đổi. Browser update, thiết bị mới, màn hình khác, privacy mode hoặc extension có thể làm fingerprint thay đổi.
+Do not automatically lock accounts just because a fingerprint changed. Browser updates, new devices, different monitors, privacy modes, or extensions can change fingerprints.
 
-Không tự động từ chối người dùng chỉ vì fingerprint giống người khác. Thiết bị dùng chung, máy ở thư viện, máy công ty và NAT có thể tạo tín hiệu trùng.
+Do not automatically reject users simply because a fingerprint resembles someone else's. Shared devices, library computers, corporate fleets, and NAT can produce colliding signals.
 
-Nếu dùng risk scoring, kết hợp nhiều tín hiệu độc lập và yêu cầu xác minh bổ sung theo mức rủi ro. Tránh quyết định bất lợi chỉ dựa vào một điểm fingerprint.
+If using risk scoring, combine multiple independent signals and trigger step-up verification proportionate to risk. Avoid adverse decisions based solely on a fingerprint score.
 
-## 11. Chống fingerprinting trong ứng dụng và hạ tầng
+## 11. Defending against fingerprinting in applications and infrastructure
 
-### Kiểm soát JavaScript và SDK
+### Controlling JavaScript and SDKs
 
-- Kiểm kê script bên thứ ba.
-- Dùng CSP script-src với nonce/hash hoặc allowlist hẹp.
-- Dùng Subresource Integrity cho tài nguyên bên thứ ba hỗ trợ SRI.
-- Loại bỏ SDK không còn mục đích.
-- Kiểm tra code thực tế trước khi nâng version.
-- Cô lập script không đáng tin bằng iframe sandbox hoặc kiến trúc riêng khi phù hợp.
+- Inventory third-party scripts.
+- Use CSP `script-src` with nonces/hashes or narrow allowlists.
+- Use Subresource Integrity for third-party resources supporting SRI.
+- Remove SDKs that no longer serve a purpose.
+- Inspect actual code before upgrading versions.
+- Isolate untrusted scripts via sandboxed iframes or separate architectures where appropriate.
 
-### Giới hạn endpoint thu thập
+### Limiting collection endpoints
 
-Server nên kiểm kê các endpoint nhận telemetry, analytics và device signals. Kiểm tra:
+Servers should inventory endpoints receiving telemetry, analytics, and device signals. Verify:
 
-- Field nào được nhận.
-- Dữ liệu có định danh trực tiếp hay gián tiếp.
-- Dữ liệu có bị ghép với account ID/IP không.
-- Ai có quyền truy cập.
-- Dữ liệu được giữ bao lâu.
-- Có được chuyển cho vendor khác không.
+- Which fields are accepted.
+- Whether the data directly or indirectly identifies users.
+- Whether it is joined with account IDs/IPs.
+- Who has access.
+- How long it is retained.
+- Whether it is forwarded to other vendors.
 
-### IP và log
+### IPs and logs
 
-IP address có thể là dữ liệu cá nhân hoặc dữ liệu có thể liên kết tùy bối cảnh và quy định áp dụng. Không lưu IP thô vô thời hạn chỉ để debug nếu có thể dùng retention ngắn hoặc dữ liệu tổng hợp.
+IP addresses can constitute personal or linkable data depending on context and applicable laws. Avoid storing raw IPs indefinitely just for debugging when short retention or aggregated data suffices.
 
-Nếu cần bảo vệ dịch vụ khỏi abuse, dùng rate limit, account security, device attestation phù hợp và tín hiệu hành vi có kiểm soát thay vì phụ thuộc duy nhất vào fingerprint.
+To protect services from abuse, use rate limiting, account security, appropriate device attestation, and controlled behavioral signals rather than relying solely on fingerprints.
 
-### Referrer và URL
+### Referrer and URLs
 
-Không đưa identifier hoặc thông tin nhạy cảm vào query string. Dùng Referrer-Policy phù hợp để hạn chế URL bị gửi sang origin khác:
+Never place identifiers or sensitive details in query strings. Use an appropriate `Referrer-Policy` to limit URLs sent to other origins:
 
     Referrer-Policy: strict-origin-when-cross-origin
 
-Chính sách này kiểm soát referrer được gửi theo navigation/request; nó không loại bỏ fingerprinting nói chung.
+This policy controls the referrer sent on navigations/requests; it does not eliminate fingerprinting in general.
 
-## 12. Fingerprinting và chống gian lận
+## 12. Fingerprinting and fraud prevention
 
-Fingerprinting có thể được dùng để phát hiện:
+Fingerprinting can be used to detect:
 
-- Tự động hóa hoặc bot.
-- Tài khoản tạo hàng loạt.
-- Lạm dụng khuyến mại.
+- Automation or bots.
+- Bulk account creation.
+- Promotion abuse.
 - Credential stuffing.
-- Hành vi đăng nhập bất thường.
+- Anomalous login behavior.
 
-Một số use case có thể hợp pháp và có ích cho bảo mật, nhưng cách triển khai cần cân bằng với quyền riêng tư.
+Some use cases may be legitimate and beneficial for security, yet implementation must balance privacy.
 
-### Không nhầm bot detection với danh tính
+### Do not confuse bot detection with identity
 
-Browser automation, accessibility tools, privacy extensions và môi trường doanh nghiệp có thể tạo tín hiệu khác browser thông thường. Tín hiệu lạ không tự chứng minh hành vi gian lận.
+Browser automation, accessibility tools, privacy extensions, and enterprise environments can emit signals differing from consumer browsers. Unusual signals do not automatically prove fraud.
 
-### Kết hợp risk signals
+### Combining risk signals
 
-Một hệ thống risk scoring có thể xem xét:
+A risk-scoring system may examine:
 
-- Tốc độ và tần suất request.
-- Lịch sử đăng nhập và challenge.
-- Tính nhất quán của session.
-- Dấu hiệu tự động hóa.
-- Tín hiệu thiết bị ở mức tối thiểu cần thiết.
-- Kết quả xác minh bổ sung.
+- Request rate and frequency.
+- Login and challenge history.
+- Session consistency.
+- Automation indicators.
+- Device signals at the minimum necessary granularity.
+- Step-up verification outcomes.
 
-Fingerprint chỉ nên là một tín hiệu hỗ trợ. Đặt ngưỡng, retention, kiểm tra false positive và quy trình review.
+A fingerprint should only be a supporting signal. Define thresholds, retention, false-positive monitoring, and review workflows.
 
-### Công bằng và khả năng giải trình
+### Fairness and explainability
 
-Fingerprint có thể phân biệt người dùng dựa trên thiết bị cũ, cấu hình hiếm, hệ điều hành đặc thù hoặc công nghệ hỗ trợ. Nếu hệ thống từ chối họ mà không có cách khắc phục, có thể tạo tác động không công bằng.
+Fingerprints can single out users relying on older devices, rare configurations, niche operating systems, or assistive technologies. Rejecting them without recourse can create unfair impact.
 
-Nên:
+You should:
 
-- Có thông báo lỗi đủ hữu ích nhưng không tiết lộ rule chống abuse.
-- Có cách xác minh thay thế.
-- Cho phép người dùng liên hệ hoặc khiếu nại.
-- Theo dõi tỷ lệ false positive giữa nhóm thiết bị/browser.
-- Định kỳ đánh giá lại tín hiệu và ngưỡng.
+- Provide helpful error messages without exposing anti-abuse rules.
+- Offer alternative verification paths.
+- Let users contact support or appeal.
+- Monitor false-positive rates across device/browser cohorts.
+- Periodically re-evaluate signals and thresholds.
 
-## 13. Kiểm tra fingerprinting bằng Chrome DevTools
+## 13. Inspecting fingerprinting with Chrome DevTools
 
-Mục tiêu của bài lab là kiểm kê bề mặt thu thập trên ứng dụng của chính mình. Không tạo hoặc gửi một fingerprint định danh người khác.
+The goal of this lab is to inventory the collection surface of your own application. Never construct or send a fingerprint identifying another person.
 
-### Bước 1 — Kiểm tra request headers
+### Step 1 — Inspect request headers
 
-1. Mở DevTools → Network.
-2. Tải lại trang trong môi trường test.
-3. Chọn document request.
-4. Xem Request Headers.
-5. Ghi nhận User-Agent, Accept-Language và các Client Hints thực sự được gửi.
-6. Kiểm tra request có gửi dữ liệu nhận diện riêng qua query/header hay không.
+1. Open DevTools → Network.
+2. Reload the page in a test environment.
+3. Select the document request.
+4. Inspect Request Headers.
+5. Note `User-Agent`, `Accept-Language`, and any Client Hints actually sent.
+6. Verify whether requests transmit identifying data via queries or headers.
 
-Không sao chép token, cookie hoặc thông tin tài khoản vào báo cáo lab.
+Do not copy tokens, cookies, or account data into lab reports.
 
-### Bước 2 — Kiểm tra script bên thứ ba
+### Step 2 — Inspect third-party scripts
 
-1. Mở Network và lọc JS.
-2. Ghi nhận domain của script.
-3. Kiểm tra Initiator để biết script nào tải SDK.
-4. Tìm các request telemetry do SDK gửi.
-5. Đối chiếu field gửi đi với mục đích của tính năng.
+1. Open Network and filter by JS.
+2. Record script domains.
+3. Check Initiator to see which script loaded each SDK.
+4. Locate telemetry requests sent by SDKs.
+5. Compare transmitted fields against the feature's stated purpose.
 
-### Bước 3 — Audit API surface trong source
+### Step 3 — Audit API surface in source code
 
-Tìm trong code của ứng dụng các API có thể tiết lộ tín hiệu:
+Search your application code for APIs that can expose signals:
 
-- navigator.userAgent và userAgentData.
-- navigator.language và navigator.languages.
-- screen và devicePixelRatio.
-- navigator.hardwareConcurrency và deviceMemory.
-- Canvas getImageData hoặc toDataURL.
+- `navigator.userAgent` and `userAgentData`.
+- `navigator.language` and `navigator.languages`.
+- `screen` and `devicePixelRatio`.
+- `navigator.hardwareConcurrency` and `deviceMemory`.
+- Canvas `getImageData` or `toDataURL`.
 - WebGL renderer/debug extensions.
-- AudioContext hoặc OfflineAudioContext.
-- enumerateDevices và deviceId.
+- `AudioContext` or `OfflineAudioContext`.
+- `enumerateDevices` and `deviceId`.
 
-Sự xuất hiện của API chưa chứng minh có fingerprinting. Kiểm tra dữ liệu có được kết hợp, gửi đi, lưu lại hoặc dùng để phân loại user không.
+The mere presence of an API does not prove fingerprinting. Verify whether data is combined, transmitted, stored, or used to classify users.
 
-### Bước 4 — So sánh profile test
+### Step 4 — Compare test profiles
 
-Trong môi trường local, so sánh:
+In a local environment, compare:
 
-1. Browser profile thường.
+1. Standard browser profile.
 2. Private browsing profile.
-3. Browser sau khi cập nhật.
-4. Viewport hoặc màn hình khác.
-5. Cấu hình privacy/anti-tracking khác.
+3. Browser after an update.
+4. Different viewport or monitor.
+5. Different privacy/anti-tracking configurations.
 
-Quan sát tín hiệu nào thay đổi. Không kết luận hai profile thuộc cùng hoặc khác người chỉ từ một vài giá trị.
+Observe which signals change. Never conclude two profiles belong to the same or different people solely from a few values.
 
-### Bước 5 — Kiểm tra storage partitioning
+### Step 5 — Check storage partitioning
 
-1. Mở Application → Storage.
-2. Kiểm tra cookie và storage của origin test.
-3. Mở cùng third-party content từ hai top-level site trong môi trường lab.
-4. Quan sát browser có phân vùng storage hay không theo browser/version.
-5. Ghi rõ giới hạn của phép thử; kết quả storage partitioning không chứng minh fingerprinting đã bị loại bỏ.
+1. Open Application → Storage.
+2. Inspect cookies and storage for the test origin.
+3. Open the same third-party content from two top-level sites in the lab environment.
+4. Observe whether the browser partitions storage per browser/version.
+5. Note the test's limitations; storage partitioning does not prove fingerprinting has been eliminated.
 
-### Ví dụ feature detection không tạo fingerprint
+### Example of feature detection without fingerprinting
 
-Đoạn code sau chỉ kiểm tra hai tính năng để bật/tắt UI. Nó không tạo identifier, không đọc renderer string và không gửi dữ liệu đi:
+The following snippet checks only two features to toggle UI. It creates no identifier, reads no renderer string, and transmits no data:
 
     const capabilities = {
       webRTC: typeof window.RTCPeerConnection === "function",
@@ -542,97 +542,97 @@ Quan sát tín hiệu nào thay đổi. Không kết luận hai profile thuộc 
       capabilities.webRTC && capabilities.mediaCapture
     );
 
-### Ma trận kiểm thử
+### Test matrix
 
-| Ca kiểm thử | Thao tác | Kết quả mong đợi |
+| Test case | Action | Expected outcome |
 | --- | --- | --- |
-| Passive signals | Quan sát request headers | Chỉ ghi nhận các header browser thực sự gửi |
-| Third-party SDK | Kiểm tra JS và telemetry | Xác định SDK, endpoint và field được gửi |
-| Canvas API | Audit code readback | Có mục đích chức năng rõ; không thu thập chỉ để nhận diện |
-| WebGL API | Audit renderer/debug query | Không thu thập thông tin renderer không cần thiết |
-| Audio API | Audit AudioContext usage | Chỉ dùng cho tính năng audio |
-| Device enumeration | Kiểm tra enumerateDevices | Chỉ gọi khi cần; không gửi device list vô cớ |
-| Private profile | So sánh với profile thường | Một số storage thay đổi; không kết luận fingerprint biến mất |
-| VPN | Thay IP test | IP thay đổi nhưng các tín hiệu browser khác có thể còn |
-| Cookie deletion | Xóa site data | Identifier lưu trữ có thể mất; tín hiệu browser vẫn có thể quan sát |
-| Storage partitioning | Dùng cùng third-party ở hai site | State có thể bị tách; không đồng nghĩa không còn fingerprinting |
-| Feature detection | Chạy ví dụ capability | UI hoạt động mà không tạo identifier dài hạn |
+| Passive signals | Observe request headers | Record only headers the browser actually sends |
+| Third-party SDK | Inspect JS and telemetry | Identify SDKs, endpoints, and transmitted fields |
+| Canvas API | Audit readback calls | Clear functional purpose; no collection solely for identification |
+| WebGL API | Audit renderer/debug queries | No unnecessary renderer details collected |
+| Audio API | Audit `AudioContext` usage | Used strictly for audio features |
+| Device enumeration | Inspect `enumerateDevices` | Called only when needed; no gratuitous device list transmission |
+| Private profile | Compare with standard profile | Certain storage changes; do not assume fingerprints disappear |
+| VPN | Switch test IP | IP changes while other browser signals may persist |
+| Cookie deletion | Clear site data | Stored identifiers may vanish; browser signals remain observable |
+| Storage partitioning | Load same third party on two sites | State may be separated; does not mean fingerprinting is gone |
+| Feature detection | Run capability example | UI functions without creating long-lived identifiers |
 
-## 14. Sai lầm thường gặp
+## 14. Common mistakes
 
-| Sai lầm | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Nghĩ fingerprint là cookie | Bỏ sót tracking không dựa vào storage | Audit cả API, headers, SDK và server signals |
-| Nghĩ fingerprint xác định duy nhất một người | Ghép nhầm người dùng | Xem là tín hiệu xác suất, đo false positive |
-| Nghĩ xóa cookie sẽ xóa fingerprint | Tín hiệu browser/device vẫn có thể được đo lại | Kết hợp privacy controls và giảm signal collection |
-| Nghĩ Incognito ẩn mọi đặc điểm browser | Website vẫn quan sát được nhiều tín hiệu | Hiểu private mode chủ yếu cô lập/giới hạn state |
-| Nghĩ VPN chống fingerprinting hoàn toàn | IP đổi nhưng rendering và browser signals còn | Kết hợp anti-tracking và giảm API exposure |
-| Thu thập mọi thuộc tính navigator | Tăng entropy và dữ liệu nhạy cảm không cần thiết | Data minimization và feature detection |
-| Hash fingerprint rồi coi là anonymous | Hash vẫn có thể liên kết cùng input | Không coi pseudonymous identifier là dữ liệu vô danh |
-| Randomize mỗi thuộc tính độc lập | Tạo tổ hợp khác thường, dễ phân biệt | Ưu tiên biện pháp anti-fingerprinting phối hợp ở browser |
-| Dùng fingerprint làm MFA | Kẻ tấn công có thể giả lập hoặc có tín hiệu tương tự | Dùng yếu tố xác thực mật mã và MFA |
-| Dùng fingerprint làm điều kiện khóa tài khoản duy nhất | False positive và tác động không công bằng | Dùng risk scoring, challenge và review |
-| Nghĩ storage partitioning xóa fingerprint | Passive/active signals vẫn có thể được thu thập | Xem partitioning là một lớp giảm linkability |
-| Nghĩ CORS chặn fingerprinting | CORS không kiểm soát mọi tín hiệu browser/network | Giới hạn script và data collection |
-| Bỏ qua SDK bên thứ ba | Dữ liệu có thể được gửi ra ngoài origin | Inventory, CSP, SRI và kiểm tra telemetry |
-| Log IP và device signals vô thời hạn | Tăng rủi ro riêng tư và breach impact | Giới hạn retention, access và mục đích |
+| Thinking fingerprints are cookies | Misses non-storage-based tracking | Audit APIs, headers, SDKs, and server signals |
+| Thinking fingerprints uniquely identify one person | Misidentifies users | Treat as probabilistic signals; measure false positives |
+| Thinking clearing cookies erases fingerprints | Browser/device signals can be recomputed | Combine privacy controls and minimize signal collection |
+| Thinking Incognito hides all browser traits | Websites still observe many signals | Understand private mode primarily isolates/limits state |
+| Thinking VPNs completely prevent fingerprinting | IP changes while rendering and browser signals remain | Combine anti-tracking and minimize API exposure |
+| Collecting all `navigator` attributes | Unnecessarily increases entropy and sensitive data | Practice data minimization and feature detection |
+| Hashing a fingerprint and calling it anonymous | Hashes still link identical inputs | Do not treat pseudonymous identifiers as anonymous data |
+| Randomizing each attribute independently | Creates anomalous, easily distinguishable combinations | Prefer coordinated browser-level anti-fingerprinting |
+| Using fingerprints as MFA | Attackers can spoof or match similar signals | Use cryptographic authentication and MFA |
+| Locking accounts solely on fingerprint | False positives and unfair user impact | Use risk scoring, challenges, and review workflows |
+| Thinking storage partitioning erases fingerprints | Passive/active signals can still be collected | View partitioning as one linkability-reduction layer |
+| Thinking CORS blocks fingerprinting | CORS does not control all browser/network signals | Restrict scripts and data collection |
+| Ignoring third-party SDKs | Data may be exfiltrated off-origin | Inventory, CSP, SRI, and inspect telemetry |
+| Logging IPs and device signals indefinitely | Increases privacy risk and breach impact | Limit retention, access, and purpose |
 
-## 15. Câu hỏi củng cố
+## 15. Consolidation questions
 
-**Câu 1.** Browser fingerprinting là gì?
+**Question 1.** What is browser fingerprinting?
 
-**Giải đáp:** Kỹ thuật kết hợp tín hiệu browser, thiết bị và mạng để suy đoán hoặc liên kết một môi trường browser giữa các lần truy cập.
+**Answer:** A technique that combines browser, device, and network signals to infer or link a browser environment across visits.
 
-**Câu 2.** Fingerprint khác cookie như thế nào?
+**Question 2.** How does a fingerprint differ from a cookie?
 
-**Giải đáp:** Cookie là identifier được lưu và gửi theo quy tắc cookie; fingerprint được suy ra từ các tín hiệu môi trường và có thể được tính lại sau khi xóa cookie.
+**Answer:** A cookie is a stored identifier sent per cookie rules; a fingerprint is derived from environmental signals and can be recomputed after cookies are cleared.
 
-**Câu 3.** Passive fingerprinting khác active fingerprinting thế nào?
+**Question 3.** How does passive fingerprinting differ from active fingerprinting?
 
-**Giải đáp:** Passive dùng dữ liệu sẵn có trong request/handshake; active chủ động gọi API hoặc render nội dung để đo khác biệt.
+**Answer:** Passive uses data already present in requests/handshakes; active proactively calls APIs or renders content to measure differences.
 
-**Câu 4.** Entropy cao có đồng nghĩa fingerprint ổn định không?
+**Question 4.** Does high entropy mean a fingerprint is stable?
 
-**Giải đáp:** Không. Entropy liên quan mức độ phân biệt trong một tập; stability liên quan khả năng tín hiệu giữ nguyên theo thời gian.
+**Answer:** No. Entropy relates to distinguishability within a population; stability relates to whether signals remain unchanged over time.
 
-**Câu 5.** Vì sao fingerprint là xác suất?
+**Question 5.** Why are fingerprints probabilistic?
 
-**Giải đáp:** Nhiều browser có thể chia sẻ tín hiệu giống nhau, còn một browser có thể thay đổi tín hiệu sau update hoặc đổi cấu hình. Do đó luôn có khả năng false match và false reject.
+**Answer:** Multiple browsers can share identical signals, while a single browser can change signals after updates or configuration changes. False matches and false rejections are always possible.
 
-**Câu 6.** Private browsing có loại bỏ fingerprint không?
+**Question 6.** Does private browsing eliminate fingerprints?
 
-**Giải đáp:** Không. Nó thường cô lập storage tạm thời nhưng nhiều tín hiệu browser/device vẫn có thể quan sát.
+**Answer:** No. It typically isolates temporary storage, yet many browser/device signals remain observable.
 
-**Câu 7.** VPN có chống fingerprinting đầy đủ không?
+**Question 7.** Do VPNs provide full anti-fingerprinting protection?
 
-**Giải đáp:** Không. VPN thay đổi IP hoặc tuyến mạng nhưng không nhất thiết thay browser version, font, screen, WebGL hoặc locale.
+**Answer:** No. VPNs alter IP or network routing, not necessarily browser version, fonts, screen, WebGL, or locale.
 
-**Câu 8.** Storage partitioning có loại bỏ tracking xuyên site không?
+**Question 8.** Does storage partitioning eliminate cross-site tracking?
 
-**Giải đáp:** Nó giảm một số liên kết dựa trên storage/network state dùng chung, nhưng không tự loại bỏ passive/active fingerprinting.
+**Answer:** It reduces correlation based on shared storage/network state, but does not automatically eliminate passive/active fingerprinting.
 
-**Câu 9.** Có nên dùng fingerprint làm yếu tố xác thực?
+**Question 9.** Should fingerprints be used as an authentication factor?
 
-**Giải đáp:** Không. Fingerprint không phải bằng chứng mật mã về danh tính. Nó chỉ có thể là tín hiệu rủi ro bổ sung.
+**Answer:** No. Fingerprints are not cryptographic proof of identity. They can serve only as a supplementary risk signal.
 
-**Câu 10.** Nhà phát triển nên làm gì trước khi thu thập fingerprint?
+**Question 10.** What should developers do before collecting fingerprints?
 
-**Giải đáp:** Xác định mục đích, giảm dữ liệu, ưu tiên feature detection, giới hạn retention/chia sẻ, thông báo minh bạch và đánh giá false positive.
+**Answer:** Define the purpose, minimize data, favor feature detection, bound retention/sharing, disclose transparently, and evaluate false positives.
 
-## 16. Tổng kết
+## 16. Summary
 
-Browser fingerprinting kết hợp các tín hiệu browser, thiết bị và mạng để nhận diện hoặc liên kết một môi trường theo xác suất. Nó khác cookie và storage identifier vì có thể được tính lại từ các đặc điểm môi trường sau khi dữ liệu lưu trữ bị xóa. Fingerprint có thể mang tính passive hoặc active, có entropy và uniqueness khác nhau, nhưng không nhất thiết ổn định hoặc duy nhất.
+Browser fingerprinting combines browser, device, and network signals to probabilistically identify or link an environment. It differs from cookies and storage identifiers because it can be recomputed from environmental traits after stored data is deleted. Fingerprinting can be passive or active, varying in entropy and uniqueness, and is not necessarily stable or unique.
 
-Các bề mặt thường gặp gồm User-Agent/Client Hints, locale, timezone, screen, hardware hints, font, canvas, WebGL, audio và thông tin mạng. Same-Origin Policy, CORS, Permissions Policy, CSP và storage partitioning xử lý các ranh giới khác nhau; không cơ chế nào tự loại bỏ mọi fingerprinting.
+Common surfaces include `User-Agent`/Client Hints, locale, timezone, screen, hardware hints, fonts, canvas, WebGL, audio, and network metadata. Same-Origin Policy, CORS, Permissions Policy, CSP, and storage partitioning address different boundaries; no single mechanism eliminates all fingerprinting.
 
-Người dùng có thể giảm một số hình thức theo dõi bằng anti-fingerprinting, hạn chế third-party scripts và quản lý quyền, nhưng private browsing, xóa cookie hoặc VPN không bảo đảm ẩn danh. Nhà phát triển nên ưu tiên data minimization và feature detection, không dùng fingerprint làm xác thực duy nhất hoặc tự động khóa tài khoản. Nếu dùng cho chống gian lận, cần giới hạn retention, đo false positive, minh bạch và có quy trình review.
+Users can reduce certain tracking via anti-fingerprinting, limiting third-party scripts, and managing permissions, though private browsing, clearing cookies, or VPNs do not guarantee anonymity. Developers should favor data minimization and feature detection, and avoid using fingerprints as sole authentication or automatic account-locking triggers. When used for fraud prevention, enforce bounded retention, false-positive measurement, transparency, and review processes.
 
-## Tài liệu tham khảo
+## References
 
-1. [W3C — Fingerprinting Guidance](https://www.w3.org/TR/fingerprinting-guidance/): hướng dẫn giảm bề mặt fingerprinting cho browser và web platform.
-2. [W3C — Privacy Principles](https://www.w3.org/TR/privacy-principles/): các nguyên tắc quyền riêng tư cho nền tảng web.
-3. [MDN — Browser fingerprinting](https://developer.mozilla.org/en-US/docs/Glossary/Fingerprinting): khái niệm và các tín hiệu fingerprinting.
-4. [EFF — Cover Your Tracks](https://coveryourtracks.eff.org/): công cụ minh họa mức độ browser có thể bị nhận diện qua các tín hiệu.
-5. [Tor Browser — Anti-fingerprinting](https://support.torproject.org/anti-fingerprinting/): cách giảm tính phân biệt của browser fingerprint.
-6. [MDN — User-Agent Client Hints API](https://developer.mozilla.org/en-US/docs/Web/API/User-Agent_Client_Hints_API): cơ chế Client Hints và quyền riêng tư.
-7. [MDN — Permissions Policy](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/Permissions_Policy): giới hạn truy cập các browser features.
+1. [W3C — Fingerprinting Guidance](https://www.w3.org/TR/fingerprinting-guidance/): guidance on reducing fingerprinting surfaces for browsers and the web platform.
+2. [W3C — Privacy Principles](https://www.w3.org/TR/privacy-principles/): privacy principles for the web platform.
+3. [MDN — Browser fingerprinting](https://developer.mozilla.org/en-US/docs/Glossary/Fingerprinting): concepts and fingerprinting signals.
+4. [EFF — Cover Your Tracks](https://coveryourtracks.eff.org/): tool demonstrating how identifiable a browser is across signals.
+5. [Tor Browser — Anti-fingerprinting](https://support.torproject.org/anti-fingerprinting/): reducing distinguishability of browser fingerprints.
+6. [MDN — User-Agent Client Hints API](https://developer.mozilla.org/en-US/docs/Web/API/User-Agent_Client_Hints_API): Client Hints mechanism and privacy.
+7. [MDN — Permissions Policy](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/Permissions_Policy): restricting access to browser features.

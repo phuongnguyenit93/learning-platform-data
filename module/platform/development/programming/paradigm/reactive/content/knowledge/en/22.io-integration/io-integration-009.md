@@ -1,77 +1,77 @@
-# Hủy chuỗi và khả năng hủy tác vụ I/O ở lớp bên dưới
+# Stream Cancellation and Underlying I/O Cancellation Capabilities
 
-Một pipeline reactive có thể bị hủy khi người dùng rời trang, client HTTP ngắt kết nối, request hết thời gian chờ hoặc một toán tử không còn cần kết quả từ publisher con. Việc hủy subscription giúp dừng công việc không còn cần thiết và giải phóng tài nguyên. Tuy nhiên, hủy một chuỗi Reactor không đồng nghĩa mọi thao tác I/O đã gửi xuống network, database hoặc thư viện blocking đều lập tức dừng lại.
+A reactive pipeline can be canceled when a user leaves a page, an HTTP client disconnects, a request times out, or an operator no longer needs results from an inner publisher. Canceling a subscription stops unneeded work and releases resources. However, canceling a Reactor chain does not automatically mean that every I/O operation already sent to the network, database, or a blocking library stops immediately.
 
-Trong Reactive Streams, subscriber gọi `Subscription.cancel()` để yêu cầu publisher ngừng phát dữ liệu cho subscription đó. Reactor truyền yêu cầu hủy qua các toán tử upstream và các adapter có khả năng hỗ trợ. Tác vụ I/O bên dưới chỉ dừng thực sự nếu API, driver hoặc transport có cơ chế cancellation và adapter kết nối đúng cơ chế đó. Vì vậy, cần phân biệt **hủy chuỗi tín hiệu**, **hủy subscription upstream** và **hủy tác vụ I/O thực tế**.
+In Reactive Streams, a subscriber calls `Subscription.cancel()` to ask the publisher to stop emitting data for that subscription. Reactor propagates the cancellation request across upstream operators and supporting adapters. The underlying I/O task stops for real only if the API, driver, or transport has a cancellation mechanism and the adapter wires into it properly. Therefore, distinguish **signal-chain cancellation**, **upstream subscription cancellation**, and **actual I/O task cancellation**.
 
-## 1. Cancellation là một yêu cầu trong hợp đồng Reactive Streams
+## 1. Cancellation is a request in the Reactive Streams contract
 
-Một subscriber nhận `Subscription` qua `onSubscribe`. Subscription cung cấp hai thao tác chính:
+A subscriber receives a `Subscription` via `onSubscribe`. A Subscription provides two main operations:
 
-- `request(n)` yêu cầu publisher phát thêm tối đa n phần tử.
-- `cancel()` yêu cầu publisher dừng việc phát dữ liệu cho subscriber đó.
+- `request(n)` asks the publisher to emit up to n more elements.
+- `cancel()` asks the publisher to stop emitting data for that subscriber.
 
-Cancellation đi từ downstream ngược về upstream, theo chiều ngược với `onNext`, `onError` và `onComplete`.
+Cancellation travels from downstream back toward upstream, in the opposite direction of `onNext`, `onError`, and `onComplete`.
 
 ~~~mermaid
 sequenceDiagram
     participant D as Downstream
     participant O as Reactor operators
     participant U as Upstream publisher
-    participant IO as I/O client hoặc driver
+    participant IO as I/O client or driver
     D->>O: subscribe / request(n)
     O->>U: subscribe / request(n)
-    U->>IO: bắt đầu I/O
-    IO-->>U: dữ liệu
+    U->>IO: start I/O
+    IO-->>U: data
     U-->>O: onNext
     O-->>D: onNext
     D->>O: cancel()
     O->>U: cancel()
-    U->>IO: yêu cầu hủy nếu adapter hỗ trợ
+    U->>IO: request cancel if adapter supports
 ~~~
 
-`cancel()` là yêu cầu best-effort. Publisher cần ngừng phát tín hiệu cho subscription đã bị hủy và giải phóng tài nguyên mà nó sở hữu, nhưng cancellation không phải terminal signal. Subscriber không nhận `onComplete` chỉ vì nó đã gọi cancel; publisher cũng không gửi `onError` để báo rằng cancellation xảy ra.
+`cancel()` is a best-effort request. The publisher should stop emitting signals to the canceled subscription and release resources it owns, yet cancellation is not a terminal signal. A subscriber does not receive `onComplete` just because it called cancel; nor does the publisher send `onError` to report that cancellation occurred.
 
-Sau cancellation, một callback hoặc I/O đã bắt đầu có thể vẫn đang chạy. Cancellation không tự động rollback side effect, thu hồi một gói tin đã gửi hoặc đảm bảo server chưa xử lý request. Đây là ranh giới quan trọng giữa điều khiển luồng reactive và tác động bên ngoài.
+After cancellation, an already-started callback or I/O call may still be running. Cancellation does not automatically roll back side effects, recall a transmitted packet, or guarantee the server did not process the request. This is a critical boundary between reactive flow control and external effects.
 
-## 2. Phân biệt hủy downstream và hủy upstream
+## 2. Distinguishing downstream completion and upstream cancellation
 
-Một toán tử có thể kết thúc phía downstream bằng một tín hiệu, đồng thời hủy upstream vì không còn cần dữ liệu.
+An operator can terminate downstream with a terminal signal while canceling upstream because it no longer needs more data.
 
-Ví dụ `take(1)`:
+Example with `take(1)`:
 
 ~~~java
 Flux<Long> firstTick = Flux.interval(Duration.ofSeconds(1))
-    .doOnCancel(() -> log.info("Nguồn interval nhận cancel"))
+    .doOnCancel(() -> log.info("Interval source received cancel"))
     .take(1)
-    .doOnComplete(() -> log.info("Downstream đã nhận đủ một tick"));
+    .doOnComplete(() -> log.info("Downstream received one tick"));
 ~~~
 
-Khi phần tử đầu tiên đến, `take(1)` phát `onComplete` cho downstream và hủy upstream để không nhận các tick tiếp theo. Do đó, hook phía trên take quan sát cancellation, còn hook phía dưới quan sát completion. Hai kết quả này không mâu thuẫn; chúng mô tả hai phía của toán tử.
+When the first element arrives, `take(1)` emits `onComplete` downstream and cancels upstream so no further ticks arrive. Consequently, the hook above `take` observes cancellation, whereas the hook below observes completion. These two observations do not conflict; they describe opposite sides of the operator.
 
-Các toán tử thường có thể hủy publisher con hoặc upstream:
+Operators and scenarios that commonly cancel inner publishers or upstream:
 
-| Toán tử/tình huống | Hành vi liên quan đến cancellation |
+| Operator / scenario | Cancellation-related behavior |
 | --- | --- |
-| `take(n)` | Hủy upstream sau khi đã nhận đủ n phần tử và hoàn tất downstream |
-| `timeout(...)` | Hủy nguồn đang chờ khi hết thời gian; thường phát `TimeoutException` xuống downstream nếu không có fallback |
-| `switchMap(...)` | Hủy publisher con trước khi chuyển sang publisher con mới |
-| `flatMap(...)` | Khi downstream hủy, yêu cầu hủy các publisher con đang hoạt động và upstream |
-| `first`, `next` hoặc lấy một phần tử | Có thể hủy nguồn sau khi đã có kết quả cần thiết |
-| Client hủy HTTP response | Framework có thể hủy subscription của response body |
+| `take(n)` | Cancels upstream after receiving n elements and completes downstream |
+| `timeout(...)` | Cancels the waiting source on expiration; usually emits `TimeoutException` downstream unless a fallback is given |
+| `switchMap(...)` | Cancels the previous inner publisher before switching to a new inner publisher |
+| `flatMap(...)` | When downstream cancels, requests cancellation of active inner publishers and upstream |
+| `first`, `next`, or single-element operators | May cancel the source once the needed result arrives |
+| Client cancels HTTP response | Framework may cancel the response body subscription |
 
-Một số toán tử có chế độ trì hoãn lỗi hoặc chính sách đặc biệt; hãy đọc semantics của overload đang dùng. Không nên suy luận rằng mọi operator đều hủy ngay mọi công việc con trong mọi trường hợp.
+Some operators have delayed-error modes or specialized policies; check the semantics of the overload in use. Do not assume every operator immediately cancels all inner work in every situation.
 
-## 3. timeout hủy nguồn nhưng downstream nhận lỗi
+## 3. timeout cancels the source while downstream receives an error
 
-`timeout` là ví dụ quan trọng vì downstream có thể nhận lỗi trong khi upstream nhận cancellation:
+`timeout` is an important example because downstream can receive an error while upstream receives cancellation:
 
 ~~~java
 Mono<Profile> profile = profileClient.fetch(userId)
     .timeout(Duration.ofSeconds(2));
 ~~~
 
-Nếu nguồn không phát tín hiệu trong thời gian cho phép, `timeout` yêu cầu hủy subscription upstream và phát `TimeoutException` xuống downstream. Nếu có fallback, downstream có thể nhận kết quả fallback thay vì lỗi:
+If the source fails to emit within the allowed time, `timeout` requests cancellation of the upstream subscription and emits `TimeoutException` downstream. If a fallback is provided, downstream receives the fallback result instead of an error:
 
 ~~~java
 Mono<Profile> profile = profileClient.fetch(userId)
@@ -81,30 +81,30 @@ Mono<Profile> profile = profileClient.fetch(userId)
     );
 ~~~
 
-Timeout giới hạn thời gian chờ ở tầng reactive. Việc request mạng hoặc truy vấn database có thật sự dừng hay không còn phụ thuộc adapter, transport và driver. Nếu API bên dưới không hỗ trợ cancellation, công việc có thể tiếp tục chạy sau khi downstream đã nhận timeout. Trong trường hợp đó, cần thêm timeout ở chính client/driver hoặc giới hạn tài nguyên tại lớp I/O.
+Timeout bounds waiting time at the reactive layer. Whether the network request or database query actually halts depends on the adapter, transport, and driver. If the underlying API does not support cancellation, work may keep running after downstream receives the timeout. In that case, add timeouts on the client/driver itself or bound resources at the I/O layer.
 
-## 4. Khi nào cancellation dừng được I/O thực tế?
+## 4. When does cancellation actually stop real I/O?
 
-Khả năng dừng I/O phụ thuộc vào loại API và adapter.
+The ability to stop I/O depends on the API and adapter type.
 
-| Lớp I/O | Khả năng cancellation thường gặp | Điều cần xác minh |
+| I/O layer | Typical cancellation capability | What to verify |
 | --- | --- | --- |
-| HTTP client reactive như WebClient/Reactor Netty | Cancellation của response subscription thường được truyền đến request/response transport | Request đã được gửi chưa, connection có được tái sử dụng an toàn không, server đã thực hiện side effect chưa |
-| Database reactive như R2DBC | Driver có thể gửi tín hiệu hủy statement hoặc dừng đọc kết quả | Driver, database và protocol có hỗ trợ hủy truy vấn không; server đã bắt đầu commit chưa |
-| `CompletableFuture` | Adapter có thể gọi `cancel` trên future khi subscription bị hủy | Công việc thực tế có quan sát cancellation không; `CompletableFuture.cancel` không bảo đảm interrupt tác vụ đã chạy |
-| API callback có `Cancellable`/`Disposable` | Có thể gọi phương thức cancel/dispose của API | Phương thức đó có dừng producer, gỡ listener và giải phóng tài nguyên không |
-| API blocking/JDBC | Thường không có liên kết cancellation tự động với Reactor | Driver có hỗ trợ `Statement.cancel`, interrupt hay timeout không; thread có thể đang bị chặn trong native I/O |
+| Reactive HTTP client such as WebClient/Reactor Netty | Response subscription cancellation is usually propagated to request/response transport | Whether the request was already sent, whether the connection can be safely reused, and whether the server already executed side effects |
+| Reactive database such as R2DBC | Driver may send a statement-cancel signal or stop reading results | Whether driver, database, and protocol support query cancellation; whether the server already began committing |
+| `CompletableFuture` | Adapter can invoke `cancel` on the future when subscription cancels | Whether actual work observes cancellation; `CompletableFuture.cancel` does not guarantee interrupting running tasks |
+| Callback API with `Cancellable`/`Disposable` | Can call the API's cancel/dispose method | Whether that method stops the producer, removes listeners, and releases resources |
+| Blocking/JDBC API | Usually lacks automatic cancellation binding to Reactor | Whether the driver supports `Statement.cancel`, interrupts, or timeouts; the thread may be blocked inside native I/O |
 
-Không thể kết luận I/O đã dừng chỉ vì `doOnCancel` được gọi. Hook đó chứng minh subscription đã nhận yêu cầu hủy tại vị trí hook; nó không chứng minh server, database hoặc thread blocking đã ngừng công việc.
+You cannot conclude I/O has stopped simply because `doOnCancel` ran. That hook proves the subscription received a cancel signal at the hook's location; it does not prove the server, database, or blocking thread stopped working.
 
-## 5. HTTP reactive: client ngắt kết nối không thu hồi side effect
+## 5. Reactive HTTP: client disconnect does not undo side effects
 
-Trong Spring WebFlux, response body thường được trả dưới dạng publisher. Khi client ngắt kết nối hoặc không còn tiêu thụ response, framework có thể hủy subscription và Reactor Netty có thể dừng việc đọc/ghi tiếp theo khi transport còn khả năng làm vậy.
+In Spring WebFlux, the response body is typically returned as a publisher. When a client disconnects or stops consuming the response, the framework can cancel the subscription and Reactor Netty can stop further reading/writing when the transport allows.
 
 ~~~java
 Mono<ServerResponse> streamEvents(ServerRequest request) {
     Flux<Event> events = eventService.events()
-        .doOnCancel(() -> log.info("Client ngừng nhận event stream"));
+        .doOnCancel(() -> log.info("Client stopped receiving event stream"));
 
     return ServerResponse.ok()
         .contentType(MediaType.APPLICATION_NDJSON)
@@ -112,13 +112,13 @@ Mono<ServerResponse> streamEvents(ServerRequest request) {
 }
 ~~~
 
-Nếu client đóng kết nối, việc hủy response body có thể truyền ngược đến `eventService.events()`. Nguồn có thể dừng polling hoặc gỡ đăng ký listener nếu được thiết kế để phản ứng với cancellation.
+If the client closes the connection, response-body cancellation can propagate back to `eventService.events()`. The source can stop polling or unregister listeners if designed to react to cancellation.
 
-Nhưng với request tạo đơn hàng hoặc thanh toán, việc client đóng kết nối sau khi server đã nhận request không có nghĩa nghiệp vụ được hủy. Server có thể đã ghi dữ liệu hoặc gửi lệnh đến hệ thống thanh toán. Nếu client thử lại vì không nhận response, thao tác có thể bị thực hiện hai lần. Các API có side effect cần idempotency key, lưu trạng thái giao dịch và cơ chế truy vấn kết quả sau timeout.
+For requests creating orders or processing payments, however, the client closing the connection after the server received the request does not mean the business action is canceled. The server may already have persisted data or dispatched a command to a payment gateway. If the client retries because it received no response, the action could execute twice. Side-effecting APIs need idempotency keys, persisted transaction states, and a way to query status after timeouts.
 
-## 6. Database reactive: cancellation phụ thuộc driver và database
+## 6. Reactive databases: cancellation depends on driver and database
 
-R2DBC cung cấp API non-blocking và tích hợp với Reactive Streams. Khi downstream hủy một publisher truy vấn, adapter/driver có thể dừng phát hàng tiếp theo và có thể yêu cầu database hủy statement nếu protocol hỗ trợ.
+R2DBC provides a non-blocking API integrated with Reactive Streams. When downstream cancels a query publisher, the adapter/driver can stop emitting further rows and may ask the database to cancel the statement if the protocol supports it.
 
 ~~~java
 Flux<Order> orders = databaseClient.sql("""
@@ -129,16 +129,16 @@ Flux<Order> orders = databaseClient.sql("""
     .bind("tenantId", tenantId)
     .map(row -> mapOrder(row))
     .all()
-    .doOnCancel(() -> log.debug("Truy vấn orders bị hủy"));
+    .doOnCancel(() -> log.debug("Orders query canceled"));
 ~~~
 
-`doOnCancel` chỉ quan sát cancellation ở pipeline. Muốn biết truy vấn đã bị database dừng hay chưa, cần kiểm tra khả năng của driver, database và protocol, đồng thời quan sát metric phía database. Một truy vấn có thể đã hoàn tất ở server trước khi tín hiệu cancel đến.
+`doOnCancel` only observes cancellation in the pipeline. To know whether the database stopped the query, verify driver, database, and protocol capabilities, and observe database-side metrics. A query may already have finished on the server before the cancel signal arrived.
 
-Với transaction, cancellation cần được xử lý theo semantics của transaction manager. Không tự coi cancellation là commit hoặc rollback thành công. Dùng abstraction transaction reactive và kiểm tra nhánh cleanup của nó; nếu trạng thái commit không rõ do mất kết nối, cần đối soát theo transaction ID hoặc khóa nghiệp vụ.
+For transactions, cancellation must be handled per transaction manager semantics. Never automatically equate cancellation with a successful commit or rollback. Use a reactive transaction abstraction and inspect its cleanup path; if commit status is ambiguous due to a dropped connection, reconcile by transaction ID or business key.
 
-## 7. API blocking: boundedElastic không làm I/O có thể hủy
+## 7. Blocking APIs: boundedElastic does not make I/O cancellable
 
-Một API blocking có thể được cô lập khỏi event-loop bằng `subscribeOn(Schedulers.boundedElastic())`:
+A blocking API can be isolated from the event-loop using `subscribeOn(Schedulers.boundedElastic())`:
 
 ~~~java
 Mono<LegacyResult> result = Mono.fromCallable(
@@ -147,15 +147,15 @@ Mono<LegacyResult> result = Mono.fromCallable(
     .subscribeOn(Schedulers.boundedElastic());
 ~~~
 
-Điều này giúp thread event-loop không bị chặn bởi lời gọi blocking. Tuy nhiên, việc chuyển sang boundedElastic không tự biến API thành non-blocking và không bảo đảm cancellation sẽ dừng lời gọi đang chạy. Một số tác vụ có thể bị interrupt khi worker bị hủy; nhiều thư viện blocking bỏ qua interrupt hoặc đang chặn trong socket/native call.
+This prevents the blocking call from stalling event-loop threads. However, moving onto boundedElastic does not turn the API non-blocking and does not guarantee cancellation will stop an in-flight call. Some tasks may be interrupted when a worker is canceled; many blocking libraries ignore interrupts or remain blocked in socket/native calls.
 
-Nếu thư viện hỗ trợ timeout riêng, hãy cấu hình timeout ở client hoặc socket. Nếu thư viện hỗ trợ `Statement.cancel`, `Future.cancel` hoặc một handle hủy riêng, hãy nối handle đó vào subscription. Nếu không có cơ chế dừng, hãy giới hạn concurrency, pool size và thời gian chờ để công việc bỏ hoang không chiếm hết tài nguyên.
+If the library supports its own timeout, configure client or socket timeouts. If it exposes `Statement.cancel`, `Future.cancel`, or a dedicated cancel handle, wire that handle into the subscription. If no stop mechanism exists, cap concurrency, pool sizes, and wait durations so abandoned work cannot exhaust resources.
 
-Không dùng `dispose()` hoặc cancellation như bằng chứng rằng một lệnh blocking đã dừng. Cần đo thời gian tác vụ còn chạy sau khi subscriber rời đi và kiểm tra hành vi thực tế của driver.
+Never use `dispose()` or cancellation as proof that a blocking call stopped. Measure how long tasks continue running after subscribers leave and verify actual driver behavior.
 
-## 8. Nối cancellation của callback API bằng Flux.create
+## 8. Wiring callback API cancellation with Flux.create
 
-Một API callback có thể cung cấp handle để hủy đăng ký. Khi bọc nó thành Flux, phải nối cancellation của Flux vào handle đó.
+A callback API may provide an unregistration handle. When wrapping it as a Flux, connect Flux cancellation to that handle.
 
 ~~~java
 Flux<SensorEvent> events = Flux.create(sink -> {
@@ -170,30 +170,30 @@ Flux<SensorEvent> events = Flux.create(sink -> {
 });
 ~~~
 
-Ví dụ giả định API `listen` trả về một đối tượng `Cancellable` có `cancel()` để ngừng phát sự kiện và `dispose()` để giải phóng đăng ký. Kiểu thực tế của handle phụ thuộc SDK. Nếu SDK chỉ có một thao tác hủy, có thể dùng cùng thao tác đó theo hợp đồng của API.
+The example assumes `listen` returns a `Cancellable` object with `cancel()` to stop emitting events and `dispose()` to release the registration. Actual handle types depend on the SDK. If the SDK exposes only one cancel operation, use that operation according to the API contract.
 
-`onCancel` phù hợp với hành động riêng khi subscriber hủy. `onDispose` chạy khi sink được dispose sau các đường kết thúc, gồm complete, error và cancel; nó phù hợp để giải phóng tài nguyên cần cleanup ở mọi nhánh. Nếu cả hai hook cùng gọi một thao tác, thao tác đó phải idempotent hoặc được bảo vệ để không giải phóng hai lần.
+`onCancel` suits actions specific to subscriber cancellation. `onDispose` runs whenever the sink is disposed across all termination paths—complete, error, and cancel; it suits releasing resources that need cleanup on every branch. If both hooks invoke the same operation, that operation must be idempotent or guarded against double release.
 
-### Cẩn thận với callback đến sau cancellation
+### Watch out for callbacks arriving after cancellation
 
-Một callback có thể đã được xếp hàng trước khi `cancel()` đến. Adapter cần chịu được callback đến muộn:
+A callback may already be queued before `cancel()` arrives. The adapter must tolerate late callbacks:
 
-- Không phát dữ liệu vào sink sau khi nguồn đã bị hủy nếu API cho phép kiểm tra trạng thái.
-- Không truy cập resource đã đóng trong callback đang chạy.
-- Đảm bảo cleanup thread-safe nếu cancel và callback xảy ra đồng thời.
-- Ghi nhận lỗi không thể chuyển tới downstream theo chính sách của thư viện.
+- Do not emit data into the sink after the source is canceled if the API lets you check status.
+- Do not touch closed resources inside an executing callback.
+- Ensure cleanup is thread-safe if cancellation and callbacks run concurrently.
+- Log errors that cannot be forwarded downstream per library policy.
 
-Không tự gọi `subscribe()` trong callback chỉ để xử lý từng sự kiện; hãy phát tín hiệu vào sink và để pipeline downstream quản lý demand, lỗi và cancellation.
+Do not call `subscribe()` inside a callback just to handle individual events; emit signals into the sink and let the downstream pipeline manage demand, errors, and cancellation.
 
-## 9. Nối cancellation với CompletableFuture
+## 9. Wiring cancellation with CompletableFuture
 
-Reactor có thể chuyển `CompletableFuture` thành Mono:
+Reactor can convert a `CompletableFuture` into a Mono:
 
 ~~~java
 Mono<Result> result = Mono.fromFuture(client.startAsync());
 ~~~
 
-Khi subscription bị hủy, adapter Reactor mặc định có thể truyền cancellation đến future. Một số overload cho phép chọn không hủy future khi Mono bị cancel, ví dụ overload có tham số `suppressCancel` ở các phiên bản Reactor hỗ trợ:
+When the subscription is canceled, the Reactor adapter can forward cancellation to the future by default. Some overloads let you opt out of canceling the future when the Mono is canceled, such as the overload taking a `suppressCancel` parameter in Reactor versions that support it:
 
 ~~~java
 Mono<Result> result = Mono.fromFuture(
@@ -202,13 +202,13 @@ Mono<Result> result = Mono.fromFuture(
 );
 ~~~
 
-Trong ví dụ này, `true` yêu cầu adapter không gọi cancel trên future khi subscription bị hủy. Hãy kiểm tra chữ ký API của phiên bản Reactor đang dùng trước khi áp dụng overload này.
+In this example, `true` instructs the adapter not to call cancel on the future when the subscription is canceled. Check the API signature of your Reactor version before using this overload.
 
-Dù future nhận `cancel`, điều đó không bảo đảm công việc nền dừng. Theo hợp đồng `CompletableFuture`, tham số interrupt trong `cancel(boolean)` không có nghĩa là tác vụ đang chạy chắc chắn bị interrupt; `CompletableFuture` không nhất thiết kiểm soát executor hoặc API I/O thực hiện công việc. Nếu client cung cấp handle hủy riêng, nên giữ handle đó và nối trực tiếp với cancellation.
+Even if the future receives `cancel`, that does not guarantee background work halts. Under the `CompletableFuture` contract, the interrupt flag in `cancel(boolean)` does not mean a running task is guaranteed to be interrupted; `CompletableFuture` does not necessarily control the executor or I/O API doing the work. If the client provides an explicit cancel handle, retain that handle and wire it directly to cancellation.
 
-## 10. Hủy một publisher con trong flatMap và switchMap
+## 10. Canceling an inner publisher in flatMap and switchMap
 
-Khi dùng `flatMap`, Reactor có thể subscribe nhiều publisher con cùng lúc. Nếu downstream hủy toàn bộ pipeline, operator yêu cầu hủy upstream và các inner subscription đang hoạt động. Nếu một inner publisher đã gửi request I/O, việc I/O thực tế dừng vẫn phụ thuộc adapter của inner publisher.
+With `flatMap`, Reactor can subscribe to multiple inner publishers concurrently. If downstream cancels the entire pipeline, the operator requests cancellation of upstream and all active inner subscriptions. If an inner publisher already sent an I/O request, whether real I/O stops still depends on the inner publisher's adapter.
 
 ~~~java
 Flux<Detail> details = ids.flatMap(
@@ -217,7 +217,7 @@ Flux<Detail> details = ids.flatMap(
 );
 ~~~
 
-Tham số `8` giới hạn số publisher con được subscribe đồng thời theo semantics của flatMap. Nó giúp giới hạn concurrency, nhưng không phải giới hạn thời gian chạy của từng request. Có thể kết hợp timeout ở mỗi publisher con:
+The parameter `8` limits how many inner publishers are subscribed to concurrently under flatMap semantics. It bounds concurrency, not individual request duration. You can pair it with a timeout on each inner publisher:
 
 ~~~java
 Flux<Detail> details = ids.flatMap(
@@ -227,7 +227,7 @@ Flux<Detail> details = ids.flatMap(
 );
 ~~~
 
-`switchMap` phù hợp khi chỉ kết quả từ input mới nhất còn cần thiết, ví dụ tìm kiếm khi người dùng nhập:
+`switchMap` fits when only the result for the latest input is still wanted, such as live search while a user types:
 
 ~~~java
 Flux<SearchResult> results = queryChanges
@@ -237,11 +237,11 @@ Flux<SearchResult> results = queryChanges
     );
 ~~~
 
-Khi query mới đến, `switchMap` hủy publisher con trước đó. Điều này ngăn kết quả cũ tiếp tục đi xuống downstream sau khi đã có truy vấn mới. Nó chỉ dừng request mạng nếu client adapter thực sự hỗ trợ cancellation. Với thao tác có side effect, không dùng switchMap như cơ chế rollback; nó phù hợp hơn với tác vụ đọc hoặc tính toán có thể bỏ kết quả.
+When a new query arrives, `switchMap` cancels the prior inner publisher. This prevents stale results from flowing downstream after a newer query has appeared. It stops the network request only if the client adapter actually supports cancellation. For side-effecting operations, do not use `switchMap` as a rollback mechanism; it suits read or computational tasks whose results can be discarded.
 
-## 11. Cleanup khi cancellation xảy ra
+## 11. Cleanup when cancellation occurs
 
-Tài nguyên gắn với subscription cần được giải phóng trên complete, error và cancel. Với tài nguyên đồng bộ, `using` có thể quản lý vòng đời:
+Resources tied to a subscription must be released on complete, error, and cancel. For synchronous resources, `using` manages lifecycle:
 
 ~~~java
 Flux<Row> rows = Flux.using(
@@ -251,7 +251,7 @@ Flux<Row> rows = Flux.using(
 );
 ~~~
 
-Với tài nguyên có cleanup bất đồng bộ, dùng `usingWhen` để định nghĩa nhánh complete, error và cancel:
+For resources with asynchronous cleanup, use `usingWhen` to define complete, error, and cancel handlers:
 
 ~~~java
 Flux<Row> rows = Flux.usingWhen(
@@ -263,41 +263,41 @@ Flux<Row> rows = Flux.usingWhen(
 );
 ~~~
 
-Ví dụ giả định các phương thức trả về publisher và transaction đã được mở trước đó. Trong ứng dụng thật, phải bảo đảm connection vẫn được đóng nếu rollback thất bại; cần xác định cách giữ lỗi gốc, lỗi cleanup và timeout cho quá trình giải phóng. Không để cancellation làm mất dấu tài nguyên đang được mượn.
+The example assumes methods return publishers and a transaction was previously opened. In real applications, ensure the connection still closes if rollback fails; decide how to preserve the primary error, cleanup errors, and release timeouts. Never let cancellation orphan borrowed resources.
 
-`doOnCancel` phù hợp để quan sát hoặc gọi hành động đồng bộ nhẹ:
+`doOnCancel` fits observation or lightweight synchronous actions:
 
 ~~~java
 source.doOnCancel(() -> metrics.increment("stream.cancelled"));
 ~~~
 
-Không dùng `doFinally` để chờ cleanup bất đồng bộ vì callback này không trả publisher cleanup để Reactor compose. Dùng `usingWhen` khi đóng tài nguyên cần I/O hoặc cần đợi hoàn tất.
+Do not use `doFinally` to await asynchronous cleanup because that callback does not return a cleanup publisher for Reactor to compose. Use `usingWhen` when closing resources requires I/O or awaiting completion.
 
-## 12. Cancellation không phải rollback
+## 12. Cancellation is not rollback
 
-Cancellation chỉ nói rằng consumer không còn muốn nhận tín hiệu. Nó không bảo đảm một side effect bên ngoài bị đảo ngược.
+Cancellation only states that the consumer no longer wishes to receive signals. It does not guarantee an external side effect is undone.
 
-Ví dụ:
+Example:
 
-1. Client gửi yêu cầu thanh toán.
-2. Server nhận yêu cầu và gửi lệnh đến cổng thanh toán.
-3. Client đóng kết nối trước khi nhận response.
-4. Subscription bị hủy nhưng cổng thanh toán có thể đã xử lý giao dịch.
-5. Client thử lại và có nguy cơ tạo thanh toán thứ hai.
+1. The client sends a payment request.
+2. The server receives the request and dispatches a command to the payment gateway.
+3. The client closes the connection before receiving a response.
+4. The subscription cancels, yet the payment gateway may already have processed the transaction.
+5. The client retries and risks creating a duplicate payment.
 
-Để xử lý đúng, API có side effect nên dùng:
+To handle this properly, side-effecting APIs should use:
 
-- Idempotency key để cùng một yêu cầu logic không tạo thao tác trùng.
-- Mã giao dịch để truy vấn trạng thái sau timeout hoặc mất kết nối.
-- Transaction boundary và cơ chế commit/rollback do hệ thống sở hữu.
-- Quy trình bù trừ (compensation) nếu side effect không thể rollback trực tiếp.
-- Audit log để đối soát thao tác đã được chấp nhận ở lớp bên dưới.
+- Idempotency keys so the same logical request does not create duplicate operations.
+- Transaction IDs to query status after timeouts or dropped connections.
+- System-owned transaction boundaries and commit/rollback mechanisms.
+- Compensation workflows if side effects cannot be directly rolled back.
+- Audit logs to reconcile operations accepted at lower layers.
 
-Không nên gắn logic “rollback nghiệp vụ” vào `doOnCancel` một cách đơn giản. Cancellation có thể đến sau khi thao tác đã commit hoặc khi trạng thái bên ngoài chưa xác định. Cần dựa vào trạng thái giao dịch và hợp đồng của dịch vụ đích.
+Avoid putting naive “business rollback” logic inside `doOnCancel`. Cancellation can arrive after an operation committed or while external state is indeterminate. Rely on transaction state and target service contracts.
 
-## 13. Quan sát cancellation qua log và metric
+## 13. Observing cancellation through logs and metrics
 
-Nên đo cancellation ở nhiều ranh giới để biết yêu cầu hủy đã đi đến đâu:
+Measure cancellation across multiple boundaries to see how far cancel requests travel:
 
 ~~~java
 Mono<Response> response = client.fetch()
@@ -309,22 +309,22 @@ Mono<Response> response = client.fetch()
     );
 ~~~
 
-Các metric hữu ích:
+Useful metrics:
 
-- Số subscription bị hủy.
-- Số request I/O đã gửi cancel đến transport/driver.
-- Thời gian từ lúc nhận cancel đến khi tài nguyên được giải phóng.
-- Số tác vụ blocking vẫn chạy sau cancellation.
-- Số lỗi cleanup hoặc callback đến muộn.
-- Số request timeout và tỷ lệ request hoàn tất sau khi caller đã rời đi.
+- Number of canceled subscriptions.
+- Number of I/O requests that sent cancel to the transport/driver.
+- Time from receiving cancel until resources are released.
+- Number of blocking tasks still running after cancellation.
+- Number of cleanup errors or late callbacks.
+- Number of timed-out requests and rate of requests completing after callers left.
 
-Không gắn nhãn metric bằng request ID, user ID hoặc giá trị cardinality cao. Dùng trace/log để điều tra một request cụ thể; metric nên dùng nhãn có tập giá trị giới hạn như loại client, loại operation hoặc kết quả.
+Do not tag metrics with high-cardinality values like request ID or user ID. Use traces/logs to investigate individual requests; metrics should use bounded-cardinality tags such as client name, operation type, or outcome.
 
-`doOnCancel` xác nhận cancellation tại vị trí hook. Muốn xác nhận I/O thực tế dừng, cần metric từ client/driver hoặc quan sát ở server/database. Tránh dùng một metric duy nhất để đại diện cho cả ba lớp.
+`doOnCancel` confirms cancellation at the hook's location. To verify real I/O stopped, use client/driver metrics or server/database observations. Avoid using one metric to represent all three layers.
 
-## 14. Kiểm thử cancellation của chuỗi
+## 14. Testing chain cancellation
 
-`StepVerifier` có thể yêu cầu cancel và xác minh hook được gọi:
+`StepVerifier` can trigger cancel and verify the hook runs:
 
 ~~~java
 AtomicBoolean cancelled = new AtomicBoolean();
@@ -341,11 +341,11 @@ StepVerifier.withVirtualTime(() ->
 assertTrue(cancelled.get());
 ~~~
 
-Test xác minh subscription upstream nhận cancellation sau khi downstream hủy. Nó chưa chứng minh một socket hoặc database query thực tế đã dừng.
+The test verifies that the upstream subscription receives cancellation after downstream cancels. It does not yet prove a real socket or database query stopped.
 
-### Kiểm thử adapter callback
+### Testing callback adapters
 
-Với API callback, dùng một fake client giữ lại callback và handle hủy:
+For callback APIs, use a fake client that captures callbacks and cancel handles:
 
 ~~~java
 AtomicBoolean registrationCancelled = new AtomicBoolean();
@@ -367,9 +367,9 @@ StepVerifier.create(events)
 assertTrue(registrationCancelled.get());
 ~~~
 
-Test này xác minh adapter gọi cancel trên registration. Một integration test riêng cần xác minh fake hoặc client thật thực sự ngừng callback và giải phóng resource.
+This test verifies that the adapter invokes cancel on the registration. A separate integration test should verify that the fake or real client actually stops callbacks and releases resources.
 
-### Kiểm thử timeout
+### Testing timeouts
 
 ~~~java
 StepVerifier.withVirtualTime(() ->
@@ -381,36 +381,36 @@ StepVerifier.withVirtualTime(() ->
     .verify();
 ~~~
 
-Test xác minh timeout phát lỗi xuống downstream. Có thể thêm `doOnCancel` trước `timeout` để xác minh nguồn nhận cancellation. Virtual time kiểm tra semantics của pipeline mà không phải chờ năm giây thực.
+The test verifies that timeout emits an error downstream. You can add `doOnCancel` before `timeout` to verify the source receives cancellation. Virtual time tests pipeline semantics without waiting five real seconds.
 
-## 15. Những lỗi thường gặp
+## 15. Common mistakes
 
-- **Cho rằng cancel đồng nghĩa I/O đã dừng:** cancellation chỉ được truyền đến mức adapter và API bên dưới hỗ trợ.
-- **Coi cancellation là onComplete hoặc onError:** cancel là yêu cầu từ subscriber, không phải terminal signal.
-- **Dùng doOnCancel làm bằng chứng server đã hủy request:** hook chỉ quan sát subscription tại vị trí của nó.
-- **Cho rằng boundedElastic làm API blocking có thể hủy:** scheduler chỉ cô lập blocking; thư viện có thể bỏ qua interrupt.
-- **Dùng timeout như timeout của database/client:** timeout reactive có thể kết thúc downstream trong khi tác vụ bên dưới còn chạy.
-- **Coi client disconnect là rollback:** side effect có thể đã được thực hiện ở server.
-- **Dùng switchMap cho command có side effect:** hủy kết quả cũ không đảo ngược lệnh đã gửi.
-- **Không nối callback handle vào sink cancellation:** Flux dừng phát nhưng listener bên ngoài vẫn hoạt động.
-- **Gọi cleanup hai lần:** onCancel và onDispose có thể cùng chạy; cleanup cần idempotent hoặc có cơ chế bảo vệ.
-- **Không xử lý callback đến muộn:** callback có thể chạy đồng thời với cancellation và cleanup.
-- **Không giới hạn concurrency:** tác vụ I/O không hủy được có thể tích tụ dù downstream đã rời đi.
-- **Giả định cancel transaction là rollback thành công:** cần dùng transaction manager và đối soát trạng thái khi kết quả không rõ.
+- **Assuming cancel means I/O has stopped:** cancellation propagates only as far as adapters and underlying APIs support.
+- **Treating cancellation as onComplete or onError:** cancel is a subscriber request, not a terminal signal.
+- **Using doOnCancel as proof the server canceled the request:** the hook observes only the subscription at its own position.
+- **Assuming boundedElastic makes blocking APIs cancellable:** the scheduler only isolates blocking; libraries may ignore interrupts.
+- **Treating reactive timeout as a database/client timeout:** a reactive timeout can terminate downstream while underlying work keeps running.
+- **Treating client disconnect as rollback:** side effects may already have executed on the server.
+- **Using switchMap for side-effecting commands:** discarding old results does not undo sent commands.
+- **Not wiring callback handles to sink cancellation:** Flux stops emitting while external listeners remain active.
+- **Running cleanup twice:** onCancel and onDispose may both run; cleanup must be idempotent or guarded.
+- **Ignoring late callbacks:** callbacks can race concurrently with cancellation and cleanup.
+- **Leaving concurrency unbounded:** uncancellable I/O tasks can pile up even after downstream leaves.
+- **Assuming canceling a transaction equals a successful rollback:** use a transaction manager and reconcile state when outcomes are uncertain.
 
-## 16. Quy trình thiết kế khả năng hủy đầu-cuối
+## 16. Workflow for designing end-to-end cancellation
 
-Trước khi tuyên bố một thao tác I/O có thể hủy, hãy kiểm tra:
+Before claiming an I/O operation is cancellable, check:
 
-1. Ai có thể hủy subscription: client HTTP, timeout, operator hay component sở hữu Disposable?
-2. Cancellation được truyền qua những operator và adapter nào?
-3. API I/O có handle cancel, dispose, statement cancel hoặc timeout riêng không?
-4. Driver/transport có thực sự gửi lệnh hủy xuống server không?
-5. Nếu tác vụ không thể dừng, concurrency và thời gian chạy có được giới hạn không?
-6. Resource nào cần cleanup khi cancel và cleanup có bất đồng bộ không?
-7. Callback có thể đến sau cancellation không, và adapter có thread-safe không?
-8. Side effect đã gửi có cần idempotency hoặc compensation không?
-9. Metric nào xác nhận cancellation ở tầng subscription, client và server?
-10. Test có phân biệt cancellation của pipeline với việc I/O thật sự dừng không?
+1. Who can cancel the subscription: HTTP client, timeout, operator, or Disposable owner?
+2. Which operators and adapters does cancellation pass through?
+3. Does the I/O API expose cancel, dispose, statement cancel, or its own timeout?
+4. Does the driver/transport actually transmit the cancel command to the server?
+5. If work cannot be stopped, are concurrency and execution time bounded?
+6. Which resources require cleanup on cancel, and is that cleanup asynchronous?
+7. Can callbacks arrive after cancellation, and is the adapter thread-safe?
+8. Do already-dispatched side effects require idempotency or compensation?
+9. Which metrics confirm cancellation at subscription, client, and server layers?
+10. Do tests distinguish pipeline cancellation from actual I/O termination?
 
-Cancellation là một phần thiết yếu của hợp đồng Reactive Streams, giúp downstream ngừng nhận dữ liệu và yêu cầu upstream dừng công việc. Reactor truyền yêu cầu này qua các toán tử và adapter, nhưng khả năng dừng tác vụ I/O phụ thuộc API, transport và driver ở lớp bên dưới. Hãy nối cancellation vào handle của callback/future, dùng `using` hoặc `usingWhen` để giải phóng tài nguyên, cấu hình timeout ở cả tầng reactive lẫn client khi cần, và không xem cancellation là rollback nghiệp vụ. Kiểm thử riêng từng ranh giới sẽ giúp xác định chính xác điều gì đã dừng, điều gì vẫn chạy và tài nguyên nào đã được thu hồi.
+Cancellation is an essential part of the Reactive Streams contract, allowing downstream to stop receiving data and request upstream to halt work. Reactor propagates this request through operators and adapters, yet the ability to stop an I/O task depends on the underlying API, transport, and driver. Wire cancellation into callback/future handles, use `using` or `usingWhen` to release resources, configure timeouts at both reactive and client layers when needed, and never equate cancellation with business rollback. Testing each boundary separately reveals exactly what stopped, what kept running, and which resources were reclaimed.

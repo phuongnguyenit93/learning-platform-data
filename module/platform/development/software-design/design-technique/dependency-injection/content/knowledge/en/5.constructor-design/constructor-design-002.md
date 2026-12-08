@@ -1,23 +1,23 @@
-# Phụ thuộc bắt buộc, kiểm tra null và điều kiện bất biến
+# Required Dependencies, Null Checks, and Invariants
 
-## 1. Constructor là ranh giới bảo vệ trạng thái hợp lệ
+## 1. The Constructor Is the Boundary Protecting Valid State
 
-Trong thiết kế **Dependency Injection (DI)**, lớp sử dụng phụ thuộc nhận các đối tượng cần thiết qua bên ngoài thay vì tự khởi tạo chúng. Với **constructor injection**, những phụ thuộc cần thiết để đối tượng hoạt động được truyền vào ngay khi khởi tạo. Điều này đưa ra một cam kết quan trọng:
+In **Dependency Injection (DI)** design, a class that consumes dependencies receives the required objects from outside instead of instantiating them itself. With **constructor injection**, the dependencies an object needs to operate are passed in immediately upon instantiation. This establishes an important commitment:
 
-> **Một đối tượng được tạo thành công phải có đủ phụ thuộc bắt buộc và đáp ứng các điều kiện bất biến mà constructor có trách nhiệm bảo vệ.**
+> **A successfully created object must have all required dependencies and satisfy the invariants that the constructor is responsible for protecting.**
 
-**Điều kiện bất biến (invariant)** là quy tắc luôn phải đúng đối với trạng thái hợp lệ của đối tượng, từ khi constructor hoàn thành đến khi đối tượng được sử dụng. Trong một `CheckoutService`, chẳng hạn:
+An **invariant** is a rule that must always hold true for a valid object state, from the moment the constructor completes until the object is used. In a `CheckoutService`, for example:
 
-- Cổng thanh toán (`PaymentGateway`) phải tồn tại.
-- Bộ gửi biên nhận (`ReceiptSender`) phải tồn tại nếu chức năng của service luôn đòi hỏi gửi biên nhận.
-- Mã cửa hàng phải có nội dung, không chỉ là chuỗi khoảng trắng.
-- Số tiền tối thiểu phải dương, và số tiền tối đa không được nhỏ hơn tối thiểu.
+- The payment gateway (`PaymentGateway`) must exist.
+- The receipt sender (`ReceiptSender`) must exist if the service's functionality always requires sending receipts.
+- The shop code must have content, not just whitespace.
+- The minimum amount must be positive, and the maximum amount must not be less than the minimum.
 
-DI và invariant giải quyết hai khía cạnh bổ trợ nhau: **bên ngoài quyết định cấp phụ thuộc nào**, còn **constructor quyết định cấu hình nhận được có đủ điều kiện để tạo một đối tượng hợp lệ hay không**. Một DI container, nếu có, cũng không thay thế trách nhiệm này.
+DI and invariants address two complementary aspects: **the outside decides which dependencies to supply**, while **the constructor decides whether the received configuration satisfies the conditions to create a valid object**. A DI container, if present, does not replace this responsibility.
 
-### Vì sao phải phát hiện lỗi từ sớm?
+### Why Fail Early?
 
-Đoạn mã sau nhận phụ thuộc qua constructor nhưng chưa bảo vệ trạng thái:
+The following snippet receives a dependency via the constructor without protecting its state:
 
 ```java
 final class CheckoutService {
@@ -28,33 +28,33 @@ final class CheckoutService {
     }
 
     void checkout(long amountVnd) {
-        gateway.charge(amountVnd); // NullPointerException có thể xảy ra muộn.
+        gateway.charge(amountVnd); // NullPointerException may occur late.
     }
 }
 ```
 
-`new CheckoutService(null)` vẫn thành công. Lỗi chỉ xuất hiện khi `checkout` được gọi, có thể sau nhiều phút hoặc trong một request production. Khi lỗi xảy ra xa điểm khởi tạo, quá trình truy tìm cấu hình sai khó hơn.
+`new CheckoutService(null)` succeeds. The error only surfaces when `checkout` is called, possibly minutes later or during a production request. When an error occurs far from the point of instantiation, tracing the misconfiguration is harder.
 
-Với phụ thuộc bắt buộc, kiểm tra ngay tại constructor giúp **fail fast**: việc tạo đối tượng thất bại tại điểm lắp ghép, trước khi đối tượng không hợp lệ đi vào hệ thống.
+For required dependencies, checking right in the constructor enables **fail fast**: object creation fails at the wiring point before an invalid object enters the system.
 
-## 2. Phân loại đầu vào: phụ thuộc bắt buộc, cấu hình và dữ liệu mỗi lần gọi
+## 2. Classifying Inputs: Required Dependencies, Configuration, and Per-Call Data
 
-Không phải mọi giá trị truyền vào một phương thức đều có vai trò như nhau.
+Not every value passed into a method plays the same role.
 
-| Loại giá trị | Ví dụ | Kiểm tra ở đâu? | Lý do |
+| Value kind | Examples | Where to validate? | Reason |
 | --- | --- | --- | --- |
-| Phụ thuộc bắt buộc | `PaymentGateway`, `ReceiptSender` | Constructor | Đối tượng không thể hoàn thành trách nhiệm nếu thiếu |
-| Cấu hình gắn với một instance | Mã cửa hàng, số tiền tối thiểu/tối đa | Constructor | Cấu hình phải nhất quán suốt vòng đời instance |
-| Dữ liệu của một thao tác | Mã đơn hàng, email người nhận, số tiền giao dịch | Phương thức nghiệp vụ | Thay đổi theo mỗi lời gọi và cần xác thực theo thao tác |
-| Phụ thuộc tùy chọn thực sự | Bộ ghi thống kê không bắt buộc theo yêu cầu thiết kế | Thể hiện rõ trong API | Không nên để một tham số `null` làm mờ ý nghĩa |
+| Required dependency | `PaymentGateway`, `ReceiptSender` | Constructor | Object cannot fulfill its responsibility without it |
+| Instance-bound configuration | Shop code, min/max amounts | Constructor | Configuration must stay consistent across the instance lifecycle |
+| Per-operation data | Order ID, recipient email, transaction amount | Business method | Changes per invocation and needs operation-level validation |
+| Truly optional dependency | Metrics recorder optional under design requirements | Express clearly in the API | Should not let a `null` parameter obscure intent |
 
-Ví dụ: số tiền **tối đa được phép** là cấu hình của `CheckoutService`, được kiểm tra khi khởi tạo. Số tiền **của từng giao dịch** được kiểm tra khi gọi `checkout`.
+For example: the **maximum allowed** amount is a configuration of `CheckoutService`, validated at construction. The amount **of an individual transaction** is validated when calling `checkout`.
 
-Điều kiện bất biến khác với **tiền điều kiện của phương thức** (precondition): invariant bảo vệ trạng thái của một instance; precondition yêu cầu đầu vào của một lời gọi cụ thể hợp lệ. Trong trường hợp có trạng thái thay đổi được, mỗi phương thức còn phải duy trì invariant sau khi thực hiện.
+An invariant differs from a **method precondition**: an invariant protects the state of an instance; a precondition requires the inputs of a specific call to be valid. Where mutable state exists, every method must also preserve invariants after execution.
 
-## 3. Viết constructor injection bảo vệ các bất biến bằng Java thuần
+## 3. Writing Constructor Injection That Protects Invariants in Plain Java
 
-Ví dụ sau dùng Java 11 trở lên, không cần Spring hay DI container. Lưu toàn bộ thành tệp `ConstructorInjectionDemo.java`.
+The following example uses Java 11 or later, without Spring or any DI container. Save the entire snippet as `ConstructorInjectionDemo.java`.
 
 ```java
 import java.util.Objects;
@@ -82,43 +82,43 @@ public final class ConstructorInjectionDemo {
                 long minChargeVnd,
                 long maxChargeVnd) {
 
-            // 1. Kiểm tra phụ thuộc bắt buộc.
+            // 1. Validate required dependencies.
             this.gateway = Objects.requireNonNull(gateway, "gateway");
             this.receipts = Objects.requireNonNull(receipts, "receipts");
 
-            // 2. Kiểm tra cấu hình: không được null/rỗng/toàn khoảng trắng.
+            // 2. Validate configuration: must not be null/empty/whitespace-only.
             if (shopCode == null || shopCode.isBlank()) {
-                throw new IllegalArgumentException("shopCode không được để trống");
+                throw new IllegalArgumentException("shopCode must not be blank");
             }
 
-            // 3. Kiểm tra ràng buộc chéo giữa các tham số.
+            // 3. Validate cross-parameter constraints.
             if (minChargeVnd <= 0) {
-                throw new IllegalArgumentException("minChargeVnd phải > 0");
+                throw new IllegalArgumentException("minChargeVnd must be > 0");
             }
             if (maxChargeVnd < minChargeVnd) {
                 throw new IllegalArgumentException(
-                        "maxChargeVnd phải >= minChargeVnd");
+                        "maxChargeVnd must be >= minChargeVnd");
             }
 
-            // 4. Lưu trạng thái hợp lệ để sử dụng trong suốt vòng đời.
+            // 4. Store valid state for use throughout the lifecycle.
             this.shopCode = shopCode.strip();
             this.minChargeVnd = minChargeVnd;
             this.maxChargeVnd = maxChargeVnd;
         }
 
         public void checkout(String orderId, String email, long amountVnd) {
-            // Tiền điều kiện của từng lời gọi, không phải cấu hình constructor.
+            // Preconditions for each call, not constructor configuration.
             if (orderId == null || orderId.isBlank()) {
-                throw new IllegalArgumentException("orderId không hợp lệ");
+                throw new IllegalArgumentException("Invalid orderId");
             }
             if (email == null || email.isBlank()) {
-                throw new IllegalArgumentException("email không hợp lệ");
+                throw new IllegalArgumentException("Invalid email");
             }
             if (amountVnd < minChargeVnd || amountVnd > maxChargeVnd) {
-                throw new IllegalArgumentException("Số tiền ngoài hạn mức");
+                throw new IllegalArgumentException("Amount out of allowed range");
             }
 
-            // Chỉ thực hiện tác dụng phụ sau khi đã xác thực đầu vào.
+            // Perform side effects only after validating inputs.
             gateway.charge(shopCode, orderId, amountVnd);
             receipts.send(email, orderId);
         }
@@ -128,20 +128,20 @@ public final class ConstructorInjectionDemo {
         @Override
         public void charge(String shopCode, String orderId, long amountVnd) {
             System.out.println(
-                    "Thu " + amountVnd + " VND cho " + orderId
-                            + " tại " + shopCode);
+                    "Charged " + amountVnd + " VND for " + orderId
+                            + " at " + shopCode);
         }
     }
 
     public static final class LoggingReceiptSender implements ReceiptSender {
         @Override
         public void send(String email, String orderId) {
-            System.out.println("Gửi biên nhận " + orderId + " tới " + email);
+            System.out.println("Sent receipt " + orderId + " to " + email);
         }
     }
 
     public static void main(String[] args) {
-        // Composition root: tạo, chọn và lắp ghép đối tượng.
+        // Composition root: create, select, and wire objects.
         PaymentGateway gateway = new LoggingGateway();
         ReceiptSender sender = new LoggingReceiptSender();
 
@@ -153,24 +153,24 @@ public final class ConstructorInjectionDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac ConstructorInjectionDemo.java
 java ConstructorInjectionDemo
 ```
 
-Ở đây, `CheckoutService` chỉ dùng các hợp đồng `PaymentGateway` và `ReceiptSender`. `main` đóng vai trò **composition root**: quyết định hiện thực nào được tạo, rồi truyền chúng vào constructor. Tất cả diễn ra bằng Java thuần.
+Here, `CheckoutService` only uses the `PaymentGateway` and `ReceiptSender` contracts. `main` acts as the **composition root**: deciding which implementations are created, then passing them into the constructor. Everything happens in plain Java.
 
-**Điều kiện được constructor đảm bảo:** Nếu `new CheckoutService(...)` trả về một đối tượng thành công, các field `gateway` và `receipts` khác `null`, `shopCode` có nội dung, `minChargeVnd > 0` và `maxChargeVnd >= minChargeVnd`. Điều này không có nghĩa gateway luôn kết nối mạng thành công hoặc biên nhận chắc chắn được gửi: đó là điều kiện bên ngoài, không thể được bảo đảm chỉ bằng constructor.
+**Conditions guaranteed by the constructor:** If `new CheckoutService(...)` returns an object successfully, `gateway` and `receipts` fields are non-null, `shopCode` has content, `minChargeVnd > 0`, and `maxChargeVnd >= minChargeVnd`. This does not mean the gateway will always succeed over the network or that receipts are guaranteed to be delivered: those are external conditions that cannot be guaranteed by the constructor alone.
 
-### Thứ tự kiểm tra và tác dụng phụ
+### Validation Order and Side Effects
 
-Hãy ưu tiên **kiểm tra các giá trị đầu vào trước khi thực hiện tác dụng phụ bên ngoài**. Constructor thường nên tránh kết nối mạng, gửi thông báo, ghi dữ liệu hoặc đăng ký callback làm rò rỉ `this` khi trạng thái chưa hoàn thành. Khi phụ thuộc thực sự cần kết nối hay đóng tài nguyên, composition root hoặc thành phần quản lý vòng đời có thể nhận trách nhiệm đó.
+Prefer **validating input values before performing external side effects**. Constructors should generally avoid network connections, sending notifications, writing data, or registering callbacks that leak `this` while state is incomplete. When a dependency actually needs to connect or close resources, the composition root or a lifecycle-managing component can take on that responsibility.
 
-Trong ví dụ, `checkout` xác thực dữ liệu trước khi thu tiền. Tuy nhiên, nếu `charge` thành công mà `send` thất bại, ứng dụng vẫn cần chính sách nghiệp vụ như retry hoặc cơ chế outbox. **DI không tự tạo transaction giữa các hệ thống.**
+In the example, `checkout` validates data before charging. Still, if `charge` succeeds while `send` fails, the application still needs a business policy such as retry or an outbox mechanism. **DI does not automatically create transactions across systems.**
 
-## 4. Chọn cách kiểm tra null và kiểu ngoại lệ
+## 4. Choosing Null Checks and Exception Types
 
 ### `Objects.requireNonNull`
 
@@ -178,46 +178,46 @@ Trong ví dụ, `checkout` xác thực dữ liệu trước khi thu tiền. Tuy 
 this.gateway = Objects.requireNonNull(gateway, "gateway");
 ```
 
-Nếu `gateway` là `null`, Java ném `NullPointerException` ngay lúc tạo service. Tham số tên `"gateway"` giúp thông báo lỗi xác định trường nào thiếu.
+If `gateway` is `null`, Java throws `NullPointerException` right when constructing the service. The `"gateway"` name argument helps the error message identify which field is missing.
 
-Cách kiểm tra thủ công cũng hợp lệ:
+Manual checking is also valid:
 
 ```java
 if (gateway == null) {
-    throw new IllegalArgumentException("gateway là bắt buộc");
+    throw new IllegalArgumentException("gateway is required");
 }
 this.gateway = gateway;
 ```
 
-Điều quan trọng là **lựa chọn quy ước nhất quán và báo lỗi sớm, rõ ràng**, không phải bắt buộc một loại ngoại lệ duy nhất.
+What matters is **choosing a consistent convention and failing early and clearly**, rather than mandating a single exception type.
 
-| Tình huống | Ngoại lệ Java thường dùng | Ví dụ |
+| Situation | Common Java exception | Example |
 | --- | --- | --- |
-| Tham chiếu bắt buộc bị `null` | `NullPointerException` với `Objects.requireNonNull`, hoặc `IllegalArgumentException` theo quy ước API | Thiếu `PaymentGateway` |
-| Giá trị truyền vào không hợp lệ | `IllegalArgumentException` | `minChargeVnd <= 0`, mã cửa hàng chỉ có dấu cách |
-| Một thao tác không thể thực hiện do trạng thái hiện tại của đối tượng | `IllegalStateException` khi phù hợp | Gọi phương thức sau khi đối tượng đã được đóng |
-| Lỗi đến từ dịch vụ ngoài | Ngoại lệ do adapter hoặc API miền xác định | Cổng thanh toán không phản hồi |
+| Required reference is `null` | `NullPointerException` via `Objects.requireNonNull`, or `IllegalArgumentException` per API convention | Missing `PaymentGateway` |
+| Passed value is invalid | `IllegalArgumentException` | `minChargeVnd <= 0`, whitespace-only shop code |
+| An operation cannot run due to current object state | `IllegalStateException` where appropriate | Calling a method after the object has been closed |
+| Error originating from an external service | Domain- or adapter-defined exception | Payment gateway not responding |
 
-`Objects.requireNonNull` **chỉ kiểm tra khác `null`**. Nó không đảm bảo chuỗi không rỗng, số dương, danh sách có phần tử, tệp tồn tại hoặc kết nối khỏe mạnh. Những quy tắc ấy phải được kiểm tra riêng khi thực sự là ràng buộc của API.
+`Objects.requireNonNull` **only checks for non-null**. It does not guarantee a non-empty string, positive number, non-empty list, existing file, or healthy connection. Those rules must be checked separately whenever they are actual API constraints.
 
-Với chuỗi, `isBlank()` nhận diện chuỗi rỗng hoặc chỉ có khoảng trắng Unicode theo cách Java định nghĩa; `strip()` loại bỏ khoảng trắng ở đầu và cuối. Với Java 8, có thể dùng phương thức tương ứng hoặc xây dựng quy tắc kiểm tra phù hợp khác vì `isBlank()` và `strip()` có từ Java 11.
+For strings, `isBlank()` detects empty or Unicode-whitespace-only strings as defined by Java; `strip()` removes leading and trailing whitespace. On Java 8, use equivalent methods or build another suitable validation rule since `isBlank()` and `strip()` were introduced in Java 11.
 
-### Nullability annotation có thay thế kiểm tra runtime không?
+### Do Nullability Annotations Replace Runtime Checks?
 
-Những annotation như `@NonNull` và `@NotNull` có thể hỗ trợ IDE, công cụ phân tích tĩnh hoặc thư viện validation. Nhưng **ý nghĩa và cơ chế thực thi tùy theo annotation và hệ sinh thái**; chỉ viết annotation không mặc nhiên bảo đảm Java sẽ ném lỗi tại constructor. Nếu ràng buộc bắt buộc là một phần hợp đồng runtime, nên xác nhận cơ chế validation hoạt động hoặc kiểm tra rõ ràng trong mã.
+Annotations such as `@NonNull` and `@NotNull` can assist IDEs, static analysis tools, or validation libraries. However, **their semantics and enforcement mechanisms depend on the annotation and ecosystem**; merely writing an annotation does not automatically ensure Java will throw an error in the constructor. If the non-null constraint is part of the runtime contract, verify that a validation mechanism is active or check explicitly in code.
 
-## 5. Invariant mạnh hơn việc chỉ gắn field với `final`
+## 5. Invariants Are Stronger Than Marking Fields `final`
 
-`private final PaymentGateway gateway;` ngăn gán lại **tham chiếu** `gateway` sau khi khởi tạo, nhưng bản thân đối tượng gateway vẫn có thể mang trạng thái thay đổi. Tương tự, `final List<String>` không ngăn nơi khác sửa nội dung danh sách đó.
+`private final PaymentGateway gateway;` prevents reassigning the `gateway` **reference** after initialization, but the gateway object itself can still hold mutable state. Similarly, `final List<String>` does not prevent external code from modifying that list's contents.
 
-Ví dụ, nếu constructor nhận danh sách loại tiền được hỗ trợ, việc giữ nguyên tham chiếu có thể làm invariant bị phá vỡ từ bên ngoài:
+For instance, if the constructor receives a list of supported currencies, keeping the original reference can allow invariants to be broken from outside:
 
 ```java
-// Không an toàn nếu caller giữ tham chiếu và sửa danh sách:
+// Unsafe if caller retains a reference and mutates the list:
 this.supportedCurrencies = supportedCurrencies;
 ```
 
-Khi danh sách là một phần trạng thái cần ổn định, hãy sao chép bảo vệ:
+When a list is part of state that must stay stable, make a defensive copy:
 
 ```java
 import java.util.List;
@@ -232,7 +232,7 @@ final class PaymentPolicy {
                 || supportedCurrencies.stream().anyMatch(
                         value -> value == null || value.isBlank())) {
             throw new IllegalArgumentException(
-                    "Phải có ít nhất một mã tiền tệ hợp lệ");
+                    "At least one valid currency code is required");
         }
         this.supportedCurrencies = List.copyOf(supportedCurrencies);
     }
@@ -243,30 +243,30 @@ final class PaymentPolicy {
 }
 ```
 
-`List.copyOf` (Java 10+) tạo danh sách không thể sửa qua API danh sách và từ chối phần tử `null`. Việc kiểm tra trước đó đưa ra thông báo cụ thể hơn cho dữ liệu không hợp lệ. Với các phần tử là đối tượng **mutable**, sao chép danh sách chưa phải **deep copy**: vẫn cần quyết định có sao chép từng phần tử hay không.
+`List.copyOf` (Java 10+) creates a list that cannot be modified via the list API and rejects `null` elements. Checking beforehand provides a more specific message for invalid data. If the elements are **mutable** objects, copying the list is not yet a **deep copy**: you still need to decide whether to copy each element.
 
-**Invariant cần được duy trì sau constructor.** Nếu lớp cho phép thay đổi cấu hình qua setter hoặc phương thức cập nhật, các phương thức ấy phải kiểm tra và bảo toàn ràng buộc tương ứng. Việc ưu tiên field `final` và cấu hình bất biến giúp giảm số đường đi cần kiểm soát.
+**Invariants must be maintained after construction.** If a class allows changing configuration through setters or update methods, those methods must validate and preserve the corresponding constraints. Preferring `final` fields and immutable configuration reduces the number of code paths you have to guard.
 
-## 6. Phụ thuộc thực sự tùy chọn nên được mô hình hóa rõ
+## 6. Truly Optional Dependencies Should Be Modeled Explicitly
 
-Đừng mặc định mọi tham số có thể nhận `null`. Nếu việc gửi biên nhận là yêu cầu nghiệp vụ bắt buộc, đây là cấu hình sai:
+Do not assume every parameter can accept `null`. If sending a receipt is a mandatory business requirement, this is a misconfiguration:
 
 ```java
 CheckoutService service = new CheckoutService(
         paymentGateway, null, "SHOP-01", 1_000, 10_000_000);
 ```
 
-Nếu nghiệp vụ **thật sự cho phép không gửi biên nhận**, có thể chọn một trong những API rõ nghĩa:
+If the business **genuinely allows skipping receipts**, choose one of these expressive APIs:
 
-- Thiết kế hai trường hợp sử dụng riêng, nếu hành vi và trách nhiệm khác nhau đáng kể.
-- Cung cấp `NoOpReceiptSender` có chủ đích khi việc bỏ qua là chính sách được chấp nhận. Với cách này, interface vẫn bắt buộc, nhưng caller chọn hiện thực “không làm gì” một cách minh bạch.
-- Dùng một lựa chọn được thể hiện rõ trong cấu hình hoặc constructor, nếu hành vi tùy chọn có ý nghĩa với miền nghiệp vụ.
+- Design two separate use cases if behavior and responsibilities differ significantly.
+- Supply an intentional `NoOpReceiptSender` when skipping is an accepted policy. With this approach, the interface remains required, while the caller explicitly picks a "do nothing" implementation.
+- Use an option expressed clearly in configuration or the constructor if the optional behavior makes sense for the domain.
 
-`null` không phải công cụ diễn đạt chính sách tốt vì caller khó phân biệt “cố ý tắt chức năng” và “quên truyền phụ thuộc”. Cũng không nên dùng `Objects.requireNonNullElse(...)` để âm thầm thay thế một phụ thuộc **bắt buộc**: điều đó có thể che giấu lỗi cấu hình.
+`null` is not a good tool for expressing policy because callers have trouble distinguishing "intentionally disabled" from "forgot to pass dependency." Nor should you use `Objects.requireNonNullElse(...)` to silently substitute a **required** dependency: that can mask configuration bugs.
 
-## 7. Kiểm thử constructor và invariant bằng Java thuần
+## 7. Testing Constructors and Invariants in Plain Java
 
-Không cần DI container để kiểm tra tính hợp lệ của đối tượng. Tạo `ConstructorInjectionDemoTest.java` bên cạnh tệp ví dụ:
+You do not need a DI container to verify an object's validity. Create `ConstructorInjectionDemoTest.java` alongside the example file:
 
 ```java
 public final class ConstructorInjectionDemoTest {
@@ -307,16 +307,16 @@ public final class ConstructorInjectionDemoTest {
                 return;
             }
             throw new AssertionError(
-                    "Sai loại ngoại lệ: " + exception.getClass(), exception);
+                    "Wrong exception type: " + exception.getClass(), exception);
         }
-        throw new AssertionError("Thiếu ngoại lệ " + expected.getName());
+        throw new AssertionError("Missing exception " + expected.getName());
     }
 
     public static void main(String[] args) {
         RecordingGateway gateway = new RecordingGateway();
         RecordingSender sender = new RecordingSender();
 
-        // Phụ thuộc bắt buộc: không nhận null.
+        // Required dependencies: do not accept null.
         expect(NullPointerException.class,
                 () -> new ConstructorInjectionDemo.CheckoutService(
                         null, sender, "SHOP-01", 1_000, 10_000));
@@ -324,7 +324,7 @@ public final class ConstructorInjectionDemoTest {
                 () -> new ConstructorInjectionDemo.CheckoutService(
                         gateway, null, "SHOP-01", 1_000, 10_000));
 
-        // Cấu hình phải đáp ứng invariant.
+        // Configuration must satisfy invariants.
         expect(IllegalArgumentException.class,
                 () -> new ConstructorInjectionDemo.CheckoutService(
                         gateway, sender, "   ", 1_000, 10_000));
@@ -335,59 +335,59 @@ public final class ConstructorInjectionDemoTest {
                 () -> new ConstructorInjectionDemo.CheckoutService(
                         gateway, sender, "SHOP-01", 10_000, 1_000));
 
-        // Đối tượng hợp lệ được tạo thành công.
+        // Valid object is created successfully.
         ConstructorInjectionDemo.CheckoutService service =
                 new ConstructorInjectionDemo.CheckoutService(
                         gateway, sender, "SHOP-01", 1_000, 10_000);
 
-        // Dữ liệu sai phải bị từ chối trước tác dụng phụ.
+        // Invalid input must be rejected before side effects.
         expect(IllegalArgumentException.class,
                 () -> service.checkout("ORDER-01", "an@example.com", 500));
-        check(gateway.calls == 0, "Không được thu tiền");
-        check(sender.calls == 0, "Không được gửi biên nhận");
+        check(gateway.calls == 0, "Must not charge");
+        check(sender.calls == 0, "Must not send receipt");
 
         service.checkout("ORDER-02", "an@example.com", 5_000);
-        check(gateway.calls == 1, "Phải thu đúng một lần");
-        check(gateway.lastAmount == 5_000, "Sai số tiền");
-        check(sender.calls == 1, "Phải gửi đúng một biên nhận");
+        check(gateway.calls == 1, "Must charge exactly once");
+        check(gateway.lastAmount == 5_000, "Wrong amount");
+        check(sender.calls == 1, "Must send exactly one receipt");
 
-        System.out.println("Tất cả kiểm thử đều đạt.");
+        System.out.println("All tests passed.");
     }
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac ConstructorInjectionDemo.java ConstructorInjectionDemoTest.java
 java ConstructorInjectionDemoTest
 ```
 
-Mỗi kiểm thử constructor dùng một tổ hợp đầu vào có chủ đích; test double ghi nhận lời gọi và giúp chứng minh rằng yêu cầu không hợp lệ không gây tác dụng phụ. Trong dự án thật, có thể chuyển các tình huống này thành test tham số với JUnit, nhưng tính chất cần kiểm tra không thay đổi.
+Each constructor test uses an intentional combination of inputs; test doubles record calls and help prove that invalid requests cause no side effects. In a real project, these cases can be converted into parameterized tests with JUnit, though the properties being tested remain unchanged.
 
-Bổ sung các trường hợp biên khi có ý nghĩa nghiệp vụ: hạn mức bằng tối thiểu/tối đa, chuỗi chỉ chứa khoảng trắng, dữ liệu `null`, danh sách bị thay đổi từ ngoài, hoặc phụ thuộc ném lỗi.
+Add boundary cases where meaningful to the domain: amounts equal to min/max limits, whitespace-only strings, `null` data, lists mutated externally, or dependencies throwing exceptions.
 
-## 8. Những quyết định thiết kế dễ sai
+## 8. Design Decisions That Easily Go Wrong
 
-| Dấu hiệu | Rủi ro | Điều chỉnh |
+| Signal | Risk | Adjustment |
 | --- | --- | --- |
-| Constructor chỉ gán field mà không kiểm tra `null` | Đối tượng thiếu phụ thuộc vẫn được tạo | Kiểm tra phụ thuộc bắt buộc ngay trong constructor |
-| Kiểm tra `null` nhưng bỏ qua giá trị rỗng hoặc ràng buộc chéo | Trạng thái vô nghĩa hoặc mâu thuẫn | Thêm các điều kiện miền nghiệp vụ vào constructor |
-| Dùng setter cho phụ thuộc luôn bắt buộc | Có khoảng thời gian đối tượng chưa sử dụng được | Chuyển sang constructor injection |
-| Để `null` ngầm biểu diễn “tùy chọn” | Khó biết chủ ý của caller | Thiết kế API thể hiện chính sách tùy chọn |
-| Constructor tự tạo client, gọi mạng hoặc đọc cấu hình toàn cục | Trộn kiểm tra bất biến với khởi tạo hạ tầng | Lắp ghép tại composition root; để adapter đảm nhận hạ tầng |
-| `final` nhưng giữ tham chiếu collection mutable từ caller | Caller vẫn có thể phá invariant | Defensive copy, hạn chế trạng thái mutable |
-| Constructor nhận quá nhiều phụ thuộc không liên quan | Lớp có thể đang gánh nhiều trách nhiệm | Xem lại phạm vi service, tách use case hoặc policy phù hợp |
-| Kiểm tra trạng thái của phụ thuộc chỉ tại constructor | Không bảo đảm dịch vụ ngoài luôn sẵn sàng | Xử lý thất bại khi gọi, retry/timeout/circuit breaker nếu cần |
-| Kiểm tra số tiền bằng `double` | Sai số biểu diễn số thực có thể tác động đến tính toán tiền | Dùng đơn vị nhỏ nhất kiểu `long` hoặc `BigDecimal` theo quy ước miền |
+| Constructor only assigns fields without `null` checks | Objects missing dependencies can still be created | Validate required dependencies right inside the constructor |
+| Checks `null` but ignores empty values or cross-field constraints | Meaningless or contradictory state | Add domain rules into the constructor |
+| Uses setters for always-required dependencies | Object spends time in an unusable state | Switch to constructor injection |
+| Lets `null` implicitly represent "optional" | Hard to know caller intent | Design an API that explicitly expresses optional policy |
+| Constructor creates clients, makes network calls, or reads global config | Mixes invariant validation with infrastructure setup | Wire at the composition root; let adapters handle infrastructure |
+| `final` while keeping a reference to a mutable collection from caller | Caller can still break invariants | Defensive copy, minimize mutable state |
+| Constructor takes too many unrelated dependencies | Class may be carrying multiple responsibilities | Review service scope; split appropriate use cases or policies |
+| Checks dependency health only in the constructor | Does not guarantee external service stays available | Handle call-time failures; add retry/timeout/circuit breaker if needed |
+| Checks monetary amounts using `double` | Floating-point representation error can affect money calculations | Use smallest unit with `long` or `BigDecimal` per domain convention |
 
-Constructor nên **xác lập một trạng thái hợp lệ, rõ ràng và rẻ để kiểm tra**. Đừng cố xác minh mọi điều kiện của thế giới bên ngoài ngay khi khởi tạo. Ví dụ, một gateway có thể còn sống tại thời điểm tạo service nhưng mất kết nối khi giao dịch thật diễn ra.
+A constructor should **establish a valid, clear state that is cheap to verify**. Do not try to verify every external-world condition upon creation. For instance, a gateway may be reachable when creating the service yet lose connectivity when an actual transaction occurs.
 
-Về vòng đời và scope, nếu cùng một `CheckoutService` được nhiều request dùng chung, các phụ thuộc mà nó giữ cũng phải được đánh giá về tính an toàn luồng. `final` ngăn gán lại field, nhưng không làm cho một gateway có trạng thái mutable tự động trở nên thread-safe. Bên tạo và lắp ghép đối tượng chịu trách nhiệm chọn phạm vi tái sử dụng thích hợp.
+Regarding lifecycle and scope, if the same `CheckoutService` is shared across multiple requests, the dependencies it holds must also be evaluated for thread safety. `final` prevents field reassignment, but does not automatically make a gateway with mutable state thread-safe. The party creating and wiring objects is responsible for choosing an appropriate reuse scope.
 
-## 9. Từ Java thuần sang DI container
+## 9. From Plain Java to a DI Container
 
-Với Java thuần, điểm lắp ghép có thể viết trực tiếp:
+In plain Java, the wiring point can be written directly:
 
 ```java
 PaymentGateway gateway = new LoggingGateway();
@@ -396,16 +396,16 @@ CheckoutService service = new CheckoutService(
         gateway, sender, "SHOP-01", 1_000, 10_000_000);
 ```
 
-Khi ứng dụng dùng DI container, container có thể tạo `gateway` và `sender`, sau đó gọi đúng constructor ấy. **Những bất biến trong constructor vẫn cần được bảo vệ**, kể cả khi framework tự lắp ghép phụ thuộc. Container có thể hỗ trợ phát hiện thiếu bean hoặc cấu hình sai ở giai đoạn khởi động, nhưng không mặc nhiên hiểu mọi quy tắc nghiệp vụ như “số tiền tối đa phải lớn hơn hoặc bằng tối thiểu”.
+When an application uses a DI container, the container can instantiate `gateway` and `sender`, then invoke that exact constructor. **Invariants inside the constructor must still be protected**, even when a framework wires dependencies automatically. A container can help catch missing beans or misconfiguration at startup, but it does not inherently understand every business rule such as "maximum amount must be greater than or equal to minimum."
 
-Vì vậy, hãy học constructor injection, composition root, scope và vòng đời bằng Java thuần trước. Khi mở rộng sang container, bạn vẫn có thể phân biệt hai trách nhiệm: **nơi lắp ghép cung cấp phụ thuộc; lớp nhận phụ thuộc tự bảo vệ trạng thái hợp lệ của chính nó.**
+Therefore, learn constructor injection, composition roots, scope, and lifecycles in plain Java first. When extending to a container, you can still distinguish two responsibilities: **the wiring site supplies dependencies; the receiving class protects its own valid state.**
 
-## 10. Bài tập tự luyện
+## 10. Practice Exercises
 
-**Bài 1 — Phân tích invariant:** Viết class `RetryPolicy` nhận `maxAttempts`, `initialDelayMillis` và `maxDelayMillis`. Xác định điều kiện nào phải đúng tại constructor: số lần thử phải dương, độ trễ không âm, độ trễ tối đa không nhỏ hơn độ trễ khởi tạo. Thêm ít nhất bốn kiểm thử cho dữ liệu sai.
+**Exercise 1 — Invariant analysis:** Write a `RetryPolicy` class taking `maxAttempts`, `initialDelayMillis`, and `maxDelayMillis`. Determine which conditions must hold in the constructor: attempts must be positive, delays must be non-negative, and max delay must not be less than initial delay. Add at least four tests for invalid data.
 
-**Bài 2 — Phân tách ranh giới:** Cho `ReportService` cần một `ReportRepository` bắt buộc, `Clock` để xác định ngày hiện tại và `reportId` thay đổi theo mỗi lần xuất. Hãy quyết định thành phần nào nên được constructor injection, giá trị nào cần truyền vào phương thức, và vị trí phù hợp để tạo `Clock.systemUTC()`.
+**Exercise 2 — Separating boundaries:** Given a `ReportService` needing a required `ReportRepository`, a `Clock` to determine the current date, and a `reportId` that varies per export. Decide which components should use constructor injection, which values should be passed to methods, and the right place to instantiate `Clock.systemUTC()`.
 
-**Bài 3 — Bất biến và mutable collection:** Tạo class `DeliveryPolicy` nhận danh sách vùng phục vụ. Hãy viết một test sửa danh sách gốc sau khi tạo policy và chứng minh rằng policy không bị ảnh hưởng. Sử dụng `List.copyOf` hoặc một chiến lược sao chép phù hợp.
+**Exercise 3 — Invariants and mutable collections:** Create a `DeliveryPolicy` class taking a list of service regions. Write a test that mutates the original list after creating the policy and proves the policy is unaffected. Use `List.copyOf` or an appropriate copying strategy.
 
-**Tự kiểm tra:** Nếu một constructor chạy thành công, những điều gì bạn có thể khẳng định chắc chắn về đối tượng? Những điều gì vẫn có thể thất bại về sau vì mạng, dữ liệu request, scope hoặc phụ thuộc bên ngoài? Trả lời rõ hai câu hỏi này giúp thiết kế contract constructor đúng mức, tránh cả kiểm tra thiếu lẫn hứa hẹn quá phạm vi.
+**Self-check:** If a constructor completes successfully, what can you assert with certainty about the object? What can still fail later due to network, request data, scope, or external dependencies? Answering both questions clearly helps design the constructor contract at the right level, avoiding both under-checking and over-promising beyond its scope.

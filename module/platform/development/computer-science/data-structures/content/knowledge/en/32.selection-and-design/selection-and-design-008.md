@@ -1,98 +1,98 @@
-# Kết hợp heap với bảng vị trí để cập nhật ưu tiên
+# Combining a Heap with a Position Table for Priority Updates
 
-Một **priority queue có chỉ mục** (*indexed priority queue*) kết hợp heap với bảng ánh xạ từ khóa phần tử sang vị trí của nó trong heap. Heap giúp lấy phần tử có ưu tiên cao nhất (hoặc thấp nhất) nhanh; bảng vị trí giúp tìm một phần tử bất kỳ theo khóa mà không phải quét toàn bộ heap. Khi ưu tiên của một phần tử thay đổi, ta tìm được nó trong thời gian kỳ vọng O(1), rồi khôi phục thứ tự heap trong O(log n).
+An **indexed priority queue** combines a heap with a lookup table mapping element keys to their current positions in the heap. The heap enables fast retrieval of the highest- (or lowest-) priority element; the position table finds any element by key without scanning the entire heap. When an element's priority changes, we locate it in O(1) expected time and restore heap order in O(log n).
 
-Một binary heap thông thường chỉ bảo đảm phần tử nhỏ nhất nằm ở gốc. Nó không sắp xếp toàn bộ phần tử, vì vậy tìm một phần tử theo ID thường cần O(n). Nếu ứng dụng cần thao tác “giảm ưu tiên của tác vụ 42” hoặc “xóa đỉnh đồ thị v khỏi hàng đợi”, ta cần thêm một cấu trúc chỉ mục.
+A standard binary heap guarantees only that the smallest element sits at the root. It does not sort all elements, so finding an element by ID typically takes O(n). If an application needs operations like “decrease the priority of task 42” or “remove graph vertex v from the queue,” an index structure is needed.
 
-Bảng vị trí lưu `position[key] = index`. Mỗi lần hai phần tử đổi chỗ trong heap, ta cập nhật cả hai vị trí tương ứng. Hai cấu trúc cùng duy trì một trạng thái logic: heap quản lý thứ tự ưu tiên, còn bảng vị trí quản lý nơi lưu mỗi khóa.
+The position table stores `position[key] = index`. Whenever two elements swap inside the heap, we update both corresponding positions. Together, both structures maintain one logical state: the heap manages priority ordering, while the position table tracks where each key is stored.
 
-Bài thuộc chương **Lựa chọn và thiết kế** của học phần cấu trúc dữ liệu. Ta sẽ xây dựng indexed min-priority queue, xác định các bất biến giữa heap và bảng vị trí, cài đặt insert/extract/change-priority/remove, phân tích chi phí và áp dụng vào Dijkstra, Prim cùng các bộ lập lịch tác vụ.
+This lesson belongs to the **Selection and Design** chapter of the data structures course. We will build an indexed min-priority queue, define invariants between the heap and position table, implement insert/extract/change-priority/remove, analyze costs, and apply it to Dijkstra, Prim, and task schedulers.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vì sao binary heap đơn lẻ khó cập nhật ưu tiên theo khóa.
-- Mô tả indexed priority queue và vai trò của bảng `key → index`.
-- Nêu hai bất biến: heap-order và tính nhất quán của bảng vị trí.
-- Cài đặt thao tác swap sao cho heap và map luôn đồng bộ.
-- Thực hiện insert, peek, extract-min, change-priority và remove theo khóa.
-- Phân biệt decrease-key với increase-key và chọn hướng sift phù hợp.
-- Xây heap từ một tập phần tử bằng bottom-up heapify.
-- Phân tích thời gian kỳ vọng và bộ nhớ của từng thao tác.
-- Áp dụng indexed priority queue vào Dijkstra, Prim và lập lịch.
-- Nhận biết khi nào nên dùng lazy duplicate heap, balanced tree hoặc indexed heap.
+- Explain why a standalone binary heap struggles with key-based priority updates.
+- Describe an indexed priority queue and the role of the `key → index` table.
+- State the two invariants: heap-order and position-table consistency.
+- Implement a swap operation so the heap and map always stay synchronized.
+- Perform insert, peek, extract-min, change-priority, and remove by key.
+- Distinguish decrease-key from increase-key and select the appropriate sift direction.
+- Build a heap from a collection of elements using bottom-up heapify.
+- Analyze expected time and memory complexity of each operation.
+- Apply indexed priority queues to Dijkstra, Prim, and scheduling.
+- Recognize when to choose a lazy duplicate heap, balanced tree, or indexed heap.
 
-## 1. Bài toán: thay đổi ưu tiên của một phần tử đang chờ
+## 1. The Problem: Changing the Priority of a Waiting Element
 
-Giả sử bộ lập lịch có các tác vụ:
+Suppose a scheduler holds these tasks:
 
-| ID tác vụ | Ưu tiên | Ý nghĩa |
+| Task ID | Priority | Meaning |
 |---|---:|---|
-| compile | 8 | Biên dịch |
-| backup | 5 | Sao lưu |
-| email | 9 | Gửi thư |
-| alert | 3 | Cảnh báo |
+| compile | 8 | Compile |
+| backup | 5 | Backup |
+| email | 9 | Send email |
+| alert | 3 | Alert |
 
-Ta dùng min-heap, nghĩa là số ưu tiên nhỏ hơn được xử lý trước. Phần tử có ưu tiên 3 là `alert`.
+We use a min-heap, meaning smaller priority numbers are processed first. The element with priority 3 is `alert`.
 
-Sau khi một tác vụ đang chờ, hệ thống có thể nhận thông tin mới: `email` cần được xử lý khẩn cấp, ưu tiên đổi từ 9 thành 2. Ta muốn cập nhật phần tử đó mà không phải xóa toàn bộ heap rồi xây lại.
+While a task is waiting, the system may receive new information: `email` must be handled urgently, changing its priority from 9 to 2. We want to update that element without deleting and rebuilding the entire heap.
 
-Với binary heap chỉ có mảng:
+With an array-only binary heap:
 
-- Phần tử nhỏ nhất ở index 0.
-- Heap không bảo đảm phần tử có ID cụ thể nằm ở vị trí nào.
-- Tìm `email` cần quét tối đa n phần tử: O(n).
-- Sau khi tìm thấy, cập nhật ưu tiên và sift có thể tốn O(log n).
+- The smallest element sits at index 0.
+- The heap gives no guarantee about where an element with a specific ID sits.
+- Finding `email` requires scanning up to n elements: O(n).
+- Once found, updating priority and sifting costs O(log n).
 
-Phần tìm kiếm O(n) là nút thắt. Indexed priority queue bổ sung map để tìm index theo ID trong thời gian kỳ vọng O(1).
+The O(n) search step is the bottleneck. An indexed priority queue adds a map to find the index by ID in O(1) expected time.
 
-## 2. Binary heap nhắc lại
+## 2. Binary Heap Refresher
 
-Binary heap là cây nhị phân hoàn chỉnh được lưu trong mảng. Với index i:
+A binary heap is a complete binary tree stored in an array. For index i:
 
-- Cha: \(\lfloor(i-1)/2\rfloor\), nếu i>0.
-- Con trái: \(2i+1\).
-- Con phải: \(2i+2\).
+- Parent: \(\lfloor(i-1)/2\rfloor\), if i>0.
+- Left child: \(2i+1\).
+- Right child: \(2i+2\).
 
-Trong **min-heap**, mỗi node không lớn hơn các con của nó:
+In a **min-heap**, every node is no greater than its children:
 
 \[
 priority(parent)\le priority(child).
 \]
 
-Vì cây hoàn chỉnh có chiều cao O(log n), thao tác sift-up hoặc sift-down đi qua tối đa O(log n) mức.
+Because a complete tree has height O(log n), sift-up or sift-down traverses at most O(log n) levels.
 
-Heap chỉ duy trì quan hệ cục bộ giữa cha và con. Ví dụ, phần tử ở index 1 có thể lớn hơn phần tử ở index 2; heap không phải mảng đã sắp xếp. Do đó không thể dùng binary search để tìm một khóa tùy ý.
+A heap maintains only local parent-child relationships. For example, the element at index 1 may be larger than the element at index 2; a heap is not a sorted array. Therefore binary search cannot locate an arbitrary key.
 
 ### Sift-up
 
-Sau khi chèn một phần tử ở cuối mảng, so sánh nó với cha. Nếu nó có ưu tiên nhỏ hơn cha, đổi chỗ và tiếp tục đi lên cho đến khi heap-order được khôi phục.
+After inserting an element at the end of the array, compare it with its parent. If it has smaller priority than the parent, swap them and continue moving up until heap-order is restored.
 
 ### Sift-down
 
-Sau khi thay root bằng phần tử cuối hoặc thay một node bằng phần tử khác, so sánh với các con. Đổi chỗ với con có ưu tiên nhỏ hơn nếu con đó nhỏ hơn node hiện tại; tiếp tục đi xuống.
+After replacing the root with the last element or replacing a node with another element, compare with its children. Swap with the smaller-priority child if that child is smaller than the current node; continue moving down.
 
-## 3. Thêm bảng vị trí: indexed min-priority queue
+## 3. Adding a Position Table: Indexed Min-Priority Queue
 
-Ta lưu hai cấu trúc:
+We maintain two structures:
 
-1. `heap`: mảng các entry theo thứ tự heap.
-2. `position`: hash map ánh xạ khóa duy nhất sang index trong `heap`.
+1. `heap`: an array of entries in heap order.
+2. `position`: a hash map mapping unique keys to indices in `heap`.
 
-Một entry có thể gồm:
+An entry can contain:
 
 \[
 (priority,\ insertionOrder,\ key).
 \]
 
-- `priority`: giá trị dùng để sắp thứ tự.
-- `insertionOrder`: số thứ tự thêm vào, giúp xử lý hòa ưu tiên ổn định.
-- `key`: ID duy nhất của phần tử.
+- `priority`: value used for ordering.
+- `insertionOrder`: insertion sequence number for stable tie-breaking.
+- `key`: unique ID of the element.
 
-Bảng vị trí chỉ cần lưu `key → index`. Khi cần lấy ưu tiên hiện tại, tra index rồi đọc entry ở heap.
+The position table only needs to store `key → index`. To read the current priority, look up the index and read the entry from the heap.
 
-Ví dụ:
+Example:
 
 ~~~text
 heap:
@@ -106,52 +106,52 @@ email   -> 2
 compile -> 3
 ~~~
 
-Trong hình này, thứ tự trong heap thỏa min-heap: 3 ở root, 5 và 9 ở tầng kế, 8 là con của 5. Map cho phép tìm `email` tại index 2 ngay lập tức theo chi phí kỳ vọng.
+In this diagram, the heap satisfies min-heap order: 3 at the root, 5 and 9 on the next level, and 8 as a child of 5. The map locates `email` at index 2 immediately in expected constant time.
 
-## 4. Hai bất biến phải được duy trì
+## 4. Two Invariants That Must Be Maintained
 
-Indexed priority queue đúng khi cả heap lẫn map cùng nhất quán.
+An indexed priority queue is correct when both the heap and map remain mutually consistent.
 
-### Bất biến 1: heap-order
+### Invariant 1: Heap-Order
 
-Với mọi index i>0:
+For every index i>0:
 
 \[
 heap[parent(i)]\preceq heap[i],
 \]
 
-trong đó thứ tự so sánh xét `priority` trước, rồi `insertionOrder` để phá hòa.
+where comparison checks `priority` first, then `insertionOrder` to break ties.
 
-### Bất biến 2: position là ánh xạ ngược của heap
+### Invariant 2: `position` Is the Inverse Mapping of `heap`
 
-Với mọi index i:
+For every index i:
 
 \[
 position[heap[i].key]=i.
 \]
 
-Đồng thời:
+At the same time:
 
-- Mỗi key xuất hiện đúng một lần trong heap.
-- Mỗi key trong map tương ứng với một entry trong heap.
+- Each key appears exactly once in the heap.
+- Each key in the map corresponds to an entry in the heap.
 - `len(position) == len(heap)`.
-- Không có index map nào nằm ngoài khoảng `0..len(heap)-1`.
+- No map index lies outside `0..len(heap)-1`.
 
-Nếu heap đổi chỗ hai entry mà map không đổi theo, thao tác cập nhật theo key sau đó sẽ chạm nhầm phần tử. Vì vậy mọi swap phải đi qua một hàm duy nhất có trách nhiệm cập nhật map.
+If the heap swaps two entries without updating the map accordingly, subsequent key-based updates will touch the wrong element. Therefore every swap must go through a single function responsible for updating the map.
 
-### Vì sao cần khóa duy nhất?
+### Why Are Unique Keys Required?
 
-Map `key → index` chỉ xác định một vị trí. Nếu cho phép hai entry cùng key, map không thể biểu diễn cả hai. Nếu ứng dụng cần nhiều tác vụ cùng một loại, hãy dùng task ID riêng cho từng tác vụ.
+The map `key → index` identifies only a single position. Allowing two entries with the same key means the map cannot represent both. If an application needs multiple tasks of the same kind, assign a distinct task ID to each task.
 
-Khóa cũng phải hashable và giữ nguyên quy tắc equality/hash trong suốt thời gian nằm trong queue. Không thay đổi field ảnh hưởng đến hash của một object đang được dùng làm key.
+Keys must also be hashable and keep consistent equality/hash rules for as long as they remain in the queue. Do not mutate fields affecting the hash of an object currently used as a key.
 
-## 5. Hàm swap là điểm đồng bộ quan trọng nhất
+## 5. The Swap Function Is the Critical Synchronization Point
 
-Khi hai entry ở index i và j đổi chỗ:
+When two entries at indices i and j are swapped:
 
-1. Đổi `heap[i]` và `heap[j]`.
-2. Ghi `position[heap[i].key] = i`.
-3. Ghi `position[heap[j].key] = j`.
+1. Swap `heap[i]` and `heap[j]`.
+2. Write `position[heap[i].key] = i`.
+3. Write `position[heap[j].key] = j`.
 
 Pseudocode:
 
@@ -162,77 +162,77 @@ swap(i, j):
     position[heap[j].key] = j
 ~~~
 
-Mọi thao tác sift-up và sift-down đều phải dùng swap này. Nếu một đoạn code tự đổi chỗ trực tiếp trong mảng, bảng vị trí sẽ trở nên lỗi thời.
+All sift-up and sift-down operations must use this swap function. If any code swaps elements directly in the array, the position table becomes stale.
 
-Khi i=j, hàm có thể trả về ngay. Điều này không ảnh hưởng đến tính đúng đắn.
+When i=j, the function can return immediately. This does not affect correctness.
 
-## 6. Các thao tác cơ bản
+## 6. Core Operations
 
 ### Insert
 
-Để thêm `(key, priority)`:
+To insert `(key, priority)`:
 
-1. Kiểm tra key chưa tồn tại.
-2. Thêm entry vào cuối heap.
-3. Ghi index cuối vào map.
-4. Sift-up từ index mới.
+1. Verify `key` does not already exist.
+2. Append the entry to the end of the heap.
+3. Record the last index in the map.
+4. Sift-up from the new index.
 
-Chi phí tìm key trùng trong map là O(1) kỳ vọng; sift-up là O(log n). Tổng là O(log n).
+Checking duplicate keys in the map takes O(1) expected time; sift-up takes O(log n). Total is O(log n).
 
 ### Peek-min
 
-Trả entry ở `heap[0]`, không xóa. Nếu heap rỗng, báo lỗi hoặc trả kết quả rỗng theo API. Thời gian O(1).
+Return the entry at `heap[0]` without removing it. If the heap is empty, raise an error or return an empty result per the API. Time is O(1).
 
 ### Extract-min
 
-1. Lưu entry ở root.
-2. Đổi root với entry cuối.
-3. Xóa entry cuối khỏi heap và xóa key của nó khỏi map.
-4. Nếu heap còn phần tử, sift-down từ root.
-5. Trả entry vừa lấy ra.
+1. Save the entry at the root.
+2. Swap the root with the last entry.
+3. Remove the last entry from the heap and delete its key from the map.
+4. If the heap is non-empty, sift-down from the root.
+5. Return the extracted entry.
 
-Thời gian O(log n), cộng thao tác hash map kỳ vọng O(1).
+Time is O(log n), plus O(1) expected hash map operations.
 
 ### Change-priority
 
-Với key đã tồn tại:
+For an existing key:
 
-1. Tìm index bằng `position[key]`.
-2. Lưu ưu tiên cũ.
-3. Thay ưu tiên trong entry, giữ nguyên key và insertionOrder.
-4. Nếu ưu tiên mới nhỏ hơn, sift-up.
-5. Nếu ưu tiên mới lớn hơn, sift-down.
-6. Nếu không đổi, không cần sift.
+1. Find index via `position[key]`.
+2. Save the old priority.
+3. Replace the priority in the entry, preserving `key` and `insertionOrder`.
+4. If the new priority is smaller, sift-up.
+5. If the new priority is larger, sift-down.
+6. If unchanged, no sifting is needed.
 
-Một node trong heap chỉ có thể vi phạm heap-order với cha hoặc các con của nó. Đi lên sửa quan hệ với cha hoặc đi xuống sửa quan hệ với con là đủ; không cần xây lại toàn heap.
+A node in a heap can violate heap-order only with its parent or its children. Moving up to fix parent relations or moving down to fix child relations suffices; rebuilding the whole heap is unnecessary.
 
-### Decrease-key và increase-key
+### Decrease-key and Increase-key
 
-- `decrease_priority(key, p)`: yêu cầu p nhỏ hơn ưu tiên hiện tại; chỉ cần sift-up trong min-heap.
-- `increase_priority(key, p)`: yêu cầu p lớn hơn ưu tiên hiện tại; chỉ cần sift-down.
-- `change_priority`: chấp nhận cả hai chiều và chọn hướng phù hợp.
+- `decrease_priority(key, p)`: requires p to be smaller than the current priority; only sift-up is needed in a min-heap.
+- `increase_priority(key, p)`: requires p to be larger than the current priority; only sift-down is needed.
+- `change_priority`: accepts both directions and selects the appropriate direction.
 
-Không được gọi decrease-key với giá trị lớn hơn cũ rồi vẫn chỉ sift-up; điều đó có thể phá heap-order với các con.
+Never call decrease-key with a value larger than the old priority and still only sift-up; that can violate heap-order with children.
 
-## 7. Xóa một phần tử theo key
+## 7. Removing an Element by Key
 
-Xóa một phần tử bất kỳ là thao tác khó nếu chỉ có heap vì phải tìm vị trí trước. Với bảng vị trí:
+Removing an arbitrary element is difficult with a heap alone because its position must be found first. With a position table:
 
-1. Tra index i từ `position[key]`.
-2. Lưu entry cần xóa.
-3. Lấy entry cuối và bỏ nó khỏi cuối heap.
-4. Xóa key khỏi map.
-5. Nếu i vẫn còn trong heap, đặt entry cuối vào i và cập nhật map của nó.
-6. Nếu entry thay thế nhỏ hơn cha, sift-up; nếu không, sift-down.
-7. Trả entry bị xóa.
+1. Look up index i from `position[key]`.
+2. Save the entry to be removed.
+3. Pop the last entry from the end of the heap.
+4. Delete `key` from the map.
+5. If i is still within the heap, place the last entry at i and update its map entry.
+6. If the replacement entry is smaller than its parent, sift-up; otherwise, sift-down.
+7. Return the removed entry.
 
-Tại sao phải chọn hướng? Entry cuối có thể nhỏ hơn cha của vị trí i, hoặc lớn hơn một trong hai con. Chỉ kiểm tra hướng vi phạm là đủ.
+Why choose the direction? The last entry might be smaller than the parent of position i, or larger than one of its two children. Checking the violated direction suffices.
 
-Thời gian là O(log n). Map giúp tìm index trong O(1) kỳ vọng, còn sửa heap tốn O(log n).
+Time is O(log n). The map locates the index in O(1) expected time, and repairing the heap takes O(log n).
 
-## 8. Cài đặt Python hoàn chỉnh
+## 8. Complete Python Implementation
 
-Ví dụ dưới đây xây dựng **indexed min-priority queue** với key duy nhất, ưu tiên có thứ tự so sánh nhất quán và tie-break ổn định theo thứ tự chèn. Các entry được lưu thành tuple `(priority, order, key)`; key không cần so sánh với key khác.
+The example below builds an **indexed min-priority queue** with unique keys, consistently comparable priorities, and stable tie-breaking by insertion order. Entries are stored as tuples `(priority, order, key)`; keys do not need to be comparable with one another.
 
 ~~~python
 class IndexedMinPriorityQueue:
@@ -429,20 +429,20 @@ assert queue.pop_min() == ("compile", 10)
 assert len(queue) == 0
 ~~~
 
-### Đọc code theo bất biến
+### Reading the Code via Invariants
 
-- `position` được tạo đồng thời với heap và luôn ánh xạ key về index hiện tại.
-- `_swap` là nơi duy nhất đổi chỗ hai entry; nó cập nhật map ngay sau khi đổi mảng.
-- `_sift_up` và `_sift_down` chỉ dùng `_swap`.
-- `_remove_at` xóa map của phần tử bị loại, rồi cập nhật index cho entry cuối nếu entry đó được chuyển vào chỗ trống.
-- `change_priority` giữ insertionOrder nên thay đổi ưu tiên không làm mất thứ tự FIFO khi hai ưu tiên bằng nhau.
-- `__init__` dùng bottom-up heapify; không cần gọi push n lần.
+- `position` is built alongside the heap and always maps keys to their current index.
+- `_swap` is the only place that exchanges two entries; it updates the map immediately after swapping in the array.
+- `_sift_up` and `_sift_down` only call `_swap`.
+- `_remove_at` deletes the removed element's map entry, then updates the last entry's index if that entry moves into the vacated slot.
+- `change_priority` preserves `insertionOrder`, so changing priority does not break FIFO tie-breaking when two priorities are equal.
+- `__init__` uses bottom-up heapify; calling push n times is unnecessary.
 
-Trong Python, key phải hashable. Priority phải có phép so sánh tạo ra thứ tự nhất quán; không dùng NaN vì NaN không có quan hệ thứ tự thông thường. Ví dụ dùng số nguyên nên đáp ứng điều kiện này.
+In Python, keys must be hashable. Priorities must support comparison forming a consistent ordering; do not use NaN because NaN lacks a standard total order. The example uses integers, which satisfy this requirement.
 
-## 9. Minh họa cập nhật từng bước
+## 9. Step-by-Step Update Illustration
 
-Ban đầu, heap và map có thể là:
+Initially, the heap and map might be:
 
 ~~~text
 heap:
@@ -455,15 +455,15 @@ position:
 alert=0, backup=1, email=2, compile=3
 ~~~
 
-Cập nhật `email` từ 9 xuống 2:
+Update `email` from 9 down to 2:
 
-1. Tra `position[email]`, nhận index 2.
-2. Đổi entry tại index 2 thành `email(2)`.
-3. Cha của index 2 là index 0, chứa `alert(3)`.
-4. Vì 2<3, swap index 2 với index 0.
-5. Hàm swap cập nhật map: `email=0`, `alert=2`.
+1. Look up `position[email]`, getting index 2.
+2. Update entry at index 2 to `email(2)`.
+3. Parent of index 2 is index 0, holding `alert(3)`.
+4. Since 2<3, swap index 2 with index 0.
+5. The swap function updates the map: `email=0`, `alert=2`.
 
-Kết quả:
+Result:
 
 ~~~text
 heap:
@@ -476,64 +476,64 @@ position:
 email=0, backup=1, alert=2, compile=3
 ~~~
 
-Chỉ một lần sift-up là đủ. Nếu thay đổi ưu tiên theo hướng tăng, phần tử có thể cần sift-down qua một hoặc nhiều tầng.
+A single sift-up suffices. If priority increases, the element may need to sift-down across one or more levels.
 
-### Trường hợp xóa node ở giữa
+### Removing a Middle Node
 
-Ví dụ độc lập này minh họa trường hợp phải sift-down. Giả sử heap hợp lệ có dạng:
+This standalone example illustrates the case requiring sift-down. Suppose a valid heap is:
 
 ~~~text
 index:   0      1       2       3       4       5       6
 entry:  root1  alpha3  gamma2  delta4  eps5    zeta6   beta7
 ~~~
 
-Xóa `alpha` ở index 1:
+Remove `alpha` at index 1:
 
-1. Lấy entry cuối `beta(7)` đặt vào index 1, rồi xóa index 6.
-2. Cập nhật `position[beta]=1` và xóa `position[alpha]`.
-3. Hai con của index 1 là index 3 (`delta(4)`) và index 4 (`eps(5)`).
-4. Vì `beta(7)` lớn hơn con nhỏ hơn `delta(4)`, swap index 1 với index 3.
-5. Hàm swap cập nhật `position[beta]=3` và `position[delta]=1`.
+1. Take the last entry `beta(7)`, place it at index 1, and remove index 6.
+2. Update `position[beta]=1` and delete `position[alpha]`.
+3. The two children of index 1 are index 3 (`delta(4)`) and index 4 (`eps(5)`).
+4. Since `beta(7)` is larger than the smaller child `delta(4)`, swap index 1 with index 3.
+5. The swap function updates `position[beta]=3` and `position[delta]=1`.
 
-Heap mới có root1, gamma2, delta4, beta7, eps5, zeta6; heap-order được khôi phục và map vẫn trỏ đúng vị trí.
+The new heap has root1, gamma2, delta4, beta7, eps5, zeta6; heap-order is restored and the map still points to exact positions.
 
-## 10. Phân tích độ phức tạp
+## 10. Complexity Analysis
 
-Gọi n là số phần tử đang nằm trong queue. Các thao tác hash map có thời gian O(1) kỳ vọng; thao tác trên heap đi qua chiều cao O(log n).
+Let n be the number of elements currently in the queue. Hash map operations take O(1) expected time; heap operations traverse height O(log n).
 
-| Thao tác | Thời gian |
+| Operation | Time |
 |---|---:|
-| Tra key có tồn tại | O(1) kỳ vọng |
-| Lấy priority theo key | O(1) kỳ vọng |
+| Check if key exists | O(1) expected |
+| Get priority by key | O(1) expected |
 | Peek-min | O(1) |
-| Insert/push | O(log n) kỳ vọng |
-| Extract-min/pop | O(log n) kỳ vọng |
-| Decrease-key | O(log n) kỳ vọng |
-| Increase-key | O(log n) kỳ vọng |
-| Change-priority | O(log n) kỳ vọng |
-| Remove theo key | O(log n) kỳ vọng |
-| Build bằng heapify | O(n) kỳ vọng |
-| Bộ nhớ | O(n) |
+| Insert/push | O(log n) expected |
+| Extract-min/pop | O(log n) expected |
+| Decrease-key | O(log n) expected |
+| Increase-key | O(log n) expected |
+| Change-priority | O(log n) expected |
+| Remove by key | O(log n) expected |
+| Build via heapify | O(n) expected |
+| Memory | O(n) |
 
-Từ “kỳ vọng” xuất hiện vì map thường là hash table. Nếu hash phân phối kém hoặc xảy ra nhiều collision, thao tác map có thể chậm hơn O(1). Phần sift vẫn có cận O(log n).
+The word “expected” appears because the map is typically a hash table. If hashing distributes poorly or many collisions occur, map operations can be slower than O(1). Sifting itself remains bounded by O(log n).
 
-### Vì sao heapify là O(n), không phải O(n log n)?
+### Why Is Heapify O(n) Rather Than O(n log n)?
 
-Các node gần lá có rất ít tầng để sift xuống; chỉ một số nhỏ node ở gần gốc có thể đi qua nhiều tầng. Tổng công việc của bottom-up heapify là:
+Nodes near the leaves have very few levels to sift down; only a small number of nodes near the root can traverse many levels. The total work of bottom-up heapify is:
 
 \[
 \sum_{h=0}^{\lfloor\log n\rfloor} O\left(\frac{n}{2^{h+1}}h\right)=O(n).
 \]
 
-Bảng vị trí được tạo khi thêm từng entry vào mảng nên có O(n) thao tác map kỳ vọng; tổng build vẫn O(n) kỳ vọng.
+The position table is populated as entries are appended to the array, taking O(n) expected map operations; total build remains O(n) expected.
 
-## 11. Ứng dụng: Dijkstra và Prim
+## 11. Applications: Dijkstra and Prim
 
 ### Dijkstra
 
-Dijkstra cần luôn chọn đỉnh chưa xử lý có khoảng cách tạm thời nhỏ nhất. Khi tìm được đường đi tốt hơn đến một đỉnh đang nằm trong queue, ta cần decrease-key.
+Dijkstra's algorithm must repeatedly pick the unprocessed vertex with the smallest tentative distance. When a better path is found to a vertex already in the queue, decrease-key is needed.
 
-Với indexed priority queue:
+With an indexed priority queue:
 
 ~~~text
 dist[source] = 0
@@ -556,121 +556,121 @@ while queue is not empty:
                 push(v, candidate)
 ~~~
 
-Với trọng số cạnh không âm, một đỉnh đã được lấy ra với khoảng cách nhỏ nhất sẽ không cần được đưa trở lại queue. Mỗi đỉnh có tối đa một entry trong queue; mỗi cạnh có thể gây tối đa một lần cập nhật ưu tiên hữu ích.
+With non-negative edge weights, a vertex popped with its shortest distance never needs to be re-added to the queue. Each vertex has at most one entry in the queue; each edge can trigger at most one useful priority update.
 
-Với adjacency list và binary indexed heap, độ phức tạp là:
+With an adjacency list and a binary indexed heap, complexity is:
 
 \[
 O((V+E)\log V)
 \]
 
-và queue giữ tối đa O(V) entry.
+and the queue holds at most O(V) entries.
 
 ### Prim
 
-Prim chọn cạnh nhẹ nhất nối cây khung hiện tại với một đỉnh chưa thuộc cây. Mỗi đỉnh ngoài cây có một key là trọng số cạnh tốt nhất đã biết. Khi tìm được cạnh nhẹ hơn, cập nhật key bằng decrease-key.
+Prim's algorithm picks the lightest edge connecting the current spanning tree to a vertex not yet in the tree. Each non-tree vertex has a key equal to the best known connecting edge weight. When a lighter edge is found, update the key via decrease-key.
 
-Indexed priority queue đảm bảo mỗi đỉnh chỉ xuất hiện một lần trong queue. Với binary heap, thời gian là O(E log V) (thường viết O((V+E) log V)).
+An indexed priority queue guarantees each vertex appears at most once in the queue. With a binary heap, time is O(E log V) (often written O((V+E) log V)).
 
-### Lập lịch tác vụ
+### Task Scheduling
 
-Một scheduler có thể dùng task ID làm key và deadline/priority làm priority. Khi deadline thay đổi, scheduler gọi `change_priority(task_id, new_deadline)`. Bảng vị trí tránh phải quét hàng đợi để tìm tác vụ.
+A scheduler can use task ID as the key and deadline/priority as the priority. When a deadline changes, the scheduler calls `change_priority(task_id, new_deadline)`. The position table avoids scanning the queue to locate the task.
 
-## 12. So sánh với các cách tổ chức khác
+## 12. Comparison with Other Organizations
 
-| Cấu trúc | Peek min | Lấy min | Cập nhật ưu tiên theo key | Bộ nhớ |
+| Structure | Peek Min | Extract Min | Update Priority by Key | Memory |
 |---|---:|---:|---:|---:|
-| Mảng chưa sắp xếp | O(n) | O(n) | O(1) nếu đã có vị trí | O(n) |
-| Mảng sắp xếp | O(1) | O(1) nếu lấy cuối phù hợp | O(n) do dịch phần tử | O(n) |
-| Binary heap thường | O(1) | O(log n) | O(n) để tìm key + O(log n) sift | O(n) |
-| Indexed binary heap | O(1) | O(log n) | O(log n) kỳ vọng | O(n) |
-| Balanced BST theo priority | O(log n) hoặc O(1) với min cache | O(log n) | O(log n) nếu có handle/index phụ | O(n) |
-| Lazy duplicate heap | O(1) | O(log m) | Push entry mới; bỏ entry cũ khi pop | Có thể O(E) entry |
+| Unsorted array | O(n) | O(n) | O(1) if position is known | O(n) |
+| Sorted array | O(1) | O(1) if popping from appropriate end | O(n) due to shifting | O(n) |
+| Standard binary heap | O(1) | O(log n) | O(n) to find key + O(log n) sift | O(n) |
+| Indexed binary heap | O(1) | O(log n) | O(log n) expected | O(n) |
+| Balanced BST by priority | O(log n), or O(1) with min cache | O(log n) | O(log n) with handle/secondary index | O(n) |
+| Lazy duplicate heap | O(1) | O(log m) | Push new entry; skip stale entry on pop | Can be O(E) entries |
 
-Trong bảng, m là số entry có thể lớn hơn số phần tử logic n vì lazy duplicate heap giữ các bản ghi cũ. Với Dijkstra, m có thể tăng theo số lần relax cạnh.
+In the table, m is the entry count, which can exceed the logical element count n because a lazy duplicate heap retains old entries. In Dijkstra, m can grow with edge relaxations.
 
-### Indexed heap hay lazy duplicate?
+### Indexed Heap or Lazy Duplicate?
 
-Indexed heap phù hợp khi:
+An indexed heap fits when:
 
-- Cần một entry duy nhất cho mỗi key.
-- Có nhiều thao tác decrease-key/change-priority.
-- Muốn giới hạn queue ở O(V) phần tử trong Dijkstra/Prim.
-- Có thể duy trì map vị trí một cách chính xác.
+- A single entry per key is needed.
+- Decrease-key/change-priority operations are frequent.
+- Bounding the queue to O(V) elements in Dijkstra/Prim is desired.
+- The position map can be maintained accurately.
 
-Lazy duplicate heap phù hợp khi:
+A lazy duplicate heap fits when:
 
-- Muốn code đơn giản.
-- Không cần xóa hoặc cập nhật entry cũ tại chỗ.
-- Chấp nhận nhiều entry lỗi thời và bỏ qua chúng khi pop.
-- Bộ nhớ tăng thêm vẫn nằm trong giới hạn.
+- Simpler code is desired.
+- In-place deletion or updating of old entries is not required.
+- Tolerating stale entries and skipping them on pop is acceptable.
+- The extra memory remains within limits.
 
-Không có lựa chọn luôn tốt hơn. Với workload ít cập nhật ưu tiên, lazy duplicate có thể đủ tốt; với workload cập nhật theo ID dày đặc, indexed heap thường kiểm soát số entry tốt hơn.
+Neither option is universally better. For workloads with few priority updates, a lazy duplicate heap can suffice; for workloads with dense ID-based updates, an indexed heap usually controls entry count better.
 
-## 13. Các lỗi thường gặp
+## 13. Common Mistakes
 
-1. **Quên cập nhật map trong swap:** key trỏ đến index cũ và thao tác sau sửa nhầm entry.
-2. **Chỉ cập nhật một trong hai key khi swap:** map mất tính nghịch đảo của heap.
-3. **Cho phép key trùng:** một key không thể ánh xạ đến hai vị trí.
-4. **Dùng key mutable làm hash key:** nếu hash/equality thay đổi, map có thể không tìm thấy key.
-5. **Decrease-key nhưng sift-down:** phần tử nhỏ hơn cha cần đi lên.
-6. **Increase-key nhưng sift-up:** phần tử lớn hơn con có thể cần đi xuống.
-7. **Change-priority luôn sift một hướng:** cập nhật có thể tăng hoặc giảm.
-8. **Xóa phần tử giữa mà không sửa entry cuối:** heap có lỗ và không còn là cây hoàn chỉnh.
-9. **Xóa entry nhưng quên xóa key khỏi map:** map chứa key không còn trong heap.
-10. **Đưa entry cuối vào index mới nhưng quên cập nhật map:** lần cập nhật tiếp theo sẽ đi sai vị trí.
-11. **Sau remove không kiểm tra cả cha lẫn con:** entry thay thế có thể vi phạm heap-order theo một trong hai hướng.
-12. **So sánh chỉ bằng priority khi muốn FIFO lúc hòa:** các tác vụ cùng ưu tiên có thể đổi thứ tự không ổn định.
-13. **Để key tham gia so sánh tuple:** key không cùng kiểu hoặc không so sánh được sẽ gây lỗi khi priority hòa; dùng insertionOrder làm tie-break.
-14. **Dùng NaN làm priority:** phép so sánh không tạo thứ tự nhất quán.
-15. **Cho rằng map luôn O(1) trong mọi trường hợp:** đó là thời gian kỳ vọng của hash table, không phải cận worst-case tuyệt đối.
-16. **Dùng indexed heap cho mọi priority queue:** nếu không cần tìm/xóa theo key, binary heap thường đơn giản hơn.
+1. **Forgetting to update the map inside swap:** keys point to stale indices and later updates mutate the wrong entry.
+2. **Updating only one of the two keys on swap:** the map ceases to be the inverse of the heap.
+3. **Allowing duplicate keys:** one key cannot map to two positions.
+4. **Using mutable keys as hash keys:** if hash/equality changes, the map may fail to locate the key.
+5. **Decrease-key followed by sift-down:** an element smaller than its parent needs to move up.
+6. **Increase-key followed by sift-up:** an element larger than its children may need to move down.
+7. **Always sifting in one direction in change-priority:** updates can go either up or down.
+8. **Deleting a middle element without fixing the last entry:** leaves a hole and breaks completeness.
+9. **Removing an entry while forgetting to delete its key from the map:** map retains a key no longer in the heap.
+10. **Moving the last entry to the vacated index without updating the map:** subsequent updates will hit the wrong position.
+11. **Failing to check both parent and children after removal:** the replacement entry can violate heap-order in either direction.
+12. **Comparing solely by priority when FIFO on ties is wanted:** equal-priority tasks can reorder unpredictably.
+13. **Letting keys participate in tuple comparison:** incompatible or unorderable keys fail on priority ties; use insertionOrder as the tie-breaker.
+14. **Using NaN as priority:** comparisons fail to form a consistent order.
+15. **Assuming map operations are O(1) in every case:** that is expected hash table time, not an absolute worst-case bound.
+16. **Using an indexed heap for every priority queue:** if key-based lookup/removal is unneeded, a plain binary heap is simpler.
 
-## 14. Bài tập tự kiểm tra
+## 14. Self-Check Exercises
 
-**Câu 1.** Vì sao binary heap thông thường cần O(n) để tìm phần tử theo key?
+**Question 1.** Why does a standard binary heap need O(n) to find an element by key?
 
-**Câu 2.** Bảng position lưu thông tin gì?
+**Question 2.** What information does the `position` table store?
 
-**Câu 3.** Phát biểu hai bất biến của indexed min-heap.
+**Question 3.** State the two invariants of an indexed min-heap.
 
-**Câu 4.** Vì sao mọi thao tác đổi chỗ phải đi qua một hàm swap duy nhất?
+**Question 4.** Why must all swaps go through a single swap function?
 
-**Câu 5.** Khi priority giảm trong min-heap, nên sift theo hướng nào? Vì sao?
+**Question 5.** When priority decreases in a min-heap, which direction should you sift and why?
 
-**Câu 6.** Khi priority tăng, nên sift theo hướng nào?
+**Question 6.** When priority increases, which direction should you sift?
 
-**Câu 7.** Nếu xóa phần tử ở index i và đưa entry cuối vào i, cần kiểm tra quan hệ nào để chọn sift-up hay sift-down?
+**Question 7.** If an element at index i is removed and the last entry is placed at i, which relation determines whether to sift-up or sift-down?
 
-**Câu 8.** Vì sao cần key duy nhất?
+**Question 8.** Why are unique keys required?
 
-**Câu 9.** Tại sao change-priority có O(log n) kỳ vọng dù phải tra hash map?
+**Question 9.** Why does `change-priority` take O(log n) expected time even though it queries a hash map?
 
-**Câu 10.** Vì sao bottom-up heapify có O(n) thay vì O(n log n)?
+**Question 10.** Why is bottom-up heapify O(n) instead of O(n log n)?
 
-**Câu 11.** Trong Dijkstra, indexed heap giúp giới hạn số entry và hỗ trợ thao tác nào?
+**Question 11.** In Dijkstra's algorithm, how does an indexed heap bound entry count and which operation does it support?
 
-**Câu 12.** Khi nào lazy duplicate heap có thể là lựa chọn hợp lý hơn indexed heap?
+**Question 12.** When can a lazy duplicate heap be a more sensible choice than an indexed heap?
 
-### Gợi ý đáp án
+### Answer Hints
 
-1. Heap chỉ bảo đảm quan hệ cha-con; không sắp xếp toàn bộ mảng nên không thể tìm key bằng binary search.
-2. Map key sang index hiện tại trong mảng heap.
-3. Heap-order: cha không lớn hơn con; inverse map: position[heap[i].key]=i với mọi i.
-4. Vì swap phải đổi cả mảng và hai mục map; tách logic dễ làm một bên không được cập nhật.
-5. Sift-up, vì node mới có thể nhỏ hơn cha.
-6. Sift-down, vì node mới có thể lớn hơn một trong hai con.
-7. Nếu entry thay thế nhỏ hơn cha thì sift-up; nếu không thì sift-down để sửa quan hệ với con.
-8. Một key chỉ có một index; key trùng khiến map không thể biểu diễn cả hai entry.
-9. Tra map O(1) kỳ vọng; thay entry và sift qua chiều cao O(log n).
-10. Phần lớn node ở gần lá chỉ có thể đi xuống rất ít tầng; tổng số bước của tất cả node là O(n).
-11. Tối đa một entry cho mỗi đỉnh và decrease-key khi tìm được khoảng cách tốt hơn.
-12. Khi muốn code đơn giản, cập nhật không quá dày và chấp nhận nhiều entry lỗi thời được bỏ qua khi pop.
+1. A heap enforces only parent-child ordering; it does not sort the entire array, so binary search cannot find keys.
+2. It maps each key to its current index in the heap array.
+3. Heap-order: parent is no greater than child; inverse map: `position[heap[i].key] = i` for all i.
+4. Because swapping must update both the array and two map entries; separating the logic risks leaving one side out of sync.
+5. Sift-up, because the updated node may now be smaller than its parent.
+6. Sift-down, because the updated node may now be larger than one of its children.
+7. If the replacement entry is smaller than its parent, sift-up; otherwise sift-down to restore order with children.
+8. One key can map to only one index; duplicate keys prevent the map from representing both entries.
+9. Map lookup is O(1) expected; replacing the entry and sifting across tree height takes O(log n).
+10. Most nodes sit near the leaves and can move down very few levels; total steps across all nodes is O(n).
+11. At most one entry per vertex, and decrease-key when a shorter distance is found.
+12. When simpler code is preferred, updates are not too dense, and keeping stale entries to skip on pop is acceptable.
 
-## Ghi nhớ
+## Takeaways
 
-Indexed priority queue kết hợp binary heap với hash map `key → index`. Heap giữ phần tử ưu tiên nhỏ nhất ở root; map tìm vị trí của một key trong O(1) kỳ vọng. Hai bất biến phải luôn đúng: heap-order và `position[heap[i].key] == i`.
+An indexed priority queue combines a binary heap with a `key → index` hash map. The heap keeps the minimum-priority element at the root; the map locates any key in O(1) expected time. Two invariants must always hold: heap-order and `position[heap[i].key] == i`.
 
-Mọi swap phải cập nhật map. Insert, extract-min, change-priority, decrease-key, increase-key và remove theo key đều cần tối đa một đường sift, nên tốn O(log n) kỳ vọng; peek-min O(1), build bằng bottom-up heapify O(n), bộ nhớ O(n).
+Every swap must update the map. Insert, extract-min, change-priority, decrease-key, increase-key, and remove by key each require at most one sift path, costing O(log n) expected time; peek-min is O(1), building via bottom-up heapify is O(n), and memory is O(n).
 
-Cấu trúc này hữu ích khi ứng dụng thường xuyên cập nhật ưu tiên theo ID, như Dijkstra, Prim và scheduler. Nếu không cần tìm/xóa theo key, binary heap thường là đủ; nếu muốn code đơn giản và chấp nhận entry lỗi thời, lazy duplicate heap cũng là lựa chọn thực tế.
+This structure is valuable when an application frequently updates priorities by ID, such as in Dijkstra, Prim, and schedulers. If key-based lookup/removal is unnecessary, a standard binary heap usually suffices; if simpler code is preferred and stale entries are acceptable, a lazy duplicate heap is also a practical choice.

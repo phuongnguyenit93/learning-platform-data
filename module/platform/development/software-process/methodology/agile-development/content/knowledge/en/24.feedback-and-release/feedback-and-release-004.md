@@ -1,339 +1,339 @@
-# Kết hợp phản hồi định tính với dữ liệu sử dụng
+# Combining Qualitative Feedback With Usage Data
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **phản hồi định tính** với **dữ liệu sử dụng định lượng**, nhận ra điểm mạnh, giới hạn và giá trị bổ sung của mỗi nguồn khi phát triển sản phẩm theo Agile.
-2. Chuyển **Product Goal, vấn đề người dùng và giả thuyết sản phẩm** thành câu hỏi học hỏi, phương án thu thập phản hồi và những chỉ số có ý nghĩa.
-3. Thu thập, tổng hợp và diễn giải phỏng vấn, quan sát sử dụng, phiếu góp ý, phản hồi hỗ trợ khách hàng mà không biến ý kiến của một vài người thành kết luận về toàn bộ người dùng.
-4. Thiết kế **event tracking, funnel, cohort, segmentation và guardrail metrics** với mẫu số, phạm vi thời gian và chất lượng dữ liệu rõ ràng.
-5. Kết hợp những nguồn bằng chứng đôi khi **đồng thuận hoặc mâu thuẫn**, hình thành giả thuyết nguyên nhân và chọn thí nghiệm hoặc thay đổi sản phẩm phù hợp.
-6. Sử dụng phản hồi trong **Sprint Review, refinement, lập kế hoạch phát hành, đánh giá sau phát hành và cải tiến dòng công việc**, đồng thời bảo vệ quyền riêng tư và tiêu chuẩn chất lượng.
+1. Distinguish **qualitative feedback** from **quantitative usage data**, recognizing the strengths, limits, and complementary value of each source in Agile product development.
+2. Turn **Product Goals, user problems, and product hypotheses** into learning questions, feedback collection plans, and meaningful metrics.
+3. Collect, synthesize, and interpret interviews, usage observations, feedback forms, and customer support reports without turning a few opinions into conclusions about all users.
+4. Design **event tracking, funnels, cohorts, segmentation, and guardrail metrics** with clear denominators, timeframes, and data quality.
+5. Combine evidence sources that sometimes **agree or conflict**, form causal hypotheses, and pick suitable experiments or product changes.
+6. Use feedback in **Sprint Reviews, refinement, release planning, post-release reviews, and workflow improvement**, while protecting privacy and quality standards.
 
-## 1. Vì sao một nguồn phản hồi là chưa đủ?
+## 1. Why One Source of Feedback Is Not Enough
 
-Một nhóm phát triển nền tảng học trực tuyến vừa phát hành chức năng **“Tiếp tục học”**. Dashboard cho thấy số lượt mở bài từ trang chủ tăng. Tuy nhiên, bộ phận hỗ trợ nhận nhiều lời than phiền: “Tôi không biết bài nào vừa được lưu”, “Nút học tiếp không thấy ở điện thoại” và “Tôi bấm nhưng bị đưa về bài cũ”.
+A team building an online learning platform just released a **"Resume learning"** feature. The dashboard shows lesson-open clicks from the home page increased. However, customer support receives several complaints: "I don't know which lesson was just saved," "The resume button isn't visible on my phone," and "I clicked it and got sent to an old lesson."
 
-Vậy tính năng đã thành công hay chưa?
+So has the feature succeeded or not?
 
-Nếu chỉ nhìn số lượt nhấn, đội có thể tuyên bố thành công dù người dùng nhấn nhiều lần vì bối rối. Nếu chỉ nghe ba lời phàn nàn, đội có thể cho rằng tất cả học viên gặp lỗi dù hàng nghìn người vẫn sử dụng tốt.
+Looking only at click counts, the team might declare success even though users clicked repeatedly out of confusion. Listening only to three complaints, the team might assume all learners hit errors even while thousands use it smoothly.
 
-**Phản hồi định tính** giúp hiểu trải nghiệm, suy nghĩ, bối cảnh và *vì sao một hành vi có thể xảy ra*. **Dữ liệu sử dụng** giúp quan sát *điều gì xảy ra, với mức độ và xu hướng ra sao* trong phạm vi đo được.
+**Qualitative feedback** helps understand experience, mindset, context, and *why a behavior might occur*. **Usage data** helps observe *what happens, at what scale, and along what trend* within what is measurable.
 
-> **Tư duy trọng tâm:** Dùng dữ liệu định lượng để xác định **mẫu hình và phạm vi vấn đề**, dùng bằng chứng định tính để hiểu **bối cảnh và cơ chế có thể gây ra mẫu hình ấy**; kiểm tra giả thuyết trước khi khẳng định nguyên nhân.
+> **Core mindset:** Use quantitative data to identify **patterns and scope of a problem**, and qualitative evidence to understand the **context and mechanisms that might produce those patterns**; test hypotheses before claiming causality.
 
-Phát triển Agile không chỉ là giao nhiều bản cập nhật; nó là **giao tăng dần, nhận phản hồi sớm và thích nghi**. Việc kết hợp bằng chứng giúp đội học được điều đáng tin hơn sau mỗi Increment hoặc lần phát hành.
+Agile development is not merely shipping many updates; it is **delivering incrementally, getting early feedback, and adapting**. Combining evidence helps the team learn more reliably after each Increment or release.
 
-### Ba câu hỏi cần giữ riêng
+### Three questions to keep separate
 
-1. **Sản phẩm có hoạt động đúng và đạt chất lượng không?** Cần test, Definition of Done, giám sát và các kiểm tra an toàn.
-2. **Người dùng thực sự có sử dụng nó không?** Cần event, funnel, cohort và dữ liệu hành vi đáng tin.
-3. **Nó có giúp họ đạt kết quả quan trọng không?** Cần phỏng vấn/quan sát, outcome metric, so sánh có điều kiện và đôi khi thí nghiệm.
+1. **Does the product work properly and meet quality standards?** Requires tests, Definition of Done, monitoring, and safety checks.
+2. **Are users actually using it?** Requires events, funnels, cohorts, and trustworthy behavioral data.
+3. **Does it help them achieve meaningful outcomes?** Requires interviews/observations, outcome metrics, conditional comparisons, and sometimes experiments.
 
-Một câu trả lời tích cực cho câu hỏi thứ hai **không tự động chứng minh** hai câu còn lại.
+A positive answer to the second question **does not automatically prove** the other two.
 
-## 2. Phản hồi định tính và dữ liệu sử dụng khác nhau thế nào?
+## 2. How Qualitative Feedback and Usage Data Differ
 
-| Khía cạnh | Phản hồi định tính | Dữ liệu sử dụng định lượng |
+| Dimension | Qualitative feedback | Quantitative usage data |
 | --- | --- | --- |
-| **Câu hỏi mạnh nhất** | Người dùng hiểu, kỳ vọng, khó khăn và ra quyết định **như thế nào, vì sao**? | Hành vi được ghi nhận **bao nhiêu, khi nào, theo nhóm nào và thay đổi ra sao**? |
-| **Nguồn điển hình** | Phỏng vấn, quan sát tác vụ, usability test, nhật ký trải nghiệm, phiếu góp ý dạng mở, ticket hỗ trợ | Sự kiện sản phẩm, funnel, log vận hành được tổng hợp, tỷ lệ sử dụng, cohort, kết quả thí nghiệm |
-| **Dạng bằng chứng** | Trích dẫn có ngữ cảnh, hành động được quan sát, chủ đề lặp, ngoại lệ, mâu thuẫn | Số đếm, tỷ lệ, phân bố, xu hướng, nhóm người dùng và khoảng thời gian |
-| **Điểm mạnh** | Phát hiện nhu cầu chưa được hỏi, cách hiểu sai, động cơ và tình huống khó | Nhìn quy mô, mức biến động, nhóm bị ảnh hưởng, hành vi qua nhiều lần |
-| **Giới hạn** | Mẫu thường nhỏ hoặc tự chọn; câu hỏi dễ dẫn dắt; ý kiến không bằng hành vi | Event có thể thiếu/sai; hành vi không tự giải thích nguyên nhân; tương quan không đồng nghĩa nhân quả |
-| **Câu hỏi kiểm tra chất lượng** | Ai được hỏi, trong bối cảnh nào, làm gì, có thiên lệch tuyển mẫu không? | Mẫu số là ai, event được định nghĩa thế nào, mất dữ liệu hoặc định danh trùng có không? |
+| **Strongest question** | **How and why** do users understand, expect, struggle, and decide? | **How much, when, for which group, and how does** recorded behavior change? |
+| **Typical sources** | Interviews, task observations, usability tests, diary studies, open feedback forms, support tickets | Product events, funnels, aggregated operational logs, usage rates, cohorts, experiment results |
+| **Form of evidence** | Contextual quotes, observed actions, recurring themes, outliers, contradictions | Counts, rates, distributions, trends, user groups, and time periods |
+| **Strengths** | Discovers unasked needs, misunderstandings, motivations, and edge situations | Reveals scale, variability, affected segments, and behavior across repeat uses |
+| **Limits** | Samples often small or self-selected; leading questions bias input; opinions ≠ behavior | Events can miss/misfire; behavior does not explain why; correlation ≠ causation |
+| **Quality check questions** | Who was asked, in what context, doing what, any recruitment bias? | Who is in the denominator, how are events defined, any lost data or duplicate IDs? |
 
-### “Định tính” không đồng nghĩa “cảm tính”
+### "Qualitative" does not mean "gut feeling"
 
-Quan sát một học viên thực hiện tác vụ với kịch bản, ghi điểm vấp, điều kiện thiết bị và sự kiện xảy ra là **bằng chứng có phương pháp**, dù không phải một tỷ lệ thống kê của toàn bộ dân số.
+Observing a learner perform a scripted task, noting friction points, device conditions, and events that occurred is **methodical evidence**, even though it is not a statistical rate of the entire population.
 
-### “Định lượng” không đồng nghĩa “khách quan tuyệt đối”
+### "Quantitative" does not mean "absolute objectivity"
 
-Một dashboard có thể sai khi event được gửi trùng, chỉ ghi nhận người đồng ý theo dõi, bỏ qua người gặp lỗi trước khi event được phát, hoặc đếm thiết bị thành người dùng. Những lựa chọn **định nghĩa và thu thập** luôn ảnh hưởng kết quả.
+A dashboard can be wrong when events fire twice, capture only tracking-consent users, miss users who crashed before an event fired, or count devices as unique people. **Definition and collection choices** always shape results.
 
-## 3. Bắt đầu từ mục tiêu sản phẩm, không từ một dashboard có sẵn
+## 3. Start From Product Goals, Not an Existing Dashboard
 
-Trước khi mở công cụ phân tích, đội nên trả lời:
+Before opening analytics tools, the team should answer:
 
-- **Product Goal hoặc mục tiêu dịch vụ** là gì?
-- Ai là nhóm người dùng cần giúp và họ đang gặp vấn đề nào?
-- Thay đổi sắp giao dự định tạo **khả năng sản phẩm** và **kết quả người dùng** gì?
-- Có giả thuyết nào cần kiểm chứng thay vì coi là sự thật?
-- Những rủi ro chất lượng, dữ liệu và quyền truy cập nào phải được bảo vệ?
+- What is the **Product Goal or service goal**?
+- Who is the user group needing help, and what problem are they facing?
+- What **product capability** and **user outcome** is the upcoming change intended to create?
+- Which assumptions must be tested rather than treated as fact?
+- Which quality, data, and access-control risks must be protected?
 
-### Ví dụ ba tầng mục tiêu
+### Example across three goal layers
 
-| Tầng | Ví dụ | Cách xác minh |
+| Layer | Example | How to verify |
 | --- | --- | --- |
-| **Product Goal** | Học viên học liên tục trên thiết bị thường dùng mà không mất tiến độ được xác nhận | Theo dõi kết quả sử dụng dài hơn và phản hồi về độ tin cậy |
-| **Sprint Goal / lát cắt ngắn hạn** | Học viên đăng nhập có thể mở lại đúng bài hợp lệ gần nhất từ trang chủ | Increment đáp ứng DoD; test quyền/truy cập; quan sát người dùng hoàn thành luồng |
-| **Giả thuyết outcome** | Luồng “Tiếp tục học” giúp giảm thời gian tìm bài và tăng khả năng quay lại học | Thử tác vụ, đo hành vi theo cohort và quan sát qua thời gian |
+| **Product Goal** | Learners study continuously on common devices without losing confirmed progress | Track longer-term usage outcomes and reliability feedback |
+| **Sprint Goal / short slice** | Logged-in learners can reopen their valid most-recent lesson from the home page | Increment meets DoD; permission/access tests; observe users completing flow |
+| **Outcome hypothesis** | The "Resume learning" flow reduces time to find lessons and increases return-to-study | Task tests, cohort behavior tracking, and observation over time |
 
-**Tạo được chức năng** không đồng nghĩa **đã chứng minh tăng tỷ lệ quay lại học**. Một Sprint ngắn có thể tạo khả năng dùng được, nhưng outcome dài hạn cần thêm thời gian quan sát.
+**Building a feature** is not the same as **proving increased return-to-study rates**. A short Sprint can deliver a usable capability, whereas long-term outcomes need more observation time.
 
-### Từ mục tiêu đến câu hỏi học hỏi
+### From goal to learning questions
 
-> **Mục tiêu:** Học viên dễ dàng tiếp tục việc học.
+> **Goal:** Make it easy for learners to resume studying.
 >
-> **Giả thuyết:** Nút “Tiếp tục học” trên trang chủ sẽ giảm thao tác tìm lại bài.
+> **Hypothesis:** A "Resume learning" button on the home page reduces effort to find the lesson again.
 >
-> **Câu hỏi định tính:** Người học có nhận ra nút và hiểu “bài gần nhất” nghĩa là gì không? Khi không có tiến độ họ mong chờ điều gì?
+> **Qualitative questions:** Do learners notice the button and understand what "most recent lesson" means? When they have no saved progress, what do they expect?
 >
-> **Câu hỏi định lượng:** Trong số học viên đủ điều kiện nhìn thấy nút, bao nhiêu người bấm, bao nhiêu người mở thành công, thời gian từ trang chủ đến bài học ra sao?
+> **Quantitative questions:** Among eligible learners who saw the button, how many clicked, how many opened successfully, and how fast did they get from home page to lesson?
 >
-> **Câu hỏi chất lượng:** API có trả dữ liệu đúng tài khoản và còn quyền, xử lý lỗi không báo thành công giả không?
+> **Quality questions:** Does the API return data for the right authorized account, and handle errors without showing false success?
 
-Khi câu hỏi rõ, việc chọn sự kiện cần ghi và người cần phỏng vấn trở nên đơn giản hơn.
+Once questions are clear, deciding which events to log and whom to interview becomes straightforward.
 
-## 4. Phân biệt tín hiệu đầu vào, hành vi và outcome
+## 4. Distinguish Input Signals, Behavior, and Outcomes
 
-Các chỉ số có thể đo những điều khác nhau. Không nên gọi mọi số đều là “tác động sản phẩm”.
+Metrics measure different things. Never label every number "product impact."
 
-| Nhóm tín hiệu | Ví dụ | Giới hạn |
+| Signal group | Examples | Limits |
 | --- | --- | --- |
-| **Hoạt động của đội / output** | Số story Done, số bản phát hành, số PR | Không tự chứng minh người dùng nhận giá trị |
-| **Tiếp cận (exposure/reach)** | Số học viên đủ điều kiện đã thấy nút trong phiên được đo | Không chứng minh họ hiểu hoặc muốn dùng |
-| **Tương tác (engagement/action)** | Người dùng bấm “Tiếp tục học”, tỷ lệ bấm trên số được thấy | Bấm có thể do tò mò hoặc lỗi; cần xét thành công |
-| **Hoàn thành tác vụ (task success)** | Mở thành công đúng bài còn quyền | Gần với giá trị tức thời hơn nhưng chưa đo kết quả học lâu dài |
-| **Outcome người dùng** | Thời gian tìm lại bài giảm; học viên quay lại học đúng nhu cầu | Có thể chịu ảnh hưởng của lịch học, nội dung và động lực khác |
-| **Guardrail chất lượng** | Lỗi phân quyền, mất dữ liệu, crash, latency ở phân vị cần thiết | Phải xem cùng hành vi; tốc độ không được đổi bằng an toàn |
-| **Hiệu quả vận hành** | Thời gian phát hiện/sửa lỗi, số ticket hỗ trợ có phân loại | Bị ảnh hưởng bởi chất lượng quan sát và cách ghi ticket |
+| **Team activity / output** | Done stories, releases, PRs | Does not prove users received value |
+| **Exposure / reach** | Eligible learners who saw the button in measured sessions | Does not prove comprehension or intent to use |
+| **Engagement / action** | Clicking "Resume learning," CTR over impressions | Clicks can come from curiosity or errors; must inspect success |
+| **Task success** | Successfully opening the right authorized lesson | Closer to immediate value, yet does not measure long-term learning |
+| **User outcome** | Lesson-finding time drops; learners return to study as needed | Can be influenced by schedules, content, and other motivations |
+| **Quality guardrails** | Authorization bugs, progress loss, crashes, target-percentile latency | Must be viewed alongside behavior; speed never trades off safety |
+| **Operational efficiency** | Time to detect/fix defects, categorized support tickets | Affected by observability quality and ticket tagging practices |
 
-**North Star Metric**, KPI hay OKR có thể hỗ trợ định hướng, nhưng **không có bộ chỉ số bắt buộc cho mọi đội Agile**. Chỉ số tốt là chỉ số phục vụ một quyết định cụ thể, có cách đo nhất quán và phản ánh giá trị cần tạo.
+A **North Star Metric**, KPI, or OKR can guide alignment, yet **there is no mandatory metric set for every Agile team**. A good metric serves a concrete decision, has consistent measurement, and reflects intended value.
 
-### Câu hỏi phản biện một chỉ số
+### Critical challenge question for any metric
 
-> “Nếu con số này tăng, chúng ta có thể chắc điều gì đã tốt lên? Có cách nào nó tăng trong khi trải nghiệm hoặc chất lượng thực tế xấu đi không?”
+> "If this number goes up, what can we be sure actually improved? Is there any way it could go up while actual user experience or quality got worse?"
 
-Ví dụ, số lượt nhấn nút tăng khi nút liên tục tải lỗi và người dùng phải thử lại. Vì vậy cần xem **tỷ lệ hoàn thành tác vụ và số lần thao tác lại**, không chỉ đếm click.
+For instance, button clicks rise when the button fails repeatedly and users retry. Therefore inspect **task completion rate and retry counts**, not clicks alone.
 
-## 5. Thu thập phản hồi định tính có phương pháp
+## 5. Collecting Qualitative Feedback Methodically
 
-Phản hồi định tính nên bắt đầu từ **câu hỏi mở và quan sát hành vi**, không bắt đầu từ việc thuyết phục người dùng thích tính năng vừa làm.
+Qualitative feedback should begin with **open questions and behavioral observation**, not persuading users to like a newly built feature.
 
-### Một số cách thu thập
+### Collection approaches
 
-| Cách | Phù hợp khi | Điểm cần kiểm soát |
+| Approach | Appropriate when | What to control |
 | --- | --- | --- |
-| **Phỏng vấn theo ngữ cảnh** | Muốn hiểu hành trình học, động cơ, điều khó chịu và giải pháp người dùng tự tạo | Tránh câu hỏi dẫn dắt và nhớ lại thiếu chính xác |
-| **Usability test có tác vụ** | Muốn biết người dùng có tìm thấy và hoàn thành luồng mới | Không hướng dẫn trước vị trí nút; ghi những lần vấp |
-| **Quan sát sử dụng thực tế** | Muốn hiểu thiết bị, gián đoạn, điều kiện mạng và tình huống ngoài dự kiến | Cần sự đồng ý và giới hạn dữ liệu quan sát |
-| **Phiếu phản hồi mở** | Muốn người dùng tự mô tả vấn đề vào thời điểm thuận tiện | Người trả lời thường tự chọn, không đại diện cho tất cả |
-| **Ticket hỗ trợ/đánh giá ứng dụng** | Muốn phát hiện tác động nghiêm trọng và lỗi lặp lại | Người gặp vấn đề có xu hướng xuất hiện nhiều hơn |
-| **Nhật ký trải nghiệm** | Muốn hiểu hành vi qua nhiều ngày và hoàn cảnh khác nhau | Dễ thiếu dữ liệu hoặc bị ảnh hưởng bởi việc phải tự ghi |
-| **Trao đổi với bộ phận vận hành** | Muốn hiểu lỗi hệ thống, quy trình hỗ trợ và cách khôi phục | Cần tách nhận định chủ quan với dấu vết sự cố |
+| **Contextual interviews** | Understanding learning journeys, motivations, pain points, and user workarounds | Avoid leading questions and inaccurate recall |
+| **Task-based usability tests** | Testing whether users can find and finish a new flow | Do not hint button locations; log stumbles |
+| **Real-world usage observation** | Understanding devices, interruptions, network conditions, and edge cases | Require consent and limit observed data |
+| **Open feedback forms** | Letting users describe issues at a convenient moment | Respondents are self-selected, not representative of everyone |
+| **Support tickets / app reviews** | Spotting severe impacts and recurring defects | Users with issues appear disproportionately |
+| **Diary studies** | Understanding behavior across multiple days and contexts | Prone to missing entries or self-reporting distortion |
+| **Operations / support syncs** | Understanding system errors, support workflows, and recovery | Separate subjective impressions from incident traces |
 
-### Ví dụ câu hỏi phỏng vấn trung lập
+### Examples of neutral interview questions
 
-- “Lần gần nhất bạn quay lại một bài đang học, bạn đã làm gì từ đầu đến cuối?”
-- “Ở bước nào bạn phải dừng lại hoặc suy nghĩ?”
-- “Bạn kỳ vọng nút ‘Tiếp tục học’ đưa mình đến đâu?”
-- “Có thể cho xem một ví dụ khi bạn không tìm được bài không?”
-- “Khi thấy thông báo này, bạn nghĩ tiến độ đã được lưu hay chưa?”
-- “Bạn đã xử lý tình huống ấy như thế nào trước khi có tính năng mới?”
+- "The last time you came back to an unfinished lesson, what did you do from start to finish?"
+- "At which step did you have to pause or think?"
+- "Where did you expect the 'Resume learning' button to take you?"
+- "Could you show an example of when you couldn't find your lesson?"
+- "When you saw this message, did you think your progress was saved or not?"
+- "How did you handle that situation before the new feature existed?"
 
-Tránh hỏi:
+Avoid asking:
 
-> “Nút mới rất thuận tiện phải không?”
+> "The new button is super convenient, isn't it?"
 
-Vì câu hỏi đã **gợi ý câu trả lời tích cực**. Cũng không nên hỏi “Bạn có muốn AI tự động chọn bài thay không?” rồi coi “có” là bằng chứng về nhu cầu được ưu tiên; hãy kiểm tra **vấn đề thực tế trước giải pháp dự đoán**.
+That **cues a positive response**. Similarly, do not ask "Would you like AI to automatically pick lessons for you?" and treat "yes" as proof of priority demand; test the **actual problem before proposed solutions**.
 
-## 6. Tuyển người tham gia và tránh thiên lệch mẫu
+## 6. Recruiting Participants and Avoiding Sampling Bias
 
-Không có một cỡ mẫu phỏng vấn đúng cho mọi dự án. Số người cần trao đổi phụ thuộc **mức đa dạng của người dùng, loại câu hỏi, rủi ro và việc các chủ đề mới còn xuất hiện không**.
+There is no single right interview sample size for every project. How many people to talk to depends on **user diversity, question type, risk, and whether new themes keep emerging**.
 
-### Một số nhóm đáng phân biệt
+### Segments worth distinguishing
 
-- Người mới bắt đầu khóa học so với người có lịch sử học dài.
-- Người học chủ yếu trên điện thoại so với desktop.
-- Người thường đổi thiết bị so với chỉ sử dụng một thiết bị.
-- Người có mạng không ổn định hoặc dùng công nghệ hỗ trợ.
-- Người sử dụng tính năng thường xuyên so với người **đã được thấy nhưng không dùng**.
-- Người từng gặp lỗi hoặc liên hệ hỗ trợ so với người không có vấn đề đã biết.
+- New course starters vs. learners with long histories.
+- Primarily mobile vs. desktop learners.
+- Multi-device switchers vs. single-device learners.
+- Learners on unstable networks or using assistive technologies.
+- Frequent feature users vs. users who **saw it yet did not use it**.
+- Users who hit errors/contacted support vs. users with no known issues.
 
-Nếu chỉ phỏng vấn năm người dùng nhiệt tình nhất, đội có thể bỏ lỡ lý do **người không sử dụng** không tìm thấy hoặc không tin tưởng tính năng.
+Interviewing only five enthusiastic power users misses why **non-users** fail to find or trust the feature.
 
-### Các thiên lệch thường gặp
+### Common biases
 
-| Thiên lệch | Ví dụ | Hướng giảm rủi ro |
+| Bias | Example | Risk mitigation |
 | --- | --- | --- |
-| **Self-selection** | Chỉ người bực bội mới bấm “Gửi góp ý” | Chủ động tiếp cận thêm người dùng không gửi phản hồi |
-| **Selection/sampling bias** | Chỉ tuyển học viên desktop ở nhóm nội bộ | Phân lớp mẫu theo các nhóm phù hợp với quyết định |
-| **Recall bias** | Hỏi người dùng nhớ lại chi tiết đã diễn ra một tháng trước | Quan sát tác vụ hoặc hỏi tình huống gần đây |
-| **Leading question** | “Tính năng mới giúp bạn nhiều đúng không?” | Dùng câu hỏi trung lập và yêu cầu kể việc đã làm |
-| **Courtesy/social desirability** | Người tham gia trả lời tích cực để làm hài lòng người nghiên cứu | Nhấn mạnh không đánh giá họ; tìm hành vi cụ thể |
-| **Survivorship bias** | Chỉ phân tích người đã mở bài thành công | Xem cả người không thấy nút, thoát giữa luồng và bị lỗi |
+| **Self-selection** | Only frustrated users click "Send feedback" | Proactively reach out to silent/non-submitting users |
+| **Selection / sampling bias** | Recruiting only internal desktop learners | Stratify samples across segments relevant to the decision |
+| **Recall bias** | Asking users to recall details from a month ago | Observe tasks directly or ask about recent situations |
+| **Leading questions** | "The new feature helps you a lot, right?" | Use neutral prompts and ask what they actually did |
+| **Courtesy / social desirability** | Participants give positive replies to please researchers | Emphasize you aren't testing them; seek concrete actions |
+| **Survivorship bias** | Analyzing only users who opened lessons successfully | Inspect users who missed the button, dropped mid-flow, or hit errors |
 
-**Nghiên cứu định tính nhỏ giúp phát hiện cơ chế và câu hỏi mới**, không cho phép tự suy rộng: “5/8 người nói khó tìm nghĩa là 62,5% toàn bộ học viên gặp vấn đề.” Tỷ lệ trong nhóm người được tuyển **không tự là ước lượng dân số**.
+**Small qualitative research uncovers mechanisms and new questions**; it never permits generalizing: "5/8 people said it was hard to find, meaning 62.5% of all learners face this issue." Sample proportions **are not population estimates**.
 
-## 7. Tổng hợp phản hồi định tính thành bằng chứng hành động được
+## 7. Synthesizing Qualitative Feedback Into Actionable Evidence
 
-Đọc vài câu góp ý riêng lẻ dễ khiến đội ưu tiên câu chuyện gây xúc động nhất. Thay vào đó, hãy phân tích **chủ đề, bối cảnh, bằng chứng và độ tin cậy**.
+Reading a few individual comments easily leads teams to prioritize the most emotional story. Instead, analyze **themes, context, evidence, and confidence**.
 
-### Ví dụ dữ liệu giả định từ tám buổi quan sát
+### Hypothetical data from eight observation sessions
 
-| Mã quan sát | Điều xảy ra trong tác vụ | Người dùng diễn giải | Câu hỏi cần kiểm chứng |
+| Observation ID | What happened during task | User interpretation | Question to verify |
 | --- | --- | --- | --- |
-| O1 | Không tìm thấy nút khi cuộn trên điện thoại | “Tôi tưởng học tiếp ở trang khóa học.” | Nút có bị bỏ qua thường xuyên ở mobile? |
-| O2 | Nhấn nút nhưng mở bài cũ | “Có lẽ hệ thống chưa lưu lần trước.” | Lỗi dữ liệu, quy tắc “gần nhất” hay kỳ vọng khác nhau? |
-| O3 | Không có nút do chưa từng bắt đầu khóa | “Trang chủ bị lỗi à?” | Trạng thái rỗng có đủ rõ? |
-| O4 | Nhấn hai lần vì màn hình phản hồi chậm | “Không biết nút có nhận thao tác không.” | Latency và feedback trạng thái có vấn đề? |
-| O5 | Mở đúng bài và tiếp tục ngay | “Tôi không phải tìm trong danh sách nữa.” | Luồng tốt trong điều kiện nào? |
+| O1 | Missed the button while scrolling on mobile | "I thought resume was on the course page." | Is the button frequently overlooked on mobile? |
+| O2 | Tapped button but opened an older lesson | "Maybe the system didn't save last time." | Data bug, "most recent" rule, or mismatched expectations? |
+| O3 | No button shown because no course started yet | "Is the home page broken?" | Is the empty state clear enough? |
+| O4 | Tapped twice because screen reacted slowly | "Didn't know if the button registered." | Are latency and status feedback issues? |
+| O5 | Opened right lesson and resumed right away | "I don't have to hunt through the list anymore." | Under which conditions does the flow work well? |
 
-Năm dòng ở đây chỉ là **mẫu ghi chép minh họa**, không đại diện toàn bộ tám người hay toàn bộ học viên.
+These five rows are **illustrative note samples**, not representative of all eight users or all learners.
 
-### Cách xử lý từng bước
+### Step-by-step synthesis
 
-1. **Lưu ngữ cảnh tối thiểu:** Loại người dùng, thiết bị, tác vụ, phiên bản sản phẩm, điều kiện mạng nếu liên quan.
-2. **Tách quan sát khỏi diễn giải:** “Nhấn hai lần” là điều quan sát; “do hệ thống chậm” là giả thuyết cần kiểm tra.
-3. **Nhóm thành chủ đề:** Khả năng tìm thấy, hiểu trạng thái, dữ liệu sai, độ trễ, giá trị nhận được.
-4. **Giữ ngoại lệ và tiếng nói trái chiều:** Người dùng không gặp lỗi cho biết điều kiện nào đang hoạt động tốt.
-5. **Gắn tác động và mức chắc chắn:** Lỗi lộ dữ liệu có mức nghiêm trọng cao dù ít người nêu.
-6. **Đề xuất kiểm tra tiếp:** Event, log, phỏng vấn bổ sung, usability test hoặc tái hiện lỗi.
+1. **Preserve minimal context:** User type, device, task, product version, and network conditions if relevant.
+2. **Separate observation from interpretation:** "Tapped twice" is an observation; "because system is slow" is a hypothesis to check.
+3. **Group into themes:** Discoverability, status comprehension, wrong data, latency, perceived value.
+4. **Keep outliers and dissenting voices:** Error-free users reveal which conditions work well.
+5. **Attach impact and certainty:** A data-leak bug has high severity even if mentioned by few.
+6. **Propose next verification:** Events, logs, follow-up interviews, usability tests, or bug reproduction.
 
-### Cách viết insight không phóng đại
+### Writing insights without exaggeration
 
-Không nên viết:
+Avoid writing:
 
-> “Người dùng không thích nút Tiếp tục học.”
+> "Users hate the Resume learning button."
 
-Nên viết:
+Write instead:
 
-> “Trong các phiên thử có người dùng chủ yếu dùng điện thoại, một số người không tìm thấy nút ở vị trí hiện tại. Chúng ta cần xem dữ liệu exposure/click theo thiết bị và thử tác vụ với mẫu mobile đa dạng hơn.”
+> "In trial sessions with mobile-first learners, several participants did not notice the button in its current position. We need to inspect exposure/click data by device and run task tests with a broader mobile sample."
 
-Insight tốt **có bằng chứng, phạm vi áp dụng và câu hỏi tiếp theo**.
+Good insights include **evidence, applicable scope, and next questions**.
 
-## 8. Thiết kế dữ liệu sử dụng: bắt đầu từ sự kiện có nghĩa
+## 8. Designing Usage Data: Start From Meaningful Events
 
-Để biết người dùng có thực hiện hành trình dự định hay không, đội cần định nghĩa các **product events**. Không nên ghi mọi click chỉ vì công cụ analytics cho phép.
+To see whether users follow the intended journey, teams must define **product events**. Do not log every click merely because an analytics tool lets you.
 
-### Ví dụ event cho “Tiếp tục học”
+### Example events for "Resume learning"
 
-| Sự kiện minh họa | Khi nào xảy ra? | Thuộc tính cần có nếu được phép | Cần tránh |
+| Illustrative event | When does it fire? | Useful properties if permitted | What to avoid |
 | --- | --- | --- | --- |
-| **resume_entry_visible** | Nút/entry point thực sự được hiển thị cho người dùng đủ điều kiện | Mã phiên giả danh, loại thiết bị, phiên bản giao diện, thời gian | Gọi event khi component chỉ được khởi tạo nhưng chưa hiển thị |
-| **resume_entry_clicked** | Người dùng chủ động chọn “Tiếp tục học” | Mã phiên, event ID, vị trí entry point | Đếm nhấn tự động hoặc retry như ý định người dùng mới |
-| **resume_open_succeeded** | Luồng đã mở bài hợp lệ theo điều kiện success đã định nghĩa | Mã phiên, thời gian từ thao tác, nhóm nội dung nếu cần | Gọi “success” ngay khi API trả 200 nhưng nội dung chưa mở |
-| **resume_open_failed** | Luồng không hoàn thành do một lỗi xác định | Loại lỗi đã được phân loại, phiên bản, mã phiên | Log token, nội dung bài học nhạy cảm hoặc dữ liệu cá nhân không cần thiết |
-| **resume_empty_state_seen** | Học viên đủ điều kiện truy cập trang nhưng không có tiến độ hợp lệ | Mã phiên/thiết bị, trạng thái nghiệp vụ | Trộn trạng thái không có dữ liệu với lỗi API |
-| **lesson_learning_resumed** | Người dùng thực sự bắt đầu tương tác với bài sau khi mở | Mã phiên, dấu thời gian phù hợp | Tự coi chỉ số này đồng nghĩa học hiệu quả hay hoàn thành khóa |
+| **resume_entry_visible** | Button/entry point is actually visible to an eligible user | Pseudonymous session ID, device class, UI version, timestamp | Firing when component mounts off-screen without visibility |
+| **resume_entry_clicked** | User actively chooses "Resume learning" | Session ID, event ID, entry-point placement | Counting auto-triggers or retries as fresh user intent |
+| **resume_open_succeeded** | Flow opened a valid lesson per defined success criteria | Session ID, time from action, content group if needed | Emitting "success" on HTTP 200 before lesson actually opens |
+| **resume_open_failed** | Flow failed due to a defined error | Classified error type, version, session ID | Logging tokens, sensitive lesson content, or unnecessary PII |
+| **resume_empty_state_seen** | Eligible learner loads page with no valid progress | Session/device ID, business state | Mixing no-data state with API failure |
+| **lesson_learning_resumed** | User actively engages with the lesson after opening | Session ID, appropriate timestamp | Equating this with learning effectiveness or course completion |
 
-**Tên event không phải chuẩn Agile hay Scrum**; đây là bộ ví dụ để đội cùng thỏa thuận. Sự kiện phải được định nghĩa theo hành vi thực tế, tránh thuật ngữ “success” mơ hồ.
+**Event names are not Agile or Scrum standards**; these are examples for team alignment. Events must match real behavior and avoid ambiguous "success" labels.
 
-### Event taxonomy cần ổn định
+### Event taxonomy needs stability
 
-Đối với mỗi event, cần ghi ngắn:
+For each event, briefly document:
 
-- Ý nghĩa nghiệp vụ và **điểm kích hoạt chính xác**.
-- Các thuộc tính được cho phép, kiểu dữ liệu và danh mục giá trị.
-- Cách nhận diện **một lần thao tác**, session và người dùng trong phạm vi có quyền đo.
-- Event phát từ client/server nào; độ tin cậy khi mạng hoặc trình duyệt bị chặn.
-- Phiên bản schema và thay đổi tương thích.
-- Quy tắc làm sạch, chống event trùng, xử lý thời gian và độ trễ thu thập.
-- Chủ sở hữu quyết định khi số liệu khác kỳ vọng.
+- Business meaning and **exact trigger point**.
+- Permitted properties, data types, and value enums.
+- How **a single action**, session, and user are identified within permitted measurement scope.
+- Whether emitted client- or server-side; reliability under network drops or ad blockers.
+- Schema version and compatibility rules.
+- Cleaning, deduplication, timestamping, and ingestion latency rules.
+- Decision owner when numbers diverge from expectations.
 
-Sự kiện có nghĩa rõ giúp kết nối định lượng với **câu hỏi từ phỏng vấn**, thay vì tạo hàng trăm biểu đồ khó giải thích.
+Well-defined events link quantitative tracking to **questions from interviews**, rather than generating hundreds of hard-to-explain charts.
 
-## 9. Độ tin cậy của telemetry: event đúng không chỉ vì có dữ liệu
+## 9. Telemetry Reliability: Events Are Not Accurate Just Because Data Exists
 
-Một phép đếm chính xác về mặt SQL vẫn sai nếu **quá trình ghi sự kiện** sai.
+An exact SQL count is still wrong if **event emission itself** is flawed.
 
-### Nguồn sai thường gặp
+### Common error sources
 
-1. **Gửi trùng:** Client retry làm một click xuất hiện hai lần.
-2. **Thiếu event:** Người dùng mất mạng, chặn tracking hoặc đóng trình duyệt trước khi event được gửi.
-3. **Sai thời gian:** Đồng hồ thiết bị lệch; event_time khác thời điểm server nhận.
-4. **Sai định danh:** Một người dùng nhiều thiết bị hoặc đổi tài khoản trên một máy.
-5. **Sai định nghĩa:** Có code gửi success ngay khi request bắt đầu, không phải khi bài học mở.
-6. **Thay phiên bản:** Event từ ứng dụng cũ và mới cùng tên nhưng ý nghĩa khác.
-7. **Sai phạm vi:** Gộp traffic test, bot, tài khoản nội bộ hoặc nhóm không đủ điều kiện.
-8. **Không đủ consent/cơ sở xử lý:** Dữ liệu thu thập không phù hợp quyền riêng tư hoặc chính sách hiện hành.
+1. **Duplicates:** Client retries make one click appear twice.
+2. **Dropped events:** Users lose connectivity, block trackers, or close tabs before events flush.
+3. **Clock skew:** Device clocks drift; `event_time` differs from server receipt time.
+4. **Identity fragmentation:** One user switches devices or changes accounts on one machine.
+5. **Wrong semantics:** Code emits success when request starts, not when the lesson opens.
+6. **Version drift:** Old and new app builds emit the same event name with different meanings.
+7. **Scope contamination:** Mixing test traffic, bots, internal accounts, or ineligible users.
+8. **Missing consent / legal basis:** Data collected violates privacy policies or user preferences.
 
-### Bảng kiểm thử sự kiện
+### Event test matrix
 
-| Tình huống | Điều cần kiểm tra |
+| Scenario | What to verify |
 | --- | --- |
-| Một người nhấn một lần | Có một thao tác logic, không bị đếm hai lần do retry |
-| Nhấn rồi network timeout | Có thể thiếu một số event client; không được coi số liệu là toàn bộ sự thật |
-| Nút không hiển thị trên mobile | Không gửi exposure sai; phân biệt không đủ điều kiện với lỗi UI |
-| Client mở bài rồi đóng tab rất nhanh | Định nghĩa success có phản ánh đúng tác vụ hay chỉ navigation? |
-| A đăng xuất, B đăng nhập cùng thiết bị | Không trộn session/định danh gây lộ dữ liệu hoặc sai phân khúc |
-| Release phiên bản mới | Event schema còn tương thích; dashboard không đổi nghĩa âm thầm |
-| Người dùng từ chối theo dõi tùy chọn | Tôn trọng lựa chọn; không cố vượt kiểm soát riêng tư |
+| User clicks once | One logical action recorded, not doubled on retry |
+| Click followed by network timeout | Client events may drop; never treat client metrics as complete truth |
+| Button hidden on mobile | Do not fire false exposure; distinguish ineligible from UI bug |
+| Client opens lesson then closes tab fast | Does success definition reflect actual task or just navigation? |
+| A logs out, B logs in on same device | No session/ID bleed leaking data or distorting segments |
+| New version released | Event schema stays compatible; dashboard meaning does not silently shift |
+| User declines optional tracking | Choice respected; never bypass privacy controls |
 
-Một thay đổi sản phẩm có thể trông “đột ngột tăng chuyển đổi” chỉ vì **instrumentation được sửa**. Vì vậy mọi phân tích cần biết phiên bản release và thay đổi tracking liên quan.
+A product change can look like it "suddenly boosted conversion" simply because **instrumentation was fixed**. Every analysis must account for release versions and tracking changes.
 
-## 10. Funnel: từ việc nhìn thấy đến hoàn thành tác vụ
+## 10. Funnels: From Seeing to Completing a Task
 
-**Funnel** mô tả các bước có thứ tự trong một hành trình và số người/phiên đủ điều kiện đi tới mỗi bước. Muốn funnel hữu ích phải nêu:
+A **funnel** describes ordered steps in a journey and how many eligible users/sessions reach each step. To be useful, a funnel must specify:
 
-- **Đơn vị phân tích:** Người dùng duy nhất, phiên hay lượt thao tác?
-- **Mốc bắt đầu:** Ai được tính vào nhóm đủ điều kiện?
-- **Thời gian hoàn thành:** Ví dụ cùng session hay trong vòng vài phút sau khi nhấn?
-- **Thứ tự sự kiện:** Có bắt buộc các bước theo thứ tự và cùng phiên không?
-- **Cách tính khi lặp:** Một người nhấn ba lần được đếm một hay ba?
-- **Loại bỏ và giới hạn:** Tài khoản thử, consent, lỗi dữ liệu và những nhóm không đủ điều kiện.
+- **Unit of analysis:** Unique users, sessions, or action attempts?
+- **Entry criterion:** Who counts in the eligible group?
+- **Completion window:** E.g., same session or within minutes of clicking?
+- **Event order:** Must steps occur sequentially within the same session?
+- **Repeat handling:** Is someone clicking three times counted once or three times?
+- **Exclusions and limits:** Test accounts, consent, data errors, and ineligible groups.
 
-### Ví dụ funnel giả định theo người dùng duy nhất
+### Hypothetical funnel by unique user
 
-Giả sử trong một tuần, đội ghi nhận:
+Suppose over one week the team records:
 
-| Bước | Số học viên duy nhất | Tỷ lệ so với bước trước | Tỷ lệ so với người thấy entry point |
+| Step | Unique learners | Rate vs. prior step | Rate vs. exposed users |
 | --- | ---: | ---: | ---: |
-| Đủ điều kiện và thật sự thấy nút | 1.000 | — | 100% |
-| Nhấn nút ít nhất một lần | 260 | 26% | 26% |
-| Mở đúng bài hợp lệ trong cửa sổ đo | 208 | 80% | 20,8% |
+| Eligible and actually saw button | 1,000 | — | 100% |
+| Clicked button at least once | 260 | 26% | 26% |
+| Opened valid right lesson in window | 208 | 80% | 20.8% |
 
-Các con số là **ví dụ minh họa, không phải dữ liệu thực**. Mỗi người được đếm tối đa một lần trong từng bước theo quy ước đã chọn.
+Numbers are **illustrative examples, not real data**. Each person is counted at most once per step under the chosen convention.
 
-- **Tỷ lệ nhấn (CTR) theo exposure:** 260 / 1.000 = **26%**.
-- **Tỷ lệ thành công sau khi nhấn:** 208 / 260 = **80%**.
-- **Tỷ lệ hoàn thành từ exposure:** 208 / 1.000 = **20,8%**.
+- **Click-through rate (CTR) over exposure:** 260 / 1,000 = **26%**.
+- **Post-click success rate:** 208 / 260 = **80%**.
+- **Completion rate from exposure:** 208 / 1,000 = **20.8%**.
 
-Nếu 52 người đã nhấn nhưng không có sự kiện thành công, **không được tự kết luận cả 52 gặp lỗi kỹ thuật**. Có thể có lỗi, người dùng bỏ giữa chừng, bị chuyển trang hoặc thiếu event. Cần xem error events, log, định nghĩa success và mẫu session cụ thể.
+If 52 people clicked yet logged no success event, **you cannot conclude all 52 hit technical errors**. Some may be bugs, mid-flow exits, page navigation, or dropped events. Check error events, logs, success definitions, and specific session traces.
 
-### Một sơ đồ funnel
+### A funnel diagram
 
 ~~~mermaid
 flowchart TD
-    A["1.000 học viên thấy nút"] --> B["260 học viên nhấn (26%)"]
-    B --> C["208 học viên mở bài hợp lệ (80% sau click)"]
-    B --> D["52 chưa ghi nhận success"]
-    D --> E["Cần phân loại: lỗi / bỏ dở / dữ liệu thiếu"]
-    C --> F["Tiếp tục học? Cần đo thêm outcome"]
+    A["1,000 learners saw button"] --> B["260 learners clicked (26%)"]
+    B --> C["208 opened valid lesson (80% post-click)"]
+    B --> D["52 without recorded success"]
+    D --> E["Classify: errors / drop-off / missing data"]
+    C --> F["Resumed studying? Measure outcomes too"]
 ~~~
 
-**Funnel trả lời nơi xảy ra mất bước**, không tự chỉ ra tại sao. Phản hồi định tính giúp đội điều tra từng điểm rơi.
+**Funnels reveal where drop-off happens**, not why. Qualitative feedback helps investigate each drop-off point.
 
-## 11. Chọn mẫu số phù hợp để tránh kết luận sai
+## 11. Choose Appropriate Denominators to Avoid False Conclusions
 
-Ví dụ số liệu “200 người mở bài” có thể nghe tốt hoặc xấu tùy mẫu số:
+A figure like "200 users opened the lesson" sounds good or bad depending on the denominator:
 
-- **200/1.000 người đủ điều kiện** khác với **200/250 người bấm**.
-- Tính theo **lượt thao tác** khác với **người dùng duy nhất**.
-- Tính trên **tất cả học viên** khác với chỉ **học viên đã có tiến độ**.
-- Tính trong **một phiên** khác với **bảy ngày**.
+- **200 / 1,000 eligible users** differs from **200 / 250 clickers**.
+- Counting **attempts** differs from **unique users**.
+- Counting **all learners** differs from **learners with existing progress**.
+- Measuring **one session** differs from **seven days**.
 
-### Ví dụ dữ liệu không nên trộn
+### Metrics not to mix
 
-| Chỉ số | Công thức gợi ý | Ý nghĩa |
+| Metric | Suggested formula | Meaning |
 | --- | --- | --- |
-| **Exposure rate** | Người đủ điều kiện thấy nút / người đủ điều kiện trong phạm vi đo | UI có thực sự tiếp cận người cần tính năng? |
-| **CTR** | Người nhấn / người thật sự thấy nút | Entry point có được tương tác? |
-| **Task success after click** | Người mở bài đúng / người nhấn | Luồng sau thao tác có hoàn tất? |
-| **End-to-end conversion** | Người mở bài đúng / người đủ điều kiện đã thấy nút | Toàn hành trình có đi đến kết quả tức thời? |
-| **Error rate** | Số yêu cầu lỗi / số yêu cầu hợp lệ đã quan sát | Độ tin cậy của dịch vụ trong phạm vi đo, không trực tiếp là tỷ lệ người dùng gặp lỗi |
-| **Time to resume** | Thời gian từ mốc rõ ràng đến mở bài thành công | Mức ma sát thời gian của tác vụ, cần xem phân bố |
+| **Exposure rate** | Eligible users seeing button / eligible users in scope | Does the UI actually reach those needing it? |
+| **CTR** | Clickers / users who actually saw button | Is the entry point engaging? |
+| **Task success after click** | Users opening right lesson / clickers | Does the post-click flow succeed? |
+| **End-to-end conversion** | Users opening right lesson / eligible users who saw button | Does the whole flow reach immediate outcome? |
+| **Error rate** | Failed requests / valid observed requests | Service reliability in scope, not directly % of users harmed |
+| **Time to resume** | Time from clear start mark to successful lesson open | Time friction of task; inspect distribution |
 
-Nếu có nhóm **không có tiến độ**, không nên đưa họ vào mẫu số của funnel “mở lại bài đã học” như thể họ thất bại. Có thể xây một funnel riêng cho **trạng thái bắt đầu học**.
+If a group has **no prior progress**, do not put them into the denominator of a "resume prior lesson" funnel as failures. Build a separate funnel for **starting-study states**.
 
-### Khi cần một đoạn truy vấn minh họa
+### When an illustrative query is needed
 
 ~~~sql
--- SQL khái niệm: mỗi bước đếm người duy nhất trong cùng kỳ,
--- cần lọc user đủ điều kiện, sự kiện theo đúng thứ tự
--- và cửa sổ thời gian trước khi dùng cho dashboard thật.
+-- Conceptual SQL: each step counts distinct subjects in the same period;
+-- must filter eligible users, enforce event sequence,
+-- and apply time windows before using on a live dashboard.
 SELECT event_name,
        COUNT(DISTINCT analytics_subject_id) AS distinct_subjects
 FROM product_events
@@ -346,243 +346,243 @@ WHERE event_date BETWEEN DATE '2026-11-01' AND DATE '2026-11-07'
 GROUP BY event_name;
 ~~~
 
-**Giới hạn quan trọng:** Truy vấn này chỉ đếm riêng từng event; **chưa phải funnel theo thứ tự và cùng cohort**. Một dashboard thực phải nối đúng session/đối tượng được phép phân tích, loại trùng, kiểm tra thứ tự và thời gian. Không nên mang ba số độc lập này chia cho nhau rồi coi chắc là tỷ lệ chuyển đổi nếu các nhóm không lồng nhau.
+**Important limitation:** This query only counts each event separately; it is **not an ordered same-cohort funnel**. A real dashboard must join authorized sessions/subjects, deduplicate, enforce step order, and check time windows. Never divide three independent counts by each other and treat them as guaranteed conversion rates unless sets are properly nested.
 
-## 12. Cohort và segmentation: người dùng nào gặp vấn đề?
+## 12. Cohorts and Segmentation: Which Users Face Friction?
 
-Một tỷ lệ tổng có thể che khác biệt rất lớn giữa các nhóm người dùng. **Segmentation** chia dữ liệu theo đặc điểm có ý nghĩa; **cohort** thường là tập người dùng được xác định bởi một sự kiện hoặc thời điểm chung để theo dõi về sau.
+An overall rate can hide stark differences between groups. **Segmentation** slices data by meaningful attributes; a **cohort** typically groups users defined by a shared event or start time to track afterward.
 
-### Ví dụ phân tích theo thiết bị
+### Example breakdown by device
 
-Giả sử cùng một funnel và cùng một tuần:
+Suppose for the same funnel and week:
 
-| Thiết bị | Thấy nút | Nhấn | Mở thành công | CTR | Thành công sau nhấn |
+| Device | Saw button | Clicked | Opened successfully | CTR | Success after click |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | Mobile | 650 | 130 | 91 | 20% | 70% |
-| Desktop | 350 | 130 | 117 | 37,1% | 90% |
-| **Tổng** | **1.000** | **260** | **208** | **26%** | **80%** |
+| Desktop | 350 | 130 | 117 | 37.1% | 90% |
+| **Total** | **1,000** | **260** | **208** | **26%** | **80%** |
 
-Đây là số liệu **giả định**. Tín hiệu cần điều tra:
+These are **hypothetical numbers**. Signals to investigate:
 
-- Người dùng mobile ít nhấn hơn; có thể nút khó thấy, nhu cầu khác, hoặc cách ghi exposure sai.
-- Trong nhóm đã nhấn, mobile mở bài thành công ít hơn; có thể do mạng, phiên đăng nhập, lỗi hiển thị hoặc khác biệt kiểu nội dung.
-- Desktop có thể gồm nhóm học viên với lịch học hoặc thiết bị khác; **không thể tự quy mọi khác biệt cho giao diện**.
+- Mobile users click less; maybe the button is hard to spot, needs differ, or exposure firing is wrong.
+- Among clickers, mobile opens lessons less reliably; maybe network issues, login sessions, rendering bugs, or content-type differences.
+- Desktop may contain learners with different schedules or setups; **do not automatically blame everything on UI**.
 
-### Cohort theo thời điểm lần đầu dùng
+### Cohort by first-use time
 
-Ví dụ, nhóm học viên **lần đầu mở bài từ nút “Tiếp tục học” trong tuần 1** được theo dõi liệu họ có quay lại học trong các ngày sau hay không. Để so sánh cần:
+For example, learners who **first opened a lesson via "Resume learning" in week 1** are tracked for whether they return to study in subsequent days. To compare fairly:
 
-1. Định nghĩa rõ “quay lại” là sự kiện nào: đăng nhập, mở bài hay học có ý nghĩa.
-2. Dùng cùng **cửa sổ theo dõi** cho các cohort đã đủ thời gian quan sát.
-3. Phân biệt người mới và người đã học lâu năm.
-4. Xem có thay đổi chiến dịch, nội dung hoặc lịch học cùng thời kỳ không.
-5. Không nhầm **retention** với số lượt click ngay sau khi phát hành.
+1. Define clearly what "return" event means: login, lesson open, or meaningful study.
+2. Use equal **observation windows** for cohorts old enough to observe.
+3. Separate newcomers from long-term learners.
+4. Check for concurrent campaigns, content updates, or schedule shifts.
+5. Do not confuse **retention** with immediate post-release clicks.
 
-### Tránh phân khúc quá vụn
+### Avoid hyper-fragmented segmentation
 
-Nếu cắt theo thiết bị, vùng, khóa học, phiên bản, loại tài khoản, tuần đăng ký và nguồn tiếp cận cùng lúc, một ô có thể chỉ còn vài người. Tỷ lệ nhìn rất khác nhưng **dao động mạnh và có nguy cơ tái nhận diện**. Hãy giới hạn phân khúc theo câu hỏi, mức mẫu phù hợp và chính sách riêng tư.
+Slicing simultaneously by device, region, course, version, account tier, signup week, and acquisition source can leave only a few users per cell. Percentages look dramatic yet **fluctuate wildly and risk re-identification**. Limit segments by question, sample adequacy, and privacy policy.
 
-## 13. Khi định tính và định lượng cùng chỉ về một vấn đề
+## 13. When Qualitative and Quantitative Point to the Same Problem
 
-**Tam giác hóa bằng chứng (triangulation)** là đối chiếu các nguồn độc lập tương đối để hiểu một hiện tượng tốt hơn, không phải lấy trung bình ý kiến với phần trăm.
+**Triangulation** cross-checks relatively independent sources to understand a phenomenon better—not averaging opinions with percentages.
 
-### Ví dụ tín hiệu đồng thuận
+### Example of converging signals
 
-- **Phỏng vấn/quan sát:** Nhiều học viên thử trên mobile không nhìn thấy nút.
-- **Dữ liệu sử dụng:** CTR mobile thấp hơn desktop khi đã kiểm tra cùng định nghĩa exposure.
-- **Kiểm tra kỹ thuật:** Trên một số chiều cao màn hình, nút nằm dưới vùng nội dung phải cuộn.
+- **Interviews / observation:** Many mobile trial learners missed the button.
+- **Usage data:** Mobile CTR is lower than desktop under verified identical exposure definitions.
+- **Technical inspection:** On certain viewport heights, the button sits below the fold requiring scrolling.
 
-Ba nguồn **phù hợp với giả thuyết** rằng khả năng tìm thấy trên mobile có vấn đề. Đội có thể thử thiết kế entry point dễ thấy hơn và theo dõi cả khả năng hoàn thành tác vụ lẫn lỗi/khả năng tiếp cận.
+Three sources **align with the hypothesis** that mobile discoverability has an issue. The team can test a more visible entry point while tracking task completion, errors, and accessibility.
 
-### Ma trận tổng hợp
+### Synthesis matrix
 
-| Chủ đề từ định tính | Tín hiệu định lượng | Kiểm tra kỹ thuật/bối cảnh | Quyết định tiếp theo |
+| Qualitative theme | Quantitative signal | Technical / context check | Next decision |
 | --- | --- | --- | --- |
-| “Khó thấy nút” | CTR mobile thấp trong cohort phù hợp | Vị trí trên màn hình, exposure trigger có đúng | Usability test bố cục khác và đo funnel |
-| “Bấm nhưng không vào bài” | Drop-off sau click cao hơn trên mobile | Lỗi API, session, mạng yếu, event mất | Tái hiện lỗi, thêm test và telemetry theo chính sách |
-| “Tôi không chắc đã lưu tiến độ” | Nhiều thao tác thử lại, tỷ lệ báo lỗi thấp | Quy tắc lưu, feedback trạng thái, request retry | Làm rõ trạng thái lưu, test hành vi và thử thông điệp |
-| “Tôi rất thích mở nhanh” | Time-to-resume giảm trong nhóm sử dụng | Nhóm có thể đã quen UI từ trước | Xem retention và thu phản hồi thêm ở nhóm mới |
+| "Hard to see button" | Low mobile CTR in matching cohort | Screen placement, accuracy of exposure trigger | Usability test alternate layout and measure funnel |
+| "Clicked but didn't enter lesson" | Higher post-click drop-off on mobile | API errors, sessions, weak networks, dropped events | Reproduce bug, add tests and policy-compliant telemetry |
+| "Unsure if progress saved" | Many retry actions, low logged error rate | Save rules, status feedback, request retries | Clarify save status, test behavior, pilot copy |
+| "Love the quick open" | Time-to-resume drops among users | Group may already know UI well | Check retention and gather feedback from new users |
 
-Ma trận giúp đội tách **điều đã quan sát** khỏi **nguyên nhân còn cần xác minh**.
+The matrix separates **what was observed** from **causes still needing verification**.
 
-## 14. Khi các nguồn mâu thuẫn nhau: đừng chọn nguồn mình thích
+## 14. When Sources Conflict: Do Not Pick Your Favorite Source
 
-Hai nguồn có thể không cùng kết luận. Mâu thuẫn là thông tin hữu ích để kiểm tra **phạm vi, mẫu, phép đo và giả định**.
+Two sources can disagree. Conflicts are valuable cues to examine **scope, sampling, measurement, and assumptions**.
 
-### Trường hợp A: phỏng vấn tích cực, funnel thấp
+### Case A: positive interviews, low funnel
 
-Người dùng trong buổi usability test khen chức năng dễ dùng; nhưng chỉ 15% người đủ điều kiện nhấn ngoài sản phẩm thật.
+Participants in usability tests praise the feature as easy to use, yet only 15% of eligible users click it in live production.
 
-Các khả năng:
+Possibilities:
 
-- Mẫu phỏng vấn gồm người học có động lực cao.
-- Người dùng ngoài thực tế không nhìn thấy nút.
-- Nhiều người không cần tiếp tục ngay trong phiên đó.
-- Event exposure hoặc click bị ghi sai.
-- Buổi phỏng vấn có hướng dẫn khiến người dùng biết nơi cần nhấn.
+- Interview sample consisted of highly motivated learners.
+- Real users never noticed the button.
+- Many did not need to resume right in that session.
+- Exposure or click events were mislogged.
+- Guided interviews hinted where to click.
 
-**Hành động:** Kiểm tra event/eligibility, tuyển người không sử dụng, quan sát tác vụ không hướng dẫn và phân tích theo bối cảnh.
+**Action:** Audit events/eligibility, recruit non-users, observe unguided tasks, and analyze by context.
 
-### Trường hợp B: chỉ số tăng, phản hồi tiêu cực
+### Case B: metrics rise, negative feedback
 
-Click tăng nhưng có thêm ticket “mở sai bài”.
+Clicks rise alongside new tickets saying "opened the wrong lesson."
 
-Các khả năng:
+Possibilities:
 
-- Nhiều lần click do retry hoặc bối rối.
-- Chỉ số tăng nhờ nhóm người dùng mới, trong khi một nhóm bị lỗi.
-- Có regression về quyền hoặc dữ liệu.
-- Bộ phận hỗ trợ phân loại phản hồi kỹ hơn nên số ticket tăng.
+- Repeated clicks from retries or confusion.
+- Overall metric rose due to new users while one segment hit errors.
+- Permissions or data regression occurred.
+- Support tagged tickets more thoroughly, raising counts.
 
-**Hành động:** Kiểm tra guardrail chất lượng ngay, xác minh dữ liệu, phân tích theo cohort và tái hiện kịch bản. **Không dùng thành công KPI để bỏ qua lỗi an toàn**.
+**Action:** Check quality guardrails immediately, verify data, segment by cohort, and reproduce the scenario. **Never use KPI gains to excuse safety bugs.**
 
-### Trường hợp C: số lỗi được ghi nhận tăng sau release
+### Case C: logged error counts rise after release
 
-Khi bổ sung giám sát, số lỗi trong báo cáo tăng. Điều đó có thể do **phát hiện tốt hơn**, không đủ để khẳng định sản phẩm xấu đi. Cần xem mức nghiêm trọng, tỷ lệ người dùng ảnh hưởng, điều kiện đo và dữ liệu trước/sau.
+After adding monitoring, reported errors rise. That may reflect **better detection**, not necessarily worse software. Inspect severity, affected user share, measurement conditions, and before/after context.
 
-### Những câu hỏi kiểm tra mâu thuẫn
+### Questions to investigate contradictions
 
-1. Hai nguồn đang nói về **cùng nhóm người dùng và cùng hành trình** không?
-2. Thời gian thu thập có trùng hay có release/chiến dịch ở giữa?
-3. Định nghĩa success, lỗi và exposure có nhất quán không?
-4. Ai bị loại khỏi dữ liệu do consent, tracking blocker hoặc thiết bị?
-5. Có nhóm nhỏ bị tác động nghiêm trọng bị trung bình tổng che lấp không?
-6. Có bằng chứng kỹ thuật nào đủ mạnh để khẳng định hoặc bác bỏ một giả thuyết?
+1. Are both sources referring to the **same user group and journey**?
+2. Do collection timeframes match, or did releases/campaigns happen in between?
+3. Are success, error, and exposure definitions consistent?
+4. Who is excluded by consent, tracking blockers, or devices?
+5. Is a severely impacted subgroup masked by overall averages?
+6. Is there strong technical evidence confirming or refuting a hypothesis?
 
-## 15. Tránh nhầm tương quan với nguyên nhân
+## 15. Avoid Confusing Correlation With Causation
 
-Sau khi phát hành nút “Tiếp tục học”, tỷ lệ học viên quay lại học tăng. Ta **chưa thể tự kết luận** nút mới gây ra sự tăng đó.
+After releasing "Resume learning," learner return rates rise. We **cannot immediately conclude** the new button caused the increase.
 
-Cùng lúc có thể đã xảy ra:
+At the same time:
 
-- Học kỳ mới bắt đầu hoặc có lịch kiểm tra sắp đến.
-- Nhóm marketing gửi chiến dịch nhắc học.
-- Nội dung khóa học được đổi hoặc có bài mới hấp dẫn hơn.
-- Số người dùng mới tăng, làm thay đổi cấu trúc cohort.
-- Tính năng khác được phát hành cùng thời điểm.
-- Tracking và định nghĩa “quay lại” vừa thay đổi.
+- A new semester started or exams approached.
+- Marketing sent study-reminder campaigns.
+- Course content changed or more engaging lessons launched.
+- New user signups surged, shifting cohort composition.
+- Another feature released concurrently.
+- Tracking or the "return" definition changed.
 
-### Ba cấp độ phát biểu
+### Three statement levels
 
-| Cấp độ | Phát biểu phù hợp | Điều không được khẳng định |
+| Level | Appropriate phrasing | What must not be claimed |
 | --- | --- | --- |
-| **Mô tả** | “Tỷ lệ quay lại trong nhóm được quan sát tăng sau release.” | Không khẳng định do tính năng gây ra |
-| **Giả thuyết** | “Nút mới có thể giúp giảm thao tác và góp phần tăng quay lại.” | Không trình bày như nguyên nhân đã chứng minh |
-| **Bằng chứng nhân quả mạnh hơn** | “Trong thí nghiệm phân nhóm hợp lệ, phiên bản mới tạo chênh lệch ở metric đã định nghĩa.” | Không mở rộng ngoài đối tượng, thời gian hoặc điều kiện thí nghiệm |
+| **Descriptive** | "Return rate in the observed group increased post-release." | Do not claim the feature caused it |
+| **Hypothesis** | "The new button may reduce friction and contribute to higher returns." | Do not present as proven causality |
+| **Stronger causal evidence** | "In a valid split experiment, the new variant produced a difference on the defined metric." | Do not extrapolate beyond tested audience, timeframe, or conditions |
 
-Ngay cả thí nghiệm cũng có giới hạn về cỡ mẫu, thực thi, thời gian, quyền riêng tư và ảnh hưởng giữa các nhóm. **Phương pháp càng rõ thì kết luận càng có giới hạn đáng tin**.
+Even experiments have limits on sample size, execution, duration, privacy, and spillover between groups. **The clearer the method, the more trustworthy its conclusion boundaries.**
 
-### Hiệu ứng trộn nhóm
+### Group-mix effects
 
-Một chỉ số tổng có thể tăng do tỷ trọng nhóm mobile/desktop thay đổi trong khi tỷ lệ từng nhóm không cải thiện. Đây là dạng rủi ro thường được nhắc khi nói về **hiệu ứng Simpson**. Vì vậy cần xem cohort và tỷ trọng trước khi kết luận về nguyên nhân.
+An aggregate metric can rise simply because mobile/desktop proportions shifted while neither group improved individually. This risk is often discussed under **Simpson's paradox**. Always check cohorts and mix ratios before concluding causality.
 
-## 16. Chuyển bằng chứng thành giả thuyết và quyết định
+## 16. Turning Evidence Into Hypotheses and Decisions
 
-Thu thập dữ liệu không phải đích cuối. Giá trị nằm ở việc đội quyết định **nên học thêm, sửa lỗi, thay đổi sản phẩm hay tiếp tục đầu tư**.
+Collecting data is not the end goal. Value comes from deciding **whether to learn more, fix defects, adapt the product, or keep investing**.
 
-### Mẫu giả thuyết có thể kiểm chứng
+### Testable hypothesis template
 
-> **Vì** [quan sát định tính có ngữ cảnh] và [tín hiệu sử dụng đáng tin] gợi ý [vấn đề], **chúng ta tin rằng** [thay đổi cụ thể] có thể giúp [nhóm người dùng] đạt [kết quả]. **Chúng ta sẽ kiểm tra bằng** [tác vụ, metric, cohort, thời gian], **đồng thời bảo vệ** [guardrail chất lượng và quyền riêng tư].
+> **Because** [contextual qualitative observation] and [reliable usage signal] suggest [problem], **we believe** [specific change] can help [user group] achieve [outcome]. **We will verify via** [tasks, metrics, cohorts, timeframe], **while protecting** [quality and privacy guardrails].
 
-**Ví dụ:**
+**Example:**
 
-> “Vì người dùng mobile trong quan sát khó tìm entry point và CTR mobile thấp hơn trong cùng kỳ đo, chúng ta giả thuyết đưa nút ‘Tiếp tục học’ lên vị trí dễ thấy sẽ tăng tỷ lệ hoàn thành luồng trên mobile. Chúng ta sẽ thử với nhóm phù hợp, đo tỷ lệ mở bài đúng và thời gian thực hiện, đồng thời không tăng lỗi phân quyền, crash hoặc cản trở khả năng tiếp cận.”
+> "Because mobile learners in observations struggled to locate the entry point and mobile CTR was lower in the same period, we hypothesize moving the 'Resume learning' button to a clearer spot will raise mobile flow completion. We will test with an appropriate cohort, measuring right-lesson open rate and completion time without increasing permission errors, crashes, or accessibility barriers."
 
-### Ưu tiên theo giá trị và rủi ro
+### Prioritizing by value and risk
 
-| Phát hiện | Việc nên cân nhắc | Lý do |
+| Finding | Action to consider | Reason |
 | --- | --- | --- |
-| Bị lộ hoặc đọc sai dữ liệu tài khoản | **Xử lý an toàn ngay theo mức nghiêm trọng** | Không chờ đủ mẫu phỏng vấn hay thí nghiệm tăng CTR |
-| Nhiều người không nhìn thấy nút | Thử cải thiện khả năng tìm thấy | Có vấn đề trải nghiệm và tín hiệu funnel gợi ý |
-| Một người đề nghị một hệ thống gợi ý AI phức tạp | Tìm hiểu nhu cầu thực trước khi xây | Ý tưởng đơn lẻ chưa chứng minh giá trị |
-| Sau click có drop-off cao nhưng không có error telemetry | Sửa phép đo và tái hiện hành trình | Thiếu dữ liệu để chọn đúng can thiệp |
-| Thời gian tìm bài giảm, không tăng lỗi | Tiếp tục quan sát và cân nhắc mở rộng | Tín hiệu hứa hẹn, cần xem cohort và outcome dài hơn |
+| Account data leaked or misread | **Immediate safety response per severity** | Do not wait for full interview samples or CTR experiments |
+| Many users miss the button | Pilot improved discoverability | Experience friction and funnel signals align |
+| One person proposes a complex AI recommender | Research real need before building | Single idea does not prove value |
+| High post-click drop-off with zero error telemetry | Fix measurement and reproduce journey | Lack data to choose the right fix |
+| Finding time drops without increasing errors | Continue monitoring and consider expansion | Promising signal; check cohorts and longer outcomes |
 
-Không có công thức chấm điểm ưu tiên nào thay được **đánh giá rủi ro, nghĩa vụ và mục tiêu sản phẩm**.
+No prioritization scoring formula replaces **risk judgment, obligations, and product goals**.
 
-## 17. Thiết kế thí nghiệm sản phẩm có trách nhiệm
+## 17. Designing Product Experiments Responsibly
 
-Không phải mọi giả thuyết đều cần A/B test. Có thể dùng:
+Not every hypothesis needs an A/B test. Options include:
 
-- **Usability test có tác vụ:** Khi chưa biết người dùng có hiểu thiết kế hay không.
-- **Prototype thử trên nhóm nhỏ:** Khi muốn chọn cách diễn đạt hoặc bố cục trước khi phát triển đầy đủ.
-- **A/B test hoặc randomized experiment:** Khi cần đánh giá tác động giữa hai biến thể trong điều kiện có thể phân nhóm và đo đủ tin cậy.
-- **Phát hành theo giai đoạn (staged rollout):** Khi cần kiểm soát rủi ro và quan sát một Increment đã đủ chất lượng.
-- **Quan sát trước/sau có bối cảnh:** Khi không thể thử nghiệm ngẫu nhiên nhưng vẫn muốn hiểu tín hiệu; kết luận nhân quả cần khiêm tốn.
-- **Nghiên cứu sâu với người gặp lỗi:** Khi rủi ro an toàn hoặc nguyên nhân phức tạp cần tái hiện.
+- **Task-based usability testing:** When unsure if users understand the design.
+- **Small-group prototype testing:** When picking copy or layout before full build.
+- **A/B test or randomized experiment:** When estimating impact between two variants where grouping and measurement are reliable.
+- **Staged rollout:** When controlling risk and observing an Increment already meeting quality standards.
+- **Contextual before/after observation:** When randomization is infeasible yet signals are useful; keep causal claims modest.
+- **Deep debugging with affected users:** When safety risks or complex causes need reproduction.
 
-### Bảy yếu tố của một thí nghiệm
+### Seven elements of an experiment
 
-1. **Giả thuyết và đối tượng:** Ví dụ học viên mobile đủ điều kiện thấy “Tiếp tục học”.
-2. **Can thiệp duy nhất nếu khả thi:** Đổi vị trí nút, không đồng thời thay thuật toán chọn bài và tracking.
-3. **Metric chính:** Ví dụ tỷ lệ mở đúng bài từ người được exposure trong cửa sổ thống nhất.
-4. **Guardrail:** Lỗi phân quyền, mất tiến độ, latency, crash, tiếp cận, phản hồi tiêu cực.
-5. **Thiết kế phân nhóm:** Nếu dùng ngẫu nhiên, giữ assignment ổn định ở cấp đối tượng phù hợp để tránh một người thấy cả hai biến thể lẫn lộn.
-6. **Thời gian và cỡ mẫu:** Xác định kế hoạch quan sát trước, cân nhắc biến động theo lịch học và độ tin cậy thống kê.
-7. **Điểm quyết định:** Tiếp tục, quay lại, điều chỉnh, mở rộng hoặc thu thêm bằng chứng.
+1. **Hypothesis and audience:** E.g., eligible mobile learners seeing "Resume learning."
+2. **Single intervention where feasible:** Change button position without simultaneously changing recommendation logic and tracking.
+3. **Primary metric:** E.g., rate of opening the right lesson among exposed users within an agreed window.
+4. **Guardrails:** Permission errors, progress loss, latency, crashes, accessibility, negative feedback.
+5. **Grouping design:** If randomized, keep assignment sticky at the appropriate entity level so one person does not see conflicting variants.
+6. **Duration and sample size:** Plan observation upfront, considering study-schedule cycles and statistical reliability.
+7. **Decision points:** Continue, roll back, adjust, expand, or gather more evidence.
 
-### Không thực nghiệm bằng cách cố ý gây hại
+### Do not experiment by deliberately causing harm
 
-Không nên cố tình cho một nhóm người dùng **lộ dữ liệu, thiếu bảo vệ quyền hoặc mất tiến độ** chỉ để đo khả năng tăng trưởng. Các biến thể phải đáp ứng tiêu chuẩn chất lượng và nghĩa vụ bắt buộc. Việc thu thập dữ liệu cũng phải tuân thủ quyền riêng tư, consent và chính sách của tổ chức.
+Never leave one group of users with **exposed data, missing permission checks, or lost progress** just to measure growth. Every variant must meet quality standards and mandatory obligations. Data collection must also follow privacy, consent, and organizational policies.
 
-### Khi kết quả không rõ
+### When results are unclear
 
-Nếu thí nghiệm không cho bằng chứng chênh lệch đủ mạnh, không được tự diễn đạt “hai biến thể chắc chắn giống nhau”. Có thể vì hiệu quả nhỏ, mẫu thiếu, phép đo nhiễu, test thiếu thời gian hoặc giả thuyết sai. Cần nêu rõ **độ bất định và giới hạn kết luận**.
+If an experiment shows no strong difference, never say "the two variants are definitely identical." Effect size may be small, sample insufficient, measurement noisy, duration short, or hypothesis wrong. State **uncertainty and conclusion limits** clearly.
 
-## 18. Phản hồi và phát hành: phân biệt Increment, release và outcome
+## 18. Feedback and Release: Distinguish Increment, Release, and Outcome
 
-Trong Scrum, **Increment** là bước tiến cụ thể hướng tới Product Goal, bổ sung vào những Increment trước, có thể sử dụng và đáp ứng **Definition of Done**. Một Sprint có thể tạo **nhiều Increment**. Increment có thể được giao cho các bên liên quan **trước khi Sprint kết thúc**; Sprint Review không phải cổng bắt buộc cho phát hành.
+In Scrum, an **Increment** is a concrete stepping stone toward the Product Goal, additive to prior Increments, usable, and meeting the **Definition of Done**. One Sprint can produce **multiple Increments**. An Increment can be delivered to stakeholders **before the Sprint ends**; Sprint Review is not a mandatory release gate.
 
-### Bốn trạng thái không đồng nghĩa
+### Four non-synonymous states
 
-| Trạng thái | Nghĩa | Điều chưa thể suy ra |
+| State | Meaning | What cannot yet be inferred |
 | --- | --- | --- |
-| **Code đã merge** | Thay đổi nằm trong dòng code tích hợp | Chưa đủ để gọi Done hoặc đã có giá trị |
-| **Increment đạt DoD** | Phần sản phẩm sử dụng được, được kiểm chứng với chất lượng chung | Không có nghĩa tất cả người dùng đã được bật tính năng |
-| **Đã phát hành** | Người dùng mục tiêu có thể dùng theo phạm vi và chính sách release | Không tự chứng minh nhu cầu đã được giải quyết |
-| **Đạt outcome** | Có bằng chứng người dùng nhận kết quả mong muốn theo cách đo đã định nghĩa | Không chứng minh mọi giả thuyết hoặc tác động dài hạn |
+| **Code merged** | Change sits in the integrated codebase | Not enough to call Done or valuable |
+| **Increment meets DoD** | Usable product slice verified against shared quality standards | Does not mean all users have it enabled |
+| **Released** | Target users can use it per release scope and policy | Does not by itself prove the need is solved |
+| **Outcome achieved** | Evidence users receive desired results per defined measurement | Does not prove every hypothesis or long-term impact |
 
-### Chu trình phản hồi theo từng lát cắt
+### Feedback cycle per slice
 
 ~~~mermaid
 flowchart LR
-    A["User story + giả thuyết"] --> B["Increment đạt DoD"]
-    B --> C["Phát hành theo chính sách"]
-    C --> D["Theo dõi hành vi + chất lượng"]
-    D --> E["Phỏng vấn / quan sát / hỗ trợ"]
-    E --> F["Đối chiếu và quyết định"]
-    F --> G["Điều chỉnh Product Backlog"]
+    A["User story + hypothesis"] --> B["Increment meets DoD"]
+    B --> C["Release per policy"]
+    C --> D["Monitor behavior + quality"]
+    D --> E["Interviews / observation / support"]
+    E --> F["Cross-check & decide"]
+    F --> G["Adapt Product Backlog"]
     G --> A
 ~~~
 
-**Không cần chờ tới cuối Sprint mới thu phản hồi.** Nhưng cũng không thể lấy lý do “phát hành sớm để học” để bỏ qua kiểm tra an toàn hoặc điều kiện DoD.
+**You do not need to wait until the end of the Sprint to gather feedback.** Yet "releasing early to learn" never justifies bypassing safety checks or DoD conditions.
 
-### Trước khi mở rộng release
+### Before expanding a release
 
-Đội cần biết:
+The team must know:
 
-- Feature đã hoạt động đúng và đạt DoD chưa?
-- Event cần theo dõi có được kiểm chứng, tuân thủ quyền riêng tư và không làm lộ dữ liệu?
-- Có tiêu chí dừng, giám sát và cách khôi phục khi gặp lỗi?
-- Cách nhận phản hồi người dùng đã rõ và tránh gây gián đoạn không cần thiết?
-- Những mục tiêu và guardrail nào cần được xem trước khi tăng phạm vi?
+- Does the feature work properly and meet DoD?
+- Are tracked events verified, privacy-compliant, and free of data leaks?
+- Are stop criteria, monitoring, and recovery plans ready for failures?
+- Are user feedback channels clear without causing needless disruption?
+- Which goals and guardrails must be checked before expanding scope?
 
-## 19. Quyền riêng tư và đạo đức khi thu thập phản hồi
+## 19. Privacy and Ethics When Collecting Feedback
 
-**Dữ liệu sử dụng và phỏng vấn thường liên quan con người**, nên yêu cầu tối thiểu là minh bạch mục đích, thu thập vừa đủ và bảo vệ quyền của người tham gia.
+**Usage data and interviews involve human beings**, so minimal requirements include purpose transparency, proportional collection, and protecting participant rights.
 
-### Những nguyên tắc cần áp dụng theo chính sách và pháp luật liên quan
+### Principles under applicable policies and laws
 
-1. **Mục đích rõ:** Thu dữ liệu nào để trả lời câu hỏi sản phẩm nào?
-2. **Tối thiểu hóa:** Không ghi tên học viên, email, nội dung bài, token hoặc dữ liệu nhạy cảm khi không cần.
-3. **Cơ sở xử lý/consent phù hợp:** Tôn trọng lựa chọn người dùng và nghĩa vụ đã áp dụng; không vượt cơ chế kiểm soát.
-4. **Hạn chế truy cập:** Người phân tích chỉ cần xem dữ liệu được cho phép, ưu tiên dữ liệu tổng hợp hoặc giả danh đúng mục đích.
-5. **Giới hạn lưu giữ:** Có chính sách giữ, xóa, xuất hoặc rút lại dữ liệu theo nghĩa vụ áp dụng.
-6. **Đảm bảo dữ liệu đúng mục đích:** Không sử dụng event học tập để giám sát người học hoặc nhân viên ngoài phạm vi đã công bố.
-7. **Tôn trọng trong nghiên cứu:** Không ép người tham gia, bảo vệ danh tính và tránh đưa trích dẫn có thể nhận diện vào báo cáo mở.
-8. **Nhận diện rủi ro nhóm nhỏ:** Phân khúc quá chi tiết có thể khiến một học viên bị nhận ra dù đã bỏ tên.
+1. **Clear purpose:** Which data answers which product question?
+2. **Minimization:** Avoid logging learner names, emails, lesson content, tokens, or sensitive data needlessly.
+3. **Proper processing basis / consent:** Respect user choices and applicable obligations; never bypass controls.
+4. **Access restriction:** Analysts view only authorized data, preferring aggregated or properly pseudonymized datasets.
+5. **Retention limits:** Maintain policies to retain, delete, export, or withdraw data per obligations.
+6. **Purpose limitation:** Never use learning telemetry to surveil learners or staff outside disclosed scope.
+7. **Respect in research:** Never coerce participants; protect identities and strip identifying quotes from open reports.
+8. **Small-cell risk awareness:** Overly granular segments can identify a learner even without names.
 
-### Một event payload minh họa theo hướng tối thiểu
+### Illustrative minimal event payload
 
 ~~~json
 {
@@ -595,363 +595,363 @@ flowchart LR
 }
 ~~~
 
-Đây là **minh họa cấu trúc**, không phải hướng dẫn thu thập mọi trường trong mọi tình huống. Một ID giả danh vẫn **có thể là dữ liệu cá nhân** nếu liên kết ngược hoặc theo dõi được; phải bảo vệ và chỉ thu khi có căn cứ. Không bao giờ biến ví dụ này thành quy định cho phép bỏ qua consent hoặc cơ chế bảo mật.
+This is a **structural illustration**, not a rule to collect every field in every case. A pseudonymous ID **can still be personal data** if linkable or trackable; protect it and collect only with valid basis. Never turn this example into permission to bypass consent or security controls.
 
-### Điều gì cần tránh trong phỏng vấn?
+### What to avoid in interviews?
 
-- Chụp hoặc chia sẻ màn hình có thông tin học viên thật mà không có quyền và biện pháp bảo vệ phù hợp.
-- Ghi lại chi tiết nhạy cảm không phục vụ câu hỏi nghiên cứu.
-- Đưa một lời phàn nàn có khả năng nhận diện vào slide gửi rộng rãi.
-- Gộp dữ liệu nghiên cứu với mục đích kỷ luật hoặc đánh giá cá nhân không được công bố.
+- Capturing or sharing screens with real learner info without authorization and proper safeguards.
+- Recording sensitive details unrelated to research questions.
+- Putting an identifiable complaint onto broadly shared slides.
+- Mixing research data with undisclosed disciplinary or individual performance reviews.
 
-## 20. Phân biệt dữ liệu sản phẩm với tín hiệu chất lượng và dòng công việc
+## 20. Distinguishing Product Data From Quality and Workflow Signals
 
-Trong Agile, Kanban và XP, đội có thể dùng nhiều dữ liệu để cải tiến, nhưng cần biết **mỗi loại đo điều gì**.
+In Agile, Kanban, and XP, teams use many data types to improve, yet must know **what each measures**.
 
-| Dữ liệu | Giúp quyết định điều gì? | Không thể kết luận một mình |
+| Data | Helps decide what? | Cannot conclude alone |
 | --- | --- | --- |
-| **Product usage:** exposure, click, success, cohort | Có ai dùng và hoàn thành luồng không? | Vì sao họ dùng, hiệu quả học có tăng không |
-| **Qualitative feedback:** quan sát, phỏng vấn, hỗ trợ | Họ gặp vấn đề gì, kỳ vọng gì, điều gì gây khó? | Bao nhiêu phần trăm dân số gặp giống vậy |
-| **Flow metrics:** WIP, throughput, cycle time, work item age | Khả năng giao và chờ của đội thế nào? | Giá trị người dùng hoặc chất lượng sản phẩm |
-| **Technical quality:** test, incident, error, latency | Phần mềm có đúng, an toàn và ổn định không? | Mọi nhu cầu người dùng đã được đáp ứng |
-| **Business/outcome:** quay lại học, duy trì sử dụng, hoàn thành tác vụ | Kết quả dài hơn đang diễn biến ra sao? | Một thay đổi đơn lẻ là nguyên nhân nếu không có kiểm chứng |
+| **Product usage:** exposure, clicks, success, cohorts | Is anyone using and completing the flow? | Why they use it, or whether learning improved |
+| **Qualitative feedback:** observations, interviews, support | What problems, expectations, and friction exist? | What percentage of the population shares them |
+| **Flow metrics:** WIP, throughput, cycle time, work item age | How are delivery speed and queues performing? | User value or product quality |
+| **Technical quality:** tests, incidents, errors, latency | Is software accurate, safe, and stable? | Whether all user needs are met |
+| **Business / outcomes:** study return, retention, task completion | How are longer-term results trending? | That a single change caused it without verification |
 
-Ví dụ, giảm **cycle time** có thể giúp đội kiểm tra giả thuyết sớm hơn. Nhưng chu kỳ giao nhanh không chứng minh **CTR hoặc task success** sẽ tăng, cũng không cho phép cắt bớt kiểm thử.
+For example, reducing **cycle time** helps teams test hypotheses sooner. Yet a fast delivery cycle does not prove **CTR or task success** will rise, nor excuse cutting testing.
 
-### Dữ liệu phải trở thành quyết định, không thành giám sát cá nhân
+### Data must inform decisions, not individual surveillance
 
-Một dashboard xếp hạng số PR hoặc số interview từng thành viên có thể khiến mọi người tối ưu số lượng thay vì học hỏi. Hãy đo **hệ thống tạo giá trị** và dùng kết quả để làm rõ trở ngại, không tìm người để đổ lỗi.
+A dashboard ranking PR counts or interviews per team member drives people to optimize counts instead of learning. Measure the **value-creation system** and use results to remove impediments, not to blame people.
 
-## 21. Tình huống hoàn chỉnh: hai vòng phát hành “Tiếp tục học”
+## 21. Complete Scenario: Two Release Cycles of "Resume Learning"
 
-### 21.1. Bối cảnh ban đầu
+### 21.1. Initial context
 
-Một Scrum Team có Product Goal:
+A Scrum Team has the Product Goal:
 
-> “Học viên học liên tục giữa các thiết bị mà không mất tiến độ đã được xác nhận.”
+> "Learners study continuously across devices without losing confirmed progress."
 
-Đội hoàn thành Increment đầu tiên cho chức năng **mở lại bài gần nhất**; các kiểm thử phân quyền và tiêu chuẩn DoD liên quan đã được xác nhận trong phạm vi release. Product Owner muốn biết **người dùng có tìm thấy và tin tưởng chức năng không** trước khi mở rộng khả năng đồng bộ video.
+The team completes the first Increment to **reopen the most recent lesson**; relevant permission checks and DoD standards are verified for release scope. The Product Owner wants to know **whether users find and trust the feature** before expanding to video sync.
 
-### 21.2. Kế hoạch học hỏi
+### 21.2. Learning plan
 
-| Câu hỏi | Bằng chứng định tính | Bằng chứng định lượng | Guardrail |
+| Question | Qualitative evidence | Quantitative evidence | Guardrails |
 | --- | --- | --- | --- |
-| Học viên có thấy nút không? | Quan sát tác vụ không hướng dẫn trên mobile/desktop | Exposure, CTR theo thiết bị và nhóm đủ điều kiện | Nút không cản thao tác khác, khả năng tiếp cận |
-| Nhấn có mở được bài đúng không? | Quan sát lỗi, phỏng vấn người thất bại | Success after click, error rate, thời gian đến bài | Quyền truy cập và dữ liệu đúng tài khoản |
-| Người dùng có hiểu trạng thái lưu? | Hỏi kỳ vọng, quan sát thử lại khi mạng lỗi | Tỷ lệ thao tác lặp, lỗi lưu, trạng thái chưa xác nhận | Không thông báo lưu thành công giả |
-| Tính năng có giúp tiếp tục học? | Phỏng vấn sau tác vụ, nhật ký học | Cohort quay lại học và thời gian tìm bài | Không tăng sự cố, hỗ trợ hoặc crash nghiêm trọng |
+| Do learners see the button? | Unguided task observation on mobile/desktop | Exposure, CTR by device and eligible group | Button blocks no other actions; accessibility |
+| Does clicking open the right lesson? | Error observation, interviewing failed cases | Success after click, error rate, time to lesson | Correct account permissions and data |
+| Do users understand save status? | Ask expectations, observe network-error retries | Retry rate, save errors, unconfirmed state | No false save-success notifications |
+| Does the feature help resume study? | Post-task interviews, study diaries | Study-return cohorts and lesson-finding time | No spike in incidents, support, or crashes |
 
-### 21.3. Kết quả vòng 1 giả định
+### 21.3. Hypothetical Cycle 1 results
 
-Trong một tuần, funnel của **1.000 học viên đủ điều kiện đã thấy nút**:
+Over one week, the funnel of **1,000 eligible learners who saw the button**:
 
-- 260 học viên nhấn (26%).
-- 208 mở bài đúng được ghi nhận (80% trong nhóm nhấn).
-- Nhóm mobile có CTR 20%, desktop 37,1%.
-- Ở một số phiên quan sát, học viên mobile cuộn qua nút mà không nhận ra.
-- Một vài người nhấn nhiều lần do không thấy tín hiệu đang tải.
+- 260 learners clicked (26%).
+- 208 opened the right lesson (80% of clickers).
+- Mobile had 20% CTR; desktop 37.1%.
+- In observed sessions, mobile learners scrolled past the button without noticing it.
+- A few tapped multiple times due to missing loading indicators.
 
-Các số liệu là **giả định cho bài học**, chưa xác định tác động thống kê hay nguyên nhân. Đội còn cần kiểm tra:
+Numbers are **hypothetical for learning**, establishing neither statistical impact nor causation. The team still needs to check:
 
-1. Event exposure có thật sự phát khi nút nhìn thấy hay chỉ khi component render?
-2. Có mất event success trên mạng yếu hoặc client cũ không?
-3. Hai nhóm thiết bị có cùng loại học viên và mức nhu cầu tương tự không?
-4. Có lỗi API/latency riêng ở mobile không?
-5. Buổi quan sát có đang tuyển quá nhiều người mới không?
+1. Did exposure events really fire only when the button was visible, or upon component render?
+2. Were success events dropped on weak networks or old clients?
+3. Did both device groups have similar learner profiles and needs?
+4. Were there mobile-specific API/latency bugs?
+5. Did observation sessions over-recruit brand-new learners?
 
-### 21.4. Tổng hợp và quyết định
+### 21.4. Synthesis and decision
 
-Đội tạo giả thuyết:
+The team forms a hypothesis:
 
-> “Khả năng tìm thấy entry point và tín hiệu phản hồi sau click trên mobile có thể đang tạo ma sát.”
+> "Entry-point discoverability and post-click feedback signals on mobile may be creating friction."
 
-Họ **không** vội xây AI gợi ý bài vì một người đề nghị. Product Owner ưu tiên hai việc nhỏ:
+They do **not** rush to build an AI lesson recommender because one person suggested it. The Product Owner prioritizes two small items:
 
-- Thử một vị trí nút rõ hơn với cùng hành vi nghiệp vụ, kiểm tra accessibility.
-- Bổ sung trạng thái tải dễ hiểu, đảm bảo không phát sinh click/ghi dữ liệu trùng nguy hiểm.
+- Test a clearer button placement with the same business logic, verifying accessibility.
+- Add clear loading feedback, ensuring no dangerous duplicate clicks/writes occur.
 
-Developers đảm bảo mỗi thay đổi đạt DoD; đội sử dụng test, CI và điều kiện release phù hợp.
+Developers ensure each change meets DoD; the team applies tests, CI, and appropriate release conditions.
 
-### 21.5. Vòng 2 giả định
+### 21.5. Hypothetical Cycle 2
 
-Sau bản cập nhật, đội thấy tỷ lệ thành công từ exposure trên mobile tăng ở giai đoạn được quan sát. Tuy nhiên, cùng kỳ hệ thống cũng sửa lỗi tracking và chiến dịch nhắc học bắt đầu.
+After the update, mobile exposure-to-success rises during the observed period. However, in the same period the system also fixed a tracking bug and launched a study-reminder campaign.
 
-**Kết luận có trách nhiệm:**
+**Responsible conclusion:**
 
-> “Có tín hiệu tích cực về việc người dùng mobile hoàn thành hành trình, và quan sát tác vụ mới cho thấy họ dễ tìm nút hơn. Vì instrumentation cùng thời kỳ có thay đổi, chúng ta chưa gán toàn bộ chênh lệch chỉ số cho vị trí nút. Cần tiếp tục kiểm chứng trên cohort và cửa sổ đo nhất quán, đồng thời theo dõi lỗi phân quyền và tiến độ.”
+> "There are positive signals for mobile users completing the journey, and new task observations show they find the button more easily. Because instrumentation changed during the same period, we cannot attribute the entire metric shift to button placement. We will keep verifying across consistent cohorts and windows while monitoring permission and progress errors."
 
-### 21.6. Học hỏi từ một phản hồi trái chiều
+### 21.6. Learning from a dissenting piece of feedback
 
-Một học viên cho biết: “Nút tốt nhưng mở sai vị trí video.” Đây có thể là **nhu cầu đồng bộ vị trí** khác với mở đúng bài. Đội:
+One learner notes: "Great button, but it opens the wrong video timestamp." This may be a **timestamp-sync need** distinct from opening the right lesson. The team:
 
-1. Ghi lại ngữ cảnh và tần suất sử dụng video trong mẫu.
-2. Xem sự kiện và hành vi liên quan loại nội dung, theo phạm vi được phép.
-3. Làm rõ cách định nghĩa “tiếp tục” với Product Owner và người học.
-4. Thử một lát cắt video có phạm vi rõ nếu bằng chứng và giá trị ủng hộ.
-5. Không tự gọi chức năng ban đầu thất bại toàn bộ nếu nó đã đạt đúng phạm vi đã cam kết.
+1. Logs context and video-usage frequency in the sample.
+2. Checks events and behavior by content type within authorized scope.
+3. Clarifies the definition of "resume" with the Product Owner and learners.
+4. Tests a well-scoped video slice if evidence and value support it.
+5. Does not label the initial feature a total failure when it met its committed scope.
 
-Phản hồi mới là **đầu vào cho Product Backlog**, không tự động thành nhiệm vụ chen vào Sprint đang có.
+New feedback is **input to the Product Backlog**, not automatically an interruption injected into the active Sprint.
 
-## 22. Đưa bằng chứng vào các vòng phản hồi Agile
+## 22. Bringing Evidence Into Agile Feedback Loops
 
 ### Sprint Review
 
-Sprint Review là cơ hội Scrum Team và các bên liên quan **kiểm tra kết quả Sprint và điều chỉnh hướng tiếp theo**. Một phiên Review hữu ích có thể trình bày:
+Sprint Review is the Scrum Team and stakeholders' opportunity to **inspect Sprint outcomes and adapt next direction**. A useful Review can present:
 
-1. **Sprint Goal**, Increment đã đạt DoD và giới hạn những gì được giao.
-2. Tình trạng release: đã phát hành cho ai, chưa phát hành gì và vì sao.
-3. **Dữ liệu sử dụng** với đúng mẫu số, kỳ đo, phân khúc và hạn chế tracking.
-4. **Phản hồi định tính** có ngữ cảnh, cả ý kiến trái chiều hoặc vấn đề nghiêm trọng.
-5. Những rủi ro chất lượng và bất định còn lại.
-6. Các lựa chọn Product Backlog cần được ưu tiên hoặc kiểm chứng tiếp.
+1. **Sprint Goal**, Increments meeting DoD, and scope boundaries delivered.
+2. Release state: released to whom, what remains unreleased, and why.
+3. **Usage data** with exact denominators, timeframes, segments, and tracking caveats.
+4. Contextual **qualitative feedback**, including dissenting views or critical issues.
+5. Remaining quality risks and uncertainties.
+6. Product Backlog options to prioritize or validate next.
 
-Review không chỉ là buổi báo cáo KPI hoặc phê duyệt demo. **Product Backlog có thể được điều chỉnh dựa trên điều học được**.
+Review is not just KPI reporting or demo sign-off. **The Product Backlog may be adapted based on what was learned.**
 
-### Refinement và Sprint Planning
+### Refinement and Sprint Planning
 
-- Dữ liệu được dùng để làm rõ **vấn đề**, không chỉ liệt kê tính năng được yêu cầu.
-- Phản hồi định tính cung cấp **ví dụ, trường hợp biên và tiêu chí chấp nhận**.
-- Developers xem năng lực, phụ thuộc, DoD và rủi ro instrumentation.
-- Scrum Team xác định **một Sprint Goal có giá trị** và chọn các hạng mục có thể tạo Increment dùng được.
+- Data clarifies **problems**, not just lists of requested features.
+- Qualitative feedback supplies **examples, edge cases, and acceptance criteria**.
+- Developers assess capacity, dependencies, DoD, and instrumentation risks.
+- The Scrum Team defines a **valuable Sprint Goal** and selects items that can yield usable Increments.
 
 ### Sprint Retrospective
 
-Nếu đội thu nhiều dữ liệu nhưng quyết định chậm hoặc không tin tưởng dashboard, Retrospective có thể xem:
+If the team collects lots of data yet decides slowly or distrusts dashboards, the Retrospective can examine:
 
-- Event thiếu nghĩa hoặc tracking sai từ khi nào?
-- Phản hồi người dùng có đến được đúng người quyết định không?
-- Có quá nhiều cuộc họp mà không thay đổi Product Backlog?
-- Có thể rút ngắn thời gian từ phát hiện → giả thuyết → thử nghiệm → học hỏi không?
-- Chất lượng hay quyền riêng tư có bị đánh đổi để có số liệu nhanh?
+- When did events lose clarity or tracking break?
+- Does user feedback reach the right decision-makers?
+- Are there too many meetings without changing the Product Backlog?
+- Can we shorten time from finding → hypothesis → experiment → learning?
+- Were quality or privacy traded off for fast numbers?
 
-### Kanban và luồng liên tục
+### Kanban and continuous flow
 
-Một đội quản lý yêu cầu liên tục vẫn có thể tổ chức vòng phản hồi phù hợp: bổ sung việc theo nhu cầu, theo dõi WIP và cycle time, xem dữ liệu sản phẩm, thử thay đổi nhỏ. Không cần tạo Sprint giả nếu bối cảnh vận hành không phù hợp; vẫn cần **mục tiêu, trách nhiệm và kiểm soát chất lượng**.
+A team managing requests continuously can still run suitable feedback loops: pulling work by demand, tracking WIP and cycle time, inspecting product data, and testing small changes. No need to invent fake Sprints if operational context does not fit; **goals, accountability, and quality control** remain essential.
 
-## 23. Các sai lầm phổ biến
+## 23. Common Mistakes
 
-| Sai lầm | Hệ quả | Cách cải thiện |
+| Mistake | Consequence | Improvement |
 | --- | --- | --- |
-| **Chỉ nghe người phản hồi to nhất** | Mẫu bị lệch; ưu tiên sai nhu cầu | Chủ động tuyển nhóm không gửi phản hồi và xem dữ liệu sử dụng |
-| **Chỉ xem CTR hoặc số click** | Có thể tối ưu hành vi nhấn lặp, không phải thành công | Đo task success, lỗi và outcome liên quan |
-| **Biến lời nói của 5 người thành tỷ lệ toàn dân số** | Suy rộng sai | Trình bày phạm vi nghiên cứu, dùng định tính để nêu giả thuyết |
-| **Dùng tổng số mà không có mẫu số** | Không thể đánh giá chuyển đổi | Định nghĩa eligible, exposed, click, success theo cùng cohort |
-| **Trộn người dùng, phiên và lượt thao tác** | Tỷ lệ sai hoặc so sánh không nhất quán | Chọn đơn vị phân tích và cách loại trùng rõ |
-| **Không kiểm tra event instrumentation** | Dashboard đẹp nhưng không phản ánh hành vi | Test sự kiện, schema, client/server, version và missing data |
-| **Gọi tương quan là nguyên nhân** | Đầu tư sai giải pháp | Xét confounders, cohort, thí nghiệm khi phù hợp |
-| **Bỏ qua người không dùng tính năng** | Chỉ học từ người đã thành công | Nghiên cứu non-users và drop-off theo chính sách |
-| **Phân khúc đến nhóm quá nhỏ** | Dao động mạnh và nguy cơ nhận diện lại | Hạn chế phân khúc, bảo vệ riêng tư, nêu mức mẫu |
-| **Sửa sản phẩm và event cùng lúc rồi so trực tiếp trước/sau** | Không biết phần chênh lệch đến từ đâu | Ghi release, thay đổi schema, kiểm tra baseline và phép đo |
-| **Thu thập mọi dữ liệu có thể** | Tăng rủi ro riêng tư, chi phí và nhiễu | Chỉ thu dữ liệu phục vụ quyết định có căn cứ |
-| **Phỏng vấn bằng câu hỏi dẫn dắt** | Người dùng chiều ý nhóm nghiên cứu | Dùng tác vụ thực, câu hỏi trung lập và quan sát |
-| **Bỏ qua lỗi nghiêm trọng vì KPI tăng** | Gây hại về dữ liệu và niềm tin | Guardrail chất lượng, xử lý sự cố và DoD bắt buộc |
-| **Coi Sprint Review là cổng phát hành** | Trì hoãn phản hồi không cần thiết | Giao Increment đạt DoD khi điều kiện release phù hợp |
-| **Coi release là bằng chứng đạt outcome** | Tuyên bố giá trị chưa được kiểm chứng | Theo dõi sử dụng, tác vụ và kết quả trong kỳ thích hợp |
-| **Thử A/B nhưng không xác định trước metric và nhóm** | Dễ chọn kết quả đẹp sau khi nhìn dữ liệu | Ghi kế hoạch, assignment, metric và guardrail trước |
-| **Chạy thí nghiệm dù một biến thể có rủi ro an toàn** | Có thể cố ý gây hại | Chỉ thử phương án đáp ứng điều kiện chất lượng và nghĩa vụ |
-| **Có dashboard nhưng không quyết định** | Tốn chi phí đo mà không học được gì | Gắn mỗi phân tích với câu hỏi, người quyết định và hành động |
+| **Listening only to the loudest voice** | Sample skews; wrong needs prioritized | Proactively recruit silent users and inspect usage data |
+| **Looking only at CTR or clicks** | Optimizes repeated clicking, not success | Measure task success, errors, and relevant outcomes |
+| **Turning 5 users' quotes into population rates** | Invalid extrapolation | State study scope; use qualitative to form hypotheses |
+| **Using totals without denominators** | Cannot evaluate conversion | Define eligible, exposed, click, success in same cohort |
+| **Mixing users, sessions, and attempts** | Wrong rates or inconsistent comparisons | Define analysis unit and deduplication clearly |
+| **Skipping event instrumentation checks** | Pretty dashboards failing to reflect real behavior | Test events, schemas, client/server, versions, missing data |
+| **Calling correlation causation** | Investing in wrong solutions | Account for confounders, cohorts, experiments where fit |
+| **Ignoring non-users** | Learning only from successful users | Study non-users and drop-offs per policy |
+| **Segmenting down to tiny groups** | Wild swings and re-identification risks | Limit segments, protect privacy, state sample sizes |
+| **Changing product and events together, then comparing directly** | Unclear what caused the shift | Log releases and schema changes; check baselines and measurement |
+| **Collecting every possible datum** | Raises privacy risk, cost, and noise | Collect only data serving grounded decisions |
+| **Interviewing with leading questions** | Users please researchers | Use real tasks, neutral questions, and observation |
+| **Ignoring severe bugs because KPIs rose** | Harms data integrity and trust | Quality guardrails, incident handling, mandatory DoD |
+| **Treating Sprint Review as release gate** | Unnecessarily delays feedback | Deliver Done Increments when release conditions allow |
+| **Treating release as proof of outcome** | Claims unverified value | Track usage, tasks, and outcomes over suitable periods |
+| **Running A/B without pre-defining metrics/groups** | Cherry-picking good numbers after peeking | Document plan, assignment, metrics, and guardrails upfront |
+| **Experimenting when a variant carries safety risk** | Deliberate harm possible | Test only options meeting quality standards and obligations |
+| **Having dashboards without decisions** | Measurement cost without learning | Tie each analysis to a question, decision-maker, and action |
 
-## 24. Quy trình thực hành từ phát hiện đến quyết định
+## 24. Practical Workflow From Finding to Decision
 
-Một đội có thể dùng chu trình sau mà không cần tạo thêm nhiều thủ tục:
+Teams can apply this cycle without heavy ceremony:
 
-### Bước 1 — Xác định quyết định cần hỗ trợ
+### Step 1 — Identify the decision needing support
 
-Ví dụ: “Có nên ưu tiên cải thiện vị trí nút ‘Tiếp tục học’ trên mobile hơn đồng bộ vị trí video ngay lúc này không?”
+E.g., "Should we prioritize improving the 'Resume learning' button position on mobile over video-timestamp sync right now?"
 
-### Bước 2 — Ghi điều đang biết và chưa biết
+### Step 2 — Record what is known and unknown
 
-Nêu Product Goal, giá trị mong muốn, phản hồi đã có, các sự kiện đã ghi, rủi ro và giả định. **Phân biệt quan sát với cách giải thích**.
+State Product Goal, desired value, existing feedback, recorded events, risks, and assumptions. **Separate observations from explanations.**
 
-### Bước 3 — Chọn hai nguồn bằng chứng bổ sung
+### Step 3 — Pick two complementary evidence sources
 
-Ví dụ dữ liệu funnel theo thiết bị và usability test không hướng dẫn với người dùng mobile; thêm kiểm tra kỹ thuật về exposure tracking nếu dashboard đáng nghi.
+E.g., device-segmented funnel data and unguided usability tests with mobile users; add technical checks on exposure tracking if dashboards look suspect.
 
-### Bước 4 — Kiểm tra chất lượng và tính hợp pháp của dữ liệu
+### Step 4 — Verify data quality and legality
 
-Định nghĩa mẫu số, thời gian, event, consent/cơ sở xử lý, định danh, nhóm không có dữ liệu. Không phân tích một số liệu sai chỉ vì dashboard có sẵn.
+Define denominators, timeframes, events, consent/basis, identifiers, and missing-data groups. Never analyze flawed numbers merely because a dashboard exists.
 
-### Bước 5 — Tổng hợp insight và mức chắc chắn
+### Step 5 — Synthesize insights and confidence
 
-Viết một câu mô tả **đã thấy gì**, một câu **có thể do đâu**, và câu **còn cần kiểm chứng gì**.
+Write one sentence on **what was seen**, one on **possible causes**, and one on **what still needs verification**.
 
-### Bước 6 — Chọn can thiệp nhỏ, an toàn
+### Step 6 — Choose a small, safe intervention
 
-Sửa lỗi nghiêm trọng khi có bằng chứng, hoặc thử thiết kế mới trong phạm vi phù hợp, bảo vệ DoD và guardrail.
+Fix critical defects backed by evidence, or test a new design within safe bounds protecting DoD and guardrails.
 
-### Bước 7 — Đo và quan sát sau thay đổi
+### Step 7 — Measure and observe post-change
 
-Theo dõi task success, sự cố, phản hồi người dùng và những yếu tố khác cùng thay đổi. Không khẳng định nhân quả vượt mức bằng chứng.
+Monitor task success, incidents, user feedback, and concurrent changes. Never claim causality beyond the evidence.
 
-### Bước 8 — Quyết định và cập nhật backlog
+### Step 8 — Decide and update the backlog
 
-Giữ, mở rộng, điều chỉnh, quay lại hoặc nghiên cứu tiếp. Ghi người chịu trách nhiệm và mốc kiểm tra lại. Kết quả cần đi vào **Product Backlog/roadmap theo giá trị**, không nằm mãi ở một slide.
+Keep, expand, adjust, roll back, or research further. Assign an owner and re-check date. Results must enter the **Product Backlog/roadmap by value**, not stay buried in a slide deck.
 
-## 25. Mẫu phiếu tổng hợp bằng chứng
+## 25. Evidence Synthesis Sheet Template
 
 ~~~text
-VẤN ĐỀ / CÂU HỎI QUYẾT ĐỊNH:
-  Ai đang gặp vấn đề nào? Quyết định sản phẩm cần làm là gì?
+PROBLEM / DECISION QUESTION:
+  Who faces what problem? What product decision is needed?
 
-GIẢ THUYẾT:
-  Thay đổi nào được kỳ vọng tạo kết quả gì, vì sao?
+HYPOTHESIS:
+  Which change is expected to produce what outcome, and why?
 
-ĐỊNH TÍNH:
-  Nguồn và cách tuyển người:
-  Quan sát trực tiếp:
-  Trích dẫn đã xử lý riêng tư:
-  Những trường hợp trái chiều:
-  Giới hạn của mẫu:
+QUALITATIVE:
+  Source and recruitment method:
+  Direct observations:
+  Privacy-sanitized quotes:
+  Dissenting cases:
+  Sample limitations:
 
-ĐỊNH LƯỢNG:
-  Event và định nghĩa:
-  Đối tượng / mẫu số / thời gian / cohort:
-  Kết quả và phân bố theo nhóm:
-  Kiểm tra chất lượng dữ liệu:
-  Những confounders / điều chưa biết:
+QUANTITATIVE:
+  Events and definitions:
+  Audience / denominator / timeframe / cohort:
+  Results and segment distribution:
+  Data quality checks:
+  Confounders / unknowns:
 
-AN TOÀN VÀ CHẤT LƯỢNG:
-  Definition of Done và điều kiện release:
-  Guardrail chất lượng, riêng tư, dữ liệu:
-  Rủi ro còn lại và người có thẩm quyền:
+SAFETY AND QUALITY:
+  Definition of Done and release conditions:
+  Quality, privacy, and data guardrails:
+  Remaining risks and authorized owner:
 
-KẾT LUẬN:
-  Điều quan sát được:
-  Giả thuyết được hỗ trợ đến mức nào:
-  Điều chưa thể kết luận:
-  Hành động / thí nghiệm tiếp theo:
-  Người quyết định / mốc xem lại:
+CONCLUSION:
+  What was observed:
+  Degree to which hypothesis is supported:
+  What cannot yet be concluded:
+  Next action / experiment:
+  Decision-maker / review checkpoint:
 ~~~
 
-Mẫu này là **công cụ tư duy**, không bắt buộc tạo file riêng cho mọi thay đổi. Thông tin có thể nằm trong một user story, kết quả nghiên cứu, dashboard đã được kiểm chứng hoặc biên bản quyết định ngắn.
+This template is a **thinking tool**, not a requirement to create separate files for every small change. Details can live inside a user story, research note, verified dashboard, or brief decision log.
 
-## 26. Bài tập thực hành
+## 26. Practice Exercises
 
-### Bài tập 1 — Phân loại nguồn bằng chứng
+### Exercise 1 — Classify evidence sources
 
-Đội có những thông tin:
+A team has these inputs:
 
-1. Sáu học viên trong buổi thử nói nút khó tìm.
-2. Dashboard cho thấy 260 trong 1.000 học viên đã thấy nút có nhấn.
-3. Integration test phát hiện API có thể trả dữ liệu của tài khoản khác.
-4. 30 ticket hỗ trợ tháng này liên quan “Tiếp tục học”.
-5. Một học viên được quan sát nhấn ba lần khi loading.
-6. Một cohort có tỷ lệ quay lại học sau bảy ngày cao hơn cohort trước.
+1. Six learners in trials say the button is hard to find.
+2. Dashboard shows 260 of 1,000 learners who saw the button clicked it.
+3. Integration test finds the API can return another account's data.
+4. 30 support tickets this month mention "Resume learning."
+5. One learner is observed tapping three times while loading.
+6. One cohort shows higher 7-day study return than the prior cohort.
 
-**Yêu cầu:** Phân loại định tính, định lượng, chất lượng kỹ thuật và outcome; giải thích điều gì chưa thể kết luận từ từng nguồn.
+**Task:** Classify as qualitative, quantitative, technical quality, or outcome; explain what cannot yet be concluded from each source.
 
-**Gợi ý:** Test phân quyền là bằng chứng lỗi kỹ thuật; 30 ticket không là 30 người dùng duy nhất nếu một người gửi nhiều lần.
+**Hint:** Permission test is technical defect evidence; 30 tickets do not equal 30 unique users if one person submits multiple times.
 
-### Bài tập 2 — Thiết kế phỏng vấn trung lập
+### Exercise 2 — Design neutral interviews
 
-Product Owner hỏi: “Tại sao học viên không thích nút mới?”
+The Product Owner asks: "Why do learners dislike the new button?"
 
-**Yêu cầu:** Viết lại thành ít nhất năm câu hỏi không dẫn dắt và một tác vụ quan sát thực tế; nêu nhóm người dùng cần tuyển để tránh chỉ nghe từ người đang dùng thường xuyên.
+**Task:** Rewrite into at least five non-leading questions and one real-world observation task; state which user groups to recruit to avoid hearing only from active power users.
 
-**Gợi ý:** Hỏi lần gần nhất họ cần tìm lại bài và quan sát cách họ thực hiện trước khi giới thiệu giải pháp.
+**Hint:** Ask about the last time they needed to find a lesson and observe how they do it before introducing solutions.
 
-### Bài tập 3 — Tính funnel đúng mẫu số
+### Exercise 3 — Compute funnel with right denominators
 
-Một tuần có **1.000 học viên duy nhất đã thấy nút**, **260 người nhấn**, **208 người mở đúng bài**. Trong đó mobile: 650 thấy, 130 nhấn, 91 thành công; desktop: 350 thấy, 130 nhấn, 117 thành công.
+One week has **1,000 unique learners who saw the button**, **260 clickers**, and **208 opening the right lesson**. Mobile: 650 saw, 130 clicked, 91 succeeded; Desktop: 350 saw, 130 clicked, 117 succeeded.
 
-**Yêu cầu:** Tính CTR tổng, thành công sau click tổng, thành công từ exposure tổng, CTR mobile/desktop và thành công sau click từng nhóm. Đề xuất hai giả thuyết cần kiểm chứng.
+**Task:** Calculate overall CTR, overall post-click success, overall exposure-to-success, mobile/desktop CTR, and per-group post-click success. Propose two hypotheses to verify.
 
-**Gợi ý:** Tổng lần lượt **26%, 80%, 20,8%**; mobile **20% CTR, 70% sau click**; desktop **xấp xỉ 37,1% CTR, 90% sau click**. Các tỷ lệ chưa chứng minh thiết bị là nguyên nhân.
+**Hint:** Totals are **26%, 80%, 20.8%**; mobile **20% CTR, 70% post-click**; desktop **approx. 37.1% CTR, 90% post-click**. Rates do not prove device caused the difference.
 
-### Bài tập 4 — Tìm lỗi trong thiết kế event
+### Exercise 4 — Spot flaws in event design
 
-Một developer gửi **resume_open_succeeded** khi nút được nhấn, **resume_entry_visible** khi component render ngoài màn hình và gửi mỗi click hai lần nếu mạng yếu.
+A developer emits **resume_open_succeeded** on button click, **resume_entry_visible** when the component renders off-screen, and fires each click twice on weak networks.
 
-**Yêu cầu:** Nêu các sai lệch dashboard có thể xuất hiện, thiết kế lại thời điểm kích hoạt của ba event và chọn test instrumentation trước khi release.
+**Task:** Identify dashboard distortions that may arise, redesign trigger timing for all three events, and choose pre-release instrumentation tests.
 
-**Gợi ý:** Success phải có định nghĩa kết quả, exposure phải là được thấy theo quy tắc đo, retry không tạo ý định mới.
+**Hint:** Success needs an outcome definition, exposure requires visibility per measurement rules, and retries must not create new intent.
 
-### Bài tập 5 — Đọc hai nguồn mâu thuẫn
+### Exercise 5 — Read two conflicting sources
 
-Tám người tham gia usability test đánh giá chức năng dễ hiểu, nhưng dữ liệu thật cho thấy tỷ lệ chuyển đổi từ exposure thấp và tỷ lệ lỗi trên mobile cao.
+Eight usability participants rate the feature clear, yet live data shows low conversion from exposure and high mobile error rates.
 
-**Yêu cầu:** Nêu bốn nguyên nhân giả định (gồm ít nhất một vấn đề tuyển mẫu và một vấn đề tracking), cùng kế hoạch thu bằng chứng để kiểm chứng từng nguyên nhân.
+**Task:** List four hypothetical causes (including at least one sampling issue and one tracking issue), plus an evidence plan to verify each cause.
 
-**Gợi ý:** Không chọn nguồn mình thích; kiểm tra bối cảnh, mẫu số, thứ tự sự kiện và khác biệt thiết bị.
+**Hint:** Do not pick your favorite source; inspect context, denominators, event order, and device differences.
 
-### Bài tập 6 — Phân biệt retention và click
+### Exercise 6 — Distinguish retention from clicks
 
-Một đội tuyên bố: “Tăng số click ‘Tiếp tục học’ chứng minh tỷ lệ duy trì học viên tăng.”
+A team claims: "Rising 'Resume learning' clicks prove learner retention increased."
 
-**Yêu cầu:** Giải thích điểm sai và thiết kế một cohort metric về **quay lại thực sự học sau bảy ngày**, gồm nhóm vào cohort, hành vi đủ điều kiện, cửa sổ quan sát, ngoại lệ và ít nhất hai yếu tố gây nhiễu.
+**Task:** Explain what is wrong and design a cohort metric for **actually returning to study after seven days**, covering cohort entry, eligible behavior, observation window, exclusions, and at least two confounders.
 
-**Gợi ý:** Người dùng có thể click nhiều mà không quay lại học; cohort phải đủ thời gian để quan sát.
+**Hint:** Users can click repeatedly without returning to study; cohorts need enough elapsed time to observe.
 
-### Bài tập 7 — Ưu tiên giữa hai insight
+### Exercise 7 — Prioritize between two insights
 
-Insight A: Có phản hồi rằng nút hơi khó tìm, không có lỗi nghiêm trọng đã biết. Insight B: Một test xác nhận có thể đọc sai tiến độ khi đổi tài khoản trên cùng thiết bị.
+Insight A: Feedback says the button is slightly hard to find, with no known critical defects. Insight B: A test confirms progress can be misread when switching accounts on the same device.
 
-**Yêu cầu:** Xác định thứ tự hành động, giải thích vai trò của risk guardrail, DoD và người có quyền quyết định, không dùng CTR để che lỗi dữ liệu.
+**Task:** Determine action order, explain the role of risk guardrails, DoD, and decision authority—never using CTR to mask data bugs.
 
-### Bài tập 8 — Lập kế hoạch A/B test
+### Exercise 8 — Plan an A/B test
 
-Đội muốn so sánh vị trí nút hiện tại và vị trí dễ thấy hơn. **Yêu cầu:** Xác định giả thuyết, cohort đủ điều kiện, randomization unit, primary metric, hai guardrail, yêu cầu dữ liệu, thời gian xem kết quả và điều kiện dừng an toàn.
+The team wants to compare current button placement against a more prominent one. **Task:** Specify hypothesis, eligible cohort, randomization unit, primary metric, two guardrails, data requirements, result review timing, and safety stop criteria.
 
-**Gợi ý:** Không đổi đồng thời tracking và logic chọn bài; cần đánh giá khả năng tiếp cận ở cả hai biến thể.
+**Hint:** Do not change tracking and lesson-selection logic simultaneously; evaluate accessibility in both variants.
 
-### Bài tập 9 — Viết một cập nhật Sprint Review
+### Exercise 9 — Write a Sprint Review update
 
-Increment đã đạt DoD và được phát hành cho một nhóm học viên. Có 1.000 exposure, 260 click và 208 success; nhóm quan sát nhỏ nêu vấn đề về vị trí mobile; cohort quay lại học chưa đủ kỳ theo dõi.
+An Increment met DoD and was released to a learner group. There are 1,000 exposures, 260 clicks, and 208 successes; a small observation group noted mobile placement issues; return-to-study cohort has not finished its window.
 
-**Yêu cầu:** Viết cập nhật khoảng 150–200 từ, phân biệt **đã giao**, **đã quan sát**, **đã hiểu**, **chưa thể kết luận** và **hành động tiếp theo**.
+**Task:** Write a 150–200 word update distinguishing **delivered**, **observed**, **understood**, **inconclusive**, and **next actions**.
 
-### Bài tập 10 — Bảo vệ quyền riêng tư
+### Exercise 10 — Protect privacy
 
-Đội muốn gắn email, tên khóa học, toàn bộ nội dung lỗi và mã phiên vào mọi event để phân tích sâu hơn.
+The team wants to attach email, course title, full error payload, and session ID to every event for deeper analysis.
 
-**Yêu cầu:** Đặt câu hỏi về mục đích, tối thiểu hóa dữ liệu, cơ sở xử lý, quyền truy cập, thời gian lưu, dữ liệu có thể nhận diện và phương án thay thế bằng dữ liệu tổng hợp hoặc giả danh có kiểm soát.
+**Task:** Raise questions on purpose, data minimization, processing basis, access rights, retention, identifiability, and alternatives using aggregated or controlled pseudonymous data.
 
-### Bài tập 11 — Đánh giá before/after có nhiễu
+### Exercise 11 — Evaluate a confounded before/after
 
-Sau release, tỷ lệ người mở bài từ nút tăng. Cùng tuần, đội sửa instrumentation và tổ chức gửi thông báo nhắc học cho học viên.
+Post-release, the rate of opening lessons from the button rises. In the same week, the team fixed instrumentation and sent study-reminder notifications.
 
-**Yêu cầu:** Viết đoạn kết luận có trách nhiệm, nêu vì sao chưa thể quy nhân quả cho release, cách tách cohort và quyết định nghiên cứu tiếp.
+**Task:** Write a responsible conclusion stating why causality cannot be assigned to the release, how to isolate cohorts, and next research steps.
 
-### Bài tập 12 — Thiết kế vòng phản hồi của đội
+### Exercise 12 — Design a team feedback loop
 
-Một đội phát triển tính năng theo Sprint nhưng cũng xử lý lỗi hỗ trợ liên tục. **Yêu cầu:** Thiết kế nhịp quan sát dữ liệu sử dụng, tổng hợp feedback định tính, xử lý lỗi khẩn, Sprint Review và Retrospective. Xác định người quyết định và nơi lưu bằng chứng để không thêm cuộc họp vô ích.
+A team builds features in Sprints while handling ongoing support bugs. **Task:** Design cadences for usage-data observation, qualitative synthesis, urgent bug handling, Sprint Review, and Retrospective. Identify decision-makers and where evidence lives without adding useless meetings.
 
-## 27. Checklist trước khi quyết định dựa trên phản hồi
+## 27. Checklist Before Deciding Based on Feedback
 
-- [ ] Đã mô tả **vấn đề người dùng và quyết định cần hỗ trợ**, không chỉ chọn chỉ số có sẵn?
-- [ ] Product Goal hoặc mục tiêu dịch vụ và outcome mong muốn rõ?
-- [ ] Đã phân biệt dữ liệu về **output, exposure, tương tác, hoàn thành tác vụ, outcome và guardrail**?
-- [ ] Phản hồi định tính có nguồn, bối cảnh, cách tuyển người và giới hạn mẫu?
-- [ ] Câu hỏi nghiên cứu có trung lập, có quan sát hành vi thay vì chỉ hỏi ý kiến?
-- [ ] Những người không dùng hoặc thất bại giữa luồng có được cân nhắc?
-- [ ] Event có ý nghĩa rõ, trigger đúng và schema được quản lý?
-- [ ] Mẫu số, đơn vị đếm, cửa sổ đo và điều kiện đủ tư cách được thống nhất?
-- [ ] Đã xem mất event, event trùng, version, thiết bị và định danh theo quyền phân tích?
-- [ ] Funnel có cùng cohort, đúng thứ tự và cùng phạm vi thời gian?
-- [ ] Phân khúc có mục đích, đủ dữ liệu và không làm tăng nguy cơ tái nhận diện?
-- [ ] Đã đối chiếu quan sát định tính với sử dụng và kiểm tra kỹ thuật?
-- [ ] Mâu thuẫn giữa nguồn được điều tra, không bị bỏ vì trái kỳ vọng?
-- [ ] Phát biểu nguyên nhân có đúng mức bằng chứng, không biến tương quan thành nhân quả?
-- [ ] Những biến động cùng thời gian như chiến dịch, sửa tracking và thay đổi người dùng đã được ghi?
-- [ ] Có guardrail về **quyền truy cập, dữ liệu, lỗi, hiệu năng, khả năng tiếp cận** phù hợp?
-- [ ] Increment chỉ được gọi Done khi **Definition of Done** đáp ứng?
-- [ ] Release có điều kiện an toàn, giám sát và phương án ứng phó?
-- [ ] Thu thập, lưu giữ và sử dụng dữ liệu phù hợp mục đích, cơ sở xử lý và quyền riêng tư?
-- [ ] Phản hồi được chuyển thành **giả thuyết, thử nghiệm hoặc quyết định backlog** cụ thể?
-- [ ] Có người có thẩm quyền và thời điểm xem lại kết quả?
-- [ ] Có đánh giá **tác động thực tế** chứ không chỉ dashboard trông đẹp?
+- [ ] Described the **user problem and decision needing support**, rather than picking an arbitrary available metric?
+- [ ] Product Goal or service goal and desired outcome are clear?
+- [ ] Distinguished data on **output, exposure, engagement, task completion, outcome, and guardrails**?
+- [ ] Qualitative feedback records source, context, recruitment method, and sample limits?
+- [ ] Research questions are neutral and observe behavior rather than only asking opinions?
+- [ ] Non-users and mid-flow dropouts are considered?
+- [ ] Events have clear semantics, accurate triggers, and managed schemas?
+- [ ] Denominators, counting units, measurement windows, and eligibility criteria are agreed?
+- [ ] Checked for dropped events, duplicates, version drift, devices, and authorized identifiers?
+- [ ] Funnels share the same cohort, sequence, and timeframe?
+- [ ] Segments are purposeful, adequately sized, and avoid re-identification risks?
+- [ ] Cross-checked qualitative observations against usage and technical verification?
+- [ ] Source conflicts investigated rather than dismissed when opposing expectations?
+- [ ] Causal claims match evidence strength, never turning correlation into causation?
+- [ ] Concurrent shifts like campaigns, tracking fixes, and user-mix changes recorded?
+- [ ] Appropriate guardrails for **access control, data, errors, performance, accessibility** in place?
+- [ ] Increments called Done only when **Definition of Done** is met?
+- [ ] Releases have safety conditions, monitoring, and incident response plans?
+- [ ] Data collection, retention, and use match purpose, legal basis, and privacy?
+- [ ] Feedback translated into concrete **hypotheses, experiments, or backlog decisions**?
+- [ ] Authorized decision-maker and review checkpoint assigned?
+- [ ] Evaluating **real-world impact** rather than just nice-looking dashboards?
 
-Checklist để hỗ trợ **học hỏi có trách nhiệm**, không phải bắt buộc mọi story tạo thêm một bộ báo cáo. Đội nhỏ có thể bắt đầu với ít tín hiệu quan trọng, nhưng phải đủ để ra quyết định an toàn và tránh tự lừa mình bằng số liệu.
+Checklists support **responsible learning**, not forcing every story to generate another report. Small teams can start with a few vital signals, provided they suffice for safe decisions and prevent self-deception with numbers.
 
-## 28. Tổng kết
+## 28. Summary
 
-- **Phản hồi định tính** giúp khám phá trải nghiệm, động cơ và cơ chế có thể gây ra vấn đề; **dữ liệu sử dụng** cho thấy phạm vi, phân bố và xu hướng hành vi đã ghi nhận. Cả hai đều có thiên lệch và giới hạn.
-- **Bắt đầu từ Product Goal, nhu cầu và giả thuyết**, rồi mới chọn câu hỏi phỏng vấn, event tracking và chỉ số. Không tối ưu click nếu điều người dùng cần là mở đúng bài hoặc học liên tục.
-- **Funnel phải có mẫu số và định nghĩa rõ**; cohort và segmentation giúp thấy khác biệt, nhưng không tự chứng minh nguyên nhân. Kiểm tra instrumentation trước khi tin biểu đồ.
-- **Tam giác hóa bằng chứng**: đối chiếu quan sát, dữ liệu sử dụng và kiểm tra kỹ thuật; khi mâu thuẫn, điều tra mẫu, bối cảnh, mất dữ liệu và những thay đổi đồng thời.
-- **Thử nghiệm phải có giả thuyết, chỉ số chính, guardrail và giới hạn kết luận**. Không cố ý gây hại hoặc bỏ bảo vệ dữ liệu để đổi lấy thống kê.
-- **Increment, release và outcome là ba trạng thái khác nhau**. Scrum có thể giao Increment đạt DoD trước Sprint Review; giá trị thực cần được quan sát và học hỏi sau phát hành.
-- **Quyền riêng tư là điều kiện của phép đo đáng tin**, không phải việc phụ. Thu đủ cho câu hỏi, quản lý truy cập, lưu giữ và trách nhiệm sử dụng.
-- **Dữ liệu chỉ có giá trị khi thay đổi quyết định**: sửa lỗi, điều chỉnh Product Backlog, thử nghiệm, mở rộng hoặc dừng một hướng không hiệu quả.
+- **Qualitative feedback** uncovers experiences, motivations, and possible mechanisms behind problems; **usage data** reveals scale, distribution, and trends of recorded behavior. Both carry biases and limitations.
+- **Start from the Product Goal, needs, and hypotheses** before choosing interview questions, event tracking, and metrics. Never optimize clicks if users need to open the right lesson or study continuously.
+- **Funnels need clear denominators and definitions**; cohorts and segmentation expose differences without proving causality on their own. Audit instrumentation before trusting charts.
+- **Triangulate evidence**: cross-check observation, usage data, and technical checks; when sources conflict, investigate samples, context, missing data, and concurrent changes.
+- **Experiments require hypotheses, primary metrics, guardrails, and conclusion limits**. Never deliberately cause harm or drop data safeguards for statistics.
+- **Increment, release, and outcome are three distinct states**. Scrum allows delivering Done Increments before Sprint Review; real value must be observed and learned post-release.
+- **Privacy is a condition of trustworthy measurement**, not an afterthought. Collect just enough for the question, govern access, retention, and responsible use.
+- **Data only has value when it changes decisions**: fixing bugs, adapting the Product Backlog, experimenting, expanding, or stopping an ineffective direction.
 
-Khi một người nói **“Chức năng này được dùng nhiều nên chắc chắn đã thành công”**, hãy hỏi: **“Ai đang dùng, họ hoàn thành việc gì, có nhóm nào gặp khó, họ kể điều gì về trải nghiệm và bằng chứng nào đủ để quyết định bước tiếp theo?”**
+When someone says **"This feature is used a lot so it must be a success,"** ask: **"Who is using it, what job are they completing, which groups struggle, what do they say about the experience, and what evidence suffices to decide the next step?"**

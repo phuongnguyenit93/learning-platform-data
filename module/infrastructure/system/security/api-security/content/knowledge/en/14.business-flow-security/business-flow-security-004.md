@@ -1,143 +1,143 @@
-# Step-up authentication trước hành động nhạy cảm
+# Step-up Authentication Before Sensitive Actions
 
-Một người dùng có thể đã đăng nhập từ đầu ngày và đang sử dụng ứng dụng bình thường. Khi họ muốn đổi mật khẩu, thêm người thụ hưởng mới, chuyển một khoản tiền lớn, xuất dữ liệu cá nhân hoặc thay đổi quyền quản trị, hệ thống có thể cần yêu cầu xác thực lại bằng một phương thức mạnh hơn.
+A user may have signed in earlier in the day and be using the application normally. When they want to change their password, add a new beneficiary, transfer a large amount of money, export personal data, or modify administrative permissions, the system may need to require re-authentication using a stronger method.
 
-Đây là **step-up authentication**: yêu cầu người dùng chứng minh lại danh tính hoặc đạt mức bảo đảm xác thực cao hơn trước một hành động có rủi ro. Mục tiêu là giảm thiệt hại khi session hoặc access token bị đánh cắp, bị bỏ quên trên thiết bị dùng chung, hoặc được sử dụng trong một ngữ cảnh không còn đáng tin cậy.
+This is **step-up authentication**: requiring the user to prove their identity again or achieve a higher authentication assurance level before a risky action. The goal is to reduce damage when a session or access token is stolen, left unattended on a shared device, or used in a context that is no longer trustworthy.
 
-Step-up không thay thế authorization. Nó chỉ xác nhận rằng principal đã đáp ứng yêu cầu xác thực bổ sung. API vẫn phải kiểm tra principal có quyền thực hiện action trên object cụ thể hay không, dữ liệu đầu vào có hợp lệ không và điều kiện nghiệp vụ có cho phép thao tác không.
+Step-up does not replace authorization. It only confirms that the principal has met additional authentication requirements. The API must still verify whether the principal has permission to perform the action on the specific object, whether input data is valid, and whether business conditions permit the operation.
 
-Ví dụ, Alice có session hợp lệ và quyền tạo lệnh chuyển tiền. Khi cô ấy tạo lệnh 5.000.000 đồng tới người thụ hưởng đã lưu, ứng dụng có thể cho phép theo chính sách hiện tại. Nếu cô ấy đổi người thụ hưởng hoặc tăng số tiền lên 500.000.000 đồng, hệ thống có thể yêu cầu passkey hoặc một bước xác thực mạnh hơn. Bằng chứng step-up phải gắn với đúng giao dịch mà Alice nhìn thấy và xác nhận; nếu chỉ xác thực lại chung chung rồi cho phép mọi thao tác tiếp theo, kẻ tấn công có thể thay đổi nội dung giao dịch sau bước xác thực.
+For example, Alice has a valid session and permission to create transfer instructions. When she creates a 5,000,000 VND transfer to a saved beneficiary, the app may allow it under current policy. If she changes the beneficiary or increases the amount to 500,000,000 VND, the system may require a passkey or a stronger authentication step. Step-up evidence must bind to the exact transaction Alice sees and confirms; if she merely re-authenticates generically and then all subsequent operations are permitted, an attacker could alter the transaction details after the authentication step.
 
-## 1. Khi nào cần step-up authentication?
+## 1. When is step-up authentication needed?
 
-Đăng nhập thành công chứng minh credential được chấp nhận tại một thời điểm. Nó không đảm bảo người dùng vẫn kiểm soát thiết bị, session chưa bị chiếm quyền hoặc hành động hiện tại có rủi ro thấp. Step-up bổ sung bằng chứng gần thời điểm thực hiện action hoặc yêu cầu mức assurance cao hơn.
+A successful login proves credentials were accepted at a point in time. It does not guarantee the user still controls the device, the session has not been hijacked, or the current action is low risk. Step-up adds proof close to the time of action execution or requires a higher level of assurance.
 
-Các trường hợp thường cân nhắc:
+Scenarios commonly considered:
 
-- Chuyển tiền, hoàn tiền, tạo người thụ hưởng mới hoặc thay đổi thông tin thanh toán.
-- Đổi mật khẩu, email, số điện thoại, phương thức MFA hoặc thông tin khôi phục tài khoản.
-- Tạo, xem, tải hoặc xoay API key, signing key, certificate và secret.
-- Gán role quản trị, cấp permission, thay đổi policy hoặc mời thành viên có quyền cao.
-- Xuất hàng loạt dữ liệu cá nhân, tài chính hoặc dữ liệu nội bộ.
-- Xóa tenant, khóa tài khoản, xóa dữ liệu hoặc thực hiện thao tác khó đảo ngược.
-- Đăng nhập từ thiết bị mới, vị trí hoặc hành vi bất thường theo mô hình rủi ro của hệ thống.
-- Thực hiện action sau một khoảng thời gian dài kể từ lần xác thực gần nhất.
+- Transferring money, issuing refunds, creating new beneficiaries, or changing payment details.
+- Changing password, email, phone number, MFA methods, or account recovery details.
+- Creating, viewing, downloading, or rotating API keys, signing keys, certificates, and secrets.
+- Assigning admin roles, granting permissions, modifying policies, or inviting high-privilege members.
+- Bulk exporting personal, financial, or internal data.
+- Deleting a tenant, locking an account, deleting data, or performing hard-to-reverse operations.
+- Signing in from a new device, location, or anomalous behavior according to the system's risk model.
+- Performing an action after a long period since the last authentication.
 
-Không phải mọi request đều cần step-up. Yêu cầu xác thực bổ sung quá thường xuyên làm gián đoạn trải nghiệm và có thể khiến người dùng quen với việc bấm xác nhận mà không đọc nội dung. Hãy chọn các action có tác động đáng kể, có khả năng bị lạm dụng hoặc cần assurance cao hơn.
+Not every request needs step-up. Prompting for additional authentication too often disrupts the user experience and can train users to click confirm out of habit without reading the contents. Select actions with significant impact, high abuse potential, or a need for higher assurance.
 
-### 1.1. Phân loại hành động theo rủi ro
+### 1.1. Classifying actions by risk
 
-Một ma trận đơn giản có thể giúp xác định mức xác thực cần thiết:
+A simple matrix can help determine the required authentication level:
 
-| Mức rủi ro | Ví dụ | Kiểm soát xác thực có thể áp dụng |
+| Risk level | Examples | Applicable authentication controls |
 |---|---|---|
-| Thấp | Xem nội dung công khai, thay đổi tùy chọn giao diện | Session hiện tại theo policy |
-| Trung bình | Cập nhật thông tin hồ sơ ít nhạy cảm | Session còn mới hoặc xác thực lại nếu session cũ |
-| Cao | Đổi mật khẩu, thêm người thụ hưởng, xuất dữ liệu nhạy cảm | Step-up bằng MFA hoặc phương thức assurance cao hơn |
-| Rất cao | Chuyển tiền lớn, thay đổi khóa bảo mật, cấp quyền super-admin | Step-up chống phishing, xác nhận transaction cụ thể, có thể cần phê duyệt bổ sung |
+| Low | Viewing public content, changing UI preferences | Current session per policy |
+| Medium | Updating low-sensitivity profile info | Fresh session or re-authentication if session is old |
+| High | Changing password, adding a beneficiary, exporting sensitive data | Step-up with MFA or a higher-assurance method |
+| Very high | Large money transfers, changing security keys, granting super-admin rights | Phishing-resistant step-up, specific transaction confirmation, potentially additional approval |
 
-Đây chỉ là ví dụ phân loại. Tổ chức cần xác định mức rủi ro theo loại dữ liệu, khả năng đảo ngược, tác động tài chính, phạm vi người dùng bị ảnh hưởng và yêu cầu nghiệp vụ.
+This is only a sample classification. Organizations must define risk levels based on data type, reversibility, financial impact, affected user scope, and business requirements.
 
-### 1.2. Step-up có thể được kích hoạt theo thời gian hoặc rủi ro
+### 1.2. Step-up can be triggered by time or risk
 
-Có hai nhóm tín hiệu thường dùng:
+Two common signal groups are used:
 
-- **Freshness:** thời gian từ lần xác thực gần nhất. Ví dụ, yêu cầu xác thực trong vòng 5 phút trước khi thay đổi email hoặc thực hiện thanh toán.
-- **Risk/context:** thiết bị mới, session có dấu hiệu bất thường, thay đổi IP đột ngột, hành vi khác với baseline, thao tác có giá trị cao hoặc recipient mới.
+- **Freshness:** time elapsed since the last authentication. For example, requiring authentication within 5 minutes before changing an email or executing a payment.
+- **Risk/context:** new device, signs of an anomalous session, sudden IP change, behavior differing from baseline, high-value operation, or a new recipient.
 
-Không nên dùng một tín hiệu như IP address làm bằng chứng duy nhất rằng session bị xâm nhập. IP có thể thay đổi do mạng di động, VPN hoặc NAT. Mô hình risk-based nên kết hợp nhiều tín hiệu và có cơ chế xử lý khi dữ liệu rủi ro không sẵn sàng.
+An IP address should not be used as the sole proof that a session is compromised. IPs can change due to mobile networks, VPNs, or NAT. Risk-based models should combine multiple signals and handle cases where risk data is unavailable.
 
-## 2. Phân biệt step-up, re-authentication, MFA và authorization
+## 2. Distinguishing step-up, re-authentication, MFA, and authorization
 
-Các khái niệm này liên quan nhưng không đồng nghĩa:
+These concepts are related but not synonymous:
 
-| Khái niệm | Mục đích | Ví dụ |
+| Concept | Purpose | Example |
 |---|---|---|
-| Re-authentication | Yêu cầu người dùng xác thực lại, thường để làm mới freshness | Nhập lại mật khẩu hoặc dùng passkey trước khi đổi email |
-| MFA | Kết hợp từ hai loại yếu tố xác thực độc lập trở lên | Password kết hợp security key |
-| Step-up authentication | Nâng mức assurance hoặc freshness cho một action cụ thể | Session thường cần passkey trước khi chuyển tiền lớn |
-| Authorization | Quyết định principal có quyền thực hiện action trên tài nguyên hay không | User có permission `payment:create` và được thao tác trên tài khoản của mình |
-| Transaction confirmation | Xác nhận nội dung cụ thể của giao dịch | Người dùng xác nhận số tiền và người nhận trước khi gửi lệnh |
+| Re-authentication | Requires the user to authenticate again, usually to refresh freshness | Re-entering a password or using a passkey before changing email |
+| MFA | Combines two or more independent authentication factor types | Password combined with a security key |
+| Step-up authentication | Elevates assurance level or freshness for a specific action | Standard session requires a passkey before a large transfer |
+| Authorization | Decides whether a principal has permission to perform an action on a resource | User has `payment:create` permission and may act on their own account |
+| Transaction confirmation | Confirms the specific content of a transaction | User confirms amount and recipient before submitting an instruction |
 
-Một lần nhập lại password có thể là re-authentication nhưng không nhất thiết là MFA hoặc đạt assurance cao. Một lần MFA cũng chưa chắc ràng buộc với giao dịch cụ thể. Step-up có thể yêu cầu một hoặc nhiều yếu tố tùy policy, nhưng phải nói rõ hệ thống cần freshness, assurance hay cả hai.
+Re-entering a password can be re-authentication, but is not necessarily MFA or high assurance. A single MFA prompt is also not guaranteed to bind to a specific transaction. Step-up may require one or multiple factors depending on policy, but must clearly state whether the system requires freshness, assurance, or both.
 
-## 3. Mô hình mức bảo đảm xác thực
+## 3. Authentication assurance level model
 
-Để áp dụng step-up nhất quán, hệ thống cần mô tả mức assurance cần thiết và cách xác minh rằng người dùng đã đạt mức đó.
+To enforce step-up consistently, the system must describe the required assurance level and how to verify that the user has met it.
 
-Các thuộc tính thường quan tâm:
+Attributes commonly considered:
 
-- **Authentication method:** password, OTP, push approval, passkey/WebAuthn, security key hoặc certificate.
-- **Factor composition:** một yếu tố hay nhiều yếu tố độc lập.
-- **Phishing resistance:** phương thức có chống được trang giả mạo hoặc chuyển tiếp OTP không.
-- **User verification:** thiết bị có xác minh người dùng bằng PIN hoặc sinh trắc học tại chỗ hay không.
-- **Freshness:** xác thực diễn ra cách đây bao lâu.
-- **Session binding:** bằng chứng có gắn với session/client hiện tại không.
-- **Transaction binding:** bằng chứng có gắn với action và dữ liệu giao dịch cụ thể không.
+- **Authentication method:** password, OTP, push approval, passkey/WebAuthn, security key, or certificate.
+- **Factor composition:** single factor or multiple independent factors.
+- **Phishing resistance:** whether the method resists fake pages or OTP relaying.
+- **User verification:** whether the device verifies the user locally via PIN or biometrics.
+- **Freshness:** how long ago authentication occurred.
+- **Session binding:** whether the proof is bound to the current session/client.
+- **Transaction binding:** whether the proof is bound to the specific action and transaction data.
 
-Không nên chỉ dùng nhãn `MFA=true` nếu các phương thức MFA có mức bảo vệ rất khác nhau. Ví dụ, OTP qua SMS và passkey có khả năng chống phishing khác nhau. Policy nên yêu cầu thuộc tính cụ thể mà action cần.
+Do not rely solely on a label like `MFA=true` if MFA methods offer vastly different protection levels. For instance, SMS OTP and passkeys have different phishing-resistance properties. Policies should require the specific attributes needed by the action.
 
-### 3.1. Mật khẩu và nhập lại mật khẩu
+### 3.1. Passwords and password re-entry
 
-Yêu cầu nhập lại password có thể hữu ích để xác nhận người dùng còn biết bí mật tài khoản, đặc biệt khi session đã tồn tại lâu. Tuy nhiên, password có thể bị phishing, tái sử dụng hoặc đã bị lộ. Với hành động có tác động lớn, chỉ nhập lại password có thể chưa đủ.
+Requiring password re-entry can be useful to verify the user still knows the account secret, especially when a session has existed for a long time. However, passwords can be phished, reused, or leaked. For high-impact actions, re-entering a password alone may not be enough.
 
-Nếu dùng password re-authentication:
+If using password re-authentication:
 
-- Xác minh ở server bằng cùng cơ chế bảo vệ password đang dùng cho đăng nhập.
-- Không gửi password qua query string, log hoặc analytics.
-- Giới hạn số lần thử và áp dụng chống brute force.
-- Không trả lỗi phân biệt quá chi tiết khiến có thể dò tài khoản.
-- Sau khi thành công, ghi nhận thời điểm và mức xác thực mới vào security context hoặc session theo policy.
+- Verify server-side using the same password protection mechanisms used for login.
+- Do not send passwords via query strings, logs, or analytics.
+- Limit attempt counts and enforce brute-force protection.
+- Do not return overly detailed errors that allow account enumeration.
+- Upon success, record the new authentication timestamp and level in the security context or session per policy.
 
-### 3.2. OTP và push approval
+### 3.2. OTP and push approvals
 
-OTP có thể được gửi qua ứng dụng authenticator, email hoặc SMS. Các phương thức này không có cùng mức assurance. SMS có rủi ro liên quan đến chiếm đoạt số điện thoại và chuyển hướng tin nhắn; OTP nhập thủ công có thể bị phishing hoặc relay theo thời gian thực.
+OTPs can be delivered via authenticator apps, email, or SMS. These methods do not carry the same assurance level. SMS carries risks related to phone number hijacking and message redirection; manually entered OTPs can be phished or relayed in real time.
 
-Push approval có thể thuận tiện nhưng cần chống fatigue attack: kẻ tấn công gửi liên tục yêu cầu đăng nhập để người dùng bấm chấp nhận theo thói quen. Có thể hiển thị thông tin thiết bị, vị trí gần đúng, action và transaction context; giới hạn số lần yêu cầu; dùng number matching hoặc cơ chế xác nhận chủ động theo khả năng của nhà cung cấp.
+Push approvals can be convenient, yet require defense against fatigue attacks: an attacker repeatedly sends login prompts hoping the user taps approve out of habit. You can display device info, approximate location, action, and transaction context; limit request counts; and use number matching or active confirmation mechanisms supported by the provider.
 
-Không coi việc người dùng bấm “Approve” là bằng chứng đủ nếu họ không được hiển thị rõ nội dung đang phê duyệt.
+Do not treat a user tapping "Approve" as sufficient proof if they are not clearly shown what they are approving.
 
-### 3.3. Passkey và WebAuthn
+### 3.3. Passkeys and WebAuthn
 
-Passkey dựa trên WebAuthn/FIDO2 sử dụng cặp khóa công khai-riêng tư gắn với relying party. Server tạo challenge ngẫu nhiên; authenticator ký challenge; server xác minh chữ ký bằng public key đã đăng ký và kiểm tra origin, RP ID, challenge, cờ user presence/user verification theo policy.
+Passkeys based on WebAuthn/FIDO2 use a public-private key pair bound to a relying party. The server generates a random challenge; the authenticator signs the challenge; the server verifies the signature using the registered public key and checks origin, RP ID, challenge, and user presence/user verification flags per policy.
 
-Passkey có khả năng chống phishing tốt vì credential được ràng buộc với relying party/origin. Với action nhạy cảm, server có thể yêu cầu `userVerification` và chỉ chấp nhận credential/assurance đáp ứng policy. Sinh trắc học thường được xử lý cục bộ trên thiết bị; server nhận kết quả xác minh chứ không nhận dữ liệu sinh trắc học thô.
+Passkeys provide strong phishing resistance because credentials are bound to the relying party/origin. For sensitive actions, the server can require `userVerification` and accept only credentials/assurance meeting policy. Biometrics are typically processed locally on the device; the server receives verification results rather than raw biometric data.
 
-WebAuthn challenge cần:
+WebAuthn challenges must:
 
-- Được sinh bằng bộ sinh số ngẫu nhiên an toàn và có thời hạn ngắn.
-- Gắn với user, session hoặc transaction intent cần xác nhận.
-- Chỉ được sử dụng một lần; lưu trạng thái để từ chối replay.
-- Được kiểm tra đúng origin, RP ID, credential ID và public key đã đăng ký.
-- Không được chấp nhận chỉ vì client gửi `verified=true` hoặc một cờ JavaScript tự khai báo.
+- Be generated with a secure random number generator and have a short lifetime.
+- Be bound to the user, session, or transaction intent to be confirmed.
+- Be single-use; store state to reject replays.
+- Be checked against the exact origin, RP ID, credential ID, and registered public key.
+- Never be accepted merely because the client sends `verified=true` or a self-declared JavaScript flag.
 
-### 3.4. Lựa chọn phương thức theo mức rủi ro
+### 3.4. Choosing a method by risk level
 
-| Phương thức | Ưu điểm | Giới hạn cần cân nhắc |
+| Method | Strengths | Limitations to consider |
 |---|---|---|
-| Nhập lại password | Dễ triển khai trong hệ thống có password | Phishing, password reuse, không phải MFA |
-| TOTP authenticator | Không phụ thuộc SMS; phổ biến | Có thể bị phishing/relay; cần bảo vệ seed và quy trình khôi phục |
-| SMS OTP | Dễ tiếp cận với nhiều người dùng | Rủi ro SIM swap, chuyển hướng tin nhắn và phishing |
-| Push approval | Trải nghiệm thuận tiện | Push fatigue; cần hiển thị transaction context và chống approve nhầm |
-| Passkey/WebAuthn | Chống phishing tốt khi cấu hình đúng | Phụ thuộc hỗ trợ thiết bị, origin/RP configuration và recovery |
-| Hardware security key | Mức bảo vệ mạnh, có thể chống phishing | Cần quản lý thiết bị dự phòng và quy trình mất khóa |
+| Password re-entry | Easy to implement in password-based systems | Phishing, password reuse, not MFA |
+| TOTP authenticator | Independent of SMS; widely supported | Vulnerable to phishing/relay; must protect seed and recovery process |
+| SMS OTP | Accessible to many users | Risks of SIM swap, message redirection, and phishing |
+| Push approval | Convenient user experience | Push fatigue; requires displaying transaction context and preventing accidental approval |
+| Passkey/WebAuthn | Strong phishing resistance when configured properly | Depends on device support, origin/RP configuration, and recovery |
+| Hardware security key | Strong protection, can be phishing-resistant | Requires managing backup devices and lost-key procedures |
 
-Chọn phương thức dựa trên threat model và khả năng người dùng. Với thao tác tài chính hoặc thay đổi khóa bảo mật, nên ưu tiên phương thức chống phishing khi có thể.
+Choose a method based on your threat model and user capabilities. For financial operations or security key changes, prefer phishing-resistant methods whenever possible.
 
-## 4. Step-up trong OAuth 2.0 và OpenID Connect
+## 4. Step-up in OAuth 2.0 and OpenID Connect
 
-Trong kiến trúc dùng OpenID Connect, ứng dụng có thể yêu cầu Identity Provider (IdP) xác thực lại hoặc đạt mức assurance cụ thể. Sau khi hoàn tất, IdP phát hành token hoặc kết quả xác thực có thông tin để client/resource server kiểm tra.
+In architectures using OpenID Connect, applications can ask the Identity Provider (IdP) to re-authenticate or reach a specific assurance level. Upon completion, the IdP issues a token or authentication result containing details for the client/resource server to inspect.
 
-Các claim thường liên quan:
+Commonly relevant claims:
 
-- `auth_time`: thời điểm user được xác thực gần nhất.
-- `acr`: Authentication Context Class Reference, biểu thị lớp hoặc mức assurance theo profile của issuer.
-- `amr`: Authentication Methods References, mô tả phương thức đã sử dụng theo hợp đồng của issuer.
-- `max_age`: tham số yêu cầu xác thực không cũ hơn khoảng thời gian nhất định trong OIDC Authentication Request.
-- `prompt=login`: có thể yêu cầu IdP tương tác xác thực lại; bản thân tham số này không chứng minh một phương thức mạnh hơn đã được dùng.
-- `acr_values`: có thể yêu cầu mức authentication context cụ thể nếu IdP hỗ trợ và định nghĩa rõ các giá trị.
+- `auth_time`: timestamp when the user was last authenticated.
+- `acr`: Authentication Context Class Reference, indicating the assurance class or level per the issuer's profile.
+- `amr`: Authentication Methods References, describing the methods used per the issuer's contract.
+- `max_age`: parameter requesting authentication no older than a specified duration in an OIDC Authentication Request.
+- `prompt=login`: can ask the IdP to interactively re-authenticate; this parameter itself does not prove a stronger method was used.
+- `acr_values`: can request a specific authentication context level if the IdP supports and clearly defines the values.
 
-Ví dụ khái niệm về yêu cầu xác thực lại:
+Conceptual example of a re-authentication request:
 
 ```http
 GET /authorize?
@@ -151,33 +151,33 @@ GET /authorize?
   acr_values=urn:example:assurance:phishing-resistant
 ```
 
-Giá trị `acr_values` ở ví dụ là minh họa, không phải tên mức assurance chuẩn dùng chung. Ứng dụng và IdP phải thống nhất profile và ý nghĩa của từng giá trị. Nếu IdP không hỗ trợ yêu cầu assurance, ứng dụng cần xử lý rõ ràng thay vì giả định yêu cầu đã được đáp ứng.
+The `acr_values` value in the example is illustrative, not a universal standard assurance level name. The application and IdP must agree on the profile and meaning of each value. If the IdP does not support the assurance request, the application must handle it explicitly rather than assuming the requirement was met.
 
-### 4.1. Kiểm tra token sau step-up
+### 4.1. Validating tokens after step-up
 
-Sau khi nhận kết quả từ IdP, client và resource server cần xác minh token theo đúng vai trò:
+After receiving results from the IdP, the client and resource server must verify tokens according to their roles:
 
-- Client kiểm tra ID token theo OIDC, bao gồm chữ ký, issuer, audience, thời hạn, nonce và các điều kiện liên quan.
-- API kiểm tra access token dành cho chính API đó; không dùng ID token thay access token.
-- Nếu policy yêu cầu freshness, kiểm tra `auth_time` đã được xác minh và so sánh với ngưỡng cho phép.
-- Nếu policy yêu cầu assurance hoặc phương thức cụ thể, kiểm tra `acr`/`amr` theo profile được tin cậy của issuer.
-- Kiểm tra token/session gắn với đúng user và client; không nhận claims step-up do frontend tự gửi.
+- The client validates the ID token per OIDC, including signature, issuer, audience, expiration, nonce, and related conditions.
+- APIs validate access tokens intended for that API; do not use an ID token in place of an access token.
+- If policy requires freshness, verify `auth_time` and compare it against the allowed threshold.
+- If policy requires specific assurance or methods, check `acr`/`amr` against the issuer's trusted profile.
+- Verify the token/session binds to the right user and client; do not accept step-up claims self-sent by the frontend.
 
-Không nên chỉ kiểm tra `amr` có chứa chuỗi `mfa` nếu issuer không định nghĩa rõ giá trị đó và mức assurance tương ứng. Claims là dữ liệu đáng tin chỉ sau khi token được xác minh và issuer được tin cậy.
+Do not merely check whether `amr` contains the string `mfa` if the issuer has not clearly defined that value and its corresponding assurance level. Claims are trusted data only after the token is verified and the issuer is trusted.
 
-### 4.2. Step-up có thể dùng authorization server hoặc cơ chế nội bộ
+### 4.2. Step-up can use an authorization server or internal mechanisms
 
-Nếu hệ thống có IdP hỗ trợ step-up, nên tận dụng luồng chuẩn và policy assurance của IdP. Nếu không, ứng dụng có thể triển khai challenge nội bộ với WebAuthn hoặc cơ chế xác thực đã đăng ký. Trong cả hai trường hợp, resource API cần có bằng chứng xác minh được và không được tin trạng thái do client tự khai báo.
+If the system has an IdP supporting step-up, leverage standard flows and the IdP's assurance policies. Otherwise, the application can implement internal challenges with WebAuthn or registered authentication mechanisms. In either case, the resource API needs verifiable proof and must never trust client-asserted state.
 
-Với microservices, cần xác định service nào chịu trách nhiệm đánh giá freshness/assurance. Có thể truyền access token hoặc assertion đã được issuer tin cậy cấp, có audience phù hợp. Không chuyển tiếp một ID token dành cho frontend tới mọi service và không biến một cờ `stepUpCompleted` trong request thành bằng chứng.
+With microservices, define which service is responsible for evaluating freshness/assurance. You can pass access tokens or assertions issued by a trusted issuer with the appropriate audience. Do not forward a frontend-intended ID token to every service, and do not treat a `stepUpCompleted` flag in a request as proof.
 
-## 5. Gắn step-up với hành động cụ thể
+## 5. Binding step-up to a specific action
 
-Một lỗi thiết kế phổ biến là xác thực lại thành công rồi tạo một khoảng thời gian dài mà mọi thao tác nhạy cảm đều được phép. Nếu attacker đã kiểm soát session, họ có thể chờ user hoàn tất step-up cho một action hợp lệ rồi thay đổi request hoặc thực hiện action khác.
+A common design flaw is completing re-authentication and then granting a long window during which any sensitive operation is allowed. If an attacker already controls the session, they can wait for the user to complete step-up for a legitimate action and then alter the request or perform a different action.
 
-Với các giao dịch có tác động lớn, step-up nên gắn với **transaction intent**: một bản ghi server-side mô tả chính xác action mà người dùng sắp thực hiện.
+For high-impact transactions, step-up should bind to a **transaction intent**: a server-side record describing the exact action the user is about to perform.
 
-Ví dụ intent chuyển tiền:
+Example transfer intent:
 
 ```json
 {
@@ -193,11 +193,11 @@ Ví dụ intent chuyển tiền:
 }
 ```
 
-Intent phải được tạo và lưu ở server. Client có thể hiển thị nội dung nhưng không được tự sửa trạng thái hoặc tự khai báo đã xác thực. Challenge hoặc chữ ký cần được ràng buộc với ID và nội dung intent.
+The intent must be created and stored on the server. The client can display its contents, but cannot modify its status or self-report authentication completion. Challenges or signatures must bind to the intent ID and contents.
 
-### 5.1. Luồng step-up cho transaction
+### 5.1. Step-up flow for a transaction
 
-Một luồng khái niệm:
+A conceptual flow:
 
 ```mermaid
 sequenceDiagram
@@ -205,77 +205,77 @@ sequenceDiagram
     participant C as Client
     participant API as Business API
     participant IDP as Identity Provider / Authenticator
-    U->>C: Nhập giao dịch
+    U->>C: Enter transaction
     C->>API: POST /transfer-intents
-    API->>API: Validate, authorize và lưu intent
-    API-->>C: intentId + yêu cầu step-up
-    C->>IDP: Bắt đầu xác thực bổ sung với challenge
-    IDP-->>U: Hiển thị/đòi xác thực theo phương thức
-    U->>IDP: Hoàn tất step-up
-    IDP-->>C: Kết quả xác thực
+    API->>API: Validate, authorize, and save intent
+    API-->>C: intentId + step-up requirement
+    C->>IDP: Start additional auth with challenge
+    IDP-->>U: Display/prompt auth per method
+    U->>IDP: Complete step-up
+    IDP-->>C: Auth result
     C->>API: POST /transfer-intents/{id}/confirm
-    API->>API: Xác minh proof, freshness, intent và quyền hiện tại
-    API->>API: Thực hiện giao dịch nguyên tử/idempotent
-    API-->>C: Kết quả
+    API->>API: Verify proof, freshness, intent, and current permissions
+    API->>API: Execute transaction atomically/idempotently
+    API-->>C: Result
 ```
 
-### 5.2. State machine cho intent
+### 5.2. State machine for an intent
 
-Intent nên có trạng thái rõ ràng để không thể xác nhận tùy ý:
+An intent should have explicit states so it cannot be confirmed arbitrarily:
 
 ```mermaid
 stateDiagram-v2
     [*] --> PENDING_STEP_UP
-    PENDING_STEP_UP --> AUTHENTICATED: proof hợp lệ
-    PENDING_STEP_UP --> EXPIRED: quá hạn
-    PENDING_STEP_UP --> CANCELLED: user hủy
-    AUTHENTICATED --> EXECUTED: quyền và điều kiện còn hợp lệ
-    AUTHENTICATED --> EXPIRED: proof hết hạn
-    AUTHENTICATED --> CANCELLED: user hủy
-    AUTHENTICATED --> REJECTED: policy hoặc business rule từ chối
+    PENDING_STEP_UP --> AUTHENTICATED: valid proof
+    PENDING_STEP_UP --> EXPIRED: expired
+    PENDING_STEP_UP --> CANCELLED: user cancels
+    AUTHENTICATED --> EXECUTED: permissions and conditions still valid
+    AUTHENTICATED --> EXPIRED: proof expired
+    AUTHENTICATED --> CANCELLED: user cancels
+    AUTHENTICATED --> REJECTED: policy or business rule rejects
     EXECUTED --> [*]
     EXPIRED --> [*]
     CANCELLED --> [*]
     REJECTED --> [*]
 ```
 
-Chỉ cho phép chuyển trạng thái theo các cạnh đã định nghĩa. Không cho client gửi trực tiếp `status=AUTHENTICATED` hoặc `status=EXECUTED`. Server quản lý state transition trong transaction và ghi audit.
+Only allow state transitions along defined edges. Do not let clients directly send `status=AUTHENTICATED` or `status=EXECUTED`. The server manages state transitions inside transactions and writes audit logs.
 
-### 5.3. Những trường cần ràng buộc vào transaction
+### 5.3. Fields to bind to a transaction
 
-Tùy loại action, intent có thể ràng buộc:
+Depending on the action type, an intent may bind:
 
-- Principal/user đã đăng nhập.
-- Action cụ thể, ví dụ `payment:create` hoặc `security-key:rotate`.
-- Object hoặc account nguồn.
-- Người nhận/đích đến.
-- Số tiền, đơn vị tiền tệ, phí hoặc giới hạn.
-- Các field nghiệp vụ quan trọng khác.
-- Nonce/challenge, thời điểm hết hạn và ID duy nhất.
+- Logged-in principal/user.
+- Specific action, e.g., `payment:create` or `security-key:rotate`.
+- Source object or account.
+- Recipient/destination.
+- Amount, currency, fee, or limits.
+- Other critical business fields.
+- Nonce/challenge, expiration timestamp, and unique ID.
 
-Nếu một trường quan trọng thay đổi sau khi người dùng xác nhận, proof cũ phải mất hiệu lực và cần tạo intent/challenge mới. Ví dụ, người dùng xác nhận chuyển 5 triệu cho Bob nhưng request thực thi bị sửa thành 50 triệu cho Charlie; server phải từ chối vì nội dung không khớp intent đã được xác nhận.
+If any critical field changes after user confirmation, the old proof must be invalidated and a new intent/challenge must be created. For example, a user confirms transferring 5 million to Bob, but the execution request is altered to 50 million to Charlie; the server must reject it because the content does not match the confirmed intent.
 
-## 6. Chống replay, substitution và race condition
+## 6. Preventing replay, substitution, and race conditions
 
-Step-up proof là bằng chứng nhạy cảm. Nếu có thể phát lại hoặc dùng cho action khác, cơ chế này có thể trở thành đường vòng bảo mật.
+Step-up proof is sensitive evidence. If it can be replayed or used for another action, this mechanism can become a security bypass.
 
-### 6.1. Challenge một lần và có thời hạn
+### 6.1. Single-use, time-bounded challenges
 
-Challenge cần:
+Challenges must:
 
-- Được sinh bằng CSPRNG với entropy phù hợp.
-- Gắn với user, session/client và transaction intent.
-- Có thời hạn ngắn và trạng thái sử dụng rõ ràng.
-- Được tiêu thụ một lần duy nhất trong transaction nguyên tử.
-- Không được chấp nhận khi đã hết hạn, đã dùng hoặc thuộc intent khác.
+- Be generated using a CSPRNG with adequate entropy.
+- Be bound to the user, session/client, and transaction intent.
+- Have a short lifetime and explicit usage state.
+- Be consumed exactly once in an atomic transaction.
+- Never be accepted when expired, already used, or belonging to another intent.
 
-Không dùng timestamp đơn lẻ làm nonce. Hai request có thể cùng timestamp hoặc bị phát lại trong cửa sổ chấp nhận. Dùng nonce ngẫu nhiên hoặc ID duy nhất, lưu trạng thái đã dùng và giới hạn thời gian.
+Do not use a timestamp alone as a nonce. Two requests can share a timestamp or be replayed within the acceptance window. Use a random nonce or unique ID, store consumed state, and enforce time limits.
 
-### 6.2. Chống transaction substitution
+### 6.2. Preventing transaction substitution
 
-Transaction substitution xảy ra khi nội dung người dùng xác nhận khác với nội dung server thực thi. Cách phòng vệ là ràng buộc proof với transaction intent hoặc canonical representation của các trường quan trọng.
+Transaction substitution occurs when the content confirmed by the user differs from the content executed by the server. The defense is binding the proof to the transaction intent or a canonical representation of critical fields.
 
-Ví dụ, server tạo một biểu diễn canonical có quy tắc mã hóa không mơ hồ (chẳng hạn canonical JSON theo schema cố định hoặc encoding có length-prefix), rồi tính digest:
+For example, the server builds a canonical representation with unambiguous encoding rules (such as canonical JSON per a fixed schema or length-prefixed encoding), then computes a digest:
 
 ```pseudo
 canonical = encodeWithFixedSchema(
@@ -291,15 +291,15 @@ canonical = encodeWithFixedSchema(
 intentDigest = SHA256(canonical)
 ```
 
-Digest chỉ là dấu vân tay của nội dung canonical; tự tính SHA-256 không chứng minh người dùng đã xác nhận. Authenticator hoặc IdP cần tạo bằng chứng có thể liên kết với challenge/intent theo cơ chế đã chọn. Ví dụ, server có thể lưu ánh xạ challenge một lần tới `intentDigest`, rồi xác minh assertion ký đúng challenge đó. Khi xác nhận, server tính lại digest từ intent lưu trong database và kiểm tra ánh xạ cùng proof đã xác minh. Không lấy số tiền hoặc beneficiary mới từ request confirm rồi dùng chúng thay intent gốc.
+The digest is only a fingerprint of the canonical content; computing SHA-256 alone does not prove user confirmation. The authenticator or IdP must produce evidence linkable to the challenge/intent per the chosen mechanism. For instance, the server can store a one-time challenge mapping to `intentDigest`, then verify an assertion signing that exact challenge. On confirmation, the server recomputes the digest from the database-stored intent and verifies both the mapping and the verified proof. Do not take a new amount or beneficiary from the confirm request and substitute them for the original intent.
 
-Một passkey WebAuthn thông thường ký challenge của relying party, không tự hiển thị hay ký nội dung giao dịch theo cách người dùng có thể đọc. Nếu cần chứng minh người dùng đã xác nhận đúng người nhận/số tiền, ứng dụng phải hiển thị transaction details đáng tin cậy và thiết kế transaction confirmation/dynamic linking phù hợp; không được tuyên bố rằng mọi WebAuthn assertion tự động ký toàn bộ nội dung nghiệp vụ.
+A standard WebAuthn passkey signs the relying party's challenge; it does not automatically display or sign human-readable transaction details. If you need to prove the user confirmed the exact recipient/amount, the application must display trustworthy transaction details and design appropriate transaction confirmation/dynamic linking; never claim that every WebAuthn assertion automatically signs all business content.
 
-### 6.3. Chống race và double execution
+### 6.3. Preventing races and double execution
 
-Hai request confirm đồng thời có thể cùng vượt qua kiểm tra nếu hệ thống không cập nhật trạng thái nguyên tử. Dùng transaction database, optimistic locking hoặc điều kiện update để chỉ một request tiêu thụ intent thành công.
+Two concurrent confirm requests can both pass checks if the system does not update state atomically. Use database transactions, optimistic locking, or conditional updates so only one request consumes the intent.
 
-Ví dụ:
+Example:
 
 ```sql
 UPDATE transfer_intents
@@ -311,60 +311,60 @@ WHERE intent_id = :intentId
   AND proof_used_at IS NULL;
 ```
 
-Chỉ khi số dòng cập nhật bằng 1 mới được tiếp tục. Khi thực thi giao dịch, cần idempotency key và cơ chế đảm bảo side effect không bị lặp khi client retry do timeout. Nếu giao dịch và việc đánh dấu intent không thể nằm trong cùng transaction, hãy thiết kế outbox/saga hoặc quy trình đối soát để tránh trạng thái nửa chừng.
+Only proceed if the number of updated rows equals 1. When executing the transaction, use an idempotency key and mechanisms ensuring side effects are not duplicated if the client retries on timeout. If executing the transaction and marking the intent cannot share the same transaction, design an outbox/saga or reconciliation workflow to avoid half-completed states.
 
-## 7. Step-up không thay thế authorization và business validation
+## 7. Step-up does not replace authorization and business validation
 
-Một user hoàn tất MFA vẫn có thể không có quyền hoàn tiền hoặc thay đổi khóa hệ thống. Một giao dịch được xác nhận bằng passkey vẫn có thể không hợp lệ vì vượt hạn mức, tài khoản bị khóa hoặc người nhận không được phép.
+A user who completes MFA may still lack permission to issue refunds or rotate system keys. A transaction confirmed with a passkey may still be invalid due to exceeded limits, a locked account, or a disallowed recipient.
 
-Trước khi thực thi, server cần xác minh lại:
+Before execution, the server must re-verify:
 
-1. Principal vẫn là user đã xác thực và proof thuộc đúng user/session/intent.
-2. Bằng chứng step-up chưa hết hạn, chưa dùng và đạt assurance/freshness yêu cầu.
-3. User vẫn có permission cho action.
-4. User vẫn được phép thao tác trên object/account/tenant cụ thể.
-5. Transaction intent chưa bị sửa, hủy hoặc thực thi.
-6. Dữ liệu và trạng thái nghiệp vụ vẫn hợp lệ tại thời điểm thực thi.
-7. Hạn mức, quota, risk policy và các kiểm soát khác vẫn được đáp ứng.
+1. The principal is still the authenticated user and the proof belongs to the right user/session/intent.
+2. The step-up proof is unexpired, unused, and meets required assurance/freshness.
+3. The user still holds permission for the action.
+4. The user is still allowed to operate on the specific object/account/tenant.
+5. The transaction intent has not been modified, canceled, or executed.
+6. Business data and state remain valid at execution time.
+7. Limits, quotas, risk policies, and other controls are still satisfied.
 
-Quyền có thể bị thu hồi giữa lúc bắt đầu step-up và lúc confirm. Do đó, không nên coi việc tạo intent hoặc xác thực thành công trước đó là sự cho phép vĩnh viễn. Hãy kiểm tra quyền hiện tại ở bước commit.
+Permissions can be revoked between starting step-up and confirmation. Therefore, creating an intent or prior successful authentication must not be treated as permanent permission. Re-check current permissions at commit time.
 
-## 8. Step-up cho các nhóm hành động khác nhau
+## 8. Step-up across different action groups
 
-### 8.1. Đổi email, số điện thoại hoặc mật khẩu
+### 8.1. Changing email, phone number, or password
 
-Đổi thông tin liên hệ có thể làm thay đổi kênh khôi phục tài khoản. Trước khi thực hiện, có thể yêu cầu step-up bằng phương thức đã đăng ký. Sau đó gửi xác minh tới địa chỉ/số mới và chỉ cập nhật khi hoàn tất quy trình theo policy.
+Changing contact details can alter account recovery channels. Before proceeding, step-up with a registered method can be required. Then send verification to the new address/number and only update once the process completes per policy.
 
-Không gửi mật khẩu mới hoặc OTP trong URL. Không cho phép session cũ tự động thay đổi MFA hoặc recovery factor mà không có xác thực mạnh. Khi thay đổi thành công, cân nhắc thu hồi session/token cũ hoặc thông báo tới kênh liên hệ đã đăng ký.
+Do not send new passwords or OTPs in URLs. Do not let an old session automatically alter MFA or recovery factors without strong authentication. Upon successful change, consider revoking old sessions/tokens or notifying registered contact channels.
 
-### 8.2. Thay đổi MFA hoặc recovery method
+### 8.2. Changing MFA or recovery methods
 
-Thêm hoặc xóa passkey, thay đổi authenticator, tạo recovery code hoặc tắt MFA có thể giúp attacker duy trì quyền kiểm soát tài khoản. Nên yêu cầu step-up bằng một yếu tố hiện có, ghi audit, thông báo cho người dùng và áp dụng thời gian chờ hoặc kiểm soát bổ sung khi phù hợp.
+Adding or removing passkeys, changing authenticators, generating recovery codes, or disabling MFA can help an attacker maintain account control. Require step-up with an existing factor, log audits, notify the user, and apply waiting periods or additional controls where appropriate.
 
-Không để một session chỉ vừa được tạo bằng recovery flow có thể ngay lập tức xóa mọi yếu tố xác thực cũ mà không có kiểm soát bổ sung. Quy trình account recovery phải được xem là một phần của authentication security, không phải đường tắt bỏ qua MFA.
+Do not let a session just created via a recovery flow immediately delete all old authentication factors without additional controls. Account recovery workflows must be treated as part of authentication security, not a shortcut to bypass MFA.
 
-### 8.3. Xuất dữ liệu hoặc thao tác quản trị
+### 8.3. Data exports or administrative actions
 
-Xuất dữ liệu hàng loạt có thể gây rò rỉ trên diện rộng. Step-up có thể kết hợp với permission `data:export`, giới hạn tenant, quota, phê duyệt và audit. Nếu file được tạo bất đồng bộ, cần xác định proof áp dụng cho yêu cầu tạo export và kiểm tra quyền khi job thực thi/tạo link tải.
+Bulk data exports can cause widespread leaks. Step-up can be combined with `data:export` permissions, tenant limits, quotas, approvals, and audits. If files are generated asynchronously, ensure proof applies to the export creation request and check permissions when the job executes/generates download links.
 
-Đối với thao tác cấp role hoặc thay đổi policy, nên yêu cầu assurance cao, xác nhận nội dung thay đổi và có thể áp dụng dual control (người tạo và người phê duyệt khác nhau). Không cho người dùng tự nâng quyền của chính mình chỉ vì đã hoàn tất MFA.
+For role-assignment or policy-modification operations, require high assurance, change confirmation, and potentially dual control (separate creator and approver). Do not allow users to escalate their own privileges merely because they completed MFA.
 
-## 9. Xử lý timeout, hủy và khôi phục
+## 9. Handling timeouts, cancellations, and recovery
 
-Step-up có thể bị gián đoạn do người dùng đóng trình duyệt, thiết bị mất kết nối, IdP lỗi hoặc challenge hết hạn. Hệ thống cần có hành vi rõ ràng:
+Step-up can be interrupted by the user closing the browser, device disconnection, IdP failures, or challenge expiration. The system needs clear behavior:
 
-- Intent hết hạn phải chuyển sang trạng thái `EXPIRED`; không thực thi giao dịch.
-- User hủy phải chuyển sang `CANCELLED`; không giữ proof để dùng lại.
-- IdP/authenticator không sẵn sàng thì action nhạy cảm phải chờ hoặc bị từ chối theo policy, không tự động bỏ qua step-up.
-- Nếu client không nhận được response sau confirm, client có thể truy vấn trạng thái intent bằng ID đã được xác thực thay vì gửi lại một action mới không có idempotency.
-- Khi retry, server phải trả trạng thái nhất quán và không thực hiện side effect lần thứ hai.
-- Nếu user mất thiết bị/passkey, recovery phải dùng quy trình có assurance phù hợp, rate limit, audit và thông báo.
+- Expired intents must transition to `EXPIRED`; do not execute the transaction.
+- User cancellations must transition to `CANCELLED`; do not retain proofs for reuse.
+- If the IdP/authenticator is unavailable, sensitive actions must wait or be rejected per policy, never silently skipping step-up.
+- If the client receives no response after confirm, the client can query intent status using its authenticated ID rather than submitting a new action without idempotency.
+- On retry, the server must return a consistent state and must not execute side effects a second time.
+- If a user loses their device/passkey, recovery must use a flow with appropriate assurance, rate limits, audits, and notifications.
 
-Không nên có một fallback yếu hơn tự động kích hoạt mà không đánh giá rủi ro. Ví dụ, nếu passkey không dùng được thì tự động chuyển sang SMS OTP cho giao dịch lớn có thể làm giảm assurance ngoài ý muốn. Fallback cần được xác định trước, có điều kiện và có thể yêu cầu hỗ trợ thủ công.
+There should be no weaker fallback automatically triggered without a risk assessment. For example, automatically falling back to SMS OTP for large transactions when passkeys are unavailable can unintentionally lower assurance. Fallbacks must be pre-defined, conditional, and may require manual support.
 
-## 10. API design cho step-up
+## 10. API design for step-up
 
-Một thiết kế API có thể tách bước tạo intent, hoàn tất step-up và commit action:
+An API design can separate creating the intent, completing step-up, and committing the action:
 
 ```http
 POST /api/transfer-intents
@@ -379,7 +379,7 @@ Content-Type: application/json
 }
 ```
 
-Response có thể chứa ID intent và thông tin yêu cầu xác thực bổ sung:
+The response can include the intent ID and details of the additional authentication requirement:
 
 ```json
 {
@@ -393,7 +393,7 @@ Response có thể chứa ID intent và thông tin yêu cầu xác thực bổ s
 }
 ```
 
-Sau khi client hoàn tất WebAuthn/IdP flow, nó gửi proof hoặc authorization code theo hợp đồng đã thiết kế. Server xác minh proof, gắn nó với challenge và intent rồi mới cho phép confirm:
+After the client completes the WebAuthn/IdP flow, it sends the proof or authorization code per the designed contract. The server verifies the proof, binds it to the challenge and intent, and only then permits confirmation:
 
 ```http
 POST /api/transfer-intents/tr-intent-91ac/confirm
@@ -407,118 +407,118 @@ Content-Type: application/json
 }
 ```
 
-Đây là ví dụ API minh họa; không phải schema chuẩn của WebAuthn hoặc OIDC. Trong triển khai thực tế, assertion WebAuthn có cấu trúc và cần được xác minh theo WebAuthn; authorization code phải được đổi tại token endpoint theo OAuth/OIDC. Không nhận một chuỗi `mfa=true` hoặc `verified=true` do client tự tạo.
+This is an illustrative API example, not a standard WebAuthn or OIDC schema. In actual implementations, WebAuthn assertions are structured and must be verified per WebAuthn; authorization codes must be exchanged at the token endpoint per OAuth/OIDC. Do not accept a self-created `mfa=true` or `verified=true` string from the client.
 
-### 10.1. Bảo vệ endpoint challenge và confirm
+### 10.1. Protecting challenge and confirm endpoints
 
-- `create-intent` cần authentication và authorization ban đầu; kiểm tra dữ liệu, hạn mức và object/account.
-- `start-step-up` chỉ được tạo challenge cho principal/intent hợp lệ; giới hạn số challenge và thời gian sống.
-- `complete-step-up` xác minh proof, challenge, user, session, origin/RP ID hoặc issuer tùy cơ chế.
-- `confirm` kiểm tra proof đã gắn với đúng intent, quyền hiện tại, transaction digest và trạng thái; tiêu thụ proof một lần.
-- `status` chỉ cho principal được phép biết trạng thái intent; tránh làm lộ thông tin giao dịch qua ID đoán được.
+- `create-intent` requires initial authentication and authorization; validates data, limits, and object/account.
+- `start-step-up` may only issue challenges for valid principals/intents; limits challenge count and lifetime.
+- `complete-step-up` verifies proof, challenge, user, session, origin/RP ID, or issuer depending on the mechanism.
+- `confirm` verifies the proof is bound to the exact intent, current permissions, transaction digest, and status; consumes proof once.
+- `status` exposes intent status only to authorized principals; avoids leaking transaction info via guessable IDs.
 
-Không cho client chỉ định `assuranceLevel` hoặc `auth_time` trong request. Các giá trị này phải đến từ token/assertion đã xác minh hoặc trạng thái server-side đáng tin cậy.
+Do not let clients specify `assuranceLevel` or `auth_time` in requests. These values must originate from verified tokens/assertions or trusted server-side state.
 
-## 11. Logging, audit và giám sát
+## 11. Logging, auditing, and monitoring
 
-Với hành động nhạy cảm, audit trail cần cho biết ai đã yêu cầu action, step-up được yêu cầu ở mức nào, phương thức nào được sử dụng, intent nào được xác nhận và kết quả cuối cùng.
+For sensitive actions, the audit trail must show who requested the action, what step-up level was required, which method was used, which intent was confirmed, and the final outcome.
 
-Các trường log có thể gồm:
+Log fields may include:
 
-- Principal ID và loại principal đã xác minh.
-- Action, object/account và transaction intent ID.
-- Lý do kích hoạt step-up: freshness, risk signal hoặc action classification.
-- Assurance policy yêu cầu và assurance/method đã được xác minh theo profile.
-- Thời điểm xác thực gần nhất, challenge ID hoặc correlation ID; không ghi secret/assertion đầy đủ.
-- Kết quả step-up: success, failure, timeout, expired, cancelled hoặc replay detected.
-- Kết quả authorization/business validation và trạng thái commit.
-- Request ID, trace ID, client, thời gian và reason code.
+- Verified principal ID and principal type.
+- Action, object/account, and transaction intent ID.
+- Reason step-up was triggered: freshness, risk signal, or action classification.
+- Required assurance policy and verified assurance/method per profile.
+- Timestamp of last authentication, challenge ID, or correlation ID; do not log full secrets/assertions.
+- Step-up outcome: success, failure, timeout, expired, cancelled, or replay detected.
+- Authorization/business validation outcome and commit status.
+- Request ID, trace ID, client, timestamp, and reason code.
 
-Không ghi password, OTP, recovery code, private key, session cookie, access/refresh token hoặc WebAuthn assertion đầy đủ. Giới hạn quyền đọc audit log, bảo vệ log khỏi sửa đổi và đặt retention theo yêu cầu dữ liệu.
+Do not log passwords, OTPs, recovery codes, private keys, session cookies, access/refresh tokens, or full WebAuthn assertions. Restrict read access to audit logs, protect logs against tampering, and set retention per data requirements.
 
-Các tín hiệu nên theo dõi:
+Signals to monitor:
 
-- Nhiều lần step-up thất bại hoặc challenge được tạo liên tục cho cùng một user.
-- Push approval bất thường hoặc số lần từ chối tăng cao.
-- Proof bị replay, dùng sai intent hoặc gửi từ session/client khác.
-- Một user thực hiện nhiều action nhạy cảm trong thời gian ngắn.
-- Step-up thành công nhưng action bị từ chối do permission, tenant hoặc business state.
-- Tỷ lệ timeout của IdP/authenticator tăng, gây gián đoạn action nhạy cảm.
-- Recovery flow được dùng ngay trước khi thay đổi thông tin thanh toán hoặc MFA.
+- Repeated failed step-up attempts or continuous challenge generation for the same user.
+- Unusual push approvals or spikes in rejections.
+- Replayed proofs, proofs used for the wrong intent, or proofs sent from a different session/client.
+- One user performing many sensitive actions within a short timeframe.
+- Step-up succeeding while the action is rejected due to permissions, tenant, or business state.
+- Rising IdP/authenticator timeouts disrupting sensitive actions.
+- Recovery flow used immediately prior to modifying payment or MFA details.
 
-Alert cần gắn với ngữ cảnh và mức rủi ro. Một lần step-up thất bại có thể do người dùng nhập sai hoặc thiết bị không tương thích; nhiều lần thất bại kết hợp với thay đổi thiết bị và giao dịch bất thường cần được điều tra kỹ hơn.
+Alerts should tie to context and risk levels. A single failed step-up might be user mistyping or device incompatibility; repeated failures combined with device changes and anomalous transactions require deeper investigation.
 
-## 12. Kiểm thử step-up authentication
+## 12. Testing step-up authentication
 
-Kiểm thử cần bao phủ cả luồng thành công, từ chối, replay, thay đổi transaction và lỗi phụ thuộc. Một ma trận cơ bản:
+Testing must cover success paths, rejections, replays, transaction alterations, and dependency failures. A baseline matrix:
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected result |
 |---|---|
-| User có session nhưng action yêu cầu step-up | Không thực thi trước khi có proof hợp lệ |
-| Step-up thành công nhưng user không có permission | Authorization vẫn từ chối |
-| Proof hợp lệ nhưng `auth_time` quá cũ | Yêu cầu step-up mới hoặc từ chối |
-| `acr`/`amr` không đạt mức yêu cầu | Từ chối action hoặc yêu cầu phương thức phù hợp |
-| Challenge hết hạn | Proof bị từ chối |
-| Challenge đã dùng | Replay bị từ chối |
-| Proof thuộc user/session khác | Bị từ chối |
-| Người nhận hoặc số tiền đổi sau khi xác nhận | Intent digest không khớp; không thực thi |
-| Hai request confirm đồng thời | Chỉ một request tiêu thụ intent và thực thi |
-| User hủy hoặc intent hết hạn | Không có side effect |
-| IdP không khả dụng | Action nhạy cảm fail closed theo policy |
-| MFA recovery vừa xảy ra | Áp dụng delay/step-up bổ sung nếu policy yêu cầu |
-| Step-up thành công nhưng object thuộc tenant khác | Object authorization từ chối |
-| Client gửi `mfa=true` tự khai báo | Không được xem là proof |
+| User has a session but action requires step-up | Not executed before valid proof |
+| Step-up succeeds but user lacks permission | Authorization still rejects |
+| Valid proof but `auth_time` too old | Require fresh step-up or reject |
+| `acr`/`amr` does not meet required level | Reject action or require appropriate method |
+| Challenge expired | Proof rejected |
+| Challenge already used | Replay rejected |
+| Proof belongs to another user/session | Rejected |
+| Recipient or amount changed after confirmation | Intent digest mismatch; not executed |
+| Two concurrent confirm requests | Only one request consumes intent and executes |
+| User cancels or intent expires | No side effects |
+| IdP unavailable | Sensitive action fails closed per policy |
+| MFA recovery just occurred | Enforce delay/additional step-up if policy requires |
+| Step-up succeeds but object belongs to another tenant | Object authorization rejects |
+| Client sends self-declared `mfa=true` | Not treated as proof |
 
-### 12.1. Kiểm thử transaction substitution
+### 12.1. Testing transaction substitution
 
-1. Tạo intent chuyển 5.000.000 đồng tới Bob.
-2. Bắt đầu step-up và xác nhận nội dung intent.
-3. Thay beneficiary thành Charlie hoặc amount thành 50.000.000 trong request confirm.
-4. Xác minh server chỉ dùng intent đã lưu và từ chối khi digest/proof không khớp.
-5. Kiểm tra không có giao dịch hoặc side effect nào được tạo.
+1. Create an intent to transfer 5,000,000 VND to Bob.
+2. Start step-up and confirm the intent details.
+3. Change beneficiary to Charlie or amount to 50,000,000 in the confirm request.
+4. Verify the server uses only the stored intent and rejects when digest/proof mismatches.
+5. Check that no transaction or side effect was created.
 
-### 12.2. Kiểm thử freshness và session binding
+### 12.2. Testing freshness and session binding
 
-1. Tạo session với `auth_time` cũ hơn ngưỡng policy.
-2. Gọi action nhạy cảm và xác minh step-up được yêu cầu.
-3. Hoàn tất step-up, lấy token/assertion mới theo cơ chế triển khai.
-4. Dùng proof từ session khác hoặc user khác để confirm; kỳ vọng bị từ chối.
-5. Dùng proof đúng nhưng sau khi hết hạn; kỳ vọng bị từ chối.
-6. Thu hồi session hoặc permission giữa lúc step-up và commit; xác minh server kiểm tra lại trước khi thực thi.
+1. Create a session with an `auth_time` older than the policy threshold.
+2. Call a sensitive action and verify step-up is required.
+3. Complete step-up, obtain a new token/assertion per implementation mechanism.
+4. Use a proof from a different session or user to confirm; expect rejection.
+5. Use a valid proof after expiration; expect rejection.
+6. Revoke the session or permission between step-up and commit; verify the server re-checks before executing.
 
-Với WebAuthn, cần kiểm thử challenge, origin, RP ID, credential ownership, user verification và chống replay. Với OIDC, kiểm thử issuer, audience, nonce, `auth_time`, `acr`, `amr`, `max_age` và xử lý khi IdP không đáp ứng mức assurance yêu cầu.
+For WebAuthn, test challenge, origin, RP ID, credential ownership, user verification, and anti-replay. For OIDC, test issuer, audience, nonce, `auth_time`, `acr`, `amr`, `max_age`, and handling when the IdP does not meet the required assurance level.
 
-## 13. Checklist thiết kế step-up cho một business flow
+## 13. Checklist for designing step-up in a business flow
 
-- [ ] Xác định action nào nhạy cảm và lý do cần step-up.
-- [ ] Định nghĩa freshness, assurance level và phương thức được chấp nhận.
-- [ ] Phân biệt re-authentication, MFA, transaction confirmation và authorization.
-- [ ] Bằng chứng step-up được xác minh ở server; không tin cờ do client gửi.
-- [ ] Challenge ngẫu nhiên, ngắn hạn, dùng một lần và gắn với principal/session.
-- [ ] Transaction intent được lưu ở server và ràng buộc action, object, người nhận, số tiền hoặc dữ liệu quan trọng.
-- [ ] Nội dung hiển thị cho người dùng khớp với nội dung server sẽ thực thi.
-- [ ] Thay đổi dữ liệu quan trọng sau xác nhận làm proof mất hiệu lực.
-- [ ] Commit kiểm tra lại permission, object authorization, business state và hạn mức.
-- [ ] Intent state transition nguyên tử; chống replay, double submit và race condition.
-- [ ] Có idempotency và cách truy vấn trạng thái khi client timeout.
-- [ ] Fallback/recovery không tự động hạ assurance ngoài policy.
-- [ ] Có audit cho yêu cầu, xác thực, quyết định và kết quả cuối cùng; không log secret.
-- [ ] Có negative tests cho proof sai, cũ, replay, sai session, sai transaction và không có quyền.
+- [ ] Identify which actions are sensitive and why step-up is needed.
+- [ ] Define freshness, assurance level, and accepted methods.
+- [ ] Distinguish re-authentication, MFA, transaction confirmation, and authorization.
+- [ ] Step-up proof is verified server-side; do not trust client-sent flags.
+- [ ] Challenges are random, short-lived, single-use, and bound to principal/session.
+- [ ] Transaction intents are stored server-side and bind action, object, recipient, amount, or critical data.
+- [ ] Content displayed to the user matches what the server will execute.
+- [ ] Changing critical data after confirmation invalidates old proofs.
+- [ ] Commit re-checks permissions, object authorization, business state, and limits.
+- [ ] Intent state transitions are atomic; prevent replays, double submits, and race conditions.
+- [ ] Idempotency and status querying exist when clients time out.
+- [ ] Fallbacks/recovery do not automatically downgrade assurance outside policy.
+- [ ] Auditing covers requests, authentication, decisions, and final outcomes; do not log secrets.
+- [ ] Negative tests cover invalid, stale, replayed, wrong-session, wrong-transaction proofs, and missing permissions.
 
-## 14. Nguyên tắc cần ghi nhớ
+## 14. Key takeaways
 
-Step-up authentication yêu cầu người dùng chứng minh lại danh tính hoặc đạt mức assurance cao hơn trước action có rủi ro. Nó có thể được kích hoạt theo freshness, loại hành động hoặc tín hiệu rủi ro. Phương thức xác thực phải phù hợp với mức tác động; passkey/WebAuthn hoặc security key thường có khả năng chống phishing tốt hơn OTP nhập thủ công khi triển khai đúng.
+Step-up authentication requires users to re-prove their identity or achieve higher assurance before a risky action. It can be triggered by freshness, action type, or risk signals. The authentication method must match the impact level; passkeys/WebAuthn or security keys generally provide better phishing resistance than manually entered OTPs when configured properly.
 
-Step-up không tự cấp quyền. API vẫn phải kiểm tra permission, object, tenant, trạng thái và business rule tại thời điểm commit. Với giao dịch quan trọng, hãy gắn proof với transaction intent và nội dung người dùng đã xác nhận, dùng challenge một lần, hết hạn ngắn và state transition nguyên tử. Nếu nội dung thay đổi, proof cũ không được dùng cho giao dịch mới.
+Step-up does not grant permissions on its own. APIs must still verify permissions, objects, tenants, states, and business rules at commit time. For critical transactions, bind proofs to transaction intents and user-confirmed details, use single-use short-lived challenges, and enforce atomic state transitions. If details change, old proofs must not be used for the new transaction.
 
-Một phép thử thực tế là hoàn tất step-up cho một giao dịch hợp lệ rồi thay số tiền hoặc người nhận trước khi confirm. Nếu API vẫn thực hiện giao dịch đã bị thay đổi, step-up chưa bảo vệ được business flow. Bằng chứng xác thực phải gắn với đúng principal, đúng thời điểm và đúng hành động mà server thực thi.
+A practical litmus test is completing step-up for a valid transaction and then altering the amount or recipient before confirmation. If the API still executes the altered transaction, step-up is not yet protecting the business flow. Authentication evidence must bind to the right principal, the right time, and the exact action the server executes.
 
-## Tài liệu tham khảo
+## References
 
-- OpenID Connect Core 1.0 — `auth_time`, `acr`, `amr`, `max_age`, `prompt` và authentication request.
-- W3C Web Authentication (WebAuthn) — challenge, relying party, origin và user verification.
-- FIDO Alliance — Passkeys và xác thực chống phishing.
+- OpenID Connect Core 1.0 — `auth_time`, `acr`, `amr`, `max_age`, `prompt`, and authentication requests.
+- W3C Web Authentication (WebAuthn) — challenge, relying party, origin, and user verification.
+- FIDO Alliance — Passkeys and phishing-resistant authentication.
 - NIST SP 800-63B — Digital Identity Guidelines: Authentication and Authenticator Management.
-- OWASP Authentication Cheat Sheet — reauthentication và quản lý session.
-- OWASP Transaction Authorization Cheat Sheet — xác nhận giao dịch và ràng buộc nội dung hành động.
-- RFC 6749 / RFC 7636 — OAuth 2.0 Authorization Framework và PKCE.
+- OWASP Authentication Cheat Sheet — reauthentication and session management.
+- OWASP Transaction Authorization Cheat Sheet — transaction confirmation and binding action content.
+- RFC 6749 / RFC 7636 — OAuth 2.0 Authorization Framework and PKCE.

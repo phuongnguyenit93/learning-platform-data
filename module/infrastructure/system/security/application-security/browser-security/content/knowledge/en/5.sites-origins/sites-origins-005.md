@@ -1,39 +1,39 @@
-# Public suffix — ranh giới miền trong mô hình site và origin
+# Public Suffix — Domain Boundaries in the Site and Origin Model
 
-> **Chương:** Site và origin  
-> **Mục tiêu:** Hiểu public suffix, Public Suffix List (PSL), registrable domain (eTLD+1), quy tắc xác định site và origin; vận dụng khi thiết kế cookie, chống CSRF, CORS, cách ly tenant và kiểm chứng chính sách trên trình duyệt.
+> **Chapter:** Sites and Origins  
+> **Goal:** Understand public suffixes, the Public Suffix List (PSL), registrable domains (eTLD+1), and rules for determining site and origin; apply this knowledge when designing cookies, CSRF defenses, CORS, tenant isolation, and verifying policies in browsers.
 
-## 1. Vì sao cần khái niệm public suffix?
+## 1. Why Is the Public Suffix Concept Needed?
 
-Giả sử người dùng đang mở các địa chỉ:
+Suppose a user opens the following addresses:
 
 - `https://cart.shop.example.co.uk`
 - `https://login.example.co.uk`
 - `https://alice.github.io`
 - `https://bob.github.io`
 
-Hai trang đầu có thể thuộc cùng tổ chức quản lý tên miền `example.co.uk`. Ngược lại, hai trang sau có thể do **hai người khác nhau** xuất bản trên một nền tảng hosting chung, dù đều kết thúc bằng `github.io`.
+The first two pages may belong to the same organization managing the domain `example.co.uk`. By contrast, the latter two may be published by **two different people** on a shared hosting platform, even though both end with `github.io`.
 
-Nếu một chương trình chỉ lấy **hai nhãn cuối** của hostname để xác định “miền gốc”, nó sẽ kết luận sai. Với `cart.shop.example.co.uk`, hai nhãn cuối là `co.uk`, vốn là vùng đăng ký dùng chung. Với `alice.github.io` và `bob.github.io`, lấy `github.io` cũng có thể gom hai tenant độc lập thành cùng một site.
+If a program simply takes the **last two labels** of a hostname to determine the “root domain,” it will draw the wrong conclusion. For `cart.shop.example.co.uk`, the last two labels are `co.uk`, which is a shared registration space. For `alice.github.io` and `bob.github.io`, taking `github.io` could likewise lump two independent tenants into the same site.
 
-Trình duyệt cần biết nơi nào là **hậu tố tên miền công cộng** và đâu là phần tên miền do một chủ thể đăng ký hoặc quản lý riêng. Những thông tin này ảnh hưởng trực tiếp tới phạm vi cookie và cách phân loại request **same-site/cross-site**.
+Browsers need to know where the **public domain suffix** ends and where the domain portion registered or managed independently by a single party begins. This information directly affects cookie scope and how **same-site/cross-site** requests are classified.
 
-**Public suffix** là một ranh giới phân tách tên miền dùng cho những mục đích đó; **Public Suffix List (PSL)** là bộ quy tắc hỗ trợ xác định ranh giới này.
+A **public suffix** is a domain separation boundary used for those purposes; the **Public Suffix List (PSL)** is the rule set that helps determine this boundary.
 
-## 2. Định nghĩa: public suffix, PSL và registrable domain
+## 2. Definitions: Public Suffix, PSL, and Registrable Domain
 
-**Public suffix** là phần hậu tố của một hostname mà dưới đó các chủ thể độc lập có thể được phép đăng ký hoặc được cấp tên miền trực tiếp. Public suffix không nhất thiết chỉ có một nhãn.
+A **public suffix** is the suffix portion of a hostname beneath which independent parties may directly register or be allocated domains. A public suffix does not necessarily consist of just a single label.
 
-**Registrable domain** là public suffix cộng với **một nhãn ngay bên trái nó**. Tên gọi phổ biến trong lập trình là **eTLD+1** (*effective top-level domain plus one*). Những nhãn nằm trước registrable domain là phần subdomain.
+A **registrable domain** is the public suffix plus **one label immediately to its left**. The common term in programming is **eTLD+1** (*effective top-level domain plus one*). Labels preceding the registrable domain form the subdomain portion.
 
 | Hostname | Public suffix | Registrable domain (eTLD+1) | Subdomain |
 | --- | --- | --- | --- |
 | `shop.example.com` | `com` | `example.com` | `shop` |
 | `cart.shop.example.co.uk` | `co.uk` | `example.co.uk` | `cart.shop` |
 | `api.example.com.au` | `com.au` | `example.com.au` | `api` |
-| `alice.github.io` | `github.io` khi bao gồm PRIVATE | `alice.github.io` | Không có |
-| `bob.github.io` | `github.io` khi bao gồm PRIVATE | `bob.github.io` | Không có |
-| `co.uk` | `co.uk` | Không có nhãn bên trái | Không áp dụng |
+| `alice.github.io` | `github.io` when including PRIVATE | `alice.github.io` | None |
+| `bob.github.io` | `github.io` when including PRIVATE | `bob.github.io` | None |
+| `co.uk` | `co.uk` | No left label | Not applicable |
 
 ```text
 cart.shop.example.co.uk
@@ -43,34 +43,34 @@ cart.shop.example.co.uk
 └────┴───────────────── subdomain: cart.shop
 ```
 
-**PSL không phải danh sách mọi domain đã đăng ký.** Một bản ghi PSL mô tả quy tắc ranh giới, không cho biết `example.co.uk` đang được ai sở hữu hoặc website tại đó có đáng tin hay không.
+**The PSL is not a list of all registered domains.** A PSL entry describes a boundary rule; it does not tell you who currently owns `example.co.uk` or whether the website hosted there is trustworthy.
 
-Thuật ngữ “effective top-level domain” cũng không đồng nghĩa với **TLD trong DNS**. `uk` là TLD, trong khi `co.uk` là ví dụ public suffix nhiều nhãn. Tương tự, `io` là TLD nhưng `github.io` có thể được coi là public suffix trong phần PRIVATE.
+The term “effective top-level domain” is also not synonymous with a **DNS TLD**. `uk` is a TLD, whereas `co.uk` is an example of a multi-label public suffix. Similarly, `io` is a TLD, yet `github.io` can be treated as a public suffix in the PRIVATE section.
 
-## 3. Vì sao không thể suy ra public suffix bằng DNS hay số lượng nhãn?
+## 3. Why Can't Public Suffixes Be Inferred from DNS or Label Count?
 
-DNS trả lời câu hỏi hostname có bản ghi gì hoặc trỏ đến đâu. Nó không thể tự xác định ranh giới đăng ký chung, chính sách của registry và ranh giới giữa các tenant trên dịch vụ hosting.
+DNS answers what records a hostname has or where it points. It cannot inherently determine shared registration boundaries, registry policies, or boundaries between tenants on a hosting service.
 
-| Khái niệm | Chức năng | Ví dụ |
+| Concept | Role | Examples |
 | --- | --- | --- |
-| **TLD** | Nhãn cấp cao nhất dưới gốc DNS | `com`, `uk`, `io` |
-| **Public suffix** | Ranh giới đăng ký hoặc ranh giới phân tách dùng chung theo PSL | `com`, `co.uk`, `github.io` với PRIVATE |
-| **Registrable domain** | Một nhãn ngay trước public suffix | `example.com`, `example.co.uk`, `alice.github.io` |
-| **Subdomain** | Các nhãn bổ sung nằm trước registrable domain | `cart.shop` trong `cart.shop.example.co.uk` |
+| **TLD** | Top-level label beneath the DNS root | `com`, `uk`, `io` |
+| **Public suffix** | Shared registration or separation boundary per the PSL | `com`, `co.uk`, `github.io` with PRIVATE |
+| **Registrable domain** | One label immediately before the public suffix | `example.com`, `example.co.uk`, `alice.github.io` |
+| **Subdomain** | Additional labels preceding the registrable domain | `cart.shop` in `cart.shop.example.co.uk` |
 
-Một hàm `hostname.split(".").slice(-2)` sẽ trả về `co.uk` cho `cart.shop.example.co.uk`, dù trang thường được quản lý dưới `example.co.uk`. Cách làm này còn thất bại với public suffix wildcard và quy tắc ngoại lệ.
+A function like `hostname.split(".").slice(-2)` returns `co.uk` for `cart.shop.example.co.uk`, even though the site is normally managed under `example.co.uk`. That approach also fails for wildcard public suffixes and exception rules.
 
-Trong các tên miền đặc biệt như IP, `localhost`, tên nội bộ hoặc URL mang opaque origin, không thể áp dụng máy móc cùng một công thức eTLD+1. Trình duyệt và thư viện URL/PSL cần quy tắc riêng tùy loại đầu vào.
+For special hosts such as IPs, `localhost`, internal names, or URLs with opaque origins, the same eTLD+1 formula cannot be applied mechanically. Browsers and URL/PSL libraries need dedicated rules depending on the input type.
 
-## 4. Cách PSL biểu diễn quy tắc và xử lý ngoại lệ
+## 4. How the PSL Represents Rules and Handles Exceptions
 
-PSL chứa nhiều dạng quy tắc:
+The PSL contains multiple rule forms:
 
-1. **Quy tắc thông thường:** ví dụ `co.uk`, chỉ định hậu tố có thể được chia sẻ cho nhiều miền đăng ký.
-2. **Quy tắc wildcard:** dạng `*.suffix`, cho biết một nhãn tương ứng bên trái cũng là thành phần của public suffix.
-3. **Quy tắc ngoại lệ:** có dấu `!` trước tên; điều chỉnh một trường hợp đặc biệt mà wildcard có thể khớp quá rộng.
+1. **Standard rules:** e.g., `co.uk`, specifying a suffix that can be shared across multiple registered domains.
+2. **Wildcard rules:** of the form `*.suffix`, indicating that a corresponding label to the left is also part of the public suffix.
+3. **Exception rules:** prefixed with `!` before a name; overrides a special case where a wildcard might otherwise match too broadly.
 
-Ví dụ minh họa cú pháp:
+Illustrative syntax example:
 
 ```text
 co.uk
@@ -78,53 +78,53 @@ co.uk
 !www.ck
 ```
 
-Giả sử quy tắc wildcard `*.ck` có hiệu lực, với hostname `a.b.ck` thì public suffix có thể là `b.ck` và registrable domain là `a.b.ck`. Khi gặp ngoại lệ như `!www.ck`, thuật toán phải xử lý quy tắc ngoại lệ trước khi kết luận suffix.
+Assuming the wildcard rule `*.ck` is active, for hostname `a.b.ck` the public suffix can be `b.ck` and the registrable domain `a.b.ck`. When an exception like `!www.ck` is encountered, the algorithm must prioritize the exception rule before concluding the suffix.
 
-Đây là lý do nên dùng **thuật toán PSL và dữ liệu danh sách được duy trì**, thay vì viết regex hoặc cắt nhãn cố định. Quy tắc có thể thay đổi theo thời gian, nên ví dụ tên miền cụ thể cần được đối chiếu với bản PSL mà môi trường thực đang sử dụng.
+This is why you should use a **PSL algorithm and maintained list data**, rather than writing regexes or fixed label slicing. Rules can change over time, so specific domain examples must be checked against the PSL version in use in your actual environment.
 
-Việc xác định public suffix theo PSL thường gồm: chuẩn hóa hostname, tìm các quy tắc khớp, áp dụng cách ưu tiên quy tắc cụ thể/ngoại lệ và lấy một nhãn bên trái suffix làm registrable domain, nếu có. Nếu hostname chỉ là public suffix thì **không có registrable domain** trong phép phân tích đó.
+Determining the public suffix per the PSL generally involves: normalizing the hostname, finding matching rules, applying specificity/exception precedence, and taking one label to the left of the suffix as the registrable domain if present. If the hostname is only a public suffix, there is **no registrable domain** in that parse.
 
-## 5. Hai phần ICANN và PRIVATE của Public Suffix List
+## 5. The ICANN and PRIVATE Sections of the Public Suffix List
 
-PSL có hai nhóm quy tắc cần phân biệt:
+The PSL has two rule groups that must be distinguished:
 
-| Nhóm | Mục đích chính | Ví dụ |
+| Group | Primary purpose | Examples |
 | --- | --- | --- |
-| **ICANN** | Phân tách tên miền theo quy tắc đăng ký công cộng và registry | `com`, `co.uk`, `com.au` |
-| **PRIVATE** | Cho phép nhà cung cấp hosting tách các tên miền/tenant do khách hàng độc lập quản lý | `github.io` là ví dụ phổ biến |
+| **ICANN** | Separates domains per public registration and registry rules | `com`, `co.uk`, `com.au` |
+| **PRIVATE** | Allows hosting providers to isolate domains/tenants managed by independent customers | `github.io` is a common example |
 
-Giả sử Alice có `alice.github.io`, Bob có `bob.github.io`. Nếu một thư viện **bỏ qua PRIVATE**, nó có thể coi `io` là suffix và `github.io` là registrable domain cho cả hai. Nếu thư viện **bao gồm PRIVATE** và có quy tắc `github.io`, registrable domain sẽ lần lượt là `alice.github.io` và `bob.github.io`.
+Suppose Alice has `alice.github.io` and Bob has `bob.github.io`. If a library **ignores PRIVATE**, it may treat `io` as the suffix and `github.io` as the registrable domain for both. If the library **includes PRIVATE** and contains the `github.io` rule, the registrable domains will be `alice.github.io` and `bob.github.io`, respectively.
 
-Kết quả khác biệt này quan trọng đối với **phân loại same-site/cross-site**, ranh giới cookie và bảo mật dịch vụ đa tenant. Tuy nhiên, hai hostname vốn đã **khác origin** vì khác host, bất kể chế độ PRIVATE. PSL không phải cơ chế tạo ra Same-Origin Policy.
+This difference matters for **same-site/cross-site classification**, cookie boundaries, and multi-tenant service security. However, the two hostnames are already **cross-origin** because their hosts differ, regardless of PRIVATE mode. The PSL is not the mechanism that creates the Same-Origin Policy.
 
-Các thư viện và trình duyệt không nhất thiết có cùng phiên bản PSL hoặc cùng tùy chọn xử lý PRIVATE. Khi dùng eTLD+1 trong kiểm tra bảo mật, phải biết rõ **dữ liệu và chế độ** của thành phần thực thi, đồng thời kiểm thử các trường hợp hosting nhiều tenant.
+Libraries and browsers do not necessarily share the exact same PSL version or PRIVATE-handling options. When using eTLD+1 in security checks, you must know the exact **dataset and mode** of the component enforcing it, and test multi-tenant hosting cases.
 
-## 6. Từ public suffix đến site; phân biệt với origin
+## 6. From Public Suffix to Site; Distinguishing from Origin
 
-Một URL HTTP(S) thông thường có **origin** gồm:
+A standard HTTP(S) URL has an **origin** consisting of:
 
 ```text
 origin = scheme + hostname + port
 ```
 
-Trong các cơ chế dùng **schemeful same-site**, site thường được xác định bằng:
+In mechanisms using **schemeful same-site**, a site is typically determined by:
 
 ```text
 site = scheme + registrable domain
 ```
 
-Đây là công thức giải thích cho hostname DNS thông thường có registrable domain. Với IP literal, `localhost`, opaque origin và một số URL đặc biệt, trình duyệt có quy tắc riêng.
+This is an explanatory formula for standard DNS hostnames that have a registrable domain. For IP literals, `localhost`, opaque origins, and certain special URLs, browsers have separate rules.
 
-So sánh với `https://shop.example.co.uk/cart`:
+Compare against `https://shop.example.co.uk/cart`:
 
-| URL | Cùng origin? | Cùng site theo schemeful same-site? | Giải thích |
+| URL | Same origin? | Same site under schemeful same-site? | Explanation |
 | --- | --- | --- | --- |
-| `https://shop.example.co.uk/orders` | Có | Có | Cùng scheme, hostname, port |
-| `https://api.example.co.uk/products` | Không | Có | Khác hostname, cùng eTLD+1 và scheme |
-| `https://support.example.co.uk/` | Không | Có | Subdomain khác trong cùng site |
-| `http://shop.example.co.uk/` | Không | Không | Scheme HTTP khác HTTPS |
-| `https://shop.other.co.uk/` | Không | Không | Registrable domain khác |
-| `https://shop.example.co.uk:8443/` | Không | Có | Khác port; port không thuộc site |
+| `https://shop.example.co.uk/orders` | Yes | Yes | Same scheme, hostname, and port |
+| `https://api.example.co.uk/products` | No | Yes | Different hostname, same eTLD+1 and scheme |
+| `https://support.example.co.uk/` | No | Yes | Different subdomain within the same site |
+| `http://shop.example.co.uk/` | No | No | HTTP scheme differs from HTTPS |
+| `https://shop.other.co.uk/` | No | No | Different registrable domain |
+| `https://shop.example.co.uk:8443/` | No | Yes | Different port; port is not part of site |
 
 ```mermaid
 flowchart TD
@@ -132,129 +132,129 @@ flowchart TD
   B["https://api.example.co.uk"] --> O2["Origin: api.example.co.uk + HTTPS + port 443"]
   A --> S["Site: https + example.co.uk"]
   B --> S
-  O1 -. "Khác origin" .- O2
-  S --> C["Có thể cùng site cho SameSite cookie"]
+  O1 -. "Cross-origin" .- O2
+  S --> C["May be same-site for SameSite cookies"]
 ```
 
-**Hệ quả:** “cùng site” không đồng nghĩa “cùng quyền đọc dữ liệu”. `https://app.example.com` và `https://api.example.com` vẫn khác origin, nên JavaScript thường phải được API cho phép CORS mới đọc được response. SOP vẫn ngăn truy cập tùy ý vào DOM của iframe khác origin.
+**Consequence:** “same-site” does not mean “same permission to read data.” `https://app.example.com` and `https://api.example.com` are still cross-origin, so JavaScript normally must be granted CORS permission by the API before reading responses. SOP still blocks arbitrary access to the DOM of a cross-origin iframe.
 
-## 7. Cookie, public suffix và supercookie
+## 7. Cookies, Public Suffixes, and Supercookies
 
-Một vai trò quan trọng của PSL là ngăn website thiết lập cookie có phạm vi quá rộng trên những hậu tố dùng chung. Giả sử server ở `https://shop.example.co.uk` trả:
+A crucial role of the PSL is preventing websites from setting overly broad cookies on shared suffixes. Suppose the server at `https://shop.example.co.uk` returns:
 
 ```http
 Set-Cookie: shared=attacker; Domain=co.uk; Path=/; Secure
 ```
 
-Nếu browser chấp nhận `Domain=co.uk`, một website dưới `co.uk` có thể tác động đến cookie dành cho nhiều website không liên quan. Loại phạm vi quá rộng này thường được gọi là **supercookie** trong ngữ cảnh public suffix.
+If a browser accepted `Domain=co.uk`, one website under `co.uk` could affect cookies meant for many unrelated websites. This overly broad scope is often called a **supercookie** in the public-suffix context.
 
-Do đó, trình duyệt hiện đại thường **từ chối cookie với thuộc tính `Domain` trỏ tới public suffix** như `co.uk` hoặc `com`. Các ví dụ:
+Therefore, modern browsers generally **reject cookies with a `Domain` attribute pointing to a public suffix** such as `co.uk` or `com`. Examples:
 
-| Cookie do `shop.example.co.uk` gửi | Kỳ vọng | Giải thích |
+| Cookie sent by `shop.example.co.uk` | Expectation | Explanation |
 | --- | --- | --- |
-| `sid=1; Domain=co.uk; Path=/; Secure` | Bị từ chối | `co.uk` là public suffix |
-| `sid=1; Domain=example.co.uk; Path=/; Secure` | Có thể được chấp nhận | Domain cha thích hợp, không phải public suffix |
-| `sid=1; Domain=other.co.uk; Path=/; Secure` | Bị từ chối | Không nằm trong phạm vi host gửi cookie |
-| `sid=1; Path=/; Secure; HttpOnly` | Cookie host-only | Không khai báo `Domain` nên chỉ gắn với host phát hành |
+| `sid=1; Domain=co.uk; Path=/; Secure` | Rejected | `co.uk` is a public suffix |
+| `sid=1; Domain=example.co.uk; Path=/; Secure` | May be accepted | Valid parent domain, not a public suffix |
+| `sid=1; Domain=other.co.uk; Path=/; Secure` | Rejected | Not within the scope of the cookie-sending host |
+| `sid=1; Path=/; Secure; HttpOnly` | Host-only cookie | No `Domain` declared, so bound only to the issuing host |
 
-Ví dụ giả định này còn phụ thuộc kết nối HTTPS, trạng thái cookie, quyền của trình duyệt và ngữ cảnh request. Không dùng các endpoint production không thuộc quyền quản lý để thử nghiệm.
+This hypothetical example also depends on an HTTPS connection, cookie state, browser permissions, and request context. Do not use production endpoints you do not own or manage for testing.
 
-### Host-only cookie và prefix `__Host-`
+### Host-Only Cookies and the `__Host-` Prefix
 
-Khi chỉ cần cookie phiên tại một host, ứng dụng nên cân nhắc cookie không có thuộc tính `Domain`:
+When a session cookie is needed only on a single host, applications should consider a cookie without a `Domain` attribute:
 
 ```http
 Set-Cookie: __Host-session=opaque-session; Path=/; Secure; HttpOnly; SameSite=Lax
 ```
 
-Ở browser hỗ trợ prefix, `__Host-` yêu cầu `Secure`, `Path=/` và **không có `Domain`**. Cơ chế này giúp giảm một số rủi ro subdomain khác đặt cookie trùng tên trên miền cha.
+In browsers supporting prefixes, `__Host-` requires `Secure`, `Path=/`, and **no `Domain`**. This helps reduce certain risks where another subdomain sets a cookie with the same name on the parent domain.
 
-PSL, host-only cookie, `HttpOnly` và `SameSite` xử lý những vấn đề **khác nhau**:
+PSL, host-only cookies, `HttpOnly`, and `SameSite` address **different** problems:
 
-- **PSL:** bảo vệ ranh giới tên miền dùng chung, đặc biệt chống cookie vượt public suffix.
-- **Host-only và `__Host-`:** thu hẹp phạm vi cookie trong một hệ thống có nhiều subdomain.
-- **`HttpOnly`:** ngăn mã JavaScript đọc giá trị cookie qua `document.cookie`, không ngăn browser gửi cookie phù hợp trong request.
-- **`Secure`:** giới hạn truyền cookie qua kết nối bảo mật; **`SameSite`:** điều tiết gửi cookie trong ngữ cảnh same-site/cross-site.
+- **PSL:** protects shared domain boundaries, especially preventing cookies from spanning a public suffix.
+- **Host-only and `__Host-`:** narrows cookie scope within a multi-subdomain system.
+- **`HttpOnly`:** prevents JavaScript from reading the cookie value via `document.cookie`, without preventing the browser from sending eligible cookies in requests.
+- **`Secure`:** restricts cookie transmission to secure connections; **`SameSite`:** regulates cookie sending in same-site/cross-site contexts.
 
-`Path` là thuộc tính phạm vi gửi cookie, **không phải ranh giới bảo mật tin cậy** giữa những ứng dụng chia sẻ host. Port cũng không phân tách cookie giống cách port phân biệt origin.
+`Path` is a cookie-sending scope attribute, **not a trusted security boundary** between applications sharing a host. Nor do ports isolate cookies the way ports distinguish origins.
 
-## 8. `SameSite`, subdomain và CSRF
+## 8. `SameSite`, Subdomains, and CSRF
 
-Cookie `SameSite` sử dụng quan hệ site; trong mô hình *schemeful same-site*, scheme cũng tham gia xác định. Vì `app.example.co.uk` và `api.example.co.uk` có thể cùng site nhưng khác origin, một request giữa chúng có thể được xem là same-site theo chính sách cookie, dù JavaScript vẫn bị giới hạn đọc response bởi CORS.
+`SameSite` cookies rely on site relationships; in the *schemeful same-site* model, the scheme also participates in the determination. Because `app.example.co.uk` and `api.example.co.uk` can be same-site yet cross-origin, a request between them may be treated as same-site under cookie policy, even though JavaScript is still restricted from reading responses by CORS.
 
 ```text
 https://app.example.co.uk  →  https://api.example.co.uk
-Khác origin, cùng site (cùng scheme + example.co.uk).
+Cross-origin, same-site (same scheme + example.co.uk).
 
 https://app.example.co.uk  →  https://login.other.co.uk
-Khác origin, khác site.
+Cross-origin, cross-site.
 
 http://app.example.co.uk   →  https://api.example.co.uk
-Khác origin và khác site trong mô hình schemeful same-site.
+Cross-origin and cross-site in the schemeful same-site model.
 ```
 
-`SameSite=Lax` giảm gửi cookie trong nhiều ngữ cảnh cross-site, nhưng có những trường hợp điều hướng top-level được phép theo điều kiện của chính sách. `SameSite=Strict` chặt hơn trong ngữ cảnh cross-site. `SameSite=None` thường cần `Secure` và vẫn có thể bị ảnh hưởng bởi chính sách cookie bên thứ ba của trình duyệt.
+`SameSite=Lax` curtails cookie sending in many cross-site contexts, though certain top-level navigations are permitted under policy rules. `SameSite=Strict` is stricter in cross-site contexts. `SameSite=None` generally requires `Secure` and can still be affected by browser third-party cookie policies.
 
-**Một subdomain cùng site không mặc nhiên đáng tin.** Giả sử `uploads.example.com` cho người dùng đưa HTML hoặc nội dung tùy chỉnh lên, trong khi `app.example.com` có chức năng chuyển tiền. Request từ `uploads` có thể thuộc cùng site với `app` dù hai origin khác nhau. Bởi vậy, ứng dụng vẫn cần CSRF token, kiểm tra `Origin`/`Referer` khi thích hợp, quyền tài khoản và chống thay đổi trạng thái qua GET.
+**A same-site subdomain is not automatically trustworthy.** Suppose `uploads.example.com` lets users upload HTML or custom content, while `app.example.com` provides money-transfer functionality. Requests from `uploads` can belong to the same site as `app` even though the two origins differ. Hence, the application still needs CSRF tokens, `Origin`/`Referer` checks where appropriate, account authorization, and protection against state-changing GET requests.
 
-PSL hỗ trợ phân loại site; nó không tự xác thực hành động của người dùng và không thay thế CSRF protection.
+The PSL helps classify sites; it does not authenticate user intent and does not replace CSRF protection.
 
-## 9. Private suffix trong dịch vụ nhiều tenant
+## 9. Private Suffixes in Multi-Tenant Services
 
-Một nền tảng hosting có thể cấp các địa chỉ:
+A hosting platform might issue addresses such as:
 
 ```text
 alice.hosting.example
 bob.hosting.example
 ```
 
-Nếu `hosting.example` được sử dụng làm public suffix trong nhóm PRIVATE của các bộ thực thi phù hợp, hai tenant có thể được tách thành hai registrable domain. Điều này hạn chế nguy cơ cùng-site và cookie được dùng chung quá rộng theo cách phân loại dựa vào PSL.
+If `hosting.example` is used as a public suffix in the PRIVATE section of compatible implementations, the two tenants can be separated into two registrable domains. This limits the risk of same-site status and overly broad cookies being shared under PSL-based classification.
 
-| Rủi ro | PSL/PRIVATE giúp gì? | Vẫn cần phòng vệ gì? |
+| Risk | How does PSL/PRIVATE help? | What defenses are still required? |
 | --- | --- | --- |
-| Tenant đặt cookie cho miền dùng chung | Có thể làm browser từ chối cookie Domain trên private suffix | Host-only session cookie, giám sát phạm vi cookie |
-| Hai tenant bị xem nhầm cùng site | Có thể phân biệt registrable domain của từng tenant | CSRF token và kiểm tra quyền ở server |
-| Tenant đọc DOM của tenant khác | Không phải nhiệm vụ của PSL; SOP đã phân tách hostname khác origin | Kiểm tra nguồn `postMessage`, quyền iframe và dữ liệu chia sẻ |
-| Tenant chiếm subdomain hoặc nội dung của tenant khác | Không xử lý | Quy trình cấp phát/thu hồi hostname, DNS và chống subdomain takeover |
-| Script XSS chạy trong origin của tenant | Không xử lý | Output encoding, CSP, Trusted Types, phân quyền dữ liệu |
+| Tenant sets a cookie for the shared domain | Can cause browsers to reject `Domain` cookies on the private suffix | Host-only session cookies, cookie scope monitoring |
+| Two tenants mistakenly treated as same-site | Can distinguish each tenant's registrable domain | CSRF tokens and server-side permission checks |
+| Tenant reads another tenant's DOM | Not the PSL's job; SOP already isolates distinct-origin hostnames | Validate `postMessage` origins, iframe permissions, and shared data |
+| Tenant hijacks another tenant's subdomain or content | Does not address | Hostname provisioning/deprovisioning workflows, DNS hygiene, and subdomain takeover prevention |
+| XSS script runs inside a tenant's origin | Does not address | Output encoding, CSP, Trusted Types, data authorization |
 
-Việc thêm quy tắc PRIVATE là lựa chọn quản trị phù hợp với dịch vụ, nhưng không nên coi đó là phương án thay thế cho cách ly ứng dụng, xác thực và phân quyền.
+Adding a PRIVATE rule is a sound governance choice for a service, but it should not be treated as a substitute for application isolation, authentication, and authorization.
 
-## 10. Public suffix không quyết định những quyền nào?
+## 10. What Permissions Does a Public Suffix Not Decide?
 
-### SOP và CORS vẫn dùng origin
+### SOP and CORS Still Use Origin
 
-**Same-Origin Policy** bảo vệ ranh giới đọc DOM và dữ liệu giữa những origin. Với HTTP response chéo origin, **CORS** cho phép server xác định origin nào được script đọc nội dung.
+The **Same-Origin Policy** protects DOM and data read boundaries between origins. For cross-origin HTTP responses, **CORS** lets the server specify which origins scripts may read.
 
-Ví dụ frontend tại `https://app.example.co.uk` gọi API tại `https://api.example.co.uk`, response API có thể trả:
+For example, when a frontend at `https://app.example.co.uk` calls an API at `https://api.example.co.uk`, the API response may return:
 
 ```http
 Access-Control-Allow-Origin: https://app.example.co.uk
 Vary: Origin
 ```
 
-Header này cần chỉ đúng **origin**, không phải chuỗi `example.co.uk` được hiểu ngầm như toàn bộ subdomain. Nếu dùng credentials, còn có điều kiện CORS riêng và cookie vẫn phải đáp ứng chính sách gửi; server phải kiểm tra xác thực, phân quyền từng tài nguyên.
+This header must specify the exact **origin**, not `example.co.uk` implicitly treated as all subdomains. If credentials are used, additional CORS conditions apply and cookies must still satisfy sending policies; the server must enforce authentication and per-resource authorization.
 
-### PSL không tự chống XSS, clickjacking hay chiếm phiên
+### The PSL Does Not Automatically Prevent XSS, Clickjacking, or Session Hijacking
 
-XSS chạy trong origin của ứng dụng có thể đọc dữ liệu mà ứng dụng được phép đọc, bất kể PSL. **CSP**, **Trusted Types**, xử lý dữ liệu theo ngữ cảnh và tránh DOM sink nguy hiểm giúp giảm rủi ro này. Clickjacking cần CSP `frame-ancestors` hoặc `X-Frame-Options` ở những môi trường thích hợp. Cookie `Secure`/`HttpOnly`, CSRF token và kiểm tra quyền ở server vẫn là lớp độc lập.
+XSS running inside an application's origin can access whatever data the application is permitted to access, regardless of the PSL. **CSP**, **Trusted Types**, context-aware data handling, and avoiding dangerous DOM sinks help mitigate this risk. Clickjacking requires CSP `frame-ancestors` or `X-Frame-Options` in appropriate environments. `Secure`/`HttpOnly` cookies, CSRF tokens, and server-side authorization checks remain independent layers.
 
-### PSL cũng không chứng minh quyền sở hữu hay độ tin cậy
+### Nor Does the PSL Prove Ownership or Trustworthiness
 
-Một PSL parser có thể cho biết `example.com` là registrable domain. Nó **không thể chứng minh** doanh nghiệp cụ thể đang sở hữu miền, chứng chỉ HTTPS hợp lệ, hostname không bị chiếm, hay nội dung trang không phải phishing. Đây là những kiểm tra thuộc cơ chế khác.
+A PSL parser can tell you that `example.com` is a registrable domain. It **cannot prove** that a specific company owns the domain, that its HTTPS certificate is valid, that the hostname has not been taken over, or that the page content is not phishing. Those checks belong to other mechanisms.
 
-## 11. Phân tích PSL an toàn trong mã nguồn
+## 11. Safe PSL Parsing in Source Code
 
-Không cắt hostname bằng số lượng nhãn cố định:
+Do not slice hostnames by a fixed label count:
 
 ```js
-// Sai với co.uk, com.au, wildcard, ngoại lệ và private suffix.
+// Fails for co.uk, com.au, wildcards, exceptions, and private suffixes.
 function lastTwoLabels(hostname) {
   return hostname.split(".").slice(-2).join(".");
 }
 ```
 
-Thay vào đó, dùng thư viện có dữ liệu PSL được duy trì. Ví dụ với thư viện `tldts` trong hệ sinh thái JavaScript (sau khi cài dependency):
+Instead, use a library with maintained PSL data. For example, using `tldts` in the JavaScript ecosystem (after installing the dependency):
 
 ```js
 import { parse } from "tldts";
@@ -275,24 +275,24 @@ for (const address of [
 }
 ```
 
-Kỳ vọng: `cart.shop.example.co.uk` có suffix `co.uk`, domain `example.co.uk`; `alice.github.io` và `bob.github.io` được tách riêng khi `github.io` nằm trong PRIVATE của bản PSL đang được dùng.
+Expected output: `cart.shop.example.co.uk` has suffix `co.uk` and domain `example.co.uk`; `alice.github.io` and `bob.github.io` are separated when `github.io` is in the PRIVATE section of the PSL version in use.
 
-Khi đưa code vào hệ thống thực, kiểm tra những điểm sau:
+When putting such code into a production system, verify the following points:
 
-1. **Phiên bản PSL:** quy tắc có thể được thêm, bỏ hoặc sửa theo thời gian. Đảm bảo có chiến lược cập nhật và kiểm thử khi thay đổi.
-2. **Bật/tắt PRIVATE:** tùy mục đích, ứng dụng có thể cần phân tích cả quy tắc của nhà cung cấp dịch vụ. Không đoán giá trị mặc định của thư viện.
-3. **Chuẩn hóa URL/hostname:** sử dụng parser URL tin cậy, xét IDN/punycode, dấu chấm cuối, chữ hoa/thường và tên miền không hợp lệ.
-4. **Trường hợp đặc biệt:** `localhost`, IP, hostname nội bộ, opaque origin hoặc chỉ có public suffix cần được xử lý riêng; không tự bịa eTLD+1.
-5. **Mục đích bảo mật:** so sánh eTLD+1 để phân loại site **khác** với kiểm tra origin được phép gọi API, nhận thông điệp hay truy cập dữ liệu.
+1. **PSL version:** rules may be added, removed, or modified over time. Ensure you have an update strategy and tests for changes.
+2. **Enabling/disabling PRIVATE:** depending on the use case, the application may need to evaluate service-provider rules as well. Never guess library defaults.
+3. **URL/hostname normalization:** use a reliable URL parser, handling IDN/punycode, trailing dots, case sensitivity, and invalid domain names.
+4. **Special cases:** `localhost`, IPs, internal hostnames, opaque origins, or bare public suffixes must be handled explicitly; do not fabricate an eTLD+1.
+5. **Security purpose:** comparing eTLD+1 to classify sites is **different** from validating which origins are permitted to call an API, receive messages, or access data.
 
-### Tránh so sánh hostname bằng hậu tố chuỗi không kiểm soát
+### Avoid Uncontrolled String-Suffix Hostname Comparisons
 
 ```js
-// Không dùng để xác minh đối tác được cấp quyền:
+// Do not use to verify an authorized partner:
 hostname.endsWith("example.com");
 ```
 
-Biểu thức trên có thể cho phép hostname `attackerexample.com`. Nếu có một trường hợp nghiệp vụ thực sự cần so khớp subdomain của một miền, ít nhất phải kiểm tra ranh giới nhãn:
+The expression above would permit the hostname `attackerexample.com`. If a business case genuinely requires matching subdomains of a domain, at minimum check the label boundary:
 
 ```js
 function withinDomain(hostname, domain) {
@@ -302,13 +302,13 @@ function withinDomain(hostname, domain) {
 }
 ```
 
-Ví dụ này chỉ minh họa việc **so khớp nhãn**; trước khi dùng để ra quyết định bảo mật, phải parse/chuẩn hóa hostname, kiểm tra scheme/port khi cần, đánh giá nguy cơ subdomain không tin cậy và kiểm tra quyền ở server. Với CORS hoặc `postMessage`, **danh sách origin cụ thể** thường dễ kiểm toán hơn việc cho phép mọi subdomain.
+This example only illustrates **label matching**; before using it for security decisions, you must parse/normalize the hostname, verify scheme/port where needed, evaluate untrusted subdomain risks, and enforce server-side authorization. For CORS or `postMessage`, an **explicit origin list** is usually easier to audit than allowing all subdomains.
 
-## 12. Kiểm chứng trên trình duyệt và thư viện
+## 12. Verification in Browsers and Libraries
 
-### Thí nghiệm A — từ chối cookie ở public suffix
+### Experiment A — Rejecting Cookies on a Public Suffix
 
-Trên một **ứng dụng HTTPS thử nghiệm do bạn sở hữu** có hostname minh họa `shop.example.co.uk`, cấu hình endpoint trả ba response header:
+On a **test HTTPS application you own** with an illustrative hostname like `shop.example.co.uk`, configure an endpoint to return three response headers:
 
 ```http
 Set-Cookie: too-wide=1; Domain=co.uk; Path=/; Secure; SameSite=Lax
@@ -316,30 +316,30 @@ Set-Cookie: parent-scope=1; Domain=example.co.uk; Path=/; Secure; SameSite=Lax
 Set-Cookie: host-only=1; Path=/; Secure; HttpOnly; SameSite=Lax
 ```
 
-Trong DevTools, xem **Network → Response Headers** và thông tin blocked cookies; sau đó vào **Application/Storage → Cookies**. Kỳ vọng cookie có `Domain=co.uk` bị từ chối; cookie `Domain=example.co.uk` có thể được chấp nhận nếu điều kiện khác thỏa; cookie không có `Domain` gắn với host phát hành. Cookie `HttpOnly` cần quan sát trong DevTools, không phải đọc bằng `document.cookie`.
+In DevTools, inspect **Network → Response Headers** and blocked-cookie info; then check **Application/Storage → Cookies**. Expect the cookie with `Domain=co.uk` to be rejected; the `Domain=example.co.uk` cookie may be accepted if other conditions pass; the cookie without `Domain` binds to the issuing host. `HttpOnly` cookies must be inspected via DevTools, not read via `document.cookie`.
 
-Tên miền chỉ minh họa; khi thử nghiệm thật, thay bằng hostname mà bạn quản lý và suffix tương ứng từ PSL.
+The domains are illustrative only; during actual testing, substitute a hostname you manage and a corresponding suffix from the PSL.
 
-### Thí nghiệm B — cùng site nhưng không cùng origin
+### Experiment B — Same-Site Yet Cross-Origin
 
-Trên môi trường thử nghiệm có hai host HTTPS riêng biệt `app.example.co.uk` và `api.example.co.uk`:
+In a test environment with two separate HTTPS hosts `app.example.co.uk` and `api.example.co.uk`:
 
-1. Mở ứng dụng ở `app` và xem `location.origin` trong Console.
-2. Gọi `fetch("https://api.example.co.uk/data")`; quan sát header `Origin`, `Access-Control-Allow-Origin` và preflight nếu có.
-3. Dùng DevTools Network kiểm tra request có đi hay không và JavaScript có đọc được response hay không.
-4. Kiểm tra cookie và thuộc tính `Domain`, `SameSite`. Kết luận hai host có thể **cùng site** nhưng **khác origin**.
+1. Open the app on `app` and inspect `location.origin` in the Console.
+2. Call `fetch("https://api.example.co.uk/data")`; observe `Origin`, `Access-Control-Allow-Origin`, and any preflight requests.
+3. Use DevTools Network to verify whether the request was sent and whether JavaScript could read the response.
+4. Inspect cookies and their `Domain` and `SameSite` attributes. Conclude that the two hosts can be **same-site** yet **cross-origin**.
 
-Không tắt SOP hoặc mở rộng CORS chỉ để làm bài thử thành công. Một lỗi CORS không luôn có nghĩa request chưa đến máy chủ.
+Do not disable SOP or widen CORS just to make a test pass. A CORS error does not always mean the request never reached the server.
 
-### Thí nghiệm C — so sánh quy tắc PRIVATE
+### Experiment C — Comparing PRIVATE Rules
 
-Phân tích `alice.github.io` và `bob.github.io` với một thư viện PSL lần lượt ở chế độ ICANN-only và chế độ bao gồm PRIVATE. Ghi lại public suffix, registrable domain và kết luận same-site/cross-site; xác nhận kết quả với phiên bản PSL cụ thể của thư viện.
+Parse `alice.github.io` and `bob.github.io` with a PSL library in ICANN-only mode and in PRIVATE-included mode. Record the public suffix, registrable domain, and same-site/cross-site conclusion; verify the result against the library's specific PSL version.
 
-Thí nghiệm này kiểm tra **phân loại miền**. Nó không cấp quyền đọc trang hoặc dữ liệu của bất kỳ tenant nào.
+This experiment tests **domain classification**. It does not grant permission to read any tenant's pages or data.
 
-## 13. Tình huống thiết kế: nhiều subdomain, nhiều mức tin cậy
+## 13. Design Scenario: Multiple Subdomains, Multiple Trust Levels
 
-Một ứng dụng thương mại điện tử có các host:
+An e-commerce application has the following hosts:
 
 ```text
 https://app.example.com
@@ -348,41 +348,41 @@ https://uploads.example.com
 https://pay.example.com
 ```
 
-Chúng có thể cùng registrable domain `example.com` và cùng site khi scheme giống nhau, nhưng từng origin có mức tin cậy khác nhau. Host `uploads` có thể chứa nội dung của khách hàng, còn `pay` phục vụ giao dịch nhạy cảm.
+They may share the registrable domain `example.com` and be same-site when schemes match, yet each origin has a different trust level. `uploads` may host customer content, while `pay` handles sensitive transactions.
 
-Một thiết kế phòng vệ phù hợp:
+An appropriate defensive design:
 
-- **Không chia sẻ cookie rộng hơn nhu cầu.** Xem xét host-only cookie hoặc prefix `__Host-` cho phiên đăng nhập. Không mặc định dùng `Domain=example.com` chỉ vì các host cùng site.
-- **Giới hạn quyền đọc API.** CORS chỉ cho origin frontend hợp lệ; xác thực, phân quyền và CSRF protection thực thi phía server.
-- **Cách ly nội dung không tin cậy.** Với upload do người dùng kiểm soát, đánh giá tách host/registrable domain, CSP và sandbox để giảm XSS và ảnh hưởng lẫn nhau.
-- **Chống clickjacking.** Trang thanh toán có thể dùng CSP `frame-ancestors 'none'` nếu không có nhu cầu được nhúng.
-- **Kiểm chứng thực tế.** Xem cookie, Network, Console, response headers và các tình huống subdomain bị thay thế hoặc chiếm quyền.
+- **Do not share cookies more broadly than necessary.** Consider host-only cookies or the `__Host-` prefix for login sessions. Do not default to `Domain=example.com` merely because the hosts are same-site.
+- **Restrict API read access.** Allow CORS only for valid frontend origins; enforce authentication, authorization, and CSRF protection on the server.
+- **Isolate untrusted content.** For user-controlled uploads, evaluate separating the host/registrable domain, CSP, and sandboxing to mitigate XSS and cross-impact.
+- **Prevent clickjacking.** Payment pages can return CSP `frame-ancestors 'none'` if there is no need to be framed.
+- **Verify in practice.** Inspect cookies, Network, Console, response headers, and scenarios where a subdomain is replaced or taken over.
 
-Đưa `uploads` sang một registrable domain riêng có thể thay đổi ranh giới site, nhưng không tự động thay thế các biện pháp bảo vệ phiên, quyền và dữ liệu.
+Moving `uploads` to a separate registrable domain can change the site boundary, but does not automatically replace session, permission, and data protections.
 
-## 14. Ngộ nhận thường gặp
+## 14. Common Misconceptions
 
-| Ngộ nhận | Cách hiểu đúng |
+| Misconception | Correct understanding |
 | --- | --- |
-| “Public suffix chỉ là TLD.” | Có public suffix nhiều nhãn và cả suffix PRIVATE của nhà cung cấp hosting. |
-| “eTLD+1 luôn là hai nhãn cuối.” | Quy tắc `co.uk`, wildcard, exception và PRIVATE khiến cách cắt cố định sai. |
-| “Hai subdomain cùng eTLD+1 là cùng origin.” | Origin còn xét hostname, scheme và port. |
-| “Cùng site nghĩa là được đọc DOM và response của nhau.” | SOP/CORS vẫn kiểm soát quyền đọc giữa các origin. |
-| “`SameSite` đã thay được CSRF token.” | Same-site có thể chứa subdomain kém tin cậy; máy chủ cần kiểm tra ý định và quyền. |
-| “PSL chứng thực ai sở hữu tên miền.” | PSL chỉ mô tả ranh giới phân loại tên miền. |
-| “PRIVATE luôn được bật trong mọi thư viện.” | Phải kiểm tra tùy chọn và phiên bản cụ thể. |
-| “Browser chặn `Domain=co.uk` nghĩa là cookie đã an toàn.” | Vẫn cần phạm vi host, `Secure`, `HttpOnly`, `SameSite`, chống XSS/CSRF và kiểm tra phiên. |
-| “CORS có thể nhận mỗi eTLD+1 để tự cho phép mọi subdomain.” | CORS quyết định theo origin, không tự mở mọi host trong registrable domain. |
+| “A public suffix is just a TLD.” | There are multi-label public suffixes as well as PRIVATE suffixes from hosting providers. |
+| “eTLD+1 is always the last two labels.” | `co.uk`, wildcards, exceptions, and PRIVATE rules break fixed slicing. |
+| “Two subdomains sharing an eTLD+1 are same-origin.” | Origin also evaluates hostname, scheme, and port. |
+| “Same-site means they can read each other's DOM and responses.” | SOP/CORS still govern read access between origins. |
+| “`SameSite` already replaces CSRF tokens.” | Same-site may contain less-trusted subdomains; the server must verify intent and permissions. |
+| “The PSL certifies who owns a domain.” | The PSL only describes domain classification boundaries. |
+| “PRIVATE is always enabled in every library.” | You must check the specific option and version. |
+| “The browser blocking `Domain=co.uk` means cookies are safe.” | You still need host scoping, `Secure`, `HttpOnly`, `SameSite`, XSS/CSRF defenses, and session checks. |
+| “CORS can accept just eTLD+1 to allow all subdomains automatically.” | CORS evaluates by origin, and does not automatically open every host in a registrable domain. |
 
-## 15. Câu hỏi tự kiểm tra
+## 15. Self-Check Questions
 
-1. Vì sao `co.uk` có thể là public suffix dù TLD DNS là `uk`?
-2. Với `cart.shop.example.co.uk`, hãy xác định public suffix, registrable domain và subdomain.
-3. Vì sao khi bật phần PRIVATE, `alice.github.io` và `bob.github.io` có thể trở thành hai site khác nhau?
-4. Vì sao `https://api.example.co.uk` là cross-origin nhưng có thể same-site với `https://app.example.co.uk`?
-5. Cookie `Domain=co.uk` có thể dẫn tới rủi ro gì nếu trình duyệt chấp nhận?
-6. Vì sao cookie `SameSite=Lax` không tự bảo vệ mọi thao tác nhạy cảm trên hệ thống nhiều subdomain?
-7. Vì sao kiểm tra `hostname.split(".").slice(-2)` hoặc `hostname.endsWith("example.com")` có thể gây lỗi bảo mật?
-8. Khi muốn JavaScript từ frontend đọc HTTP response API, nên cấu hình CORS theo origin hay chỉ theo eTLD+1?
+1. Why can `co.uk` be a public suffix even though the DNS TLD is `uk`?
+2. For `cart.shop.example.co.uk`, identify the public suffix, registrable domain, and subdomain.
+3. Why can `alice.github.io` and `bob.github.io` become two distinct sites when PRIVATE is enabled?
+4. Why is `https://api.example.co.uk` cross-origin yet potentially same-site with `https://app.example.co.uk`?
+5. What risk could arise if a browser accepted a `Domain=co.uk` cookie?
+6. Why does a `SameSite=Lax` cookie not automatically protect every sensitive operation in a multi-subdomain system?
+7. Why can checks like `hostname.split(".").slice(-2)` or `hostname.endsWith("example.com")` cause security bugs?
+8. When frontend JavaScript needs to read API HTTP responses, should CORS be configured by origin or merely by eTLD+1?
 
-**Ghi nhớ:** PSL giúp phân biệt public suffix với miền có thể đăng ký riêng (**registrable domain/eTLD+1**). Từ đó trình duyệt hỗ trợ xác định **site** và ngăn cookie vượt khỏi ranh giới hậu tố dùng chung. Nhưng **public suffix, site và origin không phải một khái niệm**: SOP/CORS bảo vệ quyền đọc giữa origin; cookie/`SameSite` phụ thuộc phạm vi cookie và site; CSP, Trusted Types, CSRF protection và authorization vẫn bảo vệ những lớp khác của ứng dụng. Mọi chính sách cần được thiết kế theo đúng ranh giới và kiểm chứng trên trình duyệt thực.
+**Key takeaway:** The PSL helps distinguish public suffixes from independently registerable domains (**registrable domain/eTLD+1**). From there, browsers determine **sites** and prevent cookies from crossing shared-suffix boundaries. However, **public suffix, site, and origin are not the same concept**: SOP/CORS protect read access across origins; cookies/`SameSite` depend on cookie scope and site; CSP, Trusted Types, CSRF protection, and authorization protect other layers of the application. Every policy must be designed around its exact boundary and verified in real browsers.

@@ -1,59 +1,59 @@
-# Xuất dữ liệu an toàn theo tenant (Tenant data export)
+# Secure tenant data export
 
-Xuất dữ liệu là một đường đưa nhiều bản ghi ra khỏi hệ thống cùng lúc. Một API chi tiết có thể đã kiểm tra quyền rất kỹ, nhưng chức năng CSV, bảng tính, báo cáo hoặc job xuất nền lại dùng truy vấn rộng và làm lộ dữ liệu của tenant khác.
+Data export is a path that moves many records out of the system at once. A detail API may check permissions thoroughly, yet CSV, spreadsheet, report, or background export jobs end up using a broad query and leaking another tenant's data.
 
-Rủi ro không kết thúc khi câu truy vấn có điều kiện tenant. Tệp tạm có thể bị dùng chung giữa các job, worker có thể chạy với ngữ cảnh cũ, link tải có thể không kiểm tra quyền hoặc người dùng bị thu hồi quyền trong khi tệp vẫn tồn tại.
+The risk does not end when a query includes a tenant condition. Temporary files may be shared across jobs, workers may run with stale context, download links may skip permission checks, or a user's access may be revoked while the file still exists.
 
-Bài học thuộc chương **Tenant Isolation** trong bảo mật logic nghiệp vụ. Trọng tâm là bảo vệ toàn bộ vòng đời xuất dữ liệu: xác định phạm vi có thẩm quyền, lấy dữ liệu, tạo artifact, công bố, tải xuống và hết hiệu lực.
+This lesson belongs to the **Tenant Isolation** chapter in business logic security. The focus is protecting the entire export lifecycle: establishing authoritative scope, fetching data, building artifacts, publishing, downloading, and expiring.
 
-Ví dụ xuyên suốt là xuất đơn đề nghị mua hàng cùng các quyết định phê duyệt của một tenant.
+The running example is exporting purchase requests along with a tenant's approval decisions.
 
-## 1. Xác định ranh giới dữ liệu cần bảo vệ
+## 1. Defining the data boundary to protect
 
-Một lần xuất thường đi qua nhiều thành phần:
+An export typically traverses multiple components:
 
 ```text
-Người dùng yêu cầu xuất
-    → API tạo job
-    → hàng đợi
-    → worker lấy dữ liệu
-    → bộ ghi CSV hoặc báo cáo
-    → kho tệp
-    → API công bố và tải xuống
+User requests export
+    → API creates job
+    → queue
+    → worker fetches data
+    → CSV or report writer
+    → file storage
+    → publish and download API
 ```
 
-Mỗi bước phải giữ được cùng một phạm vi được cấp. Tenant không chỉ là tham số tìm kiếm; nó là một ranh giới thẩm quyền.
+Each step must preserve the exact granted scope. Tenant is not merely a search parameter; it is an authority boundary.
 
-Các bất biến cần bảo vệ:
+Invariants to protect:
 
-1. Người gọi được hoạt động trong đúng tenant và có quyền xuất tập dữ liệu tương ứng.
-2. Bộ lọc người dùng chỉ thu hẹp phạm vi được cấp, không thay thế hoặc mở rộng phạm vi đó.
-3. Dữ liệu gốc, bảng liên quan, thống kê và metadata của tệp đều tuân thủ phạm vi.
-4. Job, tệp tạm, artifact và link tải được liên kết với đúng tenant cùng căn cứ truy cập.
-5. Retry hoặc cạnh tranh không làm trộn dữ liệu hay công bố kết quả của attempt đã mất quyền.
-6. Người tải phải đáp ứng chính sách của artifact tại mốc tải.
-7. Hủy, hết hạn và thu hồi có ngữ nghĩa rõ ràng đối với job và tệp đã tạo.
-8. Lỗi không làm lộ dữ liệu tenant khác qua thông báo, log hoặc tệp dở dang.
+1. The caller is permitted to operate in the right tenant and has permission to export the corresponding dataset.
+2. User filters only narrow the granted scope; they never replace or widen it.
+3. Primary data, related tables, aggregations, and file metadata all obey the scope.
+4. Jobs, temporary files, artifacts, and download links are tied to the right tenant and access basis.
+5. Retries or concurrency do not mix data or publish results from an attempt that lost permission.
+6. The downloader satisfies the artifact's policy at download time.
+7. Cancellation, expiration, and revocation have clear semantics for jobs and created files.
+8. Errors do not leak other tenants' data through messages, logs, or partial files.
 
-### 1.1. Quyền đọc không mặc nhiên là quyền xuất hàng loạt
+### 1.1. Read permission does not imply bulk export permission
 
-Được xem một đơn chưa chắc được xuất toàn bộ đơn của tenant. Tương tự, quyền xuất một nhóm cột không mở quyền nhận đầy đủ dữ liệu thanh toán, người thụ hưởng hoặc lịch sử nhạy cảm.
+Being allowed to view one request does not automatically grant exporting all of a tenant's requests. Likewise, permission to export one set of columns does not open full payment, beneficiary, or sensitive history data.
 
-Một hợp đồng quyền có thể phân biệt:
+A permission contract can distinguish:
 
-| Khả năng | Ví dụ phạm vi |
+| Capability | Scope example |
 |---|---|
-| Xem từng đơn | Đơn của mình hoặc đơn được giao xử lý |
-| Xuất đơn của mình | Tập đơn thuộc quyền hiện tại của người gọi |
-| Xuất dữ liệu đơn vị | Một chi nhánh hoặc dự án được cấp |
-| Xuất toàn tenant | Vai trò chuyên trách với tập dữ liệu và cột xác định |
-| Xuất xuyên tenant | Luồng quản trị riêng, có thẩm quyền và audit riêng |
+| View individual request | Own requests or assigned requests |
+| Export own requests | Requests within the caller's current permissions |
+| Export unit data | A granted branch or project |
+| Export entire tenant | Dedicated role with defined dataset and columns |
+| Cross-tenant export | Separate admin flow, with dedicated authority and audit |
 
-Không dùng việc người gọi thuộc tenant để suy ra họ có quyền xuất mọi dữ liệu trong tenant đó.
+Do not infer from a caller's tenant membership that they have permission to export all data in that tenant.
 
-## 2. Chốt phạm vi xuất từ nguồn đáng tin cậy
+## 2. Locking export scope from trusted sources
 
-Một endpoint có thể nhận ý định:
+An endpoint can receive the intent:
 
 ```http
 POST /purchase-request-exports
@@ -71,9 +71,9 @@ Content-Type: application/json
 }
 ```
 
-Máy chủ cần tự xác định tenant đã được phép, chủ thể yêu cầu, tập dữ liệu, phạm vi hàng và cột hiệu lực. Mốc thời gian trong bộ lọc cũng cần quy ước rõ để không hiểu khác nhau giữa giao diện và worker.
+The server must independently determine the authorized tenant, requesting principal, dataset, row scope, and effective columns. Time boundaries in filters also need explicit conventions so UI and workers do not interpret them differently.
 
-Có thể mô tả:
+This can be expressed as:
 
 ```text
 EffectiveExportScope =
@@ -84,35 +84,35 @@ EffectiveExportScope =
     ∩ ValidatedUserFilters
 ```
 
-Người dùng có thể xin ít dữ liệu hơn. Họ không được tự nới phạm vi bằng cách gửi `tenantId`, `ownerId`, `includeAllTenants=true` hoặc một đoạn SQL.
+Users can ask for less data. They must not widen scope by sending `tenantId`, `ownerId`, `includeAllTenants=true`, or a SQL fragment.
 
-### 2.1. Tenant từ request cần được xác minh
+### 2.1. Tenant from the request must be verified
 
-Một header, subdomain hoặc lựa chọn tenant trên giao diện có thể là đầu vào để chọn ngữ cảnh. Nó không tự chứng minh quyền thành viên.
+A header, subdomain, or UI tenant selection can serve as input to select a context. It does not prove membership by itself.
 
-Nếu người dùng hoạt động trong nhiều tenant, mỗi lần xuất phải xác định rõ tenant được chọn và thẩm quyền tương ứng. Quyền tại tenant A không được mang sang tenant B chỉ vì cùng một tài khoản.
+If a user operates across multiple tenants, each export must clearly identify the selected tenant and corresponding authority. Permissions in tenant A do not carry over to tenant B merely because of the same account.
 
-Thiếu tenant hợp lệ phải dẫn đến từ chối hoặc lỗi theo hợp đồng. Không dùng giá trị mặc định “tất cả tenant” cho một job thông thường.
+A missing valid tenant must result in denial or error per contract. Do not default to “all tenants” for an ordinary job.
 
-### 2.2. Bộ lọc không được trở thành truy vấn tùy ý
+### 2.2. Filters must not become arbitrary queries
 
-Nên dùng schema có các trường, toán tử và kiểu dữ liệu được phép. Những giá trị như ID, khoảng ngày hoặc trạng thái được bind như dữ liệu.
+Use a schema specifying allowed fields, operators, and data types. Values like IDs, date ranges, or states are bound as data.
 
-Truy vấn tham số hóa giúp giữ đầu vào ở vị trí dữ liệu, nhưng vẫn có thể truy vấn sai tenant nếu lập trình viên quên điều kiện phạm vi. Chống chèn truy vấn và phân quyền dữ liệu là hai yêu cầu cùng cần đáp ứng.
+Parameterized queries keep input in data positions, yet can still query the wrong tenant if developers forget scope conditions. Injection prevention and data authorization are two distinct requirements that must both be met.
 
-Nếu người dùng gửi danh sách ID, phải kiểm tra chúng trong tập được phép. Hợp đồng có thể từ chối toàn bộ hoặc chỉ xuất phần hợp lệ với phản hồi rõ ràng; không được xuất phần ngoài quyền hoặc âm thầm báo như thể đã xuất đủ mọi ID yêu cầu.
+If a user supplies an ID list, verify them within the permitted set. The contract may reject the whole request or export only the valid subset with a clear response; never export unauthorized items or silently report as if all requested IDs were exported.
 
-### 2.3. Cột và dữ liệu dẫn xuất cũng thuộc phạm vi
+### 2.3. Columns and derived data are also inside scope
 
-Tập cột hiệu lực là phần giao giữa đề nghị và những trường người gọi được xuất. Các trường nhạy cảm cần chính sách riêng nếu có.
+The effective column set is the intersection of requested fields and those the caller is permitted to export. Sensitive fields require separate policies if applicable.
 
-Dữ liệu dẫn xuất như tổng tiền, số đơn, nhãn người duyệt, danh sách dự án hoặc số bản ghi bị lỗi cũng có thể tiết lộ thông tin. Không chỉ bảo vệ các dòng dữ liệu chính mà để báo cáo tổng hợp dùng dữ liệu toàn hệ thống.
+Derived data such as total amounts, request counts, approver labels, project lists, or failed record counts can also disclose information. Do not protect only main data rows while letting summary reports use system-wide data.
 
-Nếu một mẫu báo cáo có sheet ẩn, phần dữ liệu nguồn hoặc nội dung phụ, chúng vẫn phải tuân thủ phạm vi của lần xuất.
+If a report template has hidden sheets, source data sections, or auxiliary content, they must still obey the export's scope.
 
-## 3. Mô hình job và artifact có tenant rõ ràng
+## 3. Explicit tenant-scoped job and artifact models
 
-Một job có thể lưu:
+A job can store:
 
 ```text
 ExportJob:
@@ -129,12 +129,12 @@ ExportJob:
     permissionContextRef
     status
     version
-    attempt hoặc leaseGeneration
+    attempt or leaseGeneration
     createdAt
-    expiresAt nếu có
+    expiresAt if applicable
 ```
 
-Artifact là kết quả khác với job:
+An artifact is a distinct entity from the job:
 
 ```text
 ExportArtifact:
@@ -145,17 +145,17 @@ ExportArtifact:
     internalStorageRef
     size
     rowCount
-    checksum nếu dùng
+    checksum if used
     classification
     accessPolicyRef
     availableUntil
 ```
 
-Các trường có thẩm quyền do máy chủ ghi và bảo vệ. Client không được đổi `tenantId`, `requestedBy`, storageRef hoặc phạm vi sau khi job đã được chấp nhận.
+Authoritative fields are written and protected by the server. Clients must not modify `tenantId`, `requestedBy`, `storageRef`, or scope after the job has been accepted.
 
-### 3.1. Trạng thái không phải quyền truy cập
+### 3.1. Status is not access permission
 
-Một vòng đời có thể là:
+A lifecycle can look like:
 
 ```mermaid
 stateDiagram-v2
@@ -168,21 +168,21 @@ stateDiagram-v2
     READY --> EXPIRED
 ```
 
-`READY` chỉ cho biết artifact đã được công bố theo giao thức. Người biết jobId vẫn phải qua kiểm tra tải.
+`READY` only indicates the artifact has been published per protocol. Someone knowing `jobId` must still pass download checks.
 
-`FAILED` không cho phép truy cập tệp dở dang. `CANCELLED` không có nghĩa mọi byte đã tự biến mất khỏi kho tệp; quyền công bố và tải phải được chặn theo mô hình.
+`FAILED` does not permit accessing partial files. `CANCELLED` does not mean every byte vanished automatically from file storage; publication and download permissions must be blocked per model.
 
-### 3.2. Người tạo job và người được tải
+### 3.2. Job creator vs. authorized downloader
 
-Có thể giới hạn tệp cho người yêu cầu, hoặc cho một nhóm được cấp quyền theo tenant. Cần chọn và ghi rõ.
+Files can be restricted to the requester, or to an authorized group within the tenant. Choose and document explicitly.
 
-Một người có quyền xem danh sách job không nhất thiết được tải nội dung mọi job. Vai trò hỗ trợ vận hành có thể chỉ thấy trạng thái và mã lỗi an toàn.
+Someone permitted to list jobs is not necessarily allowed to download every job's contents. Operational support roles might see only statuses and safe error codes.
 
-Không dùng `createdBy == currentUser` làm điều kiện duy nhất nếu quyền tenant hoặc quyền dữ liệu đã bị thu hồi.
+Do not use `createdBy == currentUser` as the sole check if tenant permissions or data permissions have been revoked.
 
-## 4. Truy vấn đúng phạm vi ở mọi nguồn dữ liệu
+## 4. Scoped queries across all data sources
 
-Một truy vấn minh họa cho người có quyền xuất tập dữ liệu tương ứng trong toàn tenant:
+An illustrative query for someone authorized to export the corresponding dataset across the whole tenant:
 
 ```sql
 SELECT p.id AS request_id,
@@ -203,21 +203,21 @@ WHERE p.tenant_id = :authorized_tenant_id
 ORDER BY p.id, d.id;
 ```
 
-Các placeholder là tham số bind. Tập cột chỉ là minh họa và vẫn cần nằm trong quyền xuất.
+Placeholders are bound parameters. The column set is illustrative and must still lie within export permissions.
 
-Nếu người gọi chỉ được xuất đơn của mình hoặc một đơn vị, phải thêm predicate phạm vi tương ứng do máy chủ xác định. Điều kiện tenant một mình không bảo vệ quyền hẹp hơn bên trong tenant.
+If the caller is only permitted to export their own requests or one unit, add the corresponding server-determined scope predicate. A tenant condition alone does not protect narrower permissions within the tenant.
 
-### 4.1. Join cũng phải giữ quan hệ tenant
+### 4.1. Joins must also preserve tenant relationships
 
-Chỉ viết `d.request_id = p.id` có thể ghép nhầm khi ID chỉ duy nhất trong từng tenant, hoặc khi dữ liệu liên kết đã có sai lệch.
+Writing only `d.request_id = p.id` can mis-join when IDs are only unique per tenant, or when linked data already has inconsistencies.
 
-Nên thiết kế quan hệ dữ liệu và khóa tham chiếu để biểu đạt đúng cả tenant lẫn đối tượng. Mỗi nguồn tenant riêng tư được join cần có ràng buộc phạm vi phù hợp.
+Design data relationships and referential keys to express both tenant and object properly. Every private tenant source joined requires appropriate scope constraints.
 
-Một bảng danh mục dùng chung toàn hệ thống có thể có chính sách khác. Cần xác định rõ đâu là dữ liệu dùng chung và đâu là dữ liệu tenant; không áp một quy tắc máy móc rằng mọi bảng đều phải có cùng cột tenant.
+A system-wide shared catalog table may have a different policy. Clearly distinguish shared data from tenant data; do not apply a mechanical rule that every table must have the same tenant column.
 
-### 4.2. Giữ điều kiện phạm vi khi thêm bộ lọc
+### 4.2. Preserve scope conditions when adding filters
 
-Giả sử người gọi được xem đơn của mình hoặc được chia sẻ, nhưng chỉ trong tenant hiện tại. Nhóm điều kiện phải giữ:
+Suppose the caller can view their own requests or shared ones, but only in the current tenant. Condition grouping must preserve:
 
 ```text
 tenant = authorizedTenant
@@ -225,44 +225,44 @@ AND (owner = subject OR share_is_valid_for_subject)
 AND user_filters
 ```
 
-Một nhánh OR không đúng nhóm có thể thoát khỏi điều kiện tenant. Bộ lọc nâng cao, tìm kiếm, khoảng ngày và danh sách ID không được viết lại cấu trúc bảo mật đó.
+An improperly grouped `OR` branch can escape the tenant condition. Advanced filters, search, date ranges, and ID lists must not rewrite that security structure.
 
-Tương tự, cursor phân trang phải được ràng buộc với tenant và tiêu chí đã chốt. Không nhận cursor từ job khác rồi dùng nó để thay scope.
+Similarly, pagination cursors must be bound to the tenant and locked criteria. Do not accept a cursor from another job and use it to alter scope.
 
-### 4.3. Phân biệt snapshot quyền với snapshot dữ liệu
+### 4.3. Distinguish permission snapshot from data snapshot
 
-Hai khái niệm khác nhau:
+Two distinct concepts:
 
-| Snapshot | Câu hỏi nó trả lời |
+| Snapshot | Question it answers |
 |---|---|
-| Phạm vi quyền của job | Job đã được chấp nhận để xuất những đối tượng, trường và điều kiện nào? |
-| Ảnh chụp dữ liệu | Nội dung các bản ghi được lấy nhất quán tại mốc hoặc theo cơ chế nào? |
+| Job permission scope | Which objects, fields, and conditions was the job accepted to export? |
+| Data snapshot | At what point or by which mechanism are record contents read consistently? |
 
-Lưu scope lúc tạo job không tự cho quyền tồn tại mãi. Một ảnh chụp dữ liệu nhất quán cũng không tự chứng minh người tải hiện có quyền với nó.
+Saving scope at job creation does not make permissions last forever. A consistent data snapshot also does not prove the downloader currently has permission over it.
 
-Cần chọn chính sách dữ liệu: theo một ảnh chụp có thể tái dựng, theo thời điểm worker đọc hoặc một hợp đồng khác được mô tả rõ.
+Choose a data policy: reproducible snapshot, read-at-worker-time, or another clearly described contract.
 
-Một trường `dataCutoff` chỉ giới hạn theo ngày không tự tái dựng dữ liệu quá khứ nếu bản ghi đã bị sửa, xóa hoặc ghi lùi thời gian. Phân trang theo ID cũng không tự đóng băng giá trị các cột.
+A `dataCutoff` field filtering solely by date does not automatically reconstruct historical data if records were modified, deleted, or backdated. Keyset pagination by ID also does not automatically freeze column values.
 
-Nếu cần xuất nhất quán, phải dùng khả năng snapshot của nguồn dữ liệu, phiên bản bất biến hoặc cơ chế tương ứng. Với nhiều dịch vụ, không mặc định có một snapshot toàn cục chỉ vì job mang cùng timestamp.
+If consistent exports are needed, use the data source's snapshot capabilities, immutable versions, or an equivalent mechanism. Across multiple services, do not assume a global snapshot exists just because jobs share a timestamp.
 
-### 4.4. Nhiều dòng xuất cho một đối tượng
+### 4.4. Multiple export rows per object
 
-Join quyết định phê duyệt có thể tạo nhiều dòng cho một đơn. RowCount của tệp và số đơn là hai đại lượng khác nhau.
+Joining approval decisions can produce multiple rows for one request. The file's `RowCount` and the number of requests are two different quantities.
 
-Cần giữ ngữ nghĩa khi phân trang, tính tổng và ghi metadata. Không ghép dữ liệu toàn cục hoặc dùng tổng số tenant khác chỉ để điền phần chân báo cáo.
+Preserve semantics when paginating, summing, and recording metadata. Do not pull global data or another tenant's totals just to populate report footers.
 
-## 5. Worker phải dùng phạm vi đã xác minh
+## 5. Workers must use verified scope
 
-Queue message không nên là nơi người gọi tự cung cấp toàn bộ truy vấn, tenant có thẩm quyền hay đường dẫn kho tệp.
+Queue messages should not be where callers provide full queries, authoritative tenants, or storage paths.
 
-Một cách làm là message tham chiếu job đã lưu. Worker xác minh nguồn giao việc, nhận lease và dùng tenant cùng scope từ bản ghi có thẩm quyền. Nếu message có tenant hint, phải đối chiếu với job; không dùng hint để đổi tenant cho job đó.
+One approach is for messages to reference a stored job. The worker verifies the dispatch source, acquires a lease, and reads the tenant and scope from the authoritative record. If a message carries a tenant hint, match it against the job; never use the hint to change that job's tenant.
 
-Tài khoản kỹ thuật của worker có thể đọc rộng, nhưng hành vi xuất thay người dùng phải bị giới hạn bởi kế hoạch xuất. Quyền kết nối cơ sở dữ liệu không phải quyền nghiệp vụ để lấy mọi dữ liệu.
+A worker's technical account may read broadly, yet acting on a user's behalf must be bounded by the export plan. Database connection privileges are not business permission to retrieve all data.
 
-### 5.1. Ví dụ Java cho luồng tạo artifact
+### 5.1. Java example for the artifact generation flow
 
-Đây là mã giả theo cú pháp Java. Các cổng lease, nguồn dữ liệu, kho tệp và phân quyền cần được triển khai theo hợp đồng đã chọn.
+This is pseudocode using Java syntax. Lease, data source, file storage, and authorization ports must be implemented according to the chosen contract.
 
 ```java
 void processExport(TrustedJobReference reference) {
@@ -301,140 +301,140 @@ void processExport(TrustedJobReference reference) {
 }
 ```
 
-Hợp đồng quan trọng:
+Important contracts:
 
-- `TrustedJobReference` phải đến từ đường giao việc đã xác minh. Chỉ đặt tên kiểu dữ liệu không tự làm message trở nên đáng tin.
-- `fromPersistedJob` không nhận một tenant tùy ý từ body hoặc biến toàn cục còn sót lại.
-- `ExportReadPlan` giữ dataset, scope, bộ lọc và cột hiệu lực, không chỉ một cờ `authorized=true`.
-- `open` áp dụng phạm vi tại nguồn; kiểm tra từng row là lớp phát hiện sai lệch bổ sung, không thay thế truy vấn có phân quyền.
-- Dữ kiện tenant hoặc phạm vi của row cần đến từ nguồn thật. Không gán mọi row bằng job.tenantId rồi dùng chính giá trị vừa gán để chứng minh cô lập.
-- Nếu phát hiện dữ liệu ngoài scope, dừng và không công bố artifact; không tiếp tục như một lần xuất hợp lệ.
-- Writer tạo đối tượng riêng tư theo job và attempt. Nội dung chưa hoàn tất không được truy cập qua API tải thông thường.
-- `publishIfLeaseAndPermitCurrent` kiểm tra attempt, trạng thái, version và những điều kiện hiệu lực mà giao thức yêu cầu trước khi gắn artifact vào kết quả công bố.
-- Nếu quyền nằm ở nguồn khác, permit cần ngữ nghĩa về phiên bản và mốc hiệu lực rõ ràng. Phương thức này không tự tạo transaction toàn cục.
-- Cleanup chỉ được xử lý đúng artifact staging thuộc attempt tương ứng, không xóa theo một tên dùng chung hoặc một prefix do client gửi.
+- `TrustedJobReference` must come from a verified job-dispatch path. Merely naming a data type does not make a message trustworthy.
+- `fromPersistedJob` does not accept an arbitrary tenant from body or leftover global state.
+- `ExportReadPlan` carries dataset, scope, filters, and effective columns, not merely an `authorized=true` flag.
+- `open` enforces scope at the source; checking each row is an extra discrepancy-detection layer, not a substitute for authorized queries.
+- Row tenant or scope facts must come from the real source. Do not stamp every row with `job.tenantId` and then use that stamped value to prove isolation.
+- If out-of-scope data is detected, halt and do not publish the artifact; never proceed as a valid export.
+- The writer creates a private object per job and attempt. Unfinished content must not be accessible via normal download APIs.
+- `publishIfLeaseAndPermitCurrent` checks attempt, status, version, and validity conditions required by the protocol before attaching the artifact to published results.
+- If permissions reside in another source, the permit needs clear version and validity-point semantics. This method does not automatically create a global transaction.
+- Cleanup may only delete staging artifacts owned by the matching attempt, not by a shared name or client-supplied prefix.
 
-Lỗi cần được chuyển thành trạng thái hoặc retry theo giao thức, không để worker cũ ghi đè trạng thái của attempt mới.
+Errors must transition state or retry per protocol, preventing stale workers from overwriting a newer attempt's state.
 
-### 5.2. Không dùng ngữ cảnh tenant còn sót
+### 5.2. Do not use leftover tenant context
 
-Trong worker xử lý nhiều job, một biến tenant toàn cục hoặc ngữ cảnh gắn luồng không được quản lý đúng có thể làm job B dùng tenant của job A.
+In a multi-job worker, an improperly managed global tenant variable or thread-bound context can cause job B to use job A's tenant.
 
-Nên truyền ngữ cảnh tường minh qua các cổng cần thiết hoặc có cơ chế quản lý vòng đời đủ chặt. Các nhánh bất đồng bộ, callback và luồng con không được mặc định thừa hưởng đúng quyền.
+Pass context explicitly through required ports or enforce strict lifecycle management. Async branches, callbacks, and child threads must not implicitly inherit valid permissions.
 
-Đặc biệt, thiếu tenant phải bị chặn. Không dùng null để biểu thị “không lọc” trong đường xuất thông thường.
+In particular, missing tenant must be blocked. Do not use null to mean “no filter” on ordinary export paths.
 
-## 6. Công bố artifact và tải xuống
+## 6. Publishing artifacts and downloading
 
-Ghi tệp vào kho đối tượng và cập nhật job trong cơ sở dữ liệu thường không cùng một transaction.
+Writing files to object storage and updating jobs in the database usually do not share one transaction.
 
-Một giao thức có thể là:
+A protocol can be:
 
 ```text
-Tạo tệp trong vùng staging riêng tư
-    → hoàn tất và xác nhận metadata
-    → kiểm tra quyền, trạng thái và lease theo chính sách
-    → gắn artifact bằng phép ghi có điều kiện
+Create file in private staging area
+    → finalize and verify metadata
+    → check permission, status, and lease per policy
+    → attach artifact via conditional write
     → job READY
-    → API tải kiểm tra quyền rồi mới cấp dữ liệu
+    → download API checks permissions before serving data
 ```
 
-Nếu upload thành công nhưng bước công bố thất bại, có thể còn tệp mồ côi riêng tư cần dọn. Không được biến nó thành đường tải không cần phân quyền.
+If upload succeeds while publication fails, an orphaned private file may need cleanup. It must not become an unauthenticated download path.
 
-Nếu cơ sở dữ liệu đã công bố một tham chiếu không có tệp hoàn chỉnh, API không nên trả nội dung dở dang như báo cáo hợp lệ. Trạng thái và khả năng phục hồi cần phản ánh lỗi thực tế.
+If the database published a reference lacking a complete file, the API must not return partial content as a valid report. Status and recovery must reflect the actual failure.
 
-### 6.1. Tên object không phải cơ chế phân quyền
+### 6.1. Object names are not an authorization mechanism
 
-Một key có dạng:
+A key formatted as:
 
 ```text
 tenant-A / job-410 / attempt-3 / result.csv
 ```
 
-giúp tổ chức dữ liệu, nhưng không tự chứng minh người tải thuộc tenant A. Không dùng việc biết đường dẫn hoặc artifactId làm quyền truy cập.
+organizes data, yet does not prove the downloader belongs to tenant A. Do not treat knowing a path or `artifactId` as access permission.
 
-Tên và storageRef cần do máy chủ tạo, liên kết với job cùng tenant. Không để người dùng chọn key dẫn tới tệp có sẵn của một job khác.
+Names and `storageRef` must be server-generated and bound to the same-tenant job. Never let users choose a key pointing to an existing file of another job.
 
-Mã hóa dữ liệu trong kho là một lớp bảo vệ khác. Nó không thay thế việc kiểm tra ai được tải bản rõ.
+Encrypting data at rest in storage is a separate protection layer. It does not replace verifying who may download the plaintext.
 
-### 6.2. Kiểm tra toàn bộ chuỗi khi tải
+### 6.2. Verify the entire chain on download
 
-API tải cần xác nhận:
+The download API must confirm:
 
-1. Người gọi được xác thực và có phạm vi tenant hợp lệ.
-2. Job và artifact thuộc đúng quan hệ tenant, job, attempt được công bố.
-3. Job đang ở trạng thái được tải và artifact chưa hết hạn hoặc bị vô hiệu.
-4. Người gọi có quyền tải artifact theo chính sách hiện tại.
-5. Bất kỳ ràng buộc dữ liệu hoặc phân phối bổ sung nào còn được đáp ứng.
+1. The caller is authenticated and has a valid tenant scope.
+2. The job and artifact match the published tenant, job, and attempt relationship.
+3. The job is in a downloadable state and the artifact is neither expired nor invalidated.
+4. The caller has permission to download the artifact under current policy.
+5. Any additional data or distribution constraints are still met.
 
-Không kiểm tra tenant của job rồi dùng một storageRef khác từ query để lấy tệp. Đối tượng thật được tải phải là đối tượng đã được kiểm tra.
+Do not verify the job's tenant and then use a different `storageRef` from the query string to fetch the file. The actual object downloaded must be the exact one verified.
 
-### 6.3. Link có chữ ký và thu hồi
+### 6.3. Signed links and revocation
 
-Nếu phát link có chữ ký, cần hiểu nó cấp khả năng truy cập theo hợp đồng của cơ chế đó. Thời hạn, phạm vi và khả năng thu hồi cần được xác định.
+If issuing signed links, understand that they grant access according to that mechanism's contract. Expiration, scope, and revocation capabilities must be defined.
 
-Thu hồi quyền trong ứng dụng không tự vô hiệu mọi link đã phát nếu đường tải không kiểm tra lại ứng dụng. Muốn bảo đảm truy cập mới chịu quyền hiện tại, kiến trúc tải phải thực thi được yêu cầu đó.
+Revoking permissions in the application does not automatically invalidate already-issued links if the download path does not re-check the application. To guarantee new accesses obey live permissions, the download architecture must enforce that requirement.
 
-Việc hủy job hoặc xóa tham chiếu trong database cũng không tự bảo đảm người giữ link cũ không còn tải được. Cần kiểm thử đúng cơ chế đang dùng và ghi rõ giới hạn.
+Cancelling a job or deleting a database reference also does not guarantee holders of old links can no longer download. Test the exact mechanism in use and document its limits.
 
-## 7. Thay đổi quyền khi job đang chạy
+## 7. Permission changes while a job is running
 
-Một job có thể mất nhiều phút. Trong thời gian đó, người yêu cầu có thể rời tenant, mất quyền xuất, chuyển nhóm hoặc không còn được đọc một phần đối tượng.
+A job can take minutes. During that time, the requester may leave the tenant, lose export rights, switch groups, or lose read access to some objects.
 
-Cần chọn rõ mốc kiểm tra:
+Choose clear check points:
 
-| Mốc | Điều cần xác định |
+| Checkpoint | What to determine |
 |---|---|
-| Tạo job | Người gọi có được yêu cầu phạm vi này không? |
-| Worker bắt đầu | Job còn được phép thực thi theo chính sách không? |
-| Công bố artifact | Phạm vi đã đọc có còn đủ điều kiện được công bố không? |
-| Tải xuống | Người tải có được nhận artifact này tại mốc tải không? |
+| Job creation | Is the caller allowed to request this scope? |
+| Worker start | Is the job still allowed to execute per policy? |
+| Artifact publication | Does the read scope still qualify for publication? |
+| Download | May the downloader receive this artifact at download time? |
 
-Mô hình minh họa kiểm tra các mốc trên theo quyền hiện tại và ràng buộc của artifact. Nếu tổ chức chọn một mô hình cấp quyền khác cho bản xuất lịch sử, cần mô tả rõ quyền đó và cách thu hồi; không để nó phát sinh ngầm do đã lưu snapshot.
+The illustrative model checks the above points against current permissions and artifact constraints. If an organization chooses a different authorization model for historical exports, describe that right and its revocation explicitly; do not let it arise implicitly from having saved a snapshot.
 
-### 7.1. Scope cũ không tự trở thành grant vĩnh viễn
+### 7.1. Old scope does not become a permanent grant
 
-Giả sử U được xuất đơn của dự án X khi tạo job. Trước khi tải, U bị gỡ khỏi dự án.
+Suppose U was allowed to export project X's requests when creating the job. Before download, U is removed from the project.
 
-Chỉ kiểm tra U vẫn thuộc tenant là chưa đủ. Artifact chứa dữ liệu thuộc scope mà U không còn được nhận theo mô hình quyền hiện tại của ví dụ.
+Checking only that U still belongs to the tenant is insufficient. The artifact contains data from a scope U can no longer receive under the example's live permission model.
 
-Có thể cần vô hiệu artifact, đánh giá lại hoặc tạo lại bản xuất từ phạm vi hiện được phép. Không sửa một nhãn quyền trên artifact rồi tiếp tục cấp tệp nguyên trạng nếu nội dung vẫn vượt scope.
+The artifact may need invalidation, re-evaluation, or regeneration from the currently permitted scope. Do not patch a permission label on the artifact and continue serving the original file if its contents still exceed scope.
 
-### 7.2. Phiên bản phải bao phủ đúng loại thay đổi
+### 7.2. Versions must cover the right types of changes
 
-Một `policyVersion` không đổi không chứng minh quan hệ ownership, membership hoặc chia sẻ chưa đổi.
+An unchanged `policyVersion` does not prove ownership, membership, or sharing relationships have not changed.
 
-Nếu dùng epoch hay version để kiểm chứng, cơ chế tăng phiên bản phải bao phủ đúng các thay đổi ảnh hưởng quyền. Ví dụ, một epoch của tenant hoặc dataset chỉ có ý nghĩa nếu mọi đường thay đổi quyền liên quan đều cập nhật nó theo giao thức.
+If using epochs or versions for verification, the version-bumping mechanism must cover all permission-affecting changes. For instance, a tenant or dataset epoch is only meaningful if every related permission-change path updates it per protocol.
 
-Một fingerprint của scope giúp nhận diện phạm vi đã chọn. Nó không tự chứng minh các quan hệ tạo nên phạm vi đó vẫn còn đúng.
+A scope fingerprint helps identify the chosen scope. It does not prove the relationships constituting that scope still hold.
 
-Cần chọn cơ chế tái kiểm tra nguồn, thế hệ quyền, vô hiệu artifact hoặc chính sách khác đủ đáp ứng bảo đảm. Không dùng một giá trị được cache lỗi thời để tự xác nhận chính nó.
+Choose source re-verification, permission generations, artifact invalidation, or another policy sufficient to meet guarantees. Do not use a stale cached value to validate itself.
 
-### 7.3. Quyền với tệp đã tạo là quyền với dữ liệu thật
+### 7.3. Permission over generated files is permission over real data
 
-Artifact có thể chứa các giá trị lịch sử dù nguồn đã thay đổi. Việc xóa hoặc chuyển owner của bản ghi nguồn không tự sửa nội dung tệp đã sinh.
+Artifacts can hold historical values even if the source changed. Deleting or changing ownership of source records does not alter the generated file's contents.
 
-Nếu policy yêu cầu quyền đọc hiện tại, cần xử lý cả artifact tồn tại từ trước. Nếu policy cho phép lưu một bản xuất đã được cấp riêng, quyền đọc bản đó phải được mô hình hóa và bảo vệ rõ ràng.
+If policy requires live read permission, handle pre-existing artifacts as well. If policy permits storing a separately granted historical export, model and protect read rights on that export explicitly.
 
-Khi dữ liệu đã được tải về phía người nhận, việc hủy job không kéo được các byte đó trở lại. Chức năng thu hồi cần diễn đạt đúng phạm vi mà hệ thống kiểm soát được.
+Once data has been downloaded by the recipient, cancelling the job cannot pull those bytes back. Revocation features must state accurately the scope the system actually controls.
 
-## 8. Retry, cạnh tranh, hủy và dọn tệp
+## 8. Retries, concurrency, cancellation, and file cleanup
 
-### 8.1. Idempotency của lệnh tạo job
+### 8.1. Idempotency of job creation commands
 
-Một scope khóa có thể gồm tenant, chủ thể yêu cầu và loại lệnh. Fingerprint cần bao phủ dataset, bộ lọc chuẩn hóa, các cột, thứ tự có ý nghĩa, định dạng và những lựa chọn ảnh hưởng kết quả.
+A key scope can include tenant, requesting principal, and command type. The fingerprint must cover dataset, normalized filters, columns, meaningful ordering, format, and options affecting output.
 
-Nếu có kênh phân phối, người nhận hoặc chính sách snapshot trong lệnh, chúng cũng cần được ràng buộc theo ngữ nghĩa tương ứng.
+If delivery channels, recipients, or snapshot policies exist in the command, bind them according to their semantics as well.
 
-Không chỉ băm một phần body rồi bỏ tenant context hoặc các tham số đường dẫn có ảnh hưởng. Cùng key nhưng lệnh khác phải được phát hiện.
+Do not hash only part of the body and omit tenant context or influential path parameters. Same key with a different command must be detected.
 
-Retry đúng lệnh có thể trả lại job đã lưu, sau kiểm tra truy cập hiện tại. Không tạo nhiều job vì phản hồi đầu bị mất. Ngược lại, idempotency không thay thế quota hoặc phân quyền dữ liệu.
+Exact command retries can return the stored job after checking current access. Do not create duplicate jobs because the first response was lost. Conversely, idempotency does not replace quotas or data authorization.
 
-### 8.2. Lease và attempt ngăn worker cũ công bố
+### 8.2. Leases and attempts prevent stale workers from publishing
 
-Một job có thể được giao lại sau timeout. Worker cũ chưa chắc đã dừng ngay.
+A job may be reassigned after timeout. The old worker might not have stopped immediately.
 
-Cần một thế hệ lease hoặc cơ chế tương đương để chỉ attempt hiện tại được công bố:
+A lease generation or equivalent mechanism is needed so only the current attempt can publish:
 
 ```sql
 UPDATE export_job
@@ -448,205 +448,205 @@ WHERE tenant_id = :tenant_id
   AND lease_generation = :expected_lease_generation;
 ```
 
-Đây chỉ là phần bảo vệ trạng thái job. Nó không tự kiểm tra quyền ở nguồn bên ngoài hay chứng minh artifact có nội dung đúng.
+This is only job-state protection. It does not verify permissions in external sources or prove the artifact has valid contents.
 
-Handler cần xác nhận đúng một hàng được cập nhật và artifact khớp tenant, job, attempt. Khi không thắng phép ghi, worker không được tự phát link tải hoặc đổi lại trạng thái đã hủy.
+The handler must verify exactly one row was updated and the artifact matches tenant, job, and attempt. When losing the write race, the worker must not issue download links or overwrite a cancelled status.
 
-Tệp staging của mỗi attempt phải riêng biệt. Hai worker không được cùng ghi một `report.csv` dùng chung rồi làm kết quả trộn lẫn.
+Each attempt's staging file must be isolated. Two workers must never write to a shared `report.csv` and mix results.
 
-### 8.3. Hủy không chỉ là gửi tín hiệu dừng
+### 8.3. Cancellation is more than sending a stop signal
 
-Lệnh hủy cần ghi trạng thái hoặc version có tác dụng chặn công bố theo giao thức. Chỉ gửi một tín hiệu tới worker không đủ nếu worker chưa nhận hoặc đang ở đoạn cuối.
+A cancel command must persist a status or version effective at blocking publication per protocol. Merely sending a signal to a worker is insufficient if the worker has not received it or is at the final step.
 
-Nếu hủy đã có hiệu lực trước bước công bố, phép ghi công bố phải thất bại theo mô hình. Nếu artifact đã được công bố trước, cần xử lý quyền tải và thu hồi theo hợp đồng.
+If cancellation took effect before publication, the publication write must fail per model. If the artifact was already published beforehand, handle download permissions and revocation per contract.
 
-Worker có thể vẫn tạo xong một tệp riêng tư sau hủy. Điều đó không được biến thành một đường tải ngoài kiểm soát.
+A worker may still finish writing a private file after cancellation. That must not become an uncontrolled download path.
 
-### 8.4. Dọn dẹp đúng đối tượng
+### 8.4. Cleaning up the right objects
 
-Dọn tệp cần dựa trên metadata và quyền sở hữu tài nguyên của hệ thống: tenant, job, attempt và storageRef có thẩm quyền.
+File cleanup must rely on authoritative system metadata and resource ownership: tenant, job, attempt, and `storageRef`.
 
-Không xóa theo tên tệp người dùng gửi, một thư mục chung hoặc prefix không được kiểm tra. Cleanup của attempt cũ cũng không được xóa artifact đang được attempt mới công bố. Trước khi xóa, cần xác minh tệp vẫn là staging không còn được tham chiếu hợp lệ; mất phản hồi sau công bố không đủ để kết luận tệp chưa được công bố.
+Never delete by user-submitted filenames, shared directories, or unverified prefixes. Cleanup for an old attempt must also never delete an artifact being published by a new attempt. Before deleting, verify the file remains an unreferenced staging object; a lost response after publish is not enough to conclude the file was never published.
 
-Hết hạn truy cập và xóa vật lý là hai mốc khác nhau. API có thể phải chặn tải ngay khi hết hạn dù quá trình xóa sẽ chạy sau. Ngược lại, xóa tệp không thay thế audit hoặc xử lý trạng thái job.
+Access expiration and physical deletion are two distinct points. The API may need to block downloads immediately upon expiration even if deletion runs later. Conversely, file deletion does not replace audits or job-status handling.
 
-## 9. Nội dung, metadata và định dạng đầu ra
+## 9. Contents, metadata, and output formats
 
-Cô lập tenant cần áp dụng cho mọi thành phần được đóng gói:
+Tenant isolation must apply to every packaged component:
 
-| Thành phần | Ví dụ rò rỉ |
+| Component | Leak example |
 |---|---|
-| Dòng dữ liệu chính | Đơn hoặc quyết định phê duyệt của tenant khác |
-| Nhãn và dữ liệu join | Tên nhân viên, dự án hoặc nhà cung cấp sai tenant |
-| Tổng hợp | Tổng số đơn hoặc tổng tiền toàn hệ thống |
-| Mẫu và thương hiệu | Logo, tiêu đề hoặc thông tin liên hệ còn từ job trước |
-| Sheet hoặc dữ liệu phụ | Nguồn báo cáo ẩn chứa cột hoặc hàng ngoài quyền |
-| Tệp lỗi kèm theo | Payload nguyên bản, truy vấn hoặc nội dung thất bại của tenant khác |
-| Metadata tệp | Tên người soạn, đường dẫn nội bộ hoặc mô tả không phù hợp |
-| Tệp tạm và archive | Ghép nhầm kết quả của nhiều job |
+| Primary data rows | Requests or approval decisions of another tenant |
+| Labels and joined data | Employee, project, or supplier names from wrong tenant |
+| Aggregations | System-wide request counts or total amounts |
+| Templates and branding | Logos, headers, or contact info leftover from previous job |
+| Auxiliary sheets or data | Hidden report sources containing out-of-scope columns or rows |
+| Attached error files | Raw payloads, queries, or failed content of another tenant |
+| File metadata | Author name, internal paths, or inappropriate descriptions |
+| Temp files and archives | Accidental merging of multiple jobs' outputs |
 
-Một template dùng chung có thể hợp lệ nếu thật sự là dữ liệu công khai theo mô hình. Nội dung tùy biến theo tenant cần đúng cache key và nguồn dữ liệu.
+A shared template can be valid if genuinely public data per model. Tenant-customized content needs proper cache keys and data sources.
 
-### 9.1. Dữ liệu văn bản trong CSV hoặc bảng tính
+### 9.1. Text data in CSV or spreadsheets
 
-Lý do, tên và bình luận có thể là đầu vào không đáng tin cậy. Ngoài việc phân tách dòng, cột và encoding đúng, cần xét cách chương trình mở tệp diễn giải dữ liệu.
+Reasons, names, and comments can be untrusted input. Beyond proper row/column escaping and encoding, consider how programs opening the file interpret data.
 
-Một số nội dung có thể được chương trình bảng tính xử lý như công thức. Chỉ bao giá trị CSV bằng dấu nháy kép không tự chứng minh nó sẽ được coi là văn bản.
+Some contents can be evaluated by spreadsheet programs as formulas. Wrapping CSV values in double quotes alone does not guarantee they will be treated as plain text.
 
-Cần chọn cơ chế biểu diễn văn bản phù hợp định dạng và kiểm thử với luồng sử dụng đích. Không để quá trình xuất biến một trường bình luận thành nội dung được thực thi ngoài ý muốn.
+Choose format-appropriate text representation mechanisms and test against target consumption flows. Do not let exports turn a comment field into unintended executable content.
 
-### 9.2. Không đưa dữ liệu thật vào lỗi chẩn đoán công khai
+### 9.2. Do not put real data into public diagnostic errors
 
-Nếu phát hiện sai scope, không trả toàn bộ dòng của tenant khác để giải thích lỗi. Phản hồi có thể dùng mã lỗi an toàn và correlationId.
+If a scope mismatch is detected, do not return entire rows of another tenant to explain the error. Responses can use safe error codes and a correlationId.
 
-Log phục vụ điều tra cũng phải có phạm vi truy cập. Tránh sao chép hàng loạt dữ liệu nhạy cảm sang hệ thống log chỉ vì job xuất bị lỗi.
+Investigation logs must also have scoped access. Avoid copying large amounts of sensitive data to log systems merely because an export job failed.
 
-Tệp tên đẹp, checksum đúng hoặc số dòng đúng không chứng minh đúng tenant. Đây là các thuộc tính khác nhau cần kiểm tra riêng.
+Nice filenames, valid checksums, or expected row counts do not prove the right tenant. Those are distinct properties requiring separate checks.
 
-## 10. Quản trị xuyên tenant và phân phối ra ngoài
+## 10. Cross-tenant administration and external distribution
 
-### 10.1. Luồng quản trị phải có thẩm quyền riêng
+### 10.1. Admin flows must have separate authority
 
-Một nhu cầu vận hành có thể thật sự cần xuất nhiều tenant. Nó cần endpoint hoặc hành động có policy riêng, tập tenant được cấp rõ ràng và audit phù hợp.
+An operational need may genuinely require exporting multiple tenants. It needs its own endpoint or action with a separate policy, explicit allowed tenant set, and appropriate audits.
 
-Không cho luồng người dùng thông thường bỏ điều kiện tenant bằng `admin=true` hoặc tenantId rỗng.
+Do not let ordinary user flows bypass tenant conditions with `admin=true` or an empty `tenantId`.
 
-Nếu được phép xuất nhiều tenant, cần giữ quan hệ giữa từng nguồn, tệp con và manifest theo phạm vi đã được duyệt. Quyền rộng có chủ đích không được làm mất khả năng truy vết dữ liệu đã lấy từ đâu.
+If multi-tenant export is permitted, preserve links between each source, sub-file, and manifest according to the approved scope. Intentional broad rights must not erase traceability of where data came from.
 
-Tài khoản hỗ trợ chỉ được xem trạng thái job không tự trở thành tài khoản xuất mọi dữ liệu khách hàng.
+Support accounts allowed only to view job statuses must not automatically become accounts that can export all customer data.
 
-### 10.2. Người nhận và kênh phân phối cũng là ranh giới
+### 10.2. Recipients and delivery channels are also boundaries
 
-Một tệp đúng tenant vẫn có thể bị gửi sai người nếu lệnh cho phép nhập bất kỳ email hoặc đích lưu nào.
+A right-tenant file can still go to the wrong person if the command allows entering any email or storage destination.
 
-Phân phối ra ngoài cần quyền và kiểm tra đích riêng theo chính sách: ai được nhận, kênh nào được dùng, dữ liệu nào được chuyển và có cần điều kiện bổ sung không.
+External distribution requires separate permissions and destination checks per policy: who may receive, which channels are used, which data is transferred, and whether additional conditions apply.
 
-Không suy ra việc người dùng có quyền tải đồng nghĩa hệ thống được phép tự chuyển tệp tới mọi địa chỉ họ nhập. Lưu người nhận hoặc đích đã được xác minh và ràng buộc nó với lệnh có ý nghĩa.
+Do not deduce that a user having download rights means the system may push files to any address they enter. Store verified recipients or destinations and bind them to meaningful commands.
 
-## 11. Audit, quota và khả năng vận hành
+## 11. Audits, quotas, and operability
 
-Audit cần liên kết người yêu cầu, tác nhân thực, tenant, scope, cột, job, attempt, artifact, mốc công bố và các lần cấp truy cập tải.
+Audits must link requester, actual actor, tenant, scope, columns, job, attempt, artifact, publication time, and download access grants.
 
-Phân biệt:
+Distinguish:
 
 ```text
-đã yêu cầu xuất
-đã bắt đầu đọc dữ liệu
-đã công bố artifact
-đã cho phép tải hoặc cấp link
-đã xác nhận việc truyền theo khả năng quan sát của hệ thống
+export requested
+data read started
+artifact published
+download permitted or link issued
+transfer observed per system observability capabilities
 ```
 
-Chỉ cấp link chưa chứng minh người dùng đã tải xong. Một job READY chưa chứng minh có ai đã nhận tệp.
+Merely issuing a link does not prove the user finished downloading. A `READY` job does not prove anyone received the file.
 
-Các sự kiện hủy, từ chối, thay đổi quyền, sai lệch scope và hết hạn cần đủ ngữ cảnh điều tra nhưng không làm lộ nội dung tenant khác.
+Cancellations, denials, permission changes, scope mismatches, and expirations need sufficient investigative context without leaking other tenants' contents.
 
-### 11.1. Quota theo phạm vi có thẩm quyền
+### 11.1. Quotas within authoritative scope
 
-Có thể giới hạn số job đồng thời, kích thước, phạm vi thời gian, số dòng hoặc tài nguyên theo tenant và người gọi. Mục tiêu là ngăn một bên gây cạn tài nguyên hoặc tạo quá nhiều bản sao dữ liệu.
+Concurrent jobs, size, time range, row counts, or resources can be capped per tenant and caller. The goal is preventing one party from exhausting resources or creating excessive data copies.
 
-Bộ đếm và cơ chế nhận việc cần phối hợp nếu quota phải được bảo đảm trước cạnh tranh. Hai request cùng thấy “còn một suất” không nên tự cùng chiếm nếu chính sách cấm.
+Counters and job intake must coordinate if quotas must hold under concurrency. Two requests both seeing “one slot left” should not both claim it if policy forbids.
 
-Tenant dùng để tính quota phải được xác minh. Không cho người dùng đổi tenant trong payload để đẩy chi phí sang tổ chức khác.
+The tenant charged for quota must be verified. Do not let users swap tenant in payload to shift cost onto another organization.
 
-Theo dõi backlog và lỗi theo tenant, tránh việc một tenant chiếm mọi worker. Các cơ chế này bảo vệ tính sẵn sàng nhưng không thay thế kiểm tra nội dung và quyền tải.
+Monitor backlogs and errors per tenant to prevent one tenant from monopolizing all workers. These mechanisms protect availability, yet do not replace content and download permission checks.
 
-## 12. Kiểm thử rò rỉ dữ liệu trong toàn bộ vòng đời
+## 12. Testing data leaks across the full lifecycle
 
-### 12.1. Chuẩn bị dữ liệu đủ phân biệt tenant
+### 12.1. Preparing data that clearly distinguishes tenants
 
-Tạo ít nhất tenant A và B với:
+Create at least tenants A and B with:
 
-- Các đơn có cùng ID cục bộ nhưng nội dung khác nhau.
-- Quyết định, người duyệt, dự án và nhà cung cấp riêng.
-- Tài liệu, nhãn, cấu hình báo cáo và logo khác nhau nếu tính năng dùng chúng.
-- Người dùng có quyền xuất toàn tenant, quyền hẹp và không có quyền xuất.
-- Một người tham gia nhiều tenant với phạm vi khác nhau.
+- Requests sharing the same local IDs yet differing in content.
+- Separate decisions, approvers, projects, and suppliers.
+- Different documents, labels, report configs, and logos if used by the feature.
+- Users with full-tenant export rights, narrow rights, and no export rights.
+- One user participating in multiple tenants with differing scopes.
 
-Có thể đặt dấu hiệu nhận diện riêng trong các dữ kiện kiểm thử để dễ phát hiện xuất nhầm. Cần kiểm tra cả nội dung phụ và metadata.
+Distinctive markers can be placed in test facts to make mis-exports easy to spot. Inspect auxiliary contents and metadata as well.
 
-Với định dạng có đóng gói hoặc nén, đọc và kiểm tra theo cấu trúc định dạng. Chỉ tìm một chuỗi trong byte thô không đủ chứng minh không có dữ liệu nằm trong sheet, tệp con hoặc phần nội dung khác.
+For packaged or compressed formats, parse and inspect according to format structure. Searching for a string in raw bytes alone does not prove data is absent from sheets, sub-files, or other content sections.
 
-### 12.2. Ma trận tình huống
+### 12.2. Scenario matrix
 
-| Tình huống | Kết quả cần kiểm chứng |
+| Scenario | What must be verified |
 |---|---|
-| A yêu cầu xuất dữ liệu được phép của A | Chỉ chứa hàng, cột và metadata trong scope |
-| A gửi tenantId của B | Không thay ngữ cảnh có thẩm quyền |
-| Thiếu tenant hoặc tenant không được tham gia | Không mặc định xuất toàn hệ thống |
-| A gửi ID của B trong danh sách | Không xuất dữ liệu ngoài quyền; phản hồi đúng hợp đồng |
-| ID đơn trùng giữa A và B | Join không kéo quyết định hoặc nhãn của B vào A |
-| Người chỉ được xem đơn của mình xin toàn tenant | Không được mở rộng scope |
-| Client thêm cột nhạy cảm hoặc bộ lọc tùy ý | Không vượt tập cột và predicate được cấp |
-| Phần dữ liệu chính đúng nhưng tổng hợp dùng toàn hệ thống | Phát hiện rò rỉ qua số đếm hoặc tổng tiền |
-| Worker xử lý A rồi B trong cùng tiến trình | Không dùng lại ngữ cảnh, buffer hoặc template sai tenant |
-| Queue message sửa tenant hoặc tham chiếu job | Phát hiện không khớp nguồn giao việc và bản ghi có thẩm quyền |
-| A đổi jobId hoặc artifactId sang của B | Không xem hoặc tải được tệp của B |
-| Job thuộc A nhưng query tải đưa storageRef của B | Không sử dụng storageRef ngoài quan hệ đã kiểm tra |
-| Tệp dở dang tồn tại trong staging | Không truy cập qua luồng tải công khai |
-| Người yêu cầu mất quyền trước worker hoặc trước tải | Xử lý theo mô hình quyền hiện tại đã chọn |
-| Scope đối tượng bị thu hẹp nhưng policyVersion không đổi | Không coi policyVersion là đủ chứng minh artifact còn được tải |
-| Job bị hủy trước công bố | Worker không chuyển lại thành READY |
-| Worker cũ hoàn tất sau attempt mới | Không ghi đè artifact hiện tại |
-| Retry đúng lệnh tạo job | Trả job đã lưu sau kiểm tra quyền, không nhân bản ngoài hợp đồng |
-| Hai job có tên tệp hiển thị giống nhau | Tệp tạm và object thực không bị trộn |
-| Hết hạn nhưng cleanup chưa chạy | Quyền tải vẫn bị chặn theo thời hạn |
-| Link đã phát trước thay đổi quyền | Hành vi đúng bảo đảm thu hồi mà kiến trúc công bố |
-| Đích phân phối do người dùng đổi | Không gửi dữ liệu ngoài kênh và người nhận được cấp |
-| Xuất dùng template có dữ liệu cũ | Không còn nội dung tenant khác trong phần phụ |
-| CSV chứa dữ liệu người dùng có thể bị diễn giải thành công thức | Cơ chế biểu diễn và luồng mở đích xử lý theo yêu cầu an toàn của định dạng |
+| A requests export of A's permitted data | Contains only in-scope rows, columns, and metadata |
+| A sends B's tenantId | Does not alter authoritative context |
+| Missing tenant or non-member tenant | Does not default to system-wide export |
+| A sends B's ID in list | Does not export unauthorized data; response matches contract |
+| Colliding order ID between A and B | Joins do not pull B's decisions or labels into A |
+| User allowed only own requests asks for full tenant | Scope cannot be widened |
+| Client adds sensitive columns or arbitrary filters | Does not exceed granted columns and predicates |
+| Main data is right while summary uses system-wide data | Leaks caught via counts or total amounts |
+| Worker processes A then B in same process | Does not reuse wrong-tenant context, buffers, or templates |
+| Queue message alters tenant or job ref | Mismatch caught between dispatch source and authoritative record |
+| A swaps jobId or artifactId to B's | Cannot view or download B's file |
+| Job belongs to A but download query passes B's storageRef | Does not use storageRef outside verified relationship |
+| Partial file exists in staging | Inaccessible through public download flow |
+| Requester loses rights before worker or before download | Handled per chosen live permission model |
+| Object scope narrowed while policyVersion unchanged | Does not treat policyVersion as proof artifact remains downloadable |
+| Job cancelled before publish | Worker cannot transition back to READY |
+| Stale worker finishes after new attempt | Does not overwrite current artifact |
+| Exact retry of job creation command | Returns stored job after permission check, no duplicate per contract |
+| Two jobs share identical display filenames | Temp files and real objects are not mixed |
+| Expired before cleanup runs | Download permission still blocked per expiration |
+| Link issued before permission change | Behavior matches revocation guarantees published by architecture |
+| User alters distribution destination | Does not send data outside granted channels and recipients |
+| Export uses template holding stale data | No other tenant's content remains in auxiliary parts |
+| CSV contains user data interpretable as formulas | Representation and target opening flow obey format safety requirements |
 
-### 12.3. Kiểm thử cạnh tranh và điểm chèn lỗi
+### 12.3. Concurrency and fault-injection tests
 
-Các ca tích hợp nên bao phủ:
+Integration cases should cover:
 
-1. Thu hồi membership sau khi tạo job nhưng trước lúc worker đọc.
-2. Thay ownership hoặc chia sẻ sau khi đọc dữ liệu nhưng trước công bố.
-3. Thu hồi quyền sau READY nhưng trước tải.
-4. Hủy job trong lúc worker đang ghi hoặc chuẩn bị công bố.
-5. Lease hết hạn, attempt mới chạy, worker cũ tiếp tục.
-6. Upload xong nhưng phép ghi công bố thất bại.
-7. Công bố đã commit nhưng worker mất phản hồi.
-8. Cleanup chạy đồng thời với công bố hoặc retry.
-9. Hai lệnh tạo đồng thời tranh chấp idempotency hoặc quota.
-10. Nguồn dữ liệu đổi trong khi đang phân trang.
-11. Kho tệp hoặc nguồn quyền gián đoạn, rồi job được giao lại.
+1. Membership revoked after job creation but before worker reads.
+2. Ownership or sharing changed after reading data but before publication.
+3. Permissions revoked after READY but before download.
+4. Job cancelled while worker is writing or preparing to publish.
+5. Lease expires, new attempt runs, old worker continues.
+6. Upload finishes but publication write fails.
+7. Publication commits yet worker loses response.
+8. Cleanup runs concurrently with publication or retry.
+9. Two concurrent create commands contend on idempotency or quota.
+10. Source data changes during pagination.
+11. File store or permission source interrupted, then job reassigned.
 
-Với trường hợp mất phản hồi công bố, cần đối soát trước khi dọn. Một kết quả chưa rõ không được khiến cleanup xóa chính artifact đã được công bố thành công.
+For lost publication responses, reconcile before cleaning up. An ambiguous outcome must not cause cleanup to delete an artifact that was successfully published.
 
-Các kiểm thử phải kiểm tra cả trạng thái job, tham chiếu artifact, quyền tải và dữ liệu thực. Chỉ xác nhận endpoint trả lỗi không chứng minh tệp staging chưa bị lộ.
+Tests must verify job status, artifact references, download permissions, and actual data. Merely confirming an endpoint returns an error does not prove staging files were not exposed.
 
-### 12.4. Kiểm tra điều không được xảy ra khi bị chặn
+### 12.4. Checking what must never happen when blocked
 
 ```text
-không xuất hàng hoặc cột ngoài scope
-không công bố artifact không có quyền
-không cấp link tới tệp staging hoặc tenant khác
-không trả dữ liệu thật trong lỗi
-không ghi audit công bố hoặc tải thành công giả
-không để worker cũ ghi đè trạng thái hủy hoặc attempt mới
-không xóa artifact đang được tham chiếu hợp lệ khi dọn tệp
-không dùng tenant khác làm phương án dự phòng
-không thay đổi dữ liệu nghiệp vụ nguồn ngoài hợp đồng xuất
+no out-of-scope rows or columns exported
+no unauthorized artifact published
+no links issued to staging files or other tenants
+no real data returned in errors
+no fake publication or download success audits recorded
+no stale worker overwriting cancelled state or new attempt
+no validly referenced artifact deleted during file cleanup
+no other tenant used as fallback
+no source business data modified outside export contract
 ```
 
-Job bị từ chối có thể để lại dấu vết bảo mật. Artifact staging riêng tư có thể còn chờ dọn theo giao thức, nhưng không được có đường truy cập trái quyền.
+Rejected jobs may leave security traces. Private staging artifacts may await cleanup per protocol, yet must have no unauthorized access path.
 
-Nếu một lần xuất được cho phép từng phần, metadata cần phản ánh đúng phần thực sự xuất và không tiết lộ chi tiết phần ngoài quyền.
+If an export is partially permitted, metadata must accurately reflect only what was actually exported and disclose no details of unauthorized parts.
 
-## 13. Bài tập áp dụng
+## 13. Practice exercise
 
-Thiết kế chức năng xuất đơn mua hàng và lịch sử phê duyệt cho hệ thống nhiều tenant, thực thi bằng job nền và lưu tệp trong kho đối tượng.
+Design an export feature for purchase orders and approval history in a multi-tenant system, executed by background workers and stored in object storage.
 
-1. Xác định ai được xuất, scope hàng, cột và định dạng theo từng loại quyền.
-2. Thiết kế lệnh tạo job để tenant và các trường có thẩm quyền không bị client tự quyết định.
-3. Viết truy vấn join giữ đúng tenant cho đơn, quyết định và dữ liệu liên quan.
-4. Phân biệt snapshot quyền, snapshot dữ liệu và chính sách tải artifact.
-5. Vẽ luồng tạo staging, công bố, tải, hủy và hết hạn.
-6. Chọn scope idempotency, cơ chế lease và phép ghi ngăn worker cũ công bố.
-7. Mô tả việc mất quyền hoặc chuyển owner ảnh hưởng job và tệp đã tạo.
-8. Định nghĩa cleanup không xóa nhầm tệp đang được tham chiếu và cách đối soát khi commit chưa rõ.
-9. Viết ca kiểm thử hai tenant trùng ID cục bộ, metadata sai tenant và hủy đồng thời với công bố.
-10. Chỉ ra audit, quota và các giới hạn thực tế của cơ chế link tải được chọn.
+1. Define who may export, row scopes, columns, and formats per permission class.
+2. Design the job creation command so tenant and authoritative fields cannot be chosen by clients.
+3. Write join queries preserving the right tenant for orders, decisions, and related data.
+4. Distinguish permission snapshots, data snapshots, and artifact download policies.
+5. Diagram staging creation, publication, download, cancellation, and expiration flows.
+6. Choose idempotency scope, lease mechanism, and write guards preventing stale workers from publishing.
+7. Describe how permission loss or ownership transfer affects jobs and generated files.
+8. Define cleanup that never deletes referenced files and how to reconcile uncertain commits.
+9. Write test cases for two tenants with colliding local IDs, wrong-tenant metadata, and cancellation concurrent with publication.
+10. Point out audits, quotas, and practical limits of the chosen download-link mechanism.
 
-Một bản xuất an toàn phải giữ được quan hệ giữa người yêu cầu, tenant, phạm vi dữ liệu, job và artifact tới đúng người nhận. Cô lập tenant cần hiện diện trong truy vấn, xử lý nền, kho tệp và đường tải để một kết quả đúng ở bước đầu không bị biến thành rò rỉ ở bước sau.
+A safe export must preserve the link between requester, tenant, data scope, job, and artifact all the way to the right recipient. Tenant isolation must exist across queries, background processing, file storage, and download paths so a valid initial step never turns into a leak later on.

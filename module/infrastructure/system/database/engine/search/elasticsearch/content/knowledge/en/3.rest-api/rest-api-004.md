@@ -1,88 +1,88 @@
-# Điều khiển phản hồi bằng `pretty`, `human` và `filter_path`
+# Controlling Responses with `pretty`, `human`, and `filter_path`
 
-## 1. Bối cảnh và mục tiêu bài học
+## 1. Context and Lesson Objectives
 
-Khi làm việc với Elasticsearch qua REST API, một request thường trả về JSON khá dài: metadata của cluster, thông tin shard, tổng số kết quả, điểm relevance, danh sách document hoặc nhiều mức thống kê. Ba query parameter phổ biến giúp **điều khiển cách biểu diễn và phạm vi dữ liệu trong phản hồi** là:
+When working with Elasticsearch through the REST API, a request often returns quite long JSON: cluster metadata, shard info, total result counts, relevance scores, document lists, or multi-level statistics. Three common query parameters that help **control how data is formatted and how much is included in the response** are:
 
-- `pretty`: trình bày JSON dễ đọc bằng thụt dòng và xuống dòng.
-- `human`: bổ sung các giá trị thống kê đã được định dạng theo cách dễ hiểu cho con người.
-- `filter_path`: chỉ lấy hoặc loại bỏ các nhánh mong muốn trong cấu trúc phản hồi.
+- `pretty`: formats JSON cleanly using indentation and line breaks.
+- `human`: adds statistical values formatted in a human-friendly way.
+- `filter_path`: includes or excludes desired branches within the response structure.
 
-Đây là nội dung thuộc chương **REST API** của module **DATABASE_ENGINE_SEARCH_ELASTICSEARCH**. Trong hành trình học Elasticsearch từ mapping, analyzer, Query DSL, relevance scoring, aggregation và vector search cho đến quản trị shard, tối ưu truy vấn, bảo mật, sao lưu và tích hợp Java/Spring Data Elasticsearch, khả năng đọc phản hồi một cách chính xác là kỹ năng nền tảng. Một phản hồi gọn giúp debug và giám sát thuận tiện; tuy nhiên **lọc phản hồi không thay thế lọc dữ liệu, kiểm soát truy cập hay tối ưu việc thực thi truy vấn**.
+This content belongs to the **REST API** chapter of the **DATABASE_ENGINE_SEARCH_ELASTICSEARCH** module. Throughout the journey of learning Elasticsearch—from mappings, analyzers, Query DSL, relevance scoring, aggregations, and vector search to shard administration, query tuning, security, backups, and Java/Spring Data Elasticsearch integration—reading responses accurately is a foundational skill. A concise response makes debugging and monitoring convenient; however, **response filtering does not replace data filtering, access control, or query execution optimization**.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Sử dụng và phân biệt `pretty=true`, `human=true`, `filter_path=...` trên REST API.
-2. Viết đường dẫn lọc theo dot notation, kết hợp nhiều trường, wildcard `*` và `**`, bộ lọc loại trừ có tiền tố `-`.
-3. Phân biệt response filtering với `_source` filtering, điều kiện truy vấn và các lựa chọn rút gọn response khác.
-4. Dùng cả ba tham số trong lệnh thực hành, kiểm tra kết quả và xử lý lỗi khi trường cần thiết bị ẩn.
-5. Áp dụng chúng một cách phù hợp cho phát triển, giám sát và tích hợp ứng dụng.
+1. Use and distinguish `pretty=true`, `human=true`, and `filter_path=...` on the REST API.
+2. Write filter paths using dot notation, multiple field combinations, `*` and `**` wildcards, and `-` exclusion filters.
+3. Distinguish response filtering from `_source` filtering, query conditions, and other response-trimming options.
+4. Use all three parameters in hands-on commands, verify outputs, and handle errors when required fields are hidden.
+5. Apply them appropriately across development, monitoring, and application integration.
 
-> **Phạm vi:** Các ví dụ dựa trên REST API JSON của Elasticsearch. Giá trị `took`, `_score`, thời gian hoạt động và thống kê node trong phản hồi minh họa thay đổi theo dữ liệu, cluster và thời điểm chạy.
+> **Scope:** Examples are based on the Elasticsearch JSON REST API. Values for `took`, `_score`, uptime, and node statistics in sample responses vary by data, cluster, and execution time.
 
-## 2. Ba tham số tác động ở đâu?
+## 2. Where Do the Three Parameters Take Effect?
 
-Một yêu cầu tìm kiếm đi qua các bước khái quát:
+A search request goes through these conceptual steps:
 
 ~~~mermaid
 flowchart LR
-    A["HTTP request<br/>endpoint + query + body"] --> B["Elasticsearch<br/>thực thi tìm kiếm / thống kê"]
-    B --> C["Xây dựng nội dung phản hồi"]
-    C --> D["human: giá trị<br/>dễ đọc khi có hỗ trợ"]
-    D --> E["filter_path: chọn<br/>nhánh JSON trả về"]
-    E --> F["pretty: định dạng<br/>JSON để hiển thị"]
+    A["HTTP request<br/>endpoint + query + body"] --> B["Elasticsearch<br/>executes search / stats"]
+    B --> C["Constructs response content"]
+    C --> D["human: human-readable<br/>values when supported"]
+    D --> E["filter_path: selects<br/>JSON branches to return"]
+    E --> F["pretty: formats<br/>JSON for display"]
     F --> G["HTTP response<br/>status + body"]
 ~~~
 
-Sơ đồ minh họa **vai trò logic**, không cam kết thứ tự các bước cài đặt bên trong Elasticsearch. Ba tham số đều được truyền qua **query string của URL**, không đặt vào Query DSL trong JSON body.
+The diagram illustrates **logical roles**, not a guaranteed internal execution order inside Elasticsearch. All three parameters are passed via the **URL query string**, not inside Query DSL in the JSON body.
 
-| Tham số | Giá trị thường dùng | Tác dụng | Không làm thay đổi |
+| Parameter | Common values | Effect | Does not change |
 |---|---|---|---|
-| `pretty` | `true`, `false` | Cách xuống dòng/thụt lề JSON | Document nào khớp và điểm relevance |
-| `human` | `true`, `false` | Thêm/cấu hình cách hiển thị một số số liệu thống kê bằng đơn vị dễ đọc | Giá trị gốc của thống kê |
-| `filter_path` | Các đường dẫn phân tách bằng dấu phẩy | Chọn/loại nhánh trong JSON response | Query, tập document khớp, quyền truy cập |
+| `pretty` | `true`, `false` | JSON line breaks/indentation | Which documents match or relevance scores |
+| `human` | `true`, `false` | Adds/configures display of certain stats in readable units | Underlying raw statistical values |
+| `filter_path` | Comma-separated paths | Includes/excludes branches in JSON response | Query, matching document set, access permissions |
 
-Cú pháp request tổng quát:
+General request syntax:
 
 ~~~http
 GET /_cluster/health?pretty=true&human=true&filter_path=cluster_name,status,number_of_nodes
 ~~~
 
-Ở URL này, `&` nối các query parameter; `filter_path` nhận **một chuỗi** chứa nhiều biểu thức cách nhau bằng dấu phẩy. Trường hợp trên, `human=true` có thể không tạo khác biệt dễ thấy vì những trường được chọn không có biểu diễn bằng đơn vị thời gian/dung lượng. Để quan sát tác dụng của `human`, hãy dùng các API trả thống kê thích hợp.
+In this URL, `&` separates query parameters; `filter_path` takes **one string** containing multiple comma-separated expressions. In this example, `human=true` may not produce a visible difference because the selected fields do not have time/size unit representations. To observe the effect of `human`, use APIs that return appropriate statistics.
 
-### Dùng Elasticsearch REST API qua đâu?
+### Where to Call the Elasticsearch REST API?
 
-Có thể thử các lệnh dạng `GET /_cluster/health?...` trong **Kibana Dev Tools Console**. Khi gọi trực tiếp từ ứng dụng, terminal hoặc client Java, URL cần có scheme/host, thông tin xác thực và quyền tương ứng. Một số endpoint giám sát đòi quyền đọc thông tin cluster; có quyền gọi `_search` không có nghĩa là tự động có quyền đọc `_nodes/stats`.
+You can try commands like `GET /_cluster/health?...` in **Kibana Dev Tools Console**. When calling directly from an application, terminal, or Java client, the URL needs scheme/host, credentials, and proper permissions. Some monitoring endpoints require cluster monitoring privileges; having permission to call `_search` does not automatically grant permission to read `_nodes/stats`.
 
-Console có thể tự hiển thị JSON có thụt lề, nên sự khác biệt của `pretty` rõ hơn nếu xem HTTP response thô bằng một HTTP client hoặc `curl`.
+Console may automatically indent JSON, so the difference made by `pretty` is clearer when viewing raw HTTP responses via an HTTP client or `curl`.
 
-## 3. `pretty`: đọc JSON dễ hơn khi debug
+## 3. `pretty`: Easier-to-Read JSON While Debugging
 
-### 3.1. Mặc định và cách bật
+### 3.1. Default and How to Enable
 
-Một request thông thường:
+A standard request:
 
 ~~~http
 GET /_cluster/health
 ~~~
 
-Cùng request với trình bày đẹp:
+The same request with pretty formatting:
 
 ~~~http
 GET /_cluster/health?pretty=true
 ~~~
 
-Hai cách trên hỏi **cùng thông tin health**. Với `pretty=true`, các object và array JSON có thụt dòng, xuống dòng thuận tiện khi xem log hoặc so sánh trực quan. `pretty=false` dùng phản hồi JSON gọn hơn. Tài liệu chính thức khuyến nghị `pretty=true` **cho mục đích debug**.
+Both forms request **the exact same health information**. With `pretty=true`, JSON objects and arrays use indentation and newlines, making it convenient to inspect logs or compare visually. `pretty=false` produces a more compact JSON response. Official documentation recommends `pretty=true` **for debugging purposes**.
 
-Giả sử cluster trả những trường dưới đây, có thể hình dung sự khác biệt:
+Assuming the cluster returns the fields below, you can visualize the difference:
 
-**Phản hồi minh họa khi không bật `pretty`:**
+**Illustrative response without `pretty`:**
 
 ~~~json
 {"cluster_name":"demo-cluster","status":"green","number_of_nodes":3}
 ~~~
 
-**Phản hồi minh họa khi bật `pretty=true`:**
+**Illustrative response with `pretty=true`:**
 
 ~~~json
 {
@@ -92,47 +92,47 @@ Giả sử cluster trả những trường dưới đây, có thể hình dung s
 }
 ~~~
 
-Ở đây chỉ trích ba trường cho dễ so sánh; endpoint `_cluster/health` thực tế còn trả nhiều trường khác nếu không dùng `filter_path`.
+Only three fields are excerpted here for comparison; the actual `_cluster/health` endpoint returns many more fields unless `filter_path` is used.
 
-### 3.2. Khi nào nên bật?
+### 3.2. When Should You Enable It?
 
-- Khi học API hoặc debug bằng tay: dễ đọc cấu trúc nhiều tầng.
-- Khi phân tích một lỗi đơn lẻ: dễ nhận biết nhánh `error`, `root_cause`, `_shards` hoặc `hits`.
-- Khi ghi tài liệu kỹ thuật: output có định dạng giúp người đọc theo dõi.
+- When learning the API or debugging manually: easier to read nested structures.
+- When analyzing an individual error: easier to locate `error`, `root_cause`, `_shards`, or `hits` branches.
+- When writing technical documentation: formatted output helps readers follow along.
 
-Trong ứng dụng gọi API số lượng lớn, không nên bật `pretty` chỉ để dữ liệu dễ xem bằng mắt: thụt lề và ký tự xuống dòng có thể tăng dung lượng response, chi phí truyền và xử lý serialization. Nếu cần đọc JSON đẹp trong máy phát triển, có thể định dạng ở phía client mà không yêu cầu server luôn xuất bản đẹp.
+In high-volume application API calls, do not enable `pretty` just to make data visually pleasing: indentation and newlines increase response size, network transfer cost, and serialization overhead. If you need readable JSON on a developer machine, format it on the client side without requiring the server to always emit pretty output.
 
-**`pretty` không có nghĩa là "làm đẹp kết quả tìm kiếm"**. Nó không sắp xếp lại document, không thay đổi `_score`, không ẩn metadata và không tự động làm truy vấn nhanh hơn.
+**`pretty` does not mean "beautifying search results"**. It does not reorder documents, change `_score`, hide metadata, or automatically speed up queries.
 
-### 3.3. `pretty` khác `format=yaml`
+### 3.3. `pretty` vs. `format=yaml`
 
-Elasticsearch còn hỗ trợ `format=yaml` trên các REST API phù hợp để nhận kết quả ở dạng YAML. Đây là thay đổi **định dạng đầu ra**, còn `pretty` chỉ làm JSON dễ đọc. Hãy kiểm tra định dạng mà chương trình của bạn thực sự mong đợi; một parser JSON không nên nhận YAML chỉ vì người đọc thấy YAML thuận tiện hơn.
+Elasticsearch also supports `format=yaml` on appropriate REST APIs to receive output in YAML format. That changes the **output format**, whereas `pretty` only makes JSON more readable. Verify which format your program expects; a JSON parser should not receive YAML simply because a reader finds YAML more convenient.
 
-## 4. `human`: biểu diễn thống kê dễ đọc
+## 4. `human`: Human-Readable Statistics Representation
 
-### 4.1. Vì sao cần `human`?
+### 4.1. Why Is `human` Needed?
 
-Elasticsearch thường biểu diễn kích thước và thời gian bằng số thô để ứng dụng xử lý nhất quán:
+Elasticsearch normally represents sizes and durations as raw numbers so applications can process them consistently:
 
 - `heap_used_in_bytes: 1048576`
 - `uptime_in_millis: 3600000`
 
-Với `human=true`, các API thống kê có hỗ trợ còn có thể trả thêm trường dạng dễ đọc như:
+With `human=true`, supporting statistics APIs can also return readable fields such as:
 
-- `heap_used: "1mb"` (giá trị chỉ để minh họa; cách làm tròn/đơn vị tùy trường và phiên bản).
+- `heap_used: "1mb"` (illustrative value; rounding/units depend on field and version).
 - `uptime: "1h"`.
 
-**Mặc định `human=false`.** Với `human=false`, dữ liệu số thô vẫn thích hợp cho giám sát tự động, tính ngưỡng và lưu chuỗi thời gian. Không phải mọi endpoint hay mọi trường đều có bản biểu diễn dễ đọc.
+**Default is `human=false`.** With `human=false`, raw numeric data remains suitable for automated monitoring, threshold checks, and time-series storage. Not every endpoint or every field has a human-readable representation.
 
-### 4.2. Ví dụ với thống kê JVM
+### 4.2. Example with JVM Statistics
 
-Gọi API thống kê JVM:
+Calling the JVM stats API:
 
 ~~~http
 GET /_nodes/stats/jvm?human=true&pretty=true&filter_path=nodes.*.name,nodes.*.jvm.uptime,nodes.*.jvm.uptime_in_millis
 ~~~
 
-Ví dụ phản hồi rút gọn:
+Condensed illustrative response:
 
 ~~~json
 {
@@ -148,15 +148,15 @@ Ví dụ phản hồi rút gọn:
 }
 ~~~
 
-`node-a1` là ID giả định. Tên, số lượng node và uptime thực tế sẽ khác. Endpoint `_nodes/stats/jvm` yêu cầu quyền giám sát cluster phù hợp.
+`node-a1` is a placeholder ID. Actual node names, counts, and uptimes will differ. The `_nodes/stats/jvm` endpoint requires appropriate cluster monitoring permissions.
 
-Thử tắt `human`:
+Try disabling `human`:
 
 ~~~http
 GET /_nodes/stats/jvm?human=false&filter_path=nodes.*.jvm.uptime,nodes.*.jvm.uptime_in_millis
 ~~~
 
-Phản hồi tiêu biểu chỉ còn dạng số:
+The typical response retains only the numeric form:
 
 ~~~json
 {
@@ -170,24 +170,24 @@ Phản hồi tiêu biểu chỉ còn dạng số:
 }
 ~~~
 
-**Đọc đúng nghĩa:** giá trị đã được định dạng bằng chữ không làm thay đổi số mili giây gốc. Không nên viết hệ thống cảnh báo kiểu so sánh chuỗi `"10h" > "9h"` hay `"2gb" > "900mb"`; hãy dùng trường số như `*_in_millis`, `*_in_bytes` rồi tự hiển thị tại UI.
+**Proper interpretation:** the text-formatted value does not alter the underlying raw millisecond count. Never build alerting rules comparing strings like `"10h" > "9h"` or `"2gb" > "900mb"`; use numeric fields such as `*_in_millis` or `*_in_bytes` and format them in the UI.
 
-### 4.3. Vận dụng phù hợp
+### 4.3. Appropriate Usage
 
-| Ngữ cảnh | Gợi ý |
+| Context | Recommendation |
 |---|---|
-| Xem thống kê bằng tay | `human=true&pretty=true` nếu endpoint có trường phù hợp |
-| Collector đo tài nguyên, pipeline giám sát | `human=false`, giữ dạng số thô |
-| Dashboard cần cả giá trị và nhãn | Lưu dạng số; tự định dạng ở tầng hiển thị |
-| Khác biệt giữa nhiều phiên bản Elasticsearch | Xác minh tên trường và đơn vị theo API/version thực tế |
+| Inspecting stats manually | `human=true&pretty=true` if the endpoint provides suitable fields |
+| Resource collectors, monitoring pipelines | `human=false`, keep raw numeric formats |
+| Dashboards needing both values and labels | Store numeric values; format at the display layer |
+| Differences across Elasticsearch versions | Verify exact field names and units per actual API/version |
 
-Đừng hiểu `human=true` là một phép đổi đơn vị trong bộ dữ liệu lưu trữ: đây là lựa chọn hiển thị **phản hồi thống kê**.
+Do not mistake `human=true` for a unit conversion on stored data: it is purely a display option for **statistical responses**.
 
-## 5. `filter_path`: giảm phần JSON trả về
+## 5. `filter_path`: Reducing Returned JSON
 
-### 5.1. Chỉ lấy các trường cần thiết (include)
+### 5.1. Including Only Needed Fields (Include)
 
-Khi gọi `/_search`, một phản hồi thường có nhiều nhóm metadata:
+When calling `/_search`, a response typically includes several metadata groups:
 
 ~~~json
 {
@@ -221,13 +221,13 @@ Khi gọi `/_search`, một phản hồi thường có nhiều nhóm metadata:
 }
 ~~~
 
-Đây là ví dụ rút gọn để nhận biết cấu trúc. Nếu ứng dụng chỉ cần thời gian thực thi, tổng số hit, ID và điểm relevance:
+This is a condensed example to show structure. If an application needs only execution time, total hits, IDs, and relevance scores:
 
 ~~~http
 GET /lesson_response_demo/_search?filter_path=took,hits.total,hits.hits._id,hits.hits._score
 ~~~
 
-Phản hồi minh họa:
+Illustrative response:
 
 ~~~json
 {
@@ -247,27 +247,27 @@ Phản hồi minh họa:
 }
 ~~~
 
-Lưu ý: mẫu phản hồi trên chỉ minh họa **một hit** trong số các hit khả dụng; số lượng hit thực tế tùy `size` và dữ liệu. Trong yêu cầu thực, Elasticsearch không tự giới hạn hit vì `filter_path` chỉ giữ hai trường của hit.
+Note: the sample response above illustrates **one hit** among available hits; actual hit count depends on `size` and data. In real requests, Elasticsearch does not limit hits just because `filter_path` keeps only two hit fields.
 
-Cú pháp:
+Syntax:
 
 ~~~text
-filter_path=duong.dan.truong1,duong.dan.truong2,...
+filter_path=path.to.field1,path.to.field2,...
 ~~~
 
-Các phần đường dẫn được nối bằng **dấu chấm**. Với array như `hits.hits`, đường dẫn tiếp tục đi vào từng phần tử object; bạn không cần thêm chỉ số mảng.
+Path segments are joined by **dots**. For arrays like `hits.hits`, the path continues into each object element; you do not add array indices.
 
-### 5.2. Chỉ giữ các trường trong `_source`
+### 5.2. Keeping Specific Fields Inside `_source`
 
-Một nhầm lẫn phổ biến là cho rằng `filter_path=hits.hits._source` sẽ giới hạn chính các field bên trong `_source`. Cách đó chỉ giữ nguyên nhánh `_source`, có thể bao gồm toàn bộ field của document.
+A common misconception is thinking `filter_path=hits.hits._source` limits the fields inside `_source`. That only keeps the `_source` branch itself, which may contain all fields of the document.
 
-Khi mục tiêu là chỉ trả vài trường của document, kết hợp `_source` filtering với `filter_path`:
+When the goal is to return only a few document fields, combine `_source` filtering with `filter_path`:
 
 ~~~http
 GET /lesson_response_demo/_search?filter_path=hits.hits._source&_source=name,price
 ~~~
 
-Phản hồi minh họa:
+Illustrative response:
 
 ~~~json
 {
@@ -284,12 +284,12 @@ Phản hồi minh họa:
 }
 ~~~
 
-Trong request trên:
+In this request:
 
-- `_source=name,price` chỉ định những field của document được trả trong `_source`.
-- `filter_path=hits.hits._source` giữ lại đúng nhánh `_source` trong **vỏ phản hồi**.
+- `_source=name,price` specifies which document fields are returned inside `_source`.
+- `filter_path=hits.hits._source` retains only the `_source` branch in the **response envelope**.
 
-Với Query DSL trong body, có thể dùng cú pháp tương đương để giới hạn `_source`:
+With Query DSL in the body, you can use the equivalent syntax to limit `_source`:
 
 ~~~http
 POST /lesson_response_demo/_search?filter_path=hits.hits._source
@@ -304,33 +304,33 @@ Content-Type: application/json
 }
 ~~~
 
-Hai loại filter có trách nhiệm khác nhau:
+Both filter mechanisms have distinct responsibilities:
 
-| Cơ chế | Chọn cái gì? | Ví dụ |
+| Mechanism | What does it select? | Example |
 |---|---|---|
-| `filter_path` | Nhánh thuộc cấu trúc **HTTP response** | `hits.total,hits.hits._id` |
-| `_source` includes/excludes | Field nội dung document trong `_source` | `_source=name,price` |
-| `query.bool.filter` | Document nào **đủ điều kiện khớp** | `term: {category: "book"}` |
-| `size` | Số hit tối đa đưa vào trang kết quả | `size=2` |
-| `sort` | Thứ tự các hit | `sort=price:asc` |
+| `filter_path` | Branches of the **HTTP response** structure | `hits.total,hits.hits._id` |
+| `_source` includes/excludes | Document content fields inside `_source` | `_source=name,price` |
+| `query.bool.filter` | Which documents **qualify as matches** | `term: {category: "book"}` |
+| `size` | Maximum number of hits in the result page | `size=2` |
+| `sort` | Order of hits | `sort=price:asc` |
 
-`filter_path` không thay `size`, `sort`, `query`, `post_filter`, `_source` hoặc phân trang bằng `search_after`. Nó chỉ thay đổi **phần JSON hiển thị cho client**.
+`filter_path` does not replace `size`, `sort`, `query`, `post_filter`, `_source`, or `search_after` pagination. It only changes **which parts of the JSON are emitted to the client**.
 
-### 5.3. Wildcard `*`: khớp tên trường
+### 5.3. Wildcard `*`: Matching Field Names
 
-Ký tự `*` đại diện cho phần tên field khớp với mẫu ở vị trí đó. Ví dụ từ API cluster state:
+The `*` character matches any field name pattern at that position. Example from the cluster state API:
 
 ~~~http
 GET /_cluster/state?filter_path=metadata.indices.*.stat*
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-- `metadata.indices`: đi vào nhóm metadata chỉ mục.
-- `*`: khớp mỗi tên index dưới `indices`.
-- `stat*`: khớp tên field bắt đầu bằng `stat`, ví dụ `state`.
+- `metadata.indices`: enters the index metadata section.
+- `*`: matches each index name under `indices`.
+- `stat*`: matches field names starting with `stat`, such as `state`.
 
-Phản hồi minh họa:
+Illustrative response:
 
 ~~~json
 {
@@ -343,17 +343,17 @@ Phản hồi minh họa:
 }
 ~~~
 
-Vì index name có thể thay đổi, `*` giúp không phải viết từng đường dẫn cụ thể.
+Because index names can vary, `*` saves you from writing every explicit path.
 
-### 5.4. Wildcard `**`: đi qua các mức lồng nhau
+### 5.4. Wildcard `**`: Crossing Nested Levels
 
-`**` dùng khi cấu trúc nhiều tầng, không tiện biết trước chính xác số mức:
+`**` is used for deeply nested structures when the exact depth is inconvenient to specify:
 
 ~~~http
 GET /_cluster/state?filter_path=routing_table.indices.**.state
 ~~~
 
-Phản hồi minh họa:
+Illustrative response:
 
 ~~~json
 {
@@ -372,17 +372,17 @@ Phản hồi minh họa:
 }
 ~~~
 
-`**` hữu ích trong cấu trúc lồng nhau sâu, nhưng có thể lấy nhiều trường ngoài dự tính khi schema thay đổi. Dùng càng cụ thể càng dễ kiểm soát response, nhất là trên endpoint metadata lớn.
+`**` is helpful for deeply nested structures, but it can pull in more fields than intended if schemas change. Using more specific paths makes responses easier to control, especially on large metadata endpoints.
 
-### 5.5. Bộ lọc loại trừ `-` (exclude)
+### 5.5. Exclusion Filter `-` (Exclude)
 
-Nếu muốn giữ gần như toàn bộ response, chỉ loại một phần, thêm dấu `-` trước biểu thức:
+If you want to keep almost the entire response and omit just one part, prefix the expression with `-`:
 
 ~~~http
 GET /lesson_response_demo/_count?filter_path=-_shards
 ~~~
 
-Phản hồi khi có hai document:
+Response when there are two documents:
 
 ~~~json
 {
@@ -390,25 +390,25 @@ Phản hồi khi có hai document:
 }
 ~~~
 
-`_shards` không còn trong body phản hồi. Điều này **không có nghĩa là Elasticsearch bỏ qua các shard khi thực hiện phép đếm**.
+`_shards` is no longer in the response body. This **does not mean Elasticsearch skipped shards when performing the count**.
 
-Nhiều loại trừ cũng có thể kết hợp:
+Multiple exclusions can also be combined:
 
 ~~~http
 GET /_cluster/state?filter_path=-routing_table,-nodes,-blocks
 ~~~
 
-Chỉ làm khi đã biết rõ thông tin nào có thể bỏ qua. Một bộ lọc loại trừ quá rộng có thể giấu thông tin cần thiết để phân tích trạng thái cluster.
+Do this only when you know clearly which details can be omitted. An overly broad exclusion filter can hide information needed to analyze cluster state.
 
-### 5.6. Trộn include và exclude
+### 5.6. Mixing Include and Exclude
 
-Elasticsearch hỗ trợ cả điều kiện bao gồm và loại trừ trong một chuỗi:
+Elasticsearch supports both include and exclude filters in one string:
 
 ~~~http
 GET /_cluster/state?filter_path=metadata.indices.*.state,-metadata.indices.tmp-*
 ~~~
 
-Ví dụ giả định có các index `products_v1`, `orders_v1` và `tmp-import-01`, response sau lọc chỉ còn:
+Assuming indices `products_v1`, `orders_v1`, and `tmp-import-01` exist, the filtered response becomes:
 
 ~~~json
 {
@@ -421,25 +421,25 @@ Ví dụ giả định có các index `products_v1`, `orders_v1` và `tmp-import
 }
 ~~~
 
-**Quy tắc:** Elasticsearch áp dụng biểu thức **exclude trước**, rồi tiếp tục áp dụng **include** trên kết quả. Vì thế, thêm một nhánh vào include không thể lấy lại nhánh đã bị exclude trước đó.
+**Rule:** Elasticsearch applies **exclude expressions first**, and then applies **include expressions** to the remaining result. Therefore, adding a branch to include cannot bring back a branch already removed by exclude.
 
-### 5.7. Kết quả rỗng hoặc thiếu trường: nên hiểu thế nào?
+### 5.7. Empty Results or Missing Fields: How to Interpret?
 
-Ví dụ:
+Example:
 
 ~~~http
 GET /_cluster/health?filter_path=does_not_exist
 ~~~
 
-Nếu đường dẫn không khớp trường trả về, response có thể rỗng hoặc không chứa trường được hỏi. Trước khi kết luận cluster không có dữ liệu, hãy chạy lại request **không dùng `filter_path`** để quan sát cấu trúc nguyên gốc.
+If the path does not match any returned field, the response may be empty or omit the requested field. Before concluding the cluster has no data, rerun the request **without `filter_path`** to inspect the original structure.
 
-Với API có dạng kết quả khác nhau khi thành công, thất bại hoặc bị hạn chế quyền, không nên dùng đường dẫn cố định quá hẹp rồi suy luận "trường không xuất hiện" tức là nghiệp vụ không xảy ra.
+For APIs whose response shape changes across success, failure, or restricted permissions, avoid relying on an overly narrow fixed path and inferring from a missing field that a business event did not occur.
 
-## 6. Lab thực hành: từ response đầy đủ đến response tối giản
+## 6. Hands-On Lab: From Full Response to Minimal Response
 
-Các lệnh sau dùng cú pháp **Kibana Dev Tools Console**. Ví dụ giả định Elasticsearch đã hoạt động và tài khoản có quyền tạo index, ghi document, search và đọc cluster health trong môi trường học tập.
+The following commands use **Kibana Dev Tools Console** syntax. The examples assume Elasticsearch is running and the account has permissions to create indices, write documents, search, and read cluster health in a learning environment.
 
-### Bước 1 — Tạo index thử nghiệm
+### Step 1 — Create a Test Index
 
 ~~~http
 PUT /lesson_response_demo
@@ -457,9 +457,9 @@ Content-Type: application/json
 }
 ~~~
 
-Lưu ý: tạo index với tên đã có sẽ lỗi, vì vậy bài lab phù hợp với môi trường mới. Không sử dụng các thao tác ghi này trên index production.
+Note: creating an index with an existing name will fail, so this lab fits a fresh environment. Do not run these write operations on production indices.
 
-### Bước 2 — Thêm dữ liệu mẫu
+### Step 2 — Add Sample Data
 
 ~~~http
 PUT /lesson_response_demo/_doc/p-001?refresh=true
@@ -497,9 +497,9 @@ Content-Type: application/json
 }
 ~~~
 
-`refresh=true` được dùng để phục vụ demo: sau khi ghi, document có thể được tìm thấy ngay bằng search. Trong luồng ghi sản lượng cao, cần cân nhắc refresh interval, bulk indexing và yêu cầu near real-time; không nên tự động thêm `refresh=true` vào mọi request production.
+`refresh=true` is used for demonstration purposes: after writing, documents can be found immediately by search. In high-throughput write pipelines, consider refresh intervals, bulk indexing, and near real-time requirements; do not automatically add `refresh=true` to every production request.
 
-### Bước 3 — Quan sát phản hồi truy vấn nguyên gốc
+### Step 3 — Observe the Raw Query Response
 
 ~~~http
 POST /lesson_response_demo/_search
@@ -515,16 +515,16 @@ Content-Type: application/json
 }
 ~~~
 
-Hãy tìm các nhóm:
+Look for these groups:
 
-- `took`, `timed_out`: thời gian xử lý và tình trạng timeout.
-- `_shards`: tổng quan số shard tham gia.
-- `hits.total`: tổng số kết quả và `relation`.
-- `hits.hits`: danh sách kết quả; mỗi hit có thể có `_id`, `_score` và `_source`.
+- `took`, `timed_out`: processing duration and timeout status.
+- `_shards`: overview of participating shards.
+- `hits.total`: total result count and `relation`.
+- `hits.hits`: list of results; each hit may include `_id`, `_score`, and `_source`.
 
-Thông thường hai document `p-001` và `p-002` khớp. `_score` và thứ tự có thể khác theo analyzer, phiên bản, số lượng dữ liệu và các yếu tố relevance.
+Normally documents `p-001` and `p-002` match. `_score` and ordering can vary depending on analyzer, version, data volume, and relevance factors.
 
-### Bước 4 — Chỉ nhận thông tin phục vụ danh sách tìm kiếm
+### Step 4 — Receive Only Information Needed for a Search Listing
 
 ~~~http
 POST /lesson_response_demo/_search?pretty=true&filter_path=took,hits.total,hits.hits._id,hits.hits._score,hits.hits._source
@@ -541,7 +541,7 @@ Content-Type: application/json
 }
 ~~~
 
-Phản hồi minh họa:
+Illustrative response:
 
 ~~~json
 {
@@ -573,33 +573,33 @@ Phản hồi minh họa:
 }
 ~~~
 
-Đây là ví dụ minh họa hình dạng response; không cố định `took`, điểm số hoặc thứ tự khi chạy thực tế.
+This example illustrates the response shape; do not hardcode `took`, scores, or exact ordering when running against a live cluster.
 
-Trong request này:
+In this request:
 
-1. `query.match` xác định **document khớp**.
-2. `size=2` giới hạn **số hit trong trang**.
-3. `_source` giữ **hai field** trong nội dung document.
-4. `filter_path` giữ **metadata cần thiết** và nhánh `hits.hits._source`.
-5. `pretty=true` giúp **đọc JSON dễ hơn**.
+1. `query.match` determines **matching documents**.
+2. `size=2` limits the **number of hits in the page**.
+3. `_source` keeps **two fields** from the document content.
+4. `filter_path` retains **essential metadata** and the `hits.hits._source` branch.
+5. `pretty=true` makes **JSON easier to read**.
 
-Mỗi thành phần có nhiệm vụ khác nhau và có thể dùng độc lập.
+Each piece has a distinct responsibility and can be used independently.
 
-### Bước 5 — Thử `human` với API thống kê
+### Step 5 — Try `human` with a Statistics API
 
 ~~~http
 GET /_nodes/stats/jvm?human=true&filter_path=nodes.*.jvm.uptime,nodes.*.jvm.uptime_in_millis
 ~~~
 
-Bật `pretty=true` nếu cần đọc thuận tiện hơn. Sau đó thay `human=true` thành `human=false` để so sánh các trường thuộc thống kê JVM. Nếu gặp lỗi 403, kiểm tra quyền giám sát của tài khoản thay vì thay đổi Query DSL.
+Enable `pretty=true` if easier reading is helpful. Then change `human=true` to `human=false` to compare the JVM stats fields. If you encounter a 403 error, check the account's monitoring privileges rather than modifying Query DSL.
 
-### Bước 6 — Tạo bảng đếm gọn
+### Step 6 — Create a Compact Count Output
 
 ~~~http
 GET /lesson_response_demo/_count?filter_path=count
 ~~~
 
-Phản hồi dự kiến sau ba lần ghi thành công:
+Expected response after three successful writes:
 
 ~~~json
 {
@@ -607,31 +607,31 @@ Phản hồi dự kiến sau ba lần ghi thành công:
 }
 ~~~
 
-Với thống kê vận hành, có thể rút gọn `_cluster/health`:
+For operational health checks, you can trim `_cluster/health`:
 
 ~~~http
 GET /_cluster/health?pretty=true&filter_path=cluster_name,status,number_of_nodes,active_shards,unassigned_shards
 ~~~
 
-Các trường `status`, `active_shards` và `unassigned_shards` có thể hữu ích khi xem nhanh cluster. Tuy nhiên, một tập trường health rút gọn không thay thế phân tích nguyên nhân khi cluster có sự cố.
+The `status`, `active_shards`, and `unassigned_shards` fields can be helpful for a quick cluster overview. However, a trimmed set of health fields does not replace root-cause analysis when a cluster has an incident.
 
-### Bước 7 — Giữ đúng thông tin lỗi khi kiểm thử
+### Step 7 — Preserve Error Information During Testing
 
-Đầu tiên, chạy một request có tham số truy vấn sai để quan sát response lỗi:
+First, send a request with an invalid query parameter to observe the error response:
 
 ~~~http
 GET /lesson_response_demo/_search?size=not_a_number
 ~~~
 
-Khi debug lỗi, hãy ưu tiên **không truyền `filter_path`**, hoặc đảm bảo vẫn nhìn được các nhánh `error` và `status`. Nếu chỉ chọn `hits.hits._id`, bạn có thể tự che nội dung giải thích lỗi từ server.
+When debugging errors, prefer **omitting `filter_path`**, or ensure `error` and `status` branches remain visible. Selecting only `hits.hits._id` can hide the server's explanation of the failure.
 
-Đối với HTTP client, luôn đọc **HTTP status code** từ response, kể cả khi body đã bị rút gọn. Giá trị 4xx hoặc 5xx không trở thành thành công chỉ vì JSON bị lọc.
+For HTTP clients, always read the **HTTP status code** from the response, even when the body has been trimmed. A 4xx or 5xx status does not become a success simply because the JSON was filtered.
 
-## 7. Dùng `curl` và mã hóa URL đúng cách
+## 7. Using `curl` and Proper URL Encoding
 
-Với terminal, query string có thể chứa ký tự `&`, `*`, dấu phẩy hoặc dấu `-`. Hãy trích dẫn URL đúng theo shell và mã hóa tham số khi cần. Cách dùng `curl -G --data-urlencode` tránh việc phải tự xây chuỗi URL phức tạp.
+From a terminal, query strings can contain `&`, `*`, commas, or `-`. Quote URLs properly for your shell and encode parameters when needed. Using `curl -G --data-urlencode` avoids manually assembling complex URL strings.
 
-Ví dụ minh họa qua HTTPS:
+Illustrative example over HTTPS:
 
 ~~~bash
 curl -sS -G 'https://es.example.invalid:9200/_cluster/health' \
@@ -640,9 +640,9 @@ curl -sS -G 'https://es.example.invalid:9200/_cluster/health' \
   --data-urlencode 'filter_path=cluster_name,status,number_of_nodes'
 ~~~
 
-`es.example.invalid` và `YOUR_API_KEY` là giá trị giả; thay bằng endpoint và thông tin xác thực của môi trường được cấp quyền. Không ghi API key thật vào repository hoặc log. Đối với Windows PowerShell, có thể gọi `curl.exe` và viết tham số trên một dòng hoặc theo cú pháp xuống dòng của PowerShell; dấu gạch chéo ngược nối dòng ở ví dụ trên là cú pháp shell kiểu Unix.
+`es.example.invalid` and `YOUR_API_KEY` are placeholder values; replace them with your authorized environment's endpoint and credentials. Never commit real API keys to repositories or logs. On Windows PowerShell, you can call `curl.exe` and write parameters on a single line or using PowerShell's line continuation syntax; the backslash line continuations above are Unix-style shell syntax.
 
-Ví dụ có wildcard:
+Example with wildcards:
 
 ~~~bash
 curl -sS -G 'https://es.example.invalid:9200/_cluster/state' \
@@ -650,19 +650,19 @@ curl -sS -G 'https://es.example.invalid:9200/_cluster/state' \
   --data-urlencode 'filter_path=metadata.indices.*.state,-metadata.indices.tmp-*'
 ~~~
 
-Với request sử dụng body JSON, tiếp tục dùng `-H 'Content-Type: application/json'` và `--data-binary @request.json` khi đọc body từ file thích hợp. `pretty`, `human` và `filter_path` vẫn là query parameter của URL.
+For requests with a JSON body, continue using `-H 'Content-Type: application/json'` and `--data-binary @request.json` when reading the body from an appropriate file. `pretty`, `human`, and `filter_path` remain URL query parameters.
 
-## 8. Các lỗi thường gặp và cách sửa
+## 8. Common Mistakes and How to Fix Them
 
-### 8.1. Tưởng `filter_path` giúp giảm số document được truy vấn
+### 8.1. Assuming `filter_path` Reduces the Number of Queried Documents
 
-Sai:
+Wrong:
 
 ~~~http
 GET /lesson_response_demo/_search?filter_path=hits.hits._id
 ~~~
 
-Request trên vẫn thực hiện logic tìm kiếm mặc định, chỉ đưa về nhánh ID của mỗi hit. Nếu cần lọc theo danh mục và giảm số lượng hit, phải viết query và `size` tương ứng:
+This request still runs the default search logic and merely returns the ID branch of each hit. To filter by category and reduce hit count, specify the query and `size` accordingly:
 
 ~~~http
 POST /lesson_response_demo/_search?filter_path=hits.hits._id
@@ -678,89 +678,89 @@ Content-Type: application/json
 }
 ~~~
 
-Không nhầm giữa **response filtering** và **document filtering**.
+Do not confuse **response filtering** with **document filtering**.
 
-### 8.2. Xóa mất số liệu cần cho ứng dụng
+### 8.2. Stripping Metrics Needed by the Application
 
-Ví dụ UI tính tổng số kết quả từ `hits.total.value`. Nếu client chỉ xin `hits.hits._source`, JSON không còn nhánh `hits.total`. Phép tìm kiếm vẫn chạy nhưng đoạn code tính tổng trang có thể lỗi hoặc hiển thị sai.
+For example, a UI computes total results from `hits.total.value`. If the client requests only `hits.hits._source`, the JSON no longer contains `hits.total`. The search still executes, yet pagination calculation code may fail or display incorrect numbers.
 
-**Khắc phục:** xác định schema response mà client thực sự dùng trước khi cố rút ngắn. Chẳng hạn giữ:
+**Fix:** identify the exact response schema the client actually consumes before attempting to trim it. For instance, retain:
 
 ~~~text
 filter_path=took,hits.total,hits.hits._id,hits.hits._source
 ~~~
 
-Nếu cần tổng số hit chính xác trong tập lớn, còn phải xét thiết lập `track_total_hits` của search API; chỉ giữ `hits.total` không tự làm phép đếm chính xác hơn.
+If an exact hit count is needed on a large dataset, also evaluate the search API's `track_total_hits` setting; merely keeping `hits.total` does not make counting more exact.
 
-### 8.3. `human=true` rồi xử lý string như số
+### 8.3. Enabling `human=true` and Treating Strings as Numbers
 
-Không nên tính ngưỡng RAM từ giá trị string `"1gb"`, hoặc so sánh thời gian từ `"2h"` dưới dạng chữ. Dùng `*_in_bytes`, `*_in_millis` và các trường số định lượng tương ứng.
+Do not compute RAM thresholds from the string `"1gb"`, or compare durations like `"2h"` lexicographically as text. Use `*_in_bytes`, `*_in_millis`, and corresponding quantitative numeric fields.
 
-### 8.4. Quá tin vào wildcard rộng
+### 8.4. Over-Relying on Broad Wildcards
 
-`filter_path=**.name` có thể khớp nhiều field `name` ở các mức khác nhau. Khi response schema thay đổi, tập trường trả về có thể rộng hơn chủ ý ban đầu.
+`filter_path=**.name` can match multiple `name` fields at different nesting levels. When the response schema changes, the returned fields may be broader than originally intended.
 
-**Khắc phục:** ưu tiên đường dẫn cụ thể khi định nghĩa hợp đồng API lâu dài, ví dụ `hits.hits._source.name` nếu cấu trúc API phù hợp, hoặc dùng `_source=name` kết hợp `filter_path=hits.hits._source`.
+**Fix:** prefer explicit paths when defining long-lived API contracts, such as `hits.hits._source.name` if the API structure fits, or combine `_source=name` with `filter_path=hits.hits._source`.
 
-### 8.5. Dùng `filter_path` làm cơ chế bảo mật
+### 8.5. Using `filter_path` as a Security Mechanism
 
-`filter_path` **không phải cơ chế phân quyền hoặc bảo vệ dữ liệu**. Client có thể thay đổi query string nếu được quyền gọi endpoint. API ứng dụng và quyền truy cập Elasticsearch phải được thiết kế riêng: chỉ index dữ liệu cần thiết, phân quyền theo vai trò/tenant, lọc ở tầng tin cậy và hạn chế truy cập trực tiếp vào cluster.
+`filter_path` is **not an authorization or data protection mechanism**. Clients can modify query strings if permitted to call the endpoint. Application APIs and Elasticsearch permissions must be designed separately: index only necessary data, enforce role/tenant authorization, filter in a trusted tier, and restrict direct cluster access.
 
-`_source` filtering cũng là lựa chọn trả trường theo request; không thay thế kiểm soát quyền đối với dữ liệu nhạy cảm.
+`_source` filtering is likewise a per-request field selection option; it does not replace access control over sensitive data.
 
-### 8.6. Ẩn các dấu hiệu lỗi trong Bulk API
+### 8.6. Hiding Error Signals in the Bulk API
 
-Một response Bulk API có thể chứa `errors`, `items` và lỗi từng thao tác, ngay cả khi HTTP request được xử lý ở cấp giao thức. Nếu chọn `filter_path` quá hẹp để "cho output gọn", người vận hành có thể bỏ sót document thất bại.
+A Bulk API response can include `errors`, `items`, and per-operation errors even when the HTTP request succeeds at the protocol level. Choosing an overly narrow `filter_path` to “keep output tidy” can cause operators to miss failed documents.
 
-Một biểu thức hữu ích khi kiểm tra kết quả bulk:
+A useful expression when inspecting bulk results:
 
 ~~~text
 filter_path=errors,items.*.status,items.*.error
 ~~~
 
-Cần vẫn kiểm tra trạng thái từng item phù hợp với nghiệp vụ. Trường `errors` là chỉ báo tổng quát, còn lỗi của từng item cung cấp ngữ cảnh để xử lý retry. Đừng rút gọn cấu trúc lỗi trước khi hệ thống đã trích xuất và ghi nhận thông tin cần thiết.
+You still must inspect individual item statuses according to business rules. `errors` is an overall indicator, while per-item errors provide the context needed for retry handling. Do not strip error structures before the system has extracted and recorded necessary details.
 
-### 8.7. Nhầm API thống kê JSON với CAT API
+### 8.7. Confusing JSON Statistics APIs with CAT APIs
 
-Nhóm CAT API được thiết kế trước hết để **con người đọc bảng văn bản**; một số endpoint có `format=json` và các tham số chọn cột riêng. Không nên suy luận rằng mọi hành vi trình bày bảng CAT tương đương lựa chọn `pretty/human/filter_path` của API JSON.
+CAT APIs are designed primarily for **humans reading text tables**; some endpoints offer `format=json` and specific column-selection parameters. Do not assume all CAT table formatting options behave identically to `pretty/human/filter_path` on JSON APIs.
 
-Với ứng dụng và collector tự động, thường nên chọn REST API trả JSON có schema phù hợp, rồi lọc response theo hợp đồng dữ liệu rõ ràng.
+For applications and automated collectors, prefer JSON REST APIs with well-defined schemas and filter responses according to clear data contracts.
 
-### 8.8. Chỉ nhìn `took` mà bỏ qua độ trễ mạng
+### 8.8. Looking Only at `took` and Ignoring Network Latency
 
-`took` là số liệu thời gian xử lý tìm kiếm do Elasticsearch báo cáo. Nó không phải phép đo đầy đủ mọi thành phần từ trình duyệt tới server rồi quay về. Giảm response bằng `filter_path` có thể giảm byte truyền và chi phí client parse, nhưng không tự chứng minh giảm chi phí thực thi Query DSL, shard fan-out hay relevance scoring.
+`took` measures search processing time reported by Elasticsearch. It is not a full measurement of every hop from browser to server and back. Reducing response size with `filter_path` can lower bytes transferred and client parse cost, but does not by itself prove reduced Query DSL, shard fan-out, or relevance scoring cost.
 
-Khi tối ưu hiệu năng, đo riêng latency đầu cuối, `took`, kích thước payload, lượng hit và tải của cluster trên workload đại diện.
+When optimizing performance, measure end-to-end latency, `took`, payload size, hit counts, and cluster load separately on a representative workload.
 
-## 9. Chọn tham số theo từng tình huống thực tế
+## 9. Choosing Parameters for Real-World Scenarios
 
-| Tình huống | Cấu hình gợi ý | Lý do |
+| Scenario | Recommended setup | Reason |
 |---|---|---|
-| Đọc response khi học API | `pretty=true` | Dễ thấy nhánh JSON |
-| Xem thời gian hoạt động và bộ nhớ node | `human=true&pretty=true` | Có biểu diễn thống kê dễ đọc |
-| Collector lấy thống kê định lượng | `human=false` | Giữ trường số và đơn vị chuẩn |
-| Giao diện tìm kiếm chỉ cần ID, tên, giá | `filter_path=hits.hits._id,hits.hits._source` + `_source=name,price` | Giảm phần metadata và field document |
-| Phân trang dựa vào tổng hit | Thêm `hits.total` vào `filter_path` | Không mất thông tin phân trang |
-| Đọc nhanh health cluster | `filter_path=cluster_name,status,number_of_nodes` | Rút gọn metadata hiển thị |
-| Điều tra 4xx/5xx | Bỏ `filter_path` hoặc giữ `error,status` | Tránh che nguyên nhân lỗi |
-| Kiểm tra kết quả bulk | Giữ `errors`, status/error của items | Nhận diện thất bại từng thao tác |
-| Tối ưu truy vấn chậm | Dùng Query DSL, mapping, profile và benchmark | Ba tham số này không sửa logic tìm kiếm |
+| Reading responses while learning the API | `pretty=true` | Easy to inspect JSON branches |
+| Viewing node uptime and memory | `human=true&pretty=true` | Provides readable statistical representations |
+| Collectors gathering quantitative stats | `human=false` | Keeps numeric fields and standard units |
+| Search UI needing only ID, name, price | `filter_path=hits.hits._id,hits.hits._source` + `_source=name,price` | Reduces metadata and document field payload |
+| Pagination relying on total hits | Add `hits.total` to `filter_path` | Preserves pagination information |
+| Quick cluster health check | `filter_path=cluster_name,status,number_of_nodes` | Condenses displayed metadata |
+| Investigating 4xx/5xx | Omit `filter_path` or keep `error,status` | Avoids hiding error causes |
+| Inspecting bulk results | Keep `errors` and item status/error | Detects per-operation failures |
+| Optimizing slow queries | Use Query DSL, mappings, profiling, and benchmarks | These three parameters do not change search logic |
 
-Với ứng dụng Java hoặc Spring Data Elasticsearch, các nguyên tắc vẫn giống REST API: request được gửi qua HTTP/client phù hợp, còn kiểu response mà chương trình ánh xạ phải tương thích với các trường thực sự trả về. Nếu client Java đang deserialize thành response object có các thành phần bắt buộc, đừng tự ý lọc mất trường cần thiết bằng `filter_path`. Tên option và khả năng truyền query parameter cụ thể phụ thuộc API/version của Java client hoặc Spring Data Elasticsearch đang dùng.
+With Java or Spring Data Elasticsearch applications, the same principles apply as with the REST API: requests are sent via the appropriate HTTP/client layer, and the response types your program maps to must match the fields actually returned. If the Java client deserializes into a response object expecting mandatory fields, do not strip required fields with `filter_path`. Exact option names and query-parameter support depend on your Java client or Spring Data Elasticsearch version.
 
-## 10. Bài tập tự thực hành
+## 10. Practice Exercises
 
-**Bài tập 1 — So sánh định dạng:** Gọi `GET /_cluster/health` trước và sau khi thêm `pretty=true`. Dùng một HTTP client hiển thị body thô và so sánh số byte/thụt lề. Giải thích vì sao trạng thái cluster không đổi.
+**Exercise 1 — Compare Formatting:** Call `GET /_cluster/health` before and after adding `pretty=true`. Use an HTTP client that shows the raw body and compare byte size/indentation. Explain why the cluster status does not change.
 
-**Bài tập 2 — Khảo sát `human`:** Dùng `GET /_nodes/stats/jvm?human=true` rồi `human=false`. Tìm một cặp field `uptime` và `uptime_in_millis`. Nếu không có quyền, ghi nhận lỗi và xác định quyền cần yêu cầu trong môi trường lab.
+**Exercise 2 — Explore `human`:** Run `GET /_nodes/stats/jvm?human=true` and then `human=false`. Find a pair of `uptime` and `uptime_in_millis` fields. If you lack permissions, record the error and identify the privilege needed in a lab environment.
 
-**Bài tập 3 — Trả đúng dữ liệu UI:** Trên index `lesson_response_demo`, tìm `"Elasticsearch"`. Thiết kế request chỉ trả `_id`, `name`, `price`, tổng hit và `took`; không trả `_shards`, `max_score` hoặc `_index`. Sử dụng đồng thời Query DSL `_source` và `filter_path`.
+**Exercise 3 — Return Exact UI Data:** On the `lesson_response_demo` index, search for `"Elasticsearch"`. Design a request returning only `_id`, `name`, `price`, total hits, and `took`; exclude `_shards`, `max_score`, and `_index`. Use both Query DSL `_source` and `filter_path`.
 
-**Bài tập 4 — Include/exclude:** Dùng `_cluster/state` với `metadata.indices.*.state`; sau đó loại trừ các index bắt đầu bằng `tmp-`. Quan sát kết quả và giải thích thứ tự áp dụng exclude/include. Chỉ chạy trong cluster lab nếu tài khoản có quyền xem state.
+**Exercise 4 — Include/Exclude:** Query `_cluster/state` with `metadata.indices.*.state`; then exclude indices starting with `tmp-`. Observe the output and explain the order in which exclude and include are evaluated. Run this only in a lab cluster if your account has permission to view state.
 
-**Bài tập 5 — Phản hồi khi lỗi:** Cố ý gửi `size=not_a_number` tới search API. So sánh HTTP status và JSON lỗi khi có/không có `filter_path=hits.hits._id`. Giải thích tại sao log HTTP status quan trọng cho giám sát tự động.
+**Exercise 5 — Error Responses:** Intentionally send `size=not_a_number` to the search API. Compare HTTP status and error JSON with and without `filter_path=hits.hits._id`. Explain why logging HTTP status codes is critical for automated monitoring.
 
-### Gợi ý đáp án bài tập 3
+### Solution Hint for Exercise 3
 
 ~~~http
 POST /lesson_response_demo/_search?filter_path=took,hits.total,hits.hits._id,hits.hits._source
@@ -777,20 +777,20 @@ Content-Type: application/json
 }
 ~~~
 
-Sau khi chạy, hãy xem `hits.total.value` và `hits.total.relation` để hiểu tổng hit, thay vì mặc định mọi giá trị tổng đều là số đếm chính xác trong mọi tình huống.
+After running, inspect `hits.total.value` and `hits.total.relation` to understand the hit total rather than assuming every total value is an exact count in all cases.
 
-## 11. Tổng kết và tài liệu tham khảo
+## 11. Summary and References
 
-Nhớ ba câu hỏi trước khi thêm query parameter:
+Remember three questions before adding query parameters:
 
-1. **Muốn JSON dễ đọc hơn?** Bật `pretty=true`.
-2. **Muốn thống kê có đơn vị dễ hiểu?** Bật `human=true` trên API có hỗ trợ; máy móc vẫn nên dùng số thô.
-3. **Muốn phản hồi chỉ gồm các trường cần thiết?** Dùng `filter_path`; nếu muốn giảm field nội dung document, phối hợp với `_source`.
+1. **Want more readable JSON?** Enable `pretty=true`.
+2. **Want statistics in human-friendly units?** Enable `human=true` on supporting APIs; automated systems should still rely on raw numbers.
+3. **Want responses containing only needed fields?** Use `filter_path`; to trim document content fields as well, combine it with `_source`.
 
-Khi tích hợp production, đặt yêu cầu về schema và khả năng quan sát lỗi lên trước việc rút gọn response. `filter_path` hỗ trợ giảm payload và làm cho output tập trung hơn, nhưng không quyết định quyền truy cập, không thay Query DSL và không thay cơ chế xử lý lỗi của ứng dụng.
+In production integrations, prioritize schema contracts and error observability ahead of response trimming. `filter_path` helps reduce payloads and focus output, but does not govern access permissions, replace Query DSL, or replace application error handling.
 
-Nguồn tham khảo chính thức:
+Official references:
 
 - [Elasticsearch API common options — pretty, human readable output, response filtering](https://www.elastic.co/docs/reference/elasticsearch/rest-apis/common-options)
-- [Elasticsearch REST APIs — nhóm API và lưu ý CAT API](https://www.elastic.co/docs/reference/elasticsearch/rest-apis)
+- [Elasticsearch REST APIs — API groups and CAT API notes](https://www.elastic.co/docs/reference/elasticsearch/rest-apis)
 - [Elasticsearch Get node statistics API](https://www.elastic.co/docs/api/elasticsearch/operation/operation-nodes-stats)

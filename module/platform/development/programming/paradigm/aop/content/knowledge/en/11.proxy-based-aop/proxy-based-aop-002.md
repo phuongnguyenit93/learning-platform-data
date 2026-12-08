@@ -1,27 +1,27 @@
-# Ủy quyền qua giao diện so với tạo lớp con trung gian trong AOP qua proxy
+# Interface Delegation vs. Subclass Intermediation in Proxy-Based AOP
 
-## 1. Vấn đề: cùng là proxy, nhưng dựa vào hai cơ chế khác nhau
+## 1. The Problem: Both Are Proxies, Yet Rely on Two Different Mechanisms
 
-Trong **Aspect-Oriented Programming (AOP)**, một **aspect** gom các mối quan tâm xuyên suốt như đo thời gian, kiểm toán, ghi log, kiểm soát quyền hoặc chuyển đổi ngoại lệ. Một **pointcut** xác định những **join point** cần áp dụng **advice**. Khi chọn triển khai AOP qua **proxy**, chương trình không nhất thiết sửa bytecode của đối tượng nghiệp vụ; thay vào đó, caller làm việc với một đối tượng trung gian có thể chạy advice và chuyển tiếp thao tác.
+In **Aspect-Oriented Programming (AOP)**, an **aspect** groups cross-cutting concerns such as timing, auditing, logging, access control, or exception translation. A **pointcut** identifies which **join points** need **advice** applied. When choosing to implement AOP via a **proxy**, the program does not necessarily modify the business object's bytecode; instead, the caller works with an intermediary object that can run advice and forward the operation.
 
-Hai hướng xây dựng proxy thường gặp:
+Two common proxy-building approaches:
 
-1. **Ủy quyền qua giao diện (interface-based delegation proxy)**: proxy triển khai một hay nhiều interface, nhận lời gọi qua các interface ấy rồi ủy quyền tới một **target riêng biệt**.
-2. **Tạo lớp con trung gian (subclass-based proxy)**: proxy là một **subclass của kiểu target**, ghi đè những phương thức có thể override để chạy logic xen trước/sau và gọi phần triển khai của lớp cha hoặc ủy quyền theo chiến lược thiết kế.
+1. **Interface-based delegation proxy**: the proxy implements one or more interfaces, receives calls through those interfaces, and delegates to a **separate target**.
+2. **Subclass-based proxy**: the proxy is a **subclass of the target type**, overriding overridable methods to run logic before/after and calling the superclass implementation or delegating according to the design strategy.
 
-Hai hướng này khác nhau sâu sắc về **quan hệ kiểu**, **đối tượng thực thi**, **lời gọi nội bộ**, **constructor**, **final/private method**, **trạng thái**, **quyền truy cập**, **kiểm thử** và **giới hạn phạm vi can thiệp**.
+These two approaches differ profoundly in **type relationships**, **executing object**, **internal calls**, **constructors**, **final/private methods**, **state**, **access rights**, **testing**, and **interception scope limits**.
 
-Bài tập trung vào **AOP tổng quát**. Java 17 được dùng làm nền tảng minh họa; JDK dynamic proxy là một API Java cụ thể, còn lớp con ghi đè thủ công chỉ minh họa cơ chế subclass proxy chứ không phải một engine sinh lớp con tự động.
+This article focuses on **general AOP**. Java 17 is used as the illustrative platform; JDK dynamic proxy is a specific Java API, while a manually overridden subclass only illustrates the subclass proxy mechanism rather than an automatic subclass-generation engine.
 
-## 2. Bộ khái niệm tối thiểu để so sánh hai kiểu proxy
+## 2. Minimal Vocabulary for Comparing the Two Proxy Types
 
-**Caller** giữ reference dùng để gọi. **Proxy** là đối tượng trung gian; **target** thực thi nghiệp vụ. **Interface** quy định API được proxy giao diện triển khai; **subclass** là một kiểu kế thừa class và có thể ghi đè method hợp lệ. Một **interceptor** xử lý lời gọi trước/sau khi chuyển tiếp, còn **advice chain** thể hiện các lớp hành vi lồng nhau.
+The **caller** holds the reference used to invoke. The **proxy** is the intermediary object; the **target** executes the business logic. An **interface** specifies the API implemented by an interface proxy; a **subclass** is a type that inherits a class and can override eligible methods. An **interceptor** handles a call before/after forwarding, and an **advice chain** represents nested behavioral layers.
 
-Trong AOP, **join point** là điểm can thiệp được hỗ trợ, **pointcut** chọn điểm đó, **advice** bổ sung hành vi và **weaving/interception** kết hợp hành vi vào luồng chạy. Đối với chương này, câu hỏi chính không phải thuộc tên thuật ngữ mà là **caller đang gọi object nào, lời gọi được chuyển tiếp bằng delegation hay override, và method ấy có thể được intercept tại điểm đó không**.
+In AOP, a **join point** is a supported interception point, a **pointcut** selects that point, **advice** adds behavior, and **weaving/interception** integrates behavior into the execution flow. For this chapter, the main question is not memorizing terminology, but **which object the caller is invoking, whether the call is forwarded via delegation or override, and whether that method can be intercepted at that point**.
 
-## 3. Hình dung hai cấu trúc
+## 3. Visualizing the Two Structures
 
-### 3.1. Ủy quyền qua giao diện
+### 3.1. Interface-Based Delegation
 
 ```text
               implements Interface
@@ -35,7 +35,7 @@ Trong AOP, **join point** là điểm can thiệp được hỗ trợ, **pointcu
                                Business operation
 ```
 
-Tại đây **proxy và target là hai đối tượng riêng**. Proxy thường giữ reference tới target và chuyển tiếp lời gọi:
+Here **the proxy and target are two separate objects**. The proxy usually holds a reference to the target and forwards calls:
 
 ```text
 proxy.operation(args):
@@ -45,9 +45,9 @@ proxy.operation(args):
     return result
 ```
 
-Đây là **mã giả**; xử lý lỗi và finally sẽ phụ thuộc advice cụ thể.
+This is **pseudocode**; error and finally handling depend on the specific advice.
 
-### 3.2. Tạo lớp con trung gian
+### 3.2. Subclass Intermediation
 
 ```text
                   extends BaseService
@@ -62,50 +62,50 @@ proxy.operation(args):
                                      afterAdvice()
 ```
 
-Ở mô hình subclass **gọi super trên chính receiver proxy**, phần thân lớp cha chạy với `this` là đối tượng subclass. Khi phần thân ấy gọi một phương thức khác có thể override, Java có thể dispatch tới override ở subclass.
+In the subclass model that **calls `super` on the proxy receiver itself**, the superclass body executes with `this` being the subclass object. When that body calls another overridable method, Java can dispatch to the override in the subclass.
 
-Một số giải pháp tạo lớp con nhưng **ủy quyền tới target riêng** thay vì gọi `super` trên receiver. Khi đó hành vi self-invocation có thể khác. Không được suy rằng “subclass proxy” tự động bảo đảm mọi lời gọi nội bộ đều đi qua advice.
+Some solutions create a subclass that **delegates to a separate target** instead of calling `super` on the receiver. In that case, self-invocation behavior can differ. One must not infer that “subclass proxy” automatically guarantees all internal calls go through advice.
 
-## 4. Định nghĩa đúng “ủy quyền” và “kế thừa”
+## 4. Defining “Delegation” and “Inheritance” Precisely
 
-Trong thiết kế hướng đối tượng, **ủy quyền (delegation)** là việc một đối tượng trao trách nhiệm thực hiện công việc cho đối tượng khác. **Kế thừa (inheritance)** là quan hệ subtype giữa class con và class cha.
+In object-oriented design, **delegation** is when one object hands over responsibility for performing work to another object. **Inheritance** is the subtype relationship between a subclass and a superclass.
 
-Một **interface proxy** thường thực hiện cả hai việc:
+An **interface proxy** typically does both:
 
-- Có kiểu tương thích với interface.
-- Giữ target và **ủy quyền** thao tác tới target.
+- Is type-compatible with the interface.
+- Holds a target and **delegates** operations to the target.
 
-Một **subclass proxy** có thể:
+A **subclass proxy** can:
 
-- Có kiểu tương thích với class target, vì nó kế thừa class.
-- Ghi đè phương thức và dùng `super.method(...)`.
-- Hoặc kết hợp kế thừa với một target khác để **ủy quyền**, tùy engine.
+- Be type-compatible with the target class, because it inherits the class.
+- Override methods and use `super.method(...)`.
+- Or combine inheritance with another target to **delegate**, depending on the engine.
 
-**Điểm cần phân biệt:** “interface-based” và “subclass-based” chủ yếu nói về **quan hệ kiểu và cách can thiệp**, trong khi “delegation” nói về **cách chuyển thực thi**. Hai chiều này không luôn loại trừ hoàn toàn nhau.
+**Key distinction:** “interface-based” and “subclass-based” primarily describe **type relationships and interception mechanics**, whereas “delegation” describes **how execution is handed off**. These two dimensions are not always mutually exclusive.
 
-## 5. So sánh nhanh
+## 5. Quick Comparison
 
-| Tiêu chí | Proxy dựa trên interface | Proxy dựa trên subclass |
+| Criterion | Interface-Based Proxy | Subclass-Based Proxy |
 | --- | --- | --- |
-| Kiểu nhìn từ caller | Tương thích những interface proxy triển khai | Tương thích với class cha/kiểu target được kế thừa |
-| Có cần interface? | Cần interface mà proxy sẽ hiện thực; có thể do ứng dụng định nghĩa | Không nhất thiết cần interface |
-| Có cần subclass target? | Không | Có |
-| Target có thể là `final class`? | Có thể, nếu có interface thích hợp và lời gọi qua proxy | Không thể kế thừa trực tiếp class final |
-| Bắt method `final` của target? | Có thể can thiệp tại lời gọi interface nếu method đó là cách target hiện thực hợp đồng | Không thể override final method trong subclass |
-| Bắt method `private`? | Không tự chặn private call trong target | Không thể override private method |
-| Constructor | Proxy có constructor riêng, không chặn constructor target bằng interface dispatch | Tạo subclass đi qua constructor cha; không override constructor |
-| Lời gọi nội bộ trên target | Thường bypass proxy nếu target tự gọi `this.method()` | Có thể dispatch vào override khi receiver thực sự là subclass proxy và method override được |
-| Identity của proxy và target | Hai object riêng biệt trong mẫu ủy quyền | Có thể cùng một object proxy/subclass trong mẫu `super` |
-| Method ngoài interface | Không gọi qua type interface trừ khi proxy có interface khác/adapter tương ứng | Có thể thấy method public/protected của class, nhưng intercept còn tùy override |
-| Reflection/JVM | JDK `Proxy` cung cấp proxy interface | Cần lớp con thủ công hoặc công cụ tạo class/bytecode |
-| Tương thích class loader/module | Interface và handler phải khả kiến/được phép | Class phải có thể kế thừa/khởi tạo/định nghĩa trong bối cảnh tương ứng |
-| Debug | Có thể thấy handler, reflection, generated interface proxy | Có thể thấy subclass sinh, bridge/callback, super call |
+| Type seen by caller | Compatible with interfaces the proxy implements | Compatible with the inherited superclass/target type |
+| Requires an interface? | Requires an interface for the proxy to implement; may be application-defined | Does not necessarily require an interface |
+| Requires subclassing target? | No | Yes |
+| Can target be a `final class`? | Possible, given an appropriate interface and calls through the proxy | Cannot directly inherit a final class |
+| Intercept `final` target method? | Can intercept at the interface call if that method implements the contract | Cannot override a final method in a subclass |
+| Intercept `private` method? | Does not automatically intercept private calls inside the target | Cannot override private methods |
+| Constructor | Proxy has its own constructor; does not intercept target constructor via interface dispatch | Subclass creation goes through superclass constructor; cannot override constructors |
+| Internal calls on target | Usually bypasses the proxy if target calls `this.method()` | Can dispatch to override when actual receiver is subclass proxy and method is overridable |
+| Identity of proxy and target | Two distinct objects in the delegation pattern | Can be the same proxy/subclass object in the `super` pattern |
+| Methods outside interface | Not callable through the interface type unless proxy has another interface/adapter | Can expose public/protected methods of the class, though interception depends on overrides |
+| Reflection/JVM | JDK `Proxy` provides interface proxies | Requires manual subclass or class/bytecode generation tools |
+| Class loader/module compatibility | Interface and handler must be visible/permitted | Class must be inheritable/instantiable/definable in the corresponding context |
+| Debugging | Shows handler, reflection, generated interface proxy | Shows generated subclass, bridge/callback, super calls |
 
-Bảng mô tả **những nguyên lý điển hình**, không cam kết mọi AOP runtime đều giống nhau. Muốn đưa ra lựa chọn thực tế phải biết engine dùng interception nào và đường gọi có đi qua nó không.
+The table describes **typical principles**, without promising that every AOP runtime behaves identically. Making a practical choice requires knowing which interception mechanism the engine uses and whether the call path passes through it.
 
-## 6. JDK dynamic proxy theo interface hoạt động thế nào?
+## 6. How Does an Interface-Based JDK Dynamic Proxy Work?
 
-Java SE 17 có `java.lang.reflect.Proxy` và `InvocationHandler`. Một proxy instance được tạo bằng:
+Java SE 17 provides `java.lang.reflect.Proxy` and `InvocationHandler`. A proxy instance is created with:
 
 ```java
 Service proxied = (Service) java.lang.reflect.Proxy.newProxyInstance(
@@ -115,17 +115,17 @@ Service proxied = (Service) java.lang.reflect.Proxy.newProxyInstance(
 );
 ```
 
-Đoạn này chỉ là mảnh code minh họa; `Service` và `handler` phải được khai báo.
+This snippet is only illustrative code; `Service` and `handler` must be declared.
 
-Bản thân generated proxy:
+The generated proxy itself:
 
-- **Implements** những interface được chỉ định.
-- Sử dụng `InvocationHandler.invoke(proxy, method, args)` để xử lý lời gọi của các interface ấy.
-- Là một class được tạo động, **không phải subclass của target class**.
-- Có thể bọc một đối tượng target mà class target là `final`, miễn tương tác đi qua interface thích hợp.
-- Được dùng thông qua kiểu interface, không phải ép kiểu thành một class target không liên quan.
+- **Implements** the specified interfaces.
+- Uses `InvocationHandler.invoke(proxy, method, args)` to handle calls to those interfaces.
+- Is a dynamically generated class, **not a subclass of the target class**.
+- Can wrap a target object whose class is `final`, provided interaction goes through a suitable interface.
+- Is used through the interface type, not cast to an unrelated target class.
 
-Từ góc nhìn gọi hàm:
+From a call-flow perspective:
 
 ```text
 caller.method(args)
@@ -136,39 +136,39 @@ generated interface proxy
    v
 InvocationHandler.invoke(proxy, Method, args)
    |
-   +-- chọn advice
+   +-- select advice
    +-- method.invoke(target,args)
-   +-- xử lý kết quả / ngoại lệ
+   +-- handle result / exception
 ```
 
-`Method.invoke` chỉ là một cách handler chuyển tiếp; một handler có thể dùng một adapter khác thay vì reflection. Việc proxy JDK sử dụng handler không có nghĩa mọi handler bắt buộc dùng reflection để gọi target.
+`Method.invoke` is only one way a handler forwards; a handler can use another adapter instead of reflection. The fact that JDK proxies use a handler does not mean every handler must use reflection to call the target.
 
-### 6.1. Interface nào được đưa vào proxy?
+### 6.1. Which Interfaces Are Included in the Proxy?
 
-Danh sách interface được đưa vào khi tạo proxy phải hợp lệ theo quy tắc API và class loader. Ví dụ nếu một class hiện thực thêm interface không có trong danh sách proxy, caller không tự nhiên có thể ép proxy về interface đó.
+The list of interfaces passed when creating a proxy must be valid under API and class loader rules. For example, if a class implements an additional interface not included in the proxy list, the caller cannot naturally cast the proxy to that interface.
 
-Trong Java 17, proxy JDK cần **interface hợp lệ**, không phải class. Sealed interface không được dùng như một proxy interface theo giới hạn `Proxy.newProxyInstance` của Java 17; kiểu interface phải khả kiến với loader và tương thích với module/access rules.
+In Java 17, JDK proxies require **valid interfaces**, not classes. Sealed interfaces cannot be used as proxy interfaces under Java 17 `Proxy.newProxyInstance` restrictions; interface types must be visible to the loader and compatible with module/access rules.
 
-### 6.2. Xử lý `equals`, `hashCode` và `toString`
+### 6.2. Handling `equals`, `hashCode`, and `toString`
 
-JDK dynamic proxy cũng chuyển những lời gọi của ba phương thức `Object` này qua `InvocationHandler` theo quy tắc API. Nếu một handler chỉ xử lý method nghiệp vụ và phản xạ mù quáng sang target, semantics identity của proxy có thể không khớp mong đợi.
+JDK dynamic proxies also route calls to these three `Object` methods through `InvocationHandler` per API rules. If a handler only handles business methods and blindly reflects everything to the target, proxy identity semantics may not match expectations.
 
-Cần quyết định rõ:
+Decide clearly:
 
-- `proxy.equals(target)` hay `proxy.equals(anotherProxy)` có ý nghĩa gì?
-- `hashCode` có nhất quán với `equals` không?
-- `toString` có tiết lộ dữ liệu không nên công bố hoặc kích hoạt vòng gọi advice không?
-- Có cần so sánh theo identity proxy, identity target hay business key?
+- What should `proxy.equals(target)` or `proxy.equals(anotherProxy)` mean?
+- Is `hashCode` consistent with `equals`?
+- Does `toString` expose data that should not be disclosed or trigger an advice loop?
+- Should comparison be by proxy identity, target identity, or business key?
 
-Không có một quy tắc AOP chung bắt buộc mọi proxy phải dùng cùng chính sách equality.
+There is no universal AOP rule forcing every proxy to use the same equality policy.
 
-### 6.3. Default method của interface
+### 6.3. Interface Default Methods
 
-Một interface Java có thể có default method. Với dynamic proxy, lời gọi default method vẫn đi qua invocation handler; API Java 17 có cơ chế như `InvocationHandler.invokeDefault` để gọi implementation default trong trường hợp phù hợp. Không nên mặc định handler `method.invoke(target, args)` có cùng semantics với gọi default method trên proxy trong mọi thiết kế.
+A Java interface can have default methods. With a dynamic proxy, calls to default methods still go through the invocation handler; Java 17 provides mechanisms like `InvocationHandler.invokeDefault` to invoke the default implementation when appropriate. One should not assume a handler's `method.invoke(target, args)` has the same semantics as invoking a default method on the proxy in every design.
 
-## 7. Subclass proxy dựa trên override hoạt động thế nào?
+## 7. How Does an Override-Based Subclass Proxy Work?
 
-Java dùng dispatch động đối với những lời gọi instance method có thể override:
+Java uses dynamic dispatch for overridable instance method calls:
 
 ```java
 class Worker {
@@ -188,36 +188,36 @@ class InterceptingWorker extends Worker {
 }
 ```
 
-Đây là đoạn class Java minh họa. `InterceptingWorker` được caller sử dụng như một `Worker`, vì nó **extends Worker**.
+This is an illustrative Java class snippet. `InterceptingWorker` is used by callers as a `Worker` because it **extends Worker**.
 
-Một subclass proxy tự động có thể sinh override tương tự nhưng dùng dispatcher, method interceptor hoặc callback động. Tùy công cụ, override có thể gọi `super` hoặc ủy quyền sang target.
+An automatic subclass proxy can generate similar overrides using a dispatcher, method interceptor, or dynamic callback. Depending on the tool, the override may call `super` or delegate to a target.
 
-### 7.1. Tại sao `super.execute` lại quan trọng?
+### 7.1. Why Does `super.execute` Matter?
 
-Trong một override, gọi `this.execute(id)` sẽ tiếp tục dispatch tới override hiện tại và có thể gây đệ quy vô hạn. Gọi `super.execute(id)` yêu cầu chạy phần triển khai của lớp cha theo cú pháp Java, tránh vòng lặp trực tiếp ở chính override đó.
+Inside an override, calling `this.execute(id)` continues dispatching to the current override and can cause infinite recursion. Calling `super.execute(id)` requests running the superclass implementation according to Java syntax, avoiding a direct loop at that override itself.
 
-Nhưng nếu phần thân `Worker.execute` lại gọi một **phương thức virtual khác**, lời gọi ấy có thể tiếp tục dispatch tới override trong subclass. Đây là nguồn tạo ra khác biệt khi gọi nội bộ và cũng là nguy cơ advice chạy nhiều lần.
+However, if the body of `Worker.execute` calls another **virtual method**, that call can still dispatch to the override in the subclass. This is a source of differences during internal calls as well as the risk of advice running multiple times.
 
-### 7.2. Subclass proxy có phải target thật không?
+### 7.2. Is a Subclass Proxy the Real Target?
 
-Trong mẫu **lấy subclass instance làm receiver**, đối tượng proxy chính là một instance thuộc subtype của target class; trạng thái kế thừa nằm trên đối tượng ấy.
+In the pattern that **uses the subclass instance as the receiver**, the proxy object itself is an instance of a subtype of the target class; inherited state resides on that object.
 
-Trong mẫu **subclass giữ delegate target riêng**, có hai đối tượng: subclass proxy và target. Khi gọi vào delegate, những lời gọi nội bộ trong delegate vẫn dùng receiver của delegate, không tự dispatch sang subclass proxy.
+In the pattern where **the subclass holds a separate delegate target**, there are two objects: the subclass proxy and the target. When calling into the delegate, internal calls inside the delegate still use the delegate's receiver and do not automatically dispatch to the subclass proxy.
 
-Do đó phải kiểm tra thực tế engine tạo proxy của bạn đang dùng mẫu nào trước khi suy luận về self-invocation hoặc state.
+Therefore, you must check which pattern your proxy-generation engine actually uses before reasoning about self-invocation or state.
 
-## 8. Java 17 runnable: cùng nghiệp vụ, hai loại proxy, kết quả khác nhau
+## 8. Runnable Java 17 Example: Same Business Logic, Two Proxy Types, Different Results
 
-Ví dụ dưới đây có hai cách triển khai can thiệp:
+The example below has two ways of implementing interception:
 
-1. **JDK interface proxy**: handler giữ `Worker target` riêng và gọi `Method.invoke` trên target.
-2. **Subclass proxy**: `WorkerSubclassProxy extends Worker`, ghi đè `execute` và gọi `super.execute`.
+1. **JDK interface proxy**: the handler holds a separate `Worker target` and calls `Method.invoke` on the target.
+2. **Subclass proxy**: `WorkerSubclassProxy extends Worker`, overrides `execute`, and calls `super.execute`.
 
-Đoạn này cố ý để `Worker.batch` gọi `this.execute(id)`. Khi qua **interface proxy**, handler chỉ nhận lời gọi `batch` bên ngoài; target tự gọi `execute` trên target thật. Khi qua **subclass proxy với receiver là subclass**, `Worker.batch` kế thừa gọi `this.execute` và đi vào override.
+This snippet intentionally makes `Worker.batch` call `this.execute(id)`. When called through the **interface proxy**, the handler only receives the external `batch` call; the target calls `execute` on the real target itself. When called through the **subclass proxy with the subclass as receiver**, the inherited `Worker.batch` calls `this.execute` and enters the override.
 
-Đây là **chương trình Java 17 độc lập**, minh họa cơ chế hướng đối tượng và proxy. Nó không phải bộ dệt tự động từ pointcut DSL.
+This is a **standalone Java 17 program** illustrating object-oriented and proxy mechanics. It is not an automatic weaver driven by a pointcut DSL.
 
-Tạo file `ProxyMechanismsDemo.java`:
+Create `ProxyMechanismsDemo.java`:
 
 ```java
 import java.lang.reflect.InvocationTargetException;
@@ -270,8 +270,8 @@ public class ProxyMechanismsDemo {
             }
         }
 
-        // batch() kế thừa từ Worker, không override.
-        // version() là final nên không thể override.
+        // batch() is inherited from Worker, not overridden.
+        // version() is final so it cannot be overridden.
     }
 
     public static void main(String[] args) {
@@ -334,14 +334,14 @@ public class ProxyMechanismsDemo {
 }
 ```
 
-Biên dịch và chạy với JDK 17 trở lên:
+Compile and run with JDK 17 or higher:
 
 ```bash
 javac ProxyMechanismsDemo.java
 java ProxyMechanismsDemo
 ```
 
-**Stdout dự kiến:**
+**Expected stdout:**
 
 ```text
 case:interface-single
@@ -385,161 +385,161 @@ subclass:error:IllegalStateException
 caller:error:business rejected
 ```
 
-### 8.1. Trường hợp interface proxy gọi `execute`
+### 8.1. Case: Interface Proxy Calling `execute`
 
-Caller giữ `Port interfaceProxy`, nên lời gọi `execute("A")` được dispatcher chuyển đến handler. Handler in `interface:before`, gọi target thực qua reflection, sau đó in `interface:after` rồi trả chuỗi `done:A`.
+The caller holds `Port interfaceProxy`, so the `execute("A")` call is dispatched to the handler. The handler prints `interface:before`, invokes the real target via reflection, then prints `interface:after` and returns `"done:A"`.
 
-**Proxy không phải instance của class `Worker`** ở cách này. Nó chỉ được tạo để triển khai `Port`.
+**The proxy is not an instance of class `Worker`** in this approach. It is only generated to implement `Port`.
 
-### 8.2. Trường hợp interface proxy gọi `batch`
+### 8.2. Case: Interface Proxy Calling `batch`
 
-Handler chỉ nhận `batch("B")` bên ngoài:
+The handler only receives the external `batch("B")`:
 
 ```text
 interfaceProxy.batch(B)
   -> handler (method=batch)
   -> target.batch(B)
-     -> target.this.execute(B)   // ở trong target
+     -> target.this.execute(B)   // inside target
   -> handler returns
 ```
 
-Vì `execute` bên trong được gọi trên `target`, nó không quay ngược qua handler proxy. Ta **không thấy** `interface:before:execute` cho lời gọi nội bộ ấy.
+Because `execute` inside is called on `target`, it does not go back through the proxy handler. We **do not see** `interface:before:execute` for that internal call.
 
-Đây là biểu hiện điển hình của **self-invocation bypass** với cấu trúc ủy quyền qua một target riêng.
+This is a classic manifestation of **self-invocation bypass** with a structure that delegates to a separate target.
 
-### 8.3. Trường hợp subclass proxy gọi `batch`
+### 8.3. Case: Subclass Proxy Calling `batch`
 
-Caller gọi `subclassProxy.batch("D")`, mà `batch` là phương thức **kế thừa từ `Worker`**. Vì receiver thực tế là `WorkerSubclassProxy`, bên trong `Worker.batch`:
+The caller invokes `subclassProxy.batch("D")`, where `batch` is a method **inherited from `Worker`**. Because the actual receiver is `WorkerSubclassProxy`, inside `Worker.batch`:
 
 ```java
 return this.execute(id);
 ```
 
-là một lời gọi virtual đến override trong subclass. Vì vậy có `subclass:before:execute` và `subclass:after:execute` cho lời gọi nội bộ.
+is a virtual call to the override in the subclass. Hence `subclass:before:execute` and `subclass:after:execute` appear for the internal call.
 
-**Giới hạn kết luận:** hiện tượng này đúng với **mẫu subclass receiver + super call** trong ví dụ và Java dispatch. Nó không phải bảo đảm rằng mọi công cụ quảng bá “subclass proxy” đều chặn self-invocation; nếu công cụ gọi vào một delegate riêng, hành vi có thể khác.
+**Scope of conclusion:** this phenomenon holds for the **subclass receiver + super call pattern** in the example and Java dispatch. It is not a guarantee that every tool advertising “subclass proxy” intercepts self-invocation; if a tool invokes a separate delegate, behavior can differ.
 
-### 8.4. Trường hợp `version()` là final
+### 8.4. Case: `version()` Is Final
 
-`version` thuộc `Worker` và được khai báo `final`. `WorkerSubclassProxy` kế thừa nó nhưng **không thể ghi đè** để chèn advice theo kỹ thuật override. Caller gọi `subclassProxy.version()` sẽ chỉ thấy `business:version`.
+`version` belongs to `Worker` and is declared `final`. `WorkerSubclassProxy` inherits it but **cannot override** it to insert advice via overriding. A caller invoking `subclassProxy.version()` only sees `business:version`.
 
-Điều này không nói rằng `final` làm mọi kỹ thuật AOP bất khả thi. Một cơ chế **weaving bytecode trực tiếp** hoặc một **wrapper interface phù hợp** có thể can thiệp tại ranh giới khác mà không cần override final method.
+This does not mean `final` makes all AOP techniques impossible. **Direct bytecode weaving** or an **appropriate interface wrapper** can intercept at another boundary without overriding a final method.
 
-### 8.5. Ngoại lệ qua hai proxy
+### 8.5. Exceptions Through Both Proxies
 
-Trường hợp `ERR` cho thấy cả hai cách có thể chuyển đúng `IllegalStateException` về caller:
+The `ERR` case shows both approaches can pass the exact `IllegalStateException` back to the caller:
 
-- Interface handler gọi target qua `Method.invoke`. Khi target ném lỗi, reflection bọc tạm thời trong `InvocationTargetException`; handler lấy `getCause()` và ném lại.
-- Subclass override gọi `super.execute` trực tiếp; nó bắt `RuntimeException` và ném lại, không có lớp bọc reflection trong nhánh này.
+- The interface handler calls the target via `Method.invoke`. When the target throws, reflection temporarily wraps it in `InvocationTargetException`; the handler retrieves `getCause()` and rethrows.
+- The subclass override calls `super.execute` directly; it catches `RuntimeException` and rethrows, with no reflection wrapper in this branch.
 
-Nếu handler ném một **checked exception không được interface khai báo**, proxy JDK có thể bọc bằng `UndeclaredThrowableException` theo hợp đồng của `Proxy`. Không được mặc định mọi ngoại lệ đều đi qua nguyên dạng.
+If a handler throws a **checked exception not declared by the interface**, a JDK proxy may wrap it in `UndeclaredThrowableException` per the `Proxy` contract. One must not assume every exception passes through untouched.
 
-## 9. Kiểu của proxy ảnh hưởng API của caller
+## 9. Proxy Type Affects the Caller's API
 
-Với interface proxy:
+With an interface proxy:
 
 ```java
 Port service = interfaceProxy;
 ```
 
-Câu trên hợp lệ trong ví dụ. Nhưng:
+That statement is valid in the example. However:
 
 ```java
 Worker worker = (Worker) interfaceProxy;
 ```
 
-sẽ thất bại khi chạy vì JDK dynamic proxy không kế thừa `Worker`; nó chỉ triển khai `Port`.
+will fail at runtime because a JDK dynamic proxy does not inherit `Worker`; it only implements `Port`.
 
-Ngược lại:
+Conversely:
 
 ```java
 Worker worker = new WorkerSubclassProxy();
 ```
 
-hợp lệ vì subclass proxy **là một subtype của `Worker`**.
+is valid because the subclass proxy **is a subtype of `Worker`**.
 
-Đây là khác biệt đáng cân nhắc:
+This is a significant consideration:
 
-- Nếu API hiện hữu nhận/trả **interface**, interface proxy thuận lợi.
-- Nếu API yêu cầu **concrete class**, interface proxy có thể không thay thế được mà không sửa ranh giới API.
-- Subclass proxy có thể dùng ở vị trí cần base class, nhưng chỉ khi class có thể được kế thừa và khởi tạo hợp lệ.
-- Một ứng dụng chỉ giữ target concrete reference và tự gọi trực tiếp sẽ không tự động bắt đầu dùng proxy.
+- If existing APIs accept/return **interfaces**, interface proxies are convenient.
+- If APIs require a **concrete class**, an interface proxy cannot substitute without changing the API boundary.
+- A subclass proxy can be used where a base class is needed, but only when the class can be validly inherited and instantiated.
+- An application holding concrete target references and calling them directly will not automatically start using a proxy.
 
-### 9.1. Interface nhỏ giúp giảm coupling
+### 9.1. Small Interfaces Reduce Coupling
 
-Khi thiết kế từ đầu, việc định nghĩa một **port/interface** cho thao tác quan trọng có thể hỗ trợ decorator, fake trong kiểm thử và proxy. Tuy nhiên, không nên tạo interface chỉ để che một rào cản tạm thời mà không có hợp đồng rõ.
+When designing from scratch, defining a **port/interface** for important operations can support decorators, test fakes, and proxies. However, do not create interfaces merely to paper over a temporary barrier without a clear contract.
 
-Nếu một thư viện không cung cấp interface, ứng dụng có thể tạo interface do mình sở hữu và viết **adapter** để ủy quyền tới thư viện. Khi ấy proxy chỉ bao những lời gọi đi qua adapter, chứ không trở thành subclass hoặc can thiệp mọi method vendor.
+If a library does not provide an interface, the application can define an interface it owns and write an **adapter** delegating to the library. Then the proxy only wraps calls passing through the adapter, rather than becoming a subclass or intercepting every vendor method.
 
-## 10. Hạn chế `final`, `private`, `static` và constructor
+## 10. Constraints of `final`, `private`, `static`, and Constructors
 
 ### 10.1. `final class`
 
-Java không cho tạo subclass trực tiếp từ final class. Một subclass-based proxy cần kế thừa class target sẽ không áp dụng được qua cơ chế kế thừa thông thường.
+Java does not allow directly creating a subclass from a final class. A subclass-based proxy needing to inherit the target class cannot be applied through normal inheritance.
 
-JDK interface proxy **có thể** bao quanh lời gọi interface vào đối tượng target final, vì proxy không cần kế thừa target.
+A JDK interface proxy **can** wrap interface calls to a final target object, because the proxy does not need to inherit the target.
 
 ### 10.2. `final method`
 
-Subclass không thể override final method, nên không thể chèn advice **bằng override ở chính method đó**.
+A subclass cannot override a final method, so it cannot insert advice **by overriding that method itself**.
 
-Một interface proxy có thể can thiệp trước khi gọi final implementation nếu lời gọi đi qua method tương ứng trên interface. Interface proxy chặn **ranh giới gọi qua proxy**, không sửa final method bên trong target.
+An interface proxy can intercept before calling the final implementation if the call goes through the corresponding method on the interface. The interface proxy intercepts the **proxy call boundary**, not by modifying the final method inside the target.
 
 ### 10.3. `private method`
 
-Private method không thể được override. Subclass proxy không biến lời gọi private trong lớp cha thành virtual dispatch qua override.
+Private methods cannot be overridden. A subclass proxy does not turn a private call in a superclass into virtual dispatch through an override.
 
-Nếu cần theo dõi private method, phải cân nhắc điểm public boundary hoặc một công cụ weaving có mô hình pointcut/khả năng biến đổi sâu thích hợp.
+If private methods need monitoring, you must consider public boundary points or a weaving tool with an appropriate pointcut model/deep transformation capability.
 
 ### 10.4. `static method`
 
-Static method thuộc class, không được override theo nghĩa đa hình instance. JDK interface proxy không thể chặn một lời gọi tĩnh trên class target bằng dispatch interface thông thường.
+Static methods belong to a class and are not overridden in the sense of instance polymorphism. A JDK interface proxy cannot intercept a static call on a target class via normal interface dispatch.
 
-Một lời gọi static có thể được quan sát bằng **call-site weaving** nếu công cụ hỗ trợ; đó là cơ chế khác với interface/subclass proxy.
+A static call can be observed via **call-site weaving** if the tool supports it; that is a different mechanism from interface/subclass proxies.
 
-### 10.5. Constructor
+### 10.5. Constructors
 
-Constructor không được kế thừa hay override như instance method. Subclass constructor gọi constructor của superclass theo quy tắc Java.
+Constructors are neither inherited nor overridden like instance methods. A subclass constructor calls a superclass constructor per Java rules.
 
-Một subclass proxy phải có đường khởi tạo hợp lệ. Nếu base class chỉ có constructor không thể truy cập hoặc yêu cầu tham số, một bộ sinh lớp con phải đáp ứng các ràng buộc ấy; có công cụ dùng chiến lược khởi tạo riêng nhưng không thể giả định an toàn cho mọi class.
+A subclass proxy must have a valid initialization path. If the base class only has inaccessible constructors or requires parameters, a subclass generator must satisfy those constraints; some tools use special instantiation strategies, but these cannot be assumed safe for every class.
 
-**Tránh gọi phương thức overridable trong constructor của base class.** Khi base constructor gọi một virtual method, override của subclass có thể chạy trước khi state riêng của subclass được khởi tạo đầy đủ. Với subclass proxy, đây là lỗi thiết kế rất khó chẩn đoán.
+**Avoid calling overridable methods inside a base class constructor.** When a base constructor calls a virtual method, the subclass override can run before the subclass's own state is fully initialized. With subclass proxies, this is a very hard design bug to diagnose.
 
-## 11. Self-invocation: điều gì thực sự quyết định có advice?
+## 11. Self-Invocation: What Actually Determines Whether Advice Runs?
 
-Câu “self-invocation luôn bỏ qua AOP” là **quá rộng**. Cần hỏi:
+The statement “self-invocation always bypasses AOP” is **too broad**. You need to ask:
 
-1. Receiver của lời gọi nội bộ là **target** hay **proxy**?
-2. Method được gọi có thể **override/virtual dispatch** không?
-3. Interception được cài ở **proxy entry**, **subclass override**, hay **method body weaving**?
-4. Có advice ngoài nào chặn `proceed` không?
-5. Một method được dệt có sử dụng proxy chain bên trong hay không?
+1. Is the receiver of the internal call the **target** or the **proxy**?
+2. Is the called method eligible for **override/virtual dispatch**?
+3. Is interception installed at **proxy entry**, **subclass override**, or **method body weaving**?
+4. Does any outer advice block `proceed`?
+5. Does a woven method use a proxy chain internally or not?
 
-Mô hình:
+Model:
 
-| Tình huống | Lời gọi nội bộ đi đâu? | Khả năng advice |
+| Situation | Where does the internal call go? | Possibility of advice |
 | --- | --- | --- |
-| Delegate target gọi `this.execute()` | Target → target | Bypass interface proxy ngoài |
-| Base method chạy trên subclass proxy, gọi virtual `this.execute()` | Dispatch tới subclass override | Có thể intercept override |
-| Base method gọi `super.execute()` ở subclass | Gọi phần triển khai superclass | Không đi qua override cùng điểm đó |
-| Base method gọi private/final method | Không thể override bằng subclass | Subclass-override interception không có |
-| Method body đã được bytecode weaving | Đường nội bộ đi qua body đã dệt | Có thể có advice theo pointcut/weaving |
-| Caller vẫn giữ target gốc, gọi trực tiếp | Không đi qua proxy | Không có proxy-entry advice |
+| Delegate target calls `this.execute()` | Target → target | Bypasses the outer interface proxy |
+| Base method runs on subclass proxy, calls virtual `this.execute()` | Dispatches to subclass override | Can intercept the override |
+| Base method calls `super.execute()` in subclass | Calls superclass implementation | Does not go through the override at that same point |
+| Base method calls private/final method | Cannot be overridden by subclass | No subclass-override interception |
+| Method body has been bytecode-woven | Internal path enters woven body | Advice may run per pointcut/weaving |
+| Caller still holds original target, calls directly | Does not pass through proxy | No proxy-entry advice |
 
-Do đó, **phạm vi can thiệp là thuộc tính của đường gọi thực tế**, không chỉ của từ “proxy”.
+Thus, **interception scope is a property of the actual call path**, not just the word “proxy.”
 
-## 12. Subclass proxy và trạng thái đối tượng
+## 12. Subclass Proxies and Object State
 
-Khi subclass proxy **tự là đối tượng nghiệp vụ**, state trong field kế thừa thuộc proxy:
+When a subclass proxy **is the business object itself**, state in inherited fields belongs to the proxy:
 
 ```text
 WorkerSubclassProxy instance
-  +-- fields kế thừa từ Worker
-  +-- fields riêng của subclass
+  +-- fields inherited from Worker
+  +-- subclass-specific fields
   +-- overrides
 ```
 
-Khi interface proxy giữ **một target riêng**, state nghiệp vụ thuộc target:
+When an interface proxy holds **a separate target**, business state belongs to the target:
 
 ```text
 InterfaceProxy instance            Worker target instance
@@ -547,42 +547,42 @@ InterfaceProxy instance            Worker target instance
   +-- reference to target --------> +-- methods
 ```
 
-Nếu ứng dụng đã tạo một `Worker` có state từ trước rồi tạo một subclass proxy **mới**, không thể mặc định đối tượng mới mang toàn bộ state, identity hoặc lock của target cũ.
+If the application already created a stateful `Worker` beforehand and then creates a **new** subclass proxy, you cannot assume the new object carries all state, identity, or locks of the old target.
 
-Các lựa chọn của engine (delegate riêng, dùng target thực, tạo đối tượng mới, chuyển state...) có thể tác động:
+Engine choices (separate delegate, using real target, creating a new object, copying state...) can affect:
 
-- Identity (`==`) và equality.
-- Lifecycle/constructor side effect.
-- Field có tính chất bất biến, `final`, hoặc resource handle.
-- Synchronization và monitor lock.
-- Cache dựa trên identity/object reference.
-- Trạng thái đã được khởi tạo bên ngoài proxy.
-- Serialization và framework phản xạ phụ thuộc exact class.
+- Identity (`==`) and equality.
+- Lifecycle/constructor side effects.
+- Immutable fields, `final` fields, or resource handles.
+- Synchronization and monitor locks.
+- Caches keyed by identity/object reference.
+- State already initialized outside the proxy.
+- Serialization and reflection frameworks relying on exact classes.
 
-**Đừng tự “copy field”** để biến một đối tượng đang hoạt động thành subclass proxy nếu không hiểu tính nhất quán và lifecycle. Nhiều resource và invariant không thể sao chép an toàn.
+**Do not blindly “copy fields”** to turn a live object into a subclass proxy without understanding consistency and lifecycle. Many resources and invariants cannot be safely copied.
 
-## 13. Identity và `equals`/`hashCode`
+## 13. Identity and `equals`/`hashCode`
 
-Trong giao diện ủy quyền, proxy và target là hai object khác nhau:
+In interface delegation, the proxy and target are two distinct objects:
 
 ```text
 proxy != target
 ```
 
-Điều này vẫn đúng nếu handler chuyển hầu hết lời gọi tới target.
+This remains true even if the handler forwards almost all calls to the target.
 
-Các tình huống cần thiết kế:
+Situations requiring design decisions:
 
-- Một map/set chứa target hay proxy làm key?
-- Equality giữa hai proxy bao cùng target phải ra sao?
-- `hashCode` có nhất quán khi target thay đổi trạng thái không?
-- Handler nên xử lý `toString` như thế nào để không để lộ dữ liệu hoặc tự gọi lại proxy?
+- Does a map/set store targets or proxies as keys?
+- How should equality behave between two proxies wrapping the same target?
+- Does `hashCode` remain consistent when the target changes state?
+- How should the handler handle `toString` so it neither leaks data nor calls back into the proxy?
 
-Subclass proxy thường là một subtype của class target, nhưng **không có bảo đảm equality giống hệt target cũ** nếu có object mới hoặc `equals`/`hashCode` dựa vào exact class hay field.
+A subclass proxy is usually a subtype of the target class, yet **there is no guarantee of identical equality with the old target** if a new object exists or `equals`/`hashCode` relies on exact class or fields.
 
-### 13.1. `getClass()` và class-based logic
+### 13.1. `getClass()` and Class-Based Logic
 
-Khi dùng proxy, `object.getClass()` có thể trả **class proxy sinh**, không phải concrete target class. Điều đó ảnh hưởng mã dùng so sánh exact class:
+When using a proxy, `object.getClass()` can return the **generated proxy class**, not the concrete target class. That affects code using exact class comparisons:
 
 ```java
 if (value.getClass() == Worker.class) {
@@ -590,81 +590,81 @@ if (value.getClass() == Worker.class) {
 }
 ```
 
-Đây là mảnh minh họa. Nó có thể không chạy đúng kỳ vọng với subclass proxy hoặc JDK proxy. Nên ưu tiên hợp đồng interface, `instanceof` phù hợp và metadata API được thiết kế rõ thay vì coi exact runtime class luôn là business type.
+This is an illustrative snippet. It may not behave as expected with subclass proxies or JDK proxies. Prefer interface contracts, appropriate `instanceof` checks, and explicitly designed API metadata instead of treating exact runtime class as always being the business type.
 
-## 14. Interception và ngoại lệ: giữ đúng hợp đồng
+## 14. Interception and Exceptions: Preserving the Contract
 
-Một proxy có thể quan sát/đổi ngoại lệ ở **ranh giới ngoài**. Cần phân biệt:
+A proxy can observe/transform exceptions at the **outer boundary**. Distinguish between:
 
-- Lỗi do target ném.
-- Lỗi từ handler/interceptor trước `proceed`.
-- Lỗi từ after advice khi target đã hoàn thành.
-- Lỗi của proxy framework hoặc reflection.
-- Lỗi do một advice khác trong chuỗi ném.
+- Errors thrown by the target.
+- Errors from a handler/interceptor before `proceed`.
+- Errors from after-advice once the target has completed.
+- Errors of the proxy framework or reflection.
+- Errors thrown by another advice in the chain.
 
-### 14.1. Interface handler và `InvocationTargetException`
+### 14.1. Interface Handlers and `InvocationTargetException`
 
-Nếu handler dùng `Method.invoke`, checked wrapper `InvocationTargetException` bao lỗi do target ném. Handler có thể lấy `getCause()` để truyền tiếp đúng loại lỗi.
+If a handler uses `Method.invoke`, the checked wrapper `InvocationTargetException` encloses errors thrown by the target. The handler can extract `getCause()` to propagate the exact error type.
 
-Đừng ném nguyên `InvocationTargetException` không khai báo qua proxy interface rồi kỳ vọng caller thấy lỗi nghiệp vụ giống như gọi target. Chữ ký interface và quy tắc checked exceptions của JDK Proxy có thể dẫn tới `UndeclaredThrowableException`.
+Do not throw an undeclared `InvocationTargetException` through the proxy interface and expect the caller to see the same business error as when calling the target. Interface signatures and JDK Proxy checked exception rules can result in `UndeclaredThrowableException`.
 
-### 14.2. Subclass override và `super`
+### 14.2. Subclass Overrides and `super`
 
-Một override gọi `super.method()` trực tiếp không đi qua `Method.invoke`, nên lỗi target/super có thể được quan sát bằng Java `try/catch` thường. Nhưng một engine subclass dùng dispatcher và reflection vẫn có thể có wrapper kỹ thuật của riêng nó; **đừng đồng nhất mọi subclass proxy với một override thủ công đơn giản**.
+An override calling `super.method()` directly does not go through `Method.invoke`, so target/super errors can be observed with ordinary Java `try/catch`. However, a subclass engine using a dispatcher and reflection can still have its own technical wrappers; **do not equate every subclass proxy with a simple manual override**.
 
-### 14.3. Advice sau khi return có thể đổi “thành công” thành “lỗi”
+### 14.3. After-Return Advice Can Turn “Success” Into “Error”
 
-Nếu method gốc hoàn thành và interceptor sau ném lỗi, caller có thể nhận ngoại lệ dù side effect đã xảy ra. Với retry, phải xem thao tác có idempotent không. Đây là rủi ro của **advice semantics**, không phải điểm riêng của interface hay subclass.
+If the original method completes and a subsequent interceptor throws an error, the caller may receive an exception even though side effects already occurred. With retries, you must check whether the operation is idempotent. This is a risk of **advice semantics**, not unique to interfaces or subclasses.
 
-## 15. Lớp sinh, visibility, module và class loader
+## 15. Generated Classes, Visibility, Modules, and Class Loaders
 
-Một proxy được sinh khi chạy phải thỏa quy tắc của môi trường Java:
+A runtime-generated proxy must satisfy Java environment rules:
 
-- Interface phải khả kiến đối với loader dùng để tạo JDK proxy.
-- Những interface non-public có các ràng buộc về package/module.
-- Một số tổ hợp interface có chữ ký trùng nhưng kiểu trả về không tương thích có thể không tạo proxy được.
-- Named module và `exports`/`opens` ảnh hưởng khả năng reflection sâu và việc định nghĩa/truy cập class.
-- Subclass proxy phải được định nghĩa trong bối cảnh cho phép kế thừa target và truy cập constructor/method phù hợp.
-- Package-private member và protected access phụ thuộc package/runtime package, quan hệ kế thừa và module.
-- Một class có thể nhìn thấy qua loader này nhưng helper/interceptor không khả kiến qua loader khác.
+- Interfaces must be visible to the loader used to create a JDK proxy.
+- Non-public interfaces carry package/module restrictions.
+- Certain combinations of interfaces with matching signatures but incompatible return types may fail proxy creation.
+- Named modules and `exports`/`opens` affect deep reflection and class definition/access.
+- A subclass proxy must be defined in a context allowing target inheritance and access to appropriate constructors/methods.
+- Package-private members and protected access depend on package/runtime package, inheritance relationships, and modules.
+- A class may be visible through one loader while a helper/interceptor is not visible through another.
 
-### 15.1. Đừng nhầm public API với toàn quyền reflection
+### 15.1. Do Not Confuse Public API With Full Reflection Rights
 
-Dùng interface public qua JDK proxy có thể tránh nhu cầu đọc các private field của target. Ngược lại, một subclass proxy tạo động có thể cần mở rộng khả năng tạo/định nghĩa class.
+Using public interfaces via JDK proxy can avoid needing to read private target fields. Conversely, a dynamically generated subclass proxy may need broader class-creation/definition capabilities.
 
-`setAccessible(true)` không phải chiếc chìa khóa vượt qua mọi module boundary. Cần tuân thủ quy tắc Java module system và cấu hình được phép.
+`setAccessible(true)` is not a skeleton key bypassing every module boundary. Java module system rules and permitted configurations must be respected.
 
-### 15.2. Sealed class/interface
+### 15.2. Sealed Classes/Interfaces
 
-Java 17 hỗ trợ sealed types hạn chế những subtype có thể xuất hiện. Một subclass sinh động không nằm trong tập subtype được phép có thể không kế thừa sealed class hợp lệ.
+Java 17 supports sealed types restricting which subtypes may exist. A dynamically generated subclass not in the permitted subtype set cannot validly inherit a sealed class.
 
-JDK dynamic proxy của Java 17 cũng có giới hạn về việc sử dụng sealed interface làm proxy interface. Vì vậy không thể suy rằng “có interface” là đủ; phải kiểm tra interface **có được API proxy hỗ trợ không**.
+Java 17 JDK dynamic proxies also restrict using sealed interfaces as proxy interfaces. Thus one cannot assume “having an interface” is enough; you must verify whether the interface **is supported by the proxy API**.
 
-### 15.3. Class loader identity
+### 15.3. Class Loader Identity
 
-Trong JVM, định danh class phụ thuộc tên nhị phân và defining loader. Một proxy sinh ở loader khác hoặc không thấy interface/helper class có thể thất bại khi định nghĩa, ép kiểu hoặc gọi method.
+In the JVM, class identity depends on binary name and defining loader. A proxy generated in another loader or unable to see interface/helper classes can fail during definition, casting, or method invocation.
 
-Trong hệ thống plugin/container, hãy kiểm thử đúng bố trí loader/runtime production, không chỉ trong một project đơn module đơn giản.
+In plugin/container systems, test with the real production loader/runtime layout, not only in a simple single-module project.
 
-## 16. Default methods và method resolution
+## 16. Default Methods and Method Resolution
 
-Interface Java có thể chứa default method. Với JDK dynamic proxy, lời gọi trên interface có thể chuyển vào handler và cần một chiến lược rõ nếu muốn gọi default implementation.
+Java interfaces can contain default methods. With JDK dynamic proxies, calls on an interface may route to the handler and require a clear strategy if the default implementation should run.
 
-Với subclass, method dispatch dựa trên các quy tắc kế thừa, override, super call và interface default method resolution của Java.
+With subclasses, method dispatch relies on Java's rules for inheritance, overriding, super calls, and interface default method resolution.
 
-Một số trường hợp đặc biệt:
+Special cases:
 
-- Một interface proxy hiện thực nhiều interface có **chữ ký method trùng nhau**. Handler có thể nhận `Method` liên quan tới interface xuất hiện trước theo quy tắc `Proxy`, không nhất thiết đúng với kiểu reference ở call site.
-- Default method có thể cần `InvocationHandler.invokeDefault` nếu muốn gọi implementation mặc định trên proxy.
-- Covariant return types và bridge methods do compiler tạo có thể ảnh hưởng reflection/method interception.
-- Method `equals`/`hashCode`/`toString` cần chiến lược rõ.
-- Một method trong interface không có nghĩa target tự động triển khai hành vi đúng hợp đồng sau khi handler ủy quyền sai.
+- An interface proxy implements multiple interfaces with **colliding method signatures**. The handler may receive the `Method` associated with the interface listed first under `Proxy` rules, not necessarily matching the reference type at the call site.
+- Default methods may require `InvocationHandler.invokeDefault` to call the default implementation on the proxy.
+- Covariant return types and compiler-generated bridge methods can affect reflection/method interception.
+- `equals`/`hashCode`/`toString` methods need a clear strategy.
+- Having a method on an interface does not mean the target automatically maintains the contract if the handler delegates incorrectly.
 
-Không nên suy từ một ví dụ `execute(String)` đơn giản rằng mọi tổ hợp interface nhiều kế thừa luôn có một đường chuyển tiếp duy nhất.
+Do not conclude from a simple `execute(String)` example that every multi-inheritance interface combination has a single unambiguous forwarding path.
 
-## 17. Constructor, lifecycle và dependency
+## 17. Constructors, Lifecycle, and Dependencies
 
-Một proxy thường được sử dụng như một component có lifecycle:
+A proxy is often used as a component with a lifecycle:
 
 ```text
 Construct target
@@ -675,37 +675,37 @@ Construct target
   -> close/cleanup according to ownership
 ```
 
-Với giao diện ủy quyền, cần quyết định **ai sở hữu vòng đời của target**. Ví dụ: proxy đóng mà target vẫn được nơi khác sử dụng thì chuyện gì xảy ra?
+With interface delegation, you must decide **who owns the target's lifecycle**. For example, if the proxy closes while the target is still used elsewhere, what happens?
 
-Với subclass proxy, việc khởi tạo class con đi qua constructor chain và có thể gây side effect. Nếu class yêu cầu factory riêng, bất biến nội bộ, native resources hoặc kiểm tra identity, subclass proxy có thể không thích hợp.
+With subclass proxies, instantiating the subclass passes through the constructor chain and may trigger side effects. If a class requires a custom factory, internal invariants, native resources, or identity checks, a subclass proxy may not be appropriate.
 
-### 17.1. Nhận proxy phải xảy ra trước khi rò rỉ target
+### 17.1. Proxy Wrapping Must Happen Before Target Leakage
 
-Nếu code tạo target rồi truyền reference target thật ra ngoài trước khi gắn proxy, các caller giữ target có thể tiếp tục bypass advice. Điều này đặc biệt nguy hiểm với chính sách kiểm tra quyền nếu chỉ dựa vào proxy.
+If code creates a target and passes the real target reference out before wrapping it, callers holding the target can keep bypassing advice. This is especially dangerous for permission-check policies relying solely on proxies.
 
-Nên đưa một **ranh giới tạo đối tượng được quản lý** vào thiết kế khi yêu cầu mọi lời gọi đều qua interception.
+Include a **managed object-creation boundary** in the design when all calls are required to pass through interception.
 
-### 17.2. Proxy không tự quản lý tất cả lifecycle methods
+### 17.2. Proxies Do Not Automatically Manage All Lifecycle Methods
 
-Constructor, finalizer, static initializer và các hành vi không qua interface/subclass override không tự được can thiệp. Nếu một chính sách phải bao cả vòng đời đối tượng, cần dùng API lifecycle/factory thích hợp hoặc cơ chế weaving có khả năng quan sát ranh giới đó.
+Constructors, finalizers, static initializers, and behaviors outside interface/subclass overrides are not automatically intercepted. If a policy must cover the entire object lifecycle, use appropriate lifecycle/factory APIs or a weaving mechanism capable of observing that boundary.
 
-## 18. Hiệu năng: không nên chọn theo định kiến “reflection luôn chậm”
+## 18. Performance: Do Not Choose Based on the Bias That “Reflection Is Always Slow”
 
-Interface proxy dùng handler; subclass proxy có thể dùng override và dispatcher. Tuy nhiên không thể kết luận một cơ chế luôn nhanh hơn trong mọi môi trường:
+Interface proxies use handlers; subclass proxies can use overrides and dispatchers. However, you cannot conclude one mechanism is always faster in every environment:
 
-- Chi phí tạo proxy thường khác chi phí mỗi invocation.
-- Handler có thể dùng `Method.invoke`, method handle hoặc adapter được tối ưu tùy triển khai.
-- Subclass proxy có thể thực hiện dispatch qua callback phức tạp, không nhất thiết là một lời gọi `super` đơn giản.
-- JVM JIT có thể tối ưu nhiều đường gọi phổ biến tùy profile.
-- Tỷ lệ pointcut khớp, số advice và nội dung advice quyết định overhead tổng.
-- Logging I/O hoặc chính sách kiểm toán có thể tốn hơn chính interceptor nhiều bậc.
-- Class generation/verification và startup/memory footprint có thể đáng kể với hệ thống tạo nhiều loại proxy.
+- Proxy creation cost usually differs from per-invocation cost.
+- Handlers can use `Method.invoke`, method handles, or optimized adapters depending on implementation.
+- Subclass proxies can dispatch through complex callbacks, not necessarily a simple `super` call.
+- The JVM JIT can optimize many common call paths depending on profiles.
+- Pointcut match rate, advice count, and advice body determine total overhead.
+- Logging I/O or audit policies can cost orders of magnitude more than the interceptor itself.
+- Class generation/verification and startup/memory footprint can be significant when creating many proxy types.
 
-Muốn quyết định theo hiệu năng, hãy đo với workload đại diện: baseline không proxy, interface proxy, subclass proxy, cùng advice và cùng số invocation. Kiểm tra throughput, latency p50/p95/p99, allocation, GC và warm-up. Tránh benchmark có `System.out.println` trong hot loop rồi suy ra chi phí dispatch.
+To decide on performance, measure with a representative workload: no-proxy baseline, interface proxy, subclass proxy, same advice, and same invocation count. Check throughput, p50/p95/p99 latency, allocation, GC, and warm-up. Avoid benchmarking with `System.out.println` inside a hot loop and inferring dispatch cost from that.
 
-## 19. Khi có nhiều proxy/advice lồng nhau
+## 19. When Multiple Proxies/Advice Are Nested
 
-Một target có thể được bao bởi nhiều tầng:
+A target can be wrapped by multiple layers:
 
 ```text
 Caller
@@ -720,221 +720,221 @@ Security Proxy
 Business Target
 ```
 
-Khi đó:
+In that case:
 
-- Thứ tự advice ảnh hưởng ngoại lệ, return value và việc target có được gọi hay không.
-- Một outer advice có thể từ chối trước khi inner nhận lời gọi.
-- Một lớp có thể đổi exception khiến lớp ngoài nhìn thấy lỗi đã biến đổi.
-- Nếu mỗi tầng proxy giữ target khác, identity và loại runtime có thể khác kỳ vọng.
-- Có thể phát sinh double interception khi vô tình bọc cùng một component nhiều lần.
-- Một proxy JDK có thể giữ một subclass proxy làm target nếu các ràng buộc kiểu phù hợp; cơ chế có thể kết hợp, không loại trừ nhau.
+- Advice ordering affects exceptions, return values, and whether the target is called.
+- An outer advice can reject before the inner layer receives the call.
+- A layer can transform an exception so outer layers see the transformed error.
+- If each proxy layer holds a different target, identity and runtime types may differ from expectations.
+- Double interception can occur when accidentally wrapping the same component multiple times.
+- A JDK proxy can hold a subclass proxy as its target if type constraints match; mechanisms can combine rather than exclude each other.
 
-Ví dụ:
+Example:
 
 ```text
 AuditAround(MetricsAround(BusinessOperation))
 ```
 
-Lỗi `MetricsAround` ném sau khi business thành công có thể bị `AuditAround` hiểu nhầm là lỗi nghiệp vụ. Kiểm thử nhiều advice phải xét **nguồn lỗi và thứ tự thực tế**, không chỉ log cuối.
+An error thrown by `MetricsAround` after business logic succeeds can be misinterpreted by `AuditAround` as a business failure. Testing multiple advice layers must examine **error source and actual ordering**, not only final logs.
 
-## 20. Thiết kế pointcut khi chỉ có proxy entry
+## 20. Designing Pointcuts When Only Proxy Entry Exists
 
-Một pointcut rộng trên tên method có thể chọn nhiều thao tác không thuộc yêu cầu. Nhưng pointcut đúng về chữ ký vẫn không đảm bảo advice chạy nếu đường gọi **bypass proxy**.
+A broad pointcut on method names may select many operations outside the requirement. Yet a signature-accurate pointcut still does not guarantee advice runs if the call path **bypasses the proxy**.
 
-Hai chiều cần kiểm thử riêng:
+Two dimensions must be tested separately:
 
-1. **Matching:** method được chọn đúng hay không?
-2. **Reachability:** invocation có đi qua object proxy và interceptor không?
+1. **Matching:** is the right method selected?
+2. **Reachability:** does the invocation pass through the proxy object and interceptor?
 
-Ví dụ chính sách “ghi audit mọi thao tác thay đổi dữ liệu”:
+Example policy “audit every data-mutating operation”:
 
-- Mẫu tên phương thức có thể bỏ sót một method mới không theo convention.
-- Một internal call trên delegate có thể không đi qua interface proxy.
-- Một final method có thể không được subclass override.
-- Một caller giữ target thật có thể bỏ qua toàn bộ chain.
-- Một advice ngoài có thể không tiếp tục đến target.
+- A method-name pattern might miss a new method not following convention.
+- An internal call on a delegate might not pass through the interface proxy.
+- A final method might not be overridden by a subclass.
+- A caller holding the real target might skip the entire chain.
+- An outer advice might not proceed to the target.
 
-**Bài học:** một cơ chế interception được chọn để triển khai chính sách quan trọng phải được xem xét cùng kiến trúc luồng gọi, không chỉ cú pháp pointcut.
+**Lesson:** an interception mechanism chosen to enforce an important policy must be evaluated alongside the call-flow architecture, not just pointcut syntax.
 
-## 21. Khi nào chọn interface proxy?
+## 21. When to Choose an Interface Proxy?
 
-Interface proxy thường đáng xem xét khi:
+An interface proxy is often worth considering when:
 
-- Chương trình đã dùng **interface rõ ràng** để mô tả port hoặc service contract.
-- Muốn bọc một đối tượng có class final nhưng triển khai interface có thể proxy.
-- Không cần can thiệp private/helper/constructor bên trong target.
-- Muốn decorator dễ kiểm thử, dễ thay implementation.
-- Có khả năng kiểm soát cách caller nhận reference, để mọi đường quan trọng dùng proxy.
-- Muốn giảm phụ thuộc vào cấu trúc kế thừa và constructor của vendor class.
+- The program already uses **clear interfaces** to describe ports or service contracts.
+- You want to wrap an object whose class is final yet implements a proxiable interface.
+- You do not need to intercept internal private/helper/constructor calls inside the target.
+- You want easily testable decorators with swappable implementations.
+- You can control how callers obtain references so all critical paths use the proxy.
+- You want to reduce coupling to the inheritance structure and constructors of vendor classes.
 
-Cần đánh giá rủi ro:
+Risks to evaluate:
 
-- Caller yêu cầu concrete class chứ không phải interface.
-- Một số method không nằm trong interface.
-- Lời gọi trực tiếp/self-invocation trên target bypass handler.
-- Handler xử lý default methods, equals/hashCode và checked exception chưa đúng.
-- Interface/module/class loader không thỏa quy tắc tạo proxy.
+- Callers require a concrete class rather than an interface.
+- Some methods are not on the interface.
+- Direct calls / self-invocation on the target bypass the handler.
+- The handler mishandles default methods, `equals`/`hashCode`, and checked exceptions.
+- Interfaces/modules/class loaders do not meet proxy creation rules.
 
-## 22. Khi nào chọn subclass proxy?
+## 22. When to Choose a Subclass Proxy?
 
-Subclass proxy có thể phù hợp khi:
+A subclass proxy can fit when:
 
-- Caller cần object tương thích với **concrete base class**.
-- Class target **không final** và có constructor/visibility phù hợp.
-- Những điểm muốn intercept là các method có thể **override**.
-- Thiết kế có thể chấp nhận class con được tạo động và lifecycle liên quan.
-- Engine xử lý đúng state, constructor, module access và return/exception semantics.
-- Hành vi inherited virtual dispatch là yếu tố cần thiết và đã được kiểm chứng.
+- Callers require an object compatible with a **concrete base class**.
+- The target class is **not final** and has suitable constructors/visibility.
+- The points to intercept are **overridable** methods.
+- The design can accept dynamically generated subclasses and their associated lifecycle.
+- The engine handles state, constructors, module access, and return/exception semantics properly.
+- Inherited virtual dispatch behavior is required and verified.
 
-Cần đánh giá rủi ro:
+Risks to evaluate:
 
-- Class final, sealed hoặc không cho phép subclass hợp lệ.
-- Method final/private/static không thể override.
-- Constructor khó khởi tạo hoặc gọi virtual method quá sớm.
-- Mã nghiệp vụ dùng exact class checks, equality hoặc serialization nhạy với subtype.
-- Subclass proxy ủy quyền vào một target khác, khiến self-invocation không giống tưởng tượng.
-- Generated class và helper không thể liên kết qua loader/module.
+- Final or sealed classes, or classes disallowing valid subclassing.
+- Final/private/static methods cannot be overridden.
+- Constructors are hard to invoke or call virtual methods too early.
+- Business code uses exact class checks, equality, or serialization sensitive to subtypes.
+- The subclass proxy delegates to a separate target, making self-invocation behave differently than imagined.
+- Generated classes and helpers cannot link across loaders/modules.
 
-## 23. Nếu cả hai lựa chọn đều không đủ
+## 23. When Neither Option Is Enough
 
-Không phải mọi bài toán AOP đều nên ép vào một kiểu proxy. Một số phương án khác:
+Not every AOP problem should be forced into a proxy style. Other options include:
 
-- **Application-owned facade/adapter:** tập trung call site, giúp kiểm soát contract mà không sửa vendor class.
-- **Hook/callback chính thức:** nếu thư viện có extension API phù hợp.
-- **Compile-time hoặc load-time weaving:** nếu cần can thiệp vào method execution/internal calls mà proxy entry không nhìn thấy, và có năng lực/quyền cần thiết.
-- **Bytecode instrumentation có kiểm soát:** có thể phù hợp với tracing sâu hoặc thư viện bên thứ ba, nhưng đòi hỏi kiểm thử tương thích và phạm vi chặt.
-- **Thiết kế lại ranh giới nghiệp vụ:** thay vì intercept mọi private helper, đặt policy ở một operation boundary có ý nghĩa.
-- **Client/network interceptor:** khi đối tượng cần quan sát là service ngoài tiến trình.
+- **Application-owned facade/adapter:** centralizes call sites, giving contract control without modifying vendor classes.
+- **Official hooks/callbacks:** if the library provides an appropriate extension API.
+- **Compile-time or load-time weaving:** if you need to intercept method executions/internal calls invisible to proxy entry, and have the required capability/permissions.
+- **Controlled bytecode instrumentation:** can fit deep tracing or third-party libraries, but requires compatibility testing and tight scoping.
+- **Redesigning business boundaries:** instead of intercepting every private helper, place the policy at a meaningful operation boundary.
+- **Client/network interceptors:** when the observed object is an out-of-process service.
 
-Không nên hạ yêu cầu bảo mật hoặc kiểm toán bắt buộc xuống “proxy có vẻ chạy trong một demo” nếu vẫn có đường bypass chưa được xử lý.
+Do not downgrade mandatory security or auditing requirements to “the proxy seemed to work in a demo” if unhandled bypass paths still exist.
 
-## 24. Ma trận kiểm thử bắt buộc
+## 24. Mandatory Test Matrix
 
-| Ca | Interface proxy delegation | Subclass proxy override |
+| Case | Interface Proxy Delegation | Subclass Proxy Override |
 | --- | --- | --- |
-| Gọi method qua proxy | Handler phải nhận | Override phải nhận nếu method được intercept |
-| Gọi target trực tiếp | Không qua handler | Không qua instance subclass nếu là target khác |
-| Target tự gọi `this.virtualMethod()` | Thường bypass handler ngoài | Có thể vào override nếu receiver subclass |
-| Method final | Có thể bắt ở interface boundary | Không override được |
-| Method private | Không nhìn thấy private call bên trong | Không override được |
-| Class final | Có thể nếu có interface phù hợp | Không subclass được |
-| Interface không có method cần gọi | Không bắt bằng JDK proxy của interface đó | Có thể intercept concrete method nếu override được |
-| Method ném ngoại lệ | Handler phải giữ cause/contract | Override giữ exception semantics |
-| Checked exception | Đúng interface `throws`, tránh bọc bất ngờ | Đúng quy tắc override và `throws` của Java |
-| Advice ném sau return | Caller có thể nhận lỗi sau side effect | Tương tự |
-| `equals/hashCode/toString` | Handler kiểm soát theo API proxy | Có thể kế thừa/override tùy method |
-| Constructor có side effect | Target và proxy có lifecycle riêng | Có constructor chain của subclass |
-| Nhiều proxy/advice | Đúng thứ tự, không double-wrap | Đúng thứ tự, không double-intercept |
-| Cấu hình loader/module | Interface khả kiến và proxy tạo được | Class con/helper định nghĩa được |
-| Nhiều thread/đệ quy | Không lưu invocation state chung sai cách | Không lưu invocation state chung sai cách |
-| Phương thức trả Future | Phân biệt method return và task completion | Tương tự |
-| Hiệu năng hot path | Đo trên tải phù hợp | Đo trên tải phù hợp |
+| Call method via proxy | Handler must receive | Override must receive if method is intercepted |
+| Call target directly | Does not go through handler | Does not go through subclass instance if separate target |
+| Target calls `this.virtualMethod()` | Usually bypasses outer handler | Can enter override if receiver is subclass |
+| Final method | Can intercept at interface boundary | Cannot override |
+| Private method | Does not see internal private calls | Cannot override |
+| Final class | Possible given suitable interface | Cannot subclass |
+| Interface lacks method to call | Cannot intercept via JDK proxy of that interface | Can intercept concrete method if overridable |
+| Method throws exception | Handler must preserve cause/contract | Override preserves exception semantics |
+| Checked exception | Matches interface `throws`, avoid unexpected wrapping | Follows Java override and `throws` rules |
+| Advice throws after return | Caller may receive error after side effect | Similar |
+| `equals/hashCode/toString` | Handler controls per proxy API | Inherited/overridden per method |
+| Constructor with side effects | Target and proxy have separate lifecycles | Subclass constructor chain runs |
+| Multiple proxies/advice | Right order, no double-wrapping | Right order, no double-interception |
+| Loader/module config | Interface visible and proxy creatable | Subclass/helper definable |
+| Multithreading/recursion | Do not store per-invocation shared state unsafely | Do not store per-invocation shared state unsafely |
+| Method returning Future | Distinguish method return from task completion | Similar |
+| Hot-path performance | Measure under realistic load | Measure under realistic load |
 
-### 24.1. Tạo bộ test xác nhận self-invocation
+### 24.1. Building a Test Suite to Verify Self-Invocation
 
-Để kiểm tra một engine proxy cụ thể, tạo class có:
+To test a specific proxy engine, create a class with:
 
-- Method `outer()` gọi `this.inner()`.
-- Cả `outer` và `inner` đủ điều kiện trong pointcut.
-- Một counter advice tăng theo tên method.
-- Test gọi `outer` qua proxy và kiểm tra counter của `inner`.
-- Test gọi `inner` trực tiếp qua proxy.
-- Test gọi target không qua proxy nếu code cho phép.
+- Method `outer()` calling `this.inner()`.
+- Both `outer` and `inner` eligible in the pointcut.
+- An advice counter incremented by method name.
+- A test calling `outer` through the proxy and checking the counter for `inner`.
+- A test calling `inner` directly through the proxy.
+- A test calling the target without the proxy if code permits.
 
-**Không suy kết quả trước khi chạy trên engine thật.** Mẫu Java trong phần 8 chỉ là hai cấu trúc đã xác định rõ, không đại diện cho mọi engine.
+**Do not assume the outcome before running on the real engine.** The Java examples in Section 8 are two explicitly defined structures, not representatives of every engine.
 
-## 25. Các lỗi hiểu sai phổ biến
+## 25. Common Misconceptions
 
-**“Có interface thì mọi lời gọi tới target đều đi qua handler.”** Sai. Caller phải dùng proxy, và lời gọi nội bộ trên target riêng thường bypass.
+**“If there is an interface, every call to the target goes through the handler.”** False. Callers must use the proxy, and internal calls on a separate target usually bypass it.
 
-**“Subclass proxy chắc chắn intercept self-invocation.”** Chưa đủ. Cần biết receiver là subclass proxy và method có thể override; một subclass proxy delegating sang target riêng có thể bypass.
+**“A subclass proxy definitely intercepts self-invocation.”** Incomplete. You must know the receiver is the subclass proxy and the method is overridable; a subclass proxy delegating to a separate target can bypass.
 
-**“JDK dynamic proxy kế thừa target class.”** Sai. Nó hiện thực các interface được chỉ định và dùng invocation handler.
+**“JDK dynamic proxy inherits the target class.”** False. It implements specified interfaces and uses an invocation handler.
 
-**“Subclass proxy luôn tương thích với mọi final method.”** Nó có thể kế thừa final method, nhưng không thể override method ấy để intercept theo cơ chế kế thừa.
+**“A subclass proxy is always compatible with every final method.”** It can inherit final methods, but cannot override them to intercept via inheritance.
 
-**“Final class nghĩa không thể dùng AOP.”** Sai. Interface proxy hoặc bytecode weaving có thể dùng ở ranh giới phù hợp.
+**“Final class means AOP cannot be used.”** False. Interface proxies or bytecode weaving can be used at appropriate boundaries.
 
-**“Private method có thể bị subclass override bằng reflection.”** Sai. Private method không được override theo Java inheritance; reflection và weaving là các cơ chế khác.
+**“Private methods can be subclass-overridden via reflection.”** False. Private methods are not overridden under Java inheritance; reflection and weaving are different mechanisms.
 
-**“Chỉ cần đổi class thành subclass sẽ giữ nguyên state của target đang tồn tại.”** Không. Hai object có identity/lifecycle khác nhau; không nên giả định copy state an toàn.
+**“Just switching the class to a subclass preserves the state of an existing target.”** No. Two objects have different identities/lifecycles; field copying should not be assumed safe.
 
-**“Proxy chậm vì Java reflection luôn chậm.”** Không thể kết luận chung. Chi phí tùy handler, JIT, advice, điểm nóng và workload.
+**“Proxies are slow because Java reflection is always slow.”** No blanket conclusion is possible. Cost depends on the handler, JIT, advice, hot paths, and workload.
 
-**“Giá trị trả về đúng là đủ chứng minh proxy đúng.”** Chưa đủ. Phải kiểm tra ngoại lệ, advice order, side effects, self-invocation, identity và đường bypass.
+**“A correct return value proves the proxy is right.”** Insufficient. You must check exceptions, advice order, side effects, self-invocation, identity, and bypass paths.
 
-**“Một kiểu proxy tốt nhất cho mọi chương trình.”** Không. Lựa chọn phụ thuộc hợp đồng kiểu, quyền kiểm soát đường gọi và các điểm cần can thiệp.
+**“One proxy style is best for every program.”** No. The choice depends on type contracts, call-path control, and the points needing interception.
 
-## 26. Bài tập luyện tư duy
+## 26. Conceptual Exercises
 
-**Bài 1 — Interface proxy và final class.** Class `FinalGateway` là final nhưng implements `GatewayPort`. Ứng dụng chỉ gọi qua `GatewayPort`. Dùng JDK dynamic proxy được không?
+**Exercise 1 — Interface proxy and final class.** Class `FinalGateway` is final yet implements `GatewayPort`. The application only calls through `GatewayPort`. Can a JDK dynamic proxy be used?
 
-**Gợi ý:** có thể nếu `GatewayPort` là interface hợp lệ theo `Proxy` và loader/module đáp ứng; proxy hiện thực interface, không cần subclass `FinalGateway`.
+**Hint:** Yes, if `GatewayPort` is a valid interface for `Proxy` and loader/module rules are met; the proxy implements the interface without needing to subclass `FinalGateway`.
 
-**Bài 2 — Concrete API.** Một thư viện yêu cầu tham số đúng kiểu `Worker`, không nhận `Port`. Có thể truyền JDK dynamic proxy của `Port` không?
+**Exercise 2 — Concrete API.** A library requires a parameter of exact type `Worker`, not accepting `Port`. Can you pass a JDK dynamic proxy of `Port`?
 
-**Gợi ý:** không thể ép interface proxy thành `Worker` nếu proxy không kế thừa `Worker`. Cần thay API, adapter ở ranh giới khác, subclass proxy hợp lệ hoặc giải pháp tương đương.
+**Hint:** An interface proxy cannot be cast to `Worker` if the proxy does not inherit `Worker`. You need an API change, an adapter at another boundary, a valid subclass proxy, or an equivalent solution.
 
-**Bài 3 — Self-invocation.** `Worker.batch` gọi `this.execute`; đối tượng đang chạy là `WorkerSubclassProxy` và `execute` có override. Lời gọi nào chạy?
+**Exercise 3 — Self-invocation.** `Worker.batch` calls `this.execute`; the running object is `WorkerSubclassProxy` and `execute` has an override. Which call runs?
 
-**Gợi ý:** virtual dispatch có thể gọi override trong subclass. Khác với interface handler ủy quyền vào `Worker target` riêng.
+**Hint:** Virtual dispatch can invoke the override in the subclass. This differs from an interface handler delegating to a separate `Worker target`.
 
-**Bài 4 — Final method.** Subclass kế thừa `public final version()`. Vì sao không in advice bằng cách override?
+**Exercise 4 — Final method.** A subclass inherits `public final version()`. Why can't advice be printed by overriding it?
 
-**Gợi ý:** Java cấm override final method. Muốn quan sát phiên gọi phải đặt interception ở boundary khác được hỗ trợ.
+**Hint:** Java forbids overriding final methods. To observe calls, interception must be placed at another supported boundary.
 
-**Bài 5 — Constructor.** Base constructor gọi method có thể override; subclass proxy chưa khởi tạo state riêng. Rủi ro gì?
+**Exercise 5 — Constructor.** A base constructor calls an overridable method; the subclass proxy has not initialized its own state yet. What is the risk?
 
-**Gợi ý:** override có thể chạy với state chưa sẵn sàng; tránh gọi overridable methods trong constructor và xem ràng buộc proxy generation.
+**Hint:** The override can run with uninitialized state; avoid calling overridable methods in constructors and check proxy generation constraints.
 
-**Bài 6 — Exception.** Handler gọi `Method.invoke` và target ném `IllegalArgumentException`. Handler nhận gì?
+**Exercise 6 — Exception.** A handler calls `Method.invoke` and the target throws `IllegalArgumentException`. What does the handler receive?
 
-**Gợi ý:** reflection thường đưa `InvocationTargetException`; handler có thể lấy cause để trả lại lỗi gốc. Checked exceptions không khai báo cần xét `UndeclaredThrowableException`.
+**Hint:** Reflection usually delivers `InvocationTargetException`; the handler can extract its cause to rethrow the original error. Undeclared checked exceptions require watching for `UndeclaredThrowableException`.
 
-**Bài 7 — Đa luồng.** Handler giữ biến `currentRequest` dùng chung để log. Hai request chạy cùng lúc. Điều gì có thể sai?
+**Exercise 7 — Multithreading.** A handler stores a shared `currentRequest` variable for logging. Two requests run concurrently. What can go wrong?
 
-**Gợi ý:** event có thể bị gán nhầm request; nên lưu state theo invocation và truyền context đúng ranh giới.
+**Hint:** Events can be attributed to the wrong request; keep state per invocation and pass context across the right boundaries.
 
-**Bài 8 — Kết quả trả Future.** Advice after-returning in “đã thành công” khi method trả `CompletableFuture`. Có chắc task hoàn tất chưa?
+**Exercise 8 — Future return value.** After-returning advice prints “succeeded” when a method returns `CompletableFuture`. Is the task guaranteed to have finished?
 
-**Gợi ý:** không. Method return và future completion khác ranh giới; cần quan sát completion nếu chính sách yêu cầu.
+**Hint:** No. Method return and future completion are different boundaries; observe completion if the policy requires it.
 
-## 27. Checklist chọn kiểu proxy cho hệ thống thực
+## 27. Checklist for Choosing a Proxy Style in Real Systems
 
-- [ ] Xác định rõ điểm can thiệp là **lời gọi qua proxy**, không chỉ chữ ký method.
-- [ ] Liệt kê contract mà caller cần: interface hay concrete class.
-- [ ] Biết target có final/sealed hay method final/private/static cần quan sát không.
-- [ ] Biết subclass cần constructor nào và có thể định nghĩa hợp lệ không.
-- [ ] Kiểm tra class loader/module và các interface được phép proxy.
-- [ ] Xác định subclass là **receiver thực** hay delegating tới target khác.
-- [ ] Có test self-invocation và gọi trực tiếp target.
-- [ ] Kiểm tra `equals`, `hashCode`, `toString` và identity.
-- [ ] Không để state đã tạo ở target bị mất khi chuyển sang proxy khác.
-- [ ] Không lưu context theo invocation vào shared mutable field không bảo vệ.
-- [ ] Có test return value, checked/unchecked, cause và side effect.
-- [ ] Đã xác định thứ tự nhiều advice/proxy.
-- [ ] Có test negative chứng minh không intercept method ngoài chính sách.
-- [ ] Phân biệt method return với completion bất đồng bộ.
-- [ ] Đo startup, class generation, throughput, tail latency, allocation.
-- [ ] Không ghi token, mật khẩu hoặc dữ liệu nhạy cảm trong handler logging.
-- [ ] Có kế hoạch nâng cấp, debug và phương án thay thế nếu proxy không phù hợp.
-- [ ] Nếu chính sách bắt buộc không được bypass, kiến trúc phải chặn được mọi đường cần bảo vệ.
+- [ ] Clearly identify the interception point as **calls through the proxy**, not just method signatures.
+- [ ] List the contracts callers need: interface or concrete class.
+- [ ] Know whether the target is final/sealed or has final/private/static methods needing observation.
+- [ ] Know which constructors a subclass needs and whether it can be validly defined.
+- [ ] Check class loaders/modules and which interfaces are allowed to be proxied.
+- [ ] Determine whether the subclass is the **actual receiver** or delegates to another target.
+- [ ] Test self-invocation and direct target calls.
+- [ ] Check `equals`, `hashCode`, `toString`, and identity.
+- [ ] Ensure state already created on a target is not lost when switching to another proxy.
+- [ ] Do not store per-invocation context in unprotected shared mutable fields.
+- [ ] Test return values, checked/unchecked exceptions, causes, and side effects.
+- [ ] Define the order of multiple advice/proxies.
+- [ ] Include negative tests proving out-of-policy methods are not intercepted.
+- [ ] Distinguish method return from asynchronous completion.
+- [ ] Measure startup, class generation, throughput, tail latency, and allocation.
+- [ ] Do not log tokens, passwords, or sensitive data in handler logging.
+- [ ] Have an upgrade, debugging, and fallback plan if proxies do not fit.
+- [ ] If a mandatory policy must never be bypassed, the architecture must close all protected paths.
 
-## 28. Tài liệu đối chiếu Java 17
+## 28. Java 17 Reference Documentation
 
-Các tài liệu sau giúp xác minh những giới hạn **API Java cụ thể** được dùng làm ví dụ; chúng không định nghĩa toàn bộ AOP:
+The following references verify the limits of the **specific Java APIs** used as examples; they do not define all of AOP:
 
-- [Java SE 17 — Proxy](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/reflect/Proxy.html): tạo proxy implement interface và giới hạn interface/class loader/module.
-- [Java SE 17 — InvocationHandler](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/reflect/InvocationHandler.html): quy tắc dispatch và xử lý default method.
-- [Java SE 17 — Method](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/reflect/Method.html): reflective invocation và `InvocationTargetException`.
-- [Java Language Specification — Overriding](https://docs.oracle.com/javase/specs/jls/se17/html/jls-8.html#jls-8.4.8): override, final methods và quy tắc kế thừa.
+- [Java SE 17 — Proxy](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/reflect/Proxy.html): creating interface-implementing proxies and interface/class loader/module constraints.
+- [Java SE 17 — InvocationHandler](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/reflect/InvocationHandler.html): dispatch rules and default method handling.
+- [Java SE 17 — Method](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/reflect/Method.html): reflective invocation and `InvocationTargetException`.
+- [Java Language Specification — Overriding](https://docs.oracle.com/javase/specs/jls/se17/html/jls-8.html#jls-8.4.8): overriding, final methods, and inheritance rules.
 
-Khi đưa AOP qua proxy vào môi trường thực, cần thêm tài liệu chính thức của **công cụ đang tạo proxy**: cách chọn join point, cơ chế delegate hay super invocation, precedence, lifecycle và giới hạn hoạt động.
+When bringing proxy-based AOP into production, consult the official documentation of **the tool generating the proxies**: join point selection, delegate vs. super invocation mechanics, precedence, lifecycle, and operational limits.
 
-## 29. Kết luận
+## 29. Conclusion
 
-**Interface proxy** là lựa chọn phù hợp khi ứng dụng giao tiếp qua một hợp đồng interface và có thể điều khiển đường gọi để lời gọi đi qua một handler **ủy quyền tới target riêng**. **Subclass proxy** phù hợp khi cần quan hệ subtype với class cụ thể và class/method được phép kế thừa, override. Nhưng subclass proxy không tự giải quyết mọi vấn đề: final/private/static/constructor, state, lifecycle và cả kiểu ủy quyền nội bộ đều ảnh hưởng kết quả.
+An **interface proxy** is a suitable choice when an application communicates via an interface contract and can control call paths so calls pass through a handler **delegating to a separate target**. A **subclass proxy** fits when a subtype relationship with a concrete class is needed and the class/methods permit inheritance and overriding. However, subclass proxies do not solve everything automatically: final/private/static/constructors, state, lifecycle, and internal delegation style all affect the result.
 
-Điểm mấu chốt là **đừng chọn proxy chỉ vì tên kỹ thuật**. Hãy xác định ai là receiver, lời gọi đi qua những đối tượng nào, method có virtual dispatch hay không, target có được dùng trực tiếp ở đâu không, và hợp đồng kết quả/ngoại lệ phải được giữ thế nào.
+The key point is **never choose a proxy based solely on the name of the technique**. Identify who the receiver is, which objects calls traverse, whether methods use virtual dispatch, where the target might be used directly, and how return/exception contracts must be preserved.
 
-Một thiết kế AOP qua proxy đáng tin cậy là thiết kế có **ranh giới rõ, coverage kiểm thử được, không bypass những chính sách bắt buộc và không làm sai hành vi nghiệp vụ**.
+A reliable proxy-based AOP design has **clear boundaries, testable coverage, no bypasses for mandatory policies, and no distortion of business behavior**.

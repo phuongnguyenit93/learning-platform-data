@@ -1,61 +1,61 @@
-# So sánh hai phương án thiết kế và giải thích đánh đổi
+# Comparing Two Design Alternatives and Explaining Trade-Offs
 
-Trong một ứng dụng Model–View–Controller (MVC), cùng một nghiệp vụ có thể được trình bày theo nhiều cách. Một ứng dụng quản lý sách có thể render HTML ở phía server bằng Controller, Model và template View; hoặc cung cấp REST API trả JSON để một frontend riêng dựng giao diện. Cả hai phương án đều có thể dùng chung application service, domain model và persistence. Khác biệt nằm ở ranh giới giao tiếp, nơi tạo giao diện, cách quản lý trạng thái và chi phí vận hành.
+In a Model–View–Controller (MVC) application, the same business logic can be presented in multiple ways. A book management application can render HTML on the server using a Controller, Model, and template View; or expose a REST API returning JSON for a separate frontend to construct the UI. Both approaches can share the same application service, domain model, and persistence. The differences lie in communication boundaries, where UI rendering occurs, how state is managed, and operational costs.
 
-Bài thực hành này yêu cầu người học so sánh hai phương án cho cùng một bài toán, đưa ra quyết định dựa trên yêu cầu và giải thích các đánh đổi. Mục tiêu không phải tìm một kiến trúc luôn tốt hơn, mà là chứng minh lựa chọn phù hợp với bối cảnh cụ thể.
+This hands-on exercise asks learners to compare two alternatives for the same problem, make a requirements-driven decision, and explain the trade-offs. The goal is not to find one universally superior architecture, but to justify the choice best suited to a specific context.
 
-## 1. Bối cảnh bài tập
+## 1. Exercise Context
 
-Một thư viện đang xây dựng ứng dụng nội bộ để nhân viên quản lý danh mục sách. Phiên bản đầu cần hỗ trợ:
+A library is building an internal application for staff to manage its book catalog. The initial release must support:
 
-- Xem danh sách sách, tìm kiếm theo tiêu đề, tác giả hoặc ISBN và phân trang.
-- Xem chi tiết một cuốn sách.
-- Tạo sách mới và sửa thông tin sách.
-- Hiển thị lỗi validation rõ ràng và giữ lại dữ liệu đã nhập.
-- Chỉ nhân viên có quyền quản lý danh mục mới được tạo hoặc sửa.
-- Ghi nhận người tạo và thời điểm cập nhật.
+- Listing books, searching by title, author, or ISBN, and pagination.
+- Viewing details of a single book.
+- Creating new books and editing book information.
+- Displaying clear validation errors and preserving entered input.
+- Allowing only staff with catalog management permissions to create or edit books.
+- Recording who created a record and when it was updated.
 
-Nhóm phát triển có kinh nghiệm Java và Spring. Phiên bản đầu phục vụ nhân viên trên trình duyệt máy tính. Nhóm muốn phát hành sớm với một đội nhỏ. Trong tương lai, thư viện có thể cần ứng dụng di động hoặc tích hợp với hệ thống đối tác để tra cứu danh mục.
+The development team is experienced in Java and Spring. The initial release serves staff on desktop browsers. The team wants an early release with a small squad. In the future, the library may need a mobile app or integration with partner systems for catalog lookup.
 
-Các giả định dùng trong bài:
+Assumptions used in this exercise:
 
-1. Hệ thống nghiệp vụ và dữ liệu sách do backend Spring quản lý.
-2. Nhân viên phải đăng nhập; thao tác ghi cần được kiểm tra quyền ở server.
-3. Chưa có yêu cầu bắt buộc phải hỗ trợ nhiều frontend ngay trong phiên bản đầu.
-4. Dữ liệu sách có thể tăng dần, vì vậy danh sách cần tìm kiếm và phân trang ở backend.
-5. Chưa có quyết định về việc ứng dụng di động sẽ được triển khai vào thời điểm nào.
+1. Business logic and book data are managed by the Spring backend.
+2. Staff must log in; write operations must be authorized on the server.
+3. There is no mandatory requirement to support multiple frontends in the first release.
+4. Book data may grow over time, so listing requires backend search and pagination.
+5. No decision has been made yet on when a mobile app will be launched.
 
-Những giả định này là đầu vào để lập luận. Nếu thay đổi một giả định, kết luận kiến trúc có thể thay đổi theo.
+These assumptions serve as inputs for reasoning. Changing an assumption may change the architectural conclusion.
 
-## 2. Hai phương án cần so sánh
+## 2. The Two Alternatives to Compare
 
-### Phương án A: Server-side rendered MVC
+### Alternative A: Server-Side Rendered MVC
 
-Backend Spring MVC nhận request, gọi application service, đưa dữ liệu vào Spring UI Model và trả tên logic của View. View engine như Thymeleaf render HTML ở server rồi gửi trang hoàn chỉnh về trình duyệt.
+The Spring MVC backend receives requests, calls the application service, puts data into the Spring UI Model, and returns a logical View name. A View engine such as Thymeleaf renders HTML on the server and sends the complete page to the browser.
 
-Luồng điển hình:
+Typical flow:
 
 ~~~mermaid
 sequenceDiagram
-    actor Staff as Nhân viên
-    participant Browser as Trình duyệt
+    actor Staff as Staff
+    participant Browser as Browser
     participant C as BookController
     participant A as Application Service
     participant R as Repository
     participant V as Thymeleaf View
 
-    Staff->>Browser: Mở /books
+    Staff->>Browser: Open /books
     Browser->>C: GET /books
     C->>A: search(criteria)
-    A->>R: Tìm sách và phân trang
+    A->>R: Search books and paginate
     R-->>A: Page<BookListItem>
-    A-->>C: Dữ liệu danh sách
+    A-->>C: List data
     C->>V: View name + Model
-    V-->>Browser: HTML đã render
-    Browser-->>Staff: Hiển thị danh sách
+    V-->>Browser: Rendered HTML
+    Browser-->>Staff: Display list
 ~~~
 
-Ví dụ Controller:
+Example Controller:
 
 ~~~java
 @Controller
@@ -80,38 +80,38 @@ public class BookPageController {
 }
 ~~~
 
-Trong ví dụ, Model là container key/value dành cho dữ liệu trình bày của request. Nó không phải Domain Model của sách. View name books/list là tên logic để ViewResolver tìm template tương ứng.
+In this example, Model is a key/value container for the request's presentation data. It is not the Book Domain Model. The View name books/list is a logical name for the ViewResolver to locate the corresponding template.
 
-Khi tạo sách, Controller nhận form DTO, validation lỗi thì render lại form; thành công thì redirect đến trang chi tiết theo mẫu POST-Redirect-GET. Trình duyệt nhận HTML và điều hướng trang theo liên kết hoặc form.
+When creating a book, the Controller receives a form DTO, re-renders the form on validation error, and redirects to the detail page on success following the POST-Redirect-GET pattern. The browser receives HTML and navigates pages via links or forms.
 
-### Phương án B: REST API và frontend riêng
+### Alternative B: REST API and Separate Frontend
 
-Backend cung cấp các endpoint HTTP có hợp đồng JSON. Một frontend riêng, ví dụ ứng dụng JavaScript, gọi API, quản lý trạng thái giao diện và dựng HTML trong trình duyệt.
+The backend exposes HTTP endpoints with a JSON contract. A separate frontend—such as a JavaScript application—calls the API, manages UI state, and constructs HTML in the browser.
 
-Luồng điển hình:
+Typical flow:
 
 ~~~mermaid
 sequenceDiagram
-    actor Staff as Nhân viên
-    participant Browser as Trình duyệt
+    actor Staff as Staff
+    participant Browser as Browser
     participant UI as Frontend Application
     participant C as BookApiController
     participant A as Application Service
     participant R as Repository
 
-    Staff->>Browser: Mở ứng dụng
-    Browser->>UI: Tải frontend
+    Staff->>Browser: Open application
+    Browser->>UI: Load frontend
     UI->>C: GET /api/books
     C->>A: search(criteria)
-    A->>R: Tìm sách và phân trang
+    A->>R: Search books and paginate
     R-->>A: Page<BookListItem>
-    A-->>C: Dữ liệu danh sách
+    A-->>C: List data
     C-->>UI: JSON response
-    UI-->>Browser: Dựng giao diện
-    Browser-->>Staff: Hiển thị danh sách
+    UI-->>Browser: Render UI
+    Browser-->>Staff: Display list
 ~~~
 
-Ví dụ REST Controller:
+Example REST Controller:
 
 ~~~java
 @RestController
@@ -134,115 +134,115 @@ public class BookApiController {
 }
 ~~~
 
-Ở đây, DTO được ghi thành JSON qua HttpMessageConverter. ViewResolver không tìm template cho response body. Frontend nhận JSON và quyết định cách hiển thị danh sách, trạng thái tải, lỗi và điều hướng.
+Here, the DTO is serialized to JSON via HttpMessageConverter. ViewResolver does not look up a template for the response body. The frontend receives JSON and decides how to display the list, loading states, errors, and navigation.
 
-Hai phương án có thể cùng gọi BookQueryService và BookCommandService. Việc chọn REST API không yêu cầu đưa quy tắc nghiệp vụ vào frontend; frontend chỉ là một adapter trình bày và tương tác.
+Both alternatives can call the same BookQueryService and BookCommandService. Choosing a REST API does not require moving business rules into the frontend; the frontend is simply a presentation and interaction adapter.
 
-## 3. Hợp đồng chức năng chung
+## 3. Shared Functional Contract
 
-Để so sánh công bằng, cả hai phương án phải đáp ứng cùng các hành vi nghiệp vụ:
+To compare fairly, both alternatives must satisfy the same business behaviors:
 
-| Hành động | Server-side rendered MVC | REST API + frontend |
+| Action | Server-Side Rendered MVC | REST API + Frontend |
 |---|---|---|
-| Danh sách | GET /books, render HTML | GET /api/books, trả JSON |
-| Chi tiết | GET /books/{id}, render HTML | GET /api/books/{id}, trả JSON |
-| Mở form tạo | GET /books/new, render form | Frontend mở màn hình form |
-| Tạo sách | POST /books, redirect khi thành công | POST /api/books, trả kết quả JSON |
-| Mở form sửa | GET /books/{id}/edit, render form | Frontend tải dữ liệu rồi mở form |
-| Cập nhật | POST /books/{id}, redirect khi thành công | PUT /api/books/{id}, trả kết quả JSON |
+| List | GET /books, render HTML | GET /api/books, return JSON |
+| Detail | GET /books/{id}, render HTML | GET /api/books/{id}, return JSON |
+| Open create form | GET /books/new, render form | Frontend opens form screen |
+| Create book | POST /books, redirect on success | POST /api/books, return JSON result |
+| Open edit form | GET /books/{id}/edit, render form | Frontend fetches data then opens form |
+| Update | POST /books/{id}, redirect on success | PUT /api/books/{id}, return JSON result |
 
-Các URL là ví dụ. Điều quan trọng là mỗi phương án phải hỗ trợ cùng use case, quy tắc validation, phân quyền và dữ liệu.
+The URLs are illustrative. What matters is that each alternative supports the same use cases, validation rules, authorization, and data.
 
-## 4. Nhiệm vụ thực hành
+## 4. Practice Tasks
 
-Hãy làm việc theo nhóm nhỏ hoặc cá nhân. Ghi lại giả định trước khi chọn kiến trúc; không thay đổi yêu cầu giữa hai phương án để làm một phương án có vẻ tốt hơn.
+Work in small groups or individually. State your assumptions before selecting an architecture; do not change requirements between alternatives to make one appear better.
 
-### Nhiệm vụ 1: Xác định tiêu chí ra quyết định
+### Task 1: Define Decision Criteria
 
-Đọc bối cảnh và chọn tối đa năm tiêu chí quan trọng nhất đối với phiên bản đầu. Có thể cân nhắc:
+Read the context and select up to five most critical criteria for the initial release. Consider:
 
-- Thời gian phát hành.
-- Khối lượng công việc frontend và backend.
-- Khả năng tái sử dụng backend cho ứng dụng di động.
-- Trải nghiệm tìm kiếm, lọc và cập nhật từng phần của trang.
-- Độ phức tạp triển khai, cấu hình và vận hành.
-- Bảo mật phiên đăng nhập, CSRF, CORS và quản lý token.
-- Khả năng kiểm thử và bảo trì.
-- Khả năng truy cập, tải trang và hoạt động khi JavaScript bị tắt hoặc lỗi.
+- Time to release.
+- Frontend and backend workload.
+- Backend reusability for a mobile app.
+- Experience for searching, filtering, and partial page updates.
+- Deployment, configuration, and operational complexity.
+- Session security, CSRF, CORS, and token management.
+- Testability and maintainability.
+- Accessibility, page load performance, and behavior when JavaScript is disabled or fails.
 
-Không mặc định mọi tiêu chí có trọng số như nhau. Hãy giải thích vì sao tiêu chí nào quan trọng hơn trong bối cảnh thư viện.
+Do not assume all criteria carry equal weight. Explain why certain criteria matter more in this library context.
 
-### Nhiệm vụ 2: Vẽ hai luồng request
+### Task 2: Diagram Both Request Flows
 
-Với mỗi phương án, vẽ luồng cho hai hành động:
+For each alternative, diagram the flow for two actions:
 
-1. Nhân viên mở danh sách và tìm sách theo từ khóa.
-2. Nhân viên gửi form tạo sách nhưng tiêu đề bị bỏ trống.
+1. A staff member opens the list and searches for books by keyword.
+2. A staff member submits the create-book form with a blank title.
 
-Sơ đồ phải chỉ rõ:
+Each diagram must clearly indicate:
 
-- Request đi vào thành phần nào.
-- Thành phần nào gọi application service.
-- Dữ liệu được truyền qua các tầng dưới dạng nào.
-- Lỗi validation được trả về và hiển thị ra sao.
-- Thành phần nào tạo HTML cuối cùng.
+- Which component receives the request.
+- Which component calls the application service.
+- In what form data travels across layers.
+- How validation errors are returned and displayed.
+- Which component produces the final HTML.
 
-Nếu một sơ đồ không thể chỉ ra ai chịu trách nhiệm render giao diện hoặc ánh xạ lỗi, hãy bổ sung trước khi so sánh.
+If a diagram fails to show who renders the UI or maps errors, complete it before comparing.
 
-### Nhiệm vụ 3: So sánh hợp đồng và xử lý lỗi
+### Task 3: Compare Contracts and Error Handling
 
-Viết ví dụ cho thao tác tạo sách ở cả hai phương án.
+Write examples for creating a book in both alternatives.
 
-Với server-side rendered MVC, thể hiện:
+For server-side rendered MVC, show:
 
-- Form DTO và validation.
-- Model attribute chứa lỗi hoặc dữ liệu đã nhập.
-- View được render lại khi form không hợp lệ.
-- Redirect sau khi lưu thành công.
+- Form DTO and validation.
+- Model attributes containing errors or entered data.
+- The View re-rendered when the form is invalid.
+- The redirect after saving successfully.
 
-Với REST API, thể hiện:
+For REST API, show:
 
-- Request DTO và validation.
-- JSON response khi thành công.
-- Error response có mã lỗi và lỗi theo trường khi thất bại.
-- Cách frontend gắn lỗi vào form.
+- Request DTO and validation.
+- JSON response on success.
+- Error response containing an error code and field-level errors on failure.
+- How the frontend attaches errors to the form.
 
-Hãy trả lời: lỗi nào thuộc validation đầu vào, lỗi nào là quy tắc nghiệp vụ, và lỗi nào là lỗi hệ thống?
+Answer: which errors belong to input validation, which are business rules, and which are system errors?
 
-### Nhiệm vụ 4: Lập ma trận đánh đổi
+### Task 4: Build a Trade-Off Matrix
 
-Điền ma trận dưới đây. Mỗi ô phải có lý do dựa trên bối cảnh, không chỉ ghi “tốt”, “xấu” hoặc “nhanh”.
+Fill in the matrix below. Every cell must provide context-based reasoning rather than vague labels like "good", "bad", or "fast".
 
-| Tiêu chí | Server-side rendered MVC | REST API + frontend riêng |
+| Criterion | Server-Side Rendered MVC | REST API + Separate Frontend |
 |---|---|---|
-| Thời gian làm phiên bản đầu |  |  |
-| Số phần cần triển khai và phát hành |  |  |
-| Quản lý trạng thái giao diện |  |  |
-| Tìm kiếm và cập nhật từng phần |  |  |
-| Tái sử dụng cho mobile/đối tác |  |  |
-| Validation và hiển thị lỗi |  |  |
-| Bảo mật phiên và request ghi |  |  |
-| Kiểm thử frontend/backend |  |  |
-| SEO và chia sẻ trang công khai |  |  |
-| Vận hành và quan sát lỗi |  |  |
+| Time to build initial release |  |  |
+| Number of deployable units and releases |  |  |
+| UI state management |  |  |
+| Search and partial updates |  |  |
+| Reuse for mobile/partners |  |  |
+| Validation and error display |  |  |
+| Session and write-request security |  |  |
+| Frontend/backend testing |  |  |
+| SEO and public page sharing |  |  |
+| Operations and error observability |  |  |
 
-### Nhiệm vụ 5: Đưa ra quyết định có điều kiện
+### Task 5: Make a Conditional Decision
 
-Viết một quyết định kiến trúc ngắn gồm:
+Write a short architecture decision containing:
 
-1. Phương án được chọn cho phiên bản đầu.
-2. Ba lý do quan trọng nhất.
-3. Hai đánh đổi mà nhóm chấp nhận.
-4. Một rủi ro cần theo dõi sau khi phát hành.
-5. Điều kiện cụ thể khiến nhóm xem xét chuyển sang phương án còn lại.
+1. The chosen alternative for the initial release.
+2. The three most important reasons.
+3. Two trade-offs the team accepts.
+4. One post-release risk to monitor.
+5. Specific conditions that would trigger reconsidering the other alternative.
 
-Không dùng lý do chung chung như “REST hiện đại hơn”, “MVC cũ hơn” hoặc “frontend tách riêng luôn dễ mở rộng hơn”. Mỗi nhận định phải gắn với yêu cầu, kỹ năng nhóm, cách triển khai hoặc kế hoạch sản phẩm.
+Avoid generic claims like "REST is more modern", "MVC is older", or "a separate frontend always scales better". Every statement must tie back to requirements, team skills, deployment approach, or product roadmap.
 
-## 5. Gợi ý hợp đồng tạo sách để đối chiếu
+## 5. Reference Create-Book Contracts for Comparison
 
-### 5.1. Form HTML trong server-side rendered MVC
+### 5.1. HTML Form in Server-Side Rendered MVC
 
-Form gửi dữ liệu theo application/x-www-form-urlencoded hoặc multipart khi có file. Controller bind vào form DTO:
+The form submits data via application/x-www-form-urlencoded or multipart when files are present. The Controller binds to a form DTO:
 
 ~~~java
 public record CreateBookForm(
@@ -269,16 +269,16 @@ public String create(
                     form.isbn()
             )
     );
-    redirect.addFlashAttribute("notice", "Đã tạo sách.");
+    redirect.addFlashAttribute("notice", "Book created.");
     return "redirect:/books/" + id;
 }
 ~~~
 
-BindingResult đứng ngay sau tham số được validate. Khi có lỗi, Controller trả lại View cùng form và lỗi. Khi thành công, redirect giúp trình duyệt thực hiện GET mới và tránh gửi lại POST khi refresh.
+BindingResult immediately follows the validated parameter. When errors occur, the Controller returns the View along with the form and errors. On success, redirecting makes the browser issue a fresh GET and avoids resubmitting POST on refresh.
 
-### 5.2. JSON trong REST API
+### 5.2. JSON in a REST API
 
-API nhận JSON và trả status cùng representation rõ ràng:
+The API accepts JSON and returns clear status codes and representations:
 
 ~~~java
 public record CreateBookRequest(
@@ -306,164 +306,164 @@ public ResponseEntity<CreateBookResponse> create(
 }
 ~~~
 
-Frontend phải chuyển lỗi validation từ response thành thông báo ở từng trường. API nên có error contract ổn định, chẳng hạn dùng Problem Details với mã lỗi, thông điệp tổng quát và danh sách lỗi theo trường. Không gửi stack trace hoặc chi tiết SQL cho client.
+The frontend must translate validation errors from the response into per-field notices. The API should define a stable error contract, such as Problem Details with an error code, general message, and list of field errors. Never send stack traces or SQL details to clients.
 
-Hai ví dụ chỉ thể hiện phần ranh giới HTTP. Cả hai đều phải dùng chung quy tắc nghiệp vụ trong application/domain layer; không coi validation phía trình duyệt là lớp bảo vệ dữ liệu.
+These two examples illustrate only the HTTP boundary. Both must share the same business rules in the application/domain layer; never treat browser validation as a data protection layer.
 
-## 6. Những đánh đổi cần phân tích
+## 6. Trade-Offs to Analyze
 
-### 6.1. Thời gian phát hành và độ phức tạp hệ thống
+### 6.1. Time to Release and System Complexity
 
-Server-side rendered MVC thường cho phép một nhóm Java nhỏ triển khai Controller, service, repository và template trong cùng ứng dụng. Nhóm không phải xây dựng và phát hành một frontend riêng ngay từ đầu.
+Server-side rendered MVC typically lets a small Java team build Controllers, services, repositories, and templates within one application. The team does not have to build and ship a separate frontend upfront.
 
-REST API + frontend riêng tạo thêm hợp đồng API, ứng dụng client, cấu hình build, tích hợp xác thực và quy trình phát hành. Chi phí ban đầu cao hơn, nhưng có thể phù hợp khi frontend cần phát triển độc lập hoặc có nhiều client thực sự.
+REST API + separate frontend introduces an API contract, client application, build configuration, authentication integration, and separate release workflow. Initial cost is higher, though it can pay off when the frontend needs independent development or multiple real clients exist.
 
-Đừng chỉ đếm số repository hoặc số project. Hãy tính cả pipeline, cấu hình môi trường, log, theo dõi lỗi, quản lý phiên bản API và phối hợp giữa nhóm frontend/backend.
+Do not just count repositories or projects. Factor in pipelines, environment configuration, logging, error tracking, API versioning, and coordination between frontend and backend teams.
 
-### 6.2. Trải nghiệm giao diện và trạng thái client
+### 6.2. UI Experience and Client State
 
-Server-side rendered MVC phù hợp với điều hướng trang, form nhập liệu và các thao tác CRUD truyền thống. Server chuẩn bị Model, View render HTML. Có thể bổ sung JavaScript cho những tương tác cần thiết mà không phải biến toàn bộ giao diện thành SPA.
+Server-side rendered MVC fits page navigation, data-entry forms, and traditional CRUD operations well. The server prepares the Model and the View renders HTML. JavaScript can be added selectively for necessary interactions without turning the entire UI into an SPA.
 
-Frontend riêng thuận tiện khi giao diện có nhiều trạng thái tương tác, cập nhật từng phần, thao tác liên tục hoặc cần chia sẻ component ở nhiều màn hình. Đổi lại, frontend phải quản lý loading, empty state, lỗi mạng, cache, đồng bộ dữ liệu và điều hướng.
+A separate frontend shines when the UI involves rich interactive state, partial updates, continuous interactions, or components shared across many screens. In return, the frontend must manage loading states, empty states, network failures, caching, data synchronization, and client-side routing.
 
-### 6.3. Tái sử dụng cho nhiều client
+### 6.3. Reuse Across Multiple Clients
 
-REST API tạo hợp đồng dữ liệu có thể dùng cho web, mobile hoặc đối tác. Tuy vậy, một API chỉ hữu ích khi có client thứ hai hoặc nhu cầu tích hợp đủ rõ. Tạo API tổng quát quá sớm có thể dẫn đến versioning và tương thích ngược mà sản phẩm chưa cần.
+A REST API establishes a data contract usable by web, mobile, or partners. However, an API is only valuable when a second client or clear integration need exists. Building a generic API prematurely can lock you into versioning and backward compatibility before the product needs them.
 
-Server-side rendered MVC vẫn có thể bổ sung API sau này. Nếu application service và domain không phụ thuộc View, nhóm có thể thêm REST Controller làm adapter mới mà không viết lại use case.
+Server-side rendered MVC can still add an API later. If application services and the domain do not depend on Views, the team can add a REST Controller as a new adapter without rewriting use cases.
 
-### 6.4. Bảo mật
+### 6.4. Security
 
-Không phương án nào tự động an toàn hơn. Cả hai đều phải xác thực, kiểm tra quyền ở server, validate dữ liệu và bảo vệ dữ liệu đầu ra.
+Neither approach is automatically more secure. Both must authenticate, authorize on the server, validate input, and escape/protect output.
 
-- Với xác thực bằng session cookie, form POST cần CSRF protection. Cookie nên có thuộc tính phù hợp như HttpOnly, Secure và SameSite theo mô hình triển khai.
-- REST API dùng cookie vẫn cần xem xét CSRF. Dùng bearer token có thể thay đổi mô hình CSRF nhưng kéo theo yêu cầu lưu trữ, hết hạn, thu hồi và truyền token an toàn.
-- Frontend tách origin có thể cần cấu hình CORS. CORS không thay thế authentication hoặc authorization.
-- Ẩn nút sửa trong giao diện không bảo vệ endpoint; backend phải kiểm tra quyền cho từng thao tác.
+- With session-cookie authentication, POST forms require CSRF protection. Cookies should carry appropriate attributes such as HttpOnly, Secure, and SameSite per the deployment model.
+- A REST API using cookies still needs CSRF consideration. Using bearer tokens shifts the CSRF model but introduces requirements for secure token storage, expiration, revocation, and transmission.
+- A cross-origin frontend may require CORS configuration. CORS never replaces authentication or authorization.
+- Hiding an edit button in the UI does not protect the endpoint; the backend must check permissions for every operation.
 
-So sánh cần nêu mô hình đăng nhập cụ thể thay vì gán đặc tính bảo mật cho tên kiến trúc.
+Comparisons must cite the specific authentication model rather than attributing security properties to an architecture's name.
 
-### 6.5. Kiểm thử và chẩn đoán lỗi
+### 6.5. Testing and Diagnostics
 
-Với server-side rendered MVC, có thể dùng MockMvc để kiểm tra route, model, View name, validation và redirect; bổ sung test render template khi cần.
+With server-side rendered MVC, MockMvc can verify routes, models, View names, validation, and redirects; template rendering tests can be added where needed.
 
-Với REST API, có thể dùng MockMvc hoặc WebTestClient để kiểm tra status, header, JSON schema và error contract. Frontend cần test component, state, routing và tích hợp API. Khi lỗi xảy ra, nhóm cần theo dõi request từ browser qua frontend đến backend.
+With a REST API, MockMvc or WebTestClient can verify statuses, headers, JSON schemas, and error contracts. The frontend needs component, state, routing, and API integration tests. When failures happen, the team must trace requests from browser through frontend to backend.
 
-### 6.6. Hiệu năng và khả năng truy cập
+### 6.6. Performance and Accessibility
 
-HTML render ở server có thể hiển thị nội dung sớm và giảm lượng JavaScript cần tải. Tuy nhiên, mỗi lần điều hướng trang thường yêu cầu round trip để nhận HTML mới.
+Server-rendered HTML can display initial content quickly and reduce the amount of JavaScript downloaded. However, each page navigation typically requires a round trip for new HTML.
 
-Frontend riêng có thể cập nhật một phần trang và tận dụng cache phía client. Nhưng lần tải đầu có thể cần tải bundle, khởi tạo ứng dụng rồi gọi API. Hiệu năng thực tế phụ thuộc kích thước payload, cache, mạng, query và cách triển khai.
+A separate frontend can perform partial updates and leverage client-side caching. Yet initial load may require downloading bundles, bootstrapping the app, and then calling APIs. Actual performance depends on payload size, caching, network, queries, and implementation.
 
-Cả hai phương án đều có thể đạt khả năng truy cập tốt. Server-side rendering không tự động bảo đảm HTML accessible; frontend riêng cũng không mặc định kém truy cập. Cần kiểm tra semantic HTML, label, focus, keyboard navigation và thông báo lỗi.
+Both alternatives can achieve strong accessibility. Server-side rendering does not automatically guarantee accessible HTML; a separate frontend is not inherently inaccessible either. Semantic HTML, labels, focus management, keyboard navigation, and error announcements must all be verified.
 
-## 7. Ma trận đánh giá có trọng số
+## 7. Weighted Evaluation Matrix
 
-Để quyết định có thể kiểm tra lại, hãy gán trọng số cho tiêu chí. Tổng trọng số bằng 100. Chấm mỗi phương án từ 1 đến 5:
+To make the decision auditable, assign weights to criteria. Total weights must equal 100. Score each alternative from 1 to 5:
 
-- 1: đáp ứng kém trong bối cảnh này.
-- 2: cần nhiều bổ sung hoặc có rủi ro đáng kể.
-- 3: đáp ứng được với chi phí hợp lý.
-- 4: phù hợp tốt.
-- 5: rất phù hợp với yêu cầu đã nêu.
+- 1: poorly satisfies in this context.
+- 2: requires significant workarounds or carries substantial risk.
+- 3: satisfies at reasonable cost.
+- 4: fits well.
+- 5: strongly fits stated requirements.
 
-Mẫu bảng:
+Table template:
 
-| Tiêu chí | Trọng số | SSR MVC (1–5) | REST + frontend (1–5) | Lý do/trọng số |
+| Criterion | Weight | SSR MVC (1–5) | REST + Frontend (1–5) | Rationale / Weighting |
 |---|---:|---:|---:|---|
-| Phát hành sớm |  |  |  |  |
-| Đội ngũ hiện tại |  |  |  |  |
-| Tương tác giao diện |  |  |  |  |
-| Nhiều client trong tương lai |  |  |  |  |
-| Vận hành |  |  |  |  |
-| Bảo mật theo mô hình đăng nhập |  |  |  |  |
-| **Tổng** | **100** |  |  |  |
+| Early release |  |  |  |  |
+| Current team skills |  |  |  |  |
+| UI interactivity |  |  |  |  |
+| Multiple future clients |  |  |  |  |
+| Operations |  |  |  |  |
+| Security per login model |  |  |  |  |
+| **Total** | **100** |  |  |  |
 
-Điểm tổng có trọng số được tính bằng tổng của trọng số nhân với điểm từng tiêu chí. Nếu trọng số được nhập theo phần trăm, hai phương án có thể so sánh trực tiếp. Điểm số chỉ hỗ trợ thảo luận; nó không thay thế giải thích định tính hoặc các ràng buộc bắt buộc.
+The weighted total is calculated as the sum of each criterion's weight multiplied by its score. If weights are entered as percentages, the two alternatives can be compared directly. Scores only aid discussion; they do not replace qualitative reasoning or mandatory constraints.
 
-Không được gán trọng số cao cho tiêu chí “mobile tương lai” chỉ vì đó là khả năng có thể xảy ra. Hãy phân biệt yêu cầu đã cam kết, xác suất, thời điểm và chi phí thay đổi nếu nhu cầu thực sự xuất hiện.
+Do not assign a heavy weight to "future mobile app" merely because it is a possibility. Distinguish committed requirements, probability, timeline, and the cost of change if the need actually materializes.
 
-## 8. Mẫu quyết định kiến trúc
+## 8. Architecture Decision Template
 
-Sau khi hoàn thành ma trận, viết một bản quyết định ngắn theo mẫu:
+After completing the matrix, write a short decision document using this template:
 
 ~~~text
-Quyết định:
-Chọn [phương án A hoặc B] cho phiên bản đầu.
+Decision:
+Choose [Alternative A or B] for the initial release.
 
-Bối cảnh:
-Nêu yêu cầu, người dùng, kỹ năng nhóm, thời hạn và kế hoạch client.
+Context:
+State requirements, users, team skills, timeline, and client plans.
 
-Lý do:
+Reasons:
 1. ...
 2. ...
 3. ...
 
-Đánh đổi chấp nhận:
+Accepted Trade-Offs:
 1. ...
 2. ...
 
-Rủi ro và cách theo dõi:
+Risks and Monitoring:
 ...
 
-Điều kiện xem xét lại:
+Triggers to Revisit:
 ...
 
-Hệ quả triển khai:
+Implementation Consequences:
 ...
 ~~~
 
-Một quyết định tốt nêu cả lợi ích lẫn chi phí. Nếu chọn SSR MVC, hãy nói rõ API cho mobile chưa được xây dựng và sẽ cần thêm adapter khi có nhu cầu. Nếu chọn REST + frontend, hãy giải thích vì sao lợi ích của frontend độc lập đủ bù chi phí build, phát hành, xác thực và kiểm thử bổ sung.
+A good decision states both benefits and costs. If choosing SSR MVC, state clearly that a mobile API is not built yet and an adapter will be added when needed. If choosing REST + frontend, explain why the benefits of an independent frontend outweigh the extra build, release, authentication, and testing overhead.
 
-## 9. Gợi ý kết luận cho bối cảnh đề bài
+## 9. Suggested Conclusion for the Problem Context
 
-Với giả định hiện tại, server-side rendered MVC là lựa chọn hợp lý cho phiên bản đầu: ứng dụng chủ yếu là CRUD nội bộ trên trình duyệt, nhóm có kỹ năng Java/Spring, cần phát hành sớm và chưa có cam kết về mobile. Spring MVC cùng Thymeleaf có thể đáp ứng danh sách, chi tiết và form; application service giữ use case độc lập để có thể bổ sung REST API sau.
+Given the current assumptions, server-side rendered MVC is a sensible choice for the initial release: the app is primarily internal CRUD in a browser, the team has Java/Spring skills, early release is needed, and there is no mobile commitment yet. Spring MVC with Thymeleaf handles lists, details, and forms well; application services keep use cases independent so a REST API can be added later.
 
-Đánh đổi được chấp nhận là trải nghiệm điều hướng chủ yếu theo request/response trang và backend phải render HTML. Nếu sau này giao diện cần tương tác dày, nhiều màn hình cập nhật liên tục hoặc mobile/đối tác trở thành client được cam kết, nhóm có thể bổ sung REST adapter. Khi đó, domain và application layer đã tách biệt sẽ giảm phạm vi thay đổi.
+The accepted trade-offs are a predominantly page-based request/response navigation model and backend HTML rendering. If the UI later demands dense interactivity, continuous partial screen updates, or mobile/partner clients become committed requirements, the team can add a REST adapter. At that point, separated domain and application layers limit the scope of changes.
 
-REST API + frontend riêng sẽ hợp lý hơn nếu yêu cầu nhiều client đã chắc chắn, nhóm có năng lực frontend phù hợp, giao diện cần tương tác phong phú hoặc frontend và backend cần phát hành độc lập. Không nên chọn phương án này chỉ vì dự đoán mơ hồ rằng một ngày nào đó có thể cần ứng dụng di động.
+REST API + separate frontend would make more sense if multi-client requirements were already confirmed, the team had matching frontend capacity, the UI required rich interactivity, or frontend and backend needed independent release cycles. Do not pick this option solely on a vague prediction that a mobile app might be needed someday.
 
-Đây là kết luận có điều kiện từ các giả định của bài, không phải quy tắc chung cho mọi ứng dụng MVC.
+This is a conditional conclusion drawn from the exercise assumptions, not a universal rule for all MVC applications.
 
-## 10. Tiêu chí đánh giá bài làm
+## 10. Grading Rubric
 
-Giảng viên có thể dùng thang điểm 100:
+Instructors may use a 100-point scale:
 
-| Hạng mục | Điểm | Bằng chứng cần có |
+| Category | Points | Required Evidence |
 |---|---:|---|
-| Hiểu đúng hai luồng kiến trúc | 20 | Sơ đồ đúng trách nhiệm Controller, service, View/API và client |
-| So sánh dựa trên yêu cầu | 25 | Ma trận có lý do, gắn với bối cảnh |
-| Phân tích hợp đồng và lỗi | 15 | Ví dụ form/JSON, validation và error mapping |
-| Bảo mật và vận hành | 15 | Phân tích session/CSRF hoặc token/CORS, triển khai và kiểm thử |
-| Quyết định và đánh đổi | 20 | Lý do, chi phí chấp nhận, rủi ro và điều kiện xem xét lại |
-| Trình bày rõ ràng | 5 | Thuật ngữ nhất quán, sơ đồ dễ đọc, giả định minh bạch |
+| Accurate understanding of both flows | 20 | Diagrams accurately reflect Controller, service, View/API, and client responsibilities |
+| Requirements-based comparison | 25 | Matrix includes reasoning tied to context |
+| Contract and error analysis | 15 | Form/JSON examples, validation, and error mapping |
+| Security and operations | 15 | Analysis of session/CSRF or token/CORS, deployment, and testing |
+| Decision and trade-offs | 20 | Reasons, accepted costs, risks, and triggers to revisit |
+| Clarity of presentation | 5 | Consistent terminology, readable diagrams, explicit assumptions |
 
-Một bài chỉ liệt kê ưu/nhược điểm chung mà không gắn với yêu cầu thư viện chưa đạt mức phân tích. Một bài đạt tốt cần chỉ ra tiêu chí nào quyết định lựa chọn, tiêu chí nào chỉ là yếu tố phụ và điều gì sẽ khiến quyết định thay đổi.
+A submission that only lists generic pros and cons without tying them to library requirements falls short of true analysis. A strong submission identifies which criteria drive the decision, which are secondary, and what would cause the decision to change.
 
-## 11. Câu hỏi tự kiểm tra
+## 11. Self-Check Questions
 
-1. Trong SSR MVC, Model được truyền cho View có phải Domain Model không? Giải thích sự khác nhau.
-2. Khi một method trong @RestController trả DTO, thành phần nào ghi JSON vào response?
-3. Vì sao REST API không tự động làm cho ứng dụng hỗ trợ mobile tốt hơn nếu chưa có hợp đồng API ổn định?
-4. Với session cookie, vì sao form POST cần xem xét CSRF dù backend dùng MVC hay REST?
-5. Khi validation form sai, SSR MVC và REST API + frontend truyền lỗi tới người dùng theo những bước nào?
-6. Nếu nhóm chọn SSR MVC trước, cần giữ ranh giới nào để có thể thêm REST adapter sau?
-7. Khi nào chi phí frontend riêng trở nên đáng giá?
-8. Vì sao điểm tổng có trọng số không thể thay thế quyết định và giải thích của nhóm?
+1. In SSR MVC, is the Model passed to the View the Domain Model? Explain the difference.
+2. When a method in @RestController returns a DTO, which component writes JSON to the response?
+3. Why doesn't having a REST API automatically give good mobile support without a stable API contract?
+4. With session cookies, why must POST forms consider CSRF regardless of whether the backend uses MVC or REST?
+5. When form validation fails, through what steps do SSR MVC and REST API + frontend deliver errors to the user?
+6. If the team chooses SSR MVC first, which boundaries must be preserved to add a REST adapter later?
+7. When does the cost of a separate frontend become worthwhile?
+8. Why can't a weighted total score replace the team's decision and explanation?
 
-## 12. Checklist hoàn thành
+## 12. Completion Checklist
 
-- [ ] Đã ghi rõ giả định và yêu cầu của phiên bản đầu.
-- [ ] Đã mô tả hai phương án với cùng use case và cùng quy tắc nghiệp vụ.
-- [ ] Đã vẽ luồng danh sách và luồng form lỗi cho cả hai phương án.
-- [ ] Đã phân biệt Spring UI Model, Domain Model và JSON response DTO.
-- [ ] Đã mô tả validation, error contract và cách hiển thị lỗi.
-- [ ] Đã so sánh bảo mật theo mô hình xác thực cụ thể.
-- [ ] Đã đánh giá triển khai, kiểm thử, vận hành và khả năng mở rộng.
-- [ ] Đã chọn tiêu chí và trọng số có lý do.
-- [ ] Đã nêu quyết định, đánh đổi, rủi ro và điều kiện xem xét lại.
-- [ ] Đã tránh các kết luận tuyệt đối như “SPA luôn tốt hơn” hoặc “SSR luôn đơn giản hơn”.
+- [ ] Stated assumptions and requirements for the initial release clearly.
+- [ ] Described both alternatives with the same use cases and business rules.
+- [ ] Diagrammed the list flow and form-error flow for both alternatives.
+- [ ] Distinguished Spring UI Model, Domain Model, and JSON response DTO.
+- [ ] Described validation, error contracts, and error display.
+- [ ] Compared security under a concrete authentication model.
+- [ ] Evaluated deployment, testing, operations, and extensibility.
+- [ ] Selected criteria and weights with clear justification.
+- [ ] Stated the decision, trade-offs, risks, and triggers to revisit.
+- [ ] Avoided absolute claims like "SPA is always better" or "SSR is always simpler".
 
-## Kết luận
+## Conclusion
 
-So sánh hai phương án thiết kế chỉ có giá trị khi chúng giải quyết cùng một bài toán và được đánh giá theo cùng các tiêu chí. Server-side rendered MVC tập trung render HTML ở server, thường phù hợp với ứng dụng CRUD nội bộ cần phát hành sớm. REST API kết hợp frontend riêng tạo ranh giới client/server rõ ràng và hỗ trợ nhiều client, nhưng bổ sung chi phí hợp đồng API, frontend, xác thực, kiểm thử và vận hành. Trong cả hai phương án, Controller vẫn là adapter; application service và domain model giữ quy tắc nghiệp vụ độc lập với cách trình bày. Quyết định tốt là quyết định giải thích được vì sao lợi ích phù hợp với bối cảnh, chi phí nào được chấp nhận và điều kiện nào sẽ khiến nhóm đánh giá lại.
+Comparing two design alternatives is only meaningful when both solve the same problem and are evaluated against the same criteria. Server-side rendered MVC centralizes HTML rendering on the server and often suits internal CRUD applications needing early delivery. A REST API paired with a separate frontend establishes a clear client/server boundary and supports multiple clients, while adding costs for API contracts, frontend engineering, authentication, testing, and operations. In both alternatives, the Controller remains an adapter; the application service and domain model keep business rules independent of presentation. A sound decision explains why the benefits fit the context, which costs are accepted, and what conditions will trigger a re-evaluation.

@@ -1,15 +1,15 @@
-# Phân tích thừa số bằng Pollard rho
+# Integer Factorization with Pollard's Rho
 
-> **Chủ đề:** Computer Science Algorithms → **Thuật toán số học**.  
-> **Trọng tâm:** Thuật toán **Pollard rho (ρ)** tìm **ước số không tầm thường** bằng dãy giả ngẫu nhiên và ước chung lớn nhất. Phân biệt tìm một ước với phân tích hoàn chỉnh thành thừa số nguyên tố; giải thích va chạm modulo một ước chưa biết, Floyd và Brent, tình huống `gcd=1`, `gcd=n`, restart, độ phức tạp kỳ vọng, kiểm tra nguyên tố, Java 17 dùng BigInteger và kiểm thử đối chiếu phép chia thử.
+> **Topic:** Computer Science Algorithms → **Number-Theoretic Algorithms**.  
+> **Focus:** **Pollard's rho (`ρ`)** finds a **nontrivial divisor** using a pseudo-random sequence and greatest common divisor. Distinguish finding one divisor from complete prime factorization; explain collisions modulo an unknown factor, Floyd and Brent cycle finding, `gcd=1` vs. `gcd=n`, restarts, expected heuristic complexity, primality testing, Java 17 using `BigInteger`, and cross-checking against trial division.
 
-## 1. Bài toán cần giải
+## 1. The Problem to Solve
 
-Với số nguyên dương N>1, phân tích thừa số nguyên tố là tìm các số nguyên tố phân biệt `p1,...,pk` và số mũ nguyên dương `e1,...,ek` sao cho:
+Given a positive integer `N>1`, prime factorization finds distinct primes `p1,...,pk` and positive integer exponents `e1,...,ek` such that:
 
 `N = p1^e1 · p2^e2 · ... · pk^ek`.
 
-Ví dụ:
+Examples:
 
 `8051 = 83 · 97`.
 
@@ -19,96 +19,96 @@ Ví dụ:
 
 `600851475143 = 71 · 839 · 1471 · 6857`.
 
-Một lần **Pollard rho** thường chỉ trả về **một ước không tầm thường** d với:
+A single run of **Pollard's rho** typically returns only **one nontrivial divisor** `d` with:
 
-`1<d<N` và `N mod d=0`.
+`1<d<N` and `N mod d=0`.
 
-Điều này cho một phép tách `N=d·(N/d)`. **d chưa chắc nguyên tố**, và `N/d` cũng chưa chắc nguyên tố. Phải tiếp tục phân tích cả hai mảnh và kiểm tính nguyên tố thì mới có danh sách cuối.
+This yields a split `N=d·(N/d)`. **`d` is not necessarily prime**, and `N/d` is not necessarily prime either. You must recursively factorize both pieces and check primality to produce the complete factorization.
 
-### 1.1. Đầu vào đặc biệt
+### 1.1. Special Inputs
 
-| N | Cách hiểu/đầu ra |
+| `N` | Interpretation / output |
 |---|---|
-| N=0 | Không có phân tích hữu hạn thành thừa số nguyên tố theo định nghĩa chuẩn; không chạy rho |
-| N=1 | Không có thừa số nguyên tố, tích rỗng bằng 1 |
-| N=-1 | Chỉ có thừa số đơn vị dấu -1 |
-| N<-1 | Tách -1 rồi phân tích `|N|`, chẳng hạn `-84=-1·2²·3·7` |
-| N nguyên tố | Bản thân N là một thừa số; **không có** d với 1<d<N |
-| N là hợp số | Dùng chia thử các ước nhỏ, rho hoặc thuật toán khác |
+| `N=0` | No finite prime factorization under the standard definition; do not run rho |
+| `N=1` | No prime factors; empty product equals `1` |
+| `N=-1` | Only the unit sign factor `-1` |
+| `N<-1` | Extract `-1` then factorize `\|N\|`, e.g., `-84=-1·2²·3·7` |
+| `N` prime | `N` itself is a factor; **no `d`** exists with `1<d<N` |
+| `N` composite | Use small-prime trial division, rho, or another factoring algorithm |
 
-Pollard rho không dùng để chứng minh N nguyên tố bằng cách “thử mãi không tìm ra ước”. Khi hết ngân sách thử, kết quả phải là **không kết luận** (*inconclusive*), không phải “prime”.
+Pollard's rho is not used to prove `N` is prime by "running long without finding a divisor." When the trial budget runs out, the verdict must be **inconclusive**, never "prime."
 
-### 1.2. So với chia thử
+### 1.2. Comparison with Trial Division
 
-**Chia thử** (*trial division*) kiểm tra chia hết bởi 2,3,5,... tới √N, trong tình huống xấu cần cỡ O(√N) phép thử.
+**Trial division** tests divisibility by `2,3,5,...` up to `√N`, taking roughly `O(√N)` checks in the worst case.
 
-Pollard rho hy vọng tìm được một thừa số nguyên tố p của N sau cỡ **O(√p)** bước theo trực giác xác suất, ngay cả khi chưa biết p. Với N=pq và p≈q≈√N, điều đó tương ứng cỡ **O(N^(1/4))** bước. Đây là lý do nó hữu ích trên các số hợp số có thừa số tương đối nhỏ, nhưng **không** phải lời giải đa thức theo số bit N cho mọi trường hợp.
+Pollard's rho expects to locate a prime factor `p` of `N` in roughly **`O(√p)`** steps under a probabilistic heuristic, even without knowing `p` beforehand. When `N=pq` with `p≈q≈√N`, that corresponds to roughly **`O(N^(1/4))`** steps. This makes it useful for composites with moderately small factors, though it is **not** a polynomial-time algorithm in the bit length of `N`.
 
-## 2. Dãy modulo N và va chạm modulo p
+## 2. Sequences Modulo `N` and Collisions Modulo `p`
 
-Giả sử N có thừa số nguyên tố p **chưa biết**. Chọn hàm chuyển:
+Suppose `N` has an **unknown** prime factor `p`. Choose a transition function:
 
 `f(x)=(x²+c) mod N`
 
-với một tham số c, và tạo dãy:
+with parameter `c`, and generate the sequence:
 
 `x0 = 2`,  
 `x1 = f(x0)`,  
 `x2 = f(x1)`,  
 `x3 = f(x2)`, ...
 
-Vì p chia N, nếu hai phần tử `xi` và `xj` **bằng nhau modulo p** thì:
+Since `p` divides `N`, if two terms `xi` and `xj` become **congruent modulo `p`**, then:
 
 `xi≡xj (mod p)` ⇒ `p | (xi−xj)`.
 
-Khi đó:
+Then:
 
 `d=gcd(|xi−xj|,N)`
 
-có thể chứa p và tiết lộ một ước của N. Ta **không cần biết p** để tính d: tất cả xi được tính mod N và gcd cũng chỉ dùng N.
+can capture `p` and reveal a divisor of `N`. We **do not need to know `p`** to compute `d`: all `xi` are computed modulo `N`, and `gcd` uses only `N`.
 
-### 2.1. Ba khả năng của gcd
+### 2.1. Three Possible Outcomes of `gcd`
 
-| `d = gcd(|xi−xj|,N)` | Điều đã biết | Hành động |
+| `d = gcd(\|xi−xj\|,N)` | What we know | Action |
 |---|---|---|
-| d=1 | Chưa có ước chung hữu ích | Tiếp tục đi dãy |
-| `1<d<N` | Tìm được ước số thật sự | Trả d và N/d, rồi phân tích tiếp |
-| d=N | Hiệu chia hết N; va chạm không giúp tách N | Thử seed/c khác; Brent có thể cứu batch |
+| `d=1` | No useful common factor found yet | Keep advancing the sequence |
+| `1<d<N` | Found a genuine nontrivial divisor | Split into `d` and `N/d`, then continue factoring |
+| `d=N` | Difference is divisible by `N`; collision failed to split `N` | Try another seed/`c`; Brent can try batch recovery |
 
-Đặc biệt, **d=N không phải lời giải**, dù N rõ ràng chia hết cho chính nó. Một hàm phân tích nhận d=N rồi đệ quy trên d sẽ không giảm input và có thể lặp vô hạn.
+Specifically, **`d=N` is not a solution**, even though `N` divides itself. A factoring routine that accepts `d=N` and recurses on `d` fails to shrink the input and loops forever.
 
-`d=1` cũng **không** có nghĩa N nguyên tố. Nó chỉ cho biết cặp đang xét chưa phát hiện va chạm modulo một thừa số không tầm thường.
+`d=1` also **does not** mean `N` is prime. It merely means the current pair has not collided modulo a proper factor yet.
 
-### 2.2. Vì sao gọi là “rho”?
+### 2.2. Why Is It Called "Rho"?
 
-Một dãy sinh bởi một hàm từ tập hữu hạn vào chính nó sẽ đi qua một **đuôi** rồi vào một **chu trình lặp lại**. Đồ thị đường đi có hình gần giống chữ Hy Lạp **ρ**: một đoạn đuôi gắn với một vòng.
+A sequence generated by a function from a finite set to itself travels along a **tail** before entering a **repeating cycle**. The path graph resembles the Greek letter **`ρ`**: a tail attached to a loop.
 
-Việc tìm điểm va chạm của dãy modulo những ước số ẩn chính là nguồn gốc tên **Pollard rho**. Nó không liên quan trực tiếp tới ký hiệu φ của hàm Euler.
+Detecting a collision of this sequence modulo hidden divisors is the origin of the name **Pollard's rho**. It is unrelated to Euler's totient symbol `φ`.
 
-### 2.3. Nghịch lý ngày sinh
+### 2.3. Birthday Paradox Intuition
 
-Nếu các trạng thái mod p gần giống lấy mẫu ngẫu nhiên trong p residue, va chạm đầu tiên thường xuất hiện sau cỡ √p mẫu theo **birthday paradox**.
+If states modulo `p` behave roughly like uniform random samples among `p` residues, the first collision typically appears after roughly `√p` samples by the **birthday paradox**.
 
-Điều mong muốn là va chạm đã xảy ra modulo p **nhưng chưa xảy ra đồng thời theo mọi thừa số khác**, để gcd nằm giữa 1 và N.
+What we want is a collision modulo `p` **before colliding simultaneously modulo all other factors**, placing `gcd` strictly between `1` and `N`.
 
-Đây là một mô hình **kỳ vọng** về hành vi của hàm f; không chứng minh mỗi lần chạy đều thành công sau đúng √p bước. Một đa thức, seed hoặc input không thuận lợi có thể khiến attempt thất bại.
+This is an **expected** heuristic model of `f`, not a worst-case guarantee that every run succeeds in `√p` steps. An unlucky polynomial, seed, or input can cause an attempt to fail.
 
-### 2.4. Tại sao không phải thử các ước tới √N?
+### 2.4. Why Isn't This Testing Divisors up to `√N`?
 
-Pollard rho **không duyệt các ứng viên ước** 2,3,... cho tới √N. Nó tạo các residue mod N rồi thử gcd của các **hiệu dãy** với N. Gcd là cách trích xuất một ước chưa biết từ một va chạm modulo p.
+Pollard's rho **never iterates candidate divisors** `2,3,...` up to `√N`. It generates residues modulo `N` and computes the `gcd` of **sequence differences** with `N`. `gcd` extracts an unknown divisor from a collision modulo `p`.
 
-## 3. Floyd: hai con trỏ rùa và thỏ
+## 3. Floyd's Cycle Finding: Tortoise and Hare
 
-Phát hiện chu trình **Floyd** duy trì hai giá trị:
+**Floyd's cycle detection** maintains two pointers:
 
-- `x` (*rùa*): đi **một** bước `x=f(x)`.
-- `y` (*thỏ*): đi **hai** bước `y=f(f(y))`.
+- `x` (*tortoise*): takes **one** step `x=f(x)`.
+- `y` (*hare*): takes **two** steps `y=f(f(y))`.
 
-Khởi tạo x=y=x0. Sau mỗi vòng tính:
+Initialize `x=y=x0`. After each step compute:
 
 `d=gcd(|x−y|,N)`.
 
-Nếu `1<d<N`, tìm được một ước. Nếu d=N hoặc hết giới hạn vòng, coi attempt thất bại và đổi tham số/seed.
+If `1<d<N`, a factor is found. If `d=N` or the step budget expires, treat the attempt as failed and restart with new parameters/seed.
 
 ### 3.1. Pseudocode
 
@@ -130,44 +130,44 @@ rhoFloydAttempt(N, x0, c, iterationLimit):
     return INCONCLUSIVE
 ```
 
-Không được bỏ modulo N ở từng phép tính: nếu để x²+c tăng mãi, đó không còn là quỹ đạo trên tập residue hữu hạn.
+Never omit modulo `N` at each step: letting `x²+c` grow unbounded breaks the finite-residue trajectory.
 
-### 3.2. Tính tay với N=8051
+### 3.2. Hand Trace for `N=8051`
 
-Chọn `x0=2`, `c=1`, `f(x)=(x²+1) mod8051`.
+Pick `x0=2`, `c=1`, `f(x)=(x²+1) mod 8051`.
 
-| Vòng | x (1 bước) | y (2 bước) | `|x-y|` | gcd với 8051 |
+| Iter | `x` (1 step) | `y` (2 steps) | `|x-y|` | `gcd` with `8051` |
 |---:|---:|---:|---:|---:|
-| 0 | 2 | 2 | 0 | Chưa tính |
+| 0 | 2 | 2 | 0 | Not computed |
 | 1 | 5 | 26 | 21 | 1 |
 | 2 | 26 | 7474 | 7448 | 1 |
 | 3 | 677 | 871 | 194 | **97** |
 
-Ở vòng3:
+At iteration `3`:
 
 `|677−871|=194=2·97`.
 
 `gcd(194,8051)=97`.
 
-Vì `8051/97=83`, ta tìm được:
+Since `8051/97=83`, we obtain:
 
 `8051=97·83`.
 
-Hai số 83 và 97 đều nguyên tố, nên trường hợp này đã phân tích hoàn toàn.
+Both `83` and `97` are prime, so this input is completely factored.
 
-### 3.3. Không đòi d là ước nhỏ nhất
+### 3.3. Do Not Expect `d` to Be the Smallest Factor
 
-Trong ví dụ, Floyd với c1 tìm **97** trước, dù 83 nhỏ hơn. Kết quả vẫn đúng: d là một ước không tầm thường.
+In this example, Floyd with `c=1` found **`97`** first even though `83` is smaller. That is completely valid: `d` can be any nontrivial divisor.
 
-Khi so sánh hai thuật toán hoặc hai lần chạy với seed khác, không ép chúng trả **cùng một d**. Chỉ kiểm d thật sự chia N, rồi so **bản đồ thừa số nguyên tố cuối cùng**.
+When comparing two algorithms or two runs with different seeds, never require them to return **the same first `d`**. Verify `d` actually divides `N`, then compare **the final prime-factor map**.
 
-### 3.4. Vì sao d=N có thể xảy ra?
+### 3.4. Why Can `d=N` Happen?
 
-Khi `x==y` mod N, hiệu bằng0 và `gcd(0,N)=N`. Dãy trong không gian hữu hạn cuối cùng có thể lặp lại, nên trường hợp này phải được dự liệu. Nếu nó xảy ra trước khi tách được N, **restart** với c hoặc x0 khác.
+When `x==y` mod `N`, the difference is `0` and `gcd(0,N)=N`. Because a sequence in a finite set must eventually cycle, this case must be expected. If it occurs before splitting `N`, **restart** with another `c` or `x0`.
 
-## 4. Từ một ước tới phân tích nguyên tố đầy đủ
+## 4. From One Divisor to Complete Prime Factorization
 
-Thuật toán phân tích tổng quát:
+General factorization routine:
 
 ```text
 factorPositive(N):
@@ -186,31 +186,31 @@ factorPositive(N):
     factorPositive(N/d)
 ```
 
-Điều kiện d hợp lệ **phải được kiểm trước khi đưa vào lời gọi tiếp**. Một gcd trả d=N rồi lặp `factorPositive(N)` không bao giờ tạo tiến triển.
+Valid bounds on `d` **must be checked before recursing**. A `gcd` returning `d=N` and recursing on `factorPositive(N)` makes zero progress and loops forever.
 
-### 4.1. Ước d cũng có thể là hợp số
+### 4.1. Returned Divisor `d` Can Still Be Composite
 
-Với:
+For:
 
 `41041 = 7·11·13·41`,
 
-một lần Brent theo c1, batch32 có thể trả d=1001:
+one Brent run with `c=1, batch=32` might return `d=1001`:
 
 `41041 = 41·1001`.
 
-Nhưng:
+Yet:
 
 `1001 = 7·11·13`
 
-**không nguyên tố**. Vì vậy phải phân tích tiếp cả hai mảnh cho tới khi tất cả các mảnh cuối đều nguyên tố.
+**is composite**. Thus both branches must continue factoring until every leaf is prime.
 
-### 4.2. Dùng stack thay đệ quy
+### 4.2. Using a Stack Instead of Recursion
 
-Có thể dùng `Deque<BigInteger>`:
+Use a `Deque<BigInteger>`:
 
 ```text
 pending = [N]
-while pending không rỗng:
+while pending not empty:
     m = pop(pending)
     if m == 1: continue
 
@@ -223,67 +223,67 @@ while pending không rỗng:
         push(m/d)
 ```
 
-Với số nguyên tố lặp lại, tăng **số mũ** thay vì chỉ ghi nhận đã thấy số nguyên tố ấy. Ví dụ `360=2³·3²·5`, phải in số mũ 3 của 2 và 2 của 3.
+For repeated prime factors, increment the **exponent** instead of only recording presence. For example, `360=2³·3²·5` must record exponent `3` for `2` and `2` for `3`.
 
-### 4.3. Kiểm tích mảnh
+### 4.3. Product Verification of Pieces
 
-Sau khi kết thúc:
+Upon completion:
 
 `product = ∏ p^exponent`.
 
-Phải kiểm `product == |N|`. Với N âm, nhân thêm -1.
+Verify `product == |N|` (multiply by `-1` if `N` is negative).
 
-Tuy nhiên **kiểm tích chưa đủ** chứng minh từng p là nguyên tố. Ví dụ 21·25=525 là phép tách đúng nhưng 21 và25 đều hợp số.
+However, **product equality alone does not prove every `p` is prime**. For instance, `21·25=525` has the right product yet `21` and `25` are composite.
 
-### 4.4. Prime powers
+### 4.4. Prime Powers
 
-Số `100140049 = 10007²` có hai thừa số nguyên tố **trùng nhau**. Sau khi tách được d=10007, nhánh còn lại cũng bằng10007. Khi cộng map prime→exponent, kết quả phải là `10007^2`, không phải chỉ một bản ghi `10007`.
+`100140049 = 10007²` has two **identical** prime factors. After splitting `d=10007`, the other branch is also `10007`. Merging into a `prime→exponent` map must produce `10007^2`, not just one `10007`.
 
-## 5. Kiểm tra nguyên tố là bước khác với Pollard rho
+## 5. Primality Testing Is Separate from Pollard's Rho
 
-Pollard rho là một công cụ **tìm ước**, không phải một kiểm tra nguyên tố hoàn chỉnh. Nếu N nguyên tố thì không tồn tại `1<d<N` chia hết N; chạy Pollard quá lâu **không** trở thành chứng minh nguyên tố.
+Pollard's rho is a **divisor-finding** tool, not a full primality test. When `N` is prime, no `1<d<N` divides `N`; running Pollard for a long time **does not** prove `N` is prime.
 
-Trong Java 17 ta có:
+In Java 17 we have:
 
 `BigInteger.isProbablePrime(certainty)`.
 
-Các chương trình dưới dùng `isProbablePrime(80)`.
+The programs below use `isProbablePrime(80)`.
 
-- Khi trả `false`, n là hợp số.
-- Khi trả `true`, n **có xác suất rất cao là nguyên tố**, chứ không là chứng nhận tuyệt đối cho mọi BigInteger.
+- When it returns `false`, `n` is composite.
+- When it returns `true`, `n` is **prime with very high probability**, though not an absolute mathematical proof for arbitrary `BigInteger`s.
 
-Vì vậy thành phẩm phân tích bằng cách này là phân tích thành các **probable primes** với mức kiểm tra đã chọn. Nếu đề bài đòi chứng minh nguyên tố xác định, cần dùng một kiểm tra/chứng chỉ có bảo đảm phù hợp với miền input.
+Thus the output of this pipeline is a factorization into **probable primes** at the chosen confidence level. If deterministic primality certificates are required, plug in a primality test/certificate guaranteed for the input domain.
 
-### 5.1. Vì sao không dùng kiểm Fermat một cơ số?
+### 5.1. Why Not Use a Single-Base Fermat Test?
 
-Có những **số giả nguyên tố** và số Carmichael, chẳng hạn 561, 41041, có thể vượt qua những kiểm tra kiểu Fermat đơn giản trong điều kiện nhất định. Không được kết luận “prime” chỉ vì `a^(n−1)≡1 mod n` với một cơ số tùy ý.
+**Pseudoprimes** and Carmichael numbers such as `561` and `41041` can fool simple Fermat checks under certain conditions. Never conclude "prime" merely because `a^(n−1)≡1 mod n` for an arbitrary base.
 
-Miller–Rabin thường được dùng để sàng hợp số hiệu quả; nếu dùng bản xác suất, phải hiểu rõ mức chắc chắn. Không lấy vài cơ số bất kỳ rồi tuyên bố đã chứng minh mọi số nguyên rất lớn.
+Miller–Rabin is widely used to screen composites effectively; if using a probabilistic version, understand its error guarantee. Never test a few arbitrary bases and claim you proved primality for giant integers.
 
-### 5.2. Nguyên tắc báo kết quả
+### 5.2. Output Reporting Principle
 
-Hệ thống nên phân biệt:
+A system should distinguish:
 
-- **COMPOSITE_WITH_FACTOR(d):** có ước d đã xác minh.
-- **PROBABLE_PRIME:** primality test trả true theo mức certainty.
-- **INCONCLUSIVE:** hết budget rho chưa tìm được ước, không có bằng chứng prime.
+- **`COMPOSITE_WITH_FACTOR(d)`:** verified divisor `d` found.
+- **`PROBABLE_PRIME`:** primality test returned `true` at the configured certainty.
+- **`INCONCLUSIVE`:** rho budget exhausted without finding a factor, and no proof of primality.
 
-Không biến **INCONCLUSIVE** thành **PROBABLE_PRIME** chỉ vì một attempt thất bại.
+Never turn **`INCONCLUSIVE`** into **`PROBABLE_PRIME`** simply because an attempt failed.
 
-## 6. Java 17 — phân tích thừa số đầy đủ bằng Floyd
+## 6. Java 17 — Full Factorization with Floyd
 
-Chương trình này là một file chạy độc lập. Nó dùng:
+This program is a single standalone runnable file. It uses:
 
-- BigInteger để tránh overflow `x*x+c`.
-- Floyd với `x=f(x)` và `y=f(f(y))`.
-- Restart với `c=1..96` sau khi d=N hoặc hết 250000 vòng.
-- Stack phân tích mọi mảnh, TreeMap giữ prime factors và số mũ.
-- Kiểm sản phẩm và prime factors qua `isProbablePrime(80)`.
-- Xử lý riêng số0, ±1, số âm.
+- `BigInteger` to avoid `x*x+c` overflow.
+- Floyd's `x=f(x)` and `y=f(f(y))`.
+- Restarts with `c=1..96` after `d=N` or `250,000` steps.
+- A stack to factor all pieces, and a `TreeMap` storing prime factors and exponents.
+- Verification of the product and prime factors via `isProbablePrime(80)`.
+- Explicit handling of `0`, `±1`, and negatives.
 
-Dãy c cố định chỉ nhằm **tái lập kết quả demo**. Khi cần xử lý dữ liệu đối kháng, nên chọn nhiều tham số ngẫu nhiên và đặt ngân sách tài nguyên rõ ràng.
+The fixed `c` sequence is solely for **reproducible demo output**. In adversarial environments, randomize parameters and enforce strict resource budgets.
 
-Lưu thành **PollardRhoFloydFactorizationDemo.java**:
+Save as **`PollardRhoFloydFactorizationDemo.java`**:
 
 ```java
 import java.math.BigInteger;
@@ -324,7 +324,7 @@ public class PollardRhoFloydFactorizationDemo {
             if (d.compareTo(ONE) > 0 && d.compareTo(n) < 0) {
                 return d;
             }
-            // Nếu gcd=n hoặc hết budget, thử c mới.
+            // If gcd=n or budget exhausted, try next c.
         }
         throw new IllegalStateException(
                 "Pollard rho inconclusive after all attempts: " + n);
@@ -417,7 +417,7 @@ public class PollardRhoFloydFactorizationDemo {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```bash
 javac -encoding UTF-8 PollardRhoFloydFactorizationDemo.java
@@ -439,53 +439,53 @@ factor(-1) = -1
 factor(0) = undefined
 ```
 
-### 6.1. Vì sao BigInteger cần thiết?
+### 6.1. Why Is `BigInteger` Necessary?
 
-Với long, biểu thức `x*x+c` có thể **tràn số trước khi lấy `% N`**, ngay cả khi x<N và N còn trong miền long. Sau tràn, residue không đúng và toàn dãy Pollard mất ý nghĩa.
+With `long`, `x*x+c` can **overflow before `% N`**, even when `x<N` and `N` fits in `long`. After overflow, the residue is wrong and the entire Pollard trajectory loses meaning.
 
-`BigInteger.multiply().add().mod(n)` dùng số học nguyên chính xác. Đổi lại, thời gian và bộ nhớ của phép nhân/chia BigInteger phụ thuộc số bit.
+`BigInteger.multiply().add().mod(n)` performs exact integer arithmetic. In return, `BigInteger` multiplication/division time and memory depend on bit length.
 
-### 6.2. Vì sao không đưa 0 vào stack?
+### 6.2. Why Not Push `0` onto the Stack?
 
-0 có vô số ước và không có phân tích hữu hạn chuẩn. Đưa 0 vào chương trình rho sẽ làm phép modulo hoặc điều kiện chia không hợp lệ. Hàm `show("0")` trả `"undefined"` trước khi gọi factorAbsolute.
+`0` has infinitely many divisors and no standard finite factorization. Passing `0` into rho breaks modulo and division checks. `show("0")` prints `"undefined"` before calling `factorAbsolute`.
 
-### 6.3. Vì sao chương trình in theo thứ tự tăng?
+### 6.3. Why Does the Program Print in Ascending Order?
 
-`TreeMap<BigInteger,Integer>` sắp các prime factors. Pollard có thể tìm được 97 rồi83, nhưng kết quả cuối sắp thành `83 * 97`. Khi so kết quả, hãy so **multiset các thừa số** chứ không so thứ tự tìm.
+`TreeMap<BigInteger,Integer>` sorts prime factors. Pollard might discover `97` before `83`, yet the final output is sorted `83 * 97`. When comparing factorizations, compare **the multiset of factors**, not discovery order.
 
-### 6.4. Vì sao n=1 không được cho là prime?
+### 6.4. Why Isn't `n=1` Treated as Prime?
 
-1 **không phải nguyên tố**. Khi `factorAbsolute(1)` trả map rỗng, `factorsToString` in `"1"` theo quy ước tích rỗng. Tương tự -1 chỉ biểu thị dấu.
+`1` **is not prime**. When `factorAbsolute(1)` returns an empty map, `factorsToString` prints `"1"` by the empty-product convention. Similarly `-1` carries only the sign unit.
 
-### 6.5. Chặn sự cố khi rho không tìm thấy ước
+### 6.5. Handling Failure When Rho Finds No Factor
 
-Sau 96 c thử, hàm ném `IllegalStateException` với thông điệp **inconclusive**. Nó không lặng lẽ đẩy lại chính n vào stack hoặc gắn nhãn prime. Trong ứng dụng thực tế, có thể trả một kiểu kết quả `FactorFound/ProbablePrime/Inconclusive` thay ngoại lệ nếu muốn API rõ ràng.
+After `96` values of `c`, the function throws `IllegalStateException` with **inconclusive**. It never silently pushes `n` back onto the stack or labels it prime. In production APIs, returning a tagged union (`FactorFound/ProbablePrime/Inconclusive`) instead of throwing can make control flow clearer.
 
-## 7. Brent: tính gcd theo lô và cứu va chạm
+## 7. Brent's Variant: Batched `gcd` and Collision Recovery
 
-Trong Floyd, ta thường tính gcd **mỗi vòng**. Với số lớn, gcd nhiều lần có thể đắt.
+In Floyd's variant, `gcd` is called **every iteration**. For huge numbers, frequent `gcd` calls can be expensive.
 
-**Brent's cycle finding** tăng khoảng tìm theo các khối dài:
+**Brent's cycle finding** expands search blocks exponentially:
 
 `r=1,2,4,8,...`
 
-Giữ một mốc x, cho y tiến theo dãy rồi tích lũy hiệu trong mỗi batch m phần tử:
+Hold an anchor `x`, advance `y` along the sequence, and accumulate differences in batches of `m` elements:
 
 `q = ∏ |x−y_j| (mod N)`.
 
-Thay vì gọi gcd riêng cho mỗi hiệu, gọi:
+Instead of calling `gcd` per difference, call:
 
 `g = gcd(q,N)`.
 
-Nếu một hiệu chia hết một ước p của N, tích q cũng chia hết p, vì vậy phép gcd theo batch vẫn có cơ hội phát hiện ước.
+If any single difference shares a factor `p` with `N`, the product `q` also shares `p`, so batch `gcd` still detects the divisor.
 
-### 7.1. Vì sao batch gcd có thể bằng N?
+### 7.1. Why Can Batch `gcd` Equal `N`?
 
-Nếu các hiệu trong một batch chia hết những ước nguyên tố khác nhau của N, tích của chúng có thể chia hết **tất cả** các ước chính cần thiết. Khi đó:
+If different terms in a batch capture distinct prime factors of `N`, their product can become divisible by **all** prime factors of `N`. Then:
 
 `gcd(q,N)=N`.
 
-Điều này không có nghĩa mọi hiệu đơn đều vô ích. Brent có thể quay về `ys` (state tại đầu batch cuối) rồi **gcd từng hiệu**:
+That does not mean every individual difference was useless. Brent can backtrack to `ys` (the state right before the last batch) and **take `gcd` one difference at a time**:
 
 ```text
 while g == 1:
@@ -493,39 +493,39 @@ while g == 1:
     g = gcd(abs(x-ys),N)
 ```
 
-Nếu tìm `1<g<N`, thành công. Nếu vẫn g=N hoặc hết budget, **restart**.
+If `1<g<N` is found, succeed. If still `g=N` or the step budget runs out, **restart**.
 
-### 7.2. Vì sao cần modulo N trong tích q?
+### 7.2. Why Take Modulo `N` Inside Product `q`?
 
-Nếu không lấy modulo, tích của hàng chục/hàng trăm hiệu sẽ rất lớn. Vì gcd của q với N chỉ phụ thuộc q modulo N:
+Without modulo reduction, a product of dozens or hundreds of differences grows huge. Because `gcd` of `q` with `N` depends only on `q` modulo `N`:
 
 `gcd(product,N)=gcd(product mod N,N)`,
 
-có thể cập nhật:
+we can update:
 
 `q=(q*abs(x-y)) mod N`.
 
-Kết quả gcd không đổi, trong khi kích thước q vẫn được giữ ở dưới N.
+The `gcd` stays identical while `q` remains bounded below `N`.
 
-### 7.3. Floyd so với Brent
+### 7.3. Floyd vs. Brent
 
-| Vấn đề | Floyd | Brent |
+| Aspect | Floyd | Brent |
 |---|---|---|
-| Cách phát hiện | Rùa1 bước, thỏ2 bước | Khối r tăng gấp đôi |
-| Gcd | Mỗi vòng thường một lần | Theo batch |
-| Khi gcd=N | Restart | Thử khôi phục từng hiệu rồi restart |
-| Bộ nhớ lõi | O(1) trạng thái BigInteger | O(1) trạng thái BigInteger |
-| Độ khó code | Thấp | Trung bình, nhiều bất biến |
-| Kết quả | Một ước không tầm thường | Một ước không tầm thường |
-| Brent có luôn nhanh hơn? | Không áp dụng | **Không**; cần benchmark |
+| Cycle detection | Tortoise 1 step, hare 2 steps | Block length `r` doubles |
+| `gcd` | Typically once per iteration | Batched |
+| On `gcd=N` | Restart | Backtrack per-step recovery, then restart |
+| Core space | `O(1)` `BigInteger` states | `O(1)` `BigInteger` states |
+| Code complexity | Low | Moderate, more invariants |
+| Output | One nontrivial divisor | One nontrivial divisor |
+| Is Brent always faster? | N/A | **No**; must benchmark |
 
-Batch size 16,32,64 là lựa chọn thực nghiệm, không có một giá trị tối ưu cho mọi N.
+Batch sizes `16,32,64` are empirical choices; no single batch size is optimal for every `N`.
 
-## 8. Java 17 — tìm một ước bằng Brent
+## 8. Java 17 — Finding One Divisor with Brent
 
-Chương trình dưới **không phân tích hoàn toàn**, mà cố ý in **một phép tách**. Vì thế kết quả của `41041` cho thấy một mảnh **1001** còn hợp số.
+The program below **does not fully factorize**, intentionally printing **a single split**. Thus `41041` outputs a piece **`1001`** that is still composite.
 
-Lưu thành **PollardRhoBrentDemo.java**:
+Save as **`PollardRhoBrentDemo.java`**:
 
 ```java
 import java.math.BigInteger;
@@ -631,7 +631,7 @@ public class PollardRhoBrentDemo {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```bash
 javac -encoding UTF-8 PollardRhoBrentDemo.java
@@ -650,99 +650,99 @@ Brent(41041) = 41 * 1001
 Brent(101) = probable prime (skip)
 ```
 
-### 8.1. Đừng gọi 1001 là “thừa số nguyên tố”
+### 8.1. Do Not Call `1001` a "Prime Factor"
 
-`1001=7·11·13`. Brent trả 1001 là **đúng** khi bài chỉ cần một ước không tầm thường; để hoàn tất phân tích, còn phải xử lý mảnh này.
+`1001=7·11·13`. Returning `1001` is **valid** when asked for a single nontrivial divisor; to finish prime factorization, that piece must be factored further.
 
-### 8.2. Mục đích của x, y, ys, r
+### 8.2. Roles of `x, y, ys, r`
 
-- x: mốc ở đầu đoạn đang so sánh.
-- y: vị trí quét trong dãy.
-- ys: vị trí trước batch gây `g=N`, dùng khi phục hồi.
-- r: độ dài khối tăng gấp đôi.
-- q: tích các hiệu trong batch modulo N.
-- g: gcd của q với N.
-- steps: ngân sách đã dùng, tránh một attempt chạy vô hạn.
+- `x`: anchor at the start of the compared window.
+- `y`: current scanning position along the sequence.
+- `ys`: position right before the batch that triggered `g=N`, used for recovery.
+- `r`: doubling block length.
+- `q`: product of differences in the batch modulo `N`.
+- `g`: `gcd` of `q` and `N`.
+- `steps`: step budget consumed, preventing an attempt from running forever.
 
-Nếu dùng lại y/ys/q từ lần thử c trước mà không khởi tạo lại đúng, sẽ làm hỏng ý nghĩa của attempt mới.
+Reusing `y/ys/q` from a prior `c` attempt without resetting properly corrupts the new attempt.
 
-### 8.3. Prime input
+### 8.3. Prime Input
 
-Nếu n=101, không tồn tại ước không tầm thường. Hàm show kiểm probable-prime trước và in `"probable prime (skip)"`, thay vì cố chạy rho cho tới hết mọi lượt.
+For `n=101`, no nontrivial divisor exists. `show` checks `isProbablePrime` first and prints `"probable prime (skip)"` instead of burning through all rho attempts.
 
-### 8.4. Thuật toán Brent là tối ưu tuyệt đối?
+### 8.4. Is Brent Always Optimal?
 
-Không. Brent thường giảm số phép gcd nhờ batch, nhưng tổng modular multiplication, số restart và trường hợp phục hồi g=N ảnh hưởng hiệu năng. Chọn biến thể theo benchmark trên kích thước input thực tế.
+No. Brent typically cuts down `gcd` calls via batching, yet total modular multiplications, restarts, and `g=N` recovery overhead all affect speed. Pick the variant by benchmarking on representative input sizes.
 
-## 9. Restart, giới hạn tài nguyên và lựa chọn tham số
+## 9. Restarts, Resource Limits, and Parameter Selection
 
-Pollard rho là **thuật toán tìm kiếm ngẫu nhiên/giả ngẫu nhiên**, nên cần chính sách thất bại minh bạch.
+Pollard's rho is a **randomized/pseudo-random search algorithm**, so it needs an explicit failure policy.
 
-### 9.1. Khi nào restart?
+### 9.1. When to Restart?
 
-- `d=N`: cặp con trỏ đã va chạm modulo N nhưng không tách được.
-- `d=1` mãi tới giới hạn iteration/budget.
-- Brent `g=N` và bước cứu không tìm được ước.
-- Thời gian hoặc số phép toán vượt ngưỡng cho phép.
+- `d=N`: pointers collided modulo `N` without splitting it.
+- `d=1` until the iteration/budget limit expires.
+- Brent hits `g=N` and recovery fails to isolate a divisor.
+- Elapsed time or operation budget exceeds limits.
 
-Mỗi lần thử cần **reset** x,y,g,steps và tham số tích lũy thích hợp.
+Every attempt must **reset** `x,y,g,steps` and any accumulator variables.
 
-### 9.2. Chọn polynomial
+### 9.2. Choosing the Polynomial
 
-`f(x)=(x²+c) mod N` là lựa chọn phổ biến. Thử c=1,2,... là cách dễ tái lập khi học. Trong môi trường thực, dùng RNG chọn x0 và c mới để tránh các input được cố tình thiết kế nhằm gây thất bại cho một lịch thử cố định.
+`f(x)=(x²+c) mod N` is the standard choice. Trying `c=1,2,...` gives deterministic reproducibility for learning. In production, use an RNG to pick fresh `x0` and `c` so adversaries cannot craft inputs to defeat a fixed schedule.
 
-RNG không làm việc tìm ước trở thành một phép thử mật mã an toàn tự thân. Chức năng của nó là tạo các dãy tìm kiếm đa dạng. Với input đối kháng, cân nhắc seed ngẫu nhiên mạnh, giới hạn tài nguyên và luân chuyển thuật toán.
+An RNG does not make factoring cryptographically safe by itself; its role is simply diversifying search trajectories. For adversarial inputs, combine strong random seeds, resource limits, and algorithm fallbacks.
 
-### 9.3. Không lập luận sai từ một attempt
+### 9.3. Do Not Misinterpret Failed Attempts
 
-Nếu 100 lần thử đều không tìm được d, kết luận hợp lệ là **chưa tìm được ước trong ngân sách**, không phải N nguyên tố. Dùng primality test riêng và/hoặc thuật toán khác.
+If 100 attempts fail to find `d`, the valid conclusion is **no divisor found within budget**, not that `N` is prime. Use a dedicated primality test and/or another factoring algorithm.
 
-### 9.4. Thời gian, memory, input size
+### 9.4. Time, Memory, and Input Size
 
-Một dịch vụ cho phép phân tích số nguyên tùy ý do người dùng nhập có nguy cơ bị lạm dụng CPU. Nên đặt giới hạn bit-length, tổng số lần nhân modulo, số restart, thời gian và bộ nhớ; khi vượt giới hạn, trả trạng thái không kết luận thay vì chờ vô hạn hoặc bịa kết quả.
+A service factoring arbitrary user-supplied integers risks CPU exhaustion. Enforce limits on bit length, total modular multiplications, restarts, wall time, and memory; return `inconclusive` when exceeded instead of hanging or guessing.
 
-## 10. Độ phức tạp: số vòng và chi phí bit
+## 10. Complexity: Iteration Count vs. Bit Cost
 
-### 10.1. Heuristic O(√p)
+### 10.1. `O(√p)` Heuristic
 
-Cho p là một thừa số nguyên tố nhỏ của N. Nếu dãy modulo p hành xử gần giống ánh xạ ngẫu nhiên, thời gian tới va chạm hữu ích **kỳ vọng** khoảng O(√p) bước.
+Let `p` be a small prime factor of `N`. Assuming the sequence modulo `p` behaves roughly like a random mapping, the expected steps to a useful collision is **`O(√p)`**.
 
-Đây không phải bảo đảm worst-case. Một số hàm và seed có thể va chạm không hữu ích hoặc thất bại trước budget.
+This is not a worst-case guarantee. Certain polynomials and seeds can enter useless collisions or exhaust the budget.
 
-### 10.2. Trường hợp N=pq với p≈q
+### 10.2. Case `N=pq` with `p≈q`
 
-Nếu p≈q≈√N, thì:
+If `p≈q≈√N`, then:
 
 `√p≈N^(1/4)`.
 
-Đó là cải thiện đáng kể so với chia thử √N theo **số bước**, nhưng vẫn là **hàm mũ theo số bit**: với N≈2^k, N^(1/4)≈2^(k/4).
+This is a major improvement over `√N` trial division in **step count**, yet remains **exponential in bit length**: for `N≈2^k`, `N^(1/4)≈2^(k/4)`.
 
-Không được quảng bá Pollard rho là công cụ hiệu quả để phân tích mọi modulus mật mã hiện đại có kích thước đủ lớn.
+Never claim Pollard's rho can efficiently factor modern cryptographic moduli of sufficient bit length.
 
-### 10.3. Chi phí mỗi bước không hằng theo bit
+### 10.3. Step Cost Is Not Bit-Constant
 
-BigInteger.multiply và BigInteger.mod làm việc trên số nhiều bit; gcd cũng có chi phí số học. Vì vậy O(√p) **số lần bước** không tự đồng nghĩa với O(√p) **bit operations**.
+`BigInteger.multiply` and `BigInteger.mod` operate on multi-bit integers; `gcd` also carries arithmetic cost. Thus `O(√p)` **steps** does not equate to `O(√p)` **bit operations**.
 
-### 10.4. Bộ nhớ
+### 10.4. Space
 
-Lõi Floyd và Brent giữ số lượng hằng các **trạng thái BigInteger** x,y,ys,q,...: O(1) số lượng biến số lớn, mỗi số chứa O(log N) bit.
+The Floyd and Brent cores keep a constant number of **`BigInteger` state variables** `x,y,ys,q,...`: `O(1)` big-integer variables, each holding `O(log N)` bits.
 
-Để phân tích hoàn chỉnh, cần thêm stack chứa các mảnh chưa xử lý và map số mũ. Nếu lưu mọi xi trong một Set để phát hiện cycle, bộ nhớ có thể phình rất lớn; Floyd/Brent không cần làm vậy.
+Full factorization also requires a stack of pending pieces and the exponent map. Storing every visited `xi` in a `Set` to detect cycles would consume huge memory; Floyd/Brent avoid that completely.
 
-### 10.5. Khi nào nên chọn thuật toán khác?
+### 10.5. When to Choose Another Algorithm?
 
-| Phương pháp | Phù hợp | Hạn chế |
+| Method | Best suited for | Limitations |
 |---|---|---|
-| Chia thử | N nhỏ, ước nhỏ | O(√N) trong trường hợp xấu |
-| Sàng nguyên tố nhỏ | Phân tích nhiều N hoặc loại prime factors nhỏ | Cần giới hạn/bộ nhớ sàng |
-| Pollard rho Floyd | Cần cài ngắn, hiểu rõ gcd/cycle | Gcd thường xuyên |
-| Pollard rho Brent | Muốn batch gcd để giảm overhead | Phục hồi g=N, mã khó hơn |
-| ECM | Khi tìm thừa số trung bình trong số lớn | Phức tạp hơn |
-| Quadratic sieve / NFS | Phân tích số rất lớn theo điều kiện chuyên biệt | Chi phí thực thi/tài nguyên cao |
+| Trial division | Small `N`, small factors | `O(√N)` worst case |
+| Small-prime sieve | Factoring many `N` or stripping small prime factors | Sieve memory/bound limits |
+| Pollard's rho (Floyd) | Concise code, clear cycle/gcd behavior | Frequent `gcd` calls |
+| Pollard's rho (Brent) | Batching `gcd` to cut overhead | `g=N` recovery, slightly trickier code |
+| ECM | Medium-sized factors inside huge integers | More complex |
+| Quadratic Sieve / NFS | Factoring very large integers under specialized regimes | High implementation/resource cost |
 
-## 11. Oracle độc lập bằng chia thử
+## 11. Independent Oracle via Trial Division
 
-Đối với N nhỏ, muốn xác minh code rho nên có một cách giải **độc lập**. Phép chia thử từng số nguyên tố tiềm năng tới √N đủ để làm oracle.
+For small `N`, verify your rho implementation against an **independent** solver. Trial division up to `√N` serves cleanly as that oracle.
 
 ```text
 trialFactor(N):
@@ -757,26 +757,26 @@ trialFactor(N):
         count[N]++
 ```
 
-Kết quả là map `prime -> exponent`. So map này với kết quả Pollard hoàn chỉnh.
+This yields a `prime -> exponent` map. Compare it against the full Pollard factorization map.
 
-### 11.1. Những điều nên kiểm trong mỗi case
+### 11.1. What to Verify on Every Test Case
 
-1. Tích mọi prime powers bằng N.
-2. Mỗi p cuối cùng là nguyên tố theo oracle phù hợp.
-3. Nếu có một ước d được rho trả, chắc chắn `1<d<N` và `N%d=0`.
-4. Không mất số mũ khi N chứa p², p³ hoặc nhiều lũy thừa.
-5. Hai cài đặt có thể tìm factor theo thứ tự khác nhau nhưng map cuối phải giống nhau.
-6. N=1 và N=0 tuân thủ hợp đồng đầu vào thay vì chạy vào lỗi chia/modulo.
+1. The product of all prime powers equals `N`.
+2. Every final `p` is prime according to an appropriate oracle.
+3. Whenever rho returns a divisor `d`, assert `1<d<N` and `N%d=0`.
+4. Exponents are preserved when `N` has `p²`, `p³`, or higher powers.
+5. Two implementations may discover factors in different orders, yet final sorted maps must match.
+6. `N=1` and `N=0` obey the input contract without triggering division/modulo errors.
 
-### 11.2. Không đánh đồng brute test nhỏ với chứng minh mọi input
+### 11.2. Do Not Equate Small Random Tests with a General Proof
 
-Kiểm tra trên 500 hay 5000 N ngẫu nhiên không thể chứng minh phương pháp luôn tìm được ước trong một budget cố định, nhất là với bán nguyên tố lớn hoặc input đối kháng. Kiểm thử giúp kiểm **bất biến triển khai**, không thay thế phân tích xác suất và chính sách lỗi.
+Testing 500 or 5,000 random `N` cannot prove rho always finds a factor within a fixed budget, particularly for large semiprimes or adversarial inputs. Testing validates **implementation invariants**, not universal worst-case guarantees.
 
-## 12. Java 17 — đối chiếu với oracle trial division
+## 12. Java 17 — Cross-Checking Against Trial-Division Oracle
 
-Chương trình độc lập thứ ba so map factorization bằng **Floyd/BigInteger** với **phép chia thử long** trên 9 input cố định và 500 input sinh theo `Random` có seed. Những input thử đủ nhỏ để trial division cho kết quả xác định.
+This third standalone program cross-checks **Floyd/`BigInteger`** factorization against **`long` trial division** across 9 fixed inputs and 500 seeded random inputs. Test values are small enough for trial division to be exact and fast.
 
-Lưu thành **PollardRhoTrialOracleDemo.java**:
+Save as **`PollardRhoTrialOracleDemo.java`**:
 
 ```java
 import java.math.BigInteger;
@@ -897,7 +897,7 @@ public class PollardRhoTrialOracleDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac -encoding UTF-8 PollardRhoTrialOracleDemo.java
@@ -912,442 +912,442 @@ Random cases checked: 500
 All factorizations match trial division: true
 ```
 
-### 12.1. Vì sao phép thử long dùng `d<=n/d`?
+### 12.1. Why Does `long` Trial Division Use `d<=n/d`?
 
-Nếu N rất lớn, `d*d` trên long có thể overflow. Với N>0,d≥2:
+When `N` is very large, `d*d` in `long` can overflow. For `N>0, d≥2`:
 
 `d<=n/d`
 
-tương đương `d²<=n` nhưng không cần nhân d². Trong demo input dưới 10^12, cách này cũng bảo vệ logic khi đổi input lớn hơn.
+is equivalent to `d²<=n` without squaring `d`. Even though demo inputs are below `10^12`, this guards the logic if larger inputs are tested later.
 
-### 12.2. Seed chỉ phục vụ tái lập test
+### 12.2. Seed Only Serves Test Reproducibility
 
-`Random(4032026L)` sinh các số kiểm thử theo trình tự ổn định. Nó **không được dùng làm chứng nhận độ ngẫu nhiên của Pollard** trong chương trình này, vì rho thử c theo thứ tự cố định.
+`Random(4032026L)` generates a deterministic stream of test numbers. It **is not a source of randomness for Pollard** in this program, since `rho` tries `c` in a fixed order.
 
-### 12.3. So multiset chứ không so factor đầu tiên
+### 12.3. Compare Multisets, Not the First Discovered Factor
 
-Pollard có thể trả 83 hoặc97 cho N=8051, hay một ước hợp số của 41041. Phần phân tích cuối sau sort và cộng exponent mới là đối tượng cần so với trial division.
+Pollard may return `83` or `97` for `N=8051`, or a composite divisor of `41041`. Only the final sorted `prime -> exponent` map should be compared against trial division.
 
-## 13. Các tình huống biên
+## 13. Boundary Cases
 
-| Trường hợp | Cách xử lý |
+| Case | Handling |
 |---|---|
-| N=0 | Báo không có phân tích hữu hạn chuẩn |
-| N=1 | Tích rỗng, không có prime factors |
-| N=-1 | Chỉ dấu -1 |
-| N âm | Tách dấu -1, phân tích |N| |
-| N nguyên tố | Không có d giữa1 và N, không chạy rho nếu đã primality check |
-| N chẵn | Trả d=2 ngay |
-| N chia hết3 | Trả d=3 ngay sau kiểm chẵn |
-| N=p² | Có thể trả d=p; cần exponent2 |
-| N có p³ hoặc nhiều p lặp | Cộng đúng exponent |
-| N có nhiều thừa số nguyên tố | Một lần gcd có thể trả ước hợp số |
-| `gcd=1` | Chưa đủ thông tin |
-| `gcd=N` | Retry hoặc cứu batch |
-| Attempt hết budget | Inconclusive |
-| Input rất lớn | Giới hạn bit/time/calls, dùng thuật toán khác nếu cần |
-| BigInteger prime test `true` | Probable prime, không phải chứng chỉ tất định |
-| N có các thừa số gần bằng nhau rất lớn | Rho có thể trở nên rất chậm |
+| `N=0` | Report no standard finite prime factorization |
+| `N=1` | Empty product, no prime factors |
+| `N=-1` | Only sign unit `-1` |
+| Negative `N` | Extract `-1`, factorize `\|N\|` |
+| Prime `N` | No `d` in `(1,N)`; skip rho after primality check |
+| Even `N` | Return `d=2` immediately |
+| `N` divisible by `3` | Return `d=3` immediately after even check |
+| `N=p²` | May return `d=p`; requires exponent `2` |
+| `N` with `p³` or repeated `p` | Accumulate exponent properly |
+| `N` with many prime factors | Single `gcd` may return a composite divisor |
+| `gcd=1` | Insufficient information yet |
+| `gcd=N` | Retry or recover batch |
+| Attempt exhausts budget | Inconclusive |
+| Huge inputs | Enforce bit/time/call limits; switch algorithms if needed |
+| `BigInteger` prime test `true` | Probable prime, not a deterministic certificate |
+| Huge `N` with nearly equal factors | Rho can become very slow |
 
-### 13.1. Vì sao 0 không giống 1?
+### 13.1. Why Isn't `0` Like `1`?
 
-1 là tích rỗng của các số nguyên tố. Nhưng 0 chia hết cho **mọi số nguyên khác 0**, không có một danh sách prime powers hữu hạn xác định như các số nguyên khác 0. Không dùng cách “factor(0)=0” rồi bảo đó là một phân tích prime.
+`1` is the empty product of primes. By contrast, `0` is divisible by **every nonzero integer**, lacking a unique finite list of prime powers. Never return something like `"factor(0)=0"` and call it a prime factorization.
 
-### 13.2. Vì sao một lần tách 360 chưa đủ?
+### 13.2. Why Is One Split of `360` Not Enough?
 
-Rho có thể trả 2, cho `360=2·180`. Nhưng 180 hợp số và còn 2^2·3²·5. Chỉ khi đã phân tích tiếp tất cả nhánh và cộng exponent mới ra 2³·3²·5.
+Rho may return `2`, giving `360=2·180`. Yet `180` is composite and contains `2^2·3²·5`. Only after factoring every piece and summing exponents do we get `2³·3²·5`.
 
-### 13.3. Tính xác suất và tính đúng tách biệt
+### 13.3. Separating Probabilistic Behavior from Deterministic Correctness
 
-Một attempt có xác suất thành công khác nhau tùy polynomial, nhưng nếu trả `d` thỏa các điều kiện chia hết thì **bước tách là đúng xác định**. Chỗ có tính xác suất chủ yếu là **thời điểm tìm thấy d** và **primality test** nếu dùng bản xác suất.
+An attempt's probability of success depends on the polynomial, yet whenever it returns a `d` passing the divisibility check, **the split itself is deterministically valid**. The probabilistic aspects are **when `d` is found** and **primality testing** when using a probabilistic prime test.
 
-## 14. Sai lầm thường gặp
+## 14. Common Pitfalls
 
-### Lỗi 1 — Nhận d=N làm ước hợp lệ
+### Pitfall 1 — Accepting `d=N` as a valid factor
 
-d=N không làm input nhỏ đi. Chỉ nhận `1<d<N` rồi kiểm chia hết.
+`d=N` does not shrink the input. Accept only `1<d<N` verified to divide `N`.
 
-### Lỗi 2 — Gcd=1 nghĩa là N nguyên tố
+### Pitfall 2 — Concluding `gcd=1` means `N` is prime
 
-Sai. Nó chỉ nói chưa có va chạm hữu ích trong cặp hiện tại.
+False. It only indicates no useful collision occurred on the current pair.
 
-### Lỗi 3 — Không kiểm primality trước khi tách
+### Pitfall 3 — Not checking primality before splitting
 
-Nếu N prime, rho không thể tìm d không tầm thường và có thể tốn hết budget.
+When `N` is prime, rho cannot find any nontrivial `d` and wastes the entire budget.
 
-### Lỗi 4 — Coi d luôn nguyên tố
+### Pitfall 4 — Assuming `d` is always prime
 
-Gcd có thể trả hợp số như 1001. Phải phân tích tiếp.
+`gcd` can return composites such as `1001`. Continue factoring `d`.
 
-### Lỗi 5 — Chỉ phân tích d, bỏ N/d
+### Pitfall 5 — Factoring only `d` and dropping `N/d`
 
-Làm thiếu thừa số. Stack phải xử lý cả hai mảnh.
+Loses factors. The stack must process both pieces.
 
-### Lỗi 6 — Không lấy modulo mỗi bước
+### Pitfall 6 — Omitting modulo at each step
 
-`f(x)=(x²+c) mod N`, không phải x²+c không giới hạn.
+`f(x)=(x²+c) mod N`, never unbounded `x²+c`.
 
-### Lỗi 7 — Tràn long ở x*x
+### Pitfall 7 — `long` overflow in `x*x`
 
-Modulo sau phép nhân **không cứu được** overflow đã xảy ra trước đó. BigInteger hoặc mulMod an toàn.
+Modulo after multiplication **cannot undo** prior overflow. Use `BigInteger` or safe `mulMod`.
 
-### Lỗi 8 — Không dùng trị tuyệt đối khi lấy hiệu
+### Pitfall 8 — Omitting absolute value on difference
 
-Công thức dùng `gcd(|x−y|,N)`. Dùng `abs()` để bảo đảm tính rõ ràng.
+The formula uses `gcd(|x−y|,N)`. Use `abs()` for clarity.
 
-### Lỗi 9 — Quên restart sau gcd=N
+### Pitfall 9 — Forgetting to restart after `gcd=N`
 
-Đổi seed/c hoặc dùng recovery trong Brent; không tiếp tục cùng attempt bất tận.
+Change seed/`c` or invoke Brent recovery; never spin forever on the same attempt.
 
-### Lỗi 10 — Không giới hạn số vòng
+### Pitfall 10 — No iteration limit
 
-Một lần thử có thể không tìm ra ước trong thời gian mong muốn. Cần budget và thông báo inconclusive.
+A run can fail to find a divisor in reasonable time. Enforce a step budget and report `inconclusive`.
 
-### Lỗi 11 — Không reset x,y,g,q khi đổi c
+### Pitfall 11 — Not resetting `x,y,g,q` when changing `c`
 
-Mỗi attempt phải khởi tạo trạng thái rõ ràng.
+Each attempt must start from cleanly initialized state.
 
-### Lỗi 12 — Cố định seed nhưng quảng bá random
+### Pitfall 12 — Fixing a seed while advertising random restarts
 
-Seed2, c1..96 là demo tái lập, không phải chiến lược chống input đối kháng.
+Seed `2` and `c=1..96` are for reproducible demos, not defense against adversarial inputs.
 
-### Lỗi 13 — Hứa chắc chắn sqrt(p) bước
+### Pitfall 13 — Promising `sqrt(p)` steps deterministically
 
-Kỳ vọng birthday paradox không phải giới hạn worst-case cho mọi input.
+Birthday-paradox expectation is not a worst-case guarantee across every input.
 
-### Lỗi 14 — Gọi Pollard đa thức theo số bit
+### Pitfall 14 — Calling Pollard polynomial-time in bit length
 
-N^(1/4) vẫn là hàm mũ theo log N.
+`N^(1/4)` is still exponential in `log N`.
 
-### Lỗi 15 — Không tính chi phí BigInteger
+### Pitfall 15 — Ignoring `BigInteger` bit cost
 
-Mỗi phép nhân/mod/gcd có chi phí bit, không mặc định O(1).
+Each multiply/mod/gcd scales with bit length, not `O(1)`.
 
-### Lỗi 16 — Dùng Set làm mất số mũ
+### Pitfall 16 — Using a `Set` and losing exponents
 
-N=360 cần `{2:3,3:2,5:1}`, không chỉ `{2,3,5}`.
+`N=360` requires `{2:3,3:2,5:1}`, not merely `{2,3,5}`.
 
-### Lỗi 17 — Đưa N=0 vào modulo
+### Pitfall 17 — Passing `N=0` into modulo
 
-Phải xét N=0 riêng; BigInteger.mod(0) không hợp lệ.
+Handle `N=0` separately; `BigInteger.mod(0)` is invalid.
 
-### Lỗi 18 — Quên dấu âm
+### Pitfall 18 — Forgetting negative signs
 
-Với N âm phải tách đơn vị -1 và phân tích trị tuyệt đối.
+For negative `N`, extract unit `-1` and factorize `|N|`.
 
-### Lỗi 19 — Gọi N=1 là prime
+### Pitfall 19 — Calling `N=1` prime
 
-1 không phải số nguyên tố.
+`1` is not a prime number.
 
-### Lỗi 20 — Coi probable prime là chứng chỉ nguyên tố
+### Pitfall 20 — Treating probable prime as a primality certificate
 
-`isProbablePrime(certainty)` là kiểm xác suất; có thể cần chứng minh khác nếu yêu cầu chắc chắn.
+`isProbablePrime(certainty)` is probabilistic; use a deterministic proof when required.
 
-### Lỗi 21 — Kiểm Fermat một cơ số rồi kết luận prime
+### Pitfall 21 — Using a single-base Fermat test to conclude prime
 
-Carmichael/pseudoprimes có thể đánh lừa kiểm yếu.
+Carmichael numbers and pseudoprimes fool weak checks.
 
-### Lỗi 22 — Brent g=N mà không có bước cứu
+### Pitfall 22 — Hitting `g=N` in Brent without recovery
 
-Batch có thể gom các ước khác nhau thành gcd=N. Thử từng hiệu từ ys hoặc restart.
+A batch can combine all factors into `gcd=N`. Backtrack per difference from `ys` or restart.
 
-### Lỗi 23 — Không mod tích q trong Brent
+### Pitfall 23 — Not reducing `q` modulo `N` in Brent
 
-q lớn cực nhanh; mod N giữ tính chất gcd mà giảm kích thước.
+`q` grows explosively; reducing `mod N` preserves `gcd` while keeping size bounded.
 
-### Lỗi 24 — Mang q từ lần thử trước
+### Pitfall 24 — Carrying `q` over from a previous attempt
 
-Mỗi batch/attempt phải khởi tạo q nhất quán.
+Reset `q` cleanly for every batch and attempt.
 
-### Lỗi 25 — Kiểm tích đúng mà quên prime test
+### Pitfall 25 — Checking only the product while skipping primality tests
 
-Tích hợp số vẫn đúng về mặt nhân nhưng chưa là phân tích thành nguyên tố.
+A product of composites still multiplies to `N` without being a prime factorization.
 
-### Lỗi 26 — Không kiểm N%d=0
+### Pitfall 26 — Skipping `N%d=0`
 
-Bước tìm ước chỉ đáng tin khi d thực sự chia N.
+A divisor candidate is trustworthy only when verified to divide `N`.
 
-### Lỗi 27 — So thứ tự phát hiện factor
+### Pitfall 27 — Comparing factor discovery order
 
-Hai thuật toán có thể tách theo thứ tự khác nhau. So map prime powers sau sắp xếp.
+Two algorithms can split in different orders. Compare sorted prime-power maps.
 
-### Lỗi 28 — Dùng sqrt(double) làm căn chính xác BigInteger
+### Pitfall 28 — Using `sqrt(double)` as an exact `BigInteger` square root
 
-Double không đủ chính xác cho các số lớn. Dùng phép so nguyên hoặc thuật toán số học nguyên.
+`double` lacks precision for large integers. Use integer comparisons or exact integer arithmetic.
 
-### Lỗi 29 — Hết budget rồi gắn nhãn N prime
+### Pitfall 29 — Labeling `N` prime after exhausting the budget
 
-Inconclusive không tương đương prime. Dùng primality test riêng.
+`Inconclusive` does not equal `prime`. Run a dedicated primality test.
 
-### Lỗi 30 — Quên phép chia thử ước nhỏ
+### Pitfall 30 — Skipping small-prime trial division
 
-Kiểm 2,3 hoặc sàng nhỏ thường rẻ hơn một loạt phép BigInteger Pollard.
+Checking `2,3` or a small sieve is far cheaper than running `BigInteger` Pollard loops.
 
-### Lỗi 31 — Luôn cho Brent nhanh hơn Floyd
+### Pitfall 31 — Assuming Brent always beats Floyd
 
-Cần benchmark; batch có overhead và recovery.
+Benchmark first; batching introduces multiplication and recovery overhead.
 
-### Lỗi 32 — Lưu mọi x_i không cần thiết
+### Pitfall 32 — Storing all `x_i` unnecessarily
 
-Floyd/Brent chỉ cần số hằng state; lưu Set toàn quỹ đạo có thể tốn bộ nhớ lớn.
+Floyd/Brent use `O(1)` state; keeping a `Set` of the whole orbit consumes massive memory.
 
-### Lỗi 33 — Không giới hạn input người dùng
+### Pitfall 33 — Leaving user input size unbounded
 
-N với hàng nghìn bit có thể chiếm CPU rất lâu. Đặt budget và báo thất bại rõ.
+Thousands of bits can tie up CPU indefinitely. Enforce budgets and fail cleanly.
 
-### Lỗi 34 — Không kiểm lỗi khi đệ quy chia một ước
+### Pitfall 34 — Missing guard on recursive split
 
-Nếu d==n, n/d=1 rồi tiếp tục n gây vòng lặp. Kiểm d trước.
+If `d==n`, `n/d=1` and recursing on `n` loops infinitely. Validate `d` first.
 
-### Lỗi 35 — Suy từ 500 bộ test rằng mọi số đều dễ
+### Pitfall 35 — Inferring from 500 tests that all inputs are easy
 
-Test hữu hạn chỉ cho bằng chứng về triển khai ở các case đã chạy, không cho worst-case guarantee.
+Finite tests verify implementation behavior on tested cases, never providing a worst-case guarantee.
 
-## 15. Kiểm thử mẫu có đáp án
+## 15. Sample Test Cases with Answers
 
-| N hoặc tình huống | Kết quả |
+| `N` or scenario | Expected result |
 |---|---|
-| 8051 | 83·97 |
-| 10403 | 101·103 |
-| 100140049 | 10007² |
-| 600851475143 | 71·839·1471·6857 |
-| 360 | 2³·3²·5 |
-| 41041 | 7·11·13·41 |
-| -84 | -1·2²·3·7 |
-| 1 | Không prime factors |
-| -1 | Đơn vị dấu âm |
-| 0 | Không có factorization hữu hạn chuẩn |
-| 101 | Prime |
-| Floyd(8051), c1,x0=2 | Vòng3 gcd=97 |
-| Brent(41041), c1,batch32 | Trả một ước có thể hợp số: 1001 |
-| Một attempt gcd=N | Restart |
-| Một attempt hết steps với gcd1 | Inconclusive/retry |
-| N=p² | Số mũ p bằng2 |
-| N=2^20 | Số mũ2 bằng20 |
+| `8051` | `83·97` |
+| `10403` | `101·103` |
+| `100140049` | `10007²` |
+| `600851475143` | `71·839·1471·6857` |
+| `360` | `2³·3²·5` |
+| `41041` | `7·11·13·41` |
+| `-84` | `-1·2²·3·7` |
+| `1` | No prime factors |
+| `-1` | Negative sign unit only |
+| `0` | No standard finite factorization |
+| `101` | Prime |
+| `Floyd(8051), c=1, x0=2` | Iteration 3 `gcd=97` |
+| `Brent(41041), c=1, batch=32` | Returns a possibly composite divisor: `1001` |
+| Attempt hits `gcd=N` | Restart |
+| Attempt exhausts steps with `gcd=1` | Inconclusive / retry |
+| `N=p²` | Exponent of `p` is `2` |
+| `N=2^20` | Exponent of `2` is `20` |
 
-### 15.1. Kiểm tra kỹ lần đầu tiên trả d
+### 15.1. Check Carefully on First Returning `d`
 
-Nếu `d>1`, `d<N`, `N mod d=0`, đó là một **bằng chứng chia hết xác định**. Không phụ thuộc xác suất để xác nhận việc d có phải ước của N hay không.
+If `d>1`, `d<N`, and `N mod d=0`, that is a **deterministic divisibility proof**. Confirming `d` divides `N` never relies on probability.
 
-### 15.2. Kiểm hết các mảnh
+### 15.2. Verify Every Piece
 
-Một factor map cuối chỉ đúng khi tích tái tạo N **và** các mảnh cuối được kiểm nguyên tố bằng công cụ đúng mức bảo đảm. Nếu mảnh còn hợp số, phải đưa lại vào stack.
+A final factor map is valid only when the product reconstructs `N` **and** every leaf passes a primality test of suitable assurance. Any composite piece must go back onto the stack.
 
-### 15.3. Kiểm số âm
+### 15.3. Check Negative Inputs
 
-Với N=-84, sản phẩm xác minh phải là:
+For `N=-84`, verification must yield:
 
 `(-1)·2²·3·7 = -84`.
 
-Kiểm riêng phần dấu và trị tuyệt đối; đừng gọi `BigInteger.mod()` với môđun âm.
+Separate sign handling from magnitude; never call `BigInteger.mod()` with a negative modulus.
 
-## 16. Bài tập có lời giải
+## 16. Exercises with Answers
 
-### Bài 1 — Thành công một lần rho
+### Exercise 1 — Single Rho Success
 
-Một d phải thỏa gì?
+What must a returned `d` satisfy?
 
-**Đáp án:** `1<d<N` và N chia hết d.
+**Answer:** `1<d<N` and `N` is divisible by `d`.
 
-### Bài 2 — Tách 8051
+### Exercise 2 — Splitting `8051`
 
-Rho trả d=97; phần còn lại?
+Rho returns `d=97`; what is the cofactor?
 
-**Đáp án:** 83.
+**Answer:** `83`.
 
-### Bài 3 — Gcd=1
+### Exercise 3 — `gcd=1`
 
-Có thể kết luận N nguyên tố?
+Can you conclude `N` is prime?
 
-**Đáp án:** không. Tiếp tục hoặc restart.
+**Answer:** no. Continue advancing or restart.
 
-### Bài 4 — Gcd=N
+### Exercise 4 — `gcd=N`
 
-Có thể đệ quy tiếp trên d=N không?
+Can you recurse on `d=N`?
 
-**Đáp án:** không, input không giảm; restart.
+**Answer:** no, input does not shrink; restart.
 
-### Bài 5 — Va chạm modulo p
+### Exercise 5 — Collision Modulo `p`
 
-Tại sao x≡y modp giúp tìm ước?
+Why does `x≡y mod p` help find a factor?
 
-**Đáp án:** p chia x−y và N, nên gcd của hiệu với N chứa p.
+**Answer:** `p` divides both `x−y` and `N`, so `gcd(|x−y|, N)` contains `p`.
 
-### Bài 6 — Pollard biết p trước không?
+### Exercise 6 — Does Pollard Know `p` Ahead of Time?
 
-**Đáp án:** không; tính residue modulo N và gcd trực tiếp.
+**Answer:** no; it computes residues modulo `N` and `gcd` directly.
 
-### Bài 7 — Hàm f
+### Exercise 7 — Function `f`
 
-N=8051, c=1, x0=2; x1?
+`N=8051, c=1, x0=2`; what is `x1`?
 
-**Đáp án:** 5.
+**Answer:** `5`.
 
-### Bài 8 — Floyd rùa và thỏ
+### Exercise 8 — Floyd Tortoise and Hare
 
-Sau vòng đầu, x=5, y?
+After iteration 1, `x=5`, what is `y`?
 
-**Đáp án:** 26.
+**Answer:** `26`.
 
-### Bài 9 — Vòng3
+### Exercise 9 — Iteration 3
 
-Tại sao gcd(194,8051)=97?
+Why is `gcd(194,8051)=97`?
 
-**Đáp án:** 194=2·97, 8051=83·97.
+**Answer:** `194=2·97`, `8051=83·97`.
 
-### Bài 10 — Tên rho
+### Exercise 10 — The Name "Rho"
 
-**Đáp án:** quỹ đạo hàm trên tập hữu hạn có đuôi và chu trình giống hình chữ ρ.
+**Answer:** the orbit of a function on a finite set forms a tail plus a cycle shaped like the letter `ρ`.
 
-### Bài 11 — Birthday paradox
+### Exercise 11 — Birthday Paradox
 
-Số bước heuristic liên hệ với p như thế nào?
+How does the heuristic step count relate to `p`?
 
-**Đáp án:** cỡ √p theo mô hình ngẫu nhiên, không cam kết mọi attempt.
+**Answer:** roughly `√p` under a random-map model, without guaranteeing every attempt succeeds.
 
-### Bài 12 — Semiprime cân bằng
+### Exercise 12 — Balanced Semiprime
 
-N=pq với p≈q≈√N thì số bước heuristic?
+For `N=pq` with `p≈q≈√N`, what is the heuristic step count?
 
-**Đáp án:** N^(1/4).
+**Answer:** `N^(1/4)`.
 
-### Bài 13 — Có đa thức theo bit length?
+### Exercise 13 — Is It Polynomial in Bit Length?
 
-**Đáp án:** không; N^(1/4)≈2^(k/4) với N≈2^k.
+**Answer:** no; `N^(1/4)≈2^(k/4)` when `N≈2^k`.
 
-### Bài 14 — Factor hợp số
+### Exercise 14 — Composite Factor
 
-d=1001 của N=41041 có nguyên tố không?
+Is `d=1001` of `N=41041` prime?
 
-**Đáp án:** không, 1001=7·11·13.
+**Answer:** no, `1001=7·11·13`.
 
-### Bài 15 — 360
+### Exercise 15 — `360`
 
 Factorization?
 
-**Đáp án:** 2³·3²·5.
+**Answer:** `2³·3²·5`.
 
-### Bài 16 — Chính phương
+### Exercise 16 — Square
 
-100140049?
+`100140049`?
 
-**Đáp án:** 10007².
+**Answer:** `10007²`.
 
-### Bài 17 — N âm
+### Exercise 17 — Negative `N`
 
--84?
+`-84`?
 
-**Đáp án:** -1·2²·3·7.
+**Answer:** `-1·2²·3·7`.
 
-### Bài 18 — N=1
+### Exercise 18 — `N=1`
 
-Có prime factor không?
+Are there any prime factors?
 
-**Đáp án:** không.
+**Answer:** no.
 
-### Bài 19 — N=0
+### Exercise 19 — `N=0`
 
-Có factorization hữu hạn chuẩn không?
+Does it have a standard finite factorization?
 
-**Đáp án:** không.
+**Answer:** no.
 
-### Bài 20 — Prime101
+### Exercise 20 — Prime `101`
 
-Có d với 1<d<101 chia hết 101 không?
+Does any `d` with `1<d<101` divide `101`?
 
-**Đáp án:** không.
+**Answer:** no.
 
-### Bài 21 — isProbablePrime
+### Exercise 21 — `isProbablePrime`
 
-True có chứng minh nguyên tố tuyệt đối?
+Does `true` provide an absolute primality proof?
 
-**Đáp án:** không; là probable prime theo certainty.
+**Answer:** no; it indicates probable primality at the specified certainty.
 
-### Bài 22 — Overflow
+### Exercise 22 — Overflow
 
-Vì sao `(x*x+c)%N` với long nguy hiểm?
+Why is `(x*x+c)%N` dangerous in `long`?
 
-**Đáp án:** nhân tràn trước khi modulo. Dùng BigInteger hoặc mulMod an toàn.
+**Answer:** multiplication overflows before modulo. Use `BigInteger` or safe `mulMod`.
 
-### Bài 23 — Brent batch
+### Exercise 23 — Brent Batching
 
-Vì sao nhân q rồi gcd?
+Why multiply `q` and then take `gcd`?
 
-**Đáp án:** gom các hiệu để giảm số lần gcd, vẫn giữ khả năng phát hiện ước.
+**Answer:** batches differences to reduce `gcd` calls while still detecting factors.
 
-### Bài 24 — Brent g=N
+### Exercise 24 — Brent `g=N`
 
-Làm gì?
+What should you do?
 
-**Đáp án:** gcd từng hiệu từ ys hoặc restart.
+**Answer:** take `gcd` per difference starting from `ys`, or restart.
 
-### Bài 25 — Thử mãi thất bại
+### Exercise 25 — Repeatedly Failing Attempts
 
-Có thể gọi N prime không?
+Can you call `N` prime?
 
-**Đáp án:** không, chỉ inconclusive.
+**Answer:** no, only inconclusive.
 
-### Bài 26 — Kiểm d
+### Exercise 26 — Verifying `d`
 
-Ba kiểm tra bắt buộc?
+Three mandatory checks?
 
-**Đáp án:** d>1, d<N, N%d=0.
+**Answer:** `d>1`, `d<N`, `N%d=0`.
 
-### Bài 27 — Kiểm kết quả
+### Exercise 27 — Verifying Final Output
 
-Tích đúng N đã đủ đảm bảo mọi mảnh là nguyên tố?
+Does a product equaling `N` guarantee all pieces are prime?
 
-**Đáp án:** chưa; cần primality check.
+**Answer:** not yet; run a primality check on each factor.
 
-### Bài 28 — Sàng trước rho
+### Exercise 28 — Pre-Checking Small Divisors Before Rho
 
-Tại sao?
+Why?
 
-**Đáp án:** các ước nhỏ dễ tìm, giảm số phép modulo lớn.
+**Answer:** small divisors are cheap to strip, avoiding large-number modular arithmetic.
 
-### Bài 29 — N có ước p≈10^4
+### Exercise 29 — `N` Has Factor `p≈10^4`
 
-Pollard rho có thể làm cỡ bao nhiêu bước theo heuristic?
+Roughly how many heuristic steps might Pollard's rho take?
 
-**Đáp án:** cỡ √p≈100, nhưng một attempt cụ thể không được bảo đảm.
+**Answer:** roughly `√p≈100`, though a specific attempt has no guarantee.
 
-### Bài 30 — Kiểm thử random
+### Exercise 30 — Random Testing
 
-500 ca random có chứng minh đúng trên mọi N?
+Do 500 random tests prove correctness for all `N`?
 
-**Đáp án:** không; đó là kiểm thử triển khai, không là chứng minh tổng quát.
+**Answer:** no; they validate implementation behavior, not a universal proof.
 
-## 17. Checklist cuối bài
+## 17. Final Checklist
 
-1. Có phân biệt tìm một ước và phân tích nguyên tố hoàn toàn?
-2. N=0,1,-1, N âm đã xử lý?
-3. N=2 hoặc chia hết 2/3 có xử lý nhanh?
-4. Có kiểm prime/probable prime trước rho?
-5. Có giải thích khác nhau giữa probable prime và chứng chỉ nguyên tố?
-6. f(x) có tính modulo N ở mỗi bước?
-7. Có dùng số học không tràn trong x²+c?
-8. Floyd có x đi1 bước, y đi2 bước?
-9. Gcd dùng trị tuyệt đối hiệu x−y?
-10. Chỉ nhận d với 1<d<N và N%d=0?
-11. Khi d=N, có retry/recovery?
-12. Khi d=1 quá lâu, có budget và restart?
-13. Khi hết attempts, có báo inconclusive?
-14. Có reset x,y,g,q mỗi attempt?
-15. Có xử lý cả hai mảnh d và N/d?
-16. Nếu d hợp số, có phân tích tiếp?
-17. Có lưu số mũ của các prime trùng nhau?
-18. Có kiểm tích prime powers bằng |N|?
-19. Có giữ dấu -1 khi N âm?
-20. Có kiểm tính nguyên tố của từng mảnh cuối?
-21. Trong Brent, q có được modulo N và reset mỗi batch?
-22. Nếu Brent gcd batch=N, có cứu từng hiệu?
-23. Có giới hạn bit length/time/budget cho input lớn?
-24. Có tách demo seed cố định khỏi production randomized restart?
-25. Có kiểm N prime, p², nhiều thừa số, N=0 và số âm?
-26. Có thử Carmichael như 41041?
-27. Có dùng oracle trial division độc lập trên input nhỏ?
-28. Có hiểu O(√p) là heuristic expected steps, không là worst-case?
-29. Có tính chi phí BigInteger per step?
-30. Khi benchmark, có đo số gcd, modular multiplications và restarts?
+1. Did you distinguish finding one divisor from complete prime factorization?
+2. Are `N=0, 1, -1`, and negative `N` handled?
+3. Are `N=2` and divisibility by `2/3` handled fast?
+4. Do you check prime / probable prime before running rho?
+5. Did you note the difference between probable prime and a primality certificate?
+6. Is `f(x)` reduced modulo `N` at every step?
+7. Is `x²+c` computed with overflow-free arithmetic?
+8. In Floyd, does `x` move `1` step and `y` move `2` steps?
+9. Does `gcd` use the absolute difference `|x−y|`?
+10. Do you accept only `1<d<N` with `N%d=0`?
+11. On `d=N`, do you retry or run recovery?
+12. When `d=1` persists too long, do you enforce a step budget and restart?
+13. When all attempts fail, do you report inconclusive?
+14. Are `x,y,g,q` reset on every attempt?
+15. Do you process both pieces `d` and `N/d`?
+16. If `d` is composite, is it factored further?
+17. Are exponents accumulated for repeated primes?
+18. Do you verify the product of prime powers equals `|N|`?
+19. Is the `-1` sign preserved for negative `N`?
+20. Is primality checked on every final factor?
+21. In Brent, is `q` reduced modulo `N` and reset per batch?
+22. When Brent hits batch `gcd=N`, do you run per-difference recovery?
+23. Are bit length, time, and step budgets enforced for huge inputs?
+24. Are fixed-seed demos separated from randomized production restarts?
+25. Did you test prime `N`, `p²`, many factors, `N=0`, and negatives?
+26. Did you test Carmichael numbers like `41041`?
+27. Did you cross-check with an independent trial-division oracle on small inputs?
+28. Do you treat `O(√p)` as expected heuristic steps rather than worst-case?
+29. Did you account for per-step `BigInteger` bit cost?
+30. When benchmarking, do you measure `gcd` count, modular multiplications, and restarts?
 
-**Tổng kết:** Pollard rho tạo quỹ đạo `x ↦ (x²+c) mod N`, tìm va chạm modulo một thừa số chưa biết qua `gcd(|x−y|,N)`. Floyd dùng rùa–thỏ; Brent gộp nhiều hiệu trong một batch để giảm số gcd. `d=1` nghĩa là chưa phát hiện được ước; `d=N` nghĩa là attempt không tách được; chỉ `1<d<N` mới là một ước hữu ích. Muốn **phân tích hoàn toàn thành prime powers**, phải tiếp tục cả d và N/d, kiểm từng mảnh và xác minh tích, đồng thời báo rõ mức chắc chắn của primality test và giới hạn ngân sách thực thi.
+**Summary:** Pollard's rho iterates `x ↦ (x²+c) mod N` and detects collisions modulo an unknown divisor via `gcd(|x−y|,N)`. Floyd uses tortoise-and-hare; Brent batches differences to reduce `gcd` calls. `d=1` means no factor found yet; `d=N` means the attempt failed to split; only `1<d<N` is a useful divisor. To achieve **complete prime-power factorization**, continue splitting both `d` and `N/d`, verify every leaf's primality and the reconstructed product, and explicitly report primality certainty and execution budgets.

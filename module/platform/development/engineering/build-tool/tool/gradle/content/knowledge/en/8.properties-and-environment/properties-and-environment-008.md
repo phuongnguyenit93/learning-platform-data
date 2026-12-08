@@ -1,13 +1,13 @@
-# Tách cấu hình môi trường và tránh phụ thuộc ngầm vào máy cá nhân trong Gradle
+# Separating Environment Configuration and Avoiding Implicit Local Machine Dependencies in Gradle
 
-## 1. Vấn đề: build chạy trên máy tôi nhưng lỗi trên máy khác
+## 1. Problem: Build Works on My Machine Yet Fails Elsewhere
 
-Một Gradle build đáng tin cậy phải mô tả rõ **nó cần những đầu vào nào**, **đọc chúng từ đâu** và **khi thiếu thì xử lý ra sao**. Lỗi “works on my machine” thường xuất phát từ điều ngược lại: mã build vô tình dựa vào JDK mặc định, biến môi trường, đường dẫn ổ cứng, repository, cache, credentials hoặc file chỉ tồn tại trên máy của tác giả.
+A reliable Gradle build must explicitly state **which inputs it requires**, **where it reads them from**, and **how it behaves when they are missing**. "Works on my machine" failures usually stem from the opposite: build code accidentally relying on a default JDK, environment variables, hard-drive paths, repositories, caches, credentials, or files existing only on the author's laptop.
 
-Ví dụ về phụ thuộc ngầm:
+Example of implicit dependencies:
 
 ```groovy
-// build.gradle — ví dụ sai, chỉ để nhận diện anti-pattern
+// build.gradle — bad example, shown only to recognize anti-patterns
 def localSdk = '/Users/alice/tools/custom-sdk'
 def target = System.getenv('TARGET_ENV') ?: 'production'
 def buildId = new Date().time
@@ -19,68 +19,68 @@ tasks.register('showConfig') {
 }
 ```
 
-Đoạn script có ba vấn đề khác nhau:
+This script has three distinct problems:
 
-1. `/Users/alice/...` là đường dẫn tuyệt đối đặc thù macOS và tài khoản của một người. Windows/Linux/CI có thể không có nó.
-2. Biến `TARGET_ENV` không được khai báo trong hợp đồng build; khi thiếu lại rơi về `production`, khiến một thao tác local có thể dùng sai môi trường.
-3. `new Date().time` được tính lúc configuration, làm giá trị thay đổi theo thời điểm, khó tái lập và không đại diện cho input ổn định.
+1. `/Users/alice/...` is an absolute path specific to macOS and one user's account. Windows/Linux/CI will not have it.
+2. `TARGET_ENV` is undocumented in the build contract; when missing it falls back to `production`, risking local runs targeting the wrong environment.
+3. `new Date().time` is computed during configuration, changing every run, hurting reproducibility, and failing to represent a stable input.
 
-**Cách sửa là thiết kế ranh giới cấu hình**: giá trị ổn định thuộc repository; lựa chọn theo lần chạy được truyền rõ qua Gradle property; thông tin hạ tầng/secret được cấp qua môi trường an toàn; đường dẫn trỏ vào project hoặc được khai báo làm input; Java/Gradle version được chỉ định và kiểm tra. Một biến môi trường không tự động “xấu”, nhưng **đọc ngầm, dùng mặc định nguy hiểm hoặc bỏ qua việc khai báo input** mới là vấn đề.
+**The fix is designing configuration boundaries**: stable values belong in the repository; per-run choices are passed explicitly via Gradle properties; infrastructure info/secrets are supplied through secure environments; paths point inside the project or are declared as inputs; Java/Gradle versions are pinned and verified. An environment variable is not inherently "bad", yet **implicit reads, dangerous defaults, or omitting input declarations** are the real problems.
 
-## 2. Phân loại cấu hình trước khi chọn nơi lưu
+## 2. Classifying Configuration Before Choosing Where to Store It
 
-| Loại thông tin | Ví dụ | Nguồn phù hợp | Commit vào Git? |
+| Information Type | Examples | Appropriate Source | Commit to Git? |
 | --- | --- | --- | --- |
-| **Quy ước dùng chung** | Phiên bản Gradle Wrapper, Java toolchain, nhóm task, tên artifact, build flags được thống nhất | `gradle/wrapper/gradle-wrapper.properties`, `build.gradle(.kts)`, `settings.gradle(.kts)`, root `gradle.properties` | Thường **có**, sau review |
-| **Lựa chọn cho một lần chạy** | `buildTarget=dev`, cờ bật test e2e, tag release, feature flag build | `-P...` / `--project-prop ...`, hoặc project property được CI cung cấp | Không cần commit từng giá trị |
-| **Cấu hình riêng từng máy** | Đường dẫn JDK cụ thể, proxy, tài khoản repository, dung lượng daemon theo thiết bị | `GRADLE_USER_HOME/gradle.properties`, biến môi trường, IDE/CI config | **Không** commit đường dẫn/tài khoản cá nhân |
-| **Secret** | Registry token, signing key password, repo credentials | Secret store của CI, Gradle credentials API, user-home properties được bảo vệ hoặc biến môi trường | **Không** commit secret |
-| **Đầu vào thực sự của task** | File schema, environment tag, source files, toolchain | `@Input`, `@InputFile`, `@InputFiles`, `@OutputFile`, Gradle `Provider` | Commit **khai báo input**, không nhất thiết commit giá trị môi trường |
-| **Dữ liệu được sinh** | Jar, report, manifest, generated sources | `layout.buildDirectory` / output properties | Không commit chỉ để build chạy |
-| **Phụ thuộc ngoài** | Maven dependencies, Gradle plugins, private repo URL | Repository config + versions/locks/verification theo chính sách | Có thể commit tọa độ/lock; giữ credentials ngoài Git |
+| **Shared conventions** | Gradle Wrapper version, Java toolchain, task groups, artifact names, agreed build flags | `gradle/wrapper/gradle-wrapper.properties`, `build.gradle(.kts)`, `settings.gradle(.kts)`, root `gradle.properties` | Usually **yes**, after review |
+| **Per-run choices** | `buildTarget=dev`, e2e test toggle, release tag, build feature flag | `-P...` / `--project-prop ...`, or project property supplied by CI | No need to commit per-run values |
+| **Machine-specific settings** | Specific JDK path, proxy, repository account, daemon memory per device | `GRADLE_USER_HOME/gradle.properties`, environment variables, IDE/CI config | **Never** commit personal paths/accounts |
+| **Secrets** | Registry tokens, signing key passwords, repo credentials | CI secret store, Gradle credentials API, protected user-home properties, or env vars | **Never** commit secrets |
+| **Actual task inputs** | Schema files, environment tags, source files, toolchain | `@Input`, `@InputFile`, `@InputFiles`, `@OutputFile`, Gradle `Provider` | Commit **input declarations**, not necessarily env values |
+| **Generated data** | JARs, reports, manifests, generated sources | `layout.buildDirectory` / output properties | Do not commit just to make builds run |
+| **External dependencies** | Maven dependencies, Gradle plugins, private repo URLs | Repository config + versions/locks/verification per policy | Coordinates/locks can be committed; keep credentials out of Git |
 
-Hai quyết định cần tách biệt:
+Separate two decisions:
 
-- **Giá trị có thể thay đổi giữa môi trường** không đồng nghĩa nó là secret. Ví dụ `buildTarget` có thể đưa vào command line và log; token phải được bảo vệ.
-- **Nguồn cấu hình** khác với **input của task**. Có thể đọc `BUILD_ID` từ môi trường, nhưng muốn Gradle nhận ra giá trị thay đổi và task cần chạy lại thì phải nối nó vào một property/input của task.
+- **Values that vary across environments** are not automatically secrets. For instance, `buildTarget` can appear on command lines and logs; tokens must be protected.
+- **Configuration sources** differ from **task inputs**. You can read `BUILD_ID` from the environment, yet for Gradle to detect value changes and rerun a task, you must wire it into a task property/input.
 
-Một dự án tốt có một **hợp đồng build** ngắn: đầu vào bắt buộc, đầu vào có default, cách cấu hình ở local/CI, cách kiểm chứng. Nhờ đó người mới không phải sao chép bí mật từ máy đồng nghiệp hay sửa build script để chạy được.
+A good project maintains a concise **build contract**: required inputs, inputs with defaults, local/CI setup instructions, and verification steps. New contributors never have to copy secret setups from a colleague's laptop or edit build scripts just to get a build running.
 
-## 3. Năm cơ chế hay gặp và vai trò của chúng
+## 3. Five Common Mechanisms and Their Roles
 
-| Cơ chế | Cú pháp ví dụ | Dùng cho điều gì |
+| Mechanism | Example Syntax | What It Is Used For |
 | --- | --- | --- |
-| Gradle project property | `-PbuildTarget=ci` | Chỉ rõ lựa chọn thuộc **build**, có thể đọc bằng `providers.gradleProperty("buildTarget")` |
-| Project property qua JVM system property | `-Dorg.gradle.project.buildTarget=ci` | Cách khác cấp đúng project property |
-| `gradle.properties` | `buildTarget=local` hoặc `org.gradle.caching=true` | Lưu project property hoặc Gradle property; có thể nằm ở root, user home hoặc Gradle installation |
-| Biến môi trường | `BUILD_ID=123`, `JAVA_HOME`, `ORG_GRADLE_PROJECT_buildTarget` | Cung cấp dữ liệu từ shell, IDE hoặc CI |
-| Java system property | `-Dexample.mode=debug` | Cấu hình Java process chạy Gradle; trong script đọc bằng `providers.systemProperty("example.mode")` |
+| Gradle project property | `-PbuildTarget=ci` | Explicitly denotes a **build-level** choice, readable via `providers.gradleProperty("buildTarget")` |
+| Project property via JVM system property | `-Dorg.gradle.project.buildTarget=ci` | Alternative way to supply the same project property |
+| `gradle.properties` | `buildTarget=local` or `org.gradle.caching=true` | Stores project properties or Gradle properties; may live at root, user home, or Gradle installation |
+| Environment variable | `BUILD_ID=123`, `JAVA_HOME`, `ORG_GRADLE_PROJECT_buildTarget` | Supplies data from the shell, IDE, or CI |
+| Java system property | `-Dexample.mode=debug` | Configures the Java process running Gradle; read in scripts via `providers.systemProperty("example.mode")` |
 
-Phân biệt hai cặp rất dễ nhầm:
+Distinguish two easily confused pairs:
 
-- `-PbuildTarget=ci` tạo **project property** tên `buildTarget`; `-DbuildTarget=ci` tạo **system property** tên `buildTarget`. Chúng **không hoán đổi** với nhau. Muốn tạo project property từ `-D`, cần prefix `org.gradle.project.`.
-- `org.gradle.caching=true` là **Gradle property điều khiển công cụ**; `buildTarget=local` là **project property điều khiển logic dự án**. Không dùng key `org.gradle.*` tùy ý cho cấu hình nghiệp vụ.
+- `-PbuildTarget=ci` creates a **project property** named `buildTarget`; `-DbuildTarget=ci` creates a **system property** named `buildTarget`. They are **not interchangeable**. To create a project property from `-D`, use the `org.gradle.project.` prefix.
+- `org.gradle.caching=true` is a **Gradle property controlling the tool**; `buildTarget=local` is a **project property controlling project logic**. Never invent arbitrary `org.gradle.*` keys for business configuration.
 
-### 3.1. Thứ tự ưu tiên của project properties
+### 3.1. Precedence Order of Project Properties
 
-Khi nhiều nguồn cùng đặt project property tên `buildTarget`, thứ tự thường là **ưu tiên cao đến thấp**:
+When multiple sources set a project property named `buildTarget`, precedence from **highest to lowest** is typically:
 
-1. Lệnh `-PbuildTarget=...`.
-2. System property có tên `org.gradle.project.buildTarget` (ví dụ `-Dorg.gradle.project.buildTarget=...`).
-3. Key `buildTarget=...` trong `gradle.properties`.
-4. Biến môi trường `ORG_GRADLE_PROJECT_buildTarget=...`.
+1. Command-line `-PbuildTarget=...`.
+2. System property named `org.gradle.project.buildTarget` (e.g., `-Dorg.gradle.project.buildTarget=...`).
+3. Key `buildTarget=...` in `gradle.properties`.
+4. Environment variable `ORG_GRADLE_PROJECT_buildTarget=...`.
 
-Trong nhóm file `gradle.properties`, Gradle ưu tiên **`GRADLE_USER_HOME/gradle.properties` trước file ở root project, rồi file tại installation `GRADLE_HOME`**. Vì vậy một giá trị đặt ở root có thể bị cấu hình user-home của developer ghi đè. Đừng gọi root `gradle.properties` là “giá trị không thể thay đổi”; muốn CI deterministic, hãy dùng input được cấp có chủ đích và kiểm tra khi chạy.
+Within the `gradle.properties` group, Gradle prioritizes **`GRADLE_USER_HOME/gradle.properties` before the root project file, and then the `GRADLE_HOME` installation file**. Thus a value placed at root can be overridden by a developer's user-home configuration. Do not treat root `gradle.properties` as "immutable values"; for deterministic CI, supply intentional inputs and verify them at runtime.
 
-Lưu ý: bảng trên nói về cách **nạp project property theo Gradle**, không phải thứ tự ưu tiên của một biểu thức do bạn tự viết như `providers.environmentVariable("A").orElse(providers.gradleProperty("B"))`. Chính thứ tự trong `orElse` quyết định giá trị của biểu thức đó.
+Note: the list above describes **Gradle's project property loading**, not the precedence of a custom expression you write such as `providers.environmentVariable("A").orElse(providers.gradleProperty("B"))`. The order inside `orElse` determines that expression's value.
 
-### 3.2. `gradle.properties` không giống `local.properties`
+### 3.2. `gradle.properties` Is Not Like `local.properties`
 
-Gradle **tự đọc** những file `gradle.properties` tại các vị trí được hỗ trợ. Trong Gradle core, file tên `local.properties` **không tự trở thành project properties** chỉ vì bạn tạo nó; một plugin (ví dụ Android) hoặc code build phải định nghĩa việc đọc nó. Nếu muốn hỗ trợ file local tùy chọn, cần thiết kế và tài liệu hóa rõ file path, schema, default, validation, việc ignore trong Git và cách khai báo file làm input. Không coi một file vô hình trên máy tác giả là hợp đồng chung của mọi người.
+Gradle **automatically reads** `gradle.properties` files in supported locations. In Gradle core, a file named `local.properties` **does not automatically become project properties** just because you created it; a plugin (such as Android) or custom build code must explicitly read it. If you want to support an optional local file, clearly design and document its path, schema, defaults, validation, Git ignore rule, and input declaration. Never treat an invisible file on the author's laptop as a shared team contract.
 
-## 4. Thiết kế cấu hình repository, người dùng và CI
+## 4. Designing Repository, User, and CI Configuration
 
-Ví dụ một Gradle project chọn Java 17 và có task sinh manifest từ hai giá trị vô hại:
+Example Gradle project targeting Java 17 with a task generating a manifest from two harmless values:
 
 ```text
 portable-build/
@@ -101,30 +101,30 @@ portable-build/
 rootProject.name = 'portable-build'
 ```
 
-Root `gradle.properties` — **chỉ các lựa chọn dùng chung, không chứa đường dẫn hay mật khẩu**:
+Root `gradle.properties` — **shared choices only, containing no paths or passwords**:
 
 ```properties
 org.gradle.caching=true
 ```
 
-Thư mục `gradle/wrapper` và hai script Wrapper được tạo/commit theo quy trình Gradle Wrapper của repository. Nếu repo đã có Wrapper thì không tạo lại. Bản phân phối Gradle cần tương thích với JDK đang dùng; cấu hình `toolchain` phần sau chỉ định JDK cho code Java chứ không tự khắc phục một Gradle runtime quá cũ.
+The `gradle/wrapper` directory and the two Wrapper scripts are generated/committed per the repository's Gradle Wrapper workflow. If the repo already has a Wrapper, do not regenerate it unnecessarily. The Gradle distribution must be compatible with the active JDK; the `toolchain` configuration shown later specifies the JDK for Java code and does not fix an outdated Gradle runtime.
 
-**Không đưa các dòng dưới đây vào root `gradle.properties` nếu chúng thuộc một máy:**
+**Do not put lines like the following into root `gradle.properties` if they belong to a single machine:**
 
 ```properties
-# Ví dụ không nên commit:
+# Examples not to commit:
 # org.gradle.java.home=C:/Users/alice/.jdks/temurin-17
 # systemProp.http.proxyHost=proxy-internal-only
 # repositoryPassword=my-real-token
 ```
 
-Giá trị tương ứng, nếu cần, thuộc `GRADLE_USER_HOME/gradle.properties` trên máy đã cấu hình, biến môi trường hoặc secret store của CI. Tài liệu onboarding cần ghi **tên key và mục đích**, không ghi giá trị bí mật.
+Such values, when needed, belong in `GRADLE_USER_HOME/gradle.properties` on configured machines, environment variables, or a CI secret store. Onboarding docs should list **key names and purposes**, never secret values.
 
-## 5. Ví dụ chạy được: Gradle Providers và khai báo task inputs/outputs
+## 5. Runnable Example: Gradle Providers and Declaring Task Inputs/Outputs
 
-Mục tiêu: sinh file `build/generated/environment.txt` với `target` lấy từ project property có default `local`, và `buildId` lấy từ biến môi trường `BUILD_ID` có default `none`. File được tạo tại **build directory của project**, không đặt ở đường dẫn máy cá nhân.
+Goal: generate `build/generated/environment.txt` with `target` read from a project property defaulting to `local`, and `buildId` read from the `BUILD_ID` environment variable defaulting to `none`. The file is generated inside the **project build directory**, not on a personal machine path.
 
-Dán nguyên nội dung sau vào **`build.gradle` (Groovy DSL)** của ví dụ `portable-build`:
+Paste this exact content into **`build.gradle` (Groovy DSL)** of the `portable-build` example:
 
 ```groovy
 import org.gradle.api.DefaultTask
@@ -168,48 +168,48 @@ tasks.register('writeEnvironmentManifest', WriteEnvironmentManifest) {
 }
 ```
 
-**Phân tích từng phần:**
+**Part-by-part breakdown:**
 
-- `WriteEnvironmentManifest` là task type riêng. `@Input` khai báo hai String có ảnh hưởng đến nội dung output. `@OutputFile` khai báo file tạo ra.
-- `providers.gradleProperty('buildTarget')` tìm giá trị qua cơ chế project property (bao gồm `-P`, `gradle.properties`, v.v.). `orElse('local')` là default rõ ràng của **bài demo**, không phải luật áp dụng cho deployment production.
-- `providers.environmentVariable('BUILD_ID')` chỉ đọc đúng một biến được chỉ định; không quét tất cả môi trường. `orElse('none')` tránh yêu cầu máy cá nhân phải có `BUILD_ID`.
-- `destination.set(layout.buildDirectory.file(...))` để Gradle quản lý output theo build directory, phù hợp các OS và cấu hình `layout.buildDirectory` nếu project thay đổi.
-- Trong `@TaskAction`, task chỉ dùng các property của **chính nó**; không đọc `project`, `System.getenv` hoặc trạng thái từ cấu hình bên ngoài vào lúc chạy.
-- Nội dung output được xác định bởi inputs, nên Gradle có thể kiểm tra up-to-date/build cache theo metadata thích hợp. `@OutputFile` không tự đảm bảo toàn bộ task an toàn để lưu cache nếu task còn side effect hay input khác chưa khai báo; ví dụ này cố tình chỉ ghi một file đơn giản.
+- `WriteEnvironmentManifest` is a custom task type. `@Input` declares two Strings that affect output contents. `@OutputFile` declares the generated file.
+- `providers.gradleProperty('buildTarget')` retrieves the value via the project property mechanism (including `-P`, `gradle.properties`, etc.). `orElse('local')` is an explicit default for **this demo**, not a rule for production deployments.
+- `providers.environmentVariable('BUILD_ID')` reads only the single named variable; it does not scan the entire environment. `orElse('none')` avoids forcing developer laptops to set `BUILD_ID`.
+- `destination.set(layout.buildDirectory.file(...))` lets Gradle manage outputs under the build directory, staying portable across OSes and adapting if `layout.buildDirectory` changes.
+- Inside `@TaskAction`, the task reads only **its own** properties; it does not read `project`, `System.getenv`, or external configuration state at execution time.
+- Output content is determined by declared inputs, so Gradle can perform up-to-date and build cache checks with proper metadata. `@OutputFile` alone does not automatically guarantee a task is cache-safe if the task has hidden side effects or undeclared inputs; this example intentionally writes only a single simple file.
 
-### 5.1. Chạy ở Linux/macOS với giá trị mặc định
+### 5.1. Running on Linux/macOS with Defaults
 
 ```bash
 ./gradlew -q writeEnvironmentManifest
 cat build/generated/environment.txt
 ```
 
-Giả sử **chưa đặt `buildTarget` trong user-home properties hay biến override, và `BUILD_ID` không tồn tại**, nội dung file là **chính xác**:
+Assuming **`buildTarget` is not set in user-home properties or overrides, and `BUILD_ID` does not exist**, the file contents are **exactly**:
 
 ```text
 target=local
 buildId=none
 ```
 
-Task không tự in hai dòng trên ra stdout: lệnh `cat` mới đọc file. Nếu task đã up-to-date, Gradle có thể bỏ qua task action, nhưng file vẫn có nội dung từ lần chạy hợp lệ trước.
+The task itself does not print those two lines to stdout: `cat` reads the file. If the task is already up-to-date, Gradle may skip executing the task action, while the file still holds the contents from the previous valid run.
 
-### 5.2. Chạy với giá trị tường minh ở Linux/macOS
+### 5.2. Running with Explicit Values on Linux/macOS
 
 ```bash
 BUILD_ID=ci-42 ./gradlew -q writeEnvironmentManifest -PbuildTarget=ci
 cat build/generated/environment.txt
 ```
 
-Với cùng build demo, file được tạo/được cập nhật thành:
+With the same demo build, the file is created/updated to:
 
 ```text
 target=ci
 buildId=ci-42
 ```
 
-Bởi vì hai input được khai báo, thay `-PbuildTarget` hoặc `BUILD_ID` khiến task cần xem xét thực thi lại; không phải sửa file `build.gradle` để chuyển môi trường.
+Because both inputs are declared, changing `-PbuildTarget` or `BUILD_ID` triggers Gradle to re-evaluate execution; there is no need to edit `build.gradle` to switch environments.
 
-### 5.3. Chạy trên Windows PowerShell
+### 5.3. Running on Windows PowerShell
 
 ```powershell
 $env:BUILD_ID = "ci-42"
@@ -217,15 +217,15 @@ $env:BUILD_ID = "ci-42"
 Get-Content build\generated\environment.txt
 ```
 
-Output file vẫn dùng cùng định dạng và cùng giá trị `target=ci`, `buildId=ci-42`. Trong Command Prompt có thể dùng `set BUILD_ID=ci-42` rồi `gradlew.bat ...`. Đừng dùng cú pháp `BUILD_ID=... command` của Bash trực tiếp trong PowerShell.
+The output file uses the exact same format and values `target=ci`, `buildId=ci-42`. In Command Prompt you can use `set BUILD_ID=ci-42` followed by `gradlew.bat ...`. Do not use Bash's `BUILD_ID=... command` syntax directly in PowerShell.
 
-Ví dụ này **không chứa credentials**. Nếu `BUILD_ID` là dữ liệu nhạy cảm trong dự án thật, không ghi ra file/log; thiết kế riêng đường nhận secrets.
+This example **contains no credentials**. If `BUILD_ID` were sensitive data in a real project, never write it to files/logs; design a dedicated secret-handling path.
 
-### 5.4. Khi nào phải yêu cầu cấu hình bắt buộc?
+### 5.4. When Must Required Configuration Be Enforced?
 
-Default `local` phù hợp cho bài demo hoặc task kiểm thử local. Với task **deploy production, ký release, gửi artifact**, một default như `production` khi không có property là rủi ro.
+A `local` default suits demos or local testing tasks. For tasks that **deploy to production, sign releases, or publish artifacts**, defaulting silently to `production` when a property is missing is risky.
 
-Ví dụ kiểm tra đầu vào bắt buộc bằng `Provider`:
+Example validating required input with a `Provider`:
 
 ```groovy
 tasks.register('validateDeploymentTarget') {
@@ -233,13 +233,13 @@ tasks.register('validateDeploymentTarget') {
     doLast {
         if (!target.present) {
             throw new GradleException(
-                'Thiếu -PdeploymentTarget; chọn dev, staging hoặc production'
+                'Missing -PdeploymentTarget; choose dev, staging, or production'
             )
         }
         def selected = target.get()
         if (!(selected in ['dev', 'staging', 'production'])) {
             throw new GradleException(
-                "deploymentTarget không hợp lệ: ${selected}"
+                "Invalid deploymentTarget: ${selected}"
             )
         }
         println "Selected deployment target: ${selected}"
@@ -247,16 +247,16 @@ tasks.register('validateDeploymentTarget') {
 }
 ```
 
-Đây là **đoạn Groovy DSL thêm vào file demo**, task chỉ validate và in tên môi trường, **không deploy**. Nếu viết plugin/task sản xuất, hãy đưa validation vào task type/Provider theo contract, kết nối `dependsOn` đúng task cần xác thực và không capture đối tượng Project trong task action. Tên `production` chỉ được chấp nhận khi người gọi **chọn tường minh**; cùng một input không được tự hiểu khác giữa laptop và CI.
+This is a **Groovy DSL snippet added to the demo file**; the task only validates and prints the environment name and **does not deploy**. In production plugins/tasks, move validation into a task type/Provider contract, wire `dependsOn` for tasks needing validation, and avoid capturing the `Project` object inside task actions. `production` should only be accepted when **explicitly chosen** by the caller; identical inputs must never be interpreted differently between a laptop and CI.
 
-## 6. Hạn chế phụ thuộc vào biến môi trường không được tài liệu hóa
+## 6. Avoiding Reliance on Undocumented Environment Variables
 
-Biến môi trường là công cụ phổ biến trên CI, nhưng việc dựa vào trạng thái tùy ý của shell sẽ làm build khó hiểu.
+Environment variables are common in CI, yet relying on arbitrary shell state makes builds hard to reason about.
 
-**Cách dễ gây lệch:**
+**Prone to drift:**
 
 ```groovy
-// Anti-pattern: CI khác local chỉ vì tên biến ngầm trên máy.
+// Anti-pattern: CI differs from local simply due to an implicit machine variable.
 if (System.getenv('CI')) {
     tasks.named('test') {
         enabled = false
@@ -264,43 +264,43 @@ if (System.getenv('CI')) {
 }
 ```
 
-Có nhiều lỗi thiết kế: `test` có thể chưa tồn tại nếu chưa apply Java plugin; biến `CI` có thể có giá trị chuỗi `"false"` nhưng điều kiện vẫn truthy trong Groovy; việc tắt kiểm thử ngầm khiến CI và developer chạy bộ kiểm thử khác nhau. Gradle có thể theo dõi đọc biến môi trường trong configuration, nhưng điều đó **không thay thế một hợp đồng hành vi rõ ràng**.
+This contains multiple design flaws: `test` may not exist if the Java plugin is not applied; `CI` might hold the string `"false"` yet Groovy treats it as truthy; silently disabling tests causes CI and developers to run different test suites. Gradle can track environment variable reads during configuration, yet that **does not replace an explicit behavioral contract**.
 
-**Thay bằng lựa chọn do người chạy quyết định**, ví dụ task tùy chọn tách riêng hoặc project property được đặt tên rõ:
+**Replace with caller-driven choices**, such as separate optional tasks or a clearly named project property:
 
 ```bash
 ./gradlew test
 ./gradlew test -PtestProfile=full
 ```
 
-Nếu thực sự cần `testProfile` ảnh hưởng đến task, cấu hình plugin phải xác định các giá trị được chấp nhận và wiring vào task input/filter. Không tạo luật “có biến CI thì bỏ hết test”. Trong CI, khai báo biến/cờ ở workflow để người đọc thấy được điều kiện kiểm thử.
+If `testProfile` genuinely needs to alter a task, plugin configuration should define allowed values and wire them into task inputs/filters. Never invent rules like "if `CI` is set, skip all tests". In CI, declare flags/variables visibly in the workflow so readers can see the exact test conditions.
 
-Một số biến có ý nghĩa kỹ thuật:
+Several variables have specific technical roles:
 
-- `JAVA_HOME`: vị trí JDK cho công cụ/launcher theo cơ chế của Gradle và shell.
-- `GRADLE_USER_HOME`: nơi lưu user-level config, daemon/cache, bản phân phối Wrapper.
-- `ORG_GRADLE_PROJECT_key`: đưa `key` thành Gradle project property.
-- `HTTP_PROXY`/`HTTPS_PROXY`: nhiều công cụ đọc chúng, nhưng **không nên giả định Gradle/JVM repository client tự nhận tất cả định dạng proxy theo cùng cách**; cấu hình theo JVM/Gradle/network thực tế.
-- `BUILD_ID`, `DEPLOY_ENV`: không phải biến có ngữ nghĩa mặc định của mọi Gradle build. Chỉ có tác dụng nếu chính build hoặc plugin được viết để sử dụng.
+- `JAVA_HOME`: JDK location for tools/launchers per Gradle and shell mechanisms.
+- `GRADLE_USER_HOME`: stores user-level config, daemon/caches, and Wrapper distributions.
+- `ORG_GRADLE_PROJECT_key`: exposes `key` as a Gradle project property.
+- `HTTP_PROXY`/`HTTPS_PROXY`: many tools read them, yet **do not assume Gradle/JVM repository clients interpret all proxy formats identically**; configure according to your actual JVM/Gradle/network setup.
+- `BUILD_ID`, `DEPLOY_ENV`: have no built-in default semantics across Gradle builds. They take effect only if your build or plugins explicitly use them.
 
-Khi dùng `providers.environmentVariable("MY_KEY")`, chỉ định **một key cụ thể**; tránh quét `System.getenv()` để tìm những key có prefix nào đó nếu không cần, vì điều đó có thể đưa cả môi trường thành configuration input và khiến cache mất hiệu quả.
+When using `providers.environmentVariable("MY_KEY")`, specify **one concrete key**; avoid scanning `System.getenv()` for prefixes unless needed, as that can turn the whole environment into configuration inputs and degrade cache hit rates.
 
-## 7. Không commit đường dẫn và trạng thái ổ cứng của developer
+## 7. Never Commit Developer Paths or Disk State
 
-### 7.1. Dùng Gradle layout APIs thay vì path tuyệt đối
+### 7.1. Use Gradle Layout APIs Instead of Absolute Paths
 
-| Nhu cầu | Cách nên dùng | Cách dễ gây lỗi |
+| Need | Recommended Approach | Error-Prone Approach |
 | --- | --- | --- |
-| File cấu hình nguồn | `layout.projectDirectory.file("config/schema.json")` | `/Users/alice/code/schema.json` |
-| Đường dẫn output | `layout.buildDirectory.file("generated/info.txt")` | `C:\Users\Alice\Desktop\out.txt` |
-| Thư mục output | `layout.buildDirectory.dir("reports/custom")` | `/tmp/my-report` khi muốn dữ liệu được quản lý lâu dài |
-| Đường dẫn thư mục hiện tại | `layout.projectDirectory` hoặc `rootProject.layout.projectDirectory` đúng ngữ cảnh | `new File(".")` với giả định mọi lệnh được gọi từ cùng current directory |
-| Compiler JDK | `java.toolchain.languageVersion` | Hardcode `/opt/jdk-17/bin/javac` |
-| File input của task | `RegularFileProperty` / `ConfigurableFileCollection` + annotation phù hợp | Task tự mò trong `~/Downloads` |
+| Source config file | `layout.projectDirectory.file("config/schema.json")` | `/Users/alice/code/schema.json` |
+| Output file path | `layout.buildDirectory.file("generated/info.txt")` | `C:\Users\Alice\Desktop\out.txt` |
+| Output directory | `layout.buildDirectory.dir("reports/custom")` | `/tmp/my-report` when data must be managed cleanly |
+| Current directory path | `layout.projectDirectory` or `rootProject.layout.projectDirectory` as appropriate | `new File(".")` assuming every command runs from the same working directory |
+| Compiler JDK | `java.toolchain.languageVersion` | Hardcoding `/opt/jdk-17/bin/javac` |
+| Task input file | `RegularFileProperty` / `ConfigurableFileCollection` + proper annotations | Task probing inside `~/Downloads` |
 
-Các path dùng dấu `/` trong Gradle DSL thường được chuyển thành biểu diễn filesystem của OS. Dùng provider/file property giúp Gradle biết file thuộc input hay output và có cơ chế tính toán trễ; **chỉ thay một chuỗi path tuyệt đối thành path tương đối** chưa đủ nếu task vẫn đọc file ngoài khai báo.
+Paths using `/` in Gradle DSL are normally translated to the OS's filesystem representation. Using providers/file properties informs Gradle whether a file is an input or output and enables lazy calculation; **simply replacing an absolute path string with a relative path** is insufficient if the task still reads undeclared files.
 
-Ví dụ input file do repository quản lý:
+Example of a repository-managed input file:
 
 ```groovy
 import org.gradle.api.DefaultTask
@@ -326,54 +326,54 @@ tasks.register('showSchemaName', ShowSchemaName) {
 }
 ```
 
-Đây là **đoạn minh họa**, muốn chạy phải có `config/schema.json` ở project root. `@InputFile` khai báo dependency vào nội dung file; `@PathSensitive(PathSensitivity.RELATIVE)` giúp kiểm tra đường dẫn theo vị trí tương đối thay vì mang absolute path của laptop vào fingerprint. Nó không có nghĩa Gradle sẽ tự tạo file còn thiếu.
+This is an **illustrative snippet**; running it requires `config/schema.json` at the project root. `@InputFile` declares a dependency on the file's contents; `@PathSensitive(PathSensitivity.RELATIVE)` tracks path identity relatively instead of baking a laptop's absolute path into the fingerprint. It does not mean Gradle will create a missing file automatically.
 
-### 7.2. Không lạm dụng `user.home`, `GRADLE_USER_HOME` hoặc thư mục tạm
+### 7.2. Do Not Abuse `user.home`, `GRADLE_USER_HOME`, or Temp Directories
 
-`System.getProperty("user.home")` và `GRADLE_USER_HOME` có chỗ dùng chính đáng, nhưng chúng **khác nhau giữa người dùng/runner**, có thể chứa proxy credentials, caches, init scripts và `gradle.properties` riêng. Không trộn các đường dẫn này vào metadata build cần tái lập.
+`System.getProperty("user.home")` and `GRADLE_USER_HOME` have legitimate uses, yet they **vary across users and runners**, and may hold proxy credentials, caches, init scripts, and personal `gradle.properties`. Never bake these paths into reproducible build metadata.
 
-Nếu task thật cần thư mục cache, dùng API/service phù hợp và khai báo hành vi; nếu cần output được đưa vào artifact, đặt dưới `layout.buildDirectory`. Đừng chọn `~/Desktop` hoặc `Downloads` làm đầu ra mặc định của quy trình CI.
+If a real task needs a cache directory, use appropriate APIs/services and declare its behavior; if outputs belong in build artifacts, place them under `layout.buildDirectory`. Never make `~/Desktop` or `Downloads` the default output location for a CI pipeline.
 
-### 7.3. File `local.properties` nếu thực sự cần
+### 7.3. Using `local.properties` If Genuinely Needed
 
-Một ứng dụng có thể có cấu hình cá nhân `local.properties`, nhưng phải xây dựng **hợp đồng riêng**:
+An application may use a personal `local.properties`, provided you establish a **clear contract**:
 
-1. `local.properties.example` chứa key mẫu an toàn, không chứa secrets.
-2. `local.properties` được ignore trong Git.
-3. Build đọc file bằng API phù hợp, xử lý file không tồn tại và validate type/range.
-4. Input file/config được khai báo để configuration cache và task up-to-date nhận ra thay đổi.
-5. CI có đường cung cấp key tương đương mà không phải tạo file thủ công bằng thao tác ngoài tài liệu.
+1. `local.properties.example` contains safe sample keys with no secrets.
+2. `local.properties` is ignored in Git.
+3. The build reads the file via proper APIs, handles missing files, and validates types/ranges.
+4. File/config inputs are declared so the configuration cache and up-to-date checks notice changes.
+5. CI has a way to supply equivalent keys without manually creating undocumented files.
 
-Với một hoặc hai giá trị, `-P...` và Gradle Providers thường **đơn giản hơn** tự phát minh một parser file cá nhân. Không ép mọi module có `local.properties` khi chỉ muốn đổi target hoặc version.
+For one or two values, `-P...` and Gradle Providers are usually **simpler** than inventing a custom per-file parser. Do not force every module to maintain a `local.properties` just to toggle a target or version.
 
-## 8. Cố định Gradle và Java, tránh “máy nào có JDK đó”
+## 8. Pinning Gradle and Java Instead of "Whatever JDK Is on the Machine"
 
-Hai JVM liên quan đến build Java có thể khác nhau:
+Two JVMs involved in a Java build can differ:
 
-1. **JVM chạy Gradle/Gradle Daemon**: quyết định Gradle core/plugins có chạy được hay không.
-2. **JDK toolchain cho task Java**: có thể dùng để compile, test hoặc javadoc tùy cấu hình, giúp các máy dùng cùng yêu cầu ngôn ngữ/công cụ.
+1. **JVM running Gradle / Gradle Daemon**: determines whether Gradle core and plugins can run.
+2. **JDK toolchain for Java tasks**: used to compile, test, or run javadoc per configuration, keeping language/tool requirements uniform across machines.
 
 ### 8.1. Gradle Wrapper
 
-Repository cần commit `gradlew`, `gradlew.bat`, `gradle/wrapper/gradle-wrapper.jar` và `gradle/wrapper/gradle-wrapper.properties`. Tất cả developer và CI gọi **Wrapper**:
+The repository should commit `gradlew`, `gradlew.bat`, `gradle/wrapper/gradle-wrapper.jar`, and `gradle/wrapper/gradle-wrapper.properties`. Every developer and CI job invokes the **Wrapper**:
 
 ```bash
 ./gradlew --version
 ./gradlew build
 ```
 
-Trên Windows PowerShell:
+On Windows PowerShell:
 
 ```powershell
 .\gradlew.bat --version
 .\gradlew.bat build
 ```
 
-Đừng phụ thuộc vào một bản `gradle` toàn cục do máy cá nhân đã cài. Wrapper pin **Gradle version**, không tự pin JDK hoặc mọi dependency.
+Never rely on a globally pre-installed `gradle` binary on a personal machine. The Wrapper pins the **Gradle version**; it does not automatically pin the JDK or all dependencies.
 
-### 8.2. Java toolchain
+### 8.2. Java Toolchain
 
-Trong một project áp dụng Java plugin, file `build.gradle` có thể khai báo:
+In a project applying the Java plugin, `build.gradle` can declare:
 
 ```groovy
 import org.gradle.jvm.toolchain.JavaLanguageVersion
@@ -389,27 +389,27 @@ java {
 }
 ```
 
-Đây là **một file ví dụ riêng** cho Java project; không dán nguyên lên phần demo `WriteEnvironmentManifest` nếu bạn muốn giữ demo chỉ có task sinh file. Toolchain cho Gradle biết cần JDK phù hợp để chạy các Java tasks. Nó **không tự cài được JDK trong mọi môi trường**: nếu máy thiếu JDK, cần cấu hình toolchain resolver/download repository được hỗ trợ hoặc cài JDK tương ứng trên runner. Toolchain và JVM chạy Gradle có các quy tắc khác nhau; kiểm tra version compatibility của Gradle Wrapper.
+This is a **separate example file** for a Java project; do not paste it straight over the `WriteEnvironmentManifest` demo if you want to keep that demo as a file-generation-only task. A toolchain tells Gradle which JDK is needed to run Java tasks. It **cannot automatically install a JDK in every environment**: if a machine lacks the JDK, you must configure a supported toolchain resolver/download repository or pre-install the matching JDK on the runner. Toolchains and the JVM running Gradle follow different rules; verify Gradle Wrapper version compatibility.
 
-Khi có yêu cầu bytecode chạy được trên Java 17, đối với `JavaCompile` có thể kết hợp `options.release = 17` nếu phù hợp project và toolchain; đây là kiểm soát API/bytecode mục tiêu, không thay bằng `JAVA_HOME` tùy tiện.
+When bytecode must target Java 17, `JavaCompile` can combine `options.release = 17` if appropriate for the project and toolchain; that constrains the target API/bytecode, rather than misusing `JAVA_HOME`.
 
-### 8.3. Không commit `org.gradle.java.home` trỏ máy cá nhân
+### 8.3. Never Commit `org.gradle.java.home` Pointing to a Personal Machine
 
-`org.gradle.java.home` có thể dùng để chỉ JDK cho Gradle process. Nhưng commit `org.gradle.java.home=C:/Users/alice/...` vào root `gradle.properties` sẽ làm build của Linux/macOS lỗi hoặc chọn sai JVM. Cấu hình đường dẫn riêng thuộc local user home hoặc CI environment. Nếu nhiều developer cần setup, tài liệu onboarding phải ghi yêu cầu **JDK version**, không ghi ổ đĩa cụ thể của một thành viên.
+`org.gradle.java.home` can specify the JDK for the Gradle process. Yet committing `org.gradle.java.home=C:/Users/alice/...` into root `gradle.properties` breaks Linux/macOS builds or selects the wrong JVM. Machine-specific paths belong in local user home or CI environments. When onboarding developers, docs should state the required **JDK version**, never a teammate's specific drive path.
 
-## 9. Repository, dependency và network cũng là một phần môi trường
+## 9. Repositories, Dependencies, and Network Are Also Part of the Environment
 
-Một build có thể chạy trên laptop vì cache đã đầy đủ hoặc Maven mirror chỉ cấu hình ở máy tác giả. CI mới clone có cache rỗng sẽ lỗi, dù Gradle script không dùng đường dẫn tuyệt đối.
+A build can pass on a laptop simply because local caches are warm or a Maven mirror is configured only on the author's machine. A freshly cloned CI runner with an empty cache will fail, even if the Gradle script contains zero absolute paths.
 
-**Hợp đồng dependency nên thể hiện:**
+**The dependency contract should express:**
 
-- Plugin repositories trong `pluginManagement.repositories` tại settings.
-- Project dependency repositories trong `repositories` hoặc `dependencyResolutionManagement.repositories` theo policy.
-- Artifact coordinates và versions đủ rõ; cân nhắc version catalogs, dependency locking và dependency verification khi cần tái lập chặt chẽ.
-- Private repository URL/host được khai báo đúng cách, nhưng credentials được cấp qua môi trường an toàn.
-- CI có quyền ra mạng hoặc dùng mirror/cache được cấp phát theo chính sách.
+- Plugin repositories in `pluginManagement.repositories` inside settings.
+- Project dependency repositories in `repositories` or `dependencyResolutionManagement.repositories` per policy.
+- Clear artifact coordinates and versions; consider version catalogs, dependency locking, and dependency verification for strict reproducibility.
+- Private repository URLs/hosts declared properly, with credentials supplied through secure environments.
+- CI network access or access to provisioned mirrors/caches per organizational policy.
 
-Ví dụ settings xác định nơi resolve plugin và project dependencies:
+Example `settings.gradle` specifying where plugins and project dependencies resolve:
 
 ```groovy
 pluginManagement {
@@ -427,57 +427,57 @@ dependencyResolutionManagement {
 rootProject.name = 'portable-build'
 ```
 
-Đây là **một biến thể thay thế của `settings.gradle` demo**, không phải file cần đặt cạnh file settings cũ. Với doanh nghiệp, cần thêm repository nội bộ/credentials theo policy. `gradlePluginPortal()` giải quyết plugin, còn `mavenCentral()` trong `dependencyResolutionManagement` giải quyết dependency project; đừng nhầm `buildscript.repositories`, plugin repositories và project repositories.
+This is an **alternative variant of the demo `settings.gradle`**, not a second settings file placed alongside the old one. In enterprise environments, add internal repositories/credentials per policy. `gradlePluginPortal()` resolves plugins, whereas `mavenCentral()` in `dependencyResolutionManagement` resolves project dependencies; do not confuse `buildscript.repositories`, plugin repositories, and project repositories.
 
-**Tránh các giả định ngầm** như “máy tôi đã có dependency trong `~/.gradle/caches` nên CI sẽ build offline”. Lần chạy đầu trên máy sạch có thể cần download Gradle distribution, plugins và Maven dependencies. Cache là **tối ưu**, không phải nguồn duy nhất của artifact.
+**Avoid implicit assumptions** like "my machine already has dependencies in `~/.gradle/caches`, so CI can build offline". A first run on a clean machine may need to download the Gradle distribution, plugins, and Maven dependencies. Caches are an **optimization**, not the canonical source of artifacts.
 
-## 10. Secrets: tách nguồn cấp phát khỏi build logic
+## 10. Secrets: Separating Provisioning from Build Logic
 
-Mật khẩu/token là cấu hình theo môi trường nhưng có ràng buộc bảo mật riêng:
+Passwords/tokens are per-environment configuration with strict security constraints:
 
-- Không commit `repositoryPassword`, API key, SSH private key, keystore password vào root `gradle.properties`, build scripts hoặc file mẫu.
-- Không truyền secret bằng `-Ppassword=...` nếu lệnh có thể hiện trong shell history, process list hoặc CI logs. Cách này dễ làm lộ giá trị, dù Gradle vẫn nhận được project property.
-- Ưu tiên secret store của CI, môi trường được kiểm soát hoặc `GRADLE_USER_HOME/gradle.properties` với quyền file phù hợp; thiết kế credentials bằng Gradle Credentials API khi repo/plugin hỗ trợ.
-- Không in toàn bộ `./gradlew properties` vào log công khai; task này có thể hiển thị project properties chứa dữ liệu nhạy cảm.
-- Không đưa secret vào `@Input` chỉ để “theo dõi thay đổi” mà không xét bảo vệ build cache/report; không in nó vào output artifact, `println`, test report hoặc build scan.
+- Never commit `repositoryPassword`, API keys, SSH private keys, or keystore passwords to root `gradle.properties`, build scripts, or sample files.
+- Never pass secrets via `-Ppassword=...` if commands can appear in shell history, process lists, or CI logs. That easily leaks values even though Gradle receives the project property.
+- Prefer a CI secret store, controlled environment variables, or `GRADLE_USER_HOME/gradle.properties` with restrictive file permissions; configure credentials through the Gradle Credentials API when repositories/plugins support it.
+- Never print all of `./gradlew properties` into public logs; that task can display project properties holding sensitive data.
+- Never mark a secret as `@Input` just to "track changes" without protecting build caches/reports; never write it to output artifacts, `println`, test reports, or build scans.
 
-Một cú pháp cấp project property bằng environment từ CI:
+Example syntax supplying a project property via CI environment variables:
 
 ```bash
 export ORG_GRADLE_PROJECT_repoUser="user-from-ci"
-# repoPassword do secret store cấp dưới dạng ORG_GRADLE_PROJECT_repoPassword.
+# repoPassword is supplied by the secret store as ORG_GRADLE_PROJECT_repoPassword.
 ./gradlew help
 ```
 
-Đây chỉ là ví dụ **cách cấp**; bản thân `repoUser`/`repoPassword` không có tác dụng nếu build chưa dùng chúng trong credentials configuration. Không tự viết token thật vào script hoặc môi trường ví dụ. Với Gradle configuration cache, hạn chế đọc secrets eagerly tại configuration và giữ đúng policy lưu trữ cache/credentials của CI.
+This only illustrates **how to supply** them; `repoUser`/`repoPassword` themselves have no effect unless the build consumes them in credentials configuration. Never write real tokens into example scripts or environments. With the Gradle configuration cache, avoid reading secrets eagerly during configuration and follow your CI's cache/credentials retention policies.
 
-## 11. Configuration cache và build cache: không chữa được cấu hình ẩn
+## 11. Configuration Cache and Build Cache Cannot Fix Hidden Configuration
 
-**Configuration cache** ghi nhớ kết quả configuration/task graph. **Build cache** tái sử dụng outputs của task khi fingerprint inputs/implementation phù hợp. Cả hai đều giúp build nhanh hơn, nhưng **không thể đoán input mà task không khai báo**.
+**Configuration cache** records configuration results and the task graph. **Build cache** reuses task outputs when input/implementation fingerprints match. Both speed up builds, yet **neither can guess inputs a task failed to declare**.
 
-Ví dụ hai cách đọc biến môi trường:
+Two ways to read an environment variable:
 
 ```groovy
-// Eager: đọc ngay ở configuration (Gradle có thể track làm configuration input).
+// Eager: reads immediately at configuration (Gradle can track as a configuration input).
 def idAtConfiguration = System.getenv('BUILD_ID') ?: 'none'
 
-// Lazy: Provider chỉ đọc khi cần, có thể wire vào input của task.
+// Lazy: Provider reads only when needed and can be wired to a task input.
 def idProvider = providers.environmentVariable('BUILD_ID').orElse('none')
 ```
 
-Gradle hiện đại có thể track các lần đọc `System.getenv("BUILD_ID")`/file ở configuration, làm cache entry bị invalidated khi giá trị đổi. Tuy nhiên, nếu task không khai báo input và chỉ dựa vào state mutable, task up-to-date/build cache vẫn có thể đưa kết quả sai. **Provider được nối vào `@Input`** như ví dụ `WriteEnvironmentManifest` giúp Gradle hiểu input ở cấp task.
+Modern Gradle tracks reads of `System.getenv("BUILD_ID")`/files during configuration, invalidating the cache entry when values change. Still, if a task omits input declarations and relies on mutable state, up-to-date checks and the build cache can produce stale results. **Wiring a Provider into `@Input`** like `WriteEnvironmentManifest` lets Gradle understand inputs at the task level.
 
-Một số cách can thiệp không nên dùng trong configuration:
+Patterns to avoid during configuration:
 
-- Quét `System.getenv()` mọi key, rồi lựa chọn ngầm theo host/username.
-- Chạy `git rev-parse`, gọi `ProcessBuilder` hoặc `execute()` trực tiếp trong configuration.
-- Đọc file ngoài repository nhưng không mô tả nguồn, đường dẫn, khả năng không tồn tại.
-- Dùng giờ hiện tại hoặc số ngẫu nhiên để tạo version/build key trong configuration.
-- Gắn đường dẫn tuyệt đối máy cá nhân vào inputs nếu Gradle cần cache portable qua OS/máy.
+- Scanning all keys in `System.getenv()`, then branching implicitly on host or username.
+- Running `git rev-parse`, invoking `ProcessBuilder`, or calling `execute()` directly during configuration.
+- Reading files outside the repository without documenting source, path, and missing-file behavior.
+- Using current timestamps or random numbers to compute versions/build keys during configuration.
+- Embedding personal machine absolute paths into inputs if Gradle needs portable caching across OSes/machines.
 
-Khi thực sự cần gọi công cụ ngoài trong configuration, dùng Gradle `providers.exec()`/`ValueSource` theo tài liệu cấu hình cache; nếu có thể, chuyển thao tác sang task action với inputs/outputs. Nếu cần giá trị git commit cho artifact, CI có thể truyền revision qua project property/provider, hoặc build logic dùng ValueSource theo quy tắc Gradle; không ép tất cả build trên máy developer phải có `git` executable trên `PATH`.
+When genuinely needing to run an external tool during configuration, use Gradle's `providers.exec()`/`ValueSource` per configuration cache docs; whenever possible, move work into a task action with explicit inputs/outputs. If an artifact needs a Git commit hash, CI can pass the revision via a project property/provider, or build logic can use a `ValueSource` per Gradle rules—never force every developer machine to have `git` on `PATH`.
 
-Để kiểm tra cache trên bài demo:
+To test caching on the demo:
 
 ```bash
 ./gradlew writeEnvironmentManifest --configuration-cache
@@ -485,11 +485,11 @@ Khi thực sự cần gọi công cụ ngoài trong configuration, dùng Gradle 
 ./gradlew writeEnvironmentManifest -PbuildTarget=ci --configuration-cache
 ```
 
-Lần hai **có thể** reuse configuration cache khi cùng tasks, cùng inputs cấu hình và build/plugin tương thích. Lần ba đổi project property `buildTarget` nên Gradle có thể phải invalidate configuration state hoặc cập nhật input của task tùy thời điểm/provider. Hãy dựa vào log Gradle để phân biệt `Configuration cache entry reused`, `UP-TO-DATE` và build cache hit; ba hiện tượng này không có cùng ý nghĩa. Thay đổi `BUILD_ID` khi đã wire Provider vào task input giúp task nhận ra khác biệt dữ liệu.
+The second run **can** reuse the configuration cache given the same tasks, matching configuration inputs, and compatible build/plugins. The third run changes project property `buildTarget`, so Gradle may need to invalidate configuration state or update the task input depending on timing/providers. Rely on Gradle logs to distinguish `Configuration cache entry reused`, `UP-TO-DATE`, and a build cache hit; these three outcomes do not mean the same thing. Changing `BUILD_ID` when wired via a Provider to a task input lets the task recognize the data change.
 
-## 12. CI: xác nhận build chạy trên máy sạch và nhiều hệ điều hành
+## 12. CI: Verifying Builds on Clean Machines and Multiple Operating Systems
 
-CI tốt phải tự mô tả **JDK version, Gradle entrypoint, biến/cờ môi trường và task cần chạy**. Ví dụ GitHub Actions cho repo demo:
+Good CI explicitly declares **JDK version, Gradle entrypoint, environment variables/flags, and tasks to run**. Example GitHub Actions workflow for the demo repo:
 
 ```yaml
 name: Verify portable Gradle configuration
@@ -528,71 +528,71 @@ jobs:
         run: .\gradlew.bat writeEnvironmentManifest -PbuildTarget=ci
 ```
 
-Ví dụ workflow chạy task **của `build.gradle` ở phần 5**, không chạy release/deploy. Các runner được cấp `BUILD_ID` tường minh và gọi Wrapper đã commit. Trên Linux/macOS, script `gradlew` cần bit executable trong Git; trên Windows có `gradlew.bat`. Bản phân phối Gradle, plugin/JDK cần tương thích với runner và mạng hiện hành.
+This workflow runs the task **from `build.gradle` in Section 5**; it does not run release/deploy. Runners receive `BUILD_ID` explicitly and invoke the committed Wrapper. On Linux/macOS, `gradlew` needs the executable permission bit in Git; on Windows, `gradlew.bat` is used. The Gradle distribution, plugins, and JDK must be compatible with the runner and network environment.
 
-Các task Java thật như `test`/`build` chỉ tồn tại khi plugin tạo chúng; muốn kiểm chứng thêm thì đưa chúng vào workflow tương ứng. CI đa OS đặc biệt hữu ích để phát hiện path separator, case-sensitive file names, encoding, shell syntax, permission và timezone.
+Real Java tasks such as `test`/`build` exist only when plugins create them; add them to the workflow when verifying full Java projects. Multi-OS CI is especially effective at catching path separators, case-sensitive filenames, encodings, shell syntax, file permissions, and timezones.
 
-**Không dùng việc CI đang pass trên runner đã có cache làm bằng chứng duy nhất.** Khi điều tra lỗi phụ thuộc máy, thử runner sạch hoặc build với `--refresh-dependencies` nếu cần kiểm tra dependency metadata, và bảo đảm build không phụ thuộc vào secrets/registry chỉ một nhân viên có quyền. `--refresh-dependencies` không có nghĩa “xóa mọi cache và tải lại tất cả bytes”; đọc log để biết phần nào thực sự được resolve.
+**Never treat a passing CI run on a cached runner as sole proof.** When investigating machine dependencies, test on a clean runner or use `--refresh-dependencies` if checking dependency metadata, and confirm the build does not rely on secrets/registries accessible to only one employee. `--refresh-dependencies` does not mean "delete every cache and re-download every byte"; inspect logs to see what was actually resolved.
 
-## 13. Một quy trình chuẩn hóa môi trường trong dự án có sẵn
+## 13. A Process for Standardizing Environment Config in an Existing Project
 
-**Bước 1 — liệt kê các giả định ngầm.** Tìm các dấu hiệu: đường dẫn `C:\Users\...`, `/Users/...`, `/home/name/...`, `System.getenv`, `System.getProperty("user.home")`, `new File(".")`, `local.properties`, `System.currentTimeMillis`, `new Date()`, `git` hoặc network call chạy trong configuration, repository được khai báo ở init script cá nhân.
+**Step 1 — Inventory implicit assumptions.** Search for signs: `C:\Users\...`, `/Users/...`, `/home/name/...`, `System.getenv`, `System.getProperty("user.home")`, `new File(".")`, `local.properties`, `System.currentTimeMillis`, `new Date()`, `git` or network calls during configuration, and repositories declared in personal init scripts.
 
-**Bước 2 — phân loại input.** Biến nào là cấu hình dùng chung, biến nào là lựa chọn của invocation, biến nào là secret, biến nào là file input/output? Đừng dồn mọi thứ vào một file `gradle.properties` commit chung.
+**Step 2 — Classify inputs.** Which variables are shared settings, per-invocation choices, secrets, or file inputs/outputs? Do not dump everything into one committed `gradle.properties`.
 
-**Bước 3 — định nghĩa tên, kiểu và default.** Ví dụ `buildTarget ∈ {local, ci}`; local có thể mặc định `local`, nhưng deploy target phải được chọn tường minh. Với đường dẫn, mô tả nó có thể vắng mặt không, relative to root nào, và có cần tạo thư mục không.
+**Step 3 — Define names, types, and defaults.** For example `buildTarget ∈ {local, ci}`; `local` may default to `local`, whereas deploy targets must be selected explicitly. For paths, document whether they may be absent, which root they are relative to, and whether directories should be created.
 
-**Bước 4 — chuyển dữ liệu vào Gradle Providers.** Dùng `providers.gradleProperty("...")`, `providers.environmentVariable("...")`, `providers.systemProperty("...")` và `providers.fileContents(...)` phù hợp. Nối Provider vào task property/input; tránh gọi `.get()` ở configuration khi chưa cần.
+**Step 4 — Move data into Gradle Providers.** Use `providers.gradleProperty("...")`, `providers.environmentVariable("...")`, `providers.systemProperty("...")`, and `providers.fileContents(...)` as appropriate. Wire Providers into task properties/inputs; avoid calling `.get()` during configuration when unnecessary.
 
-**Bước 5 — chuẩn hóa runtime.** Commit Wrapper, chọn Java toolchain, xác nhận JDK chạy Gradle, chính sách plugin repositories, dependency versions/lock và artifact verification.
+**Step 5 — Standardize the runtime.** Commit the Wrapper, configure Java toolchains, verify the JDK running Gradle, plugin repository policies, dependency versions/locks, and artifact verification.
 
-**Bước 6 — viết tài liệu setup local + CI.** Nêu rõ command Bash/PowerShell, key bắt buộc, nơi cấp secrets, cách test; cho phép developer dùng user-home Gradle properties nhưng không yêu cầu “copy cấu hình từ máy A”.
+**Step 6 — Write local + CI setup docs.** Document Bash/PowerShell commands, required keys, where secrets are provisioned, and how to test; allow developers to use user-home Gradle properties without requiring "copy config from machine A".
 
-**Bước 7 — kiểm chứng bằng môi trường mới.** Clone sạch trên máy/runner khác, chạy `./gradlew --version`, `./gradlew help`, task demo và project tests tương ứng. So sánh outputs dự kiến, không chỉ nhìn mã thoát `0`.
+**Step 7 — Verify on a clean environment.** Freshly clone on another machine/runner, run `./gradlew --version`, `./gradlew help`, demo tasks, and project tests. Verify actual outputs rather than just exit code `0`.
 
-**Bước 8 — kiểm tra cache và thay đổi input.** Chạy hai lần cùng config, sau đó đổi đúng một input; quan sát task rerun/up-to-date, configuration cache hit/miss. Nếu đổi biến mà task vẫn bị xem là up-to-date dù output đáng ra khác, task đang thiếu input declaration hoặc logic phụ thuộc ngầm.
+**Step 8 — Verify caching and input changes.** Run twice with identical config, then change a single input; observe task rerun/up-to-date and configuration cache hit/miss. If changing a variable leaves a task `UP-TO-DATE` even though outputs should change, the task is missing an input declaration or has implicit logic dependencies.
 
-## 14. Lỗi thường gặp và cách xử lý
+## 14. Common Symptoms and Fixes
 
-| Dấu hiệu | Nguyên nhân phổ biến | Hướng xử lý |
+| Symptom | Common Cause | Resolution |
 | --- | --- | --- |
-| Build chỉ chạy trên laptop một developer | Đường dẫn user home/ổ cứng hardcode; file local chưa commit hoặc chưa cấp ở CI | Dùng `layout.projectDirectory`/`layout.buildDirectory`, khai báo required files; tài liệu hóa cách cấp input |
-| Windows lỗi nhưng Linux pass | Shell syntax, separator, permission, path case hoặc file encoding | Dùng script Wrapper tương ứng, Gradle file APIs, CI matrix; tránh command shell tùy OS trong task action |
-| CI compile bằng Java khác local | Gradle runtime/JDK toolchain không cố định | Pin Wrapper và toolchain; cấu hình Java version trên CI; kiểm tra compatibility |
-| `JAVA_HOME` đúng mà Java compiler vẫn khác | Java toolchain của task được chọn độc lập | Kiểm tra `java.toolchain`, `javaToolchains` task và compiler/test runtime tương ứng |
-| `-PbuildTarget=ci` không có hiệu lực | Script đọc `System.getenv("TARGET_ENV")` thay vì project property | Thống nhất một nguồn `providers.gradleProperty("buildTarget")` và test override |
-| Root `gradle.properties` bị ghi đè | User-home `gradle.properties` hoặc `-P` có precedence cao | Kiểm tra nguồn property đang dùng, làm contract rõ ràng; CI cấp flag tường minh |
-| Thêm `local.properties` mà Gradle không đọc | Gradle core không tự import file đó | Cần plugin/build logic đọc file hoặc dùng Gradle project property |
-| Task báo `UP-TO-DATE` dù input môi trường đổi | Task đọc ngầm biến/file thay vì khai báo `@Input`/`@InputFile` | Nối Provider vào typed task property; kiểm tra inputs/outputs |
-| Configuration cache không reuse | Configuration đọc nhiều env vars, chạy subprocess, phụ thuộc volatile input | Dùng narrow Providers, chuyển hoạt động sang task; xem Gradle CC report |
-| Build offline chỉ thành công trên một máy | Dependency/plugin/JDK distribution đã cache local, CI chưa có | Khai báo repository/network, lock/version, cấp quyền mirror; kiểm tra clean environment |
-| Maven repo xác thực lỗi ở CI | Credentials chỉ có trên laptop hoặc đã hardcode sai | Đưa credentials vào secret store/user-home; cấu hình quyền truy cập qua Gradle API |
-| File sinh ra mang path/username cá nhân | Task dùng `user.home` hoặc absolute path trong nội dung output | Tách path runtime khỏi nội dung artifact, dùng relative paths và normalized inputs |
-| Log lộ token | In toàn bộ project properties/env vars hoặc truyền token qua CLI | Giảm log, dùng secret manager, tránh command-line secrets và output chứa credentials |
-| Test theo timezone/locale của máy | Test dựa vào timezone/default charset/locale của host | Cố định đầu vào phù hợp trong test task/app, ưu tiên clock/locale inject được, kiểm thử đa OS |
+| Build passes only on one developer's laptop | Hardcoded user-home/disk paths; local files uncommitted or missing in CI | Use `layout.projectDirectory`/`layout.buildDirectory`, declare required files; document input provisioning |
+| Fails on Windows, passes on Linux | Shell syntax, separators, permissions, path casing, or file encoding | Use the right Wrapper script, Gradle file APIs, CI matrix; avoid OS-specific shell commands in task actions |
+| CI compiles with a different Java than local | Gradle runtime / JDK toolchain unpinned | Pin Wrapper and toolchains; configure Java version in CI; check compatibility |
+| `JAVA_HOME` is right yet Java compiler differs | Task Java toolchain is resolved independently | Inspect `java.toolchain`, `javaToolchains` task, and compiler/test runtime |
+| `-PbuildTarget=ci` has no effect | Script reads `System.getenv("TARGET_ENV")` instead of project property | Standardize on one source `providers.gradleProperty("buildTarget")` and test overrides |
+| Root `gradle.properties` gets overridden | User-home `gradle.properties` or `-P` has higher precedence | Inspect property sources in use, clarify contract; CI passes explicit flags |
+| Added `local.properties` yet Gradle ignores it | Gradle core does not auto-import that file | Add plugin/build logic to read it or switch to Gradle project properties |
+| Task stays `UP-TO-DATE` despite env input change | Task reads variable/file implicitly instead of declaring `@Input`/`@InputFile` | Wire Provider into typed task property; audit inputs/outputs |
+| Configuration cache misses every run | Configuration reads many env vars, spawns subprocesses, or uses volatile inputs | Use narrow Providers, move work into tasks; inspect Gradle CC report |
+| Offline build succeeds only on one machine | Dependencies/plugins/JDK distribution cached locally, missing in CI | Declare repositories/network, locks/versions, mirror access; test on clean environment |
+| Maven repo auth fails in CI | Credentials existed only on a laptop or were wrongly hardcoded | Move credentials to secret store/user-home; configure access via Gradle API |
+| Generated file embeds personal paths/usernames | Task writes `user.home` or absolute paths into output contents | Separate runtime paths from artifact content; use relative paths and normalized inputs |
+| Logs leak tokens | Dumping all project properties/env vars or passing tokens via CLI | Reduce logging, use secret manager, avoid CLI secrets and credential-bearing outputs |
+| Tests depend on machine timezone/locale | Tests rely on host timezone/default charset/locale | Pin inputs in test tasks/apps, prefer injectable clocks/locales, test across OSes |
 
-## 15. Checklist nghiệm thu một Gradle build portable
+## 15. Acceptance Checklist for a Portable Gradle Build
 
-1. **Mọi người gọi cùng Wrapper**: đủ bốn tệp trong Git, version Gradle cố định và phù hợp plugin/JDK.
-2. **JDK cần dùng được mô tả**: Java toolchain cho tasks và JVM chạy Gradle có yêu cầu rõ ràng.
-3. **Root build không chứa đường dẫn cá nhân hoặc secret**; user-home config chỉ dành cho từng máy.
-4. **Mỗi project property môi trường có tên, kiểu, nguồn, default hoặc validation**; các target nhạy cảm như production không được chọn ngầm.
-5. **CLI `-P` và `ORG_GRADLE_PROJECT_*` được dùng có chủ ý**; người viết biết quy tắc precedence và có thể giải thích giá trị từ đâu ra.
-6. **Task inputs/outputs được khai báo** qua Gradle properties/Providers/annotations; task không âm thầm đọc file, network hoặc env bên ngoài hợp đồng.
-7. **Path đầu vào và output portable**, thuộc project/build layout hoặc thông số được cấu hình có căn cứ.
-8. **Plugin và artifact repositories được khai báo**, không trông chờ cache hay init script riêng của một nhân viên.
-9. **Local và CI có hướng dẫn nhất quán**: lệnh thực thi, required variables, secrets, test/build tasks; không yêu cầu copy file người khác.
-10. **Đã chạy thử trên môi trường sạch và đổi input**: kết quả task thay đổi đúng, up-to-date/configuration cache phản ánh input thực tế.
-11. **Không để secret lọt qua logs/artifacts/caches dùng chung**; quyền truy cập storage/CI được kiểm soát.
-12. **Nếu nhiều OS được hỗ trợ, CI kiểm chứng ít nhất các OS quan trọng** và xác nhận line ending, filesystem case, JDK, encoding.
+1. **Everyone invokes the same Wrapper**: all four files committed in Git, Gradle version pinned and compatible with plugins/JDK.
+2. **Required JDKs are documented**: Java toolchain for tasks and JVM running Gradle have clear requirements.
+3. **Root build contains no personal paths or secrets**; user-home config is strictly per-machine.
+4. **Every environment-driven project property has a name, type, source, default, or validation**; sensitive targets like production are never selected implicitly.
+5. **CLI `-P` and `ORG_GRADLE_PROJECT_*` are used intentionally**; authors understand precedence and can trace where values originate.
+6. **Task inputs/outputs are declared** via Gradle properties/Providers/annotations; tasks never silently read files, network, or env vars outside the contract.
+7. **Input and output paths are portable**, living inside project/build layout or justified configured parameters.
+8. **Plugin and artifact repositories are declared**, not relying on personal caches or private init scripts.
+9. **Local and CI instructions are consistent**: execution commands, required variables, secrets, and test/build tasks; never requiring copying someone else's files.
+10. **Verified on a clean environment and with changed inputs**: task outputs update properly, and up-to-date/configuration cache reflect real inputs.
+11. **No secrets leak through logs/artifacts/shared caches**; storage/CI access is properly controlled.
+12. **If multiple OSes are supported, CI tests at least the primary target OSes** and verifies line endings, filesystem casing, JDKs, and encoding.
 
-## Tài liệu chính thức để tra cứu
+## Official Documentation for Reference
 
-- [Gradle — Build Environment Configuration](https://docs.gradle.org/current/userguide/build_environment.html): nguồn và thứ tự ưu tiên của `-P`, `-D`, `gradle.properties`, `ORG_GRADLE_PROJECT_*`, JVM và biến môi trường.
-- [Gradle — Providers and Properties](https://docs.gradle.org/current/userguide/properties_providers.html): cách truyền dữ liệu lazy, kết nối nguồn cấu hình tới task.
-- [Gradle — Incremental Build and Task Inputs/Outputs](https://docs.gradle.org/current/userguide/incremental_build.html): khai báo file/value inputs, output và up-to-date.
-- [Gradle — Configuration Cache Requirements](https://docs.gradle.org/current/userguide/configuration_cache_requirements.html): đọc environment, file, subprocess và yêu cầu với task actions.
-- [Gradle — Configuration Cache](https://docs.gradle.org/current/userguide/configuration_cache.html): configuration cache so với build cache, đầu vào và bảo mật.
-- [Gradle — Toolchains for JVM Projects](https://docs.gradle.org/current/userguide/toolchains.html): chọn Java toolchain tách khỏi JVM chạy Gradle.
-- [Gradle — Gradle Wrapper](https://docs.gradle.org/current/userguide/gradle_wrapper.html): pin Gradle version và chạy nhất quán qua các hệ điều hành.
-- [Gradle — Dependency Locking](https://docs.gradle.org/current/userguide/dependency_locking.html): cố định phiên bản dependency khi cần build tái lập.
+- [Gradle — Build Environment Configuration](https://docs.gradle.org/current/userguide/build_environment.html): sources and precedence of `-P`, `-D`, `gradle.properties`, `ORG_GRADLE_PROJECT_*`, JVM, and environment variables.
+- [Gradle — Providers and Properties](https://docs.gradle.org/current/userguide/properties_providers.html): lazy data passing and wiring configuration sources to tasks.
+- [Gradle — Incremental Build and Task Inputs/Outputs](https://docs.gradle.org/current/userguide/incremental_build.html): declaring file/value inputs, outputs, and up-to-date checks.
+- [Gradle — Configuration Cache Requirements](https://docs.gradle.org/current/userguide/configuration_cache_requirements.html): reading environment, files, subprocesses, and requirements for task actions.
+- [Gradle — Configuration Cache](https://docs.gradle.org/current/userguide/configuration_cache.html): configuration cache vs. build cache, inputs, and security.
+- [Gradle — Toolchains for JVM Projects](https://docs.gradle.org/current/userguide/toolchains.html): selecting Java toolchains separately from the JVM running Gradle.
+- [Gradle — Gradle Wrapper](https://docs.gradle.org/current/userguide/gradle_wrapper.html): pinning the Gradle version and running consistently across operating systems.
+- [Gradle — Dependency Locking](https://docs.gradle.org/current/userguide/dependency_locking.html): pinning dependency versions when reproducible builds are required.

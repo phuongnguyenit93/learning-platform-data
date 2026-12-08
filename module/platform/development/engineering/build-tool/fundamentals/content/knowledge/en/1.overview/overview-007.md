@@ -1,95 +1,95 @@
-# Quy ước thay cho cấu hình và vai trò của cấu trúc dự án
+# Convention over Configuration and the Role of Project Structure
 
-Khi xây dựng một ứng dụng Java, build tool cần biết mã nguồn nằm ở đâu, tài nguyên nào phải được đưa vào classpath, mã kiểm thử nào cần biên dịch và kết quả build sẽ được lưu ở đâu. Nếu mỗi dự án phải khai báo tường minh tất cả những thông tin này, cấu hình sẽ dài, lặp lại và khó thống nhất giữa các nhóm.
+When building a Java application, the build tool needs to know where source code lives, which resources must be placed on the classpath, which test code needs compiling, and where build results will be stored. If every project had to explicitly declare all of this information, configuration would be long, repetitive, and difficult to keep consistent across teams.
 
-Các build tool giải quyết vấn đề đó bằng **quy ước thay cho cấu hình** (*Convention over Configuration*). Thay vì yêu cầu lập trình viên mô tả lại những điều phổ biến, công cụ và plugin cung cấp một bộ mặc định đã được thống nhất. Cấu trúc thư mục của dự án trở thành một phần của cách build tool hiểu dự án: đặt mã nguồn đúng vị trí theo quy ước thường đã đủ để công cụ tự tìm và xử lý nó.
+Build tools solve that problem using **Convention over Configuration**. Instead of requiring developers to re-describe common setups, tools and plugins provide an agreed-upon set of defaults. The project's directory structure becomes part of how the build tool understands the project: placing source code in the conventional location is usually enough for the tool to automatically locate and process it.
 
-## 1. Vì sao build tool cần quy ước?
+## 1. Why Does a Build Tool Need Conventions?
 
-Một quy trình build Java thường phải thực hiện nhiều việc:
+A Java build process typically has to perform many jobs:
 
-- Tìm các tệp mã nguồn cần biên dịch.
-- Phân biệt mã nguồn ứng dụng với mã nguồn kiểm thử.
-- Tìm tài nguyên như tệp cấu hình, mẫu HTML, ảnh hoặc dữ liệu tĩnh.
-- Xác định thư viện phụ thuộc cần có trên classpath.
-- Chạy các bước biên dịch, kiểm thử và đóng gói theo đúng thứ tự.
-- Lưu lớp đã biên dịch và sản phẩm cuối cùng vào thư mục đầu ra.
+- Locate source files to compile.
+- Distinguish application source code from test source code.
+- Locate resources such as configuration files, HTML templates, images, or static data.
+- Determine library dependencies that must be on the classpath.
+- Run compilation, testing, and packaging steps in the proper order.
+- Store compiled classes and final products in an output directory.
 
-Nếu không có quy ước, mỗi dự án có thể chọn một cách tổ chức khác nhau. Dự án A đặt mã nguồn trong `source/`, dự án B đặt trong `java/`, còn dự án C chia mã nguồn theo một cấu trúc riêng. Khi đó, mỗi dự án phải khai báo các đường dẫn tương ứng. Người mới tham gia cũng phải học cách cấu hình riêng của từng dự án trước khi có thể hiểu quy trình build.
+Without conventions, each project could choose a different layout. Project A puts source code in `source/`, project B puts it in `java/`, and project C splits source code according to a custom scheme. Each project would then have to declare its respective paths. New contributors would also have to learn each project's custom configuration before understanding its build workflow.
 
-Quy ước tạo ra một điểm chung. Khi một dự án tuân theo cấu trúc được công cụ hỗ trợ, build tool có thể suy ra phần lớn thông tin cần thiết từ vị trí tệp và loại plugin đã áp dụng. Cấu hình chỉ cần tập trung vào những điểm thực sự khác biệt.
+Conventions create common ground. When a project follows a structure supported by the tool, the build tool can infer most of the needed information from file locations and applied plugin types. Configuration only needs to focus on what genuinely differs.
 
-## 2. Convention over Configuration là gì?
+## 2. What Is Convention over Configuration?
 
-**Convention over Configuration** là cách thiết kế trong đó hệ thống cung cấp các quy tắc và giá trị mặc định hợp lý cho những trường hợp phổ biến. Người sử dụng chỉ cần khai báo thêm khi muốn thay đổi hành vi mặc định.
+**Convention over Configuration** is a design approach in which a system provides sensible rules and default values for common cases. Users only need to add declarations when they want to override default behavior.
 
-Ví dụ, với một dự án Java thông thường, plugin Java của Gradle mặc định tìm mã nguồn chính trong `src/main/java` và mã nguồn kiểm thử trong `src/test/java`. Nếu dự án sử dụng đúng các thư mục này, bạn không cần liệt kê từng thư mục trong build script.
+For example, for a typical Java project, Gradle's Java plugin searches by default for main source code in `src/main/java` and test source code in `src/test/java`. If the project uses these directories, you do not need to list each directory in the build script.
 
-Quy trình có thể hình dung như sau:
+The workflow can be visualized as follows:
 
 ```text
-Build file và plugin
+Build file and plugins
         |
         v
-Các quy ước mặc định được áp dụng
+Default conventions are applied
         |
         v
-Build tool xác định mã nguồn, tài nguyên và mã kiểm thử
+Build tool identifies source code, resources, and test code
         |
         v
-Biên dịch -> Kiểm thử -> Đóng gói
+Compile -> Test -> Package
         |
         v
-Sản phẩm được ghi vào thư mục đầu ra
+Products are written to the output directory
 ```
 
-Điều này không có nghĩa là dự án không còn cấu hình. Build tool vẫn cần cấu hình cho những quyết định riêng như phiên bản Java, thư viện phụ thuộc, tên artifact, plugin bổ sung hoặc đường dẫn tùy chỉnh. Điểm khác biệt là các thông tin phổ biến đã có mặc định, nên dự án không phải khai báo lại chúng.
+This does not mean the project has no configuration left. The build tool still needs configuration for specific decisions like the Java version, library dependencies, artifact name, additional plugins, or custom paths. The difference is that common details already have defaults, so projects do not have to re-declare them.
 
-### Lợi ích của quy ước
+### Benefits of Conventions
 
-**Giảm cấu hình lặp lại.** Nhiều dự án Java có cùng cách bố trí mã nguồn. Build script có thể ngắn hơn vì không phải khai báo lại các đường dẫn chuẩn.
+**Reducing repetitive configuration.** Many Java projects share the same source layout. Build scripts can be shorter because standard paths do not need to be re-declared.
 
-**Tạo tính nhất quán.** Thành viên trong nhóm có thể tìm mã nguồn, tài nguyên và kiểm thử ở những vị trí quen thuộc. Việc đọc dự án khác cũng dễ dàng hơn.
+**Creating consistency.** Team members can find source code, resources, and tests in familiar places. Reading other projects also becomes easier.
 
-**Giúp công cụ phối hợp tốt hơn.** Build tool, IDE, hệ thống CI và các plugin thường cùng hiểu những cấu trúc phổ biến. Khi dự án tuân theo quy ước, các công cụ có thể nhận diện nội dung mà ít cần cấu hình bổ sung.
+**Helping tools collaborate better.** Build tools, IDEs, CI systems, and plugins usually understand common layouts alike. When a project follows conventions, tools can recognize contents with minimal extra configuration.
 
-**Giảm chi phí bảo trì.** Khi một dự án dùng cấu trúc chuẩn, việc thay đổi máy phát triển hoặc đưa dự án lên CI thường ít phụ thuộc vào những đường dẫn riêng do từng người tự đặt.
+**Lowering maintenance cost.** When a project uses a standard layout, changing development machines or onboarding the project onto CI relies less on custom paths invented by individuals.
 
-### Đổi lại, cần hiểu quy ước
+### In Return, You Must Understand the Conventions
 
-Quy ước chỉ hữu ích khi nhóm biết công cụ đang mong đợi điều gì. Nếu đặt tệp ở vị trí khác với mặc định mà không khai báo lại, build tool có thể bỏ qua tệp đó. Vì vậy, khi một tệp không được biên dịch, không được đóng gói hoặc không xuất hiện trên classpath, cần kiểm tra cả vị trí tệp lẫn cấu hình source set/resource trước khi kết luận rằng mã nguồn bị lỗi.
+Conventions are only helpful when the team knows what the tool expects. If you place a file in a non-default location without re-declaring it, the build tool may ignore that file. Therefore, when a file is not compiled, not packaged, or missing from the classpath, check both the file's location and the source set/resource configuration before concluding that the source code is broken.
 
-## 3. Cấu trúc thư mục Java phổ biến
+## 3. Common Java Directory Structure
 
-Một dự án Java đơn giản có thể được tổ chức như sau:
+A simple Java project can be organized as follows:
 
 ```text
 my-app/
-├── pom.xml                 # Cấu hình dự án Maven
-├── build.gradle            # Hoặc build.gradle.kts nếu dùng Gradle
-├── settings.gradle         # Cấu hình dự án Gradle, đặc biệt khi có nhiều module
+├── pom.xml                 # Maven project configuration
+├── build.gradle            # Or build.gradle.kts if using Gradle
+├── settings.gradle         # Gradle project configuration, especially for multi-module setups
 └── src/
     ├── main/
-    │   ├── java/           # Mã nguồn ứng dụng
-    │   └── resources/      # Tài nguyên ứng dụng
+    │   ├── java/           # Application source code
+    │   └── resources/      # Application resources
     └── test/
-        ├── java/           # Mã nguồn kiểm thử
-        └── resources/      # Tài nguyên dành cho kiểm thử
+        ├── java/           # Test source code
+        └── resources/      # Resources for testing
 ```
 
-Trong một dự án thực tế, thường chỉ có build file của công cụ đang sử dụng. `pom.xml` thuộc Maven; `build.gradle` hoặc `build.gradle.kts` thuộc Gradle. `settings.gradle` là tệp cấu hình cấp gốc của Gradle và đặc biệt quan trọng trong build nhiều project.
+In a real-world project, usually only the build file of the tool in use is present. `pom.xml` belongs to Maven; `build.gradle` or `build.gradle.kts` belongs to Gradle. `settings.gradle` is Gradle's root-level configuration file and is especially important in multi-project builds.
 
-### `src/main/java`: mã nguồn chính
+### `src/main/java`: Main Source Code
 
-Đây là nơi đặt mã Java tạo nên chức năng của ứng dụng. Các thư mục con thường phản ánh tên package.
+This is where the Java code that implements the application's functionality resides. Subdirectories usually mirror package names.
 
-Ví dụ:
+For example:
 
 ```text
 src/main/java/com/example/shop/ProductService.java
 ```
 
-Nội dung tệp:
+File contents:
 
 ```java
 package com.example.shop;
@@ -101,11 +101,11 @@ public class ProductService {
 }
 ```
 
-`src/main/java` là **source root**. Phần đường dẫn bên dưới source root tương ứng với package `com.example.shop`; tên package không bao gồm `src.main.java`. Khi build, công cụ tìm các tệp Java trong source root, biên dịch chúng và tạo các tệp `.class` trong thư mục đầu ra.
+`src/main/java` is a **source root**. The path beneath the source root corresponds to the package `com.example.shop`; the package name does not include `src.main.java`. During a build, the tool finds `.java` files under the source root, compiles them, and generates `.class` files in the output directory.
 
-### `src/main/resources`: tài nguyên của ứng dụng
+### `src/main/resources`: Application Resources
 
-Thư mục này chứa các tệp không phải mã Java nhưng cần có khi ứng dụng chạy, chẳng hạn:
+This directory holds non-Java files needed when the application runs, such as:
 
 ```text
 src/main/resources/
@@ -115,46 +115,46 @@ src/main/resources/
     └── welcome.html
 ```
 
-Các tệp này thường được sao chép vào vùng tài nguyên trên classpath khi build. Vì vậy, nếu `application.yml` nằm trực tiếp trong `src/main/resources`, ứng dụng có thể truy cập nó bằng tên tài nguyên `application.yml`, thay vì phải đưa cả đường dẫn `src/main/resources` vào tên tài nguyên.
+These files are usually copied into the resources area on the classpath during the build. Thus, if `application.yml` sits directly in `src/main/resources`, the application can access it by resource name `application.yml` rather than including `src/main/resources` in the resource path.
 
-Tách tài nguyên khỏi mã Java giúp build tool xử lý đúng hai loại đầu vào: mã Java cần biên dịch và tài nguyên cần sao chép hoặc đóng gói.
+Separating resources from Java code helps the build tool handle two kinds of inputs properly: Java code that needs compiling and resources that need copying or packaging.
 
-### `src/test/java`: mã nguồn kiểm thử
+### `src/test/java`: Test Source Code
 
-Đây là nơi đặt các lớp kiểm thử. Ví dụ:
+This is where test classes reside. For example:
 
 ```text
 src/test/java/com/example/shop/ProductServiceTest.java
 ```
 
-Mã kiểm thử thường sử dụng thư viện kiểm thử như JUnit. Build tool biên dịch mã kiểm thử với classpath phù hợp, sau đó giao việc thực thi cho test runner được cấu hình trong dự án.
+Test code typically uses a testing library such as JUnit. The build tool compiles test code with the appropriate classpath, then hands execution over to the test runner configured in the project.
 
-Mã trong `src/test/java` không được xem là mã nguồn chính để đóng gói vào artifact ứng dụng thông thường. Việc tách riêng giúp sản phẩm chính không chứa lớp kiểm thử và giúp build tool áp dụng các phụ thuộc kiểm thử đúng phạm vi.
+Code in `src/test/java` is not treated as main source code to be packaged into a regular application artifact. Keeping it separate keeps test classes out of the main product and lets the build tool apply test dependencies within their proper scope.
 
-### `src/test/resources`: tài nguyên dành cho kiểm thử
+### `src/test/resources`: Resources for Testing
 
-Thư mục này chứa dữ liệu chỉ cần khi chạy kiểm thử, ví dụ tệp JSON mẫu, dữ liệu CSV, cấu hình kiểm thử hoặc dữ liệu giả lập. Những tệp này được đưa vào classpath kiểm thử, không phải tài nguyên chạy chính của ứng dụng.
+This directory holds data needed only when running tests, such as sample JSON files, CSV data, test configuration, or mock data. These files are placed on the test classpath, not as main runtime application resources.
 
-### Thư mục đầu ra của build
+### Build Output Directory
 
-Thư mục đầu ra chứa các tệp được tạo trong quá trình build. Tên thư mục phụ thuộc vào công cụ:
+The output directory stores files generated during the build process. The directory name depends on the tool:
 
-| Công cụ | Thư mục đầu ra mặc định thường gặp | Ví dụ nội dung |
+| Tool | Common Default Output Directory | Example Contents |
 |---|---|---|
-| Maven | `target/` | `target/classes`, `target/test-classes`, tệp JAR |
-| Gradle | `build/` | `build/classes`, `build/resources`, tệp JAR |
+| Maven | `target/` | `target/classes`, `target/test-classes`, JAR file |
+| Gradle | `build/` | `build/classes`, `build/resources`, JAR file |
 
-Đây là dữ liệu được tạo ra, không phải nơi đặt mã nguồn do lập trình viên duy trì. Khi cần kiểm tra kết quả build, hãy tìm trong thư mục đầu ra tương ứng. Khi sửa mã nguồn, hãy sửa trong các source root của dự án.
+This is generated data, not a place for developer-maintained source code. When you need to inspect build outputs, look in the corresponding output directory. When editing source code, edit inside the project's source roots.
 
-## 4. Build tool sử dụng cấu trúc dự án như thế nào?
+## 4. How Does a Build Tool Use Project Structure?
 
-Cấu trúc thư mục chỉ có ý nghĩa với build tool khi công cụ hoặc plugin áp dụng các quy ước tương ứng. Một thư mục có tên `src/main/java` tự nó không thực hiện việc biên dịch; plugin Java của Gradle hoặc các quy tắc mặc định của Maven mới là thành phần diễn giải vị trí đó.
+Directory structure only has meaning to a build tool when the tool or plugin applies the corresponding conventions. A directory named `src/main/java` does not compile anything by itself; Gradle's Java plugin or Maven's default rules are what interpret that location.
 
-### Với Maven
+### With Maven
 
-Maven sử dụng `pom.xml` làm mô tả dự án. Với dự án Java có cách bố trí chuẩn, Maven nhận diện các thư mục mã nguồn và tài nguyên theo cấu trúc mặc định. Các bước trong vòng đời build được gắn với những mục tiêu plugin phù hợp, chẳng hạn biên dịch mã nguồn chính, biên dịch mã kiểm thử, chạy kiểm thử và đóng gói artifact.
+Maven uses `pom.xml` as the project descriptor. For a Java project with a standard layout, Maven recognizes source and resource directories according to its default structure. Build lifecycle steps are bound to appropriate plugin goals, such as compiling main source code, compiling test source code, running tests, and packaging the artifact.
 
-Một POM tối giản có thể khai báo danh tính dự án như sau:
+A minimal POM can declare project identity as follows:
 
 ```xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -168,13 +168,13 @@ Một POM tối giản có thể khai báo danh tính dự án như sau:
 </project>
 ```
 
-Với cấu trúc thư mục chuẩn, không cần khai báo lại `src/main/java` và `src/test/java` trong POM. Khi chạy một vòng đời build phù hợp, Maven sử dụng các thư mục mặc định để tìm đầu vào và lưu kết quả trong `target/`.
+With the standard directory structure, there is no need to re-declare `src/main/java` and `src/test/java` in the POM. When running an appropriate build lifecycle, Maven uses the default directories to locate inputs and saves results in `target/`.
 
-### Với Gradle
+### With Gradle
 
-Gradle có thể thực hiện nhiều loại build khác nhau. Đối với dự án Java, plugin `java` bổ sung các source set, task và quy ước thư mục dành cho mã nguồn chính, mã nguồn kiểm thử và tài nguyên.
+Gradle can perform many kinds of builds. For Java projects, the `java` plugin adds source sets, tasks, and directory conventions for main code, test code, and resources.
 
-Ví dụ build script Groovy:
+Example Groovy build script:
 
 ```groovy
 plugins {
@@ -185,53 +185,53 @@ group = 'com.example'
 version = '1.0.0'
 ```
 
-Sau khi áp dụng plugin Java, Gradle mặc định nhận diện:
+After applying the Java plugin, Gradle recognizes by default:
 
-- `src/main/java` cho mã nguồn chính.
-- `src/main/resources` cho tài nguyên chính.
-- `src/test/java` cho mã nguồn kiểm thử.
-- `src/test/resources` cho tài nguyên kiểm thử.
+- `src/main/java` for main source code.
+- `src/main/resources` for main resources.
+- `src/test/java` for test source code.
+- `src/test/resources` for test resources.
 
-Plugin cũng tạo các task quen thuộc như `compileJava`, `processResources`, `compileTestJava`, `test` và `jar`. Các task có quan hệ phụ thuộc, nên khi yêu cầu một task ở giai đoạn sau, Gradle có thể chạy những task đầu vào cần thiết trước đó.
+The plugin also creates familiar tasks such as `compileJava`, `processResources`, `compileTestJava`, `test`, and `jar`. Tasks have dependency relationships, so when requesting a downstream task, Gradle can run the necessary upstream input tasks beforehand.
 
-Với plugin Java, một số đường dẫn đầu ra thường gặp là:
+With the Java plugin, some common output paths are:
 
 ```text
 build/
-├── classes/java/main/       # Lớp đã biên dịch của ứng dụng
-├── classes/java/test/       # Lớp đã biên dịch của kiểm thử
-├── resources/main/          # Tài nguyên chính đã xử lý
-└── libs/                    # Artifact được đóng gói, ví dụ JAR
+├── classes/java/main/       # Compiled classes of the application
+├── classes/java/test/       # Compiled classes of tests
+├── resources/main/          # Processed main resources
+└── libs/                    # Packaged artifacts, e.g., JAR
 ```
 
-Điểm cần nhớ là quy ước thư mục Java ở đây được cung cấp bởi plugin Java. Nếu dự án Gradle không áp dụng plugin này hoặc dùng plugin có mô hình đầu vào khác, không nên mặc định rằng mọi quy ước của dự án Java đều tự động tồn tại.
+Remember that the Java directory convention here is provided by the Java plugin. If a Gradle project does not apply this plugin or uses a plugin with a different input model, do not assume every Java project convention exists automatically.
 
-## 5. Cấu trúc dự án giúp tổ chức trách nhiệm
+## 5. Project Structure Helps Organize Responsibilities
 
-Một cấu trúc dự án tốt không chỉ giúp build tool tìm tệp. Nó còn thể hiện cách nhóm phân chia nội dung và trách nhiệm.
+A good project structure does more than help the build tool find files. It also reflects how the team divides content and responsibilities.
 
-**Phân biệt mã chạy và mã kiểm thử.** Người đọc có thể nhận ra phần nào thuộc sản phẩm, phần nào phục vụ xác minh hành vi. Build tool cũng có thể áp dụng classpath và phụ thuộc phù hợp cho từng phần.
+**Separating runtime code and test code.** Readers can recognize which part belongs to the product and which part verifies behavior. The build tool can also apply the right classpath and dependencies to each part.
 
-**Phân biệt mã Java và tài nguyên.** Tệp `.java` được biên dịch; tệp cấu hình, mẫu và dữ liệu được xử lý như tài nguyên. Đặt chúng đúng source root giúp quá trình đóng gói và truy cập lúc chạy nhất quán.
+**Separating Java code and resources.** `.java` files are compiled; configuration files, templates, and data are processed as resources. Putting them in the right source roots keeps packaging and runtime access consistent.
 
-**Tạo ranh giới giữa các module.** Trong build nhiều project, mỗi module có thể sở hữu mã nguồn, tài nguyên, kiểm thử và build file riêng. Ranh giới này giúp khai báo phụ thuộc giữa các phần của hệ thống rõ ràng hơn.
+**Creating boundaries between modules.** In a multi-project build, each module can own its own source code, resources, tests, and build file. This boundary makes dependency declarations between parts of the system clearer.
 
-**Giúp IDE và CI hiểu dự án.** IDE thường nhận diện source root, test source root và resource root từ build model. CI chạy cùng build tool có thể dùng các quy ước đó để build trên máy khác mà không cần người chạy tự chỉ từng tệp.
+**Helping IDEs and CI understand the project.** IDEs typically recognize source roots, test source roots, and resource roots from the build model. CI running the same build tool can use those conventions to build on another machine without requiring the user to point to every file manually.
 
-**Giữ đầu vào và đầu ra tách biệt.** Mã nguồn do con người duy trì nằm trong cây `src/`; sản phẩm trung gian và kết quả build nằm trong `target/` hoặc `build/`. Sự phân biệt này giúp tránh sửa nhầm tệp sinh ra và giúp việc làm sạch đầu ra an toàn, có mục đích.
+**Keeping inputs and outputs separate.** Human-maintained source code lives in the `src/` tree; intermediate products and build outputs live in `target/` or `build/`. This distinction prevents accidentally editing generated files and makes cleaning outputs safe and intentional.
 
-## 6. Vai trò của cấu trúc trong build nhiều project
+## 6. Role of Structure in Multi-Project Builds
 
-Khi ứng dụng lớn hơn, một build có thể gồm nhiều project hoặc module. Mỗi module có thể đại diện cho một phần có trách nhiệm riêng, ví dụ `app`, `domain` hoặc `infrastructure`.
+When an application grows, a build can consist of multiple projects or modules. Each module can represent a part with its own responsibility, such as `app`, `domain`, or `infrastructure`.
 
-Với Gradle, `settings.gradle` ở thư mục gốc khai báo những project tham gia build. Ví dụ:
+With Gradle, `settings.gradle` in the root directory declares which projects participate in the build. For example:
 
 ```groovy
 rootProject.name = 'commerce'
 include 'app', 'domain', 'infrastructure'
 ```
 
-Cấu trúc thư mục thường tương ứng với khai báo trên:
+The directory structure typically matches the declaration above:
 
 ```text
 commerce/
@@ -248,23 +248,23 @@ commerce/
     └── src/main/java/
 ```
 
-Ở đây, thư mục gốc mô tả build tổng thể; mỗi thư mục con được khai báo là một Gradle subproject. Build tool có thể cấu hình chung ở cấp gốc và cấu hình riêng ở từng module. Các module có thể phụ thuộc lẫn nhau theo quan hệ được khai báo trong build script.
+Here, the root directory describes the overall build; each declared subdirectory is a Gradle subproject. The build tool can apply shared configuration at the root level and specific configuration per module. Modules can depend on each other according to relationships declared in build scripts.
 
-Không nên suy luận rằng cứ có một thư mục con là build tool tự động coi đó là module. Với Gradle, danh sách project thuộc build được xác định bởi `settings.gradle` và các quy tắc liên quan. Một thư mục có thể chỉ là thư mục chứa tài liệu, script hoặc tài nguyên mà không phải project độc lập.
+Do not assume that simply having a subdirectory makes the build tool automatically treat it as a module. In Gradle, the list of projects belonging to the build is determined by `settings.gradle` and related rules. A directory may simply hold documentation, scripts, or resources without being an independent project.
 
-Maven cũng hỗ trợ build nhiều module. Trong mô hình đó, POM cấp gốc thường dùng packaging `pom` và khai báo các module con trong phần `<modules>`. Dù cú pháp khác nhau, mục đích vẫn là làm rõ project gốc, các module thành viên và quan hệ giữa chúng.
+Maven also supports multi-module builds. In that model, the root-level POM typically uses `pom` packaging and declares child modules in a `<modules>` section. Despite differing syntax, the goal remains clarifying the root project, member modules, and relationships between them.
 
-## 7. Khi nào cần thay đổi quy ước mặc định?
+## 7. When Should You Change Default Conventions?
 
-Nên giữ cấu trúc chuẩn khi nó đáp ứng được nhu cầu của dự án. Tuy nhiên, có những trường hợp cần cấu hình bổ sung:
+Keep the standard structure whenever it meets the project's needs. However, there are cases requiring additional configuration:
 
-- Dự án cũ đã có cấu trúc thư mục riêng và việc di chuyển mã nguồn gây ảnh hưởng lớn.
-- Mã nguồn được sinh tự động nằm trong một thư mục riêng.
-- Dự án có thêm nhóm kiểm thử đặc biệt như integration test.
-- Một module cần nhiều source directory hoặc nhiều loại tài nguyên.
-- Build nhiều project có cấu trúc vật lý khác với ánh xạ mặc định.
+- A legacy project already has a custom directory structure and moving source code would be too disruptive.
+- Automatically generated source code resides in a separate directory.
+- The project has an extra specialized test suite such as integration tests.
+- A module requires multiple source directories or multiple resource types.
+- A multi-project build has a physical layout that differs from the default mapping.
 
-Khi thay đổi, cần khai báo rõ cho build tool biết vị trí mới. Ví dụ, nếu muốn bổ sung mã Java được sinh tự động vào source set `main` của Gradle, có thể thêm thư mục như sau:
+When making changes, explicitly tell the build tool about the new location. For example, to add automatically generated Java code to Gradle's `main` source set, you can add the directory as follows:
 
 ```groovy
 sourceSets {
@@ -276,9 +276,9 @@ sourceSets {
 }
 ```
 
-`srcDir` thêm một thư mục vào danh sách source directory hiện có. Cách này giữ lại thư mục mặc định `src/main/java` và bổ sung `src/generated/java`.
+`srcDir` appends a directory to the existing list of source directories. This approach keeps the default `src/main/java` directory and adds `src/generated/java`.
 
-Với Maven, có thể thay đổi thư mục mã nguồn chính và kiểm thử trong phần `build` của POM:
+With Maven, you can change the main and test source directories inside the `build` section of the POM:
 
 ```xml
 <build>
@@ -287,41 +287,41 @@ Với Maven, có thể thay đổi thư mục mã nguồn chính và kiểm th�
 </build>
 ```
 
-Ví dụ trên thay đổi vị trí Maven dùng để tìm mã nguồn chính và mã nguồn kiểm thử. Khi cấu hình đường dẫn tùy chỉnh, cần bảo đảm các thành viên trong nhóm, IDE và CI đều sử dụng cùng build model. Nếu chỉ đổi tên thư mục trên ổ đĩa mà không cập nhật cấu hình, công cụ vẫn tiếp tục tìm ở vị trí mặc định.
+The example above changes the locations Maven uses to look for main source code and test source code. When configuring custom paths, ensure team members, IDEs, and CI all use the same build model. If you only rename directories on disk without updating configuration, the tool will keep looking in the default locations.
 
-Không nên khai báo lại mọi đường dẫn chuẩn chỉ để làm build script trông đầy đủ hơn. Cấu hình thừa khiến người đọc phải phân biệt đâu là mặc định, đâu là quyết định riêng của dự án, đồng thời tăng số chỗ cần cập nhật khi thay đổi cấu trúc.
+Do not re-declare every standard path just to make a build script look more complete. Redundant configuration forces readers to distinguish what is default from what is a project-specific decision, while increasing the number of places to update when changing layout.
 
-## 8. Những nhầm lẫn thường gặp
+## 8. Common Confusions
 
-| Nhầm lẫn | Cách hiểu đúng |
+| Confusion | Accurate Understanding |
 |---|---|
-| `src/main/java` là package gốc của mọi lớp | Đây là source root; package bắt đầu từ các thư mục con bên dưới nó. |
-| Đặt tệp ở bất kỳ đâu thì build tool cũng tự tìm thấy | Công cụ chỉ quét các source directory và resource directory đã được cấu hình hoặc quy ước hỗ trợ. |
-| `src/test/java` là một phần của mã nguồn chạy chính | Đây là source set kiểm thử, được biên dịch và chạy theo cấu hình kiểm thử. |
-| `target/` hoặc `build/` là nơi lưu mã nguồn | Đây là các thư mục đầu ra do build tạo ra. |
-| Gradle luôn tự nhận mọi thư mục con là module | Project thành viên được khai báo trong cấu hình settings hoặc được ánh xạ theo quy tắc tương ứng. |
-| Convention over Configuration có nghĩa là không cần build script | Build script vẫn khai báo plugin, phụ thuộc và các lựa chọn riêng; quy ước chỉ giảm phần cấu hình lặp lại. |
+| `src/main/java` is the root package of all classes | It is a source root; packages begin from subdirectories beneath it. |
+| Putting a file anywhere means the build tool will find it automatically | Tools only scan source directories and resource directories that are configured or supported by convention. |
+| `src/test/java` is part of the main runtime source code | It is the test source set, compiled and run under test configuration. |
+| `target/` or `build/` is where source code is stored | These are output directories created by the build. |
+| Gradle always treats every subdirectory as a module automatically | Member projects are declared in settings configuration or mapped according to corresponding rules. |
+| Convention over Configuration means no build script is needed | Build scripts still declare plugins, dependencies, and custom choices; conventions only reduce repetitive configuration. |
 
-Một lỗi thực tế thường gặp là chuyển `ProductService.java` từ `src/main/java` sang `source/java` nhưng không cập nhật source set. Tệp vẫn tồn tại và nội dung Java vẫn hợp lệ, nhưng build tool không đưa tệp vào quá trình biên dịch. Tương tự, đặt `application.yml` trong một thư mục không được khai báo làm resource directory có thể khiến ứng dụng không tìm thấy cấu hình khi chạy.
+A common practical mistake is moving `ProductService.java` from `src/main/java` to `source/java` without updating the source set. The file still exists and its Java content is still valid, yet the build tool excludes the file from compilation. Similarly, putting `application.yml` in a directory not declared as a resource directory can cause the application to fail to find its configuration at runtime.
 
-Khi gặp lỗi kiểu này, hãy kiểm tra theo thứ tự: build root có đúng không, plugin cần thiết đã được áp dụng chưa, source set/resource directory đang trỏ đến đâu, và tệp có thực sự nằm trong các thư mục đó không.
+When encountering this type of error, check in order: whether the build root is right, whether the required plugin is applied, where source sets/resource directories point, and whether the file actually resides inside those directories.
 
-## 9. Cách đọc cấu trúc một dự án mới
+## 9. How to Read the Structure of a New Project
 
-Khi mở một dự án Java chưa quen thuộc, có thể lần lượt xác định các điểm sau:
+When opening an unfamiliar Java project, you can sequentially identify the following points:
 
-1. **Tìm build file ở thư mục gốc.** `pom.xml` thường cho biết dự án dùng Maven; `build.gradle` hoặc `build.gradle.kts` cho biết dự án dùng Gradle.
-2. **Xác định plugin hoặc loại project.** Với Gradle, xem các plugin được áp dụng để biết quy ước nào đang có hiệu lực. Với Maven, xem packaging và cấu hình trong POM.
-3. **Tìm source root và resource root.** Bắt đầu từ các thư mục chuẩn như `src/main/java`, `src/main/resources`, `src/test/java` và `src/test/resources`.
-4. **Kiểm tra cấu hình ghi đè.** Tìm các khai báo source set, source directory, resource directory hoặc cấu hình module để biết dự án có thay đổi mặc định hay không.
-5. **Xác định thư mục đầu ra.** Maven thường dùng `target/`; Gradle thường dùng `build/`. Đây là nơi kiểm tra lớp đã biên dịch và artifact.
-6. **Nếu là build nhiều project, kiểm tra cấu hình cấp gốc.** Với Gradle, xem `settings.gradle` để biết các project được đưa vào build; với Maven, xem phần khai báo module trong POM gốc.
+1. **Locate the build file in the root directory.** `pom.xml` usually indicates the project uses Maven; `build.gradle` or `build.gradle.kts` indicates the project uses Gradle.
+2. **Identify plugins or project type.** With Gradle, inspect applied plugins to see which conventions are active. With Maven, inspect packaging and configuration in the POM.
+3. **Locate source roots and resource roots.** Start from standard directories like `src/main/java`, `src/main/resources`, `src/test/java`, and `src/test/resources`.
+4. **Check for overriding configuration.** Look for declarations of source sets, source directories, resource directories, or module configuration to see if the project alters defaults.
+5. **Identify the output directory.** Maven usually uses `target/`; Gradle usually uses `build/`. This is where to inspect compiled classes and artifacts.
+6. **If it is a multi-project build, check root-level configuration.** With Gradle, inspect `settings.gradle` to see which projects are included in the build; with Maven, inspect module declarations in the root POM.
 
-Ví dụ, nếu thấy một lớp Java trong `app/src/main/java/com/example/App.java`, hãy đọc đường dẫn theo từng lớp: `app` có thể là module, `src/main/java` là source root theo quy ước Java, còn `com.example` là package của lớp. Cách đọc này giúp phân biệt cấu trúc build, cấu trúc thư mục và cấu trúc package thay vì xem chúng là một khái niệm duy nhất.
+For example, if you see a Java class at `app/src/main/java/com/example/App.java`, read the path layer by layer: `app` may be the module, `src/main/java` is the source root by Java convention, and `com.example` is the class's package. Reading this way separates build structure, directory structure, and package structure instead of treating them as a single concept.
 
-## 10. Tình huống áp dụng
+## 10. Practical Scenario
 
-Giả sử bạn nhận một dự án Gradle có cấu trúc:
+Suppose you receive a Gradle project with the layout:
 
 ```text
 sample/
@@ -334,7 +334,7 @@ sample/
         └── java/com/example/HelloTest.java
 ```
 
-Build script áp dụng plugin Java:
+The build script applies the Java plugin:
 
 ```groovy
 plugins {
@@ -342,8 +342,8 @@ plugins {
 }
 ```
 
-Không cần khai báo riêng các đường dẫn trong cấu trúc trên. Plugin Java nhận diện `Hello.java` là mã nguồn chính, `greeting.txt` là tài nguyên chính và `HelloTest.java` là mã kiểm thử. Khi chạy task `test`, Gradle xây dựng các đầu vào cần thiết, biên dịch mã chính và mã kiểm thử, rồi chạy kiểm thử theo cấu hình của dự án.
+No separate path declarations are needed in the layout above. The Java plugin recognizes `Hello.java` as main source code, `greeting.txt` as a main resource, and `HelloTest.java` as test code. When running the `test` task, Gradle gathers the needed inputs, compiles main and test code, and runs tests per project configuration.
 
-Giả sử nhóm chuyển `Hello.java` sang `source/com/example/Hello.java` nhưng giữ nguyên build script. Plugin Java không tự suy ra rằng `source/` là thư mục mới. Để build tiếp tục nhận diện lớp này, nhóm phải hoặc đưa tệp về `src/main/java`, hoặc cấu hình source set để thêm `source` vào danh sách mã nguồn chính.
+Suppose the team moves `Hello.java` to `source/com/example/Hello.java` while keeping the build script unchanged. The Java plugin does not automatically infer that `source/` is the new directory. For the build to continue recognizing this class, the team must either move the file back to `src/main/java` or configure the source set to add `source` to the main source list.
 
-Tình huống này cho thấy cấu trúc thư mục và cấu hình build gắn với nhau như thế nào: quy ước giúp dự án hoạt động với ít cấu hình; khi dự án rời khỏi quy ước, cấu hình cần mô tả phần thay đổi để build tool tiếp tục xử lý đúng đầu vào.
+This scenario shows how directory structure and build configuration connect: conventions enable projects to work with minimal configuration; when a project departs from conventions, configuration must describe the change so the build tool continues processing the right inputs.

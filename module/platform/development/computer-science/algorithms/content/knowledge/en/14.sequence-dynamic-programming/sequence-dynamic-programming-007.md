@@ -1,62 +1,62 @@
-# Đếm cách tạo một dãy con đích bằng quy hoạch động
+# Counting Ways to Form a Target Subsequence with Dynamic Programming
 
-## 1. Bài toán: một đích có thể được tạo theo bao nhiêu cách?
+## 1. The Problem: In How Many Ways Can a Target Be Formed?
 
-Cho hai dãy ký tự (hoặc hai dãy phần tử bất kỳ) **S** và **T**. Cần đếm số cách **chọn một số vị trí trong S theo thứ tự tăng nghiêm ngặt** để các phần tử được chọn ghép lại đúng bằng T. Không bắt buộc các vị trí trong S phải kề nhau.
+Given two character sequences (or two sequences of arbitrary elements) **S** and **T**. We want to count the number of ways to **choose a subset of positions in S in strictly increasing order** so that the chosen elements concatenate to equal T. The positions chosen in S do not have to be adjacent.
 
-Một **dãy con (subsequence)** được xác định bằng một dãy chỉ số tăng:
+A **subsequence** is defined by an increasing sequence of indices:
 
 ~~~text
 0 <= i0 < i1 < ... < i(m-1) < n
 S[i0] S[i1] ... S[i(m-1)] = T[0] T[1] ... T[m-1]
 ~~~
 
-Ở đây n là độ dài S, m là độ dài T. Hai cách chọn được tính là **hai cách khác nhau nếu bộ chỉ số chọn khác nhau**, kể cả khi các ký tự được ghép đều giống hệt nhau. Đây là ngữ nghĩa của bài toán đếm số subsequence khớp một target (thường gọi là distinct subsequences theo cách chọn vị trí).
+Here n is the length of S and m is the length of T. Two selections count as **two distinct ways if their chosen index sets differ**, even if the resulting characters concatenated are identical. This is the standard semantics of counting subsequences matching a target (commonly called distinct subsequences by position selection).
 
-Ví dụ S="aaa", T="aa": có ba cách lấy chỉ số 0-based:
+Example S="aaa", T="aa": there are three 0-based index selections:
 
-- (0,1): chọn hai ký tự a đầu tiên.
-- (0,2): chọn ký tự a thứ nhất và thứ ba.
-- (1,2): chọn hai ký tự a cuối cùng.
+- (0,1): choose the first two `a`s.
+- (0,2): choose the first and third `a`s.
+- (1,2): choose the last two `a`s.
 
-Kết quả là **3 cách**, mặc dù ba kết quả khi ghép đều là cùng chuỗi "aa". Nếu bài toán thực sự yêu cầu **đếm số chuỗi dãy con khác nhau về nội dung**, đó là một bài toán khác; không được lấy công thức trong bài này rồi hiểu kết quả thành số chuỗi phân biệt.
+The answer is **3 ways**, even though all three yield the same string `"aa"`. If a problem truly asks to **count distinct subsequence strings by content**, that is a different problem; do not apply the formula in this lesson and interpret its output as the number of distinct strings.
 
-Ví dụ tiêu biểu:
+Typical examples:
 
-| S | T | Số cách | Giải thích |
+| S | T | Ways | Explanation |
 | --- | --- | ---: | --- |
-| "rabbbit" | "rabbit" | 3 | Có ba chữ b trong S, chọn hai chữ b theo thứ tự |
-| "babgbag" | "bag" | 5 | Năm bộ chỉ số b–a–g hợp lệ |
-| "aaa" | "aa" | 3 | Chọn 2 trong 3 vị trí |
-| "aaaaa" | "aaa" | 10 | Chọn 3 trong 5 vị trí |
-| "abc" | "abc" | 1 | Chọn cả ba vị trí |
-| "abc" | "ac" | 1 | Bỏ qua b |
-| "abc" | "ca" | 0 | Không thể đảo thứ tự c trước a |
-| "abc" | "" | 1 | Có đúng một cách chọn dãy vị trí rỗng |
-| "" | "a" | 0 | Không thể tạo mục tiêu không rỗng từ nguồn rỗng |
-| "" | "" | 1 | Chỉ có bộ vị trí rỗng |
+| "rabbbit" | "rabbit" | 3 | Three `b`s in S, pick two `b`s in order |
+| "babgbag" | "bag" | 5 | Five valid b–a–g index tuples |
+| "aaa" | "aa" | 3 | Choose 2 out of 3 positions |
+| "aaaaa" | "aaa" | 10 | Choose 3 out of 5 positions |
+| "abc" | "abc" | 1 | Choose all three positions |
+| "abc" | "ac" | 1 | Skip `b` |
+| "abc" | "ca" | 0 | Cannot reverse order `c` before `a` |
+| "abc" | "" | 1 | Exactly one way to select the empty position sequence |
+| "" | "a" | 0 | Cannot form a non-empty target from an empty source |
+| "" | "" | 1 | Only the empty position tuple |
 
-Điểm mấu chốt là **thứ tự** và **số lần xuất hiện**. Dãy con khác với **đoạn con liên tiếp (substring/subarray)**: để tạo "ac" từ "abc", ta có thể bỏ b; nếu yêu cầu đoạn liên tiếp thì "ac" không xuất hiện.
+The key points are **order** and **multiplicity**. A subsequence differs from a **contiguous substring/subarray**: to form `"ac"` from `"abc"`, we can skip `b`; if contiguity were required, `"ac"` would not appear.
 
-## 2. Từ lựa chọn phần tử cuối đến công thức DP
+## 2. From the Last-Element Choice to the DP Formula
 
-Ta định nghĩa:
+We define:
 
 ~~~text
-dp[i][j] = so cach tao T[0..j) tu S[0..i)
+dp[i][j] = number of ways to form T[0..j) from S[0..i)
 
 0 <= i <= n
 0 <= j <= m
 ~~~
 
-Đoạn [0..j) là **tiền tố độ dài j** (cận phải không bao gồm); dp[i][j] chỉ xét **i phần tử đầu** của S và **j phần tử đầu** của T.
+The interval `[0..j)` is the **prefix of length j** (exclusive right bound); `dp[i][j]` considers only the **first i elements** of S and the **first j elements** of T.
 
-Để tính dp[i][j] khi i>0, j>0, hãy xét **ký tự cuối của tiền tố nguồn**, tức S[i-1]. Mỗi cách chọn chỉ thuộc một trong hai nhóm **rời nhau**:
+To compute `dp[i][j]` when i>0, j>0, consider the **last character of the source prefix**, namely `S[i-1]`. Every selection falls into exactly one of two **disjoint** groups:
 
-1. **Không dùng S[i-1]:** mọi cách tạo T[0..j) từ S[0..i-1) đều hợp lệ. Có dp[i-1][j] cách.
-2. **Có dùng S[i-1] làm ký tự cuối của dãy con đích:** điều này chỉ có thể khi S[i-1] == T[j-1]. Khi đó, các j-1 ký tự đầu của T phải được chọn từ i-1 ký tự trước của S. Có dp[i-1][j-1] cách.
+1. **Do not use `S[i-1]`:** every way to form `T[0..j)` from `S[0..i-1)` is valid. There are `dp[i-1][j]` ways.
+2. **Use `S[i-1]` as the last character of the target subsequence:** this is possible only when `S[i-1] == T[j-1]`. In that case, the first `j-1` characters of T must be chosen from the preceding `i-1` characters of S. There are `dp[i-1][j-1]` ways.
 
-Vì hai nhóm không trùng nhau và bao phủ toàn bộ lời giải, số cách là tổng của hai nhóm:
+Because the two groups do not overlap and cover all solutions, the total count is the sum of the two groups:
 
 ~~~text
 if S[i-1] == T[j-1]:
@@ -65,35 +65,35 @@ else:
     dp[i][j] = dp[i-1][j]
 ~~~
 
-Nhánh **không lấy** S[i-1] luôn tồn tại; nhánh **lấy** chỉ tồn tại nếu hai ký tự cuối bằng nhau. Không cần tạo chuỗi con mới hay duyệt các tập vị trí; chỉ cần hai giá trị DP trước đó.
+The **skip** `S[i-1]` branch always exists; the **take** branch exists only if the two last characters match. There is no need to construct substrings or enumerate index sets; only two prior DP values are needed.
 
-Đừng nhầm với LCS: bài LCS tìm **độ dài lớn nhất** nên thường dùng max, còn bài này đếm **tất cả cách hợp lệ** nên cộng các nhánh không giao nhau. Dùng max trong bài này sẽ làm mất các cách khác nhau.
+Do not confuse with LCS: LCS seeks the **maximum length** and therefore uses `max`, whereas this problem counts **all valid ways** and therefore adds disjoint branches. Using `max` here would lose distinct ways.
 
-### Vì sao dp[i-1][j-1] là đúng cho nhánh lấy?
+### Why is `dp[i-1][j-1]` exact for the take branch?
 
-Nếu ta buộc sử dụng vị trí i-1 làm phần tử thứ j của lời giải, j-1 vị trí trước phải nằm trong [0,i-1). Vì dãy chỉ số luôn tăng, mọi cách tạo T[0..j-1) từ tiền tố S[0..i-1) ghép thêm vị trí i-1 tạo **đúng một** cách của nhóm lấy. Ngược lại, bỏ vị trí i-1 khỏi bất kỳ cách thuộc nhóm lấy sẽ cho một cách của bài toán con ấy. Đây là một song ánh, nên số cách đúng bằng dp[i-1][j-1].
+If we force position `i-1` to serve as the `j`-th element of the solution, the earlier `j-1` positions must lie inside `[0,i-1)`. Because indices strictly increase, every way to form `T[0..j-1)` from prefix `S[0..i-1)` combined with index `i-1` produces **exactly one** way in the take group. Conversely, removing index `i-1` from any way in the take group yields a way for that subproblem. This is a bijection, so the count is precisely `dp[i-1][j-1]`.
 
-Nếu S[i-1] khác T[j-1], không thể dùng S[i-1] làm phần tử cuối; mọi cách đều nằm trong nhóm bỏ.
+If `S[i-1]` differs from `T[j-1]`, `S[i-1]` cannot be the last element; all ways belong to the skip group.
 
-## 3. Trường hợp cơ sở và chiều tính bảng
+## 3. Base Cases and Table Traversal Order
 
-Base cases phải được đặc tả theo **số cách chọn vị trí**, không theo số ký tự:
+Base cases must be specified by **number of position selections**, not by character count:
 
 ~~~text
-dp[i][0] = 1       cho moi i tu 0 den n
-dp[0][j] = 0       cho moi j > 0
+dp[i][0] = 1       for all i from 0 to n
+dp[0][j] = 0       for all j > 0
 dp[0][0] = 1
 ~~~
 
-**Vì sao dp[i][0]=1, không phải 0?** Với mục tiêu rỗng, có đúng **một lựa chọn**: không lấy phần tử nào của S. Nếu ghi 0, các công thức đếm cách có thể bị sai dây chuyền ngay từ lần khớp ký tự đầu tiên.
+**Why is `dp[i][0]=1`, not 0?** For an empty target, there is **one valid choice**: select no elements from S. Putting 0 would cause counting recurrences to fail by cascade starting from the very first character match.
 
-**Vì sao dp[0][j>0]=0?** Không có vị trí nguồn để chọn, nên không thể tạo một đích khác rỗng.
+**Why is `dp[0][j>0]=0`?** There are no source positions to select from, so a non-empty target cannot be formed.
 
-Nếu m>n thì kết quả bằng 0: không thể chọn m chỉ số tăng nghiêm ngặt từ n vị trí khi m lớn hơn n. Đây là kiểm tra nhanh đúng, không cần dựng bảng.
+If m>n then the result is 0: one cannot pick m strictly increasing indices from n positions when m exceeds n. That is a valid quick check without building the table.
 
-### Thứ tự điền bảng hai chiều
+### 2D table filling order
 
-Công thức dp[i][j] chỉ phụ thuộc **hàng i-1**, nên có thể duyệt i từ 1 đến n, và với mỗi i duyệt j từ 1 đến m. Mỗi ô chỉ cần một hoặc hai phép tra cứu và phép cộng.
+The recurrence `dp[i][j]` depends only on **row `i-1`**, so we can iterate i from 1 to n, and for each i iterate j from 1 to m. Each cell needs only one or two lookups and an addition.
 
 ~~~text
 init dp[0..n][0..m] = 0
@@ -109,27 +109,27 @@ for i = 1..n:
 answer = dp[n][m]
 ~~~
 
-Duyệt j chỉ đến min(i,m) vì nếu j>i, số cách chắc chắn bằng 0. Đây là tối ưu nhỏ; không thay đổi công thức. Nếu dùng mảng được khởi tạo 0 thì có thể bỏ qua những ô không thể đạt.
+Iterating j only up to `min(i,m)` works because for `j>i`, the number of ways is guaranteed to be 0. This is a minor optimization and does not alter the formula. If the array is initialized to 0, unreachable cells can be skipped.
 
-**Độ phức tạp theo số phép cộng DP:** O(nm) trường hợp xấu nhất, bộ nhớ O(nm) ô giá trị. Khi số cách lớn đến mức cần BigInteger, chi phí mỗi phép cộng phụ thuộc vào số bit kết quả; phân tích “O(nm)” thường ngầm xem phép cộng số nguyên là O(1).
+**Complexity by DP additions:** O(nm) worst-case, O(nm) table value cells of memory. When counts grow large enough to require `BigInteger`, each addition's cost depends on the result's bit length; analyzing "O(nm)" implicitly treats integer addition as O(1).
 
-## 4. Mô phỏng bảng DP với ký tự trùng lặp
+## 4. Tracing the DP Table with Duplicate Characters
 
-Xét S="aab", T="ab". Có đúng **hai** cách tạo "ab":
+Consider S="aab", T="ab". There are **two** ways to form `"ab"`:
 
-- Chọn chữ a ở vị trí 0 và b ở vị trí 2.
-- Chọn chữ a ở vị trí 1 và b ở vị trí 2.
+- Pick `a` at index 0 and `b` at index 2.
+- Pick `a` at index 1 and `b` at index 2.
 
-Bảng DP, với j là độ dài tiền tố T:
+DP table, with j as the prefix length of T:
 
-| Đã đọc tiền tố S | j=0, T="" | j=1, T="a" | j=2, T="ab" |
+| Source prefix read | j=0, T="" | j=1, T="a" | j=2, T="ab" |
 | --- | ---: | ---: | ---: |
 | i=0, "" | 1 | 0 | 0 |
 | i=1, "a" | 1 | 1 | 0 |
 | i=2, "aa" | 1 | 2 | 0 |
 | i=3, "aab" | 1 | 2 | 2 |
 
-Giải thích bước cuối khi đọc b:
+Explaining the last step when reading `b`:
 
 ~~~text
 dp[3][2] = dp[2][2] + dp[2][1]
@@ -137,40 +137,40 @@ dp[3][2] = dp[2][2] + dp[2][1]
          = 2
 ~~~
 
-S[i-1]='b' trùng ký tự cuối T[1]='b', nên hai cách tạo "a" từ "aa" đều có thể nối thêm b. Không phải chỉ kiểm tra rằng "a" có tồn tại; phải **đếm tất cả vị trí** của nó.
+`S[i-1]='b'` matches the last character `T[1]='b'`, so both ways of forming `"a"` from `"aa"` can append `b`. Checking merely whether `"a"` exists is insufficient; we must **count all its positions**.
 
-Với S="rabbbit", T="rabbit", phần chung trước và sau các chữ b chỉ có một cách; ba chữ b liên tiếp có ba lựa chọn lấy hai vị trí, nên kết quả bằng C(3,2)=3. Với S="babgbag", T="bag", số cách bằng 5, vì nhiều cặp b–a có thể nối với một vị trí g phía sau.
+For S="rabbbit", T="rabbit", the parts before and after the `b`s have only one way; the three consecutive `b`s offer three choices for picking two positions, so the result is `C(3,2)=3`. For S="babgbag", T="bag", the count is 5 because multiple `b–a` pairs can connect to a later `g`.
 
-### Đếm cách theo chỉ số, không theo nội dung
+### Counting by indices, not by content
 
-Khi mọi phần tử của S đều bằng 'a' và mọi phần tử của T cũng là 'a', m≤n, mọi bộ m chỉ số tăng đều cho một dãy con hợp lệ:
+When every element of S is `'a'` and every element of T is `'a'` with `m≤n`, every tuple of m increasing indices gives a valid subsequence:
 
 ~~~text
-S = "a" lap n lan
-T = "a" lap m lan
+S = "a" repeated n times
+T = "a" repeated m times
 
 answer = C(n,m) = n! / (m! * (n-m)!)
 ~~~
 
-Ví dụ C(5,3)=10. Đây là một thuộc tính mạnh để kiểm thử DP khi có nhiều ký tự trùng. Đồng thời, nó chứng minh số cách có thể **lớn theo cấp số mũ** của n, dù chương trình không bao giờ duyệt trực tiếp các cách ấy.
+For instance, `C(5,3)=10`. This is a strong property for testing DP with many duplicate characters. At the same time, it proves the number of ways can grow **exponentially** in n, even though the program never enumerates those ways directly.
 
-## 5. Nén bảng hai chiều thành DP một chiều
+## 5. Compressing the 2D Table into 1D DP
 
-Ở bước i, dp[i][j] chỉ cần hai ô của hàng trước: dp[i-1][j] và dp[i-1][j-1]. Vì thế, ta có thể lưu **một hàng duy nhất**:
+At step i, `dp[i][j]` needs only two cells from the previous row: `dp[i-1][j]` and `dp[i-1][j-1]`. Thus we can maintain **a single row**:
 
 ~~~text
-ways[j] = so cach tao T[0..j) sau khi doc
-          mot tien to cua S
+ways[j] = number of ways to form T[0..j) after reading
+          a prefix of S
 ~~~
 
-Ban đầu chưa đọc ký tự nguồn nào:
+Initially with no source characters read:
 
 ~~~text
 ways[0] = 1
 ways[1..m] = 0
 ~~~
 
-Khi gặp một ký tự s trong S, nếu s==T[j-1] thì phải thêm số cách tạo tiền tố đích dài j-1 **trước khi đọc s** vào số cách tạo tiền tố dài j:
+Upon encountering a character `s` in S, if `s==T[j-1]` we add the number of ways to form the target prefix of length `j-1` **before reading `s`** into the ways for prefix length `j`:
 
 ~~~text
 for each s in S, from left to right:
@@ -181,82 +181,82 @@ for each s in S, from left to right:
 answer = ways[m]
 ~~~
 
-**Điểm sống còn: j phải chạy từ phải sang trái (giảm dần).** Khi ta cập nhật ways[j], ways[j-1] vẫn còn là giá trị **trước khi xử lý ký tự nguồn hiện tại**. Như vậy mỗi vị trí của S được dùng nhiều nhất một lần trong cùng một cách chọn.
+**Crucial point: j must run right-to-left (descending).** When updating `ways[j]`, `ways[j-1]` still holds the value **before processing the current source character**. That guarantees each position of S is used at most once in any single selection.
 
-Nếu duyệt j từ 1 lên m, ways[j-1] có thể đã được tăng nhờ **chính ký tự s hiện tại**, rồi ways[j] lại nhận giá trị đó. Ta vô tình sử dụng **cùng một vị trí nguồn nhiều lần**.
+If iterating `j` from 1 up to m, `ways[j-1]` may already have been incremented by **the current character `s` itself**, and then `ways[j]` reads that updated value. You accidentally reuse **the same source position multiple times**.
 
-### Phản ví dụ cho vòng lặp sai hướng
+### Counterexample for wrong-direction loop
 
-S="a", T="aa". Đáp án đúng bằng 0 vì nguồn chỉ có một vị trí.
+S="a", T="aa". The right answer is 0 since the source has only one position.
 
-Ban đầu ways=[1,0,0]. Nếu duyệt **tăng**:
+Initially `ways=[1,0,0]`. If iterating **ascending**:
 
-1. j=1: s='a' khớp T[0], ways[1] += ways[0] => ways=[1,1,0].
-2. j=2: s='a' cũng khớp T[1], ways[2] += ways[1] => ways=[1,1,1].
-3. Thuật toán sai trả **1**, như thể có thể chọn cùng vị trí nguồn vừa làm ký tự thứ nhất vừa làm ký tự thứ hai.
+1. j=1: `s='a'` matches `T[0]`, `ways[1] += ways[0]` => `ways=[1,1,0]`.
+2. j=2: `s='a'` also matches `T[1]`, `ways[2] += ways[1]` => `ways=[1,1,1]`.
+3. The buggy algorithm returns **1**, as if the single source position could serve as both the first and second character.
 
-Nếu duyệt **giảm**:
+If iterating **descending**:
 
-1. j=2: ways[2] += ways[1] (lúc này còn 0) => ways[2]=0.
-2. j=1: ways[1] += ways[0] => ways[1]=1.
-3. Trả ways[2]=**0**, đúng.
+1. j=2: `ways[2] += ways[1]` (still 0 at this moment) => `ways[2]=0`.
+2. j=1: `ways[1] += ways[0]` => `ways[1]=1`.
+3. Returns `ways[2]=0`, correct.
 
-Đây là một mẫu quan trọng trong **quy hoạch động dãy**: khi cập nhật in-place, hướng vòng lặp phụ thuộc vào việc các chuyển trạng thái phải đọc **lớp cũ** hay được phép đọc **lớp vừa cập nhật**. Với đếm subsequence, bắt buộc dùng lớp cũ nên đi ngược chiều j.
+This is a fundamental pattern in **sequence DP**: during in-place updates, loop direction depends on whether transitions must read the **old layer** or may read the **newly updated layer**. For subsequence counting, the old layer is mandatory, so iterate `j` backwards.
 
-### Bất biến của DP một chiều
+### Invariant of 1D DP
 
-Sau khi đã xử lý đúng i ký tự đầu của S, ways[j] bằng số cách chọn dãy con T[0..j) từ S[0..i), với mọi 0≤j≤m. Ban đầu i=0, ways[0]=1 và các j>0 bằng 0, nên đúng.
+After processing the first `i` characters of S, `ways[j]` equals the number of ways to pick subsequence `T[0..j)` from `S[0..i)`, for all `0≤j≤m`. Initially `i=0`, `ways[0]=1` and `j>0` are 0, so it holds.
 
-Khi xử lý S[i], duyệt j từ m về 1 giúp ways[j] và ways[j-1] lúc được dùng vẫn phản ánh các trạng thái từ lớp i. Nhánh bỏ ký tự giữ nguyên ways[j]; nhánh lấy (nếu trùng T[j-1]) thêm ways[j-1] của lớp cũ. Vì vậy bất biến đúng cho lớp i+1. Cuối cùng ways[m] đúng bằng câu trả lời.
+When processing `S[i]`, iterating `j` from m down to 1 ensures `ways[j]` and `ways[j-1]` at read time reflect states from layer `i`. Skipping keeps `ways[j]`; taking (if matching `T[j-1]`) adds `ways[j-1]` from the old layer. Thus the invariant holds for layer `i+1`. At the end, `ways[m]` equals the exact answer.
 
-**Chi phí:** O(nm) phép xét ký tự/chuyển trạng thái, bộ nhớ O(m) ô DP. Nếu m>n, có thể trả 0 sớm. Có thể giới hạn vòng j tới min(i+1,m) vì một tiền tố nguồn dài i+1 không thể tạo đích dài hơn nó.
+**Cost:** O(nm) character/transition steps, O(m) DP cells of memory. If `m>n`, can return 0 early. The `j` loop can be bounded by `min(i+1,m)` because a source prefix of length `i+1` cannot form a target longer than itself.
 
-## 6. Tràn số: int, long, BigInteger và phép lấy modulo
+## 6. Overflow: `int`, `long`, `BigInteger`, and Modulo Arithmetic
 
-Số cách chọn vị trí có thể vượt cả miền của Java long. Với S gồm 70 chữ 'a' và T gồm 35 chữ 'a':
+The number of ways to choose positions can exceed even the range of Java `long`. With S consisting of 70 `'a'`s and T consisting of 35 `'a'`s:
 
 ~~~text
 answer = C(70,35) = 112186277816662845432
 ~~~
 
-Giá trị này lớn hơn Long.MAX_VALUE = 9223372036854775807, nên không thể lưu chính xác bằng long; dùng int càng sai sớm hơn.
+This exceeds `Long.MAX_VALUE = 9223372036854775807`, so it cannot be stored accurately in `long`; `int` overflows even sooner.
 
-### Chọn kiểu số theo yêu cầu đề bài
+### Choosing the numeric type based on requirements
 
-| Yêu cầu | Cách lưu | Chú ý |
+| Requirement | Storage | Note |
 | --- | --- | --- |
-| Bảo đảm số cách nhỏ | int hoặc long khi đã chứng minh cận trên | Không tự giả định nhỏ từ n,m |
-| Cần **đếm chính xác** với dữ liệu lớn | java.math.BigInteger | Tốn bộ nhớ và thời gian cho số có nhiều bit |
-| Chỉ cần kết quả **mod M** | Lưu các phần dư, cập nhật cộng modulo | M phải >0; dùng kiểu trung gian đủ rộng |
-| Cần so sánh hoặc kiểm chứng với giá trị chính xác | BigInteger hoặc cấu trúc số lớn | Không thể suy ra giá trị nguyên từ một phần dư duy nhất |
+| Guaranteed small counts | `int` or `long` when upper bound is proven | Do not blindly assume small from n,m |
+| Need **exact count** on large data | `java.math.BigInteger` | Uses memory and time proportional to bit length |
+| Only need result **mod M** | Store remainders, add modulo M | M must be >0; use wide enough intermediate type |
+| Need comparisons or exact verification | `BigInteger` or arbitrary-precision integers | Cannot recover exact integer from a single remainder |
 
-Nếu đề yêu cầu trả kết quả mod 1_000_000_007, mỗi bước có thể tính:
+If the problem asks for the answer mod `1_000_000_007`, each step computes:
 
 ~~~text
 ways[j] = (ways[j] + ways[j-1]) mod 1000000007
 ~~~
 
-Hai giá trị đều nhỏ hơn modulus, nhưng tổng của chúng có thể vượt Integer.MAX_VALUE khi lưu trong int. Dùng long cho phép cộng, sau đó lấy phần dư và chỉ ép về int nếu cần. Trong ví dụ Java bên dưới, modulus được đưa vào kiểu int dương và mảng lưu **long**, do đó cộng hai số nhỏ hơn int max là an toàn trong miền long.
+Both values are smaller than the modulus, yet their sum can exceed `Integer.MAX_VALUE` if stored in `int`. Use `long` for the addition, then take the remainder and cast back to `int` only if needed. In the Java example below, `modulus` is passed as a positive `int` and the array stores **`long`**, so adding two values below `int` max is safe within `long` range.
 
-Khi modulus=1, mọi phần dư, kể cả số 1 cách của target rỗng, đều bằng 0 theo toán học modulo. Nếu cần **số cách chính xác**, không được dùng kết quả modulo rồi coi như giá trị thật.
+When `modulus=1`, all remainders—including the 1 way for an empty target—equal 0 under modular arithmetic. If **exact counts** are needed, do not take a modulo result and treat it as the true count.
 
-### Chi phí bit khi dùng BigInteger
+### Bit cost when using `BigInteger`
 
-Mệnh đề thời gian O(nm) nói về **số trạng thái và số phép cộng**. Với số cách cực lớn, mỗi lần BigInteger.add có thể phải xử lý nhiều từ máy. Nếu L là số bit lớn nhất của giá trị DP, chi phí số học có thể tăng theo L (xấp xỉ O(nmL) bit operations trong mô hình đơn giản), còn bộ nhớ của O(m) đối tượng BigInteger cũng phụ thuộc kích thước các số.
+The O(nm) time statement refers to **the number of states and additions**. For huge counts, each `BigInteger.add` may process multiple machine words. If L is the maximum bit length of DP values, arithmetic cost can scale with L (roughly O(nmL) bit operations in a simple model), and the memory of O(m) `BigInteger` objects also depends on number sizes.
 
-Đối với n nguồn, số cách chọn vị trí không vượt 2^n, nên số bit của kết quả là O(n) trong trường hợp tổng quát. Điều này giải thích tại sao **tối ưu bộ nhớ từ O(nm) về O(m) ô** không phải lúc nào cũng tương đương O(m) byte bộ nhớ khi ô chứa số lớn.
+For a source of length n, the number of position selections never exceeds `2^n`, so the result's bit length is O(n) in general. This explains why **reducing DP cells from O(nm) to O(m)** does not always mean O(m) bytes of memory when cells hold big integers.
 
-## 7. Java 17+: ba phiên bản đếm cách
+## 7. Java 17+: Three Counting Versions
 
-Chương trình hoàn chỉnh dưới đây trình bày:
+The complete program below demonstrates:
 
-1. **count2D:** giữ toàn bộ bảng để dễ đối chiếu công thức và chứng minh.
-2. **count1D:** nén bộ nhớ bằng cách duyệt j giảm dần; trả BigInteger chính xác.
-3. **countModulo:** cũng nén bộ nhớ nhưng chỉ trả phần dư mod M, phù hợp với những bài ra giới hạn số cách.
+1. **`count2D`:** keeps the full table for easy comparison against the formula and proof.
+2. **`count1D`:** compresses memory by iterating `j` descending; returns exact `BigInteger`.
+3. **`countModulo`:** also compresses memory but returns only the remainder mod M, suited for problems specifying modular bounds.
 
-Để có định nghĩa ký tự rõ hơn, mã chuyển String sang dãy **Unicode code point** bằng codePoints().toArray() trước khi chạy DP. Đây là lựa chọn khác với việc so sánh trực tiếp từng char UTF-16. Cách này hoạt động đúng cho ví dụ ASCII và ký tự ngoài BMP, nhưng **không tự chuẩn hóa Unicode**; xem phần lưu ý về ngữ nghĩa văn bản ở dưới.
+For a cleaner character definition, the code converts `String` to a **Unicode code point** array via `codePoints().toArray()` before running DP. This differs from comparing individual UTF-16 `char`s directly. It handles ASCII and non-BMP characters properly, though it **does not normalize Unicode automatically**; see the text-semantics notes below.
 
-Lưu toàn bộ mã trong **SubsequenceCountDemo.java**:
+Save the complete code in **SubsequenceCountDemo.java**:
 
 ~~~java
 import java.math.BigInteger;
@@ -270,7 +270,7 @@ public class SubsequenceCountDemo {
                 .codePoints().toArray();
     }
 
-    // Gia tri CHINH XAC, bang dp[i][j] cho cac tien to.
+    // EXACT value, table dp[i][j] over prefixes.
     static BigInteger count2D(String source, String target) {
         int[] s = points(source, "source");
         int[] t = points(target, "target");
@@ -297,7 +297,7 @@ public class SubsequenceCountDemo {
         return dp[n][m];
     }
 
-    // Gia tri CHINH XAC, chi giu mot hang dp dai m+1.
+    // EXACT value, keeping only one dp row of length m+1.
     static BigInteger count1D(String source, String target) {
         int[] s = points(source, "source");
         int[] t = points(target, "target");
@@ -320,7 +320,7 @@ public class SubsequenceCountDemo {
         return ways[m];
     }
 
-    // Chi tra so cach MOD modulus; modulus la so nguyen duong.
+    // Returns only count MOD modulus; modulus is a positive integer.
     static long countModulo(String source, String target, int modulus) {
         if (modulus <= 0) {
             throw new IllegalArgumentException("modulus must be positive");
@@ -338,7 +338,7 @@ public class SubsequenceCountDemo {
         for (int i = 0; i < n; i++) {
             for (int j = Math.min(i + 1, m); j >= 1; j--) {
                 if (s[i] == t[j - 1]) {
-                    // ways[j] va ways[j-1] deu < modulus <= int max.
+                    // ways[j] and ways[j-1] are both < modulus <= int max.
                     ways[j] = (ways[j] + ways[j - 1]) % modulus;
                 }
             }
@@ -372,7 +372,7 @@ public class SubsequenceCountDemo {
         System.out.println("10 mod 7 = " +
                 countModulo("aaaaa", "aaa", 7));
 
-        // U+1F600 duoc bieu dien bang hai char UTF-16.
+        // U+1F600 is represented by two UTF-16 chars.
         String emoji = new String(Character.toChars(0x1F600));
         System.out.println("Unicode code points = " +
                 count1D(emoji.repeat(2), emoji));
@@ -386,14 +386,14 @@ public class SubsequenceCountDemo {
 }
 ~~~
 
-Biên dịch và chạy với **JDK 17 trở lên**:
+Compile and run with **JDK 17 or later**:
 
 ~~~bash
 javac SubsequenceCountDemo.java
 java SubsequenceCountDemo
 ~~~
 
-**Stdout dự kiến chính xác:**
+**Exact expected stdout:**
 
 ~~~text
 rabbit 2D = 3
@@ -411,66 +411,66 @@ Unicode code points = 2
 invalid modulo: modulus must be positive
 ~~~
 
-### Diễn giải cài đặt
+### Implementation notes
 
-- **points** dùng Objects.requireNonNull; đầu vào null bị từ chối ngay, không diễn giải null thành dãy rỗng.
-- **count2D** dùng BigInteger.ZERO và BigInteger.ONE cho các cơ sở, do BigInteger là kiểu tham chiếu không phải giá trị số mặc định trong mảng. Arrays.fill tránh NullPointerException khi cộng với một ô chưa được khởi tạo. Các ô j>i vẫn là ZERO vì không thể tạo đích dài hơn số ký tự nguồn.
-- **count1D** duyệt nguồn từ trái sang phải nhưng **duyệt đích từ phải sang trái**, tránh sử dụng lại một chỉ số nguồn ở cùng bước. Math.min(i+1,m) chỉ giới hạn các trạng thái có thể đạt.
-- **countModulo** dùng long[] để tổng của hai phần dư nhỏ hơn modulus dương kiểu int không tràn. Trả kết quả trong [0,modulus) với modulus>0, kể cả modulus=1.
-- **String.repeat** là API có trên Java 17. BigInteger cho ra kết quả C(70,35) chính xác, vượt giới hạn long. Ví dụ emoji được tạo bằng Character.toChars để không phụ thuộc việc trình biên dịch đọc trực tiếp ký tự ngoài BMP trong tệp nguồn.
-- Các hàm **không sửa đầu vào**; chúng chỉ đọc chuỗi, xây dãy code point và bảng DP.
-- Tất cả ví dụ dùng quan hệ **so sánh đúng bằng giữa code point**; không có so sánh gần đúng, bỏ dấu hoặc không phân biệt hoa thường.
+- **`points`** uses `Objects.requireNonNull`; `null` inputs are rejected immediately, not interpreted as empty sequences.
+- **`count2D`** uses `BigInteger.ZERO` and `BigInteger.ONE` for base cases, since `BigInteger` is a reference type rather than a primitive default in arrays. `Arrays.fill` prevents `NullPointerException` when adding to an uninitialized cell. Cells with `j>i` stay `ZERO` because a target longer than the source prefix cannot be formed.
+- **`count1D`** traverses source left-to-right but **target right-to-left**, avoiding reusing a source index at the same step. `Math.min(i+1,m)` limits iterations to reachable states.
+- **`countModulo`** uses `long[]` so summing two remainders smaller than a positive `int` modulus cannot overflow. Returns result in `[0,modulus)` for `modulus>0`, including `modulus=1`.
+- **`String.repeat`** is a Java 17 API (available since Java 11). `BigInteger` computes `C(70,35)` accurately beyond `long` limits. The emoji example uses `Character.toChars` so it does not depend on the compiler reading literal non-BMP characters from source files.
+- Functions **do not mutate inputs**; they only read strings and build code point arrays and DP tables.
+- All examples use **exact code-point equality**; there is no fuzzy matching, accent stripping, or case-insensitivity.
 
-### Độ phức tạp
+### Complexity
 
-| Hàm | Số lượt chuyển trạng thái | Bộ nhớ DP | Có cần số lớn? |
+| Method | State transitions | DP memory | Needs big integers? |
 | --- | --- | --- | --- |
-| count2D | O(nm) | O(nm) ô | BigInteger chính xác |
-| count1D | O(nm) | O(m) ô | BigInteger chính xác |
-| countModulo | O(nm) | O(m) ô | Không, chỉ tính phần dư |
+| `count2D` | O(nm) | O(nm) cells | Exact `BigInteger` |
+| `count1D` | O(nm) | O(m) cells | Exact `BigInteger` |
+| `countModulo` | O(nm) | O(m) cells | No, remainder only |
 
-Ba hàm còn tạo dãy code point kích thước O(n+m) để thể hiện Unicode rõ ràng. Vì thế, nếu tính **toàn bộ bộ nhớ phụ**, count1D và countModulo có O(n+m) ô phần tử nguyên cùng O(m) ô DP; count2D có O(nm) ô DP cộng O(n+m) cho chuỗi đã giải mã. Có thể tránh mảng code point của nguồn bằng cách duyệt IntStream/offset thích hợp nếu cần giảm bộ nhớ, nhưng phải giữ đúng chỉ số Unicode và thứ tự cập nhật.
+All three functions also allocate code point arrays of size `O(n+m)` to keep Unicode handling clean. Therefore, in terms of **total auxiliary memory**, `count1D` and `countModulo` allocate `O(n+m)` element integers plus `O(m)` DP slots; `count2D` uses `O(nm)` DP slots plus `O(n+m)` for the decoded strings. You can avoid the source code point array via an appropriate `IntStream`/offset scan to save memory, provided Unicode indices and update order remain exact.
 
-BigInteger có chi phí theo độ dài bit, nên không nên hiểu O(nm) ô hoặc phép cộng là số byte/thời gian tuyệt đối độc lập với độ lớn đáp án.
+`BigInteger` operations scale with bit length, so `O(nm)` cells or additions should not be mistaken for absolute bytes or constant-time bit cost independent of answer magnitude.
 
-## 8. Chứng minh tính đúng bằng quy nạp
+## 8. Proof of Correctness by Induction
 
-Một bài toán đếm thường dễ sai khi các nhóm trường hợp **đếm trùng** hoặc **bỏ sót**. Với DP này, phân chia theo việc có sử dụng phần tử cuối của tiền tố nguồn là một phép chia rõ ràng và rời nhau.
+A counting problem easily fails when case groups **double-count** or **miss** cases. With this DP, partitioning by whether the last element of the source prefix is used creates a clean, disjoint split.
 
-**Mệnh đề:** dp[i][j] bằng số bộ j chỉ số tăng chọn từ i vị trí đầu S sao cho các ký tự được chọn tạo đúng j ký tự đầu T.
+**Proposition:** `dp[i][j]` equals the number of strictly increasing `j`-index tuples selected from the first `i` positions of S whose chosen characters form the first `j` characters of T.
 
-**Cơ sở:** với j=0, chỉ có bộ chỉ số rỗng, nên dp[i][0]=1. Với i=0,j>0, không có bộ j chỉ số nào, nên dp[0][j]=0. Ô dp[0][0]=1 phù hợp cả hai.
+**Base case:** for `j=0`, only the empty index tuple exists, so `dp[i][0]=1`. For `i=0, j>0`, no `j`-index tuple exists, so `dp[0][j]=0`. Cell `dp[0][0]=1` agrees with both.
 
-**Bước quy nạp:** giả sử toàn bộ trạng thái dùng i-1 vị trí nguồn đã đúng. Với một bộ chỉ số hợp lệ tạo T[0..j):
+**Inductive step:** assume all states using `i-1` source positions are correct. Consider any valid index tuple forming `T[0..j)`:
 
-- Nếu bộ không chứa i-1, nó là một bộ được tính tại dp[i-1][j].
-- Nếu bộ có chứa i-1, vì chỉ số tăng, i-1 buộc là chỉ số cuối. Chỉ có thể xảy ra khi S[i-1]=T[j-1]; bỏ i-1 cho một bộ được đếm tại dp[i-1][j-1].
+- If the tuple does not contain `i-1`, it is counted in `dp[i-1][j]`.
+- If the tuple contains `i-1`, since indices increase, `i-1` must be the last index. This can occur only when `S[i-1]=T[j-1]`; dropping `i-1` leaves a tuple counted in `dp[i-1][j-1]`.
 
-Hai nhóm không giao nhau và mọi bộ hợp lệ thuộc đúng một nhóm. Do vậy cộng hai số cách (hoặc chỉ giữ nhánh bỏ nếu không khớp) cho dp[i][j] đúng. Theo quy nạp, dp[n][m] đúng.
+The two groups are disjoint and every valid tuple belongs to exactly one group. Adding the two counts (or keeping only the skip branch on mismatch) gives the exact `dp[i][j]`. By induction, `dp[n][m]` is correct.
 
-**Đối với 1D:** sau i ký tự nguồn, ways[j] giữ dp[i][j]. Trước khi xử lý ký tự mới, cập nhật j giảm dần đảm bảo ways[j-1] chưa bị thay ở bước hiện tại; vì thế công thức một chiều thực hiện đúng chuyển trạng thái từ hàng i sang i+1. Trạng thái j=0 giữ 1 và không bị sửa. Bất biến duy trì đến khi xử lý hết n ký tự.
+**For 1D:** after `i` source characters, `ways[j]` holds `dp[i][j]`. Before processing the new character, descending `j` guarantees `ways[j-1]` has not been modified at the current step; thus the 1D recurrence accurately performs the transition from row `i` to `i+1`. State `j=0` stays 1 and is untouched. The invariant holds across all `n` characters.
 
-**Đối với modulo:** phép cộng và phép lấy phần dư tương thích: (a+b) mod M = ((a mod M)+(b mod M)) mod M. Do đó tính mod M ở từng bước cho cùng phần dư với việc tính kết quả nguyên chính xác rồi lấy mod một lần ở cuối. Lưu ý cách này **không phục hồi** được giá trị nguyên ban đầu từ phần dư.
+**For modulo:** addition and remainder commute: `(a+b) mod M = ((a mod M)+(b mod M)) mod M`. Computing mod M at every step produces the same remainder as computing the exact integer result and taking mod once at the end. Note that this **cannot recover** the original integer count from the remainder.
 
-## 9. Điều gì thay đổi khi đề bài yêu cầu khác?
+## 9. What Changes When the Problem Specification Differs?
 
-Các từ “đếm dãy con” có thể chỉ những bài khác nhau. Hãy xác định kết quả cần đếm trước khi tái sử dụng DP.
+The phrase "count subsequences" can refer to different problems. Confirm what is being counted before reusing this DP.
 
-| Biến thể câu hỏi | Bài này giải được trực tiếp? | Sự khác biệt |
+| Question variant | Directly solved here? | Difference |
 | --- | --- | --- |
-| Đếm số **bộ vị trí** tạo đúng T từ S | Có | Hai bộ vị trí khác nhau được tính riêng |
-| Kiểm tra có tồn tại T như một subsequence của S | Không cần DP đếm | Hai con trỏ O(n+m) đủ cho một truy vấn |
-| Đếm số lần T xuất hiện như **substring liên tiếp** | Không | Chỉ được chọn các vị trí kề nhau; có thể dùng thuật toán tìm mẫu |
-| Đếm số **chuỗi subsequence khác nhau** của S | Không | Các bộ chỉ số tạo cùng nội dung thường phải gộp, cần DP khử trùng |
-| Tìm **độ dài LCS** của S và T | Không | Bài tối ưu hóa, công thức max thay vì cộng |
-| Đếm số **LCS tối ưu khác nhau** | Không trực tiếp | Phải kết hợp DP độ dài với đếm và kiểm soát trùng |
-| Liệt kê **mọi bộ vị trí** tạo T | Không đủ chỉ trả số | Số đầu ra có thể là rất lớn; cần truy vết tất cả nhánh |
-| Đếm subsequence khớp T theo modulo | Có, thay kiểu số | Mỗi phép cộng thực hiện modulo |
-| Có ký tự đại diện, wildcard hoặc quy tắc so khớp tùy biến | Cần thiết kế lại điều kiện match | Phải xác định liệu các nhánh vẫn rời nhau và có bao nhiêu cách cho từng vị trí |
+| Count **index tuples** forming T from S | Yes | Different index tuples count separately |
+| Check if T exists as a subsequence of S | No counting DP needed | Two pointers `O(n+m)` suffice for a single query |
+| Count occurrences of T as a **contiguous substring** | No | Only adjacent positions allowed; use pattern matching |
+| Count **distinct subsequence strings** of S | No | Index tuples yielding the same content must merge; requires deduplicating DP |
+| Find **LCS length** of S and T | No | Optimization problem; `max` instead of addition |
+| Count **distinct optimal LCSs** | Not directly | Must combine length DP with counting and deduplication |
+| List **all index tuples** forming T | Returning a count isn't enough | Output size can be huge; requires backtracking all branches |
+| Count subsequences matching T modulo M | Yes, change numeric type | Each addition takes modulo |
+| Wildcards or custom matching rules | Redesign match condition | Must verify branches remain disjoint and determine per-position multiplicity |
 
-### Kiểm tra tồn tại khác đếm số cách
+### Existence check differs from counting ways
 
-Nếu chỉ hỏi “T có là subsequence của S không?”, dùng hai con trỏ:
+If asked only "Is T a subsequence of S?", use two pointers:
 
 ~~~text
 j = 0
@@ -480,121 +480,121 @@ for each value x in S:
 return j == len(T)
 ~~~
 
-Thuật toán tồn tại duyệt S một lần và không cần đếm mọi cách. Nó có thể trả true ngay cả khi có hàng triệu cách chọn chỉ số. Việc dùng DP O(nm) cho một câu hỏi chỉ cần Boolean thường không cần thiết.
+The existence algorithm scans S once and does not count ways. It can return `true` even when millions of index selections exist. Using `O(nm)` DP for a purely Boolean query is usually unnecessary.
 
-### Liệt kê mọi cách có thể đắt hơn đếm
+### Enumerating all ways can be far costlier than counting
 
-Với n ký tự 'a' và m≈n/2 ký tự 'a', số bộ vị trí tạo T xấp xỉ hệ số nhị thức trung tâm và tăng rất nhanh. DP có thể tính **số lượng** bằng số trạng thái đa thức (với BigInteger), nhưng để **liệt kê từng bộ vị trí** thì chương trình phải xuất số kết quả khổng lồ, nên không thể kỳ vọng tổng thời gian O(nm).
+With n `'a'`s and `m≈n/2` `'a'`s, the number of index tuples forming T is near the central binomial coefficient and grows rapidly. DP computes the **count** in polynomial states (with `BigInteger`), whereas **enumerating every index tuple** must output a massive number of results, so `O(nm)` total time cannot be expected.
 
-Nếu cần chỉ một cách chọn vị trí, cách đơn giản là đi theo hai con trỏ từ trái sang phải, lấy ký tự khớp sớm nhất; còn nếu cần một cách với tiêu chí phụ (nhỏ nhất theo từ điển, ít khoảng trống nhất), tiêu chí đó phải được định nghĩa và giải riêng.
+If you need just one index selection, a simple left-to-right two-pointer scan takes the earliest matching character; if you need one obeying secondary criteria (lexicographically smallest, fewest gaps), those criteria must be defined and solved separately.
 
-## 10. Unicode, ký tự và ý nghĩa của “giống nhau”
+## 10. Unicode, Characters, and the Meaning of "Equal"
 
-Trong Java, String.length() và charAt() làm việc theo **đơn vị mã UTF-16**. Một ký tự Unicode ngoài BMP (như U+1F600) chiếm hai char. Nếu thuật toán tính chỉ số và ký tự bằng charAt thì “độ dài” đang là độ dài UTF-16, không nhất thiết là số Unicode code point hay số cụm chữ người dùng nhìn thấy.
+In Java, `String.length()` and `charAt()` operate on **UTF-16 code units**. A non-BMP Unicode character (like `U+1F600`) occupies two `char`s. If an algorithm indexes and compares using `charAt`, "length" means UTF-16 length, not necessarily Unicode code points or user-perceived character clusters.
 
-Ví dụ Java dùng codePoints().toArray() nên chỉ số trong DP tương ứng với **Unicode code point**:
+The Java example uses `codePoints().toArray()`, so DP indices correspond to **Unicode code points**:
 
-- Chuỗi gồm hai lần U+1F600 có hai code point nhưng bốn đơn vị mã UTF-16.
-- Chọn một lần U+1F600 từ hai code point giống nhau có **hai** cách theo vị trí, nên kết quả ví dụ là 2.
-- Không được tính hai nửa surrogate như hai vị trí độc lập nếu đặc tả là chọn các ký tự/code point.
+- A string of two `U+1F600` characters has two code points but four UTF-16 code units.
+- Selecting one `U+1F600` from two identical code points has **two** positional ways, so the example outputs 2.
+- Do not treat two halves of a surrogate pair as independent positions if the specification defines selection by characters/code points.
 
-Tuy nhiên, **code point không đồng nghĩa với grapheme cluster**. Một ký tự có dấu có thể được biểu diễn bằng một code point tiền tổ hợp hoặc một chuỗi chữ cơ sở cộng dấu tổ hợp. Hai chuỗi nhìn giống nhau có thể không bằng nhau khi so từng code point.
+However, **code point is not synonymous with grapheme cluster**. An accented character can be represented by a precomposed code point or a base letter plus combining mark. Two visually identical strings might not match code-point-by-code-point.
 
-Nếu đề yêu cầu tương đương ký tự theo ngôn ngữ tự nhiên, có thể cần chuẩn hóa như Normalizer.Form.NFC trước, hoặc một chiến lược phân đoạn grapheme/so sánh tùy locale. **Thay đổi chuẩn hóa sẽ thay đổi bài toán đếm** và đôi khi thay cả số vị trí, nên phải công bố rõ trước khi áp dụng.
+If the specification requires linguistic character equivalence, you may need normalization such as `Normalizer.Form.NFC` first, or a grapheme segmentation / locale-aware comparison strategy. **Changing normalization changes the counting problem** and sometimes even position counts, so specify it clearly before applying.
 
-Với dữ liệu không phải chuỗi (ví dụ int[], token[], danh sách sự kiện), công thức DP không đổi; chỉ thay cách so S[i] và T[j]. Nếu đối tượng có phương thức equals, quan hệ so khớp cần nhất quán và không bị thay đổi trong lúc tính.
+For non-string data (e.g., `int[]`, `token[]`, event lists), the DP formula is unchanged; only the comparison between `S[i]` and `T[j]` changes. If objects use `equals`, the equality relation must be consistent and immutable during computation.
 
-## 11. Tối ưu hóa và đánh đổi thực tế
+## 11. Practical Optimizations and Trade-offs
 
-### 11.1 Loại trường hợp không thể ngay từ đầu
+### 11.1 Pruning impossible cases upfront
 
-- Nếu m=0, có chính xác một cách, kể cả khi n=0.
-- Nếu m>n, không có cách nào.
-- Nếu mục tiêu cần ký tự hoặc phần tử mà nguồn không có đủ số lần xuất hiện, kết quả bằng 0. Có thể tiền kiểm đếm tần suất, nhưng chi phí này không nhất thiết có lợi trên dữ liệu nhỏ.
-- Nếu n và m lớn, 1D giảm từ O(nm) ô xuống O(m) ô DP; tuy nhiên vẫn cần O(nm) chuyển trạng thái trong cách làm tiêu chuẩn.
+- If `m=0`, there is exactly one way, even when `n=0`.
+- If `m>n`, there are zero ways.
+- If the target needs a character or element whose frequency in the source is insufficient, the result is 0. You can pre-check frequency counts, though that overhead may not pay off on small inputs.
+- If n and m are large, 1D drops DP slots from `O(nm)` to `O(m)`; however, standard evaluation still requires `O(nm)` state transitions.
 
-Nếu chỉ có một đích và một nguồn, O(nm) thường là lựa chọn vững chắc. Nếu **cùng một nguồn được hỏi với rất nhiều đích**, có thể cân nhắc bảng vị trí ký tự, automaton chỉ vị trí tiếp theo hoặc phương pháp nhiều mẫu, nhưng cần phân tích loại truy vấn và không được mặc định chúng tính **số cách** với cùng chi phí như kiểm tra tồn tại.
+For a single source and single target, `O(nm)` is usually a solid choice. If **the same source is queried with very many targets**, consider character position tables, a next-occurrence automaton, or multi-pattern methods, analyzing the query type carefully without assuming they compute **counts** at the same cost as existence checks.
 
-### 11.2 Dùng mảng hay Map?
+### 11.2 Arrays vs. Map
 
-Khi m là độ dài đích, một mảng ways[m+1] trực tiếp thường đơn giản và có locality tốt. Nếu trạng thái là cặp nhiều chiều thưa hoặc đồ thị trạng thái lớn, một Map để memoization có thể tránh cấp phát mọi trạng thái, nhưng đổi lại mất overhead hash, boxing và cấp phát đối tượng. Không nên chuyển DP dày sang HashMap chỉ vì nghĩ “cache luôn nhanh hơn”.
+When m is target length, a direct `ways[m+1]` array is simple and cache-friendly. If states form a sparse multi-dimensional pair or large state graph, a `Map` for memoization can avoid allocating all states, at the cost of hashing, boxing, and object allocation overhead. Do not convert dense DP to a `HashMap` just assuming "a cache is always faster".
 
-### 11.3 Khi nào giữ 2D dù tốn RAM?
+### 11.3 When to keep 2D despite RAM cost
 
-Bảng 2D hữu ích để:
+The 2D table is helpful for:
 
-- Vẽ bảng, kiểm thử từng bước và chứng minh công thức.
-- Truy vết số cách qua từng nhánh theo tiền tố.
-- Phân tích các trạng thái trung gian sau một số ký tự nguồn.
-- So sánh với kết quả một chiều để phát hiện lỗi hướng cập nhật.
+- Drawing tables, stepping through tests, and proving the recurrence.
+- Tracing way counts across branches by prefix.
+- Inspecting intermediate states after a given number of source characters.
+- Comparing against 1D output to catch update-direction bugs.
 
-Nếu chỉ cần một tổng cuối cùng, 1D thường phù hợp hơn. Nếu cần báo cáo cả một ma trận dp[i][j], không thể xóa toàn bộ các hàng mà vẫn đáp ứng đúng yêu cầu xuất dữ liệu trung gian.
+If only a final total is needed, 1D is usually preferable. If reporting the full `dp[i][j]` matrix is required, you cannot discard all previous rows while still fulfilling intermediate output requirements.
 
-### 11.4 Chi phí đầu ra và BigInteger
+### 11.4 Output cost and `BigInteger`
 
-Với trường hợp nhiều cách, BigInteger chính xác có thể dài hàng nghìn chữ số. Không chỉ CPU cộng số, việc chuyển thành chuỗi để in cũng có chi phí theo số chữ số. Với các bài có yêu cầu modulo, dùng modulo xuyên suốt thường tiết kiệm tài nguyên rõ rệt.
+When counts are huge, an exact `BigInteger` can span thousands of digits. Beyond CPU time for addition, converting to decimal string for printing also scales with digit count. For problems specifying modulo, maintaining remainders throughout saves substantial resources.
 
-Nếu người dùng không yêu cầu mod và số cách có thể vượt long, trả một long âm do tràn là **sai về mặt toán học**, không phải “xấp xỉ”. Cần chọn BigInteger, kiểm tra tràn hoặc yêu cầu giới hạn đầu vào chặt hơn.
+If the caller did not ask for modulo and counts can exceed `long`, returning a negative `long` from overflow is **mathematically wrong**, not an "approximation". Choose `BigInteger`, overflow checks, or tighter input constraints.
 
-## 12. Lỗi thường gặp và cách sửa
+## 12. Common Mistakes and How to Fix Them
 
-| Lỗi | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Nhầm subsequence với substring | Đếm thiếu vì bắt các ký tự liền nhau | Cho phép bỏ qua vị trí nguồn |
-| Nhầm “số bộ vị trí” với “số chuỗi phân biệt” | Đếm trùng theo yêu cầu khác | Đặc tả rõ đối tượng được đếm |
-| Đặt dp[i][0]=0 | Mất mọi cách bắt đầu khớp T | Đặt bằng 1 cho mục tiêu rỗng |
-| Dùng max thay phép cộng | Chỉ giữ một nhánh thay vì đếm cả hai | Cộng skip + take khi ký tự khớp |
-| Cộng nhánh take dù ký tự không khớp | Đếm các cách không tạo đúng T | Chỉ cộng khi S[i-1]==T[j-1] |
-| Duyệt j tăng khi nén 1D | Một vị trí nguồn được dùng nhiều lần | Duyệt j từ m về 1 |
-| Không khởi tạo BigInteger[] | NullPointerException khi add | Arrays.fill(..., BigInteger.ZERO) |
-| Dùng int/long khi đáp án quá lớn | Tràn số, có thể thành số âm | BigInteger hoặc modulo theo yêu cầu |
-| Lấy modulo sau khi đã tràn kiểu số | Phần dư sai | Lấy modulo từng bước bằng kiểu trung gian đủ rộng |
-| Quên mục tiêu rỗng | Trả 0 thay vì 1 | Kiểm thử S="", T="" và T="" |
-| Đếm theo char nhưng báo theo Unicode code point | Sai ý nghĩa chỉ số với surrogate pair | Dùng codePoints() nếu cần code point |
-| So sánh chuỗi đã/không chuẩn hóa lẫn nhau | Kết quả khác kỳ vọng nghiệp vụ | Định nghĩa chuẩn hóa và equality |
-| Duyệt không đúng thứ tự i,j trong 2D | Dùng ô chưa được tính | Duyệt hàng nguồn tăng dần |
-| Liệt kê tất cả cách khi chỉ cần số lượng | Bùng nổ thời gian và đầu ra | DP đếm, không sinh từng cách |
+| Confusing subsequence with substring | Undercounts by requiring adjacent characters | Allow skipping source positions |
+| Confusing "index tuples" with "distinct strings" | Miscounts relative to a different problem | Clarify exactly what is being counted |
+| Setting `dp[i][0]=0` | Loses all ways to start matching T | Set to 1 for empty target |
+| Using `max` instead of addition | Keeps one branch instead of counting both | Add skip + take when characters match |
+| Adding take branch even on mismatch | Counts ways that do not form T | Add only when `S[i-1]==T[j-1]` |
+| Iterating `j` ascending in 1D | Reuses a single source position multiple times | Iterate `j` from m down to 1 |
+| Not initializing `BigInteger[]` | `NullPointerException` on `add` | `Arrays.fill(..., BigInteger.ZERO)` |
+| Using `int`/`long` when answers are huge | Overflow, possibly negative results | `BigInteger` or modulo as specified |
+| Taking modulo after numeric overflow | Wrong remainder | Apply modulo at each step in a wide enough intermediate type |
+| Forgetting empty target | Returns 0 instead of 1 | Test `S="", T=""` and `T=""` |
+| Counting by `char` while reporting Unicode code point | Wrong index meaning on surrogate pairs | Use `codePoints()` if code points are desired |
+| Mixing normalized and unnormalized strings | Mismatches business expectations | Define normalization and equality |
+| Iterating `i,j` in wrong order in 2D | Reads uncomputed cells | Iterate source rows ascending |
+| Enumerating all ways when only count is needed | Time and output blowup | Count with DP, don't generate every tuple |
 
-**Mẫu tự kiểm tra tốt nhất:** hãy luôn thử S="a", T="aa". Thuật toán đúng phải trả **0**. Nếu thuật toán 1D trả 1, khả năng rất cao là bạn đã cập nhật chiều j sai và dùng lại cùng vị trí nguồn.
+**Best self-test pattern:** always test `S="a", T="aa"`. A correct algorithm must return **0**. If 1D returns 1, you almost certainly updated `j` in the wrong direction and reused the same source position.
 
-## 13. Kiểm thử theo thuộc tính và đối chứng brute force
+## 13. Property-Based Testing and Brute-Force Cross-Checks
 
-Không chỉ kiểm thử một ví dụ có kết quả 3. Để chắc rằng công thức và quy ước đếm đúng, cần nhiều nhóm kiểm thử.
+Do not test only one example whose answer is 3. To be sure the recurrence and counting conventions are right, use multiple test groups.
 
-### Các tính chất bất biến
+### Invariant properties
 
-1. **Không âm:** số cách chính xác luôn ≥0.
-2. **Target rỗng:** count(S,"")=1 với mọi S.
-3. **Đích dài hơn nguồn:** nếu m>n thì count(S,T)=0.
-4. **Giữ nguyên thứ tự:** S="ab", T="ba" phải trả 0.
-5. **Tăng tiền tố nguồn:** khi thêm một ký tự vào cuối S, số cách tạo cùng T không thể giảm (chỉ có thêm lựa chọn); điều này đúng cho số đếm nguyên chính xác, **không** áp dụng đơn điệu cho phần dư modulo.
-6. **Nếu S=T và độ dài bằng nhau:** có đúng một cách chọn tất cả các vị trí.
-7. **Nếu toàn chữ giống nhau:** count("a"^n,"a"^m)=C(n,m) khi 0≤m≤n.
-8. **2D và 1D phải bằng nhau:** nếu cùng một quy ước ký tự/so khớp.
-9. **Modulo khớp phần dư:** countModulo(S,T,M) bằng count1D(S,T).mod(BigInteger.valueOf(M)) khi M>0.
-10. **Không sửa dữ liệu nguồn:** các hàm đếm không có quyền thay đổi chuỗi đầu vào.
+1. **Non-negativity:** exact counts are always `≥0`.
+2. **Empty target:** `count(S,"")=1` for every S.
+3. **Target longer than source:** if `m>n` then `count(S,T)=0`.
+4. **Order preservation:** `S="ab", T="ba"` must return 0.
+5. **Extending source prefix:** appending a character to S cannot decrease the count for the same T (it only adds options); this holds for exact integer counts, **not** monotonically for modular remainders.
+6. **If S=T and equal lengths:** there is exactly one way—selecting all positions.
+7. **All identical characters:** `count("a"^n,"a"^m)=C(n,m)` when `0≤m≤n`.
+8. **2D and 1D must agree:** under the same character/matching convention.
+9. **Modulo matches remainder:** `countModulo(S,T,M)` equals `count1D(S,T).mod(BigInteger.valueOf(M))` when `M>0`.
+10. **Source data untouched:** counting functions must never mutate input strings.
 
-### Bộ kiểm thử điển hình
+### Representative test suite
 
-| Nguồn S | Đích T | Đáp án | Mục đích |
+| Source S | Target T | Answer | Purpose |
 | --- | --- | ---: | --- |
-| "" | "" | 1 | Hai dãy đều rỗng |
-| "" | "a" | 0 | Không có vị trí nguồn |
-| "abc" | "" | 1 | Dãy con rỗng duy nhất |
-| "a" | "aa" | 0 | Không tái sử dụng một chỉ số |
-| "aab" | "ab" | 2 | Hai vị trí a có thể thay thế nhau |
-| "aaa" | "aa" | 3 | Đếm bộ chỉ số thay vì nội dung |
-| "aaaaa" | "aaa" | 10 | Tính nhị thức |
-| "rabbbit" | "rabbit" | 3 | Bộ dữ liệu điển hình |
-| "babgbag" | "bag" | 5 | Nhiều lựa chọn xen kẽ |
-| "abcdef" | "ace" | 1 | Bỏ qua vị trí nguồn |
-| "abcdef" | "cae" | 0 | Không được đảo thứ tự |
-| "😀😀" | "😀" | 2 | Hai Unicode code point giống nhau |
-| "a" lặp 70 | "a" lặp 35 | 112186277816662845432 | Vượt long |
+| "" | "" | 1 | Both sequences empty |
+| "" | "a" | 0 | No source positions |
+| "abc" | "" | 1 | Unique empty subsequence |
+| "a" | "aa" | 0 | Cannot reuse a single index |
+| "aab" | "ab" | 2 | Two interchangeable `a` positions |
+| "aaa" | "aa" | 3 | Counts index tuples rather than content |
+| "aaaaa" | "aaa" | 10 | Binomial property |
+| "rabbbit" | "rabbit" | 3 | Classic benchmark case |
+| "babgbag" | "bag" | 5 | Multiple interleaved choices |
+| "abcdef" | "ace" | 1 | Skipping source positions |
+| "abcdef" | "cae" | 0 | Order cannot be reversed |
+| "😀😀" | "😀" | 2 | Two identical Unicode code points |
+| `"a"` × 70 | `"a"` × 35 | 112186277816662845432 | Exceeds `long` |
 
-### Đối chứng brute force cho n nhỏ
+### Brute-force oracle for small n
 
-Với nguồn có n≤20, có thể xét mọi bitmask từ 0 đến 2^n-1. Mỗi bitmask biểu diễn tập vị trí được chọn; khi duyệt chỉ số nguồn tăng dần, ghi các phần tử có bit 1. Nếu dãy thu được bằng T thì tăng bộ đếm.
+For sources with `n≤20`, test every bitmask from 0 to `2^n-1`. Each bitmask represents a chosen position set; scanning source indices ascending, collect elements with bit 1. If the resulting sequence equals T, increment the counter.
 
 ~~~text
 bruteForce(S,T):
@@ -606,19 +606,19 @@ bruteForce(S,T):
     return count
 ~~~
 
-Cách này tốn O(n×2^n) trong triển khai đơn giản, chỉ dùng làm **oracle cho dữ liệu nhỏ**, không phải giải pháp chính. Sinh ngẫu nhiên các cặp chuỗi trên alphabet nhỏ như {'a','b','c'} và đối chiếu 2D, 1D, brute force là cách tốt để phát hiện lỗi base case và lỗi duyệt j. Với modulo, so phần dư của kết quả BigInteger với hàm modulo.
+This takes `O(n×2^n)` in a simple implementation and serves purely as an **oracle for small inputs**, not as the main solution. Generating random string pairs over a small alphabet like `{'a','b','c'}` and comparing 2D, 1D, and brute force effectively catches base-case and `j`-loop direction bugs. For modulo, compare the remainder of the `BigInteger` result against the modulo function.
 
-## 14. Bài tập tự luyện
+## 14. Self-Practice Exercises
 
-1. Dựng bảng dp[i][j] cho S="aaba", T="aa", ghi cả hàng i=0 và cột j=0. Từ các bộ chỉ số hợp lệ, tính số cách bằng tay rồi so với dp[n][m].
-2. Với S="babgbag", T="bag", tự đánh số vị trí từ 0 và liệt kê năm bộ chỉ số b–a–g tăng dần; giải thích vì sao mọi bộ đều được đếm đúng một lần.
-3. Viết phiên bản DP 2D dùng long với Math.addExact để **phát hiện tràn**. Khi thử S="a"^70, T="a"^35, so hành vi với BigInteger.
-4. Xóa vòng j giảm của 1D và thay thành tăng để quan sát lỗi với S="a", T="aa"; trình bày vai trò của hàng DP cũ.
-5. Viết hàm đếm cách tạo **dãy số nguyên target** từ dãy số nguyên source; chứng minh công thức không phụ thuộc kiểu ký tự.
-6. Thêm tham số modulus dương vào lời giải 1D, kiểm thử modulus=1, modulus=7, modulus=1_000_000_007, và đối chiếu phần dư BigInteger.
-7. Chứng minh công thức C(n,m) khi mọi ký tự giống nhau bằng cả lập luận chọn m vị trí và truy hồi của tam giác Pascal.
-8. Giải bài toán **tồn tại** target là subsequence của source bằng hai con trỏ. So sánh O(n+m) với O(nm) của bài đếm, và cho ví dụ số cách rất lớn nhưng kiểm tra tồn tại vẫn đơn giản.
-9. Với hai cách biểu diễn Unicode đã hợp thành và dấu tổ hợp, phân tích khi nào chuẩn hóa về NFC làm thay đổi số vị trí hoặc tính bằng nhau; tự viết các ca kiểm thử tương ứng.
-10. Nếu cần trả **một bộ chỉ số** thay vì số cách, đề xuất greedy tìm vị trí khớp sớm nhất; nếu phải trả **tất cả bộ chỉ số**, giải thích vì sao thời gian xuất kết quả có thể tăng theo cấp số mũ.
+1. Build the `dp[i][j]` table for `S="aaba", T="aa"`, including row `i=0` and column `j=0`. From valid index tuples, count ways by hand and compare with `dp[n][m]`.
+2. For `S="babgbag", T="bag"`, number positions from 0 and list all five ascending `b–a–g` index tuples; explain why every tuple is counted once.
+3. Write a 2D DP version using `long` with `Math.addExact` to **detect overflow**. Test `S="a"^70, T="a"^35` and compare behavior against `BigInteger`.
+4. Change the descending `j` loop in 1D to ascending and observe the bug on `S="a", T="aa"`; explain the role of the old DP row.
+5. Write a function counting ways to form an **integer sequence target** from an integer sequence source; prove the formula is independent of character type.
+6. Add a positive `modulus` parameter to the 1D solution, test `modulus=1`, `modulus=7`, `modulus=1_000_000_007`, and compare against `BigInteger` remainders.
+7. Prove `C(n,m)` when all characters match using both the combinatorics argument of picking m positions and Pascal's triangle recurrence.
+8. Solve the **existence** problem of whether `target` is a subsequence of `source` using two pointers. Compare `O(n+m)` with `O(nm)` for counting, and give an example where the count is huge yet existence checking remains simple.
+9. For precomposed vs. combining-mark Unicode representations, analyze when normalizing to NFC changes position counts or equality; write corresponding test cases.
+10. If asked to return **one index tuple** instead of the count, propose a greedy earliest-match approach; if asked to return **all index tuples**, explain why output time can grow exponentially.
 
-**Ghi nhớ:** công thức đếm dãy con đích là **bỏ ký tự nguồn cuối** cộng **lấy ký tự ấy nếu khớp ký tự đích cuối**. Khởi tạo đích rỗng có đúng **một** cách; khi nén xuống 1D phải duyệt chỉ số đích **giảm dần** để không dùng lại cùng vị trí nguồn. Trước khi chọn int, long, BigInteger hay modulo, phải xác định giới hạn đáp án và yêu cầu chính xác của bài toán.
+**Key Takeaway:** the formula for counting target subsequences is **skip the last source character** plus **take it if it matches the last target character**. Initialize an empty target with **one** way; when compressing to 1D, iterate the target index **descending** so the same source position is never reused. Before choosing `int`, `long`, `BigInteger`, or modulo, check answer bounds and exactness requirements.

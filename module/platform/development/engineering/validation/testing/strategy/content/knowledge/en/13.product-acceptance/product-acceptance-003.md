@@ -1,349 +1,349 @@
-# Liên kết ví dụ nghiệp vụ với hành vi có thể quan sát
+# Linking Business Examples to Observable Behavior
 
-Trong module VALIDATION_TESTING_STRATEGY, việc chấp nhận sản phẩm cần dựa trên bằng chứng cho thấy sản phẩm giải quyết đúng công việc nghiệp vụ. Một yêu cầu như “khách hàng có thể đặt lịch” hoặc “nhân viên có thể hoàn tiền” thường chưa đủ để xác định chính xác hệ thống phải làm gì trong từng tình huống. Những ví dụ cụ thể từ hoạt động thực tế giúp các bên hiểu cùng một quy tắc, nhận ra ngoại lệ và chuyển kỳ vọng thành hành vi có thể kiểm tra.
+In the `VALIDATION_TESTING_STRATEGY` module, product acceptance must be based on evidence showing that the product properly solves the business work. A requirement such as "customers can book appointments" or "staff can issue refunds" is usually not enough to determine exactly what the system must do in each situation. Concrete examples from actual operations help parties understand the same rules, recognize exceptions, and turn expectations into testable behavior.
 
-**Ví dụ nghiệp vụ** mô tả một tình huống có ý nghĩa trong công việc của người dùng hoặc tổ chức. **Hành vi có thể quan sát** là kết quả mà người dùng, hệ thống liên quan hoặc người kiểm thử có thể nhận biết và xác minh khi tình huống đó xảy ra. Liên kết hai yếu tố này giúp nhóm tránh kiểm thử theo suy đoán hoặc chỉ xác nhận một thao tác giao diện mà không biết kết quả nghiệp vụ đã đạt hay chưa.
+A **business example** describes a meaningful situation in the work of users or the organization. **Observable behavior** is an outcome that users, related systems, or testers can perceive and verify when that situation occurs. Linking these two elements helps the team avoid speculative testing or merely confirming a UI action without knowing whether the business outcome was achieved.
 
-Bài học này trình bày cách thu thập ví dụ nghiệp vụ, tìm quy tắc nằm sau ví dụ, chuyển chúng thành kịch bản có điều kiện và kết quả rõ ràng, chọn bằng chứng quan sát phù hợp và duy trì liên kết giữa ví dụ, tiêu chí chấp nhận và kiểm thử. Mục tiêu là để mỗi kết luận chấp nhận sản phẩm có thể giải thích được bằng một tình huống thực tế và bằng chứng cụ thể.
+This lesson presents how to collect business examples, uncover the rules behind them, turn them into scenarios with clear conditions and outcomes, select suitable observable evidence, and maintain linkage among examples, acceptance criteria, and tests. The goal is for every product acceptance conclusion to be explainable through a real-world situation and concrete evidence.
 
-## 1. Vì sao ví dụ nghiệp vụ cần được liên kết với hành vi quan sát được?
+## 1. Why Must Business Examples Be Linked to Observable Behavior?
 
-### 1.1. Yêu cầu chung thường che giấu nhiều cách hiểu
+### 1.1. General Requirements Often Hide Multiple Interpretations
 
-Một câu yêu cầu ngắn có thể được hiểu khác nhau bởi người dùng, chuyên gia nghiệp vụ, nhà phát triển và người kiểm thử.
+A short requirement statement can be interpreted differently by users, business experts, developers, and testers.
 
-Ví dụ: “Khách hàng có thể hủy lịch hẹn.”
+Example: "Customers can cancel appointments."
 
-Câu này chưa cho biết:
+This statement does not tell us:
 
-- Khách có thể hủy trước thời điểm hẹn bao lâu?
-- Có được hủy khi nhân viên đã bắt đầu phục vụ không?
-- Khi hủy, chỗ trống có được mở lại ngay không?
-- Có cần gửi thông báo cho nhân viên hoặc khách hàng không?
-- Nếu lịch đã thanh toán trước, tiền được hoàn tự động hay cần xử lý riêng?
-- Hai yêu cầu hủy đồng thời được giải quyết thế nào?
+- How far in advance of the appointment can the customer cancel?
+- Is cancellation allowed once staff have started serving?
+- When canceled, does the slot reopen immediately?
+- Does a notification need to be sent to staff or the customer?
+- If the appointment was prepaid, is the money refunded automatically or does it need separate handling?
+- How are two simultaneous cancellation requests resolved?
 
-Nếu mỗi người tự điền phần còn thiếu theo kinh nghiệm, sản phẩm có thể được triển khai theo một cách và kiểm thử theo cách khác. Một ví dụ thực tế giúp làm rõ điều kiện và hậu quả: “Khách hủy lịch trước giờ hẹn 24 giờ; lịch được chuyển sang trạng thái đã hủy, chỗ được mở lại và khách nhận xác nhận hủy.”
+If each person fills in the gaps based on experience, the product may be implemented one way and tested another. A concrete example clarifies conditions and consequences: "A customer cancels an appointment 24 hours before the scheduled time; the appointment moves to canceled status, the slot reopens, and the customer receives cancellation confirmation."
 
-Tình huống cụ thể chưa tự động trở thành đặc tả đầy đủ, nhưng nó tạo điểm bắt đầu để hỏi đúng câu hỏi và thống nhất hành vi.
+A concrete situation does not automatically become a complete specification, but it provides a starting point for asking the right questions and agreeing on behavior.
 
-### 1.2. Từ ví dụ đến bằng chứng chấp nhận
+### 1.2. From Examples to Acceptance Evidence
 
-Chuỗi liên kết cơ bản:
+Basic linkage chain:
 
 ~~~text
-Mục tiêu nghiệp vụ
-    -> Ví dụ thực tế
-        -> Quy tắc nghiệp vụ
-            -> Hành vi mong đợi
-                -> Bằng chứng quan sát
-                    -> Kết luận chấp nhận
+Business Goal
+    -> Real-World Example
+        -> Business Rule
+            -> Expected Behavior
+                -> Observable Evidence
+                    -> Acceptance Conclusion
 ~~~
 
-Ví dụ:
+Example:
 
-- Mục tiêu: khách có thể hủy lịch khi chính sách cho phép.
-- Ví dụ: khách hủy trước giờ hẹn 24 giờ.
-- Quy tắc: chỉ lịch chưa bắt đầu và còn trong thời hạn được phép hủy mới được hủy trực tuyến.
-- Hành vi mong đợi: lịch chuyển sang trạng thái đã hủy; chỗ được giải phóng; thông báo được gửi.
-- Bằng chứng: trạng thái lịch, số chỗ khả dụng và bản ghi gửi thông báo.
-- Kết luận: tình huống đáp ứng chính sách nếu cả các kết quả cần thiết đều được xác nhận.
+- Goal: customers can cancel appointments when policy permits.
+- Example: a customer cancels 24 hours before the appointment time.
+- Rule: only appointments that have not started and are within the allowed cancellation window can be canceled online.
+- Expected behavior: appointment moves to canceled status; slot is released; notification is sent.
+- Evidence: appointment status, available slot count, and notification dispatch record.
+- Conclusion: the scenario meets policy if all required outcomes are confirmed.
 
-Nếu chỉ quan sát thấy nút Hủy biến mất, nhóm chưa có bằng chứng rằng lịch đã được hủy đúng, chỗ đã được giải phóng hoặc thông báo đã được gửi.
+If the team only observes that the Cancel button disappears, they do not yet have evidence that the appointment was properly canceled, the slot released, or the notification sent.
 
-### 1.3. Ví dụ nghiệp vụ không chỉ là dữ liệu mẫu
+### 1.3. Business Examples Are Not Just Sample Data
 
-Một ví dụ nghiệp vụ có giá trị thường mô tả cả bối cảnh, tác nhân, điều kiện, hành động và hậu quả. Chẳng hạn, “đơn hàng trị giá 500.000” chỉ là dữ liệu. “Khách đã thanh toán 500.000, sau đó hủy một mặt hàng trị giá 100.000 trước khi giao; hệ thống phải hoàn đúng số tiền đủ điều kiện và cập nhật tổng đơn” là một tình huống có thể dùng để khám phá quy tắc và thiết kế kiểm thử.
+A valuable business example usually describes context, actors, conditions, actions, and consequences. For instance, "an order worth 500,000" is just data. "A customer paid 500,000, then canceled one item worth 100,000 before delivery; the system must refund the exact eligible amount and update the order total" is a situation that can be used to discover rules and design tests.
 
-Dữ liệu mẫu chỉ trở thành ví dụ hữu ích khi nó minh họa một quy tắc hoặc một quyết định nghiệp vụ.
+Sample data becomes a useful example only when it illustrates a business rule or decision.
 
-## 2. Thu thập ví dụ từ công việc thực tế
+## 2. Collecting Examples from Real Work
 
-### 2.1. Bắt đầu từ mục tiêu của tác nhân
+### 2.1. Start from the Actor's Goal
 
-Xác định ai thực hiện công việc và họ muốn đạt kết quả gì. Tác nhân có thể là khách hàng, nhân viên vận hành, quản trị viên, đối tác hoặc một hệ thống khác.
+Identify who performs the work and what outcome they want to achieve. An actor may be a customer, operations staff, administrator, partner, or another system.
 
-Với mỗi tác nhân, hãy hỏi:
+For each actor, ask:
 
-- Họ bắt đầu công việc trong hoàn cảnh nào?
-- Họ cần thông tin hoặc quyền gì?
-- Hành động nào họ thực hiện?
-- Họ kỳ vọng nhận được kết quả gì?
-- Ai hoặc hệ thống nào tiếp tục xử lý sau đó?
-- Điều gì khiến công việc được xem là hoàn tất?
+- Under what circumstances do they start the work?
+- What information or permissions do they need?
+- What actions do they take?
+- What result do they expect to receive?
+- Who or what system continues processing afterward?
+- What makes the work considered complete?
 
-Ví dụ với quy trình hoàn tiền:
+Example with a refund workflow:
 
-| Tác nhân | Mục tiêu | Ví dụ cần tìm |
+| Actor | Goal | Example to Look For |
 |---|---|---|
-| Khách hàng | Nhận lại khoản tiền đủ điều kiện | Hủy đơn đã thanh toán và yêu cầu hoàn tiền |
-| Nhân viên hỗ trợ | Giải quyết yêu cầu hợp lệ | Kiểm tra lý do, trạng thái đơn và quyền xử lý |
-| Bộ phận tài chính | Đối soát khoản tiền đã hoàn | So sánh giao dịch gốc, giao dịch hoàn và báo cáo |
-| Cổng thanh toán | Xử lý yêu cầu hoàn | Chấp nhận, từ chối hoặc phản hồi chậm |
+| Customer | Receive eligible refund amount | Cancel a paid order and request a refund |
+| Support staff | Resolve valid requests | Check reason, order status, and handling permission |
+| Finance department | Reconcile refunded amounts | Compare original transaction, refund transaction, and reports |
+| Payment gateway | Process refund request | Accept, decline, or respond slowly |
 
-### 2.2. Tìm ví dụ ở nhiều nguồn
+### 2.2. Find Examples from Multiple Sources
 
-Không nên chỉ dựa vào tài liệu yêu cầu. Ví dụ thực tế có thể đến từ:
+Do not rely solely on requirements documents. Real-world examples can come from:
 
-- Phỏng vấn người dùng hoặc nhân viên vận hành.
-- Quan sát quy trình làm việc.
-- Ticket hỗ trợ và khiếu nại đã được xử lý.
-- Báo cáo sự cố và các tình huống ngoại lệ.
-- Quy định, chính sách và hợp đồng.
-- Bản ghi nghiệp vụ hoặc báo cáo vận hành được phép sử dụng.
-- Workshop giữa Product Owner, chuyên gia nghiệp vụ, developer và tester.
+- Interviews with users or operations staff.
+- Observation of actual workflows.
+- Support tickets and handled complaints.
+- Incident reports and exception situations.
+- Regulations, policies, and contracts.
+- Authorized business records or operational reports.
+- Workshops among Product Owner, business experts, developers, and testers.
 
-Khi sử dụng dữ liệu hoặc tình huống thật, hãy bảo vệ thông tin cá nhân và bí mật. Có thể thay định danh, số tiền hoặc ngày tháng bằng dữ liệu tổng hợp nếu việc thay thế không làm mất ý nghĩa của quy tắc cần minh họa.
+When using real data or situations, protect personal and confidential information. Replace identifiers, amounts, or dates with synthetic data if replacement does not lose the meaning of the rule being illustrated.
 
-### 2.3. Hỏi về trường hợp bình thường và trường hợp bất thường
+### 2.3. Ask About Normal and Abnormal Cases
 
-Người dùng thường mô tả luồng thành công trước tiên. Người kiểm thử cần hỏi thêm về các trường hợp khác:
+Users usually describe the happy path first. Testers need to ask further about other cases:
 
-- Trường hợp nào xảy ra thường xuyên?
-- Có ngoại lệ nào cần nhân viên can thiệp không?
-- Điều gì xảy ra khi dữ liệu thiếu hoặc sai?
-- Có trường hợp nào chính sách thay đổi theo vai trò, thời gian hoặc loại khách hàng không?
-- Khi hai người cùng thao tác, kết quả nào được xem là hợp lệ?
-- Có sự cố nào từng xảy ra mà quy trình hiện tại chưa xử lý tốt không?
+- Which cases occur frequently?
+- Are there exceptions requiring staff intervention?
+- What happens when data is missing or wrong?
+- Are there cases where policy changes by role, time, or customer type?
+- When two people act simultaneously, what outcome is considered valid?
+- Have any incidents occurred that the current process does not handle well?
 
-Ví dụ, khi tìm hiểu đặt lịch, ngoài việc đặt thành công, cần hỏi về lịch hết chỗ, khách đến muộn, khách hủy sát giờ, nhân viên đổi lịch, dịch vụ ngừng hoạt động và hai khách cùng chọn chỗ cuối cùng.
+For instance, when exploring appointment booking, besides successful booking, ask about full slots, late customers, last-minute cancellations, staff rescheduling, discontinued services, and two customers picking the last slot at the same time.
 
-### 2.4. Ghi ví dụ theo cấu trúc nhất quán
+### 2.4. Record Examples in a Consistent Structure
 
-Một mẫu đơn giản:
+A simple template:
 
-| Trường | Nội dung cần ghi |
+| Field | Content to Record |
 |---|---|
-| Mã ví dụ | Định danh duy nhất để truy vết |
-| Tác nhân | Ai thực hiện hoặc chịu ảnh hưởng |
-| Mục tiêu | Công việc cần hoàn tất |
-| Bối cảnh | Trạng thái và điều kiện ban đầu |
-| Hành động | Điều tác nhân hoặc hệ thống thực hiện |
-| Kết quả mong đợi | Điều cần xảy ra trong nghiệp vụ |
-| Ngoại lệ | Điều kiện có thể làm kết quả khác đi |
-| Nguồn | Người, tài liệu hoặc dữ liệu xác nhận |
-| Câu hỏi còn mở | Quy tắc chưa rõ hoặc chưa thống nhất |
+| Example ID | Unique identifier for traceability |
+| Actor | Who performs or is affected |
+| Goal | Work to be completed |
+| Context | Initial state and conditions |
+| Action | What the actor or system executes |
+| Expected Outcome | What must happen in the business |
+| Exceptions | Conditions that could alter the outcome |
+| Source | Person, document, or data confirming it |
+| Open Questions | Unclear or unagreed rules |
 
-Ví dụ:
+Example:
 
-| Trường | Ví dụ đặt lịch |
+| Field | Booking Example |
 |---|---|
-| Mã ví dụ | EX-BOOK-01 |
-| Tác nhân | Khách hàng đã đăng nhập |
-| Mục tiêu | Đặt một khung giờ còn chỗ |
-| Bối cảnh | Khung giờ có một chỗ khả dụng |
-| Hành động | Khách xác nhận đặt lịch |
-| Kết quả mong đợi | Một lịch được tạo, số chỗ giảm một và khách nhận xác nhận |
-| Ngoại lệ | Một khách khác có thể đặt cùng thời điểm |
-| Nguồn | Quy trình đặt lịch và xác nhận của chủ sở hữu nghiệp vụ |
-| Câu hỏi còn mở | Thời gian giữ chỗ trước khi thanh toán là bao lâu? |
+| Example ID | EX-BOOK-01 |
+| Actor | Logged-in customer |
+| Goal | Book an available time slot |
+| Context | Time slot has one available spot |
+| Action | Customer confirms booking |
+| Expected Outcome | One appointment is created, spot count decreases by one, and customer receives confirmation |
+| Exceptions | Another customer may book at the same time |
+| Source | Booking process and confirmation from business owner |
+| Open Questions | How long is a spot held before payment? |
 
-Ví dụ này giúp nhóm nhận ra câu hỏi về đặt đồng thời và giữ chỗ trước khi biến nó thành tiêu chí chính thức.
+This example helps the team spot questions about concurrent booking and spot holding before turning it into formal criteria.
 
-## 3. Tìm quy tắc nghiệp vụ nằm sau ví dụ
+## 3. Finding the Business Rules Behind Examples
 
-### 3.1. Không suy ra quy tắc từ một ví dụ duy nhất
+### 3.1. Do Not Infer a Rule from a Single Example
 
-Một ví dụ cho thấy một trường hợp cụ thể được xử lý ra sao. Nó không luôn cho biết ranh giới của quy tắc.
+An example shows how a specific case is handled. It does not always reveal the boundaries of the rule.
 
-Ví dụ: khách hủy lịch trước 24 giờ và được hoàn tiền. Chưa thể kết luận mọi lịch hủy trước 24 giờ đều được hoàn toàn bộ tiền. Có thể có loại dịch vụ không hoàn phí, khoản đặt cọc không hoàn hoặc điều kiện khác theo kênh đặt.
+Example: a customer cancels 24 hours ahead and receives a refund. One cannot yet conclude that every appointment canceled 24 hours ahead gets a full refund. There may be non-refundable service types, non-refundable deposits, or different conditions by booking channel.
 
-Hãy tìm các ví dụ đối chiếu:
+Look for contrasting examples:
 
-- Trường hợp ngay trước ngưỡng thời gian.
-- Trường hợp đúng tại ngưỡng.
-- Trường hợp ngay sau ngưỡng.
-- Trường hợp có khoản thanh toán khác nhau.
-- Trường hợp do nhân viên thực hiện.
-- Trường hợp lịch đã bắt đầu hoặc đã hoàn tất.
+- Case right before the time threshold.
+- Case right at the threshold.
+- Case right after the threshold.
+- Case with different payment amounts.
+- Case executed by staff.
+- Case where the appointment has already started or finished.
 
-Các ví dụ đối chiếu giúp xác định ranh giới và ngoại lệ của quy tắc.
+Contrasting examples help define the boundaries and exceptions of the rule.
 
-### 3.2. Phân biệt sự kiện, quy tắc và quyết định
+### 3.2. Distinguish Event, Rule, and Decision
 
-Khi thảo luận một tình huống, tách ba lớp:
+When discussing a situation, separate three layers:
 
-- **Sự kiện:** điều đã xảy ra hoặc điều kiện thực tế.
-- **Quy tắc:** chính sách hoặc điều kiện quyết định cách xử lý.
-- **Quyết định:** kết quả hệ thống phải đưa ra trong tình huống đó.
+- **Event:** what happened or the actual condition.
+- **Rule:** the policy or condition governing how to handle it.
+- **Decision:** the outcome the system must produce in that situation.
 
-Ví dụ:
+Example:
 
-| Lớp | Nội dung |
+| Layer | Content |
 |---|---|
-| Sự kiện | Khách gửi yêu cầu hủy 10 giờ trước giờ hẹn |
-| Quy tắc | Hủy trực tuyến chỉ được phép trước giờ hẹn ít nhất 12 giờ |
-| Quyết định | Yêu cầu hủy trực tuyến bị từ chối |
-| Hành vi mong đợi | Lịch vẫn giữ trạng thái đã xác nhận; khách nhận lý do từ chối và hướng dẫn liên hệ hỗ trợ nếu chính sách có quy định |
+| Event | Customer submits cancellation request 10 hours before appointment time |
+| Rule | Online cancellation is only permitted at least 12 hours before appointment time |
+| Decision | Online cancellation request is rejected |
+| Expected Behavior | Appointment remains confirmed; customer receives rejection reason and instructions to contact support if policy provides |
 
-Phân biệt như vậy giúp tránh nhầm một hành vi hiện tại của phần mềm với quy tắc nghiệp vụ đã được phê duyệt.
+Separating them this way avoids confusing current software behavior with approved business rules.
 
-### 3.3. Dùng ví dụ để tìm điều kiện và ngoại lệ
+### 3.3. Use Examples to Find Conditions and Exceptions
 
-Một quy tắc có thể phụ thuộc vào nhiều yếu tố:
+A rule may depend on multiple factors:
 
-- Vai trò hoặc nhóm khách hàng.
-- Thời gian và múi giờ.
-- Trạng thái hiện tại.
-- Giá trị giao dịch hoặc giới hạn số lượng.
-- Khu vực, loại dịch vụ hoặc phương thức thanh toán.
-- Quyền sở hữu dữ liệu.
-- Kết quả từ hệ thống bên ngoài.
+- Role or customer group.
+- Time and time zone.
+- Current state.
+- Transaction value or quantity limits.
+- Region, service type, or payment method.
+- Data ownership.
+- Results from external systems.
 
-Dùng bảng quyết định khi nhiều điều kiện kết hợp:
+Use a decision table when multiple conditions combine:
 
-| Điều kiện | Trường hợp A | Trường hợp B | Trường hợp C |
+| Condition | Case A | Case B | Case C |
 |---|---|---|---|
-| Còn ít nhất 12 giờ | Có | Có | Không |
-| Lịch đã bắt đầu | Không | Không | Không |
-| Vai trò là khách sở hữu lịch | Có | Không | Có |
-| Hủy trực tuyến được phép | Có | Không | Không |
-| Kết quả | Cho phép hủy | Từ chối do không có quyền | Từ chối do quá hạn |
+| At least 12 hours remaining | Yes | Yes | No |
+| Appointment already started | No | No | No |
+| Role is booking owner | Yes | No | Yes |
+| Online cancellation allowed | Yes | No | No |
+| Outcome | Allow cancellation | Reject due to lack of permission | Reject due to past deadline |
 
-Bảng trên minh họa cách tách điều kiện. Quy tắc thật phải được chủ sở hữu nghiệp vụ xác nhận, đặc biệt khi có ưu tiên hoặc ngoại lệ giữa các điều kiện.
+The table above illustrates splitting conditions. Actual rules must be confirmed by the business owner, especially when there is precedence or exceptions among conditions.
 
-### 3.4. Làm rõ quy tắc khi các ví dụ mâu thuẫn
+### 3.4. Clarify Rules When Examples Conflict
 
-Nếu hai người đưa ra ví dụ có kết quả khác nhau, đừng vội chọn một ví dụ làm chuẩn. Có thể:
+If two people give examples with different outcomes, do not rush to pick one example as the standard. It may be that:
 
-- Hai ví dụ thuộc hai phiên bản chính sách khác nhau.
-- Vai trò hoặc loại khách hàng khác nhau.
-- Một ví dụ là trường hợp ngoại lệ được phê duyệt.
-- Quy trình thực tế đang khác tài liệu.
-- Hệ thống hiện tại có lỗi và không phản ánh quy tắc mong muốn.
+- The two examples belong to two different policy versions.
+- Roles or customer types differ.
+- One example is an approved exception.
+- Actual workflow differs from documentation.
+- The current system has a bug and does not reflect the desired rule.
 
-Ghi lại nguồn, thời điểm và bối cảnh của từng ví dụ. Nhờ người có thẩm quyền xác nhận quy tắc có hiệu lực. Nếu chưa thể thống nhất, đánh dấu câu hỏi còn mở và không biến một cách hiểu cá nhân thành tiêu chí chấp nhận.
+Record the source, timing, and context of each example. Ask the authorized person to confirm the active rule. If agreement cannot yet be reached, mark the question as open and do not turn an individual interpretation into an acceptance criterion.
 
-## 4. Chuyển ví dụ thành hành vi có thể quan sát
+## 4. Turning Examples into Observable Behavior
 
-### 4.1. Hành vi quan sát được là gì?
+### 4.1. What Is Observable Behavior?
 
-Hành vi quan sát được là thay đổi hoặc phản hồi có thể nhận biết từ bên ngoài hệ thống hoặc qua một nguồn bằng chứng được phép truy cập. Nó có thể gồm:
+Observable behavior is a change or response perceptible from outside the system or via an authorized evidence source. It may include:
 
-- Phản hồi hiển thị cho người dùng.
-- Mã trạng thái và payload của API.
-- Trạng thái đối tượng nghiệp vụ.
-- Dữ liệu được tạo, cập nhật hoặc không thay đổi.
-- Sự kiện được phát hoặc tiêu thụ.
-- Thông báo được gửi.
-- Báo cáo hoặc kết quả đối soát.
-- Quyền truy cập được cấp hoặc từ chối.
-- Thời gian hoàn tất hoặc giới hạn được đo.
+- Feedback displayed to users.
+- API status codes and payloads.
+- Business object states.
+- Data created, updated, or left unchanged.
+- Events emitted or consumed.
+- Notifications sent.
+- Reports or reconciliation results.
+- Access granted or denied.
+- Completion times or measured limits.
 
-Không phải mọi hành vi đều cần hiển thị trên giao diện. Ví dụ, khi khách hủy lịch, việc chỗ trống được mở lại có thể chỉ quan sát được qua dữ liệu lịch hoặc API quản lý khung giờ. Đây vẫn là hành vi nghiệp vụ quan trọng.
+Not every behavior needs to be visible on the UI. For example, when a customer cancels an appointment, reopening the available slot may only be observable via appointment data or the slot management API. That is still an important business behavior.
 
-### 4.2. Mô tả kết quả bằng trạng thái và tác động
+### 4.2. Describe Outcomes via State and Impact
 
-Một mô tả như “hệ thống xử lý thành công” quá chung. Hãy cụ thể hóa:
+A description like "system processes successfully" is too general. Make it specific:
 
-- Đối tượng nào được tạo hoặc thay đổi?
-- Trạng thái trước và sau là gì?
-- Dữ liệu nào cần được cập nhật?
-- Có tác động phụ nào cần xảy ra hoặc không được xảy ra?
-- Tác nhân nhận được phản hồi nào?
-- Hệ thống liên quan nào cần nhận sự kiện hoặc thông tin?
-- Kết quả phải xuất hiện trong thời hạn nào?
+- Which object is created or changed?
+- What are the before and after states?
+- What data must be updated?
+- What side effects must occur or must not occur?
+- What feedback does the actor receive?
+- Which related systems must receive events or information?
+- Within what time limit must the outcome appear?
 
-Ví dụ:
+Examples:
 
-| Mô tả chung | Hành vi có thể quan sát |
+| General Description | Observable Behavior |
 |---|---|
-| Hủy lịch thành công | Lịch chuyển từ CONFIRMED sang CANCELLED; không còn được tính vào lịch đang hoạt động |
-| Giải phóng chỗ | Số chỗ khả dụng tăng đúng một theo quy tắc |
-| Gửi xác nhận | Một thông báo hủy được ghi nhận cho đúng người nhận |
-| Từ chối người không có quyền | API trả lỗi theo hợp đồng; lịch và dữ liệu liên quan không thay đổi |
-| Hoàn tiền | Giao dịch hoàn được ghi nhận với số tiền và tham chiếu giao dịch gốc đúng |
+| Appointment canceled successfully | Appointment transitions from CONFIRMED to CANCELLED; no longer counted toward active appointments |
+| Release slot | Available slot count increments by exact one per rule |
+| Send confirmation | One cancellation notification is recorded for the rightful recipient |
+| Reject unauthorized user | API returns error per contract; appointment and related data remain unchanged |
+| Refund | Refund transaction is recorded with exact amount and original transaction reference |
 
-### 4.3. Xác định nguồn quan sát có thẩm quyền
+### 4.3. Identify Authoritative Observation Sources
 
-Mỗi kết quả cần có nguồn xác minh phù hợp. Không nên dùng một dấu hiệu thuận tiện nếu nó không chứng minh điều cần kiểm tra.
+Each outcome needs an appropriate verification source. Do not use a convenient indicator if it does not prove what needs checking.
 
-| Hành vi cần xác nhận | Nguồn quan sát phù hợp |
+| Behavior to Confirm | Appropriate Observation Source |
 |---|---|
-| Người dùng nhận được thông báo | Giao diện hoặc kênh nhận thử; trạng thái gửi thông báo |
-| Đơn hàng đã được tạo | API hoặc bản ghi đơn hàng có mã định danh |
-| Thanh toán đã được ghi nhận | Giao dịch từ hệ thống thanh toán và đối soát |
-| Tồn kho đã thay đổi | Dữ liệu tồn kho hoặc API có thẩm quyền |
-| Quyền truy cập bị từ chối | Response API và xác nhận dữ liệu không bị trả về |
-| Sự kiện đã được xử lý | Event ID, trạng thái consumer hoặc bản ghi kết quả |
-| Báo cáo đã cập nhật | Báo cáo hoặc dữ liệu tổng hợp theo thời hạn đã định |
+| User receives notification | UI or test receiving channel; notification delivery status |
+| Order was created | API or order record with identifier |
+| Payment was recorded | Transaction from payment system and reconciliation |
+| Inventory changed | Authoritative inventory data or API |
+| Access was denied | API response and confirmation that data was not returned |
+| Event was processed | Event ID, consumer status, or result record |
+| Report updated | Report or aggregated data per defined schedule |
 
-Nguồn quan sát cần được lựa chọn theo kiến trúc và quyền truy cập của môi trường. Khi dữ liệu được xử lý bất đồng bộ, hãy xác định trạng thái trung gian hợp lệ và thời hạn chờ trước khi kết luận thất bại.
+Observation sources must be chosen based on architecture and environment permissions. When data is processed asynchronously, define valid intermediate states and wait timeouts before concluding failure.
 
-### 4.4. Phân biệt hành vi bên ngoài với chi tiết triển khai
+### 4.4. Distinguish External Behavior from Implementation Details
 
-Tiêu chí chấp nhận thường nên mô tả kết quả nghiệp vụ, không khóa vào một cách triển khai nội bộ.
+Acceptance criteria should typically describe business outcomes, without locking into an internal implementation approach.
 
-Ví dụ:
+Example:
 
-- Hành vi: “Khách nhận được xác nhận đặt lịch sau khi lịch được tạo.”
-- Chi tiết triển khai: “Dịch vụ A gọi hàm B, ghi bảng C rồi gửi message vào queue D.”
+- Behavior: "Customer receives booking confirmation after appointment is created."
+- Implementation detail: "Service A calls function B, writes table C, then sends a message to queue D."
 
-Chi tiết triển khai có thể hữu ích cho kiểm thử kỹ thuật, nhưng tiêu chí chấp nhận nên giữ ổn định khi kiến trúc thay đổi mà kết quả nghiệp vụ không đổi. Nếu một chi tiết kỹ thuật là yêu cầu bắt buộc, chẳng hạn phải ghi audit trail theo quy định, hãy mô tả rõ lý do và bằng chứng cần có.
+Implementation details can be helpful for technical testing, but acceptance criteria should remain stable when architecture changes while business outcomes stay the same. If a technical detail is a mandatory requirement, such as recording an audit trail by regulation, clearly describe the reason and required evidence.
 
-## 5. Viết kịch bản từ ví dụ bằng Given–When–Then
+## 5. Writing Scenarios from Examples with Given–When–Then
 
-Given–When–Then giúp chuyển tình huống thành kịch bản dễ đọc và có kết quả mong đợi rõ ràng.
+Given–When–Then helps turn situations into readable scenarios with clear expected outcomes.
 
-### 5.1. Cấu trúc cơ bản
+### 5.1. Basic Structure
 
-- **Given (Cho trước):** bối cảnh, trạng thái ban đầu và dữ liệu liên quan.
-- **When (Khi):** hành động hoặc sự kiện kích hoạt.
-- **Then (Thì):** hành vi có thể quan sát và kết quả mong đợi.
+- **Given:** context, initial state, and relevant data.
+- **When:** triggering action or event.
+- **Then:** observable behavior and expected outcome.
 
-Ví dụ:
+Example:
 
 ~~~gherkin
-Feature: Hủy lịch hẹn
+Feature: Cancel Appointment
 
-  Scenario: Khách hủy lịch trước thời hạn cho phép
-    Given khách sở hữu một lịch đã xác nhận
-      And thời điểm hiện tại còn ít nhất 12 giờ trước giờ hẹn
-    When khách gửi yêu cầu hủy lịch
-    Then lịch chuyển sang trạng thái CANCELLED
-      And chỗ được mở lại theo chính sách
-      And khách nhận được xác nhận hủy
+  Scenario: Customer cancels appointment within allowed deadline
+    Given the customer owns a confirmed appointment
+      And current time is at least 12 hours before appointment time
+    When the customer submits a cancellation request
+    Then the appointment moves to CANCELLED status
+      And the slot is reopened per policy
+      And the customer receives cancellation confirmation
 ~~~
 
-Kịch bản này cho biết điều kiện, hành động và kết quả. Để hoàn chỉnh, nhóm cần xác nhận ngưỡng 12 giờ, cách giải phóng chỗ và kênh thông báo theo quy tắc thực tế.
+This scenario states conditions, action, and outcomes. To complete it, the team needs to confirm the 12-hour threshold, slot release rules, and notification channels against real rules.
 
-### 5.2. Viết kịch bản từ chối
+### 5.2. Writing Rejection Scenarios
 
-Ví dụ:
+Example:
 
 ~~~gherkin
-Scenario: Khách hủy lịch quá sát giờ
-  Given khách sở hữu một lịch đã xác nhận
-    And thời điểm hiện tại còn 10 giờ trước giờ hẹn
-  When khách gửi yêu cầu hủy trực tuyến
-  Then hệ thống từ chối yêu cầu theo chính sách
-    And lịch vẫn ở trạng thái CONFIRMED
-    And khách nhận được hướng dẫn xử lý tiếp theo
+Scenario: Customer cancels appointment too close to start time
+  Given the customer owns a confirmed appointment
+    And current time is 10 hours before appointment time
+  When the customer submits an online cancellation request
+  Then the system rejects the request per policy
+    And the appointment remains in CONFIRMED status
+    And the customer receives instructions for next steps
 ~~~
 
-Kịch bản âm cần xác nhận cả điều không xảy ra. Ví dụ, lịch không được chuyển trạng thái và chỗ không được mở lại khi yêu cầu bị từ chối.
+Negative scenarios must also verify what does not happen. For example, the appointment must not change status and the slot must not be reopened when the request is rejected.
 
-### 5.3. Giữ kịch bản tập trung vào một quy tắc
+### 5.3. Keep Scenarios Focused on One Rule
 
-Một kịch bản quá nhiều hành động và kết quả có thể khó chẩn đoán. Hãy tách khi:
+A scenario with too many actions and outcomes can be hard to diagnose. Split when:
 
-- Các kết quả có thể thất bại độc lập.
-- Các điều kiện đại diện cho quy tắc khác nhau.
-- Một kịch bản cần nhiều vai trò hoặc nhiều hành trình không liên quan.
-- Dữ liệu hoặc trạng thái ban đầu quá phức tạp.
+- Outcomes can fail independently.
+- Conditions represent different rules.
+- One scenario involves multiple roles or unrelated journeys.
+- Initial data or state is too complex.
 
-Có thể giữ nhiều kiểm tra trong cùng kịch bản khi chúng là các tác động bắt buộc của cùng một hành động nghiệp vụ, chẳng hạn hủy lịch đồng thời cập nhật trạng thái và giải phóng chỗ.
+Multiple checks can remain in the same scenario when they are mandatory effects of the same business action, such as canceling an appointment simultaneously updating status and releasing the slot.
 
-### 5.4. Sử dụng bảng ví dụ cho nhiều biến thể
+### 5.4. Using Examples Tables for Multiple Variations
 
-Khi cùng một quy tắc có nhiều dữ liệu đại diện, dùng bảng ví dụ để tránh lặp nội dung:
+When the same rule has multiple representative data sets, use an examples table to avoid repeating content:
 
 ~~~gherkin
-Scenario Outline: Kiểm tra thời hạn hủy lịch
-  Given khách sở hữu lịch đã xác nhận
-    And còn <hours_before> giờ trước giờ hẹn
-  When khách gửi yêu cầu hủy trực tuyến
-  Then kết quả là <decision>
+Scenario Outline: Check appointment cancellation deadline
+  Given the customer owns a confirmed appointment
+    And <hours_before> hours remain before appointment time
+  When the customer submits an online cancellation request
+  Then the result is <decision>
 
 Examples:
   | hours_before | decision |
@@ -353,252 +353,252 @@ Examples:
   | 1            | REJECTED |
 ~~~
 
-Bảng này chỉ đúng nếu chính sách bao gồm trường hợp đúng 12 giờ. Nếu ngưỡng là lớn hơn 12 giờ, kết quả tại ngưỡng phải được thay đổi. Giá trị biên cần được xác nhận thay vì suy ra từ cách viết ví dụ.
+This table is only accurate if policy includes the exact 12-hour mark. If the threshold is strictly greater than 12 hours, the result at the boundary must be changed. Boundary values must be confirmed rather than inferred from how examples are written.
 
-## 6. Chọn loại ví dụ để bao phủ quy tắc
+## 6. Choosing Example Types to Cover Rules
 
-Một ví dụ thành công thường chỉ bao phủ một phần hành vi. Hãy chọn các loại ví dụ phù hợp với rủi ro.
+A single happy-path example usually covers only part of the behavior. Choose example types aligned with risk.
 
-### 6.1. Luồng thành công
+### 6.1. Happy Path
 
-Minh họa người dùng đạt mục tiêu khi mọi điều kiện hợp lệ.
+Illustrates the user achieving their goal when all conditions are valid.
 
-Ví dụ: khách có quyền, khung giờ còn chỗ, dữ liệu hợp lệ và xác nhận đặt lịch. Hành vi quan sát gồm lịch được tạo, số chỗ cập nhật và xác nhận được gửi.
+Example: the customer has permission, the slot has availability, data is valid, and booking is confirmed. Observable behaviors include appointment created, spot count updated, and confirmation sent.
 
-### 6.2. Luồng thay thế
+### 6.2. Alternative Flow
 
-Minh họa một cách hợp lệ khác để đạt cùng mục tiêu.
+Illustrates another valid way to achieve the same goal.
 
-Ví dụ: khách thanh toán bằng thẻ hoặc ví điện tử; khách đặt lịch qua nhân viên thay vì tự đặt trên ứng dụng. Hai luồng có thể khác bước nhưng phải đạt kết quả nghiệp vụ tương đương theo chính sách.
+Example: customer pays by card or e-wallet; customer books through staff instead of self-booking on the app. The two flows may differ in steps but must achieve equivalent business outcomes per policy.
 
-### 6.3. Luồng từ chối và lỗi
+### 6.3. Rejection and Failure Flow
 
-Minh họa khi điều kiện không đạt hoặc hệ thống không thể hoàn tất.
+Illustrates when conditions are not met or the system cannot complete.
 
-Ví dụ: khung giờ hết chỗ, người dùng thiếu quyền, phương thức thanh toán bị từ chối hoặc dịch vụ phụ thuộc timeout. Cần xác định phản hồi, trạng thái dữ liệu và cách phục hồi.
+Example: slot is full, user lacks permission, payment method is declined, or dependency service times out. Feedback, data state, and recovery methods must be defined.
 
-### 6.4. Giá trị biên
+### 6.4. Boundary Values
 
-Minh họa các trường hợp tại ranh giới của quy tắc:
+Illustrates cases at the boundaries of rules:
 
-- Đúng thời hạn hủy.
-- Số lượng bằng giới hạn tối đa.
-- Số tiền bằng ngưỡng miễn phí.
-- Thời điểm ngay trước hoặc sau khi phiên hết hạn.
-- Đơn hàng có đúng một sản phẩm hoặc số lượng tối thiểu.
+- Exact cancellation deadline.
+- Quantity equal to maximum limit.
+- Amount equal to free-shipping/fee-free threshold.
+- Time immediately before or after session expiration.
+- Order with exactly one item or minimum quantity.
 
-Giá trị biên giúp phân biệt các điều kiện như lớn hơn, lớn hơn hoặc bằng, nhỏ hơn hoặc bằng. Hãy ghi rõ đơn vị, múi giờ và cách làm tròn nếu có.
+Boundary values help distinguish conditions like greater than, greater than or equal to, and less than or equal to. Clearly note units, time zones, and rounding rules if any.
 
-### 6.5. Đồng thời và lặp lại
+### 6.5. Concurrency and Repetition
 
-Minh họa khi nhiều tác nhân hoặc yêu cầu tác động đến cùng một tài nguyên:
+Illustrates when multiple actors or requests affect the same resource:
 
-- Hai khách cùng đặt chỗ cuối cùng.
-- Khách gửi lại yêu cầu sau khi không nhận được phản hồi.
-- Nhân viên và khách cùng cập nhật lịch.
-- Webhook thanh toán được gửi lặp.
+- Two customers booking the last spot simultaneously.
+- Customer resending a request after receiving no response.
+- Staff and customer updating an appointment simultaneously.
+- Payment webhook sent multiple times.
 
-Hành vi cần quan sát gồm số bản ghi cuối, trạng thái, tác dụng phụ và tính nhất quán giữa các hệ thống.
+Behaviors to observe include final record count, state, side effects, and cross-system consistency.
 
-### 6.6. Quy trình phục hồi
+### 6.6. Recovery Flows
 
-Minh họa cách hệ thống trở lại trạng thái hợp lệ sau lỗi:
+Illustrates how the system returns to a valid state after failure:
 
-- Thanh toán timeout nhưng nhà cung cấp đã xử lý.
-- Thông báo chưa gửi được và cần thử lại.
-- Một bước cập nhật thất bại sau khi bước trước đã thành công.
-- Người vận hành thực hiện đối soát hoặc can thiệp thủ công.
+- Payment times out though the provider already processed it.
+- Notification failed to send and needs retry.
+- One update step fails after a previous step succeeded.
+- Operator performs reconciliation or manual intervention.
 
-Các ví dụ này đặc biệt quan trọng với hệ thống bất đồng bộ và tích hợp nhiều dịch vụ.
+These examples are especially important for asynchronous systems and multi-service integrations.
 
-## 7. Ví dụ tổng hợp: đặt lịch và xử lý chỗ cuối cùng
+## 7. Comprehensive Example: Booking and Last-Spot Handling
 
-Giả sử một nền tảng cho phép khách đặt lịch dịch vụ. Mỗi khung giờ có số chỗ giới hạn. Khách có thể tự đặt, hủy hoặc yêu cầu nhân viên hỗ trợ.
+Suppose a platform lets customers book service appointments. Each time slot has limited spots. Customers can self-book, cancel, or ask support staff for help.
 
-### 7.1. Tập hợp ví dụ nghiệp vụ
+### 7.1. Set of Business Examples
 
-| Mã | Tình huống | Quy tắc cần làm rõ |
+| ID | Situation | Rule to Clarify |
 |---|---|---|
-| EX-01 | Khách đặt khung giờ còn nhiều chỗ | Đặt thành công khi khách đủ điều kiện |
-| EX-02 | Khách đặt chỗ cuối cùng | Không vượt số lượng chỗ khả dụng |
-| EX-03 | Hai khách cùng đặt chỗ cuối | Chỉ một yêu cầu được xác nhận |
-| EX-04 | Khách hủy trước thời hạn | Lịch hủy và chỗ được giải phóng |
-| EX-05 | Khách hủy sau thời hạn | Từ chối hoặc chuyển sang quy trình hỗ trợ |
-| EX-06 | Nhân viên hủy lịch thay khách | Quyền và dấu vết thao tác phải đúng |
-| EX-07 | Dịch vụ thông báo tạm thời lỗi | Lịch vẫn có trạng thái rõ; thông báo được xử lý theo chính sách retry |
+| EX-01 | Customer books a slot with many spots left | Booking succeeds when customer is eligible |
+| EX-02 | Customer books the last spot | Does not exceed available spot count |
+| EX-03 | Two customers book the last spot simultaneously | Only one request is confirmed |
+| EX-04 | Customer cancels before deadline | Appointment cancels and spot is released |
+| EX-05 | Customer cancels after deadline | Rejected or routed to support workflow |
+| EX-06 | Staff cancels appointment on customer's behalf | Permissions and audit trail must be accurate |
+| EX-07 | Notification service temporarily fails | Appointment still has clear status; notification handled per retry policy |
 
-### 7.2. Chuyển ví dụ thành hành vi quan sát
+### 7.2. Turning Examples into Observable Behavior
 
-| Ví dụ | Hành vi cần quan sát | Nguồn bằng chứng |
+| Example | Behavior to Observe | Evidence Source |
 |---|---|---|
-| EX-01 | Một lịch mới được tạo và số chỗ giảm đúng một | Bản ghi lịch và dữ liệu khung giờ |
-| EX-02 | Lịch được xác nhận nếu chỗ cuối còn hợp lệ tại thời điểm xử lý | Trạng thái lịch và số chỗ |
-| EX-03 | Không có hai lịch được xác nhận cho cùng chỗ cuối | Bản ghi lịch và lịch sử cập nhật tài nguyên |
-| EX-04 | Lịch chuyển sang CANCELLED; chỗ được mở lại theo chính sách | Trạng thái lịch và số chỗ |
-| EX-05 | Lịch không thay đổi; khách nhận lý do từ chối | Response và bản ghi lịch |
-| EX-06 | Thao tác được ghi nhận đúng nhân viên; quyền và lịch sử được lưu | Audit trail và trạng thái lịch |
-| EX-07 | Lịch không bị tạo lại; thông báo được thử lại hoặc ghi nhận lỗi để xử lý | Event ID, trạng thái notification và bản ghi lịch |
+| EX-01 | One new appointment is created and spot count decreases by exactly one | Appointment record and slot data |
+| EX-02 | Appointment is confirmed if last spot is still valid at processing time | Appointment status and spot count |
+| EX-03 | No two appointments are confirmed for the same last spot | Appointment records and resource update history |
+| EX-04 | Appointment moves to CANCELLED; slot reopens per policy | Appointment status and spot count |
+| EX-05 | Appointment unchanged; customer receives rejection reason | Response and appointment record |
+| EX-06 | Action is recorded under the right staff member; permissions and history saved | Audit trail and appointment status |
+| EX-07 | Appointment is not recreated; notification is retried or failure logged for handling | Event ID, notification status, and appointment record |
 
-### 7.3. Kịch bản đồng thời
+### 7.3. Concurrency Scenario
 
-Một ví dụ cần được diễn đạt rõ hơn:
+An example needs clearer expression:
 
 ~~~gherkin
-Scenario: Hai khách cùng đặt chỗ cuối cùng
-  Given khung giờ chỉ còn một chỗ
-    And khách A và khách B đều đủ điều kiện đặt
-  When hai khách gửi yêu cầu đặt gần như đồng thời
-  Then chỉ một yêu cầu được xác nhận
-    And số chỗ khả dụng không âm
-    And yêu cầu còn lại nhận kết quả hết chỗ hoặc xung đột theo hợp đồng
+Scenario: Two customers book the last spot simultaneously
+  Given the time slot has only one spot remaining
+    And customer A and customer B are both eligible to book
+  When both customers submit booking requests nearly simultaneously
+  Then only one request is confirmed
+    And available spot count is non-negative
+    And the remaining request receives a full or conflict result per contract
 ~~~
 
-Không nên chỉ kiểm tra response của hai request. Cần kiểm tra trạng thái cuối trong dữ liệu có thẩm quyền để bảo đảm không có hai lịch xác nhận cùng chiếm một chỗ.
+Do not only check the responses of the two requests. Check the final state in authoritative data to ensure no two confirmed appointments occupy the same spot.
 
-### 7.4. Tiêu chí chấp nhận tổng hợp
+### 7.4. Consolidated Acceptance Criteria
 
-Từ các ví dụ, nhóm có thể thống nhất một số tiêu chí:
+From the examples, the team may agree on several criteria:
 
-- Một khung giờ không thể có số lịch xác nhận vượt quá sức chứa.
-- Yêu cầu đặt lịch chỉ thành công khi khách đủ điều kiện và còn chỗ tại thời điểm xác nhận.
-- Hủy lịch chỉ được thực hiện theo trạng thái, thời hạn và quyền được quy định.
-- Mọi thay đổi trạng thái quan trọng có thể truy vết tác nhân và thời điểm.
-- Lỗi thông báo không làm mất hoặc tạo trùng lịch.
-- Kết quả trả về cho khách phản ánh đúng trạng thái nghiệp vụ đã được xác nhận.
+- A time slot cannot have confirmed appointments exceeding capacity.
+- A booking request succeeds only when the customer is eligible and a spot remains at confirmation time.
+- Cancellations occur only according to defined state, deadline, and permissions.
+- Every significant state change can trace actor and timestamp.
+- Notification failures do not lose or duplicate appointments.
+- Results returned to customers accurately reflect confirmed business state.
 
-Các tiêu chí cần được chủ sở hữu sản phẩm xác nhận trước khi dùng làm chuẩn chấp nhận.
+Criteria must be confirmed by the product owner before being used as acceptance standards.
 
-## 8. Liên kết ví dụ, tiêu chí, kiểm thử và bằng chứng
+## 8. Linking Examples, Criteria, Tests, and Evidence
 
-### 8.1. Ma trận truy vết
+### 8.1. Traceability Matrix
 
-Một ví dụ cần có liên kết đến quy tắc, tiêu chí chấp nhận, trường hợp kiểm thử và nguồn bằng chứng.
+An example should link to rules, acceptance criteria, test cases, and evidence sources.
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| Example ID | Mã ví dụ nghiệp vụ |
-| Nguồn | Người, tài liệu hoặc dữ liệu xác nhận |
-| Business rule ID | Quy tắc được rút ra từ ví dụ |
-| Acceptance criteria ID | Điều kiện chấp nhận tương ứng |
-| Test case ID | Trường hợp kiểm thử |
-| Observable behavior | Hành vi có thể quan sát |
-| Evidence source | API, dữ liệu, event, log hoặc giao diện |
-| Status | Chưa làm rõ, đã xác nhận, đã thiết kế, đã chạy |
-| Open question | Điểm còn thiếu hoặc chưa thống nhất |
+| Example ID | Business example identifier |
+| Source | Person, document, or data confirming it |
+| Business rule ID | Rule derived from the example |
+| Acceptance criteria ID | Corresponding acceptance condition |
+| Test case ID | Test case |
+| Observable behavior | Behavior that can be observed |
+| Evidence source | API, data, event, log, or UI |
+| Status | Needs clarification, confirmed, designed, executed |
+| Open question | Missing or unagreed point |
 
-Ví dụ:
+Example:
 
-| Example ID | Rule ID | Acceptance Criteria | Test Case | Hành vi / bằng chứng |
+| Example ID | Rule ID | Acceptance Criteria | Test Case | Behavior / Evidence |
 |---|---|---|---|---|
-| EX-01 | BR-BOOK-01 | AC-01 | TC-BOOK-01 | Lịch được tạo; số chỗ giảm một |
-| EX-03 | BR-BOOK-02 | AC-02 | TC-BOOK-03 | Chỉ một lịch được xác nhận; số chỗ không âm |
-| EX-05 | BR-CANCEL-01 | AC-03 | TC-CANCEL-02 | Yêu cầu bị từ chối; lịch không đổi |
-| EX-07 | BR-NOTIFY-01 | AC-04 | TC-NOTIFY-02 | Trạng thái thông báo có thể truy vết và xử lý lại |
+| EX-01 | BR-BOOK-01 | AC-01 | TC-BOOK-01 | Appointment created; spot count drops by one |
+| EX-03 | BR-BOOK-02 | AC-02 | TC-BOOK-03 | Only one appointment confirmed; spot count non-negative |
+| EX-05 | BR-CANCEL-01 | AC-03 | TC-CANCEL-02 | Request rejected; appointment unchanged |
+| EX-07 | BR-NOTIFY-01 | AC-04 | TC-NOTIFY-02 | Notification status is traceable and reprocessable |
 
-### 8.2. Truy vết hai chiều
+### 8.2. Bidirectional Traceability
 
-- Từ ví dụ đến kiểm thử: bảo đảm tình huống nghiệp vụ quan trọng được chuyển thành hành vi và bằng chứng.
-- Từ kiểm thử về ví dụ: giúp phát hiện kiểm thử không có căn cứ nghiệp vụ hoặc đang kiểm tra một giả định chưa được xác nhận.
-- Từ lỗi về ví dụ: khi sự cố xảy ra, tìm ví dụ và quy tắc liên quan để đánh giá thiếu sót trong tiêu chí hoặc phạm vi.
-- Từ thay đổi yêu cầu về kiểm thử: xác định những ví dụ và kết quả mong đợi cần cập nhật.
+- From examples to tests: ensures important business situations are translated into behavior and evidence.
+- From tests to examples: helps detect tests lacking business basis or checking unconfirmed assumptions.
+- From defects to examples: when incidents occur, locate related examples and rules to assess gaps in criteria or scope.
+- From requirement changes to tests: identify which examples and expected outcomes need updating.
 
-Một ví dụ có thể dẫn đến nhiều trường hợp kiểm thử; một trường hợp kiểm thử có thể xác minh nhiều hành vi liên quan nếu mục tiêu được ghi rõ.
+One example may lead to multiple test cases; one test case may verify multiple related behaviors if the objective is clearly stated.
 
-### 8.3. Ghi bằng chứng đủ để người khác đánh giá
+### 8.3. Recording Evidence Sufficient for Others to Review
 
-Bằng chứng nên cho biết:
+Evidence should indicate:
 
-- Tình huống và dữ liệu đã dùng.
-- Phiên bản và môi trường.
-- Hành động hoặc sự kiện được thực hiện.
-- Kết quả thực tế.
-- Nguồn quan sát và mã tương quan nếu có.
-- Kết quả mong đợi và sai lệch.
-- Giới hạn hoặc phụ thuộc được mô phỏng.
+- Scenario and data used.
+- Version and environment.
+- Action or event executed.
+- Actual outcome.
+- Observation source and correlation ID if any.
+- Expected outcome and discrepancies.
+- Limitations or simulated dependencies.
 
-Không cần lưu mọi dữ liệu thô nếu chúng không cần thiết. Bằng chứng phải đủ để tái hiện hoặc đánh giá kết luận, đồng thời tuân thủ quy định về dữ liệu và quyền truy cập.
+There is no need to store all raw data if unnecessary. Evidence must be sufficient to reproduce or evaluate the conclusion, while complying with data and access-control policies.
 
-## 9. Tổ chức buổi làm rõ bằng ví dụ
+## 9. Running a Clarification Session with Examples
 
-Một buổi làm rõ yêu cầu có thể dùng kỹ thuật Example Mapping để cấu trúc cuộc thảo luận quanh một câu chuyện hoặc một mục tiêu nghiệp vụ.
+A requirements clarification session can use Example Mapping to structure discussion around a story or business goal.
 
-### 9.1. Bốn nhóm nội dung
+### 9.1. Four Content Groups
 
-- **Câu chuyện hoặc mục tiêu:** công việc người dùng cần hoàn tất.
-- **Quy tắc:** các điều kiện chi phối hành vi.
-- **Ví dụ:** tình huống cụ thể minh họa từng quy tắc.
-- **Câu hỏi:** điều chưa rõ, mâu thuẫn hoặc cần quyết định.
+- **Story or goal:** the work the user needs to complete.
+- **Rules:** conditions governing behavior.
+- **Examples:** concrete situations illustrating each rule.
+- **Questions:** unclear items, conflicts, or decisions needed.
 
-Ví dụ với câu chuyện “Khách có thể hủy lịch”:
+Example with the story "Customers can cancel appointments":
 
-| Nhóm | Nội dung |
+| Group | Content |
 |---|---|
-| Mục tiêu | Khách hủy lịch đã đặt khi chính sách cho phép |
-| Quy tắc 1 | Chỉ lịch chưa bắt đầu mới có thể hủy trực tuyến |
-| Ví dụ | Khách hủy trước giờ hẹn; lịch chuyển sang CANCELLED |
-| Quy tắc 2 | Hủy sát giờ cần xử lý theo chính sách riêng |
-| Ví dụ | Khách gửi yêu cầu 2 giờ trước giờ hẹn |
-| Câu hỏi | Ngưỡng hủy là bao lâu? Ai được phép ngoại lệ? |
-| Quy tắc 3 | Chỗ được giải phóng sau khi hủy hợp lệ |
-| Ví dụ | Khung giờ có một chỗ trống trở lại |
-| Câu hỏi | Nếu dịch vụ lịch cập nhật thành công nhưng thông báo thất bại thì xử lý ra sao? |
+| Goal | Customer cancels a booked appointment when policy permits |
+| Rule 1 | Only unstarted appointments can be canceled online |
+| Example | Customer cancels before appointment time; appointment moves to CANCELLED |
+| Rule 2 | Last-minute cancellation requires handling per separate policy |
+| Example | Customer sends request 2 hours before appointment time |
+| Question | What is the cancellation cutoff? Who can grant exceptions? |
+| Rule 3 | Spot is released after valid cancellation |
+| Example | Time slot has one available spot again |
+| Question | If calendar service updates successfully but notification fails, how is it handled? |
 
-### 9.2. Cách điều phối
+### 9.2. How to Facilitate
 
-1. Chọn một mục tiêu hoặc câu chuyện có phạm vi đủ nhỏ.
-2. Mời người hiểu quy trình, người quyết định và người xây dựng hoặc kiểm thử sản phẩm.
-3. Đọc mục tiêu và hỏi kết quả nào được xem là thành công.
-4. Thu thập ví dụ bình thường, ngoại lệ và giá trị biên.
-5. Nhóm các ví dụ theo quy tắc.
-6. Ghi câu hỏi chưa có lời giải thay vì tranh luận theo suy đoán.
-7. Xác định người có thẩm quyền và thời điểm cần trả lời.
-8. Chuyển các quy tắc đã thống nhất thành tiêu chí và kiểm thử.
+1. Pick a goal or story with a sufficiently small scope.
+2. Invite people who understand the process, decision-makers, and those building or testing the product.
+3. Read the goal and ask what outcome counts as success.
+4. Collect normal, exception, and boundary-value examples.
+5. Group examples by rule.
+6. Record unanswered questions rather than debating based on speculation.
+7. Identify the authorized person and deadline to answer.
+8. Turn agreed rules into criteria and tests.
 
-Không cần cố giải quyết mọi câu hỏi trong một buổi. Hãy ưu tiên câu hỏi có thể làm thay đổi hành vi, rủi ro hoặc quyết định chấp nhận.
+There is no need to try to resolve every question in one session. Prioritize questions that could alter behavior, risk, or the acceptance decision.
 
-### 9.3. Khi nào nên dừng việc thu thập ví dụ?
+### 9.3. When to Stop Collecting Examples?
 
-Có thể chuyển sang thiết kế kiểm thử khi:
+You can move to test design when:
 
-- Mục tiêu và tác nhân đã rõ.
-- Quy tắc chính có ví dụ đại diện.
-- Các ngoại lệ có hậu quả lớn đã được làm rõ.
-- Kết quả có thể quan sát và có nguồn bằng chứng.
-- Các câu hỏi còn lại đã có người phụ trách và mức ưu tiên.
-- Các bên hiểu và thống nhất phạm vi chấp nhận.
+- Goals and actors are clear.
+- Main rules have representative examples.
+- High-consequence exceptions are clarified.
+- Outcomes are observable and have evidence sources.
+- Remaining questions have owners and priority levels.
+- Parties understand and agree on acceptance scope.
 
-Nếu tiếp tục thu thập thêm ví dụ nhưng chúng không làm thay đổi quy tắc hoặc phạm vi rủi ro, có thể đưa chúng vào backlog để xử lý sau.
+If continuing to collect examples does not change rules or risk scope, they can be placed in the backlog for later handling.
 
-## 10. Những sai lầm thường gặp
+## 10. Common Mistakes
 
-1. **Chỉ dùng ví dụ thành công:** không tìm trường hợp từ chối, biên, lỗi và phục hồi.
-2. **Coi một ví dụ là toàn bộ quy tắc:** suy rộng từ một tình huống mà không kiểm tra trường hợp đối chiếu.
-3. **Nhầm hành vi hiện tại với hành vi mong muốn:** hệ thống đang làm gì không nhất thiết là điều nghiệp vụ yêu cầu.
-4. **Mô tả kết quả quá chung:** dùng từ “thành công”, “đúng” hoặc “xử lý xong” mà không xác định trạng thái và bằng chứng.
-5. **Chỉ kiểm tra giao diện:** không xác minh dữ liệu, sự kiện hoặc tác động liên quan.
-6. **Gắn tiêu chí với chi tiết triển khai:** làm tiêu chí mất ổn định khi kiến trúc thay đổi dù kết quả nghiệp vụ không đổi.
-7. **Không xác định nguồn bằng chứng:** dựa vào log hoặc màn hình không có thẩm quyền cho kết luận.
-8. **Bỏ qua ngoại lệ và mâu thuẫn:** tự chọn một cách hiểu mà không có xác nhận.
-9. **Không quản lý câu hỏi còn mở:** để giả định chưa xác minh trở thành quy tắc ngầm.
-10. **Không truy vết:** không biết ví dụ nào được kiểm tra và kiểm thử nào không có căn cứ.
-11. **Dùng dữ liệu thật không phù hợp:** đưa thông tin cá nhân hoặc bí mật vào ví dụ và bằng chứng.
-12. **Tạo quá nhiều kịch bản trùng lặp:** tăng số lượng nhưng không tăng mức độ bao phủ quy tắc.
+1. **Using only happy-path examples:** failing to seek rejection, boundary, error, and recovery cases.
+2. **Treating one example as the entire rule:** generalizing from one situation without checking contrasting cases.
+3. **Confusing current behavior with desired behavior:** what the system currently does is not necessarily what the business requires.
+4. **Describing outcomes too broadly:** using words like "success," "correct," or "done" without specifying state and evidence.
+5. **Checking only the UI:** failing to verify data, events, or related impacts.
+6. **Tying criteria to implementation details:** making criteria unstable when architecture changes even though business outcomes do not.
+7. **Not defining evidence sources:** relying on non-authoritative logs or screens for conclusions.
+8. **Ignoring exceptions and conflicts:** picking one interpretation without confirmation.
+9. **Not managing open questions:** letting unverified assumptions become implicit rules.
+10. **Lack of traceability:** not knowing which examples were tested or which tests lack basis.
+11. **Using real data inappropriately:** putting personal or confidential information into examples and evidence.
+12. **Creating too many duplicate scenarios:** increasing count without increasing rule coverage.
 
-## 11. Checklist liên kết ví dụ nghiệp vụ với hành vi có thể quan sát
+## 11. Checklist for Linking Business Examples to Observable Behavior
 
-- [ ] Đã xác định tác nhân và mục tiêu nghiệp vụ của hành trình.
-- [ ] Đã thu thập ví dụ từ nguồn phù hợp và ghi lại bối cảnh.
-- [ ] Đã phân biệt dữ liệu mẫu, sự kiện, quy tắc và quyết định.
-- [ ] Đã tìm ví dụ đối chiếu để làm rõ điều kiện và ranh giới.
-- [ ] Đã ghi nhận ngoại lệ, giá trị biên, đồng thời và phục hồi theo rủi ro.
-- [ ] Các quy tắc quan trọng được người có thẩm quyền xác nhận.
-- [ ] Mỗi ví dụ quan trọng được chuyển thành hành vi mong đợi cụ thể.
-- [ ] Hành vi được mô tả bằng trạng thái, dữ liệu, phản hồi hoặc tác động quan sát được.
-- [ ] Mỗi kết quả có nguồn bằng chứng phù hợp và có thẩm quyền.
-- [ ] Kịch bản có tiền điều kiện, hành động và kết quả mong đợi rõ ràng.
-- [ ] Các câu hỏi còn mở có người phụ trách và thời điểm xử lý.
-- [ ] Ví dụ, quy tắc, tiêu chí, trường hợp kiểm thử và bằng chứng có thể truy vết.
-- [ ] Dữ liệu minh họa và bằng chứng tuân thủ yêu cầu bảo vệ thông tin.
-- [ ] Kết luận chấp nhận chỉ giới hạn trong hành vi và môi trường đã được xác minh.
+- [ ] Identified actors and business goals of the journey.
+- [ ] Collected examples from suitable sources and recorded context.
+- [ ] Distinguished sample data, events, rules, and decisions.
+- [ ] Found contrasting examples to clarify conditions and boundaries.
+- [ ] Recorded exceptions, boundary values, concurrency, and recovery by risk.
+- [ ] Important rules are confirmed by authorized personnel.
+- [ ] Each important example is translated into specific expected behavior.
+- [ ] Behavior is described via observable state, data, feedback, or impact.
+- [ ] Each outcome has a suitable and authoritative evidence source.
+- [ ] Scenarios have clear preconditions, actions, and expected outcomes.
+- [ ] Open questions have owners and resolution timelines.
+- [ ] Examples, rules, criteria, test cases, and evidence are traceable.
+- [ ] Illustrative data and evidence comply with information protection requirements.
+- [ ] Acceptance conclusions are limited to verified behaviors and environments.
 
-Khi ví dụ nghiệp vụ được chuyển thành hành vi có thể quan sát, các bên có cùng căn cứ để hiểu yêu cầu, thiết kế kiểm thử và đánh giá sản phẩm. Một kết luận chấp nhận đáng tin cậy cần chỉ ra tình huống nào đã được kiểm tra, kết quả nào đã được xác nhận và bằng chứng đến từ đâu.
+When business examples are translated into observable behavior, parties share a common basis for understanding requirements, designing tests, and evaluating the product. A reliable acceptance conclusion must indicate which situations were checked, which outcomes were confirmed, and where the evidence came from.

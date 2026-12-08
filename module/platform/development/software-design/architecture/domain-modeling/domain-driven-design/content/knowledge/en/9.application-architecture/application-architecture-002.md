@@ -1,111 +1,111 @@
-# Kiến trúc phân lớp và nguyên tắc phụ thuộc
+# Layered Architecture and the Dependency Rule
 
-Trong Domain-Driven Design (DDD), kiến trúc ứng dụng cần tạo điều kiện để mô hình nghiệp vụ được thể hiện rõ ràng và không bị chi phối bởi chi tiết giao diện, cơ sở dữ liệu hay framework. **Kiến trúc phân lớp (Layered Architecture)** hỗ trợ mục tiêu đó bằng cách chia ứng dụng thành các lớp có trách nhiệm khác nhau. **Nguyên tắc phụ thuộc (Dependency Rule)** quy định lớp nào được phép biết và phụ thuộc vào lớp nào.
+In Domain-Driven Design (DDD), application architecture must enable the business model to be expressed clearly without being dominated by UI, database, or framework details. **Layered Architecture** supports that goal by dividing an application into layers with distinct responsibilities. The **Dependency Rule** specifies which layers are allowed to know about and depend on which other layers.
 
-Một cách tổ chức phổ biến trong DDD gồm Presentation, Application, Domain và Infrastructure. Presentation tiếp nhận tương tác; Application điều phối ca sử dụng; Domain chứa mô hình và quy tắc nghiệp vụ; Infrastructure cung cấp các chi tiết kỹ thuật như lưu trữ, gửi thông điệp và kết nối hệ thống ngoài. Khi được tổ chức đúng, thay đổi ở giao diện hoặc cơ sở dữ liệu ít làm ảnh hưởng đến mô hình miền.
+A common organization in DDD consists of Presentation, Application, Domain, and Infrastructure. Presentation receives interactions; Application orchestrates use cases; Domain contains the business model and rules; Infrastructure provides technical details such as persistence, messaging, and external system connections. When organized properly, changes in the UI or database rarely impact the domain model.
 
-## 1. Kiến trúc phân lớp là gì?
+## 1. What Is Layered Architecture?
 
-**Layered Architecture** chia hệ thống thành các lớp logic, mỗi lớp chịu trách nhiệm cho một nhóm công việc. Các lớp cộng tác thông qua những giao diện và quy tắc phụ thuộc được xác định trước.
+**Layered Architecture** divides a system into logical layers, each responsible for a group of tasks. Layers collaborate through predefined interfaces and dependency rules.
 
-Trong một ứng dụng DDD, các lớp thường gặp là:
+In a DDD application, the commonly encountered layers are:
 
-| Lớp | Trách nhiệm chính | Ví dụ |
+| Layer | Primary Responsibility | Examples |
 | --- | --- | --- |
-| **Presentation** (trình bày) | Tiếp nhận yêu cầu từ người dùng hoặc hệ thống khác, chuyển đổi dữ liệu vào/ra. | REST Controller, GraphQL Resolver, giao diện web. |
-| **Application** (ứng dụng) | Điều phối một ca sử dụng, quản lý luồng công việc và ranh giới giao dịch. | `PlaceOrderService`, `CancelOrderHandler`. |
-| **Domain** (miền nghiệp vụ) | Biểu diễn khái niệm, hành vi, quy tắc và bất biến nghiệp vụ. | `Order`, `Money`, `OrderRepository`, Domain Service. |
-| **Infrastructure** (hạ tầng) | Cung cấp cơ chế kỹ thuật để các lớp khác làm việc với thế giới bên ngoài. | JPA Repository, JDBC, message broker, email gateway. |
+| **Presentation** | Receives requests from users or other systems and converts input/output data. | REST Controller, GraphQL Resolver, web UI. |
+| **Application** | Orchestrates a use case, manages workflow, and defines transaction boundaries. | `PlaceOrderService`, `CancelOrderHandler`. |
+| **Domain** | Represents business concepts, behaviors, rules, and invariants. | `Order`, `Money`, `OrderRepository`, Domain Service. |
+| **Infrastructure** | Provides technical mechanisms for other layers to interact with the outside world. | JPA Repository, JDBC, message broker, email gateway. |
 
-Đây là cách chia trách nhiệm logic, không bắt buộc mỗi lớp phải là một ứng dụng hoặc một tiến trình riêng. Một ứng dụng nguyên khối có thể chứa cả bốn lớp trong cùng một tiến trình và cùng một lần triển khai.
+This is a logical separation of responsibilities; it does not require each layer to be a separate application or a separate process. A monolithic application can contain all four layers within a single process and a single deployment.
 
-## 2. Vì sao DDD cần phân lớp?
+## 2. Why Does DDD Need Layering?
 
-Nếu tất cả logic nằm trong controller hoặc service lớn, quy tắc nghiệp vụ thường bị trộn với việc đọc HTTP request, truy vấn SQL, ánh xạ JSON và gọi dịch vụ ngoài. Một thay đổi chính sách có thể buộc nhóm sửa nhiều nơi; một thay đổi công nghệ có thể lan vào những lớp vốn chỉ nên quan tâm đến nghiệp vụ.
+If all logic resides in controllers or large services, business rules often become mixed with reading HTTP requests, SQL queries, JSON mapping, and external service calls. A policy change may force the team to edit multiple places; a technology change may bleed into layers that should only care about business logic.
 
-Ví dụ, quy tắc “đơn hàng đã xác nhận không thể bị hủy trực tiếp” có thể bị đặt trong một REST Controller. Khi hệ thống bổ sung giao diện quản trị hoặc xử lý hủy qua message queue, luồng mới có thể bỏ qua quy tắc đó. Nếu quy tắc thuộc mô hình `Order`, mọi cách gọi hành vi hủy đều đi qua cùng một điểm bảo vệ.
+For example, the rule "a confirmed order cannot be cancelled directly" might be placed inside a REST Controller. When the system adds an admin UI or handles cancellations via a message queue, the new flow may bypass that rule. If the rule belongs to the `Order` model, every path invoking cancellation passes through the same safeguard.
 
-Phân lớp giúp:
+Layering helps:
 
-- **Tách biệt trách nhiệm:** mỗi lớp tập trung vào một loại quyết định.
-- **Bảo vệ mô hình miền:** quy tắc nghiệp vụ không phụ thuộc vào giao thức hoặc cơ chế lưu trữ.
-- **Kiểm thử dễ hơn:** có thể kiểm thử quy tắc miền mà không cần khởi động web server hay cơ sở dữ liệu.
-- **Thay thế chi tiết kỹ thuật:** có thể đổi JDBC sang JPA hoặc đổi nhà cung cấp message broker mà ít ảnh hưởng đến nghiệp vụ.
-- **Làm rõ ranh giới:** nhóm biết logic nào thuộc ca sử dụng, logic nào thuộc mô hình miền và logic nào thuộc hạ tầng.
+- **Separate responsibilities:** each layer focuses on one category of decisions.
+- **Protect the domain model:** business rules do not depend on protocols or storage mechanisms.
+- **Make testing easier:** domain rules can be tested without starting a web server or database.
+- **Replace technical details:** JDBC can be swapped for JPA or a message broker vendor changed with minimal impact on business logic.
+- **Clarify boundaries:** the team knows which logic belongs to the use case, which belongs to the domain model, and which belongs to infrastructure.
 
-Phân lớp không tự động tạo ra thiết kế tốt. Nếu các lớp chỉ chuyển tiếp lời gọi hoặc chia nhỏ một cách máy móc, hệ thống vẫn có thể phức tạp. Giá trị đến từ việc đặt đúng trách nhiệm và giữ kỷ luật phụ thuộc.
+Layering does not automatically produce a good design. If layers merely forward calls or split code mechanically, the system can still be complex. Value comes from placing responsibilities accurately and maintaining dependency discipline.
 
-## 3. Trách nhiệm của từng lớp
+## 3. Responsibilities of Each Layer
 
-### 3.1. Presentation Layer — lớp trình bày
+### 3.1. Presentation Layer
 
-Presentation là cửa vào và cửa ra của ứng dụng. Lớp này có thể tiếp nhận HTTP, giao diện dòng lệnh, thông điệp từ một hệ thống khác hoặc thao tác từ người dùng.
+Presentation is the entry and exit point of the application. This layer can accept HTTP, a command-line interface, messages from another system, or user actions.
 
-Các trách nhiệm thường gồm:
+Typical responsibilities include:
 
-- Đọc và kiểm tra cấu trúc đầu vào ở mức giao thức, chẳng hạn JSON có trường bắt buộc hay không.
-- Xác thực danh tính và chuyển thông tin người dùng hoặc quyền truy cập vào ca sử dụng.
-- Chuyển request thành command hoặc input model của Application.
-- Gọi ca sử dụng phù hợp và chuyển kết quả thành response.
-- Chuyển lỗi thành mã HTTP hoặc thông điệp giao tiếp thích hợp.
+- Reading and validating input structure at the protocol level, such as whether JSON contains required fields.
+- Authenticating identity and passing user information or permissions into the use case.
+- Converting the request into an Application command or input model.
+- Invoking the appropriate use case and converting the result into a response.
+- Translating errors into appropriate HTTP status codes or communication messages.
 
-Presentation không nên quyết định quy tắc miền như một đơn hàng có được hủy hay không, cách tính tổng tiền hoặc điều kiện xác nhận thanh toán. Những quy tắc đó phải được bảo vệ ở mô hình miền hoặc dịch vụ nghiệp vụ phù hợp.
+Presentation should not decide domain rules such as whether an order can be cancelled, how total amounts are calculated, or conditions for confirming payment. Those rules must be protected in the domain model or an appropriate domain service.
 
-Ví dụ, `OrderController` có thể nhận `CancelOrderRequest`, chuyển thành `CancelOrderCommand` rồi gọi `CancelOrderService`. Controller không tự sửa trạng thái đơn hàng hoặc truy cập bảng dữ liệu.
+For example, `OrderController` can receive `CancelOrderRequest`, convert it into `CancelOrderCommand`, and invoke `CancelOrderService`. The controller does not modify order state directly or access database tables.
 
-### 3.2. Application Layer — lớp ứng dụng
+### 3.2. Application Layer
 
-Application biểu diễn các **ca sử dụng (use case)** mà hệ thống cung cấp. Lớp này điều phối các bước cần thiết để hoàn thành một yêu cầu, sử dụng mô hình miền và các cổng mà nó cần.
+Application represents the **use cases** provided by the system. This layer orchestrates the steps needed to fulfill a request using the domain model and the ports it requires.
 
-Trách nhiệm thường gồm:
+Typical responsibilities include:
 
-- Nhận command hoặc query từ Presentation hay một adapter khác.
-- Tải Aggregate cần thiết thông qua Repository.
-- Gọi hành vi của Aggregate hoặc Domain Service.
-- Phối hợp các thành phần và dịch vụ cần thiết theo thứ tự của ca sử dụng.
-- Quản lý ranh giới giao dịch, quyền thực thi hoặc tính idempotent ở mức ca sử dụng khi phù hợp.
-- Trả kết quả ở dạng phù hợp cho bên gọi.
+- Receiving a command or query from Presentation or another adapter.
+- Loading the required Aggregate through a Repository.
+- Invoking behavior on an Aggregate or Domain Service.
+- Coordinating necessary components and services according to the use case sequence.
+- Managing transaction boundaries, execution authorization, or use-case-level idempotency where appropriate.
+- Returning the result in a suitable form for the caller.
 
-Application thường không chứa quy tắc nghiệp vụ cốt lõi. Ví dụ, `CancelOrderService` có thể tải `Order`, gọi `order.cancel(reason)` và lưu lại. Điều kiện một đơn hàng có thể hủy hay không thuộc về `Order` hoặc chính sách miền được mô hình hóa, không nên chỉ nằm trong Application Service.
+Application typically does not contain core business rules. For instance, `CancelOrderService` can load `Order`, call `order.cancel(reason)`, and save it. Whether an order can be cancelled belongs to `Order` or a modeled domain policy, and should not reside solely in the Application Service.
 
-Application Service cũng không nên trở thành nơi chứa toàn bộ logic chỉ vì nó có chữ `Service`. Nếu phương thức liên tục kiểm tra trạng thái, tính toán chính sách và thay đổi nhiều thuộc tính nội bộ, cần xem lại trách nhiệm của Entity, Value Object, Aggregate hoặc Domain Service.
+An Application Service should also not become a dumping ground for all logic merely because its name contains `Service`. If a method repeatedly checks states, computes policies, and mutates many internal attributes, revisit the responsibilities of Entity, Value Object, Aggregate, or Domain Service.
 
-### 3.3. Domain Layer — lớp miền nghiệp vụ
+### 3.3. Domain Layer
 
-Domain là phần trung tâm của thiết kế DDD. Nó chứa mô hình diễn đạt cách doanh nghiệp hiểu và xử lý vấn đề.
+Domain is the heart of DDD design. It contains the model expressing how the business understands and solves the problem.
 
-Các thành phần thường gặp:
+Common components:
 
-- **Entity:** đối tượng có định danh và vòng đời, như `Order` hoặc `Customer`.
-- **Value Object:** đối tượng được xác định bởi giá trị, như `Money`, `Address` hoặc `Quantity`.
-- **Aggregate:** ranh giới nhất quán, có Aggregate Root bảo vệ các bất biến.
-- **Domain Service:** quy tắc nghiệp vụ không thuộc tự nhiên về một Entity hoặc Value Object cụ thể.
-- **Domain Event:** sự kiện nghiệp vụ đã xảy ra và có ý nghĩa với miền.
-- **Repository interface:** hợp đồng để tải và lưu Aggregate mà không phụ thuộc cơ chế lưu trữ cụ thể.
+- **Entity:** an object with an identity and lifecycle, such as `Order` or `Customer`.
+- **Value Object:** an object defined by its value, such as `Money`, `Address`, or `Quantity`.
+- **Aggregate:** a consistency boundary with an Aggregate Root protecting invariants.
+- **Domain Service:** a business rule that does not naturally belong to a specific Entity or Value Object.
+- **Domain Event:** a business event that has occurred and is meaningful to the domain.
+- **Repository interface:** a contract for loading and saving an Aggregate without depending on a specific storage mechanism.
 
-Domain nên diễn đạt quy tắc bằng ngôn ngữ chung của Bounded Context. Ví dụ `order.confirm()` thể hiện ý định nghiệp vụ rõ hơn việc đặt một con số trạng thái trực tiếp.
+Domain should express rules using the ubiquitous language of the Bounded Context. For example, `order.confirm()` expresses business intent more clearly than setting a raw status number directly.
 
-Domain không nên phụ thuộc vào HTTP, JSON, JPA, SQL, framework dependency injection hoặc message broker. Những chi tiết đó thuộc các lớp ở ngoài mô hình miền.
+Domain should not depend on HTTP, JSON, JPA, SQL, dependency injection frameworks, or message brokers. Those details belong to layers outside the domain model.
 
-### 3.4. Infrastructure Layer — lớp hạ tầng
+### 3.4. Infrastructure Layer
 
-Infrastructure cung cấp cách thực hiện các nhu cầu kỹ thuật mà Application hoặc Domain yêu cầu.
+Infrastructure provides ways to fulfill the technical needs requested by Application or Domain.
 
-Ví dụ:
+Examples:
 
-- Cài đặt Repository bằng JPA, JDBC hoặc một cơ sở dữ liệu khác.
-- Gửi email, SMS hoặc thông báo qua nhà cung cấp bên ngoài.
-- Gửi và nhận message qua Kafka, RabbitMQ hoặc hệ thống tương tự.
-- Kết nối API của đối tác, cổng thanh toán hoặc đơn vị vận chuyển.
-- Cung cấp cơ chế lưu file, cache, log và truy vết.
+- Implementing a Repository with JPA, JDBC, or another database.
+- Sending emails, SMS, or notifications through external providers.
+- Sending and receiving messages via Kafka, RabbitMQ, or similar systems.
+- Connecting to partner APIs, payment gateways, or shipping providers.
+- Providing file storage, caching, logging, and tracing mechanisms.
 
-Infrastructure có thể phụ thuộc vào thư viện, framework và mô hình miền để triển khai các hợp đồng. Chiều phụ thuộc này cho phép lớp kỹ thuật biết cách thực hiện một giao diện do lớp bên trong định nghĩa, trong khi mô hình miền không cần biết chi tiết triển khai.
+Infrastructure may depend on libraries, frameworks, and the domain model to implement contracts. This dependency direction allows the technical layer to know how to fulfill an interface defined by an inner layer, while the domain model does not need to know implementation details.
 
-## 4. Nguyên tắc phụ thuộc: hướng vào trong
+## 4. The Dependency Rule: Pointing Inward
 
-Quy tắc quan trọng là **mã nguồn của lớp bên ngoài có thể phụ thuộc vào lớp bên trong; lớp bên trong không phụ thuộc vào chi tiết của lớp bên ngoài**.
+The key rule is that **source code in outer layers may depend on inner layers; inner layers must not depend on details of outer layers**.
 
-Trong mô hình bốn lớp, cách nhìn đơn giản là:
+In the four-layer model, a simple view is:
 
 ```mermaid
 flowchart TD
@@ -118,40 +118,40 @@ flowchart TD
     B --> I
 ```
 
-Các mũi tên biểu diễn phụ thuộc ở mức mã nguồn. Presentation gọi các ca sử dụng của Application. Application sử dụng mô hình Domain. Infrastructure triển khai các hợp đồng mà lớp bên trong định nghĩa, chẳng hạn Repository interface. Composition Root là nơi khởi tạo và nối các triển khai cụ thể với các giao diện.
+Arrows represent source-code-level dependencies. Presentation calls Application use cases. Application uses the Domain model. Infrastructure implements contracts defined by inner layers, such as Repository interfaces. The Composition Root is where concrete implementations are instantiated and wired to interfaces.
 
-Điều quan trọng không phải là mọi lời gọi lúc chạy đều đi theo một hướng. Khi Application gọi `orderRepository.save(order)`, đối tượng thực thi có thể là `JpaOrderRepository` ở Infrastructure. Ở thời điểm biên dịch, Application chỉ biết giao diện `OrderRepository`; chi tiết JPA không đi ngược vào Application hoặc Domain.
+What matters is not that every runtime call moves in one direction. When Application calls `orderRepository.save(order)`, the executing object may be `JpaOrderRepository` in Infrastructure. At compile time, Application only knows the `OrderRepository` interface; JPA details do not leak back into Application or Domain.
 
-### 4.1. Phụ thuộc mã nguồn và luồng thực thi khác nhau
+### 4.1. Source Code Dependencies and Runtime Execution Flow Differ
 
-Hai khái niệm này thường bị nhầm lẫn:
+These two concepts are often confused:
 
-- **Dependency direction:** lớp hoặc module nào cần biết kiểu, giao diện hay mã nguồn của module nào để biên dịch.
-- **Runtime call flow:** khi chương trình chạy, lời gọi đi qua các đối tượng nào và adapter nào thực hiện công việc.
+- **Dependency direction:** which layer or module must know the types, interfaces, or source code of which module in order to compile.
+- **Runtime call flow:** when the program runs, which objects calls pass through and which adapters perform the work.
 
-Một lớp bên trong có thể gọi một interface do chính nó định nghĩa, trong khi đối tượng thực thi interface nằm ở lớp ngoài. Đây là cách Dependency Inversion hoạt động.
+An inner layer can invoke an interface it defines itself while the object implementing that interface sits in an outer layer. This is how Dependency Inversion works.
 
-### 4.2. Những phụ thuộc cần tránh
+### 4.2. Dependencies to Avoid
 
-Các ví dụ sau làm mô hình miền bị ràng buộc bởi chi tiết bên ngoài:
+The following examples bind the domain model to external details:
 
-- Entity có `@Entity`, `@Column` hoặc phụ thuộc trực tiếp vào ORM khi nhóm muốn giữ Domain thuần.
-- Domain Service gọi `RestTemplate`, `WebClient` hoặc HTTP client để tự gọi đối tác.
-- Entity đọc trực tiếp `HttpServletRequest` hoặc lấy thông tin người dùng từ web session.
-- Domain gọi thẳng `KafkaTemplate` để phát thông điệp.
-- Application Service truy vấn SQL hoặc phụ thuộc vào lớp cụ thể của cơ sở dữ liệu.
+- Entities carrying `@Entity`, `@Column`, or depending directly on an ORM when the team wants to keep Domain pure.
+- A Domain Service calling `RestTemplate`, `WebClient`, or an HTTP client directly to invoke a partner.
+- Entities directly reading `HttpServletRequest` or retrieving user info from a web session.
+- Domain directly calling `KafkaTemplate` to publish a message.
+- An Application Service querying SQL or depending on concrete database classes.
 
-Một số dự án chấp nhận annotation hoặc framework trong mô hình vì trade-off thực tế. Đó là lựa chọn kiến trúc cần được cân nhắc rõ, nhưng nó làm tăng mức phụ thuộc và khiến việc thay thế công nghệ hoặc kiểm thử độc lập khó hơn.
+Some projects accept annotations or frameworks in the model as a practical trade-off. That is an architectural choice to weigh carefully, as it increases coupling and makes replacing technology or testing independently harder.
 
-## 5. Dependency Inversion Principle và các cổng
+## 5. Dependency Inversion Principle and Ports
 
-**Dependency Inversion Principle (DIP)** là một nguyên tắc SOLID: module cấp cao không nên phụ thuộc vào module cấp thấp; cả hai nên phụ thuộc vào abstraction. Abstraction không nên phụ thuộc vào chi tiết; chi tiết nên phụ thuộc vào abstraction.
+The **Dependency Inversion Principle (DIP)** is a SOLID principle: high-level modules should not depend on low-level modules; both should depend on abstractions. Abstractions should not depend on details; details should depend on abstractions.
 
-Trong kiến trúc DDD, điều này thường được thực hiện bằng cách để lớp bên trong định nghĩa hợp đồng mà nó cần, còn Infrastructure cung cấp implementation.
+In DDD architecture, this is usually achieved by having the inner layer define the contract it needs, while Infrastructure provides the implementation.
 
-### 5.1. Repository interface do lớp bên trong sở hữu
+### 5.1. Repository Interfaces Owned by Inner Layers
 
-Ví dụ, Domain cần khả năng lưu và tải `Order`. Domain định nghĩa hợp đồng:
+For example, Domain needs the ability to save and load `Order`. Domain defines the contract:
 
 ```java
 package com.example.order.domain;
@@ -164,7 +164,7 @@ public interface OrderRepository {
 }
 ```
 
-Infrastructure triển khai hợp đồng đó bằng JPA:
+Infrastructure implements that contract using JPA:
 
 ```java
 package com.example.order.infrastructure.persistence;
@@ -197,11 +197,11 @@ public final class JpaOrderRepository implements OrderRepository {
 }
 ```
 
-Các kiểu `SpringDataOrderRepository`, `OrderMapper`, `Order`, `OrderId` và phương thức ánh xạ được giả định đã được định nghĩa trong dự án. Đoạn mã minh họa chiều phụ thuộc: `JpaOrderRepository` biết `OrderRepository` và mô hình Domain; Domain không biết JPA.
+The types `SpringDataOrderRepository`, `OrderMapper`, `Order`, `OrderId`, and the mapping methods are assumed to be defined in the project. The snippet illustrates dependency direction: `JpaOrderRepository` knows `OrderRepository` and the Domain model; Domain does not know JPA.
 
-### 5.2. Cổng cho dịch vụ bên ngoài
+### 5.2. Ports for External Services
 
-Application có thể cần gọi một hệ thống ngoài để gửi thông báo hoặc yêu cầu thanh toán. Thay vì phụ thuộc vào SDK của nhà cung cấp, Application định nghĩa một interface mô tả khả năng cần dùng:
+Application may need to call an external system to send notifications or request payment. Instead of depending on a vendor SDK, Application defines an interface describing the needed capability:
 
 ```java
 package com.example.order.application.port;
@@ -211,25 +211,25 @@ public interface PaymentGateway {
 }
 ```
 
-Infrastructure triển khai `PaymentGateway` bằng HTTP client hoặc SDK cụ thể. Application chỉ biết hợp đồng, vì vậy có thể thay nhà cung cấp hoặc dùng fake implementation khi kiểm thử.
+Infrastructure implements `PaymentGateway` using a concrete HTTP client or SDK. Application only knows the contract, so the vendor can be swapped or a fake implementation used during testing.
 
-### 5.3. Đặt interface ở đâu?
+### 5.3. Where Should Interfaces Be Placed?
 
-Không có một vị trí duy nhất cho mọi interface. Nên đặt hợp đồng gần module có nhu cầu và sở hữu ý nghĩa của nó:
+There is no single location for every interface. Contracts should be placed near the module that has the need and owns their meaning:
 
-- `OrderRepository` thường nằm trong Domain nếu nó biểu diễn nhu cầu lưu/tải Aggregate và là một phần của mô hình miền.
-- `PaymentGateway` có thể nằm trong Application nếu nó là khả năng bên ngoài mà ca sử dụng cần để hoàn thành một workflow.
-- Một cổng tích hợp có thể thuộc Domain nếu quy tắc miền thực sự cần diễn đạt nó, nhưng tránh đưa giao thức hoặc chi tiết nhà cung cấp vào hợp đồng miền.
+- `OrderRepository` typically lives in Domain if it represents loading/saving an Aggregate and is part of the domain model.
+- `PaymentGateway` can live in Application if it is an external capability that a use case needs to complete a workflow.
+- An integration port can belong to Domain if a domain rule genuinely needs to express it, while avoiding putting protocols or vendor details into the domain contract.
 
-Điểm cốt lõi là module bên trong định nghĩa abstraction bằng ngôn ngữ và nhu cầu của nó; Infrastructure phụ thuộc vào abstraction đó để cung cấp cách thực hiện.
+The key point is that the inner module defines the abstraction in its own language and needs; Infrastructure depends on that abstraction to provide the implementation.
 
-## 6. Luồng xử lý một ca sử dụng qua các lớp
+## 6. Use-Case Processing Flow Across Layers
 
-Xem xét ca sử dụng đặt hàng. Khách gửi yêu cầu đặt một số sản phẩm. Ứng dụng cần kiểm tra đầu vào, tạo mô hình đơn hàng, bảo vệ quy tắc và lưu lại.
+Consider the place-order use case. A customer submits a request to order several products. The application needs to validate input, create the order model, protect rules, and save it.
 
 ```mermaid
 sequenceDiagram
-    actor User as Khách hàng
+    actor User as Customer
     participant P as Presentation
     participant A as Application
     participant D as Domain
@@ -241,19 +241,19 @@ sequenceDiagram
     A->>D: Order.place(...)
     D-->>A: Order
     A->>R: save(order)
-    R->>I: gọi implementation qua interface
+    R->>I: invoke implementation via interface
     I->>DB: INSERT / UPDATE
-    DB-->>I: Kết quả lưu
-    I-->>A: Hoàn tất
-    A-->>P: OrderId / kết quả ca sử dụng
+    DB-->>I: Save result
+    I-->>A: Complete
+    A-->>P: OrderId / use-case result
     P-->>User: HTTP response
 ```
 
-Sơ đồ tập trung vào một luồng thành công. Trong hệ thống thực tế, nhóm còn cần xác định cách xử lý lỗi, giao dịch, xác thực quyền, tính lặp của yêu cầu và các sự kiện miền phát sinh.
+The diagram focuses on a happy path. In a real system, the team also needs to determine how to handle errors, transactions, authorization, request idempotency, and emitted domain events.
 
-### 6.1. Domain bảo vệ quy tắc
+### 6.1. Domain Protects the Rules
 
-Ví dụ rút gọn về Aggregate `Order`:
+A concise example of the `Order` Aggregate:
 
 ```java
 package com.example.order.domain;
@@ -292,9 +292,9 @@ public final class Order {
 }
 ```
 
-Đoạn mã giả định `OrderId`, `OrderLine` và `OrderStatus` đã được định nghĩa. Nó minh họa rằng điều kiện đơn hàng phải có ít nhất một dòng và chỉ đơn ở trạng thái `PLACED` mới được hủy được bảo vệ trong Domain. Quy tắc thực tế có thể phức tạp hơn, chẳng hạn phụ thuộc vào thanh toán hoặc giao hàng.
+The snippet assumes `OrderId`, `OrderLine`, and `OrderStatus` are already defined. It illustrates that the conditions requiring an order to have at least one line and allowing only orders in `PLACED` state to be cancelled are protected in Domain. Real rules can be more complex, such as depending on payment or shipping.
 
-### 6.2. Application điều phối ca sử dụng
+### 6.2. Application Orchestrates the Use Case
 
 ```java
 package com.example.order.application;
@@ -318,29 +318,29 @@ public final class PlaceOrderService {
 }
 ```
 
-Đây là ví dụ rút gọn; các kiểu command và ID cần được định nghĩa hoặc import phù hợp. Application không tự kiểm tra lại mọi bất biến của Order. Nó điều phối việc tạo Aggregate và lưu qua Repository.
+This is a simplified example; command and ID types must be defined or imported accordingly. Application does not re-check every invariant of Order. It orchestrates creating the Aggregate and saving it via the Repository.
 
-### 6.3. Presentation chuyển đổi giao thức
+### 6.3. Presentation Translates the Protocol
 
-Một REST Controller có thể nhận DTO HTTP, chuyển thành `PlaceOrderCommand`, gọi Application Service và trả về mã đơn hàng. Nếu sau này có giao diện dòng lệnh hoặc message consumer, adapter mới cũng có thể gọi cùng ca sử dụng mà không sao chép quy tắc miền.
+A REST Controller can receive an HTTP DTO, convert it to `PlaceOrderCommand`, call the Application Service, and return the order ID. If a command-line interface or message consumer is added later, the new adapter can also call the same use case without duplicating domain rules.
 
-### 6.4. Infrastructure thực hiện lưu trữ
+### 6.4. Infrastructure Handles Persistence
 
-Adapter JPA ánh xạ Aggregate sang entity lưu trữ, thực hiện truy vấn và chuyển kết quả về mô hình miền. Nếu cấu trúc bảng thay đổi, phần ánh xạ và implementation có thể được điều chỉnh mà không cần đưa annotation hoặc SQL vào Entity.
+The JPA adapter maps the Aggregate to a persistence entity, executes queries, and converts results back to the domain model. If the table structure changes, the mapping and implementation can be adjusted without introducing annotations or SQL into the Entity.
 
-## 7. Ranh giới giao dịch và sự kiện miền
+## 7. Transaction Boundaries and Domain Events
 
-Application thường xác định phạm vi một ca sử dụng và ranh giới giao dịch cần thiết. Domain bảo vệ bất biến trong Aggregate; Infrastructure thực hiện giao dịch với cơ sở dữ liệu hoặc hệ thống ngoài.
+Application typically determines the scope of a use case and the required transaction boundary. Domain protects invariants within the Aggregate; Infrastructure executes transactions against the database or external systems.
 
-Một giao dịch cơ sở dữ liệu thường nên bảo đảm thay đổi của một Aggregate được lưu nhất quán. Nếu một ca sử dụng cần phối hợp nhiều Bounded Context hoặc nhiều hệ thống ngoài, không nên giả định có thể bao bọc tất cả trong một giao dịch ACID duy nhất. Khi đó, có thể cần quy trình nhiều bước, Domain Event, eventual consistency và cơ chế bù trừ phù hợp.
+A database transaction should normally ensure that changes to a single Aggregate are saved consistently. If a use case must coordinate multiple Bounded Contexts or external systems, do not assume everything can be wrapped in a single ACID transaction. In such cases, multi-step workflows, Domain Events, eventual consistency, and appropriate compensating mechanisms may be required.
 
-Ví dụ, đặt đơn và giữ tồn kho có thể liên quan đến hai ngữ cảnh. Application điều phối yêu cầu; Inventory sở hữu quyết định giữ hàng; Order sở hữu vòng đời đơn hàng. Một quy trình thực tế có thể dùng sự kiện hoặc saga/process manager để xử lý khi giữ hàng thất bại hoặc phản hồi đến muộn.
+For example, placing an order and reserving inventory may involve two contexts. Application coordinates the request; Inventory owns the reservation decision; Order owns the order lifecycle. A practical process may use events or a saga/process manager to handle cases where reservation fails or responses arrive late.
 
-Domain Event được mô hình hóa trong Domain khi sự kiện có ý nghĩa nghiệp vụ. Cách phát sự kiện ra message broker là trách nhiệm của cơ chế tích hợp hoặc Infrastructure. Nếu cần bảo đảm sự kiện được gửi sau khi dữ liệu đã commit, có thể dùng Transactional Outbox; không nên để Aggregate phụ thuộc trực tiếp vào Kafka hay RabbitMQ.
+Domain Events are modeled in Domain when an event has business meaning. Publishing the event to a message broker is the responsibility of an integration mechanism or Infrastructure. When it is necessary to guarantee an event is sent after data commits, a Transactional Outbox can be used; Aggregates should not depend directly on Kafka or RabbitMQ.
 
-## 8. Tổ chức package và module
+## 8. Package and Module Organization
 
-Cách tổ chức thư mục nên làm rõ ranh giới trách nhiệm. Một cấu trúc minh họa cho Bounded Context Order:
+Directory organization should clarify responsibility boundaries. An illustrative structure for the Order Bounded Context:
 
 ```text
 com.example.order
@@ -371,107 +371,107 @@ com.example.order
     └── OrderConfiguration.java
 ```
 
-Đây chỉ là một cách tổ chức. Dự án có thể tổ chức theo feature trước rồi chia các lớp bên trong, hoặc tách từng lớp thành module build riêng. Điều quan trọng là quy tắc phụ thuộc phải được giữ rõ ràng, kể cả khi các package nằm trong cùng một thư mục.
+This is just one way to organize. A project can organize by feature first and divide layers inside, or separate each layer into its own build module. What matters is keeping dependency rules clear, even when packages live in the same directory.
 
-### 8.1. Package không tự tạo ra ranh giới kiến trúc
+### 8.1. Packages Alone Do Not Create Architectural Boundaries
 
-Đưa một lớp vào package `domain` không bảo đảm nó không phụ thuộc vào Spring hoặc JPA. Ngược lại, một package `infrastructure` có thể chứa code nghiệp vụ nếu nhóm đặt sai trách nhiệm. Cần xem import, kiểu dữ liệu, luồng gọi và quyền sở hữu hợp đồng.
+Putting a class in a `domain` package does not guarantee it does not depend on Spring or JPA. Conversely, an `infrastructure` package can end up containing business code if the team misplaces responsibilities. Inspect imports, data types, call flows, and contract ownership.
 
-### 8.2. Module build có thể củng cố quy tắc
+### 8.2. Build Modules Can Enforce the Rules
 
-Với dự án đủ lớn, có thể tách thành các module như `order-domain`, `order-application`, `order-infrastructure` và `order-bootstrap`. Khi đó, cấu hình build có thể ngăn module Domain phụ thuộc vào framework hoặc Infrastructure. Với dự án nhỏ, package và quy tắc review có thể đã đủ; không cần tách module chỉ để có nhiều module hơn.
+For sufficiently large projects, layers can be separated into modules such as `order-domain`, `order-application`, `order-infrastructure`, and `order-bootstrap`. Build configuration can then prevent the Domain module from depending on frameworks or Infrastructure. For small projects, packages and code review rules may suffice; do not split modules solely to have more modules.
 
-## 9. Phân biệt Layered Architecture với Tiered Architecture
+## 9. Distinguishing Layered Architecture from Tiered Architecture
 
-Hai thuật ngữ này thường bị dùng thay thế nhau nhưng mô tả hai góc nhìn khác nhau:
+These two terms are often used interchangeably, yet they describe two different perspectives:
 
-| Khái niệm | Mô tả | Ví dụ |
+| Concept | Description | Examples |
 | --- | --- | --- |
-| **Layer (lớp logic)** | Phân chia trách nhiệm và phụ thuộc trong mã nguồn. | Presentation, Application, Domain, Infrastructure. |
-| **Tier (tầng triển khai)** | Phân chia thành các tiến trình hoặc môi trường triển khai riêng. | Web server, application server, database server. |
+| **Layer (logical layer)** | Separation of responsibilities and dependencies in source code. | Presentation, Application, Domain, Infrastructure. |
+| **Tier (deployment tier)** | Separation into distinct processes or deployment environments. | Web server, application server, database server. |
 
-Một ứng dụng có bốn layer vẫn có thể được triển khai thành một tiến trình duy nhất. Ngược lại, một tier có thể chứa nhiều layer. Tách tier thường liên quan đến mở rộng, bảo mật, vận hành và giao tiếp mạng; tách layer liên quan đến tổ chức mã nguồn và trách nhiệm.
+An application with four layers can still be deployed as a single process. Conversely, a single tier can contain multiple layers. Separating tiers usually relates to scaling, security, operations, and network communication; separating layers relates to source code organization and responsibilities.
 
-## 10. Quan hệ với Hexagonal Architecture và Clean Architecture
+## 10. Relationship to Hexagonal Architecture and Clean Architecture
 
-Layered Architecture là cách chia hệ thống theo trách nhiệm. **Hexagonal Architecture (Ports and Adapters)** nhấn mạnh việc mô hình và ca sử dụng tương tác với thế giới bên ngoài thông qua các cổng, còn adapter chuyển đổi giao thức hoặc công nghệ cụ thể. **Clean Architecture** nhấn mạnh các vòng phụ thuộc hướng vào chính sách bên trong.
+Layered Architecture is a way of dividing a system by responsibility. **Hexagonal Architecture (Ports and Adapters)** emphasizes that the model and use cases interact with the outside world through ports, while adapters translate specific protocols or technologies. **Clean Architecture** emphasizes dependency rings pointing inward toward inner policies.
 
-Ba cách tiếp cận có thể kết hợp:
+The three approaches can be combined:
 
-- Domain và Application nằm ở phần bên trong, giữ các chính sách nghiệp vụ và ca sử dụng.
-- Interface hoặc port mô tả khả năng cần từ bên ngoài.
-- Adapter ở Presentation hoặc Infrastructure triển khai giao tiếp cụ thể.
-- Dependency Rule giữ cho chi tiết bên ngoài phụ thuộc vào abstraction bên trong.
+- Domain and Application sit on the inside, holding business policies and use cases.
+- Interfaces or ports describe capabilities needed from the outside.
+- Adapters in Presentation or Infrastructure implement concrete communication.
+- The Dependency Rule keeps outer details depending on inner abstractions.
 
-Không cần tranh luận tên kiến trúc nếu nhóm đã xác định rõ trách nhiệm, hợp đồng và hướng phụ thuộc. Một hệ thống có thể dùng các lớp logic nhưng vẫn tổ chức adapter theo Ports and Adapters.
+There is no need to debate architectural names if the team has clearly defined responsibilities, contracts, and dependency directions. A system can use logical layers while still organizing adapters according to Ports and Adapters.
 
-## 11. Những sai lầm thường gặp
+## 11. Common Mistakes
 
-### 11.1. Đặt toàn bộ logic vào Application Service
+### 11.1. Putting All Logic in the Application Service
 
-Application Service phình to khi tự quyết định mọi quy tắc, kiểm tra trạng thái và sửa thuộc tính của Entity. Hãy chuyển bất biến và hành vi thuộc đối tượng về Domain; Application giữ vai trò điều phối.
+An Application Service bloats when it decides every rule, checks states, and mutates Entity attributes directly. Move invariants and object behavior into Domain; keep Application in an orchestration role.
 
-### 11.2. Domain phụ thuộc framework và cơ sở dữ liệu
+### 11.2. Coupling Domain to Frameworks and Databases
 
-Khi Entity chứa annotation ORM, gọi repository cụ thể hoặc phụ thuộc web framework, mô hình miền khó kiểm thử và thay thế công nghệ. Hãy giữ các hợp đồng cần thiết ở lớp trong và đặt implementation ở Infrastructure khi trade-off cho phép.
+When Entities carry ORM annotations, invoke concrete repositories, or depend on web frameworks, the domain model becomes hard to test and technology hard to swap. Keep required contracts in inner layers and place implementations in Infrastructure when trade-offs permit.
 
-### 11.3. Presentation truy cập Repository trực tiếp
+### 11.3. Presentation Accessing Repositories Directly
 
-Controller gọi Repository rồi tự quyết định nghiệp vụ sẽ bỏ qua Application Layer, làm luồng xử lý phân tán và khó kiểm soát giao dịch. Nên gọi ca sử dụng qua Application.
+Controllers calling Repositories and making business decisions bypass the Application Layer, fragmenting processing flows and making transactions hard to control. Invoke use cases through Application instead.
 
-### 11.4. Infrastructure chứa quy tắc nghiệp vụ
+### 11.4. Infrastructure Containing Business Rules
 
-Nếu `JpaOrderRepository` tự quyết định đơn có được hủy hoặc tính phí theo chính sách, logic miền bị gắn vào công nghệ lưu trữ. Repository nên tập trung vào tải và lưu Aggregate.
+If `JpaOrderRepository` decides whether an order can be cancelled or calculates policy-based fees, domain logic becomes tied to persistence technology. Repositories should focus on loading and saving Aggregates.
 
-### 11.5. Tạo interface cho mọi lớp
+### 11.5. Creating an Interface for Every Class
 
-Không phải mọi class đều cần một interface riêng. Abstraction có ích khi nó thể hiện một hợp đồng ổn định, ranh giới hoặc điểm thay thế thực sự. Tạo interface chỉ để có thể mock từng lớp có thể làm mã nguồn phức tạp mà không cải thiện kiến trúc.
+Not every class needs its own interface. An abstraction is useful when it expresses a stable contract, boundary, or genuine replacement point. Creating interfaces just to mock every class can complicate the codebase without improving architecture.
 
-### 11.6. Nhầm hướng gọi với hướng phụ thuộc
+### 11.6. Confusing Call Direction with Dependency Direction
 
-Application có thể gọi một Repository interface nhưng implementation nằm ở Infrastructure. Điều này không vi phạm quy tắc hướng vào trong vì Application chỉ phụ thuộc vào abstraction. Cần nhìn vào kiểu được import và module tham chiếu khi biên dịch.
+Application can invoke a Repository interface whose implementation lives in Infrastructure. This does not violate the inward rule because Application only depends on the abstraction. Look at imported types and referenced modules at compile time.
 
-### 11.7. Chia lớp quá mức
+### 11.7. Over-Layering
 
-Một ứng dụng CRUD nhỏ có thể không cần bốn tầng package phức tạp hoặc nhiều lớp chỉ chuyển tiếp dữ liệu. Mức độ phân lớp nên tương xứng với độ phức tạp nghiệp vụ và nhu cầu thay đổi.
+A small CRUD application may not need four complex package layers or multiple layers that merely forward data. The degree of layering should match the business complexity and need for change.
 
-### 11.8. Dùng chung một mô hình cho mọi Bounded Context
+### 11.8. Sharing One Model Across All Bounded Contexts
 
-Phân lớp bên trong một ngữ cảnh không xóa đi ranh giới giữa các ngữ cảnh. Không nên chia sẻ trực tiếp Entity hoặc Aggregate nội bộ qua nhiều Bounded Context; hãy dùng hợp đồng tích hợp và mô hình riêng ở mỗi bên.
+Layering inside a context does not erase boundaries between contexts. Do not share internal Entities or Aggregates directly across multiple Bounded Contexts; use integration contracts and separate models on each side.
 
-## 12. Cách kiểm tra kiến trúc phân lớp
+## 12. How to Verify a Layered Architecture
 
-Nhóm có thể kiểm tra kiến trúc bằng review mã nguồn, quy tắc module hoặc công cụ phân tích phụ thuộc.
+The team can verify the architecture through code reviews, module rules, or dependency analysis tools.
 
-Các câu hỏi hữu ích:
+Helpful questions:
 
-- Domain có import framework web, ORM, database driver hoặc message broker không?
-- Application có điều phối use case hay đang chứa quy tắc nghiệp vụ đáng lẽ thuộc Domain?
-- Presentation có truy cập trực tiếp Repository hoặc tự sửa trạng thái Aggregate không?
-- Infrastructure có triển khai các interface do lớp bên trong định nghĩa không?
-- Các hợp đồng có dùng ngôn ngữ của bên sở hữu nhu cầu không?
-- Có phụ thuộc vòng giữa các package hoặc module không?
-- Có thể kiểm thử quy tắc Domain mà không khởi động hạ tầng không?
-- Có thể thay adapter lưu trữ hoặc giao tiếp mà không sửa mô hình miền không?
+- Does Domain import web frameworks, ORMs, database drivers, or message brokers?
+- Is Application orchestrating use cases, or is it holding business rules that belong in Domain?
+- Does Presentation access Repositories directly or mutate Aggregate state itself?
+- Does Infrastructure implement interfaces defined by inner layers?
+- Do contracts use the language of the party that owns the need?
+- Are there circular dependencies between packages or modules?
+- Can Domain rules be tested without starting infrastructure?
+- Can a persistence or communication adapter be replaced without modifying the domain model?
 
-Với Java, nhóm có thể dùng cấu trúc module Gradle/Maven, ArchUnit hoặc quy tắc kiểm tra dependency để tự động phát hiện một số vi phạm. Công cụ chỉ kiểm tra được các quy tắc đã được diễn đạt; nhóm vẫn cần review để xác định một lớp có đang gánh sai trách nhiệm hay không.
+In Java, teams can use Gradle/Maven module structure, ArchUnit, or dependency check rules to detect certain violations automatically. Tools can only check rules that have been expressed; the team still needs code review to determine whether a layer is taking on the wrong responsibility.
 
-## 13. Checklist thiết kế
+## 13. Design Checklist
 
-- [ ] Presentation chỉ xử lý giao thức, đầu vào/đầu ra và gọi ca sử dụng.
-- [ ] Application điều phối use case và xác định ranh giới công việc.
-- [ ] Domain chứa Entity, Value Object, Aggregate và quy tắc nghiệp vụ phù hợp.
-- [ ] Infrastructure triển khai lưu trữ và tích hợp bên ngoài.
-- [ ] Dependency direction hướng về mô hình và chính sách bên trong.
-- [ ] Interface được đặt gần module sở hữu nhu cầu và ý nghĩa của hợp đồng.
-- [ ] Domain không phụ thuộc trực tiếp vào framework hoặc công nghệ hạ tầng khi mục tiêu là giữ mô hình độc lập.
-- [ ] Không có phụ thuộc vòng giữa các lớp hoặc module.
-- [ ] Hành vi miền được kiểm thử độc lập với hạ tầng.
-- [ ] Cách triển khai giao dịch và phát Domain Event được xác định rõ.
-- [ ] Ranh giới layer không bị nhầm với ranh giới Bounded Context hoặc tier triển khai.
+- [ ] Presentation handles only protocols, input/output, and invoking use cases.
+- [ ] Application orchestrates use cases and defines units of work boundaries.
+- [ ] Domain contains Entities, Value Objects, Aggregates, and appropriate business rules.
+- [ ] Infrastructure implements persistence and external integrations.
+- [ ] Dependency direction points toward inner models and policies.
+- [ ] Interfaces are placed near the module that owns the contract's need and meaning.
+- [ ] Domain does not depend directly on frameworks or infrastructure technologies when the goal is an independent model.
+- [ ] No circular dependencies exist between layers or modules.
+- [ ] Domain behavior is tested independently of infrastructure.
+- [ ] Approaches for transaction management and Domain Event publishing are clearly defined.
+- [ ] Layer boundaries are not confused with Bounded Context boundaries or deployment tiers.
 
-## 14. Kết luận
+## 14. Conclusion
 
-Kiến trúc phân lớp giúp tổ chức ứng dụng DDD theo trách nhiệm: Presentation tiếp nhận tương tác, Application điều phối ca sử dụng, Domain bảo vệ mô hình và quy tắc nghiệp vụ, còn Infrastructure cung cấp cơ chế kỹ thuật. Nguyên tắc phụ thuộc giữ cho các lớp bên ngoài biết và triển khai hợp đồng của lớp bên trong, để mô hình miền không bị ràng buộc bởi chi tiết giao diện, lưu trữ hoặc tích hợp.
+Layered Architecture helps organize a DDD application by responsibility: Presentation receives interactions, Application orchestrates use cases, Domain protects the business model and rules, and Infrastructure provides technical mechanisms. The Dependency Rule keeps outer layers knowing about and implementing inner-layer contracts so the domain model is not constrained by UI, storage, or integration details.
 
-Khi kết hợp phân lớp với Dependency Inversion, các interface được đặt gần nơi sở hữu nhu cầu, còn adapter cụ thể được đặt ở hạ tầng. Nhờ vậy, nhóm có thể thay đổi công nghệ, kiểm thử quy tắc độc lập và giữ cho mã nguồn phản ánh ngôn ngữ nghiệp vụ. Cấu trúc nên vừa đủ với độ phức tạp của bài toán; điều quan trọng là trách nhiệm rõ ràng và hướng phụ thuộc được duy trì nhất quán.
+When layering is combined with Dependency Inversion, interfaces are placed near where needs are owned, while concrete adapters live in infrastructure. As a result, the team can change technologies, test rules independently, and keep the codebase reflecting business language. The structure should fit the complexity of the problem; what matters is clear responsibilities and consistently maintained dependency directions.

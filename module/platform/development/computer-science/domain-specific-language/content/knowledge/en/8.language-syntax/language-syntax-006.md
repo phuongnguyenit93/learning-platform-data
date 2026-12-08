@@ -1,10 +1,10 @@
-﻿# Tùy chọn và giá trị mặc định trong cú pháp DSL
+﻿# Optional Elements and Default Values in DSL Syntax
 
-Một DSL cần quy định người dùng phải viết những thành phần nào và có thể bỏ qua những thành phần nào. Nếu mọi thông tin đều bắt buộc, mô tả có thể dài và lặp lại nhiều giá trị giống nhau. Nếu quá nhiều thành phần được phép bỏ qua mà không có quy tắc rõ ràng, người dùng khó dự đoán hệ thống sẽ hiểu mô tả như thế nào.
+A DSL must define which elements users are required to write and which elements they may omit. If every detail is mandatory, descriptions become verbose and repeat identical values. If too many elements can be omitted without clear rules, users struggle to predict how the system will interpret their code.
 
-Hai cơ chế thường được dùng để cân bằng điều này là **tùy chọn** (*optional elements*) và **giá trị mặc định** (*default values*). Thành phần tùy chọn cho phép một phần cú pháp có thể xuất hiện hoặc không. Giá trị mặc định quy định hệ thống sử dụng giá trị nào khi người viết không cung cấp giá trị tương ứng.
+Two mechanisms commonly used to balance this are **optional elements** and **default values**. Optional elements allow a syntactic part to be present or absent. Default values define what value the system uses when an author omits the corresponding setting.
 
-Ví dụ, trong DSL mô tả tác vụ:
+For example, in a task-description DSL:
 
 ```text
 task "build" {
@@ -12,13 +12,13 @@ task "build" {
 }
 ```
 
-người dùng có thể không khai báo thời gian chờ hoặc số lần thử lại. Ngôn ngữ có thể quy định timeout mặc định là 60 giây và số lần thử lại mặc định là 0. Nhờ đó, mô tả ngắn gọn vẫn có hành vi xác định.
+a user may omit the timeout or retry count. The language can specify a default timeout of 60 seconds and a default retry count of 0. As a result, concise descriptions still have deterministic behavior.
 
-## 1. Thành phần tùy chọn là gì?
+## 1. What Is an Optional Element?
 
-**Optional element** là thành phần cú pháp không bắt buộc phải xuất hiện trong một cấu trúc. Nếu thành phần không xuất hiện, chương trình vẫn có thể hợp lệ theo grammar.
+An **optional element** is a syntactic component not required to appear inside a construct. When omitted, the program remains valid under the grammar.
 
-Ví dụ, một khai báo tác vụ có thể yêu cầu tên và lệnh, nhưng cho phép thêm timeout:
+For example, a task declaration may require a name and a command while allowing an optional timeout:
 
 ```text
 task "build" {
@@ -27,23 +27,23 @@ task "build" {
 }
 ```
 
-Trong ví dụ này, timeout là thành phần tùy chọn nếu grammar cho phép bỏ dòng đó. Tên tác vụ và command vẫn là thành phần bắt buộc.
+In this example, `timeout` is optional if the grammar allows omitting that line. The task name and `command` remain required elements.
 
-Một thành phần có thể tùy chọn ở nhiều cấp:
+An element can be optional at several levels:
 
-- **Tùy chọn toàn bộ mệnh đề:** người dùng có thể bỏ cả một dòng hoặc block, chẳng hạn retry.
-- **Tùy chọn một thuộc tính:** block vẫn cần có, nhưng một thuộc tính bên trong có thể thiếu.
-- **Tùy chọn đối số:** một hàm hoặc lệnh cho phép bỏ một tham số.
-- **Tùy chọn phần tử lặp:** một danh sách có thể không có phần tử nào hoặc có nhiều phần tử.
-- **Tùy chọn nhánh:** một cấu trúc có thể có nhánh else hoặc không.
+- **Optional entire clause:** users can omit an entire line or block, such as `retry`.
+- **Optional property:** the block is required, but a property inside it may be absent.
+- **Optional argument:** a function or command allows omitting a parameter.
+- **Optional repeated item:** a list may contain zero elements or many elements.
+- **Optional branch:** a construct may include an `else` branch or omit it.
 
-Cần phân biệt thành phần tùy chọn với thành phần có giá trị rỗng. Nếu grammar cho phép bỏ timeout, điều đó không tự động có nghĩa là người dùng có thể viết null hoặc 0. Mỗi cách biểu diễn cần có ngữ nghĩa riêng.
+Optional elements must be distinguished from empty-valued elements. If the grammar permits omitting `timeout`, that does not automatically imply users can write `null` or `0`. Each representation needs its own defined semantics.
 
-## 2. Giá trị mặc định là gì?
+## 2. What Is a Default Value?
 
-**Default value** là giá trị mà DSL hoặc bộ xử lý sử dụng khi người dùng không cung cấp giá trị tường minh cho một tùy chọn.
+A **default value** is the value the DSL or processor uses when the user does not supply an explicit value for an optional setting.
 
-Ví dụ, một tác vụ có thể có số lần thử lại mặc định là 0:
+For example, a task might default to 0 retries:
 
 ```text
 task "compile" {
@@ -51,7 +51,7 @@ task "compile" {
 }
 ```
 
-Nếu người dùng không khai báo retries, runtime có thể coi giá trị đó là 0. Khi muốn thử lại hai lần, người dùng ghi:
+If the user omits `retries`, the runtime treats its value as 0. To retry twice, the user writes:
 
 ```text
 task "compile" {
@@ -60,44 +60,44 @@ task "compile" {
 }
 ```
 
-Giá trị mặc định giúp mô tả ngắn hơn và tạo hành vi nhất quán. Tuy nhiên, default phải được tài liệu hóa rõ ràng. Người dùng cần biết:
+Default values keep descriptions shorter and establish consistent behavior. However, defaults must be clearly documented. Users need to know:
 
-- Giá trị nào được dùng nếu bỏ qua thuộc tính?
-- Giá trị đó đến từ grammar, DSL, môi trường hay ứng dụng?
-- Có thể ghi đè giá trị mặc định không?
-- Giá trị mặc định được xác định tại thời điểm phân tích hay khi chạy?
-- Khi giá trị mặc định không hợp lệ trong ngữ cảnh hiện tại thì hệ thống xử lý ra sao?
+- What value is used if a property is omitted?
+- Does that value come from the grammar, the DSL spec, the environment, or the application?
+- Can the default value be overridden?
+- Is the default determined at parse time or runtime?
+- How does the system behave if the default value is invalid in the current context?
 
-Giá trị mặc định là một phần của ngữ nghĩa DSL, không chỉ là tiện ích của giao diện nhập liệu.
+Default values are part of DSL semantics, not merely an input-UI convenience.
 
-## 3. Quan hệ giữa tùy chọn và giá trị mặc định
+## 3. Relationship Between Optional Elements and Default Values
 
-Hai khái niệm liên quan nhưng không đồng nghĩa.
+The two concepts are related but not synonymous.
 
-- **Optional** trả lời: người dùng có bắt buộc phải viết thành phần này không?
-- **Default** trả lời: nếu người dùng không viết, hệ thống sẽ dùng giá trị nào?
+- **Optional** answers: is the user required to write this element?
+- **Default** answers: if the user omits it, what value does the system use?
 
-Một thuộc tính có thể tùy chọn và có default. Đây là trường hợp phổ biến: người dùng có thể bỏ qua, và hệ thống dùng giá trị mặc định.
+A property can be optional with a default. This is the common case: users may omit it, and the system supplies the default value.
 
-Một thuộc tính có thể tùy chọn nhưng không có default. Khi bỏ qua, giá trị có thể vẫn chưa xác định; hệ thống có thể không thực hiện tính năng liên quan hoặc giữ trạng thái “không được cấu hình”.
+A property can be optional without a default. When omitted, the value remains unspecified; the system may skip the related feature or retain an "unconfigured" state.
 
-Một thuộc tính có thể bắt buộc nhưng vẫn có giá trị được đề xuất trong editor. Gợi ý trong giao diện không biến nó thành tùy chọn; người dùng vẫn phải xác nhận hoặc cung cấp giá trị để chương trình hợp lệ.
+A property can be required yet still have a suggested value in the editor. UI suggestions do not make it optional; the user must still confirm or supply a value for the program to be valid.
 
-| Thành phần | Có thể bỏ qua? | Có default? | Ý nghĩa khi bỏ qua |
+| Element | Can Be Omitted? | Has Default? | Meaning When Omitted |
 |---|---:|---:|---|
-| timeout | Có | Có, 60 giây | Dùng 60 giây |
-| description | Có | Không | Không có mô tả |
-| region | Không | Không | Báo lỗi thiếu giá trị |
-| cache | Có | Có, true | Bật cache |
-| fallback | Có | Không | Không khai báo nhánh dự phòng |
+| timeout | Yes | Yes, 60 seconds | Use 60 seconds |
+| description | Yes | No | No description |
+| region | No | No | Report missing-value error |
+| cache | Yes | Yes, true | Enable cache |
+| fallback | Yes | No | No fallback branch declared |
 
-Các giá trị trong bảng chỉ là ví dụ. Mỗi DSL cần tự định nghĩa chính sách của mình.
+The values in the table are examples only. Each DSL must define its own policy.
 
-## 4. Các hình thức cú pháp tùy chọn
+## 4. Forms of Optional Syntax
 
-### 4.1. Mệnh đề tùy chọn
+### 4.1. Optional Clauses
 
-Một cấu trúc có thể cho phép người dùng thêm một mệnh đề khi cần:
+A construct can let users include a clause when needed:
 
 ```text
 query products {
@@ -106,11 +106,11 @@ query products {
 }
 ```
 
-Trong ví dụ giả định này, where và order_by có thể là các mệnh đề tùy chọn. Nếu không có where, truy vấn có thể lấy toàn bộ sản phẩm; nếu không có order_by, thứ tự kết quả có thể không được đảm bảo.
+In this hypothetical example, `where` and `order_by` can be optional clauses. Without `where`, the query retrieves all products; without `order_by`, result ordering may be unspecified.
 
-### 4.2. Thuộc tính tùy chọn trong block
+### 4.2. Optional Properties in a Block
 
-Một block có thể chứa các thuộc tính bắt buộc và tùy chọn:
+A block can contain both required and optional properties:
 
 ```text
 service "catalog" {
@@ -120,11 +120,11 @@ service "catalog" {
 }
 ```
 
-Giả sử image là bắt buộc, còn replicas và memory có thể được bỏ qua. Nếu bỏ qua, hệ thống dùng giá trị mặc định được quy định cho từng thuộc tính.
+Suppose `image` is required while `replicas` and `memory` can be omitted. If omitted, the system applies the defined default for each property.
 
-### 4.3. Cờ bật/tắt (flag)
+### 4.3. Flags
 
-Một số DSL dùng cờ để biểu thị lựa chọn Boolean:
+Some DSLs use flags to represent boolean choices:
 
 ```text
 build "release" {
@@ -134,40 +134,40 @@ build "release" {
 }
 ```
 
-Ở dạng này, sự xuất hiện của cache có thể mang nghĩa bật cache; không xuất hiện có thể mang nghĩa tắt hoặc dùng default. Cần định nghĩa rõ liệu một flag mặc định là bật hay tắt, và có cú pháp tường minh để ghi đè hay không, chẳng hạn cache = false.
+In this form, the presence of `cache` can mean caching is enabled; its absence can mean disabled or default. Clearly define whether a flag defaults to enabled or disabled, and whether explicit override syntax exists, such as `cache = false`.
 
-### 4.4. Đối số tùy chọn
+### 4.4. Optional Arguments
 
-Một lệnh hoặc hàm trong DSL có thể cho phép bỏ đối số cuối:
+A command or function in a DSL can allow trailing arguments to be omitted:
 
 ```text
 notify("team@example.com")
 notify("team@example.com", "Build completed")
 ```
 
-Đối số thứ hai có thể là nội dung thông báo tùy chọn. Nếu bị bỏ, hệ thống có thể dùng nội dung mặc định. Với DSL có đối số theo vị trí, nên tránh quá nhiều tham số tùy chọn vì người viết khó nhớ vị trí và kiểu của từng giá trị.
+The second argument can be an optional message body. If omitted, the system uses a default message. For DSLs with positional arguments, avoid having too many optional parameters because writers struggle to recall each parameter's position and type.
 
-### 4.5. Danh sách có thể rỗng
+### 4.5. Potentially Empty Lists
 
-Một cấu trúc danh sách có thể cho phép không có phần tử nào:
+A list construct can allow zero elements:
 
 ```text
 permissions = []
 ```
 
-Danh sách rỗng khác với việc không khai báo permissions. Danh sách rỗng có thể mang nghĩa “không cấp quyền nào”; không khai báo có thể mang nghĩa “dùng quyền mặc định”. Sự khác biệt này rất quan trọng trong các DSL cấu hình bảo mật.
+An empty list differs from omitting `permissions`. An empty list may mean "grant no permissions"; omitting it may mean "use default permissions." This distinction is critical in security-configuration DSLs.
 
-## 5. Phân biệt không khai báo, null, giá trị rỗng và giá trị mặc định
+## 5. Distinguishing Absent, Null, Empty, and Default Values
 
-Đây là một trong những điểm quan trọng nhất khi thiết kế cú pháp tùy chọn. Các trường hợp sau có thể mang ý nghĩa khác nhau:
+This is one of the most important points when designing optional syntax. The following cases can carry distinct meanings:
 
-- **Không khai báo (absent):** thuộc tính không xuất hiện trong mô tả.
-- **Null:** người viết chủ động khai báo rằng thuộc tính không có giá trị hoặc không áp dụng.
-- **Giá trị rỗng (empty):** có giá trị nhưng không chứa nội dung, ví dụ chuỗi rỗng hoặc danh sách rỗng.
-- **Giá trị mặc định (default):** giá trị do ngôn ngữ hoặc runtime cung cấp khi một điều kiện cụ thể xảy ra.
-- **Giá trị mặc định của kiểu (zero value):** giá trị nền tảng gán cho kiểu dữ liệu, nếu có. Giá trị này không nhất thiết là default nghiệp vụ của DSL.
+- **Absent (undeclared):** the property does not appear in the specification.
+- **Null:** the author explicitly states the property has no value or does not apply.
+- **Empty:** a value is provided but contains no content, such as an empty string or empty list.
+- **Default:** a value supplied by the language or runtime when a given condition occurs.
+- **Type zero value:** a foundational value assigned to a data type, if any. This is not necessarily the DSL's business default.
 
-Ví dụ với thuộc tính description:
+Consider the `description` property:
 
 ```text
 task "build" {
@@ -189,43 +189,43 @@ task "build" {
 }
 ```
 
-Một DSL có thể quy định ba trường hợp lần lượt có nghĩa:
+A DSL can define these three cases respectively as:
 
-| Trường hợp | Ý nghĩa minh họa |
+| Case | Illustrative Meaning |
 |---|---|
-| Không khai báo description | Dùng mô tả được kế thừa hoặc không có mô tả |
-| description = null | Xóa hoặc vô hiệu hóa mô tả kế thừa |
-| description = "" | Có mô tả tường minh nhưng nội dung là chuỗi rỗng |
+| `description` omitted | Use inherited description or none |
+| `description = null` | Clear or disable inherited description |
+| `description = ""` | Explicit description set to an empty string |
 
-Không có một quy tắc chung bắt buộc mọi DSL phải áp dụng. Điều quan trọng là định nghĩa rõ từng trường hợp và giữ cách xử lý nhất quán.
+There is no single universal rule every DSL must follow. What matters is defining each case clearly and keeping handling consistent.
 
-### Vì sao absent và null cần được phân biệt?
+### Why Must Absent and Null Be Distinguished?
 
-Giả sử cấu hình cha quy định timeout là 60 giây. Cấu hình con không khai báo timeout có thể kế thừa 60 giây. Nếu cấu hình con khai báo timeout là null, ngôn ngữ có thể hiểu là bỏ timeout hoặc yêu cầu hệ thống không kế thừa giá trị cha.
+Suppose a parent configuration sets `timeout` to 60 seconds. A child configuration omitting `timeout` can inherit 60 seconds. If the child sets `timeout` to `null`, the language can interpret this as disabling timeout or instructing the system not to inherit the parent's value.
 
-Nếu hệ thống gộp absent và null thành một trường hợp, người dùng có thể không có cách nào ghi đè hoặc xóa giá trị được kế thừa. Vì vậy, khi cần kế thừa cấu hình, cần xem xét biểu diễn trạng thái “không cung cấp” riêng với “cung cấp null”.
+If a system collapses `absent` and `null` into one case, users may have no way to override or clear an inherited value. Therefore, when configuration inheritance is needed, consider representing "not provided" separately from "explicitly null."
 
-## 6. Các nguồn tạo ra giá trị mặc định
+## 6. Sources of Default Values
 
-Giá trị mặc định có thể được xác định ở nhiều nơi. Cần chỉ rõ nguồn để người dùng biết giá trị đến từ đâu và thay đổi ở đâu.
+Default values can be determined in multiple places. Specify the source clearly so users know where a value comes from and where to change it.
 
-### 6.1. Default được quy định trong đặc tả DSL
+### 6.1. Defaults Defined in the DSL Specification
 
-Đây là giá trị do ngôn ngữ quy định, áp dụng nhất quán cho mọi bộ xử lý tương thích.
+These are language-mandated values applied consistently by every compliant processor.
 
-Ví dụ, nếu thuộc tính retries không được khai báo, DSL quy định giá trị là 0. Một runtime tuân theo đặc tả cần áp dụng đúng giá trị này.
+For instance, if `retries` is omitted, the DSL specification sets its value to 0. Any spec-compliant runtime must apply that exact value.
 
-### 6.2. Default của ứng dụng hoặc runtime
+### 6.2. Application or Runtime Defaults
 
-Ứng dụng có thể cung cấp giá trị mặc định cho những thuộc tính mà DSL không quy định. Ví dụ, một engine có thể dùng timeout 30 giây nếu tệp DSL bỏ qua thuộc tính này.
+An application may supply defaults for properties left unspecified by the DSL. For instance, an engine might use a 30-second timeout if a DSL file omits the property.
 
-Cách làm này linh hoạt theo môi trường, nhưng có thể khiến cùng một tệp DSL hoạt động khác nhau ở các môi trường. Nếu đây là chủ ý, cần tài liệu hóa và có cách quan sát giá trị hiệu lực.
+This approach is flexible per environment, yet it can cause the same DSL file to behave differently across environments. If intentional, document it and provide a way to inspect effective values.
 
-### 6.3. Default được kế thừa
+### 6.3. Inherited Defaults
 
-Một block con có thể nhận giá trị từ block cha hoặc cấu hình cấp cao hơn.
+A child block can inherit values from a parent block or higher-level configuration.
 
-Ví dụ:
+For example:
 
 ```text
 environment "production" {
@@ -237,17 +237,17 @@ environment "production" {
 }
 ```
 
-Nếu task publish không khai báo timeout, nó có thể kế thừa 90 giây từ environment. DSL cần quy định thuộc tính nào được kế thừa, phạm vi kế thừa và cách ghi đè.
+If task `publish` omits `timeout`, it can inherit 90 seconds from `environment`. The DSL must specify which properties are inheritable, inheritance scope, and override rules.
 
-### 6.4. Default theo ngữ cảnh
+### 6.4. Contextual Defaults
 
-Giá trị có thể phụ thuộc vào miền hoặc ngữ cảnh thực thi. Ví dụ, số lần thử lại có thể là 3 cho thao tác đọc dữ liệu và 0 cho thao tác chuyển tiền.
+Values can depend on the domain or execution context. For example, retry count might default to 3 for read operations and 0 for money transfers.
 
-Default theo ngữ cảnh có thể giúp cấu hình ngắn gọn, nhưng làm tăng độ phức tạp khi giải thích hành vi. Công cụ nên cho người dùng xem giá trị hiệu lực cùng nguồn đã tạo ra nó.
+Contextual defaults keep configs concise, though they increase complexity when explaining behavior. Tools should show users the effective value alongside the source that produced it.
 
-### 6.5. Default được tính toán
+### 6.5. Computed Defaults
 
-Một giá trị mặc định có thể được tính từ các thuộc tính khác:
+A default value can be computed from other properties:
 
 ```text
 task "test" {
@@ -257,13 +257,13 @@ task "test" {
 }
 ```
 
-Trong ví dụ giả định, total_memory có thể được tính từ workers và memory_per_worker. DSL cần quy định công thức, thời điểm tính và hành vi nếu một đầu vào bị thiếu.
+In this hypothetical example, `total_memory` can be derived from `workers` and `memory_per_worker`. The DSL must define the formula, evaluation timing, and behavior if an input is missing.
 
-### 6.6. Default từ môi trường
+### 6.6. Environment Defaults
 
-Một số giá trị có thể lấy từ biến môi trường, cấu hình triển khai hoặc hệ thống. Cách này thường dùng cho endpoint, vùng triển khai hoặc thông tin không nên ghi cứng trong tệp.
+Some values come from environment variables, deployment configs, or system settings. This is common for endpoints, deployment regions, or values that should not be hardcoded in files.
 
-Ví dụ, DSL có thể cho phép:
+For example, a DSL might allow:
 
 ```text
 service "catalog" {
@@ -271,23 +271,23 @@ service "catalog" {
 }
 ```
 
-Giá trị phụ thuộc môi trường cần được xác thực khi nạp hoặc khi chạy. Không nên giả định biến môi trường luôn tồn tại hoặc luôn có kiểu đúng.
+Environment-dependent values must be validated on load or at runtime. Never assume an environment variable always exists or always holds the right type.
 
-## 7. Thứ tự ưu tiên khi có nhiều nguồn giá trị
+## 7. Precedence Across Multiple Value Sources
 
-Khi một thuộc tính có thể nhận giá trị từ nhiều nguồn, DSL cần quy định **precedence** – thứ tự ưu tiên. Nếu không, người dùng khó biết giá trị nào cuối cùng được sử dụng.
+When a property can receive values from multiple sources, the DSL must define **precedence**—priority order. Otherwise, users cannot tell which value takes effect.
 
-Một chính sách minh họa có thể là:
+An illustrative policy:
 
-1. Giá trị được khai báo trực tiếp tại thuộc tính.
-2. Giá trị từ block gần nhất bao quanh thuộc tính.
-3. Giá trị từ cấu hình kế thừa hoặc profile.
-4. Giá trị mặc định do DSL quy định.
-5. Giá trị dự phòng của runtime.
+1. Value declared directly on the property.
+2. Value from the nearest enclosing block.
+3. Value from inherited configuration or profile.
+4. Default defined by the DSL specification.
+5. Runtime fallback value.
 
-Thứ tự này chỉ là ví dụ. Một DSL có thể dùng quy tắc khác, chẳng hạn giá trị command line ưu tiên hơn tệp cấu hình, hoặc giá trị policy cấp tổ chức không thể bị ghi đè bởi cấu hình cục bộ.
+This order is only an example. A DSL might use different rules, such as CLI flags overriding config files, or organization-level policies locked against local overrides.
 
-Ví dụ:
+For example:
 
 ```text
 defaults {
@@ -308,79 +308,78 @@ environment "production" {
 }
 ```
 
-Nếu quy tắc là ưu tiên khai báo gần nhất, task publish dùng 120 giây; task cleanup kế thừa 90 giây từ environment. Nếu environment không khai báo timeout, hai task có thể kế thừa 60 giây từ defaults.
+Under a nearest-declaration-wins rule, task `publish` uses 120 seconds; task `cleanup` inherits 90 seconds from `environment`. If `environment` omitted `timeout`, both tasks could inherit 60 seconds from `defaults`.
 
-### Bảng truy vết giá trị hiệu lực
+### Effective Value Trace Table
 
-Công cụ tốt nên giúp người dùng biết giá trị cuối cùng và nguồn của nó:
+Good tooling should help users see the final value and its source:
 
-| Thuộc tính | Giá trị hiệu lực | Nguồn |
+| Property | Effective Value | Source |
 |---|---:|---|
-| publish.timeout | 120 | Khai báo trực tiếp |
-| cleanup.timeout | 90 | Block environment |
-| audit.timeout | 60 | Block defaults |
+| publish.timeout | 120 | Direct declaration |
+| cleanup.timeout | 90 | `environment` block |
+| audit.timeout | 60 | `defaults` block |
 | report.timeout | 30 | Runtime fallback |
 
-Bảng chỉ là minh họa. Việc truy vết nguồn giúp giải thích cấu hình và tìm nguyên nhân khi một giá trị không như mong đợi.
+This table is illustrative. Tracing sources explains configurations and helps diagnose why a value differs from expectations.
 
-## 8. Thời điểm áp dụng default
+## 8. When Defaults Are Applied
 
-Default có thể được xác định ở các giai đoạn khác nhau.
+Defaults can be resolved at different stages.
 
-### 8.1. Khi phân tích cú pháp hoặc tạo mô hình
+### 8.1. At Parse Time or Model Construction
 
-Parser hoặc bước xây dựng AST có thể điền default ngay khi tạo node. Cách này tạo mô hình đầy đủ sớm, nhưng có thể làm mất thông tin liệu người dùng có khai báo tường minh hay không.
+The parser or AST builder can populate defaults immediately upon node creation. This yields a complete model early, yet can lose whether the user declared the value explicitly.
 
-Nếu cần phân biệt giá trị tường minh với giá trị được suy ra, mô hình nên lưu cả giá trị và nguồn của giá trị.
+If distinguishing explicit values from inferred values matters, the model should store both the value and its origin.
 
-### 8.2. Khi kiểm tra ngữ nghĩa hoặc chuẩn hóa
+### 8.2. During Semantic Checking or Normalization
 
-Semantic analyzer có thể xác định default sau khi biết kiểu và ngữ cảnh. Ví dụ, thuộc tính timeout của một loại task có thể có default khác loại task khác.
+The semantic analyzer can resolve defaults after types and context are known. For example, `timeout` for one task kind might default differently than for another task kind.
 
-Giai đoạn này phù hợp khi default phụ thuộc domain model, loại node hoặc cấu hình cha.
+This stage fits well when defaults depend on the domain model, node kind, or parent configuration.
 
-### 8.3. Khi thực thi
+### 8.3. At Runtime
 
-Runtime có thể áp dụng default tại thời điểm chạy nếu giá trị phụ thuộc môi trường hoặc dữ liệu hiện thời.
+The runtime can apply defaults during execution if values depend on the environment or live data.
 
-Ví dụ, endpoint có thể được lấy từ môi trường triển khai. Cách này linh hoạt, nhưng kết quả có thể khác nhau giữa các lần chạy. Cần ghi nhận giá trị thực tế đã dùng nếu yêu cầu khả năng tái lập.
+For example, an endpoint might be read from the deployment environment. This is flexible, though outcomes can vary across runs. Record the actual resolved values used if reproducibility is required.
 
-### Eager và lazy default
+### Eager vs. Lazy Defaults
 
-- **Eager default:** được tính hoặc gán ngay khi tạo mô hình.
-- **Lazy default:** chỉ được tính khi thuộc tính thực sự được truy cập hoặc cần sử dụng.
+- **Eager default:** computed or assigned as soon as the model is constructed.
+- **Lazy default:** computed only when the property is actually accessed or needed.
 
-Lazy default hữu ích khi phép tính tốn tài nguyên hoặc phụ thuộc dữ liệu chưa có ở thời điểm phân tích. Tuy nhiên, lỗi có thể xuất hiện muộn hơn. Đặc tả DSL cần nêu rõ thời điểm đánh giá để người dùng dự đoán được hành vi.
+Lazy defaults are useful when computation is expensive or depends on data unavailable at parse time. However, errors surface later. The DSL specification must clarify evaluation timing so users can predict behavior.
 
+## 9. Data Types of Optional Properties
 
-## 9. Kiểu dữ liệu của thuộc tính tùy chọn
+An optional property still needs a well-defined data type. Types tell the parser, validator, and runtime which values are accepted.
 
-Một thuộc tính tùy chọn vẫn cần có kiểu dữ liệu xác định. Kiểu dữ liệu giúp parser, validator và runtime hiểu giá trị nào được chấp nhận.
+For example:
 
-Ví dụ:
-
-| Thuộc tính | Kiểu | Default minh họa | Ràng buộc |
+| Property | Type | Illustrative Default | Constraints |
 |---|---|---|---|
-| timeout | Duration | 60 giây | Lớn hơn 0 |
-| retries | Integer | 0 | Từ 0 đến 5 |
-| cache | Boolean | true | true hoặc false |
-| description | String? | Không có | Có thể vắng mặt |
-| tags | List<String> | Danh sách rỗng | Mỗi tag không rỗng |
+| timeout | Duration | 60 seconds | Greater than 0 |
+| retries | Integer | 0 | From 0 to 5 |
+| cache | Boolean | true | true or false |
+| description | String? | None | May be omitted |
+| tags | List<String> | Empty list | Each tag non-empty |
 
-Dấu hỏi trong kiểu String? thường biểu thị kiểu có thể chứa null trong một số hệ thống kiểu. Nó không tự động có nghĩa thuộc tính có thể vắng mặt trong cú pháp. DSL phải phân biệt:
+The question mark in `String?` typically denotes a nullable type in some type systems. It does not automatically mean the property can be omitted in syntax. A DSL must distinguish:
 
-- Thuộc tính có thể không được khai báo.
-- Thuộc tính có thể được khai báo với giá trị null.
-- Thuộc tính có kiểu nullable.
-- Thuộc tính có default.
+- Whether the property may be omitted.
+- Whether the property may be assigned `null`.
+- Whether the property has a nullable type.
+- Whether the property has a default.
 
-Đây là bốn quyết định có liên quan nhưng khác nhau.
+These are four related yet distinct decisions.
 
-### Giá trị default phải phù hợp với kiểu
+### Default Values Must Match the Type
 
-Nếu retries có kiểu Integer, default phải là một số nguyên hợp lệ. Nếu timeout có kiểu Duration, giá trị mặc định cần có đơn vị rõ ràng. Tránh dùng số trần nếu người dùng có thể hiểu nhầm đó là mili giây, giây hay phút.
+If `retries` has type Integer, the default must be a valid integer. If `timeout` has type Duration, the default must include an explicit unit. Avoid bare numbers if users might confuse milliseconds, seconds, and minutes.
 
-Ví dụ:
+For example:
 
 ```text
 timeout = 30s
@@ -389,49 +388,49 @@ cache = true
 description = "Build the release artifact"
 ```
 
-Nếu DSL cho phép biểu thức tính toán, kiểu của biểu thức cũng cần tương thích với kiểu thuộc tính.
+If the DSL allows computed expressions, the expression's type must also be compatible with the property's type.
 
-## 10. Xác thực default và ràng buộc giá trị
+## 10. Validating Defaults and Value Constraints
 
-Default không nên được xem là hợp lệ chỉ vì nó được hệ thống tự sinh ra. Nó cần tuân thủ cùng những ràng buộc áp dụng cho giá trị người dùng cung cấp.
+A default must never be assumed valid merely because the system supplies it. It must satisfy the same constraints applied to user-supplied values.
 
-Ví dụ, nếu retries phải nằm trong khoảng 0 đến 5, default 10 vẫn là lỗi thiết kế DSL hoặc lỗi cấu hình runtime.
+For example, if `retries` must fall between 0 and 5, a default of 10 is still a DSL design bug or runtime configuration error.
 
-Các dạng validation thường gặp:
+Common validation checks include:
 
-- **Type validation:** giá trị có đúng kiểu không?
-- **Range validation:** số có nằm trong khoảng cho phép không?
-- **Format validation:** chuỗi có đúng định dạng không?
-- **Domain validation:** giá trị có hợp lệ theo nghiệp vụ không?
-- **Cross-field validation:** các thuộc tính có tương thích với nhau không?
-- **Context validation:** giá trị có hợp lệ trong môi trường hoặc block hiện tại không?
+- **Type validation:** does the value have the right type?
+- **Range validation:** does a number fall within permitted bounds?
+- **Format validation:** does a string match the required format?
+- **Domain validation:** is the value valid under business rules?
+- **Cross-field validation:** are properties mutually compatible?
+- **Context validation:** is the value valid in the current environment or block?
 
-Ví dụ, nếu cache được bật thì cache_directory có thể cần được cung cấp hoặc có default hợp lệ. Nếu retry được bật cho thao tác thanh toán, action có thể cần idempotency key. Những ràng buộc liên thuộc tính như vậy cần được kiểm tra sau khi giá trị hiệu lực đã được xác định.
+For instance, if `cache` is enabled, `cache_directory` may need to be provided or have a valid default. If `retry` is enabled for a payment action, the action may require an idempotency key. Cross-field constraints like these must be validated after effective values are resolved.
 
-### Hai thuộc tính loại trừ lẫn nhau
+### Mutually Exclusive Properties
 
-Một DSL có thể cho phép một trong hai lựa chọn:
+A DSL can allow one of two options:
 
 ```text
 connection {
     url = "https://service.example"
-    # Hoặc khai báo host và port theo dạng riêng
+    # Or declare host and port separately
 }
 ```
 
-Nếu người dùng khai báo đồng thời hai dạng kết nối mà grammar hoặc semantics không cho phép, validator cần báo lỗi rõ ràng. Tùy chọn không có nghĩa là mọi tổ hợp của các tùy chọn đều hợp lệ.
+If a user declares both connection forms when the grammar or semantics forbid it, the validator must report a clear error. Optionality does not mean every combination of optional properties is valid.
 
-### Default và bảo mật
+### Defaults and Security
 
-Một số thuộc tính có ảnh hưởng đến quyền truy cập hoặc mức độ bảo vệ. Default của chúng cần được chọn cẩn thận.
+Some properties affect access control or protection levels. Their defaults must be chosen carefully.
 
-Ví dụ, với DSL mô tả quyền, default rỗng có thể an toàn hơn việc tự cấp quyền rộng. Với DSL triển khai dịch vụ, default công khai một cổng mạng có thể gây rủi ro. Giá trị mặc định nên phản ánh nguyên tắc an toàn và kỳ vọng nghiệp vụ, đồng thời được giải thích trong tài liệu.
+For example, in a permissions DSL, an empty default is safer than implicitly granting broad access. In a service deployment DSL, exposing a network port publicly by default can create risk. Defaults should reflect safe-by-default principles and business expectations, and be explained in documentation.
 
-## 11. Cách biểu diễn tùy chọn trong grammar
+## 11. Expressing Optionality in Grammar
 
-Grammar cần mô tả rõ phần nào bắt buộc và phần nào có thể vắng mặt. Trong EBNF, dấu ngoặc vuông thường được dùng để biểu thị thành phần tùy chọn; dấu ngoặc nhọn thường biểu thị lặp không giới hạn hoặc lặp nhiều lần theo quy ước của EBNF.
+The grammar must clearly state which parts are required and which may be omitted. In EBNF, square brackets commonly indicate optional elements; curly braces commonly denote zero or more repetitions under EBNF conventions.
 
-Ví dụ, một khai báo task giả định:
+Example hypothetical task declaration:
 
 ```ebnf
 task        = "task", string, "{", command, [timeout], [retry], "}" ;
@@ -441,20 +440,20 @@ retry       = "retry", "=", integer ;
 duration    = integer, ("ms" | "s" | "m") ;
 ```
 
-Trong grammar trên:
+In this grammar:
 
-- task, tên task và command là bắt buộc.
-- timeout là tùy chọn.
-- retry là tùy chọn.
-- Grammar cho phép một timeout và một retry trong mỗi task.
+- `task`, the task name, and `command` are required.
+- `timeout` is optional.
+- `retry` is optional.
+- The grammar allows one `timeout` and one `retry` per task.
 
-Grammar không nhất thiết quy định đầy đủ giá trị default. Default thường thuộc semantic rules hoặc đặc tả thuộc tính. Ví dụ, nếu timeout bị bỏ qua, semantic analysis có thể điền 60 giây.
+The grammar does not necessarily specify full default values. Defaults usually belong in semantic rules or property specifications. For instance, if `timeout` is omitted, semantic analysis can fill in 60 seconds.
 
-### Tùy chọn và thứ tự thành phần
+### Optionality and Element Ordering
 
-Nếu grammar cho phép nhiều thuộc tính tùy chọn, cần quy định chúng có thể xuất hiện theo thứ tự bất kỳ hay phải theo thứ tự cố định.
+If the grammar permits multiple optional properties, specify whether they may appear in any order or must follow a fixed order.
 
-Ví dụ, hai khai báo sau có thể được xem là tương đương nếu DSL cho phép thuộc tính theo thứ tự bất kỳ:
+For example, the following two declarations are equivalent if the DSL allows arbitrary property ordering:
 
 ```text
 task "build" {
@@ -472,35 +471,35 @@ task "build" {
 }
 ```
 
-Nếu grammar yêu cầu thứ tự cố định, ví dụ thứ hai có thể không hợp lệ. Cần cân nhắc tính dễ đọc, khả năng mở rộng và sự nhất quán khi chọn quy tắc.
+If the grammar mandates fixed ordering, the second example would be invalid. Consider readability, extensibility, and consistency when choosing ordering rules.
 
-### Tùy chọn lặp và phần tử trùng
+### Repeated Optional Properties and Duplicates
 
-Một thuộc tính có thể xuất hiện nhiều lần nếu grammar cho phép. Tuy nhiên, DSL cần xác định hành vi khi trùng khóa:
+A property may appear multiple times if permitted by the grammar. However, the DSL must define duplicate-key behavior:
 
-- Báo lỗi nếu khai báo lặp.
-- Lấy giá trị xuất hiện cuối cùng.
-- Gộp các giá trị thành danh sách.
-- Áp dụng quy tắc hợp nhất được định nghĩa riêng.
+- Report an error on duplicate declaration.
+- Take the last occurrence.
+- Merge values into a list.
+- Apply a dedicated merge rule.
 
-Không nên để hành vi phụ thuộc ngẫu nhiên vào thứ tự xử lý nội bộ.
+Never let behavior depend accidentally on internal processing order.
 
-## 12. Ví dụ tổng hợp: DSL cấu hình tác vụ
+## 12. End-to-End Example: Build Task Configuration DSL
 
-Giả sử ta thiết kế DSL để mô tả tác vụ build. Một số thuộc tính bắt buộc, một số có default và một số không có default.
+Suppose we design a DSL to describe build tasks. Some properties are required, some have defaults, and some have no default.
 
-### Đặc tả thuộc tính
+### Property Specification
 
-| Thuộc tính | Bắt buộc? | Default | Ý nghĩa |
+| Property | Required? | Default | Meaning |
 |---|---:|---|---|
-| command | Có | Không | Lệnh thực thi |
-| timeout | Không | 60s | Thời gian tối đa |
-| retries | Không | 0 | Số lần thử lại |
-| cache | Không | true | Có dùng cache hay không |
-| description | Không | Không có | Mô tả hiển thị |
-| tags | Không | [] | Nhãn để phân loại |
+| command | Yes | None | Execution command |
+| timeout | No | 60s | Maximum duration |
+| retries | No | 0 | Retry count |
+| cache | No | true | Whether caching is enabled |
+| description | No | None | Display description |
+| tags | No | [] | Classification tags |
 
-### Mô tả ngắn
+### Concise Description
 
 ```text
 task "build" {
@@ -508,16 +507,16 @@ task "build" {
 }
 ```
 
-Giá trị hiệu lực:
+Effective values:
 
-- command = gradle build (do người dùng khai báo).
-- timeout = 60s (default của DSL).
-- retries = 0 (default của DSL).
-- cache = true (default của DSL).
-- description = absent (không có giá trị).
-- tags = [] (default là danh sách rỗng).
+- `command` = `gradle build` (user-declared).
+- `timeout` = `60s` (DSL default).
+- `retries` = `0` (DSL default).
+- `cache` = `true` (DSL default).
+- `description` = absent (no value).
+- `tags` = `[]` (defaults to empty list).
 
-### Mô tả ghi đè một số default
+### Description Overriding Defaults
 
 ```text
 task "release" {
@@ -530,11 +529,11 @@ task "release" {
 }
 ```
 
-Trong trường hợp này, các giá trị do người dùng cung cấp ghi đè default tương ứng. Các thuộc tính không được khai báo vẫn dùng default hoặc trạng thái vắng mặt theo đặc tả.
+In this case, user-supplied values override the corresponding defaults. Any omitted properties still use defaults or absent status per specification.
 
-### Mô hình hóa giá trị hiệu lực
+### Modeling Effective Values
 
-Một biểu diễn nội bộ có thể lưu cả giá trị và nguồn:
+An internal representation can retain both values and origins:
 
 ```json
 {
@@ -566,156 +565,155 @@ Một biểu diễn nội bộ có thể lưu cả giá trị và nguồn:
 }
 ```
 
-JSON trên chỉ minh họa mô hình kết quả sau khi áp dụng default. Trong một triển khai thực tế, cấu trúc lưu nguồn giá trị có thể khác, nhưng việc giữ lại nguồn giúp giải thích tại sao một giá trị được sử dụng.
+The JSON above only illustrates the resolved model after applying defaults. In a real implementation, the structure tracking value origins may differ, yet retaining origins explains why each value is active.
 
+## 13. Options Across Multiple Configuration Layers
 
-## 13. Tùy chọn trong nhiều lớp cấu hình
+A system may receive values from multiple layers: DSL defaults, organization configs, environment configs, parent blocks, child blocks, and direct declarations. In that setting, a default is not merely a number or string—it participates in a configuration-merging rule.
 
-Một hệ thống có thể nhận giá trị từ nhiều lớp: mặc định của DSL, cấu hình tổ chức, cấu hình môi trường, block cha, block con và khai báo trực tiếp. Khi đó, default không chỉ là một con số hoặc chuỗi; nó tham gia vào một quy tắc hợp nhất cấu hình.
+For example, a build system might have:
 
-Ví dụ, một hệ thống build có thể có:
+- General default: 60-second timeout.
+- CI profile: 120-second timeout.
+- Project config: 180-second timeout.
+- Specific task: 30-second timeout.
 
-- Default chung: timeout 60 giây.
-- Profile CI: timeout 120 giây.
-- Cấu hình project: timeout 180 giây.
-- Task cụ thể: timeout 30 giây.
+If precedence favors the most specific config, the task uses 30 seconds. Yet some properties may obey different policies: an organization-level setting might be locked against project overrides.
 
-Nếu quy tắc ưu tiên là cấu hình càng cụ thể càng cao, task cụ thể sẽ dùng 30 giây. Nhưng một số thuộc tính có thể có chính sách khác: giá trị cấp tổ chức có thể bị khóa và không cho project ghi đè.
+Therefore, define:
 
-Vì vậy, cần định nghĩa:
+1. Supported configuration sources.
+2. Precedence order among sources.
+3. Which properties are inheritable.
+4. Which properties may be overridden.
+5. How `null` or empty lists from a source are handled.
+6. How effective values and their sources are displayed.
 
-1. Các nguồn cấu hình được hỗ trợ.
-2. Thứ tự ưu tiên giữa các nguồn.
-3. Thuộc tính nào được phép kế thừa.
-4. Thuộc tính nào được phép ghi đè.
-5. Cách xử lý khi một nguồn cung cấp null hoặc danh sách rỗng.
-6. Cách hiển thị giá trị hiệu lực và nguồn của nó.
+### Merging Lists and Maps
 
-### Hợp nhất danh sách và map
+Not every data type should use the same merge strategy.
 
-Không phải mọi kiểu dữ liệu đều nên dùng cùng một quy tắc hợp nhất.
+- For numbers or strings, a higher-priority value can completely replace the old value.
+- For lists, the system may replace the list, append items, or remove inherited items.
+- For maps, the system may merge key-by-key or replace the entire map.
+- For booleans, distinguish explicit `false` from omitted.
 
-- Với số hoặc chuỗi, giá trị từ nguồn ưu tiên cao có thể thay thế hoàn toàn giá trị cũ.
-- Với danh sách, hệ thống có thể thay thế toàn bộ, nối thêm phần tử hoặc loại bỏ phần tử được kế thừa.
-- Với map, hệ thống có thể gộp theo từng khóa hoặc thay thế toàn bộ map.
-- Với Boolean, cần phân biệt false tường minh với không khai báo.
+For example, a parent config sets `tags` to `[ci, linux]`, and a child config sets `tags` to `[release]`. Under replacement, the result is `[release]`. Under appending, the result is `[ci, linux, release]`. The DSL must publish this behavior instead of leaving users guessing.
 
-Ví dụ, cấu hình cha có tags là [ci, linux], cấu hình con khai báo tags là [release]. Nếu quy tắc là thay thế, kết quả là [release]. Nếu quy tắc là nối thêm, kết quả là [ci, linux, release]. DSL cần công bố cách xử lý này thay vì để người dùng suy đoán.
+## 14. Changing Defaults and Compatibility
 
-## 14. Thay đổi default và khả năng tương thích
+Default values are part of language behavior. Changing a default alters outcomes for DSL files that omit that property, even when source text does not change.
 
-Giá trị mặc định là một phần của hành vi ngôn ngữ. Thay đổi default có thể làm thay đổi kết quả của những tệp DSL không khai báo thuộc tính đó, dù văn bản nguồn không đổi.
+For example, version 1 sets the default for `cache` to `true`. Version 2 changes it to `false`. A task omitting `cache` behaves differently after upgrading the runtime.
 
-Ví dụ, phiên bản đầu quy định cache mặc định là true. Phiên bản sau đổi thành false. Một task không khai báo cache sẽ có hành vi khác sau khi nâng cấp runtime.
+Management principles:
 
-Một số nguyên tắc quản lý:
+- Record defaults per DSL version or runtime version.
+- Treat changing a default as an announced behavior change.
+- Provide migration notes when new defaults alter outcomes.
+- Let users declare values explicitly when preserving legacy behavior.
+- When re-running an older workflow or build, persist the definition version and default policy applied.
 
-- Ghi nhận default theo phiên bản DSL hoặc phiên bản runtime.
-- Xem việc thay đổi default là thay đổi hành vi cần được thông báo.
-- Có ghi chú migration khi default mới làm thay đổi kết quả.
-- Cho phép người dùng khai báo tường minh giá trị nếu cần giữ hành vi cũ.
-- Khi chạy lại một workflow hoặc build cũ, lưu lại phiên bản định nghĩa và chính sách default đã áp dụng.
+### Static Defaults and Reproducibility
 
-### Default tĩnh và khả năng tái lập
+If defaults depend on the environment, the same file can produce different results between developer machines and production. For reproducibility, the system can store the *resolved configuration* or snapshot effective values at runtime.
 
-Nếu default phụ thuộc môi trường, cùng một tệp có thể tạo kết quả khác nhau giữa máy phát triển và môi trường production. Để tái lập, hệ thống có thể lưu cấu hình đã chuẩn hóa (*resolved configuration*) hoặc snapshot các giá trị hiệu lực tại thời điểm chạy.
+For auditable workflows, record:
 
-Với các tác vụ cần kiểm toán, nên ghi nhận:
+- DSL version.
+- Runtime version.
+- Explicit values.
+- Inherited or environment-sourced values.
+- Applied defaults.
+- Execution timestamp and context.
 
-- Phiên bản DSL.
-- Phiên bản runtime.
-- Các giá trị tường minh.
-- Các giá trị được kế thừa hoặc lấy từ môi trường.
-- Default đã được áp dụng.
-- Thời điểm và ngữ cảnh thực thi.
+This explains why the same DSL source can yield different results.
 
-Điều này giúp giải thích vì sao cùng một nguồn DSL có thể tạo ra kết quả khác nhau.
+## 15. Documenting Optional Elements and Defaults
 
-## 15. Tài liệu hóa tùy chọn và default
+Every optional property needs documentation sufficient for users to understand its behavior. At minimum, document:
 
-Mỗi thuộc tính tùy chọn nên có tài liệu đủ để người dùng hiểu hành vi. Tối thiểu, mô tả thuộc tính cần nêu:
-
-| Nội dung | Điều cần giải thích |
+| Item | What to Explain |
 |---|---|
-| Tên | Tên thuộc tính và từ khóa tương ứng |
-| Kiểu | Kiểu dữ liệu và đơn vị |
-| Bắt buộc | Có thể bỏ qua hay phải khai báo |
-| Default | Giá trị dùng khi không khai báo |
-| Nguồn default | DSL, runtime, môi trường hay cấu hình kế thừa |
-| Ràng buộc | Khoảng giá trị, định dạng và điều kiện liên thuộc tính |
-| Precedence | Nguồn nào ghi đè nguồn nào |
-| Null và empty | Ý nghĩa của null, chuỗi rỗng và danh sách rỗng |
-| Ví dụ | Cách dùng mặc định và cách ghi đè |
+| Name | Property name and corresponding keyword |
+| Type | Data type and units |
+| Required | Whether it may be omitted or must be declared |
+| Default | Value used when omitted |
+| Default source | DSL, runtime, environment, or inherited config |
+| Constraints | Value range, format, and cross-field conditions |
+| Precedence | Which source overrides which |
+| Null and empty | Meaning of `null`, empty strings, and empty lists |
+| Examples | Usage with default and with explicit override |
 
-Một tài liệu tốt nên có ví dụ cho cả trường hợp bỏ qua thuộc tính và trường hợp ghi giá trị tường minh. Nếu default thay đổi theo ngữ cảnh, tài liệu cần nêu rõ ngữ cảnh nào làm thay đổi nó.
+Good documentation includes examples for both omitting the property and supplying an explicit value. If the default varies by context, clearly state which contexts alter it.
 
-## 16. Kiểm thử hành vi của tùy chọn và default
+## 16. Testing Optional Elements and Defaults
 
-Kiểm thử cần xác nhận cả cách parser nhận cú pháp và cách runtime giải quyết giá trị.
+Tests should verify both how the parser accepts syntax and how the runtime resolves values.
 
-Các nhóm trường hợp hữu ích:
+Useful test categories:
 
-1. **Bỏ qua thuộc tính:** xác nhận default được áp dụng đúng.
-2. **Ghi giá trị tường minh:** xác nhận giá trị người dùng ghi đè default.
-3. **Ghi giá trị bằng không hoặc false:** bảo đảm giá trị hợp lệ không bị xem nhầm là vắng mặt.
-4. **Khai báo null:** xác nhận semantics của null đúng đặc tả.
-5. **Chuỗi rỗng và danh sách rỗng:** xác nhận khác biệt với absent.
-6. **Giá trị sai kiểu:** parser hoặc validator báo lỗi đúng giai đoạn.
-7. **Giá trị ngoài phạm vi:** phát hiện vi phạm ràng buộc.
-8. **Giá trị kế thừa:** kiểm tra thứ tự ưu tiên giữa block cha và con.
-9. **Nhiều nguồn cấu hình:** kiểm tra precedence và quy tắc hợp nhất.
-10. **Thay đổi phiên bản:** xác nhận hành vi khi default thay đổi.
+1. **Omitted property:** verify the expected default is applied.
+2. **Explicit value:** verify user value overrides the default.
+3. **Zero or false value:** ensure valid `0` or `false` is not mistaken for absent.
+4. **Null declaration:** verify null semantics match the specification.
+5. **Empty strings and empty lists:** verify they behave distinctly from absent.
+6. **Wrong type:** verify parser or validator reports an error at the right stage.
+7. **Out-of-range value:** catch constraint violations.
+8. **Inherited values:** verify precedence between parent and child blocks.
+9. **Multiple config sources:** verify precedence and merge rules.
+10. **Version changes:** verify behavior when defaults change.
 
-Đối với default được tính toán hoặc lấy từ môi trường, cần kiểm thử khi đầu vào tồn tại, thiếu, sai kiểu hoặc thay đổi. Đối với default lazy, cần kiểm tra thời điểm lỗi xuất hiện và đảm bảo kết quả không thay đổi ngoài dự kiến.
+For computed or environment-derived defaults, test when inputs exist, are missing, have wrong types, or change. For lazy defaults, verify when errors surface and ensure results remain predictable.
 
-## 17. Những lỗi thiết kế thường gặp
+## 17. Common Design Mistakes
 
-**Không phân biệt absent và null.** Khi hai trường hợp bị gộp, người dùng có thể không xóa được giá trị kế thừa hoặc không thể yêu cầu dùng default một cách tường minh.
+**Failing to distinguish absent and null.** When collapsed together, users cannot clear inherited values or explicitly request defaults.
 
-**Dùng giá trị zero làm dấu hiệu vắng mặt.** Số 0, Boolean false, chuỗi rỗng và danh sách rỗng đều có thể là giá trị hợp lệ. Không nên dùng chúng để biểu thị “chưa cung cấp” nếu ngôn ngữ không quy định rõ.
+**Using zero values to signal absence.** `0`, `false`, empty strings, and empty lists are all valid values. Never use them to mean "not provided" unless the language explicitly specifies so.
 
-**Có default nhưng không tài liệu hóa.** Người dùng phải đoán hành vi khi bỏ qua thuộc tính, dẫn đến cấu hình khó hiểu và kết quả bất ngờ.
+**Having undocumented defaults.** Users must guess what happens when omitting properties, leading to confusing configs and surprising outcomes.
 
-**Default không qua validation.** Một giá trị do runtime tự gán vẫn có thể vi phạm kiểu hoặc ràng buộc miền. Default cần được kiểm tra như giá trị bình thường.
+**Skipping validation for defaults.** System-assigned values can still violate types or domain constraints. Defaults must pass the same checks as normal values.
 
-**Thứ tự ưu tiên không rõ.** Nếu nhiều nguồn có thể cung cấp một thuộc tính, phải có quy tắc precedence nhất quán và công cụ hiển thị nguồn của giá trị.
+**Unclear precedence order.** When multiple sources can supply a property, maintain a consistent precedence policy and tooling that displays the value source.
 
-**Thay đổi default mà không quản lý phiên bản.** Một thay đổi nhỏ trong đặc tả có thể làm thay đổi hành vi của hàng loạt tệp DSL cũ. Cần đánh giá và thông báo ảnh hưởng.
+**Changing defaults without versioning.** A small change in the spec can alter the behavior of numerous legacy DSL files. Assess and announce impact.
 
-**Có quá nhiều tùy chọn.** Một cấu trúc với hàng chục thuộc tính tùy chọn có thể khó hiểu và khó kiểm tra. Chỉ nên đưa vào DSL những lựa chọn có ý nghĩa trong miền; nhóm các thuộc tính liên quan khi cần.
+**Too many optional settings.** A construct with dozens of optional properties is hard to understand and verify. Include only domain-meaningful options; group related properties where needed.
 
-**Tạo default phụ thuộc ngầm vào môi trường.** Nếu người dùng không biết một biến môi trường hoặc cấu hình bên ngoài ảnh hưởng đến kết quả, việc tái lập và gỡ lỗi sẽ khó khăn. Cần ghi rõ nguồn và giá trị hiệu lực.
+**Hidden environment dependencies in defaults.** If users do not know an environment variable or external config affects outcomes, reproduction and debugging become painful. Document sources and show effective values.
 
-## 18. Quy trình phân tích tùy chọn và default trong một DSL
+## 18. Process for Analyzing Options and Defaults in a DSL
 
-Khi đọc hoặc thiết kế một DSL, có thể thực hiện theo trình tự sau:
+When reading or designing a DSL, follow this sequence:
 
-1. Liệt kê các thành phần bắt buộc và tùy chọn trong từng cấu trúc.
-2. Xác định kiểu dữ liệu và ràng buộc cho mỗi thuộc tính.
-3. Ghi rõ giá trị default hoặc trạng thái khi không khai báo.
-4. Phân biệt absent, null, empty, false và zero.
-5. Xác định nguồn default: đặc tả, runtime, block cha, profile hay môi trường.
-6. Quy định thứ tự ưu tiên và cách hợp nhất giữa các nguồn.
-7. Xác định thời điểm áp dụng default: parsing, semantic analysis hay runtime.
-8. Kiểm tra default có thỏa kiểu và ràng buộc miền không.
-9. Tài liệu hóa giá trị hiệu lực và nguồn tạo ra nó.
-10. Kiểm thử trường hợp bỏ qua, ghi đè, null, giá trị rỗng và thay đổi phiên bản.
+1. List required and optional elements for each construct.
+2. Specify data types and constraints for every property.
+3. Document the default value or behavior when omitted.
+4. Distinguish absent, `null`, empty, `false`, and zero.
+5. Identify default sources: spec, runtime, parent block, profile, or environment.
+6. Define precedence order and merge behavior across sources.
+7. Decide when defaults apply: parsing, semantic analysis, or runtime.
+8. Verify defaults satisfy types and domain constraints.
+9. Document effective values and their origins.
+10. Test omission, override, `null`, empty values, and version upgrades.
 
-Trình tự này giúp người thiết kế kiểm soát cả cú pháp lẫn hành vi. Một thuộc tính tùy chọn chỉ thực sự dễ dùng khi người dùng biết rõ điều gì xảy ra trong mọi trường hợp họ có thể viết hoặc bỏ qua.
+This sequence keeps both syntax and behavior under control. An optional property is genuinely usable only when users know clearly what happens across every case they can write or omit.
 
-## 19. Câu hỏi tự kiểm tra
+## 19. Self-Check Questions
 
-1. Thành phần tùy chọn trong grammar là gì?
-2. Giá trị mặc định có vai trò gì khi người dùng bỏ qua một thuộc tính?
-3. Optional và default khác nhau như thế nào?
-4. Vì sao absent, null, empty, false và zero cần được phân biệt?
-5. Nêu các nguồn có thể cung cấp giá trị mặc định.
-6. Precedence có ý nghĩa gì khi giá trị đến từ nhiều lớp cấu hình?
-7. Default eager khác default lazy ở thời điểm đánh giá như thế nào?
-8. Vì sao default cần được kiểm tra kiểu và ràng buộc?
-9. Grammar có thể biểu diễn thành phần tùy chọn bằng ký pháp nào trong EBNF?
-10. Tại sao thay đổi default có thể phá vỡ khả năng tương thích dù tệp DSL không thay đổi?
-11. Hãy xác định thuộc tính bắt buộc, tùy chọn và default cho một DSL cấu hình dịch vụ.
-12. Hãy giải thích cách hệ thống nên xử lý khi một thuộc tính được kế thừa từ block cha nhưng block con khai báo null.
+1. What is an optional element in a grammar?
+2. What role does a default value play when a user omits a property?
+3. How do optionality and default values differ?
+4. Why must absent, `null`, empty, `false`, and zero be distinguished?
+5. List the potential sources that can provide a default value.
+6. What does precedence mean when values arrive from multiple configuration layers?
+7. How do eager defaults differ from lazy defaults in evaluation timing?
+8. Why must default values undergo type and constraint validation?
+9. Which EBNF notation represents optional elements?
+10. Why can changing a default break compatibility even when the DSL file itself did not change?
+11. Identify required properties, optional properties, and defaults for a service-configuration DSL.
+12. Explain how a system should handle a property inherited from a parent block when the child block declares `null`.
 
-Khi nắm được các khái niệm này, người học có thể đọc grammar để xác định phần nào được phép bỏ qua, giải thích giá trị hiệu lực được hình thành từ đâu và thiết kế quy tắc default nhất quán cho một DSL.
+By mastering these concepts, learners can read grammars to see what can be omitted, explain how effective values are resolved, and design consistent default policies for a DSL.

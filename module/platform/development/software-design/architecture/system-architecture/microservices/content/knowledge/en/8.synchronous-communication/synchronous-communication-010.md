@@ -1,21 +1,21 @@
-# Xử lý kết quả chưa xác định sau lỗi mạng
+# Handling Undetermined Outcomes After Network Failures
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Trong hệ thống Microservices, một lời gọi đồng bộ HTTP hoặc gRPC có thể kết thúc bằng timeout hoặc connection reset ngay cả khi phía nhận đã hoàn thành nghiệp vụ. Ví dụ Ordering gọi Inventory để giữ tồn kho, Inventory ghi reservation vào database và chuẩn bị trả response, nhưng kết nối bị ngắt. Ordering chỉ thấy timeout; nó **không biết hàng đã được giữ hay chưa**.
+In Microservices systems, a synchronous HTTP or gRPC call can end in a timeout or connection reset even when the receiver already completed the business operation. For instance, Ordering calls Inventory to reserve stock; Inventory writes the reservation to its database and prepares to reply, yet the connection drops. Ordering only sees a timeout; it **does not know whether the stock was reserved**.
 
-Đây là bài toán **unknown outcome / ambiguous result**. Nếu client retry như một yêu cầu mới, hệ thống có thể tạo trùng đơn hàng, giữ tồn hai lần, gửi hai email hoặc thu tiền hai lần. Nếu client coi timeout là thất bại và hủy các bước sau, trạng thái có thể mâu thuẫn với side effect đã xảy ra. Nếu chờ vô hạn, tài nguyên kết nối và thread có thể bị giữ quá lâu.
+This is the **unknown outcome / ambiguous result** problem. If the client retries as a brand-new request, the system risks creating duplicate orders, reserving stock twice, sending duplicate emails, or double-charging. If the client treats the timeout as failure and cancels downstream steps, state conflicts with the side effect that already occurred. If it waits forever, connections and threads remain pinned.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt lỗi transport, từ chối nghiệp vụ đã xác nhận và kết quả chưa xác định.
-- Giải thích vì sao timeout, connection reset, 500/502/503/504 không tự chứng minh rollback.
-- Thiết kế stable operation identity, idempotency key, endpoint tra cứu và state machine.
-- Lựa chọn retry an toàn, reconciliation, compensation và manual review.
-- Bảo vệ concurrent retries, xử lý crash và tích hợp PSP.
-- Áp dụng nguyên tắc trên trong Java/Spring Boot và kiểm thử fault scenarios.
+- Distinguish transport failures, confirmed business rejections, and undetermined outcomes.
+- Explain why timeouts, connection resets, and 500/502/503/504 do not prove rollback.
+- Design stable operation identities, idempotency keys, status lookup endpoints, and state machines.
+- Choose safe retries, reconciliation, compensation, and manual review appropriately.
+- Guard concurrent retries, handle process crashes, and integrate with external PSPs.
+- Apply these principles in Java/Spring Boot and test fault scenarios.
 
-## 1. Một timeout có thể che giấu thành công
+## 1. A Timeout Can Mask Success
 
 ~~~text
 Ordering client                        Inventory service
@@ -28,55 +28,55 @@ Ordering client                        Inventory service
        |                                        |
        | ... Request timeout ...                |
        |                                        |
-       ? Reservation đã tồn tại hay chưa?        |
+       ? Does the reservation exist yet?        |
 ~~~
 
-Client chỉ quan sát được **không nhận response đáng tin trong deadline**. Có nhiều khả năng:
+The client only observes **receiving no reliable response within the deadline**. Several possibilities exist:
 
-1. Request chưa rời client.
-2. Request đã rời client nhưng chưa đến server.
-3. Server nhận request nhưng chưa bắt đầu nghiệp vụ.
-4. Server đang xử lý khi connection bị ngắt.
-5. Server đã commit dữ liệu nhưng lỗi trước khi tạo response.
-6. Server đã gửi response, nhưng proxy hoặc mạng làm mất.
-7. Server gọi tiếp downstream, downstream có thể đã xử lý nhưng response bị mất.
+1. The request never left the client.
+2. The request left the client but never reached the server.
+3. The server received the request but has not started business execution.
+4. The server was mid-processing when the connection dropped.
+5. The server committed data but failed before constructing the response.
+6. The server sent the response, yet a proxy or network dropped it.
+7. The server called a downstream service that may have succeeded while its response was lost.
 
-Cùng một SocketTimeoutException có thể xuất hiện trong nhiều trường hợp. Client không thể suy ra trạng thái commit từ việc gửi xong bytes hay từ thời gian chờ.
+The exact same `SocketTimeoutException` can arise in many of these cases. Clients cannot deduce commit status from having finished writing request bytes or from wait duration.
 
 ~~~text
-t0: Client gửi request
-t1: Gateway nhận và chuyển
-t2: Server nhận request
-t3: Server validate và xử lý
+t0: Client sends request
+t1: Gateway receives and forwards
+t2: Server receives request
+t3: Server validates and processes
 t4: Side effect COMMIT
-t5: Server gửi response
-t6: Client nhận response
+t5: Server sends response
+t6: Client receives response
 
-Mất mạng ở t3, t4, t5 hay t6 cho kết quả nghiệp vụ khác nhau.
+Network loss at t3, t4, t5, or t6 yields different business states.
 ~~~
 
-**Nguyên tắc:** Không nhận được xác nhận thành công khác với nhận được xác nhận thất bại. Cancellation của HTTP request không tự rollback transaction đã commit, email đã gửi hoặc giao dịch PSP đang thực hiện.
+**Principle:** Failing to receive confirmation of success differs from receiving confirmation of failure. Cancelling an HTTP request does not roll back committed transactions, sent emails, or in-flight PSP transactions.
 
-## 2. Phân biệt transport failure với business failure
+## 2. Distinguishing Transport Failures from Business Failures
 
-| Điều caller nhìn thấy | Có thể kết luận | Hành động |
+| What the Caller Sees | Valid Conclusion | Action |
 | --- | --- | --- |
-| Thành công 200/201 theo API contract | Nghiệp vụ đạt mức cam kết đã công bố | Lưu resource/operation ID |
-| Từ chối có thẩm quyền, ví dụ OUT_OF_STOCK | Business rejection xác định | Xử lý lý do nghiệp vụ |
-| HTTP 202/PENDING | Server đã nhận, chưa chắc hoàn tất | Tra cứu tiến độ |
-| Timeout/connection reset | Kết quả UNKNOWN | Tra cứu hoặc retry idempotent |
-| Gateway 502/503/504 | Downstream có thể đã commit | Không tự coi FAILED |
-| HTTP 500 | Phụ thuộc điểm lỗi thực tế | Đối chiếu hợp đồng và source of truth |
-| GET status 404 trên replica chậm | Không đủ chứng cứ operation không tồn tại | Tra cứu nguồn có thẩm quyền |
+| 200/201 success per API contract | Business operation met its published commitment | Store resource/operation ID |
+| Authoritative rejection, e.g., `OUT_OF_STOCK` | Deterministic business rejection | Handle business reason |
+| HTTP 202 / `PENDING` | Server accepted; completion not yet certain | Poll progress |
+| Timeout / connection reset | Outcome is `UNKNOWN` | Query status or idempotent retry |
+| Gateway 502/503/504 | Downstream may have committed | Do not automatically treat as `FAILED` |
+| HTTP 500 | Depends on actual failure point | Check contract and source of truth |
+| GET status 404 on lagging replica | Insufficient proof operation never happened | Query authoritative source |
 
-Một HTTP 500 có thể xuất hiện sau khi transaction đã commit nhưng trước lúc response được serialize. Một timeout từ PSP có thể đến sau khi PSP authorize tiền. Vì vậy exception kỹ thuật không phải business result.
+An HTTP 500 can occur after a database transaction committed yet before the response serialized. A PSP timeout can occur right after the PSP authorized funds. Therefore, technical exceptions are not business results.
 
-Trong code cần phân biệt ít nhất ba nhóm:
-- **SUCCEEDED/REJECTED:** kết luận nghiệp vụ có thẩm quyền.
-- **PENDING:** có xác nhận đang xử lý.
-- **UNKNOWN:** không biết side effect đã xảy ra hay chưa.
+In code, separate at least three outcome groups:
+- **`SUCCEEDED`/`REJECTED`:** authoritative business conclusions.
+- **`PENDING`:** confirmed in-progress processing.
+- **`UNKNOWN`:** uncertain whether side effects occurred.
 
-## 3. Vì sao Microservices làm kết quả mơ hồ khó xử lý?
+## 3. Why Do Microservices Make Ambiguous Outcomes Hard to Handle?
 
 ~~~text
 Mobile app → API Gateway → Ordering → Payments → External PSP
@@ -84,22 +84,22 @@ Mobile app → API Gateway → Ordering → Payments → External PSP
                                   +----> Inventory
 ~~~
 
-Ordering có timeout 2 giây khi gọi Payments; Payments chờ PSP tối đa 5 giây. Ordering hết deadline rồi đánh dấu đơn thất bại, trong khi PSP có thể tiếp tục authorize thành công. Local transaction của Ordering không thể rollback transaction của Payments hoặc PSP.
+Ordering enforces a 2-second timeout calling Payments; Payments waits up to 5 seconds on the PSP. Ordering hits its deadline and marks the order failed, while the PSP continues and authorizes the charge. Ordering's local transaction cannot roll back Payments' or the PSP's transaction.
 
-Rủi ro chính:
-- Duplicate create: hai Order cho một checkout.
-- Double reservation: trừ tồn hai lần.
-- Double charge: cùng một khoản tiền được xử lý dưới hai reference.
-- Lost confirmation: UI báo thất bại dù đã tạo tài nguyên.
-- Inconsistent workflow: các dịch vụ lưu trạng thái không tương thích.
-- Retry storm: nhiều tầng cùng retry, tải khuếch đại.
-- Stuck operation: trạng thái PENDING/UNKNOWN không có chủ thể xử lý.
+Primary risks:
+- Duplicate create: two Orders for one checkout.
+- Double reservation: stock deducted twice.
+- Double charge: the same amount charged under two references.
+- Lost confirmation: UI shows failure while resources were actually created.
+- Inconsistent workflows: services hold contradictory states.
+- Retry storms: multiple layers retry simultaneously, amplifying load.
+- Stuck operations: `PENDING`/`UNKNOWN` records with no recovery owner.
 
-Giải pháp phải nêu rõ **ai là nguồn sự thật**, identity của cùng một ý định và cơ chế phục hồi khi không còn request đồng bộ nào đang chờ.
+Solutions must specify **who owns the source of truth**, stable identity for one intent, and recovery mechanisms after synchronous requests stop waiting.
 
-## 4. UNKNOWN là trạng thái nghiệp vụ hợp lệ
+## 4. `UNKNOWN` Is a Valid Business State
 
-Một state machine tham khảo:
+Reference state machine:
 
 ~~~text
 NEW -> SUBMITTED -----> SUCCEEDED
@@ -114,30 +114,30 @@ NEW -> SUBMITTED -----> SUCCEEDED
                  SUCCEEDED REJECTED NEEDS_MANUAL_REVIEW
 ~~~
 
-Ý nghĩa:
-- NEW: ý định nghiệp vụ đã có định danh, chưa gửi.
-- SUBMITTED: đã thử gửi, chưa có kết quả cuối.
-- PENDING: nguồn có thẩm quyền cho biết đang xử lý.
-- SUCCEEDED: có bằng chứng nghiệp vụ thành công.
-- REJECTED: có kết luận từ chối.
-- UNKNOWN: mất thông tin về kết quả.
-- RECONCILING: đang kiểm tra lại nguồn sự thật.
-- NEEDS_MANUAL_REVIEW: vượt khả năng xác định tự động.
+Meanings:
+- `NEW`: business intent has an identity, not yet sent.
+- `SUBMITTED`: send attempted, no final outcome yet.
+- `PENDING`: authoritative source reports active processing.
+- `SUCCEEDED`: confirmed business evidence of success.
+- `REJECTED`: confirmed business rejection.
+- `UNKNOWN`: outcome visibility lost.
+- `RECONCILING`: actively checking the source of truth.
+- `NEEDS_MANUAL_REVIEW`: beyond automated resolution.
 
-Hết deadline không đồng nghĩa thất bại. Khi vẫn UNKNOWN, có thể hiển thị “đang xác minh” cho người dùng và có background worker xử lý tiếp. Transition phải có kiểm soát phiên bản để một callback PENDING đến muộn không ghi đè SUCCEEDED.
+Deadline expiration does not equal failure. While `UNKNOWN`, show "verifying" to users and let a background worker resolve it. State transitions must enforce version checks so a delayed `PENDING` callback never overwrites `SUCCEEDED`.
 
-## 5. Stable identity: một ý định, nhiều lần gửi
+## 5. Stable Identity: One Intent, Multiple Attempts
 
-Các ID có vai trò khác nhau:
+Identifiers have distinct responsibilities:
 
-| ID | Vai trò |
+| ID | Role |
 | --- | --- |
-| traceId/requestId | Theo dõi mỗi lần truyền request |
-| idempotencyKey | Nhận diện một ý định nghiệp vụ qua mọi retry |
-| operationId | Truy vấn trạng thái và khôi phục một tiến trình |
-| resourceId | Định danh Order/Payment/Reservation được tạo |
+| `traceId`/`requestId` | Tracks each individual network transmission |
+| `idempotencyKey` | Identifies one business intent across all retries |
+| `operationId` | Queries status and recovers an ongoing process |
+| `resourceId` | Identifies the created Order/Payment/Reservation |
 
-Ví dụ:
+Example:
 
 ~~~http
 POST /payments/authorizations
@@ -147,32 +147,32 @@ Content-Type: application/json
 {"orderId":"order-471","amountMinor":159900,"currency":"VND"}
 ~~~
 
-Nếu timeout, client dùng **cùng key và cùng ý nghĩa** ở lần retry. Không tạo key mới chỉ vì requestId của lần gửi mới khác lần trước.
+On timeout, the client reuses **the exact same key and intent** on retry. Never mint a new key merely because the new attempt has a fresh `requestId`.
 
-Key thường được scope theo tenantId + operationType + idempotencyKey. Cùng key ở hai tenant có thể là hai ý định khác nhau. Key không thay thế authentication/authorization.
+Keys are typically scoped by `tenantId + operationType + idempotencyKey`. Identical keys across two tenants represent separate intents. Keys never replace authentication or authorization.
 
-### 5.1. Không dùng cùng key cho payload khác
+### 5.1. Never Reuse One Key for Different Payloads
 
-Nếu key K được gửi lần đầu cho amount=100, lần sau lại amount=200, server phải từ chối conflict thay vì trả kết quả của amount=100 như thể thao tác amount=200 thành công.
+If key `K` was sent first for `amount=100` and later reused for `amount=200`, the server must reject with a conflict error rather than returning the `amount=100` result as if `amount=200` succeeded.
 
-Có thể lưu fingerprint dựa trên các tham số nghiệp vụ đã chuẩn hóa: tenant, operation type, orderId, amount, currency, recipient. Không chỉ hash raw JSON nếu thứ tự field hoặc cách biểu diễn không ảnh hưởng ngữ nghĩa.
+Store a fingerprint computed over normalized business fields: tenant, operation type, `orderId`, `amount`, `currency`, `recipient`. Avoid hashing raw JSON bytes if whitespace or key order changes without altering semantics.
 
-### 5.2. Thời gian giữ key
+### 5.2. Key Retention Duration
 
-Nếu server xóa idempotency record sau 24 giờ nhưng client có thể retry lại sau ba ngày, side effect cũ có nguy cơ bị tạo thêm. Retention phải theo vòng đời nghiệp vụ và chính sách provider. Với thao tác tài chính, cần unique business constraint bền vững ngoài response cache TTL.
+If the server purges idempotency records after 24 hours while clients can retry after three days, duplicate side effects risk occurring. Match retention TTL to business lifecycles and provider windows. For financial operations, enforce durable unique business constraints alongside response cache TTLs.
 
-## 6. Idempotency: retry không được nhân đôi side effect
+## 6. Idempotency: Retries Must Not Duplicate Side Effects
 
-Với cùng key và cùng payload, server cần:
-1. Claim key bằng cơ chế nguyên tử.
-2. Cho một executor chịu trách nhiệm side effect.
-3. Lưu trạng thái và kết quả.
-4. Trả kết quả đã lưu hoặc PENDING cho request trùng.
-5. Từ chối key trùng với payload khác.
-6. Chịu được concurrent retries và restart.
-7. Nếu downstream có side effect, tiếp tục giữ identity qua downstream hoặc reconcile.
+For identical keys and payloads, the server must:
+1. Claim the key atomically.
+2. Assign one executor to perform the side effect.
+3. Persist state and outcome.
+4. Return the stored result or `PENDING` for duplicate requests.
+5. Reject matching keys paired with different payloads.
+6. Withstand concurrent retries and process restarts.
+7. Propagate stable identity downstream or reconcile if downstream also creates side effects.
 
-**Sai:**
+**Wrong:**
 
 ~~~java
 for (int attempt = 0; attempt < 3; attempt++) {
@@ -181,16 +181,16 @@ for (int attempt = 0; attempt < 3; attempt++) {
 }
 ~~~
 
-Ba attempt với ba key có thể thành ba payment intent. **Đúng về identity** là tạo một key trước lần gửi đầu rồi giữ nó qua mọi attempt:
+Three attempts with three keys can become three separate payment intents. **Correct identity handling** generates one key before the first send and preserves it across all attempts:
 
 ~~~java
 String stableKey = command.operationId();
-// Retry và status inquiry sử dụng stableKey.
+// Retries and status inquiries both use stableKey.
 ~~~
 
-Tuy vậy stable key chỉ là điều kiện cần; còn phải có timeout budget, backoff, xử lý conflict, và contract phía server.
+Still, a stable key is only necessary, not sufficient; combine it with timeout budgets, backoff, conflict handling, and server contracts.
 
-### 6.1. Database giúp chặn race
+### 6.1. Databases Prevent Race Conditions
 
 ~~~sql
 CREATE TABLE api_operations (
@@ -207,19 +207,19 @@ CREATE TABLE api_operations (
 );
 ~~~
 
-Trong cùng database, có thể claim key, tạo resource và cập nhật operation result trong local transaction. Nếu claim đã tồn tại, kiểm tra fingerprint và trả lại trạng thái đã ghi. Unique constraint hoặc atomic insert là cần thiết khi hai request đến đồng thời trên hai pod.
+Within one database, claim the key, create the resource, and save the operation result inside a local transaction. If the key already exists, verify the fingerprint and return the recorded state. Unique constraints or atomic inserts are mandatory when two requests hit different pods concurrently.
 
-Không nên chỉ check existence rồi mới insert mà không có cơ chế cạnh tranh, vì hai request có thể cùng thấy key chưa tồn tại. Cache riêng từng JVM cũng không đủ cho nhiều instance.
+Never check existence first and insert afterward without concurrency protection, as two threads can both observe the key missing. Per-JVM local caches also fail across multiple instances.
 
-### 6.2. Crash giữa các bước
+### 6.2. Crashes Mid-Execution
 
-Nếu server đã lưu CLAIMED rồi crash trước side effect, recovery worker có thể xử lý tiếp. Nếu crash sau khi gửi PSP nhưng trước lúc ghi result nội bộ, worker **không được mặc định chưa gửi**. Nó phải tra cứu provider bằng stable reference để xác minh trước khi thử lại.
+If the server persists `CLAIMED` and crashes before triggering the side effect, a recovery worker can resume. If it crashes after calling the PSP yet before recording the local result, the worker **must not assume nothing was sent**. It must query the provider using the stable reference before retrying.
 
-Một cơ chế lease/owner token có thể giảm số worker cùng claim; vẫn phải xử lý trường hợp worker cũ còn chạy khi lease hết hạn.
+Leases or owner tokens reduce concurrent worker contention, while still requiring safe handling if an old worker continues running past lease expiry.
 
-## 7. Endpoint tra cứu trạng thái
+## 7. Status Lookup Endpoints
 
-Một API có thể trả operation resource:
+An API can return an operation resource:
 
 ~~~http
 POST /orders
@@ -228,7 +228,7 @@ Idempotency-Key: order-create-471
 {"cartId":"cart-471"}
 ~~~
 
-Phản hồi:
+Response:
 
 ~~~http
 HTTP/1.1 202 Accepted
@@ -238,40 +238,40 @@ Retry-After: 2
 {"operationId":"op-471","status":"PENDING"}
 ~~~
 
-Client truy vấn:
+Client queries:
 
 ~~~http
 GET /operations/op-471
 ~~~
 
-Kết quả:
+Result:
 
 ~~~json
 {"operationId":"op-471","status":"SUCCEEDED","resourceId":"order-471"}
 ~~~
 
-Nhưng nếu response 202 cũng bị mất, client có thể không biết op-471. Vì vậy cần một trong ba phương án:
-- Client tự cấp operationId/business resource ID ổn định.
-- Server cho phép query theo idempotency key.
-- Retry cùng idempotency key để nhận lại operationId và trạng thái.
+However, if the `202` response itself was lost, the client may not know `op-471`. Solve this with one of three strategies:
+- Client supplies a stable `operationId` or business resource ID upfront.
+- Server supports querying status by idempotency key.
+- Retrying with the same idempotency key returns the existing `operationId` and status.
 
-Một endpoint tra cứu chỉ bằng ID do server sinh trong response dễ bị mất vẫn chưa giải quyết toàn bộ bài toán.
+A lookup endpoint relying solely on a server-generated ID returned in a potentially lost reply leaves a gap.
 
-### 7.1. Ý nghĩa của 404
+### 7.1. Meaning of `404`
 
-GET status trả 404 có thể do read replica đang lag, TTL đã dọn record hoặc provider chưa index xong. Không được suy diễn “side effect chưa từng xảy ra” nếu contract không bảo đảm. Status query cần nguồn có thẩm quyền, authorization và retention đã xác định.
+A `GET` status query returning `404` might reflect read-replica lag, expired TTL cleanup, or unindexed provider records. Never infer "the side effect never happened" unless the contract explicitly guarantees it. Status queries require an authoritative data source, authorization, and defined retention.
 
-### 7.2. HTTP status không thay cho business status
+### 7.2. HTTP Statuses Do Not Replace Business Statuses
 
-- 200/201: thành công theo contract.
-- 202: đã nhận việc, có thể chưa hoàn tất.
-- 409: conflict key hoặc resource state, nên có error code rõ.
-- 422: có thể diễn đạt lỗi ngữ nghĩa theo API.
-- 429: throttling; không tự chứng minh thao tác trước chưa xử lý.
-- 500/502/503/504: lỗi kỹ thuật, có thể tạo UNKNOWN.
-- 404: chỉ có nghĩa theo contract của endpoint và nguồn dữ liệu đọc.
+- 200/201: succeeded per contract.
+- 202: accepted for processing, may not be finished yet.
+- 409: key or resource state conflict; include explicit error codes.
+- 422: can express semantic validation errors per API design.
+- 429: throttling; does not prove prior attempts never ran.
+- 500/502/503/504: technical errors, can produce `UNKNOWN`.
+- 404: meaningful only per endpoint contract and read-source guarantees.
 
-## 8. Thuật toán client khi mất response
+## 8. Client Algorithm When Responses Are Lost
 
 ~~~text
 Create durable business intent + stable key
@@ -296,26 +296,26 @@ Create durable business intent + stable key
                                    same-key retry
 ~~~
 
-Quy tắc:
-- Lưu identity và tham số cần phục hồi trước lần gửi đầu nếu workflow quan trọng.
-- Không đổi key khi retry cùng ý định.
-- Ưu tiên query trạng thái trước khi retry side effect, trừ khi API cam kết retry idempotent rõ.
-- Phân biệt business rejection với technical timeout.
-- Có retry budget, tổng deadline, backoff và jitter.
-- Không chuyển UNKNOWN thành FAILED chỉ vì hết thời gian đợi.
-- Khi không thể tự xác minh, tạo tác vụ reconcile và manual review.
+Rules:
+- Persist identity and recovery parameters before the first send for critical workflows.
+- Never change keys when retrying the same intent.
+- Prefer querying status before retrying side effects unless the API explicitly guarantees idempotent replay.
+- Separate business rejections from technical timeouts.
+- Enforce retry budgets, overall deadlines, backoff, and jitter.
+- Never convert `UNKNOWN` to `FAILED` merely because wait time expired.
+- When automated verification fails, schedule reconciliation and manual review.
 
-Một chính sách tham khảo có thể là connect timeout 500 ms, request timeout 2 giây, hai retry với backoff, tổng budget 8 giây. Các số này chỉ minh họa; phải điều chỉnh theo SLO, workload và provider contract.
+A reference policy might use a 500 ms connect timeout, 2-second request timeout, two retries with backoff, and an 8-second total budget. These values are illustrative; tune them to SLOs, workloads, and provider contracts.
 
-### 8.1. Retry storm
+### 8.1. Retry Storms
 
-Gateway retry 3 lần, Ordering retry 3 lần và Payments retry 3 lần có thể khuếch đại tải tới PSP. Nên định nghĩa tầng nào chịu trách nhiệm retry, truyền deadline, giới hạn attempts và đo retry rate. Circuit breaker có thể giảm tải nhưng không giải đáp được outcome của request cũ.
+Gateway retrying 3 times, Ordering retrying 3 times, and Payments retrying 3 times multiplies load hitting the PSP. Designate which layer owns retries, propagate deadlines, cap attempts, and monitor retry rates. Circuit breakers shed load, yet never resolve the outcome of earlier ambiguous calls.
 
-### 8.2. HTTP method không đủ để kết luận
+### 8.2. HTTP Methods Alone Are Insufficient
 
-GET thường phù hợp retry nếu thật sự chỉ đọc. PUT/DELETE có semantics idempotent về trạng thái resource khi implement đúng; POST thường cần idempotency key; PATCH tùy phép toán. Một PUT có thể vẫn gửi email trùng nếu side effect phụ không được bảo vệ. Cần xét toàn bộ hiệu ứng nghiệp vụ, không chỉ tên HTTP method.
+`GET` is usually safe to retry if genuinely read-only. `PUT`/`DELETE` have idempotent resource-state semantics when implemented properly; `POST` generally needs an idempotency key; `PATCH` depends on the patch operation. Even a `PUT` can send duplicate emails if secondary side effects lack protection. Inspect all business effects, not just the HTTP method name.
 
-## 9. Ví dụ Java/Spring Boot: phân loại UNKNOWN
+## 9. Java/Spring Boot Example: Classifying `UNKNOWN`
 
 Application contract:
 
@@ -343,7 +343,7 @@ public interface PaymentPort {
 }
 ~~~
 
-Use case điều phối:
+Coordinating use case:
 
 ~~~java
 public final class StartPaymentUseCase {
@@ -372,7 +372,7 @@ public final class StartPaymentUseCase {
 }
 ~~~
 
-Đây là cấu trúc minh họa. Store phải thực hiện uniqueness, fingerprint, transaction và concurrent state transition; hệ thống cần reconciliation worker, retry budget và cơ chế phục hồi nếu lưu UNKNOWN thất bại. Business exception không được bắt hết rồi chuyển thành UNKNOWN.
+This illustrates structure. The store must implement uniqueness, request fingerprinting, transactions, and concurrent state transitions; production systems also need reconciliation workers, retry budgets, and recovery if persisting `UNKNOWN` fails. Never catch business exceptions broadly and turn them into `UNKNOWN`.
 
 Outbound HTTP adapter:
 
@@ -405,9 +405,9 @@ public final class PaymentHttpAdapter implements PaymentPort {
 }
 ~~~
 
-Ví dụ giả định API Payments có DTO tương ứng. Code production cần timeout, authentication, mapping HTTP errors, DTO transport và xác định các lỗi chưa rõ kết quả.
+This assumes Payments exposes matching DTOs. Production code requires timeouts, authentication, HTTP error mapping, transport DTOs, and explicit classification of which errors mean undetermined outcomes.
 
-## 10. PSP và side effect bên ngoài
+## 10. PSPs and External Side Effects
 
 ~~~text
 Payments DB             Payments service              PSP
@@ -421,14 +421,14 @@ Payments DB             Payments service              PSP
     |                        UNKNOWN                    |
 ~~~
 
-Không có local DB transaction bao trùm luôn PSP. Payments cần:
-1. Lưu durable intent và stable merchant reference.
-2. Dùng cùng provider idempotency key nếu PSP hỗ trợ.
-3. Tra cứu trạng thái bằng provider API/reference.
-4. Nhận webhook có chữ ký và chống replay.
-5. Deduplicate webhook và bảo vệ state transition.
-6. Nếu vẫn chưa xác định, ghi RECONCILING và đặt lịch tra cứu lại.
-7. Có audit/manual review khi quá hạn.
+No local DB transaction spans an external PSP. Payments must:
+1. Persist durable intent and a stable merchant reference.
+2. Send the same provider idempotency key if the PSP supports it.
+3. Query status via the provider's lookup API/reference.
+4. Verify signed webhooks and protect against replay attacks.
+5. Deduplicate webhooks and guard state transitions.
+6. If still unresolved, mark `RECONCILING` and schedule re-checks.
+7. Escalate to audit/manual review upon expiration.
 
 ~~~text
 UNKNOWN
@@ -451,30 +451,30 @@ Query PSP by stable reference
                Manual review if unresolved
 ~~~
 
-NOT FOUND ở provider có thể do index chậm. Provider có thể giới hạn thời gian giữ idempotency key, nên key cache đơn thuần không thay thế unique business identity và đối soát.
+`NOT FOUND` at a provider may simply reflect indexing lag. Providers may also expire idempotency caches after a window, so short-lived key caches never replace unique business identities and reconciliation.
 
-## 11. Retry, reconciliation và compensation
+## 11. Retry, Reconciliation, and Compensation
 
-**Retry:** gửi lại cùng ý định với stable key. Chỉ an toàn khi có contract idempotent và retry budget.
+**Retry:** re-sending the same intent with a stable key. Safe only with an idempotent contract and retry budget.
 
-**Reconciliation:** tra cứu nguồn có thẩm quyền để biết tác dụng thực tế của yêu cầu cũ. Đây thường là bước đầu tiên khi outcome UNKNOWN.
+**Reconciliation:** querying the authoritative source to learn the real effect of an earlier request. Usually the first step when outcomes are `UNKNOWN`.
 
-**Compensation:** một nghiệp vụ mới xử lý hậu quả của nghiệp vụ trước: giải phóng reservation, void authorization, refund sau capture. Compensation không phải distributed SQL rollback; nó cũng có thể timeout và cần key/idempotency riêng.
+**Compensation:** a new business action offsetting an earlier one: releasing a reservation, voiding an authorization, or refunding a capture. Compensation is not distributed SQL rollback; it too can time out and needs its own key and idempotency.
 
-Ví dụ:
-- Authorize timeout → tra cứu PSP.
-- PSP xác nhận AUTHORIZED nhưng đơn phải hủy → void theo policy.
-- PSP đã CAPTURED → refund qua operation có identity riêng.
-- Inventory đã reserve nhưng đặt hàng bị REJECTED → release.
-- Release timeout → tra cứu reservation trước khi gửi lại.
+Examples:
+- Authorize times out → query the PSP.
+- PSP confirms `AUTHORIZED` yet the order must cancel → void per policy.
+- PSP already `CAPTURED` → issue a refund via an operation with its own identity.
+- Inventory reserved yet order placement was `REJECTED` → release stock.
+- Release times out → query reservation status before resending.
 
-Không gọi compensation vô điều kiện chỉ vì timeout khi side effect gốc chưa được xác định.
+Never invoke compensation unconditionally after a timeout while the original side effect's outcome remains unverified.
 
-## 12. Saga và outbox có vai trò gì?
+## 12. What Roles Do Sagas and Outboxes Play?
 
-Một checkout có nhiều bước: Order(PENDING), ReserveInventory, AuthorizePayment, ConfirmOrder. Nếu ReserveInventory timeout, coordinator giữ trạng thái WAITING_INVENTORY_RECONCILIATION, không ngầm coi Inventory failed. Trong choreography, consumer/domain owner cũng phải xử lý UNKNOWN theo dữ liệu có thẩm quyền.
+A checkout spans multiple steps: `Order(PENDING)`, `ReserveInventory`, `AuthorizePayment`, `ConfirmOrder`. If `ReserveInventory` times out, the coordinator holds `WAITING_INVENTORY_RECONCILIATION` rather than silently assuming Inventory failed. In choreography, consumers and domain owners must likewise resolve `UNKNOWN` via authoritative data.
 
-Transactional outbox giúp tránh local commit xong mà không publish event:
+Transactional outboxes prevent committing locally without publishing events:
 
 ~~~text
 BEGIN
@@ -485,108 +485,108 @@ COMMIT
 Relay -> Broker -> Consumers
 ~~~
 
-Outbox có thể phát lại event, nên consumers cần idempotency/inbox. Outbox không tự xác minh PSP đã thực hiện hay chưa. Saga phải có owner, state machine, deadline và phương án xử lý workflow treo.
+Outboxes can deliver duplicate events, so consumers need idempotency/inboxes. An outbox does not verify whether a PSP executed a charge. Sagas require clear owners, state machines, deadlines, and handling for stuck workflows.
 
-## 13. Ví dụ theo nghiệp vụ
+## 13. Domain-by-Domain Examples
 
-**Tạo đơn:** POST /orders timeout, DB đã có order-471. Retry cùng checkout key trả lại order-471 hoặc status, không tạo order-472.
+**Order creation:** `POST /orders` times out while `order-471` already committed in DB. Retrying with the same checkout key returns `order-471` or its status rather than creating `order-472`.
 
-**Giữ tồn kho:** Inventory đã giảm available cho order-471 nhưng response mất. Dùng reservation identity như orderId + sku + purpose, unique constraint và GET reservation để tra cứu. Retry không giảm tồn hai lần; release không cộng tồn hai lần.
+**Stock reservation:** Inventory decremented available stock for `order-471` before dropping the reply. Use a reservation identity such as `orderId + sku + purpose`, a unique constraint, and `GET` reservation lookup. Retries never deduct stock twice; releases never restore stock twice.
 
-**Thanh toán:** PSP authorize thành công, response mất. Dùng stable merchant reference, trạng thái UNKNOWN/RECONCILING, query PSP và webhook xác thực. Không tạo payment mới.
+**Payment:** PSP authorized successfully before dropping the reply. Use a stable merchant reference, `UNKNOWN`/`RECONCILING` state, PSP status queries, and authenticated webhooks. Never create a new payment.
 
-**Email:** Provider có thể đã gửi nhưng response mất. Nếu provider hỗ trợ messageId/idempotency thì dùng; nếu không, phải chấp nhận và quản lý khả năng duplicate. Không hứa exactly-once khi provider không đảm bảo.
+**Email:** The provider may have sent the email while the reply was lost. Use provider `messageId`/idempotency if supported; otherwise accept and manage duplicate risk. Never promise exactly-once delivery when the provider cannot guarantee it.
 
-**GET chỉ đọc:** Có thể retry dễ hơn nhưng phải giới hạn attempts và cân nhắc replica lag. GET status từ replica trả 404 không chứng minh không tồn tại.
+**Read-only GET:** Safer to retry, yet still bound attempts and account for replica lag. A `GET` status returning `404` from a replica does not prove nonexistence.
 
-**Refund:** Request refund timeout, PSP có thể đã hoàn tiền. Retry với reference mới có nguy cơ refund hai lần. Cần giữ refund ID cũ và reconcile.
+**Refunds:** Refund request times out while the PSP may have refunded. Retrying with a fresh reference risks refunding twice. Preserve the original refund ID and reconcile.
 
-## 14. Quan sát, bảo mật và vận hành
+## 14. Observability, Security, and Operations
 
-Dữ liệu nên lưu cho operation:
-- operationId, idempotency key, tenant/merchant scope.
-- Request fingerprint, resourceId và downstream reference.
-- traceId/correlationId cho từng attempt.
-- status, attempt count, last error.
-- createdAt, deadlineAt, nextReconcileAt.
-- version/sequence cho concurrent transitions.
+Persist key operational fields per operation:
+- `operationId`, idempotency key, tenant/merchant scope.
+- Request fingerprint, `resourceId`, and downstream reference.
+- `traceId`/`correlationId` per attempt.
+- Status, attempt count, last error.
+- `createdAt`, `deadlineAt`, `nextReconcileAt`.
+- Version/sequence for safe concurrent transitions.
 
-Không log token, thẻ thanh toán hay PII không cần thiết. Status endpoint phải xác thực và kiểm tra quyền theo tenant; biết key không tự cho quyền truy cập.
+Never log tokens, payment card details, or unnecessary PII. Status endpoints must authenticate and enforce tenant authorization; possessing a key does not grant access.
 
-Các metrics quan trọng:
-- Số UNKNOWN và thời gian nằm trong trạng thái đó.
-- Tỷ lệ timeout theo endpoint/downstream.
-- Số operation cần manual review.
-- Reconciliation success/rejection rate.
-- Duplicate side effect bị chặn; số vi phạm invariant.
-- Retry attempts, p95/p99 latency, queue/connection saturation.
+Critical metrics:
+- Count of `UNKNOWN` operations and time spent in that state.
+- Timeout rates by endpoint and downstream.
+- Operations requiring manual review.
+- Reconciliation success/rejection rates.
+- Blocked duplicate side effects; invariant violation counts.
+- Retry attempts, p95/p99 latency, and queue/connection saturation.
 
-Cần biết ai trực xử lý một operation quá deadline và nơi nào chứa dữ liệu có thẩm quyền cho từng giao dịch.
+Know who is on call when an operation exceeds its deadline and where the authoritative record lives for every transaction.
 
-## 15. Kiểm thử fault scenarios
+## 15. Fault-Scenario Testing
 
-1. Request không tới server: retry cùng key tạo tối đa một resource.
-2. Response mất sau COMMIT: client timeout nhưng retry trả lại resource cũ.
-3. Hai request đồng thời cùng key trên hai pod: chỉ một side effect.
-4. Cùng key, payload khác: trả conflict.
-5. Crash sau CLAIMED trước side effect: worker phục hồi.
-6. Crash sau PSP thực hiện nhưng trước local result: query provider, không tạo payment mới.
-7. Webhook đến trễ/trùng/đảo thứ tự: state transition idempotent.
-8. Status endpoint 503 hoặc replica lag: không kết luận failure.
-9. Idempotency cache hết TTL: unique business constraint vẫn chặn duplicate.
-10. Compensation timeout: không release/refund hai lần.
-11. Retry nhiều tầng: attempts được giới hạn, không gây retry storm.
-12. Quá deadline: tạo cảnh báo và manual review.
+1. Request never reaches server: retries with the same key create at most one resource.
+2. Response lost after `COMMIT`: client times out, yet retry returns the existing resource.
+3. Two concurrent requests with the same key hit two pods: exactly one side effect.
+4. Same key, different payload: returns conflict.
+5. Crash after `CLAIMED` before side effect: worker recovers cleanly.
+6. Crash after PSP executes before local result saves: queries provider, creates no second payment.
+7. Late, duplicate, or out-of-order webhooks: state transitions remain idempotent.
+8. Status endpoint returns `503` or lags behind primary: never concludes failure.
+9. Idempotency cache TTL expires: unique business constraint still blocks duplicates.
+10. Compensation times out: never releases or refunds twice.
+11. Multi-layer retries: attempts stay bounded with no retry storm.
+12. Deadline exceeded: fires alerts and routes to manual review.
 
-Đánh giá theo business invariant: một checkout chỉ tạo một đơn; một reservation không trừ tồn hai lần; một payment intent không capture hai lần; các trạng thái cuối không mâu thuẫn.
+Verify against business invariants: one checkout creates one order; one reservation deducts stock once; one payment intent captures once; final states never contradict each other.
 
-## 16. Hiểu lầm thường gặp
+## 16. Common Misconceptions
 
-- “Timeout nghĩa là thất bại”: sai, chỉ là chưa nhận response trước deadline.
-- “HTTP 500 chứng minh rollback”: sai, commit có thể đã xảy ra.
-- “Retry POST tới khi 200”: nguy hiểm khi không có stable key.
-- “Mỗi retry phải tạo idempotency key mới”: sai với cùng ý định.
-- “Có cache Redis key là đủ”: chưa chắc do TTL, eviction, failover, race.
-- “GET status 404 chứng minh chưa xử lý”: chưa chắc vì replica lag/retention.
-- “Timeout thì compensation ngay”: có thể làm sai vì kết quả gốc chưa rõ.
-- “Broker exactly-once cũng đảm bảo HTTP PSP exactly-once”: không đúng phạm vi.
-- “Client hủy connection thì server rollback”: không chắc.
+- "Timeout means failure": false, it only means no response arrived before the deadline.
+- "HTTP 500 proves rollback": false, commit may already have completed.
+- "Retry POST until 200": dangerous without a stable key.
+- "Generate a fresh idempotency key on each retry": wrong for the same intent.
+- "A Redis key cache is sufficient": unreliable alone due to TTLs, eviction, failover, and races.
+- "`GET` status 404 proves nothing ran": unreliable due to replica lag or retention limits.
+- "On timeout, compensate immediately": dangerous while original outcome is unknown.
+- "Broker exactly-once guarantees HTTP PSP exactly-once": wrong scope.
+- "Client closing connection rolls back server": not guaranteed.
 
-## 17. Checklist thiết kế API có side effect
+## 17. Checklist for Side-Effecting API Design
 
-- [ ] Đã xác định điểm commit và ngữ nghĩa success?
-- [ ] Client giữ stable key qua mọi retry?
-- [ ] Có fingerprint và scope key theo tenant/operation?
-- [ ] Server dùng atomic claim hoặc unique business constraint?
-- [ ] Concurrent retry chỉ tạo một side effect?
-- [ ] Có status endpoint/query theo key khi response mất?
-- [ ] Status query có nguồn có thẩm quyền và retention rõ?
-- [ ] Timeout/5xx không bị coi ngay là business REJECTED?
-- [ ] Có total deadline, retry budget, backoff và jitter?
-- [ ] Provider bên ngoài hỗ trợ reference và reconciliation?
-- [ ] Webhook được xác thực, deduplicate và xử lý muộn?
-- [ ] Workflow UNKNOWN có owner, timer và manual review?
-- [ ] Compensation có operation ID và idempotency riêng?
-- [ ] Có đủ audit/metrics/traces và kiểm thử fault injection?
+- [ ] Have commit points and success semantics been identified?
+- [ ] Do clients preserve a stable key across all retries?
+- [ ] Are request fingerprints and tenant/operation scoping enforced?
+- [ ] Does the server enforce atomic claims or unique business constraints?
+- [ ] Do concurrent retries produce at most one side effect?
+- [ ] Is there a status endpoint/lookup by key when responses are lost?
+- [ ] Do status queries read from an authoritative source with clear retention?
+- [ ] Are timeouts/5xx prevented from immediately collapsing into business `REJECTED`?
+- [ ] Are total deadlines, retry budgets, backoff, and jitter configured?
+- [ ] Do external providers support references and reconciliation?
+- [ ] Are webhooks authenticated, deduplicated, and safe when arriving late?
+- [ ] Do `UNKNOWN` workflows have owners, timers, and manual review?
+- [ ] Do compensations have dedicated operation IDs and idempotency?
+- [ ] Are audit logs, metrics, traces, and fault-injection tests in place?
 
-## 18. Bài tập tình huống
+## 18. Case Exercises
 
-**Bài 1:** POST /orders timeout nhưng đã tạo order-471. Làm sao client retry mà không tạo order-472? Gợi ý: stable checkout key, unique constraint, trả result cũ hoặc query status.
+**Exercise 1:** `POST /orders` times out, yet `order-471` was created. How can the client retry without creating `order-472`? Hint: stable checkout key, unique constraints, returning stored results, or status queries.
 
-**Bài 2:** Inventory reserve thành công, response mất. Retry làm giảm tồn thêm một lần. Nguyên nhân và cách sửa? Gợi ý: thiếu idempotent reservation business key và atomic state handling.
+**Exercise 2:** Inventory reserve succeeds before dropping the reply. Retrying deducts stock a second time. What is the root cause and fix? Hint: missing idempotent reservation business key and atomic state handling.
 
-**Bài 3:** PSP đã AUTHORIZE nhưng response mất; webhook đến sau một phút. Backend/UI cần làm gì? Gợi ý: UNKNOWN/RECONCILING, tra cứu bằng reference cũ, không tạo intent mới.
+**Exercise 3:** PSP returned `AUTHORIZED` before dropping the reply; a webhook arrives one minute later. How should backend/UI behave? Hint: `UNKNOWN`/`RECONCILING`, query by existing reference, never create a new intent.
 
-**Bài 4:** Hai request chung key nhưng amount=100 và amount=200. Hệ thống phải xử lý thế nào? Gợi ý: request fingerprint conflict.
+**Exercise 4:** Two requests share the same key with `amount=100` and `amount=200`. How must the system react? Hint: request fingerprint conflict.
 
-**Bài 5:** GET status ở replica trả 404 nhưng primary có PENDING. Có được kết luận payment chưa xảy ra? Gợi ý: không; tra cứu nguồn có thẩm quyền.
+**Exercise 5:** `GET` status from a replica returns `404` while primary holds `PENDING`. Can we conclude payment never occurred? Hint: no; query the authoritative source.
 
-**Bài 6:** Refund timeout và coordinator định tạo refund bằng reference mới. Rủi ro là gì? Gợi ý: hoàn tiền hai lần; cần reconcile refund cũ trước.
+**Exercise 6:** A refund times out and the coordinator considers issuing a refund under a new reference. What is the risk? Hint: double refund; reconcile the original refund first.
 
-## 19. Kết luận
+## 19. Conclusion
 
-Trong giao tiếp đồng bộ giữa Microservices, **mất response không phải bằng chứng thất bại nghiệp vụ**. Side effect có thể đã commit trong khi phía gọi chỉ thấy timeout, reset hoặc gateway error.
+In synchronous Microservices communication, **a lost response is not proof of business failure**. Side effects may have already committed while the caller observes only a timeout, connection reset, or gateway error.
 
-Một hệ thống đáng tin cậy cần **stable operation identity**, **idempotency key và atomic claim**, **durable operation state**, **truy vấn trạng thái có thẩm quyền**, **retry có giới hạn**, **reconciliation** và **compensation được kiểm soát**. UNKNOWN là trạng thái cần được theo dõi cho đến khi có kết luận, không phải lỗi có thể tự đổi thành FAILED.
+Reliable systems require **stable operation identities**, **idempotency keys with atomic claims**, **durable operation state**, **authoritative status lookups**, **bounded retries**, **reconciliation**, and **controlled compensation**. `UNKNOWN` is a first-class state to track until resolved—not an error to blindly rewrite as `FAILED`.
 
-Khi chưa biết kết quả một thao tác có side effect, hãy giữ identity cũ và xác minh trước khi tạo thao tác mới.
+Whenever the outcome of a side-effecting operation is uncertain, preserve the original identity and verify before creating any new operation.

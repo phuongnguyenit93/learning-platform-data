@@ -1,88 +1,88 @@
-# Thực hiện nâng cấp Gradle với bằng chứng hành vi trước và sau
+# Performing a Gradle Upgrade with Before-and-After Behavioral Evidence
 
-**Nhóm kiến thức:** Thực hành tổng hợp — Build Tool Gradle.  
-**Bối cảnh thực hành:** Nâng Gradle Wrapper **8.14.6 → 9.9.0** của một dự án Java 17, giữ nguyên mã Java, JUnit và compiler toolchain, rồi đối chiếu hành vi trước/sau bằng bằng chứng tái lập.
+**Knowledge group:** Comprehensive Practice — Build Tool Gradle.  
+**Practice context:** Upgrading the Gradle Wrapper **8.14.6 → 9.9.0** of a Java 17 project, keeping Java source, JUnit, and the compiler toolchain unchanged, then comparing behavior before and after using reproducible evidence.
 
-## 1. “Nâng Gradle thành công” nghĩa là gì?
+## 1. What Does “Successful Gradle Upgrade” Mean?
 
-Đổi một dòng `distributionUrl` từ Gradle 8 sang Gradle 9 chỉ là **thay công cụ thực thi build**. Nó chưa chứng minh ứng dụng vẫn đúng. Ngay cả console `BUILD SUCCESSFUL` cũng không đủ nếu test task bị `NO-SOURCE`, không khám phá test nào, custom task bỏ qua output hoặc publication mất artifact.
+Changing one `distributionUrl` line from Gradle 8 to Gradle 9 only **swaps the build execution tool**. It does not prove the application still works properly. Even a console `BUILD SUCCESSFUL` is insufficient if the test task became `NO-SOURCE`, discovered zero tests, a custom task skipped its output, or a publication dropped an artifact.
 
-Một kết luận nâng cấp đáng tin phải trả lời:
+A credible upgrade conclusion must answer:
 
-1. **Phiên bản và môi trường:** Wrapper thật sự dùng Gradle mục tiêu? Daemon chạy JDK tương thích? Java compiler/test launcher được chọn đúng?
-2. **Chức năng:** Các tests có thực thi đủ, không bị skip? Ứng dụng có in/return đúng kết quả như trước?
-3. **Artifact:** JAR, distributions, resource files, POM/Gradle Module Metadata có đủ những thành phần đã cam kết?
-4. **Dependencies:** Resolved versions/variants có thay ngoài kế hoạch? Lockfiles và checksum verification có còn phù hợp?
-5. **Build semantics:** Task dependencies, `UP-TO-DATE`/`FROM-CACHE`, configuration cache và incremental behaviors có hoạt động đúng?
-6. **Chẩn đoán:** Deprecated APIs và compatibility issues nào đã được sửa, cái nào được ghi vào follow-up có owner?
-7. **CI và rollback:** Các required jobs đã chạy qua? Nếu regression, có cách quay về bản build cũ mà không xóa unrelated source changes?
+1. **Version and environment:** Does the Wrapper actually run the target Gradle? Does the Daemon run a compatible JDK? Are the Java compiler and test launcher selected properly?
+2. **Functionality:** Did tests actually execute without skips? Does the application print/return the exact same results as before?
+3. **Artifacts:** Do JARs, distributions, resource files, and POM/Gradle Module Metadata contain all committed components?
+4. **Dependencies:** Did resolved versions/variants change unexpectedly? Are lockfiles and checksum verification still valid?
+5. **Build semantics:** Do task dependencies, `UP-TO-DATE`/`FROM-CACHE`, configuration cache, and incremental behaviors function properly?
+6. **Diagnostics:** Which deprecated APIs and compatibility issues were fixed, and which are tracked in follow-ups with owners?
+7. **CI and rollback:** Did all required jobs pass? If a regression occurs, is there a clean way to revert to the prior build without discarding unrelated source changes?
 
-**Bài thực hành thực hiện một phép so sánh có kiểm soát:** cùng source commit, cùng JDK 17, cùng JUnit versions, cùng task requests và cùng project semantics; **biến thay đổi chủ yếu là Gradle distribution**. Nếu phải sửa code build logic để phù hợp Gradle9, ghi những sửa đó thành commit/đầu mục riêng thay vì đánh đồng một thay đổi Wrapper-only.
+**This practice performs a controlled comparison:** same source commit, same JDK 17, same JUnit versions, same task requests, and same project semantics; **the primary changed variable is the Gradle distribution**. If build logic code must be edited for Gradle 9 compatibility, record those edits in a separate commit/item instead of conflating them into a Wrapper-only change.
 
-Mục tiêu không phải bắt mọi file log/JAR/HTML report giống nhau từng byte. Mục tiêu là xác định **invariants** có ý nghĩa đối với người dùng và chất lượng phát hành.
+The goal is not to force every log file, JAR, or HTML report to be byte-identical. The goal is to verify **invariants** that matter to users and release quality.
 
-## 2. Chọn đường nâng cấp có chủ đích
+## 2. Choosing a Controlled Upgrade Path
 
-Ví dụ này dùng:
+This example uses:
 
-| Thành phần | Trước | Sau | Vì sao |
+| Component | Before | After | Why |
 | --- | --- | --- | --- |
-| Gradle Wrapper | 8.14.6 | 9.9.0 | Kiểm major upgrade 8 → 9 |
-| Gradle Daemon JVM | 17 | 17 | Giữ môi trường chạy build ổn định |
-| Java compiler toolchain | 17 | 17 | Không vô tình đổi target bytecode |
-| Java source | Không đổi | Không đổi | Cô lập thay đổi Gradle |
-| JUnit Jupiter | 5.11.4 | 5.11.4 | Không đồng thời nâng test framework |
-| JUnit Platform Launcher | 1.11.4 | 1.11.4 | Giữ test discovery dependencies nhất quán |
-| Target program output | `UPGRADE_OK;sum=7` | Cùng giá trị | So hành vi chạy thực tế |
-| JUnit tests | 3 pass | 3 pass | Không bỏ sót kiểm thử |
-| Artifact JAR | Có hai classes bắt buộc | Có hai classes bắt buộc | Contract packaging không mất |
+| Gradle Wrapper | 8.14.6 | 9.9.0 | Test major upgrade 8 → 9 |
+| Gradle Daemon JVM | 17 | 17 | Keep the build execution environment stable |
+| Java compiler toolchain | 17 | 17 | Avoid accidentally changing target bytecode |
+| Java source | Unchanged | Unchanged | Isolate the Gradle change |
+| JUnit Jupiter | 5.11.4 | 5.11.4 | Avoid upgrading the test framework simultaneously |
+| JUnit Platform Launcher | 1.11.4 | 1.11.4 | Keep test discovery dependencies consistent |
+| Target program output | `UPGRADE_OK;sum=7` | Same value | Compare actual runtime behavior |
+| JUnit tests | 3 pass | 3 pass | Ensure no tests are dropped |
+| Artifact JAR | Contains both required classes | Contains both required classes | Packaging contract preserved |
 
-Theo [Gradle Release Notes](https://docs.gradle.org/current/release-notes.html), **Gradle 9.9.0 phát hành ngày 7/11/2026**. Đây là **bản mục tiêu được ghim cho bài học**, không phải lời khuyên luôn dùng một số phiên bản cố định ở mọi dự án hoặc mọi thời điểm.
+According to [Gradle Release Notes](https://docs.gradle.org/current/release-notes.html), **Gradle 9.9.0 was released on November 7, 2026**. This is the **pinned target version for this lesson**, not advice to use one fixed version across every project or point in time.
 
-Gradle 9.0 đã đưa vào breaking changes quan trọng: Gradle Daemon cần **JVM 17+**, một số Gradle public APIs bị xóa, custom `Test` task không còn ngầm kế thừa `test` source set; khi có sources nhưng không tìm thấy tests, một task `test` có thể fail theo mặc định. Sau Gradle 9.0, các releases 9.x lại có thêm thay đổi: phải đọc cả migration guide **9.0** và **9.x** tới 9.9.0.
+Gradle 9.0 introduced significant breaking changes: the Gradle Daemon requires **JVM 17+**, several public Gradle APIs were removed, custom `Test` tasks no longer implicitly inherit the `test` source set, and when test sources exist yet zero tests are discovered, a `test` task can fail by default. Subsequent 9.x releases up to 9.9.0 add further changes: consult both the **9.0** and **9.x** migration guides.
 
-**Tài liệu bắt buộc để đánh giá kế hoạch:** [Gradle 9 major upgrade](https://docs.gradle.org/current/userguide/upgrading_major_version_9.html), [Gradle 9.x upgrades](https://docs.gradle.org/current/userguide/upgrading_version_9.html), [Gradle 8.x upgrades](https://docs.gradle.org/current/userguide/upgrading_version_8.html), [Java Compatibility Matrix](https://docs.gradle.org/current/userguide/compatibility.html).
+**Mandatory docs to evaluate the plan:** [Gradle 9 major upgrade](https://docs.gradle.org/current/userguide/upgrading_major_version_9.html), [Gradle 9.x upgrades](https://docs.gradle.org/current/userguide/upgrading_version_9.html), [Gradle 8.x upgrades](https://docs.gradle.org/current/userguide/upgrading_version_8.html), [Java Compatibility Matrix](https://docs.gradle.org/current/userguide/compatibility.html).
 
-### 2.1. Không gộp quá nhiều lần nâng vào một phép đo
+### 2.1. Do not bundle too many upgrades into one measurement
 
-Không nên đồng thời nâng Java11 → Java25, Gradle8 → Gradle9, Spring Boot3 → Boot4, Kotlin plugin, AGP, JUnit và toàn bộ dependency BOM mà không có lịch phân tách tác nhân. Các versions này có compatibility contracts khác nhau.
+Never upgrade Java 11 → Java 25, Gradle 8 → Gradle 9, Spring Boot 3 → Boot 4, Kotlin plugin, AGP, JUnit, and the entire dependency BOM simultaneously without staging and isolating factors. Each has distinct compatibility contracts.
 
-Nếu product bắt buộc nhiều nâng cấp cùng lúc, dùng migration staging:
+If a product mandates multiple concurrent upgrades, use staged migration:
 
-- Baseline cố định.
+- Fixed baseline.
 - JVM/Gradle compatibility preflight.
 - Wrapper-only trial.
-- Plugin compatibility fixes, mỗi nhóm kèm tests.
-- Library/platform version migration được review riêng.
-- Full CI matrix và release staging.
-- Ghi rõ **không thể quy lỗi cho Gradle riêng** nếu có nhiều variables đổi trong cùng run.
+- Plugin compatibility fixes, each group accompanied by tests.
+- Library/platform version migrations reviewed separately.
+- Full CI matrix and release staging.
+- Explicitly note **a fault cannot be attributed to Gradle alone** if multiple variables changed in the same run.
 
-## 3. Trước khi sửa một byte: khai báo acceptance contract
+## 3. Before Touching a Byte: Declare the Acceptance Contract
 
-Với demo, định nghĩa:
+For the demo, define:
 
-| Kiểm chứng | Giá trị kỳ vọng | Dấu hiệu failure |
+| Verification | Expected value | Failure signal |
 | --- | --- | --- |
-| `./gradlew --version` | Before 8.14.6; after 9.9.0 | Chạy Gradle system/Wrapper sai |
-| Java runtime của thí nghiệm | JDK17 | Environment drift |
-| `:compileJava` | PASS trên Java17 toolchain | Compiler/plugin compatibility |
-| `:test` | Đúng 3 tests, không lỗi/skip | Test engine/discovery regression |
-| `demo.Main` | `UPGRADE_OK;sum=7` | Hành vi ứng dụng đổi |
-| `:jar` | Có `demo/Main.class` và `demo/Calculator.class` | Packaging regression |
-| `runtimeClasspath` | Các lựa chọn version được hiểu rõ | Dependency resolution drift |
-| `testRuntimeClasspath` | JUnit Jupiter/Launcher tương thích | Test framework drift |
-| Lượt chạy không đổi | Tasks có thể `UP-TO-DATE` | Hidden inputs, outputs mất |
-| Deprecations | Được ghi trước và phân loại sau | API sẽ bị loại bỏ/đã bị loại bỏ |
-| CI | Required OS/JDK jobs PASS | Pipeline không tương thích |
-| Rollback | Có thể khôi phục Wrapper cũ + PASS | Phương án dự phòng thiếu |
+| `./gradlew --version` | Before 8.14.6; after 9.9.0 | Wrong system Gradle or Wrapper executed |
+| Experiment Java runtime | JDK 17 | Environment drift |
+| `:compileJava` | PASS on Java 17 toolchain | Compiler/plugin compatibility issue |
+| `:test` | Exactly 3 tests, 0 failures/skips | Test engine/discovery regression |
+| `demo.Main` | `UPGRADE_OK;sum=7` | Application behavior changed |
+| `:jar` | Contains `demo/Main.class` and `demo/Calculator.class` | Packaging regression |
+| `runtimeClasspath` | Version selections clearly understood | Dependency resolution drift |
+| `testRuntimeClasspath` | JUnit Jupiter/Launcher compatible | Test framework drift |
+| Unchanged repeat run | Tasks can become `UP-TO-DATE` | Hidden inputs or missing outputs |
+| Deprecations | Recorded beforehand and triaged afterward | APIs about to be removed or already removed |
+| CI | Required OS/JDK jobs PASS | Pipeline incompatibility |
+| Rollback | Can restore old Wrapper + PASS | Missing fallback plan |
 
-**Không ép binary hashes, task durations hoặc toàn bộ text logs giống nhau** chỉ vì muốn diff sạch. Chúng có thể chứa timestamp, filename path, metadata, elapsed time, Gradle version hoặc ZIP implementation details.
+**Do not force binary hashes, task durations, or full text logs to match byte-for-byte** merely for a clean diff. They can contain timestamps, file paths, metadata, elapsed times, Gradle versions, or ZIP implementation details.
 
-Bằng chứng mạnh nhất là **các tiêu chí có thể kiểm tự động**: stdout/application contract, số test thực chạy, required JAR entries, selected modules và CI exit codes.
+The strongest evidence comes from **automatically verifiable criteria**: stdout/application contract, executed test count, required JAR entries, selected modules, and CI exit codes.
 
-## 4. Bản đồ hồ sơ chứng cứ
+## 4. Evidence Folder Map
 
-Tạo một thư mục nằm **ngoài `build/`**:
+Create a directory **outside `build/`**:
 
 ```text
 evidence/
@@ -110,21 +110,21 @@ evidence/
     └── test-deps.txt
 ```
 
-**Mỗi file trả lời câu hỏi riêng:**
+**Each file answers a specific question:**
 
-- `gradle-version.txt`: Gradle **thực tế** của process.
-- `java-version.txt`: Java CLI environment; đối chiếu thêm JVM trong `gradle-version.txt` nếu Daemon có override.
-- `help.log`: build scripts/plugins có load được, deprecation warnings nào xuất hiện trong configuration.
-- `build.log`: task graph, task failures, `test` và `jar` có chạy không.
-- `repeat.log`: lần hai cùng inputs có bị làm lại không.
-- `app-output.txt`: output chạy chương trình, được dùng làm functional oracle.
-- `jar-entries.txt`: required classes/resources có trong JAR không.
-- `test-results.xml`: số tests, passed/failed/errors/skipped và tên methods.
-- `runtime-deps.txt`/`test-deps.txt`: selected dependency graph.
+- `gradle-version.txt`: **actual** Gradle version of the process.
+- `java-version.txt`: Java CLI environment; cross-check the JVM inside `gradle-version.txt` in case the Daemon overrides it.
+- `help.log`: whether build scripts/plugins load cleanly, and which deprecation warnings appear during configuration.
+- `build.log`: task graph, task failures, and whether `test` and `jar` ran.
+- `repeat.log`: whether a second run with unchanged inputs re-executes work.
+- `app-output.txt`: program execution output, serving as the functional oracle.
+- `jar-entries.txt`: whether required classes/resources are inside the JAR.
+- `test-results.xml`: test counts, passed/failed/errors/skipped, and method names.
+- `runtime-deps.txt`/`test-deps.txt`: selected dependency graphs.
 
-**Lưu ý provenance:** mỗi evidence directory phải gắn commit SHA, OS/JDK, Gradle Wrapper version, command và kết quả exit code. Trong doanh nghiệp, đừng công khai logs có repository URL/credentials/hostnames nếu chưa được policy cho phép.
+**Provenance note:** each evidence directory must record the commit SHA, OS/JDK, Gradle Wrapper version, command, and exit code. In an enterprise setting, never publish logs containing repository URLs/credentials/hostnames unless permitted by policy.
 
-## 5. Dựng demo Java 17 + Gradle Kotlin DSL
+## 5. Building the Java 17 + Gradle Kotlin DSL Demo
 
 ### 5.1. Project layout
 
@@ -145,13 +145,13 @@ upgrade-proof/
         └── CalculatorTest.java
 ```
 
-Cần JDK17, Gradle Wrapper thật do Gradle tạo, kết nối Maven Central hoặc approved mirror cho JUnit. Nếu chưa có Wrapper, có thể dùng một Gradle cài tạm để bootstrap:
+Requires JDK 17, a real Gradle Wrapper generated by Gradle, and Maven Central or approved mirror access for JUnit. If a Wrapper does not exist yet, use a temporary installed Gradle to bootstrap:
 
 ```bash
 gradle :wrapper --gradle-version 8.14.6 --distribution-type bin
 ```
 
-Sau đó dùng **Wrapper** ở mọi bước. Commit `gradlew`, `gradlew.bat`, `gradle-wrapper.jar` và `gradle-wrapper.properties` từ nguồn chính thức, không tự dựng JAR giả.
+Afterward, use the **Wrapper** for every step. Commit `gradlew`, `gradlew.bat`, `gradle-wrapper.jar`, and `gradle-wrapper.properties` from official sources; never fabricate a fake JAR.
 
 ### 5.2. `settings.gradle.kts`
 
@@ -159,9 +159,9 @@ Sau đó dùng **Wrapper** ở mọi bước. Commit `gradlew`, `gradlew.bat`, `
 rootProject.name = "upgrade-proof"
 ```
 
-Giữ nguyên root project name ở cả before và after để JAR output path không bị đổi ngoài ý muốn.
+Keep the root project name identical in both before and after so JAR output paths do not change unintentionally.
 
-### 5.3. `build.gradle.kts` đầy đủ
+### 5.3. Complete `build.gradle.kts`
 
 ```kotlin
 import org.gradle.jvm.tasks.Jar
@@ -206,18 +206,18 @@ tasks.withType<Jar>().configureEach {
 }
 ```
 
-**Giải thích:**
+**Explanation:**
 
-1. `application` là Gradle core plugin, tránh thêm một third-party plugin chỉ để phục vụ bài nâng Gradle.
-2. `java.toolchain` chọn JDK17 cho compilation; Gradle Daemon JVM có thể khác nếu được cấu hình nhưng ở bài này cũng dùng Java17.
-3. `mainClass` là contract của application, không để Gradle tự đoán.
-4. JUnit Jupiter `5.11.4` và Platform Launcher `1.11.4` cùng release family và được ghim; không dùng `latest.release` hoặc dynamic versions.
-5. `useJUnitPlatform()` chỉ rõ Gradle test engine; không để task âm thầm không tìm thấy JUnit5 tests.
-6. `withType<Test>().configureEach` cấu hình lazily các Test tasks.
-7. `Jar` archive tasks được cài reproducible file order/timestamps để giảm noise khi so archive bytes; nó không bảo đảm mọi Gradle release tạo JAR byte-identical.
-8. `mavenCentral()` chỉ dành cho dependencies, không thay buildscript/plugin repositories nếu project có plugin ngoài.
-9. Không thay dependency coordinates, Java source hoặc build script trong lượt Wrapper-only trial.
-10. Gradle `jar` là library/plain archive task; đừng tự mặc định nó có executable manifest giống Spring Boot `bootJar`.
+1. `application` is a Gradle core plugin, avoiding adding a third-party plugin solely for the Gradle upgrade exercise.
+2. `java.toolchain` selects JDK 17 for compilation; the Gradle Daemon JVM can differ if configured, though here it also uses Java 17.
+3. `mainClass` is the application contract; do not leave it to Gradle to guess.
+4. JUnit Jupiter `5.11.4` and Platform Launcher `1.11.4` come from the same release family and are pinned; never use `latest.release` or dynamic versions.
+5. `useJUnitPlatform()` specifies the Gradle test engine; do not let the task silently discover zero JUnit 5 tests.
+6. `withType<Test>().configureEach` lazily configures Test tasks.
+7. `Jar` archive tasks configure reproducible file order/timestamps to reduce noise when comparing archive bytes; this does not guarantee every Gradle release produces byte-identical JARs.
+8. `mavenCentral()` serves dependencies only; it does not replace buildscript/plugin repositories if the project uses external plugins.
+9. Do not change dependency coordinates, Java source, or the build script during the Wrapper-only trial.
+10. Gradle `jar` is a library/plain archive task; never assume it has an executable manifest like Spring Boot `bootJar`.
 
 ### 5.4. `src/main/java/demo/Calculator.java`
 
@@ -234,7 +234,7 @@ public final class Calculator {
 }
 ```
 
-`Math.addExact` trong Java17 ném `ArithmeticException` khi integer overflow, tạo edge case có thể test.
+`Math.addExact` in Java 17 throws `ArithmeticException` on integer overflow, providing a testable edge case.
 
 ### 5.5. `src/main/java/demo/Main.java`
 
@@ -255,13 +255,13 @@ public final class Main {
 }
 ```
 
-Stdout **chính xác từ chương trình** (một dòng với platform newline cuối):
+Exact **program stdout** (a single line with trailing platform newline):
 
 ```text
 UPGRADE_OK;sum=7
 ```
 
-Không cho timestamp, hostname hoặc số ngẫu nhiên vào demo contract, vì chúng làm baseline và after khác ngay cả khi code đúng.
+Do not put timestamps, hostnames, or random numbers into the demo contract, as they cause before and after to diverge even when code is correct.
 
 ### 5.6. `src/test/java/demo/CalculatorTest.java`
 
@@ -296,11 +296,11 @@ final class CalculatorTest {
 }
 ```
 
-**Kỳ vọng:** JUnit Jupiter phát hiện **3 tests** và mỗi test PASS. Nếu Gradle báo `NO-SOURCE`, `SKIPPED` hoặc tạo XML có 0 tests, **không** xem đó là compatibility PASS.
+**Expectation:** JUnit Jupiter discovers **3 tests** and every test PASSES. If Gradle reports `NO-SOURCE`, `SKIPPED`, or generates XML with 0 tests, **do not** consider that a compatibility PASS.
 
-### 5.7. Kiểm Java độc lập với Gradle
+### 5.7. Checking Java independently of Gradle
 
-Để tách lỗi Java code khỏi Gradle build logic, có thể compile bằng `javac`:
+To separate Java code bugs from Gradle build logic, compile with `javac`:
 
 Linux/macOS:
 
@@ -320,19 +320,19 @@ javac --release 17 -d manual-classes src/main/java/demo/Calculator.java src/main
 java -cp manual-classes demo.Main
 ```
 
-Kỳ vọng:
+Expected:
 
 ```text
 UPGRADE_OK;sum=7
 ```
 
-Đây chỉ là oracle Java runtime khi **không cần third-party dependency**; nó **không thay thế** việc chạy Gradle tests, package và dependency resolution.
+This is only a Java runtime oracle when **no third-party dependencies are required**; it **does not replace** running Gradle tests, packaging, and dependency resolution.
 
-## 6. Giai đoạn BEFORE: thu dữ liệu với Gradle 8.14.6
+## 6. BEFORE Phase: Collecting Data with Gradle 8.14.6
 
-**Điều kiện:** chưa chỉnh Wrapper, mã nguồn và test dependencies ở trạng thái đã chọn, JDK17 được cài. Tạo branch/commit baseline để biết chính xác source revision.
+**Condition:** Wrapper untouched, source code and test dependencies in their chosen state, JDK 17 installed. Create a baseline branch/commit to know the exact source revision.
 
-### 6.1. Thu baseline bằng Bash
+### 6.1. Collecting baseline with Bash
 
 ```bash
 mkdir -p evidence/before evidence/after
@@ -368,9 +368,9 @@ cp build/test-results/test/TEST-demo.CalculatorTest.xml \
   > evidence/before/test-deps.txt
 ```
 
-**Đây là các command cần chạy có kiểm exit code; không phải script đã thực thi.** Trong script automation thật dùng `set -euo pipefail` hoặc kiểm status sau từng lệnh. Nếu `clean check jar` fail, dừng ngay: không copy một XML/JAR cũ rồi báo baseline PASS. `grep ... || true` có thể dùng khi **chỉ lọc logs**, nhưng không bao giờ bọc lệnh build quan trọng bằng `|| true` để che failure.
+**These are commands to execute with exit-code checks; not an already-executed script.** In real automation scripts, use `set -euo pipefail` or check status after each command. If `clean check jar` fails, stop immediately: never copy a stale XML/JAR and report baseline PASS. `grep ... || true` is fine when **filtering logs only**, never wrap critical build commands in `|| true` to mask failures.
 
-### 6.2. Thu baseline bằng PowerShell
+### 6.2. Collecting baseline with PowerShell
 
 ```powershell
 New-Item -ItemType Directory -Force evidence/before | Out-Null
@@ -403,51 +403,51 @@ if ($LASTEXITCODE -ne 0) { throw "Baseline runtime dependencies failed" }
 if ($LASTEXITCODE -ne 0) { throw "Baseline test dependencies failed" }
 ```
 
-PowerShell `*>` là redirection của tất cả streams; commands phù hợp PowerShell5+. Nếu shell/team standard khác, thay phần redirection cho đúng. Không đổ lỗi nâng Gradle chỉ vì Windows PowerShell gọi sai `./gradlew` thay vì `.\gradlew.bat`.
+PowerShell `*>` redirects all streams; commands suit PowerShell 5+. If your shell/team standard differs, adjust redirection accordingly. Never blame a Gradle upgrade just because Windows PowerShell wrongly ran `./gradlew` instead of `.\gradlew.bat`.
 
-### 6.3. Phải xác nhận gì trước khi tiếp tục?
+### 6.3. What must be confirmed before proceeding?
 
-- `gradle-version.txt` có Gradle **8.14.6**, không phải một Gradle system version tình cờ.
-- Java môi trường là **17**, Gradle Daemon JVM/toolchain phù hợp.
-- `help.log` được tạo và deprecation warnings đã được đọc.
-- `build.log` thể hiện `:test` thực thi và `:jar` được tạo.
-- `test-results.xml` ghi **3 tests, 0 failures, 0 errors, 0 skips**.
-- `app-output.txt` chứa `UPGRADE_OK;sum=7`.
-- `jar-entries.txt` chứa `demo/Main.class` và `demo/Calculator.class`.
-- `repeat.log` cho thấy những tasks không đổi có thể `UP-TO-DATE` (và đã kiểm output còn hợp lệ).
-- Dependency graphs được chụp, không có artifact mới không giải thích được.
-- Exit codes của **mọi command quan trọng** là 0.
+- `gradle-version.txt` shows Gradle **8.14.6**, not an accidental system Gradle version.
+- Java environment is **17**, Gradle Daemon JVM/toolchain match.
+- `help.log` was generated and deprecation warnings were read.
+- `build.log` shows `:test` executed and `:jar` was built.
+- `test-results.xml` records **3 tests, 0 failures, 0 errors, 0 skips**.
+- `app-output.txt` contains `UPGRADE_OK;sum=7`.
+- `jar-entries.txt` contains `demo/Main.class` and `demo/Calculator.class`.
+- `repeat.log` shows unchanged tasks can be `UP-TO-DATE` (and outputs remain valid).
+- Dependency graphs are captured with no unexplained new artifacts.
+- Exit codes of **all critical commands** are 0.
 
-**Nếu baseline chưa PASS, không nên nâng để “thử xem Gradle mới chữa được không”** khi mục tiêu bài là chứng minh upgrade không tạo regression. Sửa baseline trước hoặc ghi rõ failure đang có để phân biệt với lỗi newly introduced.
+**If the baseline does not PASS, do not upgrade to “see if new Gradle fixes it”** when the goal is to prove the upgrade introduces no regressions. Fix the baseline first or document existing failures to distinguish them from newly introduced errors.
 
-## 7. Đọc deprecations trước khi chuyển major
+## 7. Reading Deprecations Before Crossing a Major Version
 
-Gradle khuyến nghị chạy:
+Gradle recommends running:
 
 ```bash
 ./gradlew help --warning-mode=all --console=plain
 ```
 
-Khi được organization policy cho phép, `--scan` có deprecations view chi tiết. Nhưng Build Scan có thể chứa build metadata/environment, nên không mặc định publish từ repository nội bộ.
+When permitted by organizational policy, `--scan` offers a detailed deprecations view. However, Build Scans can contain build metadata/environment details, so do not publish them by default from internal repositories.
 
-Phân loại:
+Triage:
 
-| Nguồn cảnh báo | Cách xử lý |
+| Warning source | How to handle |
 | --- | --- |
-| Build script dùng deprecated DSL | Sửa source đúng API mới |
-| Plugin nội bộ dùng Gradle API cũ | Sửa custom plugin và thêm regression tests |
-| Third-party plugin deprecated Gradle API | Nâng plugin theo compatibility matrix hoặc liên hệ upstream |
-| Deprecation trong task config | Chuyển sang `tasks.register`/`named`/`configureEach` nếu liên quan |
-| Legacy Java toolchain configuration | Dùng Gradle `javaToolchains`/managed properties phù hợp |
-| Configuration cache problem | Sửa task model/Provider use, không chỉ tắt cache |
-| Test framework classpath warning | Đối chiếu JUnit engine/Launcher/Gradle Test configuration |
-| Resolution/variant warnings | Kiểm `dependencies`/`dependencyInsight` và metadata |
+| Build script uses deprecated DSL | Update source to the new API |
+| Internal plugin uses old Gradle API | Update custom plugin and add regression tests |
+| Third-party plugin uses deprecated Gradle API | Upgrade plugin per compatibility matrix or contact upstream |
+| Deprecation in task configuration | Migrate to `tasks.register`/`named`/`configureEach` if relevant |
+| Legacy Java toolchain configuration | Use Gradle `javaToolchains`/appropriate managed properties |
+| Configuration cache problem | Fix task model/Provider usage, not just disabling cache |
+| Test framework classpath warning | Check JUnit engine/Launcher/Gradle Test configuration |
+| Resolution/variant warnings | Inspect `dependencies`/`dependencyInsight` and metadata |
 
-**Không tự động dùng `--warning-mode=none`** vì nó chỉ giấu warning, không đưa API đã bị xóa trở lại. Sau khi triage xong, có thể dùng `--warning-mode=fail` làm quality gate nếu team có chính sách zero deprecations; chưa nên bật khi baseline còn warnings không xử lý.
+**Never default to `--warning-mode=none`** because it only hides warnings without bringing removed APIs back. After triaging, `--warning-mode=fail` can serve as a quality gate if the team has a zero-deprecations policy; do not enable it while the baseline still has unhandled warnings.
 
-## 8. Nâng Gradle Wrapper hai lần
+## 8. Upgrading the Gradle Wrapper in Two Passes
 
-### 8.1. Bốn Wrapper files cần quản lý
+### 8.1. Four Wrapper files to manage
 
 ```text
 gradlew
@@ -456,17 +456,17 @@ gradle/wrapper/gradle-wrapper.jar
 gradle/wrapper/gradle-wrapper.properties
 ```
 
-`gradle-wrapper.jar` là executable code; cần kiểm integrity trước khi commit. `distributionUrl` là URL của Gradle distribution, còn `distributionSha256Sum` (nếu có) là checksum distribution. **Không nhầm SHA của Wrapper JAR với SHA của distribution ZIP.**
+`gradle-wrapper.jar` is executable code; verify integrity before committing. `distributionUrl` is the URL of the Gradle distribution, while `distributionSha256Sum` (if present) is the distribution checksum. **Never confuse the SHA of the Wrapper JAR with the SHA of the distribution ZIP.**
 
-Nếu project đã có `distributionSha256Sum` tương ứng Gradle8, khi nâng sang9 phải thay bằng **checksum thật của Gradle9.9.0**, không giữ lại hash cũ. Có thể lấy official value từ:
+If a project already has `distributionSha256Sum` for Gradle 8, upgrading to 9 requires replacing it with the **real checksum of Gradle 9.9.0**, not leaving the old hash. You can fetch the official value from:
 
 ```text
 https://services.gradle.org/distributions/gradle-9.9.0-bin.zip.sha256
 ```
 
-Không bịa SHA-256 chỉ để điền tài liệu; truy xuất và xác minh từ nhà phát hành. Nếu Wrapper task yêu cầu `--gradle-distribution-sha256-sum` do project đã có checksum, cung cấp **giá trị đã xác minh** theo tài liệu chính thức.
+Never fabricate a SHA-256 just to fill documentation; retrieve and verify from the publisher. If the wrapper task requires `--gradle-distribution-sha256-sum` because a checksum already exists in the project, supply the **verified value** from official docs.
 
-### 8.2. Lần thứ nhất: đổi distribution
+### 8.2. First pass: switching the distribution
 
 Linux/macOS:
 
@@ -480,27 +480,27 @@ Windows PowerShell:
 .\gradlew.bat :wrapper --gradle-version 9.9.0 --distribution-type bin
 ```
 
-Lệnh ban đầu chạy bởi Gradle8.14.6 và cập nhật Wrapper configuration. Nó **có thể chưa cập nhật các scripts/JAR theo target**. Nếu lệnh bị checksum guard từ chối, dừng để bổ sung official target SHA thay vì xóa security control.
+The first command runs under Gradle 8.14.6 and updates Wrapper configuration. It **may not yet update scripts/JAR to the target version**. If the command is rejected by a checksum guard, stop to supply the official target SHA rather than stripping the security control.
 
-Xem `gradle/wrapper/gradle-wrapper.properties`, version trong URL phải ghim đúng **9.9.0**. Với Gradle9, Wrapper properties sử dụng format version **X.Y.Z**; tránh dùng `9.9` alias trong distribution URL.
+Inspect `gradle/wrapper/gradle-wrapper.properties`; the version in the URL must pin exact **9.9.0**. With Gradle 9, Wrapper properties use **X.Y.Z** format; avoid using a `9.9` alias in the distribution URL.
 
-### 8.3. Kiểm Gradle mới khởi động
+### 8.3. Verify the new Gradle starts
 
 ```bash
 ./gradlew --version
 ```
 
-Kỳ vọng banner là **Gradle 9.9.0**. Nếu lỗi download Gradle, proxy, certificate, checksum hoặc JDK Daemon, đó là lỗi setup/compatibility **trước khi** chạy application tests; xử lý riêng.
+Expect the banner to show **Gradle 9.9.0**. If Gradle download, proxy, certificate, checksum, or Daemon JDK errors occur, those are setup/compatibility issues **before** application tests run; handle them separately.
 
-Không dùng một cold-run đang download distribution hàng trăm MB để làm performance benchmark đối chiếu warm-run của phiên bản cũ.
+Never use a cold run downloading a hundred-megabyte distribution as a performance benchmark against a warm run of the old version.
 
-### 8.4. Lần thứ hai: đồng bộ Wrapper files
+### 8.4. Second pass: syncing Wrapper files
 
 ```bash
 ./gradlew :wrapper --gradle-version 9.9.0 --distribution-type bin
 ```
 
-Lần thứ hai dùng Gradle9.9.0 để có scripts/JAR mới theo version này. Kiểm:
+The second pass runs under Gradle 9.9.0 to produce updated scripts/JAR for this version. Inspect:
 
 ```bash
 git status --short
@@ -508,21 +508,21 @@ git diff -- gradlew gradlew.bat gradle/wrapper/gradle-wrapper.properties
 ./gradlew --version
 ```
 
-Binary `gradle-wrapper.jar` cần checksum integrity check; không cố dùng `git diff` như một text file. Có thể xác minh chính thức qua Gradle release checksums/Wrapper validation action.
+Binary `gradle-wrapper.jar` requires checksum integrity verification; do not try to inspect it with `git diff` like a text file. Verify officially via Gradle release checksums or the Wrapper validation action.
 
-**Lưu ý thực tế:** Gradle9.9.0 có hành vi giữ nhiều customized Wrapper properties khi regenerate. Nếu build cũ dùng `-all.zip` hoặc custom `networkTimeout`/`validateDistributionUrl`, kiểm file để không âm thầm đổi policy. Khi cần giá trị cụ thể, dùng Wrapper task options tương ứng.
+**Practical note:** Gradle 9.9.0 preserves many customized Wrapper properties on regeneration. If the old build used `-all.zip` or custom `networkTimeout`/`validateDistributionUrl`, inspect the file to ensure policies did not change silently. Use corresponding wrapper task options when specific values are required.
 
-### 8.5. Vì sao không dùng `latest`?
+### 8.5. Why not use `latest`?
 
 ```bash
 ./gradlew :wrapper --gradle-version latest
 ```
 
-Alias có thể thay version theo thời gian. Đối với bài cần evidence trước/sau **tái lập**, chỉ dùng exact target như 9.9.0; nếu muốn tự theo dõi releases, chạy một canary job riêng và ghi version được chọn.
+The alias can change versions over time. For a lesson requiring **reproducible** before/after evidence, always use an exact target like `9.9.0`; to track releases automatically, run a separate canary job and log the resolved version.
 
-## 9. AFTER: chạy lại chính workload trước nâng
+## 9. AFTER: Re-running the Exact Pre-Upgrade Workload
 
-Đừng chỉ chạy `help`. Phải chạy lại các tasks và ghi từng chứng cứ như trước.
+Do not just run `help`. Re-run the same tasks and capture each piece of evidence as before.
 
 ### 9.1. Bash commands
 
@@ -558,7 +558,7 @@ cp build/test-results/test/TEST-demo.CalculatorTest.xml \
   > evidence/after/test-deps.txt
 ```
 
-**Cần exit-code checks giống BEFORE.** Dùng `set -euo pipefail` cho script Bash thật hoặc CI steps tách nhau. Không tiếp tục copy artifact sau failed `check`/`jar`; một file cũ còn trên disk không có nghĩa target đã tạo thành công.
+**Apply the same exit-code checks as BEFORE.** Use `set -euo pipefail` in real Bash scripts or separate CI steps. Never keep copying artifacts after a failed `check`/`jar`; stale files on disk do not mean the target built successfully.
 
 ### 9.2. PowerShell commands
 
@@ -590,9 +590,9 @@ if ($LASTEXITCODE -ne 0) { throw "Target runtime dependencies failed" }
 if ($LASTEXITCODE -ne 0) { throw "Target test dependencies failed" }
 ```
 
-Tất cả các bước này giả định bạn vẫn đang dùng **cùng Windows host/JDK17/source** với BEFORE. Nếu chuyển sang OS khác, không dùng thay đổi newline/classpath/timezone làm bằng chứng Gradle regression.
+All steps assume you are still using the **same Windows host/JDK 17/source** as BEFORE. If switching OSes, do not cite newline/classpath/timezone changes as Gradle regressions.
 
-## 10. Đối chiếu bằng invariants thay vì text diff thuần túy
+## 10. Comparing by Invariants Instead of Naive Text Diffs
 
 ### 10.1. Program stdout
 
@@ -603,7 +603,7 @@ diff -u evidence/before/app-output.txt \
   evidence/after/app-output.txt
 ```
 
-Kỳ vọng exit code 0 và không có lines khác nhau. Kiểm thêm actual value:
+Expect exit code 0 and zero differing lines. Also verify the actual value:
 
 ```bash
 cat evidence/after/app-output.txt
@@ -624,11 +624,11 @@ if ($before -ne $after) { throw "Behavior changed" }
 if ($after -ne "UPGRADE_OK;sum=7") { throw "Unexpected output" }
 ```
 
-`TrimEnd()` chỉ hợp lý vì demo contract là **một dòng** và platform newline không mang nội dung. Với protocol binary hoặc output có meaningful trailing spaces, phải dùng comparator phù hợp để không che regression.
+`TrimEnd()` is reasonable only because the demo contract is **one line** and platform trailing newlines carry no semantics. For binary protocols or outputs with meaningful trailing whitespace, use an exact comparator so regressions are not masked.
 
 ### 10.2. Test XML
 
-`test-results.xml` có thể chứa timestamps, elapsed time và environment differences. Không so bytes toàn XML. Kiểm **logic counters và method names**:
+`test-results.xml` may contain timestamps, elapsed times, and environment differences. Do not compare the entire XML byte-for-byte. Check **logic counters and method names**:
 
 ```text
 Test class: demo.CalculatorTest
@@ -638,7 +638,7 @@ Expected errors: 0
 Expected skipped: 0
 ```
 
-Đây là **oracle dự kiến**, không phải output XML đã được thực thi. Một JUnit publisher hoặc XML parser trong CI nên fail khi report missing/zero tests, không chỉ xét Gradle status.
+This is the **expected oracle**, not executed XML output. A CI JUnit publisher or XML parser should fail on missing reports or zero tests, rather than relying solely on Gradle exit status.
 
 ### 10.3. JAR entries
 
@@ -652,7 +652,7 @@ grep -Fx "demo/Main.class" evidence/after/jar-entries.txt
 grep -Fx "demo/Calculator.class" evidence/after/jar-entries.txt
 ```
 
-Khi cần diff:
+When diffing:
 
 ```bash
 sort evidence/before/jar-entries.txt > evidence/before/jar-sorted.txt
@@ -660,7 +660,7 @@ sort evidence/after/jar-entries.txt > evidence/after/jar-sorted.txt
 diff -u evidence/before/jar-sorted.txt evidence/after/jar-sorted.txt
 ```
 
-**Không buộc Gradle9 tạo cùng ZIP hash** nếu contract của bạn chỉ cần classes/manifest semantics; hash có thể đổi do archive implementation/metadata. Nếu project hứa reproducible artifact bytes, khi ấy bitwise comparison là một gate riêng với toolchain/build environment được cố định rất chặt.
+**Do not require Gradle 9 to emit the exact same ZIP hash** if your contract only requires classes/manifest semantics; hashes can differ due to archive implementation/metadata. If a project promises byte-reproducible artifacts, bitwise comparison becomes its own gate with strictly pinned toolchains and build environments.
 
 ### 10.4. Dependency graph
 
@@ -672,7 +672,7 @@ diff -u evidence/before/test-deps.txt \
   evidence/after/test-deps.txt
 ```
 
-Báo cáo văn bản có thể đổi format. Đọc **resolved modules/versions** thực sự. Nếu JUnit modules bị chọn version khác, chạy:
+Text reports can change formatting. Read the actual **resolved modules/versions**. If JUnit modules resolve to a different version, run:
 
 ```bash
 ./gradlew dependencyInsight --dependency junit-jupiter \
@@ -682,7 +682,7 @@ Báo cáo văn bản có thể đổi format. Đọc **resolved modules/versions
   --configuration testRuntimeClasspath
 ```
 
-Kiểm version được request và selected, BOM/constraints/lockfile effects. Đừng nâng JUnit version trong cùng lượt Wrapper-only rồi không còn phân biệt nguyên nhân thay đổi.
+Inspect requested and selected versions, BOM/constraints/lockfile effects. Never upgrade JUnit versions in the same Wrapper-only pass, or you lose the ability to attribute changes.
 
 ### 10.5. Archive checksum
 
@@ -696,48 +696,48 @@ PowerShell:
 Get-FileHash build/libs/upgrade-proof-1.0.0.jar -Algorithm SHA256
 ```
 
-Hash bằng nhau là evidence mạnh về bytes dưới điều kiện đó. Hash khác **không đủ** để kết luận functional regression. Xem JAR entries, manifest, classes, timestamps/ZIP metadata và required public API.
+Matching hashes are strong byte-level evidence under those conditions. Differing hashes **are not enough** to conclude a functional regression. Inspect JAR entries, manifest, classes, timestamps/ZIP metadata, and required public APIs.
 
-## 11. Task outcomes và hành vi Gradle incremental
+## 11. Task Outcomes and Gradle Incremental Behavior
 
-| Outcome | Ý nghĩa | Liên quan nâng cấp |
+| Outcome | Meaning | Upgrade relevance |
 | --- | --- | --- |
-| `UP-TO-DATE` | Inputs/outputs không đổi nên Gradle skip action | Cần verify outputs vẫn hợp lệ |
-| `FROM-CACHE` | Task outputs được restore từ build cache | Không có nghĩa action đã chạy |
-| `NO-SOURCE` | Task không có sources phù hợp | Đối với test required cần xem lại |
-| `SKIPPED` | Bỏ action do predicate/disabled/flags | Không coi required tests đã chạy |
-| `FAILED` | Task lỗi | Không chấp nhận PASS |
-| Không có suffix | Task action thường chạy | Kiểm behavior/output chứ không chỉ số tasks |
+| `UP-TO-DATE` | Inputs/outputs unchanged so Gradle skipped action | Verify outputs are still valid |
+| `FROM-CACHE` | Task outputs restored from build cache | Does not mean the action ran |
+| `NO-SOURCE` | Task has no matching sources | For required tests, investigate |
+| `SKIPPED` | Action skipped via predicate/disabled/flags | Never treat required tests as run |
+| `FAILED` | Task error | Never accept as PASS |
+| No suffix | Task action executed normally | Check behavior/outputs, not just task count |
 
-**Mẫu kiểm tốt:**
+**Good verification pattern:**
 
-1. `clean check jar --no-build-cache --no-configuration-cache` để có evidence execution mới.
-2. `check jar --no-build-cache --no-configuration-cache` không clean để quan sát `UP-TO-DATE`.
-3. Thay **một** input và quan sát invalidation.
-4. Khôi phục input, kiểm artifact behavior.
-5. Kiểm build cache/configuration cache **ở luồng riêng**, sau khi chức năng đã PASS.
+1. `clean check jar --no-build-cache --no-configuration-cache` for fresh execution evidence.
+2. `check jar --no-build-cache --no-configuration-cache` without clean to observe `UP-TO-DATE`.
+3. Change **one** input and observe invalidation.
+4. Restore input and verify artifact behavior.
+5. Test build cache/configuration cache **in a separate run**, after functional checks pass.
 
-Không dùng `--rerun-tasks` khi bạn định đo up-to-date behavior vì flag ép chạy và phá phép thử. Ngược lại, có thể dùng flag khi muốn debug code path của `@TaskAction` bị skip.
+Do not pass `--rerun-tasks` when measuring up-to-date behavior since it forces execution and invalidates the test. Conversely, use it when debugging a `@TaskAction` code path that keeps getting skipped.
 
 ### 11.1. Controlled input change
 
-Trong một sandbox branch:
+On a sandbox branch:
 
-- Đổi literal ở `Main.message()` từ `UPGRADE_OK;sum=` sang `UPGRADE_CHANGED;sum=`.
-- Chạy `./gradlew check jar --no-build-cache --no-configuration-cache`.
-- Test `preservesOutputAndOverflowBehavior()` phải **FAIL**, vì kỳ vọng vẫn là output cũ.
-- Đây là **negative control** để chứng minh JUnit có thể phát hiện regression.
-- Sau đó có thể đổi test expectation theo contract mới để minh họa migration có chủ đích, nhưng **khôi phục lại source/test về baseline trước khi chốt PR chỉ nâng Gradle**.
+- Change the literal in `Main.message()` from `UPGRADE_OK;sum=` to `UPGRADE_CHANGED;sum=`.
+- Run `./gradlew check jar --no-build-cache --no-configuration-cache`.
+- `preservesOutputAndOverflowBehavior()` must **FAIL**, because it still expects the old output.
+- This is a **negative control** proving JUnit catches regressions.
+- Afterward, you can update the test expectation to match the new contract to illustrate an intentional migration, but **restore source/tests back to baseline before finalizing a Gradle-upgrade-only PR**.
 
-Nếu test không fail sau controlled source change, kiểm test discovery, stale outputs, task graph và source set wiring; đừng chấp nhận “build nhanh hơn” khi tests đã mất khả năng phát hiện regression.
+If tests do not fail after a controlled source change, inspect test discovery, stale outputs, task graph, and source set wiring; never celebrate “faster builds” when tests have lost the ability to catch regressions.
 
-## 12. Breaking changes Gradle9 cần kiểm trong project thực
+## 12. Gradle 9 Breaking Changes to Check in Real Projects
 
-### 12.1. Gradle Daemon cần Java17+
+### 12.1. Gradle Daemon requires Java 17+
 
-Một CI runner vẫn dùng JVM11 làm Gradle Daemon có thể không chạy được Gradle9, dù build đã cấu hình Java toolchain17 để compile application. Nâng **Daemon JVM** hoặc cấu hình JVM criteria/`org.gradle.java.home` hợp lệ; không nhất thiết đổi compile target.
+A CI runner still using JVM 11 for the Gradle Daemon cannot run Gradle 9, even if the build configures Java 17 toolchains to compile the application. Upgrade the **Daemon JVM** or configure valid JVM criteria/`org.gradle.java.home`; compilation targets do not necessarily have to change.
 
-Kiểm:
+Check:
 
 ```bash
 java -version
@@ -745,11 +745,11 @@ java -version
 ./gradlew -q javaToolchains
 ```
 
-CLI Java17 không tự bảo đảm Gradle Daemon Java17 nếu có explicit override.
+Java 17 on the CLI does not guarantee Gradle Daemon Java 17 if an explicit override exists.
 
-### 12.2. Custom `Test` task không còn tự nhận test source set
+### 12.2. Custom `Test` tasks no longer implicitly inherit the `test` source set
 
-Trước Gradle9, một `Test` task custom có thể nhờ deprecated default convention mà tự dùng `test` source set. Gradle9 đã bỏ convention này.
+Before Gradle 9, a custom `Test` task could rely on a deprecated default convention to inherit the `test` source set. Gradle 9 removed that convention.
 
 **Anti-pattern:**
 
@@ -759,7 +759,7 @@ tasks.register<Test>("otherTest") {
 }
 ```
 
-Task có thể không chạy tests mà bạn tưởng. **Ví dụ cấu hình tường minh**:
+The task may fail to run the tests you expected. **Explicit configuration example**:
 
 ```kotlin
 val testSourceSet = the<SourceSetContainer>().named("test")
@@ -771,13 +771,13 @@ tasks.register<Test>("otherTest") {
 }
 ```
 
-Đoạn này là **snippet minh họa riêng**, không nằm trong build.gradle.kts của demo. Nó cố tình chạy **cùng test source set** để minh họa migration; trong production, dùng Gradle JVM Test Suites hoặc dedicated integration-test source set để không lặp tests không cần.
+This is an **isolated illustrative snippet**, not part of the demo's `build.gradle.kts`. It intentionally runs the **same test source set** to illustrate migration; in production, use Gradle JVM Test Suites or a dedicated integration-test source set to avoid running tests redundantly.
 
-### 12.3. Test sources tồn tại nhưng no tests discovered
+### 12.3. Test sources exist yet no tests are discovered
 
-Gradle9 có check mới: khi test sources hiện hữu nhưng chạy `test` không discover tests, task có thể fail theo mặc định. Điều này thường phát hiện thiếu JUnit engine, sai test framework, hoặc source set config lỗi.
+Gradle 9 adds a check: when test sources exist yet running `test` discovers zero tests, the task fails by default. This commonly catches missing JUnit engines, wrong test frameworks, or misconfigured source sets.
 
-Không “chữa” bằng:
+Do not “fix” it with:
 
 ```kotlin
 tasks.withType<Test>().configureEach {
@@ -785,18 +785,18 @@ tasks.withType<Test>().configureEach {
 }
 ```
 
-trừ khi task được policy cho phép zero tests và có review. Với required unit tests, để fail là đúng và cần sửa JUnit `useJUnitPlatform()`, launcher/engine, source set hoặc filters.
+unless the task is explicitly allowed by policy to have zero tests and reviewed. For required unit tests, failing is right — fix JUnit `useJUnitPlatform()`, launcher/engine, source sets, or filters.
 
-### 12.4. `Project.exec` và `Project.javaexec` bị xóa
+### 12.4. `Project.exec` and `Project.javaexec` removed
 
-Các build scripts/plugins cũ có thể gọi `project.exec`/`project.javaexec`/script-level equivalents. Gradle9 đã loại bỏ những helpers này.
+Older build scripts/plugins may call `project.exec`/`project.javaexec`/script-level equivalents. Gradle 9 removed these helpers.
 
-**Hướng thay thế:**
+**Replacement approaches:**
 
-- Nếu process invocation là một task riêng, dùng typed `Exec` hoặc `JavaExec`.
-- Trong custom task type, dùng injected `ExecOperations`.
+- If process invocation is a standalone task, use typed `Exec` or `JavaExec`.
+- Inside a custom task type, use injected `ExecOperations`.
 
-Snippet Kotlin DSL minh họa:
+Illustrative Kotlin DSL snippet:
 
 ```kotlin
 import javax.inject.Inject
@@ -819,67 +819,67 @@ abstract class PrintGitVersion @Inject constructor(
 tasks.register<PrintGitVersion>("gitVersion")
 ```
 
-Đây là **snippet phụ thuộc `git` trên PATH**, chỉ in version và không có declared output; không phải production cacheable task. Đừng thực hiện I/O/process commands trong configuration phase chỉ để tránh nâng plugin API.
+This **snippet depends on `git` being on `PATH`**, only prints the version, and has no declared output; it is not a production cacheable task. Never execute I/O/process commands in the configuration phase just to avoid updating plugin APIs.
 
-### 12.5. Gradle9.x còn có thay đổi riêng
+### 12.5. Gradle 9.x also introduces incremental changes
 
-Không chỉ đọc bản migration 9.0.0: các Gradle9.x releases có thể thay behavior của Kotlin DSL compilation, diagnostics/Problems API, Wrapper properties, Test/JUnit filtering, configuration cache và publishing.
+Do not stop at the 9.0.0 migration guide: Gradle 9.x releases can alter Kotlin DSL compilation, diagnostics/Problems API, Wrapper properties, Test/JUnit filtering, configuration cache, and publishing behavior.
 
-Trong một plugin/monorepo, rà:
+In a plugin/monorepo, audit:
 
-- Embedded Kotlin/Groovy versions và Kotlin Gradle Plugin compatibility.
-- Java/Scala/Groovy compiler & annotation processors.
-- Gradle `ValidatePlugins` và injected Gradle APIs.
+- Embedded Kotlin/Groovy versions and Kotlin Gradle Plugin compatibility.
+- Java/Scala/Groovy compilers & annotation processors.
+- Gradle `ValidatePlugins` and injected Gradle APIs.
 - Changes to `assemble`/`archives`/publication variants.
-- JSpecify nullability và methods mới final trong Gradle public API.
-- Project directories, build output location và stale outputs.
-- TestNG/JUnit engine selection và test discovery.
+- JSpecify nullability and newly `final` methods in Gradle public APIs.
+- Project directories, build output locations, and stale outputs.
+- TestNG/JUnit engine selection and test discovery.
 - Configuration cache unsupported listeners/state capture.
-- Deprecated APIs trong third-party plugins.
-- CI tooling/IDE versions khi import Gradle9 projects.
+- Deprecated APIs in third-party plugins.
+- CI tooling/IDE versions when importing Gradle 9 projects.
 
-Không giả định mọi dự án gặp mọi thay đổi; chọn checks liên quan đúng plugins/tasks của bạn và đọc actual stacktrace/deprecation evidence.
+Do not assume every project hits every change; pick checks matching your plugins/tasks and read actual stacktrace/deprecation evidence.
 
-## 13. Triaging một build đỏ sau nâng
+## 13. Triaging a Red Build After Upgrading
 
-| Giai đoạn fail | Dấu hiệu | Chỗ cần điều tra |
+| Failing phase | Symptom | Where to investigate |
 | --- | --- | --- |
 | Wrapper/download | ZIP, network, TLS, SHA mismatch | Distribution URL, official checksum, mirror/proxy |
-| JVM startup | Unsupported class file/JVM requirement | Gradle Java compatibility matrix |
+| JVM startup | Unsupported class file / JVM requirement | Gradle Java compatibility matrix |
 | Settings/plugin resolution | Plugin not found, missing project directory | `settings.gradle.kts`, `pluginManagement` |
-| Script evaluation | Unresolved reference/NoSuchMethodError | Gradle removed APIs, DSL/plugin version |
-| Dependency resolution | No matching variant/version conflict | Attributes/constraints/lockfiles/repositories |
-| Java compile | Compiler/toolchain error | JDK17, compiler options, source/ABI |
-| `Test` | 0 tests, engine error, failOnNoDiscoveredTests | Source sets, JUnit engine/launcher, `useJUnitPlatform` |
-| Custom task | Output missing, implicit dependency error | Declared inputs/outputs, TaskProvider wiring |
-| `jar`/`assemble` | Artifact missing/changed | Archive tasks, Gradle9 artifact semantics |
+| Script evaluation | Unresolved reference/`NoSuchMethodError` | Gradle removed APIs, DSL/plugin version |
+| Dependency resolution | No matching variant / version conflict | Attributes/constraints/lockfiles/repositories |
+| Java compile | Compiler/toolchain error | JDK 17, compiler options, source/ABI |
+| `Test` | 0 tests, engine error, `failOnNoDiscoveredTests` | Source sets, JUnit engine/launcher, `useJUnitPlatform` |
+| Custom task | Missing output, implicit dependency error | Declared inputs/outputs, `TaskProvider` wiring |
+| `jar`/`assemble` | Missing/changed artifact | Archive tasks, Gradle 9 artifact semantics |
 | `publish` | POM/metadata/variant mismatch | Consumer contract, Gradle Module Metadata |
 | Configuration cache | Incompatible task/plugin state | Gradle problems report and task model |
 | CI | Old JDK/Gradle wrapper path/image issue | CI runner versions/shell/caching |
 
-Khi fail:
+When failing:
 
-1. Ghi exact command, environment, stacktrace và Gradle version.
-2. Dùng `./gradlew help --warning-mode=all --stacktrace` để xem lỗi có xuất hiện trước task execution không.
-3. Chỉ chạy một task bị lỗi, ví dụ `./gradlew test --stacktrace --info`.
-4. Kiểm build script/plugin code frame đầu tiên ngoài Gradle internals.
-5. Đối chiếu migration docs với API/thay đổi tương ứng.
-6. Sửa **một nguyên nhân** rồi test lại command hẹp và full gate.
-7. Lưu before/after logs và regression test.
-8. Không dùng `-x test`, `ignoreFailures=true` hay `--warning-mode=none` để che incompatibility.
+1. Record exact command, environment, stacktrace, and Gradle version.
+2. Run `./gradlew help --warning-mode=all --stacktrace` to see if the failure occurs before task execution.
+3. Run only the failing task, e.g., `./gradlew test --stacktrace --info`.
+4. Check the first build script/plugin code frame outside Gradle internals.
+5. Cross-reference migration docs for that API/behavior change.
+6. Fix **one cause**, then re-run the narrow command and full gate.
+7. Save before/after logs and a regression test.
+8. Never use `-x test`, `ignoreFailures=true`, or `--warning-mode=none` to hide incompatibilities.
 
-### 13.1. Configuration cache khác build cache
+### 13.1. Configuration cache vs build cache
 
-- **Configuration cache** tái sử dụng task graph/configuration state qua các invocations; code configuration có thể không chạy lại.
-- **Build cache** tái sử dụng task outputs khi inputs/implementation fingerprint khớp và task cacheable.
-- **Up-to-date checking** dùng state/output hiện tại để bỏ task action.
-- **Incremental compilation** có thể compile ít classes hơn dù `compileJava` thực thi.
+- **Configuration cache** reuses the task graph/configuration state across invocations; configuration code may not re-run.
+- **Build cache** reuses task outputs when input/implementation fingerprints match and the task is cacheable.
+- **Up-to-date checking** uses current workspace state/outputs to skip task actions.
+- **Incremental compilation** compiles fewer classes even when `compileJava` executes.
 
-Các cơ chế tác động ở các lớp khác nhau. Một report `FROM-CACHE` không chứng minh `@TaskAction` đã chạy trong target Gradle version. Khi cần compare actual execution, tắt build cache ở lượt clean run.
+These mechanisms operate at different layers. A `FROM-CACHE` report does not prove `@TaskAction` ran under the target Gradle version. To compare actual execution, disable build cache on a clean run.
 
-## 14. CI job để kiểm đúng Wrapper trong pull request
+## 14. CI Job to Verify the Exact New Wrapper in Pull Requests
 
-Workflow GitHub Actions cho chính demo:
+GitHub Actions workflow for the demo itself:
 
 ```yaml
 name: Gradle upgrade verification
@@ -934,50 +934,50 @@ jobs:
           if-no-files-found: error
 ```
 
-Đây là **workflow mẫu**, chưa phải bằng chứng một CI run đã diễn ra. Các actions major versions cần được kiểm tương thích runner/organization và có thể được pin commit SHA theo security policy.
+This is a **sample workflow**, not evidence of an executed CI run. Action major versions must be checked for runner/organization compatibility and can be pinned to commit SHAs per security policy.
 
-**Tại sao chạy `./gradlew`?** Mục tiêu PR là kiểm chính **Wrapper mới**. Nếu CI setup một Gradle system version rồi gọi `gradle`, job có thể pass mà Wrapper JAR/scripts/properties của PR vẫn sai.
+**Why run `./gradlew`?** The PR's purpose is to verify the **new Wrapper**. If CI sets up a system Gradle version and runs `gradle`, the job could pass while the PR's Wrapper JAR/scripts/properties remain broken.
 
-### 14.1. Test count cần có gate riêng
+### 14.1. Test count requires its own gate
 
-`build.log` và JUnit XML phải chứng minh đủ 3 tests; khi dùng XML report publisher, cấu hình fail khi XML thiếu hoặc zero tests. `if-no-files-found: error` giúp tránh im lặng khi report chưa được tạo, nhưng không thay thế assertion rằng XML có ba methods executed.
+`build.log` and JUnit XML must prove all 3 tests ran; when using an XML report publisher, configure it to fail on missing XML or zero tests. `if-no-files-found: error` prevents silence if reports were never created, yet does not replace asserting that the XML contains three executed methods.
 
-### 14.2. CI matrix nào nên có?
+### 14.2. Which CI matrix makes sense?
 
-Với Java library và Gradle9:
+For a Java library and Gradle 9:
 
-- Linux JDK17: bắt buộc để giữ baseline target.
-- JDK21/25: nếu runtime product công bố hỗ trợ hoặc plugin build logic cần thử.
-- Windows/macOS: nếu có native tool/path/shell behavior.
-- Gradle8.14.6 compatibility: chỉ khi cần giữ support cho build logic/Gradle plugin consumers.
-- Gradle9.9.0 Wrapper job: cần vì đó là version đang nâng.
+- Linux JDK 17: mandatory to preserve the baseline target.
+- JDK 21/25: if product runtimes advertise support or plugin build logic needs testing.
+- Windows/macOS: if native tools/paths/shell behavior exist.
+- Gradle 8.14.6 compatibility: only if maintaining support for build-logic/Gradle plugin consumers.
+- Gradle 9.9.0 Wrapper job: required because it is the version being upgraded to.
 
-**Không tạo tích Descartes mọi OS × JDK × Gradle** nếu không có hợp đồng/rủi ro tương ứng. Gradle9.9 hỗ trợ các Java runtimes cụ thể theo compatibility matrix; không đưa JVM11 vào job để chạy Daemon và gọi nó là Gradle bug.
+**Do not generate a Cartesian product of every OS × JDK × Gradle** without corresponding contracts/risks. Gradle 9.9 supports specific Java runtimes per the compatibility matrix; do not put JVM 11 in a job to run the Daemon and file it as a Gradle bug.
 
-### 14.3. Không phát hành từ PR matrix
+### 14.3. Do not release from a PR matrix
 
-Matrix dùng để verify. Publishing, signing, pushing Docker images hoặc upload Maven artifact có credentials phải là job riêng sau required checks và approvals. Đừng để nhiều matrix jobs cùng publish một tọa độ/version.
+Matrices are for verification. Publishing, signing, pushing Docker images, or uploading Maven artifacts with credentials must be a separate job after required checks and approvals. Never let multiple matrix jobs publish the same coordinate/version concurrently.
 
-## 15. Đo performance khi đã qua functional gate
+## 15. Measuring Performance After Passing Functional Gates
 
-Một nâng cấp có thể làm compile nhanh hơn hoặc chậm hơn, nhưng trước tiên phải PASS về hành vi.
+An upgrade can make compilation faster or slower, yet functional checks must PASS first.
 
-Để benchmark hợp lệ:
+For a valid benchmark:
 
-1. Cùng machine/runner class, OS, CPU/memory/disk.
-2. Cùng JDK/Gradle Daemon mode và Gradle JVM args.
-3. Có warm-up cho từng Gradle version.
-4. Ghi thời gian nhiều lượt, so median/p95 khi phù hợp.
-5. Phân biệt first-build/cold distribution vs warm incremental build.
-6. Không trộn một bên `--build-cache`, bên kia `--no-build-cache`.
-7. Không dùng `clean` giữa hai lượt nếu muốn đo `UP-TO-DATE`.
-8. Dùng Gradle profiling/Build Scan nếu organization cho phép.
-9. Cùng source revision/test selectors/compiler/toolchain.
-10. Không tối ưu bằng cách tắt tests, annotation processors hoặc checks bắt buộc.
+1. Same machine/runner class, OS, CPU/memory/disk.
+2. Same JDK/Gradle Daemon mode and Gradle JVM args.
+3. Warm-up runs for each Gradle version.
+4. Record multiple runs; compare median/p95 where appropriate.
+5. Separate first-build/cold distribution from warm incremental builds.
+6. Never mix `--build-cache` on one side and `--no-build-cache` on the other.
+7. Never run `clean` between two runs when measuring `UP-TO-DATE`.
+8. Use Gradle profiling/Build Scans if organization policy permits.
+9. Same source revision/test selectors/compiler/toolchain.
+10. Never optimize by disabling tests, annotation processors, or mandatory checks.
 
-**Không tự tuyên bố “Gradle9 nhanh hơn X%” chỉ vì một dòng banner có elapsed time thấp hơn.** Download dependencies, Daemon warm-up và test runtime jitter có thể lớn hơn lợi ích của một plugin/script change.
+**Never declare “Gradle 9 is X% faster” just because one banner printed a lower elapsed time.** Dependency downloads, Daemon warm-up, and test runtime jitter can dwarf a plugin/script change.
 
-### 15.1. Configuration cache sau khi basic upgrade PASS
+### 15.1. Configuration cache after basic upgrade PASSES
 
 ```bash
 ./gradlew check jar --configuration-cache \
@@ -987,20 +987,20 @@ Một nâng cấp có thể làm compile nhanh hơn hoặc chậm hơn, nhưng t
   --no-build-cache --console=plain
 ```
 
-Lần thứ hai có thể reuse configuration cache entry nếu build logic tương thích và configuration inputs không đổi. Nếu problems report xuất hiện, sửa task state/unsupported listeners hoặc Project access từ task action theo Gradle docs; **không đánh dấu cache compatibility PASS chỉ vì chuyển problems sang warning mode**.
+The second run can reuse the configuration cache entry if build logic is compatible and configuration inputs are unchanged. If a problems report appears, fix task state/unsupported listeners or `Project` access in task actions per Gradle docs; **never mark cache compatibility PASS just by turning problems into warnings**.
 
-### 15.2. Build cache test riêng
+### 15.2. Separate build cache test
 
 ```bash
 ./gradlew clean check jar --build-cache \
   --no-configuration-cache --console=plain
 ```
 
-Task caching phụ thuộc cacheable tasks/inputs/implementation/cache state. Không yêu cầu mọi task phải `FROM-CACHE`. Điều quan trọng là restore outputs đúng và tránh hidden inputs làm sai artifact.
+Task caching depends on cacheable tasks/inputs/implementation/cache state. Not every task needs to be `FROM-CACHE`. What matters is restoring valid outputs and avoiding hidden inputs that corrupt artifacts.
 
-## 16. Rollback mà không phá công việc khác
+## 16. Rolling Back Without Destroying Other Work
 
-Nếu Wrapper changes đang là **uncommitted edits của chính lượt nâng này**, có thể restore **chỉ các file Wrapper**:
+If Wrapper changes are **uncommitted edits from this upgrade attempt**, you can restore **only the Wrapper files**:
 
 ```bash
 git restore -- \
@@ -1020,30 +1020,30 @@ git restore -- gradlew gradlew.bat gradle/wrapper/gradle-wrapper.jar gradle/wrap
 .\gradlew.bat clean check jar --no-build-cache --no-configuration-cache
 ```
 
-**Cảnh báo:** `git restore` sẽ bỏ uncommitted changes của đúng bốn Wrapper files. Chỉ dùng nếu đó là các thay đổi bạn đã xác nhận cần bỏ, không làm mất modification hợp lệ của đồng đội. Nếu migration đã commit/merge, làm **reviewed revert commit** thay vì reset toàn repository.
+**Warning:** `git restore` discards uncommitted changes to those exact four Wrapper files. Use it only if those are the changes you confirmed need reverting, without wiping legitimate edits by teammates. If the migration was already committed/merged, create a **reviewed revert commit** instead of resetting the whole repository.
 
-**Không dùng `git reset --hard` làm phương án mặc định.** Nó có thể xóa unrelated uncommitted work và làm mất evidence/bug fixes.
+**Never use `git reset --hard` as a default rollback.** It can delete unrelated uncommitted work and erase evidence/bug fixes.
 
-Rollback được công nhận khi:
+A rollback is verified when:
 
-1. Wrapper version quay lại đúng **8.14.6**.
-2. Java/JUnit/other environment vẫn khớp baseline.
-3. `clean check jar` PASS.
-4. JUnit XML có 3 tests PASS.
-5. Program stdout lại `UPGRADE_OK;sum=7`.
-6. Required artifacts/classes có đủ.
-7. CI checkout/branch policy không bị phá.
-8. Những build-logic fixes độc lập có được giữ/rollback theo quyết định riêng.
+1. Wrapper version returns to **8.14.6**.
+2. Java/JUnit/other environment matches baseline.
+3. `clean check jar` PASSES.
+4. JUnit XML shows 3 passing tests.
+5. Program stdout returns `UPGRADE_OK;sum=7`.
+6. Required artifacts/classes are intact.
+7. CI checkout/branch policy is unbroken.
+8. Independent build-logic fixes are kept or reverted by deliberate decision.
 
-**Thấy Gradle8 banner không đủ để tuyên bố rollback thành công.**
+**Seeing the Gradle 8 banner alone is not enough to declare rollback successful.**
 
-## 17. Plugin, Android và Spring Boot: các khác biệt trong dự án thật
+## 17. Plugins, Android, and Spring Boot: Differences in Real Projects
 
-### 17.1. Gradle plugin hoặc convention plugin
+### 17.1. Gradle plugins or convention plugins
 
-Nếu thứ bạn phát hành là **Gradle plugin**, người dùng có thể apply plugin trên nhiều Gradle distributions. Khi nâng build của plugin lên Gradle9, phải kiểm cả **consumer compatibility**.
+If what you release is a **Gradle plugin**, consumers may apply it across multiple Gradle distributions. When upgrading the plugin's build to Gradle 9, also verify **consumer compatibility**.
 
-Gradle TestKit có `GradleRunner.withGradleVersion(...)`:
+Gradle TestKit offers `GradleRunner.withGradleVersion(...)`:
 
 ```java
 BuildResult result = GradleRunner.create()
@@ -1054,61 +1054,61 @@ BuildResult result = GradleRunner.create()
     .build();
 ```
 
-Đây là snippet trong một TestKit test method, **không phải full runnable Java test class**: cần imports, consumer fixture, plugin-under-test classpath và assertions. `withGradleVersion` điều khiển Gradle version của nested build, không tự thay OS/JDK.
+This is a snippet inside a TestKit test method, **not a full runnable Java test class**: it requires imports, a consumer fixture, plugin-under-test classpath, and assertions. `withGradleVersion` controls the Gradle version of the nested build, not the OS or JDK.
 
-Các checks quan trọng: plugin apply, tasks register/execute, publication metadata, configuration cache, variant API và backward compatibility nếu bạn vẫn hứa hỗ trợ Gradle8.
+Key checks: plugin application, task registration/execution, publication metadata, configuration cache, variant APIs, and backward compatibility if Gradle 8 support is still promised.
 
 ### 17.2. Spring Boot
 
-Spring Boot Gradle plugin có support matrix theo **Boot release**. Không nên nâng Gradle9 trong một Boot version không hỗ trợ. Kiểm plugin release notes và Gradle minimum/maximum, tách Boot major migration khỏi Gradle major khi có thể, rồi chạy integration/startup/`bootJar` tests.
+The Spring Boot Gradle plugin has a support matrix per **Boot release**. Never upgrade to Gradle 9 on an unsupported Boot version. Check plugin release notes and Gradle minimum/maximum supported versions, separate Boot major migrations from Gradle major upgrades when possible, and run integration/startup/`bootJar` tests.
 
 ### 17.3. Android Gradle Plugin
 
-Android builds còn có **AGP, Gradle, JDK, Android SDK** và variant APIs. Gradle9.9 không tự có nghĩa AGP hiện tại của project đã tương thích. Đọc Android Developers AGP/Gradle compatibility, run compile/tests/assemble từng variant phù hợp.
+Android builds involve **AGP, Gradle, JDK, Android SDK**, and variant APIs. Gradle 9.9 does not imply your current AGP version is compatible. Read Android Developers AGP/Gradle compatibility notes and run compile/tests/assemble for each relevant variant.
 
 ### 17.4. Kotlin/Scala/Groovy
 
-Gradle9 nâng embedded Kotlin/Groovy nhưng điều đó không đồng nghĩa Kotlin Gradle Plugin/KSP/Scala compiler của dự án tự tương thích. Kiểm plugin minimum versions, compiler options, binary/API compatibility và test source set behavior.
+Gradle 9 bumps embedded Kotlin/Groovy, which does not automatically mean your project's Kotlin Gradle Plugin/KSP/Scala compiler is compatible. Check plugin minimum versions, compiler options, binary/API compatibility, and test source set behavior.
 
-## 18. Bảng những lỗi hay gặp
+## 18. Common Errors Table
 
-| Triệu chứng | Nguyên nhân khả dĩ | Cách xử lý |
+| Symptom | Likely cause | How to handle |
 | --- | --- | --- |
-| Wrapper vẫn báo Gradle8 | Sai URL/chạy wrong executable | `./gradlew --version` và properties |
-| Scripts/JAR không đổi | Chỉ chạy `:wrapper` một lần | Chạy lần hai bằng target Gradle |
-| Gradle9 không start | Daemon JVM cũ hơn17 | Cấu hình Gradle JVM17+ |
-| `Checksum mismatch` | Old hash / wrong ZIP / tamper | Dừng, kiểm official checksum |
-| Plugin apply fail | Third-party plugin không hỗ trợ Gradle9 | Plugin release notes và migration |
-| `Project.exec` unresolved | Removed Gradle9 API | Inject ExecOperations/typed Exec |
-| Custom Test không chạy | Removed implicit Test sourceSet default | Set classpath/testClassesDirs |
-| `No tests discovered` | JUnit platform/engine/source set sai | Sửa test config, không disable gate |
-| `test NO-SOURCE` | Test files/source set không có | Kiểm tests thực sự được compile |
-| `test SKIPPED` | onlyIf/enabled/task exclusion | Kiểm quality gate không bị bỏ |
-| Build log thay format | Gradle logging/problem reports mới | So semantics, không diff text tuyệt đối |
-| JAR SHA khác | ZIP metadata/implementation đổi | Kiểm entries/classes/manifest |
-| JAR thiếu classes | Archive configuration/variant issue | `jar tf`, task graph, packaging |
-| Test JUnit XML khác timestamp | Runtime duration khác | So counters/methods |
-| Runtime deps đổi | Constraints/lock/variant resolution | `dependencyInsight` theo configuration |
-| `UP-TO-DATE` sau repeat | Inputs/outputs không đổi | Expected nếu outputs hợp lệ |
-| `FROM-CACHE` sau clean | Task cacheable/cache hit | Phân biệt execution vs restore |
-| Configuration cache không reuse | Plugin/task state incompatible | Problems report/Provider API |
-| Warning mới không rõ nguồn | Gradle9.x new deprecation | Migration guide, triage owner |
-| CI Java11 fails | Gradle9 Daemon requires17+ | Cập nhật Gradle JVM |
-| CI Windows script fails | Sai shell/Wrapper invocation | `.\gradlew.bat` trên PowerShell |
-| CI xanh nhưng 0 tests | Missing report/skip/zero source | Assert report counters |
-| Performance chậm sau nâng | Cold dist/cache, daemon warm-up | Profile cùng conditions |
-| Gradle TestKit consumer fail | Plugin API compatibility | `withGradleVersion` fixtures |
-| IDE sync đỏ | Tooling/IDE version lỗi | Kiểm IDE Gradle support |
-| Rollback về Gradle8 rồi vẫn fail | Environment/source drift | Chạy baseline full gates |
-| `--warning-mode=none` làm đẹp log | Chỉ che cảnh báo | Dùng `--warning-mode=all` |
-| `-x test` làm build xanh | Đã bỏ quality checks | Khôi phục required tests |
+| Wrapper still reports Gradle 8 | Wrong URL / wrong executable invoked | `./gradlew --version` and properties |
+| Scripts/JAR unchanged | Ran `:wrapper` only once | Run a second pass with target Gradle |
+| Gradle 9 fails to start | Daemon JVM older than 17 | Configure Gradle JVM 17+ |
+| `Checksum mismatch` | Old hash / wrong ZIP / tampering | Stop, verify official checksum |
+| Plugin apply fails | Third-party plugin lacks Gradle 9 support | Plugin release notes and migration |
+| `Project.exec` unresolved | Removed Gradle 9 API | Inject `ExecOperations`/typed `Exec` |
+| Custom `Test` does not run | Removed implicit `Test` sourceSet default | Set `classpath`/`testClassesDirs` |
+| `No tests discovered` | Wrong JUnit platform/engine/source set | Fix test config; do not disable gate |
+| `test NO-SOURCE` | Missing test files/source set | Check tests actually compile |
+| `test SKIPPED` | `onlyIf`/enabled/task exclusion | Verify quality gate is not bypassed |
+| Build log format changed | New Gradle logging/problem reports | Compare semantics, not verbatim text |
+| JAR SHA differs | ZIP metadata/implementation changed | Check entries/classes/manifest |
+| JAR missing classes | Archive config/variant issue | `jar tf`, task graph, packaging |
+| Test JUnit XML timestamp differs | Runtime duration differs | Compare counters/methods |
+| Runtime deps changed | Constraints/locks/variant resolution | `dependencyInsight` per configuration |
+| `UP-TO-DATE` after repeat | Inputs/outputs unchanged | Expected if outputs are valid |
+| `FROM-CACHE` after clean | Cacheable task/cache hit | Distinguish execution vs restoration |
+| Configuration cache fails reuse | Incompatible plugin/task state | Problems report/Provider API |
+| Unexplained new warnings | New Gradle 9.x deprecations | Migration guide, assign triage owner |
+| CI Java 11 fails | Gradle 9 Daemon requires 17+ | Update Gradle JVM |
+| CI Windows script fails | Wrong shell/Wrapper invocation | `.\gradlew.bat` on PowerShell |
+| CI green with 0 tests | Missing report/skip/zero source | Assert report counters |
+| Slower performance after upgrade | Cold dist/cache, daemon warm-up | Profile under matching conditions |
+| Gradle TestKit consumer fails | Plugin API compatibility | `withGradleVersion` fixtures |
+| Red IDE sync | Outdated tooling/IDE version | Check IDE Gradle support |
+| Rollback to Gradle 8 still fails | Environment/source drift | Run baseline full gates |
+| `--warning-mode=none` cleans logs | Only masks warnings | Use `--warning-mode=all` |
+| `-x test` turns build green | Skipped quality checks | Restore required tests |
 
-## 19. Mẫu báo cáo kiểm định PR
+## 19. PR Verification Report Template
 
-Điền kết quả từ các files **được chạy thật**:
+Fill values from **actually executed** files:
 
 ```text
-Thay đổi:
+Change:
   Gradle Wrapper 8.14.6 -> 9.9.0
   JDK 17 unchanged
   JUnit Jupiter 5.11.4 / Launcher 1.11.4 unchanged
@@ -1135,144 +1135,144 @@ Gates:
   - Rollback path tested or documented
 ```
 
-**Đây là khung báo cáo, không phải chứng nhận một run đã xảy ra.** Không điền “3 passed” khi JUnit XML không tồn tại, hoặc “Gradle9.9.0” khi `--version` vẫn là 8.14.6.
+**This is a report skeleton, not certification that a run occurred.** Never fill “3 passed” when JUnit XML does not exist, or “Gradle 9.9.0” when `--version` still shows 8.14.6.
 
-## 20. Bài tập tự luyện
+## 20. Self-Practice Exercises
 
-### Bài 1 — baseline evidence
+### Exercise 1 — baseline evidence
 
-Dựng demo `upgrade-proof`, chạy `clean check jar` ở Gradle8.14.6 và ghi mười files `evidence/before`. Xác nhận 3 test methods và stdout đúng.
+Set up the `upgrade-proof` demo, run `clean check jar` on Gradle 8.14.6, and record all ten `evidence/before` files. Confirm 3 test methods and expected stdout.
 
-### Bài 2 — warnings audit
+### Exercise 2 — warnings audit
 
-Chạy `help --warning-mode=all`; xác định mỗi warning là build script, plugin hay Gradle toolchain. Nếu không thấy warning, ghi “none observed for this invocation”, không claim tất cả build paths hoàn toàn sạch.
+Run `help --warning-mode=all`; classify each warning as build script, plugin, or Gradle toolchain. If zero warnings appear, record “none observed for this invocation” rather than claiming all build paths are completely clean.
 
-### Bài 3 — Wrapper two-pass
+### Exercise 3 — Wrapper two-pass
 
-Thực hiện đúng hai lượt `:wrapper --gradle-version 9.9.0`. Đọc Wrapper properties, JAR checksum và `./gradlew --version` sau mỗi bước.
+Execute both passes of `:wrapper --gradle-version 9.9.0`. Inspect Wrapper properties, JAR checksum, and `./gradlew --version` after each step.
 
-### Bài 4 — verify full behavior
+### Exercise 4 — verify full behavior
 
-Chạy lại `clean check jar`, copy JUnit XML, program stdout và JAR entries sang `evidence/after`. So từng acceptance invariant.
+Re-run `clean check jar`, copy JUnit XML, program stdout, and JAR entries into `evidence/after`. Compare every acceptance invariant.
 
-### Bài 5 — canary regression
+### Exercise 5 — canary regression
 
-Đổi `Main.message()` có chủ đích, giữ test expectation cũ. Chứng minh JUnit fail. Khôi phục source và chạy lại full quality gate.
+Intentionally modify `Main.message()` while keeping the old test expectation. Prove JUnit fails. Restore source and re-run the full quality gate.
 
-### Bài 6 — Test task migration
+### Exercise 6 — Test task migration
 
-Trong bản sandbox, tạo một `Test` task không khai báo `testClassesDirs`/`classpath`. So Gradle8/9 behavior rồi sửa explicit source set; không tắt no-tests failure của toàn project.
+In a sandbox, create a `Test` task without `testClassesDirs`/`classpath`. Compare Gradle 8 vs 9 behavior, then fix with explicit source set wiring; never disable no-tests failure project-wide.
 
-### Bài 7 — removed API
+### Exercise 7 — removed API
 
-Tìm `project.exec`/`project.javaexec` trong một plugin cũ, thay bằng `ExecOperations`/typed task và viết regression test cho action/output.
+Locate `project.exec`/`project.javaexec` in an older plugin, replace with `ExecOperations`/typed task, and write a regression test for the action/output.
 
-### Bài 8 — dependency graphs
+### Exercise 8 — dependency graphs
 
-So `runtime-deps.txt` và `test-deps.txt`, giải thích từng resolved version changed hoặc text formatting changed, không chỉ chạy raw diff.
+Compare `runtime-deps.txt` and `test-deps.txt`, explaining each resolved version change or formatting change rather than running a raw diff blindly.
 
-### Bài 9 — cache/performance
+### Exercise 9 — cache/performance
 
-So warm `help`/`check` trên cùng machine/JDK, tách configuration cache/build cache/incremental cases. Ghi nhiều samples, không tuyên bố performance win từ một run.
+Compare warm `help`/`check` on the same machine/JDK, separating configuration cache/build cache/incremental cases. Record multiple samples; never claim a performance win from a single run.
 
-### Bài 10 — rollback rehearsal
+### Exercise 10 — rollback rehearsal
 
-Trên branch riêng, khôi phục **chỉ Wrapper files**, verify Gradle8.14.6 và chạy tests/app/JAR. Không dùng `git reset --hard` làm giải pháp phổ quát.
+On a separate branch, restore **only Wrapper files**, verify Gradle 8.14.6, and run tests/app/JAR. Never use `git reset --hard` as a general-purpose solution.
 
-## 21. Câu hỏi tự kiểm tra
+## 21. Self-Check Questions
 
-1. **Đổi `distributionUrl` có đủ chứng minh upgrade?** Không; phải kiểm behavior/tests/artifact/CI.
-2. **Vì sao không nâng JDK và Gradle cùng lúc?** Khó quy nguyên nhân regression.
-3. **Gradle9 Daemon cần tối thiểu JVM nào?** Java17.
-4. **Compiler Java17 có bắt buộc Daemon dùng cùng JVM?** Không, toolchain độc lập.
-5. **Lệnh nào report Wrapper version thực?** `./gradlew --version`.
-6. **Vì sao chạy Wrapper task hai lần?** Đồng bộ Wrapper properties/scripts/JAR.
-7. **`distributionSha256Sum` kiểm cái gì?** Distribution ZIP, khác Wrapper JAR checksum.
-8. **Vì sao cần warning-mode=all ở baseline?** Tìm APIs sắp bị xóa.
-9. **Vì sao `BUILD SUCCESSFUL` chưa đủ?** Có thể test không được thực thi.
-10. **Khi `test NO-SOURCE` là PASS?** Không nếu tests là yêu cầu bắt buộc.
-11. **Junit XML cần kiểm gì?** Tests count, failures/errors/skips, methods.
-12. **Một archive hash khác đã là regression?** Không, còn phải xem contents/behavior.
-13. **`UP-TO-DATE` nghĩa gì?** Action không chạy vì state hợp lệ.
-14. **`FROM-CACHE` nghĩa gì?** Outputs được restore từ cache, không chạy action.
-15. **Có dùng `--rerun-tasks` để đo up-to-date không?** Không, nó ép execution.
-16. **`--no-configuration-cache` có phải `--no-build-cache`?** Không; hai lớp khác nhau.
-17. **Custom Test task thay gì ở Gradle9?** Không còn implicit test source set defaults.
-18. **Gradle9 có thể fail khi sources có nhưng không discover tests?** Có.
-19. **`Project.exec` còn trên Gradle9?** Đã bị xóa, dùng API khác.
-20. **TestKit `withGradleVersion` kiểm OS mới không?** Không, chọn Gradle distribution nested build.
-21. **Performance comparison cần điều kiện gì?** Cùng host/JDK/cache states và nhiều mẫu.
-22. **Rollback có được dùng `git reset --hard` mặc định?** Không.
-23. **Rollback chỉ cần version banner đúng?** Không, phải PASS baseline behavior.
-24. **Tại sao phải giữ evidence ngoài `build`?** `clean` sẽ xóa `build`.
-25. **Bằng chứng đáng tin là gì?** Commands/exit codes thật, test results, stdout, artifact và dependency report.
-26. **Cần publish Build Scan mọi lúc?** Không nếu policy không cho phép.
-27. **Một required check được phép `-x test` không?** Không nếu nó được định nghĩa là verification gate.
-28. **Khi nào được nâng dependency đồng thời?** Khi tương thích bắt buộc và có evidence/changelog riêng.
-29. **Có bắt buộc JAR bitwise identical?** Chỉ khi release contract yêu cầu reproducible bytes trong môi trường kiểm soát.
-30. **Khi nào được ghi QA PASS cho upgrade thực tế?** Khi tất cả acceptance invariants đã được kiểm chứng qua chạy thật.
+1. **Is changing `distributionUrl` enough to prove an upgrade?** No; must verify behavior/tests/artifacts/CI.
+2. **Why not upgrade JDK and Gradle at once?** Hard to attribute regressions.
+3. **What minimum JVM does the Gradle 9 Daemon require?** Java 17.
+4. **Does compiling for Java 17 require the Daemon to run the same JVM?** No, toolchains are independent.
+5. **Which command reports the actual Wrapper version?** `./gradlew --version`.
+6. **Why run the Wrapper task twice?** To sync Wrapper properties, scripts, and JAR.
+7. **What does `distributionSha256Sum` verify?** The distribution ZIP, distinct from the Wrapper JAR checksum.
+8. **Why use `--warning-mode=all` at baseline?** To catch APIs slated for removal.
+9. **Why is `BUILD SUCCESSFUL` insufficient?** Tests might not have executed.
+10. **When is `test NO-SOURCE` a PASS?** Never if tests are a mandatory requirement.
+11. **What must be checked in JUnit XML?** Test counts, failures/errors/skips, and method names.
+12. **Does a differing archive hash imply a regression?** No; inspect contents/behavior too.
+13. **What does `UP-TO-DATE` mean?** Action skipped because local state is valid.
+14. **What does `FROM-CACHE` mean?** Outputs restored from cache without running the action.
+15. **Should `--rerun-tasks` be used to measure up-to-date?** No, it forces execution.
+16. **Is `--no-configuration-cache` the same as `--no-build-cache`?** No; two separate layers.
+17. **What changed on custom `Test` tasks in Gradle 9?** Implicit `test` source set defaults were removed.
+18. **Can Gradle 9 fail when sources exist but no tests are discovered?** Yes.
+19. **Does `Project.exec` still exist in Gradle 9?** Removed; use alternative APIs.
+20. **Does TestKit `withGradleVersion` test a new OS?** No, it picks the Gradle distribution for the nested build.
+21. **What conditions does a valid performance comparison need?** Same host/JDK/cache states and multiple samples.
+22. **Should rollback default to `git reset --hard`?** No.
+23. **Does rollback only require seeing the old version banner?** No, baseline behavior must PASS.
+24. **Why store evidence outside `build`?** `clean` deletes `build`.
+25. **What constitutes trustworthy evidence?** Real commands/exit codes, test results, stdout, artifacts, and dependency reports.
+26. **Must Build Scans always be published?** No, if policy prohibits.
+27. **Can a required check pass `-x test`?** No, if defined as a verification gate.
+28. **When is upgrading a dependency simultaneously justified?** When compatibility requires it, with dedicated evidence/changelogs.
+29. **Must JARs always be bitwise identical?** Only when release contracts require reproducible bytes in controlled environments.
+30. **When can QA PASS be recorded for a real upgrade?** Once all acceptance invariants have been verified via actual runs.
 
-## 22. Checklist nghiệm thu
+## 22. Acceptance Checklist
 
-- [ ] Có một baseline commit và source/Gradle script/JUnit versions cố định.
-- [ ] Trước nâng, Gradle Wrapper report đúng 8.14.6.
-- [ ] JVM chạy Daemon và compiler toolchain được ghi rõ.
-- [ ] Baseline JUnit XML có 3 tests PASS, không skip/zero-source.
-- [ ] Baseline app stdout chính xác `UPGRADE_OK;sum=7`.
-- [ ] Baseline JAR có required classes.
-- [ ] Đã thu before logs/version/dependency graphs.
-- [ ] Đã chạy `--warning-mode=all` và phân loại deprecations.
-- [ ] Đã đọc Gradle9 major guide và 9.x upgrading guide.
-- [ ] Gradle9 Daemon dùng Java17+.
-- [ ] Target Wrapper version ghim 9.9.0, không dùng `latest`.
-- [ ] Wrapper task chạy hai lần theo docs.
-- [ ] Wrapper properties/scripts/JAR đã được kiểm.
-- [ ] Official distribution/JAR checksums được xác minh.
-- [ ] Gradle9.9.0 `./gradlew --version` khởi động thành công.
-- [ ] Full after `clean check jar` chạy trên cùng source/JDK.
-- [ ] After JUnit XML có 3 tests thực thi và PASS.
-- [ ] After stdout giữ đúng behavior contract.
-- [ ] After JAR required entries còn đủ.
-- [ ] Runtime/test resolved dependencies được kiểm.
-- [ ] Task outcomes được hiểu, không lẫn `UP-TO-DATE`/`FROM-CACHE`.
-- [ ] Có negative control chứng minh tests bắt regression nếu cần.
-- [ ] Custom Test task/removed APIs được rà khi project dùng.
-- [ ] Third-party plugins support Gradle9 được xác minh.
-- [ ] Configuration/build cache kiểm riêng nếu là requirement.
-- [ ] CI required OS/JDK/jobs đều thật sự PASS.
-- [ ] Không bỏ checks bằng `-x test`/`ignoreFailures`/`--warning-mode=none`.
-- [ ] Có rollback chỉ Wrapper files mà không phá unrelated work.
-- [ ] Nếu đã merge, rollback dùng reviewed revert commit.
-- [ ] PR evidence ledger chỉ ghi actual results, không tự giả định.
-- [ ] Performance chỉ được tuyên bố khi đo đúng điều kiện.
+- [ ] Have a baseline commit and pinned source/Gradle script/JUnit versions.
+- [ ] Before upgrading, Gradle Wrapper reports exact 8.14.6.
+- [ ] Daemon JVM and compiler toolchain are recorded explicitly.
+- [ ] Baseline JUnit XML has 3 passing tests, zero skips/zero-source.
+- [ ] Baseline app stdout is exact `UPGRADE_OK;sum=7`.
+- [ ] Baseline JAR contains required classes.
+- [ ] Collected before logs/versions/dependency graphs.
+- [ ] Ran `--warning-mode=all` and triaged deprecations.
+- [ ] Read Gradle 9 major guide and 9.x upgrading guide.
+- [ ] Gradle 9 Daemon uses Java 17+.
+- [ ] Target Wrapper version pinned to 9.9.0, not `latest`.
+- [ ] Wrapper task run twice per docs.
+- [ ] Wrapper properties/scripts/JAR inspected.
+- [ ] Official distribution/JAR checksums verified.
+- [ ] Gradle 9.9.0 `./gradlew --version` starts successfully.
+- [ ] Full after `clean check jar` runs on the same source/JDK.
+- [ ] After JUnit XML has 3 executed and passing tests.
+- [ ] After stdout preserves the behavior contract.
+- [ ] After JAR required entries remain intact.
+- [ ] Runtime/test resolved dependencies checked.
+- [ ] Task outcomes understood, without confusing `UP-TO-DATE`/`FROM-CACHE`.
+- [ ] Negative control proves tests catch regressions if needed.
+- [ ] Custom `Test` tasks/removed APIs audited if used by the project.
+- [ ] Third-party plugin support for Gradle 9 verified.
+- [ ] Configuration/build cache tested separately if required.
+- [ ] CI required OS/JDK/jobs all genuinely PASS.
+- [ ] No checks bypassed via `-x test`/`ignoreFailures`/`--warning-mode=none`.
+- [ ] Wrapper-only rollback tested without destroying unrelated work.
+- [ ] If already merged, rollback uses a reviewed revert commit.
+- [ ] PR evidence ledger records only actual results, never assumptions.
+- [ ] Performance claimed only when measured under controlled conditions.
 
-## 23. Ghi nhớ
+## 23. Key Takeaways
 
-- **Nâng Gradle là một migration build platform, không đơn thuần là thay số version**.
-- **Chứng minh behavior trước nâng** bằng test XML, stdout, artifacts và dependency reports.
-- **Giữ JDK/source/dependencies ổn định** để cô lập biến Gradle distribution.
-- **Chạy Wrapper task hai lượt** và kiểm checksum/integrity.
-- **Gradle9 yêu cầu Daemon JVM17+, bỏ một số APIs cũ và thay Test task discovery/default conventions**.
-- **Không đánh đồng log/JAR hash differences với regression** nếu contract chỉ cần behavior/entries.
-- **Không xem zero tests, skipped tests hoặc cached outputs là một full execution test**.
-- **So performance riêng** sau khi functional gates đạt.
-- **Có CI gate, changelog warnings và rollback được kiểm** trước khi phát hành.
-- **Không ghi PASS cho phép thử chưa được chạy**.
+- **Upgrading Gradle is a build platform migration, not merely bumping a version number**.
+- **Prove pre-upgrade behavior** with test XML, stdout, artifacts, and dependency reports.
+- **Keep JDK/source/dependencies constant** to isolate the Gradle distribution variable.
+- **Run the Wrapper task in two passes** and verify checksums/integrity.
+- **Gradle 9 requires Daemon JVM 17+, removes several old APIs, and changes Test task discovery/default conventions**.
+- **Do not equate log/JAR hash differences with regressions** when contracts only require behavior/entries.
+- **Never treat zero tests, skipped tests, or cached outputs as a full execution test**.
+- **Benchmark performance separately** after functional gates pass.
+- **Have CI gates, warning triage, and tested rollbacks** before releasing.
+- **Never mark PASS for an unexecuted check**.
 
-## Tài liệu chính thức
+## Official Documentation
 
-- [Gradle 9.9.0 Release Notes](https://docs.gradle.org/current/release-notes.html): bản target và phát hành 7/11/2026.
-- [Gradle — Upgrade to Gradle 9](https://docs.gradle.org/current/userguide/upgrading_major_version_9.html): Java17, removed APIs, Test task changes và packaging/metadata.
-- [Gradle — Upgrade within Gradle 9.x](https://docs.gradle.org/current/userguide/upgrading_version_9.html): breaking changes và deprecations sau 9.0.
-- [Gradle — Upgrade within Gradle 8.x](https://docs.gradle.org/current/userguide/upgrading_version_8.html): chuẩn bị baseline và deprecated APIs.
-- [Gradle — Wrapper](https://docs.gradle.org/current/userguide/gradle_wrapper.html): version pinning, two-pass upgrade, checksum và integrity.
+- [Gradle 9.9.0 Release Notes](https://docs.gradle.org/current/release-notes.html): target version and release November 7, 2026.
+- [Gradle — Upgrade to Gradle 9](https://docs.gradle.org/current/userguide/upgrading_major_version_9.html): Java 17, removed APIs, Test task changes, and packaging/metadata.
+- [Gradle — Upgrade within Gradle 9.x](https://docs.gradle.org/current/userguide/upgrading_version_9.html): breaking changes and deprecations after 9.0.
+- [Gradle — Upgrade within Gradle 8.x](https://docs.gradle.org/current/userguide/upgrading_version_8.html): baseline preparation and deprecated APIs.
+- [Gradle — Wrapper](https://docs.gradle.org/current/userguide/gradle_wrapper.html): version pinning, two-pass upgrade, checksums, and integrity.
 - [Gradle — Compatibility Matrix](https://docs.gradle.org/current/userguide/compatibility.html): Gradle runtime JVM/toolchain requirements.
 - [Gradle — Java Toolchains](https://docs.gradle.org/current/userguide/toolchains.html): compiler/test launcher vs Gradle Daemon JVM.
 - [Gradle — Java Testing](https://docs.gradle.org/current/userguide/java_testing.html): `Test`, test discovery, reports.
 - [Gradle — Viewing and Debugging Dependencies](https://docs.gradle.org/current/userguide/viewing_debugging_dependencies.html): `dependencies`, `dependencyInsight`.
 - [Gradle — Configuration Cache](https://docs.gradle.org/current/userguide/configuration_cache.html): config state reuse/compatibility.
 - [Gradle — Build Cache](https://docs.gradle.org/current/userguide/build_cache.html): cached task outputs and correctness.
-- [Gradle — Incremental Build and Task Outcomes](https://docs.gradle.org/current/userguide/gradle_optimizations.html): outcomes/UP-TO-DATE/FROM-CACHE.
+- [Gradle — Incremental Build and Task Outcomes](https://docs.gradle.org/current/userguide/gradle_optimizations.html): outcomes/`UP-TO-DATE`/`FROM-CACHE`.
 - [Gradle — TestKit](https://docs.gradle.org/current/userguide/test_kit.html): consumer plugin tests with `withGradleVersion`.
-- [Gradle — Build Scans](https://docs.gradle.org/current/userguide/inspect.html): deprecation/performance diagnostics khi policy cho phép.
-- [Gradle — Security Best Practices](https://docs.gradle.org/current/userguide/best_practices_security.html): Wrapper JAR integrity và supply-chain controls.
+- [Gradle — Build Scans](https://docs.gradle.org/current/userguide/inspect.html): deprecation/performance diagnostics when policy allows.
+- [Gradle — Security Best Practices](https://docs.gradle.org/current/userguide/best_practices_security.html): Wrapper JAR integrity and supply-chain controls.

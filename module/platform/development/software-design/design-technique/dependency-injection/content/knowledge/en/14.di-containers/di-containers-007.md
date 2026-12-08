@@ -1,21 +1,21 @@
-# Reflection, sinh mã và các đánh đổi trong cơ chế lắp ghép
+# Reflection, Code Generation, and Trade-offs in Wiring Mechanisms
 
-Khi học **Dependency Injection (DI)** bằng Java thuần, ta thường tạo cộng tác viên rồi truyền trực tiếp vào constructor:
+When learning **Dependency Injection (DI)** in plain Java, we typically create collaborators and pass them directly into constructors:
 
 ```java
 EventStore store = new InMemoryEventStore();
 AuditService service = new AuditService(store, clock);
 ```
 
-Khi object graph mở rộng, một **DI container** có thể thay phần mã lắp ghép thủ công: tìm constructor, xác định dependency nào tương ứng với tham số nào, tạo các instance và quản lý scope. Có nhiều cách triển khai cơ chế này. Hai hướng nổi bật là **dùng reflection tại runtime** và **sinh mã lắp ghép trước lúc chạy** (*code generation*, thường ở giai đoạn compile/build hoặc AOT).
+As the object graph grows, a **DI container** can replace manual wiring code: finding constructors, determining which dependency corresponds to which parameter, creating instances, and managing scopes. There are multiple ways to implement this mechanism. Two prominent directions are **using reflection at runtime** and **generating wiring code before runtime** (*code generation*, typically at compile/build or AOT time).
 
-Điều cần hiểu là: **cơ chế lắp ghép không làm thay đổi bản chất của DI**. Lớp nghiệp vụ vẫn nên công khai collaborator qua constructor; composition root vẫn quyết định implementation và vòng đời; dữ liệu của mỗi lần gọi vẫn đi qua API nghiệp vụ. Reflection hay sinh mã là các cách thực hiện phần *composition*, mỗi cách có lợi ích và chi phí riêng.
+What is important to understand is: **the wiring mechanism does not change the essence of DI**. Business classes should still expose collaborators via constructors; the composition root still decides implementations and lifecycles; per-call data still flows through business APIs. Reflection and code generation are ways to execute the *composition* part, each with its own benefits and costs.
 
-Bài thuộc chương **Bộ chứa DI** của module Dependency Injection, sử dụng ví dụ Java 17 có thể đọc và chạy không cần framework. Trước khi dùng một container thực tế, ta cần hiểu nó có thể kiểm tra điều gì, có thể thất bại ở đâu và vì sao quyết định scope không thể giao phó hoàn toàn cho một kỹ thuật tạo đối tượng.
+This lesson belongs to the **DI Containers** chapter of the Dependency Injection module, using Java 17 examples you can read and run without a framework. Before adopting a real container, we need to understand what it can verify, where it can fail, and why scope decisions cannot be delegated entirely to an object-creation technique.
 
-## 1. Container cần thực hiện những việc gì?
+## 1. What Tasks Does a Container Need to Perform?
 
-Giả sử `AuditService` nhận một `EventStore` và một `Clock`:
+Suppose `AuditService` receives an `EventStore` and a `Clock`:
 
 ```java
 final class AuditService {
@@ -29,19 +29,19 @@ final class AuditService {
 }
 ```
 
-Để tạo `AuditService`, một cơ chế lắp ghép phải trả lời ít nhất bốn câu hỏi:
+To create `AuditService`, a wiring mechanism must answer at least four questions:
 
-1. **Phụ thuộc nào được yêu cầu?** Constructor cần `EventStore` và `Clock`.
-2. **Implementation nào được chọn?** `EventStore` là interface, có thể dùng `InMemoryEventStore`, `JdbcEventStore` hoặc fake khi kiểm thử.
-3. **Instance nào được cấp?** Dùng chung một `EventStore`, tạo mới mỗi lần resolve hay cấp theo request/transaction?
-4. **Ai sở hữu và đóng tài nguyên?** Nếu implementation mở file, pool hoặc client, cần biết khi nào tài nguyên được giải phóng.
+1. **Which dependencies are required?** The constructor needs `EventStore` and `Clock`.
+2. **Which implementation is selected?** `EventStore` is an interface; it might use `InMemoryEventStore`, `JdbcEventStore`, or a fake in tests.
+3. **Which instance is supplied?** Share one `EventStore`, create a new one on every resolution, or provide one per request/transaction?
+4. **Who owns and closes resources?** If the implementation opens files, pools, or clients, you must know when those resources are released.
 
-Phần quan hệ giữa đối tượng có thể biểu diễn bằng đồ thị:
+Object relationships can be represented as a graph:
 
 ```text
                  Composition root
                        │
-             chọn implementation
+             selects implementation
                        │
                        ▼
          ┌────────────────────────┐
@@ -56,13 +56,13 @@ Phần quan hệ giữa đối tượng có thể biểu diễn bằng đồ th�
       InMemoryEventStore
 ```
 
-Tự viết `new` là một cách lắp graph. DI container dùng cấu hình và một cơ chế phân giải để tạo graph tương tự. Có container kết hợp nhiều kỹ thuật: dùng reflection cho một số thành phần, mã sinh cho thành phần khác, hoặc sử dụng metadata sẵn có và factory do người dùng cung cấp.
+Writing `new` manually is one way to assemble the graph. A DI container uses configuration and a resolution mechanism to assemble a similar graph. Some containers combine multiple techniques: using reflection for some components, generated code for others, or prebuilt metadata and user-supplied factories.
 
-## 2. Reflection là gì trong cơ chế lắp ghép?
+## 2. What Is Reflection in Wiring Mechanisms?
 
-**Reflection** cho phép chương trình Java quan sát kiểu và thành viên của lớp khi đang chạy: xem constructor, tham số, annotation và gọi constructor thông qua API như `Class`, `Constructor` hoặc `Method`.
+**Reflection** allows a Java program to inspect class types and members at runtime: examining constructors, parameters, annotations, and invoking constructors via APIs such as `Class`, `Constructor`, or `Method`.
 
-Ví dụ cốt lõi:
+Core example:
 
 ```java
 Constructor<AuditService> constructor =
@@ -71,56 +71,56 @@ Constructor<AuditService> constructor =
 AuditService service = constructor.newInstance(store, clock);
 ```
 
-Đoạn mã giả định `AuditService` có constructor `public` đúng chữ ký; cần import `java.lang.reflect.Constructor` và xử lý các checked exception của reflection. Nếu constructor không công khai, cách truy cập sẽ chịu quy tắc Java access control và module system.
+This snippet assumes `AuditService` has a `public` constructor with that exact signature; it requires importing `java.lang.reflect.Constructor` and handling reflection's checked exceptions. If the constructor is non-public, access is subject to Java access control and the module system.
 
-Một bộ phân giải dùng reflection thường đi theo luồng:
+A reflection-based resolver typically follows this flow:
 
 ```text
                      Runtime
                         │
-              Yêu cầu AuditService
+              Request AuditService
                         │
                         ▼
-             Đọc metadata constructor
+           Read constructor metadata
                         │
                         ▼
-           Cần EventStore và Clock?
+           Needs EventStore and Clock?
                         │
              ┌──────────┴──────────┐
              ▼                     ▼
-       Tìm binding            Tìm instance
-      EventStore → ...         Clock đã đăng ký
+       Find binding          Find registered
+      EventStore → ...        Clock instance
              │                     │
              └──────────┬──────────┘
                         ▼
             Constructor.newInstance(...)
                         │
                         ▼
-                AuditService hợp lệ
+                Valid AuditService
 ```
 
-Nếu `AuditService` cần thêm collaborator, resolver có thể quan sát tham số constructor mới mà **không sửa mã duyệt graph**. Đó là một lý do reflection thuận tiện cho container tổng quát.
+If `AuditService` needs another collaborator, the resolver can inspect the new constructor parameter **without changing the graph-traversal code**. That is one reason reflection is convenient for general-purpose containers.
 
-Tuy nhiên, reflection chỉ nói cho ta **class yêu cầu kiểu nào**. Nó không tự biết chọn implementation đúng, scope phù hợp, qualifier nào ưu tiên hoặc ai đóng tài nguyên. Những quyết định này vẫn cần registration, quy ước, annotation và logic của container.
+However, reflection only tells us **which types a class requests**. It does not know on its own which implementation to choose, which scope is appropriate, which qualifier takes precedence, or who closes resources. Those decisions still require registrations, conventions, annotations, and container logic.
 
-### Reflection không nhất thiết xuất hiện ở mọi lời gọi nghiệp vụ
+### Reflection Does Not Necessarily Appear on Every Business Call
 
-Một container có thể dùng reflection **khi tạo object graph**, sau đó service gọi collaborator qua interface Java bình thường:
+A container can use reflection **when building the object graph**, after which services invoke collaborators through normal Java interfaces:
 
 ```java
 AuditService service = containerResolveAuditService();
 
-// Sau khi lắp xong, đây là lời gọi Java thông thường.
+// After wiring, this is an ordinary Java method call.
 service.record("order-created");
 ```
 
-Vì vậy không nên suy luận rằng “container dùng reflection thì mọi lời gọi của ứng dụng đều chậm do reflection”. Chi phí metadata/constructor có thể nằm chủ yếu ở lúc khởi động hoặc lần phân giải đầu tiên; có container cache metadata hoặc dùng các kỹ thuật tối ưu khác. Hiệu năng thực tế phụ thuộc implementation, tần suất tạo đối tượng, scope và khối lượng nghiệp vụ.
+Therefore, do not conclude that "because a container uses reflection, every call in the application is slowed down by reflection." Metadata/constructor overhead may sit mostly at startup or first resolution; containers can cache metadata or apply other optimizations. Actual performance depends on the implementation, object-creation frequency, scopes, and business workload.
 
-## 3. Sinh mã lắp ghép là gì?
+## 3. What Is Code Generation for Wiring?
 
-Với **code generation**, một công cụ đọc mô tả dependency **trước khi ứng dụng chạy**, rồi tạo ra mã nguồn hoặc bytecode biết gọi trực tiếp các constructor cần thiết.
+With **code generation**, a tool reads dependency descriptions **before the application runs**, then emits source code or bytecode that calls the required constructors directly.
 
-Ví dụ, từ graph đã xác định, công cụ có thể tạo mã tương đương:
+For example, from a known graph, a tool might generate code equivalent to:
 
 ```java
 final class GeneratedApplicationGraph {
@@ -131,14 +131,14 @@ final class GeneratedApplicationGraph {
 }
 ```
 
-Đây là **mẫu mã có thể được sinh**, không phải ví dụ về một annotation processor cụ thể. `AuditService` vẫn dùng constructor injection như trước; chỉ khác là quá trình chọn và gọi constructor đã được diễn đạt bằng câu lệnh Java tường minh.
+This is a **sample of code that could be generated**, not an example of a specific annotation processor. `AuditService` still uses constructor injection as before; the only difference is that choosing and invoking constructors has been expressed as explicit Java statements.
 
-Sơ đồ hai thời điểm:
+Diagram of the two phases:
 
 ```text
-Sinh mã trước runtime:
+Pre-runtime code generation:
 
-   Java source + metadata/registration
+   Java source + metadata/registrations
                   │
                   ▼
       Processor / source generator
@@ -147,34 +147,34 @@ Sinh mã trước runtime:
       GeneratedApplicationGraph.java
                   │
                   ▼
-           Java compiler
+            Java compiler
                   │
                   ▼
-         Bytecode ứng dụng
+         Application bytecode
                   │
                Runtime
                   │
                   ▼
-     Gọi new và constructor trực tiếp
+     Direct new and constructor calls
                   │
                   ▼
              Object graph
 ```
 
-Trong hệ sinh thái Java, việc sinh mã có thể được thực hiện qua **annotation processing** trong quá trình biên dịch, một bước build sinh source, sinh bytecode, hoặc một công đoạn **Ahead-of-Time (AOT)** có thêm phân tích ứng dụng. Những kỹ thuật này không hoàn toàn đồng nghĩa:
+In the Java ecosystem, code generation may happen through **annotation processing** during compilation, a build step generating source, bytecode generation, or an **Ahead-of-Time (AOT)** step performing additional application analysis. These techniques are not strictly synonymous:
 
-- **Annotation processor:** công cụ đọc annotation và cấu trúc mã nguồn do compiler cung cấp để tạo source/metadata mới.
-- **Source/bytecode generator:** tạo mã lắp ghép dựa trên thông tin đã biết; không bắt buộc dùng annotation.
-- **AOT processing:** phân tích và chuẩn bị một phần công việc trước runtime; có thể bao gồm code generation, metadata tối ưu hoặc cấu hình cho môi trường triển khai cụ thể.
-- **Runtime reflection:** vẫn có thể tồn tại ở các phần khác của cùng ứng dụng dù container dùng mã sinh cho graph.
+- **Annotation processor:** a tool reading annotations and source structures exposed by the compiler to produce new sources/metadata.
+- **Source/bytecode generator:** produces wiring code from known information; does not necessarily rely on annotations.
+- **AOT processing:** analyzes and prepares part of the work before runtime; may include code generation, optimized metadata, or configuration for a specific deployment target.
+- **Runtime reflection:** may still exist in other parts of the same application even when the container uses generated code for the graph.
 
-Vì thế, cặp đối lập chính trong bài là **“phát hiện và lắp phụ thuộc chủ yếu khi chạy”** so với **“chuẩn bị nhiều quyết định lắp ghép trong build”**, thay vì coi mọi framework chỉ thuộc đúng một trong hai nhóm.
+Therefore, the primary contrast in this lesson is **"discovering and wiring dependencies primarily at runtime"** versus **"preparing many wiring decisions during the build"**, rather than forcing every framework strictly into one camp.
 
-## 4. Ví dụ Java 17: cùng một graph, hai cơ chế lắp ghép
+## 4. Java 17 Example: One Graph, Two Wiring Mechanisms
 
-Ví dụ sau chủ ý viết một resolver reflection **rất nhỏ** rồi đối chiếu với một factory gọi constructor trực tiếp. Nó minh họa cơ chế, không nhằm xây DI container dùng production.
+The following example intentionally writes a **minimal** reflection resolver and compares it against a factory invoking constructors directly. It illustrates the mechanism rather than aiming to build a production DI container.
 
-Lưu toàn bộ vào `WiringMechanismsDemo.java`:
+Save the entire snippet to `WiringMechanismsDemo.java`:
 
 ```java
 import java.lang.reflect.Constructor;
@@ -190,7 +190,7 @@ import java.util.Objects;
 
 public final class WiringMechanismsDemo {
 
-    // Contract của cộng tác viên.
+    // Collaborator contract.
     interface EventStore {
         String save(String event);
     }
@@ -204,7 +204,7 @@ public final class WiringMechanismsDemo {
         }
     }
 
-    // Consumer chỉ biết hợp đồng, không biết cách lắp ghép.
+    // Consumer knows only the contract, not the wiring mechanism.
     static final class AuditService {
         private final EventStore store;
         private final Clock clock;
@@ -220,7 +220,7 @@ public final class WiringMechanismsDemo {
         }
     }
 
-    // Resolver minh họa: một public constructor cho mỗi class.
+    // Illustrative resolver: one public constructor per class.
     static final class ReflectiveResolver {
         private final Map<Class<?>, Class<?>> bindings;
         private final Map<Class<?>, Object> suppliedInstances;
@@ -304,7 +304,7 @@ public final class WiringMechanismsDemo {
         }
     }
 
-    // Factory viết tay mô phỏng dạng code mà generator có thể tạo.
+    // Hand-written factory simulating code a generator might emit.
     static final class GeneratedStyleGraph {
         static AuditService createAuditService(Clock clock) {
             EventStore store = new InMemoryEventStore();
@@ -337,61 +337,61 @@ public final class WiringMechanismsDemo {
 }
 ```
 
-Chạy với JDK 17 trở lên:
+Run with JDK 17 or higher:
 
 ```bash
 javac WiringMechanismsDemo.java
 java WiringMechanismsDemo
 ```
 
-Kết quả dự kiến:
+Expected output:
 
 ```text
 reflection=stored(2026-01-01T00:00:00Z|order-created)
 generated-style=stored(2026-01-01T00:00:00Z|order-created)
 ```
 
-### Đọc nhánh reflection
+### Reading the Reflection Branch
 
-`ReflectiveResolver.resolve(AuditService.class)` mở một lần phân giải graph. Nó đọc constructor public của `AuditService`, thấy hai tham số `EventStore` và `Clock`:
+`ReflectiveResolver.resolve(AuditService.class)` initiates a graph resolution. It reads `AuditService`'s public constructor and sees two parameters: `EventStore` and `Clock`:
 
-- Với `EventStore`, map `bindings` chỉ định `InMemoryEventStore`, nên resolver tiếp tục tìm constructor của lớp này và tạo instance.
-- Với `Clock`, map `suppliedInstances` đã cung cấp một instance; resolver dùng lại instance đó.
-- Sau khi có đủ đối số, resolver gọi `Constructor.newInstance(...)` để tạo `AuditService`.
+- For `EventStore`, the `bindings` map specifies `InMemoryEventStore`, so the resolver proceeds to inspect its constructor and create an instance.
+- For `Clock`, the `suppliedInstances` map already provides an instance; the resolver reuses it.
+- Once all arguments are ready, the resolver calls `Constructor.newInstance(...)` to construct `AuditService`.
 
-Map `bindings` trả lời câu hỏi **“dùng implementation nào?”**. Map `suppliedInstances` trả lời một phần câu hỏi **“dùng instance có sẵn nào?”**. Việc chọn một `Clock` cố định còn giúp test có kết quả xác định, không phụ thuộc giờ hệ thống.
+The `bindings` map answers **"which implementation should be used?"**. The `suppliedInstances` map partially answers **"which existing instance should be used?"**. Using a fixed `Clock` also makes tests deterministic rather than depending on system time.
 
-Để tránh đệ quy vô hạn khi có vòng constructor, resolver duy trì `path` riêng cho mỗi lần phân giải. Nếu A đang xây cần B rồi B lại cần A, resolver phát hiện type lặp trong đường đi và báo lỗi. Đây mới là kiểm tra chu trình đơn giản: container thực tế có thể cần xử lý provider, lazy dependency, qualifier và graph có nhiều registration.
+To avoid infinite recursion on constructor cycles, the resolver maintains a `path` per resolution. If A is being constructed and needs B, and B in turn needs A, the resolver detects the repeated type in the path and fails. This is only a basic cycle check: real containers may need to handle providers, lazy dependencies, qualifiers, and graphs with multiple registrations.
 
-### Đọc nhánh mã sinh
+### Reading the Generated-Code Branch
 
-`GeneratedStyleGraph.createAuditService(fixedClock)` không cần suy ra constructor bằng reflection lúc chạy. Nó có sẵn đường lắp ghép:
+`GeneratedStyleGraph.createAuditService(fixedClock)` does not need to infer constructors via reflection at runtime. It already has the wiring path:
 
 ```java
 EventStore store = new InMemoryEventStore();
 return new AuditService(store, clock);
 ```
 
-Nếu ai đó đổi constructor của `AuditService` và không cập nhật factory, Java compiler có thể báo lỗi ngay tại lệnh `new AuditService(...)`. Trong một hệ thống sinh mã thật, bước generate phải chạy đúng quy trình build để factory được cập nhật.
+If someone changes `AuditService`'s constructor without updating the factory, the Java compiler reports an error right at `new AuditService(...)`. In a real code-generation system, the generation step must run as part of the build process so the factory stays updated.
 
-Cả hai nhánh đều dùng **constructor injection**; thuật toán nghiệp vụ trong `AuditService.record(...)` không cần biết cơ chế wiring. Đây là lợi ích thiết kế quan trọng nhất của việc đặt ranh giới DI đúng chỗ.
+Both branches use **constructor injection**; business logic inside `AuditService.record(...)` needs no knowledge of the wiring mechanism. That is the most important design payoff of placing DI boundaries in the right spot.
 
-### Những giới hạn có chủ ý của resolver minh họa
+### Intentional Limitations of the Illustrative Resolver
 
-Resolver nhỏ ở trên **không** có đầy đủ tính năng của một DI container:
+The small resolver above does **not** include the full capabilities of a DI container:
 
-- Chỉ chấp nhận **đúng một constructor public** cho mỗi concrete class, không có quy tắc `@Inject` hay lựa chọn constructor phức tạp.
-- Chỉ bind theo `Class<?>`; không hiểu qualifier, tên, generic type đầy đủ hoặc nhiều registration cho cùng interface.
-- Mặc định tạo mới các đối tượng được resolve và không cache chúng; `suppliedInstances` chỉ cấp instance đăng ký sẵn. Đây **không phải** một bộ quản lý scope.
-- Không triển khai lifecycle hook, tự động đóng tài nguyên, kiểm tra thread safety, circular proxy, interception hay transaction.
-- Không hỗ trợ tùy ý constructor private; Java module system có thể hạn chế reflective access. Ví dụ dùng constructor public để tránh phụ thuộc vào việc mở quyền truy cập.
-- Chưa phân biệt rõ các lỗi mang tính nghiệp vụ do constructor ném với chính sách lỗi của một container production; ví dụ bọc chúng để bổ sung ngữ cảnh.
+- Accepts **exactly one public constructor** per concrete class, with no `@Inject` rules or complex constructor selection.
+- Binds only by `Class<?>`; does not understand qualifiers, names, full generic types, or multiple registrations for the same interface.
+- Creates new objects by default on resolution and does not cache them; `suppliedInstances` only supplies pre-registered instances. This is **not** a scope manager.
+- Does not implement lifecycle hooks, automatic resource closing, thread-safety checks, circular proxies, interception, or transactions.
+- Does not support arbitrary private constructors; the Java module system can restrict reflective access. The example uses public constructors to avoid depending on opening access rights.
+- Does not clearly distinguish business exceptions thrown by constructors from a production container's error policies; the example wraps them to add context.
 
-Không nên đưa resolver này vào sản phẩm thực tế. Nó là công cụ học để hiểu **reflection thực hiện việc khám phá và gọi constructor ra sao**, rồi so sánh với việc biết trước graph trong mã được sinh.
+Do not put this resolver into production. It is a learning tool to see **how reflection discovers and invokes constructors**, and compare it against knowing the graph ahead of time in generated code.
 
-## 5. Kiểm thử Java thuần: kết quả, lỗi binding và thời điểm phân giải
+## 5. Plain Java Testing: Output, Binding Errors, and Resolution Timing
 
-Lưu `WiringMechanismsCheck.java` bên cạnh `WiringMechanismsDemo.java`:
+Save `WiringMechanismsCheck.java` alongside `WiringMechanismsDemo.java`:
 
 ```java
 import java.time.Clock;
@@ -428,7 +428,7 @@ public final class WiringMechanismsCheck {
                 "The two compositions produced different behavior");
         }
 
-        // Resolver ví dụ tạo một graph mới ở mỗi lần resolve.
+        // Example resolver builds a new graph on each resolution.
         if (resolver.resolve(WiringMechanismsDemo.AuditService.class)
                 == resolver.resolve(
                     WiringMechanismsDemo.AuditService.class)) {
@@ -436,7 +436,7 @@ public final class WiringMechanismsCheck {
                 "Expected a new service per resolution");
         }
 
-        // Thiếu mapping cho EventStore: lỗi khi runtime resolve.
+        // Missing mapping for EventStore: fails at runtime resolution.
         var incomplete = new WiringMechanismsDemo.ReflectiveResolver(
             Map.of(), Map.of(Clock.class, clock)
         );
@@ -455,7 +455,7 @@ public final class WiringMechanismsCheck {
                 "Expected an error for missing EventStore binding");
         }
 
-        // Với constructor injection, test dùng fake trực tiếp.
+        // With constructor injection, tests use fakes directly.
         WiringMechanismsDemo.EventStore fake =
             event -> "fake:" + event;
 
@@ -474,102 +474,102 @@ public final class WiringMechanismsCheck {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac WiringMechanismsDemo.java WiringMechanismsCheck.java
 java WiringMechanismsCheck
 ```
 
-Kết quả dự kiến: `PASS`.
+Expected output: `PASS`.
 
-Bài kiểm tra minh họa ba điều: hai cơ chế wiring có thể cấp những collaborator **tương đương về hành vi**; resolver reflection có thể chỉ phát hiện thiếu binding **khi resolve**; và lớp nghiệp vụ vẫn có thể được kiểm thử bằng fake trực tiếp qua constructor, không cần chạy bất kỳ container nào.
+The test illustrates three things: two wiring mechanisms can supply **behaviorally equivalent** collaborators; a reflective resolver may only catch missing bindings **at resolution time**; and business classes can still be tested with fakes directly via constructors, without running any container.
 
-Cũng cần nhớ: resolver ở ví dụ chọn chính sách **tạo mới** cho class không đăng ký sẵn. Việc hai lời gọi `resolve(AuditService.class)` trả về hai instance khác nhau là do **chính sách của resolver này**, không phải tính chất bắt buộc của reflection. Một container phản chiếu vẫn có thể cung cấp singleton, request scope hoặc transient; mã sinh cũng vậy.
+Also remember: the sample resolver chose a **create-new** policy for non-pre-registered classes. Having two calls to `resolve(AuditService.class)` return two distinct instances is a **policy of this resolver**, not a mandatory property of reflection. A reflective container can still provide singletons, request scopes, or transients; generated code can do the same.
 
-## 6. Bảng so sánh reflection và sinh mã
+## 6. Comparison Table: Reflection vs. Code Generation
 
-| Khía cạnh | Chủ yếu dựa vào reflection runtime | Chủ yếu dựa vào mã sinh trước runtime |
+| Aspect | Primarily Runtime Reflection | Primarily Pre-Runtime Code Generation |
 |---|---|---|
-| Cách tìm quan hệ phụ thuộc | Đọc metadata và constructor khi ứng dụng chạy hoặc khi resolve | Phân tích source/metadata tại build, chuẩn bị lệnh tạo graph |
-| Khả năng thay đổi graph lúc chạy | Có thể linh hoạt hơn nếu cơ chế registry cho phép | Thường cần graph hoặc nhánh lựa chọn đã được dự liệu; vẫn có thể gọi factory động |
-| Phát hiện thiếu binding | Có thể ở startup nếu container validate/eager create; có thể muộn nếu lazy | Có thể sớm ở compile/build khi thông tin đầy đủ; không bắt được mọi cấu hình runtime |
-| Chi phí lúc build | Ít hoặc không có bước sinh mã riêng | Có thêm processor, mã sinh, bước build và khả năng phát sinh lỗi toolchain |
-| Chi phí lúc startup | Có thể cần scan metadata, xác định constructor và xây graph | Có thể giảm công việc khám phá động; vẫn phải tạo instance và mở tài nguyên |
-| Overhead khi resolve | Có thể có lookup/reflective construction; có thể cache hoặc tối ưu | Thường gọi factory/constructor trực tiếp; vẫn có scope lookup và điều kiện |
-| Debugging | Có thể cần đọc trace phân giải và cấu hình container | Có thể xem generated source nhưng stack trace có lớp/hàm sinh ra |
-| Dynamic plugin | Thuận lợi khi phải khám phá kiểu/annotation mới ở runtime | Cần thiết kế registry/điểm mở rộng phù hợp, có thể vẫn dùng reflection |
-| Đóng gói native/AOT | Cần quan tâm metadata reflective access nếu có closed-world analysis | Thường thuận lợi hơn cho phân tích trước runtime, tùy stack |
-| Scope và disposal | Do container và cấu hình quyết định | Cũng do container và cấu hình quyết định |
+| How dependencies are discovered | Reads metadata and constructors while the app runs or during resolution | Analyzes source/metadata at build time, prepares graph-creation calls |
+| Runtime graph flexibility | Can be more flexible if registry mechanisms permit | Often needs anticipated graph or selection branches; can still call dynamic factories |
+| Detecting missing bindings | Can be at startup if container validates/eagerly creates; later if lazy | Can be early at compile/build when info is complete; cannot catch every runtime config |
+| Build-time cost | Little or no separate codegen step | Adds processor, generated code, build step, and potential toolchain failures |
+| Startup cost | May need to scan metadata, inspect constructors, and build graph | Can reduce dynamic discovery work; still must instantiate objects and open resources |
+| Resolution overhead | May incur lookup/reflective construction; can cache or optimize | Usually invokes factories/constructors directly; still has scope lookups and conditions |
+| Debugging | May require reading resolution traces and container config | Can inspect generated source, though stack traces include generated classes/methods |
+| Dynamic plugins | Convenient when new types/annotations must be discovered at runtime | Requires designing appropriate registries/extension points; may still use reflection |
+| Native/AOT packaging | Requires attention to reflective-access metadata under closed-world analysis | Often friendlier to pre-runtime analysis, depending on stack |
+| Scope and disposal | Determined by container and configuration | Also determined by container and configuration |
 
-**Không kết luận “sinh mã luôn nhanh hơn” hoặc “reflection luôn chậm” nếu chưa đo**. Phần lớn thời gian của ứng dụng nghiệp vụ có thể nằm ở I/O, database, serialization hoặc thuật toán, không phải constructor. Chi phí tạo object graph chỉ nổi bật ở ứng dụng khởi động liên tục, khởi tạo nhiều bean hoặc resolve transient với tần suất rất cao.
+**Do not conclude "generated code is always faster" or "reflection is always slow" without measuring.** Most time in business applications may be spent in I/O, databases, serialization, or algorithms rather than constructors. Object-graph creation cost stands out primarily in applications that restart constantly, instantiate huge bean counts, or resolve transients at very high frequencies.
 
-Một container dùng reflection nhưng chỉ introspect một lần và cache metadata có thể hoạt động hiệu quả. Một container dùng generated factory nhưng tạo quá nhiều object hoặc mở kết nối lặp vẫn có thể chậm. Kết quả phụ thuộc **thiết kế graph và workload cụ thể**.
+A reflection-based container that introspects once and caches metadata can perform well. A code-generated factory container that allocates too many objects or repeatedly opens connections can still be slow. Results depend on **graph design and specific workloads**.
 
-## 7. Thời điểm phát hiện lỗi: compile, build, startup hay request?
+## 7. When Are Errors Detected: Compile, Build, Startup, or Request?
 
-Một lợi ích được quảng bá cho code generation là **“phát hiện lỗi sớm”**. Điều đó đúng trong nhiều trường hợp, nhưng cần phân biệt lỗi nào có thể xác định trước.
+One advertised benefit of code generation is **"early error detection."** That holds in many cases, yet you must distinguish which errors can be determined ahead of time.
 
-### Lỗi có thể phát hiện từ source/type
+### Errors Detectable from Source/Types
 
-Nếu factory đã được sinh với lệnh:
+If a factory was generated with:
 
 ```java
 return new AuditService(store, clock);
 ```
 
-và constructor chuyển thành:
+and the constructor changes to:
 
 ```java
 AuditService(EventStore store, Clock clock, RetryPolicy retry)
 ```
 
-thì factory cũ sẽ không biên dịch được. Compiler báo vấn đề về chữ ký; generator phù hợp có thể tạo lại factory với dependency mới hoặc báo thiếu binding ở giai đoạn build.
+then the old factory will fail to compile. The compiler reports a signature mismatch; an appropriate generator can regenerate the factory with the new dependency or report a missing binding during the build phase.
 
-### Lỗi chỉ xuất hiện khi cấu hình cụ thể có hiệu lực
+### Errors That Only Surface When Specific Configuration Takes Effect
 
-Giả sử ứng dụng chọn `EventStore` theo `STORAGE_MODE` đọc từ biến môi trường:
+Suppose the application chooses `EventStore` from an environment variable `STORAGE_MODE`:
 
 ```text
 STORAGE_MODE=memory   → InMemoryEventStore
 STORAGE_MODE=jdbc     → JdbcEventStore
-STORAGE_MODE=unknown  → lỗi cấu hình
+STORAGE_MODE=unknown  → configuration error
 ```
 
-Ngay cả khi mã sinh chứa factory cho cả hai implementation, giá trị `unknown` vẫn có thể chỉ được đọc khi ứng dụng chạy. Việc xác minh biến môi trường, credential, network và readiness phải có bước runtime phù hợp.
+Even if generated code contains factories for both implementations, the value `unknown` may still only be read when the application runs. Verifying environment variables, credentials, network, and readiness must have proper runtime checks.
 
-### Lỗi chỉ xuất hiện ở nhánh lazy hoặc dynamic
+### Errors That Surface Only on Lazy or Dynamic Branches
 
-Một container có thể đăng ký rất nhiều thành phần nhưng chỉ tạo một số thành phần khi chúng được yêu cầu. Nếu chỉ kiểm tra graph đã dùng trong lúc startup, dependency thiếu ở nhánh ít được gọi có thể không lộ ra cho tới runtime. **Eager validation** hoặc build-time graph analysis có thể mở rộng mức kiểm tra, nhưng phải xem cơ chế cụ thể có bao phủ mọi registration/nhánh hay không.
+A container may register many components yet only instantiate some when requested. If validation checks only the graph used at startup, missing dependencies on rarely called branches may stay hidden until runtime. **Eager validation** or build-time graph analysis can broaden checks, yet you must verify whether the specific mechanism covers every registration and branch.
 
-| Lỗi | Điểm phát hiện sớm có thể đạt |
+| Error | Earliest Achievable Detection Point |
 |---|---|
-| Sai số tham số của lệnh `new` trong mã đã sinh | Compile |
-| Thiếu binding của một dependency cố định và generator biết toàn bộ graph | Build/compile |
-| Qualifier trùng hoặc mapping mơ hồ | Build hoặc startup, tùy container |
-| Config môi trường chứa key không hợp lệ | Startup khi parse config |
-| Credential sai hoặc database không sẵn sàng | Startup/readiness hoặc trong runtime |
-| Provider tạo dependency theo dữ liệu request mà không tìm được implementation | Khi nhánh runtime được thực thi |
-| Singleton giữ tài nguyên request đã đóng | Có thể phát hiện qua scope validation; đôi khi chỉ lộ trong test/runtime |
+| Wrong parameter count in `new` inside generated code | Compile |
+| Missing binding for a fixed dependency when generator knows the whole graph | Build/compile |
+| Duplicate qualifier or ambiguous mapping | Build or startup, depending on container |
+| Invalid key in environment configuration | Startup when parsing config |
+| Bad credentials or unavailable database | Startup/readiness or runtime |
+| Provider creates dependency from request data and finds no implementation | When the runtime branch executes |
+| Singleton holds a closed request resource | Can be caught via scope validation; sometimes only surfaces in tests/runtime |
 
-Một đường lắp ghép đáng tin cậy thường kết hợp **compiler checks**, **validation tại composition root**, **readiness**, **kiểm thử graph** và **xử lý lỗi vận hành**, thay vì đặt mọi kỳ vọng vào reflection hoặc code generation.
+A reliable wiring pipeline combines **compiler checks**, **composition-root validation**, **readiness checks**, **graph testing**, and **operational error handling**, rather than pinning all expectations on reflection or code generation alone.
 
-## 8. Tính linh hoạt lúc chạy và ranh giới extension
+## 8. Runtime Flexibility and Extension Boundaries
 
-Reflection hữu ích nếu ứng dụng thực sự phải khám phá class hoặc plugin từ metadata runtime. Ví dụ plugin host tải module mới, quét các implementation theo hợp đồng và cấp chúng vào graph.
+Reflection is helpful if an application genuinely must discover classes or plugins from runtime metadata—for example, a plugin host loading new modules, scanning implementations matching a contract, and supplying them to the graph.
 
-Nhưng “có reflection” không đồng nghĩa **container được phép tự động lựa chọn mọi class tìm thấy**. Ứng dụng phải kiểm soát:
+Yet "having reflection" does not mean **the container is allowed to automatically select every class it finds**. The application must control:
 
-- **Trust boundary:** plugin có được phép tải/chạy không, ai phê duyệt và cách cách ly?
-- **Contract:** class có thực sự đáp ứng interface và tiền điều kiện của hệ thống không?
-- **Qualifier/key:** nếu nhiều class cùng thỏa một interface, chọn instance nào?
-- **Lifecycle:** khi thay plugin, instance cũ có còn công việc đang chạy không?
-- **Lỗi:** nếu plugin thiếu constructor hoặc thiếu binding, báo lỗi ở thời điểm nào?
+- **Trust boundary:** is the plugin permitted to load/run, who approves it, and how is it isolated?
+- **Contract:** does the class genuinely satisfy the system's interface and preconditions?
+- **Qualifier/key:** if multiple classes satisfy an interface, which instance is chosen?
+- **Lifecycle:** when swapping plugins, do old instances still have running work?
+- **Errors:** if a plugin lacks a constructor or binding, when is the error reported?
 
-Mã sinh vẫn có thể hỗ trợ động **trong một danh sách lựa chọn đã biết** bằng factory hoặc switch được sinh:
+Generated code can still support dynamic choices **across a known list of options** via generated factories or switches:
 
 ```java
-// Mã minh họa khi các implementation đều được biết tại build.
+// Illustrative code when implementations are all known at build time.
 EventStore createStore(StorageMode mode) {
     return switch (mode) {
         case MEMORY -> new InMemoryEventStore();
@@ -578,37 +578,37 @@ EventStore createStore(StorageMode mode) {
 }
 ```
 
-Đoạn trên là pseudocode vì `StorageMode`, `JdbcEventStore` và `config` phụ thuộc ứng dụng. Runtime vẫn chọn `mode`; mã sinh chỉ chuẩn bị sẵn các đường xây object. Nếu cần tải **class chưa từng biết tại build**, hệ thống có thể phải kết hợp plugin loader, reflection, service provider hoặc cách tiếp cận động khác.
+This snippet is pseudocode because `StorageMode`, `JdbcEventStore`, and `config` depend on the application. Runtime still chooses `mode`; generated code simply pre-builds the object-construction paths. If you must load **classes completely unknown at build time**, the system may need plugin loaders, reflection, service providers, or other dynamic approaches.
 
-## 9. Reflection và Java module system, native image
+## 9. Reflection, the Java Module System, and Native Images
 
-Trong JVM thông thường, reflection tuân theo quyền truy cập của Java. `getConstructors()` chỉ liệt kê constructor public; để truy cập thành viên không công khai có thể phải dùng `getDeclaredConstructors()` và cơ chế quyền truy cập phản chiếu. Với **Java Platform Module System (JPMS)**, việc mở quyền sâu vào package có giới hạn rõ ràng; tùy cấu hình, yêu cầu mở package bằng cơ chế module `opens` hoặc cách khác được thư viện hỗ trợ.
+On a standard JVM, reflection obeys Java access rules. `getConstructors()` only lists public constructors; accessing non-public members may require `getDeclaredConstructors()` and reflective access mechanisms. With the **Java Platform Module System (JPMS)**, deep access into packages has strict boundaries; depending on configuration, packages must be opened via module `opens` directives or library-supported mechanisms.
 
-Vì vậy một container dùng reflection cần hiểu **quy tắc đóng gói module**, không nên xem `setAccessible(true)` là giải pháp chung cho mọi package và mọi runtime.
+Hence, a reflection-based container must respect **module encapsulation rules**, rather than treating `setAccessible(true)` as a universal solution for every package and runtime.
 
-Ở môi trường **native image hoặc AOT theo mô hình closed-world**, công cụ build cần biết trước những class, constructor hoặc thành viên có thể được truy cập động. Một số hình thức reflective access cần metadata, registration/hints hoặc phân tích mà toolchain hỗ trợ. Mã sinh gọi constructor trực tiếp có thể làm cho quan hệ kiểu và lời gọi dễ phân tích hơn, nhưng **không đồng nghĩa toàn bộ ứng dụng hết reflection**: JSON serialization, plugin loading, proxy hoặc các thư viện khác vẫn có thể cần xử lý đặc biệt.
+In **native image or closed-world AOT** environments, build tools must know ahead of time which classes, constructors, or members may be accessed dynamically. Certain forms of reflective access require metadata, registrations/hints, or toolchain-supported analysis. Generated code calling constructors directly can make type relationships and call sites easier to analyze, yet **that does not mean the entire application is free of reflection**: JSON serialization, plugin loading, proxies, or other libraries may still need special handling.
 
-Các đánh đổi thường thấy:
+Common trade-offs:
 
-| Mục tiêu | Điều cần xem xét |
+| Goal | What to Consider |
 |---|---|
-| Chạy trên JVM, ứng dụng nhỏ | Độ đơn giản và khả năng đọc composition có thể quan trọng hơn tối ưu wiring |
-| Khởi động nhanh, cold start thường xuyên | Đo thời gian scan, graph creation và initialization; cân nhắc build-time preparation |
-| Đóng gói native image | Kiểm tra reflective metadata và hỗ trợ AOT của cả framework lẫn thư viện |
-| Plugin được thêm lúc runtime | Cần cơ chế discovery/loader, kiểm tra bảo mật và vòng đời rõ |
-| Nhiều module Java với encapsulation nghiêm | Kiểm tra reflective access và public API thay vì dựa vào truy cập private |
+| JVM deployment, small application | Simplicity and readability of composition may outweigh wiring micro-optimizations |
+| Fast startup, frequent cold starts | Measure scan, graph creation, and initialization time; consider build-time preparation |
+| Native image packaging | Verify reflective metadata and AOT support across both framework and libraries |
+| Plugins added at runtime | Need clear discovery/loader mechanisms, security checks, and lifecycles |
+| Multiple Java modules with strict encapsulation | Rely on public contracts or controlled module opening instead of private access |
 
-Không cần chọn framework chỉ từ một khẩu hiệu “zero reflection”. Hãy kiểm tra **phiên bản cụ thể, tính năng thật đang dùng, cách đóng gói và số liệu đo trên ứng dụng**.
+Do not pick a framework based solely on a slogan like "zero reflection." Check the **exact version, features actually used, packaging target, and measurements on your application**.
 
-## 10. Scope và ownership độc lập với cách tạo object
+## 10. Scope and Ownership Are Independent of Object Creation Mechanism
 
-Dù resolver biết constructor qua reflection hay generated factory gọi trực tiếp `new`, **scope** vẫn cần được thiết kế:
+Whether a resolver discovers constructors via reflection or a generated factory calls `new` directly, **scope** still must be designed:
 
-- **Application/singleton:** dùng một instance theo phạm vi một container/application. Phải xét thread safety và tài nguyên được đóng khi shutdown.
-- **Request/transaction scoped:** các consumer trong cùng scope có thể dùng chung một instance; scope khác nhận instance khác, và tài nguyên kết thúc đúng ranh giới.
-- **Transient/prototype:** mỗi lần resolve có thể tạo một instance mới; nhưng nếu một singleton giữ tham chiếu tới instance đó, lifetime thực tế có thể kéo dài theo singleton.
+- **Application/singleton:** uses one instance scoped to a container/application. Consider thread safety and closing resources at shutdown.
+- **Request/transaction-scoped:** consumers within the same scope can share an instance; other scopes receive different instances, and resources terminate at the right boundary.
+- **Transient/prototype:** each resolution can create a new instance; yet if a singleton holds a reference to that instance, its effective lifetime extends to the singleton's lifetime.
 
-Cả reflection resolver và code-generated wiring đều có thể thêm cache, provider hoặc scope object. Ví dụ khái niệm:
+Both reflective resolvers and code-generated wiring can add caches, providers, or scope objects. Conceptual example:
 
 ```text
 ApplicationGraph
@@ -623,56 +623,56 @@ ApplicationGraph
         └── RequestHandler #2
 ```
 
-Nếu `ClientPool` dùng chung cần đóng lúc shutdown, root/container là owner hợp lý. Nếu `UnitOfWork` là tài nguyên transaction, scope/caller phải kết thúc nó đúng lúc; một container biết constructor không tự bảo đảm giao dịch commit/rollback đúng.
+If a shared `ClientPool` needs closing at shutdown, the root/container is a logical owner. If `UnitOfWork` is a transaction resource, the scope/caller must terminate it on time; a container that knows constructors does not automatically ensure transactions commit/rollback properly.
 
-Một lỗi điển hình là **captive dependency**: singleton giữ trực tiếp một dependency chỉ hợp lệ trong request. Việc đổi từ reflection sang mã sinh không tự chữa lỗi scope đó. Có thể cần sửa lifetime, truyền thông tin request qua method hoặc inject factory/provider để lấy dependency trong scope hiện hành.
+A classic bug is **captive dependency**: a singleton directly holding a dependency valid only during a request. Switching from reflection to generated code does not fix that scope bug. You may need to fix the lifetime, pass request data via methods, or inject a factory/provider to resolve the dependency in the active scope.
 
-### Thứ tự giải phóng cũng là trách nhiệm của composition
+### Disposal Order Is Also a Composition Responsibility
 
-Nếu `JobWorker` dùng `Repository` và repository dùng `ClientPool`, khi dừng phải bảo đảm worker ngừng xử lý trước khi đóng những dependency mà nó còn cần. Với graph đơn giản, thứ tự giải phóng thường ngược chiều tạo:
+If `JobWorker` uses `Repository` and the repository uses `ClientPool`, shutdown must ensure the worker stops processing before dependencies it still needs are closed. For simple graphs, disposal order typically reverses creation order:
 
 ```text
-Tạo: ClientPool → Repository → JobWorker
-Đóng: JobWorker → Repository → ClientPool
+Create: ClientPool → Repository → JobWorker
+Close:  JobWorker → Repository → ClientPool
 ```
 
-Container có lifecycle management có thể hỗ trợ việc này, nhưng cần kiểm tra hợp đồng destroy hook, thứ tự đóng bean và nghĩa vụ cleanup khi startup thất bại. Những ràng buộc này tồn tại với cả mã sinh và reflection.
+A container with lifecycle management can help here, yet you must check destroy-hook contracts, bean closing order, and cleanup obligations if startup fails. These constraints exist for both generated code and reflection.
 
-## 11. Khi nào dùng reflection, sinh mã hoặc wiring thủ công?
+## 11. When to Use Reflection, Code Generation, or Manual Wiring?
 
-Không có lựa chọn đúng cho mọi hệ thống. Nên đánh giá **độ phức tạp thực tế của graph** và các yêu cầu vận hành.
+There is no single right choice for every system. Evaluate the **actual complexity of the graph** and operational requirements.
 
-| Tình huống | Cách tiếp cận đáng cân nhắc | Lý do |
+| Situation | Approach Worth Considering | Rationale |
 |---|---|---|
-| Công cụ CLI nhỏ, vài service, graph ổn định | Java thuần, constructor injection thủ công | Ít cấu hình, rất dễ đọc và debug |
-| Ứng dụng framework có DI container sẵn | Dùng cơ chế đã hỗ trợ đúng phiên bản | Tận dụng scope, lifecycle và integration |
-| Nhiều binding động, plugin/discovery tại runtime | Reflection/registry có kiểm soát | Khả năng quan sát metadata và nạp động |
-| Workload nhạy cold start và hỗ trợ AOT tốt | Build-time codegen/AOT hoặc cấu hình tối ưu | Có thể chuyển bớt công việc sang build |
-| Native image với hạn chế reflective access | Giải pháp có metadata và công cụ AOT phù hợp | Giảm cấu hình truy cập động khó theo dõi |
-| Nhiều mode chọn theo request nhưng implementation hữu hạn | Factory/selector chuyên biệt, có thể sinh mã | Đường chọn tường minh và dễ kiểm thử |
+| Small CLI tool, few services, stable graph | Plain Java, manual constructor injection | Minimal config, very easy to read and debug |
+| Framework app with built-in DI container | Use supported mechanism for that exact version | Leverage scopes, lifecycles, and integration |
+| Many dynamic bindings, runtime plugins/discovery | Controlled reflection/registry | Metadata observability and dynamic loading |
+| Cold-start-sensitive workload with good AOT support | Build-time codegen/AOT or optimized config | Moves some work into the build |
+| Native image with restricted reflective access | Solution with solid metadata and AOT tooling | Reduces hard-to-track dynamic access config |
+| Multiple runtime-selected modes, finite implementations | Dedicated factory/selector, optionally code-generated | Explicit selection path and easy to test |
 
-Dù chọn gì, ba trách nhiệm nên tiếp tục rõ ràng:
+Whichever you pick, keep three responsibilities clear:
 
-1. **Business class** khai báo collaborator cần thiết, ưu tiên constructor injection cho dependency bắt buộc.
-2. **Composition root** chọn implementation, scope và cách xây graph.
-3. **Lifecycle boundary** chịu trách nhiệm readiness, shutdown và cleanup những tài nguyên do nó sở hữu.
+1. **Business classes** declare needed collaborators, preferring constructor injection for required dependencies.
+2. **Composition root** selects implementations, scopes, and graph assembly.
+3. **Lifecycle boundary** handles readiness, shutdown, and cleanup of owned resources.
 
-Nếu business class gọi trực tiếp `container.get(...)` để tự đi tìm nhiều dependency, mã đang nghiêng sang **Service Locator**. Cách đó vẫn có thể hoạt động, nhưng che khuất các collaborator thật và khiến test khó tập trung. Một container có API `resolve` không bắt buộc ứng dụng dùng API đó ngay trong lớp nghiệp vụ.
+If business classes call `container.get(...)` directly to hunt down multiple dependencies, the code leans toward **Service Locator**. That can still work, yet it hides real collaborators and makes tests harder to focus. Having a `resolve` API on a container does not obligate the application to call that API inside business classes.
 
-## 12. Cách đo và đánh giá thay vì kết luận theo tên kỹ thuật
+## 12. How to Measure and Evaluate Rather Than Judging by Technique Name
 
-Khi so sánh các giải pháp thực tế, nên đo riêng các chi phí:
+When comparing real solutions, measure costs separately:
 
-- **Build time:** bước annotation processing/AOT tăng bao nhiêu thời gian, generated source có dễ kiểm tra khi lỗi không?
-- **Startup:** thời gian đọc cấu hình, scan metadata, xây graph, khởi tạo bean và readiness là bao nhiêu?
-- **Memory:** metadata cache, generated classes, object graph và resource được tạo giữ lại bao nhiêu bộ nhớ?
-- **Resolution hot path:** có thật sự resolve rất nhiều lần cho mỗi request không, hay graph được xây một lần và dùng lại?
-- **Độ ổn định:** thiếu binding được phát hiện sớm đến đâu, vòng phụ thuộc có được báo dễ hiểu không, cleanup khi lỗi có đầy đủ không?
-- **Khả năng thay đổi:** thêm implementation, qualifier, plugin, test fake hay scope mới cần sửa những chỗ nào?
+- **Build time:** how much time does annotation processing/AOT add, and is generated source easy to inspect on error?
+- **Startup:** how long do config parsing, metadata scanning, graph construction, bean initialization, and readiness take?
+- **Memory:** how much memory do metadata caches, generated classes, the object graph, and retained resources hold?
+- **Resolution hot path:** are objects actually resolved many times per request, or is the graph built once and reused?
+- **Reliability:** how early are missing bindings caught, are dependency cycles reported clearly, and is failure cleanup thorough?
+- **Changeability:** when adding a new implementation, qualifier, plugin, test fake, or scope, which places must change?
 
-Về phép đo, cần kiểm soát warm-up, JIT, số lần chạy, điều kiện tải và hoạt động I/O. Một benchmark chỉ đo `Constructor.newInstance` so với `new` không đại diện cho toàn bộ tác động của container: container có thể cache metadata và khối lượng nghiệp vụ thực tế thường lớn hơn việc tạo đối tượng.
+For benchmarking, control warm-up, JIT, iteration counts, load conditions, and I/O activity. A microbenchmark comparing `Constructor.newInstance` against `new` does not represent a container's overall impact: containers may cache metadata, and real business workloads usually dwarf object instantiation.
 
-Để debug lỗi graph, nên tìm **đường phụ thuộc gây lỗi**, ví dụ:
+To debug graph failures, look for the **failing dependency path**, for example:
 
 ```text
 OrderHandler
@@ -681,56 +681,56 @@ OrderHandler
       → Missing binding / ambiguous qualifier
 ```
 
-Một thông báo như trên hữu ích hơn việc chỉ thấy “cannot create OrderHandler”. Mã sinh thường cho stack trace tại factory đã sinh; container reflection có thể báo lỗi khi resolve và kèm dependency path. Cả hai cần khả năng quan sát đủ tốt để chẩn đoán.
+A message like that helps far more than merely seeing "cannot create OrderHandler." Generated code typically shows stack traces in generated factories; reflective containers can fail at resolution with dependency paths. Both need sufficient observability for diagnosis.
 
-## 13. Các lỗi thường gặp
+## 13. Common Pitfalls
 
-| Hiểu nhầm hoặc lỗi | Hệ quả | Cách nhìn đúng |
+| Misconception or Bug | Consequence | Accurate Perspective |
 |---|---|---|
-| “DI là reflection” | Không nhận ra constructor injection thủ công hoặc mã sinh | DI là cách cấp collaborator; cơ chế wiring là lựa chọn khác |
-| “Mã sinh luôn nhanh hơn” | Tối ưu nhầm khi chi phí nằm ở I/O hoặc graph design | Đo workload thực tế, phân biệt build/startup/runtime |
-| “Reflection chỉ lỗi khi request đầu tiên tới” | Bỏ qua eager validation/startup checks | Container reflection vẫn có thể validate graph sớm |
-| “Sinh mã bắt được mọi lỗi trước compile” | Bỏ qua config và hạ tầng runtime | Chỉ bắt sớm những gì công cụ biết được trong build |
-| “Có interface thì tự tìm được implementation đúng” | Binding thiếu hoặc mơ hồ | Khai báo selection/qualifier có chủ đích |
-| “Transient nghĩa method nào cũng có object mới” | Instance bị giữ lâu ngoài ý định | Hiểu resolve boundary và provider |
-| “Container quản lý scope thì không cần ownership” | Leak tài nguyên, đóng nhầm pool, captive dependency | Thiết kế lifecycle và quyền đóng rõ ràng |
-| “Dùng reflection phải mở mọi private member” | Đụng encapsulation/module access và khó bảo trì | Ưu tiên public contract hoặc mở quyền có kiểm soát |
-| “Native image không thể dùng reflection” | Đánh giá sai khả năng toolchain | Xác minh registration/metadata/AOT hỗ trợ trong stack |
-| “Sinh mã là không thể chọn runtime” | Thiết kế factory cứng nhắc | Có thể sinh các nhánh rồi chọn theo dữ liệu runtime |
-| “Dùng container thì business service tự resolve dependency” | Ẩn collaborator và khó unit test | Tiêm dependency vào constructor từ ranh giới composition |
+| "DI means reflection" | Fails to recognize manual constructor injection or generated code | DI is how collaborators are supplied; wiring mechanism is a separate choice |
+| "Generated code is always faster" | Premature optimization when cost lies in I/O or graph design | Measure real workloads; distinguish build/startup/runtime |
+| "Reflection only fails when the first request arrives" | Overlooks eager validation/startup checks | Reflective containers can still validate graphs early |
+| "Code generation catches all errors before compile" | Ignores runtime config and infrastructure | Catches early only what tools know during the build |
+| "Having an interface finds the right implementation automatically" | Missing or ambiguous bindings | Declare selections/qualifiers intentionally |
+| "Transient means every method gets a new object" | Instances stay alive unintentionally long | Understand resolution boundaries and providers |
+| "Container manages scopes, so ownership isn't needed" | Resource leaks, premature pool closing, captive dependencies | Design lifecycles and closing rights explicitly |
+| "Reflection requires opening all private members" | Clashes with encapsulation/module access and maintainability | Prefer public contracts or controlled module opening |
+| "Native images cannot use reflection" | Misjudges toolchain capabilities | Verify registration/metadata/AOT support in the stack |
+| "Codegen means no runtime selection is possible" | Rigid factory design | Can generate branches and select from runtime data |
+| "Using a container means business services resolve dependencies themselves" | Hides collaborators and complicates unit tests | Inject dependencies into constructors from the composition boundary |
 
-## 14. Bài tập thực hành
+## 14. Practice Exercises
 
-**Bài tập 1 — Đổi binding reflection.** Trong `WiringMechanismsDemo`, viết thêm `ConsoleEventStore implements EventStore` và đổi map `EventStore.class → ConsoleEventStore.class`. Quan sát `AuditService` không cần thay đổi. Hãy tự trả lời: việc chọn implementation nằm ở đâu?
+**Exercise 1 — Swapping reflective bindings.** In `WiringMechanismsDemo`, add `ConsoleEventStore implements EventStore` and change the map to `EventStore.class → ConsoleEventStore.class`. Observe that `AuditService` needs no edits. Answer for yourself: where does implementation selection live?
 
-**Bài tập 2 — Tạo lỗi constructor.** Thêm một dependency bắt buộc vào `AuditService`. Quan sát resolver reflection báo thiếu binding tại thời điểm `resolve` như thế nào; sau đó sửa `GeneratedStyleGraph` để cấp dependency. Phân biệt thời điểm lỗi biên dịch và lỗi runtime trong hai nhánh.
+**Exercise 2 — Introducing a constructor error.** Add a required dependency to `AuditService`. Observe how the reflective resolver reports the missing binding at `resolve` time; then update `GeneratedStyleGraph` to supply the dependency. Distinguish compile-time error timing vs. runtime error timing in the two branches.
 
-**Bài tập 3 — Thử phát hiện vòng phụ thuộc.** Tạo hai class có constructor public: `First(Second second)` và `Second(First first)`. Resolve `First.class` qua resolver. Giải thích vì sao cần tracking dependency path và vì sao global singleton/Service Locator không phải cách sửa thiết kế chu trình.
+**Exercise 3 — Testing circular dependency detection.** Create two classes with public constructors: `First(Second second)` and `Second(First first)`. Resolve `First.class` via the resolver. Explain why dependency-path tracking is needed and why global singletons / Service Locator are not proper fixes for cyclic designs.
 
-**Bài tập 4 — Thiết kế scope.** Giả sử `EventStore` không giữ trạng thái và muốn dùng chung một instance toàn application. Bổ sung instance này vào `suppliedInstances` rồi so sánh tham chiếu của các lần phân giải. Tiếp theo, mô tả cách thêm request scope mà không rò instance sang request khác.
+**Exercise 4 — Designing scope.** Suppose `EventStore` is stateless and should share one instance application-wide. Add this instance to `suppliedInstances` and compare references across resolutions. Next, describe how to add a request scope without leaking instances to other requests.
 
-**Bài tập 5 — Cleanup khi startup thất bại.** Thay `InMemoryEventStore` bằng `ClosableEventStore implements EventStore, AutoCloseable`. Thiết kế owner trong composition root để đóng mọi resource đã tạo nếu `AuditService` không lắp được, và đóng theo thứ tự ngược quan hệ phụ thuộc khi shutdown.
+**Exercise 5 — Cleanup on startup failure.** Replace `InMemoryEventStore` with `ClosableEventStore implements EventStore, AutoCloseable`. Design ownership in the composition root to close all created resources if `AuditService` fails to wire, and close in reverse dependency order at shutdown.
 
-**Bài tập 6 — Lựa chọn công nghệ.** Với hai bối cảnh: (a) CLI chạy 5 lệnh, graph có 4 lớp; (b) dịch vụ nhiều module khởi động hàng nghìn lần mỗi ngày và cần native image, hãy nêu tiêu chí quyết định chọn wiring thủ công, reflection container hay codegen/AOT. Không dùng một kết luận cố định chỉ dựa vào số lượng class.
+**Exercise 6 — Choosing technology.** Given two contexts: (a) a CLI running 5 commands with a 4-class graph; (b) a multi-module service booting thousands of times a day and requiring a native image, state criteria for choosing manual wiring, a reflection container, or codegen/AOT. Avoid fixed conclusions based solely on class count.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Reflection tìm constructor ở giai đoạn nào? Mã sinh có thể chuyển công việc nào sang build?
-2. Vì sao constructor injection vẫn là DI khi được tạo bằng lệnh `new` thủ công?
-3. Container reflection có thể phát hiện thiếu dependency lúc startup không? Phụ thuộc điều kiện gì?
-4. Mã sinh có đảm bảo biến môi trường đúng và database luôn sẵn sàng không?
-5. Một transient được inject vào singleton sẽ tạo lại mỗi lần method chạy chứ?
-6. Có thể dùng mã sinh nhưng vẫn hỗ trợ chọn một trong hai implementation theo mode runtime không?
-7. Tại sao một ứng dụng native image có thể cần cấu hình reflective metadata?
-8. Reflection hay codegen có tự bảo đảm đóng connection đúng thứ tự không?
+1. At which phase does reflection inspect constructors? What work can code generation move to build time?
+2. Why is constructor injection still DI when constructed with manual `new` calls?
+3. Can a reflection container detect missing dependencies at startup? What conditions does that depend on?
+4. Does code generation guarantee environment variables are valid and databases are always ready?
+5. Will a transient injected into a singleton recreate itself on every method call?
+6. Can code generation be used while still supporting picking one of two implementations by runtime mode?
+7. Why might a native-image application need reflective metadata configuration?
+8. Do reflection or codegen automatically guarantee connections close in the right order?
 
-**Gợi ý trả lời:** (1) runtime; codegen có thể chuẩn bị factory/graph trước runtime; (2) dependency được cung cấp từ bên ngoài; (3) có, nếu các registration/nhánh được kiểm tra hoặc khởi tạo sớm; (4) không; (5) không, phải xác định resolution boundary; (6) có, thông qua nhánh hoặc factory đã biết; (7) công cụ closed-world cần biết các truy cập động; (8) không, ownership và lifecycle phải được định nghĩa.
+**Suggested answers:** (1) runtime; codegen can prepare factories/graphs before runtime; (2) dependencies are supplied from outside; (3) yes, if registrations/branches are validated or initialized eagerly; (4) no; (5) no, resolution boundaries must be defined; (6) yes, through known branches or factories; (7) closed-world tools need to know about dynamic accesses; (8) no, ownership and lifecycles must be defined.
 
-## Ghi nhớ
+## Takeaways
 
-- **Reflection và sinh mã là hai cơ chế hỗ trợ lắp ghép**, không phải hai định nghĩa khác nhau của DI. Lớp nghiệp vụ vẫn nhận collaborator qua constructor và composition root vẫn chịu trách nhiệm chọn implementation.
-- **Reflection** khám phá metadata khi chạy, thuận lợi cho khả năng cấu hình/khám phá động nhưng cần thiết kế validation, caching, module access và lifecycle phù hợp.
-- **Code generation/AOT** chuẩn bị đường tạo object trước runtime, có thể giảm khám phá động và phát hiện một số lỗi sớm; đồng thời tăng yêu cầu build và không loại bỏ mọi lỗi runtime.
-- **Khác biệt hiệu năng phải được đo trên workload thực tế.** Scope, số object cần tạo, I/O, readiness và ứng dụng có dùng lazy initialization hay không đều ảnh hưởng kết quả.
-- **Scope và ownership không phụ thuộc công nghệ wiring.** Singleton, request scope, transient, cleanup và thứ tự đóng vẫn phải được thiết kế rõ ràng.
-- **Java thuần đủ để nắm bản chất:** viết constructor injection, thử một reflective resolver đơn giản, đối chiếu với factory gọi constructor trực tiếp rồi mới học cấu hình của DI container cụ thể.
+- **Reflection and code generation are two mechanisms supporting wiring**, not two different definitions of DI. Business classes still receive collaborators via constructors and the composition root remains responsible for implementation selection.
+- **Reflection** discovers metadata at runtime, aiding dynamic configuration/discovery while requiring proper validation, caching, module access, and lifecycle design.
+- **Code generation/AOT** prepares object-creation paths before runtime, reducing dynamic discovery and catching some errors earlier, while adding build requirements and not eliminating all runtime errors.
+- **Performance differences must be measured on real workloads.** Scope, object count, I/O, readiness, and whether lazy initialization is used all influence results.
+- **Scope and ownership do not depend on wiring technology.** Singletons, request scopes, transients, cleanup, and closing order must still be designed explicitly.
+- **Plain Java is enough to grasp the essence:** write constructor injection, try a simple reflective resolver, compare it against a direct constructor-calling factory, and only then learn a specific DI container's configuration.

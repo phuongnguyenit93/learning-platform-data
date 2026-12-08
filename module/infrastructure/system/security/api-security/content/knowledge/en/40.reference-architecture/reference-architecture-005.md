@@ -1,29 +1,29 @@
-# Rate limit, quota, audit và monitoring
+# Rate limiting, quotas, auditing, and monitoring
 
-API có thể được bảo vệ tốt về authentication và authorization nhưng vẫn bị lạm dụng tài nguyên. Một caller hợp lệ có thể gửi hàng nghìn request, yêu cầu page size cực lớn, tạo nhiều report đồng thời, upload file liên tục hoặc gọi một operation tốn phí. Nếu hệ thống chỉ giới hạn số request tổng thể hoặc chỉ dựa vào IP, một tenant có thể chiếm hết capacity của tenant khác và gây gián đoạn dịch vụ.
+An API can be well protected in terms of authentication and authorization and still suffer from resource abuse. A legitimate caller can send thousands of requests, request massive page sizes, generate many reports concurrently, upload files continuously, or invoke an expensive operation. If the system limits only total request count or relies solely on IP, one tenant can consume all capacity belonging to other tenants and cause a service disruption.
 
-Rate limit, quota, audit và monitoring giải quyết các phần khác nhau của vấn đề. **Rate limit** giới hạn tốc độ request trong một khoảng thời gian; **quota** giới hạn tổng mức sử dụng trong một chu kỳ hoặc ngân sách; **concurrency limit** giới hạn số công việc đang chạy đồng thời; **audit** ghi lại hành động và quyết định có ý nghĩa bảo mật/nghiệp vụ; **monitoring** phát hiện xu hướng, bất thường và suy giảm dịch vụ. Chúng cần phối hợp với authentication, authorization, tenant isolation và resource limits ở từng endpoint.
+Rate limiting, quotas, auditing, and monitoring solve different parts of the problem. **Rate limits** bound request rate within a time window; **quotas** bound total usage within a cycle or budget; **concurrency limits** bound the number of simultaneously running operations; **auditing** records security- or business-significant actions and decisions; **monitoring** detects trends, anomalies, and service degradation. They must work together with authentication, authorization, tenant isolation, and per-endpoint resource limits.
 
-Trong một kiến trúc API an toàn, gateway bảo vệ traffic ở biên, service áp dụng giới hạn theo identity và chi phí nghiệp vụ, quota ledger ghi nhận usage có thể đối soát, còn audit/telemetry cung cấp bằng chứng và tín hiệu vận hành. Không một cơ chế riêng lẻ nào đủ để chống mọi dạng abuse hoặc DoS.
+In a secure API architecture, the gateway protects traffic at the edge, services enforce limits by verified identity and business cost, a quota ledger records reconcilable usage, and auditing/telemetry provide evidence and operational signals. No single mechanism alone is sufficient against all forms of abuse or DoS.
 
-## 1. Phân biệt rate limit, quota, concurrency và budget
+## 1. Distinguishing rate limits, quotas, concurrency, and budgets
 
-Các thuật ngữ thường bị dùng lẫn nhau nhưng chúng kiểm soát những khía cạnh khác nhau:
+These terms are often used interchangeably, but they control distinct aspects:
 
-| Cơ chế | Giới hạn điều gì? | Ví dụ |
+| Mechanism | What does it limit? | Example |
 |---|---|---|
-| Rate limit | Số request hoặc cost unit trong một khoảng thời gian | Tối đa 100 request/phút cho một API client |
-| Quota | Tổng usage trong chu kỳ dài hơn | Tối đa 50.000 report unit/tháng cho tenant |
-| Concurrency limit | Số operation đang chạy đồng thời | Tối đa 5 report generation job cùng lúc/tenant |
-| Payload/resource limit | Kích thước hoặc độ phức tạp một request | Upload tối đa 20 MB, page size tối đa 100 |
-| Budget/cost limit | Chi phí quy đổi của operation | Export 1.000 record tiêu thụ 10 unit, export 100.000 record bị từ chối |
-| Circuit breaker | Lời gọi tới dependency đang suy giảm | Tạm ngừng gọi provider khi timeout/error vượt ngưỡng |
+| Rate limit | Number of requests or cost units within a time window | Maximum 100 requests/minute per API client |
+| Quota | Total usage over a longer cycle | Maximum 50,000 report units/month per tenant |
+| Concurrency limit | Number of operations running simultaneously | Maximum 5 concurrent report generation jobs per tenant |
+| Payload/resource limit | Size or complexity of a single request | Maximum 20 MB upload, maximum page size 100 |
+| Budget/cost limit | Normalized cost of an operation | Exporting 1,000 records consumes 10 units; exporting 100,000 records is rejected |
+| Circuit breaker | Calls to a degrading dependency | Temporarily halt provider calls when timeouts/errors cross a threshold |
 
-Rate limit bảo vệ tốc độ; quota bảo vệ tổng ngân sách; concurrency limit bảo vệ worker/thread/connection; payload limit bảo vệ chi phí của một request. Một endpoint tạo PDF có thể chỉ nhận một request nhưng tiêu tốn CPU và memory lớn hơn hàng trăm request đọc metadata. Vì vậy, không nên dùng một con số request/phút chung cho mọi endpoint.
+Rate limits protect request velocity; quotas protect total budget; concurrency limits protect workers/threads/connections; payload limits bound the cost of a single request. A PDF generation endpoint may receive a single request yet consume more CPU and memory than hundreds of metadata read requests. Therefore, never apply a single requests-per-minute figure across every endpoint.
 
-## 2. Mô hình kiến trúc tham chiếu
+## 2. Reference architecture model
 
-Một hệ thống có thể phân chia trách nhiệm như sau:
+A system can divide responsibilities as follows:
 
 ```mermaid
 flowchart LR
@@ -43,173 +43,173 @@ flowchart LR
     Q --> LEDGER[(Quota ledger)]
 ```
 
-Đây là sơ đồ trách nhiệm logic. Rate limiter có thể nằm ở gateway, service hoặc cả hai; quota ledger có thể là database, usage service hoặc billing platform. Điều quan trọng là mỗi lớp có key, semantics, nguồn dữ liệu và failure behavior rõ ràng.
+This is a logical responsibility diagram. The rate limiter may reside in the gateway, the service, or both; the quota ledger may be a database, a usage service, or a billing platform. What matters is that each layer has clear keys, semantics, data sources, and failure behavior.
 
-| Thành phần | Trách nhiệm chính |
+| Component | Primary responsibility |
 |---|---|
-| Gateway/WAF | Giới hạn traffic trước authentication, bảo vệ listener và chặn burst/DDoS phổ biến |
-| Authentication | Xác định principal/client/workload đã được xác minh |
-| Authorization PEP | Chặn action không được phép trước khi tiêu tốn tài nguyên nghiệp vụ |
-| Rate limiter | Đánh giá tốc độ theo identity, tenant, route và cost |
-| Concurrency controller | Giới hạn operation đắt đang chạy và queue capacity |
-| Quota/usage service | Tính usage theo chu kỳ, plan và ngân sách tenant |
-| Audit pipeline | Lưu sự kiện bảo mật/nghiệp vụ bền vững và có thể truy vết |
-| Monitoring | Tổng hợp metrics, traces, logs và cảnh báo bất thường |
+| Gateway/WAF | Limit pre-auth traffic, protect listeners, and block common bursts/DDoS |
+| Authentication | Establish verified principal/client/workload identity |
+| Authorization PEP | Block unauthorized actions before consuming business resources |
+| Rate limiter | Evaluate velocity by identity, tenant, route, and cost |
+| Concurrency controller | Bound running expensive operations and queue capacity |
+| Quota/usage service | Track usage by cycle, plan, and tenant budget |
+| Audit pipeline | Persist durable, traceable security/business events |
+| Monitoring | Aggregate metrics, traces, logs, and anomaly alerts |
 
-## 3. Xác định threat model và tài nguyên cần bảo vệ
+## 3. Identifying the threat model and resources to protect
 
-Trước khi chọn thuật toán, xác định endpoint nào có thể bị lạm dụng và tài nguyên nào có thể cạn:
+Before selecting an algorithm, identify which endpoints can be abused and which resources can be exhausted:
 
-- CPU: search phức tạp, regex, PDF rendering, image processing, cryptographic operation.
-- Memory: body lớn, JSON nesting sâu, multipart, archive expansion, export buffering.
-- Thread/worker: request chờ dependency, long polling, report generation.
-- Connection: database pool, HTTP client pool, socket và queue consumer.
-- Storage: upload, object version, log, audit event và file tạm.
-- Network/egress: webhook, external API, file download và response lớn.
-- Chi phí bên thứ ba: SMS, email, payment, geocoding, AI inference hoặc document conversion.
-- Business capacity: số đơn, số lần refund, số export hoặc số integration event.
+- CPU: complex searches, regexes, PDF rendering, image processing, cryptographic operations.
+- Memory: large bodies, deep JSON nesting, multipart uploads, archive expansion, export buffering.
+- Threads/workers: requests waiting on dependencies, long polling, report generation.
+- Connections: database pools, HTTP client pools, sockets, and queue consumers.
+- Storage: uploads, object versions, logs, audit events, and temporary files.
+- Network/egress: webhooks, external APIs, file downloads, and large responses.
+- Third-party costs: SMS, email, payments, geocoding, AI inference, or document conversion.
+- Business capacity: order volume, refund attempts, exports, or integration events.
 
-Phân loại endpoint theo chi phí và tác động. Ví dụ `GET /profile` có chi phí thấp; `POST /reports/export` có chi phí cao; `POST /payments/{id}/refund` có tác động tài chính và cần idempotency/approval ngoài rate limit.
+Classify endpoints by cost and impact. For example, `GET /profile` has low cost; `POST /reports/export` has high cost; `POST /payments/{id}/refund` carries financial impact and requires idempotency/approvals beyond rate limiting.
 
-Một request có thể hợp lệ về cú pháp và được xác thực nhưng vẫn là abuse. Rate limit là kiểm soát lạm dụng tài nguyên, không thay thế validation hay authorization.
+A request can be syntactically valid and authenticated yet still constitute abuse. Rate limiting is a resource-abuse control; it does not replace validation or authorization.
 
-## 4. Chọn thuật toán rate limiting
+## 4. Choosing a rate-limiting algorithm
 
-Không có thuật toán tốt nhất cho mọi workload. Hãy chọn theo yêu cầu về burst, độ chính xác, chi phí lưu trạng thái và khả năng phân phối.
+No single algorithm is best for every workload. Choose based on burst requirements, accuracy, state storage cost, and distribution capability.
 
 ### Fixed window counter
 
-Chia thời gian thành các cửa sổ cố định, ví dụ mỗi phút. Bộ đếm tăng theo request; khi vượt giới hạn thì từ chối tới cửa sổ tiếp theo.
+Divides time into fixed windows, such as each minute. A counter increments per request; once the limit is exceeded, requests are rejected until the next window.
 
-Ưu điểm:
+Advantages:
 
-- Dễ hiểu và triển khai.
-- Ít trạng thái, phù hợp giới hạn đơn giản.
+- Easy to understand and implement.
+- Minimal state, suitable for simple limits.
 
-Nhược điểm: caller có thể gửi burst ở cuối một cửa sổ và đầu cửa sổ kế tiếp. Ví dụ 100 request lúc 12:00:59 và 100 request lúc 12:01:00 có thể tạo 200 request gần như trong một giây dù limit là 100/phút.
+Drawbacks: callers can send bursts at the end of one window and the start of the next. For example, 100 requests at 12:00:59 and 100 requests at 12:01:00 can produce nearly 200 requests in one second despite a 100/minute limit.
 
 ### Sliding log
 
-Lưu timestamp của từng request trong một cửa sổ trượt và đếm số request còn hiệu lực.
+Stores timestamps of each request within a sliding window and counts active requests.
 
-Ưu điểm: chính xác theo khoảng thời gian thực.
+Advantages: accurate over real rolling intervals.
 
-Nhược điểm: cần lưu nhiều timestamp, tốn memory/IO và cleanup; không phù hợp khi traffic rất lớn nếu không có giới hạn tốt.
+Drawbacks: requires storing many timestamps, increasing memory/I/O and cleanup overhead; unsuitable for very high traffic without tight bounds.
 
 ### Sliding window counter
 
-Kết hợp bộ đếm cửa sổ hiện tại và cửa sổ trước, ước lượng lượng request còn nằm trong khoảng trượt. Nó giảm burst ở ranh giới so với fixed window và nhẹ hơn sliding log, nhưng là phép xấp xỉ.
+Combines the current window counter and the previous window counter to estimate requests within the rolling interval. It reduces boundary bursts compared to fixed windows and is lighter than a sliding log, though it is an approximation.
 
 ### Token bucket
 
-Bucket có capacity tối đa `B` token. Token được bổ sung với tốc độ `r` token/giây. Mỗi request tiêu thụ một hoặc nhiều token theo cost; nếu không đủ token thì request bị từ chối hoặc phải chờ.
+A bucket has a maximum capacity of `B` tokens. Tokens replenish at rate `r` tokens/second. Each request consumes one or more tokens according to its cost; if insufficient tokens remain, the request is rejected or queued.
 
 \[
 \text{tokens}_{new}=\min(B,\text{tokens}_{old}+r\cdot\Delta t)
 \]
 
-Ví dụ bucket capacity 20, refill 2 token/giây cho phép burst tối đa 20 request rồi duy trì trung bình khoảng 2 request/giây. Token bucket thường phù hợp API cần cho phép burst ngắn nhưng vẫn giới hạn tốc độ trung bình.
+For example, a bucket capacity of 20 with a refill rate of 2 tokens/second allows bursts up to 20 requests while sustaining an average of about 2 requests/second. Token bucket is well suited for APIs that allow short bursts while capping average throughput.
 
 ### Leaky bucket / paced queue
 
-Request được đưa vào hàng đợi và xử lý với tốc độ ổn định. Cách này làm mượt burst nhưng cần giới hạn queue depth và thời gian chờ. Queue không giới hạn chỉ chuyển vấn đề từ rate sang memory/latency exhaustion.
+Requests enter a queue and are processed at a steady rate. This smooths bursts, but requires bounded queue depth and wait timeouts. An unbounded queue merely converts rate exhaustion into memory/latency exhaustion.
 
 ### Concurrency limiter
 
-Giới hạn số operation đang thực thi, ví dụ tối đa 10 report job đồng thời. Khi hết slot, hệ thống từ chối hoặc đưa vào queue có giới hạn. Đây là kiểm soát bổ sung, đặc biệt quan trọng với operation chạy lâu.
+Limits the number of actively executing operations, such as at most 10 concurrent report jobs. When slots are exhausted, the system rejects requests or enqueues them within bounded queues. This is a complementary control, especially critical for long-running operations.
 
-| Thuật toán | Kiểm soát tốt | Chi phí/giới hạn |
+| Algorithm | Controls well | Cost / limitations |
 |---|---|---|
-| Fixed window | Request count đơn giản theo chu kỳ | Burst ở ranh giới cửa sổ |
-| Sliding log | Chính xác trong cửa sổ trượt | Lưu nhiều timestamp |
-| Sliding counter | Cân bằng độ chính xác và chi phí | Kết quả xấp xỉ |
-| Token bucket | Burst có giới hạn và tốc độ trung bình | Cần cập nhật token atomically |
-| Leaky bucket/queue | Làm mượt tốc độ xử lý | Cần queue bound và backpressure |
-| Concurrency limiter | Operation đang chạy | Không thay giới hạn request rate hoặc quota dài hạn |
+| Fixed window | Simple request count per interval | Bursts at window boundaries |
+| Sliding log | Exact within sliding window | Stores many timestamps |
+| Sliding counter | Balance of accuracy and cost | Approximate result |
+| Token bucket | Bounded bursts and average rate | Requires atomic token updates |
+| Leaky bucket/queue | Smooths processing rate | Requires queue bounds and backpressure |
+| Concurrency limiter | In-flight operations | Does not replace request rate limits or long-term quotas |
 
-## 5. Chọn rate-limit key đúng
+## 5. Choosing the right rate-limit keys
 
-Limit theo IP là lớp hữu ích trước authentication nhưng không đủ cho API đã xác thực. Nhiều user có thể dùng chung NAT/proxy; attacker có thể phân tán request qua nhiều IP; client cũng có thể giả mạo forwarding header nếu proxy trust sai.
+Limiting by IP is a useful pre-authentication layer, but it is insufficient for authenticated APIs. Multiple users can share NAT/proxies; attackers can distribute requests across many IPs; clients can spoof forwarding headers if proxy trust is misconfigured.
 
-Các dimension có thể dùng:
+Dimensions that can be used:
 
-| Dimension | Dùng khi nào? | Lưu ý |
+| Dimension | When to use? | Notes |
 |---|---|---|
-| Source IP | Pre-auth abuse và anonymous endpoint | Chỉ lấy IP từ proxy hop được tin cậy; không tin `X-Forwarded-For` do client gửi |
-| Client/API key ID | Quota cho partner hoặc machine client | Key ID phải được xác thực và có lifecycle/revocation |
-| User subject | Fairness giữa người dùng đã xác thực | Không dùng username/email làm key công khai nếu có ID ổn định |
-| Tenant ID | Cô lập usage giữa khách hàng | Tenant phải lấy từ verified membership/context |
-| Workload identity | Service-to-service traffic | Giới hạn theo service và operation |
-| Route/operation | Endpoint có chi phí khác nhau | Dùng route template, không dùng raw URL chứa ID |
-| Resource/cost class | Export, report, upload, search nặng | Tính cost theo kích thước/độ phức tạp đã validate |
+| Source IP | Pre-auth abuse and anonymous endpoints | Take IP only from trusted proxy hops; never trust client-sent `X-Forwarded-For` |
+| Client/API key ID | Quotas for partners or machine clients | Key ID must be authenticated and have lifecycle/revocation |
+| User subject | Fairness among authenticated users | Avoid using username/email as public keys when stable IDs exist |
+| Tenant ID | Isolating usage between customers | Tenant must come from verified membership/context |
+| Workload identity | Service-to-service traffic | Limit by service and operation |
+| Route/operation | Endpoints with differing costs | Use route templates, not raw URLs containing IDs |
+| Resource/cost class | Heavy exports, reports, uploads, searches | Compute cost from validated size/complexity |
 
-Một request có thể chịu nhiều giới hạn đồng thời: IP pre-auth, client, tenant, user, route và global capacity. Không nên chỉ dùng một key vì attacker có thể vượt giới hạn theo một dimension khác.
+A single request may be subject to multiple limits simultaneously: pre-auth IP, client, tenant, user, route, and global capacity. Do not rely on a single key, as attackers can bypass limits along another dimension.
 
-Rate-limit key phải được tạo từ dữ liệu server đã xác minh. Không lấy `tenantId`, `userId`, `plan` hoặc `isPremium` từ body/query để quyết định hạn mức. Nếu cần tránh lưu raw identity trong limiter key, có thể dùng keyed hash/HMAC ổn định do server quản lý.
+Rate-limit keys must be constructed from server-verified data. Never take `tenantId`, `userId`, `plan`, or `isPremium` from body/query parameters to determine limits. To avoid storing raw identities in limiter keys, use a server-managed stable keyed hash/HMAC.
 
-## 6. Giới hạn theo nhiều tầng
+## 6. Multi-layered rate limiting
 
-Một policy phân tầng có thể gồm:
+A layered policy may include:
 
-1. **Global limit:** bảo vệ capacity tổng của service hoặc provider.
-2. **Pre-auth IP/network limit:** giới hạn traffic chưa xác thực ở edge.
-3. **Client limit:** giới hạn một API client hoặc partner integration.
-4. **Tenant quota/rate:** bảo đảm fairness giữa tenants.
-5. **User limit:** ngăn một user trong tenant chiếm toàn bộ quota.
-6. **Route/action limit:** giới hạn riêng operation đắt hoặc nhạy cảm.
-7. **Concurrency limit:** giới hạn công việc đang chạy và queue.
+1. **Global limit:** protects total service or provider capacity.
+2. **Pre-auth IP/network limit:** bounds unauthenticated traffic at the edge.
+3. **Client limit:** limits an API client or partner integration.
+4. **Tenant quota/rate:** ensures fairness across tenants.
+5. **User limit:** prevents one user inside a tenant from consuming the entire quota.
+6. **Route/action limit:** specifically limits expensive or sensitive operations.
+7. **Concurrency limit:** bounds running work and queues.
 
-Request chỉ được xử lý khi đáp ứng tất cả các policy bắt buộc. Nếu một tầng từ chối, không tiếp tục tiêu thụ quota ở các tầng sau trừ khi contract định nghĩa rõ cách ghi nhận attempt. Ví dụ, request bị từ chối bởi authentication không nên tiêu thụ quota nghiệp vụ của tenant chưa được xác minh.
+A request proceeds only when all mandatory policies allow it. If an earlier layer rejects the request, do not consume quota at subsequent layers unless the contract explicitly specifies tracking attempts. For example, a request rejected by authentication should not consume an unverified tenant's business quota.
 
-Tuy nhiên, pre-auth limiter vẫn cần đếm traffic sai để bảo vệ gateway. Có thể tách counter edge khỏi quota business để tránh nhầm lẫn giữa abuse traffic và usage tính phí.
+However, the pre-auth limiter must still count invalid traffic to protect the gateway. Separate edge abuse counters from business quotas to avoid conflating abuse traffic with billable usage.
 
-## 7. Tính cost thay vì chỉ đếm request
+## 7. Calculating cost instead of just counting requests
 
-Đếm mọi request là một đơn vị bằng nhau sẽ không bảo vệ tốt endpoint có chi phí khác nhau. Một search query trả 10 record và một export 100.000 record không có cùng cost.
+Counting every request as one equal unit poorly protects endpoints with vastly different costs. A search query returning 10 records and an export of 100,000 records do not share the same cost.
 
-Có thể gán cost unit theo operation:
+Cost units can be assigned per operation:
 
-| Operation | Cost minh họa |
+| Operation | Illustrative cost |
 |---|---:|
-| Đọc metadata nhỏ | 1 |
-| Search page tối đa 50 record | 2 |
-| Upload file tới 10 MB | 5 |
-| Export 1.000 record | 10 |
-| Tạo report phức tạp | 20 |
+| Small metadata read | 1 |
+| Search page up to 50 records | 2 |
+| File upload up to 10 MB | 5 |
+| Export 1,000 records | 10 |
+| Complex report generation | 20 |
 
-Các giá trị chỉ minh họa; cần đo CPU, memory, DB time, egress và chi phí provider để hiệu chỉnh. Cost phải được tính từ tham số đã validate, không để client gửi `cost=1` để tự giảm mức tiêu thụ.
+These figures are illustrative; measure CPU, memory, DB time, egress, and provider costs to calibrate. Cost must be computed from validated parameters; never let clients send `cost=1` to lower their own consumption.
 
-Với GraphQL, có thể tính query complexity/depth theo schema; với bulk API, tính theo số object; với report, tính theo số record, loại phép tổng hợp và khoảng thời gian. Đặt max cost cho một request để ngăn một request đơn lẻ chiếm quá nhiều tài nguyên.
+For GraphQL, compute query complexity/depth against the schema; for bulk APIs, compute cost by object count; for reports, compute by record count, aggregation type, and time range. Set a max cost per request to prevent a single request from consuming excessive resources.
 
-## 8. Quota là ngân sách theo chu kỳ
+## 8. Quotas are cycle-based budgets
 
-Quota giới hạn tổng mức sử dụng trong một chu kỳ như giờ, ngày, tháng hoặc billing period. Quota có thể áp dụng cho:
+Quotas cap total usage over a period such as an hour, day, month, or billing period. Quotas can apply to:
 
-- Tổng request hoặc cost unit.
-- Số record lưu trữ.
-- Dung lượng upload/egress.
-- Số webhook delivery.
-- Số SMS/email hoặc external API call.
-- Số report/export/job được tạo.
-- Số người dùng, API key hoặc integration được đăng ký.
+- Total requests or cost units.
+- Stored record count.
+- Upload/egress volume.
+- Webhook deliveries.
+- SMS/email or external API calls.
+- Generated reports/exports/jobs.
+- Registered users, API keys, or integrations.
 
-Quota cần xác định rõ:
+Quotas must clearly define:
 
-- Chu kỳ và múi giờ reset.
-- Usage được tính lúc request được nhận, lúc job hoàn tất hay khi provider xác nhận.
-- Request thất bại có tiêu thụ quota không?
-- Retry có tính usage mới không?
-- Có cho phép vượt quota tạm thời (overage) hay không?
-- Tenant có thể mua thêm quota hoặc được admin cấp ngoại lệ không?
-- Usage được điều chỉnh/refund khi job bị hủy thế nào?
+- Reset cycle and timezone.
+- Whether usage is metered when the request is accepted, when the job finishes, or when the provider confirms.
+- Whether failed requests consume quota.
+- Whether retries count as new usage.
+- Whether temporary overage is allowed.
+- Whether tenants can purchase extra quota or receive admin exceptions.
+- How usage is adjusted/refunded when jobs are canceled.
 
-Không dùng rate limiter làm quota ledger nếu cần đối soát billing. Rate limiter thường dùng state ngắn hạn và có thể xấp xỉ; quota tính phí cần record bền vững, idempotent và có khả năng reconciliation.
+Do not use a rate limiter as the quota ledger when billing reconciliation is required. Rate limiters usually maintain short-lived, potentially approximate state; billable quotas require durable, idempotent, reconcilable records.
 
-## 9. Usage metering và idempotency
+## 9. Usage metering and idempotency
 
-Nếu một request tạo job hoặc gọi provider, usage event có thể được phát nhiều lần do retry. Dùng event ID/idempotency key để tránh tính quota hai lần.
+When a request creates a job or invokes a provider, usage events may be emitted multiple times due to retries. Use an event ID/idempotency key to prevent double-counting quota.
 
-Ví dụ schema minh họa:
+Illustrative schema:
 
 ```sql
 CREATE TABLE usage_ledger (
@@ -225,60 +225,60 @@ CREATE TABLE usage_ledger (
 );
 ```
 
-Unique key theo tenant và usage event giúp chống ghi nhận trùng. Việc cập nhật aggregate theo billing period cần transaction hoặc pipeline có thể replay/reconcile. Không chỉ tăng một counter trong memory của instance vì restart hoặc scale-out có thể làm sai usage.
+A composite unique key on tenant and usage event prevents duplicate recording. Updating billing-period aggregates requires transactions or replayable/reconcilable pipelines. Never merely increment an in-memory instance counter, as restarts or scale-out events will corrupt usage totals.
 
-Với operation bất đồng bộ, có thể reserve quota trước khi enqueue rồi settle theo actual usage khi job hoàn tất. Cần quy định cách release reservation khi job thất bại/hủy và cách xử lý worker retry. Không cho phép reservation treo vô hạn.
+For asynchronous operations, reserve quota before enqueuing and settle against actual usage upon job completion. Define how reservations are released when jobs fail or are canceled and how worker retries are handled. Never allow reservations to hang indefinitely.
 
-## 10. Concurrency limit và queue bound
+## 10. Concurrency limits and queue bounds
 
-Rate limit không ngăn được một nhóm request chạy lâu đồng thời. Ví dụ 5 request/giây nhưng mỗi request giữ connection 60 giây có thể tạo hàng trăm operation đang chờ.
+Rate limits do not prevent a burst of long-running concurrent requests. For example, 5 requests/second where each holds a connection for 60 seconds can create hundreds of pending operations.
 
-Áp dụng:
+Apply:
 
-- Semaphore hoặc bulkhead theo dependency/operation.
-- Giới hạn số report/export job đang chạy theo tenant và toàn hệ thống.
-- Giới hạn queue depth, queue age và thời gian chờ.
-- Backpressure hoặc trả `429`/`503` khi không còn capacity.
-- Timeout và cancellation cho operation có thể dừng an toàn.
-- Giải phóng permit trong mọi đường success/error/cancel.
-- Không giữ concurrency permit trong thời gian backoff retry nếu không có chủ đích.
+- Semaphores or bulkheads per dependency/operation.
+- Limits on running report/export jobs per tenant and globally.
+- Bounds on queue depth, queue age, and wait time.
+- Backpressure or returning `429`/`503` when capacity is exhausted.
+- Timeouts and cancellation for safely interruptible operations.
+- Releasing permits along every success/error/cancel path.
+- Avoiding holding concurrency permits across retry backoff periods unless intentional.
 
-Với queue bất đồng bộ, `202 Accepted` chỉ nên trả sau khi job được ghi bền vững và quota/capacity đã được reserve theo contract. Response cần có job ID và trạng thái truy vấn; endpoint status cũng phải có authorization theo owner/tenant.
+For asynchronous queues, `202 Accepted` should be returned only after the job is durably persisted and quota/capacity is reserved per contract. Responses should include a job ID and status lookup endpoint; the status endpoint must also enforce owner/tenant authorization.
 
-## 11. Distributed rate limiting trong môi trường nhiều instance
+## 11. Distributed rate limiting across multiple instances
 
-Một limiter trong memory của mỗi instance không tạo ra giới hạn toàn hệ thống. Nếu có 5 replica, mỗi replica cho 100 request/phút thì tổng có thể gần 500 request/phút khi traffic phân tán.
+An in-memory limiter inside each instance does not enforce a system-wide limit. With 5 replicas each allowing 100 requests/minute, distributed traffic can reach nearly 500 requests/minute.
 
-Các lựa chọn:
+Options:
 
-| Mô hình | Ưu điểm | Hạn chế |
+| Model | Advantages | Limitations |
 |---|---|---|
-| Local in-memory | Rất nhanh, không phụ thuộc network | Limit nhân theo số replica; state mất khi restart |
-| Gateway shared state | Chặn sớm và dùng chung cho edge traffic | Có thể không hiểu cost/tenant/object trong domain |
-| Redis/distributed cache atomic operation | Chia sẻ counter/bucket giữa replicas | Cần atomic update, HA, key expiry và xử lý network failure |
-| Database transaction | Phù hợp quota/usage cần durability | Không nên dùng làm counter nóng cho mọi request nếu tải lớn |
-| Dedicated rate-limit service | Central policy và observability | Thêm dependency, latency và failure mode |
+| Local in-memory | Very fast, no network dependency | Limit multiplies by replica count; state lost on restart |
+| Gateway shared state | Blocks early and shared across edge traffic | May lack domain cost/tenant/object context |
+| Redis/distributed cache atomic operations | Shares counters/buckets across replicas | Requires atomic updates, HA, key expiry, and network failure handling |
+| Database transactions | Suitable for durable quotas/usage | Unsuitable as a hot counter for every request under high load |
+| Dedicated rate-limit service | Centralized policies and observability | Adds dependency, latency, and failure modes |
 
-Với Redis, thao tác đọc token, tính refill, quyết định allow và ghi state cần atomic (ví dụ Lua script hoặc primitive transaction phù hợp). Nếu thực hiện GET rồi SET tách rời, nhiều replica có thể cùng thấy token còn và cùng cho phép vượt limit.
+With Redis, reading tokens, computing refills, deciding allowance, and writing state must execute atomically (e.g., via Lua scripts or appropriate transaction primitives). Separate GET then SET calls allow multiple replicas to read remaining tokens simultaneously and exceed the limit.
 
-Dùng server-side time hoặc clock strategy nhất quán; không để clock lệch giữa replicas làm refill sai. Đặt TTL cho limiter state để key cũ được dọn dẹp, nhưng TTL phải đủ dài để không reset bucket sớm hơn policy.
+Use server-side time or a consistent clock strategy; prevent clock skew across replicas from distorting refills. Set TTLs on limiter state so stale keys expire, while keeping TTLs long enough not to reset buckets prematurely.
 
-## 12. Chọn fail-open hay fail-closed khi limiter lỗi
+## 12. Choosing fail-open vs. fail-closed when the limiter fails
 
-Nếu Redis/rate-limit service không khả dụng, hệ thống phải có policy rõ ràng:
+If Redis or the rate-limit service becomes unavailable, the system must have an explicit policy:
 
-- Với endpoint public/ít rủi ro, có thể dùng local emergency limit để duy trì availability trong thời gian ngắn.
-- Với operation có chi phí cao hoặc tác động tài chính, có thể từ chối tạm thời (`503`) nếu không thể xác minh quota/capacity.
-- Với pre-auth edge protection, giữ WAF/network-level limit độc lập với distributed limiter.
-- Không fallback sang unlimited traffic khi limiter lỗi.
-- Ghi metric riêng cho limiter unavailable và emergency mode.
-- Khi khôi phục, reconcile state/usage nếu có thể bị mất.
+- For public/low-risk endpoints, a bounded local emergency limit can preserve short-term availability.
+- For high-cost or financially impactful operations, temporarily reject (`503`) if quota/capacity cannot be verified.
+- For pre-auth edge protection, keep WAF/network-level limits independent of the distributed limiter.
+- Never fall back to unlimited traffic when the limiter fails.
+- Emit dedicated metrics for limiter unavailability and emergency mode.
+- Reconcile potentially lost state/usage upon recovery.
 
-Fail-closed không có nghĩa trả `429` cho mọi lỗi dependency. `429` biểu thị caller đã vượt giới hạn; nếu hệ thống không thể xác minh limiter thì `503 Service Unavailable` thường diễn đạt đúng hơn. Status và retry guidance phải theo API contract.
+Fail-closed does not mean returning `429` for every dependency error. `429` signals the caller exceeded their limit; if the system cannot verify the limiter, `503 Service Unavailable` is usually more accurate. Status codes and retry guidance must match the API contract.
 
-## 13. HTTP response khi vượt rate limit hoặc quota
+## 13. HTTP responses when rate limits or quotas are exceeded
 
-Khi rate limit bị vượt, thường trả `429 Too Many Requests`. Có thể kèm:
+When a rate limit is exceeded, return `429 Too Many Requests`. Responses may include:
 
 ```http
 HTTP/1.1 429 Too Many Requests
@@ -289,9 +289,9 @@ RateLimit-Remaining: 0
 RateLimit-Reset: 30
 ```
 
-Các `RateLimit-*` là ví dụ header theo chuẩn RateLimit Fields for HTTP (RFC 9333); cần kiểm tra gateway/framework hỗ trợ và policy công bố phù hợp. `Retry-After` có thể biểu diễn số giây hoặc HTTP date. Không trả thời điểm reset giả nếu limiter không biết chính xác.
+`RateLimit-*` headers illustrate examples aligned with RateLimit Fields for HTTP (RFC 9333); verify gateway/framework support and align with published policy. `Retry-After` can be expressed in seconds or as an HTTP date. Never return fabricated reset timestamps if the limiter lacks exact knowledge.
 
-Body có thể dùng Problem Details:
+The body can use Problem Details:
 
 ```json
 {
@@ -303,42 +303,42 @@ Body có thể dùng Problem Details:
 }
 ```
 
-Với quota hết, API có thể dùng `429` nếu contract coi đây là usage limit, hoặc response lỗi nghiệp vụ có mã ổn định. Hãy phân biệt `RATE_LIMIT_EXCEEDED`, `QUOTA_EXCEEDED`, `CONCURRENCY_LIMIT_EXCEEDED` và `LIMITER_UNAVAILABLE` để client biết cách xử lý.
+For exhausted quotas, the API may return `429` if the contract treats it as a usage limit, or a business error response with a stable code. Distinguish `RATE_LIMIT_EXCEEDED`, `QUOTA_EXCEEDED`, `CONCURRENCY_LIMIT_EXCEEDED`, and `LIMITER_UNAVAILABLE` so clients know how to react.
 
-Không tiết lộ thông tin về tenant khác hoặc nội bộ limiter. Không yêu cầu client retry ngay khi `Retry-After` còn hiệu lực.
+Never disclose details about other tenants or limiter internals. Do not instruct clients to retry immediately while `Retry-After` is active.
 
-## 14. Authentication và authorization phải đi trước usage nghiệp vụ
+## 14. Authentication and authorization must precede business usage
 
-Thứ tự thường dùng:
+Common execution order:
 
-1. Edge pre-auth limit theo IP/network và bảo vệ TLS/connection.
-2. Xác minh credential và tạo principal/tenant context đáng tin cậy.
-3. Áp dụng authenticated request-rate limit sớm, trước các bước PDP/PIP hoặc truy vấn đắt.
-4. Validate input và kiểm tra function permission, object/tenant scope cần thiết.
-5. Tính cost từ dữ liệu đã validate; reserve concurrency/quota trước operation đắt.
-6. Thực hiện operation và ghi usage/audit theo semantics.
+1. Edge pre-auth limits by IP/network plus TLS/connection protection.
+2. Verify credentials and construct a trusted principal/tenant context.
+3. Apply authenticated request-rate limits early, before expensive PDP/PIP calls or heavy queries.
+4. Validate inputs and check required function permissions and object/tenant scope.
+5. Compute cost from validated data; reserve concurrency/quota before expensive operations.
+6. Execute the operation and record usage/audits per semantics.
 
-Thứ tự có thể khác với một số endpoint vì cần giới hạn body trước khi authentication hoặc cần rate-limit trước khi đọc payload. Hãy áp dụng body size/connection limit sớm ở edge, sau đó thực hiện business quota theo identity đã xác minh.
+Order may vary on endpoints that must bound body size before authentication or rate-limit before reading payloads. Apply body-size/connection limits early at the edge, then enforce business quotas by verified identity.
 
-Không tiêu thụ quota của tenant bằng `tenantId` do client gửi. Không cho caller thiếu permission gọi operation đắt chỉ để đốt quota hoặc dò dữ liệu. Đồng thời cần limit cả request authentication thất bại để chống credential stuffing/brute force ở edge.
+Never charge quota to a tenant using a client-sent `tenantId`. Do not allow callers lacking permission to invoke expensive operations merely to burn quota or probe data. Also rate-limit failed authentication attempts at the edge to counter credential stuffing and brute force.
 
-## 15. Rate limit không thay thế idempotency và business rule
+## 15. Rate limiting does not replace idempotency and business rules
 
-Rate limit chỉ giới hạn tần suất. Nó không bảo đảm một thao tác chỉ xảy ra một lần. Ví dụ client gửi `POST /payments/{id}/refund`, timeout rồi retry; hai request vẫn có thể nằm dưới rate limit nhưng cùng tạo side effect.
+Rate limiting only bounds frequency. It does not guarantee an operation happens only once. For example, a client sends `POST /payments/{id}/refund`, times out, and retries; both requests may stay under the rate limit yet produce duplicate side effects.
 
-Với thao tác ghi hoặc tốn phí:
+For write or costly operations:
 
-- Dùng idempotency key ổn định theo actor/tenant/operation.
-- Lưu kết quả idempotency bền vững và xử lý concurrent duplicate atomically.
-- Kiểm tra business state và approval trước side effect.
-- Ghi usage event có ID duy nhất để không tính trùng do retry.
-- Rate limit retry riêng nếu cần, nhưng không dùng nó thay idempotency.
+- Use stable idempotency keys scoped by actor/tenant/operation.
+- Persist idempotency results durably and handle concurrent duplicates atomically.
+- Verify business state and approvals before side effects.
+- Record usage events with unique IDs so retries do not double-count.
+- Rate-limit retries separately if needed, without using rate limits in place of idempotency.
 
-Rate limit cũng không thay authorization. User có thể gửi request chậm và nằm trong quota nhưng vẫn không có quyền trên object. Service phải kiểm tra quyền trước khi xử lý.
+Rate limiting also does not replace authorization. A user can send slow requests well within quota yet still lack permission on the target object. Services must enforce authorization before processing.
 
-## 16. Ví dụ Spring: đặt rate limit sau authentication
+## 16. Spring example: placing rate limits after authentication
 
-Một cách tổ chức là áp dụng limiter ở filter/interceptor chạy sau khi Spring Security đã tạo principal, hoặc trong application service cho operation có cost nghiệp vụ. Ví dụ dưới đây thể hiện contract; implementation `RateLimitService` phải dùng state atomic dùng chung nếu cần limit toàn cluster.
+One approach is applying a limiter in a filter/interceptor running after Spring Security establishes the principal, or inside the application service for operations with business cost. The example below shows the contract; the `RateLimitService` implementation must use shared atomic state if cluster-wide limiting is needed.
 
 ```java
 public interface RateLimitService {
@@ -355,7 +355,7 @@ public record LimitResult(
 }
 ```
 
-Một interceptor đơn giản:
+A simple interceptor:
 
 ```java
 @Component
@@ -404,54 +404,54 @@ class ApiRateLimitInterceptor implements HandlerInterceptor {
 }
 ```
 
-Đây là skeleton để giải thích vị trí tích hợp, không phải limiter hoàn chỉnh. Cần bổ sung:
+This is a skeleton illustrating the integration point, not a complete limiter. You must additionally:
 
-- Đăng ký interceptor sau Spring Security filter chain; kiểm tra thứ tự thực tế của ứng dụng.
-- Dùng principal type/subject ổn định đã xác minh, không dùng raw `getRemoteAddr()` làm user identity.
-- Nếu giới hạn theo tenant, lấy tenant từ verified context/membership.
-- `routeTemplate` phải là route template như `/orders/{orderId}`, không dùng raw URI chứa ID.
-- `baseCostFor` chỉ dùng cost cố định theo route. Cost động theo số record, kích thước hoặc độ phức tạp chỉ được tính ở application service sau khi input đã validate, rồi reserve thêm quota/concurrency trước khi chạy operation đắt.
-- `retryAfter` phải được tính và giới hạn hợp lý; xử lý null/negative duration.
-- Exception/response nên đi qua error handling chuẩn của ứng dụng thay vì tự ghi JSON ở nhiều nơi.
-- Với nhiều replica, `RateLimitService` cần thao tác atomic trên distributed store.
-- Endpoint anonymous/pre-auth phải có limiter riêng ở gateway hoặc filter trước authentication.
+- Register the interceptor after the Spring Security filter chain; verify actual ordering in your application.
+- Use a stable verified principal type/subject, never raw `getRemoteAddr()` as user identity.
+- When limiting by tenant, obtain the tenant from verified context/membership.
+- `routeTemplate` must be a template like `/orders/{orderId}`, never a raw URI containing IDs.
+- `baseCostFor` handles only fixed route costs. Dynamic costs based on record count, size, or complexity must be computed inside the application service after input validation, then reserved against quota/concurrency before executing expensive work.
+- `retryAfter` must be calculated and bounded reasonably; handle null/negative durations.
+- Exceptions/responses should flow through the application's standard error handler instead of writing raw JSON in multiple places.
+- With multiple replicas, `RateLimitService` must execute atomic operations against a distributed store.
+- Anonymous/pre-auth endpoints need separate limiters at the gateway or a pre-authentication filter.
 
-Không dùng `authentication.isAuthenticated()` một mình để quyết định permission. Authorization PEP vẫn phải chạy theo policy; interceptor chỉ minh họa rate limit theo identity.
+Never rely on `authentication.isAuthenticated()` alone to grant permissions. The authorization PEP must still run per policy; this interceptor only illustrates identity-based rate limiting.
 
-## 17. Ví dụ Redis token bucket: yêu cầu atomicity
+## 17. Redis token bucket example: atomicity requirements
 
-Một token bucket phân tán cần lưu ít nhất:
+A distributed token bucket must store at least:
 
 ```text
 key -> {tokens, last_refill_time}
 ```
 
-Mỗi lần tiêu thụ phải thực hiện trong một atomic operation:
+Each consumption must execute as a single atomic operation:
 
-1. Lấy thời gian server dùng cho bucket.
-2. Đọc token và thời điểm refill trước đó.
-3. Tính số token được bổ sung theo elapsed time.
-4. Cap ở bucket capacity.
-5. Nếu đủ cost, trừ token và cho phép; nếu không, giữ token và tính thời gian chờ.
-6. Ghi state mới cùng TTL.
+1. Obtain the server timestamp used for the bucket.
+2. Read the current token count and previous refill timestamp.
+3. Compute replenished tokens based on elapsed time.
+4. Cap at bucket capacity.
+5. If tokens cover the cost, subtract cost and allow; otherwise keep tokens unchanged and compute wait duration.
+6. Write new state along with TTL.
 
-Có thể dùng Redis Lua script hoặc một thư viện rate limiter có hỗ trợ distributed backend. Không viết chuỗi GET/compute/SET rời rạc vì các instance có thể race. Cũng cần kiểm tra failover/replication semantics: nếu acknowledged write bị mất khi failover, limiter có thể tạm thời cho phép vượt mức. Với abuse protection, có thể chấp nhận một sai số nhỏ; với quota tính phí, dùng ledger bền vững riêng.
+Use a Redis Lua script or a rate-limiter library supporting distributed backends. Never write separate GET/compute/SET steps, as instances will race. Also verify failover/replication semantics: if acknowledged writes are lost during failover, the limiter may briefly allow excess traffic. For abuse protection, minor drift may be tolerable; for billable quotas, use a separate durable ledger.
 
-Không đưa tenant ID hoặc user ID raw vào key nếu key có thể bị lộ qua Redis monitoring/export. Có thể dùng HMAC của identity reference để tạo key không thể suy ngược trực tiếp, nhưng secret HMAC phải được quản lý ổn định để không làm reset toàn bộ bucket khi rotate.
+Avoid placing raw tenant IDs or user IDs into keys if keys could be exposed via Redis monitoring or exports. An HMAC of the identity reference creates non-reversible keys, though the HMAC secret must be managed stably so rotating it does not unexpectedly reset all active buckets.
 
-## 18. Audit khác với access log và metrics
+## 18. Auditing differs from access logs and metrics
 
-Ba loại telemetry phục vụ mục đích khác nhau:
+Three telemetry types serve distinct purposes:
 
-| Loại | Mục tiêu | Ví dụ |
+| Type | Goal | Example |
 |---|---|---|
-| Access/application log | Chẩn đoán request và lỗi | Method, route template, status, latency, request ID |
-| Security/business audit | Bằng chứng ai đã làm gì, trên object nào, kết quả ra sao | User export report, admin thay permission, key bị revoke |
-| Metrics/traces | Đo xu hướng, hiệu năng và quan hệ giữa các service | 429 rate, quota usage, PDP latency, trace span |
+| Access/application logs | Diagnose requests and errors | Method, route template, status, latency, request ID |
+| Security/business audit | Evidence of who did what, on which object, and with what outcome | User exported report, admin changed permissions, key revoked |
+| Metrics/traces | Measure trends, performance, and cross-service relationships | 429 rate, quota usage, PDP latency, trace spans |
 
-Không coi log debug là audit trail. Audit cần schema ổn định, timestamp, actor, action, target, outcome và nguồn phát sinh. Với hành động nhạy cảm, nên ghi cả decision và kết quả side effect.
+Do not treat debug logs as an audit trail. Audits require a stable schema, timestamp, actor, action, target, outcome, and provenance. For sensitive actions, record both the decision and the side-effect outcome.
 
-### Audit event mẫu
+### Sample audit event
 
 ```json
 {
@@ -468,17 +468,17 @@ Không coi log debug là audit trail. Audit cần schema ổn định, timestamp
 }
 ```
 
-Đây là cấu trúc minh họa. Dùng ID/reference phù hợp, tránh ghi token, cookie, secret, raw payload hoặc dữ liệu cá nhân không cần thiết. Audit record nên có event ID duy nhất và nguồn phát sinh để chống duplicate/reconcile.
+This is an illustrative structure. Use appropriate IDs/references, avoiding tokens, cookies, secrets, raw payloads, or unnecessary personal data. Audit records should carry unique event IDs and provenance to prevent duplicates and enable reconciliation.
 
-## 19. Ghi audit bền vững bằng outbox pattern
+## 19. Persisting audits durably with the outbox pattern
 
-Nếu API thay đổi database rồi gửi audit event qua message broker, có thể xảy ra:
+If an API updates the database and then publishes an audit event to a message broker, the following can happen:
 
-- Database commit thành công nhưng publish event thất bại.
-- Event publish thành công nhưng transaction database rollback.
-- Retry publish tạo duplicate event.
+- Database commit succeeds, but publishing the event fails.
+- Event publish succeeds, but the database transaction rolls back.
+- Publish retries generate duplicate events.
 
-Outbox pattern giúp ghi domain change và audit/outbox event trong cùng database transaction:
+The outbox pattern records domain changes and audit/outbox events in the same database transaction:
 
 ```text
 BEGIN
@@ -492,105 +492,105 @@ Dispatcher:
   mark published
 ```
 
-Dispatcher có thể publish lặp nếu crash sau publish nhưng trước mark. Consumer cần idempotency theo event ID. Nếu audit là yêu cầu bắt buộc trước khi thực hiện side effect, xác định rõ transaction boundary và behavior khi audit store không khả dụng; không âm thầm bỏ audit rồi tiếp tục thao tác nhạy cảm.
+The dispatcher may publish duplicates if it crashes after publishing but before marking published. Consumers must enforce idempotency by event ID. If auditing is mandatory prior to executing side effects, define the transaction boundary and behavior when the audit store is unavailable; never silently drop audits and proceed with sensitive operations.
 
-## 20. Audit những hành động nào?
+## 20. Which actions should be audited?
 
-Không cần audit mọi health check như một security event. Tập trung vào sự kiện có ý nghĩa về danh tính, quyền, dữ liệu và cấu hình:
+Not every health check needs to be audited as a security event. Focus on events significant to identity, permissions, data, and configuration:
 
-- Login, token issuance/revocation, failed authentication bất thường.
-- Authorization DENY nhạy cảm, đặc biệt cross-tenant/object access attempt.
-- Export/download dữ liệu nhạy cảm và bulk operation.
-- Create/update/delete object quan trọng.
-- Refund, transfer, payment state change và approval.
-- Role, permission, membership, ACL và tenant setting change.
-- API key/client secret create, rotate, revoke và failed use.
-- Webhook registration, endpoint change và signature failure đáng kể.
-- Quota override, rate-limit exception và admin action.
-- Policy publish/rollback, gateway route exposure và security configuration change.
+- Logins, token issuance/revocation, and anomalous failed authentications.
+- Sensitive authorization DENYs, especially cross-tenant/object access attempts.
+- Sensitive data exports/downloads and bulk operations.
+- Create/update/delete operations on critical objects.
+- Refunds, transfers, payment state changes, and approvals.
+- Changes to roles, permissions, memberships, ACLs, and tenant settings.
+- Creation, rotation, revocation, and failed uses of API keys/client secrets.
+- Webhook registrations, endpoint changes, and significant signature failures.
+- Quota overrides, rate-limit exemptions, and administrative actions.
+- Policy publish/rollback, gateway route exposure, and security configuration changes.
 
-Audit DENY cần có sampling/aggregation hợp lý để tránh một attacker tạo lượng log khổng lồ. Tuy nhiên, không loại bỏ hoàn toàn tín hiệu tấn công; có thể aggregate theo source/key/window và giữ event chi tiết cho hành động đặc biệt nhạy cảm.
+DENY auditing needs reasonable sampling/aggregation so an attacker cannot flood log storage. However, never discard attack signals entirely; aggregate by source/key/window while retaining detailed events for especially sensitive actions.
 
-## 21. Bảo vệ audit data và quyền truy cập log
+## 21. Protecting audit data and log access
 
-Audit trail có giá trị điều tra nên cũng là mục tiêu của attacker. Hãy:
+Audit trails hold investigative value and are therefore also targets for attackers. You should:
 
-- Ghi vào storage có quyền append hoặc hạn chế sửa/xóa.
-- Tách quyền vận hành ứng dụng khỏi quyền xóa/sửa audit.
-- Mã hóa khi truyền và khi lưu.
-- Có retention, legal hold và purge policy phù hợp.
-- Đồng bộ thời gian và giữ timestamp/source rõ ràng.
-- Phát hiện gap, duplicate bất thường hoặc event đến trễ.
-- Dùng integrity protection/chaining/signing khi mức đảm bảo yêu cầu.
-- Kiểm soát truy vấn và export audit; audit viewer cũng cần authorization.
+- Write to append-only storage or storage restricting modification/deletion.
+- Separate application operational privileges from audit modification/deletion privileges.
+- Encrypt in transit and at rest.
+- Maintain appropriate retention, legal hold, and purge policies.
+- Synchronize clocks and preserve clear timestamps/sources.
+- Detect gaps, anomalous duplicates, or late-arriving events.
+- Use integrity protection/chaining/signing when required by assurance levels.
+- Control audit querying and exports; audit viewers also require authorization.
 
-Không log bearer token, refresh token, password, private key, cookie hoặc secret. Mask/redact payload và query string nhạy cảm ở gateway, application, APM và tracing. Log access tới audit store cũng có thể cần audit riêng.
+Never log bearer tokens, refresh tokens, passwords, private keys, cookies, or secrets. Mask/redact sensitive payloads and query strings at the gateway, application, APM, and tracing layers. Access to the audit store itself may also require separate auditing.
 
-## 22. Monitoring: metrics, traces và logs bổ sung cho nhau
+## 22. Monitoring: metrics, traces, and logs complement each other
 
-Monitoring API security nên kết hợp:
+API security monitoring should combine:
 
-- **Metrics:** tổng hợp số lượng và tỷ lệ theo thời gian, phù hợp alert.
-- **Traces:** cho thấy một request đi qua gateway, service, PDP và dependency như thế nào.
-- **Logs:** cung cấp chi tiết sự kiện có cấu trúc để điều tra.
-- **Audit:** lưu bằng chứng nghiệp vụ/bảo mật với retention và integrity phù hợp.
+- **Metrics:** aggregate counts and rates over time, suited for alerting.
+- **Traces:** show how a request flows across gateway, services, PDP, and dependencies.
+- **Logs:** provide structured event details for investigation.
+- **Audits:** preserve business/security evidence with appropriate retention and integrity.
 
-Một trace không thay audit vì sampling có thể bỏ qua request. Một metric không thay log vì không có chi tiết actor/action. Một access log không thay audit vì có thể không ghi decision hoặc side effect.
+Traces do not replace audits because sampling can drop requests. Metrics do not replace logs because they lack actor/action detail. Access logs do not replace audits because they may omit decisions or side effects.
 
-## 23. Metrics nên theo dõi
+## 23. Metrics to monitor
 
-| Nhóm | Metric gợi ý | Ý nghĩa |
+| Category | Suggested metrics | Meaning |
 |---|---|---|
-| Traffic | Request rate theo route/status/client class | Phát hiện burst và traffic bất thường |
-| Rate limit | Allowed, rejected, limiter error, remaining tokens | Xác minh policy có hoạt động |
-| Quota | Usage, reserved, remaining, overage, reset | Theo dõi tenant budget và billing |
-| Concurrency | Active jobs, semaphore saturation, queue depth/age | Phát hiện resource exhaustion |
-| Cost | Cost unit theo operation/tenant tier | Tìm endpoint đắt và noisy neighbor |
-| Authentication | Success/failure theo issuer/client type | Phát hiện credential abuse |
-| Authorization | Allow/deny theo action/policy version | Phát hiện policy drift và probing |
-| Dependency | Timeout, retry, circuit state, pool saturation | Phát hiện lỗi lan truyền |
-| Audit | Outbox lag, publish failure, audit gap | Đảm bảo evidence pipeline hoạt động |
-| Data protection | Export/download volume, unusual object access | Phát hiện bulk exfiltration |
+| Traffic | Request rate by route/status/client class | Detect bursts and anomalous traffic |
+| Rate limit | Allowed, rejected, limiter errors, remaining tokens | Verify policies are functioning |
+| Quota | Usage, reserved, remaining, overage, resets | Track tenant budgets and billing |
+| Concurrency | Active jobs, semaphore saturation, queue depth/age | Detect resource exhaustion |
+| Cost | Cost units by operation/tenant tier | Spot expensive endpoints and noisy neighbors |
+| Authentication | Success/failure by issuer/client type | Detect credential abuse |
+| Authorization | Allow/deny by action/policy version | Detect policy drift and probing |
+| Dependency | Timeouts, retries, circuit states, pool saturation | Detect cascading failures |
+| Audit | Outbox lag, publish failures, audit gaps | Ensure evidence pipeline health |
+| Data protection | Export/download volume, unusual object access | Detect bulk exfiltration |
 
-Không đưa raw user ID, object ID, token, email hoặc raw URL vào metric label. Cardinality quá lớn làm monitoring backend quá tải và có thể tạo rò rỉ dữ liệu. Dùng route template, status class, operation, policy version và tenant tier; dùng audit/log có kiểm soát cho phân tích chi tiết.
+Never put raw user IDs, object IDs, tokens, emails, or raw URLs into metric labels. High cardinality overloads monitoring backends and risks data leakage. Use route templates, status classes, operations, policy versions, and tenant tiers; use access-controlled audits/logs for detailed analysis.
 
-## 24. Phát hiện abuse và noisy neighbor
+## 24. Detecting abuse and noisy neighbors
 
-Một tenant có thể không vượt global rate limit nhưng vẫn chiếm phần lớn capacity. Cần theo dõi usage phân theo tenant/tier và so sánh với baseline.
+A tenant may stay below global rate limits yet still consume most of the system's capacity. Monitor usage broken down by tenant/tier and compare against baselines.
 
-Các dấu hiệu:
+Indicators:
 
-- Một tenant tăng request hoặc cost unit đột biến.
-- Một user gọi nhiều object ID liên tiếp hoặc scan ID tuần tự.
-- Tỷ lệ 401/403/404 tăng trên một route nhạy cảm.
-- Export/download volume tăng bất thường.
-- Một client/API key tạo nhiều webhook delivery hoặc retry.
-- Nhiều request nhỏ nhưng tổng concurrency/queue age tăng cao.
-- Request hợp lệ nhưng có pattern giống scraping hoặc enumeration.
-- Quota override hoặc rate-limit exemption được tạo ngoài quy trình.
+- Sudden spikes in requests or cost units from one tenant.
+- One user requesting many object IDs consecutively or scanning sequential IDs.
+- Rising 401/403/404 rates on a sensitive route.
+- Unusual increases in export/download volumes.
+- One client/API key generating excessive webhook deliveries or retries.
+- Many small requests causing total concurrency or queue age to climb.
+- Valid requests exhibiting scraping or enumeration patterns.
+- Quota overrides or rate-limit exemptions created outside standard process.
 
-Detection nên kết hợp threshold, rolling baseline và context. Không tự động khóa tenant chỉ vì một metric tăng trong thời gian ngắn; cần phân biệt campaign hợp lệ, batch job và abuse. Với tín hiệu nghiêm trọng, có thể giảm rate hoặc tạm dừng operation đắt trong khi điều tra.
+Detection should combine thresholds, rolling baselines, and context. Never automatically lock out a tenant solely because a metric spikes briefly; distinguish legitimate campaigns and batch jobs from abuse. For severe signals, throttle rates or pause expensive operations while investigating.
 
-## 25. Alert và runbook
+## 25. Alerts and runbooks
 
-Alert cần có ngưỡng, thời gian kéo dài, owner và hành động tiếp theo. Ví dụ:
+Alerts require thresholds, durations, owners, and next actions. Examples:
 
-| Alert | Điều kiện minh họa | Hành động đầu tiên |
+| Alert | Illustrative condition | First response |
 |---|---|---|
-| Edge traffic spike | Request rate vượt baseline và 429/5xx tăng | Kiểm tra source pattern, WAF và gateway capacity |
-| Tenant noisy neighbor | Một tenant vượt tỷ trọng cost đã định | Kiểm tra job/batch, áp dụng tenant cap nếu cần |
-| Limiter unavailable | Distributed limiter error vượt ngưỡng | Kiểm tra Redis/network; xác minh emergency policy đang bật |
-| Quota ledger lag | Usage event/outbox age vượt SLA | Kiểm tra dispatcher/consumer và reconcile trước billing |
-| Queue saturation | Queue depth/oldest age vượt capacity | Tạm dừng intake hoặc giảm concurrency |
-| Audit delivery gap | Outbox publish fail hoặc audit event mất | Bảo toàn outbox; không bỏ audit cho operation nhạy cảm |
-| Unusual export | Export volume hoặc record count bất thường | Xác minh actor, permission, tenant và approval |
-| Credential abuse | Failed auth tăng theo client/IP | Rate limit, revoke credential nếu compromise được xác nhận |
+| Edge traffic spike | Request rate exceeds baseline and 429/5xx rises | Check source patterns, WAF, and gateway capacity |
+| Tenant noisy neighbor | One tenant exceeds target cost share | Inspect jobs/batches; apply tenant cap if needed |
+| Limiter unavailable | Distributed limiter errors exceed threshold | Check Redis/network; verify emergency policy is active |
+| Quota ledger lag | Usage event/outbox age exceeds SLA | Check dispatcher/consumer and reconcile before billing |
+| Queue saturation | Queue depth/oldest age exceeds capacity | Pause intake or lower concurrency |
+| Audit delivery gap | Outbox publish failures or lost audit events | Preserve outbox; never drop audits on sensitive operations |
+| Unusual export | Anomalous export volume or record counts | Verify actor, permissions, tenant, and approvals |
+| Credential abuse | Rising failed auth by client/IP | Rate-limit, revoke credentials if compromise confirmed |
 
-Alert không nên chứa token, raw payload hoặc PII. Runbook cần chỉ rõ dashboard, log/audit query, người escalation, cách giảm traffic và cách khôi phục quota/limiter mà không làm sai usage.
+Alerts must not contain tokens, raw payloads, or PII. Runbooks should specify dashboards, log/audit queries, escalation contacts, traffic shedding steps, and how to restore quotas/limiters without corrupting usage totals.
 
-## 26. Ví dụ response và client behavior
+## 26. Response examples and client behavior
 
-Client nên tôn trọng `Retry-After` và dùng exponential backoff với jitter. Không retry ngay lập tức hoặc đồng loạt khi nhận 429.
+Clients should respect `Retry-After` and apply exponential backoff with jitter. Never retry immediately or in synchronized waves upon receiving 429.
 
 Pseudo-flow:
 
@@ -602,70 +602,70 @@ if response.status == 429:
     retry only if operation is safe/idempotent and deadline remains
 ```
 
-Đối với POST tạo side effect, cần idempotency key trước khi retry. Nếu quota đã hết đến cuối billing period, `Retry-After` có thể không phù hợp; API nên trả error code và thông tin reset theo contract. Không tiết lộ ngày reset hoặc plan của tenant khác.
+For POST requests creating side effects, require an idempotency key before retrying. If quota is exhausted until the end of the billing period, `Retry-After` may be inappropriate; the API should return an error code and reset information per contract. Never disclose another tenant's reset date or plan.
 
-## 27. Kiểm thử rate limit, quota, audit và monitoring
+## 27. Testing rate limits, quotas, auditing, and monitoring
 
-Test cần chứng minh giới hạn hoạt động qua nhiều instance, không chỉ trong một process:
+Tests must prove limits work across multiple instances, not only within a single process:
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected result |
 |---|---|
-| Request dưới rate limit | Được xử lý nếu authz hợp lệ |
-| Vượt token bucket | Bị từ chối và có Retry-After hợp lý |
-| Burst ở ranh giới fixed window | Hành vi khớp thuật toán đã chọn và được tài liệu hóa |
-| Nhiều replica cùng nhận traffic | Tổng usage nằm trong sai số/giới hạn đã định |
-| Tenant A tăng traffic | Không làm tenant B mất toàn bộ capacity ngoài policy |
-| Client giả mạo `X-Forwarded-For` | Không đổi IP identity nếu header đến từ untrusted hop |
-| Client gửi tenant ID khác | Không dùng tenant giả để nhận quota cao hơn |
-| Request cost cao | Trừ cost đúng theo server-side calculation |
-| Một report job đã đạt concurrency cap | Request bị từ chối/queue theo contract |
-| Limiter store unavailable | Emergency behavior đúng policy; không unlimited fallback |
-| Quota event được retry hai lần | Ledger chỉ ghi nhận một lần theo event ID |
-| Job thất bại sau reservation | Reservation được release/settle đúng quy tắc |
-| Client retry POST với cùng idempotency key | Không tạo side effect hoặc usage duplicate |
-| Audit outbox publish bị lỗi | Event còn bền vững và được retry/reconcile |
-| Audit viewer truy cập bởi user không quyền | Bị authorization từ chối |
-| Metric traffic tăng đột biến | Alert hoạt động mà không tạo cardinality explosion |
-| Log/trace chứa token hoặc secret | Redaction test phát hiện và ngăn phát hành |
+| Request under rate limit | Processed if authz is valid |
+| Token bucket exceeded | Rejected with reasonable `Retry-After` |
+| Burst at fixed window boundary | Behavior matches chosen and documented algorithm |
+| Multiple replicas receiving traffic | Total usage stays within defined tolerance/limit |
+| Tenant A traffic spike | Does not starve tenant B beyond policy |
+| Client spoofs `X-Forwarded-For` | Does not alter IP identity if header comes from untrusted hop |
+| Client sends another tenant ID | Spoofed tenant cannot claim higher quota |
+| High-cost request | Deducts cost per server-side calculation |
+| Report jobs reach concurrency cap | Request rejected/queued per contract |
+| Limiter store unavailable | Emergency behavior matches policy; no unlimited fallback |
+| Quota event retried twice | Ledger records once by event ID |
+| Job fails after reservation | Reservation released/settled per rules |
+| Client retries POST with same idempotency key | No duplicate side effects or duplicate usage |
+| Audit outbox publish fails | Event persists durably and retries/reconciles |
+| Unauthorized user accesses audit viewer | Denied by authorization |
+| Sudden metric traffic spike | Alerts fire without causing cardinality explosion |
+| Logs/traces contain tokens or secrets | Redaction tests detect and block release |
 
-Dùng fake clock hoặc clock abstraction để test refill/reset mà không phải chờ thật. Với distributed limiter, chạy test concurrency nhiều thread/process trên cùng backend. Với quota ledger, test transaction rollback, duplicate event, out-of-order event và reconciliation. Với audit, test crash giữa domain commit và event publish.
+Use fake clocks or clock abstractions to test refills/resets without real-time waiting. For distributed limiters, run multi-threaded/multi-process concurrency tests against the shared backend. For quota ledgers, test transaction rollbacks, duplicate events, out-of-order events, and reconciliation. For auditing, test crashes between domain commit and event publish.
 
-## 28. Rollout policy và thay đổi limit
+## 28. Rolling out policies and changing limits
 
-Rate limit/quota mới có thể chặn client hợp lệ nếu cấu hình quá thấp hoặc key dimension thay đổi. Triển khai theo giai đoạn:
+New rate limits/quotas can block legitimate clients if thresholds are too low or key dimensions change. Roll out in phases:
 
-1. Đo baseline traffic, cost, burst và tenant distribution.
-2. Chạy shadow mode để tính xem request nào sẽ bị giới hạn mà chưa từ chối.
-3. Phân tích tenant/client bị ảnh hưởng và xác minh plan/contract.
-4. Canary theo tenant hoặc route có rủi ro thấp.
-5. Bật enforcement với threshold và alert.
-6. Mở rộng sau khi 429, latency, queue và support signal ổn định.
-7. Giữ rollback/config version và audit mọi override.
+1. Measure baseline traffic, costs, bursts, and tenant distributions.
+2. Run shadow mode to calculate which requests would be limited without rejecting them.
+3. Analyze affected tenants/clients and verify plans/contracts.
+4. Canary on low-risk tenants or routes.
+5. Enable enforcement with thresholds and alerts.
+6. Expand once 429s, latency, queues, and support signals stabilize.
+7. Maintain rollbacks/config versions and audit every override.
 
-Không để rollback xóa usage ledger hoặc làm reset quota đã tiêu thụ. Thay đổi limit có thể rollback; usage event và billing evidence phải giữ semantics bền vững. Admin override cần actor, lý do, thời hạn và audit.
+Never allow a rollback to delete the usage ledger or reset consumed quota. Limit configurations can be rolled back; usage events and billing evidence must retain durable semantics. Admin overrides require actor, reason, expiry, and auditing.
 
-## 29. Checklist kiến trúc
+## 29. Architecture checklist
 
-- [ ] Phân biệt rate limit, quota, concurrency, payload limit và cost budget.
-- [ ] Xác định resource/cost của từng endpoint và operation.
-- [ ] Chọn thuật toán theo burst, accuracy, latency và storage trade-off.
-- [ ] Có pre-auth edge limit và authenticated user/client/tenant limit.
-- [ ] Rate-limit key dùng identity/tenant đã xác minh; không tin body/header client.
-- [ ] Có global, tenant, client, user và route/action limit theo nhu cầu.
-- [ ] Cost được tính server-side và có max cost cho một request.
-- [ ] Quota ledger bền vững, idempotent và có reconciliation.
-- [ ] Concurrency, queue depth, queue age và timeout đều có giới hạn.
-- [ ] Distributed limiter cập nhật state atomically; local fallback có cap rõ.
-- [ ] Limiter unavailable không tự động mở unlimited traffic.
-- [ ] 429/Retry-After/error code có semantics rõ; client dùng backoff/jitter.
-- [ ] Operation ghi/tốn phí có idempotency và business authorization.
-- [ ] Audit phân biệt với access log/metrics; event có actor/action/target/outcome.
-- [ ] Audit pipeline có outbox/retry, access control, integrity và retention.
-- [ ] Log/metric/trace redact token, secret, cookie và dữ liệu cá nhân.
-- [ ] Dashboard/alert theo dõi traffic, 429, quota, concurrency, cost, authz và audit lag.
-- [ ] Có test nhiều replica, spoofed forwarding header, duplicate usage, failure mode và redaction.
-- [ ] Limit change có shadow/canary, owner, approval và audit override.
+- [ ] Distinguish rate limits, quotas, concurrency, payload limits, and cost budgets.
+- [ ] Quantify resource/cost profiles for each endpoint and operation.
+- [ ] Select algorithms based on burst, accuracy, latency, and storage trade-offs.
+- [ ] Enforce both pre-auth edge limits and authenticated user/client/tenant limits.
+- [ ] Rate-limit keys use verified identity/tenant; never trust client body/headers.
+- [ ] Implement global, tenant, client, user, and route/action limits as needed.
+- [ ] Costs are computed server-side with a maximum cost per request.
+- [ ] Quota ledgers are durable, idempotent, and reconcilable.
+- [ ] Concurrency, queue depth, queue age, and timeouts are all bounded.
+- [ ] Distributed limiters update state atomically; local fallbacks have clear caps.
+- [ ] Limiter unavailability never defaults to unlimited traffic.
+- [ ] 429/`Retry-After`/error codes have clear semantics; clients use backoff/jitter.
+- [ ] Write/costly operations enforce idempotency and business authorization.
+- [ ] Auditing is distinct from access logs/metrics; events capture actor/action/target/outcome.
+- [ ] Audit pipelines have outbox/retry, access control, integrity, and retention.
+- [ ] Logs/metrics/traces redact tokens, secrets, cookies, and personal data.
+- [ ] Dashboards/alerts monitor traffic, 429s, quotas, concurrency, costs, authz, and audit lag.
+- [ ] Tests cover multi-replica behavior, spoofed forwarding headers, duplicate usage, failure modes, and redaction.
+- [ ] Limit changes use shadow/canary rollouts, owners, approvals, and override audits.
 
-## Kết luận
+## Conclusion
 
-Rate limit giới hạn tốc độ, quota giới hạn tổng usage, concurrency và resource limits bảo vệ capacity của operation, còn audit và monitoring giúp truy vết và phát hiện abuse. Thiết kế hiệu quả cần dùng nhiều dimension dựa trên identity đã xác minh, tính cost theo operation, chia sẻ limiter state an toàn giữa replicas và lưu usage/audit theo cách bền vững, idempotent. Khi limiter hoặc audit pipeline gặp lỗi, hệ thống phải có degraded mode được xác định trước thay vì âm thầm cho phép traffic không giới hạn hoặc bỏ mất bằng chứng. Kết hợp các cơ chế này với authorization, tenant isolation, idempotency và quan sát theo từng operation giúp API vừa công bằng giữa tenants vừa chống được lạm dụng tài nguyên.
+Rate limits constrain velocity, quotas constrain total usage, concurrency and resource limits protect operation capacity, and auditing and monitoring provide traceability and abuse detection. Effective designs combine multiple dimensions grounded in verified identities, compute operation costs, share limiter state safely across replicas, and persist usage/audits durably and idempotently. When limiters or audit pipelines fail, systems must follow predefined degraded modes instead of silently allowing unlimited traffic or losing evidence. Combining these controls with authorization, tenant isolation, idempotency, and per-operation observability keeps APIs both fair across tenants and resilient against resource abuse.

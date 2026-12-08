@@ -1,16 +1,16 @@
-# Chẩn đoán mapper_parsing_exception và dữ liệu sai kiểu
+# Diagnosing mapper_parsing_exception and Mismatched Data Types
 
-Lỗi mapper_parsing_exception xuất hiện khi Elasticsearch không thể chuyển một giá trị trong document thành kiểu dữ liệu mà mapping của field yêu cầu. Ví dụ, field price được khai báo là double nhưng ứng dụng gửi chuỗi "unknown", hoặc field address được map thành object nhưng request lại gửi một chuỗi. Elasticsearch từ chối document đó vì không thể tạo một giá trị phù hợp với cấu trúc đã định nghĩa.
+The `mapper_parsing_exception` error occurs when Elasticsearch cannot convert a value in a document into the data type required by the field's mapping. For example, the `price` field is declared as `double` but the application sends the string `"unknown"`, or the `address` field is mapped as `object` but the request sends a string. Elasticsearch rejects that document because it cannot produce a value matching the defined structure.
 
-Muốn xử lý dứt điểm, cần xác định field nào bị lỗi, kiểu dữ liệu mapping mong đợi, giá trị thực tế được gửi và thành phần nào tạo ra giá trị đó. Sửa mapping, sửa dữ liệu đầu vào hoặc chuyển đổi dữ liệu trong ingest pipeline phải dựa trên nguyên nhân. Nếu mapping hiện tại đã không còn phù hợp với dữ liệu hợp lệ của nghiệp vụ, thường cần tạo index mới với mapping đúng rồi reindex dữ liệu.
+To resolve it permanently, identify which field failed, the expected mapping type, the actual value sent, and which component produced that value. Fixing the mapping, fixing the input data, or transforming data in an ingest pipeline must be driven by the root cause. If the current mapping no longer fits valid business data, you will typically need to create a new index with the right mapping and reindex the data.
 
-Bài học này thuộc module **DATABASE_ENGINE_SEARCH_ELASTICSEARCH**. Module hướng dẫn lập chỉ mục, tìm kiếm toàn văn và phân tích dữ liệu document, từ mapping, analyzer, Query DSL và relevance scoring đến aggregation, vector search; đồng thời thực hành quản trị shard, tối ưu truy vấn, bảo mật, sao lưu và kết nối Java hoặc Spring Data Elasticsearch. Trong chương **Quan sát và xử lý lỗi**, bài này tập trung vào cách đọc mapper_parsing_exception, đối chiếu mapping với payload, xử lý dữ liệu sai kiểu và ngăn lỗi lặp lại trong luồng ingest.
+This lesson belongs to the **DATABASE_ENGINE_SEARCH_ELASTICSEARCH** module. The module teaches indexing, full-text search, and document analysis—from mapping, analyzers, Query DSL, and relevance scoring to aggregations and vector search—alongside shard administration, query optimization, security, backup, and Java or Spring Data Elasticsearch integration. Within the **Observability and Troubleshooting** chapter, this lesson focuses on reading `mapper_parsing_exception`, comparing mappings against payloads, handling mismatched data types, and preventing recurring failures in the ingest pipeline.
 
-## 1. Hiểu mapper_parsing_exception
+## 1. Understanding mapper_parsing_exception
 
-Mapping quy định Elasticsearch diễn giải và lưu trữ từng field như thế nào. Một field có thể có kiểu keyword, text, integer, long, double, date, boolean, object, nested, geo_point hoặc các kiểu chuyên biệt khác. Khi document được index, Elasticsearch phải parse giá trị gửi lên theo mapping của field tương ứng.
+Mappings specify how Elasticsearch interprets and stores each field. A field can have types such as `keyword`, `text`, `integer`, `long`, `double`, `date`, `boolean`, `object`, `nested`, `geo_point`, or other specialized types. When a document is indexed, Elasticsearch must parse the incoming value according to the corresponding field mapping.
 
-Ví dụ mapping:
+Example mapping:
 
 ~~~json
 PUT products
@@ -34,7 +34,7 @@ PUT products
 }
 ~~~
 
-Document hợp lệ:
+Valid document:
 
 ~~~json
 POST products/_doc/p-100
@@ -46,7 +46,7 @@ POST products/_doc/p-100
 }
 ~~~
 
-Document sau không hợp lệ với mapping trên vì price không thể parse thành số:
+The following document is invalid under the mapping above because `price` cannot be parsed as a number:
 
 ~~~json
 POST products/_doc/p-101
@@ -58,7 +58,7 @@ POST products/_doc/p-101
 }
 ~~~
 
-Lỗi có thể có dạng rút gọn như sau:
+The error may appear in a truncated form like:
 
 ~~~json
 {
@@ -74,30 +74,30 @@ Lỗi có thể có dạng rút gọn như sau:
 }
 ~~~
 
-Đây là ví dụ minh họa cấu trúc lỗi; nội dung chính xác phụ thuộc phiên bản và kiểu field. Hãy đọc cả ba phần:
+This is an illustrative example of error structure; exact wording depends on version and field type. Read all three parts:
 
-- **type:** loại lỗi Elasticsearch báo ra. mapper_parsing_exception thường cho biết lỗi phát sinh trong quá trình parse field theo mapping.
-- **reason:** mô tả field, kiểu mapping và giá trị preview nếu Elasticsearch cung cấp.
-- **caused_by:** nguyên nhân sâu hơn, chẳng hạn number_format_exception hoặc lỗi parse ngày. Phần này thường giúp phân biệt lỗi dữ liệu với lỗi mapping.
+- **type:** the error type reported by Elasticsearch. `mapper_parsing_exception` generally indicates an error occurred while parsing a field against its mapping.
+- **reason:** describes the field, mapping type, and preview value if provided by Elasticsearch.
+- **caused_by:** the deeper cause, such as `number_format_exception` or a date parsing failure. This part typically helps separate data errors from mapping errors.
 
-Một lỗi có thể chứa nhiều lớp caused_by. Đừng chỉ tìm chuỗi mapper_parsing_exception rồi bỏ qua nguyên nhân sâu hơn.
+An error can contain multiple nested `caused_by` layers. Never stop at the `mapper_parsing_exception` string and ignore the underlying cause.
 
-### Phân biệt lỗi parse và lỗi mapping conflict
+### Distinguishing Parsing Errors from Mapping Conflicts
 
-Hai tình huống dễ bị nhầm:
+Two scenarios are easily confused:
 
-- **mapper_parsing_exception:** một document có giá trị không thể parse theo mapping hiện tại, ví dụ chuỗi không phải số gửi vào field double.
-- **Mapping conflict giữa nhiều index:** cùng một field có kiểu khác nhau ở các index khác nhau, ví dụ price là double trong products-v1 nhưng keyword trong products-v2. Truy vấn nhiều index có thể gặp lỗi hoặc hành vi không đồng nhất dù từng document được index thành công trong index riêng.
+- **mapper_parsing_exception:** a single document contains a value that cannot be parsed under the current mapping, e.g., a non-numeric string sent to a `double` field.
+- **Mapping conflict across multiple indices:** the same field has different types in different indices—e.g., `price` is `double` in `products-v1` but `keyword` in `products-v2`. Querying across multiple indices may fail or behave inconsistently even though each document indexed cleanly into its own index.
 
-Lỗi mapping conflict thường được phát hiện qua Field Capabilities API hoặc khi truy vấn nhiều index. Cần phân biệt nó với lỗi parse của một document cụ thể.
+Mapping conflicts are typically detected via the Field Capabilities API or when querying across multiple indices. Distinguish them from single-document parsing failures.
 
-## 2. Đọc lỗi từ Index API và Bulk API
+## 2. Reading Errors from the Index API and Bulk API
 
-Khi gửi một document đơn lẻ, Elasticsearch thường trả HTTP 400 cùng phần error mô tả field bị lỗi. Ứng dụng nên lưu lại index, document ID, tên field, error type, caused_by và correlation ID để điều tra.
+When submitting a single document, Elasticsearch typically returns HTTP 400 with an `error` section describing the failing field. Applications should log the index, document ID, field name, error type, `caused_by`, and correlation ID for investigation.
 
-Với Bulk API, một request có thể chứa nhiều thao tác và mỗi thao tác có kết quả riêng. HTTP response của bulk không nên được dùng làm tín hiệu duy nhất để kết luận mọi document đều thành công. Kiểm tra trường errors và từng phần tử trong items.
+With the Bulk API, one request can contain multiple operations, each with its own outcome. The HTTP status of a bulk response must not be treated as sole proof that every document succeeded. Check the `errors` field and every element in `items`.
 
-Ví dụ request bulk:
+Example bulk request:
 
 ~~~http
 POST _bulk
@@ -107,7 +107,7 @@ POST _bulk
 {"name":"USB Hub","price":24.9,"quantity":8}
 ~~~
 
-Phản hồi rút gọn có thể chứa một item lỗi và một item thành công:
+The truncated response may contain one failed item and one succeeded item:
 
 ~~~json
 {
@@ -140,27 +140,27 @@ Phản hồi rút gọn có thể chứa một item lỗi và một item thành 
 }
 ~~~
 
-Trong ví dụ, document p-102 vẫn được index thành công dù p-101 thất bại. Consumer của bulk phải đọc từng item, phân loại lỗi có thể retry và lỗi dữ liệu cần xử lý. Không retry vô hạn một document có giá trị sai kiểu vì mỗi lần gửi lại sẽ tiếp tục thất bại.
+In this example, document `p-102` is still indexed successfully even though `p-101` failed. Bulk consumers must inspect every item and classify retryable errors versus data errors requiring remediation. Never endlessly retry a document with an invalid data type, as each retry will fail identically.
 
-Nên xây dựng dead-letter queue (DLQ) hoặc index cách ly để giữ payload lỗi cùng thông tin nguồn, thời điểm, index đích và lý do thất bại. Giữ dữ liệu đủ để sửa và phát lại, đồng thời che hoặc loại bỏ thông tin nhạy cảm khỏi log và hệ thống quan sát.
+Build a dead-letter queue (DLQ) or quarantine index to retain failing payloads along with source metadata, timestamp, target index, and failure reason. Preserve enough data to fix and replay while masking or stripping sensitive data from logs and observability systems.
 
-## 3. Đối chiếu mapping với document thực tế
+## 3. Comparing Mappings Against Actual Documents
 
-Bước đầu tiên là lấy mapping của index bị lỗi:
+The first step is retrieving the mapping of the failing index:
 
 ~~~http
 GET products/_mapping
 ~~~
 
-Có thể lấy mapping riêng của một field:
+You can retrieve the mapping for a specific field:
 
 ~~~http
 GET products/_mapping/field/price
 ~~~
 
-Đối chiếu đường dẫn field trong lỗi với cấu trúc document. Với object lồng nhau, field có thể có đường dẫn như customer.address.zip_code. Kiểm tra từng cấp object và kiểu dữ liệu cuối cùng.
+Compare the field path in the error against the document structure. For nested objects, a field can have a path like `customer.address.zip_code`. Verify each object level and the leaf data type.
 
-Ví dụ mapping mong đợi:
+Example expected mapping:
 
 ~~~json
 {
@@ -180,7 +180,7 @@ Ví dụ mapping mong đợi:
 }
 ~~~
 
-Document tương ứng:
+Corresponding document:
 
 ~~~json
 {
@@ -192,45 +192,45 @@ Document tương ứng:
 }
 ~~~
 
-Nếu ứng dụng gửi zip_code dưới dạng object hoặc array lồng không đúng cấu trúc, lỗi có thể xuất hiện ở field con. Hãy xem payload thực tế sau tất cả bước serialize, enrich và transform; không chỉ xem object trong code trước khi gửi request.
+If the application sends `zip_code` as an object or a poorly structured nested array, the error may occur on a child field. Inspect the actual payload after all serialization, enrichment, and transformation steps—not just the in-memory object before sending the request.
 
-### Kiểm tra nhiều index
+### Checking Multiple Indices
 
-Nếu lỗi xuất hiện khi ứng dụng ghi hoặc truy vấn theo alias/wildcard trỏ tới nhiều index, kiểm tra mapping từng index và dùng Field Capabilities API:
+If the error occurs when writing or querying through an alias or wildcard pointing to multiple indices, inspect each index's mapping and use the Field Capabilities API:
 
 ~~~http
 POST products-*/_field_caps?fields=price,created_at,status
 ~~~
 
-API trả về các kiểu field được sử dụng trong tập index được chọn, cùng thông tin searchable và aggregatable khi có. Nếu một field có nhiều kiểu giữa các index, cần thống nhất schema hoặc tách nhóm index khi truy vấn.
+The API returns the field types used across the selected indices, along with `searchable` and `aggregatable` flags where applicable. If a field has multiple types across indices, unify the schema or separate index groups when querying.
 
-Một ví dụ: products-2026.10 map price là double, trong khi products-legacy map price là keyword. Ứng dụng truy vấn products-* có thể gặp khác biệt khi sort, aggregate hoặc thực hiện thao tác yêu cầu cùng kiểu dữ liệu.
+Example: `products-2026.10` maps `price` as `double`, whereas `products-legacy` maps `price` as `keyword`. An application querying `products-*` may encounter discrepancies when sorting, aggregating, or running operations that require a uniform data type.
 
-### Kiểm tra document và payload
+### Inspecting Documents and Payloads
 
-Khi đã biết document ID và index, lấy document hiện có nếu nó đã được index:
+When you know the document ID and index, retrieve the existing document if it has already been indexed:
 
 ~~~http
 GET products/_doc/p-101
 ~~~
 
-Tuy nhiên, document gây lỗi có thể chưa được ghi vào index nên GET không trả về payload bị từ chối. Khi đó phải lấy request từ log ứng dụng, DLQ hoặc hệ thống ingest. Tránh log toàn bộ document trong production nếu payload chứa dữ liệu cá nhân, bí mật hoặc thông tin thanh toán.
+However, the failing document may not have been written to the index, so `GET` will not return the rejected payload. In that case, obtain the request from application logs, the DLQ, or the ingest system. Avoid logging entire documents in production if payloads contain personal data, secrets, or payment information.
 
-Ghi lại các thông tin tối thiểu:
+Record at least these minimum details:
 
-- Index hoặc data stream đích.
-- Document ID hoặc khóa nghiệp vụ có thể truy vết.
-- Đường dẫn field bị lỗi.
-- Kiểu field trong mapping.
-- Kiểu và giá trị đầu vào sau serialization.
-- Pipeline hoặc transform đã chạy.
-- Error type, reason, caused_by và correlation ID.
+- Target index or data stream.
+- Document ID or traceable business key.
+- Failing field path.
+- Field type in the mapping.
+- Input type and value after serialization.
+- Pipeline or transform that ran.
+- Error type, `reason`, `caused_by`, and correlation ID.
 
-## 4. Các kiểu dữ liệu sai thường gặp
+## 4. Common Data Type Mismatches
 
-### Số bị gửi thành chuỗi không hợp lệ
+### Numbers Sent as Invalid Strings
 
-Field integer, long, float hoặc double cần giá trị có thể chuyển thành số theo quy tắc của field.
+`integer`, `long`, `float`, or `double` fields require values convertible to numbers per the field's rules.
 
 Mapping:
 
@@ -247,7 +247,7 @@ Mapping:
 }
 ~~~
 
-Payload sai:
+Invalid payload:
 
 ~~~json
 {
@@ -256,7 +256,7 @@ Payload sai:
 }
 ~~~
 
-Payload phù hợp:
+Valid payload:
 
 ~~~json
 {
@@ -265,15 +265,15 @@ Payload phù hợp:
 }
 ~~~
 
-Nếu nghiệp vụ cần biểu diễn trạng thái như "free", không nên nhét chuỗi đó vào field số. Có thể dùng field riêng như price_type hoặc promotion_label, còn price giữ kiểu số nhất quán.
+If the business needs to represent a state like `"free"`, do not put that string into a numeric field. Use a dedicated field such as `price_type` or `promotion_label`, keeping `price` consistently numeric.
 
-### Chuỗi số và tùy chọn coerce
+### Numeric Strings and the coerce Option
 
-Một số field số cho phép Elasticsearch chuyển chuỗi số như "12" thành số khi coerce được bật. Coercion có thể hữu ích với nguồn dữ liệu không nhất quán, nhưng không nên xem nó là cách thay thế kiểm tra kiểu ở ứng dụng.
+Some numeric fields allow Elasticsearch to convert numeric strings such as `"12"` into numbers when `coerce` is enabled. Coercion can help with inconsistent sources, but should not be treated as a substitute for type validation in the application.
 
-Với kiểu số nguyên, coercion có thể cắt phần thập phân trong một số trường hợp. Ví dụ, giá trị 12.7 được đưa vào field integer có thể trở thành 12 khi coercion cho phép. Điều này có thể làm mất ý nghĩa dữ liệu nếu ứng dụng không chủ động kiểm tra.
+For integer types, coercion may truncate fractional parts in some cases. For example, passing `12.7` into an `integer` field may become `12` when coercion is enabled. This can silently alter data semantics if the application does not validate proactively.
 
-Có thể xem setting coerce của index hoặc field. Ví dụ đặt mặc định cho index:
+You can inspect the `coerce` setting at the index or field level. Example setting the index default:
 
 ~~~json
 PUT products-v2
@@ -291,13 +291,13 @@ PUT products-v2
 }
 ~~~
 
-Setting cấp index có thể được ghi đè ở cấp field nếu kiểu field hỗ trợ. Chỉ bật coercion khi hợp đồng dữ liệu cho phép chuyển đổi đó và đã có kiểm thử cho các trường hợp biên.
+Index-level settings can be overridden at the field level if the field type supports it. Enable coercion only when the data contract permits the conversion and edge cases are tested.
 
-### Ngày tháng không đúng format
+### Dates in the Wrong Format
 
-Field date chỉ chấp nhận giá trị khớp một trong các format được cấu hình. Chuỗi ngày như "29/11/2026" có thể không parse được với format mặc định nếu không có pattern tương ứng.
+`date` fields only accept values matching one of their configured formats. A date string like `"29/11/2026"` may fail to parse under default formats if no matching pattern is configured.
 
-Mapping rõ format:
+Explicit format mapping:
 
 ~~~json
 PUT events-v2
@@ -313,7 +313,7 @@ PUT events-v2
 }
 ~~~
 
-Các payload có thể được chấp nhận theo format đã khai báo:
+Payloads accepted under the declared formats:
 
 ~~~json
 {
@@ -327,11 +327,11 @@ Các payload có thể được chấp nhận theo format đã khai báo:
 }
 ~~~
 
-Hãy thống nhất timezone và biểu diễn thời gian ở phía ứng dụng. Một timestamp thiếu timezone có thể được diễn giải theo quy tắc không giống kỳ vọng của nghiệp vụ. Nếu dữ liệu nguồn có nhiều định dạng, chuẩn hóa về ISO 8601 trước khi index hoặc khai báo format có chủ đích.
+Standardize timezones and time representations in the application. A timestamp lacking a timezone may be interpreted using rules that mismatch business expectations. If source data arrives in multiple formats, normalize to ISO 8601 before indexing or declare formats intentionally.
 
-### Object bị gửi thành scalar hoặc ngược lại
+### Object Sent as a Scalar or Vice Versa
 
-Mapping object:
+Object mapping:
 
 ~~~json
 {
@@ -351,7 +351,7 @@ Mapping object:
 }
 ~~~
 
-Document phù hợp:
+Matching document:
 
 ~~~json
 {
@@ -362,7 +362,7 @@ Document phù hợp:
 }
 ~~~
 
-Document sai cấu trúc:
+Invalid structure:
 
 ~~~json
 {
@@ -370,15 +370,15 @@ Document sai cấu trúc:
 }
 ~~~
 
-Một field đã được map là object không thể nhận scalar string thay cho object. Tương tự, field đã map là keyword không thể nhận object JSON.
+A field mapped as `object` cannot accept a scalar string in place of an object. Similarly, a field mapped as `keyword` cannot accept a JSON object.
 
-Nếu dữ liệu thực tế cần lưu cả giá trị hiển thị và cấu trúc địa chỉ, thiết kế schema rõ ràng, ví dụ address_text cho chuỗi hiển thị và address cho object.
+If real data requires storing both a display string and structured address fields, design an explicit schema—such as `address_text` for the display string and `address` for the object.
 
-### Object và nested
+### Object vs. Nested
 
-Kiểu object thông thường làm phẳng các giá trị con vào cùng document nội bộ. Kiểu nested tạo các nested document riêng để bảo toàn quan hệ giữa các object trong array.
+Regular `object` fields flatten child values into the same internal document. The `nested` type creates separate hidden nested documents to preserve relationships among objects within an array.
 
-Ví dụ mapping nested:
+Example `nested` mapping:
 
 ~~~json
 {
@@ -415,13 +415,13 @@ Document:
 }
 ~~~
 
-Nếu cùng một field đã được tạo là object, không thể đổi trực tiếp thành nested bằng update mapping. Khi cần thay đổi semantics truy vấn, phải tạo index mới với mapping phù hợp rồi chuyển dữ liệu.
+If the same field was already created as `object`, you cannot convert it directly to `nested` via a mapping update. When query semantics need to change, you must create a new index with the proper mapping and migrate the data.
 
-### Array chứa nhiều kiểu dữ liệu
+### Arrays Containing Mixed Data Types
 
-Elasticsearch không có kiểu array riêng trong mapping. Một field có thể nhận nhiều giá trị cùng kiểu, nhưng các phần tử phải tương thích với kiểu đã map.
+Elasticsearch does not have a dedicated array type in mappings. A field can accept multiple values of the same type, but every element must be compatible with the mapped type.
 
-Ví dụ field tags dạng keyword có thể nhận:
+For example, a `keyword` field `tags` can accept:
 
 ~~~json
 {
@@ -429,7 +429,7 @@ Ví dụ field tags dạng keyword có thể nhận:
 }
 ~~~
 
-Nhưng một array trộn object và string hoặc trộn chuỗi không phải số với số có thể gây lỗi parse hoặc mapping không mong muốn:
+However, an array mixing objects and strings, or mixing non-numeric strings with numbers, can trigger parse errors or unintended mappings:
 
 ~~~json
 {
@@ -437,19 +437,19 @@ Nhưng một array trộn object và string hoặc trộn chuỗi không phải 
 }
 ~~~
 
-Chuẩn hóa array ở phía ứng dụng, xác định kiểu phần tử và loại bỏ hoặc cách ly phần tử sai trước khi gửi.
+Normalize arrays in the application, validate element types, and strip or quarantine invalid elements before sending.
 
-### Boolean và giá trị null
+### Booleans and Null Values
 
-Field boolean cần giá trị mà Elasticsearch có thể chuyển đổi theo quy tắc của kiểu field. Chuỗi tùy ý như "enabled" hoặc "yes" không nên được gửi nếu không nằm trong tập giá trị được hỗ trợ hoặc không được chuẩn hóa trước.
+`boolean` fields require values Elasticsearch can convert according to the field type's rules. Arbitrary strings such as `"enabled"` or `"yes"` should not be sent unless they are in the supported set or normalized beforehand.
 
-Giá trị null thường không tạo giá trị indexed cho field. Nếu cần phân biệt "không có dữ liệu", "chưa xác định" và false, hãy thiết kế schema riêng, chẳng hạn thêm status hoặc is_configured thay vì dùng nhiều kiểu giá trị trong một field.
+`null` values typically produce no indexed value for the field. If you need to distinguish `"no data"`, `"unknown"`, and `false`, design separate schema fields—such as adding `status` or `is_configured`—rather than overloading one field with multiple types.
 
-## 5. Dynamic mapping và lỗi do dữ liệu đến không theo schema
+## 5. Dynamic Mapping and Errors from Unstructured Incoming Data
 
-Khi dynamic mapping được bật, Elasticsearch có thể tự tạo mapping cho field mới dựa trên giá trị đầu tiên mà nó quan sát được. Điều này tiện cho dữ liệu linh hoạt, nhưng có rủi ro nếu cùng một field được gửi với nhiều kiểu khác nhau.
+When dynamic mapping is enabled, Elasticsearch automatically generates a mapping for a new field based on the first value it observes. This is convenient for flexible schemas, but risky if the same field arrives with varying types.
 
-Ví dụ document đầu tiên gửi:
+For example, the first document sends:
 
 ~~~json
 POST events/_doc/1
@@ -458,7 +458,7 @@ POST events/_doc/1
 }
 ~~~
 
-Elasticsearch có thể tự map response_time thành long. Nếu document sau gửi:
+Elasticsearch may auto-map `response_time` as `long`. If a later document sends:
 
 ~~~json
 POST events/_doc/2
@@ -467,21 +467,21 @@ POST events/_doc/2
 }
 ~~~
 
-document thứ hai không thể parse thành long và có thể gây mapper_parsing_exception.
+the second document cannot parse as `long` and triggers a `mapper_parsing_exception`.
 
-Đây là lý do nên khai báo mapping cho các field quan trọng trước khi ingest. Không để kiểu dữ liệu của field nghiệp vụ phụ thuộc vào document đến đầu tiên.
+This is why you should explicitly declare mappings for important fields before ingest. Never let a business field's type depend on whichever document arrives first.
 
-### Chọn dynamic phù hợp
+### Choosing the Right Dynamic Policy
 
-Có ba lựa chọn thường dùng:
+Three common options exist:
 
-| Giá trị dynamic | Hành vi | Khi phù hợp |
+| `dynamic` Value | Behavior | When Appropriate |
 |---|---|---|
-| true | Tự tạo mapping cho field mới | Schema thay đổi có kiểm soát và dữ liệu đáng tin |
-| false | Không tạo mapping cho field mới; field vẫn có thể nằm trong _source | Muốn giữ payload nhưng không index field lạ |
-| strict | Từ chối document có field chưa khai báo | Cần hợp đồng schema nghiêm ngặt |
+| `true` | Auto-creates mappings for new fields | Controlled schema evolution with trusted data |
+| `false` | Does not create mappings for new fields; fields can still remain in `_source` | Want to retain payloads without indexing unknown fields |
+| `strict` | Rejects documents containing undeclared fields | Need a strict schema contract |
 
-Ví dụ strict mapping:
+Example strict mapping:
 
 ~~~json
 PUT orders-v2
@@ -503,13 +503,13 @@ PUT orders-v2
 }
 ~~~
 
-Với dynamic strict, field ngoài schema cũng có thể làm document bị từ chối. Cách này giúp phát hiện sớm thay đổi payload, nhưng ứng dụng cần xử lý lỗi và có quy trình cập nhật schema.
+With `dynamic: "strict"`, unexpected fields will also cause documents to be rejected. This helps detect payload changes early, though the application must handle errors and maintain a schema update workflow.
 
-Dynamic false phù hợp khi muốn giữ các field bổ sung trong _source mà không đưa chúng vào mapping. Nếu field lạ cần searchable hoặc aggregatable, phải bổ sung mapping sau khi đánh giá.
+`dynamic: false` fits cases where you want to keep extra fields in `_source` without adding them to the mapping. If an unknown field later needs to be searchable or aggregatable, add its mapping after evaluation.
 
-### Dùng dynamic templates
+### Using Dynamic Templates
 
-Dynamic templates cho phép quyết định kiểu mapping của field mới dựa trên tên field hoặc kiểu dữ liệu được phát hiện. Ví dụ các field có hậu tố _id được map thành keyword:
+Dynamic templates let you determine the mapping type of new fields based on field name or detected data type. For example, mapping all fields ending in `_id` as `keyword`:
 
 ~~~json
 PUT telemetry-v2
@@ -534,13 +534,13 @@ PUT telemetry-v2
 }
 ~~~
 
-Dynamic templates giúp kiểm soát một nhóm field mới, nhưng không tự sửa payload sai kiểu. Nếu field price đã được map là double và document gửi "unknown", template không thay đổi mapping hiện tại.
+Dynamic templates help control new field groups, but they do not fix mismatched payloads. If `price` is already mapped as `double` and a document sends `"unknown"`, templates do not alter the existing mapping.
 
-## 6. Dùng ingest pipeline để chuẩn hóa dữ liệu
+## 6. Using Ingest Pipelines to Normalize Data
 
-Ingest pipeline có thể chuyển đổi dữ liệu trước khi Elasticsearch áp dụng mapping. Đây là nơi phù hợp để chuẩn hóa kiểu từ các nguồn đã biết, ví dụ chuyển chuỗi số sang double, chuẩn hóa timestamp hoặc loại bỏ field không hợp lệ theo quy tắc nghiệp vụ.
+An ingest pipeline can transform data before Elasticsearch applies mappings. It is the right place to normalize types from known sources—such as converting numeric strings to `double`, standardizing timestamps, or stripping invalid fields under business rules.
 
-Ví dụ pipeline chuyển price thành double. Nếu chuyển đổi thất bại, pipeline loại bỏ field price khỏi document và đánh dấu trạng thái để hệ thống xử lý tiếp:
+Example pipeline converting `price` to `double`. If conversion fails, the pipeline removes `price` from the document and sets a status flag for downstream handling:
 
 ~~~json
 PUT _ingest/pipeline/normalize-product-price
@@ -571,7 +571,7 @@ PUT _ingest/pipeline/normalize-product-price
 }
 ~~~
 
-Mapping đích cần khai báo field đánh dấu:
+The target mapping must declare the marker field:
 
 ~~~json
 PUT products-normalized
@@ -589,7 +589,7 @@ PUT products-normalized
 }
 ~~~
 
-Trước khi áp dụng pipeline cho dữ liệu production, mô phỏng bằng Simulate API:
+Before applying the pipeline to production data, test with the Simulate API:
 
 ~~~json
 POST _ingest/pipeline/normalize-product-price/_simulate
@@ -611,13 +611,13 @@ POST _ingest/pipeline/normalize-product-price/_simulate
 }
 ~~~
 
-Kết quả mô phỏng giúp xác nhận document hợp lệ được chuyển thành số và document lỗi được đánh dấu theo quy tắc. Ví dụ trên chủ động loại field price sai kiểu; nếu nghiệp vụ không cho phép mất giá trị đó, hãy chuyển document vào DLQ hoặc index cách ly thay vì tiếp tục ingest như thể dữ liệu đã đầy đủ.
+Simulation output confirms valid documents convert to numbers and invalid documents are flagged per rules. The example above intentionally drops an invalid `price` field; if the business cannot afford to lose that value, route the document to a DLQ or quarantine index instead of ingesting it as if data were complete.
 
-Pipeline không nên âm thầm biến dữ liệu sai thành 0 hoặc giá trị mặc định tùy tiện. Một phép chuyển đổi có thể làm thay đổi ý nghĩa nghiệp vụ; phải có quy tắc, metric và audit để biết bao nhiêu document đã bị chuyển đổi hoặc cách ly.
+Pipelines should not silently turn invalid data into `0` or arbitrary defaults. Transformations can alter business semantics; maintain rules, metrics, and audits to track how many documents were converted or quarantined.
 
-### Gắn pipeline vào request index
+### Attaching a Pipeline to Index Requests
 
-Có thể gọi pipeline qua query parameter:
+Invoke the pipeline via a query parameter:
 
 ~~~http
 POST products-normalized/_doc?pipeline=normalize-product-price
@@ -627,45 +627,45 @@ POST products-normalized/_doc?pipeline=normalize-product-price
 }
 ~~~
 
-Với Bulk API, có thể chỉ định pipeline cho request hoặc cho từng thao tác theo khả năng API. Hãy kiểm tra pipeline thực tế đã được áp dụng bằng cách mô phỏng và gửi một document thử vào index kiểm tra.
+With the Bulk API, you can specify a pipeline at the request level or per operation as supported by the API. Verify the pipeline actually ran by simulating it and sending a test document to a staging index.
 
-## 7. Chọn cách khắc phục đúng nguyên nhân
+## 7. Choosing the Fix That Matches Root Cause
 
-Không phải lỗi mapper_parsing_exception nào cũng nên sửa bằng mapping. Chọn cách xử lý dựa trên hợp đồng dữ liệu.
+Not every `mapper_parsing_exception` should be solved by changing mappings. Choose remediation based on the data contract.
 
-| Nguyên nhân | Cách xử lý phù hợp |
+| Root Cause | Appropriate Fix |
 |---|---|
-| Ứng dụng serialize số thành chuỗi tùy ý | Sửa serializer hoặc validate DTO trước khi gửi |
-| Chuỗi số hợp lệ nhưng mapping không nhận theo cấu hình hiện tại | Xem xét coerce có kiểm soát hoặc chuẩn hóa bằng pipeline |
-| Chuỗi ngày sai format | Chuẩn hóa timezone/format hoặc định nghĩa date format rõ |
-| Object bị gửi thành scalar | Sửa cấu trúc payload và schema nguồn |
-| Array trộn nhiều kiểu | Chuẩn hóa kiểu phần tử hoặc tách field theo ý nghĩa |
-| Dynamic mapping chọn sai kiểu từ document đầu tiên | Khai báo mapping/template và tạo index mới nếu kiểu đã cố định |
-| Nhiều index có cùng field nhưng khác kiểu | Dùng Field Capabilities API, chuẩn hóa schema hoặc tách truy vấn |
-| Document có field lạ trong dynamic strict | Cập nhật hợp đồng schema hoặc xử lý field trước khi index |
+| Application serializes numbers into arbitrary strings | Fix serializer or validate DTO before sending |
+| Valid numeric string rejected by current mapping config | Consider controlled `coerce` or normalize via pipeline |
+| Date string in wrong format | Standardize timezone/format or explicitly define date formats |
+| Object sent as scalar | Fix payload structure and upstream schema |
+| Array mixes multiple types | Normalize element types or split fields by meaning |
+| Dynamic mapping chose wrong type from first document | Declare explicit mapping/template and create a new index if type is locked |
+| Multiple indices share field name with conflicting types | Use Field Capabilities API, standardize schema, or split queries |
+| Document has unexpected field under `dynamic: strict` | Update schema contract or strip/handle field prior to indexing |
 
-### Khi có thể sửa ứng dụng hoặc pipeline
+### When to Fix the Application or Pipeline
 
-Nếu mapping hiện tại đúng với nghiệp vụ, sửa dữ liệu đầu vào. Ví dụ price phải là số thì API upstream cần gửi số, không gửi chuỗi "free". Nếu "free" là trạng thái khuyến mãi, chuyển nó sang field riêng.
+If the current mapping matches business requirements, fix the incoming data. For example, if `price` must be numeric, the upstream API must send a number rather than `"free"`. If `"free"` is a promotion status, move it to a separate field.
 
-Nếu nhiều nguồn gửi cùng một field theo định dạng khác nhau, dùng pipeline để chuẩn hóa trước khi mapping. Nên kiểm tra cả dữ liệu hợp lệ, null, chuỗi rỗng, giá trị vượt giới hạn, dấu thập phân và timezone.
+If multiple sources emit the same field in different formats, use an ingest pipeline to normalize before mapping. Test valid values, `null`, empty strings, out-of-range values, decimal separators, and timezones.
 
-### Khi cần tạo index mới
+### When You Need a New Index
 
-Kiểu dữ liệu của field đã được map không thể đổi trực tiếp bằng PUT mapping. Ví dụ không thể đổi field price từ keyword thành double chỉ bằng cách cập nhật properties.
+Once a field's data type is mapped, it cannot be changed directly via `PUT` mapping. For instance, you cannot change `price` from `keyword` to `double` simply by updating `properties`.
 
-Quy trình thông thường:
+Standard procedure:
 
-1. Xác định mapping mới và kiểm tra trên dữ liệu đại diện.
-2. Tạo index đích với schema đúng.
-3. Tạo ingest pipeline hoặc script chuyển đổi dữ liệu nếu cần.
-4. Reindex từ index cũ sang index mới.
-5. Đối chiếu số document, các bản ghi lỗi, mapping và truy vấn.
-6. Đồng bộ các thao tác ghi phát sinh trong thời gian chuyển đổi.
-7. Chuyển alias đọc/ghi sang index mới sau khi xác minh.
-8. Giữ index cũ theo thời gian rollback và chính sách retention.
+1. Define the new mapping and test against representative data.
+2. Create the destination index with the correct schema.
+3. Create an ingest pipeline or transformation script if needed.
+4. Reindex from the old index to the new index.
+5. Verify document counts, error records, mappings, and queries.
+6. Synchronize writes occurring during the migration window.
+7. Switch read/write aliases to the new index once verified.
+8. Retain the old index per rollback windows and retention policy.
 
-Tạo index đích:
+Create the destination index:
 
 ~~~json
 PUT products-v2
@@ -690,7 +690,7 @@ PUT products-v2
 }
 ~~~
 
-Reindex và áp dụng pipeline chuẩn hóa:
+Reindex and apply the normalization pipeline:
 
 ~~~json
 POST _reindex
@@ -705,11 +705,11 @@ POST _reindex
 }
 ~~~
 
-Reindex có thể gặp lỗi ở các document khác ngoài field đang điều tra. Kiểm tra kết quả task, số lượng document đã xử lý và lỗi từng phần. Nếu dữ liệu lớn, dùng wait_for_completion=false và theo dõi task thay vì giữ một request đồng bộ quá lâu.
+Reindex can fail on documents unrelated to the field currently under investigation. Inspect task results, processed document counts, and partial failures. For large datasets, use `wait_for_completion=false` and monitor the task rather than holding a long synchronous request open.
 
-Nếu ứng dụng đang ghi trong lúc reindex, cần cơ chế đồng bộ thay đổi. Có thể tạm dừng ghi trong cửa sổ cutover, dual-write có kiểm soát hoặc phát lại event từ nguồn dữ liệu chuẩn. Chỉ đổi alias sau khi xác nhận không mất các thao tác ghi mới.
+If the application is actively writing during reindex, ensure a change-synchronization mechanism. Options include pausing writes during a cutover window, controlled dual-writes, or replaying events from the source of truth. Switch aliases only after confirming no new writes are lost.
 
-Ví dụ chuyển alias:
+Example alias swap:
 
 ~~~json
 POST _aliases
@@ -732,61 +732,61 @@ POST _aliases
 }
 ~~~
 
-Thao tác alias được gửi trong một request để thay đổi các action cùng nhau. Xác minh alias hiện trỏ đúng index trước khi mở lại luồng ghi.
+Both alias actions are sent in a single request so they take effect atomically together. Verify the alias points to the expected index before reopening writes.
 
-## 8. Tìm và phát lại document bị lỗi
+## 8. Finding and Replaying Failed Documents
 
-Sau khi sửa mapping hoặc pipeline, cần xử lý các document đã bị từ chối. Elasticsearch không tự động lưu document thất bại để retry. Nếu ứng dụng không lưu payload lỗi, dữ liệu có thể bị mất khỏi luồng ingest.
+After fixing a mapping or pipeline, handle previously rejected documents. Elasticsearch does not automatically store failed documents for retries. If the application does not persist failing payloads, data can be lost from the ingest stream.
 
-Một DLQ nên giữ:
+A DLQ should store:
 
-- Payload gốc hoặc phiên bản đã được che dữ liệu nhạy cảm.
-- Index đích và document ID.
-- Thời điểm phát sinh và nguồn gửi.
-- Error type, reason, caused_by.
-- Phiên bản schema hoặc pipeline lúc xảy ra lỗi.
-- Trạng thái xử lý và số lần retry.
+- Original payload or a version with sensitive data masked.
+- Target index and document ID.
+- Failure timestamp and source system.
+- Error type, `reason`, `caused_by`.
+- Schema or pipeline version active when the error occurred.
+- Processing state and retry count.
 
-Quy trình phát lại:
+Replay workflow:
 
-1. Xác nhận mapping và pipeline mới đã được triển khai.
-2. Chọn một nhóm nhỏ document lỗi đại diện.
-3. Chạy pipeline simulate hoặc gửi vào index thử.
-4. Phát lại với ID ổn định để tránh tạo bản ghi trùng.
-5. Kiểm tra kết quả từng item trong Bulk API.
-6. Chỉ đánh dấu DLQ record đã xử lý khi document được index thành công và dữ liệu được xác minh.
-7. Tăng dần batch size và theo dõi lỗi, throughput cùng cluster health.
+1. Confirm the new mapping and pipeline are deployed.
+2. Select a small, representative batch of failed documents.
+3. Run pipeline `_simulate` or index into a test index.
+4. Replay using stable IDs to avoid creating duplicates.
+5. Check every item's result in the Bulk API response.
+6. Mark DLQ records as processed only after documents are successfully indexed and verified.
+7. Gradually increase batch size while monitoring errors, throughput, and cluster health.
 
-Không xóa DLQ sau khi gửi lại request. Chỉ xóa hoặc archive record khi có xác nhận thành công và chính sách lưu trữ cho phép.
+Do not delete DLQ records immediately upon resending a request. Delete or archive records only after confirmed success and as permitted by retention policies.
 
-## 9. Ngăn lỗi lặp lại ở tầng ứng dụng
+## 9. Preventing Recurring Errors at the Application Layer
 
-Mapping là hợp đồng dữ liệu giữa ứng dụng và Elasticsearch. Hãy đặt hợp đồng này ở một nơi có thể kiểm tra và version hóa.
+Mappings act as a data contract between the application and Elasticsearch. Keep that contract in a verifiable, versioned location.
 
-Ở ứng dụng:
+In the application:
 
-- Dùng DTO có kiểu dữ liệu rõ ràng thay vì Map tùy ý cho field nghiệp vụ.
-- Validate số, ngày, boolean, object và array trước khi serialize.
-- Chuẩn hóa timezone và đơn vị đo.
-- Phân biệt giá trị không có, null, chuỗi rỗng và giá trị mặc định.
-- Không dùng cùng một field cho nhiều ý nghĩa hoặc nhiều kiểu.
-- Ghi nhận schema version và correlation ID để truy vết.
+- Use strongly typed DTOs instead of arbitrary `Map` structures for business fields.
+- Validate numbers, dates, booleans, objects, and arrays before serialization.
+- Standardize timezones and units of measurement.
+- Distinguish missing fields, `null`, empty strings, and default values.
+- Never reuse one field name for multiple meanings or types.
+- Log schema versions and correlation IDs for traceability.
 
-Ở Elasticsearch:
+In Elasticsearch:
 
-- Dùng explicit mapping cho field quan trọng.
-- Quản lý index template để index mới có cùng schema.
-- Dùng dynamic strict ở vùng dữ liệu cần hợp đồng chặt.
-- Dùng dynamic templates cho nhóm field có quy tắc rõ.
-- Dùng ingest pipeline để chuẩn hóa nguồn dữ liệu không đồng nhất.
-- Theo dõi bulk item failures và DLQ rate.
-- Dùng Field Capabilities API để phát hiện mapping conflict giữa nhiều index.
+- Use explicit mappings for critical fields.
+- Manage index templates so new indices share identical schemas.
+- Use `dynamic: "strict"` where a strict contract is required.
+- Use dynamic templates for field groups with clear naming rules.
+- Use ingest pipelines to normalize heterogeneous upstream sources.
+- Monitor bulk item failures and DLQ rates.
+- Use the Field Capabilities API to detect mapping conflicts across indices.
 
-### Quản lý schema theo version
+### Versioning Schemas
 
-Khi thay đổi kiểu field, tạo version index mới như products-v2 thay vì cố sửa field cũ. Gắn alias ổn định cho ứng dụng để việc chuyển index không buộc mọi client phải thay tên index ngay lập tức.
+When changing a field's type, create a new index version such as `products-v2` instead of trying to mutate the old field. Point applications at stable aliases so index transitions do not force every client to rename targets immediately.
 
-Index template giúp áp dụng mapping cho index mới:
+Index templates apply mappings automatically to new indices:
 
 ~~~json
 PUT _index_template/products-template
@@ -814,39 +814,39 @@ PUT _index_template/products-template
 }
 ~~~
 
-Kiểm tra template trước khi tạo index:
+Test templates before creating an index:
 
 ~~~http
 POST _index_template/_simulate_index/products-2026.11
 ~~~
 
-Việc thay template chỉ ảnh hưởng index mới hoặc index được tạo lại theo template; nó không tự chuyển kiểu field trong index đã tồn tại.
+Updating a template affects only newly created or recreated indices matching the template; it does not alter field types in existing indices.
 
-## 10. Theo dõi lỗi ingest và mapping
+## 10. Monitoring Ingest and Mapping Errors
 
-Để phát hiện lỗi trước khi người dùng báo, nên thu thập metric ở cả tầng ứng dụng và Elasticsearch.
+To detect errors before users report them, collect metrics in both the application and Elasticsearch.
 
-Các chỉ số hữu ích:
+Useful metrics:
 
-- Tổng document được gửi và được index thành công.
-- Số bulk request có errors=true.
-- Số item lỗi theo error type và index.
-- Tỷ lệ mapper_parsing_exception trên tổng document.
-- Số record vào DLQ và tuổi của record lâu nhất.
-- Số lần retry và tỷ lệ retry thành công.
-- Ingest pipeline failure count.
-- Thời gian xử lý bulk, indexing pressure, CPU và disk I/O.
-- Mapping field count và tốc độ tăng số field.
+- Total documents sent and successfully indexed.
+- Count of bulk requests with `errors=true`.
+- Failed item count by error type and index.
+- Ratio of `mapper_parsing_exception` to total documents.
+- DLQ record count and age of the oldest record.
+- Retry counts and retry success rate.
+- Ingest pipeline failure counts.
+- Bulk processing time, indexing pressure, CPU, and disk I/O.
+- Mapping field count and field-count growth rate.
 
-Không dùng document ID hoặc giá trị payload làm label metric có cardinality cao. Dùng tên index, pipeline, error type và nguồn ingest đã chuẩn hóa. Log chi tiết cần được kiểm soát quyền truy cập và che dữ liệu nhạy cảm.
+Avoid using document IDs or payload values as high-cardinality metric labels. Use index name, pipeline, error type, and normalized ingest source. Detailed logs must enforce access controls and mask sensitive fields.
 
-Có thể kiểm tra thống kê ingest pipeline:
+Check ingest pipeline statistics:
 
 ~~~http
 GET _nodes/stats/ingest
 ~~~
 
-Kiểm tra mapping và field capabilities định kỳ:
+Periodically verify mappings and field capabilities:
 
 ~~~http
 GET products/_mapping
@@ -856,60 +856,59 @@ GET products/_mapping
 POST products-*/_field_caps?fields=price,quantity,created_at
 ~~~
 
-Nếu tỷ lệ lỗi tăng đột ngột sau một lần release, so sánh schema version, serializer, template và pipeline của release mới với phiên bản trước. Tìm theo correlation ID để nối request ứng dụng với lỗi bulk và log Elasticsearch.
+If error rates spike right after a release, compare the new release's schema version, serializer, templates, and pipelines against the previous version. Search by correlation ID to link application requests with bulk errors and Elasticsearch logs.
 
-## 11. Quy trình chẩn đoán thực tế
+## 11. Practical Diagnostic Workflow
 
-Khi nhận được mapper_parsing_exception, thực hiện theo trình tự sau:
+When receiving a `mapper_parsing_exception`, follow this sequence:
 
-1. **Xác định phạm vi:** lỗi đến từ Index API hay Bulk API; một index hay nhiều index; một field hay nhiều field.
-2. **Đọc caused_by:** tìm nguyên nhân sâu nhất như number_format_exception hoặc lỗi parse date.
-3. **Lấy mapping:** dùng GET index/_mapping hoặc GET index/_mapping/field/field_name.
-4. **Kiểm tra payload:** lấy document từ request log hoặc DLQ, đối chiếu kiểu thực tế sau serialization.
-5. **Kiểm tra pipeline:** xem pipeline đã chuyển đổi hoặc làm thay đổi field chưa; dùng _simulate để kiểm tra.
-6. **Kiểm tra index khác:** dùng _field_caps khi alias hoặc wildcard chứa nhiều index.
-7. **Chọn cách sửa:** sửa upstream, chuẩn hóa bằng pipeline, điều chỉnh dynamic policy hoặc tạo index mới.
-8. **Thử với dữ liệu đại diện:** kiểm tra cả giá trị hợp lệ, null, chuỗi rỗng, biên số và dữ liệu lỗi.
-9. **Phát lại document lỗi:** xử lý DLQ theo batch nhỏ và kiểm tra từng item.
-10. **Theo dõi sau sửa:** đo tỷ lệ lỗi, ingest throughput và mapping conflict để xác nhận sự cố đã được giải quyết.
+1. **Determine scope:** did the error come from the Index API or Bulk API; one index or many; one field or many?
+2. **Read `caused_by`:** locate the deepest cause such as `number_format_exception` or date parse failure.
+3. **Inspect mapping:** use `GET index/_mapping` or `GET index/_mapping/field/field_name`.
+4. **Inspect payload:** extract the document from request logs or the DLQ and verify actual serialized types.
+5. **Inspect pipelines:** check whether a pipeline transformed or modified the field; test with `_simulate`.
+6. **Check peer indices:** use `_field_caps` when an alias or wildcard spans multiple indices.
+7. **Pick the fix:** fix upstream, normalize via pipeline, adjust dynamic policy, or create a new index.
+8. **Test with representative data:** verify valid values, `null`, empty strings, numeric boundaries, and malformed data.
+9. **Replay failed documents:** process the DLQ in small batches and inspect every item.
+10. **Monitor post-fix:** track error rates, ingest throughput, and mapping conflicts to confirm resolution.
 
-Ví dụ tình huống:
+Scenario example:
 
-Một ứng dụng ghi đơn hàng vào index orders. Sau khi triển khai phiên bản mới, bulk request bắt đầu có nhiều item lỗi ở field total. Mapping quy định total là double, nhưng phiên bản mới serialize giá trị tiền thành chuỗi có ký hiệu tiền tệ như "1,250 USD".
+An application writes orders to an `orders` index. After deploying a new version, bulk requests start failing on multiple items at the `total` field. The mapping defines `total` as `double`, but the new release serializes monetary values as strings containing currency labels like `"1,250 USD"`.
 
-Điều tra cho thấy caused_by là lỗi chuyển chuỗi thành số. Cách sửa phù hợp là chuẩn hóa số tiền ở ứng dụng thành giá trị số và lưu đơn vị tiền ở field riêng như currency. Không đổi total thành keyword chỉ để request mới được chấp nhận, vì việc đó làm hỏng khả năng sort và aggregation số trên toàn bộ dữ liệu.
+Investigation reveals `caused_by` is a string-to-number conversion failure. The right fix is normalizing the amount to a numeric value in the application and storing the currency unit in a separate field like `currency`. Do not change `total` to `keyword` just to make new requests succeed, as that breaks numeric sorting and aggregations across the dataset.
 
-Sau khi phát hành serializer mới, lấy các record thất bại từ DLQ, chuẩn hóa, phát lại theo batch và kiểm tra từng bulk item. Theo dõi lỗi total trong các request mới để bảo đảm lỗi không còn tái diễn.
+After releasing the updated serializer, pull failed records from the DLQ, normalize them, replay in batches, and check each bulk item. Monitor `total` errors on new requests to confirm the error does not recur.
 
-## 12. Những lỗi xử lý thường gặp
+## 12. Common Handling Mistakes
 
-- **Chỉ sửa một document mẫu:** các payload khác vẫn có thể chứa giá trị sai kiểu hoặc sai format.
-- **Đổi field số thành keyword để tránh lỗi:** có thể làm mất khả năng tính toán, range query và aggregation số.
-- **Bật coerce toàn cục mà không kiểm thử:** có thể biến đổi dữ liệu không đúng ý nghĩa, đặc biệt khi số thập phân đi vào field integer.
-- **Dùng ignore_malformed cho mọi field:** một số field hỗ trợ setting này, nhưng nó có thể bỏ qua giá trị sai và làm document thiếu dữ liệu. Chỉ dùng khi nghiệp vụ chấp nhận và có giám sát.
-- **Để dynamic mapping tự quyết định kiểu field quan trọng:** document đến đầu tiên có thể khiến mapping không phù hợp với dữ liệu về sau.
-- **Cập nhật mapping để đổi kiểu field hiện có:** Elasticsearch không cho đổi trực tiếp kiểu; cần index mới và chuyển dữ liệu.
-- **Bỏ qua Bulk API errors:** một request có thể chứa cả item thành công và item thất bại.
-- **Retry vô hạn document sai dữ liệu:** retry không sửa được nguyên nhân parse.
-- **Xóa DLQ sau khi gửi lại:** có thể mất dữ liệu nếu thao tác retry tiếp tục thất bại.
-- **Không kiểm tra mapping conflict giữa index:** truy vấn qua alias hoặc wildcard có thể gặp các kiểu field khác nhau.
+- **Fixing only one sample document:** other payloads may still contain invalid types or formats.
+- **Changing numeric fields to `keyword` to suppress errors:** sacrifices arithmetic, range queries, and numeric aggregations.
+- **Enabling `coerce` globally without testing:** can silently distort data semantics, especially when decimals land in `integer` fields.
+- **Using `ignore_malformed` on every field:** some fields support this setting, but it can drop invalid values and leave documents incomplete. Use only when accepted by business rules and monitored.
+- **Letting dynamic mapping guess critical field types:** the first incoming document may lock in a type incompatible with future data.
+- **Trying to update mapping to change an existing field's type:** Elasticsearch disallows changing types in place; a new index and data migration are required.
+- **Ignoring Bulk API errors:** a single request can contain both succeeded and failed items.
+- **Infinitely retrying malformed documents:** retries will never fix parsing causes.
+- **Deleting DLQ records right after resending:** data can be lost if the replay also fails.
+- **Failing to check mapping conflicts across indices:** queries over aliases or wildcards can encounter mismatched field types.
 
-## 13. Checklist phòng ngừa mapper_parsing_exception
+## 13. Checklist for Preventing mapper_parsing_exception
 
-- [ ] Mapping của field nghiệp vụ quan trọng được khai báo tường minh.
-- [ ] Kiểu dữ liệu trong DTO khớp với mapping.
-- [ ] Date format và timezone được thống nhất.
-- [ ] Object, nested và array có cấu trúc nhất quán.
-- [ ] Dynamic mapping được chọn theo mức độ kiểm soát schema.
-- [ ] Dynamic templates có quy tắc rõ và được kiểm thử.
-- [ ] Coerce chỉ được bật khi chuyển đổi có ý nghĩa nghiệp vụ.
-- [ ] Ingest pipeline đã được simulate với dữ liệu hợp lệ và lỗi.
-- [ ] Bulk consumer kiểm tra errors và từng item.
-- [ ] DLQ lưu đủ thông tin để sửa và phát lại.
-- [ ] Mapping conflict giữa các index được kiểm tra bằng field_caps.
-- [ ] Có quy trình tạo index mới, reindex và chuyển alias khi đổi kiểu field.
-- [ ] Log lỗi không làm lộ payload nhạy cảm.
-- [ ] Dashboard và cảnh báo theo dõi tỷ lệ lỗi ingest.
+- [ ] Mappings for critical business fields are explicitly declared.
+- [ ] DTO data types match Elasticsearch mappings.
+- [ ] Date formats and timezones are standardized.
+- [ ] Objects, nested fields, and arrays maintain consistent structures.
+- [ ] Dynamic mapping policy matches desired schema strictness.
+- [ ] Dynamic templates have clear rules and are tested.
+- [ ] `coerce` is enabled only when conversions are semantically valid.
+- [ ] Ingest pipelines are simulated with both valid and invalid inputs.
+- [ ] Bulk consumers inspect `errors` and each item result.
+- [ ] DLQ preserves enough metadata to fix and replay failures.
+- [ ] Mapping conflicts across indices are checked via `_field_caps`.
+- [ ] A new-index, reindex, and alias-swap workflow exists for field type changes.
+- [ ] Error logs never expose sensitive payloads.
+- [ ] Dashboards and alerts track ingest error rates.
 
-mapper_parsing_exception là tín hiệu cho thấy dữ liệu gửi đến Elasticsearch không khớp với hợp đồng mapping tại thời điểm index. Khi lần theo field, mapping, payload và caused_by, có thể xác định rõ nên sửa nguồn dữ liệu, chuẩn hóa ở pipeline hay thiết kế lại schema. Kiểm soát kiểu dữ liệu từ ứng dụng, template và ingest pipeline sẽ giảm lỗi lặp lại, đồng thời giữ chất lượng dữ liệu cho tìm kiếm và aggregation.
-
+`mapper_parsing_exception` signals that data sent to Elasticsearch violates the mapping contract at index time. By tracing the field, mapping, payload, and `caused_by`, you can clearly decide whether to fix the data source, normalize in a pipeline, or redesign the schema. Controlling data types across the application, templates, and ingest pipelines reduces recurring errors while preserving data quality for search and aggregations.

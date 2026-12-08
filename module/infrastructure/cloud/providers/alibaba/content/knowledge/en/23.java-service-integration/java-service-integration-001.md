@@ -1,51 +1,51 @@
-# Thiết kế interface ứng dụng và adapter cho dịch vụ Alibaba Cloud
+# Designing Application Interfaces and Adapters for Alibaba Cloud Services
 
-## 1. Bài toán: ứng dụng Java cần dịch vụ cloud nhưng không nên phụ thuộc SDK ở mọi nơi
+## 1. The problem: Java applications need cloud services, but should not depend on SDKs everywhere
 
-Một cửa hàng trực tuyến dùng **Spring Boot 3/Java 17** trên **Alibaba Cloud ACK/ECS**. API nhận đơn hàng, lưu hồ sơ vào **ApsaraDB RDS MySQL**, tạo báo cáo CSV trong **Object Storage Service (OSS)** và thông báo sự kiện cho hệ thống khác qua **EventBridge/MNS**. Hệ thống còn có **RAM/STS**, **VPC**, **CloudMonitor/SLS** và môi trường dev/staging/prod.
+An online store runs **Spring Boot 3/Java 17** on **Alibaba Cloud ACK/ECS**. The API accepts orders, saves records to **ApsaraDB RDS MySQL**, generates CSV reports in **Object Storage Service (OSS)**, and publishes events to other systems via **EventBridge/MNS**. The system also involves **RAM/STS**, **VPC**, **CloudMonitor/SLS**, and dev/staging/prod environments.
 
-Giải pháp ban đầu thường có controller gọi trực tiếp các SDK:
+An initial solution often has controllers calling SDKs directly:
 
 ~~~java
-// ANTI-PATTERN: minh họa phụ thuộc bị trộn, không phải mã để chạy.
+// ANTI-PATTERN: illustrates mixed dependencies, not runnable code.
 @PostMapping("/reports")
 public Object createReport(@RequestBody ReportRequest request) {
-    // 1. Validate người dùng / nghiệp vụ ở controller.
-    // 2. Gọi JdbcTemplate và cập nhật dữ liệu.
-    // 3. Gọi OSSClient.putObject trực tiếp.
-    // 4. Gọi EventBridge client phát sự kiện trực tiếp.
-    // 5. Catch mọi Exception rồi trả HTTP 200 hoặc 500 tùy ý.
+    // 1. Validate user / business rules in the controller.
+    // 2. Call JdbcTemplate and update data.
+    // 3. Call OSSClient.putObject directly.
+    // 4. Call EventBridge client to publish event directly.
+    // 5. Catch every Exception and return HTTP 200 or 500 arbitrarily.
     return "done";
 }
 ~~~
 
-Khi đổi OSS SDK, đổi Region hoặc triển khai một môi trường test không có Alibaba Cloud, **controller, service, model nghiệp vụ và test đều bị sửa**. Nếu OSS đã upload nhưng RDS rollback, hệ thống có file mồ côi; nếu RDS commit nhưng phát sự kiện thất bại, downstream không được thông báo. Khi SDK timeout hoặc trả `AccessDenied`, ứng dụng không phân biệt được yêu cầu sai, quyền thiếu, lỗi transient và trạng thái kết quả chưa xác định.
+When switching the OSS SDK, changing Regions, or deploying a test environment without Alibaba Cloud, **controllers, services, business models, and tests all have to be modified**. If OSS has already uploaded the file but RDS rolls back, the system ends up with an orphan file; if RDS commits but event publishing fails, downstream systems are not notified. When an SDK times out or returns `AccessDenied`, the application cannot distinguish between an invalid request, missing permissions, a transient error, and an undetermined result state.
 
-Đó là lý do cần **application interface (port)** và **adapter**:
+That is why **application interfaces (ports)** and **adapters** are needed:
 
-- **Port** mô tả điều ứng dụng **cần làm** bằng ngôn ngữ nghiệp vụ (`storeReport`, `saveMetadata`, `publishOrderCreated`), không nhắc đến class SDK.
-- **Adapter** triển khai port bằng **OSS Java SDK, RDS/JDBC, EventBridge SDK, HTTP API**, hoặc fake trong kiểm thử.
-- **Use case/application service** điều phối nghiệp vụ qua các ports, không quản lý AccessKey, endpoint, HTTP retry hay `OSSClient`.
-- **Configuration/composition root** chọn adapter nào chạy ở từng môi trường và cấp credentials/client đúng lifecycle.
+- **Port** describes what the application **needs to do** in business language (`storeReport`, `saveMetadata`, `publishOrderCreated`), without mentioning SDK classes.
+- **Adapter** implements a port using **OSS Java SDK, RDS/JDBC, EventBridge SDK, HTTP API**, or a fake in tests.
+- **Use case/application service** orchestrates business logic through ports, without managing AccessKeys, endpoints, HTTP retries, or `OSSClient`.
+- **Configuration/composition root** selects which adapter runs in each environment and provides credentials/clients with the right lifecycle.
 
-Bài thuộc chương **Tích hợp dịch vụ trong Java** của module **CLOUD_PROVIDERS_ALIBABA**. Mục tiêu là tích hợp Alibaba Cloud đúng chỗ trong hệ Spring Boot, đồng thời bảo vệ dữ liệu, khả năng mở rộng, kiểm thử, quan sát và chi phí. Nội dung sử dụng **Java 17**, **Spring Boot 3** cho ví dụ thiết kế và đối chiếu SDK Alibaba Cloud tới **29/11/2026**. Các Region, bucket, tài khoản và tài nguyên là giả định; không chạy lệnh xóa hoặc đưa secret vào mã.
+This lesson belongs to the **Service Integration in Java** chapter of the **CLOUD_PROVIDERS_ALIBABA** module. The goal is to integrate Alibaba Cloud in the right place within a Spring Boot system while protecting data, scalability, testability, observability, and cost. The content uses **Java 17** and **Spring Boot 3** for design examples and cross-references Alibaba Cloud SDKs up to **2026-11-29**. All Regions, buckets, accounts, and resources are hypothetical; do not run delete commands or put secrets into code.
 
-### Mục tiêu học tập
+### Learning objectives
 
-1. Phân biệt **domain layer, application layer, ports, infrastructure adapters, inbound adapters và composition root**.
-2. Thiết kế interfaces với **business vocabulary**, input/output, invariant, idempotency và lỗi theo mức trừu tượng ổn định.
-3. Tách **Alibaba Cloud OSS Java SDK 2.0** khỏi **Alibaba Cloud OpenAPI Java SDK V2.0** và các service-specific SDK khác.
-4. Viết một adapter OSS Java V2 cho file CSV nhỏ, xử lý body/close/capacity và identity.
-5. Tách RDS repository bằng JDBC/Spring Data/JPA adapter, đặt transaction boundary đúng nơi.
-6. Thiết kế outbound EventBridge/MNS port và **transactional outbox** chống dual-write inconsistency.
-7. Cấu hình Spring dependency injection, client lifecycle, per-Region endpoints và **RAM role/STS/RRSA**.
-8. Chuẩn hóa **timeout, retry, error taxonomy, idempotency, security, audit và observability** ở adapter boundaries.
-9. Viết fake/contract/failure tests, thay cloud adapter mà không sửa use case.
-10. Thực hành lab, rà soát anti-pattern, thiết kế deployment và lập dự toán FinOps.
+1. Distinguish **domain layer, application layer, ports, infrastructure adapters, inbound adapters, and composition root**.
+2. Design interfaces with **business vocabulary**, inputs/outputs, invariants, idempotency, and errors at a stable level of abstraction.
+3. Separate **Alibaba Cloud OSS Java SDK 2.0** from **Alibaba Cloud OpenAPI Java SDK V2.0** and other service-specific SDKs.
+4. Write an OSS Java V2 adapter for small CSV files, handling body/close/capacity and identity.
+5. Separate the RDS repository using a JDBC/Spring Data/JPA adapter, placing the transaction boundary in the right place.
+6. Design an outbound EventBridge/MNS port and a **transactional outbox** to prevent dual-write inconsistency.
+7. Configure Spring dependency injection, client lifecycle, per-Region endpoints, and **RAM role/STS/RRSA**.
+8. Standardize **timeouts, retries, error taxonomy, idempotency, security, auditing, and observability** at adapter boundaries.
+9. Write fake/contract/failure tests, swapping cloud adapters without modifying use cases.
+10. Practice labs, review anti-patterns, design deployments, and estimate FinOps costs.
 
-## 2. Ports-and-adapters (Hexagonal Architecture) là gì?
+## 2. What is Ports-and-Adapters (Hexagonal Architecture)?
 
-Tên gọi **ports-and-adapters** nhấn mạnh một quy tắc: **core ứng dụng chỉ biết các abstractions do nó sở hữu**, còn infrastructure phụ thuộc vào core. Framework/SDK là chi tiết thay thế được ở rìa hệ thống.
+The name **ports-and-adapters** emphasizes one rule: **the application core only knows the abstractions it owns**, while infrastructure depends on the core. Frameworks/SDKs are replaceable details at the edge of the system.
 
 ~~~mermaid
 flowchart TB
@@ -63,62 +63,62 @@ flowchart TB
   PUBLISHER --> EB["EventBridge API"]
 ~~~
 
-*Hướng dependency trong mã nguồn:* inbound/outbound adapters **import core interfaces**; application code **không import `com.aliyun.*`**. Mũi tên từ port tới adapter trong sơ đồ chỉ biểu diễn implementation, **không có nghĩa Java interface import adapter**.
+*Dependency direction in source code:* inbound/outbound adapters **import core interfaces**; application code **does not import `com.aliyun.*`**. The dashed arrow from port to adapter in the diagram only represents implementation, **it does not mean the Java interface imports the adapter**.
 
-### 2.1. Clean/Hexagonal architecture không buộc quá nhiều modules
+### 2.1. Clean/Hexagonal architecture does not require excessive modules
 
-Có thể tổ chức trong **một Maven module** bằng packages tách biệt, hoặc trong nhiều modules khi codebase lớn. Điều quan trọng không phải số lượng folder mà là:
+It can be organized within **a single Maven module** using separated packages, or across multiple modules when the codebase is large. What matters is not the number of folders, but that:
 
-1. **Application core** định nghĩa port interface và value objects.
-2. **Infrastructure adapter** implement interface và map SDK models.
-3. **Configuration root** tạo bean implementation.
-4. **Tests** có thể thay adapter thật bằng fake mà không dựng toàn bộ cloud.
-5. **Dependency rule** được kiểm bằng ArchUnit/compilation/review.
+1. **Application core** defines port interfaces and value objects.
+2. **Infrastructure adapter** implements the interfaces and maps SDK models.
+3. **Configuration root** creates the implementation beans.
+4. **Tests** can replace real adapters with fakes without spinning up the entire cloud.
+5. **The dependency rule** is verified via ArchUnit/compilation/review.
 
-Không tạo interface chỉ để bọc một hàm SDK không có ý nghĩa nghiệp vụ (ví dụ `OssClientFacade.callPutObjectRequest`). Port tốt phải diễn tả **capability ứng dụng**, giúp thay OSS bằng local/S3-compatible storage khi quyết định kiến trúc cho phép, nhưng **không giả vờ mọi provider có tính năng và consistency giống nhau**.
+Do not create an interface just to wrap an SDK function with no business meaning (for example, `OssClientFacade.callPutObjectRequest`). A good port should express an **application capability**, allowing OSS to be swapped with local/S3-compatible storage when an architectural decision permits, while **not pretending every provider has identical features and consistency guarantees**.
 
-### 2.2. Domain, application, infrastructure: ai làm gì?
+### 2.2. Domain, application, infrastructure: who does what?
 
-| Lớp | Được biết | Không nên biết |
+| Layer | Allowed to know | Should not know |
 | --- | --- | --- |
-| **Domain** | Order, ReportId, BusinessDate, trạng thái, invariants | Bucket, OSS endpoint, AccessKey, HTTP status |
+| **Domain** | Order, ReportId, BusinessDate, states, invariants | Bucket, OSS endpoint, AccessKey, HTTP status |
 | **Application/use case** | `ReportStorage`, `ReportRepository`, `Clock`, transaction/outbox contract | `OSSClient`, SDK request/response, `JdbcTemplate` |
-| **Outbound adapter** | OSS SDK, RDS driver, EventBridge API, mapping lỗi | Quyết định người dùng có quyền tạo report hay không |
-| **Inbound adapter** | HTTP/Jackson, SchedulerX job, event listener | SQL detail hoặc retry SDK tùy hứng |
-| **Composition root** | Beans, env config, credentials provider, client timeouts | Business transition/validation |
+| **Outbound adapter** | OSS SDK, RDS driver, EventBridge API, error mapping | Deciding whether a user has permission to create a report |
+| **Inbound adapter** | HTTP/Jackson, SchedulerX job, event listener | SQL details or arbitrary SDK retries |
+| **Composition root** | Beans, env config, credentials provider, client timeouts | Business transitions/validation |
 
-Một domain service có thể dùng **domain errors**, nhưng domain không cần biết Alibaba Cloud trả `NoSuchKey`, `InvalidAccessKeyId` hay `Throttling`. Những lỗi kỹ thuật thuộc adapter và cần được **phân loại** trước khi vượt ranh giới.
+A domain service may use **domain errors**, but the domain does not need to know whether Alibaba Cloud returned `NoSuchKey`, `InvalidAccessKeyId`, or `Throttling`. Those technical errors belong to the adapter and must be **classified** before crossing the boundary.
 
-## 3. Tư duy từ use case trước khi chọn SDK
+## 3. Think from the use case before choosing an SDK
 
-Xét yêu cầu: **“Tạo và công bố báo cáo doanh thu theo ngày sau khi dữ liệu đã đối soát”**.
+Consider the requirement: **"Generate and publish a daily sales report after data has been reconciled"**.
 
-| Câu hỏi | Quyết định trước SDK |
+| Question | Decision before SDK |
 | --- | --- |
-| Ai được chạy? | Finance/admin role, business date được phép |
-| Input là gì? | `tenantId`, `businessDate`, `reportVersion` hoặc `requestId` |
-| Dữ liệu hợp lệ? | Ngày không vượt kỳ, tổng tiền/nguồn dữ liệu đã finalized |
-| Output là gì? | `ReportRef` opaque + status + checksum/size |
-| Gọi lại cùng request? | Không tạo report trùng hoặc đổi current pointer không kiểm |
-| Khi upload thất bại? | Giữ state pending/failed, không publish pointer |
-| Khi DB commit nhưng event publish lỗi? | Outbox worker retry không mất sự kiện |
-| Khi adapter đang timeout? | Không tự kết luận “chưa upload” |
-| Audit? | User/tenant ID được mask, report ID, correlation ID, request ID, result |
+| Who is allowed to run it? | Finance/admin role, permitted business date |
+| What is the input? | `tenantId`, `businessDate`, `reportVersion` or `requestId` |
+| Is the data valid? | Date is not past the period, totals/data sources are finalized |
+| What is the output? | Opaque `ReportRef` + status + checksum/size |
+| Re-invoking the same request? | Do not create duplicate reports or move the current pointer unchecked |
+| When upload fails? | Keep state pending/failed, do not publish pointer |
+| When DB commits but event publish fails? | Outbox worker retries without losing the event |
+| When adapter is timing out? | Do not conclude on your own that "upload did not happen" |
+| Audit? | Masked user/tenant ID, report ID, correlation ID, request ID, result |
 
-Từ đó, port có thể là `ReportStorage`, `ReportRepository` và `Outbox`. **Không bắt đầu bằng `PutObjectRequest` rồi xây business API theo fields của SDK**.
+From there, the ports can be `ReportStorage`, `ReportRepository`, and `Outbox`. **Do not start with `PutObjectRequest` and build your business API around SDK fields.**
 
-### 3.1. Phân tách command với query
+### 3.1. Separating commands from queries
 
-| Command/Query | Input | Output | Ràng buộc |
+| Command/Query | Input | Output | Constraints |
 | --- | --- | --- | --- |
-| `prepareReport` | Tenant, date, input version | PreparedReport | Không có side effect publish |
-| `storeReport` | Report ID, content | StoredReport | Có retry-safe key |
-| `verifyReport` | ReportRef | Verification | Kiểm checksum/size/manifest |
+| `prepareReport` | Tenant, date, input version | PreparedReport | No publish side effects |
+| `storeReport` | Report ID, content | StoredReport | Has retry-safe key |
+| `verifyReport` | ReportRef | Verification | Verifies checksum/size/manifest |
 | `markPublished` | Report ID + expected version | PublishedReport | Conditional update |
-| `appendOutboxEvent` | Event ID + payload | Acknowledgement | Cùng transaction DB |
-| `getReport` | Report ID + caller | ReportDetails | Authorization ở app/domain |
+| `appendOutboxEvent` | Event ID + payload | Acknowledgement | Same DB transaction |
+| `getReport` | Report ID + caller | ReportDetails | Authorization in app/domain |
 
-## 4. Cấu trúc package tham chiếu cho Spring Boot
+## 4. Reference package structure for Spring Boot
 
 ~~~text
 com.example.retail
@@ -153,11 +153,11 @@ com.example.retail
     ReportConfigurationProperties.java
 ~~~
 
-Mô hình trên minh họa **package layout**, không yêu cầu tạo nhiều module Maven trong một bài. Trong codebase lớn, có thể build thành `report-domain`, `report-application`, `report-adapters`, `report-boot`; hãy kiểm dependency hướng vào core. Không đặt tất cả interfaces trong một `common-utils` mơ hồ làm các business domains phụ thuộc lẫn nhau.
+The structure above illustrates a **package layout**, not a requirement to create multiple Maven modules in one lesson. In a large codebase, this can be built as `report-domain`, `report-application`, `report-adapters`, `report-boot`; verify that dependencies point inward toward the core. Do not place all interfaces in a vague `common-utils` module that causes business domains to depend on each other.
 
-## 5. Thiết kế port theo ngôn ngữ ứng dụng
+## 5. Designing ports in application language
 
-Một port tốt có hợp đồng **ngắn, dễ hiểu, ít thay đổi khi SDK upgrade**. Với report nhỏ:
+A good port has a **short, clear contract that rarely changes when upgrading an SDK**. For small reports:
 
 ~~~java
 // file: application/port/ReportStorage.java
@@ -198,39 +198,39 @@ public record ReportId(UUID value) {
 }
 ~~~
 
-Trong thiết kế này, `StoredReport` **không chứa `bucket`, `OSSClient`, endpoint hoặc AccessKey**; `opaqueKey` là reference mà adapter có thể resolve trong **bucket cố định đã được cấu hình**. Nếu hệ thống có **nhiều buckets/regions**, cần thiết kế reference gồm `storageProfileId + key/version` đã xác minh hoặc repository metadata mapping, không gửi arbitrary bucket trong HTTP input.
+In this design, `StoredReport` **does not contain `bucket`, `OSSClient`, endpoint, or AccessKey**; `opaqueKey` is a reference that the adapter can resolve within a **fixed configured bucket**. If the system has **multiple buckets/regions**, design the reference to include a verified `storageProfileId + key/version` or repository metadata mapping, rather than passing an arbitrary bucket in HTTP input.
 
-### 5.1. Chọn kiểu dữ liệu theo khối lượng
+### 5.1. Choosing data types by volume
 
-`String csv` chỉ phù hợp **file nhỏ** và minh họa interface. Với báo cáo hàng GB, tránh giữ toàn bộ dữ liệu trong heap. Đổi contract sang một trong các hướng:
+`String csv` is only suitable for **small files** and interface illustration. For multi-GB reports, avoid holding the entire payload in heap. Change the contract along one of these lines:
 
-- `InputStream` + **contentLength** + `contentType` + checksum; mô tả **ai sở hữu/quyết định đóng stream**.
-- `Path` hoặc `ReadableByteChannel` cho file worker đã tạo trên disk tạm.
-- Publisher/reactive stream có backpressure nếu SDK và ứng dụng thực sự hỗ trợ.
-- `UploadSession`/multipart API nếu cần resume, kiểm integrity và partial cleanup.
+- `InputStream` + **contentLength** + `contentType` + checksum; specify **who owns/decides when to close the stream**.
+- `Path` or `ReadableByteChannel` for files a worker already generated on temporary disk.
+- A Publisher/reactive stream with backpressure if both the SDK and application genuinely support it.
+- An `UploadSession`/multipart API if resume, integrity checks, and partial cleanup are required.
 
-Đừng ép mọi provider vào một API `upload(byte[])` rồi để 2 GiB file gây `OutOfMemoryError`.
+Do not force every provider into an `upload(byte[])` API and let a 2 GiB file cause an `OutOfMemoryError`.
 
-### 5.2. Port nên lộ những semantics nào?
+### 5.2. Which semantics should a port expose?
 
-| Semantics | Có nên trong port? | Lý do |
+| Semantics | Belongs in port? | Reason |
 | --- | --- | --- |
-| `reportId`, `businessDate`, `contentType` | Có | Thuộc use case |
-| Opaque reference/version | Có khi cần | Dùng để lưu & truy lại |
-| Expected checksum/size | Có khi business cần integrity | Không buộc ETag = MD5 |
-| Retention/legal hold | Có ở policy layer phù hợp | Không để storage adapter tự quyết nghĩa vụ |
-| OSS bucket region/endpoint | Không hoặc config profile riêng | Hạ tầng |
-| Raw `PutObjectRequest`/`Response` | Không | SDK coupling |
-| HTTP 403/429 code | Không là business API contract | Adapter map thành typed failures |
-| Timeout/circuit/retry | Thường ở adapter/config, có SLO từ ứng dụng | Không leak implementation |
+| `reportId`, `businessDate`, `contentType` | Yes | Part of the use case |
+| Opaque reference/version | Yes, when needed | Used for storing & retrieving |
+| Expected checksum/size | Yes, when business requires integrity | Do not assume ETag = MD5 |
+| Retention/legal hold | Yes, at the appropriate policy layer | Do not let the storage adapter decide compliance obligations |
+| OSS bucket region/endpoint | No, or separate config profile | Infrastructure |
+| Raw `PutObjectRequest`/`Response` | No | SDK coupling |
+| HTTP 403/429 code | Not a business API contract | Adapter maps to typed failures |
+| Timeout/circuit/retry | Usually in adapter/config, with SLO from app | Do not leak implementation |
 
-### 5.3. Ranh giới chống “port quá tổng quát”
+### 5.3. Guarding against an "over-generalized port"
 
-Một interface `CloudService.invoke(String service, String action, Map<String,Object>)` tránh compile-time coupling nhưng **đánh mất type safety, invariants, error semantics và security scope**. Cũng không cần 200 interfaces cho mỗi SDK method; tạo ports theo **business capabilities** có chủ sở hữu rõ.
+An interface like `CloudService.invoke(String service, String action, Map<String,Object>)` avoids compile-time coupling, but **loses type safety, invariants, error semantics, and security scope**. Nor do you need 200 interfaces for every SDK method; create ports around **business capabilities** with clear owners.
 
-## 6. Inbound port và outbound port
+## 6. Inbound ports and outbound ports
 
-**Inbound port** là use case mà REST Controller, SchedulerX job hoặc Kafka/MNS consumer có thể gọi. **Outbound port** là dependency application cần để hoàn thành use case.
+An **inbound port** is a use case that a REST Controller, SchedulerX job, or Kafka/MNS consumer can invoke. An **outbound port** is a dependency the application needs in order to complete the use case.
 
 ~~~java
 // file: application/GenerateSalesReport.java
@@ -244,12 +244,12 @@ public interface GenerateSalesReport {
 }
 ~~~
 
-Một REST Controller chuyển HTTP parameters thành `tenantId` và `businessDate` đã xác minh; SchedulerX job chuyển schedule context thành cùng kiểu dữ liệu. Cả hai gọi **một use case** và hưởng chung input validation/idempotency. Không implement business logic riêng cho mỗi inbound adapter.
+A REST Controller converts HTTP parameters into verified `tenantId` and `businessDate`; a SchedulerX job converts schedule context into the same types. Both call **the same use case** and share input validation/idempotency. Do not implement separate business logic per inbound adapter.
 
-### 6.1. Mẫu inbound REST
+### 6.1. Inbound REST pattern
 
 ~~~java
-// Trích đoạn logic controller, bỏ qua imports/config cho dễ đọc.
+// Controller logic excerpt; imports/config omitted for readability.
 @RestController
 @RequestMapping("/internal/reports")
 final class ReportController {
@@ -266,37 +266,37 @@ final class ReportController {
 }
 ~~~
 
-`verifiedTenant(authentication)` là **hàm ứng dụng cần tự triển khai**, không phải API Spring Security có sẵn; phải lấy tenant từ **JWT/identity đã được xác thực**, không tin `X-Tenant-Id` thô do client gửi. Đoạn này chỉ minh họa dependency hướng vào use case. `202 Accepted` chỉ phù hợp khi workflow tạo report **bất đồng bộ**; nếu create chạy hoàn tất đồng bộ phải chọn response code theo contract thật.
+`verifiedTenant(authentication)` is an **application function you must implement yourself**, not a built-in Spring Security API; it must extract the tenant from a **verified JWT/identity**, never trusting a raw client-sent `X-Tenant-Id`. This snippet only illustrates dependency pointing inward toward the use case. `202 Accepted` is only appropriate when the report creation workflow is **asynchronous**; if creation completes synchronously, choose the response code according to the real contract.
 
-## 7. Phân biệt ba “SDK V2” trong hệ Alibaba Cloud
+## 7. Distinguishing three "SDK V2" offerings in the Alibaba Cloud ecosystem
 
-Tên version có thể gây nhầm lẫn, đặc biệt khi tìm ví dụ `OSSClient`:
+Version names can be confusing, especially when searching for `OSSClient` examples:
 
-| SDK / framework | Maven/Java namespace | Dùng để làm gì |
+| SDK / framework | Maven/Java namespace | What it is for |
 | --- | --- | --- |
-| **OSS SDK for Java 2.0** | `com.aliyun:alibabacloud-oss-v2`, `com.aliyun.sdk.service.oss2.OSSClient` | Object Storage Service, API đặc thù OSS |
-| **OSS SDK for Java 1.0** | `com.aliyun.oss.OSS`, `OSSClientBuilder` | Hệ OSS legacy vẫn có docs riêng |
-| **Alibaba Cloud SDK V2.0** | Service-specific generated client + `com.aliyun.teaopenapi.models.Config` | RPC/ROA OpenAPI của ECS, EventBridge, SMS và nhiều services |
-| **credentials-java** | `com.aliyun.credentials.Client` | Quản lý/refresh credential providers |
-| **Spring Cloud Alibaba** | BOM, Nacos, Sentinel, RocketMQ modules | Microservices patterns; không tự thay OSS SDK |
+| **OSS SDK for Java 2.0** | `com.aliyun:alibabacloud-oss-v2`, `com.aliyun.sdk.service.oss2.OSSClient` | Object Storage Service, OSS-specific APIs |
+| **OSS SDK for Java 1.0** | `com.aliyun.oss.OSS`, `OSSClientBuilder` | Legacy OSS line that still has separate docs |
+| **Alibaba Cloud SDK V2.0** | Service-specific generated client + `com.aliyun.teaopenapi.models.Config` | RPC/ROA OpenAPI for ECS, EventBridge, SMS, and many services |
+| **credentials-java** | `com.aliyun.credentials.Client` | Manages/refreshes credential providers |
+| **Spring Cloud Alibaba** | BOM, Nacos, Sentinel, RocketMQ modules | Microservices patterns; does not automatically replace the OSS SDK |
 
-**Quy tắc:** không trộn `com.aliyun.oss.OSSClientBuilder` (OSS v1) với `OSSClient.newBuilder()` (OSS v2), và không ép một `tea-openapi` client để thực hiện mọi OSS object operation. Theo tài liệu OSS SDK Java 2.0 **27/05/2026**, SDK v2 thời điểm đó được ghi **preview**; kiểm maturity/version support trước production.
+**Rule:** do not mix `com.aliyun.oss.OSSClientBuilder` (OSS v1) with `OSSClient.newBuilder()` (OSS v2), and do not force a `tea-openapi` client to perform all OSS object operations. According to the OSS SDK Java 2.0 docs as of **2026-05-27**, SDK v2 was marked **preview** at that time; verify maturity/version support before production.
 
-### 7.1. Chính sách lựa chọn SDK
+### 7.1. SDK selection policy
 
-1. Chọn SDK **được hỗ trợ** cho chính service/use case.
-2. Chọn SDK version **cố định đã test**, không `LATEST`/dynamic.
-3. Tìm **Maven coordinates** và imports đúng tài liệu cùng phiên bản.
-4. Kiểm **JDK/Spring Boot compatibility**, transitive dependencies/NoSuchMethodError.
-5. Kiểm **CredentialProvider** có auto refresh, IAM role option và endpoint behavior.
-6. Bọc SDK vào adapter; để upgrade không làm thay application contract.
+1. Choose an SDK **supported** for the specific service/use case.
+2. Pin a **tested fixed** SDK version, never `LATEST`/dynamic.
+3. Verify **Maven coordinates** and imports against the matching version's documentation.
+4. Check **JDK/Spring Boot compatibility**, transitive dependencies, and potential `NoSuchMethodError`.
+5. Check whether the **CredentialProvider** supports auto refresh, IAM role options, and endpoint behavior.
+6. Wrap the SDK in an adapter so upgrades do not alter application contracts.
 
-## 8. Dependency và cấu hình cho OSS Java V2
+## 8. Dependencies and configuration for OSS Java V2
 
-Tài liệu **OSS SDK quick start** cập nhật 12/10/2026 dùng `alibabacloud-oss-v2` phiên bản ví dụ `0.5.1`:
+The **OSS SDK quick start** documentation updated 2026-10-12 uses `alibabacloud-oss-v2` with an example version `0.5.1`:
 
 ~~~xml
-<!-- Đoạn thêm vào dependencies của pom.xml, chưa phải POM hoàn chỉnh. -->
+<!-- Snippet to add to pom.xml dependencies, not a complete POM. -->
 <dependency>
     <groupId>com.aliyun</groupId>
     <artifactId>alibabacloud-oss-v2</artifactId>
@@ -304,9 +304,9 @@ Tài liệu **OSS SDK quick start** cập nhật 12/10/2026 dùng `alibabacloud-
 </dependency>
 ~~~
 
-Đây là **phiên bản trong tài liệu 10/2026**, không phải khẳng định phiên bản mới nhất của tương lai; phải pin phiên bản qua dependency management và thử trong CI trước khi cập nhật.
+This is the **version in the October 2026 documentation**, not a claim about future latest versions; pin versions via dependency management and test in CI before upgrading.
 
-### 8.1. Tạo OSSClient một lần ở composition root
+### 8.1. Create OSSClient once at the composition root
 
 ~~~java
 // file: config/OssClientConfiguration.java
@@ -330,19 +330,19 @@ public class OssClientConfiguration {
 }
 ~~~
 
-Đây là **ví dụ cấu hình local lab** dùng `OSS_ACCESS_KEY_ID` và `OSS_ACCESS_KEY_SECRET` từ environment. **Trong production**, ưu tiên RAM role/STS/RRSA với provider **tự làm mới** credentials; OSS v2 SDK dùng **provider riêng** và cần bridge với `credentials-java` cho nhiều role-based types. Xem mục 17 trước khi triển khai thật.
+This is a **local lab configuration example** reading `OSS_ACCESS_KEY_ID` and `OSS_ACCESS_KEY_SECRET` from the environment. **In production**, prefer RAM role/STS/RRSA with a provider that **auto-refreshes** credentials; OSS v2 SDK uses its **own provider** and requires bridging with `credentials-java` for many role-based types. See section 17 before real deployment.
 
 ### 8.2. Client lifecycle
 
-- `OSSClient` nên được **reuse** giữa requests để tránh mở connection pools liên tục.
-- Spring bean dùng `destroyMethod="close"` khi shutdown, tránh leak sockets/threads.
-- Không tạo client mới **cho từng object upload** trừ khi kiến trúc cần tách identity và quản lý lifecycle rõ ràng.
-- Gắn `region`, endpoint, HTTP timeouts/retry policy ở **configuration**, không trong mỗi use case.
-- Chỉ dùng internal endpoint khi **network/Region hỗ trợ**; không giả định VPC tự thông mọi Region.
+- `OSSClient` should be **reused** across requests to avoid repeatedly opening connection pools.
+- The Spring bean uses `destroyMethod="close"` on shutdown to prevent socket/thread leaks.
+- Do not create a new client **for each object upload** unless the architecture requires identity separation and explicit lifecycle management.
+- Keep `region`, endpoint, HTTP timeouts, and retry policies in **configuration**, not inside each use case.
+- Only use internal endpoints when the **network/Region supports it**; do not assume VPC routing works across arbitrary Regions.
 
-## 9. OSS adapter: thực hiện một port bằng SDK thay vì rò SDK vào use case
+## 9. OSS adapter: implementing a port with the SDK instead of leaking the SDK into use cases
 
-Ta triển khai `ReportStorage` bằng **OSS Java SDK V2**. Khi production dùng file CSV lớn, thay bản `String` bằng streaming/multipart như mục 5; phần này giới hạn **64 KiB** chỉ để minh họa kỹ thuật và tránh heap bùng nổ.
+We implement `ReportStorage` using **OSS Java SDK V2**. When production handles large CSV files, replace the `String` version with streaming/multipart as described in section 5; this section limits payloads to **64 KiB** solely to illustrate the technique and prevent heap explosion.
 
 ~~~java
 // file: adapter/out/oss/AlibabaOssReportStorage.java
@@ -428,26 +428,26 @@ public final class ReportStorageAccessException extends RuntimeException {
 }
 ~~~
 
-**Độ tin cậy của snippet:** package, `OSSClient.newBuilder`, `PutObjectRequest`, `BinaryData.fromString`, `GetObjectResult`/`IOUtils` dựa trên **OSS SDK quick start 12/10/2026**. Tuy vậy đoạn xử lý exception và giới hạn download bên dưới là **phiên bản tối giản để dạy thiết kế**, không đủ hardened cho production.
+**Snippet reliability:** packages, `OSSClient.newBuilder`, `PutObjectRequest`, `BinaryData.fromString`, and `GetObjectResult`/`IOUtils` are based on the **OSS SDK quick start from 2026-10-12**. However, the exception handling and download limits below are a **minimal version for teaching design**, not sufficiently hardened for production.
 
-### 9.1. Cần sửa gì trước production?
+### 9.1. What needs fixing before production?
 
-1. **Tách loại lỗi**: `NoSuchKey` phải map thành `Optional.empty()` hoặc `ReportNotFound` đúng contract; `AccessDenied` không được thành `empty`.
-2. **Giới hạn stream khi đang đọc**, không gọi `IOUtils.toByteArray()` rồi mới kiểm size nếu object ngoài vùng kiểm soát có thể là vài GB; dùng bounded reader hoặc streaming client.
-3. **Validate tenant/authorization** tại application trước khi tạo `StoredReport`, không tin opaque key từ REST request.
-4. `saveCsv` dùng key cố định cho mỗi `ReportId`; retry **ghi đè** có thể làm sai report nếu nội dung khác. Cân nhắc `If-None-Match`/conditional writes và version ID nếu SDK/bucket policy hỗ trợ, hoặc key có content digest.
-5. Phân biệt **timeout sau commit**: nếu upload đã thành công nhưng ACK response mất, `ReportStorageAccessException` không chứng minh object chưa tồn tại. Verify bằng HEAD/Get, checksum/version.
-6. Với data cần confidentiality/compliance, kiểm **SSE-KMS/SSE-OSS, versioning/WORM, tags, retention** theo policy; không tự làm bucket public.
-7. Đóng client ở Spring lifecycle; với `GetObjectResult`, dùng **try-with-resources** để đóng response body.
-8. Nếu cần **checksum SHA-256**, tính trên bytes chính xác trước upload; không coi OSS ETag mặc định bằng MD5 trong mọi tình huống.
+1. **Separate error types**: `NoSuchKey` must map to `Optional.empty()` or `ReportNotFound` per contract; `AccessDenied` must never become `empty`.
+2. **Bound the stream while reading**, do not call `IOUtils.toByteArray()` and check size afterward if an uncontrolled object might be several GB; use a bounded reader or streaming client.
+3. **Validate tenant/authorization** in the application layer before constructing `StoredReport`; do not trust an opaque key from a REST request.
+4. `saveCsv` uses a fixed key per `ReportId`; retries **overwrite** and can corrupt the report if the content differs. Consider `If-None-Match`/conditional writes and version IDs if the SDK/bucket policy supports them, or a content-digest key.
+5. Distinguish **timeout after commit**: if the upload succeeded on the server but the ACK response was lost, `ReportStorageAccessException` does not prove the object does not exist. Verify via HEAD/Get, checksum/version.
+6. For data requiring confidentiality/compliance, check **SSE-KMS/SSE-OSS, versioning/WORM, tags, and retention** per policy; never make the bucket public.
+7. Close the client via Spring lifecycle; for `GetObjectResult`, use **try-with-resources** to close the response body.
+8. If a **SHA-256 checksum** is needed, compute it over the exact bytes before upload; do not assume OSS ETag defaults to MD5 in all scenarios.
 
-### 9.2. Adapter đã trộn technical error vào port chưa?
+### 9.2. Did the adapter leak technical errors into the port?
 
-Ở code tối giản, `ReportStorageAccessException` nằm trong adapter nhưng vượt qua use case. Một cách tổ chức production tốt hơn là đặt **typed failures** tại application package như `StorageTemporarilyUnavailable`, `StoragePermissionDenied`, `ReportNotFound`, `StorageConflict`, rồi adapter map kỹ thuật sang nhóm đó. Không phơi SDK exception classes tới REST controller hoặc domain.
+In the minimal code, `ReportStorageAccessException` lives in the adapter package yet propagates through the use case. A better production organization places **typed failures** in the application package—such as `StorageTemporarilyUnavailable`, `StoragePermissionDenied`, `ReportNotFound`, `StorageConflict`—and the adapter maps technical exceptions to those types. Do not expose SDK exception classes to the REST controller or domain.
 
-## 10. Thiết kế object key, tenant boundary và idempotent upload
+## 10. Designing object keys, tenant boundaries, and idempotent uploads
 
-Object key không chỉ là path string. Nó ảnh hưởng **phân quyền RAM prefix, cost allocation, deletion lifecycle, tenant isolation và traceability**.
+An object key is not just a path string. It affects **RAM prefix permissions, cost allocation, deletion lifecycle, tenant isolation, and traceability**.
 
 ~~~text
 Bucket (set by configuration): retail-reports-prod
@@ -463,28 +463,28 @@ Not recommended:
   reports/latest.csv               # concurrent overwrites without version guard
 ~~~
 
-### 10.1. Business ID khác object key
+### 10.1. Business ID differs from object key
 
-`ReportId` là định danh domain; `StoredReport.opaqueKey` là reference hạ tầng được repository map. Không đưa bucket/key thô qua public API nếu client được quyền tự điền. Khi lấy report, use case tra metadata **theo tenant đã xác thực**, rồi mới gọi storage port. Kiểm policy trước khi tạo presigned GET URL.
+`ReportId` is a domain identifier; `StoredReport.opaqueKey` is an infrastructure reference mapped by the repository. Do not pass raw bucket/key through public APIs if clients could supply them arbitrarily. When retrieving a report, the use case looks up metadata **scoped to the authenticated tenant**, then calls the storage port. Check policies before issuing a presigned GET URL.
 
-### 10.2. Upload “idempotent” phải định nghĩa rõ
+### 10.2. "Idempotent" upload must be clearly defined
 
-| Cùng key, retry | Mức an toàn |
+| Same key, retry | Safety level |
 | --- | --- |
-| Body giống hệt và overwrite được cho phép | Thường không tạo dữ liệu logic mới, nhưng versioning có thể lưu phiên bản mới và tính phí |
-| Body khác nhưng key giống | Nguy hiểm, report cũ bị thay |
-| Bucket bật versioning | Có thể tạo **noncurrent versions** dù retry business tương đương |
-| Client timeout sau upload | Không biết chắc kết quả; cần readback |
-| Dùng key chứa content digest | Hỗ trợ bất biến nội dung, nhưng vẫn cần kiểm concurrency/overwrite/WORM |
-| Conditional upload | Có thể chặn ghi đè nếu SDK/OSS API hỗ trợ, phải test |
+| Identical body and overwrite allowed | Usually creates no new logical data, though versioning can store a new version and incur charges |
+| Different body but same key | Dangerous, old report is replaced |
+| Bucket has versioning enabled | Can create **noncurrent versions** even for logically equivalent retries |
+| Client times out after upload | Outcome unknown; readback required |
+| Key includes content digest | Supports content immutability, still requires concurrency/overwrite/WORM checks |
+| Conditional upload | Can block overwrites if SDK/OSS API supports it; must be tested |
 
-**Không** cho rằng `PUT` là exactly-once và miễn phí khi gọi lại. Port có thể bổ sung `expectedDigest`, `expectedVersion` hoặc `overwritePolicy` khi business semantics cần.
+**Do not** assume `PUT` is exactly-once and free when retried. The port can add `expectedDigest`, `expectedVersion`, or `overwritePolicy` when business semantics require them.
 
-### 10.3. Dữ liệu nhạy cảm và signed URL
+### 10.3. Sensitive data and signed URLs
 
-Presigned URL thường là **bearer capability** trong thời gian hiệu lực; ai sở hữu URL có thể truy cập theo quyền đã ký. Chỉ cấp sau authorization, hạn chế thời gian sống, tránh ghi vào SLS/access logs/analytics và không đặt URL trong message công khai. Nếu user/tenant bị revoke quyền nhưng URL đã cấp còn hiệu lực, phải xét **short expiry** hoặc cơ chế revoke/object policy khác.
+A presigned URL is typically a **bearer capability** while valid; anyone possessing the URL can access the object under the signed permissions. Only issue it after authorization, keep its lifetime short, avoid logging it to SLS/access logs/analytics, and never put it in public messages. If a user/tenant has access revoked while an issued URL is still valid, consider **short expiry** or another revocation/object policy mechanism.
 
-## 11. Spring configuration và environment-specific adapters
+## 11. Spring configuration and environment-specific adapters
 
 ~~~yaml
 retail:
@@ -503,9 +503,9 @@ spring:
       maximum-pool-size: 12
 ~~~
 
-Tham số Hikari chỉ **minh họa**, không phải sizing rule cho mọi RDS instance. Trong production có thể dùng secret manager/DB credential rotation thay vì env long-lived password; tách **application config**, **secret config**, **feature flags** và **runtime defaults**.
+The Hikari parameter is only **illustrative**, not a sizing rule for all RDS instances. In production, use a secret manager/DB credential rotation instead of long-lived env passwords; separate **application config**, **secret config**, **feature flags**, and **runtime defaults**.
 
-### 11.1. Chọn adapter theo profile
+### 11.1. Selecting adapters by profile
 
 ~~~java
 // file: config/ReportStorageWiring.java
@@ -517,27 +517,27 @@ public class ReportStorageWiring {
         return new InMemoryReportStorage();
     }
 
-    // Với profile cloud, @Repository AlibabaOssReportStorage được auto-scan.
-    // Cần exclude @Repository khỏi local profile hoặc dùng @Profile("cloud")
-    // trên class adapter để KHÔNG tạo hai beans cùng interface.
+    // For the cloud profile, @Repository AlibabaOssReportStorage is auto-scanned.
+    // Exclude @Repository from the local profile or annotate the adapter class
+    // with @Profile("cloud") so TWO beans for the same interface are NOT created.
 }
 ~~~
 
-`InMemoryReportStorage` là fake bên dưới, đoạn config là **fragment** cần imports và `@Profile("cloud")` trên adapter thực để tránh hai candidates. Với production nên dùng **explicit `@Bean` + `@ConditionalOnProperty` hoặc `@Profile`** nhất quán, không chọn implementation bằng `if (System.getenv(...) != null)` rải rác trong use case.
+`InMemoryReportStorage` is the fake shown below; the config snippet is a **fragment** needing imports and `@Profile("cloud")` on the real adapter to avoid two candidates. For production, use **explicit `@Bean` + `@ConditionalOnProperty` or `@Profile`** consistently, rather than scattering `if (System.getenv(...) != null)` across use cases.
 
-### 11.2. Endpoint và Region là cấu hình độc lập
+### 11.2. Endpoint and Region are independent settings
 
-- OSS SDK V2 cần **Region**; endpoint có thể suy từ Region hoặc khai báo thủ công.
-- Alibaba Cloud generic OpenAPI SDK V2 clients thường cần **service-specific endpoint** và có `Config.setCredential(...)`.
-- RDS là **JDBC URL/driver/DB user**; không dùng OSS credentials để xác thực database.
-- EventBridge có **data plane PutEvents** và **management plane** khác nhau. Đừng nhầm endpoint/permission.
-- SLS/CloudMonitor/FC lại có endpoints và permission models riêng.
+- OSS SDK V2 needs a **Region**; the endpoint can be inferred from Region or declared explicitly.
+- Alibaba Cloud generic OpenAPI SDK V2 clients usually need a **service-specific endpoint** and have `Config.setCredential(...)`.
+- RDS uses a **JDBC URL/driver/DB user**; do not use OSS credentials to authenticate to the database.
+- EventBridge has distinct **data plane PutEvents** and **management plane** endpoints. Do not confuse endpoints/permissions.
+- SLS/CloudMonitor/FC each have their own endpoints and permission models.
 
-**Network reachability** không phải quyền IAM: client DNS resolve được nhưng thiếu `oss:PutObject` vẫn 403; có `oss:GetObject` nhưng ACK Pod bị NetworkPolicy chặn cũng thất bại.
+**Network reachability** is not IAM permission: a client can resolve DNS and still get 403 if missing `oss:PutObject`; having `oss:GetObject` still fails if an ACK Pod is blocked by a NetworkPolicy.
 
-## 12. Adapter RDS bằng JdbcTemplate: dữ liệu và transactions
+## 12. RDS adapter using JdbcTemplate: data and transactions
 
-RDS MySQL tích hợp Java chủ yếu qua **JDBC/MySQL driver, Spring Data/JPA/JdbcTemplate**, không phải “OSS-style service OpenAPI” cho từng SQL query. Port nên được định nghĩa theo nghiệp vụ:
+Java integration with RDS MySQL primarily uses **JDBC/MySQL driver, Spring Data/JPA/JdbcTemplate**, not an "OSS-style service OpenAPI" for each SQL query. Ports should be defined in business terms:
 
 ~~~java
 // file: application/port/ReportRepository.java
@@ -553,7 +553,7 @@ public interface ReportRepository {
     void createPending(ReportRecord record);
 }
 
-// file: application/port/ReportRecord.java (tệp riêng)
+// file: application/port/ReportRecord.java (separate file)
 public record ReportRecord(
     ReportId id,
     String tenantId,
@@ -563,9 +563,9 @@ public record ReportRecord(
 ) {}
 ~~~
 
-**Snippet phân tách thành hai source files**: `ReportRecord` cần package/import cho `ReportId` và `LocalDate` khi triển khai. Interface chỉ biết state nghiệp vụ, không lộ `ResultSet`, `Connection`, MySQL error SQLState hay RDS hostname.
+**Snippet split into two source files**: `ReportRecord` needs package/imports for `ReportId` and `LocalDate` when implemented. The interface only knows business state and does not expose `ResultSet`, `Connection`, MySQL error SQLState, or RDS hostname.
 
-### 12.1. JDBC adapter tối giản
+### 12.1. Minimal JDBC adapter
 
 ~~~java
 // file: adapter/out/rds/JdbcReportRepository.java
@@ -586,29 +586,29 @@ public final class JdbcReportRepository implements ReportRepository {
         return changed == 1;
     }
 
-    // findById/createPending cần cài đặt đầy đủ và parameterized SQL.
-    // Không trả ResultSet hoặc DataAccessException vào domain.
+    // findById/createPending need full implementations with parameterized SQL.
+    // Do not leak ResultSet or DataAccessException into the domain.
 }
 ~~~
 
-Đoạn trên **cố ý là fragment** để tập trung vào conditional transition; chưa cài `findById/createPending`. `JdbcTemplate` ném `DataAccessException` và một số operations có thể timeout; ở production map errors sang typed application errors, xử lý `DuplicateKeyException` cho idempotency theo business key.
+The snippet above is **intentionally a fragment** focusing on conditional transition; `findById/createPending` are not implemented yet. `JdbcTemplate` throws `DataAccessException` and some operations can time out; in production, map errors to typed application errors and handle `DuplicateKeyException` for business-key idempotency.
 
-### 12.2. Boundary của Spring transaction
+### 12.2. Spring transaction boundary
 
-`@Transactional` tại application service dùng transaction manager của **RDS datasource**. Nó **không** đưa OSS, EventBridge hoặc FC vào cùng một transaction ACID.
+`@Transactional` on an application service uses the **RDS datasource** transaction manager. It **does not** bring OSS, EventBridge, or FC into a single ACID transaction.
 
 ~~~text
 @Transactional:
-  RDS insert/update                  → rollback được trong cùng datasource.
-  OSS putObject                      → không rollback khi DB rollback.
-  EventBridge PutEvents              → không rollback khi DB rollback.
+  RDS insert/update                  → rolls back within the same datasource.
+  OSS putObject                      → does NOT roll back when DB rolls back.
+  EventBridge PutEvents              → does NOT roll back when DB rolls back.
 ~~~
 
-Không đặt cả `OSSClient.putObject` và `jdbc.update` trong một `@Transactional` rồi nghĩ chúng atomic. Transaction có thể mở quá lâu khi đợi network, làm tăng lock contention; nên dùng **state machine + outbox / saga + reconciliation**.
+Do not place both `OSSClient.putObject` and `jdbc.update` inside one `@Transactional` and assume they are atomic. A transaction held open across network calls increases lock contention; use a **state machine + outbox / saga + reconciliation** instead.
 
-## 13. EventBridge adapter và transactional outbox
+## 13. EventBridge adapter and transactional outbox
 
-EventBridge nhận sự kiện theo **CloudEvents 1.0**; dữ liệu phát được gửi qua **data API PutEvents**. Tài liệu EventBridge phân biệt **management APIs** (tạo bus/rule) với **data APIs** (phát event). Port cần nói chuyện bằng **event nghiệp vụ**, không lộ raw API transport:
+EventBridge accepts events following **CloudEvents 1.0**; published data is sent via the **PutEvents data API**. EventBridge documentation distinguishes **management APIs** (creating buses/rules) from **data APIs** (publishing events). The port should speak in **business events**, without exposing raw API transport:
 
 ~~~java
 // file: application/port/DomainEventPublisher.java
@@ -625,9 +625,9 @@ public record DomainEvent(
 public enum PublishOutcome { ACCEPTED, REJECTED_TRANSIENTLY }
 ~~~
 
-**Các public types phải tách files đúng chuẩn Java**, snippet minh họa hợp đồng. `payloadJson` do ứng dụng tạo từ approved schema, không chứa bí mật hoặc PII không cần thiết; `eventId` phải ổn định trong retry.
+**Public types must be split into separate files per Java rules**; the snippet illustrates the contract. `payloadJson` is constructed by the application from an approved schema without secrets or unnecessary PII; `eventId` must remain stable across retries.
 
-### 13.1. Vì sao không publish trực tiếp trong transaction?
+### 13.1. Why not publish directly inside the transaction?
 
 ~~~mermaid
 flowchart LR
@@ -638,9 +638,9 @@ flowchart LR
   EB --> CONSUMER["Downstream consumer idempotent"]
 ~~~
 
-Giả sử DB commit thành công nhưng EventBridge tạm thời 503: nếu use case gọi EventBridge trực tiếp rồi thất bại, business row đã tồn tại nhưng event không có. **Outbox** lưu event intent **cùng RDS transaction**; worker/relay lấy hàng pending, gửi EventBridge rồi đánh dấu delivered/acknowledged.
+Suppose the DB commits successfully but EventBridge temporarily returns 503: if the use case calls EventBridge directly and fails, the business row exists without the event. The **Outbox** saves the event intent **in the same RDS transaction**; a worker/relay reads pending rows, sends to EventBridge, and marks them delivered/acknowledged.
 
-### 13.2. Outbox schema tham khảo
+### 13.2. Reference outbox schema
 
 ~~~sql
 CREATE TABLE integration_outbox (
@@ -656,35 +656,35 @@ CREATE TABLE integration_outbox (
 );
 ~~~
 
-Relay có thể chạy bằng **SchedulerX**, ACK worker, Function Compute hoặc message pipeline phù hợp; nhưng cần **locking/leases** để hai workers không publish cùng lúc quá mức cần thiết. Dù lease, một worker có thể gửi thành công rồi mất ACK/DB update, nên **consumer phải dedup theo event ID**.
+The relay can run via **SchedulerX**, an ACK worker, Function Compute, or an appropriate message pipeline; however, **locking/leases** are needed so two workers do not needlessly publish concurrently. Even with leases, a worker can send successfully and then lose the ACK/DB update, so **consumers must deduplicate by event ID**.
 
 ### 13.3. Producer/consumer semantics
 
-| Bước | Thành công | Nếu thất bại |
+| Step | Success | On failure |
 | --- | --- | --- |
-| Commit domain change + outbox | Dữ liệu và event intent cùng lưu | RDS rollback |
-| Publish EventBridge | Bus chấp nhận event | Retry bounded, không xóa outbox |
-| Mark outbox delivered | Trạng thái đã đồng bộ | Có thể publish trùng khi retry |
-| Consumer handle event | Side effect idempotent | Dead-letter/retry, dedup |
+| Commit domain change + outbox | Data and event intent saved together | RDS rollback |
+| Publish EventBridge | Bus accepts event | Bounded retry, do not delete outbox |
+| Mark outbox delivered | State synchronized | May duplicate publish on retry |
+| Consumer handle event | Idempotent side effect | Dead-letter/retry, dedup |
 
-**Không tuyên bố outbox tạo exactly-once delivery**. Nó giảm nguy cơ **mất sự kiện**, nhưng delivery thường mang **at-least-once semantics** đối với downstream. Khi source có event streaming từ RDS binlog/CDC, cần đánh giá một alternative và data contract tương ứng.
+**Do not claim outbox provides exactly-once delivery.** It reduces the risk of **losing events**, while delivery usually provides **at-least-once semantics** to downstream consumers. When event streaming from RDS binlog/CDC is an option, evaluate that alternative and its corresponding data contract.
 
-### 13.4. Điểm riêng của EventBridge
+### 13.4. EventBridge specifics
 
-Tài liệu EventBridge **SDK for Java** phân biệt `eventbridge20200401` (management API) và `eventbridge-client` (data API), còn tài liệu **CloudEvents SDK 11/03/2026** mô tả HTTP binary/structured modes. **Không tự dùng management SDK cho `PutEvents` nếu SDK đó không có đúng operation/data transport**. Chọn method theo SDK/version thực, giữ client/signature logic trong `adapter.out.eventbridge`.
+EventBridge **SDK for Java** documentation distinguishes `eventbridge20200401` (management API) from `eventbridge-client` (data API), and the **CloudEvents SDK docs (2026-03-11)** describe HTTP binary/structured modes. **Do not assume you can use the management SDK for `PutEvents` if that SDK lacks the proper data operation/transport.** Choose the method matching the actual SDK/version and keep client/signature logic inside `adapter.out.eventbridge`.
 
-## 14. Cách triển khai use case đa dịch vụ không có 2PC
+## 14. Implementing multi-service use cases without 2PC
 
-Một report phải ghi OSS rồi cập nhật RDS, nên không có một `@Transactional` bao trùm cả hai. Có ít nhất hai chiến lược:
+A report must be written to OSS and then recorded in RDS, so no single `@Transactional` spans both. There are at least two strategies:
 
-| Chiến lược | Cách thực hiện | Đổi lại |
+| Strategy | How it works | Trade-offs |
 | --- | --- | --- |
-| **Upload trước, DB metadata sau** | Ghi object immutable, DB mark ready, outbox | Nếu DB fail → orphan object phải dọn |
-| **DB PENDING trước, upload sau** | Commit PENDING, upload, mark VERIFIED/PUBLISHED | Nếu upload fail → PENDING cleanup/retry |
-| **Transactional outbox** | DB mutation + outbox, relay publish event | Eventual consistency, dedup |
-| **Saga/compensation** | Mỗi hệ có bước và bù trừ | Compensation không đồng nghĩa rollback hoàn toàn |
+| **Upload first, DB metadata after** | Write immutable object, DB marks ready, outbox | If DB fails → orphan object must be cleaned up |
+| **DB PENDING first, upload after** | Commit PENDING, upload, mark VERIFIED/PUBLISHED | If upload fails → PENDING cleanup/retry |
+| **Transactional outbox** | DB mutation + outbox, relay publishes event | Eventual consistency, dedup |
+| **Saga/compensation** | Each system has steps and compensations | Compensation does not equal full rollback |
 
-### 14.1. State machine đề xuất
+### 14.1. Recommended state machine
 
 ~~~text
 NEW → PENDING_STORAGE → STORED → VERIFIED → PUBLISHED
@@ -694,38 +694,38 @@ NEW → PENDING_STORAGE → STORED → VERIFIED → PUBLISHED
                └→ RETRY_ELIGIBLE / MANUAL_REVIEW
 ~~~
 
-Use case ghi `PENDING_STORAGE` với **business idempotency key**, adapter upload vào key không đổi, xác minh size/checksum, sau đó transaction đổi `VERIFIED` và thêm outbox `ReportPublished` trước khi publish pointer. **Không publish link trước verify**.
+The use case writes `PENDING_STORAGE` with a **business idempotency key**, the adapter uploads to an immutable key, verifies size/checksum, and then a transaction transitions to `VERIFIED` and inserts a `ReportPublished` outbox row before publishing the pointer. **Do not publish the link before verification.**
 
-### 14.2. Tình huống crash giữa các bước
+### 14.2. Crashes between steps
 
-| Crash ở đâu? | Dữ liệu còn gì? | Recovery |
+| Where crash occurs? | What data remains? | Recovery |
 | --- | --- | --- |
-| Trước RDS PENDING commit | Không có intent durable | Retry tạo pending |
-| Sau PENDING trước OSS PUT | Pending record | Retry upload |
-| Sau OSS PUT trước response | Object có thể đã có | HEAD/verify checksum/version |
-| Sau OSS PUT trước DB STORED | Orphan tiềm năng | Reconcile object key với RDS |
-| Sau DB VERIFIED trước outbox | Nếu same transaction không có khoảng này | Thiết kế cùng RDS tx |
-| Sau EventBridge accepted trước mark delivered | Event đã phát nhưng outbox pending | Publish lại với cùng eventId; consumer dedup |
+| Before RDS PENDING commit | No durable intent | Retry creating pending |
+| After PENDING before OSS PUT | Pending record | Retry upload |
+| After OSS PUT before response | Object may already exist | HEAD/verify checksum/version |
+| After OSS PUT before DB STORED | Potential orphan | Reconcile object key with RDS |
+| After DB VERIFIED before outbox | If same transaction, no gap exists | Design inside the same RDS tx |
+| After EventBridge accepted before mark delivered | Event sent but outbox still pending | Re-publish with same eventId; consumer dedups |
 
-**Quy tắc:** một adapter có thể retry transport operation, nhưng **application state machine** mới quyết định side effect nào an toàn để lặp, bù trừ hoặc đòi manual review.
+**Rule:** an adapter may retry transport operations, but the **application state machine** decides which side effects are safe to repeat, compensate, or escalate to manual review.
 
-## 15. Chuẩn hóa lỗi: SDK exception không phải domain exception
+## 15. Standardizing errors: SDK exceptions are not domain exceptions
 
-Một adapter không nên chỉ `catch (Exception) → RuntimeException("Cloud error")`. Nhóm lỗi ổn định giúp application quyết định **retry, return 4xx, alert hoặc manual review**:
+An adapter should not simply `catch (Exception) → RuntimeException("Cloud error")`. Stable error categories help the application decide whether to **retry, return 4xx, alert, or trigger manual review**:
 
-| Loại ứng dụng | Ví dụ từ Alibaba/RDS | Retry? | Hành động |
+| Application error type | Alibaba/RDS examples | Retry? | Action |
 | --- | --- | --- | --- |
-| `ResourceNotFound` | OSS `NoSuchKey`; query không có report | Không | 404 nếu resource trong scope |
-| `PermissionDenied` | RAM `AccessDenied`, DB privilege denied | Không | 403/5xx tùy trust boundary; security alert |
-| `InvalidExternalRequest` | Bucket name sai, malformed SDK API param | Không | Sửa code/config/input |
-| `Throttled` | Cloud OpenAPI 429/throttling code | Có điều kiện | Backoff/jitter, rate-limit |
-| `DependencyUnavailable` | 502/503, connection reset, DNS/network lỗi | Có điều kiện | Bounded retry và alert |
-| `DeadlineExceeded` | Read/connect timeout | Có điều kiện | Nếu đã side effect, verify trước retry |
-| `Conflict` | Conditional overwrite/version mismatch | Không mù quáng | Refetch/version reconciliation |
-| `DataIntegrityFailure` | Checksum mismatch, wrong content | Không tự publish | Quarantine/repair |
-| `UnknownOutcome` | Timeout sau upload/EventBridge publish | Không xác định | Readback/ledger/dedup |
+| `ResourceNotFound` | OSS `NoSuchKey`; query finds no report | No | 404 if resource is in scope |
+| `PermissionDenied` | RAM `AccessDenied`, DB privilege denied | No | 403/5xx depending on trust boundary; security alert |
+| `InvalidExternalRequest` | Invalid bucket name, malformed SDK API param | No | Fix code/config/input |
+| `Throttled` | Cloud OpenAPI 429/throttling code | Conditional | Backoff/jitter, rate-limit |
+| `DependencyUnavailable` | 502/503, connection reset, DNS/network failure | Conditional | Bounded retry and alert |
+| `DeadlineExceeded` | Read/connect timeout | Conditional | If side effect may have occurred, verify before retry |
+| `Conflict` | Conditional overwrite/version mismatch | Not blindly | Refetch/version reconciliation |
+| `DataIntegrityFailure` | Checksum mismatch, wrong content | Do not publish | Quarantine/repair |
+| `UnknownOutcome` | Timeout after upload/EventBridge publish | Unknown | Readback/ledger/dedup |
 
-### 15.1. Ví dụ application-level failure
+### 15.1. Application-level failure example
 
 ~~~java
 // file: application/error/DependencyUnavailable.java
@@ -738,19 +738,19 @@ public final class DependencyUnavailable extends RuntimeException {
 }
 ~~~
 
-Adapter OSS/EventBridge/RDS nên map SDK-specific classes/codes sang **taxonomy có khả năng hành động**. Đừng **dịch `AccessDenied` thành `ResourceNotFound`** khi sự cố thực sự là thiếu quyền, trừ trường hợp intentional resource-hiding ở tầng **authorization controller**.
+OSS/EventBridge/RDS adapters should map SDK-specific classes/codes to an **actionable taxonomy**. Do not **translate `AccessDenied` into `ResourceNotFound`** when the real issue is missing permissions, except for intentional resource-hiding at the **authorization controller** layer.
 
 ### 15.2. Alibaba SDK V2 OpenAPI exceptions
 
-Tài liệu SDK V2 **Exception handling (04/06/2026)** phân biệt:
+SDK V2 **Exception handling docs (2026-06-04)** distinguish:
 
-- `TeaException`: service trả **business error**; đọc error code, message, request ID/data.
-- `TeaUnretryableException`: thường là network/retry exhausted, xem last request.
-- Parameter validation errors xuất hiện trước khi request gửi.
+- `TeaException`: the service returned a **business error**; read error code, message, request ID/data.
+- `TeaUnretryableException`: usually network/retries exhausted; inspect the last request.
+- Parameter validation errors occur before the request is sent.
 
-OSS SDK V1 có `OSSException`/`ClientException`; OSS SDK V2 có model riêng, phải **dựa vào tài liệu và class version tương ứng**. Không viết `catch (OSSException)` của v1 bên cạnh `com.aliyun.sdk.service.oss2.OSSClient` rồi mong compile/đúng.
+OSS SDK V1 has `OSSException`/`ClientException`; OSS SDK V2 has its own error model, so you must **rely on the matching documentation and class versions**. Do not write `catch (OSSException)` from v1 next to `com.aliyun.sdk.service.oss2.OSSClient` and expect it to compile or behave properly.
 
-### 15.3. Không lộ chi tiết hạ tầng ra API response
+### 15.3. Do not leak infrastructure details into API responses
 
 ~~~json
 {
@@ -761,39 +761,39 @@ OSS SDK V1 có `OSSException`/`ClientException`; OSS SDK V2 có model riêng, ph
 }
 ~~~
 
-Không trả bucket nội bộ, AccessKey, `x-oss-*` security metadata, full stack trace hoặc DB hostname cho end user. Server logs giữ request ID và technical detail đã redacted để SRE điều tra.
+Do not return internal bucket names, AccessKeys, `x-oss-*` security metadata, full stack traces, or DB hostnames to end users. Server logs retain the request ID and redacted technical details for SRE investigation.
 
-## 16. Quy tắc retry: phán đoán theo side effects, không theo HTTP method đơn thuần
+## 16. Retry rules: judge by side effects, not HTTP method alone
 
-| Tác vụ adapter | Mức độ retry-safe | Điều kiện |
+| Adapter task | Retry safety | Conditions |
 | --- | --- | --- |
-| OSS GetObject/HeadObject | Thường có thể retry transient | Read-only, giới hạn số attempts |
-| OSS PutObject cùng key/content | Có thể | Không ghi đè khác content, versioning/storage cost |
-| OSS DeleteObject | Chỉ khi nghiệp vụ/retention cho phép | Version ID/marker/WORM/idempotency |
-| RDS `UPDATE ... WHERE status='PENDING'` | Có thể | Conditional transition, transaction |
-| RDS `INSERT` với unique business key | Có thể | Conflict là already-processed khi payload khớp |
-| EventBridge PutEvents | Có thể phát trùng | Cùng eventId, downstream dedup |
-| FC invoke function tạo thanh toán | **Không** mù quáng | Business idempotency, check result |
-| SDK call thiếu IAM quyền | Không | Fix role/policy |
+| OSS GetObject/HeadObject | Usually safe for transient errors | Read-only, bounded attempts |
+| OSS PutObject same key/content | Possible | No overwriting with different content, watch versioning/storage costs |
+| OSS DeleteObject | Only when business/retention allows | Version ID/marker/WORM/idempotency |
+| RDS `UPDATE ... WHERE status='PENDING'` | Possible | Conditional transition, transaction |
+| RDS `INSERT` with unique business key | Possible | Conflict means already-processed when payload matches |
+| EventBridge PutEvents | Can redeliver/duplicate | Same eventId, downstream dedup |
+| FC invoke function creating payment | **Not** blindly | Business idempotency, verify result |
+| SDK call missing IAM permissions | No | Fix role/policy |
 
-### 16.1. Retry budget nhiều tầng
+### 16.1. Multi-layer retry budget
 
-Giả sử Gateway/HTTP client retry **3 lần**, adapter SDK retry **3 lần**, outbox worker retry **5 lần**: một logical business operation có thể phát sinh tới **45 network attempts** trong tình huống xấu nếu không kiểm soát. Mỗi lớp cần **request deadline**, max attempts, exponential backoff/jitter, circuit breaker và concurrency limit. Tham số OSS Java V2 như `retryMaxAttempts`, `connectTimeout`, `readWriteTimeout` phải được chọn theo **latency budget** chứ không để mặc định không ai biết.
+Suppose the Gateway/HTTP client retries **3 times**, the adapter SDK retries **3 times**, and the outbox worker retries **5 times**: a single logical business operation can generate up to **45 network attempts** in a worst-case scenario if uncontrolled. Each layer needs a **request deadline**, max attempts, exponential backoff/jitter, circuit breaker, and concurrency limit. OSS Java V2 parameters such as `retryMaxAttempts`, `connectTimeout`, and `readWriteTimeout` must be chosen according to the **latency budget**, not left to arbitrary unknown defaults.
 
-### 16.2. Không tạo nhiều retries cùng lúc khi RDS/OSS overload
+### 16.2. Do not storm RDS/OSS with simultaneous retries during overload
 
-Khi có 503/429:
+When 503/429 occurs:
 
-1. Đọc `Retry-After`/service code nếu API hỗ trợ.
-2. Giới hạn **max attempts** và **total elapsed time**.
-3. Dùng **jitter** để tránh đồng loạt gửi lại sau 1 giây.
-4. Dừng sớm khi client deadline đã hết.
-5. Với outcome unknown, **truy vấn state** trước khi replay command.
-6. Có dead-letter/manual review khi vượt budget.
+1. Read `Retry-After`/service codes if supported by the API.
+2. Cap **max attempts** and **total elapsed time**.
+3. Use **jitter** to avoid synchronized retries every 1 second.
+4. Stop early once the client deadline has expired.
+5. For unknown outcomes, **query state** before replaying a command.
+6. Provide dead-letter/manual review when the budget is exhausted.
 
-## 17. Credentials và RAM role: dependency của adapter, không phải input nghiệp vụ
+## 17. Credentials and RAM roles: an adapter dependency, not a business input
 
-Tài liệu RAM/STS năm 2026 khuyến nghị **temporary credentials** thay root AccessKey lâu dài. Khi một RAM role được assume, STS trả **AccessKey ID, AccessKey secret và security token tạm thời** trong thời gian giới hạn; effective permissions bị chặn bởi role policy và session policy.
+2026 RAM/STS documentation recommends **temporary credentials** instead of long-lived root AccessKeys. When a RAM role is assumed, STS issues a **temporary AccessKey ID, AccessKey secret, and security token** for a limited duration; effective permissions are bounded by the role policy and session policy.
 
 ~~~mermaid
 flowchart LR
@@ -804,23 +804,23 @@ flowchart LR
   SDK --> EB["EventBridge bus"]
 ~~~
 
-### 17.1. Chọn identity theo môi trường
+### 17.1. Choosing identity by environment
 
-| Môi trường | Identity đề xuất | Lưu ý |
+| Environment | Recommended identity | Notes |
 | --- | --- | --- |
-| Local developer | SSO/temporary credential, RAM user giới hạn cho sandbox khi bắt buộc | Không dùng root AccessKey, không commit `.env` |
-| ECS | **ECS instance RAM role** | Metadata credential provider/auto refresh, bảo vệ IMDS |
-| ACK | **RRSA / OIDC role per ServiceAccount** | Pod-level least privilege; không dùng quyền node role quá rộng |
-| FC | Role/permission integration theo FC model | Scope function-specific |
-| CI/CD | Short-lived STS/OIDC federation | Không hardcode AccessKey pipeline |
-| Cross-account | Role ARN + trust policy, scoped session policy | Kiểm account/Region/resource ARNs |
+| Local developer | SSO/temporary credential, scoped sandbox RAM user when required | Never use root AccessKey, never commit `.env` |
+| ECS | **ECS instance RAM role** | Metadata credential provider/auto refresh, protect IMDS |
+| ACK | **RRSA / OIDC role per ServiceAccount** | Pod-level least privilege; do not rely on overly broad node role |
+| FC | Role/permission integration per FC model | Function-specific scope |
+| CI/CD | Short-lived STS/OIDC federation | Never hardcode AccessKeys in pipelines |
+| Cross-account | Role ARN + trust policy, scoped session policy | Verify account/Region/resource ARNs |
 
-**Lưu ý OSS V2:** Role-based providers được mô tả là **extended support** khi dùng thêm `credentials-java` và `CredentialsProviderSupplier`; **không giả định `new EnvironmentVariableCredentialsProvider()` tự lấy RRSA/ECS role** nếu không cấu hình nguồn phù hợp. Ngược lại Alibaba **OpenAPI SDK V2** có thể khởi tạo `new com.aliyun.credentials.Client()` và gắn vào `Config`.
+**OSS V2 note:** Role-based providers are documented as **extended support** when adding `credentials-java` and `CredentialsProviderSupplier`; **do not assume `new EnvironmentVariableCredentialsProvider()` automatically picks up RRSA/ECS roles** unless a suitable source is configured. Conversely, Alibaba **OpenAPI SDK V2** can instantiate `new com.aliyun.credentials.Client()` and attach it to `Config`.
 
-### 17.2. Java SDK V2 generic client với credentials chain
+### 17.2. Java SDK V2 generic client with credentials chain
 
 ~~~java
-// Dùng cho Alibaba Cloud OpenAPI SDK V2, không phải OSS SDK V2.
+// For Alibaba Cloud OpenAPI SDK V2, NOT OSS SDK V2.
 com.aliyun.credentials.Client credentials =
         new com.aliyun.credentials.Client();
 com.aliyun.teaopenapi.models.Config config =
@@ -828,20 +828,20 @@ com.aliyun.teaopenapi.models.Config config =
                 .setCredential(credentials)
                 .setEndpoint("ecs.cn-hangzhou.aliyuncs.com");
 
-// Ví dụ tạo generated ECS client tương ứng API version:
+// Example creating a generated ECS client for the API version:
 // com.aliyun.ecs20140526.Client client = new
 //     com.aliyun.ecs20140526.Client(config);
 ~~~
 
-Đây là pattern theo [Alibaba SDK V2 Java documentation](https://www.alibabacloud.com/help/en/sdk/developer-reference/v2-manage-access-credentials). `ecs.cn-hangzhou.aliyuncs.com` chỉ là endpoint **ECS minh họa**, không dùng cho EventBridge/OSS. Khi chạy thật cần dependency `credentials-java`, `tea-openapi` và generated service SDK đúng API version. Default chain chỉ hoạt động khi một nguồn credentials tương ứng đã được provision.
+This follows the pattern in the [Alibaba SDK V2 Java documentation](https://www.alibabacloud.com/help/en/sdk/developer-reference/v2-manage-access-credentials). `ecs.cn-hangzhou.aliyuncs.com` is only an **illustrative ECS endpoint**, not for EventBridge/OSS. In real usage, you need `credentials-java`, `tea-openapi`, and the generated service SDK matching the API version. The default chain only works if an appropriate credential source is provisioned.
 
-### 17.3. Bridge role-based credentials sang OSS Java V2
+### 17.3. Bridging role-based credentials to OSS Java V2
 
-Theo tài liệu **OSS SDK Java 2.0**, ý tưởng:
+Per the **OSS SDK Java 2.0** documentation, the approach is:
 
 ~~~java
-// Pseudocode dựa trên OSS V2 CredentialsProviderSupplier + credentials-java.
-// Những biến credentials/Config phải được cấu hình theo ECS/RRSA role thật.
+// Pseudocode based on OSS V2 CredentialsProviderSupplier + credentials-java.
+// Credentials/Config variables must be configured for a real ECS/RRSA role.
 com.aliyun.credentials.Client credentialClient =
         new com.aliyun.credentials.Client();
 com.aliyun.sdk.service.oss2.credentials.CredentialsProvider provider =
@@ -858,37 +858,37 @@ com.aliyun.sdk.service.oss2.credentials.CredentialsProvider provider =
         });
 ~~~
 
-Phải đọc [OSS Java 2.0 credential integration](https://www.alibabacloud.com/help/en/oss/developer-reference/oss-sdk-for-java-2-0/) và [ACK RRSA authorization](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/authorization-overview/) cho **client version/Region và role type cụ thể**. Provider cần khả năng **refresh STS trước expiry**; cache static credential tự chế có thể làm tất cả requests 403 sau một giờ.
+Read [OSS Java 2.0 credential integration](https://www.alibabacloud.com/help/en/oss/developer-reference/oss-sdk-for-java-2-0/) and [ACK RRSA authorization](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/authorization-overview/) for your **specific client version/Region and role type**. The provider must **refresh STS before expiry**; homegrown static credential caching can cause all requests to return 403 after one hour.
 
-### 17.4. Least privilege và resource scoping
+### 17.4. Least privilege and resource scoping
 
-Ví dụ report writer chỉ cần `oss:PutObject`, `oss:GetObject` ở prefix **reports/prod/** của một bucket đã chọn; không cấp `oss:*` trên mọi buckets. Nếu cần event publishing, cho phép đúng event bus/operations tương ứng. **RAM trust policy** kiểm ai có quyền assume role; **access policy** kiểm role được làm gì; **bucket policy** còn có thể hạn chế thêm. Test denied cases như cố đọc bucket khác.
+For example, a report writer only needs `oss:PutObject` and `oss:GetObject` on the **reports/prod/** prefix of a chosen bucket; never grant `oss:*` across all buckets. If event publishing is needed, allow only the corresponding event bus/operations. The **RAM trust policy** controls who can assume the role; the **access policy** controls what the role can do; and the **bucket policy** can restrict access further. Test denied cases such as attempting to read another bucket.
 
-### 17.5. Secret rotation và incident
+### 17.5. Secret rotation and incidents
 
-- Không bao giờ log AccessKey, STS token, signed URLs, DB password.
-- Gắn correlation ID và **cloud request ID**, không log full signed HTTP headers.
-- Khi credentials chain báo “unable to get credentials”, kiểm **role binding, OIDC token, trust policy, endpoint** trước.
-- Khi 403 AccessDenied, đừng “fix” bằng root keys; xem **effective policies, resource ARN, action, Region/namespace**, ActionTrail nếu cần.
-- Tách dev/prod roles để không dùng nhầm bucket production từ local tests.
+- Never log AccessKeys, STS tokens, signed URLs, or DB passwords.
+- Include correlation IDs and **cloud request IDs**, never log full signed HTTP headers.
+- When the credentials chain reports "unable to get credentials", check **role binding, OIDC token, trust policy, and endpoint** first.
+- On 403 AccessDenied, do not "fix" it with root keys; inspect **effective policies, resource ARN, action, Region/namespace**, and ActionTrail if needed.
+- Separate dev/prod roles so local tests cannot accidentally use a production bucket.
 
-## 18. Endpoint, Region, DNS và VPC kết nối Java adapters
+## 18. Endpoints, Regions, DNS, and VPC connectivity for Java adapters
 
-| Adapter | Endpoint/connection | Sai lầm thường gặp |
+| Adapter | Endpoint/connection | Common mistakes |
 | --- | --- | --- |
-| OSS Java V2 | `region`, OSS public/internal/CNAME endpoint | Bucket ở Region khác; dùng public endpoint khi cần private |
-| RDS MySQL | JDBC URL, port 3306 tùy instance, whitelist/SG | Dùng public RDS bất đắc dĩ, mở whitelist cả Internet |
-| EventBridge | Data endpoint PutEvents theo Region/bus | Nhầm management endpoint/data endpoint |
-| FC | Function-specific invoke endpoint/version | Gọi nhầm alias/version, thiếu invoke role |
-| SLS | Project/Logstore Region endpoint | Logs không về đúng Region hoặc tạo phí egress |
-| Tair/Redis | Private host/port/TLS/auth | Không có VPC route hoặc dùng connection pool sai |
-| ACK internal services | K8s Service DNS, mesh/ALB/gateway | Gọi trực tiếp Pod IP không ổn định |
+| OSS Java V2 | `region`, OSS public/internal/CNAME endpoint | Bucket in another Region; using public endpoint when private is needed |
+| RDS MySQL | JDBC URL, port 3306 per instance, whitelist/SG | Using public RDS unnecessarily, opening whitelist to the entire Internet |
+| EventBridge | PutEvents data endpoint per Region/bus | Confusing management endpoint with data endpoint |
+| FC | Function-specific invoke endpoint/version | Invoking wrong alias/version, missing invoke role |
+| SLS | Project/Logstore Region endpoint | Logs going to the wrong Region or incurring egress fees |
+| Tair/Redis | Private host/port/TLS/auth | Missing VPC route or misconfigured connection pool |
+| ACK internal services | K8s Service DNS, mesh/ALB/gateway | Calling unstable Pod IPs directly |
 
 ### 18.1. OSS mainland CNAME restriction
 
-Theo OSS Quick Start cập nhật 12/10/2026, từ **20/03/2025**, **người dùng OSS mới** truy cập data APIs trên buckets thuộc **Region Trung Quốc đại lục** có những hạn chế dùng **default public endpoints**, và cần CNAME tùy trường hợp được công bố. Không coi endpoint mặc định từ Region luôn đủ ở mọi account/Region; kiểm chính sách và bind certificate khi dùng HTTPS custom domain.
+According to the OSS Quick Start updated 2026-10-12, effective **2025-03-20**, **new OSS users** accessing data APIs on buckets in **Chinese mainland Regions** face restrictions on using **default public endpoints**, and require a CNAME in announced scenarios. Do not assume default Region endpoints always suffice across all accounts/Regions; verify policies and bind TLS certificates when using HTTPS custom domains.
 
-### 18.2. Sơ đồ mạng
+### 18.2. Network diagram
 
 ~~~mermaid
 flowchart LR
@@ -901,11 +901,11 @@ flowchart LR
   SDK -. "Cross VPC" .-> NET["CEN/PrivateLink/peering routes as designed"]
 ~~~
 
-**Private endpoint không tự bảo đảm permission**. Với cross-VPC hay khác Region, cần route/DNS, VPC/SG/NetworkPolicy và có thể phát sinh inter-region/egress charges. Không đưa **exact private IP** vào application core; cấu hình DNS có kiểm soát để thay tài nguyên dễ dàng.
+**Private endpoints do not automatically grant permissions.** Across VPCs or Regions, proper routes/DNS, VPC/SG/NetworkPolicy are needed and inter-region/egress charges may apply. Do not put **exact private IPs** into the application core; use controlled DNS configuration so resources can be replaced easily.
 
-## 19. Kiểm thử application service mà không có cloud: Fake adapters
+## 19. Testing application services without the cloud: Fake adapters
 
-Một lợi thế chính của ports-and-adapters là **business tests chạy bằng memory**, không cần Account/Bucket/RDS thật. Fake phải tuân hợp đồng mà production adapter hứa, không chỉ trả dữ liệu giả ngẫu nhiên.
+A major advantage of ports-and-adapters is that **business tests run in memory** without needing a real Account/Bucket/RDS. A fake must honor the contract promised by the production adapter, rather than returning arbitrary dummy values.
 
 ~~~java
 // file: adapter/out/local/InMemoryReportStorage.java
@@ -935,29 +935,29 @@ public final class InMemoryReportStorage implements ReportStorage {
 }
 ~~~
 
-Fake này phù hợp **unit tests cho use case**, chưa mô phỏng OSS versioning, 403, latency, eventual operations hoặc STS expiry. Nếu production adapter đổi từ “overwrite” sang “reject existing”, **fake cũng phải đổi contract semantics**; không để unit tests xanh nhưng adapter thật khác.
+This fake is suitable for **use-case unit tests**, though it does not simulate OSS versioning, 403s, latency, eventual operations, or STS expiry. If the production adapter changes from "overwrite" to "reject existing", **the fake must also update its contract semantics**; do not leave unit tests green while the real adapter behaves differently.
 
-### 19.1. Test hợp đồng port
+### 19.1. Port contract tests
 
-Một abstract contract test hoặc test harness dùng cho cả **in-memory fake** lẫn **OSS sandbox adapter**:
+An abstract contract test or test harness shared by both the **in-memory fake** and the **OSS sandbox adapter**:
 
-| Test | Input | Kỳ vọng |
+| Test | Input | Expectation |
 | --- | --- | --- |
-| Save/read round-trip | CSV UTF-8 nhỏ | Read lại cùng nội dung |
-| Report ID khác | Hai IDs | Hai references không đụng nhau |
-| Save cùng ID/same content | Cùng command | Theo overwrite policy đã duyệt |
-| Save cùng ID/different content | Hai CSV khác | Reject hoặc version theo contract |
-| Read missing reference | Không tồn tại | Empty/NotFound theo contract |
-| Read wrong tenant | Caller tenant khác | Bị ngăn ở use case, không chạm SDK |
-| Oversize content | File quá giới hạn | Validation/cấu hình đúng |
-| Transient failure | Adapter giả lập timeout | Ứng dụng giữ state pending, retry-safe |
+| Save/read round-trip | Small UTF-8 CSV | Reads back identical content |
+| Distinct Report IDs | Two IDs | Two non-colliding references |
+| Save same ID/same content | Same command | Follows approved overwrite policy |
+| Save same ID/different content | Two different CSVs | Rejects or versions per contract |
+| Read missing reference | Non-existent | Empty/NotFound per contract |
+| Read wrong tenant | Different caller tenant | Blocked in use case before touching SDK |
+| Oversize content | File above limit | Validation/configuration behaves properly |
+| Transient failure | Adapter simulates timeout | Application keeps pending state, retry-safe |
 
-**Không ép sandbox contract test chạy khi chưa được phép**. Unit fake tests kiểm logic và state machine; sandbox tests kiểm SDK/bucket/network thực, từ đó phát hiện khác biệt.
+**Do not force sandbox contract tests to run without authorization.** Fake unit tests verify logic and state machines; sandbox tests verify the real SDK/bucket/network, uncovering behavioral discrepancies.
 
-### 19.2. Inject lỗi có kiểm soát
+### 19.2. Controlled fault injection
 
 ~~~java
-// Fake bọc delegate và gây lỗi một lần để test recovery path.
+// Fake wrapping a delegate and failing once to test recovery paths.
 final class FailOnceReportStorage implements ReportStorage {
     private final ReportStorage delegate;
     private boolean first = true;
@@ -982,12 +982,12 @@ final class FailOnceReportStorage implements ReportStorage {
 }
 ~~~
 
-**Đây là fake test đơn luồng**; nếu concurrency tests, dùng `AtomicBoolean` để fault injection không race. Có thể tạo **timeout-after-write fake**: delegate save thành công rồi throw để mô phỏng lost response. Đây là test quan trọng hơn case “thất bại trước upload” vì tác động nghiệp vụ đã xảy ra.
+**This is a single-threaded test fake**; for concurrency tests, use `AtomicBoolean` so fault injection does not race. You can also build a **timeout-after-write fake**: the delegate saves successfully and then throws to simulate a lost response. This is an even more important test than "fail before upload" because the business side effect has already occurred.
 
-## 20. Ví dụ unit test JUnit 5 cho port fake
+## 20. JUnit 5 unit test example for a fake port
 
 ~~~java
-// package/import tương ứng các source files ở mục 5 và 19.
+// Package/imports corresponding to the source files in sections 5 and 19.
 import static org.junit.jupiter.api.Assertions.*;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
@@ -1019,79 +1019,79 @@ final class InMemoryReportStorageTest {
 }
 ~~~
 
-Đây là hai **unit tests minh họa**, cần JUnit Jupiter dependency và imports từ package ứng dụng. Không gọi cloud, không cần credentials và không tạo bucket. Đừng kiểm hành vi OSS thật bằng cách mock tất cả SDK exceptions rồi cho rằng runtime credentials/endpoint đã được kiểm chứng.
+These are two **illustrative unit tests** requiring the JUnit Jupiter dependency and application package imports. They make no cloud calls, need no credentials, and create no buckets. Do not test real OSS behavior by mocking every SDK exception and assuming runtime credentials/endpoints are verified.
 
-## 21. Contract tests cho adapter thật: khi nào cần sandbox?
+## 21. Contract tests for real adapters: when is a sandbox needed?
 
-Một **adapter contract test** cần kiểm những điều fake không thể mô phỏng đáng tin:
+An **adapter contract test** verifies what fakes cannot reliably simulate:
 
-1. SDK version có đúng class/method/serialization.
-2. Credentials chain/STS token auto refresh hoạt động qua vòng đời dài.
-3. Region/endpoint/DNS/VPC/SG đúng.
-4. Request signing, timeouts và HTTP connection reuse.
-5. Bucket ACL/policy/prefix permissions và denied cases.
-6. Behavior `PutObject`/`GetObject`/`NoSuchKey`, optional versioning.
-7. Character encoding, MIME type, checksum và content length.
-8. Concurrent writes và conditional overwrite semantics.
-9. Client close và leaked response streams.
-10. Log redaction, request IDs và estimated billing.
+1. The SDK version has the exact classes/methods/serialization.
+2. The credentials chain/STS token auto-refresh works over long lifecycles.
+3. Region/endpoint/DNS/VPC/SG settings are accurate.
+4. Request signing, timeouts, and HTTP connection reuse behave properly.
+5. Bucket ACL/policy/prefix permissions and denied cases work as intended.
+6. `PutObject`/`GetObject`/`NoSuchKey` behavior and optional versioning.
+7. Character encoding, MIME type, checksum, and content length.
+8. Concurrent writes and conditional overwrite semantics.
+9. Client close and leaked response streams.
+10. Log redaction, request IDs, and estimated billing.
 
-### 21.1. Tách môi trường kiểm thử
+### 21.1. Separating test environments
 
-| Loại test | Cloud thật? | Chạy khi |
+| Test type | Real cloud? | When to run |
 | --- | --- | --- |
-| Domain/use-case unit | Không | Mỗi commit |
-| Fake adapter contract | Không | Mỗi commit |
-| SDK adapter unit mock | Không | Mỗi commit, tránh mock quá chi tiết |
-| OSS/RDS sandbox integration | Có | PR/nightly, chỉ khi có quyền |
-| Multi-service failure test | Có/sandbox controlled | Trước release, có quota/budget |
-| Production smoke | Có nhưng read-only/minimal | Sau change approval |
-| Production destructive test | Không mặc định | Chỉ theo procedure đặc biệt |
+| Domain/use-case unit | No | Every commit |
+| Fake adapter contract | No | Every commit |
+| SDK adapter unit mock | No | Every commit; avoid overly detailed mocks |
+| OSS/RDS sandbox integration | Yes | PR/nightly, only when authorized |
+| Multi-service failure test | Yes/controlled sandbox | Pre-release, with quota/budget |
+| Production smoke | Yes, read-only/minimal | After change approval |
+| Production destructive test | Not by default | Only under special approved procedure |
 
-### 21.2. Nên test ở tầng nào?
+### 21.2. At which layer should you test?
 
-**Business invariants** như “không tạo báo cáo cho tenant khác” thuộc use case/domain test; **SDK request signing, timeout, correct endpoint** thuộc adapter integration tests; **WAF/ALB/API Gateway routing** thuộc end-to-end tests. Đừng nhồi toàn bộ vào `@SpringBootTest` khiến unit suite mất 10 phút và yêu cầu AccessKey trên developer laptop.
+**Business invariants** like "do not create reports for another tenant" belong in use-case/domain tests; **SDK request signing, timeouts, and correct endpoints** belong in adapter integration tests; **WAF/ALB/API Gateway routing** belongs in end-to-end tests. Do not cram everything into `@SpringBootTest`, turning the unit suite into a 10-minute run requiring AccessKeys on developer laptops.
 
-## 22. Java/SDK dependency governance và binary compatibility
+## 22. Java/SDK dependency governance and binary compatibility
 
-SDK của Alibaba Cloud có nhiều modules và transitive dependencies: `credentials-java`, `tea-openapi`, `tea`, Jackson, HTTP transport, OSS V2 và service-specific generated clients. Nếu BOM/maven conflict chọn sai version có thể gây:
+Alibaba Cloud SDKs bring many modules and transitive dependencies: `credentials-java`, `tea-openapi`, `tea`, Jackson, HTTP transport, OSS V2, and service-specific generated clients. If BOM/Maven conflict resolution picks the wrong version, it can cause:
 
-- `NoSuchMethodError` / `NoSuchFieldError` lúc runtime.
-- `ClassNotFoundException` do thiếu module.
-- `TeaException` mapping thay đổi hoặc generated `models` signature khác.
-- Credential provider không đọc role/OIDC như mong đợi.
-- Logging bridge và SLF4J binding xung đột.
+- `NoSuchMethodError` / `NoSuchFieldError` at runtime.
+- `ClassNotFoundException` from a missing module.
+- Altered `TeaException` mapping or different generated `models` signatures.
+- Credential provider failing to read roles/OIDC as expected.
+- Conflicting logging bridges and SLF4J bindings.
 
 ### 22.1. Dependency rules
 
 ~~~xml
-<!-- Chỉ minh họa một phần pom.xml; versions cần được pin trong project. -->
+<!-- Illustrates only part of pom.xml; versions must be pinned in the project. -->
 <dependencyManagement>
     <dependencies>
-        <!-- Quản lý phiên bản SDK và transitive libs theo BOM/version catalog
-             đã được tổ chức kiểm thử. -->
+        <!-- Manage SDK versions and transitive libs via an organization-tested
+             BOM/version catalog. -->
     </dependencies>
 </dependencyManagement>
 ~~~
 
-**Không mặc định có một Alibaba SDK BOM bao phủ mọi service/product**. Cần xem Maven Central, dependency trees và generated SDK requirements trước khi khóa versions; với Gradle có `dependencyInsight`, nhưng bài này không yêu cầu chạy build/test trên workspace.
+**Do not assume a single Alibaba SDK BOM covers every service/product.** Check Maven Central, dependency trees, and generated SDK requirements before locking versions; in Gradle use `dependencyInsight`, though this lesson does not require running builds/tests in the workspace.
 
 ### 22.2. Upgrade procedure
 
-1. Xác định **SDK family**: OSS Java V1/V2 hay OpenAPI Java SDK V2.
-2. Ghi version cũ/mới, Java runtime và Spring Boot compatibility.
-3. Quét dependency tree, CVE/license và binary conflicts.
-4. Chạy unit/contract tests với fake.
-5. Chạy sandbox adapter tests (STS expiry, NoSuchKey, slow response, rate limit).
-6. Canary một worker/backend có release/rollback plan.
-7. Quan sát 403, 5xx, p95/p99 latency, retries, connection pools và costs.
-8. Không xóa adapter cũ khi còn clients/workflows dùng đường code đó.
+1. Identify the **SDK family**: OSS Java V1/V2 or OpenAPI Java SDK V2.
+2. Record old/new versions, Java runtime, and Spring Boot compatibility.
+3. Scan the dependency tree, CVEs/licenses, and binary conflicts.
+4. Run unit/contract tests with fakes.
+5. Run sandbox adapter tests (STS expiry, NoSuchKey, slow response, rate limit).
+6. Canary a single worker/backend with a release/rollback plan.
+7. Monitor 403s, 5xx, p95/p99 latency, retries, connection pools, and costs.
+8. Do not remove the old adapter while clients/workflows still use that code path.
 
-**Sở hữu adapter** giúp đổi SDK implementation mà không thay use case signature. Tuy vậy nếu provider semantics đổi (ví dụ versioning, consistency, event ordering), contract application phải được cập nhật có chủ đích, không thể giấu một cách an toàn.
+**Owning the adapter** allows swapping SDK implementations without changing use-case signatures. However, if provider semantics change (such as versioning, consistency, event ordering), the application contract must be updated intentionally rather than hidden unsafely.
 
-## 23. Kiểm soát timeout, connection pool và resource lifecycle
+## 23. Controlling timeouts, connection pools, and resource lifecycles
 
-| Tầng | Timeout/budget | Owner |
+| Layer | Timeout/budget | Owner |
 | --- | --- | --- |
 | Client/API Gateway | Total HTTP request deadline | API owner |
 | Application use case | Business deadline/cancellation | Application service |
@@ -1100,10 +1100,10 @@ SDK của Alibaba Cloud có nhiều modules và transitive dependencies: `creden
 | EventBridge adapter | Connect/read timeout, publisher retry | Event adapter |
 | Outbox relay | Job lease/attempt budget/nextAttemptAt | Worker scheduler |
 
-### 23.1. Tránh timeout “lồng nhau vô hạn”
+### 23.1. Avoiding "unbounded nested timeouts"
 
 ~~~text
-REST client total deadline: 5 s (giả định)
+REST client total deadline: 5 s (hypothetical)
   → use case deadline:      4.5 s
      → OSS connect:         1.0 s
      → OSS read/write:      2.0 s
@@ -1111,22 +1111,22 @@ REST client total deadline: 5 s (giả định)
      → reserve for overhead and recovery decision.
 ~~~
 
-Chỉ minh họa **budgeting**, không nói các thao tác bắt buộc diễn ra tuần tự hoặc có thể hoàn tất trong 4.5s. Nếu tạo report mất 3 phút, cần API bất đồng bộ trả `202 Accepted + jobId`, worker lưu state và query status, không giữ HTTP connection 3 phút.
+This illustrates **budgeting** only; it does not imply operations must run sequentially or finish in 4.5s. If generating a report takes 3 minutes, provide an async API returning `202 Accepted + jobId` with a worker persisting state and status queries, rather than holding an HTTP connection open for 3 minutes.
 
-### 23.2. Connection pool vs cloud quota
+### 23.2. Connection pools vs cloud quotas
 
-- HikariCP 12 connections mỗi Pod × 8 Pods ≈ 96 connections **chưa kể** migration/admin/backup/other microservices.
-- OSS SDK HTTP pool/threads phải close và sử dụng lại; số connections không nên vượt outbound NAT/VPC quotas.
-- EventBridge API rate limits và retry storm có thể nhân throughput.
-- Với WebFlux/reactive, không chặn Netty event loop bằng SDK synchronous call; dùng bounded scheduler/thread hoặc async SDK hỗ trợ.
+- HikariCP 12 connections per Pod × 8 Pods ≈ 96 connections **not counting** migrations/admin/backups/other microservices.
+- OSS SDK HTTP pools/threads must be reused and closed; connection counts must not exceed outbound NAT/VPC quotas.
+- EventBridge API rate limits and retry storms can multiply throughput.
+- With WebFlux/reactive stacks, never block the Netty event loop with synchronous SDK calls; use bounded schedulers/threads or supported async SDKs.
 
-### 23.3. Ghi nhận API latency từ caller
+### 23.3. Recording API latency from the caller's side
 
-Measure **queue wait, connect time, SDK retries, transfer duration và end-to-end duration**. Một operation 5s có thể đã retry 3 lần; logging chỉ lần cuối che tín hiệu overload. Đừng log toàn bộ payload để “debug hiệu năng”.
+Measure **queue wait, connect time, SDK retries, transfer duration, and end-to-end duration**. A 5s operation may have retried 3 times; logging only the final attempt hides overload signals. Never log full payloads to "debug performance".
 
-## 24. Observability xuyên các adapters
+## 24. Observability across adapters
 
-Một request tạo báo cáo qua REST → application → OSS → RDS → EventBridge cần **correlation**:
+A report creation request flowing through REST → application → OSS → RDS → EventBridge needs **correlation**:
 
 ~~~mermaid
 flowchart LR
@@ -1138,7 +1138,7 @@ flowchart LR
   EB --> WORKER["Consumer span keyed by eventId"]
 ~~~
 
-### 24.1. Log record tối thiểu
+### 24.1. Minimal log record
 
 ~~~json
 {
@@ -1155,15 +1155,15 @@ flowchart LR
 }
 ~~~
 
-Đây là **JSON mẫu**, không phải field names Alibaba SDK bảo đảm. Với `requestId`, lấy **request ID thực từ response/exception SDK** theo product API khi có, không tạo một request ID giả rồi bảo là từ provider.
+This is **sample JSON**, not field names guaranteed by Alibaba SDKs. For `requestId`, extract the **actual request ID from the SDK response/exception** per the product API when available; never fabricate a request ID and claim it came from the provider.
 
-### 24.2. Metrics cần có
+### 24.2. Essential metrics
 
-| Metric | Vì sao |
+| Metric | Why |
 | --- | --- |
-| `adapter_requests_total{operation,result}` | Tỷ lệ thành công/lỗi |
-| `adapter_latency_seconds{operation}` p95/p99 | SLO và retry impact |
-| `cloud_throttled_total` | Quota exhausted |
+| `adapter_requests_total{operation,result}` | Success/failure rate |
+| `adapter_latency_seconds{operation}` p95/p99 | SLO and retry impact |
+| `cloud_throttled_total` | Quota exhaustion |
 | `credential_refresh_failure_total` | STS/RRSA outage/rotation |
 | `outbox_pending_age_seconds` | Event delivery delay |
 | `reports_pending_storage` | Orphan/failed uploads |
@@ -1171,22 +1171,22 @@ flowchart LR
 | `sdk_connection_pool_pending` | Saturation/network |
 | `storage_bytes_written` | OSS billing/FinOps |
 
-**Tránh cardinality nổ**: không đưa `orderId`, object key, request ID, raw tenant ID vào **metric labels**. Log/trace context có policy riêng và redaction/retention.
+**Avoid cardinality explosions**: never put `orderId`, object key, request ID, or raw tenant ID into **metric labels**. Log/trace contexts have separate policies and redaction/retention rules.
 
-### 24.3. SLS/ARMS và ActionTrail
+### 24.3. SLS/ARMS and ActionTrail
 
-- **Simple Log Service (SLS):** ứng dụng/SDK structured logs theo data retention, mask PII và credentials.
-- **Application Real-Time Monitoring Service (ARMS):** traces/metrics JVM, RDS/HTTP spans theo instrumentation.
-- **ActionTrail:** audit **control-plane actions** như thay IAM policy/OSS bucket config phù hợp product coverage; **không coi ActionTrail tự ghi mọi từng-object data PUT/GET** nếu không có data event support được bật.
-- **CloudMonitor:** service metrics/alerts về OSS/RDS/FC; đối chiếu với application metrics.
+- **Simple Log Service (SLS):** structured application/SDK logs with data retention, PII masking, and credential masking.
+- **Application Real-Time Monitoring Service (ARMS):** JVM traces/metrics, RDS/HTTP spans per instrumentation.
+- **ActionTrail:** audits **control-plane actions** such as IAM policy or OSS bucket config changes per product coverage; **do not assume ActionTrail automatically logs every per-object data PUT/GET** unless data event support is enabled.
+- **CloudMonitor:** service metrics/alerts for OSS/RDS/FC; correlate with application metrics.
 
-### 24.4. Cảnh báo và runbook
+### 24.4. Alerts and runbooks
 
-Alert theo **symptom và business impact**: `AccessDenied` đột ngột sau role rotation, OSS errors 5xx, RDS pool exhausted, pending outbox quá SLA, report checksum mismatch, STS refresh failures. Có owner/Region/correlationId và runbook cụ thể, tránh spam alert cho mọi successful PUT.
+Alert on **symptoms and business impact**: sudden `AccessDenied` after role rotation, OSS 5xx errors, RDS pool exhaustion, outbox pending age exceeding SLA, report checksum mismatches, STS refresh failures. Include owner/Region/correlationId and a concrete runbook, avoiding alert spam on every successful PUT.
 
-## 25. Security-by-design: ranh giới tin cậy của ports và adapters
+## 25. Security-by-design: trust boundaries of ports and adapters
 
-Một port không thay cơ chế kiểm quyền. Để lưu báo cáo tenant A, lớp application phải kiểm caller có quyền tenant A **trước** khi gọi adapter, đồng thời SDK identity chỉ có **least privilege** trên bucket/prefix được phân bổ.
+A port does not replace authorization checks. To store a report for tenant A, the application layer must verify the caller has permission for tenant A **before** calling the adapter, while the SDK identity must hold **least privilege** scoped to the assigned bucket/prefix.
 
 ~~~mermaid
 flowchart TB
@@ -1197,81 +1197,81 @@ flowchart TB
   SDK --> OSS["Private bucket / prefix policy"]
 ~~~
 
-### 25.1. Ba lớp quyền độc lập
+### 25.1. Three independent permission layers
 
-| Lớp | Quyết định | Không thay thế |
+| Layer | Decides | Does not replace |
 | --- | --- | --- |
-| HTTP/JWT/Spring Security | Người gọi có identity/role hợp lệ | Tenant/resource ownership |
-| Application/domain ACL | Người gọi được xem/tạo report cụ thể | RAM access tới OSS |
-| RAM/OSS policy | Workload chỉ truy cập bucket/prefix cho phép | Chính sách business tenant |
+| HTTP/JWT/Spring Security | Caller has a valid identity/role | Tenant/resource ownership |
+| Application/domain ACL | Caller can view/create a specific report | RAM access to OSS |
+| RAM/OSS policy | Workload can only access permitted bucket/prefix | Business tenant policy |
 
-Nếu cấp RAM role `oss:*` cho mọi buckets, bug ở `tenantId` có thể đọc chéo tenant. Nếu chỉ dựa vào IAM prefix nhưng API cho user tùy ý gán `tenantRef`, user vẫn có thể lợi dụng prefix cùng role của ứng dụng. Cả **business ACL** và **cloud resource policy** đều cần.
+If a RAM role grants `oss:*` on all buckets, a bug in `tenantId` can allow cross-tenant reads. If you rely solely on an IAM prefix while allowing users to supply `tenantRef` freely in the API, users can still abuse prefixes accessible to the application's role. Both **business ACLs** and **cloud resource policies** are required.
 
-### 25.2. Input validation và key/path injection
+### 25.2. Input validation and key/path injection
 
-- Không nhận object key/path trực tiếp từ API public rồi nối vào bucket.
-- Giới hạn content type, kích thước, file extension và charset, không tin header client đơn thuần.
-- Không dùng `..`, slash hoặc `${...}` từ user để tạo key động mà không có allowlist.
-- Dùng opaque UUID/storage ID và mapping trong RDS; tránh PII trong object key.
-- Nếu URL được signed cho GET, **không log query** và chỉ cấp sau kiểm quyền.
-- Nếu xử lý CSV/Excel export, bảo vệ **CSV formula injection** (`=`, `+`, `-`, `@`) khi dữ liệu người dùng được mở bằng spreadsheet app.
+- Never accept an object key/path directly from a public API and concatenate it into a bucket path.
+- Restrict content type, size, file extension, and charset without trusting client headers blindly.
+- Never use `..`, slashes, or `${...}` from user input to build dynamic keys without an allowlist.
+- Use opaque UUID/storage IDs mapped in RDS; avoid PII in object keys.
+- When issuing signed GET URLs, **do not log the query string** and issue only after authorization.
+- When exporting CSV/Excel, guard against **CSV formula injection** (`=`, `+`, `-`, `@`) when user-supplied data may be opened in spreadsheets.
 
-### 25.3. Encrypt-at-rest và data lifecycle
+### 25.3. Encrypt-at-rest and data lifecycle
 
-OSS hỗ trợ encryption/storage classes/lifecycle/versioning, RDS có encryption/backup/PITR theo configuration. **Adapter không nên tự tắt encryption**, ghi object public hoặc rút ngắn retention để pass test. Data classification, **residency Region**, legal hold và deletion policies thuộc governance. Một `deleteReport` port cần mô tả **business delete** khác với **physical purge all versions/backups**.
+OSS supports encryption/storage classes/lifecycle/versioning, and RDS supports encryption/backups/PITR by configuration. **Adapters must not disable encryption**, write public objects, or shorten retention just to make a test pass. Data classification, **Region residency**, legal hold, and deletion policies belong to governance. A `deleteReport` port should distinguish **business deletion** from **physical purging of all versions/backups**.
 
 ### 25.4. Endpoint SSRF
 
-Không truyền arbitrary endpoint do HTTP client cung cấp vào `OSSClient.newBuilder().endpoint(...)` hoặc generic OpenAPI `Config.setEndpoint(...)`. URL/endpoint phải được allowlist bởi deployment config. Nếu adapter nhận URL động, attacker có thể tạo **SSRF** tới IMDS/ECS metadata hoặc nội bộ; bảo vệ network egress và DNS, không chỉ regex ở request body.
+Never pass an arbitrary endpoint provided by an HTTP client into `OSSClient.newBuilder().endpoint(...)` or generic OpenAPI `Config.setEndpoint(...)`. URLs/endpoints must be allowlisted via deployment configuration. If an adapter accepts dynamic URLs, attackers can trigger **SSRF** against IMDS/ECS metadata or internal services; protect network egress and DNS, not just regexes on request bodies.
 
-## 26. Di chuyển adapter mà không phá hợp đồng ứng dụng
+## 26. Migrating adapters without breaking application contracts
 
-Ví dụ tổ chức đang dùng OSS Java SDK V1 trong `LegacyOssReportStorage` và muốn thay bằng V2:
+Suppose an organization currently uses OSS Java SDK V1 in `LegacyOssReportStorage` and wants to replace it with V2:
 
-| Thành phần | Có cần đổi? | Tại sao |
+| Component | Needs changes? | Why |
 | --- | --- | --- |
-| `GenerateSalesReport` | Không nếu business semantics giữ | Chỉ thấy `ReportStorage` |
-| `ReportStorage` port | Không, trừ capability thay đổi | Port ổn định |
-| Domain `ReportId` | Không | Không biết SDK |
-| REST Controller | Không | Inbound không phụ thuộc SDK |
-| `LegacyOssReportStorage` | Thay/giữ làm fallback | SDK V1 |
-| `AlibabaOssReportStorage` | Mới | SDK V2 |
-| Spring configuration | Có | Credentials/client/beans |
-| Adapter contract tests | Chạy lại | Request signs, endpoint, versioning/errors |
-| Operational runbook | Cập nhật | Metrics/exception classes/rollback |
+| `GenerateSalesReport` | No, if business semantics hold | Only sees `ReportStorage` |
+| `ReportStorage` port | No, unless capabilities change | Port is stable |
+| Domain `ReportId` | No | SDK-unaware |
+| REST Controller | No | Inbound has no SDK dependency |
+| `LegacyOssReportStorage` | Replace/keep as fallback | SDK V1 |
+| `AlibabaOssReportStorage` | New | SDK V2 |
+| Spring configuration | Yes | Credentials/client/beans |
+| Adapter contract tests | Re-run | Request signing, endpoint, versioning/errors |
+| Operational runbook | Update | Metrics/exception classes/rollback |
 
-### 26.1. Chiến lược strangler/dual-read
+### 26.1. Strangler/dual-read strategy
 
-1. Tạo V2 adapter song song với V1 nhưng **không bật cùng lúc write cho cùng key** vô chủ đích.
-2. Dùng port contract tests với fake + V1 + V2 sandbox, so round-trip, latency, error mapping.
-3. Deploy V2 đọc trước hoặc canary writes trên **prefix sandbox** riêng, có monitoring.
-4. Test **STS refresh**, `AccessDenied`, NoSuchKey, timeout-after-write, checksum/versioning.
-5. Chuyển write traffic khi backend/SDK đạt SLO; rollback bằng configuration.
-6. Không xóa dữ liệu object đã ghi bằng V2 khi rollback application code; dữ liệu có lifecycle riêng.
+1. Build the V2 adapter alongside V1, **without enabling concurrent writes to the same key** unintentionally.
+2. Run port contract tests against fake + V1 + V2 sandbox, comparing round-trips, latency, and error mapping.
+3. Deploy V2 for reads first or canary writes on a dedicated **sandbox prefix** with monitoring.
+4. Test **STS refresh**, `AccessDenied`, NoSuchKey, timeout-after-write, and checksum/versioning.
+5. Shift write traffic once the backend/SDK meets SLOs; roll back via configuration.
+6. Do not delete object data written by V2 when rolling back application code; data has its own lifecycle.
 
 ### 26.2. Capability-based interfaces
 
-Nếu OSS adapter hỗ trợ **presigned URL** nhưng local adapter không, không buộc mọi `ReportStorage` có 30 method. Tách `ReportStorage`, `ReportDownloadLinkIssuer`, `ReportRetentionManager` theo use case và requirement; mỗi capability có contract/permissions riêng. Điều này tránh **Interface Segregation Principle** bị vi phạm bởi adapter phải ném `UnsupportedOperationException` cho nửa methods.
+If the OSS adapter supports **presigned URLs** while the local adapter does not, do not force every `ReportStorage` to carry 30 methods. Split `ReportStorage`, `ReportDownloadLinkIssuer`, and `ReportRetentionManager` by use case and requirement; each capability carries its own contract and permissions. This avoids violating the **Interface Segregation Principle** by forcing adapters to throw `UnsupportedOperationException` for half their methods.
 
-### 26.3. Không cố “cloud agnostic” ảo
+### 26.3. Avoid illusory "cloud agnosticism"
 
-Một domain cần **OSS WORM/immutability** có thể không chuyển sang local/S3 đơn giản mà giữ hoàn toàn semantics. Adapter abstraction giúp **kiểm soát coupling**, không chứng minh vendor independence tuyệt đối. Ghi rõ required capabilities và tests trước khi thay provider.
+A domain requiring **OSS WORM/immutability** cannot simply swap to local/S3 storage and preserve identical semantics. Adapter abstractions **control coupling**; they do not guarantee absolute vendor independence. Document required capabilities and tests before switching providers.
 
-## 27. Khi nào nên gom nhiều cloud APIs vào một adapter?
+## 27. When should multiple cloud APIs be combined in one adapter?
 
-| Thiết kế | Phù hợp | Rủi ro |
+| Design | Appropriate for | Risk |
 | --- | --- | --- |
-| Một `ReportStorage` adapter OSS | Tính năng lưu trữ báo cáo | Hợp đồng rõ, dễ test |
-| Một `MessagePublisher` adapter EventBridge | Phát event | Retry semantics tách |
-| Một `CustomerRepository` adapter RDS | Query dữ liệu domain | Kiểm transaction |
-| Một `AlibabaCloudService` adapter cho mọi APIs | Chỉ khi xây SDK platform library thuần kỹ thuật | Coupling và thiếu business semantics |
-| Một `ReportWorkflowAdapter` gọi OSS+RDS+EventBridge | Có thể trong **anti-corruption layer** đặc biệt | Che mất transaction boundaries và retry |
+| One OSS `ReportStorage` adapter | Report storage capability | Clear contract, easy to test |
+| One EventBridge `MessagePublisher` adapter | Event publishing | Separate retry semantics |
+| One RDS `CustomerRepository` adapter | Domain data queries | Transaction control |
+| One `AlibabaCloudService` adapter for all APIs | Only when building a purely technical SDK platform library | Coupling and loss of business semantics |
+| One `ReportWorkflowAdapter` calling OSS+RDS+EventBridge | Possible in a special **anti-corruption layer** | Obscures transaction boundaries and retries |
 
-Ứng dụng nên orchestration qua **use case**, còn adapter mỗi loại có trách nhiệm hẹp. Với một API vendor rất phức tạp, anti-corruption adapter có thể gom nhiều SDK calls **nhưng phải giữ một contract nghiệp vụ** và khai báo rõ transactional semantics.
+The application should orchestrate via **use cases**, while each adapter keeps a narrow responsibility. For a very complex vendor API, an anti-corruption adapter can combine multiple SDK calls **provided it exposes a business contract** and explicitly declares transactional semantics.
 
-## 28. FinOps: interface tốt giúp đo và giảm cloud costs
+## 28. FinOps: good interfaces help measure and reduce cloud costs
 
-Cost của một use case “Generate report” không chỉ là tiền OSS storage:
+The cost of a "Generate report" use case is not just OSS storage:
 
 ~~~text
 Total report cost =
@@ -1284,20 +1284,20 @@ Total report cost =
   + data transfer across Regions/VPC and VAT/tax if applicable.
 ~~~
 
-### 28.1. Ví dụ tính tải
+### 28.1. Workload calculation example
 
-Giả định mỗi ngày tạo 40.000 báo cáo nhỏ (mỗi file **250 KiB**), 2 lần đọc trung bình:
+Assume 40,000 small reports are generated per day (each **250 KiB**), with 2 reads on average:
 
 \[
 \text{Data uploaded/day} =
 40{,}000 \times 250\ \text{KiB} \approx 9.54\ \text{GiB}.
 \]
 
-Nếu mỗi report có 2 GET thì khoảng **80.000 GET/day**; nếu chỉ 1% requests retry PUT ngoài dự kiến, có thể có thêm khoảng **400 PUT requests/day** và nếu bucket bật versioning có thể sinh thêm noncurrent versions. **Đó là khối lượng ước tính, không phải bill**: phí theo Region, object class, billing method, transfer path và minimum duration hiện hành.
+If each report has 2 GETs, that is roughly **80,000 GETs/day**; if just 1% of requests unexpectedly retry PUT, that adds roughly **400 PUT requests/day**, and if the bucket has versioning enabled, it can generate additional noncurrent versions. **These are volume estimates, not a bill**: charges depend on Region, storage class, billing method, transfer path, and applicable minimum storage durations.
 
-### 28.2. Adapter metrics giúp tính cost per outcome
+### 28.2. Adapter metrics help calculate cost per outcome
 
-Đặt:
+Define:
 
 \[
 \text{cost per verified report}
@@ -1305,118 +1305,118 @@ Nếu mỗi report có 2 GET thì khoảng **80.000 GET/day**; nếu chỉ 1% re
 {\text{number of reports verified and published}}.
 \]
 
-Không tính chỉ `PUT success` vì report có thể fail validation và trở thành orphan. Phân chia chi phí theo business outcome giúp phát hiện retry storm, upload files quá lớn, duplicate event và cache miss.
+Do not count only `PUT success`, because a report may fail validation and become an orphan. Attributing cost by business outcome exposes retry storms, oversized uploads, duplicate events, and cache misses.
 
-### 28.3. Các phương án tối ưu
+### 28.3. Optimization levers
 
-- Gộp file/part size hợp lý, tránh 1 object cho mỗi row.
-- Dùng **batch/keyset pagination** trên RDS, tránh full scan mỗi request.
-- Giảm cross-Region traffic, chọn internal endpoints khi hợp lệ.
-- Dọn **orphan uploads** bằng job có dry-run/approval, không xóa prefixes rộng.
-- Dùng event-driven chỉ khi có event, tránh poll EventBridge liên tục.
-- Tối ưu retry budget và streaming memory để giảm ECS/ACK replicas.
-- Bật log sampling nhưng vẫn giữ error/audit signal cần thiết.
+- Use sensible file/part sizes; avoid creating 1 object per row.
+- Use **batch/keyset pagination** on RDS; avoid full table scans per request.
+- Minimize cross-Region traffic; choose internal endpoints when valid.
+- Clean up **orphan uploads** using jobs with dry-run/approval; never delete broad prefixes.
+- Use event-driven triggers only when events occur; avoid polling EventBridge continuously.
+- Tune retry budgets and streaming memory to reduce ECS/ACK replicas.
+- Enable log sampling while preserving essential error/audit signals.
 
-### 28.4. Tối ưu có thể làm sai nghiệp vụ
+### 28.4. Optimizations that can break business requirements
 
-Chuyển OSS sang Deep Cold chỉ vì giá/GB thấp có thể làm RTO retrieval không đáp ứng; rút SLS retention gây mất audit; tắt versioning/WORM sai policy có thể trái compliance. FinOps phải **đo tổng chi phí nhưng giữ các business/security constraints**.
+Moving OSS to Deep Cold solely for lower per-GB pricing can violate retrieval RTO; shortening SLS retention destroys audit trails; disabling versioning/WORM against policy can violate compliance. FinOps must **measure total cost while preserving business and security constraints**.
 
-## 29. Checklist kiến trúc trước khi merge PR
+## 29. Architecture checklist before merging a PR
 
-### 29.1. Hợp đồng và dependency
+### 29.1. Contracts and dependencies
 
-- [ ] Ports do application/domain sở hữu, đặt tên theo **business capability**.
-- [ ] Core không import `com.aliyun.*`, `com.mysql.*`, `JdbcTemplate`, HTTP transport.
-- [ ] Use case có validation và authorization theo tenant/actor.
-- [ ] Port nói rõ success/not-found/conflict/unknown outcome.
-- [ ] Các exceptions SDK được map sang application errors nhất quán.
-- [ ] Không bọc cả một SDK 200 methods vào một interface chung.
-- [ ] Định nghĩa rõ idempotency key và expected overwrite/version semantics.
+- [ ] Ports are owned by application/domain and named after **business capabilities**.
+- [ ] Core does not import `com.aliyun.*`, `com.mysql.*`, `JdbcTemplate`, or HTTP transport.
+- [ ] Use case performs validation and tenant/actor authorization.
+- [ ] Port specifies success/not-found/conflict/unknown outcomes clearly.
+- [ ] SDK exceptions are mapped consistently to application errors.
+- [ ] Not wrapping an entire 200-method SDK behind one generic interface.
+- [ ] Idempotency keys and expected overwrite/version semantics are explicitly defined.
 
-### 29.2. SDK, credential và mạng
+### 29.2. SDKs, credentials, and networking
 
-- [ ] Đã phân biệt OSS Java SDK V2 với OpenAPI SDK V2; dependencies phù hợp.
-- [ ] SDK version pin trong dependency management, kiểm transitive collisions.
-- [ ] Client reuse/close, timeout/retry config, SDK metadata logging an toàn.
-- [ ] ECS/ACK dùng RAM role/STS/RRSA với credential refresh và least privilege.
-- [ ] Không có root AccessKey/STS token/HMAC secret trong code/log/config commit.
-- [ ] Region/endpoint/VPC/SG/NetworkPolicy và CNAME/HTTPS nếu cần được kiểm.
-- [ ] OSS bucket private, prefix scope, server-side encryption và retention theo policy.
-- [ ] RDS DB account có quyền bảng/query cần thiết, connection pool sizing.
+- [ ] OSS Java SDK V2 is distinguished from OpenAPI SDK V2; dependencies are appropriate.
+- [ ] SDK versions are pinned in dependency management and checked for transitive collisions.
+- [ ] Client reuse/close, timeout/retry configs, and safe SDK metadata logging are in place.
+- [ ] ECS/ACK uses RAM role/STS/RRSA with credential refresh and least privilege.
+- [ ] No root AccessKey/STS token/HMAC secret in committed code/logs/configs.
+- [ ] Region/endpoint/VPC/SG/NetworkPolicy and CNAME/HTTPS (where needed) are verified.
+- [ ] OSS bucket is private with prefix scope, server-side encryption, and retention per policy.
+- [ ] RDS DB account has least-privilege table/query grants and properly sized connection pools.
 
-### 29.3. Nhất quán dữ liệu
+### 29.3. Data consistency
 
-- [ ] `@Transactional` chỉ bao phủ RDS datasource, không giả rollback OSS/EB.
-- [ ] Workflow nhiều resources có state machine, orphan cleanup và reconciliation.
-- [ ] Outbox được ghi cùng transaction với domain change.
-- [ ] Publisher/consumer xử lý duplicate events bằng event ID.
-- [ ] Timeouts after effects có readback và không tự replay vô hạn.
-- [ ] Report checksum/size/content version được verify trước publish.
+- [ ] `@Transactional` covers only the RDS datasource; no false rollback assumptions for OSS/EB.
+- [ ] Multi-resource workflows have a state machine, orphan cleanup, and reconciliation.
+- [ ] Outbox rows are written in the same transaction as domain changes.
+- [ ] Publishers/consumers handle duplicate events via event ID.
+- [ ] Timeouts after side effects perform readback rather than blind infinite replays.
+- [ ] Report checksum/size/content version are verified before publishing.
 
-### 29.4. Test, monitoring và vận hành
+### 29.4. Testing, monitoring, and operations
 
-- [ ] Có unit tests với fake ports, fail-before-write và fail-after-write.
-- [ ] Có sandbox adapter contract tests (SDK + STS + endpoint + permissions).
-- [ ] Có integration tests từ controller/job tới application + adapters.
-- [ ] Metrics latencies/errors/throttling/credential refresh/outbox lag.
-- [ ] Logs/traces dùng correlation ID, mask PII/AccessKeys, SLS retention phù hợp.
-- [ ] Runbook cho AccessDenied/NoSuchKey, timeout, 429, NoSuchMethodError, DB pool exhaustion.
-- [ ] Có cost allocation/budget và cleanup plan cho sandbox.
-- [ ] Production changes có owner, approval và rollback, không cần mở admin toàn account.
+- [ ] Unit tests use fake ports, covering fail-before-write and fail-after-write.
+- [ ] Sandbox adapter contract tests cover SDK + STS + endpoint + permissions.
+- [ ] Integration tests cover controller/job through application + adapters.
+- [ ] Metrics track latencies/errors/throttling/credential refresh/outbox lag.
+- [ ] Logs/traces carry correlation IDs, mask PII/AccessKeys, and use appropriate SLS retention.
+- [ ] Runbooks exist for AccessDenied/NoSuchKey, timeouts, 429, NoSuchMethodError, and DB pool exhaustion.
+- [ ] Cost allocation/budgets and sandbox cleanup plans are defined.
+- [ ] Production changes have owners, approvals, and rollbacks without granting account-wide admin.
 
-## 30. Lab 1: vẽ dependency diagram và viết port không cần cloud
+## 30. Lab 1: Draw a dependency diagram and write ports without the cloud
 
-**Mục tiêu:** người học tách một controller Java “all-in-one” thành **application port, use case, outbound adapters**. Lab chỉ cần IDE/giấy, không đăng nhập Alibaba Cloud.
+**Goal:** Refactor an "all-in-one" Java controller into **application ports, use case, and outbound adapters**. This lab needs only an IDE or paper, with no Alibaba Cloud login.
 
-### 30.1. Bài toán
+### 30.1. Problem statement
 
-Ứng dụng cần nhận yêu cầu xuất báo cáo đơn hàng `reportDate=2026-11-28`, lấy dữ liệu từ RDS, ghi CSV lên OSS, phát event `ReportReady` sau khi báo cáo hợp lệ. Yêu cầu:
+The application receives a request to export an order report for `reportDate=2026-11-28`, fetches data from RDS, writes a CSV to OSS, and emits a `ReportReady` event once the report is valid. Requirements:
 
-- Chỉ chủ tài khoản/tenant được xuất report của mình.
-- Gọi cùng `idempotencyKey` không tạo hai logical reports.
-- Không publish event nếu upload thất bại hoặc checksum không khớp.
-- API trả `202 + reportId`, client gọi `GET /reports/{id}` để theo dõi.
-- Core không import class nào từ Alibaba SDK hoặc Spring JDBC.
+- Only the account/tenant owner can export their own report.
+- Repeating the same `idempotencyKey` must not create two logical reports.
+- Do not publish an event if the upload fails or the checksum mismatches.
+- The API returns `202 + reportId`, and clients poll `GET /reports/{id}` to track status.
+- The core must not import any classes from Alibaba SDKs or Spring JDBC.
 
-### 30.2. Bài thực hành
+### 30.2. Exercises
 
-1. Vẽ **ports-and-adapters diagram** với `GenerateReportUseCase`, `ReportRepository`, `ReportStorage`, `Outbox`.
-2. Định nghĩa `ReportId`, `BusinessDate`, `ReportStatus` và exception taxonomy.
-3. Tạo 4 source interfaces/records; tuyệt đối không dùng `OSSClient` trong chữ ký.
-4. Viết một fake `InMemoryReportStorage`, một fake repository lưu vào map.
-5. Viết unit test “cùng businessDate và idempotencyKey” trả cùng logical report.
-6. Viết test “caller tenant A xin report tenant B” bị chặn **trước khi adapter được gọi**.
-7. Thêm operation `getReportStatus` và `ReportRef` opaque.
-8. Review khi thay OSS bằng local adapter, **có phải sửa use case không**?
+1. Draw a **ports-and-adapters diagram** with `GenerateReportUseCase`, `ReportRepository`, `ReportStorage`, and `Outbox`.
+2. Define `ReportId`, `BusinessDate`, `ReportStatus`, and an exception taxonomy.
+3. Create 4 source interfaces/records; never put `OSSClient` in any signature.
+4. Write a fake `InMemoryReportStorage` and a map-backed fake repository.
+5. Write a unit test verifying "same businessDate and idempotencyKey" returns the same logical report.
+6. Write a test verifying "caller from tenant A requesting tenant B's report" is blocked **before any adapter is called**.
+7. Add `getReportStatus` and an opaque `ReportRef`.
+8. Review: when replacing OSS with a local adapter, **does the use case have to change**?
 
-### 30.3. Kết quả mong đợi
+### 30.3. Expected outcomes
 
 | Artifact | Pass condition |
 | --- | --- |
-| Diagram | Dependency arrows hướng từ adapters vào core |
+| Diagram | Dependency arrows point from adapters into the core |
 | Ports | Business vocabulary, typed data/error semantics |
-| Unit tests | Không cần AWS/Alibaba/local credentials |
-| Authorization | Không dựa vào caller-supplied tenant ID |
-| Idempotency | Retry cùng request không sinh báo cáo logic mới |
-| Event publishing | Outbox intent tạo sau data state hợp lệ |
+| Unit tests | No AWS/Alibaba/local credentials required |
+| Authorization | Never relies on caller-supplied tenant ID |
+| Idempotency | Retrying the same request creates no new logical report |
+| Event publishing | Outbox intent created only after valid data state |
 
 ## 31. Lab 2: OSS Java SDK V2 sandbox adapter
 
-**Mục tiêu:** chạy adapter trong bucket **sandbox private riêng**, chỉ khi tài khoản đã được cấp budget/quyền. Không dùng production bucket, không mở public-read.
+**Goal:** Run the adapter against a **dedicated private sandbox bucket**, only when the account has approved budget and permissions. Never use a production bucket or enable public-read.
 
-### 31.1. Chuẩn bị
+### 31.1. Preparation
 
-1. Tạo/được cấp **bucket sandbox** đúng Region hỗ trợ SDK V2 và IAM policy scoped prefix `reports/lab/`.
-2. Provision **RAM role/STS/RRSA** theo hạ tầng lab; nếu dùng environment credentials cho thử nghiệm, dùng RAM user sandbox quyền tối thiểu.
-3. Pin dependency `alibabacloud-oss-v2` theo version đã kiểm thử.
-4. Tạo `OSSClient` một lần với Region và provider đúng, HTTPS mặc định.
-5. Với mainland Region/new OSS users, kiểm **CNAME/endpoint policy**; ưu tiên nơi có điều kiện lab đơn giản và hợp pháp.
-6. Đặt bucket trong configuration, không trong domain model.
+1. Create/obtain a **sandbox bucket** in a Region supporting SDK V2 and an IAM policy scoped to prefix `reports/lab/`.
+2. Provision **RAM role/STS/RRSA** per lab infrastructure; if using environment credentials for experimentation, use a least-privileged sandbox RAM user.
+3. Pin the `alibabacloud-oss-v2` dependency to a tested version.
+4. Create `OSSClient` once with the right Region and provider, using HTTPS by default.
+5. For mainland Regions/new OSS users, check **CNAME/endpoint policies**; prefer a Region with straightforward, compliant lab conditions.
+6. Put the bucket name in configuration, not in the domain model.
 
-### 31.2. Thử nghiệm
+### 31.2. Experiment
 
 ~~~java
-// Đây là fragment của một test có quyền trên bucket sandbox.
+// Fragment of a test authorized on a sandbox bucket.
 ReportId reportId = new ReportId(java.util.UUID.randomUUID());
 StoredReport ref = storage.saveCsv(
     reportId, "orderId,totalMinorUnits\nlab-1,100000\n");
@@ -1426,30 +1426,30 @@ if (!csv.contains("lab-1")) {
 }
 ~~~
 
-Với `AlibabaOssReportStorage` ở mục 9, key được tạo dưới prefix `reports/{uuid}/sales.csv`; nếu muốn test IAM prefix `reports/lab/`, **phải điều chỉnh key strategy trong adapter config/test**, không cấp thêm `oss:*` chỉ để thử. Không ép domain/client nhận arbitrary prefix để lách policy.
+With `AlibabaOssReportStorage` from section 9, keys are created under `reports/{uuid}/sales.csv`; to test an IAM prefix like `reports/lab/`, **adjust the key strategy in adapter config/tests** rather than granting `oss:*` just to make the test pass. Never allow the domain/client to pass an arbitrary prefix to bypass policy.
 
 ### 31.3. Negative tests
 
-| Test | Kỳ vọng |
+| Test | Expectation |
 | --- | --- |
-| OSS credentials sai | Adapter báo auth/permission failure |
-| Role chỉ được GET, cố PUT | Denied; không tự escalates |
-| Bucket khác Region | Endpoint error/signed request failure cần điều tra |
-| Get key không tồn tại | NotFound mapping, không cùng loại với AccessDenied |
-| File 70 KiB | Small CSV adapter reject; streaming adapter mới dùng được |
-| Timeout sau PUT | Không tin object chưa tồn tại; HEAD/verify |
-| Repeated PUT same key | Kiểm overwrite/versioning behavior |
-| SDK close quá sớm | Test phát hiện resource lifecycle lỗi |
+| Wrong OSS credentials | Adapter reports auth/permission failure |
+| GET-only role tries PUT | Denied; never auto-escalates |
+| Bucket in wrong Region | Endpoint error/signed request failure requiring investigation |
+| Get non-existent key | Mapped to NotFound, distinct from AccessDenied |
+| 70 KiB file | Small CSV adapter rejects; requires streaming adapter |
+| Timeout after PUT | Do not assume object does not exist; HEAD/verify |
+| Repeated PUT same key | Verify overwrite/versioning behavior |
+| SDK closed too early | Test catches resource lifecycle bug |
 
-### 31.4. Cleanup an toàn
+### 31.4. Safe cleanup
 
-Khi lab xong, dọn **đúng prefix sandbox đã xác nhận**, kiểm versioning/WORM và object inventory trước khi xóa. Không xóa bucket hay prefix rộng của nhóm khác. Ghi số PUT/GET, storage bytes và estimated charges. Nếu có WORM/legal hold không thử bypass.
+When the lab finishes, clean up **only the confirmed sandbox prefix**, checking versioning/WORM and object inventory before deleting. Never delete shared buckets or another team's prefix. Record PUT/GET counts, storage bytes, and estimated charges. If WORM/legal hold is active, do not attempt to bypass it.
 
-## 32. Lab 3: RDS/JDBC adapter và outbox không double publish
+## 32. Lab 3: RDS/JDBC adapter and outbox without double publishing
 
-**Mục tiêu:** hiểu RDS transaction boundary và lỗi dual-write. Lab có thể dùng MySQL local/isolated sandbox theo quyền; **không tạo/xóa bảng production**.
+**Goal:** Understand RDS transaction boundaries and dual-write failures. The lab can use an authorized local/isolated MySQL sandbox; **never create/drop production tables**.
 
-### 32.1. Schema logic
+### 32.1. Logical schema
 
 ~~~sql
 CREATE TABLE reports_lab (
@@ -1470,105 +1470,105 @@ CREATE TABLE outbox_lab (
 );
 ~~~
 
-Schema trên chỉ là **lab minh họa**: nếu một tenant được phép tạo **nhiều report versions mỗi ngày**, unique key cần thêm version/input hash, không dùng `uq_tenant_day` làm quy tắc toàn hệ.
+This schema is purely **illustrative for the lab**: if a tenant is allowed to generate **multiple report versions per day**, the unique key must include version/input hash rather than using `uq_tenant_day` system-wide.
 
-### 32.2. Bài tập transaction
+### 32.2. Transaction exercises
 
-1. Tạo report ở trạng thái `PENDING_STORAGE` bằng unique business key.
-2. Fake OSS upload thành công, application verify checksum và cập nhật report `VERIFIED`.
-3. Trong **cùng RDS transaction** thực hiện conditional `UPDATE` và `INSERT outbox(eventId)`.
-4. Mô phỏng DB rollback: cả report state update và outbox insert phải rollback.
-5. Giả lập relay gọi EventBridge trả 503 rồi retry với **same eventId**.
-6. Giả lập EventBridge accepted nhưng relay crash trước mark delivered, sau restart gửi lại; consumer **dedup**.
-7. Query data và chứng minh không xuất hiện duplicate logical reports/events trên business key.
-8. So sánh với cách gọi EventBridge trực tiếp trong `@Transactional`, chỉ ra race window.
+1. Create a report in `PENDING_STORAGE` state with a unique business key.
+2. Fake OSS upload succeeds; the application verifies the checksum and updates the report to `VERIFIED`.
+3. Within the **same RDS transaction**, execute a conditional `UPDATE` and `INSERT outbox(eventId)`.
+4. Simulate a DB rollback: both the report state update and the outbox insert must roll back.
+5. Simulate the relay calling EventBridge, receiving 503, and retrying with the **same eventId**.
+6. Simulate EventBridge accepting the event while the relay crashes before marking delivered, then resending after restart; the consumer **deduplicates**.
+7. Query the data and prove no duplicate logical reports/events exist for the business key.
+8. Compare with calling EventBridge directly inside `@Transactional`, identifying the race window.
 
 ### 32.3. Expected outcomes
 
 | Failure point | RDS state | Event state | Next action |
 | --- | --- | --- | --- |
-| Trước commit report | No durable report | No event | Retry request |
-| Sau report pending | Pending | No publish | Retry upload |
-| Sau OSS PUT before DB update | Pending + object possibly present | No publish | Verify/reconcile object |
-| Sau DB report verified+outbox commit | Verified | Outbox pending | Relay publish |
+| Before report commit | No durable report | No event | Retry request |
+| After report pending | Pending | No publish | Retry upload |
+| After OSS PUT before DB update | Pending + object possibly present | No publish | Verify/reconcile object |
+| After DB report verified+outbox commit | Verified | Outbox pending | Relay publish |
 | EventBridge 503 | Verified | Outbox pending/retry | Backoff |
 | EventBridge accepted, DB mark failed | Verified | May be duplicated on replay | Consumer event ID dedup |
 
-## 33. Lab 4: Fault injection và typed error mapping
+## 33. Lab 4: Fault injection and typed error mapping
 
-**Mục tiêu:** kiểm các trạng thái **failed-before-effect** và **failed-after-effect**, đảm bảo không publish báo cáo sai.
+**Goal:** Verify **failed-before-effect** and **failed-after-effect** states, ensuring faulty reports are never published.
 
-### 33.1. Các fault cases
+### 33.1. Fault cases
 
-| Case | Mô phỏng bằng fake adapter | Ứng dụng phải làm |
+| Case | Fake adapter simulation | What the app must do |
 | --- | --- | --- |
-| F1 | Throw trước lưu OSS | Giữ PENDING/FAILED, không publish |
-| F2 | Lưu OSS thành công rồi timeout | Readback/verify trước retry |
-| F3 | OSS `NoSuchKey` | NotFound đúng scope |
+| F1 | Throw before saving to OSS | Keep PENDING/FAILED, do not publish |
+| F2 | Save to OSS succeeds, then timeout | Readback/verify before retry |
+| F3 | OSS `NoSuchKey` | Scoped NotFound |
 | F4 | OSS `AccessDenied` | Permission error + alert |
-| F5 | RDS `DuplicateKeyException` | Return prior result nếu idempotency key/payload khớp |
-| F6 | RDS deadlock | Bounded retry transaction, không duplicate event |
+| F5 | RDS `DuplicateKeyException` | Return prior result if idempotency key/payload match |
+| F6 | RDS deadlock | Bounded transaction retry, no duplicate event |
 | F7 | EventBridge 429 | Backoff/jitter, outbox pending |
-| F8 | EventBridge accepted rồi mất ACK | Retry same event ID, downstream dedup |
+| F8 | EventBridge accepted then ACK lost | Retry same event ID, downstream dedup |
 | F9 | Checksum mismatch | Reject PUBLISHED, mark manual review |
-| F10 | STS token expired | Provider refresh/alert, không dùng root key |
-| F11 | SDK client closed trước call | Config bug, không vô hạn retry |
+| F10 | STS token expired | Provider refresh/alert, never use root key |
+| F11 | SDK client closed before call | Config bug, no infinite retry |
 | F12 | Network DNS resolution failure | Check endpoint/VPC, bounded policy |
 
-### 33.2. Test độc lập
+### 33.2. Independent testing
 
-1. Không cần Alibaba account để chạy F1/F2/F5/F8 qua fakes.
-2. Kiểm request handler trả status/correlationId phù hợp, không raw secret/stack trace.
-3. Kiểm report state transition **chỉ khi điều kiện đủ** và test concurrent request.
-4. Đo số lần adapter method được gọi; không để retry storm làm vài trăm attempts.
-5. Ghi expected `Status`, `Retryable`, `BusinessEffectKnown/Unknown`.
-6. Khi chạy sandbox faults, dùng bucket/prefix giả riêng và có approval, không chủ động gây service-wide outage.
+1. Run F1/F2/F5/F8 via fakes without needing an Alibaba account.
+2. Verify request handlers return proper status/correlationId without raw secrets/stack traces.
+3. Verify report state transitions **only when preconditions hold** and test concurrent requests.
+4. Count how many times adapter methods are invoked; prevent retry storms of hundreds of attempts.
+5. Record expected `Status`, `Retryable`, and `BusinessEffectKnown/Unknown`.
+6. When running sandbox fault tests, use a dedicated dummy bucket/prefix with approval, and never intentionally cause a service-wide outage.
 
-### 33.3. Tiêu chí quan trọng
+### 33.3. Key criterion
 
-Một test “SDK exception được catch” **chưa đủ**. Phải chứng minh **lỗi sau commit vẫn không dẫn tới một logical side effect thứ hai** và state machine có thể phục hồi sau crash.
+A test asserting "SDK exception was caught" is **not enough**. You must prove that **a failure after commit still does not cause a second logical side effect** and that the state machine recovers after a crash.
 
-## 34. Lab 5: Migration OSS SDK V1 sang V2
+## 34. Lab 5: Migrating OSS SDK V1 to V2
 
-**Mục tiêu:** bảo đảm việc đổi SDK chỉ ảnh hưởng adapter/config, không đổi `GenerateSalesReport`.
+**Goal:** Ensure swapping the SDK affects only the adapter and config, leaving `GenerateSalesReport` untouched.
 
 ### 34.1. Checklist
 
-1. Tạo `ReportStorage` contract như mục 5; giữ stable.
-2. V1 adapter dùng `com.aliyun.oss.OSS/OSSClientBuilder`.
-3. V2 adapter dùng `com.aliyun.sdk.service.oss2.OSSClient`.
-4. Gắn explicit profiles/beans để chỉ một implementation được active.
-5. Chạy cùng unit/contract test suite cho cả hai.
-6. So response/status/NoSuchKey/AccessDenied/stream close/cert signing.
-7. Kiểm V2 credential bridge khi chạy RRSA/ECS role, nhất là refresh sau STS expiry.
-8. Chạy canary sandbox prefix và so checksum/latency/cost.
-9. Chuẩn bị rollback config không mất metadata hoặc overwrite data.
+1. Create the `ReportStorage` contract as in section 5; keep it stable.
+2. Implement the V1 adapter using `com.aliyun.oss.OSS/OSSClientBuilder`.
+3. Implement the V2 adapter using `com.aliyun.sdk.service.oss2.OSSClient`.
+4. Wire explicit profiles/beans so only one implementation is active at a time.
+5. Run the exact same unit/contract test suite against both.
+6. Compare responses/statuses/`NoSuchKey`/`AccessDenied`/stream closing/request signing.
+7. Verify the V2 credential bridge under RRSA/ECS roles, especially refresh after STS expiry.
+8. Run a canary on a sandbox prefix and compare checksum/latency/cost.
+9. Prepare a config rollback plan that neither loses metadata nor overwrites data.
 
-### 34.2. Câu hỏi kiểm kiến trúc
+### 34.2. Architecture check questions
 
-| Tình huống | Có đổi application core? |
+| Scenario | Changes application core? |
 | --- | --- |
-| `OSSClientBuilder` thay bằng `OSSClient.newBuilder()` | **Không** |
-| Cần dùng RRSA credentials provider | Không, chỉ composition root/adapter |
-| Đổi bucket/Region khi deploy | Thường không, chỉ config/data residency review |
-| Thay error taxonomy của port | Có, nếu contract semantics đổi |
-| Chuyển từ String CSV sang multipart streaming | Có thể cần cập nhật port **vì capability thay đổi** |
-| Dữ liệu phải WORM/legal hold trong 7 năm | Policy/port capability cần thiết kế rõ, không giấu |
+| Replacing `OSSClientBuilder` with `OSSClient.newBuilder()` | **No** |
+| Switching to RRSA credentials provider | No, only composition root/adapter |
+| Changing bucket/Region on deploy | Usually no, only config/data residency review |
+| Changing port error taxonomy | Yes, if contract semantics change |
+| Switching from String CSV to multipart streaming | May require updating the port **because the capability changed** |
+| Data requires 7-year WORM/legal hold | Policy/port capability must be modeled explicitly, not hidden |
 
-## 35. Lab 6: thiết kế hoàn chỉnh hệ báo cáo với Spring Boot trên ACK
+## 35. Lab 6: Complete report system design with Spring Boot on ACK
 
-**Mục tiêu:** tạo một kiến trúc có thể review và kiểm thử trước khi cấu hình cloud thật.
+**Goal:** Produce a reviewable, testable architecture before provisioning real cloud resources.
 
-### 35.1. Hệ thống giả định
+### 35.1. Assumed system
 
-- Spring Boot 3/Java 17 trên ACK (3 replicas) nhận REST và SchedulerX jobs.
-- RDS MySQL lưu metadata, outbox và idempotency ledger.
-- OSS private bucket lưu các CSV reports.
-- EventBridge chuyển `ReportPublished` đến notification/BI consumer.
-- RRSA cấp RAM role cho Pod, quota hạn chế chỉ report prefix.
-- SLS/ARMS lưu structured logs, metrics và traces.
+- Spring Boot 3/Java 17 on ACK (3 replicas) handling REST requests and SchedulerX jobs.
+- RDS MySQL storing metadata, outbox, and idempotency ledger.
+- Private OSS bucket storing CSV reports.
+- EventBridge delivering `ReportPublished` to notification/BI consumers.
+- RRSA granting a RAM role per Pod, scoped strictly to the report prefix.
+- SLS/ARMS storing structured logs, metrics, and traces.
 
-### 35.2. Thiết kế thứ tự nghiệp vụ
+### 35.2. Business sequence design
 
 ~~~mermaid
 sequenceDiagram
@@ -1593,319 +1593,319 @@ sequenceDiagram
   Relay->>DB: Mark delivered
 ~~~
 
-### 35.3. Bài tập kiến trúc
+### 35.3. Architecture exercises
 
-1. Chọn các **ports** (GenerateReport, ReportRepository, ReportStorage, Outbox).
-2. Chọn **outbound adapters** cho RDS/OSS/EventBridge và **inbound adapters** REST/SchedulerX.
-3. Vẽ **package dependency rule** và bean injection, tách local/cloud.
-4. Chỉ rõ **transactional RDS boundary**, mô tả orphan object reconciliation.
-5. Thiết kế `ReportId`, `businessDate`, `inputVersion`, checksum và idempotency ledger.
-6. Gán RAM role của ACK ServiceAccount bằng RRSA; khai báo bucket/prefix IAM policy.
-7. Ghi mỗi adapter endpoint/Region, timeout, retry budget và SLO.
-8. Định nghĩa dashboards `outbox pending age`, `report verified fraction`, `OSS errors`, `RDS pool wait`, `cost per report`.
-9. Xác định API contract client trạng thái `PENDING`, `VERIFIED`, `PUBLISHED`, `FAILED`.
-10. Viết recovery runbook cho crash sau OSS upload và sau EventBridge accepted.
-11. Lập cost estimate cho 40.000 reports/ngày; giải thích versioning/egress/retries.
-12. Demo tests bằng fakes; chỉ thử sandbox cloud nếu được duyệt.
+1. Define the **ports** (`GenerateReport`, `ReportRepository`, `ReportStorage`, `Outbox`).
+2. Define **outbound adapters** for RDS/OSS/EventBridge and **inbound adapters** for REST/SchedulerX.
+3. Draw the **package dependency rule** and bean injection separating local and cloud.
+4. Specify the **transactional RDS boundary** and describe orphan object reconciliation.
+5. Design `ReportId`, `businessDate`, `inputVersion`, checksum, and idempotency ledger.
+6. Bind the ACK ServiceAccount RAM role via RRSA; define the bucket/prefix IAM policy.
+7. Document each adapter's endpoint/Region, timeouts, retry budget, and SLOs.
+8. Define dashboards for `outbox pending age`, `report verified fraction`, `OSS errors`, `RDS pool wait`, and `cost per report`.
+9. Specify the client API contract for `PENDING`, `VERIFIED`, `PUBLISHED`, and `FAILED` states.
+10. Write recovery runbooks for crashes after OSS upload and after EventBridge acceptance.
+11. Estimate costs for 40,000 reports/day; explain versioning/egress/retries.
+12. Demo tests with fakes; only test in cloud sandbox if approved.
 
-### 35.4. Đầu ra nghiệm thu
+### 35.4. Acceptance deliverables
 
-| Artifact | Điều phải thể hiện |
+| Artifact | What it must demonstrate |
 | --- | --- |
 | Architecture diagram | Core → ports, adapters implement, no SDK in core |
 | Contract spec | Typed inputs/results/errors, auth/idempotency |
-| Run sequence | Không giả ACID OSS+RDS+EventBridge |
-| SDK plan | OSS SDK V2 khác generic OpenAPI SDK V2 |
+| Run sequence | No false ACID across OSS+RDS+EventBridge |
+| SDK plan | OSS SDK V2 distinguished from generic OpenAPI SDK V2 |
 | Credentials plan | RRSA/STS refresh, least privilege |
 | Tests | Fake, fault injection, sandbox contract |
 | Observability | Request IDs, latency, retry, outbox age |
 | FinOps | OSS/ACK/RDS/EventBridge/SLS + retries |
 
-## 36. Ma trận nghiệm thu ports-and-adapters cho Alibaba Cloud
+## 36. Ports-and-adapters acceptance matrix for Alibaba Cloud
 
-| ID | Trường hợp | Kỳ vọng |
+| ID | Case | Expectation |
 | --- | --- | --- |
-| PA01 | Domain import Alibaba OSS SDK class | Bị architecture test/review chặn |
-| PA02 | Application port chứa raw `PutObjectRequest` | Bị yêu cầu refactor thành business types |
-| PA03 | Controller tự new OSSClient mỗi request | Bị chặn; client quản lý bởi configuration |
-| PA04 | `ReportStorage.saveCsv` với report ID hợp lệ | Tạo opaque reference |
-| PA05 | Fake adapter save/read UTF-8 | Round-trip đúng nội dung |
-| PA06 | Report ID khác nhau | Không sinh cùng object key |
-| PA07 | Hai tenants cố đọc lẫn reports | Application ACL từ chối trước adapter |
-| PA08 | Caller đưa arbitrary bucket name | Bị reject; bucket lấy từ trusted configuration |
-| PA09 | Key chứa PII khách hàng | Bị data classification review chặn |
-| PA10 | Đổi OSS SDK V1 → V2 | Use case signature không đổi |
-| PA11 | Lẫn OSS V1 builder với OSS V2 imports | Bị compilation/architecture check bắt |
-| PA12 | Dùng OpenAPI SDK V2 config cho OSS V2 | Được nhận diện khác credential provider model |
-| PA13 | GET file chưa tồn tại | Map đúng NotFound, không false success |
-| PA14 | OSS AccessDenied | Map PermissionDenied, alert và không lạm dụng root key |
-| PA15 | OSS PutObject timeout trước write | Retry bounded hoặc wait theo policy |
-| PA16 | OSS PutObject commit rồi response mất | Verify object/manifest trước replay |
-| PA17 | PUT cùng key nhưng content khác | Conflict/version policy được thực thi |
-| PA18 | Bucket bật versioning và retry writes | Không gọi versioning miễn phí/exactly once |
-| PA19 | GetObject body không đóng | Test phát hiện leaked response stream |
-| PA20 | Download file > max allowed bytes | Bounded streaming reject trước OOM |
-| PA21 | Upload CSV vài GB qua String | Reject, dùng streaming/multipart port |
-| PA22 | OSS object ETag được coi MD5 trong mọi trường hợp | Bị quality review chặn; checksum độc lập |
-| PA23 | RAM role thiếu `oss:PutObject` | 403 thật, không che thành ResourceNotFound |
-| PA24 | STS role hết hạn trong long-running Pod | Provider refresh hoặc alert |
-| PA25 | ACK Pod dùng node role quá rộng | Security review yêu cầu RRSA/least privilege |
-| PA26 | Dev config trỏ bucket production | Env isolation policy chặn |
-| PA27 | CNAME/endpoint sai Region | Network/endpoint error được phân loại |
-| PA28 | RDS JDBC account thiếu quyền bảng | DB auth error, không retry vô hạn |
-| PA29 | RDS query bị slow/lock | Query timeout/circuit/alert theo SLO |
-| PA30 | RDS conditional update affected rows = 0 | Không phát outbox event mới |
-| PA31 | RDS report state + outbox cùng transaction rollback | Không có outbox event bị orphan |
-| PA32 | OSS upload trước DB, DB commit fail | Object orphan có reconciliation |
-| PA33 | DB verified + outbox commit, EventBridge down | Outbox vẫn pending để retry |
-| PA34 | EventBridge accepted nhưng relay crash | Retry same event ID, consumer dedup |
-| PA35 | EventBridge returns 4xx invalid request | Không retry vô hạn |
+| PA01 | Domain imports Alibaba OSS SDK class | Blocked by architecture test/review |
+| PA02 | Application port exposes raw `PutObjectRequest` | Refactored into business types |
+| PA03 | Controller instantiates `OSSClient` per request | Blocked; client managed by configuration |
+| PA04 | `ReportStorage.saveCsv` with valid report ID | Returns opaque reference |
+| PA05 | Fake adapter save/read UTF-8 | Round-trip preserves exact content |
+| PA06 | Distinct Report IDs | Never generate the same object key |
+| PA07 | Two tenants try reading each other's reports | Application ACL denies before adapter |
+| PA08 | Caller supplies arbitrary bucket name | Rejected; bucket comes from trusted config |
+| PA09 | Object key contains customer PII | Blocked by data classification review |
+| PA10 | Switch OSS SDK V1 → V2 | Use case signature unchanged |
+| PA11 | Mixing OSS V1 builder with OSS V2 imports | Caught by compile/architecture check |
+| PA12 | Passing OpenAPI SDK V2 config to OSS V2 | Identified as different credential provider model |
+| PA13 | GET missing file | Mapped to NotFound, never false success |
+| PA14 | OSS AccessDenied | Mapped to PermissionDenied, alerted, no root key |
+| PA15 | OSS PutObject timeout before write | Bounded retry or wait per policy |
+| PA16 | OSS PutObject commits then response lost | Verify object/manifest before replay |
+| PA17 | PUT same key with different content | Conflict/version policy enforced |
+| PA18 | Bucket versioning enabled and writes retried | Versioning not treated as free/exactly-once |
+| PA19 | GetObject body left unclosed | Test detects leaked response stream |
+| PA20 | Download file > max allowed bytes | Bounded streaming rejects before OOM |
+| PA21 | Uploading multi-GB CSV via String | Rejected; use streaming/multipart port |
+| PA22 | OSS ETag assumed to be MD5 in all cases | Blocked by quality review; independent checksum |
+| PA23 | RAM role missing `oss:PutObject` | Real 403, not masked as ResourceNotFound |
+| PA24 | STS role expires in long-running Pod | Provider refreshes or alerts |
+| PA25 | ACK Pod uses overly broad node role | Security review requires RRSA/least privilege |
+| PA26 | Dev config points to production bucket | Blocked by env isolation policy |
+| PA27 | CNAME/endpoint in wrong Region | Categorized as network/endpoint error |
+| PA28 | RDS JDBC account lacks table privileges | DB auth error, no infinite retry |
+| PA29 | RDS query slow/locked | Query timeout/circuit/alert per SLO |
+| PA30 | RDS conditional update affected rows = 0 | No new outbox event emitted |
+| PA31 | RDS report state + outbox transaction rolls back | No orphaned outbox event |
+| PA32 | OSS upload before DB, DB commit fails | Orphan object handled by reconciliation |
+| PA33 | DB verified + outbox committed, EventBridge down | Outbox remains pending for retry |
+| PA34 | EventBridge accepted then relay crashes | Retries same event ID, consumer dedups |
+| PA35 | EventBridge returns 4xx invalid request | No infinite retry |
 | PA36 | EventBridge returns transient 5xx | Bounded retry/backoff |
-| PA37 | Event payload chứa raw credentials/PII | Security reject/redaction |
-| PA38 | Cùng idempotency key body khác | Conflict, không phục vụ kết quả sai |
-| PA39 | Publish report trước verify checksum | Data quality gate chặn |
-| PA40 | `@Transactional` dùng OSS+EventBridge | Không tuyên bố atomic cross-service |
-| PA41 | API HTTP request bị cancel | Không suy work chưa commit |
-| PA42 | SDK retry 3 × relay retry 5 × caller retry 3 | Có global retry budget/capacity test |
-| PA43 | Logs chứa AccessKey/STSToken/signed URL | Security check fail |
-| PA44 | Request IDs làm metric labels | Bị cardinality review chặn |
-| PA45 | Client SDK upgrade gây NoSuchMethodError | Dependency tree/contract tests phát hiện |
-| PA46 | Một adapter đóng client trước test | Lifecycle test fail |
-| PA47 | Local profile có hai `ReportStorage` beans | DI startup fail, explicit choice |
-| PA48 | Sandbox test cố xóa production bucket | Không được chạy; approval/guardrails |
-| PA49 | Adapter `deleteReport` bỏ qua WORM/versioning | Governance review chặn |
-| PA50 | Tổng số cloud PUTs tăng trong khi reports verified giữ nguyên | Cost/duplication alert |
+| PA37 | Event payload contains raw credentials/PII | Rejected/redacted by security check |
+| PA38 | Same idempotency key, different body | Conflict, never serves wrong result |
+| PA39 | Publish report before checksum verification | Blocked by data quality gate |
+| PA40 | `@Transactional` wrapping OSS+EventBridge | No false claim of cross-service atomicity |
+| PA41 | HTTP API request cancelled | Do not assume uncommitted/uncommitted state blindly |
+| PA42 | SDK retry 3 × relay retry 5 × caller retry 3 | Global retry budget/capacity tested |
+| PA43 | Logs contain AccessKey/STSToken/signed URL | Fails security check |
+| PA44 | Request IDs used as metric labels | Blocked by cardinality review |
+| PA45 | Client SDK upgrade causes `NoSuchMethodError` | Caught by dependency tree/contract tests |
+| PA46 | Adapter closes client before test finishes | Fails lifecycle test |
+| PA47 | Local profile registers two `ReportStorage` beans | DI startup fails, explicit selection |
+| PA48 | Sandbox test tries deleting production bucket | Never executed; blocked by approvals/guardrails |
+| PA49 | `deleteReport` adapter ignores WORM/versioning | Blocked by governance review |
+| PA50 | Total cloud PUTs rise while verified reports stay flat | Cost/duplication alert |
 
-**Bằng chứng nghiệm thu:** source dependency graph, OpenAPI contract, test reports, stable idempotency keys, `correlationId`, adapter operations, cloud request IDs, state transitions, Checksum/size, IAM role/Region config, SLS/ARMS logs, downstream event acknowledgments và cost estimates. Một `HTTP 200` của SDK không chứng minh **toàn bộ workflow báo cáo đã hoàn tất**.
+**Acceptance evidence:** source dependency graph, OpenAPI contract, test reports, stable idempotency keys, `correlationId`, adapter operations, cloud request IDs, state transitions, checksum/size, IAM role/Region config, SLS/ARMS logs, downstream event acknowledgments, and cost estimates. An SDK `HTTP 200` does not prove **the entire report workflow completed**.
 
-## 37. Runbook: chẩn đoán lỗi khi tích hợp Java với Alibaba Cloud
+## 37. Runbook: troubleshooting Java integration with Alibaba Cloud
 
 ### 37.1. `unable to get credentials from any of the providers in the chain`
 
-1. Kiểm đúng SDK family: OSS Java V2 provider hay generic credentials-java.
-2. Kiểm runtime thực sự có role/OIDC/env source; không log secret value.
-3. Với ACK RRSA, kiểm ServiceAccount annotation, projected token/role trust policy và network đến STS.
-4. Với ECS role, kiểm instance role binding và IMDS security mode.
-5. Kiểm credential refresh trước expiry, clock skew và session policy.
-6. Không tự thay bằng root AccessKey để “sửa cho nhanh”.
+1. Verify the SDK family: OSS Java V2 provider vs generic credentials-java.
+2. Confirm the runtime actually has a role/OIDC/env source; never log secret values.
+3. For ACK RRSA, verify ServiceAccount annotation, projected token/role trust policy, and network path to STS.
+4. For ECS roles, check instance role binding and IMDS security mode.
+5. Check credential refresh before expiry, clock skew, and session policy.
+6. Never swap in a root AccessKey as a "quick fix".
 
-### 37.2. `403 AccessDenied` từ OSS/RAM
+### 37.2. `403 AccessDenied` from OSS/RAM
 
-1. Ghi resource ID/bucket/prefix đã **mask**, operation, Region, requestId và role session.
-2. Kiểm IAM action `oss:PutObject`/`oss:GetObject`, resource ARN và bucket policy.
-3. Kiểm key prefix thuộc phạm vi được cấp quyền.
-4. Kiểm KMS permissions nếu encryption mode yêu cầu.
-5. Kiểm CNAME/endpoint restriction theo Region/account, và trust policy nếu dùng cross-account role.
-6. Sửa **quyền tối thiểu** đúng scope, không cấp FullAccess trên tất cả resources.
+1. Record the **masked** resource ID/bucket/prefix, operation, Region, requestId, and role session.
+2. Check IAM action (`oss:PutObject`/`oss:GetObject`), resource ARN, and bucket policy.
+3. Verify the key prefix falls within the granted scope.
+4. Check KMS permissions if the encryption mode requires them.
+5. Check CNAME/endpoint restrictions by Region/account, and trust policy if using a cross-account role.
+6. Fix with **least privilege** for the exact scope; never grant FullAccess across all resources.
 
-### 37.3. `NoSuchKey` hoặc GET trả 404
+### 37.3. `NoSuchKey` or GET returns 404
 
-1. Xác nhận report metadata thuộc tenant đã xác thực.
-2. So opaque reference với key thực sau mapping, không tự nhận key từ URL.
-3. Kiểm bucket/Region/endpoint, object version/delete marker.
-4. Nếu DB state `PENDING_STORAGE`, client phải nhận pending, không hiểu là report đã mất.
-5. Nếu state `PUBLISHED` nhưng object không còn, có **data integrity incident** và reconcile.
+1. Confirm report metadata belongs to the authenticated tenant.
+2. Compare the opaque reference with the mapped real key; never accept keys directly from URLs.
+3. Check bucket/Region/endpoint, object versions, and delete markers.
+4. If DB state is `PENDING_STORAGE`, clients must see pending rather than assuming the report was lost.
+5. If state is `PUBLISHED` but the object is gone, treat it as a **data integrity incident** and reconcile.
 
-### 37.4. `TeaUnretryableException`/timeout hoặc `SDK.ServerUnreachable`
+### 37.4. `TeaUnretryableException`/timeout or `SDK.ServerUnreachable`
 
-1. Kiểm DNS/endpoint/HTTPS/SG/NAT/NetworkPolicy, connection timeouts.
-2. Phân biệt client deadline với service HTTP error.
-3. Kiểm retry counts ở SDK/relay/API Gateway, tránh retry storm.
-4. Kiểm outcome: upload/event có thể đã hoàn tất trước timeout.
-5. Dùng RDS ledger/OSS HEAD/consumer dedup để quyết định retry.
-6. Theo dõi p95, RDS pool, network egress và signed request IDs.
+1. Check DNS/endpoint/HTTPS/SG/NAT/NetworkPolicy and connection timeouts.
+2. Distinguish client deadline exhaustion from service HTTP errors.
+3. Check retry counts across SDK/relay/API Gateway to prevent retry storms.
+4. Check outcome: the upload/event may have completed before the timeout.
+5. Use the RDS ledger/OSS HEAD/consumer dedup to decide whether to retry.
+6. Monitor p95, RDS pool, network egress, and signed request IDs.
 
-### 37.5. `NoSuchMethodError` sau SDK upgrade
+### 37.5. `NoSuchMethodError` after SDK upgrade
 
-1. Xác định class và dependency version được load lúc runtime.
-2. So Maven/Gradle dependency graph với SDK version compatibility.
-3. Loại xung đột `credentials-java`, `tea`, `tea-openapi`, HTTP transport, logging.
-4. Test bằng deployment artifact thực, không chỉ IDE.
-5. Rollback **adapter binary/config** đã kiểm chứng, không sửa domain use case vội.
+1. Identify the exact class and dependency version loaded at runtime.
+2. Check the Maven/Gradle dependency graph against the SDK compatibility matrix.
+3. Resolve collisions across `credentials-java`, `tea`, `tea-openapi`, HTTP transport, and logging.
+4. Test with the real deployment artifact, not just inside the IDE.
+5. Roll back the verified **adapter binary/config**, rather than hastily modifying domain use cases.
 
-### 37.6. Report xuất hiện hai lần
+### 37.6. Report appears twice
 
-1. Xác định duplicate logical request, OSS object versions, RDS rows hay EventBridge delivery.
-2. Kiểm business idempotency key và unique index.
-3. Nếu upload lặp, kiểm **same key/content digest**, versioning và timeout.
-4. Nếu message trùng, kiểm event ID/consumer dedup và outbox delivery state.
-5. Nếu scheduler job lặp, kiểm SchedulerX Standalone/Broadcast mode, retries/failover.
-6. Sửa root cause rồi reconcile, không xóa hàng loạt file/bản ghi nếu chưa có approval.
+1. Identify whether the duplication is in the logical request, OSS object versions, RDS rows, or EventBridge delivery.
+2. Check the business idempotency key and unique index.
+3. If the upload repeated, check **same key/content digest**, versioning, and timeouts.
+4. If the message duplicated, check event ID/consumer dedup and outbox delivery state.
+5. If a scheduler job ran twice, check SchedulerX Standalone/Broadcast mode, retries, and failover.
+6. Fix the root cause and then reconcile; never bulk-delete files or records without approval.
 
-### 37.7. Chi phí tăng đột biến
+### 37.7. Sudden cost spike
 
-1. Tách PUT/GET request counts, object versions, bytes, transfer và early deletion charges.
-2. Tách RDS query/connection saturation và ACK/FC compute.
-3. Kiểm outbox pending, retry attempts, duplicate events, SDK calls per request.
-4. Kiểm SLS logging/tracing sampling và retention.
-5. Kiểm cross-Region traffic và endpoint lựa chọn.
-6. Chốt action tiết kiệm có **safety checks** trước khi triển khai.
+1. Break down PUT/GET request counts, object versions, bytes, transfer, and early deletion charges.
+2. Break down RDS query/connection saturation and ACK/FC compute.
+3. Check outbox pending count, retry attempts, duplicate events, and SDK calls per request.
+4. Review SLS logging/tracing sampling and retention.
+5. Check cross-Region traffic and endpoint selection.
+6. Validate cost-saving actions with **safety checks** before rolling out.
 
-## 38. Các sai lầm thiết kế thường gặp
+## 38. Common design mistakes
 
-| Sai lầm | Hậu quả | Thiết kế thay thế |
+| Mistake | Consequence | Better design |
 | --- | --- | --- |
-| Controller gọi OSS/RDS/EventBridge trực tiếp | Test khó, transaction mơ hồ | Use case và outbound ports |
-| Định nghĩa port bằng tên class SDK | Core vendor-coupled | Business vocabulary |
-| Một `CloudServiceFacade` map/string cho mọi APIs | Mất type safety và error semantics | Focused ports |
-| Port cho phép client tự truyền endpoint/bucket | SSRF và cross-tenant leakage | Trusted config |
-| Fake adapter chỉ trả success | Unit tests che retry/failure gaps | Fault-injection fake/contract tests |
-| Đổi SDK nhưng không chạy contract tests | Sai behavior NoSuchKey/stream/version | Adapter tests và canary |
-| OSS SDK V1 và V2 imports trộn | Compile/runtime error | Pin SDK family |
-| Dùng `OSSClient` một lần mỗi request | Socket/connection overhead | Singleton bean + close on shutdown |
-| Đọc toàn bộ object lớn thành byte array | OOM | Bounded streaming |
-| Trả ETag như SHA-256/MD5 không kiểm | Data integrity sai | Independent checksum |
-| Đưa raw object key vào API public | Dễ lộ bucket/PII/prefix | Opaque ID + metadata lookup |
-| Dùng root AccessKey trong code | Lộ toàn tài khoản | STS/RAM/RRSA least privilege |
-| Tưởng OSS V2 env provider tự lấy RRSA role | Authentication failure | credentials-java bridge |
-| Lưu signed URL trong logs | URL bearer token bị lộ | Redaction/short TTL |
-| `@Transactional` cho cả OSS + RDS + EventBridge | Không có distributed rollback | State machine + outbox |
-| Retry mọi 5xx/timeout vô hạn | Duplicate actions và cost | Deadline/retry budgets |
-| Gọi EventBridge trực tiếp trong DB transaction | Lost/inconsistent events | Transactional outbox |
-| Outbox không có consumer dedup | Duplicate notifications | Stable event IDs |
-| `DataAccessException` đi thẳng ra HTTP JSON | Leak SQL nội bộ | Adapter error mapping |
-| Map AccessDenied thành NotFound để “giảm lỗi” | Che cấu hình sai | Auth/permission taxonomy |
-| 429 được xử lý bằng vòng lặp không backoff | Bão dịch vụ | Exponential backoff/jitter |
-| Hikari pool 50 × 20 Pods | RDS quá nhiều connections | Capacity budgeting |
-| SDK retry và application retry cùng x10 | Retry amplification | End-to-end attempt budget |
-| Metric label dùng object key | Cardinality/cost tăng | Fixed operation/result labels |
-| Xóa OSS object trong unit test production | Rủi ro dữ liệu thật | Fake/test isolated sandbox |
-| Giấu khác biệt WORM/versioning sau generic interface | Compliance sai | Capability policy+contract |
+| Controller calls OSS/RDS/EventBridge directly | Hard to test, unclear transactions | Use cases and outbound ports |
+| Defining ports with SDK class names | Vendor-coupled core | Business vocabulary |
+| One `CloudServiceFacade` with maps/strings for all APIs | Loses type safety and error semantics | Focused ports |
+| Port lets clients pass arbitrary endpoint/bucket | SSRF and cross-tenant leakage | Trusted config |
+| Fake adapter only returns success | Unit tests hide retry/failure gaps | Fault-injection fakes/contract tests |
+| Upgrading SDK without running contract tests | Broken NoSuchKey/stream/version behavior | Adapter tests and canary |
+| Mixing OSS SDK V1 and V2 imports | Compile/runtime errors | Pin SDK family |
+| Creating a new `OSSClient` per request | Socket/connection overhead | Singleton bean + close on shutdown |
+| Reading entire large objects into a byte array | OOM | Bounded streaming |
+| Treating ETag as SHA-256/MD5 unchecked | Incorrect data integrity | Independent checksum |
+| Exposing raw object keys in public APIs | Leaks bucket/PII/prefixes | Opaque ID + metadata lookup |
+| Putting root AccessKeys in code | Full account compromise | STS/RAM/RRSA least privilege |
+| Assuming OSS V2 env provider reads RRSA roles | Authentication failures | `credentials-java` bridge |
+| Logging signed URLs | Bearer capability exposed | Redaction/short TTL |
+| `@Transactional` over OSS + RDS + EventBridge | No distributed rollback | State machine + outbox |
+| Retrying all 5xx/timeouts infinitely | Duplicate actions and cost | Deadline/retry budgets |
+| Calling EventBridge directly inside DB transaction | Lost/inconsistent events | Transactional outbox |
+| Outbox without consumer deduplication | Duplicate notifications | Stable event IDs |
+| `DataAccessException` propagated to HTTP JSON | Internal SQL leakage | Adapter error mapping |
+| Mapping `AccessDenied` to `NotFound` to "reduce errors" | Masks misconfiguration | Auth/permission taxonomy |
+| Retrying 429 in a tight loop with no backoff | Service overload storm | Exponential backoff/jitter |
+| Hikari pool 50 × 20 Pods | Exhausts RDS connections | Capacity budgeting |
+| SDK retries ×10 and app retries ×10 | Retry amplification | End-to-end attempt budget |
+| Metric labels containing object keys | Cardinality/cost explosion | Fixed operation/result labels |
+| Deleting OSS objects in production during unit tests | Risk to real data | Fakes/isolated test sandbox |
+| Hiding WORM/versioning differences behind a generic interface | Compliance failures | Capability policy + contract |
 
-## 39. Câu hỏi tự kiểm tra
+## 39. Self-check questions
 
-**1. Port là gì?** Interface mô tả dependency hoặc capability mà ứng dụng cần theo ngôn ngữ nghiệp vụ, không bị buộc vào SDK cụ thể.
+**1. What is a port?** An interface describing a dependency or capability that the application needs in business language, decoupled from specific SDKs.
 
-**2. Outbound adapter là gì?** Implementation kết nối port với hệ ngoài như OSS SDK, RDS JDBC hay EventBridge PutEvents.
+**2. What is an outbound adapter?** An implementation connecting a port to an external system such as OSS SDK, RDS JDBC, or EventBridge PutEvents.
 
-**3. Inbound adapter là gì?** REST Controller, SchedulerX processor hoặc message consumer chuyển input thành lời gọi use case.
+**3. What is an inbound adapter?** A REST Controller, SchedulerX processor, or message consumer that translates input into a use-case invocation.
 
-**4. Dependency rule trong Hexagonal Architecture?** Infrastructure phụ thuộc vào abstractions do application/domain sở hữu; core không import SDK/framework hạ tầng.
+**4. What is the dependency rule in Hexagonal Architecture?** Infrastructure depends on abstractions owned by the application/domain; the core never imports infrastructure SDKs/frameworks.
 
-**5. Tại sao không đặt `OSSClient` trong `GenerateReportUseCase`?** Để test độc lập và tránh coupling vào provider/request model/credentials.
+**5. Why keep `OSSClient` out of `GenerateReportUseCase`?** To enable independent testing and avoid coupling to provider request models and credentials.
 
-**6. Port có cần “cloud agnostic” tuyệt đối không?** Không; phải có capability/semantics rõ, đặc biệt với WORM/versioning.
+**6. Does a port need to be strictly "cloud agnostic"?** No; it must expose clear capabilities and semantics, especially for WORM/versioning.
 
-**7. Tại sao port tên `CloudService.invoke(Map)` thường kém?** Mất type safety, business intent và error taxonomy.
+**7. Why is a port like `CloudService.invoke(Map)` usually poor design?** It loses type safety, business intent, and error taxonomy.
 
-**8. OSS SDK Java V1 khác V2?** V1 dùng `com.aliyun.oss.OSS`/`OSSClientBuilder`, V2 dùng `com.aliyun.sdk.service.oss2.OSSClient`.
+**8. How does OSS SDK Java V1 differ from V2?** V1 uses `com.aliyun.oss.OSS`/`OSSClientBuilder`; V2 uses `com.aliyun.sdk.service.oss2.OSSClient`.
 
-**9. Alibaba Cloud SDK Java V2.0 khác OSS SDK Java 2.0 ở đâu?** Generic OpenAPI SDK dùng generated clients, `tea-openapi.Config`; OSS SDK V2 là client riêng cho object storage.
+**9. How does Alibaba Cloud SDK Java V2.0 differ from OSS SDK Java 2.0?** Generic OpenAPI SDK uses generated clients and `tea-openapi.Config`; OSS SDK V2 is a dedicated client for object storage.
 
-**10. Maven dependency OSS Java V2 được docs Quick Start 10/2026 dùng?** `com.aliyun:alibabacloud-oss-v2` với ví dụ version `0.5.1`.
+**10. What Maven dependency does the 10/2026 Quick Start docs use for OSS Java V2?** `com.aliyun:alibabacloud-oss-v2` with example version `0.5.1`.
 
-**11. Java 17 record có ưu điểm gì trong contract?** Immutable value object đơn giản, validation trong compact constructor; không để SDK models xâm nhập core.
+**11. What advantages do Java 17 records offer for contracts?** Simple immutable value objects with validation in compact constructors, keeping SDK models out of the core.
 
-**12. Bucket name có nên là input public của use case?** Không mặc định; phải từ trusted configuration hoặc policy-controlled storage profile.
+**12. Should bucket names be a public input to a use case?** Not by default; they should come from trusted configuration or policy-controlled storage profiles.
 
-**13. Report reference khác object key thô?** Reference là opaque identifier/capability đã quản lý; object key thuộc adapter/metadata.
+**13. How does a report reference differ from a raw object key?** A reference is a managed opaque identifier/capability; the object key belongs to the adapter/metadata.
 
-**14. Vì sao String CSV chỉ nên dùng dữ liệu nhỏ?** Giữ toàn bộ nội dung trong memory, có nguy cơ OOM.
+**14. Why should String CSV only be used for small payloads?** Holding the entire payload in memory risks OOM.
 
-**15. Làm sao xử lý file vài GB?** Streaming/multipart/resumable adapter với content length, checksum, bounded buffer và stream ownership.
+**15. How should multi-GB files be handled?** With a streaming/multipart/resumable adapter specifying content length, checksum, bounded buffers, and stream ownership.
 
-**16. `GetObjectResult` phải được đóng?** Có, đóng body/response bằng try-with-resources để tránh leak connections.
+**16. Must `GetObjectResult` be closed?** Yes, close the body/response using try-with-resources to avoid connection leaks.
 
-**17. Có thể coi OSS ETag luôn là MD5 không?** Không, multipart/encryption/transform có thể có semantics khác.
+**17. Can OSS ETag always be treated as MD5?** No, multipart uploads, encryption, and transforms can have different semantics.
 
-**18. Vì sao key nên có tenant opaque ID, date, version?** Giúp phân quyền, quản lý lifecycle, tìm kiếm/trace mà không đưa PII vào path.
+**18. Why include tenant opaque ID, date, and version in keys?** It aids authorization, lifecycle management, and lookup/tracing without putting PII in paths.
 
-**19. Gọi PutObject cùng key hai lần có miễn phí và exactly-once?** Không, requests/versions/storage có thể phát sinh thêm và overwrite sai nội dung.
+**19. Is calling `PutObject` twice on the same key free and exactly-once?** No, extra requests/versions/storage can be billed and different content can overwrite incorrectly.
 
-**20. Presigned URL có cần bảo vệ?** Có, nó là bearer capability trong thời gian còn hạn.
+**20. Do presigned URLs need protection?** Yes, they act as bearer capabilities while valid.
 
-**21. RDS trong Spring Boot truy cập dữ liệu chủ yếu bằng gì?** JDBC/MySQL driver/JPA/JdbcTemplate; không dùng OSS SDK.
+**21. How does Spring Boot primarily access RDS data?** Via JDBC/MySQL driver/JPA/JdbcTemplate; not via the OSS SDK.
 
-**22. `@Transactional` có rollback OSS PutObject không?** Không. Nó chỉ quản lý transaction resource phù hợp, ví dụ RDS datasource.
+**22. Does `@Transactional` roll back an OSS `PutObject`?** No. It only manages compatible transactional resources, such as the RDS datasource.
 
-**23. Outbox dùng để làm gì?** Lưu event intent cùng DB transaction, relay chuyển bất đồng bộ và retry nếu transport lỗi.
+**23. What is the outbox used for?** Storing event intent in the same DB transaction so a relay can publish asynchronously and retry on transport failure.
 
-**24. Outbox có tạo exactly-once event delivery không?** Không; relay có thể publish lại, consumer cần dedup.
+**24. Does an outbox guarantee exactly-once event delivery?** No; the relay can republish, so consumers must deduplicate.
 
-**25. EventBridge management API khác data API?** Management quản trị bus/rules; PutEvents data API để phát event.
+**25. How does the EventBridge management API differ from the data API?** Management administers buses/rules; the `PutEvents` data API publishes events.
 
-**26. Vì sao event ID phải ổn định khi retry?** Để downstream nhận ra duplicate delivery.
+**26. Why must an event ID remain stable across retries?** So downstream consumers can detect duplicate deliveries.
 
-**27. Khi OSS upload đã thành công nhưng response bị timeout, trạng thái là gì?** Unknown outcome; verify object trước replay.
+**27. When an OSS upload succeeds on the server but the response times out, what state is it in?** Unknown outcome; verify the object before replaying.
 
-**28. `NoSuchKey` và `AccessDenied` có nên map chung thành Optional.empty không?** Không, một bên thiếu resource, một bên không được phép/thiếu IAM.
+**28. Should `NoSuchKey` and `AccessDenied` both map to `Optional.empty`?** No; one is a missing resource while the other is unauthorized/missing IAM permissions.
 
-**29. `TeaUnretryableException` gợi ý điều gì?** Generic SDK OpenAPI đã hết attempts hoặc lỗi transport; cần kiểm network/last request theo docs.
+**29. What does `TeaUnretryableException` indicate?** The generic OpenAPI SDK exhausted attempts or hit a transport error; inspect network/last request per docs.
 
-**30. Retry 429/503 nên thế nào?** Bounded attempts và exponential backoff/jitter, không vô hạn.
+**30. How should 429/503 be retried?** With bounded attempts and exponential backoff/jitter, never infinitely.
 
-**31. Vì sao không dùng static AccessKey lâu dài trên ACK?** Rò rỉ và rotation khó; ưu tiên RRSA/OIDC/STS role.
+**31. Why avoid long-lived static AccessKeys on ACK?** Leakage risks and difficult rotation; prefer RRSA/OIDC/STS roles.
 
-**32. RAM trust policy và access policy khác gì?** Trust quyết định ai có thể assume; access quyết định role có quyền thao tác tài nguyên nào.
+**32. How does a RAM trust policy differ from an access policy?** Trust controls who can assume the role; access controls which resources and actions the role can perform.
 
-**33. `EnvironmentVariableCredentialsProvider` của OSS V2 tự động lấy RRSA không?** Không giả định; docs dùng `credentials-java` bridge cho extended providers.
+**33. Does OSS V2 `EnvironmentVariableCredentialsProvider` automatically pick up RRSA?** Do not assume so; docs use a `credentials-java` bridge for extended providers.
 
-**34. Nếu ACK Pod đến được OSS endpoint nhưng 403, đó là lỗi mạng?** Chưa chắc; thường IAM/bucket policy/signing, phải đối chiếu request ID.
+**34. If an ACK Pod reaches the OSS endpoint and gets 403, is it a network error?** Usually not; it typically indicates IAM/bucket policy/signing issues—inspect the request ID.
 
-**35. Lợi ích của Fake adapter?** Test use case nhanh/độc lập cloud và kiểm failure paths.
+**35. What is the benefit of fake adapters?** Fast, cloud-independent use-case testing and failure-path verification.
 
-**36. Fake unit test có thay sandbox contract test được không?** Không, không kiểm signing/network/SDK versions và provider semantics.
+**36. Can fake unit tests replace sandbox contract tests?** No; fakes do not test request signing, networking, SDK versions, or provider semantics.
 
-**37. Vì sao cần test timeout-after-write?** Vì effect có thể đã xảy ra dù caller nhận lỗi, retry có nguy cơ trùng.
+**37. Why test timeout-after-write?** Because the side effect may have already occurred even though the caller saw an error, risking duplicate effects on retry.
 
-**38. Vì sao local và cloud profiles không nên cùng cung cấp một port bean?** DI có ambiguous candidate và sai adapter môi trường.
+**38. Why shouldn't local and cloud profiles both register a bean for the same port?** DI fails with an ambiguous candidate or picks the wrong environment adapter.
 
-**39. Mục đích dependency tree khi upgrade SDK?** Phát hiện xung đột binary/transitive gây `NoSuchMethodError`.
+**39. What is the purpose of checking the dependency tree when upgrading an SDK?** Detecting binary/transitive conflicts that cause `NoSuchMethodError`.
 
-**40. Metric labels có nên chứa object key/request ID không?** Không; rất nhiều giá trị unique làm tăng cardinality và chi phí.
+**40. Should metric labels contain object keys or request IDs?** No; unbounded unique values cause cardinality and cost explosions.
 
-**41. Hikari pool sizing theo gì?** Tổng Pods, RDS max connections, expected concurrency và SLO, không chọn một số lớn tuỳ ý.
+**41. What determines Hikari pool sizing?** Total Pods, RDS max connections, expected concurrency, and SLOs—never pick an arbitrarily large number.
 
-**42. `ReportStorage` port có nên chứa SSL private key?** Không; quản lý secret ở infrastructure/composition root.
+**42. Should the `ReportStorage` port hold SSL private keys?** No; manage secrets in infrastructure/composition root.
 
-**43. Làm sao tránh endpoint SSRF?** Endpoint allowlist từ config, giới hạn network egress; không tin URL do caller truyền.
+**43. How do you prevent endpoint SSRF?** Allowlist endpoints from configuration and restrict network egress; never trust caller-supplied URLs.
 
-**44. Khi đổi OSS SDK V1→V2, có phải sửa REST Controller không?** Không nếu application port semantics giữ nguyên.
+**44. When upgrading OSS SDK V1→V2, must the REST Controller change?** No, provided the application port semantics remain unchanged.
 
-**45. Vì sao không thể xóa versioned OSS reports bằng một `DeleteObject` thông thường rồi báo purge?** Previous versions/delete markers có thể còn, retention/WORM có thể chặn.
+**45. Why doesn't a single standard `DeleteObject` purge a versioned OSS report?** Previous versions and delete markers may remain, and retention/WORM may block deletion.
 
-**46. `202 Accepted` thích hợp khi nào?** API chỉ nhận yêu cầu và xử lý bất đồng bộ, cung cấp job/report status.
+**46. When is `202 Accepted` appropriate?** When the API only accepts the request for asynchronous processing and provides job/report status tracking.
 
-**47. Tại sao phải kiểm checksum trước publish?** Tránh cung cấp báo cáo thiếu/sai dữ liệu dù OSS PUT đã trả thành công.
+**47. Why verify checksums before publishing?** To avoid serving corrupted or incomplete reports even when OSS PUT returned success.
 
-**48. Cách làm rõ owner của report creation?** Gắn tenant authenticated, business date, code version và correlation ID.
+**48. How do you establish ownership of report creation?** Bind authenticated tenant, business date, code version, and correlation ID.
 
-**49. Cost per verified report khác cost per PUT ra sao?** Đếm toàn bộ resources và chỉ report đạt quality/published, thay vì mọi PUT.
+**49. How does cost per verified report differ from cost per PUT?** It accounts for all consumed resources divided only by verified, published reports rather than raw PUTs.
 
-**50. Điều kiện hoàn thành một tích hợp đáng tin cậy?** Contract rõ, idempotent state machine, security/least privilege, network & SDK đúng, có tests/metrics/runbooks/FinOps, không chỉ chạy một happy-path request.
+**50. What defines a complete, reliable integration?** Clear contracts, idempotent state machine, security/least privilege, proper networking and SDK usage, tests/metrics/runbooks/FinOps—not merely one happy-path SDK call succeeding.
 
-## 40. Tài liệu chính thức và nguồn tham khảo
+## 40. Official documentation and references
 
-Các nguồn đã được đối chiếu đến **ngày 29/11/2026**. Trang docs có thể cập nhật SDK version, service endpoints, role types, IAM actions, Region availability hoặc restrictions theo từng thời điểm. Với code production, mở **cùng API/reference version đã pin** để xác nhận constructor/exception fields trước khi build và triển khai.
+Sources were cross-referenced up to **2026-11-29**. Documentation pages may update SDK versions, service endpoints, role types, IAM actions, Region availability, or restrictions over time. For production code, check the **exact pinned API/reference version** to confirm constructor/exception fields before building and deploying.
 
-1. [OSS SDK for Java 2.0 (preview)](https://www.alibabacloud.com/help/en/oss/developer-reference/oss-sdk-for-java-2-0/) — Maven `alibabacloud-oss-v2`, credentials providers, client builder, timeouts, retry, private endpoints, STS/RRSA bridge; cập nhật 27/05/2026.
-2. [OSS SDK quick start](https://www.alibabacloud.com/help/en/oss/user-guide/oss-sdk-quick-start) — Java V2 `PutObjectRequest`/`BinaryData`/`GetObjectResult`, ví dụ Maven `0.5.1` và chính sách CNAME; cập nhật 12/10/2026.
-3. [OSS SDK Java V1](https://www.alibabacloud.com/help/en/oss/developer-reference/oss-java-sdk/) — `com.aliyun.oss.OSS`, `OSSClientBuilder` và client exception/transport handling.
-4. [OSS Java V1 – Download objects](https://www.alibabacloud.com/help/en/oss/developer-reference/download-objects-9) — versioned bucket/current version/delete markers, `GetObject` semantics; cập nhật 21/08/2026.
-5. [OSS – Query metadata](https://www.alibabacloud.com/help/en/oss/developer-reference/query-object-metadata-3) — `HeadObject`, current version và request permissions; cập nhật 21/09/2026.
-6. [Alibaba Cloud SDK V2 Java integration](https://www.alibabacloud.com/help/en/sdk/developer-reference/v2-java-integrated-sdk) — generated OpenAPI Java clients, credentials và SDK version; cập nhật 11/09/2026.
+1. [OSS SDK for Java 2.0 (preview)](https://www.alibabacloud.com/help/en/oss/developer-reference/oss-sdk-for-java-2-0/) — Maven `alibabacloud-oss-v2`, credentials providers, client builder, timeouts, retries, private endpoints, STS/RRSA bridge; updated 2026-05-27.
+2. [OSS SDK quick start](https://www.alibabacloud.com/help/en/oss/user-guide/oss-sdk-quick-start) — Java V2 `PutObjectRequest`/`BinaryData`/`GetObjectResult`, Maven `0.5.1` example, and CNAME policy; updated 2026-10-12.
+3. [OSS SDK Java V1](https://www.alibabacloud.com/help/en/oss/developer-reference/oss-java-sdk/) — `com.aliyun.oss.OSS`, `OSSClientBuilder`, and client exception/transport handling.
+4. [OSS Java V1 – Download objects](https://www.alibabacloud.com/help/en/oss/developer-reference/download-objects-9) — versioned buckets/current version/delete markers, `GetObject` semantics; updated 2026-08-21.
+5. [OSS – Query metadata](https://www.alibabacloud.com/help/en/oss/developer-reference/query-object-metadata-3) — `HeadObject`, current version, and request permissions; updated 2026-09-21.
+6. [Alibaba Cloud SDK V2 Java integration](https://www.alibabacloud.com/help/en/sdk/developer-reference/v2-java-integrated-sdk) — generated OpenAPI Java clients, credentials, and SDK versions; updated 2026-09-11.
 7. [SDK V2 Java common dependencies/config](https://www.alibabacloud.com/help/en/sdk/developer-reference/v2-java-sdk/) — `tea-openapi.Config`, HTTP/proxy/timeout config, shared dependencies.
 8. [Alibaba Cloud SDK V2 credentials](https://www.alibabacloud.com/help/en/sdk/developer-reference/v2-manage-access-credentials) — `credentials-java`, provider chain, ECS role, OIDC/RAM role ARN.
-9. [Alibaba Cloud SDK Java FAQ](https://www.alibabacloud.com/help/en/sdk/developer-reference/java-faq) — AK/provider errors, SDK runtime version collisions, timeout errors; cập nhật 22/10/2026.
-10. [Alibaba Cloud SDK V2 exception handling](https://www.alibabacloud.com/help/en/sdk/developer-reference/exception-handling) — `TeaException`, `TeaUnretryableException`, error metadata; cập nhật 04/06/2026.
-11. [Alibaba Cloud SDK Java generalized API call](https://www.alibabacloud.com/help/en/sdk/developer-reference/generalized-call-java) — `teaopenapi.Client` và Params khi không có generated SDK method.
-12. [RAM – Assume a role](https://www.alibabacloud.com/help/en/ram/user-guide/assume-a-ram-role) — STS assume role, trust, session policies; cập nhật 01/09/2026.
-13. [RAM – RAM role overview](https://www.alibabacloud.com/help/en/ram/user-guide/ram-role-overview) — temporary STS credentials, principal/trust/access policy; cập nhật 13/10/2026.
-14. [RAM – What is STS](https://www.alibabacloud.com/help/en/ram/user-guide/what-is-sts) — identity credential components và session expiration; cập nhật 11/09/2026.
-15. [ECS – Prevent credential leakage](https://www.alibabacloud.com/help/en/ecs/user-guide/protect-alibaba-cloud-accounts-and-prevent-credential-leakage) — instance roles và secure metadata.
+9. [Alibaba Cloud SDK Java FAQ](https://www.alibabacloud.com/help/en/sdk/developer-reference/java-faq) — AK/provider errors, SDK runtime version collisions, timeout errors; updated 2026-10-22.
+10. [Alibaba Cloud SDK V2 exception handling](https://www.alibabacloud.com/help/en/sdk/developer-reference/exception-handling) — `TeaException`, `TeaUnretryableException`, error metadata; updated 2026-06-04.
+11. [Alibaba Cloud SDK Java generalized API call](https://www.alibabacloud.com/help/en/sdk/developer-reference/generalized-call-java) — `teaopenapi.Client` and Params when no generated SDK method exists.
+12. [RAM – Assume a role](https://www.alibabacloud.com/help/en/ram/user-guide/assume-a-ram-role) — STS assume role, trust, session policies; updated 2026-09-01.
+13. [RAM – RAM role overview](https://www.alibabacloud.com/help/en/ram/user-guide/ram-role-overview) — temporary STS credentials, principal/trust/access policy; updated 2026-10-13.
+14. [RAM – What is STS](https://www.alibabacloud.com/help/en/ram/user-guide/what-is-sts) — identity credential components and session expiration; updated 2026-09-11.
+15. [ECS – Prevent credential leakage](https://www.alibabacloud.com/help/en/ecs/user-guide/protect-alibaba-cloud-accounts-and-prevent-credential-leakage) — instance roles and secure metadata.
 16. [ACK – Authorization overview](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/authorization-overview/) — RBAC/RAM, RRSA ServiceAccount-level cloud permissions.
-17. [RDS MySQL – Connect from application](https://www.alibabacloud.com/help/en/rds/apsaradb-rds-for-mysql/use-an-application-to-connect-to-an-apsaradb-rds-for-mysql-instance) — Java JDBC, DB endpoint/whitelist/private access; cập nhật 30/03/2026.
-18. [EventBridge – SDK for Java](https://www.alibabacloud.com/help/en/eventbridge/developer-reference/sdk-for-java-user-guide) — data SDK vs management SDK và PutEvents.
-19. [EventBridge – CloudEvents SDK Java](https://www.alibabacloud.com/help/en/eventbridge/developer-reference/use-sdk-for-java-to-publish-events) — CloudEvents 1.0, binary/structured HTTP, event attributes, status checks; cập nhật 11/03/2026.
-20. [EventBridge – PutEvents API](https://www.alibabacloud.com/help/en/eventbridge/developer-reference/api-eventbridge-2020-04-01-putevents) — data API parameters, event bus, request/result semantics; cập nhật 08/09/2026.
-21. [EventBridge – PutEvents limits](https://www.alibabacloud.com/help/en/eventbridge/putevents) — event size/batch limits, theo tài liệu API legacy; kiểm phiên bản mới khi vận hành.
-22. [OSS – Data protection overview](https://www.alibabacloud.com/help/en/oss/user-guide/data-protection-overview) — versioning, replication và integrity controls.
+17. [RDS MySQL – Connect from application](https://www.alibabacloud.com/help/en/rds/apsaradb-rds-for-mysql/use-an-application-to-connect-to-an-apsaradb-rds-for-mysql-instance) — Java JDBC, DB endpoint/whitelist/private access; updated 2026-03-30.
+18. [EventBridge – SDK for Java](https://www.alibabacloud.com/help/en/eventbridge/developer-reference/sdk-for-java-user-guide) — data SDK vs management SDK and PutEvents.
+19. [EventBridge – CloudEvents SDK Java](https://www.alibabacloud.com/help/en/eventbridge/developer-reference/use-sdk-for-java-to-publish-events) — CloudEvents 1.0, binary/structured HTTP, event attributes, status checks; updated 2026-03-11.
+20. [EventBridge – PutEvents API](https://www.alibabacloud.com/help/en/eventbridge/developer-reference/api-eventbridge-2020-04-01-putevents) — data API parameters, event bus, request/result semantics; updated 2026-09-08.
+21. [EventBridge – PutEvents limits](https://www.alibabacloud.com/help/en/eventbridge/putevents) — event size/batch limits per legacy API docs; verify current versions when operating.
+22. [OSS – Data protection overview](https://www.alibabacloud.com/help/en/oss/user-guide/data-protection-overview) — versioning, replication, and integrity controls.
 23. [OSS – Versioning overview](https://www.alibabacloud.com/help/en/oss/user-guide/overview-78/) — current/previous versions, delete markers, costs.
-24. [OSS – Retention policies](https://www.alibabacloud.com/help/en/oss/user-guide/oss-retention-policies) — WORM/retention và immutable data; kiểm trước cleanup.
-25. [OSS – Data lifecycle overview](https://www.alibabacloud.com/help/en/oss/user-guide/overview-54/) — lifecycle/storage class, object expiration và asynchronous operations.
+24. [OSS – Retention policies](https://www.alibabacloud.com/help/en/oss/user-guide/oss-retention-policies) — WORM/retention and immutable data; verify before cleanup.
+25. [OSS – Data lifecycle overview](https://www.alibabacloud.com/help/en/oss/user-guide/overview-54/) — lifecycle/storage class, object expiration, and asynchronous operations.
 
-### Tổng kết
+### Summary
 
-Thiết kế **application interfaces và adapters** là cách tích hợp OSS, RDS, EventBridge, RAM/STS và các dịch vụ Alibaba Cloud **mà không trói nghiệp vụ vào SDK**. Core nên mô tả **điều ứng dụng cần làm** bằng typed business contracts; mỗi outbound adapter chịu trách nhiệm **service SDK, credentials, endpoint, timeouts/retry, mapping lỗi và resources**.
+Designing **application interfaces and adapters** is how you integrate OSS, RDS, EventBridge, RAM/STS, and other Alibaba Cloud services **without tying business logic to SDKs**. The core should express **what the application needs to do** through typed business contracts; each outbound adapter owns **its service SDK, credentials, endpoints, timeouts/retries, error mapping, and resources**.
 
-Để hệ thống đáng tin khi có lỗi thật, cần bổ sung **business idempotency keys, RDS transactional outbox, deterministic object references, readback/checksum, safe retries, credential rotation và reconciliation**. Một tích hợp chỉ hoàn tất khi **đúng nghiệp vụ, không lộ dữ liệu, chịu được timeout/retry, kiểm thử được không cần cloud, quan sát được ở production và có chi phí hợp lý** – không phải chỉ khi một SDK method chạy thành công.
+To keep the system reliable during real failures, add **business idempotency keys, an RDS transactional outbox, deterministic object references, readback/checksums, safe retries, credential rotation, and reconciliation**. An integration is only complete when it is **business-correct, leaks no data, tolerates timeouts/retries, is testable without the cloud, observable in production, and cost-effective**—not merely when a single SDK method succeeds.

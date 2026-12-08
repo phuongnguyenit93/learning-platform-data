@@ -1,14 +1,14 @@
-# Mẫu Front Controller và điểm tiếp nhận tập trung
+# Front Controller Pattern and Centralized Entry Point
 
-Trong ứng dụng web, nhiều request có thể cần dùng chung các bước như xác định người dùng, kiểm tra quyền truy cập, ghi log, chọn ngôn ngữ, xử lý lỗi và chuẩn bị phản hồi. Nếu mỗi trang hoặc mỗi Controller tự thực hiện các bước này, mã nguồn dễ bị lặp và cách xử lý giữa các endpoint có thể không nhất quán.
+In a web application, many requests may need to share common steps such as identifying the user, checking access permissions, logging, selecting the locale, handling errors, and preparing the response. If every page or Controller implements these steps on its own, code easily becomes duplicated and handling across endpoints can become inconsistent.
 
-**Front Controller** là mẫu thiết kế đặt một điểm tiếp nhận tập trung trước các chức năng xử lý request cụ thể. Điểm tiếp nhận này nhận request, thực hiện hoặc phối hợp các xử lý dùng chung, xác định handler phù hợp rồi chuyển request đến handler đó. Handler chuyên biệt xử lý chức năng tương ứng, còn Front Controller tập trung vào luồng giao tiếp chung.
+**Front Controller** is a design pattern that places a centralized entry point in front of specific request-handling features. This entry point receives requests, executes or coordinates shared processing, identifies the appropriate handler, and dispatches the request to that handler. Specialized handlers handle their respective features, while the Front Controller focuses on the shared communication flow.
 
-Trong kiến trúc **Model–View–Controller (MVC)** trên web, Front Controller thường là cổng vào của tầng web. Nó không thay thế Model, View hay các Controller xử lý từng chức năng. Mục tiêu là thống nhất cách request đi vào ứng dụng và cách kết quả được trả về, trong khi vẫn giữ trách nhiệm của từng chức năng rõ ràng.
+In the **Model–View–Controller (MVC)** architecture on the web, the Front Controller is typically the gateway of the web layer. It does not replace the Model, the View, or the Controllers handling individual features. Its goal is to unify how requests enter the application and how results are returned, while keeping each feature's responsibilities clear.
 
-## 1. Vấn đề khi mỗi trang tự tiếp nhận request
+## 1. The Problem When Every Page Handles Requests Independently
 
-Hãy hình dung một hệ thống có các chức năng xem sản phẩm, tạo đơn hàng, xem hồ sơ và quản lý tài khoản. Nếu mỗi Servlet hoặc endpoint tự xử lý toàn bộ quy trình tiếp nhận, mã nguồn có thể trông như sau:
+Imagine a system with features for viewing products, creating orders, viewing profiles, and managing accounts. If each Servlet or endpoint handles the entire intake process on its own, the source code might look like this:
 
 ~~~java
 public class ProductServlet extends HttpServlet {
@@ -17,10 +17,10 @@ public class ProductServlet extends HttpServlet {
             HttpServletRequest request,
             HttpServletResponse response
     ) throws IOException {
-        // Tự kiểm tra đăng nhập.
-        // Tự ghi log và chọn ngôn ngữ.
-        // Tự xử lý lỗi.
-        // Tải sản phẩm và hiển thị trang.
+        // Check login manually.
+        // Log and select locale manually.
+        // Handle errors manually.
+        // Load products and display the page.
     }
 }
 
@@ -30,41 +30,41 @@ public class OrderServlet extends HttpServlet {
             HttpServletRequest request,
             HttpServletResponse response
     ) throws IOException {
-        // Lặp lại kiểm tra đăng nhập.
-        // Lặp lại ghi log và chọn ngôn ngữ.
-        // Lặp lại xử lý lỗi.
-        // Tạo đơn hàng và trả phản hồi.
+        // Repeat login check.
+        // Repeat logging and locale selection.
+        // Repeat error handling.
+        // Create order and return response.
     }
 }
 ~~~
 
-Khi số lượng endpoint tăng, các vấn đề thường xuất hiện:
+As the number of endpoints grows, common issues emerge:
 
-- Cùng một bước xác thực hoặc ghi log được viết ở nhiều nơi.
-- Mỗi endpoint xử lý lỗi theo một cách khác nhau.
-- Việc thay đổi quy tắc chung đòi hỏi sửa nhiều lớp.
-- Khó bảo đảm mọi request đều đi qua cùng chính sách bảo mật.
-- Luồng request không có một điểm dễ quan sát để đo thời gian, gắn mã tương quan hoặc thu thập thông tin chẩn đoán.
+- The same authentication or logging steps are written in multiple places.
+- Each endpoint handles errors differently.
+- Changing a shared rule requires editing many classes.
+- It is hard to ensure every request goes through the same security policy.
+- The request flow lacks a single observable point to measure timing, attach correlation IDs, or collect diagnostic information.
 
-Front Controller gom phần tiếp nhận chung vào một nơi. Các handler riêng vẫn chịu trách nhiệm cho từng chức năng.
+Front Controller gathers shared intake into one place. Individual handlers remain responsible for their specific features.
 
-## 2. Front Controller là gì?
+## 2. What Is a Front Controller?
 
-Front Controller là một thành phần đứng trước các handler của ứng dụng và tiếp nhận các request thuộc phạm vi được cấu hình. Sau khi nhận request, nó thường thực hiện các bước:
+A Front Controller is a component sitting in front of the application's handlers that receives requests within its configured scope. Upon receiving a request, it typically performs these steps:
 
-1. Tạo hoặc lấy ngữ cảnh request như mã tương quan, thông tin người dùng và locale.
-2. Áp dụng các xử lý chung ở tầng web hoặc phối hợp với filter/interceptor.
-3. Xác định handler dựa trên đường dẫn, HTTP method và các điều kiện định tuyến.
-4. Chuyển request cùng dữ liệu đã được chuẩn bị đến handler.
-5. Nhận kết quả hoặc lỗi từ handler.
-6. Chuyển kết quả thành View, JSON, redirect hoặc HTTP response.
+1. Create or retrieve request context such as correlation ID, user information, and locale.
+2. Apply shared web-layer processing or coordinate with filters/interceptors.
+3. Identify the handler based on path, HTTP method, and routing conditions.
+4. Forward the request and prepared data to the handler.
+5. Receive the result or error from the handler.
+6. Convert the result into a View, JSON, redirect, or HTTP response.
 
-Front Controller là điểm tiếp nhận tập trung, không phải một lớp phải chứa toàn bộ nghiệp vụ của ứng dụng. Nó có thể ủy quyền cho bộ định tuyến, bộ ánh xạ handler, bộ xử lý lỗi, bộ phân giải View và các Controller chuyên biệt.
+Front Controller is a centralized entry point, not a class that must contain all application business logic. It can delegate to a router, handler mapper, error handler, view resolver, and specialized Controllers.
 
 ~~~mermaid
 flowchart TD
-    B[Trình duyệt / API client] --> F[Front Controller]
-    F --> C[Ngữ cảnh và xử lý chung]
+    B[Browser / API client] --> F[Front Controller]
+    F --> C[Context and shared processing]
     C --> R[Handler Mapping / Router]
     R --> H1[Product Controller]
     R --> H2[Order Controller]
@@ -82,41 +82,41 @@ flowchart TD
     F --> B
 ~~~
 
-Sơ đồ mô tả vai trò ở mức khái quát. Trong một framework, handler mapping, adapter và view resolver có thể là các thành phần riêng. Không nhất thiết tất cả phải nằm trong cùng một lớp Front Controller.
+The diagram illustrates roles at a high level. In a framework, handler mapping, adapter, and view resolver may be separate components. They do not all have to live inside a single Front Controller class.
 
-## 3. Front Controller phối hợp với MVC như thế nào?
+## 3. How Front Controller Collaborates with MVC
 
-Ba vai trò MVC vẫn giữ ý nghĩa riêng:
+The three MVC roles retain their distinct meanings:
 
-| Thành phần | Trách nhiệm trong ứng dụng web |
+| Component | Responsibility in a Web Application |
 |---|---|
-| **Model** | Quản lý trạng thái và quy tắc nghiệp vụ; cung cấp dữ liệu hoặc kết quả use case |
-| **View** | Trình bày dữ liệu thành HTML hoặc định dạng phản hồi phù hợp |
-| **Controller chức năng** | Xử lý một nhóm endpoint hoặc thao tác cụ thể; gọi nghiệp vụ và chuẩn bị dữ liệu phản hồi |
-| **Front Controller** | Tiếp nhận request tập trung, điều phối định tuyến và các xử lý chung của tầng web |
+| **Model** | Manages business state and rules; provides data or use case results |
+| **View** | Presents data as HTML or an appropriate response format |
+| **Feature Controller** | Handles a specific group of endpoints or actions; invokes business logic and prepares response data |
+| **Front Controller** | Receives requests centrally, coordinates routing and shared web-layer processing |
 
-Ví dụ, request `POST /orders` có thể đi qua Front Controller trước khi được chuyển đến `OrderController`. Front Controller không tự tính tổng tiền hay kiểm tra tồn kho. `OrderController` tiếp nhận dữ liệu biểu mẫu và gọi use case tạo đơn; Model hoặc dịch vụ nghiệp vụ xác định đơn có hợp lệ không.
+For example, a `POST /orders` request can pass through the Front Controller before being routed to `OrderController`. The Front Controller does not calculate order totals or check inventory itself. `OrderController` receives form data and invokes the create order use case; the Model or business service determines whether the order is valid.
 
-Điểm cần nhớ là Front Controller là mẫu tổ chức điểm vào của ứng dụng. Nó có thể đứng trước nhiều Controller chức năng, nhưng không làm biến mất các Controller đó.
+The key takeaway is that Front Controller is a pattern for organizing the application's entry point. It can stand in front of many feature Controllers, without making those Controllers disappear.
 
-## 4. Luồng xử lý một request qua Front Controller
+## 4. Request Flow Through a Front Controller
 
-Giả sử người dùng gửi request xem chi tiết đơn hàng:
+Suppose a user sends a request to view order details:
 
-1. Trình duyệt gửi `GET /orders/ORD-1001`.
-2. Web server hoặc Servlet container chuyển request đến ứng dụng.
-3. Filter chung có thể xử lý CORS, mã tương quan, giới hạn request hoặc xác thực theo cấu hình.
-4. Front Controller tiếp nhận request thuộc phạm vi ứng dụng.
-5. Router hoặc Handler Mapping tìm handler tương ứng với đường dẫn và HTTP method.
-6. Handler được gọi; Controller lấy dữ liệu cần thiết và gọi dịch vụ truy vấn.
-7. Model hoặc application service trả về kết quả.
-8. Controller chọn View hoặc tạo response JSON.
-9. Front Controller hoặc framework phối hợp xử lý kết quả và gửi response về client.
+1. The browser sends `GET /orders/ORD-1001`.
+2. The web server or Servlet container passes the request to the application.
+3. Common filters may handle CORS, correlation IDs, rate limiting, or authentication per configuration.
+4. The Front Controller receives requests within the application's scope.
+5. The Router or Handler Mapping locates the handler matching the path and HTTP method.
+6. The handler is invoked; the Controller reads required data and calls the query service.
+7. The Model or application service returns the result.
+8. The Controller chooses a View or produces a JSON response.
+9. The Front Controller or framework coordinates result handling and sends the response back to the client.
 
 ~~~mermaid
 sequenceDiagram
-    actor User as Người dùng
-    participant Client as Trình duyệt
+    actor User as User
+    participant Client as Browser
     participant Filter as Filter
     participant Front as Front Controller
     participant Map as Handler Mapping
@@ -124,86 +124,86 @@ sequenceDiagram
     participant M as Model / Service
     participant View as View Renderer
 
-    User->>Client: Mở trang chi tiết đơn
+    User->>Client: Open order detail page
     Client->>Filter: GET /orders/ORD-1001
-    Filter->>Front: Chuyển request
-    Front->>Front: Tạo request context
-    Front->>Map: Tìm handler
+    Filter->>Front: Forward request
+    Front->>Front: Create request context
+    Front->>Map: Find handler
     Map-->>Front: OrderController.detail
-    Front->>C: Gọi handler
+    Front->>C: Invoke handler
     C->>M: getOrderSummary(id)
     M-->>C: OrderSummary
-    C-->>Front: View result + dữ liệu
+    C-->>Front: View result + data
     Front->>View: Render template
     View-->>Front: HTML
     Front-->>Filter: HTTP response
     Filter-->>Client: HTTP response
-    Client-->>User: Hiển thị trang
+    Client-->>User: Display page
 ~~~
 
-Đây là một luồng thành công. Khi không tìm thấy handler, hệ thống có thể trả 404; khi HTTP method không được hỗ trợ, có thể trả 405; khi handler phát sinh lỗi, cơ chế xử lý lỗi chung có thể chuyển lỗi thành phản hồi thích hợp.
+This is a success flow. When no handler is found, the system can return 404; when the HTTP method is unsupported, it can return 405; when the handler throws an error, a shared error handling mechanism can convert the error into an appropriate response.
 
-## 5. Những thành phần thường đứng quanh Front Controller
+## 5. Components Commonly Surrounding a Front Controller
 
-Trong một ứng dụng web hoàn chỉnh, điểm tiếp nhận tập trung thường phối hợp với nhiều thành phần. Tên gọi cụ thể phụ thuộc framework.
+In a complete web application, the centralized entry point typically collaborates with several components. Specific names depend on the framework.
 
-### 5.1. Router hoặc Handler Mapping
+### 5.1. Router or Handler Mapping
 
-Router xác định handler nào chịu trách nhiệm cho request. Việc ánh xạ thường dựa trên:
+The Router identifies which handler is responsible for a request. Mapping is usually based on:
 
-- HTTP method như GET, POST, PUT, PATCH hoặc DELETE.
-- Đường dẫn như `/products/{id}`.
-- Content type hoặc `Accept` header khi ứng dụng có nhiều định dạng.
-- Điều kiện định tuyến bổ sung do framework hỗ trợ.
+- HTTP method such as `GET`, `POST`, `PUT`, `PATCH`, or `DELETE`.
+- Path such as `/products/{id}`.
+- Content type or `Accept` header when the application supports multiple formats.
+- Additional routing conditions supported by the framework.
 
-Không nên chỉ kiểm tra chuỗi URL một cách tùy tiện. Router cần xử lý rõ đường dẫn, tham số, phương thức HTTP và trường hợp không có route phù hợp.
+Do not inspect URL strings ad hoc. The Router should cleanly handle paths, parameters, HTTP methods, and cases where no route matches.
 
 ### 5.2. Handler Adapter
 
-Handler Adapter là thành phần biết cách gọi một loại handler cụ thể. Framework có thể hỗ trợ nhiều kiểu handler khác nhau; adapter giúp Front Controller không cần biết chi tiết cách gọi từng kiểu.
+A Handler Adapter is a component that knows how to invoke a specific kind of handler. A framework may support multiple handler types; adapters prevent the Front Controller from needing to know invocation details for each type.
 
 ### 5.3. Interceptor
 
-Interceptor có thể chạy trước hoặc sau handler để xử lý những mối quan tâm chung ở mức MVC, chẳng hạn đo thời gian, gắn dữ liệu bổ sung vào model hiển thị hoặc kiểm tra một điều kiện web nhất định. Interceptor thường có hiểu biết về handler hơn filter.
+An Interceptor can run before or after a handler to handle shared MVC-level concerns, such as timing, attaching extra attributes to the display model, or checking a specific web condition. Interceptors typically have more awareness of the handler than filters do.
 
-### 5.4. Exception Resolver hoặc Error Handler
+### 5.4. Exception Resolver or Error Handler
 
-Thành phần xử lý lỗi chuyển exception thành phản hồi. Ví dụ:
+The error handler translates exceptions into responses. For example:
 
-- Lỗi không tìm thấy tài nguyên thành HTTP 404.
-- Lỗi validation thành biểu mẫu có thông báo hoặc HTTP 400.
-- Lỗi nghiệp vụ thành thông báo phù hợp hoặc HTTP 409.
-- Lỗi không dự kiến thành HTTP 500 cùng mã tương quan để tra log.
+- Resource not found errors into HTTP 404.
+- Validation errors into a form with error messages or HTTP 400.
+- Business errors into an appropriate message or HTTP 409.
+- Unexpected errors into HTTP 500 with a correlation ID for log lookup.
 
-### 5.5. View Resolver hoặc Response Renderer
+### 5.5. View Resolver or Response Renderer
 
-Với ứng dụng trả HTML, View Resolver tìm template dựa trên tên View. Với API, handler có thể trả đối tượng để framework serialize thành JSON hoặc một định dạng khác.
+For applications returning HTML, the View Resolver locates a template based on the View name. For APIs, the handler can return an object for the framework to serialize into JSON or another format.
 
 ### 5.6. Request Context
 
-Request Context chứa dữ liệu chỉ có ý nghĩa trong một request, chẳng hạn mã tương quan, locale, thông tin principal hoặc metadata đã được xác minh. Dữ liệu request cần được quản lý theo vòng đời request, không đặt trong biến instance dùng chung giữa nhiều request.
+The Request Context holds data meaningful only for a single request, such as correlation ID, locale, principal information, or verified metadata. Request data must be managed per request lifecycle, never stored in instance variables shared across multiple requests.
 
-## 6. Front Controller và Filter khác nhau thế nào?
+## 6. How Front Controller Differs from a Filter
 
-Filter và Front Controller đều có thể nằm trên đường đi của request, nhưng vai trò khác nhau.
+Filters and Front Controllers can both sit on a request's path, but their roles differ.
 
-| Tiêu chí | Servlet Filter | Front Controller |
+| Criterion | Servlet Filter | Front Controller |
 |---|---|---|
-| Vị trí | Bao quanh chuỗi xử lý Servlet | Là điểm tiếp nhận trung tâm của tầng ứng dụng hoặc MVC |
-| Mục đích | Xử lý request/response trước hoặc sau Servlet | Định tuyến request đến handler và điều phối phản hồi |
-| Hiểu biết về chức năng | Thường không cần biết Controller cụ thể | Thường phối hợp với route hoặc handler mapping |
-| Ví dụ | CORS, mã tương quan, nén, xác thực ở tầng web | Chuyển `GET /orders/{id}` đến OrderController |
-| Khả năng dừng luồng | Có thể chặn request và tự trả response | Có thể trả lỗi nếu không tìm thấy handler hoặc điều phối không thành công |
+| Position | Wraps the Servlet processing chain | Centralized entry point of the application or MVC layer |
+| Purpose | Processes request/response before or after a Servlet | Routes requests to handlers and orchestrates responses |
+| Feature awareness | Usually does not need to know the specific Controller | Typically works with routes or handler mappings |
+| Examples | CORS, correlation IDs, compression, web-layer authentication | Dispatching `GET /orders/{id}` to `OrderController` |
+| Ability to halt flow | Can block the request and return a response directly | Can return errors if no handler is found or dispatch fails |
 
-Một request có thể đi qua Filter rồi đến Front Controller. Filter không thay thế Router, còn Front Controller không nhất thiết phải tự triển khai mọi chức năng của Filter.
+A request can pass through Filters and then reach the Front Controller. Filters do not replace the Router, and the Front Controller does not need to reimplement every Filter capability.
 
-Trong Spring MVC, `DispatcherServlet` là ví dụ điển hình của Front Controller. Nó tiếp nhận request được ánh xạ, phối hợp HandlerMapping, HandlerAdapter, cơ chế xử lý exception và ViewResolver. Spring Security thường tích hợp qua chuỗi Filter trước khi request đến `DispatcherServlet`.
+In Spring MVC, `DispatcherServlet` is a classic example of a Front Controller. It receives mapped requests and coordinates `HandlerMapping`, `HandlerAdapter`, exception handling, and `ViewResolver`. Spring Security usually integrates through a Filter chain before requests reach `DispatcherServlet`.
 
-## 7. Ví dụ đơn giản với Jakarta Servlet
+## 7. Simple Example with Jakarta Servlet
 
-Có thể triển khai một Front Controller cơ bản bằng cách ánh xạ một Servlet vào một vùng URL của ứng dụng. Ví dụ sau minh họa ý tưởng; trong dự án thực tế nên dùng framework hoặc cấu trúc router đã được kiểm thử thay vì tự xây bộ định tuyến phức tạp.
+A basic Front Controller can be implemented by mapping one Servlet to a URL region of the application. The example below illustrates the idea; in real projects, use a framework or well-tested router instead of building a complex custom router.
 
-### 7.1. FrontControllerServlet tiếp nhận request
+### 7.1. FrontControllerServlet Receives Requests
 
 ~~~java
 @WebServlet(urlPatterns = "/app/*")
@@ -274,15 +274,15 @@ public class FrontControllerServlet extends HttpServlet {
 }
 ~~~
 
-Servlet được ánh xạ vào `/app/*`, nên các request trong vùng đó đi qua cùng một điểm tiếp nhận. `dispatch()` lấy đường dẫn và phương thức HTTP, tìm handler rồi chuyển kết quả sang renderer.
+The Servlet is mapped to `/app/*`, so requests in that region pass through the same entry point. `dispatch()` extracts the path and HTTP method, looks up the handler, and passes the result to the renderer.
 
-Đoạn mã là skeleton minh họa, không phải router hoàn chỉnh. Một triển khai thực tế cần xử lý chính xác URL context path, trailing slash, query string, encoding, request body, content negotiation, HEAD/OPTIONS, phương thức không được hỗ trợ và các trường hợp response đã được commit. Cũng cần phân biệt 404 với 405 và cung cấp header `Allow` khi thích hợp.
+This snippet is an illustrative skeleton, not a complete router. A production implementation must accurately handle URL context paths, trailing slashes, query strings, encoding, request bodies, content negotiation, `HEAD`/`OPTIONS`, unsupported methods, and already-committed responses. It must also distinguish 404 from 405 and provide an `Allow` header when appropriate.
 
-Servlet thường được tạo một lần và xử lý nhiều request đồng thời. Vì vậy, các trường `router` và `viewRenderer` chỉ nên giữ cấu hình hoặc dependency an toàn khi dùng đồng thời; không lưu request, response, user hiện tại hoặc dữ liệu thay đổi theo request trong field của Servlet.
+Servlets are typically instantiated once and handle many concurrent requests. Therefore, fields like `router` and `viewRenderer` should only hold configuration or thread-safe dependencies; never store the request, response, current user, or per-request mutable data in Servlet fields.
 
-### 7.2. Router ánh xạ request đến handler
+### 7.2. Router Maps Requests to Handlers
 
-Một hợp đồng đơn giản có thể như sau:
+A simple contract might look like this:
 
 ~~~java
 public interface RequestHandler {
@@ -302,9 +302,9 @@ public interface Router {
 }
 ~~~
 
-Router chỉ chịu trách nhiệm tìm handler. Nó không nên tự tính giá đơn hàng hoặc truy vấn dữ liệu nghiệp vụ.
+The Router is only responsible for finding a handler. It should not calculate order totals or query business data itself.
 
-### 7.3. Handler chuyên biệt xử lý chức năng
+### 7.3. Specialized Handler Processes the Feature
 
 ~~~java
 public class OrderDetailHandler implements RequestHandler {
@@ -330,9 +330,9 @@ public class OrderDetailHandler implements RequestHandler {
 }
 ~~~
 
-Handler tập trung vào chức năng xem chi tiết đơn hàng. Nó gọi dịch vụ truy vấn và trả kết quả có cấu trúc. Nếu cần phân quyền theo chủ sở hữu đơn, việc kiểm tra phải được thực thi ở phía máy chủ và phù hợp với chính sách ứng dụng.
+The handler focuses on viewing order details. It calls the query service and returns a structured result. If authorization by order owner is needed, that check must be enforced on the server side in accordance with application policy.
 
-### 7.4. Kết quả handler có hợp đồng rõ ràng
+### 7.4. Handler Result Has an Explicit Contract
 
 ~~~java
 public record HandlerResult(
@@ -349,103 +349,103 @@ public record HandlerResult(
 }
 ~~~
 
-Đây chỉ là một cách biểu diễn kết quả View đơn giản. Ứng dụng có API JSON hoặc redirect có thể dùng một kiểu kết quả phân biệt rõ các trường hợp, chẳng hạn sealed interface với `ViewResult`, `JsonResult`, `RedirectResult` và `EmptyResult`. Hợp đồng rõ giúp renderer biết cách tạo phản hồi mà không phải suy đoán từ chuỗi tùy ý.
+This is just one simple way to represent a View result. Applications with JSON APIs or redirects can use a result type that clearly separates cases, such as a sealed interface with `ViewResult`, `JsonResult`, `RedirectResult`, and `EmptyResult`. An explicit contract tells the renderer how to construct the response without guessing from arbitrary strings.
 
-## 8. Định tuyến và xử lý phương thức HTTP
+## 8. Routing and HTTP Method Handling
 
-Front Controller cần phối hợp với router để xử lý đúng ý nghĩa của HTTP method.
+The Front Controller needs to coordinate with the router to properly honor HTTP method semantics.
 
-| Method | Cách dùng thường gặp | Ví dụ |
+| Method | Common Usage | Example |
 |---|---|---|
-| GET | Đọc tài nguyên, không chủ đích thay đổi trạng thái | `GET /products/42` |
-| POST | Tạo tài nguyên hoặc thực hiện một thao tác | `POST /orders` |
-| PUT | Thay thế toàn bộ biểu diễn tài nguyên theo hợp đồng API | `PUT /profiles/7` |
-| PATCH | Cập nhật một phần tài nguyên | `PATCH /profiles/7` |
-| DELETE | Yêu cầu xóa tài nguyên | `DELETE /cart/items/12` |
+| GET | Read a resource without intending to change state | `GET /products/42` |
+| POST | Create a resource or perform an action | `POST /orders` |
+| PUT | Replace the entire resource representation per API contract | `PUT /profiles/7` |
+| PATCH | Partially update a resource | `PATCH /profiles/7` |
+| DELETE | Request deleting a resource | `DELETE /cart/items/12` |
 
-Không nên định tuyến chỉ theo URL mà bỏ qua method. Ví dụ `GET /orders` và `POST /orders` thường phục vụ hai thao tác khác nhau. Nếu route tồn tại nhưng method không được hỗ trợ, phản hồi 405 phù hợp hơn 404; router nên biết method nào được cho phép.
+Do not route solely by URL while ignoring the method. For example, `GET /orders` and `POST /orders` usually serve two distinct actions. If a route exists but the method is unsupported, a 405 response is more accurate than 404; the router should know which methods are allowed.
 
-Với HTML form truyền thống, trình duyệt thường gửi GET hoặc POST. Một số framework hỗ trợ method override để biểu diễn PUT/PATCH/DELETE qua hidden field hoặc header; nếu dùng, cần cấu hình rõ và bảo vệ chống giả mạo request.
+With traditional HTML forms, browsers usually send `GET` or `POST`. Some frameworks support method overrides to express `PUT`/`PATCH`/`DELETE` via hidden fields or headers; if used, configure them carefully and protect against request forgery.
 
-## 9. Xử lý lỗi tập trung
+## 9. Centralized Error Handling
 
-Front Controller là nơi thuận tiện để phối hợp một chiến lược xử lý lỗi thống nhất. Nhưng không phải mọi lỗi đều nên bị biến thành cùng một trang 500.
+The Front Controller is a convenient place to coordinate a unified error handling strategy. However, not every error should be turned into the same 500 page.
 
-| Tình huống | Phản hồi thường phù hợp |
+| Scenario | Typically Appropriate Response |
 |---|---|
-| Không có route phù hợp | 404 Not Found |
-| Có route nhưng method không được hỗ trợ | 405 Method Not Allowed |
-| Dữ liệu request sai định dạng | 400 Bad Request hoặc trả lại biểu mẫu |
-| Chưa xác thực | 401 Unauthorized hoặc chuyển đến trang đăng nhập theo loại ứng dụng |
-| Đã xác thực nhưng không có quyền | 403 Forbidden |
-| Xung đột với trạng thái hiện tại | 409 Conflict |
-| Lỗi không dự kiến | 500 Internal Server Error |
+| No matching route | `404 Not Found` |
+| Route exists but method is unsupported | `405 Method Not Allowed` |
+| Malformed request data | `400 Bad Request` or re-render form |
+| Unauthenticated | `401 Unauthorized` or redirect to login page depending on app type |
+| Authenticated but unauthorized | `403 Forbidden` |
+| Conflict with current state | `409 Conflict` |
+| Unexpected error | `500 Internal Server Error` |
 
-Lỗi nghiệp vụ nên được biểu diễn bằng kết quả hoặc exception có ý nghĩa trong ứng dụng. Lớp web ánh xạ chúng thành HTTP status, trang lỗi hoặc JSON. Không trả stack trace, SQL hoặc thông tin nội bộ cho client. Log nên có mã tương quan để đội vận hành tìm được request liên quan.
+Business errors should be represented by meaningful results or application exceptions. The web layer maps them to HTTP statuses, error pages, or JSON. Do not return stack traces, SQL queries, or internal details to clients. Logs should include a correlation ID so operations teams can locate the corresponding request.
 
-## 10. Bảo mật ở điểm tiếp nhận tập trung
+## 10. Security at the Centralized Entry Point
 
-Front Controller có thể giúp thống nhất một số biện pháp bảo mật, nhưng bản thân việc có một điểm vào không bảo đảm ứng dụng an toàn.
+A Front Controller can help unify some security measures, but merely having a single entry point does not guarantee the application is secure.
 
-### 10.1. Xác thực và phân quyền
+### 10.1. Authentication and Authorization
 
-Có thể dùng Filter hoặc security framework để xác thực request trước khi gọi handler. Tuy nhiên, quyền truy cập còn có thể phụ thuộc vào tài nguyên cụ thể. Ví dụ, người dùng đã đăng nhập vẫn không được xem đơn hàng của người khác. Kiểm tra quyền theo tài nguyên phải được thực hiện ở phía máy chủ, tại tầng phù hợp.
+Filters or a security framework can authenticate requests before invoking handlers. However, access permissions can also depend on specific resources. For example, a logged-in user still cannot view another user's order. Resource-level authorization checks must be enforced on the server side at the appropriate layer.
 
-### 10.2. CSRF và CORS
+### 10.2. CSRF and CORS
 
-Với ứng dụng dùng cookie/session để xác thực, các request thay đổi trạng thái cần được bảo vệ CSRF theo cấu hình phù hợp. CORS kiểm soát việc trình duyệt cho phép origin khác truy cập tài nguyên; nó không thay thế xác thực hoặc phân quyền.
+For applications using cookies/sessions for authentication, state-changing requests need CSRF protection per appropriate configuration. CORS controls whether browsers allow other origins to access resources; it does not replace authentication or authorization.
 
-### 10.3. Kiểm tra dữ liệu đầu vào
+### 10.3. Input Validation
 
-Front Controller có thể phối hợp giới hạn kích thước request, content type và các quy tắc chung. Handler hoặc DTO vẫn cần kiểm tra dữ liệu theo hợp đồng riêng của chức năng. Model phải bảo vệ bất biến nghiệp vụ.
+The Front Controller can coordinate request size limits, content type checks, and general rules. Handlers or DTOs still need to validate data according to each feature's specific contract. The Model must protect business invariants.
 
-### 10.4. Không tin dữ liệu do client gửi
+### 10.4. Do Not Trust Client-Supplied Data
 
-Không dùng giá, vai trò, quyền hạn hoặc trạng thái do client gửi làm nguồn sự thật. Lấy danh tính từ ngữ cảnh xác thực và xác định các giá trị nhạy cảm ở phía máy chủ.
+Do not use prices, roles, permissions, or state sent by the client as the source of truth. Obtain identity from the verified authentication context and determine sensitive values on the server side.
 
-### 10.5. Tài nguyên tĩnh
+### 10.5. Static Resources
 
-Không nhất thiết mọi file CSS, JavaScript, ảnh hoặc font đều phải đi qua Front Controller. Tài nguyên tĩnh thường được phục vụ trực tiếp bởi web server, CDN hoặc static resource handler để tránh chi phí định tuyến và xử lý không cần thiết. Cần cấu hình vùng URL tĩnh rõ ràng để không vô tình bỏ qua chính sách cần thiết hoặc chuyển file tĩnh vào router nghiệp vụ.
+Not every CSS, JavaScript, image, or font file needs to pass through the Front Controller. Static resources are usually served directly by a web server, CDN, or static resource handler to avoid unnecessary routing and processing overhead. Configure explicit static URL paths so required policies are not accidentally bypassed or static files routed into business routers.
 
-## 11. Những việc không nên dồn vào Front Controller
+## 11. What Should Not Be Pushed into the Front Controller
 
-Điểm tiếp nhận tập trung dễ trở thành một lớp quá lớn nếu mọi chức năng đều được đưa vào đó.
+A centralized entry point easily turns into a bloated class if every responsibility is placed inside it.
 
-Không nên để Front Controller:
+Do not let the Front Controller:
 
-- Chứa công thức tính giá, chính sách giảm giá hoặc quy tắc chuyển trạng thái.
-- Có một chuỗi `if/else` dài cho từng URL và từng chức năng.
-- Trực tiếp truy vấn hoặc cập nhật bảng cơ sở dữ liệu.
-- Tạo HTML cho từng trang hoặc biết cấu trúc template cụ thể.
-- Giữ dữ liệu người dùng hoặc request trong field dùng chung.
-- Trở thành nơi duy nhất chứa mọi logic xác thực và phân quyền tài nguyên.
+- Contain pricing formulas, discount policies, or state transition rules.
+- Hold a long `if/else` chain for every URL and feature.
+- Directly query or update database tables.
+- Generate HTML for individual pages or know specific template structures.
+- Hold user or request data in shared fields.
+- Become the sole location for all authentication and resource-level authorization logic.
 
-Hãy ủy quyền cho Router, handler mapping, filter, interceptor, exception handler, Controller chuyên biệt và dịch vụ nghiệp vụ. Front Controller nên làm rõ luồng chung, không hấp thụ trách nhiệm của các thành phần đó.
+Delegate to the Router, handler mapping, filters, interceptors, exception handlers, specialized Controllers, and business services. The Front Controller should clarify the shared flow, not absorb the responsibilities of those components.
 
-## 12. Lợi ích và chi phí của mẫu Front Controller
+## 12. Benefits and Costs of the Front Controller Pattern
 
-| Lợi ích | Chi phí hoặc đánh đổi |
+| Benefit | Cost or Trade-off |
 |---|---|
-| Có điểm quan sát tập trung cho request | Điểm vào trở thành thành phần quan trọng cần vận hành ổn định |
-| Giảm lặp các bước xử lý chung | Cần thiết kế cơ chế mở rộng và đăng ký handler |
-| Định tuyến và xử lý lỗi nhất quán | Router hoặc cấu hình route có thể trở nên phức tạp |
-| Dễ tích hợp logging, tracing, locale và context | Xử lý chung quá nhiều có thể làm tăng độ trễ cho mọi request |
-| Controller chức năng tập trung vào use case | Cần hiểu rõ thứ tự Filter, Interceptor, handler và renderer |
+| Provides a centralized observation point for requests | The entry point becomes a critical component that must run reliably |
+| Reduces duplication of shared processing steps | Requires designing extension and handler registration mechanisms |
+| Consistent routing and error handling | The router or route configuration can become complex |
+| Easy integration of logging, tracing, locale, and context | Excessive shared processing can add latency to every request |
+| Feature Controllers stay focused on use cases | Requires understanding the ordering of Filters, Interceptors, handlers, and renderers |
 
-Front Controller phù hợp khi ứng dụng có nhiều endpoint dùng chung cơ chế tiếp nhận và cần quản lý định tuyến tập trung. Với ứng dụng rất nhỏ chỉ có một vài trang đơn giản, một lớp điều phối riêng có thể chưa tạo đủ giá trị. Framework web hiện đại thường đã cung cấp sẵn mẫu này, nên không cần tự xây lại nếu cơ chế có sẵn đáp ứng yêu cầu.
+Front Controller fits well when an application has many endpoints sharing an intake mechanism and needing centralized route management. For a tiny application with only a few simple pages, a custom dispatch layer may not justify its cost. Modern web frameworks usually provide this pattern out of the box, so there is no need to rebuild it if built-in mechanisms meet requirements.
 
-## 13. Spring MVC: DispatcherServlet là Front Controller
+## 13. Spring MVC: DispatcherServlet as Front Controller
 
-Trong Spring MVC, `DispatcherServlet` là Front Controller của framework. Một request được ánh xạ đến servlet này, sau đó framework phối hợp các thành phần:
+In Spring MVC, `DispatcherServlet` is the framework's Front Controller. Requests are mapped to this servlet, and the framework coordinates the following components:
 
-1. `HandlerMapping` tìm handler phù hợp.
-2. `HandlerAdapter` gọi handler theo kiểu được hỗ trợ.
-3. Controller xử lý chức năng và trả kết quả.
-4. `HandlerExceptionResolver` có thể xử lý exception phát sinh.
-5. `ViewResolver` tìm View nếu handler trả tên View.
-6. View được render thành response; với REST controller, dữ liệu có thể được serialize trực tiếp thành JSON.
+1. `HandlerMapping` finds the matching handler.
+2. `HandlerAdapter` invokes the handler according to its supported type.
+3. The Controller processes the feature and returns a result.
+4. `HandlerExceptionResolver` can handle thrown exceptions.
+5. `ViewResolver` finds a View if the handler returns a View name.
+6. The View is rendered into a response; for REST controllers, data can be serialized directly to JSON.
 
-Một Controller Spring MVC đơn giản:
+A simple Spring MVC Controller:
 
 ~~~java
 @Controller
@@ -469,9 +469,9 @@ public class ProductController {
 }
 ~~~
 
-Controller không cần tự đọc socket hoặc tự tìm template. `DispatcherServlet` và các thành phần của Spring MVC phối hợp các bước hạ tầng; Controller tập trung vào chức năng xem sản phẩm.
+The Controller does not need to read sockets or manually locate templates. `DispatcherServlet` and Spring MVC components coordinate the infrastructure steps; the Controller focuses on viewing a product.
 
-Với API, có thể dùng:
+For an API, you can use:
 
 ~~~java
 @RestController
@@ -490,53 +490,53 @@ public class ProductApiController {
 }
 ~~~
 
-Cùng một Front Controller có thể phục vụ Controller trả HTML và Controller trả dữ liệu API. Sự khác nhau nằm ở hợp đồng phản hồi của handler và cơ chế chuyển đổi dữ liệu.
+The same Front Controller can serve both Controllers returning HTML and Controllers returning API data. The difference lies in the handler's response contract and data conversion mechanism.
 
-## 14. Kiểm thử Front Controller và định tuyến
+## 14. Testing the Front Controller and Routing
 
-Kiểm thử nên bao phủ điểm vào chung và các handler chuyên biệt ở những phạm vi phù hợp.
+Tests should cover the shared entry point and specialized handlers at appropriate scopes.
 
-### Kiểm thử định tuyến
+### Routing Tests
 
-- Đường dẫn và method hợp lệ ánh xạ đến đúng handler.
-- Route không tồn tại trả 404.
-- Method không được hỗ trợ trả 405 và danh sách method được phép khi cần.
-- Path variable được giải mã và chuyển đến handler đúng cách.
-- Route cụ thể và route tổng quát không xung đột ngoài dự kiến.
+- Valid paths and methods map to the right handler.
+- Non-existent routes return 404.
+- Unsupported methods return 405 and the list of allowed methods when needed.
+- Path variables are decoded and passed to the handler properly.
+- Specific routes and general routes do not conflict unexpectedly.
 
-### Kiểm thử xử lý chung
+### Shared Processing Tests
 
-- Mã tương quan được tạo và truyền vào log.
-- Locale hoặc request context được thiết lập đúng.
-- Exception được ánh xạ thành response phù hợp.
-- Filter hoặc interceptor được chạy theo thứ tự đã cấu hình.
-- Request bị từ chối bởi chính sách bảo mật không đi tiếp đến handler.
+- Correlation IDs are generated and propagated to logs.
+- Locale or request context is initialized properly.
+- Exceptions map to appropriate responses.
+- Filters or interceptors execute in the configured order.
+- Requests rejected by security policies do not proceed to the handler.
 
-### Kiểm thử Controller chức năng
+### Feature Controller Tests
 
-- Controller chuyển dữ liệu request thành command hoặc query phù hợp.
-- Dịch vụ nghiệp vụ được gọi với dữ liệu đúng.
-- Kết quả được chuyển thành View, JSON hoặc redirect theo hợp đồng.
-- Lỗi nghiệp vụ được phản hồi đúng và không lộ chi tiết nội bộ.
+- The Controller translates request data into the appropriate command or query.
+- Business services are called with accurate data.
+- Results translate into Views, JSON, or redirects per contract.
+- Business errors produce appropriate responses without leaking internal details.
 
-### Kiểm thử tích hợp
+### Integration Tests
 
-Kiểm tra request đi qua toàn bộ chuỗi Filter, Front Controller, handler mapping, Controller, Model và renderer. Các test này giúp phát hiện lỗi cấu hình URL, thứ tự filter, content negotiation và xử lý response mà unit test riêng lẻ có thể bỏ sót.
+Test requests passing through the entire chain of Filters, Front Controller, handler mapping, Controller, Model, and renderer. These tests catch URL configuration mistakes, filter ordering issues, content negotiation bugs, and response handling problems that isolated unit tests may miss.
 
-## 15. Checklist khi thiết kế Front Controller
+## 15. Checklist When Designing a Front Controller
 
-- [ ] Có một điểm tiếp nhận rõ ràng cho các request thuộc phạm vi ứng dụng.
-- [ ] Front Controller ủy quyền định tuyến cho Router hoặc Handler Mapping.
-- [ ] Handler chuyên biệt xử lý chức năng riêng.
-- [ ] Front Controller không chứa quy tắc nghiệp vụ hoặc truy vấn dữ liệu chức năng.
-- [ ] Filter, Interceptor và Front Controller có trách nhiệm phân biệt.
-- [ ] HTTP method và trường hợp 404/405 được xử lý rõ.
-- [ ] Lỗi được ánh xạ nhất quán mà không lộ chi tiết nội bộ.
-- [ ] Xác thực, phân quyền, CSRF và giới hạn request được cấu hình ở vị trí phù hợp.
-- [ ] Tài nguyên tĩnh có đường phục vụ phù hợp.
-- [ ] Trạng thái theo request không được lưu trong field dùng chung của Servlet.
-- [ ] Có kiểm thử route, xử lý chung, handler và luồng tích hợp.
+- [ ] There is a clear entry point for requests within the application's scope.
+- [ ] The Front Controller delegates routing to a Router or Handler Mapping.
+- [ ] Specialized handlers process individual features.
+- [ ] The Front Controller contains no business rules or feature-specific data queries.
+- [ ] Filters, Interceptors, and the Front Controller have distinct responsibilities.
+- [ ] HTTP methods and 404/405 cases are explicitly handled.
+- [ ] Errors are mapped consistently without exposing internal details.
+- [ ] Authentication, authorization, CSRF, and request limits are configured in the right places.
+- [ ] Static resources have an appropriate serving path.
+- [ ] Per-request state is not stored in shared Servlet fields.
+- [ ] Tests cover routes, shared processing, handlers, and integration flows.
 
-## Kết luận
+## Conclusion
 
-Front Controller tạo một điểm tiếp nhận tập trung để thống nhất định tuyến, xử lý chung và phản hồi request trong ứng dụng web MVC. Nó phối hợp với Router, Filter, Interceptor, Controller chức năng, bộ xử lý lỗi và View Resolver; mỗi thành phần vẫn giữ trách nhiệm riêng. Mẫu này giúp giảm mã lặp và làm luồng request dễ quan sát, nhưng cần tránh biến điểm vào thành một Controller khổng lồ. Trong Spring MVC, `DispatcherServlet` là ví dụ thực tế của Front Controller: framework đảm nhiệm điều phối hạ tầng, còn Controller chuyên biệt xử lý use case và Model giữ quy tắc nghiệp vụ.
+Front Controller establishes a centralized entry point to unify routing, shared processing, and request responses in a web MVC application. It collaborates with Routers, Filters, Interceptors, feature Controllers, error handlers, and View Resolvers; each component retains its own responsibility. This pattern reduces duplicated code and makes request flows observable, though care is needed to prevent the entry point from becoming a monolithic Controller. In Spring MVC, `DispatcherServlet` is a practical implementation of Front Controller: the framework handles infrastructure orchestration, specialized Controllers handle use cases, and the Model holds business rules.

@@ -1,22 +1,22 @@
-# Phạm vi hợp đồng, trách nhiệm và các bảo đảm hành vi
+# Contract Scope, Responsibilities, and Behavioral Guarantees
 
-Khi học **Dependency Injection (DI)**, ta thường bắt đầu bằng thao tác truyền một interface vào constructor. Nhưng một interface chỉ giúp tách mã sử dụng khỏi mã triển khai khi **bên sử dụng và bên cung cấp hiểu cùng một lời hứa**: phương thức làm gì, chấp nhận dữ liệu nào, trả về kết quả gì, có tác dụng phụ nào và điều gì xảy ra khi thất bại.
+When learning **Dependency Injection (DI)**, we often start by passing an interface into a constructor. However, an interface only decouples calling code from implementation code when **the consumer and provider share the same understanding of the promise**: what the method does, what input it accepts, what result it returns, what side effects it causes, and what happens when it fails.
 
-Ví dụ, cả bộ lưu đơn hàng trong RAM lẫn bộ lưu qua JDBC đều có thể triển khai `OrderStore`. Tuy nhiên, nếu một triển khai từ chối mã đơn trùng còn triển khai kia âm thầm ghi đè, chương trình vẫn biên dịch nhưng nghiệp vụ sẽ thay đổi khi thay dependency. **Hợp đồng phụ thuộc (dependency contract)** vì vậy phải mô tả cả *cấu trúc API* và *hành vi có thể dựa vào*.
+For example, both an in-memory order store and a JDBC-backed store can implement `OrderStore`. Yet if one implementation rejects duplicate order IDs while the other silently overwrites them, the program still compiles, but business behavior changes when swapping the dependency. A **dependency contract** must therefore describe both the *API structure* and the *behavior callers can rely on*.
 
-Trong chương **Hợp đồng phụ thuộc** của module Dependency Injection, bài này giải thích cách xác định phạm vi trách nhiệm, phân chia nghĩa vụ giữa các bên và viết các bảo đảm hành vi đủ rõ để có thể thay adapter, kiểm thử bằng Java thuần và về sau lắp ghép qua DI container.
+Within the **Dependency Contracts** chapter of the Dependency Injection module, this lesson explains how to define the scope of responsibility, divide obligations among parties, and write behavioral guarantees clear enough to swap adapters, test with pure Java, and later wire via a DI container.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Xác định điều gì thuộc phạm vi một hợp đồng phụ thuộc và điều gì nằm ngoài hợp đồng.
-- Phân biệt trách nhiệm của bên sử dụng, abstraction, bên triển khai và composition root.
-- Đặc tả các điều kiện đầu vào, hậu điều kiện, lỗi, tác dụng phụ, trạng thái và giới hạn vận hành.
-- Nhận diện việc “đúng chữ ký Java nhưng sai hành vi” và viết contract test áp dụng cho nhiều triển khai.
-- Tách **phạm vi chức năng của hợp đồng** khỏi **scope/vòng đời** đối tượng trong DI.
+- Determine what belongs inside a dependency contract and what lies outside it.
+- Distinguish the responsibilities of the consumer, abstraction, provider, and composition root.
+- Specify input conditions, postconditions, errors, side effects, state, and operational limits.
+- Recognize "matching Java signature but broken behavior" and write contract tests applicable across multiple implementations.
+- Separate the **functional scope of a contract** from the **object scope/lifecycle** in DI.
 
-## 1. Interface là điểm bắt đầu, chưa phải toàn bộ hợp đồng
+## 1. An Interface Is the Starting Point, Not the Whole Contract
 
-Xét một chức năng đăng ký đơn hàng. Nghiệp vụ cần tạo đơn mới và tra cứu đơn theo mã:
+Consider an order registration feature. The business logic needs to create a new order and look up an order by ID:
 
 ~~~java
 interface OrderStore {
@@ -25,122 +25,122 @@ interface OrderStore {
 }
 ~~~
 
-Chữ ký trên cho trình biên dịch biết:
+The signature above tells the compiler:
 
-- Phương thức `add` nhận một `Order` và không trả về giá trị.
-- Phương thức `findById` nhận `String` và trả về `Optional<Order>`.
-- Một lớp muốn được dùng như `OrderStore` phải cung cấp những phương thức tương thích.
+- The `add` method takes an `Order` and returns no value.
+- The `findById` method takes a `String` and returns `Optional<Order>`.
+- Any class wanting to act as an `OrderStore` must provide compatible methods.
 
-Nhưng chữ ký **chưa trả lời** các câu hỏi mà use case thực sự cần biết:
+However, the signature **does not answer** the questions the use case actually needs to know:
 
-1. `add` là **thêm mới**, hay được phép ghi đè một đơn đã tồn tại?
-2. Tham số `null`, mã đơn rỗng hoặc số tiền âm có hợp lệ không?
-3. Sau khi `add` trả về thành công, cùng đối tượng `OrderStore` gọi `findById` ngay có thấy đơn đó không?
-4. Không tìm thấy đơn có nghĩa `Optional.empty()`, còn lỗi kết nối sẽ được báo thế nào?
-5. Lệnh gọi có thể tạo email, thanh toán hoặc ghi log nghiệp vụ hay chỉ chịu trách nhiệm lưu đơn?
-6. Hợp đồng có hứa an toàn khi nhiều luồng cùng gọi, bền vững sau khi ứng dụng tắt hoặc tính nguyên tử trên nhiều hệ thống không?
+1. Is `add` strictly **insert-only**, or is it allowed to overwrite an existing order?
+2. Are `null`, blank order IDs, or negative amounts valid?
+3. After `add` returns successfully, will calling `findById` immediately on the same `OrderStore` instance find that order?
+4. Does not finding an order mean `Optional.empty()`, and how are connection errors reported?
+5. Can the call send emails, process payments, or write business logs, or is it solely responsible for storing the order?
+6. Does the contract promise thread safety under concurrent calls, durability across application restarts, or atomicity across multiple systems?
 
-Nếu các câu hỏi đó không được giải thích, mỗi adapter có thể đưa ra một cách hiểu khác nhau. **Hợp đồng đáng tin cậy phải đủ rõ để người viết use case biết mình có quyền dựa vào điều gì, và người viết adapter biết mình phải bảo đảm điều gì.**
+If those questions go unanswered, each adapter may adopt a different interpretation. **A reliable contract must be clear enough that the use case author knows what they may depend on, and the adapter author knows what they must guarantee.**
 
-### Ba tầng cần đọc trong một hợp đồng
+### Three Layers to Read in a Contract
 
-| Tầng | Mô tả | Ví dụ với `OrderStore` |
+| Layer | Description | Example with `OrderStore` |
 | --- | --- | --- |
-| **Cấu trúc** | Kiểu, phương thức, khả năng truy cập, tham số, kiểu trả về | `add(Order)`, `findById(String): Optional<Order>` |
-| **Ngữ nghĩa** | Tiền điều kiện, hậu điều kiện, lỗi, tính nhất quán, tác dụng phụ | Không ghi đè mã đơn trùng; sau khi thêm thành công có thể tra cứu được |
-| **Vận hành** | Đồng thời, vòng đời, độ bền dữ liệu, timeout, retry, tài nguyên | Adapter RAM chỉ giữ dữ liệu khi phiên bản còn tồn tại; chưa hứa thread-safe |
+| **Structure** | Types, methods, visibility, parameters, return types | `add(Order)`, `findById(String): Optional<Order>` |
+| **Semantics** | Preconditions, postconditions, errors, consistency, side effects | Do not overwrite duplicate order IDs; after successful add, the order can be read back |
+| **Operational** | Concurrency, lifecycle, durability, timeouts, retries, resources | The in-memory adapter only retains data while the instance lives; not thread-safe |
 
-Tầng cấu trúc thường được trình biên dịch Java kiểm tra. Hai tầng còn lại cần **tài liệu, quy ước thiết kế và kiểm thử phù hợp**. Annotation hay DI container không tự bổ sung những bảo đảm còn thiếu.
+The structural layer is normally checked by the Java compiler. The remaining two layers require **documentation, design conventions, and appropriate tests**. Neither annotations nor a DI container automatically supply missing guarantees.
 
-## 2. Phạm vi hợp đồng: hứa đúng khả năng mà nghiệp vụ cần
+## 2. Contract Scope: Promise the Exact Capability the Business Needs
 
-Một abstraction nên đại diện cho **khả năng có ý nghĩa với bên sử dụng**, tránh vừa quá rộng vừa rò rỉ chi tiết hạ tầng.
+An abstraction should represent a **capability meaningful to the consumer**, avoiding being overly broad or leaking infrastructure details.
 
-Ví dụ, use case đăng ký đơn hàng cần lưu một đơn mới và tra cứu đơn theo mã. Hợp đồng có thể giới hạn ở đúng hai thao tác đó. Nếu thêm các hàm kết nối JDBC, chạy SQL tùy ý, gửi email hay tạo hóa đơn vào `OrderStore`, lớp sử dụng sẽ phụ thuộc vào nhiều điều nó không cần.
+For example, the order registration use case needs to save a new order and look up an order by ID. The contract can be limited to those exact two operations. Adding JDBC connection methods, arbitrary SQL execution, email sending, or invoice creation into `OrderStore` forces the calling class to depend on things it does not need.
 
-| Nội dung | Có thuộc phạm vi `OrderStore` trong ví dụ? | Lý do |
+| Item | In scope for `OrderStore` in this example? | Reason |
 | --- | --- | --- |
-| Thêm đơn mới theo mã duy nhất | **Có** | Đây là khả năng use case đang cần |
-| Tìm đơn theo mã và phân biệt không tìm thấy | **Có** | Là kết quả tra cứu mà use case cần |
-| Không âm thầm ghi đè một đơn trùng mã | **Có** | Quy tắc bảo toàn dữ liệu mà các triển khai phải thống nhất |
-| Tính tổng giá tiền, giảm giá hoặc thuế | **Không** | Thuộc quy tắc nghiệp vụ khác; `Order` nhận tổng đã tính |
-| Gửi email xác nhận sau khi lưu | **Không** | Thuộc collaborator hoặc quy trình điều phối khác |
-| Cung cấp `Connection`, câu lệnh SQL hoặc tên bảng | **Không** | Là chi tiết adapter lưu trữ, không phải hợp đồng nghiệp vụ |
-| Bảo đảm giao dịch nguyên tử giữa lưu đơn và gửi email | **Không** | Cần cơ chế giao dịch/phối hợp riêng; `OrderStore` đơn lẻ không đủ |
-| Bảo đảm dữ liệu tồn tại sau khi tiến trình tắt | **Chưa hứa** | Adapter RAM và adapter bền vững có năng lực khác nhau |
+| Add a new order with a unique ID | **Yes** | This is the capability the use case needs |
+| Find an order by ID and distinguish not found | **Yes** | Lookup result required by the use case |
+| Do not silently overwrite a duplicate order | **Yes** | Data preservation rule that implementations must agree on |
+| Calculate total price, discounts, or taxes | **No** | Belongs to other business rules; `Order` receives the computed total |
+| Send confirmation email after saving | **No** | Belongs to another collaborator or orchestration step |
+| Expose `Connection`, SQL statements, or table names | **No** | Storage adapter details, not a business contract |
+| Guarantee atomic transaction across order storage and email sending | **No** | Requires a dedicated transaction/coordination mechanism; `OrderStore` alone cannot enforce this |
+| Guarantee data survives process shutdown | **Not promised** | In-memory and persistent adapters have different capabilities |
 
-**“Phạm vi hợp đồng” ở đây là ranh giới lời hứa chức năng và hành vi.** Đừng nhầm với **DI scope**, vốn nói về số lượng và vòng đời phiên bản dependency (application-wide, request-scoped, per-operation). Một interface có thể được dùng với nhiều scope khác nhau nhưng vẫn phải giữ nguyên những hành vi mà interface đã cam kết.
+**"Contract scope" here means the boundary of functional and behavioral promises.** Do not confuse it with **DI scope**, which governs the number and lifetime of dependency instances (application-wide, request-scoped, per-operation). An interface can be used across different scopes while still preserving the behaviors it committed to.
 
-### Hợp đồng hẹp có ích khi nào?
+### When Is a Narrow Contract Useful?
 
-Một hợp đồng nhỏ giúp:
+A small contract helps ensure:
 
-- Người gọi không phải hiểu API của nhà cung cấp kỹ thuật.
-- Adapter mới chỉ cần hiện thực các khả năng thực sự được dùng.
-- Fake trong unit test dễ mô phỏng hành vi cốt lõi.
-- Thay đổi trong thư viện hoặc cơ sở dữ liệu ít lan vào tầng nghiệp vụ.
+- Callers do not need to understand technical provider APIs.
+- New adapters only need to implement capabilities that are actually used.
+- Fakes in unit tests can easily simulate core behavior.
+- Changes in libraries or databases are less likely to leak into the business layer.
 
-Tuy nhiên, không phải cứ tách mọi phương thức thành một interface là tốt. Hãy nhóm những thao tác tạo thành **một trách nhiệm có ý nghĩa và chung quy tắc bảo đảm**, thay vì chia nhỏ cơ học.
+However, splitting every single method into its own interface is not automatically better. Group operations that form **one meaningful responsibility with shared guarantees**, rather than splitting mechanically.
 
-## 3. Ai chịu trách nhiệm về điều gì?
+## 3. Who Is Responsible for What?
 
-Tách trách nhiệm rõ ràng giúp tránh tình trạng “service nghĩ adapter đã kiểm tra” còn “adapter nghĩ service đã kiểm tra”.
+Clear separation of responsibilities prevents situations where "the service assumes the adapter validated it" while "the adapter assumes the service validated it."
 
 ~~~mermaid
 flowchart TB
-    Root["Composition root: tạo & lắp ghép"] -->|"constructor injection"| Service["OrderRegistrationService: use case"]
-    Service -->|"sử dụng hợp đồng"| Port["OrderStore: khả năng & lời hứa"]
-    Adapter["InMemoryOrderStore / JdbcOrderStore: triển khai"] -->|"implements"| Port
-    Root -->|"chọn & tạo"| Adapter
+    Root["Composition root: create & wire"] -->|"constructor injection"| Service["OrderRegistrationService: use case"]
+    Service -->|"uses contract"| Port["OrderStore: capabilities & promises"]
+    Adapter["InMemoryOrderStore / JdbcOrderStore: implementation"] -->|"implements"| Port
+    Root -->|"selects & creates"| Adapter
 ~~~
 
-Mũi tên `implements` biểu diễn quan hệ mã nguồn của adapter với hợp đồng. Khi chạy, service gọi phương thức trên đối tượng adapter được truyền vào.
+The `implements` arrow represents the source-code relationship between the adapter and the contract. At runtime, the service invokes methods on the adapter object passed into it.
 
-| Thành phần | Trách nhiệm chính | Điều không nên tự làm |
+| Component | Primary responsibility | What it should not do on its own |
 | --- | --- | --- |
-| **Bên sử dụng (consumer/use case)** | Kiểm tra quy tắc đầu vào của nghiệp vụ; điều phối công việc; xử lý kết quả và lỗi theo hợp đồng | Tự chọn JDBC/HTTP/SMTP, tự dựng client mạng hoặc đoán ngầm hành vi adapter |
-| **Hợp đồng (port/interface + đặc tả)** | Diễn đạt khả năng, tiền điều kiện, hậu điều kiện, loại lỗi và mức bảo đảm tối thiểu | Chứa chi tiết riêng của cơ sở dữ liệu hoặc nhà cung cấp dịch vụ |
-| **Bên cung cấp (adapter/implementation)** | Hiện thực các phương thức và giữ đúng lời hứa, kể cả trên các đường lỗi | Tự ý đổi ngữ nghĩa để tiện công nghệ: ghi đè, nuốt lỗi, trả `null` thay `Optional` |
-| **Composition root / DI container** | Chọn adapter, tạo/cấu hình, truyền dependency, xác lập scope và xử lý vòng đời tài nguyên | Chèn quy tắc nghiệp vụ vào quá trình lắp ghép |
+| **Consumer / use case** | Validate business input rules; orchestrate work; handle results and errors per contract | Choose JDBC/HTTP/SMTP, construct network clients, or implicitly guess adapter behavior |
+| **Contract (port/interface + spec)** | Express capabilities, preconditions, postconditions, error types, and minimum guarantees | Contain details specific to a database or service vendor |
+| **Provider (adapter/implementation)** | Implement methods and uphold promises, including on error paths | Silently change semantics for technical convenience: overwrite, swallow errors, return `null` instead of `Optional` |
+| **Composition root / DI container** | Select adapters, create/configure, pass dependencies, establish scope, and manage resource lifecycles | Embed business rules into the wiring process |
 
-Sự phân chia này gắn với **Dependency Inversion Principle (DIP)**: phần nghiệp vụ phụ thuộc vào hợp đồng ổn định; adapter phụ thuộc vào hợp đồng để thực hiện. **Dependency Injection (DI)** cung cấp phiên bản adapter qua constructor hoặc một cơ chế injection khác. **Inversion of Control (IoC)** thể hiện ở việc đối tượng sử dụng không tự quyết định quá trình tạo và nối dependency.
+This division aligns with the **Dependency Inversion Principle (DIP)**: business logic depends on stable contracts; adapters depend on contracts to fulfill them. **Dependency Injection (DI)** supplies adapter instances via constructors or other injection mechanisms. **Inversion of Control (IoC)** is reflected in the consumer not deciding how dependencies are created and wired.
 
-**Đáng chú ý:** Không thể thay một adapter đúng nghĩa chỉ bằng cách cùng `implements` interface. Adapter thay thế còn phải tuân thủ những **bảo đảm hành vi** mà use case đã dựa vào.
+**Worth noting:** An adapter cannot truly be substituted merely by implementing the same interface. The replacement adapter must also uphold the **behavioral guarantees** the use case relies on.
 
-## 4. Cách viết một đặc tả hành vi có thể kiểm tra
+## 4. How to Write a Testable Behavioral Specification
 
-Ta chọn đặc tả minh họa cho `OrderStore`:
+Let's choose an illustrative specification for `OrderStore`:
 
-| Chủ đề | Cam kết trong bài này |
+| Topic | Commitment in this lesson |
 | --- | --- |
-| **Đầu vào `add`** | Yêu cầu `Order` khác `null`; `Order` hợp lệ có mã không rỗng và số tiền dương |
-| **Đầu vào `findById`** | Mã đơn khác `null`, không rỗng hoặc toàn khoảng trắng |
-| **Thêm mới** | Nếu mã chưa có, lưu đơn theo mã; nếu đã có, ném `DuplicateOrderException` và giữ nguyên đơn cũ |
-| **Đọc sau ghi** | Trong cùng phiên bản `OrderStore`, không có thao tác thay đổi chen vào, `add` thành công thì `findById` ngay sau đó trả về đúng đơn vừa lưu |
-| **Không tìm thấy** | `findById` trả `Optional.empty()`, không trả `null` |
-| **Đầu vào sai** | `add(null)` ném `NullPointerException`; `findById` với mã sai ném `IllegalArgumentException` |
-| **Lỗi hạ tầng** | Không biến lỗi lưu trữ thành “không tìm thấy”; adapter thực tế phải báo lỗi rõ theo chính sách API |
-| **Tác dụng phụ** | Chỉ cập nhật dữ liệu đơn hàng thuộc phạm vi store; không gửi email, trừ tiền hoặc gọi quy trình nghiệp vụ khác |
-| **Chưa cam kết** | Độ bền sau khi tiến trình dừng, thread-safety, giao dịch phân tán, độ trễ tối đa và khả năng tự retry |
+| **`add` input** | Requires a non-null `Order`; a valid `Order` has a non-blank ID and positive amount |
+| **`findById` input** | Non-null order ID, not empty or whitespace-only |
+| **Insert new** | If the ID does not exist, store the order under that ID; if it already exists, throw `DuplicateOrderException` and leave the existing order intact |
+| **Read-after-write** | Within the same `OrderStore` instance, with no intervening mutating operations, a successful `add` followed immediately by `findById` returns the newly stored order |
+| **Not found** | `findById` returns `Optional.empty()`, never `null` |
+| **Invalid input** | `add(null)` throws `NullPointerException`; `findById` with an invalid ID throws `IllegalArgumentException` |
+| **Infrastructure failure** | Do not turn storage errors into "not found"; real adapters must report failures clearly per API policy |
+| **Side effects** | Only updates order data within store scope; does not send emails, charge payments, or invoke other business workflows |
+| **Not promised** | Durability after process shutdown, thread safety, distributed transactions, maximum latency, or automatic retries |
 
-Đặc tả trên chủ động **không hứa quá mức**. Một adapter trong RAM có thể đáp ứng tính duy nhất, tra cứu và đọc sau ghi trong cùng phiên bản; nó không thể bảo đảm dữ liệu còn nguyên sau khi ứng dụng khởi động lại. Nếu ứng dụng bắt buộc có tính bền vững, cần **một yêu cầu triển khai/vận hành rõ hơn** và loại trừ những adapter không đạt yêu cầu, thay vì âm thầm giả định mọi `OrderStore` đều bền vững.
+The specification above intentionally **avoids overpromising**. An in-memory adapter can satisfy uniqueness, lookup, and read-after-write within the same instance; it cannot guarantee data survives an application restart. If the application requires durability, you need **clearer implementation/operational requirements** and must exclude adapters that do not meet them, rather than silently assuming every `OrderStore` is durable.
 
-### Tiền điều kiện, hậu điều kiện và lỗi
+### Preconditions, Postconditions, and Errors
 
-Có thể đọc một thao tác theo dạng:
+An operation can be read in terms of:
 
-- **Tiền điều kiện:** caller cung cấp dữ liệu gì để phương thức có thể thực hiện đúng?
-- **Hậu điều kiện khi thành công:** trạng thái/kết quả nào được bảo đảm sau khi phương thức trả về?
-- **Hậu điều kiện khi thất bại:** dữ liệu có bị thay đổi một phần không? Loại lỗi nào thể hiện nguyên nhân?
-- **Tác dụng phụ:** ngoài giá trị trả về, điều gì thay đổi được phép quan sát?
+- **Preconditions:** What input must the caller provide for the method to execute properly?
+- **Postconditions on success:** What state/result is guaranteed after the method returns?
+- **Postconditions on failure:** Can data be partially modified? Which error type expresses the cause?
+- **Side effects:** Beyond the return value, what observable changes are permitted?
 
-Với `add`, ví dụ này cam kết không ghi đè **khi phát hiện đơn trùng**. Không nên tự diễn giải từ đó thành cam kết giao dịch nguyên tử trước mọi dạng lỗi hạ tầng. Muốn được phép dựa vào tính nguyên tử trên lỗi mạng, mất điện hoặc giao dịch phân tán, phải đặc tả và kiểm thử riêng.
+For `add`, this example promises not to overwrite **when a duplicate order is detected**. You should not extrapolate from this an atomic transaction guarantee across all kinds of infrastructure failures. To rely on atomicity across network failures, power loss, or distributed transactions, that guarantee must be specified and tested explicitly.
 
-## 5. Ví dụ hoàn chỉnh với Java thuần: interface, adapter và use case
+## 5. Complete Pure Java Example: Interface, Adapter, and Use Case
 
-Đây là chương trình **Java 17+** độc lập. Nó thực hiện các cam kết cơ bản phía trên, làm rõ nơi kiểm tra quy tắc nghiệp vụ và nơi bảo vệ dữ liệu. Bộ lưu trữ trong RAM giúp học DI trước khi mở rộng sang DI container hoặc cơ sở dữ liệu thực tế.
+This is a standalone **Java 17+** program. It implements the basic commitments above, clarifying where business rules are validated and where data is protected. The in-memory store helps you learn DI before extending to a DI container or a real database.
 
-Lưu toàn bộ mã sau vào file `Main.java`:
+Save all the following code to `Main.java`:
 
 ~~~java
 import java.util.HashMap;
@@ -148,38 +148,38 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 
-// Giá trị nghiệp vụ hợp lệ ngay khi được tạo.
+// Business value valid immediately upon creation.
 record Order(String id, long amountInCents) {
     Order {
         if (id == null || id.isBlank()) {
-            throw new IllegalArgumentException("Ma don khong hop le");
+            throw new IllegalArgumentException("Invalid order ID");
         }
         if (amountInCents <= 0) {
-            throw new IllegalArgumentException("So tien phai lon hon 0");
+            throw new IllegalArgumentException("Amount must be greater than 0");
         }
     }
 }
 
-// Lỗi nghiệp vụ có ý nghĩa: trùng mã đơn.
+// Meaningful business error: duplicate order ID.
 final class DuplicateOrderException extends RuntimeException {
     DuplicateOrderException(String orderId) {
-        super("Ma don da ton tai: " + orderId);
+        super("Order ID already exists: " + orderId);
     }
 }
 
-// Port: tách ý nghĩa thao tác khỏi phương thức lưu trữ cụ thể.
+// Port: decouples operation semantics from specific storage mechanism.
 interface OrderStore {
-    // add: thêm mới, không ghi đè mã đã tồn tại.
-    // Thất bại vì trùng mã: DuplicateOrderException.
-    // Đầu vào null: NullPointerException.
+    // add: inserts new order, does not overwrite existing IDs.
+    // Fails on duplicate ID: DuplicateOrderException.
+    // Null input: NullPointerException.
     void add(Order order);
 
-    // Không tìm thấy: Optional.empty().
-    // Mã null/rỗng: IllegalArgumentException.
+    // Not found: Optional.empty().
+    // Null/blank ID: IllegalArgumentException.
     Optional<Order> findById(String orderId);
 }
 
-// Adapter RAM: phù hợp ví dụ đơn luồng, không bền vững sau khi tắt.
+// In-memory adapter: suitable for single-threaded examples, not durable across shutdown.
 final class InMemoryOrderStore implements OrderStore {
     private final Map<String, Order> orders = new HashMap<>();
 
@@ -196,13 +196,13 @@ final class InMemoryOrderStore implements OrderStore {
     @Override
     public Optional<Order> findById(String orderId) {
         if (orderId == null || orderId.isBlank()) {
-            throw new IllegalArgumentException("Ma don khong hop le");
+            throw new IllegalArgumentException("Invalid order ID");
         }
         return Optional.ofNullable(orders.get(orderId));
     }
 }
 
-// Bên sử dụng: tạo giá trị nghiệp vụ và điều phối qua port.
+// Consumer: constructs business value and coordinates via the port.
 final class OrderRegistrationService {
     private final OrderStore store;
 
@@ -217,7 +217,7 @@ final class OrderRegistrationService {
     }
 }
 
-// Composition root: chọn adapter, tạo và nối đồ thị đối tượng.
+// Composition root: chooses adapters, creates and wires the object graph.
 public class Main {
     public static void main(String[] args) {
         InMemoryOrderStore store = new InMemoryOrderStore();
@@ -230,43 +230,43 @@ public class Main {
         try {
             service.register("ORD-01", 120_000);
         } catch (DuplicateOrderException expected) {
-            System.out.println("Da chan trung ma: ORD-01");
+            System.out.println("Duplicate ID rejected: ORD-01");
         }
     }
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac Main.java
 java Main
 ~~~
 
-Kết quả dự kiến:
+Expected output:
 
 ~~~text
 Order[id=ORD-01, amountInCents=99000]
-Da chan trung ma: ORD-01
+Duplicate ID rejected: ORD-01
 ~~~
 
-### Điều gì đang được bảo đảm?
+### What Is Being Guaranteed?
 
-1. **`Order` kiểm tra invariant của giá trị nghiệp vụ.** Một `Order` mới không thể có mã rỗng hoặc số tiền không dương qua constructor thông thường.
-2. **`OrderStore` định nghĩa khả năng và ý nghĩa của thao tác.** Use case biết `add` là thêm mới và lỗi trùng mã phải có ý nghĩa riêng.
-3. **`InMemoryOrderStore` thực thi phần lưu và bảo vệ dữ liệu.** `putIfAbsent` cho kết quả đúng trong ví dụ đơn luồng: đơn cũ không bị ghi đè khi thêm trùng mã.
-4. **`OrderRegistrationService` không biết `HashMap` hay JDBC.** Nó nhận `OrderStore` qua constructor; chuyển sang adapter khác không đòi hỏi thay logic đăng ký nếu adapter giữ đúng hợp đồng.
-5. **`Main` chịu trách nhiệm lắp ghép.** Đây là composition root. Về sau container có thể tự động hóa bước chọn và truyền dependency, nhưng không thay cho thiết kế hợp đồng.
+1. **`Order` enforces business value invariants.** A new `Order` cannot be constructed with a blank ID or non-positive amount through its standard constructor.
+2. **`OrderStore` defines the capability and meaning of operations.** The use case knows `add` inserts a new order and duplicate ID errors have a dedicated meaning.
+3. **`InMemoryOrderStore` executes storage and protects data.** `putIfAbsent` produces the right behavior in a single-threaded example: the old order is not overwritten on duplicate IDs.
+4. **`OrderRegistrationService` knows nothing about `HashMap` or JDBC.** It receives `OrderStore` via its constructor; switching to another adapter requires no change to registration logic as long as the adapter honors the contract.
+5. **`Main` is responsible for wiring.** This is the composition root. Later, a container can automate selecting and passing dependencies, but it does not replace contract design.
 
-**Giới hạn thực hành:** `HashMap` trong adapter này không bảo đảm an toàn luồng. Dùng nhiều request đồng thời đòi hỏi triển khai và đặc tả đồng thời phù hợp; `putIfAbsent` của một `HashMap` thường không trở thành thao tác nguyên tử an toàn giữa nhiều luồng chỉ vì có tên như vậy.
+**Practical limitation:** `HashMap` in this adapter does not guarantee thread safety. Handling concurrent requests requires an appropriate implementation and concurrency specification; `HashMap.putIfAbsent` does not become safe across threads merely because of its method name.
 
-## 6. Kiểm thử hợp đồng: cùng một bộ kiểm tra cho nhiều adapter
+## 6. Contract Testing: One Test Suite for Multiple Adapters
 
-Unit test của use case có thể dùng fake `OrderStore` để kiểm tra điều phối. Nhưng còn một câu hỏi khác: **mọi adapter được cung cấp cho use case có thật sự tuân thủ cùng hợp đồng không?** Đó là mục tiêu của *contract test*.
+Use case unit tests can use a fake `OrderStore` to verify orchestration. However, another question remains: **do all adapters supplied to the use case actually obey the same contract?** That is the goal of a *contract test*.
 
-Bộ kiểm tra dưới đây chạy trên `OrderStore` do một factory cung cấp. Ta chạy với InMemoryOrderStore, rồi có thể dùng **cùng các kiểm tra** cho adapter JDBC/HTTP khi đã có triển khai và môi trường kiểm thử tương ứng.
+The test suite below runs against an `OrderStore` provided by a factory. We run it with `InMemoryOrderStore`, and can later run **the exact same checks** against a JDBC/HTTP adapter once an implementation and test environment are available.
 
-Lưu vào `OrderStoreContractTest.java` cạnh `Main.java`:
+Save this as `OrderStoreContractTest.java` alongside `Main.java`:
 
 ~~~java
 import java.util.Objects;
@@ -286,36 +286,36 @@ public class OrderStoreContractTest {
         OrderStore store = createFreshStore.get();
         Order first = new Order("CONTRACT-001", 50_000);
 
-        // Một store mới chưa có đơn này.
+        // A fresh store does not contain this order yet.
         check(store.findById(first.id()).isEmpty(),
-                "Phai tra Optional.empty khi khong tim thay");
+                "Must return Optional.empty when not found");
 
         store.add(first);
 
-        // Đọc sau khi ghi trong cùng phiên bản.
+        // Read-after-write within the same instance.
         check(Objects.equals(
                     store.findById(first.id()).orElseThrow(), first),
-                "Them thanh cong phai doc lai duoc dung don");
+                "Successfully added order must be readable");
 
-        // Trùng mã phải bị từ chối và không được ghi đè dữ liệu cũ.
+        // Duplicate ID must be rejected without overwriting existing data.
         boolean duplicateRejected = false;
         try {
             store.add(new Order(first.id(), 70_000));
         } catch (DuplicateOrderException expected) {
             duplicateRejected = true;
         }
-        check(duplicateRejected, "Phai tu choi ma don trung");
+        check(duplicateRejected, "Duplicate order ID must be rejected");
         check(store.findById(first.id()).orElseThrow().equals(first),
-                "Khong duoc ghi de don cu");
+                "Existing order must not be overwritten");
 
-        // Kiểu lỗi khi đầu vào không hợp lệ là một phần hợp đồng.
+        // Error types for invalid inputs are part of the contract.
         boolean invalidIdRejected = false;
         try {
             store.findById(" ");
         } catch (IllegalArgumentException expected) {
             invalidIdRejected = true;
         }
-        check(invalidIdRejected, "Ma don rong phai bi tu choi");
+        check(invalidIdRejected, "Blank order ID must be rejected");
 
         boolean nullRejected = false;
         try {
@@ -323,7 +323,7 @@ public class OrderStoreContractTest {
         } catch (NullPointerException expected) {
             nullRejected = true;
         }
-        check(nullRejected, "add(null) phai bi tu choi");
+        check(nullRejected, "add(null) must be rejected");
 
         System.out.println("PASS: " + adapterName);
     }
@@ -331,145 +331,145 @@ public class OrderStoreContractTest {
     public static void main(String[] args) {
         verifyContract("InMemoryOrderStore", InMemoryOrderStore::new);
 
-        // Adapter thật có thể tham gia cùng bộ test:
+        // Real adapters can join the same test suite:
         // verifyContract("JdbcOrderStore", () -> createTestJdbcStore());
     }
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 javac Main.java OrderStoreContractTest.java
 java OrderStoreContractTest
 ~~~
 
-Kết quả dự kiến: `PASS: InMemoryOrderStore`.
+Expected output: `PASS: InMemoryOrderStore`.
 
-**Điểm quan trọng của contract test** là kiểm tra những quan sát mà bên sử dụng được phép trông đợi, chứ không kiểm tra adapter đã dùng `HashMap`, SQL hay HTTP thế nào. Khi triển khai adapter khác, factory kiểm thử phải cung cấp môi trường dữ liệu sạch hoặc mã đơn riêng biệt để tránh nhiễu giữa các lượt chạy.
+**The key idea of a contract test** is verifying observations the consumer is entitled to expect, rather than checking whether the adapter used a `HashMap`, SQL, or HTTP. When running against another adapter, the test factory must supply a clean data environment or distinct order IDs to avoid cross-run interference.
 
-Bộ kiểm tra này là **mẫu minh họa tối thiểu**, không kiểm tra tính bền vững, tính đồng thời hay lỗi mạng vì đặc tả chung chưa hứa các khả năng ấy. Nếu ứng dụng yêu cầu những bảo đảm đó, cần bổ sung đặc tả và kiểm thử tương ứng, tránh tuyên bố chất lượng vượt ngoài những gì đã xác minh.
+This suite is a **minimal illustrative sample**; it does not test durability, concurrency, or network failures because the shared specification does not promise those properties. If the application requires such guarantees, corresponding specifications and tests must be added instead of claiming quality beyond what has been verified.
 
-## 7. “Đúng interface” nhưng vẫn vi phạm hợp đồng
+## 7. "Matching the Interface" Yet Still Violating the Contract
 
-Một lớp có thể biên dịch vì ký đúng `implements OrderStore`, trong khi các lựa chọn sau làm sai ngữ nghĩa:
+A class may compile because it correctly declares `implements OrderStore`, while the following choices break semantics:
 
-| Hành vi của adapter | Vì sao vi phạm? | Hậu quả với use case |
+| Adapter behavior | Why it violates the contract | Consequence for the use case |
 | --- | --- | --- |
-| `add` âm thầm ghi đè khi trùng mã | Phá lời hứa “thêm mới và từ chối trùng” | Đơn hàng cũ có thể bị thay đổi dữ liệu |
-| `findById` trả `null` khi không tìm thấy | Phá lời hứa trả `Optional` không `null` | Caller gặp lỗi ngoài dự kiến |
-| Catch lỗi kết nối rồi trả `Optional.empty()` | Đánh đồng “không tồn tại” với “không thể truy vấn” | Use case có thể kết luận sai rằng cần tạo mới |
-| `add` trả thành công rồi gọi `findById` ngay vẫn không thấy đơn | Không đáp ứng lời hứa đọc sau ghi của ví dụ | Mã điều phối có thể hành xử không nhất quán |
-| `add` tự gửi email hoặc trừ tiền | Thêm tác dụng phụ ngoài phạm vi | Retry lưu đơn có thể phát sinh tác động không mong muốn |
-| Trùng mã nhưng báo lỗi `NullPointerException` | Thay đổi loại lỗi mà consumer dựa vào | Consumer không phân biệt được lỗi dữ liệu và lỗi cấu hình |
+| `add` silently overwrites on duplicate ID | Breaks the promise "insert new and reject duplicates" | Existing order data can be altered |
+| `findById` returns `null` when not found | Breaks the promise to return a non-null `Optional` | Caller encounters unexpected `NullPointerException` |
+| Catch connection error and return `Optional.empty()` | Conflates "does not exist" with "cannot query" | Use case may falsely conclude it needs to create a new record |
+| `add` returns normally, yet calling `findById` right after does not find it | Fails the example's read-after-write promise | Orchestration code may behave inconsistently |
+| `add` sends an email or charges a card on its own | Introduces out-of-scope side effects | Retrying order storage can trigger unwanted actions |
+| Duplicate ID throws `NullPointerException` | Changes the error type the consumer relies on | Consumer cannot distinguish data errors from configuration bugs |
 
-Đây là biểu hiện của **tính thay thế theo hành vi** (*behavioral substitutability*), gắn với nguyên lý Liskov Substitution Principle (LSP). Thay một đối tượng bằng triển khai khác có cùng interface **không nên phá những giả định hợp lệ** mà consumer đã dựa vào. Vì vậy, nguyên lý DIP về hướng phụ thuộc và kỹ thuật DI để truyền dependency chỉ thật sự hữu ích khi hợp đồng có ngữ nghĩa ổn định.
+This illustrates **behavioral substitutability**, associated with the Liskov Substitution Principle (LSP). Replacing an object with another implementation of the same interface **must not break valid assumptions** that the consumer relies on. Thus, DIP for dependency direction and DI for passing dependencies are truly useful only when the contract has stable semantics.
 
-### Có nên viết contract trong comment/Javadoc?
+### Should Contracts Be Documented in Comments/Javadoc?
 
-Nên, nhất là tại các điểm ranh giới quan trọng. Ví dụ:
+Yes, especially at critical boundaries. For example:
 
 ~~~java
 /**
- * Thêm một đơn mới.
+ * Adds a new order.
  *
- * @param order đơn hợp lệ, khác null
- * @throws NullPointerException nếu order là null
- * @throws DuplicateOrderException nếu mã đơn đã tồn tại;
- *         đơn cũ phải được giữ nguyên
+ * @param order valid, non-null order
+ * @throws NullPointerException if order is null
+ * @throws DuplicateOrderException if the order ID already exists;
+ *         the existing order must remain unchanged
  */
 void add(Order order);
 ~~~
 
-Javadoc không thay thế test, và test không thay thế việc mô tả đầy đủ. Hai phần bổ trợ nhau: đặc tả ghi rõ ý định, kiểm thử giúp phát hiện adapter đi lệch ý định.
+Javadoc does not replace tests, and tests do not replace complete descriptions. They complement each other: the specification states the intent, and tests detect adapters drifting from that intent.
 
-## 8. Bảo đảm hành vi khó: lỗi, đồng thời, idempotency và giao dịch
+## 8. Hard Behavioral Guarantees: Errors, Concurrency, Idempotency, and Transactions
 
-Với hệ thống thật, đây thường là phần quyết định một abstraction có đáng tin hay không.
+In real systems, these aspects often determine whether an abstraction is trustworthy.
 
-### 8.1. Không tìm thấy khác với không thể truy cập
+### 8.1. Not Found Differs from Unreachable
 
-`Optional.empty()` nên biểu thị **truy vấn hợp lệ và xác nhận không có đơn**. Nếu database timeout hoặc HTTP trả lỗi, adapter không được tự chuyển nó thành “không tìm thấy” nếu hợp đồng không cho phép. Tùy nhu cầu, hợp đồng có thể chọn một exception ổn định (ví dụ `StoreUnavailableException`) hoặc một kiểu kết quả phân biệt rõ `FOUND`, `NOT_FOUND`, `UNAVAILABLE`.
+`Optional.empty()` should mean **a valid query confirmed no order exists**. If the database times out or HTTP returns an error, the adapter must not turn that into "not found" unless the contract explicitly permits it. Depending on requirements, the contract can choose a stable exception (such as `StoreUnavailableException`) or a result type clearly distinguishing `FOUND`, `NOT_FOUND`, and `UNAVAILABLE`.
 
-Không cần quy định chi tiết mọi exception nội bộ của JDBC, nhưng cần quy định **những loại kết quả mà consumer có thể dựa vào để ra quyết định**.
+You do not need to prescribe every internal JDBC exception, but you must define **the outcome categories the consumer can rely on to make decisions**.
 
-### 8.2. Idempotency phải được nêu rõ
+### 8.2. Idempotency Must Be Stated Explicitly
 
-Idempotency nghĩa là lặp lại một thao tác có cùng ý định sẽ không tạo thêm tác dụng ngoài ý muốn. Trong hợp đồng ví dụ, gọi `add` lần hai với cùng mã đơn **không được coi là thành công**, mà phát sinh `DuplicateOrderException`. Do đó `add` **không phải API bảo đảm “retry luôn thành công”**, dù việc từ chối trùng giúp bảo vệ dữ liệu.
+Idempotency means repeating an operation with the same intent produces no unintended extra effects. In the example contract, calling `add` a second time with the same order ID **is not treated as a success**, but throws `DuplicateOrderException`. Thus `add` **is not an API guaranteeing "retries always succeed"**, even though rejecting duplicates protects data.
 
-Nếu bài toán cần retry an toàn sau timeout mạng, có thể thiết kế thêm một thao tác có **idempotency key** và quy tắc rõ ràng về kết quả của các lần gọi lặp. Không nên tự giả định thao tác thêm mới hay thanh toán có sẵn idempotency.
+If a problem requires safe retries after network timeouts, you can design an operation with an **idempotency key** and explicit rules for repeated calls. Do not assume an insert or payment operation is idempotent by default.
 
-### 8.3. Đồng thời là một phần của phạm vi bảo đảm
+### 8.3. Concurrency Is Part of the Guarantee Scope
 
-Tính duy nhất theo mã đơn là cam kết nghiệp vụ rất mạnh khi có nhiều request. Ví dụ RAM chỉ chứng minh được trường hợp tuần tự. Nếu hợp đồng được sử dụng đồng thời, triển khai thực tế phải bảo đảm hành vi tương ứng: chẳng hạn dùng cơ chế đồng bộ hóa hoặc ràng buộc unique của database kết hợp xử lý lỗi cạnh tranh.
+Uniqueness by order ID is a strong business commitment when multiple requests arrive simultaneously. The in-memory example only demonstrates sequential cases. If the contract is used concurrently, real implementations must enforce the corresponding behavior: for example, using proper synchronization or a database unique constraint combined with conflict handling.
 
-Một `HashMap` đơn thuần **không** đủ cho truy cập đồng thời. Chỉ dùng `ConcurrentHashMap` cũng không tự giải quyết tất cả các giao dịch gồm nhiều bước. Hãy xác định đối tượng có được phép gọi từ nhiều luồng không, phần nào được bảo đảm nguyên tử, và những giới hạn đó có phù hợp với consumer không.
+A plain `HashMap` is **not** sufficient for concurrent access. Simply switching to `ConcurrentHashMap` also does not automatically solve multi-step transactions. Determine whether the object may be called from multiple threads, which parts are guaranteed atomic, and whether those limits suit the consumer.
 
-### 8.4. Phạm vi giao dịch không tự kéo dài qua nhiều dependency
+### 8.4. Transaction Scope Does Not Automatically Span Multiple Dependencies
 
-Giả sử `OrderRegistrationService` gọi `OrderStore.add` rồi `ConfirmationSender.send`. Từng hợp đồng có thể hoạt động đúng nhưng gửi thông báo vẫn thất bại sau khi lưu đơn. Muốn bảo đảm không mất thông báo hoặc hạn chế gửi trùng cần thiết kế ở mức quy trình như outbox, retry có điều kiện hoặc cơ chế điều phối phù hợp.
+Suppose `OrderRegistrationService` calls `OrderStore.add` and then `ConfirmationSender.send`. Each individual contract can work properly, yet sending the notification can still fail after saving the order. Preventing lost notifications or limiting duplicate sends requires workflow-level design such as an outbox pattern, conditional retries, or appropriate coordination mechanisms.
 
-**DI không cung cấp giao dịch**; nó chỉ giúp truyền các collaborator. Chính sách về nhất quán và bù trừ thuộc về thiết kế use case và cơ chế hạ tầng đi kèm.
+**DI does not provide transactions**; it only passes collaborators. Consistency and compensation policies belong to use case design and accompanying infrastructure mechanisms.
 
-## 9. Scope, vòng đời và quyền sở hữu phụ thuộc
+## 9. Scope, Lifecycle, and Dependency Ownership
 
-Hợp đồng có thể mô tả khả năng dùng chung đối tượng và yêu cầu tài nguyên, nhưng **composition root** hoặc DI container quyết định cách tạo, cấp và giải phóng các phiên bản.
+A contract can describe object sharing capability and resource requirements, but the **composition root** or DI container decides how instances are created, provided, and released.
 
-| Vấn đề | Câu hỏi cần trả lời |
+| Aspect | Question to answer |
 | --- | --- |
-| **Scope** | Một phiên bản `OrderStore` được dùng chung cho ứng dụng, mỗi request hay mỗi thao tác? |
-| **Trạng thái** | Trạng thái trong adapter có được chia sẻ giữa các use case không? Có cần isolation? |
-| **Đồng thời** | Phiên bản được dùng chung có cho phép nhiều thread gọi cùng lúc không? |
-| **Vòng đời** | Ai tạo và ai đóng connection, client hoặc thread pool do adapter sở hữu? |
-| **Dữ liệu sau khởi động lại** | Hợp đồng yêu cầu persistence hay ứng dụng có thể dùng adapter RAM tạm thời? |
+| **Scope** | Is one `OrderStore` instance shared across the application, per request, or per operation? |
+| **State** | Is state inside the adapter shared across use cases? Is isolation needed? |
+| **Concurrency** | Can a shared instance be called concurrently by multiple threads? |
+| **Lifecycle** | Who creates and who closes connections, clients, or thread pools owned by the adapter? |
+| **Data after restart** | Does the contract require persistence, or can the application use a temporary in-memory adapter? |
 
-Ví dụ `InMemoryOrderStore` giữ trạng thái trong một đối tượng. Hai phiên bản khác nhau sẽ có hai `Map` độc lập; test đọc sau ghi chỉ hứa kết quả trên **cùng phiên bản**. Nếu ứng dụng có nhiều node cần cùng nhìn thấy dữ liệu, đó là yêu cầu mạnh hơn, đòi hỏi một adapter và hạ tầng phù hợp.
+For example, `InMemoryOrderStore` holds state inside an object. Two different instances have two independent `Map`s; the read-after-write test only promises results on **the same instance**. If an application has multiple nodes that all need to see the same data, that is a stronger requirement demanding an appropriate adapter and infrastructure.
 
-Khi dependency sở hữu tài nguyên `AutoCloseable`, nơi nắm quyền sở hữu vòng đời phải bảo đảm đóng nó tại thời điểm thích hợp. Consumer được inject một dependency dùng chung không nên tự đóng nó sau mỗi lần gọi. Cách truyền qua constructor giúp các ranh giới sử dụng rõ ràng hơn, nhưng **constructor injection không tự quyết định scope hay quyền sở hữu tài nguyên**.
+When a dependency owns `AutoCloseable` resources, whichever component owns its lifecycle must ensure it is closed at the appropriate time. A consumer injected with a shared dependency should not close it after each call. Constructor injection makes usage boundaries clearer, yet **constructor injection does not automatically decide scope or resource ownership**.
 
-## 10. Thiết kế hợp đồng vừa đủ và thay đổi có kiểm soát
+## 10. Right-Sized Contracts and Controlled Evolution
 
-Một hợp đồng quá lỏng khiến adapter dễ làm sai; một hợp đồng quá mạnh có thể không triển khai được trên những hệ thống được phép dùng. Ví dụ:
+A contract that is too loose allows adapters to misbehave easily; a contract that is too strict may be impossible to implement on allowed systems. For example:
 
-- Hứa mọi adapter có độ trễ dưới 1 ms là không thực tế khi cho phép adapter truy cập mạng.
-- Bỏ qua loại lỗi, khả năng retry và đặc tính đọc sau ghi khiến caller phải tự phỏng đoán.
-- Đưa đối tượng JDBC hoặc ORM entity vào chữ ký hợp đồng khiến core bị ràng buộc với công nghệ cấp thấp.
-- Thêm phương thức vào một interface đang có nhiều adapter có thể khiến tất cả triển khai phải thay đổi.
-- Thay `add` từ “từ chối trùng” sang “ghi đè nếu trùng” là thay đổi hành vi phá vỡ kỳ vọng, dù chữ ký Java không đổi.
+- Promising sub-1 ms latency for every adapter is unrealistic when network-backed adapters are allowed.
+- Omitting error types, retry behavior, and read-after-write characteristics forces callers to guess.
+- Putting JDBC objects or ORM entities into contract signatures couples the core to low-level technology.
+- Adding a method to an interface already implemented by many adapters can force every implementation to change.
+- Changing `add` from "reject duplicates" to "overwrite if duplicate" is a behavioral change that breaks expectations, even though the Java signature is unchanged.
 
-Khi phát triển API, hãy giữ câu hỏi: **Consumer hiện có đang được quyền dựa vào hành vi nào?** Nếu thay đổi những hành vi đó, cần xem đây là thay đổi hợp đồng, cập nhật tài liệu, test và kế hoạch chuyển đổi các adapter/caller; việc Java vẫn biên dịch không chứng minh tương thích.
+When evolving an API, keep asking: **What behaviors are current consumers entitled to rely on?** Changing those behaviors must be treated as a contract change requiring updates to documentation, tests, and a migration plan for adapters/callers; the fact that Java still compiles does not prove compatibility.
 
-## 11. Checklist thiết kế một dependency contract
+## 11. Dependency Contract Design Checklist
 
-Trước khi đưa một interface vào constructor, hãy kiểm tra theo thứ tự:
+Before passing an interface into a constructor, check in order:
 
-1. **Nhu cầu:** use case cần khả năng gì, ở mức khái niệm nghiệp vụ nào?
-2. **Ranh giới:** phương thức nào thuộc hợp đồng; điều gì cố ý đặt ngoài hợp đồng?
-3. **Đầu vào:** dữ liệu hợp lệ, `null`, giá trị rỗng, miền giá trị và quy tắc kiểm tra?
-4. **Đầu ra:** kết quả khi thành công, khi không tìm thấy, khi không có dữ liệu?
-5. **Lỗi:** các loại lỗi nghiệp vụ và lỗi hạ tầng mà caller được phép phân biệt?
-6. **Tác dụng phụ:** trạng thái nào có thể thay đổi; được phép gửi thông báo hay gây tác động ngoài không?
-7. **Thời gian và đồng thời:** có yêu cầu đọc sau ghi, timeout, idempotency, thứ tự hay an toàn đa luồng không?
-8. **Scope và lifecycle:** yêu cầu nào thuộc contract, quyết định cấp đối tượng nào thuộc composition root?
-9. **Kiểm thử:** contract test dùng chung có phát hiện adapter lệch lời hứa không?
-10. **Khả năng tiến hóa:** thay adapter hoặc đổi API có làm mất bảo đảm mà consumer đang sử dụng không?
+1. **Need:** What capability does the use case need, at what business concept level?
+2. **Boundary:** Which methods belong in the contract; what is intentionally left outside?
+3. **Inputs:** Valid values, `null`, empty values, value ranges, and validation rules?
+4. **Outputs:** Result on success, on not found, on empty data?
+5. **Errors:** Which business and infrastructure error categories may callers distinguish?
+6. **Side effects:** Which state may change; is sending notifications or causing external effects allowed?
+7. **Timing and concurrency:** Are read-after-write, timeouts, idempotency, ordering, or thread safety required?
+8. **Scope and lifecycle:** Which requirements belong to the contract, and which instantiation decisions belong to the composition root?
+9. **Testing:** Do shared contract tests catch adapters drifting from their promises?
+10. **Evolvability:** Will swapping adapters or changing the API break guarantees the consumer relies on?
 
-### Tự kiểm tra
+### Self-Check
 
-**Tình huống A:** Cả `InMemoryOrderStore` lẫn `JdbcOrderStore` đều có `findById`. JDBC adapter bắt lỗi kết nối và trả `Optional.empty()`. Có ổn không?
+**Scenario A:** Both `InMemoryOrderStore` and `JdbcOrderStore` implement `findById`. The JDBC adapter catches connection errors and returns `Optional.empty()`. Is this okay?
 
-**Không.** Hợp đồng dùng `Optional.empty()` để biểu thị “không có đơn”, không phải “không thể kiểm tra”. Adapter đã đổi ngữ nghĩa lỗi thành kết quả nghiệp vụ sai.
+**No.** The contract uses `Optional.empty()` to mean "no order exists," not "unable to check." The adapter turned an error semantic into an incorrect business result.
 
-**Tình huống B:** Một adapter dùng `Map.put(order.id(), order)`; adapter khác dùng `putIfAbsent` và từ chối trùng. Cả hai cùng `implements OrderStore`. Có thể thay thế cho nhau không?
+**Scenario B:** One adapter uses `Map.put(order.id(), order)`; another uses `putIfAbsent` and rejects duplicates. Both declare `implements OrderStore`. Are they substitutable?
 
-**Không theo hợp đồng hiện tại.** Adapter đầu tiên ghi đè đơn cũ, vi phạm bảo đảm thêm mới và bảo toàn dữ liệu khi trùng mã.
+**Not under the current contract.** The first adapter overwrites existing orders, violating the insert-only and duplicate-preservation guarantees.
 
-**Tình huống C:** Constructor của `OrderRegistrationService` nhận `OrderStore`. Điều này đã bảo đảm dữ liệu không mất khi tắt ứng dụng chưa?
+**Scenario C:** `OrderRegistrationService`'s constructor accepts `OrderStore`. Does that already guarantee data is not lost when the application stops?
 
-**Chưa.** Constructor injection chỉ đưa dependency vào service. Tính bền vững phụ thuộc vào đặc tả cần có và adapter/vận hành cụ thể được chọn tại composition root.
+**Not yet.** Constructor injection only passes the dependency into the service. Durability depends on the required specification and the specific adapter/operational setup selected at the composition root.
 
-**Tình huống D:** Unit test với fake `OrderStore` chạy đúng. Có thể bỏ qua kiểm thử adapter thật?
+**Scenario D:** Unit tests with a fake `OrderStore` pass. Can we skip testing the real adapter?
 
-**Không.** Unit test xác minh logic của consumer trong điều kiện fake được cấp; contract test và kiểm thử tích hợp mới giúp xác nhận adapter thật giữ đúng các lời hứa liên quan.
+**No.** Unit tests verify consumer logic under the conditions supplied by the fake; contract tests and integration tests verify that the real adapter upholds the relevant promises.
 
-**Ghi nhớ:** **Hợp đồng phụ thuộc xác định điều bên sử dụng được phép tin tưởng; adapter có trách nhiệm biến những lời hứa đó thành hành vi thực tế; composition root có trách nhiệm cung cấp đúng adapter với scope và vòng đời phù hợp.** DIP giúp hướng mã nguồn về hợp đồng, còn DI giúp truyền dependency mà không buộc nghiệp vụ biết cách tạo nó. Chữ ký interface là nền tảng, nhưng phạm vi trách nhiệm và bảo đảm hành vi mới quyết định một dependency có thật sự thay thế và kiểm thử được hay không.
+**Remember:** **A dependency contract defines what the consumer is allowed to trust; the adapter is responsible for turning those promises into real behavior; the composition root is responsible for supplying the right adapter with the appropriate scope and lifecycle.** DIP directs source code toward contracts, while DI supplies dependencies without forcing business logic to know how to construct them. Interface signatures are the foundation, but responsibility scope and behavioral guarantees determine whether a dependency is genuinely substitutable and testable.

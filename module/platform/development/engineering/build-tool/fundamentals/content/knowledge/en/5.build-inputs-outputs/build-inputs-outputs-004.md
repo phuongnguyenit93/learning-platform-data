@@ -1,64 +1,64 @@
-# Đầu ra trung gian, artifact cuối cùng và báo cáo kiểm chứng
+# Intermediate Outputs, Final Artifacts, and Verification Reports
 
-Một quy trình build Java tạo ra nhiều loại đầu ra ở những thời điểm khác nhau. Có file chỉ phục vụ bước tiếp theo trong quá trình build, có file là sản phẩm cần giao cho người dùng hoặc hệ thống khác, và có file lưu bằng chứng rằng các bước kiểm tra đã chạy như thế nào. Nếu gom tất cả vào khái niệm “file build”, nhóm sẽ khó biết file nào cần giữ, file nào có thể tạo lại, file nào được phép phát hành và file nào phải được lưu để điều tra khi có lỗi.
+A Java build process creates many kinds of outputs at different points in time. Some files exist only to serve the next step of the build, some files are products delivered to users or downstream systems, and some files record evidence of how verification steps executed. Lumping everything together as "build files" makes it hard for a team to know which files to keep, which can be regenerated, which are allowed to be released, and which must be preserved for failure investigation.
 
-Trong Gradle, các đầu ra này thường nằm dưới thư mục **build/** của từng project. Tuy nhiên, vị trí và tên file cụ thể phụ thuộc vào plugin, task, cấu hình và loại module. Điều quan trọng là hiểu vai trò của từng đầu ra, quan hệ của nó với task tạo ra nó và cách xác minh nó trước khi sử dụng.
+In Gradle, these outputs usually live under each project's **build/** directory. However, exact locations and file names depend on plugins, tasks, configuration, and module type. What matters is understanding the role of each output, its relationship to the task that created it, and how to verify it before use.
 
-Bài học này phân biệt ba nhóm chính:
+This lesson distinguishes three primary categories:
 
-1. **Đầu ra trung gian (intermediate outputs):** các file được tạo trong quá trình build để phục vụ một hoặc nhiều task tiếp theo.
-2. **Artifact cuối cùng (final artifacts):** sản phẩm đã được đóng gói để chạy, phân phối, lưu trữ hoặc chuyển sang một bước triển khai khác.
-3. **Báo cáo kiểm chứng (verification reports):** dữ liệu cho biết build, test và các bước kiểm tra đã thực hiện ra sao.
+1. **Intermediate outputs:** files produced during the build to feed one or more subsequent tasks.
+2. **Final artifacts:** packaged products intended to be executed, distributed, archived, or passed to a deployment step.
+3. **Verification reports:** data showing how the build, tests, and checks performed.
 
-Ba nhóm có thể cùng nằm trong **build/**, nhưng chúng có mục đích và chính sách lưu trữ khác nhau.
+All three categories may sit inside **build/**, yet they have different purposes and retention policies.
 
-## 1. Nhìn toàn bộ vòng đời đầu ra
+## 1. Looking at the Full Output Lifecycle
 
-Một build Java điển hình có thể được hình dung như sau:
+A typical Java build can be visualized as follows:
 
 ~~~mermaid
 flowchart TD
-    A["Source code và cấu hình"] --> B["Đầu ra trung gian"]
-    B --> C["Artifact cuối cùng"]
-    A --> D["Các bước kiểm chứng"]
+    A["Source code and configuration"] --> B["Intermediate outputs"]
+    B --> C["Final artifacts"]
+    A --> D["Verification steps"]
     B --> D
-    C --> E["Kiểm tra artifact"]
-    D --> F["Báo cáo kiểm chứng"]
+    C --> E["Artifact inspection"]
+    D --> F["Verification reports"]
     E --> F
-    C --> G["Lưu trữ hoặc phát hành"]
-    F --> H["CI lưu báo cáo và bằng chứng"]
+    C --> G["Archive or release"]
+    F --> H["CI archives reports and evidence"]
 ~~~
 
-Ví dụ, khi build một ứng dụng Java:
+For example, when building a Java application:
 
-- Mã nguồn được biên dịch thành các file .class.
-- Tài nguyên được sao chép hoặc xử lý vào thư mục output.
-- Mã nguồn được sinh tự động có thể được biên dịch cùng mã nguồn viết tay.
-- Test source được biên dịch thành test classes.
-- Test được chạy và tạo báo cáo.
-- Các class và resource cần thiết được đóng gói thành JAR.
-- JAR được kiểm tra cấu trúc, metadata hoặc checksum.
-- CI có thể lưu JAR và báo cáo theo từng lần chạy.
+- Source code is compiled into `.class` files.
+- Resources are copied or processed into an output directory.
+- Auto-generated source code may be compiled alongside handwritten source code.
+- Test sources are compiled into test classes.
+- Tests execute and produce reports.
+- Required classes and resources are packaged into a JAR.
+- The JAR is checked for structure, metadata, or checksums.
+- CI may archive the JAR and reports per run.
 
-Đầu ra của một task có thể trở thành đầu vào của task khác. Ví dụ, task biên dịch tạo class files; task đóng gói dùng class files và resources để tạo JAR. Vì vậy, một file trung gian vẫn rất quan trọng đối với tính đúng đắn của build, dù nó không phải sản phẩm được phát hành.
+The output of one task can become the input to another task. For instance, the compilation task produces class files; the packaging task uses class files and resources to build a JAR. Therefore, an intermediate file remains crucial to build correctness even though it is not the released product.
 
-## 2. Đầu ra trung gian là gì?
+## 2. What Are Intermediate Outputs?
 
-Đầu ra trung gian là những file hoặc thư mục được tạo ra để hỗ trợ các bước tiếp theo trong build. Chúng thường có thể tái tạo từ source code, cấu hình, dependency và toolchain.
+Intermediate outputs are files or directories generated to support downstream steps in the build. They can generally be regenerated from source code, configuration, dependencies, and toolchains.
 
-Trong một Gradle Java project, các ví dụ thường gặp gồm:
+In a Gradle Java project, common examples include:
 
-| Đầu ra trung gian | Task hoặc giai đoạn thường tạo ra | Mục đích |
+| Intermediate output | Typical task or phase creating it | Purpose |
 |---|---|---|
-| Generated source files | compile hoặc task sinh mã, annotation processor | Bổ sung source để biên dịch |
-| Compiled classes | compileJava | Chuyển source Java thành class files |
-| Processed resources | processResources | Sao chép hoặc xử lý resource |
-| Test classes | compileTestJava | Tạo class phục vụ kiểm thử |
-| Test working/output files | Task test hoặc task tùy biến | Phục vụ thực thi và kiểm tra test |
-| Temporary files | Task tùy biến hoặc công cụ đóng gói | Dữ liệu tạm trong một bước xử lý |
-| Transformed dependency artifacts | Dependency transforms | Chuẩn bị dependency cho cách sử dụng cụ thể |
+| Generated source files | Compilation, code generators, or annotation processors | Provide additional sources for compilation |
+| Compiled classes | `compileJava` | Convert Java sources into class files |
+| Processed resources | `processResources` | Copy or filter resources |
+| Test classes | `compileTestJava` | Produce classes for testing |
+| Test working/output files | `test` or custom tasks | Support test execution and checks |
+| Temporary files | Custom tasks or packaging tools | Scratch data during a processing step |
+| Transformed dependency artifacts | Dependency transforms | Prepare dependencies for specific usage |
 
-Với cấu trúc mặc định phổ biến, một phần output có thể xuất hiện như sau:
+Under a common default layout, part of the output may appear as follows:
 
 ~~~text
 orders-service/
@@ -74,53 +74,53 @@ orders-service/
     └── tmp/
 ~~~
 
-Đây là sơ đồ minh họa. Plugin hoặc build logic của dự án có thể dùng đường dẫn khác, tạo thêm thư mục hoặc không tạo một số thư mục nếu task tương ứng không chạy.
+This diagram is illustrative. Plugins or project build logic may use different paths, create extra directories, or omit certain directories if the corresponding tasks did not run.
 
-### 2.1. Generated sources và compiled classes
+### 2.1. Generated Sources and Compiled Classes
 
-Một số dự án tạo source tự động từ schema, annotation processor, OpenAPI specification hoặc dữ liệu cấu hình. Source được sinh ra thường nằm trong thư mục build thay vì thư mục source do người phát triển quản lý.
+Some projects automatically generate source code from schemas, annotation processors, OpenAPI specifications, or configuration data. Generated sources usually live in the build directory rather than developer-managed source directories.
 
-Ví dụ:
+Examples:
 
-- Annotation processor tạo class hỗ trợ dependency injection hoặc mapping.
-- Một task sinh Java model từ schema.
-- Một task tạo source từ file metadata.
-- Gradle compile các source được khai báo trong source set.
+- An annotation processor generates classes supporting dependency injection or mapping.
+- A task generates Java models from a schema.
+- A task generates sources from a metadata file.
+- Gradle compiles sources declared in the source set.
 
-Source sinh tự động là đầu ra của một task và có thể là đầu vào của compileJava. Không nên sửa trực tiếp file đã sinh để khắc phục lỗi, vì lần build tiếp theo có thể tạo lại và ghi đè thay đổi. Hãy sửa source gốc, schema, cấu hình hoặc task chịu trách nhiệm sinh file.
+Auto-generated sources are the output of one task and can serve as input to `compileJava`. Never edit generated files directly to fix a bug, because the next build may regenerate and overwrite your changes. Fix the original source, schema, configuration, or the task responsible for generating the files.
 
-Class files trong **build/classes/java/main** cũng là đầu ra trung gian. Chúng được dùng bởi test, packaging hoặc các task khác. Thông thường, nhóm không cần commit các file .class này vào Git vì chúng có thể được tạo lại từ source và toolchain phù hợp.
+Class files in **build/classes/java/main** are also intermediate outputs. They are consumed by tests, packaging, or other tasks. Normally, teams do not commit `.class` files to Git because they can be regenerated from source and the appropriate toolchain.
 
-### 2.2. Processed resources
+### 2.2. Processed Resources
 
-Resource trong **src/main/resources** có thể được sao chép hoặc xử lý trước khi đưa vào classpath và JAR. Ví dụ, build có thể thay placeholder bằng giá trị cấu hình hoặc tạo file resource từ template.
+Resources in **src/main/resources** may be copied or transformed before being placed on the classpath and in the JAR. For example, the build might substitute placeholders with configuration values or generate a resource file from a template.
 
-Cần phân biệt:
+Distinguish between:
 
-- Resource nguồn: file do nhóm quản lý.
-- Processed resource: kết quả do build tạo.
-- Resource nằm trong artifact: nội dung thực tế được đóng gói để ứng dụng sử dụng.
+- Source resource: the file maintained by the team.
+- Processed resource: the result generated by the build.
+- Resource inside the artifact: the actual content packaged for the application to use.
 
-Ba thứ này có thể giống nhau về tên nhưng khác nhau về nội dung. Khi ứng dụng chạy sai cấu hình, kiểm tra file nguồn chưa chắc đã đủ; cần xem processed resource hoặc nội dung thực tế trong JAR.
+These three can share the same name while differing in content. When an application runs with the wrong configuration, inspecting the source file is not always enough; check the processed resource or the actual contents inside the JAR.
 
-### 2.3. Test classes và dữ liệu tạm
+### 2.3. Test Classes and Temporary Data
 
-Test code thường được biên dịch riêng với production code. Gradle Java plugin tổ chức source set main và test; các plugin khác có thể bổ sung integration test hoặc source set riêng.
+Test code is typically compiled separately from production code. Gradle's Java plugin organizes `main` and `test` source sets; other plugins may add integration tests or custom source sets.
 
-Test output, file tạm, log của test hoặc dữ liệu do test tạo ra có thể hữu ích khi điều tra lỗi. Tuy nhiên, chúng không mặc nhiên là artifact phát hành. Cần xác định file nào là output có ý nghĩa, file nào chỉ là trạng thái tạm và file nào chứa dữ liệu nhạy cảm.
+Test outputs, temporary files, test logs, or data generated by tests can be useful when diagnosing failures. However, they are not automatically release artifacts. Identify which files are meaningful outputs, which are transient state, and which contain sensitive data.
 
-### 2.4. Vì sao đầu ra trung gian cần được khai báo chính xác?
+### 2.4. Why Must Intermediate Outputs Be Accurately Declared?
 
-Gradle sử dụng mô hình task input/output để xác định một task có cần thực thi lại hay không. Nếu task đọc một file nhưng không khai báo file đó là input, Gradle có thể không nhận ra rằng dữ liệu đã thay đổi. Khi đó, output cũ có thể bị tái sử dụng không đúng.
+Gradle uses its task input/output model to decide whether a task needs to execute again. If a task reads a file without declaring that file as an input, Gradle may fail to detect that the data changed. When that happens, stale outputs may be improperly reused.
 
-Với task tùy biến, cần dùng các property và annotation phù hợp như:
+For custom tasks, use appropriate properties and annotations such as:
 
-- @Input cho giá trị đầu vào.
-- @InputFile hoặc @InputFiles cho file đầu vào.
-- @OutputFile hoặc @OutputDirectory cho đầu ra.
-- Các kiểu property chuyên biệt như RegularFileProperty và DirectoryProperty khi viết task theo Gradle API.
+- `@Input` for scalar input values.
+- `@InputFile` or `@InputFiles` for input files.
+- `@OutputFile` or `@OutputDirectory` for outputs.
+- Specialized property types such as `RegularFileProperty` and `DirectoryProperty` when authoring tasks with the Gradle API.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ~~~groovy
 abstract class GenerateVersionFile extends DefaultTask {
@@ -139,30 +139,30 @@ abstract class GenerateVersionFile extends DefaultTask {
 }
 ~~~
 
-Ví dụ này thể hiện ý tưởng khai báo một giá trị input và một file output. Task thực tế còn cần được đăng ký, cấu hình và tích hợp với các task tiêu thụ file đó. Khi input thay đổi, Gradle có thể xác định output cần được cập nhật theo contract đã khai báo.
+This example demonstrates the idea of declaring an input value and an output file. A real task must also be registered, configured, and wired to tasks that consume the file. When the input changes, Gradle can determine that the output needs to be updated according to the declared contract.
 
-Khai báo chính xác giúp incremental build và build cache hoạt động đáng tin cậy. Nó cũng giúp người đọc hiểu file nào được tạo từ dữ liệu nào.
+Accurate declarations allow incremental builds and the build cache to work reliably. They also help readers understand which file is generated from which data.
 
-## 3. Artifact cuối cùng là gì?
+## 3. What Are Final Artifacts?
 
-Artifact cuối cùng là sản phẩm build được đóng gói để chuyển sang một mục đích sử dụng tiếp theo. Tùy loại module, artifact có thể là:
+A final artifact is a packaged build product intended to move on to a subsequent usage stage. Depending on the module type, an artifact may be:
 
-- JAR của Java library.
-- Executable JAR của ứng dụng Spring Boot.
-- WAR nếu ứng dụng được đóng gói theo mô hình triển khai tương ứng.
-- ZIP hoặc TAR chứa distribution.
-- Một gói chứa binary và file cấu hình phục vụ runtime.
-- Container image hoặc một gói triển khai được tạo bởi pipeline phù hợp.
+- A Java library JAR.
+- An executable Spring Boot application JAR.
+- A WAR if the application is packaged for a corresponding deployment model.
+- A ZIP or TAR containing a distribution.
+- A bundle containing binaries and configuration files for runtime.
+- A container image or deployment package built by an appropriate pipeline.
 
-Artifact không nhất thiết là một file duy nhất. Một distribution có thể gồm JAR, script khởi động, file cấu hình mẫu và thư viện đi kèm. Một pipeline triển khai container có thể tạo image và metadata liên quan.
+An artifact does not have to be a single file. A distribution may include JARs, startup scripts, sample configuration files, and accompanying libraries. A container deployment pipeline may produce an image along with associated metadata.
 
-Điểm quan trọng là artifact phải có danh tính và mục đích rõ ràng: nó thuộc project nào, được tạo từ phiên bản source nào, dành cho môi trường nào và được tạo bởi task nào.
+What matters is that an artifact must have a clear identity and purpose: which project it belongs to, which source revision it was built from, which environment it targets, and which task produced it.
 
-### 3.1. JAR thông thường và executable JAR
+### 3.1. Plain JARs and Executable JARs
 
-Với Java plugin, task jar đóng gói output của source set chính thành JAR. Với Spring Boot Gradle plugin, task bootJar có thể tạo executable JAR chứa ứng dụng cùng các dependency runtime theo cấu trúc mà Spring Boot Loader sử dụng.
+With the Java plugin, the `jar` task packages the main source set's outputs into a JAR. With the Spring Boot Gradle plugin, the `bootJar` task can produce an executable JAR containing the application and its runtime dependencies structured for the Spring Boot Loader.
 
-Ví dụ cấu trúc thường thấy của executable Spring Boot JAR:
+Example of a typical executable Spring Boot JAR layout:
 
 ~~~text
 orders-service.jar
@@ -175,60 +175,60 @@ orders-service.jar
 └── ...
 ~~~
 
-JAR thông thường của library có thể chứa package class và resource trực tiếp ở cấp gốc, cùng metadata trong META-INF/. Vì vậy, hai file đều có đuôi .jar nhưng không nhất thiết có cùng mục đích hoặc cách chạy.
+A plain library JAR may place package classes and resources directly at the root level alongside metadata in `META-INF/`. Thus, two files both ending in `.jar` do not necessarily serve the same purpose or run the same way.
 
-Không nên suy luận loại artifact chỉ từ tên file. Hãy xem task tạo ra nó, cấu hình packaging và cấu trúc bên trong.
+Do not infer an artifact's type from its filename alone. Check the task that produced it, the packaging configuration, and its internal structure.
 
-### 3.2. Artifact cuối cùng phải gắn với đúng đầu vào
+### 3.2. Final Artifacts Must Be Tied to the Right Inputs
 
-Một file có tên orders-service.jar chưa đủ chứng minh đó là artifact của commit đang kiểm tra. File có thể còn sót từ lần build trước hoặc được copy từ một thư mục khác.
+A file named `orders-service.jar` is not enough proof that it is the artifact for the commit under inspection. The file could be left over from a previous build or copied from another directory.
 
-Để xác định artifact, cần liên kết nó với các thông tin như:
+To identify an artifact properly, associate it with details such as:
 
-- Project/module tạo artifact.
-- Source revision hoặc commit.
-- Phiên bản ứng dụng.
-- Gradle task và cấu hình đã tạo artifact.
-- Dependency resolution hoặc lock state.
-- JDK/toolchain và môi trường build khi cần.
-- Checksum của file sau khi tạo.
+- The project/module that produced the artifact.
+- The source revision or commit.
+- The application version.
+- The Gradle task and configuration that created the artifact.
+- Dependency resolution or lock state.
+- The JDK/toolchain and build environment when relevant.
+- The file checksum after creation.
 
-Các thông tin này giúp tránh việc phát hành nhầm artifact cũ, nhầm module hoặc nhầm biến thể.
+This information helps prevent accidentally releasing a stale artifact, the wrong module, or the wrong variant.
 
-### 3.3. Không dùng wildcard thay cho việc xác định artifact
+### 3.3. Do Not Use Wildcards Instead of Explicitly Identifying Artifacts
 
-Lệnh như:
+A command like:
 
 ~~~bash
 cp build/libs/*.jar release/
 ~~~
 
-có thể copy nhiều file nếu thư mục chứa JAR chính, JAR phụ, JAR có classifier hoặc output từ lần build trước. Kết quả phụ thuộc vào nội dung thư mục tại thời điểm chạy.
+can copy multiple files if the directory contains a main JAR, secondary JARs, classified JARs, or outputs from a prior build. The outcome depends on directory contents at execution time.
 
-Khi cần lưu artifact, hãy xác định output cụ thể từ task hoặc cấu hình của dự án. Trong Gradle build logic, có thể lấy archive output từ task provider thay vì tự ghép đường dẫn hoặc tìm file bằng wildcard. Ở CI, hãy lưu đúng file đã được build và kiểm tra trong chính lần chạy đó.
+When saving artifacts, identify the specific output from the project's task or configuration. In Gradle build logic, obtain the archive output from the task provider rather than concatenating paths manually or globbing with wildcards. In CI, save the exact file built and verified in that very run.
 
-## 4. Báo cáo kiểm chứng là gì?
+## 4. What Are Verification Reports?
 
-Báo cáo kiểm chứng lưu lại bằng chứng về kết quả của những bước xác minh. Chúng giúp trả lời câu hỏi: build đã kiểm tra những gì, kiểm tra trên đầu vào nào và kết quả ra sao?
+Verification reports record evidence of the outcomes of validation steps. They help answer the questions: what did the build check, on which inputs did it run, and what were the results?
 
-Các loại báo cáo thường gặp:
+Common types of reports:
 
-| Báo cáo hoặc bằng chứng | Nội dung | Dùng để làm gì |
+| Report or evidence | Contents | What it is used for |
 |---|---|---|
-| Test report HTML | Tổng hợp test, trạng thái, lỗi và stack trace | Người phát triển xem và điều tra test |
-| Test result XML | Kết quả test dạng máy đọc được | CI, dashboard và công cụ phân tích |
-| Coverage report | Mức độ code được test thực thi | Hiểu phạm vi kiểm thử |
-| Static analysis report | Vi phạm quy tắc hoặc vấn đề code | Đánh giá chất lượng tĩnh |
-| Dependency report | Dependency graph và phiên bản được chọn | Điều tra xung đột hoặc thay đổi dependency |
-| Build log | Task, thông báo và lỗi trong quá trình build | Tái hiện và chẩn đoán |
-| Checksum file | Hash của artifact | Phát hiện file thay đổi ngoài dự kiến |
-| Build scan hoặc build metadata | Task timeline, môi trường, dependency và hiệu năng | Phân tích build sâu hơn |
+| HTML test report | Summary of tests, status, errors, and stack traces | Developers inspecting and investigating tests |
+| XML test results | Machine-readable test outcomes | CI, dashboards, and analytics tools |
+| Coverage report | Extent of code executed by tests | Understanding test coverage scope |
+| Static analysis report | Rule violations or code issues | Static quality evaluation |
+| Dependency report | Dependency graph and selected versions | Investigating conflicts or dependency changes |
+| Build log | Tasks, messages, and errors during the build | Reproduction and diagnosis |
+| Checksum file | Hash of an artifact | Detecting unexpected file modifications |
+| Build scan or build metadata | Task timeline, environment, dependencies, and performance | Deeper build analysis |
 
-Báo cáo thường là output của task, nhưng không phải artifact runtime. Ví dụ, test report không được đóng vào executable JAR để ứng dụng chạy. Nó phục vụ người phát triển, CI hoặc quy trình kiểm soát chất lượng.
+Reports are typically task outputs, yet they are not runtime artifacts. For example, a test report is not packaged inside an executable JAR for the application to run. It serves developers, CI, or quality assurance processes.
 
-### 4.1. Test report
+### 4.1. Test Reports
 
-Với Gradle Java plugin, task test thường tạo báo cáo HTML và kết quả XML dưới thư mục build của project. Đường dẫn mặc định phổ biến là:
+With Gradle's Java plugin, the `test` task typically generates an HTML report and XML results under the project's build directory. Common default paths are:
 
 ~~~text
 build/
@@ -242,150 +242,150 @@ build/
         └── ...
 ~~~
 
-Đường dẫn có thể thay đổi theo cấu hình hoặc plugin. HTML phù hợp cho người đọc; XML phù hợp để CI và công cụ khác xử lý.
+Paths can vary depending on configuration or plugins. HTML is suited for human readers; XML is suited for CI and other automated tools.
 
-Khi test thất bại, báo cáo có thể cho biết:
+When tests fail, the report can indicate:
 
-- Test class hoặc test method nào thất bại.
-- Assertion mong đợi và giá trị thực tế.
-- Exception và stack trace.
-- Test nào pass, fail hoặc bị bỏ qua.
-- Tổng thời gian thực thi.
+- Which test class or test method failed.
+- Expected assertion values versus actual values.
+- Exceptions and stack traces.
+- Which tests passed, failed, or were skipped.
+- Total execution time.
 
-Không nên chỉ nhìn dòng BUILD FAILED để kết luận nguyên nhân. Hãy xác định task thất bại, mở test report và tìm lỗi gốc. Nếu build dừng trước khi task test chạy, có thể không có báo cáo test mới; điều đó khác với trường hợp test đã chạy và pass.
+Do not look solely at the `BUILD FAILED` line to conclude the cause. Identify the failing task, open the test report, and find the root error. If the build stopped before the test task ran, there may be no new test report; that is very different from tests having run and passed.
 
-### 4.2. Coverage và static analysis
+### 4.2. Coverage and Static Analysis
 
-Coverage report cho biết test đã thực thi những phần code nào theo công cụ coverage đang dùng. Coverage cao không tự chứng minh test có assertion tốt hoặc bao phủ đầy đủ tình huống nghiệp vụ. Nó là một góc nhìn bổ sung, không phải chứng nhận chất lượng tuyệt đối.
+A coverage report shows which parts of the code were executed by tests according to the coverage tool in use. High coverage does not by itself prove that tests have good assertions or cover all business scenarios. It is a supplementary perspective, not an absolute certification of quality.
 
-Static analysis report có thể ghi nhận lỗi định dạng, vi phạm coding rule, bug pattern hoặc vấn đề bảo mật tiềm ẩn tùy công cụ. Các task này thường được gắn vào lifecycle verification của dự án. Báo cáo cần được đọc cùng cấu hình rule và mức độ nghiêm trọng; một cảnh báo không tự động có cùng ý nghĩa với lỗi làm build thất bại.
+Static analysis reports may record formatting errors, coding rule violations, bug patterns, or potential security issues depending on the tool. These tasks are often attached to the project's verification lifecycle. Reports should be read alongside rule configurations and severity levels; a warning does not automatically carry the same meaning as a build-failing error.
 
-### 4.3. Dependency và build reports
+### 4.3. Dependency and Build Reports
 
-Dependency report cho thấy các dependency trực tiếp và bắc cầu được resolve. Nó hữu ích khi:
+A dependency report shows resolved direct and transitive dependencies. It is helpful when:
 
-- Một thư viện đổi phiên bản ngoài dự kiến.
-- Có xung đột version.
-- Một dependency được kéo vào bởi plugin hoặc module khác.
-- Cần giải thích khác biệt giữa hai môi trường.
+- A library changes version unexpectedly.
+- A version conflict occurs.
+- A dependency is pulled in by a plugin or another module.
+- Discrepancies between two environments need explanation.
 
-Build scan hoặc metadata tương tự có thể cung cấp timeline task, cache outcome, dependency resolution và thông tin môi trường. Nếu dữ liệu được gửi tới dịch vụ bên ngoài, cần tuân theo chính sách chia sẻ dữ liệu của tổ chức.
+A build scan or similar metadata can provide a task timeline, cache outcomes, dependency resolution, and environment details. If data is uploaded to an external service, follow your organization's data-sharing policy.
 
-### 4.4. Checksum và bằng chứng toàn vẹn
+### 4.4. Checksums and Integrity Evidence
 
-Checksum là giá trị hash được tính từ nội dung file, ví dụ SHA-256. Nó giúp xác nhận hai bản sao có cùng nội dung nếu hash được so sánh với một giá trị tham chiếu đáng tin cậy.
+A checksum is a hash value computed from file contents, such as SHA-256. It helps confirm that two copies share identical contents when the hash is compared against a trusted reference value.
 
 ~~~bash
 sha256sum build/libs/orders-service.jar
 ~~~
 
-Trên PowerShell:
+In PowerShell:
 
 ~~~powershell
 Get-FileHash .\build\libs\orders-service.jar -Algorithm SHA256
 ~~~
 
-Checksum không tự chứng minh ai đã tạo file hoặc file đến từ một pipeline đáng tin cậy. Nếu kẻ tấn công có thể thay cả artifact lẫn file checksum, hai thứ vẫn có thể khớp nhau. Để xác minh nguồn gốc mạnh hơn, pipeline có thể bổ sung chữ ký, provenance hoặc attestation theo hệ thống phát hành của tổ chức.
+A checksum does not by itself prove who built a file or that the file came from a trusted pipeline. If an attacker can replace both the artifact and the checksum file, the two will still match. For stronger provenance verification, pipelines can add signatures, provenance metadata, or attestations according to the organization's release system.
 
-## 5. Quan hệ giữa đầu ra trung gian, artifact và báo cáo
+## 5. Relationships Among Intermediate Outputs, Artifacts, and Reports
 
-Ba nhóm đầu ra có thể liên hệ với nhau như sau:
+The three output groups compare as follows:
 
-| Đặc điểm | Đầu ra trung gian | Artifact cuối cùng | Báo cáo kiểm chứng |
+| Characteristic | Intermediate outputs | Final artifacts | Verification reports |
 |---|---|---|---|
-| Mục đích | Cung cấp dữ liệu cho task khác | Phân phối hoặc sử dụng sản phẩm | Chứng minh và giải thích kết quả kiểm tra |
-| Ví dụ | Generated source, class files, processed resources | JAR, WAR, ZIP, image | Test report, coverage, static analysis, log |
-| Người/tiến trình tiêu thụ | Task tiếp theo trong build graph | Runtime, người dùng, hệ thống triển khai | Developer, CI, reviewer, auditor |
-| Có thể tạo lại? | Thường có, từ input và task | Thường có, nếu input và môi trường được kiểm soát | Thường có khi chạy lại bước kiểm chứng |
-| Có nên phát hành? | Thường không | Có, nếu vượt qua điều kiện phát hành | Lưu theo chính sách CI; không đóng chung vào runtime artifact trừ khi có mục đích |
-| Chính sách lưu trữ | Thường có thể xóa và tạo lại | Lưu theo vòng đời release | Lưu đủ lâu để điều tra và kiểm toán |
+| Purpose | Feed data to downstream tasks | Distribute or run the product | Prove and explain check results |
+| Examples | Generated sources, class files, processed resources | JAR, WAR, ZIP, container image | Test reports, coverage, static analysis, logs |
+| Consumer | Next task in the build graph | Runtime, users, deployment systems | Developers, CI, reviewers, auditors |
+| Regenerable? | Generally yes, from inputs and tasks | Generally yes, if inputs and environment are controlled | Generally yes, when re-running verification steps |
+| Should it be released? | Usually no | Yes, if verification conditions pass | Retained per CI policy; not bundled into runtime artifacts unless intentional |
+| Storage policy | Can typically be deleted and regenerated | Retained per release lifecycle | Retained long enough for investigation and auditing |
 
-Có những trường hợp ranh giới không tuyệt đối. Ví dụ, một file JSON do task tạo ra có thể là output trung gian ở một bước nhưng trở thành artifact đầu vào cho một pipeline khác. Một báo cáo SBOM có thể được phát hành kèm artifact vì nó mô tả thành phần phần mềm. Điều quyết định là hợp đồng sử dụng: ai tiêu thụ file đó, vì mục đích gì và yêu cầu lưu giữ ra sao.
+There are cases where boundaries are not absolute. For example, a JSON file produced by a task may be an intermediate output in one step yet become an input artifact for another pipeline. An SBOM report may be released alongside an artifact because it describes software components. What decides the classification is the usage contract: who consumes the file, for what purpose, and what retention rules apply.
 
-## 6. Gradle quản lý các nhóm đầu ra như thế nào?
+## 6. How Does Gradle Manage Output Categories?
 
-Gradle mô hình hóa công việc bằng task. Mỗi task có thể khai báo input, output và quan hệ phụ thuộc. Build graph kết nối các task để Gradle biết thứ tự thực thi cần thiết.
+Gradle models work using tasks. Each task can declare inputs, outputs, and dependencies. The build graph connects tasks so Gradle knows the required execution order.
 
-Với Java plugin, một số task phổ biến gồm:
+With the Java plugin, common tasks include:
 
-| Task | Vai trò |
+| Task | Role |
 |---|---|
-| compileJava | Biên dịch source Java chính |
-| processResources | Xử lý resource chính |
-| classes | Gom các bước tạo output chính |
-| compileTestJava | Biên dịch test source |
-| processTestResources | Xử lý test resource |
-| test | Chạy test và tạo test result/report |
-| jar | Đóng gói output chính thành JAR |
-| check | Gom các bước verification đã được cấu hình |
-| assemble | Gom các bước tạo artifact |
-| build | Lifecycle task kết hợp verification và assembly |
+| `compileJava` | Compiles main Java sources |
+| `processResources` | Processes main resources |
+| `classes` | Aggregates steps producing main outputs |
+| `compileTestJava` | Compiles test sources |
+| `processTestResources` | Processes test resources |
+| `test` | Runs tests and generates test results/reports |
+| `jar` | Packages main outputs into a JAR |
+| `check` | Aggregates configured verification steps |
+| `assemble` | Aggregates artifact-creation steps |
+| `build` | Lifecycle task combining verification and assembly |
 
-Task thực tế phụ thuộc plugin và cấu hình. Spring Boot plugin có thể bổ sung bootJar; plugin khác có thể thêm task cho integration test, coverage, static analysis hoặc distribution.
+Actual tasks depend on applied plugins and configuration. The Spring Boot plugin may add `bootJar`; other plugins may add tasks for integration tests, coverage, static analysis, or distributions.
 
-Trong Java plugin, build thường phụ thuộc vào check và assemble. Điều này giúp một lệnh lifecycle có thể vừa chạy kiểm chứng vừa tạo artifact. Tuy vậy, hãy kiểm tra task graph của dự án thay vì giả định mọi repository đều có cùng cấu hình.
+In the Java plugin, `build` typically depends on `check` and `assemble`. This enables a single lifecycle command to both run verification and build artifacts. Still, inspect the project's actual task graph rather than assuming every repository shares the same configuration.
 
-### 6.1. Một số lệnh quan sát hữu ích
+### 6.1. Useful Observation Commands
 
-Liệt kê task của project:
+List a project's tasks:
 
 ~~~bash
 ./gradlew :orders-service:tasks --all
 ~~~
 
-Xem task graph dự kiến mà không thực thi:
+Preview the planned task graph without executing actions:
 
 ~~~bash
 ./gradlew :orders-service:build --dry-run
 ~~~
 
-Chạy build và lấy thêm thông tin khi cần chẩn đoán:
+Run a build and gather extra details for diagnosis:
 
 ~~~bash
 ./gradlew :orders-service:build --info --stacktrace
 ~~~
 
-Xem dependency của runtime classpath:
+Inspect dependencies on the runtime classpath:
 
 ~~~bash
 ./gradlew :orders-service:dependencies --configuration runtimeClasspath
 ~~~
 
-Các lệnh này giúp xác định task và dependency trước khi kết luận output nào sẽ được tạo. Tham số --dry-run chỉ hiển thị task dự kiến; nó không tạo artifact hoặc chứng minh build thành công.
+These commands help verify tasks and dependencies before concluding which outputs will be generated. The `--dry-run` flag only prints planned tasks; it does not produce artifacts or prove the build succeeds.
 
-### 6.2. Xem artifact thực tế
+### 6.2. Inspecting Actual Artifacts
 
-Sau khi build, có thể liệt kê các file trong thư mục output:
+After building, you can list files in the output directory:
 
 ~~~powershell
 Get-ChildItem -LiteralPath .\module\orders-service\build\libs -File
 ~~~
 
-Đường dẫn trên chỉ là ví dụ; hãy điều chỉnh theo vị trí project thực tế. Sau đó kiểm tra cấu trúc JAR:
+The path above is an example; adjust it to your project's actual location. Then inspect the JAR structure:
 
 ~~~bash
 jar tf path/to/orders-service.jar
 ~~~
 
-Có thể đọc manifest:
+You can read the manifest:
 
 ~~~bash
 unzip -p path/to/orders-service.jar META-INF/MANIFEST.MF
 ~~~
 
-Với executable Spring Boot JAR, kiểm tra sự hiện diện của BOOT-INF/classes và BOOT-INF/lib nếu cấu hình đóng gói dự kiến tạo cấu trúc đó. Với library JAR, hãy kiểm tra package, class và resource cần cung cấp cho consumer.
+For an executable Spring Boot JAR, check for `BOOT-INF/classes` and `BOOT-INF/lib` if the packaging configuration is expected to produce that layout. For a library JAR, verify the packages, classes, and resources intended for consumers.
 
-Không nên chỉ kiểm tra file có tồn tại. Hãy xác nhận nó được tạo bởi task đúng, thuộc module đúng và có nội dung đúng với mục đích sử dụng.
+Do not merely check whether a file exists. Verify that it was created by the right task, belongs to the right module, and contains the right contents for its intended use.
 
-## 7. Lifecycle build, assemble và check
+## 7. The `build`, `assemble`, and `check` Lifecycle Tasks
 
-Ba lifecycle task thường gây nhầm lẫn:
+Three lifecycle tasks often cause confusion:
 
-- **assemble** tập trung vào việc tạo các artifact.
-- **check** tập trung vào các bước kiểm chứng.
-- **build** thường kết hợp cả check và assemble.
+- **`assemble`** focuses on creating artifacts.
+- **`check`** focuses on verification steps.
+- **`build`** typically combines both `check` and `assemble`.
 
-Ví dụ:
+Examples:
 
 ~~~bash
 ./gradlew :orders-service:assemble
@@ -393,26 +393,26 @@ Ví dụ:
 ./gradlew :orders-service:build
 ~~~
 
-Nếu chỉ chạy assemble, không thể kết luận rằng test và các bước verification đã pass. Nếu chỉ chạy check, có thể chưa có artifact cuối cùng cần giao. Build thường là entry point tổng quát hơn, nhưng kết quả vẫn phụ thuộc các task đã được gắn vào lifecycle.
+If you run only `assemble`, you cannot conclude that tests and verification steps passed. If you run only `check`, the final deliverable artifact may not yet exist. `build` is generally the more comprehensive entry point, though results still depend on which tasks are attached to the lifecycle.
 
-Một task có thể có outcome như:
+A task can have outcomes such as:
 
-- **SUCCESS:** task thực thi và hoàn tất.
-- **UP-TO-DATE:** Gradle xác định output hiện tại đã phù hợp với input đã khai báo.
-- **FROM-CACHE:** Gradle phục hồi output từ build cache.
-- **SKIPPED:** task không thực thi do điều kiện hoặc cấu hình.
-- **NO-SOURCE:** không có source phù hợp để task xử lý.
-- **FAILED:** task thất bại.
+- **SUCCESS:** the task executed and completed.
+- **UP-TO-DATE:** Gradle determined that existing outputs already match declared inputs.
+- **FROM-CACHE:** Gradle restored outputs from the build cache.
+- **SKIPPED:** the task did not execute due to conditions or configuration.
+- **NO-SOURCE:** there were no matching sources for the task to process.
+- **FAILED:** the task failed.
 
-UP-TO-DATE và FROM-CACHE là các outcome hợp lệ trong build tối ưu; chúng không đồng nghĩa với việc task đã chạy lại trong lần này. Khi đọc kết quả, cần hiểu task đã được thực thi hay output được tái sử dụng, và xác nhận output tương ứng vẫn là đầu ra cần dùng.
+`UP-TO-DATE` and `FROM-CACHE` are valid outcomes in an optimized build; they do not mean the task re-ran during this invocation. When reading results, understand whether a task actually executed or reused outputs, and confirm that the corresponding outputs remain the right ones to use.
 
-## 8. Kiểm chứng artifact theo một quy trình có thể tái hiện
+## 8. Verifying Artifacts with a Reproducible Process
 
-Một quy trình xác minh nên đi từ phạm vi build đến nội dung artifact và bằng chứng kiểm tra.
+A verification workflow should move from build scope to artifact contents and test evidence.
 
-### Bước 1: Ghi nhận đầu vào
+### Step 1: Record Inputs
 
-Ghi lại commit, project path, JDK/toolchain, Gradle Wrapper, tham số build và các biến cấu hình có ảnh hưởng. Không ghi giá trị secret vào log.
+Record the commit, project path, JDK/toolchain, Gradle Wrapper, build parameters, and influential configuration variables. Never log secret values.
 
 ~~~bash
 git rev-parse --short HEAD
@@ -420,77 +420,77 @@ java -version
 ./gradlew --version
 ~~~
 
-### Bước 2: Chạy đúng lifecycle task
+### Step 2: Run the Right Lifecycle Task
 
-Ví dụ với một module ứng dụng có task bootJar:
+For example, on an application module with a `bootJar` task:
 
 ~~~bash
 ./gradlew :orders-service:clean :orders-service:build
 ~~~
 
-Nếu yêu cầu cần kiểm tra riêng executable JAR, xác nhận task bootJar nằm trong task graph hoặc chạy task đó theo cấu hình của dự án. Với library, task đóng gói có thể là jar.
+If you specifically need to verify an executable JAR, confirm `bootJar` is in the task graph or invoke that task per the project's configuration. For a library, the packaging task may be `jar`.
 
-clean xóa output build của project và hữu ích khi cần xác minh từ trạng thái sạch. Không nhất thiết phải chạy clean trước mọi build hằng ngày; incremental build là một phần bình thường của Gradle.
+`clean` deletes the project's build outputs and is useful when verifying from a clean state. You do not need to run `clean` before every daily build; incremental builds are a normal part of Gradle.
 
-### Bước 3: Xem kết quả kiểm chứng
+### Step 3: Review Verification Results
 
-Mở test report, static analysis report hoặc coverage report nếu các task tương ứng đã được cấu hình và chạy. Xác định test nào pass, fail hoặc bị skip. Nếu build dừng trước bước test, ghi nhận rằng không có kết quả test mới thay vì coi đó là pass.
+Open test reports, static analysis reports, or coverage reports if those tasks were configured and executed. Check which tests passed, failed, or were skipped. If the build stopped before the test step, record that no new test results exist rather than treating it as a pass.
 
-### Bước 4: Kiểm tra artifact
+### Step 4: Inspect the Artifact
 
-Xác định đúng file output, kiểm tra kích thước, cấu trúc, manifest và resource cần thiết. Nếu artifact phải chạy được, thực hiện smoke test trong môi trường thử nghiệm phù hợp. Smoke test chỉ xác minh một số hành vi cơ bản; nó không thay thế bộ test đầy đủ.
+Identify the exact output file and verify its size, structure, manifest, and required resources. If the artifact is runnable, perform a smoke test in an appropriate test environment. A smoke test checks only basic behavior; it does not replace a full test suite.
 
-### Bước 5: Tính checksum và lưu metadata
+### Step 5: Compute Checksums and Store Metadata
 
-Nếu cần kiểm tra tính toàn vẹn hoặc so sánh hai lần build, tạo checksum và lưu cùng thông tin commit, phiên bản công cụ và đường dẫn artifact. Nếu cần chứng minh nguồn gốc phát hành, dùng cơ chế chữ ký hoặc provenance của pipeline.
+If integrity checks or build-to-build comparisons are needed, generate checksums and store them alongside commit info, tool versions, and artifact paths. If release provenance must be proven, use the pipeline's signing or provenance mechanism.
 
-### Bước 6: Lưu bằng chứng
+### Step 6: Archive Evidence
 
-Lưu artifact và báo cáo theo cùng một định danh lần chạy hoặc release. Khi có lỗi, lưu log và test report ngay cả khi bước publish không diễn ra. Người khác cần có thể xác định báo cáo thuộc build nào và artifact nào.
+Store artifacts and reports under the same run or release identifier. When failures occur, preserve logs and test reports even when publishing does not happen. Others must be able to trace which report belongs to which build and artifact.
 
-## 9. Xử lý khi build thất bại giữa chừng
+## 9. Handling Mid-Build Failures
 
-Không phải mọi lần build đều tạo đủ ba nhóm output. Nếu compileJava thất bại, có thể không có class output mới. Nếu compile thành công nhưng test thất bại, class files có thể tồn tại và test report có thể cho biết lỗi. Nếu packaging thất bại, một số intermediate outputs vẫn còn nhưng artifact cuối cùng có thể không tồn tại hoặc không hoàn chỉnh.
+Not every build produces all three output groups. If `compileJava` fails, there may be no new class outputs. If compilation succeeds yet tests fail, class files may exist and test reports may describe the failure. If packaging fails, some intermediate outputs may remain while the final artifact may be missing or incomplete.
 
-Vì vậy, cần phân biệt:
+Therefore, distinguish among:
 
-- **Output đã được tạo:** file tồn tại trong thư mục build.
-- **Output hợp lệ:** file phản ánh đúng input và task đã hoàn tất theo contract.
-- **Artifact được chấp nhận:** sản phẩm đã vượt qua các điều kiện kiểm chứng cần thiết để chuyển tiếp.
-- **Artifact đã phát hành:** file đã được đưa vào nơi phân phối theo quy trình release.
+- **Generated output:** a file exists in the build directory.
+- **Valid output:** the file accurately reflects inputs and the task completed per its contract.
+- **Accepted artifact:** a product that has passed required verification criteria to move forward.
+- **Released artifact:** a file delivered to a distribution destination per the release process.
 
-Một file tồn tại không đồng nghĩa với artifact hợp lệ. Nếu task đóng gói thất bại, không nên lấy một file cùng tên từ thư mục output rồi mặc định đó là kết quả mới. Hãy xác định timestamp, task outcome, checksum và mối liên hệ với lần chạy hiện tại.
+A file existing on disk does not equal a valid artifact. If a packaging task fails, never grab a similarly named file from the output directory and assume it is the new result. Verify its timestamp, task outcome, checksum, and association with the current run.
 
-Trong CI, nên cấu hình lưu test report và log ngay cả khi build job thất bại, trong khi bước publish artifact chỉ chạy khi các điều kiện bắt buộc đã pass. Cách này giữ được bằng chứng điều tra mà không phát hành sản phẩm chưa được xác minh.
+In CI, configure jobs to archive test reports and logs even when the build job fails, while running artifact publishing only after mandatory checks pass. This preserves diagnostic evidence without releasing unverified products.
 
-## 10. Lưu trữ và dọn dẹp đầu ra đúng cách
+## 10. Storing and Cleaning Outputs Properly
 
-Không phải file nào trong build/ cũng cần lưu lâu dài. Chính sách phù hợp phụ thuộc mục đích:
+Not every file in `build/` needs long-term retention. Appropriate policies depend on purpose:
 
-| Loại đầu ra | Chính sách thường dùng |
+| Output type | Typical policy |
 |---|---|
-| Class files, generated temporary files | Có thể xóa và tạo lại từ build |
-| Intermediate processed resources | Giữ trong workspace khi cần; thường không phát hành |
-| Local test reports | Giữ đủ lâu để developer điều tra |
-| CI test/verification reports | Lưu theo retention policy của CI |
-| Release artifact | Lưu theo vòng đời phát hành và chính sách phân phối |
-| Checksum, signature, provenance | Lưu cùng artifact hoặc trong hệ thống phát hành đáng tin cậy |
-| Log có thể chứa thông tin nhạy cảm | Giới hạn quyền truy cập và thời gian lưu |
+| Class files, generated temporary files | Can be deleted and regenerated by the build |
+| Intermediate processed resources | Kept in the workspace as needed; typically not released |
+| Local test reports | Kept long enough for developer investigation |
+| CI test/verification reports | Retained according to CI retention policies |
+| Release artifacts | Retained according to release lifecycle and distribution policy |
+| Checksums, signatures, provenance | Stored alongside artifacts or in a trusted release system |
+| Logs potentially containing sensitive info | Restricted access permissions and retention window |
 
-Một số lưu ý:
+Key practices:
 
-- Không commit thư mục build/ nếu repository không có chủ đích quản lý những file đó.
-- Không xóa intermediate output trong khi task khác đang sử dụng chúng.
-- Không dùng output của lần chạy trước để thay thế kết quả hiện tại khi chưa xác minh.
-- Không xóa báo cáo lỗi trước khi đã thu thập bằng chứng cần thiết.
-- Không lưu report và artifact ở cùng một nơi mà thiếu định danh hoặc quy tắc phân biệt.
-- Dùng retention policy phù hợp với dung lượng, nhu cầu điều tra và yêu cầu kiểm toán.
+- Do not commit `build/` unless the repository intentionally tracks those files.
+- Do not delete intermediate outputs while other tasks are using them.
+- Do not substitute outputs from a previous run for current results without verification.
+- Do not delete failure reports before collecting necessary evidence.
+- Do not store reports and artifacts in the same location without identifiers or distinguishing conventions.
+- Apply retention policies suited to storage capacity, investigation needs, and audit requirements.
 
-clean thường xóa thư mục build của project. Nó hữu ích để tạo lại output từ đầu, nhưng nếu dùng không đúng lúc có thể làm mất báo cáo hoặc file cần cho điều tra. Trước khi dọn dẹp một build thất bại, hãy lưu những bằng chứng cần thiết.
+`clean` generally deletes a project's build directory. It is helpful for regenerating outputs from scratch, yet running it at the wrong time can erase reports or files needed for diagnosis. Before cleaning a failed build, save any necessary evidence.
 
-## 11. Artifact và báo cáo trong CI/CD
+## 11. Artifacts and Reports in CI/CD
 
-CI/CD cần phân biệt rõ giai đoạn tạo sản phẩm và giai đoạn xác minh sản phẩm. Một pipeline có thể được tổ chức như sau:
+CI/CD pipelines should clearly separate product creation from product verification. A pipeline can be structured as follows:
 
 ~~~mermaid
 flowchart TD
@@ -504,35 +504,35 @@ flowchart TD
     H --> I["Publish or deploy"]
 ~~~
 
-Một số pipeline đóng gói artifact trước hoặc trong lúc chạy test vì task graph cho phép các bước này cùng thuộc một lifecycle. Dù tổ chức theo cách nào, điều kiện phát hành phải dựa trên kết quả verification đã được xác định.
+Some pipelines package artifacts before or while running tests because the task graph allows those steps within a single lifecycle. Regardless of organization, release gating must rely on defined verification results.
 
-CI nên lưu các loại output theo cách có thể truy nguyên:
+CI should store outputs in a traceable manner:
 
-- Artifact gắn với commit hoặc pipeline run.
-- Test report gắn với cùng lần chạy.
-- Log và metadata môi trường.
-- Checksum hoặc chữ ký nếu quy trình yêu cầu.
-- Trạng thái kiểm chứng rõ ràng.
+- Artifacts linked to a commit or pipeline run.
+- Test reports linked to the same run.
+- Logs and environment metadata.
+- Checksums or signatures if required by the workflow.
+- Explicit verification status.
 
-Nếu build fail, pipeline vẫn nên giữ lại log và report đã được tạo. Nếu build pass, artifact được lưu và chuyển sang bước publish theo điều kiện. Việc này giúp tránh nhầm lẫn giữa “đã tạo file” và “được phép phát hành file”.
+If the build fails, the pipeline should still retain generated logs and reports. If the build passes, the artifact is archived and proceeds conditionally to publishing. This prevents confusing "a file was created" with "the file is cleared for release."
 
-## 12. Những nhầm lẫn thường gặp
+## 12. Common Misconceptions
 
-| Nhầm lẫn | Thực tế cần hiểu |
+| Misconception | Reality to understand |
 |---|---|
-| File trong build/ nào cũng là artifact phát hành | Phần lớn có thể là intermediate output hoặc report |
-| JAR tồn tại nghĩa là build thành công | JAR có thể cũ, sai module hoặc không hoàn chỉnh |
-| BUILD SUCCESSFUL chứng minh ứng dụng chạy đúng | Nó chỉ phản ánh các task trong build invocation đã hoàn tất theo cấu hình |
-| test không xuất hiện trong log là test đã pass | Test có thể chưa chạy hoặc bị skip |
-| Test report là một phần của executable JAR | Thông thường report nằm riêng để phục vụ kiểm chứng |
-| Checksum chứng minh nguồn gốc artifact | Checksum chỉ so sánh nội dung với giá trị tham chiếu; nguồn gốc cần bằng chứng bổ sung |
-| Có thể xóa mọi file build/ ngay sau khi lỗi | Báo cáo và log có thể cần để điều tra |
-| assemble và check có cùng mục đích | Một bên tạo artifact, bên kia chạy verification |
-| Wildcard luôn chọn đúng artifact mới nhất | Có thể chọn nhiều file hoặc file cũ |
+| Every file in `build/` is a release artifact | Most may be intermediate outputs or reports |
+| An existing JAR means the build succeeded | The JAR could be stale, from the wrong module, or incomplete |
+| `BUILD SUCCESSFUL` proves the app runs properly | It only reflects that tasks in the build invocation completed as configured |
+| No `test` output in logs means tests passed | Tests may not have run or may have been skipped |
+| Test reports are part of the executable JAR | Reports normally live separately for verification purposes |
+| Checksums prove an artifact's origin | Checksums only compare contents against a reference; origin requires additional evidence |
+| You can delete all `build/` files right after a failure | Reports and logs may be needed for investigation |
+| `assemble` and `check` serve the same purpose | One builds artifacts, the other runs verification |
+| Wildcards always pick the right latest artifact | They can match multiple files or stale files |
 
-## 13. Ví dụ tổng hợp cho một module Java
+## 13. Comprehensive Example for a Java Module
 
-Giả sử project orders-service có Java plugin và Spring Boot plugin. Một lần build có thể tạo ra:
+Suppose project `orders-service` applies the Java plugin and the Spring Boot plugin. A build might produce:
 
 ~~~text
 module/orders-service/build/
@@ -556,35 +556,35 @@ module/orders-service/build/
     └── orders-service-boot.jar
 ~~~
 
-Tên file trong ví dụ chỉ mang tính minh họa; output thực tế phụ thuộc cấu hình archive name, version, classifier và task. Một project cũng không nhất thiết tạo đồng thời cả hai JAR.
+File names in this example are illustrative; actual outputs depend on archive name, version, classifier, and task configuration. A project also does not necessarily produce both JARs simultaneously.
 
-Khi nhận kết quả, người phát triển có thể phân loại:
+When inspecting the results, a developer can classify:
 
-- classes/, generated/, resources/: intermediate outputs.
-- JAR được chọn để chạy hoặc phân phối: final artifact.
-- reports/tests/ và test-results/: verification reports.
+- `classes/`, `generated/`, `resources/`: intermediate outputs.
+- The JAR chosen for running or distribution: final artifact.
+- `reports/tests/` and `test-results/`: verification reports.
 
-Sau đó, kiểm tra đúng JAR theo mục đích. Nếu module là ứng dụng Spring Boot, executable JAR thường là output của bootJar. Nếu module là library, JAR từ jar thường là sản phẩm cần cung cấp cho consumer. Không lấy cả hai và đặt tên chung chung nếu chưa có quy ước phân biệt.
+Then inspect the right JAR for the intended purpose. If the module is a Spring Boot application, the executable JAR is typically the output of `bootJar`. If the module is a library, the JAR from `jar` is typically the product delivered to consumers. Do not grab both or name them generically without clear distinguishing conventions.
 
-## 14. Checklist xác định và sử dụng đầu ra
+## 14. Checklist for Identifying and Using Outputs
 
-Khi hoàn tất một build, hãy xác nhận:
+After completing a build, confirm:
 
-- [ ] Biết task nào tạo từng intermediate output quan trọng.
-- [ ] Biết output nào là source do người viết quản lý và output nào được sinh tự động.
-- [ ] Các task tùy biến đã khai báo input/output chính xác.
-- [ ] Xác định đúng artifact cuối cùng theo loại module và mục đích sử dụng.
-- [ ] Artifact được liên kết với đúng project, source revision và lần chạy.
-- [ ] Đã kiểm tra cấu trúc hoặc nội dung artifact theo yêu cầu.
-- [ ] Test và verification reports thuộc đúng lần build.
-- [ ] Đã phân biệt PASS, FAILED, SKIPPED, UP-TO-DATE và FROM-CACHE.
-- [ ] Khi build thất bại, đã lưu log và báo cáo cần thiết trước khi dọn output.
-- [ ] Artifact chỉ được publish sau khi điều kiện verification đã đạt.
-- [ ] Checksum, signature hoặc provenance được lưu nếu quy trình phát hành yêu cầu.
-- [ ] Có retention policy phù hợp cho intermediate outputs, reports và release artifacts.
+- [ ] You know which task produces each key intermediate output.
+- [ ] You know which files are developer-maintained sources and which are auto-generated outputs.
+- [ ] Custom tasks accurately declare their inputs and outputs.
+- [ ] The right final artifact is identified based on module type and intended use.
+- [ ] The artifact is linked to the right project, source revision, and build run.
+- [ ] Artifact structure or contents have been checked as required.
+- [ ] Test and verification reports belong to the exact build run.
+- [ ] `PASS`, `FAILED`, `SKIPPED`, `UP-TO-DATE`, and `FROM-CACHE` statuses are properly distinguished.
+- [ ] When a build fails, required logs and reports are saved before cleaning outputs.
+- [ ] Artifacts are published only after verification criteria pass.
+- [ ] Checksums, signatures, or provenance are stored if required by the release workflow.
+- [ ] Appropriate retention policies exist for intermediate outputs, reports, and release artifacts.
 
-## Kết luận
+## Conclusion
 
-Đầu ra trung gian, artifact cuối cùng và báo cáo kiểm chứng đều được tạo trong quy trình build, nhưng phục vụ những mục đích khác nhau. Intermediate outputs giúp các task tiếp theo thực hiện công việc; final artifacts là sản phẩm được chạy hoặc phân phối; verification reports lưu bằng chứng về chất lượng và kết quả kiểm tra.
+Intermediate outputs, final artifacts, and verification reports are all created during the build process, yet they serve distinct purposes. Intermediate outputs enable downstream tasks to perform their work; final artifacts are products meant to be executed or distributed; verification reports record evidence of quality and check outcomes.
 
-Khi phân biệt đúng ba nhóm, nhóm phát triển biết file nào có thể tạo lại, file nào cần kiểm tra trước khi phát hành và file nào cần lưu để điều tra. Gradle cung cấp task graph cùng mô hình input/output để quản lý các bước tạo output; CI giúp lưu artifact và báo cáo theo từng lần chạy. Kết hợp hai phần này với quy tắc định danh, xác minh và lưu trữ rõ ràng sẽ làm cho kết quả build dễ kiểm chứng và dễ truy nguyên hơn.
+By accurately distinguishing these three categories, development teams know which files can be regenerated, which must be inspected before release, and which must be preserved for investigation. Gradle provides the task graph and input/output model to manage output-producing steps; CI archives artifacts and reports per run. Combining these two parts with clear identification, verification, and storage rules makes build results easier to verify and trace.

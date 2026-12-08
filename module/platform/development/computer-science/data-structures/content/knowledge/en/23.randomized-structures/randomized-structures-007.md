@@ -1,47 +1,47 @@
-# Chèn, xóa và quay trong treap
+# Insertion, Deletion, and Rotations in a Treap
 
-Một cây tìm kiếm nhị phân (BST) có thể trở nên rất cao nếu các khóa được chèn theo thứ tự tăng dần: cây khi đó gần như một danh sách liên kết, khiến tìm kiếm và cập nhật tốn `O(n)`. **Treap** kết hợp hai quy tắc: thứ tự tìm kiếm của BST theo khóa và thứ tự heap theo độ ưu tiên ngẫu nhiên. Các phép quay (rotation) giữ nguyên thứ tự khóa nhưng thay đổi cấu trúc cây để khôi phục thứ tự heap.
+A binary search tree (BST) can become very tall if keys are inserted in ascending order: the tree then resembles a linked list, making search and updates take `O(n)`. A **treap** combines two rules: BST search order by key and heap order by random priority. Rotations preserve key order while altering tree structure to restore heap order.
 
-Mỗi node có một khóa `key` và một độ ưu tiên `priority` được chọn ngẫu nhiên, độc lập với khóa. Treap thường giữ khóa theo BST và priority theo max-heap: node cha có priority lớn hơn node con. Khi chèn, node mới được đưa vào đúng vị trí BST rồi quay lên nếu priority của nó cao hơn cha. Khi xóa, ta đưa node cần xóa xuống thấp bằng các phép quay cho tới khi có thể tháo node khỏi cây.
+Each node has a `key` and a `priority` chosen randomly and independently of the key. A treap typically maintains keys in BST order and priorities in max-heap order: a parent node has a higher priority than its children. On insertion, the new node is placed at its proper BST position and then rotated upward if its priority exceeds its parent's. On deletion, the target node is rotated downward until it can be removed from the tree.
 
-Bài thuộc chương **Cấu trúc ngẫu nhiên** của học phần **COMPUTER_SCIENCE_DATA_STRUCTURES**. Học phần xây dựng nền tảng cấu trúc dữ liệu qua mảng, danh sách liên kết, stack, queue, bảng băm, cây, heap và đồ thị; đồng thời học bất biến, thao tác và độ phức tạp thời gian/bộ nhớ để lựa chọn cấu trúc phù hợp. Bài này tập trung vào **chèn, xóa và quay trong treap**, cách hai bất biến BST/heap phối hợp, và vì sao priority ngẫu nhiên giúp chiều cao kỳ vọng là `O(log n)`.
+This lesson belongs to the **Randomized Structures** chapter of the **COMPUTER_SCIENCE_DATA_STRUCTURES** course. The course builds data structure foundations through arrays, linked lists, stacks, queues, hash tables, trees, heaps, and graphs; along with invariants, operations, and time/space complexity to choose suitable structures. This lesson focuses on **insertion, deletion, and rotations in a treap**, how the BST and heap invariants coordinate, and why random priorities yield an expected height of `O(log n)`.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Giải thích treap kết hợp thứ tự BST theo khóa và thứ tự heap theo priority.
-2. Phân biệt khóa tìm kiếm với priority ngẫu nhiên.
-3. Mô tả hai bất biến mà mọi treap hợp lệ phải duy trì.
-4. Thực hiện phép quay phải và quay trái, đồng thời giải thích vì sao thứ tự inorder không đổi.
-5. Chèn một khóa bằng cách chèn BST rồi quay node lên theo priority.
-6. Xóa một khóa bằng cách quay node xuống rồi tháo node, hoặc ghép hai cây con.
-7. Xử lý khóa trùng bằng multiplicity mà không tạo nhiều node có cùng khóa.
-8. Phân tích độ phức tạp kỳ vọng `O(log n)` và trường hợp xấu `O(n)`.
-9. Giải thích vai trò của tính ngẫu nhiên và các giả định trong phân tích kỳ vọng.
-10. So sánh treap với BST thường, AVL tree, Red-Black tree và skip list.
+1. Explain how a treap combines BST order by key and heap order by priority.
+2. Distinguish search keys from random priorities.
+3. Describe the two invariants every valid treap must maintain.
+4. Perform right and left rotations, and explain why inorder sequence does not change.
+5. Insert a key via BST insertion followed by upward rotations according to priority.
+6. Delete a key by rotating the node downward and removing it, or by merging its two subtrees.
+7. Handle duplicate keys using multiplicity without creating multiple nodes with the same key.
+8. Analyze `O(log n)` expected complexity and `O(n)` worst-case complexity.
+9. Explain the role of randomness and the assumptions behind expected analysis.
+10. Compare treaps with ordinary BSTs, AVL trees, Red-Black trees, and skip lists.
 
-## 2. Treap là gì?
+## 2. What is a treap?
 
-Tên **treap** ghép từ *tree* và *heap*. Mỗi node mang hai giá trị:
+The name **treap** combines *tree* and *heap*. Each node carries two values:
 
-- `key`: xác định vị trí node trong cây tìm kiếm nhị phân.
-- `priority`: xác định vị trí node trong heap.
+- `key`: determines the node's position in the binary search tree.
+- `priority`: determines the node's position in the heap.
 
-Bài này dùng **max-heap theo priority**:
+This lesson uses a **max-heap by priority**:
 
 \[
 priority(parent)\ge priority(child).
 \]
 
-Đồng thời, treap phải giữ quy tắc BST:
+At the same time, the treap must satisfy the BST rule:
 
 \[
-\text{mọi key ở cây con trái}<key(node)
-<\text{mọi key ở cây con phải}.
+\text{every key in left subtree}<key(node)
+<\text{every key in right subtree}.
 \]
 
-Ví dụ:
+Example:
 
 ```text
                   40 (priority 90)
@@ -51,36 +51,36 @@ Ví dụ:
       10 (20)  30 (50)        50 (30)  70 (40)
 ```
 
-Các khóa thỏa BST: `10 < 20 < 30 < 40 < 50 < 60 < 70`. Các priority cũng thỏa max-heap: `90` lớn hơn `70` và `80`; mỗi node cha tiếp tục có priority không nhỏ hơn các con.
+The keys satisfy BST order: `10 < 20 < 30 < 40 < 50 < 60 < 70`. The priorities also satisfy max-heap order: `90` is greater than `70` and `80`; every parent node continues to have priority no smaller than its children.
 
-Nếu chỉ giữ bất biến BST, cây có thể lệch. Nếu chỉ giữ bất biến heap theo priority, thứ tự khóa sẽ không được bảo đảm. Treap cần **cả hai bất biến cùng lúc**.
+If only the BST invariant is maintained, the tree can become skewed. If only the heap invariant by priority is maintained, key ordering is not guaranteed. A treap needs **both invariants simultaneously**.
 
-## 3. Hai bất biến của treap
+## 3. Two invariants of a treap
 
-Một treap hợp lệ duy trì:
+A valid treap maintains:
 
-**Bất biến 1 — BST theo key**
+**Invariant 1 — BST by key**
 
-- Với mọi node trong cây con trái của `x`, khóa nhỏ hơn `x.key`.
-- Với mọi node trong cây con phải của `x`, khóa lớn hơn `x.key`.
-- Trong bài này, mỗi khóa phân biệt chỉ có một node; số lần xuất hiện được lưu ở `count`.
+- For every node in the left subtree of `x`, its key is smaller than `x.key`.
+- For every node in the right subtree of `x`, its key is larger than `x.key`.
+- In this lesson, each distinct key has a single node; occurrence count is stored in `count`.
 
-**Bất biến 2 — Max-heap theo priority**
+**Invariant 2 — Max-heap by priority**
 
-- Priority của node cha lớn hơn hoặc bằng priority của node con.
-- Trong phần code, ta so sánh cặp `(priority, key)` để có thứ tự toàn phần kể cả khi hai priority ngẫu nhiên trùng nhau.
+- A parent node's priority is greater than or equal to its child's priority.
+- In code, we compare the pair `(priority, key)` to obtain a total order even if two random priorities collide.
 
-Thứ tự inorder của treap luôn là các khóa tăng dần. Priority quyết định hình dạng cây, nhưng không thay đổi thứ tự sắp xếp của các khóa.
+The inorder traversal of a treap is always the keys in ascending order. Priority determines tree shape, but does not change the sorted order of keys.
 
-## 4. Vì sao cần priority ngẫu nhiên?
+## 4. Why are random priorities needed?
 
-Nếu chỉ chèn theo BST, hình dạng cây phụ thuộc mạnh vào thứ tự đầu vào. Chèn các khóa:
+With pure BST insertion, tree shape depends heavily on input order. Inserting the keys:
 
 ```text
 10, 20, 30, 40, 50
 ```
 
-có thể tạo thành một nhánh phải dài:
+can create a long right spine:
 
 ```text
 10
@@ -94,27 +94,27 @@ có thể tạo thành một nhánh phải dài:
         50
 ```
 
-Chiều cao là `n-1`, và tìm kiếm có thể tốn `O(n)`.
+The height is `n-1`, and search can take `O(n)`.
 
-Treap gán priority ngẫu nhiên độc lập với key. Với một tập khóa cố định và các priority độc lập, liên tục, thứ tự priority tạo ra hình dạng tương đương một random BST. Do đó chiều cao kỳ vọng là `O(log n)`.
+A treap assigns random priorities independent of keys. For a fixed set of keys and independent, continuous priorities, the priority ordering produces a shape equivalent to a random BST. Thus the expected height is `O(log n)`.
 
-Priority không được chọn bằng một công thức tất định đơn giản phụ thuộc vào key, chẳng hạn `priority = key`, vì khi đó dữ liệu có thể tạo ra cây lệch có chủ đích.
+Priorities must not be chosen by a simple deterministic formula depending on keys, such as `priority = key`, because data could then intentionally produce a skewed tree.
 
-## 5. Quay cây (rotation) là gì?
+## 5. What is a tree rotation?
 
-Phép quay là thao tác cục bộ thay đổi quan hệ cha-con giữa một node và một node con của nó. Quay phải quanh `x` đưa con trái `y` lên vị trí của `x`; quay trái làm điều đối xứng với con phải.
+A rotation is a local operation that changes the parent-child relationship between a node and one of its children. Rotating right around `x` brings its left child `y` up to `x`'s position; rotating left does the symmetric operation with the right child.
 
-Phép quay có ba đặc điểm:
+Rotations have three properties:
 
-1. Chỉ thay đổi một số liên kết giữa các node.
-2. Giữ nguyên thứ tự inorder, nên giữ bất biến BST.
-3. Có thể sửa thứ tự heap ở vùng vừa thay đổi, nếu dùng đúng hướng quay trong thao tác chèn.
+1. They change only a small number of links between nodes.
+2. They preserve inorder sequence, thereby preserving the BST invariant.
+3. They can fix heap order in the modified region when the proper rotation direction is used during insertion.
 
-Mỗi phép quay tốn `O(1)` thời gian vì chỉ cập nhật một số con trỏ.
+Each rotation takes `O(1)` time because it updates only a few pointers.
 
-## 6. Quay phải
+## 6. Right rotation
 
-Giả sử `y` là con trái của `x`:
+Suppose `y` is the left child of `x`:
 
 ```text
           x                         y
@@ -124,21 +124,21 @@ Giả sử `y` là con trái của `x`:
       A   B                        B   D
 ```
 
-Trước phép quay, thứ tự khóa là:
+Before rotation, the key order is:
 
 \[
 A<y<B<x<D.
 \]
 
-Sau phép quay, thứ tự inorder vẫn là:
+After rotation, the inorder sequence remains:
 
 \[
 A,\ y,\ B,\ x,\ D.
 \]
 
-Vì vậy bất biến BST được giữ nguyên.
+Thus the BST invariant is preserved.
 
-Các bước cập nhật liên kết:
+Link update steps:
 
 ```text
 ROTATE-RIGHT(x):
@@ -148,19 +148,19 @@ ROTATE-RIGHT(x):
     return y
 ```
 
-Node `B` chuyển từ con phải của `y` thành con trái của `x`. Node `y` trở thành root mới của subtree. Node `D` không thay đổi.
+Subtree `B` moves from being `y`'s right child to being `x`'s left child. Node `y` becomes the new root of the subtree. Subtree `D` is unchanged.
 
-Trong thao tác chèn, ta quay phải khi node con trái có priority cao hơn node cha:
+During insertion, we rotate right when the left child has a higher priority than the parent:
 
 \[
 priority(y)>priority(x).
 \]
 
-Khi đó `y` được nâng lên và max-heap được khôi phục tại vùng quay.
+Then `y` is lifted up and max-heap order is restored at the rotated edge.
 
-## 7. Quay trái
+## 7. Left rotation
 
-Quay trái là ảnh đối xứng của quay phải:
+Left rotation is the mirror image of right rotation:
 
 ```text
         x                              y
@@ -170,13 +170,13 @@ Quay trái là ảnh đối xứng của quay phải:
         B   D                      A   B
 ```
 
-Thứ tự khóa trước và sau vẫn là:
+Key order before and after remains:
 
 \[
 A<x<B<y<D.
 \]
 
-Mã giả:
+Pseudocode:
 
 ```text
 ROTATE-LEFT(x):
@@ -186,39 +186,39 @@ ROTATE-LEFT(x):
     return y
 ```
 
-Trong thao tác chèn, quay trái khi node con phải có priority cao hơn node cha.
+During insertion, rotate left when the right child has a higher priority than the parent.
 
-## 8. Vì sao rotation giữ bất biến BST?
+## 8. Why do rotations preserve the BST invariant?
 
-Xét quay phải. Trước khi quay, các đoạn khóa thỏa:
+Consider right rotation. Before rotating, the key intervals satisfy:
 
 \[
 A<y<B<x<D.
 \]
 
-Sau khi quay, cây có:
+After rotating, the tree has:
 
-- `A` vẫn nằm dưới `y` ở bên trái.
-- `B` chuyển thành cây con trái của `x`.
-- `D` vẫn nằm bên phải `x`.
-- `y` đứng trước `B`, `x` và `D` trong inorder.
+- `A` still below `y` on the left.
+- `B` moved to become the left subtree of `x`.
+- `D` still on the right of `x`.
+- `y` preceding `B`, `x`, and `D` in inorder.
 
-Không có khóa nào đi qua sai phía của một node. Do đó thứ tự inorder không đổi và quy tắc BST vẫn đúng.
+No key crosses to the wrong side of any node. Therefore the inorder sequence is unchanged and the BST rule still holds.
 
-Quay trái có chứng minh đối xứng.
+Left rotation has a symmetric proof.
 
-Lưu ý: **rotation tự nó không phải lúc nào cũng bảo toàn heap order**. Trong chèn, ta chỉ quay khi node con có priority cao hơn cha, nên phép quay sửa vi phạm heap vừa phát sinh. Trong xóa bằng cách quay node mục tiêu xuống, cạnh nối với node đang bị xóa có thể tạm thời vi phạm heap; node mục tiêu được loại bỏ trước khi cây được trả về. Phần còn lại mới là treap hợp lệ.
+Note: **a rotation by itself does not always preserve heap order**. During insertion, we only rotate when a child has higher priority than its parent, so the rotation fixes the newly introduced heap violation. During deletion by rotating the target node down, the edge connecting to the node being deleted may temporarily violate heap order; the target node is removed before the tree is returned. The remaining tree is then a valid treap.
 
-## 9. Chèn khóa: BST trước, heap sau
+## 9. Inserting a key: BST first, heap second
 
-Giả sử cần chèn khóa `k`:
+Suppose we want to insert key `k`:
 
-1. Tạo node mới với priority ngẫu nhiên.
-2. Chèn node như BST thông thường theo `key`.
-3. Khi đệ quy quay trở lên, nếu node con có priority cao hơn node cha, thực hiện rotation để đưa node con lên.
-4. Tiếp tục tới root; nếu node mới có priority cao hơn root hiện tại, nó sẽ trở thành root mới.
+1. Create a new node with a random priority.
+2. Insert the node as in a standard BST by `key`.
+3. As recursion unwinds upward, if a child node has higher priority than its parent, perform a rotation to move the child up.
+4. Continue up to the root; if the new node has higher priority than the current root, it becomes the new root.
 
-Mã giả:
+Pseudocode:
 
 ```text
 INSERT(node, key):
@@ -241,11 +241,11 @@ INSERT(node, key):
     return node
 ```
 
-Ở đây `higher(a,b)` so sánh priority theo quy ước max-heap. Nếu cho phép khóa trùng, ta tăng `count` ở node hiện có và không tạo priority mới.
+Here `higher(a,b)` compares priorities under the max-heap convention. If duplicate keys are allowed, we increment `count` on the existing node and do not generate a new priority.
 
-## 10. Ví dụ chèn và các phép quay
+## 10. Insertion example and rotations
 
-Giả sử các priority minh họa đã được gán như sau:
+Suppose illustrative priorities have been assigned as follows:
 
 | Key | Priority |
 |---:|---:|
@@ -253,15 +253,15 @@ Giả sử các priority minh họa đã được gán như sau:
 | 20 | 80 |
 | 30 | 55 |
 
-**Bước 1:** Chèn `40`, cây chỉ có một node:
+**Step 1:** Insert `40`; the tree has only one node:
 
 ```text
 40 (50)
 ```
 
-**Bước 2:** Chèn `20`. Theo BST, `20` nằm bên trái `40`. Nhưng priority `80` lớn hơn `50`, nên quay phải:
+**Step 2:** Insert `20`. By BST, `20` sits on the left of `40`. However, priority `80` is greater than `50`, so rotate right:
 
-Trước:
+Before:
 
 ```text
        40 (50)
@@ -269,7 +269,7 @@ Trước:
    20 (80)
 ```
 
-Sau:
+After:
 
 ```text
    20 (80)
@@ -277,9 +277,9 @@ Sau:
        40 (50)
 ```
 
-**Bước 3:** Chèn `30`. Theo BST, `30` là con trái của `40`. Priority `55` lớn hơn `50`, nên quay phải quanh `40`:
+**Step 3:** Insert `30`. By BST, `30` is the left child of `40`. Priority `55` is greater than `50`, so rotate right around `40`:
 
-Trước:
+Before:
 
 ```text
    20 (80)
@@ -289,7 +289,7 @@ Trước:
     30 (55)
 ```
 
-Sau:
+After:
 
 ```text
    20 (80)
@@ -299,22 +299,22 @@ Sau:
            40 (50)
 ```
 
-Kết quả giữ BST (`20 < 30 < 40`) và max-heap (`80 > 55 > 50`).
+The result preserves BST (`20 < 30 < 40`) and max-heap (`80 > 55 > 50`).
 
-Trong triển khai thực tế, priority được sinh lúc tạo node. Bảng trên chỉ cố định các giá trị để ta theo dõi phép quay bằng tay.
+In real implementations, priorities are generated at node creation time. The table above fixes values only so we can trace the rotations by hand.
 
-## 11. Xóa khóa bằng cách quay node xuống
+## 11. Deleting a key by rotating the node downward
 
-Khi tìm thấy node `x` cần xóa:
+When the target node `x` to delete is found:
 
-- Nếu `count > 1`, chỉ giảm count và giữ node.
-- Nếu node không có con trái, thay node bằng con phải.
-- Nếu node không có con phải, thay node bằng con trái.
-- Nếu có cả hai con, nâng con có priority cao hơn lên bằng một phép quay; sau đó tiếp tục xóa `x` ở vị trí mới.
+- If `count > 1`, just decrement `count` and keep the node.
+- If the node has no left child, replace it with its right child.
+- If the node has no right child, replace it with its left child.
+- If it has both children, promote the child with higher priority via a rotation; then continue deleting `x` at its new position.
 
-Với max-heap, chọn con có priority cao hơn trong hai con để đưa lên. Lặp lại cho tới khi node mục tiêu có tối đa một con và có thể được tháo khỏi cây.
+With a max-heap, choose the child with higher priority of the two children to bring upward. Repeat until the target node has at most one child and can be unlinked from the tree.
 
-Mã giả:
+Pseudocode:
 
 ```text
 DELETE(node, key):
@@ -345,11 +345,11 @@ DELETE(node, key):
     return node, deleted
 ```
 
-Trong trường hợp có hai con, phép quay đưa node mục tiêu xuống một mức. Cạnh giữa node mới được nâng và node mục tiêu có thể tạm thời chưa thỏa heap order vì node mục tiêu vẫn có priority cao hơn; thuật toán tiếp tục đẩy node mục tiêu xuống và loại bỏ nó trước khi trả cây. Sau khi node mục tiêu biến mất, hai bất biến của treap được khôi phục.
+In the two-child case, the rotation pushes the target node down one level. The edge between the newly promoted node and the target node may temporarily violate heap order because the target node still has higher priority; the algorithm keeps pushing the target node down and removes it before returning the tree. Once the target node disappears, both treap invariants are restored.
 
-## 12. Ví dụ xóa một node có hai con
+## 12. Example deleting a node with two children
 
-Xét cây:
+Consider the tree:
 
 ```text
              20 (80)
@@ -359,7 +359,7 @@ Xét cây:
                        40 (50)
 ```
 
-Ta muốn xóa `20`, node có hai con. Con trái `10` có priority `70`, cao hơn con phải `30` có priority `55`, nên quay phải quanh `20`:
+We want to delete `20`, which has two children. Left child `10` has priority `70`, higher than right child `30` with priority `55`, so rotate right around `20`:
 
 ```text
        10 (70)
@@ -371,7 +371,7 @@ Ta muốn xóa `20`, node có hai con. Con trái `10` có priority `70`, cao hơ
                      40 (50)
 ```
 
-Node `20` hiện nằm bên phải `10` và chỉ còn một con phải `30`. Thay node `20` bằng node `30`:
+Node `20` now lies to the right of `10` and has only one right child `30`. Replace node `20` with node `30`:
 
 ```text
        10 (70)
@@ -381,19 +381,19 @@ Node `20` hiện nằm bên phải `10` và chỉ còn một con phải `30`. Th
                  40 (50)
 ```
 
-Kết quả cuối cùng có thứ tự BST `10 < 30 < 40` và priority max-heap `70 > 55 > 50`.
+The final result has BST order `10 < 30 < 40` and max-heap priorities `70 > 55 > 50`.
 
-## 13. Xóa bằng merge hai cây con
+## 13. Deleting by merging two subtrees
 
-Một cách diễn đạt khác là **ghép (merge)** hai cây con của node bị xóa. Giả sử node `x` có cây trái `L` và cây phải `R`. Mọi khóa trong `L` đều nhỏ hơn `x.key`, còn mọi khóa trong `R` đều lớn hơn `x.key`, nên có thể ghép chúng mà không phá BST.
+Another way to express this is to **merge** the two subtrees of the deleted node. Suppose node `x` has left subtree `L` and right subtree `R`. Every key in `L` is smaller than `x.key`, and every key in `R` is larger than `x.key`, so they can be merged without breaking BST order.
 
-Với max-heap:
+With a max-heap:
 
-1. Nếu một cây rỗng, trả cây còn lại.
-2. Nếu priority root của `L` cao hơn root của `R`, root `L` là root mới; ghép `L.right` với `R`.
-3. Ngược lại, root `R` là root mới; ghép `L` với `R.left`.
+1. If one tree is empty, return the other.
+2. If the root of `L` has higher priority than the root of `R`, `L`'s root becomes the new root; merge `L.right` with `R`.
+3. Otherwise, `R`'s root becomes the new root; merge `L` with `R.left`.
 
-Mã giả:
+Pseudocode:
 
 ```text
 MERGE(L, R):
@@ -410,18 +410,18 @@ MERGE(L, R):
         return R
 ```
 
-Khi tìm thấy node cần xóa, trả về `MERGE(node.left, node.right)`. Cách merge duy trì cả thứ tự BST và max-heap trong quá trình ghép. Nó tương đương về kết quả với việc xoay node mục tiêu xuống rồi tháo nó.
+When the node to delete is found, return `MERGE(node.left, node.right)`. Merging preserves both BST order and max-heap order throughout the join. It produces the equivalent result to rotating the target node down and removing it.
 
-## 14. Cài đặt Python: treap có khóa trùng
+## 14. Python implementation: treap with duplicate keys
 
-Code dưới đây dùng:
+The code below uses:
 
-- Max-heap theo cặp `(priority, key)`.
-- Một node cho mỗi khóa phân biệt.
-- `count` lưu số lần xuất hiện của khóa.
-- Chèn bằng BST insert kết hợp rotation.
-- Xóa một lần xuất hiện; nếu count về `0`, xóa node bằng rotation.
-- `contains` và `inorder` để minh họa truy vấn.
+- Max-heap on `(priority, key)` pairs.
+- One node per distinct key.
+- `count` storing the number of occurrences of the key.
+- Insertion via BST insert combined with rotations.
+- Deleting one occurrence; when `count` reaches `0`, deleting the node via rotations.
+- `contains` and `inorder` to demonstrate queries.
 
 ```python
 import random
@@ -541,9 +541,9 @@ class Treap:
         return result
 ```
 
-`random.Random(seed)` giúp tái tạo cùng chuỗi priority trong các ví dụ hoặc lần chạy kiểm thử. Priority 64 bit có thể trùng; code dùng `key` làm tiêu chí phụ để thứ tự heap luôn xác định. Phân tích lý thuyết thường giả định priority liên tục và không trùng; với priority 64 bit, va chạm có xác suất rất nhỏ.
+`random.Random(seed)` makes the priority sequence reproducible in examples or test runs. 64-bit priorities can collide; the code uses `key` as a tie-breaker so heap order is always deterministic. Theoretical analysis usually assumes continuous, distinct priorities; with 64-bit priorities, collisions have very small probability.
 
-## 15. Ví dụ sử dụng treap
+## 15. Treap usage example
 
 ```python
 tree = Treap(seed=7)
@@ -557,19 +557,19 @@ print(tree.inorder())
 print(tree.contains(50))  # True
 print(tree.contains(99))  # False
 
-print(tree.delete(30))    # True: giảm count của 30 từ 2 xuống 1
-print(tree.delete(40))    # True: xóa node 40 nếu count bằng 1
-print(tree.delete(99))    # False: khóa không tồn tại
+print(tree.delete(30))    # True: decrement count of 30 from 2 to 1
+print(tree.delete(40))    # True: remove node 40 since count is 1
+print(tree.delete(99))    # False: key does not exist
 
 print(tree.inorder())
 # [10, 20, 30, 50, 60, 70]
 ```
 
-Kết quả inorder luôn tăng dần dù hình dạng cây thay đổi sau các phép quay. Khi xóa một khóa không tồn tại, cấu trúc không thay đổi và phương thức trả `False`.
+The inorder result is always ascending even as the tree shape changes after rotations. When deleting a non-existent key, the structure is unchanged and the method returns `False`.
 
-## 16. Kiểm tra hai bất biến
+## 16. Verifying both invariants
 
-Khi debug treap, không nên chỉ nhìn danh sách inorder. Một cây có thể cho inorder đúng nhưng vẫn vi phạm heap order. Có thể kiểm tra đồng thời:
+When debugging a treap, do not inspect only the inorder list. A tree can yield a valid inorder list while still violating heap order. Both can be checked simultaneously:
 
 ```python
 def validate_treap(root):
@@ -594,25 +594,25 @@ def validate_treap(root):
     return check(root, None, None, None)
 ```
 
-Hàm kiểm tra dùng giới hạn khóa để xác minh BST và so sánh rank của cha với con để xác minh max-heap. Hàm này tốn `O(n)` và chỉ nên dùng trong debug/test, không gọi sau mỗi thao tác ở hệ thống hiệu năng cao.
+The validation function uses key bounds to verify BST order and compares parent rank against child rank to verify max-heap order. This function takes `O(n)` and should only be used in debugging/testing, not called after every operation in high-performance systems.
 
-## 17. Vì sao treap có chiều cao kỳ vọng O(log n)?
+## 17. Why does a treap have O(log n) expected height?
 
-Xét `n` khóa phân biệt và gán cho chúng các priority ngẫu nhiên độc lập, liên tục. Priority lớn nhất có xác suất như nhau để thuộc về bất kỳ khóa nào.
+Consider `n` distinct keys assigned independent, continuous random priorities. The largest priority is equally likely to belong to any key.
 
-Trong treap max-heap, node có priority lớn nhất trở thành root. Các khóa nhỏ hơn nó tạo thành cây con trái; các khóa lớn hơn nó tạo thành cây con phải. Trong mỗi cây con, root lại là khóa có priority lớn nhất trong phần đó.
+In a max-heap treap, the node with the largest priority becomes the root. Keys smaller than it form the left subtree; keys larger than it form the right subtree. Within each subtree, the root is again the key with the largest priority in that partition.
 
-Đây chính là cách một random BST được tạo ra nếu thứ tự chèn khóa là một hoán vị ngẫu nhiên. Vì vậy:
+This is identical to how a random BST is formed if the key insertion order is a random permutation. Therefore:
 
-- Chiều cao kỳ vọng là `O(log n)`.
-- Độ sâu kỳ vọng của một khóa là `O(log n)`.
-- Tìm kiếm, chèn và xóa có thời gian kỳ vọng `O(log n)`.
+- Expected height is `O(log n)`.
+- Expected depth of a key is `O(log n)`.
+- Search, insert, and delete have `O(log n)` expected time.
 
-Đây là **kỳ vọng theo phép ngẫu nhiên**, không phải bảo đảm worst-case cho mọi lần chạy.
+This is an **expectation over randomization**, not a worst-case guarantee for every run.
 
-## 18. Trường hợp xấu nhất vẫn là O(n)
+## 18. Worst-case is still O(n)
 
-Nếu priority tình cờ tăng hoặc giảm theo thứ tự khóa, treap có thể trở thành một đường dài:
+If priorities happen to increase or decrease monotonically with key order, a treap can become a long path:
 
 ```text
 10 (10)
@@ -626,180 +626,180 @@ Nếu priority tình cờ tăng hoặc giảm theo thứ tự khóa, treap có t
         50 (50)
 ```
 
-Khi đó:
+Then:
 
-- Height là `O(n)`.
-- Search có thể tốn `O(n)`.
-- Insert và delete cũng có thể tốn `O(n)` do phải đi theo đường cao.
+- Height is `O(n)`.
+- Search can take `O(n)`.
+- Insert and delete can also take `O(n)` due to walking the tall path.
 
-Randomization làm trường hợp này rất khó xảy ra khi priority được sinh độc lập, nhưng không loại bỏ nó khỏi worst-case. Nếu ứng dụng cần bảo đảm worst-case `O(log n)`, AVL tree hoặc Red-Black tree phù hợp hơn.
+Randomization makes this case extremely unlikely when priorities are generated independently, yet does not eliminate it from the worst case. If an application requires an `O(log n)` worst-case guarantee, an AVL tree or Red-Black tree is more suitable.
 
-## 19. Số phép quay và chi phí mỗi thao tác
+## 19. Number of rotations and per-operation cost
 
-Mỗi rotation chỉ thay đổi một số liên kết nên tốn `O(1)`. Tổng thời gian thao tác còn phụ thuộc số mức phải đi qua và số lần quay.
+Each rotation modifies only a few links and thus takes `O(1)`. Total operation time also depends on the number of levels traversed and the number of rotations.
 
-| Thao tác | Chi phí kỳ vọng | Trường hợp xấu |
+| Operation | Expected cost | Worst case |
 |---|---:|---:|
 | Search | `O(log n)` | `O(n)` |
 | Insert | `O(log n)` | `O(n)` |
 | Delete | `O(log n)` | `O(n)` |
-| Một rotation | `O(1)` | `O(1)` |
+| Single rotation | `O(1)` | `O(1)` |
 | Inorder traversal | `O(n)` | `O(n)` |
-| Bộ nhớ | `O(n)` | `O(n)` |
+| Memory | `O(n)` | `O(n)` |
 
-Đối với insert bằng cách quay node mới lên, đường tìm vị trí BST và các phép quay đều nằm trên đường từ lá mới tới root. Với delete, node mục tiêu được đưa xuống qua các mức của cây. Vì chiều cao kỳ vọng là `O(log n)`, thời gian kỳ vọng của cả hai thao tác cũng là `O(log n)`.
+For insertion by rotating the new node up, the BST search path and rotations all lie along the path from the new leaf to the root. For deletion, the target node is pushed down through levels of the tree. Since expected height is `O(log n)`, expected time for both operations is also `O(log n)`.
 
-## 20. Randomization phải độc lập với key
+## 20. Randomization must be independent of key
 
-Phân tích kỳ vọng dựa trên giả định priority được gán ngẫu nhiên, độc lập với giá trị khóa và thứ tự chèn. Nếu priority được suy ra trực tiếp từ key, một bộ dữ liệu có thể tạo hình dạng xấu có chủ đích.
+Expected analysis assumes priorities are assigned randomly, independently of key values and insertion order. If priorities are derived directly from keys, a dataset can intentionally induce a bad shape.
 
-Một số lưu ý triển khai:
+Implementation notes:
 
-- Sinh priority đúng một lần khi tạo node mới.
-- Không đổi priority mỗi lần search hoặc update count.
-- Khi chèn khóa trùng, tăng `count`; không sinh node/priority mới.
-- Nếu cần chạy lại một lỗi, dùng seed cố định để tái tạo cấu trúc.
-- Nếu đối thủ có thể quan sát priority và chủ động chọn đầu vào thích nghi, giả định phân tích ngẫu nhiên độc lập có thể không còn phù hợp.
+- Generate priority exactly once when creating a new node.
+- Do not change priority on search or `count` update.
+- When inserting a duplicate key, increment `count`; do not create a new node or priority.
+- To replay a bug, use a fixed seed to reproduce the structure.
+- If an adversary can observe priorities and adaptively choose inputs, the independent randomization assumption may no longer apply.
 
-Treap dùng `random` cho cấu trúc dữ liệu, không phải để bảo vệ bí mật hay làm chức năng bảo mật. Không dùng priority này như một cơ chế mật mã.
+A treap uses `random` for the data structure, not to protect secrets or provide security functionality. Do not use these priorities as a cryptographic mechanism.
 
-## 21. Treap so với các cây cân bằng khác
+## 21. Treap compared to other balanced trees
 
-| Cấu trúc | Cơ chế cân bằng | Search/insert/delete | Bảo đảm |
+| Structure | Balancing mechanism | Search/insert/delete | Guarantee |
 |---|---|---:|---|
-| BST thường | Không có | `O(h)` | Worst-case `O(n)` |
-| Treap | Priority ngẫu nhiên + rotation | `O(log n)` kỳ vọng | Worst-case `O(n)` |
-| AVL tree | Cân bằng chiều cao nghiêm ngặt | `O(log n)` | Worst-case `O(log n)` |
-| Red-Black tree | Quy tắc màu và black-height | `O(log n)` | Worst-case `O(log n)` |
-| Skip list | Nhiều tầng liên kết ngẫu nhiên | `O(log n)` kỳ vọng | Worst-case `O(n)` |
+| Ordinary BST | None | `O(h)` | Worst-case `O(n)` |
+| Treap | Random priority + rotation | `O(log n)` expected | Worst-case `O(n)` |
+| AVL tree | Strict height balancing | `O(log n)` | Worst-case `O(log n)` |
+| Red-Black tree | Color rules and black-height | `O(log n)` | Worst-case `O(log n)` |
+| Skip list | Random multi-level links | `O(log n)` expected | Worst-case `O(n)` |
 
-Treap thường có logic dễ giải thích: một bất biến BST, một bất biến heap, và hai phép quay. AVL/Red-Black phức tạp hơn nhưng có bảo đảm worst-case. Skip list đạt mục tiêu tương tự bằng cấu trúc nhiều tầng thay vì cây nhị phân.
+Treaps typically have easy-to-explain logic: one BST invariant, one heap invariant, and two rotations. AVL/Red-Black trees are more complex yet provide worst-case guarantees. Skip lists achieve a similar goal using a multi-level structure instead of a binary tree.
 
-## 22. Khi nào nên dùng treap?
+## 22. When should you use a treap?
 
-Cân nhắc treap khi:
+Consider a treap when:
 
-- Cần một cây tìm kiếm có thao tác trung bình nhanh.
-- Muốn triển khai insert/delete với quy tắc quay tương đối gọn.
-- Có thể chấp nhận worst-case tuyến tính rất hiếm theo mô hình ngẫu nhiên.
-- Cần mở rộng bằng split/merge, order statistics hoặc các metadata trên subtree.
-- Muốn cấu trúc cân bằng mà không phải duy trì các quy tắc màu/chiều cao như AVL hoặc Red-Black.
+- You need a search tree with fast average operations.
+- You want insert/delete implementations with relatively compact rotation rules.
+- You can tolerate an exceedingly rare linear worst case under the random model.
+- You need extensions via split/merge, order statistics, or subtree metadata.
+- You want a balanced structure without maintaining color/height rules like AVL or Red-Black.
 
-Ưu tiên cây cân bằng xác định khi:
+Prefer deterministic balanced trees when:
 
-- Hợp đồng yêu cầu worst-case `O(log n)`.
-- Dữ liệu hoặc priority có thể bị đối thủ điều khiển.
-- Không chấp nhận biến động hiệu năng do ngẫu nhiên.
-- Đã có thư viện AVL/Red-Black được kiểm thử và phù hợp.
+- The contract requires `O(log n)` worst-case.
+- Data or priorities may be controlled by an adversary.
+- Performance variance from randomness is unacceptable.
+- A tested and suitable AVL/Red-Black library is already available.
 
-Không nên chỉ nhìn vào độ phức tạp kỳ vọng. Hãy xét yêu cầu worst-case, cách sinh priority, khả năng tái tạo lỗi và chi phí bộ nhớ của node.
+Do not look solely at expected complexity. Consider worst-case requirements, priority generation, bug reproducibility, and per-node memory cost.
 
-## 23. Các mở rộng: split, merge và order statistics
+## 23. Extensions: split, merge, and order statistics
 
-Treap có thể hỗ trợ thêm thao tác nhờ cùng hai bất biến:
+A treap can support additional operations using the same two invariants:
 
-**Split:** chia treap thành hai treap:
+**Split:** divide a treap into two treaps:
 
-- `L` chứa các khóa `< key`.
-- `R` chứa các khóa `≥ key` (hoặc dùng quy ước khác đã nêu rõ).
+- `L` contains keys `< key`.
+- `R` contains keys `≥ key` (or another explicitly stated convention).
 
-**Merge:** ghép hai treap khi mọi khóa của cây trái nhỏ hơn mọi khóa của cây phải. Chọn root có priority cao hơn, rồi đệ quy ghép vào một nhánh tương ứng.
+**Merge:** join two treaps when every key in the left tree is smaller than every key in the right tree. Pick the root with higher priority, then recursively merge into the corresponding branch.
 
-**Order statistics:** nếu mỗi node lưu thêm `subtree_size`, có thể tìm phần tử nhỏ thứ `k`, rank của một khóa hoặc đếm số khóa trong một khoảng. Sau insert/delete/rotation, cần cập nhật `subtree_size` ở các node bị ảnh hưởng.
+**Order statistics:** if each node also stores `subtree_size`, you can find the k-th smallest element, a key's rank, or count keys in a range. After insert/delete/rotation, `subtree_size` must be updated on affected nodes.
 
-Các mở rộng này vẫn dựa trên nguyên tắc: thay đổi liên kết phải giữ thứ tự BST và heap; metadata phụ phải được tính lại sau khi cấu trúc subtree thay đổi.
+These extensions follow the same principle: link changes must preserve BST and heap order; auxiliary metadata must be recomputed after subtree structure changes.
 
-## 24. Những lỗi thường gặp
+## 24. Common pitfalls
 
-| Lỗi | Hậu quả | Cách đúng |
+| Error | Consequence | Correct approach |
 |---|---|---|
-| Chỉ giữ BST order, quên heap order | Cây không còn là treap theo priority đã gán | Kiểm tra cả hai bất biến |
-| Chỉ giữ heap order, quên BST order | Search theo key có thể bỏ sót node | Rotation phải giữ inorder |
-| Quay sai hướng | Có thể làm sai cấu trúc hoặc không sửa vi phạm | Con trái cao priority thì quay phải; con phải cao hơn thì quay trái |
-| Không cập nhật root sau rotation | Mất một phần cây hoặc giữ root cũ | Gán kết quả rotation về node/subtree root |
-| Sinh priority lại khi chèn trùng | Làm thay đổi hình dạng không cần thiết | Dùng count cho multiplicity |
-| Xóa node hai con bằng cách nối tùy ý | Có thể vi phạm BST hoặc heap | Quay node xuống hoặc merge hai subtree |
-| Dùng priority phụ thuộc key | Có thể tạo cây lệch có chủ đích | Sinh priority ngẫu nhiên độc lập |
-| Nhầm kỳ vọng với worst-case | Đưa ra cam kết hiệu năng quá mạnh | Ghi rõ expected `O(log n)`, worst-case `O(n)` |
-| Không xử lý priority trùng | Heap order không có quy tắc tie rõ ràng | Dùng priority duy nhất hoặc tiêu chí phụ xác định |
-| Cập nhật count sai | Xóa nhầm khóa còn bản sao | Chỉ tháo node khi count về 0 |
-| Quên trả về node mới sau quay | Parent vẫn trỏ tới root subtree cũ | Rotation phải trả root subtree mới |
-| Đánh giá chỉ qua inorder | Không phát hiện vi phạm heap | Kiểm tra BST và heap riêng biệt |
+| Maintaining only BST order, forgetting heap order | Tree is no longer a treap for the assigned priorities | Check both invariants |
+| Maintaining only heap order, forgetting BST order | Key search may miss nodes | Rotations must preserve inorder |
+| Rotating in the wrong direction | Can corrupt structure or fail to fix violation | Left child higher priority -> rotate right; right child higher -> rotate left |
+| Not updating root after rotation | Loses part of tree or keeps old root | Assign rotation return value back to node/subtree root |
+| Regenerating priority on duplicate insertion | Unnecessarily alters tree shape | Use `count` for multiplicity |
+| Deleting a two-child node by arbitrary linking | Can violate BST or heap | Rotate node down or merge two subtrees |
+| Using key-dependent priorities | Can intentionally produce skewed trees | Generate random priorities independently |
+| Confusing expectation with worst-case | Makes overly strong performance promises | State expected `O(log n)`, worst-case `O(n)` |
+| Not handling colliding priorities | Heap order lacks clear tie-breaking rule | Use unique priorities or deterministic tie-breaker |
+| Updating `count` incorrectly | Prematurely deletes a key with remaining copies | Only remove node when `count` reaches 0 |
+| Forgetting to return the new node after rotation | Parent still points to old subtree root | Rotation must return the new subtree root |
+| Checking only via inorder | Fails to catch heap violations | Verify BST and heap separately |
 
-## 25. Bài tập vận dụng
+## 25. Applied exercises
 
-**Bài 1 — Bất biến.** Treap cần duy trì hai thứ tự nào?
+**Exercise 1 — Invariants.** Which two orders must a treap maintain?
 
-**Gợi ý:** BST theo key và max-heap theo priority.
+**Hint:** BST by key and max-heap by priority.
 
-**Bài 2 — Rotation.** Khi con trái có priority cao hơn cha trong thao tác insert, nên dùng phép quay nào?
+**Exercise 2 — Rotation.** When the left child has a higher priority than the parent during insertion, which rotation should be used?
 
-**Gợi ý:** Quay phải quanh cha.
+**Hint:** Rotate right around the parent.
 
-**Bài 3 — BST.** Vì sao quay phải không làm thay đổi thứ tự inorder?
+**Exercise 3 — BST.** Why does right rotation not alter the inorder sequence?
 
-**Gợi ý:** Các nhóm khóa vẫn theo thứ tự `A < y < B < x < D`; chỉ vị trí cha-con thay đổi.
+**Hint:** Key groups remain ordered `A < y < B < x < D`; only parent-child positions change.
 
-**Bài 4 — Insert.** Chèn `40(p=50)`, `20(p=80)`, `30(p=55)` theo thứ tự. Treap cuối cùng có root nào?
+**Exercise 4 — Insert.** Insert `40(p=50)`, `20(p=80)`, `30(p=55)` in order. What is the root of the final treap?
 
-**Gợi ý:** Root `20(p=80)`, nhánh phải là `30(p=55)`, rồi `40(p=50)`.
+**Hint:** Root `20(p=80)`, right branch is `30(p=55)`, then `40(p=50)`.
 
-**Bài 5 — Delete.** Khi node có hai con, tại sao phải chọn con có priority cao hơn để đưa lên?
+**Exercise 5 — Delete.** When a node has two children, why must the child with higher priority be brought upward?
 
-**Gợi ý:** Sau khi node mục tiêu bị loại bỏ, root được chọn phải có priority đủ cao để đứng trên phần còn lại của hai subtree.
+**Hint:** After the target node is removed, the chosen root must have high enough priority to sit above the rest of both subtrees.
 
-**Bài 6 — Duplicate.** Nếu khóa `12` được insert ba lần, treap có bao nhiêu node đại diện cho key `12` trong cách cài đặt của bài?
+**Exercise 6 — Duplicate.** If key `12` is inserted three times, how many nodes represent key `12` in this lesson's implementation?
 
-**Gợi ý:** Một node với `count=3`.
+**Hint:** One node with `count=3`.
 
-**Bài 7 — Priority.** Vì sao không nên đặt `priority = key`?
+**Exercise 7 — Priority.** Why should `priority = key` not be used?
 
-**Gợi ý:** Priority khi đó phụ thuộc hoàn toàn vào key; dữ liệu tăng dần có thể tạo cây lệch.
+**Hint:** Priority then depends entirely on key; ascending data can produce a skewed tree.
 
-**Bài 8 — Complexity.** Search trong treap có expected và worst-case như thế nào?
+**Exercise 8 — Complexity.** What are the expected and worst-case complexities of search in a treap?
 
-**Gợi ý:** Expected `O(log n)`, worst-case `O(n)`.
+**Hint:** Expected `O(log n)`, worst-case `O(n)`.
 
-**Bài 9 — Xóa bằng merge.** Điều kiện khóa nào cần đúng trước khi ghép `L` và `R`?
+**Exercise 9 — Deletion by merge.** What key condition must hold before merging `L` and `R`?
 
-**Gợi ý:** Mọi khóa của `L` phải nhỏ hơn mọi khóa của `R`.
+**Hint:** Every key of `L` must be smaller than every key of `R`.
 
-**Bài 10 — Kiểm thử.** Vì sao kiểm tra inorder tăng dần chưa đủ để xác nhận treap hợp lệ?
+**Exercise 10 — Testing.** Why is checking ascending inorder insufficient to verify a valid treap?
 
-**Gợi ý:** Cây vẫn có thể đúng BST nhưng vi phạm max-heap theo priority.
+**Hint:** The tree can still satisfy BST while violating max-heap by priority.
 
-**Bài 11 — Randomness.** Vì sao cần priority độc lập với thứ tự chèn?
+**Exercise 11 — Randomness.** Why must priority be independent of insertion order?
 
-**Gợi ý:** Để hình dạng kỳ vọng không bị đầu vào có thứ tự cố định chi phối.
+**Hint:** So expected shape is not dictated by a fixed-order input.
 
-**Bài 12 — Chọn cấu trúc.** Hệ thống cần bảo đảm worst-case `O(log n)`. Treap có đủ hợp đồng không?
+**Exercise 12 — Choosing a structure.** A system requires an `O(log n)` worst-case guarantee. Does a treap satisfy that contract?
 
-**Gợi ý:** Không; cân nhắc AVL hoặc Red-Black tree.
+**Hint:** No; consider an AVL or Red-Black tree.
 
-## 26. Checklist khi triển khai treap
+## 26. Checklist when implementing a treap
 
-Trước khi đưa treap vào sử dụng, hãy kiểm tra:
+Before putting a treap into service, verify:
 
-1. **Key order:** cây con trái nhỏ hơn và cây con phải lớn hơn node?
-2. **Priority order:** cha có priority/rank không thấp hơn con?
-3. **Randomness:** priority được sinh độc lập với key và thứ tự insert?
-4. **Tie-breaking:** priority trùng được xử lý bằng quy tắc toàn phần?
-5. **Insert:** chèn BST trước, rồi quay node lên khi cần?
-6. **Rotate right:** con giữa có được chuyển sang đúng nhánh?
-7. **Rotate left:** con giữa có được chuyển sang đúng nhánh?
-8. **Root update:** caller có nhận root mới sau rotation?
-9. **Delete:** node hai con được quay xuống hoặc merge đúng?
-10. **Duplicates:** multiplicity được tăng/giảm và node chỉ bị xóa khi count về 0?
-11. **Search:** so sánh key theo đúng thứ tự toàn phần?
-12. **Complexity:** phân biệt expected `O(log n)` và worst-case `O(n)`?
-13. **Testing:** có kiểm tra cả BST order, heap order và inorder?
-14. **Reproducibility:** có seed để tái tạo lỗi khi debug?
-15. **Requirements:** có cần worst-case guarantee để chọn AVL/Red-Black thay treap?
+1. **Key order:** is the left subtree smaller and right subtree larger than the node?
+2. **Priority order:** does each parent have priority/rank no lower than its children?
+3. **Randomness:** are priorities generated independently of keys and insertion order?
+4. **Tie-breaking:** are colliding priorities handled by a total-order rule?
+5. **Insert:** does it insert via BST first, then rotate the node up when needed?
+6. **Rotate right:** is the middle child moved to the right branch properly?
+7. **Rotate left:** is the middle child moved to the left branch properly?
+8. **Root update:** does the caller receive the new root after rotation?
+9. **Delete:** is a two-child node rotated down or merged properly?
+10. **Duplicates:** is multiplicity incremented/decremented and the node removed only when `count` reaches 0?
+11. **Search:** are keys compared under a proper total order?
+12. **Complexity:** are expected `O(log n)` and worst-case `O(n)` distinguished?
+13. **Testing:** are BST order, heap order, and inorder all checked?
+14. **Reproducibility:** is there a seed to reproduce bugs during debugging?
+15. **Requirements:** is a worst-case guarantee needed, warranting AVL/Red-Black instead of treap?
 
-## 27. Tổng kết
+## 27. Summary
 
-**Treap kết hợp BST order theo khóa với max-heap order theo priority ngẫu nhiên.** Chèn một khóa bằng cách đưa node vào đúng vị trí BST, sau đó quay node lên nếu priority của nó cao hơn cha. Phép quay phải và quay trái thay đổi liên kết cục bộ nhưng giữ nguyên thứ tự inorder, nên bất biến BST được bảo toàn.
+**A treap combines BST order by key with max-heap order by random priority.** Inserting a key places the node at its BST position, then rotates it upward if its priority exceeds its parent's. Right and left rotations alter local links while preserving inorder sequence, keeping the BST invariant intact.
 
-Khi xóa, nếu khóa có nhiều bản sao thì giảm `count`. Nếu node chỉ có tối đa một con, thay nó bằng con còn lại. Nếu node có hai con, có thể quay node mục tiêu xuống bằng cách nâng con có priority cao hơn, hoặc ghép hai subtree bằng `merge`. Trong cách quay xuống, heap order trên cạnh tới node đang bị xóa có thể tạm thời bị phá; node đó được loại bỏ trước khi trả cây.
+When deleting, if the key has multiple copies, decrement `count`. If the node has at most one child, replace it with the remaining child. If the node has two children, rotate the target node downward by promoting the higher-priority child, or join the two subtrees with `merge`. When rotating downward, heap order on the edge to the node being deleted may be temporarily broken; that node is removed before returning the tree.
 
-Với priority ngẫu nhiên độc lập, treap có chiều cao và thời gian search/insert/delete **kỳ vọng `O(log n)`**, nhưng worst-case vẫn là `O(n)`. Rotation tốn `O(1)` mỗi lần; toàn bộ thao tác còn phụ thuộc chiều cao và số mức phải đi qua. Hãy dùng treap khi cận kỳ vọng phù hợp với yêu cầu, và chọn AVL hoặc Red-Black tree khi cần bảo đảm worst-case.
+With independent random priorities, a treap has **expected `O(log n)`** height and search/insert/delete time, though worst-case remains `O(n)`. Each rotation takes `O(1)`; total operation time still depends on tree height and the number of levels traversed. Use a treap when expected bounds fit your requirements, and choose an AVL or Red-Black tree when a worst-case guarantee is needed.

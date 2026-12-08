@@ -1,139 +1,139 @@
-# Lựa chọn cấu trúc theo thao tác thuật toán cần thực hiện
+# Choosing Data Structures Based on Required Algorithm Operations
 
-## 1. Tư duy cốt lõi: chọn theo thao tác, không chọn theo tên cấu trúc
+## 1. Core mindset: choose by operation, not by structure name
 
-Cùng một tập dữ liệu, hai thuật toán có thể cần cấu trúc hỗ trợ hoàn toàn khác nhau. Nếu phải tìm phần tử có tồn tại hay không nhiều lần, bảng băm là ứng viên tốt. Nếu phải liên tục lấy phần tử nhỏ nhất, hàng đợi ưu tiên phù hợp hơn. Nếu cần lấy các phần tử theo đúng thứ tự đến trước, hàng đợi hai đầu có thể đáp ứng với chi phí thấp. Bài toán lựa chọn vì thế bắt đầu từ **những thao tác phải thực hiện**, tần suất của chúng và các ràng buộc, rồi mới quyết định cấu trúc dữ liệu.
+For the same dataset, two algorithms may require completely different supporting structures. If you need to check whether an element exists many times, a hash table is a strong candidate. If you need to repeatedly extract the smallest element, a priority queue is more suitable. If you need to process elements in exact arrival order, a double-ended queue can handle it at low cost. The selection problem therefore starts from **the operations that must be performed**, their frequencies, and the constraints, and only then decides on the data structure.
 
-Cấu trúc hỗ trợ là cách tổ chức trạng thái trung gian cho thuật toán: lưu những phần tử chưa xử lý, nhớ kết quả đã tính, đánh dấu đã thăm, quản lý thứ tự ưu tiên, lưu quan hệ kề, hoặc trả lời truy vấn nhanh. Nó khác với cấu trúc của dữ liệu đầu vào: một thuật toán có thể đọc dữ liệu từ mảng nhưng dùng thêm HashMap, ArrayDeque hay PriorityQueue trong quá trình xử lý.
+A supporting structure is how an algorithm organizes intermediate state: storing unprocessed items, memoizing computed results, marking visited items, managing priority order, storing adjacency relationships, or answering queries quickly. It differs from the input data structure: an algorithm may read data from an array while additionally using a `HashMap`, `ArrayDeque`, or `PriorityQueue` during processing.
 
-Trước khi chọn, hãy xác định:
+Before choosing, identify:
 
-1. **Các phép toán chính:** truy cập theo chỉ số, kiểm tra thuộc tập, đếm tần suất, thêm/xóa, lấy min/max, tìm phần tử kế tiếp theo thứ tự, nối tập, truy vấn đoạn, duyệt láng giềng...
-2. **Tần suất:** thực hiện một lần hay hàng triệu lần; số phép đọc so với phép cập nhật là bao nhiêu?
-3. **Kích thước và phân bố:** n phần tử, số phần tử phân biệt u, số đỉnh V và cạnh E, miền khóa nhỏ hay lớn, dữ liệu thưa hay dày?
-4. **Ngữ nghĩa kết quả:** có cần giữ thứ tự chèn, thứ tự tăng dần, cho phép giá trị trùng, hay cần thao tác FIFO/LIFO?
-5. **Giới hạn:** thời gian, bộ nhớ, khả năng cập nhật, chi phí khởi tạo và các bảo đảm xấu nhất.
-6. **Tính hợp lệ và bất biến:** dữ liệu có sắp xếp không, chỉ số có nằm trong miền không, cấu trúc có duy trì đúng trạng thái sau mỗi phép toán không?
+1. **Primary operations:** index-based access, set membership testing, frequency counting, insertion/deletion, min/max retrieval, finding the next element in order, merging sets, range queries, neighbor traversal, and so on.
+2. **Frequency:** executed once or millions of times; what is the ratio of reads to updates?
+3. **Size and distribution:** `n` elements, `u` distinct elements, `V` vertices and `E` edges, small or large key domain, sparse or dense data?
+4. **Result semantics:** do you need to preserve insertion order, ascending order, allow duplicate values, or require FIFO/LIFO operations?
+5. **Constraints:** time, memory, mutability/update capability, initialization cost, and worst-case guarantees.
+6. **Validity and invariants:** is the data sorted, are indices within bounds, and does the structure maintain a valid state after every operation?
 
-**Mục tiêu là tối ưu tổng chi phí của cả quy trình**, bao gồm dựng cấu trúc, xử lý mọi thao tác, cập nhật, bộ nhớ và chi phí bảo trì; không chỉ tối ưu một phép tra cứu riêng lẻ.
+**The goal is to optimize the total cost of the entire pipeline**, including building the structure, processing all operations, updates, memory, and maintenance cost—not just optimizing a single isolated lookup.
 
-## 2. Bảng đối chiếu thao tác với cấu trúc thường dùng
+## 2. Reference table mapping operations to common structures
 
-Bảng sau trình bày độ phức tạp phổ biến cho mỗi thao tác với n phần tử, trừ khi ghi tham số khác. Các chi phí kỳ vọng/trung bình không phải là bảo đảm xấu nhất.
+The following table presents common per-operation complexities for `n` elements, unless another parameter is noted. Expected/average costs are not worst-case guarantees.
 
-| Thao tác chủ đạo | Cấu trúc nên xem xét | Chi phí điển hình | Đánh đổi hoặc điều kiện |
+| Dominant operation | Structures to consider | Typical cost | Trade-offs or conditions |
 | --- | --- | --- | --- |
-| Truy cập phần tử thứ i thường xuyên | Mảng, ArrayList | Truy cập O(1) | Thêm/xóa giữa dãy O(n), mảng cố định kích thước |
-| Thêm vào cuối và duyệt tuần tự | ArrayList, mảng động | Thêm cuối O(1) trung bình khấu hao; duyệt O(n) | Đôi khi phải cấp phát lại và sao chép |
-| Thêm/xóa hai đầu theo FIFO, LIFO | ArrayDeque | Thêm/lấy ở hai đầu O(1) khấu hao | Không hỗ trợ truy cập ngẫu nhiên theo chỉ số |
-| Tồn tại khóa, ánh xạ khóa → giá trị, đếm | HashSet, HashMap | Tra/thêm/xóa kỳ vọng O(1) | Phụ thuộc hàm băm; không có thứ tự sắp xếp |
-| Cần khóa có thứ tự, tìm khóa nhỏ hơn/lớn hơn gần nhất | TreeSet, TreeMap | Thao tác tra/thêm/xóa O(log n) | Chậm hơn bảng băm cho tra cứu đơn thuần |
-| Liên tục lấy phần tử nhỏ nhất/lớn nhất | PriorityQueue (heap) | Peek O(1), offer/poll O(log n) | Không hỗ trợ tra cứu hay xóa tùy ý nhanh; iterator không có thứ tự |
-| Dữ liệu tĩnh đã sắp xếp; tìm nhiều lần | Mảng đã sắp xếp + tìm kiếm nhị phân | Tìm O(log n) | Sắp xếp ban đầu O(n log n); chèn vào mảng O(n) |
-| Tổng của nhiều đoạn, dữ liệu ít thay đổi | Mảng tổng tiền tố (prefix sums) | Dựng O(n), truy vấn tổng đoạn O(1) | Cập nhật một phần tử làm hỏng nhiều tổng đã lưu |
-| Tổng tiền tố/đoạn và cập nhật điểm xen kẽ | Fenwick tree (BIT) | Cập nhật O(log n), truy vấn O(log n) | Thích hợp phép tổng/cấu trúc đại số hỗ trợ phù hợp |
-| Truy vấn min/max/tổng trên đoạn và cập nhật | Segment tree | Dựng O(n), truy vấn/cập nhật điểm O(log n) | Tốn bộ nhớ và mã phức tạp hơn; cập nhật cả đoạn cần lazy propagation |
-| Kiểm tra hai đỉnh cùng thành phần khi nối cạnh | Disjoint Set Union (DSU) | Gần O(1) khấu hao, chính xác là O(α(n)) | Không phù hợp xóa cạnh hoặc tìm đường đi |
-| Duyệt láng giềng đồ thị thưa | Danh sách kề | Lưu O(V + E), duyệt toàn bộ O(V + E) | Kiểm tra một cạnh bất kỳ có thể tốn O(bậc đỉnh) |
-| Kiểm tra cạnh (u,v) liên tục trên đồ thị vừa và dày | Ma trận kề | Tra cạnh O(1), lưu O(V²) | Tốn bộ nhớ với đồ thị nhiều đỉnh |
-| Truy vấn chuỗi theo tiền tố | Trie | Đi theo tiền tố độ dài L trong O(L) | Chi phí bộ nhớ con trỏ/nút có thể lớn |
-| Tập chỉ số nguyên không âm trong miền vừa phải | BitSet | Kiểm tra/đánh dấu bit hiệu quả | Dung lượng phụ thuộc chỉ số lớn nhất, không chỉ số phần tử có mặt |
+| Frequent access to the `i`-th element | Array, `ArrayList` | Access `O(1)` | Mid-sequence insert/delete `O(n)`; arrays have fixed size |
+| Append at the end and sequential traversal | `ArrayList`, dynamic array | Amortized `O(1)` append; `O(n)` traversal | Occasionally requires reallocation and copying |
+| Add/remove at both ends for FIFO, LIFO | `ArrayDeque` | Amortized `O(1)` at both ends | Does not support random access by index |
+| Key existence, key → value mapping, counting | `HashSet`, `HashMap` | Expected `O(1)` lookup/insert/delete | Depends on hash function; no sorted order |
+| Ordered keys, finding nearest smaller/larger key | `TreeSet`, `TreeMap` | `O(log n)` lookup/insert/delete | Slower than a hash table for plain lookups |
+| Repeatedly extracting minimum/maximum element | `PriorityQueue` (heap) | `peek` `O(1)`, `offer`/`poll` `O(log n)` | No fast arbitrary lookup or removal; iterator is unordered |
+| Static sorted data; repeated searches | Sorted array + binary search | Search `O(log n)` | Initial sort `O(n log n)`; inserting into array `O(n)` |
+| Sums of many ranges, rarely changing data | Prefix sums array | Build `O(n)`, range sum query `O(1)` | Updating one element invalidates many stored sums |
+| Prefix/range sums interleaved with point updates | Fenwick tree (BIT) | Update `O(log n)`, query `O(log n)` | Suitable for sums and compatible algebraic structures |
+| Range min/max/sum queries and updates | Segment tree | Build `O(n)`, point query/update `O(log n)` | Higher memory and code complexity; range updates need lazy propagation |
+| Check if two vertices are in the same component while adding edges | Disjoint Set Union (DSU) | Nearly `O(1)` amortized, strictly `O(α(n))` | Not suitable for edge deletion or finding paths |
+| Traverse neighbors in a sparse graph | Adjacency list | Storage `O(V + E)`, full traversal `O(V + E)` | Checking an arbitrary edge may take `O(vertex degree)` |
+| Frequent edge `(u,v)` checks on medium/dense graphs | Adjacency matrix | Edge check `O(1)`, storage `O(V²)` | Memory-heavy for graphs with many vertices |
+| Prefix-based string queries | Trie | Traverse prefix of length `L` in `O(L)` | Pointer/node memory overhead can be high |
+| Set of non-negative integers in a moderate range | `BitSet` | Efficient bit check/mark | Capacity depends on max index, not only present element count |
 
-Ký hiệu α(n) là hàm Ackermann nghịch đảo, tăng rất chậm. Với HashMap/HashSet, O(1) là chi phí **kỳ vọng** khi phân bố băm phù hợp; không nên khẳng định mọi trường hợp đều có chi phí cố định. Với các cấu trúc có kèm dữ liệu ngoài nút/cấu trúc quản lý, độ phức tạp bộ nhớ tổng thể còn phụ thuộc cách lưu giá trị.
+The notation `α(n)` is the inverse Ackermann function, which grows extremely slowly. With `HashMap`/`HashSet`, `O(1)` is the **expected** cost given a suitable hash distribution; it should not be claimed that every single case has constant cost. For structures holding external data outside nodes/management structures, overall space complexity also depends on how values are stored.
 
-## 3. Trường hợp 1: cần truy cập theo vị trí hay duy trì thứ tự xử lý?
+## 3. Case 1: need positional access or maintaining processing order?
 
-### Mảng và ArrayList: khi chỉ số quan trọng
+### Arrays and `ArrayList`: when indices matter
 
-Nếu vòng lặp phải đọc a[i] rất nhiều lần, mảng và ArrayList cho phép truy cập O(1). Dữ liệu thường được đặt gần nhau trong bộ nhớ, thuận tiện cho duyệt tuần tự; với các kiểu nguyên thủy, mảng int[] còn tránh chi phí boxing của Integer. Khi cần mở rộng dần, ArrayList thích hợp vì thêm cuối thường O(1) khấu hao.
+If a loop reads `a[i]` very frequently, arrays and `ArrayList` provide `O(1)` access. Data is typically stored contiguously in memory, which favors sequential traversal; for primitive types, an `int[]` array also avoids `Integer` boxing overhead. When gradual growth is needed, `ArrayList` is suitable because appending at the end is typically `O(1)` amortized.
 
-Một danh sách liên kết không tự động nhanh hơn ArrayList. Dù có thể thêm/xóa tại nút **đã biết** với O(1), việc tìm đến nút ở vị trí i vẫn O(n), và các đối tượng/nút rời rạc thường tốn bộ nhớ, giảm tính cục bộ bộ nhớ đệm. Đừng chọn LinkedList chỉ vì nghe tới thao tác chèn.
+A linked list is not automatically faster than `ArrayList`. Although inserting/deleting at an **already known** node is `O(1)`, reaching the node at index `i` is still `O(n)`, and scattered node objects consume extra memory and reduce cache locality. Do not pick `LinkedList` merely because you hear "fast insertion."
 
-### ArrayDeque: khi thứ tự lấy ra quyết định thuật toán
+### `ArrayDeque`: when extraction order defines the algorithm
 
-- **FIFO (first in, first out):** BFS, hàng đợi xử lý tác vụ; thêm cuối bằng addLast, lấy đầu bằng removeFirst.
-- **LIFO (last in, first out):** DFS dùng ngăn xếp, duyệt biểu thức; thêm/lấy cùng một đầu bằng push/pop.
-- **Hai đầu:** duy trì cửa sổ trượt đơn điệu, hoặc thuật toán 0-1 BFS có thể thêm cạnh trọng số 0 ở đầu và trọng số 1 ở cuối.
+- **FIFO (first in, first out):** BFS, task processing queues; append at the tail with `addLast`, remove from the head with `removeFirst`.
+- **LIFO (last in, first out):** iterative DFS using a stack, expression evaluation; push and pop at the same end with `push`/`pop`.
+- **Double-ended:** maintaining a monotonic sliding window, or 0-1 BFS adding weight-0 edges to the front and weight-1 edges to the back.
 
-Trong Java, ArrayDeque thường là lựa chọn tốt cho stack/queue một luồng. Nó không cho phần tử null; không cần dùng lớp Stack cũ hoặc LinkedList nếu chỉ cần thao tác đầu/cuối. Queue dành cho độ ưu tiên khác FIFO: PriorityQueue lấy theo **thứ tự so sánh**, không theo thời gian đến.
+In Java, `ArrayDeque` is usually the best choice for single-threaded stacks/queues. It disallows `null` elements; there is no need to use the legacy `Stack` class or `LinkedList` if you only need head/tail operations. A priority queue differs from FIFO: `PriorityQueue` extracts by **comparison order**, not arrival time.
 
-**Bất biến cần giữ:** BFS xử lý các đỉnh theo khoảng cách số cạnh không giảm từ nguồn trong đồ thị không trọng số; dùng FIFO bảo toàn thứ tự mức. Thay hàng đợi FIFO bằng stack sẽ biến cách duyệt thành DFS và không còn bảo đảm phát hiện đường ngắn nhất theo số cạnh.
+**Invariant to preserve:** BFS processes vertices in non-decreasing edge-count distance from the source in an unweighted graph; using FIFO preserves level order. Replacing a FIFO queue with a stack turns the traversal into DFS and no longer guarantees shortest paths by edge count.
 
-## 4. Trường hợp 2: hỏi “đã gặp chưa?”, đếm hay cần thứ tự khóa?
+## 4. Case 2: asking "seen before?", counting, or needing key order?
 
-### HashSet và HashMap: tra cứu khóa lặp lại
+### `HashSet` and `HashMap`: repeated key lookups
 
-HashSet hữu ích để đánh dấu visited, phát hiện phần tử trùng hoặc kiểm tra điều kiện tồn tại. HashMap hữu ích cho bảng tần suất, ánh xạ id → vị trí, ghi nhớ trạng thái đã tính trong memoization, hoặc lưu khoảng cách theo đỉnh.
+`HashSet` is useful for marking `visited`, detecting duplicates, or testing membership. `HashMap` is useful for frequency tables, `id → position` mappings, memoizing computed states, or storing distances by vertex.
 
-Ví dụ, nếu dữ liệu có n phần tử và cần m lần kiểm tra xem khóa tồn tại:
+For example, if the dataset has `n` elements and requires `m` existence checks:
 
-- Quét tuyến tính một List tốn O(n) mỗi truy vấn, tổng O(mn).
-- Dựng HashSet dự kiến O(n), sau đó m phép contains dự kiến O(m), tổng O(n + m), đổi lại bộ nhớ O(u) với u là số giá trị phân biệt.
-- Nếu m rất nhỏ hoặc n rất nhỏ, chi phí cấp phát/băm có thể không đáng so với quét mảng đơn giản.
+- Linearly scanning a `List` takes `O(n)` per query, totaling `O(mn)`.
+- Building a `HashSet` takes expected `O(n)`, then `m` `contains` calls take expected `O(m)`, totaling `O(n + m)`, at the cost of `O(u)` memory where `u` is the number of distinct values.
+- If `m` or `n` is very small, allocation/hashing overhead may not be worthwhile compared to a simple array scan.
 
-Không được suy từ HashMap rằng kết quả duyệt sẽ có thứ tự cố định. Nếu thuật toán phải xuất khóa tăng dần, có thể sắp xếp kết quả sau cùng hoặc dùng TreeMap/TreeSet; cần tính cả chi phí sắp xếp/duy trì thứ tự. LinkedHashMap hỗ trợ thứ tự lặp theo thứ tự chèn (hoặc thứ tự truy cập khi cấu hình tương ứng), nhưng không tự sắp xếp theo giá trị khóa.
+Never assume that iterating over a `HashMap` yields a fixed order. If the algorithm must output keys in ascending order, you can sort the final result or use `TreeMap`/`TreeSet`; be sure to account for the cost of sorting or maintaining order. `LinkedHashMap` preserves insertion order (or access order when configured accordingly), but does not sort by key value.
 
-### TreeMap và TreeSet: khi cần hàng xóm trong thứ tự
+### `TreeMap` and `TreeSet`: when ordered neighbors are needed
 
-Một cây tìm kiếm cân bằng có thể hỗ trợ ceiling, floor, higher, lower, min/max khóa và truy vấn phạm vi với chi phí logarit cho tìm điểm khởi đầu. Nếu bài toán hỏi “thời điểm gần nhất không vượt quá t” sau mỗi lần chèn, TreeMap thường phù hợp hơn HashMap. Nếu chỉ cần đếm theo khóa chính xác, HashMap thường gọn hơn về phép toán.
+A balanced search tree supports `ceiling`, `floor`, `higher`, `lower`, min/max keys, and range queries with logarithmic cost to locate the starting point. If a problem asks for "the latest timestamp not exceeding `t`" after every insertion, `TreeMap` is generally better suited than `HashMap`. If you only need exact-key counting, `HashMap` is typically leaner in operations.
 
-Lưu ý với TreeMap/TreeSet: comparator quyết định tính tương đương của khóa trong cấu trúc có thứ tự; comparator không phù hợp có thể khiến hai đối tượng bị coi là một khóa, dù logic nghiệp vụ muốn phân biệt.
+Note on `TreeMap`/`TreeSet`: the comparator defines key equivalence in an ordered structure; an inconsistent comparator can cause two objects to be treated as the same key even when business logic intends them to be distinct.
 
-## 5. Trường hợp 3: luôn lấy phần tử ưu tiên nhất
+## 5. Case 3: always extracting the highest-priority element
 
-PriorityQueue của Java mặc định là **min-heap**: peek xem phần tử nhỏ nhất O(1), offer chèn O(log n), poll lấy và xóa nhỏ nhất O(log n). Có thể dùng comparator đảo để tạo max-heap.
+Java's `PriorityQueue` is a **min-heap** by default: `peek` views the smallest element in `O(1)`, `offer` inserts in `O(log n)`, and `poll` retrieves and removes the smallest in `O(log n)`. A reversed comparator creates a max-heap.
 
-Đó là công cụ phổ biến trong:
+It is a standard tool in:
 
-- **Dijkstra:** lấy ứng viên có khoảng cách tạm thời nhỏ nhất; thường dùng PriorityQueue chứa cặp (distance, vertex). Java PriorityQueue không hỗ trợ decrease-key trực tiếp; cách đơn giản là thêm bản ghi khoảng cách mới và **bỏ qua bản ghi cũ** khi lấy ra, sau khi so với dist hiện tại.
-- **Trộn k dãy đã sắp xếp:** lưu phần tử đầu của mỗi dãy trong heap kích thước k, mỗi lần xuất phần tử nhỏ nhất rồi đưa phần tử tiếp theo của dãy đó vào.
-- **Top-k nhỏ nhất/lớn nhất:** chỉ giữ heap kích thước k thay vì sắp xếp toàn bộ n giá trị. Để giữ k giá trị nhỏ nhất, dùng **max-heap kích thước k**; phần tử lớn nhất trong k giá trị đang chọn là ứng viên bị loại khi gặp giá trị nhỏ hơn.
+- **Dijkstra:** extracting the candidate with the smallest tentative distance; commonly uses a `PriorityQueue` of `(distance, vertex)` pairs. Java's `PriorityQueue` does not directly support decrease-key; a simple approach is to insert a new distance entry and **skip stale entries** upon extraction after comparing against the current `dist`.
+- **Merging `k` sorted sequences:** keep the current head of each sequence in a heap of size `k`; repeatedly extract the smallest element and push the next element from that same sequence.
+- **Top-`k` smallest/largest:** maintain a heap of size `k` instead of sorting all `n` values. To keep the `k` smallest values, use a **max-heap of size `k`**; the largest element among the `k` selected values is the candidate to evict when a smaller value arrives.
 
-Không nhầm thao tác poll với duyệt iterator: iterator của PriorityQueue **không bảo đảm xuất ra thứ tự ưu tiên**. Xóa một phần tử tùy ý theo giá trị hoặc tìm một phần tử không nằm ở đỉnh thường là O(n); heap không thích hợp cho mọi kiểu truy vấn khóa.
+Do not confuse `poll` with iterator traversal: `PriorityQueue`'s iterator **does not guarantee priority order**. Removing an arbitrary element by value or searching for a non-top element typically takes `O(n)`; a heap is not suitable for general key queries.
 
-## 6. Trường hợp 4: nhiều truy vấn trên đoạn dữ liệu
+## 6. Case 4: many queries over data ranges
 
-Bài toán nhận mảng ban đầu, rồi trả lời nhiều truy vấn đoạn [l, r] có thể chọn cấu trúc dựa vào **loại phép gộp** và **tần suất cập nhật**.
+Problems that receive an initial array and then answer many range queries `[l, r]` can choose a structure based on the **aggregation operation** and **update frequency**.
 
-| Yêu cầu | Giải pháp | Phần chuẩn bị | Truy vấn | Cập nhật điểm |
+| Requirement | Solution | Preprocessing | Query | Point update |
 | --- | --- | --- | --- | --- |
-| Tổng đoạn, mảng không đổi | Prefix sum | O(n) | O(1) | O(n) nếu duy trì trực tiếp |
-| Tổng đoạn và nhiều cập nhật điểm | Fenwick tree | O(n) hoặc O(n log n), tùy cách dựng | O(log n) | O(log n) |
-| Min/max/tổng đoạn, cập nhật điểm | Segment tree | O(n) | O(log n) | O(log n) |
-| Min/max cửa sổ trượt độ rộng k | Monotonic deque | Không cần tiền xử lý toàn mảng | O(n) cho toàn bộ n cửa sổ | Không áp dụng kiểu cập nhật truy vấn tổng quát |
+| Range sum, static array | Prefix sum | `O(n)` | `O(1)` | `O(n)` if maintained directly |
+| Range sum with many point updates | Fenwick tree | `O(n)` or `O(n log n)`, depending on build | `O(log n)` | `O(log n)` |
+| Range min/max/sum, point updates | Segment tree | `O(n)` | `O(log n)` | `O(log n)` |
+| Sliding window min/max of width `k` | Monotonic deque | No full-array preprocessing needed | `O(n)` across all `n` windows | Not applicable to general query-update pattern |
 
-Với tổng tiền tố, định nghĩa prefix[0] = 0 và prefix[i+1] = prefix[i] + a[i], khi đó sum(l,r) = prefix[r+1] - prefix[l] cho 0 ≤ l ≤ r < n. Mảng long[] nên được cân nhắc khi tổng có thể vượt giới hạn int, nhưng long cũng có giới hạn; bài toán phải nói rõ miền đầu vào.
+For prefix sums, define `prefix[0] = 0` and `prefix[i+1] = prefix[i] + a[i]`, so `sum(l, r) = prefix[r+1] - prefix[l]` for `0 ≤ l ≤ r < n`. A `long[]` array should be considered when sums may exceed `int` limits, though `long` also has limits; the problem must specify the input bounds.
 
-Fenwick tree có ưu điểm triển khai gọn cho tổng: cập nhật một giá trị và lấy tổng tiền tố trong O(log n). Segment tree rộng hơn khi cần min/max, kết hợp nhiều thống kê hoặc cập nhật đoạn phức tạp. Nếu chỉ truy vấn một lần, dựng cấu trúc mất công có thể thừa; quét O(n) đôi khi tối ưu hơn trong thực tế.
+A Fenwick tree has the advantage of a compact implementation for sums: updating a value and querying a prefix sum both run in `O(log n)`. A segment tree is more versatile when you need min/max, multiple combined statistics, or complex range updates. If there is only a single query, building a tree may be unnecessary overhead; an `O(n)` scan is often better in practice.
 
-**Quan trọng:** một phép gộp phải phù hợp với cấu trúc. Không thể tự động lấy chênh lệch của hai “giá trị nhỏ nhất tiền tố” để suy ra min trên đoạn như cách làm với tổng.
+**Important:** an aggregation operation must match the structure's properties. You cannot subtract two "prefix minimums" to obtain a range minimum the way you can with sums.
 
-## 7. Trường hợp 5: thuật toán đồ thị
+## 7. Case 5: graph algorithms
 
-Lựa chọn cấu trúc lưu cạnh tác động trực tiếp đến độ phức tạp. Với đồ thị V đỉnh, E cạnh:
+The choice of edge storage directly affects complexity. For a graph with `V` vertices and `E` edges:
 
-- **Danh sách kề:** mỗi đỉnh lưu danh sách láng giềng; O(V + E) bộ nhớ, BFS/DFS O(V + E). Phù hợp đồ thị thưa và bài toán cần duyệt cạnh. Với đồ thị vô hướng, mỗi cạnh thường xuất hiện hai lần trong danh sách; độ lớn vẫn O(V + E).
-- **Ma trận kề:** m[u][v] cho biết có cạnh hay không; kiểm tra cạnh O(1), bộ nhớ O(V²). Với mỗi đỉnh, phải quét O(V) vị trí để tìm láng giềng, nên BFS/DFS kiểu ma trận thường O(V²).
-- **Danh sách cạnh:** hữu ích khi cần duyệt tất cả cạnh, như Kruskal sau khi sắp theo trọng số; không hỗ trợ truy vấn láng giềng của một đỉnh nhanh nếu không lập chỉ mục bổ sung.
+- **Adjacency list:** each vertex stores its list of neighbors; `O(V + E)` memory, `O(V + E)` for BFS/DFS. Well suited for sparse graphs and edge-traversal algorithms. For undirected graphs, each edge typically appears twice across lists; space remains `O(V + E)`.
+- **Adjacency matrix:** `m[u][v]` indicates whether an edge exists; `O(1)` edge check, `O(V²)` memory. For each vertex, `O(V)` slots must be scanned to find neighbors, so matrix-based BFS/DFS typically takes `O(V²)`.
+- **Edge list:** useful when iterating over all edges, such as in Kruskal's algorithm after sorting by weight; does not support fast neighbor queries for a vertex without auxiliary indexing.
 
-Thao tác trung tâm còn quyết định **cấu trúc trung gian**:
+The core operation also determines the **intermediate structure**:
 
-| Thuật toán / truy vấn | Cấu trúc hỗ trợ quan trọng | Lý do |
+| Algorithm / query | Key supporting structure | Reason |
 | --- | --- | --- |
-| BFS đồ thị không trọng số | ArrayDeque FIFO + mảng visited/distance | Xử lý theo từng mức số cạnh |
-| DFS lặp | ArrayDeque LIFO + visited | Khám phá sâu trước, tránh tràn ngăn xếp đệ quy với đồ thị rất sâu |
-| Dijkstra với trọng số cạnh không âm | PriorityQueue + dist[]/Map | Luôn xử lý ứng viên có khoảng cách tạm nhỏ nhất |
-| Kruskal | Sắp xếp cạnh + DSU | Duyệt cạnh theo trọng số, kiểm tra hai đầu thuộc cùng thành phần |
-| Kiểm tra kết nối khi chỉ thêm cạnh | DSU | Union/Find rất nhanh, nhưng không cho biết đường đi |
-| Đếm bậc đỉnh | Mảng int[] hoặc Map | Chọn mảng nếu id đỉnh liên tiếp, Map nếu khóa thưa |
+| Unweighted graph BFS | FIFO `ArrayDeque` + `visited`/`distance` array | Processes vertices level by level in edge count |
+| Iterative DFS | LIFO `ArrayDeque` + `visited` | Explores depth-first while avoiding recursion stack overflow on very deep graphs |
+| Dijkstra with non-negative edge weights | `PriorityQueue` + `dist[]`/`Map` | Always processes the candidate with the smallest tentative distance |
+| Kruskal | Sorted edges + DSU | Iterates edges by weight, checking whether endpoints belong to the same component |
+| Connectivity checks with edge additions only | DSU | Very fast `Union`/`Find`, though it does not yield paths |
+| Vertex degree counting | `int[]` array or `Map` | Choose array for contiguous vertex IDs, `Map` for sparse keys |
 
-Dijkstra không áp dụng trực tiếp khi tồn tại cạnh trọng số âm; thay PriorityQueue bằng một cấu trúc khác không tự sửa được yêu cầu thuật toán. Với số đỉnh lớn và id liên tiếp từ 0 đến V-1, int[]/boolean[] cho dist/visited thường nhẹ hơn HashMap<Integer,...>. Với id rời rạc như chuỗi hoặc UUID, Map/Set phù hợp hơn hoặc cần bước nén chỉ số.
+Dijkstra does not apply directly when negative-weight edges exist; swapping `PriorityQueue` for another structure will not fix the algorithm's preconditions. When vertices are numerous with contiguous IDs from `0` to `V-1`, `int[]`/`boolean[]` for `dist`/`visited` is usually lighter than `HashMap<Integer, ...>`. For sparse IDs such as strings or UUIDs, `Map`/`Set` is more suitable, or an index-compression step is needed.
 
-## 8. Ví dụ Java 17+: ba mục tiêu, ba cấu trúc hỗ trợ
+## 8. Java 17+ example: three goals, three supporting structures
 
-Ví dụ độc lập dưới đây minh họa: **đếm bằng HashMap**, **lấy k giá trị nhỏ nhất bằng max-heap giới hạn k**, và **đường đi ngắn nhất theo số cạnh bằng BFS + ArrayDeque**. Chúng giải quyết ba bộ thao tác khác nhau trên dữ liệu đơn giản.
+The standalone example below illustrates: **counting with `HashMap`**, **finding the `k` smallest values with a size-bounded max-heap**, and **shortest path by edge count with BFS + `ArrayDeque`**. They solve three different operation profiles over simple data.
 
-Lưu thành **StructureChoiceDemo.java**:
+Save as **StructureChoiceDemo.java**:
 
 ~~~java
 import java.util.ArrayDeque;
@@ -147,7 +147,7 @@ import java.util.Map;
 import java.util.PriorityQueue;
 
 public class StructureChoiceDemo {
-    // Nhieu truy van tan suat: Map cho tra cuu theo khoa.
+    // Many frequency queries: Map gives key-based lookup.
     static Map<String, Integer> frequencies(List<String> items) {
         if (items == null) {
             throw new IllegalArgumentException("items must not be null");
@@ -162,7 +162,7 @@ public class StructureChoiceDemo {
         return count;
     }
 
-    // Chi can k gia tri nho nhat: giu max-heap kich thuoc k.
+    // Only need k smallest values: keep a max-heap of size k.
     static List<Integer> smallestK(int[] values, int k) {
         if (values == null) {
             throw new IllegalArgumentException("values must not be null");
@@ -190,7 +190,7 @@ public class StructureChoiceDemo {
         return answer;
     }
 
-    // BFS tren do thi khong trong so, dinh duoc danh so 0..V-1.
+    // BFS on an unweighted graph with vertices numbered 0..V-1.
     static int shortestHops(List<List<Integer>> graph, int source, int target) {
         if (graph == null) {
             throw new IllegalArgumentException("graph must not be null");
@@ -253,14 +253,14 @@ public class StructureChoiceDemo {
 }
 ~~~
 
-Biên dịch/chạy trong thư mục có tệp:
+Compile and run in the directory containing the file:
 
 ~~~bash
 javac StructureChoiceDemo.java
 java StructureChoiceDemo
 ~~~
 
-Đầu ra chính xác:
+Exact output:
 
 ~~~text
 login count = 3
@@ -269,70 +269,70 @@ smallest 3 = [1, 3, 3]
 hops 0 to 4 = 3
 ~~~
 
-**Phân tích:**
+**Analysis:**
 
-- frequencies duyệt n chuỗi, HashMap trung bình kỳ vọng O(n) thời gian và O(u) bộ nhớ cho u khóa khác nhau. Lệnh in dùng getOrDefault nên không phụ thuộc thứ tự duyệt của HashMap.
-- smallestK giữ tối đa k giá trị. Heap có phần tử lớn nhất nằm trên đỉnh, vì vậy khi gặp số nhỏ hơn đỉnh, ta loại số lớn nhất trong nhóm được giữ. Sau n bước, nhóm chứa k giá trị nhỏ nhất (kể cả giá trị trùng); bước sắp xếp khiến danh sách kết quả tăng dần. Độ phức tạp O(n log k + k log k) khi k ≥ 1, không tính hằng số cho k=1; bộ nhớ O(k). Với k=0, hàm trả danh sách rỗng.
-- shortestHops sử dụng danh sách kề, kiểm tra đầu vào rồi BFS. Mỗi đỉnh được đưa vào queue tối đa một lần nhờ distance[v] được gán trước khi thêm. Lần đầu gặp đỉnh ở mức d là đường đi có d cạnh nhỏ nhất từ nguồn, nên khi lấy target ra ta trả đúng số cạnh ít nhất. Tổng thời gian O(V + E), bộ nhớ phụ O(V) (không kể graph). Nếu target không tới được, trả -1.
-- Tiền điều kiện graph gồm các danh sách láng giềng chứa chỉ số đỉnh hợp lệ. Với đồ thị vô hướng như ví dụ, mỗi quan hệ được ghi ở cả hai đầu. Với đồ thị có hướng, vẫn dùng BFS nhưng chỉ theo cạnh có hướng đã lưu. Không dùng BFS để suy ra tổng trọng số nhỏ nhất khi các cạnh có trọng số khác nhau.
+- `frequencies` scans `n` strings; `HashMap` takes expected `O(n)` time and `O(u)` memory for `u` distinct keys. The print statements use `getOrDefault`, so they do not depend on `HashMap` iteration order.
+- `smallestK` keeps at most `k` values. The heap keeps the largest element at its root, so when encountering a number smaller than the root, we evict the largest of the kept group. After `n` steps, the group holds the `k` smallest values (including duplicates); the sort step makes the returned list ascending. Time complexity is `O(n log k + k log k)` for `k ≥ 1`, ignoring constant behavior at `k = 1`; space is `O(k)`. When `k = 0`, it returns an empty list.
+- `shortestHops` uses an adjacency list, validates inputs, and runs BFS. Each vertex is enqueued at most once because `distance[v]` is set before enqueueing. The first time a vertex is reached at level `d` is a shortest `d`-edge path from the source, so popping `target` returns the minimum edge count. Total time is `O(V + E)` and auxiliary space is `O(V)` (excluding `graph`). If `target` is unreachable, it returns `-1`.
+- Precondition: `graph` consists of neighbor lists containing valid vertex indices. For an undirected graph as in the example, each edge is recorded at both endpoints. For a directed graph, BFS still works, following only the stored directed edges. Do not use BFS to deduce minimum total weight when edges have differing weights.
 
-Ví dụ trên trả về kết quả, chứ không xây dựng API sản xuất đầy đủ: đầu vào có số lượng cực lớn có thể cần xử lý tràn bộ đếm int; cấu trúc dữ liệu có tính chất đồng thời cũng cần thiết nếu nhiều luồng cập nhật chung.
+This example simply returns results rather than building a production-grade API: very large input counts may require handling `int` counter overflow, and concurrent data structures are needed if multiple threads update shared state.
 
-## 9. Cách chọn theo khối lượng truy vấn và cập nhật
+## 9. Choosing based on query and update workload
 
-Không có cấu trúc tối ưu cho mọi thao tác. Xét ba tình huống:
+There is no single structure optimal for all operations. Consider three scenarios:
 
-**Tình huống A – danh sách người dùng cố định và tra cứu hàng triệu lần:** một HashSet/HashMap dựng một lần rồi tra cứu nhiều lần có thể đáng giá. Nếu cần thứ tự chữ cái và hiếm khi đổi dữ liệu, sắp xếp mảng và tìm nhị phân cũng là lựa chọn hợp lý; nếu vừa cần tìm theo khóa vừa cần in theo thứ tự, có thể dùng TreeMap hoặc duy trì hai biểu diễn có kiểm soát.
+**Scenario A – fixed list of users with millions of lookups:** building a `HashSet`/`HashMap` once and performing repeated lookups can pay off. If alphabetical order is needed and data rarely changes, sorting an array and using binary search is also reasonable; if both key lookup and ordered output are required, you can use a `TreeMap` or maintain two controlled representations.
 
-**Tình huống B – liên tục thêm sự kiện và hỏi “sự kiện sớm nhất chưa xử lý?”:** ArrayDeque theo FIFO đáp ứng trực tiếp, không cần heap. Nếu hỏi “sự kiện có độ ưu tiên cao nhất?”, PriorityQueue mới phù hợp, nhưng phải định nghĩa quy tắc xử lý khi nhiều sự kiện có cùng mức ưu tiên; heap không tự đảm bảo thứ tự FIFO trong trường hợp hòa.
+**Scenario B – continuously adding events and asking "which is the earliest unprocessed event?":** a FIFO `ArrayDeque` handles this directly without a heap. If asking "which event has the highest priority?", `PriorityQueue` is appropriate, but you must define tie-breaking rules when priorities are equal; a heap does not automatically guarantee FIFO order on ties.
 
-**Tình huống C – n số, chỉ hỏi tổng của q đoạn:** quét mỗi đoạn O(n) một lần. Với q lớn và mảng bất biến, prefix sums tổng O(n + q). Với thay đổi xen kẽ, Fenwick hoặc segment tree có thể giảm chi phí từ cập nhật tuyến tính xuống logarit. Nếu chỉ có một truy vấn, việc tạo cây có thể không đem lại lợi ích.
+**Scenario C – `n` numbers, only querying sums of `q` ranges:** scanning each range takes `O(n)` once. For large `q` and an immutable array, prefix sums total `O(n + q)`. With interleaved updates, a Fenwick or segment tree reduces updates from linear to logarithmic cost. If there is only a single query, building a tree may offer no benefit.
 
-Có thể hình dung điểm hòa vốn qua công thức tổng: **T = T_khởi_tạo + số_truy_vấn × T_truy_vấn + số_cập_nhật × T_cập_nhật**. Đây chỉ là mô hình tiệm cận; hiệu năng thực tế còn phụ thuộc bộ nhớ, kích thước dữ liệu, phân bố khóa, bộ nhớ đệm CPU và chi phí Java boxing/GC.
+You can visualize the break-even point via the total cost formula: **T = T_init + num_queries × T_query + num_updates × T_update**. This is only an asymptotic model; real-world performance also depends on memory, data size, key distribution, CPU cache, and Java boxing/GC overhead.
 
-## 10. Quy trình ra quyết định thực tế
+## 10. Practical decision-making workflow
 
-1. **Viết thao tác bằng động từ chính xác.** “Tìm” nghĩa là tìm khóa bằng nhau, tìm phần tử gần nhất, tìm min, hay tìm đường ngắn nhất? Mỗi loại có cấu trúc phù hợp khác nhau.
-2. **Xếp hạng thao tác theo số lần.** Nếu số lần contains lớn hơn nhiều so với insert, ưu tiên cấu trúc tối ưu lookup. Nếu có nhiều cập nhật, đánh giá cả chi phí cập nhật.
-3. **Định nghĩa ràng buộc kết quả.** Thứ tự, phần tử trùng, tính ổn định khi hòa, thứ tự duyệt, hoặc yêu cầu truy hồi đường đi có thể quyết định lựa chọn.
-4. **Đặt giới hạn n, m, V, E, k.** So sánh cấu trúc dữ liệu theo cỡ thực, không chỉ Big-O. Với V=100 nhưng đồ thị dày, ma trận kề có thể hợp lý; với V=1.000.000 và E≈V, ma trận O(V²) bất khả thi.
-5. **Tính toàn bộ pipeline.** Có thể cần dựng map, duy trì queue và lấy kết quả ra mảng; đừng chỉ tính một phép lặp trung tâm.
-6. **Xác định bất biến dữ liệu.** Ví dụ heap luôn chứa k giá trị nhỏ nhất đã thấy; BFS đánh dấu ngay khi đưa vào queue; DSU đại diện cho các thành phần sau mọi phép union.
-7. **Chọn giao diện thao tác nhỏ nhất cần thiết.** Nếu thuật toán chỉ cần offer/poll, hãy sử dụng PriorityQueue trực tiếp thay vì xây một cấu trúc tổng quát phức tạp.
-8. **Kiểm thử trường hợp biên, sau đó đo nếu cần.** Các biên gồm tập rỗng, k=0, nhiều khóa trùng, id thưa, đồ thị không liên thông, nhiều phần tử cùng ưu tiên. Đối với hiệu năng Java, dùng benchmark thích hợp như JMH khi quyết định phụ thuộc vào hằng số thời gian.
+1. **Write operations with precise verbs.** Does "find" mean exact-key lookup, nearest neighbor, minimum, or shortest path? Each corresponds to a different structure.
+2. **Rank operations by frequency.** If `contains` calls vastly outnumber `insert`, prioritize lookup-optimized structures. If updates are frequent, evaluate update cost as well.
+3. **Define result constraints.** Ordering, duplicates, tie-breaking stability, traversal order, or path reconstruction requirements can dictate the choice.
+4. **Bound `n`, `m`, `V`, `E`, `k`.** Compare data structures at actual scale, not just Big-O. With `V = 100` on a dense graph, an adjacency matrix can make sense; with `V = 1,000,000` and `E ≈ V`, an `O(V²)` matrix is infeasible.
+5. **Account for the full pipeline.** You may need to build a map, maintain a queue, and extract results into an array; do not count only a single inner loop.
+6. **Identify data invariants.** For instance, the heap always holds the `k` smallest values seen so far; BFS marks visited immediately upon enqueueing; DSU represents components after every `union`.
+7. **Choose the minimal required interface.** If the algorithm only needs `offer`/`poll`, use `PriorityQueue` directly rather than building a complex general-purpose structure.
+8. **Test edge cases, then measure if needed.** Edge cases include empty sets, `k = 0`, many duplicate keys, sparse IDs, disconnected graphs, and equal-priority ties. For Java performance, use a proper benchmark like JMH when decisions hinge on constant factors.
 
-### Sơ đồ gợi ý nhanh
+### Quick cheat sheet
 
-- Cần truy cập theo vị trí hoặc quét liên tục → array/ArrayList.
-- Cần FIFO/LIFO → ArrayDeque.
-- Cần kiểm tra membership hoặc đếm theo khóa → HashSet/HashMap.
-- Cần tìm khóa kế trước/kế sau hay duy trì thứ tự sắp xếp → TreeSet/TreeMap.
-- Cần liên tục lấy min/max → PriorityQueue.
-- Cần tổng đoạn trên mảng bất biến → prefix sums; cập nhật điểm xen kẽ → Fenwick/segment tree.
-- Cần nối các thành phần và hỏi cùng tập → DSU.
-- Cần duyệt cạnh trong đồ thị thưa → danh sách kề; rất nhiều phép hỏi có cạnh trực tiếp trong đồ thị dày vừa phải → cân nhắc ma trận kề.
+- Need positional access or contiguous scanning → array / `ArrayList`.
+- Need FIFO/LIFO → `ArrayDeque`.
+- Need membership checks or counting by key → `HashSet` / `HashMap`.
+- Need predecessor/successor key lookup or maintaining sorted order → `TreeSet` / `TreeMap`.
+- Need to repeatedly extract min/max → `PriorityQueue`.
+- Need range sums on an immutable array → prefix sums; interleaved point updates → Fenwick / segment tree.
+- Need to merge components and check same-set membership → DSU.
+- Need to traverse edges in a sparse graph → adjacency list; very frequent direct edge checks in a moderately dense graph → consider an adjacency matrix.
 
-Đây là các điểm khởi đầu có điều kiện, không phải quy tắc bất biến. Chẳng hạn, bài toán tìm **k phần tử lớn nhất** một lần có thể dùng sắp xếp, heap kích thước k hoặc thuật toán chọn theo thứ tự; lựa chọn phụ thuộc k, nhu cầu xuất kết quả đã sắp xếp và yêu cầu xấu nhất.
+These are conditional starting points, not rigid rules. For example, finding the **`k` largest elements** once can use sorting, a size-`k` heap, or an order-selection algorithm; the choice depends on `k`, whether sorted output is needed, and worst-case guarantees.
 
-## 11. Các sai lầm phổ biến
+## 11. Common pitfalls
 
-- **Chọn theo “O(1) nhanh hơn O(log n)” mà quên loại truy vấn.** HashMap không hỗ trợ nhanh truy vấn khóa gần nhất, còn TreeMap có.
-- **Tạo nhiều chỉ mục không cần thiết.** Tốn bộ nhớ, tăng chi phí cập nhật và dễ khiến các chỉ mục lệch nhau.
-- **Dùng PriorityQueue như một danh sách đã sắp.** iterator không trả phần tử theo thứ tự; muốn theo thứ tự phải poll lần lượt hoặc sao chép rồi sắp.
-- **Nhầm danh sách kề với kiểm tra cạnh O(1).** Danh sách kề thường duyệt O(deg(u)) để tìm cạnh (u,v); muốn tra nhanh có thể dùng set láng giềng, đổi lại bộ nhớ.
-- **Không đánh giá số lần cập nhật.** Prefix sums xuất sắc cho truy vấn tổng trên mảng tĩnh nhưng không tối ưu khi thay đổi thường xuyên.
-- **Quên tính chất dữ liệu.** HashMap cần khóa có equals/hashCode nhất quán; TreeMap cần comparator phù hợp; BFS không thay thế Dijkstra với trọng số không đều.
-- **Quên giá trị trùng và thứ tự ổn định.** Set bỏ trùng; PriorityQueue không tự ổn định khi hòa; thuật toán có thể cần kèm chỉ số gốc/sequence number.
-- **Đồng nhất độ phức tạp với tốc độ thực tế.** ArrayList thường có lợi thế locality; cấu trúc nút nhiều đối tượng gây áp lực lên bộ cấp phát và garbage collector.
-- **Xem DSU như công cụ tìm đường.** DSU trả lời hai đỉnh có cùng thành phần hay không, không cho đường đi cụ thể và không hỗ trợ xóa cạnh đơn giản.
-- **Đếm Big-O từng phép mà quên tổng pipeline.** Heap kích thước k có thể tốt hơn sắp n phần tử khi k nhỏ, nhưng nếu cuối cùng vẫn phải xuất toàn bộ dữ liệu theo thứ tự thì cần xem lại.
+- **Choosing based on "`O(1)` is faster than `O(log n)`" while forgetting the query type.** `HashMap` does not support fast nearest-key queries, whereas `TreeMap` does.
+- **Creating unnecessary multiple indices.** Consumes memory, increases update cost, and risks indices drifting out of sync.
+- **Using `PriorityQueue` as a sorted list.** Its iterator does not return elements in order; to get sorted order you must `poll` sequentially or copy and sort.
+- **Confusing an adjacency list with `O(1)` edge checks.** An adjacency list typically scans `O(deg(u))` to check edge `(u,v)`; fast checks require neighbor sets at the cost of extra memory.
+- **Ignoring update counts.** Prefix sums excel at range sum queries on static arrays, but are poor when values change frequently.
+- **Forgetting data properties.** `HashMap` requires consistent `equals`/`hashCode` on keys; `TreeMap` requires an appropriate comparator; BFS cannot replace Dijkstra on uneven edge weights.
+- **Forgetting duplicates and stability.** `Set` deduplicates; `PriorityQueue` is not tie-stable by default; algorithms may need an original index or sequence number.
+- **Equating asymptotic complexity with actual speed.** `ArrayList` often benefits from cache locality; node-heavy structures put pressure on the allocator and garbage collector.
+- **Treating DSU as a path-finding tool.** DSU answers whether two vertices share a component; it does not provide the path itself and does not support simple edge deletion.
+- **Counting per-operation Big-O while ignoring the overall pipeline.** A size-`k` heap beats sorting `n` elements when `k` is small, but if you ultimately must output all elements in sorted order anyway, reconsider.
 
-## 12. Bài tập ứng dụng và tự kiểm tra
+## 12. Practice exercises and self-check
 
-1. Có n=100.000 mã sản phẩm và m=1.000.000 truy vấn “mã này có tồn tại không?”. Hãy so sánh quét List, HashSet và mảng đã sắp + binary search theo thời gian dựng, truy vấn và bộ nhớ. Nếu mỗi truy vấn còn cần “mã hợp lệ gần nhất nhỏ hơn”, lựa chọn thay đổi thế nào?
-2. Một hệ thống nhận 10.000 tác vụ, mỗi tác vụ có mức ưu tiên và thời điểm đến. Muốn luôn lấy ưu tiên cao nhất; khi hòa thì lấy tác vụ đến sớm nhất. Hãy chọn heap với comparator ghép (ưu tiên giảm dần, thứ tự đến tăng dần), giải thích vì sao FIFO thuần không đủ.
-3. Mảng có n số và lần lượt 100.000 thao tác thuộc hai loại: cộng delta tại vị trí i hoặc hỏi tổng đoạn [l,r]. Nêu bất biến và chi phí của Fenwick tree so với prefix sums.
-4. Đồ thị có V=200.000, E=400.000, cần tìm số cạnh ít nhất từ nguồn tới từng đỉnh. Chọn biểu diễn cạnh và cấu trúc hàng đợi, chứng minh O(V+E). Nếu thay câu hỏi bằng “cùng thành phần kết nối?” sau mỗi lần thêm cạnh, chọn gì?
-5. Có k=20 trong n=1.000.000 số, chỉ cần 20 số nhỏ nhất theo thứ tự tăng dần. So sánh sắp xếp toàn bộ với max-heap kích thước k, tính cả chi phí sắp 20 phần tử ở bước cuối.
+1. Given `n = 100,000` product codes and `m = 1,000,000` queries asking "does this code exist?", compare scanning a `List`, using a `HashSet`, and using a sorted array + binary search in build time, query time, and memory. If each query also asks for "the nearest smaller valid code," how does the choice change?
+2. A system receives `10,000` tasks, each with a priority level and arrival timestamp. You must always pick the highest priority; on ties, pick the earliest-arriving task. Design a heap with a composite comparator (priority descending, arrival ascending) and explain why pure FIFO is insufficient.
+3. An array of `n` numbers undergoes `100,000` operations of two types: add `delta` at index `i`, or query the sum of range `[l, r]`. State the invariant and cost of a Fenwick tree compared to prefix sums.
+4. A graph has `V = 200,000`, `E = 400,000`, and you need the minimum number of edges from a source to every vertex. Choose an edge representation and queue structure, and prove `O(V + E)`. If the question changes to "same connected component?" after each edge addition, what do you choose?
+5. Given `k = 20` out of `n = 1,000,000` numbers, you only need the `20` smallest numbers in ascending order. Compare sorting the entire array against a max-heap of size `k`, including the final cost of sorting the `20` elements.
 
-**Tự kiểm tra kết luận:** Hãy thử thay đổi đúng **một** yêu cầu (ví dụ “có cần thứ tự không?”, “có cập nhật không?”, “đồ thị có trọng số không?”) và xem vì sao cấu trúc nên đổi. Kỹ năng quan trọng là thiết kế phép toán và bất biến trước, rồi đánh giá cấu trúc nào giúp thực hiện các phép toán ấy đúng, đơn giản và hiệu quả nhất.
+**Self-check takeaway:** Try changing exactly **one** requirement (e.g., "is ordering required?", "are there updates?", "is the graph weighted?") and observe why the chosen structure should change. The core skill is designing the operations and invariants first, then evaluating which structure executes them correctly, simply, and efficiently.

@@ -1,21 +1,21 @@
-# Dependency giữa kiểm thử tích hợp và hạ tầng cần khởi động trong Gradle
+# Dependencies Between Integration Tests and Required Startup Infrastructure in Gradle
 
-## 1. Mục tiêu bài học
+## 1. Lesson Objectives
 
-**Kiểm thử tích hợp (integration test)** thường cần một hệ thống thật hoặc gần thật bên ngoài mã đang test: PostgreSQL, Redis, message broker, HTTP API giả lập, object storage, Docker Compose stack hoặc service được cấp sẵn trên CI. Nếu test được chạy trước khi hạ tầng sẵn sàng, kết quả thường là `Connection refused`, timeout, lỗi xác thực hoặc test “lúc xanh lúc đỏ” tùy tốc độ máy.
+**Integration tests** typically need a real or near-real external system outside the code under test: PostgreSQL, Redis, a message broker, a mock HTTP API, object storage, a Docker Compose stack, or a CI-provisioned service. If tests run before the infrastructure is ready, the result is usually `Connection refused`, timeouts, authentication errors, or flaky “sometimes green, sometimes red” tests depending on machine speed.
 
-Trong Gradle có **hai loại dependency cần phân biệt**:
+In Gradle, there are **two types of dependencies to distinguish**:
 
-1. **Task dependency**: việc nào cần hoàn thành trước khi một task khác được thực thi? Ví dụ `integrationTest` phải đợi `startDatabase` hoàn thành thành công.
-2. **Dependency về trạng thái môi trường**: database có **thực sự healthy, reachable và đã có schema/data phù hợp** không? Một task khởi động container trả về thành công chưa nhất thiết chứng minh hệ thống đã sẵn sàng phục vụ request.
+1. **Task dependency**: which task must complete before another task executes? For example, `integrationTest` must wait for `startDatabase` to finish successfully.
+2. **Environment-state dependency**: is the database **actually healthy, reachable, and populated with the proper schema/data**? A container-startup task returning exit code 0 does not necessarily prove the system is ready to serve requests.
 
-Để giải quyết đúng, cần mô hình hóa chuỗi:
+To solve this properly, model the following chain:
 
 ~~~text
-Biên dịch test + chuẩn bị hạ tầng
+Compile tests + prepare infrastructure
                    |
                    v
-            Hạ tầng READY
+          Infrastructure READY
                    |
                    v
              integrationTest
@@ -23,25 +23,25 @@ Biên dịch test + chuẩn bị hạ tầng
               PASS / FAIL
                    |
                    v
-           Dọn tài nguyên test
+          Clean up test resources
 ~~~
 
-Bài học giúp bạn:
+This lesson helps you:
 
-- Tạo nhóm kiểm thử tích hợp riêng bằng **JVM Test Suite** hoặc `sourceSets` + `Test`.
-- Dùng đúng `dependsOn`, `mustRunAfter`, `shouldRunAfter`, `finalizedBy`; không nhầm **thứ tự** với **dependency bắt buộc**.
-- Hiểu readiness, health check, timeout, migrations/seed data, cleanup và lỗi khi startup một phần.
-- Chạy một ví dụ **Java 17 + Gradle Kotlin DSL + JUnit Jupiter** kiểm thử qua HTTP thật bằng fixture cục bộ trong test JVM.
-- Mở rộng thành workflow **Docker Compose + PostgreSQL**, có `composeUp`, `integrationTest` và `composeDown`, đồng thời hiểu các giới hạn của việc khởi động hạ tầng từ Gradle task.
-- So sánh Docker Compose orchestration với **Testcontainers**, **shared build service** và service do CI cấp sẵn.
-- Tránh tình trạng up-to-date/build cache làm test bỏ qua kiểm tra môi trường đang thay đổi; tránh xung đột port khi CI chạy song song.
-- Kiểm tra task graph/log, khắc phục startup failure, giữ test deterministic và bảo vệ thông tin nhạy cảm.
+- Create a dedicated integration test group using **JVM Test Suite** or `sourceSets` + `Test`.
+- Use `dependsOn`, `mustRunAfter`, `shouldRunAfter`, and `finalizedBy` properly; avoid confusing **ordering** with **mandatory dependencies**.
+- Understand readiness, health checks, timeouts, migrations/seed data, cleanup, and partial-startup failures.
+- Run a **Java 17 + Gradle Kotlin DSL + JUnit Jupiter** example testing over real HTTP using a local fixture inside the test JVM.
+- Extend it into a **Docker Compose + PostgreSQL** workflow with `composeUp`, `integrationTest`, and `composeDown`, while understanding the limits of starting infrastructure from Gradle tasks.
+- Compare Docker Compose orchestration against **Testcontainers**, **shared build services**, and CI-provisioned services.
+- Avoid up-to-date/build cache skipping checks against changing external environments; avoid port collisions when CI runs in parallel.
+- Inspect the task graph and logs, recover from startup failures, keep tests deterministic, and protect sensitive information.
 
-Các ví dụ dùng Gradle Wrapper. Linux/macOS chạy `./gradlew`, Windows PowerShell chạy `.\gradlew.bat`. Những phần cần Docker/network được đánh dấu rõ; không coi ví dụ PostgreSQL là runnable trên máy chưa có Docker.
+Examples use the Gradle Wrapper. Linux/macOS run `./gradlew`; Windows PowerShell runs `.\gradlew.bat`. Sections requiring Docker or networking are clearly marked; do not treat the PostgreSQL example as runnable on a machine without Docker.
 
-## 2. Phân biệt dependency graph của tasks với dependency graph của libraries
+## 2. Distinguishing the Task Dependency Graph from the Library Dependency Graph
 
-Khi bạn viết:
+When you write:
 
 ~~~kotlin
 dependencies {
@@ -49,9 +49,9 @@ dependencies {
 }
 ~~~
 
-Gradle giải quyết **library dependency** để compiler/test runtime thấy các class của JUnit.
+Gradle resolves a **library dependency** so the compiler and test runtime see JUnit classes.
 
-Khi bạn viết:
+When you write:
 
 ~~~kotlin
 tasks.named("integrationTest") {
@@ -59,25 +59,25 @@ tasks.named("integrationTest") {
 }
 ~~~
 
-Gradle lập **task execution graph**: khi `integrationTest` được yêu cầu, `startDatabase` cũng phải được scheduled và thực hiện trước theo quan hệ bắt buộc.
+Gradle builds a **task execution graph**: when `integrationTest` is requested, `startDatabase` must also be scheduled and executed beforehand as a mandatory prerequisite.
 
-Hai thứ khác nhau:
+These are two different concepts:
 
-| Việc cần làm | Gradle API | Giải quyết vấn đề gì? |
+| What you need | Gradle API | What problem does it solve? |
 | --- | --- | --- |
-| Test import JUnit/JDBC driver | `testImplementation`, `integrationTestImplementation` | Classpath compile/runtime của test. |
-| Test cần hạ tầng khởi động trước | `dependsOn(startInfra)` | Chạy prerequisite task trước. |
-| Test không được chạy đồng thời với một task khác | `mustRunAfter(otherTask)` | Thứ tự nếu hai task đều đã được scheduled. |
-| Muốn ưu tiên unit test trước integration test | `shouldRunAfter(test)` | Thứ tự mềm, hỗ trợ scheduler linh hoạt. |
-| Phải dọn hạ tầng khi test hoàn tất hoặc test fail | `finalizedBy(stopInfra)` | Đưa finalizer vào graph. |
-| Cần service có health check | Compose `--wait`, polling/ready probe, Testcontainers wait strategy | **Readiness thực tế**, không chỉ thứ tự task. |
-| Chặn concurrent tasks dùng chung DB/port | Gradle Build Service + `maxParallelUsages` hoặc resource lock thích hợp | Kiểm soát tranh chấp tài nguyên. |
+| Tests import JUnit/JDBC driver | `testImplementation`, `integrationTestImplementation` | Compile/runtime classpath for tests. |
+| Tests need infra started beforehand | `dependsOn(startInfra)` | Runs the prerequisite task first. |
+| Tests must not run concurrently with another task | `mustRunAfter(otherTask)` | Ordering when both tasks are already scheduled. |
+| Prefer unit tests before integration tests | `shouldRunAfter(test)` | Soft ordering, giving the scheduler flexibility. |
+| Clean up infra whether tests pass or fail | `finalizedBy(stopInfra)` | Adds a finalizer into the graph. |
+| Need a service with a health check | Compose `--wait`, polling/ready probe, Testcontainers wait strategy | **Actual readiness**, not just task order. |
+| Prevent concurrent tasks sharing DB/port | Gradle Build Service + `maxParallelUsages` or appropriate resource lock | Controls resource contention. |
 
-**Quan trọng:** `dependsOn` không có nghĩa “chờ database sẵn sàng ở tầng ứng dụng”. Nó chỉ có nghĩa **task khởi động đã hoàn tất theo cách Gradle nhìn thấy**. Nếu `startDatabase` chỉ gọi `docker compose up -d`, container có thể đang khởi tạo bên trong ngay cả khi command đã trả exit code 0.
+**Important:** `dependsOn` does not mean “wait for the database to be ready at the application layer”. It only means **the startup task completed from Gradle's perspective**. If `startDatabase` merely invokes `docker compose up -d`, the container may still be initializing inside even after the command returns exit code 0.
 
-## 3. Bốn quan hệ task thường bị dùng nhầm
+## 3. Four Task Relationships Commonly Misused
 
-Giả sử đã đăng ký:
+Suppose you have registered:
 
 ~~~kotlin
 val startInfra by tasks.registering {
@@ -101,15 +101,15 @@ val integrationTest by tasks.registering {
 }
 ~~~
 
-Đây là **mẫu Kotlin DSL mô phỏng thứ tự**, không thực sự khởi động server/database. Nếu project có các task thật tên `integrationTest` do JVM Test Suite tạo, **không** đăng ký thêm task `integrationTest` trùng tên; phần trên là demo quan hệ task trong một project khác.
+This is a **Kotlin DSL snippet simulating task ordering**, not actually starting a server or database. If a project already has a real `integrationTest` task created by JVM Test Suite, **do not** register another task named `integrationTest`; the snippet above demonstrates task relationships in a separate example.
 
-Chạy:
+Run:
 
 ~~~bash
 ./gradlew -q integrationTest
 ~~~
 
-Trong một project chỉ có các task trên và không có can thiệp khác, stdout:
+In a project with only the tasks above and no interference, stdout is:
 
 ~~~text
 INFRA_START_TASK_DONE
@@ -117,7 +117,7 @@ INTEGRATION_TASK_EXECUTED
 INFRA_STOP_TASK_DONE
 ~~~
 
-### 3.1. `dependsOn`: prerequisite bắt buộc
+### 3.1. `dependsOn`: Mandatory Prerequisite
 
 ~~~kotlin
 tasks.named("integrationTest") {
@@ -125,9 +125,9 @@ tasks.named("integrationTest") {
 }
 ~~~
 
-Gradle sẽ đưa `startInfra` vào graph khi `integrationTest` được scheduled. Nếu startup task thất bại, Gradle thường không thực thi phần test phụ thuộc nó. **Đó là chủ đích**: test không nên chạy khi hạ tầng chưa sẵn sàng.
+Gradle brings `startInfra` into the graph whenever `integrationTest` is scheduled. If the startup task fails, Gradle normally does not execute the dependent test task. **This is intentional**: tests should not run when infrastructure is not ready.
 
-**Không nhầm** với:
+**Do not confuse** with:
 
 ~~~kotlin
 tasks.named("integrationTest") {
@@ -135,9 +135,9 @@ tasks.named("integrationTest") {
 }
 ~~~
 
-`mustRunAfter` **không** khiến Gradle tự schedule `startInfra`. Nếu chỉ gọi `./gradlew integrationTest`, `startInfra` có thể không chạy. Nó chỉ áp một quy tắc thứ tự **nếu cả hai task đều đã ở graph**.
+`mustRunAfter` **does not** cause Gradle to schedule `startInfra` automatically. Calling `./gradlew integrationTest` alone may not run `startInfra`. It only enforces an ordering rule **if both tasks are already in the graph**.
 
-### 3.2. `shouldRunAfter`: thứ tự mềm
+### 3.2. `shouldRunAfter`: Soft Ordering
 
 ~~~kotlin
 tasks.named("integrationTest") {
@@ -145,11 +145,11 @@ tasks.named("integrationTest") {
 }
 ~~~
 
-Điều này hữu ích khi cả unit tests và integration tests đều được chạy trong `check`: Gradle có thể ưu tiên unit tests trước để fail nhanh. Nhưng nếu chỉ gọi `./gradlew integrationTest`, `test` không tự chạy.
+This helps when both unit tests and integration tests run under `check`: Gradle can prioritize unit tests first to fail fast. However, calling `./gradlew integrationTest` alone does not automatically run `test`.
 
-`shouldRunAfter` có thể không được đáp ứng trong một số tình huống scheduler song song hoặc xung đột ordering rules. Không dùng nó để đảm bảo database bắt buộc được khởi động trước.
+`shouldRunAfter` may be disregarded in some parallel scheduling scenarios or conflicting ordering rules. Never use it to ensure a required database starts beforehand.
 
-### 3.3. `mustRunAfter`: thứ tự cứng nhưng không kéo task vào
+### 3.3. `mustRunAfter`: Hard Ordering Without Pulling Tasks In
 
 ~~~kotlin
 tasks.named("integrationTest") {
@@ -157,9 +157,9 @@ tasks.named("integrationTest") {
 }
 ~~~
 
-Nếu `prepareSchema` và `integrationTest` đều đã được schedule, Gradle sẽ đặt `prepareSchema` trước; **nếu không** thì nó không bắt Gradle thêm `prepareSchema` vào graph. Khi chuẩn bị schema là điều kiện tiên quyết tuyệt đối, dùng `dependsOn(prepareSchema)`.
+If both `prepareSchema` and `integrationTest` are already scheduled, Gradle orders `prepareSchema` first; **otherwise** it does not force Gradle to add `prepareSchema` to the graph. When schema preparation is an absolute prerequisite, use `dependsOn(prepareSchema)`.
 
-### 3.4. `finalizedBy`: cleanup
+### 3.4. `finalizedBy`: Cleanup
 
 ~~~kotlin
 tasks.named("integrationTest") {
@@ -167,54 +167,54 @@ tasks.named("integrationTest") {
 }
 ~~~
 
-Gradle đưa `stopInfra` vào graph như một **finalizer** của `integrationTest`. Tài liệu Gradle nêu finalizer chạy cả khi task được finalize **fail** hoặc có kết quả `UP-TO-DATE`; điều này rất phù hợp dọn container sau integration test.
+Gradle adds `stopInfra` to the graph as a **finalizer** for `integrationTest`. Gradle documentation notes that finalizers run even when the finalized task **fails** or has an `UP-TO-DATE` outcome; this fits cleaning up containers after integration tests well.
 
-Tuy nhiên **không được hứa tuyệt đối**: nếu Gradle process bị kill, daemon crash, máy mất điện, hoặc prerequisite startup fail khiến `integrationTest` không thực sự được thực thi, finalizer gắn vào test có thể không giải quyết được mọi tài nguyên còn sót. Dự án nghiêm túc cần **cleanup ở CI `finally`/`after_script`**, timeout và/hoặc cơ chế tài nguyên có TTL.
+However, **do not treat it as an absolute guarantee**: if the Gradle process is killed, the daemon crashes, the machine loses power, or prerequisite startup fails so `integrationTest` never actually runs, a finalizer attached to the test task may leave orphaned resources. Serious projects need **CI `finally`/`after_script` cleanup**, timeouts, and/or TTL-based resource cleanup.
 
-### 3.5. Bảng ghi nhớ
+### 3.5. Cheat-Sheet Table
 
-| API | Tự đưa task khác vào graph? | Đảm bảo thứ tự? | Dùng để start/stop infra? |
+| API | Pulls the other task into the graph? | Guarantees order? | Suitable for starting/stopping infra? |
 | --- | --- | --- | --- |
-| `dependsOn` | **Có** | Prerequisite trước dependent. | **Có**, cho bước startup/ready. |
-| `mustRunAfter` | **Không** | Có, khi cả hai scheduled. | Không đủ để buộc start infra. |
-| `shouldRunAfter` | **Không** | Mềm, có thể nhường để scheduler linh hoạt. | Không đủ để buộc start infra. |
-| `finalizedBy` | **Có** | Finalizer sau task được finalize. | **Có**, cleanup sau test; cần fallback. |
+| `dependsOn` | **Yes** | Prerequisite before dependent. | **Yes**, for startup/ready steps. |
+| `mustRunAfter` | **No** | Yes, when both are scheduled. | Not sufficient to force starting infra. |
+| `shouldRunAfter` | **No** | Soft, can yield for scheduler flexibility. | Not sufficient to force starting infra. |
+| `finalizedBy` | **Yes** | Finalizer after the finalized task. | **Yes**, for post-test cleanup; still needs fallback. |
 
-**Quy tắc thiết kế:** nếu A **không thể chạy đúng khi thiếu B**, hãy bắt đầu từ `A.dependsOn(B)`, không thay bằng ordering-only API.
+**Design rule:** if A **cannot run properly without B**, start with `A.dependsOn(B)` rather than substituting an ordering-only API.
 
-## 4. “Khởi động xong” và “READY” là hai sự kiện khác nhau
+## 4. “Finished Starting” and “READY” Are Two Different Events
 
-Một quy trình Docker thường có các giai đoạn:
+A Docker startup flow usually has these stages:
 
 ~~~text
-Docker command trả thành công
-    -> container process chạy
-    -> database mở TCP port
-    -> authentication/configuration hoạt động
-    -> schema migrations hoàn tất
-    -> seed/test data sẵn sàng
-    -> integration test có thể chạy
+Docker command returns success
+    -> container process starts
+    -> database opens TCP port
+    -> authentication/configuration becomes active
+    -> schema migrations complete
+    -> seed/test data is ready
+    -> integration tests can run
 ~~~
 
-Đừng biến một `Thread.sleep(5000)` hoặc `sleep 10` thành chứng cứ readiness: CI chậm có thể cần 30 giây, máy dev nhanh chỉ cần 1 giây. Delay cố định làm test vừa chậm vừa flaky.
+Never turn `Thread.sleep(5000)` or `sleep 10` into proof of readiness: slow CI may need 30 seconds, while a fast dev laptop needs 1 second. Fixed delays make tests both slow and flaky.
 
-Một **readiness check tốt** cần:
+A **good readiness check** needs to:
 
-1. Test đúng endpoint/port/protocol mà consumer sẽ sử dụng.
-2. Thực hiện nhiều lần nếu chưa sẵn sàng, với **timeout hữu hạn**.
-3. Phân biệt lỗi “chưa ready” có thể retry với lỗi “configuration/credentials sai” cần fail sớm.
-4. Nếu database cần schema, probe schema/SQL query sau migrations, không chỉ chờ TCP port mở.
-5. Nếu nhiều services, mỗi service có readiness contract riêng và một điểm quyết định “toàn bộ stack ready”.
-6. Ghi log đủ để biết đã chờ bao lâu và service nào không đạt điều kiện.
-7. Fail startup task nếu hết deadline; khi đó Gradle không nên chạy test.
+1. Test the exact endpoint, port, and protocol the consumer will use.
+2. Retry if not yet ready, with a **bounded timeout**.
+3. Distinguish retryable “not ready yet” errors from “wrong configuration/credentials” errors that should fail fast.
+4. If the database needs a schema, probe the schema or run a SQL query after migrations rather than waiting only for the TCP port to open.
+5. If multiple services exist, give each service its own readiness contract and one decision point for “entire stack ready”.
+6. Log enough detail to know how long it waited and which service failed the check.
+7. Fail the startup task if the deadline expires; Gradle should not proceed to run tests.
 
-**Readiness** khác **liveness**: một server có thể đang sống nhưng chưa nhận yêu cầu nghiệp vụ. Docker `healthcheck` có thể biểu diễn readiness gần đúng nếu câu lệnh probe được thiết kế đúng; một query SQL thực trong test còn có thể chứng minh kết nối và schema.
+**Readiness** differs from **liveness**: a server can be alive without yet accepting business requests. Docker `healthcheck` can approximate readiness if the probe command is well-designed; an actual SQL query in tests further verifies connectivity and schema.
 
-## 5. Tách integration tests bằng JVM Test Suite (cách được Gradle hỗ trợ)
+## 5. Separating Integration Tests with JVM Test Suite (Gradle-Supported Approach)
 
-Gradle có **JVM Test Suite plugin** để mô hình hóa những nhóm test riêng theo mục đích. Khi dùng Java/Application plugin, các khả năng JVM test suite đã được áp dụng theo integration của Java plugin; bạn thường không cần áp lại `jvm-test-suite` riêng.
+Gradle provides the **JVM Test Suite plugin** to model purpose-built test groups. When using the Java/Application plugin, JVM Test Suite capabilities are already applied via Java plugin integration; you usually do not need to apply `jvm-test-suite` separately.
 
-Ví dụ Kotlin DSL:
+Kotlin DSL example:
 
 ~~~kotlin
 testing {
@@ -245,26 +245,26 @@ tasks.named("check") {
 }
 ~~~
 
-**Đây là mảnh cấu hình** cần project có Java plugin, repository JUnit và project source. Nó được đưa vào file đầy đủ ở mục 6.
+**This is a configuration snippet** requiring a project with the Java plugin, a JUnit repository, and project sources. It is incorporated into the complete file in Section 6.
 
-Ý nghĩa:
+Meaning:
 
-- `testing.suites.register<JvmTestSuite>("integrationTest")` tạo source set và target test task riêng, thường lấy Java source từ `src/integrationTest/java`.
-- `useJUnitJupiter("5.11.4")` chọn JUnit Jupiter và thêm những dependencies/framework configuration cần cho suite; khác `Test.useJUnitPlatform()` chỉ cấu hình engine execution.
-- `implementation(project())` là điểm **rất quan trọng**: suite mới cần dependency đến production code của chính project, chứ không tự kế thừa hết như built-in `test` suite.
-- `shouldRunAfter(tasks.named("test"))` chỉ đặt thứ tự khi unit test cũng được schedule.
-- `check.dependsOn(...)` mới làm `./gradlew check` kéo integration test suite vào graph. Gradle không tự thêm mọi suite tùy chỉnh vào `check`.
-- Task `integrationTest` được JVM Test Suite tạo tự động; **không** tạo thêm một task cùng tên bằng `tasks.register<Test>("integrationTest")`.
+- `testing.suites.register<JvmTestSuite>("integrationTest")` creates a separate source set and target test task, normally reading Java sources from `src/integrationTest/java`.
+- `useJUnitJupiter("5.11.4")` selects JUnit Jupiter and adds the dependencies/framework configuration needed for the suite; unlike `Test.useJUnitPlatform()`, which only configures engine execution.
+- `implementation(project())` is **crucial**: the new suite needs a dependency on the project's own production code, as it does not inherit everything automatically like the built-in `test` suite.
+- `shouldRunAfter(tasks.named("test"))` sets ordering only when unit tests are also scheduled.
+- `check.dependsOn(...)` is what makes `./gradlew check` pull the integration test suite into the graph. Gradle does not automatically add custom suites to `check`.
+- The `integrationTest` task is created automatically by JVM Test Suite; **do not** create a second task with the same name via `tasks.register<Test>("integrationTest")`.
 
-JVM Test Suite DSL vẫn được tài liệu Gradle ghi nhận là API có thể còn thay đổi theo phiên bản. Với dự án cần support Gradle cũ, có thể dùng `sourceSets` và `Test` task thủ công (mục 10). Đừng trộn cả hai cách đăng ký **cùng tên task/source set**.
+The JVM Test Suite DSL is still noted in Gradle docs as an API that may evolve across releases. For projects needing older Gradle support, use manual `sourceSets` and `Test` tasks (Section 10). Never mix both approaches to register the **same task/source set name**.
 
-## 6. Lab Java 17 chạy được: HTTP integration test không cần Docker
+## 6. Runnable Java 17 Lab: HTTP Integration Test Without Docker
 
-Mục này tạo một test **thực sự gửi HTTP request** đến một HTTP server chạy trong cùng test process. Server được tạo tại test method và dừng trong `finally`. Đây là mô hình **test-managed fixture**, hữu ích để học lifecycle, readiness và cleanup trước khi chuyển sang database/container ngoài process.
+This section creates a test that **actually sends an HTTP request** to an HTTP server running inside the same test process. The server is started inside the test method and stopped in `finally`. This is the **test-managed fixture** model, useful for learning lifecycle, readiness, and cleanup before moving to out-of-process databases/containers.
 
-**Ranh giới cần nói rõ:** lab này **không khởi động PostgreSQL hay Docker từ một Gradle task**. Test tự tạo hạ tầng HTTP đơn giản bằng JDK; mục 8 mới chứng minh orchestration bằng `dependsOn(composeUp)` cho hạ tầng ngoài test JVM.
+**Explicit boundary:** this lab **does not start PostgreSQL or Docker from a Gradle task**. The test creates a simple JDK HTTP fixture itself; Section 8 demonstrates task-level orchestration via `dependsOn(composeUp)` for infrastructure outside the test JVM.
 
-### 6.1. Cấu trúc
+### 6.1. Structure
 
 ~~~text
 integration-test-lab/
@@ -277,7 +277,7 @@ integration-test-lab/
 └── src/integrationTest/java/example/HealthIntegrationTest.java
 ~~~
 
-Yêu cầu: **Gradle Wrapper hoạt động**, JDK 17 phù hợp hoặc có toolchain provisioning, Internet/Maven repository để resolve JUnit Jupiter lần đầu. Không cần Docker trong lab này.
+Requirements: **working Gradle Wrapper**, suitable JDK 17 or toolchain provisioning, and internet/Maven repository access to resolve JUnit Jupiter on the first run. No Docker is needed for this lab.
 
 ### 6.2. `settings.gradle.kts`
 
@@ -285,7 +285,7 @@ Yêu cầu: **Gradle Wrapper hoạt động**, JDK 17 phù hợp hoặc có tool
 rootProject.name = "integration-test-lab"
 ~~~
 
-### 6.3. Toàn bộ `build.gradle.kts`
+### 6.3. Complete `build.gradle.kts`
 
 ~~~kotlin
 plugins {
@@ -316,7 +316,7 @@ testing {
             useJUnitJupiter("5.11.4")
 
             dependencies {
-                // Cho source integrationTest thấy source/main của project.
+                // Allow integrationTest sources to see project main sources.
                 implementation(project())
             }
 
@@ -325,7 +325,7 @@ testing {
                     testTask.configure {
                         shouldRunAfter(tasks.named("test"))
 
-                        // Chỉ phục vụ lab: nhìn thấy stdout do test in ra.
+                        // Lab-only: view stdout printed by tests.
                         testLogging {
                             showStandardStreams = true
                             events("passed", "failed")
@@ -342,7 +342,7 @@ tasks.named("check") {
 }
 ~~~
 
-**Đọc kỹ các quan hệ:** `check` phụ thuộc suite `integrationTest`; suite cần production code qua `implementation(project())`; `integrationTest` chỉ có thứ tự mềm sau `test`, chứ **không tự chạy `test`** nếu bạn chỉ gọi riêng `integrationTest`.
+**Read the relationships carefully:** `check` depends on the `integrationTest` suite; the suite sees production code via `implementation(project())`; `integrationTest` only has a soft ordering after `test`, and **does not run `test` automatically** if you invoke `integrationTest` alone.
 
 ### 6.4. `src/main/java/example/App.java`
 
@@ -363,13 +363,13 @@ public final class App {
 }
 ~~~
 
-Lệnh:
+Command:
 
 ~~~bash
 ./gradlew -q run
 ~~~
 
-Stdout chính xác từ `App.main`:
+Exact stdout from `App.main`:
 
 ~~~text
 APP_STATUS=OK
@@ -395,7 +395,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 class HealthIntegrationTest {
     @Test
     void callsRealHttpEndpoint() throws Exception {
-        // Port 0: hệ điều hành chọn port trống để giảm va chạm.
+        // Port 0: OS picks an available port to avoid collisions.
         HttpServer server = HttpServer.create(
             new InetSocketAddress("127.0.0.1", 0), 0
         );
@@ -446,17 +446,17 @@ class HealthIntegrationTest {
 }
 ~~~
 
-**Tại sao ví dụ này đáng học?**
+**Why is this example worth studying?**
 
-- `HttpServer` là HTTP server được JDK cung cấp, không phải mock Java method thuần. Test thực sự tạo một socket, gửi HTTP request, đọc HTTP response.
-- `new InetSocketAddress("127.0.0.1", 0)` để OS tự cấp cổng rảnh, tránh hard-code 8080 gây collision.
-- `server.start()` xảy ra trước HTTP request trong cùng test method; nếu setup thất bại, test fail.
-- `try/finally` dừng server khi assertion hoặc HTTP call fail. Nếu cả JVM bị kill, vẫn có thể cần OS cleanup, nhưng server process gắn cùng test JVM nên không có container ngoài còn sống.
-- Test gọi `App.status()` từ production code, chứng minh `implementation(project())` có ý nghĩa.
-- `assertEquals` kiểm tra cả HTTP status và body, không chỉ kiểm tra port mở.
-- JDK `jdk.httpserver` cung cấp `HttpServer` trên JDK 17; nếu một toolchain/module environment tùy biến không resolve module này, kiểm tra JDK thật và module path.
+- `HttpServer` is an HTTP server supplied by the JDK, not a plain Java method mock. The test truly opens a socket, sends an HTTP request, and reads the HTTP response.
+- `new InetSocketAddress("127.0.0.1", 0)` lets the OS assign a free port, avoiding hardcoded `8080` collisions.
+- `server.start()` runs before the HTTP request in the same test method; if setup fails, the test fails.
+- `try/finally` stops the server even if assertions or HTTP calls fail. If the entire JVM is killed, OS cleanup may still be needed, though the server process shares the test JVM so no orphaned external container stays running.
+- The test calls `App.status()` from production code, proving `implementation(project())` works.
+- `assertEquals` checks both HTTP status and body, not just whether the port is open.
+- JDK module `jdk.httpserver` provides `HttpServer` on JDK 17; if a custom toolchain or module environment does not resolve this module, check the real JDK and module path.
 
-### 6.6. Lệnh và output kiểm chứng
+### 6.6. Verification Commands and Output
 
 ~~~bash
 ./gradlew --version
@@ -465,26 +465,26 @@ class HealthIntegrationTest {
 ./gradlew check
 ~~~
 
-Các dòng **do test method in ra khi test pass**:
+Lines **printed by the test method when it passes**:
 
 ~~~text
 HTTP_STATUS=200
 HTTP_BODY=READY:OK
 ~~~
 
-Vì build script bật `showStandardStreams = true` cho target integration test, hai dòng có thể thấy trong phần Gradle test logging theo format của phiên bản Gradle. Không coi cả đoạn `--info` là stdout cố định. Với `./gradlew -q integrationTest`, behavior in log có thể còn phụ thuộc logging configuration; assert thành công mới là tiêu chí pass, không phải có đủ hai dòng terminal.
+Because the build script sets `showStandardStreams = true` for the integration test target, both lines appear in Gradle's test logging formatted according to your Gradle version. Do not treat the entire `--info` output as fixed stdout. With `./gradlew -q integrationTest`, logging behavior also depends on logging configuration; successful assertions—not merely seeing those two terminal lines—are the passing criterion.
 
-Báo cáo HTML mặc định thường nằm dưới `build/reports/tests/integrationTest/`; kết quả test XML thường ở `build/test-results/integrationTest/`. Kiểm tra file thực tế nếu Gradle version/plugin thay đổi layout.
+Default HTML reports are normally under `build/reports/tests/integrationTest/`; XML test results are normally under `build/test-results/integrationTest/`. Check the actual files if your Gradle version or plugins alter the layout.
 
-### 6.7. Không cần Docker không có nghĩa mọi bài integration test đều đơn giản
+### 6.7. Not Needing Docker Does Not Mean Every Integration Test Is Simple
 
-HTTP fixture trong test là đúng khi muốn kiểm chứng client/server protocol/serialization mà không cần database thật. Nếu sản phẩm phụ thuộc PostgreSQL SQL dialect, transactions, migrations hay broker semantics, dùng fixture JDK **không thay thế** được test với hạ tầng thật. Mục 8 chuyển sang PostgreSQL để mô hình hóa startup và readiness ở mức task.
+An in-test HTTP fixture is right when verifying client/server protocol or serialization without needing a real database. If the product relies on PostgreSQL SQL dialect, transactions, migrations, or broker semantics, a JDK fixture **cannot replace** testing against real infrastructure. Section 8 moves to PostgreSQL to model task-level startup and readiness.
 
-## 7. `dependsOn` cho điều kiện phải chuẩn bị trước: demo task không cần Docker
+## 7. `dependsOn` for Mandatory Prerequisites: Task Demo Without Docker
 
-Một bài toán khác là cần chuẩn bị **dữ liệu/config đầu vào** trước integration test. Nếu bước chuẩn bị có output file, Gradle có thể mô hình hóa nó thành task có declared output và nối dependencies qua provider.
+Another problem is needing **input data or config** prepared before integration tests run. If the preparation step produces an output file, Gradle can model it as a task with a declared output and wire dependencies via providers.
 
-Ví dụ **mảnh Kotlin DSL**, đặt trong project lab mục 6:
+Example **Kotlin DSL snippet**, placed in the Section 6 lab project:
 
 ~~~kotlin
 val prepareIntegrationData by tasks.registering {
@@ -505,17 +505,17 @@ tasks.named("integrationTest") {
 }
 ~~~
 
-Đây là **minh họa task prerequisite tạo file**, **không** khởi động HTTP server hay DB; test trong mục 6 không đọc file này, vì mục tiêu là nhìn thấy task graph. Lệnh `./gradlew integrationTest` sẽ schedule `prepareIntegrationData` trước test.
+This **illustrates a prerequisite task creating a file**; it does **not** start an HTTP server or DB, and the test in Section 6 does not read this file, because the goal is observing the task graph. Running `./gradlew integrationTest` schedules `prepareIntegrationData` before the test.
 
-Điểm quan trọng:
+Important points:
 
-- Nếu test thực sự **đọc** file, phải truyền file path đúng cách và khai báo input để Gradle biết file đó ảnh hưởng kết quả.
-- Đối với output file, Gradle có thể sử dụng up-to-date checks; việc file vẫn đúng không đòi tạo lại mọi lần.
-- Đối với **service ngoài process**, “task chạy xong” chưa đủ: service state không nhất thiết được mô tả như một output file cố định, cần readiness và lifecycle.
+- If a test actually **reads** the file, pass the file path properly and declare it as an input so Gradle knows that file affects test results.
+- For output files, Gradle can use up-to-date checks; valid existing files do not require regeneration every time.
+- For **out-of-process services**, “the task finished” is not enough: service state is not necessarily captured by a static output file, so readiness and lifecycle management are needed.
 
-### Không lấy `mustRunAfter` thay thế prerequisite
+### Do Not Use `mustRunAfter` as a Substitute for a Prerequisite
 
-Mẫu sau là **sai** nếu test bắt buộc có fixture:
+The following pattern is **wrong** if the test strictly requires the fixture:
 
 ~~~kotlin
 tasks.named("integrationTest") {
@@ -523,15 +523,15 @@ tasks.named("integrationTest") {
 }
 ~~~
 
-Gọi riêng `integrationTest` có thể không schedule `prepareIntegrationData`. Khi fixture là điều kiện bắt buộc, dùng `dependsOn`. Còn `mustRunAfter` hữu ích khi hai task vốn được schedule và phải thực thi theo thứ tự mà không có dependency dữ liệu thực.
+Invoking `integrationTest` directly may not schedule `prepareIntegrationData`. When a fixture is mandatory, use `dependsOn`. `mustRunAfter` is useful when two tasks are already scheduled and must execute sequentially without an actual data dependency.
 
-## 8. Mở rộng thực tế: PostgreSQL qua Docker Compose
+## 8. Practical Extension: PostgreSQL via Docker Compose
 
-Đây là **phương án thay thế** cho fixture HTTP ở mục 6 khi integration tests cần PostgreSQL. Yêu cầu Docker Engine và **Docker Compose V2** có thể chạy bằng `docker compose`, kết nối mạng để lấy image nếu chưa có, và quyền mở port cục bộ.
+This is an **alternative** to the HTTP fixture in Section 6 when integration tests need PostgreSQL. It requires Docker Engine and **Docker Compose V2** (`docker compose`), network access to pull the image if not cached locally, and permission to bind a local port.
 
-Mục này nêu đầy đủ từng file/configuration cần thêm. **Không áp dụng Docker Compose workflow lên test HTTP rồi kết luận đã kiểm thử database**; bạn phải thêm cả JDBC test ở mục 8.4.
+This section details every file and configuration needed. **Do not apply the Docker Compose workflow over the HTTP test and assume the database was tested**; you must also add the JDBC test in Section 8.5.
 
-### 8.1. Cấu trúc bổ sung
+### 8.1. Additional Structure
 
 ~~~text
 integration-test-lab/
@@ -543,7 +543,7 @@ integration-test-lab/
 └── build.gradle.kts
 ~~~
 
-Ví dụ dùng port **15432** cố định để dễ thao tác trên một máy. **Không dùng nguyên cấu hình port này cho nhiều CI jobs song song trên cùng host**; mục 12 trình bày cách cô lập.
+The example uses a fixed port **15432** for convenience on a single machine. **Do not use this exact port configuration for multiple parallel CI jobs on the same host**; Section 12 explains isolation.
 
 ### 8.2. `infra/compose.yaml`
 
@@ -564,13 +564,13 @@ services:
       retries: 20
 ~~~
 
-**Lưu ý:** `demo_local_only` là credential minh họa cho DB không chứa dữ liệu thật trên loopback, **không** dùng cho production. Nếu cần chính sách credential của CI, lấy từ secrets/CI variables, không commit mật khẩu thật vào Compose file hoặc Gradle logs.
+**Note:** `demo_local_only` is an illustrative credential for a loopback demo DB containing no real data—**never** use it in production. When CI credential policies apply, fetch credentials from secrets/CI variables and never commit real passwords to Compose files or Gradle logs.
 
-`healthcheck` dùng `pg_isready` bên trong container để kiểm tra PostgreSQL nhận kết nối. Điều này chưa tự bảo đảm schema migrations đã chạy. Nếu test yêu cầu bảng/schema, cần chạy migrations trong một bước **sau DB health**, trước khi test queries; hoặc test tự quản lý schema hợp lệ.
+`healthcheck` runs `pg_isready` inside the container to check whether PostgreSQL is accepting connections. This does not guarantee schema migrations have run. If tests require tables/schemas, run migrations in a step **after DB health** and before test queries, or have tests manage a valid schema.
 
-### 8.3. Đăng ký start/stop tasks và nối với `integrationTest`
+### 8.3. Registering Start/Stop Tasks and Wiring with `integrationTest`
 
-**Thêm mảnh này vào cuối `build.gradle.kts` của mục 6** (không đăng ký lại `integrationTest` suite):
+**Append this snippet to the end of `build.gradle.kts` from Section 6** (do not re-register the `integrationTest` suite):
 
 ~~~kotlin
 val composeProjectName =
@@ -607,11 +607,11 @@ tasks.named<Test>("integrationTest") {
     dependsOn(composeUp)
     finalizedBy(composeDown)
 
-    // Server/database bên ngoài không được fingerprint đầy đủ như file.
-    // Tránh coi kết quả cũ là hợp lệ cho DB mới của mỗi lần chạy.
+    // External server/database is not fingerprinted completely like files.
+    // Avoid treating old results as valid for each fresh DB run.
     outputs.upToDateWhen { false }
 
-    // Chỉ dành cho DB demo trên loopback.
+    // Only for the demo DB on loopback.
     systemProperty(
         "it.jdbcUrl",
         "jdbc:postgresql://127.0.0.1:15432/demo"
@@ -621,21 +621,21 @@ tasks.named<Test>("integrationTest") {
 }
 ~~~
 
-**Giải thích luồng:**
+**Flow explanation:**
 
-1. `integrationTest.dependsOn(composeUp)` yêu cầu Gradle chạy Compose start trước.
-2. `docker compose up -d --wait --wait-timeout 90` trả về khi services đạt trạng thái **running/healthy** theo Compose; `--wait` yêu cầu Compose V2 có hỗ trợ tùy chọn này. Service có healthcheck sẽ được đánh giá qua health status.
-3. `integrationTest.finalizedBy(composeDown)` đưa cleanup vào graph ngay cả khi test task fail. Đây là điểm rất quan trọng để không để PostgreSQL chạy mãi sau một assertion failure.
-4. `outputs.upToDateWhen { false }` khiến integration test thực thi mỗi lần được yêu cầu, vì server state/DB data ngoài filesystem không được Gradle tự fingerprint đầy đủ. Nó **đánh đổi thời gian build để tránh test false-positive do cache/up-to-date**.
-5. `systemProperty` truyền JDBC URL/user/password vào **test JVM**. Test có thể đọc bằng `System.getProperty(...)`.
-6. `composeProjectName` nhận `-PitComposeProject=...` để giảm collision về Compose project resources, nhưng **port 15432 vẫn cố định**: CI nhiều jobs phải có isolation về host/port.
-7. `down -v` xóa **volume data của Compose project này**; chỉ dùng cho DB hoàn toàn disposable, **không** chỉ nhầm vào database thật.
+1. `integrationTest.dependsOn(composeUp)` tells Gradle to run Compose startup beforehand.
+2. `docker compose up -d --wait --wait-timeout 90` returns once services reach **running/healthy** status per Compose; `--wait` requires a Compose V2 version supporting that option. Services with a healthcheck are evaluated by their health status.
+3. `integrationTest.finalizedBy(composeDown)` puts cleanup into the graph even if the test task fails. This is vital so PostgreSQL is not left running after an assertion failure.
+4. `outputs.upToDateWhen { false }` forces integration tests to run whenever requested, since external server state and DB data are not fully fingerprinted by Gradle. This **trades build time to avoid cache/up-to-date false positives**.
+5. `systemProperty` passes JDBC URL/user/password into the **test JVM**. Tests read them via `System.getProperty(...)`.
+6. `composeProjectName` accepts `-PitComposeProject=...` to reduce Compose project resource collisions, though **port 15432 remains fixed**: parallel CI jobs need host/port isolation.
+7. `down -v` deletes **volume data for this Compose project**; use only for completely disposable DBs and **never** point it at a real database.
 
-**Các giới hạn của finalizer:** nếu `composeUp` fail một phần **trước khi `integrationTest` thực sự chạy**, hoặc quá trình Gradle/agent bị kill, một `finalizedBy(composeDown)` gắn với test **không bảo đảm** cleanup mọi tình huống. Hãy tạo CI `finally`/`after_script` gọi `docker compose down` với **cùng project name**, hoặc có cơ chế TTL/manual cleanup. Không gắn `composeUp.finalizedBy(composeDown)` một cách máy móc mà chưa hiểu Gradle task graph, vì có thể tạo thứ tự teardown không như mong đợi.
+**Limitations of finalizers:** if `composeUp` fails partway **before `integrationTest` actually runs**, or the Gradle/agent process is killed, `finalizedBy(composeDown)` attached to the test task **does not guarantee** cleanup in every scenario. Add a CI `finally`/`after_script` calling `docker compose down` with the **same project name**, or use TTL/manual cleanup. Do not mechanically attach `composeUp.finalizedBy(composeDown)` without understanding the Gradle task graph, as it can cause unexpected teardown order.
 
-### 8.4. Thêm JDBC driver vào đúng integration-test suite
+### 8.4. Adding the JDBC Driver to the Right Integration-Test Suite
 
-Trong **block `register<JvmTestSuite>("integrationTest")` có sẵn** ở `build.gradle.kts`, **bổ sung vào block `dependencies`**, không thay toàn bộ:
+Inside the **existing `register<JvmTestSuite>("integrationTest")` block** in `build.gradle.kts`, **add to its `dependencies` block** rather than replacing the entire block:
 
 ~~~kotlin
 dependencies {
@@ -644,9 +644,9 @@ dependencies {
 }
 ~~~
 
-Đây là **nội dung block `dependencies` bên trong `integrationTest` suite**, không phải top-level `dependencies` của main application. Driver chỉ cần cho integration tests, không tự là production dependency nếu app chưa sử dụng PostgreSQL driver.
+This is the **contents of the `dependencies` block inside the `integrationTest` suite**, not the top-level `dependencies` of the main application. The driver is only needed for integration tests and should not become a production dependency if the app itself does not use the PostgreSQL driver.
 
-Version `42.7.4` chỉ là mốc ví dụ. Khi làm production, xem compatibility/security updates của JDBC driver và Gradle/JDK.
+Version `42.7.4` is only an example baseline. In production, review JDBC driver compatibility/security updates alongside Gradle and JDK.
 
 ### 8.5. `src/integrationTest/java/example/DatabaseIntegrationTest.java`
 
@@ -683,33 +683,33 @@ class DatabaseIntegrationTest {
 }
 ~~~
 
-Test thực sự mở JDBC connection và chạy SQL trên PostgreSQL. Nếu Compose readiness báo healthy nhưng database không reachable từ test process do network/port mapping sai, nó **fail**; đó là bằng chứng hữu ích thay vì test pass giả.
+The test actually opens a JDBC connection and executes SQL against PostgreSQL. If Compose reports healthy yet the database is unreachable from the test process due to bad network or port mapping, it **fails** — useful evidence rather than a false pass.
 
-Với cấu hình Compose đúng trên một máy Docker hoạt động, output do test in:
+With a working Compose setup and Docker engine, the output printed by the test is:
 
 ~~~text
 DB_QUERY_RESULT=1
 ~~~
 
-Đây là stdout của test, có thể được Gradle bọc theo test logging. Đừng khẳng định toàn bộ `docker compose` logs hay Gradle task output giống hệt ở mọi môi trường.
+This is test stdout, which Gradle wraps per test logging settings. Do not expect full `docker compose` logs or Gradle task output to look identical in every environment.
 
-### 8.6. Chạy và dọn tài nguyên
+### 8.6. Running and Cleaning Up Resources
 
 ~~~bash
 ./gradlew integrationTest --info
 ./gradlew check
 
-# Khi cần dọn thủ công sau bị hủy/lỗi startup:
+# When manual cleanup is needed after cancellation or startup failure:
 ./gradlew composeDown
 ~~~
 
-Nếu container bị dừng và Java test process đang chờ, test sẽ fail. Khi kiểm thử một build có nhiều modules cùng cần DB, đừng để mỗi module tự độc lập chạy `composeUp`/`composeDown` với cùng Compose project/port mà không có kế hoạch lifecycle: một test có thể teardown DB khi test khác còn dùng.
+If the container is stopped while the Java test process is waiting, the test fails. When testing a build with multiple modules that all need a DB, never let each module independently run `composeUp`/`composeDown` with the same Compose project/port without a lifecycle plan: one test could tear down the DB while another test is still using it.
 
-**Dữ liệu test:** compose example chưa có migrations. `SELECT 1` không cần bảng, nên chạy được sau khi DB sẵn sàng. Nếu thay bằng repository/DAO test truy vấn bảng, phải thêm migrations/seed data trước; không kết luận healthcheck đã bảo đảm schema.
+**Test data:** the Compose example has no migrations yet. `SELECT 1` requires no tables, so it runs right after the DB is ready. If replaced with repository/DAO tests querying tables, add migrations/seed data beforehand; never conclude a healthcheck guarantees schema readiness.
 
-## 9. Healthcheck, timeout và migrations cần được mô hình hóa riêng
+## 9. Health Checks, Timeouts, and Migrations Must Be Modeled Separately
 
-Với PostgreSQL trong ví dụ:
+For PostgreSQL in the example:
 
 ~~~text
 composeUp
@@ -721,13 +721,13 @@ composeUp
   -> composeDown
 ~~~
 
-Nếu migrations do một Gradle task chạy sau DB healthy, có thể khai báo:
+If migrations are run by a Gradle task after the DB is healthy, you can declare:
 
 ~~~kotlin
 val migrateDb by tasks.registering {
     dependsOn(composeUp)
     doLast {
-        // Tích hợp migration tool thực, không dùng sleep giả readiness.
+        // Integrate a real migration tool; never use sleep as fake readiness.
     }
 }
 
@@ -736,27 +736,27 @@ tasks.named("integrationTest") {
 }
 ~~~
 
-**Đây là skeleton mô hình hóa dependencies**, không phải migration implementation có thể chạy: tác vụ `migrateDb` không thực hiện migration vì chưa có Flyway/Liquibase/tool/schemas trong ví dụ. Dự án thực phải thay body bằng migration tool có exit code rõ, timeout và database credentials an toàn; chỉ khi migration task thật trả success mới cho test chạy.
+**This is a dependency-modeling skeleton**, not a runnable migration implementation: `migrateDb` performs no migration because no Flyway/Liquibase/tool/schema exists in the example. Real projects must replace the body with a real migration tool having clear exit codes, timeouts, and safe database credentials; only when the real migration task succeeds should tests run.
 
-Đừng để migrations tự động apply ở task `test` của unit tests nếu unit tests không cần DB. Đừng dùng file `ready.txt` không liên quan trạng thái DB như bằng chứng môi trường healthy.
+Do not let migrations auto-apply during the unit `test` task if unit tests do not need a DB. Never use an unrelated `ready.txt` marker file as proof that an environment is healthy.
 
-### Readiness timeout
+### Readiness Timeouts
 
-Dù Compose có `--wait --wait-timeout 90`, mỗi test/network call cũng nên có timeout riêng. Không để một integration test treo vô hạn vì HTTP client, JDBC connect hoặc broker receive.
+Even though Compose has `--wait --wait-timeout 90`, each test or network call should also have its own timeout. Never let an integration test hang indefinitely on an HTTP client, JDBC connect, or broker receive.
 
-- **Startup timeout**: deadline hạ tầng đạt trạng thái ready.
-- **Connection timeout**: deadline một client mở kết nối.
-- **Request/query timeout**: deadline một tương tác nghiệp vụ.
-- **Test timeout**: deadline toàn test hoặc test class.
-- **CI job timeout**: fallback cuối cùng, đừng để thay thế readiness logic.
+- **Startup timeout**: deadline for infrastructure to reach ready state.
+- **Connection timeout**: deadline for a client to open a connection.
+- **Request/query timeout**: deadline for a business interaction.
+- **Test timeout**: deadline for an entire test or test class.
+- **CI job timeout**: last-resort fallback, not a substitute for readiness logic.
 
-Nếu hết timeout, fail nhanh kèm nguyên nhân rõ: service, endpoint, hostname, retry count và log phù hợp. Retry **setup/readiness** có giới hạn có thể hợp lý; retry **assertion nghiệp vụ ngẫu nhiên** vô tội vạ thường che flaky test.
+On timeout, fail fast with clear diagnostics: service, endpoint, hostname, retry count, and logs. Bounded retries for **setup/readiness** can be reasonable; blindly retrying **random business assertions** usually masks flaky tests.
 
-## 10. Cách truyền thống: `sourceSets` và `Test` task riêng
+## 10. Traditional Approach: Manual `sourceSets` and `Test` Task
 
-Trước JVM Test Suite DSL, Gradle thường tạo source set `integrationTest` bằng tay. Hướng này vẫn hữu ích khi project có plugin hoặc bản Gradle cũ chưa hỗ trợ tốt suite API. **Chọn một trong hai**, không đăng ký suite và task cùng tên từ hai cơ chế khác nhau.
+Before the JVM Test Suite DSL, Gradle commonly created an `integrationTest` source set manually. This remains useful when projects use plugins or older Gradle releases that do not support the suite API well. **Choose one of the two**; never register a suite and a task with the same name via both mechanisms.
 
-Mẫu `build.gradle.kts` độc lập về **cấu hình test**, giả định có Java project source và JUnit dependencies:
+Standalone example `build.gradle.kts` for **test configuration**, assuming Java project sources and JUnit dependencies:
 
 ~~~kotlin
 plugins {
@@ -771,7 +771,7 @@ val integrationTest by sourceSets.creating {
     java.srcDir("src/integrationTest/java")
     resources.srcDir("src/integrationTest/resources")
 
-    // Cho integration test nhìn thấy production code.
+    // Allow integration tests to see production code.
     compileClasspath += sourceSets.main.get().output
     runtimeClasspath += sourceSets.main.get().output
 }
@@ -803,11 +803,11 @@ tasks.named("check") {
 }
 ~~~
 
-Ở cách này, Gradle tạo `integrationTestImplementation`, `integrationTestRuntimeOnly` theo source set. Các configuration được cho kế thừa JUnit dependencies của built-in test, và classpath nhận production outputs. `integrationTestTask` là một `Test` task mới, khác `test` mặc định.
+In this approach, Gradle creates `integrationTestImplementation` and `integrationTestRuntimeOnly` from the source set. Those configurations inherit JUnit dependencies from built-in `test`, and the classpaths receive production outputs. `integrationTestTask` is a new `Test` task distinct from the default `test` task.
 
-**Chú ý về compilation:** nếu production code cần dependencies từ `implementation` (không nằm trong `api`), cần kiểm tra `integrationTest.compileClasspath`/`runtimeClasspath` sau khi khai báo, thay vì tự cho rằng production output chứa mọi library. Đối với Java library project, thêm project dependency/extendsFrom thích hợp. Với JVM Test Suite DSL, `implementation(project())` là phương thức model hóa rõ ràng hơn.
+**Compilation note:** if production code relies on dependencies from `implementation` (not `api`), inspect `integrationTest.compileClasspath`/`runtimeClasspath` after declaring them rather than assuming production outputs contain every library. For Java library projects, add the appropriate project dependency or `extendsFrom`. With the JVM Test Suite DSL, `implementation(project())` models this more cleanly.
 
-### Gắn infra startup ở cách truyền thống
+### Attaching Infra Startup in the Traditional Approach
 
 ~~~kotlin
 integrationTestTask.configure {
@@ -816,13 +816,13 @@ integrationTestTask.configure {
 }
 ~~~
 
-Đây là mảnh bổ sung **chỉ khi đã đăng ký hai Compose tasks thật** như mục 8. Nếu chưa có task `composeUp`/`composeDown`, Gradle sẽ báo unknown task. `shouldRunAfter(test)` vẫn chỉ là thứ tự giữa các loại test, không thay thế `dependsOn(composeUp)`.
+This snippet applies **only when two real Compose tasks are already registered** as in Section 8. If `composeUp`/`composeDown` do not exist, Gradle reports an unknown task error. `shouldRunAfter(test)` still only orders test types and does not replace `dependsOn(composeUp)`.
 
-## 11. Testcontainers: test sở hữu hạ tầng thay vì Gradle task quản lý Compose
+## 11. Testcontainers: Tests Own Infrastructure Instead of Gradle Managing Compose
 
-Một cách khác là để **Testcontainers** khởi động container trong lifecycle của test. Nó phù hợp với database/broker/cache cần môi trường disposable riêng cho từng lớp test hoặc test suite.
+Another approach is letting **Testcontainers** start containers inside the test lifecycle. This suits databases, brokers, or caches needing a disposable environment isolated per test class or suite.
 
-Khái niệm JUnit Jupiter:
+JUnit Jupiter concept:
 
 ~~~java
 @Testcontainers
@@ -841,65 +841,65 @@ class DatabaseIT {
             database.getUsername(),
             database.getPassword()
         )) {
-            // Thực hiện SQL/assertions.
+            // Perform SQL and assertions.
         }
     }
 }
 ~~~
 
-Đây là **mảnh Java minh họa**; để compile cần imports Testcontainers/JUnit/JDBC và các dependencies phù hợp trong integration-test scope. Cụ thể, cấu hình Testcontainers 2.x có module artifact IDs có thể khác bản 1.x, nên **dùng tọa độ module và version theo tài liệu chính thức đang áp dụng**. Không dán fragment này thành file Java độc lập rồi kỳ vọng chạy khi chưa có dependencies.
+This is an **illustrative Java snippet**; compiling it requires Testcontainers/JUnit/JDBC imports and matching dependencies in the integration-test scope. Specifically, Testcontainers 2.x may have different module artifact IDs from 1.x, so **use the exact module coordinates and versions from the official documentation for your version**. Do not paste this fragment as a standalone file expecting it to run without dependencies.
 
-Trong JUnit extension của Testcontainers:
-- `@Testcontainers` tích hợp lifecycle JUnit.
-- `@Container` trên **static field** dùng container chia sẻ giữa các methods của một test class; instance field thường có lifecycle theo từng test method.
-- Testcontainers tìm Docker daemon, start container, đợi readiness theo wait strategy của image và dọn container trong lifecycle phù hợp.
-- Test nên đọc `getJdbcUrl()`/`getHost()`/`getMappedPort()`, tránh hard-code `localhost:5432` vì port thường được cấp động.
-- JUnit 5 Testcontainers extension **không mặc định hỗ trợ mọi kiểu concurrent execution** của cùng test class; kiểm tra hạn chế version cụ thể trước khi bật parallel tests.
+In Testcontainers' JUnit extension:
+- `@Testcontainers` integrates with the JUnit lifecycle.
+- `@Container` on a **static field** shares the container across methods in one test class; an instance field uses a per-test-method lifecycle.
+- Testcontainers locates the Docker daemon, starts the container, waits for readiness via the image's wait strategy, and cleans up the container in the appropriate lifecycle phase.
+- Tests should read `getJdbcUrl()`/`getHost()`/`getMappedPort()`, avoiding hardcoded `localhost:5432` because ports are usually assigned dynamically.
+- The JUnit 5 Testcontainers extension **does not support all concurrent execution modes** of the same test class by default; check version-specific constraints before enabling parallel tests.
 
-### Testcontainers có cần `dependsOn(composeUp)` không?
+### Does Testcontainers Need `dependsOn(composeUp)`?
 
-**Không**, nếu container do chính Testcontainers tạo và quản lý bên trong test. Test task `integrationTest` được Gradle schedule, còn Testcontainers khởi động và cleanup service khi test runtime thực thi. Bạn vẫn có thể có một **preflight task** kiểm tra Docker daemon/credential nếu cần fail sớm, nhưng đừng vừa start cùng database qua Compose vừa để Testcontainers tạo thêm một database không sử dụng, chỉ làm chậm và gây hiểu nhầm.
+**No**, if Testcontainers itself creates and manages the container inside the tests. Gradle schedules `integrationTest`, while Testcontainers starts and cleans up the service at test runtime. You may still have a **preflight task** checking Docker daemon/credentials to fail fast, but never start the same database via Compose while Testcontainers spins up a second unused database, which only slows builds and causes confusion.
 
-### Khi nào chọn Compose vs Testcontainers?
+### When to Choose Compose vs. Testcontainers?
 
-| Trường hợp | Compose do Gradle/CI start | Testcontainers do test quản lý |
+| Scenario | Compose started by Gradle/CI | Testcontainers managed by tests |
 | --- | --- | --- |
-| Cần stack nhiều services cố định cho E2E | Phù hợp nếu team có Compose file rõ và healthchecks. | Có thể, nhưng orchestration phức tạp hơn trong test code. |
-| Cần DB/broker disposable theo từng test class | Phức tạp nếu chia sẻ port/database. | Thường phù hợp hơn, có lifecycle và mapped ports. |
-| Cần CI tự quản lý resources | Dễ tích hợp job setup/teardown. | CI cần Docker daemon, tests tự quản lý. |
-| Cần chạy test trên máy không có Docker | Không chạy được. | Không chạy được nếu image cần Docker. |
-| Muốn tránh class/test biết Docker API | Phù hợp; test chỉ đọc host/port/credentials. | Test phải biết container APIs hoặc dùng test infrastructure extension. |
-| Muốn test không phụ thuộc port cố định | Cần cấu hình dynamic port discovery. | Có mapped ports và APIs truy xuất. |
-| Chống startup/cleanup rơi rớt | Cần finalizer + CI fallback. | Lifecycle hỗ trợ nhưng vẫn cần xử lý kill/daemon failure. |
+| Need a fixed multi-service stack for E2E | Fits well if the team maintains a clear Compose file and healthchecks. | Possible, though orchestration inside test code is more complex. |
+| Need disposable DB/broker per test class | Complex if sharing ports/databases. | Usually better, with built-in lifecycle and mapped ports. |
+| Need CI to manage resources itself | Easy to integrate job setup/teardown. | CI needs a Docker daemon; tests manage containers themselves. |
+| Need to run tests without Docker | Cannot run. | Cannot run if the image requires Docker. |
+| Keep test classes unaware of Docker APIs | Good fit; tests just read host/port/credentials. | Tests must use container APIs or a test infrastructure extension. |
+| Avoid fixed ports in tests | Requires dynamic port discovery setup. | Built-in mapped ports and getter APIs. |
+| Guard against leaked startup/cleanup | Needs finalizer + CI fallback. | Lifecycle helps, though daemon failure/kill still needs handling. |
 
-**Không có lựa chọn tuyệt đối**. Điều quan trọng là phải có **một owner rõ ràng** cho lifecycle của mỗi service: Gradle task, test framework hay CI orchestrator. Hai bên cùng quản lý một container/port dễ gây race và teardown bất ngờ.
+**There is no absolute winner**. What matters is having **one clear owner** for each service's lifecycle: a Gradle task, the test framework, or the CI orchestrator. Two owners managing one container or port invite races and surprise teardowns.
 
-## 12. Parallelism: một hạ tầng dùng chung cho nhiều tests có thể gây race
+## 12. Parallelism: One Shared Infrastructure for Multiple Tests Can Cause Races
 
-Ví dụ có hai modules `:api` và `:worker` cùng dùng PostgreSQL ở port 15432. Cả hai đăng ký `composeDown` cho cùng Compose project; `:api:integrationTest` xong có thể dừng DB ngay khi `:worker:integrationTest` còn đang chạy.
+Suppose two modules `:api` and `:worker` both use PostgreSQL on port 15432. Both register `composeDown` for the same Compose project; when `:api:integrationTest` finishes, it can stop the DB while `:worker:integrationTest` is still running.
 
-Những rủi ro:
+Risks:
 
-1. **Port collision**: hai Compose projects cùng publish `127.0.0.1:15432`; project thứ hai fail bind.
-2. **Shared data contamination**: tests dùng cùng schema/table, test A xóa dữ liệu của test B.
-3. **Premature teardown**: finalizer của một task dừng hạ tầng của task khác.
-4. **Race migrations**: hai jobs đồng thời thay schema.
-5. **Parallel Gradle tasks**: `--parallel` chạy tasks của nhiều projects, không hiểu một DB ngoài Gradle là tài nguyên độc quyền nếu không khai báo.
+1. **Port collision**: two Compose projects both publish `127.0.0.1:15432`; the second fails to bind.
+2. **Shared data contamination**: tests share schemas/tables and test A deletes test B's data.
+3. **Premature teardown**: one task's finalizer stops another task's infrastructure.
+4. **Race migrations**: two jobs alter the schema simultaneously.
+5. **Parallel Gradle tasks**: `--parallel` runs tasks from multiple projects concurrently and does not treat an external DB as an exclusive resource unless declared.
 
-### Các chiến lược có thể chọn
+### Available Strategies
 
-- Mỗi job có **database/container riêng**, Compose project name riêng và **host port riêng** hoặc dynamic mapping.
-- Tách schema/database theo worker, seed data riêng và rollback transaction khi phù hợp.
-- Dùng Testcontainers để container/port được quản lý theo test; đọc mapped endpoints từ API.
-- Với một service dùng chung, tạo **một owner** cho startup/teardown tại build hoặc CI level, chỉ cleanup **sau khi tất cả consumers kết thúc**.
-- Nếu nhiều Gradle tasks cùng tiêu thụ tài nguyên độc quyền, dùng **Shared Build Service** với `maxParallelUsages.set(1)` và mỗi task khai báo `usesService(...)` hoặc `@ServiceReference` để Gradle biết giới hạn concurrent access.
-- Không dùng `mustRunAfter` để giả lập resource lock giữa hàng chục tasks; thứ tự thủ công khó bảo trì và không bảo đảm concurrency đúng khi graph thay đổi.
+- Give each job its **own database/container**, Compose project name, and **host port** or dynamic port mapping.
+- Separate schemas/databases per worker, seed isolated data, and roll back transactions where appropriate.
+- Use Testcontainers so containers and ports are managed per test; read mapped endpoints from the API.
+- For a shared service, designate **one owner** for startup/teardown at the build or CI level, cleaning up **only after all consumers finish**.
+- If multiple Gradle tasks consume an exclusive resource, use a **Shared Build Service** with `maxParallelUsages.set(1)` and have each task declare `usesService(...)` or `@ServiceReference` so Gradle limits concurrent access.
+- Do not use `mustRunAfter` to simulate resource locks across dozens of tasks; manual ordering is hard to maintain and breaks concurrency safety when the graph evolves.
 
-### Shared Build Service trong Gradle
+### Shared Build Service in Gradle
 
-Shared Build Services có thể giữ tài nguyên lâu hơn một task và đóng khi không còn được sử dụng. Một service implement `BuildService<BuildServiceParameters.None>` và `AutoCloseable`; Gradle quản lý lifecycle và gọi `close()` ở thời điểm service bị loại bỏ.
+Shared Build Services can keep resources alive longer than one task and close when no longer used. A service implements `BuildService<BuildServiceParameters.None>` and `AutoCloseable`; Gradle manages its lifecycle and calls `close()` when the service is discarded.
 
-Mẫu đăng ký:
+Registration pattern:
 
 ~~~kotlin
 val sharedDbResource =
@@ -915,26 +915,26 @@ tasks.named<Test>("integrationTest") {
 }
 ~~~
 
-**Đây là mảnh API minh họa**, không runnable nếu chưa định nghĩa class `MyDbBuildService` trong build logic. Để dùng production cần định nghĩa service implementation, thread safety, resource parameters và cách truyền endpoint vào test JVM mà không vi phạm Configuration Cache.
+**This is an illustrative API snippet**, not runnable unless `MyDbBuildService` is defined in build logic. Production use requires implementing the service, thread safety, resource parameters, and passing endpoints to the test JVM without violating the Configuration Cache.
 
-`maxParallelUsages` chỉ giới hạn **những tasks đã khai báo dùng service với Gradle**. Nếu một process bên ngoài hoặc task khác không khai báo `usesService`, Gradle không thể tự biết để khóa nó. Khi CI có nhiều **Gradle builds độc lập**, shared build service của một build không khóa service của build khác; cần isolation/lock ở cấp CI hoặc infra.
+`maxParallelUsages` only restricts **tasks that declared using that service to Gradle**. If an external process or another task omits `usesService`, Gradle cannot lock it. Across **independent Gradle builds** in CI, a shared build service in one build does not lock another build; isolate or lock at the CI or infra level.
 
-## 13. Up-to-date checks, build cache và test dựa trên external state
+## 13. Up-to-Date Checks, Build Cache, and Tests Relying on External State
 
-Một lỗi khó nhận biết: `integrationTest` có thể bị xem là `UP-TO-DATE` hoặc `FROM-CACHE` nếu inputs/outputs được Gradle cho là không đổi, trong khi database bên ngoài **đã được reset hoặc thay đổi**.
+A subtle bug: `integrationTest` may be marked `UP-TO-DATE` or `FROM-CACHE` if Gradle deems its inputs/outputs unchanged, even though the external database **was reset or modified**.
 
-Gradle có thể theo dõi:
-- Source files, compiled test classes và classpath.
-- Test task properties/environment **được khai báo là inputs**.
-- Output files, test result files.
+Gradle can track:
+- Source files, compiled test classes, and classpaths.
+- Test task properties/environment **explicitly declared as inputs**.
+- Output files and test result files.
 
-Gradle **không tự fingerprint**:
-- Bản ghi PostgreSQL hiện đang có trong server.
-- Trạng thái message broker/cache bên ngoài.
-- Docker container vừa bị tạo hay đang healthy.
-- API của dịch vụ ngoài có thay đổi response theo thời gian.
+Gradle **does not automatically fingerprint**:
+- Current PostgreSQL rows on a live server.
+- External message broker or cache state.
+- Whether a Docker container was just recreated or is healthy.
+- Whether an external service API changed its response over time.
 
-Vì vậy, nếu test thực sự phụ thuộc external state mà chưa được mô hình hóa trong task inputs, có thể chọn:
+Therefore, if tests genuinely depend on external state not modeled in task inputs, you can configure:
 
 ~~~kotlin
 tasks.named<Test>("integrationTest") {
@@ -942,15 +942,15 @@ tasks.named<Test>("integrationTest") {
 }
 ~~~
 
-Dòng này giúp integration test **thực thi khi được yêu cầu**, nhưng có chi phí lớn và không tự bảo đảm môi trường ready; vẫn cần `dependsOn`/readiness. Nếu có thể tạo snapshot/fixture bất biến và khai báo inputs đầy đủ, bạn có thể thiết kế cacheability chính xác hơn, nhưng đừng giả định environment sống là input có thể cache đơn giản.
+This ensures integration tests **execute whenever requested**, though it adds runtime cost and does not guarantee the environment is ready; `dependsOn` and readiness checks are still required. If you can produce immutable snapshots/fixtures and declare all inputs completely, more accurate cacheability can be engineered, but never assume a live environment is a trivially cacheable input.
 
-### Cũng cần chú ý task startup
+### Also Watch Startup Tasks
 
-Một `Exec` task chạy Compose start không có output hữu ích sẽ thường thực thi khi graph yêu cầu; đừng tạo file marker `build/db-started.txt` rồi coi đó là trạng thái service đủ lâu. File marker có thể còn dù container chết từ build trước, gây false positive nếu startup task bị `UP-TO-DATE`.
+An `Exec` task running Compose startup without meaningful outputs normally runs whenever the graph requires it; do not create a marker file `build/db-started.txt` and treat it as persistent service state. The marker file can remain even if the container died in a prior build, causing false positives if the startup task becomes `UP-TO-DATE`.
 
-**Một nguyên tắc:** một output file đại diện cho dữ liệu có thể kiểm tra; một socket/database sống là tài nguyên động. Task model và health probe phải phản ánh bản chất tài nguyên đó.
+**A rule:** an output file represents verifiable data; a live socket or database is a dynamic resource. Your task model and health probes must reflect that resource's real nature.
 
-## 14. Không biến test thành một task `doLast` chạy Java thủ công
+## 14. Do Not Turn Tests into a `doLast` Task Running Java Manually
 
 Anti-pattern:
 
@@ -965,111 +965,111 @@ tasks.register("integrationTest") {
 }
 ~~~
 
-Đây là **phản ví dụ**:
+This is an **anti-example**:
 
-- Không tận dụng Gradle `Test` task, test classpath, JUnit Platform, XML/HTML reports, filtering và Gradle JVM toolchain.
-- `java` từ `PATH` có thể khác JVM mà Java plugin yêu cầu.
-- `exec` trực tiếp từ task action có thể khó tương thích với Configuration Cache nếu giữ Project API.
-- Exit codes, stdout, test retries và test reports có thể bị xử lý thô sơ.
-- Nếu `startDb` không chờ readiness, test vẫn flaky.
+- Misses out on Gradle's `Test` task, test classpath, JUnit Platform, XML/HTML reports, filtering, and Gradle JVM toolchains.
+- `java` from `PATH` may differ from the JVM required by the Java plugin.
+- Calling `exec` directly inside a task action can break Configuration Cache compatibility if it captures the `Project` API.
+- Exit codes, stdout, test retries, and test reports are handled crudely.
+- If `startDb` does not wait for readiness, tests remain flaky.
 
-Nên dùng **`Test` task** do JVM Test Suite tạo, hoặc `tasks.register<Test>("integrationTest")` ở cách sourceSet truyền thống; cấu hình `javaLauncher` cho test nếu cần. Với hạ tầng, dùng task/provider riêng cho orchestration.
+Use the **`Test` task** created by JVM Test Suite, or `tasks.register<Test>("integrationTest")` in the traditional `SourceSet` approach; configure `javaLauncher` on the test task if needed. For infrastructure, use dedicated tasks or providers for orchestration.
 
-## 15. Debug task graph và lifecycle khi tests fail
+## 15. Debugging the Task Graph and Lifecycle When Tests Fail
 
-Các lệnh hữu ích:
+Useful commands:
 
 ~~~bash
-# Xem những task sẽ được lên kế hoạch, không chạy thực.
+# Inspect tasks that would be scheduled without running them.
 ./gradlew integrationTest --dry-run
 
-# Đọc lý do Gradle chạy/skips tasks, startup logs, test failures.
+# Read why Gradle runs/skips tasks, startup logs, and test failures.
 ./gradlew integrationTest --info --stacktrace
 
-# Buộc test chạy lại nếu cần quan sát lifecycle.
+# Force tests to re-run when observing lifecycle behavior.
 ./gradlew integrationTest --rerun-tasks --info
 
-# Chạy unit + integration qua lifecycle check.
+# Run unit + integration tests via the check lifecycle.
 ./gradlew check --info
 
-# Xem các tasks được đăng ký.
+# List registered tasks.
 ./gradlew tasks --all
 ~~~
 
-`--dry-run` chỉ cho biết **task graph và thứ tự dự kiến**, **không** mở Docker, không kiểm tra health và không chứng minh tests sẽ pass. `--rerun-tasks` buộc nhiều tasks chạy lại, có thể làm Compose restart hoặc làm mất thời gian đáng kể; dùng khi chẩn đoán, không bật vô điều kiện ở CI.
+`--dry-run` only shows the **planned task graph and order**; it **does not** launch Docker, check health, or prove tests pass. `--rerun-tasks` forces many tasks to re-run, which may restart Compose or add substantial time; use it for diagnostics, not unconditionally in CI.
 
-Khi `integrationTest` fail, cần hỏi:
+When `integrationTest` fails, ask:
 
-1. `composeUp` có nằm trong task graph không? Nếu không, có khai báo `dependsOn` thật không?
-2. `composeUp` có trả success không? Compose `up -d` hay `--wait`? Có healthcheck không?
-3. Port/hostname mà test dùng có đúng theo network namespace không? `127.0.0.1` từ host khác `localhost` bên trong container.
-4. Migration/schema đã chạy chưa? `pg_isready` không chứng minh bảng đã tồn tại.
-5. Credentials có đến đúng process không? Có bị override từ env/properties không?
-6. `integrationTest` có đang `UP-TO-DATE` nên không thực thi không?
-7. `composeDown` có trong graph và được chạy sau test fail không?
-8. Có concurrent job/module khác dùng cùng Compose project name/port không?
-9. Test XML/HTML reports cho biết assertion/stacktrace gì?
-10. Nếu Docker daemon hoặc Gradle process bị kill, CI cleanup fallback có chạy không?
+1. Is `composeUp` in the task graph? If not, was `dependsOn` really declared?
+2. Did `composeUp` succeed? Did Compose run `up -d` or `--wait`? Is there a healthcheck?
+3. Are the test's port and hostname right for the network namespace? `127.0.0.1` from the host differs from `localhost` inside a container.
+4. Have migrations/schemas run? `pg_isready` does not prove tables exist.
+5. Did credentials reach the right process? Were they overridden by env/properties?
+6. Is `integrationTest` `UP-TO-DATE` and therefore not executing?
+7. Is `composeDown` in the graph and running after test failure?
+8. Is another concurrent job or module sharing the same Compose project name or port?
+9. What assertion or stack trace appears in the test XML/HTML reports?
+10. If the Docker daemon or Gradle process is killed, does the CI cleanup fallback run?
 
-### Bảng lỗi hay gặp
+### Common Failure Table
 
-| Triệu chứng | Nguyên nhân điển hình | Hướng xử lý |
+| Symptom | Typical Cause | Resolution |
 | --- | --- | --- |
-| `Connection refused` ngay đầu test | Test bắt đầu khi server chưa listen hoặc endpoint sai. | Dùng readiness health probe + `dependsOn` đúng, xem host/port. |
-| Compose báo started nhưng test timeout | Container process đã chạy nhưng app/database chưa healthy. | `docker compose up --wait`, healthcheck có ý nghĩa, deadline rõ. |
-| `UnknownTaskException: startDb` | `dependsOn("startDb")` trỏ task chưa đăng ký/sai project path. | Đăng ký TaskProvider hoặc dùng `dependsOn(":infra:startDb")` khi ở project khác. |
-| `mustRunAfter` nhưng start task không chạy | Ordering-only không schedule task. | Đổi sang `dependsOn(startInfra)` cho prerequisite thật. |
-| Test pass khi chạy riêng nhưng fail trong `check` | Parallelism, thứ tự test/infra, contamination. | Xem `shouldRunAfter`, task graph, DB isolation. |
-| `No tests found` hoặc `NO-SOURCE` | Sai `src/integrationTest/java`, suite/test discovery/configuration. | Kiểm tra JVM Test Suite, JUnit, task report, source path. |
-| Test import class app thất bại | Custom suite chưa `implementation(project())`. | Thêm project dependency cho suite/sourceSets classpath. |
-| Không có `integrationTest` trong `check` | Chưa nối `check.dependsOn(...)`. | Đăng ký quan hệ lifecycle rõ ràng. |
-| `finalizedBy` không dọn sau CI kill | Finalizer không bảo đảm khi Gradle process bị kill. | CI finally/TTL/cleanup script dự phòng. |
-| Container bị dừng khi module khác đang test | Nhiều task quản lý cùng DB không có owner. | Một owner + lifecycle, service lock hoặc DB riêng. |
-| Lỗi bind port 15432 | Another process/container dùng port. | Đổi port, dynamic port mapping, CI isolation. |
-| `SELECT 1` pass nhưng DAO test lỗi relation | Database ready nhưng schema chưa migrate. | Thêm migration task/test fixture setup trước DAO tests. |
-| `UP-TO-DATE` dù DB đổi | External state không khai báo trong task inputs. | Xem cache model; cân nhắc `outputs.upToDateWhen { false }`. |
-| Testcontainers không thấy Docker | Docker daemon/socket permission thiếu. | Kiểm tra Docker access, không cố chạy khi môi trường không hỗ trợ. |
-| `BUILD SUCCESSFUL` nhưng không có test thật | `integrationTest` chỉ đăng ký rỗng/NO-SOURCE hoặc không được schedule. | Xem task outcomes, XML/HTML reports, thêm assertions. |
-| Java 17 class file nhưng Test task dùng JVM khác | Toolchain test launcher override. | Xem `Test.javaLauncher`/`javaToolchains`, runtime probe. |
-| Test logs có secret DB | Password bị in từ env/Gradle debug. | Che log, dùng CI secret store, không đưa credentials thật vào code. |
+| `Connection refused` immediately at test start | Tests start before server is listening, or wrong endpoint. | Use readiness health probe + proper `dependsOn`, check host/port. |
+| Compose reports started yet tests time out | Container process started but app/database is not healthy. | `docker compose up --wait`, meaningful healthcheck, explicit deadline. |
+| `UnknownTaskException: startDb` | `dependsOn("startDb")` points to an unregistered task or wrong project path. | Register `TaskProvider` or use `dependsOn(":infra:startDb")` across projects. |
+| `mustRunAfter` set yet start task does not run | Ordering-only does not schedule tasks. | Switch to `dependsOn(startInfra)` for real prerequisites. |
+| Tests pass alone yet fail inside `check` | Parallelism, test/infra ordering, contamination. | Inspect `shouldRunAfter`, task graph, DB isolation. |
+| `No tests found` or `NO-SOURCE` | Wrong `src/integrationTest/java`, suite/test discovery/configuration. | Check JVM Test Suite, JUnit, task report, source paths. |
+| Tests fail to import app classes | Custom suite lacks `implementation(project())`. | Add project dependency to suite or `SourceSet` classpaths. |
+| `integrationTest` missing from `check` | Missing `check.dependsOn(...)`. | Register lifecycle relationship explicitly. |
+| `finalizedBy` does not clean up after CI kill | Finalizers are not guaranteed when the Gradle process is killed. | Add CI `finally`/TTL/fallback cleanup script. |
+| Container stopped while another module is testing | Multiple tasks manage one DB without a single owner. | Single owner + lifecycle, service lock, or dedicated DBs. |
+| Error binding port 15432 | Another process/container uses the port. | Change port, use dynamic port mapping, CI isolation. |
+| `SELECT 1` passes yet DAO test fails on relation | Database is ready but schema is unmigrated. | Add migration task or test fixture setup before DAO tests. |
+| `UP-TO-DATE` despite DB changes | External state not declared in task inputs. | Review cache model; consider `outputs.upToDateWhen { false }`. |
+| Testcontainers cannot find Docker | Missing Docker daemon/socket permissions. | Verify Docker access; do not try to run where unsupported. |
+| `BUILD SUCCESSFUL` with no real tests | `integrationTest` registered empty/`NO-SOURCE` or not scheduled. | Inspect task outcomes, XML/HTML reports, add assertions. |
+| Java 17 class files yet `Test` task uses wrong JVM | Toolchain test launcher overridden. | Check `Test.javaLauncher`/`javaToolchains`, runtime probe. |
+| Test logs expose DB secrets | Password printed from env or Gradle debug. | Redact logs, use CI secret stores, never hardcode real credentials. |
 
-## 16. Chiến lược CI/CD: setup, test, teardown có chủ sở hữu
+## 16. CI/CD Strategy: Owned Setup, Test, and Teardown
 
-Một pipeline có thể đặt startup/cleanup ở **CI level** thay vì Gradle tasks:
+A pipeline can place startup and cleanup at the **CI level** instead of inside Gradle tasks:
 
 ~~~text
 CI setup:
-  - cấp PostgreSQL service/container
-  - chờ health + migrations
+  - provision PostgreSQL service/container
+  - wait for health + migrations
 CI test:
   - ./gradlew integrationTest
 CI finally:
-  - dọn DB/container/job resources
-  - lưu test reports/logs
+  - clean up DB/container/job resources
+  - archive test reports/logs
 ~~~
 
-Khi đó Gradle integration test task **không nhất thiết** cần `dependsOn(composeUp)` vì CI đã cam kết cung cấp ready service. Điều quan trọng là contract này phải được viết rõ, có health check và fail fast; nếu không, người dùng chạy `./gradlew integrationTest` ở local sẽ thất bại do thiếu infrastructure.
+In that setup, Gradle's integration test task **does not necessarily** need `dependsOn(composeUp)` because CI guarantees a ready service. What matters is documenting this contract clearly with health checks and fail-fast behavior; otherwise, developers running `./gradlew integrationTest` locally will fail due to missing infrastructure.
 
-Hai cách vận hành có trade-off:
+Each operational model has trade-offs:
 
-- **Infra do Gradle quản lý:** local một lệnh tiện, task graph mô tả dependencies; cần cẩn trọng cleanup, cache và parallelism.
-- **Infra do CI quản lý:** dễ dùng service containers của CI platform, cleanup tốt qua job lifecycle; local developer cần setup riêng hoặc wrapper script.
-- **Infra do Testcontainers quản lý:** lifecycle gần tests, isolation/dynamic ports tốt; cần Docker và API của Testcontainers trong test code.
+- **Gradle-managed infra:** convenient one-command local workflow, task graph expresses dependencies; requires care with cleanup, caching, and parallelism.
+- **CI-managed infra:** easy to use CI platform service containers with reliable job-lifecycle cleanup; local developers need separate setup or wrapper scripts.
+- **Testcontainers-managed infra:** lifecycle tightly coupled to tests with good isolation and dynamic ports; requires Docker and Testcontainers APIs in test code.
 
-Không “start hai lần”: nếu CI đã dựng PostgreSQL thật, đừng để Gradle `composeUp` đồng thời khởi động DB khác cùng port. Tài liệu CI cần nêu một owner duy nhất của mỗi resource.
+Never “start twice”: if CI already provisions a real PostgreSQL instance, do not let Gradle's `composeUp` simultaneously launch another DB on the same port. CI documentation must state a single owner for every resource.
 
-### Secrets, test data và isolation
+### Secrets, Test Data, and Isolation
 
-- Không dùng database production để chạy integration tests có thể ghi/xóa dữ liệu.
-- Không hard-code production credentials trong Gradle/Compose/test code; dùng secret injection an toàn.
-- Các biến như `it.jdbcUrl`, `it.dbUser`, `it.dbPassword` phải được truyền tới đúng **forked test JVM**. `System.getProperty` khác `System.getenv`; chọn một contract rõ.
-- Test cleanup cần xóa dữ liệu nó tạo hoặc reset DB sau test để tránh test order dependence.
-- Khi chạy song song, mỗi test job có DB/schema/namespace riêng hoặc dùng resource lock.
-- Đánh giá timeouts, network ACL, image provenance, patch versions và resource quotas của Docker/CI.
+- Never run destructive integration tests against a production database.
+- Never hardcode production credentials in Gradle, Compose, or test code; use secure secret injection.
+- Properties such as `it.jdbcUrl`, `it.dbUser`, and `it.dbPassword` must be passed into the **forked test JVM**. `System.getProperty` differs from `System.getenv`; pick one clear contract.
+- Test cleanup should remove data created by the test or reset the DB afterward to avoid test-order dependence.
+- When running in parallel, give each test job its own DB/schema/namespace or use a resource lock.
+- Review timeouts, network ACLs, image provenance, patch versions, and Docker/CI resource quotas.
 
-## 17. Anti-patterns và cách sửa
+## 17. Anti-Patterns and Fixes
 
-### Anti-pattern A: “Đã dùng `mustRunAfter` nên database chắc chắn đã chạy”
+### Anti-pattern A: “Used `mustRunAfter`, so the database definitely started”
 
 ~~~kotlin
 tasks.named("integrationTest") {
@@ -1077,7 +1077,7 @@ tasks.named("integrationTest") {
 }
 ~~~
 
-**Sai nếu startDatabase là bắt buộc**. `mustRunAfter` không schedule start task. Sửa:
+**Wrong if `startDatabase` is mandatory**. `mustRunAfter` does not schedule the start task. Fix:
 
 ~~~kotlin
 tasks.named("integrationTest") {
@@ -1085,11 +1085,11 @@ tasks.named("integrationTest") {
 }
 ~~~
 
-### Anti-pattern B: “Task `docker compose up -d` thành công thì DB ready”
+### Anti-pattern B: “`docker compose up -d` succeeded, so the DB is ready”
 
-Container started không đồng nghĩa DB nhận connection, migrations hoàn tất. Sửa: `--wait` kết hợp healthcheck, và probe schema hoặc app readiness nếu contract yêu cầu.
+Container started does not mean the DB accepts connections or migrations are complete. Fix: use `--wait` combined with a healthcheck, and probe schema or app readiness if required by the contract.
 
-### Anti-pattern C: “Chờ 10 giây là đủ”
+### Anti-pattern C: “Waiting 10 seconds is enough”
 
 ~~~kotlin
 tasks.register("waitForDb") {
@@ -1099,80 +1099,80 @@ tasks.register("waitForDb") {
 }
 ~~~
 
-Đây là **phản ví dụ**, không nên dùng. Dùng bounded polling/health check hoặc Testcontainers wait strategy. Sleep cố định gây chậm trên máy nhanh, vẫn fail trên máy chậm.
+This is an **anti-example**; do not use it. Use bounded polling/health checks or Testcontainers wait strategies. Fixed sleeps slow down fast machines and still fail on slow ones.
 
-### Anti-pattern D: “Finalizer dọn được cả khi máy bị kill”
+### Anti-pattern D: “Finalizers clean up even if the machine is killed”
 
-`finalizedBy` thường chạy khi task được finalize fail, nhưng process crash/kill có thể cắt ngang. Thêm CI `finally` cleanup và TTL.
+`finalizedBy` usually runs when the finalized task fails, yet a process crash or kill can cut it off. Add CI `finally` cleanup and TTLs.
 
-### Anti-pattern E: “Mỗi integrationTest tự up/down một DB dùng chung”
+### Anti-pattern E: “Every `integrationTest` starts and stops one shared DB”
 
-Nếu nhiều projects cùng dùng DB, test thứ nhất xong dừng DB của test thứ hai. Sửa: một owner hoặc isolation theo project/CI job; nếu cần giới hạn concurrent Gradle tasks, dùng shared service/maxParallelUsages.
+If multiple projects share a DB, the first finishing test stops the DB underneath the second test. Fix: assign one owner or isolate per project/CI job; to limit concurrent Gradle tasks, use a shared service with `maxParallelUsages`.
 
-### Anti-pattern F: “Test chạy xanh vì Gradle không thực thi nó”
+### Anti-pattern F: “Test stayed green because Gradle didn't run it”
 
-Một task có `UP-TO-DATE` hoặc `NO-SOURCE` không chứng minh behavior hiện tại. Kiểm tra reports/test count, thử `--rerun-tasks` khi cần, và mô hình hóa external state.
+A task marked `UP-TO-DATE` or `NO-SOURCE` does not prove current behavior. Inspect reports/test counts, use `--rerun-tasks` when needed, and model external state.
 
-### Anti-pattern G: “Dùng `dependsOn(test)` thay vì `shouldRunAfter(test)` cho mọi integration suite”
+### Anti-pattern G: “Using `dependsOn(test)` instead of `shouldRunAfter(test)` for every integration suite”
 
-Nếu cần **luôn chạy unit tests trước integration tests**, `dependsOn(test)` là hợp lý. Nhưng trong nhiều dự án bạn muốn chạy riêng `integrationTest` mà không bắt unit test, còn `check` chạy cả hai. Khi đó dùng `shouldRunAfter(test)` và `check.dependsOn(integrationTest)` để giữ quyền chạy độc lập.
+If you **must always run unit tests before integration tests**, `dependsOn(test)` makes sense. However, in many projects you want to run `integrationTest` alone without forcing unit tests, while `check` runs both. In that case, use `shouldRunAfter(test)` and `check.dependsOn(integrationTest)` to preserve independent execution.
 
-## 18. Checklist hoàn thành tích hợp hạ tầng
+## 18. Infrastructure Integration Completion Checklist
 
-- [ ] Integration tests tách biệt khỏi unit tests, có source set/suite và test report riêng.
-- [ ] Tất cả test dependencies nằm trong đúng configuration/suite.
-- [ ] Test thấy production output qua `implementation(project())` hoặc classpath model đúng.
-- [ ] Hạ tầng có một owner cho startup và teardown.
-- [ ] Nếu Gradle quản lý, `integrationTest.dependsOn(startInfra)` được khai báo thực sự.
-- [ ] `startInfra` chỉ báo success sau khi **readiness** thỏa điều kiện.
-- [ ] Có health check, bounded timeout, migrations/seed data nếu cần.
-- [ ] `integrationTest.finalizedBy(stopInfra)` hoặc lifecycle cleanup tương đương.
-- [ ] Có fallback cleanup nếu startup fail một phần hoặc CI/Gradle bị kill.
-- [ ] Không dùng `mustRunAfter`/`shouldRunAfter` thay `dependsOn` cho prerequisite.
-- [ ] Không dùng fixed sleep làm readiness.
-- [ ] Port, namespace, DB/schema và Compose project được cô lập khi parallel.
-- [ ] External state được xử lý đúng trong Gradle up-to-date/build-cache model.
-- [ ] Test task không bị `NO-SOURCE` hoặc bị skip ngoài ý muốn.
-- [ ] Test thật sự chạm service và có assertions có ý nghĩa.
-- [ ] Lệnh `check` có đưa suite integration vào graph khi policy yêu cầu.
-- [ ] CI có timeouts, logs, XML/HTML reports, failure triage, secret redaction.
-- [ ] Không chứa production data/secret trong local demo hay test logs.
-- [ ] Có quy trình chạy local và CI cùng contract environment rõ ràng.
+- [ ] Integration tests are separated from unit tests with dedicated source sets/suites and test reports.
+- [ ] All test dependencies live in the proper configuration/suite.
+- [ ] Tests see production outputs via `implementation(project())` or proper classpath modeling.
+- [ ] Infrastructure has a single owner for startup and teardown.
+- [ ] If managed by Gradle, `integrationTest.dependsOn(startInfra)` is explicitly declared.
+- [ ] `startInfra` reports success only after **readiness** conditions are satisfied.
+- [ ] Health checks, bounded timeouts, and migrations/seed data are present where needed.
+- [ ] `integrationTest.finalizedBy(stopInfra)` or equivalent lifecycle cleanup is configured.
+- [ ] Fallback cleanup exists if startup fails partway or CI/Gradle is killed.
+- [ ] `mustRunAfter`/`shouldRunAfter` is never used instead of `dependsOn` for prerequisites.
+- [ ] Fixed sleeps are never used as readiness checks.
+- [ ] Ports, namespaces, DBs/schemas, and Compose projects are isolated during parallel runs.
+- [ ] External state is handled appropriately in Gradle's up-to-date/build-cache model.
+- [ ] Test tasks are neither `NO-SOURCE` nor silently skipped.
+- [ ] Tests actually exercise the service and contain meaningful assertions.
+- [ ] `check` includes the integration suite in the graph when policy requires it.
+- [ ] CI includes timeouts, logs, XML/HTML reports, failure triage, and secret redaction.
+- [ ] No production data or secrets appear in local demos or test logs.
+- [ ] Clear local and CI runbooks and environment contracts are documented.
 
-## 19. Câu hỏi tự kiểm tra
+## 19. Self-Check Questions
 
-1. **Sự khác biệt giữa `testImplementation` và `dependsOn(startDatabase)`?** Cái đầu thêm thư viện vào test classpath; cái sau thêm task prerequisite vào execution graph.
-2. **`mustRunAfter(startDatabase)` có tự chạy startDatabase không?** Không; chỉ có hiệu lực nếu cả hai tasks đã được schedule.
-3. **`shouldRunAfter(test)` có bắt `test` chạy khi gọi `integrationTest` không?** Không.
-4. **`dependsOn(startInfra)` có chắc database đã ready không?** Chỉ khi startInfra thực sự xác minh readiness trước khi báo success.
-5. **`docker compose up -d` có đủ để kết luận PostgreSQL ready không?** Không; cần healthcheck/`--wait`/probe phù hợp.
-6. **`finalizedBy(stopInfra)` làm gì khi integrationTest fail?** Thường vẫn chạy finalizer; không bảo đảm khi process bị kill hoặc prerequisite fail khiến test không chạy.
-7. **JVM Test Suite có tự thêm integrationTest vào `check` không?** Không mặc định; nối `check.dependsOn(testing.suites.named("integrationTest"))` nếu policy muốn.
-8. **Vì sao suite `integrationTest` cần `implementation(project())`?** Để thấy production code và dependencies cần thiết theo model của suite.
-9. **Khi nào dùng Testcontainers thay vì Compose?** Khi muốn test quản lý container lifecycle/dynamic ports, isolation theo test class hoặc suite.
-10. **Có nên để Gradle composeUp cùng lúc với Testcontainers start một DB khác không?** Không nếu không có nhu cầu rõ; cần một owner hạ tầng.
-11. **Vì sao `outputs.upToDateWhen { false }` có thể cần?** External database state thường không được fingerprint bởi task inputs; phải tránh test skip do cache/up-to-date sai.
-12. **`--dry-run` chứng minh gì?** Task graph dự kiến; không chứng minh service ready hay test pass.
-13. **Hai modules dùng một DB có thể chạy `--parallel` an toàn không?** Chỉ khi data isolation/resource lock/lifecycle được thiết kế rõ.
-14. **`pg_isready` có đảm bảo bảng `orders` tồn tại không?** Không, nó kiểm tra database server sẵn sàng chấp nhận connection, migrations là việc khác.
-15. **Test `SELECT 1` có thể pass mà DAO test fail không?** Có, khi schema sai/migrations chưa chạy.
-16. **Test Docker/Compose không chạy khi máy không có Docker là lỗi Java?** Không; là lỗi prerequisite infrastructure/runtime environment.
-17. **Khi Gradle test bị `NO-SOURCE`, xem gì?** Source paths, registration, JUnit discovery, test task report.
-18. **Có nên hard-code `localhost:5432` cho Testcontainers?** Không; đọc host/mapped port hoặc JDBC URL từ container.
-19. **Gradle Build Service `maxParallelUsages` khóa các CI jobs độc lập không?** Không; nó phối hợp tasks có dùng service trong cùng Gradle build.
-20. **Một pipeline đáng tin cần những bước nào?** Setup/readiness, schema/data prep, test thực, teardown cuối cùng và evidence/logs.
+1. **Difference between `testImplementation` and `dependsOn(startDatabase)`?** The first adds a library to the test classpath; the second adds a prerequisite task to the execution graph.
+2. **Does `mustRunAfter(startDatabase)` run `startDatabase` automatically?** No; it takes effect only if both tasks are already scheduled.
+3. **Does `shouldRunAfter(test)` force `test` to run when calling `integrationTest`?** No.
+4. **Does `dependsOn(startInfra)` guarantee the database is ready?** Only if `startInfra` actually verifies readiness before reporting success.
+5. **Is `docker compose up -d` enough to conclude PostgreSQL is ready?** No; use a healthcheck/`--wait`/probe as appropriate.
+6. **What does `finalizedBy(stopInfra)` do when `integrationTest` fails?** Usually still runs the finalizer; not guaranteed if the process is killed or a prerequisite fails so the test never runs.
+7. **Does JVM Test Suite automatically add `integrationTest` to `check`?** Not by default; wire `check.dependsOn(testing.suites.named("integrationTest"))` if policy dictates.
+8. **Why does the `integrationTest` suite need `implementation(project())`?** To see the project's production code and required dependencies under the suite model.
+9. **When use Testcontainers instead of Compose?** When tests should manage container lifecycles, dynamic ports, and isolation per test class or suite.
+10. **Should Gradle `composeUp` start another DB simultaneously while Testcontainers manages one?** No, unless there is a clear reason; keep one infrastructure owner.
+11. **Why might `outputs.upToDateWhen { false }` be needed?** External database state is usually not fingerprinted by task inputs; tests must not be skipped due to stale cache/up-to-date status.
+12. **What does `--dry-run` prove?** The planned task graph; it does not prove services are ready or tests pass.
+13. **Can two modules sharing one DB run `--parallel` safely?** Only when data isolation, resource locks, and lifecycle are explicitly designed.
+14. **Does `pg_isready` guarantee the `orders` table exists?** No, it checks whether the database server is accepting connections; migrations are separate.
+15. **Can `SELECT 1` pass while a DAO test fails?** Yes, when the schema is wrong or migrations have not run.
+16. **Is a Docker/Compose test failing on a machine without Docker a Java bug?** No; it is a missing infrastructure/runtime prerequisite.
+17. **When a Gradle test reports `NO-SOURCE`, what should you inspect?** Source paths, registrations, JUnit discovery, and the test task report.
+18. **Should `localhost:5432` be hardcoded for Testcontainers?** No; read host/mapped port or JDBC URL from the container.
+19. **Does Gradle Build Service `maxParallelUsages` lock independent CI jobs?** No; it coordinates tasks using the service within a single Gradle build.
+20. **What steps does a reliable pipeline need?** Setup/readiness, schema/data prep, real tests, final teardown, and evidence/logs.
 
-## 20. Nguồn chính thức và đọc thêm
+## 20. Official Sources and Further Reading
 
-- [Gradle — JVM Test Suite Plugin](https://docs.gradle.org/current/userguide/jvm_test_suite_plugin.html): đăng ký `integrationTest` suite, JUnit Jupiter, `implementation(project())`, `shouldRunAfter`, gắn vào `check`.
-- [Gradle — Testing in JVM Projects](https://docs.gradle.org/current/userguide/java_testing.html): `sourceSets`/`Test` task, test classpath và test reports.
+- [Gradle — JVM Test Suite Plugin](https://docs.gradle.org/current/userguide/jvm_test_suite_plugin.html): registering an `integrationTest` suite, JUnit Jupiter, `implementation(project())`, `shouldRunAfter`, attaching to `check`.
+- [Gradle — Testing in JVM Projects](https://docs.gradle.org/current/userguide/java_testing.html): `sourceSets`/`Test` task, test classpaths, and test reports.
 - [Gradle — Controlling Task Execution](https://docs.gradle.org/current/userguide/controlling_task_execution.html): `dependsOn`, `mustRunAfter`, `shouldRunAfter`, `finalizedBy`, task failures.
-- [Gradle — Task Configuration Avoidance](https://docs.gradle.org/current/userguide/task_configuration_avoidance.html): `tasks.register`, `tasks.named`, TaskProvider và task relationships.
-- [Gradle — Shared Build Services](https://docs.gradle.org/current/userguide/build_services.html): lifecycle, `AutoCloseable`, `usesService`, `maxParallelUsages` và Configuration Cache.
-- [Gradle — Incremental Build](https://docs.gradle.org/current/userguide/incremental_build.html): task inputs/outputs và up-to-date checks.
-- [Gradle — Build Cache](https://docs.gradle.org/current/userguide/build_cache.html): caching và mô hình input.
+- [Gradle — Task Configuration Avoidance](https://docs.gradle.org/current/userguide/task_configuration_avoidance.html): `tasks.register`, `tasks.named`, `TaskProvider`, and task relationships.
+- [Gradle — Shared Build Services](https://docs.gradle.org/current/userguide/build_services.html): lifecycle, `AutoCloseable`, `usesService`, `maxParallelUsages`, and Configuration Cache.
+- [Gradle — Incremental Build](https://docs.gradle.org/current/userguide/incremental_build.html): task inputs/outputs and up-to-date checks.
+- [Gradle — Build Cache](https://docs.gradle.org/current/userguide/build_cache.html): caching and input modeling.
 - [Docker Docs — docker compose up](https://docs.docker.com/reference/cli/docker/compose/up/): `--wait`, `--wait-timeout`, detached services.
-- [Docker Docs — Healthchecks in Compose](https://docs.docker.com/compose/how-tos/startup-order/): health, startup order và service dependencies.
+- [Docker Docs — Healthchecks in Compose](https://docs.docker.com/compose/how-tos/startup-order/): health, startup order, and service dependencies.
 - [Testcontainers — JUnit 5 Quickstart](https://java.testcontainers.org/quickstart/junit_5_quickstart/): JUnit integration, `@Container`, lifecycle, dynamic ports.
-- [Testcontainers — JUnit Jupiter Integration](https://java.testcontainers.org/test_framework_integration/junit_5/): static/instance container lifecycle và parallelism limitations.
-- [Testcontainers — PostgreSQL Module](https://java.testcontainers.org/modules/databases/postgres/): JDBC URL, driver dependencies và PostgreSQL container.
+- [Testcontainers — JUnit Jupiter Integration](https://java.testcontainers.org/test_framework_integration/junit_5/): static/instance container lifecycle and parallelism limitations.
+- [Testcontainers — PostgreSQL Module](https://java.testcontainers.org/modules/databases/postgres/): JDBC URL, driver dependencies, and the PostgreSQL container.

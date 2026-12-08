@@ -1,10 +1,10 @@
-# Cấu hình host
+# Host Configuration
 
-Trong tích hợp ứng dụng, host là môi trường hoặc điểm kết nối mà một thành phần phần mềm sử dụng để cung cấp hay truy cập dịch vụ. Cấu hình host mô tả cách ứng dụng được đặt trong môi trường đó và cách các thành phần khác tìm thấy, kết nối, xác thực và trao đổi dữ liệu với nó.
+In application integration, a host is the environment or connection endpoint that a software component uses to provide or access services. Host configuration describes how the application is placed in that environment and how other components locate, connect to, authenticate with, and exchange data with it.
 
-Với một DSL tích hợp ứng dụng (*application integration DSL*), cấu hình host có thể khai báo tên dịch vụ, hostname, địa chỉ bind, port, protocol, base URL, TLS, proxy, route, authentication, timeout, health check và các thiết lập phụ thuộc môi trường. DSL biến các giá trị này thành một mô hình có cấu trúc để compiler, integration runtime hoặc deployment tool kiểm tra và sử dụng.
+For an *application integration DSL*, host configuration can declare service names, hostnames, bind addresses, ports, protocols, base URLs, TLS, proxies, routes, authentication, timeouts, health checks, and environment-dependent settings. The DSL turns these values into a structured model for the compiler, integration runtime, or deployment tools to validate and use.
 
-Ví dụ:
+Example:
 
 ~~~text
 host "catalog-api" {
@@ -27,21 +27,21 @@ host "catalog-api" {
 }
 ~~~
 
-Đây là cú pháp minh họa. Một DSL thực tế có thể dùng cấu trúc khác, nhưng cần làm rõ host nào được cấu hình, địa chỉ nào được bind, endpoint nào được công bố và quy tắc bảo mật nào áp dụng.
+This is illustrative syntax. A real DSL may use a different structure, yet it must clarify which host is configured, which address is bound, which endpoint is advertised, and which security rules apply.
 
-## 1. Host trong tích hợp ứng dụng
+## 1. Hosts in Application Integration
 
-Từ host có nhiều nghĩa tùy ngữ cảnh. Trong tích hợp ứng dụng, cần phân biệt ít nhất ba khái niệm:
+The word "host" has multiple meanings depending on context. In application integration, distinguish at least three concepts:
 
-- **Host application:** ứng dụng chủ hoặc nền tảng chứa, gọi hoặc mở rộng thành phần tích hợp.
-- **Network host:** máy chủ hoặc địa chỉ mạng mà một dịch vụ chạy trên đó.
-- **Hostname trong URL:** phần hostname của địa chỉ dùng để định vị một endpoint.
+- **Host application:** the host application or platform housing, invoking, or extending the integration component.
+- **Network host:** the server or network address on which a service runs.
+- **Hostname in a URL:** the hostname portion of the address used to locate an endpoint.
 
-Ví dụ, một plugin DSL có thể chạy bên trong host application là hệ thống quản lý đơn hàng. Plugin gọi network host catalog.internal.example.com qua endpoint HTTPS có base path /api.
+For example, a DSL plugin may run inside a host application such as an order management system. The plugin calls the network host `catalog.internal.example.com` over an HTTPS endpoint with base path `/api`.
 
-### 1.1. Host application
+### 1.1. Host Application
 
-Host application là ứng dụng lớn hơn cung cấp môi trường cho module, plugin, adapter hoặc extension hoạt động. Host application có thể quản lý lifecycle, configuration, logging, security context và dependency injection.
+A host application is the larger application providing the environment for modules, plugins, adapters, or extensions to operate. The host application may manage lifecycles, configuration, logging, security contexts, and dependency injection.
 
 ~~~text
 Host application: Order Management System
@@ -50,11 +50,11 @@ Runtime:          Integration runtime
 External service: pricing.internal.example.com
 ~~~
 
-Trong trường hợp này, cấu hình host application có thể xác định extension được nạp như thế nào, cấu hình nào được kế thừa, service nào được đăng ký và quyền nào được cấp.
+In this case, host application configuration can determine how extensions are loaded, which settings are inherited, which services are registered, and which permissions are granted.
 
-### 1.2. Network host
+### 1.2. Network Host
 
-Network host là máy hoặc địa chỉ mà ứng dụng có thể kết nối. Host có thể được xác định bằng DNS name, IP address hoặc service discovery name.
+A network host is a machine or address an application can connect to. Hosts can be identified by DNS names, IP addresses, or service discovery names.
 
 ~~~text
 catalog.internal.example.com
@@ -62,9 +62,9 @@ catalog.internal.example.com
 catalog-api.service.local
 ~~~
 
-Hostname thường ổn định hơn IP vì DNS hoặc service discovery có thể ánh xạ hostname đến địa chỉ hiện tại.
+Hostnames are typically more stable than IPs because DNS or service discovery can map a hostname to the current address.
 
-### 1.3. Hostname trong URL
+### 1.3. Hostname in a URL
 
 ~~~text
 https://catalog.example.com:8443/api/v2/items?limit=20
@@ -72,30 +72,30 @@ https://catalog.example.com:8443/api/v2/items?limit=20
         scheme  host           port path          query
 ~~~
 
-Hostname xác định host đích; port xác định cổng dịch vụ; path xác định resource hoặc route. Một cấu hình host tốt không gộp tất cả thành một chuỗi khó kiểm tra nếu các thành phần cần được thay đổi độc lập.
+The hostname identifies the target host; the port identifies the service port; the path identifies the resource or route. Good host configuration avoids merging all of them into a single hard-to-validate string when components must vary independently.
 
-### 1.4. Host và service
+### 1.4. Hosts and Services
 
-Host là nơi hoặc địa chỉ kết nối; service là chức năng mà ứng dụng cung cấp. Một host có thể cung cấp nhiều service qua các port hoặc path khác nhau. Một service cũng có thể chạy trên nhiều host instance để tăng khả năng chịu lỗi và mở rộng.
+A host is the location or address connected to; a service is the functionality an application provides. One host can expose multiple services across different ports or paths. Conversely, one service can run across multiple host instances for fault tolerance and scaling.
 
-## 2. Mục tiêu của cấu hình host
+## 2. Goals of Host Configuration
 
-Cấu hình host cần giúp hệ thống trả lời các câu hỏi:
+Host configuration must help the system answer:
 
-1. Thành phần tích hợp chạy trong host application nào?
-2. Dịch vụ nằm ở đâu và được định danh bằng tên nào?
-3. Ứng dụng bind vào interface và port nào?
-4. Client kết nối bằng protocol nào?
-5. Endpoint công khai và endpoint nội bộ có khác nhau không?
-6. TLS và trust policy nào được áp dụng?
-7. Proxy, gateway và routing được cấu hình ra sao?
-8. Client xác thực với host bằng cách nào?
-9. Timeout, retry và connection pool có giới hạn nào?
-10. Hệ thống xác định host khỏe mạnh bằng cách nào?
-11. Giá trị nào khác nhau giữa development, staging và production?
-12. Làm sao kiểm tra cấu hình trước khi chạy?
+1. Which host application does the integration component run in?
+2. Where is the service located and by what name is it identified?
+3. Which interface and port does the application bind to?
+4. Which protocol do clients use to connect?
+5. Do public and internal endpoints differ?
+6. Which TLS and trust policies apply?
+7. How are proxies, gateways, and routing configured?
+8. How do clients authenticate with the host?
+9. What limits apply to timeouts, retries, and connection pools?
+10. How does the system determine whether the host is healthy?
+11. Which values differ across development, staging, and production?
+12. How is configuration validated before running?
 
-### 2.1. Cấu hình có thể tái sử dụng
+### 2.1. Reusable Configuration
 
 ~~~text
 hostProfile "internal-api" {
@@ -110,17 +110,17 @@ client "catalog-client" {
 }
 ~~~
 
-Tái sử dụng giúp giảm cấu hình lặp, nhưng cần tránh làm một profile chung chứa quá nhiều ngoại lệ khiến khó hiểu giá trị hiệu lực.
+Reuse reduces duplicated config, though avoid stuffing a shared profile with so many exceptions that effective values become hard to trace.
 
-### 2.2. Cấu hình tĩnh và cấu hình runtime
+### 2.2. Static vs. Runtime Configuration
 
-Một số giá trị được biết khi build hoặc deploy, như service name và default port. Những giá trị khác chỉ có khi runtime khởi động, như secret, DNS result hoặc port được cấp động.
+Some values are known at build or deploy time, such as service names and default ports. Others exist only at runtime startup, such as secrets, DNS results, or dynamically assigned ports.
 
-DSL cần xác định giai đoạn resolve từng giá trị để tránh đọc secret hoặc gọi network trong lúc compile nếu không cần thiết.
+The DSL must define the resolution phase for each value to avoid reading secrets or making network calls during compilation unnecessarily.
 
-## 3. Mô hình host trong DSL
+## 3. Host Model in a DSL
 
-Một mô hình host có thể chia thành các phần:
+A host model can be divided into parts:
 
 ~~~text
 HostConfiguration
@@ -139,82 +139,82 @@ HostConfiguration
 
 ### 3.1. Identity
 
-Identity chứa tên logic, ID, namespace hoặc service name. Nó giúp các module tham chiếu host mà không cần lặp hostname và port ở mọi nơi.
+Identity holds the logical name, ID, namespace, or service name. It allows modules to reference a host without repeating hostnames and ports everywhere.
 
 ### 3.2. Binding
 
-Binding xác định interface và port mà server lắng nghe trên máy hoặc container.
+Binding specifies the interface and port on which the server listens on a machine or container.
 
-### 3.3. Advertised endpoint
+### 3.3. Advertised Endpoint
 
-Advertised endpoint là địa chỉ client sử dụng để truy cập dịch vụ. Nó có thể khác binding address do reverse proxy, load balancer, NAT hoặc service mesh.
+The advertised endpoint is the address clients use to reach the service. It may differ from the binding address due to reverse proxies, load balancers, NAT, or service meshes.
 
-### 3.4. Protocol và security
+### 3.4. Protocol and Security
 
-Phần này quy định HTTP, HTTPS, gRPC, WebSocket hoặc protocol khác, cùng TLS, certificate và authentication.
+This section governs HTTP, HTTPS, gRPC, WebSockets, or other protocols, along with TLS, certificates, and authentication.
 
-### 3.5. Connection policy
+### 3.5. Connection Policy
 
-Connection policy điều khiển timeout, retry, pool, keep-alive, circuit breaker và giới hạn tài nguyên.
+Connection policies control timeouts, retries, pooling, keep-alive, circuit breakers, and resource limits.
 
 ### 3.6. Environment
 
-Environment xác định profile và giá trị hiệu lực cho local, test, staging hoặc production.
+Environment specifies profiles and effective values for local, test, staging, or production.
 
-## 4. Hostname và DNS
+## 4. Hostnames and DNS
 
-DNS ánh xạ hostname sang một hoặc nhiều địa chỉ IP. Ứng dụng thường nên kết nối bằng hostname thay vì gắn cứng một IP nếu môi trường hỗ trợ DNS ổn định.
+DNS maps a hostname to one or more IP addresses. Applications should generally connect by hostname rather than hardcoding an IP if the environment supports stable DNS.
 
-### 4.1. Fully qualified domain name
+### 4.1. Fully Qualified Domain Names
 
-FQDN là tên miền đầy đủ, ví dụ:
+An FQDN is a complete domain name, for example:
 
 ~~~text
 catalog.api.example.com
 ~~~
 
-Tên miền cần được quản lý trong DNS zone phù hợp. Cấu hình nên tránh phụ thuộc vào hostname chỉ tồn tại trên máy của một developer.
+Domain names must be managed in the appropriate DNS zone. Configurations should avoid relying on hostnames that exist only on a single developer's machine.
 
-### 4.2. Internal và public hostname
+### 4.2. Internal vs. Public Hostnames
 
 ~~~text
 Public:   catalog.example.com
 Internal: catalog.service.local
 ~~~
 
-Public hostname được truy cập từ Internet hoặc mạng công khai theo policy. Internal hostname chỉ phân giải trong mạng riêng hoặc service discovery nội bộ.
+Public hostnames are accessed from the Internet or public networks per policy. Internal hostnames resolve only inside private networks or internal service discovery.
 
-Không nên dùng public endpoint cho luồng nội bộ nếu điều đó làm tăng bề mặt tấn công hoặc đi vòng qua network path không cần thiết.
+Never use public endpoints for internal traffic if doing so increases attack surface or routes unnecessarily outside the private network path.
 
-### 4.3. DNS resolution
+### 4.3. DNS Resolution
 
-Khi client kết nối, DNS resolver có thể trả một hoặc nhiều IP. Kết quả có thể được cache theo TTL. Cấu hình host cần tính đến việc IP thay đổi và không nên cache vô thời hạn.
+When a client connects, the DNS resolver may return one or more IPs. Results may be cached according to TTL. Host configuration must account for IP changes and never cache indefinitely.
 
-### 4.4. DNS failure
+### 4.4. DNS Failures
 
-Các tình huống thường gặp:
+Common scenarios:
 
-- Hostname không tồn tại.
-- DNS server không phản hồi.
-- Bản ghi chưa được cập nhật.
-- Client dùng resolver hoặc search domain khác dự kiến.
-- Split-horizon DNS trả kết quả khác nhau giữa mạng nội bộ và bên ngoài.
+- Hostname does not exist.
+- DNS server does not respond.
+- Record has not been updated yet.
+- Client uses a different resolver or search domain than expected.
+- Split-horizon DNS returns different answers inside vs. outside the private network.
 
-Diagnostics nên phân biệt lỗi DNS với lỗi TCP connection, TLS handshake hoặc HTTP response.
+Diagnostics should distinguish DNS errors from TCP connection, TLS handshake, or HTTP response errors.
 
-### 4.5. DNS và failover
+### 4.5. DNS and Failover
 
-DNS có thể trả nhiều địa chỉ hoặc thay đổi record để hỗ trợ failover. Tuy nhiên, TTL, resolver cache và client connection pool có thể làm failover không tức thời.
+DNS can return multiple addresses or update records to support failover. However, TTLs, resolver caches, and client connection pools can prevent failover from being instantaneous.
 
-### 4.6. Host alias
+### 4.6. Host Aliases
 
-Alias giúp một tên ổn định trỏ đến dịch vụ hoặc môi trường. Cần quản lý vòng đời alias và tránh tái sử dụng alias khiến client vô tình kết nối đến hệ thống khác.
+Aliases let a stable name point to a service or environment. Manage alias lifecycles and avoid reusing aliases in ways that could accidentally connect clients to the wrong system.
 
-## 5. Bind address và advertised address
+## 5. Bind Addresses and Advertised Addresses
 
-Server cần bind vào một địa chỉ local để lắng nghe kết nối. Client cần một địa chỉ có thể truy cập từ mạng của nó. Hai địa chỉ này có thể khác nhau.
+Servers need a local address to bind and listen for connections. Clients need an address reachable from their network. These two addresses can differ.
 
-### 5.1. Bind address
+### 5.1. Bind Address
 
 ~~~text
 server {
@@ -223,7 +223,7 @@ server {
 }
 ~~~
 
-Địa chỉ 0.0.0.0 thường có nghĩa lắng nghe trên mọi IPv4 interface. Nó không phải địa chỉ mà client nên dùng để truy cập từ xa.
+`0.0.0.0` typically means listening on all IPv4 interfaces. It is not an address remote clients should use to connect.
 
 ### 5.2. Loopback
 
@@ -231,17 +231,17 @@ server {
 bindAddress = "127.0.0.1"
 ~~~
 
-Loopback chỉ nhận kết nối từ cùng host. Đây là lựa chọn phù hợp cho service chỉ được truy cập qua local proxy hoặc sidecar, nhưng sẽ không nhận kết nối trực tiếp từ máy khác.
+Loopback accepts connections only from the same host. It suits services accessed exclusively via a local proxy or sidecar, and will not accept direct connections from other machines.
 
-### 5.3. Bind vào interface cụ thể
+### 5.3. Binding to a Specific Interface
 
 ~~~text
 bindAddress = "10.20.5.18"
 ~~~
 
-Bind vào một interface cụ thể giúp giới hạn phạm vi lắng nghe. Tuy nhiên, cấu hình này phụ thuộc network interface có tồn tại trong môi trường đích hay không.
+Binding to a specific interface limits the listening scope. However, this configuration depends on that network interface existing in the target environment.
 
-### 5.4. Advertised address
+### 5.4. Advertised Address
 
 ~~~text
 server {
@@ -253,25 +253,25 @@ server {
 }
 ~~~
 
-Ví dụ server lắng nghe HTTP ở port 8080 phía sau reverse proxy, còn client kết nối HTTPS ở port 443. Nếu ứng dụng tạo absolute URL hoặc redirect, nó cần biết advertised endpoint.
+For example, the server listens on HTTP port 8080 behind a reverse proxy, while clients connect over HTTPS on port 443. If the application builds absolute URLs or redirects, it needs to know the advertised endpoint.
 
-### 5.5. IPv4 và IPv6
+### 5.5. IPv4 and IPv6
 
-Một host có thể hỗ trợ IPv4, IPv6 hoặc cả hai. Cấu hình cần xác định cách parse địa chỉ, cách chọn interface và cách biểu diễn IPv6 trong URL. IPv6 literal trong URL thường được đặt trong dấu ngoặc vuông.
+A host may support IPv4, IPv6, or both. Configuration must define how addresses are parsed, interfaces chosen, and IPv6 represented in URLs. IPv6 literals in URLs are typically enclosed in square brackets.
 
-### 5.6. Port
+### 5.6. Ports
 
-Port là số nguyên trong khoảng 1 đến 65535. Port thấp có thể cần quyền đặc biệt tùy hệ điều hành. Port 0 thường yêu cầu hệ điều hành chọn port khả dụng; nếu dùng port động, runtime cần công bố port thực tế cho client hoặc service discovery.
+A port is an integer from 1 to 65535. Low port numbers may require special OS privileges. Port 0 typically asks the OS to pick an available port; if using dynamic ports, the runtime must publish the actual port to clients or service discovery.
 
-## 6. Endpoint và URL
+## 6. Endpoints and URLs
 
-Endpoint là địa chỉ cùng thông tin cần thiết để gọi một dịch vụ. Trong HTTP integration, endpoint thường gồm scheme, hostname, port và base path.
+An endpoint is the address plus details needed to call a service. In HTTP integrations, an endpoint usually consists of scheme, hostname, port, and base path.
 
 ~~~text
 https://catalog.example.com:8443/api/v2
 ~~~
 
-### 6.1. Tách endpoint thành thành phần
+### 6.1. Splitting Endpoints into Components
 
 ~~~text
 endpoint "catalog" {
@@ -282,69 +282,69 @@ endpoint "catalog" {
 }
 ~~~
 
-Tách thành phần giúp validator kiểm tra scheme, port, hostname và path riêng.
+Splitting components lets validators check scheme, port, hostname, and path individually.
 
-### 6.2. Default port
+### 6.2. Default Ports
 
-HTTP thường dùng port 80 và HTTPS thường dùng port 443 nếu không chỉ định port. DSL cần quy định có materialize default port hay để URL resolver xử lý.
+HTTP defaults to port 80 and HTTPS defaults to port 443 if omitted. The DSL must define whether to materialize default ports or leave resolution to the URL resolver.
 
-### 6.3. Base path
+### 6.3. Base Path
 
-Base path giúp client gọi nhiều resource trên cùng API:
+A base path allows clients to call multiple resources on the same API:
 
 ~~~text
 basePath = "/api/v2"
 ~~~
 
-Khi ghép path, cần quy định xử lý dấu slash để tránh tạo đường dẫn lặp slash hoặc vô tình bỏ mất segment.
+When joining paths, define slash handling rules to avoid producing double slashes or accidentally dropping segments.
 
-### 6.4. Query parameter
+### 6.4. Query Parameters
 
-Query parameter thường thuộc request cụ thể, không nên gộp vào host identity nếu nó thay đổi theo thao tác. Ví dụ page=2 là tham số truy vấn, không phải một phần của host.
+Query parameters typically belong to specific requests and should not be baked into host identity if they vary per operation. For example, `page=2` is a query parameter, not part of the host.
 
-### 6.5. URL normalization
+### 6.5. URL Normalization
 
-Có thể chuẩn hóa hostname về lowercase và xử lý default port. Path có semantics riêng, vì vậy không nên tự đổi case hoặc decode/encode tùy tiện.
+Hostnames can be normalized to lowercase and default ports resolved. Paths have specific semantics, so avoid changing case or encoding/decoding arbitrarily.
 
-### 6.6. Endpoint validation
+### 6.6. Endpoint Validation
 
-Validator nên kiểm tra scheme có được hỗ trợ không, hostname hoặc IP có đúng format không, port nằm trong phạm vi hợp lệ, base path có cú pháp phù hợp, URL không chứa credential nhúng trực tiếp và protocol/TLS setting có tương thích không.
+Validators should check that the scheme is supported, hostname or IP format is valid, port is in range, base path syntax is valid, URLs do not embed raw credentials, and protocol/TLS settings are compatible.
 
-## 7. Protocol và transport
+## 7. Protocols and Transport
 
-Host config cần xác định protocol mà client và server dùng để trao đổi dữ liệu.
+Host config must define which protocol clients and servers use to exchange data.
 
-### 7.1. HTTP và HTTPS
+### 7.1. HTTP and HTTPS
 
-HTTP là giao thức request-response phổ biến cho web API. HTTPS là HTTP chạy trên TLS để bảo vệ dữ liệu truyền và xác minh server.
+HTTP is the standard request-response protocol for web APIs. HTTPS is HTTP over TLS to protect data in transit and authenticate the server.
 
-### 7.2. HTTP/1.1, HTTP/2 và HTTP/3
+### 7.2. HTTP/1.1, HTTP/2, and HTTP/3
 
-Các phiên bản HTTP có khác biệt về framing, multiplexing và transport. Client/server cần thống nhất phiên bản được hỗ trợ và cách thương lượng protocol.
+HTTP versions differ in framing, multiplexing, and transport. Clients and servers must agree on supported versions and protocol negotiation.
 
 ### 7.3. gRPC
 
-gRPC thường dùng HTTP/2 và schema message được định nghĩa bằng Protocol Buffers. Host config có thể cần authority, TLS, service name và deadline.
+gRPC typically uses HTTP/2 and message schemas defined in Protocol Buffers. Host config may require authority, TLS, service names, and deadlines.
 
-### 7.4. WebSocket
+### 7.4. WebSockets
 
-WebSocket cung cấp kết nối hai chiều lâu dài. Cấu hình cần quan tâm handshake, proxy upgrade, idle timeout và giới hạn connection.
+WebSockets provide long-lived bidirectional connections. Configuration must address handshakes, proxy upgrades, idle timeouts, and connection limits.
 
-### 7.5. TCP và UDP
+### 7.5. TCP and UDP
 
-Một integration có thể dùng protocol tầng transport trực tiếp. Khi đó cấu hình cần host, port, TLS nếu có, framing, encoding và timeout đọc/ghi.
+An integration may use transport-layer protocols directly. Configuration then requires host, port, TLS if used, framing, encoding, and read/write timeouts.
 
-### 7.6. Protocol compatibility
+### 7.6. Protocol Compatibility
 
-Không nên giả định chỉ cần hostname và port là đủ. Client và server phải tương thích về protocol, version, serialization và authentication scheme.
+Never assume hostname and port alone suffice. Clients and servers must align on protocol, version, serialization, and authentication schemes.
 
-## 8. TLS và certificate
+## 8. TLS and Certificates
 
-TLS bảo vệ dữ liệu truyền giữa client và server. Host config cần xác định khi nào TLS được bật và client tin cậy certificate nào.
+TLS protects data transferred between clients and servers. Host config must specify when TLS is enabled and which certificates clients trust.
 
-### 8.1. TLS cho outbound connection
+### 8.1. TLS for Outbound Connections
 
-Khi DSL cấu hình client gọi một host:
+When the DSL configures a client calling a host:
 
 ~~~text
 client "catalog-client" {
@@ -356,11 +356,11 @@ client "catalog-client" {
 }
 ~~~
 
-Client xác minh certificate chain và hostname theo trust policy.
+The client verifies the certificate chain and hostname against the trust policy.
 
-### 8.2. TLS cho inbound server
+### 8.2. TLS for Inbound Servers
 
-Server có thể cần certificate và private key để phục vụ HTTPS:
+A server may require a certificate and private key to serve HTTPS:
 
 ~~~text
 server "catalog" {
@@ -372,35 +372,35 @@ server "catalog" {
 }
 ~~~
 
-Private key phải được lấy từ secret manager hoặc secure volume. Không lưu plaintext private key trong file DSL hoặc source control.
+Private keys must be fetched from a secret manager or secure volume. Never store plaintext private keys in DSL files or source control.
 
-### 8.3. Certificate chain
+### 8.3. Certificate Chains
 
-Certificate có thể được ký bởi intermediate CA và root CA. Client cần trust anchor phù hợp và chain đầy đủ. Thiếu intermediate certificate có thể khiến handshake thất bại dù certificate leaf còn hạn.
+Certificates may be signed by an intermediate CA and root CA. Clients need the right trust anchors and full chain. Missing intermediate certificates can break handshakes even when the leaf certificate is unexpired.
 
-### 8.4. Hostname verification
+### 8.4. Hostname Verification
 
-Certificate cần phù hợp hostname mà client sử dụng, thường qua Subject Alternative Name. Tắt hostname verification làm suy yếu xác thực server và không nên được dùng như cách sửa lỗi cấu hình.
+Certificates must match the hostname the client connects to, typically via Subject Alternative Name. Disabling hostname verification weakens server authentication and must never be used to bypass configuration bugs.
 
 ### 8.5. Mutual TLS
 
-mTLS yêu cầu cả client và server trình certificate để xác thực lẫn nhau. Host config có thể cần client certificate, key reference và trust profile của server.
+mTLS requires both client and server to present certificates to authenticate each other. Host config may require a client certificate, key reference, and server trust profile.
 
-### 8.6. Certificate rotation
+### 8.6. Certificate Rotation
 
-Certificate có thời hạn. Cần có quy trình rotation, overlap certificate cũ/mới, reload và cảnh báo trước expiry.
+Certificates expire. Maintain rotation processes, overlap periods for old/new certificates, reloading, and pre-expiry alerts.
 
-### 8.7. TLS version và cipher policy
+### 8.7. TLS Version and Cipher Policies
 
-Có thể giới hạn phiên bản TLS và cipher suite theo policy bảo mật. Không nên bật protocol cũ chỉ để tương thích một client chưa được nâng cấp mà không đánh giá rủi ro.
+Restrict TLS versions and cipher suites per security policy. Never enable outdated protocols purely for compatibility with an unpatched client without assessing risk.
 
-### 8.8. TLS termination
+### 8.8. TLS Termination
 
-TLS có thể kết thúc tại application, load balancer, API gateway hoặc reverse proxy. Nếu proxy kết thúc TLS rồi gửi HTTP nội bộ, cần bảo vệ đoạn mạng nội bộ và xác định đúng forwarded scheme/host.
+TLS may terminate at the application, load balancer, API gateway, or reverse proxy. If a proxy terminates TLS and forwards internal HTTP, protect the internal network segment and accurately detect forwarded schemes/hosts.
 
-## 9. Reverse proxy và load balancer
+## 9. Reverse Proxies and Load Balancers
 
-Reverse proxy nhận request từ client rồi chuyển tiếp đến một hoặc nhiều backend service.
+A reverse proxy receives client requests and forwards them to one or more backend services.
 
 ~~~text
 Client
@@ -409,48 +409,48 @@ Client
   v
 Reverse Proxy / Load Balancer
   |
-  | HTTP hoặc HTTPS :8080
+  | HTTP or HTTPS :8080
   v
 Application Host
 ~~~
 
-### 9.1. Vì sao dùng reverse proxy?
+### 9.1. Why Use a Reverse Proxy?
 
-- Công bố một endpoint ổn định.
-- Kết thúc TLS ở một điểm tập trung.
-- Route request đến nhiều backend.
-- Cân bằng tải.
-- Áp dụng rate limit hoặc request filtering.
-- Ẩn topology nội bộ.
-- Thu thập access log và metrics.
+- Expose a stable public endpoint.
+- Terminate TLS centrally.
+- Route requests across multiple backends.
+- Balance load.
+- Enforce rate limits or request filtering.
+- Hide internal topology.
+- Collect access logs and metrics.
 
-### 9.2. Forwarded headers
+### 9.2. Forwarded Headers
 
-Proxy có thể gửi các header như Forwarded, X-Forwarded-For, X-Forwarded-Host và X-Forwarded-Proto.
+Proxies may send headers such as `Forwarded`, `X-Forwarded-For`, `X-Forwarded-Host`, and `X-Forwarded-Proto`.
 
-Ứng dụng chỉ nên tin forwarded headers từ proxy được tin cậy. Nếu nhận header giả từ client bất kỳ, ứng dụng có thể tạo URL sai hoặc ghi nhận IP nguồn không chính xác.
+Applications should trust forwarded headers only from trusted proxies. Accepting spoofed headers from arbitrary clients can cause the application to build wrong URLs or log forged source IPs.
 
-### 9.3. Trusted proxy range
+### 9.3. Trusted Proxy Ranges
 
-Host config có thể chỉ định địa chỉ hoặc network range của proxy được phép cung cấp forwarded metadata. Danh sách này cần được cập nhật cùng hạ tầng mạng.
+Host config can specify IP addresses or network ranges of proxies permitted to supply forwarded metadata. Keep this list aligned with network infrastructure.
 
-### 9.4. Load balancing
+### 9.4. Load Balancing
 
-Load balancer có thể phân phối request theo round-robin, least connections, weighted routing hoặc consistent hashing. Health check cần loại backend không khỏe khỏi pool.
+Load balancers distribute requests via round-robin, least connections, weighted routing, or consistent hashing. Health checks must remove unhealthy backends from the pool.
 
-### 9.5. Sticky session
+### 9.5. Sticky Sessions
 
-Sticky session cố định một client vào backend trong một khoảng thời gian. Nó có thể cần thiết với ứng dụng giữ session trong memory, nhưng làm giảm tính linh hoạt khi scale hoặc failover.
+Sticky sessions pin a client to one backend for a period. Necessary for applications keeping session state in memory, though they reduce scaling and failover flexibility.
 
-### 9.6. Proxy timeout
+### 9.6. Proxy Timeouts
 
-Timeout ở client, proxy và backend cần tương thích. Nếu proxy timeout ngắn hơn thời gian xử lý hợp lệ, request có thể bị cắt dù backend vẫn tiếp tục làm việc.
+Client, proxy, and backend timeouts must align. If a proxy timeout is shorter than valid processing time, requests get cut off even while the backend continues working.
 
-## 10. Virtual host và routing
+## 10. Virtual Hosts and Routing
 
-Một server có thể phục vụ nhiều ứng dụng hoặc domain trên cùng IP và port. Virtual host hoặc routing rule xác định request thuộc dịch vụ nào.
+One server can serve multiple applications or domains on the same IP and port. Virtual hosts or routing rules determine which service receives each request.
 
-### 10.1. Host-based routing
+### 10.1. Host-Based Routing
 
 ~~~text
 route {
@@ -464,7 +464,7 @@ route {
 }
 ~~~
 
-### 10.2. Path-based routing
+### 10.2. Path-Based Routing
 
 ~~~text
 route {
@@ -478,69 +478,69 @@ route {
 }
 ~~~
 
-### 10.3. Route precedence
+### 10.3. Route Precedence
 
-Nếu nhiều route cùng match, DSL cần quy định thứ tự hoặc specificity. Ví dụ path prefix cụ thể hơn thường cần ưu tiên hơn prefix tổng quát.
+If multiple routes match, the DSL must define ordering or specificity. For example, more specific path prefixes normally take precedence over broader prefixes.
 
-### 10.4. Rewrite
+### 10.4. Rewrites
 
-Proxy có thể rewrite path trước khi gửi backend. Cần xác định rewrite diễn ra trước hay sau route matching và cách giữ query string.
+Proxies may rewrite paths before forwarding to backends. Define whether rewrites occur before or after route matching and how query strings are preserved.
 
-### 10.5. Redirect
+### 10.5. Redirects
 
-Redirect HTTP sang HTTPS hoặc đổi hostname cần tránh loop. Nếu ứng dụng ở sau proxy, nó cần nhận biết scheme bên ngoài một cách đáng tin cậy.
+Redirecting HTTP to HTTPS or switching hostnames must avoid redirect loops. If the application sits behind a proxy, it must reliably detect the external scheme.
 
-### 10.6. Default route
+### 10.6. Default Routes
 
-Default route có thể nhận request không khớp route nào. Trong môi trường bảo mật, default thường nên từ chối hoặc trả lỗi rõ ràng thay vì chuyển mọi request đến một backend bất kỳ.
+A default route catches unmatched requests. In secure environments, default routes should generally reject or return a clear error rather than forwarding arbitrary requests to an unintended backend.
 
-## 11. Service discovery
+## 11. Service Discovery
 
-Trong hệ thống động, địa chỉ instance có thể thay đổi khi scale, restart hoặc reschedule. Service discovery cho phép client tìm endpoint hiện tại theo service identity.
+In dynamic environments, instance addresses change during scaling, restarts, or rescheduling. Service discovery lets clients locate current endpoints by service identity.
 
-### 11.1. Static endpoint
+### 11.1. Static Endpoints
 
 ~~~text
 endpoint = "https://catalog.internal.example.com"
 ~~~
 
-Static endpoint đơn giản và phù hợp với hệ thống ít thay đổi.
+Static endpoints are simple and fit rarely changing systems.
 
-### 11.2. DNS-based discovery
+### 11.2. DNS-Based Discovery
 
-Client resolve service name qua DNS. DNS có thể trả một hoặc nhiều địa chỉ.
+Clients resolve service names via DNS. DNS may return one or more addresses.
 
-### 11.3. Registry-based discovery
+### 11.3. Registry-Based Discovery
 
-Service registry lưu instance đang hoạt động và metadata. Client hoặc proxy truy vấn registry để tìm backend.
+A service registry tracks active instances and metadata. Clients or proxies query the registry to find backends.
 
-### 11.4. Platform service name
+### 11.4. Platform Service Names
 
-Container orchestrator có thể cung cấp service name ổn định, ví dụ:
+Container orchestrators can provide stable service names, for example:
 
 ~~~text
 http://catalog-api.namespace.svc.cluster.local
 ~~~
 
-Tên cụ thể phụ thuộc nền tảng và namespace.
+Exact naming depends on the platform and namespace.
 
-### 11.5. Discovery health
+### 11.5. Discovery Health
 
-Không phải mọi instance đăng ký đều sẵn sàng nhận traffic. Discovery cần kết hợp readiness/health status và cơ chế loại bỏ instance stale.
+Not every registered instance is ready for traffic. Discovery must combine readiness/health status with mechanisms to evict stale instances.
 
-### 11.6. Discovery cache
+### 11.6. Discovery Caching
 
-Client có thể cache kết quả để giảm truy vấn. TTL quá dài làm chậm failover; TTL quá ngắn tăng tải lên registry hoặc DNS.
+Clients may cache discovery results to reduce queries. Overly long TTLs slow failover; overly short TTLs overload registries or DNS.
 
-## 12. Cấu hình outbound client và inbound server
+## 12. Outbound Client and Inbound Server Configuration
 
-Host config cần phân biệt chiều kết nối.
+Host configuration must distinguish connection direction.
 
-### 12.1. Outbound client
+### 12.1. Outbound Clients
 
-Outbound client chủ động kết nối đến dịch vụ khác. Cấu hình thường gồm remote endpoint, TLS trust, authentication credential, proxy, connect timeout và request timeout, retry, circuit breaker và connection pool.
+An outbound client initiates connections to other services. Configuration typically covers remote endpoint, TLS trust, authentication credentials, proxy, connect timeout, request timeout, retries, circuit breakers, and connection pools.
 
-Ví dụ:
+Example:
 
 ~~~text
 client "inventory" {
@@ -552,11 +552,11 @@ client "inventory" {
 }
 ~~~
 
-### 12.2. Inbound server
+### 12.2. Inbound Servers
 
-Inbound server nhận request từ thành phần khác. Cấu hình thường gồm bind address và listen port, protocol và TLS certificate, virtual host hoặc route, authentication/authorization policy, request size limit, idle timeout và graceful shutdown, health endpoint.
+An inbound server accepts requests from other components. Configuration typically covers bind address and listen port, protocol and TLS certificate, virtual hosts or routes, authentication/authorization policies, request size limits, idle timeout, graceful shutdown, and health endpoints.
 
-Ví dụ:
+Example:
 
 ~~~text
 server "catalog" {
@@ -567,37 +567,37 @@ server "catalog" {
 }
 ~~~
 
-### 12.3. Một ứng dụng vừa là client vừa là server
+### 12.3. Applications Acting as Both Client and Server
 
-Một integration service thường vừa nhận webhook vừa gọi API bên ngoài. Nên mô hình hóa inbound listener và outbound client thành các cấu hình riêng, dù chúng có thể dùng chung host identity hoặc TLS profile.
+An integration service often both receives webhooks and calls external APIs. Model inbound listeners and outbound clients as separate configurations, even when sharing a host identity or TLS profile.
 
-## 13. Authentication và authorization
+## 13. Authentication and Authorization
 
-Kết nối được đến host không có nghĩa request được phép thực hiện. Authentication xác định danh tính; authorization xác định quyền của danh tính đó.
+Reaching a host does not mean requests are permitted. Authentication verifies identity; authorization determines what that identity may do.
 
-### 13.1. API key
+### 13.1. API Keys
 
-API key thường được gửi qua header hoặc cơ chế riêng. Key cần được lưu trong secret manager, có scope và rotation.
+API keys are typically sent in headers or a dedicated mechanism. Keys must live in a secret manager with scoped permissions and rotation.
 
-### 13.2. Basic authentication
+### 13.2. Basic Authentication
 
-Basic authentication gửi username/password được mã hóa theo Base64, không phải mã hóa bảo mật. Chỉ sử dụng qua TLS và ưu tiên phương thức hiện đại hơn nếu có.
+Basic authentication sends Base64-encoded username/password, which is encoding, not encryption. Use only over TLS and prefer stronger schemes when available.
 
 ### 13.3. OAuth 2.0
 
-Client có thể lấy access token từ authorization server rồi gửi đến API resource server. Host config cần phân biệt token endpoint, resource endpoint, client identity, scope và credential source.
+Clients can obtain access tokens from an authorization server and send them to resource servers. Host config must distinguish token endpoint, resource endpoint, client identity, scopes, and credential sources.
 
 ### 13.4. JWT
 
-JWT có thể mang claims và được ký. Resource server cần xác minh signature, issuer, audience, expiry và các claim liên quan.
+JWTs carry signed claims. Resource servers must verify signature, issuer, audience, expiry, and relevant claims.
 
-### 13.5. Mutual TLS identity
+### 13.5. Mutual TLS Identity
 
-mTLS có thể xác thực client ở tầng TLS. Authorization vẫn cần xác định certificate identity được phép gọi resource nào.
+mTLS authenticates clients at the TLS layer. Authorization must still decide which resources a certificate identity may access.
 
-### 13.6. Authorization policy
+### 13.6. Authorization Policies
 
-Server có thể khai báo policy theo route:
+Servers can declare route-level policies:
 
 ~~~text
 route "/admin/**" {
@@ -609,15 +609,15 @@ route "/items/**" {
 }
 ~~~
 
-### 13.7. Không hardcode credential
+### 13.7. Never Hardcode Credentials
 
-Không đưa API key, password, token hoặc private key vào DSL source, repository, log hay artifact. DSL nên tham chiếu secret bằng logical name hoặc secret reference.
+Never place API keys, passwords, tokens, or private keys in DSL source, repositories, logs, or artifacts. DSLs should reference secrets by logical names or secret references.
 
-## 14. Secret và cấu hình nhạy cảm
+## 14. Secrets and Sensitive Configuration
 
-Host configuration thường chứa dữ liệu nhạy cảm như password, client secret, certificate private key hoặc token.
+Host configurations frequently involve sensitive data such as passwords, client secrets, certificate private keys, or tokens.
 
-### 14.1. Secret reference
+### 14.1. Secret References
 
 ~~~text
 auth {
@@ -627,125 +627,125 @@ auth {
 }
 ~~~
 
-Secret reference chỉ xác định secret cần lấy. Runtime dùng identity được cấp quyền để đọc secret từ secret manager.
+A secret reference only identifies which secret to fetch. The runtime uses an authorized identity to retrieve the secret from a secret manager.
 
-### 14.2. Tách secret khỏi config thường
+### 14.2. Separating Secrets from Regular Config
 
-Hostname, port và timeout thường không bí mật. Credential và private key cần được quản lý riêng để có thể rotation và giới hạn truy cập.
+Hostnames, ports, and timeouts are usually non-secret. Credentials and private keys must be managed separately so they can rotate and have restricted access.
 
-### 14.3. Secret injection
+### 14.3. Secret Injection
 
-Secret có thể được đưa vào process qua file mount, environment injection hoặc secret provider API. Cần tránh để secret xuất hiện trong process listing, crash dump hoặc debug output.
+Secrets can be injected via file mounts, environment injection, or secret provider APIs. Keep secrets out of process listings, crash dumps, and debug outputs.
 
 ### 14.4. Rotation
 
-Khi secret thay đổi, client cần refresh credential hoặc reconnect theo quy tắc. Rotation nên tránh downtime và có thể hỗ trợ thời gian overlap giữa credential cũ và mới.
+When secrets change, clients must refresh credentials or reconnect per policy. Rotation should avoid downtime and may support overlap windows accepting both old and new credentials.
 
 ### 14.5. Redaction
 
-Diagnostics có thể báo thiếu secret hoặc secret reference không resolve được, nhưng không được in giá trị secret.
+Diagnostics can report missing secrets or unresolvable references, but must never print secret values.
 
-## 15. Timeout và connection management
+## 15. Timeouts and Connection Management
 
-Host integration cần giới hạn thời gian và tài nguyên để một dịch vụ chậm không làm cạn tài nguyên của client.
+Host integrations must bound time and resources so one slow service cannot exhaust client capacity.
 
-### 15.1. Connect timeout
+### 15.1. Connect Timeout
 
-Connect timeout giới hạn thời gian thiết lập kết nối TCP hoặc transport.
+Limits the time allowed to establish a TCP or transport connection.
 
-### 15.2. TLS handshake timeout
+### 15.2. TLS Handshake Timeout
 
-TLS handshake có thể cần thời gian riêng, đặc biệt khi xác minh certificate hoặc thực hiện client authentication.
+TLS handshakes may need their own bound, particularly during certificate checks or client authentication.
 
-### 15.3. Request timeout
+### 15.3. Request Timeout
 
-Request timeout giới hạn tổng thời gian chờ phản hồi của một request. Cần phân biệt với connect timeout.
+Limits total wait time for a request's response. Distinguish from connect timeout.
 
-### 15.4. Read và write timeout
+### 15.4. Read and Write Timeouts
 
-Read timeout giới hạn thời gian chờ dữ liệu; write timeout giới hạn thời gian gửi dữ liệu. Với stream dài, idle timeout có thể phù hợp hơn một deadline cố định.
+Read timeouts cap waiting for incoming data; write timeouts cap sending data. For long streams, idle timeouts often fit better than fixed total deadlines.
 
-### 15.5. Connection pool
+### 15.5. Connection Pools
 
-Connection pool tái sử dụng kết nối để giảm chi phí handshake và thiết lập transport. Cần cấu hình giới hạn tổng connection, connection mỗi host, idle timeout và thời gian sống tối đa.
+Connection pools reuse connections to cut handshake and transport setup costs. Configure total connection caps, per-host limits, idle timeouts, and maximum lifetimes.
 
-### 15.6. Keep-alive
+### 15.6. Keep-Alive
 
-Keep-alive cho phép tái sử dụng kết nối. Client và proxy cần tương thích về idle timeout để tránh sử dụng connection đã bị peer đóng.
+Keep-alive enables connection reuse. Clients and proxies must coordinate idle timeouts to avoid reusing connections closed by peers.
 
-### 15.7. Deadline propagation
+### 15.7. Deadline Propagation
 
-Trong hệ thống gọi lồng nhau, deadline của request nên được truyền xuống service tiếp theo. Không nên để mỗi tầng chờ timeout đầy đủ khiến tổng thời gian vượt quá giới hạn của caller.
+In nested service calls, request deadlines should propagate downward. Never let each tier wait for a full timeout independently, exceeding the caller's overall budget.
 
-## 16. Retry, backoff và circuit breaker
+## 16. Retries, Backoff, and Circuit Breakers
 
-Retry giúp xử lý lỗi tạm thời, nhưng retry không đúng có thể khuếch đại sự cố.
+Retries handle temporary errors, yet improper retries amplify outages.
 
-### 16.1. Retryable failure
+### 16.1. Retryable Failures
 
-Các lỗi có thể retry tùy tình huống:
+Failures potentially safe to retry depending on context:
 
-- Connection reset.
-- Temporary DNS failure.
-- HTTP 429 theo hướng dẫn retry.
-- Một số HTTP 5xx.
-- Service unavailable tạm thời.
+- Connection resets.
+- Temporary DNS failures.
+- HTTP 429 following retry guidance.
+- Certain HTTP 5xx errors.
+- Temporary service unavailability.
 
-Lỗi xác thực hoặc request sai thường không nên retry vô hạn.
+Authentication errors or invalid requests should never retry indefinitely.
 
-### 16.2. Exponential backoff
+### 16.2. Exponential Backoff
 
 ~~~text
 delay(n) = min(maxDelay, baseDelay * 2^n)
 ~~~
 
-Jitter thêm độ ngẫu nhiên để nhiều client không retry đồng thời.
+Jitter adds randomness so multiple clients do not retry simultaneously.
 
-### 16.3. Retry budget
+### 16.3. Retry Budgets
 
-Cần giới hạn số lần thử, tổng thời gian và tổng request phụ phát sinh. Retry budget giúp tránh một request tạo ra quá nhiều tải.
+Cap retry attempts, total retry duration, and additional requests generated. Retry budgets prevent a single request from creating excessive load.
 
 ### 16.4. Idempotency
 
-Retry một GET thường ít rủi ro hơn retry một thao tác tạo đơn hàng hoặc trừ tiền. Với thao tác có side effect, cần idempotency key hoặc cơ chế deduplication.
+Retrying a GET is typically far safer than retrying an order creation or payment charge. Operations with side effects need idempotency keys or deduplication.
 
-### 16.5. Circuit breaker
+### 16.5. Circuit Breakers
 
 ~~~text
 Closed
-  | lỗi vượt ngưỡng
+  | errors exceed threshold
   v
 Open
-  | hết thời gian chờ
+  | wait duration elapsed
   v
 Half-open
-  | probe thành công --> Closed
-  | probe thất bại ----> Open
+  | probe succeeds --> Closed
+  | probe fails -----> Open
 ~~~
 
-Circuit breaker tạm ngừng gọi host đang lỗi để bảo vệ caller và backend.
+Circuit breakers pause calls to unhealthy hosts to protect both callers and backends.
 
-### 16.6. Retry và circuit breaker phối hợp
+### 16.6. Coordinating Retries and Circuit Breakers
 
-Retry xử lý lỗi tạm thời ở một request; circuit breaker ngăn tiếp tục gọi một dependency đang không khỏe. Cần quy định thứ tự áp dụng, số lần retry và cách tính failure.
+Retries handle transient faults on individual requests; circuit breakers stop hammering an unhealthy dependency. Define application order, retry counts, and how failures are counted.
 
-## 17. Health check và readiness
+## 17. Health Checks and Readiness
 
-Health check giúp nền tảng biết host hoặc service có đang hoạt động và có sẵn sàng nhận traffic hay không.
+Health checks tell platforms whether a host or service is alive and ready to accept traffic.
 
 ### 17.1. Liveness
 
-Liveness cho biết process còn sống và không bị treo. Nếu liveness thất bại liên tục, orchestrator có thể restart process.
+Liveness indicates the process is alive and not deadlocked. Repeated liveness failures prompt orchestrators to restart the process.
 
 ### 17.2. Readiness
 
-Readiness cho biết service đã sẵn sàng nhận request. Một service có thể sống nhưng chưa ready vì đang load config, warm cache hoặc chờ dependency.
+Readiness indicates the service is ready for requests. A service can be alive yet unready while loading configs, warming caches, or waiting for dependencies.
 
-### 17.3. Startup check
+### 17.3. Startup Checks
 
-Startup check cho phép ứng dụng có thời gian khởi động dài trước khi liveness check bắt đầu áp dụng.
+Startup checks give slow-initializing applications time before liveness checks begin enforcing restarts.
 
-### 17.4. Health endpoint
+### 17.4. Health Endpoints
 
 ~~~text
 healthCheck {
@@ -757,17 +757,17 @@ healthCheck {
 }
 ~~~
 
-### 17.5. Dependency health
+### 17.5. Dependency Health
 
-Readiness có thể kiểm tra database hoặc dịch vụ bắt buộc. Tuy nhiên, nếu mọi dependency chập chờn đều làm liveness thất bại, hệ thống có thể restart hàng loạt. Cần xác định dependency nào thực sự quyết định khả năng phục vụ.
+Readiness can verify databases or mandatory services. However, failing liveness whenever any downstream dependency flickers can trigger cascading restarts. Identify which dependencies truly govern serviceability.
 
-### 17.6. Health check không nên tiết lộ thông tin
+### 17.6. Health Checks Must Not Leak Information
 
-Endpoint health công khai không nên trả stack trace, connection string, secret hoặc chi tiết topology nội bộ. Có thể cung cấp endpoint chi tiết riêng với access control.
+Public health endpoints must never expose stack traces, connection strings, secrets, or internal topology details. Detailed diagnostics can live behind access-controlled endpoints.
 
-## 18. Cấu hình theo môi trường
+## 18. Per-Environment Configuration
 
-Host và endpoint thường khác nhau giữa local, test, staging và production.
+Hosts and endpoints typically differ across local, test, staging, and production.
 
 ~~~text
 environment "development" {
@@ -786,29 +786,29 @@ environment "production" {
 }
 ~~~
 
-### 18.1. Base configuration
+### 18.1. Base Configuration
 
-Định nghĩa các giá trị dùng chung như timeout, protocol hoặc route mặc định.
+Defines shared defaults such as timeouts, protocols, or default routes.
 
-### 18.2. Environment override
+### 18.2. Environment Overrides
 
-Mỗi environment chỉ ghi đè các giá trị khác biệt. Cần xác định precedence giữa default, config file, environment variable, secret provider và command-line override.
+Each environment overrides only what differs. Define clear precedence across defaults, config files, environment variables, secret providers, and command-line overrides.
 
-### 18.3. Không hardcode production secret
+### 18.3. Never Hardcode Production Secrets
 
-Production credential phải được lấy từ secret manager hoặc identity provider. Không đưa secret vào file environment được commit.
+Production credentials must come from secret managers or identity providers. Never place secrets in committed environment files.
 
-### 18.4. Kiểm soát environment selection
+### 18.4. Controlling Environment Selection
 
-Một pipeline cần biết environment đích một cách tường minh. Tránh để default vô tình chọn production hoặc để local configuration được dùng khi deploy.
+Deployment pipelines must specify target environments explicitly. Avoid defaults that accidentally select production or deploy local settings.
 
-### 18.5. Validate profile
+### 18.5. Profile Validation
 
-Validator có thể kiểm tra profile production yêu cầu HTTPS, certificate verification, authentication, health check và timeout phù hợp.
+Validators can enforce that production profiles require HTTPS, certificate verification, authentication, health checks, and appropriate timeouts.
 
-## 19. Configuration precedence và biến môi trường
+## 19. Configuration Precedence and Environment Variables
 
-Một hệ thống thường nhận cấu hình từ nhiều nguồn:
+Systems commonly combine configuration from several sources:
 
 ~~~text
 Built-in defaults
@@ -822,11 +822,11 @@ Environment variables / secret provider
 Explicit runtime overrides
 ~~~
 
-Nguồn có mức ưu tiên cao hơn có thể ghi đè nguồn trước. Thứ tự chính xác cần được công bố và kiểm thử.
+Higher-priority sources override earlier ones. Exact precedence must be documented and tested.
 
-### 19.1. Naming convention
+### 19.1. Naming Conventions
 
-Biến môi trường nên có prefix rõ:
+Environment variables should carry clear prefixes:
 
 ~~~text
 CATALOG_HOST=catalog.internal.example.com
@@ -834,31 +834,31 @@ CATALOG_PORT=443
 CATALOG_CONNECT_TIMEOUT=2s
 ~~~
 
-### 19.2. Type conversion
+### 19.2. Type Conversion
 
-Environment variable thường là chuỗi. Runtime cần parse port thành integer, timeout thành duration và boolean theo cú pháp xác định. Giá trị sai phải tạo diagnostics rõ ràng.
+Environment variables are strings. The runtime must parse ports as integers, timeouts as durations, and booleans under strict rules. Invalid values must emit clear diagnostics.
 
-### 19.3. Missing variable
+### 19.3. Missing Variables
 
-Nếu biến bắt buộc không có, runtime nên báo tên cấu hình thiếu và nguồn được mong đợi, không in secret hay giá trị nhạy cảm.
+If a mandatory variable is missing, the runtime should report the missing setting name and expected source without printing secrets or sensitive values.
 
-### 19.4. Effective configuration
+### 19.4. Effective Configuration
 
-Một lệnh inspect có thể hiển thị cấu hình hiệu lực và nguồn của từng giá trị:
+An inspect command can show effective values and the provenance of each setting:
 
 ~~~bash
 dsl host inspect catalog --environment staging
 ~~~
 
-Output cần redacted secret và không tiết lộ credential.
+Output must redact secrets and never leak credentials.
 
-## 20. Host application và extension lifecycle
+## 20. Host Applications and Extension Lifecycles
 
-Khi DSL được nhúng vào một host application, cấu hình còn liên quan đến cách extension được nạp và vận hành.
+When a DSL is embedded inside a host application, configuration also covers how extensions are loaded and operated.
 
 ### 20.1. Registration
 
-Host application có thể đăng ký adapter, connector hoặc DSL module:
+The host application can register adapters, connectors, or DSL modules:
 
 ~~~text
 hostApplication "order-platform" {
@@ -871,112 +871,112 @@ hostApplication "order-platform" {
 
 ### 20.2. Lifecycle
 
-Extension có thể có các giai đoạn initialize, start, ready, stop và dispose. Cấu hình host cần xác định thứ tự khởi tạo và dependency giữa extension.
+Extensions may have `initialize`, `start`, `ready`, `stop`, and `dispose` phases. Host config must define initialization order and inter-extension dependencies.
 
-### 20.3. Configuration injection
+### 20.3. Configuration Injection
 
-Host application có thể cung cấp config context hoặc service registry cho extension. Extension cần khai báo phần cấu hình mà nó yêu cầu và default phù hợp.
+The host application can supply configuration contexts or service registries to extensions. Extensions must declare their required settings and reasonable defaults.
 
-### 20.4. Dependency injection
+### 20.4. Dependency Injection
 
-Một adapter có thể yêu cầu HTTP client, logger hoặc credential provider. Host application cung cấp các dependency này theo contract.
+An adapter may require an HTTP client, logger, or credential provider. The host application supplies these dependencies per contract.
 
-### 20.5. Version compatibility
+### 20.5. Version Compatibility
 
-Extension cần xác định host API version được hỗ trợ. Runtime nên từ chối hoặc cảnh báo khi extension yêu cầu API không tương thích.
+Extensions must specify supported host API versions. The runtime should reject or warn when an extension requires an incompatible API.
 
 ### 20.6. Isolation
 
-Extension không nên mặc nhiên truy cập mọi file, network hoặc credential của host application. Cần quyền tối thiểu và boundary rõ.
+Extensions should not implicitly access all host application files, networks, or credentials. Apply least privilege and clear boundaries.
 
-## 21. Cấu hình host cho nhiều tenant
+## 21. Host Configuration for Multi-Tenancy
 
-Ứng dụng tích hợp nhiều tenant có thể cần host profile hoặc endpoint riêng cho từng tenant.
+Multi-tenant integration applications may require per-tenant host profiles or endpoints.
 
-### 21.1. Tenant context
+### 21.1. Tenant Context
 
-Tenant identity cần được lấy từ nguồn đáng tin cậy và gắn với request context. Không nên để client tự chọn tenant tùy ý nếu điều đó có thể truy cập dữ liệu tenant khác.
+Tenant identity must be obtained from a trusted source and bound to the request context. Never let clients arbitrarily pick tenants if doing so enables cross-tenant data access.
 
-### 21.2. Tenant-specific endpoint
+### 21.2. Tenant-Specific Endpoints
 
-Một số SaaS cấp endpoint riêng theo tenant hoặc region. Host resolver có thể ánh xạ tenant ID sang endpoint được đăng ký.
+Some SaaS platforms issue dedicated endpoints per tenant or region. The host resolver can map tenant IDs to registered endpoints.
 
-### 21.3. Tenant-specific credentials
+### 21.3. Tenant-Specific Credentials
 
-Credential cần được tách theo tenant và scope. Không dùng chung một token có quyền truy cập mọi tenant nếu không cần thiết.
+Credentials must be separated by tenant and scope. Avoid sharing a single token with access to all tenants unless strictly needed.
 
 ### 21.4. Isolation
 
-Connection pool, cache và retry state có thể cần phân tách theo tenant để tránh rò rỉ dữ liệu hoặc noisy neighbor.
+Connection pools, caches, and retry state may need per-tenant isolation to prevent data leakage or noisy-neighbor issues.
 
-### 21.5. Configuration drift
+### 21.5. Configuration Drift
 
-Khi host profile của tenant thay đổi, cần versioning và audit để biết request trước đó dùng cấu hình nào.
+When a tenant's host profile changes, version and audit it so you know which configuration earlier requests used.
 
-## 22. Host configuration trong container và cloud
+## 22. Host Configuration in Containers and the Cloud
 
-Host trong môi trường container/cloud có thể là service name, pod, VM, load balancer hoặc managed endpoint.
+In container/cloud environments, a host may be a service name, pod, VM, load balancer, or managed endpoint.
 
-### 22.1. Container port và service port
+### 22.1. Container Ports vs. Service Ports
 
-Container có thể listen ở port 8080, trong khi service được công bố ở port 80 hoặc 443. Cần phân biệt container port, service port và external port.
+A container may listen on port 8080 while its service exposes port 80 or 443. Distinguish container port, service port, and external port.
 
-### 22.2. Environment variable injection
+### 22.2. Environment Variable Injection
 
-Orchestrator có thể inject host, port hoặc secret reference vào container. Cấu hình cần kiểm tra giá trị đã được inject và tránh nhúng môi trường cụ thể vào image.
+Orchestrators can inject hosts, ports, or secret references into containers. Configuration must validate injected values and avoid baking environment specifics into container images.
 
-### 22.3. Service mesh
+### 22.3. Service Mesh
 
-Service mesh có thể quản lý mTLS, routing, retry và telemetry ở sidecar hoặc data plane. Cần xác định trách nhiệm nào thuộc ứng dụng, trách nhiệm nào thuộc mesh để tránh cấu hình chồng lặp.
+A service mesh can handle mTLS, routing, retries, and telemetry in sidecars or the data plane. Clarify which responsibilities belong to the application and which belong to the mesh to avoid conflicting configs.
 
-### 22.4. Ingress và gateway
+### 22.4. Ingress and Gateways
 
-Ingress hoặc API gateway cung cấp entry point bên ngoài. Host config cần đồng bộ hostname, certificate, route và backend service.
+Ingress controllers or API gateways provide external entry points. Host config must align hostnames, certificates, routes, and backend services.
 
-### 22.5. Cloud endpoint
+### 22.5. Cloud Endpoints
 
-Managed database, queue hoặc API thường có endpoint riêng. Không nên suy ra endpoint từ tên resource nếu cloud provider có thể thay đổi format; nên dùng output hoặc service discovery chính thức.
+Managed databases, queues, or APIs typically have dedicated endpoints. Avoid inferring endpoints from resource naming conventions when cloud providers can change formats; use official outputs or service discovery.
 
-## 23. Validation cấu hình host
+## 23. Validating Host Configuration
 
-Host configuration cần được validate trước khi deploy hoặc trước khi client/server khởi động.
+Host configuration must be validated before deployment or before starting clients/servers.
 
-### 23.1. Structural validation
+### 23.1. Structural Validation
 
-Kiểm tra field có được phép xuất hiện, field bắt buộc và nested block đúng schema.
+Check allowed fields, required fields, and nested block schemas.
 
-### 23.2. Type validation
+### 23.2. Type Validation
 
-Ví dụ:
+Examples:
 
-- Port phải là integer.
-- Timeout phải là duration dương.
-- Enabled phải là boolean.
-- Hostname phải là string hoặc host type phù hợp.
+- Port must be an integer.
+- Timeout must be a positive duration.
+- Enabled must be a boolean.
+- Hostname must be a valid string or host type.
 
-### 23.3. Constraint validation
+### 23.3. Constraint Validation
 
-Port nằm trong khoảng hợp lệ; timeout không âm; path có format đúng; pool size nằm trong giới hạn.
+Ports within valid range; non-negative timeouts; properly formatted paths; pool sizes within bounds.
 
-### 23.4. Cross-field validation
+### 23.4. Cross-Field Validation
 
-Ví dụ:
+Examples:
 
-- HTTPS yêu cầu TLS profile hoặc certificate phù hợp.
-- mTLS yêu cầu client certificate và trust configuration.
-- Port 443 không tự động chứng minh TLS đã bật.
-- Nếu proxy TLS termination được bật, backend protocol cần được khai báo.
-- Nếu health check bật, path và interval phải hợp lệ.
+- HTTPS requires an appropriate TLS profile or certificate.
+- mTLS requires client certificates and trust configuration.
+- Port 443 alone does not prove TLS is enabled.
+- If proxy TLS termination is enabled, the backend protocol must be declared.
+- If health checks are enabled, paths and intervals must be valid.
 
-### 23.5. Environment validation
+### 23.5. Environment Validation
 
-Kiểm tra production không dùng localhost, không tắt certificate verification và không chứa credential literal trong source.
+Verify production does not use `localhost`, does not disable certificate verification, and contains no literal credentials in source.
 
-### 23.6. Reachability check
+### 23.6. Reachability Checks
 
-Reachability là kiểm tra runtime hoặc preflight: DNS resolve được, TCP kết nối được và endpoint phản hồi. Đây không phải static schema validation vì kết quả phụ thuộc network và thời điểm.
+Reachability is a runtime or preflight check: DNS resolves, TCP connects, and the endpoint responds. This is not static schema validation because results depend on the network and timing.
 
-### 23.7. Validation phases
+### 23.7. Validation Phases
 
 ~~~text
 Parse DSL
@@ -997,11 +997,11 @@ Optional network preflight
 Start integration
 ~~~
 
-## 24. Diagnostics và cấu hình hiệu lực
+## 24. Diagnostics and Effective Configuration
 
-Thông báo lỗi cần nêu trường nào sai, giá trị nào được nhận, giá trị nào được mong đợi và nguồn cấu hình nếu có thể.
+Error messages must report which field failed, what value was received, what was expected, and the configuration source when possible.
 
-Ví dụ:
+Example:
 
 ~~~text
 host/catalog/tls.verifyServerCertificate:
@@ -1014,59 +1014,59 @@ host/catalog/auth.clientSecret:
   secret reference could not be resolved
 ~~~
 
-### 24.1. Source location
+### 24.1. Source Locations
 
-Nếu giá trị sai đến từ DSL file, diagnostics nên trỏ đến dòng và cột. Nếu đến từ environment variable, hiển thị tên biến và profile tương ứng.
+If an invalid value came from a DSL file, diagnostics should point to the line and column. If from an environment variable, show the variable name and profile.
 
-### 24.2. Provenance của config
+### 24.2. Config Provenance
 
-Một giá trị hiệu lực có thể đến từ default, shared profile, environment file hoặc runtime override. Lưu nguồn giúp điều tra vì sao host đang dùng port hoặc timeout cụ thể.
+An effective value may originate from defaults, a shared profile, an environment file, or a runtime override. Recording provenance explains why a host uses a particular port or timeout.
 
 ### 24.3. Redaction
 
-Inspect command và diagnostics không được in password, token, private key hoặc secret value.
+Inspect commands and diagnostics must never print passwords, tokens, private keys, or secret values.
 
-### 24.4. Warning và error
+### 24.4. Warnings and Errors
 
-Thiếu hostname hoặc port sai có thể là error. Dùng hostname legacy hoặc TLS certificate sắp hết hạn có thể là warning tùy policy. Severity cần nhất quán.
+A missing hostname or invalid port may be an error. Using a legacy hostname or an expiring TLS certificate may be a warning per policy. Severities should be consistent.
 
-## 25. Observability cho host integration
+## 25. Observability for Host Integration
 
-Sau khi host được cấu hình, cần quan sát được chất lượng kết nối và hoạt động.
+Once hosts are configured, connection quality and operational behavior must be observable.
 
 ### 25.1. Logging
 
-Log có thể ghi host identity, route, status code, latency và correlation ID. Không ghi Authorization header hoặc secret.
+Logs can record host identity, route, status code, latency, and correlation ID. Never log Authorization headers or secrets.
 
 ### 25.2. Metrics
 
-Metrics hữu ích:
+Useful metrics:
 
-- Connection attempts và failures.
+- Connection attempts and failures.
 - DNS lookup latency.
 - TLS handshake failures.
 - Request latency.
 - HTTP status code distribution.
 - Active connections.
-- Retry count.
+- Retry counts.
 - Circuit breaker state.
 - Health check status.
 
-### 25.3. Distributed tracing
+### 25.3. Distributed Tracing
 
-Trace span có thể ghi service name, destination host, protocol và request correlation. Cần tránh đưa PII hoặc credential vào span attributes.
+Trace spans can capture service name, destination host, protocol, and request correlation. Avoid placing PII or credentials in span attributes.
 
-### 25.4. Host identity trong telemetry
+### 25.4. Host Identity in Telemetry
 
-Dùng logical service name ổn định thay vì IP động làm label chính. IP có thể được ghi trong trace chi tiết khi cần điều tra, nhưng metric label có cardinality cao có thể gây tốn tài nguyên.
+Use stable logical service names rather than dynamic IPs as primary labels. IPs can be captured in detailed traces when needed for debugging, while high-cardinality metric labels waste resources.
 
 ### 25.5. Alerting
 
-Alert có thể dựa trên tỷ lệ lỗi, latency percentile, TLS expiry, DNS failure hoặc circuit breaker open duration.
+Alerts can trigger on error rates, latency percentiles, TLS expiry, DNS failures, or circuit breaker open durations.
 
-## 26. Troubleshooting host connection
+## 26. Troubleshooting Host Connections
 
-Khi integration không kết nối được host, nên xác định tầng gặp lỗi thay vì thay đổi nhiều thiết lập cùng lúc.
+When an integration fails to connect to a host, isolate the failing layer instead of changing multiple settings at once.
 
 ~~~text
 Configuration
@@ -1093,107 +1093,107 @@ Authentication
 Authorization / Business response
 ~~~
 
-### 26.1. DNS error
+### 26.1. DNS Errors
 
-Kiểm tra hostname, DNS zone, resolver, search suffix và record TTL. Không sửa bằng cách hardcode IP nếu vấn đề gốc là DNS configuration chưa đúng.
+Check hostname, DNS zones, resolvers, search suffixes, and record TTLs. Never "fix" DNS misconfigurations by hardcoding IPs.
 
-### 26.2. Connection refused
+### 26.2. Connection Refused
 
-Thường cho biết host có thể reachable nhưng không có process lắng nghe ở port đó, hoặc firewall chủ động reject. Kiểm tra bind address, listen port và service state.
+Usually means the host is reachable, but no process is listening on that port or a firewall actively rejects packets. Check bind address, listen port, and service status.
 
-### 26.3. Connection timeout
+### 26.3. Connection Timeouts
 
-Có thể do route, firewall drop packet, endpoint không phản hồi hoặc network congestion. Phân biệt connect timeout với request timeout.
+May stem from routing, firewalls silently dropping packets, unresponsive endpoints, or network congestion. Distinguish connect timeouts from request timeouts.
 
-### 26.4. TLS handshake failure
+### 26.4. TLS Handshake Failures
 
-Kiểm tra certificate chain, expiry, hostname/SAN, trust store, TLS version, client certificate và thời gian hệ thống.
+Check certificate chains, expiry, hostnames/SANs, trust stores, TLS versions, client certificates, and system clock time.
 
-### 26.5. HTTP 401 và 403
+### 26.5. HTTP 401 and 403
 
-401 thường liên quan authentication thiếu hoặc không hợp lệ. 403 thường cho biết identity đã được nhận diện nhưng không có quyền. Cần kiểm tra token issuer, audience, scope, role và policy.
+401 typically indicates missing or invalid authentication. 403 indicates the identity was recognized but lacks permissions. Inspect token issuer, audience, scopes, roles, and policies.
 
 ### 26.6. HTTP 404
 
-Có thể do base path, route, API version hoặc reverse proxy rewrite sai.
+May be caused by wrong base paths, routes, API versions, or reverse proxy rewrites.
 
-### 26.7. HTTP 502, 503 và 504
+### 26.7. HTTP 502, 503, and 504
 
-Các mã này thường liên quan gateway hoặc backend availability. Kiểm tra upstream health, proxy route, timeout và service discovery.
+These typically involve gateway or backend availability. Inspect upstream health, proxy routes, timeouts, and service discovery.
 
-### 26.8. Sai advertised host
+### 26.8. Wrong Advertised Host
 
-Ứng dụng có thể tạo redirect hoặc absolute URL đến hostname nội bộ không truy cập được từ client. Kiểm tra forwarded headers và advertised endpoint.
+The application may emit redirects or absolute URLs pointing to an internal hostname unreachable from clients. Inspect forwarded headers and advertised endpoints.
 
-## 27. Security considerations
+## 27. Security Considerations
 
-Host configuration quyết định nơi ứng dụng kết nối và cổng nào được mở. Sai cấu hình có thể tạo lộ dịch vụ, kết nối nhầm host hoặc làm suy yếu xác thực.
+Host configuration dictates where applications connect and which ports open. Misconfiguration can expose internal services, connect to unintended hosts, or weaken authentication.
 
-### 27.1. Bind tối thiểu
+### 27.1. Minimal Binding
 
-Chỉ bind vào interface cần thiết. Không mặc định lắng nghe trên mọi interface nếu service chỉ cần local access.
+Bind only to required interfaces. Do not listen on all interfaces by default if a service only needs local access.
 
-### 27.2. TLS verification
+### 27.2. TLS Verification
 
-Không tắt certificate verification trong production. Nếu certificate không được tin cậy, sửa trust chain hoặc certificate deployment.
+Never disable certificate verification in production. If a certificate is untrusted, fix the trust chain or certificate deployment.
 
-### 27.3. Egress allowlist
+### 27.3. Egress Allowlists
 
-Outbound integration có thể giới hạn host hoặc domain được phép truy cập. Điều này giảm rủi ro SSRF và kết nối đến endpoint ngoài dự kiến.
+Outbound integrations can restrict allowed hosts or domains. This mitigates SSRF and unintended endpoint connections.
 
 ### 27.4. SSRF
 
-Nếu hostname hoặc URL đến từ input không tin cậy, attacker có thể khiến service gọi localhost, metadata endpoint hoặc mạng nội bộ. Cần validate scheme, hostname, resolved IP, redirect và network egress.
+If hostnames or URLs come from untrusted input, attackers may force services to call localhost, metadata endpoints, or internal networks. Validate schemes, hostnames, resolved IPs, redirects, and network egress.
 
-### 27.5. DNS rebinding
+### 27.5. DNS Rebinding
 
-Một hostname có thể phân giải sang địa chỉ khác theo thời gian. Với luồng nhạy cảm, cần kiểm tra cả kết quả DNS và địa chỉ thực tế được kết nối theo policy.
+A hostname can resolve to different addresses over time. For sensitive flows, check both DNS resolution results and the actual connected address per policy.
 
-### 27.6. Credential scope
+### 27.6. Credential Scope
 
-Credential chỉ nên có quyền tối thiểu trên host và API cần dùng. Không tái sử dụng một credential quản trị cho mọi integration.
+Credentials should carry least privilege for the required host and API. Never reuse an administrative credential across all integrations.
 
-### 27.7. Configuration injection
+### 27.7. Configuration Injection
 
-Không ghép giá trị không tin cậy vào DSL hoặc shell command. Dùng parser và API có kiểu; escape/validate theo đúng ngữ cảnh.
+Never concatenate untrusted values into DSL source or shell commands. Use parsers and typed APIs; escape/validate according to context.
 
-### 27.8. Network segmentation
+### 27.8. Network Segmentation
 
-Internal service nên nằm trong network segment phù hợp. Hostname nội bộ không thay thế firewall, authorization hoặc workload identity.
+Internal services should live in appropriate network segments. Internal hostnames do not replace firewalls, authorization, or workload identity.
 
-## 28. Host configuration lifecycle
+## 28. Host Configuration Lifecycle
 
-Host configuration có vòng đời từ khai báo đến vận hành:
+Host configuration follows a lifecycle from declaration to operations:
 
-1. Define: mô tả host trong DSL.
-2. Resolve: kết hợp profile, environment và secret reference.
-3. Validate: kiểm tra schema, policy và các quan hệ.
-4. Provision: tạo network resource hoặc listener nếu cần.
-5. Start: khởi tạo client/server và connection pool.
-6. Observe: theo dõi health, latency và error.
-7. Rotate: cập nhật certificate, credential hoặc endpoint.
-8. Drain: ngừng nhận request mới và hoàn tất request đang chạy.
-9. Stop: đóng listener, connection và resource.
+1. Define: declare the host in the DSL.
+2. Resolve: combine profiles, environment settings, and secret references.
+3. Validate: verify schemas, policies, and cross-field constraints.
+4. Provision: create network resources or listeners if needed.
+5. Start: initialize clients/servers and connection pools.
+6. Observe: monitor health, latency, and errors.
+7. Rotate: update certificates, credentials, or endpoints.
+8. Drain: stop accepting new requests and finish running requests.
+9. Stop: close listeners, connections, and resources.
 
-### 28.1. Graceful shutdown
+### 28.1. Graceful Shutdown
 
-Server nên ngừng nhận request mới, chờ request đang xử lý trong một khoảng thời gian, đóng connection và giải phóng resource. Timeout shutdown cần tương thích với orchestrator termination grace period.
+Servers should stop accepting new requests, wait for active requests within a window, close connections, and release resources. Shutdown timeouts must align with orchestrator termination grace periods.
 
-### 28.2. Dynamic reload
+### 28.2. Dynamic Reload
 
-Một số thiết lập có thể reload an toàn, như log level hoặc endpoint profile. Thiết lập khác cần restart, như bind address hoặc một số TLS provider. DSL/runtime cần xác định field nào hỗ trợ hot reload.
+Some settings can reload safely, such as log levels or endpoint profiles. Others require a restart, such as bind addresses or certain TLS providers. The DSL/runtime must specify which fields support hot reload.
 
-### 28.3. Atomic configuration update
+### 28.3. Atomic Configuration Updates
 
-Khi thay nhiều giá trị có quan hệ, nên áp dụng thành một version cấu hình nhất quán. Tránh trạng thái nửa cũ nửa mới, ví dụ certificate mới nhưng trust profile chưa được cập nhật.
+When changing interrelated values, apply them together as a consistent configuration version. Avoid half-old, half-new states such as a new certificate paired with an outdated trust profile.
 
-### 28.4. Configuration version
+### 28.4. Configuration Versioning
 
-Gắn version hoặc revision cho host profile giúp biết instance đang chạy cấu hình nào và hỗ trợ rollback cấu hình.
+Tagging host profiles with versions or revisions tracks which configuration an instance runs and supports configuration rollback.
 
-## 29. Ví dụ tổng hợp: host client và server
+## 29. Comprehensive Example: Host Client and Server
 
-Một integration service vừa nhận request vừa gọi catalog API:
+An integration service both accepting inbound requests and calling a catalog API:
 
 ~~~text
 application "order-integration" {
@@ -1253,21 +1253,21 @@ application "order-integration" {
 }
 ~~~
 
-Trong ví dụ:
+In this example:
 
-- Server bind port 8080 và được gateway công bố qua HTTPS.
-- Webhook route dùng cơ chế authentication riêng.
-- Client catalog gọi outbound endpoint qua HTTPS.
-- TLS certificate verification được bật.
-- OAuth client secret lấy từ secret manager.
-- Timeout, connection pool và retry được khai báo rõ.
-- Liveness và readiness endpoint được tách riêng.
+- The server binds port 8080 and is exposed by a gateway over HTTPS.
+- The webhook route uses its own authentication scheme.
+- The `catalog` client calls an outbound endpoint over HTTPS.
+- TLS certificate verification is enabled.
+- The OAuth client secret is fetched from a secret manager.
+- Timeouts, connection pool settings, and retries are declared explicitly.
+- Liveness and readiness endpoints are separated.
 
-Trước khi chạy, validator cần resolve environment, kiểm tra hostname, port, secret reference, TLS profile và các giá trị timeout. Runtime preflight có thể kiểm tra DNS và reachability nếu policy yêu cầu.
+Before running, the validator resolves the environment, checks hostnames, ports, secret references, TLS profiles, and timeout values. Runtime preflight checks can verify DNS and reachability if policy requires.
 
-## 30. Ví dụ profile host theo môi trường
+## 30. Example: Environment-Specific Host Profiles
 
-Có thể tách host profile dùng chung với environment-specific values:
+Shared host profiles can be separated from environment-specific values:
 
 ~~~text
 hostProfile "catalog-default" {
@@ -1296,74 +1296,74 @@ environment "production" {
 }
 ~~~
 
-Khi có inheritance hoặc profile composition, DSL cần quy định giá trị nào được ghi đè, collection được thay thế hay cộng dồn, field bắt buộc nào không thể bị bỏ, secret reference có được kế thừa không và cách xem cấu hình hiệu lực.
+When inheritance or profile composition exists, the DSL must define which values override, whether collections replace or append, which mandatory fields cannot be omitted, whether secret references inherit, and how to inspect the effective configuration.
 
-## 31. Các sai lầm thường gặp
+## 31. Common Mistakes
 
-**Nhầm bind address với advertised address.** Server có thể lắng nghe trên 0.0.0.0:8080 nhưng client phải kết nối qua domain HTTPS ở port 443.
+**Confusing bind address with advertised address.** A server may listen on `0.0.0.0:8080` while clients must connect to an HTTPS domain on port 443.
 
-**Dùng localhost trong cấu hình triển khai.** Localhost trong container hoặc máy chủ là chính môi trường đó, không phải máy developer hay service khác.
+**Using localhost in deployment configs.** `localhost` inside a container or host refers to that container/host itself, not a developer machine or another service.
 
-**Hardcode IP động.** IP có thể đổi khi service restart, scale hoặc chuyển vùng; hostname/service discovery thường phù hợp hơn.
+**Hardcoding dynamic IPs.** IPs change on restarts, scaling, or regional shifts; hostnames or service discovery are usually better.
 
-**Gộp mọi thứ vào một URL không được validate.** Tách scheme, hostname, port và base path giúp phát hiện lỗi và quản lý override tốt hơn.
+**Packing everything into an unvalidated URL.** Separating scheme, hostname, port, and base path catches errors early and simplifies overrides.
 
-**Tắt TLS verification để sửa lỗi certificate.** Điều này che lỗi trust chain và cho phép kết nối đến host giả mạo.
+**Disabling TLS verification to fix certificate errors.** This hides trust-chain bugs and permits connecting to spoofed hosts.
 
-**Tin forwarded headers từ mọi client.** Attacker có thể giả mạo host hoặc địa chỉ nguồn nếu ứng dụng không giới hạn trusted proxy.
+**Trusting forwarded headers from arbitrary clients.** Attackers can spoof hosts or source IPs if the application does not restrict trusted proxies.
 
-**Không phân biệt connect timeout và request timeout.** Một request có thể kết nối nhanh nhưng xử lý rất lâu, hoặc ngược lại.
+**Not distinguishing connect timeout from request timeout.** A request may connect rapidly yet take a long time to process, or vice versa.
 
-**Retry thao tác không idempotent.** Retry tạo đơn hàng hoặc trừ tiền có thể gây side effect lặp nếu không có idempotency key.
+**Retrying non-idempotent operations.** Retrying order creation or charges can duplicate side effects without idempotency keys.
 
-**Để credential trong DSL source.** Secret có thể bị commit, copy vào artifact hoặc xuất hiện trong log.
+**Leaving credentials in DSL source.** Secrets can be committed, copied into artifacts, or leaked in logs.
 
-**Coi health check là business API.** Health endpoint nên đơn giản, ổn định và không để lộ thông tin nội bộ.
+**Treating health checks as business APIs.** Health endpoints should stay simple, stable, and leak no internal details.
 
-**Không quản lý config precedence.** Giá trị hiệu lực có thể khác dự kiến khi environment variable ghi đè profile.
+**Ignoring config precedence.** Effective values can differ from expectations when environment variables override profiles.
 
-**Không kiểm tra route precedence.** Hai route cùng match có thể chuyển request đến backend sai.
+**Ignoring route precedence.** Two overlapping routes can steer requests to the wrong backend.
 
-**Không ghi nhận cấu hình hiệu lực.** Khi sự cố xảy ra, nhóm vận hành không biết instance đang dùng profile/revision nào.
+**Not recording effective configuration.** During incidents, operators cannot tell which profile/revision an instance is running.
 
-## 32. Ghi nhớ
+## 32. Key Takeaways
 
-- Host có thể chỉ host application, network host hoặc hostname trong URL; cần xác định nghĩa theo ngữ cảnh.
-- Host configuration mô tả identity, binding, advertised endpoint, protocol, TLS, routing, authentication và connection policy.
-- Bind address là nơi server lắng nghe; advertised address là địa chỉ client sử dụng.
-- DNS và service discovery giúp tìm host động; TTL và cache ảnh hưởng failover.
-- Endpoint nên được mô hình hóa bằng scheme, hostname, port và base path.
-- Outbound client và inbound server có nhóm cấu hình khác nhau.
-- TLS cần certificate chain, hostname verification, trust policy và quy trình rotation.
-- Reverse proxy và load balancer ảnh hưởng route, forwarded headers, timeout và advertised URL.
-- Authentication xác minh danh tính; authorization quyết định quyền truy cập.
-- Secret cần được tham chiếu từ secret manager, không hardcode trong DSL.
-- Timeout, retry, circuit breaker và connection pool cần phối hợp để giới hạn tài nguyên.
-- Liveness, readiness và startup check có mục đích khác nhau.
-- Environment profile và configuration precedence cần rõ ràng, có thể truy vết.
-- Validation tĩnh cần tách khỏi network preflight phụ thuộc môi trường.
-- Host config cần được bảo vệ trước SSRF, DNS rebinding, credential exposure và network misconfiguration.
-- Cấu hình host có lifecycle: resolve, validate, start, observe, rotate, drain và stop.
+- "Host" can refer to a host application, network host, or URL hostname; clarify meaning by context.
+- Host configuration describes identity, binding, advertised endpoints, protocols, TLS, routing, authentication, and connection policies.
+- The bind address is where a server listens; the advertised address is what clients connect to.
+- DNS and service discovery locate dynamic hosts; TTLs and caches affect failover.
+- Endpoints should be modeled with scheme, hostname, port, and base path.
+- Outbound clients and inbound servers have distinct configuration groups.
+- TLS requires certificate chains, hostname verification, trust policies, and rotation processes.
+- Reverse proxies and load balancers affect routing, forwarded headers, timeouts, and advertised URLs.
+- Authentication verifies identity; authorization governs access permissions.
+- Secrets must be referenced from a secret manager, never hardcoded in DSLs.
+- Timeouts, retries, circuit breakers, and connection pools must coordinate to bound resources.
+- Liveness, readiness, and startup checks serve different purposes.
+- Environment profiles and configuration precedence must be clear and traceable.
+- Static validation must be separated from environment-dependent network preflight checks.
+- Host configuration must guard against SSRF, DNS rebinding, credential exposure, and network misconfiguration.
+- Host configurations have a lifecycle: resolve, validate, start, observe, rotate, drain, and stop.
 
-## 33. Câu hỏi tự kiểm tra
+## 33. Self-Check Questions
 
-1. Host có những nghĩa nào trong tích hợp ứng dụng?
-2. Phân biệt host application, network host và hostname trong URL.
-3. Bind address và advertised address khác nhau như thế nào?
-4. Vì sao không nên mặc định dùng localhost trong cấu hình production?
-5. DNS resolution, TTL và service discovery ảnh hưởng kết nối ra sao?
-6. Một endpoint HTTP thường gồm những thành phần nào?
-7. HTTPS khác HTTP như thế nào và TLS certificate được xác minh ra sao?
-8. Mutual TLS dùng certificate của những bên nào?
-9. Reverse proxy và load balancer giải quyết những vấn đề gì?
-10. Vì sao chỉ nên tin forwarded headers từ proxy được tin cậy?
-11. Phân biệt inbound server và outbound client configuration.
-12. Authentication và authorization khác nhau như thế nào?
-13. Vì sao secret nên được tham chiếu thay vì hardcode trong DSL?
-14. Connect timeout, request timeout, read timeout và idle timeout khác nhau ra sao?
-15. Retry, exponential backoff, idempotency và circuit breaker phối hợp như thế nào?
-16. Liveness và readiness check có mục đích khác nhau nào?
-17. Configuration precedence giúp giải quyết vấn đề gì khi có nhiều nguồn cấu hình?
-18. Những validation nào có thể chạy tĩnh và những kiểm tra nào cần network preflight?
-19. Nêu một số rủi ro bảo mật khi hostname hoặc URL đến từ input không tin cậy.
-20. Hãy thiết kế cấu hình host cho một API vừa nhận webhook qua gateway vừa gọi một dịch vụ nội bộ bằng OAuth và mTLS.
+1. What meanings can "host" have in application integration?
+2. Distinguish host application, network host, and hostname in a URL.
+3. How do bind addresses and advertised addresses differ?
+4. Why should `localhost` not be used by default in production configs?
+5. How do DNS resolution, TTL, and service discovery affect connectivity?
+6. What components make up an HTTP endpoint?
+7. How does HTTPS differ from HTTP, and how are TLS certificates verified?
+8. Whose certificates are used in Mutual TLS?
+9. What problems do reverse proxies and load balancers solve?
+10. Why should forwarded headers be trusted only from trusted proxies?
+11. Distinguish inbound server and outbound client configuration.
+12. How do authentication and authorization differ?
+13. Why should secrets be referenced rather than hardcoded in a DSL?
+14. How do connect timeout, request timeout, read timeout, and idle timeout differ?
+15. How do retries, exponential backoff, idempotency, and circuit breakers coordinate?
+16. What different purposes do liveness and readiness checks serve?
+17. What problem does configuration precedence solve when multiple config sources exist?
+18. Which validations can run statically, and which checks require network preflight?
+19. List security risks when hostnames or URLs originate from untrusted input.
+20. Design a host configuration for an API that both receives webhooks through a gateway and calls an internal service using OAuth and mTLS.

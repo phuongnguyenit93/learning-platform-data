@@ -1,204 +1,204 @@
-# Ngữ cảnh giới hạn (Bounded Context): ranh giới hiệu lực của một mô hình
+# Bounded Context: The Validity Boundary of a Model
 
-Trong Domain-Driven Design (DDD), một mô hình miền chỉ có ý nghĩa trong một phạm vi xác định. Cùng một từ có thể mô tả những khái niệm khác nhau ở các hoạt động khác nhau; cùng một đối tượng ngoài đời có thể được nhìn nhận theo những thuộc tính và quy tắc khác nhau tùy mục đích. Nếu ép toàn bộ tổ chức dùng chung một mô hình duy nhất, mô hình dễ trở nên phức tạp, mơ hồ và khó thay đổi.
+In Domain-Driven Design (DDD), a domain model only has meaning within a defined scope. The same word may describe different concepts across different activities; the same real-world object may be viewed through different attributes and rules depending on the purpose. If the entire organization is forced to share a single unified model, the model easily becomes complex, ambiguous, and difficult to change.
 
-**Bounded Context** là ranh giới rõ ràng trong đó một mô hình miền và ngôn ngữ chung có hiệu lực. Bên trong ranh giới ấy, thuật ngữ, quy tắc và quan hệ được hiểu nhất quán. Khi đi qua ranh giới, thông tin cần được trao đổi bằng một hợp đồng rõ ràng và có thể phải chuyển đổi sang mô hình của bên nhận.
+A **Bounded Context** is an explicit boundary within which a domain model and its ubiquitous language are valid. Inside that boundary, terms, rules, and relationships are understood consistently. When crossing the boundary, information must be exchanged through a clear contract and may need to be translated into the recipient's model.
 
-Bounded Context là một khái niệm trọng tâm của strategic design trong DDD. Nó giúp đội phát triển xác định phạm vi mô hình, trách nhiệm nghiệp vụ và cách các mô hình hợp tác với nhau. Đây cũng là cơ sở để tổ chức mã nguồn thành các module hoặc dịch vụ có ranh giới dễ hiểu.
+Bounded Context is a central concept of strategic design in DDD. It helps development teams define model scope, business responsibilities, and how models collaborate with one another. It is also the foundation for organizing source code into modules or services with understandable boundaries.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích Bounded Context và lý do một mô hình cần có ranh giới hiệu lực.
-- Phân biệt Bounded Context với domain, subdomain, module, service và database.
-- Nhận biết dấu hiệu cho thấy các khái niệm cần thuộc những mô hình khác nhau.
-- Mô tả vai trò của Context Map và các kiểu quan hệ giữa những Bounded Context.
-- Chọn cách tích hợp phù hợp mà vẫn bảo vệ ngôn ngữ và quy tắc của từng mô hình.
-- Phác thảo ranh giới Bounded Context cho một bài toán nghiệp vụ cụ thể.
+- Explain Bounded Context and why a model needs a validity boundary.
+- Distinguish Bounded Context from domain, subdomain, module, service, and database.
+- Recognize signs indicating that concepts belong to different models.
+- Describe the role of a Context Map and the types of relationships between Bounded Contexts.
+- Choose an appropriate integration approach while protecting the language and rules of each model.
+- Sketch Bounded Context boundaries for a specific business problem.
 
-## 1. Vì sao một mô hình cần có ranh giới?
+## 1. Why Does a Model Need a Boundary?
 
-Một tổ chức có thể dùng cùng một từ trong nhiều hoạt động nhưng không mang cùng một ý nghĩa. Ví dụ, từ “sản phẩm” trong cửa hàng trực tuyến có thể được dùng khi trình bày hàng hóa cho khách, quản lý lượng hàng trong kho, lập hóa đơn hoặc phân tích doanh thu.
+An organization may use the same word across many activities without it carrying the same meaning. For example, the word "product" in an online store may be used when presenting goods to customers, managing inventory quantities in a warehouse, issuing invoices, or analyzing revenue.
 
-Ở góc nhìn bán hàng, sản phẩm cần tên hiển thị, mô tả, giá bán, hình ảnh và trạng thái được phép chào bán. Ở góc nhìn tồn kho, điều quan trọng là mã SKU, đơn vị lưu kho, vị trí, số lượng hiện có và số lượng đã giữ. Ở góc nhìn kế toán, thông tin có thể tập trung vào mã hàng hạch toán, thuế suất và tài khoản ghi nhận.
+From a sales perspective, a product needs a display name, description, selling price, images, and sellable status. From an inventory perspective, what matters is SKU code, storage unit, location, quantity on hand, and reserved quantity. From an accounting perspective, the focus may be on accounting item code, tax rate, and posting account.
 
-Nếu tạo một lớp Product dùng chung cho tất cả hoạt động, lớp đó có thể dần chứa giá bán, số lượng tồn, vị trí kệ, thuế suất, mô tả marketing, trạng thái vận chuyển và nhiều quy tắc không cùng thuộc một trách nhiệm. Các đội phải thống nhất mọi thay đổi trên cùng một cấu trúc dù mỗi đội có mục tiêu khác nhau. Một thay đổi nhỏ trong cách hiển thị sản phẩm có thể ảnh hưởng đến mã tồn kho; một quy tắc lưu kho mới có thể khiến mô hình bán hàng phải mang thêm thông tin không cần thiết.
+If a single shared `Product` class is created for all activities, that class may gradually accumulate selling price, stock quantity, shelf location, tax rate, marketing description, shipping status, and many rules that do not share the same responsibility. Teams have to align every change on the same structure even though each team has different goals. A minor change in how products are displayed may affect inventory code; a new warehousing rule may force the sales model to carry unnecessary information.
 
-DDD đề xuất xác định những phạm vi mà trong đó một mô hình có ý nghĩa thống nhất. Mỗi phạm vi có thể có cách diễn đạt riêng cho khái niệm mà nó chịu trách nhiệm.
+DDD proposes identifying scopes within which a model has unified meaning. Each scope can have its own representation for the concept it is responsible for.
 
-### Bounded Context là ranh giới của ý nghĩa
+### Bounded Context Is a Boundary of Meaning
 
-Có thể hiểu Bounded Context qua ba yếu tố:
+A Bounded Context can be understood through three elements:
 
-1. **Mô hình:** tập hợp khái niệm, quan hệ, hành vi, trạng thái và quy tắc được chọn để giải quyết một nhóm vấn đề.
-2. **Ngôn ngữ chung:** các thuật ngữ và định nghĩa mà chuyên gia nghiệp vụ cùng đội phát triển sử dụng thống nhất trong phạm vi đó.
-3. **Ranh giới:** phạm vi xác định nơi mô hình và ngôn ngữ này có hiệu lực, đồng thời xác định nơi cần chuyển đổi khi trao đổi với mô hình khác.
+1. **Model:** the set of concepts, relationships, behaviors, states, and rules chosen to solve a group of problems.
+2. **Ubiquitous Language:** the terms and definitions that domain experts and the development team use consistently within that scope.
+3. **Boundary:** the scope defining where this model and language are valid, as well as where translation is needed when communicating with another model.
 
-Ranh giới này có tính ngữ nghĩa. Nó trả lời câu hỏi “Mô hình này đúng và có ý nghĩa ở đâu?”. Ranh giới có thể được phản ánh bằng package, module, schema, dịch vụ hoặc quyền sở hữu của đội, nhưng bản thân Bounded Context không được định nghĩa đơn thuần bằng một thư mục hay một tiến trình chạy.
+This boundary is semantic. It answers the question "Where is this model true and meaningful?". The boundary may be reflected by packages, modules, schemas, services, or team ownership, but a Bounded Context itself is not defined merely by a folder or a running process.
 
-## 2. Ví dụ: cùng một sản phẩm, các mô hình khác nhau
+## 2. Example: The Same Product, Different Models
 
-Giả sử một cửa hàng trực tuyến có ba Bounded Context: Catalog (danh mục sản phẩm), Sales (bán hàng) và Inventory (tồn kho).
+Suppose an online store has three Bounded Contexts: Catalog, Sales, and Inventory.
 
-| Phạm vi | Câu hỏi chính | Mô hình sản phẩm tập trung vào |
+| Scope | Core Question | What the Product Model Focuses On |
 | --- | --- | --- |
-| Catalog | Khách hàng có thể xem và tìm thấy mặt hàng nào? | Tên hiển thị, mô tả, hình ảnh, phân loại, nội dung giới thiệu |
-| Sales | Có thể bán mặt hàng này với điều kiện và giá nào? | Giá bán, chính sách khuyến mãi, điều kiện chào bán, đơn vị tính khi bán |
-| Inventory | Có bao nhiêu hàng và có thể giữ hoặc xuất bao nhiêu? | SKU, đơn vị lưu kho, vị trí, số lượng hiện có, số lượng đã giữ |
+| Catalog | Which items can customers view and find? | Display name, description, images, categories, promotional content |
+| Sales | Under what conditions and price can this item be sold? | Selling price, promotion policies, offering conditions, sales unit of measure |
+| Inventory | How much stock exists and how much can be reserved or issued? | SKU, storage unit, location, quantity on hand, reserved quantity |
 
-Ba mô hình có thể cùng tham chiếu một mã định danh sản phẩm hoặc SKU, nhưng không cần chia sẻ một đối tượng miền duy nhất. Catalog có thể công bố thông tin sản phẩm; Sales chuyển thông tin cần thiết thành SalesProduct; Inventory quản lý StockKeepingUnit hoặc InventoryItem theo quy tắc tồn kho.
+The three models may reference a shared product identifier or SKU, but they do not need to share a single domain object. Catalog can publish product information; Sales translates the necessary information into `SalesProduct`; Inventory manages `StockKeepingUnit` or `InventoryItem` according to inventory rules.
 
-Ví dụ, thay đổi mô tả marketing của sản phẩm có thể chỉ tác động đến Catalog. Thay đổi chính sách giữ hàng tác động đến Inventory. Thay đổi giá bán tác động đến Sales. Việc phân chia mô hình giúp mỗi thay đổi đi đến đúng nơi chịu trách nhiệm.
+For example, changing a product's marketing description may impact only Catalog. Changing the stock reservation policy impacts Inventory. Changing the selling price impacts Sales. Separating models directs each change to the exact place responsible for it.
 
-### Một khái niệm có thể đổi tên hoặc đổi cách biểu diễn
+### A Concept Can Change Names or Representations
 
-Trong Catalog, đối tượng có thể được gọi là Product vì nó đại diện cho mặt hàng được giới thiệu đến người mua. Trong Inventory, khái niệm quan trọng có thể là StockKeepingUnit (SKU) hoặc InventoryItem vì hệ thống cần quản lý đơn vị hàng có thể nhập, giữ và xuất. Hai đối tượng có thể liên hệ với cùng một sản phẩm thương mại, nhưng không nhất thiết đồng nhất.
+In Catalog, the object may be called `Product` because it represents an item presented to buyers. In Inventory, the key concept may be `StockKeepingUnit` (SKU) or `InventoryItem` because the system needs to manage stock units that can be received, reserved, and issued. Both objects may relate to the same commercial product, but they do not have to be identical.
 
-Một ví dụ khác là “khách hàng”. Trong Sales, Customer có thể là người hoặc tổ chức đặt đơn, có địa chỉ nhận hàng và lịch sử mua. Trong Billing, Account hoặc BillToParty có thể là bên chịu trách nhiệm thanh toán và thông tin xuất hóa đơn. Một cá nhân mua hàng có thể yêu cầu xuất hóa đơn cho công ty. Nếu ép hai khái niệm thành một Customer duy nhất, mô hình dễ nhầm người đặt hàng với pháp nhân thanh toán.
+Another example is "customer". In Sales, `Customer` may be the person or organization placing an order, with a delivery address and purchase history. In Billing, `Account` or `BillToParty` may be the party responsible for payment and invoicing details. An individual buyer may request an invoice issued to a company. Forcing both concepts into a single `Customer` makes the model easily confuse the ordering person with the billing legal entity.
 
-Sự khác biệt về tên không phải mục tiêu tự thân. Hãy dùng tên khác khi ý nghĩa hoặc quy tắc khác nhau; nếu hai phạm vi thật sự dùng cùng một khái niệm với cùng định nghĩa, không cần tạo khác biệt giả tạo.
+Differences in naming are not an end in themselves. Use different names when meanings or rules differ; if two scopes truly use the same concept with the same definition, do not create artificial differences.
 
-## 3. Phân biệt Bounded Context với domain và subdomain
+## 3. Distinguishing Bounded Context from Domain and Subdomain
 
-Các khái niệm này liên quan nhưng trả lời những câu hỏi khác nhau.
+These concepts are related but answer different questions.
 
-| Khái niệm | Trả lời câu hỏi | Ví dụ thương mại điện tử |
+| Concept | Answers the Question | E-Commerce Example |
 | --- | --- | --- |
-| **Domain** | Tổ chức đang hoạt động trong lĩnh vực nghiệp vụ nào? | Thương mại điện tử |
-| **Subdomain** | Lĩnh vực đó gồm những phần bài toán hoặc năng lực nghiệp vụ nào? | Bán hàng, danh mục, tồn kho, thanh toán, vận chuyển |
-| **Bounded Context** | Mô hình và ngôn ngữ nào có hiệu lực trong phạm vi nào? | Sales Context, Inventory Context, Catalog Context |
+| **Domain** | Which business area is the organization operating in? | E-commerce |
+| **Subdomain** | What problem areas or business capabilities make up that domain? | Sales, catalog, inventory, payment, shipping |
+| **Bounded Context** | Which model and language are valid within which scope? | Sales Context, Inventory Context, Catalog Context |
 
-Subdomain mô tả cách phân chia bài toán nghiệp vụ. Bounded Context mô tả ranh giới của mô hình dùng để giải quyết một phần bài toán. Một subdomain có thể được hỗ trợ bởi một hoặc nhiều Bounded Context tùy độ phức tạp, lịch sử hệ thống và cách tổ chức công việc. Không nên giả định cứ có một subdomain thì phải có đúng một Bounded Context, hoặc cứ có một Bounded Context thì phải tương ứng với một microservice.
+A subdomain describes how the business problem is divided. A Bounded Context describes the boundary of the model used to solve part of the problem. One subdomain may be supported by one or more Bounded Contexts depending on complexity, system history, and how work is organized. Do not assume that one subdomain must map to exactly one Bounded Context, or that one Bounded Context must correspond to one microservice.
 
-Ví dụ, subdomain bán hàng có thể cần một Bounded Context xử lý đơn hàng và một Bounded Context khác xử lý chính sách giá nếu hai nhóm quy tắc có ngôn ngữ, vòng đời và trách nhiệm đủ khác nhau. Ngược lại, một hệ thống nhỏ có thể triển khai nhiều năng lực bán hàng trong một Bounded Context nếu mô hình vẫn rõ ràng và các quy tắc thuộc cùng một phạm vi.
+For example, the sales subdomain might need one Bounded Context for order processing and another Bounded Context for pricing policies if the two rule sets have sufficiently different languages, lifecycles, and responsibilities. Conversely, a small system can implement multiple sales capabilities within one Bounded Context if the model remains clear and the rules belong to the same scope.
 
-### Bounded Context không đồng nghĩa với microservice
+### Bounded Context Is Not Synonymous with Microservice
 
-Bounded Context là quyết định về phạm vi mô hình và ngôn ngữ. Microservice là một lựa chọn triển khai, thường có tiến trình, triển khai và vận hành độc lập. Một Bounded Context có thể được triển khai bằng:
+Bounded Context is a decision about model and language scope. A microservice is a deployment choice, typically with independent process, deployment, and operations. A Bounded Context can be implemented as:
 
-- Một module trong ứng dụng nguyên khối có cấu trúc module rõ ràng.
-- Một thành phần trong modular monolith với API nội bộ và quyền sở hữu dữ liệu riêng.
-- Một hoặc nhiều dịch vụ triển khai độc lập khi nhu cầu vận hành và tổ chức phù hợp.
+- A module in a monolithic application with clear modular structure.
+- A component in a modular monolith with internal APIs and dedicated data ownership.
+- One or more independently deployed services when operational and organizational needs align.
 
-Tách mỗi Bounded Context thành một microservice ngay lập tức có thể tạo thêm chi phí mạng, giám sát, triển khai, xử lý lỗi và đồng bộ dữ liệu. Ngược lại, gộp nhiều mô hình không tương thích vào một module không có ranh giới cũng làm tăng phụ thuộc. Hãy xác định ranh giới mô hình trước, sau đó chọn cách triển khai phù hợp.
+Splitting every Bounded Context into a microservice immediately can add network, monitoring, deployment, error handling, and data synchronization overhead. Conversely, merging multiple incompatible models into an unbounded module also increases coupling. Identify model boundaries first, then choose an appropriate deployment approach.
 
-## 4. Nhận biết nơi nên đặt ranh giới
+## 4. Recognizing Where to Place Boundaries
 
-Không có một công thức tự động để tìm Bounded Context. Ranh giới cần được khám phá qua trao đổi với chuyên gia nghiệp vụ, quan sát quy trình và thử nghiệm mô hình. Một số dấu hiệu hữu ích gồm:
+There is no automated formula for finding Bounded Contexts. Boundaries must be discovered through conversations with domain experts, observing workflows, and testing models. Useful signals include:
 
-### Thuật ngữ thay đổi ý nghĩa
+### Terms Change Meaning
 
-Nếu cùng một từ được định nghĩa khác nhau ở hai nhóm, đó là dấu hiệu cần kiểm tra ranh giới. Chẳng hạn, “đơn hàng” trong Sales có thể là yêu cầu mua có giá và các dòng hàng; trong Fulfillment, đối tượng công việc có thể là lệnh lấy hàng, đóng gói và giao hàng. Fulfillment không nhất thiết cần toàn bộ thông tin thương mại của đơn.
+If the same word is defined differently by two groups, that is a signal to inspect the boundary. For example, "order" in Sales may be a purchase request with prices and order lines; in Fulfillment, the work item may be a pick, pack, and ship instruction. Fulfillment does not necessarily need all commercial details of the order.
 
-### Quy tắc và bất biến khác nhau
+### Different Rules and Invariants
 
-Nếu hai nhóm bảo vệ những quy tắc khác nhau, việc dùng chung một mô hình có thể làm ranh giới trách nhiệm không rõ. Sales kiểm tra đơn có thể được chào bán và xác nhận theo chính sách bán hàng. Inventory kiểm tra số lượng có thể giữ hoặc xuất theo chính sách kho. Không nên để đối tượng SalesProduct tự quyết định số lượng vật lý trong kho nếu trách nhiệm đó thuộc Inventory.
+If two groups protect different rules, sharing one model can blur responsibility boundaries. Sales checks whether an order can be offered and confirmed under sales policies. Inventory checks quantities that can be reserved or issued under warehouse policies. A `SalesProduct` object should not decide physical warehouse quantities if that responsibility belongs to Inventory.
 
-### Vòng đời và quyền sở hữu dữ liệu khác nhau
+### Different Lifecycles and Data Ownership
 
-Hãy hỏi ai có quyền tạo, sửa và xác nhận một sự thật nghiệp vụ. Catalog có thể sở hữu tên và mô tả sản phẩm; Sales sở hữu giá chào bán; Inventory sở hữu số lượng tồn và lượng đã giữ. Các hệ thống khác có thể lưu bản sao phục vụ mục đích riêng, nhưng cần biết nguồn nào có thẩm quyền đối với từng sự thật.
+Ask who has the authority to create, modify, and confirm a business fact. Catalog may own product name and description; Sales owns selling price; Inventory owns stock on hand and reserved quantity. Other systems may store copies for their own purposes, but it must be clear which source is authoritative for each fact.
 
-### Các thay đổi thường xuyên đi cùng nhau hoặc tách rời nhau
+### Changes Frequently Move Together or Independently
 
-Nếu hai nhóm quy tắc thường thay đổi cùng nhau và cần được kiểm tra trong cùng một giao dịch nghiệp vụ, có thể chúng thuộc cùng một mô hình. Nếu một nhóm thường thay đổi độc lập và ít cần biết chi tiết nội bộ của nhóm kia, đó là dấu hiệu có thể tách ranh giới. Tần suất thay đổi chỉ là bằng chứng hỗ trợ, không phải tiêu chí duy nhất.
+If two rule groups usually change together and must be checked within the same business transaction, they may belong to the same model. If one group usually changes independently and rarely needs to know internal details of the other, that is a sign a boundary can be separated. Change frequency is supporting evidence, not the sole criterion.
 
-### Quy trình và quyết định nghiệp vụ có chủ sở hữu khác nhau
+### Business Workflows and Decisions Have Different Owners
 
-Những người hoặc nhóm chịu trách nhiệm cho chính sách khác nhau có thể gợi ý ranh giới. Tuy nhiên, không nên đơn giản tạo một Bounded Context cho mỗi phòng ban. Một phòng ban có thể vận hành nhiều mô hình; một mô hình cũng có thể cần sự phối hợp của nhiều nhóm.
+People or teams responsible for different policies can suggest boundaries. However, do not simply create one Bounded Context per department. One department may operate multiple models; one model may also require coordination across multiple teams.
 
-### Các câu hỏi khám phá ranh giới
+### Questions for Discovering Boundaries
 
-Khi làm workshop với chuyên gia nghiệp vụ, có thể hỏi:
+During workshops with domain experts, you can ask:
 
-- Nhóm đang giải quyết quyết định hoặc mục tiêu nghiệp vụ nào?
-- Những từ quan trọng trong quy trình này được định nghĩa ra sao?
-- Khái niệm nào có vòng đời và quy tắc riêng?
-- Ai là người có quyền thay đổi sự thật nghiệp vụ?
-- Khi quy tắc thay đổi, phần nào của mô hình phải thay đổi cùng?
-- Nhóm cần thông tin gì từ hệ thống khác và có thể chấp nhận độ trễ bao lâu?
-- Có trường hợp nào cùng một từ được dùng với nghĩa khác ở nhóm khác không?
+- What business decision or goal is this group solving?
+- How are key terms in this workflow defined?
+- Which concepts have their own lifecycles and rules?
+- Who has the authority to change a business fact?
+- When a rule changes, which parts of the model must change together?
+- What information does this group need from other systems, and how much latency is acceptable?
+- Are there cases where the same word is used with a different meaning in another group?
 
-Câu trả lời nên được kiểm tra bằng ví dụ thực tế, đặc biệt là ngoại lệ và tình huống tranh chấp. Ranh giới tốt giúp giải thích được những trường hợp đó mà không cần các quy tắc mâu thuẫn.
+Answers should be tested with real examples, especially exceptions and edge cases or disputes. Good boundaries explain those cases without needing contradictory rules.
 
-## 5. Context Map: nhìn thấy quan hệ giữa các mô hình
+## 5. Context Map: Seeing Relationships Between Models
 
-Khi có nhiều Bounded Context, cần mô tả cách chúng liên hệ. **Context Map** là bản đồ thể hiện các Bounded Context và quan hệ tích hợp hoặc phụ thuộc giữa chúng. Nó giúp đội biết mô hình nào cung cấp thông tin, mô hình nào tiêu thụ thông tin, dữ liệu đi qua ranh giới bằng cách nào và nơi nào cần chuyển đổi ngôn ngữ.
+When multiple Bounded Contexts exist, their relationships must be described. A **Context Map** is a map showing the Bounded Contexts and the integration or dependency relationships between them. It helps teams know which model provides information, which model consumes information, how data crosses boundaries, and where language translation is needed.
 
-Context Map không chỉ là sơ đồ các hộp dịch vụ. Một bản đồ hữu ích nên cho biết:
+A Context Map is not just a diagram of service boxes. A useful map should indicate:
 
-- Tên và trách nhiệm của từng Bounded Context.
-- Quan hệ upstream/downstream giữa các context khi có phụ thuộc.
-- Hợp đồng hoặc ngôn ngữ được dùng khi trao đổi.
-- Nơi cần dịch hoặc bảo vệ mô hình bằng Anti-Corruption Layer.
-- Những phụ thuộc cần phối hợp thay đổi hoặc có thể được tách rời.
+- The name and responsibility of each Bounded Context.
+- Upstream/downstream relationships between contexts where dependencies exist.
+- The contract or language used when exchanging data.
+- Where models need translation or protection via an Anti-Corruption Layer.
+- Which dependencies require coordinated changes or can be decoupled.
 
-Ví dụ, Catalog công bố thông tin sản phẩm qua một ngôn ngữ tích hợp đã thống nhất. Sales và Inventory nhận thông tin đó rồi chuyển thành mô hình riêng. Khi Sales xác nhận đơn, nó phát sự kiện OrderConfirmed; Inventory nhận sự kiện và thực hiện quy trình giữ hàng theo quy tắc của kho.
+For example, Catalog publishes product information through an agreed integration language. Sales and Inventory receive that information and translate it into their own models. When Sales confirms an order, it emits an `OrderConfirmed` event; Inventory receives the event and executes the stock reservation workflow according to warehouse rules.
 
 ```mermaid
 flowchart LR
-    C["Catalog Context<br/>Tên, mô tả, phân loại"] -->|"ProductPublished<br/>Published Language"| S["Sales Context<br/>Giá bán, đơn hàng"]
-    C -->|"ProductPublished<br/>Published Language"| I["Inventory Context<br/>SKU, số lượng, giữ hàng"]
+    C["Catalog Context<br/>Name, description, category"] -->|"ProductPublished<br/>Published Language"| S["Sales Context<br/>Selling price, orders"]
+    C -->|"ProductPublished<br/>Published Language"| I["Inventory Context<br/>SKU, quantity, reservation"]
     S -->|"OrderConfirmed<br/>Domain Event"| I
     S -->|"SalesProductId / SKU"| I
 ```
 
-Trong ví dụ này, Sales không gửi toàn bộ đối tượng miền của nó sang Inventory. Nó phát thông tin cần thiết theo hợp đồng; Inventory diễn giải thông tin đó và áp dụng quy tắc tồn kho của chính mình. Nếu Catalog đổi cấu trúc nội bộ nhưng giữ nguyên hợp đồng công bố, các context tiêu thụ không nhất thiết phải đổi theo.
+In this example, Sales does not send its entire domain object to Inventory. It emits the necessary information according to the contract; Inventory interprets that information and applies its own inventory rules. If Catalog changes its internal structure while preserving the published contract, consuming contexts do not necessarily have to change with it.
 
-Context Map nên được xem là tài liệu sống. Khi một quan hệ tích hợp thay đổi, nhóm cần cập nhật bản đồ cùng hợp đồng và trách nhiệm liên quan. Một sơ đồ lỗi thời có thể khiến đội hiểu sai hướng phụ thuộc hoặc tin rằng hai mô hình còn chia sẻ một quy tắc đã thay đổi.
+A Context Map should be treated as a living document. When an integration relationship changes, the team needs to update the map along with the related contracts and responsibilities. An outdated diagram can cause teams to misunderstand dependency directions or believe two models still share a rule that has changed.
 
-## 6. Các kiểu quan hệ thường gặp giữa Bounded Context
+## 6. Common Relationship Patterns Between Bounded Contexts
 
-DDD mô tả một số pattern để hiểu cách các context phối hợp. Đây là từ vựng giúp thảo luận về quan hệ và lựa chọn thiết kế; không phải danh sách bắt buộc phải áp dụng đầy đủ.
+DDD describes several patterns for understanding how contexts collaborate. This is a vocabulary for discussing relationships and design choices; it is not a checklist that must all be applied.
 
-| Pattern | Ý nghĩa | Khi nào cân nhắc |
+| Pattern | Meaning | When to Consider |
 | --- | --- | --- |
-| **Partnership** | Hai nhóm phụ thuộc chặt và phối hợp thay đổi, lập kế hoạch cùng nhau | Hai context cần đồng bộ để hoàn thành một mục tiêu chung |
-| **Shared Kernel** | Một phần nhỏ của mô hình hoặc mã được hai context cùng sở hữu và thay đổi theo thỏa thuận | Có phần khái niệm thực sự ổn định và cần dùng chung |
-| **Customer-Supplier** | Context upstream cung cấp năng lực hoặc dữ liệu; downstream là bên tiêu thụ và có thể thương lượng nhu cầu | Hai nhóm có quan hệ cung cấp và sử dụng rõ ràng |
-| **Conformist** | Downstream chấp nhận mô hình của upstream vì không thể hoặc không muốn tác động đến nó | Hệ thống cung cấp có quyền quyết định cao hơn |
-| **Anti-Corruption Layer (ACL)** | Downstream đặt lớp chuyển đổi để bảo vệ mô hình nội bộ khỏi ngôn ngữ bên ngoài | Mô hình bên ngoài khác biệt hoặc khó kiểm soát |
-| **Open Host Service (OHS)** | Upstream cung cấp một giao diện dịch vụ được thiết kế để nhiều context có thể tích hợp | Có nhiều bên tiêu thụ cần một hợp đồng ổn định |
-| **Published Language** | Các bên trao đổi bằng một định dạng hoặc ngôn ngữ được công bố và thống nhất | Cần hợp đồng dữ liệu độc lập với mô hình nội bộ |
-| **Separate Ways** | Hai context không tích hợp vì lợi ích tích hợp thấp hơn chi phí phụ thuộc | Có thể chấp nhận dữ liệu trùng hoặc quy trình độc lập |
+| **Partnership** | Two teams depend closely on each other and coordinate changes and planning together | Two contexts need to synchronize to achieve a shared goal |
+| **Shared Kernel** | A small part of a model or code is jointly owned by two contexts and changed by agreement | There is a genuinely stable subset of concepts that must be shared |
+| **Customer-Supplier** | Upstream context provides capabilities or data; downstream consumes and can negotiate needs | Two teams have a clear provider-consumer relationship |
+| **Conformist** | Downstream adopts upstream's model because it cannot or chooses not to influence it | The providing system holds stronger decision-making authority |
+| **Anti-Corruption Layer (ACL)** | Downstream places a translation layer to protect its internal model from external language | External model is different or hard to control |
+| **Open Host Service (OHS)** | Upstream provides a service interface designed so multiple contexts can integrate | Multiple consumers need a stable contract |
+| **Published Language** | Parties exchange data using a published, agreed-upon format or language | Need a data contract independent of internal models |
+| **Separate Ways** | Two contexts do not integrate because integration benefits are lower than dependency costs | Duplicate data or independent workflows are acceptable |
 
 ### Partnership
 
-Partnership phù hợp khi hai nhóm có phụ thuộc hai chiều hoặc phải phối hợp chặt để thay đổi một quy trình. Họ cần trao đổi thường xuyên, thống nhất kế hoạch và xử lý thay đổi đồng bộ. Nếu một nhóm thường xuyên thay đổi hợp đồng mà không báo nhóm còn lại, quan hệ Partnership sẽ thất bại.
+Partnership fits when two teams have bidirectional dependencies or must coordinate closely to change a workflow. They need regular communication, aligned planning, and synchronized handling of changes. If one team frequently changes contracts without notifying the other, a Partnership relationship will fail.
 
 ### Shared Kernel
 
-Shared Kernel là phần mô hình hoặc mã nhỏ được chia sẻ giữa hai Bounded Context. Vì cả hai cùng phụ thuộc vào phần này, thay đổi cần được hai bên xem xét và kiểm thử. Không nên biến Shared Kernel thành một thư viện chứa mọi entity dùng chung; nó chỉ nên giữ những khái niệm thực sự có cùng ý nghĩa và cần đồng bộ.
+A Shared Kernel is a small part of a model or codebase shared between two Bounded Contexts. Because both depend on it, changes must be reviewed and tested by both sides. Do not turn a Shared Kernel into a library holding every shared entity; it should only contain concepts that truly share the same meaning and must stay synchronized.
 
-### Customer-Supplier và Conformist
+### Customer-Supplier and Conformist
 
-Trong quan hệ Customer-Supplier, upstream cung cấp dữ liệu hoặc năng lực, downstream tiêu thụ và có tiếng nói về nhu cầu của mình. Hai nhóm cần thống nhất cách ưu tiên và quản lý thay đổi hợp đồng.
+In a Customer-Supplier relationship, upstream supplies data or capabilities, while downstream consumes them and has a voice regarding its needs. Both teams must agree on prioritization and contract change management.
 
-Nếu downstream không có khả năng ảnh hưởng đến upstream, nó có thể phải theo mô hình của upstream. Đây là Conformist. Cách này đơn giản về phối hợp nhưng có thể khiến mô hình nội bộ của downstream bị chi phối bởi thuật ngữ và cấu trúc không phù hợp với nghiệp vụ của nó.
+If downstream cannot influence upstream, it may have to adopt upstream's model. This is Conformist. This approach is simple to coordinate, but it can let downstream's internal model be shaped by terms and structures ill-suited to its own business logic.
 
 ### Anti-Corruption Layer
 
-Anti-Corruption Layer là lớp chuyển đổi giữa mô hình bên ngoài và mô hình nội bộ. Nó có thể chuyển đổi tên trường, mã trạng thái, cấu trúc dữ liệu, khái niệm và ý nghĩa nghiệp vụ. Nhờ đó, mô hình miền bên trong vẫn dùng ngôn ngữ của chính nó.
+An Anti-Corruption Layer is a translation layer between an external model and an internal model. It can translate field names, status codes, data structures, concepts, and business meanings. As a result, the internal domain model continues to use its own language.
 
-Ví dụ, một hệ thống kho cũ gửi trạng thái **P** và **R**. Sales không nên đưa các mã đó vào OrderStatus nếu chúng có nghĩa khác với trạng thái đơn hàng. Adapter có thể chuyển chúng thành các kết quả có ý nghĩa trong Sales hoặc từ chối giá trị không được hỗ trợ.
+For example, a legacy warehouse system sends statuses **P** and **R**. Sales should not put those codes into `OrderStatus` if they mean something different from order statuses. An adapter can translate them into meaningful outcomes in Sales or reject unsupported values.
 
-### Open Host Service và Published Language
+### Open Host Service and Published Language
 
-Open Host Service là một giao diện được upstream thiết kế để nhiều bên tiêu thụ có thể tích hợp ổn định. Published Language là ngôn ngữ hoặc định dạng công bố để các bên trao đổi, chẳng hạn schema sự kiện hoặc hợp đồng API có phiên bản.
+An Open Host Service is an interface designed by upstream so multiple consumers can integrate stably. Published Language is a published language or format for parties to exchange information, such as event schemas or versioned API contracts.
 
-Hai pattern thường đi cùng nhau: dịch vụ công bố một hợp đồng rõ ràng, còn downstream chuyển đổi hợp đồng đó thành mô hình riêng. Hợp đồng tích hợp cần được quản lý phiên bản và tương thích có chủ đích.
+These two patterns often go together: the service publishes a clear contract, and downstream translates that contract into its own model. Integration contracts need intentional versioning and compatibility management.
 
 ### Separate Ways
 
-Không phải mọi hệ thống đều cần tích hợp. Nếu việc đồng bộ một thông tin ít giá trị nhưng tạo phụ thuộc lớn, hai context có thể chọn Separate Ways. Mỗi bên duy trì phần thông tin cần thiết cho trách nhiệm riêng. Quyết định này cần cân nhắc nguy cơ dữ liệu lệch nhau và chi phí vận hành, nhưng đôi khi độc lập là lựa chọn đơn giản hơn.
+Not every system needs integration. If synchronizing a piece of information brings little value while creating heavy coupling, two contexts can choose Separate Ways. Each side maintains the information needed for its own responsibilities. This decision must weigh the risk of data divergence and operational cost, but sometimes independence is the simpler choice.
 
-## 7. Bảo vệ ranh giới trong mã nguồn và kiến trúc
+## 7. Protecting Boundaries in Source Code and Architecture
 
-Sau khi thống nhất Bounded Context, cần thể hiện ranh giới trong thiết kế phần mềm. Nếu các context vẫn truy cập trực tiếp vào lớp nội bộ, bảng dữ liệu và quy tắc của nhau, ranh giới chỉ tồn tại trên sơ đồ.
+Once Bounded Contexts are agreed upon, the boundaries must be reflected in software design. If contexts still directly access each other's internal classes, database tables, and rules, the boundaries exist only on diagrams.
 
-### Tổ chức module theo mô hình
+### Organizing Modules Around Models
 
-Trong modular monolith, có thể tổ chức package hoặc module theo context:
+In a modular monolith, packages or modules can be organized by context:
 
 ```text
 catalog/
@@ -215,11 +215,11 @@ inventory/
   infrastructure/
 ```
 
-Mỗi context sở hữu mô hình và hành vi của mình. Mã bên ngoài không nên truy cập trực tiếp vào entity nội bộ; nó dùng API ứng dụng, hợp đồng sự kiện hoặc giao diện tích hợp được công bố.
+Each context owns its model and behavior. External code should not directly access internal entities; it uses application APIs, event contracts, or published integration interfaces.
 
-### Không chia sẻ entity chỉ vì dữ liệu có vẻ giống nhau
+### Do Not Share Entities Just Because Data Looks Similar
 
-Ví dụ, Sales có thể định nghĩa:
+For example, Sales might define:
 
 ```java
 package sales.domain;
@@ -230,11 +230,11 @@ public final class SalesProduct {
     private final Money salePrice;
     private final boolean availableForSale;
 
-    // Hành vi và quy tắc thuộc phạm vi bán hàng.
+    // Behaviors and rules within the sales scope.
 }
 ```
 
-Inventory có thể định nghĩa:
+Inventory might define:
 
 ```java
 package inventory.domain;
@@ -245,15 +245,15 @@ public final class InventoryItem {
     private int onHandQuantity;
     private int reservedQuantity;
 
-    // Hành vi và quy tắc thuộc phạm vi tồn kho.
+    // Behaviors and rules within the inventory scope.
 }
 ```
 
-Hai lớp có thể liên hệ qua SKU hoặc một định danh được thống nhất trong hợp đồng tích hợp. SalesProduct không cần chứa số lượng tồn kho chi tiết; InventoryItem không cần chứa mô tả marketing hoặc chính sách giá. Mỗi mô hình chỉ giữ thông tin cần thiết để bảo vệ quy tắc của mình.
+The two classes can be linked via SKU or an identifier agreed upon in the integration contract. `SalesProduct` does not need detailed stock quantities; `InventoryItem` does not need marketing descriptions or pricing policies. Each model keeps only the information needed to protect its rules.
 
-### Trao đổi qua hợp đồng, không truyền đối tượng miền nội bộ
+### Exchange Through Contracts, Do Not Pass Internal Domain Objects
 
-Một context có thể phát sự kiện hoặc cung cấp API với dữ liệu cần thiết. Ví dụ, hợp đồng tích hợp có thể là:
+A context can emit events or expose APIs with the required data. For example, an integration contract might be:
 
 ```java
 public record OrderConfirmed(
@@ -268,60 +268,60 @@ public record ConfirmedOrderLine(
 ) {}
 ```
 
-Inventory nhận sự kiện, chuyển dữ liệu thành lệnh xử lý nội bộ và kiểm tra khả năng giữ hàng theo quy tắc kho. Hợp đồng trên không phải InventoryItem và cũng không phải toàn bộ aggregate Order. Nó chỉ truyền đạt sự kiện cùng dữ liệu mà bên nhận cần.
+Inventory receives the event, translates the data into an internal command, and checks reservation capability against warehouse rules. The contract above is neither `InventoryItem` nor the entire `Order` aggregate. It only conveys the event along with the data the recipient needs.
 
-Nếu việc xử lý giữa hai context diễn ra bất đồng bộ, cần xác định cách xử lý sự kiện lặp, lỗi tạm thời, thứ tự sự kiện và trạng thái chờ. Một sự kiện OrderConfirmed không tự bảo đảm rằng hàng đã được giữ thành công; kết quả giữ hàng cần được biểu diễn bằng phản hồi hoặc sự kiện riêng. Khi một quy trình trải qua nhiều context, có thể cần một quy trình điều phối hoặc Saga để quản lý tiến trình và hành động bù trừ. Không nên giả định một giao dịch cơ sở dữ liệu duy nhất bao trùm mọi context.
+If processing between two contexts happens asynchronously, you must define how to handle duplicate events, transient errors, event ordering, and pending states. An `OrderConfirmed` event does not by itself guarantee that stock has been successfully reserved; the reservation result must be represented by a separate response or event. When a workflow spans multiple contexts, an orchestration process or Saga may be needed to manage progress and compensating actions. Do not assume a single database transaction spans all contexts.
 
-### Mỗi context bảo vệ bất biến của mình
+### Each Context Protects Its Own Invariants
 
-Một Bounded Context nên kiểm soát những quy tắc mà nó chịu trách nhiệm. Sales có thể bảo vệ quy tắc xác nhận đơn và giá được chấp nhận. Inventory bảo vệ quy tắc số lượng có thể giữ và xuất. Sales không thể tự sửa số lượng trong kho bằng cách cập nhật bảng Inventory; nó phải yêu cầu hoặc phát thông tin qua giao diện tích hợp đã thống nhất.
+A Bounded Context should control the rules it is responsible for. Sales can protect order confirmation rules and accepted prices. Inventory protects rules for quantities that can be reserved and issued. Sales cannot directly modify warehouse quantities by updating the Inventory table; it must request or emit information through the agreed integration interface.
 
-Ranh giới dữ liệu cũng cần rõ. Một context có thể lưu bản sao dữ liệu bên ngoài để phục vụ tìm kiếm hoặc hiển thị, nhưng cần phân biệt bản sao đó với dữ liệu có thẩm quyền. Ví dụ, Sales có thể lưu snapshot tên sản phẩm và đơn giá tại thời điểm đặt hàng; Inventory vẫn là nơi có thẩm quyền đối với số lượng tồn.
+Data boundaries also need to be clear. A context may store a copy of external data for search or display, but must distinguish that copy from authoritative data. For example, Sales may store a snapshot of product name and unit price at order placement time; Inventory remains the authority for stock quantities.
 
-## 8. Quy trình thiết kế Bounded Context
+## 8. Process for Designing Bounded Contexts
 
-Có thể bắt đầu từ một bài toán cụ thể theo các bước sau:
+You can start from a concrete problem following these steps:
 
-1. **Xác định domain và mục tiêu nghiệp vụ.** Làm rõ tổ chức đang cố đạt kết quả gì và ai tham gia vào quy trình.
-2. **Phân rã thành các subdomain.** Nhận diện những nhóm năng lực hoặc vấn đề như bán hàng, tồn kho, thanh toán và vận chuyển.
-3. **Khám phá ngôn ngữ của từng nhóm.** Ghi lại thuật ngữ, định nghĩa, ví dụ, trạng thái, sự kiện và ngoại lệ.
-4. **Tìm các điểm thay đổi ý nghĩa.** So sánh cách các nhóm dùng cùng từ, bảo vệ quy tắc và sở hữu dữ liệu.
-5. **Đề xuất ranh giới mô hình.** Xác định trách nhiệm, thuật ngữ và quy tắc nằm bên trong mỗi Bounded Context.
-6. **Thử mô hình với tình huống thực tế.** Kiểm tra luồng bình thường, ngoại lệ, thay đổi chính sách và các trường hợp tranh chấp.
-7. **Vẽ Context Map.** Mô tả quan hệ upstream/downstream, hợp đồng, hướng phụ thuộc và nơi cần chuyển đổi.
-8. **Chọn cách triển khai.** Quyết định module, API, sự kiện, schema và quyền sở hữu dữ liệu phù hợp với nhu cầu vận hành.
-9. **Theo dõi và điều chỉnh.** Khi ngôn ngữ hoặc trách nhiệm thay đổi, xem lại ranh giới và cập nhật Context Map.
+1. **Identify the domain and business goals.** Clarify what outcomes the organization is trying to achieve and who participates in the workflows.
+2. **Decompose into subdomains.** Identify capability or problem groups such as sales, inventory, payment, and shipping.
+3. **Explore each group's language.** Record terms, definitions, examples, states, events, and exceptions.
+4. **Find points where meaning shifts.** Compare how groups use the same words, protect rules, and own data.
+5. **Propose model boundaries.** Define the responsibilities, terms, and rules that reside inside each Bounded Context.
+6. **Test models with real scenarios.** Check normal flows, exceptions, policy changes, and disputed cases.
+7. **Draw a Context Map.** Describe upstream/downstream relationships, contracts, dependency directions, and where translation is needed.
+8. **Choose implementation approach.** Decide modules, APIs, events, schemas, and data ownership suited to operational needs.
+9. **Monitor and adjust.** When language or responsibilities change, revisit boundaries and update the Context Map.
 
-Ví dụ, nếu Sales cần kiểm tra tồn kho trước khi xác nhận đơn, workshop cần làm rõ kiểm tra đó là truy vấn thông tin hay cam kết giữ hàng. Truy vấn số lượng có thể chỉ cung cấp một ảnh chụp tại thời điểm đọc; giữ hàng là một hành vi có quy tắc và tác động đến số lượng có thể phân bổ. Phân biệt hai nhu cầu này giúp thiết kế hợp đồng tích hợp chính xác hơn.
+For example, if Sales needs to check stock before confirming an order, workshops must clarify whether that check is an informational query or a reservation commitment. Querying quantity may only provide a snapshot at read time; reserving stock is a rule-governed action that affects allocatable quantity. Distinguishing these two needs leads to more accurate integration contracts.
 
-## 9. Những sai lầm thường gặp
+## 9. Common Mistakes
 
-- **Đồng nhất Bounded Context với microservice:** ranh giới mô hình có thể được triển khai trong một ứng dụng duy nhất; tách dịch vụ cần có lý do vận hành.
-- **Đồng nhất Bounded Context với phòng ban:** một phòng ban có thể dùng nhiều mô hình, còn một mô hình có thể cần nhiều vai trò cùng tham gia.
-- **Dùng một mô hình chung cho toàn doanh nghiệp:** điều này thường tạo lớp dữ liệu quá rộng và làm mờ khác biệt về ý nghĩa.
-- **Tạo quá nhiều context quá sớm:** chia nhỏ theo từng danh từ hoặc từng bảng có thể làm tăng tích hợp và độ phức tạp mà không tạo ra ranh giới nghiệp vụ hữu ích.
-- **Chia sẻ entity giữa các context:** dùng chung đối tượng miền làm các quy tắc và vòng đời của một context rò rỉ sang context khác.
-- **Không xác định nguồn dữ liệu có thẩm quyền:** các context có thể lưu bản sao nhưng không rõ bên nào được phép quyết định sự thật.
-- **Truyền trực tiếp cấu trúc nội bộ qua API:** thay đổi một lớp hoặc bảng có thể buộc mọi bên tiêu thụ thay đổi theo.
-- **Vẽ Context Map rồi để lỗi thời:** bản đồ không phản ánh hợp đồng và phụ thuộc hiện tại sẽ gây hiểu nhầm.
-- **Dùng ACL cho mọi tích hợp:** lớp chuyển đổi có chi phí; hãy dùng khi cần bảo vệ mô hình khỏi sự khác biệt thực sự, không tạo lớp rỗng chỉ để thêm tầng.
+- **Equating Bounded Context with microservice:** model boundaries can be implemented inside a single application; splitting services requires operational justification.
+- **Equating Bounded Context with department:** one department may use multiple models, and one model may require multiple roles to collaborate.
+- **Using a single enterprise-wide model:** this typically creates overly broad data classes and blurs semantic differences.
+- **Creating too many contexts too early:** splitting by every noun or table increases integration and complexity without creating useful business boundaries.
+- **Sharing entities across contexts:** sharing domain objects leaks one context's rules and lifecycle into another.
+- **Failing to identify the authoritative data source:** contexts may store copies without clarity on who decides the truth.
+- **Exposing internal structures directly over APIs:** changing one class or table can force all consumers to change.
+- **Drawing a Context Map and letting it go stale:** a map that no longer reflects current contracts and dependencies causes misunderstandings.
+- **Using an ACL for every integration:** translation layers carry cost; use them when you need to protect a model from genuine differences, not as empty layers just to add indirection.
 
-## 10. Checklist review ranh giới
+## 10. Boundary Review Checklist
 
-Khi review một thiết kế Bounded Context, hãy kiểm tra:
+When reviewing a Bounded Context design, check:
 
-- [ ] Trách nhiệm và mục tiêu nghiệp vụ của context có được diễn đạt rõ không?
-- [ ] Các thuật ngữ quan trọng có định nghĩa thống nhất trong phạm vi không?
-- [ ] Những quy tắc và bất biến thuộc context đã có chủ sở hữu rõ ràng chưa?
-- [ ] Dữ liệu nào là nguồn có thẩm quyền, dữ liệu nào chỉ là bản sao?
-- [ ] Các mô hình khác có truy cập trực tiếp vào entity hoặc bảng nội bộ không?
-- [ ] Hợp đồng tích hợp có thể hiểu và quản lý phiên bản độc lập không?
-- [ ] Context Map có mô tả hướng phụ thuộc và kiểu quan hệ không?
-- [ ] Các tình huống lỗi, độ trễ, sự kiện lặp và thay đổi hợp đồng đã được cân nhắc chưa?
-- [ ] Cách triển khai có phù hợp với quy mô và nhu cầu vận hành hiện tại không?
+- [ ] Are the context's business responsibilities and goals clearly articulated?
+- [ ] Do key terms have consistent definitions within the scope?
+- [ ] Do the rules and invariants belonging to the context have clear ownership?
+- [ ] Which data is the authoritative source, and which data is only a copy?
+- [ ] Do other models directly access internal entities or tables?
+- [ ] Can integration contracts be understood and versioned independently?
+- [ ] Does the Context Map describe dependency directions and relationship types?
+- [ ] Have error scenarios, latency, duplicate events, and contract changes been considered?
+- [ ] Does the implementation approach fit current scale and operational needs?
 
-## Kết luận
+## Conclusion
 
-Bounded Context xác định ranh giới trong đó một mô hình miền và ngôn ngữ chung có hiệu lực. Ranh giới giúp mỗi nhóm diễn đạt đúng khái niệm, bảo vệ quy tắc thuộc trách nhiệm của mình và thay đổi mô hình mà không làm toàn bộ hệ thống phụ thuộc vào một cấu trúc chung.
+A Bounded Context defines the boundary within which a domain model and ubiquitous language are valid. Boundaries help each group express concepts accurately, protect the rules under its responsibility, and evolve models without forcing the entire system to depend on a single shared structure.
 
-Domain và subdomain giúp hiểu phạm vi bài toán; Bounded Context xác định phạm vi của mô hình; Context Map mô tả cách các mô hình hợp tác. Khi ranh giới được khám phá từ ngôn ngữ và quy tắc thực tế, rồi được thể hiện bằng hợp đồng tích hợp rõ ràng, DDD giúp tổ chức hệ thống dễ hiểu và dễ tiến hóa hơn.
+Domain and subdomain help us understand the problem space; Bounded Context defines the scope of a model; Context Map describes how models collaborate. When boundaries are discovered from real language and rules, and then expressed through explicit integration contracts, DDD helps keep systems easier to understand and evolve.

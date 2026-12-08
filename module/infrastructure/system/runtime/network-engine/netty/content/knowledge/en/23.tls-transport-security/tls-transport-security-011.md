@@ -1,49 +1,49 @@
-# Đổi chứng chỉ và vòng đời cấu hình TLS
+# Certificate Rotation and TLS Configuration Lifecycle
 
-> **Chương:** TLS và bảo mật đường truyền  
-> **Module:** `RUNTIME_NETWORK_ENGINE_NETTY` — xây dựng client/server mạng bất đồng bộ với Netty; hiểu EventLoop, Channel, pipeline handler, codec và TCP/UDP; quản lý `ByteBuf`, reference counting, backpressure, TLS, kiểm thử `EmbeddedChannel` và tránh chặn EventLoop.
+> **Chapter:** TLS and Transport Security  
+> **Module:** `RUNTIME_NETWORK_ENGINE_NETTY` — building asynchronous network clients and servers with Netty; understanding `EventLoop`, `Channel`, pipeline handlers, codecs, and TCP/UDP; managing `ByteBuf`, reference counting, backpressure, TLS, `EmbeddedChannel` testing, and avoiding blocking the EventLoop.
 
-Chứng chỉ TLS không tồn tại mãi mãi: chứng chỉ hết hạn, khóa riêng cần luân chuyển, tên miền đổi, CA được thay thế, dịch vụ triển khai mTLS hoặc cấu hình TLS phải nâng cấp. Với Netty, chỉ **ghi đè file PEM trên ổ đĩa** không đồng nghĩa mọi `SslHandler` đang chạy sẽ lập tức dùng chứng chỉ mới. Mỗi TLS connection sở hữu một `SSLEngine`/`SslHandler`; engine này được tạo từ cấu hình TLS tại thời điểm thiết lập connection.
+TLS certificates do not last forever: certificates expire, private keys must rotate, domains change, CAs get replaced, services adopt mTLS, or TLS settings must be upgraded. In Netty, simply **overwriting PEM files on disk** does not make every running `SslHandler` immediately switch to the new certificate. Each TLS connection owns an `SSLEngine`/`SslHandler`; that engine is instantiated from the TLS configuration active when the connection was established.
 
-Thiết kế rotation tốt phải đồng thời giải được bốn câu hỏi:
+A sound rotation design must answer four questions simultaneously:
 
-1. **Đọc và kiểm tra** chứng chỉ/khóa mới như thế nào, tránh nạp bản hỏng?
-2. **Công bố cấu hình mới một cách nguyên tử** để connection mới dùng nó ra sao?
-3. **Connection cũ** tiếp tục hoạt động hay bị drain/đóng trong trường hợp nào?
-4. **Quan sát, rollback và thu hồi tài nguyên** như thế nào khi có lỗi hoặc sự cố khóa?
+1. **How are new certificates/keys read and validated** so broken material is never loaded?
+2. **How is the new configuration published atomically** so new connections adopt it?
+3. **When do existing connections** keep running versus drain or close?
+4. **How are observability, rollback, and resource reclamation** handled on error or key incidents?
 
-Bài này triển khai một giải pháp **hot reload chứng chỉ TLS trên Netty 4.2**, mặc định dùng JSSE/JDK provider để làm rõ concurrency và lifecycle, sau đó mở rộng tới OpenSSL native, SNI nhiều tên miền, ALPN, mTLS, chứng chỉ client, session resumption, kiểm thử và runbook vận hành.
+This lesson implements a **TLS certificate hot-reload solution on Netty 4.2**, defaulting to the JSSE/JDK provider to keep concurrency and lifecycle clear, then extending to native OpenSSL, multi-domain SNI, ALPN, mTLS, client certificates, session resumption, testing, and operational runbooks.
 
-## 1. Kết quả học tập
+## 1. Learning Outcomes
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích khác biệt giữa certificate chain, private key, trust anchors, `SslContext`, `SSLEngine` và `SslHandler`.
-- Thiết kế state `LOADED → VALIDATED → ACTIVE → RETIRING → RELEASED` cho từng phiên bản cấu hình.
-- Đổi certificate/key không cần restart listener bằng `AtomicReference` trỏ tới snapshot bất biến.
-- Chỉ khởi tạo `SslHandler` mới cho từng accepted Channel, không tái sử dụng một handler cho nhiều Channel.
-- Hiểu rõ existing TLS connections không tự renegotiate để nhận leaf certificate mới.
-- Phân biệt server certificate rotation, client truststore/CA rotation và client certificate rotation của mTLS.
-- Xử lý SNI, TLS ALPN và thay đổi certificate một cách nhất quán.
-- Xác định chính sách fail-safe, rollback, drain, session resumption và key-compromise emergency rotation.
-- Thiết kế watcher/poller có debounce, đọc phiên bản file nhất quán và không block EventLoop.
-- Kiểm thử certificate swap, hostname verification, handshake, TLS version, mTLS và tình huống lỗi bằng integration test.
+- Explain the differences among certificate chains, private keys, trust anchors, `SslContext`, `SSLEngine`, and `SslHandler`.
+- Design the `LOADED → VALIDATED → ACTIVE → RETIRING → RELEASED` lifecycle for each configuration generation.
+- Rotate certificates/keys without restarting listeners using an `AtomicReference` pointing to immutable snapshots.
+- Create a fresh `SslHandler` only per accepted Channel, never reusing one handler across Channels.
+- Understand why existing TLS connections do not automatically renegotiate to adopt a new leaf certificate.
+- Distinguish server certificate rotation, client truststore/CA rotation, and mTLS client certificate rotation.
+- Handle SNI, TLS ALPN, and certificate changes consistently.
+- Define policies for fail-safe handling, rollback, draining, session resumption, and emergency key-compromise rotation.
+- Design debounced watchers/pollers that read consistent file revisions without blocking the EventLoop.
+- Test certificate swaps, hostname verification, handshakes, TLS versions, mTLS, and failure cases with integration tests.
 
-## 2. Các đối tượng có vòng đời khác nhau
+## 2. Objects with Distinct Lifecycles
 
-| Đối tượng | Chức năng | Phạm vi / vòng đời |
+| Object | Function | Scope / Lifecycle |
 | --- | --- | --- |
-| Server certificate / leaf cert | Định danh endpoint TLS cho client xác thực. | Được cấp/phát hành, có `notBefore`/`notAfter`, serial, SAN; có thể thay định kỳ. |
-| Certificate chain | Đường dẫn từ leaf tới intermediate CA; thường không bao gồm root CA. | Được gửi cho peer trong handshake khi cần; đi cùng một phiên bản material. |
-| Private key | Chứng minh server sở hữu khóa gắn với leaf cert. | Secret tối mật, phải match leaf; đổi khi rotation/rekey. |
-| Trust anchors / truststore | Chứng chỉ CA hoặc pin mà phía xác thực tin cậy. | Vòng đời riêng với server certificate; có thể có overlap CA cũ/mới. |
-| `SslContext` | Cấu hình và factory TLS cấp service/generation. | Tái sử dụng qua nhiều connection; tạo lại khi config/material đổi. |
-| `SSLEngine` | TLS protocol state cho một TLS connection. | Mỗi connection tạo engine riêng. |
-| `SslHandler` | Handler Netty bọc `SSLEngine` để handshake, encrypt/decrypt. | Mỗi Channel một handler, đặt sớm trong pipeline. |
-| `Channel` | TCP connection cụ thể. | Có thể sống lâu hơn thời điểm cấu hình TLS bị thay. |
-| `ServerBootstrap`/listener | Bind socket để nhận connection. | Thường không cần bind lại khi chỉ thay chứng chỉ. |
+| Server certificate / leaf cert | Identifies the TLS endpoint for client verification. | Issued with `notBefore`/`notAfter`, serial, SAN; rotated periodically. |
+| Certificate chain | Path from leaf to intermediate CA; normally excludes root CA. | Sent to peer during handshake when needed; versioned with material. |
+| Private key | Proves server owns the key bound to the leaf cert. | Top secret, must match leaf; rotated on renewal/rekey. |
+| Trust anchors / truststore | CA certificates or pins trusted by the verifying side. | Lifecycle independent of server cert; may overlap old/new CAs. |
+| `SslContext` | Service/generation-level TLS configuration and factory. | Reused across connections; rebuilt when config/material changes. |
+| `SSLEngine` | TLS protocol state for a single TLS connection. | Created per connection. |
+| `SslHandler` | Netty handler wrapping `SSLEngine` for handshake and encrypt/decrypt. | One per Channel, placed early in the pipeline. |
+| `Channel` | Concrete TCP connection. | Can outlive the moment TLS configuration rotates. |
+| `ServerBootstrap`/listener | Socket bound to accept connections. | Normally does not need rebinding on certificate rotation. |
 
-**Bất biến quan trọng:** Một `SslContext` có thể được nhiều Channel dùng để tạo **những** `SslHandler` khác nhau. Một `SslHandler` hoặc `SSLEngine` không được chia sẻ như singleton giữa các connection.
+**Critical invariant:** One `SslContext` can be used by many Channels to instantiate **distinct** `SslHandler` instances. One `SslHandler` or `SSLEngine` must never be shared as a singleton across connections.
 
 ~~~mermaid
 flowchart TB
@@ -53,105 +53,105 @@ flowchart TB
     ACCEPT --> ENGINE["New SSLEngine / SslHandler"]
     ENGINE --> HS["TLS handshake"]
     HS --> APP["Application pipeline"]
-    OLD["Existing Channel: SslHandler v1"] --> OLDAPP["Tiếp tục phiên hiện tại hoặc drain"]
-    SNAP -. "Không thay engine đang chạy" .-> OLD
+    OLD["Existing Channel: SslHandler v1"] --> OLDAPP["Continue current session or drain"]
+    SNAP -. "Does not mutate running engines" .-> OLD
 ~~~
 
-### Ví dụ để tránh hiểu nhầm
+### Example to Prevent Misunderstandings
 
-Server có 2.000 WebSocket connections giữ lâu; lúc 12:00 operator thay cert v1 bằng cert v2. Nếu dùng thiết kế snapshot, các kết nối **accept sau rotation** sử dụng cấu hình v2 (trừ race đã bắt đầu khởi tạo với snapshot v1). 2.000 kết nối đã handshake trước đó vẫn dùng khóa phiên TLS đang có, không tự đổi leaf certificate giữa phiên. Nếu cần bắt buộc loại bỏ chứng chỉ/khóa cũ, phải có chiến lược **drain/close/reconnect** theo deadline.
+A server holds 2,000 long-lived WebSocket connections; at 12:00 the operator rotates cert v1 to cert v2. With snapshot design, connections **accepted after rotation** use config v2 (aside from a small race already initializing with snapshot v1). The 2,000 previously handshaken connections continue using their existing TLS session keys and do not swap leaf certificates mid-session. If old certs/keys must be evicted strictly, implement a **drain/close/reconnect** strategy with a deadline.
 
-## 3. Vòng đời của một thế hệ cấu hình TLS
+## 3. Lifecycle of a TLS Configuration Generation
 
 ~~~mermaid
 stateDiagram-v2
-    [*] --> STAGED: Cert/key được giao
-    STAGED --> VALIDATING: Đọc material nhất quán
+    [*] --> STAGED: Cert/key delivered
+    STAGED --> VALIDATING: Read consistent material
     VALIDATING --> REJECTED: Invalid SAN/key/chain/policy
     VALIDATING --> VALIDATED: Build + handshake test PASS
-    VALIDATED --> ACTIVE: Publish snapshot nguyên tử
-    ACTIVE --> RETIRING: Snapshot mới thay thế
-    RETIRING --> RELEASED: Hết connection phụ thuộc và cleanup
-    REJECTED --> [*]: Giữ snapshot cũ
+    VALIDATED --> ACTIVE: Atomic snapshot publish
+    ACTIVE --> RETIRING: Replaced by new snapshot
+    RETIRING --> RELEASED: Zero dependent connections and cleanup done
+    REJECTED --> [*]: Keep previous snapshot
     RELEASED --> [*]
 ~~~
 
-**Tách chuẩn bị khỏi công bố:**
+**Separate preparation from publication:**
 
-1. **Stage:** tải certificate chain, key, password hoặc secret reference; đọc một **phiên bản nhất quán**.
-2. **Validate:** kiểm tra parse, key ↔ cert match, chuỗi CA, SAN/hostname, hiệu lực, key usage, TLS protocols, mTLS policy; làm handshake probe thực.
-3. **Build:** tạo `SslContext` mới trên một thread quản lý/chuyên dụng.
-4. **Publish:** hoán đổi một reference tới snapshot đã sẵn sàng bằng atomic operation; không sửa các field của snapshot sau đó.
-5. **Observe:** kiểm tra new-handshake success, leaf fingerprint/serial, lỗi hostname và tỷ lệ lỗi sau rotation.
-6. **Retire:** giữ các connection cũ theo policy, drain nếu bắt buộc; chỉ giải phóng native context khi không còn owner.
-7. **Rollback:** nếu canary thất bại, công bố lại một **snapshot đã được kiểm chứng**, không cố sửa state của các `SSLEngine` đang chạy.
+1. **Stage:** load certificate chain, key, password, or secret reference; read a **consistent revision**.
+2. **Validate:** verify parsing, key ↔ cert match, CA chain, SAN/hostname, validity dates, key usage, TLS protocols, mTLS policy; execute a real handshake probe.
+3. **Build:** construct the new `SslContext` on a dedicated management thread.
+4. **Publish:** atomically swap a reference to the ready snapshot; never mutate snapshot fields afterward.
+5. **Observe:** check new-handshake success rates, leaf fingerprint/serial, hostname errors, and post-rotation error rates.
+6. **Retire:** retain old connections per policy, draining if mandated; release native contexts only when zero owners remain.
+7. **Rollback:** if canary checks fail, republish a **previously validated snapshot** rather than trying to patch live `SSLEngine` instances.
 
-Các mốc `VALIDATED` và `ACTIVE` không nên được gộp. `SslContextBuilder.build()` thành công chỉ cho biết xây context thành công; **chưa chứng minh** mọi client trong hệ thống tin cậy chain mới, hostname khớp hoặc handshake/ALPN hoạt động như kỳ vọng.
+Do not conflate `VALIDATED` and `ACTIVE`. `SslContextBuilder.build()` succeeding only means the context built; **it does not prove** fleet clients trust the new chain, hostnames match, or handshakes/ALPN work as intended.
 
-## 4. Chọn chính sách rotation trước khi viết code
+## 4. Choose a Rotation Policy Before Writing Code
 
-| Tình huống | Cách chuyển đổi | Xử lý existing connections |
+| Scenario | Transition Approach | Handling Existing Connections |
 | --- | --- | --- |
-| Gia hạn cert cùng hostname/CA, không thay key khẩn | Hot swap context; canary handshake. | Cho chạy đến khi tự đóng; drain theo quota/tính chất app nếu cần. |
-| Đổi private key có kiểm soát | Hot swap cert + key như một bundle. | Có thể cho tiếp tục; giám sát session resumption và drain dần. |
-| Đổi CA/intermediate | Stage chain và trust policy, overlap CA nếu cần. | Kiểm tra client fleet tin CA mới trước cutover. |
-| Chứng chỉ bị cấp sai SAN | Giữ snapshot cũ nếu còn an toàn, sửa candidate và retry. | Không ảnh hưởng connection cũ. |
-| Key compromise | Dùng cert/key mới, thu hồi cert, rotate session ticket keys, drain/đóng connection liên quan càng sớm càng tốt theo incident policy. | Đóng chủ động khi yêu cầu bảo mật vượt yêu cầu liên tục. |
-| Thêm bắt buộc mTLS | Triển khai trust anchors và client cert trước; bật `ClientAuth.REQUIRE` theo canary. | Existing sessions chưa được re-authenticate; cần reconnect để áp dụng chính sách mới. |
-| Hạ phiên bản/cipher không an toàn | Thay TLS context sau kiểm thử tương thích; thường cần policy drain. | Connection đã negotiated trước đó không tự đổi protocol/cipher. |
+| Routine cert renewal (same hostname/CA, non-emergency) | Hot-swap context; canary handshake. | Let run until natural close; drain by quota/app rules if needed. |
+| Controlled private key change | Hot-swap cert + key as one bundle. | Can continue; watch session resumption and drain gradually. |
+| CA/intermediate change | Stage chain and trust policy, overlap CAs if needed. | Confirm client fleet trusts new CA before cutover. |
+| Cert issued with wrong SAN | Keep old snapshot if still valid, fix candidate, retry. | Existing connections unaffected. |
+| Key compromise | Deploy new cert/key, revoke old cert, rotate session ticket keys, drain/close affected connections ASAP per incident policy. | Close proactively when security outweighs availability. |
+| Enabling mandatory mTLS | Roll out trust anchors and client certs first; enable `ClientAuth.REQUIRE` via canary. | Existing sessions are not re-authenticated; require reconnect to enforce. |
+| Removing insecure versions/ciphers | Swap TLS context after compatibility testing; drain policy often needed. | Previously negotiated connections do not renegotiate protocols/ciphers. |
 
-**Fail-safe khi reload không hợp lệ:** với trường hợp gia hạn thường kỳ, giữ TLS snapshot đang phục vụ **nếu nó vẫn đạt yêu cầu an toàn**; báo `RELOAD_FAILED` và alert. Không âm thầm dùng certificate đã hết hạn, bị thu hồi hoặc khóa đã lộ mà không có quyết định incident/availability rõ ràng.
+**Fail-safe on invalid reload:** during routine renewals, retain the active TLS snapshot **if it remains valid and secure**; report `RELOAD_FAILED` and alert. Never silently continue serving an expired, revoked, or compromised certificate without an explicit incident/availability decision.
 
-## 5. Netty: SslContext bất biến, SslHandler theo connection
+## 5. Netty: Immutable `SslContext`, Per-Connection `SslHandler`
 
-Trong Netty, thường cấu hình pipeline server theo thứ tự:
+In Netty, server pipelines are typically arranged in order:
 
 ~~~text
 Accepted SocketChannel
   HEAD
     SslHandler            (TLS handshake, decrypt/encrypt)
-    [ALPN selector]       (nếu có HTTP/2; sau khi TLS handshake chọn h2)
-    HttpServerCodec       (hoặc HTTP/2 codec được cài theo ALPN)
+    [ALPN selector]       (if HTTP/2; selects h2 after TLS handshake)
+    HttpServerCodec       (or HTTP/2 codec installed per ALPN)
     BusinessHandler
   TAIL
 ~~~
 
-`SslHandler` cần đứng trước các decoder/encoder ứng dụng khi nhận traffic TLS. Nếu có SNI, `SniHandler` được đặt ở đầu pipeline và chọn `SslContext` theo hostname ClientHello, sau đó cài `SslHandler` phù hợp; **không** cài một `SslHandler` độc lập song song trước `SniHandler`.
+`SslHandler` must precede application decoders/encoders on TLS connections. With SNI, `SniHandler` sits at the head of the pipeline, chooses `SslContext` by `ClientHello` hostname, and installs the matching `SslHandler`; **never** add a standalone `SslHandler` ahead of `SniHandler`.
 
 ~~~java
-// ĐÚNG: đọc snapshot hiện tại tại lúc khởi tạo child Channel.
+// RIGHT: read current snapshot when initializing each child Channel.
 SslContext context = tlsSnapshots.current().context();
 SslHandler sslHandler = context.newHandler(channel.alloc());
 sslHandler.setHandshakeTimeoutMillis(10_000);
 channel.pipeline().addFirst("tls", sslHandler);
 
-// SAI: tạo một SslHandler toàn cục rồi gắn cho nhiều Channel.
+// WRONG: create a global SslHandler and attach to many Channels.
 // static final SslHandler SHARED = context.newHandler(...);
 ~~~
 
-Khi certificate thay đổi, đừng gọi `setCertificate(...)` lên một `SSLEngine` đang handshake hoặc tự sửa private key/KeyManager trong context đang dùng mà không có concurrency contract. Thiết kế dễ kiểm soát nhất là **tạo context mới rồi chuyển reference atomically** cho các Channel mới.
+When certificates change, never call `setCertificate(...)` on a handshaking `SSLEngine` or mutate private keys/KeyManagers inside a live context without a concurrency contract. The cleanest design is **building a new context and atomically swapping the reference** for new Channels.
 
-### Vì sao ví dụ mặc định dùng JDK provider?
+### Why Do Default Examples Use the JDK Provider?
 
-`SslProvider.JDK` tận dụng JSSE, giảm phức tạp cleanup native reference-counted context trong bài về rotation. Nếu production dùng `SslProvider.OPENSSL` hoặc `OPENSSL_REFCNT` để tăng hiệu năng/tính năng, vòng đời native và retain/release cần xem riêng (phần sau); không được bê nguyên cách thu gom JDK context sang native context.
+`SslProvider.JDK` leverages JSSE, reducing native reference-counted context cleanup complexity while learning rotation. If production uses `SslProvider.OPENSSL` or `OPENSSL_REFCNT` for performance/features, native lifetimes and retain/release rules must be handled separately (covered later); never copy JDK garbage-collection assumptions onto native contexts.
 
-## 6. Mẫu thiết kế: TLS snapshot + atomic swap
+## 6. Design Pattern: TLS Snapshot + Atomic Swap
 
-Giả sử server được cấp một bộ PEM gồm:
+Suppose the server receives a PEM bundle laid out as:
 
 ~~~text
 certs/releases/
   release-104/
     fullchain.pem    # Leaf certificate + intermediate certificates.
-    privkey.pem      # Khóa riêng của leaf; quyền truy cập giới hạn.
+    privkey.pem      # Leaf private key; restricted permissions.
   release-105/
     fullchain.pem
     privkey.pem
 ~~~
 
-**Điểm thiết kế:** Không chỉnh sửa `fullchain.pem` rồi `privkey.pem` ngay trên cùng đường dẫn đang được đọc; hai file có thể đến từ hai lần phát hành khác nhau. Hãy dùng **versioned directory** chứa một bundle hoàn chỉnh, sau đó cập nhật pointer tới phiên bản mới khi validation thành công.
+**Design point:** Never overwrite `fullchain.pem` and then `privkey.pem` in place at the path being read; the two files could come from mismatched generations. Use **versioned directories** holding complete bundles, updating a pointer to the new version only once validation succeeds.
 
-Ví dụ Java 17/Netty 4.2 dùng một `AtomicReference<TlsSnapshot>`. Mỗi snapshot chứa đủ `generation`, `SslContext` và metadata, tránh race giữa một `AtomicLong` version độc lập và một reference context.
+Java 17/Netty 4.2 example using an `AtomicReference<TlsSnapshot>`. Each snapshot pairs `generation`, `SslContext`, and metadata together, preventing races between a standalone `AtomicLong` version and a context reference.
 
 ~~~java
 import io.netty.buffer.ByteBufAllocator;
@@ -210,13 +210,13 @@ final class ReloadableTlsContext {
         return snapshot.context().newHandler(allocator);
     }
 
-    // Chạy trên thread quản lý, KHÔNG chạy từ Netty EventLoop.
+    // Runs on management thread, NEVER on Netty EventLoop.
     synchronized TlsSnapshot rotate(
             TlsMaterial nextMaterial,
             TlsCandidateValidator validator) throws Exception {
         TlsSnapshot old = active.get();
 
-        // Build riêng; candidate chưa thể phục vụ client.
+        // Build offline; candidate does not serve clients yet.
         SslContext candidate = build(nextMaterial);
         validator.verify(nextMaterial, candidate);
 
@@ -225,7 +225,7 @@ final class ReloadableTlsContext {
             nextMaterial.releaseId(),
             candidate,
             Instant.now());
-        active.set(next); // Điểm công bố duy nhất, atomic.
+        active.set(next); // Single atomic publication point.
         return next;
     }
 
@@ -244,23 +244,23 @@ final class ReloadableTlsContext {
 }
 ~~~
 
-### Điều gì được bảo đảm?
+### What Is Guaranteed?
 
-- `active.get()` là atomic: không nhìn thấy một snapshot được xây dựng nửa chừng.
-- `rotate()` được `synchronized` để hai lệnh rotation từ control plane không đè lên generation của nhau.
-- Nếu `build` hoặc `validator.verify` ném exception, `active` **không đổi**. Control plane phải ghi metric, cảnh báo và thử lại theo policy; không dừng toàn bộ server vì một phiên bản candidate lỗi.
-- Một child Channel đọc snapshot trước lần swap có thể dùng bản cũ; đây là race hợp lệ của **point-in-time selection**. Các Channel đọc sau swap sẽ thấy snapshot mới.
-- JDK `SslContext` cũ không bị thay đổi. `SSLEngine`/`SslHandler` đã tạo tiếp tục tồn tại trong connection cũ, không bị cưỡng ép dùng cert mới.
+- `active.get()` is atomic: readers never observe a half-built snapshot.
+- `rotate()` is `synchronized` so two control-plane rotations cannot overwrite each other's generation.
+- If `build` or `validator.verify` throws, `active` **remains unchanged**. The control plane records metrics, alerts, and retries per policy without crashing the server over a bad candidate.
+- A child Channel reading the snapshot just before swap may use the older version; that is a valid **point-in-time selection** race. Channels reading afterward observe the new snapshot.
+- The old JDK `SslContext` is never mutated. Existing `SSLEngine`/`SslHandler` instances stay live on old connections without being forced onto the new cert.
 
-### Điều gì chưa được bảo đảm?
+### What Is Not Yet Guaranteed?
 
-Đây là **lõi hot swap**, chưa bao gồm authorization để gọi `rotate`, nguồn phát hành secret, canary handshake thực, watcher, multi-host SNI hay cluster rollout. `TlsCandidateValidator` là một contract **bắt buộc triển khai**, không nên đưa lambda `(m,c) -> {}` làm "validation" trong production.
+This is **the hot-swap core**, omitting authorization to call `rotate`, secret provisioning, real canary handshakes, watchers, multi-host SNI, and cluster rollouts. `TlsCandidateValidator` is a **mandatory contract**—never pass a no-op `(m, c) -> {}` lambda in production.
 
-Với native `ReferenceCountedOpenSslContext`, không thể chỉ `active.set(next)` và lập tức `release()` old context nếu còn handler hoặc tiến trình tạo handler đang sử dụng nó. Cần giải pháp snapshot lease/reference accounting riêng; ví dụ cố ý dùng `SslProvider.JDK` để tránh bẫy lifetime này.
+With native `ReferenceCountedOpenSslContext`, you cannot simply call `active.set(next)` and immediately `release()` the old context while handlers or handler-creation paths may still reference it. Dedicated snapshot lease/ref-count accounting is needed; this example intentionally uses `SslProvider.JDK` to avoid that lifetime trap.
 
-## 7. Lắp vào ServerBootstrap: new handler ở mỗi Channel
+## 7. Wiring Into `ServerBootstrap`: New Handler Per Channel
 
-`ReloadableTlsContext` sở hữu snapshot hiện hành ở cấp service. `ChannelInitializer` chỉ nhận nó qua constructor; khi accept connection, initializer tạo **SslHandler mới** cho chính Channel đó.
+`ReloadableTlsContext` holds the current service-wide snapshot. `ChannelInitializer` receives it via constructor and creates a **new `SslHandler`** for each accepted Channel.
 
 ~~~java
 import io.netty.channel.Channel;
@@ -313,11 +313,11 @@ final class ReloadableTlsInitializer
 
         ssl.handshakeFuture().addListener(future -> {
             if (future.isSuccess()) {
-                // Metric: TLS handshake success theo generation/releaseId.
+                // Metric: TLS handshake success per generation/releaseId.
                 recordTlsHandshakeSuccess(snapshot.generation());
             } else {
-                // Metric: TLS handshake failure; có thể là client không tin
-                // cert, mismatch protocol, timeout hoặc lỗi transport.
+                // Metric: TLS handshake failure; may be untrusted cert,
+                // protocol mismatch, timeout, or transport error.
                 recordTlsHandshakeFailure(
                     snapshot.generation(), future.cause());
                 ch.close();
@@ -326,19 +326,19 @@ final class ReloadableTlsInitializer
     }
 
     private static void recordTlsHandshakeSuccess(long generation) {
-        // Metric hook của ứng dụng.
+        // Application metric hook.
     }
 
     private static void recordTlsHandshakeFailure(
             long generation, Throwable cause) {
-        // Metric hook, không ghi secret.
+        // Metric hook, never log secrets.
     }
 }
 ~~~
 
-Pipeline minh họa TLS + line-framed echo; không phải HTTP hoặc WebSocket. Khi module dùng HTTP/1.1, HTTP/2 hoặc WebSocket, thay phần codec ứng dụng bằng protocol handlers đúng loại, còn nguyên tắc **`SslHandler` đứng ở đầu** vẫn giữ nguyên.
+The pipeline illustrates TLS + line-framed echo, not HTTP or WebSocket. When a module uses HTTP/1.1, HTTP/2, or WebSocket, swap the application codecs for matching protocol handlers while keeping **`SslHandler` at the head**.
 
-Ví dụ cấu hình listener Netty 4.2 NIO:
+Example Netty 4.2 NIO listener setup:
 
 ~~~java
 EventLoopGroup boss =
@@ -355,18 +355,18 @@ ServerBootstrap server = new ServerBootstrap()
 Channel listener = server.bind("0.0.0.0", 8443)
     .syncUninterruptibly().channel();
 
-// listener.closeFuture().syncUninterruptibly() trên lifecycle thread;
-// cuối vòng đời: đóng child Channels, shutdownGracefully cả hai group.
+// listener.closeFuture().syncUninterruptibly() on lifecycle thread;
+// at shutdown: close child Channels, shutdownGracefully both groups.
 ~~~
 
-Các import tương ứng: `ServerBootstrap`, `MultiThreadIoEventLoopGroup`, `NioIoHandler`, `EventLoopGroup`, `ChannelOption`, `NioServerSocketChannel` và `Channel`. Không gọi `syncUninterruptibly()` trong EventLoop; đoạn trên giả định đang ở startup/lifecycle thread.
+Corresponding imports: `ServerBootstrap`, `MultiThreadIoEventLoopGroup`, `NioIoHandler`, `EventLoopGroup`, `ChannelOption`, `NioServerSocketChannel`, and `Channel`. Never call `syncUninterruptibly()` on the EventLoop; this snippet assumes the startup/lifecycle thread.
 
-## 8. Thực hiện reload: chuẩn bị, kiểm thử, công bố
+## 8. Executing Reloads: Prepare, Validate, Publish
 
-Một entrypoint control plane có thể nhận đường dẫn tới **release immutable** và gọi:
+A control-plane entrypoint can accept a path to an **immutable release** and invoke:
 
 ~~~java
-// Chạy trên executor quản trị độc lập với EventLoop:
+// Run on an administrative executor separate from EventLoops:
 TlsMaterial next = new TlsMaterial(
     Path.of("/secrets/tls/releases/105/fullchain.pem"),
     Path.of("/secrets/tls/releases/105/privkey.pem"),
@@ -375,42 +375,42 @@ TlsMaterial next = new TlsMaterial(
 
 try {
     TlsSnapshot promoted = tls.rotate(next, (material, candidate) -> {
-        // Triển khai ngoài EventLoop:
-        // 1. Kiểm tra hạn, SAN, chain, trust, cert/key tương ứng.
-        // 2. Chạy handshake thực dùng candidate ở listener canary.
-        // 3. Verify hostname, ALPN/mTLS policy và fingerprint mong đợi.
+        // Execute off the EventLoop:
+        // 1. Check expiry, SAN, chain, trust, cert/key pair match.
+        // 2. Run a real handshake using candidate on a canary listener.
+        // 3. Verify hostname, ALPN/mTLS policy, and expected fingerprint.
         validateAndProbeCandidate(material, candidate);
     });
     logRotationSuccess(promoted.generation(), promoted.releaseId());
 } catch (Exception failure) {
     logRotationRejected(failure);
-    // Giữ snapshot cũ; không đổi pointer active.
+    // Keep old snapshot; do not change active pointer.
 }
 ~~~
 
-`validateAndProbeCandidate`, `logRotationSuccess` và `logRotationRejected` là hàm của control plane phải triển khai; đoạn này không tuyên bố candidate đã được kiểm chứng nếu validation/probe bỏ trống.
+`validateAndProbeCandidate`, `logRotationSuccess`, and `logRotationRejected` must be implemented by the control plane; this snippet does not imply a candidate is verified if validation/probing is left empty.
 
-Nếu chỉ xây context nhưng không thử handshake, bạn có thể bỏ sót lỗi như:
+Building the context without testing a handshake can miss flaws such as:
 
-- Chain không chứa intermediate cần thiết, client không xây được trust path.
-- Leaf không có SAN khớp hostname được client dùng.
-- Private key và certificate không cùng cặp (một số lỗi chỉ bộc lộ khi build hoặc handshake).
-- CA mới chưa được deploy vào truststore của client.
-- TLS protocol/cipher/ALPN không còn tập giao nhau giữa server và các client được hỗ trợ.
-- Cert chưa có hiệu lực, đã hết hạn hoặc bị cấp sai Extended Key Usage.
-- Hostname trong SNI trỏ nhầm cert của tenant khác.
+- Chain missing a needed intermediate, preventing clients from building trust paths.
+- Leaf missing a SAN matching the client's hostname.
+- Mismatched private key and certificate (some errors surface only at build or handshake).
+- New CA not yet deployed to client truststores.
+- Disjoint TLS protocols/ciphers/ALPN between server and supported clients.
+- Not-yet-valid, expired, or wrong-Extended-Key-Usage certificates.
+- SNI hostname mapped to another tenant's cert.
 
-Khi `rotate` trả success, tất cả Channel **mới chọn snapshot sau thời điểm publish** sẽ dùng version mới. Không cần `ServerBootstrap.bind()` lại và không cần restart EventLoopGroup.
+Once `rotate` returns success, every Channel **selecting a snapshot after publication** uses the new version. Neither re-running `ServerBootstrap.bind()` nor restarting `EventLoopGroup` is required.
 
-### Không xây context ở EventLoop
+### Never Build Contexts on the EventLoop
 
-Đọc PEM, parse X.509, tạo key managers, kiểm tra chain và gọi endpoint canary có thể tốn CPU/I/O. Đừng thực hiện chúng trong `channelRead()`, `channelActive()` hoặc handler callback. Dùng một executor riêng có giới hạn; chỉ swap `AtomicReference` sau khi candidate sẵn sàng.
+Reading PEMs, parsing X.509, building key managers, checking chains, and calling canary endpoints burn CPU and I/O. Never run them inside `channelRead()`, `channelActive()`, or handler callbacks. Use a dedicated bounded executor; swap `AtomicReference` only once the candidate is ready.
 
 ~~~java
 ExecutorService reloadExecutor = Executors.newSingleThreadExecutor(
     runnable -> new Thread(runnable, "tls-reload"));
 
-// Khi có version mới:
+// When a new version arrives:
 reloadExecutor.execute(() -> {
     try {
         tls.rotate(nextMaterial, validator);
@@ -419,14 +419,14 @@ reloadExecutor.execute(() -> {
     }
 });
 
-// Khi service shutdown: reloadExecutor.shutdown();
+// On service shutdown: reloadExecutor.shutdown();
 ~~~
 
-Tránh tự khởi chạy nhiều job reload đè nhau nếu watcher báo liên tiếp. Một executor có hàng đợi **không giới hạn** cũng không lý tưởng; có thể dùng cơ chế coalescing "chỉ giữ revision mới nhất", debounce và queue nhỏ khi quản lý thực tế.
+Avoid spawning overlapping reload jobs when watchers fire repeatedly. An **unbounded** executor queue is also undesirable; coalesce to "keep only the latest revision," debounce, and use a small bounded queue in practice.
 
-## 9. Existing TLS connections: hot swap không phải re-handshake
+## 9. Existing TLS Connections: Hot Swap Is Not a Re-Handshake
 
-Đây là giới hạn quan trọng nhất của rotation.
+This is the single most important boundary of rotation.
 
 ~~~text
 11:59  Client A ---handshake cert v1---> Channel A / SslHandler v1
@@ -435,47 +435,47 @@ Tránh tự khởi chạy nhiều job reload đè nhau nếu watcher báo liên 
 12:02  Client A continues its existing encrypted session (no new leaf)
 ~~~
 
-Một Channel đã handshake sẽ tiếp tục dùng TLS session state và traffic keys đang negotiated. Thay `SslContext` không:
+A handshaken Channel keeps using its negotiated TLS session state and traffic keys. Replacing `SslContext` does **not**:
 
-- Tự gửi certificate mới trên connection cũ.
-- Bắt browser/client xác thực hostname lại ngay trên cùng connection.
-- Biến một kết nối mTLS không yêu cầu client cert thành đã xác thực client.
-- Cập nhật cipher/version đã negotiated của connection cũ.
-- Thu hồi ngay các TLS sessions và session tickets mà peer có thể còn dùng.
+- Push the new certificate onto existing connections.
+- Force browsers/clients to re-verify hostnames mid-connection.
+- Upgrade an unauthenticated connection into an mTLS-authenticated one.
+- Change negotiated ciphers/versions on existing connections.
+- Immediately invalidate TLS sessions and session tickets clients may hold.
 
-Nếu chính sách yêu cầu chỉ cho phép thế hệ chứng chỉ mới sau thời điểm T, có thể:
+If policy mandates only the new certificate generation after time T:
 
-1. Ngừng nhận request mới trên connection cũ.
-2. Gửi thông báo/quy tắc drain ở tầng ứng dụng (ví dụ WebSocket Close 1001; HTTP/2 GOAWAY; HTTP/1.1 `Connection: close` khi phù hợp).
-3. Đợi in-flight requests hoàn tất trong deadline, đóng Channel cũ.
-4. Ép client reconnect để thực hiện handshake với generation mới.
+1. Stop accepting new requests on old connections.
+2. Send application-layer drain signals (e.g., WebSocket Close 1001; HTTP/2 `GOAWAY`; HTTP/1.1 `Connection: close` when appropriate).
+3. Wait for in-flight requests to finish within a deadline, then close old Channels.
+4. Force clients to reconnect and handshake against the new generation.
 
-Với key compromise, không nên chờ kết nối cũ sống nhiều ngày chỉ vì hot swap leaf đã hoàn tất; vận hành cần policy khẩn rõ ràng.
+On key compromise, do not let old connections live for days just because the leaf hot-swapped; operations need an explicit emergency drain policy.
 
-### Quan hệ với TLS 1.3 KeyUpdate
+### Relation to TLS 1.3 `KeyUpdate`
 
-TLS 1.3 KeyUpdate có thể cập nhật **symmetric traffic keys** trong phiên đã kết nối, nhưng không thay thế server certificate/key của lần xác thực ban đầu. Đừng nhầm key update với certificate rotation; muốn peer thấy certificate mới, thường cần một **full handshake mới trên connection mới**.
+TLS 1.3 `KeyUpdate` refreshes **symmetric traffic keys** inside an established session, yet does not change the server certificate/key from initial authentication. Never confuse key updates with certificate rotation; for peers to observe a new certificate, a **new full handshake on a new connection** is generally required.
 
-## 10. Session resumption, session cache và TLS tickets
+## 10. Session Resumption, Session Caches, and TLS Tickets
 
-TLS session resumption giúp client tái sử dụng trạng thái phiên, giảm chi phí handshake. Nhưng nó khiến việc kiểm chứng "new client đã nhận cert mới" phức tạp hơn: **resumed session có thể không truyền lại certificate chain đầy đủ như full handshake**.
+TLS session resumption lets clients reuse session state, cutting handshake overhead. However, it complicates verifying "new clients received the new cert": **resumed sessions may omit transmitting the full certificate chain seen in a full handshake**.
 
-| Trường hợp | Điều cần lưu ý |
+| Case | What to Watch |
 | --- | --- |
-| TLS 1.2 session ID/cache | Có thể resume từ session state cũ nếu cache/peer cho phép. |
-| TLS 1.2 session tickets | Ticket do server phát hành có thể vẫn hợp lệ trong thời gian cấu hình. |
-| TLS 1.3 PSK/session tickets | Resumption không đồng nghĩa full certificate exchange mới. |
-| Cert/key cũ bị compromise | Cần xem xét session cache/ticket keys/PSK lifetime cùng với certificate, không chỉ thay PEM. |
-| Probe chứng chỉ mới | Dùng full handshake mới, fresh client context/session cache hoặc test tool tắt resumption thích hợp. |
-| Cluster nhiều node | Ticket/session key sharing và certificate generations có thể khiến các node có biểu hiện khác nhau. |
+| TLS 1.2 session ID/cache | May resume from old session state if cache and peer permit. |
+| TLS 1.2 session tickets | Server-issued tickets can remain valid for their configured lifetime. |
+| TLS 1.3 PSK/session tickets | Resumption does not imply a fresh full certificate exchange. |
+| Compromised old cert/key | Address session caches, ticket keys, and PSK lifetimes alongside cert swaps—not PEMs alone. |
+| Probing the new certificate | Use a fresh full handshake, new client context/session cache, or a test tool disabling resumption. |
+| Multi-node cluster | Ticket/session key sharing and mixed cert generations can yield inconsistent behavior across nodes. |
 
-Không khẳng định mọi phiên resumed đều gửi leaf cert mới; cũng không khẳng định Netty/JDK sẽ giữ cache cũ hay xóa cache theo một hành vi duy nhất trên mọi provider. Hãy **đo và test theo provider/configuration thực tế**. Để bảo đảm cert/khóa mới có hiệu lực theo policy nghiêm ngặt, kết hợp rotation với kiểm soát session/tickets và drain connection.
+Never assert every resumed session sends the new leaf cert, nor assume Netty/JDK clears or preserves old caches identically across all providers. **Measure and test against your actual provider and configuration.** To enforce new certs/keys strictly, pair rotation with session/ticket controls and connection draining.
 
-TLS 1.3 `early data` (0-RTT), nếu được hỗ trợ và bật trong stack, có rủi ro replay ở ứng dụng. Rotation không loại bỏ rủi ro này; chỉ cho phép request idempotent/được bảo vệ tương ứng. Không bật một tính năng vì "TLS 1.3 mới hơn" nếu chưa kiểm tra semantics.
+TLS 1.3 `early data` (0-RTT), if supported and enabled, introduces application replay risks. Rotation does not eliminate that risk; allow only idempotent or explicitly protected requests. Never enable a feature solely because "TLS 1.3 is newer" without reviewing semantics.
 
-## 11. SNI: nhiều hostname, một TCP listener
+## 11. SNI: Multiple Hostnames, One TCP Listener
 
-Một endpoint có thể phục vụ `api.example.com` và `chat.example.com` bằng hai chứng chỉ khác nhau trên cùng port 443. Client gửi SNI hostname trong ClientHello; `SniHandler` của Netty chọn `SslContext` dựa trên mapping.
+One endpoint can serve `api.example.com` and `chat.example.com` with distinct certificates on port 443. Clients send an SNI hostname in `ClientHello`; Netty's `SniHandler` picks the `SslContext` from a mapping.
 
 ~~~text
 TLS ClientHello SNI=api.example.com
@@ -488,12 +488,12 @@ TLS ClientHello SNI=api.example.com
       chat.example.com -> SslContext Chat v8
       default          -> SslContext default
              |
-      SslHandler phù hợp
+      Matching SslHandler
              |
    Handshake / application codecs
 ~~~
 
-Để rotate nhất quán các host, build một **domain mapping mới** rồi atomically swap cả mapping, thay vì thay một số entry của map đang được các EventLoop đọc:
+To rotate hosts consistently, build a **new domain mapping** and atomically swap the entire mapping rather than mutating individual entries in a map being read by EventLoops:
 
 ~~~java
 import io.netty.handler.ssl.SniHandler;
@@ -532,25 +532,25 @@ final class ReloadableSniContexts {
 }
 ~~~
 
-Trong child Channel initializer, gắn `newSniHandler` ở **đầu pipeline**; nó thực hiện lựa chọn theo SNI/ClientHello. Không cài cùng lúc một `SslHandler` độc lập ở vị trí trước nó:
+In the child Channel initializer, attach `newSniHandler` at the **head of the pipeline**; it handles selection by SNI/`ClientHello`. Never add a separate `SslHandler` ahead of it simultaneously:
 
 ~~~java
 ch.pipeline().addFirst("sni", reloadableSni.newHandler());
-// Sau SNI: cài handler ứng dụng theo negotiated protocol.
+// After SNI: install application handlers per negotiated protocol.
 ~~~
 
-### Các lưu ý bắt buộc với SNI
+### Mandatory SNI Considerations
 
-- SNI hostname là dữ liệu **client khai báo**, không phải bằng chứng định danh client. Dùng SAN validation và auth ở tầng TLS/ứng dụng.
-- Domain wildcard, IDN/punycode và hostname casing cần policy rõ ràng; không tự viết regex match domain tùy tiện.
-- Khi hostname không có mapping, mapping ví dụ trả về default context; production cần quyết định fallback có an toàn cho multi-tenant hay phải từ chối handshake.
-- SNI chỉ chọn cert; HTTP Host/`:authority` vẫn phải validate với routing/tenant policy để tránh domain-fronting hoặc cross-tenant confusion.
-- Hỗ trợ SNI và certificate rotation phải đồng bộ với ALPN và trust policy nếu mỗi hostname phục vụ protocol khác nhau.
-- Khi dùng native OpenSSL context cho nhiều host, snapshot mapping phải giữ reference của **tất cả context** đến khi không còn ai có thể chọn chúng.
+- SNI hostname is **client-supplied data**, not proof of client identity. Enforce SAN validation and auth at TLS/application layers.
+- Wildcards, IDN/Punycode, and hostname casing require explicit policy; avoid ad-hoc regex domain matching.
+- When a hostname misses the mapping, this example returns a default context; production must decide whether fallback is safe for multi-tenancy or whether unknown SNI must reject the handshake.
+- SNI selects only the cert; HTTP `Host`/`:authority` must still be checked against routing/tenant policy to prevent domain fronting or cross-tenant confusion.
+- Keep SNI rotation synchronized with ALPN and trust policies if hostnames serve different protocols.
+- When using native OpenSSL contexts across hosts, the mapping snapshot must keep references to **all contexts** until no reader can select them.
 
-## 12. ALPN: không làm hỏng HTTP/2 khi thay chứng chỉ
+## 12. ALPN: Do Not Break HTTP/2 When Rotating Certificates
 
-ALPN cho phép TLS client/server chọn protocol ứng dụng, thường là `h2` hoặc `http/1.1`. Certificate rotation không nên vô tình bỏ cấu hình ALPN đã hoạt động.
+ALPN lets TLS client and server choose an application protocol, typically `h2` or `http/1.1`. Certificate rotation must never accidentally drop working ALPN configuration.
 
 ~~~java
 import io.netty.handler.ssl.ApplicationProtocolConfig;
@@ -571,17 +571,17 @@ SslContext h2Context = SslContextBuilder
     .build();
 ~~~
 
-Đoạn này là một **phần builder** trong cùng hàm build TLS context; các biến `chainFile`, `keyFile`, `password` phải được cung cấp từ bundle đã xác minh, và `SslProvider` phải import từ Netty. Sau `SslHandler`, `ApplicationProtocolNegotiationHandler` chọn pipeline HTTP/2 hoặc HTTP/1.1 theo negotiated ALPN; không gửi HTTP/2 frames trên connection đã negotiated `http/1.1`.
+This snippet is a **builder fragment** inside the TLS context factory; `chainFile`, `keyFile`, and `password` must come from a verified bundle, and `SslProvider` must be imported from Netty. After `SslHandler`, `ApplicationProtocolNegotiationHandler` selects the HTTP/2 or HTTP/1.1 pipeline by negotiated ALPN; never send HTTP/2 frames over a connection that negotiated `http/1.1`.
 
-**Kiểm thử rotation với HTTP/2:** probe phải gửi SNI đúng, xác thực cert/hostname, đọc negotiated ALPN và thực sự gửi HTTP/2 preface/request. Handshake TLS success nhưng ALPN rơi về `http/1.1` không đủ để khẳng định service `h2` khỏe mạnh.
+**Testing rotation with HTTP/2:** probes must send the right SNI, verify cert/hostname, inspect negotiated ALPN, and issue a real HTTP/2 preface/request. TLS handshake success that silently falls back to `http/1.1` does not mean the `h2` service is healthy.
 
-Nếu chỉ hỗ trợ h2, chính sách khi ALPN không chọn `h2` phải rõ ràng (fail handshake/close connection theo thiết kế), không lặng lẽ dùng HTTP/1.1 codecs cho HTTP/2 traffic.
+If only `h2` is supported, enforce an explicit rejection policy when ALPN fails to select `h2` rather than silently wiring HTTP/1.1 codecs for HTTP/2 traffic.
 
-## 13. mTLS: server cert và client trust không chung một vòng đời
+## 13. mTLS: Server Certs and Client Trust Do Not Share One Lifecycle
 
-mTLS buộc cả hai phía xác thực certificate: server cung cấp server cert, đồng thời **server xác thực client cert** dựa trên trust manager/client CA; client xác thực server dựa trên trust anchors của nó.
+mTLS requires mutual certificate verification: the server serves its cert, while **the server authenticates client certs** via its trust manager/client CA; the client authenticates the server via its trust anchors.
 
-Ví dụ server bắt buộc client certificate:
+Example server mandating client certificates:
 
 ~~~java
 SslContext mtlsServer = SslContextBuilder
@@ -593,26 +593,26 @@ SslContext mtlsServer = SslContextBuilder
     .build();
 ~~~
 
-Ở đây:
+Here:
 
-- `serverChainPem` + `serverPrivateKeyPem`: chứng chỉ/khóa để **server chứng minh danh tính**.
-- `clientCaBundlePem`: CA mà server **tin để xác thực client certificates**.
-- `ClientAuth.REQUIRE`: client phải trình chứng chỉ hợp lệ trong handshake; `OPTIONAL` vẫn cần authz policy ở application nếu certificate không bắt buộc.
-- `ClientAuth.NONE`: không yêu cầu client certificate; đó là mặc định thường gặp cho TLS server thông thường.
+- `serverChainPem` + `serverPrivateKeyPem`: certificate/key for **the server to prove its identity**.
+- `clientCaBundlePem`: CA trusted by the server to **verify client certificates**.
+- `ClientAuth.REQUIRE`: clients must present valid certificates during handshake; `OPTIONAL` still needs application authz policy when certificates are omitted.
+- `ClientAuth.NONE`: no client certificate required; typical default for standard TLS servers.
 
-### Thứ tự rotation mTLS an toàn
+### Safe mTLS Rotation Sequence
 
-1. **Stage trust CA mới** trên các server, tạm thời tin cả CA cũ và CA mới nếu chính sách cho phép.
-2. Cấp phát client cert mới, cho client rollout/kiểm tra handshake.
-3. Theo dõi adoption: bao nhiêu connections đang dùng client cert issuer cũ/mới.
-4. Đến deadline, không cho client cert cũ truy cập nữa: gỡ trust anchor cũ, drain/reconnect existing connections.
-5. Nếu cần rotation server leaf/CA đồng thời, thực hiện theo đợt nhỏ để tránh cả hai phía cùng mất trust.
+1. **Stage the new trust CA** on servers, temporarily trusting both old and new CAs if policy allows.
+2. Issue new client certs and let clients roll out and verify handshakes.
+3. Monitor adoption: how many connections present old vs. new issuers.
+4. At deadline, stop trusting old client certs: remove the old trust anchor and drain/reconnect existing connections.
+5. When rotating server leaf/CA simultaneously, phase rollouts in small batches so both sides never lose trust at once.
 
-Đừng giả định xây lại server `SslContext` với `ClientAuth.REQUIRE` sẽ tái xác thực các session TLS đã handshake trước đó. Mọi thay đổi policy client auth cho connection cũ phải có chiến lược reconnect/re-authentication riêng.
+Never assume rebuilding server `SslContext` with `ClientAuth.REQUIRE` re-authenticates previously handshaken TLS sessions. Any client-auth policy change for existing connections needs its own reconnect/re-authentication plan.
 
-### Client certificate cũng có thể hot rotate
+### Client Certificates Can Also Hot-Rotate
 
-Ở Netty client, `SslContextBuilder.forClient()` dùng `keyManager(clientChain, clientKey)` nếu mTLS; `trustManager(serverCa)` để xác thực server:
+On a Netty client, `SslContextBuilder.forClient()` takes `keyManager(clientChain, clientKey)` for mTLS and `trustManager(serverCa)` to authenticate the server:
 
 ~~~java
 SslContext clientContext = SslContextBuilder.forClient()
@@ -630,83 +630,83 @@ tlsHandler.engine().setSSLParameters(params);
 ch.pipeline().addFirst("tls", tlsHandler);
 ~~~
 
-Hostname verification là bắt buộc cho HTTPS-style endpoints; cấu hình `newHandler(alloc, host, port)` cung cấp peer host cho TLS/SNI/session handling nhưng **không tự thay thế** việc bật endpoint identification phù hợp với provider. Tên đối tác và trust CA cần đến từ policy đã tin cậy, không lấy từ HTTP request chưa được xác thực.
+Hostname verification is mandatory for HTTPS-style endpoints; `newHandler(alloc, host, port)` supplies peer host for TLS/SNI/session handling yet **does not replace** enabling provider-appropriate endpoint identification. Peer names and trust CAs must come from trusted policy, never from unauthenticated HTTP requests.
 
-Client có thể có snapshot riêng cho **identity** (client certificate/key) và **trust** (server CA/pins), hoặc gộp cả hai trong một immutable client `SslContext` để publish đồng bộ. Kiểm thử handshake và hostname verification với server thật trước khi đổi trên production.
+Clients can maintain separate snapshots for **identity** (client cert/key) and **trust** (server CA/pins), or bundle both inside one immutable client `SslContext` for synchronized publication. Test handshakes and hostname checks against a real server before deploying to production.
 
-## 14. Tự động nhận diện version mới: WatchService, poll và secret mounts
+## 14. Detecting New Versions Automatically: `WatchService`, Polling, and Secret Mounts
 
-Đa số dịch vụ không muốn operator restart process khi chứng chỉ được cấp lại. Tuy nhiên "watch file rồi reload ngay" dễ nạp **nửa bundle**:
+Most services prefer not to restart processes when certificates renew. However, naively "watching a file and reloading immediately" risks reading **half a bundle**:
 
 ~~~text
-01. cert-manager / secret agent viết fullchain mới
-02. file watcher nhận sự kiện của fullchain
-03. ứng dụng reload ngay, nhưng privkey vẫn là bản cũ
-04. build/handshake lỗi, hoặc nạp chứng chỉ sai thế hệ
-05. privkey mới được cập nhật sau vài mili-giây
+01. cert-manager / secret agent writes new fullchain
+02. file watcher receives event for fullchain
+03. app reloads immediately, yet privkey is still the old version
+04. build/handshake fails, or loads mismatched generation
+05. new privkey finishes writing a few milliseconds later
 ~~~
 
-Thiết kế tốt hơn:
+Better design:
 
 ~~~text
 ACME / Vault / cert-manager / K8s Secret
       |
       v
-Stage một release bundle bất biến
+Stage an immutable release bundle
       |
       v
-Atomic update revision pointer / manifest
+Atomic update of revision pointer / manifest
       |
       v
-Watcher hoặc poll nhận "release-id đã đổi"
+Watcher or poll detects "release-id changed"
       |
       v
-Debounce + check version identity
+Debounce + verify version identity
       |
       v
 Single TLS reload executor: build → validate → probe → publish
       |
       v
-Telemetry + rollback nếu probe sau promotion suy giảm
+Telemetry + rollback if post-promotion probe degrades
 ~~~
 
-### WatchService không phải bằng chứng "file đã hoàn chỉnh"
+### `WatchService` Is Not Proof a File Is Complete
 
-Java `WatchService` có thể nhận nhiều event, gộp event, mất event trong một số điều kiện; ở Kubernetes projected secrets, dữ liệu có thể được update qua **symlink switch** thay vì ghi trực tiếp lên file mà watcher đang theo dõi. Network filesystems/container mounts cũng có hành vi khác nhau.
+Java `WatchService` can deliver bursts of events, coalesce events, or drop events in certain conditions; in Kubernetes projected secrets, updates often happen via **symlink switches** rather than modifying a watched file in place. Network filesystems and container mounts also vary in behavior.
 
-Một phương án thực tế:
+Practical approach:
 
-- Nhà phát hành ghi bundle vào thư mục revision mới và chỉ công bố một **manifest release-id** khi đầy đủ.
-- Ứng dụng đọc manifest + file theo cùng revision, không dùng một cặp đường dẫn mutable đang viết dở.
-- Watch cả **thư mục/pointer** phù hợp môi trường, hoặc poll revision/hash có chu kỳ được kiểm soát để khắc phục missed event.
-- Coalesce các event lặp, bỏ qua revision đang active và tránh cùng lúc chạy nhiều rotation.
-- Nếu ứng dụng đọc trong lúc pointer thay đổi, xác minh release-id trước/sau hoặc đọc từ versioned directory đã chốt.
-- Giới hạn retry/backoff với jitter; không parse PEM liên tục nhiều nghìn lần khi secret provider bị lỗi.
+- The issuer writes bundles into a new revision directory and publishes a **release-id manifest** only once complete.
+- The application reads the manifest and files from that exact revision rather than mutable paths being overwritten mid-write.
+- Watch the appropriate **directory/pointer** for your environment, or poll revision/hashes on a controlled interval to recover from missed events.
+- Coalesce duplicate events, skip already-active revisions, and prevent concurrent rotations.
+- If reading while pointers update, verify `release-id` before and after or read strictly from finalized versioned directories.
+- Bound retries/backoff with jitter; never parse PEMs thousands of times per second when a secret provider fails.
 
-### Hash/fingerprint cần dùng đúng mục đích
+### Use Hashes/Fingerprints Properly
 
-Có thể dùng SHA-256 fingerprint của **leaf certificate** hoặc version ID làm nhãn kiểm toán; tránh log private key hoặc hash của private key làm metric label. Fingerprint của cert đủ cho tình huống "đang phục vụ leaf nào" nhưng **không thể thay thế** việc validate issuer, chain, SAN, EKU, thời gian và trust.
+Use SHA-256 fingerprints of the **leaf certificate** or version IDs as audit labels; never log private keys or private-key hashes as metric labels. Certificate fingerprints identify "which leaf is served," yet **cannot replace** validating issuer, chain, SAN, EKU, validity dates, and trust.
 
-Không để private key trong repository, image Docker, command-line argv hoặc environment biến dài hạn nếu có thể dùng secret store/mount an toàn. Giới hạn quyền đọc (`0400`/`0600` tùy runtime/OS), audit truy cập và xóa tạm file khi không cần nữa. Ghi log chỉ đường dẫn/revision đã được kiểm soát, không dump material.
+Keep private keys out of repositories, Docker images, CLI argv, or long-lived environment variables whenever secure secret stores/mounts exist. Restrict read permissions (`0400`/`0600` per runtime/OS), audit access, and scrub temp files once unnecessary. Log only controlled paths/revisions, never raw material.
 
-## 15. Validation trước khi publish: checklist theo thứ tự
+## 15. Pre-Publish Validation: Ordered Checklist
 
-Một validator thực tế nên có ít nhất các lớp kiểm tra sau:
+A real validator should include at least these layers:
 
-| Lớp kiểm tra | Phát hiện lỗi gì? | Cách kiểm chứng |
+| Check Layer | What Errors It Catches | How to Verify |
 | --- | --- | --- |
-| Định dạng | PEM/DER hỏng, thiếu block, private key bị mã hóa sai. | Parse X.509 + build `SslContext`. |
-| Hiệu lực thời gian | Chưa có hiệu lực, đã hết hạn, lệch đồng hồ. | `X509Certificate.checkValidity()` theo trusted clock. |
-| Cặp khóa | Leaf không match private key. | Tạo context và thử ký/handshake đầy đủ. |
-| X.509 attributes | Sai SAN, EKU `serverAuth`, key usage, algorithm/security bits. | Certificate parser + policy checker. |
-| Chain | Thiếu intermediate hoặc thứ tự chain không đúng. | Full handshake với truststore client thật hoặc tương đương. |
-| Tên miền | SAN không chứa hostname client kết nối. | Client TLS xác minh endpoint identification. |
-| Policy TLS | Version, cipher, sig alg, ALPN không tương thích. | Probe từ client matrix (`h2`, HTTP/1.1, mTLS...). |
-| SNI | Mapping host trỏ nhầm leaf hoặc default tenant. | Probe từng hostname với SNI và verify cert. |
-| Client-auth trust | Client CA, mTLS bắt buộc, revocation policy. | Probe có/không có client cert + cert từ CA không tin. |
-| Availability | Reload đồng thời với accept, timeout và memory pressure. | Canary/integration tests + load test. |
+| Format | Corrupt PEM/DER, missing blocks, wrong encrypted key | X.509 parse + `SslContext` build |
+| Time validity | Not yet valid, expired, clock skew | `X509Certificate.checkValidity()` against trusted clock |
+| Key pair | Leaf does not match private key | Build context and perform full signing/handshake |
+| X.509 attributes | Wrong SAN, `serverAuth` EKU, key usage, algorithm/bit strength | Certificate parser + policy checker |
+| Chain | Missing intermediate or wrong chain order | Full handshake against real client truststore or equivalent |
+| Domain | SAN omits hostname client connects to | TLS client enforcing endpoint identification |
+| TLS policy | Incompatible version, cipher, sig alg, ALPN | Probe across client matrix (`h2`, HTTP/1.1, mTLS...) |
+| SNI | Host mapping points to wrong leaf or default tenant | Probe each hostname with SNI and verify cert |
+| Client-auth trust | Client CA, mandatory mTLS, revocation policy | Probe with/without client cert + untrusted CA cert |
+| Availability | Reload concurrent with accepts, timeouts, memory pressure | Canary/integration tests + load test |
 
-### Kiểm tra hạn chứng chỉ bằng Java
+### Checking Certificate Expiration in Java
 
 ~~~java
 import java.io.InputStream;
@@ -722,94 +722,94 @@ static X509Certificate checkLeafValidity(Path pem) throws Exception {
     try (InputStream in = Files.newInputStream(pem)) {
         leaf = (X509Certificate) CertificateFactory
             .getInstance("X.509")
-            .generateCertificate(in); // Chứng chỉ đầu tiên phải là leaf.
+            .generateCertificate(in); // First certificate must be leaf.
     }
     leaf.checkValidity();
     Duration left = Duration.between(
         Instant.now(), leaf.getNotAfter().toInstant());
     if (left.compareTo(Duration.ofDays(7)) < 0) {
         throw new IllegalStateException(
-            "Chứng chỉ còn dưới 7 ngày trước khi hết hạn");
+            "Certificate has under 7 days before expiration");
     }
     return leaf;
 }
 ~~~
 
-Ngưỡng **7 ngày** chỉ minh họa chính sách rotation, không phải thông số mặc định của Netty. Với ACME/short-lived cert cần chọn thời điểm cảnh báo/renew phù hợp (ví dụ % vòng đời). `CertificateFactory.generateCertificate` ở đây giả định file PEM đặt **leaf trước**; nếu bundle order khác, hãy parse danh sách và chọn leaf theo policy, không mặc định cert đầu tiên là leaf.
+The **7-day** threshold illustrates rotation policy, not a Netty default. For ACME/short-lived certificates, choose alert/renewal thresholds proportionally (e.g., percentage of lifetime). `CertificateFactory.generateCertificate` assumes PEM puts the **leaf first**; if bundle ordering differs, parse the collection and pick the leaf by policy instead of assuming position 0.
 
-**Đọc X.509 và checkValidity chưa đủ để đánh giá trust.** Phải kiểm chứng chain/hostname/EKU với TLS client thật hoặc PKIX validator phù hợp; cũng phải bảo đảm key pair khớp.
+**Reading X.509 and calling `checkValidity` is not enough to establish trust.** Verify chain/hostname/EKU with a real TLS client or PKIX validator, and confirm key-pair match.
 
-### Kiểm thử song song bản cũ và candidate
+### Testing Old and Candidate Versions Side by Side
 
-Trước khi publish, có thể mở một canary listener trên port loopback dùng **candidate context** (không đụng production listener), rồi kết nối từ client có trust config thật. Probe phải kiểm tra:
+Before publishing, open a canary loopback listener using the **candidate context** (untouched production listener), then connect from a client with real trust config. The probe must verify:
 
-1. TLS handshake hoàn tất trong deadline.
-2. Peer leaf serial/fingerprint đúng expected revision.
-3. Endpoint identification (DNS SAN/hostname) thành công.
-4. TLS version/cipher negotiated nằm trong policy.
-5. ALPN selected protocol đúng: `h2`, `http/1.1` hoặc custom.
-6. Nếu mTLS, client certificate được verify, và client thiếu/không tin cậy bị từ chối.
-7. Có thể gửi một request/response ứng dụng đơn giản qua TLS, không chỉ mở socket.
+1. TLS handshake completes within deadline.
+2. Peer leaf serial/fingerprint matches the expected revision.
+3. Endpoint identification (DNS SAN/hostname) succeeds.
+4. Negotiated TLS version/cipher satisfies policy.
+5. ALPN selected protocol matches: `h2`, `http/1.1`, or custom.
+6. With mTLS, valid client certificates verify while missing/untrusted ones are rejected.
+7. A simple application request/response succeeds over TLS, not just TCP open.
 
-Không nên dùng `trustAll` hoặc bỏ hostname verification khi đánh giá candidate production; test như vậy có thể "PASS" ngay cả khi cert bị cấp sai hoặc CA không tin cậy.
+Never use `trustAll` or disable hostname checks when qualifying a production candidate; such tests can "PASS" even for misissued certs or untrusted CAs.
 
-## 16. Rollback, lỗi reload và fail-safe decision
+## 16. Rollback, Reload Failures, and Fail-Safe Decisions
 
-Sau khi publish, mọi new handshake có thể bắt đầu dùng snapshot mới. Nhưng rollback cần phân biệt **cấu hình sai** và **material cũ không còn an toàn**.
+Once published, new handshakes start using the new snapshot. Rollback must distinguish **bad configuration** from **old material that is no longer safe**.
 
-| Lỗi | Hành động |
+| Failure | Action |
 | --- | --- |
-| Candidate PEM/parse/key mismatch | Không publish; giữ snapshot cũ nếu còn tin cậy. |
-| Candidate không khớp SAN / client không tin CA | Không publish; sửa cert/chain hoặc rollout trust. |
-| Một subset client không hỗ trợ TLS policy mới | Dừng rollout, phân tích compatibility; rollback nếu policy cho phép. |
-| Snapshot đã publish gây handshake failure tăng | Thực hiện rollback bằng publish một snapshot đã validate, giám sát new handshakes. |
-| Old certificate hết hạn | Không rollback về cert hết hạn như giải pháp mặc định; khôi phục bằng cert hợp lệ khác. |
-| Old private key bị lộ | Không rollback về compromised key; incident response, revoke/drain/ticket rotation. |
-| CA cũ bị distrust | Không dùng lại chain cũ chỉ vì app vẫn chạy với một số client. |
-| Agent không thể tải cert mới | Alert sớm trước expiry, retry có backoff, giữ known-good cho đến deadline an toàn. |
+| Candidate PEM/parse/key mismatch | Do not publish; keep old snapshot if still trusted. |
+| Candidate SAN mismatch / client distrusts CA | Do not publish; fix cert/chain or roll out trust. |
+| Subset of clients fails new TLS policy | Halt rollout, analyze compatibility; roll back if policy allows. |
+| Published snapshot spikes handshake failures | Roll back by publishing a previously validated snapshot, monitor new handshakes. |
+| Old certificate expired | Never roll back to an expired cert as default; restore with another valid cert. |
+| Old private key compromised | Never roll back to a compromised key; run incident response, revoke/drain/rotate tickets. |
+| Old CA distrusted | Never revert to old chain merely because some clients still run. |
+| Agent cannot fetch new cert | Alert early before expiry, retry with backoff, hold known-good until safety deadline. |
 
-### Một invariant hữu ích
+### A Useful Invariant
 
-> **Chỉ promote snapshot đã xác minh, và chỉ rollback về một snapshot vẫn đáp ứng chính sách bảo mật hiện tại.**
+> **Promote only verified snapshots, and roll back only to snapshots that still satisfy current security policy.**
 
-Snapshot `generation` là số thứ tự **promotion nội bộ**; đừng dùng `generation++` làm bằng chứng leaf cert khác. Cùng cert có thể được nạp lại do thay ALPN/trust policy. Lưu cả release ID, SHA-256 fingerprint, expiry và state metadata để audit.
+Snapshot `generation` is an **internal promotion counter**; never use `generation++` as proof that the leaf certificate changed. The same cert may reload due to ALPN or trust policy updates. Record release ID, SHA-256 fingerprint, expiry, and state metadata for auditing.
 
-Nếu rollback xảy ra do certificate mismatch, các connections đã handshake bằng candidate lỗi vẫn đang chạy; chỉ swap pointer không chữa chúng. Có thể cần đóng/drain connection gắn với candidate generation, nhất là khi policy bảo mật yêu cầu.
+If rollback occurs due to certificate mismatch, connections already handshaken with the bad candidate remain running; swapping the pointer does not fix them. You may need to close/drain connections bound to the bad generation, especially under strict security policies.
 
-## 17. OpenSSL/native provider: xử lý reference counting
+## 17. OpenSSL/Native Provider: Handling Reference Counting
 
-`SslContext` tạo bởi Netty có thể dùng JDK/JSSE hoặc native provider. Không phải mọi provider có cùng lifecycle tài nguyên.
+`SslContext` created by Netty can use JDK/JSSE or a native provider. Not all providers share identical resource lifecycles.
 
-| Provider | Vòng đời chính | Lưu ý khi hot reload |
+| Provider | Primary Lifecycle | Hot-Reload Notes |
 | --- | --- | --- |
-| `SslProvider.JDK` | Java `SSLContext`/`SSLEngine`, GC quản lý các object Java. | Swap immutable snapshot thường dễ nhất; vẫn đóng Channel/threads đúng cách. |
-| `SslProvider.OPENSSL` | Native TLS context / objects được Netty quản lý theo implementation. | Cần xem tài liệu provider và version; không tự suy đoán khi nào native memory được giải phóng. |
-| `SslProvider.OPENSSL_REFCNT` | Native `ReferenceCountedOpenSslContext` đếm reference. | Cần retain/release an toàn theo owner và ngăn release khi Channel đang tạo handler hoặc handshake còn dùng context. |
+| `SslProvider.JDK` | Java `SSLContext`/`SSLEngine`, GC manages Java objects. | Immutable snapshot swap is simplest; still close Channels/threads cleanly. |
+| `SslProvider.OPENSSL` | Native TLS context/objects managed by Netty implementation. | Consult provider/version docs; never guess when native memory frees. |
+| `SslProvider.OPENSSL_REFCNT` | Reference-counted native `ReferenceCountedOpenSslContext`. | Requires safe owner retain/release and preventing release while Channels create handlers or handshake. |
 
-### Cạm bẫy nguy hiểm
+### Dangerous Trap
 
 ~~~java
 SslContext old = active.getAndSet(newContext);
-((ReferenceCounted) old).release(); // KHÔNG làm mù quáng!
+((ReferenceCounted) old).release(); // NEVER do this blindly!
 ~~~
 
-Ngay trước hoặc sau thao tác swap, một EventLoop khác có thể đã đọc `old` nhưng chưa gọi `newHandler`. Nếu context native bị giải phóng lúc đó, tạo engine mới từ reference đã chết sẽ gây lỗi/race. Ngược lại, **không bao giờ release** context native cũ cũng gây memory leak sau nhiều đợt rotation.
+Just before or after the swap, another EventLoop may have read `old` without yet calling `newHandler`. Releasing the native context then causes use-after-release races when creating the engine. Conversely, **never releasing** old native contexts leaks memory across rotations.
 
-Với `OPENSSL_REFCNT`, thiết kế đúng cần một **lease/ref-count ownership protocol**: khi nhận snapshot, reader phải lấy quyền sử dụng an toàn, tạo handler, sau đó giảm lease; retired snapshot chỉ release owner reference khi không còn reader/handler cần giữ context. Trong implementation cụ thể, tham khảo Javadoc của `ReferenceCountedOpenSslContext`, `SslHandler` và release semantics của Netty version đang khóa. Nếu chưa có native ownership design được kiểm chứng, **ưu tiên JDK provider** cho hot reload đầu tiên.
+With `OPENSSL_REFCNT`, proper design uses a **lease/ref-count ownership protocol**: readers safely acquire usage permission, create the handler, and drop the lease; retired snapshots release the owner reference only when zero readers/handlers retain it. Consult the Javadoc of `ReferenceCountedOpenSslContext`, `SslHandler`, and release semantics for your pinned Netty version. Until a verified native ownership design exists, **prefer the JDK provider** for initial hot-reload setups.
 
-### ByteBuf ownership vẫn giữ nguyên
+### `ByteBuf` Ownership Remains Unchanged
 
-Cert rotation không xóa quy tắc reference counting của message:
+Certificate rotation does not alter message reference counting:
 
-- Inbound `ByteBuf` và outbound `ByteBuf` có ownership riêng của pipeline.
-- Một `ByteBuf` đã handoff qua `ctx.writeAndFlush` không được release thêm trong Future listener.
-- Ứng dụng phải dọn queue chưa handoff khi Channel đóng hoặc handshake fail.
-- `SslHandler` có thể giữ dữ liệu encrypted/handshake pending; đừng tháo nó khỏi pipeline giữa lúc Channel đang chạy chỉ để đổi cert.
-- Đóng Channel theo policy rồi giải phóng tài nguyên phù hợp; không tự sửa internal `SSLEngine` buffers.
+- Inbound and outbound `ByteBuf`s keep standard pipeline ownership.
+- A `ByteBuf` handed off via `ctx.writeAndFlush` must not be released again in a Future listener.
+- Applications must clean up un-handed-off queues when a Channel closes or handshake fails.
+- `SslHandler` may buffer pending encrypted/handshake data; never rip it out of a live Channel mid-flight just to rotate certs.
+- Close Channels per policy and clean up resources accordingly; never manipulate internal `SSLEngine` buffers directly.
 
-## 18. Handshake lifecycle, timeout và phân loại lỗi
+## 18. Handshake Lifecycle, Timeouts, and Error Classification
 
-Sau khi `SslHandler` được thêm vào Channel, TLS handshake diễn ra bất đồng bộ. `handshakeFuture()` báo thành công hoặc thất bại. Ngay cả khi `Channel.isActive()` là `true`, handshake có thể chưa hoàn tất; dữ liệu ứng dụng chưa nên được coi là đã xác thực.
+After `SslHandler` joins a Channel, the TLS handshake runs asynchronously. `handshakeFuture()` reports success or failure. Even when `Channel.isActive()` is `true`, the handshake may still be pending; application data must not yet be treated as authenticated.
 
 ~~~mermaid
 sequenceDiagram
@@ -831,28 +831,28 @@ sequenceDiagram
     end
 ~~~
 
-### Lỗi thường gặp theo nguyên nhân
+### Common Errors by Root Cause
 
-| Triệu chứng | Khả năng chính | Cách xác minh |
+| Symptom | Primary Possibility | How to Verify |
 | --- | --- | --- |
-| `SSLHandshakeException: PKIX path building failed` ở client | Client không tin CA/thiếu intermediate, không phải Netty "không đọc file". | Truststore/chain của client, certificate path. |
-| `No subject alternative DNS name matching ...` | SAN không khớp hostname kết nối. | Leaf SAN và endpoint identification; SNI. |
-| `handshake_failure` / `no cipher suites in common` | TLS version/cipher/signature algorithm không giao nhau. | Client matrix, server config, JDK security policy. |
-| `bad_certificate` / client certificate required | mTLS cert sai, thiếu hoặc không tin CA. | Server trust manager, client key manager và EKU. |
-| `certificate_expired` | Cert hết hạn hoặc đồng hồ sai. | `notAfter`, `notBefore`, NTP/time skew. |
-| `unknown_ca` | Chain không được peer tin. | Các CA và intermediate được deploy. |
-| Handshake timeout | Network, CPU stall, client treo, incomplete handshake, handshake quá chậm. | Handshake duration, EventLoop latency, timeout. |
-| ALPN chọn `http/1.1` thay vì `h2` | Candidate thiếu ALPN config hoặc client không hỗ trợ h2. | `SslHandler.applicationProtocol()`/client negotiated protocol. |
-| TLS đóng khi gửi request đầu | Handshake chưa thành công, application pipeline sai protocol hoặc peer đóng. | Lifecycle callback và decoder exception. |
-| Một số node dùng leaf mới, node khác vẫn leaf cũ | Rotation chưa phân phối đồng bộ; load balancer trỏ nhiều instance. | Per-instance generation/fingerprint và canary theo từng node. |
+| `SSLHandshakeException: PKIX path building failed` on client | Client lacks CA trust or intermediate, not Netty "failing to read file." | Client truststore/chain, certificate path. |
+| `No subject alternative DNS name matching ...` | SAN does not match connecting hostname. | Leaf SAN and endpoint identification; SNI. |
+| `handshake_failure` / `no cipher suites in common` | Disjoint TLS versions/ciphers/signature algorithms. | Client matrix, server config, JDK security policy. |
+| `bad_certificate` / client certificate required | Wrong, missing, or untrusted mTLS client cert. | Server trust manager, client key manager, and EKU. |
+| `certificate_expired` | Expired cert or skewed clock. | `notAfter`, `notBefore`, NTP/time skew. |
+| `unknown_ca` | Peer does not trust chain. | Deployed CAs and intermediates. |
+| Handshake timeout | Network, CPU stall, hung client, slow/incomplete handshake. | Handshake duration, EventLoop latency, timeout. |
+| ALPN picks `http/1.1` instead of `h2` | Candidate missing ALPN config or client lacks `h2`. | `SslHandler.applicationProtocol()` / client negotiated protocol. |
+| TLS closes on first request | Handshake incomplete, wrong app pipeline protocol, or peer close. | Lifecycle callbacks and decoder exceptions. |
+| Some nodes serve new leaf, others still serve old leaf | Unsynchronized rollout; LB targets mixed instances. | Per-instance generation/fingerprint and per-node canaries. |
 
-### Không leak nguyên nhân nhạy cảm
+### Never Leak Sensitive Details in Errors
 
-Log đúng **loại** lỗi, generation, hostname đã chuẩn hóa, Channel ID, protocol/cipher và thời gian handshake. Tránh log PEM/private key, nội dung TLS decrypted nhạy cảm hoặc toàn bộ chứng chỉ client ở mức INFO. Giới hạn cardinality của SNI hostname theo allowlist/domain mapping, không dùng input SNI tùy ý làm metric label.
+Log **error category**, generation, normalized hostname, Channel ID, protocol/cipher, and handshake duration. Avoid logging PEMs/private keys, sensitive decrypted TLS content, or full client certificates at INFO level. Bound SNI hostname metric cardinality via allowlists/domain mappings rather than arbitrary raw SNI strings.
 
-## 19. Probe thực với JSSE client và hostname verification
+## 19. Real Probes Using JSSE Client and Hostname Verification
 
-`EmbeddedChannel` hữu ích để test pipeline logic và các callback, nhưng không thay thế phép thử **full TLS handshake** với trust/hostname verification. Ví dụ sau kết nối một **canary listener loopback** nhưng vẫn xác thực hostname ứng dụng `api.example.com` và gửi SNI của hostname đó.
+`EmbeddedChannel` helps test pipeline logic and callbacks, yet cannot replace **full TLS handshake** probes with trust and hostname verification. The example below connects to a **loopback canary listener** while still verifying application hostname `api.example.com` and sending its SNI.
 
 ~~~java
 import javax.net.ssl.SSLContext;
@@ -868,7 +868,7 @@ public final class TlsProbe {
     static X509Certificate check(
             String remoteAddress, int port, String expectedDnsName)
             throws Exception {
-        // Fresh SSLContext để hạn chế tái sử dụng cached TLS sessions cũ.
+        // Fresh SSLContext to avoid reusing old cached TLS sessions.
         SSLContext trustedClient = SSLContext.getInstance("TLS");
         trustedClient.init(null, null, new SecureRandom());
 
@@ -900,30 +900,30 @@ public final class TlsProbe {
 }
 ~~~
 
-**Quan trọng khi dùng probe:**
+**Critical notes when running probes:**
 
-- Ví dụ trên sử dụng default JVM trust managers (không có `trustAll`), vì thế CA nội bộ/self-signed sẽ bị từ chối trừ khi JVM có truststore tin cậy phù hợp. Với private PKI, khởi tạo `SSLContext` bằng trust managers do ứng dụng quản lý an toàn.
-- Nếu service chỉ phục vụ h2, yêu cầu `"h2".equals(selected)` thay vì chấp nhận cả hai.
-- `SSLSocket.setSoTimeout` áp dụng cho read operations; muốn kiểm soát **TCP connect timeout**, tạo socket qua `connect(InetSocketAddress, timeout)` trước khi bọc TLS.
-- Kết quả `X509Certificate` chứng minh peer gửi leaf ở handshake này; cần so fingerprint/serial/SAN expected release và cân nhắc truststore CA.
-- Khi mTLS, probe phải cấu hình client certificate/key; ngược lại phép thử có thể thất bại đúng thiết kế khi server yêu cầu client auth.
-- Để test handshake **không phải resumed session**, dùng fresh client `SSLContext` hoặc công cụ test với session resumption bị vô hiệu hóa theo provider.
-- Không dùng một probe h2-only rồi kết luận cấu hình HTTP/1.1 hoặc WebSocket cũng đúng: test từng protocol ứng dụng.
+- This snippet uses default JVM trust managers (no `trustAll`), so internal/self-signed CAs are rejected unless the JVM trusts them properly. For private PKIs, initialize `SSLContext` with securely managed trust managers.
+- If the service serves `h2` exclusively, require `"h2".equals(selected)` instead of accepting either.
+- `SSLSocket.setSoTimeout` covers read operations; to bound **TCP connect timeout**, connect via `connect(InetSocketAddress, timeout)` before wrapping in TLS.
+- Returning `X509Certificate` proves the peer sent that leaf on this handshake; compare fingerprint/serial/SAN against the expected release and verify CA truststore.
+- For mTLS, configure client certificate/key on the probe; otherwise probes will rightly fail when the server requires client auth.
+- To ensure **non-resumed** handshakes, use a fresh `SSLContext` or test tools disabling resumption per provider.
+- Never run one `h2`-only probe and assume HTTP/1.1 or WebSocket configs also work: probe each supported application protocol.
 
-### Probe có đủ để xác nhận rotation không?
+### Is Probing Alone Enough to Verify Rotation?
 
-Chưa. Probe một hostname/port có thể trúng một instance trong load balancer; nếu service chạy nhiều node, cần kiểm tra generation và leaf fingerprint ở **từng node** hoặc từng deployment canary. Đồng thời phải xác minh traffic thật sau promotion, không chỉ certificate field.
+Not yet. Probing one hostname/port may hit a single load-balanced instance; in multi-node services, verify generation and leaf fingerprint on **every node** or canary target. Also verify real application traffic after promotion, not just certificate fields.
 
-## 20. EmbeddedChannel và integration tests nên phân cấp thế nào?
+## 20. Stratifying `EmbeddedChannel` and Integration Tests
 
-Tách rõ ba lớp kiểm thử để tránh test sai mục tiêu.
+Separate tests into three tiers to avoid testing the wrong thing.
 
-### Lớp A — Unit test snapshot
+### Tier A — Snapshot Unit Tests
 
-Không cần socket thực. Mục tiêu: khi `build`/`validator` thất bại, `AtomicReference` không đổi; khi thành công, generation tăng một lần; không có state nửa chừng khi nhiều reader cùng gọi `current()`.
+Requires no real sockets. Goal: when `build`/`validator` fails, `AtomicReference` stays unchanged; on success, generation increments once; concurrent readers calling `current()` never observe partial state.
 
 ~~~java
-// Pseudo-assertions trong test harness:
+// Pseudo-assertions in test harness:
 TlsSnapshot before = tls.current();
 try {
     tls.rotate(invalidMaterial, (material, candidate) -> {
@@ -931,113 +931,113 @@ try {
     });
     throw new AssertionError("Expected validation failure");
 } catch (IllegalStateException expected) {
-    // Test giữ nguyên generation.
+    // Test preserves previous generation.
 }
 if (tls.current() != before) {
     throw new AssertionError("Invalid TLS candidate must not be promoted");
 }
 ~~~
 
-Thử thêm: 50 threads liên tục lấy `tls.current()` trong lúc một thread rotate; tất cả phải thấy **một snapshot đầy đủ**, không thấy generation v2 đi với context v1. Mẫu unit test dùng versioned record làm state atomically.
+Also test: 50 threads reading `tls.current()` continuously while one thread rotates; every reader must see a **complete snapshot**, never generation v2 paired with context v1. Versioned records keep state atomic.
 
-### Lớp B — EmbeddedChannel pipeline test
+### Tier B — `EmbeddedChannel` Pipeline Tests
 
-Tạo `EmbeddedChannel` chứa `SslHandler` và kiểm tra handler được chèn đầu pipeline, timeout được cấu hình, `SslHandler` được **tạo khác instance cho hai Channel**. Có thể mô phỏng đôi TLS client/server handlers bằng cách chuyển encrypted outbound buffers qua hai EmbeddedChannel, nhưng bài test đó phải xử lý handshake tasks và ref counting chặt chẽ.
+Build an `EmbeddedChannel` with `SslHandler` and verify it sits at the head of the pipeline, timeouts are configured, and **distinct `SslHandler` instances are created for two Channels**. You can simulate paired TLS client/server handlers by piping encrypted outbound buffers between two `EmbeddedChannel`s, though that requires driving handshake tasks and reference counting carefully.
 
-Không kết luận chỉ từ việc thêm `SslHandler` vào `EmbeddedChannel` rằng client certificate chain đã đáng tin. `EmbeddedChannel` không có DNS/SNI/PKIX trust tự động nếu bạn chưa thiết lập đầy đủ hai phía.
+Never conclude from adding `SslHandler` to `EmbeddedChannel` that client certificate chains are trusted. `EmbeddedChannel` provides no automatic DNS/SNI/PKIX trust unless you wire both peers completely.
 
-### Lớp C — TLS integration/canary test
+### Tier C — TLS Integration / Canary Tests
 
-Đây là kiểm thử quyết định có promote candidate hay không:
+This tier decides whether a candidate promotes:
 
-1. Bind server cục bộ/instance canary với context mới, dùng port riêng hoặc namespace riêng.
-2. Tạo **trusted JSSE client** hoặc Netty TLS client với hostname verification.
-3. Xác minh certificate leaf serial/fingerprint, SAN/CA chain, protocol/cipher, ALPN và request/response.
-4. Với mTLS, kiểm tra cả client cert hợp lệ, thiếu cert, cert hết hạn và CA không tin.
-5. Mở một connection sử dụng v1, promote v2, mở connection mới và xác nhận nó thấy v2; v1 vẫn hoạt động cho đến khi bị drain.
-6. Tạo candidate hỏng, xác minh active generation không đổi và new handshakes vẫn qua bản known-good.
-7. Rollback về generation được phép, xác minh new connections dùng bản rollback; old connections không được tự biến đổi.
-8. Chạy lặp lại dưới tải accept đồng thời để bắt race, timeout và native memory leaks.
+1. Bind a local server / canary instance with the new context on an isolated port or namespace.
+2. Create a **trusted JSSE client** or Netty TLS client with hostname verification.
+3. Verify leaf serial/fingerprint, SAN/CA chain, protocol/cipher, ALPN, and real request/response.
+4. For mTLS, test valid client cert, missing cert, expired cert, and untrusted CA.
+5. Open a connection under v1, promote v2, open a new connection and confirm it sees v2; v1 continues running until drained.
+6. Feed a broken candidate, verify active generation stays unchanged and new handshakes keep using known-good.
+7. Roll back to an allowed generation, verify new connections use the rollback; old connections do not mutate mid-stream.
+8. Run repeatedly under concurrent accepts to catch races, timeouts, and native memory leaks.
 
-### Kiểm thử rotation không thể chỉ chạy sau khi expired
+### Rotation Testing Cannot Wait Until Expiration
 
-Đặt cảnh báo/renew từ **trước** hạn cert; trong test, dùng cert ngắn hạn hoặc clock kiểm soát được, không chờ certificate production hết hạn mới phát hiện bug. Mục tiêu là chứng minh đường đi từ cấp mới tới công bố/rollback hoạt động **khi hệ thống vẫn đang phục vụ traffic**.
+Trigger alerts/renewals **well before** expiration; in tests, use short-lived certs or controllable clocks instead of waiting for production expirations to expose bugs. The goal is proving the full issuance → publish → rollback pipeline **while serving live traffic**.
 
-## 21. Quan sát generation, chứng chỉ và rủi ro đang tăng
+## 21. Monitoring Generations, Certificates, and Emerging Risks
 
-Gợi ý metrics/telemetry:
+Suggested metrics/telemetry:
 
-| Metric / field | Giá trị đo | Cảnh báo |
+| Metric / Field | Measured Value | Alert Condition |
 | --- | --- | --- |
-| `tls_active_generation` | Version snapshot hiện hành trên từng instance. | Node lệch generation sau rollout window. |
-| `tls_active_cert_not_after_timestamp` | Expiry timestamp của leaf. | Thời gian còn lại dưới ngưỡng. |
-| `tls_active_cert_serial` / fingerprint trong metadata | Leaf đang phục vụ, dùng kiểm toán; không dùng label cardinality cao. | Fingerprint không khớp release mong đợi. |
-| `tls_reload_attempts_total` | Tổng thử load candidate. | Tăng thất bại liên tục. |
-| `tls_reload_failures_total{reason}` | Nhóm lỗi parse/validate/handshake/policy. | Reload failure gần expiry. |
-| `tls_reload_duration_seconds` | Thời gian build/validate/probe. | Bất thường hoặc probe chậm. |
-| `tls_handshake_success_total` | Handshake success theo instance/generation. | Success rate giảm sau promotion. |
-| `tls_handshake_failures_total{cause}` | Lỗi handshake theo cause class đã giới hạn. | Tăng hostname/CA/protocol mismatch. |
-| `tls_handshake_duration_seconds` | Latency handshake. | TLS CPU/entropy/client latency tăng. |
-| `tls_connections_by_generation` | Số Channel đang sống theo generation. | Connection cũ tồn tại quá deadline drain. |
-| `tls_negotiated_protocol` / `tls_alpn_selected` | TLS version và ALPN thực. | Unexpected downgrade hoặc no h2. |
-| `tls_mtls_client_issuer_distribution` | Client cert issuer đã chuẩn hóa. | CA cũ còn quá nhiều kết nối. |
+| `tls_active_generation` | Current snapshot version per instance. | Node generation lags past rollout window. |
+| `tls_active_cert_not_after_timestamp` | Leaf expiry timestamp. | Remaining lifetime below threshold. |
+| `tls_active_cert_serial` / fingerprint in metadata | Active leaf for auditing; avoid high-cardinality labels. | Fingerprint mismatches expected release. |
+| `tls_reload_attempts_total` | Total candidate load attempts. | Repeated consecutive failures. |
+| `tls_reload_failures_total{reason}` | Parse/validate/handshake/policy errors. | Reload failures close to expiry. |
+| `tls_reload_duration_seconds` | Build/validate/probe duration. | Abnormal spikes or slow probes. |
+| `tls_handshake_success_total` | Handshake successes per instance/generation. | Success rate drops post-promotion. |
+| `tls_handshake_failures_total{cause}` | Handshake failures by bounded cause class. | Hostname/CA/protocol mismatches rise. |
+| `tls_handshake_duration_seconds` | Handshake latency. | TLS CPU/entropy/client latency spikes. |
+| `tls_connections_by_generation` | Live Channels per generation. | Old connections survive past drain deadline. |
+| `tls_negotiated_protocol` / `tls_alpn_selected` | Actual TLS version and ALPN. | Unexpected downgrade or missing `h2`. |
+| `tls_mtls_client_issuer_distribution` | Normalized client cert issuers. | Too many connections still on old CA. |
 
-### Một sự cố thực tế có thể có hai mặt
+### Incidents Can Have Two Sides
 
-`tls_active_generation` trên mọi node đều = 7, nhưng client vẫn báo cert cũ. Nguyên nhân có thể là session resumption, old TCP connections đang sống, CDN/TLS termination ở phía trước, load balancer trỏ nhầm service, hoặc SNI mapping trả default context sai.
+`tls_active_generation` reports 7 on every node, yet clients still report the old cert. Causes can include session resumption, long-lived TCP connections, an upstream CDN/TLS edge, a load balancer routing elsewhere, or an SNI map falling back to a stale default context.
 
-Vì vậy, telemetry cần phân biệt:
+Telemetry must therefore separate:
 
-- **Cert ở TLS termination thực tế**: proxy/CDN/ingress hay ứng dụng Netty?
-- **Snapshot hiện hành**: context mà listener sẽ chọn cho connection mới.
-- **Đã handshake theo generation nào**: ghi nhận tại thời điểm tạo `SslHandler`.
-- **Session có resumption hay không**: nếu provider hỗ trợ metric.
-- **Client có thấy đúng leaf/full handshake không**: kiểm tra bên ngoài process.
+- **Cert at actual TLS termination:** proxy/CDN/ingress or Netty app?
+- **Current snapshot:** context listener will select for new connections.
+- **Generation used at handshake:** recorded when `SslHandler` was created.
+- **Session resumption status:** if exposed by provider.
+- **Client-observed leaf on full handshake:** verified externally.
 
-Một chỉ số duy nhất "TLS config reload success" không đủ để khẳng định khách hàng đã dùng cert mới.
+A single "TLS config reload success" metric never proves clients actually receive the new certificate.
 
-## 22. Runbook đổi chứng chỉ TLS không dừng listener
+## 22. Runbook: Rotating TLS Certificates Without Stopping the Listener
 
-Runbook sau phù hợp khi ứng dụng **tự terminate TLS bằng Netty**. Nếu TLS kết thúc ở ingress/proxy/CDN thì nơi rotate thật có thể là ingress controller, load balancer hoặc secret store của edge; không thể chỉ sửa `SslContext` trong service backend.
+This runbook applies when the application **terminates TLS directly in Netty**. If TLS terminates at an ingress/proxy/CDN, real rotation occurs at the ingress controller, load balancer, or edge secret store—updating backend `SslContext` alone will not rotate edge certs.
 
-### Trước rotation
+### Before Rotation
 
-1. Xác định TLS termination point, danh sách hostname/SNI, client TLS versions, ALPN và mTLS policy.
-2. Kiểm tra leaf serial, fingerprint, SAN, issuer, chain, `notAfter` trên **tất cả production instances**.
-3. Chọn deadline: cert còn hiệu lực bao lâu, rollback được bao lâu, có key compromise không?
-4. Cấp leaf + key + chain cho release mới; kiểm soát quyền truy cập và giữ material trong secret store/immutable bundle.
-5. Xác minh private key match leaf, chain và CA trust từ phía client.
-6. Nếu đổi CA, phải rollout trust anchors của client trước hoặc có overlap phù hợp.
-7. Chuẩn bị alert/dashboards và rollback target vẫn hợp lệ về bảo mật.
+1. Confirm the TLS termination point, hostname/SNI list, client TLS versions, ALPN, and mTLS policies.
+2. Record leaf serial, fingerprint, SANs, issuer, chain, and `notAfter` across **all production instances**.
+3. Check deadlines: remaining validity, rollback window, any key compromise?
+4. Provision leaf + key + chain for the new release; restrict permissions in secret store / immutable bundle.
+5. Verify private key matches leaf, chain completeness, and client CA trust.
+6. If rotating CAs, roll out client trust anchors first or use an overlap window.
+7. Prepare alerts, dashboards, and a still-secure rollback target.
 
-### Trong rotation
+### During Rotation
 
-1. Stage release bundle trên canary; chạy `build` và validator.
-2. Thử full handshake (không dùng `trustAll`), hostname, SNI, TLS versions và ALPN.
-3. Kiểm tra mTLS positive/negative test nếu policy yêu cầu.
-4. Promote immutable snapshot trên **một instance canary**, không thay toàn cluster cùng lúc.
-5. Mở new connections đến đúng instance và xác nhận leaf mới.
-6. Theo dõi handshake success/failure, latency và application errors.
-7. Nếu canary ổn định, rollout từng nhóm instance; bảo đảm generation hội tụ trước deadline.
-8. Theo dõi kết nối cũ; drain/close theo chính sách, đặc biệt với WebSocket/HTTP2 long-lived.
+1. Stage the release bundle on canary; run `build` and validators.
+2. Run full handshakes (never `trustAll`) verifying hostname, SNI, TLS versions, and ALPN.
+3. Run positive/negative mTLS tests if policy mandates mTLS.
+4. Promote the immutable snapshot on **one canary instance**, not the whole cluster at once.
+5. Open fresh connections to that instance and confirm the new leaf.
+6. Watch handshake success/failure, latency, and application errors.
+7. Once canary stabilizes, roll out batch by batch; confirm generations converge before deadline.
+8. Track old connections; drain/close per policy, especially long-lived WebSocket/HTTP/2 sessions.
 
-### Sau rotation
+### After Rotation
 
-1. Kiểm tra tất cả node đã serving đúng fingerprint (full handshake mới).
-2. Kiểm tra traffic production thực, không chỉ port TLS mở.
-3. Với mTLS/CA rotation, xác nhận các client đã chuyển cert/CA theo kế hoạch.
-4. Thu hồi/chặn certificate cũ theo policy; loại bỏ secret material không còn cần.
-5. Dọn session cache/tickets/old native contexts an toàn theo provider và incident policy.
-6. Ghi audit trail: ai/nguồn nào promote, release ID, time, result, rollback/canary evidence.
-7. Cập nhật expiry alert theo leaf mới và lịch renew kế tiếp.
+1. Verify every node serves the expected fingerprint (via fresh full handshakes).
+2. Verify live production traffic, not just open TLS ports.
+3. For mTLS/CA rotation, confirm clients migrated to new certs/CAs on schedule.
+4. Revoke/block old certificates per policy; remove unneeded secret material.
+5. Clean up session caches, ticket keys, and old native contexts safely per provider and incident policy.
+6. Record audit trail: actor/source of promotion, release ID, timestamp, outcome, rollback/canary evidence.
+7. Update expiry alerts to the new leaf and schedule the next renewal.
 
-**Tiêu chí thành công:** new full handshakes thấy cert đúng; client được hỗ trợ vẫn xác thực/trao đổi dữ liệu bình thường; active connections được quản lý đúng deadline; không có leak native memory/Channel và không phải restart listener.
+**Success criteria:** fresh full handshakes see the right cert; supported clients authenticate and exchange data normally; active connections follow drain deadlines; zero native memory/Channel leaks; and zero listener restarts.
 
-## 23. Graceful drain khi certificate cũ cần rời khỏi hệ thống
+## 23. Graceful Drain When Old Certificates Must Leave the System
 
-Hot swap là bước **publish**; drain là bước **hoàn thành migration**. Trong ứng dụng có kết nối lâu dài, chỉ swap pointer có thể để old generation tồn tại hàng giờ hoặc hàng ngày.
+Hot-swapping is the **publish** step; draining is **completing migration**. In applications with long-lived connections, swapping pointers alone can leave old generations running for hours or days.
 
-Một cơ chế hữu ích là gắn generation vào Channel lúc initializer tạo `SslHandler`:
+Tagging the generation onto each Channel when initializing `SslHandler` helps:
 
 ~~~java
 import io.netty.util.AttributeKey;
@@ -1054,230 +1054,230 @@ static void initializeTls(Channel ch, ReloadableTlsContext provider) {
 }
 ~~~
 
-Từ đây, có thể theo dõi child Channel qua `ChannelGroup` hoặc connection registry gắn generation. Khi cần retire generation cũ:
+Track child Channels via `ChannelGroup` or a generation-indexed connection registry. When retiring an old generation:
 
 ~~~text
 ACTIVE gen 5: accepts new connections
-RETIRED gen 4: no new selection, existing channels still present
+RETIRED gen 4: never selected for new, existing channels remain
   |
-  +-- HTTP/1.1: stop keep-alive / trả Connection: close nếu phù hợp
-  +-- HTTP/2: GOAWAY, drain streams tới deadline
-  +-- WebSocket: ngừng producer, Close(1001), chờ reply/timeout
-  +-- Custom TCP: application-level shutdown signal nếu có protocol
+  +-- HTTP/1.1: stop keep-alive / send Connection: close if appropriate
+  +-- HTTP/2: GOAWAY, drain streams until deadline
+  +-- WebSocket: stop producer, Close(1001), await reply/timeout
+  +-- Custom TCP: application shutdown signal if protocol defines one
   |
   +-- deadline elapsed -> close residual Channels
   |
   +-- all old channels gone -> eligible to retire old resources
 ~~~
 
-### Không đóng hàng chục nghìn kết nối cùng một thời điểm nếu không khẩn
+### Avoid Closing Tens of Thousands of Connections Simultaneously Unless Emergency
 
-Mass reconnect có thể gây "thundering herd" trên TLS CPU, authentication backend và downstream services. Với renewal bình thường, drain từng batch, thêm jitter/backoff và respect connection capacity. Với **key compromise**, chính sách an toàn có thể bắt buộc đóng gấp hơn, chấp nhận tradeoff availability.
+Mass reconnects trigger "thundering herds" against TLS CPU, auth backends, and downstream services. For routine renewals, drain in batches with jitter/backoff respecting connection capacity. For **key compromise**, security policy may require faster termination, accepting the availability trade-off.
 
-Nếu Channel đang phục vụ request in-flight, phải phân biệt "không nhận request mới" với "không cho response đang chạy gửi tiếp". Đóng socket cứng ngay giữa write có thể làm mất response; graceful drain cần deadline và termination signal phù hợp protocol.
+If a Channel has an in-flight request, distinguish "stop accepting new requests" from "aborting an active response." Snapping sockets mid-write drops responses; graceful draining uses deadlines and protocol-native shutdown signals.
 
-### Các phần phải dọn riêng
+### Items Requiring Separate Cleanup
 
-- TLS Channel và handler do Netty sở hữu: đóng Channel/nhận `channelInactive()` theo lifecycle.
-- App buffers chưa handoff: giải phóng hoặc hủy task có giới hạn.
-- Worker executor riêng: ngừng nhận và shutdown theo policy, không chờ trong EventLoop.
-- Cert/key trong file staging: xóa/thu hồi khi không cần và theo chính sách lưu secret.
-- Native context: release theo ownership protocol, **sau** khi không còn reader/lease.
-- Cache/certificate metadata: xóa phiên bản hết vòng đời, giữ audit log không chứa secret.
+- Netty-owned TLS Channels and handlers: close Channels / handle `channelInactive()` per lifecycle.
+- Un-handed-off app buffers: release or cancel bounded tasks.
+- Dedicated worker executors: stop accepting and shut down per policy, never blocking in the EventLoop.
+- Staged cert/key files: delete/revoke when no longer needed per secret-retention rules.
+- Native contexts: release per ownership protocol **after** zero readers/leases remain.
+- Cached certificate metadata: purge retired entries while keeping secret-free audit logs.
 
-## 24. Bảo mật vòng đời private key và chuỗi tin cậy
+## 24. Private Key Lifecycle and Trust Chain Security
 
-Certificate rotation là một phần của **key lifecycle management** chứ không chỉ là cập nhật file.
+Certificate rotation is part of **key lifecycle management**, not merely swapping files.
 
-| Rủi ro | Kiểm soát đề xuất |
+| Risk | Recommended Control |
 | --- | --- |
-| Private key bị ghi trong git/image/log | Dùng secret store, mount ephemeral, permissions tối thiểu, quét secret. |
-| Cert mới nhưng reuse private key đã lộ | Sinh key pair mới, thực thi incident response, revoke cert cũ. |
-| Cert bị cấp sai SAN | Validate SAN/hostname trước publish; canary hostname verification. |
-| Root/intermediate bị đổi âm thầm | Quản lý trust bundle theo revision và đánh giá chain. |
-| CA mới chưa tới client fleet | Deploy trust trước identity; overlap có deadline. |
-| Server cert hết hạn do agent không chạy | Expiry alert + dự phòng quy trình cấp bằng tay có kiểm soát. |
-| Secret file cập nhật nửa chừng | Versioned immutable bundle + atomic pointer; không reload mỗi file event. |
-| Cert/key cũ giữ quá lâu trên disk | Retention policy, xóa an toàn theo storage/secret-store capability. |
-| Session tickets vẫn hợp lệ quá lâu sau sự cố | Xem xét session ticket lifetime/keys, drain và reset theo provider. |
-| TLS renegotiation bị dùng để cố ép cert mới | Không dựa vào renegotiation; yêu cầu reconnect/full handshake. |
-| Downgrade TLS version/cipher | TLS policy rõ ràng, kiểm thử client matrix, cảnh báo negotiated mismatch. |
-| SNI và Host routing lệch nhau | Validate hostname/tenant trong application/gateway. |
+| Private keys in git/images/logs | Secret stores, ephemeral mounts, least-privilege permissions, secret scanning. |
+| New cert reuses compromised private key | Generate fresh key pair, run incident response, revoke old cert. |
+| Cert issued with wrong SAN | Validate SAN/hostname before publish; canary hostname verification. |
+| Root/intermediate silently changed | Version trust bundles and evaluate chains. |
+| New CA missing from client fleet | Deploy trust before identity; overlap with deadline. |
+| Server cert expires due to broken agent | Expiry alerts + controlled manual issuance fallback. |
+| Secret files updated half-way | Versioned immutable bundles + atomic pointer; never reload per file event. |
+| Old certs/keys lingering on disk | Retention policy and secure deletion per storage/secret-store capabilities. |
+| Session tickets stay valid too long post-incident | Bound ticket lifetimes/keys, drain and reset per provider. |
+| Trying TLS renegotiation to push new cert | Do not rely on renegotiation; require reconnect/full handshake. |
+| Downgrading TLS versions/ciphers | Explicit TLS policy, client compatibility tests, mismatch alerts. |
+| SNI and Host routing diverge | Validate hostname/tenant in application/gateway. |
 
-### Mô hình trust đúng chiều
+### Correct Trust Direction
 
-Đối với HTTPS thông thường:
+For standard HTTPS:
 
 ~~~text
 Server presents: leaf + intermediate chain
-Client trusts:  root/intermediate anchors theo client truststore
+Client trusts:   root/intermediate anchors in client truststore
 Client verifies: chain + time + SAN hostname + key usage + policy
 ~~~
 
-Đối với mTLS bổ sung:
+Adding mTLS:
 
 ~~~text
 Client presents: client leaf + chain
-Server trusts:   client issuing CA(s) theo server trustManager
-Server verifies: client cert chain + validity + EKU + mapping identity/authorization
+Server trusts:   client issuing CA(s) in server trustManager
+Server verifies: client cert chain + validity + EKU + identity/authorization mapping
 ~~~
 
-**Chứng chỉ client hợp lệ về mặt CA không tự động có quyền truy cập.** Ứng dụng còn cần ánh xạ subject/SAN/SPIFFE ID tới principal, role và authorization policy; truststore chỉ xác nhận **certificate authentication**, không thay thế policy truy cập.
+**A CA-valid client certificate does not automatically grant access.** Applications must still map Subject/SAN/SPIFFE ID to principals, roles, and authorization policies; truststores perform **certificate authentication**, not access control.
 
-## 25. Bảng lỗi thường gặp
+## 25. Troubleshooting Table
 
-| Triệu chứng | Nguyên nhân điển hình | Hướng khắc phục |
+| Symptom | Typical Cause | Remediation |
 | --- | --- | --- |
-| Ghi file PEM mới nhưng server vẫn trả leaf cũ | `SslContext` được build một lần khi startup và không reload. | Tạo context mới, atomic publish cho Channel mới. |
-| Reload thành công nhưng existing WebSockets vẫn thấy trạng thái cũ | Existing `SslHandler` không đổi cert. | Drain/reconnect theo policy, không thay engine giữa phiên. |
-| Chỉ một số client lỗi sau rotation | Chain/CA/SAN/ALPN/cipher không phù hợp tập client đó. | Client compatibility matrix, full handshake canary. |
-| CA mới làm mTLS khách hàng mất kết nối | Trust CA mới chưa được rollout trước client identity. | Overlap CA có kiểm soát, rollout theo giai đoạn. |
-| TLS 1.3 resumption làm khó kiểm chứng cert | Session được resume, không có full cert exchange như mong đợi. | Fresh client context, kiểm tra full handshake và ticket policy. |
-| `SSLHandshakeException: PKIX ...` | Client không tin chain mới. | Sửa intermediate/truststore, không dùng trustAll. |
-| Handshake timeout tăng ngay sau reload | EventLoop đang build cert, disk I/O hoặc CPU/SSL overload. | Build off EventLoop, canary, giám sát TLS CPU. |
-| Memory native tăng sau mỗi rotation | Không release retired OpenSSL ref-counted contexts. | Snapshot lease/refcount protocol hoặc JDK provider. |
-| Crash/race khi release context cũ | Premature release khi Channel khác đang tạo `SslHandler` từ snapshot cũ. | Đồng bộ lease trước khi release; không release mù quáng. |
-| SNI A nhận cert của tenant B | Mapping update từng entry, fallback/sai hostname. | Atomic mapping snapshot, allowlist, SNI probes. |
-| HTTP/2 không lên sau gia hạn cert | ALPN config bị bỏ khỏi context candidate. | Thử negotiated protocol và request h2 trước promote. |
-| Một node không reload | Missed file watch event hoặc secret mount đổi symlink. | Poll version ID + watcher, metrics per instance. |
-| Reload liên tục dù cert không đổi | Watcher phát nhiều event/không coalesce revision. | Debounce và bỏ qua revision/fingerprint active. |
-| Rollback khiến hệ thống dùng key đã lộ | Rollback không kiểm tra security policy hiện tại. | Chỉ rollback về snapshot còn an toàn. |
-| Client handshake vẫn thành công dù server cert sai hostname | Client bỏ qua endpoint identification. | Bật hostname verification, dùng SNI đúng. |
-| Private key xuất hiện trong logs hoặc heap dump | Dump object/config quá rộng. | Redact, restrict dump access, secret handling. |
-| Không thể nói generation nào phục vụ connection | Chỉ log active generation lúc query, không lưu snapshot lúc Channel init. | Gắn generation vào Channel khi tạo `SslHandler`. |
-| Bị rớt request sau khi drain | Đóng TCP trước khi hoàn thành request/response. | Áp dụng graceful protocol shutdown, deadline và retry/idempotency. |
+| Replaced PEM files yet server returns old leaf | `SslContext` built once at startup and never reloaded. | Build new context, publish atomically for new Channels. |
+| Reload succeeded yet existing WebSockets see old state | Existing `SslHandler` keeps original cert. | Drain/reconnect per policy; never mutate live engines. |
+| Only some clients fail after rotation | Chain/CA/SAN/ALPN/ciphers incompatible with that client group. | Client compatibility matrix and full-handshake canary. |
+| New CA breaks mTLS clients | New trust CA not rolled out before client identities. | Controlled CA overlap, phased rollout. |
+| TLS 1.3 resumption hides cert verification | Resumed session omits full cert exchange. | Fresh client context, test full handshake and ticket policy. |
+| `SSLHandshakeException: PKIX ...` | Client distrusts new chain. | Fix intermediate/truststore; never use `trustAll`. |
+| Handshake timeouts spike right after reload | EventLoop building certs, disk I/O, or TLS CPU overload. | Build off EventLoop, canary, monitor TLS CPU. |
+| Native memory grows after each rotation | Failed to release retired OpenSSL ref-counted contexts. | Snapshot lease/refcount protocol or JDK provider. |
+| Crash/race when releasing old context | Premature release while another Channel calls `newHandler` on old snapshot. | Synchronize leases before release; never release blindly. |
+| SNI A serves tenant B's cert | Mutated map entries individually, bad fallback/hostname. | Atomic mapping snapshots, allowlists, SNI probes. |
+| HTTP/2 breaks after cert renewal | Candidate dropped ALPN config. | Probe negotiated protocol and `h2` request before promotion. |
+| One node misses reload | Dropped file watch event or symlink secret mount swap. | Poll version ID + watcher, per-instance metrics. |
+| Reloads fire continuously without cert changes | Watcher emits multiple events / no revision dedupe. | Debounce and skip active revision/fingerprint. |
+| Rollback restores a compromised key | Rollback skipped current security policy check. | Roll back only to snapshots that remain safe. |
+| Client succeeds despite wrong server cert hostname | Client omitted endpoint identification. | Enable hostname verification and matching SNI. |
+| Private key appears in logs or heap dumps | Overly broad object/config dumps. | Redact, restrict dump access, tighten secret handling. |
+| Cannot tell which generation served a connection | Logged active generation at query time instead of Channel init. | Stamp generation onto Channel when creating `SslHandler`. |
+| Dropped requests during drain | Snapped TCP before completing response. | Protocol-level graceful shutdown, deadlines, retry/idempotency. |
 
-## 26. Bài tập thực hành
+## 26. Practice Exercises
 
-### Bài 1 — Hot swap chứng chỉ với một listener không restart
+### Exercise 1 — Hot-Swapping Certificates Without Listener Restart
 
-Tạo hai bộ certificate chain + private key phục vụ cùng hostname lab (khóa khác nhau). Dùng `ReloadableTlsContext` và `ReloadableTlsInitializer` trong TCP TLS echo server.
+Generate two certificate chain + private key sets for the same lab hostname (using distinct keys). Run `ReloadableTlsContext` and `ReloadableTlsInitializer` in a TCP TLS echo server.
 
-Yêu cầu:
+Requirements:
 
-1. Startup với release A và xác nhận TLS echo thành công.
-2. Mở connection A, ghi lại leaf certificate/fingerprint ở client.
-3. Promote release B bằng `rotate` sau khi validator kiểm tra đầy đủ.
-4. Mở connection B; xác nhận handshake mới nhận leaf B.
-5. Xác nhận listener vẫn cùng port và connection A còn hoạt động cho đến khi chủ động đóng.
-6. Chạy phiên bản candidate C lỗi; xác nhận không thay active generation.
-7. Đo tỷ lệ handshake success, active generation và thời gian reload.
+1. Start with release A and confirm TLS echo succeeds.
+2. Open connection A and record the leaf certificate/fingerprint on the client.
+3. Promote release B via `rotate` after full validator checks.
+4. Open connection B; confirm fresh handshakes receive leaf B.
+5. Confirm the listener stays on the same port and connection A keeps working until closed intentionally.
+6. Feed a broken candidate C; confirm the active generation stays unchanged.
+7. Measure handshake success rate, active generation, and reload duration.
 
-**Tiêu chí đạt:** đổi cert mà không bind lại port hoặc stop EventLoopGroup; không có Channel dùng context nửa chừng; candidate lỗi không phá existing traffic.
+**Acceptance criteria:** rotate certs without rebinding ports or stopping `EventLoopGroup`; zero Channels observe half-built contexts; failed candidates never disrupt live traffic.
 
-### Bài 2 — TLS certificate SAN/CA/ALPN validation matrix
+### Exercise 2 — TLS Certificate SAN/CA/ALPN Validation Matrix
 
-Chuẩn bị client matrix theo các tình huống:
+Build a client matrix covering:
 
-| Case | Input | Kỳ vọng |
+| Case | Input | Expectation |
 | --- | --- | --- |
-| 1 | DNS SAN hợp lệ, CA được tin | TLS handshake thành công. |
-| 2 | DNS SAN sai, CA đúng | Hostname verification thất bại. |
-| 3 | SAN đúng, CA không tin | PKIX/trust verification thất bại. |
-| 4 | Certificate đã hết hạn | Validation/publish bị từ chối. |
-| 5 | Cert + private key không match | Build/handshake bị từ chối trước publish. |
-| 6 | Client chỉ hỗ trợ protocol bị server loại | Handshake không thành công. |
-| 7 | Server yêu cầu h2, candidate thiếu ALPN | Canary h2 phải FAIL. |
-| 8 | mTLS server REQUIRE, client không có cert | Handshake mTLS không thành công. |
-| 9 | mTLS client đúng cert/CA | Handshake và endpoint authorization đạt. |
-| 10 | Session resume được phép sau rotate | Không mặc định kết luận đã nhận leaf mới; dùng full-handshake probe. |
+| 1 | Valid DNS SAN, trusted CA | TLS handshake succeeds. |
+| 2 | Wrong DNS SAN, valid CA | Hostname verification fails. |
+| 3 | Valid SAN, untrusted CA | PKIX/trust verification fails. |
+| 4 | Expired certificate | Validation/publication rejected. |
+| 5 | Mismatched cert and private key | Build/handshake rejected before publish. |
+| 6 | Client supports only server-blocked protocols | Handshake fails. |
+| 7 | Server requires `h2`, candidate omits ALPN | `h2` canary must FAIL. |
+| 8 | mTLS server `REQUIRE`, client omits cert | mTLS handshake fails. |
+| 9 | mTLS client holds valid cert/CA | Handshake and endpoint authorization succeed. |
+| 10 | Session resumption permitted post-rotation | Never assume new leaf was sent; probe with full handshake. |
 
-### Bài 3 — SNI nhiều tenant
+### Exercise 3 — Multi-Tenant SNI
 
-Dùng `ReloadableSniContexts` để phục vụ hai hostname trên một port. Rotate cert của hostname A nhưng giữ hostname B:
+Use `ReloadableSniContexts` to serve two hostnames on one port. Rotate hostname A's certificate while keeping hostname B intact:
 
-1. Tạo mapping generation 1 gồm hai certificate context.
-2. Thực hiện full handshake với SNI A, SNI B và hostname không có mapping.
-3. Build mapping mới, chỉ thay context của A và giữ context B.
-4. Atomically publish mapping; lặp lại handshake tests.
-5. Xác nhận B không mất trust, A thấy cert mới, unknown SNI đi theo policy đúng.
-6. Dưới tải song song, xác minh không bao giờ có entry mapping nửa chừng.
+1. Create generation 1 mapping with two certificate contexts.
+2. Execute full handshakes for SNI A, SNI B, and an unmapped hostname.
+3. Build a new mapping replacing only A's context while reusing B's context.
+4. Atomically publish the mapping; repeat handshake tests.
+5. Confirm B keeps trust, A serves the new cert, and unknown SNI follows policy.
+6. Under concurrent load, verify zero half-swapped mapping entries ever appear.
 
-### Bài 4 — Mất file event và reload lỗi
+### Exercise 4 — Missed File Events and Failed Reloads
 
-Mô phỏng watcher báo thay đổi `fullchain.pem` trước `privkey.pem`. Sau đó thử cập nhật bằng versioned directory và một manifest:
+Simulate a watcher firing on `fullchain.pem` before `privkey.pem`. Then switch to versioned directories plus a manifest:
 
-- Không promote một bundle nửa chừng.
-- Bỏ qua các event lặp của cùng release ID.
-- Khi job reload đang chạy, coalesce để xử lý release mới nhất.
-- Nếu secret store tạm thời unreachable, retry có backoff và vẫn alert expiry.
-- Nếu hết hạn thật sự, thực thi fail-safe/incident policy thay vì tiếp tục vô thời hạn.
+- Never promote a partial bundle.
+- Ignore duplicate events for the same release ID.
+- Coalesce incoming updates while a reload job is running so only the latest release executes.
+- When a secret store is transiently unreachable, retry with backoff while preserving expiry alerts.
+- On genuine expiration, execute fail-safe/incident policy rather than running indefinitely.
 
-### Bài 5 — Kết nối lâu dài và emergency rotation
+### Exercise 5 — Long-Lived Connections and Emergency Rotation
 
-Mở 100 WebSocket/TCP TLS connections và giữ chúng sống. Promote release mới; quan sát old generation còn bao nhiêu Channel. Thiết kế:
+Keep 100 WebSocket/TCP TLS connections open. Promote a new release and observe how many Channels stay on the old generation. Design:
 
-1. Graceful drain cho renewal bình thường trong 5 phút với jitter.
-2. Emergency drain trong trường hợp key bị compromise.
-3. Certificate revocation/CA notification.
-4. Session tickets/PSK cache handling theo provider.
-5. Giám sát reconnect storm, handshake CPU và error budget.
+1. Graceful drain for routine renewal over 5 minutes with jitter.
+2. Emergency drain on key compromise.
+3. Certificate revocation / CA notifications.
+4. Session ticket / PSK cache handling per provider.
+5. Monitoring for reconnect storms, handshake CPU, and error budgets.
 
-**Không đưa một flow `Thread.sleep` blocking vào EventLoop để thực hiện drain.** Dùng scheduled tasks, Futures và ChannelGroups theo lifecycle.
+**Never put a blocking `Thread.sleep` flow on the EventLoop to drain.** Use scheduled tasks, Futures, and `ChannelGroup`s aligned with lifecycle.
 
-## 27. Câu hỏi tự đánh giá
+## 27. Self-Assessment Questions
 
-1. **Vì sao thay file cert không tự đổi chứng chỉ trên connection cũ?** Vì `SslHandler/SSLEngine` đã được tạo và handshake trước đó; TLS session không tự thay leaf cert.
-2. **`SslContext` có dùng chung được không?** Có, để làm factory cho nhiều connection; nhưng không dùng chung **một `SslHandler`** cho nhiều Channel.
-3. **Điểm công bố cấu hình mới nên là gì?** Một atomic swap của snapshot bất biến đã validate.
-4. **Tại sao generation và context nên nằm chung record?** Để reader không thấy version và context của hai revision khác nhau.
-5. **Tại sao build cert không nên chạy trong EventLoop?** Parse key/chain, I/O và probe có thể block/tiêu thụ CPU khiến các Channel cùng EventLoop bị chậm.
-6. **Nếu reload lỗi thì làm gì?** Không promote candidate, alert; giữ snapshot known-good nếu còn an toàn.
-7. **Nếu private key cũ bị lộ thì có được rollback về nó không?** Không; phải theo incident response, rotate key, revoke và drain/ticket policy.
-8. **Session resumption có bảo đảm peer thấy certificate mới không?** Không; cần full handshake test và xem policy tickets/cache.
-9. **TLS 1.3 KeyUpdate có thay leaf certificate không?** Không; nó cập nhật traffic keys, không thay xác thực server ban đầu.
-10. **SNI mapping có nên sửa từng entry trong map đang phục vụ không?** Không; nên build mapping mới rồi swap atomic.
-11. **SNI hostname đã đủ để xác thực client chưa?** Không; SNI chỉ là tên do client khai báo để chọn cert.
-12. **ALPN liên quan gì đến cert rotation?** Candidate TLS context phải giữ cấu hình h2/http1; handshake thành công nhưng negotiated protocol sai vẫn là lỗi rollout.
-13. **mTLS dùng server cert/key và client truststore cho hai mục đích nào?** Server định danh chính mình và xác thực chứng chỉ client.
-14. **Bật `ClientAuth.REQUIRE` có làm existing connections bị authenticate lại không?** Không; cần kết nối/handshake mới hoặc cơ chế re-authentication riêng.
-15. **Vì sao watcher event có thể báo sai thời điểm?** Có thể nhận trước khi cert/key được ghi cùng revision; symlink mount và hệ điều hành còn tạo missed/duplicate events.
-16. **`SslProvider.OPENSSL_REFCNT` có thể release context cũ ngay sau swap không?** Không nếu còn reader/handler giữ ownership; phải có lease/ref-count protocol.
-17. **`handshakeFuture()` báo gì?** Trạng thái handshake của một `SslHandler`/connection, không phải health của toàn cluster.
-18. **Vì sao probe phải bật hostname verification?** Để phát hiện cert tin CA nhưng SAN không khớp endpoint.
-19. **Đóng 10.000 connections cùng lúc có hại gì?** Tạo reconnect storm, tăng TLS CPU và tải backend.
-20. **TLS termination ở ingress thì sửa SslContext backend có thay cert client thấy không?** Thường không; phải rotate nơi kết thúc TLS thật sự.
+1. **Why does replacing cert files on disk not update certificates on existing connections?** Because `SslHandler`/`SSLEngine` were already constructed and handshaken earlier; TLS sessions do not swap leaf certs automatically.
+2. **Can `SslContext` be shared?** Yes, as a factory across connections; never share **one `SslHandler`** across Channels.
+3. **What should the publication point for new configuration be?** An atomic swap of a validated immutable snapshot.
+4. **Why keep generation and context in the same record?** So readers never observe one revision's generation paired with another revision's context.
+5. **Why keep cert building off the EventLoop?** Parsing keys/chains, I/O, and probing can block/consume CPU and stall all Channels sharing that EventLoop.
+6. **What should happen if a reload fails?** Refuse to promote the candidate, alert, and keep the known-good snapshot if still secure.
+7. **If the old private key leaked, can you roll back to it?** No; follow incident response—rotate keys, revoke, and drain/reset tickets.
+8. **Does session resumption guarantee peers see the new certificate?** No; probe with full handshakes and manage ticket/cache policies.
+9. **Does TLS 1.3 `KeyUpdate` swap the leaf certificate?** No; it updates traffic keys without altering initial server authentication.
+10. **Should an SNI mapping mutate entries in place while serving?** No; build a fresh mapping and swap atomically.
+11. **Does an SNI hostname authenticate the client?** No; SNI is solely a client-supplied hint for picking a server cert.
+12. **How does ALPN tie into cert rotation?** Candidate TLS contexts must preserve `h2`/http1 configuration; handshake success with the wrong negotiated protocol is still a rollout failure.
+13. **What two roles do server cert/key and client truststore play in mTLS?** Server proves its own identity and authenticates client certificates.
+14. **Does enabling `ClientAuth.REQUIRE` re-authenticate already-open connections?** No; it requires new handshakes or dedicated re-authentication.
+15. **Why can file-watcher events arrive at bad times?** Events can fire before cert/key match the same revision; symlink mounts and OS watchers also drop or duplicate events.
+16. **Can `SslProvider.OPENSSL_REFCNT` release the old context immediately on swap?** Not while readers/handlers still hold ownership; a lease/ref-count protocol is needed.
+17. **What does `handshakeFuture()` report?** Handshake outcome for one `SslHandler`/connection, not cluster health.
+18. **Why must probes enable hostname verification?** To catch certs trusted by a CA whose SAN fails to match the endpoint.
+19. **What harm comes from closing 10,000 connections simultaneously?** Causes reconnect storms, spiking TLS CPU and backend load.
+20. **If TLS terminates at ingress, does rotating backend `SslContext` change the cert clients see?** Usually no; rotate where TLS actually terminates.
 
-## 28. Checklist triển khai production
+## 28. Production Deployment Checklist
 
-- [ ] Đã xác định đúng TLS termination point và tất cả hostnames/SNI/ports.
-- [ ] Có inventory leaf fingerprint/serial/expiry, issuer, chain và owner.
-- [ ] Cert/key/chain đặt trong immutable release bundle; không cập nhật nửa file.
-- [ ] Private key được bảo vệ bởi secret store và quyền tối thiểu.
-- [ ] Có validator format, notBefore/notAfter, SAN, EKU, key match và client trust.
-- [ ] Có canary full handshake với hostname verification và ALPN/mTLS test.
-- [ ] `SslContext` được build ngoài EventLoop và atomically promote.
-- [ ] `SslHandler` là instance mới cho từng child Channel.
-- [ ] Snapshot chứa generation, release ID và metadata nhất quán.
-- [ ] Candidate lỗi không làm gián đoạn active snapshot.
-- [ ] Có chính sách rollback chỉ về material còn an toàn.
-- [ ] Existing connections/long-lived streams có drain policy theo deadline.
-- [ ] Có thiết kế session resumption/ticket rotation khi cần bảo mật nghiêm ngặt.
-- [ ] Native OpenSSL contexts có ownership/release policy đã kiểm thử (nếu dùng).
-- [ ] Trust CA/client identity mTLS rollout đúng thứ tự và có overlap khi cần.
-- [ ] TLS version/cipher/ALPN không bị thay đổi ngoài ý muốn.
-- [ ] Watcher/poller không phụ thuộc vào event duy nhất, có debounce và revision dedupe.
-- [ ] Reload trigger được xác thực/ủy quyền, có audit log và rate limit.
-- [ ] Metrics per-instance về generation, expiry, handshake errors, ALPN và connections theo version.
-- [ ] Test rollback, invalid candidate, concurrent accept và memory leak.
-- [ ] Không đọc secret hoặc build context trong pipeline EventLoop.
-- [ ] Không ghi private key/token vào log, metric labels hoặc exceptions trả client.
+- [ ] Identify exact TLS termination points and all hostnames/SNIs/ports.
+- [ ] Maintain inventory of leaf fingerprints/serials/expiry, issuers, chains, and owners.
+- [ ] Store cert/key/chain in immutable release bundles; never update half a bundle.
+- [ ] Protect private keys via secret stores and least-privilege permissions.
+- [ ] Validate format, `notBefore`/`notAfter`, SAN, EKU, key match, and client trust.
+- [ ] Run canary full handshakes with hostname verification and ALPN/mTLS checks.
+- [ ] Build `SslContext` off the EventLoop and promote atomically.
+- [ ] Instantiate a new `SslHandler` per child Channel.
+- [ ] Keep generation, release ID, and metadata together in snapshots.
+- [ ] Ensure failed candidates never disrupt the active snapshot.
+- [ ] Restrict rollback strictly to still-secure material.
+- [ ] Enforce deadline-bounded drain policies for existing connections and long-lived streams.
+- [ ] Address session resumption/ticket rotation when high security is required.
+- [ ] Test native OpenSSL context ownership/release policies (if used).
+- [ ] Sequence mTLS trust CA and client identity rollouts with overlap when needed.
+- [ ] Ensure TLS versions/ciphers/ALPN do not shift unintentionally.
+- [ ] Ensure watchers/pollers do not rely on a single event, with debouncing and revision dedupe.
+- [ ] Authenticate/authorize reload triggers, audit changes, and rate-limit.
+- [ ] Emit per-instance metrics for generation, expiry, handshake errors, ALPN, and connections per version.
+- [ ] Test rollbacks, invalid candidates, concurrent accepts, and memory leaks.
+- [ ] Never read secrets or build contexts on pipeline EventLoops.
+- [ ] Never write private keys/tokens to logs, metric labels, or client error responses.
 
-## 29. Tài liệu tham khảo
+## 29. References
 
-- [Netty 4.2 — `SslContext`](https://netty.io/4.2/api/io/netty/handler/ssl/SslContext.html): TLS context factory, `newHandler` và provider options.
-- [Netty 4.2 — `SslContextBuilder`](https://netty.io/4.2/api/io/netty/handler/ssl/SslContextBuilder.html): server/client certificates, private keys, trust managers, protocols và ALPN.
-- [Netty 4.2 — `SslHandler`](https://netty.io/4.2/api/io/netty/handler/ssl/SslHandler.html): handshake Future, timeout, encrypt/decrypt và Channel lifecycle.
-- [Netty 4.2 — `SslProvider`](https://netty.io/4.2/api/io/netty/handler/ssl/SslProvider.html): JDK/OpenSSL providers và khả năng native.
+- [Netty 4.2 — `SslContext`](https://netty.io/4.2/api/io/netty/handler/ssl/SslContext.html): TLS context factory, `newHandler`, and provider options.
+- [Netty 4.2 — `SslContextBuilder`](https://netty.io/4.2/api/io/netty/handler/ssl/SslContextBuilder.html): server/client certificates, private keys, trust managers, protocols, and ALPN.
+- [Netty 4.2 — `SslHandler`](https://netty.io/4.2/api/io/netty/handler/ssl/SslHandler.html): handshake Future, timeouts, encrypt/decrypt, and Channel lifecycle.
+- [Netty 4.2 — `SslProvider`](https://netty.io/4.2/api/io/netty/handler/ssl/SslProvider.html): JDK/OpenSSL providers and native availability.
 - [Netty 4.2 — `ReferenceCountedOpenSslContext`](https://netty.io/4.2/api/io/netty/handler/ssl/ReferenceCountedOpenSslContext.html): native ref-counted context lifetime.
-- [Netty 4.2 — `SniHandler`](https://netty.io/4.2/api/io/netty/handler/ssl/SniHandler.html): chọn TLS context theo Server Name Indication.
-- [Netty 4.2 — `ApplicationProtocolNegotiationHandler`](https://netty.io/4.2/api/io/netty/handler/ssl/ApplicationProtocolNegotiationHandler.html): lắp application pipeline sau ALPN.
-- [Netty 4.2 — `ChannelInitializer`](https://netty.io/4.2/api/io/netty/channel/ChannelInitializer.html) và [`ChannelFuture`](https://netty.io/4.2/api/io/netty/channel/ChannelFuture.html): lifecycle và completion bất đồng bộ.
-- [Java 17 — JSSE Reference Guide](https://docs.oracle.com/en/java/javase/17/security/java-secure-socket-extension-jsse-reference-guide.html): `SSLContext`, `SSLEngine`, trust/identity managers và TLS sessions.
+- [Netty 4.2 — `SniHandler`](https://netty.io/4.2/api/io/netty/handler/ssl/SniHandler.html): choosing TLS context via Server Name Indication.
+- [Netty 4.2 — `ApplicationProtocolNegotiationHandler`](https://netty.io/4.2/api/io/netty/handler/ssl/ApplicationProtocolNegotiationHandler.html): installing application pipelines after ALPN.
+- [Netty 4.2 — `ChannelInitializer`](https://netty.io/4.2/api/io/netty/channel/ChannelInitializer.html) and [`ChannelFuture`](https://netty.io/4.2/api/io/netty/channel/ChannelFuture.html): asynchronous lifecycle and completion.
+- [Java 17 — JSSE Reference Guide](https://docs.oracle.com/en/java/javase/17/security/java-secure-socket-extension-jsse-reference-guide.html): `SSLContext`, `SSLEngine`, trust/identity managers, and TLS sessions.
 - [RFC 8446 — TLS 1.3](https://www.rfc-editor.org/rfc/rfc8446): handshake, session resumption, KeyUpdate.
-- [RFC 6066 — TLS Extensions](https://www.rfc-editor.org/rfc/rfc6066): SNI và các TLS extensions.
-- [RFC 7301 — TLS ALPN](https://www.rfc-editor.org/rfc/rfc7301): thương lượng application protocol.
-- [RFC 5280 — Internet X.509 PKI](https://www.rfc-editor.org/rfc/rfc5280): certificate fields và path validation.
-- [RFC 8555 — ACME](https://www.rfc-editor.org/rfc/rfc8555): giao thức tự động cấp/renew certificate.
+- [RFC 6066 — TLS Extensions](https://www.rfc-editor.org/rfc/rfc6066): SNI and TLS extensions.
+- [RFC 7301 — TLS ALPN](https://www.rfc-editor.org/rfc/rfc7301): application protocol negotiation.
+- [RFC 5280 — Internet X.509 PKI](https://www.rfc-editor.org/rfc/rfc5280): certificate fields and path validation.
+- [RFC 8555 — ACME](https://www.rfc-editor.org/rfc/rfc8555): automated certificate issuance and renewal protocol.
 
-> **Ghi nhớ:** Rotation đúng trong Netty là **xây `SslContext` mới → validate đầy đủ → atomic publish cho các Channel mới → quan sát và drain các Channel cũ → thu hồi material/native resources an toàn**. Đừng nghĩ thay file PEM tương đương thay certificate trên mọi kết nối đang chạy, và đừng giải phóng native context cũ khi vẫn có reader/handler sử dụng nó.
+> **Takeaway:** Proper rotation in Netty follows **build new `SslContext` → validate thoroughly → publish atomically for new Channels → observe and drain old Channels → reclaim material/native resources safely**. Never mistake overwriting a PEM file for rotating certificates on active connections, and never release an old native context while readers or handlers still use it.

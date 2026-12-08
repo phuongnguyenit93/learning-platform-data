@@ -1,47 +1,47 @@
-# Mô hình hóa quan hệ thành đồ thị để duyệt và tìm đường
+# Modeling Relationships as Graphs for Traversal and Pathfinding
 
-Khi mở bản đồ một khuôn viên, tìm chuỗi bài học tiên quyết, phân tích những dịch vụ phụ thuộc nhau hoặc xác định đường truyền giữa hai máy tính, ta đang giải những bài toán có một điểm chung: **các đối tượng được nối với nhau bằng những quan hệ**. Liệt kê riêng từng đối tượng là chưa đủ; điều quan trọng nằm ở việc **đối tượng nào liên quan đến đối tượng nào**, quan hệ có hướng hay không, và việc di chuyển qua quan hệ có chi phí bao nhiêu.
+When opening a campus map, finding a prerequisite course sequence, analyzing service dependencies, or determining a network route between two computers, we are solving problems with one shared feature: **entities connected by relationships**. Listing entities alone is insufficient; what matters is **which entity connects to which**, whether the relationship is directional, and how much traversing it costs.
 
-**Đồ thị (graph)** cung cấp mô hình toán học gọn và linh hoạt cho những bài toán ấy. Sau khi mô hình hóa, ta có thể dùng **BFS** để tìm đường có ít bước nhất trên đồ thị không trọng số, **DFS** để khám phá các đỉnh có thể đến được, hoặc **Dijkstra** để tìm đường có tổng chi phí nhỏ nhất khi trọng số cạnh không âm. Tuy nhiên, thuật toán chỉ đúng với **mô hình và giả định đầu vào** đã chọn: một đường ít chặng chưa chắc nhanh nhất, và quan hệ một chiều không thể tùy ý xem thành hai chiều.
+**Graphs** provide a compact, flexible mathematical model for such problems. Once modeled, we can use **BFS** for fewest-hop paths on unweighted graphs, **DFS** to explore reachability, or **Dijkstra** for lowest total cost when edge weights are non-negative. Yet an algorithm is only valid for the **model and input assumptions** chosen: a fewer-hop path is not always fastest, and a one-way relationship cannot arbitrarily be treated as two-way.
 
-Bài này thuộc phần **Thiết kế thuật toán** của nền tảng khoa học máy tính, kết nối tư duy mô hình hóa, cấu trúc dữ liệu, độ phức tạp, logic chứng minh, lập trình và những ứng dụng thực tế trên hệ điều hành, mạng và cơ sở dữ liệu.
+This lesson belongs to the **Algorithm Design** chapter of computer science fundamentals, connecting modeling mindset, data structures, complexity, correctness logic, programming, and practical applications in operating systems, networks, and databases.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau khi học, bạn có thể:
+After studying this lesson, you can:
 
-1. Chuyển mô tả quan hệ trong thực tế thành tập **đỉnh** và **cạnh**, chọn đúng hướng và trọng số.
-2. Phân biệt đồ thị vô hướng/có hướng, có trọng số/không trọng số, đường đi, chu trình và khả năng đến được.
-3. Biểu diễn đồ thị bằng **danh sách cạnh**, **danh sách kề** và **ma trận kề**, so sánh chi phí lưu trữ và truy vấn.
-4. Áp dụng BFS, DFS để duyệt đồ thị có chu trình mà không lặp vô hạn.
-5. Dựng lại đường đi bằng **bảng cha** (*parent/predecessor*).
-6. Phân biệt **ít cạnh nhất** với **tổng trọng số nhỏ nhất**; chọn BFS hoặc Dijkstra theo yêu cầu.
-7. Giải thích tính đúng cơ bản và độ phức tạp của từng thuật toán.
-8. Kiểm thử trường hợp không có đường, đỉnh trùng, hòa chi phí, cạnh một chiều, trọng số âm và dữ liệu thay đổi.
+1. Translate real-world relationship descriptions into **vertices** and **edges**, picking the right directions and weights.
+2. Distinguish undirected vs. directed, weighted vs. unweighted, paths, cycles, and reachability.
+3. Represent graphs using **edge lists**, **adjacency lists**, and **adjacency matrices**, comparing storage and query costs.
+4. Apply BFS and DFS to traverse graphs with cycles without looping infinitely.
+5. Reconstruct paths using a **parent / predecessor table**.
+6. Distinguish **fewest edges** from **minimum total weight**; choose BFS or Dijkstra per requirements.
+7. Explain core correctness arguments and complexity bounds for each algorithm.
+8. Test unreachable targets, duplicate/self-loop vertices, tied costs, one-way edges, negative weights, and mutating data.
 
-## 1. Khi nào một quan hệ trở thành đồ thị?
+## 1. When Does a Relationship Become a Graph?
 
-Một đồ thị thường được ký hiệu:
+A graph is commonly denoted:
 
 \[
 G=(V,E).
 \]
 
-Trong đó:
+Where:
 
-- **V (vertices)** là tập **đỉnh**: trạm xe, ngã rẽ, trang web, người dùng, dịch vụ, môn học hoặc trạng thái.
-- **E (edges)** là tập **cạnh**: đường nối giữa hai trạm, liên kết giữa trang, quan hệ kết bạn, yêu cầu dịch vụ hoặc điều kiện tiên quyết.
+- **V (vertices)** is the set of **nodes**: bus stops, intersections, web pages, users, services, courses, or states.
+- **E (edges)** is the set of **connections**: walkways between stops, hyperlinks, friendships, service calls, or prerequisites.
 
-### 1.1. Vô hướng hay có hướng?
+### 1.1. Undirected or Directed?
 
-**Đồ thị vô hướng:** cạnh giữa A và B có thể đi theo **cả hai chiều**, ký hiệu \(\{A,B\}\). Ví dụ hai tòa nhà nối bằng lối đi bộ cho phép đi hai chiều.
+**Undirected graph:** an edge between A and B can be traversed in **both directions**, denoted \(\{A,B\}\). Example: two buildings linked by a two-way footpath.
 
-**Đồ thị có hướng:** cạnh \((A,B)\) có chiều **từ A sang B**; có cạnh A → B **không có nghĩa** tồn tại B → A. Ví dụ:
+**Directed graph:** an edge \((A,B)\) points **from A to B**; having A → B **does not imply** B → A exists. Examples:
 
-- Đường một chiều.
-- Trang A chứa hyperlink đến trang B.
-- Môn “Nhập môn lập trình” là điều kiện tiên quyết của “Cấu trúc dữ liệu”.
-- Dịch vụ X gọi dịch vụ Y, không nhất thiết có chiều gọi ngược lại.
+- One-way streets.
+- Page A contains a hyperlink to page B.
+- “Intro to Programming” is a prerequisite for “Data Structures.”
+- Service X calls service Y, without necessarily calling back.
 
 ~~~mermaid
 flowchart LR
@@ -49,41 +49,41 @@ flowchart LR
     C["C"] --- D["D"]
 ~~~
 
-Trong sơ đồ, A → B là cạnh có hướng; C — D biểu diễn cạnh vô hướng. **Chọn sai hướng có thể tạo ra một con đường không tồn tại ngoài đời.**
+In the diagram, A → B is a directed edge; C — D represents an undirected edge. **Choosing the wrong direction can invent a path that does not exist in reality.**
 
-### 1.2. Có trọng số hay không trọng số?
+### 1.2. Weighted or Unweighted?
 
-Với mỗi cạnh \(e\), đồ thị có trọng số gắn một số \(w(e)\):
+For each edge \(e\), a weighted graph attaches a number \(w(e)\):
 
-- **Thời gian** di chuyển, ví dụ 4 phút.
-- **Quãng đường** tính theo mét.
-- **Chi phí** vận chuyển hoặc sử dụng dịch vụ.
-- **Độ trễ** của một kết nối mạng.
+- **Travel time**, e.g., 4 minutes.
+- **Distance** in meters.
+- **Transport or service cost**.
+- **Latency** of a network link.
 
-Nếu tất cả cạnh được xem là có chi phí như nhau, ta có thể giải bài toán tìm đường **ít cạnh nhất** trên đồ thị không trọng số (hoặc mọi cạnh có trọng số đơn vị). Nhưng nếu thời gian các cạnh khác nhau, tối thiểu số cạnh **không nhất thiết** tối thiểu thời gian.
+When all edges carry equal cost, we can find paths with **fewest edges** on an unweighted graph (or unit weights). Yet when edge durations differ, minimizing edge count **does not necessarily** minimize travel time.
 
-Đơn vị và ý nghĩa trọng số phải được phát biểu rõ. Không thể cộng trực tiếp “3 phút” với “5 đồng” để tối ưu nếu chưa có hàm mục tiêu thống nhất.
+Units and meaning of weights must be stated clearly. You cannot directly add “3 minutes” and “5 dollars” to optimize without a unified objective function.
 
-### 1.3. Thuật ngữ cần phân biệt
+### 1.3. Terminology to Keep Distinct
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 | --- | --- | --- |
-| Hai đỉnh kề nhau | Có cạnh nối trực tiếp theo quan hệ đang xét | A kề B |
-| Bậc của đỉnh | Số cạnh liên thuộc; đồ thị có hướng phân biệt bậc vào và bậc ra | B có ba hàng xóm |
-| Đường đi (*path*) | Dãy đỉnh nối bằng các cạnh hợp lệ | A → B → D → F |
-| Độ dài theo chặng | Số cạnh được đi qua | A → B → D → F có 3 cạnh |
-| Tổng trọng số | Tổng chi phí trên các cạnh của đường | 4 + 5 + 2 = 11 phút |
-| Chu trình (*cycle*) | Đường đi quay về đỉnh đầu theo định nghĩa thích hợp | A → B → C → A |
-| Khả năng đến được (*reachability*) | Có tồn tại đường đi từ s đến t không? | Từ A đến được F |
-| Thành phần liên thông | Nhóm đỉnh liên thông với nhau trong đồ thị vô hướng | Các đỉnh trong một cụm không tách rời |
+| Adjacent vertices | Directly connected under the modeled relation | A is adjacent to B |
+| Vertex degree | Count of incident edges; directed graphs separate in-degree and out-degree | B has three neighbors |
+| Path | Sequence of vertices linked by valid edges | A → B → D → F |
+| Hop length | Number of edges traversed | A → B → D → F has 3 edges |
+| Total weight | Sum of edge weights along a path | 4 + 5 + 2 = 11 minutes |
+| Cycle | Path returning to its starting vertex under the appropriate definition | A → B → C → A |
+| Reachability | Does a path exist from s to t? | F is reachable from A |
+| Connected component | Group of mutually reachable vertices in an undirected graph | Vertices in one connected cluster |
 
-**Quy ước của bài:** khi nói “đường đi” tìm từ s tới t, ta ưu tiên dãy không lặp đỉnh trong ví dụ; đối với trọng số không âm, luôn có ít nhất một đường đi ngắn nhất đơn giản nếu có đường đến t. Trường hợp đi qua một cạnh và quay lại có thể được gọi là *walk*; không cần liệt kê mọi walk để tìm đường ngắn nhất.
+**Lesson convention:** when searching for a “path” from s to t, our examples prefer simple paths without repeated vertices; with non-negative weights, at least one simple shortest path always exists whenever t is reachable. A traversal that repeats vertices or edges is called a *walk*; shortest-path search does not need to enumerate all walks.
 
-## 2. Ví dụ xuyên suốt: các tòa nhà trong khuôn viên
+## 2. Running Example: Campus Buildings
 
-Giả sử khuôn viên có sáu địa điểm **A, B, C, D, E, F**. Các lối đi được phép theo **hai chiều**, có thời gian di chuyển không âm và không thay đổi trong lúc tính toán.
+Suppose a campus has six buildings **A, B, C, D, E, F**. Walkways allow **two-way travel** with non-negative travel times that do not change mid-computation.
 
-| Lối đi vô hướng | Thời gian (phút) |
+| Undirected Walkway | Time (minutes) |
 | --- | ---: |
 | A — B | 4 |
 | A — C | 2 |
@@ -94,15 +94,15 @@ Giả sử khuôn viên có sáu địa điểm **A, B, C, D, E, F**. Các lối
 | D — F | 2 |
 | E — F | 4 |
 
-Ta muốn trả lời:
+We want to answer:
 
-1. **Tính liên thông:** Từ A có đến được F không?
-2. **Tìm đường bất kỳ:** Có thể đi từ A qua những tòa nhà nào để đến F?
-3. **Ít chặng nhất:** Đường từ A đến F có ít cạnh nhất là gì?
-4. **Ít thời gian nhất:** Đường từ A đến F có tổng số phút nhỏ nhất là gì?
-5. **Khám phá:** Những tòa nhà nào có thể đến được nếu bắt đầu ở A?
+1. **Connectivity:** Can we get from A to F?
+2. **Any path:** Through which buildings can we walk from A to F?
+3. **Fewest hops:** What path from A to F uses the fewest edges?
+4. **Shortest time:** What path from A to F has the smallest total minutes?
+5. **Exploration:** Which buildings are reachable starting from A?
 
-Đây là **cùng một đồ thị**, nhưng đầu ra của năm yêu cầu khác nhau.
+This is **the exact same graph**, yet the five queries demand different outputs.
 
 ~~~mermaid
 flowchart LR
@@ -116,35 +116,35 @@ flowchart LR
     E ---|"4"| F
 ~~~
 
-**Đáp án quan trọng cần nhớ trước khi viết thuật toán:**
+**Key answers to remember before coding:**
 
-- A có thể đến F.
-- Đường **A → B → D → F** có **3 cạnh**, tổng thời gian **11 phút**.
-- Đường **A → C → D → F** cũng có **3 cạnh**, nhưng chỉ mất **7 phút**.
-- Vì vậy, tìm đường ít cạnh nhất có thể trả một phương án **không nhanh nhất**.
+- F is reachable from A.
+- Path **A → B → D → F** has **3 edges**, totaling **11 minutes**.
+- Path **A → C → D → F** also has **3 edges**, yet takes only **7 minutes**.
+- Thus, finding the fewest-edge path can return a route that is **not the fastest**.
 
-Đồ thị này chưa mô hình hóa chờ thang máy, lối đi đóng cửa, thay đổi theo giờ hoặc hạn chế cho xe lăn. Nếu những yếu tố ấy ảnh hưởng đến mục tiêu, phải bổ sung **đỉnh, cạnh, trạng thái hoặc hàm trọng số** tương ứng.
+This graph does not yet model elevator wait times, closed walkways, hourly schedules, or wheelchair accessibility. Whenever those factors affect the goal, add corresponding **vertices, edges, states, or weight functions**.
 
-### 2.1. Quy trình mô hình hóa từ yêu cầu thực tế
+### 2.1. Modeling Workflow from Real-World Requirements
 
-Trước khi chọn thuật toán, hãy trả lời lần lượt:
+Before picking an algorithm, answer in order:
 
-1. **Đối tượng nào là đỉnh?** Ở đây là tòa nhà; với bản đồ chi tiết, một tòa nhà có thể cần nhiều cổng vào và trở thành nhiều đỉnh.
-2. **Thế nào là một cạnh hợp lệ?** Một lối đi trực tiếp thực sự có thể đi qua.
-3. **Cạnh có hướng không?** Ví dụ này cho phép hai chiều. Nếu có đường một chiều, phải lưu riêng cạnh theo chiều được phép.
-4. **Có cần trọng số?** Nếu cần ít chặng, có thể bỏ qua thời gian; nếu cần nhanh nhất, phải giữ số phút.
-5. **Định nghĩa đường tốt nhất?** Ít bước, ít thời gian, ít chi phí, ít chuyển tuyến hay một tổ hợp có ưu tiên?
-6. **Điểm đầu và điểm cuối là gì?** A và F, phải thuộc đồ thị.
-7. **Không có đường thì trả gì?** Ví dụ `None` hoặc trạng thái rõ ràng, không trả một đường đi giả.
-8. **Có thể thay đổi dữ liệu khi tính không?** Phải quy định sử dụng một bản chụp nhất quán, hoặc chấp nhận kết quả chỉ hợp lệ ở thời điểm tính.
+1. **What are the vertices?** Here buildings; on a detailed map, a building with multiple entrances might need multiple vertices.
+2. **What is a valid edge?** A real, traversable direct walkway.
+3. **Are edges directed?** Here two-way. For one-way paths, store edges only in permitted directions.
+4. **Are weights needed?** If minimizing hops, ignore time; if minimizing duration, retain minutes.
+5. **How is the best path defined?** Fewest steps, least time, lowest cost, fewest transfers, or a prioritized tuple?
+6. **What are start and goal?** A and F, both present in the graph.
+7. **What to return if unreachable?** E.g., `None` or a clear status—never a fabricated path.
+8. **Can data mutate during calculation?** Specify using a consistent snapshot, or accept results valid only at query time.
 
-Nếu bước mô hình hóa sai, ngay cả thuật toán được chứng minh đúng cũng có thể cho kết quả không dùng được ngoài đời.
+If modeling is flawed, even a proved algorithm produces answers unusable in practice.
 
-## 3. Ba cách biểu diễn đồ thị trong bộ nhớ
+## 3. Three Graph Representations in Memory
 
-### 3.1. Danh sách cạnh (*edge list*)
+### 3.1. Edge List
 
-Lưu mỗi cạnh dưới dạng `(u, v, weight)`:
+Store each edge as `(u, v, weight)`:
 
 ~~~text
 (A, B, 4)
@@ -157,13 +157,13 @@ Lưu mỗi cạnh dưới dạng `(u, v, weight)`:
 (E, F, 4)
 ~~~
 
-Danh sách cạnh tự nhiên khi nhập dữ liệu từ tệp CSV, bảng cơ sở dữ liệu hoặc cần duyệt toàn bộ cạnh. Với đồ thị vô hướng, **mỗi cặp chỉ ghi một dòng** nếu dùng cách biểu diễn này; khi xây dựng danh sách kề sẽ thêm **hai hướng**.
+Edge lists arise naturally when importing CSV files, database tables, or iterating over all edges. For undirected graphs, **each pair is listed once** in this format; when building an adjacency list, **both directions** are added.
 
-Nhược điểm: nếu muốn biết mọi hàng xóm của một đỉnh u, cách duyệt danh sách cạnh đơn giản có thể phải quét cả tập cạnh.
+Drawback: finding all neighbors of a vertex u by scanning an edge list may inspect the whole edge set.
 
-### 3.2. Danh sách kề (*adjacency list*)
+### 3.2. Adjacency List
 
-Mỗi đỉnh lưu một danh sách các đỉnh kề, hoặc các cặp `(đỉnh_kề, trọng_số)`:
+Each vertex stores a list of adjacent vertices, or `(neighbor, weight)` pairs:
 
 ~~~text
 A: (B,4), (C,2)
@@ -174,18 +174,18 @@ E: (B,3), (C,8), (F,4)
 F: (D,2), (E,4)
 ~~~
 
-Vì đồ thị ví dụ **vô hướng**, mọi cạnh A — B xuất hiện ở danh sách A và **một lần nữa** ở danh sách B. Đây là **cùng một cạnh vô hướng**, không phải hai lối đi riêng biệt cần đếm hai lần.
+Because the example graph is **undirected**, edge A — B appears in A's list and **again** in B's list. This represents **one undirected walkway**, not two separate paths to double-count.
 
-Ưu điểm: thao tác “từ u, có thể đi tới đâu?” rất nhanh vì danh sách hàng xóm nằm ngay cạnh u. Với đồ thị thưa (ít cạnh so với số cặp đỉnh có thể có), bộ nhớ thường hiệu quả.
+Advantage: answering “where can I go from u?” is fast because neighbors sit directly at u. For sparse graphs (far fewer edges than vertex pairs), memory is compact.
 
-### 3.3. Ma trận kề (*adjacency matrix*)
+### 3.3. Adjacency Matrix
 
-Với n đỉnh được đánh chỉ số 0..n−1, ma trận \(M\) có \(n\times n\) ô:
+For n vertices indexed 0..n−1, matrix \(M\) has \(n\times n\) cells:
 
-- Đồ thị không trọng số: \(M[i][j]=1\) nếu có cạnh, ngược lại 0.
-- Đồ thị có trọng số: ô có thể lưu trọng số hoặc một giá trị đặc biệt biểu thị **không có cạnh**.
+- Unweighted graph: \(M[i][j]=1\) if an edge exists, else 0.
+- Weighted graph: cells store the edge weight or a sentinel meaning **no edge**.
 
-Một ma trận không trọng số của đồ thị ví dụ:
+Unweighted matrix for the example graph:
 
 | | A | B | C | D | E | F |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -196,89 +196,89 @@ Một ma trận không trọng số của đồ thị ví dụ:
 | **E** | 0 | 1 | 1 | 0 | 0 | 1 |
 | **F** | 0 | 0 | 0 | 1 | 1 | 0 |
 
-Ma trận vô hướng đối xứng qua đường chéo. Tra cứu “có cạnh trực tiếp từ i tới j không?” mất **O(1)** với truy cập mảng; nhưng để liệt kê hàng xóm của i thường phải quét n cột.
+An undirected matrix is symmetric across its main diagonal. Checking “is there a direct edge from i to j?” takes **O(1)** array lookup; listing all neighbors of i typically scans n columns.
 
-**Lưu ý khi dùng trọng số:** không nên dùng **0** làm ký hiệu “không có cạnh” nếu đồ thị cho phép cạnh có trọng số 0. Hãy dùng một giá trị phân biệt như `None` hoặc vô cực theo hợp đồng dữ liệu.
+**Note when using weights:** never use **0** to represent “no edge” if valid edges can have weight 0. Use a distinct sentinel like `None` or infinity per your data contract.
 
-### 3.4. So sánh chi phí biểu diễn
+### 3.4. Comparing Representation Costs
 
-Ký hiệu \(V\) là **số đỉnh** và \(E\) là **số cạnh**:
+Let \(V\) be **vertex count** and \(E\) be **edge count**:
 
-| Biểu diễn | Bộ nhớ điển hình | Liệt kê hàng xóm của u | Kiểm tra cạnh u → v |
+| Representation | Typical Memory | List Neighbors of u | Check Edge u → v |
 | --- | --- | --- | --- |
-| Danh sách cạnh | O(V + E), nếu lưu cả tập đỉnh | O(E) nếu quét toàn bộ | O(E) nếu quét |
-| Danh sách kề bằng list | O(V + E) | O(deg(u)) | O(deg(u)) nếu dò list |
-| Ma trận kề | O(V²) | O(V) | O(1) |
+| Edge list | O(V + E), if vertex set stored | O(E) if scanning all | O(E) if scanning |
+| List-based adjacency list | O(V + E) | O(deg(u)) | O(deg(u)) if scanning list |
+| Adjacency matrix | O(V²) | O(V) | O(1) |
 
-Với danh sách kề lưu bằng **tập hợp hoặc bảng băm** cho hàng xóm, kiểm tra cạnh có thể đạt **O(1) trung bình** theo mô hình băm, đổi lại cách tổ chức và chi phí bộ nhớ. Độ phức tạp trên là quy ước phổ biến trong mô hình RAM; hiệu năng thực tế còn phụ thuộc cấu trúc, bộ nhớ đệm và kiểu nhãn đỉnh.
+Using **sets or hash tables** for neighbor collections yields **O(1) average** edge checks under hashing models, trading memory and iteration order. The bounds above follow standard RAM-model conventions; real speed also depends on data structures, cache locality, and vertex-label types.
 
-## 4. Duyệt đồ thị: vì sao cần đánh dấu đã thăm?
+## 4. Graph Traversal: Why Mark Visited Vertices?
 
-Khác với một danh sách chỉ đi từ đầu đến cuối, đồ thị có thể chứa **chu trình** và nhiều con đường dẫn về cùng một đỉnh.
+Unlike a linear list scanned start to end, graphs can contain **cycles** and multiple paths converging on the same vertex.
 
-Ở khuôn viên, ta có chu trình A → B → D → C → A. Nếu chỉ “đến đỉnh nào thì lại duyệt tất cả hàng xóm” mà không ghi nhớ trạng thái, thuật toán có thể liên tục quay lại những đỉnh cũ.
+On campus, there is a cycle A → B → D → C → A. Without tracking visited vertices, “visit every neighbor of the current vertex” would loop endlessly among old vertices.
 
-Vì vậy BFS và DFS thường duy trì:
+Hence BFS and DFS maintain:
 
-- **Tập đã thăm/đã phát hiện** (`visited` hoặc `seen`).
-- **Cấu trúc chờ xử lý:** hàng đợi (*queue*) của BFS hoặc ngăn xếp (*stack*) của DFS.
-- **Bảng cha** (`parent`) nếu muốn dựng lại một đường đi.
+- **Visited / discovered set** (`visited` or `seen`).
+- **Frontier structure:** a queue for BFS or a stack for DFS.
+- **Parent map** (`parent`) when path reconstruction is needed.
 
 ~~~mermaid
 flowchart TD
-    A["Chọn đỉnh bắt đầu s"] --> B["Đánh dấu s đã phát hiện"]
-    B --> C["Đưa s vào cấu trúc chờ"]
-    C --> D{"Còn đỉnh chờ?"}
-    D -- "Không" --> Z["Kết thúc duyệt"]
-    D -- "Có" --> E["Lấy đỉnh u"]
-    E --> F["Duyệt các hàng xóm v của u"]
-    F --> G{"v đã phát hiện?"}
-    G -- "Có" --> D
-    G -- "Chưa" --> H["Đánh dấu v;<br/>ghi parent[v] = u;<br/>đưa v vào chờ"]
+    A["Pick start vertex s"] --> B["Mark s as discovered"]
+    B --> C["Push s into frontier"]
+    C --> D{"Frontier non-empty?"}
+    D -- "No" --> Z["Finish traversal"]
+    D -- "Yes" --> E["Pop vertex u"]
+    E --> F["Inspect neighbors v of u"]
+    F --> G{"v already discovered?"}
+    G -- "Yes" --> D
+    G -- "No" --> H["Mark v;<br/>set parent[v] = u;<br/>push v into frontier"]
     H --> D
 ~~~
 
-Sơ đồ trên mô tả ý tưởng khái quát; chi tiết “lấy đỉnh tiếp theo” và thứ tự xử lý hàng xóm khác nhau giữa BFS và DFS.
+The diagram sketches the general idea; how the next vertex is popped and neighbor handling differ between BFS and DFS.
 
-**Phân biệt quan trọng:** đồ thị có chu trình **không đồng nghĩa** thuật toán duyệt phải chạy mãi. Việc đánh dấu đã phát hiện bảo đảm mỗi đỉnh được xử lý trong phạm vi thích hợp.
+**Key distinction:** a graph having cycles **does not mean** traversal loops infinitely. Tracking discovered vertices bounds how often each vertex is processed.
 
-## 5. BFS: duyệt theo lớp và tìm đường ít cạnh nhất
+## 5. BFS: Level-by-Level Search and Fewest-Edge Paths
 
-**Breadth-First Search (BFS)** sử dụng **hàng đợi FIFO** (*first in, first out*). Nó khám phá các đỉnh theo số cạnh tối thiểu tính từ đỉnh bắt đầu:
+**Breadth-First Search (BFS)** uses a **FIFO queue** (*first in, first out*). It explores vertices in increasing order of minimum edge count from the start vertex:
 
-- Lớp 0: chính đỉnh s.
-- Lớp 1: các đỉnh kề trực tiếp chưa phát hiện.
-- Lớp 2: các đỉnh mới có thể tới bằng hai cạnh.
-- Tiếp tục cho đến khi hết đỉnh có thể đến hoặc gặp mục tiêu.
+- Layer 0: s itself.
+- Layer 1: undiscovered direct neighbors of s.
+- Layer 2: newly reached vertices two edges away.
+- Continues until all reachable vertices are seen or the goal is reached.
 
-### 5.1. Giả mã BFS tìm đường
+### 5.1. BFS Pathfinding Pseudocode
 
 ~~~text
 BFS_PATH(graph, start, goal):
-    KIỂM_TRA start, goal thuộc graph
+    VERIFY start, goal belong to graph
 
-    queue  ← hàng đợi chứa start
-    parent ← {start: KHÔNG_CÓ}
+    queue  ← queue containing start
+    parent ← {start: NONE}
 
-    TRONG KHI queue chưa rỗng:
-        u ← LẤY_ĐẦU(queue)
+    WHILE queue is not empty:
+        u ← DEQUEUE(queue)
 
-        NẾU u = goal:
-            TRẢ VỀ đường dựng lại từ parent
+        IF u = goal:
+            RETURN path reconstructed from parent
 
-        VỚI MỖI v thuộc hàng_xóm(u), theo thứ tự xác định:
-            NẾU v chưa nằm trong parent:
+        FOR EACH v in neighbors(u), in deterministic order:
+            IF v not in parent:
                 parent[v] ← u
-                THÊM_CUỐI(queue, v)
+                ENQUEUE(queue, v)
 
-    TRẢ VỀ KHÔNG_CÓ_ĐƯỜNG
+    RETURN NO_PATH
 ~~~
 
-Dùng `parent` như tập đã phát hiện giúp **đánh dấu ngay khi đưa vào hàng đợi**, không phải đợi đến khi lấy ra. Điều này tránh thêm cùng một đỉnh nhiều lần từ những đỉnh cha khác nhau và giúp giữ cha được tìm thấy đầu tiên.
+Using `parent` as the discovered set marks vertices **immediately when enqueued**, rather than waiting until dequeued. That prevents enqueuing the same vertex multiple times from different parents and preserves the parent that discovered it first.
 
-### 5.2. Vết duyệt BFS trên khuôn viên
+### 5.2. BFS Trace on the Campus Graph
 
-Giả sử các hàng xóm được lưu theo thứ tự:
+Assume neighbors are stored in the order:
 
 ~~~text
 A: B, C
@@ -289,17 +289,17 @@ E: B, C, F
 F: D, E
 ~~~
 
-| Lượt | Lấy khỏi queue | Đỉnh mới được phát hiện | Queue sau lượt |
+| Step | Popped from Queue | Newly Discovered | Queue After Step |
 | ---: | --- | --- | --- |
-| Khởi tạo | — | A | [A] |
+| Init | — | A | [A] |
 | 1 | A | B, C | [B, C] |
 | 2 | B | D, E | [C, D, E] |
-| 3 | C | Không có | [D, E] |
+| 3 | C | None | [D, E] |
 | 4 | D | F | [E, F] |
-| 5 | E | Không có | [F] |
-| 6 | F | Đạt mục tiêu | [] |
+| 5 | E | None | [F] |
+| 6 | F | Reached goal | [] |
 
-Bảng cha được tạo:
+Built parent table:
 
 ~~~text
 parent[A] = None
@@ -310,145 +310,145 @@ parent[E] = B
 parent[F] = D
 ~~~
 
-Lần ngược từ F: **F ← D ← B ← A**. Đảo chiều nhận đường:
+Tracing backward from F: **F ← D ← B ← A**. Reversing gives:
 
-**A → B → D → F**, gồm **3 cạnh**.
+**A → B → D → F**, consisting of **3 edges**.
 
-### 5.3. Vì sao BFS cho đường ít cạnh nhất?
+### 5.3. Why Does BFS Find a Fewest-Edge Path?
 
-BFS lấy đỉnh từ hàng đợi theo thứ tự tăng dần **khoảng cách tính bằng số cạnh**. Mọi đỉnh mới được phát hiện từ một đỉnh ở lớp k sẽ thuộc lớp k+1 nếu chưa có đường ngắn hơn đã được phát hiện trước đó.
+BFS dequeues vertices in non-decreasing order of **edge-count distance**. Every newly discovered vertex from layer k belongs to layer k+1 because no shorter path was discovered earlier.
 
-Do vậy, lần đầu phát hiện v ta có một đường từ s đến v với số cạnh tối thiểu. Khi goal được lấy khỏi hàng đợi (hoặc khi được phát hiện, nếu thuật toán dừng ở thời điểm đó một cách nhất quán), đường dựng từ parent có **ít cạnh nhất**.
+Thus, the first time v is discovered, we record a path from s to v with minimum edge count. When goal is dequeued (or discovered, if stopping consistently at discovery), the path reconstructed from `parent` has the **fewest edges**.
 
-**Giới hạn:** lập luận này tối ưu theo **số cạnh**, không theo tổng phút hoặc tổng tiền nếu mỗi cạnh có trọng số khác nhau.
+**Limit:** this optimizes **edge count**, not total minutes or cost when edge weights differ.
 
-### 5.4. Dừng sớm và nhiều đường đồng hạng
+### 5.4. Early Stopping and Tied Paths
 
-BFS được phép dừng khi đã chứng minh tìm được mục tiêu ở lớp nhỏ nhất; không cần đi hết các đỉnh khác nếu chỉ cần một đường.
+BFS may stop once the goal is proved reached in the minimum layer; no need to visit remaining vertices when only one path is needed.
 
-Ở ví dụ, A → C → D → F cũng có 3 cạnh. BFS chọn đường nào phụ thuộc thứ tự hàng xóm và quy tắc ghi cha. Nếu yêu cầu **mọi đường có số cạnh ít nhất**, thuật toán cần lưu thêm thông tin về nhiều tiền nhiệm cùng lớp và thiết kế bước liệt kê; một bảng cha đơn chỉ trả **một** đường.
+In our example, A → C → D → F also has 3 edges. Which one BFS returns depends on neighbor order and parent-recording rules. If you need **all minimum-hop paths**, store lists of equal-layer predecessors and enumerate paths; a single-parent map returns **one** path.
 
-## 6. DFS: đi sâu để khám phá khả năng đến được
+## 6. DFS: Diving Deep to Explore Reachability
 
-**Depth-First Search (DFS)** ưu tiên đi sâu theo một nhánh trước khi quay lại xét nhánh khác. Có thể triển khai bằng **đệ quy** (call stack) hoặc **ngăn xếp tường minh**.
+**Depth-First Search (DFS)** follows one branch deeply before backtracking to try another. It can be written using **recursion** (call stack) or an **explicit stack**.
 
-### 6.1. Giả mã DFS đệ quy
+### 6.1. Recursive DFS Pseudocode
 
 ~~~text
 DFS_VISIT(u):
-    đánh dấu u đã thăm
-    ghi nhận u
-    VỚI MỖI v thuộc hàng_xóm(u):
-        NẾU v chưa được thăm:
+    mark u visited
+    record u
+    FOR EACH v in neighbors(u):
+        IF v is not visited:
             DFS_VISIT(v)
 ~~~
 
-Với đồ thị hữu hạn và kiểm tra đã thăm, mỗi đỉnh chỉ được thăm một lần. DFS có thể phục vụ:
+On a finite graph with visited tracking, each vertex is visited once. DFS supports:
 
-- Kiểm tra có đường đi từ s đến t hay không.
-- Tìm **một đường đi**, không nhất thiết ít chặng hay ít thời gian.
-- Phân tích thành phần liên thông của đồ thị vô hướng.
-- Phát hiện chu trình bằng trạng thái duyệt phù hợp.
-- Sắp xếp topo trên đồ thị có hướng không chu trình (DAG), nếu bổ sung thuật toán thích hợp.
+- Testing whether a path exists from s to t.
+- Finding **a path**, though not necessarily fewest hops or shortest time.
+- Finding connected components in undirected graphs.
+- Cycle detection using appropriate traversal states.
+- Topological sorting on directed acyclic graphs (DAGs) with suitable post-order handling.
 
-### 6.2. BFS và DFS khác nhau ở đâu?
+### 6.2. Where Do BFS and DFS Differ?
 
-| Tiêu chí | BFS | DFS |
+| Criterion | BFS | DFS |
 | --- | --- | --- |
-| Cấu trúc điều khiển | Queue FIFO | Call stack hoặc stack LIFO |
-| Hướng khám phá | Theo các lớp khoảng cách | Đi sâu rồi quay lui |
-| Bảo đảm ít cạnh nhất trong đồ thị không trọng số | Có | Không |
-| Tìm một đường bất kỳ | Có | Có |
-| Duyệt mọi đỉnh tới được | Có | Có |
-| Thời gian với danh sách kề | O(V + E) | O(V + E) |
+| Frontier structure | FIFO queue | Call stack or LIFO stack |
+| Exploration style | Expanding distance layers | Dive deep then backtrack |
+| Guarantees fewest edges (unweighted) | Yes | No |
+| Finds any path | Yes | Yes |
+| Visits all reachable vertices | Yes | Yes |
+| Time with adjacency list | O(V + E) | O(V + E) |
 
-Ví dụ DFS đi từ A có thể đi qua A → B → E → F trước khi xét một nhánh khác, tùy thứ tự hàng xóm. Đường tìm được bằng DFS **không tự động** là đường ít cạnh nhất.
+For example, DFS from A can walk A → B → E → F or A → B → D → C → E → F depending on neighbor order. A path found by DFS is **not automatically** a minimum-hop path.
 
-### 6.3. Lưu ý về đệ quy
+### 6.3. Note on Recursion
 
-DFS đệ quy dễ đọc nhưng có thể gặp **giới hạn độ sâu lời gọi** trong một số ngôn ngữ hoặc môi trường chạy khi đồ thị là một chuỗi rất dài. Dùng stack tường minh có thể tránh giới hạn đệ quy của ngôn ngữ, nhưng vẫn cần bộ nhớ tương ứng với số đỉnh trên đường duyệt.
+Recursive DFS is concise yet can hit **call-stack depth limits** in runtimes when a graph forms a very long chain. An explicit stack avoids language recursion limits, though it still uses memory proportional to vertices along the stack.
 
-Với đồ thị **có hướng**, phát hiện chu trình không thể chỉ dựa vào câu hỏi “có đỉnh đã thăm hay chưa”: một cạnh tới đỉnh đã xử lý xong không nhất thiết tạo chu trình. Thường cần phân biệt các trạng thái **chưa thăm**, **đang ở ngăn xếp đệ quy**, và **đã xử lý xong**.
+In **directed** graphs, cycle detection cannot simply ask “was this vertex visited?”: an edge into an already-finished vertex does not necessarily form a cycle. Typically you distinguish **unvisited**, **currently on recursion stack**, and **finished**.
 
-## 7. Tìm đường ít thời gian: vì sao BFS chưa đủ?
+## 7. Finding the Fastest Path: Why Is BFS Insufficient?
 
-Trong đồ thị khuôn viên, các cạnh mang số phút khác nhau. Ta muốn:
+In the campus graph, edges carry different minute weights. We want:
 
 \[
-\min_{\text{đường }P:A\leadsto F}
+\min_{\text{path }P:A\leadsto F}
 \sum_{e\in P}w(e).
 \]
 
-So sánh một số đường:
+Compare several paths:
 
-| Đường đi | Số cạnh | Tổng phút |
+| Path | Edge Count | Total Minutes |
 | --- | ---: | ---: |
 | A → B → D → F | 3 | 4 + 5 + 2 = 11 |
 | A → B → E → F | 3 | 4 + 3 + 4 = 11 |
 | A → C → D → F | 3 | 2 + 3 + 2 = **7** |
 | A → C → E → F | 3 | 2 + 8 + 4 = 14 |
 
-Các đường có **cùng 3 cạnh** nhưng tổng trọng số khác nhau. BFS theo thứ tự trong phần 5 trả A → B → D → F, tức 11 phút, nên **không đạt mục tiêu ít thời gian nhất**.
+All four paths have **3 edges**, yet their total weights differ widely. BFS with the Section 5 ordering returns A → B → D → F at 11 minutes, **failing the minimum-time goal**.
 
-Muốn tìm chi phí nhỏ nhất, ta dùng một thuật toán có tính đến **trọng số**. Với giả định **mọi trọng số cạnh không âm**, lựa chọn cơ bản là **Dijkstra**.
+To minimize total cost, use an algorithm that respects **edge weights**. Assuming **all edge weights are non-negative**, the standard choice is **Dijkstra**.
 
-## 8. Dijkstra: mở rộng đỉnh có chi phí tạm thời nhỏ nhất
+## 8. Dijkstra: Expanding the Vertex with Smallest Tentative Cost
 
-Thuật toán **Dijkstra** duy trì:
+**Dijkstra's algorithm** maintains:
 
-- `dist[v]`: chi phí tốt nhất đã biết từ s đến v.
-- `parent[v]`: đỉnh đứng trước v trên đường tốt nhất đã biết.
-- Một **hàng đợi ưu tiên** (*priority queue / min-heap*) để lấy đỉnh có khoảng cách tạm thời nhỏ nhất.
+- `dist[v]`: best known cost from s to v.
+- `parent[v]`: predecessor of v on the best known path.
+- A **priority queue (min-heap)** to extract the pending vertex with smallest tentative distance.
 
-Khởi tạo `dist[start] = 0`, các đỉnh khác có thể coi là vô cực. Mỗi lần lấy đỉnh u có chi phí nhỏ nhất đang chờ, thuật toán thử **nới lỏng cạnh** (*relaxation*) từ u sang v:
+Initialize `dist[start] = 0` and all others to infinity. Whenever popping vertex u with smallest pending cost, **relax** outgoing edges from u to v:
 
 \[
-\text{nếu }\operatorname{dist}[u]+w(u,v)
+\text{if }\operatorname{dist}[u]+w(u,v)
 <\operatorname{dist}[v],
-\text{ thì cập nhật }\operatorname{dist}[v]\text{ và parent}[v].
+\text{ update }\operatorname{dist}[v]\text{ and parent}[v].
 \]
 
-### 8.1. Giả mã
+### 8.1. Pseudocode
 
 ~~~text
 DIJKSTRA(graph, start):
-    YÊU_CẦU: mọi trọng số cạnh >= 0
+    REQUIRE: all edge weights >= 0
 
     dist[start] ← 0
-    dist[v khác start] ← VÔ_CỰC
-    parent[start] ← KHÔNG_CÓ
+    dist[v != start] ← INFINITY
+    parent[start] ← NONE
     min_heap ← [(0, start)]
 
-    TRONG KHI min_heap không rỗng:
-        (d, u) ← lấy phần tử có d nhỏ nhất
-        NẾU d khác dist[u]: BỎ_QUA (mục heap cũ)
+    WHILE min_heap is not empty:
+        (d, u) ← pop entry with smallest d
+        IF d != dist[u]: SKIP (stale heap entry)
 
-        VỚI MỖI (v, weight) thuộc hàng_xóm(u):
+        FOR EACH (v, weight) in neighbors(u):
             candidate ← d + weight
-            NẾU candidate < dist[v]:
+            IF candidate < dist[v]:
                 dist[v] ← candidate
                 parent[v] ← u
-                thêm (candidate, v) vào min_heap
+                push (candidate, v) into min_heap
 
-    TRẢ VỀ dist và parent
+    RETURN dist and parent
 ~~~
 
-Khi chỉ tìm đường tới một đích cụ thể, có thể kết thúc ngay khi đích được **lấy ra khỏi min-heap với khoảng cách còn hiệu lực**. Không nên kết thúc lúc đích **đầu tiên được đưa vào heap**: lúc đó vẫn có thể còn một đường rẻ hơn chưa được tìm thấy.
+When searching for a path to one specific destination, you can stop as soon as the destination is **popped from the min-heap with a still-valid distance**. Do not stop when the destination is **first pushed into the heap**: a cheaper path may still be discovered later.
 
-### 8.2. Lần theo Dijkstra từ A
+### 8.2. Tracing Dijkstra from A
 
-Các mốc cập nhật chính:
+Key update milestones:
 
-| Bước | Đỉnh có chi phí nhỏ nhất được xử lý | Các khoảng cách cải thiện |
+| Step | Minimum-Cost Vertex Processed | Improved Distances |
 | ---: | --- | --- |
-| Khởi tạo | — | A = 0 |
+| Init | — | A = 0 |
 | 1 | A (0) | B = 4, C = 2 |
 | 2 | C (2) | D = 5, E = 10 |
-| 3 | B (4) | E giảm còn 7; D vẫn 5 |
+| 3 | B (4) | E drops to 7; D stays 5 |
 | 4 | D (5) | F = 7 |
-| Tiếp theo | E (7) hoặc F (7), tùy quy tắc phá hòa | Không có đường tới F rẻ hơn 7 |
+| Next | E (7) or F (7), per tie-break | No path to F cheaper than 7 |
 
-Khi F được lấy ra với chi phí 7, bảng cha cho kết quả:
+When F is popped at cost 7, the parent table gives:
 
 ~~~text
 parent[F] = D
@@ -456,27 +456,27 @@ parent[D] = C
 parent[C] = A
 ~~~
 
-Đường ngắn nhất theo trọng số là **A → C → D → F**, tổng **7 phút**.
+The minimum-weight path is **A → C → D → F**, totaling **7 minutes**.
 
-### 8.3. Vì sao trọng số không âm là điều kiện quan trọng?
+### 8.3. Why Is Non-Negativity Crucial?
 
-Dijkstra dựa vào nguyên tắc: khi u được lấy ra với khoảng cách nhỏ nhất còn hiệu lực, sẽ không có một đường đi chưa khám phá nào **đi vòng qua những đỉnh khác rồi làm giảm chi phí của u**, miễn là các cạnh còn lại đều có trọng số không âm.
+Dijkstra relies on the principle that when u is popped with the smallest valid tentative distance, no undiscovered path can **detour through unpopped vertices and later lower u's cost**, provided all remaining edge weights are non-negative.
 
-Nếu có cạnh âm, một đường đến u qua những đỉnh được xử lý muộn có thể rẻ hơn dự đoán hiện tại; chứng minh “chốt” khoảng cách không còn đúng. Khi bài toán có cạnh âm, cần chọn thuật toán thích hợp khác (ví dụ **Bellman–Ford**) và xét khả năng **chu trình âm**.
+If negative edges exist, a path to u through a vertex popped later can turn out cheaper than u's current distance, invalidating the “finalization” proof. When negative edges exist, choose an appropriate algorithm (e.g., **Bellman–Ford**) and check for **negative cycles**.
 
-**Không phải mọi số âm đều vô lý:** trong một số mô hình tối ưu, cạnh có thể đại diện cho *chi phí ròng* hoặc mức giảm chi phí. Nhưng **thời gian di chuyển** không nên là số âm, và việc dùng trọng số âm để biểu diễn thời gian thường là lỗi mô hình hóa.
+**Not every negative number is nonsensical:** in some optimization models, edges represent *net cost* or cost reductions. Yet **travel time** should not be negative; negative weights modeling travel duration usually indicate a modeling bug.
 
-## 9. Python hoàn chỉnh: tạo đồ thị, BFS, DFS và Dijkstra
+## 9. Complete Python: Building the Graph, BFS, DFS, and Dijkstra
 
-Ví dụ sử dụng các nhãn đỉnh `"A"` đến `"F"`, trọng số là số nguyên không âm tính bằng phút. Danh sách kề dưới đây biểu diễn **cạnh vô hướng bằng hai mục có hướng tương ứng**.
+Example using vertex labels `"A"` through `"F"` with non-negative integer minute weights. The adjacency list below represents **each undirected edge via two symmetric directed entries**.
 
 ~~~python
 from collections import deque
 from heapq import heappop, heappush
 
 
-# Mỗi cặp (neighbor, minutes) mô tả một cạnh theo chiều từ
-# đỉnh hiện tại tới neighbor. Hai chiều được khai báo đối xứng.
+# Each (neighbor, minutes) pair models an edge from the
+# current vertex to neighbor. Both directions are listed symmetrically.
 weighted_graph = {
     "A": [("B", 4), ("C", 2)],
     "B": [("A", 4), ("D", 5), ("E", 3)],
@@ -491,13 +491,13 @@ def validate_weighted_graph(graph):
     for u, edges in graph.items():
         for v, minutes in edges:
             if v not in graph:
-                raise ValueError(f"Dinh {v} khong co trong graph")
+                raise ValueError(f"Vertex {v} not in graph")
             if type(minutes) is not int or minutes < 0:
-                raise ValueError("Trong so phai la so nguyen khong am")
+                raise ValueError("Weight must be a non-negative integer")
 
 
 def reconstruct_path(parent, target):
-    """parent đã chứa target; trả đường từ start tới target."""
+    """parent contains target; returns path from start to target."""
     path = []
     current = target
     while current is not None:
@@ -507,12 +507,12 @@ def reconstruct_path(parent, target):
 
 
 def bfs_shortest_hops(graph, start, goal):
-    """Trả một đường ít cạnh nhất, hoặc None nếu không tới được."""
+    """Return a fewest-edge path, or None if unreachable."""
     if start not in graph or goal not in graph:
-        raise ValueError("Dinh bat dau/ket thuc khong ton tai")
+        raise ValueError("Start/goal vertex does not exist")
 
     queue = deque([start])
-    parent = {start: None}  # cũng là tập đã phát hiện
+    parent = {start: None}  # also serves as discovered set
 
     while queue:
         u = queue.popleft()
@@ -527,9 +527,9 @@ def bfs_shortest_hops(graph, start, goal):
 
 
 def dfs_reachable(graph, start):
-    """Trả tập đỉnh đến được bằng DFS dùng stack."""
+    """Return set of reachable vertices via iterative stack DFS."""
     if start not in graph:
-        raise ValueError("Dinh bat dau khong ton tai")
+        raise ValueError("Start vertex does not exist")
 
     seen = set()
     stack = [start]
@@ -545,9 +545,9 @@ def dfs_reachable(graph, start):
 
 
 def dijkstra_shortest_minutes(graph, start, goal):
-    """Trả (phút tối ưu, đường đi) hoặc (None, None) nếu không tới."""
+    """Return (min_minutes, path) or (None, None) if unreachable."""
     if start not in graph or goal not in graph:
-        raise ValueError("Dinh bat dau/ket thuc khong ton tai")
+        raise ValueError("Start/goal vertex does not exist")
     validate_weighted_graph(graph)
 
     dist = {start: 0}
@@ -557,9 +557,9 @@ def dijkstra_shortest_minutes(graph, start, goal):
     while heap:
         minutes, u = heappop(heap)
         if minutes != dist.get(u):
-            continue  # bỏ mục heap cũ sau một lần cải thiện khác
+            continue  # skip stale heap entry after a better path was found
 
-        if u == goal:  # chỉ dừng khi goal được lấy ra hợp lệ
+        if u == goal:  # stop only when goal is validly popped
             return minutes, reconstruct_path(parent, goal)
 
         for v, weight in graph[u]:
@@ -572,8 +572,8 @@ def dijkstra_shortest_minutes(graph, start, goal):
     return None, None
 
 
-# Mô hình không trọng số: chỉ giữ tên hàng xóm,
-# giữ nguyên thứ tự duyệt trong dữ liệu mẫu.
+# Unweighted model: keep neighbor names only,
+# preserving traversal order from the sample data.
 unweighted_graph = {
     u: [v for v, _ in edges]
     for u, edges in weighted_graph.items()
@@ -586,109 +586,109 @@ best_minutes, weighted_path = dijkstra_shortest_minutes(
 )
 
 print(hop_path)        # ['A', 'B', 'D', 'F']
-print(len(hop_path)-1) # 3 cạnh
+print(len(hop_path)-1) # 3 edges
 print(sorted(reachable))  # ['A', 'B', 'C', 'D', 'E', 'F']
 print(best_minutes)    # 7
 print(weighted_path)   # ['A', 'C', 'D', 'F']
 ~~~
 
-### 9.1. Vì sao có `parent`?
+### 9.1. Why Track `parent`?
 
-Các thuật toán có thể cho biết **khoảng cách tới mục tiêu**, nhưng người dùng cần **dãy tòa nhà cần đi qua**. Khi lần đầu phát hiện đỉnh v trong BFS hoặc khi cải thiện khoảng cách trong Dijkstra, lưu `parent[v] = u` để biết v được nối từ đâu.
+Algorithms can compute **distances to the goal**, yet users want the **sequence of buildings to traverse**. When first discovering v in BFS or improving a distance in Dijkstra, set `parent[v] = u` to record how v was reached.
 
-Để dựng đường từ A tới F, lần ngược theo `parent` cho tới A (có cha `None`), rồi đảo dãy. Việc dùng `None` cho cha của đỉnh bắt đầu giúp điểm dừng rõ ràng.
+To build the path from A to F, walk backward via `parent` up to A (whose parent is `None`), then reverse. Setting `None` as the start vertex's parent gives a clean stopping marker.
 
-**Nếu không tới được đích**, không có cha của đích và ta trả một trạng thái rõ ràng; không nên cố truy cập `parent[goal]` khi khóa ấy chưa tồn tại.
+**When unreachable**, the target has no parent entry and we return an explicit unreachable result; never index `parent[goal]` if that key does not exist.
 
-### 9.2. Vì sao Dijkstra cần bỏ mục heap cũ?
+### 9.2. Why Must Dijkstra Skip Stale Heap Entries?
 
-Giả sử đầu tiên tìm được một đường tới E tốn 10 phút, sau đó tìm được đường tốt hơn tốn 7 phút. Min-heap đơn giản có thể còn chứa **cả `(10, E)` lẫn `(7, E)`**. Kiểm tra:
+Suppose we first find a 10-minute path to E, then later find a better 7-minute path. A simple min-heap can hold **both `(10, E)` and `(7, E)`**. Checking:
 
 ~~~python
 if minutes != dist.get(u):
     continue
 ~~~
 
-sẽ bỏ kết quả **không còn là khoảng cách tốt nhất hiện tại**, tránh xử lý vô ích. Đây là cách thường dùng khi thư viện heap không cung cấp thao tác giảm khóa trực tiếp (*decrease-key*).
+discards entries that **no longer match the best known distance**, avoiding wasted work. This is standard when the heap library lacks an in-place *decrease-key* operation.
 
-### 9.3. Quy định dữ liệu đầu vào
+### 9.3. Input Data Contract
 
-Trong bài, ví dụ yêu cầu:
+In this lesson, examples require:
 
-- Các nhãn đỉnh là chuỗi duy nhất và có mặt trong từ điển kề.
-- Trọng số là **số nguyên không âm**.
-- Mọi đỉnh kề đều được khai báo trong từ điển, kể cả đỉnh không có cạnh nào.
-- Đồ thị vô hướng đã được nhập đối xứng ở cả hai chiều.
+- Vertex labels are unique strings present as keys in the adjacency dictionary.
+- Weights are **non-negative integers**.
+- Every referenced vertex is declared in the dictionary, including isolated vertices with empty lists.
+- Undirected graphs are entered symmetrically in both directions.
 
-Hàm `validate_weighted_graph` kiểm tra đỉnh tham chiếu và trọng số cho Dijkstra nhưng **không tự chứng minh tính đối xứng**. Nếu yêu cầu kiểm tra đây là đồ thị vô hướng, cần thêm bước so khớp cạnh ngược và trọng số, hoặc chỉ nhận **danh sách cạnh vô hướng** rồi sinh hai chiều bằng một hàm thống nhất.
+`validate_weighted_graph` checks referenced vertices and weights for Dijkstra, yet **does not automatically verify symmetry**. If symmetry must be enforced for undirected graphs, either cross-check reverse edges and weights or accept an **undirected edge list** and generate both directions via one unified helper.
 
-## 10. Kiểm chứng kết quả bằng tính đúng và bất biến
+## 10. Verifying Correctness with Invariants
 
-Thuật toán đúng không chỉ vì cho kết quả giống một ví dụ. Cần hiểu **điều luôn đúng trong lúc xử lý** và tại sao điều đó dẫn đến kết luận cuối.
+An algorithm is not right merely because it matches one example. Understand **what stays true during execution** and why that yields the right answer.
 
-### 10.1. BFS: bất biến về lớp
+### 10.1. BFS: Layer Invariant
 
-Khi BFS đang chạy:
+While BFS runs:
 
-1. Mọi đỉnh trong `parent` đều có **một đường hợp lệ** từ đỉnh bắt đầu tới nó.
-2. Mọi đỉnh được đưa vào hàng đợi **tối đa một lần**, vì được đánh dấu trước khi thêm vào queue.
-3. Khi phát hiện v từ u, đường được lưu cho v dài hơn đường tới u đúng **một cạnh**.
-4. Hàng đợi xử lý đỉnh theo **khoảng cách số cạnh không giảm**; vì thế đường được ghi ở lần đầu phát hiện có số cạnh nhỏ nhất.
+1. Every vertex in `parent` has a **valid path** from start to it.
+2. Each vertex is enqueued **at most once**, since it is marked before enqueuing.
+3. Discovering v from u records a path to v **one edge longer** than the path to u.
+4. The queue processes vertices in **non-decreasing hop-distance order**; thus the path recorded upon first discovery has minimum edge count.
 
-**Khởi tạo:** start có đường dài 0, `parent[start] = None`, queue chứa duy nhất start.
+**Initialization:** start has length 0, `parent[start] = None`, queue contains only start.
 
-**Duy trì:** khi lấy u ra, mọi hàng xóm chưa phát hiện được gắn cha u và thêm cuối queue. Không ghi đè những đỉnh đã được tìm thấy với khoảng cách ít cạnh hơn hoặc bằng.
+**Maintenance:** popping u sets parent u on all undiscovered neighbors and appends them to the queue. Already-discovered vertices with shorter or equal distance are never overwritten.
 
-**Kết thúc:** khi lấy được goal, bảng cha dựng ra đường có số cạnh ngắn nhất. Nếu queue rỗng mà không có goal, mọi đỉnh đến được đã được khám phá, nên goal không đến được theo đồ thị đã cho.
+**Termination:** popping goal lets `parent` reconstruct a minimum-hop path. If the queue empties without finding goal, all reachable vertices were explored, so goal is unreachable.
 
-### 10.2. DFS: bất biến đã thăm
+### 10.2. DFS: Visited Invariant
 
-Trong DFS:
+In DFS:
 
-- Mỗi đỉnh được **xử lý** một lần sau khi lần đầu lấy ra khỏi stack.
-- Mọi đỉnh mới được đưa vào stack phải là hàng xóm của một đỉnh đã xử lý hoặc là start.
-- Nếu còn đỉnh đến được mà chưa được xử lý, có đường từ start tới đỉnh đó; dọc đường ấy phải có cạnh từ vùng đã khám phá sang phần chưa khám phá, nên DFS chưa thể kết thúc khi còn khả năng tiến tới đỉnh mới.
+- Each vertex is **processed** once upon first popping from the stack.
+- Every vertex pushed onto the stack is either start or a neighbor of a processed vertex.
+- If any reachable vertex remains unprocessed, a path from start to it must cross an edge from the explored region to the unexplored region, so DFS cannot terminate while reachable vertices remain unexplored.
 
-Khi stack rỗng, `seen` chứa đúng tập đỉnh đến được từ start. Vì các đỉnh và cạnh hữu hạn, việc xử lý tối đa một lần trên mỗi đỉnh bảo đảm thuật toán kết thúc. Với phiên bản stack đơn giản ở phần 9, một đỉnh **có thể được đẩy lên stack nhiều lần**, nhưng được xử lý đúng một lần nhờ kiểm tra `if u in seen`.
+Once the stack empties, `seen` equals the exact set of vertices reachable from start. Because vertices and edges are finite, processing each vertex at most once ensures termination. In Section 9's simple stack version, an unvisited vertex **may be pushed multiple times**, yet `if u in seen` ensures it is processed once.
 
-### 10.3. Dijkstra: tính đúng phụ thuộc trọng số không âm
+### 10.3. Dijkstra: Correctness Relies on Non-Negative Weights
 
-Khi một đỉnh u được lấy ra khỏi min-heap với khoảng cách tốt nhất còn hiệu lực:
+When vertex u is popped from the min-heap with a valid minimum distance:
 
-- `dist[u]` là chi phí một đường hợp lệ đã tìm thấy từ start tới u, nên là một **cận trên** của chi phí tối ưu.
-- Vì u có khoảng cách tạm thời nhỏ nhất, giả sử tồn tại đường rẻ hơn đi qua một đỉnh chưa xử lý sẽ dẫn tới mâu thuẫn với thứ tự ưu tiên: khi các trọng số còn lại không âm, đỉnh chưa xử lý đầu tiên trên đường đó không thể có chi phí vượt `dist[u]` mà vẫn tạo một đường rẻ hơn tới u.
-- Do vậy `dist[u]` là **khoảng cách tối ưu** khi u được lấy ra hợp lệ lần đầu theo nguyên tắc của Dijkstra.
+- `dist[u]` is the cost of a valid discovered path from start to u, hence an **upper bound** on the optimal cost.
+- Since u has the smallest tentative distance, assuming a strictly cheaper path exists via an unpopped vertex creates a contradiction: with non-negative remaining weights, the first unpopped vertex along that path cannot have higher tentative distance than `dist[u]` and still reach u cheaper.
+- Therefore `dist[u]` equals the **optimal distance** when u is first validly popped under Dijkstra's rule.
 
-Thuật toán chỉ cập nhật khi tìm được đường có tổng trọng số **nhỏ hơn** đường hiện tại. Khi goal được lấy ra hợp lệ, ta có thể trả về khoảng cách tối ưu và dựng lại đường đi từ `parent`.
+Updates occur only when a strictly smaller total weight is found. When goal is validly popped, we return the optimal cost and reconstruct the path via `parent`.
 
-Lập luận được thiết lập trên một đồ thị **cố định** và các trọng số **không âm**. Nếu trọng số hay cạnh thay đổi trong khi chạy, cần mô hình và phương pháp xử lý khác hoặc tính lại trên bản chụp dữ liệu mới.
+This argument assumes a **static** graph and **non-negative** weights. If edges or weights change mid-run, use another model or recompute on a fresh snapshot.
 
-## 11. Độ phức tạp của các thuật toán
+## 11. Algorithm Complexity
 
-Gọi \(V=|V|\) là số đỉnh, \(E=|E|\) là số cạnh. Với đồ thị vô hướng, danh sách kề lưu khoảng **2E mục kề**, nhưng vẫn cùng bậc O(V + E).
+Let \(V=|V|\) be vertex count and \(E=|E|\) be edge count. For undirected graphs, adjacency lists store roughly **2E entries**, staying in the same O(V + E) order.
 
-| Thuật toán/biểu diễn | Thời gian điển hình | Bộ nhớ phụ | Mục tiêu |
+| Algorithm / Representation | Typical Time | Auxiliary Space | Purpose |
 | --- | --- | --- | --- |
-| BFS với adjacency list | O(V + E) | O(V) | Duyệt, tìm đường ít cạnh nhất |
-| DFS với adjacency list | O(V + E) | O(V + E) cho phiên bản stack có thể đẩy trùng trong bài | Duyệt/khả năng đến được |
-| DFS đệ quy với đánh dấu khi vào đỉnh | O(V + E) | O(V) cho visited và stack đệ quy | Duyệt/khám phá |
-| Dijkstra với min-heap có mục cũ | O((V + E) log(V + E)) | O(V + E) trong trường hợp lưu các mục heap cũ | Tìm đường ít tổng trọng số không âm |
-| BFS với adjacency matrix | O(V²) | O(V) cho queue và parent; ma trận đầu vào O(V²) | Khi liệt kê hàng xóm phải quét cả hàng |
+| BFS with adjacency list | O(V + E) | O(V) | Traversal, fewest-hop paths |
+| DFS with adjacency list | O(V + E) | O(V + E) for stack version allowing duplicate pushes | Traversal / reachability |
+| Recursive DFS marking on entry | O(V + E) | O(V) for visited and call stack | Traversal / exploration |
+| Dijkstra with min-heap holding stale entries | O((V + E) log(V + E)) | O(V + E) worst-case with stale heap entries | Minimum non-negative weight paths |
+| BFS with adjacency matrix | O(V²) | O(V) for queue/parent; input matrix O(V²) | Scanning neighbors checks full row |
 
-Các cận được nêu cho cách biểu diễn cụ thể:
+Notes on these bounds for the specific implementations:
 
-- BFS đánh dấu ngay khi phát hiện: mỗi đỉnh được enqueue tối đa một lần, mỗi danh sách kề được duyệt một lần.
-- DFS phiên bản stack phần 9 có thể **đẩy trùng** đỉnh chưa thăm trước khi pop, nhưng tổng số lần đẩy bị chặn bởi số cạnh được xét; do đó thời gian vẫn O(V + E), bộ nhớ stack có thể cần O(E).
-- Dijkstra dùng heap với các mục cũ có thể thêm nhiều mục; mỗi lần cải thiện khoảng cách thêm một mục nên heap có thể chứa O(E) mục. Cận O((V + E) log(V + E)) an toàn cho cách cài đặt này; một số biểu diễn thường viết O((V + E) log V) dưới các giả định đồ thị đơn và cách xử lý heap phù hợp.
-- Nếu chỉ quan tâm phần đồ thị đến được từ start, có thể phân tích bằng số đỉnh/cạnh **thực sự được duyệt** thay cho toàn bộ đồ thị.
+- BFS marks upon discovery: each vertex is enqueued at most once and each adjacency list scanned once.
+- Section 9's stack DFS can **push duplicates** before popping, yet total pushes are bounded by explored edges; time stays O(V + E) while stack space can reach O(E).
+- Dijkstra with lazy deletion pushes an entry per relaxation, so heap size can reach O(E). O((V + E) log(V + E)) is safe for this version; texts often write O((V + E) log V) under simple-graph and decrease-key/deduplication assumptions.
+- When only concerned with the reachable subgraph from start, bounds can be expressed in **actually visited vertices and edges** rather than the entire graph.
 
-**Không nhầm độ phức tạp với số phút trên bản đồ.** Thuật toán Dijkstra có thể phải chạy lâu hơn BFS trên máy tính, nhưng trả đường đi ít phút hơn cho người dùng.
+**Do not confuse computational complexity with map minutes.** Dijkstra may execute more CPU steps than BFS yet give the user a route with fewer minutes.
 
-## 12. Trường hợp không tới được, đỉnh cô lập và lỗi dữ liệu
+## 12. Unreachable Targets, Isolated Vertices, and Bad Data
 
-### 12.1. Đích tồn tại nhưng không đến được
+### 12.1. Target Exists Yet Is Unreachable
 
-Thêm một đỉnh `G` **không có cạnh** vào đồ thị:
+Add an **edgeless** vertex `G` to the graph:
 
 ~~~python
 with_isolated = {
@@ -707,11 +707,11 @@ assert dijkstra_shortest_minutes(
 ) == (None, None)
 ~~~
 
-Ở đây `G` **là đỉnh hợp lệ nhưng không tới được**. Điều này khác với yêu cầu tìm `H` khi `H` hoàn toàn không có trong tập đỉnh: ví dụ mã chọn báo **lỗi đầu vào** thay vì trả `None`.
+Here `G` is a **valid vertex that is unreachable**. Contrast this with looking up `H` when `H` is absent from the vertex set: the code explicitly raises an **input error** instead of returning `None`.
 
-### 12.2. Đỉnh bắt đầu trùng đỉnh đích
+### 12.2. Start Equals Goal
 
-Nếu `start == goal` và đó là đỉnh hợp lệ, đường đi là **một đỉnh duy nhất**, số cạnh = 0 và tổng chi phí = 0:
+When `start == goal` for a valid vertex, the path is a **single vertex**, with 0 edges and cost 0:
 
 ~~~python
 assert bfs_shortest_hops(unweighted_graph, "A", "A") == ["A"]
@@ -720,149 +720,149 @@ assert dijkstra_shortest_minutes(
 ) == (0, ["A"])
 ~~~
 
-### 12.3. Chu trình và đường đi đồng hạng
+### 12.3. Cycles and Tied Optimal Paths
 
-Chu trình không làm BFS/DFS/Dijkstra dùng các cấu trúc đã nêu lặp vô hạn trên đồ thị hữu hạn. Tuy nhiên, nếu muốn **liệt kê mọi đường đi** trong đồ thị có chu trình, cần phân biệt đường **đơn** và đường được phép đi lặp, nếu không số đường có thể vô hạn.
+Cycles never cause finite-graph BFS/DFS/Dijkstra with these structures to loop forever. However, if asked to **enumerate all paths** in a cyclic graph, distinguish **simple** paths from walks allowing revisits, otherwise paths can be infinite.
 
-Khi có nhiều đường tối ưu cùng trọng số, một bảng cha chỉ giữ **một** đường. Nếu đầu ra yêu cầu *tất cả đường tối ưu*, cần lưu nhiều lựa chọn tiền nhiệm phù hợp và đánh giá khả năng số lượng kết quả tăng rất lớn.
+When multiple optimal paths tie in weight, a single `parent` table keeps **one** path. Returning *all optimal paths* requires storing lists of optimal predecessors and assessing potential exponential output size.
 
-### 12.4. Dữ liệu sai
+### 12.4. Malformed Data
 
-Một vài lỗi mô hình hóa và nhập dữ liệu thường gặp:
+Common modeling and data-entry errors:
 
-| Lỗi | Hậu quả | Hướng xử lý |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Quên cạnh ngược trong đồ thị vô hướng | Một lối đi hai chiều bị biến thành một chiều | Sinh hai mục kề từ một danh sách cạnh vô hướng |
-| Tự thêm cạnh ngược cho đồ thị có hướng | Tạo lối đi không được phép | Giữ đúng hướng ban đầu |
-| Trọng số âm nhưng dùng Dijkstra | Phá giả định của chứng minh tính đúng | Xác thực và chọn thuật toán phù hợp |
-| Dùng 0 nghĩa là không có cạnh | Mất những cạnh có trọng số 0 hợp lệ | Dùng ký hiệu riêng cho không có cạnh |
-| Tham chiếu hàng xóm không tồn tại | Lỗi truy cập cấu trúc dữ liệu | Kiểm tra tập đỉnh trước khi duyệt |
-| Đánh dấu đã thăm quá muộn trong BFS | Thêm đỉnh vào queue nhiều lần, ghi cha không nhất quán | Đánh dấu khi enqueue |
-| Bỏ qua `parent` nhưng cần trả đường | Chỉ trả được khoảng cách | Lưu tiền nhiệm khi phát hiện/cải thiện |
-| Dừng Dijkstra ngay khi đích được đưa vào heap | Có thể trả đường chưa tối ưu | Dừng khi đích được lấy ra với khoảng cách hợp lệ |
-| Không quy định thứ tự hoặc phá hòa | Hai lần xử lý có thể trả các đường đồng hạng khác nhau | Chốt chính sách đầu ra rõ ràng |
+| Missing reverse edge in undirected graph | Two-way path becomes one-way | Generate both adjacency entries from one undirected edge list |
+| Adding reverse edge to directed graph | Creates illegal route | Preserve original edge orientation |
+| Running Dijkstra with negative weights | Breaks correctness proof | Validate weights and switch algorithm |
+| Using 0 to mean no edge | Drops valid zero-weight edges | Use a distinct missing-edge sentinel |
+| Referencing non-existent neighbor | Key lookup crash | Validate vertex set before traversing |
+| Marking visited too late in BFS | Multiple enqueues, inconsistent parents | Mark when enqueuing |
+| Omitting `parent` when paths are needed | Returns only distance | Save predecessor on discovery/relaxation |
+| Stopping Dijkstra when goal is pushed | Can return suboptimal path | Stop when goal is popped with valid distance |
+| No tie-breaking rule specified | Runs return different tied paths | Define deterministic output policy |
 
-## 13. Khi nào dùng thuật toán nào?
+## 13. When to Use Which Algorithm?
 
-Các bài toán đồ thị khác nhau cần những thuật toán khác nhau. Không có “một thuật toán tìm đường tốt nhất” cho mọi mục tiêu.
+Different graph problems require different algorithms. There is no “single best pathfinding algorithm” for all objectives.
 
-| Nhu cầu | Mô hình/thuật toán nên xem xét | Điều kiện quan trọng |
+| Need | Model / Algorithm to Consider | Important Condition |
 | --- | --- | --- |
-| Có đi từ s tới t được không? | BFS hoặc DFS | Cạnh đúng hướng, biết tập đỉnh |
-| Ít chặng nhất | BFS | Cạnh có cùng chi phí một chặng |
-| Ít tổng trọng số nhất | Dijkstra | Mọi trọng số không âm |
-| Trọng số có thể âm | Bellman–Ford và kiểm tra chu trình âm | Chu trình âm có thể làm không tồn tại chi phí tối ưu hữu hạn |
-| Chỉ có trọng số 0 hoặc 1 | 0–1 BFS | Cần hàng đợi hai đầu và cập nhật khoảng cách đúng |
-| Lặp nhiều truy vấn tới nhiều đỉnh | Cân nhắc tính trước khoảng cách hoặc xây dựng chỉ mục | Phụ thuộc kích thước và tần suất cập nhật |
-| Các môn học phải xếp đúng quan hệ tiên quyết | Sắp xếp topo trên DAG | Nếu có chu trình tiên quyết thì không thể có thứ tự topo |
-| Tìm các nhóm liên thông | DFS/BFS cho đồ thị vô hướng | Với đồ thị có hướng, cần định nghĩa mạnh/yếu |
-| Tối thiểu tổng chi phí nối tất cả đỉnh | Cây khung nhỏ nhất (MST), ví dụ Kruskal/Prim | **Khác** bài toán đường ngắn nhất s → t |
-| Đi nhanh nhất trên bản đồ lớn có ước lượng hướng tới đích | A* với heuristic phù hợp | Bảo đảm tối ưu phụ thuộc các điều kiện của heuristic và cách triển khai |
+| Is t reachable from s? | BFS or DFS | Accurate edge directions and vertex set |
+| Fewest hops | BFS | All edges have equal unit hop cost |
+| Minimum total weight | Dijkstra | All edge weights non-negative |
+| Weights may be negative | Bellman–Ford with negative-cycle check | Negative cycles may prevent finite optimal paths |
+| Weights only 0 or 1 | 0–1 BFS | Requires a deque and accurate distance updates |
+| Repeated queries across many pairs | Consider precomputing distances or indexing | Depends on graph size and update rate |
+| Courses ordered by prerequisites | Topological sort on DAG | Impossible if prerequisite cycles exist |
+| Finding connected groups | DFS/BFS for undirected graphs | Directed graphs require strong vs. weak definitions |
+| Minimum cost connecting all vertices | Minimum spanning tree (MST), e.g., Kruskal/Prim | **Different** from single-source/pair shortest paths |
+| Fast routing on large maps with goal heuristic | A* with suitable heuristic | Optimality depends on heuristic properties and implementation |
 
-### 13.1. Trọng số âm và chu trình âm
+### 13.1. Negative Weights and Negative Cycles
 
-Một cạnh âm không tự làm bài toán đường ngắn nhất vô nghĩa. Tuy nhiên, nếu có **chu trình tổng trọng số âm** có thể đi từ start tới và từ đó đi tiếp tới goal, ta có thể lặp chu trình nhiều lần để giảm tổng chi phí không giới hạn. Khi ấy **không có đường đi tối ưu hữu hạn theo mô hình walk cho cặp start–goal**.
+A single negative edge does not make shortest paths meaningless. However, if a **negative-weight cycle** is reachable from start and can reach goal, repeating that cycle lowers total cost without bound. Then **no finite optimal walk exists from start to goal**.
 
-Bellman–Ford hỗ trợ trọng số âm và có thể phát hiện chu trình âm **đến được từ nguồn**; khi cần đánh giá một đích cụ thể, còn phải xét chu trình âm ấy có thể ảnh hưởng đến đường tới đích không.
+Bellman–Ford handles negative edges and detects negative cycles **reachable from the source**; for a specific destination, also check whether a negative cycle affects paths reaching that destination.
 
-### 13.2. Đồ thị phụ thuộc có hướng và sắp xếp topo
+### 13.2. Directed Dependency Graphs and Topological Sort
 
-Giả sử môn A là tiên quyết của B, môn B là tiên quyết của C:
+Suppose course A is a prerequisite for B, and B for C:
 
 ~~~mermaid
 flowchart LR
-    A["Nhập môn lập trình"] --> B["Cấu trúc dữ liệu"]
-    B --> C["Thiết kế thuật toán"]
-    A --> D["Toán rời rạc"]
+    A["Intro to Programming"] --> B["Data Structures"]
+    B --> C["Algorithm Design"]
+    A --> D["Discrete Math"]
     D --> C
 ~~~
 
-Cạnh u → v có nghĩa **phải học u trước v**. Đồ thị này cần một **thứ tự topo** thỏa mọi cạnh hướng từ trước tới sau. Không thể dùng Dijkstra để thay thế sắp xếp topo, vì mục tiêu không phải tìm đường ít tổng trọng số.
+Edge u → v means **u must be taken before v**. This graph requires a **topological order** placing every edge's start before its end. Dijkstra cannot substitute for topological sort because the objective is not minimum edge-weight sum.
 
-Nếu tồn tại chu trình “A cần B trước, B cần C trước, C cần A trước”, không có thứ tự topo hợp lệ. Việc phát hiện chu trình là bước kiểm chứng chất lượng dữ liệu tiên quyết.
+If a cycle exists—“A requires B, B requires C, C requires A”—no valid topological order exists. Cycle detection validates prerequisite data quality.
 
-## 14. Từ đồ thị trong bộ nhớ tới hệ thống thực tế
+## 14. From In-Memory Graphs to Real-World Systems
 
-### 14.1. Bản đồ giao thông và thời gian thay đổi
+### 14.1. Road Maps and Time-Dependent Travel
 
-Một mô hình đường đi thực tế có thể cần:
+A realistic routing model may need:
 
-- **Đỉnh** là nút giao, cổng ra vào hoặc điểm chuyển phương tiện, thay vì chỉ là tên tòa nhà.
-- **Cạnh có hướng** cho đường một chiều.
-- **Trọng số thay đổi theo thời điểm**: giờ cao điểm, lịch xe buýt, giờ mở cửa.
-- **Ràng buộc lượt rẽ**, tuyến không được phép, giới hạn phương tiện hoặc khả năng tiếp cận.
+- **Vertices** as intersections, gates, or transit stops rather than building names.
+- **Directed edges** for one-way roads.
+- **Time-dependent weights**: rush hours, bus schedules, opening hours.
+- **Turn restrictions**, disallowed sequences, vehicle limits, or accessibility constraints.
 
-Ví dụ một ngã rẽ bị cấm có thể không diễn đạt được chỉ bằng “cạnh nào tồn tại” nếu điều kiện phụ thuộc **cạnh vừa đi trước đó**. Có thể cần mô hình trạng thái mở rộng, ví dụ đỉnh biểu diễn **vị trí cùng hướng đi đến**, thay vì chỉ vị trí.
+For example, a forbidden left turn cannot be expressed solely by “which road exists” if legality depends on **the immediately preceding edge**. You may need an expanded state graph where vertices encode **location plus incoming direction**, not location alone.
 
-Dijkstra với trọng số tĩnh không âm không tự xử lý được mọi bài toán mạng có trọng số phụ thuộc thời điểm. Cần định nghĩa **thời điểm khởi hành, thời gian chờ, điều kiện FIFO, thời gian đến** và chọn thuật toán phù hợp.
+Static non-negative Dijkstra cannot automatically solve every time-dependent routing problem. Define **departure time, waiting rules, FIFO property, arrival time**, and select an algorithm matching those semantics.
 
-### 14.2. Mạng máy tính
+### 14.2. Computer Networks
 
-Ta có thể mô hình hóa router như đỉnh và liên kết như cạnh. Trọng số có thể liên quan độ trễ, số chặng hoặc chi phí định tuyến:
+Routers map to vertices and links to edges. Weights relate to latency, hop counts, or routing metrics:
 
-- BFS mô tả tốt mục tiêu **ít chặng** khi mọi liên kết được tính ngang nhau.
-- Dijkstra mô tả mục tiêu **tổng chi phí định tuyến nhỏ nhất** với trọng số không âm.
-- Khi mạng thay đổi, thông tin định tuyến cần được **cập nhật**, và đường tìm được từ một bản chụp cũ có thể không còn sử dụng được.
+- BFS models **fewest hops** when all links count equally.
+- Dijkstra models **lowest total routing cost** with non-negative weights.
+- When topology changes, routing tables must be **updated**, as paths computed on stale snapshots may fail.
 
-Trong mạng thật, việc truyền gói còn phụ thuộc hàng đợi, tải và chính sách định tuyến; một đường tối ưu trong đồ thị tĩnh không nhất thiết cho độ trễ thực tế thấp nhất ở mọi thời điểm.
+In live networks, packet forwarding also depends on queues, congestion, and routing policies; an optimal static-graph path does not guarantee lowest live latency at every instant.
 
-### 14.3. Dịch vụ và phụ thuộc phần mềm
+### 14.3. Services and Software Dependencies
 
-Các dịch vụ có thể tạo đồ thị có hướng: A gọi B, B gọi C. Duyệt từ A giúp tìm **những dịch vụ có thể bị ảnh hưởng** khi một phụ thuộc thay đổi, hoặc kiểm tra đường phụ thuộc tới một hệ thống trọng yếu.
+Microservices form a directed graph: A calls B, B calls C. Traversing from A finds **downstream services impacted** if a dependency degrades, or checks dependency paths to critical systems.
 
-Tuy nhiên, “A có đường phụ thuộc tới C” chỉ cho biết **khả năng liên quan trong mô hình**, không tự chứng minh mọi lần gọi A đều gọi C. Một số cạnh chỉ được kích hoạt theo điều kiện, cấu hình, dữ liệu hoặc phiên bản.
+However, “A has a dependency path to C” shows **potential reachability in the static model**, not proof that every call to A invokes C. Edges may trigger conditionally by feature flags, config, inputs, or versions.
 
-### 14.4. Cơ sở dữ liệu và truy vấn đồ thị
+### 14.4. Databases and Graph Queries
 
-Đỉnh và cạnh có thể lưu trong các bảng:
+Vertices and edges can live in relational tables:
 
 ~~~sql
--- Mô hình tối giản của các cạnh có hướng.
+-- Minimal model for directed edges.
 CREATE TABLE edges (
     source_id VARCHAR(50) NOT NULL,
     target_id VARCHAR(50) NOT NULL,
     minutes INTEGER NOT NULL
 );
 
--- Hàng xóm trực tiếp của đỉnh A.
+-- Direct neighbors of vertex A.
 SELECT target_id, minutes
 FROM edges
 WHERE source_id = 'A'
 ORDER BY target_id;
 ~~~
 
-Bảng này lưu **cạnh có hướng**. Nếu dữ liệu biểu diễn đồ thị vô hướng, phải có quy ước lưu hai chiều hoặc truy vấn cả hai chiều. Trong ứng dụng thật nên có khóa/ràng buộc và chỉ mục phù hợp để tránh cạnh trùng, nhãn đỉnh thiếu hoặc trọng số sai; đoạn SQL chỉ minh họa ý tưởng biểu diễn, chưa phải toàn bộ thiết kế cơ sở dữ liệu sản xuất.
+This table stores **directed edges**. Representing an undirected graph requires storing both directions or querying symmetrically. Production schemas also need keys/constraints and indexes to prevent duplicate edges, dangling vertices, or invalid weights; this SQL merely illustrates representation, not a complete production schema.
 
-Một số hệ quản trị hỗ trợ truy vấn đệ quy hoặc mô hình đồ thị chuyên dụng. Nhưng nếu cần tính đường ngắn nhất với nhiều ràng buộc, việc chọn lưu dữ liệu và vị trí chạy thuật toán (ứng dụng hay cơ sở dữ liệu) còn phụ thuộc quy mô, tần suất cập nhật và khả năng của hệ quản trị.
+Some DBMSs support recursive queries or native graph engines. Deciding where to store and run shortest-path queries (application memory vs. database) depends on graph scale, update rate, and DBMS capabilities.
 
-### 14.5. Hệ điều hành và tài nguyên
+### 14.5. Operating Systems and Resources
 
-Đồ thị lớn có thể cần hàng triệu mục kề, queue, heap hoặc tập đã thăm. Hệ điều hành phải cấp và quản lý bộ nhớ; dữ liệu có thể được đọc từ đĩa hoặc qua mạng. Một thuật toán O(V + E) vẫn có thể tốn tài nguyên đáng kể khi V và E rất lớn.
+Large graphs require millions of adjacency entries, queues, heaps, or visited sets. The OS allocates and manages RAM, and graphs may stream from disk or network. An O(V + E) algorithm can still consume substantial resources when V and E are huge.
 
-Đừng kết luận “BFS là tuyến tính nên chạy tức thì”. Cần ước lượng **kích thước dữ liệu**, **định dạng lưu**, **bộ nhớ cực đại**, **chi phí I/O** và **giới hạn thời gian phản hồi** trong hệ thống thực.
+Never conclude “BFS is linear so it runs instantly.” Estimate **data size**, **storage format**, **peak memory**, **I/O cost**, and **latency budgets** in the real system.
 
-## 15. Kiểm thử: dữ liệu nhỏ nhưng đủ lộ ra sai khác
+## 15. Testing: Small Inputs That Still Expose Subtle Bugs
 
-Một bộ kiểm thử tốt phải kiểm tra **đầu vào, đầu ra, tính đúng của đường đi và tổng trọng số**, không chỉ xem thuật toán có trả về danh sách hay không.
+A solid test suite checks **inputs, outputs, path validity, and total weights**, not merely whether a non-empty list came back.
 
-### 15.1. Bảng ca thử
+### 15.1. Test Case Table
 
-| Ca thử | Mô hình/đầu vào | Kết quả mong đợi |
+| Test Case | Model / Input | Expected Result |
 | --- | --- | --- |
-| BFS mẫu | A → F, đồ thị không trọng số | Đường A–B–D–F, 3 cạnh với thứ tự đã công bố |
-| Dijkstra mẫu | A → F, trọng số phút | 7 phút, đường A–C–D–F |
-| Start = goal | A → A | [A], 0 cạnh/0 phút |
-| Đích cô lập | A → G với G tồn tại, không có cạnh | Không có đường |
-| Đỉnh không tồn tại | A → H với H không có trong graph | Báo lỗi đầu vào |
-| Đồ thị có chu trình | A–B–D–C–A | Thuật toán kết thúc, không lặp vô hạn |
-| Có hai đường ít chặng nhất | A–B–D–F và A–C–D–F | BFS trả một đường theo thứ tự hàng xóm |
-| Cạnh có trọng số 0 | Ví dụ cạnh X–Y có 0 phút | Dijkstra vẫn xử lý được |
-| Trọng số âm | Có cạnh trọng số -2 | Hàm Dijkstra minh họa từ chối |
-| Thiếu cạnh ngược khi cần hai chiều | Chỉ lưu A → B | Cần sửa mô hình hoặc kiểm tra tính đối xứng |
+| Sample BFS | A → F, unweighted | A–B–D–F, 3 edges under documented neighbor order |
+| Sample Dijkstra | A → F, minute weights | 7 minutes, path A–C–D–F |
+| Start = goal | A → A | [A], 0 edges / 0 minutes |
+| Isolated target | A → G where G exists with no edges | No path |
+| Non-existent vertex | A → H where H is not in graph | Input error raised |
+| Cyclic graph | A–B–D–C–A | Terminates without infinite loop |
+| Tied fewest-hop paths | A–B–D–F and A–C–D–F | BFS returns one path per neighbor order |
+| Zero-weight edge | E.g., edge X–Y has 0 minutes | Dijkstra handles cleanly |
+| Negative weight | Graph contains weight -2 | Illustrative Dijkstra rejects it |
+| Missing reverse edge | Only A → B stored for two-way walk | Fix model or verify symmetry |
 
-### 15.2. Kiểm thử Python đối chiếu
+### 15.2. Python Verification Tests
 
-Các phép kiểm thử sau có thể đặt **sau mã ở phần 9**:
+These assertions can run **right after Section 9's code**:
 
 ~~~python
 assert bfs_shortest_hops(unweighted_graph, "A", "F") == [
@@ -893,120 +893,120 @@ try:
 except ValueError:
     pass
 else:
-    raise AssertionError("Phải từ chối trọng số âm")
+    raise AssertionError("Must reject negative weights")
 ~~~
 
-Các đoạn mã kiểm thử được trình bày để người học thực hành; việc viết chúng vào tài liệu **không đồng nghĩa đã chạy trong dự án**.
+These test snippets are included for learner practice; listing them in documentation **does not imply they were executed inside a project pipeline**.
 
-### 15.3. Các thuộc tính nên kiểm chứng
+### 15.3. Properties to Verify
 
-Ngoài các kết quả cố định, hãy kiểm tra:
+Beyond fixed examples, verify:
 
-1. Đường trả về bắt đầu ở `start` và kết thúc ở `goal`.
-2. Mọi cặp đỉnh liên tiếp trong đường đều có **cạnh theo đúng chiều được phép**.
-3. Tổng trọng số được tính từ các cạnh thực tế đúng bằng chi phí trả về.
-4. BFS tìm đường với số cạnh tối thiểu khi dữ liệu được xem là không trọng số.
-5. Dijkstra không trả tổng chi phí lớn hơn một đường hợp lệ khác đã biết trên cùng đồ thị với trọng số không âm.
-6. Nếu không tồn tại đường, kết quả phải phản ánh rõ điều đó; không dựng đường từ một bảng cha thiếu dữ liệu.
-7. Kết quả không được phụ thuộc ngầm vào thứ tự dữ liệu khi yêu cầu bài toán đòi **một đường xác định**: nếu có nhiều nghiệm tối ưu, phải công bố quy tắc phá hòa.
+1. Returned path starts at `start` and ends at `goal`.
+2. Every consecutive vertex pair in the path has a **valid edge in the permitted direction**.
+3. Total weight summed over actual edges equals the returned cost.
+4. BFS finds a minimum-edge-count path when the graph is unweighted.
+5. Dijkstra never returns a higher total cost than another known valid path under non-negative weights.
+6. When unreachable, outputs clearly indicate no path rather than crashing on incomplete parent maps.
+7. Output does not accidentally depend on arbitrary order when a **deterministic path** is required: publish tie-breaking rules if multiple optima exist.
 
-Lưu ý: phép kiểm tra số 5 trên **một vài đường đã biết** chưa tự chứng minh tối ưu tổng quát. Tính tối ưu đến từ **chứng minh thuật toán** hoặc đối chiếu với một phương pháp độc lập, chẳng hạn duyệt hết các đường đơn trên đồ thị rất nhỏ.
+Note: checking property 5 against **a few known paths** does not prove general optimality. Optimality comes from **algorithmic proof** or cross-checking against an independent oracle, such as enumerating all simple paths on tiny graphs.
 
-## 16. Những lỗi thiết kế thuật toán đồ thị thường gặp
+## 16. Common Graph Algorithm Design Mistakes
 
-| Sai lầm | Tình huống | Cách khắc phục |
+| Mistake | Scenario | Fix |
 | --- | --- | --- |
-| Lấy BFS để tìm đường nhanh nhất khi thời gian mỗi cạnh khác nhau | Đường 3 cạnh mất 11 phút thay vì 7 | Chọn Dijkstra với trọng số không âm |
-| Dùng DFS rồi kết luận đường tìm được ít chặng nhất | DFS đi sâu qua nhiều đỉnh | Dùng BFS khi cần số cạnh tối thiểu |
-| Không đánh dấu đã thăm | Gặp chu trình, duyệt trùng hoặc vô hạn | Dùng visited/seen hoặc bảng cha |
-| Đánh dấu BFS chỉ khi lấy ra, không bảo vệ việc ghi cha | Nhiều đỉnh cùng enqueue một hàng xóm | Đánh dấu khi phát hiện/enqueue |
-| Không phân biệt cạnh có hướng và vô hướng | Đường một chiều bị cho phép đi ngược | Đặc tả chiều cạnh và xác thực biểu diễn |
-| Lẫn số cạnh với tổng trọng số | Trả đúng 3 chặng nhưng không đúng 7 phút | Xác định hàm mục tiêu và đơn vị |
-| Dùng Dijkstra với cạnh âm | Không còn bảo đảm tham lam | Kiểm tra trọng số, dùng thuật toán khác |
-| Chọn đường từ dữ liệu đang thay đổi mà không nói rõ thời điểm | Lối đi mới đóng cửa sau khi tính | Chụp phiên bản đồ thị hoặc tính lại |
-| Quên lưu đỉnh cô lập | Không thể báo “đỉnh tồn tại nhưng không đến được” | Biểu diễn cả tập đỉnh, kể cả danh sách kề rỗng |
-| Trả một đường trong khi người dùng yêu cầu tất cả | Bỏ sót nghiệm đồng hạng | Xác định đầu ra và thuật toán liệt kê |
-| Dùng ma trận n×n cho đồ thị khổng lồ thưa | Tốn O(V²) bộ nhớ | Dùng danh sách kề hoặc cấu trúc phù hợp |
-| Không ràng buộc trạng thái ngoài đời | Đường phải chờ xe, lối rẽ bị cấm | Mở rộng mô hình và chọn thuật toán phù hợp |
+| Using BFS for fastest path when edge times differ | 3-edge path takes 11 min instead of 7 | Use Dijkstra with non-negative weights |
+| Using DFS and claiming fewest hops | DFS explores deep detours | Use BFS for fewest edges |
+| Failing to mark visited | Loops or repeats on cycles | Maintain visited/seen or parent set |
+| Marking BFS visited on pop instead of enqueue | Same neighbor enqueued many times, overwriting parents | Mark on discovery/enqueue |
+| Confusing directed and undirected edges | One-way street traversed backward | Specify edge direction and validate representation |
+| Confusing hop count with total weight | Right 3 hops, wrong 7 minutes | Clarify objective function and units |
+| Running Dijkstra on negative edges | Greedy finalization fails | Validate weights, switch algorithms |
+| Routing on live-mutating data without snapshot | Path uses closed walkway mid-query | Snapshot graph version or recompute |
+| Omitting isolated vertices | Cannot tell “exists but unreachable” from invalid input | Represent full vertex set including empty lists |
+| Returning one path when all ties are requested | Drops equal-cost alternatives | Define output contract and enumeration logic |
+| Using n×n matrix for huge sparse graphs | Wastes O(V²) memory | Switch to adjacency lists |
+| Ignoring real-world state constraints | Wait times, forbidden turns ignored | Expand state model and pick fitting algorithm |
 
-## 17. Bài tập vận dụng
+## 17. Applied Exercises
 
-### Bài 1 — Mô hình hóa quan hệ
+### Exercise 1 — Modeling Relationships
 
-Một trường học có năm khóa A, B, C, D, E. A là tiên quyết của B và C; B là tiên quyết của D; C và D đều là tiên quyết của E. Hãy xác định **đỉnh**, **cạnh có hướng**, vẽ đồ thị và trả lời liệu có thể đăng ký E trước D không. Vì sao bài toán này cần quan hệ có hướng?
+A school offers five courses A, B, C, D, E. A is prerequisite for B and C; B is prerequisite for D; both C and D are prerequisites for E. Identify **vertices** and **directed edges**, draw the graph, and answer whether a student can enroll in E before D. Why must this use directed relationships?
 
-### Bài 2 — Viết danh sách kề
+### Exercise 2 — Writing an Adjacency List
 
-Dùng tám lối đi của khuôn viên ở phần 2, hãy tự viết **danh sách kề vô hướng** và đếm số mục hàng xóm được lưu. Giải thích vì sao tám cạnh vô hướng tạo **16 mục kề** nếu không có cạnh tự khép và mỗi cạnh được lưu theo hai chiều.
+Using the eight campus walkways from Section 2, write out the **undirected adjacency list** and count total neighbor entries stored. Explain why eight undirected edges create **16 adjacency entries** with no self-loops when stored symmetrically.
 
-### Bài 3 — Mô phỏng BFS
+### Exercise 3 — Simulating BFS
 
-Với thứ tự hàng xóm trong phần 5, hãy viết trạng thái hàng đợi sau mỗi lượt BFS bắt đầu từ A. Tại thời điểm phát hiện F, bảng cha của F là gì? Hãy dựng ngược đường từ F đến A.
+Using Section 5's neighbor order, trace queue contents after every BFS turn starting from A. At the moment F is discovered, what is F's parent? Reconstruct the path from F back to A.
 
-### Bài 4 — Vì sao BFS không chọn đường nhanh nhất?
+### Exercise 4 — Why Doesn't BFS Pick the Fastest Route?
 
-So sánh hai đường A → B → D → F và A → C → D → F theo **số cạnh** và **thời gian**. Nếu mục tiêu là ít số lần rẽ/đi qua lối nối, thuật toán nào hợp lý? Nếu mục tiêu là ít phút, thuật toán nào hợp lý?
+Compare A → B → D → F and A → C → D → F by **edge count** and **minutes**. If the goal is fewest walkway transitions, which algorithm fits? If the goal is fewest minutes, which fits?
 
-### Bài 5 — Bảng khoảng cách Dijkstra
+### Exercise 5 — Dijkstra Distance Table
 
-Từ A, hãy tính khoảng cách tối ưu đến từng tòa nhà B, C, D, E, F. Thử tái hiện thứ tự cập nhật của Dijkstra và xác định các tiền nhiệm trên đường tối ưu tới F.
+From A, compute optimal distances to B, C, D, E, F. Trace Dijkstra's update order and identify predecessors along the optimal path to F.
 
-*Gợi ý đối chiếu:* \(\operatorname{dist}[B]=4\), \(\operatorname{dist}[C]=2\), \(\operatorname{dist}[D]=5\), \(\operatorname{dist}[E]=7\), \(\operatorname{dist}[F]=7\).
+*Reference hint:* \(\operatorname{dist}[B]=4\), \(\operatorname{dist}[C]=2\), \(\operatorname{dist}[D]=5\), \(\operatorname{dist}[E]=7\), \(\operatorname{dist}[F]=7\).
 
-### Bài 6 — Đồ thị có hướng
+### Exercise 6 — Directed Graph
 
-Giả sử lối D → F chỉ đi một chiều, không cho F → D. Hãy sửa danh sách kề để phản ánh chính sách ấy. Dùng BFS từ F tới A: liệu còn đường không? Nếu có, hãy nêu một đường hợp lệ và giải thích vì sao không được sử dụng cạnh F → D.
+Suppose walkway D → F becomes one-way, disallowing F → D. Update the adjacency list accordingly. Using BFS from F to A, is there still a path? If so, name one valid path and explain why edge F → D cannot be used.
 
-*Gợi ý:* F vẫn có thể đi F → E → B → A nếu các cạnh khác vẫn hai chiều.
+*Hint:* F can still reach A via F → E → B → A if remaining walkways stay two-way.
 
-### Bài 7 — Đỉnh cô lập
+### Exercise 7 — Isolated Vertex
 
-Thêm đỉnh G không có cạnh. Hãy phân biệt câu trả lời của thuật toán đối với `A → G`, `G → G` và `A → H` khi H không tồn tại. Vì sao cần phân biệt “không tới được” và “đầu vào sai”?
+Add isolated vertex G with no edges. Contrast algorithm outputs for `A → G`, `G → G`, and `A → H` when H does not exist. Why distinguish “unreachable” from “invalid input”?
 
-### Bài 8 — Tối ưu có nhiều tiêu chí
+### Exercise 8 — Multi-Criteria Optimization
 
-Nếu khuôn viên muốn **ưu tiên ít thời gian nhất**, rồi **trong các đường bằng thời gian chọn ít chặng nhất**, hãy nêu vì sao Dijkstra đơn thuần chỉ so sánh tổng phút chưa đủ để quy định lựa chọn đường. Đề xuất cách so sánh một bộ `(tổng_phút, số_chặng)` theo thứ tự từ điển.
+If the campus wants **minimum total minutes first**, and **fewest hops among equal-minute paths**, explain why plain Dijkstra comparing only total minutes is insufficient. Propose lexicographically comparing `(total_minutes, hop_count)`.
 
-### Bài 9 — Chu trình và DFS
+### Exercise 9 — Cycles and DFS
 
-Trên đồ thị có hướng A → B, B → C, C → A, hãy mô tả vì sao DFS cần trạng thái “đang khám phá” để nhận biết chu trình. Một cạnh từ đỉnh u tới đỉnh đã xử lý xong có nhất thiết tạo chu trình không?
+In directed graph A → B, B → C, C → A, explain why DFS needs an “in-progress / currently exploring” state to detect cycles. Does an edge from u to an already-finished vertex always form a cycle?
 
-### Bài 10 — Độ phức tạp
+### Exercise 10 — Complexity
 
-Một mạng có 1.000 đỉnh nhưng chỉ 2.000 cạnh. Hãy so sánh bậc bộ nhớ của danh sách kề với ma trận kề. Vì sao ma trận kề có thể tốn rất nhiều bộ nhớ ngay cả khi hầu hết các cặp đỉnh không nối nhau?
+A network has 1,000 vertices and only 2,000 edges. Compare memory order of adjacency lists vs. an adjacency matrix. Why can an adjacency matrix waste huge memory even when most pairs have no link?
 
-### Bài 11 — Kiểm thử độc lập
+### Exercise 11 — Independent Verification
 
-Trên một đồ thị chỉ có bốn đỉnh, hãy liệt kê toàn bộ **đường đi đơn** từ s tới t, tính tổng trọng số từng đường và so sánh kết quả nhỏ nhất với Dijkstra. Cách kiểm thử này có mở rộng hiệu quả cho đồ thị hàng triệu đỉnh không? Vì sao?
+On a four-vertex graph, list every **simple path** from s to t, sum each path's weights, and compare the minimum with Dijkstra. Does this verification method scale to million-vertex graphs? Why or why not?
 
-### Bài 12 — Tình huống hệ thống thực
+### Exercise 12 — Real-World System Scenario
 
-Một dịch vụ giao hàng nhận bản đồ đường đi qua API; mỗi cạnh có thời gian dự đoán thay đổi theo giờ. Hãy liệt kê tối thiểu năm giả định phải ghi vào đặc tả trước khi sử dụng kết quả tìm đường để chỉ dẫn tài xế. Phân biệt các giả định về **dữ liệu**, **thuật toán**, **thời gian** và **ràng buộc giao thông**.
+A delivery service fetches road maps via API where each edge has hourly predicted travel times. List at least five assumptions that must appear in the specification before routing drivers. Distinguish assumptions about **data**, **algorithms**, **time**, and **traffic constraints**.
 
-## 18. Checklist trước khi bàn giao một bài toán đồ thị
+## 18. Pre-Delivery Checklist for a Graph Problem
 
-1. **Đỉnh là gì?** Đối tượng, địa điểm, trạng thái hay một cấu hình kết hợp?
-2. **Cạnh là gì?** Quan hệ có thật, đúng chiều và đúng điều kiện hay chưa?
-3. **Trọng số đo gì?** Đơn vị, miền giá trị, có thể âm, bằng 0 hoặc đổi theo thời gian không?
-4. **Mục tiêu là gì?** Đến được, ít chặng, ít thời gian, tìm mọi đường hay bài toán khác?
-5. **Tập đỉnh có được khai báo đầy đủ?** Bao gồm đỉnh cô lập?
-6. **Biểu diễn nào phù hợp?** Edge list, adjacency list hay adjacency matrix; quy mô V và E?
-7. **Thuật toán có đúng giả định?** BFS không trọng số; Dijkstra trọng số không âm; DFS tìm khả năng đến được.
-8. **Trạng thái duyệt có đủ không?** Visited, queue/stack/heap, dist và parent được cập nhật đúng?
-9. **Trường hợp biên đã được xử lý?** start = goal, không có đường, đỉnh không tồn tại, chu trình, nghiệm đồng hạng?
-10. **Có chứng minh hoặc lý do đúng?** Bất biến, quy tắc khám phá theo lớp hoặc tính chất tham lam?
-11. **Chi phí phù hợp thực tế?** O(V + E), heap, giới hạn RAM, I/O và lưu trữ?
-12. **Dữ liệu nguồn có nhất quán không?** Cạnh một chiều, đồ thị thay đổi, cache, mạng và cơ sở dữ liệu?
-13. **Kiểm thử có đủ đối chứng?** Một đồ thị nhỏ tính bằng tay, đường hợp lệ, tổng trọng số và trường hợp không tới được?
+1. **What are vertices?** Entities, locations, states, or composite configurations?
+2. **What are edges?** Real relationships, right direction, and valid conditions?
+3. **What do weights measure?** Units, valid domain, possible negatives/zeros, or time-variance?
+4. **What is the objective?** Reachability, fewest hops, least time, all paths, or another goal?
+5. **Is the full vertex set declared?** Including isolated vertices?
+6. **Which representation fits?** Edge list, adjacency list, or adjacency matrix; scale of V and E?
+7. **Does the algorithm match assumptions?** BFS unweighted; Dijkstra non-negative weights; DFS reachability.
+8. **Is traversal state complete?** Visited, queue/stack/heap, dist, and parent updated properly?
+9. **Are edge cases handled?** start = goal, unreachable, missing vertex, cycles, ties?
+10. **Is there a correctness rationale?** Invariants, layer property, or greedy safety?
+11. **Does cost fit reality?** O(V + E), heap overhead, RAM limits, I/O, and storage?
+12. **Is source data consistent?** One-way links, mutating graphs, caching, network, and database?
+13. **Are tests cross-checked?** Hand-solved small graph, path validity, total weight, unreachable case?
 
-## Ghi nhớ
+## Key Takeaways
 
-- **Đồ thị** mô hình hóa quan hệ bằng **đỉnh** và **cạnh**. Lựa chọn **có hướng hay vô hướng** và **trọng số** là quyết định thiết kế, không phải chi tiết trang trí.
-- **Danh sách kề** phù hợp nhiều đồ thị thưa và cho phép duyệt hàng xóm hiệu quả; **ma trận kề** cho phép tra một cạnh trực tiếp nhanh nhưng cần O(V²) bộ nhớ.
-- **BFS** dùng queue và cho **đường ít cạnh nhất** trong đồ thị không trọng số; **DFS** dùng đệ quy/stack để khám phá, nhưng không bảo đảm đường ít cạnh nhất.
-- **Dijkstra** dùng nới lỏng cạnh và min-heap để tìm **tổng trọng số nhỏ nhất khi trọng số không âm**. Không dùng nó một cách máy móc với cạnh âm.
-- **Visited** ngăn duyệt trùng và chu trình; **parent** giúp dựng lại đường; **dist** ghi chi phí tốt nhất đã biết.
-- Những thuật toán cơ bản có thể chạy trong **O(V + E)** hoặc gần tuyến tính theo V, E với cấu trúc phù hợp, nhưng chi phí thực tế còn liên quan bộ nhớ, I/O, mạng và quy mô dữ liệu.
-- Một đường đi đúng trên đồ thị chỉ hữu ích khi đồ thị phản ánh đúng **quy tắc di chuyển, trạng thái, thời gian và ràng buộc thực tế**.
+- **Graphs** model relationships using **vertices** and **edges**. Choosing **directed vs. undirected** and **weights** is a core design decision, not decoration.
+- **Adjacency lists** suit sparse graphs and make neighbor iteration fast; **adjacency matrices** give O(1) edge checks at O(V²) memory cost.
+- **BFS** uses a queue and yields **fewest-edge paths** in unweighted graphs; **DFS** uses recursion/stack for reachability without guaranteeing fewest edges.
+- **Dijkstra** uses edge relaxation and a min-heap to find **minimum total weight when weights are non-negative**. Never apply it blindly with negative edges.
+- **Visited** prevents duplicate work and infinite cycling; **parent** reconstructs paths; **dist** tracks best known cost.
+- Core traversals run in **O(V + E)** or near-linear time in V and E with fitting structures, yet real costs still involve memory, I/O, networking, and data scale.
+- A valid graph path is useful only when the graph accurately reflects **real movement rules, states, time, and operational constraints**.
 
-**Câu hỏi tự kiểm tra:** Khi hai ứng dụng cùng dùng mạng lối đi A–F nhưng một ứng dụng tối thiểu hóa **số chặng**, ứng dụng kia tối thiểu hóa **tổng thời gian**, vì sao chúng có thể trả hai đường khác nhau, và bạn cần kiểm tra điều gì để biết mỗi ứng dụng đang giải đúng bài toán của mình?
+**Self-check question:** When two apps share the A–F campus walkway network, yet one minimizes **hop count** and the other minimizes **total minutes**, why can they return two different paths, and what should you verify to confirm each app solves its own problem correctly?

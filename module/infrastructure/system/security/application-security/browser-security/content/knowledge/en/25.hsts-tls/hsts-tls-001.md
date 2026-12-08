@@ -1,129 +1,129 @@
-# HTTPS trong browser
+# HTTPS in the Browser
 
-> **Chương:** HSTS và TLS  
-> **Bài học:** HTTPS trong browser — cách trình duyệt thiết lập và xác minh kết nối an toàn  
-> **Phạm vi module:** **SECURITY_APPLICATION_SECURITY_BROWSER_SECURITY** — phân tích ranh giới bảo mật giữa trình duyệt, origin, cookie và ứng dụng web để hiểu Same-Origin Policy (SOP), CORS và các cơ chế cách ly; thực hành phòng vệ XSS, CSRF, clickjacking bằng CSP, Trusted Types, security headers và kiểm chứng thực tế.
+> **Chapter:** HSTS and TLS  
+> **Lesson:** HTTPS in the browser — how the browser establishes and verifies a secure connection  
+> **Module scope:** **SECURITY_APPLICATION_SECURITY_BROWSER_SECURITY** — analyzing the security boundaries between the browser, origins, cookies, and web applications to understand the Same-Origin Policy (SOP), CORS, and isolation mechanisms; practicing defense against XSS, CSRF, and clickjacking with CSP, Trusted Types, security headers, and real-world verification.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích HTTPS là HTTP chạy trên TLS và nêu các bảo đảm chính của kết nối.
-2. Mô tả ở mức khái quát quá trình TLS handshake giữa browser và server.
-3. Giải thích browser xác minh chứng thư số, tên miền, chuỗi CA và thời hạn như thế nào.
-4. Phân biệt TLS encryption, xác thực server và an toàn của chính ứng dụng web.
-5. Hiểu vì sao HTTP và HTTPS là hai origin khác nhau, ảnh hưởng đến cookie, storage, SOP và API browser.
-6. Nhận diện mixed content và cách browser xử lý tài nguyên HTTP trên trang HTTPS.
-7. Phân biệt HTTPS, secure context, cookie Secure, HSTS và CSP.
-8. Dùng DevTools để kiểm tra certificate, giao thức, mixed content và cookie.
-9. Xử lý các lỗi certificate phổ biến trong môi trường production và local development.
+1. Explain that HTTPS is HTTP running over TLS and state the primary guarantees of the connection.
+2. Describe at a high level the TLS handshake process between the browser and the server.
+3. Explain how the browser verifies digital certificates, domain names, the CA chain, and validity periods.
+4. Distinguish between TLS encryption, server authentication, and the security of the web application itself.
+5. Understand why HTTP and HTTPS are two different origins, and how this affects cookies, storage, SOP, and browser APIs.
+6. Identify mixed content and how the browser handles HTTP resources on an HTTPS page.
+7. Distinguish between HTTPS, secure context, Secure cookies, HSTS, and CSP.
+8. Use DevTools to inspect certificates, protocols, mixed content, and cookies.
+9. Handle common certificate errors in production and local development environments.
 
-## 1. HTTPS là gì?
+## 1. What Is HTTPS?
 
-**HTTPS** là HTTP được truyền qua một kết nối bảo vệ bằng **Transport Layer Security (TLS)**. Browser dùng TLS để thiết lập một kênh có mã hóa và kiểm tra tính toàn vẹn giữa client và đầu cuối TLS của dịch vụ.
+**HTTPS** is HTTP transmitted over a connection protected by **Transport Layer Security (TLS)**. The browser uses TLS to establish an encrypted and integrity-checked channel between the client and the service's TLS endpoint.
 
-Khi truy cập:
+When accessing:
 
 ```text
 https://shop.example/
 ```
 
-browser thường thực hiện các bước khái quát:
+the browser typically performs these high-level steps:
 
-1. Phân giải tên miền và thiết lập kết nối mạng tới server hoặc điểm kết thúc TLS.
-2. Thương lượng phiên TLS và xác minh chứng thư số của server.
-3. Thiết lập khóa phiên để mã hóa dữ liệu truyền đi.
-4. Gửi HTTP request bên trong kênh TLS.
-5. Nhận HTTP response và các tài nguyên tiếp theo qua kênh đã bảo vệ.
+1. Resolves the domain name and establishes a network connection to the server or TLS termination point.
+2. Negotiates the TLS session and verifies the server's digital certificate.
+3. Establishes session keys to encrypt transmitted data.
+4. Sends the HTTP request inside the TLS channel.
+5. Receives the HTTP response and subsequent resources over the protected channel.
 
-Với HTTP/1.1 và HTTP/2, TLS thường chạy trên kết nối TCP. HTTP/3 chạy trên QUIC, trong đó TLS 1.3 được tích hợp vào quá trình thiết lập kết nối. Chi tiết transport khác nhau, nhưng browser vẫn cần xác thực endpoint và bảo vệ dữ liệu ứng dụng.
+With HTTP/1.1 and HTTP/2, TLS typically runs over a TCP connection. HTTP/3 runs over QUIC, in which TLS 1.3 is integrated into the connection setup process. Transport details differ, but the browser still needs to authenticate the endpoint and protect application data.
 
-### 1.1. HTTPS cung cấp những bảo đảm nào?
+### 1.1. What Guarantees Does HTTPS Provide?
 
-| Bảo đảm | Ý nghĩa |
+| Guarantee | Meaning |
 |---|---|
-| Confidentiality — tính bí mật | Người quan sát trên đường truyền khó đọc nội dung request/response đã mã hóa |
-| Integrity — tính toàn vẹn | Thay đổi dữ liệu trên đường truyền sẽ bị phát hiện |
-| Server authentication — xác thực server | Browser xác minh server có chứng thư hợp lệ cho hostname đang truy cập và chuỗi chứng thư được tin cậy |
-| Session key protection | Khóa phiên được thiết lập qua handshake và dùng cho mã hóa dữ liệu |
+| Confidentiality | An observer on the network path cannot easily read the encrypted request/response content |
+| Integrity | Modifications to data in transit will be detected |
+| Server authentication | The browser verifies that the server has a valid certificate for the hostname being accessed and a trusted certificate chain |
+| Session key protection | Session keys are established via the handshake and used for data encryption |
 
-Những bảo đảm này giúp chống nghe lén và sửa đổi dữ liệu trên đường truyền, ví dụ khi người dùng truy cập qua Wi-Fi công cộng.
+These guarantees help protect against eavesdropping and data tampering in transit, for example when users connect over public Wi-Fi.
 
-### 1.2. HTTPS không bảo đảm điều gì?
+### 1.2. What Does HTTPS Not Guarantee?
 
-HTTPS không tự chứng minh:
+HTTPS alone does not prove that:
 
-- Website là doanh nghiệp hợp pháp hoặc nội dung trên trang là đúng.
-- Server không bị xâm nhập hoặc không có mã độc.
-- JavaScript của ứng dụng không có XSS.
-- API đã kiểm tra quyền người dùng đúng cách.
-- Ứng dụng không có CSRF, IDOR hoặc lỗi nghiệp vụ.
-- Người dùng đang truy cập đúng thương hiệu thay vì một tên miền giả mạo có certificate hợp lệ.
-- Mọi metadata kết nối đều được giữ bí mật.
+- The website is a legitimate business or that the content on the page is accurate.
+- The server has not been compromised or does not contain malware.
+- The application's JavaScript is free of XSS.
+- The API properly enforces user authorization checks.
+- The application is free of CSRF, IDOR, or business logic flaws.
+- The user is visiting the authentic brand rather than a lookalike domain with a valid certificate.
+- All connection metadata is kept secret.
 
-TLS bảo vệ đường truyền tới endpoint được xác thực. Nếu endpoint là CDN hoặc reverse proxy, TLS thường kết thúc tại đó; đường truyền từ proxy đến backend cần được bảo vệ riêng theo kiến trúc.
+TLS protects the transport path to the authenticated endpoint. If the endpoint is a CDN or reverse proxy, TLS typically terminates there; the path from the proxy to the backend must be protected separately according to the architecture.
 
-## 2. Browser thiết lập kết nối TLS như thế nào?
+## 2. How Does the Browser Establish a TLS Connection?
 
-TLS handshake là quá trình browser và server thống nhất phiên bản TLS, thuật toán mật mã, trao đổi khóa và xác thực danh tính server trước khi trao đổi HTTP data.
+The TLS handshake is the process by which the browser and server agree on the TLS version and cryptographic algorithms, exchange keys, and authenticate the server's identity before exchanging HTTP data.
 
-### 2.1. TLS 1.3 handshake ở mức khái quát
+### 2.1. TLS 1.3 Handshake at a High Level
 
 ```mermaid
 sequenceDiagram
     participant B as Browser
     participant S as Server
-    B->>S: ClientHello: phiên bản, cipher suites, key share, SNI, ALPN
-    S->>B: ServerHello: chọn tham số và key share
+    B->>S: ClientHello: version, cipher suites, key share, SNI, ALPN
+    S->>B: ServerHello: selected parameters and key share
     S->>B: EncryptedExtensions + Certificate
     S->>B: CertificateVerify + Finished
     B->>S: Finished
-    Note over B,S: Hai phía có khóa phiên và bắt đầu truyền HTTP qua TLS
-    B->>S: HTTP request đã mã hóa
-    S->>B: HTTP response đã mã hóa
+    Note over B,S: Both sides have session keys and begin transmitting HTTP over TLS
+    B->>S: Encrypted HTTP request
+    S->>B: Encrypted HTTP response
 ```
 
-Các thành phần chính:
+Key components:
 
-- **ClientHello:** browser gửi các phiên bản TLS, cipher suites, key share và extension mà nó hỗ trợ.
-- **SNI (Server Name Indication):** browser thường cho server biết hostname cần truy cập để server chọn certificate phù hợp. ECH có thể bảo vệ thêm một phần thông tin ClientHello trong các môi trường hỗ trợ.
-- **ALPN (Application-Layer Protocol Negotiation):** browser và server thống nhất giao thức ứng dụng như HTTP/2 hoặc HTTP/1.1; HTTP/3 dùng QUIC và ALPN tương ứng.
-- **ServerHello:** server chọn tham số TLS và cung cấp key share.
-- **Certificate:** server gửi chứng thư và thường cả intermediate certificates cần thiết.
-- **CertificateVerify:** server chứng minh đang nắm private key tương ứng với certificate.
-- **Finished:** hai phía xác nhận handshake và các tham số đã thống nhất.
+- **ClientHello:** the browser sends the TLS versions, cipher suites, key share, and extensions it supports.
+- **SNI (Server Name Indication):** the browser typically informs the server of the hostname being accessed so the server can select the appropriate certificate. ECH can further protect part of the ClientHello information in supported environments.
+- **ALPN (Application-Layer Protocol Negotiation):** the browser and server agree on the application protocol such as HTTP/2 or HTTP/1.1; HTTP/3 uses QUIC and the corresponding ALPN.
+- **ServerHello:** the server selects TLS parameters and provides its key share.
+- **Certificate:** the server sends its certificate and usually the required intermediate certificates.
+- **CertificateVerify:** the server proves it possesses the private key corresponding to the certificate.
+- **Finished:** both parties verify the handshake and the agreed parameters.
 
-Sau handshake, dữ liệu HTTP được bảo vệ bằng khóa phiên đối xứng. TLS 1.3 mã hóa phần lớn thông điệp handshake sau ServerHello; một số metadata ban đầu vẫn có thể quan sát được tùy cấu hình và việc hỗ trợ ECH.
+After the handshake, HTTP data is protected using symmetric session keys. TLS 1.3 encrypts most handshake messages after ServerHello; some initial metadata may still be observable depending on configuration and ECH support.
 
-### 2.2. TLS 1.2 và TLS 1.3
+### 2.2. TLS 1.2 and TLS 1.3
 
-TLS 1.3 đơn giản hóa handshake, loại bỏ nhiều thuật toán cũ và giảm số lượt trao đổi trong kết nối mới. TLS 1.2 vẫn được hỗ trợ rộng rãi trong nhiều môi trường và có thể an toàn khi cấu hình đúng.
+TLS 1.3 simplifies the handshake, removes many legacy algorithms, and reduces the number of round trips for new connections. TLS 1.2 remains widely supported in many environments and can be secure when configured properly.
 
-Ứng dụng nên:
+Applications should:
 
-- Ưu tiên TLS 1.3 và duy trì TLS 1.2 nếu cần tương thích.
-- Tắt SSL và các phiên bản TLS cũ đã lỗi thời.
-- Dùng cấu hình cipher suite hiện đại do nền tảng TLS/browser hỗ trợ.
-- Cập nhật thư viện TLS, hệ điều hành, reverse proxy và load balancer.
-- Không tự xây thuật toán hoặc giao thức mã hóa.
+- Prefer TLS 1.3 and maintain TLS 1.2 if compatibility is required.
+- Disable SSL and outdated legacy TLS versions.
+- Use modern cipher suite configurations supported by the TLS platform/browser.
+- Keep TLS libraries, operating systems, reverse proxies, and load balancers updated.
+- Never implement custom cryptographic algorithms or protocols.
 
-Không cần tự cấu hình từng cipher suite trong frontend. TLS thường được cấu hình ở web server, CDN, ingress hoặc load balancer.
+There is no need to configure individual cipher suites in the frontend. TLS is typically configured at the web server, CDN, ingress, or load balancer.
 
-### 2.3. Session resumption và 0-RTT
+### 2.3. Session Resumption and 0-RTT
 
-Browser và server có thể dùng session ticket hoặc pre-shared key để nối lại phiên TLS nhanh hơn, giảm chi phí handshake.
+The browser and server can use session tickets or pre-shared keys to resume a TLS session faster, reducing handshake overhead.
 
-TLS 1.3 có thể hỗ trợ **0-RTT early data** trong một số lần nối lại. Early data có thể bị phát lại (replay) trong những điều kiện nhất định, vì vậy server không nên cho phép các thao tác không idempotent hoặc nhạy cảm chạy dựa trên 0-RTT nếu chưa có cơ chế chống replay phù hợp.
+TLS 1.3 can support **0-RTT early data** in certain resumptions. Early data can be replayed under certain conditions, so servers should not allow non-idempotent or sensitive operations to execute based on 0-RTT without appropriate anti-replay mechanisms.
 
-Đây là quyết định ở tầng hạ tầng. Người dùng ứng dụng không cần thay đổi cách gửi form chỉ vì server bật session resumption.
+This is an infrastructure-layer decision. Application users do not need to change how forms are submitted simply because the server enables session resumption.
 
-## 3. Browser xác minh certificate như thế nào?
+## 3. How Does the Browser Verify a Certificate?
 
-TLS certificate là chứng thư số liên kết public key với một hoặc nhiều danh tính, thường là hostname. Browser không chỉ kiểm tra xem server có gửi một file certificate hay không; nó đánh giá certificate và chuỗi tin cậy theo chính sách PKI của browser/nền tảng.
+A TLS certificate is a digital certificate binding a public key to one or more identities, typically a hostname. The browser does not merely check whether the server sent a certificate file; it evaluates the certificate and trust chain according to the browser/platform PKI policy.
 
-### 3.1. Chuỗi chứng thư (certificate chain)
+### 3.1. Certificate Chain
 
-Một cấu trúc phổ biến:
+A common structure:
 
 ```text
 Website certificate
@@ -138,92 +138,92 @@ Trusted Root CA certificate
 Browser / operating system trust store
 ```
 
-- **Leaf certificate:** certificate của hostname mà browser đang truy cập.
-- **Intermediate CA:** CA trung gian ký certificate website hoặc certificate CA cấp dưới.
-- **Root CA:** trust anchor được browser hoặc hệ điều hành tin cậy.
-- **Trust store:** danh sách root CA và chính sách tin cậy mà browser sử dụng.
+- **Leaf certificate:** the certificate for the hostname the browser is accessing.
+- **Intermediate CA:** an intermediate CA that signs the website certificate or subordinate CA certificates.
+- **Root CA:** a trust anchor trusted by the browser or operating system.
+- **Trust store:** the list of root CAs and trust policies used by the browser.
 
-Server thường gửi leaf certificate và intermediate certificates. Root CA thường đã có trong trust store nên không cần server gửi lại để browser tin cậy.
+The server typically sends the leaf certificate and intermediate certificates. The Root CA is usually already present in the trust store, so the server does not need to send it for the browser to trust it.
 
-### 3.2. Các kiểm tra quan trọng
+### 3.2. Key Checks
 
-Browser có thể kiểm tra:
+The browser may check:
 
-| Kiểm tra | Câu hỏi |
+| Check | Question |
 |---|---|
-| Hostname | SAN trong certificate có khớp hostname trên URL không? |
-| Chain | Có thể xây chuỗi chữ ký tới một trust anchor được chấp nhận không? |
-| Validity | Certificate hiện tại đã có hiệu lực và chưa hết hạn chưa? |
-| Signature | Chữ ký và thuật toán có hợp lệ, đủ mạnh theo chính sách không? |
-| Key usage | Certificate có mục đích sử dụng phù hợp cho server authentication không? |
-| Revocation/status | Có thông tin thu hồi hoặc trạng thái không tin cậy mà browser áp dụng không? |
+| Hostname | Does the SAN in the certificate match the hostname in the URL? |
+| Chain | Can a signature chain be built to an accepted trust anchor? |
+| Validity | Is the certificate currently valid and not yet expired? |
+| Signature | Are the signature and algorithm valid and strong enough according to policy? |
+| Key usage | Does the certificate have the appropriate intended usage for server authentication? |
+| Revocation/status | Is there revocation information or untrusted status enforced by the browser? |
 
-Hostname hiện đại được kiểm tra chủ yếu qua **Subject Alternative Name (SAN)**. Không nên dựa vào Common Name cũ để cấu hình certificate mới.
+Modern hostname verification is checked primarily via the **Subject Alternative Name (SAN)**. Do not rely on the legacy Common Name when configuring new certificates.
 
-Certificate cho `www.example.com` không mặc nhiên hợp lệ cho `api.example.com`, trừ khi SAN hoặc wildcard hợp lệ bao phủ hostname đó.
+A certificate for `www.example.com` is not automatically valid for `api.example.com`, unless an explicit SAN or valid wildcard covers that hostname.
 
-### 3.3. CA và mức độ tin cậy
+### 3.3. CAs and Level of Trust
 
-CA ký certificate sau khi xác minh danh tính theo loại certificate và quy trình của họ. Với certificate DV phổ biến, việc xác minh chủ yếu chứng minh quyền kiểm soát domain theo quy trình CA; nó không chứng minh doanh nghiệp có uy tín hay nội dung website đáng tin.
+A CA signs a certificate after verifying identity according to the certificate type and its procedures. For common DV certificates, verification primarily proves control over the domain according to the CA's process; it does not prove that the business is reputable or that the website content is trustworthy.
 
-Browser và hệ điều hành quản lý trust store, chính sách thuật toán, certificate constraints và danh sách thu hồi theo cơ chế riêng. Ứng dụng không nên tự chấp nhận mọi certificate chỉ vì nó được ký bởi một CA nào đó.
+Browsers and operating systems manage trust stores, algorithm policies, certificate constraints, and revocation lists via their own mechanisms. Applications should not blindly accept every certificate just because it was signed by some CA.
 
-### 3.4. Certificate revocation không phải lúc nào cũng là truy vấn trực tiếp
+### 3.4. Certificate Revocation Is Not Always a Live Query
 
-PKI có các cơ chế như CRL, OCSP và OCSP stapling để phân phối trạng thái thu hồi. Browser có thể dùng thêm danh sách hoặc cơ chế cập nhật riêng của nhà cung cấp.
+PKI includes mechanisms such as CRL, OCSP, and OCSP stapling to distribute revocation status. Browsers may also use vendor-specific lists or update mechanisms.
 
-Không phải mọi browser đều thực hiện một truy vấn OCSP trực tiếp cho từng kết nối; hành vi có thể khác nhau theo browser, nền tảng, chính sách riêng tư và tình trạng mạng. Vì vậy, đừng xem việc certificate chưa hết hạn là bằng chứng duy nhất rằng nó vẫn được tin cậy.
+Not every browser performs a live OCSP query for every connection; behavior can vary by browser, platform, privacy policy, and network conditions. Therefore, do not treat an unexpired certificate as the sole proof that it is still trusted.
 
-## 4. Khi certificate không hợp lệ
+## 4. When a Certificate Is Invalid
 
-Nếu browser không xác minh được certificate, nó có thể hiển thị trang cảnh báo như “Your connection is not private” hoặc thông báo tương tự. Đây là tín hiệu quan trọng: browser không thể xác nhận danh tính endpoint theo trust model hiện tại.
+If the browser cannot verify a certificate, it may display a warning page such as “Your connection is not private” or a similar message. This is a critical signal: the browser cannot confirm the endpoint's identity under the current trust model.
 
-### 4.1. Những lỗi certificate phổ biến
+### 4.1. Common Certificate Errors
 
-| Lỗi | Nguyên nhân thường gặp | Cách xử lý đúng |
+| Error | Common Cause | Proper Remediation |
 |---|---|---|
-| Hostname mismatch | SAN không bao phủ hostname trong URL | Cấp certificate đúng hostname hoặc sửa DNS/URL |
-| Certificate expired | Certificate hết hạn hoặc đồng hồ client/server sai | Kiểm tra thời gian, gia hạn và triển khai certificate mới |
-| Not yet valid | Thời gian hệ thống sai hoặc certificate được cấp với mốc hiệu lực tương lai | Đồng bộ clock và kiểm tra certificate |
-| Unknown issuer / authority invalid | Thiếu intermediate, CA không được tin cậy hoặc certificate tự ký | Cài đầy đủ chain và dùng CA được tin cậy |
-| Weak signature / key | Thuật toán hoặc key không đáp ứng chính sách browser | Cấp lại certificate và key theo cấu hình hiện đại |
-| Revoked | Certificate bị CA hoặc browser đánh dấu thu hồi | Ngừng dùng certificate và cấp mới sau khi xử lý nguyên nhân |
+| Hostname mismatch | SAN does not cover the hostname in the URL | Issue a certificate for the right hostname or fix DNS/URL |
+| Certificate expired | Certificate has expired or client/server clock is wrong | Check system time, renew, and deploy the new certificate |
+| Not yet valid | System clock is wrong or certificate was issued with a future start date | Synchronize clock and inspect the certificate |
+| Unknown issuer / authority invalid | Missing intermediate, untrusted CA, or self-signed certificate | Install the full chain and use a trusted CA |
+| Weak signature / key | Algorithm or key does not meet browser policy | Reissue the certificate and key using modern configuration |
+| Revoked | Certificate has been marked revoked by the CA or browser | Stop using the certificate and reissue after addressing the root cause |
 
-### 4.2. Không bỏ qua cảnh báo certificate trên website thật
+### 4.2. Do Not Bypass Certificate Warnings on Real Websites
 
-Không nên hướng dẫn người dùng bấm “Proceed”, thêm exception hoặc tắt kiểm tra certificate để tiếp tục truy cập website thật. Cảnh báo có thể do cấu hình sai, captive portal, proxy TLS inspection hoặc một cuộc tấn công trung gian.
+Do not instruct users to click “Proceed”, add an exception, or disable certificate checks to continue accessing a real website. A warning may be caused by misconfiguration, a captive portal, a TLS inspection proxy, or a man-in-the-middle attack.
 
-Cách xử lý:
+How to handle it:
 
-1. Kiểm tra URL và hostname đã gõ có chính xác không.
-2. Kiểm tra ngày giờ và múi giờ của thiết bị.
-3. Thử mạng đáng tin cậy khác nếu nghi captive portal.
-4. Kiểm tra certificate chain và SAN bằng DevTools hoặc công cụ quản trị.
-5. Liên hệ quản trị hệ thống nếu thiết bị thuộc tổ chức có TLS inspection.
-6. Chờ chủ website sửa certificate nếu lỗi nằm ở server.
+1. Verify that the entered URL and hostname are accurate.
+2. Check the device's date, time, and time zone.
+3. Try another trusted network if a captive portal is suspected.
+4. Inspect the certificate chain and SAN using DevTools or administrative tools.
+5. Contact your system administrator if the device belongs to an organization with TLS inspection.
+6. Wait for the website owner to fix the certificate if the issue is on the server side.
 
-Trong môi trường doanh nghiệp, proxy kiểm tra TLS có thể ký lại certificate bằng CA nội bộ. Thiết bị chỉ nên tin CA đó khi tổ chức triển khai và quản lý nó qua quy trình quản trị đáng tin cậy.
+In enterprise environments, a TLS inspection proxy may re-sign certificates using an internal CA. Devices should trust that CA only when the organization deploys and manages it through a trusted administrative process.
 
-### 4.3. Certificate self-signed trong development
+### 4.3. Self-Signed Certificates in Development
 
-Certificate tự ký không được browser tin cậy mặc định. Trong môi trường phát triển, có thể tạo local CA và cài CA đó vào trust store của máy dev bằng công cụ phù hợp, chẳng hạn `mkcert`.
+Self-signed certificates are not trusted by browsers by default. In development environments, you can create a local CA and install that CA into the development machine's trust store using an appropriate tool, such as `mkcert`.
 
-Ví dụ quy trình khái quát:
+High-level example workflow:
 
-1. Cài công cụ local certificate theo hướng dẫn chính thức.
-2. Tạo và cài local development CA vào trust store của máy phát triển.
-3. Cấp certificate cho hostname local như `localhost` hoặc hostname dev đã chọn.
-4. Cấu hình local server dùng certificate và private key đó.
-5. Mở URL HTTPS và kiểm tra browser không còn báo certificate error.
-6. Không đưa private key hoặc local CA root lên repository hay production.
+1. Install the local certificate tool following its official instructions.
+2. Create and install a local development CA into the development machine's trust store.
+3. Issue a certificate for a local hostname such as `localhost` or a chosen dev hostname.
+4. Configure the local server to use that certificate and private key.
+5. Open the HTTPS URL and verify that the browser no longer reports a certificate error.
+6. Do not commit private keys or the local CA root to repositories or deploy them to production.
 
-Dùng HTTPS local giúp kiểm thử secure context, cookie Secure, service worker và các API browser cần secure context. Không tắt certificate verification trong browser như một cách sửa lỗi lâu dài.
+Using local HTTPS makes it possible to test secure contexts, Secure cookies, service workers, and browser APIs that require a secure context. Do not disable certificate verification in the browser as a long-term workaround.
 
-## 5. HTTPS tạo ra origin như thế nào?
+## 5. How Does HTTPS Create an Origin?
 
-Browser xác định origin thông thường dựa trên **scheme, host và port**. Vì vậy, HTTP và HTTPS là hai origin khác nhau dù cùng hostname.
+Browsers normally determine an origin based on **scheme, host, and port**. Therefore, HTTP and HTTPS are two distinct origins even when they share the same hostname.
 
-Ví dụ:
+Examples:
 
 | URL | Origin |
 |---|---|
@@ -232,183 +232,183 @@ Ví dụ:
 | `https://app.example:8443` | `https://app.example:8443` |
 | `https://api.example` | `https://api.example:443` |
 
-Origin được chuẩn hóa theo default port tương ứng. Thay đổi scheme, host hoặc port đều có thể tạo origin khác.
+Origins are normalized with their respective default ports. Changing the scheme, host, or port can produce a different origin.
 
-### 5.1. HTTP và HTTPS không chia sẻ same-origin privileges
+### 5.1. HTTP and HTTPS Do Not Share Same-Origin Privileges
 
-Giả sử người dùng mở:
+Suppose a user opens:
 
 ```text
 http://app.example
 https://app.example
 ```
 
-Hai trang này khác origin. SOP không cho phép trang HTTP đọc DOM hoặc dữ liệu same-origin của trang HTTPS chỉ vì hostname giống nhau.
+These two pages are cross-origin. SOP does not allow an HTTP page to read the DOM or same-origin data of an HTTPS page merely because the hostname is identical.
 
-Các vùng lưu trữ phía browser cũng gắn với origin hoặc site theo quy tắc riêng:
+Browser-side storage areas are also bound to origins or sites according to their own rules:
 
-- localStorage và IndexedDB được phân tách theo origin.
-- Service worker yêu cầu secure context trong các browser hiện đại và có scope theo origin/path.
-- Cache Storage và các API web khác có quy tắc tương ứng.
-- Cookie không dùng cùng quy tắc origin với localStorage: cookie được quản lý theo domain/path/flags, nên cần xem xét riêng.
+- `localStorage` and IndexedDB are partitioned by origin.
+- Service workers require a secure context in modern browsers and are scoped by origin/path.
+- Cache Storage and other web APIs follow their respective rules.
+- Cookies do not use the same origin rules as `localStorage`: cookies are scoped by domain/path/flags, so they must be evaluated separately.
 
-Không giả định chuyển từ HTTP sang HTTPS sẽ tự mang theo mọi state phía client. Ứng dụng cần thiết kế migration, redirect và session phù hợp.
+Do not assume that migrating from HTTP to HTTPS will automatically carry over all client-side state. Applications must design appropriate migration, redirect, and session handling.
 
-### 5.2. CORS vẫn áp dụng trên HTTPS
+### 5.2. CORS Still Applies Over HTTPS
 
-HTTPS không tự cho phép một origin đọc response của origin khác. Nếu JavaScript từ `https://app.example` gọi API tại `https://api.example`, browser vẫn áp dụng CORS.
+HTTPS does not automatically allow one origin to read responses from another origin. If JavaScript from `https://app.example` calls an API at `https://api.example`, the browser still enforces CORS.
 
-Server API phải trả các CORS headers phù hợp nếu muốn cho phép origin gọi đọc response. TLS bảo vệ kết nối; CORS quyết định quyền đọc response cross-origin trong browser.
+The API server must return appropriate CORS headers if it intends to allow the calling origin to read the response. TLS protects the connection; CORS determines cross-origin response read permissions in the browser.
 
-### 5.3. Secure context
+### 5.3. Secure Context
 
-Một **secure context** là môi trường browser xem là đủ đáng tin cậy để cấp một số API nhạy cảm. HTTPS là cách phổ biến để có secure context trên website production.
+A **secure context** is an environment that the browser considers trustworthy enough to expose certain sensitive APIs. HTTPS is the standard way to establish a secure context on production websites.
 
-Một số origin loopback/local như `http://localhost` được browser xem là potentially trustworthy để hỗ trợ development, dù không dùng certificate công khai. Quy tắc cụ thể có thể khác theo API và browser.
+Certain loopback/local origins such as `http://localhost` are treated by browsers as potentially trustworthy to support development, even without a public certificate. Exact rules may vary by API and browser.
 
-Một số API thường yêu cầu secure context:
+Some APIs that commonly require a secure context:
 
 - Service Worker.
 - Geolocation.
-- getUserMedia cho camera/microphone.
-- Web Crypto API với các chức năng nhạy cảm.
-- Một số Clipboard API và API phần cứng.
-- Một số tính năng yêu cầu cross-origin isolation.
+- `getUserMedia` for camera/microphone.
+- Web Crypto API for sensitive operations.
+- Certain Clipboard APIs and hardware APIs.
+- Certain features requiring cross-origin isolation.
 
-Có secure context không có nghĩa người dùng đã cấp quyền camera/location; browser vẫn áp dụng permission prompt và policy tương ứng.
+Having a secure context does not mean the user has granted camera/location permission; the browser still enforces permission prompts and corresponding policies.
 
-### 5.4. Kiểm tra secure context trong JavaScript
+### 5.4. Checking Secure Context in JavaScript
 
 ```js
 if (window.isSecureContext) {
-  console.log('Trang đang chạy trong secure context');
+  console.log('The page is running in a secure context');
 } else {
-  console.log('Trang không được xem là secure context');
+  console.log('The page is not considered a secure context');
 }
 ```
 
-Dùng giá trị này để kiểm tra môi trường runtime. Không suy ra chỉ từ biểu tượng khóa hoặc từ chuỗi URL trong một log; hãy kiểm tra trực tiếp trên browser mục tiêu.
+Use this value to check the runtime environment. Do not infer it solely from a lock icon or from a URL string in a log; inspect it directly in the target browser.
 
-## 6. Mixed content: trang HTTPS tải tài nguyên HTTP
+## 6. Mixed Content: HTTPS Pages Loading HTTP Resources
 
-**Mixed content** xảy ra khi một document được tải qua HTTPS nhưng cố tải một tài nguyên qua HTTP không được bảo vệ. Khi đó, nội dung trang có thể bị trộn giữa kênh an toàn và không an toàn.
+**Mixed content** occurs when a document loaded over HTTPS attempts to load a resource over unprotected HTTP. In that case, the page's content is mixed between a secure channel and an insecure one.
 
-Ví dụ:
+Example:
 
 ```html
-<!-- Trang chính là https://app.example -->
+<!-- Main page is https://app.example -->
 <script src="http://cdn.example/library.js"></script>
 <img src="http://images.example/banner.jpg" alt="Banner">
 <iframe src="http://legacy.example/"></iframe>
 ```
 
-Một kẻ tấn công có thể sửa tài nguyên HTTP trên đường truyền. Nếu tài nguyên đó là script, stylesheet hoặc document nhúng, tác động có thể lan tới trang HTTPS.
+An attacker can modify HTTP resources in transit. If that resource is a script, stylesheet, or embedded document, the impact can extend to the HTTPS page.
 
-### 6.1. Blockable mixed content
+### 6.1. Blockable Mixed Content
 
-Browser hiện đại chặn nhiều loại mixed content có thể thay đổi hành vi hoặc cấu trúc trang, ví dụ:
+Modern browsers block many types of mixed content that can alter page behavior or structure, for example:
 
-- Script tải qua HTTP.
-- Stylesheet tải qua HTTP.
-- iframe/document tải qua HTTP.
-- Fetch/XHR và các kết nối tương tự qua HTTP.
-- WebSocket không mã hóa qua `ws://`.
-- Một số worker hoặc tài nguyên chủ động khác.
+- Scripts loaded over HTTP.
+- Stylesheets loaded over HTTP.
+- iframes/documents loaded over HTTP.
+- Fetch/XHR and similar connections over HTTP.
+- Unencrypted WebSockets over `ws://`.
+- Certain workers or other active resources.
 
-Tên phân loại và hành vi chi tiết đã thay đổi qua các phiên bản chuẩn/browser, nhưng quy tắc triển khai nên là: **mọi tài nguyên của trang HTTPS phải được tải qua HTTPS hoặc cơ chế an toàn được browser hỗ trợ**.
+Category names and exact behavior have evolved across specification/browser versions, but the implementation rule should be: **every resource on an HTTPS page must be loaded over HTTPS or a secure mechanism supported by the browser**.
 
-### 6.2. Upgradable mixed content
+### 6.2. Upgradable Mixed Content
 
-Một số tài nguyên thụ động như ảnh, audio hoặc video có thể được browser tự nâng URL từ HTTP lên HTTPS trong các trường hợp được hỗ trợ.
+Some passive resources such as images, audio, or video can be automatically upgraded by the browser from HTTP to HTTPS in supported cases.
 
-Ví dụ trang có:
+For example, a page contains:
 
 ```html
 <img src="http://images.example/banner.jpg" alt="Banner">
 ```
 
-Browser có thể thử tải:
+The browser may attempt to load:
 
 ```text
 https://images.example/banner.jpg
 ```
 
-Nếu host không phục vụ HTTPS hoặc tài nguyên không tồn tại tại URL HTTPS, tài nguyên sẽ không tải được. Không dựa vào việc browser tự nâng cấp để giữ URL HTTP trong source code.
+If the host does not serve HTTPS or the resource does not exist at the HTTPS URL, the resource will fail to load. Do not rely on browser auto-upgrading to leave HTTP URLs in source code.
 
-### 6.3. Vì sao mixed content nguy hiểm?
+### 6.3. Why Is Mixed Content Dangerous?
 
-Khi trang chính dùng HTTPS nhưng script hoặc iframe dùng HTTP:
+When the main page uses HTTPS while a script or iframe uses HTTP:
 
-- Kẻ tấn công trên đường truyền có thể sửa mã hoặc nội dung tải về.
-- Script bị sửa có thể chạy trong context của trang HTTPS.
-- Nội dung iframe có thể giả mạo giao diện hoặc điều hướng người dùng.
-- Browser có thể chặn tài nguyên, làm ứng dụng lỗi.
-- Cookie Secure không làm cho request tải script HTTP trở nên an toàn.
+- An attacker on the network path can modify the downloaded code or content.
+- A modified script can execute in the context of the HTTPS page.
+- Framed content can spoof the UI or redirect users.
+- The browser may block the resource, breaking the application.
+- A `Secure` cookie does not make an HTTP script request secure.
 
-Một trang có biểu tượng HTTPS nhưng vẫn phụ thuộc tài nguyên không an toàn cần được xử lý.
+A page showing an HTTPS indicator that still depends on insecure resources needs to be fixed.
 
-### 6.4. Sửa mixed content
+### 6.4. Fixing Mixed Content
 
-Ưu tiên:
+Prioritize:
 
-1. Đổi URL tài nguyên sang HTTPS thực sự.
-2. Xác minh certificate và cấu hình HTTPS của host tài nguyên.
-3. Nếu host không hỗ trợ HTTPS, chuyển tài nguyên sang CDN/origin do tổ chức kiểm soát.
-4. Không proxy tùy tiện URL người dùng cung cấp; proxy cần allowlist và chống SSRF.
-5. Kiểm tra CSS vì stylesheet có thể tham chiếu ảnh/font HTTP gián tiếp.
-6. Kiểm tra iframe, worker, media và các request được tạo động.
-7. Dùng DevTools Console/Network để xác nhận không còn mixed content.
+1. Changing resource URLs to actual HTTPS URLs.
+2. Verifying the certificate and HTTPS configuration of the resource host.
+3. If the host does not support HTTPS, moving the resource to a CDN/origin controlled by your organization.
+4. Never arbitrarily proxying user-supplied URLs; any proxy requires allowlisting and SSRF protection.
+5. Checking CSS because stylesheets can indirectly reference HTTP images/fonts.
+6. Checking iframes, workers, media, and dynamically generated requests.
+7. Using DevTools Console/Network to confirm no mixed content remains.
 
-## 7. HSTS: yêu cầu browser luôn dùng HTTPS
+## 7. HSTS: Instructing the Browser to Always Use HTTPS
 
-**HTTP Strict Transport Security (HSTS)** là response header yêu cầu browser chỉ truy cập hostname qua HTTPS trong một khoảng thời gian. HSTS bổ sung cho HTTPS bằng cách giúp browser tự nâng cấp điều hướng HTTP đã biết sang HTTPS trước khi gửi request HTTP.
+**HTTP Strict Transport Security (HSTS)** is a response header instructing the browser to access a hostname only over HTTPS for a specified duration. HSTS complements HTTPS by enabling the browser to upgrade known HTTP navigations to HTTPS before sending an HTTP request.
 
-Ví dụ:
+Example:
 
 ```http
 Strict-Transport-Security: max-age=31536000; includeSubDomains
 ```
 
-Browser chỉ chấp nhận HSTS từ response HTTPS hợp lệ. Header gửi qua HTTP bị bỏ qua để tránh một bên trung gian có thể tự ý đặt hoặc xóa policy.
+The browser only accepts HSTS from a valid HTTPS response. Headers sent over HTTP are ignored to prevent an intermediary from arbitrarily setting or clearing the policy.
 
-### 7.1. HSTS hoạt động như thế nào?
+### 7.1. How Does HSTS Work?
 
-Khi browser nhận HSTS từ một hostname:
+When the browser receives HSTS from a hostname:
 
-1. Browser lưu policy cùng thời hạn `max-age`.
-2. Những lần truy cập sau tới hostname đó bằng HTTP được nâng thành HTTPS trước khi request HTTP được gửi.
-3. Nếu certificate HTTPS không hợp lệ, browser hiển thị lỗi nghiêm trọng thay vì cho người dùng dễ dàng bỏ qua như một trang HTTP thông thường.
-4. Khi `max-age` hết hạn, browser không còn áp dụng policy đã lưu nếu chưa nhận lại header mới.
+1. The browser stores the policy along with its `max-age` duration.
+2. Subsequent visits to that hostname over HTTP are upgraded to HTTPS before the HTTP request is sent.
+3. If the HTTPS certificate is invalid, the browser displays a hard error rather than letting the user easily bypass it like an ordinary HTTP page.
+4. When `max-age` expires, the browser stops enforcing the stored policy unless it receives a fresh header.
 
-HSTS giúp giảm nguy cơ SSL stripping/downgrade trên các lần truy cập sau khi browser đã biết policy.
+HSTS helps reduce the risk of SSL stripping/downgrade attacks on subsequent visits once the browser knows the policy.
 
-### 7.2. Các directive của HSTS
+### 7.2. HSTS Directives
 
-| Directive | Ý nghĩa |
+| Directive | Meaning |
 |---|---|
-| `max-age` | Thời gian tính bằng giây mà browser lưu policy |
-| `includeSubDomains` | Áp dụng policy cho các subdomain của hostname |
-| `preload` | Tín hiệu để chủ website yêu cầu đưa domain vào danh sách preload; không tự thêm domain vào browser |
+| `max-age` | Duration in seconds for which the browser caches the policy |
+| `includeSubDomains` | Applies the policy to subdomains of the hostname |
+| `preload` | Signal indicating the site owner wishes to submit the domain to the preload list; does not automatically add the domain to browsers |
 
-Ví dụ:
+Example:
 
 ```http
 Strict-Transport-Security: max-age=31536000; includeSubDomains; preload
 ```
 
-Chỉ dùng `includeSubDomains` khi mọi subdomain thuộc phạm vi đều phục vụ HTTPS ổn định. Một subdomain legacy chỉ hỗ trợ HTTP có thể bị người dùng không truy cập được sau khi policy được áp dụng.
+Only use `includeSubDomains` when every subdomain within scope reliably serves HTTPS. A legacy HTTP-only subdomain can become inaccessible to users after the policy takes effect.
 
-`preload` không phải cơ chế browser tự động tải danh sách ngay từ header. Chủ website cần đáp ứng điều kiện của chương trình preload và gửi yêu cầu qua quy trình tương ứng. Việc gỡ domain khỏi danh sách preload cũng cần thời gian để lan tới các phiên bản browser.
+`preload` is not a mechanism where browsers automatically add a domain simply from seeing the header. The site owner must meet the preload program's requirements and submit a request through its process. Removing a domain from the preload list also takes time to propagate to browser releases.
 
-### 7.3. First visit và HSTS preload
+### 7.3. First Visit and HSTS Preload
 
-HSTS động chỉ được browser học sau khi nhận response HTTPS có header hợp lệ. Trước lần đó, một người dùng mới vẫn có thể bắt đầu từ HTTP nếu không có cơ chế khác nâng cấp.
+Dynamic HSTS is only learned by the browser after receiving an HTTPS response with a valid header. Prior to that, a new user can still start on HTTP if no other upgrade mechanism is present.
 
-Danh sách **HSTS preload** được tích hợp sẵn trong browser giúp áp dụng HTTPS ngay từ lần truy cập đầu tiên cho các domain đã được đưa vào danh sách. Preload là quyết định vận hành dài hạn; cần chuẩn bị toàn bộ hostname/subdomain và certificate trước khi đăng ký.
+The **HSTS preload** list built into browsers enables HTTPS enforcement starting from the very first visit for included domains. Preloading is a long-term operational decision; all hostnames/subdomains and certificates must be prepared before submission.
 
-### 7.4. HSTS khác redirect HTTP sang HTTPS
+### 7.4. How HSTS Differs from HTTP-to-HTTPS Redirects
 
-Server thường chuyển HTTP sang HTTPS bằng redirect 301 hoặc 308:
+Servers commonly transition HTTP to HTTPS using a 301 or 308 redirect:
 
 ```text
 HTTP request
@@ -420,27 +420,27 @@ HTTP request
 HTTPS request
 ```
 
-Redirect chỉ xảy ra sau khi browser đã gửi request HTTP đầu tiên. Nếu request đầu có chứa dữ liệu nhạy cảm, dữ liệu đó đã đi qua HTTP.
+A redirect occurs only after the browser has already sent the initial HTTP request. If that first request contains sensitive data, that data has already traveled over HTTP.
 
-HSTS trên browser đã biết policy sẽ nâng URL trước khi request HTTP được gửi. Preload giúp bảo vệ lần truy cập đầu với domain đã có trong danh sách. Vì vậy, redirect vẫn cần cho khả năng tương thích, nhưng không thay thế HSTS.
+HSTS on a browser that already knows the policy upgrades the URL before any HTTP request is sent. Preload helps protect the first visit for domains already on the list. Therefore, redirects are still necessary for compatibility, but they do not replace HSTS.
 
-### 7.5. Triển khai HSTS theo giai đoạn
+### 7.5. Phased HSTS Rollout
 
-1. Xác minh toàn bộ hostname cần dùng đều phục vụ HTTPS và certificate hợp lệ.
-2. Chuyển hướng HTTP sang HTTPS ở server.
-3. Bắt đầu với `max-age` ngắn trên phạm vi phù hợp để kiểm tra.
-4. Chỉ tăng thời hạn khi đã kiểm tra các subdomain và luồng vận hành.
-5. Thêm `includeSubDomains` sau khi xác nhận mọi subdomain tương thích.
-6. Chỉ cân nhắc preload khi đáp ứng yêu cầu và hiểu quy trình gỡ.
-7. Theo dõi lỗi certificate và khả năng truy cập sau khi triển khai.
+1. Verify that all required hostnames serve HTTPS with valid certificates.
+2. Redirect HTTP to HTTPS on the server.
+3. Start with a short `max-age` on an appropriate scope for testing.
+4. Only increase the duration after verifying subdomains and operational flows.
+5. Add `includeSubDomains` after confirming all subdomains are compatible.
+6. Only consider preloading once requirements are met and the removal process is understood.
+7. Monitor certificate errors and reachability after deployment.
 
-Không bật thời hạn dài và `includeSubDomains` trên toàn domain nếu chưa kiểm kê subdomain, môi trường cũ và hệ thống của bên thứ ba.
+Do not enable a long duration and `includeSubDomains` across an entire domain without first inventorying subdomains, legacy environments, and third-party systems.
 
-## 8. Cookie và HTTPS
+## 8. Cookies and HTTPS
 
-Cookie có các thuộc tính điều khiển cách browser lưu và gửi cookie. HTTPS là điều kiện quan trọng cho cookie phiên, nhưng từng flag giải quyết một mục tiêu khác nhau.
+Cookies have attributes controlling how browsers store and send them. HTTPS is an essential prerequisite for session cookies, though each flag addresses a distinct goal.
 
-Ví dụ cookie phiên:
+Example session cookie:
 
 ```http
 Set-Cookie: __Host-session=opaque-value; Path=/; Secure; HttpOnly; SameSite=Lax
@@ -448,296 +448,295 @@ Set-Cookie: __Host-session=opaque-value; Path=/; Secure; HttpOnly; SameSite=Lax
 
 ### 8.1. Secure
 
-`Secure` yêu cầu browser chỉ gửi cookie qua kênh được xem là an toàn, thường là HTTPS. Nó giảm nguy cơ cookie bị gửi qua HTTP không mã hóa.
+`Secure` instructs the browser to send the cookie only over channels considered secure, typically HTTPS. It reduces the risk of cookies being transmitted over unencrypted HTTP.
 
-Tuy nhiên, `Secure` không tự chuyển mọi URL HTTP thành HTTPS. Nếu người dùng truy cập một hostname chưa có HSTS qua HTTP, cookie Secure sẽ không được gửi trên request HTTP đó, nhưng các nội dung khác vẫn có thể bị downgrade hoặc can thiệp.
+However, `Secure` does not automatically convert all HTTP URLs to HTTPS. If a user accesses a hostname without HSTS over HTTP, the `Secure` cookie will not be sent on that HTTP request, yet other content can still be downgraded or tampered with.
 
 ### 8.2. HttpOnly
 
-`HttpOnly` ngăn JavaScript đọc cookie qua `document.cookie`. Nó giúp giảm nguy cơ script XSS lấy trực tiếp giá trị cookie phiên.
+`HttpOnly` prevents JavaScript from reading the cookie via `document.cookie`. It helps reduce the risk of an XSS script directly extracting the session cookie value.
 
-HttpOnly không ngăn script XSS gửi request same-origin; browser vẫn có thể tự đính kèm cookie phù hợp. Vì vậy, vẫn phải phòng XSS và kiểm soát hành động phía server.
+`HttpOnly` does not prevent an XSS script from issuing same-origin requests; the browser can still automatically attach the matching cookie. Therefore, XSS prevention and server-side action controls remain mandatory.
 
 ### 8.3. SameSite
 
-`SameSite` điều khiển việc cookie có được gửi trong các ngữ cảnh cross-site hay không:
+`SameSite` controls whether cookies are sent in cross-site contexts:
 
-- `Strict` hạn chế cookie trong nhiều luồng điều hướng cross-site.
-- `Lax` cho phép một số điều hướng top-level an toàn, đồng thời hạn chế nhiều request cross-site khác.
-- `None` cho phép cookie trong ngữ cảnh cross-site, nhưng cookie phải có `Secure` theo quy tắc hiện đại.
+- `Strict` restricts cookies across many cross-site navigation flows.
+- `Lax` allows certain safe top-level navigations while restricting many other cross-site requests.
+- `None` allows cookies in cross-site contexts, but the cookie must include `Secure` under modern rules.
 
-SameSite hỗ trợ phòng CSRF nhưng không thay CSRF token, kiểm tra Origin hoặc authorization cho thao tác nhạy cảm.
+`SameSite` assists with CSRF defense but does not replace CSRF tokens, Origin checks, or authorization for sensitive actions.
 
-### 8.4. Cookie prefix __Host-
+### 8.4. The `__Host-` Cookie Prefix
 
-Prefix `__Host-` yêu cầu các điều kiện chặt hơn trên browser hỗ trợ:
+The `__Host-` prefix enforces stricter conditions in supporting browsers:
 
-- Cookie phải có `Secure`.
-- Cookie phải có `Path=/`.
-- Cookie không được có thuộc tính `Domain`.
+- The cookie must have `Secure`.
+- The cookie must have `Path=/`.
+- The cookie must not have a `Domain` attribute.
 
-Điều này giúp cookie gắn với host cụ thể và giảm nguy cơ subdomain khác ghi đè cookie cùng tên ở phạm vi domain rộng.
+This binds the cookie to the specific host and reduces the risk of another subdomain overwriting a cookie of the same name at a broader domain scope.
 
-### 8.5. Các flag không thay thế nhau
+### 8.5. Flags Do Not Replace One Another
 
-| Thuộc tính | Mục tiêu chính |
+| Attribute | Primary Goal |
 |---|---|
-| `Secure` | Chỉ gửi cookie trên kênh an toàn |
-| `HttpOnly` | Ngăn JavaScript đọc trực tiếp cookie |
-| `SameSite` | Kiểm soát cookie trong ngữ cảnh same-site/cross-site |
-| `Path` / `Domain` | Giới hạn phạm vi gửi cookie theo URL/host |
-| HSTS | Yêu cầu browser dùng HTTPS cho hostname đã ghi nhận policy |
+| `Secure` | Send the cookie only over a secure channel |
+| `HttpOnly` | Prevent JavaScript from directly reading the cookie |
+| `SameSite` | Control cookie transmission in same-site/cross-site contexts |
+| `Path` / `Domain` | Restrict cookie scope by URL/host |
+| HSTS | Instruct the browser to use HTTPS for a hostname with a recorded policy |
 
-Dùng các flag phù hợp cùng HTTPS/HSTS. Không dựa vào một flag duy nhất để bảo vệ phiên đăng nhập.
+Use the appropriate flags alongside HTTPS/HSTS. Never rely on a single flag to protect login sessions.
 
-## 9. CSP và nâng cấp tài nguyên HTTP
+## 9. CSP and Upgrading HTTP Resources
 
-CSP có directive `upgrade-insecure-requests` để yêu cầu browser nâng các URL tài nguyên không an toàn thành HTTPS trước khi tải.
+CSP provides the `upgrade-insecure-requests` directive to instruct the browser to upgrade insecure resource URLs to HTTPS before loading them.
 
-Ví dụ:
+Example:
 
 ```http
 Content-Security-Policy: upgrade-insecure-requests
 ```
 
-Directive này hữu ích khi ứng dụng còn URL tài nguyên HTTP legacy và host đó đã hỗ trợ HTTPS. Tuy nhiên:
+This directive is useful when an application still contains legacy HTTP resource URLs and the destination hosts already support HTTPS. However:
 
-- Nó không thay thế việc sửa URL trong source code và dữ liệu lưu trữ.
-- Nó không bảo đảm tài nguyên sẽ tồn tại hoặc có certificate hợp lệ trên HTTPS.
-- Nó không phải cơ chế redirect mọi điều hướng top-level HTTP của người dùng.
-- Nó không thay thế HSTS.
+- It does not replace fixing URLs in source code and stored data.
+- It does not guarantee that the resource exists or has a valid certificate over HTTPS.
+- It is not a mechanism to redirect all user top-level HTTP navigations.
+- It does not replace HSTS.
 
-Không dựa vào `block-all-mixed-content` như giải pháp triển khai mới; hành vi của directive này đã lỗi thời trong browser hiện đại. Hãy sửa URL tài nguyên và dùng chính sách browser hiện hành.
+Do not rely on `block-all-mixed-content` as a new deployment solution; its behavior is obsolete in modern browsers. Fix resource URLs and use current browser policies.
 
-## 10. Quan sát HTTPS bằng DevTools
+## 10. Observing HTTPS in DevTools
 
-DevTools giúp xác minh browser thực sự đã dùng HTTPS, certificate nào được nhận và tài nguyên nào bị chặn.
+DevTools helps verify that the browser actually used HTTPS, which certificate was received, and which resources were blocked.
 
-### 10.1. Network panel
+### 10.1. Network Panel
 
-Mở DevTools → Network, tải lại trang và kiểm tra:
+Open DevTools → Network, reload the page, and check:
 
-- Request URL bắt đầu bằng HTTPS.
-- Cột Protocol cho biết HTTP/1.1, h2 hoặc h3 nếu DevTools hiển thị.
-- Status code và redirect chain.
-- Request/response headers như HSTS, CSP và Set-Cookie.
-- Tài nguyên nào vẫn được gọi qua HTTP.
-- Cookie nào bị browser chặn hoặc loại bỏ, cùng lý do hiển thị trong DevTools.
+- Request URLs start with HTTPS.
+- The Protocol column indicates `HTTP/1.1`, `h2`, or `h3` where displayed by DevTools.
+- Status codes and redirect chains.
+- Request/response headers such as HSTS, CSP, and `Set-Cookie`.
+- Which resources are still being requested over HTTP.
+- Which cookies were blocked or rejected by the browser, along with the reason shown in DevTools.
 
-### 10.2. Security panel và certificate viewer
+### 10.2. Security Panel and Certificate Viewer
 
-Trong browser có Security panel hoặc certificate viewer, kiểm tra:
+In browsers with a Security panel or certificate viewer, inspect:
 
-- Connection secure hay có lỗi certificate.
-- Hostname trong certificate.
-- Issuer và certificate chain.
-- Thời hạn hiệu lực.
-- TLS version và thông tin kết nối nếu browser hiển thị.
-- Mixed content hoặc tài nguyên không an toàn.
+- Whether the connection is secure or has certificate errors.
+- Hostnames in the certificate.
+- Issuer and certificate chain.
+- Validity period.
+- TLS version and connection details if displayed by the browser.
+- Mixed content or insecure resources.
 
-Tên menu có thể khác theo browser/version. Nếu không có Security panel, mở thông tin site từ thanh địa chỉ hoặc xem certificate qua công cụ quản trị phù hợp.
+Menu names may vary by browser/version. If there is no Security panel, open site information from the address bar or inspect the certificate using appropriate administrative tools.
 
 ### 10.3. Console
 
-Tìm các thông báo:
+Look for messages such as:
 
-- Mixed content blocked hoặc upgraded.
+- Mixed content blocked or upgraded.
 - Certificate/network errors.
-- Resource bị chặn do CSP.
-- API yêu cầu secure context.
-- Cookie bị loại vì thiếu Secure/SameSite hoặc do third-party cookie policy.
+- Resources blocked by CSP.
+- APIs requiring a secure context.
+- Cookies rejected due to missing `Secure`/`SameSite` or third-party cookie policies.
 
-Console là tín hiệu chẩn đoán. Hãy mở request tương ứng trong Network để xác định URL và response thực tế.
+The Console serves as a diagnostic signal. Open the corresponding request in the Network panel to determine the actual URL and response.
 
-## 11. Những lỗi triển khai HTTPS thường gặp
+## 11. Common HTTPS Deployment Mistakes
 
-### 11.1. Chỉ redirect HTTP sang HTTPS nhưng vẫn nhận dữ liệu nhạy cảm qua HTTP
+### 11.1. Redirecting HTTP to HTTPS While Still Accepting Sensitive Data Over HTTP
 
-Nếu trang đăng nhập nhận request POST qua HTTP rồi mới redirect, thông tin có thể đã đi qua mạng không mã hóa. Hãy điều hướng người dùng sang HTTPS trước khi hiển thị form và không xử lý credential/session trên HTTP.
+If a login page accepts a POST request over HTTP before redirecting, credentials may have already traveled over an unencrypted network. Redirect users to HTTPS before displaying forms and never process credentials/sessions over HTTP.
 
-HSTS giúp browser đã ghi nhận policy tự nâng cấp trước request; preload có thể bảo vệ lần truy cập đầu cho domain đã đăng ký. Server vẫn cần redirect HTTP để tương thích, nhưng redirect không thể bảo vệ dữ liệu đã gửi trong request HTTP đầu tiên.
+HSTS enables browsers that have recorded the policy to upgrade before sending the request; preloading can protect the first visit for registered domains. Servers still need HTTP redirects for compatibility, but redirects cannot protect data sent in the initial HTTP request.
 
-### 11.2. Certificate đúng cho root domain nhưng sai subdomain
+### 11.2. Certificate Valid for Root Domain Only, Not Subdomains
 
-Certificate cho `example.com` không mặc nhiên bao phủ `www.example.com` hoặc `api.example.com`. Hãy kiểm tra SAN, wildcard và hostname thực tế trong URL. Một certificate wildcard chỉ bao phủ cấp subdomain theo quy tắc wildcard; không giả định nó bao phủ mọi tầng hostname.
+A certificate for `example.com` does not implicitly cover `www.example.com` or `api.example.com`. Check SANs, wildcards, and the actual hostnames in URLs. A wildcard certificate covers only a single subdomain level according to wildcard matching rules; do not assume it covers every hostname level.
 
-### 11.3. Thiếu intermediate certificate
+### 11.3. Missing Intermediate Certificate
 
-Server có thể gửi leaf certificate nhưng quên intermediate CA. Một số browser có thể tìm được intermediate qua cache hoặc cơ chế khác, trong khi browser khác báo lỗi chain.
+A server may send its leaf certificate while omitting the intermediate CA. Some browsers may find the intermediate via cache or other mechanisms, whereas others report a chain error.
 
-Cấu hình server để gửi đầy đủ chain theo hướng dẫn CA. Không yêu cầu người dùng cài intermediate/root certificate thủ công để sửa website production.
+Configure the server to send the complete chain following the CA's instructions. Never instruct users to manually install intermediate/root certificates to fix a production website.
 
-### 11.4. Có HTTPS nhưng còn mixed content
+### 11.4. HTTPS Enabled, Yet Mixed Content Remains
 
-Một trang chính tải qua HTTPS vẫn có thể gọi ảnh, script, CSS, iframe hoặc API qua HTTP. Hãy kiểm tra cả URL được tạo động, CSS import, font, worker và tài nguyên do bên thứ ba cung cấp.
+A main page loaded over HTTPS can still request images, scripts, CSS, iframes, or APIs over HTTP. Check dynamically constructed URLs, CSS imports, fonts, workers, and third-party resources.
 
-Sửa URL gốc và cấu hình host tài nguyên. CSP `upgrade-insecure-requests` có thể hỗ trợ migration, nhưng không thay việc xử lý dependency.
+Fix the underlying URLs and configure resource hosts. CSP `upgrade-insecure-requests` can assist during migration, but does not replace resolving dependencies.
 
-### 11.5. Nhầm HTTPS với CORS hoặc CSRF protection
+### 11.5. Confusing HTTPS with CORS or CSRF Protection
 
-HTTPS mã hóa đường truyền; nó không tự cho phép origin khác đọc response và không ngăn một trang khác tạo request có credentials.
+HTTPS encrypts the transport path; it does not allow other origins to read responses, nor does it stop another site from triggering credentialed requests.
 
-- CORS kiểm soát việc JavaScript cross-origin đọc response.
-- CSRF protection kiểm soát request thay mặt người dùng đã đăng nhập.
-- SameSite cookie hỗ trợ giảm CSRF.
-- XSS protection kiểm soát dữ liệu không tin cậy đi vào sink thực thi.
-- TLS bảo vệ dữ liệu trên đường truyền.
+- CORS controls whether cross-origin JavaScript can read a response.
+- CSRF protection controls requests sent on behalf of an authenticated user.
+- `SameSite` cookies help mitigate CSRF.
+- XSS protection controls untrusted data entering execution sinks.
+- TLS protects data in transit.
 
-Các cơ chế này bổ sung cho nhau.
+These mechanisms complement one another.
 
-### 11.6. Bật HSTS quá rộng quá sớm
+### 11.6. Enabling Overly Broad HSTS Too Early
 
-`includeSubDomains` có thể khiến những subdomain chưa sẵn sàng HTTPS không thể truy cập. Thời hạn dài khiến việc khắc phục lỗi cấu hình khó hơn vì browser đã lưu policy.
+`includeSubDomains` can make subdomains that are not yet HTTPS-ready inaccessible. Long durations make recovering from misconfigurations harder because browsers cache the policy.
 
-Bắt đầu ở phạm vi và thời hạn có thể kiểm soát, kiểm kê toàn bộ subdomain, rồi mới tăng thời hạn hoặc đăng ký preload.
+Start with a controllable scope and duration, inventory all subdomains, and only then increase the duration or submit for preloading.
 
-## 12. Thực hành A — Kiểm tra certificate và TLS trong browser
+## 12. Lab A — Inspecting Certificates and TLS in the Browser
 
-Dùng một website HTTPS bạn được phép kiểm tra hoặc staging của chính bạn.
+Use an HTTPS website you are authorized to test or your own staging environment.
 
-1. Mở DevTools → Network và tải lại trang.
-2. Chọn document request chính.
-3. Xác minh URL dùng HTTPS và kiểm tra protocol nếu browser hiển thị.
-4. Mở thông tin certificate từ Security panel hoặc site information.
-5. Kiểm tra hostname/SAN, issuer, thời hạn và certificate chain.
-6. Kiểm tra Console có lỗi certificate, mixed content hoặc tài nguyên bị chặn không.
-7. Ghi lại response headers liên quan như HSTS và CSP.
+1. Open DevTools → Network and reload the page.
+2. Select the main document request.
+3. Verify the URL uses HTTPS and check the protocol if displayed by the browser.
+4. Open certificate information from the Security panel or site information.
+5. Check the hostname/SAN, issuer, validity period, and certificate chain.
+6. Check the Console for certificate errors, mixed content, or blocked resources.
+7. Record relevant response headers such as HSTS and CSP.
 
-Kết quả mong đợi: browser xác minh được certificate cho hostname, request chính dùng HTTPS và không có mixed content ngoài dự kiến.
+Expected result: the browser verifies the certificate for the hostname, the main request uses HTTPS, and there is no unexpected mixed content.
 
-## 13. Thực hành B — Quan sát mixed content
+## 13. Lab B — Observing Mixed Content
 
-Thực hiện trên staging hoặc hai host thử nghiệm do bạn kiểm soát. Không đưa tài nguyên HTTP độc hại vào website production.
+Perform this on staging or two test hosts you control. Do not introduce malicious HTTP resources onto a production website.
 
-1. Phục vụ trang chính qua HTTPS.
-2. Tạo một tham chiếu thử nghiệm tới ảnh HTTP và một tham chiếu tới script HTTP.
-3. Mở trang và quan sát Console.
-4. Kiểm tra Network để xem browser đã block hay upgrade tài nguyên.
-5. Đổi URL tài nguyên sang HTTPS có certificate hợp lệ.
-6. Tải lại và xác nhận warning đã biến mất.
+1. Serve the main page over HTTPS.
+2. Add a test reference to an HTTP image and a reference to an HTTP script.
+3. Open the page and observe the Console.
+4. Inspect the Network panel to see whether the browser blocked or upgraded each resource.
+5. Change the resource URLs to HTTPS with valid certificates.
+6. Reload and confirm that the warnings disappear.
 
-Kết quả mong đợi: browser chặn hoặc nâng cấp tài nguyên tùy loại mixed content và chính sách hiện hành. Sau khi sửa, mọi dependency được tải qua HTTPS.
+Expected result: the browser blocks or upgrades resources depending on the mixed content type and current policy. After fixing, all dependencies load over HTTPS.
 
-## 14. Thực hành C — Kiểm tra cookie Secure, HttpOnly và SameSite
+## 14. Lab C — Inspecting Secure, HttpOnly, and SameSite Cookies
 
-Trên ứng dụng staging có tài khoản test, cấu hình cookie phiên:
+On a staging application with a test account, configure a session cookie:
 
 ```http
 Set-Cookie: __Host-session=test-value; Path=/; Secure; HttpOnly; SameSite=Lax
 ```
 
-Sau đó:
+Then:
 
-1. Mở DevTools → Application/Storage → Cookies.
-2. Xem cookie có cờ Secure, HttpOnly và SameSite như dự kiến.
-3. Trong Console, thử đọc `document.cookie` và xác minh cookie HttpOnly không xuất hiện.
-4. Kiểm tra request HTTPS trong Network có gửi cookie khi đúng phạm vi.
-5. Kiểm tra request HTTP không gửi cookie Secure.
-6. Thử luồng điều hướng cross-site trong môi trường test để hiểu tác động SameSite.
+1. Open DevTools → Application/Storage → Cookies.
+2. Verify the cookie shows the expected `Secure`, `HttpOnly`, and `SameSite` flags.
+3. In the Console, try reading `document.cookie` and confirm the `HttpOnly` cookie does not appear.
+4. Verify in Network that HTTPS requests send the cookie when within scope.
+5. Verify that HTTP requests do not send the `Secure` cookie.
+6. Test cross-site navigation flows in the test environment to observe the effect of `SameSite`.
 
-Không dùng giá trị cookie thật hoặc chia sẻ ảnh chụp chứa session identifier. Hãy xóa dữ liệu test sau khi hoàn thành.
+Do not use real cookie values or share screenshots containing session identifiers. Clean up test data upon completion.
 
-## 15. Thực hành D — Kiểm tra secure context trên local
+## 15. Lab D — Testing Secure Context Locally
 
-Có thể dùng công cụ như `mkcert` để tạo certificate local được máy phát triển tin cậy:
+You can use a tool like `mkcert` to generate local certificates trusted by the development machine:
 
 ```bash
 mkcert -install
 mkcert localhost 127.0.0.1 ::1
 ```
 
-Cấu hình local development server dùng certificate và private key được tạo. Sau đó:
+Configure the local development server to use the generated certificate and private key. Then:
 
-1. Mở trang qua HTTPS trên localhost.
-2. Kiểm tra `window.isSecureContext`.
-3. Kiểm tra các API yêu cầu secure context trong browser mục tiêu.
-4. So sánh với một host HTTP local không thuộc ngoại lệ potentially trustworthy.
-5. Xác minh browser không hiển thị cảnh báo certificate.
-6. Không commit private key hoặc local CA root vào repository.
+1. Open the page over HTTPS on `localhost`.
+2. Check `window.isSecureContext`.
+3. Test APIs that require a secure context in the target browser.
+4. Compare with a local HTTP host that is not covered by the potentially trustworthy exception.
+5. Verify that the browser shows no certificate warning.
+6. Do not commit private keys or the local CA root into the repository.
 
-Localhost được browser xem là potentially trustworthy trong nhiều trường hợp; lab này giúp phân biệt secure context với việc website production có certificate CA công khai.
+`localhost` is treated as potentially trustworthy by browsers in many cases; this lab helps distinguish a secure context from a production website having a public CA certificate.
 
-## 16. Thực hành E — Quan sát HSTS trên hostname thử nghiệm
+## 16. Lab E — Observing HSTS on a Test Hostname
 
-Chỉ thực hiện trên hostname staging riêng do bạn kiểm soát. Không thử HSTS thời hạn dài hoặc preload trên domain production chưa được kiểm kê.
+Perform this only on an isolated staging hostname you control. Do not test long-duration HSTS or preloading on uninventoried production domains.
 
-Trên response HTTPS của hostname thử nghiệm, cấu hình:
+On the test hostname's HTTPS response, configure:
 
 ```http
 Strict-Transport-Security: max-age=300
 ```
 
-1. Mở hostname bằng HTTPS để browser nhận header.
-2. Mở lại hostname bằng HTTP.
-3. Quan sát browser tự nâng cấp sang HTTPS nếu policy đã được lưu.
-4. Kiểm tra response HTTPS vẫn có certificate hợp lệ.
-5. Chờ policy hết hạn hoặc xóa trạng thái HSTS qua công cụ browser dành cho môi trường test.
-6. Thử lại và ghi nhận sự khác biệt.
+1. Open the hostname over HTTPS so the browser receives the header.
+2. Reopen the hostname using HTTP.
+3. Observe the browser automatically upgrading to HTTPS once the policy is cached.
+4. Verify that the HTTPS response still has a valid certificate.
+5. Wait for the policy to expire or clear HSTS state via browser tools intended for test environments.
+6. Retry and note the difference.
 
-HSTS không thể được học từ response HTTP. Thử nghiệm phải bắt đầu bằng một response HTTPS hợp lệ.
+HSTS cannot be learned from an HTTP response. The test must begin with a valid HTTPS response.
 
-## 17. Checklist review HTTPS trong browser
+## 17. Browser HTTPS Review Checklist
 
-| Hạng mục | Câu hỏi cần trả lời |
+| Item | Question to Answer |
 |---|---|
-| URL | Form đăng nhập và trang nhạy cảm có luôn bắt đầu bằng HTTPS không? |
-| TLS | Server hỗ trợ TLS 1.2/1.3 theo cấu hình hiện đại? |
-| Certificate | SAN có khớp hostname, chain đầy đủ và certificate còn hiệu lực? |
-| Trust | Certificate được CA/trust store phù hợp chấp nhận? |
-| Redirect | HTTP được chuyển sang HTTPS trước khi người dùng nhập dữ liệu nhạy cảm? |
-| HSTS | Có `max-age` phù hợp? `includeSubDomains` đã được đánh giá toàn bộ chưa? |
-| Preload | Có thật sự cần preload và đã hiểu quy trình đăng ký/gỡ chưa? |
-| Mixed content | Script, CSS, iframe, fetch, worker và media có dùng HTTPS? |
-| CSP | Có cần `upgrade-insecure-requests` trong giai đoạn migration không? |
-| Cookie | Session cookie có `Secure`, `HttpOnly`, `SameSite` phù hợp? |
-| Origin | Có hiểu HTTP và HTTPS là hai origin khác nhau? |
-| CORS | API cross-origin có policy rõ ràng, không nhầm với TLS? |
-| Secure context | Các API nhạy cảm có được kiểm tra trên HTTPS/localhost? |
-| DevTools | Network, Security và Console không có lỗi ngoài dự kiến? |
-| Infrastructure | TLS có kết thúc tại CDN/proxy? Đường proxy-to-backend có được bảo vệ? |
-| Operations | Có tự động gia hạn certificate và cảnh báo trước ngày hết hạn? |
+| URL | Do login forms and sensitive pages always start on HTTPS? |
+| TLS | Does the server support TLS 1.2/1.3 with modern configuration? |
+| Certificate | Does the SAN match the hostname, is the chain complete, and is the certificate valid? |
+| Trust | Is the certificate accepted by the appropriate CA/trust store? |
+| Redirect | Is HTTP redirected to HTTPS before users enter sensitive data? |
+| HSTS | Is `max-age` appropriate? Has `includeSubDomains` been fully evaluated? |
+| Preload | Is preloading truly needed, and are the submission/removal processes understood? |
+| Mixed content | Do scripts, CSS, iframes, fetch, workers, and media use HTTPS? |
+| CSP | Is `upgrade-insecure-requests` needed during a migration phase? |
+| Cookie | Do session cookies have appropriate `Secure`, `HttpOnly`, and `SameSite` flags? |
+| Origin | Is it understood that HTTP and HTTPS are two distinct origins? |
+| CORS | Do cross-origin APIs have clear policies, without confusing them with TLS? |
+| Secure context | Are sensitive APIs tested over HTTPS/localhost? |
+| DevTools | Are Network, Security, and Console free of unexpected errors? |
+| Infrastructure | Does TLS terminate at a CDN/proxy? Is the proxy-to-backend path protected? |
+| Operations | Are certificate auto-renewal and pre-expiration alerts in place? |
 
-## 18. Câu hỏi tự kiểm tra
+## 18. Self-Check Questions
 
-**1.** HTTPS là gì?  
-**Đáp án:** HTTP được truyền qua TLS để bảo vệ tính bí mật, toàn vẹn và xác thực server của kết nối.
+**1.** What is HTTPS?  
+**Answer:** HTTP transmitted over TLS to protect the confidentiality, integrity, and server authentication of the connection.
 
-**2.** TLS certificate chứng minh website là doanh nghiệp hợp pháp không?  
-**Đáp án:** Không. Certificate xác thực hostname theo PKI; nó không chứng minh nội dung hoặc chủ website đáng tin.
+**2.** Does a TLS certificate prove that a website is a legitimate business?  
+**Answer:** No. A certificate authenticates a hostname under PKI; it does not prove that the content or website owner is trustworthy.
 
-**3.** Browser kiểm tra hostname trong certificate qua trường nào?  
-**Đáp án:** Chủ yếu qua Subject Alternative Name (SAN).
+**3.** Which field in a certificate does the browser primarily check for the hostname?  
+**Answer:** Primarily the Subject Alternative Name (SAN).
 
-**4.** Vì sao server cần gửi intermediate certificate?  
-**Đáp án:** Để browser xây dựng chuỗi tin cậy từ leaf certificate tới root CA được chấp nhận.
+**4.** Why does a server need to send intermediate certificates?  
+**Answer:** So the browser can construct a trust chain from the leaf certificate to an accepted root CA.
 
-**5.** HTTP và HTTPS cùng hostname có phải same-origin không?  
-**Đáp án:** Không. Scheme khác nhau nên origin khác nhau.
+**5.** Are HTTP and HTTPS on the same hostname same-origin?  
+**Answer:** No. Different schemes mean different origins.
 
-**6.** HTTPS có thay thế CORS không?  
-**Đáp án:** Không. TLS bảo vệ kết nối; CORS quyết định JavaScript cross-origin có thể đọc response hay không.
+**6.** Does HTTPS replace CORS?  
+**Answer:** No. TLS protects the connection; CORS determines whether cross-origin JavaScript can read the response.
 
-**7.** Mixed content là gì?  
-**Đáp án:** Trang HTTPS tải một hoặc nhiều tài nguyên qua HTTP, khiến nội dung trang phụ thuộc vào kênh không an toàn.
+**7.** What is mixed content?  
+**Answer:** An HTTPS page loading one or more resources over HTTP, making page content depend on an insecure channel.
 
-**8.** Vì sao browser chặn script HTTP trên trang HTTPS?  
-**Đáp án:** Script có thể bị sửa trên đường truyền và chạy trong context của trang HTTPS, làm mất tính toàn vẹn của ứng dụng.
+**8.** Why do browsers block HTTP scripts on HTTPS pages?  
+**Answer:** Scripts can be modified in transit and execute within the HTTPS page's context, compromising the integrity of the application.
 
-**9.** HSTS khác redirect HTTP sang HTTPS như thế nào?  
-**Đáp án:** Redirect xảy ra sau request HTTP đầu; HSTS trên browser đã biết policy nâng URL trước khi gửi request HTTP.
+**9.** How does HSTS differ from an HTTP-to-HTTPS redirect?  
+**Answer:** A redirect happens after the initial HTTP request; HSTS on a browser that knows the policy upgrades the URL before sending an HTTP request.
 
-**10.** Cookie Secure có thay HttpOnly và SameSite không?  
-**Đáp án:** Không. Secure giới hạn kênh gửi cookie; HttpOnly ngăn JavaScript đọc trực tiếp; SameSite kiểm soát ngữ cảnh gửi cross-site.
+**10.** Does a `Secure` cookie replace `HttpOnly` and `SameSite`?  
+**Answer:** No. `Secure` restricts the transmission channel; `HttpOnly` prevents direct JavaScript reads; `SameSite` controls cross-site sending contexts.
 
-**11.** Vì sao không nên bỏ qua cảnh báo certificate?  
-**Đáp án:** Browser không xác minh được danh tính endpoint; tiếp tục có thể khiến người dùng gửi dữ liệu cho server giả mạo hoặc bị can thiệp.
+**11.** Why should certificate warnings not be bypassed?  
+**Answer:** The browser cannot verify the endpoint's identity; proceeding could cause the user to send data to a spoofed or intercepted server.
 
-**12.** HTTPS có ngăn XSS và CSRF không?  
-**Đáp án:** Không. HTTPS bảo vệ đường truyền; XSS và CSRF cần các biện pháp phòng vệ ở ứng dụng, browser policy và server.
+**12.** Does HTTPS prevent XSS and CSRF?  
+**Answer:** No. HTTPS protects the transport path; XSS and CSRF require defenses at the application, browser policy, and server layers.
 
-## Ghi nhớ
+## Key Takeaways
 
-**HTTPS là HTTP chạy trên TLS; browser chỉ nên gửi dữ liệu nhạy cảm sau khi xác minh được kết nối và certificate của hostname.** TLS cung cấp mã hóa, toàn vẹn và xác thực endpoint, nhưng không chứng minh ứng dụng an toàn hoặc chủ website đáng tin.
+**HTTPS is HTTP over TLS; browsers should send sensitive data only after verifying the connection and the hostname's certificate.** TLS provides encryption, integrity, and endpoint authentication, but does not prove that an application is secure or that a website owner is trustworthy.
 
-HTTP và HTTPS là hai origin khác nhau. Browser chặn nhiều loại mixed content, yêu cầu secure context cho một số API và áp dụng các cookie flags theo mục tiêu riêng. HSTS giúp browser đã ghi nhận policy tự nâng cấp truy cập HTTP; redirect vẫn cần cho tương thích nhưng không bảo vệ request HTTP đầu tiên. Hãy kiểm tra certificate, response headers, cookies và tài nguyên trong DevTools, đồng thời giữ CORS, CSRF protection, XSS prevention và authorization như các lớp bảo vệ độc lập.
-
+HTTP and HTTPS are two distinct origins. Browsers block many types of mixed content, require a secure context for certain APIs, and enforce cookie flags for their respective goals. HSTS allows browsers that have recorded the policy to automatically upgrade HTTP navigations; redirects remain necessary for compatibility but cannot protect the initial HTTP request. Inspect certificates, response headers, cookies, and resources in DevTools, while maintaining CORS, CSRF protection, XSS prevention, and authorization as independent layers of defense.

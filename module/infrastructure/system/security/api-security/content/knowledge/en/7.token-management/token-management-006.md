@@ -1,96 +1,96 @@
-# Revocation, introspection và logout
+# Revocation, introspection, and logout
 
-Một access token được phát hành hợp lệ không nên được tin vô thời hạn. Người dùng có thể đăng xuất, tài khoản có thể bị khóa, refresh token có thể bị đánh cắp, quyền truy cập có thể thay đổi hoặc một thiết bị có thể bị mất. Hệ thống cần cách làm cho credential không còn được chấp nhận và cách để API biết token hiện tại còn hiệu lực hay không.
+A validly issued access token must not be trusted indefinitely. A user may log out, an account may be locked, a refresh token may be stolen, permissions may change, or a device may be lost. Systems need ways to stop credentials from being accepted and ways for APIs to know whether a current token is still valid.
 
-Ba cơ chế thường được dùng là **revocation**, **introspection** và **logout**:
+Three commonly used mechanisms are **revocation**, **introspection**, and **logout**:
 
-- **Revocation** yêu cầu authorization server thu hồi token hoặc credential liên quan.
-- **Introspection** cho resource server hỏi authorization server về trạng thái hiện tại của token.
-- **Logout** kết thúc phiên đăng nhập ở ứng dụng hoặc Identity Provider (OP), đồng thời có thể kích hoạt thu hồi token tùy kiến trúc.
+- **Revocation** asks the authorization server to revoke a token or related credential.
+- **Introspection** lets a resource server ask the authorization server about a token's current status.
+- **Logout** ends the login session at an application or Identity Provider (OP), and may also trigger token revocation depending on the architecture.
 
-Chúng liên quan nhưng không đồng nghĩa. Xóa cookie ở trình duyệt không tự thu hồi access token; thu hồi refresh token không nhất thiết làm JWT access token đang lưu ở client mất hiệu lực ngay; introspection chỉ có tác dụng nếu API thực sự gọi và xử lý kết quả đúng cách.
+They are related, not synonymous. Deleting a browser cookie does not automatically revoke access tokens; revoking a refresh token does not necessarily invalidate JWT access tokens already held by a client immediately; introspection works only if APIs actually call it and handle the result properly.
 
-## 1. Vì sao cần revocation, introspection và logout?
+## 1. Why are revocation, introspection, and logout needed?
 
-Token thường được cấp để client gọi API mà không phải xác thực lại ở mỗi request. Cơ chế này thuận tiện và có thể mở rộng tốt, nhưng tạo ra một câu hỏi vận hành: nếu token bị lộ hoặc quyền thay đổi trước khi token hết hạn, làm sao hệ thống ngừng chấp nhận nó?
+Tokens are typically issued so clients can call APIs without re-authenticating on every request. This pattern is convenient and scalable, but creates an operational question: if a token leaks or permissions change before expiration, how does the system stop accepting it?
 
-Các tình huống thường gặp:
+Common scenarios:
 
-- Người dùng nhấn **Đăng xuất** trên thiết bị dùng chung.
-- Nhân viên rời tổ chức hoặc tài khoản bị quản trị viên vô hiệu hóa.
-- Người dùng đổi mật khẩu hoặc thay đổi phương thức xác thực sau một sự cố.
-- Refresh token bị đánh cắp và có dấu hiệu được sử dụng từ thiết bị khác.
-- API key hoặc client credential bị lộ.
-- Role, scope hoặc quyền trên tenant bị thu hồi.
-- Một phiên đăng nhập cần bị chấm dứt trên tất cả thiết bị.
-- Một service cần xác minh token opaque còn active trước khi phục vụ request nhạy cảm.
+- A user clicks **Log out** on a shared device.
+- An employee leaves the organization or an administrator disables an account.
+- A user changes their password or authentication method after an incident.
+- A refresh token is stolen and shows signs of use from another device.
+- An API key or client credential is leaked.
+- Roles, scopes, or tenant permissions are revoked.
+- A login session must be terminated across all devices.
+- A service must verify that an opaque token is still active before serving a sensitive request.
 
-Nếu hệ thống chỉ dựa vào `exp` của access token, token đã phát hành có thể tiếp tục được chấp nhận đến khi hết hạn, kể cả khi người dùng đã logout hoặc tài khoản đã bị khóa. Đó là một trade-off có thể chấp nhận trong một số hệ thống rủi ro thấp, nhưng cần được quyết định rõ.
+If a system relies solely on an access token's `exp`, issued tokens may continue being accepted until expiration even after the user logs out or the account is disabled. That trade-off may be acceptable in some low-risk systems, but it must be an explicit decision.
 
-### 1.1. Phân biệt ba cơ chế
+### 1.1. Distinguishing the three mechanisms
 
-| Cơ chế | Ai thực hiện? | Mục đích | Ví dụ |
+| Mechanism | Who performs it? | Purpose | Example |
 |---|---|---|---|
-| Revocation | Client yêu cầu authorization server; authorization server thay đổi trạng thái token | Làm token hoặc token family không còn được chấp nhận | Thu hồi refresh token bị lộ |
-| Introspection | Resource server gọi authorization server | Kiểm tra trạng thái và metadata của token | API hỏi token opaque còn `active` không |
-| Logout | User, RP/client hoặc OP khởi tạo theo giao thức | Kết thúc phiên đăng nhập và cập nhật trạng thái phiên | Xóa session local, chuyển tới OIDC end-session endpoint |
+| Revocation | Client requests authorization server; authorization server updates token state | Make a token or token family unacceptable | Revoking a leaked refresh token |
+| Introspection | Resource server calls authorization server | Inspect token status and metadata | API asks whether an opaque token is still `active` |
+| Logout | User, RP/client, or OP initiates per protocol | End login session and update session state | Clear local session, redirect to OIDC end-session endpoint |
 
-Một quy trình logout tốt có thể gọi revocation, nhưng không phải mọi logout đều thu hồi mọi token ở mọi hệ thống. Một token có thể được xác minh offline mà không có trạng thái tập trung; khi đó cần cơ chế khác nếu muốn thu hồi trước `exp`.
+A well-designed logout flow may invoke revocation, yet not every logout revokes every token in every system. A token verified offline lacks centralized state; in that case, another mechanism is needed if revocation before `exp` is required.
 
-## 2. Vòng đời token và các trạng thái cần quản lý
+## 2. Token lifecycle and states to manage
 
-Token thường trải qua các giai đoạn: cấp phát, sử dụng, làm mới, thu hồi và hết hạn. Refresh token và access token có vai trò khác nhau nên trạng thái của chúng cũng cần được quản lý riêng.
+Tokens typically pass through phases: issuance, usage, refresh, revocation, and expiration. Refresh tokens and access tokens have distinct roles, so their states must be managed separately.
 
 ```mermaid
 stateDiagram-v2
     [*] --> ISSUED
-    ISSUED --> ACTIVE: token được chấp nhận
-    ACTIVE --> REFRESHED: refresh thành công / token mới được cấp
-    ACTIVE --> REVOKED: thu hồi hoặc phát hiện compromise
-    ACTIVE --> EXPIRED: hết hạn
-    REFRESHED --> ACTIVE: access token mới
+    ISSUED --> ACTIVE: token accepted
+    ACTIVE --> REFRESHED: refresh succeeded / new token issued
+    ACTIVE --> REVOKED: revoked or compromise detected
+    ACTIVE --> EXPIRED: expired
+    REFRESHED --> ACTIVE: new access token
     REVOKED --> [*]
     EXPIRED --> [*]
 ```
 
-Sơ đồ đơn giản hóa; trong thực tế refresh token rotation có thể tạo một token family với nhiều phiên bản. Một token cũ có thể chuyển sang trạng thái đã dùng (consumed) thay vì chỉ `REVOKED`, và việc tái sử dụng token cũ có thể kích hoạt thu hồi cả family.
+This diagram is simplified; in practice, refresh token rotation can produce a token family with multiple versions. An old token may transition to a consumed state rather than only `REVOKED`, and reusing an old token can trigger revocation of the entire family.
 
-### 2.1. Access token
+### 2.1. Access tokens
 
-Access token được gửi tới resource server để truy cập API. Nó thường có thời hạn ngắn hơn refresh token và được giới hạn bằng audience, scope hoặc permission. Access token có thể là:
+Access tokens are sent to resource servers to access APIs. They generally have shorter lifetimes than refresh tokens and are constrained by audience, scopes, or permissions. An access token may be:
 
-- **JWT/self-contained token:** resource server có thể xác minh chữ ký và claims offline mà không hỏi authorization server ở mỗi request.
-- **Opaque/reference token:** chuỗi không mang claims có thể đọc trực tiếp; resource server thường dùng introspection hoặc cơ chế tra cứu trạng thái để xác minh.
+- **JWT/self-contained token:** resource servers can verify signature and claims offline without querying the authorization server on every request.
+- **Opaque/reference token:** a string carrying no directly readable claims; resource servers typically use introspection or a state-lookup mechanism to verify it.
 
-JWT giúp giảm phụ thuộc mạng trong đường request nhưng khó thu hồi tức thời nếu resource server chỉ xác minh chữ ký và thời hạn. Opaque token dễ quản lý trạng thái tập trung hơn nhưng introspection tạo thêm dependency, latency và yêu cầu availability.
+JWTs reduce network dependency on the request path, but are harder to revoke immediately if resource servers check only signatures and expiration. Opaque tokens simplify centralized state management, yet introspection adds dependency, latency, and availability requirements.
 
-### 2.2. Refresh token
+### 2.2. Refresh tokens
 
-Refresh token dùng để xin access token mới, thường không gửi tới resource API. Nó có giá trị cao vì ai sở hữu refresh token có thể tiếp tục lấy access token trong phạm vi được cấp.
+Refresh tokens are used to request new access tokens and are generally never sent to resource APIs. They carry high value because anyone possessing a refresh token can keep obtaining access tokens within the granted scope.
 
-Refresh token cần được bảo vệ chặt hơn access token:
+Refresh tokens need stronger protection than access tokens:
 
-- Chỉ gửi tới token endpoint của authorization server qua TLS.
-- Gắn với client, user/session và scope/resource policy phù hợp.
-- Có thời hạn idle và absolute hoặc chính sách vòng đời tương đương.
-- Dùng rotation và reuse detection cho public client khi hỗ trợ.
-- Có khả năng thu hồi một token hoặc cả token family.
-- Không ghi token vào log, URL, analytics hoặc error report.
+- Send only to the authorization server's token endpoint over TLS.
+- Bind to the client, user/session, and appropriate scope/resource policy.
+- Enforce idle and absolute lifetimes or equivalent lifecycle policies.
+- Use rotation and reuse detection for public clients where supported.
+- Support revoking an individual token or an entire token family.
+- Never write tokens to logs, URLs, analytics, or error reports.
 
-### 2.3. Session của ứng dụng và session tại Identity Provider
+### 2.3. Application sessions and Identity Provider sessions
 
-Một hệ thống OIDC thường có ít nhất hai trạng thái phiên:
+An OIDC system typically has at least two session states:
 
-- **RP session:** session của ứng dụng relying party, ví dụ cookie đăng nhập tại `shop.example`.
-- **OP session:** session đăng nhập tại OpenID Provider/Identity Provider, ví dụ phiên SSO tại `identity.example`.
+- **RP session:** the relying party application's session, such as a login cookie at `shop.example`.
+- **OP session:** the login session at the OpenID Provider/Identity Provider, such as an SSO session at `identity.example`.
 
-Đóng RP session không nhất thiết đóng OP session. Người dùng có thể logout khỏi một ứng dụng nhưng vẫn đăng nhập tại IdP và các ứng dụng khác. Ngược lại, OP session có thể bị kết thúc nhưng một RP vẫn giữ local session nếu không nhận hoặc không xử lý thông báo logout.
+Closing an RP session does not automatically close an OP session. A user may log out of one application while remaining signed in at the IdP and other applications. Conversely, an OP session may end while an RP still retains a local session if it does not receive or process a logout notification.
 
-## 3. Revocation theo RFC 7009
+## 3. Revocation per RFC 7009
 
-OAuth 2.0 Token Revocation (RFC 7009) định nghĩa endpoint để client yêu cầu authorization server thu hồi token. Endpoint thường được công bố qua metadata của authorization server hoặc tài liệu triển khai.
+OAuth 2.0 Token Revocation (RFC 7009) defines an endpoint for clients to ask the authorization server to revoke a token. The endpoint is typically published in authorization server metadata or implementation documentation.
 
-Ví dụ request:
+Example request:
 
 ```http
 POST /oauth2/revoke HTTP/1.1
@@ -101,53 +101,53 @@ Content-Type: application/x-www-form-urlencoded
 token=<token-value>&token_type_hint=refresh_token
 ```
 
-`token_type_hint` là gợi ý loại token, ví dụ `access_token` hoặc `refresh_token`; authorization server không được dựa vào hint như bằng chứng chắc chắn về loại token. Client authentication phụ thuộc loại client và policy của authorization server. Không đưa token vào query string vì URL thường bị lưu trong log và hệ thống trung gian.
+`token_type_hint` is a hint about the token type, such as `access_token` or `refresh_token`; the authorization server must not rely on the hint as definitive proof of token type. Client authentication depends on client type and authorization server policy. Never place tokens in query strings because URLs are frequently recorded in logs and intermediaries.
 
-### 3.1. Endpoint revocation làm gì?
+### 3.1. What does the revocation endpoint do?
 
-Khi nhận request, authorization server cần:
+Upon receiving a request, the authorization server must:
 
-1. Xác thực client theo cơ chế được cấu hình nếu endpoint yêu cầu.
-2. Kiểm tra request và token parameter.
-3. Xác định token thuộc client/user/session nào và có thể thu hồi theo quyền của caller không.
-4. Đánh dấu token hoặc trạng thái liên quan là revoked/inactive.
-5. Áp dụng chính sách với token liên quan, ví dụ refresh token family hoặc grant.
-6. Ghi audit event cần thiết mà không lưu token nguyên văn.
+1. Authenticate the client via the configured mechanism if required by the endpoint.
+2. Validate the request and token parameter.
+3. Identify which client/user/session owns the token and whether the caller is authorized to revoke it.
+4. Mark the token or associated state as revoked/inactive.
+5. Apply policy to related tokens, such as the refresh token family or grant.
+6. Record required audit events without storing the raw token.
 
-Theo RFC 7009, response thành công `200 OK` được trả về cả khi token đã bị thu hồi trước đó hoặc token không hợp lệ/không được nhận diện. Điều này giúp endpoint idempotent và tránh tạo oracle cho phép caller dò token có tồn tại hay không. Lỗi client authentication hoặc request không hợp lệ vẫn có thể trả lỗi theo giao thức.
+Per RFC 7009, a `200 OK` success response is returned even if the token was already revoked or is invalid/unrecognized. This keeps the endpoint idempotent and avoids creating an oracle allowing callers to probe whether a token exists. Client authentication errors or malformed requests may still return protocol errors.
 
-Ví dụ response:
+Example response:
 
 ```http
 HTTP/1.1 200 OK
 Content-Length: 0
 ```
 
-Client không nên diễn giải `200` là bằng chứng token chắc chắn đã tồn tại. Nó có nghĩa authorization server đã xử lý yêu cầu theo semantics của revocation endpoint.
+Clients must not interpret `200` as proof that the token definitely existed. It means the authorization server processed the request according to revocation endpoint semantics.
 
-### 3.2. Thu hồi access token và refresh token
+### 3.2. Revoking access tokens and refresh tokens
 
-Khi thu hồi refresh token, authorization server có thể cần vô hiệu hóa token family hoặc grant liên quan theo chính sách. Việc thu hồi refresh token ngăn client lấy access token mới, nhưng access token đã phát hành có thể vẫn còn hiệu lực cho tới `exp` nếu resource server xác minh offline.
+When revoking a refresh token, the authorization server may need to invalidate the related token family or grant per policy. Revoking a refresh token prevents the client from obtaining new access tokens, yet already-issued access tokens may remain valid until `exp` if resource servers verify offline.
 
-RFC 7009 quy định thêm quan hệ giữa các token cùng authorization grant: khi thu hồi refresh token, authorization server **SHOULD** thu hồi các access token được cấp dựa trên cùng grant nếu server hỗ trợ thu hồi access token. Khi thu hồi access token, server **MAY** thu hồi refresh token liên quan. Cách triển khai cụ thể vẫn cần được kiểm tra vì resource server xác minh JWT offline có thể không nhận ra trạng thái mới nếu không có introspection, denylist hoặc cơ chế state check.
+RFC 7009 further specifies the relationship among tokens under the same authorization grant: when revoking a refresh token, the authorization server **SHOULD** revoke access tokens issued based on that same grant if the server supports revoking access tokens. When revoking an access token, the server **MAY** revoke related refresh tokens. Specific implementation behavior must still be verified because resource servers validating JWTs offline may not notice the new state without introspection, denylists, or state checks.
 
-Khi thu hồi access token opaque, resource server có thể phát hiện trạng thái inactive qua introspection hoặc trạng thái server-side. Với JWT access token, kết quả phụ thuộc cách resource server kiểm tra revocation: nếu chỉ verify chữ ký và `exp`, nó không tự biết token đã bị thu hồi.
+When revoking an opaque access token, resource servers can detect its inactive state via introspection or server-side state. For JWT access tokens, the outcome depends on how resource servers check revocation: if they verify only signature and `exp`, they will not automatically know the token was revoked.
 
-Do đó, khi thiết kế logout hoặc incident response, cần nói rõ “thu hồi token” bao gồm những loại nào và API nhận biết thay đổi trong bao lâu.
+Therefore, when designing logout or incident response, explicitly state which token types are included in "revoking tokens" and how quickly APIs observe the change.
 
-### 3.3. Thu hồi token family
+### 3.3. Revoking token families
 
-Với refresh token rotation, mỗi lần refresh thành công server cấp refresh token mới và đánh dấu token cũ đã dùng. Các token này liên kết thành một family/session. Nếu token cũ xuất hiện lần nữa, có thể là dấu hiệu token bị sao chép và sử dụng đồng thời.
+With refresh token rotation, each successful refresh issues a new refresh token and marks the old one as used. These tokens are linked into a family/session. If an old token reappears, it may indicate the token was copied and used concurrently.
 
-Một policy thường dùng là thu hồi toàn bộ family khi phát hiện reuse. Điều này có thể làm user phải đăng nhập lại trên thiết bị tương ứng, nhưng giảm khả năng attacker tiếp tục refresh. Cần lưu quan hệ family, trạng thái token đã dùng và sự kiện reuse một cách an toàn.
+A common policy is revoking the entire family when reuse is detected. This may force the user to log in again on that device, but prevents an attacker from continuing to refresh. Store family relationships, consumed token states, and reuse events securely.
 
-Không phải mọi lần refresh thất bại đều chứng minh compromise. Client có thể retry do timeout và vô tình gửi lại token đã rotate. Hệ thống cần thiết kế idempotency/grace behavior cẩn thận, nhưng không được mở một cửa sổ reuse quá rộng làm mất ý nghĩa rotation.
+Not every failed refresh proves compromise. A client may retry due to a timeout and inadvertently resend an already-rotated token. Design idempotency/grace behavior carefully, without opening a wide reuse window that defeats rotation.
 
-## 4. Introspection theo RFC 7662
+## 4. Introspection per RFC 7662
 
-OAuth 2.0 Token Introspection (RFC 7662) cho phép resource server hỏi authorization server về trạng thái hiện tại của token. Đây là lựa chọn phổ biến với opaque/reference token, nhưng cũng có thể dùng cho JWT nếu kiến trúc muốn kiểm tra trạng thái tập trung.
+OAuth 2.0 Token Introspection (RFC 7662) lets a resource server ask the authorization server about a token's current state. This is a common choice for opaque/reference tokens, though it can also be used for JWTs if the architecture wants centralized status checks.
 
-Ví dụ request:
+Example request:
 
 ```http
 POST /oauth2/introspect HTTP/1.1
@@ -158,11 +158,11 @@ Content-Type: application/x-www-form-urlencoded
 token=<token-value>&token_type_hint=access_token
 ```
 
-Introspection endpoint thường yêu cầu xác thực resource server/client để tránh cho bất kỳ caller nào tra cứu trạng thái token. Authorization server trả metadata của token theo quyền và profile đã định nghĩa.
+The introspection endpoint generally requires resource server/client authentication so arbitrary callers cannot query token states. The authorization server returns token metadata according to defined permissions and profiles.
 
-### 4.1. Response `active`
+### 4.1. The `active` response
 
-Ví dụ token đang active:
+Example active token:
 
 ```json
 {
@@ -179,7 +179,7 @@ Ví dụ token đang active:
 }
 ```
 
-Ví dụ token không active:
+Example inactive token:
 
 ```json
 {
@@ -187,128 +187,128 @@ Ví dụ token không active:
 }
 ```
 
-Resource server chỉ được tin metadata sau khi gọi introspection endpoint đã xác thực qua kênh an toàn và kiểm tra response theo hợp đồng. `active: true` không tự cấp quyền trên mọi object; API vẫn cần kiểm tra audience, scope, permission, tenant và object authorization theo policy.
+The resource server may trust metadata only after calling an authenticated introspection endpoint over a secure channel and validating the response against contract. `active: true` does not automatically authorize every object; the API still needs to verify audience, scopes, permissions, tenant, and object-level authorization per policy.
 
-### 4.2. Khi nào token được xem là active?
+### 4.2. When is a token considered active?
 
-Authorization server quyết định trạng thái active dựa trên chính sách và dữ liệu quản lý token. Có thể bao gồm token đã được phát hành, chưa hết hạn, chưa bị thu hồi, thuộc client/grant hợp lệ và đáp ứng các điều kiện cần thiết.
+The authorization server determines `active` state from policy and token management data. Criteria may include that the token was issued, has not expired, has not been revoked, belongs to a valid client/grant, and satisfies required conditions.
 
-Resource server cần kiểm tra các thuộc tính có liên quan đến API, chẳng hạn:
+The resource server should verify attributes relevant to the API, such as:
 
-- `active` phải là `true`.
-- `aud` phù hợp với resource server hoặc API hiện tại nếu profile cung cấp.
-- `iss` là issuer được tin cậy.
-- `exp` chưa qua thời hạn nếu được trả về.
-- `scope` hoặc permission đáp ứng action đang yêu cầu.
-- `client_id`/`sub` phù hợp với loại principal và chính sách.
+- `active` must be `true`.
+- `aud` matches the current resource server or API if provided by the profile.
+- `iss` is a trusted issuer.
+- `exp` has not passed if returned.
+- `scope` or permissions satisfy the requested action.
+- `client_id`/`sub` align with principal type and policy.
 
-Không nên giả định mọi authorization server trả đầy đủ cùng một tập claim. Hãy thống nhất profile introspection giữa issuer và resource server.
+Do not assume every authorization server returns the exact same set of claims. Standardize the introspection profile between issuer and resource servers.
 
-### 4.3. Introspection và cache
+### 4.3. Introspection and caching
 
-Gọi introspection ở mỗi request giúp trạng thái thu hồi có thể được phản ánh nhanh hơn, nhưng tạo thêm network call và phụ thuộc vào authorization server. Nhiều hệ thống cache kết quả introspection trong một khoảng thời gian ngắn.
+Calling introspection on every request reflects revocation status faster, but adds network calls and dependency on the authorization server. Many systems cache introspection results briefly.
 
-TTL cache tạo ra trade-off:
+Cache TTL introduces a trade-off:
 
-- TTL dài giảm tải và latency nhưng token bị thu hồi có thể tiếp tục được chấp nhận trong khoảng TTL.
-- TTL ngắn giúp phát hiện revocation nhanh hơn nhưng tăng tải và độ nhạy với outage.
-- Không cache lâu hơn thời hạn token còn lại.
-- Có thể cần invalidate cache qua event khi token/session bị thu hồi.
-- Cache key cần dùng fingerprint an toàn của token hoặc cơ chế nội bộ phù hợp; không đưa token nguyên văn vào log hoặc metric.
+- Long TTLs reduce load and latency, but revoked tokens may still be accepted during the TTL window.
+- Short TTLs detect revocation faster, but raise load and sensitivity to outages.
+- Never cache longer than the token's remaining lifetime.
+- Event-driven cache invalidation may be needed when tokens/sessions are revoked.
+- Cache keys must use a safe token fingerprint or appropriate internal key; never put raw tokens into logs or metrics.
 
-Ví dụ, nếu introspection cache có TTL 60 giây, một token bị thu hồi ngay sau lần cache active có thể vẫn được chấp nhận tối đa gần 60 giây, tùy cách hệ thống làm mới và invalidation. Đây phải là một giới hạn rủi ro được chấp nhận rõ ràng, không phải một chi tiết bị bỏ qua.
+For example, if an introspection cache has a 60-second TTL, a token revoked immediately after being cached as active may still be accepted for up to nearly 60 seconds, depending on refresh and invalidation design. This must be an explicitly accepted risk bound, not an overlooked detail.
 
-### 4.4. Introspection endpoint bị lỗi
+### 4.4. When the introspection endpoint fails
 
-Nếu authorization server không phản hồi, resource server phải có chính sách failure rõ ràng. Với API nhạy cảm, thường nên fail closed: không có kết quả xác minh mới thì từ chối hoặc tạm thời không phục vụ request. Một số hệ thống có thể dùng kết quả cache còn trong TTL đã định nghĩa; không được tự chuyển sang tin token chưa xác minh.
+If the authorization server does not respond, the resource server must have a clear failure policy. For sensitive APIs, fail closed is usually preferred: without a fresh verification result, reject or temporarily decline requests. Some systems may use cached results within a defined stale TTL; never fall back to trusting unverified tokens.
 
-Nên áp dụng timeout, circuit breaker, connection pool giới hạn và monitoring. Introspection endpoint là dependency bảo mật quan trọng; nếu không thiết kế năng lực và HA phù hợp, nó có thể trở thành bottleneck cho toàn bộ API.
+Apply timeouts, circuit breakers, bounded connection pools, and monitoring. The introspection endpoint is a critical security dependency; without proper capacity and HA design, it can become a bottleneck for the entire API.
 
-## 5. JWT revocation và các lựa chọn thiết kế
+## 5. JWT revocation and design options
 
-JWT access token có thể được xác minh offline bằng chữ ký và claims. Đây là ưu điểm về hiệu năng và khả năng hoạt động độc lập, nhưng token self-contained không tự biết trạng thái thu hồi mới nhất.
+JWT access tokens can be verified offline via signatures and claims. This provides performance and independence benefits, yet self-contained tokens do not automatically know the latest revocation state.
 
-Các lựa chọn thường gặp:
+Common options:
 
-| Cách làm | Cách hoạt động | Trade-off |
+| Approach | How it works | Trade-off |
 |---|---|---|
-| Access token ngắn hạn | Chờ token hết hạn; refresh token bị thu hồi để ngăn cấp token mới | Đơn giản, nhưng không thu hồi tức thời |
-| Introspection | API hỏi authorization server về trạng thái token | Tập trung, có thêm latency và dependency |
-| Denylist theo `jti` | API kiểm tra token ID có nằm trong danh sách thu hồi không | Thu hồi chọn lọc, cần store/cache phân tán và TTL |
-| Token/session version | So sánh version trong token với version hiện tại của user/session | Thu hồi theo user/session, cần truy cập trạng thái |
-| Signing key rotation | Loại bỏ một signing key để vô hiệu hóa mọi token ký bằng key đó | Phạm vi ảnh hưởng rộng, không phù hợp thu hồi một token riêng lẻ |
+| Short-lived access token | Wait for token expiry; revoke refresh token to stop new issuances | Simple, but not immediate revocation |
+| Introspection | API queries authorization server for token status | Centralized, adds latency and dependency |
+| Denylist by `jti` | API checks whether token ID is in a revoked list | Selective revocation; requires distributed store/cache and TTL |
+| Token/session version | Compare token version against current user/session version | Revokes per user/session; requires state lookup |
+| Signing key rotation | Remove a signing key to invalidate all tokens signed with it | Broad blast radius; unsuitable for revoking a single token |
 
-### 5.1. Short-lived access token
+### 5.1. Short-lived access tokens
 
-Một thiết kế phổ biến là access token sống ngắn, refresh token được bảo vệ và có thể thu hồi. Khi logout, client xóa access token khỏi nơi lưu, server thu hồi refresh token/session. Access token đã cấp có thể tiếp tục hoạt động đến `exp` nếu resource server không kiểm tra trạng thái tập trung.
+A common design uses short-lived access tokens paired with protected, revocable refresh tokens. On logout, the client deletes the access token from storage and the server revokes the refresh token/session. Already-issued access tokens may continue working until `exp` if resource servers do not check centralized state.
 
-Thời hạn cần cân bằng giữa rủi ro và trải nghiệm. Token quá dài tăng cửa sổ bị lợi dụng; token quá ngắn có thể làm tăng refresh traffic và phụ thuộc IdP. Không có một giá trị TTL phù hợp cho mọi ứng dụng.
+Lifetimes must balance risk and user experience. Too long increases the abuse window; too short increases refresh traffic and IdP dependency. No single TTL fits every application.
 
-### 5.2. Denylist theo `jti`
+### 5.2. Denylist by `jti`
 
-Nếu JWT có claim `jti` duy nhất, authorization server có thể phát sự kiện thu hồi để resource server thêm `jti` vào denylist. API kiểm tra denylist sau khi verify chữ ký và claims.
+If JWTs carry a unique `jti` claim, the authorization server can publish revocation events so resource servers add `jti` to a denylist. APIs check the denylist after verifying signature and claims.
 
-Các lưu ý:
+Considerations:
 
-- Chỉ tin `jti` sau khi token đã được xác minh.
-- Denylist entry cần tồn tại ít nhất đến thời điểm token hết hạn.
-- Dùng storage phân tán và cơ chế invalidation nhất quán giữa các instance.
-- Không ghi raw token làm key; dùng identifier/fingerprint phù hợp.
-- Có kế hoạch khi denylist store lỗi hoặc không truy cập được.
+- Trust `jti` only after the token has been verified.
+- Denylist entries must persist at least until the token expires.
+- Use distributed storage and consistent invalidation across instances.
+- Never use raw tokens as keys; use an appropriate identifier/fingerprint.
+- Have a fallback plan when the denylist store fails or is unreachable.
 
-Denylist giúp thu hồi một token cụ thể nhưng tạo một lookup trạng thái trên đường request, làm giảm phần nào lợi thế offline của JWT.
+Denylists enable revoking individual tokens, yet introduce a state lookup on the request path, partially trading away JWT offline benefits.
 
-### 5.3. Token version hoặc session version
+### 5.3. Token version or session version
 
-Một user/session có thể có `tokenVersion` hoặc `sessionVersion`. Token chứa version tại thời điểm cấp; API so sánh với version hiện tại trong store. Khi logout all sessions, đổi password hoặc khóa tài khoản, server tăng version để token cũ không còn khớp.
+A user or session can maintain a `tokenVersion` or `sessionVersion`. Tokens carry the version at issuance; APIs compare it against the current version in a store. On logout-all-sessions, password change, or account lockout, the server increments the version so old tokens no longer match.
 
-Cách này hữu ích khi cần thu hồi nhiều token theo user/session, nhưng đòi hỏi cache hoặc database lookup. Nếu version được cache lâu, revocation cũng bị trễ tương ứng. Cần xác định version áp dụng toàn user, từng session hay từng client.
+This works well when revoking many tokens per user or session, though it requires a cache or database lookup. If versions are cached for long periods, revocation is delayed accordingly. Define clearly whether versioning applies per user, per session, or per client.
 
-### 5.4. Không dùng signing key rotation để thu hồi một token thông thường
+### 5.4. Do not use signing key rotation for routine single-token revocation
 
-Xoay hoặc loại bỏ signing key có thể làm nhiều JWT bị từ chối cùng lúc. Đây là biện pháp khẩn cấp khi private signing key bị lộ hoặc cần ngừng tin một key, không phải lựa chọn mặc định để logout một user. Nó có thể làm gián đoạn mọi client và service đang sử dụng token ký bằng key đó.
+Rotating or removing a signing key rejects many JWTs simultaneously. It is an emergency measure when a private signing key is compromised or must no longer be trusted—not a default mechanism to log out one user. Doing so can disrupt all clients and services using tokens signed by that key.
 
-## 6. Logout ở ứng dụng: kết thúc local session
+## 6. Application logout: ending local sessions
 
-Trong ứng dụng web dùng session cookie, logout cần vô hiệu hóa session phía server và xóa cookie phía client. Chỉ xóa cookie trên trình duyệt là chưa đủ nếu session ID bị sao chép hoặc attacker đã có bản sao.
+In web applications using session cookies, logout must invalidate the server-side session and clear the client-side cookie. Simply deleting the cookie in the browser is insufficient if the session ID was copied or an attacker already holds a copy.
 
-Một luồng logout local:
+A local logout flow:
 
-1. Xác thực session hiện tại.
-2. Đánh dấu session ID hoặc session record là revoked/invalid trong session store.
-3. Thu hồi refresh token hoặc token family gắn với session nếu kiến trúc sử dụng.
-4. Xóa cookie bằng `Set-Cookie` với cùng tên, path và domain phù hợp, đồng thời giữ các thuộc tính bảo mật.
-5. Hủy cache/session state liên quan và ghi audit event.
-6. Chuyển user tới trang đã logout hoặc trả response phù hợp.
+1. Authenticate the current session.
+2. Mark the session ID or session record as revoked/invalid in the session store.
+3. Revoke associated refresh tokens or token families if used by the architecture.
+4. Clear the cookie via `Set-Cookie` matching the original name, path, and domain while preserving security attributes.
+5. Invalidate related caches/session state and record an audit event.
+6. Redirect the user to a signed-out page or return an appropriate response.
 
-Ví dụ:
+Example:
 
 ```http
 Set-Cookie: __Host-session=; Path=/; Max-Age=0; Secure; HttpOnly; SameSite=Lax
 ```
 
-Cookie cần được xóa với thuộc tính phù hợp với cookie ban đầu. Nếu session được lưu trong Redis hoặc database, cần xóa/đánh dấu trạng thái phía server để cookie cũ không còn dùng được.
+Cookies must be cleared using attributes matching the original cookie. If sessions are stored in Redis or a database, delete or mark state server-side so old cookies stop working.
 
-### 6.1. Logout và CSRF
+### 6.1. Logout and CSRF
 
-Nếu logout endpoint dùng cookie tự động gửi, hãy xem xét CSRF và các request cross-site không mong muốn. Logout CSRF thường ít nghiêm trọng hơn hành động tài chính, nhưng có thể gây gián đoạn hoặc tạo điều kiện cho phishing. Với các thao tác thay đổi trạng thái phiên hoặc token, áp dụng chính sách CSRF phù hợp với kiến trúc cookie/session.
+If a logout endpoint relies on automatically sent cookies, evaluate CSRF and unwanted cross-site requests. Logout CSRF is usually less severe than financial actions, yet it can cause disruption or aid phishing. For endpoints modifying session or token state, apply CSRF protections appropriate to the cookie/session architecture.
 
-Logout endpoint nên dùng semantics rõ ràng và idempotent: gọi nhiều lần không tạo lỗi bảo mật hoặc khôi phục session. Không nên dùng `GET` để thực hiện thao tác logout nếu có thể tránh, vì prefetch/crawler có thể kích hoạt request GET ngoài ý muốn.
+Logout endpoints should have clear, idempotent semantics: repeated calls must not create security errors or restore sessions. Avoid using `GET` for logout actions whenever possible, as prefetches or crawlers can trigger unintended `GET` requests.
 
-## 7. Logout với OpenID Connect
+## 7. Logout with OpenID Connect
 
-Trong OIDC, ứng dụng thường là Relying Party (RP), còn Identity Provider là OpenID Provider (OP). RP-Initiated Logout cho phép RP chuyển user tới endpoint logout của OP để kết thúc hoặc yêu cầu kết thúc OP session.
+In OIDC, an application is typically the Relying Party (RP), and the Identity Provider is the OpenID Provider (OP). RP-Initiated Logout allows the RP to redirect the user to the OP's logout endpoint to end or request ending the OP session.
 
 ### 7.1. RP-Initiated Logout
 
-RP có thể lấy `end_session_endpoint` từ OpenID Provider metadata. Request logout có thể chứa:
+The RP can obtain `end_session_endpoint` from OpenID Provider metadata. Logout requests may include:
 
-- `id_token_hint`: ID token gần đây để OP nhận diện phiên/user liên quan.
-- `post_logout_redirect_uri`: URI đã đăng ký để chuyển user về sau logout.
-- `state`: giá trị do RP tạo để liên kết response/redirect với yêu cầu logout.
-- `client_id`: có thể được dùng theo profile/triển khai, đặc biệt khi không có `id_token_hint`.
+- `id_token_hint`: a recent ID token so the OP identifies the relevant session/user.
+- `post_logout_redirect_uri`: a pre-registered URI to redirect the user back to after logout.
+- `state`: a value generated by the RP to correlate the response/redirect with the logout request.
+- `client_id`: may be used per profile/implementation, especially when `id_token_hint` is omitted.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ```http
 GET https://identity.example.com/logout?
@@ -317,53 +317,53 @@ GET https://identity.example.com/logout?
   state=<random-state>
 ```
 
-`post_logout_redirect_uri` phải được kiểm tra theo danh sách URI đã đăng ký. Không chấp nhận redirect URL tùy ý do client gửi vì có thể tạo open redirect hoặc chuyển user tới trang giả mạo.
+`post_logout_redirect_uri` must be validated against registered URIs. Never accept arbitrary client-supplied redirect URLs, as that enables open redirects or sending users to phishing pages.
 
-RP-Initiated Logout có thể được gửi bằng GET hoặc POST tùy khả năng của OP. Nếu dùng GET, `id_token_hint` nằm trong URL và có nguy cơ xuất hiện trong access log, browser history hoặc telemetry; cần redaction ở proxy/logging và tránh gửi URL đó tới analytics hoặc bên thứ ba. Dùng POST form khi OP hỗ trợ có thể giảm việc token xuất hiện trong URL, nhưng vẫn phải bảo vệ request và log.
+RP-Initiated Logout can use GET or POST depending on OP support. With GET, `id_token_hint` appears in the URL and risks appearing in access logs, browser history, or telemetry; redact at proxies/logs and avoid sending such URLs to analytics or third parties. Using a POST form when supported by the OP reduces token exposure in URLs, though requests and logs must still be protected.
 
-RP nên kết thúc local session của mình và xóa cookie trước hoặc trong quy trình điều hướng logout, theo kiến trúc. Sau khi quay lại, RP xác minh `state` nếu có response/redirect binding theo profile.
+The RP should terminate its local session and clear cookies before or during the logout redirect flow, depending on architecture. Upon returning, the RP verifies `state` if response/redirect binding applies per profile.
 
-### 7.2. Logout tại OP không tự động thu hồi mọi access token
+### 7.2. Logging out at the OP does not automatically revoke all access tokens
 
-Kết thúc OP session có thể khiến lần đăng nhập SSO tiếp theo yêu cầu tương tác lại, nhưng không tự động bảo đảm mọi access token đã phát hành bị thu hồi ngay. Token có thể vẫn hợp lệ theo `exp`, introspection state hoặc policy của authorization server.
+Ending the OP session may force interactive sign-in on the next SSO attempt, yet it does not automatically guarantee all issued access tokens are revoked immediately. Tokens may remain valid under `exp`, introspection state, or authorization server policy.
 
-Nếu cần logout đồng thời thu hồi token, RP cần dùng revocation endpoint hoặc cơ chế session/token management mà authorization server cung cấp. Phải xác định token nào bị thu hồi: refresh token, access token, token family hay grant. Không nên hứa “logout khỏi mọi nơi” nếu chỉ mới xóa cookie local.
+If logout must also revoke tokens, the RP needs to call the revocation endpoint or session/token management mechanisms provided by the authorization server. Explicitly specify which tokens are revoked: refresh tokens, access tokens, token families, or grants. Never promise "logged out everywhere" if only local cookies were cleared.
 
-## 8. Front-channel logout và back-channel logout
+## 8. Front-channel logout and back-channel logout
 
-OIDC có các cơ chế để OP thông báo tới các RP khi một session kết thúc. Hai cách phổ biến có đặc điểm khác nhau.
+OIDC defines mechanisms for the OP to notify RPs when a session ends. Two common approaches have distinct traits.
 
-| Cơ chế | Cách thông báo | Ưu điểm | Hạn chế |
+| Mechanism | Notification method | Advantages | Limitations |
 |---|---|---|---|
-| Front-channel logout | OP điều hướng hoặc tải nội dung logout của RP qua trình duyệt | Có thể tận dụng browser session/context | Phụ thuộc trình duyệt, iframe/cookie policy và việc trang thực sự được tải |
-| Back-channel logout | OP gửi Logout Token trực tiếp tới endpoint của RP qua server-to-server | Không phụ thuộc browser đang mở trang | Cần endpoint server-to-server, xác minh Logout Token và quản lý session mapping |
+| Front-channel logout | OP navigates or loads RP logout URLs via browser | Can leverage browser session/context | Depends on browser, iframe/cookie policies, and pages actually loading |
+| Back-channel logout | OP sends a Logout Token directly to RP endpoint server-to-server | Does not depend on open browser pages | Requires server-to-server endpoint, Logout Token verification, and session mapping |
 
 ### 8.1. Front-channel logout
 
-Front-channel logout thường dùng browser để thông báo tới các RP. RP cần xác định session liên quan và kết thúc local session. Tuy nhiên, trình duyệt có thể chặn third-party cookies, iframe hoặc nội dung cross-site; user có thể đóng tab hoặc mạng bị ngắt. Vì vậy, không nên chỉ dựa vào front-channel nếu cần bảo đảm thu hồi phiên ở server.
+Front-channel logout typically uses the browser to notify RPs. Each RP must identify the corresponding session and end its local session. However, browsers may block third-party cookies, iframes, or cross-site content; users may close tabs or lose connectivity. Therefore, do not rely solely on front-channel logout when guaranteed server-side session revocation is needed.
 
 ### 8.2. Back-channel logout
 
-Back-channel logout cho phép OP gửi Logout Token tới endpoint của RP qua kênh server-to-server. RP phải xác minh Logout Token theo OIDC Back-Channel Logout specification, gồm chữ ký, issuer, audience, thời gian và các claim/event bắt buộc.
+Back-channel logout enables the OP to send a Logout Token to an RP endpoint over a server-to-server channel. The RP must verify the Logout Token per the OIDC Back-Channel Logout specification, including signature, issuer, audience, timestamps, and required claims/events.
 
-Logout Token thường mang thông tin liên kết session/user như `sid` và/hoặc `sub`, cùng event claim cho back-channel logout. RP dùng các giá trị đã xác minh để tìm và vô hiệu hóa local session tương ứng. Theo Back-Channel Logout specification, token cần có các claim bắt buộc như `iss`, `aud`, `iat`, `jti`, `events` và ít nhất một trong `sid` hoặc `sub`; `nonce` không được xuất hiện. Không nên chấp nhận một POST chỉ chứa `userId` hoặc `sid` do caller tự gửi mà không có Logout Token hợp lệ.
+Logout Tokens typically carry session/user correlation claims such as `sid` and/or `sub`, alongside the back-channel logout event claim. The RP uses verified values to locate and invalidate matching local sessions. Per the Back-Channel Logout specification, the token must include required claims such as `iss`, `aud`, `iat`, `jti`, `events`, and at least one of `sid` or `sub`; `nonce` must not be present. Never accept a plain POST containing only `userId` or `sid` sent by a caller without a valid Logout Token.
 
-Các nguyên tắc:
+Principles:
 
-- Xác minh issuer và audience đúng RP.
-- Xác minh chữ ký bằng key của OP đã tin cậy và xử lý key rotation.
-- Kiểm tra claim/event theo specification; Logout Token có quy tắc riêng và không nên áp dụng máy móc validator của ID token thông thường.
-- Yêu cầu các claim bắt buộc và từ chối Logout Token có `nonce`.
-- Kiểm tra `iat`, `jti` và chống replay theo policy.
-- Liên kết `sid`/`sub` với local session; chỉ thu hồi phạm vi phù hợp.
-- Xử lý idempotent nếu cùng Logout Token được gửi lại.
-- Ghi audit nhưng không log token nguyên văn.
+- Verify issuer and audience match the RP.
+- Verify signature using trusted OP keys and support key rotation.
+- Check claims/events per specification; Logout Tokens have distinct rules and should not blindly reuse standard ID token validators.
+- Require mandatory claims and reject Logout Tokens containing `nonce`.
+- Verify `iat`, `jti`, and replay protection per policy.
+- Map `sid`/`sub` to local sessions; revoke only the appropriate scope.
+- Handle idempotently if the same Logout Token is delivered again.
+- Record audits without logging raw tokens.
 
-## 9. Logout all sessions và quản lý thiết bị
+## 9. Logout all sessions and device management
 
-Nhiều ứng dụng cung cấp chức năng “Đăng xuất khỏi tất cả thiết bị” hoặc trang quản lý session. Để thực hiện đúng, hệ thống cần lưu quan hệ giữa user, session, refresh token family và client/device.
+Many applications offer "Log out of all devices" or a session management page. To implement this properly, the system must store relationships among user, session, refresh token family, and client/device.
 
-Một bản ghi session có thể gồm:
+A session record might include:
 
 ```text
 sessionId
@@ -373,36 +373,36 @@ createdAt
 lastSeenAt
 authTime
 authenticationMethods
-deviceLabel (nếu có và được phép lưu)
+deviceLabel (if available and permitted to store)
 status
 refreshTokenFamilyId
 ```
 
-Không nên lưu access token/refresh token nguyên văn trong danh sách session để hiển thị cho người dùng. Có thể dùng session ID hoặc identifier nội bộ, fingerprint và metadata tối thiểu.
+Never store raw access/refresh tokens in session listings displayed to users. Use session IDs or internal identifiers, fingerprints, and minimal metadata.
 
-### 9.1. Logout một thiết bị
+### 9.1. Logging out one device
 
-Khi user chọn logout một thiết bị, server thu hồi session/refresh token family tương ứng, xóa cookie/session ở thiết bị hiện tại nếu đó là thiết bị đang sử dụng và phát sự kiện để resource server cập nhật cache/denylist khi cần.
+When a user logs out a single device, the server revokes the corresponding session/refresh token family, clears cookies/sessions on the current device if it is the active one, and publishes events so resource servers update caches/denylists as needed.
 
-### 9.2. Logout tất cả thiết bị
+### 9.2. Logging out all devices
 
-Một luồng logout-all có thể:
+A logout-all flow may:
 
-1. Yêu cầu authentication hiện tại và step-up nếu policy cần.
-2. Tăng session/token version hoặc đánh dấu mọi session đang active là revoked.
-3. Thu hồi các refresh token family liên quan.
-4. Phát event invalidation tới các service cần biết.
-5. Kết thúc local session của thiết bị hiện tại.
-6. Nếu cần, khởi tạo OP logout hoặc revoke grant theo cơ chế OIDC/OAuth.
-7. Ghi audit và thông báo cho user.
+1. Verify current authentication and require step-up if policy mandates.
+2. Increment session/token version or mark all active sessions as revoked.
+3. Revoke associated refresh token families.
+4. Publish invalidation events to interested services.
+5. Terminate the current device's local session.
+6. If needed, initiate OP logout or revoke grants per OIDC/OAuth mechanisms.
+7. Record audits and notify the user.
 
-Nếu access token là JWT được xác minh offline, logout-all có thể không làm các JWT đang lưu ở thiết bị khác mất hiệu lực tức thời nếu API không kiểm tra version/denylist/introspection. Cần công bố rõ độ trễ thu hồi hoặc dùng cơ chế trạng thái tập trung cho API nhạy cảm.
+If access tokens are offline-verified JWTs, logout-all may not immediately invalidate JWTs held on other devices unless APIs check version/denylist/introspection. Clearly document revocation propagation delay or use centralized state checks for sensitive APIs.
 
-## 10. Truyền trạng thái revocation tới nhiều resource server
+## 10. Propagating revocation state across multiple resource servers
 
-Trong hệ thống microservices, authorization server có thể thu hồi token nhưng nhiều API instance vẫn giữ cache hoặc tự verify JWT. Cần cơ chế truyền trạng thái thay đổi.
+In microservice architectures, the authorization server may revoke a token while multiple API instances still hold caches or self-verify JWTs. A mechanism is needed to propagate state changes.
 
-Một kiến trúc có thể gồm:
+An architecture may look like:
 
 ```mermaid
 flowchart LR
@@ -417,185 +417,185 @@ flowchart LR
     GW --> CACHEG[Gateway cache]
 ```
 
-Các lựa chọn:
+Options:
 
-- Introspection trực tiếp hoặc qua cache.
-- Event-driven invalidation tới gateway/resource server.
+- Direct or cached introspection.
+- Event-driven invalidation to gateways/resource servers.
 - Shared denylist/session store.
-- Token/session version được kiểm tra qua cache phân tán.
-- Short-lived access token để giới hạn thời gian nếu event bị trễ.
+- Token/session versions checked via distributed cache.
+- Short-lived access tokens to bound exposure if events are delayed.
 
-### 10.1. Event revocation cần idempotent và đáng tin cậy
+### 10.1. Revocation events must be idempotent and reliable
 
-Event có thể bị gửi trùng, đến sai thứ tự hoặc bị trễ. Consumer nên xử lý idempotent theo event ID/session/token identifier, ghi nhận version hoặc timestamp để không áp dụng trạng thái cũ sau trạng thái mới.
+Events may be duplicated, arrive out of order, or be delayed. Consumers should handle them idempotently by event ID/session/token identifier, tracking versions or timestamps so stale states never overwrite newer states.
 
-Nếu việc ghi trạng thái revoke và phát event không nguyên tử, có thể dùng transactional outbox: ghi thay đổi token/session và event trong cùng database transaction, sau đó worker phát event. Consumer có retry và dead-letter handling phù hợp.
+If writing revocation state and publishing events are not atomic, use a transactional outbox: write token/session changes and events within the same database transaction, then let a worker publish events. Consumers should implement appropriate retries and dead-letter handling.
 
-Không đưa raw access token hoặc refresh token vào event bus. Event chỉ cần identifier nội bộ, token family/session ID, user/client, loại sự kiện và thời điểm.
+Never put raw access tokens or refresh tokens onto an event bus. Events only need internal identifiers, token family/session IDs, user/client references, event types, and timestamps.
 
-### 10.2. Độ trễ propagation
+### 10.2. Propagation lag
 
-Hãy định nghĩa mục tiêu thu hồi, ví dụ token bị thu hồi phải bị từ chối trong tối đa N giây ở các API nhạy cảm. Đo độ trễ từ lúc revoke đến khi mọi resource server áp dụng trạng thái mới.
+Define a revocation target—for instance, revoked tokens must be rejected within at most N seconds across sensitive APIs. Measure latency from revocation until every resource server enforces the new state.
 
-Nếu một service mất kết nối event bus hoặc cache invalidation, cần có cách tự phục hồi: replay event, version check, refresh snapshot hoặc introspection. Không nên giả định mọi node luôn nhận event đúng một lần và đúng thứ tự.
+If a service loses connectivity to the event bus or cache invalidation, provide self-healing: event replay, version checks, snapshot refresh, or introspection. Never assume every node always receives every event exactly once and in order.
 
-## 11. Thứ tự xử lý khi logout hoặc thu hồi credential
+## 11. Processing order for logout or credential revocation
 
-Một quy trình logout/revocation an toàn cần tránh khoảng thời gian mà client vẫn có thể tiếp tục dùng session sau khi UI đã báo logout.
+A secure logout/revocation workflow must avoid windows where the client can keep using a session after the UI reports logout succeeded.
 
-Một thứ tự tham khảo cho web app:
+Reference order for a web app:
 
-1. Xác thực yêu cầu logout và xác định local session.
-2. Đánh dấu session server-side là revoked để request tiếp theo không còn được chấp nhận.
-3. Thu hồi refresh token/token family và grant liên quan nếu policy yêu cầu.
-4. Phát invalidation event hoặc cập nhật trạng thái dùng chung.
-5. Xóa cookie/session ở browser bằng thuộc tính phù hợp.
-6. Điều hướng tới RP/OP logout nếu cần SSO logout.
-7. Ghi audit và trả kết quả không tiết lộ credential.
+1. Authenticate the logout request and identify the local session.
+2. Mark the server-side session as revoked so subsequent requests are no longer accepted.
+3. Revoke refresh tokens/token families and related grants if required by policy.
+4. Publish invalidation events or update shared state.
+5. Clear browser cookies/sessions with matching attributes.
+6. Redirect to RP/OP logout if SSO logout is needed.
+7. Record audits and return a response without leaking credentials.
 
-Thứ tự cụ thể phụ thuộc giao thức và trải nghiệm. Nếu gọi OP logout trước, browser có thể bị điều hướng hoặc đóng giữa chừng trước khi RP kết thúc local session. Vì vậy, local session cần được vô hiệu hóa chắc chắn ở server và không phụ thuộc duy nhất vào browser callback.
+Exact order depends on protocol and UX. If calling OP logout first, the browser might be navigated away or closed mid-flow before the RP ends its local session. Therefore, local sessions must be reliably invalidated server-side rather than depending solely on a browser callback.
 
-## 12. Bảo vệ endpoint revocation, introspection và logout
+## 12. Protecting revocation, introspection, and logout endpoints
 
-Các endpoint này có ảnh hưởng trực tiếp tới authentication state, nên cần được bảo vệ như endpoint nhạy cảm.
+These endpoints directly affect authentication state and must be protected as sensitive endpoints.
 
 ### 12.1. Revocation endpoint
 
-- Xác thực client theo yêu cầu của authorization server.
-- Kiểm tra token thuộc client hoặc grant mà caller được phép thu hồi.
-- Hỗ trợ idempotency theo semantics của RFC 7009.
-- Không tiết lộ token tồn tại hay không qua response.
-- Giới hạn request rate và ghi audit theo client/token identifier.
-- Không log token nguyên văn hoặc đặt token trong URL.
+- Authenticate clients as required by the authorization server.
+- Verify the token belongs to the client or grant the caller is authorized to revoke.
+- Support idempotency per RFC 7009 semantics.
+- Do not reveal whether a token exists via the response.
+- Rate limit requests and audit by client/token identifier.
+- Never log raw tokens or place tokens in URLs.
 
 ### 12.2. Introspection endpoint
 
-- Chỉ cho resource server/client đã được cấp quyền gọi.
-- Kiểm tra caller có quyền introspect loại token/issuer phù hợp.
-- Giới hạn scope dữ liệu trả về; không trả claims nhạy cảm không cần thiết.
-- Bảo vệ bằng TLS và client authentication phù hợp.
-- Rate limit, timeout và monitoring để tránh bị dùng làm oracle hoặc bottleneck.
-- Không cache `active=true` quá lâu so với yêu cầu revocation.
+- Allow only authorized resource servers/clients to call it.
+- Verify the caller is authorized to introspect the matching token type/issuer.
+- Limit returned data scope; omit unnecessary sensitive claims.
+- Protect with TLS and appropriate client authentication.
+- Apply rate limiting, timeouts, and monitoring to prevent oracle abuse or bottlenecks.
+- Do not cache `active=true` longer than revocation requirements permit.
 
-### 12.3. Logout endpoint và callback
+### 12.3. Logout endpoints and callbacks
 
-- Xác minh session hiện tại trước khi kết thúc phiên local.
-- Bảo vệ CSRF nếu dùng cookie tự động gửi.
-- Chỉ redirect tới URI đã đăng ký.
-- Với back-channel logout, xác minh Logout Token và chống replay.
-- Xử lý idempotent; không để request giả mạo logout user khác.
-- Không ghi ID token, Logout Token hoặc session cookie vào log.
+- Verify the current session before ending a local session.
+- Enforce CSRF protection when relying on auto-sent cookies.
+- Redirect only to registered URIs.
+- For back-channel logout, validate Logout Tokens and replay protection.
+- Handle idempotently; never allow forged requests to log out other users.
+- Never log ID tokens, Logout Tokens, or session cookies.
 
-## 13. Những lỗi triển khai thường gặp
+## 13. Common implementation mistakes
 
-| Lỗi | Tác động | Cách khắc phục |
+| Mistake | Impact | Fix |
 |---|---|---|
-| Chỉ xóa cookie ở browser | Session server-side hoặc token bị sao chép vẫn dùng được | Vô hiệu hóa session phía server và xử lý token liên quan |
-| Logout nhưng không thu hồi refresh token | Client có thể xin access token mới | Revoke refresh token/family theo policy |
-| Nghĩ revoke refresh token làm JWT access token mất hiệu lực ngay | JWT offline có thể tiếp tục được chấp nhận đến `exp` | Dùng introspection, denylist/version hoặc TTL ngắn và nêu rõ propagation |
-| Introspection cache quá lâu | Revoked token vẫn active trong cache | TTL ngắn, invalidation event và đo propagation |
-| Introspection timeout thì fail open | Token không xác minh được vẫn được chấp nhận | Fail closed hoặc chỉ dùng cache còn hiệu lực theo policy |
-| Thu hồi một token bằng cách rotate signing key | Có thể làm hỏng mọi token ký bằng key đó | Dùng token/session revocation phù hợp; chỉ rotate key khi key compromise |
-| Không xử lý refresh token reuse | Attacker và client có thể cùng refresh | Rotation, family tracking và reuse detection |
-| RP logout nhưng không kết thúc OP session | SSO vẫn đăng nhập | Dùng RP-Initiated Logout khi cần và hiểu phạm vi |
-| OP logout nhưng RP không nhận event | Local session còn hoạt động | Front/back-channel logout và local session invalidation |
-| Tin `sid`/`sub` trong POST logout không chữ ký | Attacker có thể kết thúc session tùy ý | Xác minh Logout Token theo OIDC Back-Channel Logout |
-| Redirect URI logout tùy ý | Open redirect/phishing | Allowlist URI đã đăng ký |
-| Log token hoặc Logout Token | Credential có thể bị lộ | Redact và log identifier/correlation ID |
+| Clearing only browser cookies | Server-side sessions or copied tokens remain usable | Invalidate sessions server-side and revoke related tokens |
+| Logging out without revoking refresh tokens | Clients can obtain new access tokens | Revoke refresh tokens/families per policy |
+| Assuming revoking a refresh token invalidates JWT access tokens immediately | Offline JWTs may keep working until `exp` | Use introspection, denylist/versioning, or short TTLs and document propagation |
+| Introspection cache TTL too long | Revoked tokens stay active in cache | Short TTLs, invalidation events, and propagation measurement |
+| Failing open on introspection timeout | Unverified tokens get accepted | Fail closed or use only valid cached entries per policy |
+| Revoking a single token via signing key rotation | Breaks all tokens signed with that key | Use appropriate token/session revocation; rotate keys only on compromise |
+| Ignoring refresh token reuse | Attackers and clients can both refresh | Rotation, family tracking, and reuse detection |
+| RP logout without ending OP session | SSO remains signed in | Use RP-Initiated Logout when needed and understand scope |
+| OP logout without RP receiving events | Local sessions remain active | Front/back-channel logout and local session invalidation |
+| Trusting unsigned `sid`/`sub` in POST logout | Attackers can terminate arbitrary sessions | Verify Logout Tokens per OIDC Back-Channel Logout |
+| Arbitrary logout redirect URIs | Open redirect/phishing | Registered URI allowlist |
+| Logging tokens or Logout Tokens | Credentials can leak | Redact and log safe identifiers/correlation IDs |
 
-## 14. Kiểm thử revocation, introspection và logout
+## 14. Testing revocation, introspection, and logout
 
-Kiểm thử cần xác minh trạng thái trên authorization server, gateway và mọi resource server liên quan, không chỉ kiểm tra response của endpoint.
+Testing must verify state across the authorization server, gateway, and all relevant resource servers, not just endpoint responses.
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected outcome |
 |---|---|
-| Revoke refresh token hợp lệ | Authorization server đánh dấu token/family theo policy; refresh tiếp theo bị từ chối |
-| Revoke token đã bị revoke | Request idempotent; không tiết lộ token có tồn tại hay không |
-| Revoke token không hợp lệ | Response tuân semantics RFC 7009; không tạo token oracle |
-| Revoke bằng client không sở hữu token | Bị xử lý theo policy và không thu hồi credential của client khác |
-| Introspection token active | Trả `active: true` và metadata theo profile |
-| Introspection token expired/revoked/unknown | Trả `active: false` |
-| Introspection caller không được phép | Bị từ chối xác thực/ủy quyền |
-| Introspection server timeout | Resource server áp dụng fail policy; không tự động tin token mới |
-| Cache có kết quả active rồi token bị revoke | Invalidation hoặc TTL giới hạn độ trễ theo mục tiêu |
-| Logout local | Session server-side không còn dùng được; cookie được xóa |
-| RP-Initiated Logout | Local session kết thúc; redirect chỉ tới URI đã đăng ký |
-| Back-channel logout token hợp lệ | Session đúng `sid`/`sub` bị vô hiệu hóa |
-| Back-channel logout token sai issuer/audience/signature | Bị từ chối; không logout session |
-| Back-channel logout token thiếu claim bắt buộc hoặc có `nonce` | Bị từ chối; không logout session |
-| Logout token phát lại | Xử lý idempotent và chống replay theo policy |
-| Logout all devices | Các session/refresh family liên quan bị vô hiệu hóa; propagation được đo |
-| JWT access token sau refresh revoke | Kết quả đúng với chiến lược đã chọn: offline đến exp hoặc bị chặn qua state check |
-| Event revoke bị gửi trùng/sai thứ tự | Consumer idempotent, trạng thái cuối không bị ghi đè ngược |
+| Revoke valid refresh token | Authorization server marks token/family per policy; subsequent refreshes fail |
+| Revoke already-revoked token | Idempotent request; does not reveal whether token existed |
+| Revoke invalid token | Response follows RFC 7009 semantics; creates no token oracle |
+| Revoke by non-owning client | Handled per policy; does not revoke another client's credentials |
+| Introspect active token | Returns `active: true` and metadata per profile |
+| Introspect expired/revoked/unknown token | Returns `active: false` |
+| Unauthorized introspection caller | Rejected by authentication/authorization |
+| Introspection server timeout | Resource server enforces failure policy; never auto-trusts new tokens |
+| Cached active result then token revoked | Invalidation or TTL bounds delay to target |
+| Local logout | Server-side session unusable; cookie cleared |
+| RP-Initiated Logout | Local session ends; redirect goes only to registered URIs |
+| Valid back-channel logout token | Session matching `sid`/`sub` is invalidated |
+| Back-channel logout token with wrong issuer/audience/signature | Rejected; session stays active |
+| Back-channel logout token missing required claims or having `nonce` | Rejected; session stays active |
+| Replayed logout token | Handled idempotently with replay protection per policy |
+| Logout all devices | Associated sessions/refresh families invalidated; propagation measured |
+| JWT access token after refresh revoke | Behavior matches chosen strategy: offline until exp or blocked via state check |
+| Duplicate/out-of-order revoke events | Consumer is idempotent; final state never regresses |
 
-### 14.1. Kiểm thử độ trễ thu hồi
+### 14.1. Testing revocation latency
 
-Một bài test hữu ích:
+A practical test:
 
-1. Cấp token và gọi API thành công từ nhiều resource server instance.
-2. Thu hồi token tại authorization server.
-3. Gọi lại API ngay sau revoke và theo chu kỳ trong thời gian propagation mục tiêu.
-4. Ghi thời điểm instance cuối cùng bắt đầu từ chối token.
-5. Lặp lại khi cache, event bus hoặc introspection endpoint gặp lỗi.
+1. Issue a token and call APIs successfully across multiple resource server instances.
+2. Revoke the token at the authorization server.
+3. Call the APIs again immediately after revocation and periodically during the target propagation window.
+4. Record the timestamp when the last instance begins rejecting the token.
+5. Repeat while caches, the event bus, or the introspection endpoint experience faults.
 
-Kết quả giúp xác nhận SLA thu hồi thực tế. Nếu policy yêu cầu thu hồi trong vài giây nhưng cache TTL là vài phút, thiết kế đang không đáp ứng yêu cầu.
+Results validate real revocation SLA. If policy demands revocation within seconds while cache TTLs are minutes, the design fails requirements.
 
-## 15. Logging, audit và monitoring
+## 15. Logging, auditing, and monitoring
 
-Các sự kiện nên được ghi nhận:
+Events that should be recorded:
 
-- Token/session được cấp, refresh, revoke, expire hoặc reuse detected.
-- Client nào yêu cầu revocation và kết quả xử lý.
-- Introspection success/failure, latency và trạng thái active/inactive theo mức tổng hợp phù hợp.
-- Local logout, RP-Initiated Logout, front-channel/back-channel logout.
-- Logout Token bị từ chối do issuer, audience, signature, time hoặc replay.
-- Event invalidation được phát, nhận, retry hoặc dead-letter.
-- Độ trễ từ revoke tới khi các resource server áp dụng trạng thái mới.
+- Tokens/sessions issued, refreshed, revoked, expired, or reuse detected.
+- Which client requested revocation and processing outcome.
+- Introspection successes/failures, latency, and active/inactive rates at appropriate aggregation levels.
+- Local logout, RP-Initiated Logout, and front-channel/back-channel logout.
+- Rejected Logout Tokens due to issuer, audience, signature, timing, or replay.
+- Invalidation events published, received, retried, or dead-lettered.
+- Latency from revocation until resource servers enforce the new state.
 
-Không ghi access token, refresh token, ID token, Logout Token, session cookie, API key hoặc private key nguyên văn. Dùng session ID/token family ID hoặc fingerprint được thiết kế an toàn để liên kết sự kiện. Log/audit cần có quyền truy cập giới hạn, mã hóa, retention và bảo vệ khỏi sửa đổi.
+Never log raw access tokens, refresh tokens, ID tokens, Logout Tokens, session cookies, API keys, or private keys. Use session IDs/token family IDs or safely designed fingerprints to correlate events. Audit logs need restricted access, encryption, retention, and tamper protection.
 
-Metrics hữu ích:
+Useful metrics:
 
-- Revocation requests/second và tỷ lệ lỗi theo client.
-- Introspection latency p50/p95/p99, timeout, error rate và cache hit ratio.
-- Số token/session active, revoked và expired theo nhóm.
+- Revocation requests/second and error rates by client.
+- Introspection latency p50/p95/p99, timeouts, error rate, and cache hit ratio.
+- Active, revoked, and expired token/session counts by category.
 - Refresh token reuse events.
-- Logout completion và back-channel delivery success.
-- Revocation propagation lag theo resource server.
-- Số request bị từ chối vì token revoked/expired/inactive.
+- Logout completion and back-channel delivery success.
+- Revocation propagation lag per resource server.
+- Requests rejected due to revoked/expired/inactive tokens.
 
-Alert nên được kích hoạt khi introspection endpoint quá tải, revocation event bị tồn đọng, propagation lag vượt mục tiêu, refresh token reuse tăng bất thường hoặc back-channel logout liên tục thất bại.
+Trigger alerts when the introspection endpoint overloads, revocation events back up, propagation lag exceeds targets, refresh token reuse spikes unusually, or back-channel logout fails repeatedly.
 
-## 16. Checklist thiết kế
+## 16. Design checklist
 
-- [ ] Xác định rõ access token, refresh token, session và OP session được quản lý ở đâu.
-- [ ] Có endpoint revocation phù hợp RFC 7009 hoặc cơ chế thu hồi tương đương.
-- [ ] Revocation không tiết lộ token có tồn tại hay không; xử lý idempotent.
-- [ ] Xác định refresh token rotation, family tracking và reuse detection.
-- [ ] Quyết định JWT access token được thu hồi bằng short TTL, introspection, denylist hay version check.
-- [ ] Nếu dùng introspection, bảo vệ endpoint, kiểm tra `active` và metadata theo profile.
-- [ ] Đặt timeout, cache TTL, fail policy và invalidation cho introspection.
-- [ ] Logout local vô hiệu hóa session phía server và xóa cookie phù hợp.
-- [ ] Phân biệt RP session với OP session; không giả định logout một bên kết thúc bên còn lại.
-- [ ] Dùng RP-Initiated Logout và redirect URI đã đăng ký khi cần SSO logout.
-- [ ] Nếu dùng back-channel logout, xác minh Logout Token, issuer, audience, signature, event và replay.
-- [ ] Có logout một thiết bị và logout all sessions nếu sản phẩm yêu cầu.
-- [ ] Có cơ chế truyền revocation tới gateway/resource server và đo propagation lag.
-- [ ] Event revoke xử lý idempotent, retry và chống sai thứ tự.
-- [ ] Không log token/secret; audit bằng identifier/fingerprint an toàn.
-- [ ] Có kiểm thử revoke, introspection failure, cache, logout, replay và độ trễ propagation.
+- [ ] Clearly define where access tokens, refresh tokens, sessions, and OP sessions are managed.
+- [ ] Provide an RFC 7009-compliant revocation endpoint or equivalent revocation mechanism.
+- [ ] Revocation does not disclose token existence; handles calls idempotently.
+- [ ] Define refresh token rotation, family tracking, and reuse detection.
+- [ ] Decide whether JWT access tokens are revoked via short TTLs, introspection, denylists, or version checks.
+- [ ] If using introspection, secure the endpoint and validate `active` and metadata per profile.
+- [ ] Set timeouts, cache TTLs, failure policy, and invalidation for introspection.
+- [ ] Local logout invalidates server-side sessions and clears matching cookies.
+- [ ] Distinguish RP sessions from OP sessions; never assume logging out one ends the other.
+- [ ] Use RP-Initiated Logout and registered redirect URIs when SSO logout is needed.
+- [ ] If using back-channel logout, verify Logout Tokens, issuer, audience, signature, events, and replay.
+- [ ] Support single-device logout and logout-all-sessions where product requirements demand.
+- [ ] Propagate revocations to gateways/resource servers and measure propagation lag.
+- [ ] Handle revoke events idempotently with retries and out-of-order protection.
+- [ ] Never log tokens/secrets; audit with safe identifiers/fingerprints.
+- [ ] Test revocation, introspection failures, caching, logout, replay, and propagation latency.
 
-## 17. Nguyên tắc cần ghi nhớ
+## 17. Key principles to remember
 
-Revocation thay đổi trạng thái token hoặc session; introspection cho resource server biết token còn active hay không; logout kết thúc phiên ở RP/OP và có thể phối hợp revocation. Xóa cookie hoặc điều hướng về trang đăng xuất không tự làm mọi access token mất hiệu lực.
+Revocation changes token or session state; introspection tells a resource server whether a token is still active; logout ends sessions at RP/OP and may coordinate revocation. Deleting cookies or redirecting to a signed-out page does not by itself invalidate all access tokens.
 
-Với JWT được xác minh offline, revocation tức thời cần một cơ chế trạng thái bổ sung như denylist, token/session version hoặc introspection. Short-lived access token giới hạn cửa sổ rủi ro nhưng không thay thế việc thu hồi refresh token và session. Với opaque token, introspection giúp kiểm tra trạng thái tập trung nhưng cần cache TTL, timeout và failure policy rõ ràng.
+For offline-verified JWTs, immediate revocation requires an additional state mechanism such as denylists, token/session versioning, or introspection. Short-lived access tokens bound the risk window, yet do not replace revoking refresh tokens and sessions. For opaque tokens, introspection provides centralized state checks while requiring explicit cache TTLs, timeouts, and failure policies.
 
-Trong OIDC, RP-Initiated Logout, front-channel và back-channel logout có phạm vi khác nhau. Back-channel cần xác minh Logout Token và liên kết đúng session; logout OP không tự bảo đảm mọi token đã bị revoke. Hãy định nghĩa mục tiêu propagation, kiểm thử trên mọi resource server và không log credential.
+In OIDC, RP-Initiated Logout, front-channel, and back-channel logout have different scopes. Back-channel logout requires verifying Logout Tokens and matching the right sessions; OP logout does not guarantee every token is already revoked. Define propagation targets, test across every resource server, and never log credentials.
 
-Một phép kiểm tra thực tế là cấp token, gọi API từ nhiều instance, revoke token rồi đo thời gian từng instance bắt đầu từ chối. Nếu kết quả không đáp ứng yêu cầu bảo mật, cần điều chỉnh TTL, introspection, event invalidation hoặc chiến lược session version trước khi coi logout/revocation đã hoàn tất.
+A concrete test is issuing a token, calling APIs across multiple instances, revoking the token, and measuring how long it takes until the last instance rejects it. If the outcome fails security requirements, adjust TTLs, introspection, event invalidation, or session versioning before considering logout/revocation complete.
 
-## Tài liệu tham khảo
+## References
 
 - RFC 7009 — OAuth 2.0 Token Revocation.
 - RFC 7662 — OAuth 2.0 Token Introspection.
@@ -603,6 +603,6 @@ Một phép kiểm tra thực tế là cấp token, gọi API từ nhiều insta
 - OpenID Connect Front-Channel Logout 1.0.
 - OpenID Connect Back-Channel Logout 1.0.
 - RFC 6749 — The OAuth 2.0 Authorization Framework.
-- RFC 6819 — OAuth 2.0 Threat Model and Security Considerations (tài liệu threat model nền; xem các best current practices hiện hành khi triển khai).
-- OWASP Session Management Cheat Sheet — session lifecycle, invalidation và logout.
-- OWASP OAuth 2.0 Cheat Sheet — bảo vệ token và luồng OAuth/OIDC.
+- RFC 6819 — OAuth 2.0 Threat Model and Security Considerations (foundational threat model document; consult current best current practices when implementing).
+- OWASP Session Management Cheat Sheet — session lifecycle, invalidation, and logout.
+- OWASP OAuth 2.0 Cheat Sheet — protecting tokens and OAuth/OIDC flows.

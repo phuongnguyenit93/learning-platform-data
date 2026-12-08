@@ -1,28 +1,28 @@
-# Thiết kế hủy, thời gian chờ và thử lại ngay từ đầu
+# Designing Cancellation, Timeouts, and Retries from the Start
 
-Một pipeline reactive cần có câu trả lời rõ ràng cho ba tình huống: caller không còn cần kết quả, một bước xử lý chờ quá lâu, hoặc thao tác thất bại tạm thời và cần chạy lại. Cancellation giải phóng công việc khi subscription không còn được quan tâm; timeout đặt giới hạn thời gian chờ; retry tạo subscription mới để thử lại một phần pipeline. Ba cơ chế này liên quan chặt chẽ nhưng có semantics khác nhau. Đặt chúng sai vị trí có thể khiến request tiếp tục chạy sau khi client đã ngắt, tổng thời gian vượt deadline hoặc side effect bị thực hiện nhiều lần.
+A reactive pipeline needs clear answers for three situations: the caller no longer needs the result, a processing step waits too long, or an operation fails transiently and needs to be tried again. Cancellation stops work when a subscription is no longer needed; timeouts cap waiting duration; retries create a new subscription to re-run part of the pipeline. These three mechanisms are closely related yet have distinct semantics. Placing them in the wrong positions can keep requests running after clients disconnect, push total duration past deadlines, or execute side effects multiple times.
 
-Bài học thuộc chương **Thiết kế ứng dụng** của module `REACTIVE_PROGRAMMING`. Module hướng dẫn tư duy reactive qua các luồng sự kiện bất đồng bộ, hợp đồng Publisher–Subscriber và cơ chế backpressure của Reactive Streams; người học thực hành `Mono`, `Flux`, kết hợp toán tử, kiểm soát scheduler, xử lý lỗi và kiểm thử pipeline trong hệ sinh thái Java. Trọng tâm ở đây là thiết kế vòng đời subscription, phân bổ deadline và xác định chính xác phần công việc được subscribe lại khi retry.
+This lesson belongs to the **Application Design** chapter of the `REACTIVE_PROGRAMMING` module. The module teaches reactive thinking through asynchronous event streams, the Publisher–Subscriber contract, and Reactive Streams backpressure; learners practice `Mono`, `Flux`, operator composition, scheduler control, error handling, and pipeline testing in the Java ecosystem. The focus here is designing subscription lifecycles, allocating deadlines, and determining precisely which work gets re-subscribed on retry.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích cancellation lan truyền từ downstream về upstream và giới hạn của nó với side effect bên ngoài.
-- Gắn cleanup với complete, error và cancel bằng `using` hoặc `usingWhen`.
-- Dùng `timeout` để giới hạn thời gian chờ và phân biệt timeout mỗi lần thử với deadline tổng.
-- Dùng `retry` hoặc `retryWhen` với số lần thử, backoff và bộ lọc lỗi có kiểm soát.
-- Hiểu retry resubscribe phần Publisher nằm trước operator retry và có thể phát lại dữ liệu đã phát.
-- Phân biệt nguồn cold và hot khi thử lại.
-- Bảo vệ thao tác ghi bằng idempotency và thiết kế kiểm thử cancellation, timeout, retry bằng `StepVerifier`.
+- Explain how cancellation propagates from downstream to upstream and its limits with external side effects.
+- Tie cleanup to complete, error, and cancel using `using` or `usingWhen`.
+- Use `timeout` to limit wait time and distinguish per-attempt timeouts from overall deadlines.
+- Use `retry` or `retryWhen` with controlled attempt counts, backoff, and error filters.
+- Understand that retries re-subscribe the `Publisher` upstream of the retry operator and can re-emit already emitted items.
+- Distinguish cold and hot sources during retries.
+- Protect write operations with idempotency and design cancellation, timeout, and retry tests with `StepVerifier`.
 
-## 1. Ba cơ chế bảo vệ ba ranh giới khác nhau
+## 1. Three mechanisms protecting three different boundaries
 
-| Cơ chế | Kích hoạt khi | Tác động chính | Câu hỏi thiết kế |
+| Mechanism | Triggered When | Primary Effect | Design Question |
 |---|---|---|---|
-| Cancellation | Downstream không còn cần dữ liệu hoặc chủ động hủy | Yêu cầu upstream dừng phát và giải phóng tài nguyên | Công việc nào có thể dừng an toàn? |
-| Timeout | Không có tín hiệu trong thời hạn quy định | Hủy nguồn upstream và phát lỗi timeout hoặc chuyển sang fallback | Deadline áp dụng cho một bước, một lần thử hay toàn request? |
-| Retry | Upstream phát lỗi phù hợp với chính sách | Subscribe lại Publisher ở phía upstream của retry | Phần nào được chạy lại và có an toàn khi lặp không? |
+| Cancellation | Downstream no longer needs data or actively cancels | Requests upstream to stop emitting and release resources | Which work can be stopped safely? |
+| Timeout | No signal arrives within the specified duration | Cancels upstream source and emits a timeout error or switches to a fallback | Does the deadline apply to one step, one attempt, or the whole request? |
+| Retry | Upstream emits an error matching the policy | Re-subscribes to the `Publisher` upstream of the retry operator | Which part re-runs, and is it safe to repeat? |
 
-Một request có thể đi qua cả ba cơ chế. Ví dụ, client gửi yêu cầu lấy đơn hàng; WebFlux gọi một dịch vụ upstream với timeout hai giây; nếu lỗi mạng tạm thời thì retry một lần; nếu client ngắt kết nối trong lúc backoff thì cancellation dừng lần thử tiếp theo. Nếu upstream đã nhận request ghi dữ liệu, cancellation phía client không tự động hoàn tác side effect ở server.
+A single request can pass through all three mechanisms. For instance, a client requests an order; WebFlux calls an upstream service with a two-second timeout; on a transient network failure it retries once; if the client disconnects during backoff, cancellation stops the next attempt. If upstream already received a write request, client-side cancellation does not automatically undo server-side side effects.
 
 ```text
 Client / downstream
@@ -41,38 +41,38 @@ cancel:  downstream ---------------------------> upstream
 signal:  upstream   ---------------------------> downstream
 ```
 
-Tín hiệu dữ liệu và terminal signal đi từ upstream xuống downstream. Cancellation đi ngược về upstream qua `Subscription.cancel()`. Retry tạo một subscription mới khi lỗi phù hợp được nhận; nó không phải là một tín hiệu đi ngược để khôi phục trạng thái đã phát.
+Data and terminal signals flow from upstream down to downstream. Cancellation travels upstream via `Subscription.cancel()`. Retry creates a new subscription when a matching error arrives; it is not a backward signal restoring prior state.
 
-## 2. Cancellation là một phần của hợp đồng Reactive Streams
+## 2. Cancellation is part of the Reactive Streams contract
 
-Khi subscriber gọi `cancel()`, nó thông báo rằng không còn muốn nhận thêm tín hiệu từ subscription đó. Publisher nên ngừng phát dữ liệu cho subscriber và giải phóng tài nguyên có thể giải phóng. Cancellation không yêu cầu Publisher phát `onComplete` hoặc `onError` sau đó; subscriber đã hủy không còn chờ một terminal signal.
+When a subscriber calls `cancel()`, it signals that it no longer wants further signals from that subscription. The publisher should stop emitting data to that subscriber and free any releasable resources. Cancellation does not require the publisher to emit `onComplete` or `onError` afterward; a cancelled subscriber is no longer waiting for a terminal signal.
 
-Cancellation có thể xuất phát từ nhiều nơi:
+Cancellation can originate from several places:
 
-- Client đóng kết nối hoặc ngừng đọc response body.
-- `timeout` hủy nguồn khi hết thời hạn.
-- `take(n)` đã nhận đủ số phần tử cần thiết.
-- `switchMap` chuyển sang Publisher con mới và hủy inner cũ.
-- Một pipeline downstream bị dispose hoặc hủy bởi ứng dụng.
+- Client closes the connection or stops reading the response body.
+- `timeout` cancels the source when the time limit expires.
+- `take(n)` has received the required number of elements.
+- `switchMap` switches to a new inner `Publisher` and cancels the previous one.
+- A downstream pipeline is disposed or cancelled by the application.
 
-Ví dụ, `take(3)` chỉ cần ba phần tử nên hủy nguồn sau khi nhận đủ:
+For example, `take(3)` only needs three elements, so it cancels the source after receiving them:
 
 ```java
 Flux<Long> firstThree = Flux.interval(Duration.ofMillis(100))
     .take(3);
 ```
 
-Nguồn `interval` không cần tiếp tục phát vô hạn sau khi downstream đã nhận ba giá trị. Cancellation giúp giới hạn công việc và tài nguyên.
+The `interval` source does not need to keep emitting indefinitely after downstream receives three values. Cancellation bounds work and resources.
 
-### Cancellation là best effort, không phải rollback
+### Cancellation is best effort, not rollback
 
-Cancellation không bảo đảm một thao tác bên ngoài đã bắt đầu sẽ bị đảo ngược. Nếu HTTP request đã được gửi, database đã commit hoặc message đã được broker chấp nhận, việc hủy subscription chỉ có thể dừng phần công việc còn có thể dừng ở phía client/adapter. Nó không tự rollback hành động đã xảy ra ở hệ thống khác.
+Cancellation does not guarantee that an external operation already started will be reversed. If an HTTP request has been sent, a database transaction has committed, or a message has been accepted by a broker, cancelling the subscription can only stop work that is still cancellable on the client/adapter side. It does not roll back actions already performed on another system.
 
-Với thao tác có side effect, hãy dùng transaction, idempotency key, trạng thái xử lý hoặc quy trình bù trừ phù hợp. Không xem cancellation như một cơ chế hoàn tác nghiệp vụ.
+For operations with side effects, use transactions, idempotency keys, workflow states, or appropriate compensation processes. Never treat cancellation as a business undo mechanism.
 
-### Quan sát cancellation
+### Observing cancellation
 
-`doOnCancel` chạy khi subscription bị hủy; `doFinally` nhận cả `SignalType.CANCEL`, `ON_COMPLETE` và `ON_ERROR`:
+`doOnCancel` runs when the subscription is cancelled; `doFinally` receives `SignalType.CANCEL`, `ON_COMPLETE`, and `ON_ERROR`:
 
 ```java
 Flux<Event> events = eventSource
@@ -80,13 +80,13 @@ Flux<Event> events = eventSource
     .doFinally(signal -> log.debug("Stream ended: {}", signal));
 ```
 
-Các hook này phù hợp để ghi nhận metric hoặc log. Không dùng chúng làm cơ chế chính để chờ cleanup bất đồng bộ; `doFinally` là callback đồng bộ và không nhận Publisher cleanup.
+These hooks are suitable for recording metrics or logs. Do not use them as the primary mechanism to await asynchronous cleanup; `doFinally` is a synchronous callback and does not accept a cleanup `Publisher`.
 
-## 3. Gắn cleanup với vòng đời subscription
+## 3. Tie cleanup to the subscription lifecycle
 
-Nếu pipeline mở cursor, file, connection hoặc lease, tài nguyên cần được đóng khi luồng complete, error hoặc cancel. Đặt cleanup chỉ trong `doOnComplete` sẽ bỏ sót đường error và cancellation.
+If a pipeline opens a cursor, file, connection, or lease, that resource must be closed on complete, error, and cancel. Putting cleanup only in `doOnComplete` misses the error and cancellation paths.
 
-### `using` cho cleanup đồng bộ
+### `using` for synchronous cleanup
 
 ```java
 Flux<Row> rows = Flux.using(
@@ -96,9 +96,9 @@ Flux<Row> rows = Flux.using(
 );
 ```
 
-Tài nguyên được tạo khi subscribe, dùng để tạo Publisher dữ liệu và được cleanup khi Publisher kết thúc hoặc bị hủy. Mỗi subscription có vòng đời tài nguyên riêng.
+The resource is created on subscribe, used to build the data `Publisher`, and cleaned up when the `Publisher` finishes or is cancelled. Each subscription gets its own resource lifecycle.
 
-### `usingWhen` cho cleanup bất đồng bộ
+### `usingWhen` for asynchronous cleanup
 
 ```java
 Flux<Row> rows = Flux.usingWhen(
@@ -110,13 +110,13 @@ Flux<Row> rows = Flux.usingWhen(
 );
 ```
 
-`usingWhen` cho phép khai báo cleanup riêng khi complete, error và cancel. Các callback trả về Publisher để Reactor có thể subscribe và phối hợp với vòng đời kết thúc. Tên API transaction/connection cụ thể tùy driver; ví dụ trên minh họa cấu trúc quản lý.
+`usingWhen` lets you declare separate cleanup publishers for complete, error, and cancel. The callbacks return `Publisher`s so Reactor can subscribe and coordinate them with termination. Exact transaction/connection API names depend on the driver; the snippet above illustrates the management structure.
 
-Nếu client ngắt kết nối trong khi stream đang đọc, cancellation đi ngược về nguồn và callback cleanup dành cho cancel được thực hiện. Với transaction, chính sách thường là rollback rồi đóng connection; cần xử lý cả trường hợp rollback thất bại để connection vẫn được giải phóng.
+If a client disconnects while a stream is reading, cancellation propagates back to the source and the cancel cleanup callback executes. For transactions, the typical policy is to roll back and close the connection; handle rollback failures too so the connection is still released.
 
-## 4. `timeout`: giới hạn thời gian chờ
+## 4. `timeout`: bounding wait time
 
-`timeout(Duration)` phát `TimeoutException` nếu Publisher không phát tín hiệu trong khoảng thời gian quy định. Với `Mono`, đây thường là deadline chờ một kết quả. Với `Flux`, timeout được áp dụng cho khoảng chờ tín hiệu tiếp theo: sau mỗi `onNext`, thời gian chờ cho phần tử kế tiếp được tính lại.
+`timeout(Duration)` emits `TimeoutException` if the `Publisher` emits no signal within the specified interval. For `Mono`, this is typically the deadline to wait for a single result. For `Flux`, timeout applies to the interval waiting for the next signal: after each `onNext`, the wait window resets for the following element.
 
 ```java
 Mono<Product> product = productClient.find(productId)
@@ -126,14 +126,14 @@ Flux<PriceUpdate> updates = priceFeed.stream()
     .timeout(Duration.ofSeconds(15));
 ```
 
-- `product` timeout nếu không phát kết quả trong hai giây.
-- `updates` timeout nếu không có tín hiệu kế tiếp trong 15 giây. Một stream vẫn có thể chạy lâu hơn 15 giây tổng cộng nếu nó tiếp tục phát đều đặn.
+- `product` times out if it emits no result within two seconds.
+- `updates` times out if no subsequent signal arrives within 15 seconds. A stream can still run longer than 15 seconds in total if it keeps emitting steadily.
 
-Khi timeout xảy ra, Reactor hủy subscription upstream rồi phát lỗi timeout xuống downstream. Việc hủy giúp ngừng công việc còn có thể dừng, nhưng không bảo đảm server bên ngoài đã ngừng xử lý request.
+When a timeout triggers, Reactor cancels the upstream subscription and emits the timeout error downstream. Cancellation helps stop remaining cancellable work, though it does not guarantee the remote server has stopped processing the request.
 
-### Timeout với fallback Publisher
+### Timeout with a fallback Publisher
 
-Overload có fallback chuyển sang một Publisher khác khi hết thời gian:
+The fallback overload switches to another `Publisher` when the timeout expires:
 
 ```java
 Mono<Product> product = productClient.find(productId)
@@ -143,71 +143,71 @@ Mono<Product> product = productClient.find(productId)
     );
 ```
 
-Khi nguồn chính timeout, nguồn cache được subscribe. Nếu cache cũng lỗi, lỗi từ cache được truyền xuống. Nếu fallback có thể chờ lâu, hãy đặt deadline phù hợp cho toàn bộ request; không để mỗi fallback tiêu thụ thêm thời gian vô hạn.
+When the primary source times out, the cache source is subscribed to. If the cache also errors, the cache error propagates downstream. If the fallback can take a long time, apply an appropriate deadline to the whole request; do not let fallbacks consume unbounded extra time.
 
-### Timeout không giống hoàn tất theo thời gian
+### Timeout is not time-based completion
 
-`take(Duration)` dừng và hoàn tất luồng sau một khoảng thời gian; `timeout(Duration)` phát lỗi nếu không nhận tín hiệu đúng hạn. Hai hành vi khác nhau:
+`take(Duration)` stops and completes the stream normally after a period; `timeout(Duration)` emits an error if no signal arrives in time. The two behaviors differ:
 
 ```java
-// Hoàn tất bình thường sau 5 giây.
+// Completes normally after 5 seconds.
 Flux<Event> sample = eventSource.take(Duration.ofSeconds(5));
 
-// Phát TimeoutException nếu 5 giây không có tín hiệu kế tiếp.
+// Emits TimeoutException if 5 seconds pass without the next signal.
 Flux<Event> guarded = eventSource.timeout(Duration.ofSeconds(5));
 ```
 
-Chọn theo hợp đồng: một cửa sổ quan sát kết thúc bình thường khác với một dependency không phản hồi.
+Choose based on the contract: an observation window ending normally is different from an unresponsive dependency.
 
-## 5. Timeout ở nhiều tầng và deadline tổng
+## 5. Multi-layer timeouts and overall deadlines
 
-Trong ứng dụng web, một thao tác có thể chờ ở nhiều tầng:
+In web applications, an operation can wait at multiple layers:
 
-| Loại giới hạn | Phạm vi | Ví dụ |
+| Limit Type | Scope | Example |
 |---|---|---|
-| Connect timeout | Thiết lập kết nối transport | Giới hạn thời gian mở kết nối tới upstream. |
-| Response/read timeout | Chờ response hoặc dữ liệu trên kết nối | Phát hiện dependency ngừng phản hồi. |
-| Publisher timeout | Chờ tín hiệu reactive | Giới hạn một `Mono` hoặc khoảng im lặng của `Flux`. |
-| Request deadline | Toàn bộ xử lý của API | Giới hạn tổng thời gian từ lúc nhận đến lúc trả response. |
+| Connect timeout | Transport connection setup | Bounding time to open a connection to upstream. |
+| Response/read timeout | Waiting for response or bytes on connection | Detecting a dependency that stopped responding. |
+| Publisher timeout | Waiting for reactive signals | Bounding a `Mono` or silent gaps on a `Flux`. |
+| Request deadline | Entire API processing | Bounding total time from request receipt to response completion. |
 
-Giả sử API có deadline tổng ba giây. Nếu xác thực tiêu thụ 200 ms, gọi service A tối đa một giây, gọi service B tối đa một giây và serialize/ghi response cần phần thời gian còn lại, từng tầng phải có ngân sách nhỏ hơn deadline tổng. Đặt timeout ba giây cho từng dependency nối tiếp có thể khiến request vượt quá ba giây nhiều lần.
+Suppose an API has a three-second overall deadline. If authentication takes 200 ms, calling service A takes up to one second, calling service B takes up to one second, and serializing/writing the response needs the remainder, each layer must have a budget smaller than the total deadline. Setting a three-second timeout on each sequential dependency can cause the request to exceed three seconds multiple times over.
 
-### Timeout mỗi lần thử và timeout toàn bộ retry
+### Per-attempt timeout vs. total retry timeout
 
-Vị trí của `timeout` so với `retryWhen` thay đổi ý nghĩa:
+Where `timeout` sits relative to `retryWhen` changes its meaning:
 
 ```java
-// Mỗi lần thử có timeout riêng.
+// Each attempt has its own timeout.
 Mono<Response> perAttempt = client.call()
     .timeout(Duration.ofSeconds(1))
     .retryWhen(Retry.max(2));
 
-// Deadline bao trọn cả chuỗi retry.
+// Deadline covers the entire retry chain.
 Mono<Response> overall = client.call()
     .retryWhen(Retry.max(2))
     .timeout(Duration.ofSeconds(3));
 ```
 
-Ở pipeline thứ nhất, mỗi subscription lại vào nguồn sẽ có một timeout một giây. Tổng thời gian có thể vượt một giây vì có nhiều lần thử và có thể có backoff. Ở pipeline thứ hai, timeout nằm ngoài retry nên giới hạn cả các lần thử và khoảng chờ giữa chúng; khi hết ba giây, subscription của toàn bộ chuỗi bị hủy.
+In the first pipeline, each re-subscription to the source gets a one-second timeout. Total elapsed time can exceed one second because there are multiple attempts plus potential backoff. In the second pipeline, `timeout` sits outside retry, so it bounds both attempts and delays between them; after three seconds, the subscription for the entire chain is cancelled.
 
-Trong production thường cần cả hai: timeout transport/attempt để phát hiện một lần gọi bị treo và deadline tổng để request không vượt SLO. Hãy đảm bảo deadline tổng lớn hơn ngân sách của một lần thử và backoff, nhưng vẫn nằm trong ngân sách request.
+In production, both are often needed: transport/attempt timeouts to detect a hung call, and an overall deadline so requests do not breach SLOs. Ensure the overall deadline exceeds the budget of a single attempt and backoff while staying within the request budget.
 
-## 6. `retry`: subscribe lại Publisher sau lỗi
+## 6. `retry`: re-subscribing to a Publisher after error
 
-`retry` không tiếp tục từ đúng instruction hoặc phần tử đã lỗi. Nó subscribe lại Publisher nằm phía upstream của operator retry. Với nguồn cold, subscription mới thường chạy lại công việc nguồn từ đầu.
+`retry` does not resume from the exact failed instruction or element. It re-subscribes to the `Publisher` upstream of the retry operator. For cold sources, a new subscription normally re-runs the source work from the beginning.
 
 ```java
 Mono<User> user = Mono.fromCallable(() -> legacyClient.loadUser(userId))
     .retry(2);
 ```
 
-Nếu lần gọi đầu và lần thứ hai lỗi, lần thứ ba có thể thành công. `retry(2)` cho phép tối đa hai lần retry sau subscription ban đầu, tức tối đa ba lần subscribe tổng cộng.
+If the first and second attempts fail, the third may succeed. `retry(2)` permits up to two retries after the initial subscription, meaning at most three total subscriptions.
 
-`retry()` không giới hạn số lần thử; không dùng retry vô hạn cho request web hoặc dependency không có chính sách dừng. Một nguồn lỗi liên tục có thể tạo tải và giữ request mãi.
+`retry()` without arguments allows unlimited attempts; never use unbounded retries on web requests or dependencies without a stopping policy. A continuously failing source can generate load and hold requests forever.
 
-### `retryWhen` với backoff và bộ lọc lỗi
+### `retryWhen` with backoff and error filtering
 
-`retryWhen` cho phép cấu hình số lần retry, delay và loại lỗi được phép thử lại:
+`retryWhen` lets you configure attempt counts, delays, and which error types qualify for retry:
 
 ```java
 Mono<Response> response = client.call()
@@ -217,19 +217,19 @@ Mono<Response> response = client.call()
         .filter(TransientNetworkException.class::isInstance));
 ```
 
-Chính sách minh họa:
+Illustrated policy:
 
-- Tối đa ba lần retry sau lần gọi đầu.
-- Backoff bắt đầu từ 100 ms và tăng theo chính sách exponential backoff.
-- Thời gian backoff tối đa hai giây.
-- Jitter làm lệch thời điểm retry giữa các client, giảm nguy cơ nhiều client cùng retry đồng loạt.
-- Chỉ lỗi `TransientNetworkException` được retry.
+- Up to three retries after the initial call.
+- Backoff starts at 100 ms and grows exponentially.
+- Maximum backoff capped at two seconds.
+- Jitter spreads retry timing across clients, reducing the risk of synchronized retry bursts.
+- Only `TransientNetworkException` is retried.
 
-Không retry mọi exception. Lỗi validate, lỗi phân quyền, `404` nghiệp vụ hoặc lỗi do bulkhead/circuit breaker từ chối thường không tự hết khi gọi lại. Retry chỉ dành cho lỗi tạm thời và thao tác có thể lặp an toàn.
+Do not retry every exception. Validation errors, authorization errors, business `404`s, or rejections from bulkheads/circuit breakers will not heal on retry. Retries are only for transient failures and operations safe to repeat.
 
-### Khi hết số lần retry
+### When retries are exhausted
 
-Khi retry exhaustion xảy ra, Reactor mặc định phát lỗi retry exhausted có nguyên nhân liên quan đến lỗi cuối cùng. Có thể tùy biến exception cuối cùng bằng `onRetryExhaustedThrow`:
+When retry exhaustion happens, Reactor defaults to emitting a retry-exhausted error linked to the last failure. You can customize the final exception with `onRetryExhaustedThrow`:
 
 ```java
 Retry retryPolicy = Retry.backoff(3, Duration.ofMillis(100))
@@ -240,11 +240,11 @@ Mono<Response> response = client.call()
     .retryWhen(retryPolicy);
 ```
 
-Ví dụ giữ lỗi cuối cùng làm lỗi được phát xuống. Hãy chọn cách biểu diễn exhaustion theo hợp đồng API; controller có thể ánh xạ lỗi cuối thành `503` hoặc `504` tùy nguyên nhân và vai trò của service.
+This example propagates the last failure as the final error. Choose how to represent exhaustion based on the API contract; a controller might map the final error to `503` or `504` depending on root cause and service role.
 
-## 7. Retry chỉ lặp phần nằm trước operator retry
+## 7. Retry only repeats what precedes the retry operator
 
-Vị trí của `retryWhen` xác định ranh giới được subscribe lại:
+The placement of `retryWhen` defines the boundary that gets re-subscribed:
 
 ```java
 Mono<Result> result = source
@@ -254,9 +254,9 @@ Mono<Result> result = source
     .doOnNext(this::publishMetric);
 ```
 
-Khi lỗi xảy ra phía trước `retryWhen`, Reactor subscribe lại phần `source -> doOnSubscribe -> map`. Các side effect ở phía trước retry có thể chạy nhiều lần. `doOnNext` nằm sau retry chỉ nhận những phần tử được retry operator chuyển xuống; tuy nhiên, với `Flux`, các phần tử đã được phát ở lần thử lỗi trước vẫn đã đến downstream và không thể thu hồi.
+When an error occurs before `retryWhen`, Reactor re-subscribes to `source -> doOnSubscribe -> map`. Side effects before retry may execute multiple times. `doOnNext` after retry only receives items forwarded by the retry operator; however, with `Flux`, elements already emitted during an earlier failed attempt have already reached downstream and cannot be retracted.
 
-Điều này đặc biệt quan trọng với `Flux`:
+This is especially important for `Flux`:
 
 ```java
 Flux<String> events = Flux.concat(
@@ -266,11 +266,11 @@ Flux<String> events = Flux.concat(
     .retry(1);
 ```
 
-Vì nguồn cold được chạy lại từ đầu, downstream có thể nhận `A`, `B` từ lần đầu, sau đó `A`, `B` từ lần retry rồi mới nhận lỗi cuối cùng. Retry không xóa những phần tử đã phát trước lỗi. Nếu downstream đã ghi dữ liệu hoặc gửi message từ lần đầu, lần retry có thể tạo bản ghi trùng.
+Because the cold source restarts from the beginning, downstream can receive `A`, `B` from the first attempt, then `A`, `B` from the retry, and finally the terminal error. Retry does not erase items emitted before the error. If downstream already wrote records or sent messages during the first attempt, the retry can produce duplicates.
 
-### `defer` và `fromCallable` để tạo công việc mới mỗi lần subscribe
+### `defer` and `fromCallable` to create fresh work per subscription
 
-Nếu cần tạo request hoặc Publisher mới cho mỗi lần thử, hãy trì hoãn việc tạo bằng `defer`:
+If a fresh request or `Publisher` must be created for each attempt, defer creation with `defer`:
 
 ```java
 Mono<Response> response = Mono.defer(() ->
@@ -282,25 +282,25 @@ Mono<Response> response = Mono.defer(() ->
     .retryWhen(retryPolicy);
 ```
 
-`defer` gọi supplier cho mỗi subscription, bao gồm mỗi lần retry. Điều này giúp tạo Publisher mới theo attempt. Ngược lại, nếu gọi một API eager trước khi tạo `Mono.just(value)`, retry sẽ chỉ phát lại cùng giá trị đã tính chứ không thực hiện lại lời gọi ban đầu.
+`defer` invokes the supplier for every subscription, including every retry. This ensures a fresh per-attempt `Publisher`. Conversely, if an eager API is invoked before wrapping in `Mono.just(value)`, retries will merely replay the same precomputed value rather than repeating the original call.
 
-## 8. Nguồn cold và hot khi retry
+## 8. Cold vs. hot sources during retry
 
-Retry hoạt động bằng resubscription, nhưng kết quả phụ thuộc vào loại nguồn:
+Retry works by re-subscribing, but the outcome depends on the source type:
 
-| Nguồn | Hành vi khi retry | Rủi ro |
+| Source | Behavior on Retry | Risk |
 |---|---|---|
-| Cold Publisher | Mỗi subscription thường bắt đầu lại công việc từ đầu | Side effect hoặc phần tử đã phát có thể lặp. |
-| Hot Publisher | Subscription mới chỉ nhận tín hiệu từ thời điểm nó tham gia | Có thể bỏ lỡ dữ liệu đã phát trong lúc hủy/chờ retry. |
-| Cached/replayed Publisher | Có thể phát lại dữ liệu đã lưu thay vì gọi nguồn mới | Có thể dùng dữ liệu cũ hoặc không tạo request mới như mong đợi. |
+| Cold Publisher | Each subscription normally restarts work from the beginning | Side effects or previously emitted items may repeat. |
+| Hot Publisher | New subscription only receives signals from the moment it joins | Items emitted during teardown/backoff may be missed. |
+| Cached/replayed Publisher | May replay stored data instead of querying the source again | May serve stale data or skip making a fresh request as expected. |
 
-Không giả định retry luôn “gọi lại server từ đầu” hoặc luôn phát lại mọi dữ liệu. Hãy xác định nguồn là cold, hot, shared hay replayed. Với stream sự kiện nóng, retry có thể chỉ khôi phục việc nghe từ thời điểm hiện tại; nếu cần không mất sự kiện, hãy dùng offset, cursor hoặc cơ chế replay của broker.
+Never assume retry always "re-calls the server from scratch" or always replays every item. Identify whether the source is cold, hot, shared, or replayed. For hot event streams, retrying may only resume listening from the current instant; if zero event loss is required, use offsets, cursors, or broker replay mechanisms.
 
-## 9. Bảo vệ side effect bằng idempotency
+## 9. Protect side effects with idempotency
 
-Retry một thao tác đọc thường dễ an toàn hơn retry thao tác ghi. Nhưng ngay cả thao tác đọc cũng có thể gây chi phí hoặc rate limit. Với lệnh ghi, tình huống nguy hiểm là server đã thực hiện hành động nhưng response bị mất trước khi client nhận được. Client thấy timeout và retry, dẫn đến hành động được thực hiện lần thứ hai.
+Retrying a read operation is usually easier to keep safe than retrying a write. Yet even reads can incur cost or hit rate limits. For write commands, the dangerous scenario is when the server executed the action, but the response was lost before reaching the client. The client sees a timeout and retries, causing the action to run a second time.
 
-Ví dụ tạo thanh toán:
+Example payment creation:
 
 ```java
 Mono<PaymentResult> createPayment(PaymentCommand command) {
@@ -311,18 +311,18 @@ Mono<PaymentResult> createPayment(PaymentCommand command) {
 }
 ```
 
-Server hoặc payment provider cần lưu idempotency key và trả lại kết quả của cùng một yêu cầu logic khi nhận key trùng. Chỉ thêm `retryWhen` ở client mà không có idempotency không đủ để bảo đảm không tạo giao dịch trùng.
+The server or payment provider must store the idempotency key and return the result of the same logical request when receiving a duplicate key. Adding `retryWhen` on the client without idempotency is not enough to prevent duplicate transactions.
 
-Với `Flux` đã phát một phần dữ liệu trước khi lỗi, hãy cân nhắc:
+For a `Flux` that emitted partial data before failing, consider:
 
-- Dùng event ID hoặc sequence number để downstream deduplicate.
-- Commit offset/checkpoint sau khi xử lý thành công.
-- Đặt transaction ở đúng ranh giới batch hoặc đơn vị nghiệp vụ.
-- Không phát side effect không thể đảo ngược trước khi biết đơn vị xử lý đã hoàn tất, nếu nghiệp vụ yêu cầu tính nguyên tử.
+- Using event IDs or sequence numbers so downstream can deduplicate.
+- Committing offsets/checkpoints after successful processing.
+- Placing transactions at the right batch or business-unit boundary.
+- Avoiding irreversible side effects until the unit of work is known complete, if business rules require atomicity.
 
-## 10. Kết hợp timeout, retry và fallback
+## 10. Combining timeout, retry, and fallback
 
-Một pipeline thường có ba lớp: timeout để giới hạn mỗi lần gọi, retry cho lỗi tạm thời và fallback khi chính sách retry đã cạn hoặc circuit breaker từ chối.
+A pipeline commonly has three layers: timeout to bound each call, retry for transient failures, and fallback when retries are exhausted or a circuit breaker rejects calls.
 
 ```java
 Mono<Product> loadProduct(String id) {
@@ -342,17 +342,17 @@ Mono<Product> loadProduct(String id) {
 }
 ```
 
-Pipeline minh họa có:
+The illustrated pipeline includes:
 
-1. `defer` tạo Publisher request mới cho mỗi subscription.
-2. Timeout một giây giới hạn mỗi attempt.
-3. `retryWhen` thử lại tối đa hai lần với backoff cho lỗi tạm thời.
-4. Timeout ba giây bên ngoài giới hạn toàn bộ chuỗi retry.
-5. Nếu chuỗi chính thất bại hoặc vượt deadline tổng, fallback đọc cache.
+1. `defer` creates a new request `Publisher` per subscription.
+2. A one-second timeout bounds each attempt.
+3. `retryWhen` retries up to two times with backoff for transient errors.
+4. An outer three-second timeout bounds the entire retry chain.
+5. If the primary chain fails or exceeds the overall deadline, fallback reads from the cache.
 
-Trong code production, không nên fallback cho mọi lỗi nếu có lỗi bảo mật hoặc lỗi nghiệp vụ. Hãy lọc loại lỗi phù hợp, đặt timeout riêng cho cache nếu cần và xác nhận cache tuân thủ cùng tenant/security policy. Cũng cần phân bổ deadline để fallback còn đủ thời gian chạy.
+In production code, do not fall back on every error when security or business errors exist. Filter error types appropriately, give the cache its own timeout if needed, and verify the cache enforces the same tenant/security policies. Also budget deadlines so the fallback still has time to run.
 
-### Fallback và retry có thứ tự khác nhau
+### Order of fallback and retry matters
 
 ```java
 source
@@ -360,9 +360,9 @@ source
     .onErrorResume(this::fallback);
 ```
 
-Đây là cách thường dùng: thử lại nguồn chính trước, sau đó mới chuyển sang fallback nếu retry exhaustion vẫn lỗi.
+This is the usual order: retry the primary source first, and only switch to the fallback if retries are exhausted and still failing.
 
-Nếu đặt fallback trước retry:
+If fallback is placed before retry:
 
 ```java
 source
@@ -370,13 +370,13 @@ source
     .retryWhen(retryPolicy);
 ```
 
-retry có thể áp dụng cho cả Publisher fallback nếu fallback cũng lỗi. Điều này có thể khiến nguồn dự phòng bị gọi lại theo cùng chính sách, dù mục tiêu ban đầu chỉ là thử lại dependency chính. Hãy đặt retry ở đúng vùng cần lặp.
+retry can also apply to the fallback `Publisher` if the fallback errors. This can re-invoke the backup source under the same policy, even though the intent was only to retry the primary dependency. Place retry tightly around the region that needs retrying.
 
-## 11. Backoff, jitter và retry storm
+## 11. Backoff, jitter, and retry storms
 
-Nếu nhiều client gặp cùng sự cố và đều retry sau đúng 100 ms, chúng có thể gửi lại request cùng lúc. Điều này tạo retry storm, làm dependency vừa phục hồi lại bị quá tải.
+If many clients hit the same outage and all retry after an exact 100 ms, they can resend requests simultaneously. This triggers a retry storm, overloading a recovering dependency right as it comes back up.
 
-Backoff tăng dần và jitter giúp phân tán các lần thử:
+Increasing backoff and jitter spread attempts out:
 
 ```java
 Retry retryPolicy = Retry.backoff(3, Duration.ofMillis(100))
@@ -385,20 +385,20 @@ Retry retryPolicy = Retry.backoff(3, Duration.ofMillis(100))
     .filter(TransientNetworkException.class::isInstance);
 ```
 
-Ngoài ra, hãy:
+In addition, you should:
 
-- Giới hạn số lần retry.
-- Giới hạn deadline tổng.
-- Tôn trọng `Retry-After` nếu API có quy định và client hỗ trợ.
-- Không retry lỗi do circuit breaker đang OPEN hoặc bulkhead hết permit.
-- Theo dõi retry count và tỷ lệ thành công sau retry.
-- Có thể dùng circuit breaker/bulkhead để bảo vệ dependency trong lúc lỗi kéo dài.
+- Cap the number of retries.
+- Cap the total deadline.
+- Respect `Retry-After` if the API provides it and the client supports it.
+- Avoid retrying errors caused by an OPEN circuit breaker or a full bulkhead.
+- Track retry counts and post-retry success rates.
+- Consider circuit breakers/bulkheads to protect dependencies during prolonged outages.
 
-Retry là tải bổ sung lên dependency. Khi hệ thống quá tải, giảm số lần thử hoặc trả lỗi sớm có thể tốt hơn tiếp tục retry.
+Retries add extra load to dependencies. When a system is overloaded, reducing retry counts or failing fast is often better than keeping up retries.
 
-## 12. Kiểm thử cancellation bằng StepVerifier
+## 12. Testing cancellation with StepVerifier
 
-`StepVerifier` có thể chủ động hủy subscription. Dùng hook để xác nhận nguồn nhận cancellation:
+`StepVerifier` can actively cancel a subscription. Use hooks to confirm the source received cancellation:
 
 ```java
 AtomicBoolean cancelled = new AtomicBoolean();
@@ -414,9 +414,9 @@ StepVerifier.create(source)
 assertThat(cancelled).isTrue();
 ```
 
-Kiểm thử không cần chờ nguồn tự hoàn tất. Sau khi nhận phần tử đầu tiên, verifier cancel và xác nhận hook upstream đã chạy.
+The test does not need to wait for the source to complete on its own. After receiving the first element, the verifier cancels and confirms the upstream hook ran.
 
-### Kiểm thử timeout bằng virtual time
+### Testing timeouts with virtual time
 
 ```java
 StepVerifier.withVirtualTime(() ->
@@ -428,11 +428,11 @@ StepVerifier.withVirtualTime(() ->
     .verify();
 ```
 
-Virtual time giúp kiểm thử timeout mà không phải chờ năm giây thực. Tạo Publisher bên trong supplier của `withVirtualTime` để scheduler ảo được áp dụng đúng thời điểm.
+Virtual time allows testing timeouts without waiting five real seconds. Create the `Publisher` inside the `withVirtualTime` supplier so the virtual scheduler is installed at the right moment.
 
-## 13. Kiểm thử retry và số lần subscribe
+## 13. Testing retries and subscription counts
 
-Dùng `AtomicInteger` để xác nhận nguồn cold được gọi lại:
+Use `AtomicInteger` to verify a cold source is invoked multiple times:
 
 ```java
 AtomicInteger attempts = new AtomicInteger();
@@ -453,9 +453,9 @@ StepVerifier.create(source)
 assertThat(attempts.get()).isEqualTo(3);
 ```
 
-Nguồn được subscribe ba lần: một lần ban đầu và hai lần retry. Đây là cách kiểm tra rõ ràng hơn việc chỉ xác nhận giá trị cuối.
+The source is subscribed to three times: once initially and twice on retry. This verifies retry behavior more clearly than checking only the final value.
 
-### Kiểm thử `Flux` phát lại phần tử sau retry
+### Testing `Flux` re-emitting items after retry
 
 ```java
 StepVerifier.create(
@@ -470,9 +470,9 @@ StepVerifier.create(
     .verify();
 ```
 
-Test xác nhận phần tử `A`, `B` từ lần thử đầu không bị thu hồi. Khi nguồn cold được subscribe lại, chúng được phát lần nữa trước lỗi cuối. Đây là lý do side effect downstream phải idempotent hoặc có cơ chế deduplication.
+This test confirms that `A` and `B` from the first attempt are not retracted. When the cold source re-subscribes, they emit again before the final error. That is why downstream side effects must be idempotent or have deduplication.
 
-### Kiểm thử retry chỉ với lỗi được chọn
+### Testing selective error retries
 
 ```java
 StepVerifier.create(
@@ -484,40 +484,40 @@ StepVerifier.create(
     .verify();
 ```
 
-Lỗi validate không khớp filter nên không retry. Kiểm thử chính sách lỗi quan trọng không kém kiểm thử số lần thử.
+Validation errors do not match the filter and are not retried. Testing error filtering is just as important as testing attempt counts.
 
-## 14. Những lỗi thường gặp
+## 14. Common mistakes
 
-| Cách làm sai | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Xem cancellation như rollback | Side effect bên ngoài có thể đã hoàn tất dù client đã hủy. | Dùng transaction, idempotency hoặc quy trình bù trừ. |
-| Chỉ cleanup trong `doOnComplete` | Error hoặc cancel có thể làm rò rỉ tài nguyên. | Dùng `using` hoặc `usingWhen`. |
-| Dùng `timeout` mà không phân biệt deadline tổng | Retry có thể làm tổng thời gian vượt ngân sách request. | Đặt timeout mỗi attempt và timeout tổng ở đúng vị trí. |
-| Nghĩ `Flux.timeout` giới hạn tổng thời lượng | Stream phát đều vẫn có thể chạy vô hạn. | Hiểu timeout là khoảng chờ tín hiệu; dùng deadline tổng riêng. |
-| Retry vô hạn | Request có thể giữ tài nguyên mãi và tạo tải liên tục. | Giới hạn retry, backoff và deadline tổng. |
-| Retry mọi exception | Lặp lỗi validate, auth hoặc lỗi lập trình. | Dùng filter chỉ cho lỗi tạm thời. |
-| Retry thao tác ghi không idempotent | Tạo giao dịch hoặc message trùng. | Dùng idempotency key và xác nhận trạng thái. |
-| Nghĩ retry xóa các phần tử `Flux` đã phát | Downstream có thể nhận lại phần tử và side effect bị lặp. | Dùng sequence/deduplication hoặc xử lý theo checkpoint. |
-| Đặt retry trước fallback nhưng không xét phạm vi | Publisher fallback cũng có thể bị retry ngoài ý muốn. | Đặt retry ngay quanh nguồn cần thử lại. |
-| Dùng retry cho `CallNotPermittedException` hoặc `BulkheadFullException` | Tạo thêm tải khi hệ thống chủ động từ chối. | Fallback hoặc trả lỗi quá tải; không retry ngay. |
-| Nghĩ cancellation luôn dừng server từ xa | Server có thể đã nhận và đang xử lý request. | Dùng deadline phía server và idempotency cho side effect. |
+| Treating cancellation as rollback | External side effects may already be complete even after client cancels. | Use transactions, idempotency, or compensation workflows. |
+| Cleaning up only in `doOnComplete` | Errors or cancellations can leak resources. | Use `using` or `usingWhen`. |
+| Using `timeout` without considering overall deadline | Retries can push total time past the request budget. | Place per-attempt timeouts and an overall timeout in the right positions. |
+| Thinking `Flux.timeout` caps total duration | A steadily emitting stream can still run indefinitely. | Understand timeout as inter-signal wait; enforce a separate overall deadline. |
+| Unbounded retries | Requests can hold resources indefinitely and generate continuous load. | Bound retry count, backoff, and overall deadline. |
+| Retrying all exceptions | Repeats validation, auth, or programming errors. | Use filters strictly for transient errors. |
+| Retrying non-idempotent write operations | Creates duplicate transactions or messages. | Use idempotency keys and verify state. |
+| Thinking retry erases previously emitted `Flux` items | Downstream may receive duplicate items and repeat side effects. | Use sequence/deduplication or checkpointed processing. |
+| Placing retry before fallback without checking scope | The fallback `Publisher` may also be retried unintentionally. | Place retry tightly around the source being retried. |
+| Retrying `CallNotPermittedException` or `BulkheadFullException` | Adds extra load when the system is intentionally shedding requests. | Fall back or return an overload error; do not retry immediately. |
+| Assuming cancellation always stops a remote server | The server may have already received and be executing the request. | Enforce server-side deadlines and idempotency for side effects. |
 
-## 15. Checklist thiết kế cancellation, timeout và retry
+## 15. Checklist for designing cancellation, timeouts, and retries
 
-Trước khi đưa pipeline vào production, hãy xác nhận:
+Before deploying a pipeline to production, verify:
 
-- Ai có thể hủy subscription và cancellation có được truyền đến nguồn không?
-- Tài nguyên có cleanup trên complete, error và cancel không?
-- Side effect nào không thể hoàn tác sau cancellation?
-- Timeout áp dụng cho kết nối, mỗi attempt, khoảng im lặng hay deadline tổng?
-- Timeout của `Flux` có bị nhầm với giới hạn tổng thời lượng không?
-- Retry chỉ áp dụng cho lỗi tạm thời và có số lần tối đa không?
-- Backoff/jitter có phù hợp để tránh retry storm không?
-- Publisher được retry là cold, hot hay shared; subscription mới có chạy lại từ đầu không?
-- `Flux` có thể phát lại phần tử đã phát trước lỗi không?
-- Side effect có idempotent hoặc có deduplication/checkpoint không?
-- Retry và fallback có được đặt quanh đúng ranh giới Publisher không?
-- Deadline tổng có đủ thời gian cho retry, backoff và fallback không?
-- Kiểm thử đã xác nhận cancel, timeout, số lần subscribe, lỗi không được retry và duplicate emission chưa?
+- Who can cancel the subscription, and does cancellation propagate to the source?
+- Are resources cleaned up on complete, error, and cancel?
+- Which side effects cannot be undone after cancellation?
+- Do timeouts apply to connection setup, per-attempt, idle gaps, or the overall deadline?
+- Is `Flux.timeout` mistakenly assumed to cap total duration?
+- Are retries restricted to transient failures with a maximum attempt limit?
+- Are backoff and jitter configured to prevent retry storms?
+- Is the retried `Publisher` cold, hot, or shared; will a new subscription restart from the beginning?
+- Can a `Flux` re-emit elements emitted before an error?
+- Are side effects idempotent or protected by deduplication/checkpoints?
+- Are retries and fallbacks positioned around the right `Publisher` boundaries?
+- Does the overall deadline leave enough room for retries, backoff, and fallback?
+- Do tests verify cancellation, timeouts, subscription counts, non-retried errors, and duplicate emissions?
 
-Cancellation dừng việc tiêu thụ khi downstream không còn cần dữ liệu; timeout biến việc chờ quá lâu thành một quyết định có giới hạn; retry tạo subscription mới cho phần pipeline được chọn. Thiết kế đúng cần xác định rõ ranh giới của từng cơ chế, quản lý tài nguyên theo vòng đời subscription và bảo vệ side effect khỏi việc chạy lặp. Khi deadline, backoff, idempotency và cancellation được kiểm thử cùng nhau, ứng dụng reactive có thể phục hồi lỗi mà vẫn giữ được giới hạn thời gian và tài nguyên.
+Cancellation stops consumption when downstream no longer needs data; timeouts turn excessive waiting into a bounded decision; retries create fresh subscriptions for selected parts of the pipeline. Proper design defines clear boundaries for each mechanism, binds resource cleanup to the subscription lifecycle, and protects side effects from repeated execution. When deadlines, backoff, idempotency, and cancellation are tested together, reactive applications can recover from failures while respecting time and resource bounds.

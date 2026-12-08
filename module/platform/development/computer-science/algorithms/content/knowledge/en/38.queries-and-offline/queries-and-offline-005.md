@@ -1,41 +1,41 @@
-# Cây đoạn và các điều kiện gộp kết quả
+# Segment Trees and Result-Merging Conditions
 
-**Cây đoạn** (*segment tree*) là cấu trúc dữ liệu tổ chức các đoạn liên tiếp của một mảng thành cây nhị phân, cho phép **truy vấn thông tin trên một đoạn** và **cập nhật giá trị** mà không phải duyệt lại toàn bộ mảng. Nhưng cây đoạn không chỉ là “một cây có hai con và vài công thức”: điều quyết định tính đúng là **thông tin lưu trong nút có thể được gộp chính xác từ hai đoạn con kề nhau hay không**.
+A **segment tree** is a data structure that organizes contiguous subarrays of an array into a binary tree, allowing **range queries** and **value updates** without scanning the entire array again. Yet a segment tree is not just "a tree with two children and a few formulas": what determines correctness is **whether the information stored in a node can be accurately merged from its two adjacent child segments**.
 
-Giả sử một truy vấn trên đoạn có giá trị tổng hợp `F([l,r))`. Nếu có thể mô tả một phép gộp `⊗` sao cho với mọi điểm chia `l≤m≤r`:
+Suppose a range query evaluates an aggregate `F([l,r))`. If we can define a merge operation `⊗` such that for any split point `l≤m≤r`:
 
 **`F([l,r)) = F([l,m)) ⊗ F([m,r))`**,
 
-và phép gộp này **có tính kết hợp** (*associative*), ta có nền tảng để dùng segment tree. Khi cần hỗ trợ đoạn rỗng và padding, một **phần tử đơn vị** (*identity element*) `e` giúp làm điều đó sạch sẽ:
+and this merge operation is **associative**, we have the foundation for a segment tree. When empty ranges and padding must be supported, an **identity element** `e` handles them cleanly:
 
 **`(a⊗b)⊗c = a⊗(b⊗c)`**,  
 **`e⊗a = a⊗e = a`**.
 
-Cặp **(kiểu summary, phép gộp có tính kết hợp và identity)** tạo thành một **monoid** khi phép gộp đóng trên các summary. Đây là mô hình quan trọng nhất để trả lời câu hỏi: **“Dữ liệu nào có thể lưu ở một node và hai node gộp lại như thế nào?”**
+The tuple **(summary type, associative merge, and identity)** forms a **monoid** when the merge is closed over summaries. This is the central model for answering: **"What data can be stored in a node, and how do two nodes merge?"**
 
-Bài thuộc nhóm **Truy vấn và ngoại tuyến** của **Computer Science Algorithms**, chủ đề **Cây đoạn và các điều kiện gộp kết quả**. Ta học từ phép gộp tổng/min/max, sự cần thiết của **tính kết hợp nhưng không cần giao hoán**, cách dùng **summary nhiều trường** cho tổng đoạn con lớn nhất, đến các phép biến đổi **không giao hoán** như hợp thành hàm affine; sau đó phân tích **lazy propagation** cho cập nhật cộng trên đoạn và sự tương thích giữa thao tác cập nhật và summary.
+This lesson belongs to **Queries and Offline** in **Computer Science Algorithms**, on **Segment Trees and Result-Merging Conditions**. We progress from sum/min/max merges, the requirement of **associativity without commutativity**, **multi-field summaries** for maximum subarray sum, to **noncommutative** operations like affine function composition; then we analyze **lazy propagation** for range addition and compatibility between updates and summaries.
 
-**Mục tiêu:** tự kiểm được một truy vấn có thích hợp với segment tree hay không; biết xác định identity, công thức merge và invariant; cài được cây đoạn với **point set + range query**; không đổi thứ tự khi gộp lân cận; thiết kế lazy tag đúng; phân biệt cây đoạn với prefix sums, Fenwick tree và các thuật toán offline; tránh lỗi nửa mở [l,r), padding, empty range, overflow và kết quả sai với mảng toàn số âm.
+**Objectives:** independently test whether a query fits a segment tree; identify the identity, merge formula, and invariant; implement a segment tree with **point set + range query**; preserve order when merging adjacent segments; design valid lazy tags; distinguish segment trees from prefix sums, Fenwick trees, and offline algorithms; avoid half-open `[l,r)` bugs, padding issues, empty ranges, overflow, and wrong results on all-negative arrays.
 
-## 1. Mô hình đoạn và yêu cầu của bài toán
+## 1. Range model and problem requirements
 
-Có một mảng độ dài n:
+Given an array of length n:
 
 **`A=[a₀,a₁,...,a_{n−1}]`**.
 
-Một truy vấn đoạn hỏi thông tin về **các phần tử liên tiếp** từ l đến r−1:
+A range query asks for information about **contiguous elements** from `l` to `r−1`:
 
-**`A[l],A[l+1],...,A[r−1]`**, ký hiệu **`[l,r)`**.
+**`A[l],A[l+1],...,A[r−1]`**, written **`[l,r)`**.
 
-Trong toàn bộ bài này:
-- **l bao gồm**, **r không bao gồm**.
+Throughout this lesson:
+- **`l` is inclusive**, **`r` is exclusive**.
 - `0≤l≤r≤n`.
-- **Đoạn rỗng** khi l=r.
-- **Truy vấn toàn mảng** là [0,n).
-- **Cập nhật điểm** `set(i,v)` thay đúng `A[i]` bằng v.
-- Phần nâng cao **rangeAdd(l,r,d)** cộng d cho từng `A[i]` trong [l,r).
+- **Empty range** when `l=r`.
+- **Full-array query** is `[0,n)`.
+- **Point update** `set(i,v)` replaces `A[i]` with `v`.
+- Advanced section `rangeAdd(l,r,d)` adds `d` to every `A[i]` in `[l,r)`.
 
-Bài toán ví dụ:
+Example problem:
 
 ~~~text
 A = [2, -1, 3, 5, -2]
@@ -49,62 +49,62 @@ A = [2, 4, 3, 5, -2]
 sum([0,5)) = 12
 ~~~
 
-Nếu tính lại bằng vòng lặp sau mọi truy vấn, một truy vấn có thể cần **O(n)**. Nếu một update làm lại mảng prefix, có thể cũng cần O(n). Segment tree lưu các summary trên những đoạn con để thường trả lời và cập nhật trong **O(log n)** khi merge một cặp summary tốn O(1).
+Recomputing by looping on every query can take **O(n)** per query. Rebuilding a prefix array on every update can also take O(n). A segment tree stores summaries over subsegments to typically answer and update in **O(log n)** when merging a pair of summaries takes O(1).
 
-### Vì sao dùng đoạn nửa mở?
+### Why use half-open ranges?
 
-Đoạn [l,r) có độ dài đúng `r−l`. Hai đoạn:
+Range `[l,r)` has exact length `r−l`. Two segments:
 
-**`[l,m)`** và **`[m,r)`**
+**`[l,m)`** and **`[m,r)`**
 
-kề nhau, không chồng chéo và hợp lại thành [l,r). Đây chính là phép chia trong cây đoạn. Với l=r, không có phần tử nào; identity cho phép trả kết quả có nghĩa theo kiểu summary đã chọn.
+are adjacent, non-overlapping, and unite to `[l,r)`. This is the exact split used in a segment tree. When `l=r`, there are no elements; the identity element returns a meaningful result for the chosen summary type.
 
-Không được tự biến [l,r) thành [l,r] giữa chừng. Nếu đề cung cấp truy vấn **1-based inclusive** [L,R], cần chuyển có chủ đích sang **0-based half-open** [L−1,R) khi 1≤L≤R≤n. Mọi ví dụ Java phía dưới nhận **0-based half-open** trực tiếp.
+Do not silently switch `[l,r)` to `[l,r]` partway through. If a problem gives **1-based inclusive** queries `[L,R]`, explicitly convert to **0-based half-open** `[L−1,R)` when `1≤L≤R≤n`. All Java examples below take **0-based half-open** directly.
 
-## 2. Điều kiện đầu tiên: một summary gộp được từ hai nửa
+## 2. First condition: a summary can be merged from two halves
 
-Gọi `S(l,r)` là summary cần lưu cho đoạn [l,r). Muốn dùng cây đoạn, phải có hàm:
+Let `S(l,r)` be the summary stored for `[l,r)`. To use a segment tree, there must be a function:
 
 **`merge(S(l,m),S(m,r)) = S(l,r)`**.
 
-Điều này cần đúng **với mọi cách chia đoạn hợp lệ**, không chỉ một ví dụ. Dữ liệu trong summary phải chứa đủ thông tin để tính tổng hợp của hai phía.
+This must hold **for every valid split**, not just one example. The data inside a summary must contain enough information to compute the combined segment's summary.
 
-Ví dụ:
-- **Tổng đoạn:** `merge(x,y)=x+y`.
-- **Nhỏ nhất đoạn:** `merge(x,y)=min(x,y)`.
-- **Lớn nhất đoạn:** `merge(x,y)=max(x,y)`.
-- **XOR đoạn:** `merge(x,y)=x XOR y`.
-- **Ước chung lớn nhất:** `merge(x,y)=gcd(x,y)` khi dùng quy ước không âm phù hợp.
-- **Chuỗi ghép theo thứ tự:** `merge(x,y)=x+y` dưới nghĩa nối chuỗi, không phải cộng số.
-- **Hợp thành các phép biến đổi tuyến tính:** phải lưu cặp hệ số và xác định đúng thứ tự thực thi.
+Examples:
+- **Range sum:** `merge(x,y)=x+y`.
+- **Range min:** `merge(x,y)=min(x,y)`.
+- **Range max:** `merge(x,y)=max(x,y)`.
+- **Range XOR:** `merge(x,y)=x XOR y`.
+- **Greatest common divisor:** `merge(x,y)=gcd(x,y)` under an appropriate nonnegative convention.
+- **Ordered string concatenation:** `merge(x,y)=x+y` meaning string concatenation, not numeric addition.
+- **Linear transformation composition:** store coefficient pairs and specify exact execution order.
 
-Đoạn lớn được chia thành các đoạn con; khi hai summary đủ thông tin để ghép chính xác, ta không cần xem lại từng phần tử.
+Larger segments break down into subsegments; when two summaries contain enough information to join accurately, we never need to inspect individual elements again.
 
-### Summary có thể là một cấu trúc nhiều trường
+### A summary can be a multi-field structure
 
-Một nhầm lẫn phổ biến: “mỗi node segment tree phải chỉ lưu một số”. Điều này **không đúng**. Ta có thể lưu:
-- Cặp (sum,count) để tính average.
-- Bộ bốn (sum,prefixMax,suffixMax,bestMax) cho **maximum nonempty subarray sum**.
-- Ma trận kích thước cố định, cặp hệ số hàm affine, hoặc một bảng DP kích thước cố định.
-- Một trạng thái automaton hữu hạn hoặc bộ summary theo ràng buộc.
+A common misconception: "each segment tree node can only store a single number." That is **false**. You can store:
+- Pair `(sum,count)` to compute averages.
+- Quadruple `(sum,prefixMax,suffixMax,bestMax)` for **maximum nonempty subarray sum**.
+- Fixed-size matrices, affine function coefficient pairs, or a fixed-size DP table.
+- A finite automaton state or constrained summary tuple.
 
-Câu hỏi không phải “có lưu được một số không”, mà là **summary có kích thước và công thức gộp đủ hiệu quả không**.
+The question is not "can it fit in one number?", but **are the summary size and merge formula efficient enough?**
 
-## 3. Điều kiện thứ hai: tính kết hợp
+## 3. Second condition: associativity
 
-Phép gộp `⊗` phải thỏa:
+The merge operation `⊗` must satisfy:
 
 **`(a⊗b)⊗c=a⊗(b⊗c)`**.
 
-Đây là **associativity**, không phải commutativity.
+This is **associativity**, not commutativity.
 
-Tại sao cần? Mỗi truy vấn có thể được tách thành các đoạn con theo **các cách nhóm khác nhau**. Khi build cây, ta gộp các cặp theo cấu trúc cây. Khi query, ta có thể gộp nhiều node hoàn chỉnh theo thứ tự khác. Nếu cách đặt dấu ngoặc làm thay đổi kết quả, câu trả lời sẽ phụ thuộc cấu trúc cây chứ không chỉ phụ thuộc mảng.
+Why is it needed? Different queries split into subsegments under **different groupings**. During tree build, we merge pairs according to the tree layout. During a query, we may merge multiple complete nodes in a different grouping. If parenthesization changes the result, answers would depend on the tree structure rather than just the array.
 
-### Những phép gộp đúng
+### Valid merges
 
-**Cộng số nguyên:**
+**Integer addition:**
 
-**`(a+b)+c=a+(b+c)`** theo số học toán học không overflow.
+**`(a+b)+c=a+(b+c)`** in mathematical arithmetic without overflow.
 
 **Min:**
 
@@ -114,86 +114,86 @@ Tại sao cần? Mỗi truy vấn có thể được tách thành các đoạn c
 
 **`max(max(a,b),c)=max(a,max(b,c))`**.
 
-**Nối chuỗi theo thứ tự:**
+**Ordered string concatenation:**
 
 **`("a"+"b")+"c" = "a"+("b"+"c") = "abc"`**.
 
-**Nhân ma trận:**
+**Matrix multiplication:**
 
-**`(AB)C=A(BC)`** nếu kích thước tương thích.
+**`(AB)C=A(BC)`** when dimensions are compatible.
 
-**Hợp thành hàm:**
+**Function composition:**
 
 **`h∘(g∘f)=(h∘g)∘f`**.
 
-### Những phép gộp sai
+### Invalid merges
 
-**Phép trừ:** `(10−3)−2=5` nhưng `10−(3−2)=9`.
+**Subtraction:** `(10−3)−2=5` whereas `10−(3−2)=9`.
 
-**Phép chia:** nói chung không kết hợp.
+**Division:** not associative in general.
 
-**Lấy trung bình hai giá trị:** `avg(avg(a,b),c)` khác `avg(a,avg(b,c))` và không cho trung bình đúng của các đoạn **khác độ dài**.
+**Averaging two values:** `avg(avg(a,b),c)` differs from `avg(a,avg(b,c))` and fails to yield the true average for segments of **different lengths**.
 
-**Ghép “số phần tử phân biệt” bằng cộng:** `distinct(left)+distinct(right)` đếm trùng những giá trị xuất hiện ở cả hai phía. Nếu chỉ lưu count mà không lưu thông tin tập giá trị, không thể gộp chính xác.
+**Adding "distinct counts":** `distinct(left)+distinct(right)` double-counts values appearing on both sides. Storing only a count without set information cannot merge accurately.
 
-### Associativity trong lập trình số thực
+### Associativity in floating-point programming
 
-Phép cộng dấu phẩy động `double` **không kết hợp chính xác trên máy tính** do làm tròn: `(a+b)+c` có thể khác `a+(b+c)` ở vài bit. Segment tree vẫn được dùng để tính tổng số thực nếu bài chấp nhận sai số, nhưng không được khẳng định đáp án bit-for-bit giống vòng cộng tuần tự cho mọi input. Nếu cần chính xác tuyệt đối, chọn biểu diễn số học phù hợp hoặc xác định tolerance/numerical error budget.
+Floating-point `double` addition is **not strictly associative on a computer** due to rounding: `(a+b)+c` can differ from `a+(b+c)` in the lowest bits. Segment trees are still used for floating-point sums when error tolerances allow, but you cannot claim bit-for-bit equality with sequential addition across all inputs. If exact precision is required, pick an exact numeric representation or specify a tolerance/error budget.
 
-## 4. Điều kiện thứ ba: identity và closure
+## 4. Third condition: identity and closure
 
-Nếu dùng một thuật toán truy vấn có thể gộp các phần **không có dữ liệu**, ta cần một giá trị identity `e` sao cho:
+If a query algorithm may merge parts containing **no data**, we need an identity value `e` such that:
 
 **`merge(e,x)=merge(x,e)=x`**.
 
-Một vài lựa chọn:
+Some choices:
 
-| Summary / phép gộp | Identity |
+| Summary / merge | Identity |
 |---|---|
-| Tổng `x+y` | 0 |
-| Tích `x·y` | 1 |
-| Min trên long | `Long.MAX_VALUE` |
-| Max trên long | `Long.MIN_VALUE` |
+| Sum `x+y` | 0 |
+| Product `x·y` | 1 |
+| Min over `long` | `Long.MAX_VALUE` |
+| Max over `long` | `Long.MIN_VALUE` |
 | XOR | 0 |
-| GCD trên số nguyên không âm | 0 vì gcd(0,x)=x |
-| Nối chuỗi | Chuỗi rỗng `""` |
-| Hợp thành phép biến đổi affine | Hàm đồng nhất `f(x)=x` |
-| Maximum nonempty subarray | **Nút đánh dấu empty**, không chỉ đặt best=0 |
+| GCD over nonnegative integers | 0 since `gcd(0,x)=x` |
+| String concatenation | Empty string `""` |
+| Affine transform composition | Identity function `f(x)=x` |
+| Maximum nonempty subarray | **Node marked `empty`**, not just setting `best=0` |
 
-**Closure**: nếu hai summary hợp lệ thuộc kiểu S, thì merge phải trả một summary hợp lệ **cùng kiểu S**. Nếu dữ liệu merge vượt giới hạn kiểu số, phép toán trên máy không còn mô phỏng đúng toán học.
+**Closure**: if two valid summaries have type S, merge must return a valid summary **of the same type S**. If merged data overflows numeric type bounds, machine arithmetic no longer models the underlying math.
 
-### Đoạn rỗng có nghĩa gì?
+### What does an empty range mean?
 
-Với tổng, kết quả trên đoạn rỗng hợp lý là 0. Với minimum, trả `Long.MAX_VALUE` là một **quy ước đơn vị đại số**, không phải một giá trị nhỏ nhất thực tế trong đoạn có phần tử. Caller có thể quyết định **từ chối truy vấn min của đoạn rỗng**, hoặc dùng kiểu Optional để thể hiện “không có min”.
+For sums, 0 is a sensible empty-range result. For minimum, returning `Long.MAX_VALUE` is an **algebraic identity convention**, not an actual minimum from a nonempty segment. Callers may choose to **reject min queries on empty ranges**, or use an `Optional` type to represent "no min."
 
-Với maximum nonempty subarray, nếu trả best=0 cho đoạn rỗng mà không đánh dấu rõ, phép gộp có thể **cho phép tập con rỗng** và làm sai khi mọi phần tử đều âm. Tốt hơn là dùng record có cờ `empty`, merge identity bằng cách trả nút bên kia.
+For maximum nonempty subarray, returning `best=0` for an empty range without marking it explicitly can let merges **pick the empty subset**, yielding wrong results when all elements are negative. Better is a record with an `empty` flag whose merge with identity returns the other node.
 
-### Tại sao phải là identity hai phía?
+### Why must the identity be two-sided?
 
-Trong cây đoạn iterative, một phần summary có thể được gộp ở **bên trái** hoặc **bên phải**. Cần cả:
+In an iterative segment tree, a partial summary may be merged on the **left** or on the **right**. Both are needed:
 
-**`e⊗x=x`** và **`x⊗e=x`**.
+**`e⊗x=x`** and **`x⊗e=x`**.
 
-Nếu chỉ có một phía, phương pháp hai accumulator tiêu chuẩn không còn được đảm bảo.
+If only one side holds, the standard two-accumulator query method is no longer guaranteed to work.
 
-## 5. Không cần phép gộp có tính giao hoán
+## 5. Commutativity is not required
 
-**Commutativity** là tính chất:
+**Commutativity** is the property:
 
 **`a⊗b=b⊗a`**.
 
-Segment tree **không bắt buộc** điều này. Nó cần **giữ thứ tự trái → phải** của các đoạn. Ví dụ nối chuỗi:
+A segment tree **does not require** this. It needs to **preserve left → right order** of segments. For example, string concatenation:
 
-**`"ab"+"cd"="abcd"`**, còn **`"cd"+"ab"="cdab"`**.
+**`"ab"+"cd"="abcd"`**, whereas **`"cd"+"ab"="cdab"`**.
 
-Cả hai khác nhau, dù phép nối chuỗi vẫn kết hợp.
+Both differ, even though string concatenation is associative.
 
-### Vì sao query iterative có hai accumulator?
+### Why does an iterative query use two accumulators?
 
-Khi truy vấn [l,r) trên cây đáy ở các lá:
-- Một node được lấy từ **biên trái**, phải gộp vào **sau** những node đã thu ở bên trái: `leftAcc=merge(leftAcc,node)`.
-- Một node được lấy từ **biên phải**, phải gộp vào **trước** những node đã thu ở bên phải: `rightAcc=merge(node,rightAcc)`.
-- Sau khi hai biên gặp nhau, trả `merge(leftAcc,rightAcc)`.
+When querying `[l,r)` bottom-up from the leaves:
+- A node picked from the **left boundary** must be merged **after** nodes already collected on the left: `leftAcc=merge(leftAcc,node)`.
+- A node picked from the **right boundary** must be merged **before** nodes already collected on the right: `rightAcc=merge(node,rightAcc)`.
+- After the two pointers meet, return `merge(leftAcc,rightAcc)`.
 
 Pseudocode:
 
@@ -219,45 +219,45 @@ query(l, r):
     return merge(leftAcc, rightAcc)
 ~~~
 
-Nếu thay dòng `rightAcc=merge(tree[--R],rightAcc)` thành `rightAcc=merge(rightAcc,tree[--R])`, truy vấn tổng số vẫn có thể ra đúng do cộng giao hoán, nhưng truy vấn nối chuỗi, hợp thành hàm và nhân ma trận có thể **sai thứ tự**.
+Changing `rightAcc=merge(tree[--R],rightAcc)` to `rightAcc=merge(rightAcc,tree[--R])` may still pass integer sum queries because addition is commutative, yet string concatenation, function composition, and matrix multiplication will fail with **wrong order**.
 
-### Minh họa bằng hàm affine
+### Illustration with affine functions
 
-Dùng phép biến đổi:
+Use the transformation:
 
 **`f(x)=a·x+b (mod M)`**,
 
-với M=1.000.000.007 và 0≤a,b<M. Nếu đoạn bên trái biểu diễn f và bên phải biểu diễn g, thứ tự thực thi từ trái qua phải là **f trước, g sau**, nên:
+with `M=1,000,000,007` and `0≤a,b<M`. If the left segment represents `f` and the right segment represents `g`, left-to-right execution applies **`f` first, then `g`**, so:
 
 **`merge(f,g)=g∘f`**.
 
-Nếu `f(x)=a_fx+b_f`, `g(x)=a_gx+b_g`, thì:
+If `f(x)=a_fx+b_f` and `g(x)=a_gx+b_g`, then:
 
 **`g(f(x))=(a_ga_f)x+(a_gb_f+b_g) (mod M)`**.
 
-Summary là cặp (a,b), identity là (1,0). Merge là **O(1)** trong số học modulo với số cố định, kết hợp nhưng **không giao hoán**.
+The summary is the pair `(a,b)`, and the identity is `(1,0)`. Merging is **O(1)** in fixed-width modular arithmetic, associative, and **noncommutative**.
 
-Ví dụ ba hàm:
+Three-function example:
 
 - `f₀(x)=2x+1`.
 - `f₁(x)=3x+4`.
 - `f₂(x)=5x+6`.
 
-Áp theo thứ tự 0→1→2:
+Applied in order `0→1→2`:
 
 **`f₂(f₁(f₀(x)))=30x+41`**.
 
-Tại x=2, kết quả **101**. Nếu đảo thứ tự gộp, hệ số b có thể khác; vì vậy đây là test mạnh hơn sum/min để phát hiện query sai thứ tự.
+At `x=2`, the result is **101**. Reversing merge order can change coefficient `b`; thus this is a much stronger test than sum/min for catching out-of-order queries.
 
-### Nối chuỗi cũng kết hợp nhưng không O(1)
+### String concatenation is associative but not O(1)
 
-Nối chuỗi là một ví dụ đại số dễ hiểu, **nhưng** trong Java, tạo `left+right` với String immutable thường phải sao chép các ký tự, chi phí phụ thuộc độ dài hai chuỗi. Do đó nếu mỗi summary giữ toàn bộ chuỗi, số lần merge chỉ O(log n) **không đủ** để gọi thời gian truy vấn thực là O(log n). Cần tính chi phí `T_merge` hoặc dùng cấu trúc như rope/hash độ dài cố định nếu yêu cầu.
+String concatenation is an intuitive algebraic example, **however** in Java, creating `left+right` with immutable `String` copies characters, costing proportional to the length of both strings. Therefore, if each summary stores the entire string, performing only O(log n) merges does **not** make actual query time O(log n). You must account for `T_merge`, or use a rope or fixed-size hash structure if required.
 
-Hàm affine và ma trận kích thước cố định minh họa đúng cả **tính kết hợp** lẫn **merge O(1)**.
+Affine functions and fixed-size matrices properly demonstrate both **associativity** and **O(1) merge**.
 
-## 6. Cây đoạn được tổ chức như thế nào?
+## 6. How is a segment tree structured?
 
-Với mảng A độ dài n, cây nhị phân chia đoạn [0,n) thành các phần:
+For an array A of length n, a binary tree divides `[0,n)` into segments:
 
 ~~~text
                    [0,8)
@@ -269,72 +269,72 @@ Với mảng A độ dài n, cây nhị phân chia đoạn [0,n) thành các ph�
      0   1    2   3        4   5     6   7
 ~~~
 
-Sơ đồ là cho n=8. Với n không phải lũy thừa hai, một cách phổ biến là **đệm cây lên size=2^ceil(log₂(max(n,1)))** rồi đặt identity vào các lá phụ. Vì identity không làm thay đổi merge, root vẫn là summary của các n phần tử thật.
+The diagram shows `n=8`. When n is not a power of two, a common approach is **padding the tree up to `size=2^ceil(log₂(max(n,1)))`** and placing the identity in extra leaves. Because the identity does not alter merges, the root still holds the summary of the n real elements.
 
-### Biểu diễn cây bằng mảng iterative
+### Iterative array representation
 
-Dùng `tree[1]` làm root. Nếu size là lũy thừa 2:
-- Lá tương ứng A[i] nằm ở `tree[size+i]`.
-- Hai con của node p là `tree[2p]` và `tree[2p+1]`.
-- Node p lưu `merge(tree[2p],tree[2p+1])`.
-- Bản thân các node trong mảng không cần Java object node riêng.
+Use `tree[1]` as the root. When `size` is a power of 2:
+- The leaf for `A[i]` is at `tree[size+i]`.
+- The two children of node `p` are `tree[2p]` and `tree[2p+1]`.
+- Node `p` stores `merge(tree[2p],tree[2p+1])`.
+- Nodes inside the array need no separate Java node-pointer wrapper objects.
 
-Từ lá có đủ summary, xây các node từ p=size−1 về p=1.
+Once leaves hold summaries, build internal nodes from `p=size−1` down to `p=1`.
 
-### Độ phức tạp xây cây
+### Tree build complexity
 
-Cây đáy có size lá và size−1 nút nội bộ. Khi mỗi merge O(1), build cần **O(size)=O(n)** thời gian và O(size)=O(n) bộ nhớ (với n>0 và đệm lên lũy thừa hai). Nếu n=0, ta vẫn có thể dùng size=1, root identity, nhưng chỉ cho phép query [0,0) và không có update điểm hợp lệ.
+The bottom-up tree has `size` leaves and `size−1` internal nodes. When each merge is O(1), building takes **O(size)=O(n)** time and O(size)=O(n) memory (for `n>0` padded to a power of two). If `n=0`, we can still use `size=1` with an identity root, permitting only `[0,0)` queries and no valid point updates.
 
-### Không nhầm index node và index mảng gốc
+### Do not confuse node indices with original array indices
 
-Trong cây iterative:
-- `tree[size+i]` tương ứng A[i].
-- `tree[p]` ở phần trên là node summary, không phải A[p].
-- Sau point update, phải cập nhật tổ tiên theo đường về root.
+In an iterative tree:
+- `tree[size+i]` corresponds to `A[i]`.
+- `tree[p]` at upper positions is a node summary, not `A[p]`.
+- After a point update, ancestors along the path to the root must be updated.
 
-## 7. Chứng minh invariant của cây
+## 7. Proof of tree invariants
 
-**Invariant node:** mỗi nút biểu diễn đoạn các lá liên tiếp và chứa summary đúng của đoạn đó, theo **thứ tự trái → phải**.
+**Node invariant:** each node represents a contiguous range of leaves and holds the exact summary of that range in **left → right order**.
 
-**Lá:** một lá thật chứa summary của một phần tử, đúng theo định nghĩa. Lá đệm chứa identity.
+**Leaves:** a real leaf holds a single-element summary, matching the definition. Padding leaves hold the identity.
 
-**Nút trong:** giả sử hai con chứa summary đúng của hai đoạn con liên tiếp. Nhờ công thức merge, node cha chứa summary của đoạn hợp. Quy nạp từ lá lên root cho thấy build đúng.
+**Internal nodes:** assume both children hold accurate summaries of two contiguous subsegments. By the merge formula, the parent node holds the summary of the combined range. Induction from leaves to root proves build correctness.
 
-**Point set:** đổi đúng một lá; những node không chứa lá này giữ nguyên. Cập nhật tất cả tổ tiên bằng merge hai con sẽ khôi phục invariant trên đường lên root. Chiều cao cây O(log n), nên một update tốn O(log n) phép merge.
+**Point set:** changes a single leaf; nodes not containing that leaf are unchanged. Recomputing all ancestors along the path to the root via merging children restores the invariant. Tree height is O(log n), so an update takes O(log n) merges.
 
-**Range query:** [l,r) được phân rã thành O(log n) node không giao nhau, bảo toàn thứ tự. Nhờ associativity và identity, gộp summary các node này tạo đúng F([l,r)). Với phép gộp không giao hoán, thuật toán **phải bảo toàn thứ tự node** như hai accumulator ở mục 5.
+**Range query:** `[l,r)` decomposes into O(log n) disjoint nodes, preserving order. By associativity and identity, merging these node summaries produces `F([l,r))` exactly. For noncommutative merges, the algorithm **must preserve node order**, such as via the two accumulators in Section 5.
 
-## 8. Điểm cập nhật và truy vấn đoạn: các phép phổ biến
+## 8. Point update and range query: common operations
 
-### Tổng đoạn
+### Range sum
 
-Summary: một số `sum`.
+Summary: a single number `sum`.
 
 - Leaf: `sum=a_i`.
 - Merge: `sum=left.sum+right.sum`.
 - Identity: 0.
 
-Dễ dùng, nhưng phải kiểm **tràn kiểu**. Bản Java sử dụng `Math.addExact` cho tổng để không âm thầm wrap. Nếu dữ liệu thực tế có khả năng vượt long, cân nhắc BigInteger hay miền số toán học khác.
+Easy to use, yet you must guard against **overflow**. The Java implementation uses `Math.addExact` for sums so it never wraps silently. If real-world data may exceed `long`, consider `BigInteger` or another numeric domain.
 
 ### Min, max
 
-Summary: min hoặc max.
-- Merge: `min(left,right)` hoặc `max(left,right)`.
-- Identity: `Long.MAX_VALUE` cho min; `Long.MIN_VALUE` cho max.
+Summary: min or max.
+- Merge: `min(left,right)` or `max(left,right)`.
+- Identity: `Long.MAX_VALUE` for min; `Long.MIN_VALUE` for max.
 
-Nếu đoạn rỗng, identity chỉ là quy ước; nếu ứng dụng yêu cầu min/max của đoạn không rỗng, nên validate l<r.
+For an empty range, the identity is merely a convention; if the application asks for min/max of a nonempty range, validate `l<r`.
 
 ### GCD
 
-Summary: GCD không âm; identity 0 vì `gcd(0,x)=|x|`. Với các số âm hoặc `Long.MIN_VALUE`, cẩn thận khi lấy trị tuyệt đối: `abs(Long.MIN_VALUE)` vượt long có dấu. Cần chuẩn hóa miền và kiểu.
+Summary: nonnegative GCD; identity 0 since `gcd(0,x)=|x|`. With negative numbers or `Long.MIN_VALUE`, be careful taking absolute values: `abs(Long.MIN_VALUE)` overflows signed `long`. Normalize domain and types properly.
 
 ### XOR
 
-Summary: XOR tất cả phần tử trên đoạn; identity 0 và merge là XOR. Không cần inverse cho point update vì cây tính lại các tổ tiên từ hai con.
+Summary: XOR of all elements in the range; identity 0 and merge is XOR. No inverse is needed for point updates because the tree recomputes ancestors from their two children.
 
-### Trung bình
+### Average
 
-Không thể lấy trung bình hai trung bình nếu hai đoạn có **độ dài khác nhau**. Đúng là lưu:
+You cannot average two averages when the two segments have **different lengths**. Instead, store:
 
 **`Node(sum,count)`**.
 
@@ -342,239 +342,239 @@ Merge:
 - `sum=sumLeft+sumRight`;
 - `count=countLeft+countRight`.
 
-Identity: (0,0). Sau query, nếu count>0, average=sum/count với biểu diễn phù hợp. Trung bình chỉ là **phép suy ra từ summary**, không phải phép merge trực tiếp của hai average.
+Identity: `(0,0)`. After querying, if `count>0`, `average=sum/count` in the chosen representation. Average is a **value derived from the summary**, not a direct merge of two averages.
 
-## 9. Khi một giá trị đơn lẻ không đủ: maximum subarray sum
+## 9. When a single number isn't enough: maximum subarray sum
 
-Bài toán: tìm **tổng lớn nhất của một đoạn con liên tiếp không rỗng** nằm hoàn toàn trong đoạn truy vấn.
+Problem: find the **largest sum of a nonempty contiguous subarray** lying completely inside the query range.
 
-Nếu chỉ lưu **tổng đoạn**, không thể biết đoạn con nào cho tổng lớn nhất. Nếu chỉ lưu **best** của mỗi nửa, cũng chưa đủ, vì đoạn con tối ưu có thể **cắt qua ranh giới** giữa hai nửa.
+Storing only the **range sum** cannot tell which subarray has the largest sum. Storing only **`best`** for each half is also insufficient, because the optimal subarray might **cross the boundary** between the two halves.
 
-Ví dụ:
+Example:
 
 **`[-2,1,-3,4,-1,2,1,-5,4]`**.
 
-Đoạn con tốt nhất là [4,−1,2,1], tổng **6**.
+The best subarray is `[4,−1,2,1]`, with sum **6**.
 
-### Node summary bốn trường
+### Four-field summary node
 
-Cho một đoạn liên tiếp không rỗng, lưu:
+For a nonempty contiguous segment, store:
 
-- **`sum`**: tổng toàn đoạn.
-- **`pref`**: tổng lớn nhất của **một tiền tố không rỗng**.
-- **`suff`**: tổng lớn nhất của **một hậu tố không rỗng**.
-- **`best`**: tổng lớn nhất của **một đoạn con liên tiếp không rỗng**.
+- **`sum`**: total sum of the entire segment.
+- **`pref`**: maximum sum of a **nonempty prefix**.
+- **`suff`**: maximum sum of a **nonempty suffix**.
+- **`best`**: maximum sum of a **nonempty contiguous subarray**.
 
-Với lá có giá trị x:
+For a leaf with value x:
 
 **`sum=pref=suff=best=x`**.
 
-Gọi L và R là hai Node từ hai đoạn liên tiếp:
+Let L and R be Nodes from two adjacent segments:
 
 **`sum = L.sum+R.sum`**.
 
-**`pref = max(L.pref, L.sum+R.pref)`**: tiền tố tối ưu hoặc nằm hoàn toàn ở L, hoặc lấy hết L và một tiền tố của R.
+**`pref = max(L.pref, L.sum+R.pref)`**: the best prefix either lies entirely in L, or takes all of L plus a prefix of R.
 
-**`suff = max(R.suff, R.sum+L.suff)`**: hậu tố tối ưu hoặc nằm hoàn toàn ở R, hoặc lấy hết R và một hậu tố của L.
+**`suff = max(R.suff, R.sum+L.suff)`**: the best suffix either lies entirely in R, or takes all of R plus a suffix of L.
 
-**`best = max(L.best, R.best, L.suff+R.pref)`**: đoạn con tối ưu hoặc nằm trong L, trong R, hoặc cắt qua ranh giới.
+**`best = max(L.best, R.best, L.suff+R.pref)`**: the optimal subarray lies in L, in R, or crosses the boundary.
 
-Phép gộp này có tính kết hợp, vì nó tương đương việc lấy summary **định nghĩa trực tiếp từ đoạn nối**; bất kỳ cách nhóm các đoạn liên tiếp cũng phải cho summary của cùng một dãy phần tử.
+This merge is associative because it equals taking the summary **defined directly on the concatenated segment**; any grouping of contiguous segments must yield the summary of the exact same element sequence.
 
-### Identity cho nonempty max-subarray
+### Identity for nonempty max-subarray
 
-Nếu dùng Node identity với `best=0` và merge theo công thức trên, truy vấn một dãy toàn âm có thể trả 0 (tập con rỗng) dù đề đòi **nonempty subarray**. Bản Java dùng:
+If you use an identity Node with `best=0` and merge via the formulas above, querying an all-negative sequence can return 0 (the empty subset) even when the problem demands a **nonempty subarray**. The Java code uses:
 
 **`Node(empty=true)`**.
 
-Quy tắc:
-- merge(empty,x) trả x.
-- merge(x,empty) trả x.
-- merge(nonempty,nonempty) dùng bốn công thức.
+Rules:
+- `merge(empty,x)` returns `x`.
+- `merge(x,empty)` returns `x`.
+- `merge(nonempty,nonempty)` uses the four formulas.
 
-Vì identity được xử lý riêng, mảng `[-8,-3,-5]` trả best **−3**, không phải 0. Nếu truy vấn đoạn rỗng, Node trả `empty=true` và caller không nên diễn giải `best=0` của identity như kết quả một bài toán nonempty hợp lệ.
+With identity handled separately, `[-8,-3,-5]` returns `best = −3`, not 0. On an empty range query, the Node returns `empty=true`, and the caller should not interpret `best=0` of the identity as a valid nonempty result.
 
 ### Point update
 
-Nếu đổi phần tử ở index 4 từ −1 thành 5, mảng:
+If index 4 changes from −1 to 5, the array:
 
 **`[-2,1,-3,4,5,2,1,-5,4]`**
 
-có maximum subarray sum bằng **12** nhờ [4,5,2,1]. Chỉ update một lá rồi merge tổ tiên, O(log n), không cần chạy Kadane trên toàn mảng.
+has maximum subarray sum **12** via `[4,5,2,1]`. Only one leaf is updated and its ancestors merged in O(log n), without running Kadane's algorithm across the whole array.
 
-### Vì sao không cần lưu toàn bộ đoạn con?
+### Why don't we need to store all subarrays?
 
-Bốn trường chứa chính xác những thông tin cần để ghép hai phía. Dù một Node đại diện cho một triệu phần tử, việc merge hai Node vẫn O(1). Đây là kỹ năng thiết kế cây đoạn quan trọng hơn việc thuộc một template cây.
+The four fields contain the exact boundary information needed to join two sides. Even if a Node represents a million elements, merging two Nodes remains O(1). This segment tree design skill matters far more than memorizing a template.
 
-## 10. Điều kiện tổng quát để một truy vấn phù hợp
+## 10. General checklist for query suitability
 
-Một quy trình tự kiểm:
+A self-check procedure:
 
-1. **Đầu ra của query là gì?** Tổng/min/chuỗi/hàm/tối ưu con?
-2. **Trên một lá**, summary là gì?
-3. **Khi nối hai đoạn L rồi R**, có tính summary(L·R) chỉ từ summary(L),summary(R) không?
-4. **Summary có kích thước đủ nhỏ** không? Một node giữ toàn bộ các phần tử của đoạn là “gộp được” nhưng có thể quá tốn bộ nhớ và không còn O(1) mỗi merge.
-5. Merge có **tính kết hợp** trên các summary hợp lệ không?
-6. Có **identity** để xử lý padding/query rỗng không? Nếu không, có dùng trạng thái Optional/empty được không?
-7. Với phép gộp không giao hoán, thuật toán query **giữ đúng thứ tự** không?
-8. Nếu có update, có thể **sửa summary của các node bị ảnh hưởng** hiệu quả không?
-9. Tính toán có **overflow hoặc sai số** làm mất tính kết hợp toán học không?
-10. Có cách kiểm độc lập trên mảng nhỏ để đối chiếu kết quả không?
+1. **What is the query output?** Sum/min/string/function/subarray optimum?
+2. **At a single leaf**, what is the summary?
+3. **When concatenating L then R**, can `summary(L·R)` be computed solely from `summary(L)` and `summary(R)`?
+4. **Is the summary small enough?** Storing all elements of a range is "mergeable" yet consumes too much memory and loses O(1) merge time.
+5. Is the merge **associative** over all valid summaries?
+6. Is there an **identity** for padding/empty queries? If not, can an Optional/`empty` state be used?
+7. For noncommutative merges, does the query algorithm **preserve order**?
+8. If there are updates, can **summaries of affected nodes be updated** efficiently?
+9. Can **overflow or rounding errors** break mathematical associativity?
+10. Is there an independent small-array check to cross-verify results?
 
-### Giao hoán là điều kiện tùy chọn
+### Commutativity is optional
 
-Nối chuỗi và hợp thành hàm là associative nhưng **không commutative**. Nếu implement query đúng thứ tự, segment tree giải được chúng. Không loại một phép toán khỏi segment tree chỉ vì `a⊗b≠b⊗a`.
+String concatenation and function composition are associative yet **noncommutative**. If queries preserve order, a segment tree handles them. Do not rule out an operation from segment trees merely because `a⊗b≠b⊗a`.
 
-### Có nhất thiết phải có inverse không?
+### Is an inverse required?
 
-**Không.** Segment tree không cần phép đảo ngược. Prefix sums dùng hiệu hai tổng để tính đoạn, nên cần cơ chế rút ảnh hưởng prefix trái (ví dụ tổng số). Nhưng min, GCD hoặc max-subarray không có phép nghịch đảo đơn giản tương ứng mà vẫn có thể gộp trên cây.
+**No.** Segment trees do not require an inverse operation. Prefix sums subtract two totals to evaluate a range, requiring a way to cancel the left prefix (like numeric sums). Min, GCD, and max-subarray lack simple inverses yet still merge cleanly on a tree.
 
-Vì vậy câu nói “segment tree chỉ dùng được khi có thể lấy prefix[r]−prefix[l]” là sai.
+Hence the claim "a segment tree only works when you can take `prefix[r]−prefix[l]`" is false.
 
-### Trường hợp kết quả khó gộp
+### Hard-to-merge queries
 
-- **Median chính xác** của đoạn tổng quát: không thể gộp chỉ từ hai median và vài scalar cố định để bảo đảm đúng mọi input. Cần lưu phân phối/tần suất hoặc dùng kỹ thuật chuyên biệt như merge-sort tree, wavelet tree, persistent frequency tree, offline selection tùy bài.
-- **Mode chính xác**: chỉ biết mode của hai nửa chưa đủ xác định mode của đoạn ghép; tần suất các giá trị cạnh tranh có thể thay đổi.
-- **Số giá trị phân biệt**: `distinct(L∪R)` không bằng distinct(L)+distinct(R) khi hai nửa có giá trị chung. Lưu set trên mỗi node có thể đúng nhưng merge/memory không còn O(1)/O(n); hoặc dùng phương pháp offline/bitset/specialized structures.
-- **Trung bình của hai average**: sai nếu bỏ qua độ dài.
-- **Độ lệch chuẩn/phương sai**: không thể merge bằng trung bình hai phương sai đơn lẻ; cần summary bao gồm số lượng, mean và M2 theo công thức gộp phù hợp, và cẩn thận độ ổn định số thực.
+- **Exact median** of an arbitrary range: cannot be merged from just two medians and a few fixed scalars for all inputs. Needs value distributions/frequencies or specialized structures like merge-sort trees, wavelet trees, persistent frequency trees, or offline selection depending on the problem.
+- **Exact mode**: knowing the modes of both halves is not enough to determine the combined mode; frequencies of competing values can shift.
+- **Distinct value count**: `distinct(L∪R)` does not equal `distinct(L)+distinct(R)` when both halves share values. Storing a set per node works functionally yet breaks O(1) merge / O(n) memory; use offline methods, bitsets, or specialized structures instead.
+- **Average of two averages**: wrong if segment lengths are ignored.
+- **Standard deviation / variance**: cannot merge by averaging two individual variances; needs a summary containing count, mean, and M2 with the appropriate merge formula, plus care for numerical stability.
 
-Không suy “không gộp bằng hai số nhỏ” thành “bài toán không giải được bằng một loại segment tree nào”. Có thể dùng **summary phong phú hơn**, tọa độ nén, cấu trúc lồng nhau hoặc thuật toán offline.
+Do not conclude "cannot merge two single numbers" means "no segment tree variant can solve this." Richer summaries, coordinate compression, nested structures, or offline algorithms may still apply.
 
-## 11. Cây đoạn iterative: point set và range query
+## 11. Iterative segment tree: point set and range query
 
-Phần code chính dùng một cây đoạn **generic monoid** cho các kiểu Node immutable. Các tiền đề:
-- Có `identity` hợp lệ cả bên trái và bên phải.
-- `combine(a,b)` **trả summary mới/immutable**, không sửa a hoặc b.
-- Phép gộp associative, đóng trên các summary đã dùng.
-- Khi cần thời gian O(log n), **mỗi phép combine thực hiện O(1)**.
-- Nếu phép toán **không giao hoán**, query giữ thứ tự với hai accumulator.
-- Các đối tượng Node/summary được caller truyền vào **không bị mutate qua tham chiếu bên ngoài**. Sử dụng record hoặc các kiểu immutable giúp bảo đảm điều này.
+The main code uses a **generic monoid** segment tree for immutable Node types. Assumptions:
+- A two-sided `identity` exists.
+- `combine(a,b)` **returns a new/immutable summary**, without mutating `a` or `b`.
+- Merge is associative and closed over valid summaries.
+- For O(log n) runtime, **each `combine` executes in O(1)**.
+- If **noncommutative**, queries preserve order using two accumulators.
+- Node/summary objects passed by callers are **not mutated via external references**. Using Java records or immutable types ensures this.
 
 ### Build
 
-Với size là lũy thừa hai nhỏ nhất ≥max(1,n):
-- Điền tất cả node bằng identity.
-- Đặt leaf[size+i] bằng summary của A[i].
-- Với p từ size−1 về 1, đặt tree[p]=combine(tree[2p],tree[2p+1]).
+With `size` being the smallest power of two `≥max(1,n)`:
+- Fill all nodes with `identity`.
+- Set `tree[size+i]` to the summary of `A[i]`.
+- For `p` from `size−1` down to 1, set `tree[p]=combine(tree[2p],tree[2p+1])`.
 
 ### Point set
 
-Đổi leaf[size+index], rồi lần lượt cập nhật parent:
+Update `tree[size+index]`, then update parents bottom-up:
 
 **`tree[p]=combine(tree[2p],tree[2p+1])`**.
 
-Chỉ cần O(log n) merge vì một lá có O(log n) tổ tiên.
+Takes only O(log n) merges since a leaf has O(log n) ancestors.
 
-### Query [l,r)
+### Query `[l,r)`
 
-L=l+size; R=r+size; giữ leftAcc và rightAcc. Lấy các node hoàn chỉnh từ hai biên và cuối cùng gộp. Nhiều khi l=r, vòng while không chạy, kết quả đúng bằng identity.
+`L=l+size`; `R=r+size`; keep `leftAcc` and `rightAcc`. Collect complete nodes from both boundaries and merge at the end. When `l=r`, the `while` loop never executes and the result equals `identity`.
 
-### Các ngoại lệ nên báo
+### Exceptions to throw
 
-- l<0, r>n hoặc l>r: lỗi range.
-- point set index ngoài [0,n): lỗi index.
-- mảng input null: lỗi API.
-- Node input null hoặc merge trả null: lỗi API nếu không có chính sách null.
-- n=0: cho phép query [0,0) trả identity, từ chối mọi point set.
-- n quá lớn khiến `2·size` vượt giới hạn mảng hoặc RAM: từ chối rõ ràng; không tự overflow chỉ số.
+- `l<0`, `r>n`, or `l>r`: range error.
+- Point set index outside `[0,n)`: index error.
+- Null input array: API error.
+- Null Node input or `merge` returning null: API error if nulls are disallowed.
+- `n=0`: allow `[0,0)` query returning `identity`, reject all point sets.
+- `n` so large that `2·size` exceeds array limits or RAM: reject explicitly; never let indices silently overflow.
 
-## 12. Lazy propagation: cập nhật cả đoạn cần điều kiện mạnh hơn
+## 12. Lazy propagation: range updates require stronger conditions
 
-Nếu phải **cộng d vào mọi phần tử của một đoạn** [l,r), làm point set r−l lần là O((r−l)log n). **Lazy propagation** có thể cập nhật một đoạn trong O(log n) nhờ ghi lại một **tác động đang chờ** trên các nút được phủ trọn.
+If we must **add `d` to every element of a range** `[l,r)`, calling point set `r−l` times takes O((r−l)log n). **Lazy propagation** can update a range in O(log n) by recording a **pending effect** on fully covered nodes.
 
-Nhưng điều kiện để lazy đúng **không chỉ** là merge associative.
+Yet the condition for valid lazy propagation is **not** just an associative merge.
 
-Cần thêm:
-1. **Update tác động lên summary của một đoạn được phủ trọn** mà không phải duyệt từng lá.
-2. Có cách **hợp thành các update tags** đúng thứ tự.
-3. Tác động của update lên summary tương thích với phép gộp và độ dài đoạn.
+We also need:
+1. **Updating a fully covered node's summary** without visiting every leaf.
+2. A way to **compose update tags** in the right order.
+3. Compatibility between the update action and segment merge/length.
 
-### Ví dụ range-add + range-sum
+### Example: range-add + range-sum
 
-Mỗi node lưu **sum** của đoạn và có độ dài `len`. Nếu cộng d vào mọi phần tử trong đoạn này:
+Each node stores **`sum`** and has length `len`. Adding `d` to every element in this segment updates:
 
 **`sumNew = sumOld + d·len`**.
 
-Có thể lưu tag `lazy += d` để nói “các con chưa được cập nhật, nhưng toàn node đã phản ánh tác động d”.
+We store tag `lazy += d` meaning "children have not been updated yet, while this node already reflects `d`."
 
-Nếu có hai cập nhật cộng d₁ rồi d₂:
+If two additions `d₁` then `d₂` occur:
 
 **`add(d₂)∘add(d₁)=add(d₁+d₂)`**.
 
-Nên hợp thành tag cộng bằng **phép cộng**, identity tag là 0.
+So add tags compose via **addition**, with identity tag 0.
 
-Nếu một query/update cần đi xuống con, đẩy (*push*) d từ node cha tới từng con, tính tổng con mới theo **độ dài con**, rồi xóa tag cha. Invariant:
+When a query/update must descend to children, **push** `d` from parent to each child, update children's sums using **child lengths**, and clear the parent tag. Invariant:
 
-**sum[node] luôn là tổng đúng của đoạn node, kể cả khi tag chưa đẩy xuống con.**
+**`sum[node]` is always the exact sum of the node's segment, even when tags haven't been pushed to children.**
 
-Nếu sau khi update ta chỉ chỉnh lazy mà **không** chỉnh sum của node được phủ, query đúng cả node sẽ trả sai.
+If an update modifies only `lazy` without adjusting `sum` of the covered node, a query matching that exact node will return a stale answer.
 
-### Tính tương thích của phép update
+### Compatibility of the update action
 
-Nếu đoạn A nối B và cùng cộng d, ta muốn:
+If segment A is concatenated with B and `d` is added to both, we need:
 
 **`sumAdd(A·B,d)=sumAdd(A,d)+sumAdd(B,d)`**.
 
-Vì:
+Because:
 
 **`(sumA+sumB)+d·(lenA+lenB)=(sumA+d·lenA)+(sumB+d·lenB)`**.
 
-Đẳng thức này giải thích vì sao range-add + range-sum dùng lazy tag d hiệu quả.
+This identity explains why range-add + range-sum works cleanly with lazy tag `d`.
 
-### Không gộp tag “set” như tag “add”
+### Do not combine "set" tags like "add" tags
 
-Với cập nhật **gán mọi phần tử bằng x**, tag mới thường **ghi đè** tag gán cũ. Với add, tag được cộng dồn. Nếu có cả set và add:
-- Set sau Add có thể xóa tác động add trước đó.
-- Add sau Set làm tăng giá trị set đang chờ.
-- Thứ tự compose tag là quan trọng.
+With an update **assigning every element to `x`**, a new tag typically **overwrites** an older assign tag. With add, tags accumulate. When mixing set and add:
+- Set after Add wipes out the earlier add.
+- Add after Set increments the pending set value.
+- Tag composition order matters.
 
-Không đơn giản đặt mọi tag trong một biến số và luôn cộng. Một cách cài an toàn là định nghĩa **tag transformation** rõ ràng, có identity và hàm compose(old,new) theo thứ tự thực thi.
+You cannot simply put every tag in one variable and always add. A safe design defines an explicit **tag transformation**, with an identity and `compose(old,new)` in execution order.
 
-### Ví dụ sai: lazy cộng đơn giản với max-subarray
+### Counterexample: naive lazy add on max-subarray
 
-Với một đoạn có len phần tử, cộng d vào mọi phần tử làm tăng tổng toàn đoạn d·len, nhưng **best subarray** có thể thay đổi cả **vị trí và độ dài**. Chỉ biết (sum,pref,suff,best) trước update không đủ để cập nhật best bằng công thức best+d·len: đoạn con tối ưu có thể ngắn hơn len. Do đó **không** lấy lazy range-add + range-sum rồi áp thẳng vào Node max-subarray mà không thiết kế summary/thuật toán mới.
+On a segment of length `len`, adding `d` to every element increases total sum by `d·len`, yet the **best subarray** may change both **position and length**. Knowing only `(sum,pref,suff,best)` before the update is insufficient to update `best` via `best+d·len`: the optimal subarray may be shorter than `len`. Hence **do not** take lazy range-add + range-sum and apply it directly to max-subarray Nodes without redesigning the summary/algorithm.
 
-## 13. Điều kiện đại số cho lazy tag
+## 13. Algebraic conditions for lazy tags
 
-Mô hình một summary S với merge `⊗`. Một update tag u tác động lên summary đoạn có độ dài len qua:
+Model a summary S with merge `⊗`. An update tag `u` acts on a segment summary of length `len` via:
 
 **`apply(u,summary,len)`**.
 
-Các cập nhật tuần tự cần có phép `compose`, trong đó `compose(old,new)` biểu thị **chạy old trước rồi new** (nếu bạn chọn quy ước này, hãy giữ nhất quán). Để push đúng, cần tính tương thích:
+Sequential updates need a `compose` operation, where `compose(old,new)` represents **running `old` then `new`** (keep this convention consistent once chosen). For pushing to work, compatibility is required:
 
 **`apply(u,a⊗b,lenA+lenB)=apply(u,a,lenA)⊗apply(u,b,lenB)`**.
 
-Nếu cần phân biệt độ dài, có thể xem `(sum,len)` là monoid summary, khi đó apply(add d,(sum,len))=(sum+d·len,len).
+To track lengths cleanly, view `(sum,len)` as the monoid summary, where `apply(add d,(sum,len))=(sum+d·len,len)`.
 
-Với range-add+sum:
+For range-add + sum:
 - Data identity: sum 0.
-- Merge data: cộng tổng.
+- Data merge: addition.
 - Tag identity: 0.
-- Compose tags: cộng dồn.
+- Compose tags: add deltas.
 - Apply tag: `sum += delta·length`.
 
-Với range-assign+sum:
-- Tag là “không có assign” hoặc “assign x”.
+For range-assign + sum:
+- Tag is "no assign" or "assign x".
 - Apply: `sum=x·length`.
-- Compose: tag gán mới **ghi đè** tag gán cũ.
-- Không dùng một long sentinel ngẫu nhiên nếu toàn bộ long là giá trị gán hợp lệ; có thể dùng boolean hasAssign.
+- Compose: new assign tag **overwrites** old assign tag.
+- Do not use an arbitrary `long` sentinel if all `long`s are valid assigned values; use a `boolean hasAssign`.
 
-**Không phải mọi monoid query đều có action/tag hiệu quả** cho một cập nhật đoạn tùy ý. Cần chứng minh riêng cho từng cặp (query, update).
+**Not every query monoid has an efficient tag action** for an arbitrary range update. Each `(query, update)` pair must be proven individually.
 
-## 14. Java 17+ hoàn chỉnh: cây generic, max-subarray, affine và lazy
+## 14. Complete Java 17+: generic tree, max-subarray, affine, and lazy
 
-Chương trình dưới đây lưu trong **một file**, biên dịch với JDK 17+, không dùng thư viện ngoài JDK. Nó bao gồm:
+The program below is saved in a **single file**, compiles with JDK 17+, and uses no external libraries. It includes:
 
-1. **`IterativeTree<T>`**: cây đoạn generic với identity và `BinaryOperator<T>`, build, set, query.
-2. **`Node`**: summary nonempty maximum subarray với cờ empty và bốn trường.
-3. **`Affine`**: phép biến đổi `a·x+b mod M`, combine bằng **hợp thành theo đúng thứ tự trái trước, phải sau**.
-4. **`LazyRangeAddSum`**: cây đoạn riêng cho cộng trên đoạn và truy vấn tổng, với pending tags.
-5. **Oracle kiểm thử độc lập**: quét trực tiếp để tính sum/min; brute O(n²) cho max-subarray đoạn nhỏ; quét tuần tự compose affine; cập nhật trực tiếp từng phần tử để kiểm lazy.
-6. **Seed ngẫu nhiên cố định** để tái lập test và stdout.
-7. **Kiểm thử corner cases**: đoạn rỗng, mảng toàn âm, update điểm, cập nhật đoạn âm và mảng độ dài 0.
+1. **`IterativeTree<T>`**: generic segment tree with identity and `BinaryOperator<T>`, build, set, query.
+2. **`Node`**: nonempty maximum subarray summary with `empty` flag and four fields.
+3. **`Affine`**: transformation `a·x+b mod M`, combined by **composing in exact left-first, right-second order**.
+4. **`LazyRangeAddSum`**: specialized segment tree for range addition and sum queries, with pending tags.
+5. **Independent test oracles**: direct scan for sum/min; O(n²) brute force for small max-subarray segments; sequential composition for affine; direct element-by-element updates for lazy.
+6. **Fixed random seed** for reproducible tests and stdout.
+7. **Corner case tests**: empty ranges, all-negative arrays, point updates, negative range updates, and length-0 arrays.
 
-### Mã nguồn: SegmentTreeMergeDemo.java
+### Source code: SegmentTreeMergeDemo.java
 
 ~~~java
 import java.util.ArrayList;
@@ -1138,14 +1138,14 @@ public final class SegmentTreeMergeDemo {
 }
 ~~~
 
-### Biên dịch và chạy
+### Compile and run
 
 ~~~bash
 javac -encoding UTF-8 SegmentTreeMergeDemo.java
 java SegmentTreeMergeDemo
 ~~~
 
-**Stdout chính xác của chương trình:**
+**Exact program stdout:**
 
 ~~~text
 Sum initial [0,5): 7
@@ -1168,353 +1168,353 @@ Invalid query: rejected
 Randomized cross-checks: 236000 PASS
 ~~~
 
-### Giải thích tính đúng của các dòng
+### Explaining why each line is correct
 
-**Sum initial:** với A=[2,−1,3,5,−2], toàn mảng bằng 7. [1,4) có −1+3+5=7.
+**Sum initial:** for `A=[2,−1,3,5,−2]`, the full array sums to 7. `[1,4)` has `−1+3+5=7`.
 
-**Sum after set(1,4):** cập nhật chỉ số 1 từ −1 lên 4, tổng tăng 5 thành 12. Đây là point assignment, không phải thêm 4 vào phần tử hiện có.
+**Sum after set(1,4):** updates index 1 from −1 to 4, increasing sum by 5 to 12. This is point assignment, not adding 4 to the existing element.
 
-**Sum empty:** query [2,2) trả identity 0. **Min [1,4): −1** vì minimum tree được xây từ input gốc và không bị thay bởi lệnh set trên **cây tổng riêng**.
+**Sum empty:** query `[2,2)` returns identity 0. **Min `[1,4)`: −1** because the minimum tree was built from the original input and untouched by the `set` on the **separate sum tree**.
 
-**Max-subarray:** mảng [-2,1,-3,4,-1,2,1,-5,4] có best=6. Thay index 4 thành 5 cho best=12. Dãy toàn âm [-8,-3,-5] trả −3, xác nhận thuật toán dùng **đoạn con không rỗng**. Đoạn rỗng trả Node.empty=true, không diễn giải best là nghiệm hợp lệ.
+**Max-subarray:** array `[-2,1,-3,4,-1,2,1,-5,4]` has `best=6`. Changing index 4 to 5 gives `best=12`. All-negative `[-8,-3,-5]` returns `−3`, confirming the algorithm enforces **nonempty subarrays**. An empty range returns `Node.empty=true`, not interpreting `best` as a valid solution.
 
-**Affine:** hợp thành f₀(x)=2x+1, f₁(x)=3x+4, f₂(x)=5x+6 theo thứ tự trái→phải được 30x+41, tại x=2 là 101. Khi đổi f₁ thành x+10, hợp thành là 10x+61, tại x=2 là 81. Đây là phép thử phát hiện **đổi thứ tự combine** trong query.
+**Affine:** composing `f₀(x)=2x+1`, `f₁(x)=3x+4`, `f₂(x)=5x+6` left→right gives `30x+41`, which at `x=2` is 101. Replacing `f₁` with `x+10` yields `10x+61`, which at `x=2` is 81. This test catches **reversed `combine` order** in queries.
 
-**Lazy:** ban đầu tổng 7. Cộng 3 vào các vị trí 1,2,3 cho [2,2,6,8,-2], tổng 16 và [0,3) bằng 10. Cộng tiếp −2 trên toàn mảng cho [0,0,4,6,-4], tổng 6 và [2,5) bằng 6. Đoạn rỗng trả 0.
+**Lazy:** initial sum is 7. Adding 3 to indices 1,2,3 yields `[2,2,6,8,-2]`, total 16 and `[0,3)` equal to 10. Adding −2 to the whole array yields `[0,0,4,6,-4]`, total 6 and `[2,5)` equal to 6. Empty range returns 0.
 
-**Empty array:** generic tree xử lý n=0 bằng một identity; chỉ [0,0) là truy vấn hợp lệ, kết quả 0 cho sum.
+**Empty array:** generic tree handles `n=0` using one identity; only `[0,0)` is a valid query, returning 0 for sum.
 
-**Invalid query:** [0,6) không nằm trong n=5 phần tử, phải bị từ chối.
+**Invalid query:** `[0,6)` lies outside `n=5` elements, so it is rejected.
 
-**Randomized cross-checks:** 236.000 bước trên bốn nhóm độc lập: sum/min, max-subarray, affine không giao hoán và lazy add/sum. Dòng PASS chỉ được in khi mọi kết quả so với oracle trực tiếp đều khớp.
+**Randomized cross-checks:** 236,000 steps across four independent groups: sum/min, max-subarray, noncommutative affine, and lazy add/sum. The PASS line prints only when every result matches the direct oracle.
 
-### Điểm cần chú ý với Math.addExact
+### Notes on `Math.addExact`
 
-Mã dùng `Math.addExact` và `Math.multiplyExact` để **phát hiện** tràn số thay vì cho kết quả sai im lặng. Nhưng các phương thức cập nhật này **không phải transaction**: nếu một phép update sâu trong cây ném overflow sau khi vài node đã đổi, trạng thái có thể đã thay đổi một phần. Với dữ liệu lớn có nguy cơ overflow, cần **ràng buộc đầu vào để chứng minh an toàn** hoặc dùng số học đủ rộng/thiết kế rollback trước khi cam kết strong exception safety.
+The code uses `Math.addExact` and `Math.multiplyExact` to **detect** overflow instead of silently producing wrong numbers. However, these update methods are **not transactional**: if an update deep in the tree throws overflow after some nodes were mutated, state may be partially changed. For large data risking overflow, enforce **input bounds that prove safety** or use wider arithmetic/rollback design before promising strong exception safety.
 
-Đặc biệt, nếu cộng d vào rất nhiều phần tử, **delta·length** có thể tràn dù mỗi phần tử riêng lẻ vẫn nằm trong long. Không được coi việc dùng Math.addExact là giải pháp “luôn cho đáp án đúng bằng long”; nó chỉ ném lỗi tại thời điểm không biểu diễn được.
+Specifically, adding `d` to many elements can overflow **`delta·length`** even if individual elements fit in `long`. Do not treat `Math.addExact` as "always giving the right `long` answer"; it merely throws at the moment a value becomes unrepresentable.
 
-## 15. Oracle kiểm thử độc lập
+## 15. Independent test oracles
 
-Một cách QA tốt cần kiểm cả cấu trúc và đại số:
+Good QA tests both tree structure and algebra:
 
 ### 15.1. Sum/min
 
-Sau mỗi set/update nhỏ:
-- Tính tổng trực tiếp bằng một vòng for trên [l,r).
-- Tính min trực tiếp bằng một vòng for trên [l,r).
-- So với cây.
+After every small set/update:
+- Compute sum directly with a `for` loop over `[l,r)`.
+- Compute min directly with a `for` loop over `[l,r)`.
+- Compare against the tree.
 
-Nếu l=r, expected sum=0 và expected min=Long.MAX_VALUE theo quy ước identity của bài.
+If `l=r`, expected sum=0 and expected min=`Long.MAX_VALUE` per the lesson's identity convention.
 
 ### 15.2. Max-subarray
 
-Với n≤12, brute force mọi đoạn con [i,j) nằm trong [l,r), i<j. Lấy tổng lớn nhất, so với Node.best. Không dùng lại chính công thức merge để làm oracle, vì bug có thể bị sao chép từ chương trình đang kiểm.
+For `n≤12`, brute-force every subarray `[i,j)` within `[l,r)`, `i<j`. Take the largest sum and compare with `Node.best`. Do not reuse the merge formula itself as the oracle, as bugs could be copied from the implementation under test.
 
-Trong bài, 3.000 dãy nhỏ với 12 bước/query mỗi dãy được đối chiếu; trong mô hình kiểm thử bổ sung, 16.000 dãy với 320.000 thao tác được kiểm tương tự.
+In the code, 3,000 small arrays with 12 steps/queries each are verified; in extended verification runs, 16,000 arrays with 320,000 operations were checked similarly.
 
-### 15.3. Affine — kiểm thứ tự
+### 15.3. Affine — order testing
 
-Với mỗi query [l,r), bắt đầu từ identity f(x)=x, rồi **lần lượt gộp** từng hàm từ index l đến r−1 theo đúng thứ tự. So cặp hệ số (a,b) với query của cây. Nếu đổi thứ tự left/right, kết quả có thể sai ngay cả khi phép gộp associative.
+For each query `[l,r)`, start from identity `f(x)=x` and **sequentially compose** each function from index `l` to `r−1` in exact order. Compare the `(a,b)` pair with the tree query. Reversing left/right order can fail even when the merge is associative.
 
-Trong bộ kiểm thử độc lập, 10.000 mảng affine với 200.000 thao tác update/query đã được đối chiếu bằng cách quét tuần tự.
+In an independent test suite, 10,000 affine arrays with 200,000 update/query operations were verified against sequential evaluation.
 
 ### 15.4. Lazy range add + sum
 
-Giữ một **mảng chậm** làm oracle:
-- Mỗi rangeAdd(l,r,d), cộng d trực tiếp vào từng phần tử i∈[l,r).
-- Mỗi rangeSum(l,r), cộng trực tiếp các phần tử trong đoạn.
-- So với lazy tree.
+Keep a **slow array** as oracle:
+- On each `rangeAdd(l,r,d)`, add `d` directly to every `i∈[l,r)`.
+- On each `rangeSum(l,r)`, sum elements in the range directly.
+- Compare against the lazy tree.
 
-Đặc biệt thử:
-- Hai update chồng lấn.
-- Update bao trọn [0,n).
-- Update một đoạn con rồi query đoạn lớn hơn.
-- Query một đoạn con sau update bao trọn node cha (buộc push lazy).
-- Delta âm, delta=0.
-- Đoạn rỗng và mảng rỗng.
+Specifically test:
+- Two overlapping updates.
+- An update covering all of `[0,n)`.
+- Updating a subsegment then querying a larger range.
+- Querying a subsegment after updating a covering ancestor node (forcing lazy push).
+- Negative delta, `delta=0`.
+- Empty ranges and empty array.
 
-Bộ kiểm thử độc lập đã chạy **12.000 dãy**, tổng **420.000 thao tác** để phát hiện lỗi push hoặc compose tag.
+An independent suite ran **12,000 arrays**, totaling **420,000 operations** to catch push or tag composition bugs.
 
-### 15.5. Kết quả của kiểm thử mô hình độc lập
+### 15.5. Results from independent model testing
 
-Một mô hình kiểm thử đối chiếu trực tiếp theo seed đã chạy:
-- **12.000** mảng sum/min, **360.000** thao tác.
-- **16.000** mảng max-subarray, **320.000** thao tác.
-- **10.000** mảng affine, **200.000** thao tác.
-- **12.000** mảng lazy add/sum, **420.000** thao tác.
+A seeded direct-oracle test suite ran:
+- **12,000** sum/min arrays, **360,000** operations.
+- **16,000** max-subarray arrays, **320,000** operations.
+- **10,000** affine arrays, **200,000** operations.
+- **12,000** lazy add/sum arrays, **420,000** operations.
 
-Tổng **50.000 bộ mảng** và **1.300.000 thao tác**; kết quả so với oracle độc lập khớp toàn bộ. Đây là **bằng chứng kiểm thử triển khai**, không phải thay thế chứng minh invariant và điều kiện đại số tổng quát.
+Total **50,000 arrays** and **1,300,000 operations**; every result matched the independent oracle. This is **empirical implementation evidence**, not a substitute for general invariant and algebraic proofs.
 
-## 16. Segment tree so với prefix sums và Fenwick tree
+## 16. Segment tree vs. prefix sums and Fenwick tree
 
 ### Prefix sums
 
-Với mảng **tĩnh** và truy vấn tổng:
+For a **static** array and sum queries:
 - Build prefix: O(n).
-- Range sum: **O(1)** bằng `prefix[r]−prefix[l]`.
-- Update một phần tử: nếu cập nhật trực tiếp prefix, thường mất O(n).
+- Range sum: **O(1)** via `prefix[r]−prefix[l]`.
+- Point update: updating prefixes directly generally takes O(n).
 
-Khi không có update, prefix sums đơn giản hơn segment tree cho tổng đoạn. Với min, không có phép trừ prefix tương tự để đảo ảnh hưởng phía trái.
+With no updates, prefix sums are simpler than segment trees for range sums. For min, no analogous prefix subtraction exists to cancel left-side contributions.
 
 ### Fenwick tree (Binary Indexed Tree)
 
-Với tổng và point add:
-- Bộ nhớ O(n).
+For sums and point adds:
+- Memory O(n).
 - Point add O(log n).
 - Prefix sum O(log n).
-- Range sum O(log n) bằng hiệu hai prefix.
+- Range sum O(log n) via difference of two prefixes.
 
-Fenwick tree thường gọn và có hằng số tốt cho tổng/XOR hoặc các dạng nhóm phù hợp. Nhưng range min tùy ý với cập nhật gán không theo chiều đơn điệu, max-subarray bốn trường, hoặc phép gộp có thứ tự không giao hoán không thể đơn giản dùng **một Fenwick prefix subtraction** như sum.
+Fenwick trees are typically concise with great constants for sums/XOR or suitable group operations. However, arbitrary range min with non-monotone point assignments, four-field max-subarray, or noncommutative ordered merges cannot simply use **one Fenwick prefix subtraction** like sum.
 
-Đừng nói Fenwick “không bao giờ hỗ trợ min” theo mọi biến thể; có những thuật toán chuyên biệt với hạn chế monotonic updates hoặc cấu trúc bổ sung. Phát biểu chính xác: segment tree là lựa chọn **tổng quát hơn cho monoid associative**, không cần inverse.
+Do not say Fenwick "can never support min" across all variants; specialized algorithms exist under monotone update restrictions or extra structure. The accurate statement: a segment tree is the **more general choice for associative monoids**, requiring no inverse.
 
 ### Segment tree
 
-Với point set và range query:
+With point set and range query:
 - Build O(n).
 - Point set O(log n).
-- Query O(log n) **nếu merge O(1)**.
-- Bộ nhớ O(n).
+- Query O(log n) **if merge is O(1)**.
+- Memory O(n).
 
-Đối với noncommutative merge, segment tree vẫn đúng nhờ bảo toàn thứ tự.
+For noncommutative merges, segment trees stay correct by preserving order.
 
 ### Sparse table
 
-Nếu mảng **tĩnh** và truy vấn min/max/GCD mà không update, **sparse table** có thể trả một số phép query idempotent như min/max/GCD trong O(1) sau build O(n log n), vì có thể cho phép các khối phủ chồng lên nhau khi phép gộp **idempotent** (`x⊗x=x`).
+If the array is **static** and queries are min/max/GCD without updates, a **sparse table** can answer idempotent queries like min/max/GCD in O(1) after O(n log n) build, because overlapping blocks are allowed when the merge is **idempotent** (`x⊗x=x`).
 
-Với tổng, không thể lấy hai khối chồng nhau rồi cộng vì sẽ đếm lặp; cần kỹ thuật khác như disjoint sparse table cho associative queries tĩnh. Segment tree phù hợp hơn khi có update.
+For sum, adding two overlapping blocks double-counts; other techniques like disjoint sparse tables are needed for static associative queries. Segment trees are better when updates exist.
 
-### Mo's algorithm và xử lý offline
+### Mo's algorithm and offline processing
 
-Nếu tất cả query đã biết trước và không có/ít update, **Mo's algorithm** có thể sắp xếp lại truy vấn để giảm tổng chi phí **thêm/xóa phần tử ở biên**. Nó phù hợp cho một số thống kê khó gộp bằng monoid O(1), như số giá trị phân biệt khi có thể add/remove nhanh.
+If all queries are known up front with no/few updates, **Mo's algorithm** can reorder queries to reduce total **boundary element add/remove** work. It suits statistics hard to merge via an O(1) monoid, such as distinct value count when add/remove are fast.
 
-Đây là lý do bài thuộc nhóm **Truy vấn và ngoại tuyến**: thuật toán chọn không chỉ do câu hỏi, mà còn do **biết trước query hay không**, cấu trúc update, số truy vấn và chi phí gộp. Segment tree hoạt động **online** với query/update bất kỳ được gửi tuần tự, nhưng vẫn hoàn toàn dùng được khi input truy vấn đã biết trước.
+This is why the lesson belongs to **Queries and Offline**: algorithm selection depends not only on the question, but also on **whether queries are known up front**, update patterns, query count, and merge cost. Segment trees work **online** for arbitrary sequential queries/updates, yet work perfectly fine when all queries are known up front too.
 
-## 17. Cập nhật đoạn khó hơn cập nhật điểm
+## 17. Range updates are harder than point updates
 
-Các kiểu update phổ biến:
+Common update pairs:
 
-| Cặp query / update | Phương án thường dùng | Ghi chú |
+| Query / update pair | Common solution | Notes |
 |---|---|---|
-| Sum / point set | Generic tree | Update lá, gộp tổ tiên |
-| Min / point set | Generic tree | Identity +∞ |
-| Max-subarray / point set | Node bốn trường | Nonempty identity riêng |
-| Sum / range add | Lazy tree | sum += d·len, tag += d |
-| Sum / range assign | Lazy tree | Tag assign mới ghi đè tag cũ |
-| Min/max / range add | Lazy tree | min/max += d với đoạn phủ trọn |
-| GCD / arbitrary range add | Không dùng tag sum-style trực tiếp | Cần cấu trúc/biến đổi chuyên biệt |
-| Max-subarray / range add | Không áp lazy bốn trường một cách ngây thơ | Độ dài đoạn con tối ưu có thể đổi |
-| Sum / range affine x→a·x+b | Lazy sum với tag (a,b) | sum→a·sum+b·len; compose theo thứ tự |
+| Sum / point set | Generic tree | Update leaf, merge ancestors |
+| Min / point set | Generic tree | Identity `+∞` |
+| Max-subarray / point set | Four-field node | Explicit nonempty identity |
+| Sum / range add | Lazy tree | `sum += d·len`, `tag += d` |
+| Sum / range assign | Lazy tree | New assign tag overwrites old tag |
+| Min/max / range add | Lazy tree | `min/max += d` on fully covered segment |
+| GCD / arbitrary range add | Cannot use sum-style tag directly | Needs specialized structure/transformation |
+| Max-subarray / range add | Cannot apply four-field lazy naively | Optimal subarray length may change |
+| Sum / range affine `x→a·x+b` | Lazy sum with `(a,b)` tag | `sum→a·sum+b·len`; compose in order |
 
-### Ví dụ lazy affine
+### Lazy affine example
 
-Nếu update mọi phần tử `x→a·x+b` trong một node length len:
+If an update transforms every element `x→a·x+b` in a node of length `len`:
 
 **`sumNew=a·sumOld+b·len`**.
 
-Nếu đã có pending transform `f(x)=a₁x+b₁` rồi nhận transform mới `g(x)=a₂x+b₂`, thứ tự đúng là:
+If a pending transform `f(x)=a₁x+b₁` already exists and a new transform `g(x)=a₂x+b₂` arrives, the exact composition order is:
 
 **`g∘f(x)=(a₂a₁)x+(a₂b₁+b₂)`**.
 
-Với a,b có thể rất lớn, cần kiểm kiểu số hoặc modulo theo bài. Tính không giao hoán của tag composition còn quan trọng hơn khi trộn assign/add/multiply: đổi thứ tự update thường đổi kết quả.
+When `a,b` can be large, check numeric types or apply a problem's modulus. Noncommutativity of tag composition becomes even more critical when mixing assign/add/multiply: changing update order changes results.
 
-## 18. Vì sao “sum of medians” và “average of averages” sai?
+## 18. Why are "sum of medians" and "average of averages" wrong?
 
-Giả sử đoạn trái [1,9] có median tùy quy ước là 5, đoạn phải [2,3,4,5] có median 3,5. Hai median riêng không đủ tính median của [1,9,2,3,4,5] nếu không biết phân bố các phần tử; trong những ví dụ khác có cùng median từng nửa, median toàn đoạn vẫn có thể khác.
+Suppose left segment `[1,9]` has median (by some convention) 5, and right segment `[2,3,4,5]` has median 3.5. Two individual medians do not determine the median of `[1,9,2,3,4,5]` without knowing element distributions; other examples with identical half-medians can have different combined medians.
 
-Tương tự, một đoạn dài 1 có average=100, đoạn dài 99 có average=0. Average của **hai average** là 50, nhưng average đúng của 100 phần tử là **1**. Vì vậy summary phải lưu cả **sum và count**, hoặc cặp (mean,count) với công thức weighted combine.
+Similarly, a length-1 segment with `average=100` and a length-99 segment with `average=0`. The average of **two averages** is 50, whereas the true average of all 100 elements is **1**. Hence the summary must store both **`sum` and `count`**, or `(mean,count)` with a weighted combine formula.
 
-### Thước đo phức tạp vẫn có thể gộp bằng summary giàu hơn
+### Complex metrics can still merge with richer summaries
 
-Để tính **longest well-formed parentheses** hay những DP cụ thể, có thể tồn tại summary monoid phức tạp hơn khi giữ thêm trạng thái. Nhưng không được khẳng định mọi hàm đoạn đều có summary O(1): có những truy vấn cần thông tin kích thước tăng theo miền giá trị hoặc theo độ dài đoạn.
+For **longest well-formed parentheses** or specific DPs, more complex monoid summaries can exist when extra state is retained. Never claim every range function has an O(1) summary: some queries require information growing with value domain or segment length.
 
-Cách thiết kế đúng: tìm **thông tin biên cần thiết** khi một kết quả tối ưu “đi qua chỗ nối giữa hai con”. Với max-subarray, thông tin biên ấy là best suffix của trái và best prefix của phải. Đây là mẫu tư duy có thể tái sử dụng cho nhiều truy vấn không tầm thường.
+The right design approach: find the **boundary information needed** whenever an optimal result "crosses the seam between two children." For max-subarray, that boundary information is the left's best suffix and the right's best prefix. This pattern generalizes to many nontrivial queries.
 
-## 19. Tính chính xác số học và độ phức tạp thật
+## 19. Arithmetic precision and true complexity
 
-Một phép gộp toán học có thể associative, nhưng khi cài đặt bằng kiểu số hữu hạn có thể gặp:
+A mathematical merge can be associative, yet when implemented with finite numeric types it can encounter:
 
-- **Overflow số nguyên:** cộng long tràn có thể wrap. Java `Math.addExact` ném ArithmeticException, giúp phát hiện nhưng không tự rollback update.
-- **Underflow/overflow số thực:** cộng/multiply double mất độ chính xác.
-- **NaN:** các phép so sánh và min/max với NaN cần chính sách rõ.
-- **Comparator không nhất quán:** nếu merge chọn phần tử theo comparator tùy trạng thái, associativity có thể hỏng.
-- **Mutable summary:** combine thay đổi một node đang lưu trong cây có thể làm hỏng nhiều đường truy vấn khác.
-- **Side effects:** combine phụ thuộc thời gian, RNG, biến global hoặc số lần gọi không còn là một phép gộp thuần.
-- **Variable-size summary:** mỗi merge có thể O(length), khiến O(log n) node visit không đồng nghĩa O(log n) runtime.
+- **Integer overflow:** `long` addition overflow can wrap. Java `Math.addExact` throws `ArithmeticException`, detecting overflow without rolling back updates.
+- **Floating-point underflow/overflow:** `double` addition/multiplication loses precision.
+- **NaN:** comparisons and min/max with NaN need an explicit policy.
+- **Inconsistent comparators:** if merge selects elements via a stateful comparator, associativity can break.
+- **Mutable summaries:** `combine` mutating a node stored in the tree corrupts other query paths.
+- **Side effects:** `combine` depending on time, RNG, globals, or call count is no longer a pure merge.
+- **Variable-size summaries:** each merge can take O(length), making O(log n) node visits not equal O(log n) runtime.
 
-Mô hình tổng quát hơn: nếu mỗi query thăm O(log n) node và merge tốn tối đa `T_merge`, thời gian query là **O(log n·T_merge)**, cộng overhead truy cập cấu trúc. Với summary kích thước không cố định, phải phân tích số ký tự/đối tượng được copy qua các tầng chứ không chỉ đếm số merge.
+More generally: if each query visits O(log n) nodes and merging costs at most `T_merge`, query time is **O(log n·T_merge)** plus tree traversal overhead. For variable-size summaries, analyze total characters/objects copied across levels rather than just counting merges.
 
-### Identity và kiểu số thực
+### Identity and floating-point types
 
-Với min trên double, có thể dùng `Double.POSITIVE_INFINITY` làm identity nếu dữ liệu/query có hợp đồng về NaN. Nhưng nếu có NaN, cần xác định min() sẽ xử lý ra sao theo API thực tế và kỳ vọng đề. Một identity chỉ đúng khi nó tương tác đúng với **mọi giá trị hợp lệ**.
+For min on `double`, `Double.POSITIVE_INFINITY` can act as identity if data/queries adhere to a NaN contract. If NaNs can occur, specify how `min()` behaves per the actual API and expectations. An identity is valid only if it interacts properly with **every valid value**.
 
-## 20. Đếm số node thăm trong một truy vấn
+## 20. Counting nodes visited in a query
 
-Cây có chiều cao **h=⌈log₂(size)⌉**. Thuật toán iterative dịch biên l,r lên một bậc sau mỗi vòng. Ở mỗi bậc, nhiều nhất:
-- Một node trọn vẹn được lấy từ biên trái.
-- Một node trọn vẹn được lấy từ biên phải.
+The tree has height **h=⌈log₂(size)⌉**. The iterative algorithm moves `l,r` up one level per iteration. At each level, at most:
+- One complete node is taken from the left boundary.
+- One complete node is taken from the right boundary.
 
-Vì vậy tối đa O(h) node được gộp. Hai accumulator đảm bảo thứ tự. Với n không phải lũy thừa hai, các lá đệm là identity và không ảnh hưởng đến summary đoạn hợp lệ.
+Thus at most O(h) nodes are merged. Two accumulators enforce order. When `n` is not a power of two, padding leaves are identity elements and do not affect valid segment summaries.
 
-### Vì sao query không phải O(1) dù root đã có toàn mảng?
+### Why isn't query O(1) even though the root covers the whole array?
 
-Root đúng là summary của toàn bộ [0,n) nên có thể trả lời **query toàn mảng** trong O(1). Nhưng một đoạn tùy ý [l,r) không nhất thiết trùng với một node đã lưu; thuật toán phải phân rã thành O(log n) node.
+The root indeed summarizes all of `[0,n)` and can answer the **full-array query** in O(1). However, an arbitrary range `[l,r)` need not align with a single stored node; the algorithm must decompose it into O(log n) nodes.
 
-### Vì sao update không phải O(n)?
+### Why isn't update O(n)?
 
-Một point set chỉ thay một lá. Những node không chứa lá đó có summary y nguyên. Chỉ có **một đường tổ tiên lên root**, độ dài O(log n), cần cập nhật.
+A point set changes only one leaf. Nodes not containing that leaf retain identical summaries. Only **one ancestor path to the root**, of length O(log n), requires updating.
 
-## 21. Kiểm thử tính kết hợp và identity
+## 21. Testing associativity and identity
 
-Trước khi đưa một kiểu Node mới vào cây, thử trên **dữ liệu nhỏ**, không chỉ gọi build rồi kiểm một query:
+Before putting a new Node type into a tree, test on **small data** instead of just building and checking one query:
 
-1. Sinh nhiều lá a,b,c hợp lệ.
-2. Kiểm `merge(merge(a,b),c)` bằng `merge(a,merge(b,c))`.
-3. Kiểm `merge(identity,a)=a` và `merge(a,identity)=a`.
-4. Dựng một mảng ngắn, tính summary đoạn bằng **một oracle quét thẳng**.
-5. So tất cả query [l,r) với cây, cả đoạn rỗng và toàn mảng.
-6. Sau mỗi update, so lại với oracle.
-7. Với phép gộp không giao hoán, dùng ví dụ mà `merge(a,b)≠merge(b,a)` để bắt lỗi thứ tự.
+1. Generate many valid leaves `a,b,c`.
+2. Verify `merge(merge(a,b),c)` equals `merge(a,merge(b,c))`.
+3. Verify `merge(identity,a)=a` and `merge(a,identity)=a`.
+4. Build a short array and compute segment summaries via a **direct-scan oracle**.
+5. Compare all queries `[l,r)` against the tree, including empty and full ranges.
+6. After every update, compare against the oracle again.
+7. For noncommutative merges, test cases where `merge(a,b)≠merge(b,a)` to catch order bugs.
 
-### Lưu ý về phương pháp test associativity
+### Note on testing associativity
 
-Thử 10.000 bộ a,b,c chỉ giúp bắt bug, không phải chứng minh tính kết hợp **trên mọi input**. Chứng minh đại số hoặc chứng minh từ định nghĩa summary của **đoạn nối** là cơ sở vững chắc hơn.
+Testing 10,000 triples `a,b,c` catches bugs, yet does not prove associativity **for all inputs**. An algebraic proof or a proof from the summary's definition on **concatenated segments** is much stronger.
 
-Đối với Node max-subarray, chứng minh rằng cả bốn trường của merge chính là bốn đại lượng được định nghĩa trực tiếp trên chuỗi L·R. Vì nối chuỗi có tính kết hợp, summary cuối không phụ thuộc cách nhóm các đoạn.
+For max-subarray Nodes, proving that all four merge fields match the four quantities defined directly on sequence `L·R` suffices: since sequence concatenation is associative, the final summary is independent of grouping.
 
-### Kiểm thử những input đặc biệt
+### Special inputs to test
 
-- Mảng n=0 và n=1.
-- n không phải lũy thừa hai: 3,5,6,7,9.
-- Đoạn rỗng [l,l).
-- Query [0,n), [0,1), [n−1,n).
-- Set một lá rồi query nhiều đoạn không chứa/chứa lá đó.
-- Mảng toàn âm cho max-subarray.
-- Giá trị rất lớn có nguy cơ overflow.
-- Phép affine order-sensitive.
-- Lazy update chồng lấn và update cả mảng rồi query con.
-- Delta âm và identity tag zero.
-- Node summary không được mutate ngoài API.
+- Arrays `n=0` and `n=1`.
+- Non-power-of-two `n`: 3, 5, 6, 7, 9.
+- Empty ranges `[l,l)`.
+- Queries `[0,n)`, `[0,1)`, `[n−1,n)`.
+- Setting one leaf and querying ranges both excluding and including it.
+- All-negative arrays for max-subarray.
+- Large values risking overflow.
+- Order-sensitive affine operations.
+- Overlapping lazy updates and whole-array updates followed by subrange queries.
+- Negative deltas and zero identity tags.
+- Ensuring Node summaries cannot be mutated outside the API.
 
-## 22. Lỗi phổ biến
+## 22. Common mistakes
 
-1. **Chọn merge không associative**, ví dụ trừ hai summary rồi kỳ vọng phân nhóm không ảnh hưởng.
-2. **Nhầm associative với commutative** và loại chuỗi/hàm affine dù chúng gộp được.
-3. **Đổi thứ tự right accumulator** trong query iterative.
-4. **Không có identity** nhưng vẫn dùng padding bằng một số tùy ý.
-5. **Dùng identity max=0** trong khi mảng có thể toàn số âm.
-6. **Dùng best=0 cho maximum nonempty subarray**, trả sai mảng toàn âm.
-7. **Nhầm [l,r) với [l,r]**, thiếu hoặc thừa một phần tử.
-8. **Dùng index 1-based từ đề mà quên chuyển** sang 0-based.
-9. **Cho point set là point add** hoặc ngược lại.
-10. **Quên cập nhật tất cả tổ tiên** sau khi sửa một lá.
-11. **Gộp node cha không theo thứ tự trái rồi phải** trong bài không giao hoán.
-12. **Không kiểm n=0** và tạo mảng size=0 làm tree[1] invalid.
-13. **Đặt size=n thay vì lũy thừa hai** rồi dùng thuật toán đệm kiểu iterative không phù hợp.
-14. **Cho query của đoạn rỗng về min là một min thực** thay vì identity quy ước.
-15. **Giữ summary không immutable** và để caller sửa field trong node đã build.
-16. **Cho combine có side effect** rồi phụ thuộc thứ tự runtime.
-17. **Dùng String concat và tuyên bố O(1) merge** — cost tùy độ dài.
-18. **Báo O(log n) query dù merge O(k)** — bỏ chi phí thật.
-19. **Tính trung bình của hai average** bất kể chiều dài đoạn.
-20. **Cộng hai distinct counts** khi có phần tử lặp giữa hai nửa.
-21. **Chỉ lưu best của mỗi nửa cho max-subarray**, bỏ trường hợp đoạn cắt biên.
-22. **Tính prefix/suffix không bắt buộc nonempty**, thay đổi định nghĩa bài.
-23. **Không lưu length/count khi update cần độ dài đoạn**.
-24. **Range-add+sum nhưng chỉ lazy+=d, không sum+=d·len**.
-25. **Quên push tag trước khi query con** dẫn đến con chứa số cũ.
-26. **Push tag xuống con sai độ dài**, đặc biệt khi cây không cân đều.
-27. **Quên xóa pending tag cha sau push** gây cộng lặp.
-28. **Hợp thành assign và add theo phép cộng bất kể thứ tự**.
-29. **Dùng lazy sum-style cho max-subarray range-add**, thiếu thông tin độ dài tối ưu.
-30. **Query recursive trả 0 làm identity cho max/min** mà không kiểm miền giá trị.
-31. **Dùng int cho sum lớn** khiến overflow.
-32. **Tưởng Math.addExact làm update atomic** sau exception — có thể đã mutate vài node.
-33. **Dùng double mà so exact bitwise với cộng trái→phải** — phép cộng floating không kết hợp chính xác.
-34. **Quên một phép toán có giá trị NaN** khi thiết kế comparator identity.
-35. **So với oracle dùng lại cùng merge code** nên không bắt bug logic summary.
-36. **Chỉ test n lũy thừa hai** — bỏ lỗi padding.
-37. **Chỉ test sum/min** — bỏ lỗi query sai thứ tự.
-38. **Không test max-subarray all negative** — bỏ empty-subarray bug.
-39. **Không test lazy update chồng lấn** — bỏ compose/push bug.
-40. **Gọi segment tree luôn tốt hơn prefix** dù mảng tĩnh chỉ cần sum O(1).
-41. **Gọi Fenwick không thể xử lý mọi kiểu min trong mọi điều kiện** — phát biểu quá mức, cần ràng buộc cụ thể.
-42. **Gọi median luôn gộp được bằng hai median** — không đủ thông tin.
-43. **Không giới hạn n khiến 2·size/4·n tràn chỉ số**.
-44. **Không đếm RAM Node object/array boxing** — O(n) vẫn có hằng số lớn.
-45. **Không so toàn mảng sau update** — có thể sót đường từ lá lên root.
-46. **Kết luận có lazy propagation chỉ vì query là monoid** — update phải tác động được lên summary và có tag composition.
-47. **Coi xấp xỉ số thực là bằng chứng phép gộp exact** — cần chính sách sai số.
-48. **Đổi hướng hợp thành hàm**: f sau g khác g sau f.
-49. **Dùng GCD với trị tuyệt đối Long.MIN_VALUE thiếu kiểm overflow**.
-50. **Không phân biệt cây phục vụ online và kỹ thuật offline khi tất cả query đã biết**.
+1. **Choosing a non-associative merge**, e.g., subtracting summaries and expecting grouping not to matter.
+2. **Confusing associative with commutative** and ruling out strings/affine functions even though they merge cleanly.
+3. **Reversing the right accumulator order** in iterative queries.
+4. **Lacking an identity** yet padding with an arbitrary number.
+5. **Using identity `max=0`** when the array can be all-negative.
+6. **Using `best=0` for maximum nonempty subarray**, returning wrong answers on all-negative arrays.
+7. **Confusing `[l,r)` with `[l,r]`**, dropping or adding one extra element.
+8. **Using 1-based problem indices directly** without converting to 0-based.
+9. **Treating point set as point add** or vice versa.
+10. **Forgetting to update all ancestors** after editing a leaf.
+11. **Merging parent from children out of left-then-right order** in noncommutative problems.
+12. **Not checking `n=0`** and allocating `size=0`, making `tree[1]` invalid.
+13. **Setting `size=n` instead of a power of two** while using bottom-up padding logic that assumes a power of two.
+14. **Treating an empty-range min query result as a real minimum** rather than a conventional identity.
+15. **Leaving summaries mutable** and letting callers edit fields of built nodes.
+16. **Putting side effects in `combine`**, creating runtime-order dependencies.
+17. **Using `String` concat and claiming O(1) merge** — cost grows with length.
+18. **Reporting O(log n) query when merge is O(k)** — omitting true merge cost.
+19. **Averaging two averages** regardless of segment lengths.
+20. **Adding two distinct counts** when values repeat across both halves.
+21. **Storing only `best` per half for max-subarray**, missing boundary-crossing subarrays.
+22. **Computing prefix/suffix without requiring nonempty**, altering the problem definition.
+23. **Omitting length/count when updates need segment length**.
+24. **Range-add+sum updating only `lazy+=d` without `sum+=d·len`**.
+25. **Forgetting to push tags before querying children**, leaving children stale.
+26. **Pushing tags to children with wrong lengths**, especially in unbalanced trees.
+27. **Forgetting to clear parent pending tag after push**, double-applying updates.
+28. **Composing assign and add via addition regardless of order**.
+29. **Using sum-style lazy on max-subarray range-add**, lacking optimal-subarray length info.
+30. **Recursive query returning 0 as identity for min/max** without checking the value domain.
+31. **Using `int` for large sums**, causing overflow.
+32. **Thinking `Math.addExact` makes updates atomic** on exceptions — some nodes may already be mutated.
+33. **Using `double` and asserting exact bitwise equality with left→right summation** — floating-point addition is not strictly associative.
+34. **Forgetting NaN behavior** when designing a comparator/identity.
+35. **Comparing against an oracle reusing the same merge code**, failing to catch summary logic bugs.
+36. **Testing only power-of-two `n`** — missing padding bugs.
+37. **Testing only sum/min** — missing query ordering bugs.
+38. **Not testing all-negative max-subarray** — missing empty-subarray bugs.
+39. **Not testing overlapping lazy updates** — missing compose/push bugs.
+40. **Claiming segment trees always beat prefix sums** when a static array only needs O(1) sum.
+41. **Claiming Fenwick can never handle min under any conditions** — overstatement; specific constraints are needed.
+42. **Claiming medians always merge from two medians** — insufficient information.
+43. **Failing to bound `n`**, causing `2·size`/`4·n` index overflow.
+44. **Ignoring Node object / boxed array RAM** — O(n) can still have a large constant.
+45. **Not checking the whole array after updates** — can miss leaf-to-root path bugs.
+46. **Concluding lazy propagation exists merely because the query is a monoid** — updates must also act on the summary and compose.
+47. **Treating floating-point approximations as proof of exact merging** — needs an error policy.
+48. **Reversing function composition direction**: `f` after `g` differs from `g` after `f`.
+49. **Using GCD with `abs(Long.MIN_VALUE)` without overflow guards**.
+50. **Failing to distinguish online trees from offline techniques when all queries are known up front**.
 
-## 23. Bài tập tự luyện
+## 23. Self-study exercises
 
-**Bài 1 — Monoid sum.** Cho A=[2,−1,3,5,−2], tự vẽ các nút lưu sum và tính [1,4). Chứng minh sum có identity 0 và associative.
+**Exercise 1 — Sum monoid.** Given `A=[2,−1,3,5,−2]`, draw the sum nodes and compute `[1,4)`. Prove sum has identity 0 and is associative.
 
-**Bài 2 — Min.** Đổi merge thành min, identity Long.MAX_VALUE; tính min của [1,4) và [2,2). Giải thích vì sao câu hỏi min trên đoạn rỗng cần chính sách riêng.
+**Exercise 2 — Min.** Switch merge to min, identity `Long.MAX_VALUE`; compute min of `[1,4)` and `[2,2)`. Explain why empty-range min queries need an explicit policy.
 
-**Bài 3 — XOR.** Xây cây XOR, dùng identity 0, thử 20 lần point set và so query với XOR vòng for.
+**Exercise 3 — XOR.** Build an XOR tree with identity 0, test 20 point sets, and verify queries against a `for`-loop XOR.
 
-**Bài 4 — GCD.** Viết merge gcd(a,b), chọn identity 0, kiểm cách xử lý số âm và Long.MIN_VALUE; minh họa vì sao không cần inverse.
+**Exercise 4 — GCD.** Write `gcd(a,b)` merge with identity 0, verify handling of negatives and `Long.MIN_VALUE`; illustrate why no inverse is needed.
 
-**Bài 5 — Noncommutative.** Cho mảng ["a","b","c","d"], dùng string concat, query [1,4) phải là "bcd"; sau set(2,"X"), toàn mảng thành "abXd". Phân tích vì sao Java String concat không O(1).
+**Exercise 5 — Noncommutative.** Given `["a","b","c","d"]` with string concat, `[1,4)` must return `"bcd"`; after `set(2,"X")`, the array becomes `"abXd"`. Analyze why Java `String` concat is not O(1).
 
-**Bài 6 — Affine composition.** Cho f₀=2x+1, f₁=3x+4, f₂=5x+6. Chứng minh merge(f₀,merge(f₁,f₂)) cho đúng hàm 30x+41 nếu merge định nghĩa “right sau left”; test x=2.
+**Exercise 6 — Affine composition.** Given `f₀=2x+1`, `f₁=3x+4`, `f₂=5x+6`. Verify `merge(f₀,merge(f₁,f₂))` yields `30x+41` when merge means "right after left"; test `x=2`.
 
-**Bài 7 — Maximum subarray.** Tự suy ra bốn công thức sum/pref/suff/best khi gộp hai đoạn. Kiểm A=[−8,−3,−5] phải trả best=−3.
+**Exercise 7 — Maximum subarray.** Derive the four `sum`/`pref`/`suff`/`best` formulas for merging two segments. Check `A=[−8,−3,−5]` returns `best=−3`.
 
-**Bài 8 — Empty identity.** Thiết kế Node với cờ empty và chứng minh merge(empty,x)=x=merge(x,empty). Vì sao best=0 làm sentinel có thể sai?
+**Exercise 8 — Empty identity.** Design `Node` with an `empty` flag and prove `merge(empty,x)=x=merge(x,empty)`. Why can `best=0` as a sentinel fail?
 
-**Bài 9 — Count+sum.** Cài monoid (sum,count) cho average. Dùng ví dụ một đoạn dài 1 average 100 và đoạn dài 99 average 0 để phản bác average of averages.
+**Exercise 9 — Count+sum.** Implement the `(sum,count)` monoid for averages. Use a length-1 segment with average 100 and a length-99 segment with average 0 to refute averaging averages.
 
-**Bài 10 — Lazy add.** Cộng 3 trên [1,4) rồi −2 trên [0,5) với input [2,−1,3,5,−2]. So mọi query [l,r) với mảng chậm.
+**Exercise 10 — Lazy add.** Add 3 on `[1,4)` then `−2` on `[0,5)` for input `[2,−1,3,5,−2]`. Compare every query `[l,r)` against a slow array.
 
-**Bài 11 — Lazy assign.** Thiết kế tag hasAssign/value cho range assign và sum; giải thích vì sao assign mới phải ghi đè pending assign cũ.
+**Exercise 11 — Lazy assign.** Design `hasAssign`/`value` tags for range assign and sum; explain why a new assign must overwrite a pending assign.
 
-**Bài 12 — Lazy affine.** Thiết kế tag (a,b) cho update x→ax+b modulo M, suy ra công thức sum và compose hai tags theo đúng thứ tự.
+**Exercise 12 — Lazy affine.** Design tag `(a,b)` for update `x→ax+b` modulo M, derive the sum formula, and compose two tags in order.
 
-**Bài 13 — Phương án truy vấn.** So prefix sums, Fenwick, segment tree cho q=100.000 range sum query và u=0, 100, 100.000 update; xét cả RAM.
+**Exercise 13 — Query strategy.** Compare prefix sums, Fenwick, and segment tree for `q=100,000` range sum queries and `u=0, 100, 100,000` updates; consider RAM too.
 
-**Bài 14 — Static RMQ.** Với mảng tĩnh và nhiều min query, so sparse table O(1) query với segment tree O(log n), điều kiện idempotence.
+**Exercise 14 — Static RMQ.** On a static array with many min queries, compare an O(1)-query sparse table with an O(log n) segment tree and the idempotence requirement.
 
-**Bài 15 — Offline distinct.** Vì sao merge hai distinct counts không đúng? Tìm hiểu Mo's algorithm hoặc phương pháp offline last occurrence với Fenwick/segment tree.
+**Exercise 15 — Offline distinct.** Why is merging two distinct counts wrong? Look up Mo's algorithm or offline last-occurrence with Fenwick/segment tree.
 
-**Bài 16 — Test order bug.** Cố ý viết sai rightAcc=combine(rightAcc,node), cho sum test vẫn PASS nhưng affine test FAIL. Giải thích sự khác nhau.
+**Exercise 16 — Test order bug.** Intentionally miswrite `rightAcc=combine(rightAcc,node)`; observe sum tests still PASS while affine tests FAIL. Explain the difference.
 
-**Bài 17 — Overflow.** Chạy sum tree với các giá trị gần Long.MAX_VALUE, quan sát Math.addExact ném lỗi, thiết kế lựa chọn BigInteger.
+**Exercise 17 — Overflow.** Run the sum tree with values near `Long.MAX_VALUE`, observe `Math.addExact` throwing, and design a `BigInteger` option.
 
-**Bài 18 — Invariant.** Chứng minh build từ lá lên, point set trên đường tổ tiên, query bằng tập node phủ chính xác.
+**Exercise 18 — Invariant.** Prove bottom-up leaf build, point set along ancestor path, and query via exact covering nodes.
 
-**Bài 19 — n không lũy thừa hai.** Dùng n=5 và size=8, ghi vị trí lá đệm identity, tính root và một query gần cuối mảng.
+**Exercise 19 — Non-power-of-two n.** Use `n=5` and `size=8`, list the padded identity leaves, compute the root and a query near the end of the array.
 
-**Bài 20 — Thiết kế riêng.** Chọn một truy vấn đoạn mới, ghi đủ kiểu summary, leaf, identity, merge, chứng minh associativity và độ phức tạp; nếu không gộp O(1), phân tích chi phí thực.
+**Exercise 20 — Custom design.** Choose a new range query, state its summary type, leaf, identity, merge, prove associativity, and analyze complexity; if merge is not O(1), analyze true cost.
 
-## 24. Checklist trước khi nộp
+## 24. Pre-submission checklist
 
-- Đã định nghĩa chính xác truy vấn trên đoạn nào, [l,r) hay [l,r]?
-- Có thể tạo summary đoạn lớn **chỉ từ hai summary con kề nhau**?
-- Summary có **kích thước và chi phí merge** đủ nhỏ?
-- Phép gộp có **tính kết hợp** trên toàn bộ summary hợp lệ?
-- Có **identity hai phía**, và trường hợp đoạn rỗng được diễn giải đúng?
-- Leaf chứa gì và node cha gộp hai con theo đúng thứ tự?
-- Nếu merge không giao hoán, query giữ **leftAcc/rightAcc** đúng thứ tự?
-- Mảng n không phải lũy thừa hai có padding identity đúng?
-- Build O(n), point set O(log n), query O(log n) **khi merge O(1)**?
-- Có kiểm point index/range biên hợp lệ?
-- Nếu dùng min/max, identity có tương thích với miền giá trị?
-- Nếu dùng max-subarray, Node lưu sum/pref/suff/best và xử lý nonempty?
-- Nếu dùng affine, composition “left trước, right sau” có nhất quán?
-- Có coi phép nối String là variable-time merge?
-- Nếu lazy, đã có action apply(update,summary,len) đúng?
-- Phép hợp thành lazy tags có đúng **thứ tự update**?
-- Có push trước khi truy cập con khi cần và xóa tag cha đúng?
-- Có kiểm overlap, whole-range, empty-range và update âm?
-- Có phân biệt Math.addExact phát hiện overflow với atomic transaction?
-- Có dùng oracle quét trực tiếp, brute max-subarray và affine thứ tự độc lập?
-- Có test n=0/1/5, toàn âm, empty query, và các update đan xen?
-- Đã chọn prefix/Fenwick/sparse table/offline nếu chúng phù hợp hơn cho yêu cầu cụ thể?
+- Is the query range defined precisely, `[l,r)` or `[l,r]`?
+- Can a parent summary be built **solely from two adjacent child summaries**?
+- Are summary **size and merge cost** small enough?
+- Is the merge **associative** over all valid summaries?
+- Is there a **two-sided identity**, and are empty ranges interpreted properly?
+- What does a leaf store, and does the parent merge children in exact order?
+- If the merge is noncommutative, do queries keep `leftAcc`/`rightAcc` in exact order?
+- For non-power-of-two `n`, are padding leaves filled with identity?
+- Are build O(n), point set O(log n), and query O(log n) **when merge is O(1)**?
+- Are point indices and range bounds validated?
+- For min/max, is the identity compatible with the value domain?
+- For max-subarray, does `Node` store `sum`/`pref`/`suff`/`best` and handle nonempty?
+- For affine, is "left first, right second" composition consistent?
+- Are `String` concatenations treated as variable-time merges?
+- If lazy, is `apply(update,summary,len)` accurate?
+- Does lazy tag composition preserve **update order**?
+- Do you push before descending into children and clear the parent tag properly?
+- Have you tested overlaps, whole-range updates, empty ranges, and negative updates?
+- Did you distinguish `Math.addExact` overflow detection from atomic transactions?
+- Are you using direct-scan, brute max-subarray, and sequential affine oracles?
+- Have you tested `n=0/1/5`, all-negative, empty queries, and interleaved updates?
+- Did you choose prefix/Fenwick/sparse table/offline if they fit the specific requirements better?
 
-**Kết luận:** cây đoạn là cách tổ chức **các summary có phép gộp associative**, không phải chỉ là một “template tính tổng”. Điều kiện quan trọng nhất là phải biểu diễn được kết quả của đoạn nối bằng **merge(summary trái, summary phải)** một cách đúng, giữ thứ tự và đủ nhanh. **Identity** giúp xử lý đoạn rỗng/padding; **tính kết hợp** cho phép phân nhóm node khác nhau; **giao hoán không bắt buộc**. Khi query không gộp được bằng một số đơn lẻ, ta thiết kế summary nhiều trường, điển hình là **(sum,pref,suff,best)** cho maximum subarray. Với cập nhật cả đoạn, **lazy propagation đòi hỏi thêm một phép tác động lên summary và phép hợp thành tag đúng**, không tự suy ra từ monoid query. Lựa chọn cuối cùng nên dựa vào loại truy vấn, loại update, input tĩnh/động/offline, chi phí merge, miền số học và các kiểm thử độc lập.
+**Conclusion:** a segment tree organizes **summaries with an associative merge**, rather than being merely a "sum template." The essential condition is expressing a concatenated segment's result as **`merge(left summary, right summary)`** accurately, in order, and fast enough. **Identity** handles empty ranges and padding; **associativity** allows different tree groupings; **commutativity is optional**. When a query cannot merge as a single scalar, design a multi-field summary—classically **`(sum,pref,suff,best)`** for maximum subarray. For range updates, **lazy propagation additionally requires an update action on summaries and proper tag composition**, which do not follow automatically from the query monoid alone. Base the final choice on query type, update type, static/dynamic/offline workload, merge cost, numeric domain, and independent testing.

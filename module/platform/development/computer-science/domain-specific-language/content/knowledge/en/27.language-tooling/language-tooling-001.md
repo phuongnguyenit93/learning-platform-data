@@ -1,8 +1,8 @@
-# Giao diện dòng lệnh
+# Command-Line Interface
 
-**Giao diện dòng lệnh** (*Command-Line Interface – CLI*) là cách người dùng tương tác với chương trình bằng cách nhập lệnh và tham số trong terminal hoặc shell. Với bộ công cụ DSL (*Domain-Specific Language* – ngôn ngữ chuyên biệt theo miền), CLI cung cấp cách thống nhất để tạo project, kiểm tra cú pháp, phân tích ngữ nghĩa, định dạng mã, sinh mã, build, chạy chương trình và quản lý dependency.
+A **Command-Line Interface (CLI)** is a way for users to interact with a program by entering commands and parameters in a terminal or shell. For a DSL (*Domain-Specific Language*) toolchain, a CLI provides a unified way to create projects, check syntax, perform semantic analysis, format code, generate code, build, run programs, and manage dependencies.
 
-Ví dụ:
+For example:
 
 ~~~bash
 dsl init my-service
@@ -12,13 +12,13 @@ dsl generate --target typescript project.dslproj
 dsl run examples/hello.dsl
 ~~~
 
-CLI có thể chạy trên máy phát triển, trong script, CI/CD, container hoặc máy chủ không có giao diện đồ họa. Một CLI tốt cần cú pháp nhất quán, thông báo dễ hiểu, exit code có ý nghĩa, output ổn định và hành vi có thể tự động hóa.
+A CLI can run on a developer's machine, in scripts, CI/CD, containers, or headless servers without a graphical interface. A good CLI needs consistent syntax, clear messages, meaningful exit codes, stable output, and automatable behavior.
 
-## 1. Vai trò của CLI trong bộ công cụ DSL
+## 1. The Role of a CLI in a DSL Toolchain
 
-Một DSL thường có nhiều thành phần: lexer, parser, semantic analyzer, validator, formatter, compiler, runtime, package manager và language server. CLI cung cấp điểm truy cập để người dùng gọi những chức năng này.
+A DSL typically has multiple components: lexer, parser, semantic analyzer, validator, formatter, compiler, runtime, package manager, and language server. The CLI provides an entry point for users to invoke these capabilities.
 
-Ví dụ, một project mô tả hạ tầng có thể gồm:
+For example, an infrastructure description project might consist of:
 
 ~~~text
 infra/
@@ -30,56 +30,56 @@ infra/
     └── api.dsl
 ~~~
 
-Người dùng có thể gọi CLI để kiểm tra toàn project, xem dependency graph, sinh cấu hình cho nền tảng đích hoặc chạy mô phỏng.
+Users can invoke the CLI to check the entire project, inspect the dependency graph, generate configurations for the target platform, or run simulations.
 
-### 1.1. CLI và giao diện đồ họa
+### 1.1. CLI and Graphical User Interface
 
-GUI cung cấp nút bấm, menu và cửa sổ trực quan. CLI cung cấp lệnh có thể lưu, sao chép, ghép chuỗi và chạy tự động.
+A GUI provides buttons, menus, and visual windows. A CLI provides commands that can be saved, copied, chained, and executed automatically.
 
-| Tiêu chí | CLI | GUI |
+| Criterion | CLI | GUI |
 |---|---|---|
-| Tương tác | Nhập lệnh và tham số | Chuột, bàn phím, menu |
-| Tự động hóa | Thuận tiện trong script và CI | Thường cần automation riêng |
-| Khả năng lặp lại | Lưu được chính xác lệnh đã chạy | Khó tái hiện chuỗi thao tác dài |
-| Môi trường máy chủ | Thường phù hợp | Có thể cần display server |
-| Khám phá tính năng | Help, completion, tài liệu | Menu và giao diện trực quan |
-| Phản hồi | Text, stream, exit code | Thành phần trực quan, notification |
+| Interaction | Entering commands and parameters | Mouse, keyboard, menus |
+| Automation | Convenient in scripts and CI | Usually requires dedicated automation |
+| Repeatability | Exact executed commands can be saved | Hard to reproduce long sequences of actions |
+| Server environments | Typically suitable | May require a display server |
+| Feature discovery | Help, completion, documentation | Menus and visual interfaces |
+| Feedback | Text, streams, exit codes | Visual components, notifications |
 
-CLI và GUI nên dùng chung compiler core hoặc application services. Nếu mỗi giao diện tự triển khai parser và quy tắc nghiệp vụ riêng, kết quả có thể không nhất quán.
+The CLI and GUI should share the same compiler core or application services. If each interface implements its own parser and business rules, results may become inconsistent.
 
-### 1.2. Nhóm người dùng
+### 1.2. User Groups
 
-CLI của DSL có thể phục vụ người viết DSL, người phát triển module, kỹ sư vận hành, người bảo trì, người phát triển tooling và hệ thống CI. Các nhóm có nhu cầu khác nhau, nhưng đều cần biết command làm gì, nhận đầu vào nào và có thể thay đổi trạng thái nào.
+A DSL CLI can serve DSL authors, module developers, operations engineers, maintainers, tooling developers, and CI systems. These groups have different needs, but all need to know what a command does, what inputs it accepts, and what state it can modify.
 
-## 2. Cấu trúc cơ bản của command
+## 2. Basic Structure of a Command
 
-Một command thường có dạng:
+A command typically takes the form:
 
 ~~~text
 program [global-options] <subcommand> [command-options] [arguments]
 ~~~
 
-Ví dụ:
+For example:
 
 ~~~bash
 dsl --verbose check --format json project.dslproj
 ~~~
 
-- `dsl` là tên chương trình.
-- `--verbose` là global option.
-- `check` là subcommand.
-- `--format json` là command option.
-- `project.dslproj` là positional argument.
+- `dsl` is the program name.
+- `--verbose` is a global option.
+- `check` is a subcommand.
+- `--format json` is a command option.
+- `project.dslproj` is a positional argument.
 
-Một CLI cần quy định rõ global option có thể đứng trước hay sau subcommand. Không nên để cùng một option được parse khác nhau tùy vị trí mà không có tài liệu.
+A CLI must clearly specify whether global options can appear before or after the subcommand. The same option should not be parsed differently depending on position without documentation.
 
-### 2.1. Program name
+### 2.1. Program Name
 
-Tên chương trình nên ngắn, dễ gõ và nhất quán giữa binary, package, tài liệu, thông báo lỗi và shell completion.
+The program name should be short, easy to type, and consistent across the binary, package, documentation, error messages, and shell completion.
 
 ### 2.2. Subcommand
 
-Subcommand biểu diễn một hành động:
+A subcommand represents an action:
 
 ~~~text
 dsl init
@@ -90,11 +90,11 @@ dsl generate
 dsl run
 ~~~
 
-Subcommand giúp mở rộng công cụ mà không cần tạo một executable riêng cho từng chức năng.
+Subcommands allow the tool to expand without creating a separate executable for each feature.
 
-### 2.3. Positional argument
+### 2.3. Positional Argument
 
-Positional argument thường là file, thư mục, tên module hoặc resource:
+Positional arguments are typically files, directories, module names, or resources:
 
 ~~~bash
 dsl check src/main.dsl
@@ -104,17 +104,17 @@ dsl module add acme.logging
 
 ### 2.4. Option
 
-Option điều chỉnh cách command hoạt động:
+Options adjust how a command operates:
 
 ~~~bash
 dsl check --strict --format json project.dslproj
 ~~~
 
-Trong ví dụ, `--strict` bật policy nghiêm ngặt và `--format json` chọn định dạng diagnostics.
+In this example, `--strict` enables a strict policy and `--format json` selects the diagnostics format.
 
-## 3. Thiết kế command và subcommand
+## 3. Designing Commands and Subcommands
 
-Khi CLI có nhiều chức năng, nên tổ chức command theo nhóm:
+When a CLI has many features, commands should be organized into groups:
 
 ~~~text
 dsl
@@ -137,41 +137,41 @@ dsl
     └── clean
 ~~~
 
-### 3.1. Một command có một mục đích rõ
+### 3.1. One Command, One Clear Purpose
 
-`dsl format` định dạng mã; `dsl check` kiểm tra mã; `dsl build` tạo artifact. Nếu một command vừa format, vừa sửa schema, vừa deploy thì khó dự đoán tác động và khó sử dụng trong script.
+`dsl format` formats code; `dsl check` checks code; `dsl build` builds artifacts. If a single command simultaneously formats, migrates schemas, and deploys, its effects become hard to predict and difficult to use in scripts.
 
-### 3.2. Dùng tên nhất quán
+### 3.2. Consistent Naming
 
-| Command | Ý nghĩa |
+| Command | Meaning |
 |---|---|
-| `init` | Tạo cấu trúc ban đầu |
-| `check` | Kiểm tra tính hợp lệ |
-| `format` | Định dạng mã |
-| `build` | Xây dựng artifact |
-| `generate` | Sinh mã hoặc tài nguyên |
-| `run` | Chạy chương trình |
-| `inspect` | Hiển thị thông tin |
-| `list` | Liệt kê đối tượng |
-| `add` | Thêm dependency hoặc thành phần |
-| `remove` | Gỡ thành phần |
-| `migrate` | Chuyển đổi schema hoặc dữ liệu |
+| `init` | Create an initial structure |
+| `check` | Validate correctness |
+| `format` | Format code |
+| `build` | Build artifacts |
+| `generate` | Generate code or resources |
+| `run` | Run a program |
+| `inspect` | Display information |
+| `list` | List items |
+| `add` | Add a dependency or component |
+| `remove` | Remove a component |
+| `migrate` | Convert schema or data |
 
-### 3.3. Nhóm theo miền
+### 3.3. Grouping by Domain
 
-Khi số lượng command lớn, có thể nhóm theo miền như `module`, `schema`, `cache` hoặc `plugin`. Nhóm giúp người dùng khám phá chức năng và giảm xung đột tên.
+When the number of commands grows large, they can be grouped by domain such as `module`, `schema`, `cache`, or `plugin`. Grouping helps users discover features and reduces naming conflicts.
 
-### 3.4. Alias
+### 3.4. Aliases
 
-Alias ngắn có thể tiện, ví dụ `dsl fmt` cho `dsl format`. Tuy nhiên, quá nhiều alias làm help khó hiểu. Alias cần được ghi nhận rõ và không nên thay đổi ý nghĩa giữa các phiên bản.
+Short aliases can be convenient, such as `dsl fmt` for `dsl format`. However, too many aliases make help hard to follow. Aliases must be clearly documented and should not change meaning across versions.
 
-### 3.5. Command mặc định
+### 3.5. Default Command
 
-Nếu người dùng chỉ chạy `dsl`, công cụ có thể in help hoặc mở interactive mode. Hành vi này cần được quy định rõ; CLI dùng trong script thường nên có kết quả xác định và không chờ input bất ngờ.
+If a user runs only `dsl`, the tool can print help or open an interactive mode. This behavior must be clearly defined; CLIs used in scripts should generally produce deterministic results and not wait unexpectedly for input.
 
-## 4. Positional arguments và đường dẫn
+## 4. Positional Arguments and Paths
 
-Positional arguments phù hợp với các giá trị cốt lõi của command:
+Positional arguments fit the core inputs of a command:
 
 ~~~bash
 dsl check project.dslproj
@@ -179,83 +179,83 @@ dsl format src/
 dsl module add acme.logging
 ~~~
 
-### 4.1. Bắt buộc và tùy chọn
+### 4.1. Required and Optional
 
-Usage có thể thể hiện:
+Usage can indicate:
 
 ~~~text
 dsl check [options] <file-or-project>
 dsl format [options] <paths...>
 ~~~
 
-Dấu ngoặc nhọn thường biểu thị đối số bắt buộc; dấu ngoặc vuông biểu thị phần tùy chọn. Quy ước cần nhất quán trong help.
+Angle brackets typically denote required arguments; square brackets denote optional parts. Conventions must remain consistent in help output.
 
-### 4.2. Đường dẫn có khoảng trắng
+### 4.2. Paths with Spaces
 
-Shell có quy tắc quoting riêng. Ví dụ PowerShell:
+Shells have their own quoting rules. For example, in PowerShell:
 
 ~~~powershell
 dsl check "Computer Science Domain Specific Language/project.dslproj"
 ~~~
 
-CLI nhận danh sách argument mà runtime cung cấp; không nên tự tách một chuỗi command theo dấu cách.
+The CLI receives the list of arguments provided by the runtime; it should not manually split a command string on spaces.
 
-### 4.3. Đường dẫn tương đối và tuyệt đối
+### 4.3. Relative and Absolute Paths
 
-CLI cần quy định đường dẫn được tính từ working directory hay project root. Một chính sách phổ biến:
+The CLI must define whether paths are resolved relative to the working directory or the project root. A common policy is:
 
-- Đường dẫn người dùng nhập được tính từ working directory.
-- Đường dẫn nội bộ trong project được resolve theo project root.
-- Output path được chuẩn hóa và hiển thị rõ.
+- User-supplied paths are resolved relative to the working directory.
+- Internal paths within the project are resolved relative to the project root.
+- Output paths are normalized and clearly displayed.
 
-Thông báo lỗi nên cho biết đường dẫn đã resolve để người dùng xác định đúng file.
+Error messages should show the resolved path so users can identify the exact file.
 
-### 4.4. Glob và nhiều file
+### 4.4. Globs and Multiple Files
 
-Một số shell tự mở rộng pattern như `src/**/*.dsl`, một số môi trường không làm điều đó giống nhau. Nếu CLI tự hỗ trợ glob, cần quy định thư mục con, pattern không khớp, file trùng và thứ tự xử lý.
+Some shells expand patterns like `src/**/*.dsl` automatically, while some environments do not behave identically. If the CLI supports globs itself, it must define handling for subdirectories, unmatched patterns, duplicate files, and processing order.
 
 ### 4.5. Stdin
 
-Một số command dùng dấu `-` để đọc từ standard input:
+Some commands use `-` to read from standard input:
 
 ~~~bash
 cat config.dsl | dsl check -
 ~~~
 
-CLI cần công bố command nào hỗ trợ stdin, encoding, giới hạn kích thước và cách xử lý input rỗng.
+The CLI must document which commands support stdin, along with encoding, size limits, and empty input handling.
 
-## 5. Options và flags
+## 5. Options and Flags
 
-Option điều khiển cách command thực hiện. Hai dạng phổ biến là option có giá trị và boolean flag.
+Options control how a command executes. Two common forms are valued options and boolean flags.
 
-### 5.1. Option có giá trị
+### 5.1. Valued Options
 
 ~~~bash
 dsl build --target typescript --output dist/
 ~~~
 
-`--target` nhận tên target; `--output` nhận đường dẫn.
+`--target` takes a target name; `--output` takes a path.
 
-### 5.2. Boolean flag
+### 5.2. Boolean Flags
 
 ~~~bash
 dsl check --strict
 dsl format --no-write
 ~~~
 
-Flag bật hoặc tắt một hành vi. Không nên dùng một flag cho nhiều ý nghĩa khác nhau, chẳng hạn vừa dry-run vừa chỉ in kết quả ra stdout.
+Flags enable or disable a behavior. A single flag should not serve multiple unrelated purposes, such as acting as both dry-run and stdout-only printing.
 
-### 5.3. Short option
+### 5.3. Short Options
 
 ~~~bash
 dsl build -o dist -t java
 ~~~
 
-Short option hữu ích cho thao tác thường xuyên, nhưng không nên tạo quá nhiều alias một ký tự khó nhớ.
+Short options are useful for frequent operations, but you should avoid creating too many hard-to-remember single-character aliases.
 
-### 5.4. Kiểu giá trị
+### 5.4. Value Types
 
-Option có thể nhận string, integer, decimal, boolean, enum, đường dẫn, danh sách hoặc giá trị có đơn vị:
+Options can accept strings, integers, decimals, booleans, enums, paths, lists, or values with units:
 
 ~~~bash
 dsl check --min-severity warning
@@ -263,11 +263,11 @@ dsl run --timeout 30s
 dsl build --jobs 4
 ~~~
 
-Nếu giá trị không hợp lệ, CLI nên nêu option sai và liệt kê giá trị hợp lệ khi có thể.
+If a value is invalid, the CLI should name the offending option and list valid values when possible.
 
-### 5.5. Default
+### 5.5. Defaults
 
-Help nên hiển thị các giá trị mặc định quan trọng:
+Help output should display important default values:
 
 ~~~text
 --target <name>       Target language (default: java)
@@ -275,21 +275,21 @@ Help nên hiển thị các giá trị mặc định quan trọng:
 --format <format>     Output format: text, json (default: text)
 ~~~
 
-Không nên giấu default có ảnh hưởng lớn đến kết quả build hoặc deploy.
+Defaults that significantly affect build or deployment results should not be hidden.
 
-### 5.6. Option lặp lại
+### 5.6. Repeated Options
 
-Một option có thể xuất hiện nhiều lần:
+An option may appear multiple times:
 
 ~~~bash
 dsl check --exclude generated/ --exclude vendor/ project.dslproj
 ~~~
 
-CLI cần quy định các giá trị được cộng dồn, ghi đè hay gây lỗi khi lặp.
+The CLI must specify whether repeated values accumulate, override previous ones, or cause an error.
 
-## 6. Global options và command options
+## 6. Global Options and Command Options
 
-Global options áp dụng cho nhiều command:
+Global options apply across many commands:
 
 - `--help`
 - `--version`
@@ -299,7 +299,7 @@ Global options áp dụng cho nhiều command:
 - `--no-color`
 - `--log-level`
 
-Command options chỉ có ý nghĩa trong một command:
+Command options have meaning only within a specific command:
 
 - `check --strict`
 - `format --write`
@@ -307,13 +307,13 @@ Command options chỉ có ý nghĩa trong một command:
 - `generate --output`
 - `run --timeout`
 
-### 6.1. Tránh option mơ hồ
+### 6.1. Avoiding Ambiguous Options
 
-Nếu `--output` trong `build` là thư mục artifact nhưng trong `format` lại là file log, người dùng dễ nhầm. Có thể dùng tên cụ thể hơn hoặc giới hạn option theo command.
+If `--output` in `build` is an artifact directory while in `format` it is a log file, users are easily confused. Use more specific names or scope options per command.
 
-### 6.2. Thứ tự ưu tiên cấu hình
+### 6.2. Configuration Precedence
 
-Một CLI có thể lấy cấu hình từ nhiều nguồn:
+A CLI can draw configuration from multiple sources:
 
 ~~~text
 Built-in defaults
@@ -325,11 +325,11 @@ Environment variables
 Command-line options
 ~~~
 
-Nguồn ở bên phải thường ghi đè nguồn bên trái. CLI nên công bố thứ tự này và có thể cung cấp command inspect để xem cấu hình hiệu lực.
+Sources on the right typically override sources on the left. The CLI should document this order and may provide an inspect command to view the effective configuration.
 
-## 7. Parsing command line
+## 7. Parsing the Command Line
 
-Khi chương trình khởi động, runtime cung cấp danh sách argument đã được shell phân tách. CLI parser chuyển chúng thành cấu trúc dữ liệu để command handler sử dụng.
+When a program starts, the runtime provides an argument list already split by the shell. The CLI parser converts them into a data structure for command handlers to use.
 
 ~~~text
 Input:
@@ -342,41 +342,41 @@ Parsed:
   input = project.dslproj
 ~~~
 
-### 7.1. Không parse bằng cách tách chuỗi
+### 7.1. Do Not Parse by Splitting Strings
 
-Không nên ghép command thành một chuỗi rồi tự tách theo dấu cách. Cách đó dễ lỗi với đường dẫn có khoảng trắng, dấu nháy và ký tự escape. Hãy dùng danh sách argument và parser có quy tắc rõ.
+Do not join commands into a single string and split them on spaces manually. That approach breaks easily on paths with spaces, quotes, and escape characters. Use the argument list and a parser with clear rules.
 
-### 7.2. Unknown option
+### 7.2. Unknown Options
 
-Nếu người dùng nhập:
+If the user enters:
 
 ~~~bash
 dsl check --strcit project.dslproj
 ~~~
 
-CLI nên báo `--strcit` không được nhận diện và có thể gợi ý `--strict` nếu đủ chắc chắn. Không nên tự thực thi command được đoán.
+The CLI should report that `--strcit` is unrecognized and may suggest `--strict` if sufficiently confident. It should not automatically execute a guessed option.
 
-### 7.3. Missing value
+### 7.3. Missing Values
 
-Nếu người dùng nhập:
+If the user enters:
 
 ~~~bash
 dsl build --target
 ~~~
 
-CLI cần báo `--target` yêu cầu một giá trị. Không nên âm thầm dùng default vì có thể tạo artifact sai target.
+The CLI must report that `--target` requires a value. It should not silently fall back to a default, as that could produce artifacts for the wrong target.
 
-### 7.4. Option xung đột
+### 7.4. Conflicting Options
 
-Nếu `--quiet` và `--verbose` không thể cùng bật, parser hoặc command validation cần báo xung đột. Hành vi khi một option lặp lại cũng phải được định nghĩa.
+If `--quiet` and `--verbose` cannot both be enabled together, the parser or command validation must report the conflict. Behavior for repeated options must also be defined.
 
-### 7.5. Parsing và validation
+### 7.5. Parsing and Validation
 
-Parsing xác định cấu trúc đối số. Command vẫn cần kiểm tra quy tắc ngữ cảnh, ví dụ `--watch` chỉ dùng với `check` hoặc target phải thuộc danh sách backend được cài.
+Parsing determines the structure of arguments. Commands still need to check contextual rules, such as `--watch` only being valid with `check` or a target needing to belong to the list of installed backends.
 
-## 8. Help và usage
+## 8. Help and Usage
 
-Help là một phần quan trọng của CLI vì người dùng thường khám phá công cụ ngay trong terminal.
+Help is an essential part of a CLI because users frequently discover the tool directly in the terminal.
 
 ~~~text
 DSL Tool
@@ -400,19 +400,19 @@ Global options:
       --no-color   Disable colored output
 ~~~
 
-### 8.1. Usage line
+### 8.1. Usage Line
 
-Usage cần thể hiện thứ tự và dạng đối số:
+The usage line should show the order and form of arguments:
 
 ~~~text
 dsl check [options] <file-or-project>
 ~~~
 
-### 8.2. Help tổng quát và help chi tiết
+### 8.2. General Help and Detailed Help
 
-Help tổng quát liệt kê command và mô tả ngắn. Help chi tiết của từng command có thể giải thích mục đích, arguments, options, default, ví dụ, exit behavior và tác động lên file hoặc hệ thống.
+General help lists commands and brief descriptions. Detailed help for each command can explain its purpose, arguments, options, defaults, examples, exit behavior, and effects on files or the system.
 
-### 8.3. Ví dụ có thể chạy
+### 8.3. Runnable Examples
 
 ~~~bash
 # Check the current project
@@ -425,7 +425,7 @@ dsl check --format json project.dslproj
 dsl format --check src/
 ~~~
 
-### 8.4. Gợi ý command gần đúng
+### 8.4. Suggesting Close Commands
 
 ~~~text
 Unknown command: chek
@@ -433,85 +433,85 @@ Did you mean: check?
 Run 'dsl --help' to list available commands.
 ~~~
 
-Gợi ý chỉ nên xuất hiện khi đủ chắc chắn.
+Suggestions should only appear when confidence is high enough.
 
-## 9. stdin, stdout và stderr
+## 9. stdin, stdout, and stderr
 
-CLI giao tiếp với shell qua ba luồng chuẩn:
+A CLI communicates with the shell via three standard streams:
 
-- **stdin:** dữ liệu đầu vào từ bàn phím, pipe hoặc file chuyển hướng.
-- **stdout:** kết quả chính của command.
-- **stderr:** diagnostics, warning, progress và thông báo vận hành.
+- **stdin:** input data from keyboard, pipe, or file redirection.
+- **stdout:** primary output of the command.
+- **stderr:** diagnostics, warnings, progress, and operational messages.
 
-### 9.1. stdout dành cho kết quả
+### 9.1. stdout for Results
 
-Với command xuất JSON, stdout nên chứa JSON hợp lệ:
+For commands that emit JSON, stdout should contain valid JSON:
 
 ~~~bash
 dsl check --format json project.dslproj > diagnostics.json
 ~~~
 
-Nếu CLI in progress trước JSON vào stdout, file kết quả không còn là JSON thuần.
+If the CLI prints progress before the JSON to stdout, the resulting file is no longer valid JSON.
 
-### 9.2. stderr dành cho thông báo
+### 9.2. stderr for Messages
 
-Progress và log có thể gửi đến stderr để người dùng vẫn thấy thông tin trong terminal mà stdout giữ nguyên cho pipeline.
+Progress and logs can be sent to stderr so users still see information in the terminal while stdout stays clean for pipelines.
 
-### 9.3. Pipe giữa command
+### 9.3. Piping Between Commands
 
 ~~~bash
 dsl symbols --format json project.dslproj | jq '.symbols[] | .name'
 ~~~
 
-Output máy đọc cần ổn định và có schema được tài liệu hóa.
+Machine-readable output should be stable and have a documented schema.
 
-### 9.4. Encoding và stdin
+### 9.4. Encoding and stdin
 
-Nếu command đọc source từ stdin, cần quy định encoding, giới hạn kích thước, hành vi khi input rỗng và cách báo lỗi parse. Không nên đóng stream do caller quản lý nếu command được gọi qua API nhúng.
+If a command reads source from stdin, it must define encoding, size limits, empty-input behavior, and how parse errors are reported. It should not close caller-managed streams if invoked through an embedded API.
 
-## 10. Exit codes
+## 10. Exit Codes
 
-Exit code là số nguyên process trả về khi kết thúc. Shell và CI dùng nó để biết command thành công hay thất bại.
+An exit code is an integer returned by a process upon termination. Shells and CI use it to determine whether a command succeeded or failed.
 
-Quy ước phổ biến là `0` biểu thị thành công; giá trị khác `0` biểu thị lỗi hoặc command không hoàn thành theo yêu cầu.
+A common convention is `0` for success; a non-zero value indicates an error or that the command did not complete as requested.
 
-### 10.1. Bảng exit code ví dụ
+### 10.1. Example Exit Code Table
 
-| Code | Ý nghĩa |
+| Code | Meaning |
 |---:|---|
-| `0` | Thành công |
-| `1` | Lỗi tổng quát hoặc validation thất bại |
-| `2` | Cú pháp command hoặc đối số không hợp lệ |
-| `3` | Không tìm thấy file/project |
-| `4` | Dependency hoặc cấu hình không hợp lệ |
-| `5` | Lỗi thực thi hoặc runtime |
-| `130` | Bị hủy bởi Ctrl+C trên một số môi trường |
+| `0` | Success |
+| `1` | General error or validation failure |
+| `2` | Invalid command syntax or arguments |
+| `3` | File or project not found |
+| `4` | Invalid dependency or configuration |
+| `5` | Execution or runtime error |
+| `130` | Cancelled by Ctrl+C on some environments |
 
-Đây là quy ước minh họa, không phải chuẩn bắt buộc. Mã đã được script sử dụng cần được giữ ổn định và tài liệu hóa.
+This is an illustrative convention, not a mandatory standard. Codes relied upon by scripts must be kept stable and documented.
 
-### 10.2. Warning có làm command thất bại không?
+### 10.2. Do Warnings Fail a Command?
 
-Một policy thường gặp:
+A common policy:
 
-- Có error: exit code khác 0.
-- Chỉ có warning: exit code 0, trừ khi bật `--warnings-as-errors`.
-- Chỉ có information hoặc hint: exit code 0.
+- Errors present: non-zero exit code.
+- Warnings only: exit code 0, unless `--warnings-as-errors` is enabled.
+- Information or hints only: exit code 0.
 
-Ví dụ:
+For example:
 
 ~~~bash
 dsl check --warnings-as-errors project.dslproj
 ~~~
 
-Severity của từng diagnostic khác với exit code tổng thể. Một lần chạy có thể phát nhiều diagnostics nhưng chỉ trả một exit code.
+The severity of individual diagnostics is distinct from the overall exit code. A single run may emit multiple diagnostics while returning only one exit code.
 
-### 10.3. Hủy command
+### 10.3. Cancelling a Command
 
-Khi người dùng nhấn Ctrl+C, CLI nên dừng có kiểm soát, giải phóng tài nguyên và trả mã hủy phù hợp. Process con không nên tiếp tục ghi artifact sau khi command cha đã kết thúc.
+When a user presses Ctrl+C, the CLI should shut down cleanly, release resources, and return an appropriate cancellation code. Child processes should not keep writing artifacts after the parent command has exited.
 
-## 11. Diagnostics trong CLI
+## 11. Diagnostics in the CLI
 
-Diagnostics là thông báo có cấu trúc về lỗi, warning hoặc thông tin mà compiler phát hiện.
+Diagnostics are structured messages about errors, warnings, or information detected by the compiler.
 
 ~~~text
 src/service.dsl:12:18: error DSL-TYPE-0017:
@@ -520,13 +520,13 @@ property 'replicas' expects Integer, found String
              ^^^^^^^
 ~~~
 
-Một diagnostic tốt thường có file và vị trí, severity, mã lỗi ổn định, message dễ hiểu, related information và gợi ý sửa nếu an toàn.
+A good diagnostic typically includes the file and location, severity, stable error code, clear message, related information, and a fix suggestion if safe.
 
-### 11.1. Text output
+### 11.1. Text Output
 
-Text phù hợp với người đọc trực tiếp trong terminal. Có thể dùng màu, caret và dòng nguồn để xác định vị trí.
+Text output is suited for human readers directly in the terminal. Colors, carets, and source lines can be used to pinpoint locations.
 
-### 11.2. JSON output
+### 11.2. JSON Output
 
 ~~~json
 {
@@ -543,9 +543,9 @@ Text phù hợp với người đọc trực tiếp trong terminal. Có thể d�
 }
 ~~~
 
-### 11.3. Các format
+### 11.3. Formats
 
-Một command có thể hỗ trợ:
+A command may support:
 
 ~~~bash
 dsl check --format text project.dslproj
@@ -553,15 +553,15 @@ dsl check --format json project.dslproj
 dsl check --format sarif project.dslproj
 ~~~
 
-Tên format phải được tài liệu hóa. Nếu format không hỗ trợ, CLI nên báo giá trị hợp lệ.
+Format names must be documented. If an unsupported format is given, the CLI should report valid values.
 
-### 11.4. Không trộn log với JSON
+### 11.4. Do Not Mix Logs with JSON
 
-Khi chọn JSON hoặc SARIF, dữ liệu máy đọc cần được xuất riêng trên stdout. Log và progress nên đi stderr hoặc bị tắt theo option.
+When JSON or SARIF is selected, machine-readable data should be emitted solely on stdout. Logs and progress should go to stderr or be suppressed according to options.
 
-## 12. Cấu hình CLI
+## 12. CLI Configuration
 
-Một CLI có thể nhận cấu hình từ nhiều nguồn để người dùng không phải lặp option trong mọi command.
+A CLI can accept configuration from multiple sources so users do not have to repeat options in every command.
 
 ~~~toml
 [project]
@@ -577,33 +577,33 @@ warnings_as_errors = false
 format = "text"
 ~~~
 
-### 12.1. File cấu hình
+### 12.1. Configuration Files
 
-CLI có thể tìm file cấu hình ở project root hoặc đường dẫn chuẩn. Help cần nói rõ tên file, vị trí và quy tắc tìm kiếm.
+The CLI can search for a configuration file at the project root or standard paths. Help should clearly state the file name, locations, and search rules.
 
-### 12.2. Chỉ định config
+### 12.2. Specifying Config
 
 ~~~bash
 dsl check --config ci.dslconfig project.dslproj
 ~~~
 
-Option này hữu ích khi CI cần policy riêng hoặc người dùng kiểm tra nhiều cấu hình.
+This option is useful when CI needs a separate policy or when users test multiple configurations.
 
-### 12.3. Environment variables
+### 12.3. Environment Variables
 
 ~~~bash
 DSL_TARGET=java dsl build project.dslproj
 ~~~
 
-Tên biến nên có prefix thống nhất. Không nên để secret xuất hiện trong help, debug log hoặc command echo.
+Variable names should follow a consistent prefix. Secrets must not appear in help output, debug logs, or command echoes.
 
-### 12.4. Xem cấu hình hiệu lực
+### 12.4. Inspecting Effective Configuration
 
-Khi nhiều nguồn cùng cung cấp giá trị, command inspect config có thể giúp người dùng biết giá trị nào được chọn và nguồn nào đã đặt nó.
+When multiple sources supply values, an inspect config command can help users see which value was selected and which source set it.
 
-## 13. Working directory và project discovery
+## 13. Working Directory and Project Discovery
 
-CLI cần xác định project context trước khi thực hiện một số command.
+The CLI needs to determine the project context before executing certain commands.
 
 ~~~text
 Current directory
@@ -616,23 +616,23 @@ Look for project.dslproj
        +-- not found --> inspect parent directory
 ~~~
 
-### 13.1. Explicit project path
+### 13.1. Explicit Project Path
 
 ~~~bash
 dsl check --project path/to/project.dslproj
 ~~~
 
-Đường dẫn rõ ràng giúp script không phụ thuộc vị trí chạy.
+Explicit paths prevent scripts from depending on the invocation location.
 
-### 13.2. Nhiều project trong một thư mục
+### 13.2. Multiple Projects in One Directory
 
-Nếu thư mục có nhiều file project, CLI nên yêu cầu chỉ định file hoặc có quy tắc chọn được công bố. Không nên chọn ngẫu nhiên file đầu tiên từ filesystem.
+If a directory contains multiple project files, the CLI should require specifying the file or have a documented selection rule. It should not arbitrarily pick the first file returned by the filesystem.
 
-### 13.3. Symlink và canonical path
+### 13.3. Symlinks and Canonical Paths
 
-Khi so sánh đường dẫn, cache hoặc kiểm tra project boundary, cần cân nhắc symlink và canonical path. Cùng một thư mục có thể được truy cập qua nhiều đường dẫn.
+When comparing paths, caching, or checking project boundaries, symlinks and canonical paths must be considered. The same directory can be accessed through multiple paths.
 
-## 14. Các command phổ biến của DSL CLI
+## 14. Common DSL CLI Commands
 
 ### 14.1. init
 
@@ -640,7 +640,7 @@ Khi so sánh đường dẫn, cache hoặc kiểm tra project boundary, cần c�
 dsl init my-service
 ~~~
 
-Command có thể tạo file project, thư mục nguồn, ví dụ và cấu hình mặc định. Nếu thư mục đã tồn tại, CLI cần hỏi trước khi ghi đè hoặc yêu cầu flag xác nhận.
+This command can create a project file, source directory, examples, and default configuration. If the directory already exists, the CLI should ask before overwriting or require a confirmation flag.
 
 ### 14.2. check
 
@@ -648,7 +648,7 @@ Command có thể tạo file project, thư mục nguồn, ví dụ và cấu hì
 dsl check --strict --format json project.dslproj
 ~~~
 
-Command kiểm tra cú pháp, name resolution, type checking và domain rules. Thông thường nó không thay đổi source.
+This command checks syntax, name resolution, type checking, and domain rules. Normally it does not modify source files.
 
 ### 14.3. format
 
@@ -657,7 +657,7 @@ dsl format --write src/
 dsl format --check src/
 ~~~
 
-`--write` cập nhật file; `--check` chỉ xác định file đã đúng format chưa và có thể trả exit code khác 0 nếu cần format.
+`--write` updates files; `--check` only verifies whether files are properly formatted and may return a non-zero exit code if formatting is needed.
 
 ### 14.4. build
 
@@ -665,7 +665,7 @@ dsl format --check src/
 dsl build --target java --output build/ project.dslproj
 ~~~
 
-Command cần nêu rõ artifact được ghi ở đâu, có xóa output cũ không và build có dùng cache hay không.
+The command should clearly specify where artifacts are written, whether old outputs are deleted, and whether the build uses caching.
 
 ### 14.5. generate
 
@@ -673,7 +673,7 @@ Command cần nêu rõ artifact được ghi ở đâu, có xóa output cũ khô
 dsl generate --target typescript --output generated/ schema.dsl
 ~~~
 
-Generator cần xử lý conflict, import, source mapping và target version.
+The generator needs to handle conflicts, imports, source mapping, and target versions.
 
 ### 14.6. run
 
@@ -681,7 +681,7 @@ Generator cần xử lý conflict, import, source mapping và target version.
 dsl run examples/hello.dsl
 ~~~
 
-Command có thể hỗ trợ input, timeout, environment hoặc arguments truyền cho chương trình.
+The command can support input, timeout, environment, or arguments passed to the program.
 
 ### 14.7. inspect
 
@@ -691,69 +691,69 @@ dsl inspect ast src/main.dsl
 dsl inspect dependencies project.dslproj
 ~~~
 
-Các lệnh inspect hữu ích khi phát triển DSL hoặc tìm nguyên nhân lỗi.
+Inspect commands are helpful when developing a DSL or diagnosing errors.
 
-## 15. Dry-run và xác nhận tác động
+## 15. Dry-Run and Confirming Impact
 
-Command có thể thay đổi file hoặc hệ thống cần cung cấp cách xem trước tác động.
+Commands that modify files or the system should provide a way to preview their effects.
 
 ~~~bash
 dsl generate --dry-run project.dslproj
 ~~~
 
-Dry-run có thể hiển thị file sẽ được tạo, cập nhật, xóa, migration sẽ chạy hoặc dependency sẽ được thêm.
+Dry-run can display files that will be created, updated, or deleted, migrations that will run, or dependencies that will be added.
 
-### 15.1. Dry-run không nên tạo tác dụng phụ
+### 15.1. Dry-Run Should Not Cause Side Effects
 
-Nếu command ghi file tạm, cập nhật cache dùng chung hoặc gọi API từ xa thì cần công bố. Dry-run nên tránh thay đổi có ý nghĩa mà người dùng không mong đợi.
+If a command writes temporary files, updates a shared cache, or calls a remote API, that behavior must be documented. Dry-run should avoid meaningful changes that the user does not expect.
 
-### 15.2. Xác nhận thao tác nguy hiểm
+### 15.2. Confirming Dangerous Operations
 
 ~~~bash
 dsl clean --all
 ~~~
 
-Command xóa dữ liệu có thể yêu cầu xác nhận. Trong CI không có terminal tương tác, có thể cần flag rõ:
+Commands that delete data may require confirmation. In CI without an interactive terminal, an explicit flag may be needed:
 
 ~~~bash
 dsl clean --all --yes
 ~~~
 
-`--yes` bỏ qua bước xác nhận nên cần được dùng có chủ ý.
+`--yes` bypasses the confirmation step and should be used intentionally.
 
 ### 15.3. Idempotency
 
-Một command idempotent có thể chạy lại nhiều lần mà trạng thái cuối không thay đổi thêm sau lần đầu. `format`, `check` hoặc đồng bộ cấu hình có thể hướng tới tính chất này. Với command tạo resource hoặc migration, cần xác định hành vi khi chạy lại.
+An idempotent command can be run multiple times without changing the final state after the first run. `format`, `check`, or configuration synchronization can aim for this property. For commands that create resources or run migrations, re-run behavior must be clearly defined.
 
-## 16. Interactive và non-interactive mode
+## 16. Interactive and Non-Interactive Mode
 
-Một command có thể hỏi người dùng:
+A command may prompt the user:
 
 ~~~text
 Create project in ./my-service? [Y/n]
 ~~~
 
-Interactive mode hữu ích cho người mới nhưng không phù hợp với mọi script.
+Interactive mode is helpful for beginners but unsuitable for all scripts.
 
-### 16.1. Non-interactive mode
+### 16.1. Non-Interactive Mode
 
 ~~~bash
 dsl init my-service --non-interactive --template service
 ~~~
 
-Trong chế độ này, mọi giá trị cần thiết phải được cung cấp qua argument, option, config hoặc default đã công bố.
+In this mode, all required values must be provided via arguments, options, configuration, or documented defaults.
 
-### 16.2. Phát hiện terminal
+### 16.2. Terminal Detection
 
-CLI có thể kiểm tra stdin/stdout có phải terminal tương tác không. Nếu output được pipe hoặc redirect, nên tránh prompt và animation.
+The CLI can check whether stdin/stdout is an interactive terminal. If output is piped or redirected, prompts and animations should be avoided.
 
-### 16.3. EOF và hủy prompt
+### 16.3. EOF and Prompt Cancellation
 
-Nếu người dùng gửi EOF hoặc hủy prompt, CLI cần kết thúc rõ ràng và không coi đó là xác nhận đồng ý.
+If the user sends EOF or cancels a prompt, the CLI must terminate cleanly and not treat it as affirmative confirmation.
 
-## 17. Progress, logging và verbosity
+## 17. Progress, Logging, and Verbosity
 
-Command dài như build hoặc migrate cần thông báo tiến độ:
+Long-running commands like build or migrate need progress reporting:
 
 ~~~text
 [1/4] Parsing modules...
@@ -763,54 +763,54 @@ Command dài như build hoặc migrate cần thông báo tiến độ:
 Build completed in 2.4s
 ~~~
 
-### 17.1. Quiet mode
+### 17.1. Quiet Mode
 
-`--quiet` giảm output thông thường, phù hợp script chỉ quan tâm exit code hoặc artifact.
+`--quiet` reduces normal output, suitable for scripts that only care about exit codes or artifacts.
 
-### 17.2. Verbose mode
+### 17.2. Verbose Mode
 
-`--verbose` hiển thị thêm project root, target, dependency resolution và cache decisions.
+`--verbose` displays additional details such as project root, target, dependency resolution, and cache decisions.
 
-### 17.3. Debug logging
+### 17.3. Debug Logging
 
-`--log-level debug` có thể hiển thị chi tiết phục vụ điều tra. Debug log cần tránh in secret hoặc dữ liệu nhạy cảm.
+`--log-level debug` can output details for investigation. Debug logs must avoid printing secrets or sensitive data.
 
-### 17.4. Progress trên terminal
+### 17.4. Terminal Progress
 
-Progress bar hoặc spinner có thể dùng ký tự điều khiển terminal. Khi output được redirect, CLI nên chuyển sang log dòng thông thường hoặc tắt animation.
+Progress bars or spinners can use terminal control characters. When output is redirected, the CLI should fall back to normal line logging or disable animations.
 
-## 18. Shell completion
+## 18. Shell Completion
 
-Shell completion giúp người dùng khám phá command, option, file hoặc module khi nhấn Tab.
+Shell completion helps users discover commands, options, files, or modules by pressing Tab.
 
 ~~~text
 dsl bu<Tab>
 build
 ~~~
 
-Completion có thể đề xuất subcommand, option, giá trị enum, project file, DSL source, module hoặc target backend.
+Completion can suggest subcommands, options, enum values, project files, DSL sources, modules, or target backends.
 
-### 18.1. Completion phải nhanh
+### 18.1. Completion Must Be Fast
 
-Completion được gọi thường xuyên. Không nên chạy full semantic analysis hoặc truy cập mạng chậm cho mỗi lần Tab.
+Completion is invoked frequently. It should not run full semantic analysis or slow network calls on every Tab press.
 
-### 18.2. Completion theo ngữ cảnh
+### 18.2. Context-Aware Completion
 
-Sau:
+After:
 
 ~~~bash
 dsl build --target <Tab>
 ~~~
 
-CLI có thể đề xuất các target được cài như `java` hoặc `typescript`.
+The CLI can suggest installed targets such as `java` or `typescript`.
 
-### 18.3. Cài đặt completion
+### 18.3. Installing Completion
 
-Tool có thể cung cấp command tạo script completion cho Bash, Zsh, Fish hoặc PowerShell. Cần chỉ rõ file được tạo và cách nạp script.
+The tool can provide a command to generate completion scripts for Bash, Zsh, Fish, or PowerShell. It should specify the generated file and how to load the script.
 
-## 19. CLI và tự động hóa
+## 19. CLI and Automation
 
-CLI được dùng nhiều trong script và CI/CD. Những đặc điểm quan trọng là exit code, output ổn định, không prompt bất ngờ và đường dẫn rõ ràng.
+CLIs are heavily used in scripts and CI/CD. Key characteristics include exit codes, stable output, no unexpected prompts, and explicit paths.
 
 ~~~bash
 dsl format --check src/
@@ -818,125 +818,125 @@ dsl check --strict --format sarif project.dslproj
 dsl build --target java project.dslproj
 ~~~
 
-Nếu một bước thất bại, pipeline thường dừng hoặc xử lý theo exit code.
+If one step fails, pipelines typically halt or handle it based on the exit code.
 
-### 19.1. Machine-readable output
+### 19.1. Machine-Readable Output
 
-JSON hoặc SARIF giúp công cụ khác phân tích diagnostics mà không phải parse văn bản tự do.
+JSON or SARIF enables other tools to parse diagnostics without scraping free-form text.
 
-### 19.2. Không phụ thuộc màu sắc
+### 19.2. Do Not Depend on Colors
 
-Script không nên cần đọc màu ANSI để xác định severity. Hãy dùng structured output hoặc exit code.
+Scripts should not have to parse ANSI colors to determine severity. Use structured output or exit codes instead.
 
-### 19.3. Stable output contract
+### 19.3. Stable Output Contract
 
-Nếu CI phụ thuộc JSON field hoặc exit code, thay đổi format cần được quản lý như thay đổi API. Nên có version hoặc quy tắc tương thích cho output schema.
+If CI depends on JSON fields or exit codes, format changes must be managed like API changes. Output schemas should have versioning or compatibility rules.
 
-### 19.4. Không prompt trong CI
+### 19.4. No Prompts in CI
 
-Command chạy trong môi trường non-interactive không nên chờ người dùng nhập câu trả lời vô thời hạn. Có thể dùng `--non-interactive` hoặc tự phát hiện môi trường.
+Commands running in non-interactive environments should not wait indefinitely for user input. Support `--non-interactive` or detect the environment automatically.
 
-### 19.5. Reproducible command
+### 19.5. Reproducible Commands
 
-Để build có thể tái hiện, cần cố định compiler version, dependency version, target và cấu hình. CLI có thể cung cấp `--version`, lockfile và chế độ in effective configuration.
+For builds to be reproducible, compiler versions, dependency versions, targets, and configurations must be pinned. The CLI can provide `--version`, lockfiles, and an option to print the effective configuration.
 
-## 20. Ghép command trong shell
+## 20. Chaining Commands in a Shell
 
-Shell có cú pháp riêng để kết hợp command. CLI cần trả exit code đúng để những cú pháp đó hoạt động.
+Shells have their own syntax for combining commands. The CLI must return proper exit codes for these constructs to work.
 
-Ví dụ POSIX shell:
+POSIX shell example:
 
 ~~~bash
 dsl check project.dslproj && dsl build project.dslproj
 ~~~
 
-Lệnh build chỉ chạy nếu check thành công.
+The build command only runs if check succeeds.
 
 ~~~bash
 dsl check project.dslproj || echo "DSL validation failed"
 ~~~
 
-Thông báo thay thế được chạy nếu check thất bại.
+The fallback message runs if check fails.
 
-Trong PowerShell, có cơ chế xử lý native process exit code riêng. Tài liệu CLI không nên giả định mọi shell dùng cú pháp và biến trạng thái giống nhau.
+PowerShell has its own mechanism for handling native process exit codes. CLI documentation should not assume all shells share the same syntax and status variables.
 
-### 20.1. Pipeline exit code
+### 20.1. Pipeline Exit Codes
 
-Khi output được pipe, shell có thể lấy exit code của command cuối hoặc có cơ chế `pipefail` tùy shell. Người viết script cần biết quy tắc này.
+When output is piped, the shell may take the exit code of the last command or use a `pipefail` mechanism depending on the shell. Script authors need to know these rules.
 
-### 20.2. Broken pipe
+### 20.2. Broken Pipe
 
-Nếu consumer đóng pipe sớm, producer có thể gặp broken pipe. CLI nên xử lý phù hợp, tránh in stack trace dài cho một thao tác pipe bình thường.
+If a consumer closes a pipe early, the producer may encounter a broken pipe. The CLI should handle this gracefully and avoid printing long stack traces for normal pipe behavior.
 
-## 21. Bảo mật khi thiết kế CLI
+## 21. Security When Designing a CLI
 
-CLI có thể đọc file, chạy plugin, gọi network, ghi artifact và thực thi chương trình. Cần kiểm soát đầu vào và quyền truy cập.
+A CLI can read files, run plugins, access networks, write artifacts, and execute programs. Inputs and permissions must be controlled.
 
-### 21.1. Không ghép chuỗi command tùy tiện
+### 21.1. Do Not Construct Arbitrary Command Strings
 
-Nếu CLI gọi process con, không nên nối chuỗi từ input người dùng rồi đưa cho shell thực thi. Hãy truyền executable và argument riêng qua API process phù hợp để tránh command injection.
+If the CLI spawns child processes, do not concatenate user input into a string and pass it to a shell. Pass the executable and arguments separately through the appropriate process API to prevent command injection.
 
-### 21.2. Validate path
+### 21.2. Validate Paths
 
-Một project có thể chứa đường dẫn tương đối:
+A project may contain relative paths:
 
 ~~~text
 output = "../../outside/generated"
 ~~~
 
-Nếu command chỉ được phép ghi trong project root, cần resolve canonical path và kiểm tra boundary trước khi ghi. Kiểm tra chuỗi `../` đơn giản có thể không đủ khi có symlink.
+If a command is only permitted to write inside the project root, resolve canonical paths and check boundaries before writing. Simple `../` string checks may be insufficient when symlinks are present.
 
-### 21.3. Secret handling
+### 21.3. Secret Handling
 
-Không đưa credential vào help, log, exception hoặc command echo. Ưu tiên secret store, environment injection an toàn hoặc file có quyền truy cập phù hợp.
+Do not expose credentials in help output, logs, exceptions, or command echoes. Prefer secret stores, secure environment injection, or properly permissioned files.
 
-### 21.4. Plugin execution
+### 21.4. Plugin Execution
 
-Nếu CLI tải hoặc chạy plugin, cần kiểm tra nguồn, version và quyền thực thi. Không nên tự chạy mã plugin từ project chưa tin cậy mà không có policy rõ.
+If the CLI loads or runs plugins, verify their source, version, and execution permissions. Do not automatically run plugin code from untrusted projects without an explicit policy.
 
-### 21.5. File overwrite
+### 21.5. File Overwrites
 
-Command ghi file cần xử lý trường hợp file đã tồn tại. Có thể yêu cầu `--force` hoặc xác nhận tương tác; không nên âm thầm ghi đè dữ liệu quan trọng.
+Commands that write files must handle existing files. They can require `--force` or interactive confirmation; important data should not be overwritten silently.
 
-### 21.6. Network access
+### 21.6. Network Access
 
-Command tải dependency hoặc publish artifact cần hiển thị nguồn đích, xử lý TLS đúng và không in token. Cần phân biệt rõ dry-run và thực thi.
+Commands that download dependencies or publish artifacts should display target sources, handle TLS properly, and never print tokens. Clearly distinguish dry-run from execution.
 
-## 22. Cross-platform CLI
+## 22. Cross-Platform CLI
 
-Một công cụ DSL có thể chạy trên Windows, Linux và macOS. CLI cần tránh giả định chỉ có một shell hoặc một kiểu đường dẫn.
+A DSL tool may run on Windows, Linux, and macOS. The CLI should avoid assuming a single shell or a single path style.
 
-### 22.1. Path separator
+### 22.1. Path Separators
 
-Windows thường dùng dấu gạch chéo ngược trong đường dẫn native; Unix thường dùng dấu gạch chéo xuôi. Runtime path API nên được dùng để thao tác file, còn module specifier của target language có quy tắc riêng.
+Windows commonly uses backslashes in native paths; Unix uses forward slashes. Use runtime path APIs for file operations, while target-language module specifiers follow their own rules.
 
-### 22.2. Case sensitivity
+### 22.2. Case Sensitivity
 
-Một số filesystem phân biệt chữ hoa/thường, một số không. CLI cần tránh tạo hai file chỉ khác case nếu muốn project di chuyển được giữa nền tảng.
+Some filesystems are case-sensitive while others are not. The CLI should avoid creating two files differing only by case if projects need to be portable across platforms.
 
 ### 22.3. Encoding
 
-Source DSL, config và output cần có quy tắc encoding rõ, thường là UTF-8. CLI nên xử lý tên file và nội dung Unicode đúng.
+DSL sources, configs, and outputs should have clear encoding rules, typically UTF-8. The CLI should handle Unicode filenames and content properly.
 
-### 22.4. Terminal capabilities
+### 22.4. Terminal Capabilities
 
-Không phải terminal nào cũng hỗ trợ ANSI color, cursor movement hoặc Unicode glyph giống nhau. Cung cấp `--no-color` và tránh phụ thuộc vào ký tự trang trí để truyền đạt trạng thái.
+Not all terminals support ANSI colors, cursor movement, or Unicode glyphs identically. Provide `--no-color` and avoid relying solely on decorative characters to convey status.
 
-### 22.5. Signal và process
+### 22.5. Signals and Processes
 
-Ctrl+C, termination signal và process tree có khác biệt giữa nền tảng. CLI nên có cơ chế cancellation và cleanup phù hợp.
+Ctrl+C, termination signals, and process trees differ across platforms. The CLI should implement appropriate cancellation and cleanup mechanisms.
 
-## 23. CLI và quản lý phiên bản
+## 23. CLI and Versioning
 
-CLI là giao diện công khai. Script hoặc người dùng có thể phụ thuộc vào command, option, output và exit code, vì vậy các thành phần này cần được quản lý ổn định.
+The CLI is a public interface. Scripts or users may depend on commands, options, output, and exit codes, so these elements must be managed stably.
 
-### 23.1. Version command
+### 23.1. Version Command
 
 ~~~bash
 dsl --version
 ~~~
 
-Có thể hiển thị:
+It can display:
 
 ~~~text
 dsl 2.4.1
@@ -947,24 +947,24 @@ target plugins: java 1.8, typescript 1.5
 
 ### 23.2. Deprecation
 
-Nếu đổi tên command hoặc option, nên có giai đoạn cảnh báo:
+When renaming a command or option, provide a warning period:
 
 ~~~text
 Option --old-target is deprecated; use --target.
 It will be removed in a future major release.
 ~~~
 
-### 23.3. Backward-compatible changes
+### 23.3. Backward-Compatible Changes
 
-Thêm command mới thường ít rủi ro hơn đổi nghĩa command cũ. Thay đổi default, exit code, JSON schema hoặc cách resolve path có thể phá script dù command line vẫn chạy.
+Adding a new command is generally less risky than changing the meaning of an existing command. Changing defaults, exit codes, JSON schemas, or path resolution can break scripts even if the command line still runs.
 
-### 23.4. Help theo version
+### 23.4. Version-Matched Help
 
-Help cần tương ứng với binary đang chạy. Không nên hiển thị option chỉ tồn tại ở phiên bản mới hơn nếu binary hiện tại chưa hỗ trợ.
+Help output must match the running binary. It should not display options that only exist in newer versions if the current binary does not support them yet.
 
-## 24. Kiến trúc nội bộ cho CLI
+## 24. Internal Architecture for a CLI
 
-CLI nên là lớp giao tiếp mỏng, gọi các service dùng chung với IDE hoặc API khác.
+A CLI should be a thin interface layer calling services shared with IDEs or other APIs.
 
 ~~~text
 Process entry point
@@ -992,31 +992,31 @@ Application services
 Output renderer and exit policy
 ~~~
 
-### 24.1. Argument parser
+### 24.1. Argument Parser
 
-Phân tích command line, kiểm tra kiểu đối số và tạo command request.
+Parses the command line, checks argument types, and constructs a command request.
 
-### 24.2. Command dispatcher
+### 24.2. Command Dispatcher
 
-Chọn handler tương ứng với subcommand.
+Selects the handler corresponding to the subcommand.
 
-### 24.3. Command handler
+### 24.3. Command Handler
 
-Điều phối nghiệp vụ của command nhưng không nên chứa toàn bộ parser/compiler logic.
+Coordinates the command's workflow without containing all the parser/compiler logic itself.
 
-### 24.4. Application service
+### 24.4. Application Service
 
-Service có thể được tái sử dụng bởi CLI, IDE, GUI hoặc server. Ví dụ `ProjectCheckService` thực hiện kiểm tra project; CLI chỉ quyết định cách nhận input và render diagnostics.
+Services can be reused by the CLI, IDE, GUI, or server. For example, `ProjectCheckService` performs project checking; the CLI only decides how to receive input and render diagnostics.
 
-### 24.5. Output renderer
+### 24.5. Output Renderer
 
-Renderer chuyển kết quả thành text, JSON hoặc SARIF. Renderer không nên làm thay đổi kết quả semantic.
+The renderer converts results into text, JSON, or SARIF. The renderer must not alter semantic results.
 
-### 24.6. Exit policy
+### 24.6. Exit Policy
 
-Exit policy ánh xạ kết quả nghiệp vụ thành exit code. Ví dụ, diagnostics có error làm command `check` thất bại; command `inspect` có thể thành công nếu chỉ hiển thị symbol.
+The exit policy maps business results to exit codes. For instance, diagnostics with errors make the `check` command fail; `inspect` may succeed when merely displaying symbols.
 
-## 25. Ví dụ thiết kế command check
+## 25. Example Design of the `check` Command
 
 Usage:
 
@@ -1033,26 +1033,26 @@ Options:
   --verbose                Print analysis details
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~bash
 dsl check --strict --format text project.dslproj
 ~~~
 
-Quy trình nội bộ:
+Internal flow:
 
 1. Parse arguments.
 2. Resolve project path.
 3. Load configuration.
 4. Discover source files.
-5. Parse từng file.
-6. Build symbol index và dependency graph.
-7. Chạy semantic analysis và domain validation.
-8. Thu thập diagnostics.
-9. Render diagnostics theo format.
-10. Tính exit code theo severity và policy.
+5. Parse each file.
+6. Build symbol index and dependency graph.
+7. Run semantic analysis and domain validation.
+8. Collect diagnostics.
+9. Render diagnostics according to format.
+10. Compute exit code based on severity and policy.
 
-### 25.1. Kết quả text
+### 25.1. Text Output
 
 ~~~text
 Checking project: shop
@@ -1067,7 +1067,7 @@ property 'legacyMode' is deprecated
 Check failed.
 ~~~
 
-### 25.2. Kết quả JSON
+### 25.2. JSON Output
 
 ~~~json
 {
@@ -1090,9 +1090,9 @@ Check failed.
 }
 ~~~
 
-Nếu policy quy định error làm check thất bại, command trả mã khác 0. Warning có thể không làm thất bại, trừ khi `--warnings-as-errors` được bật.
+If policy specifies that errors fail the check, the command returns a non-zero code. Warnings may not cause failure unless `--warnings-as-errors` is enabled.
 
-## 26. Ví dụ thiết kế command generate
+## 26. Example Design of the `generate` Command
 
 ~~~text
 dsl generate [options] <input>
@@ -1105,31 +1105,31 @@ Options:
   --clean               Remove stale generated files
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~bash
 dsl generate --target typescript --output generated/ project.dslproj
 ~~~
 
-Command cần xác định file nào được tạo, cập nhật hoặc xóa; cách xử lý file do người dùng chỉnh sửa; cách xử lý import conflict; source mapping và target version.
+The command must determine which files are created, updated, or deleted; how to handle user-modified files; how to handle import conflicts; source mapping; and target versions.
 
-`--clean` và `--force` có tác động khác nhau. `--force` thường cho phép ghi đè output đã tồn tại; `--clean` có thể xóa output không còn được sinh. Help cần mô tả rõ để tránh mất dữ liệu.
+`--clean` and `--force` have different impacts. `--force` typically allows overwriting existing outputs; `--clean` may delete outputs that are no longer generated. Help must describe them clearly to prevent data loss.
 
-## 27. Ví dụ thiết kế command run
+## 27. Example Design of the `run` Command
 
-Command run cần phân biệt option của CLI với đối số truyền cho chương trình DSL. Một cú pháp phổ biến dùng dấu phân cách `--`:
+The `run` command needs to distinguish CLI options from arguments passed to the DSL program. A common syntax uses the `--` separator:
 
 ~~~bash
 dsl run examples/report.dsl -- --month 11 --format csv
 ~~~
 
-Phần trước dấu phân cách thuộc CLI; phần sau được truyền cho chương trình được chạy.
+Everything before the separator belongs to the CLI; everything after is passed to the program being executed.
 
-Command có thể hỗ trợ timeout, environment, input, tracing hoặc profiling. Nếu chương trình DSL có thể thực thi mã hoặc truy cập tài nguyên, CLI cần làm rõ quyền và môi trường thực thi.
+The command can support timeouts, environments, inputs, tracing, or profiling. If the DSL program can execute code or access resources, the CLI must clarify permissions and the execution environment.
 
 ## 28. Interactive REPL
 
-Một số DSL cung cấp REPL (*Read-Eval-Print Loop*) để nhập biểu thức và xem kết quả ngay.
+Some DSLs provide a REPL (*Read-Eval-Print Loop*) to enter expressions and see results immediately.
 
 ~~~text
 $ dsl repl
@@ -1144,30 +1144,30 @@ Integer
 > :quit
 ~~~
 
-REPL thường có bốn bước:
+A REPL typically has four steps:
 
-1. Read: đọc input.
-2. Eval: phân tích và đánh giá.
-3. Print: hiển thị kết quả.
-4. Loop: quay lại chờ input tiếp theo.
+1. Read: read input.
+2. Eval: parse and evaluate.
+3. Print: display results.
+4. Loop: wait for the next input.
 
-### 28.1. Lệnh đặc biệt
+### 28.1. Special Commands
 
-Các lệnh như `:help`, `:type`, `:load` hoặc `:quit` có thể là REPL commands, không phải cú pháp DSL. Cần phân biệt chúng với biểu thức người dùng nhập.
+Commands like `:help`, `:type`, `:load`, or `:quit` can be REPL commands rather than DSL syntax. They must be distinguished from user-entered expressions.
 
-### 28.2. Multi-line input
+### 28.2. Multi-line Input
 
-DSL có block hoặc expression nhiều dòng cần cơ chế nhận biết input đã hoàn chỉnh chưa. REPL có thể tiếp tục prompt phụ khi ngoặc hoặc block chưa đóng.
+DSLs with multi-line blocks or expressions need a mechanism to determine whether input is complete. The REPL can continue with a secondary prompt when brackets or blocks remain unclosed.
 
 ### 28.3. State
 
-REPL có thể giữ biến và định nghĩa qua nhiều lần nhập. Cần quy định cách xử lý khai báo trùng, reset environment và load file.
+A REPL can retain variables and definitions across multiple inputs. It must specify how duplicate declarations, environment resets, and file loading are handled.
 
-## 29. Định dạng output
+## 29. Output Formats
 
-CLI nên tách dữ liệu kết quả khỏi cách trình bày. Một command có thể hỗ trợ `text`, `json`, `yaml` hoặc `sarif` tùy nhu cầu.
+A CLI should separate result data from presentation. A command can support `text`, `json`, `yaml`, or `sarif` depending on needs.
 
-### 29.1. Schema output
+### 29.1. Output Schema
 
 ~~~json
 {
@@ -1178,72 +1178,72 @@ CLI nên tách dữ liệu kết quả khỏi cách trình bày. Một command c
 }
 ~~~
 
-### 29.2. Version output schema
+### 29.2. Output Schema Versioning
 
-Output schema có thể thay đổi độc lập với version CLI. Nếu script bên ngoài tiêu thụ JSON, cần có chính sách tương thích và cách nhận diện version.
+Output schemas can evolve independently of the CLI version. If external scripts consume JSON, compatibility policies and a way to identify the version are required.
 
-### 29.3. Deterministic output
+### 29.3. Deterministic Output
 
-Cùng input và cấu hình nên tạo output ổn định. Timestamp hoặc đường dẫn máy cục bộ có thể làm output khó so sánh; chỉ thêm metadata khi cần hoặc khi người dùng yêu cầu verbose mode.
+The same input and configuration should produce stable output. Timestamps or local machine paths can make output hard to compare; only include metadata when necessary or when requested in verbose mode.
 
-## 30. Những sai lầm thường gặp
+## 30. Common Pitfalls
 
-**Command làm quá nhiều việc.** Một command có nhiều tác động khó hiểu sẽ khó sử dụng và khó tự động hóa. Nên chia hành động thành subcommand rõ.
+**A command doing too much.** A command with many unclear side effects is difficult to use and automate. Split actions into clear subcommands.
 
-**Help không thể hiện default.** Người dùng không biết command sẽ chọn target hoặc config nào khi bỏ option.
+**Help omitting defaults.** Users do not know which target or config the command will choose when options are omitted.
 
-**Trộn log với machine-readable output.** Một dòng progress trong stdout có thể làm hỏng JSON hoặc pipeline.
+**Mixing logs with machine-readable output.** A single progress line on stdout can break JSON or pipelines.
 
-**Exit code không phản ánh kết quả.** CI có thể báo thành công dù validation thất bại, hoặc thất bại vì warning không quan trọng.
+**Exit codes not reflecting results.** CI might report success despite validation failure, or fail due to minor warnings.
 
-**Prompt trong môi trường non-interactive.** Script có thể treo nếu CLI chờ câu trả lời.
+**Prompting in non-interactive environments.** Scripts can hang if the CLI waits for an answer.
 
-**Resolve path không nhất quán.** Cùng một lệnh có thể đọc file khác nhau tùy working directory mà người dùng không nhận ra.
+**Inconsistent path resolution.** The same command might read different files depending on the working directory without the user realizing it.
 
-**Tự parse command bằng cách tách chuỗi.** Đường dẫn có khoảng trắng và ký tự đặc biệt dễ bị xử lý sai.
+**Parsing commands by splitting strings.** Paths with spaces and special characters are easily mishandled.
 
-**Không kiểm tra option xung đột.** Hai option có ý nghĩa đối lập cùng bật có thể tạo hành vi khó hiểu.
+**Failing to check conflicting options.** Enabling two opposing options simultaneously can create confusing behavior.
 
-**Thay đổi default mà không thông báo.** Script cũ có thể tạo artifact khác dù command line không đổi.
+**Changing defaults without notice.** Existing scripts may produce different artifacts even though the command line has not changed.
 
-**In secret trong verbose log.** Credential có thể bị lưu trong CI log hoặc shell history.
+**Printing secrets in verbose logs.** Credentials can end up stored in CI logs or shell history.
 
-**Không hỗ trợ machine-readable output.** Script phải parse text không ổn định thay vì dùng schema.
+**Lacking machine-readable output.** Scripts are forced to parse unstable text instead of relying on a schema.
 
-**Không kiểm soát ghi/xóa file.** Generator có thể ghi đè mã người dùng hoặc clean nhầm dữ liệu.
+**Uncontrolled file writes/deletions.** Generators can overwrite user code or accidentally clean up unintended data.
 
-## 31. Ghi nhớ
+## 31. Key Takeaways
 
-- CLI là giao diện văn bản để người dùng và script gọi các chức năng của bộ công cụ DSL.
-- Một command thường gồm program, subcommand, positional arguments và options.
-- Subcommand nên có mục đích rõ; global option và command option cần được phân biệt.
-- Parser cần xử lý đúng argument, quoting, option thiếu giá trị, unknown option và xung đột.
-- Help cần có usage, mô tả, default và ví dụ có thể chạy.
-- stdin, stdout và stderr có vai trò riêng; stdout nên giữ sạch khi xuất JSON hoặc dữ liệu cho pipe.
-- Exit code là hợp đồng giữa CLI và shell/CI; cần ổn định và phản ánh kết quả thực tế.
-- Diagnostics nên có severity, code, vị trí và định dạng text hoặc machine-readable.
-- Cấu hình có thể đến từ default, file, environment và command line; precedence cần được công bố.
-- Dry-run, confirmation và non-interactive mode giúp command có tác động rõ ràng và tự động hóa an toàn.
-- CLI cần xử lý cancellation, path, encoding, secret và plugin theo chính sách bảo mật.
-- Output schema, command names, options, defaults và exit codes đều cần được quản lý qua phiên bản.
+- A CLI is a text-based interface for users and scripts to invoke capabilities of a DSL toolchain.
+- A command typically consists of a program, subcommand, positional arguments, and options.
+- Subcommands should have clear purposes; global options and command options must be distinguished.
+- Parsers must properly handle arguments, quoting, missing option values, unknown options, and conflicts.
+- Help should provide usage, descriptions, defaults, and runnable examples.
+- stdin, stdout, and stderr have distinct roles; stdout should stay clean when emitting JSON or piped data.
+- Exit codes are the contract between the CLI and shells/CI; they should be stable and reflect actual outcomes.
+- Diagnostics should include severity, code, location, and text or machine-readable formats.
+- Configuration can come from defaults, files, environment variables, and command-line flags; precedence must be documented.
+- Dry-run, confirmation, and non-interactive modes make side-effecting commands explicit and safe to automate.
+- A CLI must handle cancellation, paths, encoding, secrets, and plugins according to security policies.
+- Output schemas, command names, options, defaults, and exit codes must all be version-managed.
 
-## 32. Câu hỏi tự kiểm tra
+## 32. Self-Check Questions
 
-1. CLI là gì và vì sao bộ công cụ DSL cần CLI?
-2. Phân biệt subcommand, positional argument, option và global option.
-3. Vì sao command nên có một mục đích rõ ràng?
-4. CLI cần xử lý đường dẫn có khoảng trắng và glob như thế nào?
-5. Phân biệt option có giá trị với boolean flag.
-6. Vì sao cần quy định precedence giữa default, config file, environment variable và command line?
-7. stdin, stdout và stderr có vai trò gì trong pipeline shell?
-8. Vì sao progress và log không nên trộn vào stdout khi command xuất JSON?
-9. Exit code giúp shell và CI quyết định điều gì?
-10. Khi nào warning nên làm command trả exit code thất bại?
-11. Dry-run và force overwrite có mục đích khác nhau như thế nào?
-12. Vì sao CLI cần non-interactive mode?
-13. Shell completion nên lấy những thông tin nào và vì sao phải phản hồi nhanh?
-14. Những nguyên tắc nào giúp CLI an toàn khi xử lý path, secret và process con?
-15. Phân biệt output dành cho con người với output machine-readable.
-16. Hãy thiết kế usage và options cho command check có strict mode, JSON diagnostics và exclude path.
-17. Vì sao CLI nên gọi application service dùng chung thay vì tự triển khai parser và semantic analysis riêng?
-18. Khi đổi default hoặc exit code trong phiên bản mới, những script và người dùng nào có thể bị ảnh hưởng?
+1. What is a CLI, and why does a DSL toolchain need one?
+2. Distinguish between subcommand, positional argument, option, and global option.
+3. Why should a command have one clear purpose?
+4. How should a CLI handle paths with spaces and globs?
+5. Distinguish between valued options and boolean flags.
+6. Why must precedence be defined among defaults, config files, environment variables, and command-line options?
+7. What roles do stdin, stdout, and stderr play in shell pipelines?
+8. Why should progress and logs not be mixed into stdout when a command outputs JSON?
+9. What do exit codes help shells and CI decide?
+10. When should warnings cause a command to return a failing exit code?
+11. How do dry-run and force overwrite differ in purpose?
+12. Why does a CLI need a non-interactive mode?
+13. What information should shell completion pull from, and why must it respond quickly?
+14. What principles keep a CLI secure when handling paths, secrets, and child processes?
+15. Distinguish between human-readable output and machine-readable output.
+16. Design usage and options for a `check` command supporting strict mode, JSON diagnostics, and exclude paths.
+17. Why should a CLI call shared application services instead of implementing its own parser and semantic analysis?
+18. When changing defaults or exit codes in a new version, which scripts and users could be affected?

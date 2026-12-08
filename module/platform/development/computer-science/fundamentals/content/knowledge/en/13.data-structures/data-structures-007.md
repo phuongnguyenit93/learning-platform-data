@@ -1,65 +1,65 @@
-# Tập hợp, ánh xạ và các hợp đồng về tính duy nhất, thứ tự
+# Sets, Maps, and Contracts for Uniqueness and Ordering
 
-Một nền tảng học tập phải giải quyết những câu hỏi tưởng chừng đơn giản: «Mã bài học này đã tồn tại chưa?», «Mỗi mã học viên ứng với hồ sơ nào?», «Học viên này đã đăng ký những khóa học nào?» và «Các khóa học phải hiển thị theo thứ tự nào?». Cùng một danh sách dữ liệu, nhưng các yêu cầu đó cần **những hợp đồng khác nhau** về **tính duy nhất**, **khả năng tra cứu** và **thứ tự**.
+A learning platform must answer seemingly simple questions: "Does this lesson ID already exist?", "Which profile corresponds to each learner ID?", "Which courses has this learner enrolled in?", and "In what order should courses be displayed?" The same list of data requires **different contracts** for **uniqueness**, **lookup**, and **ordering**.
 
-**Tập hợp** (*set*) biểu diễn tập các phần tử **không trùng nhau** theo quy tắc bằng nhau đã chọn. **Ánh xạ** (*map/dictionary*) biểu diễn các cặp **khóa → giá trị**, trong đó **mỗi khóa có tối đa một giá trị gắn với nó** tại một thời điểm. Cả hai giúp giảm công việc tìm kiếm trong nhiều bài toán. Tuy nhiên, **không trùng** không có nghĩa **có thứ tự**; **khóa duy nhất** cũng không có nghĩa **giá trị duy nhất**.
+A **set** represents a collection of **non-duplicate** elements under a chosen equality rule. A **map** (or dictionary) represents **key → value** pairs, where **each key has at most one associated value** at a given time. Both reduce search work across many problems. However, **no duplicates** does not mean **ordered**; **unique keys** likewise does not mean **unique values**.
 
-Bài học thuộc chương **Cấu trúc dữ liệu** của nền tảng khoa học máy tính: đi từ tập hợp và hàm trong toán học, qua cấu trúc dữ liệu và thuật toán, tới thiết kế API, cơ sở dữ liệu, tính toàn vẹn và những lỗi thực tế khi xử lý dữ liệu đồng thời.
+This lesson belongs to the **Data Structures** chapter of computer science fundamentals: moving from mathematical sets and functions, through data structures and algorithms, to API design, databases, integrity, and real bugs under concurrent data processing.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt **danh sách**, **tập hợp**, **đa tập** và **ánh xạ** theo ý nghĩa, không chỉ theo cú pháp.
-2. Giải thích đúng các hợp đồng: **phần tử duy nhất trong set**, **khóa duy nhất trong map**, **giá trị có thể lặp**, **thứ tự chèn** và **thứ tự sắp xếp**.
-3. Dùng `set` và `dict` trong Python để kiểm tra thành viên, loại trùng, gom nhóm, tra cứu và xác thực khóa.
-4. Hiểu vai trò của **phép bằng nhau**, **hash**, **va chạm hash** và điều kiện khóa phải phù hợp với cấu trúc bảng băm.
-5. Phân tích độ phức tạp trung bình, chi phí mở rộng bảng băm, trường hợp xấu và nhu cầu dùng cấu trúc có thứ tự.
-6. Chuyển các quy tắc duy nhất và thứ tự sang **JSON**, **SQL**, API và thiết kế dữ liệu có nhiều yêu cầu đồng thời.
-7. Chứng minh một thuật toán loại trùng giữ thứ tự và xây dựng các trường hợp kiểm thử sát hợp đồng.
+1. Distinguish **list**, **set**, **multiset**, and **map** by meaning, not merely by syntax.
+2. Explain accurately the contracts: **unique elements in a set**, **unique keys in a map**, **repeatable values**, **insertion order**, and **sorted order**.
+3. Use `set` and `dict` in Python for membership checks, deduplication, grouping, lookup, and key validation.
+4. Understand the roles of **equality**, **hashing**, **hash collisions**, and requirements for keys in hash-based structures.
+5. Analyze average complexity, hash table resizing costs, worst cases, and when ordered structures are needed.
+6. Translate uniqueness and ordering rules to **JSON**, **SQL**, APIs, and concurrent data designs.
+7. Prove an order-preserving deduplication algorithm and design contract-aligned test cases.
 
-## 1. Bốn kiểu cấu trúc khác nhau: list, set, multiset và map
+## 1. Four Distinct Structure Types: List, Set, Multiset, and Map
 
-Trước khi chọn cấu trúc dữ liệu, hãy trả lời: «Một phần tử có thể xuất hiện hai lần không?» và «Vị trí xuất hiện có ý nghĩa không?».
+Before choosing a data structure, answer: "Can an element appear twice?" and "Does position carry meaning?"
 
-| Cấu trúc | Điều được lưu | Cho phép lặp? | Thứ tự là một phần hợp đồng? | Dùng khi |
+| Structure | What is stored | Duplicates allowed? | Is order part of the contract? | Use when |
 | --- | --- | --- | --- | --- |
-| **Dãy/danh sách (sequence/list)** | Các phần tử theo vị trí | Có | **Có** đối với dãy | Thứ tự bài học, nhật ký các sự kiện, hàng hiển thị |
-| **Tập hợp (set)** | Các phần tử phân biệt | **Không** theo quan hệ bằng nhau | **Không** theo khái niệm tập hợp | Kiểm tra đã tồn tại, tập quyền, ID duy nhất |
-| **Đa tập (multiset/bag)** | Phần tử kèm số lần xuất hiện | Có, **số lần lặp có ý nghĩa** | Không nhất thiết | Thống kê tần suất, số lượt xuất hiện |
-| **Ánh xạ (map/dict)** | Các cặp `key → value` | **Khóa không lặp**, giá trị có thể lặp | Phụ thuộc loại map và hợp đồng | Tra cứu hồ sơ theo ID, đếm theo mã |
+| **Sequence / list** | Elements by position | Yes | **Yes** for a sequence | Lesson order, event logs, display lists |
+| **Set** | Distinct elements | **No**, per equality relation | **No** by set definition | Membership tests, permission sets, unique IDs |
+| **Multiset / bag** | Elements with occurrence counts | Yes, **counts carry meaning** | Not necessarily | Frequency stats, occurrence counts |
+| **Map / dict** | `key → value` pairs | **Keys unique**, values may repeat | Depends on map type and contract | Profile lookup by ID, counting by code |
 
-Ví dụ:
+Example:
 
 ```text
-Danh sách: [7, 8, 7]             ba vị trí, có hai lần số 7
-Tập hợp:  {7, 8}                hai phần tử phân biệt
-Đa tập:   {7: 2 lần, 8: 1 lần}  ghi nhận tần suất
-Ánh xạ:   {101: "Lan", 102: "Minh"}  mỗi ID ứng một giá trị
+List:     [7, 8, 7]                  three positions, 7 appears twice
+Set:      {7, 8}                     two distinct elements
+Multiset: {7: 2 times, 8: 1 time}    records frequencies
+Map:      {101: "Lan", 102: "Minh"}  each ID maps to one value
 ```
 
-Không được mặc định chuyển **danh sách đăng ký** sang set nếu nghiệp vụ cần biết **một người đăng ký lại bao nhiêu lần**. Cũng không được dùng list chỉ vì quen tay khi mục tiêu cốt lõi là kiểm tra một khóa đã xuất hiện hay chưa.
+Do not blindly convert an **enrollment list** into a set if business rules need to know **how many times a learner re-enrolled**. Also do not use a list out of habit when the core operation is checking whether a key has appeared.
 
-### 1.1. Cấu trúc dữ liệu và hợp đồng dữ liệu
+### 1.1. Data Structures and Data Contracts
 
-Một **hợp đồng** (*contract*) nói rõ điều gì phải luôn đúng. Ví dụ:
+A **contract** states explicitly what must always hold. For example:
 
-- Mã khóa học phải **duy nhất trong toàn bộ hệ thống**.
-- Một mã học viên luôn ánh xạ đến **tối đa một hồ sơ hiện hành**.
-- Một học viên chỉ có **tối đa một đăng ký còn hiệu lực cho mỗi khóa**.
-- Danh sách bài học phải hiển thị theo **`thu_tu` tăng dần**, không phải theo thứ tự bất kỳ.
+- Course codes must be **unique across the entire system**.
+- Each learner ID always maps to **at most one active profile**.
+- A learner has **at most one active enrollment per course**.
+- Lesson lists must render in **ascending `thu_tu`**, not an arbitrary order.
 
-Các hợp đồng là **quy tắc nghiệp vụ**, còn `set`, `dict`, bảng SQL hay chỉ mục là **công cụ hiện thực**. Cấu trúc dữ liệu chỉ bảo đảm phần quy tắc mà chính nó định nghĩa.
+Contracts are **business rules**, while `set`, `dict`, SQL tables, or indices are **implementation tools**. A data structure enforces only the rules it defines itself.
 
-## 2. Tập hợp về mặt toán học: thành viên và tính duy nhất
+## 2. Mathematical Sets: Membership and Uniqueness
 
-Một tập hợp `A` gồm các phần tử phân biệt; cách viết `x∈A` nghĩa là «`x` thuộc tập `A`». Thứ tự liệt kê và số lần viết lại một phần tử không thay đổi tập:
+A set `A` consists of distinct elements; `x∈A` means "`x` belongs to `A`." Listing order and repeating an element do not alter the set:
 
 $$
 \{1,2,1\}=\{2,1\}=\{1,2\}.
 $$
 
-Hai tập bằng nhau khi chúng có **chính xác cùng các phần tử**:
+Two sets are equal when they contain **the exact same elements**:
 
 $$
 A=B
@@ -67,42 +67,42 @@ A=B
 \forall x,\ (x\in A\Leftrightarrow x\in B).
 $$
 
-Các phép toán thường gặp:
+Common operations:
 
-| Phép toán | Ký hiệu | Ý nghĩa |
+| Operation | Notation | Meaning |
 | --- | --- | --- |
-| Hợp | `A∪B` | Thuộc `A` hoặc `B` |
-| Giao | `A∩B` | Đồng thời thuộc `A` và `B` |
-| Hiệu | `A\setminus B` | Thuộc `A` nhưng không thuộc `B` |
-| Hiệu đối xứng | `A△B` | Chỉ thuộc một trong hai tập |
-| Tập con | `A⊆B` | Mọi phần tử của `A` đều thuộc `B` |
+| Union | `A∪B` | In `A` or `B` |
+| Intersection | `A∩B` | In both `A` and `B` |
+| Difference | `A\setminus B` | In `A` but not in `B` |
+| Symmetric difference | `A△B` | In exactly one of the two sets |
+| Subset | `A⊆B` | Every element of `A` is in `B` |
 
-Ví dụ với những mã bài học cần hoàn thành và đã hoàn thành:
+Example with required and completed lesson IDs:
 
 ```text
 required = {71, 72, 73}
 done     = {71, 73, 90}
 
-required ∩ done = {71, 73}      bài đã xong và được yêu cầu
-required \ done = {72}          bài còn thiếu
-done \ required = {90}          bài hoàn thành ngoài danh sách yêu cầu
+required ∩ done = {71, 73}      completed and required lessons
+required \ done = {72}          missing lessons
+done \ required = {90}          completed outside required list
 ```
 
-**Hợp đồng duy nhất** của tập hợp chỉ trả lời «có thành viên hay không». Nó **không lưu lý do xuất hiện**, **không lưu số lần xuất hiện**, và **không có vị trí đầu/cuối theo định nghĩa tập hợp**.
+A set's **uniqueness contract** answers only "is it a member?" It **stores neither why it appeared**, **nor how many times it appeared**, **nor a first/last position by set definition**.
 
-## 3. Ánh xạ là tập các cặp có khóa duy nhất
+## 3. Maps as Sets of Pairs with Unique Keys
 
-Về toán học, một ánh xạ hữu hạn có thể được xem là một tập các cặp `(k,v)`, trong đó **không có hai cặp khác nhau cùng khóa nhưng giá trị khác nhau**.
+Mathematically, a finite map can be viewed as a set of `(k,v)` pairs where **no two distinct pairs share a key with different values**.
 
-Cho tập khóa `K` và miền giá trị `V`. Một ánh xạ từng phần `M` có thể viết:
+Given key set `K` and value domain `V`, a partial map `M` can be written:
 
 $$
 M:K\rightharpoonup V.
 $$
 
-Ký hiệu mũi tên móc diễn tả rằng **không nhất thiết mọi khóa trong `K` đều được gán giá trị**. Khi một khóa đã xuất hiện trong ánh xạ, nó liên hệ với **đúng một giá trị**.
+The harpoon arrow indicates that **not every key in `K` must have a value assigned**. Once a key appears in the map, it associates with **exactly one value**.
 
-Ví dụ:
+Example:
 
 ```text
 M = {
@@ -112,35 +112,35 @@ M = {
 }
 ```
 
-Map có **ba khóa duy nhất** (`101, 102, 103`), nhưng hai khóa có **cùng giá trị** `"Lan"`. Điều này hoàn toàn hợp lệ.
+The map has **three unique keys** (`101, 102, 103`), yet two keys share the **same value** `"Lan"`. This is completely valid.
 
-### 3.1. Khóa duy nhất không đồng nghĩa giá trị duy nhất
+### 3.1. Unique Keys Do Not Imply Unique Values
 
-| Điều kiện | Ánh xạ thông thường có bảo đảm không? |
+| Condition | Guaranteed by a standard map? |
 | --- | --- |
-| Mỗi khóa có tối đa một giá trị đang gắn | **Có** |
-| Hai khóa khác nhau không thể có cùng giá trị | **Không** |
-| Mỗi giá trị phải được một khóa nào đó sử dụng | **Không** |
-| Các khóa luôn được xuất theo thứ tự tăng dần | **Không** |
-| Map chứa mọi khóa hợp lệ có thể tồn tại | **Không** |
+| Each key has at most one currently bound value | **Yes** |
+| Two distinct keys cannot share the same value | **No** |
+| Every value must be used by some key | **No** |
+| Keys are always emitted in ascending order | **No** |
+| Map contains every valid key that could exist | **No** |
 
-Nếu bài toán đòi **mỗi giá trị cũng duy nhất**, ta đang yêu cầu ánh xạ **đơn ánh** (*injective*) trên miền khóa được lưu. Đó là **ràng buộc bổ sung**, không phải bản chất của mọi map.
+If a problem requires **every value to be unique too**, it demands an **injective** map over stored keys. That is an **additional constraint**, not inherent to every map.
 
-Ví dụ: «mỗi mã học viên có một tên hiển thị» không có nghĩa «mỗi tên hiển thị chỉ thuộc một học viên». Dùng tên hiển thị làm khóa thay ID dễ làm mất dữ liệu khi hai học viên cùng tên.
+For example, "each learner ID has one display name" does not mean "each display name belongs to only one learner." Using display names as keys instead of IDs easily loses data when two learners share a name.
 
-### 3.2. Map không nhất thiết là một hàm toàn phần
+### 3.2. A Map Is Not Necessarily a Total Function
 
-Với hệ thống có `K={101,102,103,104}`, map chỉ chứa ba ID đầu không có giá trị cho ID `104`. Vì vậy, cần phân biệt:
+In a system with `K={101,102,103,104}`, a map holding only the first three IDs has no entry for ID `104`. Therefore, distinguish:
 
-- **Khóa chưa có:** không tồn tại cặp gắn với `104`.
-- **Khóa đã có, giá trị là null/None:** tồn tại cặp nhưng giá trị được ghi là thiếu/chưa biết theo hợp đồng.
-- **Khóa đã có, giá trị rỗng:** tồn tại cặp với chuỗi rỗng, tập rỗng hoặc danh sách rỗng tùy kiểu.
+- **Key absent:** no pair exists for `104`.
+- **Key present, value is null/None:** a pair exists whose value is explicitly missing/unknown per contract.
+- **Key present, empty value:** a pair exists with an empty string, empty set, or empty list depending on type.
 
-Ba trạng thái này có thể dẫn đến cách xử lý nghiệp vụ khác nhau.
+These three states can lead to different business logic.
 
-### 3.3. Một key có thể trỏ tới danh sách nhiều giá trị
+### 3.3. One Key Can Point to a Collection of Values
 
-Ánh xạ thông thường yêu cầu **một giá trị cho mỗi khóa**, nhưng **giá trị đó có thể là một tập hoặc danh sách**:
+A standard map requires **one value per key**, yet **that value can be a set or list**:
 
 ```text
 course_to_learners = {
@@ -149,40 +149,40 @@ course_to_learners = {
 }
 ```
 
-Đây là cách biểu diễn **một-nhiều** từ khóa học đến tập học viên trong bộ nhớ. Nó không vi phạm hợp đồng map: mỗi khóa `7`, `8` vẫn chỉ gắn với **một tập giá trị**.
+This represents a **one-to-many** mapping from course to learner set in memory. It does not violate the map contract: keys `7` and `8` each still bind to **one set value**.
 
-## 4. «Thứ tự» có ít nhất ba nghĩa cần phân biệt
+## 4. "Order" Has at Least Three Meanings to Distinguish
 
-Trong thiết kế dữ liệu, câu «cấu trúc có thứ tự» không đủ rõ. Thường phải phân biệt:
+In data design, saying "an ordered structure" is not specific enough. Typically distinguish:
 
-1. **Thứ tự vị trí của dãy:** phần tử thứ nhất, thứ hai, thứ ba có ý nghĩa.
-2. **Thứ tự chèn:** duyệt phần tử/khóa theo lần đầu chúng được đưa vào cấu trúc.
-3. **Thứ tự sắp xếp:** duyệt theo quy tắc so sánh như ID tăng dần, tên theo một phép đối chiếu hoặc thời gian giảm dần.
+1. **Sequence positional order:** first, second, third element positions carry meaning.
+2. **Insertion order:** iterating elements/keys in the order they were first inserted into the structure.
+3. **Sorted order:** iterating by comparison rules such as ascending ID, collated name, or descending timestamp.
 
-Hai thứ tự sau **không giống nhau**:
+The latter two **are not the same**:
 
 ```text
-Thứ tự chèn khóa:    30, 10, 20
-Thứ tự sắp xếp tăng: 10, 20, 30
+Key insertion order: 30, 10, 20
+Ascending sort order: 10, 20, 30
 ```
 
-### 4.1. Hợp đồng của từng cấu trúc Python
+### 4.1. Contracts of Python Structures
 
-| Cấu trúc | Tính duy nhất | Thứ tự quan sát/duyệt |
+| Structure | Uniqueness | Observed / iteration order |
 | --- | --- | --- |
-| `list` | Không tự loại trùng | **Giữ thứ tự vị trí** |
-| `tuple` | Không tự loại trùng | **Giữ thứ tự vị trí** |
-| `set` | Phần tử duy nhất theo bằng nhau/hash | **Không bảo đảm thứ tự chèn hay thứ tự sắp xếp** |
-| `dict` (Python 3.7+) | Khóa duy nhất | **Giữ thứ tự chèn của khóa** khi duyệt |
-| `sorted(...)` | Không tự loại trùng | Trả danh sách **theo khóa sắp xếp** |
+| `list` | Does not deduplicate | **Preserves positional order** |
+| `tuple` | Does not deduplicate | **Preserves positional order** |
+| `set` | Unique by equality/hash | **Guarantees neither insertion nor sorted order** |
+| `dict` (Python 3.7+) | Unique keys | **Preserves key insertion order** on iteration |
+| `sorted(...)` | Does not deduplicate | Returns list **by sorted key** |
 
-Trong Python hiện đại, **`dict` giữ thứ tự chèn** là một bảo đảm của ngôn ngữ (từ Python 3.7). Khi gán lại giá trị cho **khóa đã tồn tại**, vị trí duyệt của khóa đó **không tự chuyển về cuối**. Khi xóa một khóa rồi chèn lại, nó xuất hiện ở cuối thứ tự chèn.
+In modern Python, **`dict` preserving insertion order** is a language guarantee (since Python 3.7). Reassigning an **existing key** **does not move** its iteration position to the end. Deleting a key and re-inserting it places it at the end of insertion order.
 
-Ngược lại, `set` không cam kết thứ tự; không được coi thứ tự kết quả `print(my_set)` là thứ tự nghiệp vụ, kể cả khi một lần chạy tình cờ trông có vẻ đã sắp xếp.
+In contrast, `set` promises no order; never rely on `print(my_set)` output order as business order, even if one run happens to look sorted.
 
-### 4.2. Khi cần cả duy nhất và thứ tự chèn
+### 4.2. When Both Uniqueness and Insertion Order Are Needed
 
-Một cách giữ **lần xuất hiện đầu tiên** của mỗi phần tử là lưu **list đầu ra** và một **set đã gặp**. Với các giá trị dùng được làm phần tử set, Python còn có thể dùng:
+One way to keep the **first appearance** of each element is maintaining an **output list** and a **seen set**. For values usable as dict keys, Python can also use:
 
 ```python
 ids = [30, 10, 30, 20, 10]
@@ -194,51 +194,51 @@ sap_xep_tang = sorted(set(ids))
 print(sap_xep_tang)  # [10, 20, 30]
 ```
 
-Hai kết quả khác nhau vì phục vụ **hai hợp đồng khác nhau**. Không nên tự sắp xếp một danh sách bài học nếu yêu cầu là giữ **thứ tự do tác giả đặt**, hoặc giữ thứ tự chèn khi giao diện cần **xếp theo ngày đăng tải**.
+These two results differ because they serve **two different contracts**. Do not sort a lesson list if the requirement is preserving **author-defined order**, nor rely on insertion order when the UI requires **sorting by publication date**.
 
-### 4.3. Thứ tự phải được định nghĩa theo thuộc tính nghiệp vụ
+### 4.3. Ordering Must Be Defined by Business Attributes
 
-Nếu bài học có `thu_tu`, khóa học có `published_at` và người dùng có `ten_hien_thi`, ta phải chọn đúng tiêu chí hiển thị:
+If a lesson has `thu_tu`, a course has `published_at`, and a user has `ten_hien_thi`, pick the right display rule:
 
-- `ORDER BY thu_tu ASC`: thứ tự bài học do nội dung quy định.
-- `ORDER BY published_at DESC, id DESC`: bài mới trước, có ID phá hòa khi trùng thời điểm.
-- Sắp xếp theo tên: còn cần xác định **quy tắc so sánh**, xử lý chữ hoa/thường, dấu tiếng Việt và ngôn ngữ.
+- `ORDER BY thu_tu ASC`: content-defined lesson sequence.
+- `ORDER BY published_at DESC, id DESC`: newest first, with ID tie-breaker on equal timestamps.
+- Sorting by name: also requires specifying **collation rules**, case sensitivity, Vietnamese diacritics, and locale.
 
-Thứ tự chèn trong một `dict` hoặc danh sách **không thay thế** tiêu chí sắp xếp nghiệp vụ khi dữ liệu đến từ nhiều nguồn hoặc nhiều lần chạy.
+Insertion order in a `dict` or list **does not replace** business sorting criteria when data arrives from multiple sources or across runs.
 
-## 5. Phép bằng nhau và hash quyết định «trùng» theo nghĩa nào
+## 5. Equality and Hashing Decide What "Duplicate" Means
 
-Với **hash set/hash map**, việc xác định một phần tử hay khóa đã tồn tại thường dựa vào:
+In **hash sets/hash maps**, determining whether an element or key already exists usually relies on:
 
-1. **Hàm băm** (*hash function*) chuyển khóa thành một giá trị hash để định vị vùng lưu trữ.
-2. **Phép bằng nhau** (*equality*) để quyết định hai khóa có thực sự là **cùng khóa** hay không.
+1. A **hash function** converting a key into a hash value to locate storage regions.
+2. An **equality check** deciding whether two keys are truly the **same key**.
 
-Hợp đồng quan trọng trong Python:
+Core Python contract:
 
-> Nếu `a == b` và cả hai được dùng làm khóa/hashable, thì `hash(a) == hash(b)` phải đúng.
+> If `a == b` and both are used as keys/hashable, then `hash(a) == hash(b)` must hold.
 
-Chiều ngược lại **không bắt buộc**: `hash(a) == hash(b)` **không có nghĩa** `a == b`. Hai khóa khác nhau có thể va chạm hash (*hash collision*); cấu trúc bảng băm vẫn cần kiểm tra bằng nhau để phân biệt chúng.
+The converse **is not required**: `hash(a) == hash(b)` **does not imply** `a == b`. Two distinct keys can have a *hash collision*; the hash table still compares equality to tell them apart.
 
-### 5.1. Không phải mọi giá trị đều dùng trực tiếp làm khóa
+### 5.1. Not Every Value Can Be Used Directly as a Key
 
 ```python
-ok = {(101, 7), (101, 8)}  # Tuple gồm các số nguyên hashable.
+ok = {(101, 7), (101, 8)}  # Tuples of hashable integers.
 
-# Giá trị list có thể thay đổi nên không hashable:
+# List values are mutable and therefore unhashable:
 # khong_duoc = {[101, 7]}
 # TypeError: unhashable type: 'list'
 
-# Tuple chứa list vẫn không hashable:
+# A tuple containing a list is still unhashable:
 # khong_duoc = {([101], 7)}
 ```
 
-Trong Python, `str`, `int` và tuple của các thành phần hashable thường dùng được làm khóa; `list`, `dict` và `set` thường không dùng được làm khóa trực tiếp. `frozenset` có thể dùng nếu các thành phần của nó hashable.
+In Python, `str`, `int`, and tuples of hashable components generally work as keys; `list`, `dict`, and `set` generally cannot be used directly as keys. `frozenset` works if its components are hashable.
 
-Một đối tượng tùy chỉnh có thể hashable hoặc không tùy cách định nghĩa `__eq__` và `__hash__`. **Tính bất biến của giá trị là điều kiện thiết kế quan trọng nhưng chưa phải mô tả đầy đủ mọi quy tắc hash trong mọi lớp Python.**
+A custom object may or may not be hashable depending on how `__eq__` and `__hash__` are defined. **Value immutability is an important design condition, though not a complete description of all hash rules in every Python class.**
 
-### 5.2. Trùng theo phép bằng nhau có thể gây bất ngờ
+### 5.2. Equality Equivalence Can Surprise You
 
-Trong Python, các giá trị sau so sánh bằng nhau:
+In Python, the following values compare equal:
 
 ```python
 print(True == 1)   # True
@@ -248,26 +248,26 @@ s = {1, True, 1.0}
 print(len(s))      # 1
 ```
 
-Nếu nghiệp vụ cần **phân biệt kiểu dữ liệu**, ví dụ mã `1` và cờ `True` là hai loại khóa khác nhau, phải thiết kế khóa có **nhãn kiểu** hoặc chuẩn hóa đầu vào trước khi chèn:
+If business logic must **distinguish data types**—such as numeric ID `1` vs. boolean flag `True`—design keys with **type tags** or validate/normalize inputs before inserting:
 
 ```python
 keys = {("course", 1), ("feature_flag", True)}
 print(len(keys))  # 2
 ```
 
-Ngược lại, với ID chỉ được phép là **số nguyên không âm**, nên kiểm tra kiểu ở biên ứng dụng thay vì để `True` đi vào nơi chấp nhận `1` do Python xem `bool` là lớp con của `int`.
+Conversely, for IDs restricted to **non-negative integers**, check types at the application boundary instead of letting `True` slip past an `int` check because Python makes `bool` a subclass of `int`.
 
-### 5.3. Khóa dựa trên đối tượng có thể thay đổi là nguy hiểm
+### 5.3. Keys Based on Mutable Objects Are Dangerous
 
-Nếu hash hoặc quan hệ bằng nhau của một khóa thay đổi **sau khi khóa được đưa vào set/dict**, cấu trúc có thể không còn tra cứu nó đúng cách. Vì vậy:
+If a key's hash or equality changes **after being placed into a set/dict**, the structure may fail to look it up properly. Therefore:
 
-- Ưu tiên khóa **ổn định về giá trị**, như ID không thay đổi hoặc tuple từ các trường định danh bất biến.
-- Đừng dùng các thuộc tính có thể sửa (tên hiển thị, trạng thái đăng ký) làm thành phần của khóa nếu chúng làm thay đổi nhận diện.
-- Nếu khóa cần thay đổi, thường an toàn hơn là **xóa liên kết cũ và tạo liên kết mới** theo hợp đồng.
+- Prefer keys **stable in value**, such as immutable IDs or tuples of immutable identifying fields.
+- Never include mutable attributes (display name, enrollment status) in keys if mutating them changes key identity.
+- If a key must change, it is usually safer to **remove the old binding and insert the new binding** per contract.
 
-## 6. Thao tác tập hợp bằng Python
+## 6. Set Operations in Python
 
-### 6.1. Tạo, tra cứu, thêm và xóa
+### 6.1. Creation, Lookup, Insertion, and Deletion
 
 ```python
 required = {71, 72, 73}
@@ -276,19 +276,19 @@ done = {71, 73, 90}
 print(71 in required)      # True
 print(75 in required)      # False
 
-required.add(72)           # Đã có: tập không thêm một bản sao thứ hai.
+required.add(72)           # Already present: set does not add a second copy.
 print(len(required))       # 3
 
 required.add(74)
 print(74 in required)      # True
 
-required.discard(999)      # Không có vẫn không lỗi.
-# required.remove(999)     # KeyError nếu phần tử không tồn tại.
+required.discard(999)      # No error if absent.
+# required.remove(999)     # KeyError if element does not exist.
 ```
 
-Ở đây, `add` có tính **idempotent** đối với nội dung tập: chèn cùng một giá trị lặp lại không làm tăng số phần tử. Tuy nhiên, điều đó **không có nghĩa** mọi thao tác có sử dụng set trong hệ thống đều idempotent; nếu đồng thời ghi log, gửi thông báo hoặc thay đổi dữ liệu khác, các hiệu ứng ấy có thể vẫn xảy ra nhiều lần.
+Here `add` is **idempotent** on set contents: inserting the same value repeatedly does not increase element count. However, that **does not mean** every operation using a set in a system is idempotent; if it also writes logs, sends notifications, or mutates other state, those side effects may still fire repeatedly.
 
-### 6.2. Tập hợp phục vụ kiểm tra tiến độ học tập
+### 6.2. Sets for Tracking Learning Progress
 
 ```python
 required = {71, 72, 73}
@@ -302,25 +302,25 @@ print(sorted(missing))             # [72]
 print(sorted(completed_required))  # [71, 73]
 print(sorted(extra))               # [90]
 
-print(required <= done)  # False: chưa hoàn thành tất cả bài bắt buộc.
+print(required <= done)  # False: not all required lessons completed yet.
 ```
 
-`required <= done` kiểm tra **tập con**. Đây là một cách diễn đạt rõ hơn việc đếm «đã xong bao nhiêu bài» rồi suy ra «đã xong tất cả», vì số lượng bằng nhau chưa chắc các **ID tương ứng** đã khớp.
+`required <= done` checks **subset inclusion**. This is much clearer than counting "how many lessons completed" and assuming "all completed," because equal counts do not mean the **matching IDs** align.
 
-### 6.3. Set không lưu số lần xuất hiện
+### 6.3. Sets Do Not Store Occurrence Counts
 
 ```python
 events = [7, 8, 7, 7, 8]
 
-print(len(events))     # 5 sự kiện
-print(len(set(events)))  # 2 giá trị phân biệt
+print(len(events))       # 5 events
+print(len(set(events)))  # 2 distinct values
 ```
 
-Nếu mục tiêu là «có bao nhiêu **sự kiện**», dùng `len(set(events))` là sai. Nó chỉ trả số giá trị **phân biệt**.
+If the goal is "how many **events**," calling `len(set(events))` is wrong. It only returns the count of **distinct** values.
 
-## 7. Ánh xạ bằng Python: thêm, tra cứu, cập nhật và khóa thiếu
+## 7. Maps in Python: Insert, Lookup, Update, and Missing Keys
 
-### 7.1. Thao tác cơ bản với `dict`
+### 7.1. Basic `dict` Operations
 
 ```python
 student_names: dict[int, str] = {
@@ -328,19 +328,19 @@ student_names: dict[int, str] = {
     102: "Minh",
 }
 
-student_names[103] = "Lan"   # Giá trị trùng vẫn hợp lệ.
-student_names[101] = "Lan Anh"  # Ghi đè giá trị của khóa đã tồn tại.
+student_names[103] = "Lan"      # Duplicate values are valid.
+student_names[101] = "Lan Anh"  # Overwrites value for existing key.
 
-print(student_names[101])     # Lan Anh
-print(101 in student_names)    # True: kiểm tra KHÓA.
-print("Lan" in student_names)  # False: không kiểm tra các giá trị.
-print(len(student_names))      # 3 khóa.
-print(list(student_names))     # [101, 102, 103] theo thứ tự chèn.
+print(student_names[101])       # Lan Anh
+print(101 in student_names)     # True: checks KEYS.
+print("Lan" in student_names)   # False: does not check values.
+print(len(student_names))       # 3 keys.
+print(list(student_names))      # [101, 102, 103] in insertion order.
 ```
 
-Phép `in` trên dict kiểm tra **key**, không phải value. Muốn kiểm tra giá trị, có thể xét `student_names.values()`, nhưng tra cứu theo giá trị thường không có cùng độ phức tạp và hợp đồng như tra cứu theo khóa.
+The `in` operator on a dict checks **keys**, not values. To check values, one can inspect `student_names.values()`, though value lookup does not share the same complexity or contract as key lookup.
 
-### 7.2. Gán trùng khóa: ghi đè chứ không tạo bản ghi thứ hai
+### 7.2. Duplicate Key Assignment: Overwrite Rather Than Second Record
 
 ```python
 data = {"A": 1}
@@ -350,60 +350,60 @@ print(data)       # {'A': 2}
 print(len(data))  # 1
 ```
 
-Hành vi này có thể đúng nếu yêu cầu là **cập nhật giá trị hiện hành**. Nhưng nếu đang nhập danh sách khóa học và **cấm ID trùng**, việc gán trực tiếp sẽ **âm thầm xóa dấu vết bản ghi trước**.
+This behavior is right if the requirement is **updating the current value**. Yet if importing a course catalog where **duplicate IDs are forbidden**, direct assignment **silently erases traces of the earlier record**.
 
-Vì vậy, hợp đồng «mỗi ID duy nhất» cần quyết định:
+Hence a "unique ID" contract must choose among:
 
-- **Reject:** báo lỗi khi ID đã tồn tại.
-- **Replace:** bản ghi mới thay thế bản ghi trước.
-- **Merge:** gộp có quy tắc, ví dụ cộng số lượng hoặc kết hợp tập thuộc tính.
-- **Keep first:** giữ bản ghi đầu tiên và bỏ qua các bản ghi sau.
+- **Reject:** raise an error when the ID already exists.
+- **Replace:** newer record replaces earlier record.
+- **Merge:** combine by rule, e.g., summing quantities or merging attribute sets.
+- **Keep first:** retain the first record and ignore subsequent ones.
 
-Đó là bốn chính sách **khác nhau**, không thể tự suy ra từ việc dùng `dict`.
+These are four **different** policies, none automatically implied by using `dict`.
 
-### 7.3. Thiếu khóa và giá trị `None`
+### 7.3. Missing Keys vs. `None` Values
 
-`dict.get(key)` trả `None` khi khóa không tồn tại nếu không cung cấp giá trị mặc định. Nhưng một khóa có thể **thực sự lưu `None`**:
+`dict.get(key)` returns `None` when a key is absent if no default is passed. Yet a key might **legitimately store `None`**:
 
 ```python
 profiles: dict[int, str | None] = {
     101: None,
-    102: "Đang học thuật toán",
+    102: "Studying algorithms",
 }
 
-print(profiles.get(101))  # None: khóa TỒN TẠI.
-print(profiles.get(999))  # None: khóa KHÔNG TỒN TẠI.
+print(profiles.get(101))  # None: key EXISTS.
+print(profiles.get(999))  # None: key DOES NOT EXIST.
 
 print(101 in profiles)    # True
 print(999 in profiles)    # False
 ```
 
-Nếu cần phân biệt hai trường hợp, dùng `key in mapping` hoặc **sentinel** riêng:
+To distinguish both cases, use `key in mapping` or a dedicated **sentinel**:
 
 ```python
 missing = object()
 value = profiles.get(999, missing)
 
 if value is missing:
-    print("Chưa có khóa")
+    print("Key not found")
 elif value is None:
-    print("Khóa có tồn tại nhưng chưa có hồ sơ")
+    print("Key exists but has no profile yet")
 else:
     print(value)
 ```
 
-**Không** dùng `if not mapping.get(key):` để quyết định khóa có tồn tại hay không: chuỗi rỗng, số 0, `False` và `None` đều có thể là **giá trị hợp lệ** nhưng được xem là false trong điều kiện Boolean.
+**Never** use `if not mapping.get(key):` to decide whether a key exists: empty strings, `0`, `False`, and `None` can all be **valid values** that evaluate false in Boolean checks.
 
-## 8. Thuật toán loại trùng mà vẫn giữ thứ tự xuất hiện đầu tiên
+## 8. Deduplicating While Preserving First-Seen Order
 
-**Đề bài:** từ một danh sách ID có thể lặp, tạo danh sách không trùng nhưng giữ **thứ tự xuất hiện lần đầu**.
+**Problem:** given a list of potentially repeated IDs, build a duplicate-free list retaining **first-appearance order**.
 
 ```text
-Đầu vào: [8, 7, 8, 9, 7, 10]
-Đầu ra:  [8, 7, 9, 10]
+Input:  [8, 7, 8, 9, 7, 10]
+Output: [8, 7, 9, 10]
 ```
 
-### 8.1. Thuật toán dùng list và set
+### 8.1. Algorithm Using a List and Set
 
 ```python
 def unique_in_first_seen_order(values: list[int]) -> list[int]:
@@ -421,53 +421,53 @@ def unique_in_first_seen_order(values: list[int]) -> list[int]:
 print(unique_in_first_seen_order([8, 7, 8, 9, 7, 10]))
 # [8, 7, 9, 10]
 
-print(unique_in_first_seen_order([]))       # []
+print(unique_in_first_seen_order([]))        # []
 print(unique_in_first_seen_order([5, 5, 5])) # [5]
 ```
 
-`seen` phục vụ **tra cứu nhanh**, còn `result` giữ **thứ tự vị trí**. Nếu trả `list(seen)` thay vì `result`, chương trình **mất bảo đảm thứ tự lần đầu**.
+`seen` handles **fast lookup**, while `result` preserves **positional order**. Returning `list(seen)` instead of `result` **loses the first-seen order guarantee**.
 
-### 8.2. Bảng lần vết
+### 8.2. Trace Table
 
-| Lần đọc | `value` | Đã có trong `seen`? | `result` sau lần đọc |
+| Read # | `value` | Already in `seen`? | `result` after read |
 | ---: | ---: | --- | --- |
-| 1 | 8 | Chưa | `[8]` |
-| 2 | 7 | Chưa | `[8,7]` |
-| 3 | 8 | Có | `[8,7]` |
-| 4 | 9 | Chưa | `[8,7,9]` |
-| 5 | 7 | Có | `[8,7,9]` |
-| 6 | 10 | Chưa | `[8,7,9,10]` |
+| 1 | 8 | No | `[8]` |
+| 2 | 7 | No | `[8,7]` |
+| 3 | 8 | Yes | `[8,7]` |
+| 4 | 9 | No | `[8,7,9]` |
+| 5 | 7 | Yes | `[8,7,9]` |
+| 6 | 10 | No | `[8,7,9,10]` |
 
-### 8.3. Chứng minh bằng bất biến
+### 8.3. Proof via Invariant
 
-Sau khi xử lý `i` phần tử đầu tiên:
+After processing the first `i` elements:
 
-1. `seen` chứa **đúng tập các giá trị phân biệt** đã xuất hiện trong tiền tố đó.
-2. `result` chứa mỗi giá trị ấy **đúng một lần**, theo **thứ tự lần đầu xuất hiện**.
+1. `seen` holds the **exact set of distinct values** appearing in that prefix.
+2. `result` holds each such value **exactly once**, in **first-appearance order**.
 
-**Khởi tạo:** khi chưa đọc phần tử nào, cả hai đều rỗng nên bất biến đúng.
+**Initialization:** before reading any element, both are empty, so the invariant holds.
 
-**Duy trì:** nếu `value` đã trong `seen`, bỏ qua nó, nên tập và thứ tự lần đầu không đổi. Nếu chưa có, thêm nó vào `seen` và nối vào cuối `result`, đúng vì đây là **lần đầu** giá trị xuất hiện.
+**Maintenance:** if `value` is already in `seen`, skip it, keeping both the set and first-seen order unchanged. If absent, add it to `seen` and append it to `result`, valid because this is its **first** appearance.
 
-**Kết thúc:** sau khi đọc cả danh sách, bất biến bảo đảm `result` đúng với đặc tả.
+**Termination:** after reading the entire list, the invariant guarantees `result` matches the specification.
 
-Với hash set có phép băm và tra cứu trung bình chi phí hằng số, thời gian trung bình kỳ vọng theo giả định hash phù hợp là **`O(n)`**, bộ nhớ phụ **`O(u)`** với `u` giá trị phân biệt, `u≤n`. Đây **không phải bảo đảm tệ nhất `O(n)`** khi tồn tại nhiều va chạm hash bất lợi.
+With a hash set having constant-cost hashing and average lookup, expected time under appropriate hash assumptions is **`O(n)`**, with auxiliary memory **`O(u)`** for `u` distinct values, `u≤n`. This **is not a worst-case `O(n)` guarantee** under adversarial hash collisions.
 
-### 8.4. Nếu phần tử không hashable?
+### 8.4. What If Elements Are Unhashable?
 
-Nếu danh sách chứa các list hoặc dict, không thể đưa thẳng chúng vào `set`. Một số hướng:
+If the list holds lists or dicts, they cannot go straight into a `set`. Options include:
 
-- Chọn một **khóa nhận diện hashable**, ví dụ `record["id"]`, nếu đó đúng là tiêu chuẩn duy nhất.
-- Biến đổi thành dạng biểu diễn chuẩn hóa ổn định trước khi tra cứu, nếu phép biến đổi giữ đúng ngữ nghĩa.
-- Dùng so sánh tuyến tính giữa các phần tử để loại trùng khi dữ liệu nhỏ và không có khóa hashable phù hợp; có thể tốn **`O(n²)`**.
+- Choosing a **hashable identifying key**, such as `record["id"]`, if that defines uniqueness.
+- Transforming into a stable canonical representation before lookup, if the transform preserves semantics.
+- Using linear pairwise comparisons for small datasets lacking suitable hashable keys; this can cost **`O(n²)`**.
 
-Không nên tự biến một đối tượng phức tạp thành chuỗi tùy tiện nếu nhiều đối tượng khác nhau có thể nhận cùng chuỗi hoặc cùng đối tượng có thể được xuất thành chuỗi khác nhau.
+Avoid arbitrarily stringifying complex objects if distinct objects can produce identical strings or one object can serialize to different strings.
 
-## 9. Xây dựng chỉ mục ánh xạ mà không nuốt mất ID trùng
+## 9. Building a Map Index Without Swallowing Duplicate IDs
 
-**Đề bài:** một tập bản ghi khóa học có `id` duy nhất. Cần tra cứu khóa học theo ID, nhưng đầu vào có thể chứa hai bản ghi cùng ID do lỗi tích hợp.
+**Problem:** a collection of course records should have unique `id`s. We need lookup by ID, yet input might contain two records with the same ID due to an integration bug.
 
-### 9.1. Định nghĩa bản ghi
+### 9.1. Record Definition
 
 ```python
 from dataclasses import dataclass
@@ -485,9 +485,9 @@ def index_courses(rows: Iterable[Course]) -> dict[int, Course]:
 
     for course in rows:
         if type(course.id) is not int or course.id <= 0:
-            raise ValueError("ID khóa học phải là số nguyên dương")
+            raise ValueError("Course ID must be a positive integer")
         if course.id in result:
-            raise ValueError(f"Trùng mã khóa học: {course.id}")
+            raise ValueError(f"Duplicate course code: {course.id}")
         result[course.id] = course
 
     return result
@@ -500,40 +500,40 @@ catalog = index_courses([
 print(catalog[7].title)  # CS Fundamentals
 ```
 
-Lệnh `if course.id in result` thể hiện **chính sách từ chối trùng**, còn `result[course.id] = course` tạo ánh xạ dùng để tra cứu.
+The check `if course.id in result` enforces the **reject-duplicates policy**, while `result[course.id] = course` builds the lookup index.
 
-Nếu dùng ngay:
+If instead writing:
 
 ```python
 catalog = {course.id: course for course in rows}
 ```
 
-với một `rows` nào đó chứa ID trùng, bản ghi đến sau **thay thế** bản ghi đến trước. Cú pháp comprehension ngắn nhưng **không hiện thực hợp đồng phải báo lỗi khi trùng**.
+on a `rows` containing duplicate IDs, the later record silently **replaces** the earlier one. Dict comprehension syntax is concise yet **fails to implement a contract requiring an error on duplicates**.
 
-### 9.2. Khi nào «giữ bản ghi sau» lại đúng?
+### 9.2. When Is "Keep the Later Record" Actually Right?
 
-Nếu dữ liệu là **các lần cập nhật trạng thái theo thời gian**, chính sách «giữ mới nhất» có thể hợp lệ. Tuy nhiên, cần xác định **mới nhất theo trường thời gian hay phiên bản nào**, không chỉ dựa vào thứ tự đến của gói tin.
+If data represents **state updates over time**, a "keep latest" policy may be valid. However, define **latest by which timestamp or version field**, rather than relying solely on packet arrival order.
 
-Ví dụ hai sự kiện:
+Consider two events:
 
 ```text
 version=12, status="ACTIVE"
 version=11, status="PENDING"
 ```
 
-Nếu sự kiện phiên bản 11 đến **sau**, gán đè theo thứ tự nhận sẽ làm trạng thái **đi lùi**. Trong trường hợp này phải so sánh phiên bản và giữ bản ghi có **version lớn hơn**, theo một quy tắc được đặc tả.
+If version 11 arrives **after** version 12, overwriting by arrival order **regresses** the state. In such cases compare versions and retain the record with the **higher version** per a specified rule.
 
-## 10. Ánh xạ một–nhiều và nhiều–nhiều
+## 10. One-to-Many and Many-to-Many Mappings
 
-Trong nền tảng học tập:
+In a learning platform:
 
-- Một khóa học có thể có **nhiều bài học**.
-- Một học viên có thể tham gia **nhiều khóa học**.
-- Một khóa học có thể có **nhiều học viên**.
+- One course can contain **many lessons**.
+- One learner can enroll in **many courses**.
+- One course can have **many learners**.
 
-Một ánh xạ `key → scalar` là chưa đủ để giữ **nhiều giá trị cho một khóa**. Có thể dùng `dict[int, list[int]]` hoặc `dict[int, set[int]]` theo hợp đồng.
+A `key → scalar` map cannot hold **multiple values per key**. Use `dict[int, list[int]]` or `dict[int, set[int]]` according to the contract.
 
-### 10.1. Gom nhóm nhưng vẫn giữ thứ tự bài học
+### 10.1. Grouping While Preserving Lesson Order
 
 ```python
 lessons = [
@@ -547,12 +547,12 @@ by_course: dict[int, list[int]] = {}
 for course_id, lesson_id in lessons:
     by_course.setdefault(course_id, []).append(lesson_id)
 
-print(by_course[7])  # [72, 71, 73] theo thứ tự nguồn vào.
+print(by_course[7])  # [72, 71, 73] in input source order.
 ```
 
-Danh sách con **giữ thứ tự và cho phép trùng**. Nếu thứ tự mong muốn là `thu_tu` của bài học, phải **sắp xếp theo thuộc tính đó** hoặc đưa dữ liệu vào đã có thứ tự được bảo đảm; không nên tự xem thứ tự nhận là thứ tự dạy học.
+Each inner list **preserves order and allows duplicates**. If the desired order is lesson `thu_tu`, **sort by that attribute** or feed pre-ordered input; never assume ingestion order equals teaching order.
 
-### 10.2. Gom nhóm chỉ cần thành viên duy nhất
+### 10.2. Grouping When Only Unique Membership Is Needed
 
 ```python
 enrollments = [
@@ -573,11 +573,11 @@ print(courses_by_student[101] == {7, 8})  # True
 print(students_by_course[8] == {101, 102})  # True
 ```
 
-Ở ví dụ này, cặp `(101,7)` xuất hiện hai lần trong nguồn nhưng chỉ được giữ **một lần về mặt thành viên**. Nếu nghiệp vụ coi mỗi bản ghi là một **lần đăng ký có ý nghĩa**, cách biểu diễn này đã **làm mất thông tin**.
+Here `(101,7)` appears twice in the source yet is stored **once as membership**. If the domain treats each record as a **meaningful separate enrollment event**, this representation **loses information**.
 
-### 10.3. Bảng liên kết vẫn cần thiết khi quan hệ có thuộc tính
+### 10.3. A Junction Table Is Still Needed When Relationships Have Attributes
 
-Nếu một đăng ký có `ngay_dang_ky`, `trang_thai`, `diem` hoặc `dot_hoc`, chỉ lưu `student_id → set(course_id)` không đủ. Có thể thiết kế:
+If an enrollment carries `ngay_dang_ky`, `trang_thai`, `diem`, or `dot_hoc`, storing only `student_id → set(course_id)` is insufficient. Design:
 
 ```text
 DangKy(
@@ -589,15 +589,15 @@ DangKy(
 )
 ```
 
-Khóa duy nhất lúc đó có thể là `(student_id, course_id, term_id)` **nếu** mỗi học viên được đăng ký tối đa một lần trong một đợt. Không có một quy tắc khóa duy nhất phù hợp với tất cả hệ thống, nhất là khi cần lưu lịch sử đăng ký lại.
+The uniqueness key might then be `(student_id, course_id, term_id)` **if** each learner may enroll at most once per term. No single uniqueness rule fits all systems, especially when re-enrollment history must be kept.
 
-## 11. Hợp đồng về thứ tự khi trao đổi JSON và truy vấn SQL
+## 11. Ordering Contracts When Exchanging JSON and Querying SQL
 
-Một cấu trúc có thứ tự trong **bộ nhớ Python** không có nghĩa thứ tự đó tồn tại tự động ở mọi **ranh giới hệ thống**.
+An ordered structure in **Python memory** does not mean that order automatically persists across every **system boundary**.
 
-### 11.1. JSON: mảng có thứ tự, đối tượng là ánh xạ có tên trường
+### 11.1. JSON: Arrays Are Ordered, Objects Are Named-Field Maps
 
-JSON có hai hình thức hữu ích:
+JSON provides two useful forms:
 
 ```json
 {
@@ -607,12 +607,12 @@ JSON có hai hình thức hữu ích:
 }
 ```
 
-- `lessonIds` là **mảng**: thứ tự các phần tử có ý nghĩa trong biểu diễn JSON.
-- Đối tượng ở ngoài chứa các **thành viên được đặt tên**; về ngữ nghĩa JSON, không nên dựa vào **thứ tự xuất hiện của các tên trường** để quyết định nghiệp vụ.
-- Tên trường của đối tượng JSON **nên là duy nhất**; khi trùng tên, các bộ phân tích có thể xử lý không giống nhau (lấy giá trị đầu, giá trị cuối hoặc báo lỗi), gây vấn đề tương tác.
-- Key của đối tượng JSON là **chuỗi**, không tự bảo toàn kiểu khóa số nguyên của một dict Python. Nếu cần trao đổi một map có khóa phức tạp, nên đặc tả dạng mảng các bản ghi cặp khóa–giá trị.
+- `lessonIds` is an **array**: element order carries meaning in JSON representation.
+- The outer object contains **named members**; semantically in JSON, business logic should not depend on the **appearance order of field names**.
+- Field names in a JSON object **should be unique**; duplicate keys are handled inconsistently by parsers (first wins, last wins, or error), causing interoperability bugs.
+- JSON object keys are **strings**, not automatically preserving integer key types from Python dicts. To exchange maps with complex keys, specify an array of key–value record objects.
 
-Ví dụ **không nên sinh**:
+Example **never to emit**:
 
 ```json
 {
@@ -621,11 +621,11 @@ Ví dụ **không nên sinh**:
 }
 ```
 
-Đây không phải cách hợp lệ để biểu diễn «một khóa học có hai ID». Hai tên trường trùng có thể khiến dữ liệu bị ghi đè hoặc bị từ chối tùy bộ phân tích; phải thiết kế dữ liệu theo đúng ý nghĩa, ví dụ một **mảng ID** nếu có nhiều khóa.
+This is not a valid way to represent "a course with two IDs." Duplicate field names may overwrite or be rejected depending on the parser; model data properly, e.g., an **array of IDs** when multiple exist.
 
-### 11.2. SQL: hàng bảng không mặc nhiên có thứ tự
+### 11.2. SQL: Table Rows Have No Implicit Default Order
 
-Trong cơ sở dữ liệu quan hệ, một bảng có thể có nhiều hàng nhưng **thứ tự trả về của truy vấn không được bảo đảm nếu thiếu `ORDER BY`**:
+In relational databases, a table holds rows, yet **query result order is not guaranteed without `ORDER BY`**:
 
 ```sql
 SELECT id, title
@@ -633,18 +633,18 @@ FROM course
 ORDER BY published_at DESC, id DESC;
 ```
 
-Nếu một số khóa có cùng `published_at`, dùng thêm `id` làm khóa phá hòa giúp tạo thứ tự **xác định** khi `id` duy nhất. Điều này quan trọng với phân trang, cache, xuất dữ liệu và kiểm thử.
+If several courses share `published_at`, adding `id` as a tie-breaker yields **deterministic** order when `id` is unique. This matters for pagination, caching, exports, and testing.
 
-### 11.3. SQL có thể giữ hàng trùng
+### 11.3. SQL Can Retain Duplicate Rows
 
-SQL thường có **ngữ nghĩa đa tập (*bag*)** ở kết quả truy vấn:
+SQL generally uses **multiset (*bag*) semantics** for query results:
 
 ```sql
 SELECT course_id
 FROM enrollment;
 ```
 
-Nếu nhiều học viên cùng học một khóa, cột `course_id` sẽ lặp nhiều lần. Muốn tập **mã khóa học phân biệt**:
+If multiple learners take the same course, `course_id` repeats. To obtain the set of **distinct course IDs**:
 
 ```sql
 SELECT DISTINCT course_id
@@ -652,11 +652,11 @@ FROM enrollment
 ORDER BY course_id;
 ```
 
-`DISTINCT` tác động đến các cột được chọn trong kết quả. Nó không thay thế ràng buộc **`UNIQUE`/khóa chính** trên dữ liệu gốc để ngăn các bản ghi liên kết trùng theo quy tắc nghiệp vụ.
+`DISTINCT` applies to selected result columns. It does not replace **`UNIQUE`/primary key** constraints on underlying tables to prevent invalid duplicate association rows.
 
-### 11.4. Ràng buộc duy nhất ở cơ sở dữ liệu
+### 11.4. Uniqueness Constraints in the Database
 
-Ví dụ một bảng đăng ký:
+Example enrollment schema:
 
 ```sql
 CREATE TABLE learner (
@@ -678,115 +678,115 @@ CREATE TABLE enrollment (
 );
 ```
 
-`PRIMARY KEY (learner_id, course_id)` bảo đảm **mỗi cặp chỉ có một bản ghi**, đồng thời các khóa ngoại bảo đảm ID được tham chiếu có thật. Nếu cần nhiều lần đăng ký trong lịch sử, khóa chính phải thay đổi theo **định nghĩa của một lần đăng ký**.
+`PRIMARY KEY (learner_id, course_id)` ensures **only one row per pair**, while foreign keys ensure referenced IDs exist. If multiple historical enrollments are allowed, the primary key must change according to the **definition of one enrollment**.
 
-Với các cột có thể `NULL`, ý nghĩa «duy nhất» còn phụ thuộc quy tắc của hệ quản trị cơ sở dữ liệu. Tránh giả định tất cả hệ quản trị xử lý nhiều giá trị `NULL` trong ràng buộc `UNIQUE` giống nhau.
+For nullable columns, the meaning of "unique" also depends on DBMS rules. Avoid assuming all DBMSs treat multiple `NULL` values identically in `UNIQUE` constraints.
 
-## 12. Hiệu năng: tại sao set/map thường tra cứu nhanh?
+## 12. Performance: Why Are Sets and Maps Usually Fast for Lookups?
 
-Một cách hiện thực phổ biến của set/map là **bảng băm** (*hash table*). Từ hash của khóa, cấu trúc xác định vị trí lưu trữ và xử lý va chạm khi các khóa khác nhau có hash chung hoặc rơi vào cùng vùng.
+A common implementation of sets and maps is the **hash table**. From a key's hash, the structure locates storage slots and resolves collisions when distinct keys share hashes or map to the same bucket.
 
-Theo giả định **hàm băm phân bố phù hợp**, hệ số tải được quản lý và chi phí băm/so sánh khóa được xem là hằng số:
+Assuming a **well-distributed hash function**, managed load factor, and constant-cost key hashing/comparison:
 
-| Thao tác | List | Hash set | Hash dict/map |
+| Operation | List | Hash set | Hash dict/map |
 | --- | --- | --- | --- |
-| Kiểm tra phần tử/khóa có tồn tại | `O(n)` tuyến tính | `O(1)` trung bình/kỳ vọng | `O(1)` trung bình/kỳ vọng cho khóa |
-| Thêm phần tử/khóa | `O(1)` khấu hao nếu append vào list động | `O(1)` trung bình, có thể phải mở rộng | `O(1)` trung bình, có thể phải mở rộng |
-| Xóa theo giá trị/khóa | `O(n)` để tìm/di chuyển trong nhiều trường hợp | `O(1)` trung bình | `O(1)` trung bình |
-| Duyệt toàn bộ `n` mục | `O(n)` | `O(n)` | `O(n)` |
-| Lấy mục theo vị trí `i` | `O(1)` | Không có chỉ số vị trí theo hợp đồng set | Không có chỉ số vị trí số học như list |
-| Xuất dữ liệu đã sắp xếp | Thường `O(n log n)` khi sắp xếp | Thường `O(n log n)` khi sắp xếp | Thường `O(n log n)` khi sắp xếp khóa |
+| Check item/key existence | `O(n)` linear | `O(1)` average/expected | `O(1)` average/expected by key |
+| Add item/key | `O(1)` amortized appending to dynamic list | `O(1)` average, may resize | `O(1)` average, may resize |
+| Delete by value/key | `O(n)` to find/shift in many cases | `O(1)` average | `O(1)` average |
+| Iterate all `n` items | `O(n)` | `O(n)` | `O(n)` |
+| Get item at position `i` | `O(1)` | No positional index in set contract | No arithmetic positional index like list |
+| Output sorted data | Usually `O(n log n)` when sorting | Usually `O(n log n)` when sorting | Usually `O(n log n)` when sorting keys |
 
-**Không nên đọc `O(1)` là bảo đảm mọi phép tra cứu mất đúng một thao tác.** Bảng băm có thể gặp va chạm, phải mở rộng vùng lưu trữ và tính hash của đối tượng khóa. Trường hợp bất lợi có thể làm chi phí một phép tra cứu/chèn tăng đến `O(n)`.
+**Never read `O(1)` as guaranteeing every lookup takes one operation.** Hash tables can collide, resize storage, and spend time hashing key objects. Adversarial cases can push lookup/insertion cost up to `O(n)`.
 
-### 12.1. «Trung bình», «khấu hao» và «tệ nhất» là các ý khác nhau
+### 12.1. "Average," "Amortized," and "Worst-Case" Mean Different Things
 
-- **Trung bình/kỳ vọng cho hash table** phụ thuộc đặc điểm hash, sự phân bố khóa và giả định phân tích.
-- **Khấu hao** xét **tổng chi phí qua một chuỗi thao tác**, ví dụ khi bảng băm thỉnh thoảng tăng dung lượng.
-- **Tệ nhất từng thao tác** vẫn có thể cao do va chạm hoặc tái cấu trúc.
+- **Average/expected for hash tables** depends on hash behavior, key distribution, and analytical assumptions.
+- **Amortized** considers **total cost across a sequence of operations**, e.g., when a hash table occasionally grows capacity.
+- **Worst-case per operation** can still be high due to collisions or resizing.
 
-Vì thế, phát biểu «dict tra cứu `O(1)`» nên được hiểu **trong mô hình và điều kiện điển hình**, không phải cam kết độ trễ cố định tuyệt đối. Nếu đầu vào có thể bị điều khiển bởi tác nhân không tin cậy, cần tính cả rủi ro **tấn công tạo nhiều va chạm hash** và các biện pháp của runtime.
+Thus "dict lookup is `O(1)`" should be understood **within typical models and conditions**, not as an absolute fixed-latency promise. If inputs come from untrusted actors, account for **hash-flooding collision attacks** and runtime mitigations.
 
-### 12.2. Khi cần truy vấn theo khoảng hoặc thứ tự
+### 12.2. When Range or Ordered Queries Are Needed
 
-Hash map giỏi tra cứu bằng **khóa chính xác**, nhưng không có ưu điểm tự nhiên khi hỏi:
+Hash maps excel at **exact-key** lookup, but lack natural support for:
 
-- «Liệt kê mọi khóa trong khoảng `[100,200]`».
-- «Lấy khóa nhỏ nhất đang có».
-- «Duyệt các khóa đã sắp xếp mà không sort lại».
+- "List all keys in range `[100,200]`."
+- "Get the smallest current key."
+- "Iterate keys in sorted order without re-sorting."
 
-Một **cấu trúc cây tìm kiếm cân bằng** có thể hỗ trợ tìm/thêm/xóa theo khóa với `O(log n)` tệ nhất và duyệt theo thứ tự với `O(n)`, tùy mô hình và cách hiện thực. Các hệ quản trị cơ sở dữ liệu thường dùng những cấu trúc chỉ mục như **B-tree/B+tree** để hỗ trợ tra cứu theo khóa và quét phạm vi.
+A **balanced search tree** supports `O(log n)` worst-case key lookup/insert/delete and `O(n)` ordered traversal, depending on model and implementation. DBMSs commonly use **B-tree/B+tree** indices to support both key lookup and range scans.
 
-Python chuẩn có `dict` giữ **thứ tự chèn**, nhưng **không cung cấp một sorted-map tổng quát được bảo đảm `O(log n)` như một kiểu xây sẵn**. Nếu thường xuyên cần dữ liệu có thứ tự sắp xếp và cập nhật, hãy chọn cấu trúc/phương án phù hợp thay vì gọi `sorted(mapping)` trước mọi thao tác mà không xét chi phí.
+Standard Python `dict` preserves **insertion order**, yet **provides no built-in general `O(log n)` sorted map**. If frequent sorted access and updates are needed, pick an appropriate structure/library rather than calling `sorted(mapping)` before every operation without counting its cost.
 
-### 12.3. Chi phí bộ nhớ cũng là một hợp đồng thiết kế
+### 12.3. Memory Cost Is Also a Design Contract
 
-Hash set/map phải lưu cấu trúc tra cứu, khoảng trống dự trữ và thông tin khóa; chúng thường dùng **nhiều bộ nhớ phụ hơn một list đơn giản** chứa cùng số phần tử. Đổi lại, ta có tra cứu thành viên/khóa nhanh hơn trong nhiều trường hợp.
+Hash sets/maps must store lookup tables, spare buckets/slots, and key data; they usually consume **more auxiliary memory than a plain list** of the same items. In return, membership/key lookup is faster in many workloads.
 
-Một hệ thống phục vụ hàng triệu ID nên đo **bộ nhớ đỉnh**, **phân bố kích thước key/value**, **độ trễ mở rộng**, và **mẫu tra cứu**, không chỉ nhìn Big-O.
+A system serving millions of IDs should measure **peak memory**, **key/value size distribution**, **resize latency**, and **lookup patterns**, not just Big-O.
 
-## 13. Duy nhất trong bộ nhớ khác duy nhất khi nhiều yêu cầu cùng ghi
+## 13. In-Memory Uniqueness Differs from Concurrent Write Uniqueness
 
-Một `set` trong một tiến trình giúp ngăn **hai bản sao cùng giá trị bên trong chính set đó**. Nhưng nó **không tự đồng bộ hóa** với những tiến trình khác, máy chủ khác hay cơ sở dữ liệu khác.
+A `set` in one process prevents **duplicate values inside that single set**. Yet it **does not synchronize** across other processes, servers, or databases.
 
-### 13.1. Tình huống cạnh tranh khi đăng ký khóa học
+### 13.1. Race Condition During Course Enrollment
 
-Hai yêu cầu HTTP cùng nhận đăng ký `(learner_id=101, course_id=7)`:
+Two HTTP requests simultaneously receive enrollment `(learner_id=101, course_id=7)`:
 
 ```text
-Yêu cầu A: SELECT -> chưa có cặp (101,7).
-Yêu cầu B: SELECT -> chưa có cặp (101,7).
-Yêu cầu A: INSERT (101,7).
-Yêu cầu B: INSERT (101,7).
+Request A: SELECT -> pair (101,7) not found.
+Request B: SELECT -> pair (101,7) not found.
+Request A: INSERT (101,7).
+Request B: INSERT (101,7).
 ```
 
-Nếu chỉ kiểm tra `if key not in local_seen`, kết quả phụ thuộc vào **những phiên làm việc và những bản sao dữ liệu**. Phần mềm có thể tạo hai bản ghi cùng cặp nếu tầng dữ liệu không có ràng buộc thích hợp.
+Checking only `if key not in local_seen` makes results depend on **instances and stale copies**. Software can create duplicate rows if the storage layer lacks proper constraints.
 
-Một `PRIMARY KEY` hoặc `UNIQUE` trên bộ khóa nghiệp vụ giúp cơ sở dữ liệu **từ chối bản ghi trùng**, kể cả khi nhiều thao tác cùng chạy. Ứng dụng phải xử lý xung đột: báo «đã có», trả kết quả tương đương cho retry hoặc yêu cầu người dùng xác nhận nếu hai thao tác có ý nghĩa khác nhau.
+A `PRIMARY KEY` or `UNIQUE` constraint on the business key forces the database to **reject duplicate records**, even under concurrent execution. The application must handle conflicts: report "already exists," return an equivalent idempotent retry result, or ask the user to confirm if two actions carry different intent.
 
-### 13.2. Tính idempotent phụ thuộc vào ý nghĩa của thao tác
+### 13.2. Idempotency Depends on Operation Semantics
 
-- «Đảm bảo học viên nằm trong tập thành viên của khóa học» có thể được thiết kế **idempotent**: lặp lại cùng yêu cầu không tạo thêm thành viên.
-- «Ghi nhận một lần thanh toán mới» không được phép coi mọi bản ghi giống nhau là cùng giao dịch nếu thiếu **định danh giao dịch**.
-- «Tăng số lượt xem» có thể cần **đếm mọi sự kiện**, không dùng set để loại các sự kiện trông giống nhau.
+- "Ensure learner is in the course membership set" can be designed **idempotently**: repeating the request does not add another membership.
+- "Record a new payment" must never treat similar payloads as the same transaction without a **transaction identifier**.
+- "Increment view count" may need to **count every event**, not deduplicate similar-looking events with a set.
 
-Do đó phải định nghĩa **đơn vị duy nhất**: người dùng, cặp người dùng–khóa học, sự kiện theo `event_id`, phiên thanh toán hay cửa sổ thời gian.
+Therefore define the **unit of uniqueness**: user, user–course pair, `event_id`, payment session, or time window.
 
-### 13.3. Khóa idempotency có phạm vi và thời hạn
+### 13.3. Idempotency Keys Have Scope and Expiration
 
-API thường nhận `Idempotency-Key` hoặc một định danh tương đương để tránh lặp một thao tác do retry. Nhưng «cùng khóa» chỉ có nghĩa khi xác định:
+APIs often accept an `Idempotency-Key` or equivalent identifier to prevent duplicate execution on retries. However, "same key" is only meaningful after specifying:
 
-- Nó thuộc **người dùng/tenant nào**?
-- Phạm vi áp dụng là **loại thao tác** nào?
-- Thời gian lưu khóa và kết quả kéo dài bao lâu?
-- Nếu cùng khóa nhưng **payload khác**, hệ thống trả lỗi hay xử lý thế nào?
+- Which **user/tenant** it belongs to?
+- Which **operation type** it covers?
+- How long the key and cached response are retained?
+- If the same key arrives with a **different payload**, should the system error or how should it respond?
 
-Một map cache ở ứng dụng không tự bảo đảm tính duy nhất toàn hệ thống nếu thao tác và kiểm tra không được phối hợp với tầng ghi dữ liệu bền vững.
+An in-app cache map alone cannot enforce system-wide uniqueness unless operations and checks coordinate with durable storage writes.
 
-## 14. Chuẩn hóa dữ liệu: thế nào được coi là cùng một khóa?
+## 14. Data Normalization: What Counts as the Same Key?
 
-Ngay cả khi cấu trúc dùng đúng `set` hoặc `dict`, kết quả có thể sai nếu **quan hệ bằng nhau** không khớp định nghĩa nghiệp vụ.
+Even with the right `set` or `dict`, results go wrong if **equality semantics** do not match domain definitions.
 
-### 14.1. Khoảng trắng và chữ hoa/thường
+### 14.1. Whitespace and Case Sensitivity
 
-Hai chuỗi:
+Two strings:
 
 ```text
 "CS101"
 " cs101 "
 ```
 
-có thể được coi là **cùng mã khóa** nếu hệ thống quy định mã **không phân biệt chữ hoa/thường và bỏ khoảng trắng ngoài cùng**. Nhưng có miền dữ liệu mà chữ hoa/thường **có ý nghĩa**, nên không nên tự động đổi mọi khóa thành chữ thường.
+may count as the **same course code** if the system specifies **case-insensitive codes with outer whitespace trimmed**. Yet in domains where case **carries meaning**, never blindly lowercase every key.
 
-Một chính sách minh họa:
+Illustrative policy:
 
 ```python
 def normalize_course_code(code: str) -> str:
     if not isinstance(code, str):
-        raise TypeError("Mã khóa học phải là chuỗi")
+        raise TypeError("Course code must be a string")
     normalized = code.strip().casefold()
     if not normalized:
-        raise ValueError("Mã khóa học không được rỗng")
+        raise ValueError("Course code cannot be empty")
     return normalized
 
 
@@ -794,55 +794,55 @@ print(normalize_course_code(" CS101 "))  # cs101
 print(normalize_course_code("cs101"))    # cs101
 ```
 
-Điều này hợp lệ **chỉ khi hợp đồng định nghĩa như vậy**. Không nên dùng chính sách này một cách mặc định cho mọi loại định danh, mật khẩu, chuỗi ký số hoặc địa chỉ/định danh của hệ thống ngoài.
+This is valid **only when the contract defines it so**. Never apply this rule by default to arbitrary identifiers, passwords, tokens, or external system IDs.
 
-### 14.2. Unicode và giá trị hiển thị giống nhau
+### 14.2. Unicode and Visually Identical Values
 
-Hai chuỗi có thể trông giống nhau nhưng được mã hóa bằng **chuỗi code point khác nhau**, ví dụ ký tự có dấu được biểu diễn theo dạng dựng sẵn hoặc dạng kết hợp. Với một số miền dữ liệu, cần chính sách chuẩn hóa Unicode như NFC trước khi so sánh; với miền khác, cần giữ nguyên byte hoặc mã định danh ban đầu.
+Two strings can look identical yet be encoded as **different code point sequences**, such as accented characters in precomposed vs. decomposed forms. Some domains need Unicode normalization such as NFC before comparison; others must preserve exact original bytes or identifiers.
 
-Chọn chuẩn hóa phải dựa trên **đặc tả và khả năng tương tác**, không dựa trên suy nghĩ «người dùng nhìn giống nhau thì chắc chắn là một khóa».
+Normalization must be driven by **specifications and interoperability**, not the assumption "if it looks alike to users, it must be the same key."
 
-### 14.3. Định danh là số hay chuỗi?
+### 14.3. Numeric or String Identifiers?
 
-Nếu mã `"0012"` mang ý nghĩa nghiệp vụ khác `"12"`, chuyển cả hai thành số nguyên `12` sẽ **làm mất khác biệt**. Khi mã có số 0 ở đầu hoặc ký tự đặc biệt, nên cân nhắc giữ **kiểu chuỗi** và áp dụng quy tắc chuẩn hóa phù hợp.
+If `"0012"` has different business meaning from `"12"`, converting both to integer `12` **destroys the distinction**. When codes have leading zeros or special characters, keep **string types** and apply appropriate normalization rules.
 
-Tương tự, trong JSON các tên trường là chuỗi, nên dùng key `1` trong dict Python rồi serialize thành tên trường có thể không bảo toàn toàn bộ **ngữ nghĩa kiểu khóa** khi truyền sang hệ thống khác.
+Similarly, since JSON object keys are strings, using integer key `1` in a Python dict and serializing to JSON object fields may not preserve full **key-type semantics** across systems.
 
-## 15. Kiểm thử hợp đồng thay vì chỉ kiểm tra một ví dụ thành công
+## 15. Contract Testing Instead of Testing Just One Happy Path
 
-### 15.1. Hợp đồng của set
+### 15.1. Set Contract
 
-Với một tập `S`:
+For a set `S`:
 
-1. Sau khi `S.add(x)`, phải có `x in S`.
-2. Thêm lại `x` (theo phép bằng nhau của cấu trúc) **không làm tăng kích thước**.
-3. Không được suy ra thứ tự chèn từ kết quả duyệt `S`.
+1. After `S.add(x)`, `x in S` must hold.
+2. Adding `x` again (per the structure's equality) **does not increase size**.
+3. Insertion order must not be inferred from iterating `S`.
 
-### 15.2. Hợp đồng của map
+### 15.2. Map Contract
 
-Với ánh xạ `M`:
+For a map `M`:
 
-1. Mỗi khóa chỉ có một giá trị đang gắn.
-2. Gán giá trị mới cho khóa đã tồn tại **thay** giá trị cũ theo hợp đồng `dict`.
-3. Hai khóa khác nhau **có thể** trỏ tới cùng giá trị.
-4. `M.get(k) is None` **không đủ** kết luận `k` vắng mặt.
-5. Thứ tự duyệt `dict` Python 3.7+ là thứ tự chèn, **không phải** thứ tự tăng dần theo khóa.
+1. Each key has at most one bound value.
+2. Assigning a new value to an existing key **replaces** the old value under the `dict` contract.
+3. Two distinct keys **may** map to the same value.
+4. `M.get(k) is None` is **insufficient** to conclude `k` is absent.
+5. Python 3.7+ `dict` iteration order is insertion order, **not** ascending key order.
 
-### 15.3. Kiểm thử với dữ liệu nhỏ nhưng sát biên
+### 15.3. Small Yet Edge-Focused Test Cases
 
-| Đầu vào | Điều cần kiểm tra |
+| Input | What to verify |
 | --- | --- |
-| `[]` | Kết quả rỗng, không truy cập phần tử không tồn tại |
-| `[7]` | Duy nhất một phần tử |
-| `[7,7,7]` | Set có kích thước 1, multiset vẫn ghi tần suất 3 |
-| `[30,10,30,20]` | Loại trùng giữ thứ tự ra `[30,10,20]` |
-| Map có khóa `1` và `True` | Có thể xem là cùng khóa trong Python nếu không chuẩn hóa kiểu |
-| Map chứa `101: None` | Phân biệt khóa có giá trị `None` với khóa vắng mặt |
-| Hai bản ghi cùng ID nhưng dữ liệu khác | Theo chính sách phải báo lỗi, ghi đè hoặc giải quyết xung đột rõ ràng |
-| Dữ liệu chèn theo `[30,10,20]` | Không nhầm thứ tự chèn với thứ tự sắp xếp |
-| Cùng một đăng ký được gửi hai lần đồng thời | Ràng buộc duy nhất ở tầng lưu trữ vẫn có hiệu lực |
+| `[]` | Empty result, no out-of-bounds access |
+| `[7]` | Single element |
+| `[7,7,7]` | Set has size 1, multiset still records count 3 |
+| `[30,10,30,20]` | Order-preserving deduplication returns `[30,10,20]` |
+| Map with keys `1` and `True` | Treated as same key in Python unless type-normalized |
+| Map containing `101: None` | Distinguish key with value `None` from missing key |
+| Two records with same ID, different data | Per policy, raise error, overwrite, or resolve conflict cleanly |
+| Inserted in `[30,10,20]` order | Do not confuse insertion order with sorted order |
+| Same enrollment submitted twice concurrently | Storage-layer uniqueness constraint still holds |
 
-### 15.4. Các phép kiểm tra tự động
+### 15.4. Automated Checks
 
 ```python
 def check_unique_stable():
@@ -860,142 +860,142 @@ def check_unique_stable():
         assert set(actual) == set(values)
 
 
-# Gọi sau khi đã định nghĩa unique_in_first_seen_order.
+# Call after unique_in_first_seen_order is defined.
 ```
 
-Những kiểm tra này giúp phát hiện lỗi triển khai, nhưng một tập ca thử hữu hạn **không thay thế** lập luận bằng bất biến cho **mọi đầu vào hợp lệ**.
+These checks catch implementation bugs, though a finite test suite **does not replace** an invariant proof across **all valid inputs**.
 
-## 16. Lựa chọn cấu trúc theo thao tác cần hỗ trợ
+## 16. Choosing Structures by Required Operations
 
-Thay vì hỏi «set hay map cái nào tốt hơn?», hãy bắt đầu từ **hợp đồng và kiểu thao tác**:
+Instead of asking "is set or map better?", start from **the contract and operation types**:
 
-| Nhu cầu | Cấu trúc nên cân nhắc | Câu hỏi cần làm rõ |
+| Need | Structure to consider | Questions to clarify |
 | --- | --- | --- |
-| Kiểm tra ID đã tồn tại | Set | Duy nhất theo ID nào, ở phạm vi nào? |
-| Tra hồ sơ bằng ID | Map `ID → Record` | Khi trùng ID thì lỗi hay cập nhật? |
-| Giữ thứ tự bài học có thể trùng mã | List | Trùng có hợp lệ không? |
-| Loại trùng nhưng giữ lần đầu | List + set, hoặc dict theo thứ tự chèn | Quan hệ bằng nhau đã rõ chưa? |
-| Đếm số lần xuất hiện | Multiset/`Counter` hoặc map `key → count` | Mỗi lần xuất hiện có ý nghĩa không? |
-| Gom nhiều giá trị theo một key | Map `key → list/set` | Có cần thứ tự và trùng ở danh sách con không? |
-| Duyệt mọi khóa theo thứ tự tăng | Cấu trúc có thứ tự hoặc sắp xếp khóa khi xuất | Tần suất cập nhật so với đọc? |
-| Tìm theo khoảng khóa | Chỉ mục/cây có thứ tự | Có cần bảo đảm độ trễ tệ nhất? |
-| Bảo đảm cặp ID duy nhất giữa nhiều máy | Ràng buộc UNIQUE/PK ở hệ lưu trữ | Giao dịch và retry xử lý thế nào? |
-| Xuất dữ liệu API có thứ tự | JSON array với thứ tự được đặc tả | Đang xếp theo cột nào, xử lý hòa thế nào? |
+| Check if ID already exists | Set | Unique by which ID, over what scope? |
+| Look up profile by ID | Map `ID → Record` | On duplicate ID, error or update? |
+| Keep lesson order allowing duplicate IDs | List | Are duplicates actually valid? |
+| Deduplicate while keeping first appearance | List + set, or insertion-ordered dict | Are equality rules clear? |
+| Count occurrences | Multiset / `Counter` or `key → count` map | Does every occurrence count? |
+| Group multiple values per key | Map `key → list/set` | Does the inner collection need order and duplicates? |
+| Iterate all keys in ascending order | Ordered structure or sort keys on export | Update frequency vs. read frequency? |
+| Search by key range | Ordered index / tree | Are worst-case latency guarantees needed? |
+| Enforce unique ID pairs across machines | `UNIQUE`/`PRIMARY KEY` in storage layer | How are transactions and retries handled? |
+| Export ordered API payload | JSON array with specified order | Sorted by which column, how are ties broken? |
 
-### Quy trình quyết định
+### Decision Flow
 
 ```mermaid
 flowchart TD
-    A["Xác định ý nghĩa của một bản ghi"] --> B{"Có cần ghi nhận số lần lặp?"}
-    B -- "Có" --> C["List / multiset / event log"]
-    B -- "Không" --> D{"Cần tra cứu theo khóa?"}
-    D -- "Không" --> E["Set cho tập thành viên"]
-    D -- "Có" --> F["Map: khóa -> giá trị"]
-    C --> G{"Có yêu cầu thứ tự?"}
+    A["Identify the meaning of each record"] --> B{"Must occurrence counts be kept?"}
+    B -- "Yes" --> C["List / multiset / event log"]
+    B -- "No" --> D{"Need lookup by key?"}
+    D -- "No" --> E["Set for membership"]
+    D -- "Yes" --> F["Map: key -> value"]
+    C --> G{"Is order required?"}
     E --> G
     F --> G
-    G -- "Có" --> H["Quy định thứ tự chèn / vị trí / sắp xếp"]
-    G -- "Không" --> I["Không dựa vào thứ tự quan sát tình cờ"]
-    H --> J["Ràng buộc lưu trữ, kiểm thử và xử lý đồng thời"]
+    G -- "Yes" --> H["Specify insertion / positional / sorted order"]
+    G -- "No" --> I["Do not rely on accidental observed order"]
+    H --> J["Storage constraints, testing, and concurrency"]
     I --> J
 ```
 
-Sơ đồ chỉ là **khung quyết định**: trong thực tế một hệ thống có thể sử dụng **nhiều cấu trúc đồng thời** cho những góc nhìn khác nhau, chẳng hạn cơ sở dữ liệu làm nguồn sự thật, map làm chỉ mục bộ nhớ, set để kiểm tra thành viên, list để tạo phản hồi có thứ tự.
+This diagram is a **decision framework**: in practice, a system often uses **multiple structures simultaneously** for different views—for instance, a database as the source of truth, a map as an in-memory index, a set for membership checks, and a list to build an ordered response.
 
-## 17. Bài tập thực hành có đáp án gợi ý
+## 17. Practice Exercises with Suggested Answers
 
-### Bài 1 — Phân biệt list và set
+### Exercise 1 — Distinguishing List and Set
 
-Cho `values=[4,2,4,3,2]`. Hãy viết tập các giá trị phân biệt và danh sách loại trùng giữ thứ tự xuất hiện đầu tiên. Hai kết quả có giống nhau về hợp đồng không?
+Given `values=[4,2,4,3,2]`, write the set of distinct values and the list deduplicated in first-appearance order. Do both results share the same contract?
 
-**Đáp án:** tập phân biệt là `{2,3,4}`; danh sách giữ lần đầu là `[4,2,3]`. Về thành viên chúng tương đương, nhưng **danh sách có thứ tự**, còn tập hợp không có hợp đồng thứ tự.
+**Answer:** Distinct set is `{2,3,4}`; first-seen list is `[4,2,3]`. By membership they are equivalent, yet **the list is ordered**, whereas the set carries no ordering contract.
 
-### Bài 2 — Khóa duy nhất, giá trị lặp
+### Exercise 2 — Unique Keys, Repeated Values
 
-Ánh xạ `{101:"Lan",102:"Minh",103:"Lan"}` có bao nhiêu khóa và bao nhiêu giá trị phân biệt? Nó có vi phạm nguyên tắc map không?
+How many keys and how many distinct values does `{101:"Lan",102:"Minh",103:"Lan"}` have? Does it violate map rules?
 
-**Đáp án:** 3 khóa; 2 giá trị phân biệt. Không vi phạm vì map chỉ yêu cầu **khóa duy nhất**, không yêu cầu giá trị duy nhất.
+**Answer:** 3 keys; 2 distinct values. No violation, because a map requires only **unique keys**, not unique values.
 
-### Bài 3 — Thao tác tập hợp
+### Exercise 3 — Set Operations
 
-Với `required={1,2,3,4}` và `done={1,3,5}`, hãy tính các bài còn thiếu, các bài đã hoàn thành nhưng không yêu cầu, và xác định đã hoàn tất mọi bài bắt buộc chưa.
+Given `required={1,2,3,4}` and `done={1,3,5}`, compute the missing lessons, completed lessons not required, and whether all required lessons are finished.
 
-**Đáp án:** thiếu `{2,4}`, ngoài yêu cầu `{5}`; `required <= done` là `False`.
+**Answer:** Missing `{2,4}`, extra `{5}`; `required <= done` is `False`.
 
-### Bài 4 — Map và None
+### Exercise 4 — Maps and `None`
 
-Cho `profiles={101:None,102:"Tôi yêu thuật toán"}`. Viết một điều kiện phân biệt `101` với `999` dù `profiles.get(...)` của cả hai đều trả `None`.
+Given `profiles={101:None,102:"I love algorithms"}`, write a condition distinguishing `101` from `999` even though `profiles.get(...)` returns `None` for both.
 
-**Đáp án:** dùng `101 in profiles` (đúng), `999 in profiles` (sai), hoặc `get` với một sentinel riêng.
+**Answer:** Use `101 in profiles` (True), `999 in profiles` (False), or `.get` with a dedicated sentinel.
 
-### Bài 5 — Ghi đè dữ liệu trùng
+### Exercise 5 — Overwriting Duplicate Data
 
-Danh sách nhập có `Course(7,"A")` rồi `Course(7,"B")`. Nếu dùng `catalog[course.id]=course` trong vòng lặp, bản ghi cuối là gì? Nếu hợp đồng yêu cầu mỗi ID chỉ xuất hiện một lần, phải thay đổi điều gì?
+Input list has `Course(7,"A")` then `Course(7,"B")`. Using `catalog[course.id]=course` in a loop, what is the final stored record? If the contract requires each ID appear only once, what must change?
 
-**Đáp án:** ID 7 nhận bản ghi `"B"`; mã không tạo hai khóa. Nếu **cấm bản ghi đầu vào trùng**, cần kiểm tra `if course.id in catalog: raise ...` trước khi gán.
+**Answer:** ID 7 receives `"B"`; the code does not create two keys. If **duplicate input records are forbidden**, check `if course.id in catalog: raise ...` before assigning.
 
-### Bài 6 — Hash và equality
+### Exercise 6 — Hash and Equality
 
-Vì sao không thể dùng trực tiếp `[101,7]` làm phần tử `set` trong Python? Hai khóa khác nhau có cùng hash có nhất thiết là một khóa không?
+Why cannot `[101,7]` be added directly to a Python `set`? Do two distinct keys with equal hashes have to be the same key?
 
-**Đáp án:** list là kiểu không hashable. Hai giá trị khác nhau **có thể va chạm hash**; cấu trúc vẫn dùng phép bằng nhau để phân biệt. Với cặp ID nguyên ổn định, tuple `(101,7)` là một lựa chọn phù hợp.
+**Answer:** Lists are unhashable. Two distinct values **can collide in hash**; the structure uses equality to distinguish them. For stable integer ID pairs, tuple `(101,7)` is a suitable choice.
 
-### Bài 7 — Thứ tự chèn và thứ tự sắp xếp
+### Exercise 7 — Insertion Order vs. Sorted Order
 
-Cho:
+Given:
 
 ```python
 d = {30: "c", 10: "a", 20: "b"}
 d[10] = "A"
 ```
 
-Hãy dự đoán `list(d)` và `sorted(d)` trong Python 3.7+.
+Predict `list(d)` and `sorted(d)` in Python 3.7+.
 
-**Đáp án:** `list(d)` là `[30,10,20]`; `sorted(d)` là `[10,20,30]`. Cập nhật giá trị ở khóa 10 không tự chuyển khóa đó tới cuối.
+**Answer:** `list(d)` is `[30,10,20]`; `sorted(d)` is `[10,20,30]`. Updating the value for key 10 does not move key 10 to the end.
 
-### Bài 8 — N:M và tính duy nhất
+### Exercise 8 — N:M and Uniqueness
 
-Đầu vào có các cặp `(101,7),(101,7),(101,8),(102,7)`. Nếu mô hình chỉ cần biết **tập học viên thuộc từng khóa**, hãy xây map `course_id → set(learner_id)`. Nếu cần giữ **mọi lượt đăng ký**, kết quả set có còn đủ không?
+Input pairs `(101,7),(101,7),(101,8),(102,7)`. If the model only needs the **set of learners per course**, build `course_id → set(learner_id)`. If **every enrollment event** must be preserved, is the set result sufficient?
 
-**Đáp án:** `{7:{101,102},8:{101}}`. Set không lưu số lần xuất hiện của `(101,7)` nên không đủ nếu hai lần xuất hiện là hai sự kiện hợp lệ khác nhau.
+**Answer:** `{7:{101,102},8:{101}}`. A set discards duplicate `(101,7)` counts, so it is insufficient if both occurrences are valid distinct events.
 
-### Bài 9 — Đếm đúng trong SQL
+### Exercise 9 — Counting Properly in SQL
 
-Bảng `enrollment` có ba hàng với `course_id` lần lượt là `7,7,8`. `SELECT course_id FROM enrollment` trả bao nhiêu hàng; `SELECT DISTINCT course_id FROM enrollment` trả bao nhiêu mã? Làm sao yêu cầu thứ tự tăng dần?
+Table `enrollment` has three rows with `course_id` values `7,7,8`. How many rows does `SELECT course_id FROM enrollment` return; how many IDs does `SELECT DISTINCT course_id FROM enrollment` return? How do you request ascending order?
 
-**Đáp án:** truy vấn đầu trả 3 hàng, truy vấn `DISTINCT` trả 2 mã phân biệt. Thêm `ORDER BY course_id` để có thứ tự tăng dần được đặc tả.
+**Answer:** The first query returns 3 rows; `DISTINCT` returns 2 distinct IDs. Add `ORDER BY course_id` to specify ascending order.
 
-### Bài 10 — Xác thực đồng thời
+### Exercise 10 — Concurrent Validation
 
-Hai yêu cầu cùng kiểm tra một cặp `(learner_id, course_id)` chưa có rồi cùng chèn bản ghi. Vì sao một set trong mỗi tiến trình không đủ? Cần ràng buộc nào ở cơ sở dữ liệu?
+Two requests simultaneously check that `(learner_id, course_id)` is absent and both insert rows. Why is an in-process set per instance insufficient? What database constraint is needed?
 
-**Đáp án:** các bản sao set không đồng bộ và việc kiểm tra–chèn không tự nguyên tử giữa các tiến trình. Cần ràng buộc duy nhất như `PRIMARY KEY (learner_id, course_id)` nếu nghiệp vụ cấm cặp trùng; ứng dụng xử lý kết quả xung đột phù hợp.
+**Answer:** Local sets are unsynchronized across instances and check-then-insert is non-atomic. A uniqueness constraint like `PRIMARY KEY (learner_id, course_id)` is needed if duplicates are forbidden; the app handles conflict outcomes cleanly.
 
-### Bài 11 — Tính độ phức tạp
+### Exercise 11 — Complexity Analysis
 
-So sánh cách tìm một ID trong list dài `n` với việc kiểm tra thành viên trong hash set. Điều kiện nào cần nêu khi phát biểu `O(1)` cho set?
+Compare finding an ID in a list of length `n` against checking membership in a hash set. What conditions must be stated when claiming `O(1)` for a set?
 
-**Đáp án:** list thường tìm tuyến tính `O(n)`, còn hash set có tra cứu **`O(1)` trung bình/kỳ vọng** theo giả định hash và phép so sánh phù hợp. Không nên tuyên bố mọi trường hợp xấu đều `O(1)`.
+**Answer:** Lists typically scan linearly in `O(n)`, while hash sets have **`O(1)` average/expected** lookup under suitable hash and comparison assumptions. Never claim worst-case `O(1)` unconditionally.
 
-### Bài 12 — Chuẩn hóa khóa
+### Exercise 12 — Key Normalization
 
-Một hệ thống quy định mã khóa học **không phân biệt chữ hoa/chữ thường** và bỏ khoảng trắng hai đầu. Hai đầu vào `" CS101 "` và `"cs101"` phải được xử lý thành mấy khóa? Nếu hệ thống khác quy định ID phân biệt hoa/thường, ta có thể áp dụng cùng cách xử lý không?
+A system defines course codes as **case-insensitive** with leading/trailing spaces stripped. How many keys should `" CS101 "` and `"cs101"` produce? If another system defines case-sensitive IDs, can the same normalization be reused?
 
-**Đáp án:** theo hợp đồng đầu tiên, cả hai chuẩn hóa về một mã `"cs101"`, nên có **một khóa**. Không tự áp dụng cho hệ thống thứ hai vì có thể làm hai ID hợp lệ bị gộp nhầm.
+**Answer:** Under the first contract, both normalize to `"cs101"`, yielding **one key**. Do not apply it to the second system, as it would merge two valid distinct IDs.
 
-## 18. Bảng kiểm trước khi dùng set hoặc map trong hệ thống
+## 18. Checklist Before Using a Set or Map in a System
 
-1. **Đơn vị duy nhất:** phần tử, khóa, cặp ID hay sự kiện được xem là trùng khi nào?
-2. **Quan hệ bằng nhau:** đã xác định kiểu khóa, chuẩn hóa Unicode, chữ hoa/thường và khoảng trắng phù hợp chưa?
-3. **Kiểu cấu trúc:** cần list, set, multiset, map hay phối hợp nhiều kiểu?
-4. **Khóa và giá trị:** có nhớ rằng **khóa map duy nhất nhưng giá trị có thể trùng** không?
-5. **Chính sách trùng:** gặp dữ liệu đầu vào cùng khóa thì reject, replace, merge hay keep-first?
-6. **Giá trị thiếu:** có phân biệt không có khóa với khóa đã có giá trị `None`/null/rỗng không?
-7. **Thứ tự:** cần vị trí, thứ tự xuất hiện đầu tiên, thứ tự chèn hay thứ tự sắp xếp?
-8. **Tương tác hệ thống:** JSON array/object, SQL `ORDER BY` và `DISTINCT` có tuân đúng hợp đồng khi truyền dữ liệu không?
-9. **Dữ liệu đa trị:** `map → set` có làm mất tần suất, trạng thái, thời điểm hoặc lịch sử không?
-10. **Hiệu năng:** có phân biệt hash `O(1)` trung bình với trường hợp xấu, thời gian sort và bộ nhớ dự trữ không?
-11. **Bền vững và đồng thời:** ràng buộc `UNIQUE`/`PRIMARY KEY` có được áp dụng tại nguồn sự thật, không chỉ trong bộ nhớ không?
-12. **Kiểm chứng:** đã thử đầu vào rỗng, dữ liệu lặp, khóa khác cùng giá trị, khóa thiếu, thứ tự không tăng và cập nhật cạnh tranh chưa?
+1. **Unit of uniqueness:** when are two elements, keys, ID pairs, or events considered duplicates?
+2. **Equality relation:** are key types, Unicode normalization, case sensitivity, and whitespace properly specified?
+3. **Structure choice:** do you need list, set, multiset, map, or a combination?
+4. **Keys vs. values:** did you remember that **map keys are unique while values may repeat**?
+5. **Duplicate policy:** on colliding input keys, reject, replace, merge, or keep first?
+6. **Missing vs. empty/null:** do you distinguish absent keys from keys holding `None`/null/empty values?
+7. **Order:** do you need positional order, first-seen order, insertion order, or sorted order?
+8. **System interoperability:** do JSON arrays/objects and SQL `ORDER BY`/`DISTINCT` obey the contract across boundaries?
+9. **Multi-valued data:** does `map → set` lose frequency, status, timestamps, or history?
+10. **Performance:** did you distinguish average `O(1)` hashing from worst cases, sort times, and memory overhead?
+11. **Durability and concurrency:** are `UNIQUE`/`PRIMARY KEY` constraints enforced at the source of truth, not merely in memory?
+12. **Verification:** did you test empty inputs, duplicates, distinct keys sharing values, missing keys, unsorted orders, and concurrent updates?
 
-**Ghi nhớ:** **tập hợp** trả lời «phần tử nào thuộc tập» và loại bản sao trùng theo quan hệ bằng nhau; **ánh xạ** trả lời «khóa này gắn với giá trị nào» và giữ **mỗi khóa tối đa một giá trị**, nhưng **không cấm các khóa khác nhau cùng giá trị**. **Tính duy nhất** và **thứ tự** là hai hợp đồng độc lập: cần nói rõ trùng theo tiêu chuẩn nào, giữ thứ tự chèn hay sắp xếp theo thuộc tính nào, rồi thực hiện nhất quán trong cấu trúc dữ liệu, thuật toán, JSON, SQL và các cập nhật đồng thời.
+**Remember:** a **set** answers "which elements belong to the collection" and eliminates duplicates per equality; a **map** answers "which value is bound to this key" and keeps **at most one value per key**, while **not forbidding distinct keys from sharing values**. **Uniqueness** and **ordering** are independent contracts: specify what counts as duplicate and whether to keep insertion order or sort by a specific attribute, then enforce them consistently across data structures, algorithms, JSON, SQL, and concurrent updates.

@@ -1,31 +1,31 @@
-# Kiến trúc ACK và trách nhiệm quản lý control plane trên Alibaba Cloud
+# ACK Architecture and Control Plane Management Responsibilities on Alibaba Cloud
 
-Khi triển khai 20 dịch vụ container bằng Kubernetes, đội vận hành phải duy trì một nơi nhận lệnh triển khai, lưu trạng thái mong muốn, đặt Pod lên node và khôi phục Pod khi có lỗi. Nơi đó là **Kubernetes control plane**. Tự dựng cụm Kubernetes đồng nghĩa tự vận hành các thành phần này. **Container Service for Kubernetes (ACK)** cung cấp lựa chọn **managed control plane**, để đội ứng dụng tập trung hơn vào workload và tài nguyên xử lý thực tế.
+When deploying 20 containerized services with Kubernetes, the operations team must maintain a place to receive deployment commands, store desired state, place Pods onto nodes, and recover Pods when failures occur. That place is the **Kubernetes control plane**. Self-building a Kubernetes cluster means operating these components yourself. **Container Service for Kubernetes (ACK)** provides a **managed control plane** option so application teams can focus more on workloads and actual compute resources.
 
-Bài thuộc chương **Nền tảng container ACK** của mô-đun **CLOUD_PROVIDERS_ALIBABA**. Người học sẽ liên hệ kiến trúc Kubernetes với ECS, VPC, RAM, OSS, RDS, load balancing, logging, bảo mật, co giãn và kiểm soát chi phí khi xây dựng hệ thống Alibaba Cloud. Mục tiêu không chỉ là tạo cluster được, mà là biết **cái gì do Alibaba Cloud chịu trách nhiệm**, **cái gì khách hàng phải quản trị**, và **điều gì xảy ra khi một phần kiến trúc gặp sự cố**.
+This lesson belongs to the **ACK Container Platform** chapter of the **CLOUD_PROVIDERS_ALIBABA** module. Learners will connect Kubernetes architecture with ECS, VPC, RAM, OSS, RDS, load balancing, logging, security, scaling, and cost control when building Alibaba Cloud systems. The goal is not only to be able to create a cluster, but to know **what Alibaba Cloud is responsible for**, **what the customer must administer**, and **what happens when a part of the architecture fails**.
 
-> **Phạm vi:** chủ yếu xét **ACK Managed Pro/Basic** và các worker ECS; đề cập ACK Auto Mode, ACS, ECI và ACK Dedicated để làm rõ ranh giới trách nhiệm. Thông tin kỹ thuật dựa trên tài liệu Alibaba Cloud được công bố đến tháng 11/2026. Các giá trị CIDR, namespace, tên resource và kích thước cụm trong ví dụ đều là giả định; region, phiên bản Kubernetes, edition, quota và tính năng phải được xác minh trước khi sử dụng.
+> **Scope:** primarily examines **ACK Managed Pro/Basic** and ECS workers; mentions ACK Auto Mode, ACS, ECI, and ACK Dedicated to clarify responsibility boundaries. Technical information is based on Alibaba Cloud documentation published up to November 2026. CIDR values, namespaces, resource names, and cluster sizes in examples are hypothetical; region, Kubernetes version, edition, quotas, and features must be verified before use.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Chỉ ra hai mặt phẳng của Kubernetes: **control plane** và **data/worker plane**, cùng các dịch vụ Alibaba Cloud bao quanh cluster.
-2. Mô tả đúng vai trò **kube-apiserver, etcd, kube-scheduler, kube-controller-manager và cloud-controller-manager**.
-3. Trình bày quá trình **kubectl apply → API Server → etcd/controller → scheduler → kubelet → Pod Ready** mà không nhầm mục tiêu mong muốn với trạng thái thực tế.
-4. Phân biệt **ACK Managed Pro, Managed Basic, ACK Dedicated, ACK Auto Mode**, cùng quan hệ với ECI/ACS.
-5. Lập ma trận trách nhiệm giữa Alibaba Cloud và khách hàng cho control plane, worker nodes, CNI/CSI, dữ liệu, RBAC, chứng thư, backup và nâng cấp.
-6. Xây dựng kết nối API Server và phân quyền **RAM + Kubernetes RBAC + ServiceAccount** theo nguyên tắc tối thiểu.
-7. Thiết kế khả dụng nhiều zone, kiểm tra control plane và data plane, hiểu phạm vi SLA và giới hạn của cơ chế managed.
-8. Lập kế hoạch kiểm thử, nâng cấp, giám sát, backup ứng dụng, phân tích sự cố và dự toán chi phí cluster.
+1. Identify the two planes of Kubernetes: **control plane** and **data/worker plane**, along with the Alibaba Cloud services surrounding the cluster.
+2. Accurately describe the roles of **kube-apiserver, etcd, kube-scheduler, kube-controller-manager, and cloud-controller-manager**.
+3. Explain the flow **kubectl apply → API Server → etcd/controller → scheduler → kubelet → Pod Ready** without confusing desired state with observed state.
+4. Distinguish between **ACK Managed Pro, Managed Basic, ACK Dedicated, and ACK Auto Mode**, as well as their relationship with ECI/ACS.
+5. Build a shared responsibility matrix between Alibaba Cloud and the customer for control plane, worker nodes, CNI/CSI, data, RBAC, certificates, backups, and upgrades.
+6. Set up API Server connectivity and **RAM + Kubernetes RBAC + ServiceAccount** permissions following the principle of least privilege.
+7. Design multi-zone availability, inspect the control plane and data plane, and understand SLA scope and limitations of the managed mechanism.
+8. Plan testing, upgrades, monitoring, application backups, incident analysis, and cluster cost estimation.
 
-## 2. ACK Managed giải quyết vấn đề nào?
+## 2. What Problem Does ACK Managed Solve?
 
-Kubernetes cần một **hệ thống điều khiển** để nhận yêu cầu người dùng, lưu trạng thái và thực hiện vòng lặp điều hòa (*reconciliation*). Máy chủ chạy ứng dụng thực tế chỉ là một phần của hệ thống.
+Kubernetes needs a **control system** to receive user requests, store state, and execute reconciliation loops. The servers running actual applications are only one part of the system.
 
-Trong **ACK Managed**, Alibaba Cloud triển khai, giám sát và duy trì **control plane**. Khách hàng xây dựng/cấu hình cluster, lựa chọn **worker capacity**, triển khai Pod và chịu trách nhiệm về ứng dụng, dữ liệu, quyền truy cập, network policies và các tài nguyên liên quan. ACK Managed không có nghĩa toàn bộ node, ứng dụng và dữ liệu đều được nhà cung cấp bảo trì miễn phí.
+In **ACK Managed**, Alibaba Cloud deploys, monitors, and maintains the **control plane**. The customer builds/configures the cluster, selects **worker capacity**, deploys Pods, and is responsible for applications, data, access permissions, network policies, and related resources. ACK Managed does not mean that all nodes, applications, and data are maintained by the provider for free.
 
-### 2.1 Kiến trúc tham chiếu
+### 2.1 Reference Architecture
 
 ~~~mermaid
 flowchart TB
@@ -37,7 +37,7 @@ flowchart TB
       CM["kube-controller-manager"] <--> API
       CCM["cloud-controller-manager"] <--> API
     end
-    subgraph DP["DATA PLANE — worker resources trong VPC"]
+    subgraph DP["DATA PLANE — worker resources in VPC"]
       subgraph ZA["Zone A"]
         KA["ECS Node A: kubelet + containerd"]
         PA["orders-api Pod A"]
@@ -62,93 +62,93 @@ flowchart TB
     PB --> RDS
 ~~~
 
-Đây là **sơ đồ logic**, không phải hình mạng chính xác về từng packet. Các thành phần control plane hoạt động trong hạ tầng do ACK quản lý; trong khi các thành phần như **CoreDNS, CNI, CSI, Ingress controller** có thể chạy dạng add-on/Pod liên quan tới data plane và có trách nhiệm vận hành riêng. Việc chúng được cài tự động **không đồng nghĩa có cùng ranh giới trách nhiệm như etcd hoặc kube-apiserver**.
+This is a **logical diagram**, not an exact packet-level network diagram. Control plane components run inside infrastructure managed by ACK; whereas components such as **CoreDNS, CNI, CSI, and Ingress controller** may run as add-ons/Pods related to the data plane and carry their own operational responsibilities. The fact that they are installed automatically **does not mean they share the same responsibility boundary as etcd or kube-apiserver**.
 
-### 2.2 Control plane và data plane khác nhau như thế nào?
+### 2.2 How Do the Control Plane and Data Plane Differ?
 
-| Khía cạnh | Control plane | Data/worker plane |
+| Aspect | Control plane | Data/worker plane |
 | --- | --- | --- |
-| Nhiệm vụ | Tiếp nhận, xác thực, lưu trạng thái, điều phối và ra quyết định | Chạy containers, nhận traffic, mount storage, gọi dependencies |
-| Thành phần điển hình | API Server, etcd, scheduler, controller-manager, CCM | ECS worker, kubelet, containerd, CNI, kube-proxy, Pods |
-| Tiếp nhận lưu lượng gì? | Lệnh kubectl, API watch, controller reconciliation | HTTP/RPC, queue jobs, traffic tới RDS/OSS |
-| Quản lý trong ACK Managed | ACK vận hành phần lõi | Khách hàng quản lý workload/node pools, một phần được tự động hóa |
-| Khi mất kết nối | Không thể tạo/sửa/schedule tài nguyên bình thường | Pod đang chạy **có thể** tiếp tục phục vụ, nhưng còn phụ thuộc network, node và dependencies |
-| Giám sát | API latency/5xx, etcd, scheduler, controller queue | Node Ready, Pod Ready, restart/OOM, p95 HTTP, storage/egress |
+| Responsibility | Receive, authenticate, store state, orchestrate, and make decisions | Run containers, receive traffic, mount storage, call dependencies |
+| Typical components | API Server, etcd, scheduler, controller-manager, CCM | ECS worker, kubelet, containerd, CNI, kube-proxy, Pods |
+| What traffic does it receive? | kubectl commands, API watch, controller reconciliation | HTTP/RPC, queue jobs, traffic to RDS/OSS |
+| Management in ACK Managed | ACK operates the core components | Customer manages workloads/node pools, partially automated |
+| When disconnected | Cannot create/modify/schedule resources normally | Running Pods **may** continue serving, depending on network, nodes, and dependencies |
+| Monitoring | API latency/5xx, etcd, scheduler, controller queue | Node Ready, Pod Ready, restart/OOM, p95 HTTP, storage/egress |
 
-**Một nhầm lẫn thường gặp:** nếu API Server tạm không truy cập được, các Pod đã chạy **không đồng loạt tắt ngay**. Kubernetes data plane có thể còn phục vụ traffic trên node đang khỏe, nhưng **deploy mới, scale theo scheduler, cập nhật endpoint và thao tác điều khiển** có thể bị gián đoạn. Không được suy ngược rằng dịch vụ chắc chắn hoạt động bình thường trong suốt sự cố control plane; điều đó còn phụ thuộc DNS/Ingress/controller, node và ứng dụng.
+**A common misconception:** if the API Server becomes temporarily unreachable, already running Pods **do not all shut down immediately**. The Kubernetes data plane may continue serving traffic on healthy nodes, but **new deployments, scheduler-driven scaling, endpoint updates, and control operations** may be disrupted. Do not assume backwards that the service is guaranteed to operate normally throughout a control plane outage; that also depends on DNS/Ingress/controllers, nodes, and the application.
 
-## 3. Các thành phần cốt lõi của control plane
+## 3. Core Components of the Control Plane
 
-### 3.1 kube-apiserver: cổng vào của Kubernetes
+### 3.1 kube-apiserver: The Gateway to Kubernetes
 
-**kube-apiserver** cung cấp Kubernetes REST API cho kubectl, CI/CD, controller, kubelet và các operator. Đây là nơi:
+**kube-apiserver** provides the Kubernetes REST API for kubectl, CI/CD, controllers, kubelet, and operators. It is where:
 
-- Kiểm tra **authentication** của request.
-- Kiểm tra **authorization** qua RBAC và các cơ chế được cấu hình.
-- Thực hiện **admission control**, kiểm tra schema, validation và admission webhooks.
-- Lưu/đọc các tài nguyên Kubernetes thông qua lớp lưu trữ etcd.
-- Cung cấp watch/list để controllers và kubelet theo dõi các thay đổi.
+- Request **authentication** is verified.
+- **Authorization** is checked via RBAC and configured mechanisms.
+- **Admission control**, schema checks, validation, and admission webhooks are executed.
+- Kubernetes resources are stored/read through the etcd storage layer.
+- Watch/list mechanisms are provided for controllers and kubelet to track changes.
 
-Một request **kubectl apply** thành công có nghĩa API đã **chấp nhận/cập nhật đối tượng mong muốn**; không có nghĩa Pod đã start hoặc ứng dụng đã Ready. API latency cao có thể làm controller phản hồi chậm, ảnh hưởng deploy, HPA và các thành phần theo dõi trạng thái.
+A successful **kubectl apply** request means the API has **accepted/updated the desired object**; it does not mean the Pod has started or the application is Ready. High API latency can slow down controller responses, affecting deployments, HPA, and status-tracking components.
 
-**Trong ACK Managed:** Alibaba Cloud vận hành, harden, theo dõi và nâng cấp các API Server replicas. Người dùng kiểm soát **ai được gọi API**, endpoint được mở ở đâu, RBAC, admission webhook và payload/tần suất request của chính ứng dụng.
+**In ACK Managed:** Alibaba Cloud operates, hardens, monitors, and upgrades the API Server replicas. Users control **who is allowed to call the API**, where the endpoint is exposed, RBAC, admission webhooks, and the payload/request rate of their own applications.
 
-### 3.2 etcd: kho trạng thái nhất quán của cluster
+### 3.2 etcd: The Consistent State Store of the Cluster
 
-**etcd** là hệ thống key-value phân tán lưu dữ liệu trạng thái Kubernetes: Deployments, Pods, Services, Secrets dưới dạng cấu hình đối tượng, node metadata và metadata của các resource mở rộng. etcd không lưu toàn bộ container image hoặc nội dung file trên PVC/RDS.
+**etcd** is a distributed key-value store that holds Kubernetes state data: Deployments, Pods, Services, Secrets as object configurations, node metadata, and metadata of extended resources. etcd does not store entire container images or file contents on PVC/RDS.
 
-- Khi người dùng cập nhật Deployment, API Server ghi trạng thái mong muốn vào etcd.
-- Controllers đọc thay đổi và điều hòa thực tế theo trạng thái mong muốn.
-- Thiếu dung lượng hoặc độ trễ cao ở etcd ảnh hưởng API responsiveness và tốc độ điều phối.
-- Secret là tài nguyên Kubernetes có thể được lưu trong etcd; người dùng phải cấu hình quyền, cơ chế mã hóa/secret management theo yêu cầu, **không coi etcd managed đồng nghĩa mọi Secret đã được bảo vệ đủ**.
+- When a user updates a Deployment, the API Server writes the desired state into etcd.
+- Controllers read the changes and reconcile observed state toward desired state.
+- Insufficient storage or high latency in etcd affects API responsiveness and orchestration speed.
+- Secrets are Kubernetes resources that can be stored in etcd; users must configure permissions and encryption/secret management mechanisms as required—**do not assume managed etcd means every Secret is already sufficiently protected**.
 
-**Trong ACK Managed:** Alibaba Cloud vận hành etcd, các bản sao và phục hồi hạ tầng control plane theo chế độ dịch vụ. **Khách hàng vẫn phải backup Kubernetes application manifests, cấu hình nghiệp vụ và dữ liệu trên PVC/RDS/OSS.** Không có quyền truy cập trực tiếp tới etcd managed như khi SSH vào cụm tự dựng.
+**In ACK Managed:** Alibaba Cloud operates etcd, its replicas, and control plane infrastructure recovery according to the service tier. **Customers must still back up Kubernetes application manifests, business configurations, and data on PVC/RDS/OSS.** There is no direct access to managed etcd like SSHing into a self-built cluster.
 
-### 3.3 kube-scheduler: chọn node cho Pod mới
+### 3.3 kube-scheduler: Selecting Nodes for New Pods
 
-Scheduler xem các **Pod chưa được gán node**, đánh giá tài nguyên còn trống, requests/limits, topology, taints/tolerations, affinity/anti-affinity và các chính sách scheduling khác, rồi đưa ra quyết định **binding Pod tới node**.
+The scheduler watches **unassigned Pods**, evaluates available resources, requests/limits, topology, taints/tolerations, affinity/anti-affinity, and other scheduling policies, and then makes a **binding decision assigning the Pod to a node**.
 
-Ví dụ Pod cần **2 vCPU/4 GiB** nhưng chỉ còn node với 1 vCPU khả dụng thì Pod có thể **Pending**, dù cluster vẫn có nhiều node trạng thái Ready. Scheduler không tạo tài nguyên compute từ hư không; phải có **node autoscaler** hoặc **ECI/ACS virtual capacity** phù hợp để đáp ứng.
+For example, if a Pod needs **2 vCPU/4 GiB** but only nodes with 1 vCPU available remain, the Pod may stay **Pending**, even though the cluster still has many nodes in Ready state. The scheduler does not create compute resources out of thin air; an appropriate **node autoscaler** or **ECI/ACS virtual capacity** must be in place to fulfill demand.
 
-**Trong ACK Managed:** ACK vận hành scheduler lõi. Người dùng xác định **requests/limits, placement rules, autoscaling policy, quota và cấu hình node pools**. Nếu người dùng viết node affinity chỉ cho một zone hết hàng, đó là vấn đề cấu hình workload, không được giải quyết chỉ nhờ control plane managed.
+**In ACK Managed:** ACK operates the core scheduler. Users define **requests/limits, placement rules, autoscaling policies, quotas, and node pool configurations**. If a user writes node affinity targeting only a single out-of-stock zone, that is a workload configuration issue and will not be solved merely by having a managed control plane.
 
-### 3.4 kube-controller-manager: vòng lặp điều hòa
+### 3.4 kube-controller-manager: The Reconciliation Loop
 
-Controller-manager chứa các Kubernetes controllers theo dõi trạng thái và sửa chênh lệch:
+Controller-manager houses Kubernetes controllers that monitor state and fix discrepancies:
 
 ~~~text
 Deployment spec: replicas = 3
 Observed state:   2 Pods Ready
-Controller:       tạo/điều phối Pod còn thiếu
-Scheduler:        chọn node còn sức chứa
-Kubelet:          khởi tạo container trên node đó
-Observed state:   đạt 3 Pods Ready nếu image, network, app đều khỏe
+Controller:       creates/orchestrates the missing Pod
+Scheduler:        selects a node with remaining capacity
+Kubelet:          starts the container on that node
+Observed state:   reaches 3 Pods Ready if image, network, and app are healthy
 ~~~
 
-Các controllers không bảo đảm có đủ compute, không tự sửa lỗi image pull, không tạo dữ liệu RDS bị mất. Nếu một Pod liên tục crash, controller có thể tiếp tục thay/restart; đó là **tín hiệu cần điều tra**, không phải thành công của HA.
+Controllers do not guarantee sufficient compute, do not automatically fix image pull errors, and do not recreate lost RDS data. If a Pod crashes repeatedly, the controller may keep replacing/restarting it; that is a **signal requiring investigation**, not a sign of successful HA.
 
-### 3.5 cloud-controller-manager (CCM): cầu nối với tài nguyên đám mây
+### 3.5 cloud-controller-manager (CCM): Bridge to Cloud Resources
 
-CCM và các thành phần tích hợp cloud cho phép Kubernetes tương tác với tài nguyên Alibaba Cloud, tùy cấu hình:
+CCM and cloud integration components enable Kubernetes to interact with Alibaba Cloud resources, depending on configuration:
 
-- Nhận dạng node và thông tin topology cloud.
-- Hỗ trợ xử lý một số cloud load balancer/Service và vòng đời liên quan.
-- Đồng bộ route/network hoặc metadata cloud theo tích hợp hiện hành.
-- Tương tác với quyền dịch vụ và API trên cloud.
+- Identifying nodes and cloud topology information.
+- Assisting in handling certain cloud load balancers/Services and their lifecycles.
+- Synchronizing cloud routes/networks or metadata according to the active integration.
+- Interacting with service permissions and cloud APIs.
 
-**Không chỉnh trực tiếp tài nguyên CLB/ECS/VPC do ACK quản lý** chỉ vì chúng hiển thị trong ECS/SLB console: thay đổi ngoài ACK có thể gây **configuration drift**, làm lỗi API Server, mạng Pod hoặc cloud controller và bị reconciler ghi đè. Khi cần sửa, sử dụng **ACK console/OpenAPI, Kubernetes resource hoặc quy trình được tài liệu ACK hỗ trợ**.
+**Do not directly modify CLB/ECS/VPC resources managed by ACK** just because they appear in the ECS/SLB console: changes made outside ACK can cause **configuration drift**, break the API Server, Pod networking, or cloud controller, and be overwritten by the reconciler. When modifications are needed, use the **ACK console/OpenAPI, Kubernetes resources, or procedures supported by ACK documentation**.
 
-### 3.6 Admission webhooks: mở rộng control plane nhưng có rủi ro
+### 3.6 Admission Webhooks: Extending the Control Plane with Risk
 
-Mutating/Validating admission webhook có thể do chính khách hàng triển khai để kiểm tra image policy, labels, quota, security settings, v.v. Chúng nằm trên **đường xử lý API request**, không đơn thuần là một ứng dụng độc lập:
+Mutating/Validating admission webhooks may be deployed by customers themselves to enforce image policies, labels, quotas, security settings, etc. They sit on the **API request processing path**, not merely as an isolated application:
 
-- Nếu webhook mất kết nối và **failurePolicy=Fail**, các request khớp rule có thể bị từ chối.
-- Nếu **failurePolicy=Ignore**, khả năng sẵn sàng tăng nhưng một số kiểm tra policy có thể bị bỏ qua.
-- Webhook quá chậm làm tăng latency API Server, ảnh hưởng rollout và controller.
+- If a webhook loses connectivity and **failurePolicy=Fail**, requests matching the rule may be rejected.
+- If **failurePolicy=Ignore**, availability increases, but some policy checks may be bypassed.
+- An overly slow webhook increases API Server latency, affecting rollouts and controllers.
 
-Với webhook production, phải có replica/health/timeout, phạm vi match tối thiểu, policy kiểm thử và phương án rollback. Alibaba Cloud quản lý API Server **không chịu trách nhiệm sửa logic webhook do khách hàng viết**.
+For production webhooks, there must be replicas/health/timeouts, minimal match scope, policy testing, and a rollback plan. Alibaba Cloud managing the API Server **is not responsible for fixing webhook logic written by the customer**.
 
-## 4. Điều gì xảy ra khi triển khai một Deployment?
+## 4. What Happens When Deploying a Deployment?
 
 ~~~mermaid
 sequenceDiagram
@@ -162,7 +162,7 @@ sequenceDiagram
     participant A as Application readiness
     Dev->>API: kubectl apply -f deployment.yaml
     API->>API: AuthN + RBAC + admission
-    API->>DB: Lưu desired state
+    API->>DB: Store desired state
     API-->>Dev: Resource accepted
     C->>API: Watch Deployment state
     C->>API: Create ReplicaSet / Pod objects
@@ -175,16 +175,16 @@ sequenceDiagram
     K->>API: Pod Ready
 ~~~
 
-Từ chuỗi trên rút ra ba điều:
+Three takeaways emerge from the sequence above:
 
-1. **API request accepted ≠ Pod Running ≠ Pod Ready ≠ giao dịch người dùng thành công.**
-2. ACK chịu trách nhiệm **sức khỏe hệ thống điều khiển**, nhưng khách hàng chịu trách nhiệm **image, registry credentials, requests/limits, health checks, app logs, DNS, service connectivity**.
-3. Nếu Kubernetes resource bị sai (sai label selector, quota, image, Pod security rule), managed control plane vẫn vận hành đúng nhưng ứng dụng có thể **không được triển khai**.
+1. **API request accepted ≠ Pod Running ≠ Pod Ready ≠ user transaction succeeds.**
+2. ACK is responsible for the **health of the control system**, whereas the customer is responsible for **images, registry credentials, requests/limits, health checks, app logs, DNS, and service connectivity**.
+3. If a Kubernetes resource is misconfigured (wrong label selector, quota, image, or Pod security rule), the managed control plane continues operating properly, yet the application may **fail to deploy**.
 
-### Một tập lệnh chỉ đọc để quan sát chuỗi này
+### A Read-Only Command Set to Observe This Flow
 
 ~~~bash
-# Chỉ chạy trên cluster đã được cấp quyền, không thay đổi tài nguyên.
+# Only run on an authorized cluster; does not modify resources.
 kubectl version --client
 kubectl config current-context
 kubectl get nodes -o wide
@@ -194,85 +194,85 @@ kubectl get events -A --sort-by=.metadata.creationTimestamp
 kubectl get --raw='/readyz?verbose'
 ~~~
 
-Lệnh cuối gọi endpoint **readyz** của API Server, cần quyền kết nối/phê duyệt tương ứng và có thể cho kết quả khác khi cluster bị hạn chế truy cập. Hãy kiểm tra **current-context** trước khi dùng kubectl; gửi nhầm lệnh đến production là lỗi vận hành nghiêm trọng.
+The last command calls the API Server's **readyz** endpoint, requires appropriate connectivity/authorization permissions, and may yield different output when cluster access is restricted. Always check **current-context** before using kubectl; sending a command to production by mistake is a serious operational error.
 
-## 5. Các loại cluster và ranh giới control plane
+## 5. Cluster Types and Control Plane Boundaries
 
-| Lựa chọn | Ai vận hành control plane? | Ai vận hành worker/node? | Phù hợp |
+| Option | Who operates the control plane? | Who operates workers/nodes? | Suitable for |
 | --- | --- | --- | --- |
-| **ACK Managed Basic** | Alibaba Cloud | Khách hàng với ECS node pools; có tùy chọn managed nodes | Học tập, kiểm thử, workload nhỏ; hạn mức/SLA theo edition |
-| **ACK Managed Pro** | Alibaba Cloud, kèm tính năng và SLA nâng cao | Khách hàng hoặc managed node pools theo lựa chọn | Production, nhiều ứng dụng, yêu cầu kiểm soát bảo mật/HA |
-| **ACK Managed Pro XL/2XL/4XL** | Alibaba Cloud, có **reserved/preset control plane capacity** | Như Managed Pro | Cụm quy mô lớn, API throughput và scheduling được dự trù |
-| **ACK Auto Mode** | Alibaba Cloud tự động hóa nhiều hoạt động control plane và add-ons | Alibaba Cloud tự động hóa node lifecycle theo cấu hình; khách hàng vẫn quản lý workload | Muốn giảm vận hành cluster/node, vẫn dùng Kubernetes API |
-| **ACK Dedicated (legacy)** | **Khách hàng** quản lý master nodes, API Server, etcd, scheduler | Khách hàng | Cluster cũ; **không còn tạo mới đại trà từ 21/08/2024**, ngoại lệ CloudBox |
-| **ECI/ACS serverless compute** | Không phải một control plane ACK độc lập trong mọi kiểu tích hợp | Alibaba Cloud quản lý compute nền của Pod | Chạy Pod mà không tự vận hành ECS workers |
+| **ACK Managed Basic** | Alibaba Cloud | Customer with ECS node pools; managed nodes option available | Learning, testing, small workloads; limits/SLA per edition |
+| **ACK Managed Pro** | Alibaba Cloud, with advanced features and SLA | Customer or managed node pools by choice | Production, multiple applications, security/HA control requirements |
+| **ACK Managed Pro XL/2XL/4XL** | Alibaba Cloud, with **reserved/preset control plane capacity** | Same as Managed Pro | Large-scale clusters, pre-provisioned API throughput and scheduling |
+| **ACK Auto Mode** | Alibaba Cloud automates many control plane operations and add-ons | Alibaba Cloud automates node lifecycle per configuration; customer still manages workloads | Reducing cluster/node operations while still using Kubernetes APIs |
+| **ACK Dedicated (legacy)** | **Customer** manages master nodes, API Server, etcd, scheduler | Customer | Legacy clusters; **no longer generally available for new creation since 21/08/2024**, except CloudBox exceptions |
+| **ECI/ACS serverless compute** | Not an independent ACK control plane in all integration modes | Alibaba Cloud manages underlying Pod compute | Running Pods without self-operating ECS workers |
 
-### 5.1 Managed Pro so với Basic
+### 5.1 Managed Pro vs. Basic
 
-**Cả hai đều dùng managed control plane**. Khác biệt là tính năng, giới hạn quy mô, khả năng dự trù hiệu năng, bảo mật, SLA và phí. **Pro** hướng production; **Basic** phù hợp học tập và quy mô nhỏ khi không cần các cam kết Pro. Không khẳng định Basic luôn có cùng SLA, thông số API throughput hoặc mọi chức năng của Pro.
+**Both use a managed control plane.** The differences lie in features, scale limits, performance reservation capabilities, security, SLA, and pricing. **Pro** targets production; **Basic** suits learning and small scale when Pro commitments are not needed. Do not claim Basic always has the same SLA, API throughput specs, or every feature of Pro.
 
-**ACK Pro preset control plane** có các mức Pro XL/2XL/4XL để **đặt trước tài nguyên** phục vụ API concurrency và tốc độ scheduling theo gói. Nó không tự tăng số Pods phục vụ request ứng dụng nếu worker capacity, readiness hoặc RDS vẫn nghẽn.
+**ACK Pro preset control plane** offers Pro XL/2XL/4XL tiers to **reserve resources** for API concurrency and scheduling rate according to the package. It does not automatically increase the number of Pods serving application requests if worker capacity, readiness, or RDS remains bottlenecked.
 
-### 5.2 Auto Mode là managed sâu hơn, nhưng không xóa trách nhiệm khách hàng
+### 5.2 Auto Mode Is Deeper Management, Not Zero Customer Responsibility
 
-Theo tài liệu ACK Auto Mode công bố năm 2026, chế độ này tự động hóa **một phần lớn node lifecycle, add-ons, control-plane upgrades và khả năng scale** theo cấu hình. Tuy nhiên khách hàng vẫn quyết định **VPC/network planning, RAM/RBAC, workload manifests, số replicas, PDB, graceful shutdown, dữ liệu, image security và SLO**. Khi chọn Auto Mode, cần kiểm tra khả năng tương thích tính năng, region và chi phí của chế độ.
+According to ACK Auto Mode documentation published in 2026, this mode automates **a large portion of node lifecycle, add-ons, control-plane upgrades, and scaling capabilities** according to configuration. However, customers still decide **VPC/network planning, RAM/RBAC, workload manifests, replica counts, PDBs, graceful shutdown, data, image security, and SLOs**. When choosing Auto Mode, check feature compatibility, region availability, and mode pricing.
 
-### 5.3 ACK Dedicated và sản phẩm khác
+### 5.3 ACK Dedicated and Other Products
 
-- ACK Dedicated yêu cầu quản trị master/etcd trực tiếp; chỉ cần xét khi duy trì cluster legacy. **Không đề xuất dựng mới ngoài kịch bản ngoại lệ được sản phẩm hỗ trợ**.
-- **ACK Serverless cluster kiểu cũ** không còn cho người dùng mới tạo từ **17/02/2025** theo thông báo sản phẩm; đánh giá **ACS** hoặc ACK Managed kết hợp serverless compute cho dự án mới.
-- **ACK Edge** có điều kiện node/đường truyền riêng; không áp dụng toàn bộ quy tắc network/HA của cluster cloud thông thường mà không đọc hướng dẫn Edge.
+- ACK Dedicated requires direct master/etcd administration; only consider it when maintaining legacy clusters. **Do not recommend creating new ones outside product-supported exception scenarios.**
+- **Legacy ACK Serverless clusters** are no longer available for new users to create as of **17/02/2025** per product announcement; evaluate **ACS** or ACK Managed combined with serverless compute for new projects.
+- **ACK Edge** has distinct node and connectivity conditions; do not apply all cloud cluster network/HA rules blindly without reading the Edge guide.
 
-## 6. Ma trận trách nhiệm chia sẻ: ai thực sự phải làm gì?
+## 6. Shared Responsibility Matrix: Who Must Actually Do What?
 
-| Hạng mục | Alibaba Cloud trong ACK Managed | Khách hàng / Platform team |
+| Item | Alibaba Cloud in ACK Managed | Customer / Platform Team |
 | --- | --- | --- |
-| Hạ tầng control plane | Cấp/duy trì compute, storage, networking cho API Server/etcd/controllers | Chọn edition/SLA, cấu hình cluster, quan sát mức dịch vụ |
-| API Server, scheduler, controller-manager, etcd | Triển khai, hardening, monitoring, lifecycle, patches và chứng thư lõi | Không sửa trực tiếp component runtime; dùng API/config được hỗ trợ |
-| Availability của control plane | Multi-replica và triển khai theo zone khả dụng | Chọn region/edition; quản lý API load, webhook và automation gây quá tải |
-| Control-plane upgrades | Cung cấp quy trình, precheck và thực thi nâng cấp theo gói | Lập lịch, sửa deprecated APIs, quyết định nâng cấp, kiểm thử workloads |
-| Worker ECS nodes | Cung cấp dịch vụ ECS và công cụ node pool | Chọn type/image/zone, quota, network, OS/kubelet lifecycle theo node-pool mode |
-| Managed node pool | Tự động hóa vá OS/kubelet theo cấu hình hỗ trợ | Cấu hình policy, image, maintenance, kiểm tra rollout; custom OS image cần quản lý patch thủ công |
-| CNI, CSI, CoreDNS, Ingress và add-ons | Cung cấp phiên bản/tích hợp theo sản phẩm; hỗ trợ O&M cho loại managed add-on phù hợp | Bật/tắt, cấu hình, sizing, network/storage policy, phiên bản và health |
-| RBAC, kubeconfig, ServiceAccount, RAM | Cung cấp cơ chế xác thực/ủy quyền và công cụ thu hồi | Cấp đúng quyền, xoay/thu hồi credentials, xét namespace và audit |
-| Container images và supply chain | ACR/registry/tooling theo sản phẩm lựa chọn | Quét image, ký/ghim digest, kiểm tra dependencies, secrets và quyền image pull |
-| Workload, readiness, HPA, PDB | Cung cấp Kubernetes APIs | Viết manifest và cấu hình, min replicas, graceful shutdown, autoscaling |
-| Dữ liệu ứng dụng | RDS/OSS/NAS/cloud disk theo SLA dịch vụ tương ứng | Schema, consistency, backup, retention, restore, RPO/RTO |
-| Quan sát/audit | ACK tích hợp SLS/Managed Prometheus/CloudMonitor | Bật dịch vụ, retention, cảnh báo, ứng phó sự cố và chi phí |
-| DR đa region | Cung cấp VPC/CEN/DNS/LB và các dịch vụ cần thiết | Thiết kế replication, failover, recovery tests và data residency |
+| Control plane infrastructure | Provision/maintain compute, storage, networking for API Server/etcd/controllers | Select edition/SLA, configure cluster, monitor service level |
+| API Server, scheduler, controller-manager, etcd | Deploy, harden, monitor, lifecycle, patches, and core certificates | Do not directly modify runtime components; use supported APIs/configs |
+| Control plane availability | Multi-replica and deployed across available zones | Choose region/edition; manage API load, webhooks, and automation causing overload |
+| Control-plane upgrades | Provide workflows, prechecks, and execute upgrades per plan | Schedule, fix deprecated APIs, decide upgrade timing, test workloads |
+| Worker ECS nodes | Provide ECS service and node pool tooling | Choose type/image/zone, quotas, network, OS/kubelet lifecycle per node-pool mode |
+| Managed node pool | Automate OS/kubelet patching per supported configuration | Configure policies, images, maintenance, inspect rollouts; custom OS images require manual patch management |
+| CNI, CSI, CoreDNS, Ingress, and add-ons | Provide versions/integrations per product; support O&M for applicable managed add-ons | Enable/disable, configure, size, network/storage policies, versions, and health |
+| RBAC, kubeconfig, ServiceAccount, RAM | Provide authN/authZ mechanisms and revocation tools | Grant least-privilege permissions, rotate/revoke credentials, review namespaces and audit |
+| Container images and supply chain | ACR/registry/tooling per selected product | Scan images, sign/pin digests, check dependencies, secrets, and image pull permissions |
+| Workload, readiness, HPA, PDB | Provide Kubernetes APIs | Author manifests and configurations, min replicas, graceful shutdown, autoscaling |
+| Application data | RDS/OSS/NAS/cloud disk per respective service SLA | Schema, consistency, backup, retention, restore, RPO/RTO |
+| Observability/audit | ACK integrates SLS/Managed Prometheus/CloudMonitor | Enable services, retention, alerts, incident response, and cost control |
+| Multi-region DR | Provide VPC/CEN/DNS/LB and required services | Design replication, failover, recovery tests, and data residency |
 
-**Mô hình trách nhiệm là theo từng lớp**, không phải chia đều một nửa. ACK quản lý thành phần hạ tầng không thay cho **SRE of application**, IAM administrator hoặc DBA.
+**The responsibility model is layered**, not split evenly down the middle. ACK managing infrastructure components does not replace an **application SRE**, IAM administrator, or DBA.
 
-### 6.1 Managed node pool có thay trách nhiệm OS không?
+### 6.1 Does a Managed Node Pool Replace OS Responsibility?
 
-Với **managed node pools**, Alibaba Cloud có thể tự động hóa vá lỗ hổng OS và nâng cấp kubelet theo **policy do người dùng chọn**, kết hợp Security Center. Tuy nhiên:
+With **managed node pools**, Alibaba Cloud can automate OS vulnerability patching and kubelet upgrades according to a **user-selected policy**, integrated with Security Center. However:
 
-- Node-pool policy không đảm bảo mọi lần maintenance không ảnh hưởng ứng dụng.
-- Ứng dụng cần **nhiều replica, PDB, drain/terminationGracePeriod, readiness/liveness probes** để chịu việc node được thay/vá.
-- **Custom OS image** có thể yêu cầu người dùng tự vá OS; không giả định gói managed lo toàn bộ software do mình cài.
-- Người vận hành vẫn phải theo dõi lỗi patch, version skew, node Ready, disk pressure và cloud quota.
+- Node-pool policies do not guarantee that every maintenance window will have zero impact on applications.
+- Applications need **multiple replicas, PDBs, drain/terminationGracePeriod, and readiness/liveness probes** to withstand node replacement/patching.
+- **Custom OS images** may require users to patch the OS themselves; do not assume the managed package handles all software you install.
+- Operators must still monitor patch failures, version skew, node Ready status, disk pressure, and cloud quotas.
 
-## 7. Tính sẵn sàng cao: control plane HA không phải application HA
+## 7. High Availability: Control Plane HA Is Not Application HA
 
-### 7.1 Control plane do ACK Managed bố trí
+### 7.1 Control Plane Layout in ACK Managed
 
-Tài liệu kiến trúc HA của Alibaba Cloud cho biết các thành phần lõi managed có **ít nhất hai API Server replicas và ba etcd replicas**. Ở vùng hỗ trợ nhiều zone, chúng được bố trí **multi-AZ**; ở nơi chỉ có một zone, hệ thống dựa trên các node/replicas riêng. ACK chịu trách nhiệm health monitoring và cơ chế vận hành của những bản sao này.
+Alibaba Cloud HA architecture documentation states that managed core components have **at least two API Server replicas and three etcd replicas**. In regions supporting multiple zones, they are arranged **multi-AZ**; in single-zone locations, the system relies on separate nodes/replicas. ACK is responsible for health monitoring and operational mechanisms of these replicas.
 
-Điều đó tăng khả năng chịu lỗi của **Kubernetes API** nhưng không có nghĩa:
+This increases fault tolerance of the **Kubernetes API**, but does not mean:
 
-- Mọi yêu cầu kubectl không bao giờ bị timeout hoặc rate limited.
-- Một cluster/region không thể gặp sự cố diện rộng.
-- Pod trên ECS ở **một zone duy nhất** vẫn phục vụ được khi zone đó hỏng.
-- Data backend như RDS/OSS/Redis có cùng bản sao và recovery policy.
+- Every kubectl request will never time out or be rate-limited.
+- A cluster/region can never suffer a widespread outage.
+- Pods on ECS in a **single zone** will continue serving when that zone fails.
+- Data backends such as RDS/OSS/Redis share the same replicas and recovery policy.
 
-### 7.2 Data plane phải được thiết kế độc lập
+### 7.2 The Data Plane Must Be Designed Independently
 
-Đối với ứng dụng orders-api:
+For the orders-api application:
 
 ~~~mermaid
 flowchart TB
   USER["Client"] --> LB["ALB"]
-  subgraph VPC["VPC tại một region"]
+  subgraph VPC["VPC in a region"]
     subgraph AZ1["Zone A"]
       A["ECS Node A"] --> PA["orders-api Pod A"]
     end
@@ -288,81 +288,81 @@ flowchart TB
   CP -. "Desired state / scheduling" .-> B
 ~~~
 
-Các điều kiện workload phải đáp ứng:
+Requirements that workloads must meet:
 
-1. **ReplicaCount ≥ 2** cho thành phần cần HA, phân bố giữa các node/zone theo topology spread hoặc pod anti-affinity.
-2. **PodDisruptionBudget (PDB)** để hạn chế số replica bị ngắt đồng thời trong drain/upgrade tự nguyện; PDB không ngăn tất cả sự cố bất ngờ.
-3. **Readiness probe** phản ánh khả năng phục vụ thật; **liveness probe** dùng để khôi phục process treo, tránh cấu hình quá nhạy gây restart liên tục.
-4. **Graceful shutdown** để hoàn tất request/commit offset và drain kết nối.
-5. **Cluster autoscaler/virtual node** được cấu hình đủ công suất; HPA tăng replicas nhưng vẫn Pending nếu không có node đủ CPU/RAM.
-6. **Database/storage HA và backup** phù hợp RPO/RTO; node HA không thay thế dữ liệu HA.
+1. **ReplicaCount ≥ 2** for components requiring HA, distributed across nodes/zones via topology spread or pod anti-affinity.
+2. **PodDisruptionBudget (PDB)** to limit the number of replicas disrupted simultaneously during voluntary drains/upgrades; PDB does not prevent all unexpected outages.
+3. **Readiness probe** reflecting true serving capability; **liveness probe** used to recover hung processes, avoiding overly aggressive settings that cause continuous restarts.
+4. **Graceful shutdown** to finish in-flight requests/commit offsets and drain connections.
+5. **Cluster autoscaler/virtual nodes** configured with sufficient capacity; HPA increases replicas, yet Pods remain Pending if no node has enough CPU/RAM.
+6. **Database/storage HA and backups** matching RPO/RTO; node HA does not replace data HA.
 
-### 7.3 Kịch bản lỗi và hậu quả
+### 7.3 Failure Scenarios and Consequences
 
-| Sự cố | Control plane | Pod/traffic | Hướng xử lý |
+| Incident | Control plane | Pods/traffic | Handling approach |
 | --- | --- | --- | --- |
-| Một API Server replica lỗi | ACK tự phục hồi theo HA design | Thường không cần dừng toàn workload; có thể có API latency | Theo dõi API error/health |
-| API Server endpoint không truy cập | kubectl, controller/scheduler có thể gián đoạn | Một số Pods cũ có thể tiếp tục chạy | Kiểm tra CLB, DNS, ACL, VPC, auth |
-| Một worker ECS mất | Control plane còn khỏe | Pods trên node mất; controllers reschedule nếu có capacity | Node pool + zone spread + replicas |
-| VPC/vSwitch route sai | API/node kết nối bị ảnh hưởng | Pod network, image pull, RDS có thể lỗi | Kiểm tra SG/route/CNI/PrivateZone |
-| RDS outage | Control plane có thể hoàn toàn khỏe | API trả lỗi nếu dependency thiết yếu không sẵn sàng | Database HA/DR, app retry/circuit breaker |
-| Admission webhook lỗi | API request tạo/sửa resource có thể bị deny/timeout | Các Pod hiện có có thể tiếp tục | Webhook HA, timeout, failure policy |
-| Region outage | Control/data plane cùng region có thể không sẵn sàng | Dịch vụ mất nếu không có DR | Multi-region replication, GTM/DNS failover, backup/restore |
+| One API Server replica fails | ACK self-heals per HA design | Usually does not stop entire workload; may cause API latency | Monitor API errors/health |
+| API Server endpoint unreachable | kubectl, controllers/scheduler may be disrupted | Some existing Pods may continue running | Check CLB, DNS, ACL, VPC, auth |
+| One worker ECS is lost | Control plane remains healthy | Pods on that node are lost; controllers reschedule if capacity exists | Node pool + zone spread + replicas |
+| Misconfigured VPC/vSwitch route | API/node connectivity affected | Pod network, image pull, RDS may fail | Check SG/route/CNI/PrivateZone |
+| RDS outage | Control plane may be completely healthy | API returns errors if essential dependency is unavailable | Database HA/DR, app retry/circuit breaker |
+| Admission webhook failure | API requests to create/modify resources may be denied/timed out | Existing Pods may continue | Webhook HA, timeout, failure policy |
+| Region outage | Control/data planes in the same region may be unavailable | Service down without DR | Multi-region replication, GTM/DNS failover, backup/restore |
 
-## 8. Kết nối tới API Server: private CLB, public endpoint và DNS
+## 8. Connecting to the API Server: Private CLB, Public Endpoint, and DNS
 
-### 8.1 Private API endpoint
+### 8.1 Private API Endpoint
 
-Khi tạo ACK Managed cluster, dịch vụ tạo một **private-facing Classic Load Balancer (CLB)** dành cho **Kubernetes API Server**. Kubelet, kube-proxy và các công cụ trong VPC kết nối tới địa chỉ/API Server endpoint thích hợp. Đây là **cổng quản trị Kubernetes**, không phải ALB phục vụ HTTP của ứng dụng.
+When creating an ACK Managed cluster, the service creates a **private-facing Classic Load Balancer (CLB)** for the **Kubernetes API Server**. Kubelet, kube-proxy, and tools inside the VPC connect to the appropriate API Server address/endpoint. This is the **Kubernetes management gateway**, not an ALB serving application HTTP traffic.
 
-**Không xóa, tắt hoặc đổi listener của CLB dành cho API Server bằng ECS/SLB console**: đây là thành phần do ACK sử dụng, xóa sai có thể khiến cluster không truy cập được và rất khó khôi phục. Tài liệu ACK cảnh báo rõ không sửa tài nguyên cloud được quản lý trực tiếp khi chưa có quy trình hỗ trợ.
+**Do not delete, stop, or alter the listener of the CLB used for the API Server via the ECS/SLB console**: this is a component used by ACK, and deleting it improperly can render the cluster inaccessible and very difficult to recover. ACK documentation explicitly warns against directly modifying managed cloud resources without a supported procedure.
 
-### 8.2 Public API endpoint
+### 8.2 Public API Endpoint
 
-Khi cần kubectl từ Internet, có thể mở **public API endpoint** thông qua EIP gắn với CLB của API Server, nếu cluster/region cho phép. Hạn chế:
+When kubectl access from the Internet is required, a **public API endpoint** can be enabled via an EIP bound to the API Server's CLB, if allowed by the cluster/region. Constraints:
 
-- Ưu tiên **private access** qua VPN/Express Connect/bastion có kiểm soát thay vì mở API công khai.
-- Nếu bật public, giới hạn **IP nguồn**, yêu cầu credentials phù hợp và bật audit.
-- API Server dùng **port 6443** trong tài liệu ACK.
-- **Quan trọng:** public và private endpoint chia sẻ **cùng CLB**; ACL cấu hình ở listener có thể áp dụng **đồng thời lên cả hai đường**, không thể đặt hai ACL độc lập trên cùng CLB theo cơ chế này.
-- Một ACL whitelist chỉ chứa IP của laptop cá nhân mà bỏ IP/node CIDR có thể vô tình **chặn kubelet/kube-proxy nội bộ**, làm node **NotReady**.
+- Prefer **private access** via VPN/Express Connect/controlled bastion instead of exposing the API publicly.
+- If public access is enabled, restrict **source IPs**, require appropriate credentials, and enable auditing.
+- The API Server uses **port 6443** in ACK documentation.
+- **Important:** public and private endpoints share the **same CLB**; ACLs configured on the listener can apply **simultaneously to both paths**, and two independent ACLs cannot be set on the same CLB under this mechanism.
+- An ACL whitelist containing only a personal laptop's IP while omitting node IPs/CIDRs can inadvertently **block internal kubelet/kube-proxy**, turning nodes **NotReady**.
 
-Không áp dụng rule security/ACL chỉ dựa trên thử nghiệm kubectl từ máy mình mà không kiểm tra đường điều khiển của nodes.
+Do not apply security/ACL rules based solely on testing kubectl from your laptop without verifying the nodes' control path.
 
-### 8.3 API Server hostname và PrivateZone
+### 8.3 API Server Hostname and PrivateZone
 
-Theo thông báo sản phẩm năm 2026, các ACK Managed Basic/Pro cluster mới từ **11/2024** và Kubernetes **1.20+** dùng domain cho kết nối **node → API Server** thay vì chỉ dùng static IP. Dạng domain:
+According to 2026 product announcements, new ACK Managed Basic/Pro clusters from **11/2024** and Kubernetes **1.20+** use a domain name for **node → API Server** connections rather than relying solely on a static IP. Domain format:
 
 ~~~text
 apiserver.<cluster-id>.<region-id>.cs.aliyuncs.com
 ~~~
 
-ACK giải quyết tên này nội bộ qua **PrivateZone** trong VPC. Nếu chỉnh DNS của ECS worker qua DHCP option sets hoặc custom DNS, cần **forward/resolution** cho domain trên qua DNS nội bộ được chỉ định trong tài liệu, nếu không node có thể mất kết nối control plane.
+ACK resolves this name internally via **PrivateZone** inside the VPC. If customizing ECS worker DNS through DHCP option sets or custom DNS, you must **forward/resolve** the domain above via the internal DNS specified in the documentation; otherwise nodes may lose connection to the control plane.
 
-**Điểm thực hành:** khi một loạt node bất ngờ NotReady sau thay DNS, hãy kiểm tra **name resolution từ node** trước khi restart cả cluster. Không cố thay API Server hostname do ACK cấp.
+**Practical tip:** when a batch of nodes suddenly turns NotReady after DNS changes, check **name resolution from the nodes** before restarting the whole cluster. Do not attempt to change the ACK-assigned API Server hostname.
 
-## 9. Xác thực và phân quyền: RAM, RBAC, ServiceAccount
+## 9. Authentication and Authorization: RAM, RBAC, ServiceAccount
 
-ACK có **ít nhất hai lớp phân quyền** cần phân biệt:
+ACK has **at least two authorization layers** to distinguish:
 
-1. **Alibaba Cloud RAM**: ai được quản lý tài nguyên cluster qua ACK console/OpenAPI và cloud resources liên quan.
-2. **Kubernetes RBAC**: người dùng/service account được đọc, tạo, sửa, xóa resource nào bên trong cluster hoặc namespace.
+1. **Alibaba Cloud RAM**: who is allowed to manage cluster resources via the ACK console/OpenAPI and related cloud resources.
+2. **Kubernetes RBAC**: which users/service accounts are allowed to read, create, modify, or delete resources inside a cluster or namespace.
 
-Một người có RAM permission xem cluster **không tự có quyền sửa mọi Deployment** nếu RBAC không cấp. Ngược lại, một kubeconfig với RBAC quá rộng bị lộ có thể nguy hiểm ngay cả khi người sở hữu gốc không còn dùng RAM account.
+Someone with RAM permission to view a cluster **does not automatically have permission to modify every Deployment** unless RBAC grants it. Conversely, an exposed kubeconfig with overly broad RBAC can remain dangerous even if the original owner no longer uses the RAM account.
 
-### 9.1 Quyền điều hành theo vai trò
+### 9.1 Operational Permissions by Role
 
-| Persona | RAM quyền nên có | Kubernetes RBAC nên có |
+| Persona | Recommended RAM permissions | Recommended Kubernetes RBAC |
 | --- | --- | --- |
-| Platform administrator | Quản trị ACK cluster/node pool trong phạm vi cần thiết | cluster-admin hoặc quyền hẹp theo tác vụ, được kiểm toán |
-| Developer team A | Xem cluster/được phép truy cập cần thiết | CRUD Deployment/Pod/ConfigMap trong **namespace team-a**, không cấp quản trị cluster |
-| CI/CD deployer | Chỉ truy cập cluster cụ thể theo pipeline | Apply/rollout trong namespace đúng, không sửa ClusterRoleBinding |
-| Auditor/Security | Đọc cấu hình, audit logs | get/list/watch các tài nguyên phù hợp, tránh đọc Secrets nếu không cần |
-| Application Pod | Runtime identity theo workload | ServiceAccount rất hẹp; Cloud API dùng RRSA/STS phù hợp |
+| Platform administrator | Administer ACK clusters/node pools within needed scope | cluster-admin or narrowly scoped operational permissions, audited |
+| Developer team A | View cluster / required access permissions | CRUD Deployment/Pod/ConfigMap in **namespace team-a**, no cluster admin grant |
+| CI/CD deployer | Access only specific clusters per pipeline | Apply/rollout in target namespace, cannot modify ClusterRoleBinding |
+| Auditor/Security | Read configuration, audit logs | get/list/watch appropriate resources, avoid reading Secrets unless necessary |
+| Application Pod | Workload runtime identity | Very narrow ServiceAccount; Cloud APIs via appropriate RRSA/STS |
 
-**RBAC không có rule Deny giống RAM policies**: Role/ClusterRole chủ yếu liệt kê quyền được Allow; không được cấp thì không có quyền. Hãy chọn **Role/RoleBinding** trong namespace khi có thể, tránh **ClusterRoleBinding tới cluster-admin** vì tiện.
+**RBAC does not have Deny rules like RAM policies**: Roles/ClusterRoles mainly list Allowed permissions; anything not granted is denied. Prefer **Role/RoleBinding** within a namespace whenever possible, and avoid **ClusterRoleBinding to cluster-admin** out of convenience.
 
-### 9.2 Ví dụ Kubernetes Role và RoleBinding
+### 9.2 Example Kubernetes Role and RoleBinding
 
 ~~~yaml
 apiVersion: v1
@@ -401,55 +401,55 @@ metadata:
   namespace: team-a
 ~~~
 
-Manifest minh họa **Kubernetes RBAC thuần** và chỉ grant đối tượng **ServiceAccount deployer**, **không trực tiếp cấp quyền cho RAM user**. Việc ánh xạ RAM user/role sang Kubernetes identities cần dùng cơ chế ACK **Authorizations** được hỗ trợ. Cũng không gắn ServiceAccount deployer vào mọi Pod ứng dụng; workload runtime nên dùng ServiceAccount khác có ít quyền hơn.
+This manifest illustrates **pure Kubernetes RBAC** and grants permissions only to **ServiceAccount deployer**; it **does not directly grant permissions to a RAM user**. Mapping RAM users/roles to Kubernetes identities requires using the supported ACK **Authorizations** mechanism. Likewise, do not attach the deployer ServiceAccount to every application Pod; workload runtimes should use a separate ServiceAccount with fewer privileges.
 
-### 9.3 Kubeconfig là credential nhạy cảm
+### 9.3 Kubeconfig Is a Sensitive Credential
 
-- File **kubeconfig** chứa endpoint, chứng thư/token hoặc thông tin xác thực; không commit lên Git, log CI hoặc gửi qua chat.
-- Thu hồi credential ngay khi có nghi ngờ lộ; phân quyền theo namespace/service ownership.
-- **Xóa RAM user/role không tự động thu hồi mọi quyền trong kubeconfig cũ** theo tài liệu ACK. Khi offboarding, phải **revoke kubeconfig và dọn RBAC bindings** liên quan theo quy trình.
-- Kubernetes ServiceAccount token và RAM STS role cho Pod là hai loại danh tính khác nhau. Nếu Pod cần OSS/RDS/API Alibaba Cloud, cân nhắc **RRSA/workload identity** theo sản phẩm, tránh gắn AccessKey dài hạn trong ConfigMap/Secret hoặc image.
+- A **kubeconfig** file contains endpoints, certificates/tokens, or authentication credentials; do not commit it to Git, CI logs, or send it over chat.
+- Revoke credentials immediately upon suspected exposure; scope permissions by namespace/service ownership.
+- **Deleting a RAM user/role does not automatically revoke all permissions in old kubeconfigs** according to ACK documentation. During offboarding, you must **revoke kubeconfigs and clean up related RBAC bindings** per procedure.
+- A Kubernetes ServiceAccount token and a RAM STS role for a Pod are two different identity types. If a Pod needs OSS/RDS/Alibaba Cloud APIs, consider **RRSA/workload identity** per product support, and avoid embedding long-lived AccessKeys in ConfigMaps/Secrets or images.
 
-### 9.4 Admission + namespace quota
+### 9.4 Admission + Namespace Quotas
 
-Khách hàng nên thiết lập **ResourceQuota, LimitRange, Pod security/admission policies và namespace separation** để tránh một nhóm dùng hết năng lực. Chúng hoạt động ở lớp Kubernetes API/control plane, nhưng **không được Alibaba Cloud tự thiết kế đúng cho ứng dụng của bạn**. Admission webhook do tổ chức viết cần có HA và kiểm thử vì lỗi webhook có thể chặn request.
+Customers should configure **ResourceQuota, LimitRange, Pod security/admission policies, and namespace separation** to prevent one team from exhausting capacity. These operate at the Kubernetes API/control plane layer, yet **Alibaba Cloud does not automatically design them correctly for your application**. Organization-authored admission webhooks require HA and testing because webhook failures can block requests.
 
-## 10. Chuẩn bị tạo ACK Managed cluster an toàn
+## 10. Preparing to Create a Secure ACK Managed Cluster
 
-### 10.1 Kế hoạch trước khi tạo
+### 10.1 Pre-Creation Planning
 
-| Quyết định | Ví dụ minh họa | Lý do |
+| Decision | Illustrative example | Rationale |
 | --- | --- | --- |
-| Region | Singapore (ap-southeast-1) | Data residency, latency, giá, vùng hỗ trợ |
-| Edition | ACK Managed Pro | Production cần SLA và khả năng quan sát/control-plane capacity |
-| Kubernetes version | Phiên bản đang được ACK hỗ trợ | CNI/CSI/Helm, API compatibility, security patches |
-| VPC | 10.40.0.0/16 | Ranh giới mạng, kết nối RDS/OSS/private endpoint |
-| vSwitch | Zone A 10.40.1.0/24; Zone B 10.40.2.0/24 | Worker HA, đủ IP cho ENI/Pod |
-| CNI | Terway hoặc Flannel theo nhu cầu | Pod IPAM, NetworkPolicy, hiệu năng/vận hành |
-| Service CIDR / Pod CIDR | Dải tách biệt với VPC/on-prem | Tránh overlap và route blackhole |
-| API endpoint | Private; public tắt nếu không cần | Giảm bề mặt tấn công |
-| Node pool | Ít nhất hai zone, instance type phù hợp | Tính sẵn sàng và capacity |
-| RAM roles/RBAC | Platform, developer, CI/CD tách quyền | Least privilege |
-| Add-ons | CoreDNS, ingress, CSI, logging, CNI | Nền ứng dụng thực tế |
-| Backup & observability | SLS, Prometheus, RDS/OSS backup | Giám sát/restore, phát hiện drift |
+| Region | Singapore (ap-southeast-1) | Data residency, latency, pricing, supported zones |
+| Edition | ACK Managed Pro | Production requires SLA and observability/control-plane capacity |
+| Kubernetes version | Version currently supported by ACK | CNI/CSI/Helm, API compatibility, security patches |
+| VPC | 10.40.0.0/16 | Network boundary, connectivity to RDS/OSS/private endpoints |
+| vSwitch | Zone A 10.40.1.0/24; Zone B 10.40.2.0/24 | Worker HA, sufficient IPs for ENIs/Pods |
+| CNI | Terway or Flannel as needed | Pod IPAM, NetworkPolicy, performance/operations |
+| Service CIDR / Pod CIDR | Ranges separate from VPC/on-prem | Avoid overlap and route blackholes |
+| API endpoint | Private; public disabled if unnecessary | Reduce attack surface |
+| Node pool | At least two zones, suitable instance types | Availability and capacity |
+| RAM roles/RBAC | Separate platform, developer, CI/CD permissions | Least privilege |
+| Add-ons | CoreDNS, ingress, CSI, logging, CNI | Foundation for real applications |
+| Backup & observability | SLS, Prometheus, RDS/OSS backup | Monitoring/restore, drift detection |
 | Cost tags | project=orders, env=lab/prod, owner=platform | Cost allocation, inventory |
 
-Lưu ý: với **Terway**, Pod IP có thể tiêu thụ dải địa chỉ VPC/vSwitch theo mode; với **Flannel** và các CNI khác, cách cấp IP/route khác. Không cấp vSwitch quá nhỏ nếu nhóm dự định chạy nhiều Pods/ENIs; kiểm tra CIDR cả các môi trường hybrid liên vùng.
+Note: with **Terway**, Pod IPs may consume VPC/vSwitch address space depending on mode; with **Flannel** and other CNIs, IP/route allocation differs. Do not provision overly small vSwitches if the team plans to run many Pods/ENIs; verify CIDRs across connected hybrid environments as well.
 
-### 10.2 Quy trình khởi tạo ở mức khái niệm
+### 10.2 Conceptual Provisioning Workflow
 
-1. Chuẩn bị VPC, vSwitch nhiều zone, security group, NAT/egress theo yêu cầu, RAM service-linked roles.
-2. Trong **ACK Console → Clusters → Create Cluster**, chọn **ACK Managed** và edition/version được hỗ trợ.
-3. Chọn VPC/vSwitch, CNI, Service CIDR, endpoint API Server và các tùy chọn bảo mật.
-4. Tạo/node pools hoặc chọn managed nodes theo yêu cầu; chọn image, instance types, labels/taints, zone distribution.
-5. Bật các add-ons cần thiết; xác minh chúng đã khỏe và có thể kéo image.
-6. Cấu hình RAM/RBAC, kubeconfig phù hợp; kiểm tra API Server private endpoint và audit.
-7. Triển khai một workload stateless lab, kiểm tra Pod Ready/Service/Ingress từ cả hai zone.
-8. Xác nhận CloudMonitor/Prometheus/SLS, cost tags và backup policy trước production.
+1. Prepare VPC, multi-zone vSwitches, security groups, NAT/egress as required, and RAM service-linked roles.
+2. In **ACK Console → Clusters → Create Cluster**, select **ACK Managed** and a supported edition/version.
+3. Choose VPC/vSwitches, CNI, Service CIDR, API Server endpoint, and security options.
+4. Create node pools or select managed nodes as needed; choose image, instance types, labels/taints, and zone distribution.
+5. Enable required add-ons; verify they are healthy and able to pull images.
+6. Configure RAM/RBAC and appropriate kubeconfigs; verify the API Server private endpoint and auditing.
+7. Deploy a stateless lab workload and verify Pod Ready/Service/Ingress from both zones.
+8. Confirm CloudMonitor/Prometheus/SLS, cost tags, and backup policies before production.
 
-**Không coi nhấn Create thành công là production ready.** Một cluster có control plane khỏe vẫn có thể không có worker capacity, CNI lỗi, thiếu NAT cho image pull hoặc RDS không cho kết nối từ Pod.
+**Do not treat clicking Create successfully as production ready.** A cluster with a healthy control plane can still lack worker capacity, suffer CNI failures, lack NAT for image pulls, or have RDS block Pod connections.
 
-### 10.3 Ví dụ deployment stateless có các probe
+### 10.3 Example Stateless Deployment with Probes
 
 ~~~yaml
 apiVersion: apps/v1
@@ -505,62 +505,62 @@ spec:
       app: orders-api
 ~~~
 
-**Cảnh báo:** registry.example.com là placeholder; manifest trên cần **namespace team-a**, image/credentials có thật, node capacity và readiness path do ứng dụng cung cấp. **PDB minAvailable=2** giúp hạn chế gián đoạn tự nguyện khi có ba Pods khỏe, nhưng **không bảo vệ** khỏi lỗi đồng thời của hai node, node preemption hoặc outage vùng. Muốn phân bố zone, bổ sung **topologySpreadConstraints/anti-affinity** với labels/zone topology có thật.
+**Warning:** `registry.example.com` is a placeholder; the manifest above requires the **team-a namespace**, real image/credentials, node capacity, and readiness paths implemented by the application. **PDB minAvailable=2** helps limit voluntary disruptions when three Pods are healthy, but **does not protect** against simultaneous failure of two nodes, node preemption, or a zone outage. To distribute across zones, add **topologySpreadConstraints/anti-affinity** using real zone topology labels.
 
-## 11. Nâng cấp control plane và worker nodes
+## 11. Upgrading the Control Plane and Worker Nodes
 
-Kubernetes có vòng đời phiên bản và các API bị deprecate. Mặc dù Alibaba Cloud **thực hiện** việc nâng cấp control plane trong ACK Managed, khách hàng vẫn phải chuẩn bị và quyết định thời điểm nâng cấp theo khả năng ứng dụng.
+Kubernetes has a version lifecycle and deprecated APIs. Even though Alibaba Cloud **executes** the control plane upgrade in ACK Managed, customers must still prepare and decide upgrade timing based on application readiness.
 
-### 11.1 Quy trình đúng
+### 11.1 Proper Workflow
 
-1. Xác nhận phiên bản Kubernetes hiện tại, ngày hết hỗ trợ và **đích upgrade** được ACK cung cấp.
-2. Chạy **ACK upgrade precheck**: deprecated APIs, component compatibility, cloud resources, node OS/runtime, storage/network.
-3. Sao lưu **application configuration và persistent data**; xuất manifests/GitOps state và thử restore theo yêu cầu RPO/RTO.
-4. Kiểm tra availability: Pod replicas, PDB, autoscaling headroom, các zone, ALB backend health, SLS/Prometheus.
-5. **Nâng cấp control plane qua ACK console/OpenAPI** được hỗ trợ; theo dõi sự kiện/API latency.
-6. **Nâng cấp node pools** theo batch, drain/pause theo chính sách và kiểm tra ứng dụng sau mỗi đợt.
-7. Xác nhận controller/CSI/CNI/CoreDNS/Ingress compatibility; đo end-to-end SLO và sửa workload nếu dùng API không tương thích.
+1. Verify the current Kubernetes version, end-of-support date, and **upgrade targets** provided by ACK.
+2. Run the **ACK upgrade precheck**: deprecated APIs, component compatibility, cloud resources, node OS/runtime, storage/network.
+3. Back up **application configurations and persistent data**; export manifests/GitOps state and test restores against RPO/RTO requirements.
+4. Check availability: Pod replicas, PDBs, autoscaling headroom, zones, ALB backend health, SLS/Prometheus.
+5. **Upgrade the control plane via supported ACK console/OpenAPI**; monitor events and API latency.
+6. **Upgrade node pools** in batches, draining/pausing per policy and verifying applications after each wave.
+7. Confirm controller/CSI/CNI/CoreDNS/Ingress compatibility; measure end-to-end SLOs and fix workloads using incompatible APIs.
 
-### 11.2 Phân biệt hành vi control plane và node upgrade
+### 11.2 Distinguishing Control Plane and Node Upgrade Behavior
 
-| Công việc | Alibaba Cloud | Người dùng |
+| Task | Alibaba Cloud | User |
 | --- | --- | --- |
-| Nâng phiên bản kube-apiserver, scheduler, etcd components | Thực thi theo lộ trình ACK | Chọn/đặt lịch, precheck, theo dõi tác động API |
-| Nâng cấp kubelet/container runtime | ACK tooling/managed node pool hỗ trợ | Chọn policy, giám sát drain/replacement, xử lý custom images |
-| Deprecated Kubernetes APIs | Cảnh báo qua precheck/docs | **Sửa manifests, Helm charts, operators, admission webhooks** |
-| Đảm bảo Pods chịu node drain | Không tự sửa app | Replicas, readiness, PDB, lifecycle hooks, graceful shutdown |
-| Backup dữ liệu ứng dụng | Công cụ ACK/Cloud Backup/OSS có thể hỗ trợ | Quyết định dữ liệu nào cần backup, retention, test restore |
-| Rollback Kubernetes version | **Không mặc định được đảm bảo** | Xây dựng contingency/cluster migration/DR trước nâng cấp |
+| Upgrading kube-apiserver, scheduler, etcd components | Executes per ACK workflow | Choose/schedule window, run precheck, monitor API impact |
+| Upgrading kubelet/container runtime | Supported via ACK tooling/managed node pools | Choose policy, monitor drain/replacement, handle custom images |
+| Deprecated Kubernetes APIs | Warns via precheck/docs | **Fix manifests, Helm charts, operators, admission webhooks** |
+| Ensuring Pods tolerate node drain | Does not fix apps automatically | Replicas, readiness, PDBs, lifecycle hooks, graceful shutdown |
+| Application data backup | ACK/Cloud Backup/OSS tools may assist | Decide which data to back up, retention, restore tests |
+| Kubernetes version rollback | **Not guaranteed by default** | Build contingency/cluster migration/DR plan before upgrading |
 
-**Chính sách version skew cập nhật từ 07/07/2026:** đối với ACK Managed cluster **Kubernetes 1.30 trở lên**, tài liệu cho phép **control plane trước kubelet thấp nhất tối đa hai minor versions** trong quá trình nâng cấp theo điều kiện hỗ trợ; node pool có thể nâng trực tiếp tới phiên bản control plane. Không áp dụng cơ học quy tắc này cho bản Kubernetes cũ hoặc khác edition. Chỉ làm theo đích upgrade và precheck hiện tại của ACK.
+**Version skew policy updated as of 07/07/2026:** for ACK Managed clusters on **Kubernetes 1.30 or later**, documentation allows the **control plane to be up to two minor versions ahead of the lowest kubelet** during upgrades under supported conditions; node pools can upgrade directly to the control plane version. Do not mechanically apply this rule to older Kubernetes versions or other editions. Always follow current ACK upgrade targets and prechecks.
 
-**Rủi ro khi thay đổi control plane parameters:** Pro edition có giao diện cấu hình một số tham số kube-apiserver/scheduler/controller. Chỉnh sai có thể **restart control plane** và gây downtime API. Không tự truy cập/patch manifest control plane hay thay đổi tham số IaaS ngoài giao diện ACK được hỗ trợ.
+**Risk of modifying control plane parameters:** Pro edition offers an interface to configure certain kube-apiserver/scheduler/controller parameters. Misconfiguration can **restart the control plane** and cause API downtime. Do not attempt to directly access/patch control plane manifests or alter IaaS parameters outside the supported ACK interface.
 
-## 12. Giám sát control plane, data plane và application
+## 12. Monitoring Control Plane, Data Plane, and Application
 
-### 12.1 Ba lớp telemetry
+### 12.1 Three Layers of Telemetry
 
-| Lớp | Chỉ số & dấu hiệu | Công cụ/dữ liệu tham khảo |
+| Layer | Metrics & signals | Reference tools/data |
 | --- | --- | --- |
 | **Control plane** | API latency, request rate, 4xx/5xx, etcd health/size/latency, scheduler throughput, controller queue | ACK Managed Pro control-plane dashboards, Managed Service for Prometheus, SLS |
 | **Data plane** | Node Ready/NotReady, CPU/memory/disk pressure, kubelet, CNI, CoreDNS, CSI, image pulls | CloudMonitor, ack-node-problem-detector, Kubernetes events, Prometheus |
-| **Ứng dụng** | Pod Ready, restarts/OOMKilled, HTTP 5xx, p95/p99, queue backlog, DB errors | ALB metrics, SLS application logs, tracing/APM, synthetic probes |
+| **Application** | Pod Ready, restarts/OOMKilled, HTTP 5xx, p95/p99, queue backlog, DB errors | ALB metrics, SLS application logs, tracing/APM, synthetic probes |
 
-**Không lấy một metric duy nhất làm bằng chứng cluster khỏe**: API Server 200 nhưng Pods CrashLoopBackOff vẫn là outage; Pods Running nhưng CoreDNS lỗi có thể không gọi được RDS; ALB healthy nhưng database hỏng có thể khiến mọi request trả 500.
+**Do not treat a single metric as proof of a healthy cluster**: API Server 200 while Pods are in CrashLoopBackOff is still an outage; Running Pods with a broken CoreDNS may fail to reach RDS; a healthy ALB with a broken database can make every request return 500.
 
-### 12.2 Cluster auditing
+### 12.2 Cluster Auditing
 
-ACK có **API Server audit logs**, có thể đưa vào **Simple Log Service (SLS)**:
+ACK provides **API Server audit logs**, which can be sent to **Simple Log Service (SLS)**:
 
-- Ai tạo/xóa Deployment, RoleBinding, Secret hoặc thay đổi quyền.
-- Lệnh/đối tượng nào bị từ chối hoặc gây lỗi admission.
-- Các API request bất thường và dấu vết khi sự cố thay đổi cấu hình.
+- Who created/deleted a Deployment, RoleBinding, Secret, or changed permissions.
+- Which commands/objects were denied or caused admission errors.
+- Anomalous API requests and trails during configuration change incidents.
 
-SLS có **phí dữ liệu và retention**. Khi bật auditing, cần lọc thông tin nhạy cảm, hạn chế quyền đọc log, chọn thời gian giữ và cảnh báo những hành vi rủi ro như **tạo ClusterRoleBinding cluster-admin**, xóa namespace hoặc tắt auditing.
+SLS incurs **data ingestion and retention costs**. When enabling auditing, filter sensitive fields, restrict log read permissions, choose retention periods, and alert on risky actions such as **creating a cluster-admin ClusterRoleBinding**, deleting namespaces, or disabling auditing.
 
-**ActionTrail** ghi nhận thao tác Alibaba Cloud control plane (ACK/OpenAPI, RAM, ECS/SLB) và **Kubernetes API audit** ghi nhận request tới kube-apiserver; đây là **hai nguồn audit khác nhau**, dùng cùng nhau để xác định ai đổi cấu hình.
+**ActionTrail** records Alibaba Cloud control plane operations (ACK/OpenAPI, RAM, ECS/SLB) while **Kubernetes API audit** records requests to kube-apiserver; these are **two different audit sources** used together to determine who changed configurations.
 
-### 12.3 Các câu lệnh chẩn đoán không sửa cluster
+### 12.3 Read-Only Diagnostic Commands Without Modifying the Cluster
 
 ~~~bash
 kubectl cluster-info
@@ -573,62 +573,62 @@ kubectl get --raw='/readyz'
 kubectl get --raw='/livez'
 ~~~
 
-Những lệnh này chỉ đọc và cần kubeconfig/RBAC phù hợp. Trên production, tránh **kubectl get --all-namespaces -o yaml** vào terminal chia sẻ vì có thể lộ thông tin nhạy cảm của cấu hình.
+These commands are read-only and require appropriate kubeconfig/RBAC. In production, avoid running **kubectl get --all-namespaces -o yaml** in a shared terminal as it may expose sensitive configuration details.
 
-## 13. Sự cố điển hình và cách phân tầng điều tra
+## 13. Typical Incidents and Layered Investigation
 
-| Triệu chứng | Lớp nghi ngờ | Kiểm tra trước |
+| Symptom | Suspected layer | Check first |
 | --- | --- | --- |
-| kubectl timeout toàn cluster | API endpoint/CLB/route/DNS/control plane | Private endpoint, CLB/ACL, VPC, API health, ACK status |
-| Laptop không kết nối được, node vẫn Ready | Public endpoint, EIP, IP whitelist, kubeconfig | Kết nối private/public, port 6443 và ACL |
-| Node đột ngột NotReady hàng loạt sau đổi DNS | Node → API Server FQDN resolution | PrivateZone, node DNS/DHCP, đúng cluster VPC |
-| kubectl 403 Forbidden | Kubernetes RBAC hoặc RAM access chain | Caller identity, kubectl auth can-i, Authorizations |
-| kubectl apply thành công nhưng Pod Pending | Scheduler/requests/taints/quota/stock | kubectl describe pod, node allocatable, node autoscaler |
-| Pod Running nhưng Service không trả response | App readiness, labels, endpoints, CNI, SG | Pod Ready, Service selector, logs, NetworkPolicy |
-| Deployment rollout mắc kẹt | ImagePullBackOff, CrashLoopBackOff, quota, PDB | Events, image registry permissions, readiness |
-| HPA tăng replicas nhưng không có capacity | Worker pool/ECI/ACS resource limits | Pending reasons, vSwitch IP, ECS stock, quotas |
-| Upgrade precheck thất bại | Deprecated API, component, OS/runtime | ACK precheck chi tiết và kế hoạch sửa manifests |
-| Control plane khỏe nhưng toàn bộ API người dùng lỗi | RDS/OSS/ALB/network/app | Application/ALB metrics, dependency health, DB connection |
-| SLS không có audit log | Tính năng audit chưa bật/quota/retention | ACK auditing, SLS project/logstore và permissions |
-| Chi phí còn tăng sau khi scale workload về 0 | Cluster Pro management fee, ECS nodes, CLB/NAT/EIP/disk | Bills theo từng sản phẩm, cluster lifecycle và node pools |
+| Cluster-wide kubectl timeout | API endpoint/CLB/route/DNS/control plane | Private endpoint, CLB/ACL, VPC, API health, ACK status |
+| Laptop cannot connect, nodes still Ready | Public endpoint, EIP, IP whitelist, kubeconfig | Private/public connectivity, port 6443, and ACL |
+| Nodes suddenly NotReady en masse after DNS change | Node → API Server FQDN resolution | PrivateZone, node DNS/DHCP, correct cluster VPC |
+| kubectl 403 Forbidden | Kubernetes RBAC or RAM access chain | Caller identity, kubectl auth can-i, Authorizations |
+| kubectl apply succeeds but Pod Pending | Scheduler/requests/taints/quota/stock | kubectl describe pod, node allocatable, node autoscaler |
+| Pod Running but Service returns no response | App readiness, labels, endpoints, CNI, SG | Pod Ready, Service selector, logs, NetworkPolicy |
+| Deployment rollout stuck | ImagePullBackOff, CrashLoopBackOff, quota, PDB | Events, image registry permissions, readiness |
+| HPA scales replicas but no capacity | Worker pool/ECI/ACS resource limits | Pending reasons, vSwitch IPs, ECS stock, quotas |
+| Upgrade precheck fails | Deprecated API, component, OS/runtime | Detailed ACK precheck and manifest remediation plan |
+| Control plane healthy but all user APIs fail | RDS/OSS/ALB/network/app | Application/ALB metrics, dependency health, DB connections |
+| No audit logs in SLS | Auditing not enabled/quota/retention | ACK auditing, SLS project/logstore, and permissions |
+| Costs keep rising after scaling workloads to 0 | Cluster Pro management fee, ECS nodes, CLB/NAT/EIP/disks | Product-by-product bills, cluster lifecycle, and node pools |
 
-**Đường điều tra:** xác định **Region/ClusterId/edition** → **ACK cluster status** → **API Server reachability và auth** → **nodes/CNI/CSI/CoreDNS** → **Pod readiness và workload errors** → **cloud resources và chi phí**. Không chạy các lệnh xóa/khởi động lại CLB/ECS do ACK quản lý khi chưa hiểu nguyên nhân.
+**Investigation path:** identify **Region/ClusterId/edition** → **ACK cluster status** → **API Server reachability and auth** → **nodes/CNI/CSI/CoreDNS** → **Pod readiness and workload errors** → **cloud resources and cost**. Do not run commands to delete/restart ACK-managed CLBs/ECSs before understanding the root cause.
 
-## 14. Backup, khôi phục và DR: managed etcd không thay thế backup ứng dụng
+## 14. Backup, Restore, and DR: Managed etcd Does Not Replace Application Backups
 
-Phải phân biệt **HA của etcd/control plane** với **khôi phục Kubernetes workloads và dữ liệu**:
+Distinguish between **etcd/control plane HA** and **recovering Kubernetes workloads and data**:
 
-| Loại dữ liệu | Nằm ở đâu? | Chủ sở hữu kế hoạch backup |
+| Data type | Where it resides | Backup plan owner |
 | --- | --- | --- |
-| API objects Kubernetes | etcd managed (theo ACK Managed) | Alibaba Cloud vận hành hạ tầng etcd; khách hàng duy trì manifests/GitOps state có thể tái lập |
-| Kubernetes Secrets | Kubernetes API/etcd hoặc secret integration | Khách hàng kiểm soát quyền, encryption policy, vòng đời credential |
-| PersistentVolume | Cloud disk/NAS/CSI tùy cấu hình | Khách hàng đặt snapshot/backup, test restore |
-| Database nghiệp vụ | RDS/PolarDB hoặc DB tự quản | DBA/application owner chọn HA/backup và consistency |
-| Container image | Alibaba Cloud Container Registry (ACR) hoặc registry khác | Nhóm ứng dụng giữ version/digest và quyền image |
-| Application configuration | Git/Helm/ConfigMap/Secret store | Platform/application owner versioning và recovery |
-| Audit logs | SLS/ActionTrail | Security/Platform owner thiết lập retention và quyền |
+| Kubernetes API objects | Managed etcd (per ACK Managed) | Alibaba Cloud operates etcd infrastructure; customer maintains reproducible manifests/GitOps state |
+| Kubernetes Secrets | Kubernetes API/etcd or secret integration | Customer controls permissions, encryption policy, credential lifecycle |
+| PersistentVolume | Cloud disk/NAS/CSI depending on configuration | Customer configures snapshots/backups and tests restores |
+| Business database | RDS/PolarDB or self-managed DB | DBA/application owner chooses HA/backups and consistency |
+| Container images | Alibaba Cloud Container Registry (ACR) or other registry | Application team preserves versions/digests and image permissions |
+| Application configuration | Git/Helm/ConfigMap/Secret store | Platform/application owner manages versioning and recovery |
+| Audit logs | SLS/ActionTrail | Security/Platform owner configures retention and access |
 
-ACK cung cấp công cụ **migrate-controller/backup applications** và có thể kết hợp cloud disk snapshot/Cloud Backup. Tuy nhiên **backup ứng dụng có giới hạn**, ví dụ resource đang bị xóa khi backup hoặc plugin CSI không tương thích. Cần kiểm tra điều kiện và **diễn tập restore sang một cluster khác** thay vì chỉ tin rằng etcd có nhiều replicas.
+ACK provides the **migrate-controller/application backup** tooling and can integrate with cloud disk snapshots/Cloud Backup. However, **application backup has limitations**, such as resources being deleted during backup or incompatible CSI plugins. Check conditions and **rehearse restoring into another cluster** rather than trusting that etcd having multiple replicas is enough.
 
-**Disaster Recovery nhiều region** là thiết kế độc lập: tạo cluster ở region thứ hai, nhân bản dữ liệu ứng dụng, đồng bộ manifests/secrets theo chính sách, chọn network/DNS failover (như Global Traffic Manager), xác định RPO/RTO và diễn tập chuyển vùng.
+**Multi-region Disaster Recovery** is an independent design: provision a cluster in a second region, replicate application data, synchronize manifests/secrets per policy, choose network/DNS failover (such as Global Traffic Manager), define RPO/RTO, and conduct regional failover drills.
 
-## 15. Chi phí ACK: control plane managed có thể vẫn phát sinh phí
+## 15. ACK Costs: A Managed Control Plane Can Still Incur Fees
 
-### 15.1 Những thành phần phải tính
+### 15.1 Components to Account For
 
-| Hạng mục | ACK Managed Pro | ACK Managed Basic |
+| Item | ACK Managed Pro | ACK Managed Basic |
 | --- | --- | --- |
-| **Cluster management fee** | **Có**, tính theo giờ và edition, bao gồm Pro XL tiers khi chọn | **Không thu management fee** theo billing hiện hành |
-| **Worker ECS compute** | Có phí ECS + disk riêng | Có phí ECS + disk riêng |
-| **API Server CLB** | Phí cloud resource riêng | Phí cloud resource riêng |
-| **Public API EIP/NAT** | Theo tài nguyên được cấp/sử dụng | Tương tự |
-| **ALB/CLB/NLB phục vụ ứng dụng** | Theo sản phẩm và traffic | Tương tự |
-| **CNI/VPC egress, storage, backup** | Có thể có phí NAT, EIP, cloud disk, NAS, OSS | Tương tự |
-| **SLS/Prometheus/APM/ACR** | Tùy dịch vụ bật, retention và usage | Tương tự |
+| **Cluster management fee** | **Yes**, billed hourly by edition, including Pro XL tiers when selected | **No management fee** under current billing |
+| **Worker ECS compute** | Separate ECS + disk charges | Separate ECS + disk charges |
+| **API Server CLB** | Separate cloud resource charges | Separate cloud resource charges |
+| **Public API EIP/NAT** | Per provisioned/used resources | Same |
+| **Application ALB/CLB/NLB** | Per product and traffic | Same |
+| **CNI/VPC egress, storage, backup** | May incur NAT, EIP, cloud disk, NAS, OSS fees | Same |
+| **SLS/Prometheus/APM/ACR** | Depends on enabled services, retention, and usage | Same |
 
-**ACK Managed control plane không đồng nghĩa free.** Với Pro, khách hàng trả **cluster management fee**, còn hạ tầng master của Managed không được tính như các ECS master do khách hàng tự vận hành. Trong mô hình Dedicated legacy, các master nodes là ECS của khách hàng và có phí compute.
+**ACK Managed control plane does not mean free.** With Pro, the customer pays a **cluster management fee**, whereas the managed master infrastructure is not billed as self-operated customer master ECS instances. In the legacy Dedicated model, master nodes are customer ECS instances and incur compute charges.
 
-### 15.2 Công thức dự toán
+### 15.2 Estimation Formula
 
 ~~~text
 TCO_ACK_30_days =
@@ -640,40 +640,40 @@ TCO_ACK_30_days =
   + SLS_Prometheus_ACR_and_monitoring
   + Managed_database_and_other_dependencies
 
-Không tính phí bằng cách chỉ nhân số Pods với giá ECS.
+Do not estimate cost by merely multiplying Pod count by ECS price.
 ~~~
 
-Ví dụ **hoàn toàn giả định**, 30 ngày = 720 giờ, một cluster Pro có phí quản lý **0,08 USD/giờ**, ba worker ECS giá **0,10 USD/giờ/worker**:
+**Purely hypothetical example**, 30 days = 720 hours, a Pro cluster with a management fee of **0.08 USD/hour**, three ECS workers at **0.10 USD/hour/worker**:
 
 ~~~text
-Management: 720 × 0,08 = 57,60 USD/tháng
-ECS workers: 3 × 720 × 0,10 = 216,00 USD/tháng
-Tổng hai khoản trên = 273,60 USD/tháng
-Chưa gồm CLB, disk, NAT, ALB, Internet egress, SLS và các sản phẩm khác.
+Management: 720 × 0.08 = 57.60 USD/month
+ECS workers: 3 × 720 × 0.10 = 216.00 USD/month
+Total of those two items = 273.60 USD/month
+Excludes CLB, disks, NAT, ALB, Internet egress, SLS, and other products.
 ~~~
 
-**Không coi số USD minh họa là bảng giá hiện hành.** Dùng **Alibaba Cloud Pricing Calculator**, **Cost Insights** và trang **Expenses and Costs** để kiểm tra đúng edition, region, loại worker và billing method. Khi tắt/xóa workload, các worker nodes, CLB, NAT, EIP, logs hoặc disk còn tồn tại **vẫn có thể phát sinh phí**. Xóa cluster phải kiểm tra tài nguyên phụ trợ và dữ liệu cần giữ lại.
+**Do not treat illustrative USD figures as current pricing.** Use the **Alibaba Cloud Pricing Calculator**, **Cost Insights**, and the **Expenses and Costs** console to verify exact edition, region, worker type, and billing method. After stopping/deleting workloads, remaining worker nodes, CLB, NAT, EIPs, logs, or disks **can still incur charges**. Deleting a cluster requires checking auxiliary resources and data to retain.
 
-## 16. Bài thực hành: xác định ranh giới quản lý cho orders-api
+## 16. Lab Exercise: Defining Management Boundaries for orders-api
 
-**Bối cảnh lab:** nhóm xây hệ thống orders-api trên Alibaba Cloud Singapore, có ACK Managed Pro, hai vSwitch ở hai zone, ALB public, RDS managed, OSS cho file và ba Pods stateless.
+**Lab context:** the team builds an orders-api system on Alibaba Cloud Singapore with ACK Managed Pro, two vSwitches across two zones, a public ALB, managed RDS, OSS for files, and three stateless Pods.
 
-### 16.1 Nhiệm vụ
+### 16.1 Tasks
 
-1. Vẽ sơ đồ có **kube-apiserver, etcd, scheduler, controller-manager, CCM, CLB API**, hai ECS nodes, kubelet/containerd, CNI, CoreDNS, CSI, ALB và RDS/OSS.
-2. Lập bảng phân công **Alibaba Cloud / Platform / Developer / Security / DBA** cho 10 thành phần bất kỳ; ghi rõ ai sửa tham số và ai được quyền xem log.
-3. Giải thích vì sao **kubectl apply thành công** nhưng hai Pods có thể **Pending** vì node thiếu CPU.
-4. Mô tả điều xảy ra khi **API Server tạm mất kết nối**: phần nào có thể vẫn chạy, phần nào khó cập nhật? Không trả lời “cluster chắc chắn dừng”.
-5. Đề xuất cấu hình **private API endpoint**, RAM/RBAC theo namespace, kubeconfig rotation và audit để không phải mở public 6443 cho mọi IP.
-6. Chọn PDB/replica/topology phù hợp để khi một ECS node cần maintenance, API vẫn phục vụ.
-7. Lập kế hoạch **control-plane upgrade + node-pool upgrade** có precheck, rollback/DR plan và kiểm tra deprecated API.
-8. Đưa ra dashboard gồm **API 5xx/p99, etcd latency, Pending Pods, Node Ready, ALB 5xx, RDS connections, SLS audit và hourly cost**.
-9. Thiết kế backup/restore **manifests + RDS data + PVC nếu có**, thử phục hồi ở môi trường khác.
-10. Tính TCO minh họa mục 15; giải thích tại sao **control plane managed** không làm phí ALB/NAT/ECS/disks biến mất.
+1. Draw a diagram containing **kube-apiserver, etcd, scheduler, controller-manager, CCM, API CLB**, two ECS nodes, kubelet/containerd, CNI, CoreDNS, CSI, ALB, and RDS/OSS.
+2. Build an assignment table across **Alibaba Cloud / Platform / Developer / Security / DBA** for any 10 components; clearly state who modifies parameters and who has log read permissions.
+3. Explain why **kubectl apply succeeds** while two Pods can remain **Pending** due to insufficient node CPU.
+4. Describe what happens when the **API Server temporarily loses connectivity**: what can keep running, and what becomes hard to update? Do not answer "the cluster definitely stops."
+5. Propose a configuration for **private API endpoint**, namespace-scoped RAM/RBAC, kubeconfig rotation, and auditing to avoid opening public 6443 to all IPs.
+6. Choose appropriate PDB/replicas/topology so that when one ECS node undergoes maintenance, the API keeps serving.
+7. Plan a **control-plane upgrade + node-pool upgrade** including precheck, rollback/DR plan, and deprecated API checks.
+8. Design a dashboard covering **API 5xx/p99, etcd latency, Pending Pods, Node Ready, ALB 5xx, RDS connections, SLS audit, and hourly cost**.
+9. Design backup/restore for **manifests + RDS data + PVCs if any**, and test recovery in another environment.
+10. Calculate an illustrative TCO per Section 15; explain why a **managed control plane** does not eliminate ALB/NAT/ECS/disk charges.
 
-### 16.2 Kiểm thử chỉ đọc
+### 16.2 Read-Only Verification
 
-Nhóm lab có quyền phù hợp có thể dùng:
+A lab team with appropriate permissions can run:
 
 ~~~bash
 kubectl config current-context
@@ -687,52 +687,52 @@ kubectl auth can-i list pods -n team-a
 kubectl auth can-i create clusterrolebindings
 ~~~
 
-Phần **kubectl auth can-i** chỉ đánh giá quyền của **identity đang dùng**, không sửa cluster. Những lệnh này không đủ để xác nhận lưu lượng Internet hay backup phục hồi thành công; cần thêm **application probes**, audit và drill trong lab. Không chạy lệnh **drain/delete node, delete namespace hoặc sửa CLB** khi chưa có phê duyệt rõ.
+The **kubectl auth can-i** checks only evaluate permissions of the **current identity** without modifying the cluster. These commands are not enough to confirm Internet traffic or backup recovery works; add **application probes**, auditing, and lab drills. Do not run **drain/delete node, delete namespace, or modify CLB** without explicit approval.
 
-### 16.3 Đáp án gợi ý
+### 16.3 Suggested Answers
 
-- **ACK Managed phụ trách control plane**, khách hàng phụ trách workload và hầu hết quyết định node/network/security; managed node pools chỉ tự động hóa phần được cấu hình.
-- **API Server** xác thực/ủy quyền và nhận resources; **etcd** lưu trạng thái, **scheduler** chọn node, **kubelet** khởi động containers. API accepted không đảm bảo Pods Ready.
-- **Control plane HA** có các replicas managed, nhưng **HA của ứng dụng** cần nhiều Pods/nodes/zones, readiness/PDB, load balancer và data backend khỏe.
-- **RAM + RBAC** là hai lớp; ServiceAccount được cấp quyền riêng theo workload. Kubeconfig bị lộ phải thu hồi, không chỉ xóa RAM user.
-- **CLB API Server** không phải ALB ứng dụng; thay đổi ACL sai có thể chặn cả private và public endpoints.
-- **Cluster upgrade** phải đi qua ACK, có precheck và các bước node upgrade được kiểm soát. Deprecated API trong manifests/webhooks thuộc nhóm phát triển khắc phục.
-- **etcd managed không sao lưu được dữ liệu hóa đơn trên RDS/PVC**; vẫn cần ứng dụng/data backup, RPO/RTO và restore drill.
+- **ACK Managed handles the control plane**, while the customer handles workloads and most node/network/security decisions; managed node pools only automate configured portions.
+- **API Server** authenticates/authorizes and accepts resources; **etcd** stores state, **scheduler** selects nodes, and **kubelet** starts containers. API acceptance does not guarantee Pods are Ready.
+- **Control plane HA** uses managed replicas, whereas **application HA** requires multiple Pods/nodes/zones, readiness/PDB, load balancing, and healthy data backends.
+- **RAM + RBAC** are two layers; ServiceAccounts are granted per-workload permissions. Exposed kubeconfigs must be revoked, not just by deleting the RAM user.
+- **API Server CLB** is not the application ALB; incorrect ACL changes can block both private and public endpoints.
+- **Cluster upgrades** must go through ACK with prechecks and controlled node upgrade steps. Deprecated APIs in manifests/webhooks must be remediated by the development team.
+- **Managed etcd does not back up invoice data in RDS/PVCs**; application/data backups, RPO/RTO, and restore drills are still required.
 
-## 17. Các lỗi tư duy cần tránh
+## 17. Thinking Traps to Avoid
 
-| Ngộ nhận | Thực tế |
+| Misconception | Reality |
 | --- | --- |
-| “Managed nghĩa là Alibaba Cloud sửa mọi Pod lỗi.” | Khách hàng chịu trách nhiệm image, config, readiness và logic ứng dụng |
-| “Control plane và worker nodes là cùng một lớp.” | API/etcd/scheduler quản lý trạng thái; workers chạy containers |
-| “ACK Managed miễn phí toàn bộ Kubernetes.” | Pro có cluster management fee và cả Basic/Pro đều có phí cloud resources |
-| “Xóa CLB của API Server sẽ không sao vì ACK tự cấp lại.” | Tài liệu cảnh báo có thể mất API Server và khó/không thể khôi phục |
-| “Kubernetes HPA tự tạo node.” | HPA tăng Pods; node pool/virtual capacity phải đáp ứng |
-| “API Server private thì mọi dữ liệu ứng dụng đã private.” | Ingress, Services, RDS/OSS và worker egress có network/permissions riêng |
-| “Running Pod chứng minh ứng dụng khỏe.” | Cần readiness, application metrics và synthetic transactions |
-| “3 etcd replicas là backup dữ liệu ứng dụng.” | etcd HA cho cluster state, không thay thế backup PVC/RDS/OSS |
-| “Xóa RAM user xong thì kubeconfig cũ mất quyền.” | Cần thu hồi kubeconfig và dọn RBAC bindings |
-| “Pro Auto Mode nghĩa là không cần SRE.” | Khách hàng vẫn quản lý workloads, network, IAM, DR và incident response |
-| “Nâng cấp control plane sẽ tự sửa mọi chart deprecated.” | Nhóm ứng dụng phải kiểm tra API compatibility và rollout |
+| "Managed means Alibaba Cloud fixes every failing Pod." | The customer is responsible for images, configs, readiness, and application logic |
+| "Control plane and worker nodes are the same layer." | API/etcd/scheduler manage state; workers run containers |
+| "ACK Managed makes all of Kubernetes free." | Pro has a cluster management fee, and both Basic/Pro incur cloud resource charges |
+| "Deleting the API Server CLB is fine because ACK will recreate it." | Documentation warns you can lose the API Server and face difficult/impossible recovery |
+| "Kubernetes HPA creates nodes automatically." | HPA scales Pods; node pools/virtual capacity must supply compute |
+| "If the API Server is private, all application data is private." | Ingress, Services, RDS/OSS, and worker egress have their own networks/permissions |
+| "A Running Pod proves the application is healthy." | Requires readiness probes, application metrics, and synthetic transactions |
+| "3 etcd replicas serve as application data backup." | etcd HA protects cluster state, not PVC/RDS/OSS backups |
+| "Deleting a RAM user revokes old kubeconfigs." | Kubeconfigs must be revoked and RBAC bindings cleaned up |
+| "Pro Auto Mode means no SRE is needed." | Customers still manage workloads, networking, IAM, DR, and incident response |
+| "Upgrading the control plane automatically fixes deprecated charts." | Application teams must check API compatibility and rollouts |
 
-## 18. Tài liệu Alibaba Cloud chính thức
+## 18. Official Alibaba Cloud Documentation
 
-Những trang sau là nguồn tra cứu phù hợp cho bài học, theo các tài liệu công bố đến tháng 11/2026. Trước production cần xác minh edition, phiên bản Kubernetes, region, hạn mức, lịch nâng cấp và phí hiện hành:
+The following pages are appropriate reference sources for this lesson, based on documentation published up to November 2026. Before production, verify edition, Kubernetes version, region, quotas, upgrade schedule, and current pricing:
 
-- [ACK — What is Container Service for Kubernetes?](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/product-overview/what-is-ack) — kiến trúc ACK Managed, các thành phần control plane, Pro/Basic/Dedicated.
+- [ACK — What is Container Service for Kubernetes?](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/product-overview/what-is-ack) — ACK Managed architecture, control plane components, Pro/Basic/Dedicated.
 - [ACK — Compare cluster types](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/ack-cluster-overview/) — managed/dedicated, SLA, reserved control plane.
-- [ACK — Shared responsibility model](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/security-and-compliance/shared-responsibility-model) — hạ tầng, nodes, applications, supply-chain và kubeconfig.
-- [ACK — High availability architecture](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/cluster-high-availability-architecture-recommend-configuration) — API Server/etcd replicas và data-plane HA.
-- [ACK — Security architecture overview](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/security-and-compliance/security-system-overview) — TLS/certificates, RBAC và runtime security.
-- [ACK — Configure API Server access control](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/configure-network-acls-for-the-api-server-of-an-ack-cluster) — private CLB, public EIP, port 6443 và shared ACL.
-- [ACK — API Server node connection by domain name](https://www.alibabacloud.com/help/en/ack/product-overview/announcement-of-link-switching-for-node-access-to-the-control-plane-in-ack-managed-clusters) — PrivateZone và node DNS requirements.
-- [ACK — Grant RAM/RBAC permissions](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/grant-rbac-permissions-to-ram-users-or-ram-roles) — xác thực hai lớp.
-- [ACK — Revoke kubeconfig](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/revoke-a-kubeconfig-credential) — offboarding, xử lý credential lộ.
+- [ACK — Shared responsibility model](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/security-and-compliance/shared-responsibility-model) — infrastructure, nodes, applications, supply-chain, and kubeconfig.
+- [ACK — High availability architecture](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/cluster-high-availability-architecture-recommend-configuration) — API Server/etcd replicas and data-plane HA.
+- [ACK — Security architecture overview](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/security-and-compliance/security-system-overview) — TLS/certificates, RBAC, and runtime security.
+- [ACK — Configure API Server access control](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/configure-network-acls-for-the-api-server-of-an-ack-cluster) — private CLB, public EIP, port 6443, and shared ACL.
+- [ACK — API Server node connection by domain name](https://www.alibabacloud.com/help/en/ack/product-overview/announcement-of-link-switching-for-node-access-to-the-control-plane-in-ack-managed-clusters) — PrivateZone and node DNS requirements.
+- [ACK — Grant RAM/RBAC permissions](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/grant-rbac-permissions-to-ram-users-or-ram-roles) — two-layer authentication/authorization.
+- [ACK — Revoke kubeconfig](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/revoke-a-kubeconfig-credential) — offboarding, handling exposed credentials.
 - [ACK — Upgrade clusters](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/upgrade-clusters/) — precheck, control plane/node pools.
-- [ACK — Version-skew update 2026](https://www.alibabacloud.com/help/en/ack/product-overview/product-announcement-announcement-changes-on-optimization-of-ack-cluster-upgrade-strategy) — quy tắc từ 07/07/2026.
-- [ACK — Best practices for container observability](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/observability-best-practices) — control/data/application metrics và Prometheus/SLS.
-- [ACK — Cluster audit logs](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/security-and-compliance/work-with-cluster-auditing) — API audit và chi phí lưu log.
+- [ACK — Version-skew update 2026](https://www.alibabacloud.com/help/en/ack/product-overview/product-announcement-announcement-changes-on-optimization-of-ack-cluster-upgrade-strategy) — rules effective 07/07/2026.
+- [ACK — Best practices for container observability](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/observability-best-practices) — control/data/application metrics and Prometheus/SLS.
+- [ACK — Cluster audit logs](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/security-and-compliance/work-with-cluster-auditing) — API audit and log storage costs.
 - [ACK — Back up and restore applications](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/back-up-and-restore-applications-in-an-ack-cluster) — app resources/PVC backup.
-- [ACK — Billing for ACK managed clusters](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/product-overview/ack-pro-cluster-billing) — Pro management fee và cloud resources.
+- [ACK — Billing for ACK managed clusters](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/product-overview/ack-pro-cluster-billing) — Pro management fee and cloud resources.
 - [ACK — ACK Pro reserved control plane](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/ack-pro-provisioned-control-plane) — Pro XL/2XL/4XL.
-- [ACK — Auto Mode overview](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/auto-mode-overview/) — tự động hóa node và control plane theo mô hình mới.
+- [ACK — Auto Mode overview](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/auto-mode-overview/) — node and control plane automation under the new model.

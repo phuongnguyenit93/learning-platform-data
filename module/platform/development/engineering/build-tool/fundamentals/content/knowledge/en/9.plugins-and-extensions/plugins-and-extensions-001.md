@@ -1,23 +1,23 @@
-# Plugin build là gì và vì sao cần tách khỏi mã ứng dụng
+# What Is a Build Plugin and Why Separate It from Application Code?
 
-Trong một dự án Java, mã ứng dụng mô tả chức năng mà sản phẩm cung cấp cho người dùng. Build logic mô tả cách lấy mã nguồn, biên dịch, kiểm thử, đóng gói, kiểm tra và phân phối sản phẩm đó. Khi dự án lớn dần, build logic có thể chứa nhiều quy tắc và công cụ riêng. Gradle plugin giúp đóng gói những quy tắc này thành một thành phần có thể áp dụng và tái sử dụng.
+In a Java project, application code describes the functionality that the product provides to users. Build logic describes how to fetch source code, compile, test, package, verify, and distribute that product. As a project grows, build logic can contain many custom rules and tools. Gradle plugins help package these rules into an applicable and reusable component.
 
-Plugin build có thể tạo task, cung cấp extension để cấu hình, thêm dependency cho chính build logic, kết nối task vào lifecycle và áp dụng quy ước cho project. Tách plugin khỏi mã ứng dụng giúp trách nhiệm rõ ràng, giảm cấu hình lặp, dễ kiểm thử và cho phép thay đổi quy trình build mà không làm lẫn thư viện dùng khi chạy sản phẩm.
+A build plugin can create tasks, provide extensions for configuration, add dependencies for the build logic itself, wire tasks into the lifecycle, and apply conventions to a project. Separating plugins from application code keeps responsibilities clear, reduces duplicated configuration, simplifies testing, and allows changing the build process without mixing in libraries used at product runtime.
 
-## 1. Plugin build là gì?
+## 1. What Is a Build Plugin?
 
-Gradle plugin là một thành phần mở rộng Gradle. Khi được áp dụng vào một `Project` hoặc một loại đối tượng Gradle phù hợp, plugin có thể thay đổi cách project được cấu hình và những công việc mà build có thể thực hiện.
+A Gradle plugin is an extension component for Gradle. When applied to a `Project` or another suitable Gradle target object, a plugin can change how the project is configured and what work the build can perform.
 
-Một plugin thường thực hiện một hoặc nhiều việc sau:
+A plugin typically performs one or more of the following:
 
-- Đăng ký task mới, chẳng hạn tạo mã nguồn, kiểm tra cấu hình, chạy công cụ phân tích hoặc đóng gói artifact.
-- Tạo extension để người dùng khai báo cấu hình ở build script.
-- Áp dụng plugin khác và kết nối các quy tắc liên quan.
-- Thiết lập convention như source set, thư mục, compiler options hoặc quy tắc kiểm thử.
-- Khai báo dependency mà bản thân build logic cần để thực hiện công việc.
-- Nối task vào các task lifecycle như `check`, `assemble` hoặc `build`.
+- Registers new tasks, such as generating source code, validating configuration, running analysis tools, or packaging artifacts.
+- Creates extensions so users can declare configuration in build scripts.
+- Applies other plugins and wires related rules together.
+- Configures conventions such as source sets, directories, compiler options, or test rules.
+- Declares dependencies that the build logic itself needs to carry out its work.
+- Wires tasks into lifecycle tasks such as `check`, `assemble`, or `build`.
 
-Ví dụ, khi một project khai báo:
+For example, when a project declares:
 
 ```kotlin
 plugins {
@@ -25,21 +25,21 @@ plugins {
 }
 ```
 
-Java Plugin bổ sung mô hình source set, các cấu hình dependency và task phổ biến như `compileJava`, `compileTestJava`, `test`, `jar`, `check` và `build`. Người viết build không cần tự định nghĩa từng task biên dịch và kiểm thử cơ bản.
+The Java Plugin adds the source set model, dependency configurations, and common tasks such as `compileJava`, `compileTestJava`, `test`, `jar`, `check`, and `build`. Build authors do not need to manually define every basic compilation and testing task.
 
-Plugin không phải một lớp Java được ứng dụng gọi trong lúc xử lý nghiệp vụ. Nó là mã chạy trong môi trường Gradle để cấu hình và điều phối quá trình build. Một plugin có thể dùng thư viện Java bên trong để thực hiện công việc, nhưng vai trò của nó thuộc về build system.
+A plugin is not a Java class called by the application during business logic execution. It is code that runs inside the Gradle environment to configure and orchestrate the build process. A plugin may use Java libraries internally to do its work, but its role belongs to the build system.
 
-## 2. Plugin, task và extension có quan hệ như thế nào?
+## 2. How Do Plugins, Tasks, and Extensions Relate?
 
-Ba khái niệm này thường xuất hiện cùng nhau:
+These three concepts often appear together:
 
-| Thành phần | Vai trò |
+| Component | Role |
 |---|---|
-| Plugin | Đóng gói quy tắc mở rộng Gradle và áp dụng chúng vào project. |
-| Task | Đại diện cho một đơn vị công việc có thể được đưa vào task graph và thực thi. |
-| Extension | Cung cấp một vùng cấu hình có tên để người dùng điều chỉnh hành vi plugin. |
+| Plugin | Packages rules that extend Gradle and applies them to a project. |
+| Task | Represents a unit of work that can be placed into the task graph and executed. |
+| Extension | Provides a named configuration block so users can adjust plugin behavior. |
 
-Ví dụ plugin phân tích mã nguồn có thể tạo extension `quality` với các thuộc tính như mức nghiêm ngặt, đường dẫn cấu hình và quy tắc loại trừ. Plugin đọc các thuộc tính đó rồi đăng ký task `checkCodeQuality`. Task thực hiện phân tích và báo lỗi nếu mã nguồn vi phạm quy tắc.
+For example, a source code analysis plugin can create a `quality` extension with properties such as strictness level, configuration path, and exclusion rules. The plugin reads those properties and registers a `checkCodeQuality` task. The task performs the analysis and reports errors if the source code violates the rules.
 
 ```mermaid
 flowchart TD
@@ -51,15 +51,15 @@ flowchart TD
     F --> G[Task action executes]
 ```
 
-Plugin thường đăng ký task theo cách lazy để Gradle chỉ tạo task instance khi cần. Các task nên khai báo input/output rõ ràng để Gradle có thể xây dựng task graph, kiểm tra trạng thái và tối ưu build.
+Plugins typically register tasks lazily so Gradle only creates task instances when needed. Tasks should declare explicit inputs and outputs so Gradle can build the task graph, check task state, and optimize the build.
 
-## 3. Cách áp dụng plugin trong Gradle
+## 3. How to Apply Plugins in Gradle
 
-Gradle hỗ trợ nhiều cách áp dụng plugin. Cách phổ biến trong build hiện đại là `plugins` DSL.
+Gradle supports multiple ways to apply plugins. The standard approach in modern builds is the `plugins` DSL.
 
-### 3.1. Core plugin
+### 3.1. Core Plugins
 
-Core plugin được Gradle cung cấp sẵn. Ví dụ:
+Core plugins are provided directly by Gradle. For example:
 
 ```kotlin
 plugins {
@@ -68,11 +68,11 @@ plugins {
 }
 ```
 
-Java Plugin cung cấp quy trình biên dịch, kiểm thử và đóng gói Java. Application Plugin bổ sung cách chạy ứng dụng và cấu hình phân phối phù hợp. Các core plugin không cần khai báo version trong `plugins` block.
+The Java Plugin provides the Java compilation, testing, and packaging workflow. The Application Plugin adds support for running the application and configuring its distribution. Core plugins do not require declaring a version in the `plugins` block.
 
-### 3.2. Plugin bên thứ ba
+### 3.2. Third-Party Plugins
 
-Plugin bên thứ ba thường được khai báo bằng plugin ID và version:
+Third-party plugins are usually declared with a plugin ID and version:
 
 ```kotlin
 plugins {
@@ -80,13 +80,13 @@ plugins {
 }
 ```
 
-Plugin ID xác định plugin cần áp dụng; version xác định bản plugin được dùng. Việc khóa version giúp các máy phát triển và CI phân giải cùng một bản plugin, giảm khác biệt do cập nhật ngoài ý muốn.
+The plugin ID identifies the plugin to apply; the version specifies which release of the plugin is used. Pinning the version ensures developer machines and CI resolve the same plugin version, reducing discrepancies caused by unintended updates.
 
-Ví dụ trên dùng ID minh họa. Trong dự án thật, cần dùng plugin ID, version và repository do nhà cung cấp plugin công bố.
+The example above uses an illustrative ID. In real projects, use the plugin ID, version, and repository published by the plugin provider.
 
-### 3.3. Khai báo nơi phân giải plugin
+### 3.3. Declaring Where to Resolve Plugins
 
-Gradle phân giải plugin thông qua repository dành cho plugin. Có thể cấu hình nơi tìm plugin trong `settings.gradle.kts`:
+Gradle resolves plugins through plugin repositories. You can configure where to search for plugins in `settings.gradle.kts`:
 
 ```kotlin
 pluginManagement {
@@ -100,13 +100,13 @@ pluginManagement {
 }
 ```
 
-`pluginManagement` thuộc settings script và được dùng để điều khiển việc phân giải plugin cho build. Repository cần chứa plugin marker hoặc metadata mà cơ chế phân giải plugin có thể sử dụng. Một số plugin được phát hành qua Gradle Plugin Portal; plugin nội bộ có thể được phân phối qua Maven repository riêng.
+`pluginManagement` belongs to the settings script and controls plugin resolution for the build. The repository must contain plugin markers or metadata that the plugin resolution mechanism can use. Some plugins are published to the Gradle Plugin Portal; internal plugins can be distributed via a private Maven repository.
 
-Với plugin được quản lý version tập trung, có thể khai báo trong `pluginManagement` hoặc dùng version catalog theo khả năng và cấu trúc dự án. Mục tiêu là để nhóm có một nơi rõ ràng quản lý version, repository và chính sách plugin.
+For centrally managed plugin versions, you can declare them in `pluginManagement` or use a version catalog depending on your project's capabilities and structure. The goal is to give the team a single, clear place to manage plugin versions, repositories, and policies.
 
-### 3.4. Khai báo plugin nhưng chưa áp dụng
+### 3.4. Declaring a Plugin Without Applying It
 
-Trong root build script, đôi khi cần khai báo plugin để các subproject sử dụng cùng version nhưng chưa áp dụng vào root project:
+In a root build script, you sometimes need to declare a plugin so subprojects can share the same version without applying it to the root project itself:
 
 ```kotlin
 plugins {
@@ -114,22 +114,22 @@ plugins {
 }
 ```
 
-`apply false` yêu cầu Gradle phân giải plugin nhưng không áp dụng nó cho project hiện tại. Subproject có thể áp dụng plugin đó khi cần. Cách này hữu ích để quản lý version thống nhất trong multi-project build.
+`apply false` tells Gradle to resolve the plugin without applying it to the current project. Subprojects can then apply that plugin when needed. This is useful for managing consistent versions in multi-project builds.
 
-## 4. Plugin khác gì thư viện ứng dụng?
+## 4. How Does a Plugin Differ from an Application Library?
 
-Đây là ranh giới quan trọng nhất khi tổ chức build logic.
+This is the most important boundary when organizing build logic.
 
-| Tiêu chí | Plugin build | Thư viện ứng dụng |
+| Criterion | Build Plugin | Application Library |
 |---|---|---|
-| Mục đích | Thay đổi hoặc mở rộng cách Gradle cấu hình và chạy build. | Cung cấp chức năng mà mã ứng dụng sử dụng. |
-| Thời điểm chạy | Trong quá trình cấu hình hoặc thực thi build. | Khi chương trình hoặc service chạy, hoặc khi ứng dụng được kiểm thử. |
-| Nơi khai báo | Plugin DSL, build logic hoặc plugin management. | Dependency configuration như `implementation`, `api`, `runtimeOnly`. |
-| Classpath | Classpath của build logic/plugin. | Compile/runtime classpath của source set ứng dụng. |
-| Artifact | Plugin JAR hoặc build logic được phân phối để Gradle sử dụng. | JAR/library được đóng gói hoặc phân phối cùng sản phẩm. |
-| Người tiêu thụ | Gradle build của project. | Mã nguồn ứng dụng hoặc thành phần khác phụ thuộc vào thư viện. |
+| Purpose | Modifies or extends how Gradle configures and runs the build. | Provides functionality used by application code. |
+| Execution time | During build configuration or execution. | When the program or service runs, or when the application is tested. |
+| Where declared | Plugin DSL, build logic, or plugin management. | Dependency configurations such as `implementation`, `api`, `runtimeOnly`. |
+| Classpath | Build logic/plugin classpath. | Compile/runtime classpath of an application source set. |
+| Artifact | Plugin JAR or build logic distributed for Gradle to use. | JAR/library packaged or distributed with the product. |
+| Consumer | The project's Gradle build. | Application source code or other components depending on the library. |
 
-Ví dụ, một ứng dụng Spring có thể khai báo:
+For example, a Spring application might declare:
 
 ```kotlin
 plugins {
@@ -143,37 +143,37 @@ dependencies {
 }
 ```
 
-Trong ví dụ:
+In this example:
 
-- `java` và `org.springframework.boot` là plugin được Gradle áp dụng để thiết lập build.
-- `spring-context` là thư viện ứng dụng được đưa vào classpath của mã chính.
-- JUnit Jupiter là thư viện kiểm thử được đưa vào test classpath.
+- `java` and `org.springframework.boot` are plugins applied by Gradle to set up the build.
+- `spring-context` is an application library placed on the main code classpath.
+- JUnit Jupiter is a testing library placed on the test classpath.
 
-Plugin Spring Boot có thể tạo task đóng gói executable archive hoặc cung cấp convention cho ứng dụng. Thư viện Spring Context cung cấp API mà mã ứng dụng import và gọi. Hai dependency phục vụ hai mục đích khác nhau.
+The Spring Boot plugin can create tasks to package an executable archive or provide conventions for the application. The Spring Context library provides APIs that application code imports and calls. The two dependencies serve completely different purposes.
 
-Không nên đặt plugin artifact vào `implementation` chỉ vì nó là một JAR. Làm vậy không tự áp dụng plugin vào Gradle project; nó chỉ đưa artifact vào classpath của source set tương ứng. Ngược lại, không nên đặt thư viện nghiệp vụ của ứng dụng vào classpath plugin chỉ để mã ứng dụng có thể import nó. Hãy khai báo mỗi thành phần ở đúng môi trường sử dụng.
+Do not place a plugin artifact into `implementation` merely because it is a JAR. Doing so does not apply the plugin to the Gradle project; it only puts the artifact onto that source set's classpath. Conversely, do not put business application libraries onto the plugin classpath just so application code can import them. Declare each component in the environment where it is actually used.
 
-## 5. Vì sao nên tách build logic khỏi mã ứng dụng?
+## 5. Why Separate Build Logic from Application Code?
 
-### 5.1. Giữ ranh giới trách nhiệm rõ ràng
+### 5.1. Maintain Clear Responsibility Boundaries
 
-Mã ứng dụng nên tập trung vào domain, API, xử lý dữ liệu và chức năng sản phẩm. Build logic nên tập trung vào compiler, test, đóng gói, kiểm tra chất lượng, tạo tài liệu, đóng dấu phiên bản và phát hành.
+Application code should focus on domain logic, APIs, data processing, and product features. Build logic should focus on compilers, tests, packaging, quality checks, documentation generation, version stamping, and publishing.
 
-Nếu hai nhóm logic trộn lẫn, người đọc khó biết một dependency phục vụ runtime hay chỉ phục vụ build. Thay đổi plugin có thể vô tình ảnh hưởng đến classpath ứng dụng; thay đổi mã nghiệp vụ có thể khiến build script phình to hoặc khó bảo trì.
+If these two groups of logic are mixed together, readers struggle to tell whether a dependency is for runtime or only for the build. Changing a plugin might accidentally affect the application classpath; changing business code might bloat build scripts or make them hard to maintain.
 
-Tách biệt giúp xác định rõ:
+Separation makes it clear:
 
-- Dependency nào được đóng gói cùng ứng dụng.
-- Dependency nào chỉ cần để Gradle chạy plugin.
-- Quy tắc nào áp dụng cho mọi module.
-- Task nào tạo artifact và task nào sử dụng artifact đó.
-- Thành phần nào cần kiểm thử ở cấp build logic.
+- Which dependencies are packaged with the application.
+- Which dependencies are only needed by Gradle to run plugins.
+- Which rules apply to every module.
+- Which tasks produce artifacts and which tasks consume them.
+- Which components need testing at the build-logic level.
 
-### 5.2. Tái sử dụng quy ước giữa nhiều project
+### 5.2. Reuse Conventions Across Multiple Projects
 
-Trong multi-project build, nhiều module có thể cùng cần Java toolchain, compiler release, test logging, kiểm tra định dạng hoặc cách tạo JAR. Nếu mỗi module sao chép cùng một cấu hình, các bản sao có thể lệch nhau theo thời gian.
+In a multi-project build, many modules may share the need for a Java toolchain, compiler release, test logging, formatting checks, or JAR creation rules. If every module copies the same configuration, those copies can drift apart over time.
 
-Một convention plugin nội bộ có thể áp dụng Java Plugin và đặt các quy tắc chung. Module chỉ cần áp dụng plugin đó:
+An internal convention plugin can apply the Java Plugin and define shared rules. Modules only need to apply that plugin:
 
 ```kotlin
 plugins {
@@ -181,53 +181,53 @@ plugins {
 }
 ```
 
-Khi nhóm thay đổi Java version, compiler options hoặc quy tắc test, thay đổi được thực hiện ở một nơi và áp dụng nhất quán cho các module sử dụng convention plugin.
+When the team changes the Java version, compiler options, or test rules, the change is made in one place and applied consistently across all modules using the convention plugin.
 
-### 5.3. Quản lý version và nâng cấp độc lập
+### 5.3. Manage Versions and Upgrades Independently
 
-Plugin có vòng đời version riêng. Nhóm có thể nâng cấp plugin build, thay đổi cách cấu hình task hoặc cập nhật công cụ phân tích mà không phải thay đổi public API của ứng dụng.
+Plugins have their own version lifecycle. A team can upgrade build plugins, change how tasks are configured, or update analysis tools without modifying the application's public API.
 
-Ngược lại, thư viện ứng dụng có thể được nâng cấp theo nhu cầu chức năng hoặc bảo mật của sản phẩm. Hai luồng nâng cấp tách biệt giúp xác định nguyên nhân khi build thay đổi hoặc ứng dụng thay đổi hành vi.
+Conversely, application libraries can be upgraded based on product feature or security needs. Separating the two upgrade streams makes it easier to identify the root cause when a build changes or application behavior changes.
 
-### 5.4. Kiểm thử build logic độc lập
+### 5.4. Test Build Logic Independently
 
-Plugin có thể được kiểm thử bằng Gradle TestKit. TestKit cho phép tạo một Gradle project thử nghiệm, áp dụng plugin, chạy build và kiểm tra output, task outcome hoặc file được tạo.
+Plugins can be tested using Gradle TestKit. TestKit lets you create a sample Gradle project, apply the plugin, run a build, and verify the output, task outcomes, or generated files.
 
-Ví dụ một test có thể xác nhận:
+For example, a test can verify that:
 
-- Plugin áp dụng được vào project mẫu.
-- Extension nhận đúng giá trị cấu hình.
-- Task cần thiết được đăng ký.
-- Task thất bại với thông báo dễ hiểu khi cấu hình thiếu.
-- Task tạo output đúng và không chạy lại khi input không đổi nếu thiết kế hỗ trợ up-to-date checking.
+- The plugin applies cleanly to a sample project.
+- The extension receives the expected configuration values.
+- The required tasks are registered.
+- A task fails with a clear error message when configuration is missing.
+- A task produces the expected output and does not re-run when inputs are unchanged if designed for up-to-date checking.
 
-Kiểm thử plugin riêng giúp phát hiện lỗi build logic trước khi áp dụng vào toàn bộ repository.
+Testing plugins separately helps catch build-logic errors before rolling them out across the entire repository.
 
-## 6. Các loại plugin và lựa chọn phù hợp
+## 6. Plugin Types and Choosing the Right One
 
-Gradle hỗ trợ nhiều cách tổ chức plugin. Chọn loại phù hợp phụ thuộc phạm vi tái sử dụng, mức độ phức tạp và cách phân phối.
+Gradle supports several ways to organize plugins. Choosing the right type depends on reuse scope, complexity, and distribution method.
 
-| Loại | Đặc điểm | Khi phù hợp |
+| Type | Characteristics | When Appropriate |
 |---|---|---|
-| Core plugin | Plugin do Gradle cung cấp. | Dùng các khả năng chuẩn như Java, application, base, publishing. |
-| Community/third-party plugin | Plugin do bên ngoài phát hành. | Tích hợp công cụ như framework, code quality, coverage hoặc container build. |
-| Script plugin | Một file script được áp dụng từ build script khác. | Chia sẻ một đoạn cấu hình nhỏ trong repository; phù hợp với trường hợp đơn giản. |
-| Precompiled script plugin | Một build script được biên dịch thành plugin với plugin ID. | Tạo convention plugin nhanh bằng Kotlin DSL hoặc Groovy DSL. |
-| Binary plugin | Plugin được viết bằng Java, Kotlin hoặc Groovy và đóng gói thành artifact. | Build logic phức tạp, cần API có kiểu, kiểm thử và phân phối rõ ràng. |
+| Core plugin | Plugins provided by Gradle. | Using standard capabilities like Java, application, base, publishing. |
+| Community/third-party plugin | Plugins published externally. | Integrating frameworks, code quality, coverage, or container build tools. |
+| Script plugin | A script file applied from another build script. | Sharing a small configuration snippet within a repository; suitable for simple cases. |
+| Precompiled script plugin | A build script compiled into a plugin with a plugin ID. | Quickly creating convention plugins using Kotlin DSL or Groovy DSL. |
+| Binary plugin | A plugin written in Java, Kotlin, or Groovy and packaged as an artifact. | Complex build logic needing typed APIs, testing, and explicit distribution. |
 
-### 6.1. Script plugin
+### 6.1. Script Plugins
 
-Một script plugin thường được lưu trong file `.gradle` hoặc `.gradle.kts` và áp dụng từ build script khác. Ví dụ:
+A script plugin is typically stored in a `.gradle` or `.gradle.kts` file and applied from another build script. For example:
 
 ```kotlin
 apply(from = "gradle/common-settings.gradle.kts")
 ```
 
-Cách này dễ bắt đầu, nhưng script plugin không cung cấp ranh giới API và khả năng tổ chức mạnh như binary hoặc precompiled plugin. Khi logic lớn dần, việc truyền cấu hình, quản lý dependency và kiểm thử trở nên khó khăn. Nên dùng script plugin cho phần chia sẻ nhỏ, đơn giản và có phạm vi rõ.
+This approach is easy to start with, but script plugins do not offer strong API boundaries or organizational capabilities like binary or precompiled plugins. As logic grows, passing configuration, managing dependencies, and testing become difficult. Use script plugins only for small, simple, well-scoped shared snippets.
 
-### 6.2. Precompiled script plugin
+### 6.2. Precompiled Script Plugins
 
-Precompiled script plugin là build script được biên dịch thành plugin. Ví dụ file trong `build-logic`:
+A precompiled script plugin is a build script compiled into a plugin. For example, a file in `build-logic`:
 
 ```text
 build-logic/
@@ -235,7 +235,7 @@ build-logic/
     └── company.java-library-conventions.gradle.kts
 ```
 
-File có thể chứa:
+The file can contain:
 
 ```kotlin
 plugins {
@@ -253,9 +253,9 @@ tasks.withType<JavaCompile>().configureEach {
 }
 ```
 
-Tên file tạo ra plugin ID theo quy tắc của precompiled script plugin; trong ví dụ này là `company.java-library-conventions`. Project khác có thể áp dụng bằng ID đó.
+The filename generates the plugin ID according to precompiled script plugin rules; in this example, it is `company.java-library-conventions`. Other projects can apply it using that ID.
 
-Để dùng convention plugin từ included build, khai báo build logic trong settings:
+To use convention plugins from an included build, declare the build logic in settings:
 
 ```kotlin
 pluginManagement {
@@ -263,11 +263,11 @@ pluginManagement {
 }
 ```
 
-Build `build-logic` cần được cấu hình như một Gradle plugin build, thường áp dụng plugin `kotlin-dsl` hoặc cấu hình tương ứng. Khi tổ chức repository, nên đặt plugin source, dependency và version trong build logic riêng để build chính chỉ cần áp dụng plugin ID.
+The `build-logic` build must be configured as a Gradle plugin build, typically applying the `kotlin-dsl` plugin or an equivalent configuration. When organizing a repository, keep plugin sources, dependencies, and versions in a dedicated build-logic build so the main build only needs to apply the plugin ID.
 
-### 6.3. Binary plugin
+### 6.3. Binary Plugins
 
-Binary plugin là plugin được triển khai bằng ngôn ngữ JVM và đóng gói như artifact. Một plugin tối thiểu có thể triển khai `Plugin<Project>`:
+A binary plugin is implemented in a JVM language and packaged as an artifact. A minimal plugin can implement `Plugin<Project>`:
 
 ```kotlin
 class CompanyJavaConventionsPlugin : Plugin<Project> {
@@ -285,19 +285,19 @@ class CompanyJavaConventionsPlugin : Plugin<Project> {
 }
 ```
 
-Trong project plugin, lớp triển khai cần được đăng ký với plugin ID thông qua plugin development configuration hoặc metadata phù hợp. Khi được phát hành, project khác có thể phân giải và áp dụng plugin như plugin bên thứ ba.
+In the plugin project, the implementation class must be registered with a plugin ID through plugin development configuration or appropriate metadata. Once published, other projects can resolve and apply the plugin just like a third-party plugin.
 
-Binary plugin phù hợp khi logic cần nhiều lớp, helper, model, validation hoặc test. Nó cũng cho phép dùng ngôn ngữ JVM và công cụ kiểm thử quen thuộc để phát triển build logic.
+Binary plugins are suitable when logic requires multiple classes, helpers, models, validation, or tests. They also let you use familiar JVM languages and testing tools to develop build logic.
 
-## 7. Nơi đặt build logic: buildSrc hay included build?
+## 7. Where to Place Build Logic: `buildSrc` or Included Build?
 
-Có hai cách phổ biến để tổ chức build logic dùng chung trong một repository.
+There are two common ways to organize shared build logic in a repository.
 
 ### 7.1. `buildSrc`
 
-Thư mục `buildSrc` ở root build được Gradle nhận diện tự động. Mã nguồn và dependency trong đó được build thành một phần build logic và có thể dùng trong build script của project.
+A `buildSrc` directory at the build root is automatically recognized by Gradle. Source code and dependencies inside it are built as part of the build logic and become available to the project's build scripts.
 
-Ví dụ:
+Example:
 
 ```text
 repository/
@@ -310,11 +310,11 @@ repository/
     └── build.gradle.kts
 ```
 
-`buildSrc` tiện cho build nhỏ hoặc repository đã sử dụng cơ chế này. Tuy nhiên, thay đổi trong `buildSrc` có thể ảnh hưởng đến classpath của các build script và dẫn đến việc cấu hình lại rộng hơn. Khi build logic lớn dần, nên cân nhắc tách thành included build.
+`buildSrc` is convenient for small builds or repositories already using this mechanism. However, changes in `buildSrc` can affect the classpath of all build scripts and trigger broader reconfiguration. As build logic grows, consider moving it into an included build.
 
-### 7.2. Included build `build-logic`
+### 7.2. Included Build `build-logic`
 
-Included build là một Gradle build riêng được kết nối với build chính. Ví dụ:
+An included build is a separate Gradle build connected to the main build. Example:
 
 ```text
 repository/
@@ -328,7 +328,7 @@ repository/
         └── company.java-library-conventions.gradle.kts
 ```
 
-Build chính có thể include build logic:
+The main build can include the build logic:
 
 ```kotlin
 pluginManagement {
@@ -336,41 +336,41 @@ pluginManagement {
 }
 ```
 
-Trong `build-logic`, có thể dùng `kotlin-dsl` để phát triển precompiled script plugin, khai báo plugin dependency và kiểm thử. Included build có cấu hình và dependency riêng, nhờ đó build logic được quản lý như một project thực thụ.
+Inside `build-logic`, you can use `kotlin-dsl` to develop precompiled script plugins, declare plugin dependencies, and write tests. An included build has its own configuration and dependencies, allowing build logic to be managed like a real project.
 
-### 7.3. So sánh hai cách
+### 7.3. Comparing the Two Approaches
 
-| Tiêu chí | `buildSrc` | Included build `build-logic` |
+| Criterion | `buildSrc` | Included build `build-logic` |
 |---|---|---|
-| Bắt đầu | Tự động được Gradle nhận diện ở root. | Cần include trong settings. |
-| Phạm vi | Gắn chặt với root build. | Là build riêng có thể được tổ chức và tái sử dụng độc lập hơn. |
-| Quản lý dependency | Có build file riêng trong `buildSrc`. | Có build file và settings riêng. |
-| Khả năng mở rộng | Đơn giản nhưng dễ phình khi build logic lớn. | Phù hợp hơn khi có nhiều plugin, convention và test. |
-| Tái sử dụng | Chủ yếu trong build chứa nó. | Có thể được include từ nhiều build hoặc phát hành như plugin. |
+| Setup | Automatically recognized by Gradle at the root. | Must be included in settings. |
+| Scope | Tightly coupled to the root build. | A separate build that can be organized and reused more independently. |
+| Dependency management | Has its own build file inside `buildSrc`. | Has its own build file and settings. |
+| Scalability | Simple, but easily bloats as build logic grows. | Better suited when there are many plugins, conventions, and tests. |
+| Reusability | Primarily within the containing build. | Can be included from multiple builds or published as plugins. |
 
-Không cần chuyển mọi dự án nhỏ sang included build ngay lập tức. Hãy chọn cấu trúc theo độ lớn và mức tái sử dụng của build logic. Khi logic đã có nhiều plugin, dependency, test và version riêng, included build thường tạo ranh giới dễ quản lý hơn.
+You do not need to migrate every small project to an included build immediately. Choose the structure based on the size and reuse level of your build logic. When build logic has multiple plugins, dependencies, tests, and its own versions, an included build usually provides cleaner boundaries.
 
-## 8. Dependency của plugin thuộc classpath nào?
+## 8. Which Classpath Do Plugin Dependencies Belong To?
 
-Gradle có nhiều classpath và dependency configuration. Cần xác định thư viện được dùng ở đâu trước khi khai báo.
+Gradle has multiple classpaths and dependency configurations. You need to identify where a library is used before declaring it.
 
-| Dependency được dùng bởi | Nơi khai báo thường gặp |
+| Dependency Used By | Common Declaration Location |
 |---|---|
-| Mã ứng dụng chính | `implementation`, `api`, `compileOnly`, `runtimeOnly` trong source set phù hợp. |
-| Mã kiểm thử ứng dụng | `testImplementation`, `testRuntimeOnly` và cấu hình test liên quan. |
-| Plugin được áp dụng qua `plugins` DSL | Plugin được phân giải qua plugin management và plugin repositories. |
-| Mã triển khai plugin trong build logic | Dependency của project `buildSrc` hoặc included build `build-logic`. |
-| Công cụ bên ngoài được task gọi | Có thể được quản lý qua configuration riêng, toolchain hoặc dependency/tool resolution phù hợp. |
+| Main application code | `implementation`, `api`, `compileOnly`, `runtimeOnly` in the appropriate source set. |
+| Application test code | `testImplementation`, `testRuntimeOnly`, and related test configurations. |
+| Plugins applied via the `plugins` DSL | Resolved via plugin management and plugin repositories. |
+| Plugin implementation code in build logic | Dependencies of the `buildSrc` project or included build `build-logic`. |
+| External tools invoked by tasks | Managed via a dedicated configuration, toolchain, or appropriate dependency/tool resolution. |
 
-Ví dụ một convention plugin cần dùng thư viện hỗ trợ JSON để đọc cấu hình build. Dependency đó thuộc build logic, không tự động trở thành dependency runtime của ứng dụng. Ngược lại, nếu ứng dụng cần thư viện JSON để xử lý request, dependency đó phải được khai báo trong application project.
+For example, a convention plugin might need a JSON library to read build configuration. That dependency belongs to the build logic; it does not automatically become a runtime dependency of the application. Conversely, if the application needs a JSON library to handle requests, that dependency must be declared in the application project.
 
-Việc tách classpath cũng có ý nghĩa về bảo mật và xung đột version. Plugin chạy trong tiến trình Gradle và có thể ảnh hưởng đến toàn bộ build. Một thư viện ứng dụng chạy trong runtime của sản phẩm có vòng đời và quyền hạn khác. Không nên kéo dependency của plugin vào ứng dụng hoặc kéo thư viện ứng dụng vào plugin nếu không có nhu cầu rõ ràng.
+Separating classpaths also matters for security and version conflicts. Plugins run inside the Gradle process and can affect the entire build. Application libraries run in the product runtime with different lifecycles and permissions. Do not pull plugin dependencies into the application or application libraries into plugins without a clear need.
 
-## 9. Plugin nên cấu hình task theo cách lazy
+## 9. Plugins Should Configure Tasks Lazily
 
-Gradle khuyến khích dùng API lazy configuration để tránh tạo và cấu hình mọi task ngay lập tức. Khi viết plugin, nên đăng ký task bằng `tasks.register` thay vì tạo trực tiếp bằng `tasks.create` trong trường hợp thông thường.
+Gradle encourages using lazy configuration APIs to avoid creating and configuring every task upfront. When writing plugins, register tasks with `tasks.register` rather than creating them eagerly with `tasks.create` in normal cases.
 
-Ví dụ:
+Example:
 
 ```kotlin
 abstract class VerifyMetadataTask : DefaultTask() {
@@ -404,13 +404,13 @@ class MetadataPlugin : Plugin<Project> {
 }
 ```
 
-Trong ví dụ, task được đăng ký qua provider; file được khai báo là input; task chỉ đọc file trong `@TaskAction`; và `check` phụ thuộc task xác minh metadata. Đây là cấu trúc giúp Gradle hiểu task graph và input của công việc.
+In this example, the task is registered via a provider; the file is declared as an input; the task only reads the file inside `@TaskAction`; and `check` depends on the metadata verification task. This structure helps Gradle understand the task graph and work inputs.
 
-Với plugin tổng quát, không nên giả định task `check` luôn tồn tại. Nếu plugin có thể được áp dụng vào nhiều loại project, cần kiểm tra plugin nền đã được áp dụng hoặc đăng ký liên kết khi plugin tương ứng xuất hiện. Ví dụ, chỉ nối vào `check` sau khi Java Plugin hoặc Base Plugin phù hợp được áp dụng.
+For general-purpose plugins, do not assume the `check` task always exists. If a plugin can be applied to various project types, check whether the base plugin has been applied or register the wiring when the corresponding plugin appears. For example, only attach to `check` after the appropriate Java Plugin or Base Plugin has been applied.
 
-## 10. Thiết kế extension để cấu hình plugin
+## 10. Designing Extensions to Configure Plugins
 
-Extension giúp người dùng cấu hình plugin bằng DSL thay vì sửa mã triển khai plugin. Ví dụ:
+Extensions let users configure a plugin through a DSL instead of editing the plugin's implementation code. Example:
 
 ```kotlin
 abstract class QualityExtension {
@@ -444,7 +444,7 @@ class QualityPlugin : Plugin<Project> {
 }
 ```
 
-Người dùng có thể cấu hình extension trong build script:
+Users can configure the extension in their build script:
 
 ```kotlin
 quality {
@@ -453,59 +453,59 @@ quality {
 }
 ```
 
-Trong plugin thực tế, task nên nhận các property cần dùng thông qua task property riêng thay vì giữ tham chiếu trực tiếp đến toàn bộ `Project` trong action. Ví dụ trên minh họa khái niệm extension và input; khi phát triển plugin production, nên chuyển cấu hình thành các provider/task property phù hợp và giữ task action độc lập với project model.
+In a real plugin, tasks should receive the properties they need via dedicated task properties rather than holding a direct reference to the entire `Project` inside the action. The example above illustrates the concept of extensions and inputs; when developing production plugins, pass configuration through appropriate providers/task properties and keep task actions independent of the project model.
 
-## 11. Versioning và phân phối plugin nội bộ
+## 11. Versioning and Distributing Internal Plugins
 
-Plugin dùng trong một repository có thể được tổ chức dưới dạng included build. Nếu nhiều repository cần dùng chung, có thể phát hành plugin như artifact lên Maven repository nội bộ hoặc một plugin repository phù hợp.
+Plugins used within a single repository can be organized as an included build. If multiple repositories need to share them, you can publish the plugin as an artifact to an internal Maven repository or an appropriate plugin repository.
 
-Một quy trình phân phối thường gồm:
+A typical distribution workflow includes:
 
-1. Đặt plugin ID ổn định và có namespace của tổ chức.
-2. Quản lý version plugin theo quy tắc release.
-3. Build và kiểm thử plugin độc lập.
-4. Publish plugin artifact cùng plugin marker/metadata cần thiết.
-5. Cấu hình repository phân giải trong `pluginManagement`.
-6. Pin version plugin trong các build tiêu thụ.
-7. Có chính sách nâng cấp, tương thích Gradle/JDK và xử lý security update.
+1. Defining a stable plugin ID with the organization's namespace.
+2. Managing plugin versions according to release rules.
+3. Building and testing the plugin independently.
+4. Publishing the plugin artifact along with the required plugin marker/metadata.
+5. Configuring the resolution repository in `pluginManagement`.
+6. Pinning the plugin version in consuming builds.
+7. Establishing policies for upgrades, Gradle/JDK compatibility, and security updates.
 
-Plugin marker giúp Gradle tìm implementation artifact dựa trên plugin ID và version khi sử dụng `plugins` DSL. Nếu phân phối qua repository Maven nội bộ, cần cấu hình publish plugin đúng cách để marker và implementation artifact đều được cung cấp.
+Plugin markers help Gradle locate the implementation artifact based on the plugin ID and version when using the `plugins` DSL. If distributing via an internal Maven repository, configure plugin publishing properly so both the marker and implementation artifact are provided.
 
-Không nên dùng version động như `latest.release` cho plugin build quan trọng trong CI. Nếu version tự thay đổi, cùng một commit có thể tạo task graph hoặc artifact khác nhau giữa hai lần build. Pin version và nâng cấp có kiểm soát giúp truy nguyên thay đổi.
+Avoid using dynamic versions such as `latest.release` for critical build plugins in CI. If the version changes automatically, the same commit can produce different task graphs or artifacts across builds. Pinning versions and upgrading in a controlled manner enables traceability of changes.
 
-## 12. Bảo mật và độ tin cậy của build plugin
+## 12. Security and Reliability of Build Plugins
 
-Plugin được chạy trong tiến trình Gradle với quyền truy cập của người dùng hoặc agent CI đang thực thi build. Plugin có thể đọc file, truy cập biến môi trường, gọi mạng và khởi chạy tiến trình nếu mã triển khai làm điều đó. Vì vậy, plugin là một phần của chuỗi cung ứng phần mềm và cần được quản lý như dependency có quyền thực thi.
+Plugins execute inside the Gradle process with the permissions of the user or CI agent running the build. A plugin can read files, access environment variables, make network calls, and spawn processes if its implementation does so. Therefore, plugins are part of the software supply chain and must be managed as executable dependencies.
 
-Một số nguyên tắc quan trọng:
+Key principles:
 
-- Chỉ sử dụng plugin từ nguồn đáng tin cậy và kiểm tra nhà phát hành.
-- Pin version plugin và cập nhật theo quy trình review.
-- Hạn chế repository plugin không cần thiết.
-- Dùng dependency verification hoặc cơ chế kiểm soát artifact phù hợp với chính sách tổ chức.
-- Không ghi token, mật khẩu hoặc secret vào log, task input output không an toàn hay artifact.
-- Hạn chế quyền của CI agent và tách job build khỏi job deploy khi có thể.
-- Kiểm thử plugin trước khi áp dụng rộng cho toàn bộ repository.
-- Theo dõi tương thích plugin với Gradle Wrapper và JDK đang dùng.
+- Only use plugins from trusted sources and verify publishers.
+- Pin plugin versions and update them through a review process.
+- Limit unnecessary plugin repositories.
+- Use dependency verification or artifact control mechanisms appropriate for organizational policy.
+- Never write tokens, passwords, or secrets into logs, unsafe task inputs/outputs, or artifacts.
+- Restrict CI agent permissions and separate build jobs from deploy jobs when possible.
+- Test plugins before rolling them out across the entire repository.
+- Track plugin compatibility with the Gradle Wrapper and JDK in use.
 
-Một plugin lỗi có thể làm hỏng cấu hình build của nhiều module hoặc nhiều repository. Việc kiểm thử và versioning riêng giúp giảm phạm vi ảnh hưởng khi nâng cấp.
+A buggy plugin can break the build configuration of many modules or repositories. Separate testing and versioning reduce the blast radius during upgrades.
 
-## 13. Quy trình đưa build logic vào plugin riêng
+## 13. Process for Extracting Build Logic into a Separate Plugin
 
-Khi một build script bắt đầu chứa nhiều cấu hình lặp hoặc task tùy chỉnh, có thể thực hiện theo trình tự:
+When a build script begins accumulating repeated configuration or custom tasks, you can follow this sequence:
 
-1. **Xác định logic thuộc build:** phân biệt quy tắc compile/test/package với chức năng nghiệp vụ của ứng dụng.
-2. **Tìm phần lặp:** xác định cấu hình được sao chép giữa các module hoặc task dùng chung.
-3. **Chọn ranh giới plugin:** nhóm các quy tắc có cùng mục tiêu vào một plugin, tránh plugin quá tổng quát hoặc ôm nhiều trách nhiệm không liên quan.
-4. **Tạo extension:** chỉ mở những tham số mà project tiêu thụ thực sự cần cấu hình.
-5. **Đăng ký task lazy:** dùng task provider và khai báo input/output rõ ràng.
-6. **Nối vào lifecycle:** kết nối task với `check`, `assemble` hoặc task phù hợp theo mục tiêu.
-7. **Đặt build logic riêng:** dùng precompiled script plugin hoặc binary plugin trong `build-logic` khi cần mở rộng.
-8. **Kiểm thử plugin:** dùng Gradle TestKit hoặc test phù hợp để kiểm tra plugin trong project mẫu.
-9. **Áp dụng từng bước:** chuyển một module trước, xác nhận hành vi rồi mở rộng sang các module khác.
-10. **Quản lý version:** pin version, ghi lại thay đổi và cập nhật theo quy trình review.
+1. **Identify build logic:** separate compile/test/package rules from application business functionality.
+2. **Find duplication:** identify configuration copied across modules or shared tasks.
+3. **Choose plugin boundaries:** group rules sharing the same purpose into a plugin, avoiding overly broad plugins or mixing unrelated responsibilities.
+4. **Create extensions:** expose only the parameters that consuming projects actually need to configure.
+5. **Register tasks lazily:** use task providers and declare explicit inputs/outputs.
+6. **Wire into lifecycle:** connect tasks to `check`, `assemble`, or other appropriate tasks based on the goal.
+7. **Isolate build logic:** use precompiled script plugins or binary plugins in `build-logic` when expansion is needed.
+8. **Test the plugin:** use Gradle TestKit or appropriate tests to verify the plugin in sample projects.
+9. **Adopt incrementally:** migrate one module first, verify behavior, then roll out to other modules.
+10. **Manage versions:** pin versions, document changes, and update through a review process.
 
-Một cấu trúc repository sau khi tách có thể như sau:
+A repository structure after extraction might look like:
 
 ```text
 repository/
@@ -525,30 +525,30 @@ repository/
     └── src/
 ```
 
-Root settings kết nối `build-logic`; các module áp dụng plugin theo nhu cầu. Mã nguồn ứng dụng tiếp tục nằm trong source set của từng module, còn các quy tắc biên dịch, kiểm thử và kiểm tra chung được quản lý ở build logic.
+Root settings connects `build-logic`; modules apply plugins as needed. Application source code remains in each module's source sets, while shared compilation, testing, and verification rules are managed in build logic.
 
-## 14. Những nhầm lẫn thường gặp
+## 14. Common Misconceptions
 
-| Nhầm lẫn | Cách hiểu đúng |
+| Misconception | Accurate Understanding |
 |---|---|
-| Plugin build là thư viện ứng dụng. | Plugin mở rộng Gradle; thư viện ứng dụng được mã nguồn sản phẩm sử dụng. |
-| Thêm plugin JAR vào `implementation` sẽ áp dụng plugin. | `implementation` chỉ thêm dependency vào application classpath; plugin phải được phân giải và áp dụng qua cơ chế plugin. |
-| Mọi dependency trong build logic sẽ được đóng gói vào ứng dụng. | Dependency của build logic và dependency của source set ứng dụng thuộc classpath khác nhau. |
-| Plugin chỉ có thể tạo task. | Plugin còn có thể tạo extension, convention, dependency configuration và kết nối lifecycle. |
-| `buildSrc` là nơi duy nhất để viết plugin nội bộ. | Có thể dùng `buildSrc`, included build, precompiled script plugin hoặc binary plugin. |
-| Plugin đã áp dụng thì task luôn chạy. | Plugin đăng ký task; task chỉ chạy khi nằm trong task graph và không bị bỏ qua/up-to-date. |
-| Tách plugin chỉ nhằm giảm số dòng build script. | Tách plugin còn tạo ranh giới trách nhiệm, khả năng kiểm thử, versioning và phân phối. |
-| Plugin version mới luôn tương thích với mọi Gradle. | Plugin có yêu cầu tương thích Gradle/JDK riêng; cần kiểm tra và khóa version phù hợp. |
+| A build plugin is an application library. | Plugins extend Gradle; application libraries are used by product source code. |
+| Adding a plugin JAR to `implementation` applies the plugin. | `implementation` only adds a dependency to the application classpath; plugins must be resolved and applied via the plugin mechanism. |
+| All dependencies in build logic are packaged into the application. | Build logic dependencies and application source set dependencies belong to different classpaths. |
+| Plugins can only create tasks. | Plugins can also create extensions, conventions, dependency configurations, and lifecycle wiring. |
+| `buildSrc` is the only place to write internal plugins. | You can use `buildSrc`, included builds, precompiled script plugins, or binary plugins. |
+| Applying a plugin means its tasks always run. | Plugins register tasks; tasks only run when included in the task graph and not skipped or up-to-date. |
+| Extracting plugins is only meant to reduce build script line counts. | Extracting plugins also creates responsibility boundaries, testability, versioning, and distribution. |
+| Newer plugin versions are always compatible with every Gradle version. | Plugins have specific Gradle/JDK compatibility requirements; check and pin compatible versions. |
 
-## 15. Những điểm cần nhớ khi thiết kế plugin build
+## 15. Key Takeaways for Designing Build Plugins
 
-- Plugin là mã mở rộng Gradle, được chạy trong môi trường build để cấu hình project và thực hiện công việc build.
-- Task là đơn vị công việc; extension là giao diện cấu hình; plugin kết nối chúng thành quy tắc có thể tái sử dụng.
-- Plugin dependency và application dependency thuộc các classpath khác nhau, nên phải khai báo ở đúng nơi.
-- Convention plugin giúp nhiều module chia sẻ Java toolchain, compiler options, test rules và quy trình đóng gói.
-- Precompiled script plugin phù hợp với convention gọn; binary plugin phù hợp với logic lớn cần API và kiểm thử riêng.
-- `buildSrc` thuận tiện cho build nhỏ; included build `build-logic` phù hợp hơn khi build logic cần được phát triển và mở rộng độc lập.
-- Task nên được đăng ký lazy và khai báo input/output để hỗ trợ task graph, incremental build và cache.
-- Plugin cần được pin version, kiểm thử và lấy từ repository đáng tin cậy vì nó có quyền thực thi trong build process.
+- Plugins are Gradle extension code executed in the build environment to configure projects and perform build work.
+- Tasks are units of work; extensions are configuration interfaces; plugins connect them into reusable rules.
+- Plugin dependencies and application dependencies belong to different classpaths and must be declared in the right place.
+- Convention plugins let multiple modules share the Java toolchain, compiler options, test rules, and packaging workflows.
+- Precompiled script plugins suit concise conventions; binary plugins suit larger logic needing dedicated APIs and testing.
+- `buildSrc` is convenient for small builds; an included build `build-logic` is better when build logic needs independent development and scaling.
+- Tasks should be registered lazily and declare inputs/outputs to support the task graph, incremental builds, and caching.
+- Plugins must be version-pinned, tested, and sourced from trusted repositories because they execute with build-process privileges.
 
-Plugin build là nơi đóng gói cách dự án được xây dựng, kiểm tra và phân phối. Khi tách build logic khỏi mã ứng dụng, nhóm có thể quản lý công cụ và quy tắc build như một thành phần riêng, tái sử dụng giữa các module, kiểm thử độc lập và nâng cấp có kiểm soát. Ranh giới này giúp mã ứng dụng giữ tập trung vào chức năng sản phẩm, trong khi build system có cấu trúc rõ để phát triển cùng quy mô dự án.
+A build plugin is where you package how a project is built, verified, and distributed. By separating build logic from application code, a team can manage build tools and rules as a distinct component, reuse them across modules, test them independently, and upgrade them under control. This boundary keeps application code focused on product features while giving the build system a clear structure to scale alongside the project.

@@ -1,181 +1,181 @@
-# Áp lực ngược (backpressure), dung lượng bộ đệm và điều tiết bên gửi
+# Backpressure, Buffer Capacity, and Sender-Side Rate Control
 
-Trong giao tiếp giữa các tiến trình, tốc độ tạo dữ liệu của bên gửi không phải lúc nào cũng bằng tốc độ xử lý của bên nhận. Một tiến trình có thể tạo hàng nghìn message mỗi giây trong khi tiến trình tiêu thụ chỉ xử lý được vài trăm message. Nếu hệ thống cứ nhận dữ liệu mà không giới hạn, hàng đợi và bộ đệm sẽ tăng dần, tiêu thụ RAM, làm tăng độ trễ và cuối cùng có thể khiến toàn bộ dịch vụ bị treo hoặc hết bộ nhớ.
+In interprocess communication, the sender's data generation rate does not always match the receiver's processing rate. One process might produce thousands of messages per second while the consuming process can only handle a few hundred. If a system accepts data without bounds, queues and buffers grow steadily, consuming RAM, driving up latency, and eventually stalling the entire service or exhausting memory.
 
-**Backpressure (áp lực ngược)** là cơ chế truyền tín hiệu từ nơi đang bị quá tải về phía tạo dữ liệu, yêu cầu bên gửi giảm tốc độ, tạm dừng hoặc chỉ gửi thêm khi có dung lượng. **Buffer capacity** (dung lượng bộ đệm) xác định lượng dữ liệu có thể chờ trong hệ thống. **Sender-side rate control** (điều tiết tốc độ bên gửi) điều chỉnh tốc độ phát dữ liệu theo khả năng tiêu thụ thực tế.
+**Backpressure** is a mechanism that propagates a signal from an overloaded downstream component back toward the data source, telling the sender to slow down, pause, or send only when capacity is available. **Buffer capacity** defines how much data can wait inside the system. **Sender-side rate control** adjusts data emission rates to match actual consumption capacity.
 
-Ba khái niệm này liên kết chặt chẽ: bộ đệm hấp thụ chênh lệch tốc độ trong thời gian ngắn; backpressure báo hiệu khi chênh lệch kéo dài; điều tiết bên gửi đưa tốc độ tạo dữ liệu về mức hệ thống có thể xử lý. Bài học này áp dụng các nguyên tắc đó cho pipe, socket, message queue, shared memory, event loop và hệ thống phân tán.
+These three concepts are tightly connected: buffers absorb short-term speed mismatches; backpressure signals when mismatches persist; sender-side rate control brings data generation in line with what the system can handle. This lesson applies these principles to pipes, sockets, message queues, shared memory, event loops, and distributed systems.
 
-## 1. Bài toán producer-consumer
+## 1. The Producer–Consumer Problem
 
-Mô hình cơ bản có hai vai trò:
+The basic model has two roles:
 
-- **Producer (bên sản xuất):** tạo dữ liệu hoặc message.
-- **Consumer (bên tiêu thụ):** nhận, xử lý và giải phóng dữ liệu.
+- **Producer:** generates data or messages.
+- **Consumer:** receives, processes, and frees data.
 
-Giữa hai bên thường có một buffer hoặc queue:
+Between the two typically sits a buffer or queue:
 
 ~~~text
 Producer ---> [ Buffer / Queue ] ---> Consumer
    |                |                    |
-Tạo dữ liệu     Chờ dữ liệu          Xử lý dữ liệu
+Produce data     Buffer data          Process data
 ~~~
 
-Ví dụ:
+Examples:
 
-- Tiến trình log tạo sự kiện nhanh hơn tiến trình ghi log xuống đĩa.
-- Web server nhận request nhanh hơn worker xử lý request.
-- Một tiến trình đọc dữ liệu từ socket nhanh hơn tiến trình phân tích dữ liệu.
-- Pipeline xử lý ảnh có bước giải mã nhanh nhưng bước nén chậm.
-- Một service nhận message từ broker nhanh hơn khả năng ghi database.
+- A logging process generates events faster than a disk writer persists them.
+- A web server accepts requests faster than workers process them.
+- A process reads socket data faster than a parser analyzes it.
+- An image processing pipeline has a fast decode stage and a slow encode stage.
+- A service consumes broker messages faster than the database can write them.
 
-Nếu producer luôn nhanh hơn consumer, số message chờ sẽ tăng. Backpressure giúp hệ thống điều chỉnh producer trước khi buffer cạn tài nguyên.
+If the producer consistently outpaces the consumer, waiting messages accumulate. Backpressure lets the system throttle the producer before buffers exhaust resources.
 
-## 2. Tốc độ đến và tốc độ phục vụ
+## 2. Arrival Rate and Service Rate
 
-Gọi:
+Let:
 
-- \(\lambda\): tốc độ dữ liệu đến (arrival rate), ví dụ message/giây.
-- \(\mu\): tốc độ xử lý (service rate), ví dụ message/giây.
-- \(Q(t)\): số message đang chờ tại thời điểm \(t\).
-- \(B\): dung lượng tối đa của buffer, tính bằng message hoặc byte.
+- \(\lambda\): data arrival rate, e.g., messages/second.
+- \(\mu\): service rate, e.g., messages/second.
+- \(Q(t)\): number of messages waiting at time \(t\).
+- \(B\): maximum buffer capacity, in messages or bytes.
 
-Trong một khoảng thời gian ngắn, nếu producer tạo nhiều hơn consumer xử lý thì hàng đợi tăng:
+Over a short interval, if the producer emits faster than the consumer processes, the queue grows:
 
 \[
 \frac{dQ}{dt}\approx \lambda-\mu
 \]
 
-Khi \(\lambda > \mu\) kéo dài, buffer sẽ đầy. Khi \(\lambda < \mu\), consumer có thể xử lý nhanh hơn lượng mới đến và hàng đợi giảm. Khi hai tốc độ gần bằng nhau, hệ thống có thể hoạt động ổn định nhưng vẫn nhạy với burst và biến động latency.
+When \(\lambda > \mu\) persists, the buffer will fill up. When \(\lambda < \mu\), the consumer processes faster than new arrivals and the queue shrinks. When the two rates are nearly equal, the system can remain stable yet remains sensitive to bursts and latency spikes.
 
-Ví dụ, producer tạo 1.000 message/giây và consumer xử lý 700 message/giây. Hàng đợi tăng trung bình 300 message/giây. Buffer chứa 6.000 message có thể đầy sau khoảng:
+For example, a producer generates 1,000 messages/second and a consumer processes 700 messages/second. The queue grows by an average of 300 messages/second. A buffer holding 6,000 messages can fill in roughly:
 
 \[
-T=\frac{6.000}{1.000-700}=20\text{ giây}
+T=\frac{6{,}000}{1{,}000-700}=20\text{ seconds}
 \]
 
-Đây là ước lượng trong điều kiện tốc độ ổn định và chưa tính message bị loại bỏ hoặc các khoảng consumer tạm dừng.
+This is an estimate under steady rates, excluding dropped messages or intervals where the consumer stalls.
 
-## 3. Little's Law: liên hệ giữa queue, throughput và latency
+## 3. Little's Law: Relating Queue, Throughput, and Latency
 
-Định luật Little mô tả một hệ thống ổn định:
+Little's Law describes a stable system:
 
 \[
 L=\lambda W
 \]
 
-Trong đó:
+Where:
 
-- \(L\): số phần tử trung bình trong hệ thống (đang chờ và đang xử lý, tùy ranh giới đo).
-- \(\lambda\): throughput trung bình qua hệ thống.
-- \(W\): thời gian trung bình một phần tử ở trong hệ thống.
+- \(L\): average number of items in the system (waiting and in service, depending on measurement boundaries).
+- \(\lambda\): average throughput through the system.
+- \(W\): average time an item spends in the system.
 
-Nếu một pipeline xử lý 500 request/giây và mỗi request ở trong hệ thống trung bình 0,2 giây, số request trung bình đang chờ hoặc được xử lý là:
-
-\[
-L=500\times0,2=100
-\]
-
-Little's Law không trực tiếp cho biết buffer tối đa cần bao nhiêu, nhưng giúp phát hiện một trade-off quan trọng: giữ nhiều dữ liệu trong queue có thể làm latency tăng. Một queue dài đôi khi che giấu consumer đang chậm thay vì cải thiện throughput.
-
-### Queue depth và latency
-
-Nếu throughput không đổi, queue depth tăng thường làm thời gian chờ tăng. Khi queue đã dài, request mới có thể phải chờ lâu dù consumer vẫn xử lý đều. Vì vậy, tối đa hóa số message được xếp hàng không đồng nghĩa tối đa hóa chất lượng dịch vụ.
-
-## 4. Buffer để hấp thụ burst, không tạo thêm năng lực xử lý
-
-Buffer có ba vai trò chính:
-
-1. Hấp thụ burst ngắn khi producer tạm thời nhanh hơn consumer.
-2. Tách thời điểm gửi và thời điểm xử lý, giúp hai bên hoạt động độc lập hơn.
-3. Cho phép gom nhóm dữ liệu hoặc điều phối I/O hiệu quả.
-
-Buffer không làm consumer xử lý nhanh hơn. Nếu tốc độ trung bình đến lớn hơn tốc độ phục vụ trong thời gian dài, buffer chỉ trì hoãn thời điểm quá tải.
-
-Ví dụ, consumer xử lý ổn định 800 message/giây. Producer thường tạo 600 message/giây nhưng thỉnh thoảng burst lên 1.200 message/giây trong 2 giây. Buffer có thể hấp thụ phần chênh lệch 400 message/giây trong burst:
+If a pipeline processes 500 requests/second and each request stays in the system an average of 0.2 seconds, the average number of requests waiting or in progress is:
 
 \[
-\Delta Q=(1.200-800)\times2=800\text{ message}
+L=500\times0.2=100
 \]
 
-Nếu burst kết thúc và producer trở về 600 message/giây, consumer có thể xả dần 800 message đang chờ. Nhưng nếu producer duy trì 1.200 message/giây, queue vẫn tiếp tục tăng.
+Little's Law does not directly prescribe maximum buffer size, but it reveals an important trade-off: holding too much data in a queue increases latency. A long queue often hides a slow consumer rather than improving throughput.
 
-## 5. Ước lượng dung lượng buffer
+### Queue Depth and Latency
 
-Dung lượng cần thiết phụ thuộc vào:
+If throughput is constant, increasing queue depth typically increases wait time. When a queue is already deep, new requests wait longer even though the consumer is processing steadily. Therefore, maximizing queued messages does not equate to maximizing service quality.
 
-- Mức burst lớn nhất cần hấp thụ.
-- Thời gian consumer có thể tạm ngừng.
-- Chênh lệch tốc độ đến và tốc độ phục vụ.
-- Kích thước trung bình và kích thước cực đại của message.
-- Giới hạn RAM và số kết nối đồng thời.
-- Mục tiêu latency tối đa.
+## 4. Buffers Absorb Bursts, Not Sustained Deficit
 
-Nếu producer đến với tốc độ \(\lambda\), consumer tạm dừng trong \(T\) giây và không có message nào được xử lý, lượng buffer cần để hấp thụ khoảng:
+Buffers serve three primary roles:
+
+1. Absorbing short bursts when the producer temporarily outpaces the consumer.
+2. Decoupling send time from processing time so both sides operate more independently.
+3. Enabling batching or more efficient I/O scheduling.
+
+Buffers do not make the consumer process faster. If the average arrival rate exceeds the service rate over the long term, a buffer only delays overload.
+
+For example, a consumer steadily handles 800 messages/second. The producer normally emits 600 messages/second, occasionally bursting to 1,200 messages/second for 2 seconds. A buffer can absorb the 400 messages/second excess during the burst:
+
+\[
+\Delta Q=(1{,}200-800)\times2=800\text{ messages}
+\]
+
+Once the burst ends and the producer returns to 600 messages/second, the consumer can drain the 800 queued messages. However, if the producer sustains 1,200 messages/second, the queue will keep growing.
+
+## 5. Estimating Buffer Capacity
+
+Required capacity depends on:
+
+- Largest burst to absorb.
+- Duration the consumer may temporarily pause.
+- Gap between arrival rate and service rate.
+- Average and maximum message sizes.
+- RAM limits and concurrent connection counts.
+- Maximum latency targets.
+
+If a producer arrives at rate \(\lambda\) and the consumer pauses for \(T\) seconds with zero processing, the buffer needed to absorb arrivals is roughly:
 
 \[
 B_{\text{messages}}\geq \lambda T
 \]
 
-Nếu consumer vẫn xử lý ở tốc độ \(\mu\) trong burst, phần dung lượng tăng thêm gần đúng:
+If the consumer still processes at rate \(\mu\) during the burst, the extra capacity needed is approximately:
 
 \[
 B_{\text{extra}}\geq \max(0,\lambda-\mu)T
 \]
 
-Với message có kích thước biến đổi, cần tính theo byte:
+For variable-sized messages, compute in bytes:
 
 \[
 B_{\text{bytes}}\approx B_{\text{messages}}\times S_{\text{avg}}
 \]
 
-Để lập kế hoạch an toàn, phải tính cả message lớn, overhead object, metadata queue, allocator fragmentation và buffer ở các tầng khác. Dùng kích thước trung bình đơn thuần có thể đánh giá thấp mức RAM thực tế.
+For safe planning, account for large messages, object overhead, queue metadata, allocator fragmentation, and buffers at other layers. Relying solely on average message size can underestimate real RAM usage.
 
-### Ví dụ tính bộ đệm
+### Buffer Calculation Example
 
-Một tiến trình nhận 2.000 message/giây. Consumer có thể tạm ngừng 1,5 giây khi storage bị chậm. Message trung bình 4 KiB:
+A process receives 2,000 messages/second. The consumer can pause for 1.5 seconds when storage slows down. Average message size is 4 KiB:
 
 \[
-B=2.000\times1,5=3.000\text{ message}
+B=2{,}000\times1.5=3{,}000\text{ messages}
 \]
 
 \[
-B_{\text{bytes}}=3.000\times4\text{ KiB}=12\text{ MiB}
+B_{\text{bytes}}=3{,}000\times4\text{ KiB}=12\text{ MiB}
 \]
 
-12 MiB mới là payload ước lượng. Nếu mỗi message được bọc trong object, queue node hoặc metadata, dung lượng RAM thực tế sẽ cao hơn. Cần thêm headroom và giới hạn message cực đại.
+12 MiB is only the estimated payload. If each message is wrapped in an object, queue node, or metadata, actual RAM usage will be higher. Headroom and maximum message limits must be added.
 
-## 6. Bounded queue và unbounded queue
+## 6. Bounded Queues and Unbounded Queues
 
-### Bounded queue
+### Bounded Queues
 
-Queue có giới hạn số phần tử hoặc tổng byte. Khi đạt giới hạn, thao tác gửi có thể:
+A queue with a limit on item count or total bytes. Upon hitting the limit, a send operation can:
 
-- Block cho đến khi có chỗ.
-- Trả lỗi “full” hoặc EAGAIN.
-- Trả future/promise để producer chờ.
-- Từ chối message.
-- Áp dụng chính sách drop hoặc thay thế dữ liệu cũ.
+- Block until space opens.
+- Return a "full" or `EAGAIN` error.
+- Return a future/promise for the producer to await.
+- Reject the message.
+- Apply a policy to drop or overwrite older data.
 
-Bounded queue tạo giới hạn tài nguyên rõ ràng và là nền tảng thuận lợi cho backpressure.
+Bounded queues establish clear resource limits and provide a solid foundation for backpressure.
 
-### Unbounded queue
+### Unbounded Queues
 
-Queue không có giới hạn logic. Khi consumer chậm, queue có thể tiếp tục tăng cho đến khi:
+A queue with no logical limit. When the consumer slows down, the queue can keep growing until:
 
-- Tiến trình hết RAM.
-- Kernel hoặc container bị memory pressure.
-- Garbage collector tốn nhiều thời gian.
-- Latency trở nên không chấp nhận được.
-- Hệ thống bị OOM killer dừng tiến trình.
+- The process runs out of RAM.
+- The kernel or container experiences memory pressure.
+- Garbage collection consumes excessive time.
+- Latency becomes unacceptable.
+- The OS OOM killer terminates the process.
 
-Unbounded queue có thể hữu ích khi lượng công việc có giới hạn hoặc producer được kiểm soát ở nơi khác. Trong dịch vụ chạy lâu dài, queue không giới hạn thường che giấu overload và làm sự cố trở nên nghiêm trọng hơn.
+Unbounded queues may be acceptable when total work is inherently bounded or the producer is throttled elsewhere. In long-running services, unbounded queues typically mask overload and turn minor slowdowns into severe outages.
 
-## 7. Backpressure là gì?
+## 7. What Is Backpressure?
 
-Backpressure là tín hiệu hoặc hành vi cho biết downstream không thể tiếp nhận thêm dữ liệu ở tốc độ hiện tại. Tín hiệu được truyền ngược về upstream để điều chỉnh việc phát dữ liệu.
+Backpressure is a signal or behavior indicating that downstream cannot accept more data at the current rate. That signal propagates upstream to regulate data emission.
 
-Một vòng điều khiển điển hình:
+A typical control loop:
 
 ~~~text
 Producer ---> Buffer ---> Consumer
@@ -183,58 +183,58 @@ Producer ---> Buffer ---> Consumer
     |            v
     +---- Backpressure signal
 
-Consumer chậm -> Buffer tăng -> Chạm ngưỡng
-              -> Báo producer giảm/tạm dừng
-              -> Consumer xử lý và giải phóng buffer
-              -> Cho phép producer gửi tiếp
+Slow consumer -> Buffer grows -> Hits threshold
+              -> Tell producer to slow/pause
+              -> Consumer processes and frees buffer
+              -> Allow producer to resume sending
 ~~~
 
-Backpressure không nhất thiết là một message có tên “backpressure”. Nó có thể được thể hiện bằng:
+Backpressure does not have to be an explicit message literally named "backpressure." It can manifest as:
 
-- Thao tác write bị block.
-- API trả về “queue full”.
-- Consumer phát tín hiệu pause/resume.
-- Producer chỉ được gửi khi có credit.
-- Một stream yêu cầu số phần tử cụ thể.
-- TCP giảm receive window khiến sender phải chờ.
+- A blocked write operation.
+- An API returning "queue full."
+- A consumer sending pause/resume signals.
+- A producer sending only when holding credits.
+- A stream requesting a specific item count.
+- TCP shrinking its receive window so the sender must wait.
 
-Điểm chung là khả năng gửi bị ràng buộc bởi khả năng nhận hoặc xử lý.
+The common thread is that sending capacity is bound to receiving or processing capacity.
 
-## 8. Backpressure khác rate limiting và load shedding
+## 8. Backpressure vs. Rate Limiting and Load Shedding
 
-Ba cơ chế này có liên quan nhưng giải quyết các vấn đề khác nhau:
+These three mechanisms are related yet solve different problems:
 
-| Cơ chế | Mục tiêu | Hành động điển hình |
+| Mechanism | Goal | Typical Action |
 |---|---|---|
-| Backpressure | Ghép tốc độ upstream với khả năng downstream | Tạm dừng, giảm tốc hoặc chờ credit |
-| Rate limiting | Giới hạn tốc độ theo chính sách | Chỉ cho phép N request/giây |
-| Load shedding | Loại bỏ một phần công việc khi quá tải | Từ chối, drop hoặc giảm chất lượng |
+| Backpressure | Match upstream rate to downstream capacity | Pause, slow down, or wait for credits |
+| Rate limiting | Cap rate according to policy | Allow only N requests/second |
+| Load shedding | Drop a portion of work under overload | Reject, drop, or degrade quality |
 
-Rate limiting có thể được áp dụng ngay cả khi hệ thống chưa quá tải, ví dụ giới hạn theo tenant. Backpressure phản ánh năng lực tiêu thụ hiện tại. Load shedding dùng khi chờ hoặc điều tiết không đủ để giữ hệ thống trong giới hạn.
+Rate limiting can apply even when the system is not overloaded, such as per-tenant quotas. Backpressure reflects real-time consumption capacity. Load shedding is used when waiting or throttling is insufficient to keep the system within bounds.
 
-Một hệ thống tốt có thể kết hợp cả ba: rate limit bảo vệ quota, backpressure điều chỉnh theo queue/consumer, load shedding xử lý overload vượt khả năng phục hồi.
+A well-designed system may combine all three: rate limits enforce quotas, backpressure adapts to queue/consumer capacity, and load shedding handles overload beyond recovery capacity.
 
-## 9. Pipe và FIFO: backpressure trong IPC cục bộ
+## 9. Pipes and FIFOs: Backpressure in Local IPC
 
-Pipe là kênh byte stream giữa các tiến trình. Trên Unix-like systems, pipe có dung lượng kernel hữu hạn. Khi pipe đầy:
+Pipes are byte-stream channels between processes. On Unix-like systems, pipes have finite kernel capacity. When a pipe fills up:
 
-- Với file descriptor blocking, write() thường chờ đến khi reader đọc bớt dữ liệu.
-- Với file descriptor nonblocking, write() có thể trả EAGAIN hoặc EWOULDBLOCK khi chưa thể ghi thêm.
-- Khi reader đóng mọi đầu đọc, writer có thể nhận SIGPIPE hoặc lỗi EPIPE, tùy cách xử lý signal.
-- Khi writer đóng mọi đầu ghi, reader đọc hết dữ liệu còn lại rồi nhận EOF.
+- With a blocking file descriptor, `write()` normally waits until the reader drains some data.
+- With a nonblocking file descriptor, `write()` may return `EAGAIN` or `EWOULDBLOCK` when more data cannot be written yet.
+- When all read ends close, the writer can receive `SIGPIPE` or an `EPIPE` error, depending on signal handling.
+- When all write ends close, the reader drains remaining data and then receives EOF.
 
-Như vậy, pipe cung cấp backpressure tự nhiên qua dung lượng hữu hạn và hành vi block/error của thao tác ghi.
+Thus, pipes provide natural backpressure via finite capacity and write blocking/error behavior.
 
-### Dung lượng pipe không phải PIPE_BUF
+### Pipe Capacity Is Not `PIPE_BUF`
 
-Hai khái niệm cần phân biệt:
+Two concepts must be distinguished:
 
-- **Pipe capacity:** tổng lượng byte có thể đang chờ trong pipe trước khi writer bị block hoặc không ghi thêm được.
-- **PIPE_BUF:** ngưỡng liên quan đến tính nguyên tử của một lần ghi giữa nhiều writer; ghi không vượt ngưỡng này được bảo đảm không bị xen kẽ theo quy tắc POSIX.
+- **Pipe capacity:** total bytes that can wait in the pipe before the writer blocks or cannot write further.
+- **`PIPE_BUF`:** threshold governing write atomicity across multiple writers; writes not exceeding this threshold are guaranteed not to interleave under POSIX rules.
 
-PIPE_BUF không phải dung lượng pipe. Kích thước thực tế của pipe capacity phụ thuộc hệ điều hành và cấu hình; không nên hard-code một giá trị nếu ứng dụng cần chạy trên nhiều môi trường.
+`PIPE_BUF` is not the pipe capacity. Actual pipe capacity depends on the OS and configuration; do not hard-code a value if the application must run across environments.
 
-### Ví dụ producer bị block
+### Example of a Blocked Producer
 
 ~~~c
 int fd[2];
@@ -245,10 +245,10 @@ close(fd[0]);
 for (;;) {
     ssize_t n = write(fd[1], buffer, length);
     if (n < 0) {
-        // Xử lý EINTR, EPIPE hoặc lỗi khác.
+        // Handle EINTR, EPIPE, or other errors.
         break;
     }
-    // Nếu pipe đầy, blocking write có thể chờ reader.
+    // If pipe is full, blocking write may wait for reader.
 }
 
 // Process B: reader
@@ -257,75 +257,75 @@ for (;;) {
     ssize_t n = read(fd[0], buffer, sizeof buffer);
     if (n == 0) break;       // EOF
     if (n < 0) {
-        // Xử lý EINTR hoặc lỗi khác.
+        // Handle EINTR or other errors.
         break;
     }
     consume(buffer, (size_t)n);
 }
 ~~~
 
-Đây là phác thảo luồng xử lý; chương trình thực tế cần kiểm tra partial write, EINTR, đóng descriptor đúng cách và quản lý vòng đời tiến trình. write() có thể ghi ít byte hơn yêu cầu nên writer phải tiếp tục từ phần còn lại.
+This is a flow sketch; real programs must handle partial writes, `EINTR`, closing descriptors properly, and process lifecycle management. `write()` can write fewer bytes than requested, so the writer must resume from the remaining offset.
 
-## 10. Socket và TCP flow control
+## 10. Sockets and TCP Flow Control
 
-Socket stream có buffer gửi và nhận ở kernel. Khi ứng dụng gọi send(), dữ liệu thường được đưa vào send buffer của kernel; lời gọi thành công không có nghĩa tiến trình bên kia đã đọc hoặc xử lý dữ liệu.
+Stream sockets have send and receive buffers in the kernel. When an application calls `send()`, data is typically placed into the kernel's send buffer; a successful call does not mean the remote process has read or processed the data.
 
-Nếu receiver đọc chậm:
+If the receiver reads slowly:
 
-1. Receive buffer phía kernel tăng.
-2. TCP receiver quảng bá receive window (rwnd) nhỏ dần.
-3. Khi receive window về 0, sender phải ngừng gửi payload mới cho đến khi receiver quảng bá window mở lại, ngoài các probe cần thiết theo TCP.
-4. Khi ứng dụng receiver đọc dữ liệu, kernel giải phóng buffer và có thể quảng bá window lớn hơn.
+1. The kernel receive buffer fills up.
+2. The TCP receiver advertises a shrinking receive window (`rwnd`).
+3. When the receive window reaches `0`, the sender must stop sending new payload until the receiver advertises an open window again, aside from necessary TCP probes.
+4. When the receiving application reads data, the kernel frees buffer space and can advertise a larger window.
 
-Đây là **TCP flow control**: ngăn sender làm tràn buffer của receiver.
+This is **TCP flow control**: preventing a sender from overflowing a receiver's buffer.
 
-### Flow control khác congestion control
+### Flow Control vs. Congestion Control
 
-TCP còn có **congestion control** để tránh làm quá tải mạng:
+TCP also performs **congestion control** to avoid overloading the network:
 
-- Receive window (rwnd) phản ánh khả năng nhận của phía đích.
-- Congestion window (cwnd) phản ánh giới hạn gửi do thuật toán kiểm soát tắc nghẽn mạng.
-- Lượng dữ liệu có thể đang bay thường bị giới hạn bởi giá trị nhỏ hơn trong các giới hạn liên quan.
+- Receive window (`rwnd`) reflects the destination's receiving capacity.
+- Congestion window (`cwnd`) reflects the sending limit imposed by network congestion control algorithms.
+- Data in flight is typically bounded by the smaller of the relevant windows.
 
-Flow control bảo vệ receiver; congestion control bảo vệ mạng. Chúng phối hợp nhưng không thay thế nhau.
+Flow control protects the receiver; congestion control protects the network. They work together without replacing each other.
 
-### Ứng dụng vẫn cần backpressure
+### Applications Still Need Backpressure
 
-TCP chỉ điều tiết byte giữa các stack TCP. Nó không biết ứng dụng đã parse message, ghi database hay hoàn tất công việc nghiệp vụ chưa. Receiver có thể đọc nhanh socket rồi đẩy dữ liệu vào một queue không giới hạn; khi đó kernel không bị đầy nhưng RAM của ứng dụng vẫn tăng.
+TCP only throttles bytes between TCP stacks. It does not know whether the application has parsed a message, written to a database, or completed business work. A receiver can drain the socket quickly and push data into an unbounded internal queue; the kernel buffer stays empty while application RAM grows.
 
-Do vậy, ứng dụng cần dừng đọc socket, giới hạn queue hoặc phát tín hiệu lên protocol tầng ứng dụng khi downstream không xử lý kịp.
+Consequently, the application must stop reading from the socket, bound internal queues, or signal upstream at the application protocol layer when downstream falls behind.
 
-## 11. UDP và message transport không có backpressure tự nhiên tương đương TCP
+## 11. UDP and Message Transports Without TCP-Like Native Backpressure
 
-UDP không cung cấp cơ chế flow control đầu cuối tương tự receive window của TCP. Sender có thể gửi datagram nhanh hơn receiver xử lý; datagram có thể bị drop ở kernel, network hoặc ứng dụng.
+UDP does not provide end-to-end flow control analogous to TCP's receive window. A sender can emit datagrams faster than the receiver handles them; datagrams can be dropped in the kernel, on the network, or in the application.
 
-Với UDP, ứng dụng cần tự thiết kế:
+With UDP, the application must explicitly design:
 
-- Rate control hoặc pacing ở sender.
-- Feedback về packet loss, queue depth hoặc năng lực receiver.
-- Giới hạn số datagram outstanding.
-- Retry/acknowledgement nếu nghiệp vụ cần giao nhận.
-- Drop policy và giới hạn tải.
+- Sender-side rate control or pacing.
+- Feedback on packet loss, queue depth, or receiver capacity.
+- Limits on outstanding datagrams.
+- Retries/acknowledgments if business logic requires reliable delivery.
+- Drop policies and load caps.
 
-Không nên giả định gửi thành công qua sendto() nghĩa là datagram đã đến hoặc được xử lý. UDP là datagram best-effort; độ tin cậy và điều tiết cần được xây dựng ở tầng ứng dụng nếu cần.
+Never assume a successful `sendto()` means the datagram arrived or was processed. UDP is best-effort datagram transport; reliability and throttling must be built at the application layer if needed.
 
-## 12. Message queue và giới hạn dung lượng
+## 12. Message Queues and Capacity Limits
 
-Message queue thường lưu từng message có ranh giới rõ, khác với byte stream của pipe/socket. Hệ thống có thể giới hạn:
+Message queues typically store discrete messages with clear boundaries, unlike byte streams in pipes/sockets. Systems can bound:
 
-- Số message tối đa.
-- Tổng byte tối đa.
-- Kích thước tối đa của một message.
-- Số message theo priority hoặc tenant.
-- Thời gian message được giữ.
+- Maximum number of messages.
+- Maximum total bytes.
+- Maximum size per message.
+- Message counts per priority or tenant.
+- Message retention duration.
 
-Khi queue đầy, API có thể block, trả lỗi, từ chối enqueue hoặc áp dụng chính sách broker. Ví dụ, POSIX message queue có thể trả EAGAIN khi dùng nonblocking mode và queue không còn chỗ; ở blocking mode, sender có thể chờ đến khi có slot.
+When a queue is full, the API may block, return an error, reject the enqueue, or apply a broker policy. For instance, POSIX message queues can return `EAGAIN` in nonblocking mode when space runs out; in blocking mode, the sender may wait until a slot frees up.
 
-Message broker phân tán có thể có retention theo disk, partition và consumer offset. Một queue lưu được nhiều message trên disk vẫn cần giới hạn backlog, vì storage, thời gian xử lý và độ trễ đầu cuối đều hữu hạn.
+Distributed message brokers can have disk-based retention, partitions, and consumer offsets. A queue storing many messages on disk still needs backlog limits, because disk space, processing time, and end-to-end latency are all finite.
 
-### Shared-memory ring buffer
+### Shared-Memory Ring Buffers
 
-Một số hệ thống IPC dùng vùng shared memory làm **ring buffer** (bộ đệm vòng). Buffer có số slot cố định; producer ghi vào vị trí head, consumer đọc ở vị trí tail. Khi đi đến cuối vùng nhớ, chỉ số quay về đầu.
+Some IPC systems use a shared memory region as a **ring buffer**. The buffer has a fixed number of slots; the producer writes at `head` and the consumer reads at `tail`. Upon reaching the end of the region, indices wrap back to the start.
 
 ~~~text
           head (producer)
@@ -339,176 +339,176 @@ Một số hệ thống IPC dùng vùng shared memory làm **ring buffer** (bộ
                 tail (consumer)
 ~~~
 
-Ring buffer có dung lượng hữu hạn. Khi không còn slot trống, producer phải chờ consumer giải phóng slot, trả trạng thái full hoặc dùng credit để biết còn bao nhiêu slot có thể ghi. Consumer chỉ trả slot sau khi đã đọc xong dữ liệu trong slot đó.
+Ring buffers have finite capacity. When no free slots remain, the producer must wait for the consumer to release a slot, return a full status, or track credits for writable slots. The consumer returns a slot only after finishing reading its contents.
 
-Mô hình single-producer/single-consumer (SPSC) thường đơn giản hơn vì chỉ một bên cập nhật head và một bên cập nhật tail. Multi-producer hoặc multi-consumer cần cơ chế đặt chỗ và công bố slot an toàn, chẳng hạn sequence number, atomic operation hoặc khóa phù hợp. Thứ tự memory và trạng thái slot phải được đồng bộ đúng; nếu không, consumer có thể đọc slot trước khi producer hoàn tất ghi.
+A single-producer/single-consumer (SPSC) model is simpler because one side updates `head` and the other updates `tail`. Multi-producer or multi-consumer designs require safe slot reservation and publication, such as sequence numbers, atomic operations, or proper locks. Memory ordering and slot states must be synchronized properly; otherwise, the consumer can read a slot before the producer finishes writing.
 
-Shared memory giảm sao chép dữ liệu giữa tiến trình, nhưng không tự cung cấp backpressure hay đánh thức tiến trình đang chờ. Có thể kết hợp semaphore, eventfd, futex hoặc primitive process-shared được hệ điều hành hỗ trợ để thông báo có dữ liệu/slot trống. Cơ chế đồng bộ phải phù hợp với nền tảng và vòng đời vùng nhớ.
+Shared memory reduces interprocess data copying, yet does not automatically provide backpressure or wake waiting processes. It can be paired with semaphores, `eventfd`, futexes, or OS-supported process-shared primitives to signal available data or free slots. Synchronization mechanisms must match the platform and region lifecycle.
 
-### Queue bền vững không đồng nghĩa queue vô hạn
+### Durable Queues Are Not Unbounded Queues
 
-Ghi message xuống disk giúp chịu được restart và tăng sức chứa so với RAM, nhưng backlog quá lớn vẫn có chi phí:
+Writing messages to disk survives restarts and increases capacity compared to RAM, yet excessive backlogs still carry costs:
 
-- Tăng dung lượng đĩa và I/O.
-- Consumer phải mất lâu mới bắt kịp.
-- Message cũ có thể hết hạn nghiệp vụ.
-- Retry và redelivery có thể làm tải tăng thêm.
-- Khả năng phục hồi sau sự cố giảm nếu backlog tiếp tục tích tụ.
+- Increased disk usage and I/O load.
+- Long catch-up times for consumers.
+- Older messages potentially expiring past business validity.
+- Retries and redeliveries adding further load.
+- Degraded incident recovery if backlogs continue accumulating.
 
-## 13. Các cách truyền backpressure
+## 13. Ways to Propagate Backpressure
 
-Backpressure có thể được truyền bằng nhiều kiểu giao thức:
+Backpressure can be communicated through several protocol styles:
 
-| Cách | Cơ chế | Ví dụ |
+| Approach | Mechanism | Example |
 |---|---|---|
-| Blocking | Gửi chờ đến khi có chỗ | Blocking pipe write, bounded queue put |
-| Try-send | Gửi thử, báo đầy nếu không thể | Nonblocking write, try_send |
-| Pause/resume | Consumer yêu cầu tạm dừng rồi bật lại | Stream API, socket read loop |
-| Credit-based | Consumer cấp số lượng byte/message được phép gửi | Network protocol, shared-memory ring |
-| Demand-based | Consumer yêu cầu số phần tử cụ thể | Reactive Streams |
-| Window-based | Receiver quảng bá cửa sổ nhận | TCP |
-| Feedback-based | Receiver gửi tốc độ/queue feedback | Streaming service, media transport |
+| Blocking | Send waits until room exists | Blocking pipe write, bounded queue `put` |
+| Try-send | Attempt send, report full if impossible | Nonblocking write, `try_send` |
+| Pause/resume | Consumer asks sender to pause and later resume | Stream APIs, socket read loop |
+| Credit-based | Consumer grants allowed bytes/messages | Network protocols, shared-memory ring |
+| Demand-based | Consumer explicitly requests N items | Reactive Streams |
+| Window-based | Receiver advertises receive window | TCP |
+| Feedback-based | Receiver sends rate/queue feedback | Streaming services, media transport |
 
-Chọn cơ chế phù hợp với latency, khả năng block, tính bất đồng bộ và phạm vi tiến trình. Nếu producer không thể block, cần có tín hiệu hoặc policy khác để xử lý khi buffer đầy.
+Choose the mechanism suited to latency, blocking ability, asynchrony, and process scope. If the producer cannot block, another signal or policy is needed when buffers fill.
 
-## 14. High watermark và low watermark
+## 14. High Watermark and Low Watermark
 
-Một cách phổ biến để tránh bật/tắt pause liên tục là dùng hai ngưỡng:
+A common technique to avoid rapid pause/resume oscillation is using two thresholds:
 
-- **High watermark:** khi buffer đạt ngưỡng cao, yêu cầu producer dừng hoặc giảm tốc.
-- **Low watermark:** khi buffer giảm xuống ngưỡng thấp, cho phép producer tiếp tục.
+- **High watermark:** when the buffer reaches the high threshold, tell the producer to stop or slow down.
+- **Low watermark:** when the buffer drains down to the low threshold, allow the producer to resume.
 
-Ví dụ buffer có dung lượng 10 MiB:
+Example with a 10 MiB buffer:
 
 - High watermark = 8 MiB.
 - Low watermark = 4 MiB.
 
-Khi queue đạt 8 MiB, hệ thống pause producer. Consumer tiếp tục xử lý. Khi queue giảm xuống dưới 4 MiB, producer được resume.
+When the queue hits 8 MiB, the system pauses the producer. The consumer continues draining. Once the queue drops below 4 MiB, the producer resumes.
 
-Khoảng cách giữa hai ngưỡng tạo **hysteresis**, tránh trạng thái pause/resume liên tục khi queue dao động quanh một ngưỡng duy nhất.
+The gap between the two thresholds creates **hysteresis**, preventing constant pause/resume flapping when queue occupancy hovers around a single threshold.
 
 ~~~mermaid
 flowchart TD
-    A["Producer đang gửi"] --> B{"Queue >= high watermark?"}
-    B -->|Không| A
-    B -->|Có| C["Pause hoặc giảm tốc producer"]
-    C --> D["Consumer xử lý, queue giảm"]
+    A["Producer sending"] --> B{"Queue >= high watermark?"}
+    B -->|No| A
+    B -->|Yes| C["Pause or throttle producer"]
+    C --> D["Consumer processes, queue shrinks"]
     D --> E{"Queue <= low watermark?"}
-    E -->|Chưa| D
-    E -->|Rồi| F["Resume producer"]
+    E -->|Not yet| D
+    E -->|Yes| F["Resume producer"]
     F --> A
 ~~~
 
-Watermark cần được chọn theo byte hoặc số message phù hợp. Với message size biến đổi, giới hạn theo số phần tử có thể không bảo vệ được RAM; cần thêm giới hạn tổng byte và message tối đa.
+Watermarks should be chosen in bytes or messages as appropriate. When message sizes vary widely, item-count limits alone may fail to bound RAM; total byte limits and max message sizes are also needed.
 
-## 15. Credit-based flow control
+## 15. Credit-Based Flow Control
 
-Trong credit-based flow control, receiver cấp cho sender một số credit biểu thị lượng dữ liệu được phép gửi thêm. Mỗi message hoặc byte tiêu thụ một phần credit. Khi consumer xử lý xong và giải phóng buffer, nó cấp lại credit.
+In credit-based flow control, the receiver grants the sender credits representing how much more data it is permitted to send. Each message or byte consumes credit. When the consumer finishes processing and frees buffers, it replenishes credit.
 
-Ví dụ receiver có 100 slot:
+Example with a receiver having 100 slots:
 
-1. Ban đầu sender có 100 credit.
-2. Sender gửi 30 message, còn 70 credit.
-3. Receiver xử lý 20 message và trả lại 20 credit.
-4. Sender có thể gửi thêm 20 message.
+1. Initially the sender has 100 credits.
+2. The sender sends 30 messages, leaving 70 credits.
+3. The receiver processes 20 messages and returns 20 credits.
+4. The sender can now send 20 more messages.
 
-Credit giúp sender không vượt quá dung lượng receiver đã dành riêng. Nó đặc biệt hữu ích trong protocol bất đồng bộ, shared-memory ring buffer và hệ thống có nhiều producer.
+Credits prevent senders from exceeding the buffer space reserved by the receiver. This is especially useful in asynchronous protocols, shared-memory ring buffers, and multi-producer systems.
 
-### Credit phải gắn với tài nguyên thật
+### Credits Must Back Real Resources
 
-Nếu receiver cấp credit nhưng không dành buffer tương ứng, nhiều sender có thể cùng tiêu thụ một dung lượng tưởng tượng và gây overflow. Cần xác định:
+If a receiver grants credits without backing them with actual buffers, multiple senders can consume phantom capacity and cause overflows. Clarify:
 
-- Credit tính theo message, byte hay slot.
-- Credit được cấp cho từng sender hay toàn hệ thống.
-- Credit có hết hạn khi sender disconnect không.
-- Message bị retry có tiêu thụ credit lần nữa không.
-- Credit trả lại khi message được nhận, được xử lý hay được commit bền vững.
+- Are credits counted in messages, bytes, or slots?
+- Are credits granted per sender or system-wide?
+- Do credits expire when a sender disconnects?
+- Do retried messages consume credit again?
+- Are credits returned on receipt, on processing completion, or on durable commit?
 
-Điểm trả credit phải phù hợp với ý nghĩa của backpressure. Nếu trả ngay khi đọc khỏi socket nhưng trước khi xử lý, downstream queue vẫn có thể tăng không giới hạn.
+The point where credits are returned must align with backpressure semantics. Returning credits immediately upon reading from a socket before processing still lets downstream queues grow unboundedly.
 
-## 16. Điều tiết bên gửi bằng token bucket
+## 16. Sender-Side Rate Control with Token Buckets
 
-Backpressure phản ánh trạng thái downstream. Một cách điều tiết bổ sung là giới hạn tốc độ gửi theo ngân sách.
+Backpressure reflects downstream state. A complementary control bounds sending rates via a budget.
 
-**Token bucket** có:
+A **token bucket** has:
 
-- Bucket capacity \(C\): số token tối đa.
-- Refill rate \(r\): tốc độ thêm token mỗi giây.
-- Mỗi message/byte cần tiêu thụ token trước khi gửi.
+- Bucket capacity \(C\): maximum tokens held.
+- Refill rate \(r\): tokens added per second.
+- Each message/byte must consume tokens before sending.
 
-Nếu bucket có token, sender được gửi. Nếu không, sender phải chờ, giảm tốc hoặc từ chối công việc. Bucket cho phép burst ngắn tối đa theo số token tích lũy nhưng giới hạn tốc độ trung bình theo refill rate.
+If the bucket has tokens, the sender transmits. Otherwise, the sender waits, slows down, or rejects work. A bucket permits short bursts up to accumulated tokens while bounding the long-term average rate near the refill rate.
 
-Ví dụ bucket có capacity 100 request và refill 50 request/giây. Sender có thể phát burst tối đa 100 request khi bucket đầy; về lâu dài tốc độ trung bình bị giới hạn gần 50 request/giây.
+For example, a bucket with capacity 100 requests and refill rate 50 requests/second lets a sender burst up to 100 requests when full, while capping sustained average throughput near 50 requests/second.
 
-Token bucket phù hợp với quota theo client/tenant hoặc giới hạn API. Để thích ứng với consumer, refill rate có thể được điều chỉnh dựa trên queue depth, latency và feedback.
+Token buckets fit per-client/tenant quotas or API rate limits. To adapt to consumers, the refill rate can be tuned dynamically based on queue depth, latency, and feedback.
 
-## 17. Leaky bucket và pacing
+## 17. Leaky Bucket and Pacing
 
-**Leaky bucket** mô hình hóa một hàng đợi được phục vụ ở tốc độ gần cố định. Request đến nhanh được xếp hàng; đầu ra rời queue theo nhịp ổn định. Nếu queue đầy, request mới bị từ chối hoặc drop theo policy.
+A **leaky bucket** models a queue drained at a nearly constant rate. Fast incoming requests are queued; output leaves the queue at a steady pace. If the queue fills, new requests are rejected or dropped per policy.
 
-**Pacing** phân tán việc gửi theo thời gian thay vì phát một burst lớn. Nó hữu ích khi sender có nhiều dữ liệu sẵn sàng nhưng mạng hoặc receiver chỉ nên nhận một lượng đều đặn.
+**Pacing** spreads transmissions evenly over time rather than emitting large bursts. It helps when a sender has plenty of data ready yet the network or receiver should receive a smooth stream.
 
-| Cơ chế | Đặc điểm |
+| Mechanism | Characteristics |
 |---|---|
-| Token bucket | Cho phép burst trong giới hạn token, kiểm soát tốc độ trung bình |
-| Leaky bucket | Làm đều tốc độ đầu ra, queue hấp thụ burst |
-| Fixed window | Đếm request trong từng cửa sổ thời gian; có thể tạo burst ở ranh giới cửa sổ |
-| Sliding window | Tính quota theo cửa sổ trượt, mượt hơn fixed window |
-| Adaptive pacing | Điều chỉnh nhịp gửi theo feedback hoặc tải quan sát được |
+| Token bucket | Permits bursts within token limits, controls average rate |
+| Leaky bucket | Smooths output rate, queue absorbs bursts |
+| Fixed window | Counts requests per time window; can allow boundary bursts |
+| Sliding window | Tracks quota over a sliding window, smoother than fixed windows |
+| Adaptive pacing | Adjusts send cadence based on feedback or observed load |
 
-Rate control không thay thế giới hạn buffer. Ngay cả sender đã được pacing vẫn cần bounded queue vì tốc độ và latency có thể thay đổi.
+Rate control does not replace buffer limits. Even a paced sender still needs bounded queues because processing speeds and latencies fluctuate.
 
-## 18. Chọn policy khi buffer đầy
+## 18. Choosing a Policy When the Buffer Is Full
 
-Không có một policy đúng cho mọi loại dữ liệu. Cần dựa vào ý nghĩa nghiệp vụ:
+No single policy fits all data types. Base the choice on business semantics:
 
-| Policy | Hành vi | Phù hợp khi |
+| Policy | Behavior | Suitable When |
 |---|---|---|
-| Block | Chờ có chỗ | Có thể dừng producer và không giữ tài nguyên gây deadlock |
-| Reject | Trả lỗi cho producer | Producer có thể retry hoặc báo lỗi upstream |
-| Drop newest | Bỏ dữ liệu mới đến | Dữ liệu cũ quan trọng hơn và dữ liệu mới có thể bỏ |
-| Drop oldest | Bỏ dữ liệu cũ nhất | Ưu tiên trạng thái mới, như telemetry realtime |
-| Coalesce | Gộp nhiều cập nhật thành một | Chỉ cần trạng thái mới nhất của cùng key |
-| Sample | Giữ một phần dữ liệu | Phân tích xu hướng, metric hoặc log có thể lấy mẫu |
-| Spill to disk | Chuyển backlog sang storage | Chấp nhận thêm latency và có cơ chế giới hạn disk |
-| Load shed | Từ chối một phần request | Hệ thống cần giữ phần còn lại khỏe mạnh |
+| Block | Wait for space | Producer can pause without holding resources causing deadlocks |
+| Reject | Return an error to producer | Producer can retry or surface errors upstream |
+| Drop newest | Discard newly arriving data | Older data matters more and new data is expendable |
+| Drop oldest | Evict oldest queued data | Fresh state takes priority, such as realtime telemetry |
+| Coalesce | Merge multiple updates into one | Only the latest state per key matters |
+| Sample | Keep a subset of data | Trend analysis, metrics, or samplable logs |
+| Spill to disk | Move backlog to storage | Extra latency is acceptable and disk limits exist |
+| Load shed | Refuse part of incoming requests | System must keep remaining traffic healthy |
 
-Ví dụ, telemetry nhiệt độ có thể dùng drop-oldest vì giá trị mới có ích hơn giá trị cũ. Lệnh chuyển tiền không thể drop tùy tiện; cần durable queue, acknowledgement và retry có idempotency.
+For example, temperature telemetry can use drop-oldest because newer readings matter more than stale ones. Money transfer commands cannot be dropped arbitrarily; they require durable queues, acknowledgments, and idempotent retries.
 
-## 19. End-to-end backpressure trong pipeline nhiều bước
+## 19. End-to-End Backpressure in Multi-Stage Pipelines
 
-Một pipeline có thể gồm nhiều stage:
+A pipeline may consist of multiple stages:
 
 ~~~text
 Source -> Parse -> Validate -> Enrich -> Store
   S1       S2        S3        S4      S5
 ~~~
 
-Nếu Store chậm, queue trước Store tăng. Nếu chỉ giới hạn queue cuối cùng nhưng các stage trước tiếp tục đọc và tạo output, backlog có thể chuyển sang queue khác hoặc RAM của worker.
+If `Store` slows down, the queue before `Store` grows. If only that final queue is bounded while earlier stages keep reading and producing output, the backlog simply shifts to earlier queues or worker RAM.
 
-Backpressure hiệu quả cần truyền ngược qua các stage:
+Effective backpressure must propagate backward across stages:
 
-1. Store chậm, queue đầu vào đạt high watermark.
-2. Enrich tạm dừng lấy item mới từ Validate.
-3. Queue Validate đầy, Parse tạm dừng.
-4. Parse dừng đọc source hoặc yêu cầu source giảm tốc.
+1. `Store` slows down; its input queue hits the high watermark.
+2. `Enrich` pauses pulling new items from `Validate`.
+3. `Validate`'s queue fills; `Parse` pauses.
+4. `Parse` stops reading from `Source` or asks `Source` to slow down.
 
-Nếu source là socket TCP, dừng đọc có thể làm receive window thu hẹp. Nếu source là broker, consumer có thể giảm prefetch hoặc tạm dừng partition. Nếu source không hỗ trợ pause, hệ thống phải buffer có giới hạn, drop hoặc persist dữ liệu theo policy.
+If `Source` is a TCP socket, stopping reads shrinks the TCP receive window. If `Source` is a broker, the consumer can lower prefetch or pause partitions. If `Source` cannot pause, the system must buffer within bounds, drop, or persist data per policy.
 
-## 20. Backpressure trong event loop và hệ thống bất đồng bộ
+## 20. Backpressure in Event Loops and Asynchronous Systems
 
-Event loop xử lý nhiều socket hoặc task trên một thread. Nếu callback nhận dữ liệu rồi đẩy vô hạn vào queue nội bộ, event loop vẫn đọc nhanh nhưng memory tăng khi downstream chậm.
+An event loop handles many sockets or tasks on one thread. If read callbacks push data unboundedly into an internal queue, the event loop keeps draining sockets fast while memory climbs when downstream is slow.
 
-Các nguyên tắc:
+Principles:
 
-- Giới hạn queue theo message và byte.
-- Dừng đăng ký đọc hoặc pause stream khi đạt high watermark.
-- Chỉ resume khi queue giảm dưới low watermark.
-- Tránh block thread event loop bằng thao tác I/O đồng bộ lâu.
-- Giới hạn số task đồng thời; không tạo một task mới cho mọi message nếu task queue không bị giới hạn.
-- Hủy hoặc timeout task khi client disconnect.
+- Bound queues by both message count and bytes.
+- Stop read interest or pause the stream at the high watermark.
+- Resume only after the queue drops below the low watermark.
+- Avoid blocking the event-loop thread with long synchronous I/O.
+- Cap concurrent tasks; do not spawn an unbounded task per message if the task queue is unbounded.
+- Cancel or time out tasks when clients disconnect.
 
-### Ví dụ với asyncio.Queue
+### Example with `asyncio.Queue`
 
 ~~~python
 import asyncio
@@ -517,7 +517,7 @@ queue = asyncio.Queue(maxsize=500)
 
 async def producer(source):
     async for item in source:
-        # put() chờ khi queue đã đạt maxsize.
+        # put() awaits when the queue has reached maxsize.
         await queue.put(item)
 
 async def consumer():
@@ -529,209 +529,209 @@ async def consumer():
             queue.task_done()
 
 async def process(item):
-    # Thay bằng thao tác xử lý bất đồng bộ thực tế.
+    # Replace with real asynchronous processing.
     await asyncio.sleep(0.01)
 ~~~
 
-maxsize tạo giới hạn số phần tử; await queue.put() tạo backpressure bằng cách chờ khi queue đầy. Ví dụ này chỉ giới hạn số item, không giới hạn tổng byte. Nếu item có kích thước biến đổi lớn, cần thêm bộ đếm byte hoặc semaphore theo trọng lượng.
+`maxsize` sets an item count limit; `await queue.put()` applies backpressure by waiting when full. This example bounds item count only, not total bytes. If item sizes vary widely, add a byte counter or weighted semaphore.
 
-### StreamWriter.drain()
+### `StreamWriter.drain()`
 
-Trong asyncio streams, writer.write(data) có thể thêm dữ liệu vào buffer ghi của transport. await writer.drain() chờ khi buffer đã vượt high watermark cho đến khi nó giảm xuống dưới low watermark. Đây là backpressure ở buffer ghi cục bộ; nó không chứng minh peer đã đọc hoặc xử lý message.
+In `asyncio` streams, `writer.write(data)` appends data to the transport's write buffer. `await writer.drain()` waits if the buffer exceeded its high watermark until it drains below the low watermark. This is backpressure on the local write buffer; it does not prove the peer has read or processed the message.
 
-## 21. Deadlock do backpressure
+## 21. Deadlocks Caused by Backpressure
 
-Backpressure có thể gây deadlock nếu các tiến trình giữ tài nguyên trong lúc chờ buffer:
+Backpressure can induce deadlocks if processes hold resources while waiting on buffers:
 
-1. Process A giữ lock L1 và chờ ghi vào pipe A-B đang đầy.
-2. Process B giữ lock L2 và chờ ghi vào pipe B-A đang đầy.
-3. Mỗi process chỉ đọc pipe sau khi lấy được lock do process kia giữ.
-4. Cả hai chờ nhau và không ai giải phóng buffer.
+1. Process A holds lock L1 and waits to write to full pipe A-B.
+2. Process B holds lock L2 and waits to write to full pipe B-A.
+3. Each process only reads its incoming pipe after acquiring the lock held by the other process.
+4. Both wait on each other and neither drains the buffers.
 
-Một dạng khác xuất hiện khi một thread block khi gửi nhưng thread duy nhất có thể đọc dữ liệu lại đang chờ thread gửi hoàn tất.
+Another form arises when a thread blocks sending while the only thread capable of draining data is waiting for that send to finish.
 
-### Cách tránh
+### How to Avoid Them
 
-- Không giữ mutex quan trọng trong lúc chờ I/O hoặc queue capacity.
-- Tách thread/event loop gửi và nhận khi cần.
-- Đặt thứ tự lock nhất quán.
-- Dùng timeout hoặc cancellation để phá trạng thái chờ vô hạn.
-- Thiết kế protocol có giới hạn message và khả năng tiến triển hai chiều.
-- Không dùng một queue chung cho control message và data message nếu data backlog có thể chặn control message cần để giải phóng backlog.
+- Do not hold critical mutexes while waiting on I/O or queue capacity.
+- Separate sending and receiving threads/event loops when needed.
+- Enforce consistent lock ordering.
+- Use timeouts or cancellation to break indefinite waits.
+- Design protocols with bounded messages and bidirectional progress.
+- Do not share a single queue for control messages and data messages if a data backlog can block control messages needed to clear the backlog.
 
-Backpressure phải tạo sự giảm tốc có kiểm soát, không khóa vòng các thành phần cần nhau để tiến triển.
+Backpressure should cause controlled throttling, not circular waits among components that depend on one another to make progress.
 
-## 22. Buffer ở nhiều tầng và nguy cơ cộng dồn
+## 22. Multi-Layer Buffers and Cumulative Risk
 
-Một message có thể tồn tại đồng thời hoặc lần lượt ở nhiều buffer:
+A message can reside simultaneously or sequentially across multiple buffers:
 
-- Buffer ứng dụng của producer.
-- Queue nội bộ của runtime.
+- Producer application buffer.
+- Runtime internal queue.
 - Kernel socket send buffer.
-- Buffer mạng và hàng đợi thiết bị.
+- Network buffers and device queues.
 - Kernel receive buffer.
-- Queue ứng dụng của receiver.
-- Queue của worker hoặc database client.
+- Receiver application queue.
+- Worker or database client queue.
 
-Giới hạn từng buffer riêng lẻ chưa chắc bảo đảm tổng bộ nhớ nhỏ. Nếu có 10.000 kết nối, mỗi kết nối được phép giữ 1 MiB, tổng ngân sách có thể lên tới khoảng 10 GiB chỉ cho một tầng buffer.
+Bounding each individual buffer does not automatically guarantee small total memory usage. With 10,000 connections, each allowed 1 MiB, total memory across just one buffer layer can reach roughly 10 GiB.
 
-Thiết kế cần tính:
+Designs must calculate:
 
 \[
 M_{\text{total}}\approx \sum_i N_i\times B_i
 \]
 
-Trong đó \(N_i\) là số instance/kết nối của tầng i và \(B_i\) là giới hạn buffer mỗi instance. Cần cộng thêm overhead, dữ liệu đang xử lý và các bản sao trung gian.
+Where \(N_i\) is the number of instances/connections at layer \(i\) and \(B_i\) is the buffer limit per instance. Add overhead, in-flight items, and intermediate copies.
 
-### Giới hạn theo kết nối và toàn hệ thống
+### Per-Connection and Global Limits
 
-Nên có cả:
+Enforce both:
 
-- Giới hạn mỗi connection/client.
-- Giới hạn mỗi tenant hoặc partition.
-- Giới hạn toàn tiến trình.
-- Giới hạn số request đang xử lý.
-- Giới hạn payload tối đa.
-- Giới hạn thời gian message nằm trong queue.
+- Per-connection/client limits.
+- Per-tenant or per-partition limits.
+- Process-wide global limits.
+- Limits on in-flight requests.
+- Maximum payload limits.
+- Maximum queue dwell times.
 
-Giới hạn toàn cục ngăn tổng tải vượt RAM; giới hạn theo client ngăn một client chiếm hết tài nguyên của những client khác.
+Global limits keep total load within RAM; per-client limits stop one client from starving all others.
 
-## 23. Batching: tăng hiệu quả nhưng phải kiểm soát latency
+## 23. Batching: Improving Efficiency While Controlling Latency
 
-Gom nhiều message thành một batch có thể giảm syscall, context switch, network overhead hoặc transaction overhead. Tuy nhiên, batch lớn giữ dữ liệu lâu hơn trước khi gửi và có thể làm latency tăng.
+Grouping messages into batches reduces syscalls, context switches, network overhead, or transaction overhead. However, large batches hold data longer before sending and can raise latency.
 
-Các điều cần cân bằng:
+Factors to balance:
 
-- Batch size tối đa theo số message hoặc byte.
-- Thời gian chờ tối đa để batch đủ lớn.
-- Mức tải hiện tại và queue depth.
-- Kích thước message cực đại.
-- Khả năng xử lý burst của receiver.
+- Maximum batch size by message count or bytes.
+- Maximum wait time to fill a batch.
+- Current load and queue depth.
+- Maximum message size.
+- Receiver burst tolerance.
 
-Một chiến lược phổ biến là flush batch khi đạt một trong hai điều kiện: đủ kích thước hoặc hết thời gian chờ. Khi backpressure xuất hiện, sender có thể giảm batch size hoặc dừng nhận thêm công việc.
+A common strategy flushes a batch when either condition is met: size threshold reached or wait timer expired. Under backpressure, senders can shrink batch sizes or stop accepting new work.
 
-## 24. Retry và backpressure
+## 24. Retries and Backpressure
 
-Retry không có giới hạn có thể khuếch đại overload:
+Unbounded retries can amplify overload:
 
-1. Consumer chậm, queue đầy.
-2. Producer nhận lỗi và retry ngay.
-3. Retry tạo thêm request, tăng tải cho consumer.
-4. Consumer càng chậm, lỗi càng nhiều.
+1. Consumer slows down; queue fills.
+2. Producer gets errors and retries immediately.
+3. Retries generate extra requests, increasing load on the consumer.
+4. Consumer slows further; error rate climbs.
 
-Đây là retry storm. Cần kết hợp:
+This is a retry storm. Combine:
 
 - Exponential backoff.
-- Jitter để các client không retry cùng thời điểm.
-- Giới hạn số lần retry và deadline tổng.
-- Retry budget theo client/service.
-- Circuit breaker khi downstream lỗi kéo dài.
-- Idempotency key cho thao tác có side effect.
-- Phân biệt lỗi tạm thời (có thể retry) với lỗi vĩnh viễn (không retry).
+- Jitter so clients do not retry in lockstep.
+- Retry count limits and overall deadlines.
+- Per-client/service retry budgets.
+- Circuit breakers when downstream fails persistently.
+- Idempotency keys for operations with side effects.
+- Distinguishing transient errors (retryable) from permanent errors (non-retryable).
 
-Backpressure báo rằng hệ thống cần giảm tốc; retry tức thì làm điều ngược lại. Producer cần tôn trọng tín hiệu chờ hoặc retry-after nếu protocol cung cấp.
+Backpressure signals the system to slow down; immediate retries do the exact opposite. Producers must respect wait hints or `retry-after` headers if provided by the protocol.
 
-## 25. Timeout, cancellation và vòng đời message
+## 25. Timeouts, Cancellation, and Message Lifecycles
 
-Message nằm trong queue quá lâu có thể không còn giá trị khi được xử lý. Ví dụ, request tìm kiếm có deadline 200 ms nhưng chờ queue 5 giây. Xử lý tiếp có thể tiêu tốn CPU mà client đã đóng kết nối.
+Messages lingering in a queue too long may lose all value by the time they are processed. For instance, a search request with a 200 ms deadline waits 5 seconds in a queue. Processing it anyway burns CPU after the client already closed the connection.
 
-Nên định nghĩa:
+Define:
 
-- Deadline từ lúc request bắt đầu.
-- Thời gian tối đa được chờ trong queue.
-- Cách hủy công việc khi client disconnect.
-- Message nào được phép tiếp tục sau cancellation.
-- Cách xác nhận message chỉ sau khi xử lý hoặc commit theo semantics.
-- Cách giải phóng credit và buffer khi hủy.
+- End-to-end deadline from request start.
+- Maximum allowed queue wait time.
+- How work is canceled when a client disconnects.
+- Which messages are allowed to continue after cancellation.
+- How messages are acknowledged only after processing or commit per semantics.
+- How credits and buffers are released on cancellation.
 
-Cancellation phải truyền đến các stage downstream khi có thể. Nếu chỉ hủy response mà công việc nặng vẫn chạy, hệ thống vẫn tiêu tốn tài nguyên cho request không còn người nhận.
+Propagate cancellation to downstream stages whenever possible. Dropping only the response while heavy work continues still wastes resources on a request nobody is waiting for.
 
-## 26. Backpressure trong hệ thống phân tán
+## 26. Backpressure in Distributed Systems
 
-Trong hệ thống phân tán, backpressure cần đi qua mạng và nhiều service. Một service có thể:
+In distributed systems, backpressure must cross networks and multiple services. A service can:
 
-- Giảm số message prefetch từ broker.
-- Tạm pause partition hoặc consumer.
-- Chỉ ACK sau khi xử lý xong.
-- Giảm concurrency hoặc số request outstanding.
-- Trả 429 Too Many Requests hoặc 503 Service Unavailable kèm hướng dẫn retry phù hợp.
-- Công bố credit hoặc window ở protocol riêng.
+- Lower message prefetch counts from the broker.
+- Temporarily pause partitions or consumers.
+- Acknowledge only after processing completes.
+- Reduce concurrency or outstanding requests.
+- Return `429 Too Many Requests` or `503 Service Unavailable` with appropriate retry guidance.
+- Advertise credits or windows in custom protocols.
 
-### Prefetch và acknowledgement
+### Prefetch and Acknowledgment
 
-Consumer broker thường được phép nhận trước một số message chưa ACK. Prefetch quá lớn có thể làm nhiều message dồn vào một consumer, tăng memory và thời gian chờ. Prefetch quá nhỏ có thể giảm throughput do consumer thường xuyên chờ broker.
+Broker consumers are often allowed to prefetch a number of unacknowledged messages. Overly large prefetch piles messages onto one consumer, raising memory usage and latency. Too small a prefetch can reduce throughput as the consumer frequently waits on the broker.
 
-ACK cần phản ánh đúng mức hoàn tất. Nếu ACK ngay khi message được đưa vào RAM nhưng trước khi xử lý bền vững, broker có thể không redeliver khi consumer crash và dữ liệu có thể mất theo semantics của hệ thống.
+ACKs must reflect actual completion. If a consumer ACKs immediately when a message enters RAM before durable processing, the broker may not redeliver if the consumer crashes and data can be lost under system semantics.
 
-### Backpressure qua nhiều service
+### Backpressure Across Multiple Services
 
-Nếu Service C chậm, Service B cần giảm tốc nhận việc từ A; A có thể giảm tốc nhận từ client. Nếu B chỉ đẩy backlog sang broker không giới hạn, áp lực chưa biến mất mà chỉ chuyển vị trí. Cần theo dõi tổng backlog và thời gian tồn tại của message qua toàn pipeline.
+If Service C is slow, Service B must slow intake from A; A can slow intake from clients. If B simply shoves backlog into an unbounded broker, the pressure has not vanished—it merely relocated. Monitor total backlog and message age across the entire pipeline.
 
-## 27. Chọn giữa chờ, từ chối và drop
+## 27. Choosing Between Waiting, Rejecting, and Dropping
 
-Chính sách overload nên dựa trên loại công việc:
+Overload policies should match workload semantics:
 
-| Loại dữ liệu/công việc | Chính sách thường phù hợp | Lý do |
+| Data / Workload Type | Usually Suitable Policy | Reason |
 |---|---|---|
-| Giao dịch tài chính | Chờ có giới hạn, từ chối rõ ràng, durable queue và retry idempotent | Không được mất hoặc xử lý lặp ngoài ý muốn |
-| Telemetry realtime | Sample hoặc drop-oldest theo yêu cầu quan sát | Dữ liệu mới có thể hữu ích hơn backlog cũ |
-| Video/live media | Drop frame cũ hoặc giảm bitrate/resolution | Độ trễ quan trọng hơn phát lại mọi frame |
-| Job batch | Durable queue, giới hạn concurrency và backlog | Có thể chờ lâu nhưng cần quản lý dung lượng |
-| Request tương tác | Deadline, bounded queue, reject nhanh khi quá tải | Request hết hạn không nên nằm chờ vô hạn |
-| Cache invalidation/state update | Coalesce theo key nếu semantics cho phép | Nhiều cập nhật có thể gộp thành trạng thái cuối |
+| Financial transactions | Bounded wait, explicit reject, durable queue, idempotent retry | Cannot silently drop or apply unintended duplicates |
+| Realtime telemetry | Sample or drop-oldest per observability needs | Fresh data is more useful than stale backlog |
+| Live video/media | Drop stale frames or reduce bitrate/resolution | Low latency matters more than replaying every frame |
+| Batch jobs | Durable queue, bounded concurrency and backlog | Can wait longer, yet capacity still must be managed |
+| Interactive requests | Deadlines, bounded queues, fast reject under overload | Expired requests should not queue indefinitely |
+| Cache invalidation / state updates | Coalesce by key if semantics permit | Multiple updates can collapse to the final state |
 
-Không áp dụng drop hoặc coalesce nếu mỗi message là một sự kiện nghiệp vụ độc lập cần được lưu lại.
+Never drop or coalesce if every message is an independent business event that must be preserved.
 
-## 28. Đo lường backpressure và queue health
+## 28. Measuring Backpressure and Queue Health
 
-Các chỉ số nên theo dõi:
+Metrics to track:
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| Queue depth | Số message đang chờ |
-| Queue bytes | Tổng payload/ước lượng bộ nhớ đang chờ |
-| Queue age | Tuổi của message cũ nhất hoặc thời gian chờ percentile |
-| Arrival rate | Tốc độ message đến |
-| Service rate | Tốc độ consumer hoàn tất xử lý |
-| In-flight count | Số message đã nhận nhưng chưa hoàn tất |
-| Block duration | Thời gian producer bị block/chờ credit |
-| Pause/resume count | Tần suất backpressure được kích hoạt |
-| Rejected/dropped count | Số message bị từ chối hoặc loại bỏ |
-| Retry count | Số lần gửi lại |
-| Consumer lag | Khoảng cách giữa vị trí message mới nhất và vị trí đã xử lý |
-| Memory per connection | Mức buffer tiêu thụ theo kết nối |
+| Queue depth | Number of waiting messages |
+| Queue bytes | Total payload/estimated memory waiting |
+| Queue age | Age of oldest message or wait-time percentiles |
+| Arrival rate | Incoming message rate |
+| Service rate | Rate at which consumers complete processing |
+| In-flight count | Messages received but not yet completed |
+| Block duration | Time producer spends blocked or waiting for credits |
+| Pause/resume count | How often backpressure triggers |
+| Rejected/dropped count | Messages rejected or discarded |
+| Retry count | Retransmission counts |
+| Consumer lag | Distance between latest message offset and processed offset |
+| Memory per connection | Buffer memory consumed per connection |
 
-Queue depth thấp không luôn có nghĩa hệ thống khỏe: queue có thể bị drop trước khi tăng, hoặc consumer có thể block ở một tài nguyên khác. Queue age và service rate giúp nhìn rõ hơn.
+Low queue depth does not always mean a healthy system: items might be dropped before entering the queue, or consumers may be blocked on another resource. Queue age and service rate provide clearer visibility.
 
-### Cảnh báo hữu ích
+### Useful Alerts
 
-- Queue depth/bytes duy trì gần high watermark.
-- Queue age tăng liên tục.
-- Arrival rate vượt service rate trong thời gian dài.
-- Producer block time hoặc reject rate tăng đột ngột.
-- Consumer lag tăng trong khi CPU thấp (có thể bị I/O block).
-- Memory per connection tăng theo số client.
-- Retry rate tăng cùng lúc với latency.
+- Queue depth/bytes staying near the high watermark.
+- Queue age climbing continuously.
+- Arrival rate exceeding service rate over a sustained period.
+- Sudden spikes in producer block time or reject rate.
+- Consumer lag rising while CPU is low (possible I/O blocking).
+- Memory per connection scaling linearly with client count.
+- Retry rate climbing alongside latency.
 
-## 29. Quy trình điều tra khi queue tăng
+## 29. Investigation Workflow When Queues Grow
 
-Khi thấy queue tăng, không nên chỉ tăng buffer. Hãy xác định nguyên nhân:
+When a queue grows, do not blindly enlarge buffers. Diagnose the root cause:
 
-1. Đo arrival rate và service rate theo cùng đơn vị.
-2. Xác định stage nào có service rate thấp nhất.
-3. Kiểm tra CPU, I/O, lock contention, network và dependency downstream.
-4. Xem queue age và kích thước message.
-5. Xác định có một client/tenant tạo phần lớn tải không.
-6. Kiểm tra retry storm hoặc redelivery.
-7. Xem buffer ở tầng kernel, runtime và application.
-8. Chọn hành động: tăng năng lực consumer, giảm producer rate, giới hạn concurrency, reject/drop hoặc chuyển backlog sang storage.
-9. Đo lại latency, throughput, memory và tỷ lệ lỗi sau thay đổi.
+1. Measure arrival rate and service rate in the same units.
+2. Identify which stage has the lowest service rate.
+3. Inspect CPU, I/O, lock contention, network, and downstream dependencies.
+4. Check queue age and message sizes.
+5. Check whether a single client or tenant is driving most of the load.
+6. Check for retry storms or redeliveries.
+7. Inspect buffers at kernel, runtime, and application layers.
+8. Pick an action: scale consumer capacity, throttle producer rate, bound concurrency, reject/drop, or spill backlog to storage.
+9. Re-measure latency, throughput, memory, and error rates after changes.
 
-Tăng buffer chỉ hợp lý nếu cần hấp thụ burst có giới hạn và RAM còn ngân sách. Nếu tải trung bình vượt năng lực xử lý, tăng buffer chỉ kéo dài thời gian trước khi quá tải.
+Increasing buffers only makes sense to absorb bounded bursts when RAM budget allows. If average load exceeds processing capacity, bigger buffers only delay the inevitable overload.
 
-## 30. Ví dụ thiết kế bounded producer-consumer queue
+## 30. Example: Designing a Bounded Producer–Consumer Queue
 
-Một queue an toàn có thể dùng giới hạn số phần tử, giới hạn byte và chính sách chờ:
+A safe queue can combine item limits, byte limits, and a waiting policy:
 
 ~~~python
 import asyncio
@@ -740,7 +740,7 @@ queue = asyncio.Queue(maxsize=500)
 
 async def producer(source):
     async for item in source:
-        # put() chờ khi queue đã đạt maxsize.
+        # put() awaits when queue reaches maxsize.
         await queue.put(item)
 
 async def consumer():
@@ -752,90 +752,90 @@ async def consumer():
             queue.task_done()
 
 async def process(item):
-    # Thay bằng thao tác xử lý bất đồng bộ thực tế.
+    # Replace with real asynchronous processing.
     await asyncio.sleep(0.01)
 ~~~
 
-maxsize tạo giới hạn số phần tử; await queue.put() tạo backpressure bằng cách chờ khi queue đầy. Ví dụ này chỉ giới hạn số item, không giới hạn tổng byte. Nếu item có kích thước biến đổi lớn, cần thêm bộ đếm byte hoặc semaphore theo trọng lượng.
+`maxsize` enforces an item-count cap; `await queue.put()` creates backpressure by waiting when full. This example bounds item count only, not total bytes. If items vary widely in size, add a byte counter or weighted semaphore.
 
-Trong ví dụ, task_done() chỉ giảm bộ đếm công việc chưa hoàn tất của asyncio.Queue để hỗ trợ join(); nó không phải acknowledgement bền vững và vẫn chạy trong finally kể cả khi process(item) phát sinh lỗi. Nếu xử lý thất bại, ứng dụng phải tự thực hiện retry, chuyển dead-letter hoặc ghi nhận lỗi theo policy riêng; không được xem việc task_done() chạy là bằng chứng nghiệp vụ đã thành công.
+In this example, `task_done()` only decrements `asyncio.Queue`'s unfinished task counter to support `join()`; it is not a durable acknowledgment and runs in `finally` even if `process(item)` raises an error. If processing fails, the application must handle retries, dead-letter routing, or error logging under its own policy; never treat `task_done()` running as proof of business success.
 
-Trong asyncio streams, writer.write(data) có thể thêm dữ liệu vào buffer ghi của transport. await writer.drain() chờ khi buffer đã vượt high watermark cho đến khi nó giảm xuống dưới low watermark. Đây là backpressure ở buffer ghi cục bộ; nó không chứng minh peer đã đọc hoặc xử lý message.
+In `asyncio` streams, `writer.write(data)` can append data to the transport's write buffer. `await writer.drain()` waits when the buffer exceeds its high watermark until it drops below the low watermark. This is backpressure on the local write buffer; it does not prove the peer has read or processed the message.
 
-## 31. Những hiểu nhầm thường gặp
+## 31. Common Misconceptions
 
-| Nhầm lẫn | Cách hiểu đúng |
+| Misconception | Accurate Understanding |
 |---|---|
-| Tăng buffer luôn giải quyết overload | Buffer chỉ hấp thụ burst; tải trung bình vượt năng lực sẽ làm queue tiếp tục tăng |
-| TCP bảo đảm ứng dụng receiver xử lý kịp | TCP flow control bảo vệ receive buffer; ứng dụng vẫn có thể tạo queue nội bộ không giới hạn |
-| send() thành công nghĩa là peer đã xử lý | Thường chỉ có nghĩa dữ liệu được chấp nhận vào tầng gửi cục bộ |
-| Pipe capacity bằng PIPE_BUF | Capacity là dung lượng pipe; PIPE_BUF liên quan tính nguyên tử của write giữa nhiều writer |
-| Queue bền vững có thể không giới hạn | Disk cũng hữu hạn; backlog dài làm tăng latency, I/O và thời gian recovery |
-| Rate limiting và backpressure giống nhau | Rate limiting áp quota; backpressure phản ánh khả năng tiêu thụ hiện tại |
-| Drop message luôn sai | Với telemetry hoặc dữ liệu realtime, drop có chủ đích có thể đúng; với giao dịch thì thường không |
-| ACK ngay khi nhận là an toàn | ACK cần khớp với mức xử lý/bền vững mà producer kỳ vọng |
-| Retry liên tục giúp hệ thống phục hồi nhanh | Retry storm có thể khuếch đại overload |
-| Chỉ cần giới hạn số item | Message size biến đổi đòi hỏi giới hạn byte và payload tối đa |
+| Increasing buffers always solves overload | Buffers only absorb bursts; average load exceeding capacity causes queues to keep growing |
+| TCP guarantees the receiving app keeps up | TCP flow control protects the receive buffer; the app can still build an unbounded internal queue |
+| Successful `send()` means the peer processed it | Usually only means data was accepted into the local sending layer |
+| Pipe capacity equals `PIPE_BUF` | Capacity is total pipe size; `PIPE_BUF` governs write atomicity across writers |
+| Durable queues can be unbounded | Disk is finite too; deep backlogs raise latency, I/O, and recovery times |
+| Rate limiting and backpressure are identical | Rate limiting enforces quotas; backpressure reflects real-time consumption capacity |
+| Dropping messages is always wrong | For telemetry or live media, intentional drops can be right; for transactions, usually not |
+| ACKing immediately upon receipt is safe | ACKs must align with the processing/durability level the producer expects |
+| Immediate retries help systems recover faster | Retry storms can amplify overload |
+| Bounding item count alone is enough | Variable message sizes require total byte and max payload limits |
 
-## 32. Bài tập tính dung lượng buffer
+## 32. Buffer Sizing Exercise
 
-Một producer tạo 1.500 message/giây. Consumer xử lý 1.000 message/giây. Hệ thống cần hấp thụ burst tối đa 4 giây trước khi producer có thể nhận tín hiệu pause. Message trung bình 2 KiB.
+A producer emits 1,500 messages/second. A consumer processes 1,000 messages/second. The system must absorb up to a 4-second burst before the producer can receive a pause signal. Average message size is 2 KiB.
 
-Hãy tính:
+Calculate:
 
-1. Hàng đợi tăng bao nhiêu message trong 4 giây?
-2. Payload buffer tối thiểu cần bao nhiêu KiB/MiB?
-3. Nếu có 20 producer tương tự và mỗi producer có queue riêng, tổng payload buffer ước lượng là bao nhiêu?
-4. Vì sao kết quả này chưa phải ngân sách RAM production?
+1. How many messages does the queue grow by in 4 seconds?
+2. What is the minimum payload buffer needed in KiB/MiB?
+3. If there are 20 similar producers, each with its own queue, what is the estimated total payload buffer?
+4. Why is this number not yet the production RAM budget?
 
-Gợi ý:
+Hints:
 
-- Chênh lệch tốc độ là 500 message/giây.
-- Queue tăng khoảng 2.000 message trong 4 giây.
-- Payload khoảng 4.000 KiB, tương đương gần 3,91 MiB cho một producer.
-- Với 20 producer, payload khoảng 78,1 MiB; chưa gồm overhead, in-flight item, buffer kernel và headroom.
+- The rate gap is 500 messages/second.
+- The queue grows by about 2,000 messages over 4 seconds.
+- Payload is about 4,000 KiB, or nearly 3.91 MiB for one producer.
+- For 20 producers, payload is roughly 78.1 MiB; this excludes object overhead, in-flight items, kernel buffers, and headroom.
 
-## 33. Bài tập chọn overload policy
+## 33. Overload Policy Selection Exercise
 
-Chọn policy phù hợp cho từng trường hợp và giải thích:
+Choose an appropriate policy for each case and explain why:
 
-1. Một dịch vụ nhận lệnh chuyển tiền, database tạm thời chậm.
-2. Một pipeline xử lý camera realtime, frame cũ không còn giá trị khi đã quá trễ.
-3. Một hệ thống thu thập nhiệt độ, chỉ cần giá trị mới nhất cho mỗi sensor.
-4. Một worker xử lý báo cáo batch, công việc có thể chờ nhưng không được mất.
-5. Một API tương tác có deadline 300 ms, queue đang có thời gian chờ 2 giây.
+1. A service receiving money transfer commands while the database is temporarily slow.
+2. A realtime camera pipeline where stale frames lose value once late.
+3. A temperature collection system needing only the latest reading per sensor.
+4. A batch report worker where jobs can wait yet must not be lost.
+5. An interactive API with a 300 ms deadline whose queue currently has a 2-second wait time.
 
-Gợi ý:
+Hints:
 
-- Giao dịch cần durable handling, bounded wait, reject rõ ràng và idempotent retry.
-- Video realtime có thể drop frame cũ hoặc giảm chất lượng.
-- Telemetry theo sensor có thể coalesce theo key nếu nghiệp vụ chỉ cần trạng thái mới nhất.
-- Batch job dùng durable queue và giới hạn backlog.
-- API hết deadline nên reject/load shed thay vì xếp thêm công việc chắc chắn trả kết quả muộn.
+- Transactions need durable handling, bounded waits, explicit rejections, and idempotent retries.
+- Realtime video can drop stale frames or reduce quality.
+- Per-sensor telemetry can coalesce by key if business logic only needs the latest state.
+- Batch jobs use durable queues and bounded backlogs.
+- Requests past their deadline should reject/load-shed instead of queuing work guaranteed to arrive too late.
 
-## 34. Checklist thiết kế backpressure
+## 34. Backpressure Design Checklist
 
-- [ ] Đã đo arrival rate và service rate của từng stage chưa?
-- [ ] Queue có giới hạn cả số item và tổng byte không?
-- [ ] Có giới hạn payload tối đa cho một message không?
-- [ ] Buffer sizing có dựa trên burst và thời gian consumer tạm dừng không?
-- [ ] Có tính tổng buffer trên mỗi connection và toàn tiến trình không?
-- [ ] Khi queue đầy, policy block/reject/drop/spill đã rõ chưa?
-- [ ] Producer có nhận tín hiệu pause, credit hoặc retry-after không?
-- [ ] Có high/low watermark để tránh pause/resume liên tục không?
-- [ ] Credit được trả lại đúng thời điểm tài nguyên thật sự được giải phóng chưa?
-- [ ] TCP flow control có bị nhầm với xử lý ở tầng ứng dụng không?
-- [ ] Event loop có tránh block và tránh tạo task vô hạn không?
-- [ ] Retry có backoff, jitter, budget và idempotency không?
-- [ ] Cancellation và deadline có truyền qua pipeline không?
-- [ ] Có nguy cơ deadlock do giữ lock trong lúc chờ buffer không?
-- [ ] Có theo dõi queue age, bytes, service rate, block time và drop/reject không?
-- [ ] Đã thử overload, consumer slowdown, disconnect và burst trong môi trường kiểm thử chưa?
+- [ ] Have arrival rates and service rates been measured at each stage?
+- [ ] Are queues bounded by both item count and total bytes?
+- [ ] Is there a maximum payload size per message?
+- [ ] Is buffer sizing grounded in bursts and consumer pause durations?
+- [ ] Has total buffer memory been calculated per connection and process-wide?
+- [ ] When queues are full, is the block/reject/drop/spill policy explicit?
+- [ ] Do producers receive pause, credit, or retry-after signals?
+- [ ] Are high/low watermarks used to prevent rapid pause/resume oscillation?
+- [ ] Are credits returned only when real resources are actually freed?
+- [ ] Is TCP flow control kept distinct from application-layer processing?
+- [ ] Does the event loop avoid blocking and unbounded task creation?
+- [ ] Do retries include backoff, jitter, budgets, and idempotency?
+- [ ] Do cancellation and deadlines propagate through the pipeline?
+- [ ] Are there deadlock risks from holding locks while waiting on buffers?
+- [ ] Are queue age, bytes, service rate, block time, and drop/reject counts monitored?
+- [ ] Have overload, consumer slowdowns, disconnects, and bursts been tested?
 
-## 35. Kết nối với IPC, hệ điều hành và độ tin cậy
+## 35. Connections to IPC, Operating Systems, and Reliability
 
-Backpressure là một cơ chế điều phối tài nguyên giữa các tiến trình. Pipe và bounded queue có thể block hoặc từ chối ghi khi đầy; TCP dùng receive window để bảo vệ buffer phía nhận; message broker dùng prefetch, acknowledgement và quota; event loop cần pause/resume hoặc demand để không tích lũy task vô hạn. Các cơ chế này khác nhau ở tầng triển khai nhưng cùng phản ánh một nguyên tắc: upstream chỉ nên tạo lượng công việc mà downstream có thể tiếp nhận.
+Backpressure is a resource coordination mechanism between processes. Pipes and bounded queues can block or refuse writes when full; TCP uses receive windows to protect receiver buffers; message brokers use prefetch, acknowledgments, and quotas; event loops rely on pause/resume or demand so tasks do not pile up indefinitely. These mechanisms operate at different implementation layers yet express a single principle: upstream should only generate as much work as downstream can absorb.
 
-Dung lượng buffer quyết định hệ thống hấp thụ burst trong bao lâu. Little's Law liên hệ queue depth, throughput và latency; queue dài có thể làm request chờ lâu dù không tăng năng lực xử lý. Token bucket, leaky bucket, pacing và credit-based flow control giúp điều tiết tốc độ; drop, reject và load shedding xử lý phần tải vượt khả năng.
+Buffer capacity dictates how long a system can absorb bursts. Little's Law ties together queue depth, throughput, and latency; deep queues increase wait times without adding processing power. Token buckets, leaky buckets, pacing, and credit-based flow control regulate rates; dropping, rejecting, and load shedding handle excess load beyond capacity.
 
-Thiết kế IPC bền vững cần giới hạn tài nguyên ở mọi tầng, truyền áp lực ngược đến nguồn tạo dữ liệu, chọn policy phù hợp với ý nghĩa message và đo queue age cùng service rate. Khi đó, hệ thống có thể giảm tốc có kiểm soát, giữ latency và bộ nhớ trong giới hạn, đồng thời tránh biến một consumer chậm thành sự cố dây chuyền.
+Resilient IPC design bounds resources at every layer, propagates backpressure to data sources, aligns overflow policies with message semantics, and monitors queue age alongside service rates. That allows a system to throttle smoothly, keep latency and memory bounded, and prevent a slow consumer from triggering a cascading outage.

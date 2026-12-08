@@ -1,38 +1,38 @@
-# Tuần tự hóa tín hiệu và tính an toàn khi có nhiều luồng thực thi
+# Signal Serialization and Thread Safety Across Multiple Execution Threads
 
-Trong một hệ thống reactive, một `Publisher` có thể nhận dữ liệu từ nhiều nguồn: callback mạng, bộ hẹn giờ, hàng đợi sự kiện hoặc các tác vụ chạy trên những luồng khác nhau. Các nguồn này có thể phát dữ liệu gần như đồng thời. Tuy nhiên, mỗi `Subscriber` vẫn cần nhận một chuỗi tín hiệu có thể xử lý an toàn: callback không chồng lấn, tín hiệu kết thúc không xuất hiện sai vị trí và dữ liệu không bị đảo thứ tự một cách khó kiểm soát.
+In a reactive system, a `Publisher` may receive data from many sources: network callbacks, timers, event queues, or tasks running on different threads. These sources may emit data almost simultaneously. However, each `Subscriber` still needs to receive a sequence of signals that can be processed safely: callbacks must not overlap, terminal signals must not appear out of place, and data must not be reordered uncontrollably.
 
-Bài học thuộc module `REACTIVE_PROGRAMMING`, nơi người học thực hành tư duy reactive qua các luồng sự kiện bất đồng bộ, hợp đồng Publisher–Subscriber và cơ chế backpressure của Reactive Streams; đồng thời sử dụng `Mono`, `Flux`, các toán tử kết hợp, scheduler, xử lý lỗi và kiểm thử pipeline trong hệ sinh thái Java. Trong chương **Hợp đồng tín hiệu**, tuần tự hóa là điều kiện để các thành phần đó phối hợp đúng khi có nhiều luồng thực thi.
+This lesson belongs to the `REACTIVE_PROGRAMMING` module, where learners practice reactive thinking through asynchronous event streams, the Publisher–Subscriber contract, and Reactive Streams backpressure; while using `Mono`, `Flux`, combining operators, schedulers, error handling, and pipeline testing in the Java ecosystem. Within the **Signal Contract** chapter, serialization is the requirement that enables those components to coordinate properly when multiple execution threads are involved.
 
-## 1. Bài toán khi nhiều luồng cùng phát tín hiệu
+## 1. The problem when multiple threads emit signals concurrently
 
-Hãy hình dung một dịch vụ theo dõi đơn hàng. Một luồng nhận cập nhật trạng thái từ hệ thống kho, một luồng khác nhận cập nhật từ đơn vị vận chuyển. Cả hai cùng đưa sự kiện vào một `Publisher` đang phục vụ một `Subscriber`.
+Imagine an order-tracking service. One thread receives status updates from the warehouse system, while another thread receives updates from the shipping carrier. Both push events into a single `Publisher` serving one `Subscriber`.
 
-Nếu hai luồng gọi trực tiếp `onNext` trên cùng một `Subscriber` mà không có cơ chế điều phối, hai lần gọi có thể diễn ra đồng thời. Khi đó, callback `onNext` của subscriber có thể bị chạy chồng lấn. Một callback đang cập nhật trạng thái đơn hàng thì callback khác đã bắt đầu ghi đè trạng thái hoặc cập nhật cùng một cấu trúc dữ liệu.
+If two threads call `onNext` directly on the same `Subscriber` without a coordination mechanism, the two calls can occur simultaneously. In that case, the subscriber's `onNext` callback can execute concurrently with itself. While one callback is updating the order status, another callback has already started overwriting the state or mutating the same data structure.
 
-Ví dụ dưới đây mô tả một cách phát tín hiệu không an toàn:
+The following example illustrates an unsafe way to emit signals:
 
 ```java
 void publish(Event event) {
-    // Mỗi sự kiện được giao cho một tác vụ độc lập.
-    // Hai tác vụ có thể gọi onNext cùng lúc.
+    // Each event is handed to an independent task.
+    // Two tasks may call onNext at the same time.
     executor.execute(() -> subscriber.onNext(event));
 }
 ```
 
-Nếu `executor` có nhiều worker, hai tác vụ có thể chạy song song. Việc đưa lời gọi vào executor chỉ thay đổi nơi thực thi; nó không tự bảo đảm các callback của cùng một subscriber được tuần tự hóa. Ngay cả khi phương thức `publish` được gọi tuần tự, các tác vụ đã gửi vào executor vẫn có thể chạy đồng thời.
+If `executor` has multiple workers, two tasks can run in parallel. Offloading the call to an executor only changes where execution happens; it does not automatically guarantee that callbacks for the same subscriber are serialized. Even if the `publish` method is called sequentially, tasks already submitted to the executor can still run concurrently.
 
-Reactive Streams đặt ra một hợp đồng để giải quyết vấn đề này: tín hiệu gửi đến một subscriber phải được tuần tự hóa.
+Reactive Streams defines a contract to solve this problem: signals sent to a subscriber must be serialized.
 
-## 2. Tuần tự hóa có nghĩa gì trong Reactive Streams?
+## 2. What does serialization mean in Reactive Streams?
 
-Với một subscription, chuỗi tín hiệu hợp lệ có dạng:
+For a subscription, a valid signal sequence has the form:
 
 ```text
 onSubscribe(subscription)
         |
         v
-   onNext(item)       (có thể không có item nào)
+   onNext(item)       (there may be zero items)
         |
         v
    onNext(item)
@@ -41,75 +41,75 @@ onSubscribe(subscription)
    ...
         |
         v
-   onComplete()  hoặc  onError(error)
+   onComplete()  or  onError(error)
 ```
 
-Các điểm cần giữ đúng:
+Points that must hold true:
 
-- `onSubscribe` được gửi trước các tín hiệu dữ liệu và tín hiệu kết thúc.
-- Có thể có không hoặc nhiều lần gọi `onNext`.
-- Khi kết thúc, publisher gửi tối đa một tín hiệu kết thúc: `onComplete` hoặc `onError`.
-- Sau tín hiệu kết thúc, publisher không gửi thêm `onNext` hay một tín hiệu kết thúc khác.
-- Những lời gọi tín hiệu đến cùng một subscriber phải diễn ra tuần tự: không có hai callback tín hiệu chồng lấn, và giữa các lời gọi có quan hệ *happens-before*.
+- `onSubscribe` is sent before data signals and terminal signals.
+- There may be zero or more calls to `onNext`.
+- Upon termination, the publisher sends at most one terminal signal: `onComplete` or `onError`.
+- After a terminal signal, the publisher sends no further `onNext` or another terminal signal.
+- Signal calls to the same subscriber must occur serially: no two signal callbacks overlap, and there is a *happens-before* relationship between invocations.
 
-Đây là yêu cầu về từng subscription. Hai subscriber khác nhau vẫn có thể nhận tín hiệu đồng thời trên các luồng khác nhau. Hợp đồng cũng không yêu cầu toàn bộ ứng dụng chỉ dùng một luồng.
+This is a per-subscription requirement. Two different subscribers can still receive signals concurrently on different threads. Nor does the contract require the entire application to use only a single thread.
 
-### Tuần tự không đồng nghĩa với cùng một luồng
+### Serial does not mean the same thread
 
-Một publisher có thể phát tín hiệu thứ nhất trên luồng A và tín hiệu tiếp theo trên luồng B, miễn là việc chuyển giao bảo đảm quan hệ thứ tự và hai callback không chạy chồng lấn. Vì vậy, tuần tự hóa không đồng nghĩa với *thread affinity* — ràng buộc mọi callback phải chạy trên cùng một thread.
+A publisher can emit the first signal on thread A and the next signal on thread B, as long as the handoff preserves the ordering relationship and the two callbacks do not overlap. Therefore, serialization is not synonymous with *thread affinity*—binding every callback to run on the exact same thread.
 
-Quan hệ *happens-before* giúp các thao tác của callback trước được sắp thứ tự trước callback sau trong cùng chuỗi tín hiệu. Đây là một phần quan trọng của hợp đồng tín hiệu và khả năng quan sát dữ liệu giữa các lần gọi. Tuy vậy, publisher vẫn phải chuyển giao dữ liệu đúng cách; việc tuần tự hóa không sửa được mọi data race có sẵn trong những đối tượng dùng chung bên ngoài pipeline.
+The *happens-before* relationship ensures that actions of an earlier callback are ordered before the subsequent callback in the same signal sequence. This is a key part of the signal contract and memory visibility across invocations. Still, the publisher must publish/hand off data properly; serialization does not fix arbitrary data races already present in shared objects outside the pipeline.
 
-### Tuần tự hóa không tự quyết định thứ tự nghiệp vụ
+### Serialization does not determine business ordering by itself
 
-Nếu hai producer phát `A` và `B` đồng thời, subscriber sẽ nhận chúng theo một thứ tự tuần tự nào đó, chẳng hạn `A` rồi `B` hoặc `B` rồi `A`. Hợp đồng tín hiệu yêu cầu chuỗi đầu ra không chồng lấn; nó không tự biết sự kiện nào xảy ra trước trong nghiệp vụ.
+If two producers emit `A` and `B` concurrently, the subscriber will receive them in some serial order—such as `A` then `B`, or `B` then `A`. The signal contract requires the output sequence not to overlap; it does not inherently know which event happened first in business terms.
 
-Nếu thứ tự nghiệp vụ quan trọng, hệ thống cần định nghĩa điểm quyết định thứ tự. Có thể gán số thứ tự tại nơi tiếp nhận sự kiện, dùng sequence number từ nguồn, hoặc đưa sự kiện vào một bước sắp xếp theo quy tắc thời gian đã xác định. Không nên dựa vào tên thread hay thời điểm log xuất hiện để suy ra thứ tự nghiệp vụ.
+If business ordering matters, the system must define the point where order is decided. You can assign a sequence number upon event ingestion, use sequence numbers from the source, or feed events through a sorting step based on a well-defined time rule. You should not rely on thread names or the timestamp when logs appear to deduce business order.
 
-## 3. Phân biệt tuần tự hóa, thread safety và thread affinity
+## 3. Distinguishing serialization, thread safety, and thread affinity
 
-Ba khái niệm này liên quan nhưng không thay thế cho nhau.
+These three concepts are related, but they do not substitute for one another.
 
-| Khái niệm | Câu hỏi cần trả lời | Ý nghĩa trong pipeline |
+| Concept | Question to answer | Meaning in the pipeline |
 |---|---|---|
-| Tuần tự hóa tín hiệu | Hai callback của cùng subscriber có chạy chồng lấn không? | Mỗi tín hiệu được chuyển đến theo một chuỗi tuần tự. |
-| Thread safety | Nhiều luồng có thể truy cập trạng thái dùng chung mà không gây race condition không? | Cần đồng bộ, cấu trúc dữ liệu an toàn luồng hoặc cô lập trạng thái khi có nhiều bên cùng truy cập. |
-| Thread affinity | Callback có bắt buộc chạy trên một thread cụ thể không? | Được quyết định bởi scheduler và cách tổ chức thực thi. |
+| Signal serialization | Can two callbacks of the same subscriber run overlapping each other? | Each signal is delivered in a serial sequence. |
+| Thread safety | Can multiple threads access shared state without causing race conditions? | Requires synchronization, thread-safe data structures, or state isolation when multiple parties access it concurrently. |
+| Thread affinity | Must the callback run on a specific thread? | Determined by the scheduler and how execution is organized. |
 
-Ví dụ, một `Flux` có thể bảo đảm callback của một subscriber không chạy chồng lấn, nhưng hai subscription cùng gọi một service có trạng thái mutable. Hai subscription đó có thể chạy đồng thời và cùng sửa trạng thái service. Trạng thái dùng chung vẫn cần được bảo vệ bằng thiết kế thread-safe.
+For example, a `Flux` can guarantee that callbacks of a single subscriber do not overlap, yet two subscriptions may both call a service with mutable state. Those two subscriptions can run concurrently and mutate the service state at the same time. Shared state still needs to be protected through thread-safe design.
 
-Tương tự, `request(n)` và `cancel()` trên `Subscription` phải có khả năng được gọi an toàn từ nhiều luồng theo hợp đồng Reactive Streams. Điều đó không có nghĩa publisher được phép gọi đồng thời nhiều `onNext` đến cùng subscriber. An toàn của các thao tác điều khiển subscription và tuần tự hóa tín hiệu đi xuống là hai yêu cầu khác nhau.
+Similarly, `request(n)` and `cancel()` on a `Subscription` must be safe to call from multiple threads under the Reactive Streams contract. That does not mean the publisher is allowed to make concurrent `onNext` calls to the same subscriber. Thread safety of subscription control operations and serialization of downstream signals are two distinct requirements.
 
-## 4. Các lỗi thường gặp khi không tuần tự hóa
+## 4. Common bugs when signals are not serialized
 
-### Callback chạy chồng lấn
+### Overlapping callbacks
 
-Hai producer cùng gọi `onNext`. Nếu subscriber hoặc operator đang cập nhật bộ đếm, bộ đệm hay trạng thái mutable mà không dự kiến truy cập đồng thời, kết quả có thể sai hoặc phát sinh lỗi khó tái hiện.
+Two producers call `onNext` concurrently. If a subscriber or operator is updating a counter, buffer, or mutable state without expecting concurrent access, results can be corrupted or produce hard-to-reproduce bugs.
 
-### Tín hiệu kết thúc đến sai vị trí
+### Terminal signal arriving out of place
 
-Giả sử một luồng phát `onNext`, trong khi luồng khác phát `onComplete`. Nếu publisher không điều phối các tín hiệu, subscriber có thể nhận `onComplete` trước khi callback `onNext` đang chạy kết thúc, hoặc nhận thêm dữ liệu sau khi đã kết thúc. Một publisher đúng phải đưa tín hiệu kết thúc vào cùng cơ chế tuần tự hóa với tín hiệu dữ liệu.
+Suppose one thread emits `onNext` while another thread emits `onComplete`. If the publisher does not coordinate signals, the subscriber could receive `onComplete` before an in-flight `onNext` callback finishes, or receive additional data after completion. A proper publisher must funnel terminal signals through the same serialization mechanism as data signals.
 
-### Thứ tự thay đổi theo lịch chạy
+### Order changing depending on scheduling
 
-Executor nhiều luồng có thể xử lý tác vụ theo thứ tự khác với thứ tự producer gửi chúng. Nếu nghiệp vụ cần thứ tự xác định, chỉ tuần tự hóa callback là chưa đủ; phải quy định thứ tự tại điểm hợp nhất dữ liệu.
+A multi-threaded executor can process tasks in an order different from the order in which producers submitted them. If the business logic requires deterministic ordering, merely serializing callbacks is not enough; order must be established at the point where data is merged.
 
-### Hàng đợi tăng không giới hạn
+### Unbounded queue growth
 
-Một cách sửa đơn giản là xếp mọi sự kiện vào hàng đợi rồi phát tuần tự. Nhưng nếu producer nhanh hơn subscriber trong thời gian dài, hàng đợi có thể tăng liên tục và tiêu thụ hết bộ nhớ. Cơ chế tuần tự hóa cần được thiết kế cùng với backpressure hoặc chính sách xử lý tràn.
+A naive fix is to push every event into a queue and emit sequentially. But if producers are faster than the subscriber for an extended period, the queue can grow continuously and exhaust memory. The serialization mechanism must be designed alongside backpressure or an overflow policy.
 
-## 5. Các cách tạo chuỗi tín hiệu an toàn
+## 5. Ways to create a safe signal sequence
 
-### Ưu tiên dùng operator và nguồn phát có hợp đồng rõ ràng
+### Prefer operators and sources with a clear contract
 
-Trong ứng dụng Reactor, `Mono` và `Flux` cùng tuân theo hợp đồng tín hiệu của Reactive Streams. Các operator của Reactor tổ chức tín hiệu đi xuống theo hợp đồng này, kể cả khi một số thao tác upstream hoặc các publisher con được thực thi đồng thời.
+In a Reactor application, both `Mono` and `Flux` adhere to the Reactive Streams signal contract. Reactor operators organize downstream signals according to this contract, even when some upstream operations or inner publishers execute concurrently.
 
-Khi tích hợp một API callback bên ngoài, hãy chọn API tạo nguồn phù hợp với số luồng phát:
+When integrating an external callback API, choose the source-creation API matching the number of emitting threads:
 
-- `Flux.push` dành cho nguồn phát từ một luồng producer.
-- `Flux.create` hỗ trợ nhiều luồng producer cùng phát dữ liệu vào sink.
+- `Flux.push` is intended for sources emitting from a single producer thread.
+- `Flux.create` supports multiple producer threads emitting data into the sink concurrently.
 
-Ví dụ dưới đây mô phỏng hai producer chạy đồng thời. `Flux.create` nhận các lời gọi `sink.next` từ nhiều luồng và điều phối tín hiệu để subscriber nhận chúng theo hợp đồng. Ví dụ dùng `BUFFER` để giữ các phần tử trong lúc downstream chưa yêu cầu; với tải thực tế cần đánh giá giới hạn bộ nhớ và chọn chính sách phù hợp.
+The example below simulates two producers running concurrently. `Flux.create` accepts `sink.next` calls from multiple threads and coordinates signals so the subscriber receives them per contract. The example uses `BUFFER` to hold elements while downstream has not requested yet; under real load, evaluate memory limits and choose an appropriate strategy.
 
 ```java
 Flux<String> events = Flux.create(sink -> {
@@ -143,7 +143,7 @@ events.subscribe(value ->
 );
 ```
 
-Các sự kiện `warehouse-*` và `delivery-*` có thể xen kẽ theo lịch chạy của hai producer. Subscriber vẫn nhận callback tuần tự. Nếu cần mọi callback downstream chạy trên một worker được chọn, có thể đặt ranh giới scheduler bằng `publishOn`:
+The `warehouse-*` and `delivery-*` events may interleave depending on the scheduling of the two producers. The subscriber still receives callbacks serially. If you need all downstream callbacks to run on a chosen worker, you can place a scheduler boundary using `publishOn`:
 
 ```java
 events
@@ -154,11 +154,11 @@ events
     .subscribe();
 ```
 
-`publishOn` chuyển việc xử lý downstream qua scheduler đã chọn và tạo ranh giới hàng đợi giữa upstream với downstream. Nó giúp kiểm soát nơi thực thi của phần pipeline phía sau operator. Scheduler là công cụ điều phối thực thi; bản thân việc chọn scheduler không thay thế việc thiết kế nguồn phát đúng hợp đồng.
+`publishOn` shifts downstream processing onto the selected scheduler and creates a queue boundary between upstream and downstream. It lets you control where the pipeline after the operator executes. A scheduler is an execution-dispatching tool; choosing a scheduler by itself does not replace designing a contract-compliant emitter.
 
-### Dùng `Sinks` khi cần cầu nối phát sự kiện chủ động
+### Use `Sinks` when an active event-emitting bridge is needed
 
-Reactor cung cấp `Sinks` cho trường hợp mã ứng dụng cần chủ động phát dữ liệu vào một `Flux` hoặc `Mono`. Sink phát hiện các lần emit cạnh tranh. Với `tryEmitNext`, kết quả `FAIL_NON_SERIALIZED` cho biết một lần emit khác đang cạnh tranh và thao tác hiện tại chưa được chấp nhận.
+Reactor provides `Sinks` for cases where application code needs to proactively emit data into a `Flux` or `Mono`. A sink detects concurrent emit attempts. With `tryEmitNext`, the `FAIL_NON_SERIALIZED` result indicates that another emit is competing and the current operation was not accepted.
 
 ```java
 Sinks.Many<String> sink = Sinks.many()
@@ -168,79 +168,79 @@ Sinks.Many<String> sink = Sinks.many()
 Sinks.EmitResult result = sink.tryEmitNext("order-updated");
 
 if (result == Sinks.EmitResult.FAIL_NON_SERIALIZED) {
-    // Đưa sự kiện qua hàng đợi/đầu mối phát tuần tự rồi thử phát lại.
+    // Route the event through a queue/serial emitter and retry emitting.
 }
 ```
 
-Ứng dụng phải xử lý kết quả emit phù hợp với từng trường hợp. Không nên bỏ qua lỗi cạnh tranh vì khi đó sự kiện có thể không được phát. Nếu nhiều producer thường xuyên emit đồng thời, hãy đưa chúng qua một hàng đợi chung với một consumer phát tuần tự, hoặc chọn một cơ chế retry có giới hạn và có chủ đích. Vòng lặp bận vô hạn có thể làm tăng tải CPU mà không giải quyết được tình trạng tranh chấp kéo dài.
+The application must handle emit results appropriately for each case. Do not ignore concurrency failures because the event may then be dropped. If multiple producers emit concurrently on a frequent basis, route them through a shared queue with a single serial consumer, or choose a bounded, intentional retry strategy. An unbounded busy loop can spike CPU usage without resolving sustained contention.
 
-### Dùng hàng đợi và một vòng drain khi tự tích hợp nguồn
+### Use a queue and a drain loop when writing a custom source integration
 
-Khi phải tự viết adapter cho một API nhiều producer, một cấu trúc phổ biến là **nhiều producer, một consumer** (*MPSC — multi-producer, single-consumer*):
+When you have to write your own adapter for a multi-producer API, a common structure is **multi-producer, single-consumer** (*MPSC*):
 
-1. Mỗi producer đưa một sự kiện vào hàng đợi an toàn luồng.
-2. Một bộ đếm nguyên tử `work-in-progress` chọn đúng một luồng làm nhiệm vụ drain tại một thời điểm.
-3. Luồng drain lấy lần lượt các sự kiện và phát xuống subscriber, đồng thời tôn trọng lượng demand còn lại.
-4. Tín hiệu kết thúc cũng được điều phối qua cùng hàng đợi; chỉ phát nó sau các phần tử đã được chấp nhận trước đó.
-5. Khi subscription bị hủy, vòng drain dừng phát và giải phóng các phần tử còn chờ theo chính sách của nguồn.
+1. Each producer enqueues an event into a thread-safe queue.
+2. An atomic `work-in-progress` counter elects exactly one thread to perform the drain at a time.
+3. The draining thread pulls events one by one and emits them to the subscriber, while respecting the remaining demand.
+4. Terminal signals are coordinated through the same queue; emit a terminal signal only after previously accepted elements.
+5. When the subscription is cancelled, the drain loop stops emitting and releases queued elements according to the source's policy.
 
-Mã khung sau chỉ minh họa điểm tranh quyền của vòng drain, không phải một `Publisher` hoàn chỉnh:
+The skeleton code below illustrates only the contention point of a drain loop, not a complete `Publisher`:
 
 ```java
 void enqueue(Signal<T> signal) {
     queue.offer(signal);
 
-    // Chỉ luồng chuyển work-in-progress từ 0 sang 1 bắt đầu drain.
+    // Only the thread transitioning work-in-progress from 0 to 1 starts draining.
     if (workInProgress.getAndIncrement() == 0) {
         drain();
     }
 }
 ```
 
-Phần `drain()` thực tế phải xử lý demand, hủy subscription, lỗi, tín hiệu kết thúc, tranh chấp khi producer thêm phần tử trong lúc drain và việc giải phóng hàng đợi. Chỉ thêm `ConcurrentLinkedQueue` là chưa đủ: nếu nhiều luồng cùng lấy phần tử và gọi `onNext`, callback vẫn có thể chồng lấn. Mục tiêu của vòng drain là duy trì một consumer duy nhất tại ranh giới phát tín hiệu.
+An actual `drain()` implementation must handle demand, subscription cancellation, errors, terminal signals, races where producers enqueue items during draining, and queue cleanup. Simply adding a `ConcurrentLinkedQueue` is not enough: if multiple threads dequeue items and call `onNext`, callbacks can still overlap. The goal of the drain loop is to maintain a single consumer at the signal emission boundary.
 
-## 6. Tuần tự hóa khi dùng operator có xử lý đồng thời
+## 6. Serialization when using concurrent operators
 
-Tuần tự hóa tín hiệu không cấm xử lý song song. Reactor có thể chạy nhiều công việc upstream hoặc nhiều publisher con đồng thời, sau đó hợp nhất kết quả thành chuỗi tín hiệu tuần tự ở downstream.
+Signal serialization does not forbid parallel processing. Reactor can run multiple upstream tasks or multiple inner publishers concurrently, then merge the results into a serial sequence of signals downstream.
 
-| Cách tổ chức | Đặc điểm về thực thi | Lưu ý về thứ tự đầu ra |
+| Approach | Execution characteristics | Notes on output ordering |
 |---|---|---|
-| `concatMap` | Xử lý publisher con lần lượt. | Giữ thứ tự theo phần tử nguồn. |
-| `flatMap` | Có thể subscribe và xử lý nhiều publisher con đồng thời. | Kết quả có thể xen kẽ theo thời điểm hoàn tất; callback downstream vẫn được tuần tự hóa. |
-| `flatMapSequential` | Cho phép xử lý publisher con đồng thời. | Giữ thứ tự kết quả theo thứ tự phần tử nguồn, có thể phải đệm kết quả đến sớm. |
-| `parallel().runOn(...).sequential()` | Chia công việc thành nhiều rail để xử lý song song rồi hợp nhất. | Các rail chạy độc lập; sau khi hợp nhất, subscriber downstream vẫn nhận tín hiệu theo hợp đồng tuần tự. |
+| `concatMap` | Processes inner publishers sequentially one by one. | Preserves order according to source elements. |
+| `flatMap` | May subscribe to and process multiple inner publishers concurrently. | Results may interleave based on completion time; downstream callbacks remain serialized. |
+| `flatMapSequential` | Allows inner publishers to execute concurrently. | Preserves output order matching source elements; may have to buffer early results. |
+| `parallel().runOn(...).sequential()` | Splits work into multiple rails for parallel processing, then merges them. | Rails run independently; after merging, the downstream subscriber still receives signals serially per contract. |
 
-Ví dụ, ba yêu cầu được gửi đi đồng thời có thể hoàn tất theo thứ tự khác với thứ tự khởi chạy:
+For example, three requests dispatched concurrently may complete in a different order than they were launched:
 
 ```java
 Flux<Integer> results = Flux.just(1, 2, 3)
     .flatMap(id -> fetchAsync(id), 3);
 ```
 
-`flatMap` cho phép kết quả đến theo thứ tự hoàn tất. Subscriber không nhận hai callback `onNext` chồng lấn, nhưng không thể giả định kết quả luôn là `1, 2, 3`. Nếu cần giữ thứ tự nguồn trong khi vẫn chạy công việc đồng thời, cân nhắc `flatMapSequential`. Nếu cần xử lý publisher con hoàn toàn lần lượt, dùng `concatMap`.
+`flatMap` allows results to arrive in completion order. The subscriber never receives two overlapping `onNext` callbacks, yet you cannot assume the result is always `1, 2, 3`. If you need to preserve source order while still running work concurrently, consider `flatMapSequential`. If inner publishers must be processed strictly one after another, use `concatMap`.
 
-`subscribeOn` và `publishOn` cũng có vai trò khác nhau. `subscribeOn` tác động đến nơi thực hiện quá trình subscribe và phần nguồn upstream tương ứng; `publishOn` tạo ranh giới scheduler cho các operator downstream sau nó. Cả hai đều không phải khóa bảo vệ trạng thái mutable dùng chung trong ứng dụng.
+`subscribeOn` and `publishOn` also serve different roles. `subscribeOn` affects where the subscription process and the corresponding upstream source execute; `publishOn` creates a scheduler boundary for downstream operators after it. Neither acts as a lock protecting shared mutable state in the application.
 
-## 7. Kết hợp tuần tự hóa với backpressure
+## 7. Combining serialization with backpressure
 
-Tuần tự hóa quy định cách tín hiệu được chuyển đến subscriber. Backpressure quy định subscriber báo cho publisher biết mình sẵn sàng nhận bao nhiêu phần tử thông qua `request(n)`. Hai cơ chế giải quyết hai vấn đề khác nhau và cần được thiết kế cùng nhau.
+Serialization governs how signals are delivered to the subscriber. Backpressure governs how the subscriber tells the publisher how many elements it is ready to receive via `request(n)`. The two mechanisms solve different problems and must be designed together.
 
-Một nguồn nhiều producer có thể phát nhanh hơn tốc độ subscriber xử lý. Nếu adapter chỉ xếp mọi phần tử vào bộ đệm không giới hạn, callback vẫn tuần tự nhưng bộ nhớ có thể tăng đến mức gây lỗi. Với `Flux.create`, có thể chọn `FluxSink.OverflowStrategy` theo ngữ nghĩa nghiệp vụ:
+A multi-producer source may emit faster than the subscriber can process. If the adapter simply buffers every element into an unbounded buffer, callbacks remain serial, but memory can grow until failure occurs. With `Flux.create`, you can choose a `FluxSink.OverflowStrategy` aligned with business semantics:
 
-| Chiến lược | Hành vi khi downstream chưa có demand | Trường hợp cân nhắc |
+| Strategy | Behavior when downstream has no demand | Considerations |
 |---|---|---|
-| `BUFFER` | Giữ phần tử trong bộ đệm cho đến khi có demand. | Số phần tử có giới hạn hoặc tốc độ nguồn được kiểm soát; cần chú ý nguy cơ tăng bộ nhớ. |
-| `DROP` | Bỏ phần tử mới khi không thể chuyển xuống. | Dữ liệu mới không bắt buộc phải được xử lý đầy đủ. |
-| `LATEST` | Giữ giá trị mới nhất, loại bỏ các giá trị đang chờ cũ hơn. | Trạng thái ảnh chụp như nhiệt độ hoặc vị trí hiện tại, nơi giá trị mới thay thế giá trị cũ. |
-| `ERROR` | Báo lỗi khi không thể phát do thiếu demand. | Muốn biểu diễn quá tải thành lỗi rõ ràng để tầng trên xử lý. |
+| `BUFFER` | Holds elements in a buffer until demand arrives. | Element count is bounded or source rate is controlled; watch for memory growth risk. |
+| `DROP` | Drops new elements when they cannot be passed downstream. | New data is not strictly required to be processed in full. |
+| `LATEST` | Keeps the latest value, discarding older pending values. | Snapshot state such as temperature or current location, where newer values supersede older ones. |
+| `ERROR` | Signals an error when unable to emit due to lack of demand. | Useful when you want overload surfaced as an explicit error for upper layers to handle. |
 
-`BUFFER` không tự tạo ra giới hạn bộ nhớ. `DROP` và `LATEST` làm mất một số sự kiện theo chủ đích; chỉ dùng chúng khi nghiệp vụ cho phép. Với sự kiện tài chính, đơn hàng hoặc kiểm toán, việc bỏ dữ liệu thường không phù hợp; cần cơ chế lưu trữ, giới hạn tải hoặc điều tiết producer phù hợp. `IGNORE` bỏ qua demand và có thể khiến downstream bị quá tải, vì vậy không nên chọn nếu chưa hiểu rõ hậu quả.
+`BUFFER` does not automatically impose a memory limit. `DROP` and `LATEST` intentionally discard some events; use them only when the business logic permits data loss. For financial, order, or audit events, dropping data is generally unacceptable; proper storage, load limiting, or producer throttling is needed. `IGNORE` ignores demand and can overwhelm downstream, so avoid selecting it unless you clearly understand the consequences.
 
-Backpressure cũng không phải khóa đồng bộ. Một subscriber yêu cầu một phần tử tại một thời điểm không tự làm cho mọi trạng thái dùng chung trong ứng dụng trở nên thread-safe. Hãy giữ riêng ba câu hỏi: callback có tuần tự không, producer có bị điều tiết theo demand không, và dữ liệu dùng chung có được bảo vệ không.
+Backpressure is not a synchronization lock either. A subscriber requesting one element at a time does not automatically make all shared application state thread-safe. Keep three questions distinct: are callbacks serialized, is the producer throttled by demand, and is shared data properly protected?
 
-## 8. Kiểm thử tính tuần tự của callback
+## 8. Testing callback serialization
 
-`StepVerifier` giúp kiểm tra số phần tử, thứ tự mong đợi và tín hiệu kết thúc. Để kiểm tra callback không chạy chồng lấn, có thể thêm bộ đếm nguyên tử vào một operator quan sát. Dùng nguồn `events` từ ví dụ `Flux.create` ở trên:
+`StepVerifier` helps verify element counts, expected order, and terminal signals. To check that callbacks do not execute concurrently, you can add an atomic counter inside an observation operator. Using the `events` source from the `Flux.create` example above:
 
 ```java
 AtomicInteger callbacksInProgress = new AtomicInteger();
@@ -263,42 +263,42 @@ StepVerifier.create(events.doOnNext(value -> {
 assertFalse(overlapDetected.get());
 ```
 
-Ví dụ giả định đã có các import Reactor, `StepVerifier`, `AtomicInteger`, `AtomicBoolean` và assertion của thư viện kiểm thử. `Thread.yield()` chỉ làm tăng cơ hội các luồng cạnh tranh bộc lộ lỗi; nó không bảo đảm một bài kiểm thử sẽ tái hiện mọi race condition. Với adapter tự viết, nên chạy kiểm thử cạnh tranh nhiều lần, kiểm tra cả trường hợp cancel và lỗi, và xác minh rằng tín hiệu kết thúc chỉ xuất hiện một lần sau các phần tử đã được chấp nhận.
+The example assumes imports for Reactor, `StepVerifier`, `AtomicInteger`, `AtomicBoolean`, and the testing library's assertions. `Thread.yield()` only increases the chance of exposing bugs from competing threads; it does not guarantee a single test run will reproduce every race condition. For custom adapters, run concurrency tests repeatedly, test cancellation and error cases as well, and verify that the terminal signal appears only once after accepted elements.
 
-Một bài kiểm thử đầy đủ nên xác minh ít nhất các thuộc tính sau:
+A thorough test suite should verify at least the following properties:
 
-- Không có hai callback tín hiệu của cùng subscriber chạy đồng thời.
-- Không có `onNext` sau `onComplete` hoặc `onError`.
-- Chỉ có một tín hiệu kết thúc.
-- Khi có demand giới hạn, publisher không phát vượt quá số phần tử được yêu cầu.
-- Khi cancel, nguồn dừng phát theo hợp đồng và giải phóng tài nguyên.
-- Khi producer đồng thời gửi dữ liệu, số lượng và chính sách thứ tự của sự kiện đúng với thiết kế.
+- No two signal callbacks on the same subscriber execute concurrently.
+- No `onNext` occurs after `onComplete` or `onError`.
+- Only one terminal signal is emitted.
+- Under bounded demand, the publisher does not emit more elements than requested.
+- Upon cancellation, the source stops emitting per contract and releases resources.
+- When producers emit concurrently, event counts and ordering policies match the design.
 
-## 9. Tình huống áp dụng: hợp nhất cập nhật đơn hàng
+## 9. Applied scenario: merging order updates
 
-Một dịch vụ nhận cập nhật từ kho và đơn vị giao hàng. Mỗi nguồn chạy trên executor riêng. Subscriber tổng hợp trạng thái đơn hàng và gửi thông báo cho khách.
+A service receives updates from both a warehouse and a delivery carrier. Each source runs on its own executor. The subscriber aggregates order state and sends notifications to customers.
 
-Thiết kế an toàn cần quyết định rõ các điểm sau:
+A safe design must explicitly decide the following points:
 
-1. **Điểm hợp nhất:** hai nguồn đưa sự kiện vào một nguồn reactive có hỗ trợ producer đồng thời, chẳng hạn `Flux.create`, hoặc một hàng đợi MPSC với một vòng drain.
-2. **Quy tắc thứ tự:** nếu sự kiện có sequence number từ hệ thống nguồn, dùng số đó để phát hiện sự kiện đến muộn hoặc bị thiếu. Nếu không có, định nghĩa thứ tự tại điểm tiếp nhận và không giả định thứ tự giữa hai producer.
-3. **Chính sách quá tải:** cập nhật trạng thái nào có thể gộp thành trạng thái mới nhất, cập nhật nào bắt buộc phải lưu đủ, và bộ đệm tối đa là bao nhiêu.
-4. **Xử lý downstream:** nếu gửi thông báo cho mỗi đơn hàng phải giữ thứ tự, chọn toán tử phù hợp như `concatMap`; nếu xử lý độc lập và chấp nhận kết quả về không theo thứ tự, có thể dùng `flatMap` với mức concurrency giới hạn.
-5. **Trạng thái dùng chung:** nếu nhiều đơn hàng được xử lý đồng thời, trạng thái của từng đơn hàng phải được cô lập hoặc cập nhật bằng cơ chế thread-safe.
+1. **Merge point:** both sources feed events into a reactive source that supports concurrent producers, such as `Flux.create`, or an MPSC queue with a drain loop.
+2. **Ordering rule:** if events carry sequence numbers from the source systems, use those numbers to detect late or missing events. If not, define ordering at the ingestion point and do not assume ordering between the two producers.
+3. **Overload policy:** which status updates can be coalesced into the latest state, which updates must be preserved in full, and what the maximum buffer size is.
+4. **Downstream processing:** if notifications for each order must preserve order, choose an appropriate operator like `concatMap`; if processing is independent and out-of-order completion is acceptable, you can use `flatMap` with bounded concurrency.
+5. **Shared state:** if multiple orders are processed concurrently, each order's state must be isolated or updated via a thread-safe mechanism.
 
-Thiết kế này tận dụng xử lý đồng thời ở nơi có ích, đồng thời duy trì hợp đồng tín hiệu tại từng subscriber. Nó cũng làm rõ thứ tự nghiệp vụ và giới hạn tài nguyên thay vì để các yếu tố đó phụ thuộc vào lịch chạy của thread.
+This design takes advantage of concurrency where beneficial while preserving the signal contract per subscriber. It also makes business ordering and resource limits explicit instead of leaving them up to thread scheduling.
 
-## 10. Checklist khi thiết kế nguồn phát nhiều luồng
+## 10. Checklist when designing a multi-threaded emitter
 
-- Xác định một subscription có thể nhận dữ liệu từ bao nhiêu producer.
-- Bảo đảm mọi tín hiệu đến cùng subscriber được tuần tự hóa, bao gồm cả tín hiệu kết thúc.
-- Không xem việc dùng executor hoặc scheduler là bằng chứng rằng callback đã an toàn.
-- Chọn `Flux.push` cho một producer và `Flux.create` cho nhiều producer khi dùng các API tạo nguồn tương ứng của Reactor.
-- Với `Sinks`, kiểm tra `EmitResult` và xử lý trường hợp emit cạnh tranh.
-- Nếu tự viết adapter, dùng một cơ chế single-consumer drain có xử lý demand, cancel, lỗi và terminal signal đầy đủ.
-- Định nghĩa thứ tự nghiệp vụ riêng khi nhiều nguồn phát đồng thời.
-- Chọn chính sách buffer/overflow phù hợp với ý nghĩa dữ liệu và giới hạn bộ nhớ.
-- Bảo vệ trạng thái mutable được chia sẻ giữa nhiều subscription hoặc nhiều luồng.
-- Kiểm thử callback chồng lấn, terminal signal, backpressure và cancellation.
+- Identify how many producers can feed data into a single subscription.
+- Ensure all signals to the same subscriber are serialized, including terminal signals.
+- Do not treat the use of an executor or scheduler as proof that callbacks are safe.
+- Choose `Flux.push` for a single producer and `Flux.create` for multiple producers when using Reactor's corresponding source creation APIs.
+- With `Sinks`, inspect `EmitResult` and handle concurrent emit failures.
+- If writing a custom adapter, use a single-consumer drain mechanism that properly handles demand, cancel, errors, and terminal signals.
+- Define explicit business ordering when multiple sources emit concurrently.
+- Choose a buffer/overflow strategy aligned with data semantics and memory limits.
+- Protect mutable state shared across multiple subscriptions or multiple threads.
+- Test for overlapping callbacks, terminal signals, backpressure, and cancellation.
 
-Khi những quy tắc này được giữ đúng, pipeline `Mono`/`Flux` có thể tận dụng scheduler và xử lý song song mà vẫn cung cấp một chuỗi tín hiệu có thể dự đoán cho từng subscriber. Đó là nền tảng để các operator, cơ chế backpressure và phần xử lý lỗi phối hợp đúng trong một hệ thống reactive.
+When these rules are upheld, `Mono`/`Flux` pipelines can leverage schedulers and parallel execution while still providing a predictable sequence of signals to each subscriber. That is the foundation for operators, backpressure, and error handling to work together properly in a reactive system.

@@ -1,57 +1,57 @@
 # Feature flag safety
 
-## 1. Feature flag thay đổi hành vi vận hành như thế nào?
+## 1. How do feature flags change operational behavior?
 
-Feature flag là cơ chế lựa chọn hành vi ứng dụng bằng cấu hình, thường có thể thay đổi khi hệ thống đang chạy. Một flag có thể quyết định tenant nào dùng thuật toán mới, có chạy bước đánh giá thử hay có nhận thêm lệnh thực hiện hoàn tiền. Trong chương **Deployment Operations**, tính an toàn của flag nằm ở việc thay đổi đó không mở đường bỏ qua quy tắc nghiệp vụ, không làm các instance thực hiện hai hợp đồng khác nhau cho cùng một thao tác và không khiến retry tạo tác động trùng.
+A feature flag is a mechanism for selecting application behavior through configuration, often modifiable while the system is running. A flag might determine which tenant uses a new algorithm, whether a shadow evaluation step runs, or whether new refund execution commands are accepted. In the **Deployment Operations** chapter, flag safety means that such changes do not open a path to bypass business rules, cause instances to enforce two different contracts for the same operation, or cause retries to create duplicate effects.
 
-Ví dụ xuyên suốt là dịch vụ hoàn tiền có các bất biến:
+The running example is a refund service with these invariants:
 
-- Actor chỉ được thao tác trên đối tượng và tenant được policy cho phép.
-- Người tạo yêu cầu không được tự phê duyệt yêu cầu của mình.
-- Chỉ yêu cầu đã được phê duyệt với đúng nội dung mới được đưa đi thực hiện.
-- Tổng số tiền đã hoàn và đang giữ chỗ không vượt số tiền được phép hoàn.
-- Lệnh gửi lại, worker chạy lại và callback trùng không tạo khoản hoàn thứ hai.
+- An actor may only operate on objects and tenants permitted by policy.
+- A request creator must not self-approve their own request.
+- Only requests approved with the exact matching content may proceed to execution.
+- Total refunded and reserved amounts must not exceed the refundable amount.
+- Re-sent commands, re-run workers, and duplicate callbacks must not issue a second refund.
 
-Hai engine `V1` và `V2` có thể khác cách tối ưu xử lý nhưng đều phải giữ các bất biến này. Flag được bật không có nghĩa người gọi có quyền; flag bị tắt cũng không phải lý do tự bỏ qua kiểm tra dữ liệu hoặc xóa một bước bắt buộc.
+Two engines, `V1` and `V2`, may optimize processing differently, but both must preserve these invariants. An enabled flag does not mean the caller is authorized; a disabled flag is likewise no reason to skip data validation or drop a mandatory step.
 
-Một điều kiện thực hiện nên được hiểu là:
+An execution condition should be understood as:
 
 ```text
-được thực hiện lệnh mới
-    = được phân quyền trên đối tượng
-      AND trạng thái và nội dung phê duyệt hợp lệ
-      AND bất biến tiền và idempotency được bảo vệ
-      AND cổng vận hành cho phép nhận thêm lệnh
-      AND engine được chọn tương thích với dữ liệu hiện tại
+allow new command execution
+    = authorized on the object
+      AND valid approval state and content
+      AND money invariants and idempotency protected
+      AND operational gate allows accepting new commands
+      AND selected engine is compatible with current data
 ```
 
-Đây là mô hình của bài, không phải biểu thức có sẵn của một SDK. Các ví dụ dùng Java 17 và mã giả cho hợp đồng ứng dụng; không phụ thuộc một phiên bản thư viện feature flag cụ thể.
+This is this lesson's model, not a built-in expression from a specific SDK. Examples use Java 17 and pseudocode for application contracts, independent of any particular feature flag library version.
 
-## 2. Phân loại flag theo điều nó được phép thay đổi
+## 2. Classifying flags by what they are allowed to change
 
-| Loại | Ví dụ trong bài | Phạm vi được thay đổi | Điều không được suy ra |
+| Type | Example in lesson | Scope allowed to change | What must not be inferred |
 |---|---|---|---|
-| Release/rollout | Chọn engine `V1` hoặc `V2` cho tenant | Lựa chọn triển khai đã được kiểm tra | Engine được phép bỏ guard hoặc thay quyền |
-| Shadow | Chạy policy mới để so sánh trên snapshot | Tính toán thử và thu số liệu | Được ghi trạng thái, giữ chỗ hoặc gửi tiền lần nữa |
-| Operational gate/kill switch | Cho nhận thêm lần thực hiện hoàn tiền | Tạm dừng công việc mới tại ranh giới đã định nghĩa | Mọi request và tác động ngoài đã dừng ngay lập tức |
-| Entitlement | Cho một tenant thấy tính năng theo hợp đồng | Một đầu vào của policy truy cập tính năng | Có quyền trên mọi đối tượng của tính năng đó |
-| Tham số policy động | Hạn mức theo cấu hình đã kiểm soát | Thay đổi chính sách có phiên bản, kiểm tra miền giá trị và quyền sửa | Chỉ là một thử nghiệm giao diện không cần kiểm soát |
+| Release/rollout | Choose engine `V1` or `V2` per tenant | Verified implementation selection | Engine may drop guards or alter permissions |
+| Shadow | Run new policy for comparison on a snapshot | Trial computation and metrics collection | Allowed to write state, reserve funds, or send money again |
+| Operational gate/kill switch | Allow accepting new refund executions | Pause new work at a defined boundary | All requests and external effects stopped instantaneously |
+| Entitlement | Show a feature to a tenant per contract | One input to feature access policy | Permission on every object within that feature |
+| Dynamic policy parameter | Limit via controlled configuration | Versioned policy change with range checks and edit permissions | Mere UI experiment requiring no controls |
 
-Các sản phẩm có thể dùng tên khác nhau cho cùng khái niệm. Điểm quan trọng là xác định hậu quả nghiệp vụ, thay vì áp dụng một giá trị mặc định cho tất cả flag.
+Products may use different names for the same concepts. What matters is identifying business consequences rather than applying one default behavior to every flag.
 
-Một entitlement flag có thể tham gia quyết định cấp quyền theo thiết kế, nhưng không thay thế kiểm tra quyền trên đối tượng, tenant hoặc trạng thái. [OWASP Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html) nhấn mạnh quyền tối thiểu, từ chối mặc định và kiểm tra quyền tại mỗi request ở vị trí thích hợp.
+An entitlement flag may participate in granting feature access by design, but it does not replace object, tenant, or state authorization checks. The [OWASP Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html) emphasizes least privilege, deny by default, and verifying authorization on every request at the appropriate boundary.
 
-### 2.1. Các flag nguy hiểm ngay từ cách đặt câu hỏi
+### 2.1. Flags that are dangerous from the way the question is framed
 
-Các tên như `skip-refund-approval`, `disable-tenant-check` hoặc `ignore-idempotency` thường biểu thị một khả năng bỏ kiểm soát nghiệp vụ. Nếu dùng chúng để chữa lỗi production, một thay đổi cấu hình có thể trở thành đường vượt quy trình.
+Names like `skip-refund-approval`, `disable-tenant-check`, or `ignore-idempotency` usually represent an ability to bypass business controls. If used to patch a production issue, a configuration change can become a workflow bypass.
 
-Một hợp đồng phù hợp hơn là “engine nào thực hiện cùng một nghiệp vụ an toàn?” hoặc “có nhận thêm lệnh mới không?”. Trong code, đặt các guard bắt buộc ở ranh giới dùng chung hoặc yêu cầu từng nhánh thực thi cùng hợp đồng và được kiểm thử tương đương. Không để một nhánh cũ thiếu kiểm tra tồn tại như phương án fallback được coi là an toàn.
+A safer contract asks: "Which engine executes the same business action safely?" or "Should new commands be accepted?" In code, place mandatory guards at shared boundaries or require each branch to enforce the same contract and undergo equivalent testing. Never leave an old branch missing checks as a fallback considered safe.
 
-## 3. Xác định ranh giới tin cậy của dữ liệu flag
+## 3. Defining trust boundaries for flag data
 
-### 3.1. Quyết định nhạy cảm ở phía máy chủ
+### 3.1. Sensitive decisions belong on the server side
 
-Trình duyệt có thể nhận flag để hiển thị nút hoặc trải nghiệm tương ứng. Người dùng vẫn có thể sửa JavaScript, sửa local storage hoặc gọi API trực tiếp. Máy chủ phải tự đánh giá điều kiện vận hành và kiểm tra quyền khi nhận lệnh; không chấp nhận một body như sau làm bằng chứng:
+Browsers may receive flags to render buttons or corresponding UX. Users can still edit JavaScript, modify local storage, or call APIs directly. The server must evaluate operational conditions and check permissions itself when receiving commands; never accept a body like this as proof:
 
 ```json
 {
@@ -62,70 +62,70 @@ Trình duyệt có thể nhận flag để hiển thị nút hoặc trải nghi�
 }
 ```
 
-Flag gửi xuống client không phải bí mật. Không đưa server token, thông tin kết nối, khóa ký hay dữ liệu nhạy cảm vào payload flag. Nếu có lựa chọn trải nghiệm do người dùng cung cấp, chỉ coi đó là một đề nghị trong danh sách cho phép; policy máy chủ vẫn quyết định phần có tác động nghiệp vụ.
+Flags sent to the client are not secrets. Never put server tokens, connection details, signing keys, or sensitive data in flag payloads. If user-provided experience choices exist, treat them only as a suggestion within an allowlist; server policy still governs anything with business impact.
 
-### 3.2. Context đánh giá phải có nguồn đáng tin
+### 3.2. Evaluation context must come from trusted sources
 
-Context có thể chứa targeting key, tenant, nhóm rollout, khu vực hoặc loại tài khoản. Các trường liên quan tới quyền phải được dựng từ dữ liệu máy chủ đã xác thực, không sao chép nguyên header hoặc JSON của người dùng.
+Context may include targeting keys, tenants, rollout groups, regions, or account types. Fields related to authorization must be constructed from authenticated server data, not copied raw from user headers or JSON.
 
-Ví dụ, nếu rollout theo tenant, lấy tenant đã được xác minh từ danh tính và quan hệ thành viên. Không lấy `X-Tenant-Id` chưa kiểm tra rồi cho client tự chọn cohort. Tương tự, trường `isStaff` hoặc `plan=enterprise` do client gửi không được trở thành điều kiện vào nhánh đặc quyền.
+For instance, if rolling out by tenant, take the verified tenant from identity and membership relationships. Do not take an unchecked `X-Tenant-Id` and let the client pick its own cohort. Similarly, client-sent `isStaff` or `plan=enterprise` fields must never become conditions to enter privileged branches.
 
-[OpenFeature Evaluation Context](https://openfeature.dev/specification/sections/evaluation-context/) định nghĩa targeting key và các cấp context có thứ tự ghi đè, trong đó invocation và before hook có thể ghi đè giá trị ở cấp thấp hơn. SDK gộp context theo quy tắc không có nghĩa dữ liệu sau khi gộp đã được xác thực. Cần kiểm soát các hook và adapter có quyền sửa trường nhạy cảm.
+[OpenFeature Evaluation Context](https://openfeature.dev/specification/sections/evaluation-context/) defines targeting keys and context levels with override precedence, where invocation and `before` hooks can override lower-level values. The SDK merging context by rule does not mean merged data is authenticated. Control which hooks and adapters have authority to modify sensitive fields.
 
-Không thay context global bằng tenant của từng request trên một singleton dùng chung. Khi hai request đồng thời chạy, cách đó có thể làm tenant A được đánh giá bằng context của tenant B. Dùng context theo invocation hoặc cơ chế truyền context đúng vòng đời mà SDK đang dùng hỗ trợ; kiểm tra cả job nền và xử lý bất đồng bộ.
+Never mutate a global context with per-request tenant values on a shared singleton. When two requests run concurrently, that can cause tenant A to be evaluated with tenant B's context. Use per-invocation context or lifecycle-appropriate propagation supported by your SDK; also check background jobs and async processing.
 
-### 3.3. Giữ cohort ổn định ở đúng cấp nghiệp vụ
+### 3.3. Keep cohorts sticky at the right business level
 
-Nếu quyết định rollout cần nhất quán cho cả quy trình của một tenant, lựa chọn theo mỗi request ngẫu nhiên có thể khiến bước tạo chạy `V1`, bước duyệt chạy `V2` và retry lại sang `V1`. Chọn targeting key ổn định theo phạm vi mong muốn và lưu engine của một lần thực hiện khi đã nhận lệnh có tác động.
+If rollout decisions need to remain consistent across a tenant's entire workflow, random per-request selection can cause creation to run `V1`, approval to run `V2`, and retry to return to `V1`. Choose a stable targeting key at the desired scope and persist the selected engine once an impactful command is accepted.
 
-Stickiness của hệ thống flag không thay thế việc lưu quyết định nghiệp vụ: rule, trọng số hoặc key có thể đổi. Một workflow dài có thể cần `workflowVersion` hoặc `executionEngine` riêng. Chỉ gửi context tối thiểu cần thiết; không gửi email, dữ liệu thanh toán hoặc toàn bộ principal nếu rollout chỉ cần một định danh tenant giả danh ổn định.
+Stickiness in the flag system does not replace persisting business decisions: rules, weights, or keys can change. A long-running workflow may need its own `workflowVersion` or `executionEngine`. Send only minimal context required; do not send emails, payment details, or full principals if rollout only needs a stable pseudonymous tenant identifier.
 
-## 4. Giá trị mặc định, lỗi đánh giá và cache cũ
+## 4. Default values, evaluation errors, and stale caches
 
-### 4.1. Mặc định an toàn phụ thuộc thao tác
+### 4.1. Safe defaults depend on the operation
 
-| Trường hợp | Ví dụ cách xử lý trong thiết kế này |
+| Case | Example handling in this design |
 |---|---|
-| Thiếu flag rollout engine mới | Dùng `V1` nếu `V1` vẫn đáp ứng đầy đủ bất biến và tương thích dữ liệu; nếu không có nhánh an toàn thì dừng lệnh mới |
-| Thiếu cấu hình cho phép thực hiện hoàn tiền | Không nhận thêm lần thực hiện mới; vẫn cho đọc trạng thái theo quyền |
-| Thiếu flag shadow | Không chạy shadow; đường xử lý chính tiếp tục theo policy của nó |
-| Giá trị engine không nằm trong danh mục | Không tự đoán engine; dừng lệnh mới và phát tín hiệu cấu hình lỗi |
-| Provider chưa sẵn sàng hoặc cache quá cũ | Áp dụng chính sách riêng cho thao tác; không dùng một boolean thành công làm bằng chứng cấu hình còn mới |
-| Flag chứa hạn mức sai kiểu, âm hoặc vượt trần | Từ chối cấu hình đó; không ép kiểu hoặc mặc định thành “không giới hạn” |
+| Missing new-engine rollout flag | Use `V1` if `V1` still satisfies all invariants and data compatibility; if no safe branch exists, pause new commands |
+| Missing configuration allowing refund execution | Stop accepting new executions; still allow authorized status reads |
+| Missing shadow flag | Do not run shadow; main path continues per its policy |
+| Engine value not in catalog | Do not guess an engine; pause new commands and emit configuration error signal |
+| Provider not ready or cache too old | Apply operation-specific policy; do not treat a successful boolean return as proof config is fresh |
+| Flag contains mistyped, negative, or out-of-bounds limit | Reject that configuration; never coerce or default to "unlimited" |
 
-Fail closed trong bài nghĩa là dừng **lệnh mới có tác động nhạy cảm khi không có quyết định vận hành đủ tin cậy**, không phải đóng mọi endpoint và bỏ mặc tác động đã bắt đầu. Một API đọc trạng thái hoặc luồng đối soát có thể cần tiếp tục hoạt động để phục hồi đúng.
+Fail closed in this lesson means stopping **new commands with sensitive impact when no sufficiently trustworthy operational decision exists**, not shutting down every endpoint and abandoning in-flight effects. Status-read APIs or reconciliation flows may need to continue operating for proper recovery.
 
-### 4.2. Boolean trả về không cho biết nguồn kết quả
+### 4.2. A returned boolean does not reveal the result's source
 
-Với một SDK, `false` có thể là kết quả rule, giá trị mặc định do flag không tồn tại hoặc giá trị fallback khi provider lỗi. Tương tự, `true` có thể đến từ cache chưa được cập nhật. Chỉ ghi `flag=true/false` là chưa đủ để điều tra.
+With an SDK, `false` could be a rule evaluation, a default value for a nonexistent flag, or a fallback on provider error. Likewise, `true` could come from an unupdated cache. Logging only `flag=true/false` is insufficient for investigation.
 
-[OpenFeature Flag Evaluation API](https://openfeature.dev/specification/sections/flag-evaluation/) quy định API đánh giá trả giá trị mặc định khi gặp thực thi bất thường; detailed evaluation cung cấp thêm thông tin như reason và error code. Do đó, `try/catch` quanh một lời gọi chỉ trả boolean không đủ để phát hiện tất cả lỗi đánh giá. Khi dùng OpenFeature, đọc evaluation details theo khả năng của SDK/provider và ánh xạ rõ sang quyết định vận hành.
+The [OpenFeature Flag Evaluation API](https://openfeature.dev/specification/sections/flag-evaluation/) specifies that evaluation APIs return default values on abnormal execution; detailed evaluation exposes additional information such as reason and error code. Therefore, `try/catch` around a boolean-only call is insufficient to detect all evaluation errors. When using OpenFeature, read evaluation details as supported by the SDK/provider and map them explicitly to operational decisions.
 
-Metadata không đồng nhất giữa mọi provider. Một provider có thể cho reason hoặc thông tin trạng thái, nhưng không cung cấp revision cấu hình hay bằng chứng độ mới của từng flag. [OpenFeature Provider](https://openfeature.dev/specification/sections/providers/) mô tả resolution details và các lý do như cached hoặc stale; chúng cần được hiểu theo hợp đồng của provider, không được tự coi là một giao thức nhất quán mạnh.
+Metadata varies across providers. A provider might supply a reason or status info without providing a configuration revision or per-flag freshness proof. [OpenFeature Providers](https://openfeature.dev/specification/sections/providers/) describe resolution details and reasons such as cached or stale; interpret them per the provider's contract rather than assuming a strong-consistency protocol.
 
-### 4.3. Độ mới phải được đo từ lần xác nhận cấu hình
+### 4.3. Freshness must be measured from configuration confirmation
 
-Thời điểm ứng dụng đánh giá flag không phải thời điểm dữ liệu flag được làm mới. Nếu mỗi lần đọc cache đều cập nhật `lastUpdated=now`, một cấu hình đã mất kết nối hàng giờ vẫn trông như vừa được xác nhận.
+When the application evaluates a flag is not when flag data was refreshed. If every cache read updates `lastUpdated=now`, a disconnected configuration from hours ago still looks freshly confirmed.
 
-Cần phân biệt ít nhất:
+Distinguish at least:
 
 ```text
-evaluatedAt  = lúc ứng dụng tính kết quả cho lệnh hiện tại
-verifiedAt   = lúc nguồn tin cậy xác nhận snapshot cấu hình còn hợp lệ
-revision     = phiên bản/định danh cấu hình nếu nguồn thực sự cung cấp
+evaluatedAt  = when the application computes the result for the current command
+verifiedAt   = when a trusted source confirmed the configuration snapshot is still valid
+revision     = configuration version/identifier if genuinely provided by the source
 ```
 
-Đặt giới hạn tuổi cấu hình theo rủi ro, độ trễ truyền và khả năng phục hồi đã đo. Nếu provider không cung cấp dữ liệu đủ để xác nhận yêu cầu đó, phải bổ sung adapter/giao thức phù hợp hoặc chọn cơ chế khác cho cổng thực hiện quan trọng. Không tự tạo một revision có vẻ chính xác từ timestamp của request.
+Set configuration age bounds based on risk, propagation latency, and measured recovery capability. If a provider does not supply enough data to verify that requirement, add an appropriate adapter/protocol or choose another mechanism for critical execution gates. Never fabricate an accurate-looking revision from the request timestamp.
 
-## 5. Chốt một snapshot nhất quán cho một quyết định
+## 5. Locking in one consistent snapshot for a single decision
 
-Nếu một handler đọc cùng flag ở nhiều nơi, cấu hình có thể đổi giữa bước kiểm tra, tính tiền và ghi dữ liệu. Quyết định nên được chuẩn hóa tại một ranh giới rõ ràng và truyền xuống dưới dưới dạng bất biến.
+If a handler reads the same flag in multiple places, configuration can change between validation, amount calculation, and persistence. The decision should be normalized at a clear boundary and passed downward in immutable form.
 
-Việc đọc ba flag lần lượt vào một record không tự tạo snapshot nguyên tử. Nếu ba giá trị cần cùng một revision, dùng một tài liệu cấu hình có phiên bản được nạp nguyên khối hoặc một khả năng snapshot được provider bảo đảm. Với các flag độc lập, phải định nghĩa và kiểm thử mọi tổ hợp hợp lệ; dependency hiển thị trên dashboard chưa chứng minh code đọc được tất cả giá trị cùng lúc.
+Reading three flags sequentially into a record does not automatically create an atomic snapshot. If three values require the same revision, use a versioned configuration document loaded atomically or a provider-guaranteed snapshot capability. For independent flags, define and test every valid combination; dependencies shown on a dashboard do not prove code reads all values simultaneously.
 
-### 5.1. Ví dụ Java cho cổng nhận lần thực hiện mới
+### 5.1. Java example for the new-execution admission gate
 
-Đoạn mã sau là policy của ứng dụng, không phải API OpenFeature. Adapter phải tạo `VerifiedSnapshot` từ **một tài liệu đã được xác thực, kiểm tra schema và nạp nhất quán**. Trường `verifiedAt` chỉ được cập nhật khi có xác nhận phù hợp từ nguồn cấu hình, không phải mỗi lần đọc cache. Không dựng đối tượng này từ body của người dùng.
+The following code is application policy, not OpenFeature API. The adapter must construct `VerifiedSnapshot` from **a single document that has been authenticated, schema-validated, and consistently loaded**. `verifiedAt` must only be updated upon valid confirmation from the config source, not on every cache read. Never build this object from a user request body.
 
 ```java
 import java.time.Duration;
@@ -190,15 +190,15 @@ public final class RefundExecutionGate {
 }
 ```
 
-`maxAge` là tham số vận hành đã được quyết định và kiểm thử, không có con số an toàn chung cho mọi dịch vụ. Adapter cần ánh xạ sai kiểu, engine không nhận diện được, revision thiếu hoặc nguồn không đáng tin thành trạng thái không sử dụng được; không tự đổi chuỗi lạ thành `V1` để lệnh tiếp tục.
+`maxAge` is a decided and tested operational parameter; there is no universal safe number for all services. The adapter must map wrong types, unrecognized engines, missing revisions, or untrusted sources to an unusable state; never coerce an unknown string into `V1` to let the command proceed.
 
-Ví dụ dùng `Instant` để diễn đạt thời gian. Triển khai thực tế cần kiểm soát clock skew và cách đo tuổi dữ liệu; phép đo thời gian trôi qua trong một tiến trình có thể dùng nguồn thời gian đơn điệu phù hợp. Record và tên `VerifiedSnapshot` không tự bảo đảm tính xác thực, độ mới hay nguồn gốc của dữ liệu.
+The example uses `Instant` to express time. Real implementations must manage clock skew and age measurement; measuring elapsed time within a single process may use an appropriate monotonic time source. The record and the name `VerifiedSnapshot` do not by themselves guarantee data authenticity, freshness, or provenance.
 
-Được trả về `ExecutionPlan` chỉ có nghĩa cổng cục bộ cho phép chọn engine tại thời điểm đánh giá. Nó chưa chứng minh actor có quyền, refund đã được duyệt, hạn mức còn đủ hoặc cấu hình sẽ không đổi trước khi commit. Các kiểm tra đó vẫn cần thực hiện ở ranh giới nghiệp vụ.
+Returning an `ExecutionPlan` only means the local gate allowed engine selection at evaluation time. It does not prove the actor is authorized, the refund is approved, the limit suffices, or configuration will not change before commit. Those checks must still occur at business boundaries.
 
-## 6. Giữ transaction và idempotency đúng khi flag thay đổi
+## 6. Keeping transactions and idempotency intact when flags change
 
-Một luồng **mã giả** để nhận một lần thực hiện mới có thể là:
+A **pseudocode** flow for accepting a new execution could be:
 
 ```text
 authenticate caller and derive trusted actor/tenant
@@ -224,58 +224,58 @@ begin transaction
 commit
 ```
 
-Thứ tự lấy khóa trong triển khai phải thống nhất giữa mọi đường ghi. Pseudocode tập trung vào các trách nhiệm cần có, không chỉ định một transaction API hoặc cơ sở dữ liệu cụ thể. Tránh gọi chậm ra dịch vụ flag từ bên trong transaction đang giữ khóa; có thể chuẩn bị snapshot cục bộ rồi kiểm tra tuổi và cổng có thẩm quyền tại điểm nhận lệnh.
+Lock acquisition order in implementation must be consistent across all write paths. Pseudocode focuses on required responsibilities without prescribing a specific transaction API or database. Avoid slow remote calls to the flag service inside a lock-holding transaction; prepare a local snapshot and verify age plus any authoritative gate at command intake.
 
-Các nguyên tắc quan trọng gồm:
+Key principles include:
 
-- **Quyết định đã nhận lệnh cần được lưu.** Retry của cùng một lần thực hiện phải dùng engine và định danh ngoài đã chốt; không đánh giá rollout mới rồi tự chạy lại bằng engine khác.
-- **Idempotency có phạm vi rõ ràng.** Key cần gắn với tenant, tài nguyên và loại lệnh theo hợp đồng; cùng key nhưng payload có ý nghĩa khác phải bị từ chối. Không dùng một flag để bỏ ràng buộc duy nhất hoặc dấu vết chống trùng.
-- **Replay kết quả khác nhận lệnh mới.** Khi cổng đang đóng, có thể trả kết quả của lệnh đã commit nếu người gọi còn quyền; việc đó không tạo một lần thực hiện mới.
-- **Outbox không cho hiệu quả đúng một lần ở mọi hệ thống.** Nó lưu ý định cùng transaction, còn worker và nhà cung cấp vẫn cần idempotency và xử lý trùng. Xem [AWS Transactional outbox pattern](https://docs.aws.amazon.com/prescriptive-guidance/latest/cloud-design-patterns/transactional-outbox.html).
-- **Tiền đã gửi không tự quay về khi tắt flag.** Timeout cần đối soát; không đặt ngay `FAILED` rồi giải phóng giữ chỗ chỉ vì đã đổi cấu hình.
+- **Accepted execution decisions must be persisted.** Retries of the same execution must use the locked-in engine and external identifier; do not re-evaluate rollout and re-run on another engine.
+- **Idempotency must be clearly scoped.** Keys should bind to tenant, resource, and command type per contract; the same key with a semantically different payload must be rejected. Never use a flag to bypass uniqueness constraints or deduplication trails.
+- **Replaying results differs from accepting a new command.** When the gate is closed, results of already-committed commands may still be returned if the caller remains authorized; that does not create a new execution.
+- **Outbox does not provide exactly-once across every system.** It persists intent atomically with the transaction, while workers and providers still need idempotency and duplicate handling. See [AWS Transactional outbox pattern](https://docs.aws.amazon.com/prescriptive-guidance/latest/cloud-design-patterns/transactional-outbox.html).
+- **Dispatched money does not return automatically when a flag is turned off.** Timeouts require reconciliation; never immediately mark `FAILED` and release reservations solely because configuration changed.
 
-Ví dụ, request đầu chọn `V2`, commit `executionId=E1` nhưng mất response. Sau đó rollout quay về `V1`. Request retry với cùng key phải được nhận diện là E1; worker xử lý hoặc đối soát E1 theo hợp đồng đã lưu, không tạo E2 dưới engine mới.
+For example, the first request chooses `V2`, commits `executionId=E1`, and loses the response. Then rollout reverts to `V1`. A retried request with the same key must resolve to `E1`; workers process or reconcile `E1` under the persisted contract rather than creating `E2` under the new engine.
 
-Nếu API ngoài dùng idempotency key, phải giữ key ổn định cho cùng một lần thực hiện và hiểu thời hạn/phạm vi của nhà cung cấp. [Stripe Idempotent requests](https://docs.stripe.com/api/idempotent_requests) là một ví dụ hợp đồng cụ thể; không suy ra mọi API đều có cùng cách lưu và trả lại kết quả.
+If external APIs use idempotency keys, keep the key stable for the same execution and understand the provider's retention window and scope. [Stripe Idempotent requests](https://docs.stripe.com/api/idempotent_requests) is one concrete contract example; do not assume every API stores and replays results identically.
 
-## 7. Kill switch có giới hạn nhất quán và thời gian truyền
+## 7. Kill switches with consistency bounds and propagation delay
 
-### 7.1. “Tắt” phải có nghĩa cụ thể
+### 7.1. "Off" must have a specific meaning
 
-Đối với hoàn tiền, cần phân biệt:
+For refunds, distinguish:
 
-| Phạm vi dừng | Ý nghĩa | Việc vẫn cần được xử lý |
+| Stop scope | Meaning | Work still requiring handling |
 |---|---|---|
-| Dừng nhận lệnh mới | Không tạo thêm lần thực hiện sau ranh giới nhận lệnh đã định | Trả kết quả cũ, theo dõi tác động đã bắt đầu |
-| Dừng gửi ý định chưa thực hiện | Worker không bắt đầu gửi thêm tác động ngoài thuộc phạm vi dừng | Phân loại công việc đã gửi, chưa gửi hoặc chưa biết |
-| Dừng toàn bộ xử lý | Chặn thêm cả các bước đã định nghĩa rõ | Cần đánh giá hậu quả đối với callback, giải phóng giữ chỗ và đối soát |
+| Stop accepting new commands | Create no additional executions after the defined intake boundary | Return old results, track already-started effects |
+| Stop sending unexecuted intents | Workers start no new external calls within the stopped scope | Classify work as sent, unsent, or unknown |
+| Stop all processing | Additionally blocks well-defined steps | Must assess consequences for callbacks, reservation release, and reconciliation |
 
-Một boolean dùng chung để chặn cả gửi tiền lẫn xử lý callback có thể làm tiền đã hoàn nhưng sổ nội bộ không bao giờ được cập nhật. Trong thiết kế này, cổng đóng chặn lần thực hiện mới; luồng xác minh callback, đọc trạng thái và đối soát vẫn chạy theo quyền và hợp đồng riêng. Nếu sự cố nằm chính ở các luồng đó, cần biện pháp cô lập riêng kèm kế hoạch khôi phục.
+Using one shared boolean to block both outbound payouts and callback processing can result in refunds sent while internal ledgers are never updated. In this design, closing the gate blocks new executions; callback verification, status reads, and reconciliation flows continue under their own permissions and contracts. If an incident affects those flows directly, apply separate isolation with a recovery plan.
 
-### 7.2. Cache cục bộ không tạo mốc dừng đồng thời trên mọi instance
+### 7.2. Local caches do not create simultaneous stops across all instances
 
-Một instance có thể đã nhận revision tắt, instance khác còn dùng revision bật trong cache. Đánh giá một lần cho mỗi lệnh giúp nhất quán cục bộ, nhưng không tạo bảo đảm “không có lệnh mới sau thời điểm người vận hành bấm nút”.
+One instance may have received the off revision while another still holds the on revision in cache. Evaluating once per command provides local consistency, but does not guarantee "no new commands after the operator clicked the button".
 
-[Unleash Feature flag best practices](https://docs.getunleash.io/guides/feature-flag-best-practices) mô tả cách dùng cache/đánh giá cục bộ để duy trì khả dụng khi hệ thống flag gặp sự cố. Đối với nghiệp vụ cần mốc dừng chặt, phải bổ sung giao thức nhận lệnh phù hợp; không coi tính khả dụng của cache là bằng chứng mọi instance đã nhận cấu hình mới nhất.
+[Unleash Feature flag best practices](https://docs.getunleash.io/guides/feature-flag-best-practices) describes using caching and local evaluation to preserve availability during flag-system outages. For operations requiring a strict stop boundary, add an appropriate intake protocol; never treat cache availability as proof every instance received the latest configuration.
 
-Nếu nghiệp vụ chấp nhận độ trễ truyền, cần đặt và đo giới hạn: thời gian cập nhật, tuổi cache, số instance chưa xác nhận revision, số ý định mới sau yêu cầu dừng và lượng công việc đang chạy. Trường hợp mất mạng phải được tính vào chính sách, không chỉ đo trong môi trường kết nối tốt.
+If the business tolerates propagation delay, define and measure bounds: update time, cache age, count of instances unconfirmed on the revision, new intents after stop request, and in-flight work volume. Network partitions must be included in policy rather than measuring only in healthy connectivity.
 
-### 7.3. Ví dụ cổng nhận lệnh có thẩm quyền trong cơ sở dữ liệu
+### 7.3. Example authoritative intake gate in the database
 
-Khi cần ranh giới mạnh hơn, có thể dùng một dòng `business_execution_gate` trong cùng cơ sở dữ liệu với transaction nhận lệnh. Ví dụ SQL theo PostgreSQL 18, với tham số được driver bind:
+When a stronger boundary is required, you can use a `business_execution_gate` row in the same database as the command-intake transaction. PostgreSQL 18 SQL example with driver-bound parameters:
 
 ```sql
--- Trong mọi transaction nhận lần thực hiện mới:
+-- Inside every transaction accepting a new execution:
 SELECT enabled, epoch
 FROM business_execution_gate
 WHERE scope = :scope
 FOR SHARE;
 
--- Chỉ khi enabled = true mới ghi execution/outbox trong cùng transaction.
--- Giữ khóa cho đến khi transaction đó commit hoặc rollback.
+-- Only when enabled = true, write execution/outbox in the same transaction.
+-- Hold the lock until that transaction commits or rolls back.
 ```
 
-Thao tác đóng cổng ở transaction quản trị có quyền riêng:
+Closing the gate in a separately authorized administrative transaction:
 
 ```sql
 UPDATE business_execution_gate
@@ -284,53 +284,53 @@ SET enabled = false,
 WHERE scope = :scope;
 ```
 
-Theo giao thức này, thao tác đóng chờ các transaction đang giữ khóa chia sẻ trên dòng gate hoàn tất; transaction nhận lệnh sau khi đóng đã commit sẽ thấy gate tắt. Tính chất đó chỉ áp dụng khi mọi đường nhận lệnh đọc đúng dòng từ nguồn có thẩm quyền, kiểm tra `enabled`, giữ khóa và ghi ý định trong cùng transaction. Không đọc gate từ read replica có thể trễ, không bỏ qua khi dòng bị thiếu và không cho đường khác ghi ý định không qua gate. Cơ chế khóa tương ứng được mô tả trong [PostgreSQL Explicit Locking](https://www.postgresql.org/docs/18/explicit-locking.html).
+Under this protocol, closing waits for transactions holding shared locks on the gate row to finish; intake transactions after the close commits will observe the gate disabled. This property holds only if every intake path reads the exact row from the authoritative source, checks `enabled`, holds the lock, and writes intent in the same transaction. Do not read the gate from a potentially lagging read replica, do not skip on a missing row, and do not allow another path to write intents bypassing the gate. The corresponding locking mechanism is described in [PostgreSQL Explicit Locking](https://www.postgresql.org/docs/18/explicit-locking.html).
 
-Đặt thứ tự khóa gate và các tài nguyên nghiệp vụ nhất quán, giữ transaction ngắn và không giữ khóa qua lời gọi mạng. Nếu phạm vi có cả gate toàn hệ thống và gate tenant, định nghĩa thứ tự cố định và cách phối hợp rõ ràng. Một dòng gate chung còn có chi phí tranh chấp cần đo trước khi chọn thiết kế.
+Keep lock ordering between the gate and business resources consistent, keep transactions short, and never hold locks across network calls. If scopes include both a global gate and a tenant gate, define a fixed order and clear coordination. A shared gate row also carries contention costs that must be measured before adopting the design.
 
-Mốc được bảo vệ ở ví dụ là **commit nhận ý định mới**, không phải thời điểm nhà cung cấp thực hiện tiền. Ý định đã commit trước lúc đóng vẫn có thể đang ở hàng đợi hoặc đã gửi mạng. Cần kiểm kê và xử lý chúng theo phạm vi dừng đã định nghĩa. Trường `epoch` chỉ giúp ghi dấu phiên bản cổng; nó không tự chặn một lời gọi HTTP bên ngoài nếu bên nhận không thực thi giao thức fencing tương ứng.
+The boundary protected in the example is **commit of accepting a new intent**, not when the provider processes money. Intents committed prior to closing may still be queued or already sent over the network. Inventory and handle them per the defined stop scope. The `epoch` field only stamps the gate version; it does not block an external HTTP call unless the receiver enforces a matching fencing protocol.
 
-Việc đổi flag trên dashboard và commit gate trong cơ sở dữ liệu cũng không tự nguyên tử. Runbook phải chỉ rõ cơ chế nào tạo mốc dừng có thẩm quyền và xác nhận nó đã commit; không suy ra từ trạng thái hiển thị trên dashboard.
+Changing a flag on a dashboard and committing the database gate are also not automatically atomic. Runbooks must specify which mechanism establishes the authoritative stop boundary and verify its commit, rather than relying on dashboard indicator state.
 
-## 8. Rollout và rollback phải tương thích với dữ liệu đã tồn tại
+## 8. Rollout and rollback must be compatible with existing data
 
-### 8.1. Mở dần theo bằng chứng nghiệp vụ
+### 8.1. Gradual expansion backed by business evidence
 
-Một kế hoạch minh họa cho engine hoàn tiền mới:
+An illustrative plan for a new refund engine:
 
-| Giai đoạn | Điều thực hiện | Bằng chứng trước khi mở rộng |
+| Stage | Action | Evidence before expanding |
 |---|---|---|
-| Chuẩn bị | Deploy code hiểu schema/phiên bản workflow cần thiết; vẫn chọn engine an toàn hiện tại | Các nhánh đều giữ quyền, state machine, bất biến và idempotency |
-| Shadow | So sánh phần quyết định thuần của `V2` trên dữ liệu được phép đọc | Chênh lệch được giải thích; không tạo tác động nghiệp vụ thứ hai |
-| Canary | Chọn một tập tenant có kiểm soát và đủ khả năng quan sát | Quyết định flag đúng cohort, không lệch tiền hoặc lặp execution |
-| Mở rộng | Tăng phạm vi theo giai đoạn | Chỉ số nghiệp vụ, lỗi, cache và công việc tồn đọng trong giới hạn đã đặt |
-| Hoàn tất | Dùng nhánh mục tiêu, xác nhận không còn công việc cần nhánh cũ | Có kế hoạch dọn flag/code, vẫn giữ cổng vận hành cần thiết |
+| Preparation | Deploy code understanding required schema/workflow versions; still select current safe engine | Both branches preserve permissions, state machine, invariants, and idempotency |
+| Shadow | Compare `V2`'s pure decision logic on authorized read data | Discrepancies explained; no second business effect produced |
+| Canary | Select a controlled tenant set with sufficient observability | Flag decisions match cohort, no money drift or duplicate executions |
+| Expansion | Increase scope in stages | Business metrics, errors, cache, and backlog within defined limits |
+| Completion | Use target branch, confirm no work still needs the old branch | Flag/code cleanup plan exists, while keeping needed operational gates |
 
-Phần trăm tenant không bằng phần trăm lưu lượng hoặc số tiền. Một tenant lớn có thể mang phần lớn rủi ro tài chính; cohort cần phản ánh quy mô và đặc điểm nghiệp vụ, không chỉ một con số trên dashboard.
+Tenant percentage does not equal traffic or monetary percentage. One large tenant may carry most of the financial risk; cohorts must reflect business scale and characteristics, not just a dashboard number.
 
-Các điều kiện dừng không nên chỉ là tỷ lệ HTTP 5xx. Phải quan sát số tiền đã hoàn cộng giữ chỗ, số execution cho cùng nghiệp vụ, kết quả quyền theo đối tượng, thời gian đối soát và các transition không hợp lệ. Chênh lệch bảo mật hoặc tiền không nên bị che trong một mức trung bình toàn hệ thống.
+Stop conditions should not be limited to HTTP 5xx rates. Observe refunded-plus-reserved amounts, executions per business entity, object-level authorization outcomes, reconciliation latency, and invalid transitions. Security or monetary discrepancies must not be masked inside a system-wide average.
 
-### 8.2. Tắt flag không đảo migration hoặc lịch sử
+### 8.2. Turning off a flag does not reverse migrations or history
 
-Giả sử `V2` tạo một trạng thái mà `V1` không hiểu hoặc lưu số tiền theo một hợp đồng khác. Chuyển rollout về `V1` không làm dữ liệu trở về định dạng cũ. Một instance cũ đọc trạng thái lạ không được mặc định thành “chưa duyệt” rồi thực hiện lại.
+Suppose `V2` creates a state that `V1` does not understand or stores amounts under a different contract. Reverting rollout to `V1` does not revert data to the old format. An old instance encountering an unfamiliar state must never default it to "unapproved" and re-execute.
 
-Để rollback có ý nghĩa, cần trả lời:
+For rollback to be meaningful, answer:
 
-- Phiên bản cũ có đọc được dữ liệu và message do phiên bản mới tạo không?
-- Các workflow đang chạy đã chốt engine hoặc policy nào? Có thể tiếp tục an toàn hay phải tạm dừng và chuyển qua adapter phục hồi?
-- Một lần thực hiện đã gửi ra ngoài có giữ nguyên execution ID và idempotency key khi rollback không?
-- Công việc trong outbox, hàng đợi và callback đến muộn sẽ do phiên bản nào xử lý?
-- Dữ liệu backfill hoặc schema đã đổi có tương thích với cả hai nhánh trong thời gian chuyển tiếp không?
+- Can the old version read data and messages produced by the new version?
+- Which engine or policy have in-flight workflows locked in? Can they continue safely, or must they pause and go through a recovery adapter?
+- Does an already-sent external execution retain the same execution ID and idempotency key on rollback?
+- Which version handles outbox items, queues, and late-arriving callbacks?
+- Are backfilled data or schema changes compatible with both branches during transition?
 
-Một cách tổ chức là mở rộng schema theo hướng tương thích trước, triển khai người đọc hiểu cả hai hợp đồng, chuyển dần người ghi rồi mới loại bỏ phần cũ khi không còn phụ thuộc. Đây là chiến lược cần điều chỉnh cho mô hình dữ liệu thực tế; không mặc định việc giữ hai nhánh trong code đã giải quyết tương thích.
+One organization pattern is to expand schema compatibly first, deploy readers that understand both contracts, shift writers gradually, and remove old components only once no dependencies remain. This strategy must be tailored to the real data model; do not assume keeping two code branches automatically solves compatibility.
 
-Nếu `V1` đang có lỗ hổng đã biết, “tắt `V2`” để quay lại `V1` không phải phương án an toàn. Có thể phải đóng nhận lệnh mới, vá bản an toàn hoặc triển khai một đường phục hồi riêng. Luôn mô tả rollback bằng hành vi và dữ liệu có thể xử lý, không chỉ bằng giá trị flag.
+If `V1` has a known vulnerability, "turning off `V2`" to fall back to `V1` is not a safe option. You may need to close new-command intake, patch a safe build, or deploy a dedicated recovery path. Always describe rollback in terms of processable behavior and data, not solely flag values.
 
-## 9. Shadow và thử nghiệm policy không được tạo đường vượt quyền
+## 9. Shadow and policy trials must not create authorization bypasses
 
-Shadow là chạy một phần xử lý mới để quan sát kết quả mà chưa dùng nó làm quyết định chính. Với nghiệp vụ nhạy cảm, chỉ shadow phần có thể đánh giá thuần trên snapshot được phép sử dụng.
+Shadowing means running new processing logic to observe results without using them as the primary decision. For sensitive operations, shadow only what can be evaluated purely on authorized snapshots.
 
-Ví dụ **mã giả**:
+**Pseudocode** example:
 
 ```text
 primaryDecision = approvedPolicy.evaluate(trustedSnapshot)
@@ -342,121 +342,121 @@ if shadowEnabled:
 enforce primaryDecision
 ```
 
-Đừng gọi cả `v1.executeRefund()` và `v2.executeRefund()` rồi bỏ response của một bên. Cả hai vẫn có thể gửi tiền, tạo lịch sử, giữ chỗ hoặc tiêu thụ idempotency key. Cũng không dùng một transaction rollback để giả lập shadow nếu code đã gọi hệ thống ngoài; rollback cơ sở dữ liệu không thu hồi tác động mạng.
+Never call both `v1.executeRefund()` and `v2.executeRefund()` and discard one response. Both may still disburse money, create history, reserve funds, or consume idempotency keys. Likewise, do not rely on a rolled-back transaction to simulate shadow if code calls external systems; database rollback does not revoke network effects.
 
-Snapshot shadow phải được lấy sau các kiểm tra truy cập cần thiết và giới hạn vào dữ liệu được phép sử dụng. Không vì “chỉ chạy thử” mà cho candidate policy truy vấn đối tượng khác tenant hoặc xuất dữ liệu nhạy cảm sang hệ thống phân tích.
+Shadow snapshots must be retrieved after required access checks and restricted to authorized data. Never let a candidate policy query other tenants' objects or export sensitive data to analytics systems just because it is "only a trial".
 
-Nếu candidate từ chối còn primary cho phép, hoặc ngược lại, ghi loại chênh lệch và điều kiện đủ để điều tra. Không tự chọn quyết định dễ dãi hơn để tối ưu tỷ lệ chuyển đổi. Nếu triển khai chính sách mới siết quyền, cần một quyết định phát hành có kiểm soát về ảnh hưởng và quy trình xử lý; shadow tự nó không phải phê duyệt thay đổi policy.
+If the candidate denies while primary allows, or vice versa, record the discrepancy type and sufficient context for investigation. Never automatically choose the more permissive decision to optimize conversion. When deploying a stricter policy, an explicit controlled release decision covering impact and handling procedures is required; shadow itself is not policy change approval.
 
-Giới hạn CPU, thời gian, lượng log và số truy vấn của shadow. Sự cố của một nhánh quan sát không nên âm thầm biến thành lỗi nghiệp vụ chính hoặc làm hệ thống cạn tài nguyên. Nếu yêu cầu audit bắt buộc, điều kiện đó phải được nêu thành hợp đồng riêng thay vì phụ thuộc vào lỗi ngẫu nhiên của shadow.
+Cap CPU, execution time, log volume, and queries for shadow runs. A failure in an observation branch must not silently turn into a primary business failure or exhaust system resources. If audit logging is mandatory, specify it as an independent contract rather than depending on random shadow failures.
 
-## 10. Bảo vệ quyền thay đổi flag và cấu hình production
+## 10. Protecting flag modification permissions and production configuration
 
-Một người có quyền đổi flag có thể tác động tới phạm vi rollout, hạn mức hoặc khả năng nhận lệnh của nhiều tenant. Vì vậy, cần coi control plane của flag là một ranh giới quản trị quan trọng.
+Anyone with permission to change flags can affect rollout scope, limits, or command acceptance across many tenants. Therefore, treat the flag control plane as a critical governance boundary.
 
-| Bề mặt | Kiểm soát cần thiết theo rủi ro |
+| Surface | Risk-based controls needed |
 |---|---|
-| Tài khoản quản trị | SSO/MFA phù hợp, quyền tối thiểu, thu hồi theo vòng đời nhân sự |
-| Phạm vi quyền | Tách môi trường, project, đọc cấu hình, sửa targeting và mở rộng production |
-| Token SDK | Chỉ quyền đọc cần thiết, đúng môi trường; không dùng token quản trị trong ứng dụng |
-| Thay đổi nhạy cảm | Có bản diff cụ thể, người chịu trách nhiệm, kiểm tra tác động và mức phê duyệt phù hợp |
-| API thay đổi flag | Xác thực, phân quyền, audit; không lộ override endpoint qua header hay query production |
-| Nguồn cấu hình | Xác thực nguồn và bảo vệ truyền/lưu theo kiến trúc; kiểm tra schema, kiểu và miền giá trị |
+| Admin accounts | Appropriate SSO/MFA, least privilege, revocation across personnel lifecycle |
+| Permission scopes | Separate environments, projects, config reads, targeting edits, and production expansion |
+| SDK tokens | Minimal read permissions only, scoped per environment; never use admin tokens in applications |
+| Sensitive changes | Specific diff, accountable owner, impact review, and appropriate approval tier |
+| Flag change APIs | Authentication, authorization, audit; never expose override endpoints via production headers or query params |
+| Configuration sources | Source authentication and transport/storage protection per architecture; schema, type, and range checks |
 
-Tách secret và cấu hình kết nối khỏi flag. Tài liệu [Unleash Feature flag management](https://docs.getunleash.io/guides/best-practices-using-feature-flags-at-scale) bàn về phân quyền thay đổi, audit và việc tránh dùng feature flags làm kho cấu hình nhạy cảm. Những khả năng như workflow phê duyệt, lịch sử hoặc phạm vi token phụ thuộc sản phẩm và gói triển khai; phải xác nhận khả năng thực tế thay vì suy đoán.
+Separate secrets and connection settings from flags. [Unleash Feature flag management](https://docs.getunleash.io/guides/best-practices-using-feature-flags-at-scale) discusses change authorization, auditing, and avoiding using feature flags as a sensitive configuration store. Capabilities like approval workflows, history, or token scoping depend on product and deployment tier; verify actual capabilities rather than assuming.
 
-Đối với thay đổi hạn mức hoặc quyền động, bản đề xuất phải nêu giá trị cũ/mới, phạm vi tenant, thời điểm hiệu lực, hành vi với lệnh đang chạy và cách khôi phục. Không chỉ phê duyệt “bật flag” khi tên flag che khuất một thay đổi policy.
+For dynamic limit or permission changes, proposals must state old/new values, tenant scope, effective time, behavior for in-flight commands, and recovery method. Do not merely approve "enable flag" when the flag name hides a policy change.
 
-Break-glass khi có sự cố cũng cần quyền hẹp, thời hạn rõ và dấu vết. Biện pháp khẩn cấp phù hợp có thể là đóng cổng nhận lệnh; không cung cấp một cờ cho phép bỏ tenant check, state machine hoặc audit để “giải quyết nhanh”.
+Incident break-glass access also requires narrow scope, explicit expiration, and audit trails. An appropriate emergency measure may be closing the command-intake gate; never provide a flag that disables tenant checks, state machines, or auditing for a "quick fix".
 
-Mỗi flag nên có hồ sơ ngắn: mục đích, owner, môi trường, kiểu giá trị, default/fallback, nguồn context, phụ thuộc, mức rủi ro, cách đo truyền cấu hình, kế hoạch rollback và tiêu chí gỡ bỏ. Với kill switch dài hạn, thay ngày hết hạn bằng lịch kiểm tra chủ động để tránh xóa mất một kiểm soát vẫn còn cần.
+Each flag should have a short record: purpose, owner, environment, value type, default/fallback, context source, dependencies, risk level, propagation measurement method, rollback plan, and removal criteria. For long-lived kill switches, replace expiration dates with an active review schedule so a still-needed control is not accidentally deleted.
 
-## 11. Kiểm thử feature flag theo tình huống lạm dụng và sự cố
+## 11. Testing feature flags under abuse and failure scenarios
 
-### 11.1. Kiểm thử cả quyết định flag lẫn tác động nghiệp vụ
+### 11.1. Test both flag decisions and business effects
 
-Unit test adapter/gate giúp chứng minh fallback và kiểm tra kiểu đúng; test tích hợp phải chứng minh quyền, transaction, version và idempotency vẫn được thực thi qua từng nhánh. Một test mock SDK trả `true` rồi chỉ kiểm tra handler chạy không đủ để chứng minh an toàn.
+Adapter/gate unit tests help verify fallbacks and type checks; integration tests must prove authorization, transactions, versions, and idempotency remain enforced across every branch. A test mocking an SDK to return `true` and asserting only that the handler ran is insufficient to prove safety.
 
-| Tình huống | Điều phải chứng minh |
+| Scenario | What must be proven |
 |---|---|
-| Flag bật nhưng actor không có quyền | Không thực hiện nghiệp vụ, không ghi ý định gửi tiền |
-| Flag bật cho tenant A, request truy cập tài nguyên tenant B | Quyền theo đối tượng vẫn chặn; context rollout không cấp quyền chéo tenant |
-| Client sửa header, cookie, local storage hoặc body flag | Máy chủ dùng context tin cậy và không bỏ guard |
-| Flag off/on ở mọi nhánh engine | Không tự duyệt, bỏ bước, vượt tiền hoặc bỏ idempotency |
-| Flag không tồn tại hoặc bị sai tên | Default đúng mục đích; có tín hiệu cấu hình thiếu, không âm thầm mở thao tác nhạy cảm |
-| Provider chưa khởi tạo hoặc chưa được gắn | Không coi giá trị code default là một xác nhận từ nguồn cấu hình |
-| Provider lỗi, cache stale, metadata không đủ | Hành vi đúng hợp đồng của từng loại thao tác; không tự làm mới tuổi cache |
-| Giá trị boolean/string/object sai kiểu hoặc schema lạ | Không ép thành giá trị cho phép; không tạo kế hoạch thực hiện từ cấu hình không hợp lệ |
-| Hai request đồng thời của hai tenant | Không rò context qua global/singleton hoặc thread-local được dọn sai |
-| Flag đổi giữa các bước trong cùng lệnh | Quyết định dùng một snapshot theo hợp đồng, không trộn engine và policy |
-| Hai instance nhận revision khác nhau | Bất biến vẫn đúng; mốc dừng mạnh chỉ dựa vào cơ chế có thẩm quyền đã thiết kế |
-| Kill switch đóng khi đã có outbox chưa gửi | Phân loại và xử lý theo phạm vi dừng; không mặc định tất cả đều chưa thực hiện |
-| Kill switch đóng sau khi đã gửi mạng | Callback/đối soát cập nhật được kết quả; không giải phóng tiền chỉ do timeout |
-| Retry sau khi rollout đổi từ `V2` sang `V1` | Cùng lệnh giữ execution ID, engine đã chốt và không gửi tiền lần hai |
-| Shadow bật | Không tạo giữ chỗ, transition, execution hoặc lời gọi tiền thứ hai |
-| Rollback code trong khi còn workflow/schema mới | Phiên bản cũ xử lý theo hợp đồng tương thích hoặc dừng an toàn, không reset trạng thái |
-| Flag được xóa nhưng còn instance hoặc job cũ | Missing flag không bật lại đường xử lý sai qua default |
-| Token hoặc môi trường flag cấu hình nhầm | Không lấy rule staging làm quyết định production; có tín hiệu lỗi rõ ràng |
+| Flag enabled but actor unauthorized | Business action does not execute; no payout intent written |
+| Flag enabled for tenant A, request accesses tenant B resource | Object authorization still blocks; rollout context grants no cross-tenant access |
+| Client modifies header, cookie, local storage, or body flag | Server uses trusted context and skips no guards |
+| Flag off/on across every engine branch | No self-approval, skipped steps, over-refunding, or skipped idempotency |
+| Nonexistent or misspelled flag | Purpose-aligned default; missing-config signal emitted, never silently opens sensitive action |
+| Provider uninitialized or unbound | Code default is not treated as confirmation from configuration source |
+| Provider failure, stale cache, insufficient metadata | Behavior obeys per-operation contract; cache age is not self-refreshed |
+| Mistyped boolean/string/object or unknown schema | Not coerced into allowed value; no execution plan created from invalid config |
+| Two concurrent requests from two tenants | No context leakage through global/singleton or improperly cleared thread-local |
+| Flag changes between steps of the same command | Decision uses one snapshot per contract, not mixed engines and policies |
+| Two instances receive different revisions | Invariants remain true; strong stop boundaries rely only on designed authoritative mechanisms |
+| Kill switch closes while unsent outbox items exist | Classified and handled per stop scope; do not assume none executed |
+| Kill switch closes after network dispatch | Callbacks/reconciliation still update outcomes; funds are not released solely on timeout |
+| Retry after rollout flips from `V2` to `V1` | Same command preserves execution ID, locked-in engine, and sends no second payout |
+| Shadow enabled | Creates no reservation, transition, execution, or second payment call |
+| Code rollback while new workflows/schemas exist | Old version handles per compatibility contract or stops safely, never resets state |
+| Flag deleted while old instances or jobs remain | Missing flag does not re-enable faulty path via default |
+| Misconfigured flag token or environment | Staging rules never drive production decisions; clear error signal raised |
 
-Ngoài các ca riêng lẻ, cần kiểm tra tổ hợp hợp lệ của rollout, shadow, gate và phiên bản workflow. Với nhiều flag, số tổ hợp tăng nhanh; giảm số flag phụ thuộc, chuẩn hóa tài liệu cấu hình và dùng kiểm thử theo bất biến. Pairwise có thể hỗ trợ tìm tương tác thông thường nhưng không thay thế các tổ hợp quan trọng đã xác định trong threat model.
+Beyond individual cases, test valid combinations of rollout, shadow, gate, and workflow versions. With many flags, combinations grow rapidly; reduce dependent flags, standardize config documents, and use invariant-based testing. Pairwise testing can help find common interactions, but does not replace critical combinations identified in the threat model.
 
-### 11.2. Kiểm thử mốc dừng bằng lịch thực thi rõ ràng
+### 11.2. Testing stop boundaries with explicit execution schedules
 
-Đối với gate trong cơ sở dữ liệu ở mục 7, một kịch bản tích hợp có thể là:
+For the database gate in section 7, an integration scenario might be:
 
 ```text
-T1: transaction nhận lệnh lấy FOR SHARE trên gate đang bật
-T2: yêu cầu đóng gate, phải chờ T1 kết thúc
-T1: commit ý định E1 và nhả khóa
-T2: ghi gate tắt, tăng epoch và commit
-T3: transaction nhận lệnh mới đọc gate đã tắt, không tạo E2
+T1: command-intake transaction acquires FOR SHARE on enabled gate
+T2: request to close gate must wait for T1 to finish
+T1: commits intent E1 and releases lock
+T2: writes gate disabled, increments epoch, and commits
+T3: new command-intake transaction reads disabled gate, creates no E2
 
-Kiểm tra riêng: E1 có thể còn cần gửi hoặc đối soát theo phạm vi dừng.
+Separate check: E1 may still need dispatch or reconciliation per stop scope.
 ```
 
-Chạy bằng các connection/transaction riêng với barrier hoặc latch để kiểm soát điểm cạnh tranh. Không dùng hai lời gọi tuần tự làm bằng chứng cho lịch đồng thời. Có thêm ca transaction rollback, deadlock/timeout và thiếu dòng gate; lỗi hạ tầng không được trở thành đường bỏ qua cổng.
+Run using separate connections/transactions with barriers or latches to control contention points. Do not use two sequential calls as evidence for concurrent schedules. Include transaction rollback, deadlock/timeout, and missing gate row cases; infrastructure errors must never become a gate bypass.
 
-Với thời gian cache, dùng clock có thể điều khiển trong test để kiểm tra ngay trước, đúng và sau giới hạn tuổi, cùng trường hợp thời gian xác nhận ở tương lai. Với pipeline nền, chờ điều kiện có timeout và kiểm tra dữ liệu bền vững; không coi việc ngủ một khoảng cố định là xác nhận đã hội tụ.
+For cache timing, use a controllable clock in tests to verify right before, at, and after the age limit, plus future verification timestamps. For background pipelines, wait for conditions with timeouts and inspect persistent data; do not treat sleeping a fixed duration as proof of convergence.
 
-Kiểm thử tác động bằng state/version, tổng tiền, số bản ghi idempotency/outbox và định danh thực hiện ở nhà cung cấp giả lập. Đừng chỉ assert HTTP status: response lỗi vẫn có thể đi kèm một khoản tiền đã gửi ngoài dự kiến.
+Verify effects via state/version, monetary totals, idempotency/outbox record counts, and execution IDs at the simulated provider. Do not assert only HTTP status: error responses can still accompany an unintended disbursement.
 
-## 12. Quan sát, xử lý sự cố và dọn vòng đời flag
+## 12. Observability, incident response, and flag lifecycle cleanup
 
-### 12.1. Ghi được quyết định đã thực sự áp dụng
+### 12.1. Recording the decision actually applied
 
-Một bản ghi quyết định vận hành có thể chứa command ID, execution ID nếu có, mã thao tác, app version, engine, revision cấu hình nếu có thật, nguồn kết quả, tuổi dữ liệu, reason/error code đã chuẩn hóa và correlation ID. Liên kết với audit nghiệp vụ để phân biệt:
+An operational decision record may include command ID, execution ID if any, operation code, app version, engine, real configuration revision if available, result source, data age, normalized reason/error code, and correlation ID. Link with business audits to distinguish:
 
 ```text
-FLAG_EVALUATION_FALLBACK -> phải dùng giá trị mặc định hoặc không có snapshot đủ tin cậy
-NEW_EXECUTION_PAUSED    -> cổng vận hành từ chối nhận lần thực hiện mới
-BUSINESS_RULE_REJECTED  -> quyền, trạng thái hoặc bất biến nghiệp vụ không thỏa mãn
-EXECUTION_ADMITTED     -> ý định thực hiện đã được commit
-REFUND_CONFIRMED       -> đã xác nhận kết quả theo giao thức nghiệp vụ
+FLAG_EVALUATION_FALLBACK -> had to use default value or lacked a trustworthy snapshot
+NEW_EXECUTION_PAUSED    -> operational gate rejected accepting a new execution
+BUSINESS_RULE_REJECTED  -> authorization, state, or business invariant unsatisfied
+EXECUTION_ADMITTED      -> execution intent was committed
+REFUND_CONFIRMED        -> outcome confirmed per business protocol
 ```
 
-Không suy số tiền đã hoàn từ số lần flag bật hoặc số event đánh giá SDK. Một request có thể đánh giá nhiều flag, và một ý định đã nhận có thể còn chờ kết quả bên ngoài. Dùng dữ liệu nghiệp vụ đã xác minh cho chỉ số tiền và kết quả.
+Do not infer refunded amounts from how often a flag evaluated true or SDK evaluation event counts. One request may evaluate many flags, and an admitted intent may still await external confirmation. Use verified business data for financial and outcome metrics.
 
-Metric hữu ích gồm tỷ lệ fallback theo flag/loại lỗi, tuổi snapshot, độ trễ truyền cấu hình, số instance chưa xác nhận trạng thái mong muốn, số lệnh mới sau yêu cầu dừng, tuổi outbox và lượng workflow cần đối soát. Không đưa user ID, tenant ID, execution ID hoặc toàn bộ targeting context làm nhãn metric có số lượng giá trị không giới hạn.
+Useful metrics include fallback rate by flag/error type, snapshot age, config propagation latency, instances not yet confirming target state, new commands after stop request, outbox age, and workflows needing reconciliation. Never use user ID, tenant ID, execution ID, or full targeting context as unbounded metric labels.
 
-Log và trace chỉ giữ dữ liệu cần thiết, chuẩn hóa lỗi từ provider và giới hạn dung lượng. Không log token SDK, body chứa dữ liệu thanh toán hoặc toàn bộ context. Nếu telemetry được sampling, không coi số đếm mẫu là tổng nghiệp vụ thực; audit bắt buộc cần cơ chế lưu phù hợp riêng.
+Logs and traces should retain only necessary data, normalize provider errors, and bound payload sizes. Do not log SDK tokens, payment bodies, or full contexts. If telemetry is sampled, do not treat sampled counts as true business totals; mandatory audits need their own reliable storage mechanism.
 
-### 12.2. Runbook tạm dừng và khôi phục
+### 12.2. Pause and recovery runbook
 
-Một runbook cho sự cố hoàn tiền có thể gồm:
+A refund incident runbook may include:
 
-1. Xác định loại sai lệch, phạm vi tenant/engine và điểm đang tạo tác động; giữ lại bằng chứng cấu hình cùng app version.
-2. Đóng nhận lệnh mới bằng cơ chế có thẩm quyền đã chọn; nếu dùng gate chung, xác nhận transaction đóng đã commit. Đồng bộ flag hiển thị/rollout theo quy trình, không chỉ nhìn nút đã chuyển màu.
-3. Kiểm kê công việc đã nhận, đang gửi, chờ kết quả và chưa biết kết quả. Dừng gửi mới nếu phạm vi sự cố yêu cầu, đồng thời giữ đường đối soát/tiếp nhận bằng chứng an toàn.
-4. Kiểm tra revision và sức khỏe trên các instance, token/môi trường, tuổi cache, outbox và dữ liệu tiền; không giải phóng giữ chỗ hàng loạt khi chưa biết tác động ngoài.
-5. Vá nhánh lỗi hoặc chọn nhánh an toàn có khả năng đọc dữ liệu hiện tại. Xác nhận retry vẫn giữ định danh cũ và không tái thực hiện các khoản đã xử lý.
-6. Mở lại có giới hạn sau khi kiểm tra bất biến, tồn đọng và tương thích; quan sát kết quả nghiệp vụ trước khi tăng phạm vi. Ghi nhận ai đã đổi gì, phạm vi và thời điểm hiệu lực thực tế.
+1. Identify discrepancy type, tenant/engine scope, and where effects are generated; preserve configuration evidence and app version.
+2. Close new-command intake using the chosen authoritative mechanism; if using a shared gate, confirm the close transaction committed. Synchronize display/rollout flags per process rather than just checking button color.
+3. Inventory accepted, in-flight, awaiting-result, and unknown-outcome work. Stop new dispatches if incident scope requires it, while keeping reconciliation and evidence-intake paths safe.
+4. Inspect revisions and health across instances, tokens/environments, cache age, outbox, and financial data; never bulk-release reservations while external effects remain unknown.
+5. Patch the faulty branch or select a safe branch able to read current data. Confirm retries preserve prior identifiers and do not re-execute processed items.
+6. Re-open with narrow scope after checking invariants, backlogs, and compatibility; observe business outcomes before widening scope. Record who changed what, scope, and actual effective time.
 
-Đây là khung để cụ thể hóa theo kiến trúc, không phải một bảo đảm rằng mọi sự cố đều được giải quyết bằng bật/tắt. Nếu tác động đã đi ra ngoài, cần giao thức đối soát hoặc bù trừ phù hợp; rollback cấu hình không hoàn tác một giao dịch đã xảy ra.
+This is a framework to specialize to your architecture, not a guarantee every incident is resolved by toggling a flag. If effects already left the system, appropriate reconciliation or compensation protocols are required; config rollback does not undo an already-executed transaction.
 
-### 12.3. Gỡ bỏ flag mà không thay đổi hợp đồng an toàn
+### 12.3. Removing flags without altering safety contracts
 
-Sau rollout, flag ngắn hạn trở thành nợ bảo trì nếu vẫn giữ hai nhánh không được kiểm thử. Việc dọn nên loại bỏ nhánh không còn cần, giữ nguyên guard bắt buộc, kiểm tra các job/consumer và bản triển khai cũ, rồi mới archive/xóa cấu hình theo khả năng sản phẩm. Không tái sử dụng key cũ cho một ý nghĩa mới vì code cũ có thể vẫn tham chiếu key đó.
+After rollout, short-lived flags become maintenance debt if two untested branches remain. Cleanup should remove the unneeded branch, preserve mandatory guards, check old jobs/consumers and deployments, and then archive/delete configuration per product capabilities. Never reuse an old key for a new meaning because old code may still reference that key.
 
-Nếu còn khả năng rollback về bản dùng flag, phải biết default của bản đó khi flag đã bị xóa. Có thể cần giữ cấu hình trong giai đoạn tương thích hoặc thực hiện một kế hoạch loại bỏ nhiều bước. Với kill switch dài hạn, xác nhận nó vẫn được kiểm thử và có owner; đừng xóa chỉ vì một quy tắc chung yêu cầu mọi flag hết hạn.
+If rollback to a flag-using version remains possible, know that version's default once the flag is removed. You may need to retain configuration during a compatibility window or execute a multi-step removal plan. For long-lived kill switches, verify they remain tested and owned; do not delete them merely because a general rule requires all flags to expire.
 
-Feature flag an toàn cho phép thay đổi cách triển khai và phạm vi tiếp nhận công việc, trong khi quyền, bất biến, state machine và idempotency tiếp tục được thực thi. Mọi quyết định cần có nguồn đáng tin, hành vi khi lỗi rõ ràng, giới hạn nhất quán được thừa nhận và bằng chứng về tác động nghiệp vụ thực tế.
+Safe feature flags allow changing deployment paths and work-intake scope while authorization, invariants, state machines, and idempotency remain enforced. Every decision requires a trusted source, clear error behavior, acknowledged consistency bounds, and evidence of actual business impact.

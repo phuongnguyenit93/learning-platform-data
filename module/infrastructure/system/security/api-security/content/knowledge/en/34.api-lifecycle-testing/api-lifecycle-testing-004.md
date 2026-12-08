@@ -1,177 +1,177 @@
-# Rate limit, quota và resource exhaustion test
+# Rate limit, quota, and resource exhaustion tests
 
-API security không chỉ là kiểm tra một request có hợp lệ hay không. Một endpoint có thể xác thực và phân quyền đúng nhưng vẫn bị lạm dụng bằng cách gửi quá nhiều request, tạo request tốn CPU, giữ kết nối quá lâu, upload dữ liệu lớn, yêu cầu export liên tục hoặc kích hoạt nhiều lời gọi downstream. Hậu quả có thể là cạn thread, connection pool, memory, queue, storage, băng thông hoặc ngân sách của dịch vụ bên thứ ba.
+API security is not only about checking whether a single request is valid. An endpoint may authenticate and authorize properly yet still be abused by sending too many requests, crafting CPU-intensive requests, holding connections open too long, uploading oversized data, requesting continuous exports, or triggering many downstream calls. Consequences can include exhausting threads, connection pools, memory, queues, storage, bandwidth, or third-party service budgets.
 
-Cần phân biệt ba nhóm kiểm soát:
+Three control groups must be distinguished:
 
-- **Rate limit:** giới hạn tốc độ request hoặc chi phí request trong một khoảng thời gian.
-- **Quota:** giới hạn tổng mức sử dụng trong một kỳ, chẳng hạn số lượt gọi, số bản ghi export hoặc dung lượng upload mỗi ngày/tháng.
-- **Resource limit/admission control:** giới hạn công việc đang chạy, kích thước đầu vào, thời gian xử lý, độ sâu/độ phức tạp và tài nguyên được cấp cho request.
+- **Rate limit:** limits request rate or request cost within a time window.
+- **Quota:** limits total usage over a period, such as call count, exported record count, or daily/monthly upload volume.
+- **Resource limit/admission control:** limits concurrent work in flight, input size, processing time, depth/complexity, and resources allocated to a request.
 
-Kiểm thử phải chứng minh các giới hạn này hoạt động đúng ở từng endpoint, principal, client và tenant; đồng thời xác minh hệ thống vẫn phục vụ được người dùng hợp lệ khi có burst, tải kéo dài hoặc một nhóm client vượt ngưỡng. Không chỉ đếm status 429: cần quan sát latency, CPU, memory, database pool, queue depth, downstream calls và tính công bằng giữa tenant.
+Testing must prove these limits operate properly per endpoint, principal, client, and tenant; while also verifying the system still serves legitimate users during bursts, sustained load, or when a group of clients exceeds thresholds. Do not merely count 429 statuses: observe latency, CPU, memory, database pool, queue depth, downstream calls, and cross-tenant fairness.
 
-## 1. Phân biệt rate limit, quota và resource exhaustion
+## 1. Distinguish rate limit, quota, and resource exhaustion
 
-Các khái niệm liên quan nhưng không thay thế nhau:
+These concepts are related but do not replace one another:
 
-| Kiểm soát | Câu hỏi được trả lời | Ví dụ |
+| Control | Question answered | Example |
 |---|---|---|
-| Rate limit | Trong một đơn vị thời gian, client được gọi bao nhiêu lần? | 60 request/phút/client |
-| Quota | Trong cả kỳ, client được sử dụng tổng cộng bao nhiêu? | 100.000 API units/tháng/tenant |
-| Concurrency limit | Có bao nhiêu công việc được chạy đồng thời? | Tối đa 5 export đang chạy/tenant |
-| Request size limit | Một request được mang bao nhiêu dữ liệu? | JSON body tối đa 1 MiB |
-| Work/time budget | Một request được tiêu tốn bao nhiêu thời gian/CPU? | Deadline 3 giây, query cost tối đa 100 |
-| Storage quota | Tổng dung lượng được lưu là bao nhiêu? | 10 GiB/file storage/tenant |
-| Queue/admission limit | Có bao nhiêu công việc được xếp chờ? | Tối đa 200 job đang chờ |
+| Rate limit | Within one unit of time, how many times may a client call? | 60 requests/minute/client |
+| Quota | Over an entire period, how much total may a client consume? | 100,000 API units/month/tenant |
+| Concurrency limit | How many jobs can run concurrently? | Max 5 running exports/tenant |
+| Request size limit | How much data may a single request carry? | JSON body max 1 MiB |
+| Work/time budget | How much time/CPU may a single request consume? | 3-second deadline, max query cost 100 |
+| Storage quota | What is the total stored volume allowed? | 10 GiB file storage/tenant |
+| Queue/admission limit | How many jobs may be queued? | Max 200 pending jobs |
 
-Một endpoint có thể có rate limit nhưng vẫn bị resource exhaustion nếu mỗi request kích hoạt một query rất đắt. Ngược lại, một request lớn có thể bị giới hạn kích thước nhưng client vẫn gửi hàng nghìn request nhỏ. Cần nhiều lớp giới hạn phù hợp với chi phí và hành vi của từng operation.
+An endpoint can have a rate limit and still suffer resource exhaustion if each request triggers a very expensive query. Conversely, a single large request may be size-limited while a client sends thousands of small requests. Multiple limit layers suited to each operation's cost and behavior are needed.
 
-### 1.1. Ví dụ về cách các giới hạn phối hợp
+### 1.1. Example of how limits work together
 
-Một API export có thể áp dụng đồng thời:
+An export API may simultaneously enforce:
 
-- Tối đa 5 request tạo export mỗi phút cho mỗi user.
-- Tối đa 20 export mỗi ngày cho mỗi tenant.
-- Tối đa 2 export chạy đồng thời cho mỗi tenant.
-- Tối đa 100.000 dòng mỗi export.
-- Thời gian xử lý tối đa 60 giây.
-- Tổng dung lượng file kết quả tối đa 500 MiB.
-- Tối đa 10 job đang chờ trong queue của tenant.
+- Max 5 export creation requests per minute per user.
+- Max 20 exports per day per tenant.
+- Max 2 concurrent running exports per tenant.
+- Max 100,000 rows per export.
+- Max processing time of 60 seconds.
+- Max total result file size of 500 MiB.
+- Max 10 pending jobs in the tenant's queue.
 
-Nếu chỉ có rate limit 5 request/phút, một client có thể gửi 5 export cực lớn mỗi phút và vẫn làm cạn worker. Nếu chỉ có concurrency limit, client có thể tạo vô hạn job chờ. Thiết kế phải kết hợp tốc độ, tổng lượng, kích thước và công việc đang hoạt động.
+With only a 5 requests/minute rate limit, a client could submit 5 huge exports per minute and still exhaust workers. With only a concurrency limit, a client could create unbounded queued jobs. The design must combine rate, total volume, size, and active work.
 
-## 2. Xác định endpoint và đơn vị cần giới hạn
+## 2. Identify endpoints and units to limit
 
-Không nên áp dụng cùng một ngưỡng cho mọi endpoint. Một request đọc cache có chi phí khác request tìm kiếm phức tạp, upload file, tạo báo cáo hoặc gọi dịch vụ thanh toán.
+Do not apply the same threshold to every endpoint. Reading from cache has a different cost than complex searches, file uploads, report generation, or calling payment services.
 
-Phân loại endpoint theo đặc tính:
+Classify endpoints by characteristics:
 
-| Nhóm endpoint | Rủi ro chính | Giới hạn nên cân nhắc |
+| Endpoint group | Primary risks | Limits to consider |
 |---|---|---|
-| Authentication/login | Credential stuffing, brute force | Theo account, IP/network, device/risk signal và global |
-| OTP/password reset | Spam, chiếm dụng SMS/email | Theo account, destination, IP và ngân sách gửi |
-| Read/list/search | Query tốn CPU/DB, enumeration | Request rate, page size, query cost, timeout |
-| Write/mutation | Spam, duplicate side effect | Rate, idempotency, business quota |
+| Authentication/login | Credential stuffing, brute force | Per account, IP/network, device/risk signal, and global |
+| OTP/password reset | Spam, SMS/email exhaustion | Per account, destination, IP, and sending budget |
+| Read/list/search | CPU/DB-intensive queries, enumeration | Request rate, page size, query cost, timeout |
+| Write/mutation | Spam, duplicate side effects | Rate, idempotency, business quota |
 | Bulk/export | CPU, memory, DB, storage, queue | Concurrency, row count, output size, job quota |
-| File upload | Băng thông, storage, scan worker | File size, count, tenant storage quota, scan concurrency |
-| URL fetch/integration | Outbound connection, SSRF, downstream cost | Host policy, request rate, bytes, timeout, concurrency |
-| GraphQL | Query depth/complexity và batching | Depth, cost score, alias/batch count, execution time |
-| Webhook | Retry storm, queue exhaustion | Per-source rate, concurrency, payload size, retry budget |
-| Admin/maintenance | Tác động diện rộng | Role-specific rate, approval, global guardrail |
+| File upload | Bandwidth, storage, scan workers | File size, count, tenant storage quota, scan concurrency |
+| URL fetch/integration | Outbound connections, SSRF, downstream cost | Host policy, request rate, bytes, timeout, concurrency |
+| GraphQL | Query depth/complexity and batching | Depth, cost score, alias/batch count, execution time |
+| Webhook | Retry storms, queue exhaustion | Per-source rate, concurrency, payload size, retry budget |
+| Admin/maintenance | Broad impact | Role-specific rate, approval, global guardrails |
 
-### 2.1. Chọn đúng rate-limit key
+### 2.1. Choose the right rate-limit key
 
-Có thể giới hạn theo một hoặc nhiều chiều:
+Limits can be keyed along one or more dimensions:
 
-- Principal/user ID đã xác thực.
-- OAuth client ID hoặc API key ID.
-- Tenant ID đã được xác minh.
-- Endpoint hoặc route group.
-- IP address/network cho request chưa xác thực.
-- Workload identity cho service-to-service.
-- Resource ID khi cần giới hạn thao tác trên một đối tượng.
-- Global service budget để bảo vệ năng lực toàn hệ thống.
+- Verified principal/user ID.
+- OAuth client ID or API key ID.
+- Verified tenant ID.
+- Endpoint or route group.
+- IP address/network for unauthenticated requests.
+- Workload identity for service-to-service traffic.
+- Resource ID when operations on a single entity must be capped.
+- Global service budget to protect overall system capacity.
 
-Một policy thực tế có thể yêu cầu đồng thời tất cả các bucket: per-user, per-tenant, per-endpoint và global. Request chỉ được chấp nhận nếu còn ngân sách ở mọi bucket cần thiết.
+A real policy may require all buckets simultaneously: per-user, per-tenant, per-endpoint, and global. A request is accepted only if budget remains in every required bucket.
 
-Không chỉ dựa vào IP cho user đã xác thực: nhiều người có thể dùng chung NAT/proxy, khiến người dùng hợp lệ bị ảnh hưởng. Ngược lại, không chỉ dựa vào user ID nếu attacker có thể tạo nhiều account. Chọn key theo threat model và khả năng nhận diện tin cậy.
+Do not rely solely on IP for authenticated users: many users may share a NAT/proxy, impacting legitimate users. Conversely, do not rely solely on user ID if attackers can create many accounts. Choose keys according to the threat model and reliable identification capabilities.
 
-### 2.2. Chỉ tin forwarded IP từ proxy đáng tin
+### 2.2. Only trust forwarded IPs from trusted proxies
 
-Header như §X-Forwarded-For§ hoặc §Forwarded§ có thể bị client tự đặt. Chỉ dùng địa chỉ được proxy/load balancer nằm trong trust boundary ghi đè hoặc xác minh. Nếu backend có thể truy cập trực tiếp, phải ngăn client giả forwarded header để né rate limit hoặc gây block nhầm người khác.
+Headers such as §X-Forwarded-For§ or §Forwarded§ can be forged by clients. Use only addresses overwritten or verified by proxies/load balancers inside the trust boundary. If the backend is directly reachable, prevent clients from spoofing forwarded headers to bypass rate limits or cause false blocking of others.
 
-Chuẩn hóa IPv4/IPv6 và cách biểu diễn địa chỉ nhất quán. Không coi header do client gửi là danh tính hoặc bằng chứng vị trí.
+Normalize IPv4/IPv6 and address representations consistently. Never treat client-sent headers as identity or proof of location.
 
 ### 2.3. Tenant fairness
 
-Giới hạn global đơn thuần có thể khiến một tenant lớn hoặc bị lạm dụng chiếm hết năng lực của service. Cần kiểm tra:
+A purely global limit can let one large or abusive tenant consume the entire service capacity. Verify:
 
-- Một tenant không thể tiêu hết quota của tenant khác.
-- Một client vượt ngưỡng bị hạn chế mà tenant khác vẫn dùng được.
-- Tenant có tier khác nhau nhận đúng quota đã công bố.
-- Tạo nhiều API key trong cùng tenant không nhân quota nếu quota được tính theo tenant.
-- User đổi token hoặc client ID không thể né quota gắn với tenant nếu policy yêu cầu.
+- One tenant cannot exhaust another tenant's quota.
+- One rate-limited client does not prevent other tenants from using the service.
+- Tenants on different tiers receive their published quotas.
+- Creating multiple API keys within the same tenant does not multiply quota if quota is scoped per tenant.
+- Switching tokens or client IDs does not bypass tenant-bound quotas when policy requires it.
 
-## 3. Các thuật toán rate limiting
+## 3. Rate limiting algorithms
 
 ### 3.1. Fixed window counter
 
-Đếm request trong từng cửa sổ cố định, ví dụ 60 giây. Khi bộ đếm đạt ngưỡng, từ chối đến cửa sổ kế tiếp.
+Counts requests in each fixed window, e.g., 60 seconds. Once the counter reaches the threshold, rejects until the next window.
 
-Ưu điểm là đơn giản, rẻ và dễ phân phối. Nhược điểm là hiện tượng burst ở ranh giới: client có thể gửi gần hết quota ngay cuối cửa sổ rồi gửi tiếp ở đầu cửa sổ mới, tạo tải gấp đôi trong thời gian ngắn.
+Advantages are simplicity, low cost, and ease of distribution. The drawback is boundary bursting: a client can send nearly its full quota at the end of one window and continue immediately at the start of the next window, creating double the load in a short span.
 
 ### 3.2. Sliding window log
 
-Lưu timestamp của các request trong khoảng thời gian gần nhất và đếm số request còn nằm trong cửa sổ. Cách này chính xác hơn fixed window nhưng tốn bộ nhớ và thao tác lưu trữ hơn.
+Stores timestamps of requests within the recent interval and counts requests still inside the window. This is more accurate than fixed window but consumes more memory and storage operations.
 
 ### 3.3. Sliding window counter
 
-Kết hợp bộ đếm cửa sổ hiện tại và trước đó, có trọng số theo thời gian. Đây là cách xấp xỉ giúp giảm burst tại ranh giới mà không cần lưu timestamp từng request.
+Combines counters from the current and previous windows, weighted by elapsed time. This approximation reduces boundary bursts without storing every request's timestamp.
 
 ### 3.4. Token bucket
 
-Bucket có dung lượng tối đa B token và được nạp lại với tốc độ r token/giây. Mỗi request tiêu thụ một hoặc nhiều token.
+A bucket has a maximum capacity of B tokens and refills at a rate of r tokens/second. Each request consumes one or more tokens.
 
-- Cho phép burst tối đa theo dung lượng bucket.
-- Tốc độ dài hạn bị giới hạn theo refill rate.
-- Có thể gán cost khác nhau cho từng operation.
+- Allows bursts up to the bucket capacity.
+- Long-term rate is bounded by the refill rate.
+- Can assign different costs to different operations.
 
-Ví dụ bucket có 20 token, refill 2 token/giây: client có thể gửi burst tối đa 20 đơn vị chi phí khi bucket đầy, sau đó trung bình được cấp thêm 2 đơn vị mỗi giây.
+For example, a bucket with 20 tokens refilling at 2 tokens/second: a client can burst up to 20 cost units when the bucket is full, then receives an average of 2 additional units per second.
 
 ### 3.5. Leaky bucket/GCRA
 
-Leaky bucket hoặc Generic Cell Rate Algorithm (GCRA) kiểm soát tốc độ đầu ra theo nhịp ổn định, phù hợp khi muốn làm phẳng burst. Cần hiểu chính xác cách triển khai và dung sai burst trước khi viết test; không suy ra mọi thuật toán đều có cùng hành vi ở ranh giới.
+Leaky bucket or Generic Cell Rate Algorithm (GCRA) smooths output rate at a steady pace, suitable when flattening bursts. Understand the exact implementation and burst tolerance before writing tests; do not assume all algorithms behave identically at boundaries.
 
 ### 3.6. Weighted rate limit
 
-Không phải request nào cũng có cùng chi phí. Có thể tính cost:
+Not every request carries the same cost. Costs can be assigned:
 
-| Operation | Cost minh họa |
+| Operation | Illustrative cost |
 |---|---:|
-| GET metadata từ cache | 1 |
-| Search với filter đơn giản | 2 |
-| Search nhiều điều kiện | 5 |
-| Export 10.000 dòng | 20 |
-| Upload và scan file lớn | Theo byte/processing budget |
+| GET metadata from cache | 1 |
+| Search with simple filter | 2 |
+| Search with multiple conditions | 5 |
+| Export 10,000 rows | 20 |
+| Upload and scan large file | By bytes/processing budget |
 
-Client bị giới hạn theo tổng cost thay vì chỉ số request. Cost model cần được hiệu chỉnh từ profiling và đo đạc; không dùng con số minh họa làm ngưỡng production.
+Clients are limited by total cost rather than just request count. The cost model must be calibrated from profiling and measurement; do not use illustrative numbers as production thresholds.
 
-## 4. Thiết kế quota theo kỳ và nghiệp vụ
+## 4. Designing period-based and business quotas
 
-Quota thường có kỳ reset khác rate limit:
+Quotas usually have different reset periods than rate limits:
 
-- Per minute/hour: chống burst và lạm dụng ngắn hạn.
-- Daily/monthly: giới hạn tổng sản lượng hoặc chi phí.
-- Lifetime/contract: giới hạn theo gói dịch vụ hoặc hợp đồng.
-- Resource quota: tổng storage, số webhook, số API key hoặc số job.
-- Budget: giới hạn tiền hoặc số đơn vị tính phí cho downstream provider.
+- Per minute/hour: prevents bursts and short-term abuse.
+- Daily/monthly: caps total output or cost.
+- Lifetime/contract: caps based on service plan or agreement.
+- Resource quota: total storage, webhook count, API key count, or job count.
+- Budget: caps currency or billable units for downstream providers.
 
-### 4.1. Quota phải gắn với chủ thể nghiệp vụ
+### 4.1. Quotas must bind to the business entity
 
-Nếu một tenant có nhiều user và API key, quota tenant thường phải cộng dồn trên tất cả user/key. Nếu quota gắn riêng từng API key, client có thể tạo nhiều key để nhân giới hạn. Quy định rõ quota thuộc user, client, subscription, tenant hay organization.
+If a tenant has multiple users and API keys, tenant quota must typically aggregate across all users/keys. If quota binds per individual API key, a client can create multiple keys to multiply limits. Define clearly whether quota belongs to user, client, subscription, tenant, or organization.
 
-### 4.2. Xử lý reset và timezone
+### 4.2. Handling resets and timezones
 
-Dùng thời gian UTC và quy tắc kỳ rõ ràng. Tránh reset theo timezone do client gửi. Kiểm thử thời điểm cuối kỳ, leap day, tháng có số ngày khác nhau và thay đổi subscription/tier giữa kỳ.
+Use UTC time and explicit period rules. Avoid resetting based on client-supplied timezones. Test end-of-period boundaries, leap days, months of varying lengths, and mid-period subscription/tier changes.
 
-Nếu quota được cấp lại khi nâng gói, cần định nghĩa phần đã dùng được giữ hay reset. Không để race condition khiến nhiều request đồng thời cùng tiêu quota âm hoặc vượt hạn mức.
+If quota is re-allocated on plan upgrades, define whether prior usage is carried over or reset. Prevent race conditions where concurrent requests drive quota negative or overshoot the allowance.
 
-### 4.3. Quota reservation và commit
+### 4.3. Quota reservation and commit
 
-Với thao tác tốn tài nguyên hoặc tính phí, có thể cần hai bước:
+For resource-intensive or billable operations, a two-step flow may be required:
 
-1. Reserve ngân sách trước khi bắt đầu công việc.
-2. Commit theo mức sử dụng thực tế khi hoàn tất.
-3. Release reservation khi request thất bại trước khi sử dụng tài nguyên.
-4. Có reconciliation cho job timeout/crash để reservation không bị treo vô hạn.
+1. Reserve budget before starting work.
+2. Commit actual usage upon completion.
+3. Release the reservation if the request fails before consuming resources.
+4. Provide reconciliation for timed-out/crashed jobs so reservations do not hang indefinitely.
 
-Thiết kế idempotency cho retry. Một request được gửi lại do network timeout không nên tiêu quota hoặc tạo side effect hai lần nếu cùng idempotency key và cùng payload.
+Design idempotency for retries. A request retried due to a network timeout should not consume quota or create side effects twice if it shares the same idempotency key and payload.
 
-## 5. Response khi vượt giới hạn
+## 5. Responses when limits are exceeded
 
-Khi client vượt rate limit, HTTP thường dùng §429 Too Many Requests§. Có thể trả §Retry-After§ dưới dạng số giây hoặc HTTP-date khi biết thời điểm có thể thử lại.
+When a client exceeds a rate limit, HTTP typically uses §429 Too Many Requests§. §Retry-After§ may be returned as seconds or an HTTP-date when the retry window is known.
 
-Ví dụ:
+Example:
 
 ~~~http
 HTTP/1.1 429 Too Many Requests
@@ -183,257 +183,257 @@ RateLimit-Reset: 10
 Cache-Control: no-store
 ~~~
 
-Các trường §RateLimit-Limit§, §RateLimit-Remaining§ và §RateLimit-Reset§ có thể được dùng theo RFC 9333 nếu triển khai theo đúng ngữ nghĩa của chuẩn. Cần thống nhất đơn vị và phạm vi bucket để client hiểu reset áp dụng cho policy nào.
+Fields §RateLimit-Limit§, §RateLimit-Remaining§, and §RateLimit-Reset§ can follow RFC 9333 if implemented with the standard's exact semantics. Align units and bucket scope so clients understand which policy the reset applies to.
 
-### 5.1. Không tiết lộ nội bộ
+### 5.1. Do not disclose internals
 
-Response nên cho biết client cần chờ bao lâu hoặc quota nào đã hết ở mức an toàn. Không trả cấu hình toàn hệ thống, số lượng request của tenant khác, Redis key, internal IP hoặc chi tiết thuật toán có thể hỗ trợ né giới hạn.
+Responses should indicate safely how long the client should wait or which quota was exhausted. Do not return system-wide configuration, other tenants' request counts, Redis keys, internal IPs, or algorithm details that could aid evasion.
 
-### 5.2. Phân biệt 429 và 503
+### 5.2. Distinguish 429 and 503
 
-- §429§: request bị từ chối do client/user/tenant vượt policy rate hoặc quota.
-- §503§: service hiện không thể nhận thêm công việc do quá tải hoặc dependency unavailable, có thể kèm Retry-After nếu phù hợp.
+- §429§: request rejected because the client/user/tenant exceeded rate or quota policy.
+- §503§: service currently cannot accept more work due to overload or unavailable dependencies, optionally with Retry-After if appropriate.
 
-Không dùng 429 để che mọi lỗi backend. Không trả 200 với body “rate limited” vì client, proxy và monitoring sẽ hiểu nhầm request thành công.
+Do not use 429 to mask all backend errors. Do not return 200 with a "rate limited" body because clients, proxies, and monitoring will misinterpret the request as successful.
 
-### 5.3. Cache và retry
+### 5.3. Caching and retries
 
-Response 429 thường nên tránh bị shared cache lưu nhầm cho user khác. Dùng cache directive phù hợp, thường là §Cache-Control: no-store§ khi response chứa trạng thái giới hạn theo principal.
+429 responses should generally avoid being stored by shared caches and served to other users. Use appropriate cache directives, typically §Cache-Control: no-store§ when the response contains principal-scoped limit state.
 
-Client cần backoff có jitter và tôn trọng Retry-After. Server nên kiểm thử retry storm: nhiều client cùng retry đúng một thời điểm có thể tạo burst mới. Không khuyến khích retry ngay hoặc retry vô hạn.
+Clients should back off with jitter and respect Retry-After. Servers should test retry storms: many clients retrying at the exact same instant can trigger a new burst. Immediate or infinite retries should be discouraged.
 
-## 6. Resource limits ngoài số lượng request
+## 6. Resource limits beyond request counts
 
-Rate limit không đủ để ngăn request ít nhưng quá đắt. Thiết kế resource budget theo từng vector:
+Rate limiting alone cannot stop infrequent but overly expensive requests. Design resource budgets per vector:
 
-| Tài nguyên | Giới hạn cần cân nhắc | Tín hiệu theo dõi |
+| Resource | Limits to consider | Signals to monitor |
 |---|---|---|
 | CPU | Query cost, parser complexity, execution budget | CPU time, utilization |
-| Memory | Body size, decompression, result size, buffer | Heap/RSS, GC, OOM |
+| Memory | Body size, decompression, result size, buffers | Heap/RSS, GC, OOM |
 | Threads | Request concurrency, blocking calls | Active threads, queue wait |
-| Database | Query timeout, connection pool, rows scanned | Pool saturation, slow query |
+| Database | Query timeout, connection pool, rows scanned | Pool saturation, slow queries |
 | Network | Upload/download bytes, outbound calls | Throughput, open connections |
-| Storage | Per-file/per-tenant quota, temp disk | Used bytes, inode/temp space |
+| Storage | Per-file/per-tenant quota, temp disk | Used bytes, inodes/temp space |
 | Queue | Pending jobs, per-tenant backlog | Queue depth, age |
 | Downstream | Call rate, concurrency, retry budget | Provider latency/errors/cost |
 | Parser | Depth, item count, regex/format complexity | Parse time, failures |
 | Streaming | Duration, idle timeout, max bytes | Active streams, bytes sent |
 
-### 6.1. Giới hạn request body và decompression
+### 6.1. Request body and decompression limits
 
-Giới hạn cả body đã truyền và body sau giải nén. Một payload nén nhỏ có thể bung thành dữ liệu rất lớn. Đặt giới hạn cho:
+Limit both transmitted body size and post-decompression size. A small compressed payload can expand into huge data. Set limits for:
 
-- Content-Length nếu có và số bytes thực tế đọc được.
-- Multipart total size và từng part.
-- Số part, tên field và filename length.
-- Decompressed size và compression ratio khi hỗ trợ nén.
-- JSON nesting depth, array length và string length.
-- Upload duration và tốc độ tối thiểu nếu cần chống slow upload.
+- Content-Length if present and actual bytes read.
+- Multipart total size and per-part size.
+- Part count, field name length, and filename length.
+- Decompressed size and compression ratio when compression is supported.
+- JSON nesting depth, array length, and string length.
+- Upload duration and minimum transfer rate if mitigating slow uploads.
 
-Không chỉ tin Content-Length do client khai báo. Đọc stream có bộ đếm bytes và dừng khi vượt giới hạn.
+Do not trust client-declared Content-Length alone. Read streams with a byte counter and abort when exceeding the limit.
 
-### 6.2. Pagination và bulk operations
+### 6.2. Pagination and bulk operations
 
-Bắt buộc giới hạn page size; không cho client gửi §limit=100000000§. Với bulk API:
+Enforce page size caps; never let clients pass §limit=100000000§. For bulk APIs:
 
-- Giới hạn số phần tử mỗi batch.
-- Validate từng phần tử.
-- Giới hạn tổng cost và thời gian.
-- Xử lý quyền trên từng object.
-- Giới hạn số batch đồng thời.
-- Dùng job bất đồng bộ cho công việc lớn và áp quota/expiry.
-- Trả kết quả từng phần theo hợp đồng rõ ràng, không giữ request mở vô hạn.
+- Limit elements per batch.
+- Validate each element.
+- Limit total cost and execution time.
+- Enforce authorization on every object.
+- Limit concurrent batches.
+- Use asynchronous jobs for large workloads with quotas and expiry.
+- Return partial results per an explicit contract rather than holding requests open indefinitely.
 
-### 6.3. Search và GraphQL complexity
+### 6.3. Search and GraphQL complexity
 
-Search có thể tạo query scan lớn hoặc tổ hợp filter tốn kém. Giới hạn filter count, sort fields, wildcard, date range, page size và execution timeout.
+Search can trigger large table scans or costly filter combinations. Limit filter count, sort fields, wildcards, date ranges, page sizes, and execution timeouts.
 
-Với GraphQL, cần giới hạn query depth, complexity/cost, alias count, batch operations và số resolver fan-out. Giới hạn request rate đơn thuần không ngăn một query duy nhất kích hoạt hàng nghìn resolver.
+For GraphQL, limit query depth, complexity/cost, alias count, batch operations, and resolver fan-out. Request rate limits alone do not stop a single query from invoking thousands of resolvers.
 
-### 6.4. Regex và parser
+### 6.4. Regex and parsers
 
-Tránh regex có thể gây catastrophic backtracking với input do client kiểm soát. Giới hạn độ dài input, chọn engine phù hợp, đặt timeout hoặc dùng thuật toán tuyến tính. Parser XML/JSON/document phải giới hạn depth, entity expansion, số node, kích thước và thời gian.
+Avoid regexes susceptible to catastrophic backtracking on client-controlled input. Limit input length, pick safe engines, set timeouts, or use linear-time algorithms. XML/JSON/document parsers must limit depth, entity expansion, node count, size, and execution time.
 
-### 6.5. Outbound calls và retry amplification
+### 6.5. Outbound calls and retry amplification
 
-Một request inbound có thể kích hoạt nhiều outbound calls. Giới hạn fan-out, timeout, concurrency và retry budget. Dùng circuit breaker/bulkhead để một dependency chậm không chiếm hết thread hoặc connection pool. Tránh retry lồng nhau ở nhiều service khiến một request tạo ra hàng chục lần gọi downstream.
+One inbound request can fan out into multiple outbound calls. Limit fan-out, timeouts, concurrency, and retry budgets. Use circuit breakers/bulkheads so one slow dependency does not exhaust threads or connection pools. Avoid nested retries across multiple services where a single request multiplies into dozens of downstream calls.
 
-## 7. Distributed rate limiting và các điểm dễ sai
+## 7. Distributed rate limiting and common failure points
 
-Trong hệ thống nhiều instance, counter chỉ nằm trong memory của từng instance có thể cho phép tổng request vượt ngưỡng theo số replica. Cần xác định nơi thực thi policy:
+In multi-instance systems, counters held only in per-instance memory can let total requests exceed the threshold by the number of replicas. Determine where policies are enforced:
 
-- API gateway/edge cho giới hạn sớm và bảo vệ ingress.
-- Application/service cho giới hạn theo principal, tenant, object hoặc cost nghiệp vụ.
-- Shared store hoặc distributed limiter để đồng bộ counter giữa replicas.
-- Database/transactional quota ledger cho quota cần tính đúng và có audit.
-- Queue/admission controller cho giới hạn công việc bất đồng bộ.
+- API gateway/edge for early throttling and ingress protection.
+- Application/service for limits by principal, tenant, object, or business cost.
+- Shared store or distributed limiter to synchronize counters across replicas.
+- Database/transactional quota ledger for quotas requiring accuracy and auditing.
+- Queue/admission controller for limiting asynchronous work.
 
-### 7.1. Atomicity và race condition
+### 7.1. Atomicity and race conditions
 
-Nhiều request đồng thời có thể cùng đọc số dư còn lại rồi cùng được chấp nhận. Bộ đếm hoặc token reservation cần thao tác atomic phù hợp. Kiểm thử song song tại ngưỡng để phát hiện overshoot.
+Concurrent requests may read the same remaining balance and all get accepted. Counters or token reservations need proper atomic operations. Run parallel tests around thresholds to detect overshoot.
 
-Với quota tính phí, cần transaction/idempotency/reconciliation phù hợp; cache counter eventual consistency có thể không đủ nếu yêu cầu không vượt hạn mức dù chỉ một đơn vị.
+For billable quotas, use appropriate transactions/idempotency/reconciliation; eventually consistent cache counters may be insufficient when strict non-overshoot by even a single unit is required.
 
-### 7.2. Store unavailable: fail-open hay fail-closed?
+### 7.2. Store unavailable: fail-open or fail-closed?
 
-Nếu Redis hoặc quota service không hoạt động, hệ thống cần chính sách rõ:
+If Redis or the quota service goes down, the system needs an explicit policy:
 
-- Fail-open có thể duy trì availability nhưng làm mất giới hạn và mở nguy cơ chi phí/DoS.
-- Fail-closed bảo vệ tài nguyên nhưng có thể từ chối cả người dùng hợp lệ.
-- Hybrid có thể dùng local emergency limit thấp, circuit breaker và giới hạn endpoint nhạy cảm chặt hơn.
+- Fail-open preserves availability but drops limits and opens cost/DoS exposure.
+- Fail-closed protects resources but may reject legitimate users.
+- Hybrid can apply low local emergency limits, circuit breakers, and stricter caps on sensitive endpoints.
 
-Không có lựa chọn đúng cho mọi API. Quyết định theo rủi ro, chi phí và mức độ quan trọng; kiểm thử cả tình huống store chậm, timeout, failover và dữ liệu counter bị mất.
+No single choice fits every API. Decide based on risk, cost, and criticality; test slow stores, timeouts, failovers, and lost counter state.
 
-### 7.3. Đảm bảo mọi đường vào đều được giới hạn
+### 7.3. Ensure every entry point is limited
 
-Kiểm tra direct service address, alternate hostname, API version cũ, internal ingress, gateway route và endpoint admin. Nếu chỉ giới hạn ở gateway nhưng upstream vẫn public, client có thể đi vòng. Nếu giới hạn chỉ ở một route, alias hoặc method khác có thể không bị bảo vệ.
+Check direct service addresses, alternate hostnames, older API versions, internal ingresses, gateway routes, and admin endpoints. If limits exist only at the gateway while upstream remains directly reachable, clients can bypass them. If limited on only one route, aliases or other methods may go unprotected.
 
-## 8. Quy trình kiểm thử có kiểm soát
+## 8. Controlled testing workflow
 
-Kiểm thử rate limit và resource exhaustion phải có phạm vi rõ ràng. Dùng local hoặc staging được cấu hình riêng, dữ liệu giả, account/tenant test và ngưỡng có thể quan sát. Không tạo tải lên production hoặc dịch vụ bên thứ ba nếu chưa có kế hoạch kiểm thử tải được phê duyệt và cửa sổ thực hiện.
+Rate limit and resource exhaustion tests must have clear boundaries. Use dedicated local or staging environments, synthetic data, test accounts/tenants, and observable thresholds. Do not generate load against production or third-party services without an approved load test plan and execution window.
 
-### 8.1. Chuẩn bị trước khi chạy
+### 8.1. Pre-run preparation
 
-1. Ghi lại policy mong đợi: key, limit, window, burst, quota period, concurrency và response.
-2. Xác định endpoint, version, tenant, client và credential test.
-3. Đặt giới hạn cho chính công cụ test: request rate, duration, VU, số bytes và stop condition.
-4. Chạy baseline ở tải thấp để đo latency và tài nguyên bình thường.
-5. Bật dashboard/metrics cho API, gateway, database, queue, cache và downstream.
-6. Xác định người có thể dừng test và cách rollback/reset quota fixture.
-7. Kiểm tra test không gửi email/SMS thật, không tạo payment thật và không gọi provider tính phí.
+1. Document expected policy: key, limit, window, burst, quota period, concurrency, and response.
+2. Identify target endpoints, versions, tenants, clients, and test credentials.
+3. Bound the test tool itself: request rate, duration, VUs, byte volume, and stop conditions.
+4. Run a low-load baseline to measure normal latency and resource usage.
+5. Enable dashboards/metrics for API, gateway, database, queue, cache, and downstream.
+6. Designate someone authorized to abort the test and define how to roll back/reset quota fixtures.
+7. Verify tests send no real email/SMS, create no real payments, and call no billable providers.
 
-### 8.2. Tăng tải theo nấc
+### 8.2. Ramp load in steps
 
-Không bắt đầu bằng tải cực lớn. Tăng từng nấc có kiểm soát:
+Do not start with massive load. Step up under control:
 
-- Baseline: dưới ngưỡng để xác minh luồng bình thường.
-- Boundary: đúng ngưỡng và thêm một request.
-- Burst: gửi nhanh trong dung lượng burst đã thiết kế.
-- Sustained: giữ tốc độ gần/vượt ngưỡng trong thời gian ngắn được định trước.
-- Recovery: dừng request và kiểm tra hệ thống phục hồi, quota reset và Retry-After.
+- Baseline: below threshold to verify normal flows.
+- Boundary: exact threshold and one additional request.
+- Burst: rapid requests within designed burst capacity.
+- Sustained: hold rates near/above threshold for a short, predefined duration.
+- Recovery: stop requests and verify recovery, quota reset, and Retry-After.
 
-Mỗi bước cần có tiêu chí dừng: latency vượt ngưỡng an toàn, error rate tăng mạnh, CPU/memory/DB pool gần bão hòa, queue tăng không giảm hoặc dependency bắt đầu trả lỗi.
+Each step needs stop criteria: latency exceeding safe thresholds, sharp spikes in error rates, CPU/memory/DB pool nearing saturation, monotonically growing queues, or dependencies returning errors.
 
-## 9. Các nhóm test rate limit
+## 9. Rate limit test categories
 
-### 9.1. Boundary test
+### 9.1. Boundary tests
 
-Với policy 10 request trong 60 giây, xác minh:
+For a policy of 10 requests per 60 seconds, verify:
 
-- Các request đầu trong giới hạn được chấp nhận.
-- Request tiếp theo bị từ chối theo thuật toán và semantics đã công bố.
-- Reset/refill xảy ra đúng thời điểm.
-- Retry-After phù hợp với thời gian chờ.
-- Request bị từ chối không tiêu thêm tài nguyên nghiệp vụ hoặc tạo side effect.
+- Initial requests within the limit are accepted.
+- The subsequent request is rejected according to the published algorithm and semantics.
+- Reset/refill happens at the expected time.
+- Retry-After matches the wait duration.
+- Rejected requests consume no further business resources or create side effects.
 
-Với token bucket, cần kiểm tra burst capacity và refill rate; không áp quy tắc fixed-window vào thuật toán khác.
+For token buckets, test burst capacity and refill rate; do not apply fixed-window rules to other algorithms.
 
-### 9.2. Burst và sustained load
+### 9.2. Burst and sustained load
 
-Burst test xác minh hệ thống cho phép burst đúng dung lượng và từ chối phần vượt ngưỡng. Sustained test xác minh throughput dài hạn không vượt refill/average rate. Đo cả request được nhận, request bị từ chối, latency và tài nguyên.
+Burst tests verify the system permits bursts up to capacity and rejects excess. Sustained tests verify long-term throughput does not exceed refill/average rates. Measure accepted requests, rejected requests, latency, and resources.
 
-### 9.3. Parallel/concurrency test
+### 9.3. Parallel/concurrency tests
 
-Gửi nhiều request đồng thời quanh ngưỡng để kiểm tra atomicity. Với concurrency limit, giữ một số request/job đang chạy rồi thử thêm request; hệ thống phải áp dụng queue/reject policy đã định nghĩa và giải phóng slot khi job hoàn tất hoặc timeout.
+Send concurrent requests around the threshold to verify atomicity. For concurrency limits, hold several requests/jobs active and submit more; the system must enforce the defined queue/reject policy and release slots when jobs complete or time out.
 
-### 9.4. Key isolation và fairness
+### 9.4. Key isolation and fairness
 
-Dùng hai user, hai API key và hai tenant:
+Use two users, two API keys, and two tenants:
 
-- User A vượt limit không làm user B bị block nếu policy tách biệt.
-- Hai API key cùng tenant không nhân đôi tenant quota.
-- Một tenant vượt quota không làm tenant khác mất capacity ngoài global protection dự kiến.
-- Anonymous traffic không thể giả mạo IP trusted để né hoặc gây block.
-- Token refresh hoặc đổi credential không reset quota nếu quota thuộc cùng principal/tenant.
+- User A exceeding limits does not block user B if policy isolates them.
+- Two API keys in the same tenant do not double the tenant quota.
+- One tenant exceeding quota does not starve other tenants beyond expected global protection.
+- Anonymous traffic cannot spoof trusted IPs to bypass or trigger blocks.
+- Refreshing tokens or rotating credentials does not reset quota if bound to the same principal/tenant.
 
-### 9.5. Method, route và version bypass
+### 9.5. Method, route, and version bypasses
 
-Thử các biến thể đã được thiết kế trong phạm vi test:
+Test intended variations within test scope:
 
-- GET/POST/PATCH/DELETE trên cùng resource.
-- Route alias hoặc trailing slash nếu router hỗ trợ.
-- API version cũ và mới.
-- Batch endpoint thay cho request đơn.
-- GraphQL batching/alias nếu có.
-- Alternate hostname/ingress được quản lý.
+- GET/POST/PATCH/DELETE on the same resource.
+- Route aliases or trailing slashes if supported by the router.
+- Old and new API versions.
+- Batch endpoints instead of single requests.
+- GraphQL batching/aliases if applicable.
+- Managed alternate hostnames/ingresses.
 
-Mục tiêu là xác minh policy gắn đúng operation/cost, không dựa vào một chuỗi URL duy nhất dễ bị né.
+The goal is verifying policies bind to the right operation/cost rather than an easily bypassed single URL string.
 
 ### 9.6. Spoofing rate-limit identity
 
-Gửi các header như §X-Forwarded-For§ hoặc custom client ID giả từ test client. Kiểm tra gateway chỉ tin forwarded metadata từ proxy đáng tin, và principal/tenant được lấy từ credential đã xác minh. Thay đổi header không được giúp một client vượt ngưỡng hoặc làm user khác bị block.
+Send forged headers like §X-Forwarded-For§ or custom client IDs from the test client. Verify the gateway trusts forwarded metadata only from trusted proxies, and principal/tenant come from verified credentials. Changing headers must not let a client bypass thresholds or block other users.
 
-## 10. Các nhóm test quota và concurrency
+## 10. Quota and concurrency test categories
 
-| Nhóm test | Tình huống | Kết quả mong đợi |
+| Test group | Scenario | Expected outcome |
 |---|---|---|
-| Daily/monthly quota | Dùng tới ngưỡng rồi thêm một đơn vị | Vượt quota bị từ chối theo policy |
-| Tenant aggregation | Nhiều user/key trong cùng tenant cùng sử dụng | Tổng được tính theo tenant nếu quota tenant |
-| Reset boundary | Gọi ngay trước/sau thời điểm reset UTC | Kỳ quota được tính nhất quán |
-| Tier change | Đổi gói khi đã dùng một phần quota | Áp dụng quy tắc nâng/hạ gói đã công bố |
-| Concurrent reservation | Nhiều request cùng lấy đơn vị quota cuối | Không cấp vượt do race |
-| Failed job | Job lỗi trước khi tiêu tài nguyên | Reservation được release đúng policy |
-| Retry/idempotency | Gửi lại cùng request sau timeout | Không double charge hoặc tạo duplicate side effect |
-| Concurrent jobs | Đã đạt concurrency cap, gửi thêm job | Reject hoặc queue theo policy |
-| Queue cap | Queue đạt giới hạn | Không tăng vô hạn; trả trạng thái phù hợp |
-| Revoked client | Client/API key bị thu hồi | Không tiếp tục tiêu quota bằng credential cũ |
-| Shared IP | Nhiều user hợp lệ sau NAT | Không block nhầm nếu policy không chủ ý giới hạn chung |
-| New account/key | Tạo identity mới để né limit | Các quota cấp tenant/global vẫn giữ hiệu lực |
+| Daily/monthly quota | Consume up to threshold then add one unit | Excess rejected per policy |
+| Tenant aggregation | Multiple users/keys in the same tenant consume together | Usage summed per tenant if tenant-scoped |
+| Reset boundary | Call immediately before/after UTC reset time | Quota period calculated consistently |
+| Tier change | Switch plans after partial quota consumption | Published upgrade/downgrade rules applied |
+| Concurrent reservation | Multiple requests grab the final quota unit simultaneously | No overshoot due to races |
+| Failed job | Job fails before consuming resources | Reservation released per policy |
+| Retry/idempotency | Resend identical request after timeout | No double charge or duplicate side effects |
+| Concurrent jobs | Concurrency cap reached, submit another job | Rejected or queued per policy |
+| Queue cap | Queue reaches limit | Does not grow unbounded; returns appropriate status |
+| Revoked client | Client/API key revoked | Cannot continue consuming quota via old credential |
+| Shared IP | Multiple legitimate users behind NAT | Not falsely blocked unless intentionally shared-limited |
+| New account/key | Create new identity to evade limits | Tenant/global quotas remain enforced |
 
-## 11. Resource exhaustion test theo từng vector
+## 11. Resource exhaustion tests by vector
 
-Rate limit test cần kết hợp test tài nguyên. Dùng input nhỏ và tăng dần, theo dõi resource; không cố làm sập service.
+Rate limit tests must combine with resource tests. Start with small inputs and ramp gradually while monitoring resources; do not try to crash the service.
 
-### 11.1. Body size và decompression
+### 11.1. Body size and decompression
 
-- Gửi body ngay dưới, đúng bằng và vượt giới hạn.
-- Kiểm tra Content-Length giả hoặc thiếu nhưng stream bytes vượt mức.
-- Kiểm tra multipart nhiều part và một part quá lớn.
-- Kiểm tra compressed body sau giải nén vượt giới hạn.
-- Xác minh request bị dừng sớm, không giữ toàn bộ body trong memory và không tạo file tạm vô hạn.
+- Send bodies just below, equal to, and above the limit.
+- Test missing or spoofed Content-Length with stream bytes exceeding the cap.
+- Test multipart payloads with many parts and a single oversized part.
+- Test compressed bodies exceeding the limit after decompression.
+- Verify early abort without buffering the full body in memory or creating unbounded temp files.
 
-### 11.2. Pagination, search và query cost
+### 11.2. Pagination, search, and query cost
 
-- Page size ngay dưới/trên max.
-- Filter/sort combinations phức tạp.
-- Date range quá rộng.
-- Wildcard hoặc prefix search có chi phí cao.
-- GraphQL depth/alias/batch vượt budget.
-- Query timeout và cancellation có thực sự dừng database work không?
+- Page size just below/above max.
+- Complex filter/sort combinations.
+- Overly broad date ranges.
+- Expensive wildcard or prefix searches.
+- GraphQL depth/aliases/batches exceeding budget.
+- Do query timeouts and cancellations actually stop database work?
 
-Kiểm tra cả số rows scanned, query duration, DB connections và cache hit rate. Một response timeout ở API nhưng query vẫn chạy trong database có thể tiếp tục làm cạn pool.
+Inspect rows scanned, query duration, DB connections, and cache hit rates. An API response timing out while the query keeps running in the database can continue draining the pool.
 
-### 11.3. Upload, scan và storage
+### 11.3. Upload, scan, and storage
 
-- File ngay dưới/trên size limit.
-- Nhiều file đồng thời và nhiều part.
-- Tenant chạm storage quota.
-- Scanner chậm hoặc queue scan đầy.
-- Upload bị ngắt giữa chừng.
-- Temp file và incomplete multipart upload được cleanup.
-- Một file bị retry không tạo nhiều object hoặc charge trùng.
+- Files just below/above size limits.
+- Concurrent uploads and multipart chunks.
+- Tenant hitting storage quota.
+- Slow scanner or full scan queue.
+- Aborted mid-stream uploads.
+- Temp files and incomplete multipart uploads cleaned up.
+- Retried file uploads do not create duplicate objects or double charges.
 
-### 11.4. Export và background job
+### 11.4. Export and background jobs
 
-- Giới hạn số dòng, số file và output bytes.
-- Concurrency per-user/per-tenant/global.
-- Job timeout và cancellation.
-- Queue cap, worker saturation và retry budget.
-- Requester bị revoke quyền trước khi job hoàn tất.
-- Output expiry và cleanup.
-- Không tạo nhiều job khi client retry cùng idempotency key.
+- Row counts, file counts, and output byte caps.
+- Per-user/per-tenant/global concurrency.
+- Job timeouts and cancellation.
+- Queue caps, worker saturation, and retry budgets.
+- Requester's permissions revoked before job completes.
+- Output expiry and cleanup.
+- Retries with the same idempotency key do not spawn duplicate jobs.
 
-### 11.5. Slow request và connection exhaustion
+### 11.5. Slow requests and connection exhaustion
 
-Kiểm tra upload chậm, client đọc response chậm, keep-alive và streaming kéo dài. Đặt read/write/idle timeout và giới hạn concurrent connections/streams. Đảm bảo một client không giữ thread hoặc connection vô thời hạn.
+Test slow uploads, slow response-reading clients, keep-alive, and long-lived streams. Configure read/write/idle timeouts and cap concurrent connections/streams. Ensure one client cannot hold threads or connections indefinitely.
 
-### 11.6. Downstream dependency
+### 11.6. Downstream dependencies
 
-Dùng mock/stub trong staging để mô phỏng dependency chậm, lỗi hoặc trả retryable status. Xác minh timeout, circuit breaker, bulkhead, retry budget và queue không tạo amplification. Không dùng provider thật có tính phí làm đối tượng stress test.
+Use mocks/stubs in staging to simulate slow, failing, or retryable-status dependencies. Verify timeouts, circuit breakers, bulkheads, retry budgets, and queues do not amplify load. Do not stress-test real billable providers.
 
-## 12. Ví dụ k6 cho rate-limit test có giới hạn
+## 12. k6 example for a bounded rate-limit test
 
-Đoạn script dưới đây minh họa một bài test ngắn, cố định tốc độ và thời gian. Cấu hình ví dụ phát 20 iteration/giây trong 30 giây, tổng khoảng 600 request. Hãy chỉnh rate thấp hơn nếu staging nhỏ; chỉ chạy khi policy test được cấu hình rõ và endpoint là fixture an toàn.
+The snippet below illustrates a short test with fixed rate and duration. The example runs 20 iterations/second for 30 seconds, totaling roughly 600 requests. Lower the rate for smaller staging environments; only run when test policy is clearly configured and the endpoint is a safe fixture.
 
 ~~~javascript
 import http from 'k6/http';
@@ -487,103 +487,103 @@ export default function () {
 }
 ~~~
 
-Script cần được điều chỉnh theo policy thật. Nếu server cho phép 20 request/giây, việc không thấy 429 không phải lỗi; hãy đặt tốc độ test cao hơn ngưỡng một cách có kiểm soát. Không đặt token thật trong source hoặc log; CI nên inject secret qua secret environment. Không chạy lặp vô hạn hoặc bỏ giới hạn duration/VU.
+The script must be tuned to the real policy. If the server allows 20 requests/second, seeing zero 429s is not a bug; set the test rate above the threshold under control. Do not embed real tokens in source or logs; CI should inject secrets via secret environment variables. Do not run infinite loops or omit duration/VU caps.
 
-Ví dụ cách chạy, với BASE_URL và TEST_TOKEN đã được cấp an toàn trong môi trường test:
+Example execution, with BASE_URL and TEST_TOKEN safely supplied in the test environment:
 
 ~~~bash
 k6 run rate-limit-test.js
 ~~~
 
-Kiểm tra thêm response headers Retry-After/RateLimit, status phân bố theo thời gian, số request thực tế, dropped iterations và dashboard tài nguyên. Một bài test đạt ngưỡng 429 nhưng làm database pool cạn hoặc queue không hồi phục vẫn là thất bại.
+Also inspect Retry-After/RateLimit response headers, status distribution over time, actual request count, dropped iterations, and resource dashboards. A test that hits 429 yet exhausts the database pool or leaves queues unrecovered is still a failure.
 
-## 13. Metrics và tiêu chí đánh giá
+## 13. Metrics and evaluation criteria
 
-Thu thập tối thiểu:
+Collect at minimum:
 
-| Nhóm | Metrics |
+| Group | Metrics |
 |---|---|
 | Traffic | Requests/sec, accepted/rejected, route/client/tenant |
 | Limiter | Remaining tokens, quota usage, reset time, limiter errors |
 | Latency | p50/p95/p99, time-to-first-byte, queue wait |
 | Application | CPU, heap/RSS, GC pause, active threads |
-| Database | Active/idle pool, wait time, query duration, timeout |
-| Queue | Depth, oldest age, enqueue/dequeue rate, retry/dead-letter |
+| Database | Active/idle pool, wait time, query duration, timeouts |
+| Queue | Depth, oldest age, enqueue/dequeue rate, retries/dead-letter |
 | Storage | Bytes, temp usage, incomplete upload count |
 | Network | Active connections, bandwidth, outbound call count |
-| Downstream | Latency, error, retry, circuit state and cost |
-| Fairness | Accepted/rejected rate theo tenant/client/tier |
+| Downstream | Latency, errors, retries, circuit state, and cost |
+| Fairness | Accepted/rejected rates by tenant/client/tier |
 
-### 13.1. Tiêu chí pass/fail
+### 13.1. Pass/fail criteria
 
-Một policy test nên có tiêu chí rõ:
+A policy test should have explicit criteria:
 
-- Request trong giới hạn được phục vụ theo SLO.
-- Request vượt rate/quota bị từ chối với status và Retry-After đúng.
-- Không có overshoot vượt dung sai đã định nghĩa.
-- Một tenant không chiếm quota của tenant khác.
-- Concurrency và queue không vượt cap.
-- Memory, CPU, DB pool và connection không tăng không kiểm soát.
-- Khi tải dừng, hệ thống hồi phục trong thời gian mục tiêu.
-- Không có duplicate side effect hoặc double charge.
-- Limiter store lỗi được xử lý theo fail-open/fail-closed policy.
-- Metrics/log không chứa credential hoặc dữ liệu nhạy cảm.
+- Requests within limits are served within SLO.
+- Requests exceeding rate/quota are rejected with the right status and Retry-After.
+- No overshoot beyond defined tolerance.
+- One tenant does not consume another tenant's quota.
+- Concurrency and queues do not exceed caps.
+- Memory, CPU, DB pool, and connections do not grow unboundedly.
+- When load stops, the system recovers within target time.
+- No duplicate side effects or double charges.
+- Limiter store failures follow fail-open/fail-closed policy.
+- Metrics/logs contain no credentials or sensitive data.
 
-Không chỉ dùng số 429 làm tiêu chí pass. Một limiter có thể trả 429 đúng nhưng vẫn thực thi request phía sau, hoặc từ chối nhầm tất cả client vì key sai.
+Do not use 429 counts alone as pass criteria. A limiter might return 429 properly while still executing the request behind the scenes, or falsely reject all clients due to a wrong key.
 
-## 14. Những lỗi thường gặp khi kiểm thử
+## 14. Common mistakes during testing
 
-| Quan sát | Nguyên nhân có thể | Cách xác minh |
+| Observation | Possible cause | How to verify |
 |---|---|---|
-| Mỗi replica cho phép đủ quota | Counter local, không chia sẻ | Test qua nhiều instance |
-| Thỉnh thoảng vượt limit khi đồng thời | Counter/reservation không atomic | Parallel boundary test |
-| Đổi API key là có quota mới | Quota gắn sai identity | Test nhiều key cùng tenant |
-| Header IP giả giúp né limit | Tin forwarded header từ client | Gửi spoofed header qua public edge |
-| 429 nhưng DB vẫn chạy query | Limiter đặt quá muộn hoặc xử lý async đã bắt đầu | Trace request tới DB/worker |
-| Rate limit đúng nhưng export làm đầy queue | Thiếu concurrency/queue cap | Job exhaustion test |
-| Retry tạo nhiều giao dịch | Thiếu idempotency | Replay cùng idempotency key |
-| Request gzip nhỏ làm tăng memory | Chỉ giới hạn compressed bytes | Test decompressed size |
-| Timeout API nhưng DB query tiếp tục | Không cancel downstream work | Theo dõi query sau timeout |
-| Tenant A bị ảnh hưởng bởi tenant B | Chỉ có global quota hoặc key collision | Tenant fairness test |
-| Store limiter lỗi thì mọi request được phép | Fail-open không có emergency cap | Chaos test limiter dependency |
-| Store limiter lỗi thì toàn API ngừng | Fail-closed quá rộng | Test policy theo endpoint/risk tier |
+| Each replica allows the full quota | Local in-memory counters, not shared | Test across multiple instances |
+| Occasional limit overshoot under concurrency | Non-atomic counters/reservations | Parallel boundary tests |
+| Rotating API key grants fresh quota | Quota bound to wrong identity | Test multiple keys in the same tenant |
+| Spoofed IP header bypasses limit | Trusting client-supplied forwarded headers | Send spoofed headers via public edge |
+| 429 returned yet DB still runs query | Limiter placed too late or async work already started | Trace request to DB/workers |
+| Rate limit works yet exports fill queue | Missing concurrency/queue caps | Job exhaustion test |
+| Retries create multiple transactions | Missing idempotency | Replay with the same idempotency key |
+| Small gzip request spikes memory | Only compressed bytes limited | Test decompressed size |
+| API times out yet DB query continues | Downstream work not cancelled | Monitor queries after timeout |
+| Tenant A impacted by tenant B | Only global quota or key collision | Tenant fairness test |
+| Limiter store outage allows all requests | Fail-open without emergency cap | Chaos test limiter dependency |
+| Limiter store outage halts entire API | Overly broad fail-closed | Test policy per endpoint/risk tier |
 
-## 15. Kiểm thử sau thay đổi và trong vòng đời API
+## 15. Testing after changes and across the API lifecycle
 
-Rate limit và quota là một phần của API contract. Thay đổi endpoint, version, auth model, pricing, tier hoặc backend có thể làm policy cũ không còn đúng.
+Rate limits and quotas are part of the API contract. Changes to endpoints, versions, auth models, pricing, tiers, or backends can invalidate old policies.
 
-Mỗi lần release nên kiểm tra:
+Before each release, check:
 
-- Route mới có policy mặc định hay bị bỏ sót?
-- Version cũ và alias có cùng giới hạn cần thiết?
-- Thay đổi auth principal có làm thay key limiter?
-- Thay đổi cost của query/export có cần điều chỉnh weight?
-- Gateway và application có cùng định nghĩa client/tenant không?
-- Quota migration có giữ usage hiện tại không?
-- Policy mới có phá client retry/backoff hoặc SDK không?
-- Response 429 và header reset có tương thích với client?
-- Feature flag hoặc rollback có khôi phục đúng limiter state?
-- Metrics/dashboard và alert có được cập nhật?
+- Do new routes have default policies or were they missed?
+- Do old versions and aliases share necessary limits?
+- Did auth principal changes alter limiter keys?
+- Do query/export cost changes require weight adjustments?
+- Do gateway and application share the same client/tenant definitions?
+- Do quota migrations preserve current usage?
+- Does the new policy break client retry/backoff or SDKs?
+- Are 429 responses and reset headers compatible with clients?
+- Do feature flags or rollbacks restore limiter state properly?
+- Are metrics/dashboards and alerts updated?
 
-Không âm thầm thay limit hoặc reset quota trong kỳ đang chạy nếu hợp đồng với consumer yêu cầu thông báo. Có versioning hoặc policy ID để truy vết quyết định và giải thích vì sao một request bị giới hạn.
+Do not silently change limits or reset quotas mid-period if consumer contracts require notice. Use versioning or policy IDs to trace decisions and explain why a request was limited.
 
-## 16. Checklist trước khi phát hành
+## 16. Pre-release checklist
 
-- [ ] Mỗi endpoint được phân loại theo chi phí và mức độ nhạy cảm.
-- [ ] Có rate limit theo principal/client/tenant/route và global guardrail phù hợp.
-- [ ] Quota gắn với đúng chủ thể nghiệp vụ; nhiều key không nhân quota ngoài ý muốn.
-- [ ] Burst, sustained rate, concurrency và queue có giới hạn riêng.
-- [ ] Counter/reservation phân tán có atomicity phù hợp.
-- [ ] Forwarded IP chỉ được tin từ proxy đã xác minh.
-- [ ] Response 429, Retry-After và RateLimit metadata có semantics nhất quán.
-- [ ] Request size, decompression, page size, batch count và query complexity có cap.
-- [ ] CPU/time, DB pool, thread, stream, storage và downstream calls có budget.
-- [ ] Upload, scan, export và background job có concurrency/queue/expiry limit.
-- [ ] Retry có backoff budget và idempotency cho side effect.
-- [ ] Limiter store unavailable có fail-open/closed hoặc emergency policy đã kiểm thử.
-- [ ] Có boundary, burst, sustained, parallel, fairness, spoofing và bypass tests.
-- [ ] Có metrics cho latency, rejection, CPU, memory, DB, queue và downstream.
-- [ ] Có stop condition, recovery test và không tạo side effect/tính phí thật trong test.
-- [ ] API contract, SDK và consumer được đánh giá khi limit/quota thay đổi.
+- [ ] Every endpoint is classified by cost and sensitivity.
+- [ ] Rate limits exist per principal/client/tenant/route with appropriate global guardrails.
+- [ ] Quotas bind to the right business entity; multiple keys do not unintentionally multiply quotas.
+- [ ] Burst, sustained rate, concurrency, and queues have separate limits.
+- [ ] Distributed counters/reservations have appropriate atomicity.
+- [ ] Forwarded IPs are trusted only from verified proxies.
+- [ ] 429 responses, Retry-After, and RateLimit metadata have consistent semantics.
+- [ ] Request size, decompression, page size, batch count, and query complexity are capped.
+- [ ] CPU/time, DB pool, threads, streams, storage, and downstream calls are budgeted.
+- [ ] Uploads, scans, exports, and background jobs have concurrency/queue/expiry limits.
+- [ ] Retries have backoff budgets and idempotency for side effects.
+- [ ] Limiter store unavailability has tested fail-open/closed or emergency policies.
+- [ ] Boundary, burst, sustained, parallel, fairness, spoofing, and bypass tests exist.
+- [ ] Metrics cover latency, rejections, CPU, memory, DB, queues, and downstream.
+- [ ] Stop conditions, recovery tests, and zero real side effects/billing occur during tests.
+- [ ] API contracts, SDKs, and consumers are evaluated when limits/quotas change.
 
-Rate limit giới hạn tốc độ, quota giới hạn tổng mức sử dụng, còn resource budget giới hạn chi phí và công việc đang hoạt động. Một API cần phối hợp các lớp này theo principal, tenant, endpoint và cost; kiểm thử boundary, burst, concurrency, phân tán, fairness và từng vector tài nguyên. Kết quả tốt phải chứng minh request vượt ngưỡng bị chặn trước khi gây side effect, người dùng khác vẫn được phục vụ công bằng và service phục hồi sau tải, chứ không chỉ chứng minh đã xuất hiện status 429.
+Rate limits cap request rate, quotas cap total usage, and resource budgets cap cost and active work. An API must combine these layers by principal, tenant, endpoint, and cost; testing boundaries, bursts, concurrency, distribution, fairness, and every resource vector. Good outcomes prove over-limit requests are blocked before causing side effects, other users remain fairly served, and the service recovers after load—not merely proving that 429 statuses appeared.

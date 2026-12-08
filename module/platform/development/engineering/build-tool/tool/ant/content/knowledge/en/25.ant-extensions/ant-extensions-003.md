@@ -1,19 +1,19 @@
-# Tổ chức `antlib.xml` và sử dụng namespace cho thư viện task
+# Organizing `antlib.xml` and Using Namespaces for Task Libraries
 
-Apache Ant cho phép mở rộng buildfile bằng task, datatype và macro do dự án hoặc thư viện bên ngoài cung cấp. Khi số lượng thành phần mở rộng tăng lên, việc đăng ký từng task bằng một lệnh `<taskdef>` riêng lẻ sẽ làm `build.xml` dài và khó bảo trì. Antlib giải quyết vấn đề này bằng cách gom các định nghĩa vào một tệp `antlib.xml`, đóng gói cùng các lớp Java và gọi chúng thông qua XML namespace.
+Apache Ant allows extending a buildfile with tasks, data types, and macros provided by a project or external library. As the number of extension components grows, registering each task with an individual `<taskdef>` call makes `build.xml` verbose and hard to maintain. Antlib solves this by grouping definitions into an `antlib.xml` file, packaging it alongside the Java classes, and invoking them via XML namespaces.
 
-Một antlib có thể chứa định nghĩa task Java, datatype, macro và các định nghĩa Ant khác được hỗ trợ. Buildfile chỉ cần nạp thư viện và khai báo namespace, sau đó gọi task bằng prefix như `<acme:hello/>`. Cách tổ chức này giúp phân biệt task của thư viện với task lõi của Ant, tránh trùng tên và tạo một giao diện XML rõ ràng cho thư viện mở rộng.
+An antlib can contain Java task definitions, data types, macros, and other supported Ant definitions. The buildfile only needs to load the library and declare a namespace, then invoke tasks with a prefix such as `<acme:hello/>`. This organization separates library tasks from Ant core tasks, avoids name collisions, and establishes a clear XML interface for the extension library.
 
-## 1. Antlib là gì?
+## 1. What Is Antlib?
 
-Antlib là cơ chế tổ chức và phân phối các định nghĩa mở rộng của Ant. Một antlib thường gồm:
+Antlib is a mechanism for organizing and distributing Ant extension definitions. An antlib typically consists of:
 
-- Các lớp Java triển khai task hoặc datatype tùy chỉnh.
-- Tệp descriptor có tên `antlib.xml`, mô tả tên task, datatype hoặc macro cần đăng ký.
-- Các thư viện phụ thuộc mà lớp mở rộng cần để chạy.
-- Một cấu trúc package/resource ổn định để Ant tìm descriptor.
+- Java classes implementing custom tasks or data types.
+- A descriptor file named `antlib.xml` describing the task, data type, or macro names to register.
+- Dependent libraries needed by the extension classes at runtime.
+- A stable package/resource structure so Ant can locate the descriptor.
 
-Ví dụ, thư viện `acme-ant-tasks.jar` có thể chứa:
+For example, the library `acme-ant-tasks.jar` may contain:
 
 ```text
 acme-ant-tasks.jar
@@ -27,15 +27,15 @@ acme-ant-tasks.jar
                 └── MessageFormatter.class
 ```
 
-Tệp `antlib.xml` nằm trong resource path `com/example/ant/antlib.xml`, tương ứng package `com.example.ant`. Buildfile có thể sử dụng namespace URI theo quy ước `antlib:com.example.ant` để tham chiếu tới các định nghĩa của thư viện.
+The `antlib.xml` file resides at the resource path `com/example/ant/antlib.xml`, corresponding to the `com.example.ant` package. The buildfile can use the conventional namespace URI `antlib:com.example.ant` to reference the library's definitions.
 
-Antlib không phải là một cơ chế build độc lập hay một định dạng thay thế `build.xml`. Nó là cách đóng gói các định nghĩa mở rộng để project có thể nạp và sử dụng chúng.
+Antlib is not a standalone build mechanism or a replacement format for `build.xml`. It is a way to package extension definitions so projects can load and use them.
 
-## 2. Cấu trúc của tệp `antlib.xml`
+## 2. Structure of the `antlib.xml` File
 
-Tệp descriptor có phần tử gốc `<antlib>`. Bên trong có thể khai báo các task và datatype bằng `<taskdef>` và `<typedef>`; ngoài ra có thể đặt các định nghĩa macro hoặc preset task phù hợp.
+The descriptor file has `<antlib>` as its root element. Inside, tasks and data types can be declared with `<taskdef>` and `<typedef>`; macro or preset task definitions can also be placed inside as appropriate.
 
-Ví dụ tối thiểu:
+Minimal example:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -45,9 +45,9 @@ Ví dụ tối thiểu:
 </antlib>
 ```
 
-Định nghĩa này đăng ký task có tên `hello`, ánh xạ tới lớp Java `com.example.ant.HelloTask`.
+This definition registers a task named `hello`, mapped to the Java class `com.example.ant.HelloTask`.
 
-Một descriptor có thể chứa nhiều định nghĩa:
+A descriptor can contain multiple definitions:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -70,21 +70,21 @@ Một descriptor có thể chứa nhiều định nghĩa:
 </antlib>
 ```
 
-Trong ví dụ:
+In this example:
 
-- `taskdef` đăng ký một task được triển khai bằng lớp Java.
-- `typedef` đăng ký một datatype để task khác hoặc cấu trúc Ant sử dụng.
-- `macrodef` tạo một task macro bằng cách kết hợp các task Ant có sẵn.
-- `name` là tên XML local name mà buildfile sẽ sử dụng sau prefix namespace.
-- `classname` là tên đầy đủ của lớp Java triển khai task hoặc datatype.
+- `taskdef` registers a task implemented by a Java class.
+- `typedef` registers a data type for use by other tasks or Ant constructs.
+- `macrodef` creates a macro task by combining existing Ant tasks.
+- `name` is the XML local name that the buildfile will use after the namespace prefix.
+- `classname` is the fully qualified name of the Java class implementing the task or data type.
 
-Tên `hello`, `copy-report`, `greeting` và `say-hello` thuộc namespace của antlib khi descriptor được nạp qua URI tương ứng. Hai thư viện có thể cùng định nghĩa local name `hello` mà không xung đột nếu được sử dụng dưới namespace khác nhau.
+The names `hello`, `copy-report`, `greeting`, and `say-hello` belong to the antlib's namespace when the descriptor is loaded via the corresponding URI. Two libraries can both define the local name `hello` without colliding as long as they are used under different namespaces.
 
-## 3. Namespace XML và URI của antlib
+## 3. XML Namespaces and Antlib URIs
 
-XML namespace cho phép phân biệt các phần tử có cùng local name nhưng thuộc những thư viện khác nhau. Trong Ant, namespace được khai báo bằng thuộc tính `xmlns` trên phần tử `<project>` hoặc một phần tử XML phù hợp.
+XML namespaces distinguish elements that share the same local name but belong to different libraries. In Ant, a namespace is declared using an `xmlns` attribute on the `<project>` element or an appropriate XML element.
 
-Ví dụ:
+Example:
 
 ```xml
 <project name="antlib-demo"
@@ -98,14 +98,14 @@ Ví dụ:
 </project>
 ```
 
-Ở đây:
+Here:
 
-- `acme` là prefix do người viết buildfile chọn.
-- `antlib:com.example.ant` là namespace URI theo quy ước antlib.
-- `hello` là local name đã được khai báo trong descriptor.
-- `<acme:hello/>` gọi task `hello` thuộc thư viện `com.example.ant`.
+- `acme` is a prefix chosen by the buildfile author.
+- `antlib:com.example.ant` is the namespace URI following the antlib convention.
+- `hello` is the local name declared in the descriptor.
+- `<acme:hello/>` invokes the `hello` task from the `com.example.ant` library.
 
-Prefix không phải tên package Java và cũng không phải tên file JAR. Nó chỉ là bí danh XML trong phạm vi document. Có thể chọn prefix khác, ví dụ `custom`, miễn URI vẫn trỏ tới cùng antlib:
+The prefix is neither a Java package name nor a JAR filename. It is simply an XML alias scoped to the document. You can choose another prefix, such as `custom`, as long as the URI still points to the same antlib:
 
 ```xml
 <project name="antlib-demo"
@@ -116,25 +116,25 @@ Prefix không phải tên package Java và cũng không phải tên file JAR. N�
 </project>
 ```
 
-Namespace URI có ý nghĩa nhận diện thư viện, còn prefix chỉ giúp viết XML ngắn gọn. Vì vậy, không nên gắn logic của chương trình vào prefix `acme`; điều quan trọng là URI và local name.
+The namespace URI identifies the library, whereas the prefix simply makes XML concise. Therefore, do not tie program logic to the `acme` prefix; what matters are the URI and local name.
 
-## 4. Quy tắc ánh xạ `antlib:` tới `antlib.xml`
+## 4. Mapping Rule from `antlib:` to `antlib.xml`
 
-Theo quy ước thông dụng, URI:
+By common convention, the URI:
 
 ```text
 antlib:com.example.ant
 ```
 
-được ánh xạ tới resource:
+maps to the resource:
 
 ```text
 com/example/ant/antlib.xml
 ```
 
-Do đó, khi tạo JAR, descriptor cần nằm đúng vị trí trong archive. Nếu tệp được đặt nhầm thành `antlib.xml` ở thư mục gốc trong khi namespace đang dùng `antlib:com.example.ant`, Ant sẽ không tìm thấy descriptor theo resource path tương ứng.
+Therefore, when building the JAR, the descriptor must be located at the exact position in the archive. If the file is mistakenly placed at `antlib.xml` in the root directory while the namespace uses `antlib:com.example.ant`, Ant will not find the descriptor at the expected resource path.
 
-Mối liên hệ có thể hình dung như sau:
+The relationship can be visualized as follows:
 
 ```text
 Namespace URI: antlib:com.example.ant
@@ -154,11 +154,11 @@ Resource path: com/example/ant/antlib.xml
     HelloTask.class        GreetingType.class
 ```
 
-Package path của descriptor phải khớp với phần package trong URI. Các lớp Java được khai báo trong descriptor phải có mặt trong classpath của Ant khi antlib được nạp.
+The descriptor's package path must match the package portion in the URI. Java classes declared in the descriptor must be present on Ant's classpath when the antlib is loaded.
 
-## 5. Đăng ký antlib tường minh bằng `<taskdef>`
+## 5. Explicit Antlib Registration with `<taskdef>`
 
-Trong nhiều dự án, cách rõ ràng nhất là khai báo task library JAR trong classpath và nạp descriptor bằng `<taskdef>`. Ví dụ:
+In many projects, the clearest approach is to declare the task library JAR on a classpath and load the descriptor with `<taskdef>`. Example:
 
 ```xml
 <project name="antlib-demo"
@@ -181,21 +181,21 @@ Trong nhiều dự án, cách rõ ràng nhất là khai báo task library JAR tr
 </project>
 ```
 
-Các thuộc tính quan trọng:
+Key attributes:
 
-- `uri`: namespace mà các định nghĩa trong descriptor được đăng ký.
-- `resource`: đường dẫn resource tới `antlib.xml` bên trong classpath.
-- `classpathref`: Path chứa JAR có descriptor, lớp task và dependency cần thiết.
+- `uri`: the namespace into which definitions in the descriptor are registered.
+- `resource`: the resource path to `antlib.xml` inside the classpath.
+- `classpathref`: the `Path` containing the JAR with the descriptor, task classes, and required dependencies.
 
-Khi `<taskdef>` nạp resource antlib với URI, Ant đọc descriptor và đăng ký những định nghĩa được khai báo bên trong namespace đó. Sau khi nạp, target có thể sử dụng các phần tử có prefix `acme`.
+When `<taskdef>` loads the antlib resource with a URI, Ant reads the descriptor and registers the definitions declared inside under that namespace. Once loaded, targets can use elements prefixed with `acme`.
 
-Nếu thư viện chỉ cung cấp datatype hoặc muốn đăng ký định nghĩa theo kiểu typedef, có thể dùng cơ chế `<typedef>` tương ứng. Với descriptor antlib có cả task và datatype, hãy dùng cách nạp descriptor được tài liệu Ant của phiên bản đang dùng hỗ trợ; tránh đăng ký lặp cùng một resource dưới nhiều URI nếu không có chủ đích.
+If a library only provides data types or you want to register definitions using `typedef`, you can use the corresponding `<typedef>` mechanism. For an antlib descriptor containing both tasks and data types, use the descriptor-loading approach supported by the Ant version in use; avoid registering the same resource repeatedly under multiple URIs unless intended.
 
-## 6. Nạp antlib tự động qua classpath
+## 6. Automatic Antlib Loading via Classpath
 
-Ant có thể tìm antlib descriptor theo namespace URI khi descriptor nằm trên classpath có thể truy cập bởi classloader dùng để nạp task. Điều này cho phép buildfile dùng namespace mà không cần viết riêng một lệnh đăng ký cho từng task.
+Ant can locate an antlib descriptor from its namespace URI when the descriptor is on a classpath accessible by the classloader used to load tasks. This lets the buildfile use the namespace without writing a separate registration statement for each task.
 
-Ví dụ namespace:
+Namespace example:
 
 ```xml
 <project name="antlib-auto-demo"
@@ -209,21 +209,21 @@ Ví dụ namespace:
 </project>
 ```
 
-Để cách nạp tự động hoạt động, JAR chứa descriptor và các lớp mở rộng phải nằm trong classpath mà Ant sử dụng để tìm antlib. Có thể cung cấp thư viện khi khởi chạy Ant bằng tùy chọn `-lib`, hoặc cấu hình classloader của Ant theo môi trường build.
+For automatic loading to work, the JAR containing the descriptor and extension classes must be on the classpath Ant uses to look up antlibs. You can supply the library when launching Ant via the `-lib` option, or configure Ant's classloader according to the build environment.
 
-Ví dụ:
+Example:
 
 ```sh
 ant -lib lib/acme-ant-tasks.jar run
 ```
 
-Nếu antlib cần thư viện hỗ trợ khác, thêm chúng vào vị trí classpath phù hợp hoặc dùng một thư mục chứa các JAR cần thiết theo quy tắc của Ant. Không giả định rằng chỉ vì JAR được đặt trong thư mục `lib` của project thì Ant tự động tải nó như dependency của buildfile; classpath của ứng dụng Java và classpath dùng để nạp task của Ant là hai phạm vi khác nhau.
+If the antlib needs other supporting libraries, add them to an appropriate classpath location or use a directory containing the needed JARs according to Ant's rules. Do not assume that merely placing a JAR in a project's `lib` directory causes Ant to load it automatically as a buildfile dependency; the Java application's classpath and the classpath Ant uses to load tasks are two separate scopes.
 
-Với build cần rõ ràng và dễ đọc trong repository, đăng ký tường minh bằng `<taskdef uri="..." resource="..." classpathref="..."/>` thường giúp thấy trực tiếp thư viện được sử dụng và vị trí của nó.
+For builds that need to be explicit and readable in a repository, explicit registration using `<taskdef uri="..." resource="..." classpathref="..."/>` usually makes the library in use and its location directly visible.
 
-## 7. Triển khai một custom task Java
+## 7. Implementing a Custom Java Task
 
-Task Java thường kế thừa `org.apache.tools.ant.Task`. Các thuộc tính XML được Ant ánh xạ tới các setter Java theo quy tắc JavaBean. Ví dụ, thuộc tính `message` được ánh xạ tới phương thức `setMessage(String)`.
+Java tasks typically extend `org.apache.tools.ant.Task`. XML attributes are mapped by Ant to Java setters following JavaBean conventions. For example, the `message` attribute is mapped to `setMessage(String)`.
 
 ```java
 package com.example.ant;
@@ -259,7 +259,7 @@ Descriptor `antlib.xml`:
 </antlib>
 ```
 
-Buildfile sử dụng task:
+Buildfile using the task:
 
 ```xml
 <project name="hello-antlib"
@@ -281,15 +281,15 @@ Buildfile sử dụng task:
 </project>
 ```
 
-Khi Ant thực thi `<acme:hello>`, nó tạo instance của `HelloTask`, gọi setter `setMessage` với giá trị thuộc tính `message`, sau đó gọi `execute()`. Task có thể dùng `log()` để ghi thông tin và ném `BuildException` khi điều kiện thực thi không hợp lệ.
+When Ant executes `<acme:hello>`, it instantiates `HelloTask`, calls the `setMessage` setter with the `message` attribute value, and then calls `execute()`. The task can use `log()` to record information and throw `BuildException` when execution conditions are invalid.
 
-Task tùy chỉnh nên giữ trách nhiệm hẹp, dùng exception của Ant để báo lỗi build và không tự gọi `System.exit()`. Việc gọi `System.exit()` có thể kết thúc toàn bộ tiến trình Ant, khiến các target khác và báo cáo cuối build không được thực hiện.
+Custom tasks should keep responsibilities narrow, use Ant exceptions to report build errors, and never call `System.exit()`. Calling `System.exit()` terminates the entire Ant process, preventing other targets and final build reporting from running.
 
-## 8. Đăng ký datatype bằng `<typedef>`
+## 8. Registering Data Types with `<typedef>`
 
-Datatype tùy chỉnh thường kế thừa `org.apache.tools.ant.types.DataType` hoặc một lớp datatype thích hợp. Nó biểu diễn cấu hình hoặc dữ liệu có thể được task khác sử dụng.
+Custom data types typically extend `org.apache.tools.ant.types.DataType` or another appropriate data type class. They represent configuration or data that other tasks can consume.
 
-Ví dụ descriptor có cả task và datatype:
+Example descriptor with both a task and a data type:
 
 ```xml
 <antlib>
@@ -301,7 +301,7 @@ Ví dụ descriptor có cả task và datatype:
 </antlib>
 ```
 
-Một datatype đơn giản có thể chứa thuộc tính cấu hình:
+A simple data type can hold configuration attributes:
 
 ```java
 package com.example.ant;
@@ -326,9 +326,9 @@ public class GreetingType extends DataType {
 }
 ```
 
-Task khác có thể nhận datatype này qua nested element nếu triển khai phương thức `addConfiguredGreeting(GreetingType greeting)` hoặc cơ chế lồng tương ứng. Ant sẽ tạo datatype, cấu hình thuộc tính của nó, rồi chuyển đối tượng cho task chứa.
+Another task can accept this data type via a nested element if it implements `addConfiguredGreeting(GreetingType greeting)` or an equivalent nesting mechanism. Ant creates the data type, configures its attributes, and passes the object to the enclosing task.
 
-Ví dụ về cách sử dụng ở mức ý tưởng:
+Conceptual usage example:
 
 ```xml
 <acme:notify>
@@ -336,11 +336,11 @@ Ví dụ về cách sử dụng ở mức ý tưởng:
 </acme:notify>
 ```
 
-Để phần tử lồng này hoạt động, lớp task `NotifyTask` cần khai báo phương thức nhận đúng kiểu `GreetingType`. Nếu task không cung cấp setter hoặc phương thức `add...` tương ứng, Ant không biết cách đưa datatype vào task và sẽ báo lỗi cấu hình.
+For this nested element to work, the `NotifyTask` class must declare a method accepting the `GreetingType` type. If the task does not provide a corresponding setter or `add...` method, Ant does not know how to pass the data type to the task and will report a configuration error.
 
-## 9. Đóng gói thư viện task thành JAR
+## 9. Packaging a Task Library into a JAR
 
-Antlib descriptor phải được đóng gói như resource trong JAR, đúng resource path. Ví dụ cấu trúc dự án thư viện:
+The antlib descriptor must be packaged as a resource inside the JAR at the exact resource path. Example library project structure:
 
 ```text
 acme-ant-tasks/
@@ -354,7 +354,7 @@ acme-ant-tasks/
         └── antlib.xml
 ```
 
-Sau khi biên dịch, task `<jar>` có thể đóng gói class và resource:
+After compiling, the `<jar>` task can package both classes and resources:
 
 ```xml
 <project name="acme-ant-tasks" default="jar" basedir=".">
@@ -380,7 +380,7 @@ Sau khi biên dịch, task `<jar>` có thể đóng gói class và resource:
 </project>
 ```
 
-Sau khi tạo JAR, cần xác nhận archive có:
+After creating the JAR, confirm the archive contains:
 
 ```text
 com/example/ant/antlib.xml
@@ -388,19 +388,19 @@ com/example/ant/HelloTask.class
 com/example/ant/GreetingType.class
 ```
 
-Có thể xem nội dung bằng:
+You can inspect the contents using:
 
 ```sh
 jar tf dist/acme-ant-tasks.jar
 ```
 
-Nếu descriptor không nằm đúng package path, namespace `antlib:com.example.ant` sẽ không tìm được resource tương ứng. Nếu class không có trong JAR hoặc dependency bị thiếu, descriptor có thể được đọc nhưng task vẫn không được khởi tạo thành công.
+If the descriptor is not at the right package path, the `antlib:com.example.ant` namespace will not find the corresponding resource. If classes are missing from the JAR or dependencies are missing, the descriptor may be read, yet tasks will still fail to instantiate.
 
-## 10. Quản lý dependency của thư viện task
+## 10. Managing Task Library Dependencies
 
-Custom task có thể phụ thuộc vào các thư viện bên ngoài. Ví dụ task dùng thư viện JSON, HTTP hoặc parser riêng. Những dependency này phải có trong classloader dùng để nạp task.
+Custom tasks may depend on external libraries. For example, a task might use a JSON library, HTTP client, or custom parser. Those dependencies must be present in the classloader used to load the task.
 
-Có thể khai báo một Path chứa toàn bộ thư viện:
+You can declare a `Path` containing all libraries:
 
 ```xml
 <path id="acme.ant.classpath">
@@ -413,13 +413,13 @@ Có thể khai báo một Path chứa toàn bộ thư viện:
          classpathref="acme.ant.classpath"/>
 ```
 
-Không nên trộn dependency của task mở rộng với dependency runtime của ứng dụng nếu chúng có phiên bản hoặc phạm vi khác nhau. Task mở rộng chạy trong JVM Ant; dependency của ứng dụng được đưa vào classpath hoặc modulepath của ứng dụng khi compile/run. Hai classpath có thể chứa một số JAR giống nhau, nhưng mục đích của chúng khác nhau.
+Do not mix extension task dependencies with application runtime dependencies if they have different versions or scopes. Extension tasks run inside the Ant JVM; application dependencies go on the application's compile/run classpath or modulepath. The two classpaths may contain some of the same JARs, but their purposes differ.
 
-Nếu nhiều antlib dùng chung một dependency nhưng yêu cầu phiên bản không tương thích, có thể xảy ra xung đột classloader. Khi đó, hãy kiểm tra cách Ant tạo classloader cho taskdef và cân nhắc tách phiên bản thư viện, dùng `loaderref` phù hợp hoặc cô lập công cụ trong một tiến trình build riêng.
+If multiple antlibs share a dependency yet require incompatible versions, classloader conflicts can occur. In that case, examine how Ant creates classloaders for `taskdef` and consider separating library versions, using an appropriate `loaderref`, or isolating the tool in a separate build process.
 
-## 11. Dùng namespace để tránh xung đột tên task
+## 11. Using Namespaces to Avoid Task Name Collisions
 
-Giả sử hai thư viện đều cung cấp task local name `validate`:
+Suppose two libraries both provide a task with the local name `validate`:
 
 ```xml
 <project name="namespace-demo"
@@ -434,31 +434,31 @@ Giả sử hai thư viện đều cung cấp task local name `validate`:
 </project>
 ```
 
-Hai phần tử có cùng local name nhưng thuộc hai namespace khác nhau. Ant biết phải sử dụng định nghĩa nào dựa trên URI được gắn với prefix.
+Both elements share the same local name but belong to two distinct namespaces. Ant knows which definition to use based on the URI bound to each prefix.
 
-Đây là lợi ích quan trọng của antlib: buildfile có thể sử dụng nhiều thư viện task mà không cần đặt tên toàn cục dài hoặc lo ngại trùng tên với task lõi của Ant. Prefix nên ngắn, dễ nhận diện và nhất quán trong toàn bộ buildfile.
+This is an important benefit of antlib: a buildfile can use multiple task libraries without inventing long global names or worrying about colliding with Ant core tasks. Prefixes should be short, recognizable, and consistent throughout the buildfile.
 
-Không nên dùng cùng một URI cho hai thư viện có descriptor khác nhau trừ khi chúng được thiết kế để cùng thuộc một antlib. Nếu URI trùng, Ant không thể phân biệt hai bộ định nghĩa theo ý định của người viết.
+Do not use the same URI for two libraries with different descriptors unless they are designed to belong to the same antlib. If URIs collide, Ant cannot distinguish the two sets of definitions as intended.
 
-## 12. Namespace Antlib và namespace URI tùy chỉnh
+## 12. Antlib Namespaces and Custom Namespace URIs
 
-Quy ước phổ biến là `antlib:<package>` vì Ant có thể ánh xạ package thành resource path của `antlib.xml`. Ví dụ:
+The common convention is `antlib:<package>` because Ant can map the package to the resource path of `antlib.xml`. For example:
 
 ```xml
 xmlns:acme="antlib:com.example.ant"
 ```
 
-được kết nối với resource `com/example/ant/antlib.xml`.
+is linked to the resource `com/example/ant/antlib.xml`.
 
-Ant cũng cho phép đăng ký định nghĩa với URI namespace cụ thể thông qua các task definition, tùy cách cấu hình. Khi dùng URI không theo quy ước `antlib:`, cần khai báo rõ cách ánh xạ URI tới resource descriptor hoặc định nghĩa task; không nên giả định Ant tự chuyển một URL tùy ý thành package path.
+Ant also allows registering definitions with specific namespace URIs through task definitions, depending on the configuration. When using a URI that does not follow the `antlib:` convention, explicitly declare how the URI maps to the descriptor resource or task definitions; do not assume Ant automatically converts an arbitrary URL into a package path.
 
-Đối với thư viện mới, dùng `antlib:<package>` thường đơn giản và dễ hiểu nhất. Chọn package name ổn định, tránh đổi namespace chỉ vì thay đổi prefix trong buildfile.
+For new libraries, using `antlib:<package>` is generally the simplest and clearest choice. Choose a stable package name and avoid changing the namespace merely because a prefix changes in a buildfile.
 
-## 13. Tổ chức macro và preset task trong antlib
+## 13. Organizing Macros and Preset Tasks in antlib
 
-Antlib không chỉ dành cho Java task. Có thể đóng gói macro để tạo giao diện task dễ dùng hơn cho dự án.
+Antlib is not just for Java tasks. You can package macros to create a more ergonomic task interface for a project.
 
-Ví dụ descriptor:
+Example descriptor:
 
 ```xml
 <antlib>
@@ -491,11 +491,11 @@ Buildfile:
 </project>
 ```
 
-`macrodef` đóng gói một chuỗi task thành task mới có attribute riêng. `presetdef` tạo một phiên bản task đã được cấu hình trước. Đưa các định nghĩa này vào antlib giúp nhiều project dùng cùng quy ước mà không phải copy/paste các macro vào từng `build.xml`.
+`macrodef` wraps a sequence of tasks into a new task with its own attributes. `presetdef` creates a preconfigured version of an existing task. Putting these definitions into an antlib allows multiple projects to share the same conventions without copying and pasting macros into each `build.xml`.
 
-## 14. Thứ tự nạp và vị trí đăng ký
+## 14. Loading Order and Registration Placement
 
-Task hoặc datatype phải được đăng ký trước khi Ant phân tích và thực thi phần tử tương ứng. Với cách đăng ký tường minh, đặt `<taskdef>` ở cấp project trước các target sử dụng namespace:
+A task or data type must be registered before Ant parses and executes the corresponding element. With explicit registration, place `<taskdef>` at the project level before the targets that use the namespace:
 
 ```xml
 <project name="antlib-order-demo"
@@ -516,68 +516,68 @@ Task hoặc datatype phải được đăng ký trước khi Ant phân tích và
 </project>
 ```
 
-Nếu đăng ký trong một target chạy sau target sử dụng task, Ant có thể không nhận diện phần tử ở thời điểm parse buildfile. Đối với taskdef/typedef dùng chung, khai báo ở cấp project giúp buildfile dễ đọc và bảo đảm thứ tự.
+If registered inside a target that runs after a target using the task, Ant may not recognize the element when parsing the buildfile. For shared `taskdef`/`typedef` declarations, placing them at the project level makes the buildfile easier to read and guarantees ordering.
 
-## 15. Kiểm tra antlib JAR và namespace
+## 15. Inspecting the Antlib JAR and Namespace
 
-Khi Ant báo không nhận diện task, kiểm tra theo thứ tự:
+When Ant reports an unrecognized task, check in the following order:
 
-1. Namespace prefix có được khai báo trên project hoặc phần tử cha không?
-2. URI có đúng `antlib:<package>` và khớp với package path không?
-3. Descriptor `antlib.xml` có nằm ở resource path dự kiến không?
-4. Tên local task trong buildfile có khớp thuộc tính `name` của `taskdef` trong descriptor không?
-5. JAR chứa descriptor và các class task đã nằm trong classpath của classloader chưa?
-6. Các dependency mà custom task cần có mặt và tương thích không?
-7. Lớp task có thể được khởi tạo và có constructor phù hợp không?
+1. Is the namespace prefix declared on the project or an ancestor element?
+2. Is the URI properly formatted as `antlib:<package>` and matching the package path?
+3. Is the `antlib.xml` descriptor at the expected resource path?
+4. Does the local task name in the buildfile match the `name` attribute of `taskdef` in the descriptor?
+5. Is the JAR containing the descriptor and task classes on the classloader's classpath?
+6. Are the dependencies needed by the custom task present and compatible?
+7. Can the task class be instantiated, and does it have an appropriate constructor?
 
-Có thể kiểm tra nội dung JAR bằng:
+You can inspect the JAR contents with:
 
 ```sh
 jar tf lib/acme-ant-tasks.jar
 ```
 
-Để xác nhận descriptor:
+To verify the descriptor:
 
 ```sh
 jar xf lib/acme-ant-tasks.jar com/example/ant/antlib.xml
 ```
 
-Lệnh thứ hai giải nén riêng descriptor vào thư mục hiện tại. Hãy kiểm tra resource path và nội dung XML. Có thể chạy Ant với log chi tiết để quan sát việc nạp task:
+The second command extracts only the descriptor into the current directory. Inspect the resource path and XML contents. You can run Ant with verbose logging to observe task loading:
 
 ```sh
 ant -verbose run
 ```
 
-## 16. Lỗi thường gặp và cách xử lý
+## 16. Common Errors and Troubleshooting
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common Cause | Resolution |
 |---|---|---|
-| Ant báo unknown element hoặc không nhận diện task | Namespace chưa khai báo hoặc antlib chưa được nạp | Kiểm tra `xmlns`, URI và `<taskdef>`/classpath |
-| Không tìm thấy `antlib.xml` | Descriptor đặt sai resource path so với URI | Với `antlib:com.example.ant`, đặt descriptor tại `com/example/ant/antlib.xml` |
-| Descriptor được tìm thấy nhưng không tạo được task | Classname sai hoặc class task không có trong classpath | Kiểm tra `classname`, JAR và dependency |
-| Task không nhận thuộc tính XML | Thiếu setter tương ứng hoặc tên thuộc tính không khớp JavaBean property | Bổ sung setter public đúng kiểu dữ liệu hoặc sửa attribute |
-| Ant báo không thể tạo task instance | Lớp không có constructor phù hợp, lỗi khởi tạo hoặc thiếu dependency | Kiểm tra constructor, stack trace và classpath task library |
-| Hai task cùng tên bị gọi nhầm | Dùng chung namespace URI hoặc gọi thiếu prefix | Đặt URI riêng cho mỗi thư viện và dùng prefix tường minh |
-| `antlib.xml` không được đóng gói | Tệp nằm ngoài resource directory hoặc task jar chỉ chứa class | Thêm resource directory vào task `<jar>` và kiểm tra bằng `jar tf` |
-| Task chạy được trên máy developer nhưng không chạy trong CI | JAR chỉ có trên classpath cục bộ của máy developer | Đưa thư viện vào vị trí build có thể tái tạo và cấu hình classpath rõ ràng |
-| Task thiếu lớp phụ thuộc khi chạy | Classpath chỉ có task JAR, thiếu thư viện hỗ trợ | Thêm dependency vào path dùng để nạp antlib |
-| Thay đổi descriptor nhưng Ant vẫn dùng định nghĩa cũ | Đang dùng JAR cũ, cache/build output cũ hoặc classloader đã được tạo trước đó | Rebuild JAR, xác nhận đường dẫn và khởi chạy lại Ant trong tiến trình mới |
+| Ant reports an unknown element or unrecognized task | Namespace is undeclared or antlib has not been loaded | Check `xmlns`, URI, and `<taskdef>`/classpath |
+| `antlib.xml` not found | Descriptor placed at the wrong resource path for the URI | For `antlib:com.example.ant`, place the descriptor at `com/example/ant/antlib.xml` |
+| Descriptor found, but task cannot be created | Wrong `classname` or task class missing from classpath | Check `classname`, JAR, and dependencies |
+| Task does not recognize an XML attribute | Missing corresponding setter or attribute name does not match JavaBean property | Add a public setter with the right data type or fix the attribute |
+| Ant reports it cannot create task instance | Class lacks an appropriate constructor, initialization error, or missing dependency | Check constructor, stack trace, and task library classpath |
+| Wrong task invoked among two with the same name | Shared namespace URI or missing prefix on invocation | Assign distinct URIs per library and use explicit prefixes |
+| `antlib.xml` is not packaged | File is outside the resource directory or task JAR only contains classes | Add the resource directory to the `<jar>` task and verify with `jar tf` |
+| Task runs on developer machine but fails in CI | JAR only exists on the developer machine's local classpath | Place the library in a reproducible build location and configure the classpath explicitly |
+| Task lacks dependent classes at runtime | Classpath only has the task JAR and lacks supporting libraries | Add dependencies to the path used to load the antlib |
+| Descriptor changed, yet Ant uses old definitions | Using an old JAR, stale cache/build output, or previously created classloader | Rebuild the JAR, verify paths, and relaunch Ant in a new process |
 
-## 17. Checklist đóng gói và sử dụng antlib
+## 17. Checklist for Packaging and Using an Antlib
 
-- [ ] Descriptor có tên `antlib.xml` và phần tử gốc `<antlib>` hợp lệ.
-- [ ] Resource path của descriptor khớp package trong URI `antlib:<package>`.
-- [ ] Các `taskdef` và `typedef` có local name duy nhất trong namespace.
-- [ ] Lớp Java và dependency của thư viện có trong classpath của Ant.
-- [ ] JAR chứa cả class và resource descriptor.
-- [ ] Buildfile khai báo namespace prefix rõ ràng.
-- [ ] `<taskdef uri="..." resource="..." classpathref="..."/>` được thực hiện trước khi dùng task nếu nạp tường minh.
-- [ ] Prefix được dùng nhất quán và không bị nhầm với package name.
-- [ ] Custom task có setter phù hợp với XML attribute và `execute()` xử lý lỗi bằng `BuildException`.
-- [ ] Datatype được đăng ký bằng `typedef` và task chứa có phương thức nhận datatype tương ứng.
-- [ ] Dependency của task library được phân biệt với dependency runtime của ứng dụng.
-- [ ] Đã kiểm tra JAR bằng `jar tf` và chạy thử trong môi trường build sạch.
+- [ ] The descriptor is named `antlib.xml` and has a valid `<antlib>` root element.
+- [ ] The descriptor's resource path matches the package in the `antlib:<package>` URI.
+- [ ] `taskdef` and `typedef` entries have unique local names within the namespace.
+- [ ] Java classes and library dependencies are on Ant's classpath.
+- [ ] The JAR contains both classes and the descriptor resource.
+- [ ] The buildfile declares the namespace prefix explicitly.
+- [ ] `<taskdef uri="..." resource="..." classpathref="..."/>` runs before task usage when loading explicitly.
+- [ ] Prefixes are used consistently and not confused with package names.
+- [ ] Custom tasks have setters matching XML attributes and `execute()` handles errors with `BuildException`.
+- [ ] Data types are registered with `typedef` and enclosing tasks have corresponding methods to receive them.
+- [ ] Task library dependencies are separated from application runtime dependencies.
+- [ ] The JAR has been verified with `jar tf` and tested in a clean build environment.
 
-## 18. Kết luận
+## 18. Conclusion
 
-Antlib gom các định nghĩa task, datatype và macro vào một descriptor `antlib.xml`, sau đó cung cấp chúng qua XML namespace. URI theo dạng `antlib:<package>` liên kết tới resource `antlib.xml` trong package tương ứng; prefix như `acme` chỉ là bí danh để gọi phần tử. Đóng gói descriptor và các lớp vào JAR, nạp bằng `<taskdef>` với classpath rõ ràng, rồi sử dụng task dưới namespace riêng sẽ giúp thư viện mở rộng dễ phân phối, tránh xung đột tên và tái sử dụng được giữa nhiều buildfile.
+Antlib groups task, data type, and macro definitions into an `antlib.xml` descriptor and exposes them through an XML namespace. A URI of the form `antlib:<package>` links to the `antlib.xml` resource in the corresponding package; a prefix like `acme` is merely an alias for invoking elements. Packaging the descriptor and classes into a JAR, loading it via `<taskdef>` with an explicit classpath, and invoking tasks under their own namespace makes extension libraries easy to distribute, free of name collisions, and reusable across multiple buildfiles.

@@ -1,18 +1,18 @@
-# Trạng thái và chuyển tiếp
+# States and Transitions
 
-Trong một DSL quy trình (workflow DSL), chương trình thường mô tả công việc kéo dài qua nhiều bước, chờ sự kiện, gọi dịch vụ bên ngoài và phản ứng với kết quả. Một quy trình không chỉ cần biết bước nào được thực hiện tiếp theo; nó còn cần ghi nhận hiện tại đang ở giai đoạn nào, điều kiện nào cho phép đi tiếp và sự kiện nào làm thay đổi tình trạng. Hai khái niệm trung tâm để mô tả hành vi đó là **trạng thái (state)** và **chuyển tiếp (transition)**.
+In a workflow DSL, a program typically describes work that spans multiple steps, waits for events, calls external services, and reacts to results. A process does not only need to know which step executes next; it also needs to track which stage it is currently in, which conditions allow moving forward, and which events change the situation. Two central concepts for describing that behavior are **state** and **transition**.
 
-Trạng thái mô tả tình trạng hiện tại của workflow, một bước, một yêu cầu hoặc một đối tượng nghiệp vụ. Chuyển tiếp là quy tắc biến hệ thống từ trạng thái này sang trạng thái khác khi một sự kiện xảy ra và các điều kiện liên quan được thỏa mãn. Ví dụ, một đơn hàng có thể đi từ PENDING sang CONFIRMED khi thanh toán được chấp nhận, hoặc sang CANCELLED khi người dùng hủy trước thời điểm xử lý.
+A state describes the current condition of a workflow, a step, a request, or a business object. A transition is a rule that moves the system from one state to another when an event occurs and the relevant conditions are satisfied. For example, an order can move from PENDING to CONFIRMED when payment is accepted, or to CANCELLED when the user cancels before processing begins.
 
-Một workflow DSL thường cho phép khai báo trạng thái, trạng thái bắt đầu, trạng thái kết thúc, sự kiện kích hoạt, guard condition, hành động và quy tắc chuyển tiếp. Runtime diễn giải các khai báo đó để điều khiển quy trình. Mô hình rõ ràng giúp tránh trạng thái bất hợp lệ, xử lý lỗi và retry, đồng thời tạo lịch sử có thể quan sát và kiểm tra.
+A workflow DSL typically allows declaring states, initial states, final states, triggering events, guard conditions, actions, and transition rules. The runtime interprets those declarations to drive the process. An explicit model helps prevent invalid states, handle errors and retries, and create an observable, auditable history.
 
-Bài học này trình bày mô hình trạng thái, state machine, transition, event, guard, action, vòng đời workflow, trạng thái song song và phân cấp, xử lý timeout và lỗi, tính nhất quán, lưu trữ trạng thái, versioning, bảo mật, kiểm thử và cách thiết kế một workflow DSL có ngữ nghĩa trạng thái rõ ràng.
+This lesson covers state modeling, state machines, transitions, events, guards, actions, workflow lifecycles, parallel and hierarchical states, timeout and error handling, consistency, state persistence, versioning, security, testing, and how to design a workflow DSL with clear state semantics.
 
-## 1. Trạng thái là gì?
+## 1. What is a state?
 
-Trạng thái là mô tả về tình trạng hiện tại của một đối tượng hoặc tiến trình tại một thời điểm.
+A state is a description of the current condition of an object or process at a point in time.
 
-Ví dụ, đơn hàng có thể có các trạng thái:
+For example, an order may have the states:
 
 ~~~text
 PENDING
@@ -23,7 +23,7 @@ CANCELLED
 FAILED
 ~~~
 
-Workflow xử lý đơn hàng có thể có:
+An order processing workflow may have:
 
 ~~~text
 CREATED
@@ -34,37 +34,37 @@ COMPLETED
 REJECTED
 ~~~
 
-Trạng thái trả lời câu hỏi: hệ thống đang ở đâu trong vòng đời nghiệp vụ? Nó có thể quyết định hành động nào được phép, sự kiện nào được chấp nhận và bước nào có thể chạy tiếp.
+A state answers the question: where is the system in the business lifecycle? It can determine which actions are permitted, which events are accepted, and which step can run next.
 
-### 1.1. Trạng thái không chỉ là một nhãn
+### 1.1. A state is more than just a label
 
-Một state thường có nhiều thông tin liên quan:
+A state typically has multiple pieces of related information:
 
-- Định danh trạng thái.
-- Dữ liệu hoặc context hiện tại.
-- Các sự kiện có thể được tiếp nhận.
-- Các transition được phép.
-- Các invariant cần được duy trì.
-- Entry action hoặc exit action.
-- Thời điểm bắt đầu hoặc kết thúc trạng thái.
-- Metadata phục vụ quan sát và audit.
+- State identifier.
+- Current data or context.
+- Events that can be received.
+- Allowed transitions.
+- Invariants that must be maintained.
+- Entry actions or exit actions.
+- Start or end timestamps of the state.
+- Metadata for observability and auditing.
 
-Ví dụ, WAITING_FOR_PAYMENT có thể giữ paymentRequestId, thời điểm hết hạn, số lần gửi yêu cầu và correlation ID để nhận phản hồi từ cổng thanh toán.
+For example, WAITING_FOR_PAYMENT may hold `paymentRequestId`, expiration timestamp, request attempt count, and a correlation ID to receive the response from the payment gateway.
 
-### 1.2. State và status
+### 1.2. State and status
 
-Trong thực tế, state và status đôi khi được dùng thay thế nhau. Có thể phân biệt:
+In practice, state and status are sometimes used interchangeably. They can be distinguished as follows:
 
-- State là một phần của mô hình hành vi và xác định các chuyển tiếp hợp lệ.
-- Status thường là trường biểu diễn trạng thái hiện tại trong dữ liệu hoặc giao diện.
+- State is part of the behavioral model and defines valid transitions.
+- Status is usually a field representing the current condition in data or the user interface.
 
-Ví dụ, state machine định nghĩa đơn hàng chỉ được chuyển từ PENDING sang CONFIRMED sau khi kiểm tra hợp lệ. Trường status trong database lưu giá trị PENDING hoặc CONFIRMED.
+For example, a state machine defines that an order can only move from PENDING to CONFIRMED after validation. The `status` field in the database stores the value PENDING or CONFIRMED.
 
-Một status field tự do có thể chứa giá trị bất kỳ nếu không có constraint. State machine đặt ra quy tắc giá trị nào được phép và chuyển đổi ra sao.
+An unconstrained status field can hold any value if there are no constraints. A state machine establishes rules for which values are allowed and how transitions happen.
 
-### 1.3. Trạng thái hiện tại và lịch sử trạng thái
+### 1.3. Current state and state history
 
-Trạng thái hiện tại là kết quả mới nhất của quá trình xử lý. Lịch sử trạng thái ghi lại các lần chuyển tiếp:
+The current state is the latest result of processing. State history records the transitions:
 
 ~~~text
 10:00 CREATED
@@ -75,21 +75,21 @@ Trạng thái hiện tại là kết quả mới nhất của quá trình xử l
 10:08 COMPLETED
 ~~~
 
-Lịch sử hữu ích cho audit, điều tra lỗi, báo cáo thời gian xử lý và tái dựng tiến trình. Không nên chỉ lưu trạng thái cuối nếu nghiệp vụ cần biết các bước trước đó.
+History is useful for auditing, error investigation, processing-time reporting, and reconstructing progress. You should not store only the final state if the business needs to know the preceding steps.
 
 ## 2. State machine
 
-State machine là mô hình mô tả một hệ thống bằng tập trạng thái và các quy tắc chuyển giữa chúng. Một state machine hữu hạn thường có:
+A state machine is a model that describes a system using a set of states and rules for moving between them. A finite state machine typically has:
 
-- Tập trạng thái.
-- Trạng thái bắt đầu.
-- Tập trạng thái kết thúc hoặc chấp nhận.
-- Tập sự kiện.
-- Các quy tắc chuyển tiếp.
-- Guard condition.
-- Action được thực hiện khi chuyển tiếp.
+- A set of states.
+- An initial state.
+- A set of final or accepting states.
+- A set of events.
+- Transition rules.
+- Guard conditions.
+- Actions executed upon transition.
 
-Mô hình đơn giản:
+A simple model:
 
 ~~~text
              submit
@@ -110,11 +110,11 @@ Mô hình đơn giản:
                          +-----------+
 ~~~
 
-Sơ đồ chỉ minh họa một phần vòng đời. Mô hình thực tế cần xác định cả nhánh từ chối, lỗi, timeout và quyền thực hiện transition.
+The diagram illustrates only part of the lifecycle. A real model also needs to define rejection branches, errors, timeouts, and permissions for executing transitions.
 
-### 2.1. Tập trạng thái
+### 2.1. State set
 
-State set là tập trạng thái được khai báo cho một machine. Mỗi trạng thái cần có tên hoặc ID duy nhất trong phạm vi machine.
+The state set is the set of states declared for a machine. Each state needs a unique name or ID within the scope of the machine.
 
 ~~~text
 state DRAFT
@@ -124,21 +124,21 @@ state REJECTED
 state COMPLETED
 ~~~
 
-Không nên tạo state chỉ để biểu diễn một thông tin phụ có thể lưu trong data field. Trạng thái nên phản ánh giai đoạn hoặc chế độ làm thay đổi hành vi của workflow.
+You should not create a state just to represent auxiliary information that can be stored in a data field. States should reflect stages or modes that change the behavior of the workflow.
 
 ### 2.2. Initial state
 
-Initial state là trạng thái mà instance nhận khi được khởi tạo.
+The initial state is the state an instance receives when it is created.
 
 ~~~text
 initial state DRAFT
 ~~~
 
-Một machine thường có đúng một initial state cho mỗi vùng trạng thái hoạt động. Nếu DSL cho phép nhiều initial state, cần có quy tắc lựa chọn xác định.
+A machine typically has exactly one initial state per active state region. If a DSL allows multiple initial states, deterministic selection rules are required.
 
 ### 2.3. Final state
 
-Final state biểu thị machine hoặc workflow đã kết thúc theo nghĩa nghiệp vụ.
+A final state indicates that the machine or workflow has ended in a business sense.
 
 ~~~text
 final state COMPLETED
@@ -146,18 +146,18 @@ final state REJECTED
 final state CANCELLED
 ~~~
 
-Final state không nhất thiết có nghĩa mọi tài nguyên đã được giải phóng hoặc mọi thông báo đã gửi. Runtime cần phân biệt kết thúc logic với công việc hậu xử lý nếu có.
+A final state does not necessarily mean all resources have been released or all notifications have been sent. The runtime needs to distinguish logical completion from post-processing work, if any.
 
 ### 2.4. Transition relation
 
-Transition relation mô tả trạng thái nguồn, trigger, guard và trạng thái đích:
+The transition relation describes the source state, trigger, guard, and target state:
 
 ~~~text
 transition DRAFT -> SUBMITTED
   on submit
 ~~~
 
-Có thể bổ sung điều kiện:
+Conditions can be added:
 
 ~~~text
 transition SUBMITTED -> APPROVED
@@ -167,15 +167,15 @@ transition SUBMITTED -> APPROVED
 
 ### 2.5. Determinism
 
-Một machine là deterministic trong một context nếu cùng trạng thái, cùng sự kiện và cùng dữ liệu liên quan chỉ dẫn đến một kết quả xác định.
+A machine is deterministic in a context if the same state, the same event, and the same relevant data lead to a single deterministic outcome.
 
-Nếu hai transition cùng khớp, runtime cần quy tắc rõ: từ chối cấu hình mơ hồ, chọn theo priority hoặc cho phép nhiều nhánh song song nếu semantics hỗ trợ. Không nên dựa vào thứ tự tình cờ của danh sách khai báo.
+If two transitions match simultaneously, the runtime needs an explicit rule: reject ambiguous configurations, select by priority, or allow multiple parallel branches if the semantics support it. It should not rely on the accidental order of the declaration list.
 
-## 3. Transition là gì?
+## 3. What is a transition?
 
-Transition là quy tắc chuyển machine từ trạng thái nguồn sang trạng thái đích. Một transition thường được kích hoạt bởi event hoặc trigger, có thể có guard và thực hiện action.
+A transition is a rule that moves a machine from a source state to a target state. A transition is usually triggered by an event or trigger, may have a guard, and executes an action.
 
-Cấu trúc khái quát:
+General structure:
 
 ~~~text
 transition SOURCE -> TARGET
@@ -184,7 +184,7 @@ transition SOURCE -> TARGET
   do ACTION
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~text
 transition PENDING -> CONFIRMED
@@ -193,49 +193,49 @@ transition PENDING -> CONFIRMED
   do markOrderConfirmed(order)
 ~~~
 
-Transition chỉ được thực hiện khi workflow đang ở PENDING, event phù hợp được tiếp nhận và guard trả true.
+The transition is executed only when the workflow is in PENDING, the matching event is received, and the guard returns true.
 
 ### 3.1. Source state
 
-Source state là trạng thái hiện tại mà transition yêu cầu. Nếu machine không ở trạng thái này, event không kích hoạt transition đó.
+The source state is the current state required by the transition. If the machine is not in this state, the event does not trigger that transition.
 
 ### 3.2. Trigger
 
-Trigger xác định sự kiện hoặc điều kiện làm transition được xét. Trigger có thể là:
+The trigger specifies the event or condition that causes the transition to be evaluated. A trigger can be:
 - Domain event.
 - User command.
 - Timer.
-- Kết quả action.
-- Tín hiệu từ hệ thống ngoài.
-- Completion của sub-workflow.
+- Action result.
+- Signal from an external system.
+- Completion of a sub-workflow.
 
 ### 3.3. Guard
 
-Guard là điều kiện Boolean quyết định transition có được phép thực hiện hay không. Guard thường được đánh giá trước khi action chuyển trạng thái chạy.
+A guard is a Boolean condition that determines whether the transition is allowed to execute. Guards are usually evaluated before state-changing actions run.
 
 ### 3.4. Target state
 
-Target state là trạng thái mới sau khi transition thành công. Runtime cần xác định thời điểm state được cập nhật so với action, transaction và event emission.
+The target state is the new state after the transition succeeds. The runtime needs to define when the state is updated relative to actions, transactions, and event emission.
 
 ### 3.5. Transition action
 
-Action là công việc gắn với transition, ví dụ cập nhật dữ liệu, ghi audit record hoặc gửi command. Action có thể có side effect, vì vậy cần chính sách retry và lỗi rõ ràng.
+An action is work attached to a transition, such as updating data, writing an audit record, or sending a command. Actions can have side effects, so clear retry and error policies are needed.
 
 ### 3.6. Internal transition
 
-Internal transition xử lý event nhưng không đổi state. Nó có thể cập nhật data hoặc phát action trong khi machine vẫn ở trạng thái hiện tại.
+An internal transition handles an event without changing state. It can update data or dispatch an action while the machine remains in the current state.
 
-Ví dụ, khi đang WAITING_FOR_PAYMENT, event payment.reminderRequested có thể gửi nhắc nhở nhưng không đổi state.
+For example, while in WAITING_FOR_PAYMENT, a `payment.reminderRequested` event can send a reminder without changing state.
 
 ### 3.7. External transition
 
-External transition rời state hiện tại và vào state khác. Nó có thể kích hoạt exit action của state nguồn và entry action của state đích.
+An external transition leaves the current state and enters another state. It can trigger the exit action of the source state and the entry action of the target state.
 
-## 4. Event và trigger
+## 4. Event and trigger
 
-Event biểu diễn một điều đã xảy ra. Trigger là điều làm runtime xét một transition. Trong nhiều DSL, event là trigger chính.
+An event represents something that has happened. A trigger is what causes the runtime to evaluate a transition. In many DSLs, events are the primary triggers.
 
-Ví dụ:
+Example:
 
 ~~~text
 event PaymentAccepted {
@@ -246,69 +246,69 @@ event PaymentAccepted {
 }
 ~~~
 
-Event mang dữ liệu cần thiết để xử lý. Transition có thể sử dụng payload đó trong guard và action.
+An event carries the data needed for processing. A transition can use that payload in guards and actions.
 
-### 4.1. Event khác command
+### 4.1. Event vs. command
 
-Command yêu cầu hệ thống thực hiện một việc; event thông báo một việc đã xảy ra.
+A command requests the system to perform an action; an event notifies that something has happened.
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 | --- | --- | --- |
-| Command | Yêu cầu thực hiện | ApproveOrder |
-| Event | Sự kiện đã xảy ra | OrderApproved |
-| Trigger | Điều làm transition được xét | on OrderApproved |
-| Action | Công việc được thực hiện | SendConfirmation |
+| Command | Request to execute | ApproveOrder |
+| Event | Fact that has occurred | OrderApproved |
+| Trigger | What causes a transition to be evaluated | on OrderApproved |
+| Action | Work to be performed | SendConfirmation |
 
-Một command có thể bị từ chối. Event thường biểu diễn kết quả đã được chấp nhận hoặc sự kiện đã xảy ra theo hợp đồng của producer.
+A command can be rejected. An event usually represents an accepted outcome or an occurrence according to the producer's contract.
 
 ### 4.2. Event payload
 
-Payload cần có schema và version. Event có thể chứa:
+A payload needs a schema and a version. An event can contain:
 - Entity ID.
 - Event ID.
 - Correlation ID.
 - Causation ID.
-- Thời điểm xảy ra.
-- Phiên bản dữ liệu.
-- Các thuộc tính nghiệp vụ.
+- Occurrence timestamp.
+- Data version.
+- Business attributes.
 
-Không nên đưa toàn bộ object lớn vào event nếu consumer chỉ cần một số định danh và giá trị cần thiết.
+You should not put an entire large object into an event if consumers only need a few identifiers and necessary values.
 
 ### 4.3. Event correlation
 
-Một workflow có thể phát nhiều request và nhận nhiều phản hồi. Correlation ID hoặc business key giúp xác định event thuộc instance nào.
+A workflow can emit many requests and receive many responses. A correlation ID or business key helps determine which instance an event belongs to.
 
-Ví dụ, payment.accepted cần liên kết với orderId và paymentRequestId để tránh một phản hồi cũ làm thay đổi đơn hàng khác.
+For example, `payment.accepted` needs to be linked with `orderId` and `paymentRequestId` to prevent a stale response from modifying a different order.
 
 ### 4.4. Event ordering
 
-Event có thể đến trễ hoặc sai thứ tự. Runtime cần xác định:
-- Có yêu cầu thứ tự theo aggregate không?
-- Có sequence number không?
-- Event cũ có bị bỏ qua không?
-- Event đến trước khi workflow sẵn sàng được lưu lại hay từ chối?
-- Event trùng được xử lý ra sao?
+Events can arrive late or out of order. The runtime needs to define:
+- Is ordering required per aggregate?
+- Is there a sequence number?
+- Are stale events ignored?
+- Are events that arrive before the workflow is ready buffered or rejected?
+- How are duplicate events handled?
 
 ### 4.5. Duplicate event
 
-Message broker hoặc mạng có thể khiến cùng event được giao nhiều lần. Workflow cần idempotency hoặc deduplication để tránh thực hiện transition và side effect lặp ngoài ý muốn.
+A message broker or network may cause the same event to be delivered multiple times. A workflow needs idempotency or deduplication to avoid executing transitions and side effects repeatedly by mistake.
 
-### 4.6. Event không có transition phù hợp
+### 4.6. Event with no matching transition
 
-Khi event đến mà không có transition phù hợp, runtime có thể:
-- Bỏ qua và ghi log.
-- Lưu vào dead-letter hoặc unmatched-event queue.
-- Đánh dấu lỗi instance.
-- Chuyển sang handler mặc định.
-- Trả kết quả từ chối nếu event là command.
+When an event arrives with no matching transition, the runtime can:
+- Ignore and log it.
+- Store it in a dead-letter or unmatched-event queue.
+- Mark the instance as failed.
+- Route to a default handler.
+- Return a rejection result if the event is a command.
 
-Chính sách cần được cấu hình rõ và phù hợp với loại event.
+The policy must be explicitly configured and appropriate for the event type.
 
 ## 5. Guard condition
 
-Guard là biểu thức xác định transition có được phép hay không. Guard nên đọc dữ liệu hiện tại và event payload, rồi trả về kết quả Boolean.
+A guard is an expression that determines whether a transition is permitted. A guard should read current data and the event payload, then return a Boolean result.
 
-Ví dụ:
+Example:
 
 ~~~text
 transition PENDING -> APPROVED
@@ -317,11 +317,11 @@ transition PENDING -> APPROVED
     and reviewer.role in [MANAGER, ADMIN]
 ~~~
 
-### 5.1. Guard nên thuần
+### 5.1. Guards should be pure
 
-Guard tốt không thay đổi trạng thái, không gửi message và không thực hiện side effect. Nếu guard có side effect, runtime có thể gọi nó nhiều lần khi retry hoặc khi kiểm tra candidate transition, dẫn đến hành vi khó dự đoán.
+A good guard does not mutate state, send messages, or perform side effects. If a guard has side effects, the runtime may call it multiple times during retries or when checking candidate transitions, leading to unpredictable behavior.
 
-### 5.2. Guard có thể dùng event payload
+### 5.2. Guards can use the event payload
 
 ~~~text
 transition WAITING_FOR_PAYMENT -> PAID
@@ -330,15 +330,15 @@ transition WAITING_FOR_PAYMENT -> PAID
     and event.amount == order.total
 ~~~
 
-Điều kiện liên kết event với đúng instance và kiểm tra giá trị thanh toán.
+The condition links the event to the right instance and checks the payment amount.
 
-### 5.3. Guard và quyền
+### 5.3. Guards and permissions
 
-Guard có thể thể hiện điều kiện nghiệp vụ như reviewer thuộc nhóm approver. Tuy nhiên, quyền truy cập cần được xác minh tại service có thẩm quyền. Không nên dựa vào dữ liệu role do client tự gửi.
+A guard can express business conditions such as the reviewer belonging to an approver group. However, access permissions must be verified at an authoritative service. You should not rely on role data self-reported by the client.
 
-### 5.4. Nhiều guard cùng trigger
+### 5.4. Multiple guards with the same trigger
 
-Có thể có nhiều transition cùng nhận một event:
+There can be multiple transitions listening for the same event:
 
 ~~~text
 transition SUBMITTED -> APPROVED
@@ -350,17 +350,17 @@ transition SUBMITTED -> REJECTED
   when event.decision == REJECT
 ~~~
 
-Nếu guard loại trừ nhau, kết quả rõ ràng. Nếu nhiều guard cùng true, runtime cần báo ambiguity hoặc áp dụng priority đã khai báo.
+If guards are mutually exclusive, the outcome is unambiguous. If multiple guards evaluate to true simultaneously, the runtime needs to report ambiguity or apply a declared priority.
 
-### 5.5. Guard false
+### 5.5. Guard evaluating to false
 
-Guard false không nhất thiết là lỗi. Nó có thể có nghĩa transition chưa đủ điều kiện. Runtime có thể tiếp tục tìm transition khác, giữ event chờ hoặc từ chối event tùy semantics.
+A guard evaluating to false is not necessarily an error. It may mean the transition is not yet eligible. The runtime can continue searching for another transition, keep the event waiting, or reject the event depending on semantics.
 
-Cần phân biệt guard false với lỗi khi đánh giá guard, chẳng hạn null dereference hoặc service timeout.
+You must distinguish a guard returning false from an error during guard evaluation, such as a null dereference or service timeout.
 
-### 5.6. Guard phức tạp
+### 5.6. Complex guards
 
-Nếu guard dài, hãy tách thành predicate có tên:
+If a guard is long, extract it into a named predicate:
 
 ~~~text
 predicate canApprove(order, reviewer) {
@@ -369,17 +369,17 @@ predicate canApprove(order, reviewer) {
 }
 ~~~
 
-Việc đặt tên giúp dễ đọc, kiểm thử và tái sử dụng. Guard vẫn nên giữ tính thuần.
+Naming improves readability, testability, and reuse. Guards should still remain pure.
 
-## 6. Entry action, exit action và transition action
+## 6. Entry action, exit action, and transition action
 
-Một state machine có thể gắn hành động vào ba thời điểm:
+A state machine can attach actions at three points:
 
-- Entry action: chạy khi machine đi vào state.
-- Exit action: chạy khi machine rời state.
-- Transition action: chạy như một phần của transition cụ thể.
+- Entry action: runs when the machine enters a state.
+- Exit action: runs when the machine leaves a state.
+- Transition action: runs as part of a specific transition.
 
-Ví dụ:
+Example:
 
 ~~~text
 state WAITING_FOR_PAYMENT {
@@ -397,43 +397,43 @@ transition WAITING_FOR_PAYMENT -> PAID
 
 ### 6.1. Entry action
 
-Entry action thường dùng để khởi tạo timer, ghi nhận thời điểm bắt đầu, gửi thông báo hoặc chuẩn bị dữ liệu của state.
+Entry actions are typically used to start timers, record start timestamps, send notifications, or prepare state data.
 
-Cần xác định entry action chạy trước hay sau khi state được ghi bền vững. Nếu action thất bại, runtime có thể retry hoặc chuyển sang error state.
+It must be defined whether entry actions run before or after the state is durably persisted. If an action fails, the runtime can retry or move to an error state.
 
 ### 6.2. Exit action
 
-Exit action dọn tài nguyên hoặc hủy công việc gắn với state cũ, chẳng hạn hủy timer khi payment đã đến.
+Exit actions clean up resources or cancel work associated with the old state, such as canceling a timer when payment arrives.
 
-Exit action cần idempotent nếu runtime có khả năng retry.
+Exit actions must be idempotent if the runtime is capable of retrying.
 
 ### 6.3. Transition action
 
-Transition action thường thực hiện thay đổi gắn với sự kiện, ví dụ lưu payment result trước khi chuyển sang PAID.
+Transition actions usually perform changes tied to the event, such as saving the payment result before transitioning to PAID.
 
-Cần xác định action chạy trước hay sau khi cập nhật state và cách khôi phục nếu action thất bại.
+It must be defined whether the action runs before or after updating the state and how recovery works if the action fails.
 
-### 6.4. Thứ tự thực thi
+### 6.4. Execution order
 
-Một chính sách có thể là:
+A possible policy is:
 
-1. Nhận event và xác định candidate transition.
-2. Đánh giá guard.
-3. Chạy exit action.
-4. Chạy transition action.
-5. Ghi state mới và data.
-6. Chạy entry action.
-7. Phát event sau transition.
+1. Receive the event and identify candidate transitions.
+2. Evaluate guards.
+3. Run exit actions.
+4. Run transition actions.
+5. Persist the new state and data.
+6. Run entry actions.
+7. Emit post-transition events.
 
-Đây không phải thứ tự bắt buộc cho mọi runtime. DSL cần định nghĩa transaction boundary và điểm commit. Thứ tự ảnh hưởng đến khả năng retry và tính nhất quán.
+This is not a mandatory order for every runtime. A DSL needs to define transaction boundaries and commit points. The order affects retryability and consistency.
 
-### 6.5. Action bất đồng bộ
+### 6.5. Asynchronous actions
 
-Action có thể trả về kết quả sau một khoảng thời gian. Runtime cần xác định transition đã được commit trước khi chờ action hay chỉ hoàn tất khi action trả kết quả. Với action dài, có thể mô hình hóa state trung gian như PROCESSING hoặc WAITING.
+An action may return a result after some duration. The runtime must define whether the transition is committed before waiting for the action or only completes when the action returns. For long-running actions, intermediate states such as PROCESSING or WAITING can be modeled.
 
-## 7. Mô hình state machine trong workflow DSL
+## 7. State machine modeling in a workflow DSL
 
-Một DSL có thể cung cấp cú pháp khai báo state machine trực tiếp.
+A DSL can provide syntax to declare a state machine directly.
 
 ~~~text
 workflow orderLifecycle(order: Order) {
@@ -469,38 +469,38 @@ workflow orderLifecycle(order: Order) {
 
 ### 7.1. State declaration
 
-Khai báo state xác định tập giá trị hợp lệ. Type checker hoặc validator cần đảm bảo mọi target state đều tồn tại.
+State declarations define the valid value set. A type checker or validator needs to ensure every target state exists.
 
 ### 7.2. Transition declaration
 
-Mỗi transition tham chiếu state nguồn và đích. Validator cần kiểm tra tên state, trigger, guard và action có hợp lệ.
+Each transition references a source state and a target state. A validator needs to check that state names, triggers, guards, and actions are valid.
 
-### 7.3. Initial và final
+### 7.3. Initial and final
 
-Initial state được dùng khi tạo instance. Final state xác định instance đã hoàn tất. Cần phân biệt final success với final failure nếu hệ thống cần báo cáo kết quả.
+The initial state is used when creating an instance. Final states mark that an instance has completed. Final success should be distinguished from final failure if the system needs to report outcomes.
 
 ### 7.4. Default transition
 
-Một số machine có thể có fallback transition khi không có transition cụ thể. Fallback cần được dùng cẩn thận vì có thể che giấu event không hợp lệ.
+Some machines can have a fallback transition when no specific transition matches. Fallbacks must be used carefully because they can mask invalid events.
 
 ### 7.5. Transition priority
 
-Nếu DSL cho phép priority, cần định nghĩa số nhỏ hay lớn được ưu tiên, hai transition cùng priority được xử lý ra sao và thứ tự có ổn định không.
+If a DSL allows priorities, it needs to define whether smaller or larger numbers take precedence, how two transitions with equal priority are handled, and whether the ordering is deterministic.
 
 ### 7.6. Self-transition
 
-Transition có source và target là cùng một state có thể:
-- Chỉ chạy action mà không gọi exit/entry.
-- Rời state rồi vào lại state.
-- Cập nhật data và reset timer.
+A transition whose source and target are the same state can:
+- Only run an action without invoking exit/entry.
+- Leave the state and re-enter the state.
+- Update data and reset timers.
 
-Các semantics này khác nhau. DSL nên phân biệt internal transition với external self-transition.
+These semantics differ. A DSL should distinguish internal transitions from external self-transitions.
 
-## 8. State data và context
+## 8. State data and context
 
-State machine thường cần lưu dữ liệu nghiệp vụ trong một context. State biểu diễn giai đoạn; context chứa thông tin cần thiết để đánh giá guard và chạy action.
+A state machine typically needs to store business data in a context. The state represents the stage; the context holds the information needed to evaluate guards and run actions.
 
-Ví dụ:
+Example:
 
 ~~~text
 context OrderProcess {
@@ -513,15 +513,15 @@ context OrderProcess {
 }
 ~~~
 
-### 8.1. State không thay thế data
+### 8.1. State does not replace data
 
-Không nên tạo state riêng cho mọi giá trị dữ liệu. Thay vì tạo state HAS_THREE_ITEMS, lưu itemCount trong context nếu số lượng chỉ là dữ liệu.
+You should not create a separate state for every data value. Instead of creating a state `HAS_THREE_ITEMS`, store `itemCount` in the context if the count is just data.
 
-State nên đại diện cho các chế độ có ý nghĩa đối với luồng điều khiển.
+States should represent modes that are meaningful to control flow.
 
 ### 8.2. State-dependent data
 
-Một số dữ liệu chỉ có ý nghĩa ở một state. Ví dụ paymentId có thể bắt buộc sau khi vào PAID. Validator có thể hỗ trợ invariant theo state:
+Some data is only meaningful in a specific state. For example, `paymentId` may be required after entering PAID. A validator can support per-state invariants:
 
 ~~~text
 invariant state == PAID implies paymentId != null
@@ -529,23 +529,23 @@ invariant state == PAID implies paymentId != null
 
 ### 8.3. Context mutation
 
-Action có thể cập nhật context. Cần xác định mutation có được phép trực tiếp hay phải thông qua command hoặc event. Một mô hình immutable state transition có thể tạo context mới thay vì sửa object cũ.
+Actions can update the context. It must be defined whether mutation is allowed directly or must go through commands or events. An immutable state transition model can create a new context instead of mutating the old object.
 
 ### 8.4. Context version
 
-Khi lưu context, có thể dùng version hoặc revision để phát hiện cập nhật đồng thời. Điều này đặc biệt quan trọng khi nhiều worker xử lý event của cùng workflow instance.
+When persisting context, a version or revision can be used to detect concurrent updates. This is especially important when multiple workers process events for the same workflow instance.
 
 ### 8.5. Context schema evolution
 
-Workflow có thể chạy nhiều ngày hoặc nhiều tháng. Context schema cần được version và có migration để instance cũ tiếp tục hoạt động khi DSL thay đổi.
+Workflows can run for days or months. Context schemas need to be versioned and have migrations so old instances continue working when the DSL changes.
 
-## 9. Trạng thái workflow và trạng thái step
+## 9. Workflow state and step state
 
-Một workflow thường có trạng thái tổng thể và trạng thái riêng của từng step.
+A workflow typically has an overall state and individual states for each step.
 
 ### 9.1. Workflow state
 
-Workflow có thể ở:
+A workflow can be in:
 - CREATED.
 - RUNNING.
 - WAITING.
@@ -556,7 +556,7 @@ Workflow có thể ở:
 
 ### 9.2. Step state
 
-Mỗi step có thể ở:
+Each step can be in:
 - PENDING.
 - READY.
 - RUNNING.
@@ -567,15 +567,15 @@ Mỗi step có thể ở:
 - FAILED.
 - COMPENSATED.
 
-### 9.3. Quan hệ giữa hai cấp
+### 9.3. Relationship between the two levels
 
-Workflow RUNNING có thể chứa nhiều step COMPLETED, một step RUNNING và một step PENDING. Workflow WAITING có thể đang chờ một event ở một step cụ thể.
+A RUNNING workflow can contain multiple COMPLETED steps, one RUNNING step, and one PENDING step. A WAITING workflow may be waiting for an event at a specific step.
 
-Không nên suy ra workflow state chỉ từ một step nếu có nhánh song song hoặc step tùy chọn.
+You should not infer workflow state from just a single step if there are parallel branches or optional steps.
 
 ### 9.4. Step transition
 
-Một step có thể có vòng đời:
+A step can have a lifecycle:
 
 ~~~text
 PENDING -> READY -> RUNNING -> COMPLETED
@@ -587,17 +587,17 @@ PENDING -> READY -> RUNNING -> COMPLETED
                          +-> RETRYING
 ~~~
 
-Runtime cần quy định khi nào step được READY, khi nào được schedule và khi nào đánh dấu COMPLETED.
+The runtime needs to specify when a step becomes READY, when it is scheduled, and when it is marked COMPLETED.
 
-### 9.5. Skip và cancellation
+### 9.5. Skip and cancellation
 
-SKIPPED có thể có nghĩa điều kiện nhánh không chọn step. CANCELLED có thể có nghĩa execution bị hủy. Hai trạng thái không nên bị gộp nếu báo cáo và compensation cần phân biệt.
+SKIPPED may mean a branch condition did not select the step. CANCELLED may mean execution was aborted. The two states should not be merged if reporting and compensation need to distinguish them.
 
-## 10. Trạng thái phân cấp
+## 10. Hierarchical states
 
-Một state có thể chứa các substate. Mô hình phân cấp giúp tránh lặp lại transition chung.
+A state can contain substates. A hierarchical model helps avoid repeating common transitions.
 
-Ví dụ:
+Example:
 
 ~~~text
 state PROCESSING {
@@ -608,37 +608,37 @@ state PROCESSING {
 }
 ~~~
 
-PROCESSING là composite state, gồm các state con.
+PROCESSING is a composite state containing child states.
 
 ### 10.1. Composite state
 
-Composite state có thể có entry/exit action riêng. Khi vào PROCESSING, runtime vào substate initial. Khi rời composite state, cần xác định exit action của substate và composite state chạy theo thứ tự nào.
+A composite state can have its own entry/exit actions. When entering PROCESSING, the runtime enters the initial substate. When leaving a composite state, the order in which exit actions of the substate and composite state run must be defined.
 
-### 10.2. Transition ở cấp cha
+### 10.2. Parent-level transitions
 
-Một transition khai báo ở cấp PROCESSING có thể áp dụng cho mọi substate, chẳng hạn cancel. Điều này tránh phải khai báo cancel từ từng state con.
+A transition declared at the PROCESSING level can apply to all substates, such as `cancel`. This avoids having to declare `cancel` from every child state.
 
 ### 10.3. Event bubbling
 
-Nếu substate không xử lý event, runtime có thể chuyển event lên parent state để tìm handler. Quy tắc bubbling cần xác định rõ, nhất là khi parent và child cùng có transition phù hợp.
+If a substate does not handle an event, the runtime can propagate the event up to the parent state to find a handler. Bubbling rules must be clearly defined, especially when both parent and child have matching transitions.
 
 ### 10.4. History state
 
-History state cho phép quay lại substate trước đó khi vào lại composite state. Có thể lưu:
-- Shallow history: nhớ substate trực tiếp.
-- Deep history: nhớ toàn bộ cấu trúc state lồng nhau.
+A history state allows returning to the previous substate when re-entering a composite state. It can store:
+- Shallow history: remembers the direct substate.
+- Deep history: remembers the entire nested state structure.
 
-History hữu ích khi workflow tạm dừng rồi tiếp tục, nhưng cần xác định dữ liệu và timer có được khôi phục hay không.
+History is useful when a workflow pauses and resumes, but it must be defined whether data and timers are restored.
 
-### 10.5. Lợi ích và giới hạn
+### 10.5. Benefits and limitations
 
-Phân cấp giúp mô hình ngắn gọn, nhưng quá nhiều cấp làm người đọc khó hiểu thứ tự xử lý event. Nên dùng khi nhiều state thực sự chia sẻ hành vi hoặc tạo thành một giai đoạn nghiệp vụ có ý nghĩa.
+Hierarchy keeps models concise, but too many levels make it hard for readers to understand event processing order. It should be used when multiple states genuinely share behavior or form a meaningful business phase.
 
-## 11. Trạng thái song song và vùng hoạt động
+## 11. Parallel states and active regions
 
-Một số quy trình có các nhánh độc lập chạy đồng thời. State machine có thể hỗ trợ orthogonal regions hoặc parallel states.
+Some processes have independent branches running concurrently. A state machine can support orthogonal regions or parallel states.
 
-Ví dụ, sau khi xác nhận đơn hàng, hệ thống có thể đồng thời chuẩn bị vận chuyển và gửi hóa đơn:
+For example, after confirming an order, the system can simultaneously prepare shipping and issue an invoice:
 
 ~~~text
 state PROCESSING {
@@ -658,11 +658,11 @@ state PROCESSING {
 
 ### 11.1. Parallel region
 
-Mỗi region có state machine con riêng. Workflow có thể cần tất cả region hoàn thành trước khi chuyển sang COMPLETED.
+Each region has its own child state machine. The workflow may require all regions to finish before transitioning to COMPLETED.
 
 ### 11.2. Join condition
 
-Join condition xác định khi nào các nhánh song song đã đạt trạng thái cần thiết:
+A join condition defines when parallel branches have reached the required states:
 
 ~~~text
 transition PROCESSING -> COMPLETED
@@ -672,25 +672,25 @@ transition PROCESSING -> COMPLETED
 
 ### 11.3. Race condition
 
-Hai event có thể đến gần như đồng thời và cùng cố gắng thay đổi state hoặc context. Runtime cần cơ chế serialization, optimistic locking hoặc transaction để bảo vệ invariant.
+Two events may arrive nearly simultaneously and both try to change state or context. The runtime needs serialization, optimistic locking, or transactions to protect invariants.
 
-### 11.4. Failure ở một nhánh
+### 11.4. Failure in one branch
 
-Nếu shipping thất bại nhưng invoicing đã hoàn tất, workflow cần chính sách:
-- Retry nhánh shipping.
-- Hủy nhánh invoicing nếu có thể.
-- Chạy compensation.
-- Đánh dấu workflow cần xử lý thủ công.
+If shipping fails while invoicing has already completed, the workflow needs a policy:
+- Retry the shipping branch.
+- Cancel the invoicing branch if possible.
+- Run compensation.
+- Mark the workflow as needing manual handling.
 
 ### 11.5. Cancellation propagation
 
-Khi workflow bị cancel, các nhánh đang chạy cần nhận cancellation signal. Không phải action bên ngoài nào cũng có thể dừng ngay, vì vậy cần state như CANCELLING hoặc CANCEL_REQUESTED trước khi đạt CANCELLED.
+When a workflow is canceled, running branches need to receive a cancellation signal. Not every external action can stop immediately, so states like CANCELLING or CANCEL_REQUESTED may be needed before reaching CANCELLED.
 
-## 12. Timeout và timer transition
+## 12. Timeout and timer transitions
 
-Workflow có thể cần chuyển trạng thái khi hết thời gian chờ.
+A workflow may need to transition states when a wait duration expires.
 
-Ví dụ:
+Example:
 
 ~~~text
 state WAITING_FOR_PAYMENT {
@@ -700,54 +700,54 @@ state WAITING_FOR_PAYMENT {
 
 ### 12.1. Timer trigger
 
-Timer có thể được tính từ:
-- Lúc vào state.
-- Lúc bắt đầu workflow.
-- Một timestamp trong context.
-- Một lịch biểu bên ngoài.
+A timer can be measured from:
+- Entering the state.
+- Starting the workflow.
+- A timestamp in the context.
+- An external schedule.
 
-Cần xác định timezone và cách xử lý daylight saving nếu dùng thời gian lịch.
+Timezones and daylight saving time handling must be specified if calendar time is used.
 
-### 12.2. Deadline và duration
+### 12.2. Deadline and duration
 
-Duration là khoảng thời gian như 15 phút. Deadline là thời điểm tuyệt đối. Một workflow có thể lưu deadline rồi tính thời gian còn lại khi restart. Không nên chỉ dùng bộ đếm trong memory nếu instance cần tồn tại qua process restart.
+A duration is a time span such as 15 minutes. A deadline is an absolute point in time. A workflow can store the deadline and compute the remaining time upon restart. You should not rely solely on in-memory timers if an instance must survive process restarts.
 
 ### 12.3. Timer cancellation
 
-Khi rời state WAITING_FOR_PAYMENT do payment đến, timer cần được hủy hoặc đánh dấu stale. Nếu timer event vẫn được giao sau đó, guard phải ngăn nó làm đơn hàng PAID chuyển thành EXPIRED.
+When leaving WAITING_FOR_PAYMENT because payment arrived, the timer must be canceled or marked stale. If a timer event is still delivered afterward, a guard must prevent it from turning a PAID order into EXPIRED.
 
 ### 12.4. Timeout transition
 
-Timeout có thể là một transition riêng:
+A timeout can be a separate transition:
 
 ~~~text
 transition WAITING_FOR_PAYMENT -> PAYMENT_EXPIRED
   on payment.timeout
 ~~~
 
-Event timeout nên có instance ID, timer ID và generation hoặc token để nhận biết timer cũ.
+The timeout event should carry the instance ID, timer ID, and a generation or token to recognize stale timers.
 
-### 12.5. Clock và test
+### 12.5. Clock and testing
 
-Để test timer, runtime nên cho phép inject clock hoặc scheduler giả lập. Không cần chờ 15 phút thật để kiểm tra một transition timeout.
+To test timers, the runtime should allow injecting a mock clock or scheduler. There is no need to wait 15 real minutes to test a timeout transition.
 
-## 13. Retry, lỗi và trạng thái phục hồi
+## 13. Retry, errors, and recovery states
 
-Action có thể thất bại do mạng, service tạm thời không khả dụng hoặc dữ liệu không hợp lệ. Workflow cần phân biệt lỗi có thể retry và lỗi không thể phục hồi tự động.
+Actions can fail due to network issues, temporary service unavailability, or invalid data. A workflow needs to distinguish retryable errors from errors that cannot recover automatically.
 
 ### 13.1. Retry state
 
-Một step có thể chuyển:
+A step can transition:
 
 ~~~text
 RUNNING -> FAILED_TEMPORARY -> RETRY_WAIT -> RUNNING
 ~~~
 
-Hoặc runtime giữ state RUNNING và quản lý attempt riêng. Dù chọn cách nào, trạng thái cần thể hiện được retry đang diễn ra.
+Or the runtime keeps the state as RUNNING and manages attempts separately. Either way, the state must reflect that a retry is in progress.
 
 ### 13.2. Retry policy
 
-Một policy có thể khai báo:
+A policy can declare:
 
 ~~~text
 retry {
@@ -759,22 +759,22 @@ retry {
 }
 ~~~
 
-Backoff giảm áp lực lên dịch vụ đang lỗi. Jitter tránh nhiều workflow retry đồng thời.
+Backoff reduces pressure on a failing service. Jitter prevents many workflows from retrying simultaneously.
 
-### 13.3. Phân loại lỗi
+### 13.3. Error classification
 
-Có thể phân loại:
-- Transient: timeout, kết nối tạm mất.
-- Permanent: dữ liệu không hợp lệ, tài khoản không tồn tại.
-- Business rejection: nghiệp vụ từ chối hợp lệ.
-- Technical failure: lỗi runtime hoặc bug.
-- Unknown: chưa phân loại được.
+Errors can be classified as:
+- Transient: timeouts, temporary connection drops.
+- Permanent: invalid data, non-existent account.
+- Business rejection: valid business refusal.
+- Technical failure: runtime error or bug.
+- Unknown: not yet classified.
 
-Không nên retry mọi lỗi giống nhau. Retry lỗi permanent có thể lãng phí tài nguyên và tạo side effect.
+You should not retry all errors the same way. Retrying permanent errors wastes resources and can create unwanted side effects.
 
 ### 13.4. Error transition
 
-Một state machine có thể định nghĩa transition khi action thất bại:
+A state machine can define transitions when an action fails:
 
 ~~~text
 transition CHARGING -> PAYMENT_FAILED
@@ -782,38 +782,38 @@ transition CHARGING -> PAYMENT_FAILED
   when error.kind == PERMANENT
 ~~~
 
-Transient error có thể đưa đến RETRY_WAIT; permanent error có thể kết thúc hoặc chuyển sang xử lý thủ công.
+Transient errors can route to RETRY_WAIT; permanent errors can terminate or route to manual handling.
 
-### 13.5. Dead-letter và manual intervention
+### 13.5. Dead-letter and manual intervention
 
-Sau số lần retry tối đa, workflow có thể chuyển sang MANUAL_REVIEW hoặc DEAD_LETTER. Cần lưu nguyên nhân, attempt, input liên quan và correlation ID để người vận hành xử lý.
+After maximum retries, a workflow can transition to MANUAL_REVIEW or DEAD_LETTER. The cause, attempt count, relevant input, and correlation ID must be stored for operators to handle.
 
 ### 13.6. Compensation
 
-Nếu một bước đã tạo side effect và bước sau thất bại, workflow có thể cần hành động bù. Ví dụ, nếu đã reserve inventory nhưng charge payment thất bại, hệ thống có thể release inventory.
+If an earlier step produced a side effect and a later step fails, the workflow may need compensating actions. For example, if inventory was reserved but charging payment fails, the system can release the inventory.
 
-Compensation không phải rollback database tự động; nó là hành động nghiệp vụ riêng và cũng có thể thất bại. Mỗi compensation cần idempotency, timeout, retry và audit.
+Compensation is not automatic database rollback; it is a separate business action and can also fail. Every compensation needs idempotency, timeouts, retries, and auditing.
 
-## 14. Transaction và tính nhất quán của transition
+## 14. Transactions and transition consistency
 
-Transition có thể cập nhật context, lưu state và phát event. Các thao tác này cần có chính sách nhất quán.
+A transition can update context, persist state, and emit events. These operations need a consistency policy.
 
 ### 14.1. Atomic state change
 
-Một transition logic có thể cần đảm bảo:
-- State nguồn vẫn đúng tại thời điểm commit.
-- Guard được đánh giá trên dữ liệu phù hợp.
-- Action nội bộ và context update nhất quán.
-- State đích được lưu.
-- Event phát ra không bị mất hoặc phát lặp ngoài ý muốn.
+A logical transition may need to ensure:
+- The source state is still valid at commit time.
+- Guards are evaluated on consistent data.
+- Internal actions and context updates are consistent.
+- The target state is persisted.
+- Emitted events are neither lost nor unintentionally duplicated.
 
 ### 14.2. Optimistic concurrency
 
-Mỗi instance có thể có version. Khi xử lý event, runtime đọc version v, tính transition và ghi với điều kiện version vẫn là v. Nếu worker khác cập nhật trước, thao tác conflict và cần đọc lại hoặc retry.
+Each instance can have a version. When handling an event, the runtime reads version `v`, computes the transition, and writes conditionally on the version still being `v`. If another worker updated it first, the operation conflicts and must re-read or retry.
 
 ### 14.3. Compare-and-set
 
-Một transition có thể được lưu bằng điều kiện:
+A transition can be persisted conditionally:
 
 ~~~sql
 UPDATE WorkflowInstance
@@ -823,75 +823,75 @@ WHERE id = :id
   AND version = :expectedVersion;
 ~~~
 
-Nếu số dòng cập nhật bằng 0, state đã thay đổi hoặc version không còn khớp.
+If the updated row count is 0, the state has already changed or the version no longer matches.
 
 ### 14.4. Transactional outbox
 
-Nếu transition cập nhật database và cần phát event ra message broker, hai thao tác này không tự động atomic nếu nằm ở hai hệ thống khác nhau.
+If a transition updates a database and needs to publish an event to a message broker, the two operations are not automatically atomic across separate systems.
 
-Transactional outbox lưu event cần phát trong cùng transaction với state update. Một publisher riêng gửi outbox record đến broker và đánh dấu đã gửi.
+The transactional outbox stores events to be published in the same transaction as the state update. A separate publisher sends outbox records to the broker and marks them as sent.
 
-### 14.5. Exactly-once và thực tế giao nhận
+### 14.5. Exactly-once and delivery reality
 
-Nhiều hệ thống message cung cấp at-least-once delivery. Workflow nên thiết kế idempotent handler, event deduplication và transactional state update thay vì giả định event chỉ đến đúng một lần.
+Many messaging systems provide at-least-once delivery. Workflows should be designed with idempotent handlers, event deduplication, and transactional state updates rather than assuming events arrive strictly once.
 
-### 14.6. State commit và action ngoài hệ thống
+### 14.6. State commit and external actions
 
-Một HTTP request hoặc thao tác thanh toán không thể tự động nằm trong database transaction cục bộ. Cần thiết kế trạng thái trung gian, idempotency key, timeout và reconciliation để xử lý trường hợp kết quả bên ngoài không rõ ràng.
+An HTTP request or payment operation cannot automatically participate in a local database transaction. Intermediate states, idempotency keys, timeouts, and reconciliation must be designed to handle ambiguous external outcomes.
 
-## 15. Persistence và khôi phục workflow
+## 15. Persistence and workflow recovery
 
-Workflow dài hạn cần lưu state và context để có thể tiếp tục sau khi process restart.
+Long-running workflows need to persist state and context so they can resume after process restarts.
 
-### 15.1. Dữ liệu cần lưu
+### 15.1. Data to persist
 
-Một workflow instance có thể lưu:
+A workflow instance may persist:
 - Instance ID.
-- Workflow definition ID và version.
+- Workflow definition ID and version.
 - Current state.
 - Context data.
 - Active timers.
-- Pending events hoặc subscriptions.
-- Attempt và retry metadata.
+- Pending events or subscriptions.
+- Attempt and retry metadata.
 - Parent/child instance IDs.
-- Version hoặc revision.
+- Version or revision.
 - Timestamps.
-- Error và correlation metadata.
+- Error and correlation metadata.
 
 ### 15.2. Checkpoint
 
-Checkpoint là trạng thái đã được lưu bền vững tại một thời điểm. Runtime có thể khôi phục instance từ checkpoint và tiếp tục chờ event hoặc chạy step kế tiếp.
+A checkpoint is durably saved state at a point in time. The runtime can restore an instance from a checkpoint and continue waiting for events or running the next step.
 
 ### 15.3. Restart recovery
 
-Khi runtime khởi động lại:
-1. Tải instance chưa kết thúc.
-2. Kiểm tra workflow definition version.
-3. Khôi phục context và state.
-4. Khôi phục timer hoặc subscription.
-5. Phát hiện action đang chạy dở.
-6. Áp dụng chính sách resume, retry hoặc reconcile.
-7. Tiếp tục xử lý event.
+When the runtime restarts:
+1. Load unfinished instances.
+2. Check workflow definition versions.
+3. Restore context and state.
+4. Restore timers or subscriptions.
+5. Detect in-flight actions that were interrupted.
+6. Apply resume, retry, or reconciliation policies.
+7. Continue processing events.
 
-Không nên tự động chạy lại mọi action đang ở trạng thái RUNNING nếu action có side effect và không có idempotency.
+You should not automatically re-run every action in the RUNNING state if the action has side effects and lacks idempotency.
 
 ### 15.4. Event sourcing
 
-Một số hệ thống lưu chuỗi event thay vì chỉ lưu snapshot state. Current state được dựng lại bằng cách replay event.
+Some systems store an event sequence instead of only storing state snapshots. Current state is reconstructed by replaying events.
 
-Event sourcing hỗ trợ audit và temporal reconstruction nhưng đòi hỏi event schema ổn định, migration và snapshot để tránh replay quá lâu.
+Event sourcing supports auditing and temporal reconstruction, but requires stable event schemas, migrations, and snapshots to avoid overly slow replays.
 
-### 15.5. Snapshot và history
+### 15.5. Snapshot and history
 
-Snapshot giảm chi phí replay. Lịch sử event vẫn cần được giữ theo chính sách lưu trữ và bảo mật. Cần xác định dữ liệu nào có thể xóa hoặc ẩn danh sau thời hạn.
+Snapshots reduce replay cost. Event history still needs to be retained according to retention and security policies. It must be defined which data can be deleted or anonymized after a retention period.
 
-## 16. Versioning workflow và migration state
+## 16. Workflow versioning and state migration
 
-Workflow definition có thể thay đổi trong khi các instance cũ vẫn đang chạy. Đây là vấn đề quan trọng của workflow dài hạn.
+A workflow definition can change while old instances are still running. This is an important issue for long-running workflows.
 
 ### 16.1. Definition version
 
-Mỗi workflow definition nên có ID và version bất biến sau khi phát hành:
+Each workflow definition should have an ID and an immutable version once released:
 
 ~~~text
 workflow orderProcess version 3 {
@@ -899,33 +899,33 @@ workflow orderProcess version 3 {
 }
 ~~~
 
-Instance mới dùng version hiện tại. Instance cũ có thể tiếp tục dùng version đã khởi chạy hoặc được migrate theo chính sách.
+New instances use the current version. Old instances can continue on their launch version or be migrated according to policy.
 
-### 16.2. Thay đổi state
+### 16.2. State changes
 
-Các thay đổi có thể gồm:
-- Thêm state.
-- Bỏ state.
-- Đổi tên state.
-- Thêm hoặc xóa transition.
-- Đổi guard.
-- Đổi action.
-- Đổi context schema.
-- Đổi retry hoặc timeout policy.
+Changes can include:
+- Adding a state.
+- Removing a state.
+- Renaming a state.
+- Adding or removing transitions.
+- Changing guards.
+- Changing actions.
+- Changing context schemas.
+- Changing retry or timeout policies.
 
-Không phải thay đổi nào cũng tương thích với instance đang chạy.
+Not every change is compatible with running instances.
 
-### 16.3. Đổi tên state
+### 16.3. Renaming a state
 
-Nếu instance đang lưu state PAYMENT_PENDING và definition mới đổi tên thành WAITING_FOR_PAYMENT, runtime cần alias hoặc migration mapping. Nếu không, instance cũ không thể resolve current state.
+If an instance stores the state `PAYMENT_PENDING` and a new definition renames it to `WAITING_FOR_PAYMENT`, the runtime needs an alias or migration mapping. Otherwise, old instances cannot resolve their current state.
 
-### 16.4. Thêm state mới
+### 16.4. Adding a new state
 
-Thêm state có thể tương thích với instance cũ nếu instance cũ không bao giờ ở state đó. Nhưng event mới hoặc transition mới có thể thay đổi cách xử lý instance cũ nếu definition được cập nhật tại chỗ.
+Adding a state can be compatible with old instances if old instances are never in that state. However, new events or new transitions can alter how old instances behave if the definition is updated in place.
 
 ### 16.5. Migration function
 
-Có thể định nghĩa migration từ version cũ sang mới:
+A migration from an old version to a new one can be defined:
 
 ~~~text
 migration orderProcess from 2 to 3 {
@@ -934,17 +934,17 @@ migration orderProcess from 2 to 3 {
 }
 ~~~
 
-Migration cần kiểm tra state và context có thể chuyển đổi, đồng thời giữ lịch sử nguồn để audit.
+Migration needs to verify that states and context can be converted while preserving source history for auditing.
 
-### 16.6. Pinning và rolling upgrade
+### 16.6. Pinning and rolling upgrade
 
-Có thể pin instance vào definition version đã tạo ra nó. Cách này giảm rủi ro nhưng cần duy trì runtime tương thích nhiều version. Rolling migration cần quy trình và quan sát rõ.
+Instances can be pinned to the definition version that created them. This reduces risk, but requires the runtime to remain compatible with multiple versions. Rolling migrations require clear procedures and observability.
 
-## 17. Invariant và tính hợp lệ của trạng thái
+## 17. Invariants and state validity
 
-Invariant là điều kiện phải luôn đúng trong một state hoặc trên toàn bộ machine.
+An invariant is a condition that must always hold within a state or across the entire machine.
 
-Ví dụ:
+Example:
 
 ~~~text
 invariant state == PAID implies paymentId != null
@@ -954,11 +954,11 @@ invariant retryCount >= 0
 
 ### 17.1. State invariant
 
-State invariant chỉ cần đúng khi instance ở state tương ứng. Khi transition vào state, runtime hoặc validator kiểm tra điều kiện.
+A state invariant only needs to hold when the instance is in the corresponding state. When transitioning into the state, the runtime or validator checks the condition.
 
 ### 17.2. Global invariant
 
-Global invariant đúng trong mọi state:
+A global invariant holds in every state:
 
 ~~~text
 invariant orderId != null
@@ -967,7 +967,7 @@ invariant total >= 0
 
 ### 17.3. Transition invariant
 
-Một transition có thể có precondition và postcondition:
+A transition can have preconditions and postconditions:
 
 ~~~text
 transition WAITING_FOR_PAYMENT -> PAID
@@ -976,63 +976,63 @@ transition WAITING_FOR_PAYMENT -> PAID
   ensure paymentId == event.paymentId
 ~~~
 
-Precondition kiểm tra trước biến đổi; postcondition kiểm tra trạng thái sau biến đổi.
+Preconditions check before the transformation; postconditions check the state after the transformation.
 
-### 17.4. Kiểm tra invariant ở đâu?
+### 17.4. Where are invariants checked?
 
-Invariant có thể được kiểm tra:
-- Khi tạo instance.
-- Trước transition.
-- Sau transition.
-- Trước commit.
-- Khi khôi phục instance.
-- Trong validation hoặc test.
+Invariants can be checked:
+- Upon instance creation.
+- Before a transition.
+- After a transition.
+- Before commit.
+- Upon instance recovery.
+- During validation or testing.
 
-Với dữ liệu quan trọng, kiểm tra ở runtime hoặc persistence boundary giúp bảo vệ khỏi client hoặc worker không tuân thủ.
+For critical data, checking at the runtime or persistence boundary protects against non-compliant clients or workers.
 
-### 17.5. Invariant và dữ liệu bất đồng bộ
+### 17.5. Invariants and asynchronous data
 
-Nếu nhiều task cập nhật context đồng thời, invariant có thể bị vi phạm do race. Cần transaction, locking hoặc command serialization ở cấp instance.
+If multiple tasks update context concurrently, invariants can be violated due to races. Transactions, locking, or instance-level command serialization are needed.
 
-## 18. Statechart và ngữ nghĩa transition phức tạp
+## 18. Statecharts and complex transition semantics
 
-State machine đơn giản có thể không đủ cho workflow có nhiều nhánh và trạng thái lồng nhau.
+Simple state machines may not suffice for workflows with many branches and nested states.
 
 ### 18.1. Statechart
 
-Statechart mở rộng state machine bằng:
-- Composite state.
-- Parallel region.
-- History state.
-- Entry/exit action.
-- Internal transition.
-- Event hierarchy.
+Statecharts extend state machines with:
+- Composite states.
+- Parallel regions.
+- History states.
+- Entry/exit actions.
+- Internal transitions.
+- Event hierarchies.
 
 ### 18.2. Transition priority
 
-Nếu nhiều transition cùng khớp, có thể ưu tiên:
-1. Transition cụ thể nhất ở state con.
-2. Transition ở state cha.
-3. Transition có priority cao hơn.
-4. Default transition.
+If multiple transitions match, precedence can be given to:
+1. The most specific transition in a child state.
+2. A transition in a parent state.
+3. A transition with higher priority.
+4. Default transitions.
 
-Thứ tự này cần được định nghĩa trong DSL, không nên phụ thuộc vào thứ tự duyệt AST.
+This precedence order must be defined in the DSL rather than depending on AST traversal order.
 
 ### 18.3. Event propagation
 
-Event có thể được xử lý ở substate, sau đó bubble lên parent nếu không có handler. Một transition ở parent có thể rời toàn bộ composite state.
+An event can be handled in a substate and then bubble up to the parent if there is no handler. A transition on the parent can exit the entire composite state.
 
 ### 18.4. Completion transition
 
-Khi tất cả state con đạt final state, composite state có thể phát completion event hoặc tự động chuyển tiếp. Cần xác định completion có chạy entry/exit action hay không.
+When all child states reach a final state, the composite state can emit a completion event or transition automatically. It must be defined whether completion runs entry/exit actions.
 
 ### 18.5. Internal event queue
 
-Event phát ra trong lúc đang xử lý transition có thể được xếp hàng để xử lý sau commit. Điều này tránh re-entrant transition làm state machine thay đổi giữa lúc action đang chạy.
+Events emitted during transition processing can be queued for execution after commit. This avoids re-entrant transitions changing the state machine mid-action.
 
-## 19. Sub-workflow và trạng thái cha-con
+## 19. Sub-workflows and parent-child states
 
-Một workflow có thể gọi workflow con để tái sử dụng quy trình.
+A workflow can invoke a child workflow to reuse processes.
 
 ~~~text
 workflow processOrder(order) {
@@ -1048,11 +1048,11 @@ workflow processOrder(order) {
 
 ### 19.1. Parent-child instance
 
-Workflow cha lưu child instance ID và trạng thái của từng workflow con. Parent có thể chờ child hoàn thành, thất bại hoặc bị hủy.
+The parent workflow stores child instance IDs and the state of each child workflow. The parent can wait for the child to complete, fail, or be canceled.
 
 ### 19.2. Completion mapping
 
-Kết quả child có thể được ánh xạ thành event của parent:
+Child outcomes can be mapped to parent events:
 
 ~~~text
 on child.completed -> PAYMENT_COMPLETED
@@ -1061,23 +1061,23 @@ on child.failed -> PAYMENT_FAILED
 
 ### 19.3. Cancellation propagation
 
-Khi parent bị cancel, runtime có thể gửi cancellation đến child. Child cần có chính sách dọn dẹp và compensation riêng.
+When a parent is canceled, the runtime can send cancellation to the child. The child needs its own cleanup and compensation policy.
 
 ### 19.4. Failure isolation
 
-Một child thất bại không nhất thiết làm parent thất bại ngay. Parent có thể retry, chạy nhánh thay thế hoặc chuyển sang manual review.
+A failing child does not necessarily fail the parent immediately. The parent can retry, run an alternative branch, or move to manual review.
 
-### 19.5. Deadlock và dependency cycle
+### 19.5. Deadlock and dependency cycles
 
-Workflow lồng nhau có thể tạo vòng chờ. Validator hoặc runtime cần phát hiện dependency cycle hoặc giới hạn độ sâu gọi workflow.
+Nested workflows can create wait cycles. Validators or the runtime must detect dependency cycles or bound workflow call depth.
 
-## 20. Bảo mật và quyền chuyển trạng thái
+## 20. Security and state transition permissions
 
-Transition có thể làm thay đổi dữ liệu hoặc kích hoạt hành động quan trọng. Không phải mọi actor đều được phép thực hiện mọi transition.
+Transitions can modify data or trigger critical actions. Not every actor should be allowed to execute every transition.
 
-### 20.1. Actor và role
+### 20.1. Actor and role
 
-Có thể mô hình hóa actor:
+Actors can be modeled:
 
 ~~~text
 transition SUBMITTED -> APPROVED
@@ -1085,15 +1085,15 @@ transition SUBMITTED -> APPROVED
   when currentActor.hasRole("APPROVER")
 ~~~
 
-Nhưng danh tính và role cần lấy từ security context đáng tin cậy, không từ payload tùy ý.
+However, identity and roles must come from a trusted security context, not from an arbitrary payload.
 
-### 20.2. Authorization trước transition
+### 20.2. Authorization before transition
 
-Runtime cần xác thực actor và kiểm tra quyền trước khi thực hiện action. Nếu không đủ quyền, transition bị từ chối và có thể ghi audit event.
+The runtime needs to authenticate the actor and check permissions before running actions. If unauthorized, the transition is rejected and an audit event can be recorded.
 
 ### 20.3. Separation of duties
 
-Một số quy trình yêu cầu người tạo không được tự phê duyệt. Guard có thể kiểm tra:
+Some processes require that the creator cannot self-approve. Guards can check:
 
 ~~~text
 when currentActor.id != request.createdBy
@@ -1102,31 +1102,31 @@ when currentActor.id != request.createdBy
 
 ### 20.4. State tampering
 
-Không nên cho client gửi trực tiếp target state để cập nhật database. Client gửi command hoặc event hợp lệ; runtime kiểm tra transition graph rồi mới ghi state.
+Clients should not be allowed to send a target state directly to update the database. Clients send valid commands or events; the runtime validates the transition graph before writing the state.
 
 ### 20.5. Audit trail
 
-Các transition nhạy cảm cần ghi:
+Sensitive transitions need to record:
 - Actor.
 - Source state.
 - Target state.
-- Trigger hoặc command.
-- Thời điểm.
+- Trigger or command.
+- Timestamp.
 - Correlation ID.
-- Kết quả guard hoặc lý do từ chối.
-- Version của workflow definition.
+- Guard outcome or rejection reason.
+- Workflow definition version.
 
-Không ghi secret hoặc toàn bộ payload nhạy cảm nếu không cần.
+Do not log secrets or full sensitive payloads unnecessarily.
 
-## 21. Quan sát và vận hành state machine
+## 21. Observing and operating state machines
 
-Một workflow có thể tồn tại lâu và chạy trên nhiều worker. Người vận hành cần biết instance nào đang chờ, đang lỗi hoặc bị kẹt.
+A workflow can be long-lived and run across multiple workers. Operators need to know which instances are waiting, failing, or stuck.
 
 ### 21.1. State dashboard
 
-Dashboard có thể tổng hợp số instance theo state:
+A dashboard can aggregate instance counts by state:
 
-| State | Số instance |
+| State | Instance count |
 | --- | ---: |
 | RUNNING | 120 |
 | WAITING_FOR_PAYMENT | 43 |
@@ -1134,72 +1134,72 @@ Dashboard có thể tổng hợp số instance theo state:
 | COMPLETED | 980 |
 | FAILED | 12 |
 
-Các con số chỉ minh họa. Dashboard cần bộ lọc theo workflow version, tenant, thời gian và loại lỗi.
+These numbers are illustrative. Dashboards need filters by workflow version, tenant, time range, and error type.
 
 ### 21.2. State duration
 
-Thời gian ở một state giúp phát hiện quy trình bị kẹt. Ví dụ, WAITING_FOR_PAYMENT quá 30 phút có thể cần cảnh báo hoặc timeout.
+Time spent in a state helps detect stuck processes. For example, WAITING_FOR_PAYMENT exceeding 30 minutes may require an alert or timeout.
 
 ### 21.3. Transition metrics
 
-Có thể đo:
-- Số lần transition.
-- Tỷ lệ guard false.
-- Transition bị từ chối.
+Metrics to measure include:
+- Transition count.
+- Guard false rate.
+- Rejected transitions.
 - Retry count.
-- Thời gian action.
-- Tỷ lệ lỗi.
-- Số instance ở trạng thái quá lâu.
+- Action duration.
+- Error rate.
+- Number of instances stuck in a state too long.
 
-### 21.4. Correlation và trace
+### 21.4. Correlation and trace
 
-Mỗi workflow instance nên có correlation ID để liên kết log, trace, event và action. Transition record nên chỉ rõ state trước/sau và event gây ra thay đổi.
+Each workflow instance should have a correlation ID to link logs, traces, events, and actions. Transition records should indicate the before/after states and the event that caused the change.
 
 ### 21.5. Stuck workflow
 
-Một instance có thể bị kẹt do timer mất, event không đến hoặc action đang chạy vô hạn. Công cụ vận hành cần phát hiện:
-- Không có heartbeat.
-- Timer quá hạn.
-- Pending action quá lâu.
-- State không có outgoing transition khả thi.
-- Event nằm trong dead-letter queue.
+An instance can get stuck due to a lost timer, an event that never arrives, or an infinitely running action. Operational tooling needs to detect:
+- Missing heartbeat.
+- Expired timers.
+- Pending actions taking too long.
+- States with no viable outgoing transitions.
+- Events sitting in a dead-letter queue.
 
 ### 21.6. Manual repair
 
-Có thể cung cấp thao tác vận hành để retry, resume hoặc đưa instance sang trạng thái xử lý thủ công. Các thao tác này phải có authorization, reason, audit và kiểm tra invariant. Không nên cho phép sửa state tùy ý mà bỏ qua transition contract.
+Operational actions can be provided to retry, resume, or move an instance to manual handling. These operations must enforce authorization, require a reason, produce an audit record, and check invariants. Arbitrary state edits that bypass transition contracts should not be permitted.
 
-## 22. Kiểm thử trạng thái và chuyển tiếp
+## 22. Testing states and transitions
 
-State machine có thể được kiểm thử bằng unit test, model-based test, property-based test và integration test.
+State machines can be tested with unit tests, model-based tests, property-based tests, and integration tests.
 
 ### 22.1. Transition test
 
-Mỗi transition cần test:
-- Đúng source state.
-- Đúng trigger.
+Each transition needs tests for:
+- Correct source state.
+- Correct trigger.
 - Guard true.
 - Guard false.
 - Target state.
-- Action được gọi đúng.
-- Context được cập nhật.
-- Entry/exit action đúng thứ tự.
+- Correct action invocation.
+- Context updates.
+- Entry/exit action ordering.
 
 ### 22.2. Invalid transition test
 
-Kiểm tra event không được phép ở state hiện tại:
-- Event không có transition.
-- Transition có guard false.
-- State đích không tồn tại.
-- Actor không có quyền.
-- Event thuộc instance khác.
+Test events not permitted in the current state:
+- Events with no matching transition.
+- Transitions with guard false.
+- Non-existent target state.
+- Unauthorized actor.
+- Events belonging to another instance.
 
 ### 22.3. State invariant test
 
-Sau mỗi transition, xác minh global và state invariant. Kiểm tra cả khi action lỗi hoặc transaction rollback.
+After every transition, verify global and state invariants, including when actions fail or transactions roll back.
 
 ### 22.4. Path coverage
 
-Có thể kiểm thử các đường đi quan trọng:
+Important paths can be tested:
 - Happy path.
 - Rejection path.
 - Cancellation path.
@@ -1208,36 +1208,36 @@ Có thể kiểm thử các đường đi quan trọng:
 - Permanent failure path.
 - Compensation path.
 
-Không nhất thiết phải duyệt mọi chuỗi event có thể có, vì số đường đi có thể tăng rất nhanh.
+Exhausting every possible event sequence is not always necessary, as the number of paths can grow rapidly.
 
 ### 22.5. Model-based testing
 
-Tạo model tham chiếu đơn giản rồi sinh chuỗi event. So sánh state machine runtime với model để tìm sai khác.
+Create a simple reference model and generate event sequences. Compare the runtime state machine against the model to find discrepancies.
 
 ### 22.6. Property-based testing
 
-Sinh ngẫu nhiên event và context hợp lệ/không hợp lệ, sau đó kiểm tra invariant như:
-- Final state không tự quay về state hoạt động.
-- Không có transition đến state chưa khai báo.
-- Payment không thể được ghi nhận hai lần.
-- State PAID luôn có payment reference.
-- Instance version tăng đúng sau commit.
+Randomly generate valid and invalid events and contexts, then check invariants such as:
+- Final states never revert to active states on their own.
+- No transition leads to an undeclared state.
+- Payments cannot be recorded twice.
+- The PAID state always has a payment reference.
+- Instance version increments properly after commit.
 
 ### 22.7. Time-based testing
 
-Dùng fake clock để kiểm tra timeout, deadline và retry backoff. Kiểm tra timer cũ không kích hoạt transition sau khi state đã thay đổi.
+Use a fake clock to test timeouts, deadlines, and retry backoffs. Verify that stale timers do not trigger transitions after the state has already changed.
 
 ### 22.8. Concurrency testing
 
-Phát hai event đồng thời cho cùng instance và xác minh chỉ một transition hợp lệ được commit, hoặc cả hai được xử lý theo thứ tự được đặc tả.
+Dispatch two concurrent events to the same instance and verify that only one valid transition commits, or that both are processed in the specified order.
 
 ### 22.9. Persistence recovery test
 
-Dừng runtime giữa các bước, khởi động lại và xác minh instance tiếp tục đúng state, context, timer và retry metadata.
+Stop the runtime mid-step, restart it, and verify the instance resumes with the right state, context, timers, and retry metadata.
 
-## 23. Ví dụ DSL hoàn chỉnh: quy trình phê duyệt đơn hàng
+## 23. Complete DSL example: order approval workflow
 
-Giả sử cần xây dựng quy trình phê duyệt đơn hàng có kiểm tra, phê duyệt, thanh toán và hủy.
+Suppose we need to build an order approval workflow with validation, approval, payment, and cancellation.
 
 ~~~text
 workflow orderApproval(order: Order) version 1 {
@@ -1311,9 +1311,9 @@ workflow orderApproval(order: Order) version 1 {
 }
 ~~~
 
-Đây là ví dụ cú pháp minh họa. Một DSL cụ thể có thể yêu cầu khai báo event, context, action và security policy ở các phần riêng.
+This is an illustrative syntax example. A concrete DSL may require declaring events, context, actions, and security policies in separate sections.
 
-### 23.1. Luồng thành công
+### 23.1. Success flow
 
 ~~~text
 DRAFT
@@ -1339,25 +1339,25 @@ WAITING_FOR_PAYMENT
 PAID
 ~~~
 
-### 23.2. Luồng từ chối
+### 23.2. Rejection flow
 
-Nếu reviewer gửi decision REJECT, transition đi từ UNDER_REVIEW sang REJECTED. Workflow ghi reason và kết thúc theo final state.
+If the reviewer submits a REJECT decision, the transition moves from UNDER_REVIEW to REJECTED. The workflow records the reason and ends in a final state.
 
-### 23.3. Luồng thanh toán thất bại
+### 23.3. Payment failure flow
 
-Nếu payment.declined đến, workflow chuyển sang PAYMENT_FAILED. Từ đây có thể bổ sung transition retry hoặc yêu cầu người dùng chọn phương thức khác. Nếu cho phép retry, PAYMENT_FAILED có thể không phải final state.
+If `payment.declined` arrives, the workflow transitions to PAYMENT_FAILED. From here, retry transitions or prompts for the user to choose another method can be added. If retries are permitted, PAYMENT_FAILED might not be a final state.
 
-### 23.4. Kiểm tra guard
+### 23.4. Guard checks
 
-Nếu event payment.accepted có orderId khác hoặc amount không bằng order.total, guard false. Runtime cần xác định event bị từ chối, đưa vào unmatched event queue hay ghi nhận security/business diagnostic.
+If a `payment.accepted` event has a different `orderId` or an amount not equal to `order.total`, the guard evaluates to false. The runtime must determine whether the event is rejected, sent to an unmatched-event queue, or logged as a security/business diagnostic.
 
-### 23.5. Tính idempotent
+### 23.5. Idempotency
 
-Nếu payment.accepted được giao hai lần, lần thứ hai đến khi state đã là PAID. Runtime không nên ghi payment hoặc phát OrderPaid lần nữa. Có thể dùng event ID, payment ID và state guard để deduplicate.
+If `payment.accepted` is delivered twice, the second delivery arrives when the state is already PAID. The runtime must not record the payment or emit `OrderPaid` a second time. Event ID, payment ID, and state guards can be used to deduplicate.
 
-### 23.6. Lịch sử transition
+### 23.6. Transition history
 
-Một execution có thể lưu:
+An execution can record:
 
 | Sequence | From | Event | To |
 | ---: | --- | --- | --- |
@@ -1367,129 +1367,128 @@ Một execution có thể lưu:
 | 4 | APPROVED | paymentRequested | WAITING_FOR_PAYMENT |
 | 5 | WAITING_FOR_PAYMENT | payment.accepted | PAID |
 
-Lịch sử nên kèm timestamp, actor, definition version và correlation ID.
+The history should include timestamp, actor, definition version, and correlation ID.
 
-## 24. Thiết kế semantics cho transition trong DSL
+## 24. Designing transition semantics in a DSL
 
-Một DSL cần đặc tả chính xác cách runtime xử lý transition để người viết workflow dự đoán được kết quả.
+A DSL needs to specify exactly how the runtime processes transitions so workflow authors can predict outcomes.
 
 ### 24.1. Event dispatch
 
-Quy định event được gửi đến:
-- Một instance cụ thể.
-- Tất cả instance đang subscribe.
-- Một aggregate hoặc business key.
-- Một workflow type.
+Specify whether events are sent to:
+- A specific instance.
+- All subscribed instances.
+- An aggregate or business key.
+- A workflow type.
 
-Không nên để event được broadcast tùy tiện nếu payload có thể làm thay đổi nhiều instance.
+Events should not be broadcast arbitrarily if payloads could mutate multiple instances.
 
 ### 24.2. Candidate selection
 
-Runtime tìm transition có source state và trigger phù hợp. Sau đó đánh giá guard theo context và event payload.
+The runtime finds transitions matching the source state and trigger, then evaluates guards against the context and event payload.
 
 ### 24.3. Ambiguity
 
-Nếu nhiều transition cùng hợp lệ, DSL có thể:
-- Báo lỗi cấu hình tĩnh nếu có thể phát hiện.
-- Dùng priority.
-- Cho phép parallel transition.
-- Từ chối event tại runtime.
+If multiple transitions are simultaneously valid, the DSL can:
+- Report a static configuration error if detectable.
+- Use priorities.
+- Allow parallel transitions.
+- Reject the event at runtime.
 
-Quy tắc cần ổn định và có diagnostics.
+The rule must be deterministic and provide diagnostics.
 
 ### 24.4. Atomicity
 
-Định nghĩa thời điểm state và context được commit. Nếu action thất bại, runtime rollback, retry hoặc chuyển sang error handling theo policy.
+Define when state and context are committed. If an action fails, the runtime rolls back, retries, or transitions to error handling according to policy.
 
-### 24.5. Re-entrant event
+### 24.5. Re-entrant events
 
-Event phát sinh trong transition có được xử lý ngay hay xếp hàng? Xếp hàng thường dễ kiểm soát hơn vì tránh transition lồng nhau làm thay đổi state giữa chừng.
+Are events emitted during a transition processed immediately or queued? Queuing is usually easier to control because it avoids nested transitions altering state mid-step.
 
 ### 24.6. Final state
 
-Quy định final state có nhận event tiếp theo không, có cho phép reopen không và workflow instance được lưu giữ bao lâu.
+Specify whether final states accept further events, whether reopening is permitted, and how long workflow instances are retained.
 
 ### 24.7. Undefined behavior
 
-Không nên để trường hợp event không khớp, guard lỗi hoặc action timeout trở thành hành vi ngầm. Mọi trường hợp cần có kết quả, diagnostic và chính sách phục hồi.
+Cases like unmatched events, guard errors, or action timeouts should never result in implicit undefined behavior. Every case needs a defined outcome, diagnostic, and recovery policy.
 
-## 25. Những lỗi thiết kế thường gặp
+## 25. Common design mistakes
 
-**Dùng status field thay cho state machine.** Một chuỗi trạng thái có thể bị cập nhật tùy tiện và tạo chuyển đổi bất hợp lệ. Hãy khai báo transition graph và kiểm tra ở runtime.
+**Using a status field instead of a state machine.** A status string can be updated arbitrarily and create invalid transitions. Declare a transition graph and enforce it at runtime.
 
-**Khai báo state nhưng không có initial state rõ ràng.** Instance có thể bắt đầu ở trạng thái không xác định. Hãy chỉ định initial state hoặc quy tắc khởi tạo duy nhất.
+**Declaring states without a clear initial state.** Instances may start in an undefined state. Specify a single initial state or deterministic initialization rule.
 
-**Không phân biệt final success và final failure.** Báo cáo không thể phân biệt hoàn tất nghiệp vụ với bị từ chối hoặc hủy. Hãy mô hình hóa kết quả cuối theo nhu cầu.
+**Not distinguishing final success from final failure.** Reporting cannot distinguish business completion from rejection or cancellation. Model final outcomes as needed.
 
-**Guard có side effect.** Guard có thể bị đánh giá nhiều lần và làm thay đổi hệ thống. Hãy giữ guard thuần, chuyển side effect sang action.
+**Putting side effects in guards.** Guards may be evaluated multiple times and mutate the system. Keep guards pure and move side effects into actions.
 
-**Nhiều transition cùng khớp.** Kết quả phụ thuộc thứ tự triển khai. Hãy bảo đảm guard loại trừ nhau hoặc định nghĩa priority.
+**Multiple matching transitions.** Outcomes depend on deployment or declaration order. Ensure guards are mutually exclusive or define priorities.
 
-**Không xử lý event trùng.** Message redelivery có thể lặp side effect. Hãy dùng idempotency key, event ID và state validation.
+**Not handling duplicate events.** Message redelivery can repeat side effects. Use idempotency keys, event IDs, and state validation.
 
-**Không kiểm tra event đến sai thứ tự.** Event cũ có thể đưa instance về trạng thái không hợp lệ. Hãy dùng version, sequence hoặc transition guard.
+**Not checking out-of-order events.** Stale events can move an instance into an invalid state. Use versions, sequences, or transition guards.
 
-**Action ngoài hệ thống không có timeout.** Workflow có thể ở RUNNING vô hạn. Hãy định nghĩa timeout, retry và reconciliation.
+**External actions without timeouts.** Workflows can remain RUNNING indefinitely. Define timeouts, retries, and reconciliation.
 
-**Nhầm cancellation với compensation.** Dừng workflow không tự hoàn tác side effect đã xảy ra. Hãy mô hình hóa compensation nghiệp vụ.
+**Confusing cancellation with compensation.** Stopping a workflow does not automatically undo past side effects. Model business compensation explicitly.
 
-**Không lưu state bền vững.** Runtime restart có thể làm mất instance hoặc chạy lại action. Hãy lưu checkpoint, context và timer.
+**Not persisting state durably.** Runtime restarts can lose instances or re-run actions. Persist checkpoints, contexts, and timers.
 
-**Đổi definition khi instance đang chạy mà không migration.** Instance có thể tham chiếu state hoặc context không còn tồn tại. Hãy version workflow và định nghĩa chính sách migration.
+**Changing definitions while instances are running without migration.** Instances may reference states or context fields that no longer exist. Version workflows and define migration policies.
 
-**Cho phép sửa state trực tiếp từ client.** Người dùng có thể bỏ qua transition và invariant. Hãy gửi command/event và để runtime kiểm tra.
+**Allowing direct state edits from clients.** Users can bypass transitions and invariants. Send commands/events and let the runtime validate them.
 
-**Không kiểm thử concurrency.** Hai event đồng thời có thể cùng vượt qua guard rồi commit xung đột. Hãy dùng versioning hoặc serialization và test race.
+**Not testing concurrency.** Two concurrent events can both pass guards and conflict at commit time. Use versioning or serialization and test races.
 
-## 26. Quy trình xây dựng state và transition cho workflow DSL
+## 26. Process for building states and transitions for a workflow DSL
 
-Có thể triển khai theo trình tự:
+Implementation can follow this sequence:
 
-### Bước 1: Mô hình hóa vòng đời nghiệp vụ
+### Step 1: Model the business lifecycle
 
-Liệt kê các giai đoạn có ý nghĩa, điều kiện bắt đầu, điều kiện hoàn tất và các nhánh từ chối, hủy hoặc lỗi.
+List meaningful stages, start conditions, completion conditions, and rejection, cancellation, or error branches.
 
-### Bước 2: Phân biệt state với data
+### Step 2: Separate state from data
 
-Chỉ đưa các chế độ ảnh hưởng đến hành vi vào state. Các giá trị như số lần thử, mã thanh toán và lý do lỗi nên nằm trong context.
+Put only modes that affect control flow into states. Values like attempt counts, payment codes, and error reasons belong in the context.
 
-### Bước 3: Xác định event và command
+### Step 3: Define events and commands
 
-Đặt tên sự kiện theo điều đã xảy ra, command theo yêu cầu thực hiện. Xác định payload và correlation key.
+Name events after things that happened, and commands after requests to execute. Define payloads and correlation keys.
 
-### Bước 4: Khai báo transition graph
+### Step 4: Declare the transition graph
 
-Với mỗi transition, xác định source, trigger, guard, target và action. Xác định rõ final state và internal transition.
+For each transition, define source, trigger, guard, target, and action. Explicitly define final states and internal transitions.
 
-### Bước 5: Định nghĩa semantics của guard/action
+### Step 5: Define guard/action semantics
 
-Guard nên thuần. Action cần có timeout, retry, idempotency và error policy. Định nghĩa entry/exit behavior và thứ tự commit.
+Guards should be pure. Actions need timeouts, retries, idempotency, and error policies. Define entry/exit behavior and commit order.
 
-### Bước 6: Xác định concurrency
+### Step 6: Define concurrency
 
-Quy định event ordering, optimistic version, parallel region, join và cancellation propagation.
+Specify event ordering, optimistic versioning, parallel regions, joins, and cancellation propagation.
 
-### Bước 7: Thiết kế persistence và recovery
+### Step 7: Design persistence and recovery
 
-Lưu instance state, context, timers, definition version và lịch sử transition. Xác định cách resume sau restart.
+Persist instance state, context, timers, definition version, and transition history. Define how instances resume after restart.
 
-### Bước 8: Thiết kế versioning và migration
+### Step 8: Design versioning and migration
 
-Đặt version cho definition và event schema. Tạo mapping cho state/context nếu cần chuyển instance cũ.
+Version definitions and event schemas. Create state/context mappings if running instances need to be migrated.
 
-### Bước 9: Thêm security và observability
+### Step 9: Add security and observability
 
-Kiểm tra actor permission, audit transition, correlation, state duration và cảnh báo instance bị kẹt.
+Check actor permissions, audit transitions, correlate logs, track state durations, and alert on stuck instances.
 
-### Bước 10: Kiểm thử model và runtime
+### Step 10: Test the model and runtime
 
-Test từng transition, invalid event, invariant, timeout, retry, duplicate, concurrency, recovery và end-to-end workflow.
+Test individual transitions, invalid events, invariants, timeouts, retries, duplicates, concurrency, recovery, and end-to-end workflows.
 
-## 27. Kết luận
+## 27. Conclusion
 
-Trạng thái mô tả giai đoạn hiện tại của workflow hoặc đối tượng nghiệp vụ; chuyển tiếp quy định cách hệ thống đi từ trạng thái này sang trạng thái khác khi nhận event và thỏa guard. State machine cung cấp mô hình rõ ràng cho initial state, final state, event, guard, action và transition. Workflow DSL có thể mở rộng mô hình đó bằng entry/exit action, state phân cấp, parallel region, timer, retry, compensation và sub-workflow.
+State describes the current stage of a workflow or business object; transitions specify how the system moves from one state to another when receiving an event and satisfying a guard. State machines provide a clear model for initial states, final states, events, guards, actions, and transitions. A workflow DSL can extend that model with entry/exit actions, hierarchical states, parallel regions, timers, retries, compensation, and sub-workflows.
 
-Một runtime đáng tin cậy cần xử lý event trùng và sai thứ tự, bảo vệ invariant, commit state và context nhất quán, lưu bền vững instance và khôi phục được sau restart. Definition và event cần version để workflow dài hạn tiếp tục hoạt động khi ngôn ngữ thay đổi. Bảo mật, audit, observability và kiểm thử concurrency cũng là phần thiết yếu của mô hình trạng thái.
+A reliable runtime must handle duplicate and out-of-order events, protect invariants, commit state and context consistently, persist instances durably, and recover after restarts. Definitions and events need versioning so long-running workflows continue working as the language evolves. Security, auditing, observability, and concurrency testing are also essential parts of the state model.
 
-Hãy mô hình hóa những giai đoạn thực sự làm thay đổi hành vi thành state, biểu diễn điều kiện bằng guard thuần và đặt side effect vào action có chính sách phục hồi rõ ràng. Khi transition graph và runtime semantics được định nghĩa minh bạch, workflow trở nên dễ dự đoán, kiểm thử, vận hành và mở rộng.
-
+Model the phases that genuinely change behavior as states, express conditions with pure guards, and place side effects into actions with clear recovery policies. When the transition graph and runtime semantics are transparently defined, workflows become predictable, testable, operable, and extensible.

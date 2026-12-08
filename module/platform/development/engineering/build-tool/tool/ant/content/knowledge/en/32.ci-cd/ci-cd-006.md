@@ -1,28 +1,28 @@
-# Lưu báo cáo kiểm thử, nhật ký và sản phẩm dưới dạng artifact trong CI/CD với Apache Ant
+# Storing Test Reports, Logs, and Build Outputs as Artifacts in CI/CD with Apache Ant
 
-## 1. Artifact trong một quy trình Ant là gì?
+## 1. What Are Artifacts in an Ant Pipeline?
 
-Khi chạy Apache Ant trên máy cá nhân, người phát triển có thể đọc log ngay trong terminal hoặc mở thư mục `dist/`. Trong CI/CD, job thường chạy trên máy ảo/container tạm. Khi job kết thúc, workspace có thể bị xóa. Nếu không giữ lại các file cần thiết, rất khó xác định **test nào lỗi, lỗi xảy ra ở bước nào và bản JAR nào đã được tạo từ commit nào**.
+When running Apache Ant on a personal machine, a developer can read logs straight in the terminal or inspect the `dist/` directory. In CI/CD, jobs typically run inside ephemeral virtual machines or containers. Once a job ends, the workspace may be wiped. Without preserving key files, it becomes very difficult to determine **which test failed, which step broke, and which JAR was built from which commit**.
 
-**Artifact** là file hoặc nhóm file mà nền tảng CI thu thập từ một lần chạy để cho phép tải xuống, xem lại hoặc chuyển cho job tiếp theo. Bài học này tập trung vào ba nhóm:
+An **artifact** is a file or collection of files collected by the CI platform from a run so it can be downloaded, reviewed, or passed to a downstream job. This lesson focuses on three groups:
 
-| Nhóm | Ví dụ | Vì sao cần giữ? |
+| Group | Examples | Why Preserve? |
 |---|---|---|
-| **Báo cáo kiểm thử** | `TEST-example.CalculatorTest.xml`, HTML từ JUnit | Xem test pass/fail, stack trace, thời gian; tích hợp vào giao diện CI. |
-| **Nhật ký** | `ant-build.log`, log công cụ/test | Biết trình tự chạy, nguyên nhân lỗi compiler hoặc môi trường. |
-| **Sản phẩm** | `calculator.jar`, `.war`, ZIP, checksum | Tải về kiểm tra, đối soát hoặc chuyển tới bước phát hành sau khi đạt gate. |
+| **Test reports** | `TEST-example.CalculatorTest.xml`, JUnit HTML | Inspect passed/failed tests, stack traces, durations; integrate with CI UI. |
+| **Logs** | `ant-build.log`, tool/test logs | Trace execution order, compiler errors, or environmental failures. |
+| **Build products** | `calculator.jar`, `.war`, ZIP, checksums | Download for inspection, verification, or handoff to release after passing gates. |
 
-Báo cáo thể hiện **kết quả có cấu trúc**; log cho biết **quá trình**; sản phẩm là **đầu ra có thể sử dụng**. Khi test thất bại, ta vẫn muốn có XML và log. Một JAR đã tạo ra không có nghĩa JAR đó đủ điều kiện đưa lên production.
+Reports capture **structured results**; logs capture **execution details**; build products are **usable outputs**. When tests fail, we still want the XML reports and logs. Conversely, the existence of a built JAR does not mean it qualifies for production deployment.
 
-Trong thiết kế này có hai trách nhiệm riêng:
+There are two separate responsibilities in this design:
 
-1. **Ant tạo file** bằng các task như `<javac>`, `<junit>`, `<jar>`, `<checksum>`.
-2. **Hệ thống CI lưu file** bằng cơ chế của GitHub Actions, GitLab CI, Jenkins hoặc hệ thống tương tự.
+1. **Ant produces files** using tasks such as `<javac>`, `<junit>`, `<jar>`, `<checksum>`.
+2. **The CI system stores files** using mechanisms in GitHub Actions, GitLab CI, Jenkins, or similar platforms.
 
-Ant tự tạo thư mục `dist/` không đồng nghĩa file trong đó đã trở thành artifact của CI. Bước upload/publish cần được khai báo cụ thể.
+Ant writing to a `dist/` directory does not automatically make those files CI artifacts. An explicit upload/archive step must be configured.
 
 ```text
-Checkout + thiết lập JDK, Ant, dependency
+Checkout + set up JDK, Ant, dependencies
                    |
                    v
            Ant compile / test / jar
@@ -35,20 +35,20 @@ Checkout + thiết lập JDK, Ant, dependency
           +--------+--------+
                    |
                    v
-           CI lưu artifact theo run
+           CI stores artifacts per run
                    |
             +------+------+
             |             |
             v             v
-        Điều tra lỗi    Job tiếp theo
-                       (sau khi gate đạt)
+      Investigate     Next job
+       failures    (after gate passes)
 ```
 
-**Nguyên tắc:** lưu artifact cả khi build thất bại, nhưng giữ nguyên trạng thái thất bại của job. Không chuyển test fail thành CI xanh chỉ để chạy được bước upload.
+**Principle:** preserve artifacts even when a build fails, while keeping the job's failed status intact. Never turn a test failure into a green CI run just to execute the upload step.
 
-## 2. Quy hoạch thư mục đầu ra
+## 2. Planning Output Directories
 
-Một repository đơn giản có thể dùng:
+A clean repository layout might look like:
 
 ```text
 ant-demo/
@@ -59,10 +59,10 @@ ant-demo/
 ├── lib/test/
 │   ├── junit-4.13.2.jar
 │   └── hamcrest-core-1.3.jar
-├── build/                              # trung gian
+├── build/                              # intermediate
 │   ├── classes/
 │   └── test-classes/
-└── artifacts/                          # dữ liệu cần giữ
+└── artifacts/                          # files to preserve
     ├── reports/
     │   └── junit/
     │       └── TEST-example.CalculatorTest.xml
@@ -73,20 +73,20 @@ ant-demo/
         └── calculator.jar.sha256
 ```
 
-`build/` chứa class trung gian có thể tái tạo. `artifacts/reports/`, `artifacts/logs/` và `artifacts/dist/` là ba nhánh mà pipeline sẽ thu thập. Cách này giúp tránh upload toàn bộ workspace, dependency cache, file tạm hoặc thư mục mã nguồn.
+`build/` holds reproducible intermediate classes. `artifacts/reports/`, `artifacts/logs/`, and `artifacts/dist/` are the three paths the pipeline collects. This avoids uploading the entire workspace, dependency caches, temp files, or source directories.
 
-Thêm vào `.gitignore`:
+Add to `.gitignore`:
 
 ```gitignore
 build/
 artifacts/
 ```
 
-Trong `build.xml`, đường dẫn nên dẫn xuất từ `basedir` của project và từ những property chung; tránh hardcode ổ `C:\`, `/home/ci` hay đường dẫn cá nhân. Nếu nhiều job dùng chung workspace, phải tách vùng đầu ra theo dự án, job hoặc run để không ghi đè hay xóa nhầm file.
+In `build.xml`, derive paths from the project's `basedir` and shared properties; avoid hardcoding `C:\`, `/home/ci`, or personal directories. If multiple jobs share a workspace, isolate output areas per project, job, or run to avoid overwriting or deleting files accidentally.
 
-## 3. Ví dụ mã nguồn và test
+## 3. Sample Source Code and Tests
 
-File `src/main/java/example/Calculator.java`:
+`src/main/java/example/Calculator.java`:
 
 ```java
 package example;
@@ -102,7 +102,7 @@ public class Calculator {
 }
 ```
 
-File `src/test/java/example/CalculatorTest.java`:
+`src/test/java/example/CalculatorTest.java`:
 
 ```java
 package example;
@@ -118,29 +118,29 @@ public class CalculatorTest {
 }
 ```
 
-Ví dụ giả định có **JDK 17 trở lên, Ant 1.10.x và JUnit 4**. Hai thư viện `junit-4.13.2.jar` và `hamcrest-core-1.3.jar` được chuẩn bị trong `lib/test/` (hoặc một bước quản lý dependency tạo đúng cấu trúc này trước khi gọi Ant). Tùy bản phân phối, task Ant `<junit>` còn cần các JAR hỗ trợ `ant-junit` và `ant-junit4` của Ant. Những JAR thư viện này là **đầu vào**, không phải artifact đầu ra.
+This example assumes **JDK 17 or newer, Ant 1.10.x, and JUnit 4**. The two libraries `junit-4.13.2.jar` and `hamcrest-core-1.3.jar` are placed in `lib/test/` (or provisioned by a dependency management step before invoking Ant). Depending on the Ant distribution, the `<junit>` task also requires Ant's `ant-junit` and `ant-junit4` support JARs. These library JARs are **inputs**, not output artifacts.
 
-Nếu dự án dùng JUnit 5, cần thiết lập task/runner theo JUnit Platform (chẳng hạn `<junitlauncher>` trên Ant thích hợp) và dependency tương ứng; không giả định `<junit>` của ví dụ này tự chạy được mọi framework test.
+If the project uses JUnit 5, configure the JUnit Platform task/runner (such as `<junitlauncher>` on a compatible Ant version) and matching dependencies; do not assume this example's `<junit>` task runs every test framework.
 
-## 4. Tạo XML, JAR và checksum bằng Ant
+## 4. Generating XML, JARs, and Checksums with Ant
 
-File `build.xml` minh họa một pipeline compile, test và package:
+The following `build.xml` illustrates a compile, test, and package pipeline:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
 <project name="ant-ci-artifacts" default="ci" basedir=".">
 
-    <!-- Đầu vào -->
+    <!-- Inputs -->
     <property name="src.main.dir" location="src/main/java"/>
     <property name="src.test.dir" location="src/test/java"/>
     <property name="lib.test.dir" location="lib/test"/>
 
-    <!-- File trung gian -->
+    <!-- Intermediate files -->
     <property name="work.dir" location="build"/>
     <property name="classes.dir" location="${work.dir}/classes"/>
     <property name="test.classes.dir" location="${work.dir}/test-classes"/>
 
-    <!-- Nhóm file để CI thu thập -->
+    <!-- Files for CI collection -->
     <property name="artifacts.dir" location="artifacts"/>
     <property name="reports.junit.dir"
               location="${artifacts.dir}/reports/junit"/>
@@ -180,8 +180,8 @@ File `build.xml` minh họa một pipeline compile, test và package:
     </target>
 
     <target name="test" depends="compile-tests">
-        <!-- Không dừng khi một assertion thất bại;
-             tạo báo cáo trước rồi mới trả lỗi tại target ci. -->
+        <!-- Do not halt on an assertion failure;
+             generate reports first and fail later in target ci. -->
         <junit fork="true"
                printsummary="true"
                haltonfailure="false"
@@ -208,12 +208,12 @@ File `build.xml` minh họa một pipeline compile, test và package:
                   fileext=".sha256"/>
     </target>
 
-    <!-- Package trước test, sau đó báo trạng thái thật. -->
+    <!-- Package before test, then report true status. -->
     <target name="ci" depends="package,test">
         <fail if="tests.failed"
-              message="Test thất bại; xem artifacts/reports/junit."/>
+              message="Tests failed; inspect artifacts/reports/junit."/>
         <fail if="tests.errored"
-              message="Lỗi khi chạy test; xem artifacts/reports/junit."/>
+              message="Errors occurred running tests; inspect artifacts/reports/junit."/>
     </target>
 
     <target name="clean">
@@ -223,54 +223,54 @@ File `build.xml` minh họa một pipeline compile, test và package:
 </project>
 ```
 
-### 4.1. Kết quả của từng target
+### 4.1. Outputs of Each Target
 
-| Target | Việc làm | File được tạo |
+| Target | Action | Generated Files |
 |---|---|---|
-| `compile` | `<javac>` biên dịch mã nguồn | `build/classes/` |
-| `compile-tests` | Biên dịch JUnit test với test classpath | `build/test-classes/` |
-| `test` | `<junit>` cùng `<formatter type="xml"/>` | `artifacts/reports/junit/TEST-*.xml` |
-| `package` | `<jar>` và `<checksum>` | `calculator.jar` và `calculator.jar.sha256` |
-| `ci` | Dùng `<fail>` để kết thúc lỗi nếu test fail/error | Exit code để CI biết thành/bại |
+| `compile` | `<javac>` compiles main source | `build/classes/` |
+| `compile-tests` | Compiles JUnit tests with test classpath | `build/test-classes/` |
+| `test` | `<junit>` with `<formatter type="xml"/>` | `artifacts/reports/junit/TEST-*.xml` |
+| `package` | `<jar>` and `<checksum>` | `calculator.jar` and `calculator.jar.sha256` |
+| `ci` | Uses `<fail>` to exit with error if tests fail/error | Exit code telling CI pass/fail |
 
-`haltonfailure="false"` và `haltonerror="false"` cho JUnit cơ hội viết XML dù assertion fail hoặc test gặp lỗi. `failureproperty` và `errorproperty` là các tín hiệu cho target `ci`. **Chỉ đặt `haltonfailure="false"` rồi không kiểm tra kết quả sẽ tạo nguy cơ báo job xanh sai.** Trong ví dụ, `<fail>` được đặt sau các target sản xuất report nên job vẫn trả exit code khác `0` khi test không đạt.
+`haltonfailure="false"` and `haltonerror="false"` give JUnit the chance to write XML even when assertions fail or errors occur. `failureproperty` and `errorproperty` signal the `ci` target. **Setting `haltonfailure="false"` without checking the result later creates the risk of a false green job.** In the example, `<fail>` runs after report-producing targets so the job still exits non-`0` when tests fail.
 
-Thứ tự `depends="package,test"` làm JAR được đóng gói trước test. Điều này chủ động giữ lại sản phẩm của một build có assertion fail để điều tra, nhưng JAR đó **không đủ điều kiện triển khai**. Nếu lỗi compiler hoặc lỗi cấu hình khiến test không chạy, XML có thể chưa có; bước upload phải xử lý trường hợp chỉ có log.
+The order `depends="package,test"` builds the JAR before running tests. This intentionally preserves the build output of a run with assertion failures for debugging, though that JAR **is not eligible for deployment**. If compiler or setup errors prevent tests from running, XML files may not exist yet; the upload step must handle log-only failures.
 
-`<batchtest>` minh họa quy ước chọn lớp có hậu tố `Test.class`. Nếu không có test nào khớp, đó không phải bằng chứng bộ kiểm thử đã đạt; dự án thực tế cần quy tắc khám phá test và nên báo lỗi nếu thiếu test trái mong đợi.
+`<batchtest>` illustrates matching classes suffixed with `Test.class`. Zero matching tests does not prove the test suite passed; real projects need clear test discovery rules and should fail if expected tests are missing.
 
-### 4.2. Log Ant được tạo thế nào?
+### 4.2. How Are Ant Logs Captured?
 
-XML JUnit ghi kết quả test, còn log toàn bộ lệnh Ant gồm warning compiler, target đã chạy và nguyên nhân lỗi sớm. File `build.xml` trên tạo thư mục `artifacts/logs/` nhưng **chưa ghi log**. Bước CI ở phần sau dùng `tee` để chuyển stdout và stderr của Ant vào `artifacts/logs/ant-build.log`, đồng thời hiển thị chúng trong console.
+JUnit XML records test outcomes, while the full Ant log captures compiler warnings, executed targets, and early failure causes. The `build.xml` above creates `artifacts/logs/` yet **does not write the log itself**. The CI step below uses `tee` to write Ant's stdout and stderr into `artifacts/logs/ant-build.log` while still streaming them to the console.
 
-Ant cũng hỗ trợ tùy chọn `-logfile` và task `<record>`. Khi dùng chúng, cần tạo thư mục đích trước khi mở file và nhớ rằng lỗi xảy ra trước lúc logger được bật có thể không được ghi lại. Log runner của nền tảng CI vẫn quan trọng cho lỗi checkout, cài toolchain hoặc chuẩn bị dependency.
+Ant also supports the `-logfile` option and the `<record>` task. When using them, create the target directory before opening the log file and keep in mind that errors occurring before the logger starts may not be captured. The CI platform's own runner log remains vital for checkout, toolchain setup, or dependency preparation failures.
 
-## 5. Chạy thủ công trước khi cấu hình CI
+## 5. Testing Manually Before Configuring CI
 
-Từ gốc repository:
+From the repository root:
 
 ```bash
 ant -f build.xml clean
 ant -f build.xml ci
 ```
 
-Khi test đạt, Ant trả exit code `0`, tạo XML, JAR và checksum dưới `artifacts/`. Nếu sửa `assertEquals(5, Calculator.add(2, 3))` thành `assertEquals(99, Calculator.add(2, 3))` rồi chạy lại, JUnit ghi assertion failure vào XML và target `ci` trả exit code khác `0`. Những file đã được tạo trước khi báo fail vẫn còn để xem.
+When tests pass, Ant returns exit code `0`, writing XML, JAR, and checksum files under `artifacts/`. If you change `assertEquals(5, Calculator.add(2, 3))` to `assertEquals(99, Calculator.add(2, 3))` and re-run, JUnit records the assertion failure in XML and `ci` exits non-`0`. Files created before `<fail>` remain available for inspection.
 
-Có thể gọi target riêng:
+Individual targets can be invoked separately:
 
 ```bash
-# Chỉ tạo JAR, chưa chạy test:
+# Build JAR only, without running tests:
 ant -f build.xml package
 
-# Chạy test và các target phụ thuộc:
+# Run tests and their prerequisites:
 ant -f build.xml test
 ```
 
-Trong ví dụ này, gate thất bại nằm ở target `ci`, không nằm ở target `test` khi gọi riêng. Vì vậy pipeline chính thức phải gọi `ci` để trạng thái job phản ánh kết quả kiểm thử.
+In this example, the failure gate resides in `ci`, not in `test` when called standalone. Hence the official pipeline must invoke `ci` so the job status reflects test results.
 
-## 6. GitHub Actions: lưu artifact kể cả khi Ant thất bại
+## 6. GitHub Actions: Preserving Artifacts Even When Ant Fails
 
-Một workflow `.github/workflows/ant-ci.yml` cho runner Ubuntu:
+A `.github/workflows/ant-ci.yml` workflow for an Ubuntu runner:
 
 ```yaml
 name: Ant CI
@@ -298,8 +298,8 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y ant ant-optional
 
-      # Giả định lib/test đã có JUnit 4 và Hamcrest đầu vào
-      # từ repository hoặc bước quản lý dependency trước đó.
+      # Assumes lib/test already contains input JUnit 4 and Hamcrest
+      # from the repository or a prior dependency step.
 
       - name: Clean previous output
         run: ant -f build.xml clean
@@ -324,52 +324,52 @@ jobs:
           retention-days: 14
 ```
 
-Workflow dùng Bash và `apt-get` vì runner là Ubuntu. Nếu dùng Windows/macOS cần đổi bước cài Ant và cú pháp shell, nhưng hợp đồng thư mục artifact mà Ant tạo vẫn vậy. Các JAR JUnit/Hamcrest trong `lib/test/` phải được provision trước bước build; workflow minh họa này không thực hiện tải chúng. Trong dự án thật, quản lý dependency theo phiên bản cố định và nguồn tải được kiểm soát.
+The workflow uses Bash and `apt-get` because the runner is Ubuntu. On Windows or macOS, adjust the Ant installation step and shell syntax, while the artifact directory contract generated by Ant stays identical. JUnit/Hamcrest JARs in `lib/test/` must be provisioned before building; this illustrative workflow does not fetch them. In real projects, manage dependencies with fixed versions and controlled download sources.
 
-### 6.1. Tại sao cần `set -o pipefail`?
+### 6.1. Why Is `set -o pipefail` Needed?
 
 ```bash
 ant -f build.xml ci 2>&1 | tee artifacts/logs/ant-build.log
 ```
 
-`2>&1` đưa stderr vào stdout; `tee` vừa ghi file vừa hiển thị dòng log trên console. Nhưng nếu shell chỉ lấy exit code của lệnh cuối cùng trong pipeline, `tee` có thể thành công dù Ant thất bại, khiến CI báo xanh sai. `set -o pipefail` giữ tín hiệu lỗi từ Ant.
+`2>&1` redirects stderr into stdout; `tee` writes the log file while printing lines to the console. However, if the shell takes only the exit code of the last command in the pipeline, `tee` can succeed even when Ant failed, producing a false green CI status. `set -o pipefail` preserves Ant's failure signal.
 
-Chú ý phải chạy `ant clean` **trước** khi mở log bằng `tee`. Cách viết `ant clean ci 2>&1 | tee artifacts/logs/ant-build.log` có thể khiến target `clean` xóa chính file log đang được `tee` ghi; trên một số filesystem log sẽ biến mất khỏi đường dẫn cần upload.
+Notice `ant clean` must run **before** opening the log file with `tee`. Writing `ant clean ci 2>&1 | tee artifacts/logs/ant-build.log` can make `clean` delete the very log file `tee` is writing to; on some filesystems the log vanishes from the upload path.
 
-### 6.2. Vì sao upload dùng `always()`?
+### 6.2. Why Does the Upload Use `always()`?
 
-Nếu step build/test trả exit code khác `0`, các step sau thường bị bỏ qua. `if: ${{ always() }}` yêu cầu GitHub Actions vẫn cố gắng upload file sau failure, giúp lưu log và XML dù test fail. Điều kiện này **không** che lỗi step build trước đó.
+When the build/test step exits non-`0`, subsequent steps are normally skipped. `if: ${{ always() }}` tells GitHub Actions to still attempt uploading files after a failure, preserving logs and XML when tests fail. This condition does **not** mask the failure of the earlier build step.
 
-`always()` không bảo đảm file xuất hiện khi runner bị hủy cưỡng bức, hết dung lượng hoặc lỗi xảy ra trước khi tạo JAR/XML. `if-no-files-found: warn` cảnh báo khi không có file khớp; các pipeline có yêu cầu bắt buộc về artifact cần thêm quy tắc fail khi thiếu đầu ra.
+`always()` cannot guarantee files appear if the runner is forcibly killed, runs out of disk space, or fails before producing JARs/XML. `if-no-files-found: warn` warns when no matching files exist; pipelines with strict artifact requirements should add rules that fail when mandatory outputs are missing.
 
-Tên artifact có `github.run_id` và `github.run_attempt` để phân biệt lần chạy và lần retry. Nếu workflow có matrix nhiều OS/JDK, thêm nhãn `matrix.os`, `matrix.java` vào tên; không để hai job cố tải lên cùng một tên artifact. Với `actions/upload-artifact@v4`, tên artifact được quản lý như một bản upload bất biến, không ghép tùy tiện nhiều lần upload cùng tên như các cơ chế cũ.
+The artifact name includes `github.run_id` and `github.run_attempt` to separate runs and retries. In workflows with a multi-OS/JDK matrix, add `matrix.os` and `matrix.java` labels to the name; never let two jobs upload to the exact same artifact name. With `actions/upload-artifact@v4`, each artifact name represents an immutable upload rather than merging multiple uploads under one name like older versions.
 
-### 6.3. Lưu artifact không đồng nghĩa phát hành
+### 6.3. Saving Artifacts Does Not Mean Releasing
 
-`upload-artifact` giữ bản chụp để tải về hoặc truyền cho job khác. Nó không tự tạo release có version hay xác nhận JAR đã qua gate. Job deploy chỉ được sử dụng sản phẩm của run đã được kiểm thử và phê duyệt phù hợp:
+`upload-artifact` saves a snapshot for download or transfer to another job. It does not create a versioned release or certify that the JAR passed gates. Deploy jobs must only consume products from runs that passed tests and appropriate approvals:
 
 ```text
 Build / test
    |
-   +-- FAIL --> lưu XML, log và JAR đã tạo để điều tra
-   |           không triển khai
+   +-- FAIL --> store XML, logs, and built JAR for investigation
+   |            do not deploy
    |
-   +-- PASS --> lưu XML, log, JAR/checksum
+   +-- PASS --> store XML, logs, JAR/checksum
                  |
                  v
-            gate / phê duyệt
+            gate / approval
                  |
                  v
-             phát hành
+              release
 ```
 
-## 7. Cách khai báo tương đương trên GitLab CI và Jenkins
+## 7. Equivalent Declarations on GitLab CI and Jenkins
 
-Khi chuyển nền tảng CI, không cần đổi tên các target Ant nếu vẫn dùng cùng cấu trúc `artifacts/`. Chỉ có phần khai báo lưu file và publish test report thay đổi.
+When switching CI platforms, Ant target names need no changes as long as the same `artifacts/` layout is used. Only the file archiving and test report publishing syntax changes.
 
 ### 7.1. GitLab CI
 
-Trong `.gitlab-ci.yml`, với runner đã cài sẵn JDK, Ant và dependency:
+In `.gitlab-ci.yml`, with a runner that already has JDK, Ant, and dependencies installed:
 
 ```yaml
 ant-test:
@@ -389,11 +389,11 @@ ant-test:
     expire_in: 14 days
 ```
 
-`when: always` yêu cầu lưu file sau job dù thất bại. `reports: junit` giúp GitLab đọc XML và hiển thị test result. Chỉ khai báo `paths` thường chỉ lưu file để tải xuống. Script minh họa dùng shell Unix; nếu muốn vừa thấy log trong console vừa giữ file, dùng `tee` và bảo toàn exit code tương tự ví dụ GitHub.
+`when: always` saves files even if the job fails. `reports: junit` tells GitLab to parse XML and display test results. Specifying only `paths` typically just saves files for download. The illustrative script uses a Unix shell; to both stream logs to console and save the file, use `tee` and preserve exit codes just like the GitHub example.
 
 ### 7.2. Jenkins Pipeline
 
-Trong `post` của một Jenkins Declarative Pipeline:
+Inside `post` of a Jenkins Declarative Pipeline:
 
 ```groovy
 post {
@@ -406,37 +406,37 @@ post {
 }
 ```
 
-`archiveArtifacts` lưu file từ workspace để tải ở giao diện Jenkins. Bước `junit` phân tích XML, hiển thị test result và có thể ảnh hưởng trạng thái build theo chính sách Jenkins. `allowEmpty...` cho phép hậu xử lý không che lỗi gốc khi build dừng sớm; quy trình thật vẫn cần phát hiện trường hợp không có test nào được chạy mà lẽ ra phải có.
+`archiveArtifacts` stores workspace files for download in the Jenkins UI. The `junit` step parses XML, renders test results, and can affect build status per Jenkins policy. `allowEmpty...` prevents post-processing from obscuring the root cause when a build aborts early; real pipelines should still detect cases where zero tests ran when tests were expected.
 
-## 8. Điều gì còn lại khi job lỗi ở từng giai đoạn?
+## 8. What Remains When a Job Fails at Each Stage?
 
-| Giai đoạn lỗi | File có thể còn | Nên kiểm tra |
+| Failing Stage | Files Likely Present | What to Check |
 |---|---|---|
-| Checkout/cài JDK/Ant | Chỉ có log của runner | Quyền, mạng, cấu hình toolchain. |
-| Biên dịch source | Log Ant, chưa có JAR hay JUnit XML | Thông báo lỗi `javac`. |
-| Biên dịch test | Log, có thể có JAR tạo trước đó | JUnit dependency, import, Java release. |
-| Assertion thất bại | JAR, checksum, JUnit XML, log | Test case, expected/actual, stack trace. |
-| Test treo/JVM bị kill | Log và một phần báo cáo nếu đã được ghi | Timeout, memory, log tiến trình. |
-| Package/checksum lỗi | Log; JAR có thể thiếu/chưa hoàn chỉnh | Target package và quyền ghi. |
-| Upload artifact lỗi | File có thể chỉ còn trên runner | Quota, kết nối, permission, tên artifact. |
+| Checkout / JDK / Ant setup | Runner logs only | Permissions, network, toolchain setup. |
+| Source compilation | Ant log; no JAR or JUnit XML | `javac` error messages. |
+| Test compilation | Logs; possibly an earlier JAR | JUnit dependencies, imports, Java release. |
+| Assertion failure | JAR, checksum, JUnit XML, logs | Test cases, expected/actual, stack traces. |
+| Hung test / JVM killed | Logs and partial reports if flushed | Timeouts, memory, process logs. |
+| Package/checksum error | Logs; JAR may be missing or incomplete | Package target and write permissions. |
+| Artifact upload failure | Files may remain on runner only | Quotas, connectivity, permissions, artifact names. |
 
-Không phải lỗi nào cũng tạo đủ ba nhóm file. Upload nên cố lưu **những thứ đã có** và giải thích được vì sao XML/JAR vắng mặt. Nếu file thiếu do bước biên dịch dừng sớm, không nên nhầm với lỗi pattern upload.
+Not every failure produces all three file groups. Uploads should preserve **whatever was produced** and make clear why XML or JARs are absent. When files are missing because compilation stopped early, do not mistake that for a broken upload pattern.
 
-Một sai sót shell phổ biến:
+A common shell pitfall:
 
 ```bash
-# Exit code cuối có thể là của echo thay vì Ant.
+# Final exit code may come from echo instead of Ant.
 ant -f build.xml ci > artifacts/logs/ant-build.log 2>&1
-echo "Đã chạy xong"
+echo "Finished running"
 ```
 
-Nếu shell không bật chế độ dừng khi gặp lỗi và không lưu lại exit code, lệnh `echo` có thể khiến script kết thúc với `0`. Không dùng `|| true` cho test để né trạng thái đỏ. Hãy giữ exit code gốc của Ant, còn upload đặt ở giai đoạn hậu xử lý độc lập.
+If the shell does not abort on errors or save the exit code, `echo` can return `0`. Never add `|| true` on tests to avoid red builds. Preserve Ant's original exit code and run uploads in an independent post-processing phase.
 
-## 9. Báo cáo XML, HTML và log có vai trò khác nhau
+## 9. XML Reports, HTML Reports, and Logs Serve Different Roles
 
-**JUnit XML** là dữ liệu máy đọc. File thường dạng `TEST-example.CalculatorTest.xml` với thông tin test suite, test case, thời gian, failure/error và stack trace. Nền tảng CI có thể tổng hợp thành giao diện test nếu cấu hình publisher đúng. Upload XML như file thông thường **chưa chắc** tự xuất hiện trong tab kiểm thử.
+**JUnit XML** is machine-readable data. Files typically follow `TEST-example.CalculatorTest.xml`, recording test suites, test cases, timing, failures/errors, and stack traces. CI platforms aggregate them into test dashboards when the right publisher is configured. Uploading XML as a plain file **does not automatically** populate the CI test tab.
 
-**HTML** có thể hữu ích cho người đọc khi có nhiều XML. Ant có task `<junitreport>` nhưng tùy môi trường cần thư viện XSLT/Xalan thích hợp. Ví dụ một target mở rộng:
+**HTML** can help human readers when many XML files exist. Ant provides the `<junitreport>` task, though depending on the environment it may require compatible XSLT/Xalan libraries. Example optional target:
 
 ```xml
 <target name="report-html" depends="test">
@@ -450,67 +450,67 @@ Nếu shell không bật chế độ dừng khi gặp lỗi và không lưu lạ
 </target>
 ```
 
-Target này là **tùy chọn**, chưa được target `ci` gọi trong ví dụ chính. Nếu muốn dùng, chuẩn bị dependency của task và bổ sung thư mục HTML vào pattern upload. Nên giữ XML vì nó phù hợp để CI phân tích tự động.
+This target is **optional** and is not invoked by `ci` in the main example. To enable it, provision task dependencies and add the HTML directory to the upload paths. Keep XML as well because CI parses XML automatically.
 
-**Log** lưu ngữ cảnh mà XML không có: JDK version, warning compiler, target Ant, log công cụ khác và lỗi setup. Tuy nhiên log có thể rất dài và chứa dữ liệu nhạy cảm; cần chọn mức log phù hợp, giới hạn dung lượng, xác định thời gian lưu. Không upload vô tội vạ mọi file trong workspace dưới danh nghĩa “để debug”.
+**Logs** preserve context missing from XML: JDK version, compiler warnings, Ant targets, auxiliary tool output, and setup errors. However, logs can grow very large and risk containing sensitive data; pick suitable verbosity, limit size, and set retention windows. Do not indiscriminately upload the entire workspace in the name of “debugging”.
 
-## 10. Định danh và khả năng truy vết artifact
+## 10. Artifact Naming and Traceability
 
-Một artifact cần liên kết được với **commit, cấu hình môi trường và lần chạy**. Có thể đặt tên:
+An artifact should link back to its **commit, environment config, and run**. A naming convention:
 
 ```text
 <project>-<commit-short>-<run-id>-<attempt>-<os>-<jdk>
 ```
 
-Ví dụ `calculator-a91f2b3-284-2-linux-jdk17`. Trong CI matrix, tên nên phân biệt tất cả job có thể chạy song song.
+For example, `calculator-a91f2b3-284-2-linux-jdk17`. In a CI matrix, names must distinguish every job that can run concurrently.
 
-| Metadata | Ý nghĩa |
+| Metadata | Meaning |
 |---|---|
-| Commit SHA | Biết chính xác nguồn nào tạo ra sản phẩm, thay vì chỉ dựa vào tên branch di động. |
-| Run ID / attempt | Phân biệt lượt chạy, retry và tránh ghi chồng. |
-| JDK / Ant / dependency versions | Có cơ sở tái hiện và giải thích sự khác biệt giữa các runner. |
-| SHA-256 checksum | So sánh file tải xuống với file tạo bởi job, phát hiện file bị đổi/hỏng. |
-| Kết quả gate | Xác định artifact chỉ phục vụ điều tra hay đủ điều kiện phát hành. |
+| Commit SHA | Identifies the exact source that built the product, rather than a moving branch name. |
+| Run ID / attempt | Distinguishes runs and retries, preventing overwrites. |
+| JDK / Ant / dependency versions | Enables reproducing builds and explaining runner differences. |
+| SHA-256 checksum | Compares downloaded files against job outputs to detect corruption/tampering. |
+| Gate verdict | Indicates whether the artifact is for investigation only or release-eligible. |
 
-Có thể sinh thêm `build-info.json` hoặc `manifest.properties` lưu metadata của CI; đừng đặt secrets ở đó. Nếu mục tiêu là build byte-for-byte tái lập, không nhúng timestamp/run ID thay đổi vào chính JAR; giữ metadata theo từng run ở file đi kèm. Checksum không tự chứng minh provenance đáng tin cậy: quy trình phát hành còn cần kiểm soát quyền upload, nguồn, pipeline và chính sách xác minh phù hợp.
+You can generate a `build-info.json` or `manifest.properties` file recording CI metadata; never put secrets in it. If aiming for byte-for-byte reproducible builds, avoid embedding changing timestamps or run IDs inside the JAR itself; keep per-run metadata in an accompanying file. Checksums alone do not establish trusted provenance: release processes also need controlled upload permissions, trusted sources, pipelines, and verification policies.
 
-## 11. Chính sách lưu giữ, quyền truy cập và dung lượng
+## 11. Retention Policies, Access Control, and Storage Limits
 
-Artifact tiêu thụ dung lượng và có thể chứa dữ liệu nội bộ. Khi thiết kế pipeline, xác định rõ **ai có thể tải, giữ trong bao lâu, file nào được phép đưa lên và khi nào dọn**.
+Artifacts consume storage and may contain internal data. When designing pipelines, specify **who can download them, how long they are kept, what may be uploaded, and when they expire**.
 
-| Nhóm file | Chính sách gợi ý |
+| File Group | Suggested Policy |
 |---|---|
-| XML/HTML test | Giữ đủ lâu để điều tra regression, test không ổn định và đối chiếu pull request. |
-| Log debug | Giữ ngắn hơn; chỉ ghi nhiều chi tiết khi có nhu cầu xử lý sự cố. |
-| JAR của pull request | Gắn run/commit, lưu ngắn hạn để thử nghiệm; không coi là release chính thức. |
-| Release đã duyệt | Lưu theo chính sách phát hành hoặc kho artifact chuyên dụng có quản lý quyền. |
+| Test XML/HTML | Keep long enough to investigate regressions, flaky tests, and PR comparisons. |
+| Debug logs | Keep shorter; enable high verbosity only when troubleshooting incidents. |
+| Pull request JARs | Tie to run/commit, keep short-term for testing; never treat as official releases. |
+| Approved releases | Store per release policy or in a dedicated artifact repository with access control. |
 
-`retention-days: 14` và `expire_in: 14 days` trong ví dụ chỉ là giá trị minh họa; thời gian thực tế phụ thuộc yêu cầu dự án và giới hạn nền tảng CI.
+`retention-days: 14` and `expire_in: 14 days` in the examples are illustrative; real retention depends on project policy and CI platform limits.
 
-**Không upload secrets.** Token, URL có credential, file `.env`, khóa cá nhân, biến môi trường hoặc dữ liệu test thật có thể rơi vào log hay file được copy. Việc CI che secrets khi **hiển thị console** không bảo đảm file log/artifact tải về đã được làm sạch. Cần giới hạn đường dẫn upload, lọc dữ liệu nhạy cảm và kiểm soát quyền download.
+**Never upload secrets.** Tokens, URLs containing credentials, `.env` files, private keys, environment variables, or real test data can leak into logs or copied files. CI masking secrets in **console output** does not guarantee downloaded log files or artifacts are scrubbed. Restrict upload paths, filter sensitive output, and enforce download permissions.
 
-**Artifact khác cache.** Cache dependency được phép tái sử dụng để tăng tốc build; artifact là bằng chứng của một lần chạy và phải gắn đúng run. Không dùng cache làm kho lưu báo cáo/JAR cần truy vết. Nếu archive quá lớn, chỉ lưu file cần thiết, nén có kiểm soát và áp dụng retention thay vì upload toàn bộ workspace.
+**Artifacts differ from caches.** Dependency caches are reused across runs to speed up builds; artifacts are evidence of a single run and must remain tied to that run. Never use caches to store traceable reports or JARs. If archives grow too large, include only required files, compress sensibly, and apply retention instead of uploading the entire workspace.
 
-## 12. Các lỗi thường gặp
+## 12. Common Pitfalls
 
-| Triệu chứng | Nguyên nhân khả dĩ | Cách xử lý |
+| Symptom | Possible Cause | Fix |
 |---|---|---|
-| Test fail, không có XML tải về | Upload bỏ qua vì job lỗi hoặc test chưa chạy | Upload trong hậu xử lý `always`; kiểm tra log giai đoạn sớm. |
-| CI xanh dù JUnit có failure | Chỉ đặt `haltonfailure="false"` hoặc `tee` che exit code | Dùng property + `<fail>`, bật `pipefail`. |
-| Log biến mất | `clean` xóa file `tee` đang mở; chưa tạo thư mục | Chạy `clean` trước, rồi tạo thư mục và mở log. |
-| XML tải được nhưng không hiện tab test | Chỉ upload file thô, chưa khai báo JUnit publisher | Bật chức năng publish test report theo nền tảng CI. |
-| Artifact có file từ lần chạy cũ | Runner tái sử dụng workspace, chưa dọn output | Clean vùng job sở hữu; tách thư mục theo run nếu song song. |
-| `<junit>` không chạy | Thiếu JUnit 4, Hamcrest hoặc Ant optional task | Chuẩn bị dependencies đúng phiên bản và classpath. |
-| Artifact quá lớn | Upload cả workspace/cache/log không cần thiết | Chỉ chọn report/log/dist, đặt giới hạn và thời gian lưu. |
-| Tên artifact trùng giữa nhiều job | Thiếu run/attempt hoặc chiều matrix | Đặt tên duy nhất theo run và cấu hình. |
-| JAR có sẵn nhưng pipeline vẫn đỏ | Test fail sau bước package | Giữ JAR để điều tra; chặn phát hành cho tới khi gate đạt. |
+| Tests fail, no XML downloadable | Upload skipped on failure or tests never ran | Upload in `always` post-step; check early-stage logs. |
+| CI green despite JUnit failures | `haltonfailure="false"` alone or `tee` hiding exit code | Use properties + `<fail>`, enable `pipefail`. |
+| Log file disappears | `clean` deleted open `tee` file; directory not created | Run `clean` first, then create directory and open log. |
+| XML uploaded yet no test UI tab | Uploaded raw files without configuring JUnit publisher | Enable the CI platform's test report publisher. |
+| Artifact contains files from older runs | Runner reused workspace without cleaning outputs | Clean job-owned directories; isolate dirs per parallel run. |
+| `<junit>` fails to run | Missing JUnit 4, Hamcrest, or Ant optional task | Provision right dependency versions and classpath. |
+| Artifacts too large | Uploaded workspace/cache/unnecessary logs | Include only reports/logs/dist, set limits and retention. |
+| Artifact name collision across jobs | Missing run/attempt or matrix dimensions | Name uniquely by run and configuration. |
+| JAR exists yet pipeline is red | Tests failed after package step | Keep JAR for debugging; block release until gate passes. |
 
-## 13. Thực hành với hai lần chạy
+## 13. Lab Exercise with Two Runs
 
-1. Chạy `ant -f build.xml clean` rồi `ant -f build.xml ci`. Quan sát JUnit XML, JAR và checksum trong `artifacts/`.
-2. Đổi assertion từ giá trị kỳ vọng `5` sang `99`, clean rồi chạy lại. Mở XML để xem failure và ghi nhận exit code khác `0` của `ci`.
-3. Chạy workflow CI có bước `tee` và upload `always()`. Tải artifact của lần test fail, tìm assertion trong XML và đối chiếu log của Ant. JAR có thể tồn tại nhưng không được tự động phát hành.
-4. Khôi phục assertion đúng và chạy lại. So sánh tên artifact theo run/attempt; hai lượt không được bị nhầm lẫn.
-5. Thử một lỗi compile để quan sát trường hợp chưa sinh XML. Khi đó log runner và log Ant là thông tin quan trọng nhất; pipeline vẫn phải cố lưu những gì đã được tạo.
+1. Run `ant -f build.xml clean` then `ant -f build.xml ci`. Inspect the JUnit XML, JAR, and checksum under `artifacts/`.
+2. Change the assertion expected value from `5` to `99`, clean, and re-run. Open the XML to view the failure and note `ci` exiting non-`0`.
+3. Run the CI workflow with `tee` and `always()` upload. Download the failing run's artifact, locate the assertion in XML, and cross-reference Ant logs. The JAR may exist yet must not be released automatically.
+4. Restore the valid assertion and re-run. Compare artifact names across runs/attempts; two runs must never collide.
+5. Introduce a compile error to observe a run where no XML is produced. Runner and Ant logs become the primary evidence; the pipeline should still attempt to archive whatever was generated.
 
-Với dự án thật, bổ sung tên module trong đường dẫn, quy tắc phát hiện test rỗng, metadata commit và phân quyền tải artifact. Thiết kế tốt duy trì ba điều: **Ant tạo đầu ra rõ vị trí, CI luôn cố lưu bằng chứng khi thất bại, và chỉ kết quả qua đủ gate mới được phát hành**.
+For real projects, include module names in paths, empty-test detection rules, commit metadata, and artifact download permissions. Sound design maintains three invariants: **Ant writes outputs to predictable locations, CI always tries to preserve evidence on failure, and only outputs passing all gates are released**.

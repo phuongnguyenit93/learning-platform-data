@@ -1,42 +1,42 @@
-# Trạng thái writability và dữ liệu outbound tồn đọng
+# Writability State and Outbound Backlog
 
-## 1. Vì sao cần quan sát khả năng ghi của Channel?
+## 1. Why Observe Channel Writability?
 
-Trong module **RUNTIME_NETWORK_ENGINE_NETTY**, chúng ta dùng Netty để xây dựng client/server TCP/UDP bất đồng bộ, làm việc với `EventLoop`, `Channel`, `ChannelPipeline`, codec, `ByteBuf`, reference counting, TLS và backpressure. Khi server phát dữ liệu nhanh hơn tốc độ mạng hoặc tốc độ đọc của peer, dữ liệu outbound chưa gửi hết có thể tích tụ. Nếu thiếu quan sát, sự cố thường chỉ được phát hiện khi độ trễ tăng mạnh, direct memory cao hoặc kết nối bị ngắt.
+In the **RUNTIME_NETWORK_ENGINE_NETTY** module, we use Netty to build asynchronous TCP/UDP clients and servers working with `EventLoop`, `Channel`, `ChannelPipeline`, codecs, `ByteBuf`, reference counting, TLS, and backpressure. When a server produces data faster than the network or peer read rate allows, unsent outbound data accumulates. Without observability, incidents are often noticed only when latency spikes, direct memory climbs, or connections drop.
 
-Ví dụ: một hệ thống streaming có 20.000 kết nối WebSocket. Sau khi client chuyển từ Wi-Fi sang mạng di động chậm, server vẫn ghi liên tục. Một số `Channel` bị đánh dấu **unwritable**; các message chưa ghi hết giữ bộ nhớ và làm tăng thời gian chờ. Đội vận hành cần biết:
+For example, a streaming system holds 20,000 WebSocket connections. After clients switch from Wi-Fi to slow cellular networks, the server keeps writing continuously. Several `Channel` instances become **unwritable**; unsent messages retain memory and increase wait times. Operations teams need to know:
 
-1. Bao nhiêu Channel đang writable hoặc unwritable?
-2. Chúng bị unwritable bao lâu và có tự phục hồi không?
-3. Bao nhiêu dữ liệu đang chờ trong *hàng đợi ứng dụng* so với phần *Netty outbound*?
-4. Có phải network/client chậm, EventLoop bị nghẽn, encoder/TLS tốn CPU hay producer phát quá nhanh?
-5. Khi nào cần giảm tốc, ngừng đọc từ nguồn, từ chối request hoặc đóng client chậm?
+1. How many Channels are writable or unwritable?
+2. How long do they stay unwritable, and do they recover on their own?
+3. How much data is waiting in *application queues* compared to *Netty outbound*?
+4. Is the bottleneck a slow network/client, a blocked EventLoop, heavy encoder/TLS CPU, or an over-fast producer?
+5. When should we throttle, pause upstream reads, reject requests, or close slow clients?
 
-Bài học **“Trạng thái writability và dữ liệu outbound tồn đọng”** thuộc chương **Quan sát hệ thống**, tập trung vào cách **đo, diễn giải, ghi metric và cảnh báo**. Việc thiết lập watermark chỉ là một phần; quan sát đúng mới giúp kết luận nguyên nhân và kiểm chứng chính sách backpressure.
+The lesson **"Writability State and Outbound Backlog"** in the **Observability** chapter focuses on how to **measure, interpret, record metrics, and alert**. Configuring watermarks is only part of the work; proper observation identifies root causes and verifies backpressure policies.
 
-### Kết quả mong đợi
+### Expected Outcomes
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích `Channel.isWritable()`, `channelWritabilityChanged(...)` và cơ chế high/low watermark.
-- Phân biệt các tầng chứa dữ liệu outbound và giới hạn chính xác của từng loại metric.
-- Thiết kế bộ metric về số Channel đang nghẽn, thời gian nghẽn, khoảng cách tới ngưỡng, backlog ứng dụng, write failure và event-loop lag.
-- Viết handler theo dõi writability không block EventLoop, không lưu `ByteBuf` và không làm sai luồng sự kiện.
-- Kết hợp observability với chính sách gửi dữ liệu có giới hạn và kiểm thử bằng `EmbeddedChannel`.
-- Tránh high-cardinality labels, log payload nhạy cảm và suy luận nhầm write future với ACK nghiệp vụ.
+- Explain `Channel.isWritable()`, `channelWritabilityChanged(...)`, and the high/low watermark mechanism.
+- Distinguish outbound data layers and the exact limitations of each metric.
+- Design a metric set covering congested Channels, congestion duration, distance to thresholds, application backlogs, write failures, and event-loop lag.
+- Write a writability-monitoring handler that never blocks the EventLoop, never retains `ByteBuf`, and preserves event flow.
+- Combine observability with bounded sending policies and test with `EmbeddedChannel`.
+- Avoid high-cardinality labels, sensitive payload logging, and mistaking write futures for business ACKs.
 
-## 2. Đường đi của outbound data: dữ liệu tồn đọng ở đâu?
+## 2. Outbound Data Path: Where Does Data Accumulate?
 
-Một thông điệp có thể chờ ở nhiều nơi trước khi peer nhận được:
+A message can wait in several places before the peer receives it:
 
 ```text
 Producer / business service
           │
           ▼
-Hàng đợi ứng dụng (nếu có)     ← App queue bytes / messages
+Application queue (if any)     ← App queue bytes / messages
           │
           ▼
-Outbound encoder / codec       ← Có thể đổi kích thước message
+Outbound encoder / codec       ← May alter message size
           │
           ▼
 ChannelOutboundBuffer          ← WriteBufferWaterMark / isWritable()
@@ -48,87 +48,87 @@ Transport / socket send buffer ← Kernel queue, TCP send window
 TCP network / TLS records
           │
           ▼
-Socket nhận / client application
+Receive socket / client application
 ```
 
-Đường này là sơ đồ khái quát: `SslHandler` và các outbound codec thực tế có thể giữ buffer hoặc thực hiện các bước mã hóa bổ sung trước khi dữ liệu tới transport. Một số giao thức còn có queue riêng ở tầng stream.
+This path is conceptual: `SslHandler` and real outbound codecs may buffer data or perform additional encryption steps before data reaches the transport. Some protocols also maintain separate stream-level queues.
 
-### 2.1. Hàng đợi ứng dụng
+### 2.1. Application Queue
 
-Một `ArrayDeque` hoặc message broker buffer do ứng dụng quản lý có thể giữ dữ liệu trước `channel.write(...)`. Phần này **không tự động được tính** vào watermark của Channel. Nếu hàng đợi này không giới hạn, Channel có thể vẫn writable trong khi ứng dụng đã giữ hàng gigabyte dữ liệu.
+An application-managed `ArrayDeque` or message broker buffer can hold data before `channel.write(...)`. This backlog is **not automatically counted** toward the Channel's watermark. If that queue is unbounded, the Channel can report writable while the application holds gigabytes of data.
 
-Cần tự ghi nhận `app_queued_messages`, `app_queued_bytes` và số lần reject/drop/coalesce. Đo từ **quyền sở hữu dữ liệu của ứng dụng**: cộng khi queue nhận message, trừ khi message được lấy ra để ghi, loại bỏ hoặc release.
+Explicitly track `app_queued_messages`, `app_queued_bytes`, and reject/drop/coalesce counts. Measure from **application data ownership**: add when the queue accepts a message, subtract when removed for writing, dropped, or released.
 
 ### 2.2. Netty ChannelOutboundBuffer
 
-`ChannelOutboundBuffer` quản lý các outbound message đang chờ ghi tại tầng transport, bao gồm message chưa flush và message đã flush nhưng chưa ghi xong. `WriteBufferWaterMark` theo dõi lượng pending outbound do Netty ước lượng tại đây. Byte count có thể bao gồm overhead kế toán và phụ thuộc cách ước lượng message/encoder.
+`ChannelOutboundBuffer` manages outbound messages queued for writing at the transport layer, including unflushed messages and flushed messages not yet completely written. `WriteBufferWaterMark` tracks Netty's estimated pending outbound volume here. Byte counts may include accounting overhead and depend on message/encoder size estimators.
 
-Không nên coi chỉ số này là:
+Do not treat this number as:
 
-- Tổng số byte của mọi queue ứng dụng.
-- Số byte chính xác đã được socket/kernel chấp nhận.
-- Số byte thực sự ở trên đường truyền.
-- Số byte mà client đã đọc hoặc xác nhận xử lý.
+- Total bytes across all application queues.
+- Exact bytes accepted by the socket/kernel.
+- Bytes currently in flight on the wire.
+- Bytes read or acknowledged by the client application.
 
-Các API công khai như `isWritable()` và `bytesBeforeUnwritable()`/`bytesBeforeWritable()` hữu ích cho việc giám sát **trạng thái và khoảng cách tới ngưỡng**, nhưng không phải API đo tổng backlog tuyệt đối cho mọi tầng. Truy cập các cấu trúc nội bộ qua `channel.unsafe()` chỉ để lấy pending bytes dễ làm instrumentation phụ thuộc chi tiết implementation; nên ưu tiên API ổn định và metric do ứng dụng sở hữu.
+Public APIs such as `isWritable()` and `bytesBeforeUnwritable()`/`bytesBeforeWritable()` are valuable for monitoring **state and distance to thresholds**, not for measuring absolute backlog across every layer. Accessing internal structures via `channel.unsafe()` merely to read pending bytes couples instrumentation to implementation details; prefer stable APIs and application-owned metrics.
 
-### 2.3. Socket send buffer, TCP và client
+### 2.3. Socket Send Buffer, TCP, and Client
 
-Sau khi Netty flush thành công một lượng byte xuống socket, kernel vẫn có thể giữ chúng chờ truyền hoặc chờ ACK TCP. Điều kiện mạng, RTT, congestion window và tốc độ đọc của client còn ảnh hưởng thời gian giao hàng. `ChannelFuture` ghi thành công **không chứng minh ứng dụng ở peer đã xử lý dữ liệu**.
+After Netty flushes bytes down to the socket, the kernel can still hold them awaiting transmission or TCP ACKs. Network conditions, RTT, congestion windows, and client read speed all affect delivery time. A successful write `ChannelFuture` **does not prove the peer application processed the data**.
 
-Với TLS, một request ứng dụng có thể trở thành nhiều TLS records; với WebSocket/HTTP/2, còn có framing và flow-control riêng. Không cộng giản đơn byte count từ nhiều tầng rồi gọi đó là “số byte chưa được peer nhận”, vì các bộ đếm có thể nói về những giai đoạn khác nhau của cùng một payload.
+With TLS, one application request may become multiple TLS records; with WebSocket/HTTP/2, framing and flow control add further layers. Never sum raw byte counts across layers and call it "bytes unreceived by the peer," as counters can refer to different stages of the same payload.
 
-## 3. isWritable, high watermark và low watermark
+## 3. isWritable, High Watermark, and Low Watermark
 
-### 3.1. Ý nghĩa của Channel.isWritable()
+### 3.1. Meaning of Channel.isWritable()
 
-`channel.isWritable()` cho biết Channel hiện được Netty đánh dấu là có khả năng tiếp nhận thêm outbound writes, theo watermark và các cờ writability khác. Đây là **tín hiệu backpressure tức thời**, không phải phép kiểm tra rằng peer đang đọc đủ nhanh.
+`channel.isWritable()` reports whether Netty currently marks the Channel as able to accept more outbound writes, per watermarks and other writability flags. It is an **instantaneous backpressure signal**, not a check that the peer is reading fast enough.
 
-Một `Channel` có thể chuyển unwritable khi pending outbound bytes vượt `highWaterMark`, rồi chỉ trở lại writable do watermark khi pending giảm xuống dưới `lowWaterMark`. Cơ chế có hai ngưỡng nhằm tạo **hysteresis** (vùng trễ), tránh đảo trạng thái liên tục.
+A `Channel` becomes unwritable when pending outbound bytes exceed `highWaterMark`, and returns to writable (due to watermark) only when pending drops below `lowWaterMark`. Having two thresholds creates **hysteresis**, preventing rapid state flapping.
 
-Ví dụ:
+Example:
 
 ```java
 WriteBufferWaterMark mark =
         new WriteBufferWaterMark(32 * 1024, 64 * 1024);
 ```
 
-Với cấu hình `low = 32 KiB` và `high = 64 KiB`:
+With `low = 32 KiB` and `high = 64 KiB`:
 
-| Pending bytes minh họa | Trạng thái theo watermark | Diễn giải |
+| Illustrative Pending Bytes | Watermark State | Interpretation |
 |---:|---|---|
-| 12 KiB | Writable | Chưa có áp lực lớn |
-| 60 KiB | Writable | Vẫn dưới high |
-| 70 KiB | **Unwritable** | Vượt high |
-| 50 KiB | Unwritable | Chưa giảm xuống dưới low |
-| 32 KiB | Unwritable | Bằng low, chưa nhỏ hơn low |
-| 25 KiB | **Writable** | Giảm xuống dưới low |
+| 12 KiB | Writable | No heavy pressure yet |
+| 60 KiB | Writable | Still below high |
+| 70 KiB | **Unwritable** | Exceeded high |
+| 50 KiB | Unwritable | Not yet below low |
+| 32 KiB | Unwritable | Equal to low, not strictly below low |
+| 25 KiB | **Writable** | Dropped below low |
 
-Điều kiện chuyển ngưỡng là **`pending > high`** và **`pending < low`**. Ở giữa hai ngưỡng, trạng thái do watermark giữ nguyên. Ngoài ra, một cờ writability do thành phần khác thiết lập có thể khiến `isWritable() == false` dù pending bytes đã ít.
+The transition conditions are **`pending > high`** and **`pending < low`**. Between the two thresholds, watermark state holds steady. Additionally, another component's writability flag can make `isWritable() == false` even when pending bytes are small.
 
-### 3.2. Không dùng isWritable làm hạn mức cứng
+### 3.2. Do Not Treat isWritable as a Hard Limit
 
-Khi `isWritable() == false`, Netty **không tự từ chối mọi write**. Nếu producer tiếp tục ghi, outbound buffer vẫn có thể tăng. Một message lớn cũng có thể đẩy buffer vượt high watermark trong một lần write duy nhất.
+When `isWritable() == false`, Netty **does not automatically reject writes**. If a producer keeps writing, the outbound buffer continues growing. A single oversized message can also push the buffer past the high watermark in one write.
 
-Do đó, khi theo dõi unwritable, cần kiểm chứng rằng ứng dụng **thực sự giảm tốc hoặc dừng nhận thêm việc**, có hàng đợi bounded và xử lý overload rõ ràng. Quan sát số Channel unwritable mà không đo phản ứng của producer mới chỉ giải quyết một nửa bài toán.
+Therefore, when monitoring unwritable Channels, verify that the application **actually throttles or pauses incoming work**, enforces bounded queues, and handles overload explicitly. Watching unwritable Channel counts without measuring producer reaction solves only half the problem.
 
-### 3.3. isWritable còn chịu ảnh hưởng từ các cờ khác
+### 3.3. isWritable Is Also Affected by Other Flags
 
-Một số handler hoặc ứng dụng có thể quản lý writability bổ sung. Vì vậy:
+Other handlers or application code can manage additional writability bits. Consequently:
 
-- `channelWritabilityChanged(...)` nói rằng **trạng thái writability đổi**, không cam kết nguyên nhân là high/low watermark.
-- Không quy mọi lần unwritable thành “network chậm” khi chưa có thêm bằng chứng.
-- Tránh ghi log “pending vượt high” chỉ dựa vào `isWritable()==false`.
-- Nếu cần phân loại nguyên nhân, instrument những lớp biết rõ chính sách của chúng: hàng đợi ứng dụng, stream flow control, rate limiter, thông báo backpressure từ downstream.
+- `channelWritabilityChanged(...)` announces that **writability state changed**, without guaranteeing high/low watermark was the cause.
+- Never attribute every unwritable transition to "slow network" without further evidence.
+- Avoid logging "pending exceeded high" solely because `isWritable() == false`.
+- To classify causes, instrument layers that know their own policies: application queues, stream flow control, rate limiters, and downstream backpressure signals.
 
-## 4. Hai API đo khoảng cách tới chuyển trạng thái
+## 4. Two APIs Measuring Distance to Transition
 
-Netty còn cung cấp:
+Netty also provides:
 
-- `channel.bytesBeforeUnwritable()`: ước lượng bao nhiêu byte có thể được đưa thêm vào outbound trước khi Channel trở thành unwritable; **trả 0 khi đã unwritable**.
-- `channel.bytesBeforeWritable()`: ước lượng bao nhiêu byte cần được giải phóng khỏi outbound trước khi Channel có thể writable; **trả 0 khi đã writable**.
+- `channel.bytesBeforeUnwritable()`: estimates how many more bytes can be written outbound before the Channel turns unwritable; **returns 0 if already unwritable**.
+- `channel.bytesBeforeWritable()`: estimates how many bytes must drain from outbound before the Channel can become writable; **returns 0 if already writable**.
 
-Các giá trị này phục vụ chẩn đoán và quyết định gửi có kiểm soát, nhưng **không phải số byte pending chính xác** và không thể thay cho giới hạn kích thước message.
+These values support diagnostics and controlled sending, but **are not exact pending byte counts** and cannot substitute for message size limits.
 
 ```java
 Channel channel = ctx.channel();
@@ -139,63 +139,63 @@ long distanceToTransition = writable
         ? channel.bytesBeforeUnwritable()
         : channel.bytesBeforeWritable();
 
-// Không coi distanceToTransition là tổng pending bytes.
+// Do not treat distanceToTransition as total pending bytes.
 ```
 
-**Giải thích thực tế:** giả sử Channel đang writable và `bytesBeforeUnwritable()` nhỏ; lượng message lớn tiếp theo có thể chuyển Channel sang unwritable. Nhưng con số này có thể thay đổi ngay sau khi quan sát do các write/flush khác và phụ thuộc ước lượng kích thước. Đừng dùng nó để “đặt chỗ chắc chắn” rồi cho nhiều producer ghi vô hạn.
+**Practical explanation:** suppose a Channel is writable and `bytesBeforeUnwritable()` is small; the next large burst of messages could flip it unwritable. However, this number can change immediately after observation due to concurrent writes/flushes and relies on size estimates. Never use it to "reserve guaranteed space" for unbounded concurrent writers.
 
-Nếu Channel đã unwritable do một cờ khác chứ không chỉ watermark, `bytesBeforeWritable()` có thể không mô tả trực tiếp số byte cần drain để khôi phục. Thường nên hiển thị **trạng thái hiện tại cùng khoảng cách tới chuyển trạng thái**, không gán tên gây hiểu sai như `pending_bytes_exact`.
+If a Channel is unwritable due to another flag rather than just the watermark, `bytesBeforeWritable()` may not directly reflect the bytes needing to drain. Prefer displaying **current state alongside distance to transition**, rather than giving it misleading names like `pending_bytes_exact`.
 
-## 5. Lựa chọn bộ metric quan sát tối thiểu
+## 5. Selecting a Minimal Observability Metric Set
 
-Một bộ metric hữu ích phải trả lời ba câu hỏi: **mức độ** (bao nhiêu Channel), **độ bền** (nghẽn bao lâu) và **tác động** (ảnh hưởng tới queue/latency/lỗi nào).
+A useful metric set must answer three questions: **extent** (how many Channels), **duration** (how long congested), and **impact** (which queues/latencies/errors are affected).
 
-| Metric gợi ý | Kiểu | Ý nghĩa |
+| Suggested Metric | Type | Meaning |
 |---|---|---|
-| `netty_channels_active` | Gauge | Số Channel đang active |
-| `netty_channels_unwritable` | Gauge | Số Channel hiện unwritable |
-| `netty_writability_to_unwritable_total` | Counter | Số lần chuyển writable → unwritable |
-| `netty_writability_to_writable_total` | Counter | Số lần phục hồi writable |
-| `netty_unwritable_duration_seconds` | Histogram | Thời gian mỗi đợt Channel liên tục unwritable |
-| `netty_bytes_before_unwritable` | Sampled histogram/gauge tổng hợp | Khoảng cách đến ngưỡng khi đang writable |
-| `netty_bytes_before_writable` | Sampled histogram/gauge tổng hợp | Khoảng cách phục hồi khi đang unwritable |
-| `netty_app_outbound_queued_bytes` | Gauge | Byte đang nằm trong queue **của ứng dụng** |
-| `netty_app_outbound_queued_messages` | Gauge | Message đang nằm trong queue của ứng dụng |
-| `netty_outbound_rejected_total` | Counter | Số message bị từ chối vì quota/backpressure |
-| `netty_outbound_dropped_total` | Counter | Số message bị loại theo chính sách có chủ đích |
-| `netty_write_failures_total` | Counter | Số write future thất bại |
-| `netty_write_completion_seconds` | Histogram | Thời gian từ lúc gọi write đến khi future hoàn tất |
-| `netty_eventloop_lag_seconds` | Histogram | Độ trễ thực thi tác vụ/timer trên EventLoop |
-| `netty_connections_closed_slow_client_total` | Counter | Số kết nối đóng theo chính sách slow consumer |
+| `netty_channels_active` | Gauge | Active Channel count |
+| `netty_channels_unwritable` | Gauge | Currently unwritable Channel count |
+| `netty_writability_to_unwritable_total` | Counter | Transitions from writable → unwritable |
+| `netty_writability_to_writable_total` | Counter | Recoveries back to writable |
+| `netty_unwritable_duration_seconds` | Histogram | Duration of each continuous unwritable episode |
+| `netty_bytes_before_unwritable` | Sampled histogram/aggregate gauge | Distance to threshold while writable |
+| `netty_bytes_before_writable` | Sampled histogram/aggregate gauge | Distance to recovery while unwritable |
+| `netty_app_outbound_queued_bytes` | Gauge | Bytes sitting in the **application's** queue |
+| `netty_app_outbound_queued_messages` | Gauge | Messages sitting in the application's queue |
+| `netty_outbound_rejected_total` | Counter | Messages rejected due to quotas/backpressure |
+| `netty_outbound_dropped_total` | Counter | Messages intentionally dropped by policy |
+| `netty_write_failures_total` | Counter | Failed write futures |
+| `netty_write_completion_seconds` | Histogram | Duration from write call to future completion |
+| `netty_eventloop_lag_seconds` | Histogram | Execution delay of EventLoop tasks/timers |
+| `netty_connections_closed_slow_client_total` | Counter | Connections closed under slow-consumer policy |
 
-Tên metric chỉ là **quy ước minh họa**; hệ thống thực tế có thể dùng Micrometer/OpenTelemetry/Prometheus naming conventions khác. Điều quan trọng là mỗi metric có **định nghĩa rõ**, đơn vị và phạm vi đo.
+Metric names are **illustrative conventions**; real systems may follow Micrometer/OpenTelemetry/Prometheus naming conventions. What matters is giving every metric a **clear definition**, unit, and scope.
 
-### 5.1. Các chiều phân nhóm (labels) nên có
+### 5.1. Useful Grouping Dimensions (Labels)
 
-Các label ít giá trị khác nhau thường phù hợp:
+Low-cardinality labels are generally suitable:
 
-- `service` / `module`: ví dụ `RUNTIME_NETWORK_ENGINE_NETTY`.
+- `service` / `module`: e.g., `RUNTIME_NETWORK_ENGINE_NETTY`.
 - `transport`: `tcp`, `websocket`, `http2`.
-- `direction` hoặc `operation` khi metric thật sự có ý nghĩa theo chiều.
-- `endpoint_group` hoặc `route_group` theo tập route cấu hình trước.
+- `direction` or `operation` when the metric genuinely differs by direction.
+- `endpoint_group` or `route_group` from a predefined route set.
 - `result`: `success`, `failure`, `rejected`, `timeout`.
-- `region` / `instance` khi hệ thống quan sát đã có sẵn.
+- `region` / `instance` when already provided by the observability stack.
 
-**Tránh dùng** `channelId`, `clientId`, địa chỉ IP, correlation ID, request ID hoặc URI/path động làm Prometheus label. Với hàng chục nghìn kết nối, chúng gây cardinality bùng nổ. Khi cần truy vết một Channel cụ thể, dùng **structured log có sampling** hoặc trace với quy định bảo vệ dữ liệu riêng, không tạo một time series mới cho mỗi kết nối.
+**Avoid** `channelId`, `clientId`, IP addresses, correlation IDs, request IDs, or dynamic URIs/paths as Prometheus labels. Across tens of thousands of connections, they cause cardinality explosions. To trace a specific Channel, use **sampled structured logs** or traces with dedicated privacy controls rather than creating a new time series per connection.
 
-### 5.2. Counter, gauge và histogram không thay thế nhau
+### 5.2. Counters, Gauges, and Histograms Are Not Interchangeable
 
-- **Counter:** đo số lần xảy ra sự kiện; tăng đơn điệu trong vòng đời tiến trình. Dùng cho chuyển trạng thái và write failure.
-- **Gauge:** phản ánh trạng thái hiện tại; phải giảm khi Channel phục hồi/đóng, nếu không sẽ “đếm ma”.
-- **Histogram:** lưu phân phối, đặc biệt quan trọng với thời gian unwritable và write completion; tổng trung bình có thể che giấu tail latency.
+- **Counter:** counts event occurrences; monotonically increases within a process lifetime. Use for state transitions and write failures.
+- **Gauge:** reflects current state; must decrement when Channels recover or close to avoid "ghost counts."
+- **Histogram:** captures distributions, critical for unwritable durations and write completion; averages can hide tail latency.
 
-Nếu dashboard chỉ đo số lần Channel chuyển unwritable, một Channel bị nghẽn liên tục 30 phút có thể trông “ít sự kiện” hơn một Channel nhấp nháy nhiều lần. Vì vậy **số Channel unwritable hiện tại và thời gian ở trạng thái đó** quan trọng không kém transition counter.
+If a dashboard only counts transitions to unwritable, a single Channel stuck unwritable for 30 minutes looks "quieter" than a Channel flapping repeatedly. Therefore, **current unwritable Channel count and time spent in that state** are just as important as transition counters.
 
-## 6. Theo dõi sự kiện channelWritabilityChanged an toàn
+## 6. Safely Tracking channelWritabilityChanged Events
 
-`ChannelInboundHandlerAdapter.channelWritabilityChanged(...)` là điểm mở rộng tự nhiên để nhận sự kiện. Handler quan sát phải **nhẹ, không blocking và truyền tiếp sự kiện** bằng `ctx.fireChannelWritabilityChanged()` để các handler backpressure khác không bị mất tín hiệu.
+`ChannelInboundHandlerAdapter.channelWritabilityChanged(...)` is the natural hook for receiving transitions. An observing handler must be **lightweight, nonblocking, and propagate the event** via `ctx.fireChannelWritabilityChanged()` so downstream backpressure handlers do not lose the signal.
 
-### 6.1. Hợp đồng metric collector
+### 6.1. Metric Collector Contract
 
 ```java
 interface WritabilityMetrics {
@@ -205,9 +205,9 @@ interface WritabilityMetrics {
 }
 ```
 
-Bộ thu thập thật có thể cập nhật `LongAdder`/histogram hoặc ghi metric qua thư viện quan sát. Các thao tác trong interface phải nhanh, không được xuất network request đồng bộ trong callback EventLoop.
+A real collector can update `LongAdder`/histograms or record via an observability library. Methods on this interface must be fast and never perform synchronous network calls inside an EventLoop callback.
 
-### 6.2. Handler cho một Channel
+### 6.2. Per-Channel Handler
 
 ```java
 import io.netty.channel.Channel;
@@ -217,7 +217,7 @@ import io.netty.channel.ChannelInboundHandlerAdapter;
 final class WritabilityProbe extends ChannelInboundHandlerAdapter {
     private final WritabilityMetrics metrics;
 
-    // Handler được tạo riêng cho mỗi Channel; state thuộc EventLoop.
+    // Handler is created per Channel; state belongs to its EventLoop.
     private boolean inUnwritableState;
     private long unwritableSinceNanos;
 
@@ -235,7 +235,7 @@ final class WritabilityProbe extends ChannelInboundHandlerAdapter {
     public void channelWritabilityChanged(ChannelHandlerContext ctx)
             throws Exception {
         sampleState(ctx.channel());
-        // Rất quan trọng: các handler phía sau còn cần tín hiệu này.
+        // Critical: downstream handlers also need this signal.
         ctx.fireChannelWritabilityChanged();
     }
 
@@ -247,7 +247,7 @@ final class WritabilityProbe extends ChannelInboundHandlerAdapter {
 
     @Override
     public void handlerRemoved(ChannelHandlerContext ctx) throws Exception {
-        // Phòng trường hợp pipeline bỏ handler trước khi Channel đóng.
+        // Guard in case the pipeline removes the handler before Channel close.
         finishOutstandingInterval();
         super.handlerRemoved(ctx);
     }
@@ -282,13 +282,13 @@ final class WritabilityProbe extends ChannelInboundHandlerAdapter {
 }
 ```
 
-**Vì sao lưu thời điểm bằng `System.nanoTime()`?** Nó thích hợp tính **khoảng thời gian đã trôi qua**; không dùng `System.currentTimeMillis()` cho khoảng cách sub-second vì đồng hồ tường có thể bị điều chỉnh. Ghi timestamp UTC vào log/audit có thể dùng đồng hồ tường riêng.
+**Why store timestamps using `System.nanoTime()`?** It is suited for **elapsed durations**; avoid `System.currentTimeMillis()` for sub-second intervals because wall clocks can be adjusted. Use a separate wall clock when writing UTC timestamps to logs/audits.
 
-**Vì sao phải dọn ở `channelInactive` và `handlerRemoved`?** Một Channel có thể đóng khi vẫn đang unwritable và không phát thêm sự kiện chuyển về writable. Nếu không trừ gauge và kết thúc khoảng thời gian, hệ thống sẽ báo có Channel bị nghẽn dù kết nối không còn tồn tại.
+**Why clean up in `channelInactive` and `handlerRemoved`?** A Channel can close while still unwritable without ever emitting a recovery event. Without decrementing the gauge and closing the interval, dashboards will report congested Channels that no longer exist.
 
-**Tính đúng đắn:** ví dụ giả định handler được chạy theo EventLoop mặc định và không bị thay đổi đồng thời từ executor khác. Với `EventExecutorGroup`, phải giữ mọi mutation của state trên một ngữ cảnh thực thi đã xác định.
+**Correctness:** this example assumes the handler runs on the default EventLoop and is not mutated concurrently by another executor. With an `EventExecutorGroup`, keep all state mutations on one defined execution context.
 
-### 6.3. Collector tổng hợp nhỏ để minh họa
+### 6.3. Small Aggregate Collector for Illustration
 
 ```java
 import java.util.concurrent.atomic.LongAdder;
@@ -314,8 +314,8 @@ final class InMemoryWritabilityMetrics implements WritabilityMetrics {
 
     @Override
     public void sampledDistance(boolean writable, long bytesBeforeChange) {
-        // Sản phẩm thực: ghi vào histogram hoặc sampler có giới hạn.
-        // Không tạo một label riêng cho mỗi Channel.
+        // Production: record into a histogram or bounded sampler.
+        // Never create a distinct label per Channel.
     }
 
     long activeUnwritable() {
@@ -336,11 +336,11 @@ final class InMemoryWritabilityMetrics implements WritabilityMetrics {
 }
 ```
 
-Collector dùng chung giữa các Channel, còn `WritabilityProbe` **riêng từng Channel**. `LongAdder` phù hợp với cập nhật đồng thời thường xuyên nhưng snapshot giữa các biến không nhất thiết nguyên tử tuyệt đối; dashboard quan sát thường chấp nhận tính nhất quán cuối cùng. Để xem p95/p99 của thời gian nghẽn, cần histogram ở metric backend chứ không chỉ tổng thời gian như mã minh họa.
+The collector is shared across Channels, whereas `WritabilityProbe` is **per Channel**. `LongAdder` handles frequent concurrent updates well, though snapshots across separate fields are not strictly atomic; observability dashboards normally tolerate eventual consistency. To inspect p95/p99 congestion durations, back this with a histogram rather than only total duration as shown here.
 
-## 7. Đặt probe ở đâu trong ChannelPipeline?
+## 7. Where to Place the Probe in ChannelPipeline?
 
-Với TCP/TLS và một codec ví dụ:
+With TCP/TLS and a sample codec:
 
 ```java
 import io.netty.channel.ChannelInitializer;
@@ -366,7 +366,7 @@ final class ObservedInitializer extends ChannelInitializer<SocketChannel> {
 
         p.addLast("tls", tlsContext.newHandler(ch.alloc()));
 
-        // Phát hiện và ghi nhận thay đổi writability của Channel.
+        // Detect and record Channel writability changes.
         p.addLast("writabilityProbe", new WritabilityProbe(metrics));
 
         p.addLast("frameDecoder",
@@ -379,34 +379,34 @@ final class ObservedInitializer extends ChannelInitializer<SocketChannel> {
 }
 ```
 
-`BusinessHandler` ở đây là handler nghiệp vụ do ứng dụng cung cấp, chưa được định nghĩa trong ví dụ. `SslContext` được cấu hình trước với chứng chỉ/trust phù hợp và tái sử dụng; `SslHandler` tạo mới cho mỗi Channel.
+`BusinessHandler` represents an application-supplied business handler omitted from the example. `SslContext` is pre-configured with certificates/trust and reused; `SslHandler` is instantiated per Channel.
 
-`channelWritabilityChanged` là inbound user event và truyền từ đầu pipeline về sau; đặt probe phía sau TLS và trước business handler giúp cả probe lẫn business handler nhận sự kiện. Quan trọng hơn vị trí chính xác là **không chặn/nuốt sự kiện**, **không bypass outbound encoder/TLS** và **không để handler giám sát thao túng state của nghiệp vụ**.
+`channelWritabilityChanged` is an inbound event propagating from head to tail; placing the probe after TLS and before the business handler ensures both the probe and business handler receive it. More important than exact placement is **never swallowing/blocking the event**, **never bypassing outbound encoders/TLS**, and **never letting monitoring handlers mutate business state**.
 
-**Lưu ý:** ví dụ dùng framing có length field để nhấn mạnh rằng TCP là byte stream; ranh giới message không phụ thuộc `flush()` hay `isWritable()`.
+**Note:** the example uses length-field framing to reinforce that TCP is a byte stream; message boundaries do not depend on `flush()` or `isWritable()`.
 
-## 8. Đo backlog ứng dụng một cách trung thực
+## 8. Measuring Application Backlogs Honestly
 
-`Channel.isWritable()` không biết một producer đang giữ bao nhiêu message ở queue ngoài Channel. Vì vậy cần instrument queue do ứng dụng sở hữu.
+`Channel.isWritable()` has no visibility into messages sitting in an application queue outside the Channel. You must instrument application-owned queues explicitly.
 
-### 8.1. Quy tắc đếm byte với ByteBuf
+### 8.1. Byte-Counting Rules with ByteBuf
 
-Giả sử một queue `Deque<ByteBuf>`:
+Assume a `Deque<ByteBuf>` queue:
 
-- Khi chấp nhận buffer vào queue: tăng `queuedMessages` và `queuedBytes` bằng `readableBytes()`.
-- Khi lấy buffer khỏi queue để `ctx.write(...)`: giảm các bộ đếm **ngay lúc chuyển ownership**.
-- Khi drop/timeout/Channel close: giảm bộ đếm rồi `release()` nếu queue còn sở hữu buffer.
-- Khi reject trước khi queue nhận: **không** tăng queue gauge; caller phải release hoặc giữ buffer theo hợp đồng.
+- When admitting a buffer into the queue: increment `queuedMessages` and add `readableBytes()` to `queuedBytes`.
+- When dequeuing a buffer for `ctx.write(...)`: decrement counters **at the moment ownership transfers**.
+- On drop/timeout/Channel close: decrement counters and `release()` if the queue still owns the buffer.
+- On rejection before queueing: **do not** increment queue gauges; the caller retains or releases the buffer per contract.
 
 ```java
-// Pseudocode minh họa state chỉ chạy trên Channel EventLoop.
+// Pseudocode illustrating state running solely on the Channel EventLoop.
 boolean enqueue(ByteBuf data) {
     int size = data.readableBytes();
 
     if (size > MAX_MESSAGE_BYTES ||
             size > MAX_QUEUE_BYTES - queuedBytes) {
         rejectedTotal++;
-        return false; // Caller vẫn sở hữu data.
+        return false; // Caller still owns data.
     }
 
     queue.addLast(data);
@@ -420,18 +420,18 @@ void handOffOne(ChannelHandlerContext ctx) {
     queuedBytes -= next.readableBytes();
     queuedMessages--;
 
-    // Sau write, outbound pipeline sở hữu ByteBuf.
+    // After write, the outbound pipeline owns ByteBuf.
     ctx.write(next);
 }
 ```
 
-Đây là một đoạn **minh họa ownership**, không phải class queue hoàn chỉnh. `MAX_MESSAGE_BYTES`/`MAX_QUEUE_BYTES` và các trường counter phải được khai báo trong implementation thực. Cần kiểm tra `channel.isWritable()`, có giới hạn số message mỗi lần drain và gọi `flush()` đúng thời điểm.
+This snippet **illustrates ownership**, not a complete queue class. `MAX_MESSAGE_BYTES`/`MAX_QUEUE_BYTES` and counter fields must be declared in a real implementation. Always check `channel.isWritable()`, bound items per drain pass, and call `flush()` at appropriate points.
 
-### 8.2. Tránh cộng đúp
+### 8.2. Avoiding Double-Counting
 
-Khi queue lấy message ra để write, message đó có thể chuyển từ `app_queued_bytes` sang outbound buffer của Netty. Nếu cộng cả hai metric vào một con số “total unsent” mà không làm rõ thời điểm và encoding overhead, kết quả có thể sai do cùng dữ liệu được đếm ở hai tầng gần nhau.
+When a queue pops a message to write it, that message moves from `app_queued_bytes` into Netty's outbound buffer. Summing both metrics into a single "total unsent" figure without clarifying timing and encoding overhead can miscount the same data at two adjacent stages.
 
-Tốt nhất hiển thị các biểu đồ **theo tầng**:
+Prefer displaying charts **by layer**:
 
 ```text
 Application queue bytes ──► Netty writability/bytes-to-threshold
@@ -443,17 +443,17 @@ Application queue bytes ──► Netty writability/bytes-to-threshold
                               Peer ACK/business latency
 ```
 
-Với mỗi metric, document chính xác “bắt đầu tính ở đâu, kết thúc khi nào, đối tượng nào sở hữu”.
+For every metric, document exactly "where counting starts, when it ends, and which object holds ownership."
 
-## 9. Theo dõi write future và thời gian chờ ghi
+## 9. Tracking Write Futures and Write Wait Time
 
-`Channel.write(...)` và `writeAndFlush(...)` trả `ChannelFuture`. Listener giúp ghi nhận:
+`Channel.write(...)` and `writeAndFlush(...)` return a `ChannelFuture`. A listener records:
 
-- Có lỗi ghi không?
-- Ghi mất bao lâu theo định nghĩa của Netty?
-- Những khoảng thời gian latency bất thường có trùng với lúc Channel unwritable không?
+- Did the write fail?
+- How long did the write take by Netty's definition?
+- Do latency spikes coincide with the Channel being unwritable?
 
-Ví dụ helper:
+Helper example:
 
 ```java
 import io.netty.channel.Channel;
@@ -484,134 +484,134 @@ interface WriteMetrics {
 }
 ```
 
-*Đoạn code tập trung vào instrumentation; chọn đúng nơi gọi write để response đi qua encoder và `SslHandler` của protocol. `response` phải có kiểu message mà pipeline hiểu.*
+*This snippet focuses on instrumentation; choose the write call site carefully so responses pass through protocol encoders and `SslHandler`. `response` must be a message type understood by the pipeline.*
 
-**Điều không được suy luận:** khi write future thành công, Netty đã hoàn thành thao tác ghi theo transport semantics, **chưa chắc dữ liệu đã được peer xử lý**. Với yêu cầu bảo đảm giao hàng, cần ACK ở tầng ứng dụng, correlation ID và timeout tương ứng.
+**What you must not infer:** when a write future succeeds, Netty has completed the write per transport semantics, **not necessarily that the peer processed the data**. For delivery guarantees, implement application-layer ACKs, correlation IDs, and matching timeouts.
 
-**Hiệu năng instrumentation:** gắn listener cho mọi write nhỏ có thể tạo overhead đáng kể. Có thể đo theo batch, sampling hoặc metric ở một outbound handler dùng chung; đánh giá overhead của chính công cụ quan sát. Không log nội dung `ByteBuf` trong write listener.
+**Instrumentation cost:** attaching a listener to every tiny write can add significant overhead. Consider batching, sampling, or recording inside a shared outbound handler; measure the overhead of observability itself. Never log `ByteBuf` contents inside a write listener.
 
-## 10. Phân biệt nghẽn socket với EventLoop bị chặn
+## 10. Distinguishing Socket Congestion from a Blocked EventLoop
 
-Một Channel unwritable lâu chưa đủ chứng minh mạng chậm. Cũng có thể EventLoop không có thời gian xử lý write, codec nặng, queue producer phình to hoặc TLS mã hóa tốn CPU.
+A Channel staying unwritable for a long time does not alone prove the network is slow. The EventLoop might be starved for write processing time, codecs might be heavy, producer queues might be surging, or TLS encryption might be CPU-bound.
 
-| Hiện tượng quan sát | Các khả năng cần kiểm tra |
+| Observed Symptom | Possibilities to Check |
 |---|---|
-| Unwritable tăng, event-loop lag bình thường, peer chậm | Mạng hoặc client đọc chậm, outbound backlog |
-| Unwritable tăng **cùng** event-loop lag | Có thể EventLoop đang bận/chặn, write không được tiến hành đúng hạn |
-| App queue tăng nhưng ít Channel unwritable | Producer queue hoặc logic drain không hoạt động; chưa handoff xuống Channel |
-| Write future latency tăng nhưng outbound backlog không cao | Kiểm tra executor, codec, flush policy và thời điểm đo |
-| Pending sau flush không giảm | Network/socket congested, peer chậm, hoặc ghi không tiến triển |
-| Nhiều Channel bị nghẽn đồng thời trên một EventLoop | Điều tra tác vụ blocking/CPU trên EventLoop và các bottleneck chung |
-| Chỉ một tenant/route có reject cao | Rate limit, burst hoặc chính sách quota theo tenant/route |
-| HTTP/2 stream chậm nhưng parent Channel vẫn writable | Flow control ở cấp stream/connection; cần thêm metric protocol |
+| Unwritable rising, event-loop lag normal, slow peer | Network or slow client reader, outbound backlog |
+| Unwritable rising **alongside** event-loop lag | EventLoop may be busy/blocked, preventing timely write progress |
+| App queue growing while few Channels unwritable | Producer queue or drain logic stuck; not handing off to Channel |
+| Write future latency up while outbound backlog low | Check executors, codecs, flush policy, and measurement points |
+| Pending not dropping after flush | Congested network/socket, slow peer, or writes not making progress |
+| Many Channels congested together on one EventLoop | Investigate blocking/CPU tasks on the EventLoop and shared bottlenecks |
+| High rejections for only one tenant/route | Rate limit, burst, or per-tenant/route quota policy |
+| HTTP/2 stream stalled while parent Channel writable | Stream/connection-level flow control; add protocol metrics |
 
-### 10.1. Đo event-loop lag
+### 10.1. Measuring Event-Loop Lag
 
-Một cách là schedule một task định kỳ trên EventLoop và so sánh thời điểm thực chạy với thời điểm dự kiến. Nếu callback bị trì hoãn, event-loop lag tăng. Cần đo bằng đồng hồ đơn điệu và hẹn lịch tiếp có giới hạn; **không tạo thêm timer trên mỗi packet hoặc mỗi write**.
+One approach schedules a periodic task on the EventLoop and compares actual run time against expected deadline. If callbacks are delayed, event-loop lag climbs. Measure with a monotonic clock and bounded rescheduling; **never spawn an extra timer per packet or per write**.
 
-Pseudo-code:
+Pseudocode:
 
 ```java
-// Chạy qua một công cụ/handler được kiểm soát, không blocking.
+// Run via a controlled, nonblocking utility/handler.
 long scheduledFor = System.nanoTime() + intervalNanos;
 
 eventLoop.schedule(() -> {
     long lag = Math.max(0L, System.nanoTime() - scheduledFor);
     metrics.observeEventLoopLag(lag);
-    // Lập lịch vòng sau nếu còn chạy.
+    // Schedule next round if still running.
 }, intervalNanos, TimeUnit.NANOSECONDS);
 ```
 
-Lag thể hiện độ trễ của scheduler, không tự cho biết nguyên nhân. Khi nghi ngờ EventLoop bị block, kiểm tra flame graph, thread dump, profiling/JFR, số task đang pending và những đoạn code dùng `sleep()`, `sync()`, JDBC blocking hoặc thao tác CPU nặng.
+Lag shows scheduler delay, not its own cause. When suspecting a blocked EventLoop, inspect flame graphs, thread dumps, profiling/JFR, pending task counts, and code calling `sleep()`, `sync()`, blocking JDBC, or heavy CPU loops.
 
-### 10.2. Flush policy ảnh hưởng quan sát
+### 10.2. Flush Policy Affects Observation
 
-`write(...)` có thể đưa message vào outbound nhưng chưa yêu cầu flush; `flush()` cho phép Netty thử ghi xuống transport. Nếu ứng dụng gom write theo batch mà **không có deadline**, pending bytes có thể lớn dù mạng khỏe.
+`write(...)` enqueues messages outbound without necessarily requesting a flush; `flush()` lets Netty attempt writing to the transport. If an application batches writes **without a deadline**, pending bytes can grow even on a healthy network.
 
-Khi chẩn đoán, thu thập cả **thời gian từ lúc write đến lúc flush**, số lần flush, kích thước batch và write future latency. Không cố sửa bằng cách flush liên tục trong busy loop khi Channel unwritable.
+During diagnosis, collect **time from write to flush**, flush frequency, batch sizes, and write future latency. Do not try to fix outbound congestion by flushing in a busy loop while the Channel is unwritable.
 
-## 11. Tính đặc thù của TLS, HTTP/2, WebSocket và UDP
+## 11. Specifics of TLS, HTTP/2, WebSocket, and UDP
 
 ### 11.1. TLS
 
-`SslHandler` mã hóa plaintext thành TLS records và có state handshake/shutdown riêng. TLS encryption có thể thay đổi kích thước dữ liệu và số buffer. Đừng dùng độ dài payload ứng dụng làm ước lượng chính xác ciphertext pending trên wire.
+`SslHandler` encrypts plaintext into TLS records and manages handshake/shutdown state. TLS encryption alters data sizes and buffer counts. Never use application payload length as an exact estimate of ciphertext pending on the wire.
 
-Nên theo dõi TLS handshake latency/failures, channel active-but-not-ready và độ trễ ghi trên TLS path. Một kết nối TCP đã active nhưng TLS handshake chưa xong không nên bị gộp vào nhóm “đã sẵn sàng nhận message nghiệp vụ”.
+Track TLS handshake latency/failures, active-but-not-ready channels, and write latency along the TLS path. A TCP-active connection whose TLS handshake has not completed should not be grouped as "ready for business messages."
 
 ### 11.2. HTTP/2
 
-HTTP/2 multiplex nhiều stream trên một TCP/TLS Channel. `Channel.isWritable()` phản ánh tình trạng parent Channel; một stream có thể bị hạn chế bởi **HTTP/2 flow-control window**, kể cả khi parent vẫn writable.
+HTTP/2 multiplexes many streams onto a single TCP/TLS Channel. `Channel.isWritable()` reflects the parent Channel; an individual stream can be throttled by an **HTTP/2 flow-control window** even when the parent remains writable.
 
-Cần bổ sung quan sát:
+Add visibility into:
 
-- Active streams và thời gian stream chờ ghi.
-- Flow-control window/bytes đang chờ theo stream và connection, ở mức tổng hợp.
-- Hàng đợi response trên từng stream nếu ứng dụng có queue riêng.
-- Lỗi protocol/stream reset, response timeout.
+- Active streams and stream write wait durations.
+- Flow-control windows/pending bytes at stream and connection levels, aggregated.
+- Per-stream response queues if the application maintains separate queues.
+- Protocol/stream reset errors and response timeouts.
 
-Đừng tạo nhãn metric cho từng stream ID vì cardinality rất cao; dùng trace có sampling để điều tra từng request cụ thể.
+Never attach per-stream-ID metric labels due to extreme cardinality; use sampled tracing to debug individual requests.
 
 ### 11.3. WebSocket
 
-Kết nối WebSocket lâu dài dễ gặp slow consumer. Sau khi TLS và HTTP Upgrade thành công, frame `TextWebSocketFrame`/`BinaryWebSocketFrame` được gửi qua outbound pipeline; writability đo ở mức Channel. Một client nhận chậm có thể làm nhiều frame tồn đọng.
+Long-lived WebSocket connections are prone to slow consumers. After TLS and HTTP Upgrade complete, `TextWebSocketFrame`/`BinaryWebSocketFrame` frames flow through the outbound pipeline; writability is measured at the Channel level. One slow client can accumulate many pending frames.
 
-Cần chính sách:
+Define clear policies:
 
-- Giới hạn queue outbound theo client.
-- Có ngưỡng cảnh báo thời gian unwritable liên tục.
-- Với sự kiện có thể thay thế, coalesce/drop theo quy tắc nghiệp vụ.
-- Với message phải bảo đảm giao hàng, không âm thầm drop; chuyển sang durable queue/ACK hoặc ngắt kết nối có trạng thái rõ.
-- Đảm bảo control frames, Ping/Pong/Close và graceful shutdown không bị queue dữ liệu nghiệp vụ giữ vô thời hạn.
+- Bound outbound queues per client.
+- Alert on sustained unwritable duration.
+- For replaceable events, coalesce or drop according to business rules.
+- For guaranteed-delivery messages, never drop silently; switch to durable queues/ACKs or close the connection with explicit status.
+- Ensure control frames, Ping/Pong/Close, and graceful shutdown are not starved indefinitely behind business data queues.
 
 ### 11.4. UDP
 
-UDP không có mô hình stream TCP và kernel send buffer semantics giống nhau. `DatagramChannel` vẫn có các API outbound của Netty, nhưng **không được diễn giải writability của UDP giống hoàn toàn TCP slow-consumer detection**. UDP datagram có thể mất, đổi thứ tự hoặc bị drop do mạng/kernel; cần metric send failures, datagram rate, kích thước packet, retry/loss/ACK ứng dụng (nếu protocol có) thay vì dựa riêng trên `isWritable()`.
+UDP lacks TCP's stream model and identical kernel send-buffer semantics. `DatagramChannel` still exposes Netty's outbound APIs, yet **you must not interpret UDP writability identically to TCP slow-consumer detection**. UDP datagrams can be lost, reordered, or dropped by network/kernel; track send failures, datagram rates, packet sizes, and application retries/loss/ACKs (if supported by the protocol) instead of relying solely on `isWritable()`.
 
-## 12. Dashboard và cảnh báo có ý nghĩa
+## 12. Meaningful Dashboards and Alerts
 
-Một dashboard gợi ý cho Netty server:
+Suggested dashboard layout for a Netty server:
 
-| Hàng dashboard | Biểu đồ | Câu hỏi |
+| Dashboard Row | Panels | Question |
 |---|---|---|
-| Tổng quan kết nối | Active Channels; số/tỷ lệ unwritable | Tác động rộng hay cục bộ? |
-| Thời gian nghẽn | p50/p95/p99 duration; số đợt đang mở | Nghẽn ngắn hay kéo dài? |
-| Dữ liệu ứng dụng chờ | Queue bytes/messages, rejects/drops | Có queue không giới hạn đang tăng không? |
-| Ghi ra transport | Write failures, completion latency, flush rate | Ghi có tiến triển không? |
-| EventLoop | Lag, thread CPU và busy/blocking diagnostics | Nghẽn do I/O hay thread? |
-| TLS và protocol | Handshake failures; HTTP/2 stream waits; WebSocket slow clients | Nút nghẽn đặc thù protocol ở đâu? |
-| Tài nguyên | Heap/direct memory, GC, open connections | Hệ thống có gần ngân sách tài nguyên không? |
+| Connection overview | Active Channels; count/ratio unwritable | Is impact wide or localized? |
+| Congestion duration | p50/p95/p99 duration; open episode count | Are stalls brief or sustained? |
+| Application backlog | Queue bytes/messages, rejections/drops | Is an unbounded queue growing? |
+| Transport writes | Write failures, completion latency, flush rate | Are writes making progress? |
+| EventLoop | Lag, thread CPU, busy/blocking diagnostics | Is the bottleneck I/O or threads? |
+| TLS & protocol | Handshake failures; HTTP/2 stream waits; WebSocket slow clients | Where are protocol-specific bottlenecks? |
+| Resources | Heap/direct memory, GC, open connections | Is the system nearing resource budgets? |
 
-Ví dụ quy tắc cảnh báo **tham khảo để hiệu chỉnh**, không phải ngưỡng tuyệt đối:
+Example alerting rules **for calibration reference**, not rigid thresholds:
 
-1. Tỷ lệ Channel unwritable tăng đồng thời với p99 write completion latency trong nhiều phút.
-2. `app_queued_bytes` tăng liên tục và reject rate bắt đầu tăng.
-3. Một tỷ lệ đáng kể Channel unwritable kéo dài quá SLA gửi message.
-4. Event-loop lag vượt ngân sách latency kèm hàng đợi outbound tăng.
-5. Direct memory tăng trong khi lượng message xử lý không tăng tương ứng.
+1. Unwritable Channel ratio climbs alongside p99 write completion latency for several minutes.
+2. `app_queued_bytes` grows steadily and rejection rate starts rising.
+3. A significant percentage of Channels remain unwritable longer than the message delivery SLA.
+4. Event-loop lag exceeds latency budget alongside growing outbound queues.
+5. Direct memory climbs while processed message throughput does not increase proportionally.
 
-Khi thiết kế cảnh báo, dùng **cửa sổ thời gian** và ngưỡng tối thiểu về lưu lượng để tránh nhiễu. Không alert chỉ vì một Channel chuyển unwritable trong vài mili giây: đây có thể là tín hiệu backpressure hoàn toàn bình thường.
+When writing alerts, use **time windows** and minimum traffic thresholds to prevent noise. Never alert merely because one Channel flips unwritable for a few milliseconds: that is normal backpressure behavior.
 
-### 12.1. Ví dụ truy vấn Prometheus
+### 12.1. Example Prometheus Queries
 
-Giả sử exporter cung cấp các metric ví dụ ở mục 5, các biểu thức **minh họa**:
+Assuming the exporter exposes the example metrics from Section 5, **illustrative** expressions:
 
 ```promql
-# Tổng Channel đang unwritable
+# Total currently unwritable Channels
 sum(netty_channels_unwritable)
 
-# Tỷ lệ Channel unwritable, bảo vệ trường hợp mẫu số bằng 0
+# Unwritable Channel ratio, guarded against zero denominator
 sum(netty_channels_unwritable)
 /
 clamp_min(sum(netty_channels_active), 1)
 
-# Tốc độ chuyển sang unwritable trong 5 phút
+# Rate of transitions to unwritable over 5 minutes
 sum(rate(netty_writability_to_unwritable_total[5m]))
 
-# Tốc độ lỗi ghi trong 5 phút
+# Write failure rate over 5 minutes
 sum(rate(netty_write_failures_total[5m]))
 ```
 
-Nếu xuất histogram thời gian unwritable theo dạng Prometheus classic histogram:
+If exporting unwritable duration as a Prometheus classic histogram:
 
 ```promql
 histogram_quantile(
@@ -622,27 +622,27 @@ histogram_quantile(
 )
 ```
 
-Cần lưu ý histogram dựa trên **những đợt nghẽn đã kết thúc**. Một Channel đang nghẽn suốt 30 phút chưa hoàn tất interval nên chưa xuất hiện trong histogram completion; phải bổ sung gauge số phiên đang nghẽn và, nếu cần, thống kê **tuổi của các interval đang mở**. Nếu công cụ xuất native histogram hoặc metric khác định dạng, truy vấn cần điều chỉnh cho đúng.
+Note that the histogram only reflects **completed congestion episodes**. A Channel stuck unwritable for 30 minutes has not finished its interval and will not appear in the completion histogram; pair it with an active-unwritable gauge and, if needed, track **age of currently open intervals**. If your tooling uses native histograms or different formats, adjust queries accordingly.
 
-## 13. Bảo mật và chi phí của instrumentation
+## 13. Security and Instrumentation Cost
 
-Observability bản thân nó cũng có thể gây rủi ro:
+Observability itself introduces risks:
 
-- **Không log payload:** dữ liệu `ByteBuf` outbound có thể chứa token, thông tin cá nhân hoặc thông điệp đã giải mã TLS. Instrumentation chỉ ghi độ dài, trạng thái, thời gian và mã lỗi đã chuẩn hóa.
-- **Không dùng log sync trong EventLoop:** gọi mạng, ghi file đồng bộ hoặc format stack trace cho mọi write có thể làm chậm chính loop đang đo.
-- **Không giữ Channel/ByteBuf vô hạn:** registry metric keyed bằng Channel object mà không cleanup khi close gây memory leak.
-- **Không high-cardinality metrics:** mỗi Channel một label làm tăng RAM của metric backend và chi phí scrape.
-- **Không sampling gây thiên lệch nghiêm trọng:** nếu chỉ lấy mẫu các message thành công, sẽ bỏ qua tail latency/lỗi của những client chậm.
-- **Đảm bảo accounting idempotent:** nếu handler bị remove/Channel close, trừ gauge một lần; đừng để âm.
-- **Tách nghiệp vụ khỏi metric:** lỗi metrics exporter không được làm mất phản hồi cho client, trừ khi hệ thống có yêu cầu audit bắt buộc được thiết kế rõ.
+- **Never log payloads:** outbound `ByteBuf` data can contain tokens, PII, or TLS-decrypted messages. Instrumentation should record only lengths, states, durations, and normalized error codes.
+- **Never use synchronous logging on the EventLoop:** network calls, synchronous disk writes, or formatting stack traces on every write can stall the exact loop you are measuring.
+- **Never retain Channels/`ByteBuf` indefinitely:** metric registries keyed by Channel objects without cleanup on close cause memory leaks.
+- **Avoid high-cardinality metrics:** per-Channel labels bloat metric backend RAM and scrape cost.
+- **Avoid severely biased sampling:** sampling only successful messages misses tail latencies and errors on slow clients.
+- **Keep accounting idempotent:** when handlers are removed or Channels close, decrement gauges once; never go negative.
+- **Isolate business logic from metrics:** metric exporter failures must not drop client responses unless an explicit mandatory audit requirement dictates otherwise.
 
-Nếu muốn điều tra một kết nối cụ thể, ghi một **correlation ID** được quản lý có thời hạn trong log có sampling và quyền truy cập; tránh dùng ID đó làm label metric toàn cục.
+To investigate a specific connection, log a bounded-retention **correlation ID** in sampled, access-controlled logs; avoid turning that ID into a global metric label.
 
-## 14. Kiểm thử với EmbeddedChannel
+## 14. Testing with EmbeddedChannel
 
-`EmbeddedChannel` giúp kiểm tra logic handler và tín hiệu writability mà không cần socket thật. Với test watermark, ta có thể đưa outbound message vào hàng đợi chưa flush để làm pending bytes vượt ngưỡng, rồi flush để quan sát khả năng phục hồi.
+`EmbeddedChannel` lets you verify handler logic and writability signals without real sockets. For watermark tests, queue unflushed outbound messages to push pending bytes above the threshold, then flush to observe recovery.
 
-### 14.1. Kiểm thử chuyển trạng thái và cleanup
+### 14.1. Testing State Transitions and Cleanup
 
 ```java
 import io.netty.buffer.ByteBuf;
@@ -665,7 +665,7 @@ class WritabilityProbeTest {
                 new WriteBufferWaterMark(128, 256));
 
         try {
-            // write chưa flush: outbound pending vượt high watermark.
+            // Unflushed write: outbound pending exceeds high watermark.
             ByteBuf data = Unpooled.buffer(512).writeZero(512);
             ch.write(data);
             ch.runPendingTasks();
@@ -674,7 +674,7 @@ class WritabilityProbeTest {
             assertEquals(1L, metrics.activeUnwritable());
             assertEquals(1L, metrics.transitionsToUnwritable());
 
-            // Flush làm EmbeddedChannel nhận outbound, pending giảm.
+            // Flush causes EmbeddedChannel to accept outbound, draining pending.
             ch.flush();
             ch.runPendingTasks();
 
@@ -692,118 +692,118 @@ class WritabilityProbeTest {
 }
 ```
 
-**Giới hạn phép thử:** ở `EmbeddedChannel`, transport được mô phỏng và thường tiêu thụ outbound ngay sau flush, khác socket thật. Các assertion chứng minh wiring của sự kiện/state trong mô hình test tối giản; chưa chứng minh hành vi khi kernel send buffer đầy, TLS overhead hay mạng thật có jitter.
+**Test limitation:** in `EmbeddedChannel`, the transport is simulated and usually consumes outbound buffers immediately on flush, unlike real sockets. These assertions prove event/state wiring in a minimal harness; they do not prove behavior under full kernel send buffers, TLS overhead, or real network jitter.
 
-Các giá trị pending Netty còn phụ thuộc estimator và overhead mỗi entry. Chọn payload lớn hơn high đủ rõ để tránh phụ thuộc một số byte lẻ.
+Netty's pending values also depend on size estimators and per-entry overhead. Choose payloads clearly larger than `high` to avoid sensitivity to a few odd bytes.
 
-### 14.2. Kiểm thử Channel đóng khi vẫn unwritable
+### 14.2. Testing Channel Close While Still Unwritable
 
-Cần thêm test:
+Add tests that:
 
-1. Ghi outbound dữ liệu vượt high.
-2. Xác nhận gauge `activeUnwritable == 1`.
-3. Đóng Channel trước khi flush (hoặc remove handler theo mô hình test).
-4. Xác nhận gauge trở lại 0 và interval được kết thúc **một lần**.
-5. Giải phóng `ByteBuf` còn lại bằng `finishAndReleaseAll()`.
+1. Write outbound data exceeding `high`.
+2. Assert gauge `activeUnwritable == 1`.
+3. Close the Channel before flushing (or remove the handler in another test case).
+4. Assert the gauge returns to 0 and the interval finishes **once**.
+5. Release remaining `ByteBuf` instances via `finishAndReleaseAll()`.
 
-Nếu dùng `readOutbound()`, test đã nhận ownership của `ByteBuf`, nên phải `release()`. Không release buffer ngay sau `ch.write(buf)` nếu chưa chuyển quyền lại cho test.
+When calling `readOutbound()`, the test takes ownership of that `ByteBuf` and must `release()` it. Never release a buffer right after `ch.write(buf)` unless ownership has been returned to the test.
 
-### 14.3. Ma trận kiểm thử observability
+### 14.3. Observability Test Matrix
 
-| Kịch bản | Điều cần xác minh |
+| Scenario | What to Verify |
 |---|---|
-| Writable ban đầu | Gauge unwritable = 0 |
-| Vượt high watermark | Counter enter tăng và gauge unwritable tăng |
-| Pending giảm nhưng chưa dưới low | Chưa phát phục hồi sớm |
-| Pending dưới low | Counter recover và duration được ghi |
-| Channel đóng khi đang unwritable | Gauge không còn giá trị ma; interval kết thúc một lần |
-| Handler bị remove khi đang unwritable | Cleanup idempotent, không double-decrement |
-| Callback ở ngoài EventLoop | Có quy tắc schedule/đồng bộ phù hợp |
-| Queue app đầy | `queued_bytes` ổn định dưới quota, reject counter tăng |
-| Write future lỗi | `write_failures_total` tăng; không log raw payload |
-| Chỉ write mà không flush | Không gọi đó là network failure nếu chưa có flush |
-| HTTP/2 stream blocked | Metric stream-level chỉ ra vấn đề dù parent writable |
-| Nhiều Channel đồng thời | Không tạo label riêng từng client; metrics tổng hợp đúng |
+| Initially writable | Unwritable gauge = 0 |
+| Exceeds high watermark | Enter counter increments and unwritable gauge increments |
+| Pending drops but not below low | Does not emit premature recovery |
+| Pending drops below low | Recovery counter increments and duration is recorded |
+| Channel closes while unwritable | No ghost gauge count; interval completes once |
+| Handler removed while unwritable | Cleanup is idempotent, no double-decrement |
+| Callback outside EventLoop | Appropriate scheduling/synchronization rules followed |
+| App queue full | `queued_bytes` stays capped under quota; reject counter increments |
+| Write future fails | `write_failures_total` increments; raw payload not logged |
+| Write without flush | Not misclassified as network failure before flush occurs |
+| HTTP/2 stream blocked | Stream-level metrics show congestion even while parent is writable |
+| Many concurrent Channels | No per-client labels created; aggregate metrics accurate |
 
-## 15. Kiểm thử tích hợp và điều tra một slow consumer
+## 15. Integration Testing and Investigating a Slow Consumer
 
-Trong môi trường tích hợp có socket TCP thật, tạo một server Netty phát dữ liệu theo nhịp và một client đọc rất chậm. Các bước:
+In an integration environment with real TCP sockets, run a Netty server emitting paced data and a very slow-reading client. Steps:
 
-1. **Baseline:** peer đọc nhanh, gửi message đều, đo Channel writable, throughput, write completion latency và queue app.
-2. **Throttled client:** client chủ động đọc chậm; tăng lượng outbound có giới hạn đến khi writability chuyển false.
-3. **Backpressure activation:** khi Channel unwritable, producer dừng/giảm tốc, ứng dụng không tiếp tục đưa message mới vô hạn.
-4. **Stable pressure:** quan sát pending và queue app không vượt ngân sách, event-loop lag không tăng mất kiểm soát, không có leak.
-5. **Recovery:** client đọc lại; Channel phục hồi writable, producer tiếp tục theo hạn mức và không gửi trùng/sai thứ tự.
-6. **Timeout:** một client hoàn toàn không đọc; xác minh chiến lược đóng slow client và dọn metric/state.
-7. **Concurrent load:** hàng nghìn Channel, chỉ một nhóm slow; xem nhóm nhanh có bị ảnh hưởng bởi tài nguyên dùng chung hay không.
+1. **Baseline:** fast peer, steady message rate; measure Channel writability, throughput, write completion latency, and app queue.
+2. **Throttled client:** client deliberately reads slowly; ramp outbound load under limits until writability turns `false`.
+3. **Backpressure activation:** once unwritable, producer pauses/throttles and the application stops enqueuing unbounded messages.
+4. **Stable pressure:** observe pending and app queues stay within budget, event-loop lag stays controlled, and zero leaks occur.
+5. **Recovery:** client resumes reading; Channel recovers writability, producer resumes within rate limits without duplicates or reordering.
+6. **Timeout:** a client stops reading completely; verify slow-client close policy and metric/state cleanup.
+7. **Concurrent load:** thousands of Channels with only a subset slow; verify fast clients are not degraded by shared resource exhaustion.
 
-Khi gặp cảnh báo, có thể phân tích theo chuỗi:
+When an alert fires, follow this diagnostic tree:
 
 ```text
-Channel unwritable tăng?
+Unwritable Channels rising?
        │
-       ├── Có: ứng dụng có ngừng ghi và queue bounded?
+       ├── Yes: does the app pause writes and bound queues?
        │          │
-       │          ├── Không: sửa backpressure/admission
-       │          └── Có: kiểm tra peer/network, flush và EventLoop lag
+       │          ├── No: fix backpressure/admission
+       │          └── Yes: check peer/network, flush, and EventLoop lag
        │
-       └── Không: app queue vẫn tăng?
+       └── No: is the app queue still growing?
                   │
-                  ├── Có: producer/queue/drain chưa liên kết đúng
-                  └── Không: điều tra codec, downstream/ACK và metrics
+                  ├── Yes: producer/queue/drain wiring is broken
+                  └── No: investigate codecs, downstream/ACKs, and metrics
 ```
 
-Không nên khắc phục theo phản xạ bằng cách tăng `highWaterMark`. Tăng watermark thường chỉ cho phép giữ nhiều dữ liệu hơn, có thể làm tăng độ trễ và direct memory. Hãy xác định nút nghẽn trước, rồi đo lại bằng workload đại diện.
+Never react reflexively by raising `highWaterMark`. Raising watermarks usually just allows buffering more data, increasing latency and direct memory usage. Identify the bottleneck first, then re-measure under a representative workload.
 
-## 16. Những hiểu lầm thường gặp
+## 16. Common Misconceptions
 
-| Nhận định sai | Giải thích đúng |
+| Misconception | Accurate Explanation |
 |---|---|
-| “`isWritable() == true` nghĩa là peer đã nhận xong” | Chỉ phản ánh trạng thái writable của Channel, không phải ACK |
-| “Unwritable luôn do mạng chậm” | Cũng có thể do EventLoop bị bận, encoder/TLS, cờ writability khác hoặc flush policy |
-| “High watermark là bộ giới hạn cứng” | Netty vẫn có thể nhận write vượt ngưỡng; producer phải dừng |
-| “`bytesBeforeWritable()` là backlog tuyệt đối” | Đây là khoảng cách tới chuyển trạng thái, không phải toàn bộ pending data |
-| “Watermark đo cả queue ứng dụng” | Queue tự quản lý phải có metric riêng |
-| “Một write = một gói TCP” | TCP là byte stream; flush/packet/ACK không tương ứng một-một |
-| “Counter chuyển unwritable đủ để đo nghẽn” | Cần thêm gauge hiện tại và duration |
-| “Histogram interval cho thấy mọi Channel đang kẹt” | Interval chưa kết thúc không xuất hiện trong histogram hoàn thành |
-| “Mọi write nên log byte payload để debug” | Rò dữ liệu nhạy cảm và gây overhead |
-| “Gắn channelId làm Prometheus label là tiện” | Cardinality bùng nổ, tăng RAM/chi phí |
-| “Đóng Channel thì gauge tự giảm” | Instrumentation phải cleanup ở lifecycle phù hợp |
-| “Flush liên tục sẽ giải quyết nghẽn outbound” | Nếu peer/network chậm thì flush không tạo thêm capacity |
-| “Parent HTTP/2 writable thì mọi stream đều writable” | HTTP/2 có flow control riêng theo stream |
+| "`isWritable() == true` means the peer received everything" | Reflects only Channel writability, not an ACK |
+| "Unwritable always means a slow network" | Can also stem from a busy EventLoop, encoder/TLS, other writability flags, or flush policy |
+| "High watermark is a hard limit" | Netty can still accept writes past the threshold; producers must stop |
+| "`bytesBeforeWritable()` is total absolute backlog" | It is distance to transition, not total pending data |
+| "Watermarks include application queues" | Application-managed queues need their own metrics |
+| "One write = one TCP packet" | TCP is a byte stream; flushes/packets/ACKs are not 1:1 |
+| "Transition counter to unwritable suffices to measure stalls" | Also need current gauge and duration |
+| "Interval histograms show all stuck Channels" | Unfinished intervals do not appear in completion histograms |
+| "Every write should log byte payloads for debugging" | Exposes sensitive data and adds overhead |
+| "Using channelId as a Prometheus label is convenient" | Cardinality explodes, inflating RAM and cost |
+| "Closing the Channel auto-decrements custom gauges" | Instrumentation must clean up in the right lifecycle hooks |
+| "Flushing repeatedly fixes outbound congestion" | If peer/network is slow, flushing creates no extra capacity |
+| "HTTP/2 parent writable means all streams are writable" | HTTP/2 has independent per-stream flow control |
 
-## 17. Bài tập vận dụng
+## 17. Practice Exercise
 
-**Tình huống:** một gateway Netty phục vụ 15.000 kết nối WSS truyền telemetry. Mỗi client có queue outbound có giới hạn, TLS được xử lý bởi `SslHandler`, một số client di động chậm. Dịch vụ bắt đầu có hiện tượng p99 latency tăng và direct memory cao. Dashboard hiện chỉ có metric `active_connections` nên không xác định được nguyên nhân.
+**Scenario:** a Netty gateway serves 15,000 WSS connections streaming telemetry. Each client has a bounded outbound queue, TLS is handled by `SslHandler`, and some mobile clients are slow. The service begins showing rising p99 latency and high direct memory. The existing dashboard only exposes `active_connections`, leaving the root cause unclear.
 
-Yêu cầu thiết kế:
+Design requirements:
 
-1. Vẽ đường đi outbound từ queue ứng dụng đến `SslHandler`, transport và peer. Nêu ở đâu có thể lưu dữ liệu chờ và vì sao không cộng các giá trị tùy tiện.
-2. Định nghĩa sáu đến mười metric trọng yếu với tên, đơn vị, kiểu, điểm tăng/giảm và giới hạn label cardinality.
-3. Viết `ChannelInboundHandlerAdapter` theo dõi `channelWritabilityChanged` và duration; giải thích cleanup khi Channel đóng.
-4. Chọn low/high watermark phù hợp với số kết nối và message size, đồng thời bảo vệ queue ứng dụng bằng quota byte/message.
-5. Khi một client unwritable lâu, mô tả policy dừng producer, drop/coalesce khi được phép hoặc disconnect có kiểm soát.
-6. Đề xuất cách đo write future latency và giải thích vì sao chưa phải application ACK.
-7. Thêm kiểm tra event-loop lag và flush frequency để phân biệt network slow consumer với handler blocking.
-8. Viết test `EmbeddedChannel` cho chuyển trạng thái và đóng Channel khi unwritable.
-9. Thiết kế load test với peer đọc chậm, phục hồi, ngắt kết nối và so sánh hiệu quả trước/sau tuning.
-10. Phác thảo dashboard cùng hai alert, giải thích cách tránh cảnh báo nhiễu khi Channel chỉ unwritable vài mili giây.
+1. Diagram the outbound path from the application queue to `SslHandler`, transport, and peer. Identify where data can wait and why counts across layers must not be summed blindly.
+2. Define six to ten core metrics with names, units, types, increment/decrement points, and label cardinality limits.
+3. Write a `ChannelInboundHandlerAdapter` tracking `channelWritabilityChanged` and durations; explain cleanup on Channel close.
+4. Choose low/high watermarks suited to connection count and message sizes, while protecting the application queue with byte/message quotas.
+5. When a client stays unwritable for too long, describe policies to pause the producer, drop/coalesce when permitted, or disconnect cleanly.
+6. Propose how to measure write future latency and explain why it is not an application ACK.
+7. Add event-loop lag and flush-frequency checks to distinguish network slow consumers from blocked handlers.
+8. Write `EmbeddedChannel` tests for state transitions and closing while unwritable.
+9. Design a load test with a slow reader, recovery, and disconnect, comparing metrics before and after tuning.
+10. Sketch a dashboard with two alerts, explaining how to prevent noisy pages when Channels flip unwritable for only a few milliseconds.
 
-**Tiêu chí đạt:** metric có định nghĩa trung thực; không tạo nhãn theo từng client; không block EventLoop; không leak `ByteBuf`; khi client chậm, lượng queue có giới hạn và hệ thống còn phục vụ được client nhanh; có thể chứng minh recovery bằng test.
+**Passing criteria:** metrics have honest definitions; no per-client labels; no EventLoop blocking; no `ByteBuf` leaks; under slow clients, queues stay bounded and fast clients remain healthy; recovery is demonstrated via tests.
 
-## 18. Tổng kết
+## 18. Summary
 
-- `Channel.isWritable()` là **tín hiệu backpressure hiện tại** của Channel; không đồng nghĩa peer nhận/ACK xong.
-- `channelWritabilityChanged(...)` giúp instrument **chuyển trạng thái**; cần ghi cả gauge hiện tại và **thời gian unwritable**, đồng thời dọn gauge khi Channel đóng hoặc handler bị remove.
-- `bytesBeforeUnwritable()` và `bytesBeforeWritable()` là **khoảng cách tới chuyển trạng thái**, không phải số byte tồn đọng tuyệt đối.
-- Dữ liệu outbound có thể chờ ở queue ứng dụng, Netty outbound buffer, encoder/TLS, kernel hoặc protocol stream; **đo từng tầng đúng hợp đồng**, tránh cộng đúp.
-- Kết hợp metric Channel với queue bytes, write future latency, flush policy, EventLoop lag, direct memory và protocol flow control để tìm nguyên nhân.
-- Watermark không tự chặn write; cần bounded queue, admission control, điều tiết producer và chính sách slow consumer rõ ràng.
-- Hạn chế overhead instrumentation và cardinality; không log dữ liệu nhạy cảm hoặc chặn EventLoop.
-- Dùng `EmbeddedChannel` để chứng minh state/callback; dùng kiểm thử TCP/TLS thật để chứng minh hành vi tải và mạng.
+- `Channel.isWritable()` is the Channel's **current backpressure signal**; it does not mean the peer received or ACKed data.
+- `channelWritabilityChanged(...)` instruments **state transitions**; track both a current gauge and **unwritable duration**, and clean up gauges when the Channel closes or the handler is removed.
+- `bytesBeforeUnwritable()` and `bytesBeforeWritable()` measure **distance to state transition**, not absolute backlog bytes.
+- Outbound data can queue in application queues, Netty outbound buffers, encoders/TLS, kernel buffers, or protocol streams; **measure each layer per its contract** and avoid double-counting.
+- Combine Channel metrics with queue bytes, write future latency, flush policy, EventLoop lag, direct memory, and protocol flow control to find root causes.
+- Watermarks do not enforce write limits automatically; pair bounded queues, admission control, producer throttling, and explicit slow-consumer policies.
+- Keep instrumentation overhead and cardinality low; never log sensitive data or block the EventLoop.
+- Use `EmbeddedChannel` to prove state/callback logic; use real TCP/TLS tests to prove load and network behavior.
 
-### Tài liệu tham khảo
+### References
 
 - [Netty 4.1 — Channel](https://netty.io/4.1/api/io/netty/channel/Channel.html)
 - [Netty 4.1 — ChannelInboundHandler](https://netty.io/4.1/api/io/netty/channel/ChannelInboundHandler.html)

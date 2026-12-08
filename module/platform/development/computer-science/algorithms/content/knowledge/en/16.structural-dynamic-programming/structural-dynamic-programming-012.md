@@ -1,36 +1,36 @@
-# Truy vết khi một bước chuyển ghép nhiều bài toán con
+# Path Reconstruction When a Transition Combines Multiple Subproblems
 
-## 1. Ý tưởng: đáp án được dựng từ nhiều nhánh
+## 1. Core Idea: Answers Built from Multiple Branches
 
-Trong **quy hoạch động cấu trúc**, trạng thái lớn có thể được tạo bằng cách **ghép kết quả của hai hoặc nhiều bài toán con**. Nếu bài toán chỉ hỏi giá trị tối ưu, một bảng DP có thể đã đủ. Nhưng nếu đề yêu cầu **cấu trúc nghiệm** (cây, cách đặt ngoặc, phân hoạch, tập phần tử ở từng cây con), ta cần **truy vết quyết định ghép** và khôi phục **tất cả các nhánh con**.
+In **structural dynamic programming**, a larger state is often constructed by **combining results from two or more subproblems**. If a problem asks only for the optimal value, the DP table alone may suffice. Yet when the **actual solution structure** is required (trees, parenthesizations, partitions, vertex subsets per subtree), we must **record the merge decisions** and reconstruct **all contributing child branches**.
 
-Ví dụ:
-- Nhân chuỗi ma trận: chọn k để chia chuỗi thành **đoạn trái [i,k] và đoạn phải [k+1,j]**, sau đó ghép hai cách nhân tối ưu bằng một cặp ngoặc.
-- Tối ưu cây nhị phân: chọn một nút gốc, truy vết **cây trái và cây phải**.
-- DP trên cây có ngân sách: chia ngân sách cho **nhiều cây con**, rồi truy vết quyết định bên trong từng cây con.
-- DP trên đoạn: một bước chọn điểm tách hoặc cấu trúc ở giữa, hai đoạn còn lại đều tham gia nghiệm.
+Examples:
+- Matrix chain multiplication: choose `k` splitting the chain into **left interval `[i,k]` and right interval `[k+1,j]`**, then combine both optimal groupings with parentheses.
+- Optimal binary search tree: pick a root key, then reconstruct both **left and right subtrees**.
+- Budgeted tree DP: allocate budget across **multiple child subtrees**, then reconstruct decisions inside each child subtree.
+- Interval DP: a step selects a split point or middle root, and both remaining segments participate in the solution.
 
-Đây là khác biệt cốt lõi với việc truy vết **một tiền nhiệm** trong một đường đi hoặc một trạng thái đơn ở mỗi bước. Một nhánh không thể tự tạo cả cấu trúc cha nếu bước chuyển của cha thực sự cần nhiều con.
+This differs fundamentally from reconstructing a **single predecessor** along a linear path or single-parent chain. Following one branch cannot build the whole parent structure when the parent's transition genuinely depends on multiple children.
 
-**Quy tắc ghi nhớ:** khi một bước chuyển dùng kết quả của những trạng thái con nào, truy vết phải xác định đúng **quyết định tối ưu đã chọn** và khôi phục **toàn bộ những trạng thái con ấy**, không bỏ hoặc dùng lặp một nhánh.
+**Rule to remember:** whenever a transition combines results from multiple child states, reconstruction must identify the **chosen optimal decision** and recursively reconstruct **all of those child states**, without skipping or duplicating any branch.
 
-## 2. Mô hình tổng quát cho quy hoạch động có bước ghép
+## 2. General Model for DP with Multi-Child Merges
 
-Giả sử trạng thái s có nhiều quyết định hợp lệ d. Khi chọn d, bài toán tách thành các trạng thái con \(s_1,s_2,\ldots,s_t\). Nếu mục tiêu là tổng chi phí, truy hồi có dạng:
+Suppose state `s` has valid decisions `d`. Choosing `d` decomposes the problem into child states \(s_1,s_2,\ldots,s_t\). When minimizing total cost, the recurrence takes the form:
 
 \[
 DP[s]=\min_{d\in Decisions(s)}
 \left(localCost(s,d)+\sum_{r=1}^{t}DP[s_r]\right).
 \]
 
-Nếu tối đa hóa, thay min bằng max. Nếu bài toán đếm hoặc dùng hàm tổng hợp khác, phép kết hợp có thể không phải phép cộng; do đó công thức trên là **một mô hình thường gặp**, không phải công thức cho mọi DP cấu trúc.
+For maximization, replace `min` with `max`. For counting or other aggregation operators, combination need not be addition; thus the formula above is a **common pattern**, not universal for all structural DPs.
 
-Muốn khôi phục nghiệm, có thể lưu **decision[s]** là một d đạt tối ưu khi tính DP[s]. Quyết định này phải chứa đủ dữ liệu để xác định:
-1. Các trạng thái con nào được sử dụng.
-2. Tham số dành cho từng con (ví dụ khoảng chỉ số, ngân sách được cấp, trạng thái cha–con).
-3. Cách ghép các nghiệm con thành nghiệm tại s.
+To reconstruct a solution, store **`decision[s]`** as a choice `d` achieving the optimum for `DP[s]`. That decision must provide enough information to determine:
+1. Which child states are used.
+2. Parameters passed to each child (index ranges, allocated budgets, parent–child flags).
+3. How child solutions combine into the solution at `s`.
 
-Giả mã tổng quát:
+General pseudocode:
 
 ~~~text
 reconstruct(state):
@@ -47,77 +47,77 @@ reconstruct(state):
     return combine(state, decision, pieces)
 ~~~
 
-Ở đây **children có thể gồm hai, ba hoặc nhiều trạng thái**, chứ không chỉ một tiền nhiệm. Một lời giải đệ quy đúng cần điều kiện dừng và cần đảm bảo các trạng thái con **nhỏ hơn trạng thái cha** hoặc cấu trúc phụ thuộc không có chu trình.
+Here **`children` can contain two, three, or more states**, not just a single predecessor. Correct recursion requires base cases and ensuring every child state is **strictly smaller than the parent** or dependencies are acyclic.
 
-**Giới hạn của phương pháp cộng nghiệm con:** sau khi cố định d, các bài toán con phải thực sự độc lập về những tương tác còn lại. Nếu chúng dùng chung tài nguyên hoặc có ràng buộc qua biên, các thông tin ảnh hưởng lẫn nhau phải được mã hóa trong trạng thái/quyết định. Không thể tùy tiện cộng các giá trị tối ưu riêng rẽ rồi cho rằng nghiệm ghép vẫn hợp lệ.
+**Limitation of summing child solutions:** once `d` is fixed, the child subproblems must be genuinely independent regarding remaining interactions. If they share resources or interact across boundaries, any shared constraint must be captured inside the state/decision. You cannot blindly sum isolated subproblem optima and assume the combined solution stays valid.
 
-## 3. Bài toán mẫu: đặt ngoặc tối ưu khi nhân chuỗi ma trận
+## 3. Worked Problem: Optimal Parenthesization for Matrix Chain Multiplication
 
-### 3.1. Đề bài
+### 3.1. Problem Statement
 
-Có n ma trận \(A_1,A_2,\ldots,A_n\) cần nhân theo **đúng thứ tự đã cho**. Ma trận A_i có kích thước \(p_{i-1}\times p_i\). Tính chất kết hợp cho phép thay đổi cách **đặt ngoặc**:
+Given `n` matrices \(A_1,A_2,\ldots,A_n\) to multiply in their **given order**. Matrix \(A_i\) has dimensions \(p_{i-1}\times p_i\). Associativity allows changing **parenthesization**:
 
 \[
 (A_1A_2)A_3=A_1(A_2A_3),
 \]
 
-nhưng không được hoán đổi thứ tự ma trận tùy ý. Cách đặt ngoặc ảnh hưởng rất lớn tới tổng số phép nhân vô hướng.
+without reordering matrices. Parenthesization strongly affects total scalar multiplications.
 
-Theo thuật toán nhân ma trận cơ bản, nhân ma trận kích thước a×b với ma trận b×c tốn **a·b·c phép nhân vô hướng**. Ta cần tìm cách đặt ngoặc có **tổng chi phí nhỏ nhất**; bài toán này không yêu cầu thực sự nhân các ma trận.
+Under standard matrix multiplication, multiplying an `a×b` matrix by a `b×c` matrix takes **`a·b·c` scalar multiplications**. Find a parenthesization with **minimum total cost**; actually multiplying matrix entries is not required.
 
-Ví dụ:
+Example:
 
-| Ma trận | Kích thước |
+| Matrix | Dimensions |
 |---|---|
 | A1 | 10 × 30 |
 | A2 | 30 × 5 |
 | A3 | 5 × 60 |
 
-- Cách \((A_1A_2)A_3\): nhân A1 với A2 tốn 10·30·5=**1.500**; nhân tích 10×5 với A3 tốn 10·5·60=**3.000**; tổng **4.500**.
-- Cách \(A_1(A_2A_3)\): nhân A2 với A3 tốn 30·5·60=**9.000**; nhân A1 với tích 30×60 tốn 10·30·60=**18.000**; tổng **27.000**.
+- Grouping \((A_1A_2)A_3\): `A1×A2` takes `10·30·5=1,500`; multiplying that `10×5` product by `A3` takes `10·5·60=3,000`; total **4,500**.
+- Grouping \(A_1(A_2A_3)\): `A2×A3` takes `30·5·60=9,000`; multiplying `A1` by that `30×60` product takes `10·30·60=18,000`; total **27,000**.
 
-Hai kết quả toán học giống nhau và cùng kích thước 10×60, nhưng tổng phép tính khác nhau. Nếu chỉ trả số 4.500, ta mới giải được phần **giá trị tối ưu**; muốn lập kế hoạch nhân thì phải trả **cây đặt ngoặc**.
+Both yield the same `10×60` mathematical product, yet operation counts differ drastically. Returning only `4,500` solves just the **optimal value**; planning the execution requires returning the **parenthesization tree**.
 
-### 3.2. Quy ước chỉ số và trạng thái
+### 3.2. Indexing Convention and State
 
-Dùng **chỉ số 0-based trong DP**:
-- Mảng dimensions/p có n+1 số nguyên dương, p[0],...,p[n].
-- A1 có kích thước p[0]×p[1], A2 là p[1]×p[2], v.v.
-- Trạng thái [i,j], với \(0\le i\le j<n\), đại diện chuỗi **A(i+1) ... A(j+1)**.
-- Tích của cả đoạn [i,j] luôn có kích thước \(p[i]\times p[j+1]\), không phụ thuộc cách đặt ngoặc.
+Using **0-based indexing in DP**:
+- Dimension array `dimensions`/`p` has `n+1` positive integers `p[0],...,p[n]`.
+- `A1` has size `p[0]×p[1]`, `A2` is `p[1]×p[2]`, and so on.
+- State `[i,j]`, with \(0\le i\le j<n\), represents the subchain **`A(i+1) ... A(j+1)`**.
+- The product of `[i,j]` always has size \(p[i]\times p[j+1]\), regardless of internal parenthesization.
 
-Định nghĩa:
+Define:
 
 \[
-cost[i][j]=\text{số phép nhân vô hướng tối thiểu để tính tích đoạn [i,j]}.
+cost[i][j]=\text{minimum scalar multiplications to compute the product of }[i,j].
 \]
 
-Nếu i=j thì chỉ có một ma trận, không cần nhân:
+When `i=j`, there is a single matrix requiring no multiplication:
 
 \[
 cost[i][i]=0.
 \]
 
-### 3.3. Chọn điểm chia k và ghép cả hai phía
+### 3.3. Choosing Split `k` and Combining Both Sides
 
-Với i<j, mọi cách đặt ngoặc của đoạn [i,j] đều có một **phép nhân cuối cùng**. Phép ấy phải tách tại một vị trí k:
+For `i<j`, every parenthesization of `[i,j]` has a **final multiplication** splitting at some index `k`:
 
 \[
 i\le k<j.
 \]
 
-Hai tích dùng để thực hiện phép nhân cuối:
-- **Trái:** đoạn [i,k], kích thước \(p[i]\times p[k+1]\).
-- **Phải:** đoạn [k+1,j], kích thước \(p[k+1]\times p[j+1]\).
+The two intermediate products multiplied at the end are:
+- **Left:** interval `[i,k]`, dimensions \(p[i]\times p[k+1]\).
+- **Right:** interval `[k+1,j]`, dimensions \(p[k+1]\times p[j+1]\).
 
-Chi phí phép nhân cuối là \(p[i]\cdot p[k+1]\cdot p[j+1]\). Vì hai đoạn con đều phải được tính, chi phí của lựa chọn k:
+The final multiplication costs \(p[i]\cdot p[k+1]\cdot p[j+1]\). Since both subintervals must be computed, choosing `k` costs:
 
 \[
 candidate(i,k,j)=cost[i][k]+cost[k+1][j]
 +p[i]p[k+1]p[j+1].
 \]
 
-Lấy nhỏ nhất trên mọi điểm chia:
+Taking the minimum over all splits:
 
 \[
 \boxed{
@@ -126,43 +126,43 @@ cost[i][j]=\min_{i\le k<j}
 }
 \]
 
-**Không được chỉ lấy min của hai con.** Điểm k không chọn một trong hai nhánh để bỏ nhánh còn lại: nó xác định **hai nhánh đều phải được giải**, cộng thêm chi phí ghép cuối.
+**Never take only the min of the two children.** `k` does not discard one branch in favor of the other: it requires solving **both branches**, plus adding the final merge cost.
 
-### 3.4. Lưu quyết định split[i][j]
+### 3.4. Storing Decision `split[i][j]`
 
-Trong khi tìm cost[i][j], lưu thêm:
+While computing `cost[i][j]`, record:
 
 \[
 split[i][j]=k^*
 \]
 
-là vị trí k cho chi phí nhỏ nhất. Tại trạng thái lá i=j, không cần đọc split[i][i].
+where `k^*` achieves the minimum cost. At leaves `i=j`, `split[i][i]` is never read.
 
-Nếu nhiều k cùng đạt chi phí tối ưu, có thể chọn một k theo tie-break rõ ràng. Ví dụ **duyệt k tăng dần, chỉ cập nhật khi chi phí giảm nghiêm ngặt**, thì khi hòa giữ **k nhỏ nhất**. Lưu một quyết định là đủ để khôi phục **một** cách đặt ngoặc tối ưu.
+If multiple `k` tie in cost, pick one via an explicit tie-breaking policy. Scanning **`k` ascending and updating only on strict decrease** keeps the **smallest `k`** on ties. Storing one decision per state suffices to reconstruct **one** optimal parenthesization.
 
-**Ý nghĩa của split:** split[i][j] là **ranh giới giữa hai nhóm ma trận**, không phải chỉ số ma trận được bỏ ra khỏi phép nhân. Sau khi chọn k, vẫn cần mọi ma trận trong đoạn [i,j].
+**Meaning of `split`:** `split[i][j]` is the **boundary between two matrix groups**, not an excluded matrix index. After choosing `k`, every matrix in `[i,j]` still participates.
 
-## 4. Chứng minh tính đúng của công thức và quyết định lưu
+## 4. Proof of Correctness for Recurrence and Stored Decisions
 
-Chứng minh bằng quy nạp theo độ dài đoạn L=j−i+1.
+Proof by induction on interval length `L=j−i+1`.
 
-**Cơ sở L=1:** một ma trận không cần phép nhân ma trận, nên cost[i][i]=0 chính xác.
+**Base case `L=1`:** a single matrix needs no matrix multiplication, so `cost[i][i]=0` is exact.
 
-**Giả thuyết:** mọi đoạn ngắn hơn L đã có chi phí tối thiểu đúng.
+**Hypothesis:** all intervals shorter than `L` have exact minimum costs.
 
-**Bước quy nạp:** xét một cách đặt ngoặc bất kỳ của chuỗi A(i+1)...A(j+1). Phép nhân cuối cùng của cách đặt ngoặc đó chia chuỗi thành hai đoạn liên tiếp [i,k] và [k+1,j] với một k hợp lệ.
+**Inductive step:** consider any parenthesization of `A(i+1)...A(j+1)`. Its final multiplication splits the chain into contiguous intervals `[i,k]` and `[k+1,j]` for some valid `k`.
 
-Nếu cấu trúc của đoạn trái chưa tối ưu cho [i,k], ta thay nó bằng cấu trúc tốt nhất của đoạn ấy. **Kích thước tích trái không đổi** vì thứ tự và tập ma trận không đổi, nên phép nhân với đoạn phải vẫn hợp lệ; tổng chi phí sẽ giảm. Điều này mâu thuẫn với giả thiết cấu trúc gốc tối ưu. Lập luận tương tự cho đoạn phải.
+If the left subtree is not optimal for `[i,k]`, replacing it with an optimal grouping for `[i,k]` **leaves the left product dimensions unchanged** because matrix order and membership stay fixed, keeping the final multiplication valid while strictly lowering total cost—contradicting optimality of the original tree. The same holds for the right interval.
 
-Vì vậy, khi cố định k, nghiệm tối ưu phải dùng **hai nghiệm con tối ưu** cộng chi phí nhân cuối. Xét mọi k là xét mọi loại phép nhân cuối có thể xảy ra; lấy min cho đúng giá trị tối ưu của đoạn [i,j].
+Thus for any fixed `k`, an optimal parenthesization uses **optimal solutions for both subintervals** plus the final multiplication cost. Trying all `k` covers every possible final multiplication; taking the minimum yields `cost[i][j]` accurately.
 
-Khi tính min, split[i][j] lưu một k đạt min; truy vết theo split ghép những cấu trúc con tối ưu nên cũng trả **một cấu trúc tối ưu toàn đoạn**.
+Saving an achieving `k` in `split[i][j]` ensures reconstruction combines optimal subtrees, thereby returning **an optimal structure for the entire interval**.
 
-**Điều kiện ghép hợp lệ:** việc thay cấu trúc con không làm đổi kích thước ma trận trung gian. Trong các bài toán cấu trúc khác, muốn dùng phép thay thế tối ưu tương tự phải chứng minh rằng nghiệm con mới còn **tương thích với phần ngoài**; đây không phải điều tự động đúng với mọi trạng thái được đặt ra.
+**Valid substitution condition:** replacing a subinterval's solution never alters intermediate matrix dimensions. In other structural DP problems, applying a similar exchange argument requires proving any swapped child solution remains **compatible with the outside context**—a property that never holds automatically without checking state sufficiency.
 
-## 5. Điền bảng đúng thứ tự
+## 5. Filling the Table in Dependency Order
 
-Tại [i,j], tất cả [i,k] và [k+1,j] đều **ngắn hơn [i,j]**. Vì thế tính các đoạn theo **độ dài tăng dần**:
+At `[i,j]`, both `[i,k]` and `[k+1,j]` are **strictly shorter than `[i,j]`**. Therefore, compute intervals in **increasing length order**:
 
 ~~~text
 for length = 2 .. n:
@@ -181,38 +181,38 @@ for length = 2 .. n:
         cost[i][j] = best
 ~~~
 
-Trước các vòng lặp, đặt cost[i][i]=0. Khi đang tính một đoạn dài L, mọi đoạn con được tham chiếu có độ dài nhỏ hơn L và đã được tính. Đây là **bất biến** đảm bảo bảng không dùng giá trị chưa khởi tạo.
+Before the loops, set `cost[i][i]=0`. While computing an interval of length `L`, every referenced subinterval has length `< L` and is already finalized—the **invariant** preventing reads of uninitialized cells.
 
-Số đoạn (i,j) là O(n²). Mỗi đoạn xét tới O(n) điểm chia k; vì vậy tổng thời gian tính bảng là **O(n³)**, bộ nhớ cho cost và split là **O(n²)**.
+There are `O(n²)` intervals `(i,j)`, each testing up to `O(n)` splits `k`; table construction takes **`O(n³)` time** and `cost`/`split` take **`O(n²)` space**.
 
-Không thể chỉ “duyệt ngược từ hàng cuối” khi chưa có split: trước hết phải xây bảng theo đúng quan hệ phụ thuộc, sau đó mới tiến hành truy vết.
+You cannot "backtrack from the last row" without `split`: first populate DP tables in dependency order, then reconstruct.
 
-## 6. Ví dụ tính ba ma trận và dựng cây nghiệm
+## 6. Three-Matrix Walkthrough and Tree Construction
 
-Với \(p=[10,30,5,60]\), có n=3 ma trận.
+With \(p=[10,30,5,60]\), `n=3` matrices.
 
-Chi phí đoạn dài 2:
-- cost[0][1]=10·30·5=**1.500**, split[0][1]=0.
-- cost[1][2]=30·5·60=**9.000**, split[1][2]=1.
+Length-2 intervals:
+- `cost[0][1]=10·30·5=1,500`, `split[0][1]=0`.
+- `cost[1][2]=30·5·60=9,000`, `split[1][2]=1`.
 
-Đoạn [0,2]:
-- k=0: cost[0][0]+cost[1][2]+10·30·60 =0+9000+18000=**27000**.
-- k=1: cost[0][1]+cost[2][2]+10·5·60 =1500+0+3000=**4500**.
+Interval `[0,2]`:
+- `k=0`: `cost[0][0]+cost[1][2]+10·30·60 = 0+9000+18000 = 27000`.
+- `k=1`: `cost[0][1]+cost[2][2]+10·5·60 = 1500+0+3000 = 4500`.
 
-Chọn split[0][2]=**1**, cost[0][2]=**4500**.
+Select `split[0][2]=1`, `cost[0][2]=4500`.
 
-| Đoạn | cost | split |
+| Interval | `cost` | `split` |
 |---|---:|---:|
-| [0,0], [1,1], [2,2] | 0 | Không có |
-| [0,1] | 1500 | 0 |
-| [1,2] | 9000 | 1 |
-| [0,2] | **4500** | **1** |
+| `[0,0], [1,1], [2,2]` | 0 | None |
+| `[0,1]` | 1500 | 0 |
+| `[1,2]` | 9000 | 1 |
+| `[0,2]` | **4500** | **1** |
 
-Bắt đầu truy vết tại [0,2]:
-1. split[0][2]=1, nên tạo **hai** nhánh: trái [0,1] và phải [2,2].
-2. Nhánh trái [0,1] có split=0, tách thành [0,0] và [1,1].
-3. Ba lá [0,0], [1,1], [2,2] tương ứng A1, A2, A3.
-4. Ghép [0,0] với [1,1] thành (A1 * A2); sau đó ghép cấu trúc ấy với A3.
+Reconstruct starting from `[0,2]`:
+1. `split[0][2]=1`, spawning **two** branches: left `[0,1]` and right `[2,2]`.
+2. Left branch `[0,1]` has `split=0`, splitting into `[0,0]` and `[1,1]`.
+3. Leaves `[0,0]`, `[1,1]`, `[2,2]` emit `A1`, `A2`, `A3`.
+4. Combine `[0,0]` and `[1,1]` into `(A1 * A2)`; then combine that with `A3`.
 
 ~~~text
 [0,2], split=1
@@ -221,15 +221,15 @@ Bắt đầu truy vết tại [0,2]:
 │   └── [1,1] -> A2
 └── [2,2] -> A3
 
-Cây đặt ngoặc: ((A1 * A2) * A3)
-Chi phí tối thiểu: 4500
+Parenthesization tree: ((A1 * A2) * A3)
+Minimum cost: 4500
 ~~~
 
-Nếu chỉ truy vết nhánh [0,1] và bỏ [2,2], đầu ra sẽ thiếu A3. Nếu đi cả hai nhánh nhưng đảo thứ tự ghép thành A3 * (A1*A2), ta đã **đổi thứ tự ma trận**, không hợp lệ với bài toán đã cho.
+Reconstructing only `[0,1]` while dropping `[2,2]` omits `A3`. Reconstructing both branches in swapped order `A3 * (A1*A2)` **reorders the matrices**, violating the specification.
 
-## 7. Thuật toán truy vết cây nhị phân
+## 7. Binary Tree Reconstruction Algorithm
 
-Một hàm build(i,j) tái tạo **toàn bộ tích đoạn [i,j]**:
+Function `build(i,j)` reconstructs **the entire product of `[i,j]`**:
 
 ~~~text
 build(i, j):
@@ -242,24 +242,24 @@ build(i, j):
     return "(" + left + " * " + right + ")"
 ~~~
 
-Điểm khác nhau so với truy vết một tiền nhiệm là dòng gọi **cả build(i,k) và build(k+1,j)**. Hàm không chỉ “đi theo split”; nó dùng split để xác định **hai đoạn con**.
+Unlike single-predecessor backtracking, this invokes **both `build(i,k)` and `build(k+1,j)`**. It does not merely "follow `split` along a line"; it uses `split` to branch into **two subintervals**.
 
-**Bất biến truy vết:** build(i,j) phải xuất chính xác các ma trận A(i+1),...,A(j+1), mỗi ma trận **đúng một lần và đúng thứ tự**, với chi phí bằng cost[i][j]. Cơ sở i=j xuất một lá; trường hợp i<j ghép hai đoạn liên tiếp, không giao nhau và bao trùm toàn đoạn, nên giữ được bất biến.
+**Reconstruction invariant:** `build(i,j)` emits `A(i+1),...,A(j+1)`, each **once and in order**, with evaluated cost equal to `cost[i][j]`. Base `i=j` emits one leaf; for `i<j`, combining two contiguous disjoint halves spanning `[i,j]` preserves the invariant.
 
-Mọi split hợp lệ thỏa i≤k<j, hai con ngắn hơn cha, do đó truy vết kết thúc. Cây tạo ra có n lá và n−1 nút trong; vì vậy có **2n−1 lời gọi build**. Số nút truy vết là O(n); chi phí sinh văn bản còn phụ thuộc số chữ số trong các nhãn A1,..,An. Độ sâu ngăn xếp phụ thuộc hình dạng cây, có thể là O(n) khi cây lệch.
+Every valid split satisfies `i≤k<j`, making both children strictly shorter than the parent so recursion terminates. The tree has `n` leaves and `n−1` internal nodes, making **`2n−1` calls to `build`**. Reconstruction visits `O(n)` tree nodes; string output size also depends on digit counts in `A1..An`. Call-stack depth matches tree height, up to `O(n)` for skewed trees.
 
-Nếu chỉ cần một nghiệm, lưu một split tại mỗi đoạn là đủ. Nếu phải liệt kê **tất cả** cách đặt ngoặc tối ưu, một split duy nhất không đủ khi nhiều k có cùng chi phí.
+If only one solution is needed, one `split` per interval suffices. To list **all** optimal parenthesizations, a single `split` is insufficient whenever multiple `k` tie for minimum cost.
 
-## 8. Chương trình Java 17+ đầy đủ
+## 8. Complete Java 17+ Program
 
-Chương trình sau:
-- Tính bảng chi phí tối thiểu và bảng split.
-- Khôi phục cách đặt ngoặc bằng **đệ quy trên cả hai nhánh**.
-- Ghi **trace theo thứ tự preorder**: cha trước, sau đó con trái, sau đó con phải.
-- Xử lý một ma trận, các trường hợp hòa và hai bộ dữ liệu mẫu.
-- Dùng Math.addExact, Math.multiplyExact để báo tràn long khi chi phí vượt kiểu số.
+The program below:
+- Computes minimum cost and `split` tables.
+- Reconstructs parenthesization via **recursion on both branches**.
+- Records a **preorder trace**: parent first, then left child, then right child.
+- Exercises single matrix, tied costs, and two classic sample inputs.
+- Uses `Math.addExact` and `Math.multiplyExact` to catch `long` overflow.
 
-Lưu tệp **MultiSubproblemTraceDemo.java**:
+Save as **`MultiSubproblemTraceDemo.java`**:
 
 ~~~java
 import java.util.ArrayList;
@@ -324,7 +324,7 @@ public final class MultiSubproblemTraceDemo {
                             Math.addExact(cost[i][k], cost[k + 1][j]),
                             multiply);
 
-                    // Duyệt k tăng; nếu hòa giữ k nhỏ hơn.
+                    // Ascending k; on ties keep smaller k.
                     if (bestK == -1 || candidate < best) {
                         best = candidate;
                         bestK = k;
@@ -373,7 +373,7 @@ public final class MultiSubproblemTraceDemo {
 }
 ~~~
 
-Biên dịch và chạy bằng JDK 17 trở lên:
+Compile and run with JDK 17 or later:
 
 ~~~bash
 javac -encoding UTF-8 MultiSubproblemTraceDemo.java
@@ -397,74 +397,74 @@ Tie: cost=16 order=(A1 * (A2 * A3))
 One matrix: cost=0 order=A1
 ~~~
 
-### Giải thích kết quả
+### Explaining the Output
 
-**Ví dụ ba ma trận:** split[0][2]=1, nên hai nhánh [0,1] và [2,2] đều được truy vết. Kết quả \(((A1 * A2) * A3)\), chi phí **4500**.
+**Three-matrix example:** `split[0][2]=1`, so both `[0,1]` and `[2,2]` are reconstructed. Result is `((A1 * A2) * A3)` with cost **4500**.
 
-**Ví dụ sáu ma trận:** mảng dimensions=[30,35,15,5,10,20,25] biểu diễn sáu ma trận, chi phí tối ưu là **15125**. Cách đặt ngoặc in ra là \(((A1 * (A2 * A3)) * ((A4 * A5) * A6))\).
+**Six-matrix example:** `dimensions=[30,35,15,5,10,20,25]` describes six matrices with optimal cost **15125** and parenthesization `((A1 * (A2 * A3)) * ((A4 * A5) * A6))`.
 
-**Tie:** dimensions=[2,2,2,2] cho ba ma trận 2×2; cả hai cách đặt ngoặc có chi phí 16. Vì duyệt k tăng, giữ lựa chọn đầu khi hòa, nên chọn k=0 ở đoạn gốc và xuất **(A1 * (A2 * A3))**.
+**Tie:** `dimensions=[2,2,2,2]` defines three `2×2` matrices; both groupings cost 16. Because ascending `k` keeps the first choice on ties, `k=0` is picked at the root, outputting `(A1 * (A2 * A3))`.
 
-**One matrix:** dimensions=[12,18] biểu diễn chỉ một ma trận A1, không cần phép nhân, nên minCost=0 và order=A1.
+**One matrix:** `dimensions=[12,18]` represents a single matrix `A1`, requiring no multiplication (`minCost=0`, `order=A1`).
 
-**Giới hạn và an toàn:**
-- Hàm từ chối null, mảng có ít hơn hai kích thước hoặc kích thước không dương.
-- Mã **không thực sự nhân ma trận**, chỉ tìm kế hoạch và số phép nhân vô hướng.
-- Math.multiplyExact và Math.addExact báo tràn long thay vì tạo chi phí âm/sai; ở đầu vào cực lớn, một **ứng viên** có thể tràn dù một phương án khác còn biểu diễn được, nên ứng dụng muốn hỗ trợ miền rất lớn cần dùng BigInteger hoặc xử lý giới hạn đặc biệt.
-- Kích thước bảng n×n có thể gây thiếu RAM nếu n quá lớn. Dùng StringBuilder để ghép văn bản theo cây, tránh tạo quá nhiều chuỗi trung gian.
-- Các khoảng [i,j] và split k trong trace là **0-based**, nhưng nhãn A1,...,An là **1-based**.
+**Limits and safety:**
+- Rejects `null`, arrays with fewer than two dimensions, or non-positive dimensions.
+- **Does not multiply actual matrices**, only computes the optimal plan and scalar multiplication count.
+- `Math.multiplyExact` and `Math.addExact` catch `long` overflow instead of returning negative/wrong costs; on huge inputs, an overflowing non-optimal **candidate** can fail even when another plan fits in `long`, so huge ranges require `BigInteger` or tighter input bounds.
+- `n×n` tables can exhaust RAM if `n` is huge. `StringBuilder` avoids repeated intermediate string copies during tree output.
+- Intervals `[i,j]` and splits `k` in `trace` are **0-based**, while printed labels `A1,...,An` are **1-based**.
 
-## 9. Truy vết tree DP khi có nhiều hơn hai con
+## 9. Reconstructing Tree DP with More Than Two Children
 
-Bài toán nhân ma trận có hai con tại mỗi nút trong. Với **DP trên cây**, một nút u có thể có nhiều con \(c_1,c_2,\ldots,c_d\), và nghiệm ở u cần kết hợp **mọi cây con liên quan**.
+Matrix chain multiplication has two children per internal node. In **tree DP**, a node `u` can have any number of children \(c_1,c_2,\ldots,c_d\), and `u`'s solution combines **all relevant child subtrees**.
 
-Xét bài đơn giản: nút gốc R có hai cây con X,Y; có ngân sách B=2 phải chia giữa chúng. Khi đã cố định lựa chọn tại R, các cây con độc lập. Giả sử thưởng tốt nhất khi cấp **không quá b** đơn vị ngân sách là:
+Simple example: root `R` has two subtrees `X, Y` and budget `B=2` to divide between them. Once `R`'s own choice is fixed, the subtrees are independent. Suppose the best reward for **at most `b`** budget units is:
 
-| Ngân sách tối đa b | X | Y |
+| Max budget `b` | `X` | `Y` |
 |---:|---:|---:|
 | 0 | 0 | 0 |
 | 1 | 6 | 5 |
 | 2 | 7 | 9 |
 
-Để dùng ngân sách tổng 2:
-- Cấp X=0, Y=2 → 0+9=9.
-- Cấp X=1, Y=1 → 6+5=**11**.
-- Cấp X=2, Y=0 → 7+0=7.
+To spend total budget 2:
+- Allocate `X=0, Y=2` → `0+9=9`.
+- Allocate `X=1, Y=1` → `6+5=`**11**.
+- Allocate `X=2, Y=0` → `7+0=7`.
 
-Phương án tốt nhất là **11**, với quyết định phân bổ \((b_X,b_Y)=(1,1)\). Truy vết ở R phải:
-1. Đọc phân bổ X=1, Y=1.
-2. Truy vết nghiệm của **X với ngân sách 1**.
-3. Truy vết nghiệm của **Y với ngân sách 1**.
-4. Ghép hai nghiệm ấy thành nghiệm ở R.
+Best total is **11**, with allocation \((b_X,b_Y)=(1,1)\). Reconstruction at `R` must:
+1. Read allocation `X=1, Y=1`.
+2. Reconstruct **`X` with budget 1**.
+3. Reconstruct **`Y` with budget 1**.
+4. Combine both into `R`'s solution.
 
-**Sai lầm 1:** cấp toàn bộ B=2 cho **mỗi** con, làm tổng ngân sách vượt 2.
+**Mistake 1:** giving full `B=2` to **every** child, exceeding total budget 2.
 
-**Sai lầm 2:** chọn X=1 và quên truy vết Y=1, làm kết quả chỉ có một nửa đóng góp.
+**Mistake 2:** reconstructing `X=1` and forgetting `Y=1`, losing half the solution.
 
-### Ghép lần lượt các con và lưu quyết định trung gian
+### Merging Children Sequentially and Saving Intermediate Decisions
 
-Với d con, ta có thể ghép từng con vào DP tiền tố:
+With `d` children, merge one child at a time via prefix DP:
 
 \[
-merge[t][b]=\text{thưởng lớn nhất khi dùng t con đầu, tổng ngân sách không quá b}.
+merge[t][b]=\text{maximum reward using the first }t\text{ children with total budget at most }b.
 \]
 
-Cơ sở merge[0][b]=0. Với con thứ t (1-based):
+Base `merge[0][b]=0`. For the `t`-th child (1-based):
 
 \[
 merge[t][b]=\max_{0\le x\le b}
 \left(merge[t-1][b-x]+child_t[x]\right).
 \]
 
-Ở bước t, **x** là ngân sách cấp cho con thứ t. Khi cập nhật merge[t][b], lưu thêm:
+At step `t`, **`x`** is the budget allocated to child `t`. Whenever updating `merge[t][b]`, record:
 
 \[
 allocation[t][b]=x^*
 \]
 
-là một lựa chọn đạt tối ưu.
+as an optimal allocation choice.
 
-Truy vết sau khi đã ghép d con:
+Reconstruction after merging all `d` children:
 
 ~~~text
 remaining = B
@@ -474,132 +474,132 @@ for t = d down to 1:
     remaining = remaining - x
 ~~~
 
-Nếu cần xuất các cây con theo thứ tự 1..d, có thể lưu nghiệm rồi đảo các phần hoặc sắp theo chỉ số con; nội dung trả về phải đầy đủ và nhất quán.
+If children must be emitted in `1..d` order, collect pieces and reverse or sort by child index; the returned pieces must be complete and consistent.
 
-**Vì sao lưu allocation theo từng bước t?** Biết merge[d][B] và allocation[d][B] chỉ giải thích phần ngân sách của **con cuối**. Ta còn phải biết cách phân bổ phần dư cho d−1 con trước, nên cần thông tin ở trạng thái merge[d−1][remaining], rồi tiếp tục tới merge[1].
+**Why store `allocation` for every step `t`?** Knowing `merge[d][B]` and `allocation[d][B]` reveals only the budget of the **last child**. We still need the split of remaining budget across the first `d−1` children, requiring `merge[d−1][remaining]`, and so on back to `merge[1]`.
 
-Một phiên bản đơn giản thử x=0..b cho mỗi con mất O(B²) cho mỗi phép ghép; tổng trên n nút cây có thể được chặn thô bởi O(nB²) thời gian. Bộ nhớ còn tùy số bảng trung gian và các quyết định được lưu để truy vết, thường có thể là O(nB) trong mô hình mỗi cạnh ghép một lần.
+Trying `x=0..b` per child takes `O(B²)` per merge; across `n` tree nodes, a coarse upper bound is `O(nB²)` time. Space depends on intermediate tables and saved decisions, commonly `O(nB)` when one table is stored per edge merge.
 
-### Khi lựa chọn tại cha ảnh hưởng đến con
+### When Parent Choices Affect Children
 
-Không phải mọi cây con đều độc lập ngay từ đầu. Ví dụ: “chỉ được chọn con nếu đã chọn cha” hoặc “không được chọn hai đỉnh kề nhau”. Khi đó, trạng thái DP của con phải ghi đúng **tình trạng cha** hoặc những thông tin biên cần thiết.
+Not all subtrees are independent upfront. For example: "a child may be chosen only if its parent is chosen" or "no two adjacent vertices may both be chosen". Child DP states must then explicitly index the **parent's state** or boundary condition.
 
-Truy vết phải truyền đúng trạng thái con đã được chọn trong công thức, không chỉ truyền ngân sách. Ghép các lời giải con tối ưu trong **những trạng thái không tương thích** có thể tạo nghiệm vi phạm ràng buộc.
+Reconstruction must pass down the exact child state used in the winning transition, not solely the budget. Combining locally optimal child solutions from **incompatible parent states** produces invalid solutions.
 
-## 10. Cần lưu quyết định hay có thể tính lại?
+## 10. Store Decisions or Recompute Them?
 
-**Lưu quyết định ngay khi tính DP** là cách dễ hiểu:
-- Cập nhật giá trị tốt nhất.
-- Đồng thời lưu **k, gốc cây, phân bổ ngân sách hoặc bộ lựa chọn con** dẫn tới giá trị đó.
-- Truy vết sau cùng chỉ đọc quyết định và đi vào các trạng thái con tương ứng.
+**Saving decisions during DP computation** is straightforward:
+- Update the optimal value.
+- Simultaneously save **`k`, subtree root, budget split, or child state choices** yielding that value.
+- Reconstruction simply reads saved choices and recurses into the corresponding child states.
 
-Với matrix-chain, split có O(n²) ô bổ sung; phần truy vết duyệt O(n) nút trong/lá, ngoài chi phí xuất văn bản.
+For matrix-chain multiplication, `split` adds `O(n²)` entries; reconstruction visits `O(n)` nodes/leaves (excluding text generation).
 
-**Không lưu decision mà tái tìm:** nếu còn bảng cost và dữ liệu đầu vào, có thể thử lại mọi k ở trạng thái [i,j] để tìm k có tổng chi phí bằng cost[i][j]. Cách này vẫn đúng khi dùng đúng công thức, nhưng tốn thêm thời gian; có n−1 trạng thái trong được truy vết, mỗi trạng thái có thể phải thử O(n) k, nên có thể phát sinh **O(n²)** phép thử trong trường hợp xấu nhất.
+**Recomputing without saving decisions:** given the `cost` table and inputs, you can re-test every `k` at `[i,j]` to find one matching `cost[i][j]`. That remains correct under the exact same recurrence, yet adds runtime: `n−1` internal nodes are reconstructed, each scanning up to `O(n)` splits, adding **`O(n²)`** extra checks in the worst case.
 
-Không được tái tính bằng cách chỉ chọn nhánh trái rẻ hơn hoặc nhánh phải rẻ hơn. Phải so **tổng hai nhánh cộng chi phí ghép**.
+Never recompute by picking merely the cheaper left half or cheaper right half. Always compare **the sum of both halves plus the merge cost**.
 
-### Khi nhiều quyết định đạt tối ưu
+### When Multiple Decisions Tie for Optimal
 
-Nếu chỉ cần **một nghiệm**, lưu một quyết định là đủ. Nếu cần **tất cả nghiệm tối ưu**, phải xét các quyết định đồng tối ưu, rồi ghép tất cả nghiệm phù hợp của các trạng thái con.
+If only **one optimal solution** is needed, saving one winning decision suffices. If **all optimal solutions** are requested, you must collect all tied optimal decisions and take the Cartesian product of compatible reconstructions from child states.
 
-Số nghiệm cấu trúc có thể tăng rất nhanh, vì mỗi điểm chia tạo các tổ hợp nghiệm của hai phía. Do vậy, thời gian **liệt kê tất cả nghiệm** không còn được bảo đảm chỉ bằng độ phức tạp tính bảng DP; ít nhất phải phụ thuộc số lượng đầu ra.
+The number of optimal structures can explode combinatorially as each split multiplies combinations across both sides. Hence **enumerating all optimal solutions** is no longer bounded by DP table time; it scales at least with output size.
 
-Các quy tắc tie-break như chọn k nhỏ nhất làm đầu ra có tính xác định. Nếu bài toán yêu cầu nghiệm nhỏ nhất theo tiêu chí khác, phải chứng minh tie-break thực sự đáp ứng tiêu chí ấy; không mặc nhiên lấy k nhỏ nhất là biểu thức ngắn nhất hay cân bằng nhất.
+Tie-breaking rules such as smallest `k` make output deterministic. If a problem demands an optimum minimized under a secondary criterion, prove the tie-breaker actually achieves that secondary criterion rather than assuming smallest `k` gives the shortest or most balanced expression.
 
-## 11. Chứng minh truy vết trả đúng một nghiệm tối ưu
+## 11. Proof That Reconstruction Returns a Valid Optimal Solution
 
-Tính đúng giá trị DP và tính đúng **nghiệm khôi phục** là hai phần riêng.
+Correctness of DP values and correctness of **reconstructed structures** are two separate claims.
 
-**Cơ sở:** ở một trạng thái lá, reconstruct trả đúng cấu trúc cơ sở, chẳng hạn A(i+1) với cost=0.
+**Base case:** at a leaf state, `reconstruct` returns the exact base structure, e.g., `A(i+1)` with cost 0.
 
-**Giả thuyết quy nạp:** reconstruct của mọi trạng thái con nhỏ hơn tạo nghiệm hợp lệ đạt đúng giá trị DP của chính con ấy.
+**Inductive hypothesis:** `reconstruct` on every strictly smaller child state returns a valid solution achieving that child's exact DP value.
 
-**Bước quy nạp:** tại trạng thái cha s, decision[s] là một quyết định đã đạt tối ưu lúc tính DP[s]. Nó xác định các con \(s_1,\ldots,s_t\). Theo giả thuyết quy nạp, mỗi con được truy vết chính xác. Do cách ghép và các điều kiện tương thích được xác định bởi decision[s], combine tạo một nghiệm cha hợp lệ; chi phí của nó bằng đúng biểu thức đạt DP[s]. Vì decision[s] tối ưu, kết quả cha cũng tối ưu.
+**Inductive step:** at parent state `s`, `decision[s]` was an optimal decision recorded when computing `DP[s]`, identifying children \(s_1,\ldots,s_t\). By hypothesis, each child reconstructs accurately. By compatibility and combine rules fixed by `decision[s]`, `combine` produces a valid parent solution whose cost equals the winning expression for `DP[s]`. Because `decision[s]` was optimal, the reconstructed parent solution is optimal too.
 
-Với matrix-chain, việc ghép hai đoạn **không giao nhau**, **liền nhau** bảo đảm mỗi ma trận được dùng đúng một lần và đúng thứ tự. Với tree DP chia ngân sách, tổng ngân sách phân bổ **không vượt B** và mỗi con được truy vết dưới chính ngân sách đã được cấp.
+For matrix-chain multiplication, merging two **disjoint, contiguous** intervals ensures each matrix appears once in order. For budgeted tree DP, allocated child budgets sum **at most `B`**, and each child reconstructs under its exact allocated budget.
 
-**Điều kiện kết thúc:** mọi con phải nhỏ hơn cha theo độ dài đoạn hoặc theo cấu trúc cây. Nếu một decision dẫn về chính trạng thái đang truy vết mà không tiến triển, giải pháp có thể lặp vô hạn; đó là lỗi thiết kế truy hồi/quyết định.
+**Termination:** every child must be strictly smaller than its parent in interval length or tree depth. If a recorded decision ever points back to the same state without progress, reconstruction loops infinitely—a bug in recurrence or decision recording.
 
-## 12. Kiểm thử đầy đủ: cả giá trị lẫn cấu trúc
+## 12. Thorough Testing: Both Values and Structures
 
-Đối với nhân chuỗi ma trận, nên xác nhận:
-- Độ dài dimensions là n+1, mọi kích thước dương.
-- Mỗi A1..An xuất hiện **đúng một lần**, theo thứ tự chỉ số tăng khi đọc lá từ trái sang phải.
-- Mỗi phép ghép có hai phần tử con là hai đoạn ma trận liên tiếp.
-- Tổng số nút trong bằng n−1.
-- Chi phí cộng từ các nút trong bằng cost[0][n−1].
-- Giá trị cost tối ưu khớp với brute force khi n đủ nhỏ (liệt kê mọi cách đặt ngoặc).
-- Với ví dụ n=3, hai chi phí 4500 và 27000 đều được tính đúng; min là 4500.
-- Với dữ liệu cổ điển sáu ma trận, đáp án chi phí 15125.
-- Với ba ma trận 2×2, hai thứ tự đều có chi phí 16, và tie-break trả cách dự kiến.
-- Với n=1, không có phép nhân, cost=0 và chỉ một lá A1.
+For matrix chain multiplication, verify:
+- `dimensions` has length `n+1`, all entries positive.
+- Each `A1..An` appears **exactly once**, in increasing index order left to right.
+- Every merge combines two contiguous matrix subintervals.
+- Total internal nodes equal `n−1`.
+- Summing costs across internal nodes equals `cost[0][n−1]`.
+- Optimal `cost` matches brute force (enumerating all parenthesizations) for small `n`.
+- For `n=3` example, both costs 4500 and 27000 are evaluated properly, with min 4500.
+- For classic 6-matrix chain, optimal cost is 15125.
+- For three `2×2` matrices, both groupings cost 16 and tie-breaking returns the expected one.
+- For `n=1`, zero multiplications, `cost=0`, single leaf `A1`.
 
-Đối với tree DP, ngoài giá trị tối ưu cần kiểm tra:
-- Ngân sách các con cộng lại không vượt ngân sách cha.
-- Mọi con được truy vết đúng trạng thái/điều kiện cha–con.
-- Không có cây con nào bị bỏ quên hoặc được dùng nhiều lần nếu công thức không cho phép.
-- Tổng phần thưởng/chi phí sau khi ghép bằng giá trị DP của trạng thái cha.
+For budgeted tree DP, also verify:
+- Child budgets sum to at most the parent's budget.
+- Every child reconstructs under the matching parent–child state/condition.
+- No child subtree is dropped or reused multiple times illegally.
+- Summed rewards/costs of the reconstructed tree match the parent DP value.
 
-**Kiểm thử ngẫu nhiên nhỏ:** sinh các kích thước ma trận nhỏ và so DP với liệt kê toàn bộ cách đặt ngoặc; không chỉ so giá trị mà còn kiểm tra cây được khôi phục. Brute force chỉ để kiểm thử khi n nhỏ vì số cách đặt ngoặc tăng rất nhanh.
+**Small randomized tests:** generate random small dimension arrays and compare DP against exhaustive parenthesizations, verifying both cost and reconstructed tree structure. Limit brute force to small `n` since parenthesization counts grow rapidly.
 
-## 13. Lỗi thường gặp
+## 13. Common Mistakes
 
-1. **Chỉ truy vết một nhánh:** nếu quyết định chia thành [i,k] và [k+1,j], phải tái tạo **cả hai**.
-2. **Lưu cost mà không lưu quyết định:** nếu cần cấu trúc nghiệm phải lưu split hoặc đủ thông tin để tính lại k.
-3. **Nhầm k với phần tử bị loại:** k là ranh giới tách; không xóa ma trận A(k+1) hay A(k+2).
-4. **Sai công thức kích thước:** với chỉ số 0-based, chi phí ghép matrix-chain là p[i]·p[k+1]·p[j+1].
-5. **Để k=j hoặc k<i:** tạo đoạn rỗng hoặc không giảm kích thước; truy vết có thể sai.
-6. **Hoán đổi trái và phải:** phép nhân ma trận nói chung không giao hoán; chỉ thay ngoặc, không đổi thứ tự.
-7. **Lưu split không khớp cost:** khi cập nhật best phải cập nhật k cùng lúc.
-8. **Đọc split[i][i] ở lá:** trạng thái một ma trận không có điểm chia.
-9. **Nhầm giá trị chưa tính với một quyết định hợp lệ:** k=0 là hợp lệ; sentinel chưa có lựa chọn phải khác và cần dùng đúng điều kiện cơ sở.
-10. **Giữ ngân sách B cho từng con:** có thể chi quá B vì không dùng phân bổ đã lưu.
-11. **Quên quyết định ghép trung gian của nhiều con:** biết phân bổ con cuối không cho biết phân bổ của tất cả con trước.
-12. **Không đưa ràng buộc cha–con vào trạng thái:** các nghiệm con riêng lẻ có thể không ghép hợp lệ.
-13. **Tin rằng cây truy vết luôn sâu log n:** cây lệch có thể sâu O(n).
-14. **Đồng nhất thời gian tính DP và thời gian khôi phục:** matrix-chain tính bảng O(n³) nhưng truy vết cây chỉ O(n) nút.
-15. **Liệt kê mọi nghiệm bằng một split duy nhất:** một quyết định chỉ xác định một cấu trúc tối ưu.
-16. **Không xử lý overflow:** chi phí có thể vượt int và long; cần giới hạn dữ liệu hoặc kiểu số phù hợp.
-17. **Đưa quyết định khác mục tiêu vào lúc truy vết:** phải theo đúng lựa chọn đạt cost đã chốt, hoặc chứng minh quyết định mới đồng tối ưu.
-18. **Không đối chiếu tính hợp lệ cấu trúc:** một số chi phí đúng không bảo đảm biểu thức hoặc phân bổ được khôi phục đúng.
+1. **Reconstructing only one branch:** when a decision splits into `[i,k]` and `[k+1,j]`, reconstruct **both**.
+2. **Saving `cost` without saving decisions:** if structure is needed, save `split` or enough data to recompute `k`.
+3. **Treating `k` as a deleted element:** `k` is a split boundary; do not omit matrix `A(k+1)` or `A(k+2)`.
+4. **Wrong dimension formula:** with 0-based indexing, matrix-chain merge cost is `p[i]·p[k+1]·p[j+1]`.
+5. **Allowing `k=j` or `k<i`:** produces empty intervals or zero progress; reconstruction can fail.
+6. **Swapping left and right:** matrix multiplication is generally non-commutative; change parentheses only, never matrix order.
+7. **Desynchronized `split` and `cost`:** update `split` at the exact moment `best` updates.
+8. **Reading `split[i][i]` at a leaf:** a single-matrix state has no split point.
+9. **Confusing uninitialized sentinel with valid decision:** `k=0` is valid; use a distinct unselected sentinel like `-1` and proper base checks.
+10. **Passing full budget `B` to each child:** exceeds `B` by ignoring saved per-child allocations.
+11. **Forgetting intermediate merge decisions for multi-child nodes:** knowing only the last child's allocation does not reveal how remaining budget split among earlier children.
+12. **Omitting parent–child constraints from state:** independent child optima may fail to combine legally.
+13. **Assuming reconstruction recursion depth is always `O(log n)`:** skewed trees have depth `O(n)`.
+14. **Conflating DP table time with reconstruction time:** matrix-chain DP takes `O(n³)` while tree reconstruction visits `O(n)` nodes.
+15. **Trying to enumerate all optimal solutions from one `split` value:** one saved choice defines only one optimal tree.
+16. **Ignoring overflow:** costs can overflow `int` and `long`; enforce bounds or use wide numeric types.
+17. **Applying a different objective during reconstruction:** follow the exact decision achieving the recorded `cost`, or prove the alternative decision ties optimally.
+18. **Never validating reconstructed structure:** a right scalar cost alone does not prove the printed expression or allocation is valid.
 
-## 14. Câu hỏi tự kiểm tra
+## 14. Self-Check Questions
 
-**Câu 1.** Vì sao truy vết matrix-chain khác với truy vết một tiền nhiệm trong LCS?
+**Question 1.** Why does matrix-chain reconstruction differ from single-predecessor backtracking in LCS?
 
-**Đáp án:** Một điểm chia k sinh **hai** đoạn cần giải [i,k] và [k+1,j]. Một nghiệm của cha gồm **cả hai** nghiệm con và phép ghép; đi theo một tiền nhiệm duy nhất sẽ thiếu phần còn lại.
+**Answer:** A split `k` creates **two** subproblems `[i,k]` and `[k+1,j]`. The parent's solution combines **both** child solutions plus the merge; following only one predecessor omits the other half.
 
-**Câu 2.** Với p=[10,30,5,60], cách đặt ngoặc và chi phí tối ưu là gì?
+**Question 2.** For `p=[10,30,5,60]`, what are the optimal parenthesization and cost?
 
-**Đáp án:** \(((A1*A2)*A3)\), chi phí 1500+3000=4500. Cách đối chứng A1*(A2*A3) tốn 9000+18000=27000.
+**Answer:** `((A1*A2)*A3)`, cost `1500+3000=4500`. The alternative `A1*(A2*A3)` costs `9000+18000=27000`.
 
-**Câu 3.** split[0][2]=1 nói gì?
+**Question 3.** What does `split[0][2]=1` mean?
 
-**Đáp án:** Ở phép nhân cuối, ghép tích đoạn [0,1] với tích đoạn [2,2]; chính là (A1*A2) với A3. Nó không loại một ma trận nào.
+**Answer:** At the final multiplication, combine the product of `[0,1]` with `[2,2]`, i.e., `(A1*A2)` with `A3`. It does not remove any matrix.
 
-**Câu 4.** Tại sao điền bảng theo độ dài đoạn tăng dần?
+**Question 4.** Why fill the table in increasing interval length?
 
-**Đáp án:** Mọi cost[i][j] đều dùng chi phí của các đoạn con ngắn hơn. Tính theo độ dài bảo đảm các giá trị ấy đã sẵn sàng.
+**Answer:** Every `cost[i][j]` reads costs of strictly shorter subintervals. Length order guarantees those values are already computed.
 
-**Câu 5.** Khi có hai k đồng tối ưu, lưu một k đã đủ chưa?
+**Question 5.** When two `k` values tie for optimal cost, is storing a single `k` sufficient?
 
-**Đáp án:** Đủ để khôi phục **một** cây tối ưu. Không đủ để liệt kê mọi cây tối ưu; cần giữ hoặc tìm các lựa chọn đồng tối ưu.
+**Answer:** Sufficient to reconstruct **one** optimal tree. Not sufficient to list all optimal trees; that requires tracking or finding all tied optimal choices.
 
-**Câu 6.** Với X=[0,6,7], Y=[0,5,9], B=2, nên phân ngân sách như thế nào?
+**Question 6.** Given `X=[0,6,7]`, `Y=[0,5,9]`, and `B=2`, how should budget be split?
 
-**Đáp án:** Cho X một đơn vị và Y một đơn vị, thưởng 6+5=**11** lớn hơn phương án cấp 0:2 (9) hoặc 2:0 (7). Truy vết phải đi vào cả hai cây con với phần ngân sách đã phân.
+**Answer:** Give 1 unit to `X` and 1 unit to `Y`, earning `6+5=`**11**, beating `0:2` (9) and `2:0` (7). Reconstruction recurses into both subtrees with budget 1 each.
 
-**Câu 7.** Vì sao allocation[t][b] thường phải lưu cho nhiều bước t?
+**Question 7.** Why must `allocation[t][b]` usually be saved across steps `t`?
 
-**Đáp án:** Sau khi biết con thứ t nhận x, còn phải khôi phục phân bổ b−x cho t−1 con trước. Nếu không lưu hoặc tính lại các quyết định trung gian, không biết phân chia phần còn lại.
+**Answer:** After knowing the `t`-th child takes `x`, we still must reconstruct how `b−x` was split among the first `t−1` children. Without saving or recomputing intermediate choices, the remaining split is lost.
 
-**Câu 8.** Matrix-chain có n ma trận cần bao nhiêu thời gian và bộ nhớ để tính bảng?
+**Question 8.** How much time and space does matrix-chain DP take for `n` matrices?
 
-**Đáp án:** O(n³) thời gian và O(n²) bộ nhớ cost/split. Truy vết có O(n) nút trong/lá, cộng thời gian tạo chuỗi đầu ra.
+**Answer:** `O(n³)` time and `O(n²)` space for `cost`/`split`. Reconstruction visits `O(n)` nodes/leaves, plus output string construction time.
 
-**Câu 9.** Khi nào không thể cộng hai lời giải con tối ưu riêng lẻ?
+**Question 9.** When can two independently optimal child solutions NOT simply be combined?
 
-**Đáp án:** Khi hai con còn phụ thuộc nhau qua tài nguyên dùng chung hoặc ràng buộc không biểu diễn trong trạng thái. Phải lưu đủ thông tin tương tác và chứng minh phép ghép hợp lệ.
+**Answer:** Whenever the two children interact via shared resources or constraints not captured in the state. Interaction state must be modeled explicitly and combination validity proven.
 
-**Ghi nhớ:** Với bước chuyển DP **ghép nhiều bài toán con**, giá trị tối ưu chỉ là một nửa kết quả. Cần lưu **lựa chọn tối ưu** và **truy vết mọi trạng thái con** tạo nên lựa chọn ấy, sau đó **ghép đúng cấu trúc, thứ tự và ràng buộc** để khôi phục một nghiệm đầy đủ.
+**Takeaway:** When a DP transition **combines multiple subproblems**, the optimal value is only half the answer. You must record **optimal decisions**, **reconstruct every contributing child state**, and **combine them respecting structure, order, and constraints** to recover a complete solution.

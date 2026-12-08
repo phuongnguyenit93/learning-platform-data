@@ -1,27 +1,27 @@
-# Bộ nhớ chia sẻ, ánh xạ chung và trách nhiệm đồng bộ
+# Shared Memory, Common Mappings, and Synchronization Responsibilities
 
-## 1. Bộ nhớ chia sẻ là gì?
+## 1. What Is Shared Memory?
 
-Các tiến trình thường cần trao đổi dữ liệu để phối hợp công việc. Pipe, socket và hàng đợi thông điệp chuyển dữ liệu qua các thao tác gửi và nhận. Một lựa chọn khác là **bộ nhớ chia sẻ (shared memory)**: nhiều tiến trình cùng ánh xạ một vùng bộ nhớ vào không gian địa chỉ của mình, nhờ đó chúng có thể đọc và ghi cùng một vùng dữ liệu.
+Processes often need to exchange data to coordinate work. Pipes, sockets, and message queues transfer data via send and receive operations. Another option is **shared memory**: multiple processes map a common memory region into their own address spaces, allowing them to read and write the same data region.
 
-Bộ nhớ chia sẻ có thể giảm số lần sao chép dữ liệu và phù hợp với payload lớn hoặc trao đổi thường xuyên. Tuy nhiên, nó đặt thêm trách nhiệm lên ứng dụng: các tiến trình phải thống nhất cấu trúc dữ liệu, quyền truy cập, cách đồng bộ, cách phát hiện dữ liệu mới và cách phục hồi khi một tiến trình dừng giữa chừng.
+Shared memory can reduce data copying and fits large payloads or frequent exchanges. However, it places additional responsibility on the application: processes must agree on data layout, access permissions, synchronization methods, how new data is detected, and how to recover if one process terminates mid-operation.
 
-Các khái niệm chính:
+Core concepts:
 
-- **Vùng nhớ chia sẻ:** vùng lưu trữ có thể được nhiều tiến trình ánh xạ và truy cập.
-- **Ánh xạ bộ nhớ (memory mapping):** kết nối một vùng của đối tượng lưu trữ hoặc đối tượng bộ nhớ với một khoảng địa chỉ ảo của tiến trình.
-- **Đồng bộ liên tiến trình (process-shared synchronization):** cơ chế phối hợp để tránh đọc dữ liệu chưa hoàn chỉnh, ghi đè lẫn nhau hoặc quan sát trạng thái không nhất quán.
-- **Cấu trúc dữ liệu dùng chung:** cách tổ chức dữ liệu mà mọi tiến trình tham gia đều hiểu cùng một định dạng.
+- **Shared memory region:** a storage region that multiple processes can map and access.
+- **Memory mapping:** connecting a region of a storage object or memory object to a virtual address range of a process.
+- **Process-shared synchronization:** coordination mechanisms to prevent reading incomplete data, overwriting one another, or observing inconsistent state.
+- **Shared data structure:** a data organization where all participating processes interpret the exact same format.
 
-Bộ nhớ chia sẻ không tự cung cấp ranh giới thông điệp như message queue. Nếu producer ghi nhiều bản ghi vào một vùng nhớ, ứng dụng phải tự định nghĩa vị trí, độ dài, trạng thái và cách consumer biết bản ghi nào đã sẵn sàng.
+Shared memory does not automatically provide message boundaries like a message queue. If a producer writes multiple records into a memory region, the application must define positions, lengths, states, and how the consumer knows which record is ready.
 
-## 2. Ánh xạ chung và không gian địa chỉ
+## 2. Common Mappings and Address Spaces
 
-### 2.1. Nhiều tiến trình nhìn vào cùng vùng lưu trữ
+### 2.1. Multiple Processes Viewing the Same Storage Region
 
-Mỗi tiến trình có không gian địa chỉ ảo riêng. Cùng một vùng lưu trữ vật lý có thể được ánh xạ tại các địa chỉ ảo khác nhau trong từng tiến trình.
+Each process has its own virtual address space. The exact same physical storage region can be mapped at different virtual addresses in each process.
 
-Ví dụ:
+Example:
 
     Process A                         Process B
     Virtual address                   Virtual address
@@ -36,49 +36,49 @@ Ví dụ:
                  Shared physical pages
                  [ header | data | state ]
 
-Process A có thể nhìn vùng chia sẻ bắt đầu tại `0x7000_0000`, trong khi Process B nhìn cùng vùng đó tại `0x5000_0000`. Hai địa chỉ khác nhau nhưng ánh xạ tới cùng các trang vật lý.
+Process A may see the shared region starting at `0x7000_0000`, while Process B sees that same region at `0x5000_0000`. The two addresses differ yet map to the same physical pages.
 
-Điều này giải thích vì sao không thể mặc định gửi một con trỏ thông thường từ tiến trình A sang B. Con trỏ chứa địa chỉ ảo có ý nghĩa trong không gian địa chỉ của A; tại B, cùng giá trị số có thể trỏ tới vùng khác hoặc địa chỉ không hợp lệ.
+This explains why you cannot naively send an ordinary pointer from process A to B. A pointer holds a virtual address meaningful within A's address space; in B, the same numeric value may point elsewhere or to an invalid address.
 
-### 2.2. MAP_SHARED và MAP_PRIVATE
+### 2.2. `MAP_SHARED` and `MAP_PRIVATE`
 
-Trên hệ thống POSIX, `mmap()` ánh xạ tệp hoặc đối tượng bộ nhớ vào không gian địa chỉ của tiến trình. Hai cờ quan trọng:
+On POSIX systems, `mmap()` maps a file or memory object into a process's address space. Two important flags:
 
-- **MAP_SHARED:** các thay đổi trên vùng ánh xạ được chia sẻ với các ánh xạ khác của cùng đối tượng theo ngữ nghĩa nền tảng; với ánh xạ tệp, thay đổi có thể được ghi trở lại tệp.
-- **MAP_PRIVATE:** tạo ánh xạ riêng theo cơ chế copy-on-write. Khi tiến trình ghi vào trang, nó nhận bản sao riêng; thay đổi đó không được chia sẻ như một cập nhật chung cho các ánh xạ khác và không ghi trở lại tệp theo ngữ nghĩa MAP_SHARED.
+- **`MAP_SHARED`:** modifications to the mapped region are shared with other mappings of the same object per platform semantics; for file mappings, changes may be written back to the file.
+- **`MAP_PRIVATE`:** creates a private mapping using copy-on-write. When the process writes to a page, it receives its own private copy; that change is not shared as a common update to other mappings and is not written back to the file under `MAP_SHARED` semantics.
 
-Vì vậy, nếu mục tiêu là nhiều tiến trình cùng đọc/ghi một vùng, cần dùng cơ chế chia sẻ phù hợp, chẳng hạn `MAP_SHARED`. Chọn nhầm `MAP_PRIVATE` có thể khiến mỗi tiến trình nhìn thấy bản sao riêng sau khi ghi.
+Therefore, if the goal is for multiple processes to read/write the same region together, an appropriate sharing mechanism such as `MAP_SHARED` must be used. Mistakenly choosing `MAP_PRIVATE` can leave each process seeing its own private copy after writing.
 
-### 2.3. Ánh xạ tệp và vùng nhớ chia sẻ ẩn danh
+### 2.3. File Mappings and Anonymous Shared Memory Regions
 
-Ánh xạ bộ nhớ có thể dựa trên một tệp thông thường hoặc một đối tượng chia sẻ chuyên dụng:
+Memory mapping can be backed by an ordinary file or a dedicated shared object:
 
-- **Memory-mapped file:** nội dung tệp được ánh xạ vào không gian địa chỉ; nhiều tiến trình có thể cùng ánh xạ một tệp với `MAP_SHARED`.
-- **POSIX shared memory:** tạo hoặc mở đối tượng bằng `shm_open()`, đặt kích thước bằng `ftruncate()`, rồi ánh xạ bằng `mmap()`.
-- **System V shared memory:** tạo hoặc tìm segment bằng `shmget()`, gắn vào tiến trình bằng `shmat()` và tách bằng `shmdt()`.
-- **Ánh xạ ẩn danh dùng chung:** một số hệ điều hành hỗ trợ vùng `MAP_SHARED | MAP_ANONYMOUS`, thường hữu ích giữa tiến trình có quan hệ như sau `fork()`; chi tiết khả dụng phụ thuộc nền tảng.
+- **Memory-mapped file:** file contents are mapped into the address space; multiple processes can map the same file with `MAP_SHARED`.
+- **POSIX shared memory:** create or open an object with `shm_open()`, set its size with `ftruncate()`, and map it with `mmap()`.
+- **System V shared memory:** create or locate a segment with `shmget()`, attach it to a process with `shmat()`, and detach with `shmdt()`.
+- **Shared anonymous mapping:** some operating systems support `MAP_SHARED | MAP_ANONYMOUS` regions, often useful between related processes such as across `fork()`; availability details depend on the platform.
 
-Các cơ chế này khác nhau về cách đặt tên, quyền truy cập và vòng đời, nhưng cùng dựa trên ý tưởng nhiều không gian địa chỉ ánh xạ tới một vùng lưu trữ chung.
+These mechanisms differ in naming, access permissions, and lifecycles, but all rely on the idea of multiple address spaces mapping to a common storage region.
 
-## 3. POSIX shared memory
+## 3. POSIX Shared Memory
 
-### 3.1. Vòng đời cơ bản
+### 3.1. Basic Lifecycle
 
-POSIX shared memory thường dùng các thao tác:
+POSIX shared memory typically uses these operations:
 
-1. `shm_open()` tạo mới hoặc mở đối tượng theo tên.
-2. `ftruncate()` đặt kích thước đối tượng.
-3. `mmap()` ánh xạ đối tượng vào không gian địa chỉ.
-4. Các tiến trình đọc/ghi vùng ánh xạ theo giao thức chung.
-5. `munmap()` gỡ ánh xạ trong tiến trình.
-6. `close()` đóng file descriptor.
-7. `shm_unlink()` gỡ tên đối tượng để không còn tiến trình mới mở bằng tên đó.
+1. `shm_open()` creates or opens an object by name.
+2. `ftruncate()` sets the size of the object.
+3. `mmap()` maps the object into the address space.
+4. Processes read/write the mapped region according to an agreed protocol.
+5. `munmap()` removes the mapping in the process.
+6. `close()` closes the file descriptor.
+7. `shm_unlink()` removes the object name so no new processes can open it by that name.
 
-Một đối tượng mới được tạo ban đầu có kích thước 0; cần đặt kích thước trước khi truy cập vùng dữ liệu. Khi tăng kích thước bằng `ftruncate()`, phần mới được mở rộng có nội dung zero theo quy tắc POSIX, nhưng điều đó không thay thế việc khởi tạo các primitive đồng bộ như mutex hoặc condition variable.
+A newly created object starts with size 0; its size must be set before accessing the data region. When extending size with `ftruncate()`, the newly extended portion is zero-filled under POSIX rules, though that does not replace initializing synchronization primitives such as mutexes or condition variables.
 
-### 3.2. Ví dụ tạo và ánh xạ vùng nhớ
+### 3.2. Example: Creating and Mapping a Memory Region
 
-Ví dụ sau minh họa tiến trình khởi tạo một vùng nhớ. Nó chỉ trình bày phần tạo đối tượng và ánh xạ; chương trình thực tế phải có giao thức để các tiến trình khác không sử dụng cấu trúc trước khi khởi tạo hoàn tất.
+The following example illustrates a process initializing a memory region. It only shows object creation and mapping; a real program must have a protocol so other processes do not use the structure before initialization completes.
 
 ~~~c
 #include <sys/mman.h>
@@ -137,94 +137,94 @@ int main(void) {
 
     shared->version = 1;
     shared->item_count = 0;
-    /* Khởi tạo mutex/semaphore process-shared ở đây. */
-    /* Chỉ công bố ready sau khi mọi cấu trúc đã sẵn sàng. */
+    /* Initialize process-shared mutex/semaphores here. */
+    /* Publish ready only after all structures are ready. */
 
     munmap(shared, region_size);
     close(fd);
-    /* shm_unlink() được gọi khi chủ sở hữu quyết định kết thúc vòng đời. */
+    /* shm_unlink() is called when the owner decides to end the lifecycle. */
     return 0;
 }
 ~~~
 
-`O_EXCL` giúp tiến trình biết nó là bên tạo mới đối tượng thay vì vô tình khởi tạo lại vùng đang được tiến trình khác sử dụng. Nếu `shm_open()` thất bại vì đối tượng đã tồn tại, chương trình cần đi theo nhánh mở và kiểm tra đối tượng hiện có, không được tự ý `ftruncate()` hoặc ghi đè cấu trúc đang hoạt động.
+`O_EXCL` lets the process know it is the creator of the new object rather than accidentally reinitializing a region already in use by another process. If `shm_open()` fails because the object already exists, the program must follow an open-existing branch and inspect the existing object rather than blindly calling `ftruncate()` or overwriting an active structure.
 
-Trong ví dụ, `ready` mới là trường dữ liệu minh họa. Không nên dùng một biến thường để đồng bộ giữa các tiến trình mà không có primitive process-shared hoặc bảo đảm memory-ordering phù hợp. Cơ chế công bố trạng thái khởi tạo cần được thiết kế riêng.
+In the example, `ready` is purely an illustrative data field. An ordinary variable should not be used to synchronize across processes without a process-shared primitive or appropriate memory-ordering guarantees. The initialization-state publication mechanism must be designed explicitly.
 
-### 3.3. Tiến trình tham gia mở vùng nhớ
+### 3.3. Joining Processes Opening the Memory Region
 
-Tiến trình tham gia thường:
+A joining process typically:
 
-1. Gọi `shm_open()` với tên đã thống nhất và quyền phù hợp.
-2. Dùng `fstat()` để kiểm tra kích thước đối tượng.
-3. Xác minh kích thước đủ chứa phiên bản cấu trúc mà nó hỗ trợ.
-4. Gọi `mmap()` với `MAP_SHARED`.
-5. Chờ giao thức khởi tạo xác nhận vùng dữ liệu đã sẵn sàng.
-6. Truy cập dữ liệu thông qua primitive đồng bộ đã thống nhất.
+1. Calls `shm_open()` with the agreed name and appropriate permissions.
+2. Uses `fstat()` to inspect the object size.
+3. Verifies the size is large enough for the structure version it supports.
+4. Calls `mmap()` with `MAP_SHARED`.
+5. Waits for the initialization protocol to confirm the data region is ready.
+6. Accesses data through the agreed synchronization primitives.
 
-Tiến trình tham gia không được giả định rằng vùng nhớ đã sẵn sàng chỉ vì `shm_open()` thành công. Đối tượng có thể đã được tạo nhưng tiến trình khởi tạo vẫn đang thiết lập mutex, semaphore hoặc metadata.
+A joining process must not assume the memory region is ready merely because `shm_open()` succeeded. The object may have been created while the initializing process is still setting up mutexes, semaphores, or metadata.
 
-## 4. System V shared memory và các nền tảng khác
+## 4. System V Shared Memory and Other Platforms
 
 ### 4.1. System V
 
-System V IPC cung cấp shared memory qua các API:
+System V IPC provides shared memory via these APIs:
 
-- `shmget()`: tạo hoặc lấy segment theo key.
-- `shmat()`: gắn segment vào không gian địa chỉ tiến trình.
-- `shmdt()`: tách segment khỏi tiến trình.
-- `shmctl()`: truy vấn, thay đổi hoặc đánh dấu xóa segment.
+- `shmget()`: creates or retrieves a segment by key.
+- `shmat()`: attaches the segment into the process's address space.
+- `shmdt()`: detaches the segment from the process.
+- `shmctl()`: queries, modifies, or marks a segment for deletion.
 
-Một segment System V có thể được nhiều tiến trình gắn vào. Địa chỉ ảo có thể khác nhau giữa các tiến trình; vì vậy, cấu trúc dữ liệu vẫn nên dùng offset hoặc handle tương đối thay vì con trỏ tuyệt đối.
+A System V segment can be attached by multiple processes. Virtual addresses may differ across processes; therefore, data structures should still use relative offsets or handles rather than absolute pointers.
 
-`IPC_RMID` đánh dấu segment để xóa theo quy tắc System V; việc giải phóng thực tế phụ thuộc trạng thái các tiến trình còn đang gắn segment. Quản lý vòng đời cần được phối hợp để không xóa hoặc tái sử dụng vùng nhớ khi consumer vẫn còn truy cập.
+`IPC_RMID` marks the segment for removal according to System V rules; actual deallocation depends on the state of processes still attached to the segment. Lifecycle management must be coordinated so a region is not deleted or reused while consumers are still accessing it.
 
-### 4.2. Windows file mapping
+### 4.2. Windows File Mapping
 
-Trên Windows, các API thường gặp gồm `CreateFileMapping()` để tạo/mở đối tượng mapping và `MapViewOfFile()` để ánh xạ một view vào tiến trình. Các tiến trình có thể mở cùng named mapping object nếu có quyền và tên phù hợp.
+On Windows, common APIs include `CreateFileMapping()` to create/open a mapping object and `MapViewOfFile()` to map a view into a process. Processes can open the same named mapping object given appropriate permissions and name.
 
-Dù API khác POSIX, những vấn đề thiết kế vẫn tương tự: xác định kích thước, phiên bản cấu trúc, quyền truy cập, cách đồng bộ, vòng đời mapping và cách tránh dùng con trỏ không hợp lệ giữa các tiến trình.
+Although the APIs differ from POSIX, the design concerns remain similar: determining size, structure versioning, access permissions, synchronization methods, mapping lifecycles, and avoiding invalid pointers across processes.
 
-## 5. Vì sao bộ nhớ chia sẻ luôn cần đồng bộ?
+## 5. Why Does Shared Memory Always Require Synchronization?
 
-### 5.1. Chia sẻ dữ liệu không tự tạo thứ tự thực thi
+### 5.1. Sharing Data Does Not Create Execution Ordering
 
-Giả sử producer ghi payload rồi đặt cờ `ready = 1`. Consumer đọc cờ và thấy 1, sau đó đọc payload. Nếu không có đồng bộ phù hợp, consumer có thể quan sát trạng thái không đúng thứ tự mà ứng dụng mong đợi, hoặc nhiều producer có thể ghi đè cùng vùng dữ liệu.
+Suppose a producer writes a payload and then sets a flag `ready = 1`. The consumer reads the flag, sees 1, and then reads the payload. Without proper synchronization, the consumer may observe state out of the order the application expects, or multiple producers may overwrite the same data region.
 
-Một vùng nhớ dùng chung chỉ làm cho dữ liệu có thể được truy cập từ nhiều tiến trình. Nó không tự bảo đảm:
+A shared memory region only makes data accessible from multiple processes. It does not automatically guarantee:
 
-- Hai thao tác ghi không xen lẫn.
-- Consumer chỉ đọc sau khi producer ghi xong.
-- Một cấu trúc nhiều trường được cập nhật như một đơn vị nguyên tử.
-- Tiến trình đang đọc không thấy trạng thái dở dang.
-- Khi một tiến trình crash, dữ liệu được khôi phục về trạng thái nhất quán.
+- Two writes do not interleave.
+- The consumer reads only after the producer finishes writing.
+- A multi-field structure is updated as an atomic unit.
+- A reader never observes a half-written state.
+- When one process crashes, data is recovered to a consistent state.
 
-### 5.2. Race condition
+### 5.2. Race Conditions
 
-**Race condition** xảy ra khi kết quả phụ thuộc vào thứ tự xen kẽ của các thao tác đồng thời. Ví dụ, hai tiến trình cùng tăng `item_count` bằng chuỗi đọc, cộng 1, ghi lại. Nếu cả hai cùng đọc giá trị 10 trước khi ghi, cả hai có thể cùng ghi 11; một lần tăng bị mất.
+A **race condition** occurs when the outcome depends on the interleaving order of concurrent operations. For example, two processes both increment `item_count` via a read, add 1, write-back sequence. If both read 10 before either writes, both may write 11; one increment is lost.
 
-Đây là lost update. Một mutex process-shared có thể bảo vệ đoạn đọc-sửa-ghi để chỉ một tiến trình thực hiện tại một thời điểm.
+This is a lost update. A process-shared mutex can protect the read–modify–write sequence so only one process executes it at a time.
 
-### 5.3. Critical section
+### 5.3. Critical Sections
 
-**Critical section** là đoạn mã truy cập trạng thái dùng chung cần được bảo vệ. Quy tắc thiết kế:
+A **critical section** is a code segment accessing shared state that must be protected. Design rules:
 
-- Chỉ giữ lock quanh phần đọc/ghi trạng thái cần bảo vệ.
-- Không giữ lock trong lúc chờ mạng, đĩa hoặc thao tác có thời gian không xác định.
-- Xác định rõ lock bảo vệ những trường nào.
-- Dùng cùng một giao thức lock ở mọi tiến trình tham gia.
-- Xử lý lỗi và đường thoát sao cho lock luôn được giải phóng.
-- Không dùng mutex riêng tư của một tiến trình để bảo vệ dữ liệu chia sẻ giữa nhiều process.
+- Hold the lock only around the read/write of state that needs protection.
+- Do not hold locks while waiting on network, disk, or operations of unbounded duration.
+- Clearly define which fields a lock protects.
+- Use the same locking protocol across all participating processes.
+- Handle errors and exit paths so the lock is always released.
+- Do not use a process-private mutex to protect data shared across multiple processes.
 
-Lock cần có phạm vi process-shared; nếu dùng primitive mặc định chỉ chia sẻ giữa thread trong cùng tiến trình, các tiến trình khác có thể không được đồng bộ như mong muốn.
+The lock must have process-shared scope; if a default primitive shared only among threads in a single process is used, other processes may not be synchronized as intended.
 
-## 6. Primitive đồng bộ liên tiến trình
+## 6. Interprocess Synchronization Primitives
 
-### 6.1. POSIX process-shared mutex
+### 6.1. POSIX Process-Shared Mutex
 
-POSIX mutex mặc định thường dùng cho các thread trong cùng tiến trình. Để đặt mutex trong shared memory và dùng giữa nhiều tiến trình, cần khởi tạo thuộc tính `PTHREAD_PROCESS_SHARED` trước khi khởi tạo mutex.
+POSIX mutexes by default are typically used between threads in the same process. To place a mutex in shared memory and use it across multiple processes, the `PTHREAD_PROCESS_SHARED` attribute must be initialized before initializing the mutex.
 
-Ví dụ khởi tạo:
+Initialization example:
 
 ~~~c
 pthread_mutexattr_t attr;
@@ -239,9 +239,9 @@ pthread_mutex_init(&shared->mutex, &attr);
 pthread_mutexattr_destroy(&attr);
 ~~~
 
-Cấu trúc `shared` phải nằm trong vùng nhớ được ánh xạ chung và mọi tiến trình phải cùng nhìn thấy đúng đối tượng mutex. Kết quả trả về của các hàm pthread là mã lỗi trực tiếp; chương trình thực tế cần kiểm tra từng mã và xử lý lỗi khởi tạo.
+The `shared` structure must reside in the commonly mapped memory region, and every process must see the exact same mutex object. Pthread functions return error codes directly; real programs must check every return code and handle initialization failures.
 
-Condition variable trong cùng cấu trúc cũng phải được khởi tạo với thuộc tính process-shared:
+Condition variables in the same structure must also be initialized with the process-shared attribute:
 
 ~~~c
 pthread_condattr_t cond_attr;
@@ -256,15 +256,15 @@ pthread_cond_init(&shared->not_full, &cond_attr);
 pthread_condattr_destroy(&cond_attr);
 ~~~
 
-Các lời gọi trong ví dụ cần được kiểm tra mã lỗi trong chương trình thực tế. Chỉ công bố trạng thái sẵn sàng sau khi mutex, condition variable và metadata đã được khởi tạo thành công.
+Calls in the example must have their error codes checked in real programs. Only publish the ready state after mutexes, condition variables, and metadata have been successfully initialized.
 
-Không được gọi `pthread_mutex_init()` nhiều lần trên cùng mutex đang được sử dụng. Cần có một tiến trình chịu trách nhiệm khởi tạo và một giao thức công bố trạng thái sẵn sàng.
+Never call `pthread_mutex_init()` multiple times on a mutex already in use. One process must be responsible for initialization, paired with a protocol to publish readiness.
 
-### 6.2. Process-shared condition variable
+### 6.2. Process-Shared Condition Variables
 
-Condition variable cho phép tiến trình chờ một điều kiện logic thay vì liên tục polling. Để dùng giữa các tiến trình, condition variable cũng cần thuộc tính `PTHREAD_PROCESS_SHARED`.
+Condition variables allow a process to wait on a logical condition instead of polling continuously. To be used across processes, the condition variable also needs the `PTHREAD_PROCESS_SHARED` attribute.
 
-Mẫu sử dụng:
+Usage pattern:
 
 ~~~c
 pthread_mutex_lock(&shared->mutex);
@@ -273,48 +273,48 @@ while (shared->item_count == 0 && !shared->shutdown) {
     pthread_cond_wait(&shared->not_empty, &shared->mutex);
 }
 
-/* Kiểm tra điều kiện và xử lý dữ liệu khi đang giữ mutex. */
+/* Check the condition and process data while holding the mutex. */
 
 pthread_mutex_unlock(&shared->mutex);
 ~~~
 
-`pthread_cond_wait()` nhả mutex khi đi vào trạng thái chờ và lấy lại mutex trước khi trả về. Phải kiểm tra điều kiện trong vòng `while`, không dùng `if`, vì có thể có spurious wakeup hoặc một tiến trình khác đã thay đổi trạng thái trước khi waiter chạy lại.
+`pthread_cond_wait()` releases the mutex upon entering the wait state and reacquires the mutex before returning. The condition must be checked in a `while` loop, not an `if`, because spurious wakeups can occur or another process may have changed the state before the waiter runs again.
 
-Condition variable chỉ thông báo rằng trạng thái có thể đã thay đổi; nó không lưu số lượng sự kiện. Điều kiện thực tế phải được lưu trong shared state và được kiểm tra dưới cùng mutex.
+A condition variable only notifies that the state may have changed; it does not store an event count. The actual condition must be stored in shared state and checked under the same mutex.
 
-### 6.3. Semaphore dùng chung
+### 6.3. Shared Semaphores
 
-Semaphore biểu diễn một bộ đếm đồng bộ. POSIX unnamed semaphore có thể đặt trong shared memory; tham số `pshared` của `sem_init()` phải khác 0 để semaphore được chia sẻ giữa các tiến trình:
+A semaphore represents a synchronization counter. A POSIX unnamed semaphore can be placed in shared memory; the `pshared` argument to `sem_init()` must be non-zero for the semaphore to be shared across processes:
 
 ~~~c
 sem_t slots;
-sem_init(&slots, 1, 8);   /* ban đầu có 8 slot trống */
+sem_init(&slots, 1, 8);   /* initially 8 free slots */
 
 sem_t items;
-sem_init(&items, 1, 0);   /* ban đầu chưa có item */
+sem_init(&items, 1, 0);   /* initially no items */
 ~~~
 
-Trong ví dụ producer-consumer, semaphore `slots` đếm số vị trí còn trống và `items` đếm số phần tử sẵn sàng. Semaphore không tự bảo vệ cấu trúc nhiều trường khỏi các cập nhật xen lẫn; có thể vẫn cần mutex cho vùng dữ liệu hoặc chỉ số queue.
+In a producer–consumer example, the `slots` semaphore counts remaining free slots and `items` counts ready elements. A semaphore does not automatically protect multi-field structures from interleaved updates; a mutex may still be needed for the data region or queue indices.
 
-Named semaphore qua `sem_open()` cũng có thể được dùng giữa các tiến trình độc lập. Vòng đời cần quản lý bằng `sem_close()` và `sem_unlink()` theo quy tắc POSIX.
+Named semaphores via `sem_open()` can also be used between independent processes. Their lifecycle must be managed with `sem_close()` and `sem_unlink()` per POSIX rules.
 
-### 6.4. Robust mutex và tiến trình chết khi đang giữ lock
+### 6.4. Robust Mutexes and Process Death While Holding a Lock
 
-Nếu tiến trình bị crash khi đang giữ mutex, tiến trình khác có thể bị chặn hoặc nhận trạng thái owner-dead tùy loại mutex. Một số nền tảng hỗ trợ robust process-shared mutex. Khi `pthread_mutex_lock()` trả `EOWNERDEAD`, tiến trình nhận lock nhưng phải phục hồi trạng thái dữ liệu trước khi gọi `pthread_mutex_consistent()`.
+If a process crashes while holding a mutex, other processes may block or receive an owner-dead status depending on the mutex type. Some platforms support robust process-shared mutexes. When `pthread_mutex_lock()` returns `EOWNERDEAD`, the process acquires the lock but must recover the data state before calling `pthread_mutex_consistent()`.
 
-Robust mutex giúp phát hiện chủ sở hữu trước đã chết; nó không tự khôi phục payload. Ứng dụng vẫn cần journal, version, trạng thái giao dịch hoặc quy tắc kiểm tra để xác định cập nhật nào đã hoàn tất và cập nhật nào dở dang.
+A robust mutex helps detect that the previous owner died; it does not automatically repair the payload. The application still needs a journal, version, transaction status, or validation rules to determine which updates completed and which were left partial.
 
-### 6.5. Atomic và memory ordering
+### 6.5. Atomics and Memory Ordering
 
-Atomic operation giúp một số thao tác trên biến đơn lẻ không bị xé nhỏ và có thể cung cấp quan hệ thứ tự bộ nhớ. Tuy nhiên, không nên mặc định mọi implementation C/C++ đều hỗ trợ mọi atomic object trong shared memory giữa các tiến trình. Cần kiểm tra tài liệu nền tảng, yêu cầu thao tác lock-free khi phù hợp và dùng primitive có bảo đảm process-shared rõ ràng.
+Atomic operations keep operations on single variables indivisible and can provide memory-ordering relationships. However, one should not assume every C/C++ implementation supports arbitrary atomic objects in shared memory across processes. Check platform documentation, require lock-free operations where appropriate, and use primitives with explicit process-shared guarantees.
 
-Cache coherence của CPU giúp các lõi quan sát dữ liệu nhất quán theo giao thức phần cứng, nhưng không thay thế mutex, semaphore hoặc memory-ordering. Cache coherence không tự biến chuỗi nhiều thao tác thành một giao dịch nguyên tử.
+CPU cache coherence helps cores observe consistent data per hardware protocols, but does not replace mutexes, semaphores, or memory ordering. Cache coherence does not automatically turn a multi-step sequence of operations into an atomic transaction.
 
-## 7. Thiết kế cấu trúc dữ liệu trong shared memory
+## 7. Designing Data Structures in Shared Memory
 
-### 7.1. Dùng offset thay cho con trỏ
+### 7.1. Using Offsets Instead of Pointers
 
-Vì mỗi tiến trình có thể ánh xạ vùng nhớ tại địa chỉ khác nhau, con trỏ tuyệt đối không phải tham chiếu liên tiến trình an toàn. Thay vào đó, lưu offset tính từ đầu vùng nhớ:
+Because each process may map the memory region at a different address, absolute pointers are not safe interprocess references. Instead, store offsets relative to the start of the memory region:
 
 ~~~c
 struct shared_header {
@@ -322,55 +322,55 @@ struct shared_header {
     uint64_t data_length;
 };
 
-/* Mỗi tiến trình tính địa chỉ cục bộ từ base mapping của chính nó. */
+/* Each process computes a local address from its own mapping base. */
 char *data = (char *)mapping_base + header->data_offset;
 ~~~
 
-Cách này cho phép cùng một cấu trúc hoạt động khi mapping base khác nhau, miễn là offset nằm trong phạm vi và alignment hợp lệ.
+This allows the same structure to work when mapping bases differ, provided offsets stay within bounds and maintain valid alignment.
 
-Trước khi cộng offset, phải kiểm tra offset và length không vượt kích thước mapping để tránh integer overflow hoặc truy cập ngoài vùng. Không được tin offset do một tiến trình không đáng tin cậy ghi vào.
+Before adding an offset, validate that the offset and length do not exceed the mapping size to avoid integer overflow or out-of-bounds access. Never trust offsets written by an untrusted process.
 
-### 7.2. Layout và alignment
+### 7.2. Layout and Alignment
 
-Các tiến trình phải thống nhất layout cấu trúc: kích thước trường, alignment, padding, thứ tự byte và phiên bản. Nếu hai chương trình được biên dịch với ABI hoặc định nghĩa struct khác nhau, cùng một vùng byte có thể bị diễn giải khác nhau.
+Processes must agree on structure layout: field sizes, alignment, padding, byte order, and version. If two programs are compiled with different ABIs or struct definitions, the exact same byte region can be interpreted differently.
 
-Một header dùng chung nên có các trường như:
+A shared header should include fields such as:
 
-- Magic value để nhận diện vùng nhớ đúng loại.
-- Version của cấu trúc.
-- Total size của vùng.
-- Offset và length của từng khu vực.
-- Trạng thái khởi tạo và trạng thái shutdown.
-- Các bộ đếm hoặc chỉ số queue có quy ước rõ.
+- A magic value to identify the correct region type.
+- Structure version.
+- Total region size.
+- Offset and length of each sub-region.
+- Initialization state and shutdown state.
+- Clearly specified queue counters or indices.
 
-Không lưu trực tiếp kiểu dữ liệu có layout phụ thuộc compiler nếu các tiến trình có thể dùng phiên bản compiler hoặc ABI khác nhau mà không có hợp đồng tương thích.
+Do not store compiler-dependent layouts directly if processes may use different compiler versions or ABIs without a compatibility contract.
 
-### 7.3. Kích thước và kiểm tra biên
+### 7.3. Size and Bounds Checking
 
-Mọi tiến trình cần kiểm tra:
+Every process should verify:
 
-- Mapping đủ lớn trước khi truy cập trường.
-- Offset không vượt vùng.
-- `offset + length` không overflow và không vượt total size.
-- Số phần tử không vượt capacity.
-- Chuỗi có giới hạn và cách kết thúc rõ.
-- Version và magic value phù hợp.
+- The mapping is large enough before accessing fields.
+- Offsets do not exceed the region.
+- `offset + length` does not overflow and does not exceed total size.
+- Item counts do not exceed capacity.
+- Strings are bounded and properly terminated.
+- Version and magic value match.
 
-Dữ liệu trong shared memory có thể bị hỏng do lỗi chương trình hoặc tiến trình khác ghi sai. Cần coi nó như dữ liệu đầu vào có thể không hợp lệ.
+Data in shared memory can be corrupted by program bugs or faulty writes from another process. Treat it as potentially untrusted input.
 
-## 8. Ví dụ producer-consumer với ring buffer
+## 8. Producer–Consumer Example with a Ring Buffer
 
-### 8.1. Ý tưởng vòng đệm vòng
+### 8.1. Ring Buffer Concept
 
-Một **ring buffer** dùng mảng cố định và hai chỉ số:
+A **ring buffer** uses a fixed array and two indices:
 
-- `head`: vị trí consumer sẽ lấy tiếp.
-- `tail`: vị trí producer sẽ ghi tiếp.
-- `capacity`: số slot trong mảng.
+- `head`: the position from which the consumer will read next.
+- `tail`: the position at which the producer will write next.
+- `capacity`: number of slots in the array.
 
-Khi chỉ số tới cuối mảng, nó quay về đầu. Cần quy định rõ cách phân biệt queue rỗng và đầy. Một cách đơn giản là dành một slot trống: queue rỗng khi `head == tail`, queue đầy khi vị trí kế tiếp của `tail` bằng `head`.
+When an index reaches the end of the array, it wraps back to the start. How empty and full states are distinguished must be clearly defined. One simple convention reserves one empty slot: the queue is empty when `head == tail`, and full when the next position after `tail` equals `head`.
 
-Sơ đồ:
+Diagram:
 
     capacity = 8
     +----+----+----+----+----+----+----+----+
@@ -379,13 +379,13 @@ Sơ đồ:
            ^              ^
           head            tail
 
-Consumer lấy B rồi C theo thứ tự. Producer tiếp tục ghi vào vị trí tail. Khi chỉ số chạm cuối mảng, nó quay vòng về slot đầu.
+The consumer takes B and then C in order. The producer continues writing at `tail`. When an index reaches the end of the array, it wraps around to the first slot.
 
-### 8.2. Bảo vệ ring buffer bằng mutex và condition variable
+### 8.2. Protecting a Ring Buffer with a Mutex and Condition Variables
 
-Với một producer và một consumer hoặc nhiều producer/consumer, có thể dùng mutex process-shared bảo vệ chỉ số và payload. Hai condition variable báo queue không rỗng và còn chỗ trống.
+With one producer and one consumer, or multiple producers/consumers, a process-shared mutex can protect indices and payloads. Two condition variables signal when the queue is non-empty and when free space is available.
 
-Mã giả consumer:
+Consumer pseudocode:
 
 ~~~c
 lock(shared->mutex);
@@ -396,7 +396,7 @@ while (queue_empty(shared) && !shared->shutdown) {
 
 if (queue_empty(shared) && shared->shutdown) {
     unlock(shared->mutex);
-    return; /* dừng có trật tự */
+    return; /* orderly shutdown */
 }
 
 item = pop(shared);
@@ -406,7 +406,7 @@ unlock(shared->mutex);
 process(item);
 ~~~
 
-Mã giả producer:
+Producer pseudocode:
 
 ~~~c
 lock(shared->mutex);
@@ -425,182 +425,181 @@ signal(shared->not_empty);
 unlock(shared->mutex);
 ~~~
 
-Đây là mã giả, các hàm `queue_empty`, `queue_full`, `push`, `pop`, `lock`, `wait` và `signal` cần được triển khai bằng cấu trúc và API thực tế. Việc giữ lock chỉ trong lúc cập nhật queue giúp consumer không bị khóa trong toàn bộ thời gian xử lý nghiệp vụ.
+This is pseudocode; `queue_empty`, `queue_full`, `push`, `pop`, `lock`, `wait`, and `signal` must be implemented using real structures and APIs. Holding the lock only while updating the queue prevents the consumer from holding the lock throughout business processing.
 
-### 8.3. SPSC và MPMC
+### 8.3. SPSC and MPMC
 
-- **SPSC (single producer, single consumer):** một producer và một consumer. Có thể dùng thuật toán lock-free với atomic index nếu nền tảng và memory ordering được xác định rõ.
-- **MPSC (multiple producers, single consumer):** nhiều producer cùng ghi, một consumer đọc; cần đồng bộ thao tác cấp slot và công bố dữ liệu.
-- **SPMC (single producer, multiple consumers):** một producer, nhiều consumer; cần đồng bộ việc lấy slot để tránh hai consumer nhận cùng item.
-- **MPMC (multiple producers, multiple consumers):** nhiều bên ghi và đọc; cấu trúc phức tạp hơn, thường cần mutex hoặc thuật toán concurrent queue đã được kiểm chứng.
+- **SPSC (single producer, single consumer):** one producer and one consumer. A lock-free algorithm with atomic indices can be used if the platform and memory ordering are well-defined.
+- **MPSC (multiple producers, single consumer):** multiple producers writing concurrently, one consumer reading; requires synchronizing slot allocation and data publication.
+- **SPMC (single producer, multiple consumers):** one producer, multiple consumers; requires synchronizing slot acquisition so two consumers do not claim the same item.
+- **MPMC (multiple producers, multiple consumers):** multiple writers and readers; more complex structures, typically requiring mutexes or a proven concurrent queue algorithm.
 
-Không nên gọi ring buffer là lock-free chỉ vì dùng hai chỉ số. Nếu thao tác cập nhật chỉ số hoặc công bố slot có race, dữ liệu vẫn có thể bị ghi đè hoặc đọc dở dang.
+Do not call a ring buffer lock-free merely because it uses two indices. If index updates or slot publication have races, data can still be overwritten or read partially.
 
-## 9. Memory-mapped file và độ bền dữ liệu
+## 9. Memory-Mapped Files and Data Durability
 
-### 9.1. Visibility khác durability
+### 9.1. Visibility vs. Durability
 
-Khi nhiều tiến trình cùng ánh xạ một tệp bằng `MAP_SHARED`, thay đổi có thể được nhìn thấy qua các ánh xạ khác theo ngữ nghĩa của hệ điều hành. Tuy nhiên, **nhìn thấy thay đổi trong bộ nhớ** không đồng nghĩa dữ liệu đã được ghi bền vững xuống thiết bị lưu trữ.
+When multiple processes map the same file with `MAP_SHARED`, modifications can become visible across other mappings according to operating system semantics. However, **seeing changes in memory** does not mean data has been durably written to the storage device.
 
-Với memory-mapped file, `msync()` có thể yêu cầu đồng bộ các trang ánh xạ với backing file. Tùy yêu cầu độ bền và nền tảng, ứng dụng có thể cần phối hợp thêm `fsync()` hoặc API tương ứng để đồng bộ dữ liệu/metadata. Chi tiết đảm bảo sau mất điện phụ thuộc filesystem, thiết bị, cache và cách hệ điều hành triển khai.
+With memory-mapped files, `msync()` can request synchronizing mapped pages with the backing file. Depending on durability requirements and platform, the application may also need `fsync()` or equivalent APIs to flush data/metadata. Exact power-loss guarantees depend on the filesystem, hardware, caches, and OS implementation.
 
-POSIX shared memory không nhất thiết là tệp dữ liệu lâu dài theo nghĩa ứng dụng. Nếu cần lưu trữ bền vững, phải xác định rõ cơ chế backing store và quy trình flush.
+POSIX shared memory is not necessarily a persistent data file in the application sense. If durable storage is required, the backing store and flush procedure must be explicitly defined.
 
-### 9.2. MAP_PRIVATE và copy-on-write
+### 9.2. `MAP_PRIVATE` and Copy-on-Write
 
-Với `MAP_PRIVATE`, các trang ban đầu có thể được chia sẻ vật lý khi chỉ đọc. Khi tiến trình ghi, hệ điều hành tạo bản sao riêng cho tiến trình đó (copy-on-write). Thay đổi không trở thành cập nhật chung cho các tiến trình khác.
+With `MAP_PRIVATE`, pages may initially be shared physically while read-only. When a process writes, the operating system creates a private copy for that process (copy-on-write). Modifications do not become shared updates for other processes.
 
-Cơ chế này hữu ích khi tiến trình cần một bản làm việc riêng từ tệp hoặc vùng ánh xạ, nhưng không phù hợp để xây dựng vùng dữ liệu đồng bộ hai chiều.
+This mechanism is useful when a process needs a private working copy of a file or mapped region, but is unsuitable for building a bidirectional synchronized data region.
 
-### 9.3. Flush không thay thế giao dịch
+### 9.3. Flushing Does Not Replace Transactions
 
-Ngay cả khi dữ liệu đã được flush, ứng dụng vẫn có thể gặp trạng thái cập nhật dở dang nếu crash giữa nhiều lần ghi. Ví dụ, producer cập nhật payload rồi cập nhật chỉ số tail; nếu hệ thống dừng giữa hai thao tác, consumer có thể thấy metadata và dữ liệu không khớp.
+Even when data has been flushed, an application can still encounter a partially updated state if a crash occurs between multiple writes. For example, a producer updates a payload and then updates the `tail` index; if the system halts between the two steps, the consumer may see metadata and data out of sync.
 
-Nếu cần khôi phục sau crash, hãy thiết kế trạng thái giao dịch, sequence number, checksum, journal hoặc cơ chế copy-on-write phù hợp. Đồng bộ CPU và độ bền lưu trữ là hai vấn đề riêng.
+If crash recovery is needed, design transaction states, sequence numbers, checksums, journals, or copy-on-write mechanisms accordingly. CPU synchronization and storage durability are two separate concerns.
 
-## 10. Hiệu năng và các vấn đề phần cứng
+## 10. Performance and Hardware Considerations
 
-### 10.1. Giảm sao chép dữ liệu
+### 10.1. Reducing Data Copying
 
-Message queue hoặc socket thường cần sao chép dữ liệu giữa buffer ứng dụng và buffer kernel, tùy API và đường đi. Shared memory cho phép producer ghi trực tiếp vào vùng mà consumer cũng ánh xạ, giảm một số lần copy lớn.
+Message queues or sockets typically require copying data between application buffers and kernel buffers, depending on the API and path. Shared memory allows the producer to write directly into a region also mapped by the consumer, eliminating some large copies.
 
-Tuy vậy, shared memory không đồng nghĩa zero-copy tuyệt đối. Hệ thống vẫn có thể cần copy để chuyển đổi định dạng, bảo vệ quyền sở hữu buffer, xử lý cache hoặc giao tiếp với thiết bị.
+Even so, shared memory does not guarantee absolute zero-copy. The system may still need copies for format conversion, buffer ownership isolation, cache handling, or device communication.
 
-### 10.2. Cache coherence và false sharing
+### 10.2. Cache Coherence and False Sharing
 
-Các lõi CPU có cache riêng hoặc cache theo tầng. Khi nhiều tiến trình/cpu ghi các biến khác nhau nhưng nằm trên cùng cache line, giao thức coherence có thể làm cache line liên tục chuyển quyền sở hữu. Đây là **false sharing**: dữ liệu logic độc lập nhưng vị trí vật lý gần nhau khiến các lõi tranh chấp cache line.
+CPU cores have private caches or layered caches. When multiple processes/CPUs write to different variables that reside on the same cache line, the coherence protocol can cause that cache line to bounce ownership repeatedly. This is **false sharing**: logically independent data placed physically close together causes cores to contend over a cache line.
 
-Cách giảm:
+Mitigations:
 
-- Tách các bộ đếm thường xuyên được ghi vào cache line khác nhau khi phù hợp.
-- Gom dữ liệu được một tiến trình cập nhật cùng nhau.
-- Giảm số lần ghi vào metadata dùng chung.
-- Dùng batching để cập nhật theo lô.
-- Đo bằng profiler trước khi tối ưu padding, vì padding cũng tăng footprint bộ nhớ.
+- Separate frequently written counters onto different cache lines when appropriate.
+- Group data updated together by the same process.
+- Reduce write frequency to shared metadata.
+- Use batching to update in groups.
+- Measure with a profiler before padding, since padding also increases memory footprint.
 
-### 10.3. NUMA và vị trí bộ nhớ
+### 10.3. NUMA and Memory Placement
 
-Trên hệ thống NUMA, thời gian truy cập bộ nhớ phụ thuộc vị trí node CPU và node RAM. Một vùng shared memory được khởi tạo hoặc chạm trang đầu tiên bởi một CPU có thể được cấp phát vật lý gần node đó theo chính sách first-touch của hệ thống. Tiến trình ở node khác truy cập thường xuyên có thể chịu chi phí truy cập từ xa.
+On NUMA systems, memory access latency depends on the locations of the CPU node and RAM node. A shared memory region initialized or first-touched by a CPU may be physically allocated near that node under the system's first-touch policy. Processes on other nodes accessing it frequently may incur remote-access latency.
 
-Cần xem xét CPU affinity, memory policy, vị trí worker và cách khởi tạo trang nếu workload nhạy với latency. Đây là tối ưu nâng cao; trước hết phải đo để xác định truy cập NUMA có thực sự là nút thắt.
+Consider CPU affinity, memory policies, worker placement, and page initialization if the workload is latency-sensitive. This is an advanced optimization; measure first to confirm whether NUMA access is actually a bottleneck.
 
-## 11. Vòng đời, crash và dọn dẹp
+## 11. Lifecycle, Crashes, and Cleanup
 
-### 11.1. Ai tạo và ai xóa?
+### 11.1. Who Creates and Who Deletes?
 
-Một quy ước thường gặp là một tiến trình chịu trách nhiệm tạo và khởi tạo shared memory; các tiến trình khác chỉ attach. Chủ sở hữu cũng cần xác định ai có quyền unlink hoặc đánh dấu xóa.
+A common convention assigns one process to create and initialize shared memory; other processes only attach. The owner must also define who is permitted to unlink or mark for deletion.
 
-Với POSIX:
+Under POSIX:
 
-- `munmap()` gỡ view trong tiến trình hiện tại.
-- `close()` đóng descriptor; mapping đang tồn tại vẫn có thể tiếp tục dùng.
-- `shm_unlink()` gỡ tên đối tượng; các mapping/descriptor đang mở có thể tiếp tục tồn tại cho tới khi được giải phóng theo quy tắc hệ thống.
+- `munmap()` removes the view in the current process.
+- `close()` closes the descriptor; existing mappings can continue to be used.
+- `shm_unlink()` removes the object's name; open mappings/descriptors can persist until released per system rules.
 
-Không nên gọi `shm_unlink()` ngay khi một tiến trình kết thúc nếu các tiến trình khác vẫn cần mở đối tượng theo tên. Thời điểm unlink là quyết định vòng đời, không phải thao tác dọn dẹp tùy tiện.
+Do not call `shm_unlink()` immediately when one process exits if other processes still need to open the object by name. When to unlink is a lifecycle decision, not an arbitrary cleanup step.
 
-Với System V, `shmdt()` tách mapping của tiến trình; `shmctl(..., IPC_RMID, ...)` đánh dấu segment để xóa theo quy tắc System V.
+Under System V, `shmdt()` detaches a process's mapping; `shmctl(..., IPC_RMID, ...)` marks the segment for deletion per System V rules.
 
-### 11.2. Tiến trình chết giữa lúc cập nhật
+### 11.2. Process Death Mid-Update
 
-Nếu một tiến trình ghi nửa cấu trúc rồi crash, vùng nhớ vẫn có thể chứa trạng thái dở dang. Mutex robust có thể giúp phát hiện owner chết, nhưng ứng dụng phải tự xác định dữ liệu nào hợp lệ.
+If a process writes half a structure and crashes, the memory region may hold an incomplete state. Robust mutexes can help detect a dead owner, but the application must determine which data is valid.
 
-Một số kỹ thuật phục hồi:
+Recovery techniques:
 
-- Ghi trạng thái `IN_PROGRESS` trước khi cập nhật và `COMMITTED` sau khi hoàn tất.
-- Dùng sequence counter để reader phát hiện dữ liệu thay đổi giữa lúc đọc.
-- Dùng double buffer: ghi vào bản chưa hoạt động rồi chuyển chỉ số active sau khi hoàn tất.
-- Ghi journal hoặc checksum để kiểm tra tính toàn vẹn.
-- Cho một tiến trình giám sát phát hiện worker chết và khởi tạo lại vùng dữ liệu theo chính sách.
+- Write an `IN_PROGRESS` status before updating and `COMMITTED` after finishing.
+- Use a sequence counter so readers detect data changing mid-read.
+- Use double buffering: write to the inactive buffer and flip the active index once complete.
+- Write a journal or checksum to verify integrity.
+- Have a supervisor process detect dead workers and reinitialize the data region per policy.
 
-Các kỹ thuật này cần được thiết kế phù hợp với mức độ mất dữ liệu có thể chấp nhận. Chúng không thay thế backup hoặc lưu trữ bền vững khi dữ liệu phải tồn tại qua reboot.
+These techniques must be tailored to acceptable data-loss tolerances. They do not replace backups or durable storage when data must survive a reboot.
 
-### 11.3. Khởi tạo và shutdown có trật tự
+### 11.3. Orderly Initialization and Shutdown
 
-Một giao thức vòng đời nên xác định:
+A lifecycle protocol should define:
 
-1. Ai được tạo vùng nhớ và mutex/semaphore.
-2. Cách tiến trình tham gia biết cấu trúc đã sẵn sàng.
-3. Cách thêm tiến trình mới trong lúc hệ thống đang hoạt động.
-4. Cách yêu cầu worker dừng và đánh thức các tiến trình đang chờ.
-5. Cách xử lý tiến trình không phản hồi hoặc chết bất ngờ.
-6. Khi nào được unlink, detach và giải phóng tài nguyên.
+1. Who is allowed to create the memory region and mutexes/semaphores.
+2. How joining processes know the structure is ready.
+3. How new processes attach while the system is running.
+4. How workers are asked to stop and how waiting processes are woken up.
+5. How unresponsive or unexpectedly terminated processes are handled.
+6. When unlinking, detaching, and resource release occur.
 
-Cần tránh xóa vùng nhớ hoặc phá mutex trong khi tiến trình khác vẫn đang chờ hay sử dụng nó.
+Avoid deleting the memory region or destroying mutexes while other processes are still waiting on or using them.
 
-## 12. Bảo mật và ranh giới tin cậy
+## 12. Security and Trust Boundaries
 
-Shared memory cho phép nhiều tiến trình truy cập cùng vùng dữ liệu. Nếu một tiến trình có quyền ghi nhưng không đáng tin cậy, nó có thể sửa header, offset, chỉ số queue hoặc payload khiến tiến trình khác đọc dữ liệu sai.
+Shared memory allows multiple processes to access the same data region. If an untrusted process has write access, it can corrupt headers, offsets, queue indices, or payloads, causing other processes to read invalid data.
 
-Các biện pháp cần cân nhắc:
+Measures to consider:
 
-- Đặt quyền truy cập POSIX shared memory tối thiểu cần thiết, ví dụ mode `0600` khi chỉ cùng user được phép truy cập.
-- Xác minh danh tính và quyền của tiến trình tham gia thông qua cơ chế hệ điều hành.
-- Kiểm tra magic, version, size, offset và mọi trường trước khi sử dụng.
-- Không lưu token, mật khẩu hoặc dữ liệu nhạy cảm nếu không có nhu cầu rõ ràng.
-- Không tin con trỏ, length hoặc trạng thái do tiến trình khác ghi.
-- Giới hạn kích thước mapping và số tiến trình có thể tham gia.
-- Dọn dẹp đối tượng mồ côi theo chính sách có kiểm soát.
+- Set minimal required POSIX shared memory permissions, such as mode `0600` when only the same user needs access.
+- Verify the identity and permissions of participating processes using OS mechanisms.
+- Validate magic values, version, size, offsets, and all fields before use.
+- Do not store tokens, passwords, or sensitive data without a clear need.
+- Never trust pointers, lengths, or states written by another process.
+- Limit mapping sizes and the number of participating processes.
+- Clean up orphaned objects under a controlled policy.
 
-Tên shared memory có thể dễ đoán; tên không phải cơ chế xác thực. Quyền truy cập và kiểm tra tiến trình mới quyết định ai có thể mở và sử dụng vùng nhớ.
+Shared memory names can be easy to guess; a name is not an authentication mechanism. Access permissions and process checks determine who can open and use the region.
 
-## 13. So sánh shared memory với các cơ chế IPC khác
+## 13. Comparing Shared Memory with Other IPC Mechanisms
 
-| Cơ chế | Mô hình dữ liệu | Điểm mạnh | Chi phí / giới hạn |
+| Mechanism | Data Model | Strengths | Cost / Limitations |
 |---|---|---|---|
-| Shared memory | Nhiều tiến trình đọc/ghi cùng vùng nhớ | Hiệu quả với dữ liệu lớn, cập nhật thường xuyên | Ứng dụng tự đồng bộ, quản lý layout và vòng đời |
-| Message queue | Thông điệp có ranh giới | Producer/consumer tách thời gian, dễ biểu diễn công việc | Copy/queue overhead, giới hạn kích thước và capacity |
-| Pipe/FIFO | Byte stream | Đơn giản, phù hợp luồng một chiều | Cần framing, buffer hữu hạn |
-| Unix domain socket | Stream hoặc datagram tùy loại | Giao tiếp tiến trình linh hoạt, có thể truyền descriptor | Có chi phí giao tiếp qua kernel |
-| TCP socket | Byte stream qua mạng | Giao tiếp trên nhiều máy, có transport tin cậy theo TCP | Network latency, framing, lỗi từng phần |
-| Signal | Thông báo sự kiện nhỏ | Báo hiệu đơn giản | Không phù hợp truyền payload lớn |
+| Shared memory | Multiple processes read/write the same memory region | Efficient for large data and frequent updates | Application handles synchronization, layout, and lifecycle |
+| Message queue | Bounded messages | Producer/consumer decoupled in time, easy to model tasks | Copy/queue overhead, message size and capacity limits |
+| Pipe/FIFO | Byte stream | Simple, fits unidirectional streams | Requires framing, finite buffer |
+| Unix domain socket | Stream or datagram depending on type | Flexible interprocess communication, can pass descriptors | Kernel communication overhead |
+| TCP socket | Byte stream over a network | Cross-machine communication, reliable transport per TCP | Network latency, framing, partial failures |
+| Signal | Small event notification | Simple signaling | Unsuitable for transferring large payloads |
 
-Shared memory thường phù hợp khi dữ liệu lớn hoặc tần suất trao đổi cao, các tiến trình cùng máy và có thể thống nhất giao thức đồng bộ. Message queue phù hợp hơn khi cần ranh giới công việc và tách producer khỏi consumer. Socket phù hợp khi cần giao tiếp qua ranh giới máy hoặc cần một giao thức truyền dữ liệu độc lập với cách bố trí bộ nhớ.
+Shared memory generally fits when payloads are large or exchange frequency is high, processes are on the same machine, and a synchronization protocol can be agreed upon. Message queues fit better when job boundaries and decoupling producers from consumers are needed. Sockets fit when communicating across machine boundaries or when a transport protocol independent of memory layout is required.
 
-## 14. Ví dụ tổng hợp: pipeline xử lý ảnh
+## 14. Synthesis Example: Image Processing Pipeline
 
-Giả sử một tiến trình thu nhận ảnh từ thiết bị và một nhóm worker xử lý ảnh:
+Suppose one process captures images from a device and a pool of workers processes images:
 
-1. Tiến trình capture tạo shared memory đủ chứa một số frame.
-2. Mỗi slot có header gồm sequence number, kích thước, timestamp và trạng thái.
-3. Capture ghi frame vào slot trống.
-4. Sau khi ghi xong, capture cập nhật trạng thái và đánh thức worker bằng semaphore hoặc condition variable process-shared.
-5. Worker lấy slot sẵn sàng, kiểm tra sequence và kích thước, xử lý ảnh.
-6. Worker đánh dấu slot đã tiêu thụ và thông báo slot trống để capture tái sử dụng.
-7. Khi shutdown, capture ngừng cấp frame, gửi trạng thái kết thúc và đánh thức toàn bộ worker đang chờ.
+1. The capture process creates shared memory large enough to hold several frames.
+2. Each slot has a header with sequence number, size, timestamp, and status.
+3. Capture writes a frame into a free slot.
+4. After writing, capture updates the status and wakes a worker via a process-shared semaphore or condition variable.
+5. A worker claims the ready slot, validates sequence and size, and processes the image.
+6. The worker marks the slot consumed and signals an empty slot for capture to reuse.
+7. At shutdown, capture stops issuing frames, sets a termination status, and wakes all waiting workers.
 
-Nếu dùng message queue để gửi toàn bộ frame, dữ liệu lớn có thể phải copy nhiều lần. Với shared memory, queue hoặc semaphore chỉ cần truyền chỉ số slot/metadata; payload nằm trong vùng chung. Nhưng nếu worker xử lý quá chậm, slot sẽ đầy và capture cần backpressure, drop frame theo chính sách hoặc tăng capacity trong giới hạn RAM.
+If a message queue were used to send entire frames, large payloads might be copied multiple times. With shared memory, the queue or semaphore only passes slot indices/metadata; the payload stays in the shared region. However, if workers process too slowly, slots fill up and capture needs backpressure, policy-based frame dropping, or increased capacity within RAM limits.
 
-Ví dụ này cho thấy shared memory thường kết hợp với một cơ chế thông báo. Vùng nhớ chứa payload; semaphore, condition variable hoặc event báo khi nào dữ liệu sẵn sàng. Hai phần có vai trò khác nhau và cần một giao thức nhất quán.
+This example shows that shared memory is commonly paired with a notification mechanism. Memory holds the payload; semaphores, condition variables, or events signal when data is ready. The two parts serve distinct roles and require a consistent protocol.
 
-## 15. Những nhầm lẫn thường gặp
+## 15. Common Misconceptions
 
-**“Cùng ánh xạ shared memory nghĩa là cùng địa chỉ con trỏ.”** Không. Mỗi tiến trình có không gian địa chỉ ảo riêng; cùng trang vật lý có thể nằm ở địa chỉ ảo khác nhau. Dùng offset hoặc handle thay cho con trỏ tuyệt đối.
+**"Mapping the same shared memory means identical pointer addresses."** No. Each process has its own virtual address space; the same physical pages can appear at different virtual addresses. Use offsets or handles instead of absolute pointers.
 
-**“MAP_PRIVATE cũng chia sẻ cập nhật.”** Không. MAP_PRIVATE dùng copy-on-write; thay đổi sau khi ghi là riêng cho tiến trình.
+**"`MAP_PRIVATE` also shares updates."** No. `MAP_PRIVATE` uses copy-on-write; post-write modifications are private to the process.
 
-**“Shared memory tự đồng bộ.”** Không. Nó chỉ chia sẻ khả năng truy cập vùng dữ liệu. Race condition, lost update và đọc trạng thái dở dang vẫn xảy ra nếu không có primitive đồng bộ.
+**"Shared memory synchronizes itself."** No. It only shares access to a data region. Race conditions, lost updates, and reading partial states still occur without synchronization primitives.
 
-**“Mutex mặc định dùng được giữa các tiến trình.”** Không nên giả định. POSIX mutex cần thuộc tính PTHREAD_PROCESS_SHARED khi đặt trong vùng nhớ dùng chung giữa các process.
+**"A default mutex works across processes."** Do not assume so. POSIX mutexes require the `PTHREAD_PROCESS_SHARED` attribute when placed in memory shared across processes.
 
-**“Dữ liệu nhìn thấy ở tiến trình khác nghĩa là đã lưu xuống đĩa.”** Không. Visibility trong các mapping và durability trên backing storage là hai khái niệm khác nhau.
+**"Data visible in another process means it is saved to disk."** No. Visibility across mappings and durability on backing storage are two distinct concepts.
 
-**“Gửi con trỏ qua shared memory giúp tiến trình khác dùng ngay.”** Không. Con trỏ ảo có ý nghĩa trong một tiến trình; hãy dùng offset tương đối và kiểm tra biên.
+**"Sending a pointer through shared memory lets the other process use it immediately."** No. Virtual pointers only have meaning within one process; use relative offsets and bounds checks.
 
-**“Robust mutex tự sửa dữ liệu khi owner chết.”** Không. Nó giúp phát hiện owner-dead; ứng dụng vẫn phải phục hồi trạng thái payload.
+**"A robust mutex automatically repairs data when the owner dies."** No. It helps detect owner death; the application must still recover payload state.
 
-**“Shared memory luôn nhanh hơn mọi IPC.”** Nó có thể giảm copy, nhưng đồng bộ, cache coherence, NUMA, false sharing và contention có thể trở thành chi phí lớn. Cần đo theo workload.
+**"Shared memory is always faster than every other IPC."** It can reduce copying, but synchronization, cache coherence, NUMA, false sharing, and contention can become major costs. Measure on your workload.
 
-## 16. Kết nối với nền tảng hệ thống máy tính
+## 16. Connections to Computer System Foundations
 
-Bộ nhớ chia sẻ và ánh xạ chung kết nối các chủ đề về hệ điều hành, bộ nhớ và đồng thời:
+Shared memory and common mappings connect topics across operating systems, memory, and concurrency:
 
-- **Không gian địa chỉ ảo:** mỗi tiến trình có page table riêng; nhiều mapping có thể trỏ tới cùng trang vật lý.
-- **Bộ nhớ và cache:** cache coherence, memory ordering, false sharing và NUMA ảnh hưởng tính đúng đắn và hiệu năng.
-- **Tiến trình và luồng:** shared memory cho phép các process độc lập trao đổi dữ liệu; thread-shared và process-shared synchronization có phạm vi khác nhau.
-- **Hệ điều hành:** shm_open, mmap, shmget, shmat, mutex và semaphore là các giao diện quản lý IPC.
-- **Thiết bị và I/O:** vùng nhớ chung có thể làm buffer cho dữ liệu ảnh, âm thanh hoặc dữ liệu từ thiết bị; quyền sở hữu buffer cần được đồng bộ.
-- **Hệ phân tán:** shared memory chỉ chia sẻ trong phạm vi máy hoặc cơ chế ánh xạ chung; giữa các máy thường cần message passing hoặc giao thức mạng.
-- **Bảo mật và độ tin cậy:** quyền truy cập, kiểm tra cấu trúc, phục hồi sau crash và quản lý vòng đời quyết định vùng nhớ chung có an toàn hay không.
+- **Virtual address spaces:** each process has its own page table; multiple mappings can point to the same physical pages.
+- **Memory and caches:** cache coherence, memory ordering, false sharing, and NUMA affect correctness and performance.
+- **Processes and threads:** shared memory lets independent processes exchange data; thread-shared and process-shared synchronization have different scopes.
+- **Operating system:** `shm_open`, `mmap`, `shmget`, `shmat`, mutexes, and semaphores are interfaces managing IPC.
+- **Devices and I/O:** shared memory regions can act as buffers for image, audio, or device data; buffer ownership must be synchronized.
+- **Distributed systems:** shared memory only shares within a machine or shared-mapping fabric; across machines, message passing or network protocols are generally required.
+- **Security and reliability:** access permissions, structure validation, crash recovery, and lifecycle management determine whether a shared region is safe.
 
-Khi chọn shared memory, hãy xác định ai tạo vùng nhớ, tiến trình nào được quyền đọc/ghi, địa chỉ được biểu diễn ra sao, primitive nào bảo vệ trạng thái, consumer nhận biết dữ liệu mới thế nào và điều gì xảy ra khi một tiến trình chết giữa cập nhật. Trả lời được các câu hỏi đó giúp khai thác hiệu năng của ánh xạ chung mà vẫn giữ dữ liệu nhất quán và quản lý tài nguyên có kiểm soát.
-
+When choosing shared memory, specify who creates the region, which processes have read/write access, how addresses are represented, which primitives protect state, how consumers detect new data, and what happens if a process dies mid-update. Answering these questions enables leveraging the performance of shared mappings while keeping data consistent and resources under control.

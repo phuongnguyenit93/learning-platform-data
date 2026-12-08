@@ -1,80 +1,80 @@
-# Tiền xử lý và frontend
+# Preprocessing and Frontend
 
-## Vị trí của tiền xử lý và frontend trong kiến trúc DSL
+## Role of Preprocessing and Frontend in DSL Architecture
 
-Một ngôn ngữ chuyên miền (domain-specific language, DSL) cần một chuỗi thành phần để tiếp nhận nội dung do người dùng viết, hiểu cấu trúc của nội dung đó và chuyển nó thành biểu diễn mà phần còn lại của hệ thống có thể kiểm tra hoặc thực thi. Chuỗi thành phần này thường được gọi là *frontend* của DSL.
+A domain-specific language (DSL) needs a pipeline of components to accept user-written content, understand its structure, and transform it into a representation that the rest of the system can validate or execute. This pipeline of components is commonly called the DSL *frontend*.
 
-Frontend là cửa vào của hệ thống ngôn ngữ. Nó làm việc với văn bản nguồn và tạo ra một biểu diễn có cấu trúc, chẳng hạn cây cú pháp trừu tượng (Abstract Syntax Tree, AST), đồng thời phát hiện và báo cáo lỗi. Tùy kiến trúc, frontend có thể tiếp tục kiểm tra ngữ nghĩa và chuyển AST thành một dạng trung gian (Intermediate Representation, IR) để backend xử lý.
+The frontend is the entry point of the language system. It works with source text and produces a structured representation, such as an Abstract Syntax Tree (AST), while detecting and reporting errors. Depending on the architecture, the frontend may continue with semantic analysis and lower the AST into an Intermediate Representation (IR) for the backend to process.
 
-Tiền xử lý (preprocessing) là bước tùy chọn đứng trước hoặc đan xen với một số hoạt động phân tích cú pháp. Nó biến đổi, kết hợp hoặc chuẩn bị văn bản nguồn theo những quy tắc đã định nghĩa. Ví dụ, một DSL cấu hình có thể hỗ trợ chỉ thị include để ghép nội dung từ tệp khác; DSL quy tắc có thể hỗ trợ hằng số hoặc macro; một ngôn ngữ mô tả triển khai có thể hỗ trợ chỉ thị theo môi trường.
+Preprocessing is an optional step before or interleaved with parts of syntactic analysis. It transforms, combines, or prepares source text according to defined rules. For example, a configuration DSL may support an include directive to merge content from another file; a rule DSL may support constants or macros; a deployment description language may support environment-conditional directives.
 
-Một pipeline thường gặp có thể hình dung như sau:
+A typical pipeline can be visualized as follows:
 
 ```text
-Tệp / văn bản nguồn
+Source file / text
         |
         v
-Đọc nguồn, xác định encoding và vị trí
+Read source, determine encoding and locations
         |
         v
-Tiền xử lý (nếu DSL có hỗ trợ)
-  - chỉ thị / include
-  - macro / hằng số
-  - điều kiện theo môi trường
+Preprocessing (if supported by the DSL)
+  - directives / includes
+  - macros / constants
+  - environment conditionals
         |
         v
-Lexer (phân tích từ vựng)
+Lexer (lexical analysis)
         |
         v
-Parser (phân tích cú pháp)
+Parser (syntactic analysis)
         |
         v
-AST (cây cú pháp trừu tượng)
+AST (Abstract Syntax Tree)
         |
         v
-Phân tích ngữ nghĩa và kiểm tra miền
+Semantic analysis and domain validation
         |
         v
-IR / mô hình đã xác thực
+IR / validated model
         |
         v
-Backend: diễn giải, sinh mã hoặc thực thi
+Backend: interpretation, code generation, or execution
 ```
 
-Sơ đồ là một cách tổ chức phổ biến, không phải quy định bắt buộc. Một DSL đơn giản có thể không cần tiền xử lý, thậm chí dùng parser trực tiếp trên luồng ký tự. Một DSL khác có thể phân tích chỉ thị include bằng lexer/parser riêng thay vì thay thế văn bản trước khi phân tích chính. Điều quan trọng là xác định rõ trách nhiệm, đầu vào, đầu ra và lỗi của từng giai đoạn.
+This diagram is a common organization pattern, not a strict mandate. A simple DSL may not need preprocessing and might even run a parser directly over a character stream. Another DSL might parse include directives with a dedicated lexer/parser instead of performing text substitution before the main parse. What matters is clearly defining the responsibilities, inputs, outputs, and errors of each stage.
 
-## Tiếp nhận và quản lý văn bản nguồn
+## Receiving and Managing Source Text
 
-Trước khi phân tích nội dung, frontend cần biết chính xác dữ liệu nào đang được xử lý và vị trí của từng phần trong dữ liệu đó. Đây là nền tảng cho thông báo lỗi, xử lý include, hỗ trợ IDE và truy vết nguồn gốc biểu thức.
+Before parsing content, the frontend needs to know exactly what data is being processed and the position of each part within that data. This is the foundation for error messages, include handling, IDE support, and expression origin tracing.
 
-### Đọc nguồn và encoding
+### Reading Source and Encoding
 
-Nguồn DSL có thể đến từ một tệp, nhiều tệp, chuỗi trong giao diện, cơ sở dữ liệu hoặc một luồng do chương trình khác cung cấp. Thành phần đọc nguồn cần xác định encoding, xử lý lỗi giải mã và đưa nội dung về dạng ký tự mà lexer có thể sử dụng.
+DSL source can come from a single file, multiple files, a UI string, a database, or a stream provided by another program. The source reader must determine the encoding, handle decoding errors, and convert the content into characters the lexer can consume.
 
-Các quyết định cần được quy định rõ:
+Key decisions must be clearly specified:
 
-- DSL chấp nhận encoding nào, ví dụ UTF-8.
-- Byte sequence không hợp lệ sẽ bị từ chối hay thay bằng ký tự thay thế.
-- Có cho phép ký tự BOM ở đầu tệp hay không.
-- Quy tắc xuống dòng là LF, CRLF hay chấp nhận cả hai.
-- Số dòng và cột trong thông báo lỗi được tính theo byte, code point hay đơn vị UTF-16.
-- Tab, ký tự kết hợp và ký tự Unicode được hiển thị vị trí như thế nào.
+- Which encodings the DSL accepts, such as UTF-8.
+- Whether invalid byte sequences are rejected or replaced with a replacement character.
+- Whether a leading BOM is allowed at the start of a file.
+- Whether line endings are LF, CRLF, or both are accepted.
+- Whether line and column numbers in error messages are counted in bytes, code points, or UTF-16 code units.
+- How tabs, combining characters, and Unicode characters affect reported positions.
 
-Việc thống nhất cách tính vị trí rất quan trọng. Nếu parser báo lỗi ở cột 12 nhưng editor hiển thị cột 11 do khác quy ước đếm ký tự, người dùng sẽ khó tìm đúng vị trí.
+Consistent position calculation is crucial. If the parser reports an error at column 12 while the editor displays column 11 due to different character-counting conventions, users will struggle to find the exact location.
 
-### Source file, source unit và source location
+### Source File, Source Unit, and Source Location
 
-Frontend nên biểu diễn nguồn bằng một cấu trúc có định danh và nội dung ổn định. Một source unit có thể chứa:
+The frontend should represent source input with a structure that has a stable identifier and content. A source unit may contain:
 
-- ID hoặc URI của nguồn, chẳng hạn đường dẫn tệp hoặc định danh tài liệu.
-- Nội dung đã giải mã.
-- Encoding ban đầu và thông tin phiên bản nếu cần.
-- Bảng ánh xạ offset ký tự sang dòng/cột.
-- Quan hệ với nguồn cha nếu nội dung đến từ include hoặc macro expansion.
+- An ID or URI for the source, such as a file path or document identifier.
+- The decoded content.
+- Original encoding and version information if needed.
+- A lookup table mapping character offsets to line/column numbers.
+- Parent source relationships if the content comes from an include or macro expansion.
 
-Một vị trí nguồn (source location) thường được biểu diễn bằng source ID cùng khoảng offset bắt đầu và kết thúc. Dùng khoảng thay vì chỉ một số dòng giúp frontend đánh dấu chính xác token hoặc biểu thức gây lỗi.
+A source location is typically represented by a source ID together with start and end offsets. Using a span instead of just a line number allows the frontend to highlight the exact token or expression causing an error.
 
-Ví dụ một mô hình dữ liệu khái quát:
+Example of a conceptual data model:
 
 ```text
 SourceFile
@@ -88,29 +88,29 @@ SourceSpan
   endOffset: 55
 ```
 
-Đây là biểu diễn minh họa. Hệ thống thực tế có thể dùng byte offset, code point offset hoặc một kiểu offset riêng, miễn là các thành phần cùng tuân theo một quy ước.
+This is an illustrative representation. An actual system may use byte offsets, code point offsets, or a custom offset type, as long as all components follow the same convention.
 
-## Tiền xử lý là gì và khi nào cần dùng?
+## What Is Preprocessing and When Is It Needed?
 
-Tiền xử lý là giai đoạn thực hiện các phép biến đổi nguồn được DSL quy định trước khi hoặc trong lúc phân tích cú pháp chính. Mục đích thường là tái sử dụng nội dung, cấu hình theo môi trường, khai báo hằng số, mở rộng cú pháp tiện dụng hoặc chuẩn bị đầu vào cho parser.
+Preprocessing is the stage that performs DSL-defined source transformations before or during main syntactic parsing. Its purpose is usually content reuse, environment-based configuration, constant declarations, convenient syntax expansion, or preparing input for the parser.
 
-Không phải DSL nào cũng cần tiền xử lý. Nếu ngôn ngữ chỉ có một tập cấu trúc nhỏ và không cần ghép nguồn hay macro, việc đưa thêm một tầng tiền xử lý có thể làm kiến trúc phức tạp và thông báo lỗi khó hiểu hơn. Chỉ nên bổ sung khi có nhu cầu thực tế, có ngữ nghĩa rõ và có thể kiểm soát tác động của phép biến đổi.
+Not every DSL needs preprocessing. If a language has only a small set of constructs and does not need source inclusion or macros, adding a preprocessing layer can complicate the architecture and make error messages harder to understand. It should only be added when there is a real need, clear semantics, and controllable transformation effects.
 
-### Các chức năng tiền xử lý thường gặp
+### Common Preprocessing Capabilities
 
-**Ghép hoặc include nguồn.** Một tệp có thể yêu cầu nội dung từ tệp khác. Chức năng này giúp chia cấu hình lớn thành các phần có thể tái sử dụng. Frontend cần xử lý đường dẫn tương đối, vòng lặp include, tệp không tồn tại và quyền truy cập.
+**Source merging or inclusion.** A file can request content from another file. This capability helps split large configurations into reusable parts. The frontend must handle relative paths, include cycles, missing files, and access permissions.
 
-**Định nghĩa hằng số hoặc tham số.** Người dùng có thể khai báo giá trị được dùng ở nhiều nơi, chẳng hạn ngưỡng, tên môi trường hoặc mã quy tắc. Cần quyết định việc thay thế diễn ra ở giai đoạn tiền xử lý hay được giữ thành nút trong AST để kiểm tra kiểu và phạm vi.
+**Defining constants or parameters.** Users can declare values used in multiple places, such as thresholds, environment names, or rule codes. It is necessary to decide whether substitution happens during preprocessing or is kept as an AST node for type and scope checking.
 
-**Macro hoặc template.** Một cấu trúc có tên có thể được mở rộng thành nhiều biểu thức. Macro có thể giảm lặp nhưng làm thay đổi vị trí và hình dạng nguồn. Hệ thống cần quy định tham số, phạm vi, cách lồng nhau và giới hạn mở rộng.
+**Macros or templates.** A named construct can be expanded into multiple expressions. Macros can reduce repetition, but they change source positions and structure. The system must define parameters, scope, nesting rules, and expansion limits.
 
-**Biên dịch có điều kiện.** Một số phần nguồn có thể được chọn dựa trên profile hoặc biến cấu hình. Ví dụ, cấu hình môi trường thử nghiệm và môi trường sản xuất có thể dùng các giá trị khác nhau. Cần tránh để cùng một DSL có hành vi khó dự đoán do điều kiện môi trường không được công khai.
+**Conditional compilation.** Parts of the source may be selected based on a profile or configuration variable. For example, test and production environment configurations may use different values. Avoid letting the same DSL exhibit unpredictable behavior due to undocumented environment conditions.
 
-**Chuẩn hóa đầu vào.** Có thể cần loại bỏ BOM, chuẩn hóa xuống dòng hoặc xử lý một số ký tự điều khiển. Các phép chuẩn hóa phải giữ được ánh xạ vị trí về nguồn gốc để báo lỗi chính xác.
+**Input normalization.** It may be necessary to strip BOMs, normalize line endings, or handle certain control characters. Normalization steps must preserve location mappings back to the original source for accurate error reporting.
 
-## Thiết kế chỉ thị tiền xử lý
+## Designing Preprocessing Directives
 
-Nếu DSL hỗ trợ chỉ thị, cần xác định cú pháp và ngữ nghĩa của chúng. Một số DSL đặt chỉ thị ở đầu dòng bằng ký hiệu đặc biệt; một số khác coi include hoặc import là cấu trúc cú pháp thông thường. Ví dụ giả định:
+If a DSL supports directives, their syntax and semantics must be defined. Some DSLs place directives at the start of a line with a special symbol; others treat include or import as ordinary syntactic constructs. Hypothetical example:
 
 ```text
 include "common/customer.dsl"
@@ -123,32 +123,32 @@ WHEN order.total >= MIN_ORDER_TOTAL
 THEN shipment.fee = 0
 ```
 
-Trong ví dụ, `include` và `define` là cú pháp giả định của DSL. Cách viết thực tế phải được quy định trong ngữ pháp. Cần quyết định chỉ thị được nhận diện trước lexer chính hay được parser đọc như các node bình thường.
+In this example, `include` and `define` are hypothetical DSL syntax. Actual syntax must be specified in the grammar. It must be decided whether directives are recognized before the main lexer or read by the parser as normal nodes.
 
-### Include và import
+### Include and Import
 
-Include thường đưa nội dung của một tệp vào vị trí đang khai báo. Import thường gắn với việc nạp một module hoặc namespace có danh tính, phạm vi và quy tắc tham chiếu riêng. Hai khái niệm này có thể được thiết kế khác nhau:
+Include typically inserts the content of one file at the declaration site. Import usually involves loading a module or namespace with its own identity, scope, and referencing rules. These two concepts can be designed differently:
 
-| Khía cạnh | Include | Import/module |
+| Aspect | Include | Import/module |
 |---|---|---|
-| Mục đích thường gặp | Kết hợp nội dung nguồn | Sử dụng khai báo từ module khác |
-| Cách xử lý | Có thể mở rộng thành nội dung tại vị trí include | Có thể giữ tham chiếu đến module hoặc symbol |
-| Phạm vi tên | Có thể chia sẻ cùng phạm vi sau khi ghép | Thường có namespace hoặc quy tắc xuất/nhập |
-| Truy vết | Cần biết nội dung đến từ tệp nào | Cần biết symbol được khai báo ở module nào |
+| Common purpose | Combine source content | Use declarations from another module |
+| Processing model | May expand into content at the include site | May retain references to the module or symbol |
+| Name scope | May share the same scope after merging | Usually has a namespace or export/import rules |
+| Traceability | Must know which file content came from | Must know which module declared a symbol |
 
-Không có một quy tắc phổ quát rằng include luôn là thay thế văn bản hay import luôn là module độc lập. Đó là quyết định thiết kế của DSL và cần được mô tả trong đặc tả.
+There is no universal rule that include is always textual substitution or import is always an independent module. That is a design decision of the DSL and must be documented in the specification.
 
-Một bộ xử lý include nên kiểm tra:
+An include processor should check:
 
-- Đường dẫn được phân giải tương đối với tệp hiện tại hay một thư mục gốc cố định.
-- Có cho phép đường dẫn tuyệt đối không.
-- Có cho phép truy cập ra ngoài thư mục dự án không.
-- Cách xử lý tệp được include nhiều lần.
-- Cách phát hiện vòng lặp include, trực tiếp hoặc gián tiếp.
-- Giới hạn độ sâu, số tệp và tổng dung lượng nguồn.
-- Cách báo lỗi khi tệp không tồn tại hoặc không đọc được.
+- Whether paths are resolved relative to the current file or a fixed root directory.
+- Whether absolute paths are allowed.
+- Whether access outside the project directory is allowed.
+- How files included multiple times are handled.
+- How direct or indirect include cycles are detected.
+- Limits on depth, file count, and total source size.
+- How errors are reported when a file does not exist or cannot be read.
 
-Ví dụ về vòng lặp:
+Example of a cycle:
 
 ```text
 // a.dsl
@@ -158,19 +158,19 @@ include "b.dsl"
 include "a.dsl"
 ```
 
-Frontend cần phát hiện vòng lặp và chỉ ra chuỗi include dẫn đến lỗi. Một giới hạn độ sâu đơn thuần có thể ngăn chương trình chạy vô hạn, nhưng thông báo tốt nên cho biết các tệp liên quan.
+The frontend needs to detect the cycle and show the include chain leading to the error. A simple depth limit can prevent infinite execution, but a good message should identify the involved files.
 
-### Hằng số, macro và template
+### Constants, Macros, and Templates
 
-Hằng số thường chỉ thay một tên bằng một giá trị. Macro có thể mở rộng thành một biểu thức hoặc nhóm câu lệnh. Template có thể sinh văn bản hoặc cấu trúc dựa trên tham số. Những cơ chế này khác nhau về độ mạnh và rủi ro.
+Constants usually just replace a name with a value. Macros can expand into an expression or a group of statements. Templates can generate text or structure based on parameters. These mechanisms differ in power and risk.
 
-Ví dụ hằng số:
+Constant example:
 
 ```text
 define MAX_RETRY = 3
 ```
 
-Ví dụ macro giả định:
+Hypothetical macro example:
 
 ```text
 macro IS_VIP(customer) = customer.segment IS "VIP"
@@ -180,20 +180,20 @@ WHEN IS_VIP(order.customer)
 THEN order.priority = "HIGH"
 ```
 
-Khi thiết kế macro, cần trả lời:
+When designing macros, answer:
 
-- Tham số được thay thế bằng văn bản hay bằng node AST đã phân tích?
-- Macro có thể khai báo macro khác hoặc gọi đệ quy không?
-- Tên nội bộ được tạo trong quá trình mở rộng có nguy cơ trùng tên không?
-- Macro có được phép tạo chỉ thị, khai báo hoặc thay đổi phạm vi không?
-- Khi mở rộng thất bại, lỗi được gắn với định nghĩa hay vị trí gọi macro?
-- Người dùng có thể xem kết quả mở rộng để gỡ lỗi không?
+- Are parameters substituted textually or as parsed AST nodes?
+- Can a macro declare another macro or call itself recursively?
+- Is there a risk of name collision for internal names generated during expansion?
+- Is a macro allowed to produce directives, declarations, or alter scope?
+- When expansion fails, is the error attached to the definition or the macro call site?
+- Can users inspect the expanded output for debugging?
 
-Thay thế văn bản đơn giản dễ triển khai nhưng có thể tạo ra lỗi token, lỗi ưu tiên toán tử hoặc lỗi do chuỗi ký tự. Mở rộng trên token hoặc AST giúp giữ cấu trúc và kiểu dữ liệu tốt hơn, nhưng cần một mô hình macro rõ ràng hơn.
+Simple text substitution is easy to implement but can introduce token errors, operator precedence bugs, or string literal issues. Expanding over tokens or AST nodes preserves structure and data types better, though it requires a clearer macro model.
 
-### Biên dịch có điều kiện
+### Conditional Compilation
 
-Một DSL có thể hỗ trợ chọn phần cấu hình dựa trên profile:
+A DSL may support selecting configuration sections based on a profile:
 
 ```text
 if profile == "production":
@@ -202,25 +202,25 @@ else:
     endpoint = "https://test.example"
 ```
 
-Đây là ví dụ giả định, không phải cú pháp chuẩn. Khi có biên dịch có điều kiện, cần xác định biến profile đến từ đâu, giá trị nào được phép, nhánh không được chọn có được phân tích cú pháp không và công cụ có kiểm tra được cả hai nhánh không.
+This is a hypothetical example, not standard syntax. With conditional compilation, it is necessary to determine where the profile variable comes from, which values are allowed, whether the inactive branch is syntactically parsed, and whether tooling can check both branches.
 
-Nếu chỉ phân tích nhánh đang hoạt động, lỗi cú pháp ở nhánh còn lại có thể không được phát hiện cho đến khi profile thay đổi. Nếu phân tích tất cả các nhánh nhưng chỉ kiểm tra ngữ nghĩa nhánh được chọn, cần mô tả rõ sự khác nhau đó.
+If only the active branch is parsed, syntax errors in the other branch may go undetected until the profile changes. If all branches are parsed but only the selected branch is semantically checked, that distinction must be clearly documented.
 
-## Giữ lại nguồn gốc sau khi biến đổi
+## Preserving Origin After Transformations
 
-Một vấn đề quan trọng của tiền xử lý là văn bản sau biến đổi có thể không còn giống nguồn người dùng đã viết. Nếu parser báo lỗi ở văn bản đã mở rộng mà không có ánh xạ ngược, người dùng sẽ khó tìm lỗi trong tệp ban đầu.
+A major issue with preprocessing is that the transformed text may no longer match the source written by the user. If the parser reports an error in the expanded text without a reverse mapping, users will struggle to locate the bug in the original file.
 
-### Source map và expansion trace
+### Source Maps and Expansion Traces
 
-Source map là cấu trúc ánh xạ một đoạn trong văn bản hoặc AST sau biến đổi về vị trí nguồn ban đầu. Khi nội dung được include, mỗi đoạn vẫn cần gắn với tệp xuất phát. Khi macro mở rộng, một node sinh ra có thể liên hệ với cả vị trí định nghĩa và vị trí gọi macro.
+A source map is a structure that maps a span in the transformed text or AST back to its original source location. When content is included, each span still needs to be associated with its originating file. When a macro expands, a generated node can reference both the macro definition site and the macro invocation site.
 
-Ví dụ, macro được định nghĩa ở dòng 2 nhưng được gọi ở dòng 20. Nếu phần mở rộng sinh ra biểu thức không hợp lệ, thông báo có thể chỉ ra:
+For example, a macro is defined on line 2 but invoked on line 20. If the expansion produces an invalid expression, the diagnostic can point to:
 
-- Vị trí lời gọi macro ở dòng 20.
-- Vị trí định nghĩa macro ở dòng 2.
-- Vị trí của phần tham số gây ra vấn đề nếu có thể xác định.
+- The macro call site at line 20.
+- The macro definition site at line 2.
+- The location of the problematic argument if identifiable.
 
-Một expansion trace có thể lưu chuỗi biến đổi:
+An expansion trace might record the transformation chain:
 
 ```text
 discount.dsl:20:5
@@ -228,35 +228,35 @@ discount.dsl:20:5
   -> expanded expression at generated source offset 145
 ```
 
-Đây là cách trình bày minh họa. Hệ thống có thể lưu cấu trúc máy đọc được rồi tạo thông báo thân thiện ở lớp diagnostics.
+This is an illustrative presentation. The system can store a machine-readable structure and then render user-friendly messages in the diagnostics layer.
 
-### Giữ comment và khoảng trắng
+### Preserving Comments and Whitespace
 
-Comment và khoảng trắng có thể không ảnh hưởng đến ngữ nghĩa chương trình nhưng rất hữu ích cho tài liệu, định dạng, review và công cụ IDE. Nếu tiền xử lý loại bỏ chúng hoàn toàn, một số chức năng có thể mất thông tin cần thiết.
+Comments and whitespace may not affect program semantics, yet they are very useful for documentation, formatting, reviews, and IDE tools. If preprocessing strips them completely, some features may lose essential information.
 
-Có thể chọn một trong các chiến lược:
+One of the following strategies can be chosen:
 
-- Giữ comment và trivia (khoảng trắng, dòng mới, comment) trong token stream.
-- Lưu chúng ở cấu trúc phụ gắn với token hoặc node AST.
-- Dùng concrete syntax tree (CST) để giữ chi tiết cú pháp, đồng thời tạo AST gọn hơn cho phân tích ngữ nghĩa.
+- Keep comments and trivia (whitespace, newlines, comments) in the token stream.
+- Store them in an auxiliary structure attached to tokens or AST nodes.
+- Use a concrete syntax tree (CST) to preserve syntactic details while building a leaner AST for semantic analysis.
 
-Không nhất thiết phải giữ mọi chi tiết trong AST. Cần chọn cấu trúc phù hợp với nhu cầu định dạng lại, refactoring, IDE và thông báo lỗi.
+It is not necessary to keep every detail in the AST. Choose a structure suited to the needs of formatting, refactoring, IDE features, and error reporting.
 
-## Frontend: các thành phần chính
+## Frontend: Core Components
 
-Sau khi nguồn được chuẩn bị, frontend phân tích văn bản thành các cấu trúc có ý nghĩa. Những thành phần phổ biến gồm lexer, parser, AST builder, phân tích ngữ nghĩa và diagnostics. Một số kiến trúc gộp hoặc tách các thành phần này tùy độ phức tạp của ngôn ngữ.
+After the source is prepared, the frontend parses the text into meaningful structures. Common components include the lexer, parser, AST builder, semantic analyzer, and diagnostics. Some architectures merge or split these components depending on language complexity.
 
-### Lexer — phân tích từ vựng
+### Lexer — Lexical Analysis
 
-Lexer (còn gọi là tokenizer hoặc lexical analyzer) đọc chuỗi ký tự và tạo ra dãy token. Token là đơn vị có ý nghĩa ở cấp từ vựng, chẳng hạn định danh, số, chuỗi, từ khóa, toán tử hoặc dấu phân cách.
+The lexer (also called tokenizer or lexical analyzer) reads a character stream and produces a sequence of tokens. A token is a meaningful unit at the lexical level, such as an identifier, number, string, keyword, operator, or delimiter.
 
-Ví dụ nguồn:
+Example source:
 
 ```text
 WHEN order.total >= 1000000 AND customer.active
 ```
 
-Có thể được chuyển thành token stream:
+Can be turned into a token stream:
 
 ```text
 WHEN_KEYWORD
@@ -271,21 +271,21 @@ DOT
 IDENTIFIER("active")
 ```
 
-Danh sách token cụ thể phụ thuộc ngữ pháp của DSL. Lexer thường thực hiện các nhiệm vụ:
+The exact list of tokens depends on the DSL grammar. The lexer typically performs the following tasks:
 
-- Bỏ qua hoặc lưu khoảng trắng và comment theo chính sách của ngôn ngữ.
-- Nhận diện từ khóa, định danh, literal, toán tử và dấu phân cách.
-- Xử lý chuỗi có escape, số có dấu thập phân hoặc hậu tố đơn vị.
-- Phát hiện ký tự không hợp lệ và chuỗi chưa đóng.
-- Gắn source span vào từng token.
+- Skip or retain whitespace and comments according to language policy.
+- Recognize keywords, identifiers, literals, operators, and delimiters.
+- Handle escaped strings, decimal numbers, or unit suffixes.
+- Detect invalid characters and unterminated strings.
+- Attach source spans to each token.
 
-Lexer cần có quy tắc rõ cho các trường hợp dễ nhầm, chẳng hạn `-` là toán tử trừ hay dấu của số âm, `.` là dấu truy cập thuộc tính hay dấu thập phân, hoặc một từ có được xem là từ khóa trong mọi ngữ cảnh hay không.
+The lexer needs clear rules for ambiguous cases, such as whether `-` is a subtraction operator or the sign of a negative number, whether `.` is property access or a decimal point, or whether a word is treated as a keyword in all contexts.
 
-### Parser — phân tích cú pháp
+### Parser — Syntactic Analysis
 
-Parser nhận dãy token và kiểm tra chúng có tạo thành cấu trúc được ngữ pháp cho phép hay không. Nếu hợp lệ, parser xây dựng CST hoặc AST. Nếu không hợp lệ, nó tạo diagnostics và có thể cố gắng phục hồi để tiếp tục phân tích phần còn lại.
+The parser receives a sequence of tokens and checks whether they form a construct allowed by the grammar. If valid, the parser builds a CST or AST. If invalid, it produces diagnostics and may attempt recovery to continue parsing the rest of the input.
 
-Ví dụ một quy tắc đơn giản có thể có ngữ pháp dạng EBNF:
+For example, a simple rule might have an EBNF-style grammar:
 
 ```ebnf
 rule        = "RULE", string, "WHEN", expression,
@@ -302,26 +302,26 @@ operand     = identifier, { ".", identifier }
 action      = identifier, "=", operand ;
 ```
 
-Đây là ngữ pháp rút gọn để minh họa. Ngữ pháp thực tế phải quy định độ ưu tiên và tính kết hợp của toán tử, ngoặc, biểu thức lồng nhau, kiểu literal và cấu trúc action. Nếu có biểu thức số học, parser cần phân biệt rõ `a + b * c` được hiểu là `a + (b * c)` hay `(a + b) * c` theo bảng precedence.
+This is a simplified grammar for illustration. A real grammar must define operator precedence and associativity, parentheses, nested expressions, literal types, and action structures. If arithmetic expressions exist, the parser must clearly distinguish whether `a + b * c` means `a + (b * c)` or `(a + b) * c` according to the precedence table.
 
-Hai họ parser thường gặp:
+Two common parser families:
 
-- **Top-down:** bắt đầu từ ký hiệu gốc và dự đoán cấu trúc cần đọc. Recursive descent là cách phổ biến, dễ viết bằng tay và dễ gắn thông báo lỗi theo từng quy tắc.
-- **Bottom-up:** bắt đầu từ token và rút gọn thành cấu trúc lớn hơn. Các parser LR và biến thể có thể xử lý ngữ pháp phức tạp, thường được sinh bởi parser generator.
+- **Top-down:** starts from the root symbol and predicts the construct to read. Recursive descent is a popular approach, easy to write by hand and easy to attach rule-specific error messages to.
+- **Bottom-up:** starts from tokens and reduces them into larger structures. LR parsers and their variants can handle complex grammars and are often generated by parser generators.
 
-Lựa chọn phụ thuộc độ phức tạp ngữ pháp, khả năng bảo trì, yêu cầu thông báo lỗi và công cụ hiện có. Không có một kỹ thuật luôn tốt nhất cho mọi DSL.
+The choice depends on grammar complexity, maintainability, error reporting requirements, and available tools. No single technique is always best for every DSL.
 
-### AST — cây cú pháp trừu tượng
+### AST — Abstract Syntax Tree
 
-AST biểu diễn cấu trúc và ý nghĩa cú pháp của chương trình dưới dạng cây. Nó bỏ qua nhiều chi tiết không cần thiết cho phân tích ngữ nghĩa, chẳng hạn một số dấu ngoặc hoặc khoảng trắng, nhưng giữ các quan hệ quan trọng.
+The AST represents the syntactic structure and meaning of a program as a tree. It omits many details unnecessary for semantic analysis, such as some parentheses or whitespace, while preserving key relationships.
 
-Ví dụ biểu thức:
+Example expression:
 
 ```text
 order.total >= 1000000 AND customer.active
 ```
 
-Có thể được biểu diễn khái quát:
+Can be represented conceptually as:
 
 ```text
 LogicalAnd
@@ -331,84 +331,84 @@ LogicalAnd
 └── MemberAccess(customer, active)
 ```
 
-AST giúp các bước sau làm việc với cấu trúc thay vì phải phân tích chuỗi văn bản lặp lại. Các node thường chứa:
+The AST allows subsequent steps to work with structure instead of repeatedly parsing raw strings. Nodes typically contain:
 
-- Loại node, ví dụ RuleDeclaration, BinaryExpression hoặc FunctionCall.
-- Các node con và quan hệ thứ tự.
-- Source span của cú pháp gốc.
-- Thông tin phụ như symbol đã phân giải hoặc kiểu dữ liệu sau phân tích ngữ nghĩa.
+- Node kind, such as RuleDeclaration, BinaryExpression, or FunctionCall.
+- Child nodes and ordering relationships.
+- Source span of the original syntax.
+- Auxiliary information such as resolved symbols or data types after semantic analysis.
 
-Nên phân biệt AST cú pháp với mô hình ngữ nghĩa đã phân giải. Một AST vừa được parser tạo ra có thể chứa tên `customer` nhưng chưa biết nó tham chiếu đến biến, đối tượng hay module nào. Việc phân giải tên thường thuộc giai đoạn ngữ nghĩa.
+A syntactic AST should be distinguished from a resolved semantic model. An AST freshly created by the parser may contain the name `customer` without yet knowing which variable, object, or module it refers to. Name resolution usually belongs to the semantic phase.
 
-### CST và AST khác nhau như thế nào?
+### How Do CST and AST Differ?
 
-Concrete Syntax Tree giữ sát cấu trúc cú pháp mà người dùng đã viết, thường gồm cả dấu ngoặc, dấu phân cách và node trung gian theo ngữ pháp. AST chỉ giữ cấu trúc cần thiết cho ý nghĩa và các thao tác tiếp theo.
+A Concrete Syntax Tree stays close to the syntactic structure the user wrote, typically including parentheses, delimiters, and intermediate grammar nodes. An AST retains only the structure needed for meaning and subsequent operations.
 
-| Tiêu chí | CST | AST |
+| Criterion | CST | AST |
 |---|---|---|
-| Mức độ gần nguồn | Gần với văn bản và ngữ pháp | Trừu tượng hóa chi tiết cú pháp |
-| Dấu ngoặc, dấu phân cách | Thường được giữ thành node/token | Có thể được lược bỏ nếu không ảnh hưởng cấu trúc |
-| Định dạng lại và refactoring | Thuận lợi vì giữ chi tiết nguồn | Có thể cần thông tin phụ hoặc CST gốc |
-| Phân tích ngữ nghĩa và sinh mã | Có thể nhiều node phụ | Thường thuận tiện hơn |
-| Bộ nhớ và độ phức tạp | Có thể lớn hơn | Thường gọn hơn |
+| Proximity to source | Close to text and grammar | Abstracts away syntactic details |
+| Parentheses, delimiters | Usually retained as nodes/tokens | Can be omitted if they do not affect structure |
+| Formatting and refactoring | Convenient because source details are kept | May require extra metadata or the original CST |
+| Semantic analysis and codegen | May have many auxiliary nodes | Usually more convenient |
+| Memory and complexity | Can be larger | Usually more compact |
 
-Một công cụ DSL hướng đến IDE có thể giữ cả CST và AST. Một bộ xử lý cấu hình nhỏ chỉ cần AST có thể không cần CST.
+An IDE-oriented DSL tool may maintain both a CST and an AST. A small configuration processor that only needs an AST may not need a CST.
 
-## Phân tích ngữ nghĩa sau parser
+## Semantic Analysis After the Parser
 
-Parser xác nhận cấu trúc cú pháp, nhưng một biểu thức đúng cú pháp vẫn có thể vô nghĩa trong miền. Phân tích ngữ nghĩa kiểm tra các quan hệ và ràng buộc không thể hoặc không nên mô tả hoàn toàn bằng ngữ pháp.
+The parser confirms syntactic structure, but a syntactically valid expression can still be meaningless in the domain. Semantic analysis checks relationships and constraints that cannot or should not be fully expressed in the grammar.
 
-Các nhiệm vụ thường gặp:
+Common tasks include:
 
-- **Phân giải tên (name resolution):** xác định một tên tham chiếu đến biến, thuộc tính, hàm, quy tắc hoặc module nào.
-- **Quản lý phạm vi (scope):** xác định nơi một khai báo có hiệu lực và quy tắc che khuất tên.
-- **Kiểm tra kiểu (type checking):** xác nhận kiểu của toán hạng và kết quả phép toán tương thích.
-- **Kiểm tra chữ ký thao tác:** số lượng, tên và kiểu tham số của hàm hoặc action có hợp lệ không.
-- **Kiểm tra quy tắc miền:** trạng thái, vai trò, giới hạn và điều kiện nghiệp vụ có được đáp ứng không.
-- **Kiểm tra tính nhất quán:** tham chiếu, khai báo, phụ thuộc và quy tắc có xung đột không.
+- **Name resolution:** determining which variable, property, function, rule, or module a name refers to.
+- **Scope management:** determining where a declaration is visible and name-shadowing rules.
+- **Type checking:** verifying that operand types and operation results are compatible.
+- **Operation signature checking:** checking whether the count, names, and types of function or action arguments are valid.
+- **Domain rule checking:** checking whether states, roles, limits, and business conditions are satisfied.
+- **Consistency checking:** checking whether references, declarations, dependencies, and rules conflict.
 
-Ví dụ:
+Example:
 
 ```text
 WHEN order.total >= "one million"
 THEN shipment.fee = 0
 ```
 
-Biểu thức có thể hợp lệ về cú pháp nếu ngữ pháp cho phép so sánh hai operand, nhưng sai kiểu nếu `order.total` là Money hoặc Decimal còn vế phải là String. Tương tự, `shipment.fee = 0` có thể đúng kiểu nhưng sai quy tắc nếu phí vận chuyển không được thay đổi ở trạng thái hiện tại.
+The expression may be syntactically valid if the grammar allows comparing two operands, but it is a type error if `order.total` is Money or Decimal while the right-hand side is String. Similarly, `shipment.fee = 0` may be type-correct yet violate a rule if shipping fees cannot be changed in the current state.
 
-### Symbol table và scope
+### Symbol Table and Scope
 
-Symbol table lưu thông tin về các tên được khai báo hoặc được cung cấp cho DSL, chẳng hạn tên, loại symbol, kiểu dữ liệu, phạm vi, vị trí khai báo và metadata liên quan.
+A symbol table stores information about names declared in or provided to the DSL, such as name, symbol kind, data type, scope, declaration location, and relevant metadata.
 
-Ví dụ:
+Example:
 
-| Tên | Loại symbol | Kiểu hoặc ý nghĩa | Phạm vi |
+| Name | Symbol kind | Type or meaning | Scope |
 |---|---|---|---|
-| `order` | Domain object | Đơn hàng hiện tại | Rule |
-| `customer` | Domain object | Khách hàng liên quan | Rule |
+| `order` | Domain object | Current order | Rule |
+| `customer` | Domain object | Associated customer | Rule |
 | `MIN_TOTAL` | Constant | Money | Module |
 | `isEligible` | Function | `(Customer) -> Boolean` | Imported module |
 
-Phạm vi có thể là toàn chương trình, module, rule, block hoặc biểu thức. Quy tắc scope phải nhất quán để người dùng biết tên nào có thể truy cập tại vị trí đang viết. Với DSL cấu hình, có thể không cần biến và scope phức tạp; với DSL biểu thức hoặc quy tắc, symbol table thường là thành phần quan trọng.
+Scope can be program-wide, module, rule, block, or expression. Scope rules must be consistent so users know which names are accessible at the position they are writing. For a configuration DSL, complex variables and scopes may not be needed; for an expression or rule DSL, a symbol table is usually an important component.
 
-### Kiểm tra kiểu và kiểu miền
+### Type Checking and Domain Types
 
-Ngoài kiểu cơ bản như String, Boolean, Integer và Decimal, DSL có thể cần kiểu chuyên miền như Money, Percentage, Date, Duration, Distance hoặc CustomerId. Kiểu miền giúp ngăn các phép toán vô nghĩa.
+Beyond primitive types like String, Boolean, Integer, and Decimal, a DSL may need domain-specific types such as Money, Percentage, Date, Duration, Distance, or CustomerId. Domain types help prevent meaningless operations.
 
-Ví dụ, cộng hai giá trị Money cùng loại tiền có thể hợp lệ; cộng Money với Duration thường không hợp lệ. So sánh hai giá trị Money khác đơn vị tiền tệ có thể yêu cầu chuyển đổi rõ ràng. Kiểm tra kiểu nên xác định những phép toán nào được hỗ trợ và cách xử lý giá trị null hoặc thiếu dữ liệu.
+For example, adding two Money values with the same currency may be valid; adding Money to Duration is usually invalid. Comparing two Money values with different currencies may require explicit conversion. Type checking should define which operations are supported and how null or missing data is handled.
 
-## Diagnostics: lỗi và cảnh báo có ích
+## Diagnostics: Useful Errors and Warnings
 
-Frontend cần báo lỗi sao cho người viết DSL có thể hiểu điều gì xảy ra và sửa ở đâu. Một thông báo tốt thường có:
+The frontend must report errors so DSL authors can understand what happened and where to fix it. A good diagnostic typically has:
 
-- Mã hoặc loại lỗi ổn định để IDE và công cụ tự động xử lý.
-- Vị trí nguồn chính xác.
-- Mô tả ngắn về vấn đề.
-- Thông tin mong đợi và giá trị thực tế nếu phù hợp.
-- Gợi ý sửa khi có thể xác định an toàn.
-- Vị trí liên quan, chẳng hạn nơi symbol được khai báo hoặc macro được định nghĩa.
+- A stable error code or category for IDEs and automated tools to handle.
+- Precise source location.
+- A brief description of the problem.
+- Expected and actual values where appropriate.
+- A fix suggestion when it can be safely determined.
+- Related locations, such as where a symbol was declared or a macro was defined.
 
-Ví dụ:
+Example:
 
 ```text
 discount.dsl:12:18: error DSL-TYPE-004
@@ -418,28 +418,28 @@ Found: String
 Hint: Use a numeric money literal, for example 1000000 VND.
 ```
 
-Thông báo minh họa trên cần phù hợp với kiểu và cú pháp thực tế của DSL. Không nên đưa gợi ý sửa sai hoặc tự động sửa nếu ngữ nghĩa chưa rõ.
+The illustrative diagnostic above must match the actual types and syntax of the DSL. Incorrect fix suggestions or automatic edits should not be offered when semantics are ambiguous.
 
-### Phục hồi lỗi cú pháp
+### Syntax Error Recovery
 
-Parser có thể dừng ngay khi gặp lỗi đầu tiên hoặc cố gắng phục hồi để phát hiện thêm lỗi trong cùng một lần chạy. Một kỹ thuật phổ biến là *panic-mode recovery*: bỏ qua token đến một điểm đồng bộ như dấu `;`, từ khóa bắt đầu rule tiếp theo hoặc dấu đóng block.
+A parser may stop at the first error or attempt to recover to detect additional errors in a single pass. A common technique is *panic-mode recovery*: skipping tokens until a synchronization point such as `;`, the keyword starting the next rule, or a closing block delimiter.
 
-Ví dụ, nếu một rule thiếu `THEN`, parser có thể báo lỗi rồi tìm từ khóa `RULE` kế tiếp để tiếp tục phân tích rule sau. Việc phục hồi cần thận trọng để không tạo ra hàng loạt lỗi giả do một lỗi ban đầu làm cấu trúc phía sau bị hiểu sai.
+For example, if a rule is missing `THEN`, the parser can report the error and scan for the next `RULE` keyword to continue parsing subsequent rules. Recovery must be careful not to produce a cascade of spurious errors caused by an initial error making downstream constructs misparsed.
 
-Frontend nên giới hạn số lỗi được báo trong một lần phân tích và phân biệt lỗi gốc với lỗi phát sinh từ phục hồi. Với editor, việc trả về AST một phần cùng diagnostics có thể hữu ích để tiếp tục tô màu cú pháp và hiển thị cấu trúc đang viết dở.
+The frontend should limit the number of errors reported in a single parse and distinguish root errors from errors induced by recovery. For an editor, returning a partial AST alongside diagnostics can be useful for continuing syntax highlighting and displaying partially written structures.
 
-## Chuyển AST thành mô hình trung gian
+## Lowering AST to an Intermediate Model
 
-Sau khi AST được phân tích và kiểm tra, frontend có thể chuyển nó thành IR hoặc một mô hình đã xác thực. IR thường biểu diễn các thao tác theo dạng ổn định, ít phụ thuộc cú pháp DSL và phù hợp với backend.
+After the AST is parsed and checked, the frontend can convert it into an IR or a validated model. An IR typically represents operations in a stable form that depends less on DSL syntax and is well-suited for the backend.
 
-Ví dụ, một biểu thức DSL:
+For example, a DSL expression:
 
 ```text
 WHEN order.total >= MIN_TOTAL
 THEN shipment.fee = 0
 ```
 
-Có thể được hạ xuống mô hình trung gian:
+Can be lowered to an intermediate model:
 
 ```text
 Rule
@@ -451,41 +451,41 @@ Rule
     Assign(LoadProperty(shipment, "fee"), Money(0, "VND"))
 ```
 
-IR có thể làm rõ kiểu, đơn vị, tham chiếu đã phân giải và các phép chuyển đổi ngầm. Backend sau đó có thể diễn giải IR, sinh mã Java, sinh SQL hoặc chuyển thành cấu hình cho một hệ thống khác.
+The IR can make types, units, resolved references, and implicit conversions explicit. The backend can then interpret the IR, generate Java code, generate SQL, or transform it into configuration for another system.
 
-Không phải DSL nào cũng cần IR riêng. Nếu AST đã ổn định và backend đơn giản, có thể dùng AST làm đầu vào trực tiếp. IR hữu ích khi có nhiều backend, nhiều tối ưu hóa hoặc cần tách biệt ngữ nghĩa ngôn ngữ khỏi cách thực thi.
+Not every DSL needs a separate IR. If the AST is already stable and the backend is simple, the AST can be used directly as input. An IR is useful when there are multiple backends, multiple optimizations, or a need to decouple language semantics from execution strategy.
 
-## Tích hợp tiền xử lý và frontend trong một pipeline
+## Integrating Preprocessing and Frontend in a Pipeline
 
-Các giai đoạn phải trao đổi thông tin theo hợp đồng rõ ràng. Một pipeline có thể được tổ chức như sau:
+Stages must exchange information according to clear contracts. A pipeline can be organized as follows:
 
-| Giai đoạn | Đầu vào | Đầu ra | Trách nhiệm chính |
+| Stage | Input | Output | Primary responsibility |
 |---|---|---|---|
-| Source manager | URI, byte hoặc text | Source units | Đọc nguồn, encoding, vị trí và cache |
-| Preprocessor | Source units, profile | Expanded source hoặc token stream | Include, macro, directive và source map |
-| Lexer | Ký tự hoặc expanded source | Token stream | Nhận diện token và source span |
-| Parser | Token stream | CST/AST | Kiểm tra cấu trúc ngữ pháp |
-| Semantic analyzer | AST và symbol environment | AST đã phân giải hoặc diagnostics | Name resolution, type checking, quy tắc miền |
-| Lowering | AST đã xác thực | IR | Chuẩn hóa thành mô hình cho backend |
-| Backend | IR | Kết quả thực thi hoặc mã đích | Diễn giải, sinh mã hoặc tích hợp hệ thống |
+| Source manager | URI, bytes, or text | Source units | Source reading, encoding, locations, and caching |
+| Preprocessor | Source units, profile | Expanded source or token stream | Includes, macros, directives, and source maps |
+| Lexer | Characters or expanded source | Token stream | Token recognition and source spans |
+| Parser | Token stream | CST/AST | Grammatical structure checking |
+| Semantic analyzer | AST and symbol environment | Resolved AST or diagnostics | Name resolution, type checking, domain rules |
+| Lowering | Validated AST | IR | Normalization into a model for the backend |
+| Backend | IR | Execution result or target code | Interpretation, code generation, or system integration |
 
-Trong thực tế, source manager và diagnostics thường được dùng chung bởi nhiều giai đoạn. Parser có thể nhận trực tiếp source text nếu lexer được tích hợp; preprocessor có thể hoạt động trên token thay vì văn bản. Bảng trên mô tả ranh giới trách nhiệm, không bắt buộc mỗi dòng phải là một service hoặc module độc lập.
+In practice, the source manager and diagnostics are often shared across multiple stages. The parser may accept source text directly if the lexer is integrated; the preprocessor may operate on tokens rather than text. The table above describes responsibility boundaries and does not require each row to be an independent service or module.
 
-### Hợp đồng giữa các giai đoạn
+### Contracts Between Stages
 
-Mỗi thành phần nên quy định:
+Each component should specify:
 
-- Định dạng đầu vào và đầu ra.
-- Các lỗi có thể phát sinh và cách biểu diễn chúng.
-- Quy tắc bảo toàn source location.
-- Cách hủy tác vụ hoặc áp dụng giới hạn tài nguyên.
-- Các giả định về trạng thái, cấu hình và phiên bản ngôn ngữ.
+- Input and output formats.
+- Errors that may occur and how they are represented.
+- Rules for preserving source locations.
+- How task cancellation or resource limits are applied.
+- Assumptions about state, configuration, and language version.
 
-Ví dụ, preprocessor trả về expanded source nhưng không trả source map sẽ khiến diagnostics phía parser khó chỉ về tệp gốc. Parser trả AST không có source span sẽ làm việc gắn lỗi ngữ nghĩa với biểu thức trở nên khó khăn. Những hợp đồng này nên được xác định trước để tránh các thành phần tự phát triển quy ước không tương thích.
+For example, if the preprocessor returns expanded source without returning a source map, parser diagnostics will struggle to point back to the original file. If the parser returns an AST without source spans, attaching semantic errors to expressions becomes difficult. These contracts should be defined upfront to prevent components from adopting incompatible conventions.
 
-## Ví dụ pipeline hoàn chỉnh
+## Complete Pipeline Example
 
-Giả sử DSL dùng để khai báo quy tắc ưu đãi. Tệp chính:
+Suppose a DSL is used to declare promotion rules. Main file:
 
 ```text
 include "common/customer.dsl"
@@ -497,132 +497,132 @@ WHEN order.total >= MIN_TOTAL
 THEN discount.rate = 10%
 ```
 
-Tệp `common/customer.dsl` có thể chứa khai báo mô hình hoặc hàm miền. Frontend xử lý theo các bước khái quát:
+The `common/customer.dsl` file may contain model declarations or domain functions. The frontend processes it in the following conceptual steps:
 
-1. Source manager đọc tệp chính và tệp được tham chiếu, lưu ID và vị trí nguồn.
-2. Preprocessor giải quyết include, kiểm tra vòng lặp và xử lý hằng số theo ngữ nghĩa đã định nghĩa.
-3. Lexer nhận diện `RULE`, định danh, literal, toán tử và dấu phân cách.
-4. Parser xác nhận cấu trúc rule, điều kiện và action rồi tạo AST.
-5. Semantic analyzer phân giải `order`, `customer`, `MIN_TOTAL` và `discount`; kiểm tra kiểu Money, Percentage và Boolean.
-6. Kiểm tra miền xác nhận quy tắc ưu đãi có được phép áp dụng cho loại đơn hàng và trạng thái hiện tại hay không.
-7. Lowering chuyển AST đã xác thực thành IR cho backend.
-8. Backend thực thi quy tắc hoặc sinh mã phù hợp với hệ thống đích.
+1. The source manager reads the main file and referenced file, storing source IDs and locations.
+2. The preprocessor resolves the include, checks for cycles, and handles constants according to defined semantics.
+3. The lexer recognizes `RULE`, identifiers, literals, operators, and delimiters.
+4. The parser validates the rule structure, condition, and action, then builds the AST.
+5. The semantic analyzer resolves `order`, `customer`, `MIN_TOTAL`, and `discount`; it checks Money, Percentage, and Boolean types.
+6. Domain checks verify whether the promotion rule is allowed for the order type and current state.
+7. Lowering converts the validated AST into IR for the backend.
+8. The backend executes the rule or generates code suited to the target system.
 
-Nếu `customer.segment` không tồn tại, lỗi nên chỉ ra vị trí tham chiếu trong tệp chính hoặc tệp include tương ứng. Nếu `MIN_TOTAL` có kiểu String trong khi `order.total` là Money, lỗi kiểu cần giải thích sự không tương thích. Nếu macro hoặc include làm phát sinh cấu trúc sai, diagnostics cần cung cấp cả vị trí nguồn gốc và chuỗi biến đổi liên quan.
+If `customer.segment` does not exist, the error should point to the reference location in the main file or corresponding include file. If `MIN_TOTAL` has type String while `order.total` is Money, the type error must explain the incompatibility. If a macro or include introduces an invalid construct, diagnostics should provide both the original source location and the relevant transformation chain.
 
-## Bảo mật và giới hạn tài nguyên
+## Security and Resource Limits
 
-Tiền xử lý và frontend thường xử lý nội dung do người dùng cung cấp hoặc tệp từ nhiều nguồn. Vì vậy, cần xem chúng như ranh giới đầu vào có thể chứa dữ liệu không tin cậy.
+Preprocessing and the frontend often process user-provided content or files from multiple sources. Therefore, they should be treated as an input boundary that may contain untrusted data.
 
-Các biện pháp thiết kế cần cân nhắc:
+Design measures to consider:
 
-- Giới hạn kích thước tệp, tổng kích thước sau include và số lượng tệp được nạp.
-- Giới hạn độ sâu include, macro expansion và số lượng token hoặc node AST.
-- Phát hiện vòng lặp và ngăn mở rộng đệ quy không giới hạn.
-- Kiểm soát thư mục gốc, đường dẫn và quyền đọc tệp; tránh path traversal.
-- Không cho tiền xử lý tự do thực thi lệnh hệ điều hành hoặc truy cập mạng nếu không có yêu cầu và cơ chế kiểm soát rõ ràng.
-- Hạn chế thời gian CPU và bộ nhớ cho parser, đặc biệt với biểu thức lồng sâu hoặc đầu vào cố ý gây tốn tài nguyên.
-- Tránh đưa bí mật, nội dung nhạy cảm hoặc toàn bộ văn bản nguồn vào log lỗi không được bảo vệ.
-- Không giả định rằng DSL chỉ có cấu hình nên không thể gây tác động nguy hiểm; backend có thể thực hiện hành động thật dựa trên nội dung đã phân tích.
+- Limit file size, total size after includes, and number of loaded files.
+- Limit include depth, macro expansion depth, and token or AST node counts.
+- Detect cycles and prevent unbounded recursive expansion.
+- Restrict root directories, paths, and file read permissions; prevent path traversal.
+- Do not allow the preprocessor to freely execute OS commands or access the network without explicit requirements and controls.
+- Bound CPU time and memory for the parser, especially on deeply nested expressions or inputs crafted to exhaust resources.
+- Avoid putting secrets, sensitive content, or full source text into unprotected error logs.
+- Do not assume that because a DSL is only configuration it cannot cause harmful effects; the backend may execute real actions based on the parsed content.
 
-Giới hạn nên được cấu hình rõ và diagnostics cần cho biết giới hạn nào bị vượt. Các kiểm tra bảo mật phải áp dụng xuyên suốt từ source manager đến backend, bởi frontend hợp lệ không đảm bảo hành động cuối cùng an toàn.
+Limits should be clearly configured, and diagnostics should state which limit was exceeded. Security checks must be applied end-to-end from the source manager to the backend, because a valid frontend does not guarantee safe final actions.
 
-## Hiệu năng, cache và phân tích gia tăng
+## Performance, Caching, and Incremental Analysis
 
-Với tệp nhỏ, có thể phân tích toàn bộ nguồn mỗi lần thay đổi. Khi DSL được dùng trong dự án lớn hoặc IDE, frontend cần cân nhắc cache và incremental parsing để giảm thời gian phản hồi.
+For small files, the entire source can be re-parsed on every change. When a DSL is used in large projects or an IDE, the frontend should consider caching and incremental parsing to reduce response times.
 
-### Cache kết quả tiền xử lý
+### Caching Preprocessing Results
 
-Kết quả include hoặc macro expansion có thể được cache nếu đầu vào và môi trường không đổi. Cache key cần tính đến:
+Include or macro expansion results can be cached if inputs and environment remain unchanged. The cache key should account for:
 
-- Nội dung hoặc hash của nguồn.
-- Phiên bản DSL và phiên bản preprocessor.
-- Các tham số, macro và profile có ảnh hưởng đến kết quả.
-- Phiên bản hoặc hash của mọi tệp phụ thuộc.
-- Các tùy chọn cấu hình liên quan.
+- Source content or hash.
+- DSL version and preprocessor version.
+- Parameters, macros, and profiles affecting the result.
+- Version or hash of every dependent file.
+- Relevant configuration options.
 
-Nếu thiếu một phụ thuộc trong cache key, frontend có thể dùng kết quả cũ sau khi tệp include đã thay đổi. Cần lưu dependency graph để vô hiệu hóa cache khi một nguồn liên quan được cập nhật.
+If a dependency is missing from the cache key, the frontend may return stale results after an included file has changed. A dependency graph should be maintained to invalidate caches when a related source is updated.
 
-### Incremental parsing
+### Incremental Parsing
 
-IDE thường cần phân tích lại khi người dùng sửa một vùng nhỏ. Parser gia tăng có thể tái sử dụng các phần cấu trúc không bị ảnh hưởng, nhưng cần theo dõi phạm vi phụ thuộc và cách một thay đổi làm thay đổi token hoặc cấu trúc phía sau.
+IDEs often need to re-parse when the user edits a small region. An incremental parser can reuse unaffected structural subtrees, but it must track dependency spans and how an edit shifts downstream tokens or structures.
 
-Không phải DSL nào cũng cần incremental parsing. Trước tiên nên có pipeline rõ ràng và đo thời gian thực tế. Nếu thời gian phân tích toàn bộ vẫn đáp ứng yêu cầu, cách làm đơn giản thường dễ bảo trì hơn. Khi cần tối ưu, có thể bắt đầu bằng cache source, cache module hoặc phân tích từng tệp trước khi triển khai parser gia tăng phức tạp.
+Not every DSL needs incremental parsing. First, establish a clear pipeline and measure actual timings. If full-file parsing already meets requirements, the simpler approach is usually easier to maintain. When optimization is needed, you can start with source caching, module caching, or per-file parsing before implementing a complex incremental parser.
 
-## Hỗ trợ IDE và công cụ phát triển
+## IDE and Developer Tooling Support
 
-Frontend có thể cung cấp nền tảng cho các tính năng giúp người viết DSL làm việc hiệu quả:
+The frontend can provide the foundation for features that help DSL authors work productively:
 
-- Tô màu cú pháp dựa trên token và ngữ cảnh.
-- Tự động hoàn thành từ khóa, tên miền và thuộc tính hợp lệ.
-- Hiển thị lỗi và cảnh báo ngay khi nhập.
-- Đi đến nơi khai báo symbol.
-- Tìm tất cả nơi sử dụng một thuật ngữ hoặc biến.
-- Đổi tên symbol có kiểm soát.
-- Định dạng mã và giữ comment.
-- Hiển thị AST hoặc kết quả tiền xử lý để hỗ trợ gỡ lỗi.
-- Cung cấp tài liệu hoặc thông tin kiểu khi di chuột lên symbol.
+- Token- and context-based syntax highlighting.
+- Auto-completion of keywords, domain names, and valid properties.
+- Real-time error and warning display while typing.
+- Go to symbol declaration.
+- Find all usages of a term or variable.
+- Controlled symbol renaming.
+- Code formatting while preserving comments.
+- Displaying the AST or preprocessed output for debugging.
+- Providing documentation or type information when hovering over a symbol.
 
-Các chức năng này phụ thuộc vào việc frontend giữ được source location, symbol table, CST/AST và diagnostics có cấu trúc. Nếu chỉ tạo ra một chuỗi văn bản đã mở rộng rồi bỏ nguồn gốc, việc xây dựng công cụ IDE sẽ khó hơn nhiều.
+These features depend on the frontend preserving source locations, symbol tables, CST/AST, and structured diagnostics. Simply producing an expanded text string and discarding origin information makes building IDE tools much harder.
 
-Một giao diện frontend dành cho IDE thường cần hỗ trợ trạng thái nguồn chưa hoàn chỉnh. Khi người dùng đang gõ dở một biểu thức, parser có thể trả AST một phần và diagnostics tạm thời thay vì chỉ báo thất bại toàn bộ. Cần phân biệt diagnostics tạm thời trong lúc nhập với lỗi cuối cùng khi biên dịch hoặc triển khai.
+An IDE-oriented frontend interface typically needs to support incomplete source states. While the user is partway through typing an expression, the parser can return a partial AST and provisional diagnostics rather than simply failing completely. Provisional diagnostics while typing should be distinguished from final errors at compilation or deployment.
 
-## Kiểm thử tiền xử lý và frontend
+## Testing Preprocessing and Frontend
 
-Mỗi giai đoạn nên có kiểm thử phù hợp với trách nhiệm của nó, đồng thời cần kiểm thử tích hợp cho toàn pipeline.
+Each stage should have tests matching its responsibilities, alongside integration tests for the entire pipeline.
 
-### Kiểm thử lexer
+### Lexer Tests
 
-Kiểm tra các chuỗi đầu vào và token mong đợi, bao gồm:
+Test input strings and expected tokens, including:
 
-- Từ khóa và định danh gần giống nhau.
-- Số nguyên, số thập phân, đơn vị và dấu âm.
-- Chuỗi có escape, chuỗi rỗng và chuỗi chưa đóng.
-- Comment, khoảng trắng, tab và xuống dòng.
-- Unicode và ký tự không hợp lệ.
-- Source span của token ở đầu dòng, cuối dòng và sau ký tự nhiều byte.
+- Keywords and similar-looking identifiers.
+- Integers, decimals, units, and negative signs.
+- Escaped strings, empty strings, and unterminated strings.
+- Comments, whitespace, tabs, and newlines.
+- Unicode and invalid characters.
+- Source spans of tokens at the start of lines, end of lines, and after multi-byte characters.
 
-### Kiểm thử parser
+### Parser Tests
 
-Kiểm tra các chương trình hợp lệ, không hợp lệ, biểu thức lồng nhau, độ ưu tiên toán tử, dấu phân cách thiếu và khả năng phục hồi. Có thể dùng golden test để so sánh AST hoặc diagnostics mong đợi.
+Test valid and invalid programs, nested expressions, operator precedence, missing delimiters, and error recovery. Golden tests can be used to compare expected ASTs or diagnostics.
 
-### Kiểm thử preprocessor
+### Preprocessor Tests
 
-Các trường hợp quan trọng gồm include lồng nhau, include trùng lặp, đường dẫn không tồn tại, vòng lặp, macro lồng nhau, tham số sai, expansion vượt giới hạn và source map sau biến đổi.
+Important cases include nested includes, duplicate includes, nonexistent paths, cycles, nested macros, invalid arguments, expansions exceeding limits, and post-transformation source maps.
 
-### Kiểm thử ngữ nghĩa
+### Semantic Tests
 
-Kiểm tra tên không tồn tại, tên trùng, sai scope, sai kiểu, chữ ký action không hợp lệ và vi phạm quy tắc miền. Nên có ví dụ xác nhận kết quả hợp lệ và lỗi mong đợi.
+Test nonexistent names, duplicate names, wrong scopes, type mismatches, invalid action signatures, and domain rule violations. Examples verifying both valid results and expected errors should be included.
 
-### Kiểm thử tích hợp
+### Integration Tests
 
-Chạy nguồn DSL từ đầu đến cuối, xác nhận AST/IR hoặc kết quả backend, đồng thời kiểm tra diagnostics trỏ về đúng tệp và vị trí gốc. Với các phép biến đổi nguồn, cần kiểm tra cả trường hợp lỗi phát sinh trong nội dung include hoặc macro expansion.
+Run DSL source end-to-end, verify the AST/IR or backend output, and check that diagnostics point to the exact original file and location. For source transformations, also test cases where errors arise inside included content or macro expansions.
 
-### Property-based và fuzz testing
+### Property-Based and Fuzz Testing
 
-Với lexer và parser, có thể sinh nhiều chuỗi đầu vào ngẫu nhiên hoặc biến thể từ chương trình hợp lệ để kiểm tra frontend không bị crash, treo hoặc tiêu thụ tài nguyên bất thường. Mục tiêu không chỉ là xác nhận đầu vào hợp lệ mà còn đảm bảo đầu vào sai được xử lý có kiểm soát.
+For the lexer and parser, many random inputs or mutations of valid programs can be generated to verify the frontend does not crash, hang, or consume excessive resources. The goal is not only to validate valid inputs but also to ensure invalid inputs are handled cleanly.
 
-## Những quyết định thiết kế cần được ghi trong đặc tả
+## Design Decisions to Document in the Specification
 
-Để frontend có hành vi nhất quán giữa các công cụ và phiên bản, đặc tả DSL nên ghi lại ít nhất:
+For the frontend to behave consistently across tools and versions, the DSL specification should document at least:
 
-| Nhóm quyết định | Câu hỏi cần trả lời |
+| Decision group | Questions to answer |
 |---|---|
-| Nguồn | Nguồn đến từ đâu, encoding và quy tắc xuống dòng là gì? |
-| Tiền xử lý | Có include, import, macro, hằng số hoặc điều kiện không? |
-| Đường dẫn | Cách phân giải đường dẫn và giới hạn truy cập ra sao? |
-| Token | Từ khóa, định danh, literal, comment và toán tử được định nghĩa thế nào? |
-| Ngữ pháp | Cấu trúc hợp lệ, precedence và associativity là gì? |
-| AST/CST | Thông tin nào được giữ để phục vụ ngữ nghĩa, IDE và định dạng? |
-| Ngữ nghĩa | Tên, scope, kiểu và quy tắc miền được kiểm tra ra sao? |
-| Diagnostics | Mã lỗi, vị trí, phục hồi và gợi ý sửa được tổ chức thế nào? |
-| Giới hạn | Kích thước, độ sâu, số token và thời gian xử lý tối đa là bao nhiêu? |
-| Tương thích | Phiên bản ngôn ngữ và cách xử lý cú pháp cũ được quản lý thế nào? |
+| Source | Where does source come from, and what are the encoding and line-ending rules? |
+| Preprocessing | Are includes, imports, macros, constants, or conditionals supported? |
+| Paths | How are paths resolved and what are the access restrictions? |
+| Tokens | How are keywords, identifiers, literals, comments, and operators defined? |
+| Grammar | What are the valid constructs, precedence, and associativity? |
+| AST/CST | What information is retained for semantics, IDEs, and formatting? |
+| Semantics | How are names, scopes, types, and domain rules checked? |
+| Diagnostics | How are error codes, locations, recovery, and fix hints structured? |
+| Limits | What are the maximum size, depth, token count, and processing time? |
+| Compatibility | How are language versions and legacy syntax handled? |
 
-Các quyết định này giúp người viết DSL, người xây dựng frontend và người phát triển backend cùng hiểu một chương trình sẽ được phân tích theo quy tắc nào.
+These decisions help DSL authors, frontend builders, and backend developers share a common understanding of the rules by which a program will be parsed.
 
-## Kết luận
+## Conclusion
 
-Tiền xử lý và frontend tạo thành phần tiếp nhận và phân tích đầu vào của DSL. Tiền xử lý chuẩn bị nguồn bằng các phép biến đổi được quy định rõ; lexer và parser nhận diện token, cấu trúc cú pháp và tạo AST; phân tích ngữ nghĩa kiểm tra tên, kiểu và quy tắc miền; sau đó frontend có thể tạo IR cho backend.
+Preprocessing and the frontend form the input ingestion and analysis portion of a DSL. Preprocessing prepares source through well-defined transformations; the lexer and parser recognize tokens, syntactic structure, and build an AST; semantic analysis checks names, types, and domain rules; and the frontend can then produce an IR for the backend.
 
-Chất lượng của pipeline phụ thuộc vào ranh giới trách nhiệm rõ ràng, source location được bảo toàn, diagnostics dễ hiểu, giới hạn tài nguyên hợp lý và kiểm thử từng giai đoạn. Một frontend được thiết kế tốt giúp DSL vừa có thể được xử lý chính xác bởi máy vừa hỗ trợ người dùng viết, đọc, sửa và gỡ lỗi chương trình một cách hiệu quả.
+Pipeline quality depends on clear responsibility boundaries, preserved source locations, understandable diagnostics, sensible resource limits, and per-stage testing. A well-designed frontend enables a DSL to be processed accurately by machines while supporting users in writing, reading, editing, and debugging programs effectively.

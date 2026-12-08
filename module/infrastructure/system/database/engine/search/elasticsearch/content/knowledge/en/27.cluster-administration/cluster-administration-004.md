@@ -1,70 +1,70 @@
-# Shard allocation, relocation và rebalance trong Elasticsearch
+# Shard Allocation, Relocation, and Rebalancing in Elasticsearch
 
-Khi một node rời cluster, một node mới được thêm vào hoặc dung lượng giữa các node mất cân bằng, Elasticsearch phải quyết định shard nào được đặt ở đâu. Quá trình chọn node cho shard gọi là **allocation**; di chuyển shard đang hoạt động sang node khác gọi là **relocation**; phân phối lại shard giữa các node để cluster cân bằng hơn gọi là **rebalancing**.
+When a node leaves the cluster, a new node is added, or disk usage across nodes becomes unbalanced, Elasticsearch must decide which shard goes where. The process of choosing a node for a shard is called **allocation**; moving an active shard to another node is called **relocation**; redistributing shards across nodes to better balance the cluster is called **rebalancing**.
 
-Ba hoạt động này ảnh hưởng trực tiếp tới độ sẵn sàng, dung lượng, tốc độ phục hồi và hiệu năng tìm kiếm. Elasticsearch tự động thực hiện phần lớn công việc, nhưng người vận hành cần hiểu allocation decider, node attributes, tier preference, disk watermark và các API chẩn đoán để giải thích vì sao shard được đặt hoặc bị từ chối ở một node.
+These three activities directly affect availability, capacity, recovery speed, and search performance. Elasticsearch performs most of this automatically, but operators need to understand allocation deciders, node attributes, tier preferences, disk watermarks, and diagnostic APIs to explain why a shard is placed on or rejected from a node.
 
-Bài học thuộc chương **Quản trị cluster** của module **DATABASE_ENGINE_SEARCH_ELASTICSEARCH**. Module hướng tới lập chỉ mục, tìm kiếm toàn văn và phân tích document, từ mapping, analyzer, Query DSL, relevance scoring đến aggregation và vector search; đồng thời thực hành quản trị shard, tối ưu truy vấn, bảo mật, sao lưu và kết nối Java/Spring Data Elasticsearch. Nội dung tập trung vào cách Elasticsearch phân bổ shard, khi nào relocation/rebalance xảy ra, cách điều tra unassigned shard và cách thực hiện thay đổi có kiểm soát.
+This lesson belongs to the **Cluster Administration** chapter of the **DATABASE_ENGINE_SEARCH_ELASTICSEARCH** module. The module covers indexing, full-text search, and document analysis—from mappings, analyzers, Query DSL, and relevance scoring to aggregations and vector search—along with practical shard administration, query optimization, security, backup, and Java/Spring Data Elasticsearch integration. The content focuses on how Elasticsearch allocates shards, when relocation/rebalance happens, how to investigate unassigned shards, and how to make controlled changes.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích vai trò của primary shard và replica shard trong allocation.
-2. Phân biệt allocation, relocation, rebalance và recovery.
-3. Đọc trạng thái shard và cluster health.
-4. Giải thích các allocation decider thường gặp.
-5. Dùng Allocation Explain API để tìm nguyên nhân shard unassigned hoặc không di chuyển.
-6. Cấu hình allocation filter, awareness và tier preference.
-7. Dùng Cluster Reroute API với dry_run và explain.
-8. Hiểu các setting điều khiển allocation, rebalance và recovery concurrency.
-9. Xử lý node rời cluster, delayed allocation và disk watermark.
-10. Xây dựng quy trình vận hành an toàn, có kiểm tra trước và sau thay đổi.
+1. Explain the roles of primary shards and replica shards in allocation.
+2. Distinguish allocation, relocation, rebalance, and recovery.
+3. Read shard states and cluster health.
+4. Explain common allocation deciders.
+5. Use the Allocation Explain API to find why a shard is unassigned or not moving.
+6. Configure allocation filters, awareness, and tier preferences.
+7. Use the Cluster Reroute API with `dry_run` and `explain`.
+8. Understand settings that control allocation, rebalance, and recovery concurrency.
+9. Handle a node leaving the cluster, delayed allocation, and disk watermarks.
+10. Build a safe operational procedure with pre- and post-change verification.
 
-## 2. Shard allocation là gì?
+## 2. What Is Shard Allocation?
 
-Elasticsearch chia index thành primary shard. Mỗi primary shard có thể có một hoặc nhiều replica shard. Shard là đơn vị dữ liệu và xử lý mà cluster phân phối lên các data node.
+Elasticsearch divides an index into primary shards. Each primary shard can have one or more replica shards. A shard is the unit of data and processing that the cluster distributes across data nodes.
 
-**Allocation** là quyết định đặt một shard copy lên node nào. Việc này xảy ra khi:
+**Allocation** is the decision of which node to place a shard copy on. This happens when:
 
-- Index mới được tạo.
-- Số replica thay đổi.
-- Node mới gia nhập cluster.
-- Node rời cluster hoặc bị mất kết nối.
-- Allocation setting hoặc node attribute thay đổi.
-- Shard cần được phục hồi sau lỗi.
-- ILM hoặc tier preference thay đổi vị trí lưu trữ mong muốn.
+- A new index is created.
+- The replica count changes.
+- A new node joins the cluster.
+- A node leaves the cluster or loses connectivity.
+- Allocation settings or node attributes change.
+- A shard needs to recover after a failure.
+- ILM or tier preference changes the desired storage location.
 
-Elasticsearch dùng cluster state và các allocation decider để đánh giá node có hợp lệ hay không. Một node có đủ dung lượng vẫn có thể bị từ chối nếu vi phạm awareness, allocation filter, tier preference hoặc quy tắc không đặt hai bản sao của cùng shard trên một node.
+Elasticsearch uses cluster state and allocation deciders to evaluate whether a node is eligible. A node with sufficient disk space can still be rejected if it violates awareness, allocation filters, tier preferences, or the rule against placing two copies of the same shard on one node.
 
-### 2.1. Primary và replica
+### 2.1. Primary and Replica
 
-- **Primary shard** nhận thao tác ghi trước và điều phối replication.
-- **Replica shard** là bản sao phục vụ khả năng chịu lỗi và có thể phục vụ search.
-- Một shard copy chỉ được đặt trên một node.
-- Primary và replica của cùng shard không được đặt trên cùng node.
+- **Primary shard** receives write operations first and coordinates replication.
+- **Replica shard** is a copy providing fault tolerance and capable of serving searches.
+- A single shard copy is placed on only one node.
+- Primary and replica of the same shard are not placed on the same node.
 
-Ví dụ index có 3 primary và 1 replica:
+Example of an index with 3 primaries and 1 replica:
 
-| Thành phần | Số lượng |
+| Component | Count |
 |---|---:|
-| Primary shard | 3 |
-| Replica mỗi primary | 1 |
-| Tổng shard copies | 6 |
+| Primary shards | 3 |
+| Replicas per primary | 1 |
+| Total shard copies | 6 |
 
-Cluster cần đủ node hợp lệ để phân phối các bản sao theo điều kiện allocation. Nếu chỉ có một data node, primary có thể được phân bổ nhưng replica không thể đặt cùng node; cluster health thường ở trạng thái yellow.
+The cluster needs enough eligible nodes to distribute copies under allocation constraints. If there is only one data node, primaries can be allocated, but replicas cannot be placed on the same node; cluster health will typically be yellow.
 
-### 2.2. Cluster health và allocation
+### 2.2. Cluster Health and Allocation
 
-| Health | Ý nghĩa liên quan shard |
+| Health | Shard-related meaning |
 |---|---|
-| Green | Mọi primary và replica shard đều được phân bổ |
-| Yellow | Mọi primary được phân bổ, còn ít nhất một replica chưa được phân bổ |
-| Red | Có ít nhất một primary shard chưa được phân bổ |
+| Green | All primary and replica shards are allocated |
+| Yellow | All primaries are allocated, at least one replica is not allocated |
+| Red | At least one primary shard is not allocated |
 
-Yellow không nhất thiết có nghĩa dữ liệu chính bị mất, nhưng mức dự phòng giảm. Red có nghĩa một phần dữ liệu/index không sẵn sàng để phục vụ đầy đủ.
+Yellow does not necessarily mean primary data is lost, but redundancy is reduced. Red means part of the data/index is not ready to serve fully.
 
-Kiểm tra nhanh:
+Quick check:
 
 ~~~http
 GET /_cluster/health
@@ -72,29 +72,29 @@ GET /_cat/health?v
 GET /_cat/shards?v
 ~~~
 
-## 3. Allocation, relocation, rebalance và recovery
+## 3. Allocation, Relocation, Rebalance, and Recovery
 
-Các khái niệm liên quan nhưng không đồng nghĩa:
+Related concepts that are not synonymous:
 
-| Hoạt động | Ý nghĩa | Ví dụ |
+| Activity | Meaning | Example |
 |---|---|---|
-| Allocation | Chọn node cho shard chưa có node | Tạo index mới |
-| Relocation | Di chuyển shard đang ở một node sang node khác | Chuyển shard khỏi node sắp bảo trì |
-| Rebalancing | Relocation nhằm phân phối shard cân bằng hơn | Node mới tham gia cluster |
-| Recovery | Khôi phục shard copy bằng cách lấy dữ liệu từ nguồn phù hợp | Replica được dựng lại từ primary |
+| Allocation | Choosing a node for a shard that has no node | Creating a new index |
+| Relocation | Moving an active shard from one node to another | Moving shards off a node scheduled for maintenance |
+| Rebalancing | Relocation aimed at distributing shards more evenly | A new node joins the cluster |
+| Recovery | Restoring a shard copy by fetching data from an eligible source | Rebuilding a replica from its primary |
 
-Relocation thường bao gồm recovery dữ liệu trên node đích. Trong lúc chuyển, shard có thể hiển thị trạng thái RELOCATING ở node nguồn và INITIALIZING ở node đích. Sau khi quá trình hoàn tất, shard hoạt động trên node đích.
+Relocation typically involves data recovery on the target node. During the transfer, the shard may show `RELOCATING` on the source node and `INITIALIZING` on the target node. Once finished, the shard becomes active on the target node.
 
-### 3.1. Vòng đời trạng thái shard
+### 3.1. Shard State Lifecycle
 
-Các trạng thái thường gặp:
+Common states:
 
-- UNASSIGNED: shard chưa được đặt lên node.
-- INITIALIZING: shard đang khởi tạo hoặc recovery.
-- STARTED: shard đã hoạt động.
-- RELOCATING: shard đang được chuyển sang node khác.
+- `UNASSIGNED`: the shard is not placed on any node.
+- `INITIALIZING`: the shard is initializing or recovering.
+- `STARTED`: the shard is active.
+- `RELOCATING`: the shard is being moved to another node.
 
-Sơ đồ khái quát:
+Overview diagram:
 
 ~~~mermaid
 stateDiagram-v2
@@ -107,36 +107,36 @@ stateDiagram-v2
     RELOCATING --> UNASSIGNED: Relocation cancelled or failed
 ~~~
 
-Sơ đồ mô tả luồng phổ biến; một shard có thể trải qua các chuyển trạng thái khác tùy nguyên nhân lỗi và loại recovery.
+The diagram illustrates the common flow; a shard may go through other state transitions depending on failure causes and recovery types.
 
-### 3.2. Recovery nguồn nào?
+### 3.2. What Is the Recovery Source?
 
-Replica thường được tạo lại bằng cách recovery từ primary. Khi primary mất, Elasticsearch có thể promote một replica đang hoạt động thành primary mới. Với các tình huống cần khôi phục từ snapshot hoặc dữ liệu shard cũ, quy trình sẽ khác.
+A replica is typically rebuilt by recovering from the primary. When a primary is lost, Elasticsearch can promote an active replica to become the new primary. For scenarios requiring recovery from a snapshot or old shard data, the procedure differs.
 
-Không nhầm shard recovery với restore snapshot: recovery là cơ chế nội bộ để tạo shard copy hoạt động; restore là thao tác khôi phục index từ snapshot repository.
+Do not confuse shard recovery with snapshot restore: recovery is an internal mechanism to produce an active shard copy; restore is an operation to recover an index from a snapshot repository.
 
-## 4. Elasticsearch quyết định node đích như thế nào?
+## 4. How Does Elasticsearch Decide the Target Node?
 
-Elasticsearch không chỉ chọn node còn trống nhiều nhất. Allocation decider đánh giá các điều kiện và trả lời có thể allocate, không thể allocate hoặc cần chờ.
+Elasticsearch does not simply pick the node with the most free space. Allocation deciders evaluate conditions and answer whether allocation is permitted, denied, or needs to wait.
 
-Các nhóm điều kiện thường gặp:
+Common condition groups:
 
-- **Disk threshold**: node có vượt ngưỡng dung lượng hay không.
-- **Filter**: node có thỏa include, require, exclude hay không.
-- **Data tier**: node có thuộc tier mà index ưu tiên hay không.
-- **Awareness**: shard copy có vi phạm phân tán theo zone/rack hay không.
-- **Same shard**: node đã giữ một copy khác của cùng shard hay chưa.
-- **Enablement**: allocation/rebalance có đang bị tắt hoặc giới hạn không.
-- **Throttling**: node/cluster có đạt giới hạn recovery đồng thời hay không.
-- **Shard limits**: node hoặc cluster có chạm giới hạn shard hay không.
+- **Disk threshold**: whether the node exceeds storage thresholds.
+- **Filter**: whether the node satisfies `include`, `require`, or `exclude`.
+- **Data tier**: whether the node belongs to the tier the index prefers.
+- **Awareness**: whether the shard copy would violate zone/rack distribution.
+- **Same shard**: whether the node already holds another copy of the same shard.
+- **Enablement**: whether allocation/rebalance is disabled or restricted.
+- **Throttling**: whether the node/cluster has reached concurrent recovery limits.
+- **Shard limits**: whether the node or cluster has hit shard limits.
 
-Một shard chỉ được đặt lên node khi các điều kiện bắt buộc đều cho phép. Thay đổi một setting không bảo đảm shard di chuyển nếu còn decider khác từ chối.
+A shard is placed on a node only when all mandatory conditions allow it. Changing one setting does not guarantee a shard will move if another decider still rejects it.
 
 ## 5. Allocation Explain API
 
-Khi shard unassigned hoặc không được chuyển tới node mong muốn, hãy dùng Allocation Explain trước khi thay đổi setting.
+When a shard is unassigned or fails to move to the desired node, use Allocation Explain before changing settings.
 
-### 5.1. Giải thích một shard unassigned
+### 5.1. Explaining an Unassigned Shard
 
 ~~~http
 GET /_cluster/allocation/explain
@@ -147,20 +147,20 @@ GET /_cluster/allocation/explain
 }
 ~~~
 
-Request chỉ rõ index, shard number và đó là primary hay replica. Response thường cho biết:
+The request specifies the index, shard number, and whether it is primary or replica. The response typically shows:
 
-- current_state: trạng thái hiện tại.
-- unassigned_info: lý do shard trở thành unassigned.
-- can_allocate: quyết định tổng thể.
-- allocate_explanation: mô tả quyết định.
-- node_allocation_decisions: quyết định trên từng node.
-- deciders: các điều kiện cho phép hoặc từ chối.
+- `current_state`: current state.
+- `unassigned_info`: reason the shard became unassigned.
+- `can_allocate`: overall decision.
+- `allocate_explanation`: description of the decision.
+- `node_allocation_decisions`: per-node decisions.
+- `deciders`: conditions allowing or rejecting.
 
-Tên và cấu trúc một số field có thể thay đổi theo phiên bản Elasticsearch. Hãy đọc response thực tế của cluster.
+Some field names and structures may vary by Elasticsearch version. Read the actual response from your cluster.
 
-### 5.2. Giải thích shard đang hoạt động
+### 5.2. Explaining an Active Shard
 
-Có thể gọi API với index, shard và primary để xem quyết định allocation cho shard đã được phân bổ. Điều này hữu ích khi muốn biết vì sao Elasticsearch không chọn một node cụ thể hoặc vì sao shard chưa rebalance.
+You can call the API with index, shard, and primary to see allocation decisions for an already allocated shard. This helps when you want to know why Elasticsearch did not pick a specific node or why a shard has not rebalanced.
 
 ~~~http
 GET /_cluster/allocation/explain
@@ -172,37 +172,37 @@ GET /_cluster/allocation/explain
 }
 ~~~
 
-Không phải mọi response đều có cùng nội dung; với shard đang hoạt động, phần giải thích sẽ tập trung vào allocation/rebalance decision và node candidates.
+Not all responses contain the exact same fields; for an active shard, the explanation focuses on allocation/rebalance decisions and candidate nodes.
 
-### 5.3. Đọc decider
+### 5.3. Reading Deciders
 
-Ví dụ response rút gọn có thể cho biết node bị từ chối bởi disk_threshold hoặc filter. Hãy đọc từng decider:
+An abbreviated response might show a node rejected by `disk_threshold` or `filter`. Read each decider:
 
-- YES: điều kiện này cho phép.
-- NO: điều kiện này từ chối.
-- THROTTLE: điều kiện hiện tại yêu cầu chờ.
+- `YES`: this condition allows it.
+- `NO`: this condition rejects it.
+- `THROTTLE`: this condition currently requires waiting.
 
-Một node có nhiều YES nhưng chỉ một NO bắt buộc vẫn không phải node hợp lệ. Một THROTTLE thường có nghĩa hoạt động có thể tiếp tục sau khi tài nguyên/concurrency cho phép.
+A node with many `YES` decisions but just one mandatory `NO` is still not an eligible node. A `THROTTLE` usually means the operation can proceed once resources/concurrency permit.
 
-## 6. Allocation filter theo node attributes
+## 6. Allocation Filters by Node Attributes
 
-Node có thể khai báo attributes để mô tả zone, rack, storage class hoặc nhóm workload.
+Nodes can declare attributes describing zone, rack, storage class, or workload group.
 
-Ví dụ cấu hình node:
+Example node configuration:
 
 ~~~yaml
 node.attr.zone: zone-a
 node.attr.storage_class: fast
 ~~~
 
-Node khác:
+Another node:
 
 ~~~yaml
 node.attr.zone: zone-b
 node.attr.storage_class: capacity
 ~~~
 
-Index có thể dùng filter để giới hạn node:
+An index can use filters to restrict nodes:
 
 ~~~http
 PUT /orders-2026.11/_settings
@@ -211,15 +211,15 @@ PUT /orders-2026.11/_settings
 }
 ~~~
 
-Các nhóm filter:
+Filter groups:
 
-| Setting | Ý nghĩa |
+| Setting | Meaning |
 |---|---|
-| index.routing.allocation.require.<attr> | Chỉ node có attribute khớp mới được chọn |
-| index.routing.allocation.include.<attr> | Node có giá trị khớp có thể được chọn |
-| index.routing.allocation.exclude.<attr> | Loại node có giá trị khớp |
+| `index.routing.allocation.require.<attr>` | Only nodes with matching attribute can be selected |
+| `index.routing.allocation.include.<attr>` | Nodes with matching value may be selected |
+| `index.routing.allocation.exclude.<attr>` | Exclude nodes with matching value |
 
-Ví dụ loại một node cụ thể:
+Example excluding a specific node:
 
 ~~~http
 PUT /orders-2026.11/_settings
@@ -228,11 +228,11 @@ PUT /orders-2026.11/_settings
 }
 ~~~
 
-Sau khi áp dụng filter, shard có thể relocation để thỏa điều kiện mới. Nếu filter không còn node nào phù hợp, shard có thể unassigned. Luôn chạy Allocation Explain sau khi thay đổi.
+After applying a filter, shards may relocate to satisfy the new condition. If the filter leaves no eligible nodes, shards can become unassigned. Always run Allocation Explain after changes.
 
-### 6.1. Xóa filter
+### 6.1. Clearing Filters
 
-Có thể đặt giá trị filter thành null để xóa điều kiện tương ứng:
+You can set filter values to `null` to clear the corresponding condition:
 
 ~~~http
 PUT /orders-2026.11/_settings
@@ -242,21 +242,21 @@ PUT /orders-2026.11/_settings
 }
 ~~~
 
-Chỉ xóa các filter do chính quy trình của bạn quản lý. Một filter khác có thể đang phục vụ ràng buộc topology hoặc compliance.
+Only remove filters managed by your own process. Another filter may be serving a topology or compliance constraint.
 
-## 7. Allocation awareness và forced awareness
+## 7. Allocation Awareness and Forced Awareness
 
-Awareness giúp Elasticsearch phân tán shard copies giữa các failure domain như availability zone hoặc rack. Mục tiêu là tránh primary và replica cùng phụ thuộc vào một vùng hạ tầng.
+Awareness helps Elasticsearch spread shard copies across failure domains such as availability zones or racks. The goal is to prevent primary and replica from depending on the same infrastructure zone.
 
-### 7.1. Bật awareness theo zone
+### 7.1. Enabling Zone Awareness
 
-Node khai báo:
+Node declaration:
 
 ~~~yaml
 node.attr.zone: zone-a
 ~~~
 
-Node thuộc zone khác:
+Node in another zone:
 
 ~~~yaml
 node.attr.zone: zone-b
@@ -273,11 +273,11 @@ PUT /_cluster/settings
 }
 ~~~
 
-Elasticsearch dùng giá trị zone để phân phối shard copies. Khi có đủ zone và node, primary/replica được đặt tách biệt theo awareness.
+Elasticsearch uses the `zone` value to distribute shard copies. When enough zones and nodes exist, primaries/replicas are placed apart according to awareness.
 
-### 7.2. Forced awareness
+### 7.2. Forced Awareness
 
-Forced awareness khai báo các giá trị topology dự kiến:
+Forced awareness declares the expected topology values:
 
 ~~~http
 PUT /_cluster/settings
@@ -289,19 +289,19 @@ PUT /_cluster/settings
 }
 ~~~
 
-Nếu một zone bị mất, forced awareness có thể giữ replica ở trạng thái unassigned thay vì đặt thêm shard copies vào zone còn lại. Điều này giữ nguyên mục tiêu chịu lỗi theo zone nhưng làm cluster yellow cho đến khi zone quay lại hoặc cấu hình được thay đổi.
+If one zone is lost, forced awareness can leave replicas unassigned rather than placing extra shard copies in the surviving zone. This preserves zone fault-tolerance goals, but leaves the cluster yellow until the zone returns or configuration changes.
 
-Hãy lựa chọn giữa khả năng tiếp tục phục vụ với nhiều bản sao trong một zone và yêu cầu không đặt các bản sao cùng failure domain. Đây là quyết định availability và resilience, không chỉ là tối ưu cân bằng.
+Choose between continuing to serve with multiple copies in one zone and enforcing that copies never share a failure domain. This is an availability and resilience decision, not merely balance optimization.
 
-## 8. Data tier và tier preference trong allocation
+## 8. Data Tiers and Tier Preferences in Allocation
 
-Elasticsearch có các data tier tiêu chuẩn như hot, warm, cold, frozen và content. Node tham gia tier bằng roles tương ứng, ví dụ data_hot, data_warm hoặc data_content.
+Elasticsearch has standard data tiers such as hot, warm, cold, frozen, and content. Nodes join tiers through corresponding roles, such as `data_hot`, `data_warm`, or `data_content`.
 
 Index setting:
 
 **index.routing.allocation.include._tier_preference**
 
-Ví dụ:
+Example:
 
 ~~~http
 PUT /logs-000123/_settings
@@ -310,17 +310,17 @@ PUT /logs-000123/_settings
 }
 ~~~
 
-Shard ưu tiên warm tier và có thể fallback về hot theo danh sách. Tuy nhiên tier preference không vượt qua disk threshold, awareness hoặc allocation filters khác.
+Shards prefer the warm tier and can fall back to hot per the list. However, tier preference does not override disk thresholds, awareness, or other allocation filters.
 
-Với index do ILM quản lý, ILM có thể tự cập nhật tier preference theo phase. Tránh sửa thủ công setting này nếu lifecycle policy đang là nguồn điều khiển chính.
+For ILM-managed indices, ILM can automatically update tier preference per phase. Avoid manually editing this setting if a lifecycle policy is the primary controller.
 
-## 9. Relocation thủ công bằng Cluster Reroute API
+## 9. Manual Relocation with Cluster Reroute API
 
-Cluster Reroute API cho phép yêu cầu di chuyển hoặc điều chỉnh allocation của shard. Đây là công cụ vận hành có tác động trực tiếp; cần kiểm tra bằng dry_run và explain trước khi áp dụng.
+The Cluster Reroute API allows requesting shard moves or allocation adjustments. This is an operational tool with direct impact; test with `dry_run` and `explain` before applying.
 
-### 9.1. Xem trước một lần move
+### 9.1. Previewing a Move
 
-Ví dụ muốn chuyển shard 0 của index orders từ node es-data-01 sang node es-data-02:
+Suppose you want to move shard 0 of index `orders` from node `es-data-01` to node `es-data-02`:
 
 ~~~http
 POST /_cluster/reroute?dry_run=true&explain=true
@@ -338,11 +338,11 @@ POST /_cluster/reroute?dry_run=true&explain=true
 }
 ~~~
 
-dry_run=true yêu cầu Elasticsearch mô phỏng thay đổi và trả kết quả giải thích mà không áp dụng routing change. Đọc response để xác nhận node đích được chấp nhận.
+`dry_run=true` asks Elasticsearch to simulate the change and return an explanation without applying the routing change. Read the response to confirm the target node is accepted.
 
-### 9.2. Thực hiện relocation
+### 9.2. Executing Relocation
 
-Sau khi kiểm tra dry run và xác nhận node đích hợp lệ, gửi cùng command mà không có dry_run=true:
+After checking the dry run and confirming the target node is valid, send the same command without `dry_run=true`:
 
 ~~~http
 POST /_cluster/reroute?explain=true
@@ -360,11 +360,11 @@ POST /_cluster/reroute?explain=true
 }
 ~~~
 
-Elasticsearch bắt đầu relocation nếu command hợp lệ và allocation decider cho phép. Lệnh được chấp nhận không có nghĩa relocation đã hoàn tất; theo dõi shard state và recovery cho tới khi shard STARTED ở node đích.
+Elasticsearch begins relocation if the command is valid and allocation deciders allow it. Command acceptance does not mean relocation is finished; monitor shard state and recovery until the shard is `STARTED` on the target node.
 
-### 9.3. Hủy relocation của replica
+### 9.3. Cancelling Replica Relocation
 
-Nếu replica shard đang relocation và cần hủy quá trình, có thể dùng cancel command cho shard trên node nguồn. Ví dụ đặt allow_primary=false để xác nhận command không hủy primary:
+If a replica shard is relocating and needs to be cancelled, you can use the `cancel` command for the shard on the source node. For example, set `allow_primary=false` to ensure the command does not cancel a primary:
 
 ~~~http
 POST /_cluster/reroute
@@ -382,19 +382,19 @@ POST /_cluster/reroute
 }
 ~~~
 
-Hãy xác nhận shard đang ở trạng thái relocation và node được chỉ định đúng. Không hủy recovery chỉ vì trạng thái INITIALIZING xuất hiện trong thời gian ngắn.
+Confirm the shard is relocating and the specified node is accurate. Do not cancel recovery simply because `INITIALIZING` appears briefly.
 
-### 9.4. Manual reroute không thay thế allocation policy
+### 9.4. Manual Reroute Does Not Replace Allocation Policy
 
-Manual reroute hữu ích cho thao tác có chủ đích, nhưng nếu allocation filter hoặc tier preference vẫn yêu cầu vị trí cũ, shard có thể bị di chuyển lại hoặc command bị từ chối. Hãy sửa nguyên nhân ở policy/setting trước khi thực hiện move dài hạn.
+Manual reroute is useful for intentional operations, but if allocation filters or tier preferences still require the old location, the shard may be moved back or the command may be rejected. Fix the root cause in policy/settings before making long-term moves.
 
-## 10. Allocate replica và các lệnh recovery đặc biệt
+## 10. Allocate Replica and Special Recovery Commands
 
-Cluster Reroute API có các command phục vụ tình huống shard unassigned. Chỉ sử dụng khi hiểu rõ dữ liệu nguồn và rủi ro.
+The Cluster Reroute API provides commands for unassigned shard situations. Use them only when you understand the source data and risks.
 
-### 10.1. Allocate replica
+### 10.1. Allocate Replica
 
-Nếu replica unassigned và cần chỉ định node đích:
+If a replica is unassigned and you need to specify a target node:
 
 ~~~http
 POST /_cluster/reroute?dry_run=true&explain=true
@@ -411,65 +411,65 @@ POST /_cluster/reroute?dry_run=true&explain=true
 }
 ~~~
 
-Lệnh chỉ thành công nếu node thỏa các allocation decider và có thể tạo replica từ primary hợp lệ. Trong vận hành thường ngày, để Elasticsearch tự allocation thường an toàn và đơn giản hơn.
+The command succeeds only if the node satisfies allocation deciders and can build the replica from a valid primary. In day-to-day operations, letting Elasticsearch allocate automatically is usually safer and simpler.
 
-### 10.2. Stale primary và empty primary
+### 10.2. Stale Primary and Empty Primary
 
-Các command allocate_stale_primary và allocate_empty_primary có thể làm mất dữ liệu nếu chọn sai nguồn hoặc chấp nhận tạo primary rỗng. Chúng thường chỉ xuất hiện trong quy trình khôi phục sự cố đặc biệt khi không còn primary/replica phù hợp.
+The `allocate_stale_primary` and `allocate_empty_primary` commands can cause data loss if the wrong source is chosen or an empty primary is accepted. They generally appear only in special incident recovery workflows when no eligible primary/replica remains.
 
-Không dùng các lệnh này để sửa trạng thái red một cách nhanh chóng. Trước tiên cần kiểm tra snapshot, bản shard còn lại, node data path và phương án khôi phục. Tham số accept_data_loss là xác nhận rủi ro mất dữ liệu, không phải một bước kiểm tra kỹ thuật.
+Do not use these commands as a quick fix for a red status. First check snapshots, remaining shard copies, node data paths, and recovery options. The `accept_data_loss` parameter is an acknowledgment of data loss risk, not a technical safety check.
 
-## 11. Rebalancing tự động
+## 11. Automatic Rebalancing
 
-Sau khi allocation hợp lệ, Elasticsearch có thể rebalance shard để phân phối tải giữa các node. Rebalance không chỉ dựa trên số shard; thuật toán cân bằng xem xét nhiều yếu tố như index, shard count, node và các điều kiện allocation.
+Once allocations are valid, Elasticsearch can rebalance shards to distribute load across nodes. Rebalancing is not based solely on shard count; the balancing algorithm considers multiple factors such as indices, shard counts, nodes, and allocation constraints.
 
-Các tình huống thường kích hoạt rebalance:
+Situations that commonly trigger rebalancing:
 
-- Thêm node data mới.
-- Xóa hoặc tắt node.
-- Thay đổi replica count.
-- Thay đổi allocation filter/tier preference.
-- Shard allocation sau recovery làm phân bố mất cân bằng.
+- Adding a new data node.
+- Removing or stopping a node.
+- Changing replica count.
+- Changing allocation filters/tier preferences.
+- Post-recovery shard allocation creating an imbalanced distribution.
 
-### 11.1. Rebalance không nhất thiết làm số shard mỗi node bằng nhau tuyệt đối
+### 11.1. Rebalance Does Not Necessarily Equalize Shard Counts Exactly
 
-Shard có kích thước khác nhau và index có replica khác nhau. Hai node cùng giữ 10 shard có thể có dung lượng và tải rất khác. Elasticsearch tối ưu theo thuật toán và các setting hiện hành, không bảo đảm mọi node có cùng số shard hoặc cùng byte dữ liệu.
+Shards have different sizes and indices have different replica counts. Two nodes each holding 10 shards can have very different disk usage and load. Elasticsearch optimizes based on its algorithm and active settings, rather than guaranteeing every node has the exact same shard count or byte size.
 
-Nếu workload có shard nóng bất thường, cần xem indexing/search load, shard size và query distribution. Chỉ đếm shard không đủ để kết luận cluster cân bằng.
+If a workload has abnormally hot shards, check indexing/search load, shard sizes, and query distribution. Counting shards alone is not enough to conclude a cluster is balanced.
 
-### 11.2. Node mới tham gia
+### 11.2. New Node Joining
 
-Khi thêm node, Elasticsearch có thể chuyển shard tới node mới để cải thiện phân bố. Quá trình cần network và disk I/O, nên có thể kéo dài tùy kích thước shard và recovery throughput.
+When a node is added, Elasticsearch may move shards to the new node to improve distribution. This requires network and disk I/O, so it can take time depending on shard size and recovery throughput.
 
-Không cần tự move tất cả shard bằng tay ngay sau khi thêm node. Trước tiên kiểm tra allocation/rebalance tự động và chỉ can thiệp nếu có lý do vận hành cụ thể.
+Do not manually move all shards immediately after adding a node. Check automatic allocation/rebalance first and intervene only for specific operational reasons.
 
-## 12. Các setting điều khiển allocation và rebalance
+## 12. Settings Controlling Allocation and Rebalance
 
-Một số cluster setting thường dùng:
+Common cluster settings:
 
-| Setting | Vai trò |
+| Setting | Role |
 |---|---|
-| cluster.routing.allocation.enable | Bật/tắt allocation theo loại shard |
-| cluster.routing.rebalance.enable | Bật/tắt rebalance |
-| cluster.routing.allocation.allow_rebalance | Điều kiện cluster được phép rebalance |
-| cluster.routing.allocation.cluster_concurrent_rebalance | Giới hạn số rebalance đồng thời ở cấp cluster |
-| cluster.routing.allocation.node_concurrent_incoming_recoveries | Giới hạn recovery đi vào node |
-| cluster.routing.allocation.node_concurrent_outgoing_recoveries | Giới hạn recovery đi ra node |
-| cluster.routing.allocation.node_concurrent_recoveries | Giới hạn recovery đồng thời trên node theo setting tương ứng |
-| cluster.routing.allocation.disk.threshold_enabled | Bật/tắt disk allocation decider |
+| `cluster.routing.allocation.enable` | Enable/disable allocation by shard type |
+| `cluster.routing.rebalance.enable` | Enable/disable rebalance |
+| `cluster.routing.allocation.allow_rebalance` | Condition for when the cluster is allowed to rebalance |
+| `cluster.routing.allocation.cluster_concurrent_rebalance` | Limit on cluster-wide concurrent rebalances |
+| `cluster.routing.allocation.node_concurrent_incoming_recoveries` | Limit on incoming recoveries per node |
+| `cluster.routing.allocation.node_concurrent_outgoing_recoveries` | Limit on outgoing recoveries per node |
+| `cluster.routing.allocation.node_concurrent_recoveries` | Limit on concurrent recoveries on a node per corresponding setting |
+| `cluster.routing.allocation.disk.threshold_enabled` | Enable/disable the disk allocation decider |
 
-Tên setting, default và phạm vi áp dụng có thể thay đổi theo phiên bản. Hãy kiểm tra cluster settings và tài liệu của phiên bản đang chạy trước khi điều chỉnh.
+Setting names, defaults, and scope can vary by version. Check cluster settings and documentation for your running version before adjusting.
 
-### 12.1. Allocation enable
+### 12.1. Allocation Enable
 
-Các giá trị thường gặp của cluster.routing.allocation.enable:
+Common values for `cluster.routing.allocation.enable`:
 
-- all: cho phép allocation mọi shard.
-- primaries: chỉ cho phép primary allocation.
-- new_primaries: chỉ cho phép primary shard mới được tạo.
-- none: tắt allocation.
+- `all`: allow allocation for all shards.
+- `primaries`: allow only primary allocation.
+- `new_primaries`: allow only newly created primary shards.
+- `none`: disable allocation.
 
-Ví dụ:
+Example:
 
 ~~~http
 PUT /_cluster/settings
@@ -480,9 +480,9 @@ PUT /_cluster/settings
 }
 ~~~
 
-Đây là setting có ảnh hưởng lớn. Không để none hoặc primaries kéo dài ngoài maintenance window vì replica có thể không được phục hồi và cluster mất khả năng tự cân bằng.
+This setting has major impact. Do not leave `none` or `primaries` set beyond a maintenance window, as replicas may fail to recover and the cluster loses self-balancing capability.
 
-### 12.2. Rebalance enable
+### 12.2. Rebalance Enable
 
 ~~~http
 PUT /_cluster/settings
@@ -493,52 +493,52 @@ PUT /_cluster/settings
 }
 ~~~
 
-Các giá trị cho phép giới hạn rebalance theo tất cả shard, primary hoặc replica, hoặc tắt rebalance. Chỉ thay đổi khi có mục tiêu rõ ràng; allocation và recovery vẫn có thể bị điều khiển bởi các setting khác.
+Allowed values restrict rebalancing to all shards, primaries, or replicas, or disable rebalancing. Change only with a clear objective; allocation and recovery may still be governed by other settings.
 
-### 12.3. Allow rebalance
+### 12.3. Allow Rebalance
 
-cluster.routing.allocation.allow_rebalance xác định khi nào cluster đủ điều kiện để bắt đầu rebalance, chẳng hạn luôn cho phép hoặc chờ primary/all shard active. Setting này giúp tránh rebalance khi cluster vẫn đang phục hồi.
+`cluster.routing.allocation.allow_rebalance` specifies when the cluster is eligible to begin rebalancing, such as always allowing or waiting for primaries/all shards to be active. This setting helps prevent rebalancing while the cluster is still recovering.
 
-### 12.4. Recovery concurrency
+### 12.4. Recovery Concurrency
 
-Tăng số recovery đồng thời có thể rút ngắn thời gian di chuyển trong một số workload nhưng cũng tăng áp lực lên disk, network và CPU. Giảm concurrency có thể làm relocation chậm hơn nhưng giữ tài nguyên cho ingest/search.
+Increasing concurrent recoveries can shorten transfer times for some workloads, but also increases pressure on disk, network, and CPU. Lowering concurrency can slow relocation while preserving resources for ingest/search.
 
-Hãy đo recovery throughput, search latency và node resource trước khi thay đổi. Không tăng mọi giới hạn cùng lúc.
+Measure recovery throughput, search latency, and node resources before changing. Do not raise all limits at once.
 
-## 13. Disk threshold và watermark
+## 13. Disk Thresholds and Watermarks
 
-Disk threshold decider ngăn allocation tới node gần đầy hoặc đã vượt ngưỡng dung lượng. Elasticsearch có các mức watermark như low, high và flood stage; từng mức có tác động khác nhau tới allocation và index write.
+The disk threshold decider prevents allocation to nodes that are nearly full or have exceeded storage thresholds. Elasticsearch has watermark levels such as low, high, and flood stage; each level affects allocation and index writes differently.
 
-Khái quát:
+Overview:
 
-- Low watermark: hạn chế đưa shard mới vào node có disk usage cao.
-- High watermark: có thể kích hoạt relocation shard ra khỏi node.
-- Flood-stage watermark: có thể áp dụng read-only block cho index có shard trên node vượt ngưỡng nhằm bảo vệ node khỏi hết disk.
+- Low watermark: restricts placing new shards onto nodes with high disk usage.
+- High watermark: can trigger shard relocation off the node.
+- Flood-stage watermark: can apply a read-only block to indices with shards on nodes exceeding the threshold to protect the node from running out of disk.
 
-Các giá trị mặc định và cách tính phụ thuộc phiên bản/cấu hình, bao gồm phần trăm dung lượng hoặc ngưỡng byte. Không giả định một con số cụ thể nếu chưa đọc cluster settings.
+Default values and calculations depend on version/configuration, including percentage of space or byte thresholds. Do not assume specific numbers without reading cluster settings.
 
-Kiểm tra:
+Check:
 
 ~~~http
 GET /_cat/allocation?v
 GET /_cluster/settings?include_defaults=true&flat_settings=true
 ~~~
 
-Nếu node vượt watermark:
+If a node exceeds a watermark:
 
-1. Xác định index/shard chiếm dung lượng.
-2. Kiểm tra node trong cùng tier có đủ headroom không.
-3. Xem allocation explain và disk decider.
-4. Mở rộng storage/node hoặc điều chỉnh retention.
-5. Chỉ gỡ read-only block sau khi disk usage đã về mức an toàn và nguyên nhân được xử lý.
+1. Identify indices/shards consuming space.
+2. Check whether nodes in the same tier have sufficient headroom.
+3. Check allocation explain and the disk decider.
+4. Expand storage/nodes or adjust retention.
+5. Remove read-only blocks only after disk usage returns to safe levels and the root cause is resolved.
 
-Không hạ watermark để che tình trạng hết dung lượng. Nếu disk đầy, relocation có thể cần thêm dung lượng tạm thời và network.
+Do not lower watermarks to mask out-of-space conditions. If disk is full, relocation may require additional temporary space and network bandwidth.
 
-## 14. Delayed allocation khi node rời cluster
+## 14. Delayed Allocation When a Node Leaves the Cluster
 
-Khi một node rời cluster, replica shard trên node đó có thể trở thành unassigned. Elasticsearch có thể trì hoãn việc tạo lại replica trong một khoảng thời gian để node có cơ hội quay lại.
+When a node leaves the cluster, replica shards on that node may become unassigned. Elasticsearch can delay rebuilding replicas for a period of time to give the node a chance to return.
 
-Điều này tránh recovery lớn không cần thiết nếu node chỉ mất kết nối tạm thời. Nếu node quay lại trong thời gian delay, shard có thể được dùng lại thay vì phải copy lại từ primary.
+This avoids large unnecessary recoveries if the node only suffered a brief disconnect. If the node returns within the delay window, its shards can be reused instead of recopied from the primary.
 
 Index setting:
 
@@ -549,29 +549,29 @@ PUT /logs-000123/_settings
 }
 ~~~
 
-Setting áp dụng cho trường hợp shard unassigned do node rời cluster. Thời gian chờ quá dài làm giảm thời gian replica được tái tạo; quá ngắn có thể gây recovery không cần thiết khi node chập chờn.
+This setting applies when shards become unassigned due to a node leaving the cluster. Too long a wait prolongs the time replicas remain unbuilt; too short can trigger unnecessary recovery on flapping nodes.
 
-Delayed allocation không trì hoãn mọi loại unassigned shard. Hãy đọc unassigned_info.reason và Allocation Explain để xác định có áp dụng hay không.
+Delayed allocation does not delay all types of unassigned shards. Read `unassigned_info.reason` and Allocation Explain to determine whether it applies.
 
-## 15. Quy trình xử lý node rời cluster
+## 15. Procedure for Handling a Node Leaving the Cluster
 
-Khi node mất kết nối:
+When a node loses connectivity:
 
-1. Kiểm tra cluster health và node list.
-2. Xác định node mất hẳn hay chỉ tạm thời.
-3. Kiểm tra shard trên node bị ảnh hưởng.
-4. Đọc unassigned reason và delayed allocation status.
-5. Xác nhận các primary/replica còn lại có bản dữ liệu hợp lệ.
-6. Chờ node quay lại nếu đây là sự cố mạng ngắn và delay phù hợp.
-7. Nếu node không thể quay lại, để Elasticsearch recovery shard từ bản sao hợp lệ.
-8. Theo dõi recovery và disk/network trên node nguồn/đích.
-9. Xác nhận cluster health trở lại trạng thái mong muốn.
+1. Check cluster health and node list.
+2. Determine whether the node loss is permanent or temporary.
+3. Check shards on the affected node.
+4. Read unassigned reason and delayed allocation status.
+5. Confirm remaining primaries/replicas hold valid data copies.
+6. Wait for the node to return if it is a brief network issue and the delay is appropriate.
+7. If the node cannot return, allow Elasticsearch to recover shards from valid copies.
+8. Monitor recovery and disk/network on source/target nodes.
+9. Confirm cluster health returns to the desired state.
 
-Không xóa data path của node mất kết nối hoặc ép allocate empty primary khi chưa xác định tình trạng dữ liệu và snapshot. Node có thể còn bản shard mới nhất.
+Do not delete the disconnected node's data path or force-allocate an empty primary before determining data status and snapshots. The node may still hold the latest shard copy.
 
-## 16. Theo dõi relocation và recovery
+## 16. Monitoring Relocation and Recovery
 
-Các API hữu ích:
+Useful APIs:
 
 ~~~http
 GET /_cat/recovery?v
@@ -580,29 +580,29 @@ GET /_cat/nodes?v
 GET /_cluster/health
 ~~~
 
-cat recovery giúp xem recovery đang chạy, nguồn/đích và tiến độ. cat shards cho biết shard đang ở node nào và trạng thái hiện tại.
+`_cat/recovery` shows active recoveries, source/target, and progress. `_cat/shards` shows which node each shard is on and its current state.
 
-Có thể xem chi tiết recovery của index:
+You can view recovery details for an index:
 
 ~~~http
 GET /orders/_recovery?human=true&detailed=true
 ~~~
 
-Theo dõi:
+Monitor:
 
-- Stage recovery.
-- Bytes/files đã phục hồi và còn lại.
-- Thời gian recovery.
-- Node nguồn/đích.
-- Disk I/O, network và search/index latency trong thời gian chuyển.
+- Recovery stage.
+- Bytes/files recovered and remaining.
+- Recovery duration.
+- Source/target nodes.
+- Disk I/O, network, and search/index latency during the transfer.
 
-Relocation đã được chấp nhận không có nghĩa shard đã sẵn sàng trên node mới. Chỉ xác nhận hoàn tất khi shard state và node placement phản ánh trạng thái mới.
+An accepted relocation does not mean the shard is ready on the new node. Confirm completion only when shard state and node placement reflect the new state.
 
-## 17. Quy trình bảo trì node
+## 17. Node Maintenance Procedure
 
-Khi cần bảo trì một data node, có thể loại node khỏi allocation để shard được chuyển đi trước khi dừng node.
+When needing to maintain a data node, you can exclude the node from allocation so shards move away before stopping the node.
 
-Ví dụ loại node khỏi allocation bằng cluster reroute exclusion:
+Example excluding a node from allocation via cluster exclusion:
 
 ~~~http
 PUT /_cluster/settings
@@ -613,9 +613,9 @@ PUT /_cluster/settings
 }
 ~~~
 
-Theo dõi cat shards, cat recovery và Allocation Explain cho tới khi shard cần di chuyển đã rời node. Sau đó thực hiện maintenance theo quy trình hạ tầng.
+Monitor `_cat/shards`, `_cat/recovery`, and Allocation Explain until shards needing relocation have left the node. Then perform maintenance following infrastructure procedures.
 
-Khi node trở lại và sẵn sàng nhận shard, xóa exclusion:
+When the node returns and is ready to receive shards, clear the exclusion:
 
 ~~~http
 PUT /_cluster/settings
@@ -626,11 +626,11 @@ PUT /_cluster/settings
 }
 ~~~
 
-Nếu node attribute hoặc index-level filter khác vẫn loại node, xóa cluster exclusion không đủ để shard quay lại. Kiểm tra mọi allocation constraint trước khi kết luận.
+If node attributes or other index-level filters still exclude the node, clearing the cluster exclusion is not enough for shards to return. Check all allocation constraints before concluding.
 
-## 18. Kiểm tra cấu hình và chẩn đoán tổng thể
+## 18. Configuration Checks and Overall Diagnostics
 
-Một vòng kiểm tra vận hành có thể dùng:
+An operational check cycle can use:
 
 ~~~http
 GET /_cluster/health
@@ -641,23 +641,23 @@ GET /_cat/recovery?v
 GET /_cluster/settings?include_defaults=true&flat_settings=true
 ~~~
 
-Khi có shard bất thường:
+When an abnormal shard exists:
 
-1. Xác định index, shard number và primary/replica.
-2. Xem trạng thái shard và unassigned reason.
-3. Gọi Allocation Explain.
-4. Đối chiếu node roles, attributes và tier preference.
-5. Kiểm tra disk watermark và shard limits.
-6. Kiểm tra awareness/filter và allocation enable.
-7. Chọn thay đổi nhỏ nhất để xử lý nguyên nhân.
-8. Dry run reroute nếu cần move thủ công.
-9. Theo dõi recovery và health sau thay đổi.
+1. Identify the index, shard number, and primary/replica.
+2. View shard status and unassigned reason.
+3. Call Allocation Explain.
+4. Cross-check node roles, attributes, and tier preferences.
+5. Check disk watermarks and shard limits.
+6. Check awareness/filters and allocation enablement.
+7. Choose the smallest change to address the cause.
+8. Dry-run reroute if a manual move is needed.
+9. Monitor recovery and health after the change.
 
-## 19. Tích hợp Java API Client và Spring Data Elasticsearch
+## 19. Java API Client and Spring Data Elasticsearch Integration
 
-Ứng dụng nghiệp vụ thường không nên tự điều phối shard. Allocation, relocation và rebalance là trách nhiệm của Elasticsearch cluster và công cụ vận hành. Ứng dụng nên ghi/search qua index, alias hoặc data stream; cluster quản lý shard placement dựa trên policy.
+Business applications generally should not orchestrate shards themselves. Allocation, relocation, and rebalancing are responsibilities of the Elasticsearch cluster and operational tooling. Applications should write/search via indices, aliases, or data streams; the cluster manages shard placement based on policy.
 
-Java API Client có thể đọc cluster health để phục vụ health check hoặc dashboard vận hành:
+The Java API Client can read cluster health for health checks or operational dashboards:
 
 ~~~java
 import co.elastic.clients.elasticsearch.ElasticsearchClient;
@@ -677,98 +677,98 @@ public class ClusterHealthService {
 }
 ~~~
 
-Để gọi Allocation Explain hoặc Cluster Reroute API, dùng API tương ứng trong Java API Client của phiên bản đang sử dụng hoặc gửi REST request qua transport phù hợp. Không tự dựng request reroute từ dữ liệu client chưa được xác minh.
+To invoke Allocation Explain or Cluster Reroute APIs, use the corresponding API in your Java API Client version or send REST requests through an appropriate transport. Do not construct reroute requests from unverified client input.
 
-Với Spring Data Elasticsearch, repository và ElasticsearchOperations phục vụ CRUD/search; cluster administration thường được tách sang service vận hành có quyền riêng. Không cấp quyền reroute hoặc thay đổi cluster settings cho tài khoản ứng dụng chỉ để thực hiện thao tác tìm kiếm/ghi dữ liệu thông thường.
+With Spring Data Elasticsearch, repositories and `ElasticsearchOperations` serve CRUD/search; cluster administration is usually separated into an operational service with distinct privileges. Do not grant reroute or cluster settings permissions to application accounts meant only for normal search/write operations.
 
-## 20. Nguyên tắc vận hành an toàn
+## 20. Safe Operational Principles
 
-- Chẩn đoán bằng Allocation Explain trước khi đổi setting.
-- Dùng dry_run=true cho Cluster Reroute khi có thể.
-- Thực hiện từng thay đổi nhỏ và ghi lại lý do.
-- Không tắt allocation/rebalance kéo dài.
-- Không giảm replica nếu chưa đánh giá mức chịu lỗi.
-- Không dùng allocate_stale_primary/allocate_empty_primary như cách sửa nhanh.
-- Theo dõi disk watermark, recovery và cluster health sau thay đổi.
-- Phối hợp tier preference với ILM, không sửa thủ công mâu thuẫn.
-- Dùng quyền quản trị riêng cho thao tác cluster.
-- Lưu lại cấu hình trước/sau để có thể rollback.
+- Diagnose with Allocation Explain before changing settings.
+- Use `dry_run=true` for Cluster Reroute whenever possible.
+- Make one small change at a time and record the reason.
+- Do not leave allocation/rebalance disabled for extended periods.
+- Do not reduce replicas without evaluating fault tolerance.
+- Do not use `allocate_stale_primary`/`allocate_empty_primary` as a quick fix.
+- Monitor disk watermarks, recovery, and cluster health after changes.
+- Coordinate tier preferences with ILM; do not make conflicting manual edits.
+- Use separate administrative privileges for cluster operations.
+- Save before/after configurations to support rollback.
 
-## 21. Bài tập thực hành
+## 21. Hands-On Exercises
 
-### Bài 1 — Quan sát allocation
+### Exercise 1 — Observing Allocation
 
-Tạo index có 2 primary và 1 replica trong cluster lab nhiều data node. Dùng cat shards để xem primary/replica nằm ở đâu.
+Create an index with 2 primaries and 1 replica in a lab cluster with multiple data nodes. Use `_cat/shards` to observe where primaries/replicas are placed.
 
-**Kết quả mong đợi:** hiểu cách Elasticsearch phân phối shard copies.
+**Expected result:** understand how Elasticsearch distributes shard copies.
 
-### Bài 2 — Allocation Explain
+### Exercise 2 — Allocation Explain
 
-Trong lab, tạo allocation filter không khớp node nào rồi gọi Allocation Explain.
+In the lab, create an allocation filter that matches no nodes, then call Allocation Explain.
 
-**Kết quả mong đợi:** xác định decider từ chối và lý do shard unassigned.
+**Expected result:** identify the rejecting decider and why the shard is unassigned.
 
-### Bài 3 — Relocation dry run
+### Exercise 3 — Relocation Dry Run
 
-Chọn một shard và node đích hợp lệ. Gửi Cluster Reroute với dry_run=true&explain=true, đọc response rồi mới thực hiện move trong lab.
+Choose a valid shard and target node. Send Cluster Reroute with `dry_run=true&explain=true`, read the response, and only then execute the move in the lab.
 
-**Kết quả mong đợi:** phân biệt mô phỏng với thay đổi thực tế.
+**Expected result:** distinguish simulation from an actual change.
 
-### Bài 4 — Awareness
+### Exercise 4 — Awareness
 
-Cấu hình node attributes cho hai zone, bật awareness và quan sát primary/replica placement.
+Configure node attributes for two zones, enable awareness, and observe primary/replica placement.
 
-**Kết quả mong đợi:** hiểu phân bố shard copies theo failure domain.
+**Expected result:** understand shard copy distribution across failure domains.
 
-### Bài 5 — Rebalance sau khi thêm node
+### Exercise 5 — Rebalancing After Adding a Node
 
-Thêm một data node vào cluster lab, theo dõi cat recovery và shard distribution.
+Add a data node to the lab cluster, monitor `_cat/recovery` and shard distribution.
 
-**Kết quả mong đợi:** quan sát rebalance tự động.
+**Expected result:** observe automatic rebalancing.
 
-### Bài 6 — Disk threshold
+### Exercise 6 — Disk Threshold
 
-Trong môi trường thử nghiệm có thể kiểm soát dung lượng, quan sát allocation decision khi node gần watermark. Không làm đầy disk production.
+In a test environment where storage can be controlled, observe allocation decisions when a node approaches watermarks. Do not fill production disks.
 
-**Kết quả mong đợi:** hiểu disk decider ảnh hưởng allocation/relocation.
+**Expected result:** understand how the disk decider affects allocation/relocation.
 
-### Bài 7 — Delayed allocation
+### Exercise 7 — Delayed Allocation
 
-Mô phỏng node rời cluster, đặt delayed timeout trên index và quan sát unassigned replica. Khôi phục node hoặc chờ hết thời gian trong lab.
+Simulate a node leaving the cluster, set a delayed timeout on an index, and observe unassigned replicas. Restore the node or wait out the timeout in the lab.
 
-**Kết quả mong đợi:** hiểu vì sao Elasticsearch trì hoãn recovery replica.
+**Expected result:** understand why Elasticsearch delays replica recovery.
 
-### Bài 8 — Bảo trì node
+### Exercise 8 — Node Maintenance
 
-Đặt cluster allocation exclusion cho một node, theo dõi shard rời node, sau đó xóa exclusion.
+Set a cluster allocation exclusion for a node, watch shards leave the node, then remove the exclusion.
 
-**Kết quả mong đợi:** thực hiện drain node có kiểm soát.
+**Expected result:** perform a controlled node drain.
 
-## 22. Câu hỏi tự kiểm tra
+## 22. Self-Check Questions
 
-1. Shard allocation là gì?
-2. Primary và replica shard khác nhau thế nào?
-3. Allocation, relocation và rebalance khác nhau ở điểm nào?
-4. Shard có những trạng thái phổ biến nào?
-5. Cluster health yellow và red biểu thị điều gì?
-6. Allocation decider dùng để quyết định điều gì?
-7. Allocation Explain API trả lời câu hỏi vận hành nào?
-8. YES, NO và THROTTLE khác nhau thế nào?
-9. Allocation filter require có thể khiến shard unassigned ra sao?
-10. Awareness giúp bảo vệ trước loại sự cố nào?
-11. Forced awareness phản ứng thế nào khi một zone mất?
-12. Tier preference ảnh hưởng allocation như thế nào?
-13. Cluster Reroute dry_run có thay đổi routing thực tế không?
-14. Move command cần xác định những thông tin nào?
-15. Vì sao không nên dùng allocate_empty_primary tùy tiện?
-16. Rebalance có bảo đảm mỗi node có số shard bằng nhau không?
-17. Disk watermark ảnh hưởng allocation ra sao?
-18. Delayed allocation giúp tránh chi phí nào?
-19. Nên theo dõi API nào khi relocation đang chạy?
-20. Vì sao ứng dụng nghiệp vụ không nên tự điều phối shard?
+1. What is shard allocation?
+2. How do primary and replica shards differ?
+3. How do allocation, relocation, and rebalance differ?
+4. What are the common shard states?
+5. What do yellow and red cluster health indicate?
+6. What are allocation deciders used to decide?
+7. What operational question does the Allocation Explain API answer?
+8. How do `YES`, `NO`, and `THROTTLE` differ?
+9. How can a `require` allocation filter leave a shard unassigned?
+10. What type of failure does awareness help protect against?
+11. How does forced awareness react when a zone is lost?
+12. How does tier preference affect allocation?
+13. Does Cluster Reroute `dry_run` change actual routing?
+14. What details must a `move` command specify?
+15. Why should `allocate_empty_primary` not be used arbitrarily?
+16. Does rebalancing guarantee every node has the exact same number of shards?
+17. How do disk watermarks affect allocation?
+18. What overhead does delayed allocation help avoid?
+19. Which APIs should be monitored while relocation is running?
+20. Why should business applications not orchestrate shards themselves?
 
-## 23. Ghi nhớ
+## 23. Takeaways
 
-Allocation chọn node cho shard; relocation di chuyển shard đang hoạt động; rebalance phân phối lại shard để cải thiện cân bằng. Elasticsearch dùng allocation decider để xét disk, filter, tier, awareness, shard limits và recovery concurrency. Khi shard unassigned hoặc không di chuyển, hãy bắt đầu bằng Allocation Explain và đối chiếu node roles, tier preference, allocation filters, disk watermark và cluster settings.
+Allocation selects a node for a shard; relocation moves an active shard; rebalancing redistributes shards to improve balance. Elasticsearch uses allocation deciders to evaluate disk, filters, tiers, awareness, shard limits, and recovery concurrency. When a shard is unassigned or not moving, start with Allocation Explain and cross-check node roles, tier preferences, allocation filters, disk watermarks, and cluster settings.
 
-Dùng Cluster Reroute cho thay đổi có chủ đích, kiểm tra bằng dry_run và explain trước khi thực hiện. Theo dõi shard state, recovery và cluster health sau mỗi thay đổi. Giữ allocation/rebalance hoạt động bình thường, tránh ép primary rỗng hoặc stale primary nếu chưa có quy trình khôi phục và chấp nhận rõ ràng rủi ro mất dữ liệu.
+Use Cluster Reroute for intentional changes, testing with `dry_run` and `explain` before execution. Monitor shard state, recovery, and cluster health after every change. Keep allocation/rebalance operating normally and avoid forcing an empty or stale primary unless you have a recovery procedure and explicitly accept the risk of data loss.

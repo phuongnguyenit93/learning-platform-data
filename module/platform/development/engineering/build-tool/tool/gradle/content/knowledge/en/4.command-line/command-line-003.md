@@ -1,56 +1,56 @@
-# Chọn task bằng project path và tránh gọi nhầm task trùng tên trong Gradle
+# Selecting Tasks by Project Path and Avoiding Ambiguous Same-Named Tasks in Gradle
 
-## 1. Vấn đề cần giải quyết
+## 1. The Problem to Solve
 
-Trong **multi-project build** (dự án Gradle có nhiều module/subproject), các project khác nhau thường cùng có task mang tên `build`, `test`, `check`, `clean` hoặc một task tùy chỉnh như `report`. Nếu chạy lệnh quá chung chung, Gradle có thể chọn **nhiều task cùng tên** trong cây project; nếu viết tắt tên, Gradle có thể chọn nhầm hoặc báo tên không đủ rõ. Điều này dễ dẫn đến chạy kiểm thử ở nhiều module, build nhầm dịch vụ, hoặc kích hoạt tác vụ nặng khi chỉ muốn thao tác trên một module.
+In a **multi-project build** (a Gradle project with multiple modules/subprojects), different projects often share task names like `build`, `test`, `check`, `clean`, or a custom task such as `report`. If you run a command that is too generic, Gradle may select **multiple tasks with the same name** across the project tree; if you abbreviate a name, Gradle may pick the wrong one or report an ambiguous name error. This can easily lead to running tests across many modules, building the wrong service, or triggering heavy work when you only meant to act on a single module.
 
-Cách kiểm soát chính là dùng **task path đầy đủ**: kết hợp `project path` với `task name`, bắt đầu bằng dấu hai chấm `:` tại root của build.
+The primary way to stay in control is to use a **full task path**: combining the `project path` with the `task name`, starting with a colon `:` at the root of the build.
 
 ~~~text
-:app:test                 Task "test" của project ":app"
-:lib:test                 Task "test" của project ":lib"
-:services:api:build       Task "build" của project ":services:api"
-:clean                    Task "clean" của root project, nếu root có task này
+:app:test                 "test" task of project ":app"
+:lib:test                 "test" task of project ":lib"
+:services:api:build       "build" task of project ":services:api"
+:clean                    "clean" task of the root project, if root has this task
 ~~~
 
-Dấu `:` phân cách các **thành phần Gradle project path**, không phải dấu `/` phân cách thư mục của hệ điều hành. Mỗi task thuộc về một project; `task.path` (ví dụ `:app:test`) định danh duy nhất task đó trong một build Gradle. `:` một mình là đường dẫn project gốc; `:test` là task `test` thuộc project gốc. Tên project lấy từ cấu hình build, chủ yếu ở `settings.gradle.kts` hoặc `settings.gradle`; đường dẫn project thường trùng vị trí thư mục nhưng có thể được ánh xạ sang thư mục khác.
+The colon `:` separates **Gradle project path segments**, not OS directory separators `/`. Every task belongs to a project; `task.path` (for example `:app:test`) uniquely identifies that task within a Gradle build. `:` alone is the root project path; `:test` is the `test` task belonging to the root project. Project names come from the build configuration, primarily `settings.gradle.kts` or `settings.gradle`; a project path usually mirrors its directory location, though it can be mapped to a different directory.
 
-**Quy tắc làm việc:** khi muốn một task ở một module cụ thể, hãy ưu tiên lệnh `./gradlew :ten-module:tenTask`. Khi muốn cố ý thực thi task cùng tên trên nhiều module, có thể dùng task selector không có `:`.
+**Working rule:** when you want a task on one specific module, prefer `./gradlew :module-name:taskName`. When you intentionally want to execute same-named tasks across multiple modules, you may use a task selector without `:`.
 
-## 2. Phân biệt tên task, project path và task path
+## 2. Distinguishing Task Name, Project Path, and Task Path
 
-Giả sử có project gốc và hai subproject `:app`, `:lib`, mỗi project đều định nghĩa task `report`:
+Suppose there is a root project and two subprojects `:app` and `:lib`, each defining a `report` task:
 
-| Thành phần | Ví dụ | Ý nghĩa |
+| Component | Example | Meaning |
 | --- | --- | --- |
-| Project gốc | `:` | Root project của build hiện tại. |
-| Project path | `:app`, `:lib` | Địa chỉ project trong cây Gradle. |
-| Task name | `report` | Tên task trong **một** project; tên này có thể lặp ở project khác. |
-| Task path đầy đủ | `:app:report` | Task `report` thuộc đúng `:app`. |
-| Task ở root | `:report` | Task `report` của root project. |
-| Task ở project lồng nhau | `:services:api:report` | Task `report` thuộc project `:services:api`, khi project này tồn tại. |
+| Root project | `:` | Root project of the current build. |
+| Project path | `:app`, `:lib` | Project address in the Gradle hierarchy. |
+| Task name | `report` | Task name within **one** project; this name can repeat in other projects. |
+| Full task path | `:app:report` | The `report` task belonging specifically to `:app`. |
+| Task at root | `:report` | The `report` task of the root project. |
+| Task in nested project | `:services:api:report` | The `report` task belonging to `:services:api`, when that project exists. |
 
-So sánh các lệnh gọi **từ thư mục root của build**:
+Comparing invocations **from the build root directory**:
 
-| Lệnh | Gradle chọn gì? |
+| Command | What does Gradle select? |
 | --- | --- |
-| `./gradlew report` | Task selector: chọn các task tên `report` trong root và các project con thuộc phạm vi selector. Nếu nhiều project có task này, **có thể chạy nhiều task**, không mặc nhiên báo trùng tên. |
-| `./gradlew :report` | Chọn đúng task `report` ở root (và các task phụ thuộc của nó). |
-| `./gradlew :app:report` | Chọn đúng task `report` ở `:app` (và các task phụ thuộc). |
-| `./gradlew :lib:report` | Chọn đúng task `report` ở `:lib` (và các task phụ thuộc). |
-| `./gradlew app:report` | Từ root, thường tương đương `:app:report`; viết dấu `:` ở đầu giúp thể hiện rõ đường dẫn tuyệt đối và tránh phụ thuộc ngữ cảnh. |
-| `./gradlew :app:report :lib:report` | Yêu cầu hai task đã nêu rõ bằng path; các task phụ thuộc có thể được chạy thêm. |
+| `./gradlew report` | Task selector: selects `report` tasks in root and subprojects within the selector's scope. If multiple projects have this task, **multiple tasks may run** rather than raising a duplicate-name error by default. |
+| `./gradlew :report` | Selects only the `report` task at root (and its task dependencies). |
+| `./gradlew :app:report` | Selects only the `report` task in `:app` (and its task dependencies). |
+| `./gradlew :lib:report` | Selects only the `report` task in `:lib` (and its task dependencies). |
+| `./gradlew app:report` | From root, usually equivalent to `:app:report`; writing the leading `:` makes the absolute path explicit and avoids context dependence. |
+| `./gradlew :app:report :lib:report` | Requests the two tasks explicitly identified by path; dependent tasks may also run. |
 
-**Hai lưu ý quan trọng:**
+**Two important notes:**
 
-- `./gradlew report` từ root **không tương đương** `./gradlew :report`. Lệnh đầu là selector tìm task cùng tên theo phân cấp project; lệnh sau chỉ định task ở root.
-- `./gradlew :app:build` chỉ chọn task `build` ở `:app` làm đích. Các dependency task của nó **vẫn có thể** nằm ở project khác. “Chọn đúng một task đích” không có nghĩa mọi task được thực thi đều phải nằm trong `:app`.
+- `./gradlew report` from root is **not equivalent** to `./gradlew :report`. The first is a selector searching for same-named tasks down the project hierarchy; the second specifies the task at root.
+- `./gradlew :app:build` selects only the `build` task in `:app` as its target. Its task dependencies **can still** reside in other projects. "Selecting one exact target task" does not mean every executed task has to live inside `:app`.
 
-Một số task báo cáo/tiện ích, như `help` và `dependencies`, có quy tắc selector đặc biệt nhằm hạn chế số output; đừng suy luận rằng mọi tên task không có `:` luôn chạy trên tất cả project. Với hành động cần kiểm soát chặt, hãy dùng path đầy đủ.
+Some reporting/utility tasks, such as `help` and `dependencies`, have special selector rules to limit output volume; do not assume every task name without `:` always runs across all projects. For actions requiring strict control, use the full path.
 
-## 3. Ví dụ Kotlin DSL có thể thực hành
+## 3. Runnable Kotlin DSL Example
 
-Tạo một dự án nhỏ, dùng **Gradle Wrapper** sẵn có để tái hiện rõ tình huống task trùng tên. Thư mục:
+Create a small project with an existing **Gradle Wrapper** to clearly reproduce the same-named task scenario. Directory layout:
 
 ~~~text
 task-path-lab/
@@ -65,31 +65,31 @@ task-path-lab/
     └── build.gradle.kts
 ~~~
 
-Nội dung `settings.gradle.kts`:
+Contents of `settings.gradle.kts`:
 
 ~~~kotlin
 rootProject.name = "task-path-lab"
 include("app", "lib")
 ~~~
 
-Nội dung `build.gradle.kts` ở **root**:
+Contents of `build.gradle.kts` at **root**:
 
 ~~~kotlin
 tasks.register("report") {
     group = "verification"
-    description = "In báo cáo ở root project"
+    description = "Print report in root project"
     doLast {
         println("REPORT root")
     }
 }
 ~~~
 
-Nội dung `app/build.gradle.kts`:
+Contents of `app/build.gradle.kts`:
 
 ~~~kotlin
 tasks.register("report") {
     group = "verification"
-    description = "In báo cáo của app"
+    description = "Print report for app"
     doLast {
         println("REPORT app")
     }
@@ -110,88 +110,88 @@ tasks.register("checkApp") {
 }
 ~~~
 
-Nội dung `lib/build.gradle.kts`:
+Contents of `lib/build.gradle.kts`:
 
 ~~~kotlin
 tasks.register("report") {
     group = "verification"
-    description = "In báo cáo của lib"
+    description = "Print report for lib"
     doLast {
         println("REPORT lib")
     }
 }
 ~~~
 
-Các task `report` được đăng ký trong **ba project khác nhau**, vì thế ba đường dẫn `:report`, `:app:report` và `:lib:report` là ba task khác nhau, dù cùng có phần tên cuối `report`. Không cần áp dụng plugin Java để chạy ví dụ này.
+The `report` tasks are registered in **three different projects**, so the three paths `:report`, `:app:report`, and `:lib:report` are three distinct tasks, even though they share the trailing name `report`. No Java plugin is needed to run this example.
 
-Đứng ở thư mục `task-path-lab`, thử lần lượt:
+From the `task-path-lab` directory, try in turn:
 
 ~~~bash
-# Linux/macOS: đúng một task đích ở app
+# Linux/macOS: exact single target task in app
 ./gradlew -q :app:report
 
-# Chỉ task ở root
+# Root task only
 ./gradlew -q :report
 
-# Cố ý chọn report trên cây project
+# Intentionally select report across the project tree
 ./gradlew -q report
 
-# Chọn hai task đích bằng đường dẫn đầy đủ
+# Select two target tasks by full path
 ./gradlew -q :app:report :lib:report
 ~~~
 
-Với script mẫu, stdout **chính xác của lệnh thứ nhất** là:
+With the sample scripts, the **exact stdout of the first command** is:
 
 ~~~text
 REPORT app
 ~~~
 
-Stdout **chính xác của lệnh thứ hai** là:
+The **exact stdout of the second command** is:
 
 ~~~text
 REPORT root
 ~~~
 
-Lệnh thứ ba in ba dòng `REPORT root`, `REPORT app`, `REPORT lib`, mỗi dòng một lần; không nên dựa vào thứ tự các dòng vì cách lập lịch task và quan hệ phụ thuộc có thể làm thứ tự thay đổi. Lệnh thứ tư in `REPORT app` và `REPORT lib`, mỗi dòng một lần, và không gọi task `:report` của root. Tùy Gradle/terminal, cảnh báo môi trường hoặc logging không thuộc hành động task có thể xuất hiện riêng.
+The third command prints three lines `REPORT root`, `REPORT app`, `REPORT lib`, each once; do not rely on the order of the lines because task scheduling and dependency relationships can change the order. The fourth command prints `REPORT app` and `REPORT lib`, each once, and does not invoke root's `:report` task. Depending on Gradle/terminal, environment warnings or non-task-action logging may appear separately.
 
-Trên Windows PowerShell, dùng:
+On Windows PowerShell, use:
 
 ~~~powershell
 .\gradlew.bat -q :app:report
 .\gradlew.bat --dry-run :app:report
 ~~~
 
-Đừng nhập cú pháp file Kotlin DSL vào shell: các khối `tasks.register(...)` phải nằm trong các file `build.gradle.kts` tương ứng. Nếu dự án đã có Wrapper, các file `gradlew`, `gradlew.bat` và `gradle/wrapper` được giữ/commit cùng dự án; ví dụ trên chỉ liệt kê chúng, không yêu cầu tự viết lại Wrapper.
+Do not type Kotlin DSL file syntax into the shell: the `tasks.register(...)` blocks belong in their respective `build.gradle.kts` files. If the project already has a Wrapper, `gradlew`, `gradlew.bat`, and `gradle/wrapper` are kept/committed with the project; the example above merely lists them and does not ask you to rewrite the Wrapper manually.
 
-## 4. Vì sao tên task trùng nhau **không** nhất thiết gây lỗi?
+## 4. Why Duplicate Task Names Do **Not** Necessarily Cause Errors
 
-Gradle phân biệt rõ hai cơ chế:
+Gradle clearly separates two mechanisms:
 
-**A. Task selector theo tên không có dấu phân tách project**, ví dụ `./gradlew report` hoặc `./gradlew test`:
+**A. Task selector by name without a project separator**, e.g. `./gradlew report` or `./gradlew test`:
 
-- Gradle tìm các task tên đó trong phạm vi project tương ứng với nơi thực thi và các project con.
-- Nếu nhiều project có task tên `report`, Gradle có thể **chạy tất cả task khớp**. Đây là hành vi chọn nhiều task theo thiết kế, không phải lỗi “ambiguous task name”.
-- Khi chạy từ root, phạm vi thường gồm root và các subproject; khi chạy ở thư mục của subproject, selector bắt đầu từ project đó và các project con của nó. Vì thế **working directory** có thể đổi kết quả.
-- Nếu không có task tên đó trong phạm vi được xét, Gradle sẽ báo không tìm thấy task phù hợp.
+- Gradle searches for tasks with that name within the project corresponding to the execution location and its subprojects.
+- If multiple projects have a task named `report`, Gradle can **run all matching tasks**. This is intentional multi-task selection behavior, not an "ambiguous task name" error.
+- When run from root, the scope typically includes root and subprojects; when run inside a subproject directory, the selector starts from that project and its child projects. Hence the **working directory** can change the result.
+- If no task with that name exists within the evaluated scope, Gradle reports that no matching task was found.
 
-**B. Chọn một task bằng task path đầy đủ**, ví dụ `./gradlew :app:report`:
+**B. Selecting a single task by full task path**, e.g. `./gradlew :app:report`:
 
-- Gradle nhận địa chỉ chính xác của project `:app`, sau đó tên task `report` ở project đó.
-- Các project khác cũng có `report` không ảnh hưởng lựa chọn.
-- Nếu project path sai, hoặc project đó không có task được yêu cầu, Gradle sẽ báo lỗi thay vì tự động chuyển sang task cùng tên ở module khác.
+- Gradle receives the exact address of project `:app`, then the task name `report` in that project.
+- Other projects that also have `report` do not affect the selection.
+- If the project path is wrong, or that project does not have the requested task, Gradle reports an error rather than automatically falling back to a same-named task in another module.
 
-Một ví dụ thực tế: cả `:app` và `:lib` áp dụng Java plugin nên đều có `test`. Lệnh `./gradlew test` từ root có thể chạy kiểm thử của cả hai; lệnh `./gradlew :app:test` chỉ chọn `test` của app, rồi Gradle chạy các dependency cần thiết trong task graph. Đây là lựa chọn hữu ích để giảm phạm vi chạy khi cần kiểm tra một module cụ thể.
+A practical example: both `:app` and `:lib` apply the Java plugin so both have `test`. `./gradlew test` from root can run tests for both; `./gradlew :app:test` selects only `test` of `app`, and Gradle then runs any required dependencies in the task graph. This is a useful way to narrow execution scope when you only need to verify one specific module.
 
-### Working directory và đường dẫn tuyệt đối
+### Working Directory and Absolute Paths
 
-Ở thư mục root:
+In the root directory:
 
 ~~~bash
 ./gradlew :app:report
 ./gradlew app:report
 ~~~
 
-Hai lệnh trên chỉ cùng task trong ví dụ. Nhưng nếu đổi vào thư mục `app/` rồi chạy `../gradlew report`, selector không có `:` được hiểu trong ngữ cảnh project `:app`. Đường dẫn tuyệt đối `:app:report` vẫn chỉ định cùng một project bất kể nơi bạn gọi Wrapper trong build:
+Both commands above target the same task in the example. But if you change into the `app/` directory and run `../gradlew report`, the selector without `:` is interpreted in the context of project `:app`. The absolute path `:app:report` still specifies the same project regardless of where inside the build you invoke the Wrapper:
 
 ~~~bash
 cd app
@@ -199,18 +199,18 @@ cd app
 ../gradlew -q :app:report
 ~~~
 
-Hai lệnh cuối đều in `REPORT app` trong ví dụ này. **Cần gọi đúng đường dẫn đến script Wrapper** từ thư mục hiện tại: `../gradlew` nếu Wrapper nằm ở root; `./gradlew` trong thư mục `app` sẽ không có sẵn trừ khi bạn tự đặt script ở đó. Trên Windows, sử dụng `..\gradlew.bat` và `.\gradlew.bat` theo vị trí thực.
+Both of the last two commands print `REPORT app` in this example. **You must invoke the correct path to the Wrapper script** from your current directory: `../gradlew` if the Wrapper is at root; `./gradlew` inside `app` will not exist unless you placed a script there yourself. On Windows, use `..\gradlew.bat` and `.\gradlew.bat` according to your actual location.
 
-## 5. Task path của project lồng nhiều cấp
+## 5. Task Paths in Multi-Level Nested Projects
 
-Trong dự án lớn, project có thể lồng nhau như `:services:api`, `:services:worker`, `:shared:core`. Nếu file settings khai báo:
+In large projects, projects can be nested such as `:services:api`, `:services:worker`, `:shared:core`. If the settings file declares:
 
 ~~~kotlin
 rootProject.name = "platform"
 include("services:api", "services:worker", "shared:core")
 ~~~
 
-Các ví dụ đường dẫn task tương ứng (giả sử task đó được plugin/build script đăng ký):
+Examples of corresponding task paths (assuming those tasks are registered by plugins or build scripts):
 
 ~~~text
 :services:api:test
@@ -218,140 +218,140 @@ Các ví dụ đường dẫn task tương ứng (giả sử task đó được 
 :shared:core:jar
 ~~~
 
-Chạy riêng task kiểm thử của API:
+Run just the API tests:
 
 ~~~bash
 ./gradlew :services:api:test
 ~~~
 
-Dấu `:` đầu tiên neo đường dẫn vào root của build; các đoạn `services`, `api` xác định thứ bậc project; `test` cuối là task name. Không thay bằng `services/api/test` hay `:services/api:test`. Trong Gradle 9+, những thư mục project được khai báo trong settings phải tồn tại và có quyền thích hợp; cấu trúc ví dụ chỉ minh họa cách định danh project, không tạo ra các file build cho những project này.
+The leading `:` anchors the path to the build root; the segments `services`, `api` specify the project hierarchy; the trailing `test` is the task name. Do not replace with `services/api/test` or `:services/api:test`. In Gradle 9+, project directories declared in settings must exist with appropriate permissions; the example structure merely illustrates project naming and does not create build files for these projects.
 
-Nếu một subproject được đổi thư mục vật lý bằng `project(":services:api").projectDir = file("backend/http-api")`, task path vẫn là `:services:api:test`. **Project path là định danh Gradle**, không phải đường dẫn đến file `build.gradle.kts`.
+If a subproject's physical directory is remapped with `project(":services:api").projectDir = file("backend/http-api")`, its task path is still `:services:api:test`. **A project path is a Gradle identifier**, not a filesystem path to `build.gradle.kts`.
 
-## 6. Viết tắt tên project/task: tiện nhưng dễ gọi nhầm
+## 6. Abbreviating Project/Task Names: Convenient but Error-Prone
 
-Gradle hỗ trợ **name abbreviation** ở dòng lệnh khi phần tên rút gọn định danh được duy nhất. Ví dụ `gradle che` có thể được mở rộng thành `check`; `gradle lib:che` có thể chọn `:library:check` nếu không có tên xung đột. Gradle cũng nhận dạng chữ hoa theo **camelCase** và dấu gạch nối theo **kebab-case**: tài liệu chính thức minh họa `mAL:cT` có thể được mở rộng thành `:my-awesome-library:compileTest`.
+Gradle supports command-line **name abbreviation** when the shortened name uniquely identifies a target. For example, `gradle che` can expand to `check`; `gradle lib:che` can select `:library:check` if there are no conflicting names. Gradle also recognizes uppercase **camelCase** letters and **kebab-case** hyphens: the official docs illustrate that `mAL:cT` can expand to `:my-awesome-library:compileTest`.
 
-Hệ quả: thêm module mới, plugin mới hoặc task mới có tên gần giống có thể làm bản viết tắt **trở nên mơ hồ**. Ví dụ, `app/build.gradle.kts` trong phần 3 có cả `checkApi` và `checkApp`:
+Consequence: adding a new module, plugin, or task with a similar name can make an abbreviation **ambiguous**. For example, `app/build.gradle.kts` in Section 3 has both `checkApi` and `checkApp`:
 
 ~~~bash
-# Không an toàn: 'checkAp' có thể khớp cả checkApi và checkApp
+# Unsafe: 'checkAp' can match both checkApi and checkApp
 ./gradlew :app:checkAp
 
-# Rõ ràng: gọi đúng task
+# Clear: invokes the exact task
 ./gradlew :app:checkApi
 ./gradlew :app:checkApp
 ~~~
 
-Ở ví dụ này, `checkAp` chưa đủ phân biệt nên Gradle báo lỗi chọn task mơ hồ; thông báo cụ thể khác nhau giữa các phiên bản. Lệnh ghi đủ `checkApi` thì chạy hành động và in `CHECK API` (nếu dùng thêm `-q`). Một chữ gõ thiếu cũng có thể bất ngờ tạo ra **một** tên rút gọn hợp lệ khác với ý định ban đầu, nên không nên dùng abbreviation trong CI hoặc script triển khai.
+In this example, `checkAp` is not specific enough so Gradle reports an ambiguous task selection error; the exact message varies by version. Typing the full `checkApi` runs the action and prints `CHECK API` (when `-q` is also used). A single missing letter can also unexpectedly match a **different** valid abbreviation than intended, so do not use abbreviations in CI or deployment scripts.
 
-Phân biệt:
+Distinguish:
 
-- **Task trùng tên ở các project khác nhau**: `:app:report` và `:lib:report` đều hợp lệ; `./gradlew report` có thể chọn cả hai.
-- **Viết tắt mơ hồ trong lúc phân giải tên**: `:app:checkAp` khớp nhiều tên task ở chính project được chọn và có thể bị từ chối.
-- **Project path viết tắt** cũng có thể mơ hồ, ví dụ `:a:report` nếu build có cả `:app` và `:admin`. Dùng tên project đầy đủ.
+- **Same-named tasks in different projects**: `:app:report` and `:lib:report` are both valid; `./gradlew report` can select both.
+- **Ambiguous abbreviation during name resolution**: `:app:checkAp` matches multiple task names in the same selected project and can be rejected.
+- **Abbreviated project paths** can also be ambiguous, e.g. `:a:report` if the build has both `:app` and `:admin`. Use full project names.
 
-Khi cần kiểm tra vì sao abbreviation được mở rộng thành tên nào, thêm `--info` để xem các thông điệp phân giải tên từ Gradle, nhưng quy tắc an toàn nhất là bỏ viết tắt và dùng full task path.
+When you need to check why an abbreviation resolved to a given name, add `--info` to view Gradle's name-resolution messages, though the safest rule is to avoid abbreviations and use full task paths.
 
-## 7. Tìm đúng task trước khi chạy
+## 7. Finding the Right Task Before Running
 
-Bốn lệnh hữu ích từ **root project**:
+Four useful commands from the **root project**:
 
 ~~~bash
-# 1. Xem cây project và đường dẫn chính xác
+# 1. View project tree and exact paths
 ./gradlew projects
 
-# 2. Xem các task của app, kể cả task không hiện ở danh sách ngắn
+# 2. View tasks of app, including tasks hidden from the short list
 ./gradlew :app:tasks --all
 
-# 3. Xem task report: các path, mô tả, kiểu task và options (nếu có)
+# 3. View the report task: paths, description, task type, and options (if any)
 ./gradlew help --task report
 
-# 4. Xem task graph dự kiến mà không chạy actions của task
+# 4. Preview the planned task graph without running task actions
 ./gradlew :app:report --dry-run --console=plain
 ~~~
 
-Cách đọc kết quả:
+How to read the output:
 
-- `projects` giúp kiểm tra project thực sự được khai báo ở path nào. Đừng đoán tên project theo tên thư mục trong IDE.
-- `:app:tasks --all` giúp kiểm tra `:app` có task nào và tên đầy đủ là gì. Lệnh `tasks` thông thường có thể chỉ hiển thị các task được nhóm; `--all` cho danh sách chi tiết hơn.
-- `help --task report` trả thông tin task, có thể liệt kê **nhiều full paths** khi cùng tên tồn tại ở các module. Lệnh này **không chạy action của report**.
-- `--dry-run` in các task Gradle dự định chạy nhưng bỏ qua các action của task; vẫn có giai đoạn cấu hình build, nên không coi nó là cam kết tuyệt đối rằng bất kỳ script cấu hình nào cũng không có side effect.
+- `projects` verifies the paths where projects are actually declared. Do not guess project names from folder names in your IDE.
+- `:app:tasks --all` checks which tasks `:app` has and what their full names are. Plain `tasks` may only list grouped tasks; `--all` gives a more complete list.
+- `help --task report` returns task info and can list **multiple full paths** when the same name exists in several modules. This command **does not execute `report`'s action**.
+- `--dry-run` prints the tasks Gradle intends to run while skipping task actions; the build configuration phase still runs, so do not treat it as an absolute guarantee that no configuration script has side effects.
 
-Trong ví dụ đã tạo, chạy:
+In the created example, run:
 
 ~~~bash
 ./gradlew :app:report --dry-run --console=plain
 ~~~
 
-Bạn sẽ thấy task được chọn có path `:app:report` và trạng thái `SKIPPED` trong kế hoạch dry-run; không có dòng `REPORT app` vì `doLast` không chạy. Dùng `--console=plain` làm log dễ đọc hơn trong terminal/CI. Với dự án có plugin hoặc dependency phức tạp, dry-run có thể hiển thị thêm các task phụ thuộc: điều cần xem là **task nào được chọn làm đích và các task nào đi cùng nó**.
+You will see the selected task with path `:app:report` and status `SKIPPED` in the dry-run plan; there will be no `REPORT app` line because `doLast` did not run. Using `--console=plain` makes logs easier to read in terminals and CI. In projects with plugins or complex dependencies, dry-run may show additional dependent tasks: what to look for is **which task was selected as the target and which tasks accompany it**.
 
-Nếu không chắc hai task cùng tên có đến từ plugin hay script, `help --task tenTask` và `tasks --all` là điểm khởi đầu tốt; trong dự án lớn, bổ sung tìm kiếm chỗ `tasks.register`/`tasks.named` ở các build script sau khi đã xác định project liên quan.
+If you are unsure whether two same-named tasks come from a plugin or a build script, `help --task taskName` and `tasks --all` are good starting points; in large projects, supplement by searching for `tasks.register`/`tasks.named` in the build scripts once you have identified the relevant project.
 
-## 8. Tình huống thực tế và cách chọn lệnh
+## 8. Real-World Scenarios and How to Choose the Command
 
-| Nhu cầu | Lệnh gợi ý | Vì sao |
+| Need | Recommended Command | Why |
 | --- | --- | --- |
-| Chạy test chỉ cho module app | `./gradlew :app:test` | Khóa vào task `test` của app; giả định app có task `test`. |
-| Chạy test cho app và lib | `./gradlew :app:test :lib:test` | Nêu rõ hai task đích; dễ đưa vào script. |
-| Chạy mọi `test` phù hợp trong build từ root | `./gradlew test` | Dùng task selector có chủ đích. |
-| Build riêng service API | `./gradlew :services:api:build` | Định danh đủ project lồng nhau. |
-| Clean chỉ root | `./gradlew :clean` | Tránh vô tình chọn `clean` ở các subproject. |
-| Clean mọi project có `clean` | `./gradlew clean` | Dùng selector toàn cây một cách cố ý. |
-| Kiểm tra đường chạy trước khi thật sự chạy | `./gradlew :app:build --dry-run` | Xem task graph và các dependency dự kiến. |
-| Chạy task tùy chỉnh cùng tên của lib | `./gradlew :lib:report` | Tránh trùng `report` ở root và app. |
-| Kiểm tra tên task dài không nhớ chính xác | `./gradlew :app:tasks --all` | Tra tên đầy đủ, tránh viết tắt. |
+| Run tests only for the `app` module | `./gradlew :app:test` | Locks onto `app`'s `test` task; assumes `app` has a `test` task. |
+| Run tests for `app` and `lib` | `./gradlew :app:test :lib:test` | Explicitly names two target tasks; easy to script. |
+| Run all matching `test` tasks in the build from root | `./gradlew test` | Uses the task selector intentionally. |
+| Build only the API service | `./gradlew :services:api:build` | Fully identifies the nested project. |
+| Clean only root | `./gradlew :clean` | Avoids accidentally selecting `clean` in subprojects. |
+| Clean all projects that have `clean` | `./gradlew clean` | Intentionally uses the tree-wide selector. |
+| Inspect the execution path before actually running | `./gradlew :app:build --dry-run` | Previews the task graph and planned dependencies. |
+| Run a custom same-named task in `lib` | `./gradlew :lib:report` | Avoids colliding with `report` in root and `app`. |
+| Check a long task name you do not remember exactly | `./gradlew :app:tasks --all` | Looks up the full name instead of abbreviating. |
 
-Với CI, Jenkinsfile, GitHub Actions hoặc script nội bộ, nên lưu nguyên văn command với project path tuyệt đối, ví dụ:
+For CI, Jenkinsfiles, GitHub Actions, or internal scripts, write literal commands with absolute project paths, for example:
 
 ~~~bash
 ./gradlew --no-daemon :app:test :lib:test --console=plain
 ~~~
 
-`--no-daemon` là tùy chọn môi trường chạy, không ảnh hưởng cách phân giải path; có thể bỏ hoặc thêm tùy nhu cầu CI. Nếu chỉ cần test app, để nguyên `:app:test`; đừng viết `test` rồi kỳ vọng Gradle tự chọn module đúng theo tên job của CI. Trong log, tên task hiển thị dạng `> Task :app:test` giúp xác nhận task thực sự đã tham gia task graph.
+`--no-daemon` is a runtime environment option and does not affect path resolution; omit or include it depending on CI needs. If you only need to test `app`, write `:app:test`; do not write `test` expecting Gradle to infer the module from the CI job name. In the logs, task lines like `> Task :app:test` confirm which tasks actually entered the task graph.
 
-## 9. Quy trình chọn task an toàn
+## 9. Safe Task-Selection Workflow
 
-1. **Xác định mục tiêu:** cần chạy task trên một module hay trên nhiều module? Nếu chỉ một, hãy dùng đường dẫn đầy đủ `:module:task`.
-2. **Xác nhận project path:** chạy `./gradlew projects`, nhất là sau khi đổi cấu trúc multi-project hoặc đổi file settings.
-3. **Xác nhận task name:** chạy `./gradlew :module:tasks --all` hoặc `./gradlew help --task taskName`; chọn tên đầy đủ, đúng chữ hoa/thường.
-4. **Xem kế hoạch:** chạy `./gradlew :module:task --dry-run` nếu task có tác động lớn hoặc chưa chắc dependency graph.
-5. **Thực thi bằng Wrapper:** chạy `./gradlew :module:task` từ root; trên Windows dùng `.\gradlew.bat :module:task`.
-6. **Đọc log theo full path:** xem task được chạy và các dependency task; nếu có task ngoài dự kiến, kiểm tra selector, dependency, working directory hoặc cài đặt task.
-7. **Cố định command trong automation:** tránh abbreviation và tránh task selector chung nếu thực ra chỉ muốn một project.
+1. **Define the target:** do you need to run the task on one module or multiple modules? If only one, use the full path `:module:task`.
+2. **Verify project paths:** run `./gradlew projects`, especially after changing multi-project structure or editing the settings file.
+3. **Verify task names:** run `./gradlew :module:tasks --all` or `./gradlew help --task taskName`; pick the full name with exact casing.
+4. **Preview the plan:** run `./gradlew :module:task --dry-run` if the task has high impact or you are unsure of the dependency graph.
+5. **Execute with the Wrapper:** run `./gradlew :module:task` from root; on Windows use `.\gradlew.bat :module:task`.
+6. **Read logs by full path:** inspect executed tasks and dependent tasks; if unexpected tasks appear, check selectors, dependencies, working directory, or task configuration.
+7. **Lock commands in automation:** avoid abbreviations and avoid bare task selectors when you actually want only one project.
 
-Quy trình này giải quyết cả hai nguy cơ: **selector chạy nhiều task cùng tên** và **tên viết tắt dẫn đến nhầm/mơ hồ**.
+This workflow eliminates both risks: **selectors running multiple same-named tasks** and **abbreviations causing wrong/ambiguous selection**.
 
-## 10. Lỗi thường gặp và hướng xử lý
+## 10. Common Errors and How to Handle Them
 
-| Dấu hiệu | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| Chạy `./gradlew test` nhưng thấy `:app:test` và `:lib:test` | Dùng task selector không chỉ rõ project. | Nếu chỉ muốn app, dùng `./gradlew :app:test`; nếu muốn tất cả, đây là hành vi bình thường. |
-| Chạy `./gradlew :test` báo không tìm thấy dù `:app:test` tồn tại | `:test` chỉ tìm task `test` **của root**. | Dùng `:app:test`, không bỏ phần project path. |
-| Lệnh rút gọn báo task ambiguous | Nhiều task hoặc project khớp một abbreviation. | Mở `projects`/`tasks --all`, nhập đủ tên từng thành phần. |
-| Chạy lệnh không có `:` từ hai thư mục khác nhau ra tập task khác nhau | Task selector phụ thuộc project context của working directory. | Chạy từ root và dùng `:module:task` tuyệt đối để rõ ngữ cảnh. |
-| `Project 'api' not found` | Project path khai báo khác dự đoán; module lồng hoặc đổi tên. | Xem `settings.gradle.kts` và `./gradlew projects`, dùng path thực tế như `:services:api`. |
-| `Task 'deploy' not found in project ':app'` | Task `deploy` chưa được đăng ký ở app, hoặc plugin không được áp dụng cho app. | Chạy `./gradlew :app:tasks --all`, kiểm tra build script/plugin của app. |
-| Đã chỉ định `:app:build` nhưng log vẫn có task ở `:lib` | Task app có dependency vào task hoặc artifact ở lib. | Xem graph với `--dry-run`; phân biệt **task đích** với **task phụ thuộc**. |
-| Chạy `./gradlew :app:tasks` thấy ít task hơn dự kiến | Danh sách mặc định tập trung vào task có nhóm hoặc task cơ bản. | Thử `./gradlew :app:tasks --all`; kiểm tra plugin/task registration. |
-| Command trong CI chạy khác khi developer gõ bằng tay | Khác working directory, dùng Gradle toàn cục hoặc abbreviation. | Chuẩn hóa chạy từ root bằng Wrapper, path đầy đủ, cùng tham số. |
-| Gõ `app/test` hoặc `:app/test` bị coi là task path sai | Dùng dấu `/` kiểu filesystem thay vì phân cách Gradle project path. | Sửa thành `:app:test`. |
+| Running `./gradlew test` shows `:app:test` and `:lib:test` | Used a task selector without specifying a project. | If you only want `app`, use `./gradlew :app:test`; if you want all, this is normal behavior. |
+| Running `./gradlew :test` reports not found even though `:app:test` exists | `:test` only looks for the `test` task **at root**. | Use `:app:test`, do not drop the project path. |
+| Abbreviated command reports ambiguous task | Multiple tasks or projects match one abbreviation. | Check `projects`/`tasks --all` and type the full name of each segment. |
+| Running a command without `:` from two directories produces different task sets | Task selector depends on the working directory's project context. | Run from root and use absolute `:module:task` paths for unambiguous context. |
+| `Project 'api' not found` | Declared project path differs from expectation; module is nested or renamed. | Check `settings.gradle.kts` and `./gradlew projects`, use the actual path such as `:services:api`. |
+| `Task 'deploy' not found in project ':app'` | Task `deploy` is not registered in `app`, or the plugin is not applied to `app`. | Run `./gradlew :app:tasks --all`, check `app`'s build script/plugins. |
+| Specified `:app:build` but logs still show tasks in `:lib` | `app` task depends on a task or artifact in `lib`. | Inspect the graph with `--dry-run`; distinguish **target task** from **dependent tasks**. |
+| Running `./gradlew :app:tasks` shows fewer tasks than expected | Default listing focuses on grouped or basic tasks. | Try `./gradlew :app:tasks --all`; check plugin/task registration. |
+| CI command behaves differently from manual developer invocation | Different working directory, global Gradle vs Wrapper, or abbreviations. | Standardize on running from root with the Wrapper, full paths, and identical arguments. |
+| Typing `app/test` or `:app/test` is rejected as an invalid task path | Used filesystem `/` instead of the Gradle project path separator. | Fix to `:app:test`. |
 
-## 11. Bài tập tự kiểm tra
+## 11. Self-Check Exercises
 
-Dùng đúng ví dụ ở mục 3 và tự xác định kết quả trước khi chạy:
+Using the exact example in Section 3, determine the outcome before running:
 
-1. Lệnh nào chỉ in `REPORT lib`? **`./gradlew -q :lib:report`**.
-2. Lệnh nào chỉ in `REPORT root`? **`./gradlew -q :report`**.
-3. Lệnh nào sẽ gọi đủ ba task `report` của root, app, lib từ root? **`./gradlew -q report`** (không cần giả định thứ tự in).
-4. `./gradlew :app:checkAp` có an toàn không? **Không**. `checkApi` và `checkApp` cùng khớp tiền tố này; nên gọi trọn `:app:checkApi` hoặc `:app:checkApp`.
-5. Lệnh nào cho biết `:app` thực sự có những task gì? **`./gradlew :app:tasks --all`**.
-6. `./gradlew :app:report --dry-run` có in `REPORT app` từ `doLast` không? **Không**. Nó cho xem kế hoạch thực thi, không chạy action của task.
-7. Có thể khẳng định chạy `:app:build` sẽ không chạy bất kỳ task nào của lib không? **Không**. Dependency graph của app có thể chứa task lib.
+1. Which command prints only `REPORT lib`? **`./gradlew -q :lib:report`**.
+2. Which command prints only `REPORT root`? **`./gradlew -q :report`**.
+3. Which command invokes all three `report` tasks of root, app, and lib from root? **`./gradlew -q report`** (do not assume print order).
+4. Is `./gradlew :app:checkAp` safe? **No**. Both `checkApi` and `checkApp` match this prefix; invoke the full `:app:checkApi` or `:app:checkApp`.
+5. Which command shows what tasks `:app` actually has? **`./gradlew :app:tasks --all`**.
+6. Does `./gradlew :app:report --dry-run` print `REPORT app` from `doLast`? **No**. It shows the execution plan without running task actions.
+7. Can you guarantee that running `:app:build` will not run any task from `lib`? **No**. `app`'s dependency graph may include `lib` tasks.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
-- [Gradle Command-Line Interface](https://docs.gradle.org/current/userguide/command_line_interface.html): gọi task trong multi-project build, task selector, name abbreviation, `--dry-run`, `--info`, `tasks` và `help --task`.
-- [Structuring Multi-Project Builds](https://docs.gradle.org/current/userguide/intro_multi_project_builds.html): project path, task name, task path đầy đủ và phạm vi gọi task theo tên.
-- [Multi-Project Builds](https://docs.gradle.org/current/userguide/multi_project_builds.html): khai báo subproject, `include(...)` và ánh xạ đường dẫn project.
-- [Gradle Task API](https://docs.gradle.org/current/dsl/org.gradle.api.Task.html): mỗi task thuộc một project và có path định danh.
+- [Gradle Command-Line Interface](https://docs.gradle.org/current/userguide/command_line_interface.html): invoking tasks in multi-project builds, task selectors, name abbreviations, `--dry-run`, `--info`, `tasks`, and `help --task`.
+- [Structuring Multi-Project Builds](https://docs.gradle.org/current/userguide/intro_multi_project_builds.html): project paths, task names, full task paths, and name-based task scoping.
+- [Multi-Project Builds](https://docs.gradle.org/current/userguide/multi_project_builds.html): declaring subprojects, `include(...)`, and mapping project paths.
+- [Gradle Task API](https://docs.gradle.org/current/dsl/org.gradle.api.Task.html): every task belongs to a project and has an identifying path.

@@ -1,21 +1,21 @@
-# Phối hợp tín hiệu hoàn thành khi không cần giữ giá trị
+# Coordinating Completion Signals Without Retaining Values
 
-Trong nhiều quy trình, điều quan trọng là biết tất cả công việc đã hoàn tất, chứ không cần thu thập kết quả của từng công việc. Ví dụ, sau khi lưu đơn hàng, hệ thống có thể đồng thời ghi audit, cập nhật chỉ mục tìm kiếm và phát một sự kiện nội bộ. Nếu các thao tác này chỉ trả về tín hiệu hoàn thành, việc ghép chúng thành một tuple dữ liệu là không cần thiết. Reactor cung cấp `Mono.when` và các toán tử liên quan để phối hợp vòng đời của nhiều Publisher mà không phải giữ các giá trị `onNext` làm kết quả tổng hợp.
+In many workflows, what matters is knowing that all tasks have finished, rather than collecting each task's result. For instance, after saving an order, a system may concurrently write an audit log, update a search index, and emit an internal event. If these operations only return a completion signal, combining them into a data tuple is unnecessary. Reactor provides `Mono.when` and related operators to coordinate the lifecycle of multiple Publishers without retaining `onNext` values as an aggregated result.
 
-Bài học thuộc chương **Ghép luồng** của module `REACTIVE_PROGRAMMING`. Module hướng dẫn tư duy reactive qua các luồng sự kiện bất đồng bộ, hợp đồng Publisher–Subscriber và cơ chế backpressure của Reactive Streams; người học thực hành `Mono`, `Flux`, kết hợp toán tử, kiểm soát scheduler, xử lý lỗi và kiểm thử pipeline trong hệ sinh thái Java. Trọng tâm ở đây là phối hợp tín hiệu hoàn thành, phân biệt cách chạy đồng thời với tuần tự và lựa chọn chính sách khi một nhánh gặp lỗi.
+This lesson belongs to the **Stream Composition** chapter of the `REACTIVE_PROGRAMMING` module. The module teaches reactive thinking through asynchronous event streams, the Publisher–Subscriber contract, and Reactive Streams backpressure; learners practice `Mono`, `Flux`, operator composition, scheduler control, error handling, and pipeline testing in the Java ecosystem. The focus here is coordinating completion signals, distinguishing concurrent execution from sequential execution, and selecting a policy when one branch fails.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vì sao `Mono<Void>` biểu diễn hoàn thành mà không có giá trị.
-- Dùng `Mono.when` để đợi nhiều Publisher hoàn tất mà không ghép dữ liệu đầu ra.
-- Chọn `whenDelayError` khi cần chờ mọi nhánh kết thúc trước khi báo lỗi.
-- Dùng `then`, `thenEmpty`, `thenMany` và `thenReturn` để nối các bước sau tín hiệu hoàn thành.
-- Phân biệt `when` với `zip` và chọn toán tử theo mục tiêu nghiệp vụ.
-- Kiểm thử completion, error, cancellation và thứ tự thực thi bằng `StepVerifier`.
+- Explain why `Mono<Void>` represents completion without a value.
+- Use `Mono.when` to wait for multiple Publishers to finish without combining output data.
+- Choose `whenDelayError` when waiting for all branches to finish before reporting errors.
+- Use `then`, `thenEmpty`, `thenMany`, and `thenReturn` to chain steps after a completion signal.
+- Distinguish `when` from `zip` and choose operators according to business goals.
+- Test completion, error, cancellation, and execution order using `StepVerifier`.
 
-## 1. Khi chỉ cần biết công việc đã xong
+## 1. When you only need to know that work is done
 
-Hãy xét một quy trình xử lý đơn hàng. Sau khi nhận lệnh, dịch vụ cần lưu đơn hàng, ghi audit và cập nhật chỉ mục tìm kiếm. Mỗi thao tác có thể trả về `Mono<Void>` vì caller chỉ cần biết thao tác thành công hay thất bại.
+Consider an order-processing workflow. After receiving a command, the service needs to save the order, write an audit record, and refresh the search index. Each operation can return `Mono<Void>` because the caller only needs to know whether the operation succeeded or failed.
 
 ```java
 Mono<Void> saveOrder(Order order) {
@@ -31,9 +31,9 @@ Mono<Void> refreshIndex(Order order) {
 }
 ```
 
-`Mono<Void>` là một Publisher hoàn tất mà không phát giá trị `onNext`. Nó vẫn có thể kết thúc bình thường bằng `onComplete` hoặc kết thúc bằng `onError`. `Void` ở đây biểu thị rằng không có payload để tiêu thụ; nó không có nghĩa là Publisher không có kết quả về mặt trạng thái.
+`Mono<Void>` is a Publisher that completes without emitting an `onNext` value. It can still terminate normally with `onComplete` or terminate with `onError`. `Void` here indicates there is no payload to consume; it does not mean the Publisher lacks an outcome in terms of state.
 
-Nếu ba thao tác cần bắt đầu mà không phụ thuộc kết quả của nhau, ta có thể phối hợp chúng bằng `Mono.when`:
+If the three operations need to start without depending on each other's results, we can coordinate them using `Mono.when`:
 
 ```java
 Mono<Void> finalizeOrder(Order order) {
@@ -45,13 +45,13 @@ Mono<Void> finalizeOrder(Order order) {
 }
 ```
 
-Khi subscribe vào `finalizeOrder`, Reactor subscribe các nguồn được truyền vào `when`. Mono kết quả chỉ hoàn tất khi tất cả nguồn hoàn tất thành công. Giá trị phát ra từ các nguồn được bỏ qua; kết quả tổng hợp chỉ là tín hiệu hoàn thành hoặc lỗi.
+When subscribing to `finalizeOrder`, Reactor subscribes to the sources passed into `when`. The resulting Mono completes only when all sources complete successfully. Values emitted from the sources are ignored; the aggregated result is solely a completion or error signal.
 
-`when` không tự tạo thread hay ép các nguồn chạy song song trên scheduler riêng. Nó phối hợp các subscription. Nếu mỗi nguồn thực hiện công việc bất đồng bộ hoặc có scheduler riêng, các công việc có thể tiến triển đồng thời. Nếu nguồn thực hiện công việc blocking ngay trên thread subscribe, thao tác subscribe có thể bị chặn. Hãy chọn scheduler phù hợp cho công việc blocking và giữ đúng semantics của từng nguồn.
+`when` does not automatically spawn threads or force sources to run in parallel on separate schedulers. It coordinates subscriptions. If each source performs asynchronous work or has its own scheduler, the tasks can make progress concurrently. If a source performs blocking work right on the subscribing thread, the subscribe operation can be blocked. Choose appropriate schedulers for blocking work and preserve the semantics of each source.
 
-## 2. `Mono.when`: đợi tất cả nguồn hoàn tất
+## 2. `Mono.when`: waiting for all sources to complete
 
-`Mono.when(Publisher<?>...)` nhận nhiều Publisher, subscribe chúng và tạo một `Mono<Void>` đại diện cho việc tất cả nguồn đã hoàn tất. Dữ liệu `onNext` từ nguồn được bỏ qua; `when` không tạo tuple chứa các giá trị đó.
+`Mono.when(Publisher<?>...)` accepts multiple Publishers, subscribes to them, and creates a `Mono<Void>` representing that all sources have completed. `onNext` data from the sources is ignored; `when` does not create a tuple holding those values.
 
 ```java
 Mono<Void> completed = Mono.when(
@@ -61,15 +61,15 @@ Mono<Void> completed = Mono.when(
 );
 ```
 
-Một số đặc điểm quan trọng:
+Several important characteristics:
 
-- Mỗi Publisher được subscribe khi `completed` được subscribe.
-- Nếu tất cả nguồn hoàn tất bình thường, `completed` phát `onComplete`.
-- Nguồn empty được xem là đã hoàn tất thành công; nó không ngăn `when` hoàn tất.
-- Nếu một nguồn báo lỗi, `when` kết thúc bằng lỗi và hủy các nguồn còn lại theo chính sách fail-fast.
-- Nếu downstream hủy subscription, các subscription nguồn được hủy theo cơ chế cancellation của Reactor.
+- Each Publisher is subscribed when `completed` is subscribed.
+- If all sources complete normally, `completed` emits `onComplete`.
+- An empty source is treated as having completed successfully; it does not prevent `when` from completing.
+- If one source reports an error, `when` terminates with an error and cancels the remaining sources under fail-fast policy.
+- If downstream cancels the subscription, source subscriptions are cancelled via Reactor's cancellation mechanism.
 
-Ví dụ với các nguồn phát giá trị nhưng chỉ cần chờ chúng kết thúc:
+Example with sources that emit values when you only need to wait for them to finish:
 
 ```java
 Mono<Void> refreshAll = Mono.when(
@@ -79,11 +79,11 @@ Mono<Void> refreshAll = Mono.when(
 );
 ```
 
-Các phần tử vẫn được xử lý trong `doOnNext`, nhưng `refreshAll` không phát ra danh sách customer, product hay price. Nó chỉ biểu diễn trạng thái hoàn tất của ba nhánh.
+Elements are still processed inside `doOnNext`, yet `refreshAll` emits no customer, product, or price lists. It solely represents the completion status of the three branches.
 
-### Không cần giữ các giá trị để ghép tuple
+### No need to retain values to zip tuples
 
-`Mono.zip` phù hợp khi cần giá trị từ mỗi nguồn để tạo một kết quả mới:
+`Mono.zip` is appropriate when values from each source are needed to build a new result:
 
 ```java
 Mono<Dashboard> dashboard = Mono.zip(
@@ -93,7 +93,7 @@ Mono<Dashboard> dashboard = Mono.zip(
 );
 ```
 
-Ngược lại, nếu chỉ cần đợi cả ba thao tác hoàn thành:
+Conversely, if you only need to wait for all three operations to complete:
 
 ```java
 Mono<Void> refreshDashboard = Mono.when(
@@ -103,18 +103,18 @@ Mono<Void> refreshDashboard = Mono.when(
 );
 ```
 
-Đừng dùng `zip` chỉ để chờ các `Mono<Void>`. `Mono<Void>` không phát giá trị `onNext`, nên `zip` không có giá trị từ mỗi nhánh để tạo tuple; tổ hợp có thể hoàn tất empty. `when` được thiết kế cho việc phối hợp completion mà không cần payload.
+Do not use `zip` merely to wait for `Mono<Void>`s. `Mono<Void>` emits no `onNext` value, so `zip` has no values from each branch to construct a tuple; the combination can complete empty. `when` is designed for coordinating completion without needing payloads.
 
-| Nhu cầu | Toán tử phù hợp | Kết quả |
+| Need | Suitable operator | Result |
 |---|---|---|
-| Cần một giá trị từ mỗi nguồn | `Mono.zip` / `Flux.zip` | Tuple hoặc giá trị được kết hợp. |
-| Chỉ cần tất cả nguồn hoàn tất | `Mono.when` | `Mono<Void>`. |
-| Cần nối bước B sau khi A hoàn tất | `then` / `thenEmpty` | Publisher của bước tiếp theo. |
-| Cần chạy tiếp một luồng nhiều phần tử sau A | `thenMany` | `Flux` của bước tiếp theo. |
+| Need one value from each source | `Mono.zip` / `Flux.zip` | Tuple or combined value. |
+| Only need all sources to complete | `Mono.when` | `Mono<Void>`. |
+| Need to chain step B after A completes | `then` / `thenEmpty` | Publisher of the next step. |
+| Need to run a multi-element stream after A | `thenMany` | `Flux` of the next step. |
 
-## 3. Xử lý lỗi: fail-fast hay đợi tất cả nhánh kết thúc
+## 3. Error handling: fail-fast or wait for all branches to end
 
-Trong phối hợp nhiều thao tác, chính sách lỗi cần được chọn rõ. Mặc định, `Mono.when` sử dụng hành vi fail-fast: khi một nguồn báo lỗi, Mono kết quả báo lỗi và các nguồn còn lại bị hủy. Cách này phù hợp khi những công việc còn lại không cần tiếp tục sau khi quy trình đã thất bại.
+When coordinating multiple operations, the error policy must be chosen explicitly. By default, `Mono.when` uses fail-fast behavior: when one source reports an error, the resulting Mono reports an error and the remaining sources are cancelled. This fits when remaining tasks do not need to continue once the workflow has failed.
 
 ```java
 Mono<Void> updateCustomerViews(Customer customer) {
@@ -126,11 +126,11 @@ Mono<Void> updateCustomerViews(Customer customer) {
 }
 ```
 
-Nếu một nhánh thất bại, các nhánh khác có thể nhận cancellation. Điều này không đảm bảo một thao tác bên ngoài đã bắt đầu sẽ được rollback. Với HTTP request, message đã gửi hoặc lệnh ghi đã được database chấp nhận, cancellation ở phía reactive không tự đảo ngược tác động đã xảy ra. Nếu cần tính nguyên tử, hãy dùng transaction hoặc một quy trình bù trừ phù hợp với hệ thống.
+If one branch fails, other branches may receive cancellation. This does not guarantee that an external operation already started will be rolled back. For HTTP requests, sent messages, or writes already accepted by a database, reactive cancellation does not undo effects that have already happened. If atomicity is needed, use transactions or a compensating workflow appropriate to the system.
 
-### `Mono.whenDelayError`: đợi mọi nhánh kết thúc rồi báo lỗi
+### `Mono.whenDelayError`: waiting for every branch to end before reporting errors
 
-Có tình huống bạn muốn cho tất cả nhánh có cơ hội hoàn tất, kể cả khi một hoặc nhiều nhánh lỗi. `Mono.whenDelayError` trì hoãn việc phát lỗi tổng hợp cho đến khi các nguồn đã kết thúc.
+There are situations where you want to give all branches a chance to complete, even if one or more branches fail. `Mono.whenDelayError` delays emitting the aggregated error until the sources have finished.
 
 ```java
 Mono<Void> runAllMaintenanceTasks() {
@@ -142,28 +142,28 @@ Mono<Void> runAllMaintenanceTasks() {
 }
 ```
 
-Nếu mọi nguồn thành công, kết quả hoàn tất bình thường. Nếu một hoặc nhiều nguồn lỗi, Reactor đợi các nguồn còn lại kết thúc rồi mới phát lỗi. Khi có nhiều lỗi, chúng có thể được tổng hợp thành một lỗi kết hợp; caller nên kiểm tra nguyên nhân và các lỗi thành phần theo API exception của Reactor.
+If every source succeeds, the result completes normally. If one or more sources error, Reactor waits for the remaining sources to finish before emitting the error. When multiple errors occur, they can be aggregated into a composite exception; callers should inspect the cause and component errors according to Reactor's exception API.
 
-Sự khác biệt:
+The differences:
 
-| Tình huống | `Mono.when` | `Mono.whenDelayError` |
+| Situation | `Mono.when` | `Mono.whenDelayError` |
 |---|---|---|
-| Tất cả nguồn hoàn tất thành công | Hoàn tất | Hoàn tất |
-| Một nguồn lỗi | Báo lỗi sớm và hủy các nguồn còn lại | Ghi nhận lỗi, tiếp tục đợi các nguồn còn lại kết thúc |
-| Nhiều nguồn lỗi | Thường chỉ lỗi đầu tiên quyết định việc kết thúc fail-fast | Có thể tổng hợp nhiều lỗi sau khi các nguồn kết thúc |
-| Downstream hủy | Hủy các nguồn | Hủy các nguồn |
+| All sources complete successfully | Completes | Completes |
+| One source errors | Reports error early and cancels remaining sources | Records error, continues waiting for remaining sources to finish |
+| Multiple sources error | Usually the first error triggers fail-fast termination | Can aggregate multiple errors after all sources finish |
+| Downstream cancels | Cancels sources | Cancels sources |
 
-Chỉ dùng `whenDelayError` khi các nhánh còn lại thực sự nên tiếp tục sau lỗi của một nhánh. Nếu một nhánh phụ thuộc vào kết quả hoặc trạng thái của nhánh khác, việc để chúng tiếp tục có thể không an toàn.
+Only use `whenDelayError` when the remaining branches truly should continue after one branch fails. If one branch depends on the result or state of another branch, letting them continue may be unsafe.
 
-### Phục hồi lỗi trước khi phối hợp
+### Recovering from errors before coordinating
 
-Nếu lỗi của một nhánh có thể được chuyển thành trạng thái thành công theo chính sách nghiệp vụ, hãy xử lý ở nhánh đó trước khi đưa vào `when`:
+If a branch's error can be turned into a successful state under business policy, handle it on that branch before passing it into `when`:
 
 ```java
 Mono<Void> refreshViews(Customer customer) {
     Mono<Void> optionalCache = invalidateCache(customer.id())
         .onErrorResume(CacheUnavailableException.class, error -> {
-            log.warn("Cache chưa sẵn sàng", error);
+            log.warn("Cache is unavailable", error);
             return Mono.empty();
         });
 
@@ -175,11 +175,11 @@ Mono<Void> refreshViews(Customer customer) {
 }
 ```
 
-Trong ví dụ, lỗi cache được ghi nhận và chuyển thành completion empty; hai nhánh còn lại vẫn được phối hợp. Chỉ phục hồi lỗi khi nghiệp vụ chấp nhận kết quả đó. Không nên dùng `onErrorResume(error -> Mono.empty())` một cách tổng quát vì nó có thể che giấu lỗi nghiêm trọng.
+In the example, a cache error is logged and converted into an empty completion; the remaining two branches are still coordinated. Only recover from an error when the business logic accepts that outcome. Avoid using `onErrorResume(error -> Mono.empty())` broadly, as it can mask serious failures.
 
-## 4. Nối các bước tuần tự bằng `then`
+## 4. Chaining sequential steps with `then`
 
-`then` bỏ qua các giá trị từ Publisher trước và chỉ subscribe Publisher tiếp theo sau khi nguồn trước hoàn tất bình thường. Nó giúp biểu diễn chuỗi thao tác mà kết quả dữ liệu trung gian không cần thiết.
+`then` ignores values from the preceding Publisher and subscribes to the next Publisher only after the previous source completes normally. It helps express a sequence of operations where intermediate data results are not needed.
 
 ```java
 Mono<Void> processOrder(Order order) {
@@ -190,11 +190,11 @@ Mono<Void> processOrder(Order order) {
 }
 ```
 
-Thứ tự là validate, save, audit, refresh. Mỗi bước chỉ bắt đầu sau khi bước trước hoàn tất. Nếu `validateOrder` hoặc một bước sau báo lỗi, các bước tiếp theo không được subscribe.
+The order is validate, save, audit, refresh. Each step begins only after the previous step completes. If `validateOrder` or a subsequent step reports an error, subsequent steps are not subscribed.
 
-### `thenReturn`: hoàn tất rồi phát một giá trị cố định
+### `thenReturn`: complete and emit a fixed value
 
-Nếu bước trước chỉ trả về tín hiệu hoàn thành nhưng caller cần một giá trị xác nhận, dùng `thenReturn`:
+If the prior step only returns a completion signal but the caller needs a confirmation value, use `thenReturn`:
 
 ```java
 Mono<String> createOrder(Order order) {
@@ -203,11 +203,11 @@ Mono<String> createOrder(Order order) {
 }
 ```
 
-Giá trị `order.id()` được phát sau khi `saveOrder` hoàn tất bình thường. Nếu save lỗi, giá trị không được phát và lỗi tiếp tục truyền xuống.
+The value `order.id()` is emitted after `saveOrder` completes normally. If saving errors, the value is not emitted and the error continues propagating downstream.
 
-### `thenEmpty`: nối với một Publisher không có giá trị
+### `thenEmpty`: chaining with a valueless Publisher
 
-`thenEmpty` làm rõ rằng bước tiếp theo cũng chỉ cần hoàn tất:
+`thenEmpty` makes it explicit that the next step also only needs to complete:
 
 ```java
 Mono<Void> completeShipment(Shipment shipment) {
@@ -216,11 +216,11 @@ Mono<Void> completeShipment(Shipment shipment) {
 }
 ```
 
-`sendDispatchCommand` chỉ được subscribe sau khi `reserveCarrier` hoàn tất. Nếu bước đầu empty nhưng hoàn tất bình thường, bước tiếp theo vẫn được chạy; empty là completion thành công, không phải lỗi.
+`sendDispatchCommand` is subscribed only after `reserveCarrier` completes. If the first step is empty yet completes normally, the next step still runs; empty is a successful completion, not an error.
 
-### `thenMany`: nối với một luồng nhiều phần tử
+### `thenMany`: chaining with a multi-element stream
 
-Khi bước sau phát nhiều phần tử, dùng `thenMany`:
+When the subsequent step emits multiple elements, use `thenMany`:
 
 ```java
 Flux<InvoiceLine> invoiceLines(String invoiceId) {
@@ -229,13 +229,13 @@ Flux<InvoiceLine> invoiceLines(String invoiceId) {
 }
 ```
 
-`loadInvoiceLines` chỉ được subscribe sau khi `authorizeInvoice` hoàn tất. Các giá trị từ Publisher trước bị bỏ qua; các phần tử từ `loadInvoiceLines` trở thành đầu ra của pipeline.
+`loadInvoiceLines` is subscribed only after `authorizeInvoice` completes. Values from the preceding Publisher are ignored; elements from `loadInvoiceLines` become the output of the pipeline.
 
-`then`, `thenEmpty`, `thenMany` không tự chạy song song. Chúng thể hiện quan hệ phụ thuộc tuần tự: bước sau đợi completion của bước trước.
+`then`, `thenEmpty`, and `thenMany` do not run in parallel on their own. They express sequential dependency: the later step awaits completion of the earlier step.
 
-## 5. Kết hợp song song và tuần tự trong cùng quy trình
+## 5. Combining parallel and sequential steps in the same workflow
 
-Một quy trình thực tế thường có cả hai loại quan hệ. Ví dụ, sau khi lưu đơn hàng, có thể cập nhật cache và search index đồng thời; chỉ sau khi cả hai hoàn tất mới gửi thông báo.
+A real-world workflow often involves both kinds of relationships. For example, after saving an order, cache and search index can be updated concurrently; only after both finish is a notification sent.
 
 ```java
 Mono<Void> completeOrder(Order order) {
@@ -252,15 +252,15 @@ Mono<Void> completeOrder(Order order) {
 }
 ```
 
-Pipeline này có ba giai đoạn:
+This pipeline has three stages:
 
-1. `saveOrder` hoàn tất trước.
-2. Cache và search index được subscribe trong cùng giai đoạn phối hợp bởi `when`; pipeline đợi cả hai hoàn tất.
-3. Chỉ sau đó `sendOrderConfirmation` mới được subscribe.
+1. `saveOrder` completes first.
+2. Cache and search index are subscribed within the same stage coordinated by `when`; the pipeline waits for both to complete.
+3. Only after that is `sendOrderConfirmation` subscribed.
 
-Nếu một nhánh cập nhật projection lỗi, `when` mặc định fail-fast; thông báo xác nhận không được gửi. Nếu yêu cầu nghiệp vụ là luôn thử cả hai cập nhật projection trước khi báo lỗi, có thể thay `when` bằng `whenDelayError`.
+If one projection update branch fails, `when` defaults to fail-fast; the confirmation notification is not sent. If the business requirement is to always attempt both projection updates before reporting an error, `when` can be replaced with `whenDelayError`.
 
-Sơ đồ luồng:
+Flow diagram:
 
 ```text
           saveOrder
@@ -273,24 +273,24 @@ Sơ đồ luồng:
         |           |
         +-----+-----+
               |
-       cả hai hoàn tất
+        both complete
               |
       sendConfirmation
               |
           onComplete
 ```
 
-Điều phối completion không có nghĩa các thao tác độc lập đã được đảm bảo chạy trên hai thread riêng. Nếu cần concurrency thực sự cho các công việc blocking, hãy đưa từng nhánh lên scheduler phù hợp. Với I/O reactive non-blocking, các nhánh có thể cùng tiến triển mà không cần một thread riêng cho mỗi nhánh.
+Coordinating completion does not mean independent operations are guaranteed to run on two separate threads. If true concurrency is needed for blocking tasks, offload each branch onto an appropriate scheduler. With non-blocking reactive I/O, branches can progress together without needing a dedicated thread per branch.
 
-## 6. Nguồn rỗng, nguồn lỗi và nguồn không kết thúc trong `when`
+## 6. Empty, error, and non-terminating sources in `when`
 
-Các nguồn tham gia `when` vẫn giữ semantics Reactive Streams riêng:
+Sources participating in `when` retain their own Reactive Streams semantics:
 
-- **Empty:** được xem là hoàn tất thành công. `Mono.when(Mono.empty(), task())` vẫn đợi `task()`.
-- **Error:** với `when`, lỗi làm kết quả lỗi sớm và các nhánh còn lại bị hủy; với `whenDelayError`, lỗi được trì hoãn cho đến khi các nhánh kết thúc.
-- **Never:** không phát tín hiệu và không hoàn tất, nên `when` sẽ chờ nhánh đó mãi nếu không có timeout hoặc cancellation bên ngoài.
+- **Empty:** treated as successful completion. `Mono.when(Mono.empty(), task())` still waits for `task()`.
+- **Error:** with `when`, an error fails the result early and remaining branches are cancelled; with `whenDelayError`, the error is delayed until branches finish.
+- **Never:** emits no signals and does not complete, so `when` will wait on that branch forever without an external timeout or cancellation.
 
-Ví dụ giới hạn thời gian cho toàn bộ nhóm thao tác:
+Example of bounding time for an entire group of operations:
 
 ```java
 Mono<Void> boundedRefresh = Mono.when(
@@ -300,7 +300,7 @@ Mono<Void> boundedRefresh = Mono.when(
 ).timeout(Duration.ofSeconds(10));
 ```
 
-Nếu cả nhóm không hoàn tất trong thời hạn, `timeout` phát lỗi timeout và hủy subscription upstream. Đây là giới hạn thời gian cho cả nhóm, không phải timeout độc lập cho từng nhánh. Nếu cần từng nhánh có deadline riêng, hãy đặt timeout trong từng Publisher trước khi đưa vào `when`.
+If the whole group does not complete within the deadline, `timeout` emits a timeout error and cancels the upstream subscription. This is a time limit for the entire group, not an independent timeout for each branch. If each branch needs its own deadline, place timeout on each Publisher before passing it to `when`.
 
 ```java
 Mono<Void> boundedEach = Mono.when(
@@ -310,13 +310,13 @@ Mono<Void> boundedEach = Mono.when(
 );
 ```
 
-Khi một nhánh timeout trong `when`, hành vi mặc định là fail-fast và các nhánh còn lại có thể bị hủy. Nếu dùng `whenDelayError`, timeout của một nhánh được ghi nhận như lỗi và các nhánh còn lại được đợi kết thúc.
+When a branch times out inside `when`, default behavior is fail-fast and remaining branches may be cancelled. If using `whenDelayError`, one branch's timeout is recorded as an error and remaining branches are awaited to finish.
 
-## 7. Kiểm thử phối hợp completion với StepVerifier
+## 7. Testing completion coordination with StepVerifier
 
-`StepVerifier` cho phép xác nhận tín hiệu đầu cuối mà không cần nhận payload.
+`StepVerifier` allows verifying terminal signals without needing to receive payloads.
 
-### Đợi nhiều nguồn hoàn tất
+### Waiting for multiple sources to complete
 
 ```java
 StepVerifier.create(Mono.when(
@@ -326,9 +326,9 @@ StepVerifier.create(Mono.when(
     .verifyComplete();
 ```
 
-Kết quả chỉ hoàn tất sau nhánh chậm hơn. Không có giá trị nào được phát ra từ `Mono.when`.
+The result completes only after the slower branch. No values are emitted from `Mono.when`.
 
-### Lỗi fail-fast
+### Fail-fast error
 
 ```java
 StepVerifier.create(Mono.when(
@@ -340,9 +340,9 @@ StepVerifier.create(Mono.when(
     .verify();
 ```
 
-Kiểm thử xác nhận lỗi được truyền đến subscriber. Có thể bổ sung `doOnCancel` ở nhánh còn lại để xác minh cancellation nếu cần kiểm tra chính sách hủy.
+The test verifies that the error propagates to the subscriber. You can add `doOnCancel` to the remaining branch to verify cancellation if testing the cancellation policy.
 
-### Nối tuần tự bằng `then`
+### Sequential chaining with `then`
 
 ```java
 AtomicInteger order = new AtomicInteger();
@@ -356,9 +356,9 @@ StepVerifier.create(first.then(second))
 assertThat(order.get()).isEqualTo(2);
 ```
 
-Ví dụ dùng một trạng thái đơn giản để minh họa bước thứ hai chỉ chạy sau khi bước thứ nhất hoàn tất. Trong kiểm thử thực tế, có thể dùng mock hoặc `PublisherProbe` để xác nhận Publisher tiếp theo được subscribe đúng thời điểm.
+The example uses simple state to illustrate that the second step runs only after the first step finishes. In real tests, mocks or `PublisherProbe` can be used to verify the next Publisher is subscribed at the right moment.
 
-### Kiểm thử `whenDelayError`
+### Testing `whenDelayError`
 
 ```java
 StepVerifier.create(Mono.whenDelayError(
@@ -370,9 +370,9 @@ StepVerifier.create(Mono.whenDelayError(
     .verify();
 ```
 
-Nhánh thứ hai vẫn có thời gian hoàn tất trước khi lỗi tổng hợp được phát. Nếu cần xác minh lỗi thành phần, hãy kiểm tra loại exception và danh sách nguyên nhân theo phiên bản Reactor đang dùng.
+The second branch still gets time to complete before the aggregated error is emitted. If you need to verify component errors, inspect the exception type and cause list according to the Reactor version in use.
 
-### Kiểm thử timeout cho một nhóm
+### Testing timeout for a group
 
 ```java
 StepVerifier.withVirtualTime(() ->
@@ -384,32 +384,32 @@ StepVerifier.withVirtualTime(() ->
     .verify();
 ```
 
-Virtual time giúp xác minh deadline mà không phải chờ thời gian thực. Hãy tạo pipeline bên trong supplier của `withVirtualTime` để scheduler ảo được áp dụng đúng lúc.
+Virtual time helps verify deadlines without waiting in real time. Create the pipeline inside the supplier passed to `withVirtualTime` so the virtual scheduler is applied in time.
 
-## 8. Những lỗi thường gặp
+## 8. Common mistakes
 
-| Cách làm sai | Hậu quả | Cách xử lý |
+| Wrong approach | Consequence | Fix |
 |---|---|---|
-| Dùng `zip` cho nhiều `Mono<Void>` | Các nguồn không phát giá trị để tạo tuple; tổ hợp có thể empty. | Dùng `Mono.when` để phối hợp completion. |
-| Nghĩ `when` trả về giá trị của nguồn | Các giá trị `onNext` bị bỏ qua; kết quả là `Mono<Void>`. | Dùng `zip` nếu cần kết quả dữ liệu. |
-| Nghĩ `when` tự tạo thread cho mỗi nhánh | Blocking source có thể chặn thread subscribe. | Điều phối blocking bằng scheduler phù hợp. |
-| Dùng `when` nhưng mong mọi nhánh tiếp tục sau lỗi | Fail-fast có thể hủy các nhánh còn lại. | Dùng `whenDelayError` khi cần đợi mọi nhánh kết thúc. |
-| Dùng `whenDelayError` cho các nhánh không nên tiếp tục sau lỗi | Công việc phụ thuộc có thể vẫn chạy khi trạng thái đã thất bại. | Xác định dependency và chọn fail-fast hoặc xử lý lỗi theo từng nhánh. |
-| Dùng `then` khi cần giữ giá trị upstream | `then` bỏ qua giá trị của nguồn trước. | Dùng `flatMap` hoặc `zip` nếu bước sau cần dữ liệu đó. |
-| Nghĩ empty là lỗi nên bước `then` không chạy | Empty là completion bình thường, nên bước tiếp theo vẫn được subscribe. | Dùng `switchIfEmpty` nếu cần nhánh riêng cho empty. |
-| Không đặt timeout cho nhánh có thể never | `when` hoặc chuỗi `then` có thể chờ vô hạn. | Đặt timeout theo deadline của nhóm hoặc từng nhánh. |
+| Using `zip` for multiple `Mono<Void>`s | Sources emit no values to build a tuple; the combination can be empty. | Use `Mono.when` to coordinate completion. |
+| Thinking `when` returns source values | `onNext` values are ignored; the result is `Mono<Void>`. | Use `zip` if data results are needed. |
+| Thinking `when` spawns a thread per branch | Blocking sources can block the subscribing thread. | Offload blocking work onto an appropriate scheduler. |
+| Using `when` while expecting all branches to continue after an error | Fail-fast can cancel remaining branches. | Use `whenDelayError` when waiting for all branches to finish is needed. |
+| Using `whenDelayError` for branches that should not continue after an error | Dependent tasks may still run while state has already failed. | Identify dependencies and choose fail-fast or per-branch error handling. |
+| Using `then` when upstream values need to be kept | `then` ignores the previous source's values. | Use `flatMap` or `zip` if the next step needs that data. |
+| Thinking empty is an error so `then` will not run | Empty is normal completion, so the next step is still subscribed. | Use `switchIfEmpty` if a separate branch for empty is needed. |
+| Omitting timeout for a branch that may be never | `when` or a `then` chain may wait forever. | Place timeouts according to group or per-branch deadlines. |
 
-## 9. Checklist chọn toán tử
+## 9. Operator selection checklist
 
-Trước khi ghép các Publisher, hãy xác định:
+Before composing Publishers, determine:
 
-- Có cần giá trị từ từng nguồn hay chỉ cần biết chúng hoàn tất?
-- Các thao tác độc lập có thể được subscribe trong cùng giai đoạn không?
-- Bước tiếp theo có phụ thuộc completion của bước trước không?
-- Khi một nhánh lỗi, các nhánh khác nên bị hủy hay tiếp tục đến khi kết thúc?
-- Có nhánh nào có thể empty hoặc never không?
-- Cần deadline chung cho nhóm hay deadline riêng cho từng nhánh?
-- Cancellation có dừng được công việc bên ngoài hay cần cơ chế bù trừ/transaction?
-- Kiểm thử đã xác nhận completion, error, cancellation và thứ tự subscribe chưa?
+- Are values needed from each source, or do you only need to know they completed?
+- Can independent operations be subscribed within the same stage?
+- Does the next step depend on completion of the previous step?
+- When one branch fails, should other branches be cancelled or continue until finished?
+- Can any branch be empty or never?
+- Is a shared deadline needed for the group or individual deadlines for each branch?
+- Can cancellation stop external work, or are compensation/transaction mechanisms needed?
+- Have tests verified completion, error, cancellation, and subscription order?
 
-Khi phối hợp đúng tín hiệu hoàn thành, pipeline reactive có thể điều khiển các thao tác độc lập và các bước phụ thuộc một cách rõ ràng mà không phải tạo tuple hoặc giữ payload không cần thiết. `when` phù hợp để đợi nhiều nguồn, `whenDelayError` phù hợp khi cần thu thập kết quả lỗi sau khi mọi nhánh kết thúc, còn `then` và các biến thể giúp nối các bước theo thứ tự completion.
+When completion signals are coordinated properly, a reactive pipeline can drive independent operations and dependent steps cleanly without constructing tuples or retaining unneeded payloads. `when` suits waiting on multiple sources, `whenDelayError` suits collecting error outcomes after all branches finish, and `then` along with its variants chains steps in completion order.

@@ -1,16 +1,16 @@
-# Ba vòng đời `clean`, `default` và `site` trong Maven
+# The Three Lifecycles `clean`, `default`, and `site` in Maven
 
-## 1. Tổng quan: Maven có ba vòng đời chuẩn
+## 1. Overview: Maven Has Three Standard Lifecycles
 
-Maven tổ chức hoạt động của một dự án thành **lifecycle** (vòng đời), **phase** (giai đoạn) và **plugin goal** (công việc cụ thể do plugin thực hiện). Ba vòng đời chuẩn có sẵn là:
+Maven organizes a project's activities into **lifecycles**, **phases**, and **plugin goals** (specific tasks performed by plugins). The three built-in standard lifecycles are:
 
-- **`clean`**: dọn sản phẩm của lần build trước, thông thường là thư mục `target/`.
-- **`default`**: kiểm tra cấu hình, xử lý tài nguyên, biên dịch, kiểm thử, đóng gói, xác minh, cài vào kho cục bộ hoặc triển khai artifact.
-- **`site`**: tạo website tài liệu/báo cáo của dự án và, nếu được cấu hình, đưa website ấy lên máy chủ.
+- **`clean`**: cleans outputs from the previous build, typically the `target/` directory.
+- **`default`**: validates configuration, processes resources, compiles, tests, packages, verifies, installs into the local repository, or deploys the artifact.
+- **`site`**: generates the project's documentation/reporting website and, if configured, publishes that website to a server.
 
-Ba vòng đời **độc lập về danh sách phase**, nhưng có thể được gọi liên tiếp trong **một câu lệnh Maven**. Khi gõ `mvn clean package`, bạn yêu cầu chạy phase `clean` của *clean lifecycle*, rồi chạy đến phase `package` của *default lifecycle*. Lệnh đó **không tự chạy site lifecycle**.
+The three lifecycles are **independent in their phase lists**, but they can be invoked sequentially in **a single Maven command**. When typing `mvn clean package`, you request running the `clean` phase of the *clean lifecycle*, and then running up to the `package` phase of the *default lifecycle*. That command **does not automatically run the site lifecycle**.
 
-Một mô hình dễ nhớ:
+An easy-to-remember model:
 
 ~~~text
 mvn clean package
@@ -25,47 +25,47 @@ mvn verify
     └────────── default lifecycle: validate → ... → package → ... → verify
 ~~~
 
-Dấu `...` đại diện cho các phase trung gian, không có nghĩa những phase ấy bị bỏ qua. Chi tiết quan trọng: Maven **đi qua** từng phase theo thứ tự; một phase chỉ thực sự chạy công việc nếu có plugin goal được gắn vào phase đó.
+The ellipsis `...` represents intermediate phases, not that those phases are skipped. Important detail: Maven **traverses** each phase in order; a phase only actually executes work if a plugin goal is bound to that phase.
 
-## 2. Phân biệt lifecycle, phase và plugin goal
+## 2. Distinguishing Lifecycle, Phase, and Plugin Goal
 
-Ba khái niệm có vai trò riêng:
+The three concepts have distinct roles:
 
-| Khái niệm | Bản chất | Ví dụ |
+| Concept | Nature | Example |
 | --- | --- | --- |
-| **Lifecycle** | Chuỗi các phase có thứ tự phục vụ một mục đích lớn. | `clean`, `default`, `site`. |
-| **Phase** | Cột mốc trong lifecycle. Khi gọi một phase, Maven chạy các phase đứng trước nó trong cùng lifecycle. | `compile`, `test`, `package`, `verify`; `clean`; `site`. |
-| **Plugin goal** | Tác vụ thực tế do một Maven plugin cung cấp, có thể được gắn vào phase hoặc gọi trực tiếp. | `compiler:compile`, `surefire:test`, `jar:jar`, `clean:clean`, `site:site`. |
+| **Lifecycle** | An ordered sequence of phases serving a broad purpose. | `clean`, `default`, `site`. |
+| **Phase** | A milestone in a lifecycle. When invoking a phase, Maven runs the phases preceding it in the same lifecycle. | `compile`, `test`, `package`, `verify`; `clean`; `site`. |
+| **Plugin goal** | An actual task provided by a Maven plugin, which can be bound to a phase or invoked directly. | `compiler:compile`, `surefire:test`, `jar:jar`, `clean:clean`, `site:site`. |
 
-Chẳng hạn, `mvn package` là lời gọi **phase**. Với dự án có `<packaging>jar</packaging>`, Maven dùng các binding mặc định hoặc binding do người dùng cấu hình để chạy những goal thích hợp trên đường đến `package`. Thông thường nó gọi goal xử lý resource, biên dịch Java, kiểm thử và đóng gói JAR.
+For instance, `mvn package` is a **phase** invocation. For a project with `<packaging>jar</packaging>`, Maven uses default bindings or user-configured bindings to run the appropriate goals on the way to `package`. Typically it invokes goals for resource processing, Java compilation, testing, and JAR packaging.
 
-Ngược lại, `mvn compiler:compile` là lời gọi **goal trực tiếp** của Compiler Plugin. Đừng coi nó hoàn toàn tương đương `mvn compile`: gọi goal trực tiếp không có nghĩa Maven tự chạy toàn bộ các phase trước đó của default lifecycle. Tương tự, `mvn clean:clean` gọi một plugin goal, còn `mvn clean` yêu cầu Maven xử lý phase `clean` cùng các phase trước nó trong clean lifecycle.
+Conversely, `mvn compiler:compile` is a **direct goal** invocation of the Compiler Plugin. Do not treat it as completely equivalent to `mvn compile`: invoking a goal directly does not mean Maven automatically runs all preceding phases of the default lifecycle. Similarly, `mvn clean:clean` invokes a plugin goal, whereas `mvn clean` asks Maven to process the `clean` phase along with its preceding phases in the clean lifecycle.
 
-**Không có lệnh `mvn default` để thực hiện toàn bộ default lifecycle.** `default` là *tên lifecycle*, không phải tên một phase để gọi. Hãy chọn phase dừng theo mục đích, ví dụ `mvn compile`, `mvn package` hay `mvn verify`.
+**There is no `mvn default` command to execute the entire default lifecycle.** `default` is a *lifecycle name*, not a phase name to invoke. Choose a stopping phase according to your goal, such as `mvn compile`, `mvn package`, or `mvn verify`.
 
-## 3. Clean lifecycle: dọn đầu ra build
+## 3. Clean Lifecycle: Cleaning Build Outputs
 
-Clean lifecycle gồm ba phase theo thứ tự:
+The clean lifecycle consists of three phases in order:
 
-| Phase | Ý nghĩa |
+| Phase | Meaning |
 | --- | --- |
-| `pre-clean` | Điểm móc cho công việc chuẩn bị dọn dẹp, nếu có goal được cấu hình. |
-| `clean` | Giai đoạn dọn kết quả build; với cấu hình thông thường, Maven Clean Plugin xóa thư mục đầu ra `target/`. |
-| `post-clean` | Điểm móc cho công việc sau dọn dẹp, nếu có goal được cấu hình. |
+| `pre-clean` | Hook for cleanup preparation work, if goals are configured. |
+| `clean` | Stage for cleaning build results; with standard configuration, Maven Clean Plugin deletes the `target/` output directory. |
+| `post-clean` | Hook for post-cleanup work, if goals are configured. |
 
-Với một dự án Maven JAR đơn giản:
+With a simple Maven JAR project:
 
 ~~~bash
 mvn clean
 ~~~
 
-Lệnh đi qua `pre-clean` và `clean`; **không tự chạy `post-clean`**, vì bạn yêu cầu dừng ở phase `clean`. Trong phần lớn dự án không có goal gắn vào `pre-clean`, nên hoạt động dễ quan sát nhất là xóa `target/`.
+The command traverses `pre-clean` and `clean`; it **does not automatically run `post-clean`**, because you requested to stop at the `clean` phase. In most projects there is no goal bound to `pre-clean`, so the most observable action is deleting `target/`.
 
-### `clean` xóa những gì?
+### What Does `clean` Delete?
 
-Thông thường Maven Clean Plugin dọn thư mục build đầu ra như `target/`; nếu dự án đổi `project.build.directory` hoặc cấu hình riêng cho plugin, vị trí dọn có thể khác. `mvn clean` **không có chức năng xóa mã nguồn** trong `src/`, `pom.xml`, Git repository hay toàn bộ kho dependency `~/.m2/repository`.
+Typically, Maven Clean Plugin cleans the build output directory such as `target/`; if the project changes `project.build.directory` or configures the plugin separately, the cleaned locations may differ. `mvn clean` **does not delete source code** in `src/`, `pom.xml`, the Git repository, or the entire dependency cache `~/.m2/repository`.
 
-Ví dụ:
+Example:
 
 ~~~text
 lifecycle-demo/
@@ -77,25 +77,25 @@ lifecycle-demo/
     └── lifecycle-demo-1.0-SNAPSHOT.jar
 ~~~
 
-Sau `mvn clean`, thư mục `target/` được xóa theo cấu hình mặc định. `pom.xml` và `src/main/java/com/example/App.java` vẫn còn. Nếu bạn chạy ngay `java -cp target/classes com.example.App` sau khi clean mà chưa build lại, lớp `App.class` có thể không còn để JVM tải.
+After `mvn clean`, the `target/` directory is deleted under default configuration. `pom.xml` and `src/main/java/com/example/App.java` remain. If you immediately run `java -cp target/classes com.example.App` after cleaning without rebuilding, `App.class` may no longer exist for the JVM to load.
 
-### Clean không được Maven tự thực hiện trước mỗi build
+### Clean Is Not Automatically Executed by Maven Before Every Build
 
 ~~~bash
 mvn package
 ~~~
 
-Lệnh trên chỉ chạy default lifecycle đến `package`; nó **không bắt đầu clean lifecycle**. Maven có thể tái sử dụng những đầu ra và trạng thái phù hợp từ lần trước. Để yêu cầu một bản build sau khi dọn đầu ra cũ:
+The command above only runs the default lifecycle up to `package`; it **does not start the clean lifecycle**. Maven may reuse appropriate outputs and state from the previous run. To request a build after cleaning old outputs:
 
 ~~~bash
 mvn clean package
 ~~~
 
-Mặc dù `clean package` hay được dùng, không nên nghĩ `clean` là một phase của default lifecycle. Chúng thuộc **hai lifecycle khác nhau** và được gọi nối tiếp.
+Although `clean package` is commonly used, do not think of `clean` as a phase of the default lifecycle. They belong to **two different lifecycles** and are invoked sequentially.
 
-## 4. Default lifecycle: hành trình từ dự án tới artifact
+## 4. Default Lifecycle: Journey from Project to Artifact
 
-Default lifecycle có nhiều phase, phục vụ các điểm móc từ khâu xác nhận cấu hình đến phân phối artifact. Danh sách theo thứ tự chuẩn là:
+The default lifecycle has many phases, serving as hooks from configuration validation through artifact distribution. The list in standard order is:
 
 ~~~text
 validate
@@ -123,72 +123,72 @@ install
 deploy
 ~~~
 
-Không cần ghi nhớ ngay toàn bộ danh sách. Hãy nhận diện các mốc có ý nghĩa trực tiếp:
+You do not need to memorize the entire list immediately. Recognize the milestones with direct meaning:
 
-| Phase | Ý nghĩa thường gặp với dự án Java |
+| Phase | Common Meaning for a Java Project |
 | --- | --- |
-| `validate` | Kiểm tra dự án và model/configuration cơ bản trước khi build. |
-| `process-resources` | Sao chép/xử lý `src/main/resources` vào thư mục lớp đầu ra, thường là `target/classes`. |
-| `compile` | Biên dịch mã nguồn chính `src/main/java`. |
-| `process-test-resources` | Chuẩn bị tài nguyên từ `src/test/resources` cho test. |
-| `test-compile` | Biên dịch mã nguồn test trong `src/test/java`. |
-| `test` | Chạy unit test theo plugin/cấu hình test của dự án. |
-| `package` | Đóng gói theo kiểu `jar`, `war` hoặc kiểu packaging đã chọn. |
-| `integration-test` | Điểm móc cho bài kiểm thử tích hợp và việc phối hợp môi trường, nếu được cấu hình. |
-| `verify` | Xác minh kết quả build/kiểm thử và các điều kiện chất lượng đã cấu hình. |
-| `install` | Cài artifact và POM vào repository Maven **cục bộ** để dự án khác trên cùng môi trường có thể dùng. |
-| `deploy` | Đưa artifact lên repository **từ xa** theo quy trình Maven deploy được cấu hình. |
+| `validate` | Check the project and basic model/configuration before building. |
+| `process-resources` | Copy/process `src/main/resources` into the output classes directory, usually `target/classes`. |
+| `compile` | Compile main source code `src/main/java`. |
+| `process-test-resources` | Prepare resources from `src/test/resources` for tests. |
+| `test-compile` | Compile test source code in `src/test/java`. |
+| `test` | Run unit tests according to the project's test plugin/configuration. |
+| `package` | Package according to `jar`, `war`, or the chosen packaging type. |
+| `integration-test` | Hook for integration tests and environment coordination, if configured. |
+| `verify` | Verify build/test results and configured quality conditions. |
+| `install` | Install the artifact and POM into the **local** Maven repository so other projects in the same environment can use it. |
+| `deploy` | Push the artifact to a **remote** repository according to the configured Maven deploy workflow. |
 
-Các phase như `generate-sources`, `process-sources`, `initialize` và `prepare-package` là **điểm mở rộng**: nếu không có goal nào gắn vào chúng, Maven đi qua mà không nhất thiết tạo ra dòng log công việc hay một tệp đầu ra mới. Không suy luận mọi phase đều thực thi một plugin.
+Phases such as `generate-sources`, `process-sources`, `initialize`, and `prepare-package` are **extension points**: if no goal is bound to them, Maven passes through without necessarily producing work log lines or a new output file. Do not assume every phase executes a plugin.
 
-### Khi chạy `mvn test`, `mvn package` hay `mvn verify`
+### When Running `mvn test`, `mvn package`, or `mvn verify`
 
-- `mvn test`: chạy từ `validate` qua `test`, do đó thường xử lý resource, compile mã chính, compile mã test và chạy test. Nó **không tự chạy `package`**.
-- `mvn package`: chạy tất cả phase trước `package` rồi đến `package`. Với packaging `jar`, nó thường tạo JAR trong `target/`.
-- `mvn verify`: chạy tiếp qua `pre-integration-test`, `integration-test`, `post-integration-test` và `verify`. Nếu đã cấu hình plugin kiểm thử tích hợp như Maven Failsafe Plugin, đây là điểm dừng phù hợp để chạy và kiểm tra kết quả tích hợp.
-- `mvn install`: chạy các phase cho đến `install`, bao gồm những bước của `verify`; kết quả được đưa vào repository cục bộ.
-- `mvn deploy`: đi qua `install` và đến `deploy`; có thể tác động lên kho từ xa, vì vậy chỉ dùng khi được cấp quyền và có cấu hình publishing thực tế.
+- `mvn test`: runs from `validate` through `test`, thus typically processing resources, compiling main code, compiling test code, and running tests. It **does not automatically run `package`**.
+- `mvn package`: runs all phases before `package` and then `package`. With `jar` packaging, it typically creates a JAR in `target/`.
+- `mvn verify`: continues through `pre-integration-test`, `integration-test`, `post-integration-test`, and `verify`. If an integration test plugin such as Maven Failsafe Plugin is configured, this is the appropriate stopping point to run and check integration results.
+- `mvn install`: runs phases up to `install`, including the steps of `verify`; the result is placed into the local repository.
+- `mvn deploy`: passes through `install` and reaches `deploy`; this can affect a remote repository, so use it only when authorized and with a real publishing configuration.
 
-**Lưu ý về kiểm thử tích hợp:** chỉ vì tên phase là `integration-test` mà không có nghĩa mọi dự án tự có integration test. Cần khai báo plugin/goal tương ứng. Với nhiều dự án dùng Failsafe Plugin, chạy thẳng `mvn integration-test` có thể dừng trước phase `post-integration-test` (là điểm móc cleanup) và `verify` (nơi đánh giá kết quả). Khi muốn chạy đầy đủ kiểm thử tích hợp, hãy ưu tiên `mvn verify` theo cấu hình dự án.
+**Note on integration testing:** just because a phase is named `integration-test` does not mean every project automatically has integration tests. The corresponding plugin/goals must be declared. For many projects using Failsafe Plugin, running `mvn integration-test` directly may stop before `post-integration-test` (which is the cleanup hook) and `verify` (where results are evaluated). When wanting to run integration tests completely, prefer `mvn verify` according to the project configuration.
 
-## 5. Site lifecycle: tạo website tài liệu dự án
+## 5. Site Lifecycle: Generating the Project Documentation Website
 
-Site lifecycle có bốn phase:
+The site lifecycle has four phases:
 
-| Phase | Vai trò |
+| Phase | Role |
 | --- | --- |
-| `pre-site` | Chuẩn bị trước khi sinh tài liệu/site; chỉ chạy goal nếu đã gắn. |
-| `site` | Tạo website dự án thông qua Maven Site Plugin và các báo cáo liên quan đã cấu hình. |
-| `post-site` | Bước sau khi dựng site, nếu có goal gắn vào. |
-| `site-deploy` | Đưa website đã tạo tới vị trí công bố tài liệu theo cấu hình site deployment. |
+| `pre-site` | Preparation before generating documentation/site; only runs goals if bound. |
+| `site` | Generate the project website via Maven Site Plugin and configured related reports. |
+| `post-site` | Step after building the site, if goals are bound. |
+| `site-deploy` | Push the generated website to the documentation publishing location according to site deployment configuration. |
 
-Ví dụ:
+Example:
 
 ~~~bash
 mvn site
 ~~~
 
-Lệnh gọi **phase `site`** và các phase đứng trước nó trong site lifecycle, thường tạo các tệp website ở:
+The command invokes the **`site` phase** and the phases preceding it in the site lifecycle, typically creating website files at:
 
 ~~~text
 target/site/
 └── index.html
 ~~~
 
-Dự án có thể chứa nguồn tài liệu trong `src/site/` và cấu hình báo cáo bằng Maven Reporting Plugins. Site Plugin thường sinh HTML, CSS/tài nguyên giao diện và trang báo cáo tùy cấu hình. Bản site không phải JAR ứng dụng.
+A project can contain documentation sources in `src/site/` and report configurations using Maven Reporting Plugins. Site Plugin typically generates HTML, CSS/theme resources, and report pages depending on configuration. The site output is not an application JAR.
 
-**`mvn site` không đồng nghĩa `mvn package`.** Site lifecycle có mục đích riêng, không bắt buộc chạy các phase biên dịch/đóng gói của default lifecycle trước đó. Nếu báo cáo site cần kết quả build, test hoặc Javadoc, quy trình dự án phải bảo đảm các đầu vào đó đã sẵn sàng.
+**`mvn site` is not synonymous with `mvn package`.** The site lifecycle has its own purpose and does not automatically run the compilation/packaging phases of the default lifecycle beforehand. If site reports require build, test, or Javadoc results, the project workflow must ensure those inputs are ready.
 
-### Không nhầm `deploy` và `site-deploy`
+### Do Not Confuse `deploy` and `site-deploy`
 
-- `mvn deploy` chạy đến phase `deploy` thuộc **default lifecycle**, thường upload artifact JAR/POM lên Maven artifact repository bằng cơ chế triển khai đã cấu hình.
-- `mvn site-deploy` chạy tới phase `site-deploy` thuộc **site lifecycle**, thường upload **website tài liệu** tới đích site được khai báo, ví dụ `distributionManagement.site`.
+- `mvn deploy` runs up to the `deploy` phase belonging to the **default lifecycle**, typically uploading JAR/POM artifacts to a Maven artifact repository using the configured deployment mechanism.
+- `mvn site-deploy` runs up to the `site-deploy` phase belonging to the **site lifecycle**, typically uploading the **documentation website** to the declared site destination, for example `distributionManagement.site`.
 
-Hai đích upload và hai nhóm quyền xác thực có thể hoàn toàn khác nhau. Lệnh `site-deploy` chỉ có ý nghĩa khi site deployment được cấu hình đầy đủ, có thể yêu cầu protocol, Maven Wagon/provider hoặc credential phù hợp với môi trường. Không chạy thử với URL giả.
+The two upload destinations and two sets of authentication permissions can be completely different. The `site-deploy` command only makes sense when site deployment is fully configured, which may require a compatible protocol, Maven Wagon/provider, or credentials suitable for the environment. Do not test-run it with a fake URL.
 
-## 6. Thực hành: tạo một dự án Java 17 minh họa cả ba lifecycle
+## 6. Practice: Create a Java 17 Project Demonstrating All Three Lifecycles
 
-Ta tạo một dự án Java nhỏ để quan sát **cùng một POM** tham gia nhiều lifecycle. Cây thư mục:
+Let's create a small Java project to observe **the same POM** participating in multiple lifecycles. Directory tree:
 
 ~~~text
 lifecycle-demo/
@@ -204,16 +204,16 @@ lifecycle-demo/
             └── index.md
 ~~~
 
-Tại đây:
+Here:
 
-- `pom.xml` mô tả dự án JAR và chọn phiên bản plugin cho build/site.
-- `src/main/java/com/example/App.java` là mã Java độc lập.
-- `src/site/markdown/index.md` là **nguồn nội dung trang site**, không phải Java source hay classpath resource.
-- `target/classes/` và `target/site/` được tạo trong quá trình build/site; không phải thư mục nguồn cần commit.
+- `pom.xml` describes the JAR project and selects plugin versions for build/site.
+- `src/main/java/com/example/App.java` is standalone Java code.
+- `src/site/markdown/index.md` is a **site page content source**, not a Java source or classpath resource.
+- `target/classes/` and `target/site/` are created during build/site generation; they are not source directories to be committed.
 
-### 6.1. Tệp `pom.xml`
+### 6.1. The `pom.xml` File
 
-Tạo `lifecycle-demo/pom.xml`:
+Create `lifecycle-demo/pom.xml`:
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -262,13 +262,13 @@ Tạo `lifecycle-demo/pom.xml`:
 </project>
 ~~~
 
-Những phiên bản plugin được **khai báo cụ thể để ví dụ dễ đối chiếu**, không có nghĩa chúng là phiên bản mới nhất. POM dùng cho Maven 3.x cùng JDK 17+; một môi trường Maven khác có thể có yêu cầu plugin tương thích riêng. Lần chạy đầu cần mạng nếu các plugin chưa nằm trong Maven cache. Java release 17 là mục tiêu của compiler, còn phiên bản Java **chạy Maven** được xác nhận bằng `mvn --version`.
+These plugin versions are **explicitly declared to make the example easy to cross-reference**, not meaning they are the latest versions. The POM is for Maven 3.x with JDK 17+; another Maven environment may have its own plugin compatibility requirements. The first run requires network access if the plugins are not yet in the Maven cache. Java release 17 is the compiler target, while the Java version **running Maven** is confirmed with `mvn --version`.
 
-POM chưa khai báo test dependency, nên bài này không có unit test người học viết. Phase `test` vẫn được Maven đi qua khi build đến `package`, nhưng không có ca kiểm thử do ví dụ cung cấp.
+The POM does not declare test dependencies, so this lesson has no learner-written unit tests. The `test` phase is still traversed by Maven when building to `package`, though there are no test cases provided by the example.
 
-### 6.2. Mã Java chạy được
+### 6.2. Runnable Java Code
 
-Tạo `src/main/java/com/example/App.java`:
+Create `src/main/java/com/example/App.java`:
 
 ~~~java
 package com.example;
@@ -283,15 +283,15 @@ public final class App {
 }
 ~~~
 
-Lớp `App` có phương thức `main` hợp lệ, không cần thư viện ngoài JDK. Khi chạy được, stdout chính xác là:
+The `App` class has a valid `main` method and requires no libraries outside the JDK. When run successfully, the exact stdout is:
 
 ~~~text
 Hello from Maven lifecycles!
 ~~~
 
-### 6.3. Nguồn tài liệu cho site
+### 6.3. Documentation Source for the Site
 
-Tạo `src/site/markdown/index.md`:
+Create `src/site/markdown/index.md`:
 
 ~~~markdown
 # Lifecycle Demo
@@ -303,13 +303,13 @@ Day la trang tai lieu duoc tao boi Maven Site Plugin.
 - Site: tao website tai lieu.
 ~~~
 
-Nội dung cố ý dùng văn bản ASCII để giảm phụ thuộc vào cấu hình charset của bộ xử lý Markdown trong các môi trường khác nhau. Bạn có thể viết tiếng Việt có dấu nếu file được lưu UTF-8 và pipeline Doxia/Site Plugin được cấu hình xử lý charset nhất quán.
+The content intentionally uses ASCII text to reduce dependence on charset configurations of Markdown processors across different environments. You can write accented Vietnamese if the file is saved as UTF-8 and the Doxia/Site Plugin pipeline is configured to handle charsets consistently.
 
-Tệp `index.md` phục vụ tạo trang HTML; nó **không tự được đóng gói vào JAR Java** vì `src/site/` không phải `src/main/resources/`.
+The `index.md` file serves to generate an HTML page; it **is not automatically packaged into the Java JAR** because `src/site/` is not `src/main/resources/`.
 
-## 7. Chạy thử từng lifecycle và quan sát đầu ra
+## 7. Try Running Each Lifecycle and Observe Outputs
 
-Mở terminal trong thư mục `lifecycle-demo`, nơi chứa `pom.xml`. Kiểm tra trước:
+Open a terminal in the `lifecycle-demo` directory, where `pom.xml` resides. Check first:
 
 ~~~bash
 mvn --version
@@ -317,13 +317,13 @@ java -version
 javac -version
 ~~~
 
-### Bước A — Default lifecycle đến `package`
+### Step A — Default Lifecycle up to `package`
 
 ~~~bash
 mvn package
 ~~~
 
-Maven đi qua các phase của default lifecycle đến `package`, tạo các đầu ra quan trọng:
+Maven traverses the default lifecycle phases up to `package`, creating the key outputs:
 
 ~~~text
 target/
@@ -334,56 +334,56 @@ target/
 └── lifecycle-demo-1.0-SNAPSHOT.jar
 ~~~
 
-Đây là cây giản lược: Maven có thể tạo thêm thư mục metadata/plugin trong `target`.
+This is a simplified tree: Maven may create additional metadata/plugin directories in `target`.
 
-Chạy lớp Java từ JAR:
+Run the Java class from the JAR:
 
 ~~~bash
 java -cp target/lifecycle-demo-1.0-SNAPSHOT.jar com.example.App
 ~~~
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ~~~text
 Hello from Maven lifecycles!
 ~~~
 
-Lệnh chạy với `-cp` vì POM chưa cấu hình `Main-Class` trong manifest. `java -jar target/lifecycle-demo-1.0-SNAPSHOT.jar` không phải cách chạy được bảo đảm cho ví dụ này.
+The command runs with `-cp` because the POM has not configured `Main-Class` in the manifest. `java -jar target/lifecycle-demo-1.0-SNAPSHOT.jar` is not a guaranteed way to run this example.
 
-### Bước B — Clean lifecycle
+### Step B — Clean Lifecycle
 
 ~~~bash
 mvn clean
 ~~~
 
-Quan sát `target/` bị xóa theo cấu hình mặc định. Đây là bằng chứng trực tiếp của clean lifecycle, **không phải lỗi build**. Mã nguồn `App.java` và `src/site/markdown/index.md` vẫn còn.
+Observe `target/` being deleted under default configuration. This is direct evidence of the clean lifecycle, **not a build error**. The source files `App.java` and `src/site/markdown/index.md` remain.
 
-Sau `clean`, hãy build lại nếu muốn chạy lớp Java:
+After `clean`, rebuild if you want to run the Java class:
 
 ~~~bash
 mvn clean package
 java -cp target/lifecycle-demo-1.0-SNAPSHOT.jar com.example.App
 ~~~
 
-Lệnh `mvn clean package` chạy hai lifecycle theo thứ tự, còn lệnh `java` chỉ kiểm tra artifact kết quả.
+The `mvn clean package` command runs two lifecycles in order, while the `java` command simply verifies the resulting artifact.
 
-### Bước C — Site lifecycle
+### Step C — Site Lifecycle
 
 ~~~bash
 mvn site
 ~~~
 
-Dự án có nguồn `src/site/markdown/index.md` và đã khai báo Maven Site Plugin. Sau khi lệnh thành công, kiểm tra `target/site/index.html` và mở tệp HTML bằng trình duyệt để xem trang tài liệu. Các resource CSS, hình hoặc metadata của site có thể nằm cạnh trang HTML trong `target/site`.
+The project has the `src/site/markdown/index.md` source and has declared Maven Site Plugin. After the command succeeds, inspect `target/site/index.html` and open the HTML file in a browser to view the documentation page. CSS, images, or site metadata resources may sit alongside the HTML page in `target/site`.
 
-Site được tạo dựa trên nội dung `src/site/` và cấu hình báo cáo của Maven Site Plugin; nó không phải sản phẩm chạy bởi `java -cp`. Mặt khác, việc tạo site không cần chuyển nguồn Markdown sang `src/main/java` hay `src/main/resources`.
+The site is generated based on `src/site/` content and Maven Site Plugin's report configuration; it is not an artifact run by `java -cp`. On the other hand, generating the site does not require moving Markdown sources into `src/main/java` or `src/main/resources`.
 
-### Bước D — Chạy build và site trong một câu lệnh
+### Step D — Run Build and Site in One Command
 
 ~~~bash
 mvn clean package site
 ~~~
 
-Thứ tự mang ý nghĩa: dọn `target`, thực hiện default lifecycle tới `package`, sau đó thực hiện site lifecycle tới `site`. Sau khi cả ba phần thành công, bạn có thể thấy:
+The order is significant: clean `target`, execute the default lifecycle up to `package`, then execute the site lifecycle up to `site`. After all three parts succeed, you can see:
 
 ~~~text
 target/
@@ -392,35 +392,35 @@ target/
 └── site/index.html
 ~~~
 
-Vì `target` chứa cả JAR lẫn site, câu lệnh này giúp giữ hai nhóm đầu ra cùng từ một trạng thái nguồn tương ứng.
+Because `target` contains both the JAR and the site, this command helps keep both sets of outputs produced from the same corresponding source state.
 
-**Không đảo lệnh thành `mvn package clean` nếu mục tiêu là giữ artifact.** Maven xử lý tác vụ theo thứ tự được yêu cầu: sau khi build được JAR, phase `clean` có thể xóa chính thư mục `target` chứa JAR đó. Thứ tự trong câu lệnh nhiều phase có tác động thực tế.
+**Do not reverse the command to `mvn package clean` if the goal is to keep the artifact.** Maven processes tasks in the requested order: after building the JAR, the `clean` phase can delete the very `target` directory containing that JAR. Order in a multi-phase command has practical impact.
 
-## 8. Binding: phase nào chạy plugin goal nào?
+## 8. Binding: Which Phase Runs Which Plugin Goal?
 
-**Lifecycle quyết định thứ tự; binding quyết định công việc.** Ví dụ điển hình cho `<packaging>jar</packaging>`:
+**The lifecycle determines order; bindings determine work.** Typical examples for `<packaging>jar</packaging>`:
 
-| Lifecycle/phase | Goal thường được gắn | Tác dụng |
+| Lifecycle/Phase | Commonly Bound Goal | Effect |
 | --- | --- | --- |
-| Clean / `clean` | `maven-clean-plugin:clean` | Xóa thư mục build output được cấu hình. |
-| Default / `process-resources` | `maven-resources-plugin:resources` | Copy/xử lý tài nguyên chính. |
-| Default / `compile` | `maven-compiler-plugin:compile` | Biên dịch Java chính. |
-| Default / `process-test-resources` | `maven-resources-plugin:testResources` | Copy/xử lý tài nguyên test. |
-| Default / `test-compile` | `maven-compiler-plugin:testCompile` | Biên dịch mã test. |
-| Default / `test` | `maven-surefire-plugin:test` | Chạy unit test. |
-| Default / `package` | `maven-jar-plugin:jar` | Tạo JAR cho packaging `jar`. |
-| Default / `install` | `maven-install-plugin:install` | Cài artifact vào kho cục bộ. |
-| Default / `deploy` | `maven-deploy-plugin:deploy` | Upload artifact ra repository từ xa. |
-| Site / `site` | `maven-site-plugin:site` | Sinh website dự án. |
-| Site / `site-deploy` | `maven-site-plugin:deploy` | Triển khai website đã tạo. |
+| Clean / `clean` | `maven-clean-plugin:clean` | Deletes the configured build output directory. |
+| Default / `process-resources` | `maven-resources-plugin:resources` | Copies/processes main resources. |
+| Default / `compile` | `maven-compiler-plugin:compile` | Compiles main Java code. |
+| Default / `process-test-resources` | `maven-resources-plugin:testResources` | Copies/processes test resources. |
+| Default / `test-compile` | `maven-compiler-plugin:testCompile` | Compiles test code. |
+| Default / `test` | `maven-surefire-plugin:test` | Runs unit tests. |
+| Default / `package` | `maven-jar-plugin:jar` | Creates JAR for `jar` packaging. |
+| Default / `install` | `maven-install-plugin:install` | Installs artifact into local repository. |
+| Default / `deploy` | `maven-deploy-plugin:deploy` | Uploads artifact to remote repository. |
+| Site / `site` | `maven-site-plugin:site` | Generates the project website. |
+| Site / `site-deploy` | `maven-site-plugin:deploy` | Deploys the generated website. |
 
-Bảng mô tả **binding thường gặp**, không phải cam kết tất cả dự án có cấu hình giống nhau. Các plugin bổ sung hoặc override có thể gắn nhiều goal vào một phase. Ví dụ khi chuyển packaging từ `jar` sang `war`, goal đóng gói mặc định thường thuộc Maven WAR Plugin thay vì Maven JAR Plugin. Với `pom` packaging (thường gặp ở parent/aggregator), phase `package` không có nghĩa tự tạo một JAR Java.
+The table describes **common bindings**, not a guarantee that all projects share identical configurations. Additional plugins or overrides can bind multiple goals to a single phase. For example, when switching packaging from `jar` to `war`, the default packaging goal typically belongs to Maven WAR Plugin instead of Maven JAR Plugin. With `pom` packaging (common in parent/aggregator POMs), the `package` phase does not automatically create a Java JAR.
 
-Việc đặt một plugin trong `<build><plugins>` **không tự làm mọi goal của plugin chạy ở mọi lifecycle**. Goal chạy khi thuộc binding mặc định, được plugin descriptor khai báo phase mặc định trong ngữ cảnh invocation phù hợp, được cấu hình execution/phase cụ thể, hoặc được gọi trực tiếp.
+Placing a plugin in `<build><plugins>` **does not automatically make every goal of that plugin run in every lifecycle**. A goal runs when it belongs to a default binding, has a default phase declared in the plugin descriptor in an appropriate invocation context, has a specific execution/phase configured, or is invoked directly.
 
-### Ví dụ gắn một goal vào phase
+### Example of Binding a Goal to a Phase
 
-Đoạn XML bên dưới chỉ là **mảnh cấu hình** để minh họa execution: chèn cấu hình `<executions>` bên trong khai báo plugin tương ứng trong `<build><plugins>`. Nếu goal vốn đã được packaging gắn mặc định, cần kiểm tra khả năng thực thi lặp trước khi bổ sung.
+The XML snippet below is only a **configuration fragment** to illustrate an execution: insert the `<executions>` configuration inside the corresponding plugin declaration in `<build><plugins>`. If the goal is already bound by default by packaging, check for duplicate execution before adding it.
 
 ~~~xml
 <executions>
@@ -434,66 +434,66 @@ Việc đặt một plugin trong `<build><plugins>` **không tự làm mọi goa
 </executions>
 ~~~
 
-Ở đây `<phase>verify</phase>` và `<goal>check</goal>` chỉ cho thấy **hình dạng cú pháp**. Để chạy thật, phải đặt đoạn XML dưới **một plugin có goal tên `check`**, đồng thời cấu hình và input cần thiết cho goal đó. Không được dán mảnh này vào một plugin không có goal `check` rồi cho rằng POM sẽ build được.
+Here `<phase>verify</phase>` and `<goal>check</goal>` only show the **syntactic shape**. To actually run, the XML fragment must be placed under **a plugin that has a goal named `check`**, along with the configuration and inputs required by that goal. Do not paste this fragment into a plugin lacking a `check` goal and assume the POM will build.
 
-Với một plugin cụ thể, bạn có thể đọc tài liệu của chính plugin để biết goal, phase mặc định, input và side effect thay vì suy diễn từ tên goal.
+For a specific plugin, you can read that plugin's own documentation to learn its goals, default phases, inputs, and side effects rather than guessing from the goal name.
 
-## 9. So sánh các lệnh Maven dễ nhầm
+## 9. Comparing Easily Confused Maven Commands
 
-| Lệnh | Lifecycle/đích xử lý | Kết quả cần hiểu |
+| Command | Lifecycle/Processing Target | Result to Understand |
 | --- | --- | --- |
-| `mvn clean` | Clean → `clean` | Dọn đầu ra cũ, không đóng gói lại. |
-| `mvn compile` | Default → `compile` | Có lớp Java đã biên dịch, chưa chắc có JAR. |
-| `mvn test` | Default → `test` | Chạy chuỗi phase cho đến test, chưa đóng gói. |
-| `mvn package` | Default → `package` | Đóng gói theo packaging của POM. |
-| `mvn clean package` | Clean → `clean`, rồi Default → `package` | Dọn và tạo bản package mới. |
-| `mvn verify` | Default → `verify` | Thực hiện thêm các phase kiểm tra sau package (nếu có goal được gắn). |
-| `mvn install` | Default → `install` | Đưa artifact vào kho Maven cục bộ. |
-| `mvn deploy` | Default → `deploy` | Có thể upload artifact tới repository từ xa. |
-| `mvn site` | Site → `site` | Sinh tài liệu website trong `target/site`. |
-| `mvn clean site` | Clean → `clean`, rồi Site → `site` | Xóa output cũ, tạo site; **không tự build JAR**. |
-| `mvn site-deploy` | Site → `site-deploy` | Tạo/triển khai site theo cấu hình site publishing, có tác động từ xa. |
-| `mvn clean verify site` | Clean, Default → `verify`, rồi Site → `site` | Dọn, build/kiểm tra và sinh site. |
+| `mvn clean` | Clean → `clean` | Cleans old outputs, does not repackage. |
+| `mvn compile` | Default → `compile` | Produces compiled Java classes, not yet a JAR. |
+| `mvn test` | Default → `test` | Runs the phase sequence up to test, not yet packaged. |
+| `mvn package` | Default → `package` | Packages according to the POM's packaging. |
+| `mvn clean package` | Clean → `clean`, then Default → `package` | Cleans and creates a new package build. |
+| `mvn verify` | Default → `verify` | Performs additional verification phases after package (if goals are bound). |
+| `mvn install` | Default → `install` | Places the artifact into the local Maven repository. |
+| `mvn deploy` | Default → `deploy` | May upload the artifact to a remote repository. |
+| `mvn site` | Site → `site` | Generates website documentation in `target/site`. |
+| `mvn clean site` | Clean → `clean`, then Site → `site` | Deletes old outputs, builds site; **does not automatically build JAR**. |
+| `mvn site-deploy` | Site → `site-deploy` | Builds/deploys site per site publishing config, has remote effects. |
+| `mvn clean verify site` | Clean, Default → `verify`, then Site → `site` | Cleans, builds/verifies, and generates site. |
 
-Cần nhớ rằng **`site` không phải phase nằm sau `deploy` trong default lifecycle**. Nó thuộc một lifecycle khác. Và `site-deploy` không phải biến thể của `deploy` dùng để xuất bản thư viện JAR.
+Remember that **`site` is not a phase following `deploy` in the default lifecycle**. It belongs to a different lifecycle. And `site-deploy` is not a variant of `deploy` used to publish JAR libraries.
 
-## 10. Xem Maven đang làm gì trong log
+## 10. Seeing What Maven Is Doing in the Log
 
-Để hiểu lý do một plugin được chạy, thử:
+To understand why a plugin runs, try:
 
 ~~~bash
 mvn clean package
 ~~~
 
-Những đoạn log thường có thông tin plugin/goal đang thực thi và kết thúc bằng trạng thái:
+Log sections typically include info about the executing plugin/goal and end with the status:
 
 ~~~text
 [INFO] BUILD SUCCESS
 ~~~
 
-Ví dụ trong log có thể thấy goal `clean`, `resources`, `compile`, `testResources`, `testCompile`, `test` và `jar`. Tên plugin, phiên bản và thứ tự các goal bổ sung phụ thuộc POM/packaging, profile và các plugin đã cấu hình, nên không coi đây là transcript cố định của mọi dự án.
+For example, in the log you may see goals `clean`, `resources`, `compile`, `testResources`, `testCompile`, `test`, and `jar`. Plugin names, versions, and the order of additional goals depend on POM/packaging, profiles, and configured plugins, so do not treat this as a fixed transcript for all projects.
 
-Bạn có thể tăng mức chi tiết khi cần điều tra:
+You can increase detail when investigating:
 
 ~~~bash
 mvn -X package
 ~~~
 
-`-X` bật debug logging, giúp quan sát cơ chế plugin execution và các cấu hình liên quan. Log debug có thể dài, có đường dẫn môi trường hoặc thông tin hệ thống; nên lọc phần cần thiết trước khi gửi cho người khác. Trước khi kết luận một goal đã chạy, hãy kiểm tra log **của đúng invocation và đúng module**.
+`-X` enables debug logging, helping observe plugin execution mechanisms and related configurations. Debug logs can be long and contain environment paths or system info; filter out what is unnecessary before sharing with others. Before concluding that a goal ran, inspect the log **for the exact invocation and exact module**.
 
-Một lệnh kiểm tra POM hiệu lực là:
+A command to check the effective POM is:
 
 ~~~bash
 mvn help:effective-pom -Doutput=target/effective-pom.xml
 ~~~
 
-`effective-pom` kết hợp cấu hình POM, parent và profile thích hợp, giúp phân tích cấu hình plugin/execution. Tuy nhiên, nó **không nên được coi là bản ghi đầy đủ của mọi goal thực tế đã chạy**: binding theo packaging, việc kích hoạt profile và điều kiện thực thi cần xem cùng log. Lệnh này có thể cần tải Maven Help Plugin trong lần đầu.
+`effective-pom` combines the POM configuration, parent, and applicable profiles, aiding analysis of plugin/execution configurations. However, it **should not be treated as a complete record of every goal that actually ran**: bindings by packaging, profile activation, and execution conditions must be checked alongside the log. This command may need to download the Maven Help Plugin on the first run.
 
-## 11. Site publishing và an toàn khi triển khai
+## 11. Site Publishing and Deployment Safety
 
-Maven Site Plugin có thể tạo HTML cục bộ bằng `mvn site` mà không cần bạn có máy chủ website. Nếu muốn **công bố** site, thông thường cần chỉ định đích site trong POM, cùng transport/credential phù hợp.
+Maven Site Plugin can generate HTML locally with `mvn site` without you having a web server. If you want to **publish** the site, you typically need to specify the site destination in the POM, along with appropriate transport/credentials.
 
-Một dạng cấu hình minh họa cấp `project` là:
+An illustrative `project`-level configuration form is:
 
 ~~~xml
 <distributionManagement>
@@ -505,43 +505,43 @@ Một dạng cấu hình minh họa cấp `project` là:
 </distributionManagement>
 ~~~
 
-Đây là URL **giả** để thấy cấu trúc metadata. Cấu hình ấy **chưa đủ bảo đảm triển khai chạy được**: giao thức `scp` có thể cần Maven Wagon/provider tương thích, server thực, quyền ghi và thông tin đăng nhập tách khỏi POM. `settings.xml` có thể chứa cấu hình server theo `id`, còn credential bí mật nên được cấp an toàn từ môi trường/CI.
+This is a **fake** URL to show metadata structure. That configuration is **not enough to guarantee deployment works**: the `scp` protocol may need a compatible Maven Wagon/provider, a real server, write permissions, and login credentials kept separate from the POM. `settings.xml` can hold server configuration by `id`, while secret credentials should be supplied securely by the environment/CI.
 
-Khi cần xuất bản **artifact JAR**, Maven deploy truyền thống thường nhìn vào `distributionManagement.repository` / `snapshotRepository`; khi cần xuất bản **website site**, plugin dùng `distributionManagement.site`. Quy trình publish hiện đại có thể dùng plugin hoặc dịch vụ khác, nên luôn đối chiếu hệ thống phát hành đang dùng.
+When publishing **JAR artifacts**, traditional Maven deploy typically looks at `distributionManagement.repository` / `snapshotRepository`; when publishing a **site website**, the plugin uses `distributionManagement.site`. Modern publishing workflows may use different plugins or services, so always check against the publishing system in use.
 
-Không đặt token hay mật khẩu vào `pom.xml`, không dùng đích sản xuất trong bài thực hành và không chạy `mvn deploy`/`mvn site-deploy` khi chưa có quyền cùng cấu hình chính xác.
+Do not place tokens or passwords in `pom.xml`, do not use production targets during practice exercises, and do not run `mvn deploy`/`mvn site-deploy` without proper permissions and exact configuration.
 
-## 12. Những lỗi và hiểu lầm thường gặp
+## 12. Common Errors and Misconceptions
 
-| Hiện tượng | Nguyên nhân thường gặp | Hướng xử lý |
+| Symptom | Common Cause | Resolution |
 | --- | --- | --- |
-| Chạy `mvn clean` xong, không thấy JAR | Clean chỉ dọn output. | Chạy `mvn package` hoặc `mvn clean package` để tạo lại artifact. |
-| `mvn package` chạy nhưng JAR cũ vẫn xuất hiện trong `target` | Không gọi clean, hoặc đã thay tên artifact/version. | Kiểm tra đúng tệp và chạy `mvn clean package` khi cần build sạch. |
-| `mvn test` thành công nhưng không có JAR | `test` đứng trước `package`. | Dùng `mvn package` khi cần đóng gói. |
-| `mvn verify` không chạy bài integration test dự kiến | Chưa cấu hình plugin/goal kiểm thử tích hợp. | Kiểm tra Maven Failsafe Plugin hoặc công cụ integration test đang dùng và phase binding. |
-| `mvn integration-test` để lại môi trường test | Đã dừng trước `post-integration-test`/`verify`. | Dùng `mvn verify` theo workflow của dự án để có cleanup/xác minh khi goal được gắn đúng. |
-| `mvn site` không tạo JAR | Site lifecycle dành cho tài liệu. | Chạy `mvn package` riêng hoặc `mvn package site` theo thứ tự phù hợp. |
-| Không tìm thấy `target/site/index.html` | Site goal lỗi, nguồn site/cấu hình plugin có vấn đề hoặc thư mục bị clean sau đó. | Xem log `mvn site`, đường dẫn `src/site`, plugin version và thứ tự lệnh. |
-| `mvn clean package site` chạy xong, site không có báo cáo test | Site Plugin không tự tạo mọi loại báo cáo; plugin report có thể chưa cấu hình. | Đối chiếu cấu hình reporting và dữ liệu test/build cần thiết. |
-| Maven nói “Unknown lifecycle phase” hoặc “Unknown lifecycle phase default” | Gọi sai tên phase hay dùng tên lifecycle như phase. | Dùng tên phase hợp lệ như `compile`, `package`, `verify`, `site`. |
-| Đổi packaging sang `pom` rồi `package` không tạo JAR | Binding của packaging `pom` khác `jar`. | Kiểm tra `<packaging>` và plugin đóng gói cần thiết. |
-| `mvn deploy` báo thiếu repository hoặc 401/403 | Chưa khai báo đúng đích, credential hoặc chưa có quyền. | Kiểm tra cấu hình distribution, ID server và quyền phát hành. |
-| `mvn site-deploy` lỗi transport/đường dẫn | Đích site, giao thức hoặc quyền công bố website chưa cấu hình hoàn chỉnh. | Kiểm tra site publishing riêng; không dùng cấu hình deploy artifact để suy ra site deploy. |
-| Các phase có vẻ “bị bỏ qua” trong log | Không có plugin goal gắn vào phase, hoặc goal không cần làm gì với input hiện tại. | Phân biệt phase với goal; xem POM, packaging và thông tin plugin execution. |
+| After running `mvn clean`, no JAR is found | Clean only removes outputs. | Run `mvn package` or `mvn clean package` to recreate the artifact. |
+| `mvn package` runs but an old JAR still appears in `target` | Clean was not called, or artifact name/version changed. | Check the exact file and run `mvn clean package` when a clean build is needed. |
+| `mvn test` succeeds but there is no JAR | `test` precedes `package`. | Use `mvn package` when packaging is needed. |
+| `mvn verify` does not run expected integration tests | Integration test plugin/goals are not configured. | Check Maven Failsafe Plugin or the integration test tool in use and its phase bindings. |
+| `mvn integration-test` leaves the test environment running | Stopped before `post-integration-test`/`verify`. | Use `mvn verify` per project workflow for cleanup/verification when goals are properly bound. |
+| `mvn site` does not create a JAR | Site lifecycle is for documentation. | Run `mvn package` separately or `mvn package site` in the right order. |
+| `target/site/index.html` not found | Site goal failed, site source/plugin config has an issue, or directory was cleaned afterward. | Check `mvn site` log, `src/site` path, plugin version, and command order. |
+| After `mvn clean package site`, site has no test reports | Site Plugin does not auto-generate every report type; reporting plugins may be unconfigured. | Check reporting config and required test/build data. |
+| Maven says “Unknown lifecycle phase” or “Unknown lifecycle phase default” | Misspelled phase name or used lifecycle name as a phase. | Use valid phase names like `compile`, `package`, `verify`, `site`. |
+| Changing packaging to `pom` and `package` creates no JAR | Bindings for `pom` packaging differ from `jar`. | Check `<packaging>` and necessary packaging plugins. |
+| `mvn deploy` reports missing repository or 401/403 | Destination, credentials, or permissions not properly configured. | Check distribution config, server ID, and publishing permissions. |
+| `mvn site-deploy` transport/path error | Site destination, protocol, or website publishing permissions incomplete. | Check site publishing separately; do not rely on artifact deploy config to infer site deploy. |
+| Phases appear to be “skipped” in the log | No plugin goal bound to the phase, or the goal has nothing to do for current inputs. | Distinguish phase from goal; inspect POM, packaging, and plugin execution info. |
 
-Chẩn đoán theo thứ tự: **lệnh đã gọi đến phase nào → phase thuộc lifecycle nào → packaging của POM là gì → goal nào thực sự được gắn → log goal và đầu ra thực tế**. Nhìn đường đi này rõ ràng thường giúp phát hiện nhầm lẫn nhanh hơn việc thay các phiên bản plugin một cách ngẫu nhiên.
+Diagnose in order: **which phase did the command invoke → which lifecycle does the phase belong to → what is the POM's packaging → which goals are actually bound → goal logs and actual outputs**. Looking clearly along this path usually catches mistakes much faster than randomly changing plugin versions.
 
-## 13. Bài tập tự kiểm chứng
+## 13. Self-Verification Exercises
 
-1. Tạo ba tệp `pom.xml`, `src/main/java/com/example/App.java` và `src/site/markdown/index.md` đúng như hướng dẫn.
-2. Chạy `mvn package`. Xác nhận xuất hiện JAR `target/lifecycle-demo-1.0-SNAPSHOT.jar`, chạy lớp `com.example.App` và kiểm tra đúng một dòng stdout.
-3. Chạy `mvn clean`. Quan sát output `target` được xóa, còn `src/main/java` và `src/site` giữ nguyên.
-4. Chạy `mvn site` trên dự án vừa clean. Quan sát `target/site/index.html` được tạo, nhưng **không mặc định có `target/classes/App.class` hay JAR** vì chưa chạy default lifecycle.
-5. Chạy `mvn clean package site`. Quan sát đồng thời JAR, `target/classes` và site trong `target`.
-6. Xem log và gán tên goal vào phase của bảng binding: goal nào tạo `App.class`, goal nào tạo JAR, goal nào tạo `index.html`?
-7. Giải thích vì sao `mvn package clean` có thể làm mất artifact vừa đóng gói và vì sao `mvn verify` phù hợp hơn `mvn integration-test` đối với workflow đã gắn integration test/cleanup.
-8. Thử `mvn compile` sau clean; xác nhận tạo bytecode nhưng chưa yêu cầu Maven tới phase `package`.
+1. Create the three files `pom.xml`, `src/main/java/com/example/App.java`, and `src/site/markdown/index.md` exactly as instructed.
+2. Run `mvn package`. Confirm the JAR `target/lifecycle-demo-1.0-SNAPSHOT.jar` appears, run `com.example.App`, and verify the exact single line of stdout.
+3. Run `mvn clean`. Observe the `target` output being deleted while `src/main/java` and `src/site` remain intact.
+4. Run `mvn site` on the freshly cleaned project. Observe `target/site/index.html` being created, but **no default `target/classes/App.class` or JAR** because the default lifecycle was not run.
+5. Run `mvn clean package site`. Observe the JAR, `target/classes`, and site simultaneously in `target`.
+6. Check the log and match goal names to the phases in the binding table: which goal creates `App.class`, which goal creates the JAR, and which goal creates `index.html`?
+7. Explain why `mvn package clean` can cause the newly packaged artifact to disappear and why `mvn verify` is more suitable than `mvn integration-test` for workflows with bound integration tests/cleanup.
+8. Try `mvn compile` after clean; confirm bytecode is generated without asking Maven to reach the `package` phase.
 
-**Câu hỏi tự đánh giá:** `clean` có thuộc default lifecycle không? `mvn test` có đi qua `compile` không? Một phase không có goal thì xảy ra chuyện gì? `mvn site` có thể chạy độc lập với `mvn package` không? `deploy` và `site-deploy` khác nhau ở sản phẩm và đích xuất bản nào?
+**Self-assessment questions:** Does `clean` belong to the default lifecycle? Does `mvn test` pass through `compile`? What happens to a phase with no goals? Can `mvn site` run independently of `mvn package`? How do `deploy` and `site-deploy` differ in output product and publishing destination?
 
-Khi trả lời được bằng đầu ra và log của chính dự án, bạn sẽ nắm được cách Maven tổ chức công việc: **clean dọn đầu ra, default tạo và xác minh artifact, site tạo tài liệu; phase quyết định thứ tự, plugin goal thực hiện hành động**.
+When you can answer using your project's own outputs and logs, you will have mastered how Maven organizes work: **clean removes outputs, default creates and verifies artifacts, site creates documentation; phases determine order, plugin goals perform actions**.

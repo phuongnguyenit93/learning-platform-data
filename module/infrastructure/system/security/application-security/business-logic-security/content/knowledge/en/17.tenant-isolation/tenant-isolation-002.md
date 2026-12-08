@@ -1,22 +1,22 @@
-# Tenant scoped queries: truy vấn dữ liệu trong đúng phạm vi tenant
+# Tenant scoped queries: querying data within the right tenant scope
 
-Trong chương **Tenant Isolation**, tenant scoped query là truy vấn được ràng buộc với một phạm vi tenant đã được máy chủ xác minh. Ràng buộc đó phải tồn tại ở mọi đường đọc, ghi và liên kết dữ liệu thuộc tenant; không chỉ ở màn hình danh sách hoặc một endpoint chính.
+In the **Tenant Isolation** chapter, a tenant scoped query is a query bound to a server-verified tenant scope. That constraint must exist on every read, write, and data relationship path belonging to a tenant; not merely on list screens or one main endpoint.
 
-Trong module bảo vệ logic nghiệp vụ, thiếu phạm vi tenant có thể làm lộ đề nghị của tổ chức khác, cho phép duyệt sai đối tượng, gắn nhà cung cấp khác tenant hoặc thực hiện một thao tác trùng trên dữ liệu không thuộc phạm vi được phép. Truy vấn có tham số vẫn có thể mắc lỗi này nếu điều kiện phân vùng nghiệp vụ bị thiếu.
+In the business logic protection module, missing tenant scope can expose another organization's requests, allow approving the wrong object, attach a cross-tenant supplier, or execute a duplicate operation on data outside the authorized scope. Parameterized queries can still suffer from this flaw if the business partitioning condition is missing.
 
-Bài học dùng hệ thống đề nghị mua hàng nhiều tổ chức. Ví dụ giả định các dữ liệu nghiệp vụ được lưu trong bảng dùng chung và có `tenant_id`; với mô hình tách schema hoặc cơ sở dữ liệu, nguyên tắc xác minh phạm vi vẫn áp dụng tại điểm chọn nơi lưu trữ.
+This lesson uses a multi-organization purchase request system. Examples assume business data is stored in shared tables with `tenant_id`; for separated schema or database models, the scope verification principle still applies at the storage selection point.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Lấy tenant từ ngữ cảnh đã xác minh thay vì tin một ID do client khai báo.
-- Viết truy vấn đọc, ghi, join và tổng hợp luôn giữ điều kiện tenant.
-- Bảo vệ quan hệ giữa các bảng bằng khóa và điều kiện cùng tenant.
-- Thiết kế repository, transaction và worker để không rơi về truy vấn toàn cục.
-- Kiểm thử rò rỉ qua danh sách, số lượng, thao tác hàng loạt, cache và báo cáo.
+- Obtain the tenant from a verified context instead of trusting a client-declared ID.
+- Write read, write, join, and aggregation queries that always preserve the tenant condition.
+- Protect cross-table relationships with same-tenant keys and constraints.
+- Design repositories, transactions, and workers so they do not fall back to global queries.
+- Test for leaks across lists, counts, bulk operations, caches, and reports.
 
-## 1. Prepared statement không tự tạo tenant isolation
+## 1. Prepared statements do not automatically create tenant isolation
 
-Truy vấn sau có thể an toàn trước việc chèn cú pháp SQL vào ID nhưng vẫn sai phạm vi:
+The following query may be safe against SQL syntax injection into the ID yet still violate scope:
 
 ```sql
 SELECT id, state, amount, currency
@@ -24,9 +24,9 @@ FROM purchase_request
 WHERE id = :request_id;
 ```
 
-Nếu caller biết ID của một đề nghị thuộc tenant khác, truy vấn vẫn có thể trả bản ghi đó. ID khó đoán làm giảm khả năng đoán, không chứng minh caller có quyền đọc.
+If a caller knows the ID of a request belonging to another tenant, the query can still return that record. Hard-to-guess IDs reduce guessability; they do not prove the caller has permission to read.
 
-Trong endpoint nghiệp vụ thông thường, truy vấn cần được ràng buộc:
+In a typical business endpoint, the query must be constrained:
 
 ```sql
 SELECT id, state, amount, currency
@@ -35,58 +35,58 @@ WHERE tenant_id = :authorized_tenant_id
   AND id = :request_id;
 ```
 
-`authorized_tenant_id` phải là phạm vi máy chủ đã xác minh. Nếu nó chỉ được chép từ body hoặc header tùy ý của request, điều kiện SQL vẫn có thể cho phép caller tự chọn tenant khác.
+`authorized_tenant_id` must be a server-verified scope. If it is merely copied from the request body or an arbitrary header, the SQL condition can still allow the caller to pick another tenant.
 
-Tenant isolation và chống SQL injection giải quyết hai vấn đề khác nhau. Hệ thống cần cả binding tham số lẫn kiểm soát phạm vi dữ liệu.
+Tenant isolation and SQL injection prevention solve two different problems. A system needs both parameter binding and data scope control.
 
-## 2. Xác định tenant từ ngữ cảnh đáng tin cậy
+## 2. Resolving the tenant from a trusted context
 
-Một người dùng có thể thuộc nhiều tenant. Việc chọn tenant làm việc là ý định hợp lệ của client, nhưng máy chủ phải xác minh quyền sử dụng tenant đó cho request hiện tại.
+A user can belong to multiple tenants. Selecting a working tenant is a legitimate client intent, but the server must verify permission to use that tenant for the current request.
 
-Một luồng điển hình:
+A typical flow:
 
 ```mermaid
 flowchart TD
-    A["Xác thực principal"] --> B["Đọc lựa chọn tenant theo hợp đồng API"]
-    B --> C["Xác minh membership và trạng thái liên quan"]
-    C --> D["Tạo ngữ cảnh tenant cho request"]
-    D --> E["Kiểm tra quyền hành động và phạm vi đối tượng"]
-    E --> F["Repository nhận tenant scope bắt buộc"]
-    F --> G["SQL luôn ràng buộc tenant và quan hệ"]
+    A["Authenticate principal"] --> B["Read tenant selection per API contract"]
+    B --> C["Verify membership and relevant status"]
+    C --> D["Create tenant context for request"]
+    D --> E["Check action permissions and object scope"]
+    E --> F["Repository receives mandatory tenant scope"]
+    F --> G["SQL always binds tenant and relationships"]
 ```
 
-Nguồn lựa chọn có thể là route, hostname, header hoặc thông tin phiên theo thiết kế. Dù chọn cách nào, cần xử lý nhất quán và không cho nhiều lớp hiểu các nguồn mâu thuẫn theo những thứ tự khác nhau.
+The selection source can be a route, hostname, header, or session info by design. Whichever is chosen, handle it consistently and do not let multiple layers interpret conflicting sources in different orders.
 
-Ví dụ user U có membership ở T1 và T2. Trong request đã xác minh scope T1, hệ thống không tự hợp quyền của hai tenant để truy cập cả hai. Muốn chuyển sang T2 phải đi qua cơ chế chọn và xác minh tương ứng.
+For example, user U has memberships in T1 and T2. In a request verified for scope T1, the system does not merge permissions from both tenants to access both. Switching to T2 must go through the corresponding selection and verification mechanism.
 
-Các nguyên tắc quan trọng:
+Key principles:
 
-- Không lấy tenant từ trường của đối tượng mà client đang muốn sửa.
-- Không coi một chuỗi `tenantId` trong body là bằng chứng membership.
-- Nếu token chứa tenant hoặc membership, kiểm chứng theo hợp đồng token và yêu cầu hiệu lực của hệ thống; claim cũ có thể không phản ánh thu hồi mới.
-- Thiếu ngữ cảnh tenant ở đường bắt buộc phải dẫn tới lỗi phù hợp, không trở thành “không lọc”.
-- Cố định phạm vi tenant của transaction nghiệp vụ; không âm thầm đổi tenant giữa các câu lệnh.
+- Do not take the tenant from a field on the object the client wants to modify.
+- Do not treat a `tenantId` string in the body as proof of membership.
+- If a token contains tenant or membership info, verify it per the token contract and system freshness requirements; old claims may not reflect recent revocations.
+- Missing tenant context on a required path must result in an appropriate error, not become “no filter.”
+- Fix the tenant scope of a business transaction; do not silently switch tenants between statements.
 
-## 3. Những invariant cần giữ xuyên suốt truy vấn
+## 3. Invariants to preserve across queries
 
-Với một request scoped vào tenant T, mô hình ví dụ yêu cầu:
+For a request scoped to tenant T, the example model requires:
 
 ```text
-mọi bản ghi nghiệp vụ trả về đều thuộc T
-mọi bản ghi được sửa hoặc xóa đều thuộc T
-mọi bản ghi mới được tạo mang tenant do máy chủ xác định là T
-mọi quan hệ tenant-owned được nối hoặc gán đều tương thích với T
+every returned business record belongs to T
+every modified or deleted record belongs to T
+every newly created record carries the server-determined tenant T
+every joined or assigned tenant-owned relationship is compatible with T
 ```
 
-Các invariant này áp dụng cả với dữ liệu gián tiếp: ghi chú, tệp đính kèm, phiếu duyệt, reservation và outbox liên quan.
+These invariants also apply to indirect data: notes, attachments, approval slips, reservations, and related outbox records.
 
-Phạm vi tenant là điều kiện cần, chưa phải toàn bộ quyền theo đối tượng. Trong T1, một nhân sự vẫn có thể chỉ được xem bộ phận A hoặc chỉ được duyệt dưới một hạn mức. Không bỏ các điều kiện đó chỉ vì `tenant_id` đã đúng.
+Tenant scope is a necessary condition, not the entirety of object-level permissions. Within T1, an employee may still only be allowed to view department A or approve below a limit. Do not omit those checks just because `tenant_id` matches.
 
-Ngược lại, vai trò `APPROVER` không được dùng để vượt tenant. Vai trò cần được đánh giá trong phạm vi mà nó được gán, không phải một cờ toàn cục lấy từ một membership bất kỳ của user.
+Conversely, an `APPROVER` role must not be used to cross tenants. Roles must be evaluated within the scope where they were granted, not as a global flag taken from any membership of the user.
 
-## 4. Áp dụng điều kiện tenant cho đọc chi tiết, danh sách và số lượng
+## 4. Applying tenant conditions to detail reads, lists, and counts
 
-Đọc chi tiết cần ghép tenant với ID. Danh sách cũng cần tenant kể cả khi client không gửi bộ lọc nào:
+Detail reads must pair tenant with ID. Lists also require tenant even when the client sends no filters:
 
 ```sql
 SELECT id, state, amount, currency, created_at
@@ -96,7 +96,7 @@ WHERE tenant_id = :authorized_tenant_id
 ORDER BY created_at DESC, id DESC;
 ```
 
-Đếm số lượng phải dùng cùng phạm vi:
+Counts must use the same scope:
 
 ```sql
 SELECT COUNT(*)
@@ -105,12 +105,12 @@ WHERE tenant_id = :authorized_tenant_id
   AND state = :requested_state;
 ```
 
-Nếu danh sách được lọc đúng nhưng `totalCount` đếm toàn bảng, phản hồi vẫn tiết lộ dữ liệu của tenant khác. Cũng cần áp dụng các điều kiện quyền theo đối tượng hoặc bộ phận phù hợp cho cả danh sách lẫn phép đếm.
+If the list is filtered properly but `totalCount` counts the whole table, the response still leaks another tenant's data. Appropriate object or department permission conditions must also be applied to both the list and the count.
 
-Đặc biệt cẩn thận với `OR`. Truy vấn sau sai do cách nhóm biểu thức:
+Be especially careful with `OR`. The following query is wrong due to operator precedence:
 
 ```sql
--- Sai: nhánh priority không bị ràng buộc bởi tenant như mong muốn.
+-- Wrong: the priority branch is not constrained by tenant as intended.
 SELECT id
 FROM purchase_request
 WHERE tenant_id = :authorized_tenant_id
@@ -118,7 +118,7 @@ WHERE tenant_id = :authorized_tenant_id
    OR priority = 'HIGH';
 ```
 
-Cách thể hiện đúng ý định:
+Expressing the intent properly:
 
 ```sql
 SELECT id
@@ -127,11 +127,11 @@ WHERE tenant_id = :authorized_tenant_id
   AND (state = 'PENDING_APPROVAL' OR priority = 'HIGH');
 ```
 
-Query builder cần đặt điều kiện tenant ở lớp bắt buộc bao ngoài các bộ lọc do client đề xuất. Không đưa nó vào cùng một danh sách điều kiện tùy chọn có thể bị bỏ qua khi input rỗng.
+The query builder must place the tenant condition in a mandatory outer layer wrapping client-proposed filters. Do not put it into an optional condition list that can be skipped when input is empty.
 
-## 5. Join đúng tenant và đúng quan hệ cha–con
+## 5. Joining the right tenant and parent–child relationships
 
-Đọc đề nghị và nhà cung cấp cần kiểm tra quan hệ tương thích:
+Reading a request and supplier must verify a compatible relationship:
 
 ```sql
 SELECT pr.id, pr.state, s.name AS supplier_name
@@ -143,9 +143,9 @@ WHERE pr.tenant_id = :authorized_tenant_id
   AND pr.id = :request_id;
 ```
 
-Chỉ lọc `pr.tenant_id` nhưng join supplier bằng ID mà không bảo vệ quan hệ tenant có thể làm lộ dữ liệu liên quan hoặc che giấu dữ liệu liên kết sai đã được ghi trước đó.
+Filtering only `pr.tenant_id` while joining supplier by ID without protecting the tenant relationship can leak related data or mask previously written mislinked data.
 
-Với ghi chú hoặc phiếu duyệt:
+For notes or approval slips:
 
 ```sql
 SELECT pr.id, an.id AS note_id, an.body
@@ -157,19 +157,19 @@ WHERE pr.tenant_id = :authorized_tenant_id
   AND pr.id = :request_id;
 ```
 
-Điều kiện liên kết tenant nằm trong `ON`, phù hợp với mục đích giữ lại đề nghị chưa có ghi chú. Đưa điều kiện bắt buộc trên bảng con vào `WHERE` có thể làm thay đổi ý nghĩa của outer join; cần thiết kế theo kết quả nghiệp vụ mong muốn.
+The tenant join condition sits in `ON`, matching the goal of preserving requests without notes. Putting a mandatory condition on the child table in `WHERE` can alter the meaning of an outer join; design according to the desired business outcome.
 
-Một endpoint lồng nhau như:
+A nested endpoint such as:
 
 ```http
 GET /purchase-requests/pr-123/attachments/at-7
 ```
 
-phải xác minh `at-7` thuộc `pr-123` trong cùng tenant, không chỉ xác minh riêng cả hai ID đều đọc được. Quan hệ cha–con là một phần của đối tượng được cấp phép.
+must verify that `at-7` belongs to `pr-123` within the same tenant, not merely verify individually that both IDs are readable. The parent–child relationship is part of the authorized object.
 
-## 6. Khóa và ràng buộc cơ sở dữ liệu bảo vệ quan hệ cùng tenant
+## 6. Database keys and constraints protecting same-tenant relationships
 
-Một mô hình khóa có thể dùng cặp `(tenant_id, id)`:
+A key model can use the `(tenant_id, id)` pair:
 
 ```sql
 CREATE TABLE supplier (
@@ -191,17 +191,17 @@ CREATE TABLE purchase_request (
 );
 ```
 
-DDL này chỉ minh họa quan hệ; ứng dụng thực tế còn cần các trường và ràng buộc nghiệp vụ khác. Nếu supplier được phép để trống ở bản nháp, cần kiểm tra tính đầy đủ tại bước gửi duyệt.
+This DDL only illustrates relationships; real applications require additional fields and business constraints. If supplier is allowed to be blank on drafts, check completeness at the submission step.
 
-Khóa ngoại tổng hợp ngăn một đề nghị của T1 gắn supplier chỉ tồn tại ở T2. Nếu chọn ID duy nhất toàn hệ thống làm khóa chính, vẫn có thể bổ sung khóa duy nhất và khóa ngoại tổng hợp phù hợp để bảo vệ quan hệ tenant.
+Composite foreign keys prevent a request in T1 from attaching a supplier that only exists in T2. If a globally unique ID is chosen as the primary key, appropriate unique keys and composite foreign keys can still be added to protect tenant relationships.
 
-Ràng buộc cơ sở dữ liệu không thay thế truy vấn có phạm vi. Một khóa ngoại đúng không ngăn `SELECT` toàn bảng trả dữ liệu sai tenant. Ngược lại, điều kiện đọc đúng không bảo vệ được mọi đường ghi nếu cơ sở dữ liệu cho phép lưu quan hệ chéo tenant.
+Database constraints do not replace scoped queries. A valid foreign key does not prevent a table-wide `SELECT` from returning wrong-tenant data. Conversely, correct read conditions do not protect every write path if the database allows storing cross-tenant relationships.
 
-Với dữ liệu tenant-owned, `tenant_id` thường cần bắt buộc theo mô hình. Không dùng giá trị null như một lối đi ngầm để biến bản ghi riêng tư thành dữ liệu dùng chung.
+For tenant-owned data, `tenant_id` generally must be required by the model. Do not use null values as an implicit backdoor to turn private records into shared data.
 
-## 7. Minh họa Java: repository yêu cầu tenant scope tường minh
+## 7. Java illustration: repository requiring explicit tenant scope
 
-Ví dụ sau dùng JDBC và record của Java 16 trở lên. Các ID là chuỗi theo schema minh họa. `TenantScope` phải do tầng bảo mật tạo sau khi xác minh principal và phạm vi; bản thân record không phải bằng chứng xác thực.
+The following example uses JDBC and Java 16+ records. IDs are strings per the illustrative schema. `TenantScope` must be created by the security layer after verifying the principal and scope; the record itself is not proof of authentication.
 
 ```java
 import java.sql.Connection;
@@ -261,17 +261,17 @@ final class PurchaseRequestRepository {
 }
 ```
 
-Repository không cung cấp một overload nghiệp vụ tự bỏ tenant khi scope thiếu. `Connection` được truyền từ ranh giới transaction phù hợp, tránh việc mỗi bước vô tình đọc hoặc ghi ở ngữ cảnh khác.
+The repository does not provide a business overload that omits the tenant when scope is missing. `Connection` is passed from an appropriate transaction boundary, avoiding situations where each step accidentally reads or writes in a different context.
 
-Nếu không tìm thấy bản ghi trong scope, endpoint có thể trả không tìm thấy theo hợp đồng. Không tự thử lại bằng `WHERE id = ?` để “tìm cho chắc”, vì đường fallback đó bỏ ràng buộc tenant. Việc báo `403` hay `404` cần theo chính sách tiết lộ sự tồn tại của tài nguyên và không yêu cầu một truy vấn toàn cục không được cấp phép.
+If no record is found in scope, the endpoint can return not found per contract. Do not retry with `WHERE id = ?` “just to be sure,” because that fallback drops the tenant constraint. Reporting `403` or `404` must follow resource existence disclosure policy and does not require an unauthorized global query.
 
-Ví dụ chỉ bảo vệ phạm vi tenant và trả một projection nhỏ. Quyền bộ phận, quyền đọc trường, trạng thái và quyền hành động vẫn cần kiểm tra ở service hoặc được bổ sung vào truy vấn phù hợp.
+The example only protects tenant scope and returns a small projection. Department permissions, field-level read permissions, state, and action permissions still need to be checked in the service or added to the appropriate query.
 
-## 8. Insert, update và delete đều phải giữ phạm vi
+## 8. Inserts, updates, and deletes must all preserve scope
 
-### Tạo dữ liệu
+### Creating data
 
-Khi tạo đề nghị, lấy `tenant_id` từ scope đã xác minh. Những ID liên quan như supplier, bộ phận hoặc tệp đính kèm phải được kiểm tra trong cùng scope.
+When creating a request, take `tenant_id` from the verified scope. Related IDs such as supplier, department, or attachments must be verified in the same scope.
 
 ```sql
 INSERT INTO purchase_request
@@ -281,9 +281,9 @@ VALUES
      :verified_supplier_id, 'DRAFT', 0);
 ```
 
-Không lấy `tenant_id` từ body rồi cho phép nó ghi đè giá trị scope qua một mapper tổng quát.
+Do not take `tenant_id` from the body and allow it to overwrite the scope value through a generic mapper.
 
-### Cập nhật có điều kiện
+### Conditional updates
 
 ```sql
 UPDATE purchase_request
@@ -295,34 +295,34 @@ WHERE tenant_id = :authorized_tenant_id
   AND version = :expected_version;
 ```
 
-Câu lệnh này chỉ minh họa ràng buộc tenant, trạng thái và version. Trước đó còn phải kiểm tra quyền gửi duyệt, chủ thể trên đối tượng và dữ liệu nghiệp vụ bắt buộc. Máy chủ quyết định trạng thái đích từ hành động, không nhận tùy ý từ client.
+This statement only illustrates tenant, state, and version constraints. Prior to it, submission permission, object ownership, and mandatory business data must still be checked. The server determines the target state from the action, rather than accepting it arbitrarily from the client.
 
-Phải kiểm tra số hàng bị tác động. Không cập nhật hàng nào không phải thành công; cũng không tự chứng minh đối tượng thuộc tenant khác vì có thể không tồn tại hoặc đã thay đổi trạng thái.
+Affected row count must be checked. Zero rows updated is not success; nor does it by itself prove the object belongs to another tenant, since it may not exist or may have changed state.
 
-### Xóa dữ liệu
+### Deleting data
 
-Xóa cũng cần tenant và các guard phù hợp. Tránh `deleteById(id)` toàn cục ở đường nghiệp vụ nhiều tenant. Với đối tượng đã có nghĩa vụ hoặc bằng chứng giao dịch, chính sách có thể yêu cầu hủy hoặc lưu lịch sử thay vì xóa vật lý.
+Deletes also require tenant and appropriate guards. Avoid global `deleteById(id)` on multi-tenant business paths. For objects with incurred obligations or transaction evidence, policy may require cancellation or retaining history rather than physical deletion.
 
-`tenant_id` của một đối tượng không nên là trường sửa tự do. Nếu có chuyển dữ liệu giữa tenant, đó là quy trình riêng cần xử lý toàn bộ quan hệ và nghĩa vụ, không phải một lệnh patch thông thường.
+An object's `tenant_id` should not be a freely editable field. If data transfer between tenants exists, it is a separate workflow handling all relationships and obligations, not a routine patch command.
 
-## 9. Transaction và xử lý hàng loạt
+## 9. Transactions and batch processing
 
-Một lệnh duyệt hoặc phát hành có thể đụng tới nhiều bảng. Tất cả truy vấn trong transaction phải dùng cùng scope đã xác minh:
+An approve or issue command may touch multiple tables. All queries in the transaction must use the same verified scope:
 
 ```text
 BEGIN
-  tải đề nghị theo tenant và ID
-  kiểm tra quyền đối tượng, trạng thái và version
-  tải snapshot, quyết định duyệt và phần giữ tài nguyên cùng tenant
-  kiểm tra các quan hệ khớp đúng đề nghị
-  cập nhật trạng thái có điều kiện
-  tạo đơn, audit và outbox với cùng tenant
+  load request by tenant and ID
+  check object permissions, state, and version
+  load snapshot, approval decision, and resource reservation in same tenant
+  verify relationships match the request
+  conditionally update state
+  create order, audit, and outbox with same tenant
 COMMIT
 ```
 
-Khóa một bản ghi không tự giới hạn tenant. `SELECT ... FOR UPDATE WHERE id = ...` vẫn có thể khóa nhầm dữ liệu ngoài scope nếu thiếu điều kiện bắt buộc.
+Locking a row does not automatically scope by tenant. `SELECT ... FOR UPDATE WHERE id = ...` can still lock out-of-scope data if the mandatory condition is missing.
 
-Với một danh sách ID gồm dữ liệu của T1 và T2, truy vấn cần giữ scope:
+For a list of IDs containing data from T1 and T2, the query must preserve scope:
 
 ```sql
 SELECT id, state, version
@@ -331,15 +331,15 @@ WHERE tenant_id = :authorized_tenant_id
   AND id IN (:bound_request_ids);
 ```
 
-Danh sách ID phải được bind theo cơ chế tham số phù hợp, không nối chuỗi trực tiếp. Sau đó áp dụng quyền chi tiết cho từng đối tượng.
+The ID list must be bound via appropriate parameterization, never concatenated directly. Fine-grained permissions are then applied to each object.
 
-Nếu hợp đồng yêu cầu cả lô thành công hoặc không thay đổi gì, cần đối chiếu tập ID yêu cầu đã chuẩn hóa, xác minh đầy đủ và commit nguyên tử. Nếu số hàng không khớp hoặc một mục bị cấm, rollback theo hợp đồng. Không cập nhật một phần rồi báo cả lô thành công.
+If the contract requires all-or-nothing batches, reconcile the normalized requested ID set, verify completely, and commit atomically. If row counts do not match or an item is forbidden, roll back per contract. Do not partially update and report the entire batch succeeded.
 
-Nếu hợp đồng cho kết quả từng mục, mỗi mục vẫn cần quyền và ngữ nghĩa lỗi không làm lộ dữ liệu ngoài phạm vi. Không dùng truy vấn toàn cục để phân biệt chính xác “không tồn tại” với “thuộc tenant khác” cho caller không có quyền biết.
+If the contract yields per-item results, each item still needs permissions and error semantics that do not leak out-of-scope data. Do not run a global query to distinguish “does not exist” from “belongs to another tenant” for callers not authorized to know.
 
-## 10. Truy vấn tìm kiếm, tổng hợp và phân trang
+## 10. Search, aggregation, and pagination queries
 
-Điều kiện tenant cần có mặt trong mọi nhánh truy vấn, gồm subquery và tập dữ liệu được tổng hợp.
+Tenant conditions must appear in every query branch, including subqueries and aggregated datasets.
 
 ```sql
 SELECT state, COUNT(*) AS request_count
@@ -348,188 +348,188 @@ WHERE tenant_id = :authorized_tenant_id
 GROUP BY state;
 ```
 
-Một lỗi thường gặp là dùng đúng tenant ở truy vấn ngoài nhưng subquery lấy một dữ liệu không liên quan tenant, hoặc một nhánh `UNION` không có điều kiện tương ứng. Cần đánh giá toàn bộ đường dữ liệu, không chỉ tìm một chuỗi `tenant_id` trong SQL.
+A common mistake is applying the right tenant in the outer query while a subquery pulls tenant-unrelated data, or a `UNION` branch lacks the corresponding condition. Evaluate the entire data path, not just searching for one `tenant_id` string in SQL.
 
-Bộ lọc nghiệp vụ cũng không được bỏ mất phạm vi quyền. Chẳng hạn tập bộ phận được phép rỗng phải mang nghĩa không có đối tượng phù hợp, không phải bỏ điều kiện bộ phận rồi trả mọi dữ liệu của tenant.
+Business filters must also not drop permission scope. For instance, an empty set of permitted departments must mean zero matching objects, not dropping the department condition and returning all of the tenant's data.
 
-Với phân trang:
+For pagination:
 
-- Lọc tenant và quyền phù hợp trước khi giới hạn kết quả.
-- Không tải toàn cục rồi lọc trong ứng dụng sau `LIMIT`; cách này tạo kết quả sai và có thể làm lộ thông tin phụ.
-- Cursor phải được ràng buộc với tenant, bộ lọc và ngữ cảnh phù hợp theo hợp đồng.
-- Không dùng cursor của T1 ở T2 để tra cứu toàn cục một mốc phân trang.
-- Kiểm tra tổng số, gợi ý tìm kiếm và các thống kê phụ theo cùng phạm vi.
+- Filter by tenant and appropriate permissions before limiting results.
+- Do not load globally and filter in the application after `LIMIT`; this produces wrong results and can leak side information.
+- Cursors must be bound to the tenant, filters, and context per contract.
+- Do not use a cursor from T1 in T2 to globally look up a pagination checkpoint.
+- Check totals, search suggestions, and auxiliary statistics under the same scope.
 
-Nếu cursor được ký, chữ ký chỉ bảo vệ tính toàn vẹn của nội dung đã ký. Máy chủ vẫn phải đối chiếu nó với tenant hiện tại và các điều kiện áp dụng.
+If a cursor is signed, the signature only protects the integrity of signed content. The server must still match it against the current tenant and applicable conditions.
 
-## 11. ORM, row-level security và connection pool
+## 11. ORM, row-level security, and connection pools
 
-### Bộ lọc tự động của ORM
+### Automatic ORM filters
 
-Bộ lọc tenant tự động có thể giảm việc lặp điều kiện, nhưng cần kiểm tra nó áp dụng cho những đường nào: đọc quan hệ, lazy loading, native SQL, bulk update, delete và truy vấn báo cáo.
+Automatic tenant filters can reduce repetitive predicates, but you must verify which paths they cover: relationship reads, lazy loading, native SQL, bulk updates, deletes, and reporting queries.
 
-Không suy rằng một annotation hoặc interceptor đã bao phủ mọi câu lệnh. Repository và kiểm thử tích hợp cần chứng minh phạm vi ở chính các đường thực tế.
+Do not assume an annotation or interceptor covers every statement. Repositories and integration tests must prove scope on the actual execution paths.
 
-### Chính sách ở cơ sở dữ liệu
+### Database-level policies
 
-Row-level security, nếu hệ quản trị và mô hình triển khai hỗ trợ, có thể bổ sung lớp bảo vệ tại cơ sở dữ liệu. Cần kiểm tra cách truyền ngữ cảnh tenant, hành vi khi thiếu ngữ cảnh và những loại tài khoản có thể bỏ qua chính sách theo hệ quản trị đang dùng.
+Row-level security, if supported by the DBMS and deployment model, can add a database-layer defense. Check how tenant context is passed, behavior when context is missing, and which account types can bypass policies in the DBMS in use.
 
-Không dùng một tài khoản ứng dụng có khả năng vượt chính sách rồi mặc định mọi truy vấn đều bị giới hạn. Tầng ứng dụng vẫn phải giữ quyền theo đối tượng, trường và trạng thái nghiệp vụ.
+Do not run with an application account capable of bypassing policies and assume every query is restricted. The application tier must still enforce object-, field-, and business-state permissions.
 
-### Ngữ cảnh trên kết nối dùng lại
+### Context on reused connections
 
-Connection pool có thể tái sử dụng một kết nối vừa phục vụ T1 cho request của T2. Nếu tenant được lưu ở biến phiên cơ sở dữ liệu hoặc ngữ cảnh tương tự, phải thiết lập và dọn đúng theo vòng đời transaction, kể cả khi có exception.
+Connection pools can reuse a connection that just served T1 for a request from T2. If the tenant is stored in a database session variable or similar context, set and clear it properly across the transaction lifecycle, including on exceptions.
 
-Thiếu scope không được kế thừa tenant của request trước. Với ngữ cảnh luồng hoặc bất đồng bộ ở ứng dụng, cũng cần tránh rò rỉ qua thread pool và không tự mặc định tenant khi context bị mất.
+Missing scope must not inherit the previous request's tenant. For thread or async contexts in the application, also prevent thread-pool leaks and do not default the tenant when context is lost.
 
-Tham số scope tường minh giúp thấy được phụ thuộc trong mã; nó không tự thay thế cấu hình kết nối đúng nếu còn lớp enforcement khác sử dụng session state.
+Explicit scope parameters make dependencies visible in code; they do not substitute for proper connection configuration if another enforcement layer relies on session state.
 
-## 12. Worker, message và xử lý nhiều tenant
+## 12. Workers, messages, and multi-tenant processing
 
-Message có trường `tenantId` chưa đủ để được tin cậy. Dịch vụ nhận cần xác thực nguồn phát, kiểm tra nguồn đó được gửi loại công việc và phạm vi tenant tương ứng, rồi đối chiếu với dữ liệu nghiệp vụ.
+A message having a `tenantId` field is not enough to be trusted. The receiving service must authenticate the sender, verify the sender is permitted to dispatch that job type and tenant scope, and match against business data.
 
-Một công việc có thể tham chiếu:
+A job can reference:
 
 ```text
 tenantId
-resourceId và quan hệ cần thiết
+resourceId and required relationships
 operationId
-actor hoặc căn cứ thẩm quyền phù hợp
-snapshot/version nếu hành động phụ thuộc nội dung
-eventId và nguồn phát
+actor or appropriate authority basis
+snapshot/version if action depends on content
+eventId and sender source
 ```
 
-Worker dựng scope cho từng công việc đã xác minh và dùng scope đó cho mọi truy vấn. Không lấy credential rộng của service làm lý do cho phép message tự chọn bất kỳ tenant nào.
+The worker builds a scope for each verified job and uses that scope for all queries. Do not treat broad service credentials as permission for messages to pick any tenant arbitrarily.
 
 ```text
-nhận công việc đã xác thực
-  → xác minh tenant và loại thao tác được phép
-  → tải operation trong đúng tenant
-  → kiểm tra đối tượng, version và trạng thái
-  → áp dụng thay đổi cùng tenant
-  → ghi kết quả và sự kiện cùng định danh
+receive authenticated job
+  → verify tenant and allowed operation class
+  → load operation in the right tenant
+  → verify object, version, and state
+  → apply changes in same tenant
+  → record results and events with same identifier
 ```
 
-Một worker chạy vòng qua nhiều tenant cần cô lập transaction và context cho từng lần xử lý. Exception ở tenant trước không được làm tenant sau kế thừa ngữ cảnh cũ hoặc bỏ lọc.
+A worker looping across multiple tenants must isolate transactions and contexts for each iteration. An exception in the previous tenant must not cause the next tenant to inherit stale context or drop filters.
 
-Callback từ hệ thống ngoài cũng phải khớp một operation đã được máy chủ tạo và lưu trong tenant tương ứng. Không tin một `tenantId` callback tự khai rồi cập nhật đối tượng theo ID toàn cục.
+Callbacks from external systems must also match an operation created and stored by the server in the corresponding tenant. Do not trust a self-declared `tenantId` in a callback and update objects by global ID.
 
-## 13. Cache, tệp và báo cáo phải giữ cùng phạm vi
+## 13. Caches, files, and reports must maintain the same scope
 
-### Cache và bộ gom tải dữ liệu
+### Caches and data loaders
 
-Key chỉ có `requestId` có thể trả dữ liệu nhầm nếu ID chỉ duy nhất trong tenant. Ngay cả với ID duy nhất toàn cục, kết quả và quyền đọc có thể khác theo tenant, principal hoặc policy.
+Keys with only `requestId` can return wrong data if IDs are only unique per tenant. Even with globally unique IDs, results and read permissions can differ by tenant, principal, or policy.
 
-Key cần mang ngữ cảnh phù hợp, chẳng hạn tenant và ID cùng các chiều phân quyền cần thiết. Với bộ gom hoặc cache quan hệ trong một request, không tái sử dụng dữ liệu đã tải ở scope khác như thể cùng một đối tượng được phép đọc.
+Keys must carry appropriate context, such as tenant and ID along with needed authorization dimensions. For request-scoped relationship caches or batch loaders, do not reuse data loaded under another scope as if the same object were readable.
 
-### Tệp đính kèm
+### Attachments
 
-Trước khi trả tệp hoặc tạo đường tải, xác minh metadata của tệp thuộc đúng tenant và đúng đối tượng cha. Việc object storage có một đường dẫn chứa tên tenant không thay thế kiểm tra quyền, quan hệ và cách tạo URL.
+Before returning a file or generating a download path, verify that file metadata belongs to the right tenant and right parent object. Object storage having a path containing the tenant name does not replace permission, relationship, and URL-generation checks.
 
-Không cho client thay bucket, key hoặc một ID attachment ngoài scope để đọc bằng credential mạnh của service.
+Do not let clients swap buckets, keys, or out-of-scope attachment IDs to read via privileged service credentials.
 
-### Báo cáo và tác vụ xuất
+### Reports and export jobs
 
-Truy vấn tạo tệp cần tenant và quyền trường phù hợp. Bản ghi job, tệp kết quả và endpoint tải cũng phải có phạm vi. Không kiểm tra quyền lúc tạo job rồi để mọi người biết URL tải được báo cáo của tenant khác.
+File-generation queries require tenant and appropriate field permissions. Job records, output files, and download endpoints must also be scoped. Do not check permission at job creation and then let anyone knowing the URL download another tenant's report.
 
-Quy định rõ quyền được kiểm tra ở lúc tạo, lúc chạy và lúc tải theo yêu cầu hiệu lực. Nếu quyền thay đổi, cách xử lý cần nhất quán với hợp đồng đó.
+Specify clearly when permissions are checked—at creation, execution, and download—per freshness requirements. If permissions change, handling must align with that contract.
 
-## 14. Uniqueness, idempotency và chống lặp có phạm vi
+## 14. Scoped uniqueness, idempotency, and deduplication
 
-Không chỉ truy vấn đọc mới cần tenant. Những khóa quyết định tính duy nhất cũng phải đúng với ngữ nghĩa nghiệp vụ.
+Not only read queries need tenant scope. Keys governing uniqueness must also match business semantics.
 
-Ví dụ số đề nghị riêng trong từng tenant có thể dùng:
+For example, per-tenant request numbers can use:
 
 ```sql
 UNIQUE (tenant_id, request_number)
 ```
 
-Một ràng buộc toàn cục trên số đề nghị có thể làm tenant này không tạo được dữ liệu chỉ vì tenant khác đã dùng cùng số, đồng thời tiết lộ một phần thông tin tồn tại qua lỗi xung đột.
+A global constraint on request numbers can block one tenant from creating data just because another tenant used the same number, while leaking partial existence info via conflict errors.
 
-Không thêm tenant vào mọi khóa một cách máy móc. Một định danh thực sự toàn cục của hệ thống ngoài có thể cần uniqueness toàn cục để chống lặp. Cần xác định ý nghĩa và phạm vi quyền đọc thông tin xung đột, thay vì chọn khóa theo thói quen.
+Do not add tenant mechanically to every key. A truly global external system identifier may require global uniqueness for deduplication. Determine the meaning and conflict-read permission scope rather than choosing keys out of habit.
 
-Với idempotency, một phạm vi có thể gồm:
+For idempotency, a scope can consist of:
 
 ```text
 (tenantId, actorId, operationType, idempotencyKey)
 ```
 
-Dấu vân tay còn phải gắn đúng đối tượng và nội dung lệnh. Cùng key ở T1 không được trả kết quả của T2; cùng tenant nhưng khác người cũng không tự được xem kết quả của nhau.
+The fingerprint must also bind the exact object and command content. The same key in T1 must not return T2's result; different users in the same tenant must not automatically see each other's results either.
 
-Với inbox hoặc chống xử lý lại sự kiện, định danh nguồn, tenant và event cần được mô hình hóa theo giao thức. Một cơ chế chống lặp không được đánh dấu sự kiện của T2 đã xử lý chỉ vì T1 dùng cùng một mã cục bộ.
+For inboxes or event deduplication, source identity, tenant, and event must be modeled per protocol. A deduplication mechanism must not mark T2's event as processed merely because T1 used the same local code.
 
-Ràng buộc chống trùng không thay thế tenant scope của thao tác tạo hiệu ứng. Một lệnh chỉ được xử lý một lần nhưng trên sai tenant vẫn là lỗi nghiêm trọng.
+Deduplication constraints do not replace tenant scoping on side-effecting operations. Processing a command only once—but on the wrong tenant—is still a severe bug.
 
-## 15. Dữ liệu toàn cục và truy vấn quản trị xuyên tenant
+## 15. Global data and cross-tenant administrative queries
 
-Một số dữ liệu thực sự dùng chung, như danh mục quốc gia hoặc cấu hình sản phẩm toàn hệ thống. Cần phân biệt chúng rõ với dữ liệu tenant-owned.
+Some data is genuinely shared, such as country catalogs or system-wide product configurations. Distinguish them clearly from tenant-owned data.
 
-Không thiết kế quy tắc ngầm “không có tenant thì xem là dữ liệu chung” cho một bảng chứa dữ liệu riêng tư. Nên có mô hình, repository và policy thể hiện rõ loại dữ liệu được phép truy cập toàn cục.
+Do not design an implicit rule “no tenant means shared data” for a table containing private data. There should be explicit models, repositories, and policies representing data permitted for global access.
 
-Với quản trị hoặc hỗ trợ xuyên tenant:
+For cross-tenant administration or support:
 
-- Sử dụng hành động và quyền quản trị chuyên biệt.
-- Xác minh phạm vi tenant được phép xử lý hoặc một tập tenant được phê duyệt.
-- Áp dụng quyền trường và giới hạn dữ liệu cần thiết.
-- Ghi audit lý do, actor, phạm vi và kết quả.
-- Tách đường truy cập này khỏi endpoint nghiệp vụ thông thường.
+- Use dedicated administrative actions and permissions.
+- Verify the permitted tenant scope or an approved set of tenants.
+- Apply necessary field-level permissions and data limits.
+- Audit the reason, actor, scope, and outcome.
+- Separate this access path from ordinary business endpoints.
 
-Không dùng `tenantId = null`, chuỗi `*` hoặc một header dễ điều khiển để tắt bộ lọc ở repository chung. Một người hỗ trợ có quyền vào T1 không mặc nhiên được truy vấn mọi tenant.
+Do not use `tenantId = null`, the string `*`, or an easily manipulated header to disable filters in shared repositories. A support engineer with access to T1 is not implicitly allowed to query every tenant.
 
-Với cơ sở dữ liệu hoặc schema riêng cho từng tenant, tra cứu mapping kết nối từ dữ liệu cấu hình có thẩm quyền. Không nối tên database hoặc schema trực tiếp từ input tùy ý và không mặc định về database khác khi mapping thiếu.
+With per-tenant databases or schemas, look up connection mappings from authoritative configuration data. Do not concatenate database or schema names directly from arbitrary input and do not fall back to another database when a mapping is missing.
 
-## 16. Ma trận kiểm thử truy vấn theo tenant
+## 16. Tenant query test matrix
 
-Chuẩn bị ít nhất hai tenant với dữ liệu tương tự. Nếu mô hình cho phép ID cục bộ, cố ý dùng cùng ID ở hai tenant để phát hiện chỗ chỉ truy vấn theo `id`.
+Prepare at least two tenants with similar data. If the model allows local IDs, intentionally use the same ID in both tenants to catch places querying solely by `id`.
 
-| Ca kiểm thử | Kết quả cần giữ |
+| Test case | Expected invariant |
 | --- | --- |
-| Đọc chi tiết của T1 trong scope T1 | Chỉ trả dữ liệu và trường được phép |
-| Dùng ID của T2 trong scope T1 | Không trả hoặc cập nhật dữ liệu T2 |
-| User thuộc cả T1 và T2 nhưng request đang ở T1 | Không tự hợp dữ liệu hai tenant |
-| Client đổi tenant trong body hoặc header không được xác minh | Không thay scope có thẩm quyền |
-| Thiếu scope ở repository nghiệp vụ | Không chạy truy vấn toàn cục |
-| Danh sách dùng bộ lọc OR | Mọi nhánh kết quả vẫn thuộc tenant được phép |
-| Count, tổng hợp, subquery hoặc UNION | Không có nhánh hay số liệu ngoài scope |
-| Đọc attachment của một đề nghị khác | Không vượt quan hệ cha–con dù cùng tenant |
-| Gán supplier của T2 vào đề nghị T1 | Bị chặn ở service và ràng buộc dữ liệu phù hợp |
-| Gửi lô ID trộn nhiều tenant | Kết quả đúng hợp đồng mà không sửa dữ liệu ngoài phạm vi |
-| Cache đã có dữ liệu cùng ID ở tenant khác | Không trả nhầm dữ liệu |
-| Xuất báo cáo hoặc tải tệp | Cùng giữ tenant và quyền đọc phù hợp |
+| Read detail of T1 in scope T1 | Returns only permitted data and fields |
+| Use ID of T2 in scope T1 | Does not return or update T2 data |
+| User belongs to both T1 and T2, request is in T1 | Does not merge data from both tenants |
+| Client alters tenant in body or unverified header | Does not alter authoritative scope |
+| Missing scope at business repository | Does not run global query |
+| List using OR filter | Every result branch still belongs to authorized tenant |
+| Count, aggregation, subquery, or UNION | No branch or metric outside scope |
+| Read attachment of another request | Does not bypass parent–child relation even in same tenant |
+| Attach T2 supplier to T1 request | Blocked at service and appropriate data constraints |
+| Send batch of IDs mixing multiple tenants | Outcome obeys contract without modifying out-of-scope data |
+| Cache already holds data with same ID in another tenant | Does not return wrong data |
+| Export report or download file | Preserves tenant and appropriate read permissions |
 
-Không chỉ kiểm tra mã HTTP. Đối chiếu dữ liệu lưu, số hàng bị tác động, nội dung response, metadata và các tài nguyên phụ như outbox, tệp hoặc audit thành công.
+Do not check only HTTP codes. Verify stored data, affected row counts, response bodies, metadata, and auxiliary resources such as outbox, files, or success audits.
 
-Một lỗi từ khóa ngoại không đủ chứng minh API an toàn nếu response làm lộ thông tin khác tenant hoặc tác dụng phụ đã được tạo trước đó.
+A foreign key error does not prove an API is safe if the response leaks cross-tenant info or side effects were already produced beforehand.
 
-## 17. Kiểm thử context, tranh chấp và quan sát vận hành
+## 17. Testing context, concurrency, and operational observability
 
-Các ca tích hợp quan trọng:
+Important integration cases:
 
-- Dùng cùng một connection lần lượt cho T1 rồi T2, kể cả khi request T1 ném exception.
-- Mất tenant context ở một tác vụ bất đồng bộ: tác vụ phải dừng theo hợp đồng, không dùng tenant mặc định.
-- Worker xử lý message từ nguồn không có quyền xác nhận tenant: không truy vấn bằng credential rộng để làm thay.
-- Đề nghị đổi trạng thái trong lúc cập nhật: tenant scope vẫn cần đi cùng guard trạng thái và version.
-- Bảng con hoặc quan hệ được thêm mới: join và truy vấn lazy loading không bỏ điều kiện cùng tenant.
-- Native SQL, bulk update, import và job sửa dữ liệu: không bỏ qua các lớp lọc chỉ có ở ORM.
-- Quyền membership bị thu hồi: hành vi khớp ranh giới hiệu lực đã công bố, không dựa vô thời hạn vào context cũ.
-- Job xuất và URL tải tồn tại sau thay đổi quyền: kết quả đúng chính sách ở lúc thực thi và tải.
+- Reuse the same connection sequentially for T1 then T2, even when T1's request throws an exception.
+- Lose tenant context in an async task: the task must stop per contract, not use a default tenant.
+- Worker processes a message from a source unauthorized to assert a tenant: do not query with broad credentials on its behalf.
+- Request changes state during update: tenant scope must still accompany state and version guards.
+- Newly added child tables or relationships: joins and lazy-loaded queries must not drop same-tenant conditions.
+- Native SQL, bulk updates, imports, and data-fix jobs: must not bypass filters present only in the ORM.
+- Membership revoked: behavior matches the published validity boundary, rather than relying indefinitely on stale context.
+- Export jobs and download URLs surviving permission changes: results match policy at execution and download time.
 
-Audit nên ghi actor, tenant đã xác minh, hành động, đối tượng và định danh operation. Phân biệt tenant trong input với scope máy chủ đã xác lập nếu cần điều tra một lần cố vượt phạm vi; không dump toàn bộ dữ liệu riêng tư hoặc credential vào log.
+Audits should log the actor, verified tenant, action, object, and operation identifier. Distinguish the input tenant from the server-established scope when investigating boundary-crossing attempts; do not dump full private data or credentials into logs.
 
-Có thể theo dõi request thiếu scope, số lần ID không thuộc phạm vi, quan hệ chéo tenant bị khóa ngoại chặn và thao tác quản trị xuyên tenant. Dùng thông tin nội bộ này để điều tra mà không trả chi tiết tồn tại tài nguyên cho caller không có quyền.
+Track scope-missing requests, out-of-scope ID counts, cross-tenant relationship errors blocked by foreign keys, and cross-tenant admin operations. Use this internal telemetry for investigation without returning resource existence details to unauthorized callers.
 
-Chỉ mục phù hợp, chẳng hạn bắt đầu bằng `tenant_id` rồi tới trạng thái và thứ tự truy vấn thường dùng, có thể hỗ trợ hiệu năng. Chỉ mục không phải cơ chế phân quyền; lựa chọn cụ thể cần dựa trên truy vấn và phân bố dữ liệu thực tế.
+Appropriate indexes, such as leading with `tenant_id` followed by state and common query orderings, can aid performance. Indexes are not an authorization mechanism; specific choices should be based on actual queries and data distribution.
 
-## 18. Cách áp dụng tenant scoped queries vào hệ thống của bạn
+## 18. Applying tenant scoped queries to your system
 
-1. Phân loại dữ liệu tenant-owned và dữ liệu thực sự toàn cục.
-2. Xác định cách chọn tenant, xác minh membership và tạo scope có thẩm quyền.
-3. Yêu cầu scope ở các API repository nghiệp vụ; loại bỏ fallback toàn cục khi thiếu context.
-4. Ràng buộc tenant trong SELECT, INSERT, UPDATE, DELETE, join, subquery và tổng hợp.
-5. Bảo vệ quan hệ cùng tenant bằng khóa và ràng buộc phù hợp.
-6. Kết hợp scope với quyền theo đối tượng, trường, trạng thái và version trong transaction.
-7. Mang scope qua worker, message, cache, tệp và báo cáo bằng dữ liệu được xác minh.
-8. Tách truy cập toàn cục hoặc quản trị xuyên tenant thành các đường có quyền rõ ràng.
-9. Kiểm thử nhiều tenant, ID trùng cục bộ, lô trộn, context bị mất và kết nối dùng lại.
+1. Classify tenant-owned data and genuinely global data.
+2. Define how tenants are selected, memberships verified, and authoritative scopes constructed.
+3. Require scope in business repository APIs; eliminate global fallbacks when context is missing.
+4. Constrain tenant in SELECT, INSERT, UPDATE, DELETE, joins, subqueries, and aggregations.
+5. Protect same-tenant relationships with appropriate keys and constraints.
+6. Combine scope with object-, field-, state-, and version-level permissions inside transactions.
+7. Propagate scope across workers, messages, caches, files, and reports using verified data.
+8. Separate global access or cross-tenant administration into explicitly authorized paths.
+9. Test multiple tenants, colliding local IDs, mixed batches, lost context, and reused connections.
 
-Tenant scoped query có giá trị khi phạm vi đã xác minh được giữ nguyên từ cổng nhận request đến mọi dữ liệu và hiệu ứng liên quan. Một tenant predicate đúng nguồn, quan hệ cùng tenant được bảo vệ và các guard nghiệp vụ đầy đủ giúp một ID hợp lệ không tự trở thành quyền truy cập dữ liệu của tổ chức khác.
+Tenant scoped queries are effective when the verified scope is preserved intact from request ingress to every affected datum and side effect. A properly sourced tenant predicate, protected same-tenant relationships, and complete business guards ensure that a valid ID never becomes permission to access another organization's data.

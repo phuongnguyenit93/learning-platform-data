@@ -1,51 +1,51 @@
-# Dừng ứng dụng có kiểm soát và hoàn tất tác vụ đang chạy
+# Graceful Shutdown and Completing In-Flight Tasks
 
-Trong chương **Hệ thống phản ứng**, bài học này trình bày cách dừng một ứng dụng reactive mà vẫn cho các request và tác vụ đang thực hiện cơ hội hoàn tất. Một ứng dụng không chỉ cần ngừng nhận công việc mới; nó còn phải xử lý các publisher đang hoạt động, transaction, consumer hàng đợi, kết nối mạng và scheduler theo một thứ tự có kiểm soát.
+In the **Reactive Systems** chapter, this lesson presents how to shut down a reactive application while still giving in-flight requests and tasks an opportunity to complete. An application must not only stop accepting new work; it must also handle active Publishers, transactions, queue consumers, network connections, and schedulers in a controlled order.
 
-Bài học thuộc module **REACTIVE_PROGRAMMING**. Module hướng dẫn: “Học tư duy reactive qua các luồng sự kiện bất đồng bộ, hợp đồng Publisher–Subscriber và cơ chế backpressure của Reactive Streams. Thực hành Mono, Flux, kết hợp toán tử, kiểm soát scheduler, xử lý lỗi và kiểm thử pipeline trong hệ sinh thái Java.” Vì vậy, shutdown cần tôn trọng vòng đời subscription, tín hiệu hoàn tất, cancellation và giới hạn thời gian của từng thành phần.
+This lesson belongs to the **REACTIVE_PROGRAMMING** module. The module guides learners to: "Learn reactive thinking through asynchronous event streams, the Publisher–Subscriber contract, and the backpressure mechanism of Reactive Streams. Practice `Mono`, `Flux`, operator composition, scheduler control, error handling, and pipeline testing in the Java ecosystem." Accordingly, shutdown must respect subscription lifecycles, completion signals, cancellation, and per-component time bounds.
 
-## 1. Shutdown là một quy trình có nhiều giai đoạn
+## 1. Shutdown Is a Multi-Stage Process
 
-Khi tiến trình nhận tín hiệu dừng như SIGTERM, ứng dụng cần thực hiện nhiều bước. Nếu đóng ngay mọi executor, connection pool hoặc server, các request đang xử lý có thể bị lỗi giữa chừng. Nếu chờ vô hạn, tiến trình có thể không bao giờ kết thúc.
+When a process receives a stop signal such as SIGTERM, the application must execute several steps. If all executors, connection pools, or servers close immediately, in-flight requests can fail mid-execution. If it waits indefinitely, the process may never exit.
 
-Một quy trình shutdown có kiểm soát thường gồm:
+A controlled shutdown procedure typically includes:
 
-1. **Ngừng nhận việc mới:** đánh dấu instance không còn sẵn sàng trong hệ thống điều phối và ngừng nhận request hoặc message mới.
-2. **Ngừng nguồn phát công việc nền:** yêu cầu scheduler job, poller, listener và producer dừng phát thêm công việc.
-3. **Drain công việc đang chạy:** chờ request, message handler và pipeline đã bắt đầu hoàn tất trong một khoảng thời gian giới hạn.
-4. **Đóng tài nguyên:** đóng transaction, cursor, connection, worker và scheduler do ứng dụng sở hữu.
-5. **Kết thúc tiến trình:** hoàn tất shutdown trước deadline của nền tảng triển khai.
+1. **Stop accepting new work:** mark the instance unready in the orchestrator and stop accepting new requests or messages.
+2. **Stop background work emitters:** instruct scheduled jobs, pollers, listeners, and producers to stop emitting additional work.
+3. **Drain in-flight work:** wait for already started requests, message handlers, and pipelines to finish within a bounded time window.
+4. **Close resources:** close transactions, cursors, connections, workers, and application-owned schedulers.
+5. **Terminate the process:** finish shutdown before the deployment platform's deadline.
 
 ```mermaid
 flowchart TD
-    A["Nhận tín hiệu dừng"] --> B["Đánh dấu instance không sẵn sàng"]
-    B --> C["Ngừng nhận request / message mới"]
-    C --> D["Dừng producer và consumer intake"]
-    D --> E["Drain request và tác vụ đang chạy"]
-    E --> F{"Hoàn tất trước deadline?"}
-    F -->|Có| G["Đóng connection, worker, scheduler"]
-    F -->|Không| H["Hủy phần còn lại và cleanup"]
-    G --> I["Kết thúc tiến trình"]
+    A["Receive stop signal"] --> B["Mark instance unready"]
+    B --> C["Stop accepting new requests / messages"]
+    C --> D["Stop producers and consumer intake"]
+    D --> E["Drain in-flight requests and tasks"]
+    E --> F{"Completed before deadline?"}
+    F -->|Yes| G["Close connections, workers, schedulers"]
+    F -->|No| H["Cancel remaining work and clean up"]
+    G --> I["Terminate process"]
     H --> I
 ```
 
-Các giai đoạn này cần có thứ tự. Ví dụ, không nên dispose scheduler mà consumer đang dùng trước khi consumer đã dừng nhận dữ liệu và hoàn tất công việc cần giữ lại.
+These stages require ordering. For instance, do not dispose a scheduler that a consumer relies on before the consumer has stopped intake and finished work that must be preserved.
 
-## 2. Phân biệt complete, cancel và dispose
+## 2. Distinguishing Complete, Cancel, and Dispose
 
-Trong Reactive Streams, ba khái niệm này có vai trò khác nhau:
+In Reactive Streams, these three concepts serve different roles:
 
-- **Complete (`onComplete`):** publisher thông báo luồng đã kết thúc bình thường. Subscriber nhận các phần tử đã phát rồi nhận tín hiệu hoàn tất.
-- **Cancel:** subscriber yêu cầu dừng subscription. Publisher nên ngừng phát dữ liệu và giải phóng tài nguyên theo khả năng.
-- **Dispose:** API của Reactor dùng để hủy một subscription hoặc giải phóng tài nguyên như scheduler, worker hay server handle.
+- **Complete (`onComplete`):** the Publisher signals that the stream finished normally. The Subscriber receives emitted items followed by the completion signal.
+- **Cancel:** the Subscriber requests stopping the subscription. The Publisher should stop emitting data and release resources where possible.
+- **Dispose:** Reactor's API for canceling a subscription or releasing resources such as schedulers, workers, or server handles.
 
-Shutdown graceful thường cố gắng để các publisher hữu hạn hoàn tất bằng `onComplete`. Khi hết thời gian chờ, ứng dụng có thể phải cancel các subscription còn lại. Cancel không tương đương với complete: downstream không nhận được một kết thúc bình thường nếu subscription bị hủy.
+Graceful shutdown tries to let finite Publishers finish via `onComplete`. When the wait timeout expires, the application may have to cancel remaining subscriptions. Cancel is not equivalent to complete: downstream does not receive normal completion when a subscription is canceled.
 
-Ví dụ, một consumer đang xử lý message bằng `concatMap` có thể hoàn tất message hiện tại rồi dừng nguồn phát. Nếu gọi `dispose()` ngay trên subscription, consumer có thể bị hủy giữa lúc xử lý message. Vì vậy, cần có tín hiệu dừng intake riêng và chỉ dùng cancellation như bước cuối khi deadline đã hết.
+For example, a consumer processing messages with `concatMap` can finish the current message and stop the emitter. Calling `dispose()` immediately on the subscription may abort the consumer mid-message. Therefore, use a separate intake-stop signal and reserve cancellation as the final step once the deadline expires.
 
-## 3. Ngừng nhận request mới trước khi drain
+## 3. Stop Accepting New Requests Before Draining
 
-Với ứng dụng Spring Boot WebFlux, có thể bật graceful shutdown của server:
+For Spring Boot WebFlux applications, enable graceful server shutdown:
 
 ```yaml
 server:
@@ -56,17 +56,17 @@ spring:
     timeout-per-shutdown-phase: 25s
 ```
 
-Cấu hình này yêu cầu server tham gia vòng đời shutdown của Spring và dành thời gian cho request đang hoạt động hoàn tất theo cơ chế của server. Giá trị timeout cần được điều chỉnh theo thời gian xử lý thực tế và deadline của môi trường triển khai.
+This configuration instructs the server to participate in Spring's shutdown lifecycle and grant active requests time to finish according to server mechanics. The timeout value must be tuned to actual processing durations and deployment environment deadlines.
 
-Ở hệ thống có load balancer hoặc orchestrator, nên đánh dấu instance không sẵn sàng trước khi dừng nhận request. Ví dụ, readiness probe chuyển sang trạng thái không sẵn sàng để bộ điều phối ngừng gửi request mới; sau đó tiến trình nhận SIGTERM và bắt đầu shutdown.
+In systems with a load balancer or orchestrator, mark the instance unready before stopping request acceptance. For example, flip the readiness probe to unready so the orchestrator stops routing new requests; afterward the process receives SIGTERM and begins shutdown.
 
-Không nên chỉ dựa vào readiness để bảo đảm không có request mới. Cần để HTTP server thực hiện graceful shutdown và xử lý các kết nối đang hoạt động. Với kết nối dài như SSE hoặc WebSocket, thời gian sống có thể không có giới hạn tự nhiên; cần quy định cách đóng kết nối và deadline rõ ràng.
+Do not rely solely on readiness to guarantee zero new requests. Allow the HTTP server to perform graceful shutdown and handle active connections. For long-lived connections such as SSE or WebSockets, there may be no natural lifetime bound; explicitly define connection-closing rules and deadlines.
 
-## 4. Dừng producer và consumer theo thứ tự
+## 4. Stopping Producers and Consumers in Order
 
-Các consumer message hoặc job định kỳ thường tạo publisher dài hạn. Khi shutdown, hãy dừng việc nhận message mới trước, rồi chờ những message đã nhận được xử lý xong.
+Message consumers and periodic jobs often create long-lived Publishers. During shutdown, stop ingesting new messages first, then wait for already received messages to finish processing.
 
-Ví dụ một nguồn event được điều khiển bằng tín hiệu dừng:
+Example of an event source controlled by a stop signal:
 
 ```java
 Sinks.One<Boolean> stopSignal = Sinks.one();
@@ -77,21 +77,21 @@ Flux<Event> processing =
         .concatMap(this::processEvent);
 ```
 
-Khi ứng dụng cần dừng intake, phát tín hiệu:
+When the application needs to stop intake, emit the signal:
 
 ```java
 stopSignal.tryEmitValue(true);
 ```
 
-`takeUntilOther` kết thúc luồng nguồn khi publisher tín hiệu phát giá trị. `concatMap` xử lý tuần tự; khi nguồn hoàn tất, thao tác con đang chạy có thể hoàn tất trước khi pipeline downstream kết thúc. Các phần tử đã được đưa vào hàng đợi của toán tử có thể tiếp tục được xử lý theo cơ chế prefetch và cancellation của pipeline.
+`takeUntilOther` terminates the source stream when the signal Publisher emits a value. `concatMap` processes sequentially; when the source completes, the currently running inner operation can finish before the downstream pipeline completes. Items already buffered inside operators may continue processing according to pipeline prefetch and cancellation behavior.
 
-Nếu cần bảo đảm mọi message đã được broker giao đều xử lý xong, hãy phối hợp với API của broker: pause hoặc stop consumer, chờ handler đang hoạt động, ack/nack theo hợp đồng, rồi đóng consumer. Một tín hiệu trong Reactor không tự bảo đảm broker đã ngừng gửi message hoặc đã ghi nhận acknowledgement.
+When you need to ensure all messages delivered by a broker finish processing, coordinate with the broker's API: pause or stop the consumer, wait for active handlers, ack/nack per contract, and then close the consumer. A signal inside Reactor does not by itself guarantee the broker stopped sending messages or recorded acknowledgements.
 
-Hàng đợi cần có giới hạn. Nếu consumer có thể nhận vô hạn dữ liệu nhanh hơn tốc độ xử lý, shutdown drain sẽ không có điểm kết thúc thực tế. Hãy kiểm soát prefetch, concurrency, số message đang chờ và chính sách khi hết deadline.
+Queues must be bounded. If a consumer can receive unbounded data faster than it processes, shutdown draining will have no practical end point. Control prefetch, concurrency, pending message counts, and deadline-expiration behavior.
 
-## 5. Chờ các pipeline đang hoạt động hoàn tất
+## 5. Waiting for Active Pipelines to Complete
 
-Một thành phần có thể theo dõi các tác vụ đang chạy và cung cấp publisher đại diện cho quá trình drain. Ví dụ dưới đây mô tả hợp đồng của một shutdown coordinator:
+A component can track running tasks and expose a Publisher representing the drain process. The example below illustrates a shutdown coordinator contract:
 
 ```java
 Mono<Void> stopGracefully() {
@@ -101,15 +101,15 @@ Mono<Void> stopGracefully() {
 }
 ```
 
-Mỗi bước trả về `Mono<Void>` để thể hiện công việc bất đồng bộ đã hoàn tất. `then` chỉ chuyển sang bước tiếp theo khi publisher trước hoàn tất bình thường. Nếu một bước phát lỗi, chuỗi dừng ở lỗi đó trừ khi có chính sách phục hồi rõ ràng.
+Each step returns `Mono<Void>` representing completion of asynchronous work. `then` advances to the next step only after the preceding Publisher completes normally. If a step emits an error, the chain stops at that error unless an explicit recovery policy is provided.
 
-Không nên tạo một publisher drain rồi gọi `subscribe()` nhiều lần. Mỗi subscription có thể kích hoạt lại các thao tác dừng hoặc tạo nhiều lần chờ khác nhau. Hãy để một thành phần sở hữu shutdown coordinator và quản lý đúng một lần thực thi shutdown.
+Do not create a drain Publisher and call `subscribe()` multiple times. Each subscription can re-trigger stop actions or initiate separate waits. Let one component own the shutdown coordinator and ensure shutdown executes exactly once.
 
-Với các tác vụ độc lập có thể chạy song song, có thể kết hợp publisher bằng `Mono.when` hoặc `whenDelayError` tùy chính sách lỗi. Chỉ dùng song song khi các bước không phụ thuộc thứ tự và không đóng tài nguyên mà bước khác vẫn cần.
+For independent tasks that can run in parallel, combine Publishers with `Mono.when` or `whenDelayError` according to your error policy. Run them in parallel only when steps have no ordering dependencies and do not close resources another step still needs.
 
-## 6. Đặt deadline và có bước fallback
+## 6. Setting a Deadline and Fallback Cleanup
 
-Graceful shutdown phải có giới hạn thời gian. Nếu một request chờ dịch vụ bên ngoài vô hạn hoặc một consumer không thể hoàn tất, tiến trình cần chuyển sang bước hủy và cleanup.
+Graceful shutdown must be time-bounded. If a request waits indefinitely on an external service or a consumer cannot finish, the process must transition to cancellation and cleanup.
 
 ```java
 Mono<Void> shutdown =
@@ -123,17 +123,17 @@ Mono<Void> shutdown =
         );
 ```
 
-Trong ví dụ này, toàn bộ quá trình graceful được giới hạn 20 giây. Nếu hết thời gian, timeout hủy subscription đang chờ và nhánh phục hồi yêu cầu hủy các tác vụ còn lại trước khi truyền lỗi tiếp.
+In this example, the entire graceful phase is capped at 20 seconds. If time runs out, the timeout cancels the waiting subscription and the recovery branch triggers cancellation of remaining tasks before propagating the error.
 
-Trong ứng dụng thực tế, `cancelRemainingTasks()` cần có hành vi rõ ràng và idempotent: gọi nhiều lần cũng không đóng tài nguyên sai trạng thái. Có thể ghi log số request còn hoạt động, consumer chưa drain hoặc tài nguyên chưa giải phóng để điều tra sau shutdown.
+In production applications, `cancelRemainingTasks()` must be explicit and idempotent: calling it multiple times must not close resources in invalid states. Log counts of still-active requests, undrained consumers, or unreleased resources for post-shutdown investigation.
 
-Timeout của ứng dụng phải ngắn hơn deadline kết thúc tiến trình do orchestrator cấp. Nếu orchestrator chỉ cho phép 30 giây, không nên để từng giai đoạn ứng dụng chờ 30 giây cộng dồn rồi mới bắt đầu cleanup. Hãy phân bổ ngân sách cho drain và cleanup, chừa khoảng dự phòng để tiến trình thoát bình thường.
+The application timeout must be shorter than the process termination deadline set by the orchestrator. If the orchestrator allows only 30 seconds, do not let individual application stages wait 30 seconds cumulatively before cleanup starts. Budget time for draining and cleanup, leaving margin for the process to exit cleanly.
 
-## 7. Tích hợp shutdown với Spring lifecycle
+## 7. Integrating Shutdown with the Spring Lifecycle
 
-Spring cung cấp lifecycle callback để thành phần quản lý thời điểm bắt đầu và dừng. Với tác vụ cần dừng bất đồng bộ, `SmartLifecycle` có phương thức `stop(Runnable callback)`; callback báo cho container biết thành phần đã dừng.
+Spring provides lifecycle callbacks for components to manage start and stop timing. For tasks requiring asynchronous shutdown, `SmartLifecycle` provides `stop(Runnable callback)`; the callback notifies the container once the component has stopped.
 
-Ví dụ một thành phần ủy quyền quá trình dừng cho coordinator:
+Example component delegating shutdown to a coordinator:
 
 ```java
 @Component
@@ -160,7 +160,7 @@ final class ReactiveWorkerLifecycle implements SmartLifecycle {
             })
             .subscribe(
                 ignored -> {},
-                error -> log.error("Shutdown worker thất bại", error)
+                error -> log.error("Worker shutdown failed", error)
             );
     }
 
@@ -186,23 +186,23 @@ final class ReactiveWorkerLifecycle implements SmartLifecycle {
 }
 ```
 
-Ví dụ này minh họa cách nối một publisher shutdown vào lifecycle callback. Trong ứng dụng thực tế, cần bảo đảm coordinator có thể được gọi đúng một lần, lỗi được ghi nhận và callback luôn được gọi khi publisher kết thúc. Giá trị phase cần được chọn theo quan hệ phụ thuộc giữa các thành phần: thành phần phụ thuộc vào tài nguyên khác phải dừng trước khi tài nguyên đó bị đóng.
+This example illustrates wiring a shutdown Publisher into a lifecycle callback. In real applications, ensure the coordinator can execute at most once, errors are logged, and the callback is always invoked when the Publisher terminates. Choose the phase value according to component dependency relationships: components depending on another resource must stop before that resource is closed.
 
-Nếu ứng dụng dùng Spring Boot và server đã được cấu hình graceful shutdown, hãy để container quản lý vòng đời server. Không tự đóng server handle từ một bean khác trước khi các request đang hoạt động được drain.
+If the application uses Spring Boot and the server has graceful shutdown configured, let the container manage the server lifecycle. Do not manually close the server handle from another bean before active requests have drained.
 
-## 8. Đóng transaction và tài nguyên theo đúng vòng đời
+## 8. Closing Transactions and Resources in Lifecycle Order
 
-Các thao tác database reactive thường nằm trong transaction gắn với subscription. Khi pipeline hoàn tất bình thường, transaction manager commit; khi pipeline lỗi hoặc bị hủy, transaction manager thực hiện rollback hoặc cleanup theo hợp đồng của nó.
+Reactive database operations typically run inside transactions bound to a subscription. When the pipeline completes normally, the transaction manager commits; when the pipeline errors or is canceled, the transaction manager performs rollback or cleanup per its contract.
 
-Trong shutdown:
+During shutdown:
 
-- Dừng nhận công việc mới trước khi đóng connection factory.
-- Cho các transaction đang hoạt động cơ hội hoàn tất trong thời gian drain.
-- Nếu deadline hết, hủy subscription và để transaction manager cleanup.
-- Không đóng connection pool trong khi publisher vẫn cần lấy hoặc trả connection.
-- Với tài nguyên được mở thủ công, dùng abstraction có cleanup theo complete, error và cancel.
+- Stop accepting new work before closing the connection factory.
+- Give active transactions an opportunity to finish within the drain window.
+- When the deadline expires, cancel subscriptions and let the transaction manager clean up.
+- Do not close the connection pool while Publishers still need to acquire or release connections.
+- For manually opened resources, use abstractions with cleanup on complete, error, and cancel.
 
-Ví dụ dùng `usingWhen` để gắn cleanup với vòng đời publisher:
+Example using `usingWhen` to bind cleanup to Publisher lifecycle:
 
 ```java
 Mono<Result> executeWithResource() {
@@ -216,11 +216,11 @@ Mono<Result> executeWithResource() {
 }
 ```
 
-Các hàm cleanup được gọi theo kết thúc bình thường, lỗi hoặc cancellation. Nhờ đó, khi shutdown hủy một subscription, tài nguyên vẫn có đường cleanup tương ứng. Cần bảo đảm thao tác `close()` là an toàn khi được gọi trong các tình huống kết thúc khác nhau.
+Cleanup handlers run on normal completion, error, or cancellation. Thus, when shutdown cancels a subscription, the resource still gets a matching cleanup path. Ensure `close()` is safe when invoked across these different termination scenarios.
 
-## 9. Dispose scheduler và tài nguyên dùng chung ở cuối
+## 9. Disposing Schedulers and Shared Resources Last
 
-Scheduler do ứng dụng tạo cần được dispose khi thành phần sở hữu đã dừng công việc. Với scheduler riêng, có thể dùng `disposeGracefully()` nếu phiên bản Reactor đang dùng hỗ trợ và cần chờ tác vụ đang chạy kết thúc theo chính sách của scheduler:
+Application-created schedulers should be disposed once their owning component has stopped work. For dedicated schedulers, you can use `disposeGracefully()` if supported by your Reactor version and when running tasks should finish according to scheduler policy:
 
 ```java
 Mono<Void> closeWorkerResources() {
@@ -228,45 +228,45 @@ Mono<Void> closeWorkerResources() {
 }
 ```
 
-Không dispose scheduler riêng trước khi các pipeline phụ thuộc vào nó đã drain. Nếu dispose quá sớm, tác vụ đang chờ có thể bị từ chối hoặc hủy.
+Do not dispose a dedicated scheduler before pipelines depending on it have drained. Disposing too early can cause pending tasks to be rejected or canceled.
 
-Các scheduler dùng chung như `Schedulers.parallel()` và `Schedulers.boundedElastic()` thường do Reactor quản lý. Một service không nên dispose chúng trong callback shutdown riêng của mình vì những thành phần khác có thể vẫn đang sử dụng. Việc dừng tài nguyên Reactor toàn cục, chẳng hạn `Schedulers.shutdownNow()`, chỉ phù hợp ở ranh giới shutdown toàn ứng dụng khi quyền sở hữu và thứ tự đóng đã được xác định rõ; không gọi nó từ từng bean hoặc từng request.
+Shared schedulers such as `Schedulers.parallel()` and `Schedulers.boundedElastic()` are typically managed by Reactor. An individual service should not dispose them in its own shutdown callback because other components may still be using them. Stopping global Reactor resources—such as `Schedulers.shutdownNow()`—is appropriate only at the whole-application shutdown boundary when ownership and shutdown order are clearly established; never call it from individual beans or requests.
 
-Tương tự, connection pool, event-loop và client dùng chung cần được đóng bởi thành phần sở hữu. Nếu Spring Boot hoặc framework đã quản lý vòng đời của tài nguyên đó, hãy để framework thực hiện shutdown thay vì đóng thủ công lần nữa.
+Similarly, shared connection pools, event loops, and clients should be closed by their owning component. If Spring Boot or the framework manages a resource's lifecycle, let the framework shut it down rather than closing it manually a second time.
 
-## 10. Shutdown hook không thay thế lifecycle coordinator
+## 10. Shutdown Hooks Do Not Replace Lifecycle Coordinators
 
-Một JVM shutdown hook có thể được dùng cho ứng dụng Java độc lập để nhận biết thời điểm tiến trình kết thúc:
+A JVM shutdown hook can be used in standalone Java applications to detect when the process is terminating:
 
 ```java
 Runtime.getRuntime().addShutdownHook(
     new Thread(() -> {
-        log.info("JVM shutdown bắt đầu");
+        log.info("JVM shutdown started");
         applicationShutdown.close();
     }, "application-shutdown")
 );
 ```
 
-Hook chỉ nên là điểm khởi động quy trình đóng đã được thiết kế. Không nên đặt toàn bộ logic cleanup phức tạp, blocking I/O hoặc nhiều lệnh `subscribe()` rời rạc trong hook. Với Spring, ưu tiên lifecycle callback và cơ chế graceful shutdown của container để tránh hai nơi cùng đóng một tài nguyên.
+A hook should only initiate a designed shutdown sequence. Do not place complex cleanup logic, blocking I/O, or scattered `subscribe()` calls directly inside the hook. With Spring, prefer lifecycle callbacks and container graceful shutdown to avoid two places closing the same resource.
 
-Nếu cần chờ một publisher từ shutdown hook, chỉ thực hiện việc chờ đồng bộ ở thread shutdown riêng, có deadline rõ ràng và không chặn event-loop. Không gọi `block()` từ callback đang chạy trên thread xử lý request. Đồng thời, JVM shutdown hook không chạy trong mọi tình huống: ví dụ tiến trình bị kill cưỡng bức hoặc máy chủ mất điện đột ngột có thể không cho hook cơ hội thực thi.
+If you must await a Publisher from a shutdown hook, block synchronously only on that dedicated shutdown thread, with an explicit deadline, and never block an event loop. Never call `block()` from callbacks running on request-processing threads. Also note that JVM shutdown hooks do not run in all situations: e.g., forced process kills or sudden host power loss give hooks no chance to execute.
 
-## 11. Kết nối dài hạn và tác vụ không tự hoàn tất
+## 11. Long-Lived Connections and Non-Terminating Tasks
 
-Một số publisher được thiết kế để không hoàn tất tự nhiên:
+Some Publishers are designed never to complete naturally:
 
-- SSE hoặc WebSocket session tồn tại đến khi client ngắt kết nối.
-- `Flux.interval` phát tick liên tục.
-- Consumer queue tiếp tục nhận message cho đến khi bị dừng.
-- Event listener lắng nghe sự kiện từ hệ thống bên ngoài.
+- SSE or WebSocket sessions remain open until the client disconnects.
+- `Flux.interval` emits ticks continuously.
+- Queue consumers continue receiving messages until stopped.
+- Event listeners observe events from external systems.
 
-Không thể chờ những publisher này hoàn tất tự nhiên nếu không có tín hiệu dừng. Hãy thiết kế cơ chế stop riêng: đóng listener, pause consumer, phát tín hiệu dừng, hoàn tất sink hoặc đóng session. Sau đó chờ phần xử lý đang chạy hoàn tất trong giới hạn thời gian.
+You cannot wait for these Publishers to complete naturally without an explicit stop signal. Design dedicated stop mechanisms: close listeners, pause consumers, emit stop signals, complete sinks, or close sessions. Then wait for in-flight processing to finish within a bounded time limit.
 
-Với SSE/WebSocket, cần quyết định client có nhận một event báo server đang shutdown hay không, kết nối được đóng sau bao lâu và client reconnect bằng cursor nào. Với consumer queue, cần quyết định message chưa xử lý được giữ lại, nack hay trả về queue. Những quyết định này thuộc hợp đồng nghiệp vụ và broker, không thể giải quyết chỉ bằng cách gọi `dispose()`.
+For SSE/WebSockets, decide whether clients receive a server-shutting-down event, how long before connections close, and which cursor clients use to reconnect. For queue consumers, decide whether unprocessed messages are retained, nacked, or returned to the queue. These decisions belong to business and broker contracts and cannot be solved merely by calling `dispose()`.
 
-## 12. Kiểm thử shutdown và cancellation
+## 12. Testing Shutdown and Cancellation
 
-Một test nên xác nhận tín hiệu dừng làm publisher dài hạn kết thúc:
+A test should verify that a stop signal terminates long-lived Publishers:
 
 ```java
 @Test
@@ -284,48 +284,48 @@ void stopSignalCompletesLongLivedPublisher() {
 }
 ```
 
-Test dùng thời gian ảo để không phải chờ thật. Khi stop signal phát giá trị, publisher dài hạn kết thúc bình thường.
+The test uses virtual time to avoid real waiting. When the stop signal emits a value, the long-lived Publisher completes normally.
 
-Ngoài test publisher, cần integration test cho lifecycle coordinator:
+Beyond Publisher tests, integration tests for the lifecycle coordinator should verify:
 
-- Xác nhận instance chuyển sang không sẵn sàng trước khi ngừng server.
-- Xác nhận request đang xử lý được phép hoàn tất trong drain window.
-- Xác nhận request mới bị từ chối hoặc không còn được định tuyến đến instance.
-- Xác nhận consumer dừng nhận message mới và hoàn tất handler đang chạy.
-- Xác nhận timeout kích hoạt cancellation và cleanup.
-- Xác nhận scheduler, connection pool và tài nguyên do ứng dụng sở hữu được đóng đúng một lần.
-- Xác nhận lỗi ở một thành phần không ngăn các thành phần khác được cleanup.
+- The instance transitions to unready before stopping the server.
+- In-flight requests are allowed to complete within the drain window.
+- New requests are rejected or no longer routed to the instance.
+- Consumers stop ingesting new messages and finish running handlers.
+- Timeouts trigger cancellation and cleanup.
+- Application-owned schedulers, connection pools, and resources close exactly once.
+- An error in one component does not prevent cleanup of other components.
 
-Có thể kiểm tra quy trình dưới tải bằng cách gửi request dài, phát tín hiệu dừng tiến trình và quan sát request hoàn tất, bị hủy hoặc timeout theo đúng chính sách. Một unit test của `Mono<Void>` không thể thay thế việc kiểm tra hành vi thực tế của server và orchestrator.
+You can test under load by sending long requests, sending a process stop signal, and observing requests complete, cancel, or time out according to policy. A unit test of `Mono<Void>` cannot replace verifying real server and orchestrator behavior.
 
-## 13. Những lỗi thường gặp khi shutdown reactive
+## 13. Common Reactive Shutdown Mistakes
 
-- **Dispose subscription ngay khi nhận SIGTERM.** Việc này có thể hủy request và transaction đang chạy trước khi drain.
-- **Chỉ dừng HTTP server mà quên consumer nền.** Poller, listener và scheduler job có thể tiếp tục nhận công việc.
-- **Chờ publisher vô hạn hoàn tất tự nhiên.** SSE, WebSocket và interval cần tín hiệu dừng rõ ràng.
-- **Không đặt deadline.** Một dependency treo có thể giữ tiến trình không thoát.
-- **Đóng connection pool quá sớm.** Pipeline đang hoạt động có thể không hoàn tất được transaction.
-- **Dispose scheduler dùng chung từ một bean.** Các thành phần khác có thể vẫn cần scheduler đó.
-- **Tạo nhiều shutdown subscription.** Gọi coordinator nhiều lần có thể đóng tài nguyên lặp hoặc gây race condition.
-- **Dùng shutdown hook thay cho lifecycle.** Hook không quản lý thứ tự phụ thuộc và không chạy khi tiến trình bị kill cưỡng bức.
-- **Bỏ qua cancellation cleanup.** Cursor, file, connection hoặc message lease có thể bị giữ lại.
-- **Đặt timeout ứng dụng bằng deadline của orchestrator.** Không còn thời gian cho cleanup và thoát tiến trình.
+- **Disposing subscriptions immediately upon receiving SIGTERM.** This can abort in-flight requests and transactions before draining.
+- **Stopping only the HTTP server while forgetting background consumers.** Pollers, listeners, and scheduled jobs may keep accepting work.
+- **Waiting for infinite Publishers to complete naturally.** SSE, WebSockets, and intervals need explicit stop signals.
+- **Omitting deadlines.** A hanging dependency can prevent the process from ever exiting.
+- **Closing connection pools too early.** Active pipelines may fail to complete transactions.
+- **Disposing shared schedulers from a single bean.** Other components may still depend on those schedulers.
+- **Creating multiple shutdown subscriptions.** Invoking the coordinator repeatedly can close resources twice or cause race conditions.
+- **Using shutdown hooks instead of lifecycle callbacks.** Hooks do not manage dependency ordering and do not run on forced kills.
+- **Ignoring cancellation cleanup.** Cursors, files, connections, or message leases may be left unreleased.
+- **Setting the application timeout equal to the orchestrator deadline.** Leaves no time for cleanup and process exit.
 
-## 14. Bài tập vận dụng
+## 14. Practice Exercise
 
-Một dịch vụ xử lý đơn hàng chạy WebFlux và có ba thành phần nền: consumer nhận message từ broker, publisher phát sự kiện trạng thái đơn hàng liên tục và scheduler chạy tác vụ tổng hợp mỗi phút. Khi triển khai phiên bản mới, nền tảng gửi SIGTERM và chỉ cho tiến trình một khoảng thời gian hữu hạn để dừng.
+An order-processing service runs WebFlux and has three background components: a consumer reading messages from a broker, a publisher continuously emitting order-status events, and a scheduler running an aggregation task every minute. When deploying a new version, the platform sends SIGTERM and grants the process only a finite window to stop.
 
-Hãy thiết kế shutdown coordinator đáp ứng các yêu cầu:
+Design a shutdown coordinator meeting these requirements:
 
-1. Đánh dấu instance không sẵn sàng và ngừng nhận request mới.
-2. Dừng poller/consumer nhận message mới nhưng giữ các handler đang chạy cơ hội hoàn tất.
-3. Phát stop signal cho luồng sự kiện dài hạn.
-4. Chờ request, message handler và transaction đang hoạt động trong một drain window có giới hạn.
-5. Khi hết deadline, cancel phần còn lại và xác nhận tài nguyên được cleanup.
-6. Dispose scheduler riêng sau khi các tác vụ phụ thuộc đã kết thúc.
-7. Để framework quản lý server và tài nguyên dùng chung theo đúng lifecycle.
-8. Ghi log số tác vụ hoàn tất, bị timeout và bị hủy.
+1. Mark the instance unready and stop accepting new requests.
+2. Stop the poller/consumer from taking new messages while giving running handlers a chance to finish.
+3. Emit a stop signal for the long-lived event stream.
+4. Wait for active requests, message handlers, and transactions within a bounded drain window.
+5. Upon deadline expiration, cancel remaining work and confirm resources are cleaned up.
+6. Dispose dedicated schedulers after dependent tasks finish.
+7. Let the framework manage the server and shared resources according to lifecycle order.
+8. Log counts of completed, timed-out, and canceled tasks.
 
-Viết unit test cho stop signal bằng `StepVerifier.withVirtualTime`, test cho timeout và cancellation, rồi viết integration test mô phỏng SIGTERM khi có request và message đang xử lý. Giải thích cách ngân sách shutdown của ứng dụng phải nằm trong deadline của nền tảng triển khai.
+Write unit tests for the stop signal using `StepVerifier.withVirtualTime`, tests for timeout and cancellation, and an integration test simulating SIGTERM while requests and messages are in flight. Explain how the application's shutdown budget must fit inside the deployment platform's deadline.
 
-Một shutdown tốt có thứ tự rõ ràng: ngừng nhận việc mới, dừng nguồn phát, drain công việc đang chạy, đóng tài nguyên theo ownership và chỉ hủy cưỡng bức phần còn lại khi deadline yêu cầu.
+A well-designed shutdown follows a clear sequence: stop accepting new work, stop emitters, drain active work, close resources by ownership, and forcibly cancel remaining tasks only when required by the deadline.

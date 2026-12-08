@@ -1,136 +1,136 @@
-# Lưu phiên đăng nhập, giỏ hàng và dữ liệu tạm thời bằng Redis
+# Storing Login Sessions, Shopping Carts, and Temporary Data with Redis
 
-## 1. Bài toán: dữ liệu sống ngắn nhưng tác động trực tiếp đến người dùng
+## 1. The Problem: Short-Lived Data That Directly Impacts Users
 
-Giả sử một ứng dụng thương mại điện tử viết bằng Java có ba yêu cầu:
+Suppose an e-commerce application written in Java has three requirements:
 
-- Người dùng đăng nhập một lần, chuyển qua nhiều instance ứng dụng mà vẫn giữ được phiên. Sau 30 phút không hoạt động, phiên phải hết hạn; người dùng cũng có thể đăng xuất hoặc bị thu hồi quyền truy cập.
-- Khách hàng thêm sản phẩm vào giỏ hàng, thay đổi số lượng trên nhiều thiết bị và quay lại sau vài giờ. Giỏ hàng phải phản hồi nhanh nhưng bước thanh toán phải kiểm tra tồn kho và giá chính thức.
-- Một số dữ liệu chỉ cần tồn tại trong vài phút: mã xác minh, kết quả tác vụ đang xử lý, giới hạn tần suất hoặc trạng thái tạm của một quy trình nhiều bước.
+- Users log in once and move across multiple application instances while keeping their session. After 30 minutes of inactivity, the session must expire; users can also log out or have their access revoked.
+- Customers add products to a shopping cart, change quantities across multiple devices, and return a few hours later. The cart must respond quickly, but the checkout step must verify official inventory and pricing.
+- Some data only needs to exist for a few minutes: verification codes, results of in-progress background tasks, rate limits, or temporary state of a multi-step workflow.
 
-Redis phù hợp với các mẫu trên nhờ thao tác trên bộ nhớ, các cấu trúc String, Hash, Set, Sorted Set, Streams và khả năng đặt thời gian sống cho **key**. Tuy nhiên, chọn Redis không tự giải quyết những câu hỏi quan trọng: khi key hết TTL thì điều gì xảy ra, ghi đồng thời có mất cập nhật không, Redis khởi động lại có làm người dùng mất giỏ hàng không, hoặc một mã xác minh đã sử dụng có thể bị dùng lần hai không?
+Redis fits these patterns thanks to its in-memory operations, String, Hash, Set, Sorted Set, and Streams data structures, and the ability to set a time-to-live (TTL) on **keys**. However, choosing Redis does not automatically answer critical questions: what happens when a key's TTL expires, can concurrent writes lose updates, will restarting Redis cause users to lose their carts, or can a used verification code be reused a second time?
 
-Bài này thuộc chương **Mẫu ứng dụng** của module `DATABASE_ENGINE_KEY_VALUE_REDIS`. Người học sẽ:
+This lesson belongs to the **Application Patterns** chapter of the `DATABASE_ENGINE_KEY_VALUE_REDIS` module. Learners will:
 
-1. Chọn cấu trúc key, TTL và chính sách lưu bền cho session, cart và dữ liệu tạm.
-2. Thiết kế tạo, đọc, gia hạn, thu hồi session; phân biệt thời hạn không hoạt động với thời hạn tuyệt đối.
-3. Thực hiện cập nhật giỏ hàng nguyên tử, kiểm soát số lượng và chống thực thi lặp khi client retry.
-4. Thiết kế mã một lần, trạng thái tác vụ và hạn giữ chỗ có xét đến độ tin cậy của TTL.
-5. Kiểm tra các tình huống mất Redis, failover, eviction, race condition và bảo mật dữ liệu.
+1. Choose key structures, TTLs, and persistence policies for sessions, carts, and temporary data.
+2. Design session creation, reading, renewal, and revocation; distinguish idle expiration from absolute expiration.
+3. Implement atomic cart updates, quantity validation, and duplicate-execution prevention when clients retry.
+4. Design one-time codes, job states, and temporary holds taking TTL reliability into account.
+5. Test Redis loss, failover, eviction, race conditions, and data security scenarios.
 
-Các ví dụ Redis CLI dùng địa chỉ thử nghiệm `127.0.0.1:6380`; chỉ thực hiện trên instance mà bạn được phép thao tác. Những token, ID và số liệu minh họa không phải thông tin người dùng thật.
+The Redis CLI examples use the test address `127.0.0.1:6380`; only run commands against instances you are authorized to operate on. Illustrative tokens, IDs, and figures are not real user data.
 
-## 2. Chọn Redis làm cache hay nơi lưu trạng thái tạm?
+## 2. Choosing Redis as a Cache or a Temporary State Store?
 
-Trước khi viết lệnh, cần biết dữ liệu đó có thể được tạo lại hay không.
+Before writing commands, you need to know whether that data can be regenerated.
 
-| Dữ liệu | Vai trò của Redis | Nguồn sự thật và cách khôi phục | Hậu quả khi mất Redis |
+| Data | Role of Redis | Source of Truth and Recovery | Consequence of Losing Redis |
 | --- | --- | --- | --- |
-| Phiên đăng nhập phía server | Kho trạng thái phiên có TTL | Identity provider hoặc database tài khoản là nguồn định danh; người dùng có thể phải đăng nhập lại | Phiên bị mất; tăng số lần đăng nhập |
-| Giỏ hàng chưa thanh toán | Kho tạm có thể ghi trực tiếp hoặc cache của cart trong DB | Tùy SLA: DB chứa cart bền vững hoặc chấp nhận mất giỏ tạm | Mất thay đổi giỏ hàng chưa đồng bộ |
-| Giữ chỗ hàng tồn kho | Bộ đếm hoặc tín hiệu phụ trợ | Database giao dịch/đơn hàng là nơi quyết định quyền sở hữu thực tế | Có thể bỏ sót hoặc cấp trùng chỗ nếu chỉ dựa Redis |
-| Mã xác minh, token thao tác một lần | Kho ngắn hạn, có cơ chế tiêu thụ một lần | Quy trình xác thực và chính sách bảo mật quyết định tính hợp lệ | Mã tạm không sử dụng được, phải phát lại |
-| Cache kết quả tính toán | Cache-aside có TTL | Hệ thống tính toán hoặc database gốc | Cache miss, tăng tải tính toán |
-| Trạng thái job đang chạy | Tình trạng tiến độ, cập nhật nhanh | Job database/queue bền vững nếu công việc phải hoàn thành | Mất khả năng quan sát hoặc mất job nếu Redis là queue duy nhất |
+| Server-side login session | Session state store with TTL | Identity provider or account database is the identity source; users may have to log in again | Sessions are lost; login volume increases |
+| Unchecked-out shopping cart | Temporary store that can be written directly or cache of DB cart | Depends on SLA: DB stores durable cart or temporary cart loss is accepted | Unsynced cart changes are lost |
+| Inventory reservation | Counter or auxiliary signal | Transactional/order database decides actual ownership | Reservations may be missed or double-allocated if relying solely on Redis |
+| Verification codes, one-time action tokens | Short-lived store with single-use consumption mechanism | Authentication workflow and security policy determine validity | Temporary codes become unusable and must be reissued |
+| Computed result cache | Cache-aside with TTL | Computing system or source database | Cache miss, increased computation load |
+| Running job status | Progress snapshot, fast updates | Durable job database/queue if the work must complete | Loss of observability or job loss if Redis is the only queue |
 
-**Nguyên tắc thiết kế:** dữ liệu có thể tái tạo nên có TTL và chấp nhận cache miss; dữ liệu ảnh hưởng đến tiền, đơn hàng, quyền sở hữu tài sản hoặc hoàn tất tác vụ quan trọng phải có một cơ chế lưu bền và đối soát phù hợp.
+**Design principle:** data that can be regenerated should have a TTL and tolerate cache misses; data affecting money, orders, asset ownership, or completion of critical tasks must have an appropriate persistence and reconciliation mechanism.
 
-Redis hỗ trợ RDB/AOF, replication và Cluster nhưng đây là các cơ chế có ràng buộc riêng về durability và nhất quán. Một lệnh Redis trả `OK` không mặc nhiên chứng minh đã được ghi an toàn trên nhiều máy hoặc có thể phục hồi sau mọi failover.
+Redis supports RDB/AOF, replication, and Cluster, but these mechanisms have their own durability and consistency constraints. A Redis command returning `OK` does not by default prove it has been safely written across multiple machines or can be recovered after every failover.
 
-## 3. Quy ước thiết kế key và thời gian sống
+## 3. Key Design Conventions and Time-to-Live
 
-Một thiết kế key dễ hiểu giúp kiểm soát cardinality, TTL và quyền thao tác:
+A clear key design helps control cardinality, TTL, and access permissions:
 
 ```text
-session:<opaque-token-digest>        # phiên đăng nhập
-user:{u42}:sessions                 # chỉ mục những phiên của người dùng u42
+session:<opaque-token-digest>        # login session
+user:{u42}:sessions                 # index of sessions for user u42
 cart:{u42}:items                    # Hash: sku -> quantity
 cart:{u42}:meta                     # Hash: version, updatedAt...
-cart:{u42}:op:<request-id>          # kết quả idempotency theo request
-otp:<purpose>:<challenge-id>        # mã dùng một lần, lưu dạng digest
-job:<job-id>:state                  # Hash hoặc String trạng thái job
-rate:{u42}:login:<time-window>      # bộ đếm giới hạn tần suất
+cart:{u42}:op:<request-id>          # idempotency result per request
+otp:<purpose>:<challenge-id>        # one-time code, stored as digest
+job:<job-id>:state                  # Hash or String of job state
+rate:{u42}:login:<time-window>      # rate-limiting counter
 ```
 
-**Cẩn trọng:** ví dụ `u42` là định danh nội bộ. Không đưa email, số điện thoại, access token, cookie session thô hoặc dữ liệu nhạy cảm vào **tên key**, vì key có thể xuất hiện trong log, metric, snapshot và công cụ hỗ trợ vận hành.
+**Caution:** the example `u42` is an internal identifier. Do not put emails, phone numbers, access tokens, raw session cookies, or sensitive data into **key names**, because keys can appear in logs, metrics, snapshots, and operational support tools.
 
-Trong Redis Cluster, `{u42}` là **hash tag**: các key cùng phần trong `{}` được đưa về cùng hash slot, tạo điều kiện cho thao tác nhiều key nguyên tử bằng Lua/transaction khi thực sự cần. Không dùng một tag chung như `{all-users}` vì sẽ dồn toàn bộ tải lên một primary.
+In Redis Cluster, `{u42}` is a **hash tag**: keys sharing the same substring inside `{}` are mapped to the same hash slot, enabling atomic multi-key operations with Lua/transactions when genuinely needed. Do not use a single shared tag such as `{all-users}` because it will concentrate all load onto one primary.
 
-TTL được gắn ở **cấp key**; một Hash như `cart:{u42}:items` không mặc nhiên cho mỗi field SKU một TTL độc lập theo mô hình lệnh phổ thông. Nếu từng phần tử cần thời gian sống khác nhau, xem xét key riêng, các lệnh field expiration trên phiên bản Redis hỗ trợ hoặc bảng trạng thái có thời gian hết hạn rõ ràng. Không dựa vào tính năng phiên bản mới khi môi trường chưa xác nhận hỗ trợ.
+TTL is attached at the **key level**; a Hash like `cart:{u42}:items` does not automatically give each SKU field an independent TTL under standard command semantics. If individual elements need different lifetimes, consider separate keys, field-expiration commands on supported Redis versions, or a state table with explicit expiration timestamps. Do not rely on new-version features when the environment has not been confirmed to support them.
 
-### Các lệnh TTL quan trọng
+### Important TTL Commands
 
-| Lệnh | Tác dụng | Lưu ý |
+| Command | Effect | Notes |
 | --- | --- | --- |
-| `SET key value EX seconds` | Ghi String kèm TTL | Ghi lại bằng `SET` không chỉ định expiry thường xóa TTL trước đó |
-| `EXPIRE key seconds` | Đặt TTL theo giây cho key hiện có | Trả 0 nếu key không tồn tại |
-| `PEXPIRE key milliseconds` | Đặt TTL theo mili giây | Hữu ích cho khóa và tác vụ ngắn hạn |
-| `TTL key` | Xem số giây còn sống | `-2` là không có key, `-1` là key tồn tại nhưng không có TTL |
-| `PTTL key` | Xem thời gian sống theo mili giây | Tương tự `TTL` |
-| `GETEX key EX seconds` | Đọc String đồng thời gia hạn TTL (Redis 6.2+) | Chỉ phù hợp khi cố ý dùng sliding TTL và key kiểu String |
-| `GETDEL key` | Lấy và xóa String trong một lệnh (Redis 6.2+) | Chỉ nên dùng khi điều kiện tiêu thụ không yêu cầu kiểm tra thêm |
-| `EXPIREAT key timestamp` | Hạn tuyệt đối theo Unix timestamp (giây) | Dùng được khi hệ thống quản lý một mốc hết hạn cố định |
+| `SET key value EX seconds` | Write String with TTL | Overwriting with `SET` without specifying expiry normally removes the previous TTL |
+| `EXPIRE key seconds` | Set TTL in seconds for an existing key | Returns 0 if the key does not exist |
+| `PEXPIRE key milliseconds` | Set TTL in milliseconds | Useful for locks and short-lived tasks |
+| `TTL key` | Check remaining seconds to live | `-2` means key does not exist, `-1` means key exists without TTL |
+| `PTTL key` | Check remaining time to live in milliseconds | Similar to `TTL` |
+| `GETEX key EX seconds` | Read String and simultaneously extend TTL (Redis 6.2+) | Only suitable when intentionally using sliding TTL on a String key |
+| `GETDEL key` | Get and delete String in one command (Redis 6.2+) | Should only be used when consumption does not require extra checks |
+| `EXPIREAT key timestamp` | Absolute expiration by Unix timestamp (seconds) | Useful when the system manages a fixed expiration point |
 
-Redis chủ động và thụ động xóa key hết hạn; **không có bảo đảm một callback sẽ chạy chính xác tại mili giây TTL chạm 0**. Khi ứng dụng cần thực hiện nghĩa vụ nghiệp vụ lúc một thời hạn tới, cần scheduler/queue/trạng thái bền vững bên ngoài cơ chế expiration.
+Redis actively and passively deletes expired keys; **there is no guarantee that a callback will execute at the exact millisecond a TTL hits 0**. When the application needs to fulfill a business obligation at a deadline, it needs an external scheduler/queue/durable state outside the expiration mechanism.
 
-## 4. Mẫu 1: quản lý phiên đăng nhập phía server
+## 4. Pattern 1: Server-Side Login Session Management
 
-### 4.1. Kiến trúc session store
+### 4.1. Session Store Architecture
 
 ```mermaid
 sequenceDiagram
     autonumber
-    actor U as Người dùng
+    actor U as User
     participant A as Java API (Instance A)
     participant R as Redis session store
     participant B as Java API (Instance B)
-    U->>A: POST /login (thông tin đăng nhập)
-    A->>A: Xác thực với identity/database
-    A->>A: Sinh token ngẫu nhiên mạnh
-    A->>R: Tạo session theo digest, đặt TTL
+    U->>A: POST /login (credentials)
+    A->>A: Authenticate with identity/database
+    A->>A: Generate strong random token
+    A->>R: Create session by digest, set TTL
     A-->>U: Set-Cookie: sid=...; HttpOnly; Secure
-    U->>B: GET /account, gửi cookie sid
-    B->>B: Tính digest từ sid
-    B->>R: Tra cứu và kiểm tra session
+    U->>B: GET /account, send sid cookie
+    B->>B: Compute digest from sid
+    B->>R: Look up and validate session
     R-->>B: userId, expiry, security metadata
-    B-->>U: Dữ liệu tài khoản
+    B-->>U: Account data
 ```
 
-Session lưu phía server giúp thay đổi node ứng dụng mà không cần sticky session ở load balancer; cả hai node có thể tra cứu cùng kho Redis. Token trả về trong cookie là **bí mật xác thực**. Redis nên lưu trạng thái ứng với **digest của token** (ví dụ HMAC-SHA-256 với khóa server riêng) để tránh lộ trực tiếp token qua key.
+Server-side sessions allow switching application nodes without sticky sessions at the load balancer; both nodes can query the same Redis store. The token returned in the cookie is an **authentication secret**. Redis should store state keyed by the **digest of the token** (for example, HMAC-SHA-256 with a private server key) to avoid exposing raw tokens via keys.
 
-Trong thiết kế thực tế:
+In production design:
 
-- Sinh session ID từ bộ tạo số ngẫu nhiên mật mã (CSPRNG), có đủ entropy, chẳng hạn 128–256 bit, mã hóa dạng URL-safe.
-- Chỉ gửi cookie qua HTTPS với `Secure`, `HttpOnly`, `SameSite` theo luồng đăng nhập; thiết lập `Path` và `Domain` hẹp phù hợp. Nếu luồng cross-site thực sự cần `SameSite=None`, cookie phải `Secure` và có biện pháp chống CSRF phù hợp.
-- **Đổi session ID sau khi đăng nhập hoặc nâng quyền** để giảm nguy cơ session fixation; khi đăng xuất/thu hồi thì xóa session phía Redis và xử lý cookie phía client.
-- Lưu user ID, thời điểm tạo, thời hạn tuyệt đối, phiên bản xác thực/authorization và metadata tối thiểu. Tránh lưu mật khẩu, access token bên thứ ba, thông tin thẻ hoặc dữ liệu cá nhân không cần thiết.
-- Thiết lập Redis ACL/TLS, hạn chế truy cập mạng và quyền đọc/ghi namespace. `HttpOnly` ngăn JavaScript đọc cookie, **không** thay thế biện pháp chống XSS/CSRF.
+- Generate session IDs from a cryptographic pseudo-random number generator (CSPRNG) with sufficient entropy, such as 128–256 bits, encoded in a URL-safe format.
+- Only send cookies over HTTPS with `Secure`, `HttpOnly`, and `SameSite` according to the login flow; set appropriately narrow `Path` and `Domain`. If a cross-site flow genuinely requires `SameSite=None`, the cookie must be `Secure` and paired with appropriate CSRF protection.
+- **Rotate the session ID after login or privilege elevation** to reduce session fixation risk; upon logout/revocation, delete the session in Redis and handle the cookie on the client side.
+- Store user ID, creation timestamp, absolute expiration, auth/authorization version, and minimal metadata. Avoid storing passwords, third-party access tokens, card details, or unnecessary personal data.
+- Configure Redis ACL/TLS, restrict network access, and limit namespace read/write permissions. `HttpOnly` prevents JavaScript from reading the cookie, **not** replacing XSS/CSRF defenses.
 
-### 4.2. Hai loại thời hạn: idle và absolute
+### 4.2. Two Expiration Types: Idle and Absolute
 
-Giả sử chính sách yêu cầu:
+Suppose policy requires:
 
-- **Idle timeout:** 30 phút kể từ hoạt động hợp lệ gần nhất.
-- **Absolute timeout:** tối đa 8 giờ từ lúc xác thực, kể cả người dùng hoạt động liên tục.
+- **Idle timeout:** 30 minutes from the most recent valid activity.
+- **Absolute timeout:** at most 8 hours from authentication time, even if the user remains continuously active.
 
-Chỉ chạy `GETEX sid EX 1800` cho mỗi request sẽ gia hạn **vô hạn** nếu người dùng tiếp tục hoạt động. Phải chặn gia hạn vượt mốc tuyệt đối.
+Simply running `GETEX sid EX 1800` on every request would extend the session **indefinitely** if the user keeps interacting. Extension must be capped at the absolute limit.
 
-Đặt:
+Let:
 
 \[
 T_{\mathrm{expires}}=\min(T_{\mathrm{lastActivity}}+T_{\mathrm{idle}},\ T_{\mathrm{created}}+T_{\mathrm{absolute}}).
 \]
 
-Vì nhiều instance có thể xử lý request đồng thời, tính toán TTL và đọc session nên thực hiện theo giao thức nhất quán. Một cách là Lua trên **một key session**, dùng đồng hồ Redis để kiểm tra absolute expiration rồi mới cập nhật thời hạn.
+Because multiple instances may process requests concurrently, TTL calculation and session reads should follow a consistent protocol. One approach is Lua on **a single session key**, using Redis's clock to check absolute expiration before updating the expiration time.
 
 ```lua
--- Script ví dụ: đọc + gia hạn session Hash trên cùng Redis node.
--- KEYS[1]: key session đã được tính từ digest token
--- ARGV[1]: idle timeout (giây), ví dụ 1800
--- Session chứa field absoluteExp là Unix timestamp (giây).
+-- Example script: read + extend a session Hash on the same Redis node.
+-- KEYS[1]: session key computed from the token digest
+-- ARGV[1]: idle timeout (seconds), e.g., 1800
+-- The session contains an absoluteExp field as a Unix timestamp (seconds).
 local key = KEYS[1]
 if redis.call("EXISTS", key) == 0 then
-    return {}  -- Không có session
+    return {}  -- No session
 end
 
 local absoluteExp = tonumber(redis.call("HGET", key, "absoluteExp"))
@@ -150,118 +150,118 @@ redis.call("EXPIREAT", key, expiresAt)
 return redis.call("HGETALL", key)
 ```
 
-Script trên dùng **Hash** nhỏ, không phải một session chứa hàng nghìn thuộc tính. Nó cho thấy cách đóng ranh giới TTL trên Redis; ở tầng Java vẫn phải kiểm tra phiên đăng nhập có bị thu hồi, user có bị khóa, quyền đã bị thay đổi và phiên bản dữ liệu auth còn hợp lệ hay không.
+The script above uses a small **Hash**, not a session holding thousands of attributes. It illustrates how to bound TTL on Redis; at the Java layer you must still check whether the login session was revoked, the user was locked, permissions changed, and the auth data version is still valid.
 
-**Cẩn trọng về tạo phiên:** khi viết nhiều field bằng `HSET` và đặt TTL bằng `EXPIRE`, hai lệnh độc lập có một khoảng mà session chưa có TTL. Trong production, dùng Lua hoặc `MULTI`/`EXEC` (trong phạm vi cùng instance/slot) để tạo Hash và đặt expiry như một thao tác nhất quán. Nếu thao tác tạo session thất bại, không phát cookie coi như đăng nhập hoàn tất.
+**Caution on session creation:** when writing multiple fields with `HSET` and setting TTL with `EXPIRE`, two independent commands leave a window where the session has no TTL. In production, use Lua or `MULTI`/`EXEC` (within the same instance/slot) to create the Hash and set expiry as one consistent operation. If session creation fails, do not issue the cookie as a completed login.
 
-### 4.3. Thử thao tác đơn giản trên một Redis kiểm thử
+### 4.3. Trying Basic Operations on a Test Redis Instance
 
 ```bash
-# Dữ liệu minh họa, không dùng token thật; instance kiểm thử cổng 6380.
+# Illustrative data, do not use real tokens; test instance on port 6380.
 redis-cli -p 6380 SET session:demo42 '{"userId":"u42","role":"buyer"}' EX 1800 NX
 redis-cli -p 6380 GET session:demo42
 redis-cli -p 6380 TTL session:demo42
 
-# GETEX gia hạn idle timeout cho String trên Redis 6.2+.
-# Khi dùng thực tế vẫn phải chặn absolute timeout.
+# GETEX extends the idle timeout for a String on Redis 6.2+.
+# In real usage, absolute timeout must still be capped.
 redis-cli -p 6380 GETEX session:demo42 EX 1800
 
-# Đăng xuất hoặc thu hồi phiên:
+# Logout or session revocation:
 redis-cli -p 6380 DEL session:demo42
 redis-cli -p 6380 TTL session:demo42
 ```
 
-`SET ... NX` chống ghi đè một key session đã tồn tại; không nên đặt niềm tin vào `NX` thay cho việc sinh token đủ ngẫu nhiên. Ở production nên dùng digest từ token và thao tác với key tương ứng.
+`SET ... NX` prevents overwriting an already-existing session key; do not rely on `NX` as a substitute for generating sufficiently random tokens. In production, derive a digest from the token and operate on the corresponding key.
 
-### 4.4. Một tài khoản đăng nhập trên nhiều thiết bị
+### 4.4. One Account Logged In on Multiple Devices
 
-Để quản lý nhiều phiên, có thể lưu:
+To manage multiple sessions, you can store:
 
 ```text
-session:<digest-A>       -> Hash session của thiết bị A
-session:<digest-B>       -> Hash session của thiết bị B
-user:{u42}:sessions     -> Set/ZSet các session ID hoặc digest
+session:<digest-A>       -> Session Hash for device A
+session:<digest-B>       -> Session Hash for device B
+user:{u42}:sessions     -> Set/ZSet of session IDs or digests
 ```
 
-Chỉ mục `user:{u42}:sessions` cho phép hiển thị danh sách thiết bị hoặc thu hồi phiên theo người dùng. Tuy nhiên, key session có thể tự hết TTL mà phần tử trong Set/ZSet **không tự biến mất**; cần quy trình dọn chỉ mục, loại bỏ mục không còn tồn tại khi đọc hoặc dùng metadata session với thời hạn để quét dọn.
+The `user:{u42}:sessions` index lets you display the device list or revoke sessions by user. However, a session key can expire via TTL without its entry in the Set/ZSet **automatically disappearing**; you need an index cleanup process, pruning non-existent entries on read, or session metadata with timestamps for sweeping.
 
-**Redis Cluster:** `session:<digest>` và `user:{u42}:sessions` có thể thuộc **khác slot**; đừng viết Lua hay `MULTI` giả định cập nhật cả hai key nguyên tử trừ khi đã thiết kế hash tag phù hợp. Nếu cần thu hồi toàn bộ phiên nhanh, một cách khác là lưu `userAuthVersion` ở nguồn tin cậy: khi đổi mật khẩu hoặc khóa tài khoản, tăng version và từ chối session cũ. Cơ chế này phải có chính sách làm mới/đọc version phù hợp; không mặc nhiên bảo đảm thu hồi tức thì nếu phiên bản quyền vẫn được cache cũ.
+**Redis Cluster:** `session:<digest>` and `user:{u42}:sessions` may belong to **different slots**; do not write Lua or `MULTI` assuming both keys update atomically unless you have designed matching hash tags. If rapid revocation of all sessions is needed, another approach is storing `userAuthVersion` in the authoritative source: when changing passwords or locking an account, increment the version and reject old sessions. This mechanism must have an appropriate version refresh/read policy; it does not automatically guarantee instant revocation if permission versions are still cached stale.
 
-### 4.5. Lựa chọn Java/Spring
+### 4.5. Java/Spring Options
 
-Với ứng dụng Spring, **Spring Session Data Redis** là một lựa chọn để sử dụng Redis làm backend cho session, tránh tự triển khai mọi cơ chế cookie, save/load và expiry. Nếu tự xây session store để hỗ trợ yêu cầu bảo mật hoặc dữ liệu đặc thù, phải kiểm thử ít nhất:
+For Spring applications, **Spring Session Data Redis** is an option for using Redis as the session backend, avoiding reimplementing all cookie, save/load, and expiry mechanics manually. If building a custom session store to support specific security or data requirements, test at least:
 
-- Session ID được xoay khi xác thực; cookie và Redis được cấu hình thời hạn nhất quán.
-- Thay đổi thuộc tính session từ các request song song có được xử lý đúng hay không.
-- Logout, revoke, cập nhật quyền hoặc reset password có hiệu lực theo thời gian kỳ vọng.
-- Redis restart/failover có thể làm mất session; luồng re-authentication không gây lỗi khó hiểu.
-- Không xuất token session vào log HTTP, tracing hoặc Redis key scan.
+- Session ID is rotated on authentication; cookie and Redis expirations are configured consistently.
+- Concurrent session attribute mutations from parallel requests are handled properly.
+- Logout, revoke, permission updates, or password resets take effect within the expected timeframe.
+- Redis restart/failover can lose sessions; the re-authentication flow does not produce confusing errors.
+- Session tokens are never emitted into HTTP logs, tracing, or Redis key scans.
 
-Với authentication dựa trên JWT hoàn toàn stateless, Redis không nhất thiết là session store; chỉ dùng Redis làm blacklist/revocation store nếu chính sách yêu cầu. Khi đó phải gắn thời hạn bản ghi thu hồi ít nhất đến lúc token hết hiệu lực và hiểu giới hạn của việc mất dữ liệu Redis.
+With completely stateless JWT-based authentication, Redis is not necessarily a session store; only use Redis as a blacklist/revocation store if policy requires it. In that case, attach an expiration to the revocation record at least until the token expires, and understand the limits of Redis data loss.
 
-## 5. Mẫu 2: giỏ hàng trong Redis
+## 5. Pattern 2: Shopping Carts in Redis
 
-### 5.1. Chọn mô hình dữ liệu
+### 5.1. Choosing the Data Model
 
-Giỏ hàng có đặc điểm: nhiều lần đọc, thay đổi một SKU tại một thời điểm, một số giỏ không được quay lại và cần thời hạn tự hết hạn. Hash phù hợp với biểu diễn số lượng theo SKU:
+Shopping carts have specific traits: frequent reads, modifying one SKU at a time, some carts never being revisited, and needing automatic expiration. A Hash fits per-SKU quantity representation well:
 
 ```text
 cart:{u42}:items  (Hash)
   sku-1001 => "2"
   sku-1008 => "1"
 
-cart:{u42}:meta   (Hash, nếu cần)
+cart:{u42}:meta   (Hash, if needed)
   currency  => "VND"
   updatedAt => "..."
   version   => "17"
 ```
 
-**Không lưu giá thanh toán cuối cùng như nguồn sự thật trong cart.** Giá, khuyến mãi, tồn kho, quyền mua và phí vận chuyển cần được tính lại từ hệ thống có thẩm quyền khi checkout. Có thể lưu giá hiển thị để giảm tải nhưng phải coi đó là bản gợi ý đã có thời điểm chụp.
+**Do not store the final checkout price as the source of truth in the cart.** Prices, promotions, inventory, purchase eligibility, and shipping fees must be recalculated from authoritative systems at checkout. Display prices can be stored to reduce load, but must be treated as point-in-time hints.
 
-Các lựa chọn:
+Options:
 
-| Kiểu lưu | Ưu điểm | Hạn chế |
+| Storage Model | Pros | Limitations |
 | --- | --- | --- |
-| String JSON cả giỏ | Dễ truyền/serialize; một `GET` | Hai client cùng sửa rồi `SET` dễ ghi đè; mỗi thay đổi ghi lại cả giỏ |
-| Hash `sku → quantity` | Dễ thao tác một mục; `HINCRBY` nguyên tử | TTL gắn ở key; metadata phức tạp có thể cần key khác |
-| DB cart + Redis cache | Độ bền và truy xuất nhiều thiết bị tốt hơn | Cần invalidation, đối soát và quản lý consistency |
-| Redis là kho giỏ tạm duy nhất | Đọc/ghi nhanh, tự hết hạn | Giỏ có thể mất do eviction, crash hoặc failover nếu không có cam kết lưu bền phù hợp |
+| Whole-cart JSON String | Easy to serialize/transfer; single `GET` | Two clients editing and doing `SET` easily overwrite each other; every change rewrites the whole cart |
+| Hash `sku → quantity` | Easy single-item operations; atomic `HINCRBY` | TTL is at the key level; complex metadata may require another key |
+| DB cart + Redis cache | Better durability and multi-device access | Requires invalidation, reconciliation, and consistency management |
+| Redis as the sole temporary cart store | Fast reads/writes, auto-expiration | Carts can be lost due to eviction, crash, or failover without adequate durability commitments |
 
-Nếu SLA cho phép mất giỏ tạm, Redis có thể là nơi lưu trạng thái trước checkout. Nếu giỏ phải sống qua nhiều ngày, dùng được sau sự cố hạ tầng và đồng bộ với nhiều thiết bị, cần cân nhắc lưu cart bền vững trong DB và dùng Redis như cache/working set.
+If the SLA allows losing temporary carts, Redis can hold pre-checkout state. If carts must survive across days, remain available after infrastructure failures, and synchronize across multiple devices, consider persisting carts in a DB and using Redis as a cache/working set.
 
-### 5.2. Lệnh cơ bản và vấn đề đồng thời
+### 5.2. Basic Commands and Concurrency Issues
 
 ```bash
-# Chạy trên Redis kiểm thử cổng 6380.
+# Run on test Redis port 6380.
 redis-cli -p 6380 HSET 'cart:{u42}:items' sku-1001 2 sku-1008 1
 redis-cli -p 6380 EXPIRE 'cart:{u42}:items' 604800
 redis-cli -p 6380 HGETALL 'cart:{u42}:items'
 
-# Tăng số lượng SKU bằng lệnh nguyên tử.
+# Increment SKU quantity with an atomic command.
 redis-cli -p 6380 HINCRBY 'cart:{u42}:items' sku-1001 1
 redis-cli -p 6380 HGET 'cart:{u42}:items' sku-1001
 redis-cli -p 6380 TTL 'cart:{u42}:items'
 ```
 
-`HINCRBY` nguyên tử đối với một field, tránh lỗi **lost update** nếu hai request cùng làm `HGET → tính +1 → HSET`. Tuy nhiên, không tự giải quyết:
+`HINCRBY` is atomic for a single field, preventing **lost update** bugs when two requests both do `HGET → add 1 → HSET`. However, it does not automatically solve:
 
-- Số lượng âm hoặc vượt giới hạn sản phẩm.
-- Client retry khi lần tăng trước đã thành công nhưng response bị timeout.
-- Quy tắc làm mới TTL của giỏ (ví dụ mỗi thao tác hợp lệ kéo dài thêm 7 ngày).
-- Tranh chấp giữa cập nhật giỏ và checkout đang tạo đơn.
+- Negative quantities or exceeding per-product limits.
+- Client retries when the previous increment succeeded but the response timed out.
+- Rules for refreshing the cart's TTL (e.g., extending by 7 days on each valid action).
+- Contention between cart updates and an in-progress checkout creating an order.
 
-Đừng viết chuỗi `HGET`, kiểm tra điều kiện và `HSET` ở hai request không có giao thức nguyên tử.
+Do not write a sequence of `HGET`, condition check, and `HSET` across two requests without an atomic protocol.
 
-### 5.3. Lua: cập nhật số lượng và TTL một cách nguyên tử
+### 5.3. Lua: Atomically Updating Quantity and TTL
 
-Script sau giữ một Hash giỏ hàng, giới hạn `0 ≤ quantity ≤ maxQty`, gia hạn TTL trên thay đổi hợp lệ. Bởi script chạy nguyên tử trên **một Redis instance/slot**, các request đồng thời không thể xen ngang giữa kiểm tra và ghi.
+The following script maintains a cart Hash, enforces `0 ≤ quantity ≤ maxQty`, and refreshes TTL on valid changes. Because the script executes atomically on **a single Redis instance/slot**, concurrent requests cannot interleave between checking and writing.
 
 ```lua
 -- KEYS[1] = cart:{u42}:items
 -- ARGV[1] = SKU
 -- ARGV[2] = delta (+1 / -1 ...)
--- ARGV[3] = maxQty cho SKU
--- ARGV[4] = TTL giỏ, giây
+-- ARGV[3] = maxQty for SKU
+-- ARGV[4] = cart TTL, seconds
 local sku = ARGV[1]
 local delta = tonumber(ARGV[2])
 local maxQty = tonumber(ARGV[3])
@@ -290,15 +290,15 @@ end
 return nextQty
 ```
 
-**Giới hạn:** script trên **chưa chống xử lý lặp do retry**. Nếu client gửi `+1`, Redis đã xử lý rồi nhưng network timeout khiến client gửi lại `+1`, kết quả tăng **hai lần**. Để bảo đảm một thao tác nghiệp vụ không bị thực thi trùng, cần thêm **idempotency key**.
+**Limitation:** this script **does not yet prevent duplicate processing on retry**. If the client sends `+1`, Redis processes it, and a network timeout causes the client to resend `+1`, the quantity increases **twice**. To ensure one business operation is not executed twice, add an **idempotency key**.
 
-### 5.4. Idempotency key cho thao tác thêm/bớt giỏ
+### 5.4. Idempotency Key for Add/Remove Cart Operations
 
-Mỗi yêu cầu thay đổi giỏ mang một `requestId` duy nhất do client/server tạo. Server xác thực requestId thuộc user và payload, rồi trong một thao tác nguyên tử:
+Each cart-mutation request carries a unique `requestId` generated by the client/server. The server verifies that `requestId` belongs to the user and payload, then in one atomic operation:
 
-1. Kiểm tra đã xử lý `requestId` chưa.
-2. Nếu đã xử lý, trả kết quả cũ.
-3. Nếu chưa, áp dụng thay đổi, lưu kết quả theo requestId với TTL dài hơn khoảng retry có thể xảy ra.
+1. Checks whether `requestId` has already been processed.
+2. If already processed, returns the previous result.
+3. If not, applies the change and stores the result under `requestId` with a TTL longer than the possible retry window.
 
 ```lua
 -- KEYS[1] = cart:{u42}:items
@@ -339,108 +339,108 @@ redis.call("SET", KEYS[2], tostring(nextQty), "EX", requestTTL)
 return nextQty
 ```
 
-Hai key dùng chung hash tag `{u42}` để script hoạt động trong Redis Cluster. `requestTTLSeconds` phải phản ánh **cửa sổ mà client còn có thể retry**, không chỉ TTL giỏ. `requestId` phải gắn với **nội dung thao tác**: cùng ID mà payload khác cần bị từ chối; bản minh họa trả số lượng và chưa lưu fingerprint payload. Nếu yêu cầu có cam kết chống lặp bền vững qua mất Redis, phải đưa idempotency key xuống DB/transaction tạo đơn.
+Both keys share the `{u42}` hash tag so the script works in Redis Cluster. `requestTTLSeconds` must reflect **the window during which the client can still retry**, not just the cart TTL. `requestId` must be bound to the **operation content**: the same ID with a different payload must be rejected; this illustrative script returns the quantity and does not yet store a payload fingerprint. If durable deduplication guarantees across Redis loss are required, push the idempotency key down into the DB/order-creation transaction.
 
-### 5.5. Tránh cập nhật sai khi nhiều thiết bị dùng cùng giỏ
+### 5.5. Avoiding Incorrect Updates When Multiple Devices Share a Cart
 
-Ví dụ thiết bị A đọc cart version 5, thiết bị B đổi số lượng thành version 6, rồi A gửi toàn bộ JSON giỏ từ version 5. Nếu server `SET` lại cả giỏ không kiểm tra version, cập nhật của B bị mất.
+For example, device A reads cart version 5, device B changes a quantity to version 6, and then A submits the entire cart JSON from version 5. If the server runs `SET` on the whole cart without checking the version, B's update is lost.
 
-Các cách giải quyết theo yêu cầu:
+Ways to solve this depending on requirements:
 
-- **Lệnh theo SKU** như `HINCRBY` hoặc script cho phép thao tác hạt nhỏ và không phải ghi đè cả giỏ.
-- **Optimistic concurrency**: version giỏ tăng khi thay đổi; update toàn giỏ chỉ được chấp nhận nếu `expectedVersion == currentVersion`. Có thể dùng Lua cho một key hoặc `WATCH`/`MULTI` trong cùng Redis node/slot.
-- **Định nghĩa quy tắc hợp nhất**: thay đổi số lượng trên hai thiết bị theo kiểu cộng, kiểu đặt giá trị cuối, hay dựa vào dấu thời gian nghiệp vụ? Mỗi cách mang ý nghĩa khác nhau; không mặc nhiên lấy request đến cuối làm đúng.
+- **Per-SKU commands** like `HINCRBY` or scripts allow fine-grained updates without overwriting the entire cart.
+- **Optimistic concurrency**: cart version increments on changes; a full-cart update is accepted only if `expectedVersion == currentVersion`. You can use Lua for a single key or `WATCH`/`MULTI` within the same Redis node/slot.
+- **Define merge rules**: should quantity changes across two devices add deltas, set last-write-wins, or rely on business timestamps? Each choice carries different semantics; do not blindly treat the last-arriving request as right.
 
-Nếu thao tác phải cập nhật đồng thời `cart:{u42}:items` và `cart:{u42}:meta`, dùng Lua hoặc `MULTI`/`EXEC` trên các key cùng slot; tránh lưu version trong một key xa slot rồi kỳ vọng transaction toàn Cluster.
+If an operation must update `cart:{u42}:items` and `cart:{u42}:meta` simultaneously, use Lua or `MULTI`/`EXEC` on keys in the same slot; avoid storing the version in a key on a different slot and expecting cluster-wide transactions.
 
-## 6. Giỏ hàng và checkout: ranh giới giữa trạng thái tạm và giao dịch thật
+## 6. Cart and Checkout: Boundary Between Temporary State and Real Transactions
 
-Giỏ hàng không tương đương đơn hàng. Khi người dùng bấm **Thanh toán**, server cần:
+A shopping cart is not an order. When the user clicks **Checkout**, the server needs to:
 
 ```mermaid
 sequenceDiagram
     autonumber
-    participant U as Người dùng
+    participant U as User
     participant A as Checkout API
     participant R as Redis Cart
-    participant D as Database giao dịch
+    participant D as Transactional Database
     participant P as Payment / Inventory
     U->>A: POST /checkout + idempotencyKey
-    A->>R: Đọc cart hiện tại
-    R-->>A: Danh sách SKU/số lượng
-    A->>D: Xác thực SKU, giá, promo, tồn kho
-    A->>D: Transaction tạo order + khóa/ghi inventory phù hợp
-    D-->>A: Order được commit với orderId
-    A->>P: Thanh toán theo trạng thái giao dịch
-    A->>R: Xóa/đánh dấu cart tương ứng sau khi có điểm commit
-    A-->>U: Kết quả theo trạng thái order đã lưu
+    A->>R: Read current cart
+    R-->>A: List of SKUs/quantities
+    A->>D: Validate SKUs, prices, promos, inventory
+    A->>D: Transaction to create order + lock/update inventory appropriately
+    D-->>A: Order committed with orderId
+    A->>P: Process payment per transaction state
+    A->>R: Delete/mark corresponding cart after commit point
+    A-->>U: Result per saved order state
 ```
 
-Sơ đồ minh họa **các trách nhiệm**, không phải một transaction nguyên tử trải qua DB, Redis và nhà cung cấp thanh toán. Luồng thật phải thiết kế state machine/saga và idempotency của payment API; thanh toán có thể được xác nhận trước/sau các bước khác tùy hợp đồng nghiệp vụ.
+The diagram illustrates **responsibilities**, not a single atomic transaction spanning the DB, Redis, and payment provider. A real flow must design a state machine/saga and payment API idempotency; payment may be confirmed before or after other steps depending on the business contract.
 
-Cần đáp ứng:
+Requirements to satisfy:
 
-1. **Giá và tồn kho:** đọc lại nguồn có thẩm quyền, không lấy giá tĩnh trong giỏ làm giá chốt.
-2. **Idempotency:** cùng yêu cầu checkout được xử lý lại phải tham chiếu cùng order/payment attempt trong DB, không sinh hai đơn khi client retry.
-3. **Snapshot giỏ:** cart đang sửa trên thiết bị khác cần được snapshot/version tại mốc checkout, hoặc tạm khóa chỉnh sửa có giao thức rõ ràng. Lock Redis TTL **không** thay thế transaction kiểm tra tồn kho trong DB.
-4. **Dọn giỏ:** chỉ xóa/sửa giỏ khi đạt trạng thái được quyết định; nếu checkout thất bại, có thể cần giữ giỏ. Việc xóa giỏ nên có bảo vệ version để không vô tình xóa thay đổi mới do thiết bị khác vừa thêm.
-5. **Chuyển từ guest sang user:** phải định nghĩa merge giỏ và TTL; không nối hai giỏ với quy tắc “gộp số lượng” một cách mù quáng khi đã có giới hạn SKU.
+1. **Prices and inventory:** re-read from authoritative sources; never treat static prices in the cart as final prices.
+2. **Idempotency:** re-processing the same checkout request must reference the same order/payment attempt in the DB, never creating two orders on client retry.
+3. **Cart snapshot:** a cart being edited on another device must be snapshotted/versioned at checkout, or edits temporarily locked under a clear protocol. A Redis TTL lock does **not** replace an inventory-check transaction in the DB.
+4. **Cart cleanup:** only delete/modify the cart once a decisive state is reached; if checkout fails, the cart may need to be kept. Deleting the cart should use a version guard so newly added changes from another device are not accidentally wiped.
+5. **Guest-to-user transition:** cart merging and TTL must be defined; do not blindly merge two carts by summing quantities when SKU limits exist.
 
-Nếu một giỏ chưa checkout phải được khôi phục sau Redis outage, lưu một bản bền vững ở DB hoặc có cơ chế snapshot/đồng bộ đã được kiểm chứng; RDB/AOF thuần Redis vẫn có cửa sổ mất dữ liệu tùy cấu hình.
+If an unchecked-out cart must be recoverable after a Redis outage, persist a durable copy in the DB or use a verified snapshot/sync mechanism; Redis-only RDB/AOF still has a data-loss window depending on configuration.
 
-## 7. Mẫu 3: dữ liệu tạm thời với TTL
+## 7. Pattern 3: Temporary Data with TTL
 
-### 7.1. Mã xác minh hoặc token dùng một lần
+### 7.1. Verification Codes or One-Time Tokens
 
-Một luồng đặt lại mật khẩu gửi link chứa một **token ngẫu nhiên**. Server không lưu token thô trong Redis; thay vào đó:
+A password-reset flow sends a link containing a **random token**. The server does not store the raw token in Redis; instead:
 
-1. Sinh token bằng CSPRNG, gắn với user và mục đích sử dụng.
-2. Tạo digest của token cùng ngữ cảnh bằng HMAC hoặc cơ chế phù hợp, lưu digest dưới key challenge có TTL ngắn.
-3. Khi người dùng gửi token, tính digest rồi so sánh.
-4. Chỉ khi digest khớp mới **tiêu thụ** challenge; trong cùng giao thức cần chống hai request thành công đồng thời.
-5. Chặn đoán token bằng rate limit, giới hạn số lần thử và ghi nhận audit ở nơi phù hợp.
+1. Generate the token using a CSPRNG, bound to the user and intended purpose.
+2. Create a digest of the token with its context using HMAC or an appropriate mechanism, and store the digest under a challenge key with a short TTL.
+3. When the user submits the token, compute the digest and compare.
+4. Only when the digest matches should the challenge be **consumed**; within the same protocol, prevent two concurrent requests from both succeeding.
+5. Block token guessing with rate limiting, attempt limits, and auditing where appropriate.
 
 ```mermaid
 sequenceDiagram
     autonumber
-    participant C as Người dùng
+    participant C as User
     participant S as Service
     participant R as Redis
-    C->>S: Yêu cầu reset
-    S->>S: Sinh random token + digest
+    C->>S: Request reset
+    S->>S: Generate random token + digest
     S->>R: SET otp:reset:challenge digest EX 300 NX
-    S-->>C: Link chứa token (qua kênh riêng)
-    C->>S: Xác nhận token
-    S->>S: Tính digest và kiểm tra điều kiện
-    S->>R: Lua: compare digest, DEL nếu khớp
-    R-->>S: Đã tiêu thụ / sai / hết hạn
-    S->>S: Thực hiện thao tác reset theo transaction phù hợp
+    S-->>C: Link containing token (via separate channel)
+    C->>S: Confirm token
+    S->>S: Compute digest and check conditions
+    S->>R: Lua: compare digest, DEL if matched
+    R-->>S: Consumed / wrong / expired
+    S->>S: Perform reset action in appropriate transaction
 ```
 
-Lệnh `GETDEL` đọc và xóa String nguyên tử nhưng **nếu lấy rồi so sánh sai trong Java**, người dùng gửi token sai có thể tiêu thụ challenge của người khác. Khi cần **so sánh có điều kiện rồi mới xóa**, dùng Lua:
+The `GETDEL` command reads and deletes a String atomically, but **if you fetch it and compare incorrectly in Java**, a user submitting a wrong token could consume someone else's challenge. When you need **conditional comparison before deletion**, use Lua:
 
 ```lua
--- KEYS[1]: key challenge
--- ARGV[1]: digest do application tính từ token được gửi
+-- KEYS[1]: challenge key
+-- ARGV[1]: digest computed by the application from the submitted token
 local stored = redis.call("GET", KEYS[1])
 if not stored then
-    return 0  -- Không tồn tại hoặc đã hết TTL
+    return 0  -- Does not exist or TTL expired
 end
 if stored ~= ARGV[1] then
-    return 0  -- Sai, không tự xóa challenge
+    return 0  -- Wrong, do not delete the challenge
 end
 redis.call("DEL", KEYS[1])
 return 1
 ```
 
-Ở đây so sánh chuỗi bên Redis không được khẳng định là **constant-time**. Trong hệ thống đòi hỏi chống phân tích thời gian, thiết kế cách kiểm tra bằng phép so sánh hằng thời gian tại tầng bảo mật và dùng trạng thái tiêu thụ nguyên tử phù hợp. Với OTP ngắn như sáu chữ số, **bắt buộc giới hạn số lần thử**, vì entropy OTP thấp hơn token ngẫu nhiên dài. Thao tác reset mật khẩu ở DB phải có kiểm tra riêng; Redis và DB không tự nằm trong cùng một transaction. Nếu challenge đã tiêu thụ nhưng transaction DB thất bại, quy trình cần cho người dùng phát lại challenge hoặc cơ chế phục hồi phù hợp.
+Here, string comparison inside Redis is not guaranteed to be **constant-time**. In systems requiring timing-attack resistance, design verification using constant-time comparison at the security layer alongside an appropriate atomic consumption state. For short OTPs such as six digits, **enforcing attempt limits is mandatory**, because OTP entropy is lower than a long random token. The password reset operation in the DB must perform its own checks; Redis and the DB do not automatically share a single transaction. If the challenge is consumed but the DB transaction fails, the flow must allow reissuing a challenge or provide an appropriate recovery mechanism.
 
-### 7.2. Lưu tiến độ một tác vụ nền
+### 7.2. Storing Progress of a Background Task
 
-Ví dụ worker xử lý nhập dữ liệu, Redis lưu trạng thái phục vụ polling:
+For example, a worker processes a data import and Redis stores state for polling:
 
 ```bash
-# Dữ liệu thử tại cổng 6380.
+# Test data on port 6380.
 redis-cli -p 6380 HSET job:demo-58:state status running percent 15
 redis-cli -p 6380 EXPIRE job:demo-58:state 3600
 redis-cli -p 6380 HSET job:demo-58:state percent 50
@@ -448,19 +448,19 @@ redis-cli -p 6380 HGETALL job:demo-58:state
 redis-cli -p 6380 TTL job:demo-58:state
 ```
 
-Mỗi lần đổi trạng thái chỉ bằng `HSET`, TTL của key hiện hữu vẫn giữ nguyên trong điều kiện thông thường; không nên giả định `HSET` tự gia hạn thời gian sống. Nếu muốn key tồn tại **60 phút sau khi hoàn tất**, phải đặt lại TTL tại mốc hoàn tất. Nếu muốn job không kéo dài vô hạn, cần thêm absolute deadline.
+Updating state via `HSET` alone normally preserves the existing key's TTL; do not assume `HSET` automatically extends the lifetime. If you want the key to stay alive for **60 minutes after completion**, reset the TTL upon completion. If a job must not run indefinitely, add an absolute deadline.
 
-Job quan trọng phải tồn tại ở queue hoặc DB bền vững. Key Redis chỉ đại diện **ảnh chiếu tiến độ**. Khi trạng thái tạm hết hạn, API có thể trả “không còn dữ liệu tiến độ” và tra trạng thái cuối từ DB. **Không lấy sự kiện key hết hạn làm tín hiệu chắc chắn rằng job đã kết thúc.**
+Critical jobs must exist in a durable queue or DB. The Redis key only represents a **progress projection**. When the temporary state expires, the API can return "progress data no longer available" and read the final status from the DB. **Never treat a key-expiration event as definitive proof that a job has finished.**
 
-Với Redis Streams, có thể dùng `XADD`, `XREADGROUP`, `XACK` cho hàng đợi worker; nhưng phải thiết kế persistence, retention, consumer recovery, pending messages và idempotency. Một Stream chỉ dùng trên node Redis không bền vững có thể mất dữ liệu và không phù hợp cho job không được phép mất.
+With Redis Streams, `XADD`, `XREADGROUP`, and `XACK` can be used for worker queues; however, you must design persistence, retention, consumer recovery, pending messages, and idempotency. A Stream on a non-durable Redis node can lose data and is unsuitable for jobs that must not be lost.
 
-### 7.3. Giới hạn tần suất đăng nhập hoặc gửi OTP
+### 7.3. Rate Limiting Logins or OTP Requests
 
-Giới hạn đơn giản: tối đa 5 lần thử trong cửa sổ cố định 60 giây. Tránh `INCR` và `EXPIRE` ở hai thao tác mà request có thể dừng giữa chừng, khiến key không có TTL.
+Simple limit: at most 5 attempts in a fixed 60-second window. Avoid running `INCR` and `EXPIRE` as two separate operations where a request might stop in between, leaving the key without a TTL.
 
 ```lua
 -- KEYS[1] = rate:{u42}:login:<window-id>
--- ARGV[1] = ttlSeconds còn lại của cửa sổ cố định
+-- ARGV[1] = remaining ttlSeconds of the fixed window
 local ttlSeconds = tonumber(ARGV[1])
 if not ttlSeconds or ttlSeconds <= 0 then
     return redis.error_reply("invalid TTL")
@@ -472,39 +472,39 @@ end
 return attempts
 ```
 
-Application từ chối khi `attempts > 5`. Cần tính `window-id` và TTL đến **ranh giới cửa sổ** nhất quán giữa các instance. Cửa sổ cố định có thể bị burst ở biên (5 lần cuối cửa sổ trước + 5 lần đầu cửa sổ sau), nên khi yêu cầu chính xác hơn, dùng sliding window hoặc token bucket với script nguyên tử và đo tài nguyên. Redis bị sự cố sẽ làm mất bộ đếm; chọn **fail-open hay fail-closed** theo nguy cơ bảo mật và tính sẵn sàng, ghi rõ hành vi này trong runbook.
+The application rejects requests when `attempts > 5`. `window-id` and TTL to the **window boundary** must be computed consistently across instances. Fixed windows can suffer boundary bursts (5 attempts at the end of the previous window + 5 at the start of the next), so when stricter accuracy is required, use a sliding window or token bucket with an atomic script and resource sizing. A Redis failure loses counters; choose **fail-open or fail-closed** based on security risk and availability, and document this behavior in the runbook.
 
-### 7.4. Giữ chỗ tạm thời và lease
+### 7.4. Temporary Holds and Leases
 
-Một hệ thống đặt lịch có thể giữ tạm một slot:
+A booking system can temporarily hold a slot:
 
 ```bash
 redis-cli -p 6380 SET slot:demo-2026-11-29T11:00 hold-req-42 NX EX 120
 redis-cli -p 6380 TTL slot:demo-2026-11-29T11:00
 ```
 
-`SET ... NX EX` tạo lease theo một key, hữu ích để ngăn thao tác trùng trong khoảng thời gian ngắn. **Đây không phải bằng chứng một chỗ đã được đặt bán thành công.** Trong failover có thể mất lease do replication bất đồng bộ; tiến trình giữ lease có thể bị dừng lâu hơn TTL rồi vẫn tiếp tục ghi. Để bảo vệ tồn kho/chỗ ngồi thực tế, dùng transaction DB và constraint kiểm tra số lượng, hoặc fencing token tăng đơn điệu được xác minh ở nguồn ghi. Các hệ thống thanh toán và booking không nên chỉ dựa vào lock Redis để bảo đảm không bán trùng.
+`SET ... NX EX` creates a lease on a single key, useful for preventing duplicate actions over a short period. **This is not proof that a slot has been successfully booked.** During failover, a lease can be lost due to asynchronous replication; a process holding the lease can pause longer than the TTL and still continue writing. To protect real inventory/seats, use DB transactions and quantity-check constraints, or monotonically increasing fencing tokens verified at the write target. Payment and booking systems should not rely solely on Redis locks to prevent double-selling.
 
-## 8. Luồng Java: chỗ nào cần atomicity?
+## 8. Java Flows: Where Is Atomicity Needed?
 
-### 8.1. Phân biệt thao tác đơn lệnh và nhiều bước
+### 8.1. Distinguishing Single-Command vs. Multi-Step Operations
 
-| Yêu cầu | Thiết kế thường phù hợp | Lý do |
+| Requirement | Commonly Suitable Design | Reason |
 | --- | --- | --- |
-| Tạo String tạm có TTL | `SET key value EX` | Giá trị + thời hạn trong một lệnh |
-| Tăng số lượng SKU | `HINCRBY` | Một field được tăng nguyên tử |
-| Giới hạn số lượng + TTL + idempotency | Lua/Redis Function trong cùng slot | Cần kiểm tra và ghi nhiều điều kiện nguyên tử |
-| Session Hash có idle/absolute expiry | Lua hoặc transaction, theo chính sách | Không để lộ session không TTL hoặc gia hạn quá absolute |
-| Tiêu thụ OTP nếu khớp | Lua conditional delete hoặc mô hình token đơn dụng phù hợp | Tránh hai request dùng lại hoặc sai token xóa challenge |
-| Checkout và trừ kho | Transaction DB + idempotency ở nguồn | Redis không thể giao dịch nguyên tử với DB |
-| Đổi trạng thái job có kiểm soát | Lua CAS/version hoặc DB state machine | Không cho worker cũ ghi đè trạng thái mới |
+| Create temporary String with TTL | `SET key value EX` | Value + expiration in one command |
+| Increment SKU quantity | `HINCRBY` | A single field is incremented atomically |
+| Quantity cap + TTL + idempotency | Lua/Redis Function in the same slot | Must check and write multiple conditions atomically |
+| Session Hash with idle/absolute expiry | Lua or transaction, per policy | Avoid leaving a session without TTL or extending past absolute limit |
+| Consume OTP if matched | Lua conditional delete or suitable single-use token model | Prevent two requests from reusing or a wrong token from deleting the challenge |
+| Checkout and deduct inventory | DB transaction + source idempotency | Redis cannot participate in an atomic transaction with a DB |
+| Controlled job state transition | Lua CAS/version or DB state machine | Prevent an old worker from overwriting a newer state |
 
-Trong Java với Lettuce/Jedis hoặc Spring Data Redis, các lệnh thường là network round-trip. Bảo đảm nguyên tử **không đến từ việc gọi hai lệnh liên tiếp trong cùng một method**. Nếu dùng Spring Data Redis, có thể gọi script đã chuẩn bị sẵn:
+In Java with Lettuce/Jedis or Spring Data Redis, commands are usually network round trips. Atomicity **does not come from calling two consecutive commands in the same method**. Using Spring Data Redis, you can invoke a preconfigured script:
 
 ```java
-// Ví dụ minh họa về cách gọi Lua bằng Spring Data Redis.
-// cartChangeScript được cấu hình RedisScript<Long>
-// chứa nội dung script số lượng/idempotency ở phần 5.4.
+// Illustrative example of calling Lua via Spring Data Redis.
+// cartChangeScript is configured as RedisScript<Long>
+// containing the quantity/idempotency script from section 5.4.
 public long changeQuantity(
         String userId,
         String requestId,
@@ -520,8 +520,8 @@ public long changeQuantity(
         sku,
         Integer.toString(delta),
         Integer.toString(maxQty),
-        "604800",  // TTL giỏ: 7 ngày
-        "86400"    // TTL idempotency: 1 ngày
+        "604800",  // Cart TTL: 7 days
+        "86400"    // Idempotency TTL: 1 day
     );
     if (result == null) {
         throw new IllegalStateException("Redis script returned null");
@@ -530,11 +530,11 @@ public long changeQuantity(
 }
 ```
 
-Ví dụ giả định phía server đã xác thực `userId`, giới hạn độ dài `sku`/`requestId`, kiểm tra quyền cập nhật cart và xác nhận các key thuộc slot hợp lệ. Trước khi dùng production cần chọn codec/script serializer thích hợp, thiết lập timeout, metric và handling của Redis connection/client. Không tin trực tiếp `userId` hoặc `cartKey` do client tự chọn.
+The example assumes the server has already authenticated `userId`, bounded the length of `sku`/`requestId`, verified permission to update the cart, and confirmed the keys belong to valid slots. Before production use, choose an appropriate codec/script serializer, configure timeouts, metrics, and Redis connection/client error handling. Never directly trust a `userId` or `cartKey` chosen by the client.
 
-### 8.2. Retry và kết quả không chắc chắn
+### 8.2. Retries and Uncertain Outcomes
 
-Khi Redis timeout, client thường **không biết lệnh đã được áp dụng hay chưa**. Điều này quan trọng với:
+When Redis times out, the client usually **does not know whether the command was applied**. This matters for:
 
 ```text
 INCR counter
@@ -542,75 +542,75 @@ HINCRBY cart sku 1
 XADD jobs ...
 ```
 
-Retry nguyên lệnh không có idempotency có thể áp dụng hai lần. Trong khi đó các thao tác như `DEL key` hoặc đặt một giá trị tuyệt đối `SET key value` có khả năng retry an toàn hơn về hiệu ứng cuối, miễn điều kiện nghiệp vụ và version vẫn phù hợp. Đừng áp dụng một retry policy chung cho mọi lệnh.
+Retrying the raw command without idempotency can apply it twice. In contrast, operations like `DEL key` or setting an absolute value `SET key value` are safer to retry in terms of final effect, provided business conditions and versions still apply. Do not apply a single retry policy blindly across all commands.
 
-Trong Java, đo riêng timeout ở client, pool wait, network RTT và Redis execution; reconnect sau failover không bảo đảm lệnh ghi trước timeout chưa thành công. Với checkout, idempotency phải tồn tại trong nguồn có độ bền tương ứng với giao dịch nghiệp vụ.
+In Java, measure client timeout, pool wait, network RTT, and Redis execution separately; reconnecting after a failover does not guarantee a write before timeout failed to succeed. For checkout, idempotency must live in a store with durability matching the business transaction.
 
-## 9. Mất key do TTL, eviction và failover: ba hiện tượng khác nhau
+## 9. Key Loss from TTL, Eviction, and Failover: Three Distinct Phenomena
 
-**Hết TTL** là hành vi có chủ đích: khi key hết hạn, lần đọc tiếp theo coi như không tồn tại. **Eviction** xảy ra khi Redis đạt `maxmemory` theo eviction policy. **Failover/restart** có thể mất key hoặc đưa trạng thái về mốc cũ tùy persistence và replication.
+**TTL expiration** is intentional behavior: once a key expires, subsequent reads treat it as non-existent. **Eviction** occurs when Redis reaches `maxmemory` according to its eviction policy. **Failover/restart** can lose keys or revert state to an older point depending on persistence and replication.
 
-| Hiện tượng | Ví dụ | Điều cần bảo đảm |
+| Phenomenon | Example | What Must Be Guaranteed |
 | --- | --- | --- |
-| Session hết idle timeout | Người dùng không hoạt động 30 phút | Yêu cầu đăng nhập lại; không chấp nhận session quá hạn |
-| Giỏ hàng hết TTL | Khách quay lại sau nhiều ngày | Thông báo rõ giỏ hết hạn; không tạo đơn từ dữ liệu thiếu |
-| `allkeys-lru` evict session/cart | RAM áp lực | Chỉ dùng nếu chấp nhận tác động mất dữ liệu; cân nhắc tách cache với session/cart |
-| Redis restart, chỉ có RDB định kỳ | Session/cart mới chưa nằm trong snapshot | Sẵn sàng cho việc mất phiên/giỏ; đánh giá RPO |
-| AOF/replica không phản ánh lệnh mới nhất | Failover sát thời điểm cập nhật | Không suy ra lệnh đã ACK là luôn bền vững |
-| Keyspace notification bị bỏ lỡ | Worker không nghe được lúc key hết hạn | Không dùng notification làm cơ chế duy nhất để bù tồn kho hoặc hoàn tất tác vụ |
+| Session idle timeout expires | User inactive for 30 minutes | Require re-login; never accept an expired session |
+| Cart TTL expires | Customer returns after many days | Clearly inform that the cart expired; do not create an order from missing data |
+| `allkeys-lru` evicts session/cart | Memory pressure | Only use if data loss impact is acceptable; consider separating cache from sessions/carts |
+| Redis restarts with periodic RDB only | New sessions/carts not yet in snapshot | Be prepared to lose sessions/carts; evaluate RPO |
+| AOF/replica does not reflect latest write | Failover right around update time | Do not assume ACKed commands are always durable |
+| Keyspace notification missed | Worker fails to hear key expiration | Never use notifications as the sole mechanism to restock inventory or complete tasks |
 
-### Chọn `maxmemory-policy` theo loại dữ liệu
+### Choosing `maxmemory-policy` by Data Type
 
-- Với **cache có thể tái tạo**, `allkeys-lru`/`allkeys-lfu` có thể hữu ích khi bộ nhớ đầy; ứng dụng phải chấp nhận miss và tránh stampede.
-- Với **session và cart cần giữ đến TTL**, chính sách `noeviction` có thể phù hợp hơn để tránh Redis tùy ý xóa key trước hạn. Khi đầy RAM, những lệnh ghi cần cấp phát bộ nhớ có thể trả lỗi; phải có monitor và phương án mở rộng.
-- Khi dùng chính sách `volatile-*`, chỉ key có expiry mới là ứng viên eviction. **Có TTL không đồng nghĩa sẽ được giữ đến đúng hạn**, nếu policy cho phép evict sớm.
+- For **regenerable cache**, `allkeys-lru`/`allkeys-lfu` can be helpful when memory fills; the application must tolerate misses and prevent stampedes.
+- For **sessions and carts that must be retained until TTL**, `noeviction` may be more appropriate to stop Redis from arbitrarily deleting keys early. When RAM fills, write commands requiring memory allocation can return errors; monitoring and scaling plans must be in place.
+- When using `volatile-*` policies, only keys with an expiry are eviction candidates. **Having a TTL does not mean a key will be kept until expiration**, if the policy allows early eviction.
 
-Nên phân tách instance/cluster theo **mức chấp nhận mất dữ liệu**: cache sản phẩm có thể evict, trong khi session/giỏ quan trọng có chính sách khác. `maxmemory` không phải giới hạn RAM vật lý tuyệt đối; tính thêm buffer, fragmentation, COW, persistence và RSS khi định cấu hình pod/container.
+Separate instances/clusters by **data-loss tolerance**: product caches can be evicted, whereas critical sessions/carts have a different policy. `maxmemory` is not an absolute physical RAM ceiling; account for buffers, fragmentation, COW, persistence, and RSS when sizing pods/containers.
 
-### Persistence và RPO/RTO cho session/cart
+### Persistence and RPO/RTO for Sessions/Carts
 
-Nếu giỏ hàng chỉ là tiện ích có thể mất, có thể chọn persistence nhẹ tùy SLA. Nếu mất giỏ làm ảnh hưởng doanh thu hoặc trải nghiệm đáng kể, cần đánh giá AOF, backup, replica, storage và cả khả năng lưu bền cart ở DB. Bật AOF không làm Redis tự trở thành cơ sở dữ liệu transaction mạnh giữa nhiều hệ thống.
+If carts are a convenience that can be lost, lightweight persistence may fit depending on the SLA. If losing carts significantly impacts revenue or user experience, evaluate AOF, backups, replicas, storage, and persisting carts in a DB. Enabling AOF does not turn Redis into a strong transactional database across multiple systems.
 
-Khi Redis gặp sự cố:
+When Redis fails:
 
-- Session có thể bị vô hiệu → thông báo người dùng đăng nhập lại.
-- Cart lưu tạm có thể phải được dựng từ bản copy bền vững → xử lý trùng/thiếu item theo version.
-- OTP/lease không còn → phát lại challenge hoặc yêu cầu bắt đầu lại luồng; tránh coi việc mất key là thao tác thành công.
-- Job quan trọng → đọc trạng thái/queue bền vững và chạy recovery thay vì suy từ việc key Redis đã mất.
+- Sessions may be invalidated → prompt the user to log in again.
+- Temporary carts may need to be rebuilt from a durable copy → handle duplicate/missing items by version.
+- OTP/lease gone → reissue the challenge or ask to restart the flow; avoid treating a missing key as a successful operation.
+- Critical jobs → read durable state/queue and run recovery instead of inferring from a missing Redis key.
 
-## 10. Bảo mật và riêng tư
+## 10. Security and Privacy
 
-Redis không nên được phơi bày trực tiếp ra Internet để client di động/web thao tác với session hoặc giỏ hàng. Ứng dụng backend xác thực người dùng, tính khóa Redis và giới hạn các lệnh cho phép.
+Redis must never be exposed directly to the Internet for mobile/web clients to manipulate sessions or carts. The backend application authenticates users, derives Redis keys, and restricts allowed commands.
 
-| Rủi ro | Biện pháp |
+| Risk | Mitigation |
 | --- | --- |
-| Đoán hoặc đánh cắp session ID | Token entropy cao, TLS, cookie Secure/HttpOnly/SameSite, xoay session ID khi đăng nhập |
-| Session fixation và sử dụng token cũ | Cấp ID mới sau xác thực/nâng quyền, thu hồi session cũ |
-| Thay đổi `userId`/`cartId` để xem giỏ người khác | Lấy user ID từ authentication context, xác thực sở hữu; không lấy trực tiếp key Redis từ request |
-| Lộ thông tin qua key hoặc log | Dùng định danh nội bộ/digest; không log token/cookie/mã OTP |
-| OTP brute force | Rate limit theo tài khoản/IP/challenge, thời hạn ngắn, giới hạn số lần thử, audit |
-| Redis bị truy cập trái phép | ACL tối thiểu, TLS khi truyền, private network, quyền đọc/ghi theo ứng dụng, kiểm tra backup |
-| Phục hồi backup chứa session còn hiệu lực | Giới hạn quyền truy cập/mã hóa backup, đánh giá việc thu hồi hoặc rotate session secrets sau incident |
-| Cache chứa dữ liệu cá nhân quá lâu | TTL có cơ sở nghiệp vụ, hạn chế field, chính sách xóa/giữ dữ liệu phù hợp |
+| Guessing or stealing session IDs | High-entropy tokens, TLS, Secure/HttpOnly/SameSite cookies, session ID rotation on login |
+| Session fixation and reuse of old tokens | Issue a new ID after authentication/privilege elevation, revoke old sessions |
+| Modifying `userId`/`cartId` to view someone else's cart | Take user ID from authentication context, verify ownership; never take Redis keys directly from requests |
+| Information leakage through keys or logs | Use internal IDs/digests; never log tokens/cookies/OTP codes |
+| OTP brute force | Rate limit by account/IP/challenge, short lifetime, attempt limits, audit |
+| Unauthorized Redis access | Least-privilege ACLs, TLS in transit, private network, per-app read/write permissions, secure backups |
+| Restoring backups containing active sessions | Restrict backup access/encrypt backups, evaluate revoking or rotating session secrets after an incident |
+| Cache holding personal data too long | Business-justified TTLs, minimal fields, appropriate deletion/retention policies |
 
-Đối với quyền truy cập nhạy cảm, quyền cấp ở đầu phiên có thể bị thay đổi trước khi phiên hết hạn. Có thể lưu `authVersion` hoặc thời điểm cập nhật chính sách để tái xác minh; nếu cần thu hồi quyền tức thì, thiết kế kiểm tra tại nguồn hoặc có giao thức phát sự kiện thu hồi đáng tin cậy.
+For sensitive permissions, privileges granted at session start may change before the session expires. You can store `authVersion` or a policy-update timestamp to re-verify; if instant revocation is required, design checks at the source or use a reliable revocation-event broadcast protocol.
 
-## 11. Vận hành và giám sát
+## 11. Operations and Monitoring
 
-Những chỉ số nên giám sát cùng nhau:
+Metrics to monitor together:
 
-| Nhóm | Chỉ số/quan sát | Ý nghĩa |
+| Group | Metrics/Observations | Meaning |
 | --- | --- | --- |
-| Số key và TTL | Cardinality theo namespace, mẫu `TTL`/`PTTL`, key không có expiry | Phát hiện memory leak và TTL bị xóa vô ý |
-| Bộ nhớ | `used_memory`, `used_memory_rss`, `mem_not_counted_for_evict`, fragmentation | Xác định áp lực dữ liệu và chi phí ngoài dataset |
-| Cache | `keyspace_hits`, `keyspace_misses`, `expired_keys`, `evicted_keys` | Tách expiration bình thường khỏi eviction do thiếu RAM |
-| Kết nối/độ trễ | `connected_clients`, `rejected_connections`, p95/p99 client, timeout, SLOWLOG | Phát hiện bottleneck client/Redis/network |
-| Session | Số session được tạo, gia hạn, hết hạn, bị thu hồi, xác thực thất bại | Đối chiếu chính sách đăng nhập và sự cố |
-| Cart | Số giỏ, kích cỡ/giỏ, request idempotency bị retry, checkout conflict | Tìm hot user và lỗi cập nhật đồng thời |
-| Dữ liệu tạm | OTP fail rate, rate limit rejects, job không tiến triển, challenge hết hạn | Theo dõi rủi ro nghiệp vụ và abuse |
-| Độ bền | `INFO persistence`, replica lag, last backup restore test | Đánh giá khả năng phục hồi |
+| Key count and TTL | Cardinality by namespace, `TTL`/`PTTL` samples, keys without expiry | Detect memory leaks and accidentally stripped TTLs |
+| Memory | `used_memory`, `used_memory_rss`, `mem_not_counted_for_evict`, fragmentation | Identify dataset pressure and non-dataset memory overhead |
+| Cache | `keyspace_hits`, `keyspace_misses`, `expired_keys`, `evicted_keys` | Separate normal expiration from eviction due to RAM shortage |
+| Connections/latency | `connected_clients`, `rejected_connections`, client p95/p99, timeouts, SLOWLOG | Detect client/Redis/network bottlenecks |
+| Session | Sessions created, extended, expired, revoked, failed verifications | Cross-check login policies and incidents |
+| Cart | Cart count, size/cart, retried idempotency requests, checkout conflicts | Spot hot users and concurrent update bugs |
+| Temporary data | OTP fail rate, rate-limit rejects, stalled jobs, expired challenges | Track business risk and abuse |
+| Durability | `INFO persistence`, replica lag, last backup restore test | Assess recoverability |
 
-Lệnh khảo sát chỉ đọc:
+Read-only inspection commands:
 
 ```bash
 redis-cli -p 6380 INFO memory
@@ -623,9 +623,9 @@ redis-cli -p 6380 MEMORY USAGE 'cart:{u42}:items'
 redis-cli -p 6380 TTL 'cart:{u42}:items'
 ```
 
-Không dùng `KEYS *` trên production để liệt kê toàn bộ session. Nếu cần lấy mẫu, dùng `SCAN` có kiểm soát hoặc thống kê ở tầng ứng dụng. `SCAN` không tạo snapshot nguyên tử; số lượng có thể thay đổi trong lúc quét. Tránh xuất dữ liệu session/cart nhạy cảm vào dashboard.
+Never run `KEYS *` in production to list all sessions. If sampling is needed, use controlled `SCAN` or application-level stats. `SCAN` does not produce an atomic snapshot; counts can change while scanning. Avoid exposing sensitive session/cart data in dashboards.
 
-Kế hoạch capacity nên ước lượng:
+Capacity planning should estimate:
 
 \[
 M_{\mathrm{dataset}}\approx
@@ -634,96 +634,96 @@ N_{\mathrm{carts}}\times B_{\mathrm{cart}}+
 N_{\mathrm{temporary}}\times B_{\mathrm{temporary}}.
 \]
 
-Các hệ số `B` phải **được đo với dữ liệu đại diện** (chẳng hạn bằng `MEMORY USAGE`, bao gồm overhead), rồi cộng ngân sách buffer, allocator, COW, replication và headroom. Không lấy một JSON mẫu 100 byte rồi giả định mỗi Redis key chỉ tiêu tốn đúng 100 byte. Dự báo peak login/cart, số request đồng thời và TTL cùng với RAM, CPU, disk và network.
+The `B` factors must **be measured using representative data** (for example via `MEMORY USAGE`, including overhead), then add budgets for buffers, allocator, COW, replication, and headroom. Never take a 100-byte sample JSON and assume each Redis key consumes only 100 bytes. Forecast peak logins/carts, concurrent requests, and TTLs alongside RAM, CPU, disk, and network.
 
-## 12. Kiểm thử chức năng, đồng thời và lỗi
+## 12. Functional, Concurrency, and Failure Testing
 
-### 12.1. Kiểm thử session
+### 12.1. Session Testing
 
-1. Tạo session, kiểm tra cookie flags và key Redis có TTL.
-2. Truy cập hợp lệ nhiều lần; idle TTL được gia hạn nhưng không vượt absolute expiry.
-3. Đăng xuất khi có request song song; không request mới nào được dùng lại session đã bị thu hồi sau ranh giới bảo đảm của hệ thống.
-4. Người dùng đổi mật khẩu/nâng quyền: xác minh session ID rotation và chính sách thu hồi phiên.
-5. Redis restart hoặc failover giữa request: dịch vụ phản hồi có kiểm soát, không tạo phiên “ma”.
-6. Kiểm tra session có trường dữ liệu thiếu/giả mạo, key không có TTL, cookie đã bị xóa phía client.
+1. Create a session; verify cookie flags and that the Redis key has a TTL.
+2. Perform multiple valid accesses; idle TTL is extended without exceeding absolute expiry.
+3. Log out while parallel requests are in flight; no new request may reuse a revoked session beyond the system's guarantee boundary.
+4. User changes password / elevates privileges: verify session ID rotation and session revocation policy.
+5. Redis restarts or fails over mid-request: the service responds in a controlled manner without creating "ghost" sessions.
+6. Test sessions with missing/tampered fields, keys without TTL, and cookies deleted client-side.
 
-### 12.2. Kiểm thử giỏ hàng
+### 12.2. Cart Testing
 
-1. Hai request cùng tăng SKU từ 2 lên 3: kết quả cuối phải 4 với hai thao tác hợp lệ và không thất thoát cập nhật.
-2. Gửi lại cùng `requestId` sau khi response timeout: số lượng không được tăng thêm lần nữa trong cửa sổ idempotency.
-3. Thử số lượng âm, lớn hơn `maxQty` hoặc SKU không hợp lệ: script phải từ chối trước khi ghi.
-4. Một thiết bị sửa giỏ trong lúc thiết bị khác checkout: kiểm tra snapshot/version và tránh xóa thay đổi mới.
-5. Giỏ hết TTL giữa phiên xem trang; API phải có đường xử lý giỏ rỗng và thông báo rõ.
-6. Redis khởi động lại hoặc eviction: đánh giá dữ liệu có thể mất và hành vi khôi phục theo SLA.
+1. Two requests concurrently increment an SKU from 2 to 3: the final result must be 4 for two valid operations with no lost update.
+2. Resend the same `requestId` after a response timeout: the quantity must not increment again within the idempotency window.
+3. Try negative quantities, values above `maxQty`, or invalid SKUs: the script must reject before writing.
+4. One device edits the cart while another checks out: test snapshots/versions and prevent deleting new changes.
+5. Cart TTL expires mid-browsing session; the API must handle an empty cart and notify clearly.
+6. Redis restart or eviction: assess potential data loss and recovery behavior per SLA.
 
-### 12.3. Kiểm thử dữ liệu tạm
+### 12.3. Temporary Data Testing
 
-1. OTP hết hạn, OTP sai, OTP đúng và hai request cùng dùng OTP: chỉ một yêu cầu được tiêu thụ thành công trong phạm vi giao thức.
-2. OTP sai không được tự động xóa challenge hợp lệ, trừ khi chính sách giới hạn số lần thử yêu cầu.
-3. Gửi >5 yêu cầu trong cửa sổ rate limit cố định: kiểm tra giới hạn và hành vi tại ranh giới hai cửa sổ.
-4. Lease hết hạn trước khi worker hoàn tất: database vẫn phải từ chối thao tác không có quyền ghi/hết hiệu lực.
-5. Key job bị xóa nhưng job vẫn chạy: UI không suy diễn job đã hoàn tất hoặc đã thất bại chỉ từ cache miss.
+1. Expired OTP, wrong OTP, valid OTP, and two requests concurrently submitting the OTP: only one request succeeds within the protocol scope.
+2. A wrong OTP must not automatically delete a valid challenge, unless attempt-limit policy requires it.
+3. Send >5 requests within a fixed rate-limit window: verify the limit and behavior at window boundaries.
+4. Lease expires before a worker finishes: the database must still reject unauthorized/stale writes.
+5. Job key is deleted while the job is still running: the UI must not infer the job succeeded or failed solely from a cache miss.
 
-### 12.4. Load test và fault injection
+### 12.4. Load Testing and Fault Injection
 
-Chọn workload đại diện: số phiên đồng thời, tỷ lệ request có cookie hợp lệ, hit/miss, số sản phẩm/giỏ, số mutation/giỏ và tốc độ phát challenge. Đo p95/p99 từ Java, Redis CPU/RSS, eviction, latency khi AOF rewrite, replica failover và backend DB checkout.
+Choose representative workloads: concurrent sessions, ratio of requests with valid cookies, hit/miss ratio, items/cart, mutations/cart, and challenge issuance rate. Measure p95/p99 from Java, Redis CPU/RSS, evictions, latency during AOF rewrite, replica failover, and backend DB checkout.
 
-Trong lab, chủ động thử Redis timeout, mất kết nối, failover, memory pressure và client retry. Khi chỉ dùng Redis làm cache, một lần lỗi có thể bypass và đọc nguồn; khi Redis là session store/OTP store, cần chính sách rõ: yêu cầu đăng nhập lại, thông báo retry, hoặc tạm ngừng thao tác nhạy cảm. Không để lỗi Redis vô tình biến thành “xác thực thành công” hoặc “checkout thành công”.
+In the lab, deliberately test Redis timeouts, connection drops, failover, memory pressure, and client retries. When Redis is only a cache, a failure can bypass to the source; when Redis is the session/OTP store, enforce a clear policy: require re-login, prompt retry, or pause sensitive actions. Never allow a Redis error to silently turn into "authentication succeeded" or "checkout succeeded".
 
-## 13. Runbook triển khai mẫu
+## 13. Sample Deployment Runbook
 
 ```mermaid
 flowchart TD
-    A[Xác định dữ liệu và nguồn sự thật] --> B{Mất key có chấp nhận được?}
-    B -->|Có, tái tạo được| C[Cache hoặc trạng thái tạm có TTL]
-    B -->|Không| D[DB/queue bền vững + Redis nếu cần]
-    C --> E[Chọn String, Hash, Set, Stream]
+    A[Identify data and source of truth] --> B{Is key loss acceptable?}
+    B -->|Yes, regenerable| C[Cache or temporary state with TTL]
+    B -->|No| D[Durable DB/queue + Redis if needed]
+    C --> E[Choose String, Hash, Set, Stream]
     D --> E
-    E --> F[Thiết kế TTL, absolute limit và namespace]
-    F --> G[Thiết kế atomicity và idempotency]
-    G --> H[Kiểm soát xác thực, ACL, dữ liệu nhạy cảm]
-    H --> I[Kiểm thử retry, crash, eviction, failover]
-    I --> J{Đạt tiêu chí nghiệp vụ và hiệu năng?}
-    J -->|Không| G
-    J -->|Có| K[Triển khai theo đợt, giám sát và diễn tập restore]
+    E --> F[Design TTL, absolute limits, and namespace]
+    F --> G[Design atomicity and idempotency]
+    G --> H[Enforce auth, ACLs, and sensitive data controls]
+    H --> I[Test retries, crashes, eviction, failover]
+    I --> J{Meets business and performance criteria?}
+    J -->|No| G
+    J -->|Yes| K[Phased rollout, monitoring, and restore drills]
 ```
 
-Checklist trước khi nhận traffic production:
+Pre-production traffic checklist:
 
-- [ ] Session ID đủ ngẫu nhiên, cookie an toàn; token thô không xuất hiện trong Redis key hay log.
-- [ ] Session có idle timeout, absolute timeout, logout/revoke, session rotation và chính sách quyền thay đổi.
-- [ ] Tất cả key tạm có TTL phù hợp; phân biệt missing key, key không TTL và key bị evict.
-- [ ] Giỏ hàng dùng thao tác nguyên tử, giới hạn quantity và idempotency khi request có thể retry.
-- [ ] Giá, khuyến mãi, tồn kho và thanh toán được xác minh tại nguồn giao dịch; cart không được coi là đơn hàng.
-- [ ] Key đa thao tác trong Lua/transaction được đặt cùng slot khi triển khai Cluster.
-- [ ] Mã xác minh có thời hạn, giới hạn thử, cơ chế tiêu thụ một lần và xử lý khi Redis không khả dụng.
-- [ ] Job/booking quan trọng có trạng thái bền vững và recovery ngoài Redis TTL.
-- [ ] Redis `maxmemory-policy`, persistence, replica, RPO/RTO và khả năng restore phù hợp với mỗi nhóm dữ liệu.
-- [ ] Có metric về TTL, eviction, latency, idempotency retry, session revocation, cart mutation và các lỗi Redis.
-- [ ] Đã kiểm thử đồng thời, crash/failover, mất key, lộ token trong log và đường xử lý lỗi phía Java.
+- [ ] Session IDs have sufficient randomness, secure cookies; raw tokens never appear in Redis keys or logs.
+- [ ] Sessions have idle timeout, absolute timeout, logout/revoke, session rotation, and permission-change policies.
+- [ ] All temporary keys have appropriate TTLs; distinguish missing keys, keys without TTL, and evicted keys.
+- [ ] Carts use atomic operations, quantity caps, and idempotency when requests can retry.
+- [ ] Prices, promotions, inventory, and payments are verified at transactional sources; carts are never treated as orders.
+- [ ] Multi-operation keys in Lua/transactions are placed in the same slot when deployed on Cluster.
+- [ ] Verification codes have expiration, attempt limits, single-use consumption, and handling when Redis is unavailable.
+- [ ] Critical jobs/bookings have durable state and recovery outside Redis TTL.
+- [ ] Redis `maxmemory-policy`, persistence, replicas, RPO/RTO, and restore capability match each data category.
+- [ ] Metrics exist for TTL, eviction, latency, idempotency retries, session revocation, cart mutations, and Redis errors.
+- [ ] Tested concurrency, crash/failover, key loss, token leakage in logs, and Java error-handling paths.
 
-## 14. Bài tập vận dụng
+## 14. Practice Exercises
 
-**Bài 1 – Session idle và absolute.** Người dùng đăng nhập lúc 09:00, idle timeout 30 phút, absolute timeout 8 giờ. Truy cập lúc 09:20, 09:45, 16:50 và 17:05. Xác định thời điểm có thể gia hạn TTL và request nào phải đăng nhập lại; chú ý lần 16:50 chỉ hợp lệ nếu không có một khoảng idle 30 phút trước đó.
+**Exercise 1 – Idle and absolute session timeouts.** A user logs in at 09:00 with a 30-minute idle timeout and an 8-hour absolute timeout. Requests arrive at 09:20, 09:45, 16:50, and 17:05. Determine when the TTL can be extended and which request must re-login; note that the 16:50 request is only valid if there was no 30-minute idle gap beforehand.
 
-**Bài 2 – Cart concurrency.** Giỏ có `sku-1001=2`. Hai request cùng muốn `+1`, sau đó một request bị timeout và retry. So sánh `HGET → HSET`, `HINCRBY` và script có idempotency key. Nêu kết quả kỳ vọng và lý do.
+**Exercise 2 – Cart concurrency.** A cart has `sku-1001=2`. Two requests both want `+1`, then one times out and retries. Compare `HGET → HSET`, `HINCRBY`, and a script with an idempotency key. State the expected outcomes and reasons.
 
-**Bài 3 – Redis làm nguồn dữ liệu duy nhất.** Sản phẩm yêu cầu khách có thể quay lại sau 14 ngày và không được mất giỏ khi một Redis primary hỏng. Chọn cách lưu cart, persistence, replication và cơ chế khôi phục; đánh giá vì sao chỉ tăng TTL không đủ.
+**Exercise 3 – Redis as the sole data source.** Product requirements state customers can return after 14 days and must not lose their cart if a Redis primary fails. Choose cart storage, persistence, replication, and recovery mechanisms; evaluate why simply increasing TTL is insufficient.
 
-**Bài 4 – OTP dùng một lần.** Thiết kế challenge reset password có TTL 5 phút, tối đa 5 lần thử. Viết luồng tạo, xác minh, tiêu thụ, retry và xử lý khi database update thất bại; chỉ rõ dữ liệu nào không được log.
+**Exercise 4 – One-time OTP.** Design a password-reset challenge with a 5-minute TTL and a maximum of 5 attempts. Write the creation, verification, consumption, retry, and DB-update-failure handling flows; specify which data must never be logged.
 
-**Bài 5 – Job tạm và sự kiện hết hạn.** Một job xuất báo cáo mất 20 phút, nhưng Redis lưu progress với TTL 10 phút. Giải thích vì sao key progress hết hạn không chứng minh job thất bại và cách thiết kế nguồn trạng thái bền vững cùng cơ chế polling.
+**Exercise 5 – Temporary job state and expiration events.** A report export job takes 20 minutes, while Redis stores progress with a 10-minute TTL. Explain why progress key expiration does not prove job failure and how to design a durable status source with polling.
 
-## Tài liệu tham khảo
+## References
 
-- [Redis — EXPIRE, TTL và key expiration](https://redis.io/docs/latest/commands/expire/)
-- [Redis — SET với NX/EX/PX](https://redis.io/docs/latest/commands/set/)
+- [Redis — EXPIRE, TTL, and key expiration](https://redis.io/docs/latest/commands/expire/)
+- [Redis — SET with NX/EX/PX](https://redis.io/docs/latest/commands/set/)
 - [Redis — GETEX](https://redis.io/docs/latest/commands/getex/)
 - [Redis — GETDEL](https://redis.io/docs/latest/commands/getdel/)
 - [Redis — HINCRBY](https://redis.io/docs/latest/commands/hincrby/)
-- [Redis — Transactions và WATCH](https://redis.io/docs/latest/develop/using-commands/transactions/)
-- [Redis — Scripting với Lua](https://redis.io/docs/latest/develop/programmability/eval-intro/)
+- [Redis — Transactions and WATCH](https://redis.io/docs/latest/develop/using-commands/transactions/)
+- [Redis — Scripting with Lua](https://redis.io/docs/latest/develop/programmability/eval-intro/)
 - [Redis — Key eviction policies](https://redis.io/docs/latest/reference/eviction/)
-- [Redis — Keyspace notifications và giới hạn delivery](https://redis.io/docs/latest/develop/pubsub/keyspace-notifications/)
+- [Redis — Keyspace notifications and delivery guarantees](https://redis.io/docs/latest/develop/pubsub/keyspace-notifications/)
 - [Redis — Replication](https://redis.io/docs/latest/operate/oss_and_stack/management/replication/)
 - [Spring Session — Spring Session Data Redis](https://docs.spring.io/spring-session/reference/configuration/redis.html)

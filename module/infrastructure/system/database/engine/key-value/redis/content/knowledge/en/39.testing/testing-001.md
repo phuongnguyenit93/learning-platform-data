@@ -1,79 +1,79 @@
-# Thiết kế dữ liệu mẫu, tên khóa và dọn dẹp sau kiểm thử
+# Designing Sample Data, Key Names, and Post-Test Cleanup
 
-## Mục tiêu và phạm vi
+## Objectives and Scope
 
-Trong chương **Kiểm thử**, bài này trình bày cách tạo fixture Redis dễ hiểu, cô lập tên khóa và kết thúc test mà không để dữ liệu cũ ảnh hưởng lần chạy sau. Ba việc này liên quan trực tiếp: nếu không biết test sở hữu những key nào, rất khó khởi tạo đúng và dọn đúng phạm vi.
+In the **Testing** chapter, this lesson covers how to create understandable Redis fixtures, isolate key names, and finish tests without leaving stale data that affects subsequent runs. These three tasks are directly linked: if you do not know which keys a test owns, it is very difficult to initialize properly and clean up within the right scope.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Chọn dữ liệu mẫu để kiểm tra hành vi thay vì sao chép một database lớn.
-- Tạo namespace riêng cho từng lần/test mà vẫn giữ giá trị nghiệp vụ tái hiện được.
-- Thiết kế hash tag đúng mục tiêu khi test Redis Cluster.
-- Dọn bằng danh sách key hoặc SCAN theo phạm vi sở hữu.
-- Xử lý TTL, công việc bất đồng bộ và test chạy song song.
-- Viết một fixture Java quản lý dữ liệu và tài nguyên theo lifecycle rõ ràng.
+- Choose sample data to verify behavior instead of copying a large database.
+- Create separate namespaces per run/test while keeping reproducible business values.
+- Design targeted hash tags when testing Redis Cluster.
+- Clean up using an owned key list or `SCAN` scoped by ownership.
+- Handle TTL, asynchronous work, and parallel test execution.
+- Write a Java fixture that manages data and resources with a clear lifecycle.
 
-Ví dụ Java dùng Java 17 trở lên, Lettuce và JUnit Jupiter. Ví dụ container dùng API `GenericContainer`/JUnit Jupiter của Testcontainers; cần chọn bộ dependency tương thích với dự án. Bài cung cấp mẫu mã để học và áp dụng, không yêu cầu chạy lệnh dọn dữ liệu trên Redis thật.
+The Java examples use Java 17 or later, Lettuce, and JUnit Jupiter. The container examples use Testcontainers' `GenericContainer`/JUnit Jupiter API; choose a dependency set compatible with your project. The lesson provides code examples for learning and application, and does not require running data cleanup commands against a real Redis instance.
 
-## 1. Fixture là trạng thái đầu vào của một hành vi
+## 1. A Fixture Is the Input State of a Behavior
 
-**Fixture** không chỉ là một tệp JSON. Với Redis, trạng thái đầu vào có thể gồm:
-
-```text
-key và kiểu dữ liệu
-payload đã serialize
-TTL hoặc không có TTL
-thành viên Set/Sorted Set và score
-Stream entry, group, consumer và pending
-khóa đồng bộ, index, marker chống trùng
-cấu hình client/topology cần cho phép thử
-```
-
-Ví dụ “đọc cache khi có dữ liệu” khác “đọc cache khi key thiếu”, “payload sai schema” hoặc “key đã tồn tại nhưng sai kiểu”. Nếu tất cả test cùng dùng một key `user:1`, kết quả dễ phụ thuộc vào test chạy trước.
-
-Một test độc lập cần mô tả:
+A **fixture** is not just a JSON file. With Redis, the input state may include:
 
 ```text
-Given: trạng thái Redis thuộc quyền test
-When: gọi hành vi đang kiểm tra
-Then: kiểm tra kết quả và bất biến quan trọng
-Finally: dừng nguồn tạo dữ liệu và giải phóng phần thuộc test
+keys and data types
+serialized payloads
+TTL or no TTL
+Set/Sorted Set members and scores
+Stream entries, groups, consumers, and pending entries
+synchronization locks, indexes, deduplication markers
+client/topology configuration required for the test
 ```
 
-Không dùng thứ tự chạy các test làm quy trình seed ngầm. Test B không nên cần test A tạo dữ liệu trước, trừ khi chúng được thiết kế rõ là một kịch bản duy nhất có các bước liên tiếp.
+For example, "reading cache when data is present" differs from "reading cache when key is missing", "invalid payload schema", or "key exists with the wrong type". If all tests share a single key `user:1`, results easily depend on whichever test ran earlier.
 
-## 2. Chọn mức cô lập phù hợp
+An independent test should describe:
 
-| Mức cô lập | Lợi ích | Điều vẫn phải quản lý |
+```text
+Given: Redis state owned by the test
+When: invoke the behavior under test
+Then: verify the result and key invariants
+Finally: stop data-producing sources and release test-owned state
+```
+
+Do not use test execution order as an implicit seeding procedure. Test B should not rely on Test A creating data beforehand, unless they are explicitly designed as a single scenario with sequential steps.
+
+## 2. Choose an Appropriate Isolation Level
+
+| Isolation Level | Benefits | What Still Needs Management |
 |---|---|---|
-| Redis/container riêng cho mỗi test | Trạng thái dễ tách hoàn toàn | Chi phí khởi động, lifecycle và tài nguyên CI |
-| Một container riêng cho test class/suite | Khởi động ít lần hơn | Namespace riêng giữa test, cleanup và chạy song song |
-| Redis kiểm thử dùng chung giữa nhiều worker | Ít hạ tầng hơn | Ownership, ACL, tải cạnh tranh và cleanup rất rõ |
-| Một logical database khác trong cùng Redis | Có thể tách một phần keyspace standalone | Vẫn chung server/tài nguyên; không thay thế môi trường riêng |
+| Dedicated Redis/container per test | State is completely separated | Startup cost, lifecycle, and CI resources |
+| One dedicated container per test class/suite | Fewer startups | Per-test namespaces, cleanup, and parallel execution |
+| Shared test Redis across multiple workers | Less infrastructure | Ownership, ACLs, contention load, and explicit cleanup |
+| A different logical database in the same Redis | Partially separates standalone keyspace | Still shares server/resources; does not replace a dedicated environment |
 
-Redis Cluster chỉ hỗ trợ database 0 theo mô hình thông thường và không dùng SELECT để chia test thành nhiều logical database. Ngay cả standalone, chọn database 15 cũng không chứng minh đó là vùng trống chỉ dành cho test. Xem [SELECT](https://redis.io/docs/latest/commands/select/).
+Redis Cluster only supports database 0 under the standard model and does not use `SELECT` to split tests into multiple logical databases. Even in standalone mode, picking database 15 does not prove it is an empty area reserved only for tests. See [SELECT](https://redis.io/docs/latest/commands/select/).
 
-Một prefix không ngăn test làm server khác chậm do script lớn, cấu hình eviction hay thao tác quản trị. Với test tải, failover, persistence, thay CONFIG hoặc script gây áp lực, nên có môi trường riêng đúng mục tiêu thử nghiệm.
+A prefix does not prevent a test from slowing down another server workload due to large scripts, eviction configuration, or administrative operations. For load tests, failover, persistence, `CONFIG` changes, or stress scripts, use a dedicated environment tailored to the test objective.
 
-### Endpoint phải có nguồn gốc rõ
+### Endpoints Must Have a Clear Origin
 
-Test nên lấy host/port từ fixture container hoặc cấu hình test được quản lý. Không mặc định kết nối `localhost:6379` rồi suy rằng đó là Redis tạm của test: có thể một dịch vụ khác đang dùng port đó.
+Tests should obtain host/port from the container fixture or managed test configuration. Do not default to connecting to `localhost:6379` and assume it is a temporary test Redis: another service might be using that port.
 
-Với Testcontainers, dùng `getHost()` và `getMappedPort(6379)` sau khi container đã khởi động. Port ở host có thể được gán động, khác port trong container. Xem [Testcontainers networking](https://java.testcontainers.org/features/networking/).
+With Testcontainers, use `getHost()` and `getMappedPort(6379)` after the container has started. The host port may be dynamically assigned and differ from the container port. See [Testcontainers networking](https://java.testcontainers.org/features/networking/).
 
-Không tự fallback từ container chưa khởi động sang Redis của lập trình viên. Nếu môi trường không đáp ứng được integration test, cần báo đúng lỗi hoặc trạng thái skip theo policy CI của dự án, không chạy nhầm vào một kho dữ liệu khác.
+Do not silently fall back from an unstarted container to a developer's local Redis. If the environment cannot satisfy integration tests, report the proper error or skip status according to the project's CI policy, rather than accidentally running against a different data store.
 
-## 3. Tên khóa phải mang phạm vi sở hữu
+## 3. Key Names Must Carry Ownership Scope
 
-### 3.1. Một cấu trúc dễ dùng
+### 3.1. An Easy-to-Use Structure
 
-Có thể thiết kế:
+You can design:
 
 ```text
 t:<project>:<run-or-test-token>:<domain>:<entity>:<purpose>
 ```
 
-Ví dụ:
+Example:
 
 ```text
 t:redis-learning:7ef031ad2dfb4c17b1593c02cce0ce8e:profile:42:data
@@ -81,92 +81,92 @@ t:redis-learning:7ef031ad2dfb4c17b1593c02cce0ce8e:profile:42:lock
 t:redis-learning:7ef031ad2dfb4c17b1593c02cce0ce8e:profile:42:index
 ```
 
-Token duy nhất cô lập test. Phần nghiệp vụ vẫn có ID cố định để dễ đọc và kiểm tra. Đây là hai mục tiêu khác nhau:
+A unique token isolates the test. The business portion still uses fixed IDs for readability and verification. These are two distinct goals:
 
-- **Tên vật lý duy nhất:** tránh đụng lần chạy/worker khác.
-- **Nội dung logic ổn định:** giúp tái hiện lỗi, so sánh expected và hiểu fixture.
+- **Unique physical name:** prevents collisions with other runs/workers.
+- **Stable logical content:** helps reproduce bugs, compare expected values, and understand the fixture.
 
-Không cần random mọi field chỉ để cô lập test. Một UUID trong namespace thường đã đủ cho mục tiêu tránh va chạm của ví dụ; dữ liệu `user-42`, locale `vi` hoặc score `100` vẫn có thể cố định.
+There is no need to randomize every field just to isolate a test. A UUID in the namespace is usually sufficient to avoid collisions in examples; data like `user-42`, locale `vi`, or score `100` can remain fixed.
 
-### 3.2. Chọn một bộ ký tự hẹp cho token
+### 3.2. Choose a Narrow Character Set for the Token
 
-Một token hex do fixture tạo giúp đơn giản hóa MATCH và log. Không lấy trực tiếp tên test, branch hay input bất kỳ có chứa `*`, `?`, `[` hoặc dấu gạch chéo ngược vào pattern SCAN.
+A fixture-generated hex token simplifies `MATCH` and logging. Do not put arbitrary test names, branch names, or inputs containing `*`, `?`, `[`, or backslashes directly into a `SCAN` pattern.
 
-MATCH dùng glob pattern chứ không phải phép so prefix thuần túy. Nếu bắt buộc đưa ký tự đặc biệt vào prefix, cần escape theo quy tắc Redis và vẫn kiểm tra ownership trên key trả về. Dễ hơn là tạo token từ một alphabet được giới hạn rồi giữ tên test ở metadata/log riêng.
+`MATCH` uses glob patterns rather than pure prefix matching. If you must include special characters in a prefix, escape them according to Redis rules and still verify ownership on returned keys. It is easier to generate the token from a restricted alphabet and keep the test name in separate metadata/logs.
 
-### 3.3. Key builder dùng chung với đường ghi
+### 3.3. Share the Key Builder with the Write Path
 
-Ứng dụng được test phải nhận namespace hoặc key strategy từ fixture. Nếu seed dùng prefix nhưng service vẫn ghi `profile:42`, cleanup của fixture không bao phủ dữ liệu service tạo.
+The application under test must receive the namespace or key strategy from the fixture. If seeding uses a prefix while the service still writes `profile:42`, the fixture's cleanup will not cover the data created by the service.
 
-Cần xét mọi key phát sinh:
+Every generated key must be considered:
 
 ```text
-key dữ liệu chính
-index theo email/tag
-lock hoặc lease
-marker idempotency
-retry/DLQ hoặc Stream
-counter thống kê của luồng thử
+primary data keys
+email/tag indexes
+locks or leases
+idempotency markers
+retry/DLQ or Stream keys
+statistics counters of the tested flow
 ```
 
-Đừng coi namespace chỉ là một chuỗi test tự thêm khi seed. Nó là ranh giới được truyền xuyên suốt các thành phần có thể ghi dữ liệu trong test.
+Do not treat the namespace as just a string the test prepends during seeding. It is a boundary passed throughout all components that may write data during the test.
 
-### 3.4. Namespace không phải hàng rào phân quyền
+### 3.4. A Namespace Is Not an Authorization Boundary
 
-Chọn prefix cẩn thận giúp dọn đúng và tránh va chạm, nhưng một client có quyền FLUSHALL vẫn có thể xóa ngoài prefix. Môi trường, credential và ACL phải phù hợp mức cô lập mong muốn. Phần cleanup không nên nhận một endpoint production như một giá trị hợp lệ mặc định.
+Choosing prefixes carefully helps clean up properly and avoid collisions, but a client with `FLUSHALL` privileges can still delete outside the prefix. Environments, credentials, and ACLs must match the desired isolation level. Cleanup code should not accept a production endpoint as a valid default.
 
-## 4. Hash tag khi kiểm thử Redis Cluster
+## 4. Hash Tags When Testing Redis Cluster
 
-Nếu cần nhiều key cùng slot, đặt token/aggregate vào hash tag có chủ đích:
+If multiple keys must share the same slot, place the token/aggregate deliberately inside the hash tag:
 
 ```text
 t:redis-learning:<token>:{<token>:cart-42}:items
 t:redis-learning:<token>:{<token>:cart-42}:status
 ```
 
-Hai key cùng tag nằm cùng slot theo quy tắc cluster. Nếu hai aggregate độc lập, dùng tag khác nhau để có thể thử phân bố:
+Two keys with the same tag map to the same slot according to cluster rules. If two aggregates are independent, use different tags so distribution can be tested:
 
 ```text
 t:redis-learning:<token>:{<token>:cart-43}:items
 ```
 
-Nếu mọi key của suite đều có tag `{test}`, test có thể vô tình chỉ kiểm tra một slot và che lỗi cross-slot của thiết kế thật. Nếu test script/transaction cùng aggregate, cần giữ cách nhóm slot giống hợp đồng. Xem [Redis Cluster hash tags](https://redis.io/docs/latest/operate/oss_and_stack/reference/cluster-spec/).
+If every key in the suite has the tag `{test}`, tests may accidentally test only a single slot and mask cross-slot flaws in the real design. When testing scripts/transactions on the same aggregate, keep slot grouping aligned with the contract. See [Redis Cluster hash tags](https://redis.io/docs/latest/operate/oss_and_stack/reference/cluster-spec/).
 
-Slot được tính trên key byte thật. Nếu ứng dụng dùng serializer key khác UTF-8 String, fixture phải tạo đúng byte hoặc dùng cùng serializer; chuỗi nhìn giống trên Java chưa chắc là key vật lý giống nhau.
+Slots are computed over raw key bytes. If the application uses a key serializer other than UTF-8 String, the fixture must produce the exact same bytes or use the same serializer; strings that look identical in Java are not necessarily identical physical keys.
 
-Test chạy trên standalone có thể kiểm tra semantics lệnh cơ bản nhưng không chứng minh routing Cluster đúng. Một bộ test có mục tiêu cross-slot cần topology Cluster thật tương ứng.
+Tests running on standalone Redis can verify basic command semantics, but they do not prove Cluster routing is correct. A test suite targeting cross-slot behavior needs the corresponding real Cluster topology.
 
-## 5. Dữ liệu mẫu nhỏ, có chủ đích và đủ biên
+## 5. Small, Purposeful Sample Data with Boundary Cases
 
-### 5.1. Chọn ca kiểm tra theo cấu trúc
+### 5.1. Choose Test Cases by Data Structure
 
-| Cấu trúc | Fixture hữu ích | Điều cần kiểm tra |
+| Structure | Useful Fixture | What to Verify |
 |---|---|---|
-| String | Có key, thiếu key, chuỗi rỗng, Unicode, payload sai version | Phân biệt miss, rỗng và lỗi deserialize |
-| Hash | Đủ field, thiếu field bắt buộc, field thêm từ phiên bản mới | Mapper và tương thích schema |
-| Set | Tập rỗng theo API, một/nhiều member, member đã có | Membership và idempotency |
-| Sorted Set | Score khác nhau, score bằng nhau, cập nhật member | Rank/range theo hợp đồng |
-| Stream | Có/không entry, group đã tồn tại, pending chưa ack | Vị trí đọc, giao lại và ownership |
-| TTL | Có hạn, không hạn, hết hạn | Policy tồn tại và thời gian |
+| String | Key present, key missing, empty string, Unicode, wrong schema version payload | Distinguish miss, empty value, and deserialization error |
+| Hash | All fields present, missing required field, extra field from newer version | Mapper and schema compatibility |
+| Set | Empty set per API, single/multiple members, existing member | Membership and idempotency |
+| Sorted Set | Distinct scores, equal scores, member score update | Rank/range per contract |
+| Stream | With/without entries, existing group, unacknowledged pending entries | Read position, redelivery, and ownership |
+| TTL | Expiring, non-expiring, expired | Persistence and timing policy |
 
-Đây là danh mục để chọn theo hành vi, không phải yêu cầu mọi test phải seed đủ tất cả cấu trúc.
+This is a catalog to select from by behavior, not a requirement that every test seed all structures.
 
-Redis thường không giữ một collection rỗng sau khi phần tử cuối bị loại theo semantics của loại dữ liệu. Nếu cần thử “không có phần tử”, hãy mô tả kết quả API mong muốn, không tự bịa một key rỗng tồn tại nếu lệnh thực không tạo trạng thái đó.
+Redis generally does not keep an empty collection after its last element is removed under the data type's semantics. If you need to test "no elements", describe the expected API result rather than fabricating an empty existing key if real commands do not produce that state.
 
-### 5.2. Không phụ thuộc thứ tự không được bảo đảm
+### 5.2. Do Not Rely on Unguaranteed Ordering
 
-- Với Set, so tập member hoặc membership; không so thứ tự iteration tùy ý.
-- Với Hash, so field/value theo tên; không so thứ tự field trả về như một danh sách có thứ tự nghiệp vụ.
-- Với Sorted Set, định nghĩa rõ score, range và cách xử lý bằng điểm theo semantics Redis.
-- Với Stream dùng ID tự sinh, giữ ID server trả về; không đoán milliseconds hiện tại sẽ tạo một ID cụ thể.
+- For Sets, compare the set of members or membership; do not compare arbitrary iteration order.
+- For Hashes, compare fields/values by name; do not compare returned field order as a business-ordered list.
+- For Sorted Sets, clearly define scores, ranges, and tie-breaking behavior according to Redis semantics.
+- For Streams using auto-generated IDs, capture the ID returned by the server; do not guess that the current milliseconds will produce a specific ID.
 
-Tham chiếu lệnh: [HGETALL](https://redis.io/docs/latest/commands/hgetall/), [ZRANGE](https://redis.io/docs/latest/commands/zrange/). Dữ liệu có thứ tự đầu ra phải được chọn để phân biệt một kết quả hợp lệ với một test vô tình dựa vào implementation detail.
+Command references: [HGETALL](https://redis.io/docs/latest/commands/hgetall/), [ZRANGE](https://redis.io/docs/latest/commands/zrange/). Ordered output data must be chosen to distinguish a valid result from a test that accidentally depends on an implementation detail.
 
-### 5.3. Seed số lượng tối thiểu làm lộ lỗi
+### 5.3. Seed the Minimum Quantity That Exposes Bugs
 
-Một test phân trang có thể cần 5–7 phần tử với ranh giới trang, không cần hàng triệu key. Một test tải hoặc độ phức tạp mới cần quy mô đại diện riêng.
+A pagination test may need 5–7 elements across page boundaries, not millions of keys. Only load or complexity tests require representative scale.
 
-Ví dụ cho pagination Sorted Set:
+Example for Sorted Set pagination:
 
 ```text
 member a score 10
@@ -175,113 +175,113 @@ member c score 20
 member d score 30
 ```
 
-Dữ liệu bằng score giúp buộc người viết test xem tie semantics. Nếu nghiệp vụ yêu cầu thứ tự phụ khác Redis, kiểm tra lớp chuyển đổi đó thay vì sửa expected để test tự qua.
+Tied scores force the test author to account for tie semantics. If business logic requires secondary ordering different from Redis, verify that transformation layer instead of changing the expected output to make the test pass.
 
-### 5.4. Dữ liệu nhạy cảm và dữ liệu lớn
+### 5.4. Sensitive Data and Large Data
 
-Dùng thông tin tổng hợp. Không sao chép session ID, access token, email thật hoặc payload production chỉ để có fixture “thực tế”. Một fixture nhỏ có tiếng Việt, ký tự nhiều byte, field thiếu và schema version thường kiểm tra format tốt hơn một bản dump không được hiểu rõ.
+Use synthetic data. Never copy real session IDs, access tokens, real emails, or production payloads just to have a "realistic" fixture. A small fixture with Vietnamese text, multi-byte characters, missing fields, and schema versions usually tests formatting better than a poorly understood dump.
 
-Giới hạn kích thước payload cũng nên được kiểm tra bằng dữ liệu sinh được từ seed cố định, không bằng một tệp bí mật hay một ảnh cá nhân.
+Payload size limits should also be tested using data generated from a fixed seed, not with a secret file or a personal photo.
 
-## 6. Tái hiện được: thời gian, random và cấu hình
+## 6. Reproducibility: Time, Randomness, and Configuration
 
-### 6.1. Giá trị random có seed khác namespace random
+### 6.1. Seeded Random Values Differ from Random Namespaces
 
-Có thể dùng random seed cố định để tạo nhiều payload, đồng thời dùng token mới cho namespace. Khi test lỗi, ghi seed để tái tạo dữ liệu logic.
+You can use a fixed random seed to generate varied payloads while using a fresh token for the namespace. When a test fails, log the seed to reproduce the logical data.
 
-Ví dụ hồ sơ chạy:
+Example run profile:
 
 ```text
 testCase: profile-migration-v1-to-v2
 namespace: t:redis-learning:<token>:
 payloadSeed: 104729
-redisImage: image/tag hoặc digest đã chốt
-clientVersion: bộ dependency của lần chạy
+redisImage: pinned image/tag or digest
+clientVersion: dependency set of the run
 ```
 
-Không log secrets hoặc toàn bộ payload nhạy cảm. Với key có định danh bí mật, dùng chính sách log phù hợp.
+Do not log secrets or full sensitive payloads. For keys containing secret identifiers, apply an appropriate logging policy.
 
-### 6.2. Clock của ứng dụng không thay clock Redis
+### 6.2. The Application Clock Does Not Change the Redis Clock
 
-Nếu logic nghiệp vụ nhận `Clock`, có thể test phép tính thời gian bằng clock cố định. Nhưng TTL của Redis vẫn dựa trên server. Thay clock Java không làm Redis tự hết hạn ngay.
+If business logic accepts a `Clock`, time calculations can be tested with a fixed clock. However, Redis TTLs still rely on the server. Advancing the Java clock does not make Redis expire keys immediately.
 
-Để test thời hạn:
+To test expiration:
 
-- Kiểm tra lệnh ghi đã đặt TTL trong khoảng hợp lý.
-- Với hành vi hết hạn thật, poll điều kiện có deadline và khoảng poll phù hợp.
-- Không đòi TTL chính xác bằng một số tuyệt đối sau nhiều bước network.
-- Không dùng một sleep tùy ý dài để che race.
+- Verify that the write command set a TTL within a reasonable range.
+- For actual expiration behavior, poll the condition with a deadline and an appropriate poll interval.
+- Do not demand an exact absolute TTL value after multiple network round trips.
+- Do not use an arbitrarily long sleep to mask a race condition.
 
-`PTTL` trả thời gian còn lại theo mili giây, `-1` nếu key không có hạn và `-2` nếu key không tồn tại theo semantics lệnh. Xem [PTTL](https://redis.io/docs/latest/commands/pttl/).
+`PTTL` returns remaining time in milliseconds, `-1` if the key has no expiration, and `-2` if the key does not exist according to command semantics. See [PTTL](https://redis.io/docs/latest/commands/pttl/).
 
-### 6.3. TTL dự phòng khác TTL đang kiểm tra
+### 6.3. Safety-Net TTL Differs from the TTL Under Test
 
-Một TTL 5–10 phút có thể là dây dự phòng cho dữ liệu test nếu JVM chết trước teardown. Nó không thay cleanup sau mỗi test.
+A 5–10 minute TTL can act as a safety net for test data if the JVM crashes before teardown. It does not replace cleanup after each test.
 
-Nếu mục tiêu là kiểm tra “key không có TTL”, không đặt TTL dự phòng lên chính key đó rồi tuyên bố đã kiểm tra no-expiration. Có thể dùng container riêng hoặc cơ chế cleanup khác. Không làm thay đổi tính chất đang cần kiểm chứng chỉ để thuận tiện dọn dẹp.
+If the goal is to verify "key has no TTL", do not attach a safety-net TTL to that key and claim no-expiration was tested. Use a dedicated container or another cleanup mechanism instead. Never alter the property under verification solely for cleanup convenience.
 
-## 7. Cleanup bắt đầu từ việc dừng nguồn ghi
+## 7. Cleanup Starts by Stopping Write Sources
 
-Dòng đời đúng ở mức thiết kế:
+The proper lifecycle at the design level:
 
 ```mermaid
 flowchart TD
-    A[Tạo namespace và fixture] --> B[Chạy hành vi]
-    B --> C[Kiểm tra kết quả]
-    C --> D[Dừng producer, scheduler và callback của test]
-    D --> E[Chờ công việc đang chạy hoặc xác định phần chưa xong]
-    E --> F[Xóa đúng key thuộc test]
-    F --> G[Đối soát key còn lại]
-    G --> H[Đóng subscription, connection và tài nguyên thuộc test]
+    A[Create namespace and fixture] --> B[Execute behavior]
+    B --> C[Assert results]
+    C --> D[Stop test producers, schedulers, and callbacks]
+    D --> E[Await in-flight work or identify unfinished tasks]
+    E --> F[Delete only test-owned keys]
+    F --> G[Reconcile remaining keys]
+    G --> H[Close test-owned subscriptions, connections, and resources]
 ```
 
-Một async callback vẫn chạy sau teardown có thể tạo lại key vừa xóa. Quét thêm nhiều lần không chữa được việc test chưa dừng nguồn ghi.
+An async callback still running after teardown can recreate keys that were just deleted. Scanning multiple times will not fix a test that failed to stop its write sources.
 
-Cần quản lý cả thread, executor, scheduled task, Pub/Sub subscription và worker đang blocking. Keyspace đã sạch không chứng minh không còn thread rò rỉ; đóng connection không tự bảo đảm mọi task đã hoàn tất theo hợp đồng.
+You must manage threads, executors, scheduled tasks, Pub/Sub subscriptions, and blocking workers. A clean keyspace does not prove there are no leaked threads; closing a connection does not automatically guarantee all tasks have finished per contract.
 
-Nếu test thất bại, cleanup vẫn cần chạy trong `finally` hoặc lifecycle tương ứng. Nếu cleanup cũng lỗi, phải giữ nguyên thông tin lỗi kiểm thử ban đầu và báo lỗi cleanup; không biến một lần dọn thất bại thành PASS.
+If a test fails, cleanup must still run in `finally` or the corresponding lifecycle hook. If cleanup also fails, preserve the original test failure information and report the cleanup error; never turn a failed cleanup into a PASS.
 
-## 8. Ưu tiên xóa danh sách key đã biết
+## 8. Prefer Deleting a Known Key List
 
-### 8.1. Ghi nhận ownership trước thao tác tạo
+### 8.1. Register Ownership Before Creation Operations
 
 ```text
-đăng ký key vào ownedKeys
-    -> thực hiện lệnh có thể tạo key
-    -> chạy test
-    -> teardown xóa từng ownedKey
+register key in ownedKeys
+    -> execute command that may create key
+    -> run test
+    -> teardown deletes each ownedKey
 ```
 
-Đăng ký trước giúp vẫn có key để dọn nếu ghi đã xảy ra nhưng phản hồi hoặc bước setup sau đó lỗi. Dùng một Set để cùng key được đăng ký nhiều lần vẫn dễ quản lý.
+Pre-registration ensures the key is still tracked for cleanup even if the write occurred before a response failure or a later setup error. Using a `Set` keeps repeated registrations of the same key easy to manage.
 
-Danh sách trong RAM có giới hạn: không sống qua crash JVM và không tự biết mọi key thư viện sinh ra. Vì vậy cần key strategy đúng, namespace bao phủ các key phát sinh và TTL/container lifecycle làm lớp dự phòng khi phù hợp.
+An in-memory list has limits: it does not survive a JVM crash and does not automatically know every key generated by libraries. Therefore, you still need a proper key strategy, a namespace covering derived keys, and TTL/container lifecycle as backup layers when appropriate.
 
-### 8.2. DEL hay UNLINK?
+### 8.2. DEL or UNLINK?
 
-| Lệnh | Ý nghĩa cần chú ý |
+| Command | Important Semantics |
 |---|---|
-| `DEL` | Xóa key và có chi phí xử lý đối tượng theo kiểu/kích thước |
-| `UNLINK` | Tách key khỏi keyspace, phần giải phóng bộ nhớ được thực hiện bất đồng bộ theo cơ chế server |
+| `DEL` | Deletes keys and incurs object reclamation cost depending on type/size |
+| `UNLINK` | Unlinks keys from the keyspace; memory reclamation runs asynchronously per server mechanism |
 
-`UNLINK` hữu ích khi dọn object lớn mà muốn giảm thời gian giữ luồng xử lý chính. Nó không phải “đợi một lúc mới làm key biến mất” theo hợp đồng truy cập key; phần thu hồi RAM có thể diễn ra sau. Xem [DEL](https://redis.io/docs/latest/commands/del/) và [UNLINK](https://redis.io/docs/latest/commands/unlink/).
+`UNLINK` is useful when cleaning up large objects and wanting to reduce main-thread blocking time. It does not mean "wait a while before the key disappears" under key-access contracts; RAM reclamation may happen later. See [DEL](https://redis.io/docs/latest/commands/del/) and [UNLINK](https://redis.io/docs/latest/commands/unlink/).
 
-Không assert mức RAM giảm ngay sau UNLINK như bằng chứng cleanup key thành công. Kiểm tra key không còn truy cập được và quan sát tài nguyên theo mục tiêu riêng.
+Do not assert an immediate drop in RAM after `UNLINK` as proof of successful key cleanup. Verify that the key is no longer accessible and observe resource usage according to its own test goal.
 
-### 8.3. Xóa nhiều key trong Cluster
+### 8.3. Deleting Multiple Keys in Cluster
 
-Một lệnh nhiều key có thể vướng ràng buộc slot hoặc cách client phân phối. Với fixture nhỏ, xóa từng key là cách đơn giản để giữ semantics rõ. Với batch lớn, nhóm theo slot hoặc dùng khả năng cluster-aware phù hợp và kiểm thử riêng.
+A multi-key command may run into slot constraints or client distribution behavior. For small fixtures, deleting keys one by one is a simple way to keep semantics clear. For large batches, group by slot or use appropriate cluster-aware capabilities and test them separately.
 
-Không chỉ chuyển `unlink(key)` thành `unlink(allKeys...)` rồi giả định mọi topology có cùng khả năng.
+Do not simply change `unlink(key)` to `unlink(allKeys...)` and assume every topology supports it identically.
 
-## 9. SCAN theo namespace khi không có danh sách đầy đủ
+## 9. Namespace SCAN When a Complete List Is Unavailable
 
-### 9.1. Thuật toán phải đi hết cursor
+### 9.1. The Algorithm Must Exhaust the Cursor
 
-Mã giả:
+Pseudocode:
 
 ```text
-assert prefix có dạng do fixture tạo và kết thúc bằng dấu phân cách
-assert nguồn ghi của test đã dừng
+assert prefix matches fixture format and ends with a delimiter
+assert test write sources have stopped
 cursor = 0
 
 do:
@@ -289,50 +289,50 @@ do:
     cursor = page.nextCursor
 
     for key in page.keys:
-        assert key thực sự bắt đầu bằng prefix sở hữu
-        xóa key theo policy và ràng buộc topology
+        assert key actually starts with owned prefix
+        delete key per policy and topology constraints
 while cursor != 0
 
-đối soát lại phạm vi khi cần
+reconcile scope when needed
 ```
 
-`COUNT` là gợi ý lượng công việc, không phải cam kết mỗi trang có đúng hoặc tối đa 200 key. Một trang có thể rỗng nhưng cursor chưa kết thúc. SCAN có thể trả trùng phần tử; cleanup phải chịu được xóa lại một key không còn tồn tại.
+`COUNT` is a work hint, not a guarantee that every page has exactly or at most 200 keys. A page may be empty while the cursor has not finished. `SCAN` may return duplicate elements; cleanup must tolerate deleting a key that no longer exists.
 
-SCAN không tạo snapshot ổn định của toàn database khi dữ liệu thay đổi. Bảo đảm của một vòng quét phụ thuộc việc key tồn tại trong khoảng quét. Xem [SCAN](https://redis.io/docs/latest/commands/scan/).
+`SCAN` does not provide a point-in-time snapshot of the entire database while data is changing. Guarantees of a scan iteration depend on whether a key remains present throughout the scan interval. See [SCAN](https://redis.io/docs/latest/commands/scan/).
 
-### 9.2. Pattern hẹp và kiểm tra lại từng key
+### 9.2. Narrow Pattern and Per-Key Re-Verification
 
-Prefix `t:redis-learning:<32-hex>:` giúp tạo một MATCH không chứa metacharacter từ input tùy ý. Kiểm tra lại `startsWith(prefix)` là lớp xác minh ownership, không phải thay thế thuật toán escape nếu prefix có glob đặc biệt.
+The prefix `t:redis-learning:<32-hex>:` produces a `MATCH` pattern free of metacharacters from arbitrary input. Re-checking `startsWith(prefix)` is an ownership verification layer, not a substitute for an escaping algorithm if the prefix contains glob special characters.
 
-Không tạo pattern `*<test-name>*` rồi xóa mọi key tìm thấy. Nó có thể khớp một key khác chỉ vì có đoạn chữ giống nhau ở giữa.
+Do not build a `*<test-name>*` pattern and delete every key found. It could match another key simply because it shares a substring in the middle.
 
-### 9.3. Quét Cluster cần phạm vi node đúng
+### 9.3. Cluster Scanning Needs the Right Node Scope
 
-Một SCAN trên một node không mặc định là quét mọi primary trong Cluster. Cần API quét cluster-aware hoặc thực hiện trên các node thích hợp theo client/topology.
+A `SCAN` on one node does not automatically scan all primaries in a Cluster. You need a cluster-aware scan API or execution across the appropriate nodes per client/topology.
 
-Đồng thời, tổng chi phí một vòng SCAN vẫn phụ thuộc kích thước keyspace được quét. MATCH hẹp không có nghĩa mọi phiên bản và topology đều nhảy thẳng tới đúng prefix với chi phí không đáng kể.
+At the same time, the total cost of a `SCAN` pass still depends on the size of the scanned keyspace. A narrow `MATCH` does not mean every version and topology jumps straight to that prefix with negligible cost.
 
-### 9.4. Cleanup có giới hạn phải báo nếu chưa xong
+### 9.4. Bounded Cleanup Must Report Incomplete Runs
 
-Có thể đặt deadline hoặc giới hạn số key để ngăn cleanup chạy vô hạn khi có lỗi. Nếu chạm giới hạn mà cursor chưa kết thúc hoặc key vẫn còn, kết quả là cleanup chưa hoàn tất, không được báo sạch.
+You can set a deadline or key-count limit to prevent cleanup from running indefinitely on failure. If the limit is hit before the cursor finishes or keys still remain, the outcome is incomplete cleanup, not clean success.
 
-Trên môi trường chuyên dụng, có thể giữ thông tin container/namespace để điều tra trong thời hạn phù hợp. Không tự giữ mọi container hoặc dữ liệu lỗi vô hạn trên CI; cần policy rõ.
+In dedicated environments, container/namespace details may be retained for investigation within an appropriate retention window. Do not keep every failed container or dataset indefinitely on CI; define an explicit policy.
 
-## 10. Vì sao không dùng FLUSHALL hoặc FLUSHDB cho mọi test?
+## 10. Why Not Use FLUSHALL or FLUSHDB for Every Test?
 
-`FLUSHALL` xóa các key trên mọi database của server; `FLUSHDB` xóa key trong database được chọn theo phạm vi lệnh. Chúng không hiểu prefix hoặc ownership của test. Xem [FLUSHALL](https://redis.io/docs/latest/commands/flushall/) và [FLUSHDB](https://redis.io/docs/latest/commands/flushdb/).
+`FLUSHALL` deletes keys across all databases on the server; `FLUSHDB` deletes keys in the selected database according to command scope. They have no awareness of test prefixes or ownership. See [FLUSHALL](https://redis.io/docs/latest/commands/flushall/) and [FLUSHDB](https://redis.io/docs/latest/commands/flushdb/).
 
-Nếu toàn bộ server/database tạm thực sự thuộc duy nhất một fixture và policy cho phép, reset toàn bộ có thể là một lựa chọn. Nhưng trên Redis dùng chung hoặc container chung giữa test song song, nó có thể xóa dữ liệu test khác và tạo lỗi không ổn định.
+If an entire temporary server/database truly belongs to a single fixture and policy allows it, a full reset can be an option. However, on a shared Redis or a container shared among parallel tests, it can wipe out another test's data and cause flaky failures.
 
-`KEYS *` rồi xóa cũng không cải thiện ranh giới sở hữu. KEYS có thể thực hiện lượng công việc lớn trên keyspace trong một lệnh; xem [KEYS](https://redis.io/docs/latest/commands/keys/). Chọn SCAN đúng phạm vi hoặc danh sách key đã biết khi cần cleanup theo namespace.
+Running `KEYS *` and deleting does not improve ownership boundaries either. `KEYS` can perform a large amount of work across the keyspace in a single command; see [KEYS](https://redis.io/docs/latest/commands/keys/). Choose a properly scoped `SCAN` or a known key list when namespace-based cleanup is needed.
 
-Tên môi trường “test” không đủ để cho phép xóa toàn bộ. Cần biết đúng endpoint, database và chủ sở hữu tại lần chạy thực tế.
+An environment named "test" is not sufficient authorization to wipe everything. You must know the exact endpoint, database, and owner for the actual run.
 
-## 11. Ví dụ fixture Java với key sở hữu rõ
+## 11. Java Fixture Example with Explicit Key Ownership
 
-Ví dụ dưới đây dùng một Redis container chung cho class, nhưng mỗi test có namespace riêng và dọn key đã đăng ký. Image `redis:7.4.2` là mốc cố định minh họa; dự án cần chọn tag/digest đã được phê duyệt cho bộ kiểm thử, không lấy ví dụ này làm khuyến nghị patch vận hành.
+The example below uses one Redis container shared per class, while each test gets its own namespace and cleans up registered keys. The `redis:7.4.2` image is an illustrative pin; projects must select a tag/digest approved for their test suite rather than treating this example as an operational patching recommendation.
 
-Các test dependency cần có JUnit Jupiter, Lettuce và integration Testcontainers/JUnit tương thích. Với dự án đã có BOM của framework, ưu tiên dùng bộ phiên bản được quản lý; artifact Testcontainers có thể thay đổi theo thế hệ thư viện.
+Test dependencies should include JUnit Jupiter, Lettuce, and compatible Testcontainers/JUnit integration. If the project already uses a framework BOM, prefer its managed versions; Testcontainers artifacts may vary by library generation.
 
 ```java
 import io.lettuce.core.RedisClient;
@@ -390,7 +390,7 @@ class RedisFixtureTest {
             throw new IllegalArgumentException("Invalid fixture suffix");
         }
         String key = prefix + suffix;
-        ownedKeys.add(key); // ghi nhận trước khi có thể tạo dữ liệu
+        ownedKeys.add(key); // register before data can be created
         return key;
     }
 
@@ -445,89 +445,89 @@ class RedisFixtureTest {
 }
 ```
 
-Các điểm thiết kế:
+Design notes:
 
-- Static container được quản lý theo lifecycle class bởi extension trong mô hình ví dụ; namespace vẫn đổi ở mỗi test.
-- Test được đánh dấu chạy cùng thread để không dựa vào hỗ trợ parallel của extension; nếu dự án cần parallel phải thiết kế lifecycle và tài nguyên phù hợp.
-- Fixture chỉ xóa danh sách key của chính nó, không quét/xóa database toàn cục.
-- Các key tạo ra được đặt TTL dự phòng ở test không kiểm tra no-TTL.
-- Teardown đóng connection và client cả khi cleanup ném lỗi.
-- Không có worker bất đồng bộ trong ví dụ, nên không có nguồn ghi tiếp sau assertion.
+- The static container is managed at class lifecycle by the extension in this example model; the namespace still changes on each test.
+- Tests are marked to run on the same thread so they do not depend on the extension's parallel support; if a project requires parallel execution, lifecycle and resources must be designed accordingly.
+- The fixture deletes only its own key list rather than scanning/wiping the database globally.
+- Created keys carry a safety-net TTL in tests that are not verifying no-TTL.
+- Teardown closes the connection and client even if cleanup throws an error.
+- There are no asynchronous workers in this example, so no write source continues after assertions.
 
-Mô hình static/instance container và lưu ý parallel được mô tả tại [Testcontainers JUnit Jupiter](https://java.testcontainers.org/test_framework_integration/junit_5/). Các annotation lifecycle/assertion thuộc [JUnit 5 User Guide](https://docs.junit.org/5.12.2/user-guide/).
+Static/instance container models and parallel execution notes are described in [Testcontainers JUnit Jupiter](https://java.testcontainers.org/test_framework_integration/junit_5/). Lifecycle annotations and assertions belong to the [JUnit 5 User Guide](https://docs.junit.org/5.12.2/user-guide/).
 
-Ví dụ này kiểm chứng fixture và một số semantics dữ liệu; nó không kiểm chứng failover, Cluster, serializer object hay logic cache-aside của một service cụ thể. Khi đưa service vào test, phải truyền namespace/key strategy tới chính đường ghi của service.
+This example verifies the fixture and some data semantics; it does not test failover, Cluster, object serializers, or cache-aside logic of a specific service. When bringing a service into tests, pass the namespace/key strategy directly to the service's write path.
 
-## 12. Dọn cả trạng thái ngoài key và dữ liệu do framework sinh
+## 12. Cleaning Up Non-Key State and Framework-Generated Data
 
-### 12.1. Streams và consumer group
+### 12.1. Streams and Consumer Groups
 
-Nếu test sở hữu toàn bộ Stream key, xóa đúng key sẽ khác với trường hợp dùng một Stream chung và chỉ sở hữu một group. `XGROUP DESTROY` xóa group theo semantics của lệnh, không đồng nghĩa xóa mọi entry mà test đã thêm. Xem [XGROUP DESTROY](https://redis.io/docs/latest/commands/xgroup-destroy/).
+If a test owns the entire Stream key, deleting that key differs from sharing a Stream and owning only a group. `XGROUP DESTROY` removes a group per command semantics and does not delete entries the test appended. See [XGROUP DESTROY](https://redis.io/docs/latest/commands/xgroup-destroy/).
 
-Tốt hơn là tạo Stream riêng theo namespace cho test tích hợp có thể ghi và claim. Khi bắt buộc chia một Stream, cần một hợp đồng ownership cho entry, group, consumer và các worker; không dùng cleanup toàn Stream.
+It is better to create a dedicated namespaced Stream for integration tests that write and claim entries. When sharing a Stream is unavoidable, define an ownership contract for entries, groups, consumers, and workers; do not wipe the entire Stream.
 
-### 12.2. Pub/Sub và blocking worker
+### 12.2. Pub/Sub and Blocking Workers
 
-Channel Pub/Sub không phải key có thể dọn bằng DEL. Test cần unsubscribe/đóng connection và chờ listener dừng theo lifecycle. Blocking worker cần thời hạn chờ hoặc cơ chế dừng; không chỉ xóa queue rồi để thread chờ vô hạn.
+Pub/Sub channels are not keys that can be cleaned up with `DEL`. Tests must unsubscribe/close connections and wait for listeners to stop per lifecycle. Blocking workers need a wait timeout or stop mechanism; do not just delete the queue and leave threads blocking forever.
 
-### 12.3. Spring Cache, Session và Repository
+### 12.3. Spring Cache, Session, and Repository
 
-Các abstraction có thể sinh prefix, index hoặc key phụ riêng. Fixture phải cấu hình namespace ở đúng thành phần và xem cấu trúc thực tế của phiên bản đang dùng.
+Abstractions can generate their own prefixes, indexes, or auxiliary keys. The fixture must configure the namespace on the right component and inspect the actual structure used by the current version.
 
-Không chỉ đổi key seed trong test rồi giả định `RedisCacheManager` hoặc Spring Session tự dùng prefix đó. Nếu mục tiêu là kiểm tra cleanup của framework, assert hành vi công khai và trạng thái liên quan phù hợp; không tự xóa nửa cấu trúc nội bộ rồi xem đó là trạng thái hợp lệ.
+Do not merely change a seed key in a test and assume `RedisCacheManager` or Spring Session automatically uses that prefix. If the goal is to test framework cleanup, assert public behavior and relevant state appropriately; do not manually delete half of an internal structure and treat that as a valid state.
 
-### 12.4. Container tái sử dụng giữ lại trạng thái
+### 12.4. Reused Containers Retain State
 
-Một container được giữ sống có thể còn key, cấu hình và cache script từ lần trước. Namespace mới giúp tránh va chạm dữ liệu nhưng không reset CONFIG, eviction policy hoặc tải nền.
+A container kept alive may retain keys, configuration, and cached scripts from previous runs. A fresh namespace avoids data collisions but does not reset `CONFIG`, eviction policies, or background load.
 
-Testcontainers có cơ chế reusable container dạng experimental với điều kiện riêng. Không giả định nó tạo lại môi trường trắng ở mỗi lần test; xem [Reusable Containers](https://java.testcontainers.org/features/reuse/). Test thay đổi trạng thái server toàn cục cần một chiến lược reset hoặc container riêng được kiểm chứng.
+Testcontainers has an experimental reusable-container feature with specific conditions. Do not assume it recreates a blank environment for every test run; see [Reusable Containers](https://java.testcontainers.org/features/reuse/). Tests that mutate global server state need a verified reset strategy or a dedicated container.
 
-## 13. Chạy song song và CI
+## 13. Parallel Execution and CI
 
-Các nguồn va chạm không chỉ có hai method trong cùng JVM:
+Sources of collision are not limited to two methods in the same JVM:
 
 ```text
-nhiều module cùng CI worker
-nhiều JVM fork
-nhiều job CI cùng Redis test
-lần chạy trước bị kill và còn dữ liệu
-developer chạy một test trong lúc suite đang chạy
+multiple modules on the same CI worker
+multiple forked JVMs
+multiple CI jobs sharing a test Redis
+previous killed runs leaving data behind
+a developer running a single test while the suite is running
 ```
 
-Token theo test/lần chạy làm ranh giới rộng hơn số thứ tự thread. Nếu cả suite dùng một container, tạo ownership phù hợp cho từng test và không đặt cleanup suite thành FLUSHDB trong lúc test con còn hoạt động.
+A per-test/per-run token establishes a broader boundary than thread index. If an entire suite shares a container, establish proper per-test ownership and do not make suite cleanup run `FLUSHDB` while child tests are still active.
 
-Dọn dữ liệu không được xóa bằng một prefix chung như `t:project:*` khi nhiều job cùng dùng nó. Lớp cha có thể sở hữu container, còn lớp con sở hữu namespace; ranh giới cleanup phải phản ánh đúng phân cấp.
+Data cleanup must not delete by a broad prefix such as `t:project:*` when multiple jobs share it. A parent layer may own the container while child layers own namespaces; cleanup boundaries must mirror that hierarchy.
 
-Giới hạn concurrency của test suite cũng là một phần thiết kế. Một môi trường Redis dùng chung quá tải có thể làm TTL/network test thất bại không ổn định dù key đã tách riêng.
+Limiting test suite concurrency is also part of the design. An overloaded shared Redis environment can cause TTL/network tests to fail intermittently even when keys are isolated.
 
-## 14. Kiểm chứng chính fixture và cleanup
+## 14. Verifying the Fixture and Cleanup Itself
 
-Một lần test pass không chứng minh cleanup không xóa nhầm. Có thể kiểm tra cơ chế bằng các trường hợp có ý nghĩa:
+A single passing test does not prove cleanup never deletes the wrong data. You can verify the mechanism with meaningful cases:
 
-| Trường hợp | Kỳ vọng |
+| Case | Expectation |
 |---|---|
-| Hai namespace cùng tồn tại | Dọn namespace A, dữ liệu B còn nguyên |
-| Setup lỗi sau lần ghi đầu | Key đã ghi vẫn nằm trong phạm vi cleanup |
-| Key hết TTL trước teardown | Xóa lại không gây báo cáo sai |
-| Trang SCAN rỗng, cursor khác 0 | Tiếp tục quét |
-| SCAN trả cùng key nhiều lần | Cleanup chịu được xóa lại |
-| Writer còn hoạt động | Fixture không tuyên bố đã sạch khi key tiếp tục xuất hiện |
-| Cleanup không kết nối được | Báo chưa hoàn tất, giữ thông tin chẩn đoán |
-| Key có Unicode hoặc byte đặc biệt | Serializer/manifest khớp key thật, không dựa vào tách chuỗi shell |
+| Two namespaces coexist | Cleaning namespace A leaves namespace B's data intact |
+| Setup fails after the first write | Already written keys remain inside cleanup scope |
+| Key expires via TTL before teardown | Re-deleting does not cause false failure reports |
+| Empty `SCAN` page with non-zero cursor | Continue scanning |
+| `SCAN` returns the same key multiple times | Cleanup tolerates repeated deletion |
+| Writer still active | Fixture does not claim clean state while keys keep appearing |
+| Cleanup fails to connect | Report incomplete cleanup and preserve diagnostic details |
+| Key contains Unicode or special bytes | Serializer/manifest matches actual key bytes without relying on shell word splitting |
 
-Không chuyển danh sách key qua một shell pipeline tách bằng khoảng trắng rồi dùng làm đối số xóa. Key Redis có thể chứa byte/ký tự mà cách tách đó không bảo toàn. Dùng client API xử lý đúng key byte hoặc hợp đồng String của ứng dụng.
+Do not pass a key list through a whitespace-split shell pipeline as deletion arguments. Redis keys can contain bytes/characters that such splitting does not preserve. Use a client API that properly handles raw key bytes or the application's String contract.
 
-### Hồ sơ fixture tối thiểu
+### Minimal Fixture Checklist
 
 ```text
-Endpoint/topology có nguồn gốc từ đâu?
-Test sở hữu server, database, namespace hay từng key?
-Token và key builder được truyền tới thành phần nào?
-Dữ liệu logic, seed random, clock và schema nào được cố định?
-TTL nào là yêu cầu hành vi, TTL nào là dự phòng cleanup?
-Ai tạo key phụ, worker, subscription và task nền?
-Khi nào dừng writer, khi nào xóa, khi nào đóng client?
-Cách đối soát và báo lỗi cleanup chưa hoàn tất?
+Where do the endpoint/topology originate?
+Does the test own the server, database, namespace, or individual keys?
+Which components receive the token and key builder?
+Which logical data, random seeds, clocks, and schemas are pinned?
+Which TTLs are behavioral requirements, and which are cleanup safety nets?
+Who creates auxiliary keys, workers, subscriptions, and background tasks?
+When are writers stopped, when are keys deleted, and when are clients closed?
+How is reconciliation performed and how are incomplete cleanups reported?
 ```
 
-Fixture tốt giúp một lỗi có thể được tái hiện bằng đầu vào rõ ràng. Namespace tốt làm phạm vi sở hữu có thể kiểm tra. Cleanup tốt giải phóng đúng phạm vi đó ngay cả khi hành vi đang kiểm thử thất bại, đồng thời không che một nguồn ghi hoặc một tài nguyên vẫn còn sống.
+A good fixture makes a bug reproducible with clear inputs. A good namespace makes ownership boundaries testable. Good cleanup releases exactly that scope even when the behavior under test fails, without hiding an active writer or a leaked resource.

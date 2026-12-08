@@ -1,382 +1,381 @@
-# Phối hợp triển khai từng phần, canary hoặc cờ tính năng (feature flag) theo khả năng hệ thống
+# Coordinating Partial Rollouts, Canary Releases, or Feature Flags Based on System Capabilities
 
-Phát hành một phiên bản mới không nhất thiết phải chuyển toàn bộ người dùng sang phiên bản đó cùng một thời điểm. Với hệ thống phù hợp, nhóm có thể triển khai theo từng phần, đưa một tỷ lệ nhỏ lưu lượng vào phiên bản mới, mở tính năng cho một nhóm người dùng hoặc bật dần hành vi qua feature flag. Những cách này giúp giới hạn phạm vi ảnh hưởng, quan sát phản ứng thực tế và dừng sớm khi có dấu hiệu bất thường.
+Releasing a new version does not necessarily mean shifting every user to it at once. With suitable systems, teams can roll out incrementally, route a small percentage of traffic to the new version, open features to a specific user cohort, or gradually toggle behavior via feature flags. These approaches limit blast radius, allow observation of live reactions, and enable early halts when anomalies appear.
 
-Triển khai từng phần, canary và feature flag là các cơ chế có liên quan nhưng giải quyết những vấn đề khác nhau. Triển khai từng phần điều phối việc cập nhật tài nguyên hoặc instance. Canary giới hạn lưu lượng hoặc nhóm sử dụng phiên bản mới để đánh giá rủi ro. Feature flag điều khiển việc một chức năng có được thực thi hay không trong khi mã có thể đã được triển khai. Nhóm có thể kết hợp chúng, nhưng phải dựa trên khả năng định tuyến, kiến trúc, dữ liệu, khả năng quan sát và quy trình vận hành của hệ thống.
+Partial rollouts, canary releases, and feature flags are related mechanisms that solve different problems. Partial rollouts orchestrate updating resources or instances. Canaries limit traffic or user groups using the new version to evaluate risk. Feature flags control whether a feature executes while the code may already be deployed. Teams can combine them, provided choices align with the system's routing, architecture, data, observability, and operational processes.
 
-Mục tiêu của bài học là giúp nhóm chọn cách phát hành phù hợp, phối hợp các bên liên quan, đặt điều kiện tăng hoặc dừng rollout, xử lý lỗi và thu hồi thay đổi an toàn.
+The goal of this lesson is to help teams choose an appropriate release approach, coordinate stakeholders, set conditions to advance or halt rollout, handle failures, and safely withdraw changes.
 
-## 1. Phân biệt triển khai, phát hành và kích hoạt tính năng
+## 1. Distinguishing Deployment, Release, and Feature Enablement
 
-Ba hoạt động thường diễn ra gần nhau nhưng không đồng nghĩa:
+Three activities often occur close together yet are not synonymous:
 
-- **Triển khai (deployment):** đưa artifact, cấu hình hoặc hạ tầng mới vào môi trường chạy.
-- **Phát hành (release):** làm cho phiên bản hoặc khả năng mới sẵn sàng được sử dụng theo chính sách sản phẩm.
-- **Kích hoạt tính năng (feature enablement):** cho phép một nhóm người dùng hoặc luồng nghiệp vụ sử dụng hành vi mới.
+- **Deployment:** placing new artifacts, configurations, or infrastructure into a runtime environment.
+- **Release:** making a new version or capability available for use under product policy.
+- **Feature enablement:** allowing a user group or business flow to execute new behavior.
 
-Một phiên bản có thể được triển khai nhưng tính năng vẫn tắt qua feature flag. Một tính năng có thể được bật cho nhân viên nội bộ trước khi mở cho khách hàng. Một bản canary có thể nhận một phần traffic để kiểm tra phiên bản mới trong khi phần còn lại tiếp tục chạy phiên bản ổn định.
+A version may be deployed while its feature remains turned off via a feature flag. A feature may be enabled for internal staff before opening to customers. A canary may receive a slice of traffic to validate the new version while the remainder continues running the stable version.
 
-Tách các hoạt động này giúp nhóm kiểm soát rủi ro ở nhiều lớp. Nếu có lỗi trong artifact, có thể dừng rollout hoặc quay lại phiên bản trước. Nếu mã mới ổn định nhưng chức năng gây vấn đề cho một nhóm người dùng, có thể tắt flag nếu thiết kế hỗ trợ. Nếu lỗi nằm ở schema dữ liệu đã được mở rộng, rollback ứng dụng đơn thuần có thể không đủ.
+Separating these activities helps teams control risk across layers. If an artifact has a defect, rollout can stop or revert to the previous version. If new code is stable yet a feature causes issues for one user group, the flag can be toggled off if design allows. If the defect sits in an expanded data schema, simple application rollback may not suffice.
 
-## 2. Các chiến lược triển khai từng phần
+## 2. Partial Rollout Strategies
 
-Có nhiều cách phân phối phiên bản mới. Việc lựa chọn phụ thuộc vào khả năng chạy song song nhiều phiên bản, định tuyến traffic, quản lý trạng thái và chi phí hạ tầng.
+There are multiple ways to distribute a new version. Selection depends on the ability to run multiple versions concurrently, traffic routing, state management, and infrastructure cost.
 
-| Chiến lược | Cách hoạt động | Phù hợp khi | Điểm cần chú ý |
+| Strategy | How It Works | Best Suited When | Key Considerations |
 |---|---|---|---|
-| Rolling deployment | Thay instance cũ bằng instance mới theo từng nhóm | Có nhiều replica và hệ thống hỗ trợ nhiều instance cùng phục vụ | Phiên bản cũ và mới phải tương thích trong thời gian chuyển tiếp |
-| Blue-green deployment | Duy trì hai môi trường, chuyển traffic từ môi trường cũ sang môi trường mới | Có thể tạo môi trường song song và chuyển routing nhanh | Chi phí tài nguyên, trạng thái dùng chung và migration dữ liệu |
-| Canary deployment | Chuyển một phần traffic hoặc người dùng sang phiên bản mới, tăng dần khi đạt điều kiện | Có thể phân tuyến và quan sát theo phiên bản hoặc cohort | Cần đủ traffic, telemetry và khả năng dừng/đảo routing |
-| Ring deployment | Mở lần lượt theo vòng nhóm được xác định trước | Có các nhóm nội bộ, khách hàng thử nghiệm hoặc khu vực khác nhau | Phải kiểm soát tiêu chí vào/ra từng vòng |
-| Phased rollout | Mở rộng theo đợt hoặc tỷ lệ đã lập kế hoạch | Hệ thống phân phối theo khu vực, tenant hoặc nền tảng | Cần theo dõi khác biệt giữa các đợt |
-| Dark launch | Triển khai mã và có thể xử lý nền nhưng chưa hiển thị chức năng cho người dùng | Cần kiểm tra tải, dữ liệu hoặc tích hợp trước khi mở UI | Phải ngăn side effect không mong muốn và bảo vệ dữ liệu |
+| Rolling deployment | Replaces old instances with new ones in batches | Multiple replicas exist and system supports concurrent instances | Old and new versions must remain compatible during transition |
+| Blue-green deployment | Maintains two environments, switches traffic from old to new | Parallel environments can be provisioned and routing switches fast | Resource cost, shared state, and data migrations |
+| Canary deployment | Routes a fraction of traffic or users to the new version, expanding as criteria pass | Traffic can be routed and observed per version or cohort | Needs sufficient traffic, telemetry, and ability to stop/reverse routing |
+| Ring deployment | Opens sequentially across predefined user rings | Distinct internal groups, pilot customers, or regions exist | Must enforce entry/exit criteria per ring |
+| Phased rollout | Expands in planned batches or percentages | Systems distributed by region, tenant, or platform | Must monitor differences across batches |
+| Dark launch | Deploys code and possibly background processing without exposing UI to users | Need to test load, data, or integrations before UI launch | Must prevent unwanted side effects and protect data |
 
-Rolling và blue-green chủ yếu điều phối phiên bản chạy. Canary và ring nhấn mạnh cách giới hạn đối tượng hoặc traffic nhận phiên bản. Dark launch đưa khả năng vào môi trường trước khi công khai trải nghiệm. Các chiến lược có thể phối hợp tùy kiến trúc.
+Rolling and blue-green primarily orchestrate running versions. Canary and ring emphasize limiting audiences or traffic receiving the version. Dark launch places capability into the environment ahead of public exposure. Strategies can be combined depending on architecture.
 
-## 3. Hiểu vai trò của canary release
+## 3. Understanding the Role of Canary Releases
 
-Canary release là cách đưa phiên bản mới đến một phạm vi nhỏ được kiểm soát trước khi mở rộng. Phạm vi có thể là một tỷ lệ traffic, một nhóm tenant, một khu vực, một cụm thiết bị hoặc người dùng nội bộ.
+A canary release delivers a new version to a small, controlled scope before expanding. Scope can be a traffic percentage, a tenant group, a region, a device cluster, or internal users.
 
-Một quy trình canary thường gồm:
+A typical canary flow includes:
 
-1. Triển khai phiên bản mới vào một nhóm instance hoặc đích routing riêng.
-2. Xác minh health, readiness và smoke test.
-3. Chuyển một lượng traffic hoặc nhóm người dùng giới hạn.
-4. So sánh chỉ số của canary với phiên bản ổn định hoặc baseline.
-5. Giữ, tăng, giảm hoặc dừng rollout theo điều kiện đã định.
-6. Khi đủ bằng chứng, mở rộng đến các nhóm tiếp theo.
-7. Theo dõi sau khi hoàn tất và lưu kết quả.
+1. Deploy the new version to a separate instance group or routing target.
+2. Verify health, readiness, and smoke tests.
+3. Route a limited amount of traffic or user group.
+4. Compare canary metrics against the stable version or baseline.
+5. Hold, increase, decrease, or halt rollout according to defined conditions.
+6. Once evidence suffices, expand to subsequent groups.
+7. Monitor after completion and archive results.
 
-Canary chỉ có ý nghĩa nếu nhóm có thể nhận diện traffic và kết quả của phiên bản mới. Nếu telemetry trộn toàn bộ phiên bản, một lỗi chỉ xuất hiện ở canary có thể bị che bởi số liệu tổng. Nếu lưu lượng quá thấp, tỷ lệ lỗi và phân vị latency có thể không đủ mẫu để kết luận. Khi đó cần tăng thời gian quan sát, dùng kiểm thử tổng hợp hoặc chọn một cohort có đặc điểm đại diện.
+Canary is only meaningful if the team can distinguish traffic and outcomes of the new version. If telemetry blends all versions together, an error unique to the canary is masked by aggregate metrics. If traffic volume is too low, error rates and latency percentiles may lack sufficient sample size to conclude. In that case, lengthen observation windows, use synthetic tests, or choose a representative cohort.
 
-Không nên chọn tỷ lệ canary cố định cho mọi hệ thống. Bắt đầu ở phạm vi đủ nhỏ để giới hạn tác động nhưng đủ lớn để thu thập tín hiệu hữu ích; tỷ lệ cụ thể cần dựa trên traffic, mức rủi ro, năng lực xử lý và khả năng rollback.
+Avoid picking one fixed canary percentage for every system. Start at a scope small enough to limit impact yet large enough to gather useful signals; specific percentages must depend on traffic, risk level, processing capacity, and rollback capability.
 
-## 4. Hiểu feature flag và các loại cờ
+## 4. Understanding Feature Flags and Flag Types
 
-Feature flag là cấu hình điều khiển hành vi ứng dụng tại runtime. Mã của tính năng có thể đã nằm trong artifact nhưng chỉ được thực thi khi điều kiện flag cho phép.
+A feature flag is configuration controlling application behavior at runtime. Feature code may already reside inside the artifact but executes only when flag conditions permit.
 
-Một số loại cờ phổ biến:
+Common flag types include:
 
-- **Release flag:** bật hoặc tắt tính năng trong quá trình phát hành.
-- **Experiment flag:** phân nhóm người dùng để thử nghiệm trải nghiệm hoặc giả thuyết sản phẩm.
-- **Operational flag:** tắt một chức năng tốn tài nguyên hoặc phụ thuộc đang gặp sự cố.
-- **Permission flag:** giới hạn tính năng theo vai trò, tenant hoặc gói dịch vụ; cần phối hợp với kiểm soát phân quyền thực sự.
-- **Kill switch:** cơ chế tắt nhanh một hành vi có nguy cơ gây ảnh hưởng lớn.
+- **Release flag:** turns a feature on or off during the release process.
+- **Experiment flag:** segments users to test experiences or product hypotheses.
+- **Operational flag:** disables a resource-heavy feature or degraded dependency.
+- **Permission flag:** restricts features by role, tenant, or plan; must pair with real authorization checks.
+- **Kill switch:** mechanism to rapidly disable high-risk behavior.
 
-Feature flag có thể điều khiển theo user ID, tenant, khu vực, thiết bị, phiên bản ứng dụng hoặc tỷ lệ phân phối. Điều kiện phải xác định ổn định để một người dùng không liên tục chuyển giữa hai hành vi trong cùng một luồng. Với giao dịch nhiều bước, có thể cần gắn quyết định flag vào session hoặc transaction context.
+Feature flags can target by user ID, tenant, region, device, application version, or rollout percentage. Evaluation must be deterministic so a user does not flicker between behaviors mid-flow. For multi-step transactions, flag decisions may need binding to session or transaction context.
 
-Feature flag không thay thế authorization. Việc ẩn nút giao diện bằng flag không bảo vệ API nếu backend không kiểm tra quyền. Mọi hành động nhạy cảm vẫn phải được xác thực và phân quyền tại điểm thực thi.
+Feature flags do not replace authorization. Hiding a UI button with a flag does not protect an API if the backend skips permission checks. Every sensitive action must still be authenticated and authorized at execution time.
 
-## 5. Phân biệt canary với feature flag và khi nào kết hợp
+## 5. Distinguishing Canary from Feature Flags and When to Combine
 
-Canary và feature flag thường bị xem là cùng một kỹ thuật nhưng chúng kiểm soát hai lớp khác nhau.
+Canary and feature flags are often treated as the same technique, yet they control two distinct layers.
 
-| Tiêu chí | Canary deployment | Feature flag |
+| Criterion | Canary Deployment | Feature Flag |
 |---|---|---|
-| Đối tượng điều khiển | Phiên bản, instance, traffic hoặc cohort | Hành vi/chức năng trong ứng dụng |
-| Thời điểm tác động | Trong quá trình triển khai và chuyển traffic | Khi ứng dụng đánh giá điều kiện flag |
-| Yêu cầu chính | Routing, phân biệt phiên bản và telemetry | Flag evaluation, cấu hình, cache và quyền |
-| Cách dừng | Đưa traffic khỏi phiên bản mới hoặc dừng rollout | Tắt flag hoặc thu hẹp đối tượng được bật |
-| Giới hạn | Không nhất thiết cô lập một tính năng trong artifact | Không tự thay thế phiên bản mã hoặc khôi phục schema |
+| Control target | Version, instances, traffic, or cohort | In-application behavior/functionality |
+| Point of effect | During deployment and traffic routing | When application evaluates flag conditions |
+| Primary requirements | Routing, version isolation, and telemetry | Flag evaluation, configuration, caching, and permissions |
+| How to stop | Route traffic away from new version or halt rollout | Toggle flag off or narrow target audience |
+| Limitations | Does not necessarily isolate a single feature inside an artifact | Does not replace code version or restore schema by itself |
 
-Có thể kết hợp: triển khai artifact mới theo canary, nhưng để feature flag tắt; xác minh health và tương thích; sau đó bật tính năng cho nhóm canary; quan sát hành vi; rồi mở rộng. Cách này tách rủi ro của artifact khỏi rủi ro của chức năng.
+They can be combined: deploy a new artifact as a canary with the feature flag off; verify health and compatibility; then enable the feature for the canary cohort; observe behavior; and expand. This separates artifact risk from feature risk.
 
-Kết hợp cũng có thể làm tăng độ phức tạp. Nếu có nhiều phiên bản và nhiều flag tương tác, số tổ hợp cần kiểm tra tăng nhanh. Cần giới hạn số flag đang hoạt động, ghi lại ma trận cấu hình quan trọng và xác định các tổ hợp được hỗ trợ.
+Combining them can also increase complexity. With multiple versions and interacting flags, the number of test combinations grows fast. Limit active flags, document key configuration matrices, and define supported combinations.
 
-## 6. Đánh giá khả năng hệ thống trước khi chọn chiến lược
+## 6. Assessing System Capabilities Before Choosing a Strategy
 
-Không phải hệ thống nào cũng hỗ trợ rollout từng phần. Trước khi quyết định, đánh giá các khả năng sau:
+Not every system supports partial rollouts. Before deciding, evaluate these capabilities:
 
-| Khả năng | Câu hỏi cần trả lời | Nếu chưa có |
+| Capability | Question to Answer | If Missing |
 |---|---|---|
-| Định tuyến traffic | Có thể phân luồng theo phiên bản, tenant, khu vực hoặc header không? | Dùng ring/đợt triển khai ở cấp có thể kiểm soát hoặc bổ sung routing |
-| Chạy nhiều phiên bản | API, schema và giao thức có tương thích khi cũ/mới cùng chạy không? | Dùng cửa sổ bảo trì hoặc triển khai đồng bộ có kiểm soát |
-| Quan sát theo phiên bản | Log, metric và trace có gắn version, cohort và flag không? | Bổ sung telemetry trước rollout có rủi ro |
-| Quản lý flag | Có dịch vụ/config đáng tin, cache và fallback rõ không? | Dùng cơ chế cấu hình đơn giản, kiểm soát quyền và kiểm thử |
-| Quản lý trạng thái | Session, cache, queue và dữ liệu có dùng chung an toàn không? | Xác định ranh giới và khả năng tương thích trước khi chia traffic |
-| Rollback/roll-forward | Có thể đưa traffic về bản cũ hoặc triển khai bản sửa không? | Chuẩn bị phương án phục hồi và kiểm tra trước |
-| Migration dữ liệu | Phiên bản cũ có hoạt động với schema mới trong giai đoạn chuyển tiếp không? | Dùng expand-contract hoặc chia giai đoạn migration |
-| Điều phối thiết bị/client | Client cũ có tiếp tục hoạt động khi backend đổi không? | Duy trì tương thích API và kế hoạch cập nhật client |
+| Traffic routing | Can traffic split by version, tenant, region, or header? | Use ring/batch deployments at a controllable level or add routing |
+| Multi-version execution | Are APIs, schemas, and protocols compatible when old/new coexist? | Use maintenance windows or controlled synchronized deployments |
+| Per-version observability | Do logs, metrics, and traces tag version, cohort, and flag? | Add telemetry before risky rollouts |
+| Flag management | Is there a reliable service/config, caching, and clear fallback? | Use simple config mechanisms with access control and testing |
+| State management | Can sessions, caches, queues, and data be shared safely? | Define boundaries and compatibility before splitting traffic |
+| Rollback/roll-forward | Can traffic revert to old version or deploy a fix? | Prepare and pre-test recovery options |
+| Data migration | Does the old version work with the new schema during transition? | Use expand-contract or phased migrations |
+| Client/device coordination | Do old clients keep working when backend changes? | Maintain API compatibility and client update plans |
 
-Nếu một khả năng quan trọng chưa có, nhóm cần thay đổi chiến lược hoặc đầu tư bổ sung trước. Không nên chọn canary chỉ vì nền tảng có nút chia traffic nếu hệ thống không thể phân biệt lỗi của phiên bản mới hoặc không thể quay lại trạng thái an toàn.
+If a key capability is absent, change the strategy or invest in adding it first. Never pick canary simply because a platform offers a traffic-splitting button if the system cannot isolate new-version errors or return to a safe state.
 
-## 7. Thiết kế tương thích giữa các phiên bản
+## 7. Designing Cross-Version Compatibility
 
-Trong rollout từng phần, phiên bản cũ và mới thường cùng tồn tại một thời gian. Các thành phần cần tương thích trong giai đoạn chuyển tiếp.
+During partial rollouts, old and new versions typically coexist for some time. Components must stay compatible through the transition.
 
-Hãy kiểm tra:
+Verify:
 
-- API request/response có giữ tương thích ngược không?
-- Database schema có cho cả phiên bản cũ và mới đọc/ghi không?
-- Event và message có schema version hoặc quy tắc xử lý trường mới không?
-- Cache key và cấu trúc cache có xung đột không?
-- Session có thể được đọc bởi cả phiên bản không?
-- Background worker cũ và mới có thể cùng xử lý queue không?
-- Mobile/web client cũ có gọi backend mới an toàn không?
-- Cấu hình và secret có tồn tại cho mọi phiên bản đang chạy không?
+- Do API requests/responses maintain backward compatibility?
+- Can both old and new versions read/write the database schema?
+- Do events and messages have schema versions or rules for handling new fields?
+- Do cache keys and cache structures conflict?
+- Can sessions be read by both versions?
+- Can old and new background workers process the same queue?
+- Can older mobile/web clients safely call the new backend?
+- Do configurations and secrets exist for all running versions?
 
-Một quy trình migration an toàn thường dùng **expand-contract**:
+A safe migration process often uses **expand-contract**:
 
-1. Mở rộng schema theo cách tương thích, ví dụ thêm trường nullable hoặc bảng mới.
-2. Triển khai ứng dụng có thể đọc cả định dạng cũ và mới.
-3. Chuyển dần việc ghi sang định dạng mới hoặc đồng bộ dữ liệu.
-4. Xác minh tất cả consumer đã chuyển đổi.
-5. Chỉ sau khi không còn phiên bản cũ phụ thuộc, mới loại bỏ cấu trúc cũ.
+1. Expand schema compatibly, e.g., add nullable fields or new tables.
+2. Deploy application code able to read both old and new formats.
+3. Gradually shift writes to the new format or synchronize data.
+4. Verify all consumers have switched.
+5. Remove old structures only after no old version depends on them.
 
-Không nên xóa hoặc đổi tên cột ngay trong cùng lần rollout nếu phiên bản cũ vẫn đang chạy. Rollback ứng dụng không thể tự khôi phục dữ liệu đã bị migration phá hủy.
+Avoid dropping or renaming columns in the same rollout while old versions remain live. Application rollback cannot automatically restore data destroyed by a migration.
 
-## 8. Lập kế hoạch rollout và xác định các giai đoạn
+## 8. Planning Rollouts and Defining Stages
 
-Một kế hoạch rollout cần mô tả các giai đoạn, phạm vi, tiêu chí đi tiếp và người quyết định.
+A rollout plan should describe stages, scope, advancement criteria, and decision-makers.
 
-Ví dụ các vòng:
+Example rings:
 
-- **Vòng 0 – Nội bộ:** nhóm phát triển, QA và người dùng nội bộ được chọn.
-- **Vòng 1 – Canary:** tỷ lệ traffic hoặc tenant giới hạn.
-- **Vòng 2 – Mở rộng có kiểm soát:** tăng cohort theo khu vực hoặc nhóm khách hàng.
-- **Vòng 3 – Phổ biến rộng:** mở cho phần lớn đối tượng đủ điều kiện.
-- **Vòng 4 – Hoàn tất:** xác nhận rollout, chuyển sang giám sát thông thường và lập lịch dọn flag tạm.
+- **Ring 0 – Internal:** development team, QA, and selected internal users.
+- **Ring 1 – Canary:** limited traffic percentage or tenants.
+- **Ring 2 – Controlled expansion:** expand cohorts by region or customer segment.
+- **Ring 3 – Broad release:** open to most eligible audiences.
+- **Ring 4 – Completion:** confirm rollout, transition to standard monitoring, and schedule temporary flag cleanup.
 
-Đây là ví dụ cấu trúc, không phải số vòng hoặc tỷ lệ bắt buộc. Mỗi hệ thống có thể dùng ít hoặc nhiều giai đoạn hơn. Kế hoạch cần ghi:
+This is a structural example, not mandatory ring counts or percentages. Each system may use fewer or more stages. The plan should record:
 
-- Artifact, commit, cấu hình và flag liên quan.
-- Đối tượng hoặc tỷ lệ nhận phiên bản ở mỗi vòng.
-- Thời lượng hoặc lượng traffic cần quan sát.
-- Chỉ số và ngưỡng tiếp tục, tạm dừng hoặc rollback.
-- Smoke test và kiểm tra nghiệp vụ cần thực hiện.
-- Người điều phối và người có quyền quyết định.
-- Cửa sổ phát hành, phụ thuộc và kênh liên lạc.
-- Phương án phục hồi và điều kiện hoàn tất.
+- Artifacts, commits, configs, and flags involved.
+- Target audience or percentage per ring.
+- Observation duration or traffic volume required.
+- Metrics and thresholds to advance, pause, or roll back.
+- Required smoke tests and business checks.
+- Coordinator and decision authorities.
+- Release window, dependencies, and communication channels.
+- Recovery plan and completion conditions.
 
-## 9. Đặt tiêu chí tăng, giữ, dừng và rollback
+## 9. Setting Criteria to Advance, Hold, Pause, and Roll Back
 
-Rollout cần có quyết định dựa trên bằng chứng, không chỉ dựa vào cảm giác “có vẻ ổn”.
+Rollout decisions must rest on evidence rather than a gut feeling that things "look okay."
 
-| Quyết định | Điều kiện điển hình | Hành động |
+| Decision | Typical Condition | Action |
 |---|---|---|
-| Tăng phạm vi | Health ổn định, SLI trong ngưỡng, không có lỗi nghiêm trọng và test quan trọng đạt | Mở rộng sang cohort tiếp theo |
-| Giữ nguyên | Chưa đủ mẫu, chỉ số biến động hoặc đang chờ phụ thuộc | Duy trì phạm vi và thu thập thêm bằng chứng |
-| Tạm dừng | Có dấu hiệu suy giảm nhưng chưa đủ căn cứ rollback | Không tăng traffic, điều tra nguyên nhân |
-| Rollback/disable | Vượt ngưỡng dừng, lỗi nghiêm trọng hoặc có nguy cơ dữ liệu/bảo mật | Đưa traffic về bản ổn định hoặc tắt flag theo runbook |
-| Tiếp tục có điều kiện | Có rủi ro đã đánh giá và ngoại lệ được phê duyệt | Giới hạn phạm vi, tăng giám sát và ghi thời hạn |
+| Expand scope | Stable health, SLIs within thresholds, no severe bugs, key checks pass | Advance to next cohort |
+| Hold steady | Insufficient samples, fluctuating metrics, or waiting on dependencies | Maintain scope and collect more evidence |
+| Pause | Signs of degradation without yet meeting rollback grounds | Stop increasing traffic, investigate root cause |
+| Rollback/disable | Stop threshold breached, severe defect, or data/security risk | Route traffic back to stable version or disable flag per runbook |
+| Conditional proceed | Assessed risk with an approved exception | Restrict scope, increase monitoring, and set expiration |
 
-Các ngưỡng cần gắn với luồng nghiệp vụ. Theo dõi latency, tỷ lệ lỗi, timeout, throughput, queue lag, lỗi thanh toán, giao dịch trùng, crash, tài nguyên và chỉ số bảo mật tùy hệ thống. Không chỉ xem dashboard tổng; cần so sánh canary với control hoặc baseline cùng thời điểm nếu có thể.
+Thresholds must tie to business flows. Track latency, error rate, timeouts, throughput, queue lag, payment failures, duplicate transactions, crashes, resources, and security signals as appropriate for the system. Never inspect only aggregate dashboards; compare canary against a control or concurrent baseline whenever possible.
 
-Một chỉ số đơn lẻ có thể gây kết luận sai. Ví dụ tỷ lệ lỗi thấp nhưng chỉ có vài request; hoặc latency tổng tốt trong khi một khu vực canary đang suy giảm. Đặt yêu cầu về số mẫu, cửa sổ quan sát và phân nhóm trước khi rollout.
+A single metric can mislead. For instance, error rate looks low with only a few requests; or aggregate latency looks fine while one canary region degrades. Define sample size, observation window, and segmentation requirements before rollout.
 
-## 10. Thiết kế telemetry để so sánh canary và phiên bản ổn định
+## 10. Designing Telemetry to Compare Canary and Stable Versions
 
-Canary chỉ hữu ích nếu có thể phân biệt hành vi của từng nhóm. Telemetry nên ghi nhận:
+Canary is only useful if each group's behavior can be distinguished. Telemetry should record:
 
-- Application version, build ID hoặc image digest.
-- Deployment ring, region, tenant hoặc cohort.
-- Feature flag key và trạng thái đã đánh giá (không ghi dữ liệu nhạy cảm).
-- Request ID, trace ID và service dependency.
-- Latency, error rate, throughput và saturation.
-- Business outcome như giao dịch hoàn tất, hủy, hoàn tiền hoặc xử lý trùng.
-- Crash, exception, queue lag và retry.
-- Thời điểm bắt đầu/kết thúc từng vòng rollout.
+- Application version, build ID, or image digest.
+- Deployment ring, region, tenant, or cohort.
+- Feature flag key and evaluated state (without logging sensitive data).
+- Request ID, trace ID, and service dependencies.
+- Latency, error rate, throughput, and saturation.
+- Business outcomes such as completed, canceled, refunded, or duplicate transactions.
+- Crashes, exceptions, queue lag, and retries.
+- Start/end timestamps of each rollout ring.
 
-Cần bảo đảm nhãn telemetry có cardinality phù hợp. Không gắn user ID duy nhất làm label metric nếu điều đó tạo số lượng chuỗi quá lớn hoặc vi phạm quyền riêng tư. Có thể dùng cohort hoặc dimension được kiểm soát; thông tin chi tiết truy vết nên nằm trong log/trace có quyền truy cập phù hợp.
+Ensure telemetry labels have manageable cardinality. Never attach unique user IDs as metric labels if doing so creates excessive time series or violates privacy. Use controlled cohorts or dimensions; detailed trace identifiers belong in logs/traces with appropriate access controls.
 
-Khi so sánh, kiểm tra hai nhóm có workload và điều kiện tương đương không. Nếu canary chỉ nhận request nhẹ hoặc người dùng nội bộ, số liệu có thể không đại diện cho toàn bộ khách hàng. Có thể bổ sung synthetic test, replay dữ liệu đã được bảo vệ hoặc mở rộng cohort theo từng bước.
+When comparing groups, verify both share equivalent workloads and conditions. If canary receives only light requests or internal users, metrics may not represent all customers. Supplement with synthetic tests, protected data replays, or incremental cohort expansion.
 
-## 11. Kiểm thử feature flag và các tổ hợp cấu hình
+## 11. Testing Feature Flags and Configuration Combinations
 
-Feature flag tạo thêm trạng thái có thể ảnh hưởng hành vi. Nhóm cần kiểm tra cả đường bật, đường tắt và chuyển trạng thái.
+Feature flags introduce extra states that affect behavior. Teams must test the on path, off path, and state transitions.
 
-Các kịch bản nên xem xét:
+Scenarios to consider:
 
-- Flag tắt: hành vi cũ vẫn hoạt động đúng.
-- Flag bật: chức năng mới hoạt động đúng.
-- Flag thay đổi khi ứng dụng đang chạy: cấu hình được cập nhật theo chính sách.
-- Flag service không truy cập được: fallback có xác định và an toàn.
-- Cache flag cũ: thời gian hiệu lực và invalidation đúng.
-- Người dùng hoặc tenant không đủ điều kiện: không được kích hoạt.
-- Nhiều flag tương tác: tổ hợp được hỗ trợ không tạo hành vi sai.
-- Kill switch: có thể tắt trong thời gian phù hợp và không làm mất dữ liệu.
-- Flag ở backend và frontend: quyết định nhất quán, backend vẫn bảo vệ quyền.
-- Rollback phiên bản: flag và schema vẫn tương thích với mã cũ.
+- Flag off: legacy behavior continues working properly.
+- Flag on: new functionality works properly.
+- Flag toggled while running: configuration updates per policy.
+- Flag service unreachable: fallback is deterministic and safe.
+- Stale flag cache: TTL and invalidation behave properly.
+- Ineligible user or tenant: feature stays inactive.
+- Multiple interacting flags: supported combinations produce no broken behavior.
+- Kill switch: disables cleanly in acceptable time without data loss.
+- Backend and frontend flags: consistent decisions, backend still enforces permissions.
+- Version rollback: flags and schemas remain compatible with legacy code.
 
-Không cần kiểm thử mọi tổ hợp nếu số flag lớn. Ưu tiên tổ hợp ảnh hưởng luồng quan trọng, quyền truy cập, dữ liệu và các cờ phụ thuộc nhau. Duy trì danh sách tổ hợp được hỗ trợ và loại bỏ flag hết hạn để tránh bùng nổ trạng thái.
+You need not test every combination if flag counts are large. Prioritize combinations affecting critical flows, access controls, data, and interdependent flags. Maintain a list of supported combinations and retire expired flags to prevent state explosion.
 
-## 12. Quản lý vòng đời feature flag
+## 12. Managing the Feature Flag Lifecycle
 
-Flag tạm thời nếu tồn tại lâu sẽ trở thành nợ kỹ thuật và làm mã khó hiểu.
+Temporary flags lingering too long become technical debt and obscure code behavior.
 
-Mỗi flag nên có metadata:
+Each flag should carry metadata:
 
-- Tên và mô tả mục đích.
-- Loại flag: release, experiment, operational hoặc loại khác.
-- Chủ sở hữu kỹ thuật và chủ sở hữu sản phẩm.
-- Giá trị mặc định và hành vi fallback.
-- Đối tượng được bật và quy tắc phân nhóm.
-- Ngày tạo, ngày xem xét và điều kiện loại bỏ.
-- Quan hệ phụ thuộc với flag khác.
-- Hành động khi flag service không sẵn sàng.
+- Name and purpose description.
+- Flag type: release, experiment, operational, or other.
+- Technical owner and product owner.
+- Default value and fallback behavior.
+- Target audiences and segmentation rules.
+- Creation date, review date, and removal criteria.
+- Dependencies on other flags.
+- Behavior when the flag service is unavailable.
 
-Sau khi rollout hoàn tất, nhóm cần quyết định giữ flag như một cấu hình vận hành lâu dài hay loại bỏ nó. Với release flag tạm thời, tạo công việc dọn mã và kiểm thử trạng thái cuối. Với operational flag hoặc kill switch cần giữ lâu dài, tài liệu hóa người được phép thay đổi và cách diễn tập.
+Once rollout completes, decide whether to retain the flag as a long-term operational setting or remove it. For temporary release flags, schedule code cleanup tasks and test the final state. For long-lived operational flags or kill switches, document authorized changers and drill procedures.
 
-Không để flag mặc định bật trong production mà không có quyết định rõ. Kiểm tra trạng thái mặc định trong mọi môi trường và bảo đảm cấu hình không bị thay đổi bởi người không có quyền.
+Do not leave a flag enabled by default in production without an explicit decision. Check default states across all environments and prevent unauthorized configuration changes.
 
-## 13. Phối hợp vai trò và truyền thông trong rollout
+## 13. Coordinating Roles and Communication During Rollout
 
-Rollout liên quan đến nhiều nhóm. Cần xác định ai điều phối, ai quan sát, ai có quyền tăng phạm vi và ai quyết định rollback.
+Rollouts involve multiple teams. Clarify who coordinates, who observes, who holds authority to expand scope, and who decides rollback.
 
-Một phân công điển hình:
+A typical division of duties:
 
-| Vai trò | Nhiệm vụ trong rollout |
+| Role | Rollout Responsibilities |
 |---|---|
-| Release manager / rollout lead | Điều phối lịch, trạng thái, quyết định theo kế hoạch và thông tin liên lạc |
-| Product owner | Xác nhận cohort, trải nghiệm, mức chấp nhận và ưu tiên nghiệp vụ |
-| Development / service owner | Chịu trách nhiệm artifact, tính tương thích và xử lý lỗi mã |
-| QA lead / test engineer | Xác minh gate, smoke test, kết quả theo cohort và bằng chứng |
-| Platform / DevOps | Điều phối deploy, routing, cấu hình, capacity và rollback kỹ thuật |
-| SRE / Operations | Theo dõi health, SLI/SLO, cảnh báo, runbook và phục hồi |
-| Security | Đánh giá rủi ro, quyền, secret và phát hiện bảo mật |
-| Support / Customer success | Theo dõi phản hồi khách hàng và chuyển thông tin tác động |
-| Risk owner / approver | Chấp nhận ngoại lệ hoặc quyết định trong phạm vi thẩm quyền |
+| Release manager / rollout lead | Coordinates schedule, status, planned decisions, and communications |
+| Product owner | Confirms cohorts, user experience, acceptance level, and business priorities |
+| Development / service owner | Owns artifact, compatibility, and code defect remediation |
+| QA lead / test engineer | Verifies gates, smoke tests, per-cohort results, and evidence |
+| Platform / DevOps | Orchestrates deployment, routing, configuration, capacity, and technical rollback |
+| SRE / Operations | Monitors health, SLIs/SLOs, alerts, runbooks, and recovery |
+| Security | Assesses risks, permissions, secrets, and security findings |
+| Support / Customer success | Monitors customer feedback and escalates impact info |
+| Risk owner / approver | Accepts exceptions or makes decisions within authority |
 
-Trước rollout, công bố thời gian, phạm vi, kênh theo dõi, người trực và điều kiện dừng. Trong rollout, cập nhật mỗi lần tăng hoặc thay đổi trạng thái. Sau rollout, gửi kết quả, rủi ro còn lại và hành động tiếp theo.
+Before rollout, announce timing, scope, monitoring channels, on-call personnel, and stop conditions. During rollout, broadcast updates on every expansion or status change. After rollout, share results, residual risks, and follow-up actions.
 
-Không nên để quyết định rollback phụ thuộc vào một người không có mặt trong cửa sổ phát hành. Cần chỉ định người thay thế và quyền dừng khẩn cấp theo chính sách.
+Never let rollback decisions depend on someone absent during the release window. Designate backups and emergency stop authority per policy.
 
-## 14. Xử lý rollback, roll-forward và dữ liệu đã thay đổi
+## 14. Handling Rollback, Roll-Forward, and Altered Data
 
-Rollback là đưa hệ thống về phiên bản hoặc trạng thái trước đó. Roll-forward là triển khai bản sửa mới để xử lý vấn đề. Chọn cách nào phụ thuộc vào loại lỗi và khả năng tương thích dữ liệu.
+Rollback returns the system to a prior version or state. Roll-forward deploys a new fix to address the issue. Choice depends on defect type and data compatibility.
 
-Rollback phù hợp khi:
-- Phiên bản mới gây suy giảm và bản trước vẫn tương thích với trạng thái dữ liệu.
-- Routing có thể chuyển traffic về bản cũ.
-- Feature flag có thể tắt hành vi mới mà không làm mất dữ liệu.
-- Các side effect đã phát sinh có thể được xử lý hoặc đối soát.
+Rollback is suitable when:
+- The new version causes degradation and the prior version remains compatible with data state.
+- Routing can shift traffic back to the old version.
+- Feature flags can turn off new behavior without losing data.
+- Occurred side effects can be handled or reconciled.
 
-Roll-forward có thể phù hợp khi:
-- Schema đã thay đổi theo cách không thể đảo ngược an toàn.
-- Dữ liệu mới đã được tạo và bản cũ không thể xử lý.
-- Bản sửa nhỏ có thể triển khai nhanh hơn rollback.
-- Cần giữ tương thích với client hoặc message đã phát hành.
+Roll-forward may be suitable when:
+- Schemas changed in ways that cannot reverse safely.
+- New data was created that the old version cannot process.
+- A small fix deploys faster than rolling back.
+- Compatibility with already-released clients or messages must be preserved.
 
-Trước rollout, ghi rõ:
-- Điều kiện kích hoạt rollback hoặc roll-forward.
-- Artifact và cấu hình đích.
-- Migration nào có thể đảo ngược và migration nào không.
-- Cách xử lý queue, event, cache và session.
-- Cách đối soát hoặc sửa dữ liệu đã phát sinh.
-- Người quyết định và người thực hiện.
-- Cách xác minh sau phục hồi.
+Before rollout, document:
+- Conditions triggering rollback or roll-forward.
+- Target artifacts and configurations.
+- Which migrations are reversible and which are not.
+- How queues, events, caches, and sessions are handled.
+- How generated data is reconciled or repaired.
+- Decision-makers and executors.
+- Post-recovery verification steps.
 
-Rollback ứng dụng không tự động đảo ngược side effect như email đã gửi, giao dịch đã tạo hoặc message đã tiêu thụ. Với luồng nghiệp vụ quan trọng, cần thiết kế idempotency, compensating action và reconciliation.
+Application rollback does not automatically undo side effects such as sent emails, created transactions, or consumed messages. For critical business flows, design idempotency, compensating actions, and reconciliation.
 
-## 15. Các giới hạn với hệ thống stateful, client lâu dài và thiết bị biên
+## 15. Constraints with Stateful Systems, Long-Lived Clients, and Edge Devices
 
-Một số hệ thống khó rollout từng phần hơn vì trạng thái hoặc client tồn tại lâu.
+Some systems are harder to roll out partially due to long-lived state or clients.
 
-- **Database và stateful service:** cần tương thích schema, backup, replication và kế hoạch migration.
-- **Queue và worker:** phiên bản consumer cũ/mới có thể xử lý message khác nhau; cần schema version và quy tắc tương thích.
-- **WebSocket hoặc session dài:** người dùng có thể tiếp tục kết nối tới phiên bản cũ sau khi routing thay đổi.
-- **Mobile app:** không thể buộc mọi thiết bị cập nhật ngay; backend phải hỗ trợ client cũ trong khoảng thời gian xác định.
-- **IoT/edge:** thiết bị có thể mất kết nối, cập nhật theo đợt và cần cơ chế phục hồi khi update thất bại.
-- **Hệ thống đơn instance:** không có replica để chia traffic; cần cửa sổ bảo trì, standby hoặc phương án blue-green nếu đủ tài nguyên.
-- **Batch và tác vụ dài:** job bắt đầu trên phiên bản cũ có thể kết thúc sau khi phiên bản mới đã triển khai.
+- **Databases and stateful services:** require schema compatibility, backups, replication, and migration plans.
+- **Queues and workers:** old/new consumers may process messages differently; require schema versioning and compatibility rules.
+- **WebSockets or long-lived sessions:** users may remain connected to the old version after routing changes.
+- **Mobile apps:** cannot force every device to update immediately; backend must support older clients for a defined window.
+- **IoT/edge:** devices may disconnect, update in waves, and need recovery when updates fail.
+- **Single-instance systems:** lack replicas to split traffic; require maintenance windows, standby, or blue-green if resources allow.
+- **Batch and long-running jobs:** jobs started on the old version may finish after the new version deploys.
 
-Nếu không có routing hoặc khả năng chạy song song, feature flag có thể giúp điều khiển hành vi sau khi triển khai, nhưng không giải quyết được mọi vấn đề tương thích artifact. Hãy chọn cơ chế phù hợp với giới hạn thật của hệ thống và công bố rõ phần nào không thể rollout dần.
+Without routing or parallel execution capability, feature flags can control behavior post-deployment but cannot resolve every artifact compatibility issue. Choose mechanisms matching real system constraints and explicitly disclose what cannot roll out gradually.
 
-## 16. Ví dụ: canary kết hợp feature flag cho API đặt hàng
+## 16. Example: Canary Combined with Feature Flags for an Order API
 
-Một dịch vụ đặt hàng bổ sung quy trình tính phí vận chuyển mới. Hệ thống có nhiều instance, gateway hỗ trợ routing theo tenant và telemetry gắn version. Nhóm quyết định triển khai artifact theo canary và dùng feature flag để điều khiển logic mới.
+An order service adds a new shipping fee calculation workflow. The system runs multiple instances, the gateway supports tenant-based routing, and telemetry tags versions. The team decides to deploy the artifact via canary and control the new logic with a feature flag.
 
-Kế hoạch:
+Plan:
 
-1. Mở rộng schema theo hướng tương thích với phiên bản hiện tại.
-2. Triển khai artifact mới lên nhóm instance canary, flag vẫn tắt.
-3. Chạy health check, smoke test và xác minh instance cũ/mới cùng đọc ghi dữ liệu đúng.
-4. Chuyển một cohort tenant thử nghiệm vào canary.
-5. Bật flag tính phí mới cho cohort đó.
-6. So sánh tỷ lệ tạo đơn thành công, sai lệch phí, latency, timeout và lỗi theo version/cohort.
-7. Nếu đạt điều kiện và đủ mẫu, mở flag hoặc traffic sang nhóm tiếp theo.
-8. Nếu vượt ngưỡng, tắt flag trước nếu lỗi chỉ thuộc logic mới; chuyển traffic khỏi canary nếu lỗi liên quan artifact hoặc hạ tầng.
-9. Khi rollout hoàn tất, xác minh toàn bộ cohort, dọn release flag tạm và lên lịch loại bỏ cấu trúc cũ khi không còn phiên bản phụ thuộc.
+1. Expand schema compatibly with the current version.
+2. Deploy the new artifact to the canary instance group with the flag off.
+3. Run health checks, smoke tests, and confirm old/new instances read and write data accurately.
+4. Route a pilot tenant cohort to the canary.
+5. Enable the new pricing flag for that cohort.
+6. Compare order creation success rates, fee discrepancies, latency, timeouts, and errors by version/cohort.
+7. If conditions pass and sample size suffices, enable the flag or route traffic for the next group.
+8. If thresholds breach, toggle the flag off first if the defect lies solely in the new logic; route traffic off the canary if the issue involves the artifact or infrastructure.
+9. Once rollout completes, verify all cohorts, clean up the temporary release flag, and schedule removal of legacy structures when no version depends on them.
 
-Ma trận quyết định minh họa:
+Illustrative decision matrix:
 
-| Tín hiệu | Phạm vi lỗi | Hành động ban đầu |
+| Signal | Fault Scope | Initial Action |
 |---|---|---|
-| Phí vận chuyển sai chỉ khi flag bật | Logic tính phí mới | Tắt flag, giữ artifact để điều tra |
-| Lỗi 5xx tăng trên mọi request canary, kể cả flag tắt | Artifact hoặc hạ tầng | Dừng tăng traffic, chuyển routing về bản ổn định |
-| Queue lag tăng khi worker mới nhận message | Tương thích consumer hoặc tải | Tạm dừng rollout worker, kiểm tra schema và năng lực |
-| Latency chỉ tăng ở một vùng | Routing hoặc phụ thuộc vùng | Giữ cohort vùng đó, điều tra theo region |
-| Không đủ request để đánh giá | Thiếu mẫu | Giữ phạm vi, kéo dài quan sát hoặc dùng kiểm tra bổ sung |
+| Incorrect shipping fee only when flag is on | New pricing logic | Disable flag, keep artifact to investigate |
+| 5xx errors rise across all canary requests even with flag off | Artifact or infrastructure | Stop increasing traffic, route back to stable version |
+| Queue lag rises when new worker consumes messages | Consumer compatibility or load | Pause worker rollout, inspect schema and capacity |
+| Latency rises in only one region | Routing or regional dependency | Hold that region's cohort, investigate by region |
+| Insufficient requests to evaluate | Lack of sample size | Hold scope, extend observation, or use supplemental checks |
 
-Các quyết định cần dựa trên ngưỡng đã thống nhất, không áp dụng máy móc bảng minh họa. Với giao dịch đã được tạo bằng logic mới, tắt flag không tự sửa các giao dịch đó; cần đối soát và xử lý theo quy tắc nghiệp vụ.
+Decisions must rely on agreed thresholds rather than applying the illustrative table mechanically. For transactions already created under the new logic, disabling the flag does not fix those records retroactively; reconcile and handle them per business rules.
 
-## 17. Quy trình phối hợp triển khai theo từng phần
+## 17. Partial Rollout Coordination Process
 
-Có thể dùng quy trình sau cho một đợt phát hành:
+Use the following process for a release wave:
 
-1. **Đánh giá khả năng hệ thống:** xác nhận routing, chạy song song, telemetry, flag, migration và rollback.
-2. **Chọn chiến lược:** rolling, blue-green, canary, ring, phased rollout hoặc kết hợp.
-3. **Xác định phạm vi:** chọn cohort, tỷ lệ, khu vực, tenant và thời gian mỗi vòng.
-4. **Chuẩn bị tương thích:** kiểm tra API, schema, event, cache, session và client cũ.
-5. **Thiết kế test và gate:** smoke, contract, regression, security và SLI cần theo dõi.
-6. **Phân công và truyền thông:** chỉ định rollout lead, người quan sát, người quyết định và người thay thế.
-7. **Chuẩn bị phục hồi:** artifact trước, routing, flag, migration và quy trình đối soát.
-8. **Triển khai vòng đầu:** xác minh health và chức năng trong phạm vi giới hạn.
-9. **Đánh giá bằng chứng:** so sánh với control/baseline và quyết định tăng, giữ, dừng hoặc rollback.
-10. **Mở rộng và theo dõi:** lặp lại từng vòng cho đến khi hoàn tất.
-11. **Đóng rollout:** xác nhận trạng thái cuối, dọn flag tạm, ghi nhận ngoại lệ và bài học.
+1. **Assess system capabilities:** confirm routing, parallel execution, telemetry, flags, migrations, and rollback.
+2. **Select strategy:** rolling, blue-green, canary, ring, phased rollout, or a combination.
+3. **Define scope:** choose cohorts, percentages, regions, tenants, and per-ring duration.
+4. **Prepare compatibility:** check APIs, schemas, events, caches, sessions, and legacy clients.
+5. **Design tests and gates:** smoke, contract, regression, security, and SLIs to track.
+6. **Assign roles and communicate:** designate rollout lead, observers, decision-makers, and backups.
+7. **Prepare recovery:** prior artifacts, routing, flags, migrations, and reconciliation procedures.
+8. **Deploy initial ring:** verify health and functionality within the restricted scope.
+9. **Evaluate evidence:** compare against control/baseline and decide to advance, hold, pause, or roll back.
+10. **Expand and monitor:** repeat ring by ring until complete.
+11. **Close rollout:** confirm final state, clean up temporary flags, record exceptions and lessons learned.
 
 ~~~mermaid
 flowchart TD
-    A["Đánh giá khả năng hệ thống"] --> B["Chọn rolling, canary, ring hoặc feature flag"]
-    B --> C["Xác minh tương thích và phương án phục hồi"]
-    C --> D["Triển khai vào phạm vi nhỏ"]
-    D --> E["Smoke test và quan sát telemetry"]
-    E --> F{"Đạt ngưỡng và đủ bằng chứng?"}
-    F -->|Có| G["Tăng cohort hoặc traffic"]
-    G --> H{"Đã hoàn tất rollout?"}
-    H -->|Chưa| E
-    H -->|Rồi| I["Xác nhận release và dọn flag tạm"]
-    F -->|Chưa rõ| J["Giữ phạm vi và thu thập thêm dữ liệu"]
+    A["Assess system capabilities"] --> B["Select rolling, canary, ring, or feature flag"]
+    B --> C["Verify compatibility and recovery plan"]
+    C --> D["Deploy to small scope"]
+    D --> E["Smoke tests and observe telemetry"]
+    E --> F{"Thresholds met and sufficient evidence?"}
+    F -->|Yes| G["Expand cohort or traffic"]
+    G --> H{"Rollout complete?"}
+    H -->|No| E
+    H -->|Yes| I["Confirm release and clean up temp flags"]
+    F -->|Unclear| J["Hold scope and gather more data"]
     J --> E
-    F -->|Không| K["Dừng rollout, tắt flag hoặc rollback"]
-    K --> L["Đối soát dữ liệu và xác minh phục hồi"]
-    L --> M["Điều tra nguyên nhân và lập kế hoạch tiếp tục"]
+    F -->|No| K["Halt rollout, disable flag, or roll back"]
+    K --> L["Reconcile data and verify recovery"]
+    L --> M["Investigate root cause and plan continuation"]
 ~~~
 
-## 18. Checklist trước, trong và sau rollout
+## 18. Pre-, During-, and Post-Rollout Checklist
 
-**Trước rollout**
+**Pre-Rollout**
 
-- Chiến lược được chọn có phù hợp với routing, replica và trạng thái hệ thống không?
-- Phiên bản cũ và mới có tương thích trong giai đoạn chuyển tiếp không?
-- Migration, event, queue, cache và session có kế hoạch rõ không?
-- Cohort hoặc tỷ lệ traffic được xác định và có thể nhận diện không?
-- Telemetry phân biệt được version, region, tenant và trạng thái flag không?
-- Ngưỡng tăng, giữ, dừng và rollback đã được thống nhất chưa?
-- Smoke test, regression và kiểm tra bảo mật có người sở hữu không?
-- Người điều phối, người quyết định, người trực và kênh liên lạc đã rõ chưa?
-- Artifact trước, routing, flag và phương án đối soát đã sẵn sàng chưa?
+- Does the selected strategy fit system routing, replicas, and state?
+- Are old and new versions compatible during transition?
+- Are migrations, events, queues, caches, and sessions clearly planned?
+- Are cohorts or traffic percentages defined and identifiable?
+- Does telemetry distinguish version, region, tenant, and flag state?
+- Are thresholds for advancing, holding, pausing, and rolling back agreed upon?
+- Do smoke tests, regression, and security checks have owners?
+- Are coordinator, decision-maker, on-call, and communication channels clear?
+- Are prior artifacts, routing, flags, and reconciliation plans ready?
 
-**Trong rollout**
+**During Rollout**
 
-- Health và readiness có đạt ở từng vòng không?
-- Traffic thực tế có đúng cohort dự kiến không?
-- SLI và kết quả nghiệp vụ có được so sánh với baseline/control không?
-- Có đủ mẫu và thời gian quan sát để ra quyết định không?
-- Có lỗi mới, cảnh báo bảo mật hoặc suy giảm theo vùng/tenant không?
-- Mỗi quyết định tăng, giữ, dừng hoặc rollback có người xác nhận và ghi lại không?
-- Thay đổi flag có được kiểm tra quyền và ghi audit không?
+- Do health and readiness pass at each ring?
+- Does live traffic hit the intended cohorts accurately?
+- Are SLIs and business outcomes compared against baseline/control?
+- Are sample sizes and observation windows adequate for decisions?
+- Are there new defects, security alerts, or regional/tenant degradations?
+- Does every decision to advance, hold, pause, or roll back have confirmation and a record?
+- Are flag changes permission-checked and audited?
 
-**Sau rollout**
+**Post-Rollout**
 
-- Tất cả cohort có ở trạng thái phiên bản dự kiến không?
-- Các giao dịch và tác vụ đang chạy có hoàn tất đúng không?
-- Có lỗi hoặc dữ liệu cần đối soát sau khi bật tính năng không?
-- Feature flag tạm có chủ sở hữu và kế hoạch loại bỏ không?
-- Schema cũ chỉ được loại bỏ khi không còn consumer phụ thuộc?
-- Runbook, dashboard và tài liệu vận hành đã cập nhật chưa?
-- Kết quả, ngoại lệ và bài học đã được lưu chưa?
+- Are all cohorts on the expected target version?
+- Have in-flight transactions and jobs completed cleanly?
+- Are there errors or data needing reconciliation after enabling features?
+- Do temporary feature flags have owners and removal plans?
+- Are legacy schemas removed only when no dependent consumers remain?
+- Are runbooks, dashboards, and operational docs updated?
+- Are results, exceptions, and lessons archived?
 
-Phối hợp triển khai từng phần, canary hoặc feature flag giúp giảm phạm vi rủi ro và cho phép nhóm học từ tín hiệu thực tế trước khi mở rộng. Hiệu quả phụ thuộc vào khả năng tương thích giữa phiên bản, định tuyến và quan sát theo cohort, quản lý trạng thái và dữ liệu, quyền quyết định rõ ràng cùng phương án phục hồi đã được kiểm tra. Khi chiến lược được chọn theo năng lực thật của hệ thống và mỗi bước rollout có tiêu chí bằng chứng cụ thể, nhóm có thể phát hành có kiểm soát mà vẫn giữ được chất lượng và tính liên tục của dịch vụ.
-
+Coordinating partial rollouts, canary releases, or feature flags reduces risk blast radius and lets teams learn from live signals before expanding. Effectiveness hinges on cross-version compatibility, cohort-level routing and observability, state and data management, clear decision authority, and pre-tested recovery options. When strategies match actual system capabilities and each rollout step uses concrete evidence criteria, teams can release under control while preserving service quality and continuity.

@@ -1,46 +1,46 @@
-# Phân quyền method và endpoint quản trị
+# Method and Administrative Endpoint Authorization
 
-Một API có thể xác thực người gọi chính xác nhưng vẫn cho phép họ thực hiện hành động vượt quyền nếu server chỉ kiểm tra đăng nhập hoặc chỉ ẩn nút chức năng trên giao diện. Đặc biệt, endpoint quản trị thường có khả năng đọc dữ liệu diện rộng, thay đổi cấu hình, quản lý tài khoản, cấp quyền hoặc thực hiện thao tác có ảnh hưởng lớn. Vì vậy, cần kiểm soát quyền ở cả **HTTP method/endpoint** và **method nghiệp vụ phía server**.
+An API can authenticate the caller accurately yet still allow them to perform unauthorized actions if the server only checks login or merely hides feature buttons in the UI. In particular, administrative endpoints often have the ability to read broad data, change configurations, manage accounts, grant permissions, or execute high-impact operations. Therefore, authorization controls must be enforced on both the **HTTP method/endpoint** and the **server-side business method**.
 
-Trong phạm vi `SECURITY_API_SECURITY`, phân quyền phải được thiết kế theo từng endpoint, đối tượng dữ liệu và luồng nghiệp vụ. Một quyền như `admin:access` hoặc vai trò `ADMIN` không nên trở thành giấy phép chung cho mọi thao tác quản trị. API cần xác định rõ actor được gọi action nào, trên nhóm tài nguyên nào, trong tenant nào và ở trạng thái nghiệp vụ nào.
+Within the scope of `SECURITY_API_SECURITY`, authorization must be designed per endpoint, data object, and business flow. A permission like `admin:access` or a role like `ADMIN` should not become a blanket license for every administrative operation. The API must clearly determine which action an actor may call, on which group of resources, in which tenant, and in which business state.
 
-## 1. Authentication và function authorization là hai quyết định khác nhau
+## 1. Authentication and function authorization are two distinct decisions
 
-Authentication trả lời câu hỏi danh tính của caller là ai. Function authorization trả lời caller có được phép thực hiện chức năng cụ thể hay không.
+Authentication answers who the caller is. Function authorization answers whether the caller is allowed to perform a specific function.
 
-Ví dụ, một nhân viên đã đăng nhập có thể được phép xem danh sách đơn hàng nhưng không được hoàn tiền. Một service account có thể gọi API đồng bộ kho nhưng không được tạo tài khoản quản trị. Một quản trị viên tenant có thể quản lý người dùng trong tenant của mình nhưng không được thay đổi cấu hình toàn hệ thống.
+For example, a logged-in employee may be allowed to view the order list but not issue refunds. A service account may call an inventory sync API but must not create administrative accounts. A tenant administrator may manage users within their own tenant but must not alter system-wide configuration.
 
-Do đó, kiểm tra `authenticated()` chỉ chứng minh request có principal hợp lệ. Nó không thay thế kiểm tra quyền như `orders:read`, `orders:refund`, `users:disable` hoặc `system:config:update`.
+Consequently, checking `authenticated()` only proves that the request has a valid principal. It does not replace checking permissions such as `orders:read`, `orders:refund`, `users:disable`, or `system:config:update`.
 
-| Lớp kiểm soát | Câu hỏi | Ví dụ |
+| Control layer | Question | Example |
 |---|---|---|
-| Authentication | Ai đang gọi? | User, service account hoặc client đã xác thực |
-| Function authorization | Được gọi chức năng nào? | Được phép `invoice:approve` |
-| Object authorization | Được thao tác trên bản ghi nào? | Chỉ hóa đơn thuộc tenant được phân công |
-| Property authorization | Được đọc/sửa field nào? | Được sửa `displayName`, không được sửa `role` |
-| Workflow authorization | Được thực hiện lúc nào? | Chỉ capture payment sau khi order đã approved |
+| Authentication | Who is calling? | Authenticated user, service account, or client |
+| Function authorization | Which function can be invoked? | Allowed to call `invoice:approve` |
+| Object authorization | Which record can be operated on? | Only invoices belonging to the assigned tenant |
+| Property authorization | Which fields can be read/modified? | Allowed to edit `displayName`, not `role` |
+| Workflow authorization | When can it be performed? | Only capture payment after the order is approved |
 
-Các lớp này phải phối hợp. Có quyền gọi `invoice:approve` không có nghĩa actor được duyệt mọi hóa đơn; có quyền truy cập endpoint quản trị cũng không có nghĩa mọi field trong response đều được phép xem.
+These layers must work together. Having permission to call `invoice:approve` does not mean the actor can approve every invoice; having access to an administrative endpoint does not mean every field in the response is permitted to be viewed.
 
-## 2. Ánh xạ HTTP method sang quyền nghiệp vụ
+## 2. Mapping HTTP methods to business permissions
 
-HTTP method mô tả loại thao tác ở tầng giao thức. API thường dùng các method sau:
+HTTP methods describe the type of operation at the protocol layer. APIs commonly use the following methods:
 
-| HTTP method | Ý nghĩa thường gặp | Quyền nghiệp vụ có thể ánh xạ |
+| HTTP method | Common meaning | Potential business permission mapping |
 |---|---|---|
-| `GET` | Đọc representation | `resource:read` |
-| `HEAD` | Đọc metadata/headers của representation | Thường cùng quyền đọc với `GET` |
-| `POST` | Tạo tài nguyên hoặc thực hiện command | `resource:create` hoặc quyền action cụ thể |
-| `PUT` | Thay thế representation | `resource:update` |
-| `PATCH` | Cập nhật một phần representation | `resource:update` và quyền trên từng field |
-| `DELETE` | Xóa hoặc vô hiệu hóa tài nguyên | `resource:delete` hoặc `resource:disable` |
-| `OPTIONS` | Khám phá khả năng giao tiếp/preflight CORS | Không phải quyền đọc/sửa dữ liệu |
+| `GET` | Read a representation | `resource:read` |
+| `HEAD` | Read metadata/headers of a representation | Usually the same read permission as `GET` |
+| `POST` | Create a resource or execute a command | `resource:create` or a specific action permission |
+| `PUT` | Replace a representation | `resource:update` |
+| `PATCH` | Partially update a representation | `resource:update` plus per-field permissions |
+| `DELETE` | Delete or disable a resource | `resource:delete` or `resource:disable` |
+| `OPTIONS` | Discover communication capabilities / CORS preflight | Not a permission to read/modify data |
 
-Đây là ánh xạ tham khảo, không phải quy tắc cứng. `POST` có thể thực hiện nhiều action khác nhau như `approve`, `refund`, `revoke`, `rotate-key` hoặc `export`; không nên gộp tất cả vào quyền `resource:create`. Tương tự, `DELETE` có thể là thao tác thu hồi mềm, hủy giao dịch hoặc xóa vĩnh viễn với mức rủi ro khác nhau.
+This is a reference mapping, not a rigid rule. `POST` can execute many different actions such as `approve`, `refund`, `revoke`, `rotate-key`, or `export`; do not bundle all of them into `resource:create`. Similarly, `DELETE` can be a soft revocation, transaction cancellation, or permanent deletion with different risk levels.
 
-### 2.1. Phân quyền theo action cụ thể
+### 2.1. Authorizing by specific action
 
-Với API nghiệp vụ, tên quyền nên phản ánh hành động mà người dùng hiểu được:
+For business APIs, permission names should reflect actions that users understand:
 
 ```text
 orders:read
@@ -57,102 +57,102 @@ system:config:read
 system:config:update
 ```
 
-Một endpoint `POST /api/orders/{id}/refund` có thể yêu cầu `orders:refund`; không nên chỉ yêu cầu `orders:write` nếu quyền đó bao gồm nhiều hành động không tương đương. Quyền càng cụ thể thì càng dễ review, audit và cấp theo nguyên tắc least privilege.
+An endpoint `POST /api/orders/{id}/refund` may require `orders:refund`; it should not require only `orders:write` if that permission covers multiple non-equivalent actions. The more specific the permission, the easier it is to review, audit, and grant under least privilege.
 
-### 2.2. Không suy quyền chỉ từ method
+### 2.2. Do not infer permissions solely from the method
 
-Không phải mọi `POST` đều là tạo mới và không phải mọi `GET` đều vô hại. Ví dụ:
+Not every `POST` is a creation and not every `GET` is harmless. For example:
 
-- `POST /api/invoices/{id}/approve` là command phê duyệt.
-- `POST /api/payments/{id}/refund` có thể làm phát sinh chuyển tiền.
-- `GET /api/admin/export` có thể trả về dữ liệu cá nhân diện rộng.
-- `GET /api/reports/run` có thể khởi chạy tác vụ tốn tài nguyên nếu API thiết kế sai ngữ nghĩa.
+- `POST /api/invoices/{id}/approve` is an approval command.
+- `POST /api/payments/{id}/refund` can trigger a money transfer.
+- `GET /api/admin/export` can return extensive personal data.
+- `GET /api/reports/run` can launch a resource-intensive job if the API is designed with improper semantics.
 
-Vì vậy, cần ánh xạ route và method đến quyền nghiệp vụ cụ thể. Không cấp quyền chỉ dựa vào việc request là `GET`, `POST` hay `DELETE`.
+Therefore, routes and methods must map to specific business permissions. Do not grant permissions solely because a request is `GET`, `POST`, or `DELETE`.
 
-## 3. Thiết kế ma trận quyền cho endpoint
+## 3. Designing an endpoint permission matrix
 
-Trước khi viết security matcher, hãy lập danh mục endpoint và quyền cần có. Một ma trận cơ bản:
+Before writing security matchers, build a catalog of endpoints and required permissions. A basic matrix:
 
-| Endpoint | Method | Action | Permission | Kiểm tra bổ sung |
+| Endpoint | Method | Action | Permission | Additional checks |
 |---|---|---|---|---|
-| `/api/orders` | `GET` | Liệt kê đơn hàng | `orders:read` | Scope theo tenant, pagination limit |
-| `/api/orders` | `POST` | Tạo đơn hàng | `orders:create` | Validation, quota và owner lấy từ principal |
-| `/api/orders/{id}` | `PATCH` | Cập nhật đơn hàng | `orders:update` | Object ownership và allowlist field |
-| `/api/orders/{id}/cancel` | `POST` | Hủy đơn hàng | `orders:cancel` | Chỉ hủy ở trạng thái cho phép |
-| `/api/payments/{id}/refund` | `POST` | Hoàn tiền | `payments:refund` | Object scope, hạn mức, step-up và idempotency |
-| `/api/admin/users` | `GET` | Liệt kê user quản trị | `admin:users:read` | Tenant/admin scope và lọc field |
-| `/api/admin/users/{id}/disable` | `POST` | Vô hiệu hóa user | `admin:users:disable` | Kiểm tra target, tách nhiệm vụ và audit |
-| `/api/admin/keys/{id}/revoke` | `POST` | Thu hồi API key | `admin:keys:revoke` | Owner, trạng thái key và cache invalidation |
-| `/api/admin/system-config` | `PATCH` | Sửa cấu hình hệ thống | `admin:system-config:update` | Step-up authentication, allowlist và audit |
+| `/api/orders` | `GET` | List orders | `orders:read` | Tenant scope, pagination limit |
+| `/api/orders` | `POST` | Create order | `orders:create` | Validation, quota, and owner taken from principal |
+| `/api/orders/{id}` | `PATCH` | Update order | `orders:update` | Object ownership and field allowlist |
+| `/api/orders/{id}/cancel` | `POST` | Cancel order | `orders:cancel` | Cancel only in permitted states |
+| `/api/payments/{id}/refund` | `POST` | Refund payment | `payments:refund` | Object scope, limit, step-up, and idempotency |
+| `/api/admin/users` | `GET` | List admin users | `admin:users:read` | Tenant/admin scope and field filtering |
+| `/api/admin/users/{id}/disable` | `POST` | Disable user | `admin:users:disable` | Target check, separation of duties, and audit |
+| `/api/admin/keys/{id}/revoke` | `POST` | Revoke API key | `admin:keys:revoke` | Owner, key state, and cache invalidation |
+| `/api/admin/system-config` | `PATCH` | Modify system configuration | `admin:system-config:update` | Step-up authentication, allowlist, and audit |
 
-Ma trận cần được review cùng chủ sở hữu nghiệp vụ. Đối với mỗi endpoint, ghi rõ:
+The matrix must be reviewed with business owners. For each endpoint, clearly document:
 
-- Principal nào được phép gọi: user, service account hay admin.
-- Permission cần có và nguồn cấp permission.
-- Object/tenant scope áp dụng.
-- Field nào có thể đọc hoặc ghi.
-- Trạng thái workflow và điều kiện trước khi thực hiện.
-- Side effect, mức độ nhạy cảm và yêu cầu audit.
+- Which principals are allowed to call it: user, service account, or admin.
+- Required permissions and permission source.
+- Applicable object/tenant scope.
+- Which fields can be read or written.
+- Workflow state and preconditions before execution.
+- Side effects, sensitivity level, and audit requirements.
 
-Nếu endpoint không có trong ma trận hoặc chưa có policy rõ ràng, mặc định từ chối cho đến khi được phân loại. Đây là cách tránh endpoint mới vô tình kế thừa quyền quá rộng từ matcher tổng quát.
+If an endpoint is not in the matrix or lacks a clear policy, deny by default until classified. This prevents new endpoints from accidentally inheriting overly broad permissions from a catch-all matcher.
 
-## 4. Bảo vệ endpoint quản trị
+## 4. Protecting administrative endpoints
 
-Endpoint quản trị thường có blast radius lớn. Một lỗi phân quyền nhỏ có thể cho phép attacker tạo admin mới, tắt tài khoản, đọc dữ liệu của nhiều tenant, thay cấu hình bảo mật hoặc thu hồi credential của workload.
+Administrative endpoints typically have a large blast radius. A small authorization flaw can allow an attacker to create a new admin, disable accounts, read data across multiple tenants, alter security configurations, or revoke workload credentials.
 
-### 4.1. Tách quyền quản trị theo chức năng
+### 4.1. Separating administrative permissions by function
 
-Không nên dùng một quyền `ADMIN` duy nhất cho mọi thao tác. Có thể chia thành:
+Do not use a single `ADMIN` permission for all operations. It can be divided into:
 
-| Permission | Phạm vi |
+| Permission | Scope |
 |---|---|
-| `admin:users:read` | Xem metadata tài khoản trong phạm vi được quản lý |
-| `admin:users:create` | Tạo tài khoản theo chính sách |
-| `admin:users:disable` | Vô hiệu hóa tài khoản |
-| `admin:users:role:assign` | Gán hoặc thu hồi vai trò |
-| `admin:keys:create` | Phát hành API key |
-| `admin:keys:revoke` | Thu hồi API key |
-| `admin:audit:read` | Xem audit log trong phạm vi |
-| `admin:system-config:update` | Thay đổi cấu hình hệ thống |
+| `admin:users:read` | View account metadata within the managed scope |
+| `admin:users:create` | Create accounts according to policy |
+| `admin:users:disable` | Disable accounts |
+| `admin:users:role:assign` | Assign or revoke roles |
+| `admin:keys:create` | Issue API keys |
+| `admin:keys:revoke` | Revoke API keys |
+| `admin:audit:read` | View audit logs within scope |
+| `admin:system-config:update` | Modify system configuration |
 
-Các permission có thể được nhóm thành role để thuận tiện cấp phát, nhưng quyết định cuối cùng ở API vẫn nên dựa trên quyền cụ thể và phạm vi tài nguyên. Một role `TENANT_ADMIN` không tự động có quyền trên tenant khác hoặc trên cấu hình toàn hệ thống.
+Permissions can be grouped into roles for convenient assignment, but the final decision at the API should still rely on specific permissions and resource scope. A `TENANT_ADMIN` role does not automatically confer rights over other tenants or system-wide configuration.
 
-### 4.2. Tách tenant administration và platform administration
+### 4.2. Separating tenant administration and platform administration
 
-Hệ thống multi-tenant cần phân biệt quản trị một tenant với quản trị toàn nền tảng:
+Multi-tenant systems must distinguish administering a single tenant from administering the entire platform:
 
-- **Tenant administrator:** quản lý người dùng, cấu hình và dữ liệu trong tenant được cấp.
-- **Platform administrator:** quản lý chức năng vận hành toàn hệ thống theo quyền được cấp riêng.
-- **Support/operator:** có thể xem thông tin giới hạn để hỗ trợ, nhưng không mặc nhiên được sửa dữ liệu khách hàng.
-- **Service account:** chỉ gọi các endpoint cần cho workload, không được sử dụng endpoint quản trị người dùng nếu không có use case rõ ràng.
+- **Tenant administrator:** manages users, configurations, and data within the assigned tenant.
+- **Platform administrator:** manages platform-wide operational functions under separately granted permissions.
+- **Support/operator:** may view limited information to provide support, but is not allowed by default to modify customer data.
+- **Service account:** calls only endpoints required for the workload; must not use user administration endpoints without a clear use case.
 
-Tenant ID phải được lấy từ principal hoặc context tin cậy của server. Không dùng `tenantId` trong request body làm căn cứ duy nhất để quyết định phạm vi quản trị. Nếu platform administrator cần truy cập xuyên tenant, hành động đó phải có permission rõ ràng, audit đầy đủ và có thể yêu cầu xác minh bổ sung.
+The tenant ID must be obtained from the principal or a trusted server context. Do not use `tenantId` in the request body as the sole basis for determining administrative scope. If a platform administrator needs cross-tenant access, that action must have an explicit permission, full audit logging, and potentially additional verification.
 
-### 4.3. Tăng cường xác thực cho thao tác nhạy cảm
+### 4.3. Strengthening authentication for sensitive operations
 
-Với thao tác như cấp quyền admin, thay signing key, thu hồi API key diện rộng, thay cấu hình network hoặc xuất dữ liệu nhạy cảm, có thể yêu cầu:
+For operations such as granting admin permissions, changing signing keys, revoking API keys broadly, changing network configurations, or exporting sensitive data, you can require:
 
-- MFA hoặc step-up authentication gần thời điểm thao tác.
-- Re-authentication nếu phiên đã tồn tại lâu.
-- Approval bởi người thứ hai theo nguyên tắc dual control.
-- Giới hạn phạm vi, số lượng và thời gian hiệu lực của thao tác.
-- Idempotency key để tránh thực hiện trùng khi client retry.
-- Audit event ghi actor, target, action, lý do và kết quả.
+- MFA or step-up authentication close to the time of the operation.
+- Re-authentication if the session has existed for a long time.
+- Approval by a second person under the dual control principle.
+- Limits on scope, quantity, and validity duration of the operation.
+- Idempotency keys to avoid duplicate execution when clients retry.
+- Audit events recording actor, target, action, reason, and outcome.
 
-Các kiểm soát này bổ sung cho function authorization. MFA thành công không có nghĩa actor được phép thực hiện mọi chức năng quản trị.
+These controls supplement function authorization. Successful MFA does not mean the actor is allowed to perform every administrative function.
 
-### 4.4. Bảo vệ management plane
+### 4.4. Protecting the management plane
 
-Nếu kiến trúc có management plane riêng, hãy tách endpoint quản trị khỏi API công khai bằng host, gateway, network segment hoặc security chain phù hợp. Có thể bổ sung private network, VPN, mTLS, IP allowlist hoặc workload identity.
+If the architecture has a separate management plane, separate administrative endpoints from public APIs using an appropriate host, gateway, network segment, or security chain. You can supplement this with private networks, VPNs, mTLS, IP allowlists, or workload identities.
 
-Kiểm soát mạng chỉ là lớp bổ sung. Một request đến từ mạng nội bộ vẫn phải xác thực và phân quyền. Không mặc định mọi request từ IP nội bộ đều là admin; môi trường cloud, proxy, NAT và workload bị xâm nhập đều có thể làm giả cảm giác tin cậy này.
+Network controls are only an additional layer. A request arriving from an internal network still requires authentication and authorization. Do not assume every request from an internal IP is an admin; cloud environments, proxies, NAT, and compromised workloads can all defeat this false sense of trust.
 
-## 5. Phân quyền ở HTTP request layer
+## 5. Authorization at the HTTP request layer
 
-Tầng HTTP là nơi đầu tiên có thể chặn request theo route và method. Đây là lớp phù hợp để áp dụng permission tổng quát trước khi request vào controller.
+The HTTP layer is the first place where requests can be blocked by route and method. It is the appropriate layer for applying broad permissions before a request reaches a controller.
 
-Ví dụ minh họa với Spring Security:
+Illustrative example with Spring Security:
 
 ```java
 @Configuration
@@ -184,38 +184,38 @@ class ApiSecurityConfiguration {
 }
 ```
 
-Đây là ví dụ về cách tổ chức matcher theo method. Trong hệ thống thực tế, nên dùng permission cụ thể hơn theo từng nhóm endpoint thay vì một quyền chung như `admin:command`. Các matcher cụ thể phải được đặt trước matcher fallback; `/api/admin/**` cuối cùng dùng `denyAll()` để method hoặc route chưa được khai báo không tự động được phép chỉ vì caller đã đăng nhập.
+This is an example of organizing matchers by method. In production systems, use more specific permissions per endpoint group rather than a generic permission like `admin:command`. Specific matchers must be placed before fallback matchers; `/api/admin/**` at the end uses `denyAll()` so that undeclared methods or routes are not automatically permitted simply because the caller is logged in.
 
-Ví dụ này cũng cần cấu hình authentication mechanism, CORS, CSRF và session theo loại client của ứng dụng. Không sao chép nguyên trạng cấu hình vào production nếu chưa xác định các yếu tố đó.
+This example also requires configuring the authentication mechanism, CORS, CSRF, and sessions according to the application's client types. Do not copy this configuration verbatim into production without determining those factors.
 
-### 5.1. Vì sao cần fallback denyAll cho admin route?
+### 5.1. Why is a denyAll fallback needed for admin routes?
 
-Giả sử hôm nay có các matcher cho GET và POST. Tháng sau developer thêm endpoint `PATCH /api/admin/tenants/{id}/limits` nhưng quên thêm rule. Nếu cấu hình cuối cùng chỉ là `anyRequest().authenticated()`, một user đã đăng nhập có thể đi qua lớp request authorization.
+Suppose today there are matchers for GET and POST. Next month a developer adds `PATCH /api/admin/tenants/{id}/limits` but forgets to add a rule. If the final configuration is only `anyRequest().authenticated()`, any logged-in user can pass through the request authorization layer.
 
-Fallback `denyAll()` trong vùng admin giúp endpoint/method chưa được phân loại bị từ chối. Khi bổ sung chức năng mới, developer phải khai báo permission rõ ràng trước khi endpoint hoạt động.
+A `denyAll()` fallback within the admin area ensures unclassified endpoints/methods are rejected. When adding new features, developers must explicitly declare permissions before the endpoint becomes active.
 
-### 5.2. HEAD, OPTIONS và method override
+### 5.2. HEAD, OPTIONS, and method override
 
-Không bỏ qua các method ít được chú ý:
+Do not overlook less-noticed methods:
 
-- `HEAD` thường tương đương `GET` nhưng chỉ trả headers. Nếu headers chứa metadata nhạy cảm, vẫn cần quyền đọc tương ứng.
-- `OPTIONS` thường được dùng cho CORS preflight. Cấu hình CORS cần cho phép preflight hợp lệ mà không vô tình cho phép đọc hoặc thay đổi dữ liệu.
-- Một số framework/proxy hỗ trợ `X-HTTP-Method-Override` hoặc `_method`. Nếu bật, phải xác định method hiệu lực trước khi phân quyền; nếu không cần, nên tắt để giảm khác biệt giữa method mà gateway kiểm tra và method mà ứng dụng thực thi.
-- WebDAV hoặc method mở rộng cần được phân loại rõ; không để method lạ đi vào handler có quyền rộng.
+- `HEAD` is typically equivalent to `GET` but returns only headers. If headers contain sensitive metadata, the corresponding read permission is still required.
+- `OPTIONS` is typically used for CORS preflight. CORS configuration must allow valid preflights without inadvertently allowing data reads or modifications.
+- Some frameworks/proxies support `X-HTTP-Method-Override` or `_method`. If enabled, determine the effective method before authorization; if unneeded, disable it to reduce discrepancies between the method the gateway checks and the method the application executes.
+- WebDAV or extended methods must be clearly classified; do not let unfamiliar methods hit handlers with broad permissions.
 
-CORS không phải authorization. CORS chủ yếu kiểm soát việc trình duyệt cho JavaScript ở origin khác đọc response; curl, mobile app hoặc server khác không bị CORS bảo vệ. Một request bị CORS chặn ở browser vẫn có thể được gửi trực tiếp đến API.
+CORS is not authorization. CORS primarily controls whether browsers allow JavaScript on another origin to read responses; curl, mobile apps, or other servers are not restricted by CORS. A request blocked by CORS in a browser can still be sent directly to the API.
 
-### 5.3. HTTP method không thay thế kiểm tra trong service
+### 5.3. HTTP methods do not replace checks inside services
 
-Request matcher có thể kiểm tra quyền tổng quát theo route, nhưng service phải kiểm tra quyền trên object và điều kiện nghiệp vụ. Ví dụ `orders:update` không chứng minh actor được sửa đơn hàng cụ thể; `admin:users:disable` không cho phép vô hiệu hóa tài khoản thuộc platform khác.
+Request matchers can check broad permissions by route, but services must check object permissions and business conditions. For example, `orders:update` does not prove the actor can modify a specific order; `admin:users:disable` does not allow disabling an account belonging to another platform.
 
-Tách hai lớp giúp giảm rủi ro khi cùng một service method được gọi từ REST controller, GraphQL resolver, scheduled job hoặc message consumer. Mỗi đường gọi cần có principal/service identity và policy phù hợp.
+Separating these two layers reduces risk when the same service method is called from a REST controller, GraphQL resolver, scheduled job, or message consumer. Each call path needs an appropriate principal/service identity and policy.
 
-## 6. Phân quyền ở method nghiệp vụ
+## 6. Authorization at business methods
 
-Method-level authorization bảo vệ chức năng tại nơi thực hiện nghiệp vụ. Nó hữu ích khi nhiều controller hoặc entry point gọi chung một service method.
+Method-level authorization protects functions where business logic executes. It is useful when multiple controllers or entry points invoke a shared service method.
 
-Ví dụ:
+Example:
 
 ```java
 @Service
@@ -235,11 +235,11 @@ public class AdminUserService {
 }
 ```
 
-`@PreAuthorize` kiểm tra quyền gọi chức năng. Truy vấn theo tenant và `adminPolicy` kiểm tra phạm vi object và quy tắc cụ thể. Service không lấy tenant tùy ý từ client. Nếu actor có thể disable một số loại user nhưng không được disable platform owner, policy phải thể hiện rõ ngoại lệ đó.
+`@PreAuthorize` checks the permission to invoke the function. Querying by tenant and `adminPolicy` verify object scope and specific rules. The service does not accept an arbitrary tenant from the client. If an actor can disable certain user types but cannot disable a platform owner, the policy must explicitly express that exception.
 
-### 6.1. Bật method security
+### 6.1. Enabling method security
 
-Với Spring Security, cần bật method security bằng `@EnableMethodSecurity` ở cấu hình phù hợp:
+With Spring Security, method security must be enabled with `@EnableMethodSecurity` in the appropriate configuration:
 
 ```java
 @Configuration
@@ -248,68 +248,68 @@ class MethodSecurityConfiguration {
 }
 ```
 
-Nếu chưa bật method security, annotation `@PreAuthorize` có thể không được thực thi như mong đợi. Cần có integration test chứng minh một caller thiếu authority thực sự bị chặn khi gọi service qua Spring proxy.
+If method security is not enabled, `@PreAuthorize` annotations may not be enforced as expected. Integration tests are needed to prove that a caller lacking the authority is actually blocked when calling the service through the Spring proxy.
 
-### 6.2. Những giới hạn của proxy-based method security
+### 6.2. Limitations of proxy-based method security
 
-Trong cấu hình Spring proxy thông thường, method security được áp dụng khi lời gọi đi qua proxy. Một số lỗi thường gặp:
+In standard Spring proxy configurations, method security is applied when calls pass through the proxy. Common pitfalls include:
 
-- **Self-invocation:** method trong cùng object gọi trực tiếp method khác có `@PreAuthorize`; lời gọi nội bộ có thể không đi qua proxy nên annotation không chạy.
-- **Visibility:** method private hoặc cách gọi không được proxy hỗ trợ có thể không được bảo vệ như kỳ vọng, tùy loại proxy và phiên bản framework.
-- **Tạo object thủ công:** service được tạo bằng `new` thay vì dependency injection nên không có security proxy.
-- **Async/background:** công việc chạy ở thread khác có thể không mang SecurityContext; không mặc định principal của request ban đầu tự xuất hiện ở worker.
-- **Test gọi trực tiếp:** unit test tạo service bằng constructor có thể bỏ qua toàn bộ method security.
+- **Self-invocation:** a method in the same object directly calls another method annotated with `@PreAuthorize`; internal calls may not go through the proxy, so the annotation does not execute.
+- **Visibility:** private methods or invocation styles unsupported by the proxy may not be protected as expected, depending on proxy type and framework version.
+- **Manual object instantiation:** services created with `new` instead of dependency injection lack a security proxy.
+- **Async/background:** work running on another thread may not carry the `SecurityContext`; do not assume the original request's principal automatically appears in workers.
+- **Tests calling directly:** unit tests instantiating services via constructors can bypass method security entirely.
 
-Giải pháp là tổ chức service boundary rõ, gọi qua bean được quản lý, kiểm tra principal/context khi chuyển sang async, và test qua application context. Không dựa vào annotation nếu đường thực thi có thể bypass proxy.
+The solution is to organize clear service boundaries, call through managed beans, check principal/context when switching to async, and test through the application context. Do not rely on annotations if execution paths can bypass the proxy.
 
-### 6.3. Không chỉ dựa vào role cấp cao
+### 6.3. Do not rely solely on high-level roles
 
-`hasRole('ADMIN')` thường chỉ kiểm tra một authority tổng quát. Với endpoint quản trị, permission cụ thể giúp dễ phân tách trách nhiệm:
+`hasRole('ADMIN')` usually checks only a general authority. For administrative endpoints, specific permissions make separating responsibilities easier:
 
 ```java
 @PreAuthorize("hasAuthority('admin:keys:revoke')")
 public void revokeApiKey(UUID keyId, CurrentActor actor) {
-    // Kiểm tra tenant/owner, trạng thái key, audit và cache invalidation.
+    // Check tenant/owner, key status, audit, and cache invalidation.
 }
 ```
 
-Nếu tổ chức vẫn dùng role, nên ánh xạ role sang permission ở một nơi được quản trị và kiểm thử. Tránh rải điều kiện `role == ADMIN` trong nhiều controller/service vì policy sẽ khó đồng bộ và khó audit.
+If the organization still uses roles, map roles to permissions in a single governed and tested location. Avoid scattering `role == ADMIN` conditions across multiple controllers/services because policies become hard to synchronize and audit.
 
-## 7. Bảo vệ action quản trị có side effect
+## 7. Protecting administrative actions with side effects
 
-Một số endpoint quản trị có tác động lớn hơn thao tác CRUD thông thường. Cần mô hình hóa action riêng và kiểm tra điều kiện trước khi tạo side effect.
+Some administrative endpoints have greater impact than routine CRUD operations. You must model separate actions and check conditions before creating side effects.
 
-| Action | Rủi ro | Kiểm soát bổ sung |
+| Action | Risk | Additional control |
 |---|---|---|
-| Gán role hoặc quyền admin | Leo thang đặc quyền | Dual control, step-up, cấm tự nâng quyền nếu policy yêu cầu |
-| Disable user | Khóa nhầm hoặc phá vỡ dịch vụ | Kiểm tra target, lý do, audit và quy trình khôi phục |
-| Revoke API key | Gián đoạn integration | Xác định owner, key scope và SLA cache invalidation |
-| Rotate signing key | Làm token hợp lệ bị từ chối hoặc mở cửa cho khóa giả | Quy trình key management, overlap và phê duyệt |
-| Export dữ liệu | Rò rỉ dữ liệu diện rộng | Scope, field filtering, quota, watermark/audit khi phù hợp |
-| Update system config | Thay đổi bảo mật toàn nền tảng | Allowlist field, validation, versioning và rollback |
-| Refund payment | Thất thoát tài chính | Object permission, hạn mức, idempotency và trạng thái workflow |
+| Assign admin role or permissions | Privilege escalation | Dual control, step-up, prohibit self-escalation if policy requires |
+| Disable user | Accidental lockout or service disruption | Target validation, reason, audit, and recovery workflow |
+| Revoke API key | Integration disruption | Determine owner, key scope, and cache invalidation SLA |
+| Rotate signing key | Valid tokens rejected or opening door to forged keys | Key management process, overlap, and approval |
+| Export data | Broad data leakage | Scope, field filtering, quota, and watermark/audit where appropriate |
+| Update system config | Platform-wide security changes | Field allowlist, validation, versioning, and rollback |
+| Refund payment | Financial loss | Object permission, limit, idempotency, and workflow state |
 
-Quyền action phải được kiểm tra trước side effect. Nếu một thao tác gọi service ngoài hoặc publish message, cần bảo đảm quyết định authorization và cập nhật trạng thái có tính nhất quán phù hợp. Một response `403` sau khi đã gửi lệnh thanh toán không thể hoàn tác side effect đó.
+Action permissions must be checked before side effects. If an operation calls an external service or publishes a message, ensure the authorization decision and state update have appropriate consistency. A `403` response after already sending a payment instruction cannot undo that side effect.
 
-### 7.1. Tách nhiệm vụ và dual control
+### 7.1. Separation of duties and dual control
 
-Với thao tác có rủi ro cao, người tạo yêu cầu và người phê duyệt có thể phải là hai actor khác nhau. Policy cần kiểm tra cả hai danh tính và trạng thái phê duyệt; không chỉ kiểm tra người phê duyệt có role admin.
+For high-risk operations, the requester and approver may need to be two different actors. The policy must verify both identities and the approval state; do not check only that the approver has an admin role.
 
-Ví dụ, thao tác thay đổi signing key có thể đi qua các trạng thái `REQUESTED`, `APPROVED`, `SCHEDULED`, `APPLIED` và `VERIFIED`. Mỗi chuyển trạng thái có permission riêng và audit event. Không cho phép gọi trực tiếp endpoint `apply` để bỏ qua bước approve.
+For example, signing key rotation might transition through `REQUESTED`, `APPROVED`, `SCHEDULED`, `APPLIED`, and `VERIFIED`. Each state transition has its own permission and audit event. Do not allow calling an `apply` endpoint directly to bypass the `approve` step.
 
-### 7.2. CSRF và endpoint quản trị dùng cookie
+### 7.2. CSRF and cookie-based administrative endpoints
 
-Nếu browser gửi session cookie tự động, endpoint quản trị có thể chịu rủi ro CSRF. Cần cấu hình CSRF protection phù hợp, SameSite cookie, kiểm tra origin/referer theo kiến trúc và tránh dùng GET cho thao tác thay đổi dữ liệu.
+If browsers automatically send session cookies, administrative endpoints may face CSRF risk. Configure appropriate CSRF protection, `SameSite` cookies, origin/referer checks per architecture, and avoid using `GET` for state-changing operations.
 
-Nếu API dùng bearer token được client chủ động gắn vào header, mô hình CSRF khác với cookie tự động, nhưng vẫn cần bảo vệ token khỏi XSS và rò rỉ. Không tắt CSRF một cách máy móc chỉ vì endpoint trả JSON hoặc có prefix `/api`.
+If the API uses bearer tokens actively attached in headers by the client, the CSRF model differs from automatic cookies, though tokens must still be protected from XSS and leakage. Do not mechanically disable CSRF merely because endpoints return JSON or have an `/api` prefix.
 
-## 8. Quy tắc thiết kế endpoint quản trị an toàn
+## 8. Rules for designing secure administrative endpoints
 
-### 8.1. Đặt route rõ ràng, không dựa vào tên route để bảo vệ
+### 8.1. Define clear routes; do not rely on route names for protection
 
-Prefix `/admin` giúp phân loại và review, nhưng tự nó không tạo bảo mật. Endpoint `POST /api/admin/users/{id}/disable` vẫn phải có authentication, permission, object scope, validation và audit.
+The `/admin` prefix aids classification and review, but by itself provides no security. `POST /api/admin/users/{id}/disable` must still have authentication, permissions, object scope, validation, and auditing.
 
-Tránh các route mơ hồ như:
+Avoid ambiguous routes such as:
 
 ```text
 POST /api/users/{id}/action?action=disable
@@ -317,125 +317,125 @@ POST /api/system/execute
 GET  /api/admin/run?command=export
 ```
 
-Các route command tổng quát dễ gom nhiều hành động có mức rủi ro khác nhau vào một policy. Nên biểu diễn action cụ thể trong route hoặc command type đã được allowlist, sau đó ánh xạ đến permission riêng.
+Generic command routes tend to bundle multiple actions of varying risk under one policy. Express specific actions in the route or an allowlisted command type, then map each to a distinct permission.
 
-### 8.2. Không tin dữ liệu quyền từ request
+### 8.2. Do not trust permission data from the request
 
-Không nhận `role`, `isAdmin`, `permission`, `tenantId` hoặc `actorId` từ body rồi dùng trực tiếp để cấp quyền. Danh tính và authority phải đến từ security context đã xác thực hoặc nguồn quản trị đáng tin cậy. Target ID trong request chỉ là tham chiếu cần kiểm tra.
+Do not accept `role`, `isAdmin`, `permission`, `tenantId`, or `actorId` from the body and use them directly to grant permissions. Identity and authorities must come from the authenticated security context or a trusted administrative source. Target IDs in the request are only references to be verified.
 
-Request DTO cần allowlist field được phép sửa. Ví dụ endpoint thay display name không được bind toàn bộ JSON vào entity user có cả `role`, `enabled`, `tenantId` và `passwordHash`.
+Request DTOs must allowlist modifiable fields. For example, an endpoint updating display names must not bind the entire JSON directly onto a user entity containing `role`, `enabled`, `tenantId`, and `passwordHash`.
 
-### 8.3. Phân trang, export và bulk action
+### 8.3. Pagination, export, and bulk actions
 
-Endpoint quản trị thường có thể trả nhiều bản ghi hoặc tác động nhiều đối tượng. Cần giới hạn:
+Administrative endpoints often return many records or affect multiple objects. Constrain:
 
-- Số phần tử tối đa trong một trang hoặc bulk request.
-- Số lượng object mà một actor có thể xử lý trong một khoảng thời gian.
-- Field được phép export và tenant/data scope.
-- Thời gian chạy, kích thước file và số job đồng thời.
-- Quyền đọc operation status và file kết quả sau khi job bất đồng bộ hoàn tất.
+- Maximum items per page or bulk request.
+- Number of objects an actor can process within a time window.
+- Exportable fields and tenant/data scope.
+- Execution duration, file size, and concurrent job count.
+- Permission to read operation status and result files after an asynchronous job completes.
 
-Với bulk request, kiểm tra quyền cho từng object hoặc thực hiện truy vấn có scope bảo đảm toàn bộ tập phần tử thuộc phạm vi. Không kiểm tra phần tử đầu rồi tin cả danh sách.
+For bulk requests, verify permissions for each object or run a scoped query ensuring the entire set of items falls within scope. Do not check only the first item and trust the rest of the list.
 
-## 9. Kết hợp với gateway và service-to-service
+## 9. Combining with gateways and service-to-service controls
 
-API gateway có thể chặn một số route quản trị, xác minh token, áp dụng rate limit hoặc giới hạn network. Tuy nhiên, gateway thường không có đầy đủ ngữ cảnh về object, field và workflow. Service đích vẫn phải kiểm tra quyền nghiệp vụ.
+An API gateway can block certain administrative routes, verify tokens, apply rate limits, or restrict networks. However, gateways typically lack full context regarding objects, fields, and workflows. Target services must still enforce business authorization.
 
-Với service-to-service:
+For service-to-service communication:
 
-- Dùng workload identity, mTLS hoặc OAuth client credentials phù hợp thay vì chia sẻ một admin API key cho nhiều service.
-- Cấp audience và scope đúng service đích.
-- Xác minh service identity ở resource server.
-- Nếu cần truyền user context, xác minh nguồn phát hành và tính toàn vẹn của delegated context; không tin header `X-User-Id` do client tùy ý gửi.
-- Phân biệt quyền của service với quyền của user được ủy quyền; ghi nhận cả hai trong audit.
-- Worker nhận message cần xác minh producer, loại command, tenant và quyền thực hiện tại thời điểm xử lý.
+- Use workload identity, mTLS, or appropriate OAuth client credentials instead of sharing one admin API key across multiple services.
+- Issue audience and scopes tailored to the target service.
+- Verify service identity at the resource server.
+- If user context must be propagated, verify the issuer and integrity of the delegated context; do not trust arbitrary client-sent `X-User-Id` headers.
+- Distinguish service permissions from delegated user permissions; record both in audit logs.
+- Message-consuming workers must verify the producer, command type, tenant, and execution permissions at processing time.
 
-Không mặc định request nội bộ là đáng tin. Một service bị xâm nhập hoặc một queue producer cấu hình sai có thể tạo request đến endpoint quản trị nếu service đích không tự bảo vệ.
+Do not assume internal requests are inherently trustworthy. A compromised service or misconfigured queue producer can issue requests to administrative endpoints if target services do not protect themselves.
 
-## 10. HTTP response và audit khi bị từ chối
+## 10. HTTP responses and auditing on denial
 
-Response nên phản ánh đúng nguyên nhân ở mức thông tin caller được phép biết:
+Responses should reflect the accurate reason at the level of detail the caller is allowed to know:
 
-- `401 Unauthorized`: thiếu hoặc credential không hợp lệ.
-- `403 Forbidden`: principal hợp lệ nhưng không có permission/action tương ứng.
-- `404 Not Found`: có thể dùng để che giấu sự tồn tại của object ngoài phạm vi.
-- `405 Method Not Allowed`: route có tồn tại nhưng method không được hỗ trợ; không dùng thay cho lỗi quyền.
+- `401 Unauthorized`: missing or invalid credentials.
+- `403 Forbidden`: valid principal lacking the corresponding permission/action.
+- `404 Not Found`: can be used to hide the existence of out-of-scope objects.
+- `405 Method Not Allowed`: route exists, but the method is unsupported; do not use in place of permission errors.
 
-Không trả stack trace, policy expression, danh sách admin, secret hoặc lý do nội bộ chi tiết. Đồng thời, log nội bộ cần đủ dữ liệu để điều tra:
+Do not return stack traces, policy expressions, admin lists, secrets, or detailed internal reasons. Meanwhile, internal logs must contain sufficient data for investigation:
 
-- Actor/service identity và tenant.
-- Route, method, action và target object ở dạng phù hợp.
-- Permission cần thiết và kết quả quyết định allow/deny.
-- Correlation ID, thời điểm, lý do nghiệp vụ và kết quả side effect.
-- Người yêu cầu và người phê duyệt nếu có dual control.
+- Actor/service identity and tenant.
+- Route, method, action, and target object in appropriate form.
+- Required permission and allow/deny decision outcome.
+- Correlation ID, timestamp, business reason, and side effect result.
+- Requester and approver if dual control applies.
 
-Không ghi access token, API key, mật khẩu, dữ liệu thanh toán hoặc payload nhạy cảm. Audit log cần có quyền đọc hạn chế, retention rõ và khả năng phát hiện sửa đổi.
+Do not log access tokens, API keys, passwords, payment data, or sensitive payloads. Audit logs require restricted read access, clear retention, and tamper-detection capabilities.
 
-## 11. Kiểm thử phân quyền method và endpoint quản trị
+## 11. Testing method and administrative endpoint authorization
 
-Kiểm thử phải bao gồm cả quyền được phép và bị từ chối. Tạo ma trận theo principal, permission, tenant, HTTP method, endpoint, object và trạng thái.
+Testing must cover both allowed and denied permissions. Build a matrix across principal, permission, tenant, HTTP method, endpoint, object, and state.
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected result |
 |---|---|
-| Không có credential gọi admin endpoint | `401` |
-| User đã đăng nhập nhưng không có admin permission | `403` hoặc `404` theo chính sách che giấu |
-| User có `admin:users:read` gọi DELETE user | Bị từ chối |
-| User có quyền read nhưng gọi export dữ liệu nhạy cảm | Bị từ chối nếu thiếu export permission |
-| Method chưa khai báo trên `/api/admin/**` | Fallback deny; không tự động cho qua vì đã đăng nhập |
-| HEAD trên endpoint nhạy cảm | Áp dụng quyền đọc tương ứng |
-| OPTIONS preflight | Chỉ xử lý theo CORS policy; không cấp quyền cho request thực tế |
-| Method override thay POST thành DELETE | Bị từ chối hoặc xử lý theo method hiệu lực đã được kiểm soát |
-| Tenant admin truy cập user tenant khác | Bị từ chối hoặc che giấu object |
-| Admin thiếu quyền field | Field không được đọc/sửa |
-| Gọi service method qua controller | Method security được thực thi |
-| Self-invocation hoặc async worker | Không có đường bypass policy; context được truyền/xác minh rõ |
-| Request bị từ chối | Không có database write, message, email hoặc side effect |
-| Hai actor cùng phê duyệt một action | Invariant dual control vẫn được giữ |
-| Bulk request chứa một object ngoài phạm vi | Không xử lý trái phép object đó; semantics toàn bộ request được quy định rõ |
+| Unauthenticated call to admin endpoint | `401` |
+| Logged-in user without admin permission | `403` or `404` per hiding policy |
+| User with `admin:users:read` calls DELETE user | Denied |
+| User with read permission calls sensitive data export | Denied if missing export permission |
+| Undeclared method on `/api/admin/**` | Fallback deny; not automatically allowed just for being logged in |
+| HEAD on sensitive endpoint | Applies corresponding read permission |
+| OPTIONS preflight | Handled per CORS policy only; grants no permission for actual requests |
+| Method override changing POST to DELETE | Denied or handled per controlled effective method |
+| Tenant admin accesses another tenant's user | Denied or object hidden |
+| Admin lacks field permission | Field cannot be read/modified |
+| Calling service method via controller | Method security is enforced |
+| Self-invocation or async worker | No policy bypass paths; context propagated/verified explicitly |
+| Denied request | No database write, message, email, or side effect |
+| Same actor approves their own action | Dual control invariant still holds |
+| Bulk request containing an out-of-scope object | That object is not processed unlawfully; whole-request semantics clearly defined |
 
-### 11.1. Các lớp kiểm thử nên có
+### 11.1. Recommended test layers
 
-- **Unit test cho policy:** kiểm tra permission, tenant, quan hệ object, field và trạng thái.
-- **Integration test cho request matcher:** gọi qua Spring Security filter chain để xác minh method/route mapping.
-- **Integration test cho method security:** gọi service qua Spring application context với principal có và không có authority.
-- **Test endpoint inventory:** đối chiếu route thực tế với ma trận permission, phát hiện endpoint mới chưa được phân loại.
-- **Negative test:** thử đổi HTTP method, path variant, method override, ID, tenant và payload.
-- **Concurrency test:** kiểm tra dual control, idempotency và chuyển trạng thái khi có request đồng thời.
-- **End-to-end test:** xác minh gateway, application và service nội bộ cùng áp dụng policy.
+- **Policy unit tests:** test permissions, tenant, object relationships, fields, and state.
+- **Request matcher integration tests:** invoke through the Spring Security filter chain to verify method/route mapping.
+- **Method security integration tests:** invoke services through the Spring application context with principals holding and lacking authorities.
+- **Endpoint inventory tests:** reconcile actual routes against the permission matrix to catch newly added unclassified endpoints.
+- **Negative tests:** vary HTTP methods, path variants, method overrides, IDs, tenants, and payloads.
+- **Concurrency tests:** test dual control, idempotency, and state transitions under concurrent requests.
+- **End-to-end tests:** verify gateway, application, and internal services consistently enforce policies.
 
-Test nên xác nhận cả status code, response schema, audit event và việc không có side effect khi bị từ chối. Một unit test cho biểu thức `hasAuthority` không đủ để chứng minh toàn bộ endpoint quản trị được bảo vệ.
+Tests should verify status codes, response schemas, audit events, and absence of side effects on denial. A unit test on a `hasAuthority` expression alone is insufficient to prove the entire administrative endpoint is protected.
 
-## 12. Những lỗi triển khai thường gặp
+## 12. Common implementation mistakes
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Mitigation |
 |---|---|---|
-| Chỉ kiểm tra `authenticated()` | Mọi user đăng nhập có thể gọi chức năng quản trị | Permission cụ thể theo action |
-| Ẩn nút admin ở frontend | Attacker gọi endpoint trực tiếp | Authorization ở server |
-| Dùng một role `ADMIN` cho mọi việc | Quyền quá rộng, khó audit | Tách permission và phạm vi tenant |
-| Chỉ bảo vệ GET/POST nhưng quên PATCH/DELETE/HEAD | Method khác có thể bypass | Ma trận đầy đủ và fallback deny |
-| Matcher rộng đứng trước matcher cụ thể | Rule cụ thể không được áp dụng | Sắp xếp matcher theo độ cụ thể và test |
-| Không có fallback deny cho admin route | Endpoint mới có thể được phép ngoài ý muốn | Deny-by-default |
-| Dựa vào CORS để bảo vệ API | Client ngoài browser vẫn gọi được | Authorization server-side |
-| `@PreAuthorize` chưa bật hoặc bị self-invocation | Method nghiệp vụ không được bảo vệ | Bật method security, kiểm soát proxy boundary và integration test |
-| Chỉ tin gateway/network nội bộ | Request nội bộ bị xâm nhập có thể vượt quyền | Service đích tự xác thực và phân quyền |
-| Kiểm tra quyền sau side effect | Hành động trái phép đã xảy ra | Authorize trước và bảo đảm transaction/workflow |
+| Checking only `authenticated()` | Any logged-in user can call admin functions | Specific permissions per action |
+| Hiding admin buttons on the frontend | Attackers call endpoints directly | Server-side authorization |
+| Using one `ADMIN` role for everything | Overly broad permissions, hard to audit | Split permissions and tenant scope |
+| Protecting only GET/POST while forgetting PATCH/DELETE/HEAD | Other methods can bypass controls | Full matrix and fallback deny |
+| Broad matcher placed before specific matcher | Specific rule never gets applied | Order matchers by specificity and test |
+| No fallback deny for admin routes | New endpoints can be unintentionally exposed | Deny-by-default |
+| Relying on CORS to protect APIs | Non-browser clients can still call them | Server-side authorization |
+| `@PreAuthorize` not enabled or bypassed by self-invocation | Business methods remain unprotected | Enable method security, control proxy boundaries, and run integration tests |
+| Trusting only the gateway/internal network | Compromised internal requests can escalate privileges | Target services authenticate and authorize independently |
+| Checking permissions after side effects | Unauthorized action already occurred | Authorize first and enforce transaction/workflow invariants |
 
-## 13. Checklist review method authorization và admin endpoint
+## 13. Review checklist for method authorization and admin endpoints
 
-- [ ] Mọi endpoint có trong inventory và được ánh xạ đến action/permission cụ thể.
-- [ ] Authentication được tách khỏi function authorization.
-- [ ] HTTP method được kiểm tra đầy đủ, gồm HEAD, OPTIONS, method mở rộng và method override nếu có.
-- [ ] Admin route có fallback deny-by-default cho method/endpoint chưa khai báo.
-- [ ] Quyền quản trị được chia theo action, tenant và phạm vi dữ liệu.
-- [ ] Tenant administrator và platform administrator có ranh giới rõ.
-- [ ] Object, field và workflow vẫn được kiểm tra trong service.
-- [ ] Method security được bật và các đường gọi qua proxy/async được kiểm thử.
-- [ ] Thao tác nhạy cảm có step-up, dual control, idempotency hoặc audit khi cần.
-- [ ] Management plane/network restriction chỉ là lớp bổ sung, không thay authorization.
-- [ ] CSRF được cấu hình phù hợp với cơ chế credential của browser client.
-- [ ] Bulk/export có giới hạn object, field, kích thước, quota và thời gian.
-- [ ] Service-to-service và worker có identity, audience/scope và policy riêng.
-- [ ] Response từ chối không tiết lộ thông tin nội bộ; audit log đủ điều tra và không chứa secret.
-- [ ] Test bao phủ method, endpoint, principal, tenant, object, field, workflow và side effect.
+- [ ] Every endpoint is inventoried and mapped to a specific action/permission.
+- [ ] Authentication is separated from function authorization.
+- [ ] HTTP methods are thoroughly checked, including HEAD, OPTIONS, extended methods, and method overrides if present.
+- [ ] Admin routes have a deny-by-default fallback for undeclared methods/endpoints.
+- [ ] Administrative permissions are split by action, tenant, and data scope.
+- [ ] Tenant administrators and platform administrators have clear boundaries.
+- [ ] Object, field, and workflow rules are still checked in the service layer.
+- [ ] Method security is enabled and proxy/async call paths are tested.
+- [ ] Sensitive operations use step-up, dual control, idempotency, or auditing as required.
+- [ ] Management plane / network restrictions are supplemental layers only, not replacements for authorization.
+- [ ] CSRF is configured appropriately for browser client credential mechanisms.
+- [ ] Bulk/export operations enforce limits on objects, fields, size, quota, and duration.
+- [ ] Service-to-service calls and workers have distinct identities, audiences/scopes, and policies.
+- [ ] Denial responses do not leak internal details; audit logs support investigation without storing secrets.
+- [ ] Tests cover methods, endpoints, principals, tenants, objects, fields, workflows, and side effects.
 
-Phân quyền method và endpoint quản trị hiệu quả khi mỗi action có permission rõ, mọi đường vào đều được bảo vệ ở server và service vẫn kiểm tra object cùng điều kiện nghiệp vụ. Kết hợp ma trận endpoint, deny-by-default, method security, quyền quản trị tách biệt và kiểm thử qua toàn bộ request path giúp giảm nguy cơ leo thang đặc quyền và truy cập trái phép vào chức năng nhạy cảm.
+Method and administrative endpoint authorization works effectively when each action has clear permissions, all entry points are protected on the server, and services still verify objects alongside business conditions. Combining an endpoint matrix, deny-by-default, method security, separated administrative privileges, and full-path testing reduces the risk of privilege escalation and unauthorized access to sensitive functions.

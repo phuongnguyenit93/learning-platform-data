@@ -1,14 +1,14 @@
-# Phối hợp thay đổi hợp đồng giữa các nhóm trong Microservices
+# Coordinating Cross-Team Contract Changes in Microservices
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, người học có thể hiểu hợp đồng tích hợp (integration contract) giữa các nhóm sở hữu microservice; nhận diện thay đổi tương thích và thay đổi phá vỡ hành vi; phân chia trách nhiệm producer, consumer, platform, SRE và product owner; lập kế hoạch thay đổi theo các pha expand–migrate–contract; dùng OpenAPI, AsyncAPI, Protobuf và contract testing để phát hiện lỗi; đồng thời triển khai deprecation, quan sát adoption, xử lý version cũ, replay và rollback theo quy trình có bằng chứng.
+After this lesson, learners will understand integration contracts across microservice-owning teams; distinguish backward-compatible changes from behavior-breaking changes; divide responsibilities among producers, consumers, platform, SRE, and product owners; plan changes across expand–migrate–contract phases; use OpenAPI, AsyncAPI, Protobuf, and contract testing to catch bugs; and execute deprecations, adoption tracking, legacy-version handling, replays, and rollbacks through an evidence-based process.
 
-Trong microservices, mỗi nhóm có thể triển khai độc lập nhưng không có nghĩa các nhóm phát triển trong trạng thái cô lập. API, event, dữ liệu công bố và những cam kết hành vi là các đường nối giữa ranh giới tổ chức. **Quản lý thay đổi hợp đồng tốt là điều kiện để độc lập phát hành mà vẫn bảo đảm luồng nghiệp vụ xuyên dịch vụ.**
+In microservices, each team can deploy independently, yet that does not mean teams develop in isolation. APIs, events, published data, and behavioral commitments are the seams across organizational boundaries. **Good contract change management is the prerequisite for deploying independently while preserving cross-service business workflows.**
 
-## 1. Hợp đồng giữa các nhóm là gì?
+## 1. What Is an Inter-Team Contract?
 
-Giả sử một nền tảng đặt hàng có kiến trúc:
+Suppose an ordering platform has the architecture:
 
 ~~~text
 Client / Mobile
@@ -28,98 +28,98 @@ Order Service (Team Order)
       +---- CDC/Events --> Data Platform (Team Analytics)
 ~~~
 
-Team Order định thay tên trường deliveryNote trong Order API thành shippingInstruction. Team Mobile chưa nâng cấp được ngay, Team Support có một dashboard cũ, Team Billing dùng schema strict, còn Team Data vẫn có job replay các event lịch sử. Thay đổi một field nhỏ trong repository Team Order có thể làm nhiều team gặp lỗi nếu hợp đồng cũ bị loại bỏ ngay.
+Team Order plans to rename the `deliveryNote` field in the Order API to `shippingInstruction`. Team Mobile cannot upgrade immediately, Team Support has a legacy dashboard, Team Billing enforces a strict schema, and Team Data still runs jobs replaying historical events. Changing one small field in Team Order's repository can break multiple teams if the old contract is dropped immediately.
 
-Một hợp đồng bao gồm **cấu trúc và hành vi**, ví dụ:
-- Endpoint HTTP, method, path, status code, headers và request/response body.
-- gRPC service/method, Protobuf message và field numbers.
-- Event type, topic/channel, partition key, schema, metadata và thời điểm phát.
-- Ý nghĩa nghiệp vụ của field, đơn vị tiền tệ, timezone, thứ tự trạng thái và invariant.
-- Security scopes, quyền tenant, mTLS, rate limit và độ trễ dự kiến.
-- Cơ chế delivery, retry, idempotency, ordering, replay và retention.
-- Chính sách version, deprecation, support window và xử lý sự cố.
+A contract encompasses both **structure and behavior**, for example:
+- HTTP endpoints, methods, paths, status codes, headers, and request/response bodies.
+- gRPC services/methods, Protobuf messages, and field numbers.
+- Event types, topics/channels, partition keys, schemas, metadata, and emission timing.
+- Business meaning of fields, currency units, time zones, state ordering, and invariants.
+- Security scopes, tenant permissions, mTLS, rate limits, and expected latency.
+- Delivery mechanisms, retries, idempotency, ordering, replay, and retention.
+- Policies for versioning, deprecation, support windows, and incident handling.
 
-Một hợp đồng chỉ gồm JSON Schema là chưa đủ nếu hai nhóm hiểu khác nhau về semantics của totalAmount hoặc ý nghĩa trạng thái CONFIRMED.
+A contract containing only a JSON Schema is insufficient if two teams interpret `totalAmount` semantics or the `CONFIRMED` status differently.
 
-## 2. Producer, consumer và trách nhiệm sở hữu
+## 2. Producers, Consumers, and Ownership Responsibilities
 
-**Producer/provider** là service công bố hợp đồng, phát event hoặc cung cấp API. **Consumer/client** là service, ứng dụng hoặc pipeline phụ thuộc hợp đồng đó. Một microservice có thể làm producer đối với nhóm này và consumer đối với nhóm khác.
+A **producer/provider** is the service publishing a contract, emitting events, or exposing an API. A **consumer/client** is a service, app, or pipeline depending on that contract. One microservice can act as a producer to one team and a consumer to another.
 
-| Vai trò | Trách nhiệm cốt lõi |
+| Role | Core responsibilities |
 | --- | --- |
-| Producer owner | Duy trì spec, changelog, compatibility, môi trường test và kế hoạch deprecation |
-| Consumer owner | Khai báo những gì mình dùng, giữ contract tests, chuyển version theo kế hoạch |
-| Domain/Product owner | Xác nhận ngữ nghĩa dữ liệu, mức rủi ro và ưu tiên nghiệp vụ |
-| Platform/API enablement | Cung cấp registry, lint, test broker, observability và quy ước |
-| SRE/Operations | Đánh giá rollout, SLO, lỗi runtime, rollback và runbook |
-| Security/Privacy | Đánh giá auth, scope, phân loại dữ liệu và nghĩa vụ lưu giữ |
-| Architecture lead (khi cần) | Giúp giải quyết thay đổi ảnh hưởng nhiều domain hoặc gây xung đột |
+| Producer owner | Maintains specs, changelogs, compatibility, test environments, and deprecation plans |
+| Consumer owner | Declares what it consumes, maintains contract tests, migrates versions on schedule |
+| Domain/Product owner | Confirms data semantics, risk level, and business priorities |
+| Platform/API enablement | Supplies registries, linters, contract brokers, observability, and conventions |
+| SRE/Operations | Evaluates rollouts, SLOs, runtime errors, rollbacks, and runbooks |
+| Security/Privacy | Reviews auth, scopes, data classification, and retention obligations |
+| Architecture lead (when needed) | Helps resolve changes spanning multiple domains or creating conflicts |
 
-Producer có quyền quyết định cấu trúc do mình cung cấp trong phạm vi ownership, nhưng không thể tự coi mọi consumer đã sẵn sàng. Consumer không được yêu cầu producer giữ mã cũ vô thời hạn chỉ vì không có kế hoạch nâng cấp. Hai bên cần một **working agreement** với quyền quyết định, deadline và bằng chứng rõ.
+Producers hold authority over the structures they expose within their ownership scope, yet cannot assume every consumer is ready. Consumers cannot demand producers keep legacy code forever simply because they lack an upgrade plan. Both sides need a **working agreement** with clear decision authority, deadlines, and evidence.
 
-### Đường phụ thuộc không được quản lý
+### Unmanaged Dependency Paths
 
-Nếu Team Payment đọc trực tiếp bảng nội bộ của Order DB, schema DB bỗng biến thành hợp đồng ngầm. Khi Order thay cột, Payment lỗi dù API công khai không đổi. Cần đưa các truy vấn direct database, scheduled exports và read model chia sẻ vào inventory, sau đó chuyển dần sang API/event hoặc một data product có hợp đồng chính thức.
+If Team Payment queries Team Order's internal DB tables directly, the DB schema becomes an implicit contract. When Order alters a column, Payment breaks even though the public API did not change. Inventory all direct database queries, scheduled exports, and shared read models, then migrate them incrementally onto APIs, events, or formally contracted data products.
 
-## 3. Những thay đổi nào có thể phá hợp đồng?
+## 3. Which Changes Can Break a Contract?
 
-| Thay đổi | Rủi ro |
+| Change | Risk |
 | --- | --- |
-| Thêm field response tùy chọn | Thường tương thích nếu client bỏ qua field lạ; strict decoder có thể lỗi |
-| Xóa hoặc đổi tên field response | Consumer cũ có thể không parse/không tìm được dữ liệu |
-| Thêm request field bắt buộc | Client cũ không gửi và nhận 400/422 |
-| Thay optional thành required | Dữ liệu cũ và client cũ có thể thiếu giá trị |
-| Đổi string thành object, integer thành string | Thường không tương thích kiểu |
-| Thêm enum value | Exhaustive switch không xử lý giá trị lạ |
-| Đổi nghĩa của field giữ nguyên kiểu | Có thể gây sai nghiệp vụ dù schema check đạt |
-| Đổi status/error code | Client retry, fallback hoặc thông báo sai |
-| Đổi scope/permission | Consumer nhận 401/403 |
-| Giảm quota hoặc đổi latency SLO | Client timeout/429 hoặc cần thay concurrency |
-| Đổi event name/topic | Subscriber cũ không nhận message |
-| Đổi partition key/ordering | Consumer có thể xử lý sai thứ tự |
-| Đổi thời điểm phát event | Event cùng tên nhưng ý nghĩa business khác |
-| Xóa version cũ | Những client chưa nâng cấp bị phá |
+| Add optional response field | Usually compatible if clients ignore unknown fields; strict decoders may fail |
+| Remove or rename response field | Old consumers may fail parsing or lose required data |
+| Add required request field | Old clients omit it and receive 400/422 |
+| Change optional to required | Legacy data and old clients may lack values |
+| Change string to object, integer to string | Usually type-incompatible |
+| Add enum value | Exhaustive switches break on unknown values |
+| Change field meaning while keeping type | Causes business bugs even if schema checks pass |
+| Change status/error codes | Clients misclassify retries, fallbacks, or alerts |
+| Change scopes/permissions | Consumers receive 401/403 |
+| Lower quota or relax latency SLO | Clients hit timeouts/429 or must tune concurrency |
+| Rename event name/topic | Old subscribers stop receiving messages |
+| Change partition key/ordering | Consumers may process events out of order |
+| Shift event emission timing | Same event name carries a different business meaning |
+| Remove old version | Unupgraded clients break |
 
-Tính tương thích phụ thuộc format, serializer, cấu hình validator và cách viết consumer. Không có quy tắc “thêm field luôn an toàn” đúng trong mọi môi trường.
+Compatibility depends on format, serializer, validator settings, and consumer code. There is no universal rule that “adding a field is always safe” in every environment.
 
-### Breaking change về semantics
+### Semantic Breaking Changes
 
-Event vẫn có field total kiểu number, nhưng trước đây total là số tiền theo **đơn vị nhỏ nhất**, bản mới chuyển thành đơn vị tiền chính. Schema có thể không đổi, trong khi Team Billing tính sai số tiền rất lớn. Vì vậy contract review phải ghi cả **đơn vị, precision, rounding, currency, timezone, source of truth, thời điểm hiệu lực, invariant và error behavior**.
+An event still carries a numeric `total` field, yet previously `total` meant **minor currency units** and the new version switches to major currency units. The schema stays identical while Team Billing miscalculates money dramatically. Hence, contract reviews must explicitly capture **units, precision, rounding, currency, time zones, source of truth, effective timing, invariants, and error behavior**.
 
-## 4. Tương thích nhiều chiều thời gian
+## 4. Compatibility Across Time Dimensions
 
-Cần xem bốn tình huống:
+Examine four scenarios:
 
-1. Consumer cũ đọc response/event từ producer mới.
-2. Consumer mới đọc response/event từ producer cũ.
-3. Consumer mới xử lý dữ liệu/event lịch sử do producer cũ ghi.
-4. Producer rollback sau khi consumer mới đã triển khai.
+1. Old consumer reads responses/events from new producer.
+2. New consumer reads responses/events from old producer.
+3. New consumer processes historical data/events written by old producer.
+4. Producer rolls back after new consumer has already deployed.
 
-Ví dụ với một field:
-- P1 chỉ trả oldField.
-- P2 trả oldField và newField.
-- P3 chỉ trả newField.
-- C1 chỉ đọc oldField.
-- C2 ưu tiên newField nhưng fallback oldField theo quy tắc hợp lệ.
-- C3 bắt buộc newField.
+Example with one field:
+- P1 returns only `oldField`.
+- P2 returns both `oldField` and `newField`.
+- P3 returns only `newField`.
+- C1 reads only `oldField`.
+- C2 prefers `newField` with a valid fallback to `oldField`.
+- C3 requires `newField`.
 
-| Kết hợp | Khả năng tương thích |
+| Combination | Compatible? |
 | --- | --- |
-| P1 + C1 | Có |
-| P2 + C1 | Có nếu oldField giữ nguyên semantics |
-| P1 + C2 | Có nếu fallback đúng |
-| P2 + C2 | Có |
-| P1 + C3 | Không |
-| P2 + C3 | Có |
-| P3 + C1 | Không |
-| P3 + C2 | Có nếu C2 xử lý newField |
-| P3 + C3 | Có |
+| P1 + C1 | Yes |
+| P2 + C1 | Yes if `oldField` preserves semantics |
+| P1 + C2 | Yes if fallback works properly |
+| P2 + C2 | Yes |
+| P1 + C3 | No |
+| P2 + C3 | Yes |
+| P3 + C1 | No |
+| P3 + C2 | Yes if C2 handles `newField` |
+| P3 + C3 | Yes |
 
-Thứ tự triển khai an toàn thường là: **producer bridge P2 → consumer dual-read C2 → consumer new-only C3 → producer contract P3**. Nếu có mobile client hoặc partner khó nâng cấp, thời gian hỗ trợ P2 có thể dài hơn dự kiến.
+The safe rollout order is typically: **producer bridge P2 → dual-read consumer C2 → new-only consumer C3 → contracted producer P3**. If mobile clients or slow-moving partners exist, P2 support may last longer than expected.
 
-## 5. Lập danh mục hợp đồng và consumer
+## 5. Maintaining a Contract and Consumer Catalog
 
-Không thể xóa hợp đồng an toàn khi không biết ai đang sử dụng. Một contract catalog tối thiểu nên lưu:
+You cannot safely delete a contract when you do not know who uses it. A minimal contract catalog should track:
 
 ~~~text
 contract_id: order-api.order-detail
@@ -139,33 +139,33 @@ last_reviewed_at: ...
 migration_tracking: ...
 ~~~
 
-Đối với event, cần thêm topic, schema registry subject, retention, replay, partition semantics và consumer group. Consumer group từ broker không phải danh sách đầy đủ: có thể còn batch job, event export, mobile client, partner, fraud vendor hoặc workflow cũ.
+For events, add topic, schema registry subject, retention, replay, partition semantics, and consumer groups. Broker consumer groups alone are not a complete list: batch jobs, event exports, mobile clients, partners, fraud vendors, or legacy workflows may also consume them.
 
-Có thể kết hợp ba nguồn để khám phá dependency:
-- **Khai báo ownership** của các team trong service catalog.
-- **Telemetry production** theo API version, token/client identity hoặc consumer group.
-- **Phỏng vấn/đối chiếu** với nhóm product, dữ liệu, hỗ trợ và đối tác.
+Combine three sources to discover dependencies:
+- **Ownership declarations** by teams in the service catalog.
+- **Production telemetry** by API version, token/client identity, or consumer group.
+- **Interviews/cross-checks** with product, data, support, and partner teams.
 
-Khi một consumer mới tích hợp, họ cần đăng ký owner, contact, môi trường và contract tests; tránh hình thành consumer ẩn không ai biết.
+When a new consumer integrates, require registering an owner, contact, environment, and contract tests to avoid unknown hidden consumers.
 
-## 6. Thay đổi hợp đồng phải bắt đầu bằng một đề xuất rõ ràng
+## 6. Contract Changes Must Start with a Clear Proposal
 
-Đề xuất thay đổi nên trả lời:
-- Business problem nào cần giải quyết?
-- Contract ID và phiên bản nào bị ảnh hưởng?
-- Old/new schema, examples và semantics khác nhau ra sao?
-- Thay đổi additive, breaking, security-sensitive hay operational?
-- Những consumer nào được hỗ trợ và sẽ chịu tác động?
-- Có thể dùng adapter/field alias/feature flag/version mới không?
-- Thứ tự phát hành giữa các team thế nào?
-- Ai viết producer/consumer contract tests?
-- Khi nào chấm dứt version cũ và dựa vào bằng chứng nào?
-- Có kịch bản rollback/forward-fix nào?
-- Mức rủi ro với dữ liệu lịch sử, replay và bên thứ ba là gì?
+A change proposal should answer:
+- Which business problem needs solving?
+- Which contract IDs and versions are affected?
+- How do old/new schemas, examples, and semantics differ?
+- Is the change additive, breaking, security-sensitive, or operational?
+- Which consumers are supported and impacted?
+- Can adapters, field aliases, feature flags, or a new version be used?
+- What is the cross-team release order?
+- Who writes producer/consumer contract tests?
+- When does the old version sunset and based on what evidence?
+- What is the rollback/forward-fix plan?
+- What are the risks for historical data, replay, and third parties?
 
-Một RFC ngắn cho thay đổi lớn thường hiệu quả hơn họp nhiều lần nhưng không có ghi chép. Với field bổ sung thật sự optional và mọi test qua, có thể dùng quy trình rút gọn. **Governance nên tỷ lệ với rủi ro**, không phải tạo phê duyệt nặng cho mọi PR.
+A short RFC for major changes beats repeated undocumented meetings. For truly optional additive fields passing all tests, a streamlined flow works. **Governance should scale with risk**, not burden every PR with heavy approvals.
 
-## 7. Chu trình đổi hợp đồng: Expand → Migrate → Contract
+## 7. Contract Change Lifecycle: Expand → Migrate → Contract
 
 ~~~text
 Change proposal
@@ -194,19 +194,19 @@ Contract old field or old endpoint
 Changelog / catalog update / close change record
 ~~~
 
-**Expand:** bổ sung cách mới mà không phá cách cũ. Có thể là field mới, endpoint v2, schema mới, dual-publish có bảo vệ idempotency hoặc server chấp nhận cả hai request format.
+**Expand:** add the new form without breaking the old one—e.g., new fields, v2 endpoints, new schemas, idempotency-protected dual-publishing, or servers accepting both request formats.
 
-**Migrate:** từng nhóm consumer đổi theo nhịp release riêng. Trong giai đoạn này phải có compatibility matrix, dual-read/feature flag và telemetry.
+**Migrate:** consumer teams switch at their own release cadence. During this phase, maintain a compatibility matrix, dual-read/feature flags, and telemetry.
 
-**Contract:** loại bỏ đường cũ sau khi tất cả consumer hợp lệ đã chuyển hoặc điều kiện sunset theo chính sách được đáp ứng. Cần xét cả replay và DLQ, không chỉ live traffic.
+**Contract:** remove the old path once all valid consumers have migrated or policy sunset conditions are met. Account for replay and DLQs, not just live traffic.
 
-Mỗi pha cần có gate, rollback path và owner chịu trách nhiệm. Một thay đổi breaking thực hiện trong một deploy duy nhất chỉ phù hợp nếu toàn bộ producer/consumer và lifecycle được kiểm soát thực sự; không nên mặc định điều này trong microservices.
+Each phase requires gates, rollback paths, and an accountable owner. Making a breaking change in a single deploy is only viable when you genuinely control all producers, consumers, and lifecycles—never assume that in microservices.
 
-## 8. OpenAPI cho REST/HTTP contract
+## 8. OpenAPI for REST/HTTP Contracts
 
-OpenAPI giúp các team mô tả endpoint, request/response, schema và một phần behavior bằng đặc tả máy đọc được.
+OpenAPI lets teams describe endpoints, requests/responses, schemas, and partial behavior in a machine-readable spec.
 
-Ví dụ rút gọn:
+Abbreviated example:
 
 ~~~yaml
 openapi: 3.0.3
@@ -248,15 +248,15 @@ components:
           nullable: true
 ~~~
 
-Đây là contract minh họa, chưa bao gồm đầy đủ auth, error responses, paging, rate limit và domain rules. OpenAPI có thể được lint, dùng tạo docs và codegen, hoặc so sánh diff trong CI.
+This is an illustrative contract omitting full auth, error responses, pagination, rate limits, and domain rules. OpenAPI can be linted, used to generate docs/code, or diffed in CI.
 
-**Diff tự động** thường phát hiện endpoint bị xóa, field đổi type, required/nullable thay đổi hoặc security scheme biến đổi. Nó thường không biết một field đã đổi nghĩa hoặc event được phát sớm hơn trước; domain owner và consumer tests phải kiểm chứng phần này.
+**Automated diffs** typically catch deleted endpoints, type changes, required/nullable shifts, or security scheme alterations. They usually miss semantic shifts in a field or events emitted earlier than before; domain owners and consumer tests must verify those.
 
-Không nhầm version của ứng dụng deploy với API version: một API v1 có thể sống qua hàng trăm bản release và vẫn giữ hợp đồng v1.
+Do not confuse deployed app versions with API versions: an API v1 can live across hundreds of releases while preserving the v1 contract.
 
-## 9. Ví dụ đổi tên field trong REST API
+## 9. Example: Renaming a Field in a REST API
 
-Team Order muốn thay deliveryNote bằng shippingInstruction. Response cũ:
+Team Order wants to replace `deliveryNote` with `shippingInstruction`. Old response:
 
 ~~~json
 {
@@ -266,7 +266,7 @@ Team Order muốn thay deliveryNote bằng shippingInstruction. Response cũ:
 }
 ~~~
 
-Nếu đổi trực tiếp, mobile/client cũ có thể không còn field để hiển thị. Pha expand nên trả cả hai:
+Changing directly can break mobile/legacy clients looking for the old field. The expand phase should return both:
 
 ~~~json
 {
@@ -277,9 +277,9 @@ Nếu đổi trực tiếp, mobile/client cũ có thể không còn field để 
 }
 ~~~
 
-Hai field phải lấy từ cùng dữ liệu chuẩn và có cùng semantics trong giai đoạn bridge. Nếu có sự khác nhau về định nghĩa, không thể chỉ thêm alias cho xong.
+Both fields must come from the same authoritative data and carry identical semantics during the bridge phase. If definitions differ, simply adding an alias does not work.
 
-Ví dụ DTO Java/Spring Boot:
+Java/Spring Boot DTO example:
 
 ~~~java
 public record OrderView(
@@ -300,37 +300,37 @@ public record OrderView(
 }
 ~~~
 
-Mẫu trên chỉ mô tả mapping; các lớp, validation và authorization thực tế cần triển khai riêng.
+The snippet above illustrates mapping only; production layers, validation, and authorization require separate implementation.
 
-### Điểm khó: biết client đã ngừng đọc field cũ khi nào?
+### The Hard Part: Knowing When Clients Stopped Reading the Old Field
 
-Nếu backend trả oldField và newField trong cùng response, log của backend thường **không thể biết** client đã đọc thuộc tính nào. Phải có bằng chứng bổ sung:
-- Consumer team xác nhận đã triển khai code mới.
-- Consumer-driven contract tests không còn yêu cầu oldField.
-- Client/app version telemetry nếu có.
-- Thống kê API version hoặc feature capability khi hợp đồng hỗ trợ.
-- Danh sách partner và client offline được xử lý theo chính sách hỗ trợ.
+When the backend returns both `oldField` and `newField` in one response, backend logs typically **cannot tell** which property clients read. Supplemental evidence is needed:
+- Consumer teams confirm deployment of updated code.
+- Consumer-driven contract tests no longer require `oldField`.
+- Client/app version telemetry where available.
+- API version or feature capability stats when the contract supports them.
+- Inventories of offline partners and clients handled per support policy.
 
-Không thể suy luận “không còn ai dùng field cũ” chỉ vì server không thấy chuỗi oldField trong request logs.
+Never conclude “nobody uses the old field anymore” solely because the server logs do not mention `oldField`.
 
-## 10. Event contract khác HTTP contract ở chỗ nào?
+## 10. How Do Event Contracts Differ from HTTP Contracts?
 
-Event được lưu và chuyển bất đồng bộ; producer có thể đổi schema trong khi message cũ vẫn ở broker, dead-letter queue, replay log hoặc data warehouse.
+Events are stored and delivered asynchronously; producers may change schemas while older messages still reside in brokers, dead-letter queues, replay logs, or data warehouses.
 
-Một event contract nên nêu:
-- Event name/type, schema version và cấu trúc payload.
-- Business meaning và thời điểm phát, ví dụ sau khi transaction commit.
-- Event ID, entity/business key, correlation ID, causation ID.
-- Partition key và bảo đảm thứ tự theo key.
-- Delivery semantics, duplicate handling và idempotency.
-- Retention, replay, DLQ, retry và schema history.
-- PII classification và nguyên tắc tối thiểu hóa payload.
+An event contract should specify:
+- Event name/type, schema version, and payload structure.
+- Business meaning and emission timing, e.g., post-transaction commit.
+- Event ID, entity/business key, correlation ID, and causation ID.
+- Partition key and per-key ordering guarantees.
+- Delivery semantics, duplicate handling, and idempotency.
+- Retention, replay, DLQ, retries, and schema history.
+- PII classification and payload minimization rules.
 
-Nếu OrderConfirmed trước có nghĩa thanh toán đã hoàn tất nhưng sau này chỉ có nghĩa đơn đã tiếp nhận, đó là **breaking semantic change** dù tên và schema không đổi.
+If `OrderConfirmed` previously meant payment succeeded and later merely means order accepted, that is a **breaking semantic change** even though name and schema stay identical.
 
-### Ví dụ thêm currency vào OrderConfirmed
+### Example: Adding Currency to `OrderConfirmed`
 
-Event cũ:
+Old event:
 
 ~~~json
 {
@@ -342,7 +342,7 @@ Event cũ:
 }
 ~~~
 
-Event mới:
+New event:
 
 ~~~json
 {
@@ -355,29 +355,29 @@ Event mới:
 }
 ~~~
 
-Team Billing mới phải xử lý được event v1 thiếu currency. Nếu lịch sử thật sự chỉ có một currency, có thể áp dụng mapping đã được domain owner xác nhận. Nếu không đủ thông tin để xác định, **không tự mặc định một currency**; phải backfill, đối soát nguồn chuẩn hoặc đưa message vào trạng thái cần xử lý có kiểm soát.
+The updated Team Billing consumer must handle v1 events lacking `currencyCode`. If history truly used only one currency, a domain-owner-verified mapping can apply. If currency cannot be determined safely, **never guess a default currency**; backfill, reconcile against authoritative sources, or route messages to controlled manual/exception handling.
 
-Consumer cũ dùng strict JSON decoder có thể lỗi dù chỉ thêm currencyCode. Schema registry và tests phải xác nhận tình huống này.
+Old consumers with strict JSON decoders may fail even on adding `currencyCode`. Schema registries and tests must verify this scenario.
 
-## 11. AsyncAPI, schema registry và compatibility modes
+## 11. AsyncAPI, Schema Registries, and Compatibility Modes
 
-AsyncAPI giúp mô tả channel/topic, operation, message, headers và security. Avro/JSON Schema/Protobuf là những schema format được dùng để serialize hoặc validate message; registry có thể quản lý các bản schema và compatibility checks.
+AsyncAPI describes channels/topics, operations, messages, headers, and security. Avro/JSON Schema/Protobuf are formats used to serialize or validate messages; registries manage schema versions and compatibility checks.
 
-Những chế độ như BACKWARD, FORWARD, FULL hoặc TRANSITIVE có **ngữ nghĩa cụ thể theo registry/schema format**. Chúng không đồng nghĩa tất cả consumer runtime đều an toàn.
+Modes like `BACKWARD`, `FORWARD`, `FULL`, or `TRANSITIVE` carry **specific meanings tied to the registry/schema format**. They do not guarantee every consumer runtime is automatically safe.
 
-Cần kiểm tra:
-1. Consumer mới có đọc được message được ghi bằng schema cũ không?
-2. Consumer cũ có đọc được message mới không?
-3. Tương thích được kiểm tra với bản trước đó hay mọi bản lịch sử?
-4. Field mới có default/nullable hợp lệ không?
-5. Schema liên quan enum, union, optional và type promotion như thế nào?
-6. Consumer có thay đổi semantics hoặc xử lý unknown fields không?
+Verify:
+1. Can new consumers read messages written under old schemas?
+2. Can old consumers read new messages?
+3. Is compatibility checked against the immediate prior version or all historical versions?
+4. Do new fields have valid defaults/nullability?
+5. How does the schema handle enums, unions, optionals, and type promotions?
+6. Have consumers changed semantics or unknown-field handling?
 
-Schema compatible là điều kiện cần trong nhiều luồng, nhưng **không đủ** để bảo đảm business-compatible. Một consumer có thể parse đúng amount nhưng diễn giải sai đơn vị hoặc time zone.
+Schema compatibility is necessary in many streams, yet **insufficient** for business compatibility. A consumer may parse `amount` cleanly while misinterpreting units or time zones.
 
-## 12. Protobuf/gRPC: đừng tái sử dụng field number
+## 12. Protobuf/gRPC: Never Reuse Field Numbers
 
-Với Protobuf, số field dùng trong wire format rất quan trọng:
+In Protobuf, field numbers in the wire format are critical:
 
 ~~~proto
 syntax = "proto3";
@@ -390,7 +390,7 @@ message OrderSummary {
 }
 ~~~
 
-Khi thay thế field, nên dùng tag mới, và nếu field cũ bị xóa trong cùng message lineage thì reserve tag/name tương ứng theo quy tắc Protobuf:
+When replacing a field, assign a new tag, and if the old field is removed within the same message lineage, reserve its tag and name per Protobuf rules:
 
 ~~~proto
 syntax = "proto3";
@@ -405,13 +405,13 @@ message OrderSummary {
 }
 ~~~
 
-Ví dụ này minh họa tránh tái sử dụng tag; không tự làm v1 client tương thích với v2 package/service. Cần kiểm tra đường RPC, codegen, presence/default behavior, enum handling và các trường hợp client đang chạy.
+This example illustrates avoiding tag reuse; it does not automatically make v1 clients compatible with v2 packages/services. Verify RPC routes, codegen, presence/default behavior, enum handling, and live clients.
 
-Một field number cũ được gán cho ý nghĩa mới có thể khiến client cũ đọc đúng kiểu nhưng hiểu sai dữ liệu, rất khó phát hiện bằng lỗi parse thông thường.
+Reassigning an old field number to a new meaning can let old clients decode the wire type cleanly yet misinterpret data—a subtle bug parse errors will not catch.
 
-## 13. Consumer-driven contract testing
+## 13. Consumer-Driven Contract Testing
 
-Trong **consumer-driven contract testing**, consumer định nghĩa phần tương tác họ thực sự cần; provider chạy verification chứng minh phiên bản định phát hành đáp ứng kỳ vọng đó.
+In **consumer-driven contract testing**, consumers define the exact interactions they rely on; providers run verification proving a candidate release meets those expectations.
 
 ~~~text
 Consumer team:
@@ -431,114 +431,114 @@ Provider team:
   release gate + deployment result
 ~~~
 
-Ví dụ Team Notification chỉ cần orderId và status. Contract test của Notification nên kiểm tra đúng hai trường và semantics cần thiết, không snapshot mọi trường giá, thuế, địa chỉ mà họ không dùng. Một test snapshot toàn response quá chặt có thể khiến producer không thêm được field vô hại.
+For instance, Team Notification only needs `orderId` and `status`. Notification's contract test should check just those two fields and required semantics, rather than snapshotting price, tax, and address fields it never reads. Overly tight full-response snapshots stop producers from adding harmless fields.
 
-Những công cụ như Pact có thể giúp chia sẻ contract theo consumer version và provider verification, nhưng cần quản lý **những consumer versions đang chạy và cần hỗ trợ**, không chỉ phiên bản main branch mới nhất.
+Tools like Pact help share contracts by consumer version and provider verification, provided you track **deployed and supported consumer versions**, not merely the latest main branch.
 
-### Contract tests làm được gì?
+### What Can Contract Tests Do?
 
-- Phát hiện provider xóa/đổi field consumer đang dùng.
-- Kiểm tra request path, body, headers, status và một số giá trị mẫu.
-- Giúp producer biết thay đổi có phá bản client nào.
-- Giảm nhu cầu chạy một bộ E2E lớn, chậm và flaky chỉ để kiểm tra cấu trúc tích hợp.
+- Detect when a producer deletes or alters a field a consumer uses.
+- Verify request paths, bodies, headers, statuses, and sample payloads.
+- Tell producers which client versions a change would break.
+- Reduce reliance on large, slow, flaky E2E suites just to check integration structure.
 
-### Contract tests không tự làm được gì?
+### What Cannot Contract Tests Do Alone?
 
-- Chứng minh toàn bộ business workflow nhiều bước là đúng.
-- Đo hiệu năng, quota và security trong mọi tình huống.
-- Bảo đảm event ordering, exactly-once side effects hoặc replay.
-- Phát hiện mọi consumer không đăng ký contract.
-- Thay thế kiểm thử integration với database/broker thật.
-- Thay thế domain invariant hoặc review ngữ nghĩa.
+- Prove an entire multi-step business workflow works end-to-end.
+- Measure performance, quotas, and security under every condition.
+- Guarantee event ordering, exactly-once side effects, or replay.
+- Discover unregistered consumers.
+- Replace integration tests against real databases/brokers.
+- Replace domain invariants or semantic reviews.
 
-Tốt nhất dùng **schema lint + compatibility diff + consumer/provider contract tests + integration tests + E2E chọn lọc**.
+Best practice combines **schema linting + compatibility diffs + consumer/provider contract tests + integration tests + selective E2E**.
 
-## 14. Kiểm soát tương thích bằng CI/CD
+## 14. Enforcing Compatibility Through CI/CD
 
-| Gate | Mục tiêu | Người chịu trách nhiệm |
+| Gate | Purpose | Accountable owner |
 | --- | --- | --- |
-| Spec lint | OpenAPI/AsyncAPI/schema hợp lệ và đúng convention | Producer, platform |
-| Breaking-change diff | Phát hiện thay đổi cấu trúc có rủi ro | Producer |
-| Consumer contract verification | Các consumer version được hỗ trợ không bị phá | Producer |
-| Consumer unit/component tests | Client xử lý đúng old/new response/event | Consumer |
-| Registry compatibility check | Format evolution phù hợp policy | Event owner |
-| Integration tests | Serialization, broker, auth, DB và retry | Các nhóm liên quan |
-| Rollout matrix | Old/new versions cùng sống an toàn | Producer, consumer, SRE |
-| Canary monitoring | Lỗi runtime, 4xx/5xx, DLQ, lag, business mismatch | Nhóm deploy |
-| Sunset gate | Đủ điều kiện bỏ hợp đồng cũ | Producer và các consumer |
+| Spec lint | OpenAPI/AsyncAPI/schemas valid and follow conventions | Producer, platform |
+| Breaking-change diff | Catch risky structural changes | Producer |
+| Consumer contract verification | Supported consumer versions remain unbroken | Producer |
+| Consumer unit/component tests | Clients handle old/new responses/events properly | Consumer |
+| Registry compatibility check | Format evolution obeys policy | Event owner |
+| Integration tests | Serialization, broker, auth, DB, and retries | Relevant teams |
+| Rollout matrix | Old/new versions coexist safely | Producer, consumer, SRE |
+| Canary monitoring | Runtime errors, 4xx/5xx, DLQs, lag, business mismatches | Deploying team |
+| Sunset gate | Criteria met to retire old contract | Producer and consumers |
 
-Một pipeline chỉ báo “OpenAPI valid” chưa nói lên hợp đồng tương thích. Các gate phải xét **phiên bản đang deploy ở môi trường đích**, đặc biệt khi production còn partner/mobile/region chạy release cũ.
+A pipeline reporting “OpenAPI valid” does not prove contract compatibility. Gates must evaluate **versions actually deployed in target environments**, especially when production still has legacy mobile clients, partners, or lagging regions.
 
-Không cần mọi contract test phụ thuộc một staging environment dùng chung. Phần lớn kiểm tra provider/consumer có thể chạy độc lập, còn E2E dành cho luồng quan trọng thực sự cần nhiều dịch vụ cùng hoạt động.
+Contract tests do not need a shared staging environment. Most provider/consumer checks run standalone, reserving E2E for critical multi-service flows.
 
-## 15. Một lịch phát hành an toàn giữa nhiều team
+## 15. A Safe Multi-Team Release Schedule
 
-Giả sử Producer P1 chỉ biết oldField, P2 hỗ trợ old+new, P3 bỏ old; Consumer C1 chỉ biết old, C2 dual-read, C3 new-only.
+Suppose Producer P1 knows only `oldField`, P2 supports old+new, P3 drops old; Consumer C1 reads only old, C2 dual-reads, C3 is new-only.
 
-Lộ trình:
-1. Team producer phát hành **P2** sau khi xác minh P1 consumers vẫn hoạt động.
-2. Đợi P2 được rollout đầy đủ ở những region/cluster phục vụ consumer liên quan.
-3. Team consumer phát hành **C2** để đọc old và new đúng semantics.
-4. Theo dõi canary, error, metrics và fallback usage.
-5. Chuyển dần sang **C3** khi P2 luôn sẵn sàng và dữ liệu đủ mới.
-6. Theo dõi các consumer chưa chuyển, partner hoặc mobile cũ.
-7. Thực hiện deprecation review và chỉ phát hành **P3** khi mọi gate được đáp ứng.
+Roadmap:
+1. Producer team releases **P2** after verifying P1 consumers still work.
+2. Wait until P2 rolls out fully across regions/clusters serving impacted consumers.
+3. Consumer teams release **C2** reading old and new with matching semantics.
+4. Monitor canaries, errors, metrics, and fallback usage.
+5. Shift gradually to **C3** once P2 is ubiquitous and data is sufficiently fresh.
+6. Track straggling consumers, partners, or older mobile builds.
+7. Run deprecation review and release **P3** only when all gates pass.
 
-Trong rolling deployment có thể có old pod chưa dừng, job chạy lâu hoặc consumer mới nhận message do producer cũ gửi. **Không xem một nút deploy thành công là bằng chứng tất cả process đã đổi version.**
+During rolling deployments, old pods may linger, long-running jobs may execute, or new consumers may process messages emitted by old producers. **Never treat a green deploy button as proof every running process switched versions.**
 
-## 16. Versioning có mục đích
+## 16. Purposeful Versioning
 
-Các cách quản lý version thường gặp:
-- HTTP URI: /api/v1/orders, /api/v2/orders.
-- Header/media type: client gửi version/capability trong request.
-- gRPC package/service: order.v1, order.v2.
-- Event type/channel: OrderConfirmedV1, OrderConfirmedV2.
-- Event envelope hoặc schema registry version.
-- Versioned data product hoặc warehouse schema.
+Common versioning mechanisms:
+- HTTP URI: `/api/v1/orders`, `/api/v2/orders`.
+- Headers / media types: client declares version/capability in requests.
+- gRPC package/service: `order.v1`, `order.v2`.
+- Event type/channel: `OrderConfirmedV1`, `OrderConfirmedV2`.
+- Event envelope or schema registry versions.
+- Versioned data products or warehouse schemas.
 
-Không phải mọi thay đổi đều cần tăng major version. Thêm field thực sự optional có thể là thay đổi trong cùng version; đổi schema hoặc semantics phá client có thể cần endpoint/event mới.
+Not every change warrants a major version bump. Truly optional fields can evolve within the same version; breaking schemas or semantics may call for a new endpoint/event.
 
-**Versioning không thay thế deprecation.** Tạo /v2 không khiến mobile app /v1 ngừng sử dụng. Cần thời gian hỗ trợ, migration guide, owner và điều kiện loại bỏ /v1.
+**Versioning does not replace deprecation.** Launching `/v2` does not automatically stop `/v1` mobile apps from calling. You still need support windows, migration guides, owners, and sunset conditions for `/v1`.
 
-### Dual publishing event có rủi ro riêng
+### Dual-Publishing Events Carries Distinct Risks
 
-Nếu producer phát OrderConfirmedV1 và OrderConfirmedV2 cho cùng nghiệp vụ, một consumer subscribe cả hai có thể ghi nhận hai giao dịch. Cần định danh nghiệp vụ ổn định, idempotency key và quy tắc xử lý để hai representation của cùng event không được diễn giải thành hai sự kiện độc lập. Với thanh toán/tồn kho, bảo vệ side effect ở điểm ghi.
+If a producer emits both `OrderConfirmedV1` and `OrderConfirmedV2` for one business action, a consumer subscribed to both could record two transactions. Maintain stable business IDs, idempotency keys, and processing rules so two representations of one fact never trigger two independent actions. Protect side effects at write boundaries for payments and inventory.
 
-## 17. Dữ liệu lịch sử, replay và dead-letter queue
+## 17. Historical Data, Replay, and Dead-Letter Queues
 
-HTTP thường nhận request ở thời điểm hiện tại; event có thể còn trong broker hoặc DLQ và được replay nhiều ngày/tháng sau đó.
+HTTP mostly handles live requests; events can sit in brokers or DLQs and replay days or months later.
 
-Ví dụ Team Data muốn rebuild read model từ event 180 ngày. Nếu consumer mới chỉ biết event v2, các event v1 cũ có thể lỗi hoặc tạo sai dữ liệu. Cần:
-- Giữ parser/adapter cũ trong thời hạn phù hợp.
-- Áp dụng schema evolution và default có nghĩa hợp lệ.
-- Backfill/reconcile dữ liệu lịch sử nếu thiếu thông tin.
-- Thử replay một tập dữ liệu cũ đủ đại diện.
-- Tính đến retention, backup, DLQ và offset reset.
-- Ngăn duplicate side effects khi replay.
-- Theo dõi lag, error, dead-letter và audit.
+For example, Team Data wants to rebuild a read model from 180 days of events. If the new consumer only understands v2 events, legacy v1 events can crash or corrupt state. Ensure:
+- Keep legacy parsers/adapters for the required retention window.
+- Apply schema evolution with meaningful, valid defaults.
+- Backfill/reconcile historical records if fields are missing.
+- Test replay against a representative sample of historical data.
+- Account for retention, backups, DLQs, and offset resets.
+- Prevent duplicate side effects during replay.
+- Monitor lag, errors, dead letters, and audits.
 
-Không sunset event format v1 chỉ vì producer live đã ngừng phát v1. Nếu consumer hoặc data pipeline vẫn có thể đọc event cũ theo chính sách đã cam kết, hỗ trợ cũ chưa thật sự hết.
+Never sunset event format v1 simply because live producers stopped emitting v1. If consumers or data pipelines can still read historical events under committed policies, legacy support is not over yet.
 
-### Event ordering và semantic version
+### Event Ordering and Semantic Versions
 
-Đổi partition key có thể thay đổi thứ tự xử lý theo business key. Thêm eventType mới mà không thống nhất ordering cũng có thể làm một consumer áp dụng cập nhật sai. Hợp đồng cần nêu version, producer timestamp, event ID, entity generation, partition key và idempotency; khi cần nhất quán có thứ tự, phải đánh giá khả năng xử lý out-of-order.
+Changing a partition key can alter ordering per business key. Adding a new `eventType` without aligning ordering can cause consumers to apply updates out of sequence. Contracts must specify versions, producer timestamps, event IDs, entity generations, partition keys, and idempotency; whenever ordered consistency matters, assess out-of-order handling.
 
-## 18. Feature flag và capability negotiation
+## 18. Feature Flags and Capability Negotiation
 
-Feature flag có thể giúp chuyển behavior cho một phần consumer/tenant và rollback ở cấp chức năng. Capability negotiation cho phép client khai báo format hoặc features họ hỗ trợ, server chọn response tương ứng.
+Feature flags help roll out behavior to subsets of consumers/tenants and roll back functionally. Capability negotiation lets clients advertise supported formats or features so servers respond accordingly.
 
-Những kỹ thuật này hữu ích với client đa phiên bản, nhưng có chi phí:
-- Nhiều nhánh code cùng được duy trì.
-- Ma trận test phức tạp hơn.
-- Phải biết flag gắn với server/client version nào.
-- Telemetry phải đủ để biết nhóm nào đang dùng đường cũ.
-- Đường rollback cần giữ hợp đồng cũ hoạt động.
+These techniques help with multi-version clients, at a cost:
+- Maintaining multiple code branches concurrently.
+- Larger testing matrices.
+- Tracking which flags map to which server/client versions.
+- Telemetry sufficient to see who still hits legacy paths.
+- Keeping legacy contracts working along rollback paths.
 
-Đừng mở cờ new-only cho consumer mới khi một số producer instance vẫn chỉ có oldField. Flag không tự sửa được lỗi parse hoặc thiếu dữ liệu.
+Never turn on a new-only flag in consumers while some producer instances only emit `oldField`. Flags do not fix parse errors or missing fields by themselves.
 
-## 19. Deprecation, migration notice và sunset
+## 19. Deprecation, Migration Notices, and Sunsets
 
-Thông báo loại bỏ contract cần đủ nội dung để consumer hành động:
+A contract deprecation notice must give consumers enough detail to act:
 
 ~~~text
 Subject: Deprecating Order API deliveryNote
@@ -555,155 +555,155 @@ Owner/contact: Team Order
 Rollback: keep P2 during migration window
 ~~~
 
-Ngày trong ví dụ là placeholder, không phải cam kết của dự án thật.
+Dates in the template are placeholders, not real project commitments.
 
-**Deprecation** thông báo hợp đồng không còn được ưu tiên và sẽ bị bỏ theo kế hoạch. **Sunset** là thời điểm kết thúc hỗ trợ nếu các điều kiện và nghĩa vụ đã được đáp ứng. Không nên đặt một lịch cứng mà bỏ qua việc vẫn còn client hợp lệ chưa thể cập nhật.
+**Deprecation** announces a contract is no longer preferred and scheduled for removal. **Sunset** marks the end of support once conditions and obligations are satisfied. Avoid rigid cut-off dates that ignore valid clients unable to migrate yet.
 
-Duy trì bảng theo dõi:
-- Consumer owner và contact.
-- Mức độ ảnh hưởng, phiên bản đang dùng.
-- Target version và ETA di chuyển.
-- Contract tests, môi trường đã deploy và bằng chứng sử dụng.
-- Blockers, ngoại lệ, kế hoạch hỗ trợ.
-- Trạng thái sign-off trước sunset.
+Maintain a tracking table:
+- Consumer owner and contact.
+- Impact severity and active version.
+- Target version and migration ETA.
+- Contract tests, deployed environments, and usage evidence.
+- Blockers, exceptions, and support plans.
+- Sign-off status prior to sunset.
 
-Một email gửi rồi không ai xác nhận **không phải bằng chứng** hợp đồng cũ đã an toàn để xóa.
+An unacknowledged email **is not evidence** that an old contract is safe to delete.
 
-## 20. Nhịp release khác nhau: backend, mobile, partner, data
+## 20. Different Release Cadences: Backend, Mobile, Partners, Data
 
-Các nhóm có khả năng phát hành không giống nhau:
-- Backend nội bộ có thể deploy nhiều lần mỗi ngày.
-- Mobile qua app store, có bản client tồn tại trong thời gian dài.
-- Partner B2B có lịch bảo trì theo tháng/quý.
-- Data pipeline chạy batch và có lịch replay.
-- Worker có message tồn lâu trong queue.
-- Multi-region triển khai theo đợt, một region vẫn ở version cũ.
+Teams do not all release at the same speed:
+- Internal backends may deploy multiple times daily.
+- Mobile apps go through app stores with long-lived user versions.
+- B2B partners follow monthly/quarterly maintenance windows.
+- Data pipelines run batches with replay schedules.
+- Workers hold long-lived messages in queues.
+- Multi-region rollouts proceed in waves, leaving some regions on older versions.
 
-Phải thỏa thuận compatibility window dựa trên tình huống thật. Với public/mobile API, giữ nhiều version có thể hợp lý. Với hai internal service được kiểm soát chặt, bridge ngắn cùng contract tests có thể đủ.
+Negotiate compatibility windows around real constraints. Public/mobile APIs may justify retaining multiple versions longer. Tightly controlled internal services may need only short bridges paired with contract tests.
 
-Không nên áp một deadline deprecation duy nhất cho tất cả loại consumer. Mỗi nhóm có ràng buộc phát hành, độ ưu tiên và nghĩa vụ hỗ trợ khác nhau; producer cần làm việc với từng nhóm theo mức độ rủi ro.
+Never apply a single blanket deprecation deadline across every consumer class. Each group has distinct release constraints, priorities, and support obligations; producers should coordinate by risk profile.
 
-## 21. Security và SLO cũng là hợp đồng
+## 21. Security and SLOs Are Contracts Too
 
-Đổi API từ OAuth scope order.read sang order.read.v2 có thể khiến client cũ bị 403. Đổi token audience hoặc cơ chế mTLS cũng có thể gây breaking change dù JSON vẫn giống.
+Changing an API from OAuth scope `order.read` to `order.read.v2` can trigger 403s for existing clients. Altering token audiences or mTLS settings can break integrations even when JSON stays unchanged.
 
-Một thay đổi đáng chú ý cần xét:
-- Credential rotation và thời gian overlap nếu an toàn.
-- Phân quyền theo tenant/role và điều kiện truy cập mới.
-- Error code và retry behavior.
-- Rate limit/quota và concurrency.
-- Timeout, p95 latency và độ ổn định của dependency.
-- Data classification, dữ liệu cá nhân và retention.
+Notable changes to evaluate:
+- Credential rotation and safe overlap windows.
+- Tenant/role authorization and new access conditions.
+- Error codes and retry behaviors.
+- Rate limits/quotas and concurrency.
+- Timeouts, p95 latency, and dependency stability.
+- Data classification, personal data, and retention.
 
-Nếu một service tăng thời gian xử lý từ 100 ms lên 1 giây, consumer đang timeout ở 500 ms có thể lỗi hàng loạt dù contract schema không đổi. Khi thay đổi operational contract, cần phối hợp timeout budgets, retries, backpressure, rate limiting và rollback.
+If a service slows from 100 ms to 1 second, consumers timing out at 500 ms will fail en masse even with identical contract schemas. When operational contracts shift, coordinate timeout budgets, retries, backpressure, rate limiting, and rollbacks.
 
-Không kéo dài việc bỏ qua auth để giữ “tương thích” ngoài chính sách bảo mật. Những thay đổi an ninh khẩn cấp cần lộ trình thông báo và giảm rủi ro riêng, với người có thẩm quyền ra quyết định.
+Never prolong skipping auth to preserve “compatibility” outside security policy. Urgent security changes need dedicated notification and mitigation paths with authorized decision-makers.
 
-## 22. RACI và cơ chế ra quyết định
+## 22. RACI and Decision-Making Mechanisms
 
-Một ma trận đơn giản:
+A simple matrix:
 
-| Việc | Producer | Consumer | Platform | SRE/Security |
+| Task | Producer | Consumer | Platform | SRE/Security |
 | --- | --- | --- | --- | --- |
-| Đề xuất contract mới | R/A | C | C | C nếu rủi ro |
-| Mô tả schema/semantics | R/A | C | C | I |
-| Liệt kê consumer | R | R | C | I |
-| Viết consumer contracts | C | R/A | C | I |
+| Propose new contract | R/A | C | C | C if risky |
+| Document schema/semantics | R/A | C | C | I |
+| Inventory consumers | R | R | C | I |
+| Write consumer contracts | C | R/A | C | I |
 | Provider verification | R/A | C | C | I |
-| Consumer migration | I | R/A mỗi team | C | I |
-| Canary/rollout | R | R ở consumer | C | C |
-| Quyết định sunset | A | C | C | C |
-| Ứng phó incident | R | R | C | R khi liên quan |
+| Consumer migration | I | R/A per team | C | I |
+| Canary/rollout | R | R on consumer | C | C |
+| Sunset decision | A | C | C | C |
+| Incident response | R | R | C | R when involved |
 
-R = thực hiện, A = chịu trách nhiệm cuối, C = tham vấn, I = được thông báo. Ma trận minh họa; tổ chức cần điều chỉnh theo quyền sở hữu và độ quan trọng của hệ thống.
+R = Responsible, A = Accountable, C = Consulted, I = Informed. Illustrative matrix; organizations should adjust by ownership and system criticality.
 
-**Một thay đổi phải có owner cuối cùng rõ ràng**, nhưng owner đó không được bỏ qua ý kiến consumer khi bằng chứng cho thấy còn phụ thuộc hoặc rủi ro nghiệp vụ.
+**Every change needs one clear final owner**, yet that owner cannot ignore consumer objections when evidence shows active dependencies or business risks.
 
-## 23. Thảo luận bất đồng giữa các nhóm như thế nào?
+## 23. How to Resolve Cross-Team Disagreements
 
-Ví dụ Team Order muốn bỏ v1 để giảm maintenance, Team Data cần replay một năm, Team Mobile chưa thể ép toàn bộ người dùng cập nhật.
+For instance, Team Order wants to drop v1 to cut maintenance, Team Data needs a one-year replay, and Team Mobile cannot force every user to upgrade immediately.
 
-Thay vì tranh luận bằng nhận định chủ quan, hãy chuyển thành ràng buộc có thể đo:
-- Những consumer nào còn sử dụng v1? Bao nhiêu request/message?
-- Giá trị hỗ trợ v1 và chi phí duy trì là bao nhiêu?
-- Có thể dùng adapter/projection hoặc replay pipeline riêng không?
-- Điều kiện nào khiến phải bỏ v1 vì bảo mật/tuân thủ?
-- Lộ trình nào có ít tổng rủi ro và chi phí nhất?
-- Ai phê duyệt ngoại lệ? Khi nào xét lại?
+Replace subjective opinions with measurable constraints:
+- Which consumers still use v1? How many requests/messages?
+- What is the business value vs. maintenance cost of keeping v1?
+- Can dedicated adapters, projections, or replay pipelines isolate it?
+- Are there security/compliance mandates forcing v1 removal?
+- Which path carries the lowest combined risk and cost?
+- Who approves exceptions and when is it revisited?
 
-Cần ghi quyết định trong ADR/RFC: vấn đề, lựa chọn, lý do, hậu quả, owner, deadline và điều kiện review lại. Im lặng không đồng nghĩa chấp thuận; không biến backlog của một team thành rủi ro âm thầm của team khác.
+Record decisions in an ADR/RFC: problem, options, rationale, consequences, owner, deadline, and review triggers. Silence is not consent; never turn one team's backlog cleanup into another team's silent outage.
 
-## 24. Một ADR ngắn minh họa
+## 24. Short Illustrative ADR
 
 ~~~text
 Title: Rename Order API deliveryNote to shippingInstruction
 
 Context:
-  deliveryNote gây hiểu nhầm về phạm vi nghiệp vụ.
-  Mobile và Support đang phụ thuộc field cũ.
+  deliveryNote causes confusion around business scope.
+  Mobile and Support still depend on the legacy field.
 
 Decision:
-  Producer thêm shippingInstruction, giữ alias deliveryNote.
-  Không đổi semantics trong pha chuyển.
-  Consumer di chuyển theo lộ trình expand-migrate-contract.
+  Producer adds shippingInstruction while keeping deliveryNote as an alias.
+  Preserve semantics unchanged during the transition phase.
+  Consumers migrate following expand-migrate-contract.
 
 Alternatives:
-  Rename trực tiếp (từ chối vì breaking).
-  Tạo /v2 (cân nhắc nếu semantics đổi).
-  Giữ tên cũ vĩnh viễn (chi phí bảo trì và rõ nghĩa kém).
+  Rename directly (rejected as breaking).
+  Create /v2 (considered if semantics change).
+  Keep old name forever (ongoing maintenance cost and poor clarity).
 
 Consequences:
-  Tạm duy trì hai field và tests.
-  Producer phải quan sát version adoption.
-  Sunset yêu cầu consumer evidence.
+  Temporarily maintain both fields and tests.
+  Producer must monitor version adoption.
+  Sunset requires consumer evidence.
 ~~~
 
-ADR không thay changelog hoặc contract tests. Nó giúp các nhóm có cùng cách hiểu khi bước vào nhiều vòng release và khi có người mới tiếp quản.
+An ADR does not replace changelogs or contract tests. It aligns teams across multiple release cycles and future handovers.
 
-## 25. Monitoring khi phát hành thay đổi
+## 25. Monitoring When Releasing Changes
 
-Các tín hiệu cần quan sát:
-- Số request theo API/contract version.
-- 4xx/5xx, 401/403, timeout và rate limit theo consumer class.
-- Deserialization errors, schema mismatch, DLQ và consumer lag.
-- Retry storm và số side effect trùng.
-- Số bản client đang chạy cũ/mới.
-- Mức sử dụng fallback/compatibility adapter.
-- Business reconciliation mismatch (tiền, trạng thái, số lượng).
+Signals to watch:
+- Request volume by API/contract version.
+- 4xx/5xx, 401/403, timeouts, and rate limits by consumer class.
+- Deserialization errors, schema mismatches, DLQs, and consumer lag.
+- Retry storms and duplicate side effects.
+- Counts of old vs. new running client versions.
+- Fallback/compatibility adapter usage rates.
+- Business reconciliation mismatches (amounts, states, quantities).
 - Provider/consumer contract verification failures.
-- SLO/latency của luồng nghiệp vụ end-to-end.
+- End-to-end business workflow SLOs/latency.
 
-Không dùng user ID/email/token làm metrics labels; các thuộc tính có cardinality cao hoặc nhạy cảm nên được xử lý ở logs/traces có phân quyền và quy tắc lưu trữ phù hợp.
+Never use user IDs, emails, or tokens as metric labels; high-cardinality or sensitive attributes belong in access-controlled logs/traces with proper retention.
 
-### Điều kiện trước contract
+### Pre-Contracting Conditions
 
-Một producer chỉ nên loại bỏ đường cũ khi:
-1. Mọi consumer thuộc phạm vi hỗ trợ đã chuyển hoặc được xử lý theo chính sách exception.
-2. Tất cả test/verification cho version còn hỗ trợ đều đạt.
-3. Đã tính khả năng replay dữ liệu cũ, DLQ và data backfill.
-4. Thời hạn deprecation và thông báo đã được thực hiện.
-5. Có metric chứng minh old path không còn được dùng trong phạm vi cần hỗ trợ, hoặc lý do thực tế vì sao không thể đo và cách bù kiểm chứng.
-6. Có kế hoạch rollback/forward fix.
-7. SRE/security và owner nghiệp vụ đã được tham vấn đúng mức rủi ro.
+A producer should only remove the legacy path when:
+1. All in-scope consumers have migrated or hold approved exceptions.
+2. All tests/verifications for supported versions pass.
+3. Historical replay, DLQs, and data backfills have been accounted for.
+4. Deprecation windows and notices have been honored.
+5. Metrics prove the legacy path is unused within supported scope, or valid compensating verification explains why direct metrics cannot exist.
+6. Rollback/forward-fix plans are ready.
+7. SRE/security and business owners were consulted proportional to risk.
 
-Không tuyên bố contract safe chỉ vì code consumer đã được merge hoặc một bảng trạng thái ticket được đánh dấu Done.
+Never mark a contract safe solely because consumer code merged or a ticket board shows Done.
 
-## 26. Rollback xuyên phiên bản
+## 26. Cross-Version Rollbacks
 
-Giả sử producer P2 hỗ trợ oldField + newField; consumer C3 đã new-only. Producer muốn rollback P2 về P1 (old-only) do một lỗi không liên quan đến contract. Khi đó C3 lỗi.
+Suppose producer P2 supports `oldField + newField`, and consumer C3 is already new-only. Producer wants to roll P2 back to P1 (old-only) due to an unrelated bug—causing C3 to fail.
 
-Các chiến lược:
-- Consumer C2 có dual-read để chịu được P1/P2 trong cửa sổ rollback.
-- Giữ một bản producer rollback tương thích với C3.
-- Dùng feature flag để tắt behavior mới nhưng vẫn giữ field mới.
-- Chọn forward fix trên P2 khi rollback phá hợp đồng.
-- Chỉ cho C3 phát hành sau khi P2 ổn định và đường rollback đã được chốt.
+Strategies:
+- Consumer C2 retains dual-read to tolerate P1/P2 across the rollback window.
+- Maintain a rollback producer build compatible with C3.
+- Use feature flags to turn off new behavior while preserving the new field.
+- Choose forward-fix on P2 when rollback breaks contracts.
+- Permit C3 release only after P2 stabilizes and rollback paths are verified.
 
-Đối với event, rollback code producer không xóa các event v2 đã phát vào broker. Consumer vẫn có thể gặp lại v2 qua replay. Hãy đánh giá rollback ở **tổ hợp producer + consumer + dữ liệu đã sinh**, không chỉ khả năng deploy lại image cũ.
+For events, rolling back producer code does not erase v2 events already in the broker. Consumers may still encounter v2 during replay. Evaluate rollbacks across **producer + consumer + persisted data**, not merely redeploying an old container image.
 
-## 27. Kết hợp đổi hợp đồng với migration dữ liệu
+## 27. Combining Contract Evolution with Data Migrations
 
-Một thay đổi contract có thể cần đổi schema database của producer. Hai quá trình phải được điều phối nhưng vẫn tách gate:
+A contract change may require changing the producer's database schema. Coordinate both processes while keeping their gates distinct:
 
 ~~~text
 Internal DB evolution:
@@ -725,95 +725,95 @@ External contract evolution:
   Remove old field/version when safe
 ~~~
 
-Không drop cột nội bộ trước khi producer cũ ngừng tham chiếu. Không xóa contract cũ trước khi consumer chuyển. Nếu cần backfill lịch sử, không xóa dữ liệu nguồn/replay trước khi job đã hoàn thành và được đối soát.
+Never drop internal columns while old producer instances still reference them. Never delete old contracts before consumers migrate. If historical backfill is needed, never purge source/replay data before jobs complete and reconcile.
 
-## 28. Một timeline minh họa
+## 28. Illustrative Timeline
 
 ~~~text
 Week 0:
   Change proposal, consumer inventory, contract matrix, owners
 
 Week 1:
-  Producer bridge P2 deploy và verify old consumers
+  Producer bridge P2 deploys and verifies old consumers
 
 Weeks 2-3:
   Web, Support, internal service consumers migrate
   Contract tests / canary / telemetry
 
 Weeks 3-5:
-  Mobile/partner/data jobs migrate theo nhịp riêng
-  Theo dõi blockers và fallback
+  Mobile/partner/data jobs migrate on their own cadences
+  Track blockers and fallbacks
 
 Week 6:
-  Review sunset gate, không tự động xóa nếu chưa đạt
+  Review sunset gate; do not auto-delete if unmet
 
 After sunset:
-  Producer contract P3, monitor và cập nhật catalog
+  Producer contracts to P3, monitors, and updates catalog
 ~~~
 
-Lịch là ví dụ, không phải SLA/deadline mặc định. Client không kiểm soát được chu kỳ cập nhật có thể cần hỗ trợ lâu hơn. Quyết định contract phụ thuộc **bằng chứng của các gate**, không chỉ ngày đã qua.
+Schedules are examples, not default SLAs/deadlines. Clients outside your release control may require longer support. Contract decisions depend on **gate evidence**, not elapsed calendar days.
 
-## 29. Mẫu checklist cho producer
+## 29. Producer Checklist Template
 
-- [ ] Hợp đồng có owner, version, spec và contact.
-- [ ] Đã mô tả schema lẫn semantics, ví dụ thành công và lỗi.
-- [ ] Có danh sách consumer, gồm mobile, partner, data platform và worker.
-- [ ] Đã phân loại breaking risk và kiểm tra khả năng additive.
-- [ ] RFC/ADR hoặc PR nêu migration plan và release order.
-- [ ] Producer bridge giữ được hợp đồng cũ trong support window.
-- [ ] CI có spec lint, schema diff và provider verification.
-- [ ] Các consumer contracts đang chạy đều được kiểm chứng.
-- [ ] Staging/canary theo dõi lỗi, auth, latency và data mismatch.
-- [ ] Đã xử lý replay/DLQ, retention, event version và thứ tự.
-- [ ] Có deprecation notice và migration guide.
-- [ ] Biết cách xác nhận consumer adoption; không dựa hoàn toàn vào giả định.
-- [ ] Có rollback/forward-fix path phù hợp với consumer đã nâng cấp.
-- [ ] Chỉ loại bỏ field/version cũ sau sunset gate.
-- [ ] Catalog/changelog/runbook được cập nhật.
+- [ ] Contract has an owner, version, spec, and contact.
+- [ ] Both schema and semantics are documented, including success and error examples.
+- [ ] Consumer inventory exists, covering mobile, partners, data platform, and workers.
+- [ ] Breaking risks classified and additive options evaluated.
+- [ ] RFC/ADR or PR states migration plan and release order.
+- [ ] Producer bridge preserves legacy contract across the support window.
+- [ ] CI runs spec linting, schema diffs, and provider verification.
+- [ ] Active consumer contracts are verified.
+- [ ] Staging/canary monitors errors, auth, latency, and data mismatches.
+- [ ] Replay/DLQ, retention, event versions, and ordering are addressed.
+- [ ] Deprecation notice and migration guide published.
+- [ ] Clear method to verify consumer adoption without guessing.
+- [ ] Rollback/forward-fix path compatible with upgraded consumers.
+- [ ] Legacy fields/versions removed only after sunset gate passes.
+- [ ] Catalog/changelog/runbooks updated.
 
-## 30. Mẫu checklist cho consumer
+## 30. Consumer Checklist Template
 
-- [ ] Đăng ký consumer owner/contact và hợp đồng đang dùng.
-- [ ] Contract tests chỉ khóa những semantics/field cần thiết.
-- [ ] Client xử lý unknown field, enum và missing data an toàn.
-- [ ] Phân biệt lỗi có thể retry với lỗi không thể retry.
-- [ ] Xác định khả năng đọc old/new message và replay.
-- [ ] Cập nhật theo release plan; xác nhận production deployed version.
-- [ ] Theo dõi 4xx/5xx, serialization errors, lag và fallback.
-- [ ] Nếu business key/semantics thay đổi, đã đối soát dữ liệu.
-- [ ] Các side effect bất đồng bộ có idempotency.
-- [ ] Có người chịu trách nhiệm khi deadline deprecation chưa thể đạt.
-- [ ] Không báo hoàn tất migration chỉ vì PR đã merge.
+- [ ] Consumer owner/contact and consumed contracts registered.
+- [ ] Contract tests lock only necessary semantics and fields.
+- [ ] Client handles unknown fields, enums, and missing data safely.
+- [ ] Distinguishes retryable vs. non-retryable errors.
+- [ ] Handles reading old/new messages and historical replay.
+- [ ] Upgrades per release plan and confirms production deployed version.
+- [ ] Monitors 4xx/5xx, serialization errors, lag, and fallbacks.
+- [ ] Reconciles data when business keys or semantics change.
+- [ ] Async side effects are idempotent.
+- [ ] Accountable owner designated if deprecation deadlines cannot be met.
+- [ ] Never declares migration done solely because a PR merged.
 
-## 31. Tình huống kiểm thử liên nhóm
+## 31. Cross-Team Test Scenario
 
-Hệ thống gồm Team Order, Billing, Notification, Data và Mobile. Team Order muốn:
-- Đổi field deliveryNote thành shippingInstruction ở Order API.
-- Thêm currencyCode vào OrderConfirmed event.
-- Về sau yêu cầu currencyCode bắt buộc.
-- Data Platform cần replay event 180 ngày.
-- Mobile vẫn có nhiều version cũ.
-- Billing dùng strict JSON deserialization.
-- Các service deploy rolling độc lập.
+A system includes Teams Order, Billing, Notification, Data, and Mobile. Team Order wants to:
+- Rename `deliveryNote` to `shippingInstruction` in the Order API.
+- Add `currencyCode` to the `OrderConfirmed` event.
+- Later require `currencyCode` unconditionally.
+- Data Platform needs 180-day event replay.
+- Mobile has many older app versions in production.
+- Billing uses strict JSON deserialization.
+- Services perform independent rolling deployments.
 
-Hãy thiết kế và giải thích:
-1. Danh sách producer/consumer và mức độ rủi ro của từng tích hợp.
-2. Old/new contract và những semantics không được đổi.
-3. Ma trận compatibility P1/P2/P3, C1/C2/C3.
-4. Lộ trình expand-migrate-contract cho REST và event.
-5. Test consumer/provider, schema registry và integration tests cần có.
-6. Cách xử lý event cũ thiếu currency không suy đoán sai.
-7. Release order cho producer và từng consumer.
-8. Chính sách hỗ trợ app mobile cũ và partner.
-9. Monitoring để biết migration đã thực sự diễn ra.
-10. Điều kiện deprecation/sunset và kế hoạch rollback.
-11. Cách xử lý dữ liệu trong DLQ/replay 180 ngày.
-12. Quy trình giải quyết khi Team Data chưa kịp chuyển đúng hạn.
+Design and explain:
+1. Producer/consumer list and risk level of each integration.
+2. Old/new contracts and semantics that must not change.
+3. Compatibility matrix for P1/P2/P3 and C1/C2/C3.
+4. Expand–migrate–contract roadmap for both REST and events.
+5. Needed consumer/provider tests, schema registry checks, and integration tests.
+6. How to handle legacy events missing `currencyCode` without guessing wrong.
+7. Release order for producer and each consumer.
+8. Support policy for legacy mobile apps and partners.
+9. Monitoring proving migration actually took place.
+10. Deprecation/sunset conditions and rollback plan.
+11. Handling DLQs and 180-day historical replay data.
+12. Resolution process if Team Data misses the migration deadline.
 
-Một đáp án đủ tốt phải chứng minh trạng thái trung gian vẫn chạy đúng, không yêu cầu các nhóm deploy cùng một giây, và không coi thông báo email là bằng chứng tất cả consumer đã sẵn sàng.
+A solid answer proves intermediate states run accurately, avoids forcing teams to deploy in the same second, and never treats an email announcement as proof every consumer is ready.
 
-## Kết luận
+## Conclusion
 
-Phối hợp thay đổi hợp đồng giữa các nhóm là bài toán quản lý ranh giới **kỹ thuật và trách nhiệm tổ chức** trong microservices. Producer chịu trách nhiệm công bố và tiến hóa hợp đồng; consumer làm rõ phần mình sử dụng và kiểm chứng bằng tests; những thay đổi breaking cần có kế hoạch tương thích theo nhiều phiên bản, migration, deprecation và điều kiện sunset.
+Coordinating contract changes across teams is a problem of managing **technical boundaries and organizational accountability** in microservices. Producers own publishing and evolving contracts; consumers specify what they rely on and verify via tests; breaking changes need multi-version compatibility plans, migrations, deprecations, and sunset gates.
 
-Sự phối hợp hiệu quả không phải duy trì quy trình duyệt nặng nề, mà là giữ ownership rõ, spec có máy đọc, consumer catalog đúng thực tế, contract tests trong CI, rollout có observability và các quyết định có bằng chứng. Khi làm được điều đó, các team có thể phát hành độc lập mà không biến mỗi lần đổi API hoặc event thành một sự cố toàn hệ thống.
+Effective coordination does not mean maintaining heavy approval bureaucracy; it means clear ownership, machine-readable specs, an accurate consumer catalog, CI contract tests, observable rollouts, and evidence-backed decisions. Done well, teams deploy independently without turning every API or event update into a system-wide outage.

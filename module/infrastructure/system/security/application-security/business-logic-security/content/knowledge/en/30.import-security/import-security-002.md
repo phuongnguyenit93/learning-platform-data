@@ -1,64 +1,64 @@
 # Import schema validation
 
-## Mục tiêu bài học
+## Lesson objectives
 
-Import schema validation là quá trình kiểm tra một lô dữ liệu nhập có tuân thủ hợp đồng đầu vào đã công bố hay không: phiên bản nào, những trường nào được phép xuất hiện, trường bắt buộc, kiểu dữ liệu, miền giá trị và cấu trúc của từng bản ghi.
+Import schema validation is the process of verifying whether an imported data batch complies with a published input contract: which version applies, which fields are allowed to appear, required fields, data types, value domains, and the structure of each record.
 
-Trong bảo mật logic nghiệp vụ, một file đọc được chưa chắc là một yêu cầu hợp lệ. File CSV có đủ cột vẫn có thể chứa `tenantId` của đơn vị khác, yêu cầu sửa giá, hoặc những dòng làm tổng số lượng vượt giới hạn của đơn hàng. Vì vậy, schema validation là một lớp kiểm soát đầu vào; thao tác import còn cần kiểm tra quyền theo đối tượng, trạng thái nghiệp vụ và các bất biến ngay tại thời điểm ghi dữ liệu.
+In business logic security, a readable file is not necessarily a valid request. A CSV file with all expected columns can still contain another organization's `tenantId`, request a price modification, or include rows that push an order's total quantity beyond its limit. Therefore, schema validation is one input control layer; import operations also require object-level authorization, business state checks, and invariants enforced at write time.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Thiết kế hợp đồng import theo danh sách trường được phép và phiên bản rõ ràng.
-- Phân biệt lỗi parser, lỗi schema, lỗi trong toàn bộ lô và lỗi nghiệp vụ.
-- Chuẩn hóa dữ liệu mà không âm thầm thay đổi ý nghĩa của dữ liệu sai.
-- Tổ chức luồng staging, xác nhận và commit có kiểm tra lại quyền, trạng thái và giới hạn.
-- Xử lý import trùng, lỗi một phần và báo cáo lỗi mà không mở đường bỏ qua quy tắc nghiệp vụ.
+- Design an import contract using an allowlist of fields and explicit versioning.
+- Distinguish parser errors, schema errors, batch-wide errors, and business errors.
+- Normalize data without silently changing the meaning of invalid data.
+- Organize a staging, confirmation, and commit flow that re-checks permissions, states, and limits.
+- Handle duplicate imports, partial failures, and error reporting without creating ways to bypass business rules.
 
-## 1. Vì sao import cần một ranh giới kiểm soát riêng?
+## 1. Why does import need a dedicated control boundary?
 
-Màn hình nhập liệu thông thường có thể chỉ cho phép chọn sản phẩm và số lượng. Trong khi đó, một chức năng import được triển khai vội thường nhận một bảng nhiều cột rồi ánh xạ trực tiếp vào entity. Khi đó, người gửi file có thể tác động tới những thuộc tính chưa từng được phép sửa trên giao diện.
+A standard UI form might only allow selecting a product and quantity. In contrast, a hastily implemented import feature often accepts a multi-column table and maps it directly onto entities. When that happens, the file uploader can influence attributes that were never editable in the UI.
 
-Ví dụ, entity `OrderLine` có các trường `tenantId`, `orderId`, `sku`, `quantity`, `unitPrice` và `approved`. Nếu chương trình gán mọi tên cột trùng tên thuộc tính, một file có thêm cột `unitPrice` hoặc `approved` có thể can thiệp vào giá và bước phê duyệt. Đây là vấn đề kiểm soát thuộc tính đầu vào, thường được gọi là mass assignment.
+For example, the `OrderLine` entity has fields `tenantId`, `orderId`, `sku`, `quantity`, `unitPrice`, and `approved`. If the program binds every column name matching a property name, a file containing an extra `unitPrice` or `approved` column can interfere with pricing and approval steps. This is an input attribute control issue commonly known as mass assignment.
 
-Hai kết luận thiết kế:
+Two design conclusions:
 
-1. Dùng DTO riêng cho import, chỉ chứa dữ liệu mà thao tác này thực sự cho phép người dùng đề xuất.
-2. Mọi đường ghi dữ liệu, bao gồm giao diện, API, import và tác vụ nền, phải đi qua các quy tắc nghiệp vụ tương ứng.
+1. Use a dedicated DTO for imports containing only the data that this operation actually permits users to propose.
+2. Every data write path, including UI, APIs, imports, and background tasks, must pass through the corresponding business rules.
 
-Không coi dữ liệu là đáng tin chỉ vì người gửi có quyền upload, file được tạo từ template chính thức, hoặc một dịch vụ khác đã kiểm tra nó trước đó.
+Do not treat data as trusted simply because the sender has upload permissions, the file was generated from an official template, or another service validated it earlier.
 
-## 2. Tình huống xuyên suốt: thêm dòng vào đơn hàng nháp
+## 2. Running scenario: adding lines to a draft order
 
-Giả sử hệ thống cho phép import các dòng hàng vào một đơn hàng đang ở trạng thái `DRAFT`. Chức năng này chỉ thêm dòng mới, chưa hỗ trợ ghi đè hoặc cập nhật dòng đã tồn tại.
+Suppose the system allows importing line items into an order currently in `DRAFT` status. This feature only adds new lines and does not support overwriting or updating existing lines.
 
-Ngữ cảnh của yêu cầu gồm:
+The request context includes:
 
-- Danh tính người thực hiện và tenant được xác định từ cơ chế xác thực của máy chủ.
-- `orderId` xác định đơn hàng đích; máy chủ phải kiểm tra đơn hàng thuộc tenant và người thực hiện có quyền sửa chính đơn hàng đó.
-- `schemaVersion` xác định hợp đồng import được áp dụng.
-- Khóa idempotency được gửi theo hợp đồng của API, nằm ngoài các cột dữ liệu dòng hàng.
+- The actor's identity and tenant are determined by the server's authentication mechanism.
+- `orderId` identifies the target order; the server must verify that the order belongs to the tenant and the actor has permission to edit that specific order.
+- `schemaVersion` identifies the applied import contract.
+- The idempotency key is sent according to the API contract, outside the line-item data columns.
 
-Mỗi dòng chỉ được có ba trường:
+Each row may only have three fields:
 
-| Trường | Quy tắc cấu trúc và giá trị | Ý nghĩa |
+| Field | Structural and value rules | Meaning |
 |---|---|---|
-| `externalLineId` | Chuỗi từ 1 đến 64 ký tự ASCII; bắt đầu bằng chữ hoặc số, phần còn lại có thể chứa `.`, `_`, `-` | Định danh dòng do phía gửi cung cấp; phân biệt chữ hoa và chữ thường |
-| `sku` | Sau chuẩn hóa là chuỗi ASCII từ 1 đến 32 ký tự, bắt đầu bằng chữ hoặc số, phần còn lại có thể chứa `_`, `-` | Mã sản phẩm cần được máy chủ tra cứu |
-| `quantity` | Số nguyên từ 1 đến 1.000 | Số lượng đề xuất cho dòng hàng |
+| `externalLineId` | ASCII string of 1 to 64 characters; starts with a letter or digit, remainder may contain `.`, `_`, `-` | Line identifier provided by the sender; case-sensitive |
+| `sku` | After normalization, ASCII string of 1 to 32 characters, starts with a letter or digit, remainder may contain `_`, `-` | Product code to be looked up by the server |
+| `quantity` | Integer from 1 to 1,000 | Proposed quantity for the order line |
 
-Hợp đồng còn quy định:
+The contract also specifies:
 
-- Một file chứa từ 1 đến 5.000 dòng dữ liệu.
-- Không chấp nhận trường ngoài danh sách, kể cả trường có giá trị rỗng.
-- Không chấp nhận hai dòng có cùng `externalLineId` sau chuẩn hóa.
-- `externalLineId` không được trùng dòng đã có trong đơn hàng vì đây là thao tác chỉ thêm.
-- Tổng số lượng của đơn hàng sau import không vượt 100.000; tổng của mỗi SKU trong đơn hàng sau import không vượt 5.000.
-- Giá được lấy từ chính sách giá phía máy chủ khi commit; file không có quyền quyết định giá.
-- Không thêm dòng khi đơn hàng đã rời trạng thái `DRAFT`.
+- A file contains between 1 and 5,000 data rows.
+- Fields outside the list are rejected, even if their value is empty.
+- Two rows with the same `externalLineId` after normalization are rejected.
+- `externalLineId` must not collide with a line already present in the order because this is an append-only operation.
+- Total order quantity after import must not exceed 100,000; the total for each SKU in the order after import must not exceed 5,000.
+- Prices are retrieved from server-side pricing policy at commit time; the file has no authority to set prices.
+- Lines cannot be added once the order has left `DRAFT` status.
 
-Các con số trên là chính sách minh họa của bài học, không phải ngưỡng mặc định cho mọi hệ thống. Đặc biệt, giới hạn toàn đơn hàng phải xét cả dữ liệu đã tồn tại và dữ liệu sắp nhập, không chỉ xét file hiện tại.
+The numbers above are illustrative policy values for this lesson, not default thresholds for every system. In particular, order-wide limits must consider both existing data and incoming data, not just the current file.
 
-Ví dụ CSV hợp lệ ở tầng schema:
+Example of a schema-valid CSV:
 
 ```csv
 externalLineId,sku,quantity
@@ -66,43 +66,43 @@ line-001,BOOK-01,2
 line-002,PEN_BLUE,10
 ```
 
-File sau phải bị từ chối vì có trường không thuộc hợp đồng:
+The following file must be rejected because it contains a field outside the contract:
 
 ```csv
 externalLineId,sku,quantity,approved
 line-001,BOOK-01,2,true
 ```
 
-Quyền phê duyệt đơn hàng không làm cho cột `approved` trở nên hợp lệ trong thao tác thêm dòng. Nếu cần import quyết định phê duyệt, phải thiết kế một thao tác riêng với schema, quyền và điều kiện chuyển trạng thái riêng.
+Having order approval permission does not make the `approved` column valid in a line-addition operation. If importing approval decisions is needed, design a separate operation with its own schema, permissions, and state transition conditions.
 
-## 3. Tách các lớp kiểm tra theo trách nhiệm
+## 3. Separating validation layers by responsibility
 
-| Lớp | Câu hỏi cần trả lời | Ví dụ lỗi |
+| Layer | Question to answer | Error examples |
 |---|---|---|
-| Tiếp nhận và parser | Có thể đọc tài nguyên đầu vào trong ngân sách cho phép không? | File quá lớn, CSV sai dấu nháy, workbook vượt giới hạn giải nén |
-| Schema | Dữ liệu có đúng cấu trúc, kiểu và miền giá trị đã khai báo không? | Thiếu `quantity`, giá trị âm, thêm `tenantId`, sai phiên bản |
-| Toàn bộ lô | Những bản ghi trong cùng lô có mâu thuẫn với nhau không? | Trùng `externalLineId` sau chuẩn hóa |
-| Quyền và nghiệp vụ | Chủ thể có được thực hiện thao tác này trên các đối tượng liên quan không? | Đơn hàng thuộc tenant khác, sản phẩm không được bán, đơn đã phê duyệt |
-| Transaction và bất biến | Điều kiện có còn đúng khi dữ liệu được ghi đồng thời không? | Hai lô cùng làm tổng số lượng vượt giới hạn |
-| Idempotency | Việc gửi lại cùng một thao tác có tạo thêm hiệu ứng không? | Người dùng retry vì mất phản hồi và các dòng bị thêm lần nữa |
+| Ingestion and parser | Can the input resource be read within the allowed budget? | File too large, malformed CSV quotes, workbook exceeds decompression limit |
+| Schema | Does the data match the declared structure, types, and value domains? | Missing `quantity`, negative value, extra `tenantId`, invalid version |
+| Whole batch | Do records within the same batch conflict with each other? | Duplicate `externalLineId` after normalization |
+| Authorization and business | Is the principal allowed to perform this operation on the involved objects? | Order belongs to another tenant, product not sellable, order already approved |
+| Transaction and invariants | Do conditions still hold when data is written concurrently? | Two batches together push total quantity over the limit |
+| Idempotency | Does resending the same operation produce additional effects? | User retries after a lost response and lines are added again |
 
-Một kiểm tra có thể cần xuất hiện ở nhiều thời điểm. Ví dụ, trạng thái đơn hàng được kiểm tra khi preview để báo lỗi sớm và được kiểm tra lại khi commit để bảo vệ dữ liệu trước thay đổi đồng thời.
+A check may need to occur at multiple points. For example, order status is checked during preview to report errors early and re-checked at commit to protect data against concurrent changes.
 
-Không đưa truy vấn quyền hoặc toàn bộ nghiệp vụ vào JSON Schema rồi cho rằng validator đã thay thế service nghiệp vụ. Ngược lại, cũng không để service phải đoán ý nghĩa của các chuỗi chưa được parse rõ ràng.
+Do not cram permission queries or full business logic into JSON Schema and assume the validator replaces the business service. Conversely, do not force the service to guess the meaning of unparsed strings.
 
-## 4. Thiết kế hợp đồng schema đóng và có phiên bản
+## 4. Designing closed and versioned schema contracts
 
-### 4.1. Từ chối trường không biết thay vì ánh xạ tùy ý
+### 4.1. Reject unknown fields instead of arbitrary mapping
 
-Hợp đồng đóng nghĩa là chỉ các trường đã liệt kê mới hợp lệ. Các trường điều khiển như `tenantId`, `ownerId`, `approved`, `status`, `unitPrice` không thuộc schema thêm dòng hàng.
+A closed contract means only listed fields are valid. Control fields such as `tenantId`, `ownerId`, `approved`, `status`, and `unitPrice` do not belong in the line-addition schema.
 
-Không nên bỏ qua âm thầm các trường lạ. Nếu template cũ gửi `qty` còn hệ thống yêu cầu `quantity`, việc bỏ qua `qty` rồi gán số lượng mặc định có thể tạo dữ liệu sai. Báo lỗi chính xác giúp phía gửi sửa hợp đồng thay vì phụ thuộc vào hành vi suy đoán.
+Do not silently ignore unknown fields. If an old template sends `qty` while the system expects `quantity`, ignoring `qty` and assigning a default quantity can corrupt data. Returning an accurate error helps the sender fix their contract rather than relying on guesswork.
 
-Nếu có nhu cầu sửa giá, tạo schema và thao tác điều chỉnh giá riêng. Thao tác đó vẫn cần quyền phù hợp, giới hạn điều chỉnh và quy trình phê duyệt nếu nghiệp vụ yêu cầu.
+If price modification is needed, create a separate schema and price adjustment operation. That operation still requires appropriate permissions, adjustment limits, and an approval workflow if required by business rules.
 
-### 4.2. Ví dụ hợp đồng cho JSON
+### 4.2. Example contract for JSON
 
-Một API nhận dữ liệu JSON có thể mô tả cấu trúc như sau:
+An API accepting JSON data can describe its structure as follows:
 
 ```json
 {
@@ -151,109 +151,109 @@ Một API nhận dữ liệu JSON có thể mô tả cấu trúc như sau:
 }
 ```
 
-Schema trên kiểm tra định dạng của `orderId`, không chứng minh đơn hàng tồn tại hoặc thuộc quyền người gọi. Tương tự, `sku` đúng mẫu ký tự không chứng minh sản phẩm còn được bán.
+The schema above checks the format of `orderId`; it does not prove the order exists or that the caller has access to it. Similarly, a `sku` matching the character pattern does not prove the product is still for sale.
 
-`additionalProperties: false` cần được đặt ở cả object ngoài và từng object dòng. Đóng object ngoài không tự động đóng object bên trong.
+`additionalProperties: false` must be placed on both the outer object and each line item object. Closing the outer object does not automatically close nested objects.
 
-Không dùng `uniqueItems: true` để thay cho kiểm tra duy nhất theo `externalLineId`. Hai object có cùng ID nhưng khác số lượng vẫn có thể là hai phần tử JSON khác nhau. Việc kiểm tra trùng theo một khóa cần được thực hiện riêng.
+Do not use `uniqueItems: true` as a substitute for uniqueness checking on `externalLineId`. Two objects with the same ID but different quantities are still distinct JSON elements. Checking for duplicates on a key must be performed separately.
 
-Ví dụ này minh họa cấu trúc schema; khi triển khai, phải chọn validator hỗ trợ đúng phiên bản và cấu hình lỗi phù hợp. Với một số từ khóa định dạng, hành vi kiểm tra còn phụ thuộc validator và cấu hình. Dù biểu thức định dạng đã đạt, mã ứng dụng vẫn cần parse ID sang kiểu tương ứng trước khi sử dụng.
+This example illustrates schema structure; during implementation, select a validator supporting the exact specification version and configure error handling appropriately. For some format keywords, validation behavior depends on the validator and its configuration. Even after a format regex passes, application code still needs to parse IDs into their corresponding types before use.
 
-### 4.3. Không tự đoán phiên bản
+### 4.3. Do not auto-guess versions
 
-Mỗi job lưu phiên bản schema đã chọn và phiên bản quy tắc xử lý cần thiết để truy vết. Phiên bản không được hỗ trợ phải tạo lỗi rõ ràng; không thử các schema khác nhau cho đến khi tìm thấy một schema chấp nhận dữ liệu.
+Each job stores the selected schema version and processing rule versions needed for traceability. Unsupported versions must produce an explicit error; do not try different schemas until one happens to accept the data.
 
-Khi thêm một trường bắt buộc hoặc thay đổi ý nghĩa dữ liệu, cần có kế hoạch phiên bản và chuyển đổi rõ ràng. Giá trị thiếu không được tự mặc định thành một quyết định nhạy cảm như `approved=true`.
+When adding a required field or changing data semantics, establish a clear versioning and migration plan. Missing values must not default to a sensitive decision like `approved=true`.
 
-## 5. Adapter định dạng: CSV, XLSX và JSON không có cùng kiểu dữ liệu
+## 5. Format adapters: CSV, XLSX, and JSON do not share the same data types
 
-Schema nghiệp vụ nên nhận DTO có kiểu rõ ràng, nhưng mỗi định dạng cần một adapter đọc dữ liệu đúng quy tắc của nó.
+The business schema should receive strongly typed DTOs, while each format needs an adapter that reads data according to its own rules.
 
-| Định dạng | Điểm dễ sai | Chính sách cần công bố |
+| Format | Common pitfalls | Policy to publish |
 |---|---|---|
-| CSV | Tất cả trường ban đầu là chuỗi; dấu phân cách, dấu nháy và encoding có thể khác nhau | Encoding, delimiter, header, cách biểu diễn số và cách xử lý dòng trống |
-| XLSX | Ô có thể là số, chuỗi, công thức hoặc ngày; mã dài có thể đã bị phần mềm bảng tính làm mất độ chính xác | Cột định danh phải là text, xử lý công thức, sheet được nhận, giới hạn workbook |
-| JSON | Giá trị có kiểu, nhưng parser có thể xử lý khóa lặp hoặc số lớn theo cách khác nhau | Từ chối khóa lặp, parse số chính xác, giới hạn độ sâu và độ dài |
+| CSV | All fields start as strings; delimiters, quotes, and encodings can vary | Encoding, delimiter, header, numeric representation, and blank line handling |
+| XLSX | Cells can be numbers, strings, formulas, or dates; long codes may lose precision in spreadsheet software | Identifier columns must be text, formula handling, accepted sheets, workbook limits |
+| JSON | Values are typed, but parsers may handle duplicate keys or large numbers differently | Reject duplicate keys, exact number parsing, depth and length limits |
 
-### 5.1. Kiểm tra header trước khi chuyển thành map
+### 5.1. Check headers before converting to a map
 
-CSV có thể chứa hai cột cùng tên. Nếu adapter chuyển ngay header vào `Map`, một giá trị có thể ghi đè giá trị còn lại trước khi validator nhìn thấy dữ liệu.
+A CSV can contain two columns with the same name. If the adapter immediately puts headers into a `Map`, one value can overwrite the other before the validator sees the data.
 
-Adapter cần:
+The adapter must:
 
-1. Đọc danh sách header gốc theo thứ tự.
-2. Xử lý BOM đầu file theo chính sách encoding đã công bố.
-3. Phát hiện header rỗng, header lặp, trường thiếu và trường lạ.
-4. Kiểm tra mỗi bản ghi có đúng số ô; không bỏ qua ô thừa.
-5. Chỉ sau đó mới tạo cấu trúc ánh xạ theo tên cột.
+1. Read the original header list in order.
+2. Handle any leading BOM according to the published encoding policy.
+3. Detect empty headers, duplicate headers, missing fields, and unknown fields.
+4. Verify each record has the exact cell count; do not ignore extra cells.
+5. Only then construct a column-name mapping structure.
 
-Trong ví dụ này, tên header phải đúng chính tả và phân biệt chữ hoa với chữ thường; thứ tự ba cột có thể thay đổi. Không tự suy luận `Quantity`, `qty` hoặc `số lượng` là `quantity`.
+In this example, header names must be spelled exact and are case-sensitive; the order of the three columns may vary. Do not infer `Quantity`, `qty`, or `số lượng` as `quantity`.
 
-Không dùng `split(",")` để parse CSV: dấu phẩy có thể nằm trong một trường được bao bởi dấu nháy. Số thứ tự bản ghi cũng không luôn trùng số dòng vật lý vì một trường CSV có thể chứa xuống dòng.
+Do not use `split(",")` to parse CSV: commas can appear inside quoted fields. Record numbers also do not always match physical line numbers because a CSV field may contain newlines.
 
-Với JSON, khóa lặp cần bị chặn ở parser trước khi chuyển thành object hoặc map. Một object đã bị parser ghi đè khóa không còn đủ thông tin để schema validator phát hiện sự mơ hồ ban đầu.
+For JSON, duplicate keys must be blocked at the parser level before converting into an object or map. An object whose keys have already been overwritten by the parser lacks the information for the schema validator to detect the original ambiguity.
 
-### 5.2. Không ép kiểu có thể làm mất thông tin
+### 5.2. Avoid lossy type coercion
 
-Với CSV của bài học, `quantity` được biểu diễn bằng chữ số thập phân nguyên, không dấu phân nhóm, không số mũ và không phần thập phân. Các giá trị `1,000`, `1.000`, `1e3` hoặc `1.5` đều không thuộc biểu diễn được chấp nhận. Giá trị `0002` cũng bị từ chối theo hợp đồng này.
+In this lesson's CSV, `quantity` is represented as integer decimal digits without grouping separators, exponents, or fractional parts. Values like `1,000`, `1.000`, `1e3`, or `1.5` do not conform to the accepted representation. `0002` is also rejected under this contract.
 
-Với JSON, `quantity` là giá trị số nguyên theo schema. Không chuyển một số thập phân sang `int` bằng phép cắt phần lẻ. Nếu adapter dùng `BigDecimal`, phép chuyển như `intValueExact()` giúp phát hiện giá trị không nguyên hoặc vượt miền `int` thay vì âm thầm cắt dữ liệu.
+In JSON, `quantity` is an integer according to the schema. Do not convert a decimal number to `int` by truncating the fractional part. If the adapter uses `BigDecimal`, conversions like `intValueExact()` detect non-integer or out-of-`int`-range values instead of silently truncating data.
 
-Số định danh, số tài khoản và mã sản phẩm là chuỗi, không phải số để tính toán. Mất số 0 ở đầu hoặc làm tròn một mã dài có thể đổi đối tượng nghiệp vụ. Nếu file nguồn đã mất thông tin, validator không thể khôi phục bằng cách thêm số 0 theo suy đoán.
+Identifier numbers, account numbers, and product codes are strings, not numbers for arithmetic. Losing leading zeros or rounding a long code can change the business object. If the source file already lost information, the validator cannot restore it by guessing leading zeros.
 
-Nếu một schema khác cho phép nhập tiền, dùng đơn vị nhỏ nhất hoặc kiểu thập phân với scale xác định; không dùng số thực nhị phân làm chuẩn so sánh tiền. Nếu nhập ngày giờ, công bố mẫu và múi giờ, không tự đoán giữa ngày/tháng và tháng/ngày.
+If another schema allows monetary inputs, use the smallest currency unit or a decimal type with a defined scale; do not use binary floating-point numbers as a basis for monetary comparisons. If importing timestamps, publish the pattern and timezone; do not guess between day/month and month/day.
 
-### 5.3. Công thức và nội dung được diễn giải
+### 5.3. Formulas and interpreted content
 
-Đối với workbook thêm dòng hàng, adapter không cần tính công thức hoặc lấy dữ liệu từ liên kết ngoài. Chính sách có thể yêu cầu ba cột đều là giá trị trực tiếp và từ chối ô công thức, kể cả khi workbook có sẵn kết quả tính được lưu tạm.
+For a workbook adding order lines, the adapter does not need to evaluate formulas or fetch data from external links. Policy can require all three columns to be literal values and reject formula cells, even when the workbook contains cached calculated results.
 
-Đối với CSV, một chuỗi bắt đầu bằng `=` vẫn là dữ liệu chuỗi ở bước đọc CSV. Nguy cơ công thức còn xuất hiện khi hệ thống xuất lại dữ liệu sang bảng tính. Vì vậy, báo cáo lỗi và dữ liệu xuất cần được ghi thành text hoặc được xử lý theo chính sách xuất an toàn của định dạng đích.
+For CSV, a string starting with `=` is still string data at CSV-read time. Formula risk also arises when the system exports data back to spreadsheets. Therefore, error reports and exported data must be written as text or handled according to the target format's safe export policy.
 
-Không coi việc cấm ký tự `=` trên toàn hệ thống là giải pháp thay thế cho schema và kiểm soát đầu ra. Trong schema của bài học, các định danh đã có tập ký tự cho phép cụ thể; những cột mô tả tự do trong schema khác cần chính sách riêng.
+Do not treat a system-wide ban on the `=` character as a substitute for schema and output controls. In this lesson's schema, identifiers already have specific allowed character sets; free-text description columns in other schemas require their own policies.
 
-## 6. Chuẩn hóa có giới hạn và kiểm tra lại sau chuẩn hóa
+## 6. Bounded normalization and re-validation after normalization
 
-Chuẩn hóa giúp các biểu diễn được chấp nhận quy về một giá trị thống nhất. Nó không có nhiệm vụ biến mọi dữ liệu sai thành dữ liệu có vẻ đúng.
+Normalization brings accepted representations to a single canonical value. Its job is not to turn all invalid data into something that looks valid.
 
-Với adapter CSV của ví dụ:
+For the example CSV adapter:
 
-- Bỏ khoảng trắng ở hai đầu `externalLineId`, `sku` và `quantity`.
-- `externalLineId` giữ nguyên hoa thường.
-- `sku` chỉ nhận bảng chữ cái ASCII đã cho phép, sau đó chuyển thành chữ hoa bằng quy tắc không phụ thuộc locale.
-- Không xóa khoảng trắng bên trong SKU, không bỏ dấu, không thay ký tự Unicode trông giống nhau và không cắt chuỗi quá dài.
-- Kiểm tra độ dài và mẫu sau chuẩn hóa; giới hạn độ dài ô thô đã được parser áp dụng trước đó.
+- Strip leading and trailing whitespace from `externalLineId`, `sku`, and `quantity`.
+- Preserve case on `externalLineId`.
+- `sku` accepts only the allowed ASCII alphabet, then converts to uppercase using a locale-independent rule.
+- Do not remove internal spaces in SKU, strip diacritics, replace visually similar Unicode characters, or truncate overly long strings.
+- Check length and pattern after normalization; raw cell length limits were already enforced earlier by the parser.
 
-Ví dụ, `book-01` và ` BOOK-01 ` cùng trở thành `BOOK-01`. Ngược lại, `BOOK 01` không được tự biến thành `BOOK01` vì có thể trỏ sang một sản phẩm khác.
+For example, `book-01` and ` BOOK-01 ` both become `BOOK-01`. Conversely, `BOOK 01` must not be turned into `BOOK01` because it could point to a different product.
 
-Mọi kiểm tra trùng khóa phải sử dụng giá trị chuẩn hóa cuối cùng. Hai dòng `line-001` và ` line-001 ` là trùng nhau theo hợp đồng này, dù chuỗi nguồn khác nhau.
+All duplicate-key checks must use the final normalized value. Two rows `line-001` and ` line-001 ` are duplicates under this contract, even though the raw source strings differ.
 
-Đối với JSON Schema ở trên, `sku` đầu vào đã phải ở dạng chữ hoa. Nếu muốn API JSON cũng chấp nhận chữ thường và khoảng trắng ngoài, phải công bố rõ bước chuẩn hóa trước khi kiểm tra schema tương ứng. Không để hai adapter tự có những quy tắc ngầm khác nhau.
+For the JSON Schema above, input `sku` must already be uppercase. If the JSON API also wishes to accept lowercase and outer whitespace, the normalization step before schema validation must be explicitly documented. Do not let two adapters maintain conflicting hidden rules.
 
-## 7. Giới hạn tài nguyên là một phần của hợp đồng tiếp nhận
+## 7. Resource limits are part of the ingestion contract
 
-`maxItems` không giúp bảo vệ parser nếu parser đã tải một file khổng lồ vào bộ nhớ trước khi validator chạy. Các giới hạn cần được đặt ở nhiều điểm trong luồng đọc.
+`maxItems` does not protect the parser if the parser loads a massive file into memory before the validator runs. Limits must be placed at multiple points along the read pipeline.
 
-Một cấu hình minh họa:
+An illustrative configuration:
 
-| Tài nguyên | Giới hạn minh họa | Điểm áp dụng |
+| Resource | Illustrative limit | Enforcement point |
 |---|---|---|
-| Dữ liệu upload | 5 MiB | Trong khi nhận request, không chỉ sau khi ghi xong |
-| Tổng dữ liệu giải nén | 20 MiB và giới hạn theo từng entry | Trong lúc đọc workbook dạng nén |
-| Số dòng dữ liệu | 5.000 | Trong vòng lặp parser và schema |
-| Số cột được quét | 20; sau đó vẫn phải khớp đúng 3 cột của schema | Khi đọc header và bản ghi |
-| Độ dài nội dung mỗi ô | 200 ký tự | Trước chuẩn hóa và ánh xạ DTO |
-| Thời gian và mức đồng thời | Theo ngân sách xử lý của dịch vụ | Parser, hàng đợi và worker |
-| Số lỗi trả cho người dùng | 100 lỗi đầu tiên | Bộ thu thập lỗi |
+| Upload payload | 5 MiB | While receiving the request, not only after writing completes |
+| Total decompressed data | 20 MiB and per-entry limits | While reading compressed workbooks |
+| Data row count | 5,000 | In parser and schema loops |
+| Columns scanned | 20; still must match the exact 3 schema columns afterward | When reading headers and records |
+| Cell content length | 200 characters | Before normalization and DTO mapping |
+| Time and concurrency | Per service processing budget | Parser, queue, and worker |
+| Errors returned to user | First 100 errors | Error collector |
 
-Các giới hạn này cần được điều chỉnh theo loại dữ liệu thực tế. Ngoài tổng byte, workbook còn cần giới hạn số sheet, số entry và số ô được quét; JSON cần giới hạn độ sâu và độ dài token theo khả năng parser.
+These limits should be tuned to actual data types. Beyond total bytes, workbooks also need limits on sheet count, entry count, and scanned cells; JSON needs depth and token length limits matching parser capabilities.
 
-Giới hạn lỗi hiển thị không phải giới hạn số lỗi tồn tại. Khi đã đủ 100 lỗi để trả về, job vẫn phải được đánh dấu không hợp lệ. Nếu dừng sớm vì hết ngân sách, trạng thái cần thể hiện rằng việc kiểm tra chưa hoàn tất; không được báo những dòng chưa kiểm tra là hợp lệ.
+The displayed error limit is not a limit on how many errors exist. Once 100 errors have been collected for return, the job must still be marked invalid. If validation stops early due to budget exhaustion, the status must indicate that validation is incomplete; never report unchecked rows as valid.
 
-## 8. Ví dụ Java: kiểm tra schema dòng CSV
+## 8. Java example: CSV row schema validation
 
-Đoạn mã sau dùng các kiểu của Java 17 để minh họa phần kiểm tra sau parser. Adapter đã kiểm tra header không lặp, số ô chính xác, encoding và giới hạn tài nguyên. `rows` chỉ chứa các bản ghi dữ liệu; bản ghi số 1 là bản ghi đầu tiên sau header, không phải số dòng vật lý trong file.
+The following snippet uses Java 17 types to illustrate post-parser validation. The adapter has already verified non-duplicate headers, exact cell counts, encoding, and resource limits. `rows` contains only data records; record number 1 is the first record after the header, not the physical line number in the file.
 
-Bộ kiểm tra này thực hiện chính sách toàn bộ lô thành công hoặc toàn bộ lô thất bại. Nó chưa truy vấn đơn hàng, sản phẩm, quyền hoặc cơ sở dữ liệu và không thực hiện commit.
+This validator implements an all-or-nothing batch policy. It does not yet query orders, products, permissions, or the database, and performs no commits.
 
 ```java
 import java.util.ArrayList;
@@ -280,7 +280,7 @@ public final class ImportRowSchema {
     public record CleanLine(
             String externalLineId, String sku, int quantity) {}
 
-    // recordNumber == 0 biểu thị lỗi ở phạm vi toàn bộ lô.
+    // recordNumber == 0 indicates a batch-wide error.
     public record Issue(
             int recordNumber, String field, String code, String message) {}
 
@@ -316,7 +316,7 @@ public final class ImportRowSchema {
 
         if (rows == null || rows.isEmpty() || rows.size() > MAX_ROWS) {
             errors.add(0, "", "INVALID_ROW_COUNT",
-                    "Lô phải có từ 1 đến 5000 bản ghi.");
+                    "The batch must contain between 1 and 5000 records.");
             return finish(clean, errors);
         }
 
@@ -325,7 +325,7 @@ public final class ImportRowSchema {
             Map<String, String> cells = rows.get(index);
             if (cells == null || !cells.keySet().equals(COLUMNS)) {
                 errors.add(row, "", "INVALID_COLUMNS",
-                        "Bản ghi phải có đúng ba trường được phép.");
+                        "Each record must contain the exact three allowed fields.");
                 continue;
             }
 
@@ -338,19 +338,19 @@ public final class ImportRowSchema {
 
             if (lineId == null || !LINE_ID.matcher(lineId).matches()) {
                 errors.add(row, "externalLineId", "INVALID_LINE_ID",
-                        "Mã dòng không đúng định dạng.");
+                        "Line ID format is invalid.");
             } else {
                 Integer firstRow = firstRowById.putIfAbsent(lineId, row);
                 if (firstRow != null) {
                     errors.add(row, "externalLineId", "DUPLICATE_LINE_ID",
-                            "Mã dòng trùng với bản ghi " + firstRow + ".");
+                            "Line ID duplicates record " + firstRow + ".");
                 }
             }
 
-            // Kiểm tra ASCII trước khi đổi hoa để tránh biến đổi ngoài ý muốn.
+            // Validate ASCII before uppercasing to avoid unintended transformations.
             if (rawSku == null || !RAW_SKU.matcher(rawSku).matches()) {
                 errors.add(row, "sku", "INVALID_SKU",
-                        "SKU không đúng định dạng.");
+                        "SKU format is invalid.");
             } else {
                 sku = rawSku.toUpperCase(Locale.ROOT);
             }
@@ -358,13 +358,13 @@ public final class ImportRowSchema {
             if (rawQuantity == null
                     || !QUANTITY.matcher(rawQuantity).matches()) {
                 errors.add(row, "quantity", "INVALID_INTEGER",
-                        "Số lượng phải dùng chữ số nguyên theo hợp đồng.");
+                        "Quantity must use integer digits per the contract.");
             } else {
-                // Regex đã giới hạn tối đa bốn chữ số trước khi parse.
+                // Regex already bounds to at most four digits before parsing.
                 quantity = Integer.parseInt(rawQuantity);
                 if (quantity > 1_000) {
                     errors.add(row, "quantity", "OUT_OF_RANGE",
-                            "Số lượng mỗi dòng không được vượt 1000.");
+                            "Quantity per line cannot exceed 1000.");
                 }
             }
 
@@ -389,68 +389,68 @@ public final class ImportRowSchema {
 }
 ```
 
-Các điểm cần giữ khi áp dụng ý tưởng này:
+Key points to preserve when applying this pattern:
 
-- Danh sách cột được so sánh chính xác. Cột lạ không bị bỏ qua trước khi ánh xạ entity.
-- Kiểm tra SKU ASCII xảy ra trước phép chuyển chữ hoa; quy tắc locale không được quyết định định danh sản phẩm.
-- `quantity` được giới hạn hình thức và độ dài trước khi parse; không dùng phép cắt phần lẻ hoặc thay thế dấu phân cách.
-- Trùng `externalLineId` được phát hiện sau chuẩn hóa, xuyên suốt các bản ghi trong lô, không chỉ giữa hai dòng liền nhau.
-- `totalErrors` được giữ độc lập với danh sách lỗi trả về. Hết chỗ lưu lỗi không làm `valid()` chuyển thành `true`.
-- Khi có bất kỳ lỗi nào, `lines` trả về rỗng để tầng gọi không vô tình commit phần dữ liệu đã đi qua kiểm tra.
+- Column lists are compared exactly. Unknown columns are not stripped away prior to entity mapping.
+- ASCII validation on SKU happens before uppercasing; locale rules must not dictate product identifiers.
+- `quantity` is bounded in syntax and length before parsing; do not truncate fractions or replace separators.
+- Duplicate `externalLineId` values are detected after normalization across all records in the batch, not only between adjacent rows.
+- `totalErrors` is tracked independently from the returned error list. Exhausting error storage capacity does not make `valid()` return `true`.
+- Whenever any error occurs, `lines` returns empty so callers cannot accidentally commit rows that passed validation.
 
-Nếu dùng streaming cho lô lớn hơn, có thể thay danh sách trong bộ nhớ bằng vùng staging có giới hạn. Vẫn phải bảo đảm không ghi hiệu ứng nghiệp vụ cho các dòng đọc được trước khi biết lô đã được chấp nhận theo chính sách nguyên tử.
+If using streaming for larger batches, replace the in-memory list with a bounded staging area. You must still ensure no business effects are written for earlier rows before knowing the batch is accepted under the atomicity policy.
 
-## 9. Kiểm tra schema thành công chưa đủ để ghi dữ liệu
+## 9. Passing schema validation is not enough to write data
 
-Một dòng `line-001,BOOK-01,2` có thể hoàn toàn hợp lệ về cấu trúc nhưng không được phép thực thi. Sau schema validation, service nghiệp vụ cần kiểm tra ít nhất ba nhóm điều kiện.
+A row `line-001,BOOK-01,2` can be completely valid structurally yet prohibited from execution. After schema validation, the business service must verify at least three groups of conditions.
 
-### 9.1. Quyền theo từng đối tượng
+### 9.1. Object-level authorization
 
-Máy chủ phải xác minh quyền sửa đơn hàng cụ thể, không chỉ quyền gọi endpoint import. Tra cứu đơn hàng và sản phẩm trong phạm vi tenant được xác thực; việc một ID có dạng UUID không tạo ra quyền truy cập.
+The server must verify permission to modify the specific order, not just permission to call the import endpoint. Look up orders and products within the authenticated tenant scope; an ID being a UUID grants no access permission.
 
-Nếu schema khác chứa `customerId`, `warehouseId` hoặc `approverId`, mỗi tham chiếu vẫn phải được kiểm tra theo phạm vi và chính sách tương ứng. Không tự tạo bản ghi tham chiếu mới chỉ vì không tìm thấy ID, trừ khi chức năng đó được thiết kế và cấp quyền rõ ràng.
+If another schema includes `customerId`, `warehouseId`, or `approverId`, each reference must still be checked against its corresponding scope and policy. Do not automatically create new referenced records simply because an ID is not found, unless that behavior is explicitly designed and authorized.
 
-Tác vụ nền cần lưu ngữ cảnh chủ thể và đối tượng đích đủ để kiểm tra lại. Không dùng quyền rộng của service account làm lý do bỏ qua quyền của người yêu cầu. Nếu người đó mất quyền sau khi upload, worker phải áp dụng chính sách ủy quyền đã công bố; trong ví dụ này, quyền sửa được kiểm tra lại lúc commit.
+Background tasks must retain sufficient principal and target object context to re-verify permissions. Do not use broad service account privileges as an excuse to bypass the requester's permissions. If that user loses permissions after upload, the worker must apply the published authorization policy; in this example, edit permission is re-checked at commit time.
 
-### 9.2. Trạng thái và bất biến nghiệp vụ
+### 9.2. State and business invariants
 
-Service phải dựng trạng thái đơn hàng sau khi thêm các dòng đề xuất rồi kiểm tra:
+The service must construct the post-addition order state and verify:
 
-- Đơn hàng còn ở `DRAFT` và cho phép thêm dòng.
-- Sản phẩm tồn tại, khả dụng và thuộc phạm vi được phép sử dụng.
-- Không có `externalLineId` trùng với dòng đã có.
-- Tổng số lượng toàn đơn hàng và theo SKU vẫn nằm trong giới hạn.
-- Giá, thuế hoặc chiết khấu do đúng chính sách phía máy chủ xác định.
+- The order is still in `DRAFT` and allows adding lines.
+- Products exist, are active, and belong to an allowed scope.
+- No `externalLineId` collides with existing lines.
+- Total order quantity and per-SKU totals remain within limits.
+- Prices, taxes, or discounts are determined by authoritative server-side policies.
 
-Nếu tổng theo SKU tối đa là 5.000, không thể chỉ kiểm tra mỗi dòng `quantity <= 1.000`. Sáu dòng cùng SKU, mỗi dòng 1.000, đều đạt schema nhưng vi phạm bất biến sau khi gộp.
+If the per-SKU total maximum is 5,000, checking `quantity <= 1,000` per row is insufficient. Six rows of the same SKU, each with quantity 1,000, all pass schema validation but violate the invariant when combined.
 
-Tương tự, nếu đơn hàng hiện có 99.999 sản phẩm theo tổng số lượng, một dòng hợp lệ có số lượng 2 sẽ vượt giới hạn toàn đơn hàng. Đây là kiểm tra trên trạng thái kết quả, không phải một thuộc tính riêng của dòng nhập.
+Similarly, if an order currently has 99,999 items in total quantity, a valid row with quantity 2 exceeds the order-wide limit. This is a check on the resulting state, not an isolated property of an input row.
 
-### 9.3. Thay đổi đồng thời
+### 9.3. Concurrent changes
 
-Giữa preview và commit, một người khác có thể thêm hàng hoặc phê duyệt đơn. Ngay cả hai job có cùng dữ liệu đầu vào cũng có thể quan sát những trạng thái cơ sở dữ liệu khác nhau.
+Between preview and commit, someone else might add items or approve the order. Even two jobs with identical input data can observe different database states.
 
-Phải kiểm tra lại các điều kiện phụ thuộc trạng thái trong cơ chế transaction và kiểm soát đồng thời phù hợp. Khóa một bản ghi đơn hàng chỉ bảo vệ được bất biến của đơn hàng nếu mọi đường ghi liên quan cùng tuân thủ quy ước khóa đó. Một job khóa đúng nhưng một API khác ghi thẳng vẫn có thể phá vỡ bảo đảm.
+State-dependent conditions must be re-checked within appropriate transactions and concurrency controls. Locking an order record only protects the order's invariants if every related write path follows that locking convention. One job locking properly while another API writes directly can still break the guarantee.
 
-Nếu bất biến liên quan tới tài nguyên dùng chung giữa nhiều đơn hàng, chẳng hạn tồn kho, cần kiểm soát đồng thời trên chính tài nguyên đó bằng thao tác điều kiện, khóa hoặc cơ chế nhất quán thích hợp. Khóa đơn hàng riêng lẻ không bảo vệ được tổng tồn kho toàn hệ thống.
+If an invariant involves a resource shared across multiple orders, such as inventory, concurrency must be controlled on that resource itself via conditional operations, locks, or appropriate consistency mechanisms. Locking an individual order does not protect global inventory.
 
-## 10. Luồng staging, preview và commit
+## 10. Staging, preview, and commit flow
 
 ```mermaid
 flowchart TD
-    A[Nhận file và ngữ cảnh xác thực] --> B[Parser có giới hạn tài nguyên]
-    B --> C[Kiểm tra schema và chuẩn hóa]
-    C --> D[Kiểm tra trùng và ràng buộc trong lô]
-    D --> E[Staging gắn với tenant, chủ thể và phiên bản]
-    E --> F[Preview và kiểm tra nghiệp vụ sớm]
-    F --> G[Xác nhận đúng job và đúng dữ liệu]
-    G --> H[Transaction: kiểm tra lại quyền, trạng thái và bất biến]
-    H --> I[Ghi dòng hàng, audit, trạng thái và kết quả idempotency]
+    A[Receive file and auth context] --> B[Resource-bounded parser]
+    B --> C[Schema validation and normalization]
+    C --> D[Batch duplicate and constraint checks]
+    D --> E[Staging bound to tenant, principal, and version]
+    E --> F[Preview and early business checks]
+    F --> G[Confirm exact job and exact data]
+    G --> H[Transaction: re-check permissions, state, and invariants]
+    H --> I[Write lines, audit, status, and idempotency result]
 ```
 
-Mỗi bước có thể thất bại và phải tạo trạng thái rõ ràng. Sơ đồ biểu diễn đường đi thành công, không có nghĩa rằng mọi lô upload đều đến được commit.
+Each step can fail and must produce an explicit state. The diagram illustrates the happy path; it does not imply every uploaded batch reaches commit.
 
-Một state machine cho job có thể gồm:
+A job state machine might include:
 
 ```text
 RECEIVED -> VALIDATING -> READY -> COMMITTING -> COMMITTED
@@ -459,79 +459,79 @@ RECEIVED -> VALIDATING -> READY -> COMMITTING -> COMMITTED
                               READY -> REJECTED
 ```
 
-`REJECTED` là dữ liệu không được chấp nhận theo hợp đồng hoặc nghiệp vụ. Sự cố hạ tầng cần được phân biệt với lỗi dữ liệu, kèm chính sách retry riêng. Nếu worker dừng ở `COMMITTING`, cơ chế phục hồi phải xác định kết quả transaction đã được ghi hay chưa trước khi thử lại; không chỉ đặt trạng thái về `READY` rồi chạy lại vô điều kiện.
+`REJECTED` represents data rejected by contract or business rules. Infrastructure failures must be distinguished from data errors, with separate retry policies. If a worker stops in `COMMITTING`, recovery must determine whether the transaction result was already persisted before retrying; never unconditionally reset the state to `READY` and rerun.
 
-Staging nên lưu hoặc tham chiếu tới:
+Staging should store or reference:
 
-- Tenant, chủ thể khởi tạo và đối tượng đích.
-- Phiên bản schema, DTO đã chuẩn hóa và dấu vết file nguồn theo chính sách lưu trữ.
-- Hash của nội dung đã được diễn giải, trạng thái kiểm tra và thời điểm hết hạn preview.
-- Phiên bản đơn hàng hoặc dữ liệu liên quan nếu dùng optimistic locking.
-- Số dòng, số lỗi và phần lỗi được phép hiển thị.
+- Tenant, initiating principal, and target object.
+- Schema version, normalized DTOs, and source file trace per retention policy.
+- Hash of the interpreted content, validation status, and preview expiration time.
+- Order or related data versions if optimistic locking is used.
+- Row count, error count, and displayable error details.
 
-API xác nhận nên nhận định danh job hoặc token liên kết đúng snapshot staging, thay vì nhận lại danh sách dòng tùy ý từ trình duyệt. Máy chủ tiếp tục kiểm tra quyền sở hữu job và phạm vi tenant. Nếu cho sửa lô trước khi xác nhận, cần tạo snapshot mới và thực hiện lại các kiểm tra bị ảnh hưởng.
+The confirmation API should accept a job identifier or token bound to the exact staging snapshot, rather than accepting an arbitrary list of rows back from the browser. The server continues to check job ownership and tenant scope. If editing a batch before confirmation is allowed, create a new snapshot and rerun affected checks.
 
-Giá hiển thị ở preview phải có chính sách rõ ràng. Trong ví dụ lấy giá tại commit, preview là ước tính; nếu sản phẩm yêu cầu người dùng xác nhận đúng giá hoặc tổng tiền đã xem, thay đổi giá phải làm preview hết hiệu lực hoặc yêu cầu xác nhận lại.
+Prices displayed in preview must have an explicit policy. In an example where prices are fetched at commit time, preview is an estimate; if the product requires the user to confirm the exact displayed price or total, price changes must invalidate the preview or require re-confirmation.
 
-## 11. Transaction và idempotency khi commit
+## 11. Transactions and idempotency at commit
 
-Một phác thảo cho thao tác commit toàn bộ lô:
+An outline for an atomic batch commit operation:
 
 ```text
 commitImport(authenticatedActor, jobId, idempotencyKey):
-    lấy snapshot staging đúng tenant và kiểm tra quyền trên job
-    xác minh snapshot đã qua kiểm tra, chưa hết hạn và không bị thay đổi
-    tính requestFingerprint theo phiên bản + đích + dữ liệu chuẩn hóa
+    fetch staging snapshot for tenant and check job permissions
+    verify snapshot passed validation, is not expired, and is unmodified
+    compute requestFingerprint from version + target + normalized data
 
-    bắt đầu transaction
-        nhận quyền xử lý idempotency bằng ràng buộc duy nhất ở DB
-        nếu cùng khóa nhưng khác fingerprint: trả lỗi xung đột
-        nếu cùng khóa đã commit: trả kết quả đã lưu
+    begin transaction
+        acquire idempotency ownership via DB unique constraint
+        if same key with different fingerprint: return conflict error
+        if same key already committed: return stored result
 
-        khóa đơn hàng trong tenant của chủ thể
-        kiểm tra lại quyền sửa, trạng thái DRAFT và phiên bản liên quan
-        tra cứu sản phẩm, chính sách giá và dữ liệu tham chiếu hiện hành
-        kiểm tra externalLineId với dữ liệu đã tồn tại
-        dựng trạng thái kết quả và kiểm tra mọi bất biến
+        lock order within actor's tenant
+        re-check edit permission, DRAFT status, and relevant version
+        look up products, current pricing policy, and reference data
+        check externalLineId against existing data
+        construct resulting state and verify all invariants
 
-        thêm toàn bộ dòng hàng
-        ghi audit và outbox nếu có sự kiện cần phát
-        ghi kết quả idempotency và chuyển job thành COMMITTED
+        insert all order lines
+        write audit and outbox if events need to be emitted
+        record idempotency result and transition job to COMMITTED
     commit transaction
 ```
 
-Đây là phác thảo thiết kế, không phải mã có thể sao chép nguyên trạng. Cách nhận quyền xử lý idempotency phải giải quyết được hai yêu cầu đến đồng thời; mô hình “đọc xem có chưa, rồi insert” thiếu ràng buộc duy nhất vẫn có race condition.
+This is a design outline, not copy-pasteable code. Acquiring idempotency ownership must handle two concurrent requests; a “select to check if exists, then insert” pattern without a unique constraint still has a race condition.
 
-Các điểm cần bảo đảm:
+Guarantees to ensure:
 
-- Phạm vi khóa idempotency gắn với tenant, loại thao tác và đối tượng đích theo hợp đồng của API. Chỉ biết cùng một chuỗi khóa không được phép lấy kết quả của tenant khác.
-- Fingerprint bao gồm dữ liệu có ý nghĩa với thao tác. Cùng khóa nhưng thay `orderId`, phiên bản hoặc số lượng phải bị phát hiện; không chỉ so tên file.
-- Kết quả thành công được ghi nhất quán với các dòng hàng. Nếu mất kết nối sau commit, retry trả được kết quả đã ghi thay vì thêm lại dòng.
-- Ràng buộc duy nhất như `(tenant_id, order_id, external_line_id)` bảo vệ định danh dòng ở tầng lưu trữ. Nó hỗ trợ tính toàn vẹn nhưng không thay thế quyền và quy tắc trạng thái.
-- Mọi phép cộng hoặc nhân số lượng, tiền phải dùng kiểu đủ miền và kiểm tra tràn số theo cách triển khai.
-- Audit, outbox và trạng thái job chỉ có thể nằm trong cùng transaction nếu chúng ở cùng ranh giới transaction. Nếu nằm ở các hệ thống khác nhau, cần thiết kế điều phối và phục hồi rõ ràng.
+- Idempotency key scope is bound to tenant, operation type, and target object per API contract. Knowing the same key string must not allow retrieving another tenant's result.
+- The fingerprint includes data meaningful to the operation. Reusing a key while changing `orderId`, version, or quantity must be detected; do not compare only filenames.
+- Success results are persisted consistently with the order lines. If connection drops after commit, a retry returns the persisted result rather than inserting lines again.
+- A unique constraint such as `(tenant_id, order_id, external_line_id)` protects line identity at the storage layer. It supports integrity but does not replace permissions and state rules.
+- All additions or multiplications on quantities and money must use types with sufficient range and overflow checks as appropriate for the implementation.
+- Audit, outbox, and job status can share the same transaction only if they reside within the same transaction boundary. If they span different systems, design explicit coordination and recovery.
 
-Hash của file hoặc dữ liệu chuẩn hóa chỉ giúp nhận diện nội dung. Nó không chứng minh chủ thể có quyền và không tự bảo đảm một thao tác chỉ tạo hiệu ứng một lần. Hai file khác nhau về thứ tự hoặc khoảng trắng cũng có thể biểu diễn cùng yêu cầu; hợp đồng cần quy định phần nào ảnh hưởng fingerprint.
+A hash of the file or normalized data only helps identify content. It does not prove the principal has permission and does not by itself guarantee an operation produces an effect only once. Two files differing in ordering or whitespace can represent the same request; the contract must define what affects the fingerprint.
 
-Trong ví dụ chỉ thêm dòng, gửi lại cùng dữ liệu bằng một khóa idempotency mới sẽ bị kiểm tra trùng định danh dòng với dữ liệu hiện có. Nếu sản phẩm muốn hỗ trợ cập nhật dòng đã có, đó là một ngữ nghĩa khác, cần khai báo rõ điều kiện cập nhật, version và quyền.
+In this append-only example, resending the same data with a new idempotency key hits duplicate line ID validation against existing data. If the product wants to support updating existing lines, that is different semantics requiring explicit update conditions, versions, and permissions.
 
-## 12. Chính sách lỗi và thành công một phần
+## 12. Error policy and partial success
 
-Mặc định của bài học là toàn bộ lô thành công hoặc toàn bộ lô thất bại:
+The default in this lesson is all-or-nothing per batch:
 
-- Lỗi parser, schema hoặc lô: không ghi dòng hàng nào.
-- Lỗi quyền, trạng thái hoặc bất biến khi commit: rollback toàn bộ thao tác nghiệp vụ.
-- Lỗi hạ tầng: xác định kết quả transaction trước khi retry.
+- Parser, schema, or batch error: write no order lines.
+- Permission, state, or invariant error at commit: roll back the entire business operation.
+- Infrastructure error: determine the transaction outcome before retrying.
 
-Nếu sản phẩm cần thành công một phần, phải coi đó là một chế độ được thiết kế riêng. Cần xác định đơn vị transaction, thứ tự xét dòng, cách kiểm tra tổng sau mỗi lần áp dụng, kết quả từng dòng và hành vi retry. Không thể suy ra rằng cứ dòng nào đạt schema thì có thể ghi ngay.
+If a product requires partial success, treat it as an explicitly designed mode. Define the transaction unit, row processing order, how totals are checked after each application, per-row results, and retry behavior. Never assume that any row passing schema validation can be written immediately.
 
-Ví dụ, hai dòng riêng lẻ đều có thể thêm được vào một đơn hàng gần giới hạn, nhưng chỉ một trong hai có thể tồn tại trong trạng thái cuối. Chế độ thành công một phần phải có quy tắc chọn và báo kết quả xác định, không phụ thuộc ngẫu nhiên vào thứ tự thread chạy.
+For example, two individual rows may each be addable to an order near its limit, but only one can exist in the final state. A partial success mode must have deterministic selection and result-reporting rules, not depend arbitrarily on thread execution order.
 
-API cũng cần phân biệt lỗi đầu vào, xung đột trạng thái, từ chối quyền và lỗi hệ thống. Mã HTTP cụ thể phụ thuộc hợp đồng của dịch vụ; phía gọi nên dựa thêm vào mã lỗi ổn định, không parse chuỗi thông báo dành cho con người.
+The API should also distinguish input errors, state conflicts, authorization denials, and system errors. Specific HTTP status codes depend on the service contract; callers should additionally rely on stable error codes rather than parsing human-readable message strings.
 
-## 13. Báo lỗi hữu ích mà không tiết lộ dữ liệu ngoài quyền
+## 13. Helpful error reporting without disclosing unauthorized data
 
-Một phản hồi lỗi schema có thể có cấu trúc:
+A schema error response might have the structure:
 
 ```json
 {
@@ -545,80 +545,80 @@ Một phản hồi lỗi schema có thể có cấu trúc:
       "recordNumber": 2,
       "field": "quantity",
       "code": "OUT_OF_RANGE",
-      "message": "Số lượng mỗi dòng không được vượt 1000."
+      "message": "Quantity per line cannot exceed 1000."
     },
     {
       "recordNumber": 3,
       "field": "externalLineId",
       "code": "DUPLICATE_LINE_ID",
-      "message": "Mã dòng trùng với bản ghi 1."
+      "message": "Line ID duplicates record 1."
     }
   ]
 }
 ```
 
-Khi dừng kiểm tra vì giới hạn tài nguyên, không dùng `totalErrors` như thể đã biết đầy đủ mọi lỗi của file. Có thể trả số lỗi đã phát hiện cùng `validationComplete=false` và mã lý do dừng, hoặc không công bố tổng lỗi hoàn chỉnh.
+When validation stops due to resource limits, do not present `totalErrors` as if all errors in the file are known. Return the number of errors detected so far along with `validationComplete=false` and a stop reason code, or omit a complete error total.
 
-Không trả nguyên stack trace, câu SQL, đường dẫn máy chủ hoặc dữ liệu của tenant khác. Lỗi tham chiếu tới đối tượng ngoài quyền có thể dùng thông báo “không tồn tại hoặc không được phép sử dụng” theo chính sách tránh tiết lộ của hệ thống.
+Do not return raw stack traces, SQL statements, server paths, or another tenant's data. Errors referencing unauthorized objects can use messages like “does not exist or is not permitted” per the system's anti-disclosure policy.
 
-Giá trị nguồn được trích trong lỗi phải được giới hạn độ dài và xử lý phù hợp với nơi hiển thị. Dữ liệu import có thể xuất hiện trên HTML, log và file báo lỗi; mỗi nơi có quy tắc bảo vệ riêng. Chỉ người có quyền trên job mới được xem hoặc tải báo cáo lỗi của job đó.
+Source values echoed in errors must be length-bounded and sanitized appropriately for the display context. Imported data may appear in HTML, logs, and error report files; each medium has its own protection rules. Only users with permissions on the job may view or download that job's error report.
 
-Audit nên có job ID, chủ thể, tenant, đối tượng đích, phiên bản schema, số dòng, kết quả và thời điểm commit. Tránh ghi toàn bộ nội dung file hoặc dữ liệu nhạy cảm vào log thông thường chỉ để phục vụ chẩn đoán.
+Audit logs should record job ID, principal, tenant, target object, schema version, row count, outcome, and commit timestamp. Avoid logging entire file contents or sensitive data in routine logs merely for diagnostics.
 
-## 14. Ma trận kiểm thử tình huống lạm dụng
+## 14. Abuse test matrix
 
-Kiểm thử cần thể hiện kết quả nghiệp vụ và hiệu ứng lưu trữ, không chỉ kiểm tra validator có ném exception hay không.
+Tests must verify business outcomes and persisted effects, not merely whether the validator throws an exception.
 
-| Tình huống | Lớp phát hiện chính | Kết quả cần quan sát |
+| Scenario | Primary detection layer | Observed outcome required |
 |---|---|---|
-| Thêm cột `approved` hoặc `unitPrice` | Schema | Lô bị từ chối; không có thuộc tính entity nào bị thay đổi |
-| Header `quantity` xuất hiện hai lần | Parser/adapter | Từ chối trước khi chuyển thành map |
-| JSON có khóa `quantity` lặp | Parser | Không để giá trị sau âm thầm ghi đè giá trị trước |
-| Số lượng `0`, `-1`, `1001`, `1.5` trong CSV | Schema | Lỗi miền hoặc biểu diễn; không tự sửa giá trị |
-| Mã định danh dài hoặc số ô vượt ngân sách | Tiếp nhận/parser | Dừng có kiểm soát; không đánh dấu lô đã hợp lệ |
-| Hai ID dòng chỉ khác khoảng trắng ngoài | Toàn bộ lô | Phát hiện trùng sau chuẩn hóa |
-| Hơn 100 lỗi trong lô | Thu thập lỗi | Trả tối đa 100 lỗi nhưng lô vẫn thất bại |
-| SKU hợp lệ về mẫu nhưng không được sử dụng | Nghiệp vụ | Không thêm dòng tham chiếu sản phẩm ngoài chính sách |
-| Đơn hàng thuộc tenant khác | Quyền theo đối tượng | Không đọc hoặc sửa dữ liệu ngoài quyền |
-| Sáu dòng cùng SKU, mỗi dòng 1.000 | Bất biến kết quả | Từ chối vì tổng theo SKU vượt 5.000 |
-| Đơn có tổng 99.999, import thêm 2 | Bất biến kết quả | Từ chối; không chỉ kiểm tra riêng file |
-| Preview hợp lệ, đơn được phê duyệt trước commit | State machine/transaction | Commit bị từ chối; đơn đã phê duyệt không bị thêm dòng |
-| Người khởi tạo mất quyền trước khi worker commit | Quyền khi thực thi | Worker không dùng quyền rộng để tiếp tục thay người dùng |
-| Hai import chạy đồng thời gần giới hạn | Kiểm soát đồng thời | Tổng cuối không vượt giới hạn; không có lần ghi một phần ngoài chính sách |
-| Cùng khóa idempotency, cùng dữ liệu, gửi đồng thời | Idempotency | Chỉ một hiệu ứng nghiệp vụ, kết quả retry nhất quán |
-| Cùng khóa idempotency nhưng đổi số lượng | Idempotency | Báo xung đột; không áp dụng dữ liệu mới |
-| Mất kết nối sau khi DB đã commit | Phục hồi/idempotency | Retry lấy kết quả đã ghi, không thêm dòng lần nữa |
-| Thay file hoặc DTO sau preview | Ràng buộc snapshot | Bản xác nhận cũ không áp dụng được cho dữ liệu mới |
-| Báo lỗi chứa chuỗi có ý nghĩa với bảng tính | Xuất báo cáo | Báo cáo không diễn giải dữ liệu người dùng thành công thức |
+| Adding `approved` or `unitPrice` column | Schema | Batch rejected; no entity attributes modified |
+| Header `quantity` appears twice | Parser/adapter | Rejected before converting to a map |
+| JSON has duplicate `quantity` key | Parser | Later value does not silently overwrite earlier value |
+| Quantity `0`, `-1`, `1001`, `1.5` in CSV | Schema | Domain or representation error; value not auto-corrected |
+| Long identifier or cell count exceeds budget | Ingestion/parser | Halts safely; batch not marked valid |
+| Two line IDs differ only by outer whitespace | Whole batch | Duplicate detected after normalization |
+| Over 100 errors in batch | Error collector | Returns at most 100 errors but batch still fails |
+| SKU matches pattern but is disallowed | Business | No line referencing out-of-policy product added |
+| Order belongs to another tenant | Object-level authorization | No out-of-scope data read or modified |
+| Six rows of same SKU, each 1,000 | Resulting invariant | Rejected because SKU total exceeds 5,000 |
+| Order total is 99,999, import adds 2 | Resulting invariant | Rejected; not checked on file in isolation |
+| Valid preview, order approved before commit | State machine/transaction | Commit rejected; approved order receives no added lines |
+| Initiator loses permission before worker commits | Runtime authorization | Worker does not use broad privileges to proceed on user's behalf |
+| Two imports run concurrently near limit | Concurrency control | Final total stays within limit; no out-of-policy partial write |
+| Same idempotency key, same data, sent concurrently | Idempotency | Only one business effect, consistent retry result |
+| Same idempotency key but changed quantity | Idempotency | Reports conflict; new data not applied |
+| Connection lost after DB committed | Recovery/idempotency | Retry retrieves persisted result, does not re-add lines |
+| File or DTO modified after preview | Snapshot binding | Old confirmation cannot be applied to new data |
+| Error report contains spreadsheet-meaningful string | Report export | Report does not interpret user data as formulas |
 
-Đối với tình huống đồng thời, cần tạo sự giao nhau giữa các transaction trong kiểm thử tích hợp. Chạy hai yêu cầu nối tiếp không chứng minh được cơ chế khóa hoặc cập nhật có điều kiện hoạt động đúng.
+For concurrency scenarios, induce transaction interleaving in integration tests. Sequential requests do not prove locking or conditional updates work correctly.
 
-Sau lỗi commit, kiểm tra cả bảng dòng hàng, trạng thái job, bản ghi idempotency và audit/outbox theo thiết kế. Một response báo lỗi nhưng đã ghi được nửa lô vẫn là lỗi bảo mật và toàn vẹn dữ liệu.
+After a commit error, inspect the order lines table, job status, idempotency records, and audit/outbox as designed. Returning an error response after writing half a batch is still a security and data-integrity failure.
 
-## 15. Những cách triển khai cần tránh
+## 15. Implementation practices to avoid
 
-| Cách triển khai | Vấn đề | Cách thay thế |
+| Practice | Problem | Alternative |
 |---|---|---|
-| Import trực tiếp vào entity | Người gửi điều khiển thuộc tính ngoài quyền | DTO đóng, ánh xạ tường minh qua service nghiệp vụ |
-| Bỏ qua cột lạ và mặc định trường thiếu | Che giấu template sai hoặc tạo giá trị nhạy cảm ngoài ý muốn | Từ chối sai hợp đồng với mã lỗi rõ ràng |
-| Kiểm tra quyền chỉ ở bước upload | Quyền và trạng thái có thể thay đổi trước khi ghi | Kiểm tra lại khi commit |
-| Chỉ kiểm tra từng dòng | Nhiều dòng hợp lệ riêng lẻ có thể cùng phá giới hạn | Kiểm tra lô và trạng thái kết quả |
-| Ghi từng dòng trong khi vẫn parse file | Lỗi cuối file để lại dữ liệu đã áp dụng | Staging và commit theo chính sách nguyên tử |
-| Kiểm tra trùng chỉ trong từng chunk | Bỏ sót ID lặp giữa các chunk | Phạm vi kiểm tra xuyên suốt job, có ràng buộc ở DB |
-| Dùng tên file làm khóa chống trùng | Đổi tên hoặc dùng lại tên không phản ánh cùng thao tác | Khóa idempotency có phạm vi và fingerprint rõ ràng |
-| Coi lỗi vượt giới hạn báo cáo là không có lỗi | Dữ liệu sai được đánh dấu hợp lệ | Tách số lỗi thực tế khỏi số lỗi được hiển thị |
-| Khóa đơn hàng ở một đường ghi duy nhất | Đường ghi khác vẫn có thể phá bất biến | Quy ước kiểm soát đồng thời nhất quán cho mọi đường ghi |
+| Importing directly into entities | Sender controls unauthorized attributes | Closed DTOs, explicit mapping through business service |
+| Ignoring unknown columns and defaulting missing fields | Masks wrong templates or produces unintended sensitive values | Reject contract violations with clear error codes |
+| Checking permissions only at upload | Permissions and state can change before writing | Re-check at commit |
+| Validating only row by row | Individually valid rows can collectively break limits | Validate batch and resulting state |
+| Writing rows while still parsing the file | Late-file errors leave partially applied data | Staging and commit under atomicity policy |
+| Checking duplicates only within a chunk | Misses duplicate IDs across chunks | Job-wide check scope backed by DB constraints |
+| Using filename as deduplication key | Renaming or reusing names does not reflect the same operation | Scoped idempotency key and clear fingerprint |
+| Treating error report truncation as error-free | Invalid data gets marked valid | Separate actual error count from displayed error count |
+| Locking order on only one write path | Other write paths can still break invariants | Consistent concurrency control convention across all write paths |
 
-## 16. Áp dụng vào một chức năng import thực tế
+## 16. Applying this to a real import feature
 
-Khi thiết kế một import mới, hãy viết hợp đồng trước khi viết mã ánh xạ dữ liệu:
+When designing a new import, write the contract before writing data-mapping code:
 
-1. Xác định thao tác nghiệp vụ chính xác: thêm mới, cập nhật, thay thế hay yêu cầu chuyển trạng thái. Không gộp chúng chỉ vì cùng dùng một file.
-2. Liệt kê trường được phép, trường bắt buộc, kiểu, giới hạn, quy tắc chuẩn hóa và phiên bản schema.
-3. Chỉ rõ giá trị do máy chủ quyết định và các đối tượng cần kiểm tra quyền.
-4. Định nghĩa bất biến trên trạng thái sau import, gồm dữ liệu đã tồn tại và tác động đồng thời.
-5. Công bố chính sách nguyên tử hoặc thành công một phần, staging, thời hạn preview và idempotency.
-6. Tách kiểm tra cấu trúc khỏi kiểm tra nghiệp vụ nhưng bảo đảm cả hai nằm trên đường thực thi bắt buộc.
-7. Dùng ma trận tình huống lạm dụng để xác minh dữ liệu bị từ chối không tạo hiệu ứng trái phép.
+1. Identify the exact business operation: create, update, replace, or state-transition request. Do not combine them merely because they share a file.
+2. List allowed fields, required fields, types, bounds, normalization rules, and schema version.
+3. Specify server-determined values and the objects requiring permission checks.
+4. Define invariants on post-import state, including existing data and concurrent effects.
+5. Publish the atomicity or partial-success policy, staging, preview expiration, and idempotency rules.
+6. Separate structural checks from business checks while ensuring both sit on the mandatory execution path.
+7. Use an abuse test matrix to verify rejected data produces no unauthorized effects.
 
-Một thiết kế đạt yêu cầu phải trả lời được: dòng nào được phép đề xuất điều gì, ai có quyền áp dụng đề xuất lên đối tượng nào, điều kiện nào phải còn đúng lúc commit, và chuyện gì xảy ra khi cùng yêu cầu được gửi lại. Schema validation cung cấp hợp đồng đầu vào rõ ràng để những câu trả lời đó có thể được thực thi một cách nhất quán.
+A satisfactory design must answer: which row is allowed to propose what, who is authorized to apply proposals to which objects, which conditions must still hold at commit, and what happens when the same request is resent. Schema validation provides a clear input contract so those answers can be enforced consistently.

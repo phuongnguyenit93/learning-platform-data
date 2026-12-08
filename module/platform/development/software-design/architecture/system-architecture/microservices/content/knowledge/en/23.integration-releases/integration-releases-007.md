@@ -1,51 +1,51 @@
-# Thay đổi cơ sở dữ liệu theo mô hình mở rộng rồi thu hẹp (Expand–Contract) trong Microservices
+# Database Schema Changes via Expand–Contract in Microservices
 
-## Mục tiêu
+## Objectives
 
-Sau bài này, người học có thể giải thích vì sao việc sửa schema trực tiếp thường gây sự cố khi triển khai microservice theo kiểu rolling/canary; thiết kế một chuỗi **expand → chuyển tiếp dữ liệu và ứng dụng → contract** không làm gián đoạn các phiên bản đang hoạt động; nhận biết điều kiện tương thích, backfill, dual-write, rollback; và lập kế hoạch phát hành có đo lường để thay đổi bảng dữ liệu an toàn.
+After this lesson, learners will be able to explain why modifying a database schema directly often causes outages during rolling/canary microservice deployments; design an **expand → data and application transition → contract** sequence without disrupting active versions; recognize compatibility requirements, backfills, dual-writes, and rollback constraints; and build a measurable release plan to evolve database tables safely.
 
-## 1. Vấn đề: mã ứng dụng và schema không thay đổi cùng một thời điểm
+## 1. The Problem: Application Code and Schemas Do Not Change Simultaneously
 
-Trong microservices, mỗi dịch vụ thường sở hữu cơ sở dữ liệu riêng và được triển khai độc lập. Ngay cả với một dịch vụ duy nhất, quá trình rolling deployment cũng khiến **phiên bản cũ và phiên bản mới cùng chạy trong một khoảng thời gian**. Ngoài các instance HTTP, còn có worker xử lý hàng đợi, scheduler, consumer sự kiện, tác vụ batch, công cụ quản trị và tiến trình rollback.
+In microservices, each service typically owns its own database and deploys independently. Even for a single service, rolling deployments cause **old and new versions to run concurrently for a period of time**. Beyond HTTP instances, there are queue workers, schedulers, event consumers, batch jobs, admin tools, and rollback processes.
 
-Ví dụ, Order Service phiên bản 1 đọc cột **customer_name**. Nếu migration đổi tên cột thành **buyer_name** rồi triển khai phiên bản 2, những instance v1 chưa được thay thế vẫn gửi truy vấn đến cột đã bị xóa/đổi tên và thất bại. Đảo thứ tự, triển khai v2 trước migration, cũng có thể làm v2 thất bại vì cột mới chưa tồn tại.
+For example, Order Service v1 reads the **customer_name** column. If a migration renames the column to **buyer_name** before deploying v2, unreplaced v1 instances still query the deleted/renamed column and fail. Reversing the order—deploying v2 before the migration—causes v2 to fail because the new column does not exist yet.
 
 ~~~text
-Thời điểm T0: DB cũ + App v1
-Thời điểm T1: DB mở rộng + App v1 và v2 cùng tồn tại
-Thời điểm T2: DB mở rộng + App v2 hoàn toàn
-Thời điểm T3: DB thu hẹp + App v2 hoặc phiên bản mới tương thích
+Time T0: Old DB + App v1
+Time T1: Expanded DB + App v1 and v2 coexist
+Time T2: Expanded DB + App v2 exclusively
+Time T3: Contracted DB + App v2 or newer compatible version
 ~~~
 
-Một lần triển khai ứng dụng không phải transaction bao trùm đồng thời tất cả pod, database, message consumer và kết nối bên ngoài. Do đó, mục tiêu thực tế là **mỗi trạng thái trung gian đều vận hành đúng**, có thể quan sát và có đường xử lý khi gặp lỗi.
+An application deployment is not an atomic transaction spanning every pod, database, message consumer, and external connection simultaneously. The practical goal is ensuring **every intermediate state operates correctly**, remains observable, and has recovery paths on failure.
 
-**Expand–Contract** là chiến lược thực hiện thay đổi không tương thích cuối cùng qua các bước nhỏ tương thích tạm thời:
+**Expand–Contract** is a strategy to execute ultimately breaking changes through temporarily compatible incremental steps:
 
-1. **Expand (mở rộng):** thêm cấu trúc mới mà không phá những gì phiên bản cũ đang dùng.
-2. **Migrate/transition (chuyển tiếp):** cập nhật mã đọc/ghi, di chuyển dữ liệu, xác minh và chuyển dần nguồn dữ liệu chuẩn.
-3. **Contract (thu hẹp):** xóa cấu trúc cũ sau khi chắc chắn không còn tiến trình hay hợp đồng nào phụ thuộc.
+1. **Expand:** add new structures without breaking what older versions depend on.
+2. **Migrate/transition:** update read/write paths, backfill data, verify integrity, and gradually shift the authoritative data source.
+3. **Contract:** remove legacy structures once no process or contract still depends on them.
 
-Mục tiêu là thay đổi schema an toàn trong lúc hệ thống phục vụ lưu lượng bình thường. Chiến lược này thường được gọi là *parallel change* hoặc *expand–migrate–contract*. Nó không tự bảo đảm zero downtime: tính an toàn vẫn phụ thuộc thời gian lock của DDL, dung lượng bảng, nghiệp vụ, tính tương thích, và cách triển khai.
+The aim is altering schemas safely while serving normal traffic. This pattern is also known as *parallel change* or *expand–migrate–contract*. It does not automatically guarantee zero downtime: safety still depends on DDL lock durations, table sizes, business rules, compatibility, and execution discipline.
 
-## 2. Nguyên tắc thiết kế nền tảng
+## 2. Foundational Design Principles
 
-**Tương thích với phiên bản cũ:** Sau bước expand, code cũ vẫn phải đọc và ghi được những cột/kiểu dữ liệu đã tồn tại. Tránh xóa hoặc đổi tên trường đang được dùng ngay ở bước đầu.
+**Preserve compatibility with old versions:** After expanding, legacy code must still be able to read and write existing columns/types. Never drop or rename an actively used field in the initial step.
 
-**Mỗi thời điểm phải có dữ liệu chuẩn rõ ràng:** Nếu cùng tồn tại cột cũ và mới, phải xác định cột nào là nguồn sự thật, ứng dụng nào được ghi, và khi nào quyền ưu tiên chuyển sang cột mới. Hai cột cùng được ghi độc lập mà không có quy tắc đồng bộ sẽ gây lệch dữ liệu.
+**Maintain an unambiguous source of truth at every moment:** When old and new columns coexist, define which column is authoritative, which application version writes what, and when authority shifts to the new column. Letting two columns receive uncoordinated writes causes data drift.
 
-**Thay đổi có thể kiểm chứng:** Định nghĩa trước điều kiện để qua mỗi bước, ví dụ không còn instance cũ, số dòng cần backfill bằng 0, dữ liệu hai cột khớp, tỉ lệ lỗi SQL không tăng.
+**Make transitions verifiable:** Predefine gate criteria for advancing each step—for example, zero legacy instances running, remaining backfill rows equal to zero, both columns matching, and zero increase in SQL error rates.
 
-**Tách schema migration và data migration:** Lệnh thêm cột thường nên chạy qua migration có phiên bản; backfill lớn nên là job riêng có thể tạm dừng, chạy tiếp, giới hạn tốc độ và đo tiến độ.
+**Separate schema migrations from data migrations:** Adding columns belongs in versioned migrations; large backfills should run as dedicated jobs that can pause, resume, rate-limit, and report progress.
 
-**Thu hẹp là bước cuối cùng:** Xóa cột cũ là thay đổi có thể ngăn rollback về phiên bản trước. Chỉ thực hiện khi thời hạn quay lại phiên bản cũ đã hết và mọi consumer liên quan đã chuyển.
+**Contraction comes last:** Dropping legacy columns can prevent rolling back to prior versions. Execute it only after the rollback window closes and all related consumers have migrated.
 
-**Tôn trọng quyền sở hữu dữ liệu:** Mỗi microservice nên sở hữu schema của mình. Dịch vụ khác không nên đọc trực tiếp bảng nội bộ như một hợp đồng tích hợp; nếu đang có dependency đó, phải lập danh sách và chuyển sang API/event được quản lý trước khi contract.
+**Respect data ownership:** Each microservice should own its schema. Other services must not query internal tables directly as an integration contract; if such dependencies exist, inventory them and migrate them to managed APIs/events before contracting.
 
-## 3. Ví dụ xuyên suốt: đổi cột email trong User Service
+## 3. Running Example: Renaming the Email Column in User Service
 
-Giả sử User Service dùng PostgreSQL, bảng **app_user** và cột **email**. Yêu cầu mới là chuyển dần tên cột sang **email_address** vì mô hình dữ liệu mới, nhưng không dừng dịch vụ. Mọi giá trị đều là chuỗi email giống trước; đây là một phép đổi tên mang cùng ngữ nghĩa, phù hợp để minh họa.
+Suppose User Service uses PostgreSQL with table **app_user** and column **email**. A new requirement asks to transition the column name to **email_address** for a new data model without service downtime. All values remain email strings; this is a semantic-preserving rename well suited to illustrate the process.
 
-Trạng thái ban đầu:
+Initial state:
 
 ~~~sql
 CREATE TABLE app_user (
@@ -55,43 +55,43 @@ CREATE TABLE app_user (
 );
 ~~~
 
-Phiên bản cũ (v1) đọc/ghi duy nhất **email**. Ta cần đưa ra phiên bản mới sử dụng **email_address**, trong khi vẫn có thể chạy v1 trên cùng DB một khoảng thời gian.
+The old version (v1) reads and writes only **email**. We want a new version using **email_address** while keeping v1 runnable against the same DB for a transition window.
 
-Không dùng ngay:
+Do not run immediately:
 
 ~~~sql
--- Không an toàn khi v1 còn chạy:
+-- Unsafe while v1 is still running:
 ALTER TABLE app_user RENAME COLUMN email TO email_address;
--- Hoặc: ALTER TABLE app_user DROP COLUMN email;
+-- Or: ALTER TABLE app_user DROP COLUMN email;
 ~~~
 
-Cả hai thao tác làm hợp đồng SQL của v1 bị phá vỡ ngay khi chạy migration.
+Both operations break v1's SQL contract the instant the migration executes.
 
-### Giai đoạn A — Expand schema, giữ v1 hoạt động
+### Phase A — Expand Schema, Keep v1 Running
 
-Migration đầu tiên chỉ thêm cột mới cho phép NULL:
+The first migration only adds the new column as nullable:
 
 ~~~sql
 ALTER TABLE app_user
     ADD COLUMN email_address VARCHAR(320);
 ~~~
 
-Kết quả:
+Result:
 
 ~~~text
 app_user(id, email, email_address, created_at)
              ^          ^
-             |          +-- mới, ban đầu có thể NULL
-             +------------- v1 vẫn đọc/ghi như trước
+             |          +-- new, initially nullable
+             +------------- v1 continues reading/writing as before
 ~~~
 
-**Không** đặt NOT NULL cho cột mới lúc này, bởi các instance v1 vẫn có thể INSERT chỉ với **email**. Chưa nên drop/rename cột cũ hoặc chuyển ngay unique constraint nếu việc đó làm các phiên bản cũ mất khả năng ghi.
+**Do not** enforce NOT NULL on the new column yet, because v1 instances still INSERT using only **email**. Do not drop/rename the old column or move the unique constraint yet if doing so breaks writes from older versions.
 
-Đánh giá riêng từng thay đổi DDL trên đúng hệ quản trị DB/phiên bản đang dùng. Lệnh ADD COLUMN không default trong nhiều trường hợp PostgreSQL có chi phí thấp, nhưng vẫn cần khóa metadata trong một khoảng thời gian và có thể phải chờ transaction đang giữ lock. Không suy rộng rằng mọi dạng ALTER TABLE đều tức thời.
+Evaluate every DDL statement against the exact DB engine and version in production. Adding a column without a default is lightweight in many PostgreSQL versions, yet still requires a brief metadata lock that can queue behind long-running transactions. Never generalize that every `ALTER TABLE` is instantaneous.
 
-### Giai đoạn B — Bridge application: đọc cũ, ghi kép
+### Phase B — Bridge Application: Read Old, Dual-Write
 
-Triển khai phiên bản trung gian v1.5. Khi thay đổi email, phiên bản này ghi **email** và **email_address** trong cùng một transaction ở cùng database, nhưng **vẫn đọc email** trong giai đoạn còn v1.
+Deploy intermediate version v1.5. On email changes, this version updates both **email** and **email_address** within the same transaction in the same database, while **still reading email** as long as v1 instances remain active.
 
 ~~~java
 @Service
@@ -115,15 +115,15 @@ public class UserEmailService {
 }
 ~~~
 
-Khi tạo user mới, v1.5 cũng phải ghi cả hai cột. Truy vấn đọc trong pha này vẫn dùng **email** làm giá trị chuẩn. Cách này cho phép v1 tiếp tục chạy và cập nhật email theo cấu trúc cũ mà không khiến người dùng thấy dữ liệu mới đã ghi ở một cột khác.
+When creating new users, v1.5 also populates both columns. Read queries during this phase still treat **email** as authoritative. This allows v1 instances to keep running and updating emails without causing users to observe stale values written to a different column.
 
-**Điểm dễ bị bỏ qua:** Trong rolling deployment, v1 vẫn chỉ ghi cột **email**. Vì vậy cột **email_address** có thể NULL hoặc cũ hơn ở một số dòng. Nếu v1.5 đọc ưu tiên cột mới bằng COALESCE(email_address, email), một giá trị email_address không NULL nhưng đã cũ có thể được trả về. **Không dùng cột mới làm nguồn chuẩn trước khi tất cả writer cũ đã rút và dữ liệu đã được đồng bộ lần cuối.**
+**Common pitfall:** During rolling deployments, v1 still writes only **email**. Thus **email_address** may stay NULL or become stale on certain rows. If v1.5 preferentially reads the new column via `COALESCE(email_address, email)`, a non-NULL yet stale `email_address` could be returned. **Never treat the new column as authoritative before all old writers have drained and a final data sync has completed.**
 
-Trong hệ thống có các writer không thể nâng cấp đồng loạt, có thể dùng trigger đồng bộ tạm thời tại DB, chiến lược CDC có quản lý hoặc cơ chế chống lệch được thiết kế riêng. Trigger cần xem xét thứ tự cập nhật, xung đột ghi, tác động hiệu năng và thời điểm tháo bỏ; không tự thêm trigger chỉ vì muốn tránh kiểm soát phiên bản ứng dụng.
+In systems with writers that cannot upgrade simultaneously, temporary DB sync triggers, managed CDC pipelines, or custom anti-drift mechanisms may be used. Triggers must be evaluated for update ordering, write conflicts, performance impact, and removal timing; never add triggers casually merely to avoid controlling application versions.
 
-### Giai đoạn C — Backfill dữ liệu theo lô, có thể chạy lại
+### Phase C — Batched, Rerunnable Data Backfill
 
-Sau khi v1.5 đã chạy, chuyển dữ liệu của những bản ghi cũ sang cột mới. Ví dụ PostgreSQL dùng batch 1.000 dòng:
+Once v1.5 is live, migrate historical records into the new column. Example in PostgreSQL using 1,000-row batches:
 
 ~~~sql
 WITH batch AS (
@@ -140,11 +140,11 @@ FROM batch
 WHERE u.id = batch.id;
 ~~~
 
-Chạy lặp theo lô đến khi không còn dòng khác biệt. Mẫu này minh họa lệnh backfill idempotent theo dữ liệu hiện hành; **không** chạy trong một transaction khổng lồ. Tùy workload cần giới hạn tốc độ và quan sát lock, transaction log/WAL, replication lag, CPU và tốc độ xử lý yêu cầu.
+Repeat in batches until zero differing rows remain. This pattern illustrates an idempotent backfill against current data; **never** run it inside one giant transaction. Depending on workload, throttle execution and monitor locks, transaction logs/WAL, replication lag, CPU, and request latency.
 
-Nếu vẫn còn instance v1 đang cập nhật cột cũ, backfill có thể bị phát sinh chênh lệch mới ngay sau khi vừa xử lý. Vì vậy cần **quét đối soát lần cuối sau khi tất cả writer chỉ ghi cột cũ đã ngừng**, rồi mới chuyển nguồn đọc chuẩn.
+While v1 instances still update the old column, new drift can appear right after a batch passes. Therefore, perform a **final reconciliation pass after all old-only writers have stopped**, before switching the authoritative read path.
 
-Kiểm tra tiến độ:
+Check progress:
 
 ~~~sql
 SELECT COUNT(*) AS remaining
@@ -152,13 +152,13 @@ FROM app_user
 WHERE email_address IS DISTINCT FROM email;
 ~~~
 
-Với một bảng có email NOT NULL, điều kiện **IS DISTINCT FROM** hữu ích vì so sánh an toàn với NULL. Chỉ số remaining bằng 0 tại một thời điểm là cần thiết, nhưng chưa đủ để chuyển pha nếu các tiến trình cũ vẫn có thể tiếp tục ghi.
+Even on a table where `email` is `NOT NULL`, **IS DISTINCT FROM** safely handles NULL comparisons. Reaching `remaining = 0` at one instant is necessary, yet insufficient to advance phases if legacy writers can still modify rows.
 
-Với dữ liệu lớn, backfill cần có checkpoint, batch size hợp lý, cơ chế resume và khả năng dừng khẩn cấp. Nếu thay đổi có chuyển đổi kiểu, cần xác định quy tắc xử lý giá trị sai, mất mát thông tin, NULL và trường hợp không thể chuyển đổi trước khi chạy thật.
+For large datasets, backfills require checkpoints, appropriate batch sizes, resume logic, and an emergency stop switch. If the migration involves type conversions, define explicit rules for invalid values, precision loss, NULLs, and unconvertible rows prior to production execution.
 
-### Giai đoạn D — Chuyển hướng đọc, xác nhận invariant
+### Phase D — Switch Reads, Verify Invariants
 
-Khi tất cả writer v1 đã rút khỏi lưu lượng, backfill/đối soát cuối đã hoàn tất và không có tiến trình ngoài luồng nào còn ghi riêng cột cũ, có thể triển khai v2 đọc **email_address**. Trong một thời gian, v2 vẫn **ghi cả hai** để duy trì khả năng quay lại v1.5 và bảo đảm những thành phần chưa được di chuyển vẫn có dữ liệu cũ cập nhật.
+Once all v1 writers are drained from traffic, the final backfill/reconciliation is complete, and no side processes write solely to the legacy column, deploy v2 reading **email_address**. For a period, v2 continues **writing both columns** to preserve rollback safety to v1.5 and keep un-migrated consumers fed with current legacy values.
 
 ~~~text
 v1:    READ(email)         WRITE(email)
@@ -167,24 +167,24 @@ v2:    READ(email_address) WRITE(email, email_address)
 v3:    READ(email_address) WRITE(email_address)
 ~~~
 
-Việc đi từ v2 sang v3 chỉ an toàn khi không còn v1/v1.5 hoặc bất kỳ consumer nào đòi cột cũ được cập nhật. Bảng này diễn tả ứng dụng đọc/ghi ở mức ý tưởng; trong môi trường thực, hãy kiểm kê cả job nền, stored procedure, CDC, báo cáo, quyền truy cập SQL và phiên bản rollback.
+Moving from v2 to v3 is safe only when no v1/v1.5 instance or consumer still expects the legacy column to stay updated. This chart depicts conceptual application read/write behavior; in real environments, also inventory background jobs, stored procedures, CDC streams, reports, SQL grants, and rollback targets.
 
-Các invariant cần giữ trong giai đoạn chuyển tiếp:
+Invariants to preserve throughout the transition:
 
-- Một lần thay đổi email tạo kết quả logic duy nhất; cập nhật hai cột phải thành công hoặc rollback cùng nhau.
-- Hai cột đại diện cùng một ngữ nghĩa; ở thời điểm chuyển nguồn đọc, không còn dòng lệch hoặc NULL bất hợp lệ.
-- Mọi reader dùng cột mới phải tương thích với kiểu, giới hạn độ dài, collation và quy tắc uniqueness.
-- Tất cả đường ghi, bao gồm INSERT, UPDATE, API batch, import và consumer sự kiện, tuân thủ quy tắc ghi hiện hành.
-- Kết quả đọc qua API không thay đổi bất ngờ giữa các phiên bản ứng dụng cùng phục vụ người dùng.
+- A single email change produces a single logical outcome; updating both columns succeeds or rolls back together.
+- Both columns represent identical semantics; at read cutover, zero divergent rows or invalid NULLs exist.
+- All readers consuming the new column support its type, length limits, collation, and uniqueness rules.
+- All write paths—including INSERTs, UPDATEs, batch APIs, imports, and event consumers—follow the active write rules.
+- API read outputs do not flicker unexpectedly across coexisting application versions serving users.
 
-### Giai đoạn E — Tăng ràng buộc và contract
+### Phase E — Tighten Constraints and Contract
 
-Chỉ sau khi các phiên bản còn dùng cột cũ không còn được phép chạy và các phụ thuộc đã chuyển hẳn sang cột mới, mới tiến hành siết constraint và xóa cấu trúc cũ.
+Only after legacy versions using the old column are retired and all dependents have migrated should you tighten constraints and drop old structures.
 
-Đối với PostgreSQL, có thể chuẩn bị ràng buộc NOT NULL theo lộ trình:
+In PostgreSQL, a `NOT NULL` constraint can be staged incrementally:
 
 ~~~sql
--- Chạy khi không còn writer cũ tạo email_address NULL:
+-- Run once no old writers can insert NULL email_address:
 ALTER TABLE app_user
     ADD CONSTRAINT app_user_email_address_required
     CHECK (email_address IS NOT NULL) NOT VALID;
@@ -193,9 +193,9 @@ ALTER TABLE app_user
     VALIDATE CONSTRAINT app_user_email_address_required;
 ~~~
 
-Việc dùng CHECK rồi VALIDATE giúp tách một số phần công việc trên bảng lớn; chi phí và lock cụ thể phụ thuộc phiên bản PostgreSQL. Nếu cần cột mang thuộc tính NOT NULL chính thức, lên lịch **SET NOT NULL** ở bước riêng sau khi đánh giá hành vi của DB phiên bản đang chạy.
+Using `CHECK ... NOT VALID` followed by `VALIDATE CONSTRAINT` splits the work on large tables; exact costs and locks depend on the PostgreSQL version. If the column requires a formal `NOT NULL` attribute, schedule **SET NOT NULL** in a separate step after verifying your DB version's locking behavior.
 
-Ràng buộc UNIQUE cho email_address cũng cần thiết nếu email vẫn phải duy nhất; PostgreSQL có tùy chọn xây index CONCURRENTLY để giảm lock trong nhiều tình huống, nhưng cách này không được chạy trong transaction block và cần lên kế hoạch riêng theo công cụ migration:
+A UNIQUE constraint on `email_address` is also required if emails must remain unique; PostgreSQL supports building indexes `CONCURRENTLY` to avoid blocking writes in many scenarios, though it cannot run inside a transaction block and must be configured appropriately in your migration tool:
 
 ~~~sql
 CREATE UNIQUE INDEX CONCURRENTLY
@@ -203,86 +203,86 @@ CREATE UNIQUE INDEX CONCURRENTLY
 ON app_user (email_address);
 ~~~
 
-Ví dụ trên yêu cầu kiểm tra dữ liệu không trùng trước và tương thích với loại index/constraint thực tế. Tránh mặc định rằng một tool migration luôn chạy từng file SQL không có transaction; cần cấu hình script phù hợp, ví dụ lựa chọn non-transactional migration của Flyway trong trường hợp này.
+This example requires verifying uniqueness beforehand and matching real index/constraint semantics. Never assume a migration tool automatically skips wrapping SQL files in transactions; configure it explicitly, such as enabling non-transactional migrations in Flyway for this script.
 
-Khi đã hoàn tất các điều kiện contract:
+Once contract preconditions are satisfied:
 
 ~~~sql
 ALTER TABLE app_user
     DROP COLUMN email;
 ~~~
 
-Không được thực thi lệnh DROP này chỉ vì “deploy v2 thành công”. Phải kiểm kê phiên bản còn sống, các connection/task chạy muộn, truy vấn SQL ngoại lệ, công cụ vận hành, cửa sổ rollback và khả năng khôi phục. Sau khi drop, rollback về v1/v1.5 có thể không còn thực hiện trực tiếp; kế hoạch thường cần **forward fix** hoặc phục hồi có quy trình, thay vì giả định một nút rollback code đủ giải quyết.
+Never execute this `DROP` merely because "v2 deployed cleanly." Inventory live versions, late-running connections/tasks, ad-hoc SQL queries, operational tools, the rollback window, and recovery options. After dropping, rolling back directly to v1/v1.5 is likely impossible; recovery usually demands a **forward fix** or planned restoration rather than assuming a code rollback button suffices.
 
-## 4. Ma trận tương thích trong rolling deployment
+## 4. Compatibility Matrix During Rolling Deployments
 
-| Tình huống | Kết quả mong đợi | Điều kiện |
+| Scenario | Expected Outcome | Condition |
 | --- | --- | --- |
-| v1 + schema cũ | Hoạt động | Trạng thái ban đầu |
-| v1 + schema mở rộng | Hoạt động | Cột email giữ nguyên và cột mới cho phép NULL |
-| v1.5 + schema mở rộng | Hoạt động | Viết kép một transaction, đọc dữ liệu cũ |
-| v2 + schema mở rộng | Hoạt động | Writer v1 đã rút, backfill/đối soát xong |
-| v3 + schema mở rộng | Hoạt động | Không còn consumer yêu cầu email cũ được cập nhật |
-| v3 + schema thu hẹp | Hoạt động | Mã hoàn toàn độc lập với email cũ |
-| v1 hoặc v1.5 + schema thu hẹp | Thất bại | Vì vẫn tham chiếu cột đã drop |
-| v2 + schema cũ chưa expand | Thất bại | Vì email_address chưa tồn tại |
+| v1 + old schema | Works | Initial state |
+| v1 + expanded schema | Works | `email` preserved and new column is nullable |
+| v1.5 + expanded schema | Works | Dual-write in one transaction, reads old column |
+| v2 + expanded schema | Works | v1 writers drained, backfill/reconciliation complete |
+| v3 + expanded schema | Works | No consumers require legacy `email` updates |
+| v3 + contracted schema | Works | Code completely independent of legacy `email` |
+| v1 or v1.5 + contracted schema | Fails | Still references dropped column |
+| v2 + unexpanded old schema | Fails | `email_address` does not exist yet |
 
-Từ ma trận này suy ra **thứ tự phát hành** quan trọng như chính nội dung migration. Không thể giả định “schema migration rồi app deployment” luôn đủ nếu app và worker có thể chạy nhiều phiên bản trong thời gian dài. Nên tự động kiểm soát điều kiện cho phép chuyển từng pha.
+This matrix demonstrates that **release ordering** matters just as much as migration SQL itself. Never assume "schema migration then app deploy" always suffices when apps and workers coexist across versions for extended periods. Gate phase transitions automatically wherever possible.
 
-## 5. Những kiểu thay đổi áp dụng Expand–Contract
+## 5. Change Types Suited to Expand–Contract
 
-### 5.1 Đổi tên cột hoặc bảng
+### 5.1 Renaming a Column or Table
 
-Thêm cột/bảng mới, duy trì đường ghi tương thích, backfill, chuyển reader, rồi xóa cũ. Rename trực tiếp thường phá code cũ nên chỉ phù hợp khi hệ thống thật sự có một thời điểm dừng và đổi nguyên tử toàn bộ reader/writer đã được kiểm soát.
+Add the new column/table, maintain compatible write paths, backfill, switch readers, then drop the old structure. Direct renames break older code and fit only controlled maintenance windows where all readers/writers cut over atomically.
 
-### 5.2 Đổi kiểu dữ liệu
+### 5.2 Changing a Data Type
 
-Ví dụ từ integer sang UUID hoặc từ string sang cấu trúc có schema. Tạo cột mới kiểu mong muốn, thiết kế phép chuyển đổi, chuyển dữ liệu và kiểm chứng không mất ngữ nghĩa. Cần giải quyết các ID tham chiếu, index, foreign key, event và URL đang dùng kiểu cũ. Một số kiểu chuyển đổi không đảo ngược chính xác; kế hoạch rollback phải xét nguy cơ mất dữ liệu.
+For example, moving from integer to UUID or from string to a structured schema. Add a new column of the target type, design the transformation, migrate data, and verify no semantic loss. Address referenced IDs, indexes, foreign keys, events, and URLs using the old type. Some conversions are lossy; rollback plans must account for potential data loss.
 
-### 5.3 Tách một bảng lớn thành nhiều bảng
+### 5.3 Splitting a Large Table Into Multiple Tables
 
-Tạo bảng đích, chuyển dữ liệu theo khóa chính, bảo đảm ghi mới đi theo cơ chế đồng bộ/ghi tương thích, chuyển dần truy vấn, rồi mới thu hồi cấu trúc cũ. Các giao dịch nhiều bảng phải tính đến consistency, khóa và isolation. Nếu tách dữ liệu sang **database thuộc service khác**, đó còn là thay đổi ranh giới nghiệp vụ; dual-write xuyên hai database không tự có atomicity và có thể cần outbox, event, idempotency và quy trình reconciliation.
+Create target tables, migrate rows by primary key, route new writes via compatible sync logic, gradually migrate queries, and finally retire legacy structures. Multi-table operations must consider consistency, locking, and isolation. Splitting data into **another service's database** also alters business boundaries; dual-writing across two separate databases is not atomic and typically requires outboxes, events, idempotency, and reconciliation workflows.
 
-### 5.4 Thêm ràng buộc hoặc xóa cột không còn dùng
+### 5.4 Adding Constraints or Dropping Unused Columns
 
-Một cột mới chưa có dữ liệu không thể lập tức đặt NOT NULL nếu ứng dụng cũ vẫn insert mà không điền cột. Với NOT NULL, UNIQUE, foreign key hoặc CHECK, nên thêm theo giai đoạn và xác thực dữ liệu. Một cột tưởng như “không dùng” vẫn có thể xuất hiện trong job báo cáo, ứng dụng đọc trễ, migration, script hoặc consumer ngoài hệ thống.
+An unpopulated column cannot immediately take `NOT NULL` while older binaries insert rows omitting it. Stage `NOT NULL`, `UNIQUE`, foreign keys, and `CHECK` constraints after validating data. A seemingly "unused" column may still feed reporting jobs, delayed readers, migrations, scripts, or external consumers.
 
-## 6. Vấn đề dual-write và tính nhất quán dữ liệu
+## 6. Dual-Write Pitfalls and Data Consistency
 
-Ghi hai cột trong **cùng một row/cùng database transaction** thường có thể bảo đảm atomicity cho ví dụ đổi tên. Nhưng hai lần gọi tới **hai microservices hoặc hai database khác nhau** không có cùng tính chất đó.
+Writing two columns within **the same row/same database transaction** preserves atomicity for our rename example. Calling **two different microservices or two different databases** provides no such atomicity.
 
-Ví dụ User Service ghi MySQL, rồi đồng bộ sang Search Service thông qua message. Nếu commit DB thành công nhưng publish event thất bại, dữ liệu hai phía lệch nhau. Trong trường hợp ấy, cân nhắc transactional outbox, consumer idempotent, retry có backoff, dead-letter processing, lag metrics và reconciliation. Không nên xem “gọi API hai lần” là dual-write an toàn.
+For instance, User Service writes to MySQL and syncs to Search Service via messaging. If the DB commit succeeds while event publishing fails, the two stores diverge. In those scenarios, evaluate transactional outboxes, idempotent consumers, backed-off retries, dead-letter queues, lag metrics, and reconciliation. Never treat "two sequential API calls" as safe dual-writing.
 
-Ngoài ra, ngay trong một database, ghi kép vẫn có rủi ro nếu có code path bị bỏ sót. Có thể lập bảng bao phủ tất cả đường ghi:
+Even inside a single database, dual-writing fails if any code path is missed. Build a write-path coverage table:
 
-| Đường ghi | V1 | V1.5/V2 |
+| Write Path | V1 | V1.5/V2 |
 | --- | --- | --- |
-| API tạo user | Ghi email | Ghi email và email_address |
-| API cập nhật email | Ghi email | Ghi cả hai |
-| Import dữ liệu batch | Ghi email | Ghi cả hai |
-| Background job | Ghi email nếu có | Ghi cả hai nếu có |
-| Admin script | Kiểm kê riêng | Cập nhật theo quy tắc chuyển tiếp |
+| User creation API | Writes `email` | Writes `email` and `email_address` |
+| Email update API | Writes `email` | Writes both |
+| Batch data import | Writes `email` | Writes both |
+| Background jobs | Writes `email` if applicable | Writes both if applicable |
+| Admin scripts | Inventory separately | Update per transition rules |
 
-Chuyển nguồn đọc khi **mọi writer** đều được kiểm soát. Một cron job chạy mỗi đêm, quên nâng cấp, đủ khiến một migration được coi là thành công lúc ban ngày phát sinh lệch dữ liệu vào hôm sau.
+Switch the read source only after **every writer** is accounted for. One forgotten nightly cron job can corrupt a migration that looked clean all day.
 
-## 7. Migration schema cần an toàn về vận hành
+## 7. Making Schema Migrations Operationally Safe
 
-Migration đúng về logic vẫn có thể gây downtime nếu tạo lock kéo dài hoặc quá tải database. Trước khi chạy trên bảng lớn:
+Logically valid migrations can still cause outages from prolonged locks or database overload. Before running on large tables:
 
-1. **Đo quy mô:** số dòng, kích thước bảng/index, tốc độ write, replication lag, thời gian backup và các truy vấn dài.
-2. **Xem SQL cụ thể:** ADD COLUMN, UPDATE backfill, CREATE INDEX, ALTER TYPE, SET NOT NULL và DROP COLUMN có đặc điểm lock khác nhau.
-3. **Tách job nặng:** backfill theo batch ngoài request path, kiểm soát TPS và dừng khi latency/lag vượt ngưỡng.
-4. **Chạy rehearsal:** dùng bản sao dữ liệu có quy mô và cấu trúc giống thực tế, quan sát lock, WAL, index build và hành vi rollback.
-5. **Giới hạn thời gian lock:** với PostgreSQL có thể cấu hình lock_timeout/statement_timeout phù hợp cho từng migration, không để migration giữ hàng chờ khiến request sản xuất đình trệ.
-6. **Theo dõi sau từng pha:** SQL errors, HTTP 5xx, queue lag, throughput, CPU, pool saturation, replication lag và số dòng khác biệt.
+1. **Measure scale:** row counts, table/index sizes, write throughput, replication lag, backup duration, and long-running queries.
+2. **Inspect exact SQL:** `ADD COLUMN`, backfill `UPDATE`, `CREATE INDEX`, `ALTER TYPE`, `SET NOT NULL`, and `DROP COLUMN` carry distinct lock profiles.
+3. **Isolate heavy jobs:** execute backfills in batches off the request path, throttle TPS, and halt if latency or lag crosses thresholds.
+4. **Run rehearsals:** test against a production-scale clone, observing locks, WAL growth, index builds, and rollback behavior.
+5. **Bound lock wait times:** in PostgreSQL, configure `lock_timeout` and `statement_timeout` per migration so a blocked migration never piles up production traffic behind it.
+6. **Monitor after every phase:** SQL errors, HTTP 5xx, queue lag, throughput, CPU, connection pool saturation, replication lag, and divergent row counts.
 
-Không có một mẹo DDL chung cho PostgreSQL, MySQL và các managed database. Các tối ưu như online DDL, concurrent index build, instant ADD COLUMN và transactional DDL phụ thuộc engine, phiên bản, dạng bảng và cả công cụ migration.
+There is no universal DDL trick across PostgreSQL, MySQL, and managed databases. Optimizations like online DDL, concurrent index creation, instant `ADD COLUMN`, and transactional DDL depend on the engine, version, table layout, and migration runner.
 
-## 8. Tổ chức migration với Flyway hoặc Liquibase
+## 8. Organizing Migrations with Flyway or Liquibase
 
-Trong hệ Java/Spring Boot, Flyway và Liquibase thường dùng để quản lý lịch sử schema. Mỗi schema change có version, được chạy theo thứ tự và có bằng chứng đã áp dụng. Không sửa nội dung migration đã chạy ở môi trường khác để “thay thế” lịch sử: tạo migration tiếp theo khi cần sửa.
+In Java/Spring Boot ecosystems, Flyway and Liquibase commonly track schema history. Each change is versioned, applied sequentially, and recorded. Never edit a migration script already applied to another environment to "rewrite" history: add a new forward migration instead.
 
-Ví dụ cấu trúc minh họa dùng Flyway:
+Illustrative Flyway layout:
 
 ~~~text
 db/migration/
@@ -294,130 +294,130 @@ jobs/
   BackfillEmailAddressJob.java
 ~~~
 
-Gợi ý luồng triển khai:
+Suggested rollout flow:
 
 ~~~text
 M1: Apply V101 (expand)
-    -> Verify app v1 vẫn hoạt động
+    -> Verify app v1 continues operating
 R1: Deploy v1.5 (dual write, old read)
-    -> Drain toàn bộ old-only writers v1
+    -> Drain all old-only v1 writers
 D1: Run backfill + reconciliation
-    -> Verify no divergence
+    -> Verify zero divergence
 R2: Deploy v2 (new read, dual write)
-    -> Soak/observe và giữ rollback window
+    -> Soak/observe and keep rollback window open
 R3: Deploy v3 (new read, new write)
-    -> Verify không còn phụ thuộc cột cũ
-M2: Apply constraint/index thích hợp và V103 contract
+    -> Verify zero dependencies on old column
+M2: Apply appropriate constraints/indexes and V103 contract
 ~~~
 
-Đây là một **trình tự minh họa**, không nhất thiết mọi migration có số version đúng như trên. Việc chạy V102 phải đặt ở thời điểm phù hợp; nếu ép NOT NULL quá sớm thì writer cũ vẫn INSERT thiếu cột mới sẽ lỗi. Mỗi đợt deploy có thể kéo dài nhiều giờ/ngày tùy yêu cầu quan sát.
+This is an **illustrative sequence**; real version numbers will vary. Timing V102 is critical: enforcing `NOT NULL` prematurely breaks legacy writers still inserting without the new column. Each deployment step may span hours or days depending on observation requirements.
 
-Không chạy đồng thời nhiều service instance như thể mỗi instance đều tự sở hữu độc lập một migration schema nặng. Cần quy định một điểm chạy migration duy nhất và chặn ứng dụng mới chưa tương thích cho tới khi expand hoàn tất.
+Do not let multiple service instances race to execute heavy schema migrations concurrently as if each owned the schema alone. Designate a single migration runner and block incompatible new application pods until expansion finishes.
 
-Trong Spring Boot, thiết lập như Hibernate ddl-auto=update không thay thế kế hoạch migration có kiểm soát. Ở môi trường production, thường nên quản lý DDL rõ ràng bằng migration versioned và cấu hình Hibernate theo chính sách xác thực schema phù hợp của dự án.
+In Spring Boot, settings like Hibernate `ddl-auto=update` are no substitute for controlled migration planning. In production, manage DDL explicitly via versioned migrations and configure Hibernate strictly for project-appropriate schema validation.
 
-## 9. Triển khai dần bằng feature flag và canary
+## 9. Progressive Rollouts via Feature Flags and Canaries
 
-Khi cần giảm rủi ro, có thể chia quyền đọc/ghi qua cờ tính năng:
+To lower risk further, separate read/write transitions behind feature flags:
 
-- Cờ ghi kép bật khi schema mới đã có.
-- Chuyển đọc sang cột mới chỉ khi đã dừng old writer, backfill xong và kiểm tra đủ điều kiện.
-- Theo dõi lỗi/độ lệch trên canary trước khi mở rộng traffic.
-- Tách flag dữ liệu khỏi flag giao diện; không để từng pod tự quyết ngẫu nhiên về nguồn dữ liệu chuẩn.
+- Enable dual-writing once the expanded schema is present.
+- Enable reading the new column only after legacy writers stop, backfill finishes, and verification checks pass.
+- Watch canary error rates and data divergence before expanding traffic.
+- Separate data-transition flags from UI flags; never let individual pods choose differing sources of truth arbitrarily.
 
-Trong chuyển đổi dữ liệu, **feature flag không tự giải quyết tương thích**. Nếu có instance cũ vẫn ghi cột cũ, canary đọc cột mới có thể thấy dữ liệu cũ. Phải kiểm soát writer và đồng bộ dữ liệu trước khi chuyển flag đọc.
+During data migrations, **feature flags do not create compatibility by themselves**. If legacy instances still write the old column, a canary reading the new column will observe stale data. Control all writers and synchronize data before flipping read flags.
 
-Đối với rolling/canary trong Kubernetes, đừng chỉ kiểm tra Deployment mới đã Ready. Hãy chắc chắn các Job, CronJob, consumer, pod đang termination và phiên bản rollback cũng được tính trong kiểm kê. Các kết nối pool hoặc task đang chạy lâu có thể sống sau thời điểm router ngừng gửi request mới.
+For rolling/canary deployments on Kubernetes, checking that a new Deployment is Ready is not enough. Account for Jobs, CronJobs, consumers, terminating pods, and rollback revisions in your inventory. Pooled connections or long-lived tasks can outlive router traffic drain.
 
-## 10. Rollback và chiến lược hồi phục
+## 10. Rollbacks and Recovery Strategies
 
-Có thể rollback application trong giai đoạn expand nếu schema mở rộng vẫn tương thích với bản cũ và dữ liệu cũ vẫn được duy trì chính xác. Ngược lại, sau contract drop cột cũ, rollback về code cũ rất có thể thất bại.
+Application rollback works during the expand phase so long as the expanded schema remains backward-compatible and legacy data stays accurately maintained. Conversely, after contracting and dropping the old column, rolling back to legacy code will almost certainly fail.
 
-| Giai đoạn gặp lỗi | Cách xử lý thường khả thi |
+| Phase Where Failure Occurs | Viable Recovery Action |
 | --- | --- |
-| Expand DDL thất bại | Dừng tiến trình; kiểm tra trạng thái DDL thực tế và metadata, không chạy lại mù |
-| V1.5 dual-write gây lỗi | Rollback về v1 nếu cột cũ còn đầy đủ; giữ cột mới để điều tra |
-| Backfill bị dừng | Resume từ trạng thái hiện hành, batch idempotent; không drop dữ liệu cũ |
-| Đọc cột mới gây lỗi | Chuyển lại đọc cũ nếu dual-write vẫn duy trì và invariant cho phép |
-| V3 hoặc contract đã xóa cột cũ | Ưu tiên forward fix hoặc phương án phục hồi dữ liệu đã diễn tập, vì code cũ không còn tương thích |
+| Expand DDL fails | Halt; inspect actual DDL and metadata state rather than blindly retrying |
+| V1.5 dual-write causes errors | Roll back to v1 if legacy column remains intact; retain new column for investigation |
+| Backfill stalls or fails | Resume from current checkpoint with idempotent batches; never drop old data |
+| Reading new column causes errors | Switch reads back to old column if dual-writing is intact and invariants hold |
+| V3 or post-contract drop | Favor a forward fix or rehearsed data recovery, as legacy code is incompatible |
 
-**Rollback schema** không đồng nghĩa rollback dữ liệu: nếu thay đổi kiểu gây mất thông tin hoặc ghi dữ liệu mới không còn thể hiện được theo schema cũ, chỉ undo DDL cũng không phục hồi trạng thái nghiệp vụ trước đó. Cần xác định điểm không thể quay lại, backup/restore procedure và người có quyền đưa ra quyết định từ trước.
+**Schema rollback does not equal data rollback:** if a type change lost precision or new rows cannot be represented in the legacy schema, undoing DDL cannot restore the prior business state. Define the point of no return, backup/restore procedures, and decision authority upfront.
 
-Một release plan nên ghi rõ: bước nào có thể đảo ngược, trạng thái cần lưu trước khi đi tiếp, metric dùng để dừng, cách xử lý khi có request đang bay, người xác nhận contract và mức mất dữ liệu có thể chấp nhận (nếu có).
+A release plan should specify: which steps are reversible, what state to snapshot before advancing, halt metrics, handling of in-flight requests, contract sign-off owners, and acceptable data loss thresholds (if any).
 
-## 11. Kiểm thử thay đổi schema qua nhiều phiên bản
+## 11. Testing Schema Changes Across Multiple Versions
 
-Kiểm thử migration không dừng ở chạy script SQL thành công. Cần quan sát ứng dụng thực tế ở các trạng thái chuyển tiếp:
+Migration testing goes beyond verifying SQL runs cleanly. Observe real application behavior across transitional states:
 
-| Loại kiểm thử | Trọng tâm |
+| Test Type | Focus |
 | --- | --- |
-| Migration test | SQL áp dụng được trên schema/phiên bản dữ liệu thực tế; idempotency của job backfill |
-| Compatibility test | App v1 chạy với DB đã expand; v1.5 và v2 cùng tồn tại đúng quy tắc |
-| Integration test | Repository, transaction, index, constraint, serialization và worker nền |
-| Data reconciliation | Giá trị cột cũ và mới khớp theo quy tắc; số dòng sai bằng 0 tại gate |
-| Performance/load test | DDL/backfill/index build không vượt giới hạn latency, lock và lag |
-| Rollback rehearsal | Quay về mã cũ còn hoạt động khi đang ở pha mở rộng/chuyển tiếp |
-| Release smoke test | Hành trình người dùng quan trọng chạy được qua mỗi đợt deploy |
+| Migration tests | SQL applies cleanly against real schemas/versions; backfill job idempotency |
+| Compatibility tests | App v1 runs on expanded DB; v1.5 and v2 coexist per rules |
+| Integration tests | Repositories, transactions, indexes, constraints, serialization, and background workers |
+| Data reconciliation | Old and new values match rules; mismatch count equals 0 at gate |
+| Performance/load tests | DDL/backfill/index builds stay within latency, lock, and lag budgets |
+| Rollback rehearsals | Reverting to legacy code succeeds during expand/transition phases |
+| Release smoke tests | Core user journeys pass across every deployment step |
 
-Ví dụ test ở tầng tích hợp cho v1.5: tạo user và thay đổi email thì cả hai cột cùng được ghi; khi transaction thất bại, cả hai không bị ghi nửa chừng. Ví dụ test tương thích: cho v1 cập nhật email trên schema mở rộng, sau đó chạy reconciliation và xác nhận v2 đọc đúng email mới nhất.
+Example integration test for v1.5: creating a user and updating their email writes both columns; when a transaction rolls back, neither column persists partial state. Example compatibility test: v1 updates an email on the expanded schema, reconciliation runs, and v2 reads the latest email accurately.
 
-Tránh chỉ test bằng database trống. Với bảng có hàng triệu dòng, migration có thể ổn trong unit/integration environment nhưng tạo lock, WAL hoặc replication lag ngoài dự kiến khi gặp dữ liệu thật.
+Avoid testing solely against empty databases. On tables with millions of rows, a migration that sails through empty test environments can trigger unexpected locks, WAL spikes, or replication lag on production data.
 
-## 12. Gates và quan sát trong CI/CD
+## 12. CI/CD Gates and Observability
 
-Một pipeline có thể đặt điều kiện chuyển pha:
+A pipeline can enforce phase-transition gates:
 
-**Trước expand:** migration được review, chạy thử đúng engine/version; đã có phương án dừng khi lock quá lâu.
+**Before expand:** migration reviewed and rehearsed against exact engine/version; lock timeout abort configured.
 
-**Sau expand:** schema mới hiện diện; app hiện tại vẫn không lỗi; số request thất bại và độ trễ không xấu đi rõ rệt.
+**After expand:** new schema present; current app shows zero regressions; error rates and latencies remain stable.
 
-**Sau bridge:** xác nhận toàn bộ instance/worker đã nâng cấp; không còn writer cũ; đường ghi kép được dùng bởi các code path liên quan.
+**After bridge:** all instances/workers verified upgraded; zero legacy writers remain; dual-write active across all write paths.
 
-**Sau backfill:** remaining = 0 sau vòng đối soát cuối, không phát sinh khác biệt mới, job đã lưu checkpoint và hoàn tất.
+**After backfill:** `remaining = 0` after final reconciliation, zero new divergence appearing, job checkpointed and complete.
 
-**Trước chuyển read:** rule về nguồn dữ liệu chuẩn rõ ràng; dữ liệu mới đầy đủ; canary và đường rollback còn hoạt động.
+**Before switching reads:** authoritative source rules clear; new data complete; canary and rollback paths verified working.
 
-**Trước contract:** không còn mã, truy vấn, job, consumer, dashboard hoặc integration nào cần trường cũ; cửa sổ rollback đã đóng; đã kiểm tra lại hệ thống sau khi đổi.
+**Before contract:** zero remaining code, queries, jobs, consumers, dashboards, or integrations referencing old columns; rollback window closed; full post-change verification done.
 
-Các chỉ số nên có: tổng dòng đã backfill, tốc độ backfill/phút, remaining, số bản ghi lỗi chuyển đổi, latency DB p95/p99, lock wait, WAL/replication lag, số lỗi SQL theo phiên bản ứng dụng, tỉ lệ lỗi API, queue lag và số instance cũ còn sống. Chọn ngưỡng cụ thể từ SLO và đo thực tế của từng hệ thống.
+Useful metrics: total rows backfilled, backfill rows/minute, `remaining` count, conversion errors, DB p95/p99 latency, lock wait times, WAL/replication lag, SQL errors by app version, API error rate, queue lag, and active legacy instance count. Set concrete thresholds from each system's SLOs and empirical measurements.
 
-## 13. Sai lầm phổ biến và cách sửa
+## 13. Common Mistakes and Fixes
 
-**Rename/drop ngay trong một migration:** thay bằng ADD mới, cập nhật app theo nhiều phiên bản, rồi DROP cuối cùng.
+**Renaming/dropping in one migration:** replace with `ADD` new column, multi-version app rollout, and `DROP` last.
 
-**Thêm NOT NULL quá sớm:** để cột mới nullable trong giai đoạn instance cũ chưa ghi; chỉ siết constraint sau khi mọi writer đã chuyển và dữ liệu được xác thực.
+**Adding NOT NULL too early:** keep new columns nullable while legacy instances omit them; tighten constraints only after all writers switch and data validates.
 
-**Dual-write nhưng đọc cột mới ngay:** có thể đọc bản cũ của dữ liệu khi writer phiên bản cũ vẫn chạy. Giữ cột cũ làm nguồn chuẩn cho đến khi rút old writer và reconciliation.
+**Dual-writing yet reading the new column immediately:** risks reading stale values while legacy writers still run. Keep the old column authoritative until old writers drain and reconciliation completes.
 
-**Backfill một UPDATE toàn bảng:** transaction kéo dài, khó dừng, tạo lock/WAL lớn. Chia batch, đo tiến độ và tốc độ, có khả năng resume.
+**Backfilling via one full-table UPDATE:** creates long transactions, cannot pause easily, and spikes locks/WAL. Batch updates, measure progress/rate, and support resume.
 
-**Chỉ kiểm tra deployment HTTP:** quên scheduler, consumer, ETL và truy vấn ngoài service. Kiểm kê tất cả reader/writer trước contract.
+**Checking only HTTP deployments:** overlooks schedulers, consumers, ETL pipelines, and external queries. Inventory every reader/writer before contracting.
 
-**Coi rollback là hoàn tác script:** dữ liệu có thể đã biến đổi, và schema mới/cũ có thể không tương thích. Thiết kế rollback theo mỗi giai đoạn và biết điểm không thể đảo ngược.
+**Assuming rollback equals running a down-script:** data may have transformed and schemas may be incompatible. Design per-phase rollbacks and identify the point of no return.
 
-**Không để ý index/constraint:** dữ liệu chuyển xong nhưng mất uniqueness hoặc các đường truy vấn mới trở nên chậm. Chuyển constraint/index có chủ đích và đo hiệu năng.
+**Neglecting indexes/constraints:** data migrates yet uniqueness is lost or new queries run slow. Migrate constraints/indexes deliberately and benchmark queries.
 
-**Không kiểm tra DDL trên bảng lớn:** cùng một lệnh ALTER có lock khác nhau giữa phiên bản DB. Diễn tập và dùng ngưỡng dừng phù hợp.
+**Skipping DDL tests on large tables:** identical `ALTER` statements exhibit varying lock behavior across DB versions. Rehearse and enforce lock timeouts.
 
-## 14. Checklist trước khi thu hẹp
+## 14. Pre-Contract Checklist
 
-- [ ] Cấu trúc mới đã có và ứng dụng cũ chạy được trong suốt giai đoạn expand.
-- [ ] Toàn bộ đường đọc/ghi cũ đã được xác định, bao gồm API, worker, scheduler, batch, admin và integration.
-- [ ] Đã dừng các writer cũ và hoàn tất đối soát dữ liệu lần cuối.
-- [ ] Tất cả dữ liệu mới đáp ứng quy tắc chuyển đổi, không còn NULL/sai lệch không mong muốn.
-- [ ] Đã kiểm tra uniqueness, index, khóa ngoại và các ràng buộc cần thiết.
-- [ ] App mới và các consumer không còn tham chiếu cột/bảng cũ.
-- [ ] Đã kiểm thử các trạng thái trung gian, tác động vận hành và đường rollback tương ứng.
-- [ ] Đã có metric, log, cảnh báo và quyền dừng migration khi có sự cố.
-- [ ] Cửa sổ rollback về phiên bản cũ đã được đóng theo quyết định phát hành.
-- [ ] Kế hoạch backup/restore hoặc forward fix sau bước contract đã được diễn tập.
+- [ ] New structure exists and legacy app operated smoothly throughout the expand phase.
+- [ ] Every legacy read/write path inventoried—including APIs, workers, schedulers, batches, admin tools, and integrations.
+- [ ] All legacy writers stopped and final data reconciliation completed.
+- [ ] All new data passes conversion rules with zero unexpected NULLs or mismatches.
+- [ ] Uniqueness, indexes, foreign keys, and required constraints verified.
+- [ ] New app and consumers hold zero references to legacy columns/tables.
+- [ ] Intermediate states, operational impact, and corresponding rollback paths tested.
+- [ ] Metrics, logs, alerts, and migration kill switches in place.
+- [ ] Rollback window to previous versions officially closed per release decision.
+- [ ] Post-contract backup/restore or forward-fix plan rehearsed.
 
-## 15. Bài tập áp dụng
+## 15. Practice Exercise
 
-Hãy giả sử Product Service đang lưu **price_cents INT** và cần chuyển sang **price_amount DECIMAL(19,2)** trong khi nhiều instance cũ vẫn phục vụ lưu lượng. Thiết kế kế hoạch triển khai có các nội dung: cách quy đổi chính xác (cents sang đơn vị tiền tệ), xử lý rounding, kiểu dữ liệu và currency; cột mới nullable hay không; cách ghi kép; thời điểm di chuyển nguồn đọc; cách backfill và kiểm chứng không mất chính xác; điều kiện bỏ cột price_cents.
+Suppose Product Service currently stores **price_cents INT** and must transition to **price_amount DECIMAL(19,2)** while multiple old instances remain serving traffic. Design a rollout plan covering: exact conversion logic (cents to currency units), rounding, data types, and currency handling; whether the new column starts nullable; dual-writing approach; when to shift the authoritative read path; backfill and zero-loss verification; and prerequisites to drop `price_cents`.
 
-Hãy tự kiểm tra phương án khi một phiên bản cũ vẫn cập nhật giá trong lúc backfill chạy. Điều gì xảy ra nếu nguồn đọc mới được mở trước khi phiên bản cũ ngừng ghi? Nếu đã contract thì còn rollback về ứng dụng cũ được không? Từ đó rút ra vì sao **giai đoạn chuyển tiếp** quan trọng bằng cả expand và contract.
+Stress-test your plan assuming an old instance updates a price while the backfill runs. What happens if the new read path activates before old writers stop? Once contracted, can you still roll back to the legacy app? From this, explain why the **transition phase** is just as vital as expand and contract.
 
-## Kết luận
+## Conclusion
 
-Thay đổi schema trong microservices là bài toán **tương thích giữa các phiên bản đang tồn tại đồng thời**. Expand–Contract chia một thay đổi phá vỡ hợp đồng thành những bước có thể triển khai, quan sát và xác nhận: mở rộng cấu trúc để code cũ tiếp tục hoạt động; chuyển tiếp cách ghi, đồng bộ dữ liệu và cách đọc; rồi thu hẹp khi mọi phụ thuộc đã rời khỏi cấu trúc cũ. Tính an toàn phụ thuộc vào việc quản lý writer/reader, tính nhất quán dữ liệu, đặc tính DDL của database, khả năng rollback và các điều kiện phát hành rõ ràng.
+Schema evolution in microservices is a problem of **compatibility across concurrently running versions**. Expand–Contract breaks a contract-breaking change into deployable, observable, and verifiable steps: expand structures so old code keeps running; transition writes, sync historical data, and shift reads; then contract once every dependency has left the old structure behind. Safety rests on managing readers/writers, data consistency, database DDL behavior, rollback readiness, and explicit release gates.

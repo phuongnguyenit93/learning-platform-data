@@ -1,27 +1,27 @@
-# Ngôn ngữ nhỏ và tập trung trong thiết kế DSL
+# Small and Focused Languages in DSL Design
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học này, người học có thể:
+After this lesson, learners can:
 
-- Giải thích ý nghĩa của một ngôn ngữ nhỏ và tập trung trong thiết kế Domain-Specific Language (DSL).
-- Xác định ranh giới miền và nhóm vấn đề mà ngôn ngữ cần biểu đạt.
-- Chọn một tập khái niệm, từ khóa, kiểu dữ liệu và phép toán vừa đủ cho mục tiêu.
-- Thiết kế grammar tối giản, nhất quán và dễ học.
-- Phân biệt ngôn ngữ nhỏ với ngôn ngữ thiếu khả năng diễn đạt.
-- Xác định semantic core và xây dựng các abstraction có thể kết hợp.
-- Chọn giữa external DSL, internal DSL, cấu hình khai báo và API tổng quát.
-- Giữ các khả năng nguy hiểm hoặc ngoài miền ở ranh giới rõ ràng.
-- Mở rộng DSL mà không biến nó thành một ngôn ngữ đa mục đích khó kiểm soát.
-- Kiểm thử tính dễ học, tính đúng, khả năng kết hợp và khả năng bảo trì của DSL.
+- Explain the meaning of a small and focused language in Domain-Specific Language (DSL) design.
+- Identify domain boundaries and the set of problems the language needs to express.
+- Choose a set of concepts, keywords, data types, and operations that are just sufficient for the goal.
+- Design a minimal, consistent, and easy-to-learn grammar.
+- Distinguish a small language from a language lacking expressive power.
+- Define the semantic core and build composable abstractions.
+- Choose between an external DSL, an internal DSL, declarative configuration, and a general-purpose API.
+- Keep dangerous or out-of-domain capabilities behind clear boundaries.
+- Extend a DSL without turning it into an uncontrollable general-purpose language.
+- Test the learnability, correctness, composability, and maintainability of a DSL.
 
-## 1. Ngôn ngữ nhỏ và tập trung là gì?
+## 1. What Is a Small and Focused Language?
 
-Một DSL tốt thường có phạm vi hẹp và tập trung vào một nhóm tác vụ có ý nghĩa. Nó cung cấp một số ít khái niệm có sức biểu đạt cao, thay vì cố gắng mô phỏng mọi khả năng của một ngôn ngữ lập trình đa mục đích.
+A good DSL typically has a narrow scope and focuses on a meaningful group of tasks. It provides a small number of highly expressive concepts, rather than trying to emulate every capability of a general-purpose programming language.
 
-Ngôn ngữ nhỏ (small language) có grammar, từ khóa, kiểu và mô hình thực thi vừa đủ để mô tả bài toán trong phạm vi đã chọn. Ngôn ngữ tập trung (focused language) có các khái niệm gắn chặt với một miền cụ thể và tránh đưa vào những tính năng không phục vụ mục tiêu đó.
+A small language has just enough grammar, keywords, types, and execution model to describe problems within the chosen scope. A focused language has concepts tightly aligned with a specific domain and avoids introducing features that do not serve that goal.
 
-Ví dụ, một DSL định nghĩa quy tắc chiết khấu có thể chỉ cần:
+For example, a DSL for defining discount rules might only need:
 
 ~~~text
 rule "discount_for_members" {
@@ -30,133 +30,133 @@ rule "discount_for_members" {
 }
 ~~~
 
-Người dùng có thể mô tả điều kiện và hành động của quy tắc mà không cần tự viết class, vòng lặp, thread, socket hay thao tác quản lý bộ nhớ.
+Users can describe rule conditions and actions without writing classes, loops, threads, sockets, or memory management operations themselves.
 
-Một ngôn ngữ nhỏ không nhất thiết có ít dòng code trong mọi tình huống. Điều quan trọng là tập khái niệm, grammar và semantics được giới hạn rõ ràng. Một DSL có thể có nhiều built-in operation nhưng vẫn tập trung nếu tất cả đều phục vụ cùng một miền và tuân theo một mô hình thống nhất.
+A small language does not necessarily have fewer lines of code in every situation. What matters is that the set of concepts, grammar, and semantics are clearly bounded. A DSL can have many built-in operations and still remain focused if all of them serve the same domain and follow a unified model.
 
-### 1.1. Small không có nghĩa là đơn giản hóa quá mức
+### 1.1. Small Does Not Mean Oversimplified
 
-Nếu ngôn ngữ thiếu khái niệm cần thiết, người dùng sẽ phải tạo workaround, lặp logic hoặc nhúng đoạn code của ngôn ngữ chủ. Khi đó, DSL nhỏ có thể trở nên khó dùng hơn một DSL có abstraction phù hợp.
+If the language lacks necessary concepts, users will have to create workarounds, duplicate logic, or embed snippets of host-language code. When that happens, a small DSL can become harder to use than a DSL with appropriate abstractions.
 
-### 1.2. Focused không có nghĩa là chỉ có một chức năng
+### 1.2. Focused Does Not Mean Single-Function Only
 
-Một DSL có thể hỗ trợ nhiều thao tác miễn là chúng thuộc cùng một miền và có thể kết hợp tự nhiên. Query DSL có thể hỗ trợ filter, projection, join, group, sort và aggregate; tất cả đều phục vụ việc truy vấn dữ liệu.
+A DSL can support many operations as long as they belong to the same domain and compose naturally. A query DSL can support filtering, projection, joining, grouping, sorting, and aggregation; all of them serve data querying.
 
-### 1.3. Phạm vi hẹp giúp giảm số giả định
+### 1.3. Narrow Scope Reduces Assumptions
 
-Khi DSL chỉ xử lý một miền, thiết kế có thể quy định rõ kiểu dữ liệu, quyền, thứ tự thực thi, lỗi và giới hạn. Người dùng ít phải suy đoán hành vi hơn.
+When a DSL only handles one domain, the design can clearly specify data types, permissions, execution order, errors, and limits. Users have to guess behavior far less often.
 
-## 2. Vì sao nên thiết kế DSL nhỏ và tập trung?
+## 2. Why Design a Small and Focused DSL?
 
-Một DSL chuyên biệt thường được dùng bởi nhiều người có mức độ hiểu biết lập trình khác nhau. Ngôn ngữ nhỏ giúp người dùng học nhanh và giúp hệ thống kiểm soát hành vi.
+A specialized DSL is often used by many people with varying levels of programming knowledge. A small language helps users learn quickly and helps the system control behavior.
 
-Các lợi ích chính:
+Main benefits:
 
-- **Dễ học:** ít keyword, rule và kiểu dữ liệu cần ghi nhớ.
-- **Dễ đọc:** source thể hiện trực tiếp ý định trong miền.
-- **Dễ kiểm tra:** grammar và semantics có phạm vi nhỏ hơn.
-- **An toàn hơn:** chỉ cung cấp capability được phép.
-- **Dễ tối ưu:** compiler hiểu cấu trúc và ý nghĩa của các operation.
-- **Dễ tài liệu hóa:** ví dụ có thể bao phủ phần lớn cách dùng.
-- **Dễ tiến hóa:** thay đổi có thể được đánh giá trong phạm vi rõ.
-- **Dễ tích hợp:** DSL có thể sinh query, workflow, API call hoặc cấu hình có cấu trúc.
+- **Easy to learn:** fewer keywords, rules, and data types to memorize.
+- **Easy to read:** source directly expresses domain intent.
+- **Easy to verify:** grammar and semantics have a smaller scope.
+- **Safer:** only provides permitted capabilities.
+- **Easy to optimize:** the compiler understands the structure and meaning of operations.
+- **Easy to document:** examples can cover most usage patterns.
+- **Easy to evolve:** changes can be evaluated within a clear scope.
+- **Easy to integrate:** the DSL can generate queries, workflows, API calls, or structured configurations.
 
-### 2.1. Giảm cognitive load
+### 2.1. Reducing Cognitive Load
 
-Người dùng cần hiểu ít khái niệm hơn để hoàn thành một tác vụ. Ví dụ, một DSL cấu hình alert có thể chỉ cần condition, threshold, window và action. Người dùng không cần học toàn bộ API của hệ thống scheduling nếu không trực tiếp dùng đến.
+Users need to understand fewer concepts to complete a task. For example, an alert configuration DSL might only need condition, threshold, window, and action. Users do not need to learn the entire API of the scheduling system if they do not use it directly.
 
-### 2.2. Giảm accidental complexity
+### 2.2. Reducing Accidental Complexity
 
-Accidental complexity là độ phức tạp không thuộc bản chất bài toán, phát sinh từ cách triển khai. DSL có thể ẩn đi boilerplate, resource management và chi tiết giao thức để người dùng tập trung vào quyết định nghiệp vụ.
+Accidental complexity is complexity that does not belong to the essence of the problem, arising instead from implementation details. A DSL can hide boilerplate, resource management, and protocol details so users can focus on business decisions.
 
-### 2.3. Giới hạn capability
+### 2.3. Restricting Capabilities
 
-Nếu người dùng chỉ được phép khai báo truy vấn đọc, DSL không cần cung cấp thao tác ghi file tùy ý hoặc chạy shell command. Phạm vi ngôn ngữ có thể trở thành một phần của security boundary, với điều kiện runtime cũng thực thi giới hạn đó.
+If users are only allowed to declare read queries, the DSL does not need to provide arbitrary file-writing operations or shell command execution. Language scope can become part of the security boundary, provided the runtime also enforces that limit.
 
-### 2.4. Tăng khả năng kiểm chứng
+### 2.4. Increasing Verifiability
 
-Một DSL nhỏ có thể định nghĩa invariants rõ ràng, kiểm tra tĩnh nhiều hơn và tạo bộ test bao phủ các trường hợp quan trọng.
+A small DSL can define clear invariants, perform more static checks, and create a test suite covering important cases.
 
-## 3. Bắt đầu từ miền vấn đề
+## 3. Starting from the Problem Domain
 
-Thiết kế ngôn ngữ không nên bắt đầu bằng danh sách keyword. Hãy bắt đầu bằng việc hiểu công việc mà người dùng cần mô tả.
+Language design should not start with a list of keywords. Start by understanding the work users need to describe.
 
-### 3.1. Xác định người dùng
+### 3.1. Identifying Users
 
-Người dùng chính có thể là:
-- Domain expert.
-- Developer.
-- Data analyst.
-- System operator.
-- Business analyst.
-- Người cấu hình quy trình.
-- Một công cụ hoặc service khác sinh DSL tự động.
+Primary users may be:
+- Domain experts.
+- Developers.
+- Data analysts.
+- System operators.
+- Business analysts.
+- Process configurators.
+- Another tool or service that generates DSL automatically.
 
-Mỗi nhóm có kiến thức, mục tiêu và giới hạn khác nhau. DSL dành cho domain expert cần từ vựng gần nghiệp vụ; DSL dành cho developer có thể cho phép abstraction kỹ thuật hơn.
+Each group has different knowledge, goals, and constraints. A DSL for domain experts needs vocabulary close to the business domain; a DSL for developers can allow more technical abstractions.
 
-### 3.2. Xác định tác vụ thường gặp
+### 3.2. Identifying Common Tasks
 
-Thu thập các ví dụ thực tế:
-- Tác vụ được thực hiện thường xuyên nhất.
-- Quy tắc được thay đổi thường xuyên nhất.
-- Loại lỗi người dùng hay mắc.
-- Input và output phổ biến.
-- Các ngoại lệ quan trọng.
-- Quyết định cần kiểm soát hoặc audit.
+Collect real-world examples:
+- Most frequently performed tasks.
+- Most frequently changed rules.
+- Common mistakes users make.
+- Common inputs and outputs.
+- Important exceptions.
+- Decisions requiring control or auditing.
 
-Những tác vụ lặp lại thường là ứng viên tốt cho DSL.
+Repetitive tasks are usually good candidates for a DSL.
 
-### 3.3. Xác định ranh giới miền
+### 3.3. Defining Domain Boundaries
 
-Hỏi rõ DSL chịu trách nhiệm đến đâu. Một workflow DSL có thể mô tả thứ tự step, branch, retry và compensation, nhưng việc thực hiện HTTP request có thể thuộc connector riêng.
+Ask clearly where the DSL's responsibility ends. A workflow DSL might describe step order, branching, retries, and compensation, while executing HTTP requests can belong to a separate connector.
 
-Ranh giới tốt giúp DSL tránh ôm cả scheduling, persistence, security, network và user interface vào một grammar duy nhất.
+Good boundaries help prevent a DSL from cramming scheduling, persistence, security, networking, and user interface into a single grammar.
 
-### 3.4. Xác định non-goals
+### 3.4. Defining Non-Goals
 
-Liệt kê những gì DSL không nhằm giải quyết. Ví dụ, một DSL định nghĩa policy có thể không hỗ trợ tạo giao diện hoặc truy cập filesystem tùy ý.
+List what the DSL is not intended to solve. For example, a policy definition DSL might not support UI creation or arbitrary filesystem access.
 
-Non-goals giúp từ chối feature không phù hợp một cách có căn cứ.
+Non-goals help reject unsuitable features with solid justification.
 
-### 3.5. Thu thập ngôn ngữ của miền
+### 3.5. Collecting Domain Language
 
-Ghi lại các danh từ, động từ, trạng thái và quan hệ mà chuyên gia miền dùng. Ví dụ trong quản lý đơn hàng: order, item, reserve, authorize, ship, cancel và refund.
+Record the nouns, verbs, states, and relationships that domain experts use. For example, in order management: order, item, reserve, authorize, ship, cancel, and refund.
 
-Từ vựng này có thể trở thành tên type, operation và event trong DSL.
+This vocabulary can become type, operation, and event names in the DSL.
 
-## 4. Chọn đúng mức độ chuyên biệt
+## 4. Choosing the Right Level of Specialization
 
-Không phải mọi bài toán đều cần một DSL mới. Có thể chọn giữa API tổng quát, cấu hình, internal DSL và external DSL.
+Not every problem needs a new DSL. You can choose among a general-purpose API, configuration, an internal DSL, and an external DSL.
 
-| Cách tiếp cận | Phù hợp khi | Điểm cần cân nhắc |
+| Approach | Suitable When | Points to Consider |
 |---|---|---|
-| API của ngôn ngữ chủ | Người dùng chủ yếu là developer | Cú pháp phụ thuộc ngôn ngữ chủ |
-| Configuration format | Chủ yếu khai báo giá trị và lựa chọn | Không phù hợp logic phức tạp |
-| Internal DSL | Muốn tận dụng type system và toolchain hiện có | Grammar bị giới hạn bởi host language |
-| External DSL | Cần cú pháp riêng gần ngôn ngữ miền | Cần parser, compiler và tooling |
-| General-purpose language | Bài toán rộng và thay đổi khó dự đoán | Nhiều capability hơn nhu cầu miền |
+| Host-language API | Users are primarily developers | Syntax depends on the host language |
+| Configuration format | Primarily declaring values and choices | Unsuitable for complex logic |
+| Internal DSL | Want to leverage existing type system and toolchain | Grammar is constrained by the host language |
+| External DSL | Need custom syntax close to the domain language | Requires parser, compiler, and tooling |
+| General-purpose language | Broad problem with unpredictable changes | More capabilities than the domain requires |
 
-### 4.1. Khi cấu hình là đủ
+### 4.1. When Configuration Is Enough
 
-Nếu người dùng chỉ cần chọn endpoint, timeout và retry count, YAML hoặc JSON có thể đã đủ. Không cần tạo parser mới chỉ để khai báo vài giá trị.
+If users only need to select an endpoint, timeout, and retry count, YAML or JSON may already be sufficient. There is no need to build a new parser just to declare a few values.
 
-### 4.2. Khi cần biểu thức
+### 4.2. When Expressions Are Needed
 
-Nếu người dùng cần kết hợp điều kiện, tính toán và chọn nhánh, một DSL biểu thức có thể phù hợp hơn file cấu hình thuần.
+If users need to combine conditions, perform calculations, and choose branches, an expression DSL may fit better than a plain configuration file.
 
-### 4.3. Khi cần workflow
+### 4.3. When Workflows Are Needed
 
-Nếu có step, dependency, parallel branch, timeout và compensation, workflow DSL có thể biểu đạt rõ hơn một cấu hình phẳng.
+If there are steps, dependencies, parallel branches, timeouts, and compensation, a workflow DSL can express them more clearly than a flat configuration.
 
-### 4.4. Khi cần logic tùy ý
+### 4.4. When Arbitrary Logic Is Needed
 
-Nếu người dùng cần thuật toán không dự đoán trước hoặc tương tác với nhiều API tổng quát, một ngôn ngữ đa mục đích có thể phù hợp hơn. DSL vẫn có thể gọi extension được kiểm soát.
+If users need unpredictable algorithms or interactions with many general-purpose APIs, a general-purpose language may be more suitable. The DSL can still invoke controlled extensions.
 
-## 5. Xác định semantic core
+## 5. Defining the Semantic Core
 
-Semantic core là tập khái niệm và quy tắc nền tảng quyết định cách DSL hoạt động. Những feature khác nên được xây dựng trên core này.
+The semantic core is the foundational set of concepts and rules that determine how the DSL works. Other features should be built on top of this core.
 
-Ví dụ một query DSL có thể có core:
+For example, a query DSL might have the core:
 - Source.
 - Expression.
 - Predicate.
@@ -165,7 +165,7 @@ Ví dụ một query DSL có thể có core:
 - Aggregation.
 - Ordering.
 
-Một workflow DSL có thể có core:
+A workflow DSL might have the core:
 - Workflow.
 - Step.
 - Transition.
@@ -174,40 +174,40 @@ Một workflow DSL có thể có core:
 - Event.
 - Failure policy.
 
-### 5.1. Core nhỏ nhưng có sức biểu đạt
+### 5.1. Small but Expressive Core
 
-Core nên có ít primitive, nhưng các primitive phải kết hợp được để biểu diễn nhiều use case trong miền.
+The core should have few primitives, yet those primitives must compose to express many use cases in the domain.
 
-### 5.2. Không nhân đôi semantics
+### 5.2. Avoid Duplicating Semantics
 
-Nếu hai keyword có hành vi gần như giống nhau, hãy cân nhắc liệu chúng có thực sự cần thiết. Hai cách viết cho cùng một thao tác có thể làm tài liệu và tooling phức tạp.
+If two keywords behave almost identically, consider whether both are truly necessary. Two ways to write the same operation can complicate documentation and tooling.
 
-### 5.3. Phân biệt primitive và convenience syntax
+### 5.3. Distinguishing Primitives from Convenience Syntax
 
-Primitive là thao tác nền tảng mà runtime hiểu trực tiếp. Convenience syntax là cách viết ngắn hơn được hạ xuống primitive.
+A primitive is a foundational operation that the runtime understands directly. Convenience syntax is a shorter form that lowers to primitives.
 
-Ví dụ, một operation sortBy có thể là sugar cho ordering expression và sort operator.
+For example, a `sortBy` operation can be syntactic sugar for an ordering expression and a sort operator.
 
-### 5.4. Định nghĩa semantics trước syntax
+### 5.4. Defining Semantics Before Syntax
 
-Trước khi chọn dấu ngoặc hoặc tên keyword, hãy mô tả:
-- Input và output.
-- Điều kiện thực hiện.
-- Side effect.
+Before choosing brackets or keyword names, describe:
+- Inputs and outputs.
+- Execution preconditions.
+- Side effects.
 - Error behavior.
 - Evaluation order.
 - Null behavior.
-- Resource limit.
+- Resource limits.
 
-Khi semantics rõ, grammar dễ được thiết kế nhất quán hơn.
+When semantics are clear, the grammar is easier to design consistently.
 
-## 6. Thiết kế grammar tối giản
+## 6. Designing a Minimal Grammar
 
-Grammar quy định các câu lệnh và biểu thức hợp lệ. Grammar của DSL nhỏ nên có cấu trúc dễ học, tránh quá nhiều ngoại lệ.
+The grammar specifies valid statements and expressions. A small DSL grammar should have an easy-to-learn structure and avoid excessive exceptions.
 
-### 6.1. Dùng block nhất quán
+### 6.1. Using Consistent Blocks
 
-Ví dụ:
+For example:
 
 ~~~text
 rule "high_value_order" {
@@ -216,33 +216,33 @@ rule "high_value_order" {
 }
 ~~~
 
-Các block có thể dùng cùng quy tắc mở và đóng, giúp người đọc nhận ra cấu trúc.
+Blocks can use the same opening and closing rules, helping readers recognize structure.
 
-### 6.2. Tránh keyword đồng nghĩa
+### 6.2. Avoiding Synonymous Keywords
 
-Nếu DSL đã dùng when cho điều kiện, không nên thêm if, where và condition chỉ để diễn đạt cùng một ý mà không có khác biệt semantics.
+If the DSL already uses `when` for conditions, do not add `if`, `where`, and `condition` just to express the same idea without semantic differences.
 
-### 6.3. Giữ precedence đơn giản
+### 6.3. Keeping Precedence Simple
 
-Một grammar có nhiều mức precedence và operator overload có thể khó học. Hãy cung cấp quy tắc nhất quán và khuyến khích dùng ngoặc khi biểu thức phức tạp.
+A grammar with many precedence levels and operator overloads can be hard to learn. Provide consistent rules and encourage parentheses for complex expressions.
 
-### 6.4. Ưu tiên cấu trúc có thể đọc được
+### 6.4. Prioritizing Readable Structure
 
-Một DSL không cần tối thiểu số ký tự. Tên rõ và block tường minh thường hữu ích hơn cú pháp quá ngắn.
+A DSL does not need to minimize character count. Clear names and explicit blocks are usually more helpful than overly terse syntax.
 
-### 6.5. Quy định comment và format
+### 6.5. Defining Comments and Formatting
 
-Comment, indentation, quote style và line continuation cần được mô tả. Formatter tự động giúp source thống nhất.
+Comments, indentation, quote styles, and line continuation need to be specified. An automatic formatter keeps source files consistent.
 
-### 6.6. Error recovery
+### 6.6. Error Recovery
 
-Parser nên đưa ra lỗi gần vị trí sai và cố gắng tiếp tục phân tích để hiển thị nhiều diagnostic có ích. Không nên tạo hàng loạt lỗi phụ gây nhiễu.
+The parser should report errors near the mistake and attempt to continue parsing to display multiple helpful diagnostics. It should not generate a cascade of noisy secondary errors.
 
-## 7. Giữ từ vựng gần miền
+## 7. Keeping Vocabulary Close to the Domain
 
-Tên type và operation nên phản ánh ngôn ngữ mà người dùng miền đã hiểu.
+Type and operation names should reflect the language domain users already understand.
 
-Ví dụ trong DSL đặt lịch:
+For example, in a scheduling DSL:
 
 ~~~text
 schedule "daily_report" {
@@ -252,35 +252,35 @@ schedule "daily_report" {
 }
 ~~~
 
-Người dùng có thể hiểu schedule, at, weekdays và run mà không cần biết thread scheduler hoạt động thế nào.
+Users can understand `schedule`, `at`, `weekdays`, and `run` without needing to know how a thread scheduler works.
 
-### 7.1. Dùng danh từ cho resource
+### 7.1. Using Nouns for Resources
 
-Tên như Customer, Order, Invoice hoặc Dataset giúp nhận diện đối tượng.
+Names such as `Customer`, `Order`, `Invoice`, or `Dataset` help identify objects.
 
-### 7.2. Dùng động từ cho operation
+### 7.2. Using Verbs for Operations
 
-Tên như reserve, approve, publish hoặc archive mô tả hành động.
+Names such as `reserve`, `approve`, `publish`, or `archive` describe actions.
 
-### 7.3. Dùng trạng thái có nghĩa
+### 7.3. Using Meaningful States
 
-Enum như PENDING, APPROVED, REJECTED và COMPLETED thể hiện lifecycle. Tránh dùng chuỗi tự do nếu tập trạng thái đã được xác định.
+Enums such as `PENDING`, `APPROVED`, `REJECTED`, and `COMPLETED` express the lifecycle. Avoid free-form strings when the set of states is already defined.
 
-### 7.4. Tránh thuật ngữ mơ hồ
+### 7.4. Avoiding Vague Terms
 
-Tên như process, handle hoặc execute có thể quá chung. Nếu có thể, chọn tên mô tả tác động thực tế.
+Names like `process`, `handle`, or `execute` can be too generic. When possible, choose names that describe the actual effect.
 
-### 7.5. Nhất quán ngôn ngữ
+### 7.5. Language Consistency
 
-Không nên trộn nhiều cách đặt tên hoặc viết tắt tùy tiện. Tài liệu nên quy định cách đặt tên và từ vựng chính thức.
+Do not mix multiple naming conventions or arbitrary abbreviations. Documentation should specify naming rules and official vocabulary.
 
-## 8. Kiểu dữ liệu và hệ thống kiểu nhỏ
+## 8. Data Types and a Small Type System
 
-Một DSL tập trung thường không cần hàng trăm type. Nó cần những type phù hợp với miền và có semantics rõ.
+A focused DSL usually does not need hundreds of types. It needs types suited to the domain with clear semantics.
 
-### 8.1. Primitive type
+### 8.1. Primitive Types
 
-Có thể gồm:
+May include:
 - Boolean.
 - Integer.
 - Decimal.
@@ -289,9 +289,9 @@ Có thể gồm:
 - Instant.
 - Duration.
 
-### 8.2. Domain type
+### 8.2. Domain Types
 
-Domain type biểu diễn khái niệm miền:
+Domain types represent domain concepts:
 - Money.
 - CustomerId.
 - OrderStatus.
@@ -299,61 +299,61 @@ Domain type biểu diễn khái niệm miền:
 - Percentage.
 - DatasetRef.
 
-Dùng domain type giúp compiler phát hiện nhầm lẫn giữa các giá trị cùng representation nhưng khác ý nghĩa.
+Using domain types helps the compiler detect mix-ups between values that share a representation but differ in meaning.
 
-### 8.3. Collection
+### 8.3. Collections
 
-List, Set và Map có thể đủ cho nhiều DSL. Chỉ thêm loại collection khác khi có use case cụ thể.
+`List`, `Set`, and `Map` may be sufficient for many DSLs. Only add other collection types when there is a concrete use case.
 
-### 8.4. Optional và nullable
+### 8.4. Optional and Nullable
 
-Cần phân biệt field có thể vắng mặt với field có thể chứa null. Nếu DSL không cần nullable, loại bỏ complexity này có thể làm semantics đơn giản hơn.
+Distinguish between a field that may be absent and a field that may hold `null`. If the DSL does not need nullability, removing this complexity can simplify semantics.
 
-### 8.5. Type inference
+### 8.5. Type Inference
 
-Type inference giảm cú pháp khai báo, nhưng diagnostic cần cho biết kiểu compiler đã suy luận. Với contract quan trọng, type annotation có thể hữu ích.
+Type inference reduces declaration syntax, but diagnostics should show the type the compiler inferred. For important contracts, explicit type annotations can be useful.
 
 ### 8.6. Conversion
 
-Chỉ cho phép implicit conversion khi không gây bất ngờ. Chuyển đổi có thể mất precision hoặc thay đổi timezone nên thường cần viết tường minh.
+Only allow implicit conversions when they cause no surprises. Conversions that may lose precision or change timezones should usually be explicit.
 
-## 9. Giới hạn expression và control flow
+## 9. Limiting Expressions and Control Flow
 
-Một DSL nhỏ không cần sao chép toàn bộ control flow của ngôn ngữ đa mục đích.
+A small DSL does not need to replicate all control flow from general-purpose languages.
 
-### 9.1. Expression
+### 9.1. Expressions
 
-Có thể hỗ trợ:
-- Literal.
+May support:
+- Literals.
 - Field access.
 - Arithmetic.
 - Comparison.
 - Boolean logic.
-- Function call.
-- Conditional expression.
-- Collection expression.
+- Function calls.
+- Conditional expressions.
+- Collection expressions.
 
-### 9.2. Control flow có giới hạn
+### 9.2. Bounded Control Flow
 
-Một rule DSL có thể chỉ cần when/then. Một workflow DSL có thể cần sequence, branch, parallel và join. Không nhất thiết phải hỗ trợ arbitrary loop hoặc recursion nếu miền không cần.
+A rule DSL may only need `when`/`then`. A workflow DSL may need sequence, branch, parallel, and join. It is not always necessary to support arbitrary loops or recursion if the domain does not need them.
 
-### 9.3. Bảo đảm kết thúc
+### 9.3. Ensuring Termination
 
-Với policy hoặc rule engine, giới hạn loop hoặc recursion giúp tránh chương trình không kết thúc. Nếu không cần loop, không đưa nó vào core.
+For policy or rule engines, limiting loops or recursion helps prevent non-terminating programs. If loops are not needed, keep them out of the core.
 
-### 9.4. Side effect rõ ràng
+### 9.4. Explicit Side Effects
 
-Tách expression thuần khỏi action có side effect. Điều này giúp compiler và người dùng biết expression nào có thể tính trước, cache hoặc đánh giá lại.
+Separate pure expressions from side-effecting actions. This helps both the compiler and users know which expressions can be precomputed, cached, or re-evaluated.
 
-### 9.5. Evaluation order
+### 9.5. Evaluation Order
 
-Quy định short-circuit, thứ tự argument, thứ tự action và behavior khi có exception. Các quy tắc nhỏ nhưng ảnh hưởng lớn đến tính đúng.
+Specify short-circuiting, argument order, action order, and behavior when exceptions occur. Small rules like these have a major impact on correctness.
 
-## 10. Composability: kết hợp primitive để tạo use case
+## 10. Composability: Combining Primitives for Use Cases
 
-Composability là khả năng kết hợp các thành phần nhỏ thành cấu trúc lớn hơn mà vẫn giữ semantics nhất quán.
+Composability is the ability to combine small components into larger structures while maintaining consistent semantics.
 
-Ví dụ query DSL:
+Query DSL example:
 
 ~~~text
 orders
@@ -363,20 +363,20 @@ orders
     .sum(total)
 ~~~
 
-Mỗi operation làm một việc:
-- filter chọn record.
-- groupBy tạo nhóm.
-- sum tổng hợp giá trị.
+Each operation does one thing:
+- `filter` selects records.
+- `groupBy` creates groups.
+- `sum` aggregates values.
 
-Các operation có thể kết hợp mà không cần tạo keyword mới cho từng câu truy vấn.
+Operations can be combined without inventing a new keyword for every query.
 
-### 10.1. Function composition
+### 10.1. Function Composition
 
-Kết quả của một operation có thể là input của operation tiếp theo nếu type tương thích.
+The result of one operation can be the input of the next operation if types are compatible.
 
-### 10.2. Reuse abstraction
+### 10.2. Reusing Abstractions
 
-Một predicate có thể được đặt tên và tái sử dụng:
+A predicate can be named and reused:
 
 ~~~text
 let isActiveCustomer = customer.active and customer.verified
@@ -384,29 +384,29 @@ let isActiveCustomer = customer.active and customer.verified
 customers.filter(isActiveCustomer)
 ~~~
 
-### 10.3. Pipeline
+### 10.3. Pipelines
 
-Pipeline làm rõ luồng dữ liệu từ source qua transformation đến result.
+Pipelines clarify the data flow from source through transformations to result.
 
-### 10.4. Composition cần type compatibility
+### 10.4. Composition Requires Type Compatibility
 
-Không phải hai operation bất kỳ đều kết hợp được. Type system phải xác định output của operation trước có phù hợp input của operation sau hay không.
+Not any two operations can be combined. The type system must determine whether the output of the preceding operation fits the input of the following one.
 
-### 10.5. Tránh combinatorial syntax
+### 10.5. Avoiding Combinatorial Syntax
 
-Nếu mỗi tổ hợp có một keyword riêng, grammar sẽ tăng rất nhanh. Hãy xây một số primitive có thể kết hợp thay vì thêm syntax cho mọi trường hợp.
+If every combination gets its own keyword, the grammar grows rapidly. Build a small set of composable primitives instead of adding syntax for every case.
 
-## 11. Abstraction và escape hatch
+## 11. Abstractions and Escape Hatches
 
-DSL cần abstraction đủ cao để đơn giản hóa công việc, nhưng đôi khi người dùng cần truy cập khả năng thấp hơn.
+A DSL needs high enough abstractions to simplify work, yet users sometimes need access to lower-level capabilities.
 
-### 11.1. Abstraction
+### 11.1. Abstractions
 
-Abstraction che chi tiết triển khai và đưa ra khái niệm có ý nghĩa trong miền. Ví dụ reserveInventory thay vì tự viết SQL update và lock record.
+Abstractions hide implementation details and present meaningful domain concepts. For example, `reserveInventory` instead of writing SQL updates and locking records manually.
 
-### 11.2. Escape hatch
+### 11.2. Escape Hatches
 
-Escape hatch là cách truy cập một khả năng ngoài core DSL, chẳng hạn gọi function được viết trong host language.
+An escape hatch is a way to access capabilities outside the core DSL, such as calling a function written in the host language.
 
 ~~~text
 rule "custom_check" {
@@ -415,77 +415,77 @@ rule "custom_check" {
 }
 ~~~
 
-### 11.3. Kiểm soát extension
+### 11.3. Controlling Extensions
 
-Extension cần contract, type, permission, timeout và error mapping. Không nên cho phép mọi source tùy ý chạy với toàn bộ quyền của host process.
+Extensions need contracts, types, permissions, timeouts, and error mapping. Arbitrary source code should not be allowed to run with full host process privileges.
 
-### 11.4. Không để escape hatch trở thành đường chính
+### 11.4. Never Let the Escape Hatch Become the Main Path
 
-Nếu phần lớn chương trình phải gọi host code để thực hiện tác vụ cơ bản, DSL có thể thiếu abstraction quan trọng hoặc đã chọn sai ranh giới miền.
+If most programs must call host code for basic tasks, the DSL may be missing an important abstraction or may have chosen the wrong domain boundary.
 
-### 11.5. Versioning extension
+### 11.5. Versioning Extensions
 
-Extension API cần version và compatibility policy. DSL runtime nên phát hiện extension không tương thích trước khi chạy workflow.
+Extension APIs need versioning and a compatibility policy. The DSL runtime should detect incompatible extensions before running a workflow.
 
-## 12. Phạm vi an toàn và capability
+## 12. Safety Scope and Capabilities
 
-Một DSL tập trung có thể giới hạn những gì chương trình được phép làm.
+A focused DSL can restrict what programs are allowed to do.
 
-### 12.1. Capability-based design
+### 12.1. Capability-Based Design
 
-Thay vì cho chương trình quyền truy cập toàn bộ hệ thống, runtime cấp capability cụ thể như:
+Instead of granting a program access to the entire system, the runtime grants specific capabilities such as:
 - ReadCustomer.
 - WriteOrder.
 - PublishEvent.
 - QueryDataset.
 - CallApprovedConnector.
 
-### 12.2. Least privilege
+### 12.2. Least Privilege
 
-Một rule chỉ cần đọc customer và tính điểm không cần quyền gửi thanh toán. Giới hạn capability giảm hậu quả khi rule sai hoặc bị lợi dụng.
+A rule that only needs to read customer data and compute a score does not need permission to submit payments. Restricting capabilities reduces impact if a rule is wrong or abused.
 
-### 12.3. Resource budget
+### 12.3. Resource Budgets
 
-DSL có thể giới hạn:
+A DSL can limit:
 - Execution time.
-- Số record đọc.
-- Số lần gọi connector.
+- Number of records read.
+- Number of connector calls.
 - Memory.
-- Số step.
-- Độ sâu expression.
-- Số nhánh song song.
+- Number of steps.
+- Expression depth.
+- Number of parallel branches.
 
-### 12.4. Không dựa vào grammar như cơ chế bảo mật duy nhất
+### 12.4. Do Not Rely on Grammar as the Sole Security Mechanism
 
-Ngay cả khi grammar không có câu lệnh đọc file, extension hoặc runtime vẫn có thể làm điều đó. Security boundary phải được thực thi tại runtime và hệ điều hành.
+Even if the grammar lacks a file-read statement, an extension or runtime might still do it. Security boundaries must be enforced at the runtime and operating system levels.
 
-### 12.5. Audit
+### 12.5. Auditing
 
-Các action có side effect cần ghi nhận identity, operation, resource, thời điểm và kết quả theo chính sách audit.
+Actions with side effects should record identity, operation, resource, timestamp, and outcome according to audit policy.
 
-## 13. Semantic core và interpreter/compiler
+## 13. Semantic Core and Interpreter/Compiler
 
-Một ngôn ngữ nhỏ có thể có interpreter đơn giản hoặc compiler riêng. Lựa chọn phụ thuộc mục tiêu hiệu năng, tooling và cách triển khai.
+A small language can have a simple interpreter or a dedicated compiler. The choice depends on performance, tooling, and deployment goals.
 
 ### 13.1. Interpreter
 
-Interpreter đọc AST hoặc IR rồi thực hiện operation. Nó thường dễ xây dựng ban đầu và phù hợp khi:
-- DSL nhỏ.
-- Chương trình thay đổi thường xuyên.
-- Compile-time optimization chưa cần thiết.
-- Cần tương tác hoặc debug từng node.
+An interpreter reads an AST or IR and executes operations. It is usually easier to build initially and fits when:
+- The DSL is small.
+- Programs change frequently.
+- Compile-time optimizations are not yet necessary.
+- Interactive execution or node-by-node debugging is needed.
 
 ### 13.2. Compiler
 
-Compiler chuyển source DSL thành code hoặc bytecode. Nó có thể phù hợp khi:
-- Có nhiều lần thực thi cùng một chương trình.
-- Cần tối ưu mạnh.
-- Cần target cụ thể.
-- Muốn kiểm tra tĩnh trước runtime.
+A compiler transforms DSL source into code or bytecode. It can be suitable when:
+- The same program is executed many times.
+- Aggressive optimization is needed.
+- A specific target is required.
+- Static checks before runtime are desired.
 
-### 13.3. IR dùng chung
+### 13.3. Shared IR
 
-Một semantic core có thể được biểu diễn thành IR rồi thực thi bởi interpreter hoặc sinh code cho nhiều target.
+A semantic core can be represented as an IR and then executed by an interpreter or compiled for multiple targets.
 
 ~~~text
 DSL Source
@@ -503,128 +503,128 @@ Interpreter   Code Generator
 Execution     Target Runtime
 ~~~
 
-### 13.4. Giữ core độc lập backend
+### 13.4. Keeping the Core Backend-Independent
 
-Không nên đưa chi tiết JVM hoặc database cụ thể vào semantics của DSL nếu ngôn ngữ cần hỗ trợ nhiều target. Backend có thể có capability riêng nhưng phải tuân thủ contract chung.
+Do not embed JVM-specific or database-specific details into the DSL semantics if the language needs to support multiple targets. Backends may have distinct capabilities, but they must adhere to a shared contract.
 
-## 14. Tách ngôn ngữ khỏi host application
+## 14. Separating the Language from the Host Application
 
-DSL thường được nhúng trong một ứng dụng lớn hơn. Cần xác định trách nhiệm của DSL và host.
+A DSL is often embedded within a larger application. The responsibilities of the DSL and the host must be clearly separated.
 
-### 14.1. DSL chịu trách nhiệm
+### 14.1. DSL Responsibilities
 
-Ví dụ:
-- Biểu diễn policy.
-- Chọn branch.
-- Mô tả query.
-- Định nghĩa workflow.
-- Xác định input/output của operation.
+For example:
+- Expressing policies.
+- Choosing branches.
+- Describing queries.
+- Defining workflows.
+- Specifying operation inputs/outputs.
 
-### 14.2. Host chịu trách nhiệm
+### 14.2. Host Responsibilities
 
-Host có thể quản lý:
+The host may manage:
 - Authentication.
-- Secret.
-- Connection pool.
-- Database transaction.
+- Secrets.
+- Connection pools.
+- Database transactions.
 - Scheduling.
 - Persistence.
 - Observability.
 - Runtime resource limits.
 
-### 14.3. Boundary contract
+### 14.3. Boundary Contract
 
-DSL chỉ nên nhìn thấy operation và type mà host công bố. Host chịu trách nhiệm thực thi và kiểm soát capability.
+The DSL should only see operations and types exposed by the host. The host is responsible for execution and capability enforcement.
 
-### 14.4. Giảm coupling
+### 14.4. Reducing Coupling
 
-Không để source DSL phụ thuộc class nội bộ hoặc tên package không ổn định của host application. Dùng API contract hoặc extension interface được version hóa.
+Do not let DSL source depend on internal classes or unstable package names of the host application. Use versioned API contracts or extension interfaces.
 
-## 15. Tính dễ học và khả năng khám phá
+## 15. Learnability and Discoverability
 
-Một DSL nhỏ cần giúp người dùng đoán được cách dùng từ những gì họ đã biết.
+A small DSL needs to help users predict how to use it from what they already know.
 
-### 15.1. Principle of least surprise
+### 15.1. Principle of Least Surprise
 
-Cùng một cấu trúc nên có hành vi nhất quán. Nếu dấu bằng trong một block có nghĩa assignment, không nên dùng cùng ký hiệu với semantics khác mà không có lý do rõ.
+The same construct should behave consistently. If the equals sign inside a block means assignment, do not reuse the same symbol with different semantics without a clear reason.
 
 ### 15.2. Discoverability
 
-Editor có thể gợi ý:
-- Keyword hợp lệ.
-- Field và type.
-- Function có thể gọi.
-- Argument name.
-- Enum value.
-- Error explanation.
+An editor can suggest:
+- Valid keywords.
+- Fields and types.
+- Callable functions.
+- Argument names.
+- Enum values.
+- Error explanations.
 
-### 15.3. Diagnostics hữu ích
+### 15.3. Helpful Diagnostics
 
-Thông báo lỗi nên chỉ rõ:
-- Vị trí lỗi.
-- Cấu trúc mong đợi.
-- Kiểu thực tế và kiểu mong đợi.
-- Gợi ý sửa nếu có.
-- Link tới tài liệu liên quan.
+Error messages should clearly indicate:
+- Error location.
+- Expected construct.
+- Actual type and expected type.
+- Suggested fix if available.
+- Link to relevant documentation.
 
-### 15.4. Quick start
+### 15.4. Quick Start
 
-Một quick start nên cho phép người mới viết và chạy một ví dụ nhỏ trong thời gian ngắn, sau đó mở rộng dần sang khái niệm khác.
+A quick start should let newcomers write and run a small example in a short time, then gradually expand to other concepts.
 
-### 15.5. Consistent examples
+### 15.5. Consistent Examples
 
-Ví dụ tài liệu nên dùng cùng tên type, field và status để người học không phải suy luận nhiều bộ thuật ngữ.
+Documentation examples should use the same type, field, and status names so learners do not have to infer multiple sets of terminology.
 
-## 16. Mở rộng DSL mà không mất tập trung
+## 16. Extending a DSL Without Losing Focus
 
-Một DSL có thể phát triển theo thời gian. Mỗi feature mới cần được đánh giá theo lợi ích, complexity và tác động đến semantic core.
+A DSL can evolve over time. Each new feature must be evaluated for its benefit, complexity, and impact on the semantic core.
 
-### 16.1. Feature request
+### 16.1. Feature Requests
 
-Với mỗi yêu cầu, hỏi:
-- Có phải use case phổ biến trong miền không?
-- Có thể biểu diễn bằng primitive hiện có không?
-- Feature có tạo semantics mới không?
-- Có làm grammar khó học hơn không?
-- Có ảnh hưởng security hoặc runtime không?
-- Có cách triển khai ở library hoặc extension không?
+For each request, ask:
+- Is it a common use case in the domain?
+- Can it be expressed with existing primitives?
+- Does the feature introduce new semantics?
+- Does it make the grammar harder to learn?
+- Does it affect security or runtime?
+- Is there a way to implement it in a library or extension?
 
-### 16.2. Library trước syntax mới
+### 16.2. Library Before New Syntax
 
-Nếu một thao tác có thể được cung cấp bằng function hoặc library mà không làm cú pháp khó hiểu, hãy cân nhắc library trước khi thêm keyword.
+If an operation can be provided as a function or library without making syntax awkward, consider a library before adding keywords.
 
-### 16.3. Syntax sugar có giới hạn
+### 16.3. Bounded Syntactic Sugar
 
-Syntax sugar giúp source dễ viết nhưng không nên có quá nhiều cách viết tương đương. Mỗi dạng mới tăng gánh nặng cho parser, formatter, documentation và tooling.
+Syntactic sugar makes source easier to write, but there should not be too many equivalent ways to write the same thing. Each new form increases the burden on the parser, formatter, documentation, and tooling.
 
-### 16.4. Experimental feature
+### 16.4. Experimental Features
 
-Feature thử nghiệm có thể được đặt trong namespace hoặc version flag để thu thập phản hồi mà không cam kết lâu dài.
+Experimental features can be placed under a namespace or version flag to gather feedback without long-term commitment.
 
 ### 16.5. Deprecation
 
-Khi thay feature, đưa ra cảnh báo, migration guide và thời gian chuyển tiếp. Không xóa cú pháp đang dùng mà không có policy version rõ.
+When replacing a feature, provide warnings, a migration guide, and a transition period. Do not remove syntax currently in use without a clear versioning policy.
 
-### 16.6. Complexity budget
+### 16.6. Complexity Budget
 
-Có thể duy trì một ngân sách complexity định tính: số keyword, số loại block, số cách khai báo cùng một khái niệm, số exception trong grammar và số behavior phụ thuộc context. Feature mới phải chứng minh giá trị tương xứng.
+Maintain a qualitative complexity budget: number of keywords, number of block types, number of ways to declare the same concept, number of grammar exceptions, and number of context-dependent behaviors. New features must justify proportional value.
 
-## 17. Ví dụ thiết kế: DSL nhỏ cho policy truy cập
+## 17. Design Example: Small DSL for Access Policies
 
-Giả sử cần mô tả policy cho một ứng dụng nội bộ. Mục tiêu là quyết định người dùng có thể đọc một resource hay không.
+Suppose you need to describe policies for an internal application. The goal is to decide whether a user can read a resource.
 
-### 17.1. Phạm vi
+### 17.1. Scope
 
-DSL chỉ mô tả:
+The DSL only describes:
 - Subject.
 - Resource.
 - Action.
 - Condition.
 - Effect.
 
-DSL không tự quản lý identity provider hoặc database.
+The DSL does not manage the identity provider or database itself.
 
-### 17.2. Grammar minh họa
+### 17.2. Illustrative Grammar
 
 ~~~text
 policy "read_own_profile" {
@@ -638,17 +638,17 @@ policy "read_own_profile" {
 }
 ~~~
 
-### 17.3. Semantic core
+### 17.3. Semantic Core
 
-Core chỉ cần:
+The core only needs:
 - Policy declaration.
 - Subject reference.
 - Resource reference.
 - Action enum.
 - Boolean expression.
-- Effect ALLOW hoặc DENY.
+- `ALLOW` or `DENY` effect.
 
-### 17.4. Ví dụ thứ hai
+### 17.4. Second Example
 
 ~~~text
 policy "admin_read_all_profiles" {
@@ -662,23 +662,23 @@ policy "admin_read_all_profiles" {
 }
 ~~~
 
-Hai policy có thể dùng chung type và expression. Không cần một keyword riêng cho từng vai trò.
+Both policies share the same types and expressions. No separate keyword is needed per role.
 
-### 17.5. Runtime contract
+### 17.5. Runtime Contract
 
-Runtime cung cấp subject và resource context, đánh giá policy và trả decision. Runtime chịu trách nhiệm lấy identity đáng tin cậy và thực thi decision ở endpoint.
+The runtime supplies subject and resource context, evaluates policies, and returns a decision. The runtime is responsible for obtaining a trusted identity and enforcing the decision at the endpoint.
 
-### 17.6. Kiểm tra conflict
+### 17.6. Conflict Checking
 
-Nếu một policy ALLOW và một policy DENY cùng match, DSL cần định nghĩa precedence hoặc combining algorithm. Không nên để thứ tự file vô tình quyết định quyền truy cập.
+If an `ALLOW` policy and a `DENY` policy both match, the DSL must define precedence or a combining algorithm. File order should never accidentally determine access permissions.
 
-### 17.7. Giới hạn an toàn
+### 17.7. Safety Limits
 
-Không cung cấp function tùy ý có side effect trong điều kiện policy. Điều kiện nên thuần và có resource budget để tránh request authorization bị treo.
+Do not provide arbitrary functions with side effects inside policy conditions. Conditions should be pure and have a resource budget so authorization requests cannot hang.
 
-## 18. Ví dụ thiết kế: DSL nhỏ cho pipeline dữ liệu
+## 18. Design Example: Small DSL for Data Pipelines
 
-Một pipeline DSL có thể mô tả nguồn dữ liệu và các transformation.
+A pipeline DSL can describe data sources and transformations.
 
 ~~~text
 pipeline "monthly_sales" {
@@ -695,7 +695,7 @@ pipeline "monthly_sales" {
 }
 ~~~
 
-### 18.1. Khái niệm miền
+### 18.1. Domain Concepts
 
 - Source.
 - Filter.
@@ -704,28 +704,28 @@ pipeline "monthly_sales" {
 - Sort.
 - Output.
 
-Đây là một semantic core nhỏ nhưng đủ diễn đạt một nhóm tác vụ phân tích phổ biến.
+This is a small semantic core yet expressive enough for a common set of analytical tasks.
 
-### 18.2. Type checking
+### 18.2. Type Checking
 
-Compiler kiểm tra:
-- Source orders tồn tại.
-- status là field hợp lệ.
-- total có kiểu số.
-- customerId có thể dùng làm group key.
-- Output schema phù hợp với aggregate.
+The compiler checks:
+- Source `orders` exists.
+- `status` is a valid field.
+- `total` has a numeric type.
+- `customerId` can be used as a group key.
+- Output schema matches the aggregation.
 
 ### 18.3. Optimization
 
-Engine có thể push filter xuống database, chỉ đọc field cần thiết và thực hiện aggregate gần nơi dữ liệu lưu trữ.
+The engine can push filters down to the database, read only needed fields, and perform aggregation close to where data is stored.
 
-### 18.4. Giới hạn
+### 18.4. Limits
 
-Nếu người dùng cần thuật toán thống kê đặc biệt, có thể gọi một extension đã được đăng ký thay vì thêm toàn bộ thư viện toán học vào grammar.
+If users need a specialized statistical algorithm, they can call a registered extension instead of adding an entire math library to the grammar.
 
-## 19. Ví dụ thiết kế: DSL nhỏ cho workflow
+## 19. Design Example: Small DSL for Workflows
 
-Một workflow DSL có thể mô tả sequence và nhánh có giới hạn.
+A workflow DSL can describe bounded sequences and branches.
 
 ~~~text
 workflow "publish_article" {
@@ -748,179 +748,179 @@ workflow "publish_article" {
 - Sequence.
 - Branch.
 
-Nếu cần retry, timeout hoặc compensation, có thể thêm chúng như policy gắn với step.
+If retries, timeouts, or compensation are needed, they can be attached as policies on steps.
 
-### 19.2. Không nhúng mọi chi tiết runtime
+### 19.2. Do Not Embed All Runtime Details
 
-Source không cần mô tả thread pool, database connection hay message broker internals. Runtime quản lý những chi tiết này.
+Source code does not need to describe thread pools, database connections, or message broker internals. The runtime manages these details.
 
-### 19.3. State và resume
+### 19.3. State and Resume
 
-Nếu workflow cần chạy lâu, runtime lưu state và step completion. DSL chỉ mô tả các transition và policy có ý nghĩa với người thiết kế quy trình.
+If a workflow needs to run for a long time, the runtime persists state and step completions. The DSL only describes transitions and policies meaningful to process designers.
 
-### 19.4. Side effect boundary
+### 19.4. Side-Effect Boundary
 
-Action như publishArticle có side effect. Runtime cần ghi trạng thái và định nghĩa retry/idempotency để tránh publish trùng khi process crash.
+Actions like `publishArticle` have side effects. The runtime needs to record state and define retry/idempotency to prevent duplicate publishing when a process crashes.
 
-## 20. Kiểm thử một DSL nhỏ và tập trung
+## 20. Testing a Small and Focused DSL
 
-Một DSL nhỏ vẫn cần kiểm thử ở nhiều lớp.
+Even a small DSL needs testing across multiple layers.
 
-### 20.1. Grammar test
+### 20.1. Grammar Tests
 
-Kiểm tra source hợp lệ và không hợp lệ. Đảm bảo parser tạo AST đúng cấu trúc.
+Test valid and invalid source inputs. Ensure the parser constructs the expected AST structure.
 
-### 20.2. Semantic test
+### 20.2. Semantic Tests
 
-Kiểm tra type, scope, precedence, null behavior và evaluation order.
+Test types, scope, precedence, null behavior, and evaluation order.
 
-### 20.3. Interpreter/compiler equivalence
+### 20.3. Interpreter/Compiler Equivalence
 
-Nếu có cả interpreter và compiler, chạy cùng chương trình và input rồi so sánh kết quả cùng side effect.
+If both an interpreter and a compiler exist, run the same programs and inputs and compare results as well as side effects.
 
-### 20.4. Composition test
+### 20.4. Composition Tests
 
-Kiểm tra primitive có thể kết hợp như dự kiến. Ví dụ filter rồi groupBy rồi aggregate phải có type và output hợp lệ.
+Verify that primitives compose as expected. For example, `filter` followed by `groupBy` followed by `aggregate` must yield valid types and output.
 
-### 20.5. Negative test
+### 20.5. Negative Tests
 
-Kiểm tra operation ngoài miền, field không tồn tại, type sai, capability thiếu và resource vượt giới hạn.
+Test out-of-domain operations, non-existent fields, wrong types, missing capabilities, and exceeded resource limits.
 
-### 20.6. Usability test
+### 20.6. Usability Tests
 
-Đưa DSL cho người dùng mục tiêu và yêu cầu họ hoàn thành một tác vụ. Quan sát:
-- Họ có hiểu từ vựng không?
-- Có đoán được cấu trúc không?
-- Có mắc lỗi lặp lại không?
-- Thông báo lỗi có giúp họ sửa không?
-- Họ có cần host code cho tác vụ phổ biến không?
+Give the DSL to target users and ask them to complete a task. Observe:
+- Do they understand the vocabulary?
+- Can they predict the structure?
+- Do they make repeated mistakes?
+- Do error messages help them fix issues?
+- Do they need host code for common tasks?
 
-### 20.7. Evolution test
+### 20.7. Evolution Tests
 
-Khi thêm feature, kiểm tra grammar cũ, migration, formatter, editor support và backward compatibility.
+When adding features, test old grammars, migrations, formatting, editor support, and backward compatibility.
 
-## 21. Đánh giá mức độ tập trung của DSL
+## 21. Evaluating How Focused a DSL Is
 
-Có thể dùng các câu hỏi sau để đánh giá thiết kế:
+Use the following questions to evaluate the design:
 
-- Phần lớn feature có phục vụ cùng một miền không?
-- Người dùng có thể hoàn thành tác vụ phổ biến mà không thoát khỏi DSL không?
-- Có nhiều keyword hoặc syntax trùng ý nghĩa không?
-- Có quá nhiều trường hợp đặc biệt trong grammar không?
-- Người dùng có cần biết implementation detail không?
-- Có thể mô tả core bằng một tập nhỏ khái niệm không?
-- Security boundary có rõ không?
-- Có thể kiểm tra source trước khi thực thi không?
-- Feature mới có thể được thêm qua library thay vì syntax không?
-- Có thể giải thích toàn bộ semantics cho người mới bằng tài liệu có cấu trúc không?
+- Do most features serve the same domain?
+- Can users complete common tasks without escaping the DSL?
+- Are there many redundant keywords or syntaxes with the same meaning?
+- Are there too many special cases in the grammar?
+- Do users need to know implementation details?
+- Can the core be described with a small set of concepts?
+- Is the security boundary clear?
+- Can source be validated before execution?
+- Can new features be added via libraries instead of syntax?
+- Can all semantics be explained to newcomers with structured documentation?
 
-Một DSL không cần đạt số lượng keyword thấp nhất. Mục tiêu là tỷ lệ tốt giữa khả năng biểu đạt và complexity mà người dùng phải hiểu.
+A DSL does not need to hit the lowest possible keyword count. The goal is a good ratio between expressive power and the complexity users must understand.
 
-## 22. Những dấu hiệu DSL đang mất tập trung
+## 22. Signs a DSL Is Losing Focus
 
-### 22.1. Mỗi use case cần một keyword mới
+### 22.1. Every Use Case Needs a New Keyword
 
-Nếu mỗi nghiệp vụ mới đều yêu cầu keyword riêng, có thể semantic core chưa đủ tổng quát hoặc abstraction đang quá cụ thể.
+If every new business rule requires its own keyword, the semantic core may not be general enough or abstractions may be overly specific.
 
-### 22.2. Có nhiều cách viết cùng một việc
+### 22.2. Many Ways to Write the Same Thing
 
-Quá nhiều alias và syntax sugar khiến người học khó biết nên dùng dạng nào.
+Too many aliases and syntactic sugar make it hard for learners to know which form to use.
 
-### 22.3. Cú pháp bắt đầu giống ngôn ngữ đa mục đích
+### 22.3. Syntax Starts Looking Like a General-Purpose Language
 
-Nếu DSL bổ sung class, inheritance, thread, pointer, arbitrary file I/O và dynamic code execution mà không phục vụ miền cụ thể, có thể đã vượt phạm vi.
+If the DSL adds classes, inheritance, threads, pointers, arbitrary file I/O, and dynamic code execution without serving a specific domain, it may have exceeded its scope.
 
-### 22.4. Người dùng thường xuyên thoát sang host code
+### 22.4. Users Frequently Escape to Host Code
 
-Điều này có thể cho thấy DSL thiếu một primitive quan trọng. Cần phân tích pattern trước khi thêm feature.
+This can indicate the DSL lacks an important primitive. Analyze usage patterns before adding features.
 
-### 22.5. Documentation và diagnostics tăng phức tạp nhanh
+### 22.5. Documentation and Diagnostics Rapidly Grow Complex
 
-Nếu mỗi feature tạo nhiều ngoại lệ và tương tác khó giải thích, complexity đang tăng nhanh hơn giá trị.
+If every feature introduces multiple exceptions and hard-to-explain interactions, complexity is growing faster than value.
 
-### 22.6. Không thể xác định ai sở hữu semantics
+### 22.6. Unclear Ownership of Semantics
 
-Nếu DSL, host application và plugin cùng định nghĩa hành vi cho một operation, người dùng khó biết contract nào có thẩm quyền.
+If the DSL, host application, and plugins each define behavior for an operation, users cannot easily tell which contract is authoritative.
 
-## 23. Quy trình thiết kế một ngôn ngữ nhỏ
+## 23. Process for Designing a Small Language
 
-Một quy trình có thể thực hiện như sau:
+A process can follow these steps:
 
-1. Chọn một miền và một nhóm người dùng rõ.
-2. Thu thập các tác vụ thực tế và ngôn ngữ chuyên môn.
-3. Xác định non-goals và ranh giới host application.
-4. Liệt kê khái niệm miền cốt lõi.
-5. Chọn semantic core nhỏ nhất đủ cho use case.
-6. Định nghĩa type, expression và side effect.
-7. Viết grammar nhất quán.
-8. Xây một interpreter hoặc compiler prototype.
-9. Viết ví dụ cho tác vụ phổ biến và trường hợp lỗi.
-10. Kiểm thử composition và semantics.
-11. Thử với người dùng mục tiêu.
-12. Loại bỏ syntax trùng lặp hoặc abstraction không cần.
-13. Bổ sung extension point có kiểm soát.
-14. Version hóa và xây migration policy.
-15. Theo dõi cách dùng thực tế trước khi thêm feature lớn.
+1. Choose a clear domain and target user group.
+2. Collect real tasks and domain terminology.
+3. Define non-goals and host application boundaries.
+4. List core domain concepts.
+5. Choose the smallest semantic core sufficient for the use cases.
+6. Define types, expressions, and side effects.
+7. Write a consistent grammar.
+8. Build an interpreter or compiler prototype.
+9. Write examples for common tasks and error cases.
+10. Test composition and semantics.
+11. Trial with target users.
+12. Remove duplicate syntax or unnecessary abstractions.
+13. Add controlled extension points.
+14. Version the language and build a migration policy.
+15. Monitor real-world usage before adding major features.
 
-## 24. Các trade-off cần cân nhắc
+## 24. Trade-Offs to Consider
 
-| Quyết định | Lợi ích | Chi phí hoặc rủi ro |
+| Decision | Benefit | Cost or Risk |
 |---|---|---|
-| Grammar rất nhỏ | Dễ học và parse | Có thể thiếu khả năng biểu đạt |
-| Nhiều syntax sugar | Source ngắn | Tăng grammar và tài liệu |
-| Type system mạnh | Bắt lỗi sớm | Tăng complexity của compiler |
-| Escape hatch rộng | Linh hoạt | Giảm khả năng kiểm soát |
-| External DSL | Cú pháp phù hợp miền | Cần parser và tooling riêng |
-| Internal DSL | Tận dụng host language | Bị giới hạn bởi host syntax |
-| Interpreter | Dễ prototype | Có thể chậm khi chạy nhiều |
-| Compiler | Tối ưu và kiểm tra sâu | Chi phí xây dựng cao |
-| Primitive ít | Semantic core gọn | Cần composition tốt |
-| Extension nhiều | Dễ mở rộng | Khó quản lý compatibility và security |
+| Very small grammar | Easy to learn and parse | May lack expressive power |
+| Lots of syntactic sugar | Shorter source code | Increases grammar and documentation size |
+| Strong type system | Catches errors early | Increases compiler complexity |
+| Broad escape hatch | Flexible | Reduces control |
+| External DSL | Syntax tailored to domain | Requires dedicated parser and tooling |
+| Internal DSL | Leverages host language | Constrained by host syntax |
+| Interpreter | Easy to prototype | Can be slow under heavy execution |
+| Compiler | Deep optimization and checking | High build cost |
+| Few primitives | Compact semantic core | Requires good composability |
+| Many extensions | Easy to expand | Hard to manage compatibility and security |
 
-Không có lựa chọn tốt nhất cho mọi DSL. Hãy ưu tiên mục tiêu và người dùng cụ thể.
+There is no single best choice for every DSL. Prioritize your specific goals and users.
 
-## 25. Bài tập tự kiểm tra
+## 25. Self-Check Exercises
 
-### Bài 1: Xác định miền
+### Exercise 1: Defining the Domain
 
-Chọn một bài toán như phân loại đơn hàng, truy vấn dữ liệu hoặc lập lịch. Xác định người dùng, input, output và non-goals của DSL.
+Choose a problem such as order classification, data querying, or scheduling. Identify the users, inputs, outputs, and non-goals of the DSL.
 
-### Bài 2: Core concepts
+### Exercise 2: Core Concepts
 
-Liệt kê năm đến bảy khái niệm cốt lõi cho miền đã chọn. Giải thích vì sao mỗi khái niệm cần thiết.
+List five to seven core concepts for the chosen domain. Explain why each concept is necessary.
 
-### Bài 3: Grammar
+### Exercise 3: Grammar
 
-Thiết kế một grammar nhỏ cho một operation. Chỉ ra keyword, identifier, literal và block.
+Design a small grammar for one operation. Point out keywords, identifiers, literals, and blocks.
 
-### Bài 4: Primitive và syntax sugar
+### Exercise 4: Primitives and Syntactic Sugar
 
-Chọn một cú pháp thuận tiện và mô tả cách hạ nó xuống primitive. Nêu lợi ích của việc giữ primitive đơn giản.
+Choose one convenience syntax and describe how it lowers to primitives. State the benefits of keeping primitives simple.
 
-### Bài 5: Type system
+### Exercise 5: Type System
 
-Xác định type cần thiết và một lỗi type mà compiler nên phát hiện trước runtime.
+Identify the necessary types and one type error that the compiler should catch before runtime.
 
-### Bài 6: Composability
+### Exercise 6: Composability
 
-Kết hợp ba primitive để giải quyết một use case mới mà không thêm keyword. Giải thích type giữa các bước.
+Combine three primitives to solve a new use case without adding keywords. Explain the types between steps.
 
-### Bài 7: Escape hatch
+### Exercise 7: Escape Hatch
 
-Đề xuất một extension point cho khả năng ngoài core. Xác định permission, input/output contract và timeout.
+Propose an extension point for capabilities outside the core. Specify permissions, input/output contracts, and timeouts.
 
-### Bài 8: Security boundary
+### Exercise 8: Security Boundary
 
-Thiết kế capability cho một policy DSL chỉ được đọc một nhóm dữ liệu. Nêu cách runtime thực thi giới hạn.
+Design capabilities for a policy DSL allowed only to read a specific group of data. State how the runtime enforces the limit.
 
-### Bài 9: Usability test
+### Exercise 9: Usability Test
 
-Thiết kế một bài kiểm tra với người dùng mục tiêu để đánh giá họ có thể viết một chương trình nhỏ mà không cần trợ giúp hay không.
+Design a test with target users to evaluate whether they can write a small program without assistance.
 
-### Bài 10: Feature review
+### Exercise 10: Feature Review
 
-Có đề xuất thêm loop, class và arbitrary file I/O vào một rule DSL. Dùng tiêu chí về domain fit, complexity và security để quyết định feature nào nên được thêm.
+There is a proposal to add loops, classes, and arbitrary file I/O to a rule DSL. Use domain fit, complexity, and security criteria to decide which features should be added.
 
-## Kết luận
+## Conclusion
 
-Ngôn ngữ nhỏ và tập trung là một mẫu thiết kế quan trọng của DSL: giới hạn phạm vi vào một miền rõ ràng, chọn semantic core gọn và cung cấp các primitive có thể kết hợp để giải quyết nhiều tác vụ liên quan. Thiết kế tốt bắt đầu từ người dùng, công việc và ranh giới miền, sau đó mới quyết định từ vựng, grammar, type system, runtime và extension point. Ngôn ngữ cần đủ khả năng diễn đạt use case phổ biến nhưng không mang theo những capability và cú pháp không phục vụ mục tiêu. Khi có escape hatch, nó phải được kiểm soát bằng contract, permission và resource limit. Việc kiểm thử grammar, semantics, composition và usability giúp xác nhận DSL thực sự dễ học và dễ dùng. Qua từng phiên bản, library, syntax sugar và feature mới cần được đánh giá theo giá trị thực tế để DSL tiếp tục phát triển mà vẫn giữ được sự tập trung và nhất quán.
+A small and focused language is a key DSL design pattern: restrict scope to a clear domain, choose a compact semantic core, and provide composable primitives to solve related tasks. Good design starts from users, tasks, and domain boundaries, and only then decides vocabulary, grammar, type system, runtime, and extension points. The language must be expressive enough for common use cases without carrying capabilities and syntax that do not serve the goal. When an escape hatch exists, it must be controlled through contracts, permissions, and resource limits. Testing grammar, semantics, composition, and usability verifies that the DSL is truly easy to learn and use. Across versions, libraries, syntactic sugar, and new features must be evaluated on real value so the DSL continues to evolve while staying focused and consistent.

@@ -1,126 +1,126 @@
-# Lease, fencing token và giới hạn an toàn khi tiến trình bị treo
+# Leases, Fencing Tokens, and Safety Limits When a Process Stalls
 
-## Mục tiêu và bối cảnh
+## Objectives and Context
 
-Trong chương **Mẫu ứng dụng** của module **DATABASE_ENGINE_KEY_VALUE_REDIS**, Redis có thể phối hợp công việc giữa nhiều tiến trình Java bằng những thao tác nguyên tử trên String và TTL. Ví dụ: chỉ một instance được chạy tác vụ tái tính bảng xếp hạng, tạo báo cáo hoặc xử lý một đối tượng tại một thời điểm. Một cách phổ biến là tạo **lease** trong Redis: quyền tạm thời được gắn với một key có thời hạn.
+In the **Application Patterns** chapter of the **DATABASE_ENGINE_KEY_VALUE_REDIS** module, Redis can coordinate work across multiple Java processes using atomic operations on Strings and TTL. For instance, ensuring only one instance runs a leaderboard recalculation job, generates a report, or processes an entity at a time. A common approach is creating a **lease** in Redis: temporary permission tied to a key with an expiration.
 
-Tuy nhiên, có một rủi ro dễ bị đánh giá thấp: tiến trình đang giữ lease có thể **bị treo**, tạm ngừng vì stop-the-world GC, scheduler, mất kết nối hoặc máy ảo bị tạm dừng. Redis vẫn cho lease hết hạn và trao quyền cho tiến trình khác. Khi tiến trình cũ chạy tiếp, nó có thể thực hiện một thao tác ghi nguy hiểm dù **không còn quyền sở hữu**.
+However, there is an easily underestimated risk: a process holding a lease can **stall**, pausing due to stop-the-world GC, OS scheduling, network disconnection, or VM suspension. Redis still lets the lease expire and grants permission to another process. When the old process resumes, it can execute a dangerous write despite **no longer holding ownership**.
 
-Bài này kết nối kiến thức Redis String, TTL, Lua scripting, replication, Redis Cluster và Java client với **fencing token**: một số thứ tự tăng dần mà **tài nguyên đích** dùng để chặn yêu cầu từ người giữ lease cũ.
+This lesson connects Redis Strings, TTL, Lua scripting, replication, Redis Cluster, and Java clients with **fencing tokens**: a monotonically increasing sequence number that **the target resource** uses to reject requests from a stale lease holder.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **mutex/lock**, **lease**, **owner token**, **fencing token** và **idempotency key**.
-2. Cấp, gia hạn và giải phóng lease bằng Lua có kiểm tra quyền sở hữu.
-3. Phân tích lỗi stale worker sau GC pause, timeout, network partition và failover.
-4. Thiết kế một tài nguyên đích kiểm tra fencing token **nguyên tử cùng thao tác ghi**.
-5. Nhận diện giới hạn của bộ đếm `INCR` trong Redis khi replication bất đồng bộ, restart hoặc eviction.
-6. Dùng Java/Spring Data Redis, SQL guard, phép đo và thí nghiệm lỗi để lựa chọn cơ chế phù hợp mức độ quan trọng của nghiệp vụ.
+1. Distinguish **mutex/lock**, **lease**, **owner token**, **fencing token**, and **idempotency key**.
+2. Grant, renew, and release leases using Lua with ownership checks.
+3. Analyze stale-worker failures after GC pauses, timeouts, network partitions, and failovers.
+4. Design a target resource that checks fencing tokens **atomically with the write**.
+5. Identify limits of Redis `INCR` counters under asynchronous replication, restarts, or eviction.
+6. Use Java/Spring Data Redis, SQL guards, metrics, and fault experiments to choose mechanisms suited to business criticality.
 
-> **Giả định:** Ví dụ tập trung vào Redis Open Source tự quản trị và một tác vụ chạy trên nhiều instance Java. SQL DB là nơi lưu kết quả nghiệp vụ. Redis lease chủ yếu giúp tránh làm trùng việc; mọi bảo đảm chống ghi cũ phải được xác minh tại tài nguyên đích. Nếu Redis trực tiếp là nguồn dữ liệu chính, hoặc tác vụ ghi sang một dịch vụ bên ngoài, cần thiết kế ranh giới bảo vệ tương ứng với chính tài nguyên đó.
+> **Assumptions:** Examples focus on self-managed open-source Redis and a task running across multiple Java instances. A SQL DB stores business results. Redis leases primarily help avoid duplicate work; all stale-write protections must be verified at the target resource. If Redis itself is the primary data store, or the task writes to an external service, design protective boundaries corresponding to that specific resource.
 
-## 1. Các khái niệm không được nhầm lẫn
+## 1. Concepts Not to Confuse
 
-| Khái niệm | Ví dụ | Giải quyết vấn đề gì? | Chưa giải quyết gì? |
+| Concept | Example | What Problem Does It Solve? | What Does It Not Solve? |
 | --- | --- | --- | --- |
-| **Distributed lock** | Key Redis tồn tại khi một worker đang giữ quyền | Hạn chế nhiều worker cùng bắt đầu công việc | Worker cũ có thể tiếp tục sau khi lock đã mất |
-| **Lease** | Quyền có TTL 30 giây | Tự giải phóng quyền khi holder chết hoặc mất kết nối | TTL không thể thu hồi CPU, thread hay request đã gửi đi |
-| **Owner token** | UUID ngẫu nhiên `6f1e...` lưu ở value của lock | Chỉ holder đúng mới được gia hạn/xóa lock | UUID không có thứ tự: không biết holder nào mới hơn |
-| **Fencing token** | 101, 102, 103, ... | Tài nguyên đích từ chối thao tác mang epoch cũ | Không có tác dụng nếu nơi nhận không kiểm tra |
-| **Idempotency key** | `job-123:export:attempt-7` | Retry cùng tác dụng không gây lặp kết quả | Không thay thế quy tắc về holder nào được phép ghi |
-| **Resource guard** | SQL `WHERE active_fence = :fence` | Biến fence thành điều kiện có hiệu lực tại nơi ghi | Không bảo vệ được API ngoài nếu API không hỗ trợ kiểm tra này |
+| **Distributed lock** | Redis key present while one worker holds permission | Limits multiple workers from starting the same work together | An old worker can continue after losing the lock |
+| **Lease** | Permission with a 30-second TTL | Auto-releases permission if holder crashes or disconnects | TTL cannot preempt CPU, threads, or already-sent requests |
+| **Owner token** | Random UUID `6f1e...` stored as lock value | Only the matching holder can renew/delete the lock | UUIDs have no order: cannot tell which holder is newer |
+| **Fencing token** | 101, 102, 103, ... | Target resource rejects operations carrying an old epoch | Ineffective if the receiver does not check it |
+| **Idempotency key** | `job-123:export:attempt-7` | Retrying the same effect does not duplicate results | Does not replace rules on which holder is allowed to write |
+| **Resource guard** | SQL `WHERE active_fence = :fence` | Makes the fence an enforceable condition at the write target | Cannot protect external APIs if those APIs do not support this check |
 
-**Owner token** và **fencing token** phục vụ hai mục đích khác nhau. Owner token là định danh ngẫu nhiên cho **một lần chiếm lease** để release/renew không làm hỏng quyền của người khác. Fencing token là một **thứ tự** để nơi nhận biết yêu cầu nào đã lỗi thời.
+**Owner tokens** and **fencing tokens** serve two different purposes. An owner token is a random identifier for **one lease acquisition** so release/renew will not break someone else's ownership. A fencing token is an **ordering value** so the target knows which request is stale.
 
-### 1.1. Lock có TTL không đồng nghĩa với độc quyền tuyệt đối
+### 1.1. A TTL Lock Does Not Equal Absolute Exclusivity
 
-Giả sử Redis có key:
+Suppose Redis holds key:
 
 ```text
 jobs:{report-42}:lease = "worker-A/uuid-1"
 TTL = 30000 ms
 ```
 
-Trong lúc key tồn tại và các lệnh tới **cùng một Redis primary** được thực thi tuần tự, `SET ... NX PX` giúp một worker thắng cuộc tranh quyền. Nhưng TTL chỉ bảo đảm Redis có thể chấp nhận một holder khác **sau khi key hết hạn**. Nó **không ngăn holder cũ đang chạy tiếp**.
+While the key exists and commands to **the same Redis primary** execute sequentially, `SET ... NX PX` lets one worker win contention. Yet TTL only ensures Redis can accept another holder **after the key expires**. It **does not stop the old holder from continuing to run**.
 
-Không có Redis command nào tự động dừng một thread Java đã bị treo rồi tỉnh lại. Một HTTP request hoặc câu SQL mà thread cũ gửi đến nơi khác cũng không tự bị hủy chỉ vì Redis key đã hết TTL.
+No Redis command can automatically freeze a Java thread that paused and woke up. An HTTP request or SQL statement sent by the old thread elsewhere is not automatically canceled merely because a Redis key's TTL expired.
 
-## 2. Tình huống nguy hiểm: worker cũ tỉnh lại
+## 2. Dangerous Scenario: Old Worker Wakes Up
 
-Giả sử W1 đang tạo báo cáo và lưu kết quả vào SQL; lease 30 giây.
+Suppose W1 generates a report and writes results to SQL; lease is 30 seconds.
 
 ```mermaid
 sequenceDiagram
   participant W1 as Worker 1
   participant R as Redis
   participant W2 as Worker 2
-  participant DB as SQL / tài nguyên đích
+  participant DB as SQL / Target Resource
   W1->>R: SET lease owner-A NX PX 30000
   R-->>W1: OK
-  Note over W1: W1 tải dữ liệu rồi bị GC pause 45 giây
-  Note over R: Lease của W1 hết hạn
+  Note over W1: W1 loads data then hits 45s GC pause
+  Note over R: W1's lease expires
   W2->>R: SET lease owner-B NX PX 30000
   R-->>W2: OK
-  W2->>DB: Ghi báo cáo mới
-  DB-->>W2: Thành công
-  Note over W1: W1 chạy tiếp sau GC
-  W1->>DB: Ghi báo cáo cũ
-  DB-->>W1: Thành công nếu không có guard
+  W2->>DB: Write new report
+  DB-->>W2: Succeeds
+  Note over W1: W1 resumes after GC
+  W1->>DB: Write stale report
+  DB-->>W1: Succeeds if no guard exists
 ```
 
-Khi không có fencing:
+Without fencing:
 
-| Thời điểm | Redis lease | Worker đang làm | Hậu quả có thể xảy ra |
+| Time | Redis Lease | Active Worker | Potential Consequence |
 | --- | --- | --- | --- |
-| T0 | owner-A | W1 bắt đầu xử lý dữ liệu phiên bản 7 | Bình thường |
-| T1 | owner-A | W1 bị treo 45 giây | Không thể tự gia hạn khi bị treo |
-| T2 | Hết hạn | W1 vẫn có dữ liệu cũ trong RAM | Redis không biết thread còn sống |
-| T3 | owner-B | W2 nhận quyền và ghi phiên bản 8 | Dữ liệu mới được lưu |
-| T4 | owner-B | W1 tỉnh lại và gửi bản v7 | Có thể ghi đè kết quả mới |
-| T5 | owner-B | W1 thử xóa lease | Phải bị từ chối để không xóa lease của W2 |
+| T0 | owner-A | W1 starts processing data version 7 | Normal |
+| T1 | owner-A | W1 stalls for 45 seconds | Cannot renew itself while paused |
+| T2 | Expired | W1 still holds stale data in RAM | Redis does not know if thread is alive |
+| T3 | owner-B | W2 takes permission and writes version 8 | New data saved |
+| T4 | owner-B | W1 wakes up and submits v7 | Can overwrite new results |
+| T5 | owner-B | W1 tries deleting lease | Must be rejected so W2's lease is not deleted |
 
-Kiểm tra owner token khi **giải phóng lease** chặn lỗi ở T5 nhưng **không chặn thao tác ghi cũ ở T4**. Kiểm tra lease lại một lần trước khi ghi cũng chưa đủ: tiến trình có thể tạm dừng **ngay sau lần kiểm tra** và tỉnh lại khi lease đã hết hạn.
+Checking the owner token on **lease release** blocks the bug at T5, yet **does not block the stale write at T4**. Re-checking the lease once right before writing is also insufficient: the process can pause **right after that check** and wake up after the lease expires.
 
-Do đó, một thiết kế an toàn phải phân biệt:
+Thus, a safe design must separate:
 
-- **Phối hợp:** Redis lease giúp giảm khả năng có hai worker chủ động chạy cùng việc.
-- **Chặn tác dụng cũ:** Tài nguyên nhận ghi kiểm tra fencing token trước khi áp dụng thay đổi.
+- **Coordination:** Redis leases reduce the chance two workers actively run the same work.
+- **Blocking stale effects:** The write target checks the fencing token before applying changes.
 
-## 3. Vòng đời lease: acquire → work → renew → release
+## 3. Lease Lifecycle: Acquire → Work → Renew → Release
 
 ```mermaid
 flowchart TD
-  A["Worker muốn làm việc"] --> B["Acquire Redis lease (NX + TTL)"]
-  B --> C{"Được cấp?"}
-  C -->|Không| D["Backoff có jitter / chờ lượt sau"]
-  C -->|Có| E["Nhận owner token + fencing token"]
-  E --> F["Đăng ký fence ở tài nguyên đích"]
-  F --> G{"Fence được chấp nhận?"}
-  G -->|Không| H["Dừng, không tạo tác dụng"]
-  G -->|Có| I["Thực hiện từng bước có kiểm tra fence"]
-  I --> J{"Còn việc?"}
-  J -->|Có| K["Gia hạn lease nếu vẫn là owner"]
-  K -->|Gia hạn được| I
-  K -->|Mất lease hoặc không chắc chắn| H
-  J -->|Không| L["Release nếu owner token khớp"]
+  A["Worker wants to run work"] --> B["Acquire Redis lease (NX + TTL)"]
+  B --> C{"Granted?"}
+  C -->|No| D["Backoff with jitter / wait for next turn"]
+  C -->|Yes| E["Receive owner token + fencing token"]
+  E --> F["Register fence at target resource"]
+  F --> G{"Fence accepted?"}
+  G -->|No| H["Stop, produce no side effects"]
+  G -->|Yes| I["Execute step-by-step with fence checks"]
+  I --> J{"More work?"}
+  J -->|Yes| K["Renew lease if still owner"]
+  K -->|Renewed| I
+  K -->|Lost lease or uncertain| H
+  J -->|No| L["Release if owner token matches"]
 ```
 
-Một vòng đời hợp lý có các điều kiện:
+A sound lifecycle enforces these conditions:
 
-1. **Acquire:** một lệnh nguyên tử cấp quyền với TTL và owner token **khác nhau cho từng lần thử**.
-2. **Fencing:** mỗi lượt cấp quyền có fencing token mới hơn; tài nguyên đích chấp nhận token hợp lệ theo trật tự.
-3. **Work:** mọi thao tác ghi nhạy cảm đều đưa token đến nơi có cơ chế thực thi điều kiện.
-4. **Renew:** chỉ gia hạn nếu value Redis vẫn khớp owner token; gia hạn thất bại phải dẫn tới **ngừng lập kế hoạch ghi tiếp**.
-5. **Release:** chỉ xóa lease nếu đúng owner; không xóa lock của holder kế tiếp.
-6. **Recovery:** nếu kết quả acquire/renew/release không chắc chắn do timeout, xử lý như trạng thái không chắc chắn; không giả định “request lỗi là Redis chưa làm”.
+1. **Acquire:** one atomic command grants permission with TTL and a **distinct owner token per attempt**.
+2. **Fencing:** each grant receives a newer fencing token; the target resource accepts valid tokens in order.
+3. **Work:** every sensitive write passes the token to a target that enforces the condition.
+4. **Renew:** extend only if the Redis value still matches the owner token; renewal failure must lead to **stopping further planned writes**.
+5. **Release:** delete the lease only if the owner matches; never delete the next holder's lock.
+6. **Recovery:** if acquire/renew/release outcomes are uncertain due to timeouts, treat them as uncertain; never assume "request errored means Redis did nothing."
 
-**Chọn TTL:** Ví dụ lease 30 giây, worker có thể kiểm tra/renew khoảng mỗi 10 giây. Đây là **tham số thử nghiệm**, cần tính p99 độ trễ Redis, CPU, GC pause, scheduling, connection timeout và thời gian làm mỗi bước. Không có TTL hữu hạn nào bảo đảm một tiến trình không thể bị treo lâu hơn TTL.
+**Choosing TTL:** for example, with a 30-second lease, a worker might check/renew every 10 seconds. These are **empirical parameters** requiring budgeting p99 Redis latency, CPU, GC pauses, scheduling, connection timeouts, and per-step duration. No finite TTL can guarantee a process cannot stall longer than TTL.
 
-Renewal chạy trên thread riêng có thể vẫn tiếp tục khi business worker kẹt logic, nhưng việc “lease còn tồn tại” cũng không chứng minh tác vụ đang tiến triển đúng. Ngược lại, một stop-the-world GC pause có thể dừng cả heartbeat thread. **Heartbeat và cancellation là công cụ liveness/giảm lãng phí**, còn fencing ở nơi ghi mới là chốt bảo vệ dữ liệu.
+A separate renewal thread may keep renewing even while the business worker is stuck, so "lease still exists" does not prove work is progressing properly. Conversely, a stop-the-world GC pause freezes the heartbeat thread too. **Heartbeats and cancellation are liveness/waste-reduction tools**, whereas target-side fencing is the data-protection barrier.
 
-## 4. Mẫu Redis cơ bản: owner token + lease
+## 4. Basic Redis Pattern: Owner Token + Lease
 
-Nếu **chưa cần fencing**, mẫu tối thiểu dùng `SET key randomValue NX PX ttlMs`:
+If **fencing is not yet required**, the minimal pattern uses `SET key randomValue NX PX ttlMs`:
 
 ```bash
 redis-cli SET 'jobs:{report-42}:lease' 'owner-A-uuid' NX PX 30000
@@ -128,31 +128,31 @@ redis-cli GET 'jobs:{report-42}:lease'
 redis-cli PTTL 'jobs:{report-42}:lease'
 ```
 
-`NX` nghĩa là chỉ tạo key khi chưa tồn tại. `PX 30000` gắn hạn 30 giây **cùng lệnh tạo**; nếu tách `SETNX` và `PEXPIRE`, process có thể chết ở giữa để lại key không hết hạn.
+`NX` creates the key only when absent. `PX 30000` attaches a 30-second lifetime **with the creation command**; splitting `SETNX` and `PEXPIRE` risks crashing in between and leaving a non-expiring key.
 
-### 4.1. Không release bằng DEL vô điều kiện
+### 4.1. Never Release with Unconditional DEL
 
-Giả sử W1 có owner-A, nhưng key đã hết hạn và W2 tạo owner-B. Nếu W1 chạy `DEL lease`, nó **xóa quyền của W2**.
+Suppose W1 held `owner-A`, the key expired, and W2 created `owner-B`. If W1 executes `DEL lease`, it **deletes W2's permission**.
 
-Phải dùng Lua so sánh value và delete **nguyên tử**:
+Use Lua to compare the value and delete **atomically**:
 
 ```lua
 -- KEYS[1]: lease key
--- ARGV[1]: owner token ngẫu nhiên của lần acquire
+-- ARGV[1]: random owner token from acquisition
 if redis.call('GET', KEYS[1]) == ARGV[1] then
     return redis.call('DEL', KEYS[1])
 end
 return 0
 ```
 
-Một chuỗi `GET` rồi `DEL` trong hai request riêng vẫn có race: key có thể hết hạn và bị holder khác tạo lại giữa hai lệnh. Lua chặn lệnh Redis khác xen vào giữa việc so sánh và xóa trên cùng primary.
+A `GET` followed by `DEL` across two separate requests still has a race: the key can expire and be recreated by another holder in between. Lua prevents other Redis commands from interleaving between comparison and deletion on the same primary.
 
-### 4.2. Gia hạn chỉ khi còn là owner
+### 4.2. Renew Only While Still the Owner
 
 ```lua
 -- KEYS[1]: lease key
 -- ARGV[1]: owner token
--- ARGV[2]: TTL mới tính bằng millisecond
+-- ARGV[2]: new TTL in milliseconds
 local ttl = tonumber(ARGV[2])
 if not ttl or ttl <= 0 then
     return redis.error_reply('invalid ttl')
@@ -164,35 +164,35 @@ end
 return 0
 ```
 
-Renew trả `1` khi thành công, `0` nếu lease không thuộc về holder hoặc không tồn tại. Khi Redis timeout, outcome có thể **không rõ**: server có thể đã gia hạn nhưng client không nhận được response. Với tác vụ nhạy cảm, worker nên dừng phát sinh ghi mới nếu không thể xác nhận điều kiện an toàn, đồng thời tài nguyên đích phải kiểm tra fence.
+Renew returns `1` on success, `0` if the lease no longer belongs to this holder or does not exist. When Redis times out, the outcome may be **unknown**: the server may have extended it while the client missed the reply. For sensitive tasks, the worker should stop issuing new writes when safety cannot be confirmed, while the target resource checks the fence.
 
-**Tránh các lỗi sau:** tái sử dụng owner UUID giữa các lần acquire độc lập; đặt TTL vô hạn; gia hạn không kiểm tra owner; đổi owner bằng một lệnh `SET` ghi đè; hoặc xóa toàn bộ lock key theo lịch khi không biết ai đang nắm quyền.
+**Avoid these mistakes:** reusing owner UUIDs across independent acquisitions; setting infinite TTLs; renewing without checking ownership; overwriting ownership with an unconditional `SET`; or running scheduled wipes of all lock keys without knowing who holds them.
 
-## 5. Cấp fencing token cùng lease bằng Lua
+## 5. Issuing Fencing Tokens Alongside Leases via Lua
 
-Fencing token là số thứ tự tăng dần mỗi lần một holder mới được cấp quyền:
+A fencing token is an increasing sequence number issued each time a new holder gains permission:
 
 ```text
-W1 acquire → fence=101
-W1 hết lease
-W2 acquire → fence=102
-W1 tỉnh lại và gửi write(fence=101) → tài nguyên đích từ chối
-W2 write(fence=102) → tài nguyên đích chấp nhận
+W1 acquires → fence=101
+W1's lease expires
+W2 acquires → fence=102
+W1 wakes up and sends write(fence=101) → target resource rejects
+W2 sends write(fence=102) → target resource accepts
 ```
 
-Trong một Redis primary ổn định, có thể dùng **`INCR`** để sinh số thứ tự. Để tránh race giữa kiểm tra lock, tăng sequence và đặt TTL, gom vào cùng Lua script:
+On a stable single Redis primary, **`INCR`** can generate sequence numbers. To avoid races between lock check, sequence increment, and setting TTL, bundle them in one Lua script:
 
 ```lua
 -- KEYS[1]: jobs:{report-42}:lease
 -- KEYS[2]: jobs:{report-42}:fence-seq
--- ARGV[1]: owner UUID mới cho từng lần acquire
--- ARGV[2]: TTL lease tính bằng ms
+-- ARGV[1]: fresh owner UUID per acquisition
+-- ARGV[2]: lease TTL in ms
 local ttl = tonumber(ARGV[2])
 if not ttl or ttl <= 0 or ttl % 1 ~= 0 or ARGV[1] == '' then
     return redis.error_reply('invalid lease arguments')
 end
 
--- Script chạy nguyên tử đối với các lệnh khác trên cùng primary.
+-- Script runs atomically with respect to other commands on the same primary.
 if redis.call('EXISTS', KEYS[1]) == 1 then
     return {0, 0, redis.call('PTTL', KEYS[1])}
 end
@@ -202,19 +202,19 @@ redis.call('SET', KEYS[1], ARGV[1], 'PX', ttl)
 return {1, fence, ttl}
 ```
 
-Kết quả `{acquired, fence, remainingTtlMs}` có ý nghĩa:
+The return value `{acquired, fence, remainingTtlMs}` means:
 
-- `{1, 101, 30000}`: worker nhận quyền với owner UUID của nó và fence 101.
-- `{0, 0, 17000}`: lease đang có holder khác; có thể chờ có giới hạn, jitter hoặc trả busy.
-- Token `fence-seq` **không được đặt TTL** trong thiết kế này vì tái tạo từ 0 có thể cấp một số đã sử dụng trước đó. Không để eviction làm mất sequence.
+- `{1, 101, 30000}`: worker acquired permission with its owner UUID and fence 101.
+- `{0, 0, 17000}`: lease is currently held by another holder; wait boundedly with jitter or return busy.
+- The `fence-seq` key **must not have a TTL** in this design because resetting to 0 could reissue a previously used number. Do not allow eviction to drop sequence keys.
 
-Tên key `jobs:{report-42}:lease` và `jobs:{report-42}:fence-seq` dùng cùng hash tag `{report-42}`, nên Redis Cluster đặt chúng trên **cùng hash slot** và có thể chạy Lua script với hai key. Không dùng tag chung như `{all-jobs}` cho toàn hệ thống vì nó dồn tải về một shard.
+`jobs:{report-42}:lease` and `jobs:{report-42}:fence-seq` share the `{report-42}` hash tag, so Redis Cluster places them in **the same hash slot**, allowing a two-key Lua script. Never use a single global tag like `{all-jobs}` across the system, as it funnels all traffic onto one shard.
 
-Tại sao script kiểm tra `EXISTS` rồi mới `INCR`? Khi lease đã bị giữ, không cần tăng fence. Nếu script lỗi sau một lần cập nhật hoặc client timeout mà không nhận response, Redis **không cung cấp rollback transaction kiểu SQL cho tất cả side effect Lua**: phải xử lý outcome không chắc chắn. Chủ sở hữu và fencing token chỉ được xem là đã cấp khi client nhận kết quả hợp lệ, hoặc có một giao thức phục hồi rõ ràng. Với bản demo này, có thể chờ lease hết hạn khi không chắc chắn thay vì tự suy đoán và tiếp tục tác vụ.
+Why does the script check `EXISTS` before `INCR`? When the lease is already held, there is no need to increment the fence. If the script errors after one write or the client times out without a response, Redis **does not provide SQL-style transaction rollback for all Lua side effects**: handle uncertain outcomes explicitly. Ownership and fencing tokens should be considered granted only when the client receives a valid reply, or under a clear recovery protocol. In this demo, wait out the lease on uncertain outcomes instead of guessing and proceeding.
 
-### 5.1. Thử trên redis-cli
+### 5.1. Trying with redis-cli
 
-Lưu đoạn Lua trên vào file `acquire-lease.lua` tại môi trường thực hành rồi chạy:
+Save the Lua snippet above to `acquire-lease.lua` in your practice environment and run:
 
 ```bash
 redis-cli --eval acquire-lease.lua \
@@ -226,41 +226,41 @@ redis-cli PTTL 'jobs:{report-42}:lease'
 redis-cli GET 'jobs:{report-42}:fence-seq'
 ```
 
-Dấu phẩy trong cú pháp `--eval` ngăn cách danh sách key với `ARGV`. Để thấy fence tăng, release bằng script an toàn ở mục 4 hoặc đợi TTL hết hạn, sau đó acquire với **UUID khác**. Không thử kiểu treo process hoặc xóa lock của dịch vụ production.
+The comma in `--eval` separates keys from `ARGV`. To watch the fence increment, release with the safe script from section 4 or wait for TTL expiry, then acquire with a **different UUID**. Never test by pausing processes or deleting locks of production services.
 
-### 5.2. Giới hạn đặc biệt của Redis INCR khi failover
+### 5.2. Special Limitation of Redis INCR During Failover
 
-Một câu trả lời **không đầy đủ** thường là: “`INCR` tăng dần, nên fencing token luôn đơn điệu.” Điều này chỉ đúng trong phạm vi state nhất quán của Redis primary đang xử lý. Khi Redis dùng **replication bất đồng bộ**, có thể xảy ra:
+An **incomplete** answer often claims: "`INCR` increments monotonically, so fencing tokens are always monotonic." That is true only within the consistent state of the executing Redis primary. Under **asynchronous replication**, this can occur:
 
 ```text
 Primary P:  fence-seq = 100
-W1 acquire → INCR trả 101, tác dụng đã ghi sang SQL
-P mất kết nối trước khi replica R nhận được 101
-R được promote nhưng fence-seq vẫn là 100
-W2 acquire → INCR cũng trả 101
+W1 acquires → INCR returns 101, side effect written to SQL
+P loses connectivity before replica R receives 101
+R is promoted, still holding fence-seq = 100
+W2 acquires → INCR also returns 101
 ```
 
-Khi đó, hai lần acquire khác nhau có thể mang **cùng fencing token**. Tình huống tương tự có thể xuất hiện khi restore snapshot cũ, dữ liệu sequence bị eviction hoặc reset, hay replication chưa bảo toàn phần ghi cuối.
+Two distinct acquisitions can receive **the same fencing token**. Similar situations arise when restoring an older snapshot, when sequence keys are evicted or reset, or when replication fails to preserve trailing writes.
 
-`WAIT` có thể yêu cầu replica xác nhận đã nhận một số lệnh ghi, nhưng **không** tự biến Redis replication/failover thành linearizable consensus hoặc bảo đảm mọi ghi sống sót qua mọi sự cố. Cấu hình AOF/RDB ảnh hưởng khả năng khôi phục nhưng không tự giải quyết bài toán cấp token có thứ tự tuyệt đối qua failover.
+`WAIT` can ask replicas to acknowledge receiving writes, yet **does not** turn Redis replication/failover into linearizable consensus or guarantee all writes survive every failure. AOF/RDB settings affect recoverability without solving absolute monotonic token issuance across failovers.
 
-Vì vậy, **Redis INCR + Lua là ví dụ phối hợp trong điều kiện Redis state không bị rollback**. Với dữ liệu quan trọng cần fence được công nhận nghiêm ngặt qua crash/failover, nên phát token từ nguồn **strongly consistent** như transaction SQL có khóa hàng/sequence phù hợp, hoặc hệ thống coordination có thứ tự revision và bảo đảm tương ứng; tài nguyên nhận ghi phải thực sự kiểm tra token đó.
+Therefore, **Redis INCR + Lua is an example of coordination assuming Redis state is not rolled back**. For critical data requiring strict monotonic fences across crashes/failovers, issue tokens from a **strongly consistent** source such as a SQL transaction with row locking/sequences, or a coordination system with ordered revisions and matching guarantees; the write target must actually check that token.
 
-## 6. Fencing chỉ an toàn khi tài nguyên đích chấp nhận và kiểm tra
+## 6. Fencing Is Only Safe When the Target Resource Accepts and Enforces It
 
-Có lease và token là bước đầu. Điều kiện quan trọng nhất là **nơi thực hiện tác dụng** phải từ chối thao tác lỗi thời.
+Having a lease and token is only step one. The crucial requirement is that **where the side effect happens** must reject stale operations.
 
-### 6.1. Hai cách nhìn đúng về guard
+### 6.1. Two Valid Ways to Frame the Guard
 
-**Cách A — cập nhật có điều kiện theo token lớn nhất đã áp dụng:** tài nguyên lưu `highest_fence`, mỗi mutation chỉ được thực hiện nếu token đến **không nhỏ hơn** watermark thích hợp. Việc so sánh và tác dụng phải **nguyên tử**, ví dụ trong cùng SQL statement/transaction. Nếu một worker đã áp dụng fence 102, write mang 101 sẽ bị chặn.
+**Approach A — conditional update by highest applied token:** the resource stores `highest_fence`, and each mutation executes only if the incoming token is **no smaller than** the appropriate watermark. Comparison and mutation must be **atomic**, e.g., in the same SQL statement/transaction. Once a worker applies fence 102, writes carrying 101 are blocked.
 
-**Cách B — đăng ký chủ sở hữu trước khi thực hiện công việc:** mỗi worker khi acquire phải **đăng ký token mới tại resource** và resource nâng `active_fence`. Sau đó, mọi mutation yêu cầu `active_fence = incomingFence`. Khi W2 đăng ký 102, W1 mang 101 bị chặn cho dù chưa có write kết quả nào từ W2. Cách B cho phép tạo một hàng rào rõ ràng **trước lúc W2 bắt đầu thao tác**.
+**Approach B — register ownership before starting work:** upon acquiring, each worker **registers its new token at the resource**, bumping `active_fence`. Thereafter, every mutation requires `active_fence = incomingFence`. Once W2 registers 102, W1 carrying 101 is blocked even before W2 writes any results. Approach B erects a clear barrier **before W2 starts work**.
 
-Lưu ý thời điểm: nếu W2 **vừa được Redis cấp lease** nhưng chưa đăng ký fence lên resource, W1 có thể còn ghi trước khi resource biết epoch mới. Với mục tiêu an toàn nghiêm ngặt ngay từ lúc quyền đổi chủ, cần làm thao tác đăng ký fence trở thành một phần của **giao thức cấp quyền có authority chung** hoặc bảo đảm mọi tác dụng đi qua một điểm chấp thuận token nhất quán. Không được hứa rằng Redis lease và SQL fence luôn đổi cùng một thời điểm khi chúng là hai hệ thống riêng.
+Timing note: if W2 **just received the Redis lease** but has not yet registered its fence at the resource, W1 can still write before the resource learns of the new epoch. When strict safety is required from the instant ownership changes, make fence registration part of **the shared authoritative grant protocol** or route all effects through a single consistent token-accepting gate. Never promise that a Redis lease and a SQL fence switch at the exact same instant when they are two separate systems.
 
-### 6.2. SQL guard theo cách B
+### 6.2. SQL Guard Following Approach B
 
-Giả sử `report_jobs` lưu kết quả nghiệp vụ:
+Suppose `report_jobs` stores business results:
 
 ```sql
 CREATE TABLE report_jobs (
@@ -271,19 +271,19 @@ CREATE TABLE report_jobs (
 );
 ```
 
-Khi W2 có fence 102 và trước khi làm việc, đăng ký epoch ở SQL:
+When W2 gets fence 102, before working it registers the epoch in SQL:
 
 ```sql
--- Chạy như một transaction SQL; tham số là giá trị thực tế.
+-- Run as a SQL transaction; parameters hold actual values.
 UPDATE report_jobs
 SET active_fence = :incoming_fence
 WHERE job_id = :job_id
   AND active_fence < :incoming_fence;
 ```
 
-Phải kiểm tra **số hàng được cập nhật**. Nếu bằng 0, incoming fence đã cũ, bằng hoặc nhỏ hơn guard, hoặc job không tồn tại; không được coi như đã đăng ký thành công. Một lần thử mới cần token mới; với chính sách retry idempotent token bằng nhau phải có cách nhận diện cùng holder an toàn, không đơn giản chấp nhận mọi token bằng nhau từ các holder khác.
+Always check **updated row count**. If 0, the incoming fence is stale (equal to or smaller than the guard), or the job does not exist; never treat it as registered. A fresh attempt needs a new token; idempotent retries with the same token require safely identifying the same holder rather than blindly accepting matching tokens from different holders.
 
-Sau đó, mọi ghi kết quả dùng đúng fence đã đăng ký:
+Afterward, all result writes enforce the registered fence:
 
 ```sql
 UPDATE report_jobs
@@ -293,45 +293,45 @@ WHERE job_id = :job_id
   AND active_fence = :worker_fence;
 ```
 
-Nếu W1 mang fence 101 trong khi `active_fence = 102`, câu `UPDATE` ảnh hưởng **0 hàng**; ứng dụng phải hiểu đó là **stale owner**, dừng công việc và không retry bằng cách bỏ điều kiện fence.
+If W1 presents fence 101 while `active_fence = 102`, the `UPDATE` affects **0 rows**; the application must recognize **stale owner**, halt work, and never retry by dropping the fence condition.
 
-Nếu thao tác gồm nhiều câu SQL hoặc thay đổi nhiều bảng, việc kiểm tra fence và **toàn bộ tác dụng** phải nằm trong **cùng transaction**, có khóa/cách ly thích hợp để guard không thay đổi giữa lúc kiểm tra và commit. Chỉ `SELECT active_fence` trước rồi ghi ở một transaction khác vẫn là race kiểu check-then-act.
+If the operation spans multiple SQL statements or tables, the fence check and **all effects** must execute in **the same transaction** with proper locking/isolation so the guard cannot change between check and commit. Running `SELECT active_fence` first and writing in a second transaction is still a check-then-act race.
 
-Có thể bổ sung `last_request_id` và uniqueness ở DB để ngăn một worker **cùng fence** apply một tác dụng hai lần; fencing không thay thế idempotency.
+You can also add `last_request_id` and uniqueness in the DB to prevent a worker **with the same fence** from applying an effect twice; fencing does not replace idempotency.
 
-### 6.3. Phát token từ SQL nếu yêu cầu bảo đảm nghiêm ngặt
+### 6.3. Issuing Tokens from SQL When Strict Guarantees Are Needed
 
-Một cách để tránh Redis sequence bị rollback là dùng chính SQL resource như **authority cho epoch**:
+One way to avoid Redis sequence rollbacks is using the SQL resource itself as **the epoch authority**:
 
 ```sql
--- Khi một owner mới được chấp thuận, cấp epoch từ SQL.
+-- When a new owner is admitted, issue epoch from SQL.
 UPDATE report_jobs
 SET active_fence = active_fence + 1
 WHERE job_id = :job_id
 RETURNING active_fence;
 ```
 
-Một transaction SQL tuần tự hóa update trên cùng hàng và tăng epoch có thứ tự theo authority này. Worker phải có Redis lease hoặc qua quy trình tranh quyền phù hợp **trước** khi xin epoch; sau khi có epoch, nó thực hiện mọi mutation bằng điều kiện `active_fence = :epoch`. Nếu worker không giữ được Redis lease nhưng vẫn có quyền xin epoch, có thể chặn worker hợp lệ khác gây gián đoạn; vì vậy cần kiểm soát luồng cấp quyền và **quyền gọi** SQL authority, không chỉ tạo sequence rồi xem như an toàn toàn hệ thống.
+A SQL transaction serializes updates on the same row and increments epochs in authoritative order. Workers must hold a Redis lease or pass appropriate contention control **before** requesting an epoch; once issued, all mutations enforce `active_fence = :epoch`. If a worker without a Redis lease could freely request epochs, it could disrupt valid workers; control authorization and **who may invoke** the SQL authority rather than creating a sequence and assuming system-wide safety.
 
-Với bài toán đòi hỏi bảo đảm mạnh ở cả việc cấp quyền và thứ tự ghi, thiết kế **lease/epoch cùng tại một hệ thống điều phối nhất quán** (SQL row transaction, etcd, ZooKeeper theo semantics được hỗ trợ) thường dễ lập luận hơn việc phối hợp hai nguồn trạng thái độc lập. Nếu SQL đã quyết định ai được ghi, Redis lease có thể chỉ đóng vai trò giảm công việc trùng, không được coi là nguồn an toàn cuối.
+For problems needing strong guarantees on both granting permission and write ordering, keeping **lease/epoch together in one consistent coordinator** (SQL row transactions, etcd, or ZooKeeper per supported semantics) is usually easier to reason about than coordinating two independent state stores. Once SQL arbitrates write authority, a Redis lease merely cuts duplicate work and must never be treated as the final safety authority.
 
-### 6.4. Bảo vệ được và không bảo vệ được những tác dụng nào?
+### 6.4. Which Effects Can and Cannot Be Protected?
 
-| Tác dụng | Cách thực thi fencing | Khó khăn |
+| Side Effect | How to Enforce Fencing | Challenges |
 | --- | --- | --- |
-| Cập nhật SQL record | `UPDATE ... WHERE active_fence = :fence` trong transaction | Kiểm tra row count và cạnh tranh cùng row |
-| Cập nhật Redis String/Hash cùng slot | Lua so sánh watermark và mutation nguyên tử | Failover, eviction, token authority vẫn là rủi ro |
-| Ghi object storage có version | Dịch vụ lưu trữ phải hỗ trợ điều kiện CAS/version hoặc manifest guard nhất quán | Một PUT không điều kiện có thể ghi đè kết quả mới |
-| Gửi lệnh đến dịch vụ khác | Dịch vụ đích nhận, lưu và kiểm tra fencing token | Không thể bảo vệ nếu API đích không hỗ trợ |
-| Gửi email hoặc tác động vật lý | Thường cần outbox, idempotency và protocol nghiệp vụ riêng | Không thể “thu hồi” tác dụng đã xảy ra |
+| Updating a SQL record | `UPDATE ... WHERE active_fence = :fence` in transaction | Must check row count and row contention |
+| Updating same-slot Redis String/Hash | Lua comparing watermark and mutating atomically | Failover, eviction, and token authority remain risks |
+| Writing versioned object storage | Storage must support CAS/version conditions or consistent manifest guards | Unconditional PUTs can overwrite newer results |
+| Sending commands to another service | Target service receives, persists, and checks fencing token | Unenforceable if target API lacks support |
+| Sending emails or physical actions | Usually needs outbox, idempotency, and dedicated business workflows | Already-triggered effects cannot be "recalled" |
 
-Nếu resource không hỗ trợ từ chối thao tác lỗi thời, **chỉ thêm fencing token vào log hoặc payload không có tác dụng bảo vệ**. Với external API không kiểm soát được, cần xem xét idempotency key do bên nhận hỗ trợ, trạng thái giao dịch nghiệp vụ và quy trình bù trừ.
+If a resource cannot reject stale requests, **merely logging or attaching a fencing token to payloads adds zero protection**. For external APIs outside your control, rely on receiver-supported idempotency keys, transactional state tracking, and compensation workflows.
 
-## 7. Java với Spring Data Redis: cấp và quản lý lease
+## 7. Java with Spring Data Redis: Issuing and Managing Leases
 
-Đoạn mã dưới đây dùng `StringRedisTemplate` và `DefaultRedisScript` để gọi các Lua script acquire/renew/release. Cấu hình Redis Cluster/Sentinel, TLS/ACL, timeout và Spring transaction manager tùy môi trường. Đây là ví dụ Java 17+ về **phối hợp**; nguồn fence Redis có giới hạn failover đã nêu ở mục 5.2.
+The snippet below uses `StringRedisTemplate` and `DefaultRedisScript` to invoke acquire/renew/release Lua scripts. Redis Cluster/Sentinel, TLS/ACL, timeouts, and Spring transaction managers depend on the environment. This is a Java 17+ **coordination** example; Redis-sourced fences carry the failover limits discussed in section 5.2.
 
-### 7.1. Service lease tối giản
+### 7.1. Minimal Lease Service
 
 ```java
 import java.util.List;
@@ -403,7 +403,7 @@ public class RedisLeaseService {
     public record Lease(String resourceId, String owner, long fence) { }
 
     private static String holderKey(String resourceId) {
-        // resourceId phải được xác thực/chuẩn hóa; hash tag dùng cho cùng resource.
+        // resourceId must be validated/normalized; hash tag targets same resource.
         return "jobs:{" + resourceId + "}:lease";
     }
 
@@ -450,19 +450,19 @@ public class RedisLeaseService {
 }
 ```
 
-Trong Spring Data Redis, `RedisScript` có thể sử dụng cơ chế cache script SHA/fallback của client phù hợp. Chạy qua Redis Cluster phải khai báo mọi key của script trong `KEYS` và đặt chúng cùng hash slot. Dữ liệu kết quả từ Lua được đọc dưới dạng Redis reply; cấu hình serializer/result type phải phù hợp dự án.
+In Spring Data Redis, `RedisScript` leverages the client's SHA script caching and fallback mechanisms. When running through Redis Cluster, pass all script keys via `KEYS` and place them in the same hash slot. Lua replies are parsed according to the configured serializer and result type for the project.
 
-Mẫu không có scheduler heartbeat, retry policy, cảnh báo hoặc kiểm tra độ lớn fence. Một service production cần thêm những phần đó; **không** diễn giải mã mẫu thành một distributed lock cung cấp an toàn tuyệt đối khi Redis failover.
+This minimal sample omits a heartbeat scheduler, retry policy, alerts, or fence-magnitude checks. Production services must add those—and **never** present this sample code as a distributed lock guaranteeing absolute safety across Redis failovers.
 
-### 7.2. Điều phối công việc với resource guard
+### 7.2. Coordinating Work with a Resource Guard
 
-Ví dụ cấu trúc điều phối (pseudocode Java nhằm làm rõ trình tự; `reportRepository` phải thực thi guard trong SQL như mục 6):
+Coordinating workflow (Java pseudocode illustrating the sequence; `reportRepository` must enforce the SQL guard as in section 6):
 
 ```java
 void runReport(String reportId) {
     var maybeLease = leaseService.acquire(reportId);
     if (maybeLease.isEmpty()) {
-        return; // một worker khác đang làm; retry theo lịch riêng
+        return; // another worker is working; retry per schedule
     }
 
     var lease = maybeLease.get();
@@ -472,7 +472,7 @@ void runReport(String reportId) {
         ); // UPDATE ... WHERE active_fence < incoming_fence
 
         if (!registered) {
-            return; // không được phép ghi vì fence không còn hợp lệ
+            return; // not allowed to write because fence is no longer valid
         }
 
         while (hasNextChunk(reportId)) {
@@ -483,7 +483,7 @@ void runReport(String reportId) {
             var chunk = computeNextChunk(reportId);
             boolean written = reportRepository.writeChunkIfFenceMatches(
                 reportId, lease.fence(), chunk
-            ); // SQL guard và write cùng transaction
+            ); // SQL guard and write in the same transaction
 
             if (!written) {
                 throw new StaleWorkerException();
@@ -493,145 +493,145 @@ void runReport(String reportId) {
         try {
             leaseService.release(lease);
         } catch (Exception e) {
-            // Ghi metric/cảnh báo. TTL vẫn dọn lease nếu process không release được.
+            // Emit metric/alert. TTL still cleans lease if release fails.
             log.warn("Lease release failed for {}", reportId, e);
         }
     }
 }
 ```
 
-**Điểm quan trọng trong review:** `computeNextChunk` có thể mất nhiều thời gian hoặc bị treo **sau khi renew**. Không thể dùng kiểm tra renew ngay trước compute để bảo đảm quyền vẫn còn lúc ghi; `writeChunkIfFenceMatches` phải kiểm tra fence **ở ngay tài nguyên SQL**. Nếu Redis timeout trong renew, xử lý lỗi thành nhánh dừng; không giữ làm việc trong trạng thái không biết còn lease hay không.
+**Important review point:** `computeNextChunk` can take a long time or stall **after renewing**. Checking renew right before computing does not guarantee permission still holds at write time; `writeChunkIfFenceMatches` must verify the fence **right at the SQL resource**. If Redis times out on renew, halt rather than continuing work while lease ownership is unknown.
 
-Khi resource dùng **SQL-generated fence** đáng tin hơn, thay `lease.fence()` ở trên bằng epoch đã được cấp và lưu trong SQL authority. Redis vẫn có thể điều phối ai được ưu tiên bắt đầu, trong khi SQL bảo đảm stale owner không ghi đè. Nếu nhiều worker viết các chunk song song với **cùng fence**, cũng cần idempotency và thứ tự chunk; fencing chỉ xác định epoch, không tự xác định thứ tự mọi thao tác bên trong epoch.
+When using a more reliable **SQL-generated fence**, replace `lease.fence()` above with the epoch issued and stored by the SQL authority. Redis still coordinates who starts first, while SQL blocks stale owners from overwriting. If multiple threads write chunks in parallel under **the same fence**, also enforce idempotency and chunk ordering; fencing only orders epochs, not individual operations inside an epoch.
 
-## 8. Những giới hạn an toàn không được che giấu
+## 8. Safety Limits That Must Never Be Hidden
 
-### 8.1. Redis lock chỉ bảo đảm trên trạng thái mà node hiện thấy
+### 8.1. A Redis Lock Only Guarantees Against the Node's Current State
 
-Một Redis primary đơn lẻ có thể xử lý `SET NX PX`/Lua nguyên tử. Nhưng failover có replication bất đồng bộ khiến lock của holder cũ chưa được sao chép sang replica. Replica thành primary có thể cấp lock khác dù W1 vẫn đang chạy. Vậy đã có thể có **hai worker tưởng mình giữ lease**.
+A single Redis primary executes `SET NX PX`/Lua atomically. Yet failover with asynchronous replication can leave an old holder's lock unreplicated on the promoted replica. The new primary can grant another lock while W1 is still running—so **two workers can simultaneously think they hold the lease**.
 
-Không thể suy ra “không bao giờ có hai holder” chỉ từ việc dùng Redis Cluster/Sentinel. Cũng không nên xem Redis persistence là giao thức consensus. Muốn giới hạn tác dụng sai, nguồn dữ liệu đích phải kiểm tra fence; muốn phát token không quay lui, cần authority đủ mạnh như đã bàn.
+You cannot deduce "there will never be two holders" merely from using Redis Cluster or Sentinel. Nor is Redis persistence a consensus protocol. To bound bad writes, the target store must enforce fencing; to issue non-regressing tokens, use a sufficiently strong authority as discussed.
 
-### 8.2. Clock, TTL và sự tạm dừng của tiến trình
+### 8.2. Clocks, TTL, and Process Pauses
 
-- Redis tính hết hạn key trên đồng hồ máy chủ. Đồng bộ thời gian và thay đổi clock của hạ tầng có thể ảnh hưởng hành vi TTL.
-- Một worker có thể bị GC pause, container freeze, debugger pause hoặc network partition lâu hơn TTL.
-- `PTTL` trả thời gian còn lại **ở thời điểm Redis xử lý lệnh**, không phải cam kết thời gian tối thiểu cho mọi code Java chạy sau đó.
-- Renew thành công không biến tất cả network request đang bay thành atomic, và không buộc resource ngoài Redis biết trạng thái lease.
-- Một timer heartbeat có thể trễ hoặc không chạy khi CPU/GC bị chặn; không dùng tín hiệu “thread còn sống” thay cho fencing.
+- Redis expires keys using the host server's clock. Time sync and infrastructure clock adjustments can affect TTL behavior.
+- A worker can experience a GC pause, container freeze, debugger pause, or network partition longer than TTL.
+- `PTTL` returns remaining time **when Redis processed the command**, not a minimum time guarantee for Java code running afterward.
+- Successful renewal does not make all in-flight network requests atomic, nor inform external resources of lease status.
+- A heartbeat timer can slip or halt when CPU/GC stalls; never treat "thread alive" signals as a substitute for fencing.
 
-### 8.3. Điều kiện đủ để từ chối stale worker
+### 8.3. Sufficient Conditions to Reject a Stale Worker
 
-Một cơ chế fencing hữu ích cần cùng lúc:
+Effective fencing requires all of the following simultaneously:
 
-1. Token mới **lớn hơn** token cũ theo một authority không thể tự ý quay lui.
-2. Mọi thao tác ghi quan trọng **mang token**.
-3. Tài nguyên đích **lưu và kiểm tra token** với chính tác dụng ghi một cách nguyên tử.
-4. Giá trị guard tại tài nguyên đích đủ bền vững, không tự reset/evict gây chấp nhận lại token cũ.
-5. Luồng cấp quyền và đăng ký fence có thứ tự rõ, xác định chính xác lúc nào holder mới có quyền tạo tác dụng.
-6. Nếu tác dụng có thể bị gửi lặp, có cơ chế **idempotency** tương ứng.
+1. New tokens are **strictly greater** than old tokens from an authority that cannot arbitrarily roll back.
+2. Every critical write **carries the token**.
+3. The target resource **persists and checks the token** atomically with the write itself.
+4. The guard value at the target resource is durable enough not to reset/evict and re-accept old tokens.
+5. Granting permission and registering the fence follow a clear order defining exactly when a new holder may mutate.
+6. If effects can be resent, an **idempotency** mechanism handles duplicates.
 
-Thiếu một trong những điều kiện trên, hệ thống có thể có fencing “trên giấy” nhưng vẫn bị stale write.
+Missing any one of these leaves you with "paper fencing" that still suffers stale writes.
 
-### 8.4. Có nên dùng Redlock?
+### 8.4. Should You Use Redlock?
 
-Redlock là một thiết kế tìm cách giành lock trên **nhiều Redis instance độc lập** theo quorum trong một khoảng thời gian. Nó khác với một key `SET NX PX` trên Redis primary có replica. Khi đánh giá Redlock cần nêu rõ giả định timing, clock, sự cố mạng, quorum và nguồn token. **Ngay cả khi cơ chế lease được cải thiện**, một tiến trình bị treo quá hạn rồi tỉnh lại vẫn có thể gửi tác dụng cũ. Do đó, không bỏ qua resource fencing/consistency contract chỉ vì sử dụng một thuật toán lock phức tạp hơn.
+Redlock tries to acquire locks across **multiple independent Redis instances** by quorum within a bounded interval. It differs from a single `SET NX PX` key on a primary with replicas. Evaluating Redlock requires stating assumptions about timing, clocks, network faults, quorum, and token sources. **Even with an improved lease mechanism**, a process paused past expiry can still send stale writes. Therefore, never skip resource fencing or consistency contracts merely because you adopted a more complex locking algorithm.
 
-Với nhiệm vụ ít hậu quả như tránh chạy hai lần một báo cáo có thể tái tạo, Redis lease best-effort có thể phù hợp. Với thay đổi tài chính, inventory quan trọng hoặc thao tác không thể hoàn tác, ưu tiên authority nhất quán và giao dịch nghiệp vụ có kiểm tra điều kiện ở đích.
+For low-impact tasks like avoiding duplicate runs of a regenerable report, best-effort Redis leases can fit well. For financial changes, critical inventory, or irreversible actions, prefer consistent authorities and conditional business transactions at the target.
 
-## 9. Ma trận sự cố cần diễn tập
+## 9. Failure Matrix to Drill
 
-| Tình huống | Cách dựng trong staging | Kết quả an toàn mong đợi |
+| Scenario | How to Stage | Expected Safe Outcome |
 | --- | --- | --- |
-| Hai instance acquire đồng thời | 100 request cùng một resource | Trong primary ổn định, chỉ một acquire thành công ở một thời điểm |
-| Lease holder chết | Kill worker, không release | Lease hết TTL; worker khác có thể acquire |
-| GC pause lâu hơn TTL | Dừng W1 sau acquire, đợi W2 acquire/ghi rồi tiếp tục W1 | W1 bị resource guard từ chối; không ghi đè kết quả mới |
-| W1 release muộn | W2 đã nhận lease mới | Script release W1 trả 0; lease W2 còn nguyên |
-| W1 renew muộn | W2 đã nhận lease mới | Script renew W1 trả 0; không kéo dài lease W2 |
-| Network timeout sau acquire | Cho Redis xử lý lệnh nhưng ngắt response | Client không tự cho rằng acquire thất bại hoặc thành công; có recovery policy |
-| Timeout khi renew | Ngắt socket trong lúc heartbeat | Dừng ghi mới khi trạng thái không chắc chắn; guard vẫn bảo vệ |
-| Worker sống nhưng xử lý rất chậm | CPU throttling/long computation | Renewal và progress được giám sát riêng; stale work vẫn bị fence |
-| Failover replica chưa nhận lock | Dựng failover trong môi trường cho phép | Phát hiện có thể mất lock/fence; resource guard ngăn ghi cũ theo authority mạnh |
-| Redis INCR bị rollback | Khôi phục snapshot sequence cũ trong lab | Không coi token Redis là thứ tự tuyệt đối; authority đích từ chối token lặp/cũ |
-| Tài nguyên không kiểm tra fence | Bỏ `WHERE active_fence = ...` trong lab | Tái hiện được stale overwrite, chứng minh thiếu guard |
-| SQL transaction kéo dài | W1 giữ transaction, W2 đăng ký fence | Guard/row lock tạo thứ tự xác định, không có check-then-act ngoài transaction |
-| Duplicate request | Gửi lại cùng chunk/event | Fencing không đủ; cần request ID/unique constraint để tránh tác dụng trùng |
-| Redis eviction sequence hoặc lease | Tạo áp lực bộ nhớ trong lab | Nhận diện mất tính đúng; không cấp token reset mà không được bảo vệ |
-| External side effect | Mô phỏng gửi message/email/HTTP | Có idempotency hoặc cơ chế sink guard; không dựa vào TTL để thu hồi tác dụng |
+| Two instances acquire concurrently | 100 requests on one resource | On a healthy primary, only one acquisition succeeds at a time |
+| Lease holder dies | Kill worker without releasing | Lease expires via TTL; another worker can acquire |
+| GC pause longer than TTL | Pause W1 after acquire, let W2 acquire/write, then resume W1 | W1 is rejected by resource guard; does not overwrite newer results |
+| W1 releases late | W2 already holds new lease | W1's release script returns 0; W2's lease stays intact |
+| W1 renews late | W2 already holds new lease | W1's renew script returns 0; W2's lease is not extended |
+| Network timeout after acquire | Let Redis run command but drop reply | Client neither assumes success nor failure; runs recovery policy |
+| Timeout during renew | Drop socket during heartbeat | Stops new writes when uncertain; guard still protects |
+| Alive but very slow worker | CPU throttling / long computation | Renewals and progress monitored separately; stale work still fenced |
+| Failover before replica gets lock | Trigger failover in allowed test env | Detect possible lock/fence loss; resource guard with strong authority blocks stale writes |
+| Redis `INCR` rolls back | Restore older sequence snapshot in lab | Never treat Redis token as absolute order; target authority blocks repeated/stale tokens |
+| Target does not check fence | Drop `WHERE active_fence = ...` in lab | Reproduces stale overwrite, proving missing guard |
+| Long-running SQL transaction | W1 holds transaction while W2 registers fence | Guard/row lock enforces deterministic ordering with no check-then-act outside transaction |
+| Duplicate request | Resend same chunk/event | Fencing alone is insufficient; request ID / unique constraint prevents duplicate effect |
+| Redis evicts sequence or lease | Apply memory pressure in lab | Detects loss of correctness; never issues reset tokens unprotected |
+| External side effect | Simulate sending message/email/HTTP | Idempotency or sink guard applied; never rely on TTL to retract effects |
 
-### 9.1. Những metric cần quan sát
+### 9.1. Metrics to Observe
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| `lease_acquire_success_total` / `lease_acquire_busy_total` | Mức tranh chấp theo resource/policy |
-| `lease_acquire_latency_seconds` | Độ trễ Redis trên đường cấp quyền |
-| `lease_renew_failure_total` | Worker mất quyền hoặc Redis lỗi |
-| `lease_expired_while_working_total` | Công việc vượt dự kiến hoặc heartbeat ngừng |
-| `lease_release_mismatch_total` | Cố release nhưng owner token không còn khớp |
-| `fence_register_rejected_total` | Token cũ/không hợp lệ bị DB guard từ chối |
-| `fence_write_rejected_total` | Stale worker cố ghi; cảnh báo dữ liệu cần quan sát |
-| `fence_duplicate_or_regressed_total` | Token nguồn có dấu hiệu rollback/trùng |
-| `worker_progress_age_seconds` | Worker còn giữ lease nhưng công việc không tiến triển |
-| `job_duplicate_effect_total` | Tác dụng bị áp dụng lặp; cần idempotency |
-| Redis `INFO replication` / `INFO persistence` | Tình trạng replication, lưu bền và failover |
-| JVM GC pause / thread scheduling delay | Nguyên nhân worker bỏ lỡ nhịp renew |
+| `lease_acquire_success_total` / `lease_acquire_busy_total` | Contention level per resource/policy |
+| `lease_acquire_latency_seconds` | Redis latency on the grant path |
+| `lease_renew_failure_total` | Worker lost ownership or Redis errored |
+| `lease_expired_while_working_total` | Work overran expectations or heartbeats stopped |
+| `lease_release_mismatch_total` | Attempted release when owner token no longer matched |
+| `fence_register_rejected_total` | Stale/invalid tokens rejected by DB guard |
+| `fence_write_rejected_total` | Stale workers attempting writes; key alert signal |
+| `fence_duplicate_or_regressed_total` | Signs of source token rollback or repetition |
+| `worker_progress_age_seconds` | Worker holds lease without making progress |
+| `job_duplicate_effect_total` | Effects applied twice; indicates missing idempotency |
+| Redis `INFO replication` / `INFO persistence` | Replication, durability, and failover health |
+| JVM GC pause / thread scheduling delay | Root cause of missed renewal intervals |
 
-Giá trị p99 của GC pause, network latency và thời gian xử lý chunk phải được đo. Không dùng một quy tắc “TTL 30 giây là luôn an toàn” cho mọi workload. Nếu cần cảnh báo về việc còn nhiều holder tưởng mình có quyền, kết hợp Redis log với **row guard SQL** và trace ID.
+Measure p99 GC pauses, network latency, and chunk processing times. Never assume "a 30-second TTL is always safe" across every workload. To alert when multiple holders believe they own a resource, combine Redis logs with **SQL row guards** and trace IDs.
 
-## 10. Bài thực hành: hai worker tái tạo cùng một báo cáo
+## 10. Hands-On Lab: Two Workers Rebuilding the Same Report
 
-**Bối cảnh:** Hai instance Java W1/W2 cùng muốn tạo `report-42`. Redis cung cấp một lease 30 giây; SQL lưu `report_jobs(job_id, active_fence, report_json)`. Mỗi worker có owner UUID riêng. Bản demo đầu tiên dùng Redis `INCR` cho fence trong môi trường ổn định; sau đó đánh giá giới hạn qua failover và phương án chuyển token authority sang SQL.
+**Context:** Two Java instances W1/W2 both want to generate `report-42`. Redis provides a 30-second lease; SQL stores `report_jobs(job_id, active_fence, report_json)`. Each worker generates its own owner UUID. Version one uses Redis `INCR` for fences in a stable environment; then evaluate failover limits and migrating token authority to SQL.
 
-### Phần A — Tái hiện lỗi stale worker
+### Part A — Reproducing the Stale-Worker Bug
 
-1. Viết hai worker tranh `SET lease NX PX` và cùng có khả năng tạo report JSON khác nhau.
-2. Cho W1 acquire rồi **tạm dừng** trước lúc ghi SQL lâu hơn TTL.
-3. Cho W2 acquire, tạo báo cáo mới và ghi SQL.
-4. Cho W1 tỉnh lại và ghi không có guard. Quan sát W1 có thể ghi đè kết quả W2.
-5. Giải thích tại sao `GET lease` trước khi ghi và `DEL` cuối cùng vẫn không loại bỏ race này.
+1. Write two workers contending via `SET lease NX PX`, each producing different report JSON.
+2. Have W1 acquire, then **pause** before the SQL write for longer than TTL.
+3. Have W2 acquire, generate a new report, and write to SQL.
+4. Resume W1 and write without a guard. Observe W1 overwriting W2's result.
+5. Explain why running `GET lease` before writing and `DEL` at the end still fails to eliminate this race.
 
-### Phần B — Áp dụng fencing
+### Part B — Applying Fencing
 
-6. Thay acquire bằng Lua ở mục 5 để cấp owner UUID và fence tăng. Tạo bảng SQL guard.
-7. Đăng ký fence ở SQL trước khi worker bắt đầu tạo tác dụng; yêu cầu mọi write đi qua điều kiện `active_fence = :fence`.
-8. Lặp lại lịch W1 treo → W2 acquire/đăng ký/ghi → W1 tỉnh. **W1 phải bị từ chối** và không thay đổi báo cáo mới.
-9. Thử release và renew muộn từ W1; bảo đảm không xóa/gia hạn lease W2.
-10. Gửi cùng request/chunk hai lần trong một epoch; xác định nơi cần idempotency thêm vì fencing chưa giải quyết ghi trùng.
+6. Replace acquire with the Lua script from section 5 to issue owner UUID and increasing fences. Create the guarded SQL table.
+7. Register the fence in SQL before workers begin producing effects; require every write to pass `active_fence = :fence`.
+8. Repeat the schedule W1 stalls → W2 acquires/registers/writes → W1 wakes up. **W1 must be rejected** without altering the newer report.
+9. Have W1 attempt late release and renewal; ensure W2's lease is neither deleted nor extended.
+10. Submit the same request/chunk twice within one epoch; identify where extra idempotency is required since fencing does not stop same-epoch duplicate writes.
 
-### Phần C — Hỏng hóc và đánh giá giới hạn
+### Part C — Failures and Evaluating Limits
 
-11. Mô phỏng mất response acquire và renew; xây timeout, retry/backoff, cảnh báo và điều kiện dừng.
-12. Diễn tập failover/restore với Redis sequence trong staging để thấy giả định cấp token đơn điệu không còn đúng.
-13. Chuyển sang cấp epoch tại SQL (hoặc authority nhất quán phù hợp), thử lại W1/W2 và đo số lần guard từ chối.
-14. Kiểm tra một tác dụng ngoài SQL (mock HTTP API) không hiểu fencing token; mô tả idempotency hoặc hợp đồng API đích phải bổ sung.
-15. Ghi lại TTL, khoảng renew, GC pause, thời điểm key hết hạn, thứ tự fence và bản ghi SQL trước/sau.
+11. Simulate dropped acquire and renew replies; implement timeouts, retry/backoff, alerts, and stop conditions.
+12. Rehearse failover/restore with the Redis sequence in staging to see why monotonic issuance no longer holds.
+13. Switch epoch generation to SQL (or an appropriate consistent authority), rerun W1/W2, and count guard rejections.
+14. Test a non-SQL side effect (mock HTTP API) that ignores fencing tokens; describe the idempotency or target API contract required.
+15. Record TTL, renewal intervals, GC pauses, key expiry times, fence order, and before/after SQL rows.
 
-**Tiêu chí đạt:** nắm rõ khác nhau giữa owner UUID và fencing token; release/renew kiểm tra owner nguyên tử; nhận diện được stale worker sau TTL; resource guard chặn ghi mang fence cũ; giải thích được tại sao Redis `INCR` có thể không giữ thứ tự qua failover; có kế hoạch cho timeout không chắc chắn, idempotency và tác dụng ngoài DB.
+**Pass criteria:** clear distinction between owner UUID and fencing token; release/renew verify owners atomically; stale worker detected past TTL; resource guard rejects writes with stale fences; able to explain why Redis `INCR` can lose ordering across failover; has a plan for uncertain timeouts, idempotency, and external side effects.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Vì sao Redis có TTL không thể tự dừng một Java thread bị treo?
-2. Owner UUID dùng để làm gì? Vì sao nó không thay thế fencing token?
-3. Tại sao `GET` rồi `DEL` trong hai lệnh riêng có thể xóa lease của holder mới?
-4. Nếu W1 kiểm tra lease hợp lệ ngay trước khi gửi SQL, có đủ an toàn không?
-5. Fencing token mới có tác dụng khi nào và **ai** phải kiểm tra nó?
-6. Nếu W2 vừa được Redis cấp token 102 nhưng chưa đăng ký lên SQL, W1 có thể còn làm gì?
-7. Với `WHERE active_fence = :fence`, vì sao phải kiểm tra và ghi trong cùng transaction?
-8. Làm sao Redis replica bị promote có thể cấp lại token đã từng được primary cũ cấp?
-9. Nếu external API chỉ có `POST send-email` không hỗ trợ idempotency/fence, Redis lease có thể hứa “email chỉ được gửi một lần” không?
-10. Lý do gì khiến `WAIT` và AOF không tự biến Redis thành hệ thống consensus?
-11. Nếu renewal thành công nhưng worker không còn tiến triển, hệ thống cần metric gì?
-12. Trường hợp nào Redis lease best-effort chấp nhận được, trường hợp nào cần authority mạnh hơn?
+1. Why can a Redis TTL not automatically stop a stalled Java thread?
+2. What is an owner UUID for? Why cannot it replace a fencing token?
+3. Why can separate `GET` then `DEL` commands delete the new holder's lease?
+4. If W1 verifies its lease is valid right before sending SQL, is that safe enough?
+5. When does a new fencing token take effect, and **who** must check it?
+6. If Redis just issued token 102 to W2, who has not yet registered it in SQL, what can W1 still do?
+7. With `WHERE active_fence = :fence`, why must the check and write share the same transaction?
+8. How can a promoted Redis replica reissue a token already issued by the old primary?
+9. If an external API only exposes `POST send-email` without idempotency/fencing, can a Redis lease promise "the email is sent only once"?
+10. Why do `WAIT` and AOF not automatically turn Redis into a consensus system?
+11. If renewals succeed yet the worker stops progressing, what metric does the system need?
+12. When is a best-effort Redis lease acceptable, and when is a stronger authority required?
 
-## Tài liệu tham khảo
+## References
 
-- [Redis — Distributed locks with Redis](https://redis.io/docs/latest/develop/use/patterns/distributed-locks/): owner token, `SET NX PX`, release bằng Lua và mô hình Redlock.
-- [Redis — SET](https://redis.io/docs/latest/commands/set/): tạo key với `NX` và `PX`.
-- [Redis — EVAL](https://redis.io/docs/latest/commands/eval/): thực thi Lua script trên server, khai báo `KEYS`.
-- [Redis — PEXPIRE](https://redis.io/docs/latest/commands/pexpire/) và [PTTL](https://redis.io/docs/latest/commands/pttl/): gia hạn và quan sát TTL.
-- [Redis — INCR](https://redis.io/docs/latest/commands/incr/): tăng số nguyên trên key Redis.
-- [Redis — Replication](https://redis.io/docs/latest/operate/oss_and_stack/management/replication/): sao chép bất đồng bộ, failover và giới hạn bảo đảm.
-- [Redis — WAIT](https://redis.io/docs/latest/commands/wait/): chờ xác nhận replication mà không thay thế giao thức nhất quán mạnh.
-- [Redis — Redis Cluster specification](https://redis.io/docs/latest/operate/oss_and_stack/reference/cluster-spec/): hash slot, hash tag và giới hạn multi-key.
-- [Spring Data Redis — Scripting](https://docs.spring.io/spring-data/redis/reference/redis/scripting.html): `RedisScript` và thực thi Lua qua Java.
-- [PostgreSQL — UPDATE](https://www.postgresql.org/docs/current/sql-update.html): cập nhật có điều kiện và row count để enforce fence.
+- [Redis — Distributed locks with Redis](https://redis.io/docs/latest/develop/use/patterns/distributed-locks/): owner tokens, `SET NX PX`, Lua release, and the Redlock model.
+- [Redis — SET](https://redis.io/docs/latest/commands/set/): creating keys with `NX` and `PX`.
+- [Redis — EVAL](https://redis.io/docs/latest/commands/eval/): executing Lua scripts on the server and declaring `KEYS`.
+- [Redis — PEXPIRE](https://redis.io/docs/latest/commands/pexpire/) and [PTTL](https://redis.io/docs/latest/commands/pttl/): renewing and inspecting TTLs.
+- [Redis — INCR](https://redis.io/docs/latest/commands/incr/): incrementing integers on Redis keys.
+- [Redis — Replication](https://redis.io/docs/latest/operate/oss_and_stack/management/replication/): asynchronous replication, failover, and guarantee bounds.
+- [Redis — WAIT](https://redis.io/docs/latest/commands/wait/): waiting for replication ACKs without replacing strong consistency protocols.
+- [Redis — Redis Cluster specification](https://redis.io/docs/latest/operate/oss_and_stack/reference/cluster-spec/): hash slots, hash tags, and multi-key constraints.
+- [Spring Data Redis — Scripting](https://docs.spring.io/spring-data/redis/reference/redis/scripting.html): `RedisScript` and executing Lua from Java.
+- [PostgreSQL — UPDATE](https://www.postgresql.org/docs/current/sql-update.html): conditional updates and row counts to enforce fences.

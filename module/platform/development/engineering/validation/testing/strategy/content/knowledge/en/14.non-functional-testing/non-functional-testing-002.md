@@ -1,362 +1,362 @@
-# Chọn mô hình tải và dữ liệu phù hợp với nhu cầu sử dụng
+# Choosing Load Models and Data Matched to Usage Needs
 
-Một bài kiểm thử hiệu năng chỉ có ý nghĩa khi tải tạo ra gần với cách hệ thống được sử dụng và dữ liệu phản ánh được những đặc điểm ảnh hưởng đến xử lý. Chạy hàng nghìn yêu cầu giống hệt nhau trên một bộ dữ liệu nhỏ có thể tạo ra con số thông lượng đẹp, nhưng không cho biết hệ thống sẽ hoạt động thế nào khi nhiều người dùng thực hiện các hành trình khác nhau, dữ liệu tăng lên, có giờ cao điểm hoặc một số bản ghi được truy cập thường xuyên hơn phần còn lại.
+A performance test is only meaningful when the generated load closely matches how the system is used and the data reflects characteristics that affect processing. Running thousands of identical requests against a small dataset can produce attractive throughput numbers, but it fails to show how the system behaves when many users perform different journeys, data grows, peak hours hit, or some records are accessed much more frequently than others.
 
-Vì vậy, trước khi chọn công cụ hoặc tăng số người dùng ảo, nhóm cần xây dựng **mô hình tải (workload model)** và **mô hình dữ liệu kiểm thử (test data model)** dựa trên nhu cầu sử dụng. Mô hình tải mô tả ai đang dùng hệ thống, làm gì, với tần suất nào và trong điều kiện nào. Mô hình dữ liệu mô tả quy mô, cấu trúc, phân bố, quan hệ và vòng đời của dữ liệu mà các hành động đó đọc hoặc ghi.
+Therefore, before choosing a tool or increasing virtual user counts, the team needs to build a **workload model** and a **test data model** grounded in usage needs. The workload model describes who uses the system, what they do, at what frequency, and under what conditions. The data model describes the scale, structure, distribution, relationships, and lifecycle of the data that those actions read or write.
 
-Hai mô hình cần được thiết kế cùng nhau. Một luồng truy vấn tìm kiếm với tải cao sẽ có kết quả rất khác khi dữ liệu chỉ có vài trăm bản ghi so với hàng chục triệu bản ghi, hoặc khi mọi yêu cầu đều truy cập cùng một khóa so với khi truy cập phân bố rộng.
+Both models must be designed together. A high-load search query flow produces very different results with a few hundred records compared to tens of millions of records, or when every request accesses the same key versus a wide access distribution.
 
-## 1. Mô hình tải và dữ liệu là gì?
+## 1. What Are Workload and Data Models?
 
-### 1.1. Mô hình tải
+### 1.1. Workload Model
 
-Mô hình tải mô tả cách người dùng, hệ thống hoặc tác vụ nền tạo ra công việc đối với hệ thống trong một khoảng thời gian. Nó thường xác định:
+A workload model describes how users, systems, or background jobs generate work for the system over a period of time. It typically specifies:
 
-- Nhóm người dùng hoặc tác nhân tạo tải.
-- Hành trình và loại thao tác được thực hiện.
-- Tỷ lệ phân bố giữa các thao tác.
-- Tốc độ yêu cầu đến, số phiên đồng thời và thời gian suy nghĩ giữa các thao tác.
-- Thời lượng phiên và nhịp hoạt động theo thời gian.
-- Mức tải bình thường, cao điểm, đột biến và tải kéo dài.
-- Kích thước request/response, dữ liệu đọc/ghi và các phụ thuộc được gọi.
-- Điều kiện mạng, vùng địa lý, thiết bị hoặc cấu hình có ảnh hưởng.
+- User groups or load-generating actors.
+- Journeys and types of operations performed.
+- Distribution ratios across operations.
+- Request arrival rate, concurrent sessions, and think time between actions.
+- Session duration and activity pacing over time.
+- Normal, peak, spike, and sustained load levels.
+- Request/response sizes, read/write data, and invoked dependencies.
+- Network conditions, geographic regions, devices, or configurations with impact.
 
-Mô hình tải không chỉ là một con số như "1.000 người dùng đồng thời". Hai hệ thống có cùng số người dùng đồng thời nhưng hành vi rất khác nếu một nhóm chỉ xem trang tĩnh, còn nhóm kia liên tục tìm kiếm, tạo giao dịch và tải báo cáo.
+A workload model is not just a single number like "1,000 concurrent users." Two systems with the same concurrent user count behave very differently if one group only views static pages while the other continuously searches, creates transactions, and downloads reports.
 
-### 1.2. Mô hình dữ liệu kiểm thử
+### 1.2. Test Data Model
 
-Mô hình dữ liệu kiểm thử xác định dữ liệu cần có để mô phỏng đúng điều kiện mà workload sẽ gặp. Các yếu tố thường gồm:
+A test data model defines the data needed to accurately simulate the conditions the workload will encounter. Typical elements include:
 
-- Số lượng bản ghi và tốc độ tăng dữ liệu.
-- Phân bố giá trị, độ đa dạng và độ lệch giữa các nhóm.
-- Quan hệ giữa các bảng, đối tượng và tài khoản.
-- Kích thước bản ghi, payload và tệp đính kèm.
-- Dữ liệu mới, cũ, hoạt động, lưu trữ và hết hạn.
-- Các khóa thường được truy cập, dữ liệu nóng và dữ liệu lạnh.
-- Số lượng người dùng, tenant, sản phẩm, đơn hàng hoặc tài nguyên.
-- Ràng buộc toàn vẹn, dữ liệu trùng, thiếu hoặc ở trạng thái biên.
+- Record counts and data growth rates.
+- Value distribution, variety, and skew across groups.
+- Relationships across tables, objects, and accounts.
+- Record, payload, and attachment sizes.
+- New, old, active, archived, and expired data.
+- Frequently accessed keys, hot data, and cold data.
+- Number of users, tenants, products, orders, or resources.
+- Integrity constraints, duplicate, missing, or boundary-state data.
 
-Mục tiêu không phải tạo dữ liệu ngẫu nhiên thật nhiều. Dữ liệu cần đủ đại diện để kích hoạt các đường xử lý, chỉ mục, cache, phân vùng, ràng buộc và hành vi lưu trữ giống điều kiện sử dụng dự kiến.
+The goal is not to generate huge amounts of random data. Data must be representative enough to exercise code paths, indexes, caches, partitions, constraints, and storage behavior similar to expected usage conditions.
 
-## 2. Bắt đầu từ nhu cầu sử dụng và mục tiêu chất lượng
+## 2. Starting from Usage Needs and Quality Goals
 
-Mô hình tải nên xuất phát từ câu hỏi nghiệp vụ: hệ thống phục vụ ai, các tác vụ nào quan trọng, khi nào nhu cầu tăng và mức dịch vụ nào người dùng cần. Không nên bắt đầu bằng một con số tải tùy ý chỉ vì công cụ có thể tạo ra con số đó.
+A workload model should start from business questions: whom the system serves, which tasks matter, when demand rises, and what service level users need. Do not start with an arbitrary load number just because a tool can generate it.
 
-### 2.1. Thu thập thông tin về cách sử dụng
+### 2.1. Gathering Usage Information
 
-Nguồn thông tin có thể gồm:
+Information sources can include:
 
-- Số người dùng hoạt động theo ngày, giờ hoặc mùa vụ.
-- Số phiên đồng thời và thời lượng phiên.
-- Số giao dịch hoặc tác vụ theo từng loại.
-- Tỷ lệ đọc/ghi và tỷ lệ giữa các hành trình.
-- Phân bố request theo endpoint, dịch vụ và nhóm khách hàng.
-- Thời điểm cao điểm, sự kiện khuyến mãi, chốt sổ hoặc nhập dữ liệu hàng loạt.
-- Kích thước dữ liệu và mức tăng trưởng theo thời gian.
-- Log, metric, trace và báo cáo sử dụng từ hệ thống hiện tại.
-- Dự báo tăng trưởng, chiến dịch mới hoặc thay đổi sản phẩm.
+- Daily, hourly, or seasonal active user counts.
+- Concurrent session counts and session duration.
+- Transaction or job volumes by type.
+- Read/write ratios and ratios across journeys.
+- Request distribution by endpoint, service, and customer segment.
+- Peak periods, promotional events, period-end closings, or bulk imports.
+- Data size and growth over time.
+- Logs, metrics, traces, and usage reports from the current system.
+- Growth forecasts, new campaigns, or product changes.
 
-Nếu sản phẩm chưa có dữ liệu vận hành, hãy làm việc với chủ sản phẩm, nghiệp vụ, kiến trúc sư và vận hành để đưa ra giả định có căn cứ. Ghi rõ giả định, nguồn, thời điểm và người xác nhận. Khi có dữ liệu thật, cập nhật mô hình thay vì tiếp tục dùng giả định ban đầu.
+If the product lacks operational data, collaborate with product owners, business stakeholders, architects, and operations to form grounded assumptions. Document assumptions, sources, timestamps, and approvers. Once real data becomes available, update the model rather than keeping initial assumptions.
 
-### 2.2. Xác định mục tiêu chất lượng
+### 2.2. Defining Quality Goals
 
-Mục tiêu hiệu năng và năng lực cần gắn với trải nghiệm hoặc nhu cầu vận hành. Ví dụ:
+Performance and capacity goals must tie to user experience or operational needs. Examples:
 
-- 95% yêu cầu tìm kiếm hoàn tất trong ngưỡng thời gian đã cam kết ở tải bình thường.
-- Luồng tạo đơn duy trì tỷ lệ lỗi dưới ngưỡng khi có đợt cao điểm.
-- Hệ thống xử lý được lượng giao dịch dự báo trong một khoảng thời gian mà không làm backlog tăng liên tục.
-- Sau một đợt tăng tải đột biến, hàng đợi và độ trễ trở lại mức bình thường trong thời gian mục tiêu.
-- Dữ liệu tăng theo quy mô dự kiến không làm truy vấn hoặc tác vụ nền vượt ngưỡng vận hành.
+- 95% of search requests complete within the committed latency threshold at normal load.
+- The order creation flow keeps error rates below the threshold during peak periods.
+- The system processes forecasted transaction volume over a time interval without continuous backlog growth.
+- After a sudden traffic spike, queues and latency return to normal within the target recovery time.
+- Data growing to projected scale does not push queries or background jobs past operational thresholds.
 
-Mục tiêu nên chỉ rõ:
+Goals should specify:
 
-1. Hành trình hoặc chức năng nào được đo.
-2. Mức tải và phân bố thao tác.
-3. Quy mô và trạng thái dữ liệu.
-4. Môi trường, cấu hình và thời lượng đo.
-5. Chỉ số, phân vị và ngưỡng chấp nhận.
-6. Điều kiện thất bại và người quyết định khi có rủi ro còn lại.
+1. Which journey or feature is measured.
+2. Load level and operation distribution.
+3. Data scale and state.
+4. Environment, configuration, and measurement duration.
+5. Metrics, percentiles, and acceptance thresholds.
+6. Failure conditions and decision makers for residual risks.
 
-### 2.3. Phân biệt nhu cầu hiện tại và năng lực mục tiêu
+### 2.3. Distinguishing Current Demand from Target Capacity
 
-Nhu cầu hiện tại mô tả cách hệ thống đang được sử dụng. Năng lực mục tiêu có thể cao hơn để chuẩn bị tăng trưởng, mùa vụ hoặc chiến dịch. Hai giá trị này cần được ghi riêng.
+Current demand describes how the system is currently used. Target capacity may be higher to prepare for growth, seasonality, or campaigns. These two figures must be recorded separately.
 
-Ví dụ, nếu lưu lượng giờ cao điểm hiện tại là 400 yêu cầu/giây, mục tiêu năng lực có thể cần hỗ trợ 600 yêu cầu/giây để có dự phòng tăng trưởng. Con số mục tiêu cần dựa trên dự báo và quyết định kinh doanh, không phải chỉ nhân một hệ số tùy ý.
+For example, if current peak-hour traffic is 400 requests/second, the capacity target might need to support 600 requests/second for growth headroom. Target numbers must rest on forecasts and business decisions, not an arbitrary multiplier.
 
-## 3. Những đại lượng quan trọng trong mô hình tải
+## 3. Key Quantities in a Workload Model
 
-### 3.1. Tốc độ yêu cầu đến (arrival rate)
+### 3.1. Arrival Rate
 
-Arrival rate là số yêu cầu hoặc công việc mới đến hệ thống trong một đơn vị thời gian, thường biểu diễn bằng request/second, transaction/minute hoặc job/hour.
+Arrival rate is the number of new requests or work items arriving at the system per unit of time, usually expressed as requests/second, transactions/minute, or jobs/hour.
 
-Đại lượng này mô tả nhịp công việc hệ thống phải tiếp nhận. Với hệ thống nhận sự kiện hoặc tác vụ nền, cần đo cả tốc độ sự kiện đến và tốc độ xử lý.
+This quantity describes the pace of work the system must accept. For event-driven systems or background jobs, measure both the event arrival rate and processing rate.
 
-### 3.2. Số người dùng hoặc phiên đồng thời (concurrency)
+### 3.2. Concurrent Users or Sessions (Concurrency)
 
-Concurrency là số người dùng, phiên hoặc thao tác đang hoạt động cùng lúc. Nó ảnh hưởng đến số kết nối, bộ nhớ phiên, khóa, tài nguyên ứng dụng và khả năng tranh chấp dữ liệu.
+Concurrency is the number of users, sessions, or operations active at the same time. It affects connection counts, session memory, locks, application resources, and data contention.
 
-Không thể mặc định 1.000 người dùng đồng thời tương đương 1.000 request mỗi giây. Người dùng có thể đọc một trang, chờ vài giây rồi mới thực hiện thao tác tiếp theo.
+Do not assume 1,000 concurrent users equals 1,000 requests per second. Users may read a page, wait several seconds, and then perform the next action.
 
-### 3.3. Thông lượng (throughput)
+### 3.3. Throughput
 
-Throughput là lượng công việc hệ thống hoàn tất trong một đơn vị thời gian, ví dụ request/second, giao dịch/phút hoặc bản ghi/giây.
+Throughput is the amount of work the system completes per unit of time, such as requests/second, transactions/minute, or records/second.
 
-Arrival rate và throughput có thể khác nhau. Nếu công việc đến nhanh hơn khả năng xử lý, hàng đợi và độ trễ tăng. Khi hệ thống ổn định, throughput có thể xấp xỉ arrival rate; khi hệ thống bão hòa hoặc lỗi, throughput có thể chững lại trong khi backlog tiếp tục tăng.
+Arrival rate and throughput can differ. If work arrives faster than processing capacity, queues and latency grow. When the system is stable, throughput approximates the arrival rate; when saturated or failing, throughput may plateau while backlog continues to grow.
 
-### 3.4. Thời gian suy nghĩ và thời lượng phiên
+### 3.4. Think Time and Session Duration
 
-Think time là khoảng thời gian người dùng chờ hoặc đọc trước khi thực hiện thao tác tiếp theo. Session duration là thời gian một phiên hoạt động. Hai đại lượng này giúp mô phỏng hành vi người dùng thực tế thay vì gửi request liên tục không nghỉ.
+Think time is the interval a user waits or reads before performing the next action. Session duration is how long a session remains active. These two quantities help simulate realistic user behavior instead of sending continuous back-to-back requests without pause.
 
-Ví dụ, người dùng có thể mở danh mục, đọc sản phẩm trong 10–30 giây, thêm sản phẩm vào giỏ, rồi chuyển sang thanh toán. Một kịch bản chỉ gọi API thêm giỏ hàng liên tục sẽ không phản ánh hành trình này.
+For example, a user may open the catalog, read a product for 10–30 seconds, add it to the cart, and move to checkout. A scenario that only calls the add-to-cart API continuously does not reflect this journey.
 
-### 3.5. Tỷ lệ thao tác và kích thước dữ liệu
+### 3.5. Operation Mix and Data Sizes
 
-Workload cần chỉ rõ tỷ lệ giữa các thao tác, chẳng hạn 60% đọc danh mục, 20% tìm kiếm, 15% xem chi tiết và 5% tạo đơn. Tỷ lệ phải dựa trên dữ liệu sử dụng hoặc giả định đã xác nhận.
+The workload must specify ratios among operations, such as 60% catalog browsing, 20% searching, 15% viewing details, and 5% creating orders. Ratios must come from usage data or confirmed assumptions.
 
-Kích thước payload cũng ảnh hưởng đến CPU, mạng, bộ nhớ và thời gian xử lý. Cần mô phỏng nhiều kích thước hợp lý, không chỉ một request nhỏ cố định.
+Payload size also affects CPU, network, memory, and processing time. Simulate a range of realistic sizes rather than a single fixed small request.
 
-### 3.6. Quan hệ giữa concurrency, arrival rate và thời gian đáp ứng
+### 3.6. Relationship Between Concurrency, Arrival Rate, and Response Time
 
-Trong một hệ thống ổn định, có thể dùng định luật Little để ước lượng quan hệ:
+In a stable system, Little's Law can estimate the relationship:
 
 \[
 L = \lambda W
 \]
 
-Trong đó:
+Where:
 
-- \(L\): số công việc trung bình đang ở trong hệ thống.
-- \(\lambda\): tốc độ công việc hoàn tất hoặc đến trong điều kiện ổn định.
-- \(W\): thời gian trung bình một công việc ở trong hệ thống.
+- \(L\): average number of work items in the system.
+- \(\lambda\): steady-state work completion or arrival rate.
+- \(W\): average time an item spends in the system.
 
-Ví dụ, nếu hệ thống xử lý trung bình 100 request/giây và thời gian một request ở trong hệ thống là 0,5 giây, số request trung bình đang được xử lý hoặc chờ có thể vào khoảng 50. Đây là quan hệ trung bình trong điều kiện ổn định; không dùng công thức này để thay thế đo lường phân vị hoặc phân tích hệ thống đang tăng backlog.
+For example, if the system processes an average of 100 requests/second and each request spends 0.5 seconds in the system, the average number of requests being processed or waiting is roughly 50. This is a steady-state average relationship; do not use this formula to replace percentile measurement or analysis of a system with growing backlog.
 
-## 4. Chọn mô hình phát tải phù hợp
+## 4. Choosing the Right Load Generation Model
 
-### 4.1. Mô hình tải mở (open workload)
+### 4.1. Open Workload
 
-Trong mô hình tải mở, bộ phát tải tạo yêu cầu theo tốc độ đến đã định, tương đối độc lập với thời gian phản hồi của hệ thống. Nếu hệ thống chậm, yêu cầu vẫn tiếp tục đến theo lịch.
+In an open workload model, the load generator creates requests at a scheduled arrival rate, largely independent of system response time. If the system slows down, requests continue arriving on schedule.
 
-Mô hình này phù hợp để mô phỏng hệ thống nhận sự kiện, API công khai hoặc lưu lượng đến từ lượng người dùng bên ngoài. Nó giúp phát hiện khả năng hệ thống chịu tải khi arrival rate tăng và backlog hình thành.
+This model is suited for simulating event-ingestion systems, public APIs, or traffic from external user populations. It helps reveal how the system handles rising arrival rates and backlog accumulation.
 
-Cần bảo đảm công cụ phát tải đủ năng lực tạo tải. Nếu chính load generator bị bão hòa, kết quả đo có thể thấp hơn workload dự kiến.
+Ensure the load generator has enough capacity to emit the target load. If the load generator itself saturates, measured arrival rates may fall below the planned workload.
 
-### 4.2. Mô hình tải đóng (closed workload)
+### 4.2. Closed Workload
 
-Trong mô hình tải đóng, số người dùng ảo hoặc phiên đồng thời được giữ ở một mức xác định. Mỗi người dùng thực hiện thao tác, chờ phản hồi và think time rồi mới tiếp tục.
+In a closed workload model, the number of virtual users or concurrent sessions is held at a fixed level. Each user performs an action, waits for the response and think time, and then proceeds.
 
-Mô hình này phù hợp khi muốn mô phỏng một nhóm người dùng có số lượng phiên hoạt động giới hạn, chẳng hạn nhân viên nội bộ hoặc người dùng đăng nhập trong một hệ thống nghiệp vụ.
+This model fits when simulating a user population with a bounded number of active sessions, such as internal staff or logged-in users in a business application.
 
-Một điểm cần lưu ý: khi hệ thống chậm, người dùng ảo trong mô hình đóng cũng gửi yêu cầu mới chậm hơn. Vì vậy, arrival rate có thể giảm theo thời gian phản hồi và che khuất tình trạng quá tải nếu chỉ nhìn vào số phiên đồng thời.
+Note: when the system slows down, virtual users in a closed model also send new requests more slowly. Consequently, the arrival rate can drop with response time and hide overload if you look only at concurrent session count.
 
-### 4.3. Khi nào dùng từng mô hình?
+### 4.3. When to Use Each Model
 
-| Nhu cầu | Mô hình phù hợp | Lưu ý |
+| Need | Suitable model | Notes |
 |---|---|---|
-| API nhận lưu lượng bên ngoài theo tốc độ thay đổi | Open | Kiểm soát arrival rate và backlog |
-| Hệ thống xử lý sự kiện hoặc message queue | Open | Mô phỏng tốc độ phát sinh sự kiện và burst |
-| Ứng dụng có nhóm phiên đăng nhập giới hạn | Closed | Mô phỏng think time và hành trình |
-| Portal nội bộ với số nhân viên đồng thời dự kiến | Closed hoặc kết hợp | Xem xét thời gian làm việc và tác vụ nền |
-| Nền tảng vừa có người dùng vừa có tác vụ nền | Kết hợp | Phát tải riêng cho tương tác và công việc nền |
+| API receiving external traffic at varying rates | Open | Control arrival rate and monitor backlog |
+| Event-processing or message queue system | Open | Simulate event generation rates and bursts |
+| Application with a bounded logged-in session group | Closed | Simulate think time and journeys |
+| Internal portal with expected concurrent staff count | Closed or mixed | Account for working hours and background jobs |
+| Platform with both interactive users and background jobs | Mixed | Generate separate load for interactive and background work |
 
-Trong thực tế có thể kết hợp mô hình mở và đóng: một phần tải mô phỏng phiên người dùng, phần khác mô phỏng webhook, sự kiện hoặc batch job đến theo lịch.
+In practice, open and closed models can be combined: part of the load simulates user sessions, while another part simulates scheduled webhooks, events, or batch jobs.
 
-## 5. Các hồ sơ tải thường dùng
+## 5. Common Load Profiles
 
-Không có một bài kiểm thử duy nhất trả lời mọi câu hỏi về hiệu năng. Hãy chọn hồ sơ tải theo mục tiêu:
+No single test answers all performance questions. Select load profiles according to the objective:
 
-| Hồ sơ | Mục tiêu | Cách tạo tải |
+| Profile | Objective | Load pattern |
 |---|---|---|
-| Baseline/normal | Xác định hành vi ở mức sử dụng bình thường | Tải ổn định theo hồ sơ người dùng thường gặp |
-| Peak | Kiểm tra mức cao điểm dự kiến | Tăng đến tải cao điểm đã dự báo và giữ ổn định |
-| Stress | Tìm giới hạn và cách hệ thống suy giảm | Tăng tải vượt mức mục tiêu đến khi đạt điểm bão hòa hoặc điều kiện dừng |
-| Spike/burst | Kiểm tra phản ứng với tải tăng đột ngột | Tăng nhanh từ mức thấp lên mức cao trong thời gian ngắn |
-| Soak/endurance | Phát hiện rò rỉ bộ nhớ, tích tụ backlog hoặc suy giảm dài hạn | Duy trì tải đại diện trong nhiều giờ hoặc lâu hơn |
-| Scalability | Đánh giá khả năng tăng năng lực khi thêm tài nguyên | Tăng tải và thay đổi số instance hoặc tài nguyên theo kế hoạch |
-| Capacity | Xác định năng lực tối đa đáp ứng ngưỡng dịch vụ | Tăng dần tải và ghi nhận ngưỡng đạt mục tiêu |
-| Recovery | Xác minh khả năng trở lại sau quá tải hoặc gián đoạn | Giảm tải hoặc khôi phục phụ thuộc sau khi tạo sự cố |
+| Baseline/normal | Establish behavior under normal usage | Steady load following typical user profile |
+| Peak | Verify expected peak capacity | Ramp to forecasted peak load and hold steady |
+| Stress | Find limits and degradation modes | Increase load past targets until saturation or stop condition |
+| Spike/burst | Test reaction to sudden surges | Rapid jump from low to high load over a short window |
+| Soak/endurance | Detect memory leaks, backlog buildup, or long-term degradation | Maintain representative load for hours or longer |
+| Scalability | Evaluate capacity gain when adding resources | Increase load and vary instance counts or resources per plan |
+| Capacity | Determine maximum capacity meeting service thresholds | Step up load gradually and record highest passing level |
+| Recovery | Verify ability to recover after overload or disruption | Reduce load or restore dependencies after fault injection |
 
-Các bài stress hoặc spike cần có điều kiện dừng và môi trường được kiểm soát để tránh ảnh hưởng hệ thống khác. Không nên thực hiện tải vượt mức trên production nếu chưa có kế hoạch, phê duyệt và cơ chế bảo vệ phù hợp.
+Stress or spike tests require stop conditions and controlled environments to avoid affecting other systems. Do not run overload tests on production without proper planning, approval, and safeguards.
 
-### 5.1. Ví dụ đường tải
+### 5.1. Load Curve Example
 
-Một hồ sơ peak có thể gồm:
+A peak profile might include:
 
-1. Warm-up: bắt đầu ở tải thấp để khởi tạo kết nối và cache.
-2. Ramp-up: tăng dần đến mức cao điểm.
-3. Steady state: giữ tải trong khoảng đo đủ dài.
-4. Ramp-down: giảm tải có kiểm soát.
-5. Cool-down: quan sát backlog và tài nguyên trở lại bình thường.
+1. Warm-up: start at low load to initialize connections and caches.
+2. Ramp-up: gradually increase to peak level.
+3. Steady state: hold load across a sufficiently long measurement window.
+4. Ramp-down: reduce load in a controlled manner.
+5. Cool-down: observe backlog and resources returning to normal.
 
 ~~~mermaid
 flowchart LR
     A["Warm-up"] --> B["Ramp-up"] --> C["Steady state"] --> D["Ramp-down"] --> E["Cool-down"]
 ~~~
 
-## 6. Xây dựng phân bố hành vi thay vì lặp một request
+## 6. Building Behavior Distributions Instead of Repeating One Request
 
-Một mô hình tải đại diện cần thể hiện hỗn hợp hành vi và tần suất của từng hành trình.
+A representative workload model needs to reflect the mix of behaviors and frequencies of each journey.
 
-Ví dụ cho một cửa hàng trực tuyến, giả sử số liệu sử dụng cho thấy phần lớn phiên tập trung vào xem và tìm kiếm sản phẩm, một phần nhỏ hơn thêm hàng vào giỏ và một tỷ lệ nhỏ hoàn tất đơn:
+For example, for an online store, suppose usage data shows most sessions focus on browsing and searching products, a smaller fraction adds items to cart, and a small percentage completes orders:
 
-| Hành trình | Tỷ lệ giả định trong workload | Tác động chính |
+| Journey | Assumed share in workload | Primary impact |
 |---|---:|---|
-| Xem trang chủ/danh mục | 35% | Cache, truy vấn danh mục, phân phối nội dung |
-| Tìm kiếm và lọc | 25% | Search index, CPU, truy vấn và cache |
-| Xem chi tiết sản phẩm | 20% | Đọc dữ liệu, hình ảnh và tồn kho |
-| Thêm/cập nhật giỏ hàng | 12% | Ghi dữ liệu, session và tính toán |
-| Tạo đơn và thanh toán thử nghiệm | 6% | Ghi giao dịch, tích hợp và nhất quán |
-| Xem lịch sử đơn | 2% | Truy vấn dữ liệu theo người dùng |
+| Browse homepage/catalog | 35% | Caches, catalog queries, content delivery |
+| Search and filter | 25% | Search index, CPU, queries, and caches |
+| View product details | 20% | Data reads, images, and inventory |
+| Add/update cart | 12% | Writes, sessions, and calculations |
+| Create order and test payment | 6% | Transactional writes, integrations, and consistency |
+| View order history | 2% | Per-user data queries |
 
-Các tỷ lệ trên chỉ là ví dụ minh họa, không phải chuẩn chung. Nhóm cần lấy tỷ lệ thực tế từ analytics hoặc xác nhận với chủ sản phẩm. Nếu không có dữ liệu, ghi rõ giả định và chạy phân tích độ nhạy với một số phân bố khác nhau.
+The percentages above are illustrative only, not a universal standard. Teams need to extract actual ratios from analytics or confirm them with product owners. If data is unavailable, state assumptions and run sensitivity analysis across several distributions.
 
-Mỗi hành trình cần xác định:
+Each journey should specify:
 
-- Số bước và thứ tự thao tác.
-- Think time giữa các bước.
-- Tỷ lệ hoàn tất, bỏ dở và thử lại.
-- Tỷ lệ lỗi nghiệp vụ được kỳ vọng.
-- Kích thước request và response.
-- Phụ thuộc được gọi và các tác vụ nền phát sinh.
-- Dữ liệu được đọc, tạo mới hoặc cập nhật.
+- Number of steps and operation sequence.
+- Think time between steps.
+- Completion, abandonment, and retry rates.
+- Expected business error rate.
+- Request and response sizes.
+- Invoked dependencies and generated background jobs.
+- Data read, created, or updated.
 
-Không nên tạo mọi phiên giống hệt nhau. Người dùng thực tế có thể tìm sản phẩm khác nhau, truy cập các danh mục khác nhau, dùng các vai trò và tenant khác nhau, hoặc có tỷ lệ bỏ dở khác nhau.
+Do not make every session identical. Real users search for different products, visit different categories, use different roles and tenants, or abandon flows at different rates.
 
-## 7. Chọn dữ liệu kiểm thử đại diện
+## 7. Selecting Representative Test Data
 
-### 7.1. Quy mô dữ liệu
+### 7.1. Data Scale
 
-Dữ liệu cần đủ lớn để phản ánh chi phí xử lý ở quy mô dự kiến:
+Data must be large enough to reflect processing costs at projected scale:
 
-- Số lượng bản ghi trong bảng hoặc collection chính.
-- Số quan hệ giữa các đối tượng.
-- Số lượng người dùng, tenant, sản phẩm và giao dịch.
-- Kích thước bản ghi và payload.
-- Số lượng tệp, kích thước tệp và loại nội dung.
-- Tốc độ tăng dữ liệu theo ngày, tháng hoặc năm.
+- Record counts in primary tables or collections.
+- Relationship counts between entities.
+- Number of users, tenants, products, and transactions.
+- Record and payload sizes.
+- File counts, file sizes, and content types.
+- Daily, monthly, or annual data growth rate.
 
-Một cơ sở dữ liệu chỉ có vài trăm bản ghi không thể đại diện cho hệ thống dự kiến có hàng chục triệu bản ghi nếu truy vấn, chỉ mục, phân vùng hoặc dung lượng lưu trữ phụ thuộc vào quy mô.
+A database with only a few hundred records cannot represent a system projected to hold tens of millions of records if queries, indexes, partitions, or storage depend on scale.
 
-### 7.2. Phân bố và độ lệch dữ liệu
+### 7.2. Data Distribution and Skew
 
-Không chỉ số lượng, phân bố dữ liệu cũng ảnh hưởng mạnh đến hiệu năng:
+Not only volume, but data distribution strongly affects performance:
 
-- Một số người dùng hoặc tenant tạo phần lớn lưu lượng.
-- Một số sản phẩm hoặc bản ghi được truy cập thường xuyên hơn phần còn lại.
-- Có bản ghi chứa nhiều quan hệ hoặc lịch sử dài.
-- Có giá trị null, trường tùy chọn, văn bản dài hoặc danh sách lớn.
-- Có nhóm dữ liệu cũ, ít được truy cập và nhóm dữ liệu mới, thường xuyên thay đổi.
-- Một số khóa có thể trở thành điểm nóng khi nhiều thao tác đồng thời.
+- A few users or tenants generate the majority of traffic.
+- Some products or records are accessed far more frequently than the rest.
+- Certain records have many relationships or long histories.
+- Null values, optional fields, long text, or large lists exist.
+- Old, rarely accessed data coexists with new, frequently mutated data.
+- Some keys can become hot spots under concurrent operations.
 
-Nếu dữ liệu kiểm thử phân bố đều trong khi production có độ lệch lớn, nhóm có thể bỏ sót hot key, tranh chấp khóa hoặc vấn đề phân vùng.
+If test data is uniformly distributed while production has heavy skew, the team may miss hot keys, lock contention, or partitioning issues.
 
-### 7.3. Quan hệ và tính toàn vẹn
+### 7.3. Relationships and Integrity
 
-Dữ liệu cần giữ các quan hệ nghiệp vụ hợp lệ: người dùng thuộc tenant, đơn hàng có dòng hàng, giao dịch liên kết với đơn, sản phẩm có danh mục và tồn kho. Đồng thời cần có một số tình huống biên có kiểm soát để kiểm tra truy vấn và xử lý dữ liệu bất thường.
+Data must preserve valid business relationships: users belong to tenants, orders have line items, transactions link to orders, products have categories and inventory. At the same time, include controlled boundary scenarios to test queries and anomalous data handling.
 
-Không tạo dữ liệu lớn bằng cách nhân bản bản ghi mà không điều chỉnh khóa, quan hệ hoặc phân bố. Cách nhân bản đơn giản có thể làm chỉ mục và cache có đặc tính khác thực tế, hoặc tạo dữ liệu không hợp lệ.
+Do not create large datasets simply by duplicating records without adjusting keys, relationships, or distributions. Naive duplication can give indexes and caches unrealistic characteristics or produce invalid data.
 
-### 7.4. Thời gian và vòng đời
+### 7.4. Time and Lifecycle
 
-Một hệ thống có thể xử lý khác nhau với dữ liệu mới và cũ. Cần xem xét:
+A system may process new and old data differently. Consider:
 
-- Bản ghi mới được tạo trong lúc kiểm thử.
-- Bản ghi cũ có lịch sử hoặc nhiều phiên bản.
-- Dữ liệu hết hạn và tác vụ dọn dẹp.
-- Dữ liệu lưu trữ lâu dài và truy vấn lịch sử.
-- Timestamp, múi giờ, ngày chốt sổ và thời điểm hiệu lực.
-- Cache nóng/lạnh và chỉ mục được làm mới.
+- New records created during the test.
+- Old records with histories or multiple versions.
+- Expired data and cleanup jobs.
+- Long-term archival data and historical queries.
+- Timestamps, time zones, cutoff dates, and effective dates.
+- Warm/cold caches and refreshed indexes.
 
-Ví dụ, truy vấn lịch sử đơn hàng của một khách có 3 đơn khác với khách có 20.000 đơn. Cần có dữ liệu cho cả nhóm phổ biến và nhóm có lịch sử lớn nếu đó là tình huống cần hỗ trợ.
+For example, querying order history for a customer with 3 orders differs from one with 20,000 orders. Include data for both typical groups and heavy-history groups if that scenario must be supported.
 
-## 8. Kết hợp mô hình tải và dữ liệu
+## 8. Aligning Workload and Data Models
 
-Mô hình tải và mô hình dữ liệu cần được thiết kế đồng bộ. Với mỗi hành trình, xác định thao tác đọc/ghi và tập dữ liệu mà nó sử dụng.
+Workload and test data models must be designed together. For each journey, identify the read/write operations and the dataset slice they use.
 
-| Hành trình | Dữ liệu cần có | Điều cần mô phỏng |
+| Journey | Required data | What to simulate |
 |---|---|---|
-| Tìm kiếm sản phẩm | Danh mục lớn, phân bố từ khóa, sản phẩm phổ biến và ít phổ biến | Tỷ lệ cache hit, độ dài từ khóa, bộ lọc và phân trang |
-| Xem chi tiết | Sản phẩm, hình ảnh, biến thể, tồn kho và đánh giá | Bản ghi nóng/lạnh, payload và quan hệ |
-| Thêm giỏ hàng | Nhiều người dùng, giỏ hàng khác nhau, số lượng và giá | Cập nhật đồng thời, session và xung đột |
-| Tạo đơn | Khách hàng, địa chỉ, giá, khuyến mãi và tồn kho | Ghi dữ liệu, transaction, kiểm tra ràng buộc |
-| Thanh toán | Đơn hàng và giao dịch thử nghiệm | Callback, retry, trạng thái và idempotency |
-| Xem lịch sử | Khách có số lượng đơn khác nhau và lịch sử dài | Truy vấn phân trang, chỉ mục và dữ liệu cũ |
+| Product search | Large catalog, keyword distribution, popular and niche items | Cache hit rate, keyword length, filters, and pagination |
+| View details | Products, images, variants, inventory, and reviews | Hot/cold records, payloads, and relationships |
+| Add to cart | Diverse users, distinct carts, quantities, and prices | Concurrent updates, sessions, and conflicts |
+| Create order | Customers, addresses, prices, promotions, and inventory | Writes, transactions, constraint checks |
+| Payment | Orders and test transactions | Callbacks, retries, states, and idempotency |
+| View history | Customers with varying order counts and deep histories | Paginated queries, indexes, and historical data |
 
-Khi tất cả người dùng ảo cùng đọc một bản ghi hoặc ghi vào một khóa, kết quả có thể phản ánh điểm nóng nhân tạo. Ngược lại, nếu mỗi người dùng có dữ liệu riêng biệt hoàn toàn, nhóm có thể bỏ qua tranh chấp và cache hit thực tế. Chọn phân bố dựa trên hành vi thật hoặc giả định đã được xác nhận.
+When all virtual users read the exact same record or write to one key, results may reflect artificial hot spots. Conversely, if every user has completely isolated data, the team may miss real contention and cache hit patterns. Choose distributions based on real behavior or confirmed assumptions.
 
-## 9. Thiết kế dữ liệu cho cache và trạng thái lưu trữ
+## 9. Designing Data for Cache and Storage States
 
-Dữ liệu kiểm thử có thể làm thay đổi mạnh tỷ lệ cache hit và hiệu năng:
+Test data can dramatically alter cache hit ratios and performance:
 
-- **Cache nóng:** một nhóm khóa nhỏ được truy cập thường xuyên.
-- **Cache lạnh:** dữ liệu chưa được nạp hoặc đã hết hạn.
-- **Cache hỗn hợp:** phân bố truy cập gồm cả khóa phổ biến và khóa ít dùng.
-- **Cache invalidation:** dữ liệu thay đổi và cache cần được cập nhật hoặc vô hiệu hóa.
-- **Cache stampede:** nhiều yêu cầu đồng thời cùng làm mới một khóa hết hạn.
+- **Warm cache:** a small set of keys accessed frequently.
+- **Cold cache:** data not yet loaded or already expired.
+- **Mixed cache:** access distribution combining popular and rarely used keys.
+- **Cache invalidation:** data changes and caches must be updated or invalidated.
+- **Cache stampede:** many concurrent requests refreshing an expired key simultaneously.
 
-Nếu mọi lượt chạy đều dùng cùng một khóa đã nằm trong cache, kết quả có thể lạc quan hơn thực tế. Hãy xác định rõ mục tiêu là đo cache warm, cold hay hỗn hợp, và kiểm soát bước warm-up.
+If every run hits the same cached key, results may be overly optimistic. Clarify whether the goal is measuring warm, cold, or mixed cache states, and control the warm-up step.
 
-Với cơ sở dữ liệu, cần chú ý kích thước bảng, độ chọn lọc của chỉ mục, số quan hệ, phân bố giá trị, transaction và cạnh tranh cập nhật. Dữ liệu phải đủ lớn để truy vấn đi qua các đường xử lý tương tự điều kiện mục tiêu.
+For databases, pay attention to table sizes, index selectivity, join cardinality, value distribution, transactions, and update contention. Data must be substantial enough for queries to traverse execution plans similar to target conditions.
 
-## 10. Chuẩn bị, tạo và quản lý dữ liệu kiểm thử
+## 10. Preparing, Generating, and Managing Test Data
 
-### 10.1. Các cách tạo dữ liệu
+### 10.1. Data Generation Approaches
 
-- **Dữ liệu tổng hợp (synthetic data):** sinh từ quy tắc và phân bố đã xác định; phù hợp để tạo quy mô lớn và dữ liệu biên.
-- **Dữ liệu đã ẩn danh hoặc giả danh:** chuyển đổi dữ liệu từ nguồn thật theo quy trình được phép để giữ một số đặc điểm phân bố.
-- **Bộ dữ liệu tham chiếu:** tập dữ liệu nhỏ, ổn định để xác minh tính đúng đắn.
-- **Dữ liệu được tạo theo hành trình:** chuẩn bị người dùng, đơn hàng, giao dịch và trạng thái theo kịch bản.
-- **Dữ liệu phát sinh trong lúc chạy:** workload tạo bản ghi mới để mô phỏng tăng trưởng và ghi đồng thời.
+- **Synthetic data:** generated from defined rules and distributions; suited for large scale and boundary data.
+- **Anonymized or pseudonymized data:** transformed from real sources under approved procedures to preserve certain distribution traits.
+- **Reference dataset:** a small, stable dataset for verifying correctness.
+- **Journey-seeded data:** users, orders, transactions, and states prepared per scenario.
+- **Runtime-generated data:** the workload creates new records to simulate growth and concurrent writes.
 
-Không dùng dữ liệu production có thông tin cá nhân hoặc bí mật nếu chưa có quyền, mục đích và biện pháp bảo vệ phù hợp. Dữ liệu giả danh vẫn có thể cần được quản lý như dữ liệu nhạy cảm tùy khả năng tái nhận dạng và chính sách tổ chức.
+Do not use production data containing personal or confidential information without proper authorization, purpose, and safeguards. Pseudonymized data may still require handling as sensitive data depending on re-identification risk and organizational policy.
 
-### 10.2. Tái lập và làm sạch
+### 10.2. Reproducibility and Cleanup
 
-Để các lần chạy có thể so sánh:
+To make runs comparable:
 
-- Dùng seed cố định cho dữ liệu ngẫu nhiên khi cần tái lập.
-- Ghi phiên bản script tạo dữ liệu và cấu hình workload.
-- Dùng định danh riêng cho từng lần chạy.
-- Tạo snapshot hoặc quy trình reset có thể kiểm soát.
-- Xác minh số lượng, quan hệ và phân bố sau khi tạo.
-- Xác định dữ liệu nào được giữ lại và dữ liệu nào phải dọn.
-- Tách dữ liệu giữa các bài kiểm thử để tránh tác động lẫn nhau.
+- Use a fixed seed for randomized data when reproducibility is needed.
+- Version data-generation scripts and workload configurations.
+- Use unique identifiers per test run.
+- Create snapshots or controlled reset procedures.
+- Verify counts, relationships, and distributions after generation.
+- Define which data is retained and which must be cleaned up.
+- Isolate data between tests to prevent cross-test interference.
 
-Với dữ liệu lớn, nên chuẩn bị trước hoặc dùng snapshot để tránh thời gian tạo dữ liệu làm sai kết quả đo. Nếu mục tiêu bao gồm tốc độ nạp dữ liệu, hãy đo riêng giai đoạn đó.
+For large datasets, pre-stage data or use snapshots so data creation time does not distort measurement results. If data ingestion speed itself is a target, measure that phase separately.
 
-### 10.3. Kiểm tra chất lượng dữ liệu
+### 10.3. Data Quality Checks
 
-Trước khi chạy tải, xác minh:
+Before running load, verify:
 
-- Số lượng bản ghi theo nhóm đúng với mô hình.
-- Phân bố giá trị, tenant, người dùng và trạng thái gần với mục tiêu.
-- Khóa ngoại và quan hệ hợp lệ.
-- Các trường tùy chọn, giá trị biên và kích thước payload có đại diện.
-- Dữ liệu nóng/lạnh và trạng thái cache đúng điều kiện.
-- Dữ liệu không bị trùng ngoài dự kiến.
-- Không có dữ liệu nhạy cảm ngoài phạm vi được phép.
+- Record counts by category match the model.
+- Value, tenant, user, and status distributions match targets.
+- Foreign keys and relationships are valid.
+- Optional fields, boundary values, and payload sizes are representative.
+- Hot/cold data and cache states meet test conditions.
+- No unexpected duplicate data exists.
+- No unauthorized sensitive data is present.
 
-Một bộ dữ liệu lớn nhưng sai quan hệ hoặc phân bố không giúp kiểm thử đáng tin cậy.
+A large dataset with broken relationships or wrong distributions does not yield trustworthy tests.
 
-## 11. Xây dựng một workload profile có thể tái lập
+## 11. Building a Reproducible Workload Profile
 
-Workload profile nên ghi lại các tham số chính để nhóm khác có thể chạy lại:
+A workload profile should record key parameters so another team can reproduce the run:
 
-| Thành phần | Nội dung cần ghi |
+| Component | Details to record |
 |---|---|
-| Mục tiêu | Câu hỏi hiệu năng hoặc năng lực cần trả lời |
-| Hành trình | Các thao tác và tỷ lệ phân bố |
-| Mô hình tải | Open, closed hoặc kết hợp |
-| Arrival rate/concurrency | Mức tải theo từng giai đoạn |
-| Think time/session | Khoảng chờ và thời lượng phiên |
-| Ramp-up/steady/ramp-down | Cách thay đổi tải và thời gian giữ |
-| Payload | Kích thước và phân bố request/response |
-| Dữ liệu | Quy mô, phân bố, trạng thái và cách tạo |
-| Môi trường | Phiên bản, cấu hình, tài nguyên và phụ thuộc |
-| Chỉ số/ngưỡng | Latency, throughput, error rate, saturation và tiêu chí đạt |
-| Điều kiện dừng | Ngưỡng lỗi, tài nguyên hoặc tác động cần dừng bài chạy |
+| Objective | Performance or capacity question to answer |
+| Journeys | Operations and distribution ratios |
+| Load model | Open, closed, or mixed |
+| Arrival rate/concurrency | Load levels by phase |
+| Think time/session | Wait intervals and session duration |
+| Ramp-up/steady/ramp-down | Load transitions and hold durations |
+| Payload | Request/response sizes and distribution |
+| Data | Scale, distribution, state, and generation method |
+| Environment | Version, configuration, resources, and dependencies |
+| Metrics/thresholds | Latency, throughput, error rate, saturation, and pass criteria |
+| Stop conditions | Error, resource, or impact thresholds requiring run termination |
 
-Ví dụ một cấu hình minh họa có thể ghi dưới dạng:
+An illustrative configuration can be recorded as:
 
 ~~~yaml
 profile: ecommerce_peak_example
@@ -382,152 +382,152 @@ data:
   distribution: representative_skew
 ~~~
 
-Các con số trong ví dụ chỉ nhằm minh họa cách ghi profile. Chúng không phải mức tải khuyến nghị cho mọi cửa hàng. Khi dùng thực tế, thay bằng số liệu sử dụng, dự báo và mục tiêu đã được chủ sở hữu xác nhận.
+The numbers in the example only illustrate how to document a profile. They are not recommended load levels for every store. In practice, replace them with usage data, forecasts, and owner-confirmed targets.
 
-## 12. Đo lường kết quả và xác định ngưỡng
+## 12. Measuring Results and Defining Thresholds
 
-Trong khi chạy tải, không chỉ quan sát thời gian phản hồi trung bình. Cần kết hợp nhiều chỉ số:
+During a load run, do not observe only average response time. Combine multiple metrics:
 
-- **Latency:** thời gian phản hồi ở p50, p90, p95, p99 hoặc phân vị phù hợp.
-- **Throughput:** số request, giao dịch hoặc tác vụ hoàn tất trong một đơn vị thời gian.
-- **Error rate:** tỷ lệ lỗi kỹ thuật và lỗi nghiệp vụ.
-- **Concurrency và queue depth:** số phiên hoạt động và lượng công việc chờ.
-- **Resource utilization:** CPU, bộ nhớ, disk I/O, network, connection pool và GC.
-- **Database:** truy vấn chậm, lock, deadlock, connection, cache hit và I/O.
-- **Cache:** hit ratio, miss, eviction, thời gian làm mới và stampede.
-- **Background processing:** độ trễ hàng đợi, tốc độ xử lý và backlog.
-- **Saturation:** dấu hiệu tài nguyên hoặc giới hạn đã đạt ngưỡng.
+- **Latency:** response time at p50, p90, p95, p99, or appropriate percentiles.
+- **Throughput:** requests, transactions, or jobs completed per unit of time.
+- **Error rate:** technical and business error rates.
+- **Concurrency and queue depth:** active sessions and queued work volume.
+- **Resource utilization:** CPU, memory, disk I/O, network, connection pools, and GC.
+- **Database:** slow queries, locks, deadlocks, connections, cache hits, and I/O.
+- **Cache:** hit ratio, misses, evictions, refresh duration, and stampedes.
+- **Background processing:** queue lag, processing rate, and backlog.
+- **Saturation:** indicators that a resource or limit has reached capacity.
 
-Ngưỡng chấp nhận nên dựa trên SLO/SLA, yêu cầu sản phẩm, mục tiêu năng lực và dữ liệu vận hành. Cần ghi rõ ngưỡng áp dụng trong giai đoạn steady state hay toàn bộ bài chạy, và cách xử lý outlier.
+Acceptance thresholds should be based on SLOs/SLAs, product requirements, capacity goals, and operational data. Specify whether thresholds apply during steady state or the entire run, and how outliers are handled.
 
-Một bài kiểm thử có thể có throughput cao nhưng p99 quá lớn; hoặc latency thấp nhưng tỷ lệ lỗi tăng. Đọc các chỉ số cùng nhau để tránh kết luận sai.
+A test can show high throughput alongside excessive p99 latency, or low latency alongside a rising error rate. Read metrics together to avoid wrong conclusions.
 
-## 13. Quy trình xây dựng và thực hiện mô hình tải/dữ liệu
+## 13. Process for Building and Executing Workload/Data Models
 
-### Bước 1: Xác định câu hỏi cần trả lời
+### Step 1: Define the Question to Answer
 
-Ví dụ: hệ thống có chịu được lưu lượng cao điểm không, dữ liệu tăng lên có làm truy vấn chậm không, hay hàng đợi có xử lý kịp sự kiện trong giờ cao điểm?
+For example: can the system sustain peak traffic, does data growth slow queries, or do queues keep up with events during peak hours?
 
-### Bước 2: Thu thập hành vi sử dụng
+### Step 2: Gather Usage Behavior
 
-Lấy số liệu analytics, log, metric, trace, dự báo và thông tin từ chủ sản phẩm. Nếu thiếu dữ liệu, ghi giả định và xác nhận với các bên liên quan.
+Collect analytics, logs, metrics, traces, forecasts, and product owner input. Where data is missing, document assumptions and confirm with stakeholders.
 
-### Bước 3: Chọn workload profile
+### Step 3: Select the Workload Profile
 
-Xác định hành trình, tỷ lệ thao tác, arrival rate, concurrency, think time, session, tải nền và các giai đoạn tăng/giảm tải. Chọn open, closed hoặc kết hợp.
+Define journeys, operation ratios, arrival rate, concurrency, think time, sessions, background load, and ramp-up/down phases. Choose open, closed, or mixed models.
 
-### Bước 4: Xác định quy mô và phân bố dữ liệu
+### Step 4: Determine Data Scale and Distribution
 
-Chọn số lượng, quan hệ, độ lệch, kích thước, tuổi dữ liệu, hot/cold và dữ liệu biên. Đảm bảo dữ liệu phù hợp với các hành trình và truy vấn trong workload.
+Choose counts, relationships, skew, sizes, data age, hot/cold patterns, and boundary data. Ensure data matches the queries and journeys in the workload.
 
-### Bước 5: Chuẩn bị môi trường và công cụ
+### Step 5: Prepare Environment and Tools
 
-Kiểm tra cấu hình ứng dụng, database, cache, broker, mạng và load generator. Ghi phiên bản, tài nguyên, giới hạn và khác biệt với production.
+Verify application configuration, database, cache, broker, network, and load generators. Record versions, resources, limits, and differences from production.
 
-### Bước 6: Chạy thử và hiệu chỉnh
+### Step 6: Pilot Run and Calibration
 
-Chạy ở tải thấp để xác minh kịch bản, dữ liệu và chỉ số. Tăng tải từng bước, kiểm tra load generator có đủ năng lực và xác định hệ thống đang bị giới hạn ở đâu.
+Run at low load to verify scripts, data, and metrics. Step up load gradually, verify load generators have sufficient capacity, and identify where the system becomes constrained.
 
-### Bước 7: Chạy profile mục tiêu
+### Step 7: Execute Target Profiles
 
-Thực hiện baseline, peak, spike, stress hoặc soak theo mục tiêu. Thu thập metric, log, trace và trạng thái dữ liệu trong toàn bộ quá trình.
+Run baseline, peak, spike, stress, or soak tests according to the objective. Collect metrics, logs, traces, and data states throughout execution.
 
-### Bước 8: Phân tích và báo cáo
+### Step 8: Analyze and Report
 
-So sánh với ngưỡng, phân biệt lỗi ứng dụng với giới hạn môi trường hoặc công cụ. Ghi lại profile, dữ liệu, phiên bản, kết quả, điểm bão hòa và giới hạn của kết luận.
+Compare against thresholds, separating application faults from environment or tool limits. Document profile, data, version, results, saturation points, and conclusion boundaries.
 
-### Bước 9: Cập nhật mô hình
+### Step 9: Update the Models
 
-Khi có dữ liệu sử dụng mới, thay đổi sản phẩm hoặc dự báo tăng trưởng, cập nhật workload và dataset. Không để profile cũ trở thành chuẩn mặc định khi hành vi người dùng đã thay đổi.
+When new usage data, product changes, or growth forecasts arrive, update workloads and datasets. Do not let an old profile remain the default once user behavior has changed.
 
-## 14. Ví dụ: chọn tải và dữ liệu cho cửa hàng trực tuyến
+## 14. Example: Selecting Load and Data for an Online Store
 
-Giả sử cửa hàng có nhu cầu bình thường trong ngày, giờ cao điểm buổi tối và các đợt khuyến mãi. Nhóm cần đánh giá khả năng tìm kiếm, xem sản phẩm, cập nhật giỏ hàng và thanh toán.
+Suppose an online store has normal daytime traffic, evening peak hours, and promotional events. The team needs to evaluate search, product viewing, cart updates, and checkout.
 
-### 14.1. Xây dựng hồ sơ tải
+### 14.1. Building Load Profiles
 
-| Kịch bản | Mục tiêu | Hồ sơ tải |
+| Scenario | Objective | Load profile |
 |---|---|---|
-| Bình thường | Xác định hiệu năng cơ sở | Hỗn hợp hành trình theo tỷ lệ sử dụng trong ngày |
-| Giờ cao điểm | Xác minh mục tiêu dịch vụ | Tăng dần đến arrival rate và concurrency cao điểm dự báo |
-| Flash sale | Kiểm tra burst | Lượng truy cập tăng nhanh vào một nhóm sản phẩm phổ biến |
-| Duy trì dài | Phát hiện suy giảm | Giữ workload đại diện trong nhiều giờ |
-| Vượt tải | Xác định giới hạn và hành vi suy giảm | Tăng tải theo bậc đến khi ngưỡng dừng hoặc mục tiêu thất bại |
+| Normal | Establish baseline performance | Mix of journeys matching daily usage ratios |
+| Peak hours | Verify service targets | Ramp to forecasted peak arrival rate and concurrency |
+| Flash sale | Test burst behavior | Rapid surge of traffic targeting a popular group of products |
+| Long endurance | Detect degradation | Sustain representative workload for several hours |
+| Overload | Identify limits and degradation behavior | Step up load until stop threshold or goal failure |
 
-### 14.2. Chuẩn bị dữ liệu
+### 14.2. Preparing Data
 
-- Tạo danh mục sản phẩm đủ lớn với phân bố giá, loại, trạng thái và mức phổ biến khác nhau.
-- Tạo một nhóm sản phẩm nóng được nhiều phiên truy cập trong flash sale.
-- Tạo người dùng và giỏ hàng riêng để mô phỏng hành vi đa dạng.
-- Tạo lịch sử đơn hàng với phân bố từ ít đến rất nhiều đơn mỗi khách.
-- Tạo dữ liệu tồn kho có mặt hàng sắp hết và mặt hàng có số lượng lớn.
-- Tạo mã khuyến mãi hợp lệ, hết hạn, giới hạn lượt dùng và điều kiện áp dụng khác nhau.
-- Chuẩn bị dữ liệu thanh toán thử nghiệm và trạng thái callback theo kịch bản.
+- Create a sufficiently large product catalog with varied prices, categories, statuses, and popularity levels.
+- Create a hot product group accessed by many sessions during flash sales.
+- Create distinct users and carts to simulate diverse behavior.
+- Create order histories ranging from few to very many orders per customer.
+- Create inventory data with both nearly depleted items and high-stock items.
+- Create promotion codes that are valid, expired, usage-limited, and subject to varied conditions.
+- Prepare test payment data and scenario-specific callback states.
 
-### 14.3. Kiểm tra tính đại diện
+### 14.3. Checking Representativeness
 
-Nếu flash sale chỉ có một sản phẩm nóng, nhóm cần xem xét liệu đó có đúng với chiến dịch dự kiến hay không. Nếu người dùng thực tế tập trung vào 10 sản phẩm phổ biến, workload cần phản ánh mức độ tập trung đó. Nếu mọi phiên đều dùng một tài khoản hoặc một giỏ hàng, kết quả có thể bị ảnh hưởng bởi khóa nóng và cache theo cách không đại diện.
+If a flash sale involves only one hot product, the team should verify whether that matches planned campaigns. If real users concentrate on 10 popular products, the workload must reflect that concentration. If every session uses a single account or cart, results can be distorted by unrepresentative hot locks and caching.
 
-Nhóm cần so sánh tỷ lệ truy cập, phân bố sản phẩm, số lượng bản ghi và tỷ lệ đọc/ghi với số liệu thực tế hoặc dự báo. Khi chưa có dữ liệu, nên chạy thêm profile nhạy cảm để hiểu kết quả thay đổi thế nào khi mức độ tập trung tăng hoặc giảm.
+The team should compare access ratios, product distributions, record counts, and read/write ratios with real data or forecasts. When data is lacking, run sensitivity profiles to see how results change as concentration increases or decreases.
 
-### 14.4. Kết quả cần quan sát
+### 14.4. Results to Observe
 
-- p95/p99 của tìm kiếm và xem chi tiết.
-- Tỷ lệ lỗi khi thêm giỏ và tạo đơn.
-- Throughput giao dịch hoàn tất.
-- CPU, bộ nhớ, database connection và cache hit.
-- Lock hoặc tranh chấp tồn kho ở sản phẩm nóng.
-- Độ trễ và backlog của tác vụ nền.
-- Tỷ lệ giao dịch trùng hoặc trạng thái đơn không nhất quán.
-- Thời gian hệ thống phục hồi sau burst.
+- p95/p99 for search and product detail views.
+- Error rates for cart additions and order creation.
+- Throughput of completed transactions.
+- CPU, memory, database connections, and cache hit ratio.
+- Locks or inventory contention on hot products.
+- Lag and backlog of background jobs.
+- Duplicate transaction rate or inconsistent order states.
+- System recovery time after a burst.
 
-## 15. Những sai lầm thường gặp
+## 15. Common Mistakes
 
-- **Chỉ dùng số người dùng đồng thời:** không mô tả được tốc độ yêu cầu, think time và hỗn hợp hành vi. Cần ghi cả concurrency, arrival rate và phân bố hành trình.
-- **Lặp một request đơn giản:** bỏ qua hành trình, đọc/ghi, payload và phụ thuộc thực tế.
-- **Dùng dữ liệu quá nhỏ:** cache và chỉ mục hoạt động khác với quy mô dự kiến.
-- **Tạo dữ liệu hoàn toàn đồng đều:** không phản ánh hot key, tenant lớn hoặc phân bố lệch.
-- **Chỉ kiểm tra tải trung bình:** bỏ qua peak, burst, soak và tăng trưởng.
-- **Nhầm arrival rate với throughput:** hệ thống có thể tiếp nhận nhiều yêu cầu nhưng không xử lý kịp.
-- **Không kiểm tra load generator:** công cụ phát tải có thể trở thành nút thắt.
-- **Không ghi phiên bản profile và dataset:** kết quả giữa các lần chạy không thể so sánh đáng tin.
-- **Bỏ qua cache warm/cold:** kết quả có thể chỉ phản ánh một trạng thái cache.
-- **Dùng dữ liệu thật không kiểm soát:** tạo rủi ro quyền riêng tư và ảnh hưởng dữ liệu production.
-- **Đặt ngưỡng không có căn cứ:** kết quả pass/fail không phản ánh nhu cầu sử dụng.
-- **Không cập nhật mô hình:** workload và dữ liệu nhanh chóng lỗi thời khi sản phẩm tăng trưởng.
+- **Using only concurrent user counts:** fails to describe request rate, think time, and behavior mix. Record concurrency, arrival rate, and journey distribution.
+- **Repeating one simple request:** ignores real journeys, read/write mixes, payloads, and dependencies.
+- **Using datasets that are too small:** caches and indexes behave differently than at projected scale.
+- **Generating completely uniform data:** misses hot keys, large tenants, or skewed distributions.
+- **Testing only average load:** ignores peak, burst, soak, and growth.
+- **Confusing arrival rate with throughput:** the system may accept many requests without processing them in time.
+- **Not monitoring load generators:** the load tool itself can become the bottleneck.
+- **Not versioning profiles and datasets:** results across runs cannot be reliably compared.
+- **Ignoring warm/cold cache states:** results may reflect only one cache condition.
+- **Using real data without controls:** creates privacy risks and threatens production data.
+- **Setting ungrounded thresholds:** pass/fail outcomes fail to reflect usage needs.
+- **Failing to update models:** workloads and datasets quickly go stale as products grow.
 
-## 16. Checklist trước khi chạy kiểm thử tải
+## 16. Pre-Run Checklist for Load Testing
 
-- [ ] Mục tiêu hiệu năng hoặc năng lực gắn với nhu cầu sử dụng và SLO/SLA.
-- [ ] Nguồn số liệu và giả định về người dùng, giao dịch, mùa vụ đã được ghi.
-- [ ] Workload xác định hành trình và tỷ lệ thao tác.
-- [ ] Arrival rate, concurrency, think time và session duration được phân biệt rõ.
-- [ ] Mô hình open/closed/kết hợp phù hợp với kiểu lưu lượng.
-- [ ] Có profile bình thường, peak và các dạng tải khác theo rủi ro.
-- [ ] Dữ liệu đủ quy mô, phân bố và quan hệ.
-- [ ] Dữ liệu nóng/lạnh, tuổi dữ liệu và trạng thái cache phù hợp mục tiêu.
-- [ ] Script tạo dữ liệu có phiên bản, seed và cách reset.
-- [ ] Môi trường, cấu hình và load generator đã được kiểm tra.
-- [ ] Có chỉ số latency theo phân vị, throughput, error rate và saturation.
-- [ ] Có ngưỡng đạt, điều kiện dừng và kế hoạch thu thập bằng chứng.
-- [ ] Dữ liệu nhạy cảm và tác động đến hệ thống thật được kiểm soát.
-- [ ] Profile và dataset có thể tái lập và cập nhật khi nhu cầu thay đổi.
+- [ ] Performance or capacity goals tie to usage needs and SLOs/SLAs.
+- [ ] Data sources and assumptions about users, transactions, and seasonality are documented.
+- [ ] Workload specifies journeys and operation ratios.
+- [ ] Arrival rate, concurrency, think time, and session duration are clearly distinguished.
+- [ ] Open/closed/mixed model fits the traffic pattern.
+- [ ] Normal, peak, and other load profiles exist according to risk.
+- [ ] Data has sufficient scale, distribution, and relationships.
+- [ ] Hot/cold data, data age, and cache states match objectives.
+- [ ] Data generation scripts are versioned, seeded, and resettable.
+- [ ] Environment, configuration, and load generators are verified.
+- [ ] Percentile latency, throughput, error rate, and saturation metrics are present.
+- [ ] Pass thresholds, stop conditions, and evidence collection plans are in place.
+- [ ] Sensitive data and impacts on live systems are controlled.
+- [ ] Profiles and datasets are reproducible and updated when needs change.
 
-## 17. Luồng xây dựng mô hình tải và dữ liệu
+## 17. Flow for Building Workload and Data Models
 
 ~~~mermaid
 flowchart TD
-    A["Nhu cầu sử dụng và mục tiêu chất lượng"]
-    B["Thu thập số liệu, dự báo và giả định"]
-    C["Xây dựng workload<br/>Hành trình, tỷ lệ, arrival rate, concurrency"]
-    D["Xây dựng dataset<br/>Quy mô, phân bố, quan hệ, vòng đời"]
-    E["Đối chiếu workload với dữ liệu và môi trường"]
-    F["Chạy thử và hiệu chỉnh"]
-    G["Chạy profile tải mục tiêu"]
-    H["Đo latency, throughput, lỗi và saturation"]
-    I["Đánh giá ngưỡng và cập nhật mô hình"]
+    A["Usage needs and quality goals"]
+    B["Gather metrics, forecasts, and assumptions"]
+    C["Build workload<br/>Journeys, ratios, arrival rate, concurrency"]
+    D["Build dataset<br/>Scale, distribution, relationships, lifecycle"]
+    E["Align workload with data and environment"]
+    F["Pilot run and calibration"]
+    G["Execute target load profiles"]
+    H["Measure latency, throughput, errors, and saturation"]
+    I["Evaluate thresholds and update models"]
     A --> B --> C --> D --> E --> F --> G --> H --> I
-    I -. "Số liệu sử dụng mới" .-> B
+    I -. "New usage data" .-> B
 ~~~
 
-Một mô hình tải và dữ liệu tốt phản ánh được cách người dùng thực hiện công việc, nhịp công việc hệ thống phải tiếp nhận và đặc điểm dữ liệu mà các thao tác truy cập. Khi các giả định được ghi rõ, dữ liệu có thể tái lập và ngưỡng được liên kết với nhu cầu sử dụng, kết quả kiểm thử hiệu năng sẽ giúp nhóm hiểu năng lực thực tế, phát hiện điểm bão hòa và lập kế hoạch cải thiện có căn cứ.
+A sound workload and data model reflects how users perform work, the pace of work the system must accept, and the traits of data accessed by operations. When assumptions are documented, data is reproducible, and thresholds link back to usage needs, performance test results help teams understand true capacity, uncover saturation points, and plan grounded improvements.

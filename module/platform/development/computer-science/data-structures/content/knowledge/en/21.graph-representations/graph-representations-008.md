@@ -1,39 +1,39 @@
-# Biểu diễn cạnh ngược và đỉnh đi vào cho đồ thị có hướng
+# Reverse Edge Representation and Incoming Vertices for Directed Graphs
 
-Trong đồ thị có hướng, cạnh \(u \to v\) cho biết ta có thể đi từ u tới v. Danh sách kề thông thường của u lưu các đỉnh **đi ra** từ u. Nhưng nhiều bài toán lại cần biết những đỉnh nào có cạnh đi **vào** v: các đỉnh tiền nhiệm, nguồn gửi tới v hoặc các đỉnh có thể đi trực tiếp tới v.
+In a directed graph, edge \(u \to v\) indicates that we can move from u to v. The standard adjacency list of u stores vertices **leaving** u. Yet many problems need to know which vertices have edges **entering** v: predecessor vertices, sources sending to v, or vertices that can step directly into v.
 
-Ta có thể lưu thêm **danh sách kề ngược** (*incoming adjacency list*). Với mỗi đỉnh v, cấu trúc này lưu mọi u sao cho \(u \to v\) là một cạnh. Đây chính là danh sách kề của v trong **đồ thị đảo cạnh** (*transpose/reverse graph*). Biểu diễn này giúp duyệt ngược quan hệ phụ thuộc, tìm mọi đỉnh có thể đi tới một đích, chạy thuật toán trên đồ thị chuyển vị và xử lý đồ thị có hướng hiệu quả.
+We can additionally store an **incoming adjacency list**. For each vertex v, this structure stores every u such that \(u \to v\) is an edge. This is precisely the adjacency list of v in the **transpose/reverse graph**. This representation enables traversing dependency relationships backward, finding all vertices that can reach a target, running algorithms on the transpose graph, and processing directed graphs efficiently.
 
-Bài học dùng quy ước cạnh \(u \to v\) nghĩa là đi từ u sang v. Ta sẽ phân biệt out-neighbors với in-neighbors, xây dựng đồ thị đảo cạnh, so sánh danh sách kề với ma trận và CSR/CSC, phân tích chi phí lưu trữ và cập nhật, rồi cài đặt bằng Python.
+This lesson uses the convention that edge \(u \to v\) goes from u to v. We will distinguish out-neighbors from in-neighbors, construct the transpose graph, compare adjacency lists with matrices and CSR/CSC, analyze storage and update costs, and implement it in Python.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt đỉnh kề đi ra, đỉnh kề đi vào, out-degree và in-degree.
-2. Xây dựng danh sách kề ngược từ danh sách cạnh hoặc danh sách kề đi ra.
-3. Giải thích quan hệ giữa đồ thị gốc G và đồ thị đảo cạnh \(G^R\).
-4. Chọn giữa lưu một chiều, hai chiều, ma trận kề hoặc CSR/CSC.
-5. Phân tích chi phí bộ nhớ và các thao tác truy vấn đỉnh tiền nhiệm.
-6. Áp dụng duyệt ngược cho reachability, đường đi tới đích và Kosaraju.
-7. Cài đặt đồ thị có hướng hỗ trợ truy vấn cả cạnh đi ra lẫn cạnh đi vào.
+1. Distinguish outgoing neighbors, incoming neighbors, out-degree, and in-degree.
+2. Construct an incoming adjacency list from an edge list or outgoing adjacency list.
+3. Explain the relationship between the original graph G and the transpose graph \(G^R\).
+4. Choose among one-way storage, two-way storage, adjacency matrix, or CSR/CSC.
+5. Analyze memory costs and operations for querying predecessor vertices.
+6. Apply reverse traversal to reachability, paths to a target, and Kosaraju's algorithm.
+7. Implement a directed graph supporting both outgoing and incoming edge queries.
 
-## 1. Cạnh đi ra và cạnh đi vào
+## 1. Outgoing Edges and Incoming Edges
 
-Đồ thị có hướng được biểu diễn bởi:
+A directed graph is represented by:
 
 \[
 G=(V,E)
 \]
 
-trong đó V là tập đỉnh và E là tập cạnh có thứ tự. Một cạnh \((u,v)\) biểu diễn hướng \(u \to v\); nói cách khác, u là nguồn và v là đích của cạnh.
+where V is the vertex set and E is the set of ordered edges. An edge \((u,v)\) represents direction \(u \to v\); in other words, u is the source and v is the target of the edge.
 
-Với một đỉnh v, định nghĩa:
+For a vertex v, define:
 
-- **Out-neighbors** \(N^+(v)\): các đỉnh w sao cho \(v \to w\).
-- **In-neighbors** \(N^-(v)\): các đỉnh u sao cho \(u \to v\).
-- **Out-degree** \(deg^+(v)\): số cạnh đi ra từ v.
-- **In-degree** \(deg^-(v)\): số cạnh đi vào v.
+- **Out-neighbors** \(N^+(v)\): vertices w such that \(v \to w\).
+- **In-neighbors** \(N^-(v)\): vertices u such that \(u \to v\).
+- **Out-degree** \(deg^+(v)\): number of edges leaving v.
+- **In-degree** \(deg^-(v)\): number of edges entering v.
 
-Ví dụ:
+Example:
 
 ~~~text
        A ─────▶ B ─────▶ D
@@ -44,24 +44,24 @@ Ví dụ:
        └──────────────▶ D
 ~~~
 
-Các cạnh là:
+The edges are:
 
 \[
 E=\{A\to B,\ A\to C,\ C\to B,\ B\to D,\ C\to D\}.
 \]
 
-Với đỉnh B:
+For vertex B:
 
 - Out-neighbors: \(N^+(B)=\{D\}\).
 - In-neighbors: \(N^-(B)=\{A,C\}\).
 - Out-degree: \(deg^+(B)=1\).
 - In-degree: \(deg^-(B)=2\).
 
-Danh sách kề đi ra trả lời “B đi tới đâu?”. Danh sách kề đi vào trả lời “Những đỉnh nào đi tới B?”.
+The outgoing adjacency list answers "Where does B go?". The incoming adjacency list answers "Which vertices go to B?".
 
-### Hai tổng bậc bằng nhau
+### Two Equal Degree Sums
 
-Mỗi cạnh có đúng một đầu nguồn và một đầu đích. Vì vậy, khi cộng out-degree trên mọi đỉnh, mỗi cạnh được đếm đúng một lần; điều tương tự đúng với in-degree:
+Each edge has exactly one source end and one target end. Therefore, summing out-degree over all vertices counts each edge exactly once; the same holds for in-degree:
 
 \[
 \sum_{v\in V}deg^+(v)=|E|
@@ -71,17 +71,17 @@ Mỗi cạnh có đúng một đầu nguồn và một đầu đích. Vì vậy,
 \sum_{v\in V}deg^-(v)=|E|.
 \]
 
-Do đó:
+Hence:
 
 \[
 \sum_{v\in V}deg^+(v)=\sum_{v\in V}deg^-(v)=|E|.
 \]
 
-Đây là một phép kiểm tra hữu ích khi xây dựng hai chiều adjacency.
+This is a useful sanity check when constructing bidirectional adjacency.
 
-## 2. Danh sách kề đi ra
+## 2. Outgoing Adjacency List
 
-Biểu diễn phổ biến nhất cho đồ thị thưa là danh sách kề đi ra. Mỗi đỉnh u lưu danh sách các đỉnh v mà u có cạnh tới:
+The most common representation for sparse graphs is the outgoing adjacency list. Each vertex u stores the list of vertices v to which u has edges:
 
 ~~~text
 A: [B, C]
@@ -90,20 +90,20 @@ C: [B, D]
 D: []
 ~~~
 
-Trong Python có thể dùng list-of-lists hoặc dictionary-of-lists. Nếu đỉnh được đánh số liên tiếp từ 0 đến V−1, list-of-lists thường gọn và nhanh.
+In Python, you can use list-of-lists or dictionary-of-lists. If vertices are numbered consecutively from 0 to V−1, list-of-lists is typically compact and fast.
 
-Với danh sách kề đi ra:
+With an outgoing adjacency list:
 
-- Liệt kê các đỉnh mà u đi tới: O(\(deg^+(u)\)).
-- Duyệt toàn bộ cạnh: O(V+E).
-- Kiểm tra có cạnh u→v bằng cách quét danh sách của u: O(\(deg^+(u)\)).
-- BFS/DFS từ một đỉnh: O(V+E) trong trường hợp duyệt toàn bộ phần đồ thị có thể tới được.
+- List vertices u goes to: O(\(deg^+(u)\)).
+- Iterate all edges: O(V+E).
+- Check if edge u→v exists by scanning u's list: O(\(deg^+(u)\)).
+- BFS/DFS from a vertex: O(V+E) when traversing the reachable portion of the graph.
 
-Nhưng nếu cần liệt kê mọi đỉnh đi vào v, chỉ có out-adjacency thì phải quét tất cả cạnh để tìm những cạnh có đích v, tốn O(V+E). Danh sách kề ngược giải quyết truy vấn này trực tiếp.
+However, if you need to list all vertices entering v, having only out-adjacency forces scanning all edges to find those with target v, costing O(V+E). An incoming adjacency list solves this query directly.
 
-## 3. Danh sách kề ngược (incoming adjacency)
+## 3. Incoming Adjacency List
 
-Danh sách kề ngược lưu theo **đích** của cạnh. Với mỗi cạnh \(u \to v\), ta thêm u vào danh sách incoming của v:
+An incoming adjacency list stores edges indexed by **target**. For each edge \(u \to v\), add u to v's incoming list:
 
 ~~~text
 Outgoing adjacency:       Incoming adjacency:
@@ -114,23 +114,23 @@ C: [B, D]                 C: [A]
 D: []                     D: [B, C]
 ~~~
 
-Đọc cột incoming:
+Reading the incoming column:
 
-- Những đỉnh đi vào A: không có.
-- Những đỉnh đi vào B: A và C.
-- Những đỉnh đi vào C: A.
-- Những đỉnh đi vào D: B và C.
+- Vertices entering A: none.
+- Vertices entering B: A and C.
+- Vertices entering C: A.
+- Vertices entering D: B and C.
 
-Với incoming adjacency:
+With incoming adjacency:
 
-- Liệt kê các đỉnh có cạnh đi vào v: O(\(deg^-(v)\)).
-- Duyệt tất cả cạnh theo chiều ngược: O(V+E).
-- Duyệt ngược từ một đích bằng BFS/DFS: O(V+E) trên phần đồ thị được thăm.
-- Nếu không lưu incoming adjacency, một truy vấn tìm toàn bộ tiền nhiệm trực tiếp có thể phải quét O(V+E).
+- List vertices entering v: O(\(deg^-(v)\)).
+- Iterate all edges in reverse: O(V+E).
+- Reverse BFS/DFS from a target: O(V+E) across the visited portion of the graph.
+- Without incoming adjacency, a query for all direct predecessors can require an O(V+E) scan.
 
-### Cách xây dựng
+### How to Construct
 
-Nếu đã có out-adjacency, duyệt mỗi cạnh u→v rồi thêm u vào incoming[v]:
+Given out-adjacency, iterate each edge u→v and append u to `incoming[v]`:
 
 ~~~text
 for each vertex u:
@@ -138,46 +138,46 @@ for each vertex u:
         incoming[v].append(u)
 ~~~
 
-Thời gian xây dựng là O(V+E); bộ nhớ bổ sung O(V+E), trong đó O(V) dành cho các danh sách rỗng ban đầu và O(E) cho các mục cạnh.
+Construction time is O(V+E); extra memory is O(V+E), with O(V) for the initial empty lists and O(E) for edge entries.
 
-### Cẩn thận với hướng cạnh
+### Be Careful with Edge Direction
 
-Với cạnh \(u \to v\):
+For edge \(u \to v\):
 
-- outgoing[u] chứa v.
-- incoming[v] chứa u.
+- `outgoing[u]` contains v.
+- `incoming[v]` contains u.
 
-Không thêm v vào incoming[u]; thao tác đó vẫn lưu cạnh theo nguồn chứ chưa đảo hướng.
+Do not add v to `incoming[u]`; that still indexes by source rather than reversing direction.
 
-## 4. Đồ thị đảo cạnh (transpose graph)
+## 4. Transpose Graph
 
-Đồ thị đảo cạnh của G, ký hiệu \(G^R\) hoặc \(G^T\), giữ nguyên tập đỉnh và đảo hướng mọi cạnh:
+The transpose (reverse) graph of G, denoted \(G^R\) or \(G^T\), keeps the same vertex set and reverses the direction of every edge:
 
 \[
 G^R=(V,E^R),\qquad
 E^R=\{(v,u)\mid (u,v)\in E\}.
 \]
 
-Một cạnh \(u \to v\) trong G trở thành \(v \to u\) trong \(G^R\).
+An edge \(u \to v\) in G becomes \(v \to u\) in \(G^R\).
 
-Vì vậy:
+Therefore:
 
 \[
 N^+_{G^R}(v)=N^-_G(v)
 \]
 
-và:
+and:
 
 \[
 deg^+_{G^R}(v)=deg^-_G(v).
 \]
 
-Nói cách khác, **outgoing adjacency của đồ thị đảo chính là incoming adjacency của đồ thị gốc**.
+In other words, **the outgoing adjacency of the transpose graph is the incoming adjacency of the original graph**.
 
-Ví dụ:
+Example:
 
 ~~~text
-Đồ thị gốc G:              Đồ thị đảo G^R:
+Original graph G:          Transpose graph G^R:
 
 A ─────▶ B                 A ◀───── B
 │         ▲                ▲         │
@@ -185,89 +185,89 @@ A ─────▶ B                 A ◀───── B
 C ────────┘                C ◀───────┘
 ~~~
 
-Với các cạnh gốc A→B, A→C và C→B, đồ thị đảo có B→A, C→A và B→C.
+With original edges A→B, A→C, and C→B, the transpose graph has B→A, C→A, and B→C.
 
-### Đảo cạnh không đảo tên đỉnh
+### Reversing Edges Does Not Change Vertex Names
 
-Transpose chỉ đổi hướng cạnh. Nó không đổi ID, nhãn, tọa độ hay thuộc tính của đỉnh. Nếu cạnh có trọng số hoặc metadata, cạnh đảo thường giữ nguyên trọng số và metadata, trừ khi mô hình bài toán định nghĩa phép biến đổi khác.
+Transposing only flips edge directions. It does not alter vertex IDs, labels, coordinates, or attributes. If edges have weights or metadata, reversed edges usually retain the same weights and metadata, unless the problem model defines a different transformation.
 
-### Đồ thị vô hướng
+### Undirected Graphs
 
-Với đồ thị vô hướng, mỗi cạnh thường được biểu diễn như hai cung đối xứng u→v và v→u trong adjacency list. Đảo hướng không làm thay đổi đồ thị; incoming và outgoing neighbors của một đỉnh trùng nhau theo mô hình này.
+In undirected graphs, each edge is often represented as two symmetric arcs u→v and v→u in adjacency lists. Reversing directions does not change the graph; incoming and outgoing neighbors of any vertex coincide under this model.
 
-## 5. Lưu cả hai chiều trong một cấu trúc
+## 5. Storing Both Directions in One Structure
 
-Nếu ứng dụng thường xuyên hỏi cả “đi tới đâu?” và “ai đi tới đây?”, ta có thể giữ đồng thời:
+If an application frequently asks both "where does it go?" and "who comes here?", we can maintain simultaneously:
 
-- outgoing[u]: các đỉnh v sao cho u→v.
-- incoming[v]: các đỉnh u sao cho u→v.
+- `outgoing[u]`: vertices v such that u→v.
+- `incoming[v]`: vertices u such that u→v.
 
-Mỗi cạnh được lưu hai lần trong hai danh sách. Đây là đánh đổi bộ nhớ để có truy vấn theo cả hai hướng nhanh.
+Each edge is stored twice across two lists. This trades memory for fast queries in both directions.
 
 ~~~text
-             cạnh u → v
+             edge u → v
                   │
           ┌───────┴────────┐
           ▼                ▼
  outgoing[u]          incoming[v]
- thêm v                thêm u
+   add v                add u
 ~~~
 
-### Bất biến khi lưu hai chiều
+### Invariants When Storing Both Directions
 
-Với mỗi cạnh u→v:
+For every edge u→v:
 
-1. v xuất hiện đúng một lần trong outgoing[u] (nếu đồ thị đơn).
-2. u xuất hiện đúng một lần trong incoming[v] (nếu đồ thị đơn).
-3. Số mục trong toàn bộ outgoing bằng E.
-4. Số mục trong toàn bộ incoming bằng E.
-5. Tổng out-degree và tổng in-degree đều bằng E.
+1. v appears once in `outgoing[u]` (if simple graph).
+2. u appears once in `incoming[v]` (if simple graph).
+3. Total entries across all `outgoing` equal E.
+4. Total entries across all `incoming` equal E.
+5. Both total out-degree and total in-degree equal E.
 
-Nếu thêm hoặc xóa cạnh, phải cập nhật cả hai danh sách. Chỉ cập nhật một chiều sẽ làm cấu trúc không còn nhất quán.
+When adding or removing an edge, both lists must be updated. Updating only one direction leaves the structure inconsistent.
 
-### Đồ thị đơn và đa đồ thị
+### Simple Graphs and Multigraphs
 
-Trong **đồ thị đơn**, giữa một cặp có hướng (u,v) chỉ có tối đa một cạnh. Có thể dùng set để tránh cạnh trùng.
+In a **simple graph**, at most one edge exists for any ordered pair `(u,v)`. Sets can be used to prevent duplicates.
 
-Trong **đa đồ thị** (*multigraph*), có thể có nhiều cạnh song song từ u tới v. Khi đó phải lưu mỗi cạnh hoặc edge ID tương ứng trong cả outgoing và incoming. Không được tự ý chuyển sang set nếu cần giữ số lượng cạnh, trọng số hoặc danh tính từng cạnh.
+In a **multigraph**, multiple parallel edges can run from u to v. Each edge or its corresponding edge ID must be stored in both `outgoing` and `incoming`. Do not switch arbitrarily to sets when edge counts, weights, or individual edge identities must be preserved.
 
-Với self-loop u→u, đỉnh u xuất hiện trong cả outgoing[u] và incoming[u]. Nếu là đồ thị đơn thì mỗi danh sách có một mục; nếu đa đồ thị có nhiều self-loop thì số mục phản ánh số cạnh đó.
+For a self-loop u→u, vertex u appears in both `outgoing[u]` and `incoming[u]`. In a simple graph, each list holds one entry; in a multigraph with multiple self-loops, entry counts reflect those edge counts.
 
-## 6. Ma trận kề và phép chuyển vị
+## 6. Adjacency Matrix and Matrix Transpose
 
-Với ma trận kề A theo quy ước hàng là nguồn, cột là đích:
+For adjacency matrix A under the row-source, column-target convention:
 
 \[
 A[u][v]=
 \begin{cases}
-1 & \text{nếu có cạnh }u\to v\\
-0 & \text{nếu không có cạnh}
+1 & \text{if edge }u\to v \text{ exists}\\
+0 & \text{if no edge exists}
 \end{cases}
 \]
 
-Khi đó:
+Then:
 
-- Hàng u biểu diễn cạnh đi ra từ u.
-- Cột v biểu diễn cạnh đi vào v.
-- Ma trận đồ thị đảo là ma trận chuyển vị:
+- Row u represents edges leaving u.
+- Column v represents edges entering v.
+- The transpose graph's matrix is the matrix transpose:
 
 \[
 A^R[v][u]=A[u][v],\qquad A^R=A^\mathsf{T}.
 \]
 
-Ví dụ:
+Example:
 
 ~~~text
-Thứ tự đỉnh: A B C D
+Vertex order: A B C D
 
-Ma trận A (hàng = nguồn, cột = đích):
+Matrix A (row = source, column = target):
     A B C D
 A [ 0 1 1 0 ]
 B [ 0 0 0 1 ]
 C [ 0 1 0 1 ]
 D [ 0 0 0 0 ]
 
-Ma trận chuyển vị A^T:
+Transpose matrix A^T:
     A B C D
 A [ 0 0 0 0 ]
 B [ 1 0 1 0 ]
@@ -275,67 +275,67 @@ C [ 1 0 0 0 ]
 D [ 0 1 1 0 ]
 ~~~
 
-Ma trận chuyển vị biến cột của A thành hàng của \(A^\mathsf{T}\), nên hàng v trong \(A^\mathsf{T}\) chính là các đỉnh đi vào v trong G.
+Matrix transposition turns columns of A into rows of \(A^\mathsf{T}\), so row v in \(A^\mathsf{T}\) gives the vertices entering v in G.
 
-### Chi phí ma trận
+### Matrix Costs
 
-- Bộ nhớ: O(V²), kể cả khi đồ thị rất thưa.
-- Kiểm tra cạnh u→v: O(1).
-- Liệt kê out-neighbors của u: O(V) bằng cách quét hàng.
-- Liệt kê in-neighbors của v: O(V) bằng cách quét cột.
-- Tạo ma trận chuyển vị: O(V²) thời gian và O(V²) bộ nhớ nếu tạo bản sao.
+- Space: O(V²), even when the graph is very sparse.
+- Check edge u→v: O(1).
+- List out-neighbors of u: O(V) by scanning the row.
+- List in-neighbors of v: O(V) by scanning the column.
+- Build transpose matrix: O(V²) time and O(V²) space if creating a copy.
 
-Ma trận thuận tiện cho đồ thị dày hoặc khi cần kiểm tra cạnh rất thường xuyên. Với đồ thị thưa, danh sách kề thường tiết kiệm hơn.
+Matrices are convenient for dense graphs or when edge checks are very frequent. For sparse graphs, adjacency lists are usually more economical.
 
-## 7. Danh sách cạnh và CSR/CSC
+## 7. Edge List and CSR/CSC
 
-### Danh sách cạnh
+### Edge List
 
-Một edge list lưu mọi cạnh dưới dạng cặp (u,v), có thể kèm trọng số:
+An edge list stores every edge as a pair `(u,v)`, optionally with weight:
 
 ~~~text
 [(A, B), (A, C), (B, D), (C, B), (C, D)]
 ~~~
 
-Edge list gọn, dễ đọc/ghi và thuận tiện cho thuật toán cần duyệt mọi cạnh. Tuy nhiên, để tìm toàn bộ cạnh đi vào một đỉnh v, ta thường phải quét toàn bộ E cạnh: O(E).
+Edge lists are compact, easy to read/write, and convenient for algorithms iterating over all edges. However, finding all edges entering vertex v typically scans all E edges: O(E).
 
-Có thể xây incoming adjacency một lượt từ edge list trong O(V+E).
+Incoming adjacency can be built in a single pass from an edge list in O(V+E).
 
 ### CSR: Compressed Sparse Row
 
-CSR lưu adjacency theo từng hàng liên tiếp trong các mảng:
+CSR stores adjacency rows contiguously in arrays:
 
-- row_ptr: vị trí bắt đầu của danh sách mỗi đỉnh.
-- col_idx: các đỉnh kề đi ra.
-- values (tùy chọn): trọng số hoặc thuộc tính cạnh.
+- `row_ptr`: starting positions of each vertex's list.
+- `col_idx`: outgoing adjacent vertices.
+- `values` (optional): edge weights or attributes.
 
-CSR phù hợp cho outgoing adjacency khi cần quét nhanh các cạnh đi ra. Để truy cập incoming adjacency hiệu quả, cấu trúc tương ứng thường là **CSC (Compressed Sparse Column)**, trong đó mỗi cột lưu các nguồn đi vào đỉnh đó.
+CSR fits outgoing adjacency when fast outgoing-edge scans are needed. For efficient incoming adjacency access, the corresponding structure is **CSC (Compressed Sparse Column)**, where each column stores sources entering that vertex.
 
-Với ma trận kề A:
+For adjacency matrix A:
 
-- CSR của A lưu các hàng, tức outgoing neighbors.
-- CSC của A lưu các cột, tức incoming neighbors.
-- CSR của \(A^\mathsf{T}\) tương đương cách tổ chức dữ liệu với CSC của A (có thể khác chi tiết sắp xếp/metadata).
+- CSR of A stores rows, i.e., outgoing neighbors.
+- CSC of A stores columns, i.e., incoming neighbors.
+- CSR of \(A^\mathsf{T}\) has the same data layout as CSC of A (possibly differing in sorting/metadata details).
 
-### Chi phí tổng quát
+### General Cost Summary
 
-Với V đỉnh, E cạnh:
+With V vertices and E edges:
 
-| Biểu diễn | Bộ nhớ | Liệt kê outgoing của u | Liệt kê incoming của v |
+| Representation | Space | List outgoing of u | List incoming of v |
 | --- | --- | --- | --- |
-| Out-adjacency list | O(V+E) | O(deg⁺(u)) | O(V+E) nếu quét toàn đồ thị |
-| Incoming list | O(V+E) | O(V+E) nếu quét toàn đồ thị | O(deg⁻(v)) |
-| Lưu cả hai list | O(V+E) với khoảng 2E mục cạnh | O(deg⁺(u)) | O(deg⁻(v)) |
+| Out-adjacency list | O(V+E) | O(deg⁺(u)) | O(V+E) via full-graph scan |
+| Incoming list | O(V+E) | O(V+E) via full-graph scan | O(deg⁻(v)) |
+| Store both lists | O(V+E) with ~2E edge entries | O(deg⁺(u)) | O(deg⁻(v)) |
 | Adjacency matrix | O(V²) | O(V) | O(V) |
-| Edge list | O(V+E) | O(E) nếu lọc theo nguồn | O(E) nếu lọc theo đích |
-| CSR của A | O(V+E) | O(deg⁺(u)) | Không trực tiếp; cần quét/chuyển vị |
-| CSC của A | O(V+E) | Không trực tiếp; cần quét/chuyển vị | O(deg⁻(v)) |
+| Edge list | O(V+E) | O(E) filtering by source | O(E) filtering by target |
+| CSR of A | O(V+E) | O(deg⁺(u)) | Not direct; requires scan/transpose |
+| CSC of A | O(V+E) | Not direct; requires scan/transpose | O(deg⁻(v)) |
 
-Các cận trên giả định danh sách/CSR/CSC đã được xây dựng và không tính chi phí sắp xếp nếu cần thứ tự đỉnh kề cụ thể.
+Upper bounds assume lists/CSR/CSC are already built and omit sorting costs if specific neighbor order is required.
 
-## 8. Xây dựng đồ thị đảo từ edge list
+## 8. Building a Reverse Graph from an Edge List
 
-Đây là cách đơn giản và thường gặp nhất. Với mỗi cạnh u→v, thêm v vào outgoing[u] và u vào incoming[v].
+This is the simplest and most common method. For each edge u→v, add v to `outgoing[u]` and u to `incoming[v]`.
 
 ~~~python
 def build_directed_graph(vertex_count, edges):
@@ -344,9 +344,9 @@ def build_directed_graph(vertex_count, edges):
 
     for source, target in edges:
         if not (0 <= source < vertex_count):
-            raise ValueError("source nằm ngoài phạm vi đỉnh")
+            raise ValueError("source out of vertex range")
         if not (0 <= target < vertex_count):
-            raise ValueError("target nằm ngoài phạm vi đỉnh")
+            raise ValueError("target out of vertex range")
 
         outgoing[source].append(target)
         incoming[target].append(source)
@@ -370,11 +370,11 @@ assert outgoing[3] == []
 assert incoming[3] == [1, 2]
 ~~~
 
-Mỗi cạnh được xử lý đúng một lần, nên thời gian là O(V+E) nếu tính cả việc khởi tạo V danh sách. Hai cấu trúc có tổng cộng 2E mục tham chiếu cạnh.
+Each edge is processed once, so time is O(V+E) including initializing V lists. The two structures hold 2E edge reference entries in total.
 
-### Xây riêng đồ thị đảo
+### Building Only the Reverse Graph
 
-Nếu chỉ cần đồ thị đảo, không cần giữ out và in đồng thời:
+If only the transpose graph is needed, you do not need to keep both `out` and `in` simultaneously:
 
 ~~~python
 def reverse_graph(vertex_count, outgoing):
@@ -387,31 +387,31 @@ def reverse_graph(vertex_count, outgoing):
     return reversed_outgoing
 ~~~
 
-Kết quả reversed_outgoing[v] chính là incoming neighbors của v trong đồ thị gốc. Thời gian O(V+E), bộ nhớ O(V+E) cho đồ thị đảo.
+The result `reversed_outgoing[v]` is the incoming neighbors of v in the original graph. Time is O(V+E), space O(V+E) for the transpose graph.
 
-## 9. Duyệt ngược từ một đích
+## 9. Reverse Traversal from a Target
 
-Một ứng dụng trực tiếp của incoming adjacency là tìm mọi đỉnh có thể đi tới đích t. Thay vì bắt đầu từ mọi đỉnh và tìm đường tới t, ta bắt đầu tại t và duyệt các cạnh ngược.
+A direct application of incoming adjacency is finding every vertex that can reach a target t. Instead of starting from every vertex and searching for t, start at t and traverse incoming edges backward.
 
-Nếu t có incoming neighbors A và C, ta có thể đi ngược từ t tới A và C. Tiếp tục mở rộng incoming neighbors của các đỉnh đó sẽ tìm được toàn bộ tổ tiên có đường đi tới t trong đồ thị gốc.
+If t has incoming neighbors A and C, we can step backward from t to A and C. Continuing to expand incoming neighbors of those vertices discovers all ancestors with paths to t in the original graph.
 
 ~~~text
-Đồ thị gốc:
+Original graph:
 
 A ─────▶ B ─────▶ T
 │                 ▲
 └─────▶ C ────────┘
 
-Duyệt ngược bắt đầu từ T:
+Reverse traversal starting from T:
 
 T ─────▶ B ─────▶ A
 │
 └──────▶ C ─────▶ A
 
-Các đỉnh tìm được: T, B, C, A
+Discovered vertices: T, B, C, A
 ~~~
 
-Ví dụ BFS trên incoming adjacency:
+BFS example on incoming adjacency:
 
 ~~~python
 from collections import deque
@@ -431,77 +431,77 @@ def vertices_that_can_reach(target, incoming):
     return visited
 ~~~
 
-Mỗi đỉnh được đưa vào hàng đợi tối đa một lần và mỗi cạnh đi vào một đỉnh đã thăm được xét tối đa một lần. Độ phức tạp là O(V+E), bộ nhớ phụ O(V).
+Each vertex is enqueued at most once and each edge entering a visited vertex is examined at most once. Complexity is O(V+E) time and O(V) auxiliary space.
 
-### Duyệt ngược không có nghĩa là đường đi xuôi bị đảo kết quả
+### Reverse Traversal Does Not Mean Forward Paths Are Reversed Results
 
-Nếu BFS từ t trên incoming adjacency tìm được u, điều đó có nghĩa là trong đồ thị gốc tồn tại đường đi từ u tới t. Thứ tự duyệt và parent pointer trong BFS ngược mô tả đường đi từ t về u theo cạnh đảo; muốn xuất đường đi xuôi từ u tới t, cần đảo thứ tự chuỗi đỉnh hoặc lưu/diễn giải predecessor phù hợp.
+If BFS from t on incoming adjacency discovers u, that means a path from u to t exists in the original graph. The traversal order and parent pointers in reverse BFS describe a path from t to u along reversed edges; to output the forward path from u to t, reverse the vertex sequence or store/interpret predecessors accordingly.
 
-## 10. Ứng dụng trong các thuật toán
+## 10. Applications in Algorithms
 
-### Tìm mọi đỉnh có thể tới một đích
+### Finding All Vertices That Can Reach a Target
 
-Chạy DFS/BFS từ đích trên đồ thị đảo sẽ tìm các đỉnh có đường đi tới đích trong đồ thị gốc. Đây là kỹ thuật hữu ích cho phân tích luồng điều khiển, phụ thuộc dịch vụ và khả năng tới trạng thái kết thúc.
+Running DFS/BFS from the target on the reverse graph finds vertices that have paths to the target in the original graph. This is useful for control-flow analysis, service dependencies, and reachability to terminal states.
 
-### Đường đi ngắn nhất tới một đích
+### Shortest Paths to a Single Target
 
-Với đồ thị có trọng số không âm, muốn tính khoảng cách từ mọi đỉnh tới đích t:
+For a graph with non-negative weights, to compute distances from all vertices to target t:
 
-1. Đảo mọi cạnh, giữ nguyên trọng số.
-2. Chạy Dijkstra từ t trên đồ thị đảo.
-3. Khoảng cách từ t tới u trong đồ thị đảo bằng khoảng cách từ u tới t trong đồ thị gốc.
+1. Reverse all edges while preserving weights.
+2. Run Dijkstra from t on the transpose graph.
+3. The distance from t to u in the transpose graph equals the distance from u to t in the original graph.
 
-Không được đảo dấu trọng số. Ta đảo hướng cạnh và giữ nguyên trọng số của cạnh tương ứng; Dijkstra vẫn cần trọng số không âm.
+Do not negate weights. Flip edge directions while keeping each edge's original weight; Dijkstra still requires non-negative weights.
 
-### Kosaraju tìm thành phần liên thông mạnh
+### Kosaraju's Algorithm for Strongly Connected Components
 
-Thuật toán Kosaraju dùng cả G và \(G^R\):
+Kosaraju's algorithm uses both G and \(G^R\):
 
-1. DFS trên G để ghi thứ tự hoàn tất.
-2. Đảo cạnh hoặc dùng incoming adjacency để duyệt trên \(G^R\).
-3. Xử lý đỉnh theo thứ tự hoàn tất giảm dần; mỗi DFS ở đồ thị đảo tìm một strongly connected component.
+1. DFS on G to record finishing order.
+2. Reverse edges or use incoming adjacency to traverse \(G^R\).
+3. Process vertices in decreasing finishing order; each DFS in the transpose graph discovers one strongly connected component.
 
-Incoming adjacency giúp bước thứ hai mà không cần xây một bản sao riêng nếu cấu trúc đã lưu cả hai chiều.
+Incoming adjacency supports the second step without building a separate copy if the structure already stores both directions.
 
-### Kahn topological sort và in-degree
+### Kahn's Topological Sort and In-Degree
 
-Thuật toán Kahn bắt đầu với các đỉnh có in-degree bằng 0. Khi loại một đỉnh u, ta duyệt outgoing[u] để giảm in-degree của các đỉnh đích. Ở đây ta cần lưu hoặc tính in-degree; incoming adjacency còn hữu ích nếu cần truy vấn những phụ thuộc trực tiếp dẫn vào một đỉnh.
+Kahn's algorithm begins with vertices of in-degree 0. When removing vertex u, we iterate `outgoing[u]` to decrement in-degree of target vertices. Here we need to store or compute in-degree; incoming adjacency is also useful if querying direct dependencies feeding into a vertex.
 
-### Phân tích phụ thuộc
+### Dependency Analysis
 
-Trong đồ thị tác vụ, cạnh u→v có thể nghĩa là v phụ thuộc vào u. Khi cần biết “những tác vụ nào đang cấp dữ liệu cho v?”, incoming adjacency trả lời trực tiếp. Khi cần tìm các tác vụ có thể bị ảnh hưởng từ u, outgoing adjacency phù hợp hơn.
+In a task graph, edge u→v may mean v depends on u. When asking "which tasks feed data into v?", incoming adjacency answers directly. When finding tasks potentially impacted by u, outgoing adjacency is better suited.
 
-## 11. Cập nhật động: thêm và xóa cạnh
+## 11. Dynamic Updates: Adding and Removing Edges
 
-Nếu lưu cả hai chiều, thao tác thêm cạnh u→v phải cập nhật:
+When storing both directions, adding edge u→v must update:
 
 ~~~python
 outgoing[u].append(v)
 incoming[v].append(u)
 ~~~
 
-Với đồ thị đơn, trước khi thêm có thể cần kiểm tra cạnh đã tồn tại chưa. Dùng set giúp kiểm tra membership trung bình O(1), nhưng thứ tự duyệt không được đảm bảo theo ID. Có thể kết hợp set và list nếu cần cả kiểm tra nhanh lẫn thứ tự ổn định, đổi lại phải đồng bộ hai cấu trúc.
+For simple graphs, before inserting you may need to check whether the edge already exists. Using sets gives expected O(1) membership checks, though iteration order is not guaranteed by insertion. You can combine sets and lists if both fast checks and stable ordering are needed, at the cost of keeping two structures synchronized.
 
-### Xóa một cạnh
+### Removing an Edge
 
-Với list thuần, xóa một mục bằng remove có thể tốn O(deg⁺(u)) ở outgoing[u] và O(deg⁻(v)) ở incoming[v], do cần tìm và dịch phần tử. Nếu đa đồ thị có nhiều cạnh u→v, cần xác định xóa một cạnh cụ thể hay xóa tất cả cạnh song song.
+With plain lists, removing an entry via `remove` can take O(deg⁺(u)) in `outgoing[u]` and O(deg⁻(v)) in `incoming[v]` due to searching and shifting. In a multigraph with multiple u→v edges, specify whether to delete one specific edge or all parallel edges.
 
-Với set, xóa một cạnh thường O(1) kỳ vọng ở mỗi chiều. Với cấu trúc lưu edge ID, có thể xóa đúng cạnh tương ứng và duy trì metadata.
+With sets, removing an edge is typically expected O(1) in each direction. With structures storing edge IDs, the exact matching edge can be deleted while preserving metadata.
 
-### Bất biến khi cập nhật
+### Update Invariants
 
-Sau mỗi thao tác:
+After every operation:
 
-- Nếu u→v tồn tại trong outgoing[u], mục tương ứng phải tồn tại trong incoming[v].
-- Nếu xóa u→v khỏi một chiều, phải xóa khỏi chiều còn lại.
-- In-degree và out-degree phải phản ánh số cạnh hiện tại.
-- Với đa đồ thị, số bản sao hoặc edge ID phải khớp ở hai chiều.
+- If u→v exists in `outgoing[u]`, the matching entry must exist in `incoming[v]`.
+- If u→v is removed from one direction, it must be removed from the other.
+- In-degree and out-degree must reflect current edge counts.
+- In multigraphs, copy counts or edge IDs must match in both directions.
 
-Một cách giảm lỗi là đóng gói hai danh sách trong một lớp và chỉ cho phép cập nhật thông qua add_edge/remove_edge, không để caller sửa trực tiếp từng danh sách.
+One way to reduce errors is encapsulating both lists inside a class and permitting updates only through `add_edge`/`remove_edge`, preventing callers from mutating individual lists directly.
 
-## 12. Cài đặt Python: đồ thị có hướng lưu cả hai chiều
+## 12. Python Implementation: Directed Graph Storing Both Directions
 
-Lớp dưới đây dùng list-of-lists và cho phép cạnh song song. Mỗi lần gọi add_edge(u, v) tạo một cạnh mới; nếu cần đồ thị đơn, hãy kiểm tra trùng hoặc thay list bằng set theo yêu cầu.
+The class below uses list-of-lists and permits parallel edges. Each call to `add_edge(u, v)` creates a new edge; for a simple graph, check duplicates or replace lists with sets as required.
 
 ~~~python
 from collections import deque
@@ -510,7 +510,7 @@ from collections import deque
 class DirectedGraph:
     def __init__(self, vertex_count):
         if vertex_count < 0:
-            raise ValueError("vertex_count không được âm")
+            raise ValueError("vertex_count cannot be negative")
 
         self.vertex_count = vertex_count
         self.outgoing = [[] for _ in range(vertex_count)]
@@ -521,7 +521,7 @@ class DirectedGraph:
 
     def _check_vertex(self, vertex):
         if not 0 <= vertex < self.vertex_count:
-            raise IndexError("đỉnh nằm ngoài phạm vi đồ thị")
+            raise IndexError("vertex out of graph range")
 
     def add_edge(self, source, target):
         self._check_vertex(source)
@@ -610,145 +610,145 @@ assert reversed_graph.successors(3) == [1, 2]
 assert reversed_graph.validate()
 ~~~
 
-### Chi phí của lớp
+### Class Costs
 
-- add_edge: O(1) thời gian và thêm một mục vào mỗi chiều.
-- predecessors(v): O(deg⁻(v)) để sao chép danh sách trả về; nếu trả trực tiếp danh sách nội bộ thì O(1) nhưng caller có thể làm hỏng bất biến.
-- successors(v): O(deg⁺(v)) để sao chép.
-- reverse(): O(V+E).
-- vertices_that_can_reach(t): O(V+E) worst-case.
-- validate(): đoạn minh họa dùng membership trên list, nên có thể tốn hơn O(V+E) khi bậc lớn; chỉ dùng để kiểm tra dữ liệu nhỏ hoặc thay bằng bộ đếm/multiset nếu cần kiểm tra hiệu quả.
+- `add_edge`: O(1) time and adds one entry to each direction.
+- `predecessors(v)`: O(deg⁻(v)) to copy the returned list; returning the internal list directly would be O(1) but lets callers break invariants.
+- `successors(v)`: O(deg⁺(v)) to copy.
+- `reverse()`: O(V+E).
+- `vertices_that_can_reach(t)`: O(V+E) worst-case.
+- `validate()`: this illustrative version uses list membership, so it can exceed O(V+E) on high-degree vertices; use only for small validation data or replace with counters/multisets for efficient checks.
 
-Lớp cho phép cạnh song song; validate() kiểm tra membership chứ không so khớp số lần xuất hiện, nên phù hợp để phát hiện nhiều lỗi cơ bản nhưng chưa phải validator đầy đủ cho multigraph. Trong hệ thống cần kiểm chứng nghiêm ngặt, nên gắn edge ID hoặc so sánh tần suất từng cặp có hướng.
+The class allows parallel edges; `validate()` checks membership rather than matching occurrence counts, making it suitable for catching basic bugs though not a complete multigraph validator. In systems needing strict verification, attach edge IDs or compare frequencies per directed pair.
 
-## 13. Chọn có lưu incoming adjacency hay không?
+## 13. Should You Store Incoming Adjacency?
 
-Không phải ứng dụng nào cũng cần lưu hai chiều.
+Not every application needs two-way storage.
 
-| Nhu cầu | Lựa chọn phù hợp |
+| Need | Suitable choice |
 | --- | --- |
-| Chỉ duyệt từ nguồn theo chiều cạnh | Out-adjacency list hoặc CSR |
-| Thường xuyên hỏi ai trỏ tới một đỉnh | Incoming adjacency hoặc CSC |
-| Thường xuyên duyệt cả xuôi lẫn ngược | Lưu cả hai chiều |
-| Cần kiểm tra cạnh u→v rất nhanh và đồ thị dày | Adjacency matrix |
-| Chủ yếu sắp xếp/xử lý toàn bộ cạnh | Edge list |
-| Đồ thị lớn, thưa, xử lý theo batch | CSR cho outgoing, CSC cho incoming |
-| Cần đảo cạnh một lần rồi chạy thuật toán | Xây transpose O(V+E), sau đó giải phóng nếu không cần |
+| Traverse only forward from sources | Out-adjacency list or CSR |
+| Frequently ask who points to a vertex | Incoming adjacency or CSC |
+| Frequently traverse both forward and backward | Store both directions |
+| Need very fast u→v edge checks on dense graph | Adjacency matrix |
+| Mainly sort/process all edges | Edge list |
+| Large sparse graph, batch processing | CSR for outgoing, CSC for incoming |
+| Need reversed edges once to run an algorithm | Build transpose in O(V+E), then free if unneeded |
 
-### Chi phí bộ nhớ của hai chiều
+### Memory Cost of Two-Way Storage
 
-Nếu lưu outgoing và incoming bằng hai list, mỗi cạnh chiếm hai mục tham chiếu thay vì một. Phần bộ nhớ vẫn là O(V+E), nhưng hằng số của phần cạnh gần gấp đôi. Với đồ thị rất lớn, chênh lệch này có thể đáng kể.
+Storing both outgoing and incoming in two lists gives each edge two reference entries instead of one. Memory complexity remains O(V+E), though the edge-storage constant roughly doubles. For very large graphs, this difference can be substantial.
 
-Hãy cân nhắc:
+Consider:
 
-- Tần suất truy vấn incoming so với outgoing.
-- Chi phí có thể chấp nhận để xây transpose khi cần.
-- Giới hạn bộ nhớ và cách lưu CSR/CSC compact.
-- Đồ thị có cập nhật liên tục hay chủ yếu đọc.
+- Frequency of incoming queries versus outgoing queries.
+- Acceptable cost to build a transpose on demand.
+- Memory limits and compact CSR/CSC storage.
+- Whether the graph updates continuously or is mostly read-only.
 
-Nếu incoming query hiếm, có thể chỉ xây đồ thị đảo theo yêu cầu rồi bỏ sau khi dùng. Nếu truy vấn hai chiều diễn ra thường xuyên, lưu song song thường đơn giản và nhanh hơn.
+If incoming queries are rare, build the transpose graph on demand and discard it afterward. If bidirectional queries happen constantly, parallel storage is usually simpler and faster.
 
-## 14. Lỗi thường gặp
+## 14. Common Mistakes
 
-| Lỗi | Hậu quả | Cách tránh |
+| Mistake | Consequence | How to avoid |
 | --- | --- | --- |
-| Nhầm incoming[v] với outgoing[v] | Duyệt sai hướng cạnh | Với u→v, thêm v vào out[u] và u vào in[v] |
-| Đảo tên nguồn/đích khi xây transpose | Đồ thị đảo sai | Với u→v trong G, thêm v→u trong G^R |
-| Chỉ cập nhật một chiều | Out và in adjacency không nhất quán | Đóng gói add/remove trong một API |
-| Cho rằng incoming[v] là mọi đỉnh có đường tới v | Bỏ sót tổ tiên nhiều bước | Incoming chỉ là tiền nhiệm trực tiếp; dùng BFS/DFS ngược để tìm mọi đỉnh có thể tới |
-| Quên cạnh song song | Mất số lượng hoặc metadata cạnh | Dùng list/edge ID cho multigraph |
-| Xử lý self-loop như cạnh hai chiều khác nhau | Đếm bậc sai | Với u→u, tăng cả in-degree và out-degree của u một lần |
-| Dùng ma trận cho đồ thị rất thưa | Lãng phí O(V²) bộ nhớ | Dùng adjacency list hoặc CSR/CSC |
-| Nghĩ CSR của A tự cho incoming neighbors nhanh | Phải quét toàn bộ ma trận/cạnh | Dùng CSC của A hoặc CSR của transpose |
-| Dijkstra trên đồ thị đảo nhưng đổi dấu trọng số | Kết quả sai hoặc vi phạm giả định | Đảo hướng, giữ nguyên trọng số; chỉ chạy Dijkstra nếu trọng số không âm |
-| BFS ngược nhưng diễn giải đường đi như đường xuôi | Trả chuỗi đỉnh sai thứ tự | Đảo chuỗi kết quả hoặc lưu parent theo hướng cần xuất |
-| Tính in-degree từ danh sách sai hướng | Kahn topological sort hoạt động sai | Kiểm tra tổng in-degree = E và ví dụ nhỏ |
+| Confusing `incoming[v]` with `outgoing[v]` | Traverses edges in wrong direction | For u→v, add v to `out[u]` and u to `in[v]` |
+| Swapping source/target names when building transpose | Wrong reverse graph | For u→v in G, add v→u in G^R |
+| Updating only one direction | Out and in adjacency fall out of sync | Encapsulate add/remove in one API |
+| Assuming `incoming[v]` holds all vertices reaching v | Misses multi-hop ancestors | Incoming holds only direct predecessors; run reverse BFS/DFS for all reaching vertices |
+| Ignoring parallel edges | Loses counts or edge metadata | Use lists/edge IDs for multigraphs |
+| Treating self-loops as two distinct opposite edges | Counts degrees wrongly | For u→u, increment both in-degree and out-degree of u once |
+| Using a matrix for a very sparse graph | Wastes O(V²) memory | Use adjacency list or CSR/CSC |
+| Thinking CSR of A directly gives fast incoming neighbors | Requires scanning entire matrix/edges | Use CSC of A or CSR of transpose |
+| Negating weights in Dijkstra on transpose graph | Wrong results or violated assumptions | Reverse directions, keep weights; run Dijkstra only if weights are non-negative |
+| Interpreting reverse BFS path as forward order | Returns reversed vertex sequence | Reverse output sequence or store parents in output order |
+| Computing in-degree from wrong-direction lists | Kahn's topological sort malfunctions | Check total in-degree = E and small examples |
 
-### Checklist sau khi xây đồ thị hai chiều
+### Post-Construction Checklist for Bidirectional Graphs
 
-1. Với mỗi cạnh u→v, v nằm trong outgoing[u].
-2. Với mỗi cạnh u→v, u nằm trong incoming[v].
-3. Tổng độ dài outgoing bằng E.
-4. Tổng độ dài incoming bằng E.
-5. Tổng out-degree và tổng in-degree đều bằng E.
-6. Đồ thị đảo giữ nguyên tập đỉnh và đảo từng cạnh.
-7. Trọng số/edge ID được giữ đúng khi đảo cạnh.
-8. Chính sách cạnh song song và self-loop được xác định rõ.
+1. For each edge u→v, v is in `outgoing[u]`.
+2. For each edge u→v, u is in `incoming[v]`.
+3. Total length of `outgoing` equals E.
+4. Total length of `incoming` equals E.
+5. Both total out-degree and total in-degree equal E.
+6. Transpose graph preserves the vertex set and reverses every edge.
+7. Weights/edge IDs are preserved properly when reversing edges.
+8. Parallel-edge and self-loop policies are clearly defined.
 
-## 15. Bài tập tự kiểm tra
+## 15. Self-Check Exercises
 
-### Bài 1 — Phân biệt in-neighbor và out-neighbor
+### Exercise 1 — Distinguish in-neighbor and out-neighbor
 
-Cho các cạnh A→B, A→C, C→B, B→D. In-neighbors của B là gì? Out-neighbors của B là gì?
+Given edges A→B, A→C, C→B, B→D. What are the in-neighbors of B? What are the out-neighbors of B?
 
-**Đáp án:** In-neighbors của B là {A, C}; out-neighbors của B là {D}.
+**Answer:** In-neighbors of B are {A, C}; out-neighbors of B are {D}.
 
-### Bài 2 — Tính bậc
+### Exercise 2 — Computing Degrees
 
-Với cùng đồ thị ở bài 1, in-degree của B và out-degree của B bằng bao nhiêu?
+For the same graph as Exercise 1, what are the in-degree and out-degree of B?
 
-**Đáp án:** In-degree(B)=2; out-degree(B)=1.
+**Answer:** In-degree(B)=2; out-degree(B)=1.
 
-### Bài 3 — Kiểm tra tổng bậc
+### Exercise 3 — Checking Degree Sums
 
-Một đồ thị có 7 cạnh có tổng out-degree bằng bao nhiêu? Tổng in-degree bằng bao nhiêu?
+A graph with 7 edges has what total out-degree? What total in-degree?
 
-**Đáp án:** Cả hai đều bằng 7 vì mỗi cạnh có đúng một nguồn và một đích.
+**Answer:** Both equal 7 because each edge has exactly one source and one target.
 
-### Bài 4 — Xây incoming adjacency
+### Exercise 4 — Building Incoming Adjacency
 
-Danh sách cạnh gồm (0,1), (0,2), (2,1), (1,3). Incoming adjacency của đỉnh 1 là gì?
+An edge list contains (0,1), (0,2), (2,1), (1,3). What is vertex 1's incoming adjacency?
 
-**Đáp án:** [0, 2], vì có cạnh 0→1 và 2→1.
+**Answer:** [0, 2], because edges 0→1 and 2→1 exist.
 
-### Bài 5 — Đảo cạnh
+### Exercise 5 — Reversing Edges
 
-Nếu G có cạnh 4→7, cạnh tương ứng trong \(G^R\) là gì?
+If G has edge 4→7, what is the corresponding edge in \(G^R\)?
 
-**Đáp án:** 7→4. Tập đỉnh không đổi.
+**Answer:** 7→4. The vertex set is unchanged.
 
-### Bài 6 — Ma trận chuyển vị
+### Exercise 6 — Matrix Transpose
 
-Nếu ma trận A lưu A[u][v]=1 khi có u→v, vị trí nào trong \(A^\mathsf{T}\) biểu diễn cạnh đảo v→u?
+If matrix A stores `A[u][v]=1` when u→v exists, which position in \(A^\mathsf{T}\) represents the reversed edge v→u?
 
-**Đáp án:** \(A^\mathsf{T}[v][u]=A[u][v]=1\).
+**Answer:** \(A^\mathsf{T}[v][u]=A[u][v]=1\).
 
-### Bài 7 — Truy vấn tiền nhiệm
+### Exercise 7 — Predecessor Query
 
-Chỉ lưu outgoing adjacency. Muốn tìm tất cả đỉnh có cạnh trực tiếp đi vào v, cách quét đơn giản tốn bao nhiêu?
+Only outgoing adjacency is stored. How much does a simple scan take to find all vertices with edges directly entering v?
 
-**Đáp án:** O(V+E), vì phải xét các cạnh để tìm đích bằng v. Nếu có incoming adjacency, chi phí là O(deg⁻(v)).
+**Answer:** O(V+E), because edges must be inspected to find targets equal to v. With incoming adjacency, cost is O(deg⁻(v)).
 
-### Bài 8 — Tìm đỉnh có thể tới đích
+### Exercise 8 — Finding Vertices That Can Reach a Target
 
-Muốn tìm mọi đỉnh có đường đi tới t trong đồ thị gốc, nên bắt đầu duyệt từ đâu và theo cạnh nào?
+To find all vertices with paths to t in the original graph, where should traversal start and which edges should it follow?
 
-**Đáp án:** Bắt đầu tại t và duyệt incoming adjacency (tương đương outgoing adjacency của đồ thị đảo).
+**Answer:** Start at t and follow incoming adjacency (equivalent to outgoing adjacency of the transpose graph).
 
-### Bài 9 — Đường đi ngắn nhất tới đích
+### Exercise 9 — Shortest Paths to a Target
 
-Muốn tính khoảng cách từ mọi đỉnh tới t bằng Dijkstra, cần làm gì với cạnh và trọng số?
+To compute distances from all vertices to t using Dijkstra, what should be done with edges and weights?
 
-**Đáp án:** Đảo hướng mọi cạnh, giữ nguyên trọng số rồi chạy Dijkstra từ t trên đồ thị đảo; điều kiện trọng số không âm vẫn phải được thỏa.
+**Answer:** Reverse all edge directions, keep weights unchanged, and run Dijkstra from t on the transpose graph; non-negative weight constraints still apply.
 
-### Bài 10 — Lưu hai chiều
+### Exercise 10 — Bidirectional Storage
 
-Một đồ thị có E=1.000 cạnh và lưu cả outgoing lẫn incoming bằng list. Có bao nhiêu mục cạnh được lưu tổng cộng?
+A graph has E=1,000 edges and stores both outgoing and incoming using lists. How many total edge entries are stored?
 
-**Đáp án:** 2E=2.000 mục tham chiếu cạnh, chưa tính V danh sách và overhead.
+**Answer:** 2E=2,000 edge reference entries, excluding the V lists and overhead.
 
-### Bài 11 — CSR hay CSC
+### Exercise 11 — CSR or CSC
 
-CSR của ma trận kề A thuận tiện cho truy vấn nào? CSC của A thuận tiện cho truy vấn nào?
+Which query is CSR of adjacency matrix A suited for? Which query is CSC of A suited for?
 
-**Đáp án:** CSR lưu theo hàng nên thuận tiện liệt kê outgoing neighbors; CSC lưu theo cột nên thuận tiện liệt kê incoming neighbors.
+**Answer:** CSR stores by row so it suits listing outgoing neighbors; CSC stores by column so it suits listing incoming neighbors.
 
-### Bài 12 — Cạnh song song
+### Exercise 12 — Parallel Edges
 
-Trong multigraph có hai cạnh riêng biệt cùng hướng u→v. Khi lưu cả hai chiều bằng list, mỗi danh sách phải có bao nhiêu mục tương ứng?
+In a multigraph with two distinct edges in the same direction u→v, when storing both directions using lists, how many matching entries must each list contain?
 
-**Đáp án:** outgoing[u] có hai mục v và incoming[v] có hai mục u; nếu cần phân biệt từng cạnh thì lưu cùng edge ID ở cả hai chiều.
+**Answer:** `outgoing[u]` has two entries of v and `incoming[v]` has two entries of u; if individual edges must be distinguished, store the same edge ID in both directions.
 
 ---
 
-**Ghi nhớ:** Với cạnh \(u\to v\), outgoing[u] chứa v còn incoming[v] chứa u. Incoming adjacency của G chính là outgoing adjacency của đồ thị đảo \(G^R\). Lưu cả hai chiều tốn khoảng hai mục tham chiếu cho mỗi cạnh nhưng giúp truy vấn tiền nhiệm trực tiếp trong O(deg⁻(v)); nếu chỉ cần một chiều, có thể xây transpose khi cần với O(V+E). Ma trận chuyển vị là \(A^\mathsf{T}\); CSR phù hợp với outgoing và CSC phù hợp với incoming. Luôn giữ nhất quán hai danh sách khi cập nhật và xác định rõ cách xử lý cạnh song song, self-loop và trọng số.
+**Key Takeaway:** For edge \(u\to v\), `outgoing[u]` holds v while `incoming[v]` holds u. The incoming adjacency of G is the outgoing adjacency of the transpose graph \(G^R\). Storing both directions costs roughly two reference entries per edge yet enables direct predecessor queries in O(deg⁻(v)); if only one direction is needed, the transpose can be built on demand in O(V+E). The transpose matrix is \(A^\mathsf{T}\); CSR fits outgoing and CSC fits incoming. Always keep both lists synchronized on updates and explicitly define how parallel edges, self-loops, and weights are handled.

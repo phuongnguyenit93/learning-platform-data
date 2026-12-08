@@ -1,60 +1,60 @@
-# Kiểm chứng API từ góc nhìn mã gọi
+# Verifying APIs From the Caller's Perspective
 
-Một API có thể chạy ổn định, trả HTTP `200 OK` và có tài liệu đầy đủ, nhưng ứng dụng gọi nó vẫn bị lỗi. Dịch vụ danh mục sản phẩm đổi trường `amountMinor` thành `price`; phía gọi không đọc được giá. Dịch vụ trả số tiền theo đơn vị đồng trong khi phía gọi hiểu là nghìn đồng; mọi request đều thành công nhưng báo giá sai. Hoặc phía gọi xem lỗi `503` như sản phẩm không tồn tại, khiến người dùng bị thông báo sai dù sự cố chỉ tạm thời.
+An API can run reliably, return HTTP `200 OK`, and have complete documentation, yet the calling application still breaks. The product catalog service renames `amountMinor` to `price`; the caller fails to read the price. The service returns amounts in dong while the caller interprets them as thousands of dong; every request succeeds yet quotes the wrong price. Or the caller treats `503` as product not found, showing users the wrong message even though the outage is only temporary.
 
-Những lỗi này cho thấy **hợp đồng API phải được kiểm chứng từ góc nhìn của mã sử dụng API** (*consumer*), chứ không chỉ từ điều mà bên cung cấp (*provider*) nghĩ mình đang trả về. Trong chương **Hợp đồng API** của **CODE_QUALITY_FUNDAMENTALS**, bài học tập trung vào cách diễn tả và kiểm chứng những kỳ vọng thiết yếu này. Mục tiêu của học phần là hiểu các thuộc tính quyết định mã nguồn **đáng tin cậy, dễ hiểu và dễ thay đổi** đến mức nào. Khi hợp đồng rõ ràng, các bên phát hiện thay đổi gây lỗi sớm hơn và biết chính xác phải sửa hay phối hợp ở đâu.
+These bugs show that **API contracts must be verified from the perspective of the calling code** (*consumer*), not merely from what the provider thinks it is returning. In the **API Contracts** chapter of **CODE_QUALITY_FUNDAMENTALS**, this lesson focuses on how to express and verify these essential expectations. The module's goal is understanding the properties that determine how **reliable, understandable, and easy to change** source code is. When contracts are clear, parties detect breaking changes earlier and know exactly where to fix or coordinate.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **hành vi provider công bố** với **những điều consumer thật sự phụ thuộc**.
-2. Xác định hợp đồng cho đầu vào, đầu ra, lỗi, tác dụng phụ và các thuộc tính vận hành có ảnh hưởng đến consumer.
-3. Thiết kế kiểm thử cho mã gọi API, từ unit test với stub đến kiểm chứng hợp đồng ở provider.
-4. Giải thích **consumer-driven contract testing** và giới hạn của việc chỉ dùng mock hoặc chỉ kiểm tra schema.
-5. Đánh giá thay đổi API nào có khả năng phá vỡ consumer, kể cả khi thay đổi có vẻ nhỏ.
-6. Biết cách xây dựng bộ kiểm chứng phù hợp trong CI và xử lý sự khác biệt giữa bản hợp đồng với hệ thống chạy thật.
+1. Distinguish **behavior the provider publishes** from **what the consumer actually depends on**.
+2. Specify contracts for inputs, outputs, errors, side effects, and operational properties affecting consumers.
+3. Design tests for API-calling code, from unit tests with stubs to provider-side contract verification.
+4. Explain **consumer-driven contract testing** and the limitations of relying solely on mocks or schema checks.
+5. Evaluate which API changes risk breaking consumers, even when changes appear small.
+6. Know how to build suitable verification suites in CI and handle discrepancies between contract specs and running systems.
 
-## 1. Consumer, provider và hợp đồng là gì?
+## 1. What Are Consumer, Provider, and Contract?
 
-**Provider** là thành phần cung cấp một API; **consumer** là thành phần gọi và dựa vào kết quả của API đó. Hai vai trò có thể xuất hiện giữa các microservice, giữa frontend và backend, hoặc giữa những module Java trong cùng một ứng dụng.
+The **provider** is the component supplying an API; the **consumer** is the component calling and relying on that API's results. Both roles can occur between microservices, between frontend and backend, or between Java modules within the same application.
 
-**Hợp đồng API** (*API contract*) mô tả những cam kết có thể quan sát ở ranh giới giữa hai bên: request nào hợp lệ, response nào sẽ nhận được, các giá trị mang ý nghĩa gì, lỗi được biểu diễn như thế nào và thao tác có tạo tác dụng phụ gì.
+An **API contract** describes the observable commitments at the boundary between both sides: which requests are valid, which responses will arrive, what values mean, how errors are represented, and what side effects the operation creates.
 
-Ví dụ:
+Example:
 
 ```mermaid
 flowchart LR
-    UI["Màn hình đặt hàng"] --> QUOTE["QuoteService (consumer)"]
+    UI["Order screen"] --> QUOTE["QuoteService (consumer)"]
     QUOTE -->|"GET /v1/products/{sku}/price"| CATALOG["Catalog API (provider)"]
-    CATALOG --> DB[("Dữ liệu sản phẩm")]
+    CATALOG --> DB[("Product data")]
 ```
 
-`QuoteService` cần đơn giá để tính báo giá. Nó không cần biết provider dùng bảng SQL nào, cache nào hoặc công thức nội bộ nào để tìm ra đơn giá. Nhưng nó **cần biết chắc** kiểu của giá, đơn vị tiền, mã sản phẩm, quy tắc sản phẩm không tồn tại và các trường hợp provider tạm thời không phục vụ được.
+`QuoteService` needs unit prices to calculate quotes. It does not need to know which SQL table, cache, or internal formula the provider uses to locate the unit price. Yet it **must know for certain** the price type, currency unit, product code, rules for non-existent products, and cases where the provider is temporarily unavailable.
 
-### Ba lớp cam kết cần tách bạch
+### Three Layers of Commitment to Separate
 
-| Lớp cam kết | Câu hỏi | Ví dụ |
+| Commitment Layer | Question | Example |
 | --- | --- | --- |
-| **Cú pháp và cấu trúc** | HTTP method, đường dẫn, header, kiểu trường, mã trạng thái có đúng không? | `GET /v1/products/SKU-42/price` trả JSON có `amountMinor` là số nguyên. |
-| **Ngữ nghĩa nghiệp vụ** | Các giá trị và trường hợp có ý nghĩa gì? | `amountMinor=129900` với `currency=VND` nghĩa là 129.900 VND. |
-| **Hành vi khi vận hành** | Consumer có thể xử lý lỗi, timeout, retry và thay đổi phiên bản thế nào? | `404` là không có SKU; `503` nghĩa là chưa có kết quả đáng tin cậy ở lần gọi này. |
+| **Syntax and structure** | Are the HTTP method, path, headers, field types, and status codes right? | `GET /v1/products/SKU-42/price` returns JSON with `amountMinor` as an integer. |
+| **Business semantics** | What do the values and cases mean? | `amountMinor=129900` with `currency=VND` means 129,900 VND. |
+| **Operational behavior** | How can consumers handle errors, timeouts, retries, and version changes? | `404` means missing SKU; `503` means no reliable outcome on this call. |
 
-Chỉ kiểm tra JSON có thể parse thành công là **chưa đủ**: hai hệ thống có thể cùng chấp nhận một số nhưng hiểu khác đơn vị đo. Ngược lại, chỉ kiểm thử quy tắc tính tổng trong `QuoteService` cũng không chứng minh provider trả đúng cấu trúc JSON.
+Checking only that JSON parses successfully is **not enough**: two systems can accept the same number while assuming different measurement units. Conversely, testing total-calculation rules inside `QuoteService` alone does not prove the provider returns the right JSON structure.
 
-## 2. Bắt đầu từ điều mã gọi thật sự cần
+## 2. Start From What the Calling Code Actually Needs
 
-Giả sử consumer đang tính báo giá cho một SKU và số lượng. Các kỳ vọng được hai bên thống nhất trong **ví dụ minh họa**:
+Suppose the consumer is calculating a quote for a SKU and quantity. Expectations agreed by both parties in this **illustrative example** are:
 
-- Consumer gửi `GET /v1/products/{sku}/price` với header `Accept: application/json`.
-- Nếu SKU tồn tại, provider trả `200` cùng JSON gồm `sku`, `amountMinor` và `currency`.
-- `amountMinor` là số nguyên không âm; hệ thống ví dụ chỉ hỗ trợ `VND` và dùng đơn vị đồng. Tích hợp thực tế phải định nghĩa đơn vị nhỏ nhất và quy tắc tiền tệ cho từng loại tiền.
-- Trường `sku` trong response phải đại diện đúng SKU đã yêu cầu.
-- Nếu SKU không tồn tại, provider trả `404` cùng mã lỗi máy có thể đọc `PRODUCT_NOT_FOUND`.
-- Nếu provider tạm thời không phục vụ được, consumer xử lý lỗi như **không có báo giá**, thay vì tự giả định đơn giá bằng 0.
-- Báo giá dùng công thức `totalMinor = amountMinor * quantity`; `quantity > 0` và phép nhân phải được kiểm tra tràn số.
+- Consumer sends `GET /v1/products/{sku}/price` with header `Accept: application/json`.
+- If the SKU exists, provider returns `200` with JSON containing `sku`, `amountMinor`, and `currency`.
+- `amountMinor` is a non-negative integer; the example system supports only `VND` and uses dong units. Real integrations must define minor units and currency rules for each currency.
+- The `sku` field in the response must match the requested SKU.
+- If the SKU does not exist, provider returns `404` with machine-readable error code `PRODUCT_NOT_FOUND`.
+- If the provider is temporarily unavailable, the consumer treats the failure as **no quote available**, rather than assuming a unit price of 0.
+- Quotes use `totalMinor = amountMinor * quantity`; `quantity > 0` and multiplication must check for overflow.
 
-Ví dụ giao tiếp thành công:
+Successful communication example:
 
 ```http
 GET /v1/products/SKU-42/price HTTP/1.1
@@ -75,7 +75,7 @@ Content-Type: application/json
 }
 ```
 
-`priceVersion` là một trường bổ sung mà consumer hiện tại **không cần** để tính tổng. Nó có thể được dùng cho nghiệp vụ giữ nguyên giá, nhưng không nên buộc test của consumer thất bại chỉ vì provider thêm một trường không liên quan. Ví dụ lỗi:
+`priceVersion` is an additional field the current consumer **does not need** to compute the total. It might be used for price-locking workflows, yet consumer tests should not be forced to fail merely because the provider added an unrelated field. Error example:
 
 ```http
 HTTP/1.1 404 Not Found
@@ -89,59 +89,59 @@ Content-Type: application/json
 }
 ```
 
-**Chú ý:** Đây là hợp đồng giả định của ví dụ, không phải chuẩn bắt buộc của mọi API danh mục sản phẩm. Nếu provider thực tế dùng `200` kèm `found=false` hoặc trả đối tượng lỗi khác, consumer phải theo **hợp đồng đã thống nhất**, không tự dựa vào ví dụ này.
+**Note:** This is a hypothetical example contract, not a mandatory standard for every catalog API. If a real provider uses `200` with `found=false` or returns a different error object, the consumer must follow the **agreed contract**, not blindly copy this example.
 
-### Ma trận kỳ vọng theo tình huống
+### Scenario Expectation Matrix
 
-| Tình huống | Provider cần thể hiện | Consumer cần phản ứng |
+| Scenario | What Provider Must Express | How Consumer Must React |
 | --- | --- | --- |
-| SKU có giá hợp lệ. | `200`, đúng SKU, giá nguyên không âm, tiền tệ được hỗ trợ. | Tính và trả báo giá, có kiểm tra tràn số. |
-| SKU không tồn tại. | `404`, mã `PRODUCT_NOT_FOUND`. | Báo “không tìm thấy sản phẩm”; không coi là lỗi giá bằng 0. |
-| Dữ liệu response thiếu `amountMinor`. | Không đạt hợp đồng thành công. | Phát hiện lỗi hợp đồng, không dùng giá mặc định. |
-| Giá âm hoặc `currency` khác giá trị đã hỗ trợ. | Không đạt hợp đồng ngữ nghĩa của ví dụ. | Từ chối response không hợp lệ, ghi nhận lỗi tích hợp. |
-| Provider lỗi `503` hoặc timeout. | Không bảo đảm có kết quả trong lần gọi. | Xử lý trạng thái không sẵn sàng; có thể retry khi an toàn và trong giới hạn. |
-| Provider bổ sung trường không liên quan. | Vẫn thỏa các trường bắt buộc. | Tiếp tục dùng được nếu parser chấp nhận trường bổ sung. |
+| SKU has a valid price. | `200`, matching SKU, non-negative integer price, supported currency. | Compute and return quote, with overflow checks. |
+| SKU does not exist. | `404`, code `PRODUCT_NOT_FOUND`. | Report "product not found"; do not treat as price 0. |
+| Response lacks `amountMinor`. | Fails success contract. | Detect contract violation, do not use a default price. |
+| Negative price or unsupported `currency`. | Fails semantic contract of example. | Reject invalid response, log integration error. |
+| Provider `503` or timeout. | No result guaranteed for this call. | Handle unavailable state; may retry when safe and bounded. |
+| Provider adds unrelated field. | Still satisfies required fields. | Continue working if parser tolerates extra fields. |
 
-Điều quan trọng là phải thống nhất **consumer quan tâm hành vi nào**, không chụp toàn bộ response tại một thời điểm rồi mặc định mọi byte trong đó đều là hợp đồng.
+What matters is agreeing on **which behaviors the consumer cares about**, rather than snapshotting an entire response at one point in time and assuming every byte in it is the contract.
 
-## 3. Biểu diễn những giả định thành hợp đồng có thể kiểm chứng
+## 3. Expressing Assumptions as Verifiable Contracts
 
-Một đặc tả hữu ích cần nói rõ hơn tên trường. Ví dụ:
+A useful specification needs more than field names. Example:
 
-| Thành phần | Quy tắc minh họa | Vì sao mã gọi cần? |
+| Component | Illustrative Rule | Why Calling Code Needs It |
 | --- | --- | --- |
-| `sku` đầu vào | Chuỗi định danh sản phẩm không rỗng, thuộc định dạng SKU đã công bố. | Tạo URL hợp lệ, tránh gọi nhầm tài nguyên. |
-| `sku` đầu ra | Tương ứng SKU đã yêu cầu. | Tránh báo giá nhầm sản phẩm do cache/mapping. |
-| `amountMinor` | Số nguyên không âm, theo đơn vị nhỏ nhất đã công bố. | Không tạo giá âm, không nhầm đơn vị. |
-| `currency` | Mã tiền tệ đã thống nhất, ví dụ `VND`. | Không cộng hoặc nhân tiền tệ không được hỗ trợ. |
-| `404` | Không tìm thấy SKU; mã lỗi ổn định `PRODUCT_NOT_FOUND`. | Phân biệt dữ liệu vắng mặt với lỗi hạ tầng. |
-| `429` / `503` | Lỗi tạm thời theo hợp đồng provider. | Quyết định thông báo hoặc retry có giới hạn. |
-| Timeout | Consumer chưa nhận được kết quả đúng hạn. | Tránh coi timeout là một giá trị nghiệp vụ. |
-| Thêm trường JSON | Consumer không cần liệt kê đủ mọi trường. | Cho phép provider mở rộng không gây lỗi. |
+| Input `sku` | Non-blank product identifier string, matching published SKU format. | Builds valid URL, avoids calling wrong resource. |
+| Output `sku` | Matches requested SKU. | Prevents quoting wrong product due to cache/mapping bugs. |
+| `amountMinor` | Non-negative integer, in published minor unit. | Prevents negative prices and unit mix-ups. |
+| `currency` | Agreed currency code, e.g., `VND`. | Prevents adding or multiplying unsupported currencies. |
+| `404` | SKU not found; stable error code `PRODUCT_NOT_FOUND`. | Distinguishes absent data from infrastructure failure. |
+| `429` / `503` | Transient error per provider contract. | Decides whether to notify or perform bounded retries. |
+| Timeout | Consumer did not receive result in time. | Prevents treating timeout as a business value. |
+| Extra JSON fields | Consumer does not enumerate every field exhaustively. | Allows non-breaking provider extensions. |
 
-Từ ma trận này có thể viết kịch bản chấp nhận:
+From this matrix, acceptance scenarios can be written:
 
 ```text
-Given Catalog API có SKU-42, giá 129900 VND
-When  QuoteService yêu cầu giá cho SKU-42 và số lượng 2
-Then  QuoteService tạo báo giá tổng 259800 VND
-And   không tự thay đổi đơn giá nhận được
+Given Catalog API has SKU-42 priced at 129900 VND
+When  QuoteService requests price for SKU-42 with quantity 2
+Then  QuoteService produces a quote totaling 259800 VND
+And   does not alter the received unit price
 ```
 
-Một kịch bản lỗi:
+An error scenario:
 
 ```text
-Given Catalog API trả 404, code PRODUCT_NOT_FOUND cho SKU-404
-When  QuoteService yêu cầu báo giá SKU-404
-Then  lời gọi báo giá thất bại theo lỗi sản phẩm không tồn tại
-And   không trả báo giá có đơn giá 0
+Given Catalog API returns 404, code PRODUCT_NOT_FOUND for SKU-404
+When  QuoteService requests quote for SKU-404
+Then  the quote call fails with product-not-found error
+And   does not return a quote with unit price 0
 ```
 
-Đặc tả có thể nằm trong OpenAPI, tài liệu hợp đồng, các kịch bản kiểm thử hoặc công cụ contract testing. Dù ở định dạng nào, **kỳ vọng phải có cùng ý nghĩa** giữa bên gọi và bên cung cấp.
+Specifications can live in OpenAPI, contract documents, test scenarios, or contract-testing tools. Regardless of format, **expectations must carry the exact same meaning** on both caller and provider sides.
 
-## 4. Kiểm thử ở tầng consumer: bảo vệ cách mã gọi sử dụng kết quả
+## 4. Consumer-Layer Testing: Protecting How Calling Code Uses Results
 
-Ở tầng ứng dụng, có thể tách hành vi gọi API khỏi logic tính toán bằng một interface nhỏ:
+At the application layer, API-calling mechanics can be separated from calculation logic via a small interface:
 
 ```java
 import java.util.Objects;
@@ -191,9 +191,9 @@ final class QuoteService {
 }
 ```
 
-Đây là mã ứng dụng Java 17, không phụ thuộc HTTP client. Nó cho thấy **những giả định consumer thật sự dùng**: SKU phải đúng, tiền tệ phù hợp, giá không âm và phép nhân không tràn. Interface `ProductPricePort` được đặt theo **nhu cầu của consumer**; một HTTP adapter bên ngoài sẽ có nhiệm vụ chuyển HTTP/JSON thành `ProductPrice`, đồng thời ánh xạ `404`, timeout và các lỗi khác theo hợp đồng.
+This is Java 17 application code with no HTTP client dependency. It shows **the assumptions the consumer actually uses**: SKU must match, currency must be supported, price must be non-negative, and multiplication must not overflow. The `ProductPricePort` interface is shaped around **consumer needs**; an external HTTP adapter will translate HTTP/JSON into `ProductPrice`, while mapping `404`, timeouts, and other failures per contract.
 
-### Unit test với fake: kiểm tra consumer sử dụng dữ liệu thế nào
+### Unit Tests With Fakes: Verifying How the Consumer Uses Data
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -249,88 +249,88 @@ class QuoteServiceTest {
 }
 ```
 
-Các unit test này có giá trị vì chúng chứng minh **mã gọi dùng giá theo hợp đồng đã giả định**. Tuy nhiên, fake được viết ngay trong test **không chứng minh provider thật trả dữ liệu như fake**. Nếu provider đổi `amountMinor` thành `amount`, unit test ở trên vẫn có thể xanh; lỗi chỉ lộ ra khi HTTP adapter hoặc môi trường tích hợp thực sự gặp response mới.
+These unit tests are valuable because they prove **calling code uses prices per the assumed contract**. However, a fake written inside the test **does not prove the real provider returns data matching the fake**. If the provider renames `amountMinor` to `amount`, the unit tests above can stay green; the bug only surfaces when the HTTP adapter or integration environment encounters the new response.
 
-Đây là lý do cần thêm **kiểm thử hợp đồng ở ranh giới giao tiếp**.
+This is why **contract verification at the communication boundary** is also required.
 
-## 5. Kiểm tra giao thức ở ranh giới HTTP
+## 5. Checking Protocol at the HTTP Boundary
 
-HTTP adapter là nơi ràng buộc giữa kiểu Java và định dạng bên ngoài. Nó chịu trách nhiệm tối thiểu:
+The HTTP adapter is where Java types bind to external formats. At minimum, it is responsible for:
 
-1. Tạo request đúng method, path, header, authentication và quy tắc mã hóa tham số.
-2. Nhận diện status trước khi parse JSON thành response thành công.
-3. Kiểm tra Content-Type khi hợp đồng yêu cầu JSON và kiểm tra trường bắt buộc có kiểu đúng.
-4. Phân biệt các trạng thái lỗi; không dùng `null` hoặc giá 0 như cách chung cho mọi lỗi.
-5. Ánh xạ dữ liệu nhận được vào kiểu miền có invariant rõ ràng, ví dụ `ProductPrice`.
-6. Tôn trọng timeout, retry và định danh yêu cầu theo hợp đồng khi thao tác có tác dụng phụ.
+1. Building requests with the right method, path, headers, authentication, and parameter encoding rules.
+2. Checking status codes before parsing JSON into a success response.
+3. Checking `Content-Type` when the contract requires JSON, and verifying required fields have the right types.
+4. Distinguishing error states; never using `null` or price 0 as a catch-all for every error.
+5. Mapping received data into domain types with clear invariants, such as `ProductPrice`.
+6. Honoring timeouts, retries, and request identifiers per contract when operations have side effects.
 
-### Kiểm chứng request và response thực tế
+### Verifying Real Requests and Responses
 
-Một kiểm thử ở ranh giới adapter có thể dựng **HTTP stub server** trên máy chạy test. Stub phản hồi theo hợp đồng; kiểm thử gọi adapter Java qua HTTP thật rồi xem **request mà stub đã nhận**.
+A test at the adapter boundary can spin up a local **HTTP stub server** on the test machine. The stub responds per contract; the test calls the Java adapter over real HTTP and inspects **the request the stub received**.
 
 ```text
 QuoteService
     |
     v
-HttpProductPriceAdapter  -- HTTP request thật --> Stub HTTP server
+HttpProductPriceAdapter  -- real HTTP request --> Stub HTTP server
     |                                         |
-    | <------ HTTP response theo kịch bản ----|
+    | <------ scripted HTTP response ---------|
     v
-ProductPrice / lỗi đã ánh xạ
+ProductPrice / mapped error
 ```
 
-Các assertion có ý nghĩa:
+Meaningful assertions:
 
-| Mục kiểm tra | Ví dụ kỳ vọng |
+| Check Item | Example Expectation |
 | --- | --- |
-| Method và path | `GET /v1/products/SKU-42/price`. |
-| Header | `Accept: application/json`; header xác thực khi cần. |
-| Response thành công | `200` có `sku`, `amountMinor` nguyên, `currency`. |
-| JSON có trường mở rộng | Thêm `priceVersion` không làm consumer lỗi nếu contract cho phép. |
-| Trường bắt buộc không tồn tại | Adapter báo lỗi hợp đồng, không dùng giá 0. |
-| Trường sai kiểu | `amountMinor: "129900"` phải được xử lý theo schema đã thỏa thuận; không tự ép kiểu ngoài hợp đồng. |
-| Trường sai ngữ nghĩa | `amountMinor: -1` bị từ chối dù kiểu số nguyên đúng. |
-| Lỗi không tồn tại | `404` kèm mã lỗi được ánh xạ thành lỗi không có SKU. |
-| Lỗi tạm thời | `503` hoặc timeout không được ánh xạ thành `ProductPrice`. |
+| Method and path | `GET /v1/products/SKU-42/price`. |
+| Headers | `Accept: application/json`; auth headers when needed. |
+| Success response | `200` with `sku`, integer `amountMinor`, `currency`. |
+| JSON with extended fields | Adding `priceVersion` does not break consumer if contract allows it. |
+| Missing required field | Adapter reports contract error, does not use price 0. |
+| Mistyped field | `amountMinor: "129900"` must be handled per agreed schema; no out-of-contract coercion. |
+| Semantically invalid field | `amountMinor: -1` rejected even though integer type is right. |
+| Not-found error | `404` with error code mapped to missing-SKU error. |
+| Transient error | `503` or timeout never mapped to `ProductPrice`. |
 
-Với REST API dùng JSON, có thể sử dụng công cụ như WireMock hoặc một stub HTTP đơn giản. Phần quan trọng không phải tên công cụ mà là **đã kiểm tra đoạn mã thực sự gửi request và parse response**, thay vì chỉ gọi một fake Java bỏ qua HTTP.
+For JSON REST APIs, tools like WireMock or a simple HTTP stub can be used. What matters is not the tool's name, but that **the actual request-sending and response-parsing code was tested**, rather than calling a Java fake that bypasses HTTP.
 
-### Cẩn trọng với giá trị mặc định khi parse
+### Be Careful With Default Values During Parsing
 
-Giả sử mã DTO dùng kiểu nguyên thủy:
+Suppose the DTO code uses a primitive type:
 
 ```java
 record PriceResponse(String sku, long amountMinor, String currency) {}
 ```
 
-Nếu thư viện ánh xạ JSON đang sử dụng biến **trường vắng mặt** thành giá trị mặc định `0` của `long`, response thiếu `amountMinor` có thể bị hiểu là sản phẩm miễn phí. Hành vi parse thực tế phụ thuộc vào thư viện và cấu hình; không nên đoán rằng mọi mapper xử lý giống nhau.
+If the JSON mapping library in use turns an **omitted field** into the `0` default of `long`, a response missing `amountMinor` can be misinterpreted as a free product. Actual parsing behavior depends on the library and configuration; never assume every mapper behaves identically.
 
-Hãy kiểm thử bằng dữ liệu thiếu trường, `null`, sai kiểu và số vượt phạm vi. Có thể đọc cấu trúc JSON để kiểm tra sự hiện diện/kiểu trước khi chuyển vào domain model, hoặc cấu hình deserializer từ chối dữ liệu không hợp lệ. Chỉ sau khi parse và kiểm tra đầy đủ mới tạo `ProductPrice`.
+Test with missing fields, `null`, wrong types, and out-of-range numbers. You can inspect JSON tree structure to verify presence/types before converting to the domain model, or configure the deserializer to reject invalid data. Only after full parsing and validation should `ProductPrice` be constructed.
 
-Tương tự, khi xử lý JSON có thêm trường, hãy chủ động quyết định adapter có cho phép hay không. Hợp đồng consumer chỉ nên chặt ở những gì thực sự cần, nhưng không được buông lỏng các trường quyết định tiền, định danh hoặc quyền truy cập.
+Similarly, when handling JSON with extra fields, consciously decide whether the adapter permits them. Consumer contracts should be strict only on what is truly needed, yet never lax on fields governing money, identity, or access control.
 
-## 6. Consumer-driven contract testing: ai kiểm chứng điều gì?
+## 6. Consumer-Driven Contract Testing: Who Verifies What?
 
-**Consumer-driven contract testing** là cách một hoặc nhiều consumer mô tả những tương tác mà họ dựa vào. Các tương tác được dùng để xác minh phía provider còn thực hiện đúng những cam kết ấy hay không.
+**Consumer-driven contract testing** is an approach where one or more consumers describe the interactions they rely on. Those interactions are used to verify whether the provider still upholds those commitments.
 
-Một quy trình khái quát:
+An overview workflow:
 
 ```mermaid
 flowchart TD
-    A["Consumer xác định nhu cầu thực tế"] --> B["Viết kịch bản contract cho request/response"]
-    B --> C["Chạy kiểm thử consumer với stub từ contract"]
-    C --> D["Chia sẻ/publish contract theo phiên bản"]
-    D --> E["Provider verify contract trên code provider"]
-    E --> F{"Tất cả tương tác còn thỏa?"}
-    F -->|Có| G["Cho phép triển khai theo quy trình phát hành"]
-    F -->|Không| H["Sửa provider hoặc phối hợp chuyển đổi hợp đồng"]
+    A["Consumer defines real needs"] --> B["Write contract scenarios for request/response"]
+    B --> C["Run consumer tests against contract stubs"]
+    C --> D["Share/publish versioned contract"]
+    D --> E["Provider verifies contract against provider code"]
+    E --> F{"All interactions still satisfied?"}
+    F -->|Yes| G["Allow deployment per release process"]
+    F -->|No| H["Fix provider or coordinate contract migration"]
 ```
 
-Công cụ như Pact có thể hỗ trợ mô hình này, nhưng quy trình không phụ thuộc bắt buộc vào một công cụ. Điều quan trọng là **cùng một tập kỳ vọng** được tiêu thụ trong kiểm thử consumer và kiểm chứng trên provider, tránh hai phía tự viết hai bản đặc tả khác nhau rồi tưởng rằng đã thống nhất.
+Tools like Pact can support this model, yet the workflow does not strictly depend on one tool. What matters is that **the exact same set of expectations** is consumed in consumer tests and verified on the provider, avoiding two sides writing separate specs and assuming they match.
 
-### Một interaction contract minh họa
+### An Illustrative Interaction Contract
 
-Mô tả dưới đây là **ví dụ ý niệm**, không phải cú pháp cấu hình Pact hay OpenAPI:
+The description below is a **conceptual example**, not Pact or OpenAPI configuration syntax:
 
 ```yaml
 interaction: consumer requests price for an existing SKU
@@ -354,94 +354,94 @@ matchers:
   currency: equals "VND"
 ```
 
-Provider phải chuẩn bị **provider state** phù hợp để interaction có thể chạy lại, chẳng hạn dữ liệu thử của `SKU-42` được cô lập khỏi sản phẩm thật. Nếu dữ liệu thử phụ thuộc vào lịch trình hoặc cơ sở dữ liệu thay đổi bất ngờ, test sẽ chập chờn và không còn là bằng chứng rõ ràng về hợp đồng.
+The provider must set up suitable **provider state** so the interaction can run repeatably, e.g., test data for `SKU-42` isolated from production items. If test data depends on schedules or unexpected database mutations, tests become flaky and cease to be clear evidence of the contract.
 
-### Contract test kiểm tra điều gì và không kiểm tra điều gì?
+### What Do Contract Tests Verify and Not Verify?
 
-| Loại kiểm thử | Kiểm tra mạnh nhất | Chưa bảo đảm |
+| Test Type | Strongest Verification | Not Guaranteed |
 | --- | --- | --- |
-| **Consumer unit test** dùng fake Java | Consumer tính toán và phản ứng đúng với dữ liệu/lỗi giả định. | Provider có thật sự gửi response đó hay không. |
-| **HTTP adapter test** dùng stub | Request được mã hóa đúng, response/lỗi được parse và ánh xạ đúng. | Provider thật đã đáp ứng tương tác đó. |
-| **Provider contract verification** | Provider có đáp ứng các interaction đã công bố trong môi trường kiểm chứng. | Toàn bộ luồng nghiệp vụ, mọi tải, mọi dữ liệu production. |
-| **Integration test** với provider hoặc DB thực | Tích hợp giữa các thành phần trong một môi trường xác định. | Mọi lỗi vận hành hoặc mọi cấu hình ngoài môi trường test. |
-| **End-to-end test** | Một luồng sử dụng đầy đủ đi qua nhiều thành phần. | Bao phủ mọi tổ hợp input hay mọi thay đổi contract. |
+| **Consumer unit test** with Java fake | Consumer computes and reacts rightly to assumed data/errors. | Whether the real provider actually sends that response. |
+| **HTTP adapter test** with stub | Requests encode properly, responses/errors parse and map properly. | Whether the real provider satisfies that interaction. |
+| **Provider contract verification** | Provider satisfies published interactions in the verification environment. | Full business flows, full load, all production data. |
+| **Integration test** with real provider or DB | Integration between components in a defined environment. | All operational failures or configurations outside the test environment. |
+| **End-to-end test** | One full user journey spanning multiple components. | All input combinations or all contract changes. |
 
-Một test xanh chỉ có ý nghĩa trong **phạm vi hợp đồng, trạng thái provider và môi trường đã kiểm tra**. Contract test không thay thế kiểm thử bảo mật, hiệu năng, quy tắc đồng thời hoặc tính đúng đắn nghiệp vụ sâu bên trong provider.
+A green test only holds meaning within the **verified contract scope, provider state, and environment**. Contract tests do not replace security testing, performance testing, concurrency rules, or deep internal business correctness inside the provider.
 
-## 7. Những giả định ngầm thường gây lỗi cho consumer
+## 7. Implicit Assumptions That Often Break Consumers
 
-### 7.1. Tên trường, kiểu và tính bắt buộc
+### 7.1. Field Names, Types, and Requiredness
 
-`amountMinor` đổi tên thành `amount` là thay đổi rõ ràng gây lỗi. Nhưng biến số nguyên thành chuỗi hoặc đổi `null` thành trường không tồn tại cũng có thể phá vỡ deserializer và nhánh xử lý.
+Renaming `amountMinor` to `amount` is an obvious breaking change. Yet turning an integer into a string or changing `null` to an omitted field can also break deserializers and processing branches.
 
-Phải phân biệt:
+Distinguish clearly:
 
-| Trạng thái trong JSON | Diễn giải có thể có | Điều cần chốt |
+| JSON State | Possible Interpretation | What Must Be Decided |
 | --- | --- | --- |
-| Không có trường `discount` | Không được cung cấp thông tin. | Có được phép vắng mặt không? |
-| `"discount": null` | Có trường nhưng giá trị không xác định. | Có khác “không có trường” không? |
-| `"discount": 0` | Giá trị có mặt, bằng 0. | Có nghĩa là không giảm giá hay chưa tính? |
-| `"discount": "0"` | Giá trị là chuỗi. | Schema có cho phép hay phải từ chối? |
+| Field `discount` omitted | Information not supplied. | Is omission allowed? |
+| `"discount": null` | Field present, value unknown. | Does it differ from "omitted"? |
+| `"discount": 0` | Value present, equals 0. | Does it mean no discount or not yet calculated? |
+| `"discount": "0"` | Value is a string. | Does schema permit it or must it be rejected? |
 
-Không nên chỉ kiểm tra response mẫu có field mà không định nghĩa *required*, *nullable* và các giá trị đặc biệt. Consumer có thể không cần trường `discount`, nhưng nếu cần thì phải mô tả thật rõ.
+Do not check only that a sample response has a field without defining *required*, *nullable*, and special values. A consumer might not need `discount`, yet if it does, it must be documented precisely.
 
-### 7.2. Đơn vị và giới hạn số
+### 7.2. Units and Numeric Bounds
 
-Các số trong JSON không mang sẵn đơn vị. `amount=125` có thể có nghĩa 125 đồng, 125 cent hoặc 1,25 đơn vị tiền. Mã gọi cần biết:
+Numbers in JSON do not carry built-in units. `amount=125` can mean 125 dong, 125 cents, or 1.25 currency units. Calling code needs to know:
 
-- Đơn vị biểu diễn và quy tắc làm tròn.
-- Giá có thể bằng 0 hoặc âm không.
-- Kiểu số và giới hạn giá trị.
-- Những trường số nào cần được xử lý bằng `long`, `BigDecimal` hoặc kiểu giá trị tiền tệ.
+- Representation unit and rounding rules.
+- Can prices be 0 or negative?
+- Numeric types and value bounds.
+- Which numeric fields must be processed with `long`, `BigDecimal`, or monetary value types.
 
-Với Java, `Math.multiplyExact` giúp phát hiện tràn `long` khi tính tổng. Trong môi trường JavaScript, số nguyên JSON quá lớn còn có thể vượt độ chính xác của `Number`; consumer ở các ngôn ngữ khác nhau có thể cần quy tắc serialization khác.
+In Java, `Math.multiplyExact` catches `long` overflow when computing totals. In JavaScript environments, overly large JSON integers can exceed `Number` precision; consumers in different languages may need specific serialization rules.
 
-### 7.3. Ngày giờ và múi giờ
+### 7.3. Dates, Times, and Time Zones
 
-API trả `"2026-11-16T09:30:00Z"` khác về ý nghĩa với `"2026-11-16 09:30:00"` không có thông tin múi giờ. Nếu consumer cần thời điểm tuyệt đối, có thể dùng định dạng ISO 8601 có offset và ánh xạ sang `Instant`. Kiểm thử cần bao gồm offset khác 0 và ngày chuyển đổi giữa các múi giờ, không chỉ một mẫu UTC.
+An API returning `"2026-11-16T09:30:00Z"` differs in meaning from `"2026-11-16 09:30:00"` lacking time zone info. If consumers need absolute instants, ISO 8601 with offset can be used and mapped to `Instant`. Tests should include non-zero offsets and timezone boundary dates, not only one UTC sample.
 
-### 7.4. Danh sách rỗng, phân trang và sắp xếp
+### 7.4. Empty Lists, Pagination, and Sorting
 
-`[]` có thể là kết quả hợp lệ; `null` chưa chắc tương đương. Nếu consumer gọi API phân trang, phải thống nhất cursor, điểm kết thúc, thứ tự ổn định và hành vi khi dữ liệu thay đổi giữa hai lần gọi. Nếu ứng dụng dựa vào thứ tự mà API không cam kết, việc provider đổi câu SQL có thể làm hệ thống sai dù JSON schema không thay.
+`[]` can be a valid result; `null` is not necessarily equivalent. If a consumer calls paginated APIs, align on cursors, termination conditions, stable sort orders, and behavior when data changes between two calls. If the app relies on ordering the API did not promise, changing an SQL query on the provider can break the system even without changing the JSON schema.
 
-### 7.5. Mã lỗi và khả năng retry
+### 7.5. Error Codes and Retryability
 
-Nếu trước đây `404` nghĩa là “không có sản phẩm” nhưng provider chuyển sang `200` với `price=null`, consumer phải đổi logic. Nếu provider dùng `429` cho giới hạn tốc độ, caller cần biết có thể retry không, có `Retry-After` không và deadline tổng của yêu cầu là bao nhiêu.
+If previously `404` meant "product not found" yet the provider switches to `200` with `price=null`, the consumer must rewrite its logic. If the provider uses `429` for rate limiting, callers need to know whether retrying is allowed, whether `Retry-After` is present, and what overall request deadline applies.
 
-**Timeout không chứng minh provider chưa xử lý yêu cầu.** Với GET chỉ đọc, thử lại thường đơn giản hơn. Với POST tạo đơn, thanh toán hoặc đặt hàng, mã gọi cần hợp đồng **idempotency key** hoặc cơ chế đối soát để tránh nhân tác dụng phụ khi response bị mất.
+**A timeout does not prove the provider did not process the request.** For read-only GETs, retrying is usually simpler. For POSTs creating orders, payments, or reservations, calling code needs an **idempotency key** contract or reconciliation mechanism to avoid multiplying side effects when responses are lost.
 
-## 8. Tương thích ngược dưới góc nhìn consumer
+## 8. Backward Compatibility From the Consumer's Perspective
 
-Một thay đổi được gọi là *backward compatible* nếu các consumer hiện đang được hỗ trợ vẫn sử dụng API đúng theo hợp đồng cũ. Trong thực tế, mức độ tương thích phụ thuộc vào việc họ đang dựa vào những gì.
+A change is called *backward compatible* if currently supported consumers continue using the API rightly under the old contract. In practice, compatibility depends on what they actually rely on.
 
-| Thay đổi ở provider | Thường tương thích khi nào? | Rủi ro với consumer |
+| Change at Provider | Usually Compatible When? | Risk to Consumers |
 | --- | --- | --- |
-| Thêm trường response tùy chọn. | Consumer bỏ qua trường không cần thiết và parser cho phép. | Parser từ chối trường lạ hoặc giả định cấu trúc cố định. |
-| Thêm giá trị enum. | Contract cho phép giá trị mới và consumer có nhánh xử lý. | `switch`/mapping không biết trạng thái mới. |
-| Đổi tên trường bắt buộc. | Có giai đoạn hỗ trợ cả tên cũ và mới. | Consumer đọc trường cũ bị thiếu. |
-| Đổi kiểu số thành chuỗi. | Consumer được cập nhật hoặc hỗ trợ cả hai theo hợp đồng. | Parse thất bại hoặc mất khả năng so sánh/tính toán. |
-| Đổi ý nghĩa trường nhưng giữ tên/kiểu. | Hiếm khi an toàn nếu consumer dựa vào nghĩa cũ. | Dễ gây lỗi dữ liệu im lặng. |
-| Thêm trường bắt buộc vào request. | Có giá trị mặc định tương thích hoặc hỗ trợ version cũ. | Client cũ gửi thiếu trường và bị từ chối. |
-| Thay `404` bằng `200` với null. | Chỉ khi consumer đã hỗ trợ cả hai. | Nhánh xử lý lỗi đổi ý nghĩa. |
-| Bỏ endpoint cũ. | Tất cả consumer được hỗ trợ đã chuyển xong. | Request thất bại tức thì. |
+| Adding optional response field. | Consumers ignore unneeded fields and parsers allow it. | Parsers reject unknown fields or assume fixed structure. |
+| Adding enum value. | Contract allows new values and consumers have handling branches. | `switch`/mapping does not recognize the new status. |
+| Renaming required field. | A transition period supports both old and new names. | Consumers reading old name find it missing. |
+| Changing number type to string. | Consumers are updated or contract supports both. | Parsing fails or comparison/arithmetic breaks. |
+| Changing field meaning while keeping name/type. | Rarely safe if consumers rely on old meaning. | Easily causes silent data corruption. |
+| Adding required field to request. | Compatible default exists or old version supported. | Old clients omit field and get rejected. |
+| Replacing `404` with `200` and null. | Only when consumers already support both. | Error-handling branches flip meaning. |
+| Removing old endpoint. | All supported consumers have migrated. | Requests fail immediately. |
 
-**Thêm trường hoặc giá trị enum không phải lúc nào cũng an toàn.** Ví dụ parser dùng cấu hình không chấp nhận trường lạ, hoặc code dùng `switch` không có nhánh mặc định cho enum mới. Khi đánh giá tương thích, cần biết phiên bản consumer đang chạy thực tế, không chỉ nhìn vào mong muốn của người sửa provider.
+**Adding fields or enum values is not always safe.** For example, parsers configured to forbid unknown fields, or `switch` statements lacking a default branch for new enums, can break. When assessing compatibility, know which consumer versions are running in production, not solely what the provider author wishes.
 
-### Chiến lược mở rộng và thu hẹp
+### Expand-and-Contract Strategy
 
-Một thay đổi có thể được triển khai theo nhiều giai đoạn (*expand–migrate–contract*):
+A change can roll out across phases (*expand–migrate–contract*):
 
-1. **Expand:** provider hỗ trợ cấu trúc cũ và mới, chẳng hạn trả đồng thời `amountMinor` và trường mới trong thời gian chuyển đổi.
-2. **Migrate:** consumer được cập nhật và kiểm chứng bằng contract test; hệ thống quan sát các phiên bản đang sử dụng.
-3. **Contract:** chỉ xóa tương thích cũ sau khi đã xác nhận các consumer thuộc phạm vi hỗ trợ không còn phụ thuộc.
+1. **Expand:** provider supports both old and new structures, e.g., returning both `amountMinor` and the new field during transition.
+2. **Migrate:** consumers are updated and verified with contract tests; the system observes active versions in use.
+3. **Contract:** remove old compatibility only after confirming consumers in the supported scope no longer depend on it.
 
-Khi cần thay đổi ngữ nghĩa lớn, một version API mới có thể phù hợp hơn. Nhưng version trong URL không tự giải quyết vấn đề nếu tài liệu, kiểm chứng và kế hoạch chuyển đổi thiếu thống nhất.
+When large semantic changes are needed, a new API version may fit better. Yet version numbers in URLs do not solve problems if documentation, verification, and migration plans lack alignment.
 
-## 9. Tránh hai kiểu kiểm thử hợp đồng thiếu hiệu quả
+## 9. Avoiding Two Ineffective Contract Testing Styles
 
-### Khớp quá chặt với hiện trạng
+### Matching Current Output Too Tightly
 
-Giả sử test so sánh toàn bộ JSON bằng chuỗi:
+Suppose a test compares the entire JSON as a string:
 
 ```java
 assertEquals(
@@ -449,126 +449,126 @@ assertEquals(
         responseBody);
 ```
 
-Kiểm thử này có thể thất bại chỉ vì provider đổi thứ tự field, thêm khoảng trắng hoặc thêm `priceVersion`, dù consumer vẫn đọc được và không thay đổi hành vi. Contract test nên parse JSON và so sánh **trường cần thiết** theo kiểu và ngữ nghĩa, trừ khi chính thứ tự/chuỗi byte là một phần của hợp đồng (ví dụ chữ ký số).
+This test can fail just because the provider reorders fields, adds whitespace, or adds `priceVersion`, even though the consumer still reads it properly with unchanged behavior. Contract tests should parse JSON and compare **required fields** by type and semantics, unless exact byte ordering/serialization is itself part of the contract (e.g., digital signatures).
 
-### Khớp quá lỏng và bỏ qua ràng buộc
+### Matching Too Loosely and Skipping Constraints
 
-Ngược lại:
+Conversely:
 
 ```java
 assertEquals(200, statusCode);
 ```
 
-Test này chưa xác nhận rằng giá có tồn tại, không âm, đúng SKU và đúng đơn vị. Provider có thể trả `{"price": "free"}` mà test vẫn xanh. Cần chọn một tập matcher **đủ chặt với hành vi consumer phụ thuộc** và **đủ mở để không cản thay đổi vô hại**.
+This test does not verify that a price exists, is non-negative, matches the SKU, or uses the right unit. The provider could return `{"price": "free"}` and the test would still pass. Choose a matcher set **strict enough for behavior the consumer depends on** and **open enough not to block harmless additions**.
 
-Một contract test tốt có thể cố định `sku == "SKU-42"` theo provider state, kiểm tra `amountMinor` là số nguyên hợp lệ và `currency == "VND"`, còn bỏ qua trường mới mà consumer không đọc.
+A good contract test can pin `sku == "SKU-42"` per provider state, verify `amountMinor` is a valid integer and `currency == "VND"`, while ignoring new fields the consumer does not read.
 
-## 10. Đưa hợp đồng vào quy trình phát triển
+## 10. Integrating Contracts Into the Development Workflow
 
-Hợp đồng có giá trị hơn khi kiểm chứng được trước khi hai hệ thống triển khai không tương thích.
+Contracts are most valuable when verified before two systems deploy incompatibly.
 
 ```text
-Thay đổi nhu cầu consumer
+Consumer needs change
          |
          v
-Cập nhật contract + test phía consumer
+Update contract + consumer-side tests
          |
          v
-Chạy test consumer với stub
+Run consumer tests with stubs
          |
          v
-Provider verify contract trên bản build dự kiến
+Provider verifies contract on candidate build
          |
          v
-Kiểm tra phiên bản đang/chuẩn bị triển khai
+Check currently deployed / upcoming versions
          |
          v
-Cho phép phát hành theo chính sách CI/CD
+Allow release per CI/CD policy
 ```
 
-Một quy trình nên trả lời được:
+A workflow should answer:
 
-- **Ai sở hữu hợp đồng?** Consumer xác định nhu cầu; provider xác nhận hành vi có thể cung cấp; hai bên cùng thống nhất thay đổi.
-- **Kiểm chứng trên bản nào?** Provider cần verify trên code/build sẽ phát hành, cùng phiên bản contract mà consumer liên quan sử dụng.
-- **Kiểm chứng trong trạng thái nào?** Dữ liệu mẫu/provider state cần rõ ràng và lặp lại được.
-- **Khi test thất bại?** Chỉ ra interaction nào, request/response nào sai, có phá consumer đang hoạt động hay không.
-- **Ai là consumer đang được hỗ trợ?** Khi có nhiều consumer/phiên bản, cần kiểm tra ma trận phiên bản, không chỉ consumer mới nhất.
-- **Làm sao phát hiện lệch môi trường?** Kết hợp kiểm thử tích hợp, quan sát lỗi parse/mapping, log có correlation ID và theo dõi tỷ lệ lỗi sau deploy.
+- **Who owns the contract?** Consumers define needs; providers confirm deliverable behavior; both align on changes.
+- **Verified on which build?** Providers must verify against the code/build slated for release, using the contract version relied upon by relevant consumers.
+- **Verified in which state?** Sample data/provider state must be explicit and repeatable.
+- **When tests fail?** Pinpoint which interaction and which request/response failed, and whether active consumers break.
+- **Who are supported consumers?** With multiple consumers/versions, verify the version matrix, not only the newest consumer.
+- **How are environment drifts detected?** Combine integration tests, parse/mapping error tracking, correlation-ID logs, and post-deploy error rate monitoring.
 
-### Ma trận kiểm chứng gợi ý
+### Suggested Verification Matrix
 
-| Kiểm chứng | Bên thường chạy | Khi nào? |
+| Verification | Typically Run By | When? |
 | --- | --- | --- |
-| Unit test logic `QuoteService` | Consumer | Mỗi thay đổi mã ứng dụng. |
-| Test HTTP adapter với stub | Consumer | Khi thay request, parser, xử lý lỗi hoặc SDK. |
-| Test consumer contract | Consumer | Khi mô tả tương tác cần provider bảo đảm. |
-| Verify provider với contract đã công bố | Provider | Trước khi phát hành provider hoặc khi contract thay đổi. |
-| Integration/E2E trọng yếu | Một hoặc hai bên | Với luồng quan trọng và trước phát hành theo chiến lược test. |
-| Theo dõi lỗi tích hợp khi vận hành | Hai bên | Liên tục sau triển khai, theo ngân sách quan sát phù hợp. |
+| Unit test `QuoteService` logic | Consumer | Every application code change. |
+| HTTP adapter test with stub | Consumer | When changing requests, parsers, error handling, or SDKs. |
+| Consumer contract test | Consumer | When specifying interactions the provider must uphold. |
+| Verify provider against published contract | Provider | Before releasing provider or when contract changes. |
+| Critical integration/E2E | One or both sides | For key flows and pre-release per test strategy. |
+| Monitor integration errors in production | Both sides | Continuously post-deploy, within sensible observability budgets. |
 
-Không nên chạy mọi loại kiểm thử với tất cả tổ hợp môi trường nếu chi phí vượt lợi ích. Ưu tiên những ranh giới có lịch sử lỗi tương thích, nhiều consumer, dữ liệu quan trọng hoặc tác dụng phụ lớn.
+Do not run every test type across every environment combination if cost outweighs benefit. Prioritize boundaries with a history of compatibility bugs, many consumers, critical data, or major side effects.
 
-## 11. Sai lầm thường gặp
+## 11. Common Mistakes
 
-**“Provider đã có unit test nên hợp đồng với client chắc đúng.”** Unit test nội bộ có thể kiểm tra thuật toán đúng mà không kiểm tra field JSON, HTTP status hoặc serializer thực sự xuất ra.
+**"Provider already has unit tests, so the client contract must be right."** Internal unit tests can verify algorithms without checking JSON field names, HTTP statuses, or what the serializer actually emits.
 
-**“Consumer test với mock xanh nghĩa là tích hợp đã ổn.”** Mock do chính consumer tạo chỉ phản ánh giả định của consumer. Cần provider contract verification hoặc integration test để kiểm tra giả định có thật.
+**"Consumer tests with green mocks mean integration is fine."** Mocks authored by the consumer reflect only consumer assumptions. Provider contract verification or integration tests are needed to prove assumptions match reality.
 
-**“Cùng kiểu dữ liệu nghĩa là cùng ngữ nghĩa.”** Hai phía đều dùng `long` nhưng một bên biểu diễn đồng, bên kia biểu diễn nghìn đồng vẫn cho kết quả sai. Hợp đồng phải ghi rõ đơn vị và quy tắc.
+**"Same data type means same semantics."** Both sides using `long` where one means dong and the other means thousands of dong still yields wrong results. Contracts must document units and rules.
 
-**“Chỉ cần snapshot toàn bộ response.”** Snapshot quá chặt có thể làm test thất bại khi thêm trường hoặc thay thứ tự vô hại, khiến nhóm né test. Kiểm tra theo hành vi mà consumer thật sự dựa vào.
+**"Just snapshot the whole response."** Overly rigid snapshots fail on harmless field additions or reordering, driving teams to bypass tests. Assert on the behaviors consumers truly rely on.
 
-**“Mọi thay đổi bổ sung đều tương thích.”** Enum mới, field bắt buộc mới hoặc status code mới vẫn có thể phá consumer hiện hữu.
+**"All additive changes are compatible."** New enums, new required fields, or new status codes can still break existing consumers.
 
-**“Có OpenAPI là đã kiểm chứng hợp đồng.”** OpenAPI mô tả kỳ vọng nhưng không tự bảo đảm provider đang chạy tuân thủ; cần kiểm chứng schema, ngữ nghĩa quan trọng và hành vi mã lỗi bằng test thực tế.
+**"Having OpenAPI means the contract is verified."** OpenAPI describes expectations, yet does not verify the running provider conforms; verify schemas, key semantics, and error-code behaviors with real tests.
 
-**“HTTP 200 là thành công nghiệp vụ.”** Response 200 thiếu giá, sai loại tiền hoặc thiếu dữ liệu bắt buộc vẫn không sử dụng an toàn được.
+**"HTTP 200 means business success."** A 200 response missing price, having wrong currency, or lacking required data still cannot be used safely.
 
-**“Lỗi provider có thể thay bằng giá mặc định.”** Giá 0 là một giá trị nghiệp vụ có ý nghĩa; dùng nó để che timeout hoặc parse thất bại có thể tạo báo giá sai và khó phát hiện.
+**"Provider errors can be replaced with default values."** A price of 0 is a meaningful business value; using it to hide timeouts or parse failures produces silent, hard-to-detect bad quotes.
 
-## 12. Quy trình thực hành khi tích hợp một API mới
+## 12. Practical Workflow When Integrating a New API
 
-1. **Liệt kê điều consumer sẽ dùng.** Tên trường, kiểu, đơn vị, trạng thái lỗi, phân trang, thời gian và tác dụng phụ.
-2. **Viết hợp đồng từ các kịch bản thực tế.** Gồm thành công, không tìm thấy, dữ liệu không hợp lệ, lỗi tạm thời và giá trị biên.
-3. **Tách mã gọi HTTP khỏi logic nghiệp vụ.** Dùng adapter/port phù hợp để logic không phải tự parse JSON hoặc phân biệt status ở nhiều nơi.
-4. **Viết unit test cho cách consumer sử dụng dữ liệu.** Kiểm tra tính toán, lỗi và việc không gọi provider khi đầu vào sai.
-5. **Kiểm tra request/response thật ở adapter.** Bao gồm method/path/header, parse và ánh xạ lỗi, thiếu field, sai kiểu và trường bổ sung.
-6. **Chia sẻ contract để provider verify.** Mỗi tương tác phải có provider state xác định và matcher phản ánh kỳ vọng thật.
-7. **Đánh giá thay đổi tương thích trước deploy.** Xét cả consumer cũ, thay đổi ngữ nghĩa và thời gian cần giữ hợp đồng cũ.
-8. **Kết hợp test với quan sát vận hành.** Theo dõi lỗi tích hợp, dữ liệu sai và trạng thái phiên bản triển khai.
+1. **List what the consumer will use.** Field names, types, units, error statuses, pagination, timing, and side effects.
+2. **Write contracts from real scenarios.** Include success, not found, invalid data, transient errors, and boundary values.
+3. **Separate HTTP-calling code from business logic.** Use suitable adapters/ports so business logic does not parse JSON or branch on status codes everywhere.
+4. **Write unit tests for how the consumer uses data.** Test calculations, errors, and not calling the provider on invalid inputs.
+5. **Verify real requests/responses at the adapter.** Cover methods/paths/headers, parsing and error mapping, missing fields, wrong types, and extra fields.
+6. **Share the contract for provider verification.** Each interaction must have defined provider state and matchers reflecting real expectations.
+7. **Evaluate compatibility before deploying.** Consider old consumers, semantic changes, and how long legacy contracts must remain.
+8. **Combine tests with operational monitoring.** Track integration errors, bad data, and deployed version statuses.
 
-## 13. Câu hỏi tự kiểm tra
+## 13. Self-Check Questions
 
-**Câu 1.** `QuoteServiceTest` dùng fake trả `ProductPrice("SKU-42", 129900, "VND")` và chạy xanh. Điều đó đã chứng minh Catalog API thật trả `amountMinor` không?
+**Question 1.** `QuoteServiceTest` uses a fake returning `ProductPrice("SKU-42", 129900, "VND")` and passes. Does that prove the real Catalog API returns `amountMinor`?
 
-*Gợi ý:* Chưa. Unit test chỉ chứng minh consumer xử lý dữ liệu giả định đúng. Cần test adapter và provider verification hoặc integration test để biết provider tuân thủ JSON contract.
+*Hint:* No. Unit tests only prove the consumer handles assumed data rightly. Adapter tests and provider verification or integration tests are needed to know the provider adheres to the JSON contract.
 
-**Câu 2.** Provider thêm trường `priceVersion` vào response thành công. Contract test của consumer có nên thất bại?
+**Question 2.** The provider adds a `priceVersion` field to success responses. Should the consumer's contract test fail?
 
-*Gợi ý:* Nếu consumer không dựa vào trường này và hợp đồng cho phép mở rộng, test không nên thất bại chỉ vì trường mới. Tuy nhiên phải xác minh parser thực tế có chấp nhận trường lạ hay không.
+*Hint:* If the consumer does not rely on that field and the contract permits extension, tests should not fail solely because of the new field. However, verify whether the actual parser accepts unknown fields.
 
-**Câu 3.** Response có `amountMinor: -50` và HTTP 200. Vì sao không thể tạo báo giá?
+**Question 3.** A response has `amountMinor: -50` and HTTP 200. Why can a quote not be generated?
 
-*Gợi ý:* Giá trị đáp ứng kiểu số nhưng vi phạm bất biến của hợp đồng ví dụ. Kiểm tra status code đơn thuần không đủ; cần validation ngữ nghĩa.
+*Hint:* The value satisfies the numeric type yet violates the example contract's invariant. Checking status code alone is insufficient; semantic validation is required.
 
-**Câu 4.** Provider đổi `404 PRODUCT_NOT_FOUND` thành `200` với `{"sku":"SKU-42","amountMinor":null}`. Đây là thay đổi vô hại không?
+**Question 4.** The provider changes `404 PRODUCT_NOT_FOUND` to `200` with `{"sku":"SKU-42","amountMinor":null}`. Is this a harmless change?
 
-*Gợi ý:* Không mặc nhiên. Consumer cũ có thể phân biệt lỗi theo status và dùng `long` không nullable. Cần kiểm tra các consumer đang được hỗ trợ và có kế hoạch chuyển đổi.
+*Hint:* Not by default. Old consumers may distinguish errors by status and use non-nullable `long`. Check supported consumers and plan a migration.
 
-**Câu 5.** Một contract test so sánh nguyên văn chuỗi JSON và thất bại khi provider thêm dấu cách. Điều đó phản ánh API lỗi không?
+**Question 5.** A contract test compares a literal JSON string and fails when the provider adds whitespace. Does that indicate a broken API?
 
-*Gợi ý:* Không, trừ khi byte của payload là một phần hợp đồng. Nên kiểm tra cấu trúc và trường consumer thực sự cần theo ngữ nghĩa JSON.
+*Hint:* No, unless payload bytes are part of the contract. Check structure and fields the consumer actually needs under JSON semantics.
 
-**Câu 6.** Sau timeout ở API tạo đơn hàng, có thể gửi POST lần nữa tùy ý không?
+**Question 6.** After a timeout on an order-creation API, can you freely resend POST?
 
-*Gợi ý:* Không. Timeout không chứng minh yêu cầu trước chưa xử lý. Consumer cần hợp đồng idempotency key hoặc tra cứu trạng thái để tránh tạo trùng đơn.
+*Hint:* No. A timeout does not prove the prior request was not processed. Consumers need an idempotency key contract or status lookup to avoid creating duplicate orders.
 
-## Ghi nhớ
+## Key Takeaways
 
-- **Hợp đồng API từ phía consumer** là tập những điều mã gọi thực sự cần provider bảo đảm, gồm cấu trúc, ngữ nghĩa, lỗi và những ràng buộc vận hành quan trọng.
-- **Unit test dùng fake** chứng minh logic consumer; **adapter test** kiểm chứng mã hóa/giải mã HTTP; **provider verification** kiểm tra provider đáp ứng tương tác; **integration/E2E** kiểm chứng những phạm vi rộng hơn.
-- **Contract test cần vừa đủ chặt** để bắt thay đổi có thể làm hỏng consumer, vừa đủ mở để chấp nhận bổ sung không ảnh hưởng.
-- **Tương thích ngược phụ thuộc consumer đang chạy**, không chỉ nhìn vào schema mới. Những thay đổi giữ nguyên kiểu nhưng đổi đơn vị hoặc ý nghĩa vẫn có thể gây lỗi lớn.
-- **Hợp đồng cần được kiểm chứng liên tục**, có provider state tái tạo được, quản lý phiên bản và tín hiệu giám sát tích hợp sau triển khai.
+- **A consumer-side API contract** is the set of guarantees calling code genuinely needs the provider to uphold, spanning structure, semantics, errors, and critical operational constraints.
+- **Unit tests with fakes** verify consumer logic; **adapter tests** verify HTTP encoding/decoding; **provider verification** checks whether the provider satisfies interactions; **integration/E2E** verify broader scopes.
+- **Contract tests must be strict enough** to catch changes that can break consumers, and **open enough** to tolerate non-impacting additions.
+- **Backward compatibility depends on running consumers**, not just inspecting new schemas. Changes preserving types while altering units or meanings can still cause major bugs.
+- **Contracts must be continuously verified**, with reproducible provider states, version management, and post-deploy integration monitoring signals.
 
-**Câu hỏi cần đặt trước khi sửa một API:** “Mã gọi nào đang dựa vào hành vi này, nó sẽ nhận được điều gì sau thay đổi, và kiểm thử nào chứng minh nó vẫn hoạt động đúng?”
+**Question to ask before modifying an API:** "Which calling code relies on this behavior, what will it receive after the change, and which tests prove it still works rightly?"

@@ -1,85 +1,85 @@
-# OceanBase và các bài toán dữ liệu quan hệ phân tán trên Alibaba Cloud
+# OceanBase and Distributed Relational Data Challenges on Alibaba Cloud
 
-## 1. Mục tiêu và bối cảnh
+## 1. Objectives and Context
 
-Trong chương **Cơ sở dữ liệu quan hệ** thuộc module **CLOUD_PROVIDERS_ALIBABA**, người học đã có bối cảnh ứng dụng chạy trên ECS, ACK hoặc serverless, kết nối qua VPC, lưu file trên OSS, dùng RAM và các công cụ giám sát để xây dựng dịch vụ an toàn và có khả năng mở rộng. Khi dữ liệu quan hệ tăng từ vài bảng nhỏ lên hàng tỷ dòng, số lượng giao dịch lớn và yêu cầu khôi phục sau sự cố ngày càng cao, câu hỏi không còn chỉ là “tăng CPU/RAM cho một MySQL instance” mà là **phân phối dữ liệu và giao dịch mà vẫn bảo vệ tính nhất quán**.
+In the **Relational Databases** chapter of the **CLOUD_PROVIDERS_ALIBABA** module, learners already have the context of applications running on ECS, ACK, or serverless, connecting via VPC, storing files on OSS, and using RAM and monitoring tools to build secure, scalable services. When relational data grows from a few small tables to billions of rows, transaction volumes surge, and post-failure recovery demands tighten, the question is no longer just “add CPU/RAM to a single MySQL instance” but **how to distribute data and transactions while protecting consistency**.
 
-**OceanBase Database** là hệ quản trị cơ sở dữ liệu quan hệ phân tán theo kiến trúc **shared-nothing**, hỗ trợ SQL, giao dịch ACID, phân vùng dữ liệu, nhiều bản sao và đa tenant. OceanBase có chế độ tương thích **MySQL** hoặc **Oracle** theo tenant/edition và phiên bản. Nó hữu ích khi cần mở rộng theo chiều ngang, tính sẵn sàng cao và khối lượng OLTP lớn; nhưng không có nghĩa cứ chuyển sang OceanBase là mọi truy vấn tự nhanh hơn hoặc giảm chi phí.
+**OceanBase Database** is a **shared-nothing** distributed relational database management system supporting SQL, ACID transactions, data partitioning, multiple replicas, and multi-tenancy. OceanBase offers **MySQL** or **Oracle** compatibility modes depending on tenant/edition and version. It is valuable when horizontal scaling, high availability, and heavy OLTP volumes are required; however, migrating to OceanBase does not automatically make every query faster or lower costs.
 
-Bài này trực tiếp giải quyết đề tài **“OceanBase và các bài toán dữ liệu quan hệ phân tán”**, gồm:
+This lesson directly addresses **“OceanBase and Distributed Relational Data Challenges”**, covering:
 
-1. Nhận biết OceanBase Database, OceanBase Cloud và trạng thái kênh dịch vụ trên Alibaba Cloud.
-2. Hiểu **OBServer, zone, cluster, tenant, resource unit, partition, tablet, log stream, leader/follower, ODP**.
-3. Phân tích cơ chế replication, Paxos quorum, failover và giới hạn của tính sẵn sàng.
-4. Thiết kế partition key, local/global index, transaction locality và SQL access patterns.
-5. Phân biệt distributed transactions, MVCC, isolation level và tính nhất quán xuyên node.
-6. So sánh OceanBase với MySQL/RDS/PolarDB và sharding ở ứng dụng.
-7. Chọn tình huống thương mại điện tử, thanh toán, SaaS đa tenant hoặc HTAP phù hợp.
-8. Kết nối ứng dụng Java/Spring Boot tới tenant, dùng VPC, authentication và connection pool an toàn.
-9. Đánh giá mở rộng, hotspot, benchmark, giám sát, backup/PITR, migration và chi phí.
-10. Thiết kế bài thực hành có SQL, đánh giá truy vấn, mô phỏng lỗi và kế hoạch rollback.
+1. Recognizing OceanBase Database, OceanBase Cloud, and service-channel status on Alibaba Cloud.
+2. Understanding **OBServer, zone, cluster, tenant, resource unit, partition, tablet, log stream, leader/follower, and ODP**.
+3. Analyzing replication mechanisms, Paxos quorum, failover, and availability boundaries.
+4. Designing partition keys, local/global indexes, transaction locality, and SQL access patterns.
+5. Distinguishing distributed transactions, MVCC, isolation levels, and cross-node consistency.
+6. Comparing OceanBase against MySQL/RDS/PolarDB and application-level sharding.
+7. Selecting suitable scenarios across e-commerce, payments, multi-tenant SaaS, or HTAP.
+8. Connecting Java/Spring Boot apps to tenants securely via VPC, authentication, and connection pools.
+9. Evaluating scaling, hotspots, benchmarking, monitoring, backup/PITR, migration, and costs.
+10. Designing a hands-on lab with SQL, query evaluation, failure simulation, and a rollback plan.
 
-**Nguyên tắc:** OceanBase là công nghệ có nhiều bản phát hành. Các ví dụ SQL trong bài dành cho **MySQL-compatible tenant**, không phải Oracle mode; tên view, cú pháp index/partition và tính năng cụ thể phải kiểm tra theo phiên bản thực tế. Các số liệu IOPS, QPS, latencies, RPO/RTO, replicas và chi phí trong ví dụ học tập **không phải SLA hoặc quota của một SKU Alibaba Cloud cụ thể**.
+**Principle:** OceanBase spans multiple releases. SQL examples in this lesson target a **MySQL-compatible tenant**, not Oracle mode; exact view names, index/partition syntax, and features must be verified against your actual version. All IOPS, QPS, latency, RPO/RTO, replica, and cost figures in educational examples **are not SLAs or quotas for a specific Alibaba Cloud SKU**.
 
-## 2. Lưu ý năm 2026: kênh cung cấp OceanBase trên Alibaba Cloud đã thay đổi
+## 2. 2026 Note: The OceanBase Delivery Channel on Alibaba Cloud Has Changed
 
-Cần phân biệt:
+Distinguish clearly:
 
-- **OceanBase Database**: phần mềm và kiến trúc database phân tán do OceanBase phát triển.
-- **OceanBase Cloud**: dịch vụ quản lý database cloud của OceanBase.
-- **ApsaraDB for OceanBase**: tên dịch vụ được bán qua kênh database sản phẩm cũ của Alibaba Cloud; nhiều trang Help Center hiện gắn nhãn **Deprecated**.
-- **Alibaba Cloud Marketplace**: kênh mà OceanBase Cloud được chuyển sang theo thông báo chính thức.
+- **OceanBase Database**: the distributed database software and architecture developed by OceanBase.
+- **OceanBase Cloud**: the managed cloud database service operated by OceanBase.
+- **ApsaraDB for OceanBase**: the service name sold via Alibaba Cloud's legacy database product channel; many Help Center pages are now marked **Deprecated**.
+- **Alibaba Cloud Marketplace**: the channel to which OceanBase Cloud was moved per official announcement.
 
-Theo thông báo **Service Update: ApsaraDB for OceanBase Moving to Alibaba Cloud Marketplace** ngày **30/12/2024**, lộ trình gồm:
+Per the **Service Update: ApsaraDB for OceanBase Moving to Alibaba Cloud Marketplace** notice dated **30/12/2024**, the timeline is:
 
-| Mốc | Ý nghĩa theo thông báo |
+| Milestone | Meaning per Notice |
 | --- | --- |
-| 01/10/2024 | Hai bên thống nhất định vị OceanBase Cloud thành sản phẩm Marketplace |
-| 31/12/2024 | Bắt đầu public beta trên Marketplace |
-| 30/03/2025 | Dự kiến chính thức đưa OceanBase Cloud lên Marketplace |
-| Từ 01/04/2025 | Khách hàng mới không còn mua ApsaraDB for OceanBase qua cổng database sản phẩm cũ |
-| Từ 01/01/2026 | Khách hàng hiện hữu không còn mua instance mới qua cổng cũ |
-| Từ 01/01/2027 | Theo kế hoạch, ngừng gia hạn subscription và cập nhật version qua kênh cũ |
-| 01/07/2027 | Theo kế hoạch, ngừng hoàn toàn dịch vụ ApsaraDB for OceanBase ở cổng cũ, gồm Console/support/ticket |
+| 01/10/2024 | Both parties aligned on positioning OceanBase Cloud as a Marketplace product |
+| 31/12/2024 | Public beta began on Marketplace |
+| 30/03/2025 | Target official launch of OceanBase Cloud on Marketplace |
+| From 01/04/2025 | New customers can no longer buy ApsaraDB for OceanBase via the legacy database product portal |
+| From 01/01/2026 | Existing customers can no longer buy new instances via the legacy portal |
+| From 01/01/2027 | Planned stop of subscription renewals and version updates via the legacy channel |
+| 01/07/2027 | Planned complete shutdown of ApsaraDB for OceanBase on the legacy portal, including Console/support/tickets |
 
-**Tại thời điểm biên soạn 29/11/2026**, không được hướng dẫn người học mặc định mua instance mới tại cổng ApsaraDB for OceanBase cũ. Khi muốn sử dụng dịch vụ quản lý, cần kiểm tra **OceanBase Cloud trên Alibaba Cloud Marketplace**, điều khoản nhà cung cấp, region, VPC connectivity, backup, SLA, giá và hỗ trợ thực tế. Một tài khoản đang sử dụng ApsaraDB for OceanBase cũ còn cần xem **kế hoạch chuyển kênh** trước các mốc năm 2027.
+**As of writing on 29/11/2026**, learners must not be instructed to buy new instances by default through the legacy ApsaraDB for OceanBase portal. When adopting a managed service, verify **OceanBase Cloud on Alibaba Cloud Marketplace**, including vendor terms, regions, VPC connectivity, backups, SLAs, pricing, and live support. Accounts still running legacy ApsaraDB for OceanBase instances must review a **channel migration plan** ahead of the 2027 milestones.
 
-Nguồn chính thức: https://www.alibabacloud.com/en/notice/service_update_apsaradb_for_oceanbase_moving_to_alibaba_cloud_marketplace_435
+Official source: https://www.alibabacloud.com/en/notice/service_update_apsaradb_for_oceanbase_moving_to_alibaba_cloud_marketplace_435
 
-**Phân biệt vòng đời:** Nhãn Deprecated của **kênh ApsaraDB for OceanBase cũ** không có nghĩa **công nghệ OceanBase Database đã ngừng phát triển**. Bài tiếp tục dạy kiến trúc và kỹ thuật dữ liệu OceanBase; phần mua dịch vụ/Console chỉ đưa ra quy trình xác minh thay vì hướng dẫn thao tác theo giao diện có thể không còn áp dụng.
+**Lifecycle distinction:** the Deprecated label on the **legacy ApsaraDB for OceanBase channel** does not mean **OceanBase Database technology stopped developing**. This lesson continues teaching OceanBase architecture and data engineering; provisioning/Console sections emphasize verification procedures rather than UI steps that may no longer apply.
 
-## 3. Khi nào cơ sở dữ liệu quan hệ tập trung gặp giới hạn?
+## 3. When Do Centralized Relational Databases Hit Limits?
 
-Một MySQL instance có thể đáp ứng rất nhiều workload. Trước khi chọn phân tán, phải chứng minh nút cổ chai hiện tại.
+A single MySQL instance can serve a great many workloads. Before choosing a distributed engine, prove the current bottleneck.
 
-| Vấn đề | Có thể xử lý trước bằng MySQL/RDS? | Khi nào cân nhắc OceanBase? |
+| Problem | Can MySQL/RDS Handle It First? | When to Consider OceanBase? |
 | --- | --- | --- |
-| CPU cao do SQL thiếu index | Tối ưu query/index và caching | Chỉ khi đã tối ưu mà tải còn vượt năng lực |
-| Storage tăng liên tục | Tăng dung lượng, archive, partition | Dữ liệu/throughput cần phân bố trên nhiều node |
-| Nhiều giao dịch OLTP đồng thời | Connection pool, schema, scale-up, read replicas | Tải ghi và dữ liệu vượt mô hình một writer |
-| Một bảng vài tỷ dòng | Partitioning, lifecycle hoặc archive | Muốn SQL trên dữ liệu phân tán với quản trị tập trung |
-| HA khi máy chủ lỗi | Managed primary/standby và backup | Cần multi-zone quorum/scale-out nhất quán theo yêu cầu |
-| SaaS nhiều khách hàng | Database/schema per tenant hoặc row-level tenancy | Nhiều tenant cần isolation + shared cluster resources |
-| Truy vấn nghiệp vụ và tổng hợp | Read replica, ETL/warehouse | Cần HTAP trong giới hạn sản phẩm và workload cụ thể |
-| Đọc từ nhiều region | Read replicas/CDN/cache | Khi thiết kế dữ liệu và tính nhất quán phân tán phù hợp |
+| High CPU from unindexed SQL | Tune queries/indexes and cache | Only if load still exceeds capacity after tuning |
+| Continuous storage growth | Expand storage, archive, partition | Data/throughput must spread across multiple nodes |
+| High concurrent OLTP transactions | Connection pools, schema, scale-up, read replicas | Write load and data outgrow a single-writer model |
+| Single table with billions of rows | Partitioning, lifecycle, or archiving | Need SQL over distributed data with unified management |
+| HA on host failure | Managed primary/standby and backups | Need multi-zone quorum/consistent scale-out per requirements |
+| Multi-customer SaaS | Database/schema per tenant or row-level tenancy | Many tenants needing isolation + shared cluster resources |
+| Transactional + aggregate queries | Read replicas, ETL/warehouse | Need HTAP within specific product and workload limits |
+| Multi-region reads | Read replicas/CDN/cache | When distributed data model and consistency design fit |
 
-**Điểm phân biệt:** Thêm read replica của một database tập trung giúp tăng **đọc**, nhưng không mặc nhiên tăng năng lực **ghi độc lập** vào cùng một bảng. OceanBase dùng phân vùng, phân phối dữ liệu và xử lý giao dịch xuyên node để hỗ trợ mở rộng theo chiều ngang. Tuy nhiên, nếu mọi giao dịch tranh chấp **cùng một row**, thêm node cũng không triệt tiêu hot-row contention.
+**Key distinction:** adding read replicas to a centralized database scales **reads**, not independent **concurrent writes** to the same table. OceanBase uses partitioning, data distribution, and cross-node transaction processing to scale horizontally. However, if all transactions contend on **the exact same row**, adding nodes still cannot eliminate hot-row contention.
 
-### 3.1. Các giả định cần kiểm chứng
+### 3.1. Assumptions to Verify
 
-- Tỷ lệ đọc/ghi, TPS, p95/p99 latency, kích thước working set, độ lớn table/index.
-- Có bao nhiêu truy vấn join/transaction thường xuyên qua nhiều shard?
-- Các truy vấn có partition key rõ không?
-- Tính nhất quán khi đọc/ghi cần strong consistency hay chấp nhận stale?
-- Thời gian phục hồi và mất dữ liệu tối đa theo RTO/RPO mục tiêu?
-- Team có năng lực vận hành distributed SQL, backup, migration và incident response?
-- Chi phí tài nguyên tối thiểu của cluster/quorum có tương xứng giá trị?
+- Read/write ratio, TPS, p95/p99 latency, working set size, table/index footprint.
+- How many joins/transactions frequently span multiple shards?
+- Do queries carry clear partition keys?
+- Does read/write consistency demand strong consistency or tolerate staleness?
+- Target RTO/RPO for recovery time and max data loss?
+- Does the team have skills to operate distributed SQL, backups, migrations, and incidents?
+- Does the minimum cluster/quorum resource cost justify the business value?
 
-Không dùng từ “phân tán” như một mục tiêu tự thân. Đo SLO/chi phí và so với các lựa chọn đơn giản hơn.
+Never treat “distributed” as a goal in itself. Measure SLOs/costs and compare against simpler options.
 
-## 4. Kiến trúc tổng quan: shared-nothing OceanBase cluster
+## 4. Architecture Overview: Shared-Nothing OceanBase Cluster
 
-Một OceanBase cluster gồm nhiều **OBServer** chạy tiến trình **observer**, thường tổ chức thành **zones**. Mỗi server có CPU, RAM, đĩa local và thành phần SQL/transaction/storage. Dữ liệu được phân tán thành partitions/tablets và nhân bản dựa trên chính sách replication; **OceanBase Database Proxy (ODP/OBProxy)** giúp client tìm node phù hợp.
+An OceanBase cluster comprises multiple **OBServer** nodes running the **`observer`** process, typically organized into **zones**. Each server has its own CPU, RAM, local disk, and SQL/transaction/storage components. Data is split into partitions/tablets and replicated per policy; **OceanBase Database Proxy (ODP/OBProxy)** helps clients route to the right node.
 
 ~~~mermaid
 flowchart TD
@@ -103,155 +103,155 @@ flowchart TD
     B1 <-. "Log/replica consensus" .-> C1
 ~~~
 
-Sơ đồ là một **mô hình logic**, không phải cam kết mỗi loại managed instance có sáu node. Một cluster thực tế có thể có số zone/node, replica types và locality khác nhau tùy cấu hình/edition.
+This diagram is a **logical model**, not a guarantee that every managed instance provisions six nodes. Real clusters vary in zone/node counts, replica types, and locality by configuration/edition.
 
 ### 4.1. OBServer
 
-Mỗi OBServer:
-- Chạy SQL execution, transaction và storage engine.
-- Chứa dữ liệu của các tablets/partitions được gán.
-- Giữ logs và các trạng thái replicas của log streams.
-- Có thể phục vụ reads/writes tùy vai trò leader, loại replica và mức consistency.
-- Tham gia cân bằng tải, election và failover.
+Each OBServer:
+- Runs SQL execution, transaction, and storage engines.
+- Stores data for assigned tablets/partitions.
+- Maintains logs and replica states for log streams.
+- Serves reads/writes depending on leader role, replica type, and consistency level.
+- Participates in load balancing, elections, and failover.
 
-**Shared-nothing** nghĩa là mỗi node có tài nguyên cục bộ độc lập; không phải toàn bộ nodes cùng chia sẻ một cloud disk. Điều này cho phép mở rộng bằng phân phối dữ liệu và bổ sung nodes, nhưng network RPC, replication và rebalance là chi phí thật.
+**Shared-nothing** means each node owns independent local resources rather than all nodes sharing one cloud disk. This enables scaling out by distributing data and adding nodes, though network RPCs, replication, and rebalancing carry real costs.
 
 ### 4.2. Zone
 
-**Zone** là đơn vị logic phục vụ fault isolation và bố trí replicas. Nó có thể tương ứng AZ/datacenter/rack tùy mô hình triển khai, không nên đồng nhất mọi zone với Alibaba Cloud AZ trong mọi edition.
+A **Zone** is a logical unit for fault isolation and replica placement. It may correspond to an AZ/datacenter/rack depending on deployment—never automatically equate every zone with an Alibaba Cloud AZ in every edition.
 
-Một cách bố trí ba zones:
-- Zone A: bản sao leader của một số log streams.
-- Zone B: followers của các log streams đó và leaders của streams khác.
-- Zone C: followers hoặc leaders khác.
-- Hệ thống cân bằng vị trí leadership theo policies/resource placement.
+A typical three-zone layout:
+- Zone A: leader replicas for some log streams.
+- Zone B: followers for those streams and leaders for other streams.
+- Zone C: additional followers or leaders.
+- Leadership positions balance across zones per placement policies/resources.
 
-Nói “Zone A là primary cho mọi dữ liệu” có thể sai nếu tenant/primary_zone hoặc layout phân tán đặt leadership trên nhiều zones.
+Saying “Zone A is the primary for all data” can be false when tenant/`primary_zone` or distributed layouts spread leadership across zones.
 
-### 4.3. High-level request lifecycle
+### 4.3. High-Level Request Lifecycle
 
 ~~~mermaid
 sequenceDiagram
-    participant A as Ứng dụng
+    participant A as Application
     participant P as ODP
     participant S as OBServer / SQL coordinator
     participant L as Log stream leader
     participant F as Quorum replicas
-    A->>P: SQL theo MySQL protocol
-    P->>S: Route tới coordinator phù hợp
-    S->>L: Thao tác đọc/ghi cho tablet liên quan
-    L->>F: Ghi/persist transaction logs theo consensus
+    A->>P: SQL over MySQL protocol
+    P->>S: Route to suitable coordinator
+    S->>L: Read/write operation on target tablet
+    L->>F: Persist transaction logs via consensus
     F-->>L: Majority acknowledgements
-    L-->>S: Kết quả theo transaction semantics
+    L-->>S: Result per transaction semantics
     S-->>P: SQL response
-    P-->>A: Result/Commit hoặc error
+    P-->>A: Result/Commit or error
 ~~~
 
-**Đây là hình khái niệm:** một SQL read không nhất thiết đi qua mọi bước log replication, và một distributed transaction có thể sử dụng nhiều participants/2PC. Chi tiết phụ thuộc operation, isolation và version.
+**Conceptual diagram:** a SQL read does not necessarily traverse log replication, and a distributed transaction may involve multiple participants/2PC. Exact flow depends on operation, isolation, and version.
 
-## 5. Multi-tenancy: tenant, resource unit và resource pool
+## 5. Multi-Tenancy: Tenant, Resource Unit, and Resource Pool
 
-**Tenant** là một database instance logic trong cluster OceanBase. Mỗi tenant có:
-- Không gian databases/users/objects và permission boundary của tenant.
-- CPU, memory, I/O và tài nguyên được cấp phát theo policy.
-- Tài nguyên phân bố lên một tập resource units/nodes.
-- Chế độ SQL compatibility được chọn khi tạo tenant.
+A **Tenant** is a logical database instance inside an OceanBase cluster. Each tenant has:
+- Its own databases/users/objects and permission boundary.
+- Policy-allocated CPU, memory, I/O, and storage resources.
+- Resources spread across a set of resource units/nodes.
+- A SQL compatibility mode chosen at tenant creation.
 
-OceanBase dùng resource units (còn gọi **UNIT**) đại diện một phần CPU/RAM/tài nguyên trên một node, và **resource pool** đại diện nhóm units cấp cho tenant. Tùy version, các thông số CPU/min/max, memory, IOPS, log disk và locality được quản trị qua cluster/tenant settings.
+OceanBase defines resource units (called **UNIT**) representing a slice of CPU/RAM/resources on one node, and **resource pools** grouping units assigned to a tenant. Depending on version, min/max CPU, memory, IOPS, log disk, and locality are configured via cluster/tenant settings.
 
 ~~~mermaid
 flowchart TD
     CL["OceanBase cluster"]
-    CL --> SYS["sys tenant - metadata/quản trị"]
+    CL --> SYS["sys tenant - metadata/admin"]
     CL --> T1["Tenant sales_mysql - MySQL mode"]
     CL --> T2["Tenant billing_mysql - MySQL mode"]
-    CL --> T3["Tenant legacy_oracle - Oracle mode nếu edition hỗ trợ"]
+    CL --> T3["Tenant legacy_oracle - Oracle mode if edition supports"]
     T1 --> U1["Resource pool CPU/RAM/I/O"]
     T2 --> U2["Resource pool CPU/RAM/I/O"]
     T3 --> U3["Resource pool CPU/RAM/I/O"]
 ~~~
 
-### 5.1. Tenant khác database và schema
+### 5.1. Tenant vs Database and Schema
 
-| Phạm vi | OceanBase MySQL-compatible | OceanBase Oracle-compatible |
+| Scope | OceanBase MySQL-Compatible | OceanBase Oracle-Compatible |
 | --- | --- | --- |
-| Tenant | Instance logic, SQL mode/resource isolation | Instance logic, Oracle mode theo edition |
-| Database/Schema | Có thể tạo database trong tenant | User và schema có quan hệ chặt theo Oracle model |
-| User/permissions | Cấp theo user/database/table | Quản lý user/schema/roles tương thích |
-| Tạo bảng | Trong database cụ thể | Trong schema phù hợp |
-| Chia tài nguyên | Tenant/resource pool | Tenant/resource pool |
+| Tenant | Logical instance, SQL mode/resource isolation | Logical instance, Oracle mode per edition |
+| Database/Schema | Can create databases inside tenant | Users and schemas tightly coupled per Oracle model |
+| Users/permissions | Granted per user/database/table | Compatible user/schema/role management |
+| Creating tables | Inside a specific database | Inside an appropriate schema |
+| Resource sharing | Tenant/resource pool | Tenant/resource pool |
 
-Một **tenant không phải một Kubernetes namespace**, cũng không phải một database/schema thuần MySQL. Tenant là ranh giới cấp tài nguyên và quản trị SQL logic.
+A **tenant is neither a Kubernetes namespace** nor merely a standard MySQL database/schema. A tenant is a logical SQL governance and resource-allocation boundary.
 
-### 5.2. Khi nào tách tenant?
+### 5.2. When to Separate Tenants?
 
-- Một khách hàng SaaS có SLO/cost/isolation riêng.
-- Khối nghiệp vụ billing cần tránh ảnh hưởng từ analytics của shopping.
-- Môi trường test cần bị giới hạn CPU/RAM để không tranh production.
-- Một ứng dụng cần Oracle-compatible tenant trong khi app khác dùng MySQL-compatible.
+- A SaaS customer requires dedicated SLOs/cost tracking/isolation.
+- Billing workloads must be shielded from shopping analytics spikes.
+- Test environments need strict CPU/RAM caps so they cannot starve production.
+- One app requires an Oracle-compatible tenant while another uses MySQL-compatible.
 
-Tạo quá nhiều tenant cũng có overhead về memory tối thiểu, resource units, admin, backups và connections. Không tạo một tenant cho mỗi user cuối nếu không có lý do capacity/isolation cụ thể.
+Creating too many tenants incurs minimum memory overhead, resource unit fragmentation, admin toil, backups, and connection limits. Never create one tenant per end user without concrete capacity/isolation justification.
 
-### 5.3. Cách lập tài nguyên
+### 5.3. Resource Planning
 
-Giả sử cluster giả định có **3 zones**, mỗi zone có **4 nodes**. Một tenant được cấu hình resource units ở các zones cần phù hợp quorum/locality. Cấu hình resources không đơn giản là tổng tất cả CPU rồi chia đều: memory, unit placement, log disk và các giới hạn tối thiểu/quota có thể khiến cấp phát thất bại dù tổng CPU còn dư.
+Suppose a hypothetical cluster spans **3 zones**, each with **4 nodes**. A tenant's resource units across zones must align with quorum/locality. Sizing is not just summing total CPU and dividing evenly: memory, unit placement, log disk, and minimum quota limits can cause allocation to fail even when aggregate CPU appears free.
 
-Trong managed OceanBase Cloud/Marketplace, quyền chỉnh tenant/unit có thể khác bản tự quản trị. Không tự khởi tạo tenant bằng lệnh sys admin tùy tiện trên dịch vụ managed; dùng Console/API có quyền.
+In managed OceanBase Cloud/Marketplace, permissions to alter tenants/units may differ from self-managed clusters. Never try creating tenants manually with arbitrary `sys` admin commands on managed services; use the authorized Console/API.
 
-## 6. Bản sao dữ liệu: leader, follower, Paxos và quorum
+## 6. Data Replicas: Leader, Follower, Paxos, and Quorum
 
-Một nguyên lý quan trọng của OceanBase là **consensus replication** cho các log streams chứa dữ liệu. Trong bố cục **3 full replicas** phổ biến, một nhóm bản sao có leader và followers. Khi commit yêu cầu phần lớn các bản sao ghi/persist log theo giao thức, dữ liệu có thể chịu lỗi một replica mà giữ quorum.
+A core OceanBase principle is **consensus replication** on log streams holding data. In a common **3 full replicas** layout, a replica group has a leader and followers. Because commits require a majority of replicas to persist logs per protocol, the group survives losing one replica while preserving quorum.
 
-Với N là số replicas tham gia majority voting, quorum tổng quát:
+With $N$ voting replicas, general majority quorum is:
 
 \[
 Q=\left\lfloor\frac{N}{2}\right\rfloor+1
 \]
 
-Ví dụ:
+Examples:
 
-| Voting replicas N | Majority quorum Q | Có thể mất tối đa (theo lý thuyết quorum) |
+| Voting Replicas $N$ | Majority Quorum $Q$ | Max Tolerated Loss (Theoretical Quorum) |
 | ---: | ---: | ---: |
 | 3 | 2 | 1 |
 | 5 | 3 | 2 |
 
-**Không nên lấy N=3 áp dụng cho mọi cluster/tenant.** OceanBase có nhiều mô hình replica và locality; chỉ các replica tham gia quorum theo topology thực tế mới quyết định fault tolerance.
+**Do not apply $N=3$ blindly to every cluster/tenant.** OceanBase supports various replica types and localities; only voting replicas participating in quorum under the real topology determine fault tolerance.
 
-### 6.1. Vai trò leader
+### 6.1. Leader Role
 
-- Writes và strong-consistency reads trên tablet/log stream thường cần leader theo cơ chế được tài liệu version mô tả.
-- Leader phát log và nhận acknowledgements từ majority.
-- Nếu leader lỗi, hệ thống bầu leader mới khi đủ điều kiện quorum/lease.
-- Client có thể phải retry transaction hoặc reconnect khi đang failover.
+- Writes and strong-consistency reads on a tablet/log stream generally go through the leader per version semantics.
+- The leader ships logs and collects acknowledgements from a majority.
+- If the leader fails, the group elects a new leader when quorum/lease conditions permit.
+- Clients may need to retry transactions or reconnect during failover.
 
-Quorum giúp tránh **hai leaders cùng commit khác nhau** trong một điều kiện mạng bị partition theo giả định consensus, nhưng không loại bỏ mọi lỗi ứng dụng hoặc mọi khoảng gián đoạn khi đổi leader.
+Quorum prevents **two leaders committing conflicting states** during a network partition under consensus assumptions, yet does not eliminate all app errors or brief pauses during leader election.
 
-### 6.2. Failover và điều kiện mất quorum
+### 6.2. Failover and Losing Quorum
 
-Giả sử 3 voting replicas ở 3 failure domains độc lập A/B/C. Mất node A nhưng B/C còn hoạt động có thể bầu leader và tiếp tục ghi. Nếu mất cả A/B, chỉ C còn hoạt động và **không đủ 2/3 majority**; hệ thống không thể cứ tiếp tục commit an toàn như không có sự cố.
+Suppose 3 voting replicas sit in 3 independent failure domains A/B/C. Losing node A leaves B/C able to elect a leader and keep writing. If both A and B fail, only C remains—**short of the 2/3 majority**—so the system refuses unsafe minority commits rather than corrupting consistency.
 
-**Trade-off nhất quán/khả dụng trong network partition:** Khi thiếu quorum, ưu tiên không ghi sai thay vì cho phép commit trên minority và hợp nhất sau.
+**Consistency/availability trade-off during network partitions:** without quorum, reject writes rather than allowing split-brain commits on a minority and reconciling later.
 
-### 6.3. RPO/RTO: không suy luận quá mức
+### 6.3. RPO/RTO: Do Not Overstate Guarantees
 
-Một cơ chế majority replicated commit giúp bảo vệ dữ liệu đã commit theo semantics sản phẩm và cấu hình, nhưng câu “OceanBase luôn RPO=0 và RTO vài giây trong mọi lỗi” là quá rộng. Cần phân biệt:
-- Failover nội bộ trong một cluster còn quorum.
-- Disaster recovery của cả region.
-- Mất đồng thời nhiều failure domains.
-- Lỗi thao tác người dùng (DELETE sai), corruption logic.
-- Disaster recovery tới cluster khác có độ trễ replication/backup.
+Majority-replicated commits protect committed data per product semantics and config, yet claiming “OceanBase always delivers RPO=0 and seconds-level RTO for every failure” is overly broad. Distinguish:
+- Intra-cluster failover while quorum holds.
+- Full-region disaster recovery.
+- Simultaneous multi-failure-domain outages.
+- Human mistakes (bad `DELETE`) or logical corruption.
+- DR replication to another cluster with asynchronous lag.
 
-RPO/RTO phải được xác định từ **SLA và bài test failover/restore thực tế** theo topology, service tier, network và workload. **Replication không thay backup.**
+Determine RPO/RTO from **SLAs and live failover/restore drills** matching your topology, service tier, network, and workload. **Replication does not replace backups.**
 
-## 7. Partition, tablet, log stream: dữ liệu nằm ở đâu?
+## 7. Partition, Tablet, Log Stream: Where Does Data Live?
 
-Một bảng SQL có thể được chia theo partitioning rule. Trong OceanBase hiện đại:
+A SQL table can be divided by partitioning rules. In modern OceanBase:
 
-- **Table partition:** tập con logic của một bảng dựa trên partition key.
-- **Tablet:** đơn vị lưu trữ vật lý logic cho data/index trong storage layer.
-- **Log stream (LS):** nhóm tablets cùng đi theo replication/logging/failover semantics tương ứng.
-- **Replica:** bản sao của log stream/tablets trên nodes theo locality.
-- **Leader:** replica chịu trách nhiệm những thao tác nhất quán mạnh theo quy định.
+- **Table partition:** logical subset of a table defined by a partition key.
+- **Tablet:** physical/logical storage unit for data/indexes in the storage layer.
+- **Log stream (LS):** group of tablets sharing replication/logging/failover semantics.
+- **Replica:** copy of a log stream/tablets on nodes per locality.
+- **Leader:** replica serving strongly consistent operations as specified.
 
 ~~~mermaid
 flowchart TD
@@ -268,46 +268,46 @@ flowchart TD
     T1 --> LS1
     T2 --> LS2["Log stream 2"]
     T3 --> LS2
-    LS1 --> REPL1["Consensus replicas qua zones"]
-    LS2 --> REPL2["Consensus replicas qua zones"]
+    LS1 --> REPL1["Consensus replicas across zones"]
+    LS2 --> REPL2["Consensus replicas across zones"]
 ~~~
 
-Sơ đồ chỉ minh họa quan hệ tổ chức; **một partition không nhất thiết có một log stream riêng** và số tablets/LS có thể khác theo version, index và kế hoạch cân bằng tải.
+This diagram illustrates structural relationships only; **one partition does not necessarily own a dedicated log stream**, and tablet/LS counts vary by version, indexes, and load-balancing plans.
 
-### 7.1. Phân vùng tự động không phải phép màu
+### 7.1. Automatic Partitioning Is Not Magic
 
-Với một bảng không phân vùng, dữ liệu có thể chỉ có một partition/tablet. Thêm OBServers không tự làm một hot row trở thành hàng nghìn dòng độc lập để ghi đồng thời. Partitioning key tốt:
-- Phân phối hàng và tải tương đối đều.
-- Có mặt trong truy vấn phổ biến để hỗ trợ **partition pruning**.
-- Giảm giao dịch phải đụng nhiều partitions.
-- Không làm mất yêu cầu uniqueness/order/joins.
-- Có thể tăng trưởng và bảo trì an toàn.
+An unpartitioned table can sit on a single partition/tablet. Adding OBServers will not turn one hot row into thousands of independent writable rows. A good partition key:
+- Distributes rows and load relatively evenly.
+- Appears in common queries to enable **partition pruning**.
+- Minimizes transactions spanning multiple partitions.
+- Preserves uniqueness/ordering/join needs.
+- Scales and stays maintainable safely over time.
 
-### 7.2. Các kiểu partitioning
+### 7.2. Partitioning Types
 
-| Kiểu | Ví dụ | Phù hợp | Rủi ro |
+| Type | Example | Suitable For | Risks |
 | --- | --- | --- | --- |
-| **HASH** | Theo numeric customer_id | Phân phối ID, point lookup/OLTP | Range scan theo thời gian không prune tốt |
-| **KEY** | Theo chuỗi hoặc composite keys tùy version | Phân phối theo hash nội bộ | Không đoán được bucket chỉ từ modulus đơn giản |
-| **RANGE** | Theo ngày/tháng hoặc ID range | Truy vấn time windows, drop/archive periods | Hot newest partition, skew |
-| **LIST** | Theo khu vực/nhóm nghiệp vụ | Một tập category hữu hạn | Nhóm rất lớn hoặc khó đổi mapping |
-| **Composite** | RANGE(date) + HASH(customer_id) | Kết hợp lifecycle và phân phối | Complexity và partition count tăng |
+| **HASH** | By numeric `customer_id` | Spreading IDs, point lookups/OLTP | Time-range scans do not prune well |
+| **KEY** | Strings or composite keys per version | Internal hash distribution | Buckets aren't simple modulo arithmetic |
+| **RANGE** | By date/month or ID range | Time-window queries, dropping/archiving old periods | Hot newest partition, skew |
+| **LIST** | By region/business unit | Finite category sets | Overly large categories or hard-to-change mappings |
+| **Composite** | `RANGE(date)` + `HASH(customer_id)` | Combines lifecycle management and distribution | Higher complexity and partition counts |
 
-Trong **MySQL mode** một số bản phát hành OceanBase giới hạn HASH partition expression và data type; ví dụ sau dùng **BIGINT customer_id**, phù hợp hơn cho minh họa. Với key chuỗi, cân nhắc KEY partition và kiểm tra DDL theo version.
+In **MySQL mode**, certain OceanBase releases restrict `HASH` partition expressions and data types; the examples below use **`BIGINT customer_id`** for clarity. For string keys, consider `KEY` partitioning and verify DDL syntax against your exact version.
 
-## 8. Ví dụ thiết kế bảng orders có HASH partition
+## 8. Example Design: HASH-Partitioned `orders` Table
 
-Một hệ thống đơn hàng có các truy vấn:
-- Lấy đơn của một khách hàng theo customer_id.
-- Lấy đơn cụ thể theo customer_id + order_id.
-- Đổi trạng thái một đơn trong transaction.
-- Tổng hợp đơn theo tháng bằng pipeline/report riêng.
+An ordering system runs these queries:
+- Fetch a customer's orders by `customer_id`.
+- Fetch a specific order by `customer_id` + `order_id`.
+- Update one order's status inside a transaction.
+- Aggregate monthly orders via a separate pipeline/report.
 
-### 8.1. DDL MySQL-compatible tenant (minh họa)
+### 8.1. MySQL-Compatible Tenant DDL (Illustrative)
 
 ~~~sql
--- Chỉ chạy trong database/tenant sandbox đã được cấp quyền.
--- Xác minh cú pháp chính xác với version OceanBase đang dùng.
+-- Run only inside an authorized sandbox database/tenant.
+-- Verify exact syntax against your OceanBase version.
 CREATE TABLE orders (
     customer_id BIGINT NOT NULL,
     order_id BIGINT NOT NULL,
@@ -321,18 +321,18 @@ CREATE TABLE orders (
 PARTITION BY HASH(customer_id) PARTITIONS 16;
 ~~~
 
-Việc để **customer_id trong primary key** đáp ứng một nguyên tắc quan trọng với partitioned table và local uniqueness: partition key cần thuộc primary/unique key theo điều kiện của engine. Trên bản OceanBase có cú pháp local/global index riêng, cách khai báo **KEY** không có từ LOCAL có thể dùng mặc định local; phải xác minh với tài liệu version thực tế.
+Including **`customer_id` in the primary key** satisfies a key rule for partitioned tables and local uniqueness: the partition key must be part of primary/unique keys per engine rules. On OceanBase versions with explicit local/global index syntax, omitting `LOCAL` on `KEY` may default to local—verify in your target version's docs.
 
-### 8.2. Truy vấn có partition pruning
+### 8.2. Queries With Partition Pruning
 
 ~~~sql
--- Có customer_id: optimizer có cơ sở xác định partition đích.
+-- customer_id present: optimizer can prune to target partition.
 SELECT order_id, order_status, total_amount
 FROM orders
 WHERE customer_id = 90123
   AND order_id = 700011;
 
--- Lấy các đơn gần nhất theo một customer_id.
+-- Fetch recent orders for a given customer_id.
 SELECT order_id, created_at, total_amount
 FROM orders
 WHERE customer_id = 90123
@@ -340,26 +340,26 @@ ORDER BY created_at DESC
 LIMIT 20;
 ~~~
 
-Với HASH(customer_id), xác định customer_id giúp giảm tập partitions phải scan. Tốc độ thực tế còn phụ thuộc index, thống kê, physical placement, cache và concurrency.
+With `HASH(customer_id)`, specifying `customer_id` narrows the partitions scanned. Actual speed still depends on indexes, statistics, physical placement, caching, and concurrency.
 
-### 8.3. Truy vấn dễ scatter-gather
+### 8.3. Scatter-Gather Prone Queries
 
 ~~~sql
--- Không có customer_id trong predicate.
+-- Missing customer_id in predicate.
 SELECT order_id, customer_id, order_status
 FROM orders
 WHERE order_id = 700011;
 
--- Báo cáo toàn hệ thống không giới hạn partition key.
+-- System-wide report without partition key filter.
 SELECT currency, SUM(total_amount)
 FROM orders
 WHERE created_at >= '2026-11-01 00:00:00'
 GROUP BY currency;
 ~~~
 
-Có thể phải tra nhiều partitions, thực hiện distributed aggregation hoặc sử dụng **global index**. Nếu các truy vấn loại này rất thường xuyên, nên xem lại mô hình dữ liệu, chỉ mục, read model/ETL, hoặc thay partitioning strategy.
+These may scan multiple partitions, run distributed aggregation, or require a **global index**. If such queries run very frequently, revisit the data model, indexes, read models/ETL, or partitioning strategy.
 
-### 8.4. EXPLAIN và tính hiệu quả
+### 8.4. EXPLAIN and Plan Verification
 
 ~~~sql
 EXPLAIN SELECT order_id, order_status
@@ -372,58 +372,58 @@ FROM orders
 WHERE order_id = 700011;
 ~~~
 
-Trong kế hoạch thực tế, kiểm tra **partition pruning**, số partitions, table/index scan, remote access, data exchange và estimated cost. Tên operator/cột EXPLAIN thay đổi theo phiên bản; đừng sao chép một plan mẫu rồi cho rằng mọi cluster phải giống nhau.
+In live plans, inspect **partition pruning**, partition counts, table/index scans, remote access, data exchanges, and estimated cost. `EXPLAIN` operator/column names change across versions; never assume every cluster outputs the exact same plan shape.
 
-## 9. Local index, global index và bài toán uniqueness
+## 9. Local Indexes, Global Indexes, and Uniqueness
 
-Một câu hỏi khó trong distributed SQL là: **một khóa unique phải độc nhất ở đâu?**
+A tough question in distributed SQL is: **where must a unique key be unique?**
 
-### 9.1. Local index
+### 9.1. Local Index
 
-Local index đi theo partitioning scheme của bảng chính. Nó thường:
-- Có locality tốt cho truy vấn xác định partition.
-- Thuận tiện khi thao tác partition hoặc rebalance.
-- Có chi phí bảo trì thấp hơn global index trong nhiều workload.
-- Với local **unique index**, cần điều kiện uniqueness bao hàm partition key theo quy tắc engine.
+A local index follows the base table's partitioning scheme. It typically:
+- Has strong locality for partition-scoped queries.
+- Simplifies partition operations and rebalancing.
+- Carries lower write overhead than global indexes in many workloads.
+- For a local **unique index**, uniqueness constraints must include the partition key per engine rules.
 
-Ví dụ logic: bảng phân vùng theo customer_id, local unique trên (customer_id, order_id) phù hợp để bảo đảm một order_id không trùng **trong cùng customer_id**.
+Logical example: partitioned by `customer_id`, a local unique key on `(customer_id, order_id)` guarantees `order_id` does not collide **within the same `customer_id`**.
 
-### 9.2. Global index
+### 9.2. Global Index
 
-Global index có partitioning riêng, có thể định vị hàng theo cột **không chứa partition key của bảng chính**, nhưng phải trả chi phí:
-- Index và bảng chính có thể nằm trên những nodes khác nhau.
-- Mỗi ghi có thể cập nhật cả index ở partition khác.
-- Thêm RPC và distributed transaction work.
-- Dữ liệu index và bảng chính phải được quản lý nhất quán khi rebalance.
-- Tạo/drop/rebuild index và backup cần capacity và migration plan.
+A global index has its own partitioning, allowing lookups by columns **excluding the base table's partition key**, at a cost:
+- Index and base table partitions can live on different nodes.
+- Writes may update both the base partition and a remote index partition.
+- Adds RPCs and distributed transaction coordination.
+- Index and base data must remain consistent across rebalances.
+- Index creation/dropping/rebuilding and backups require capacity and migration planning.
 
 ~~~mermaid
 flowchart LR
-    Q["SELECT theo order_id, không biết customer_id"] --> G["Global index trên order_id"]
-    G --> LOC["Tra vị trí dữ liệu gốc / primary key"]
-    LOC --> BASE["orders partition theo customer_id"]
-    BASE --> RES["Kết quả"]
+    Q["SELECT by order_id, customer_id unknown"] --> G["Global index on order_id"]
+    G --> LOC["Lookup base location / primary key"]
+    LOC --> BASE["orders partitioned by customer_id"]
+    BASE --> RES["Result"]
 ~~~
 
-Không tạo global index cho mọi cột “để chắc ăn”. Dùng truy vấn thực tế và EXPLAIN để cân nhắc.
+Do not add global indexes on every column “just in case”. Decide based on real queries and `EXPLAIN`.
 
-### 9.3. Thiết kế global uniqueness
+### 9.3. Designing Global Uniqueness
 
-Nếu business yêu cầu **order_id duy nhất trên toàn hệ thống**, composite primary key (customer_id, order_id) tự nó **không ngăn** hai khách hàng khác nhau dùng cùng order_id. Phương án:
-- Dùng ID generator phân phối có quy tắc uniqueness rõ ràng và kiểm tra va chạm.
-- Dùng **global unique index** phù hợp nếu engine/version hỗ trợ và chi phí chấp nhận được.
-- Tạo bảng mapping (order_id → customer_id) với global uniqueness và transaction nhất quán.
-- Thiết kế API luôn cần customer_id khi thao tác order nếu đó là identity business.
+If business rules demand **`order_id` be globally unique system-wide**, composite PK `(customer_id, order_id)` alone **does not prevent** two different customers from receiving the same `order_id`. Options:
+- Use a distributed ID generator with explicit uniqueness guarantees and collision checks.
+- Use a **global unique index** if supported by engine/version and the write cost is acceptable.
+- Maintain a mapping table (`order_id` → `customer_id`) with global uniqueness and consistent transactions.
+- Require `customer_id` in order-manipulation APIs if that matches business identity.
 
-Không nhầm “trùng order_id hiếm” với constraint được DB bảo đảm.
+Never confuse “`order_id` collisions are rare” with a DB-enforced constraint.
 
-## 10. ODP / OBProxy và đường kết nối tới cluster
+## 10. ODP / OBProxy and Cluster Connection Paths
 
-**OceanBase Database Proxy (ODP/OBProxy)** là lớp truy cập giúp nhận SQL, quản lý kết nối và định tuyến tới OBServer phù hợp. ODP có thể biết metadata phân bố dữ liệu và cố gắng route câu lệnh tới node có dữ liệu, giảm việc client tự biết leader của từng partition.
+**OceanBase Database Proxy (ODP/OBProxy)** is the access layer receiving SQL, managing connections, and routing to the right OBServer. ODP tracks data distribution metadata and routes queries to nodes holding target leaders, sparing clients from tracking partition leaders themselves.
 
 ~~~mermaid
 flowchart TD
-    APP["Spring Boot / ECS / ACK"] --> VIP["ODP endpoint / load-balancer được quản lý"]
+    APP["Spring Boot / ECS / ACK"] --> VIP["Managed ODP endpoint / load balancer"]
     VIP --> P1["ODP instance A"]
     VIP --> P2["ODP instance B"]
     P1 --> N1["OBServer node A"]
@@ -432,54 +432,54 @@ flowchart TD
     P2 --> N3["OBServer node C"]
 ~~~
 
-### 10.1. ODP có giải quyết mọi routing không?
+### 10.1. Does ODP Solve All Routing Issues?
 
-Không. ODP có thể cải thiện kết nối và lựa chọn node, nhưng:
-- SQL thiếu partition key vẫn có thể truy cập nhiều partitions.
-- Một join cross-partition vẫn có RPC/data exchange.
-- Nếu client dùng các chức năng không tương thích routing optimization, hiệu quả khác nhau.
-- Dữ liệu đã thay đổi leader, ODP có thể cần làm mới metadata.
-- Một ODP đơn lẻ có thể thành điểm lỗi hoặc nghẽn nếu không có HA.
-- Read consistency và leader/follower selection cần theo client/ODP/config của version.
+No. ODP improves connectivity and node selection, yet:
+- SQL lacking a partition key still hits multiple partitions.
+- Cross-partition joins still incur RPC/data exchange.
+- Features incompatible with routing optimizations behave differently.
+- When leaders move, ODP may briefly need to refresh metadata.
+- A single ODP instance becomes a bottleneck or SPOF without HA.
+- Read consistency and leader/follower routing still depend on client/ODP/version configs.
 
-### 10.2. Kết nối trực tiếp và qua proxy
+### 10.2. Direct vs Proxy Connections
 
-| Đường kết nối | Ví dụ port trong triển khai tự quản trị | Lưu ý |
+| Connection Path | Typical Port in Self-Managed Deployments | Notes |
 | --- | --- | --- |
-| **ODP / OBProxy** | Thường 2883 | Có thể có port riêng/managed endpoint; nên dùng endpoint được cấp |
-| **OBServer SQL** | Thường 2881 | Kết nối trực tiếp node, kém thuận tiện khi failover/scale |
-| **Managed OceanBase Cloud** | Do instance/tenant endpoint công bố | Có thể dùng port khác, ví dụ 3306; **không hardcode 2883** |
+| **ODP / OBProxy** | Typically 2883 | Managed deployments may expose custom ports/endpoints; use provided endpoint |
+| **OBServer SQL** | Typically 2881 | Direct to node; inconvenient during failover/scaling |
+| **Managed OceanBase Cloud** | Published per instance/tenant endpoint | May use different ports such as 3306; **never hardcode 2883** |
 
-Các con số 2881/2883 là **mặc định phổ biến trong tài liệu OceanBase tự triển khai**, không phải hằng số bắt buộc của mọi managed instance.
+Numbers 2881/2883 are **common defaults in self-managed OceanBase docs**, not fixed constants across managed offerings.
 
-### 10.3. Tên đăng nhập tenant qua ODP
+### 10.3. Tenant Login Format via ODP
 
-Với MySQL-compatible tenant, cú pháp thường gặp khi đi qua ODP:
+For a MySQL-compatible tenant, common ODP syntax is:
 
 ~~~text
 username@tenant#cluster
 
-Ví dụ minh họa:
+Illustrative example:
 app_user@shop_tenant#ob_cluster
 ~~~
 
-Với direct OBServer, có trường hợp dùng **username@tenant**. Provider cloud có thể cấp username hoặc endpoint theo mẫu khác; **lấy chính xác từ Console/connection information** thay vì tự ghép tên.
+Direct OBServer connections sometimes use **`username@tenant`**. Cloud providers may issue usernames or endpoints in different formats; **copy exact values from the Console/connection info** rather than guessing strings.
 
-### 10.4. Định tuyến private
+### 10.4. Private Routing
 
-Để ứng dụng ACK/ECS cùng region kết nối OceanBase:
-- Dùng endpoint private/VPC nếu nhà cung cấp hỗ trợ và đã liên kết đúng VPC.
-- Cấu hình allowlist/Security Group/network ACL hợp lệ, không mở toàn Internet.
-- Đảm bảo DNS tên endpoint resolve từ đúng vSwitch/VPC.
-- Dùng TLS với CA/hostname validation theo kết nối được hỗ trợ.
-- Cài retry/failover cho JDBC connection pool.
-- Không nhúng password vào image hoặc URL/log.
+To connect ACK/ECS apps in the same region to OceanBase:
+- Use private/VPC endpoints where supported by the provider and bound to the right VPC.
+- Configure tight allowlists/Security Groups/network ACLs—never open to the entire Internet.
+- Verify endpoint DNS resolves from the target vSwitch/VPC.
+- Enable TLS with CA/hostname validation where supported.
+- Configure JDBC connection pool retries/failover.
+- Never embed passwords in images, URLs, or logs.
 
-## 11. Giao dịch phân tán: ACID không còn chỉ ở một node
+## 11. Distributed Transactions: ACID Beyond a Single Node
 
-OceanBase hỗ trợ transactions trên dữ liệu phân tán. Nhưng transaction chứa nhiều partitions/nodes có thể cần thêm coordination và round-trips so với thao tác chỉ trên một partition.
+OceanBase supports transactions across distributed data. However, transactions spanning multiple partitions/nodes require extra coordination and round-trips compared to single-partition operations.
 
-### 11.1. Từ SQL tới transaction participants
+### 11.1. From SQL to Transaction Participants
 
 ~~~mermaid
 sequenceDiagram
@@ -488,33 +488,33 @@ sequenceDiagram
     participant PA as Partition/LS A
     participant PB as Partition/LS B
     APP->>SQL: BEGIN / UPDATE A / UPDATE B / COMMIT
-    SQL->>PA: Chuẩn bị thay đổi/transaction participant
-    SQL->>PB: Chuẩn bị thay đổi/transaction participant
-    SQL->>PA: Coordination theo distributed txn protocol
-    SQL->>PB: Coordination theo distributed txn protocol
-    PA-->>SQL: Trạng thái participant
-    PB-->>SQL: Trạng thái participant
-    SQL-->>APP: COMMIT hoặc lỗi theo semantics
+    SQL->>PA: Prepare changes / transaction participant
+    SQL->>PB: Prepare changes / transaction participant
+    SQL->>PA: Coordinate via distributed txn protocol
+    SQL->>PB: Coordinate via distributed txn protocol
+    PA-->>SQL: Participant status
+    PB-->>SQL: Participant status
+    SQL-->>APP: COMMIT or error per semantics
 ~~~
 
-OceanBase có transaction coordinator/participants, cơ chế **two-phase commit (2PC)** và log replicated để đảm bảo tính nguyên tử cho distributed transaction; chi tiết tối ưu và fast paths thay đổi theo version.
+OceanBase uses transaction coordinators/participants, **two-phase commit (2PC)**, and replicated logs to ensure atomicity across distributed transactions; exact optimizations and fast paths vary by version.
 
-### 11.2. Tại sao locality quan trọng?
+### 11.2. Why Locality Matters
 
-So sánh:
-- **Transaction A:** update một order row tại một partition.
-- **Transaction B:** update order, inventory và ledger ở ba partitions khác nhau.
-- **Transaction C:** join nhiều bảng tại nhiều partitions, lọc không theo partition key.
+Compare:
+- **Transaction A:** updates one order row in one partition.
+- **Transaction B:** updates order, inventory, and ledger across three partitions.
+- **Transaction C:** joins multiple tables across partitions without filtering by partition key.
 
-Tổng latency có thể bị ảnh hưởng bởi SQL execution, RPC, leader resolution, log persistence, lock waits và commit coordination. Không có công thức cố định “transaction cross-partition chậm đúng 3 lần”; cần benchmark.
+Total latency reflects SQL execution, RPCs, leader resolution, log persistence, lock waits, and commit coordination. There is no fixed rule like “cross-partition transactions are always 3x slower”—benchmark your workload.
 
-### 11.3. Thiết kế locality cho bảng liên quan
+### 11.3. Designing Locality for Related Tables
 
-Ví dụ order và order_items cùng dùng customer_id làm partition key; truy vấn/transaction với customer_id có thể được prune trên cả hai. Tuy nhiên **partitioning key giống nhau chưa bảo đảm cùng physical node**: muốn tối ưu collocation cần kiểm tra **tablegroup, resource placement/locality** và version features, không chỉ DDL.
+For instance, `orders` and `order_items` both partition by `customer_id`; queries/transactions specifying `customer_id` prune nicely on both. Still, **matching partition keys do not guarantee co-location on the same physical node**: optimizing physical co-location requires checking **tablegroups, resource placement/locality**, and version features, not DDL alone.
 
 ~~~sql
--- Chỉ minh họa logical grouping theo customer_id.
--- Bảng order_items nên dùng cùng partition dimension.
+-- Illustrates logical grouping by customer_id only.
+-- Table order_items should use the same partition dimension.
 CREATE TABLE order_items (
     customer_id BIGINT NOT NULL,
     order_id BIGINT NOT NULL,
@@ -527,136 +527,136 @@ CREATE TABLE order_items (
 PARTITION BY HASH(customer_id) PARTITIONS 16;
 ~~~
 
-Nếu inventory được phân vùng theo sku_id, một order chứa nhiều SKU có thể vẫn cần cross-partition transaction. Không nên “ép” inventory vào customer_id nếu sẽ gây dữ liệu SKU trùng và mất tính đúng đắn.
+If `inventory` partitions by `sku_id`, an order spanning multiple SKUs still needs a cross-partition transaction. Never “force” `inventory` onto `customer_id`, which would duplicate SKU rows and break correctness.
 
-## 12. MVCC, consistency và isolation
+## 12. MVCC, Consistency, and Isolation
 
-**Multi-Version Concurrency Control (MVCC)** lưu nhiều phiên bản dữ liệu để hỗ trợ reads nhất quán trong môi trường đồng thời. OceanBase dùng **Global Timestamp Service (GTS)** ở mức tenant để tạo/điều phối timestamps theo cơ chế engine; transaction và SQL isolation được triển khai dựa trên timestamps, locks, logs và consensus.
+**Multi-Version Concurrency Control (MVCC)** retains multiple data versions to serve consistent concurrent reads. OceanBase uses a tenant-level **Global Timestamp Service (GTS)** to generate/coordinate timestamps per engine design; transactions and SQL isolation build on timestamps, locks, logs, and consensus.
 
-### 12.1. Snapshot reads
+### 12.1. Snapshot Reads
 
-Một transaction đọc ở timestamp T cần quan sát các phiên bản dữ liệu được phép theo consistency/isolation level tương ứng. Trong mô hình đơn giản:
+A transaction reading at timestamp $T$ observes permitted versions matching its consistency/isolation level. Simplified model:
 
 \[
 VisibleVersion(x,T)=\max\{v\mid commitTS(v)\le T\}
 \]
 
-Công thức chỉ minh họa nguyên lý snapshot; rule thực phụ thuộc transaction status, isolation level và cơ chế engine.
+This formula illustrates the snapshot principle only; real rules depend on transaction state, isolation level, and engine internals.
 
-### 12.2. Isolation levels cần kiểm tra
+### 12.2. Isolation Levels to Verify
 
-Các khái niệm quan trọng:
-- **Read Committed:** mỗi statement có thể có snapshot mới.
-- **Repeatable Read:** transaction có thể giữ snapshot phù hợp trong phạm vi của transaction.
-- **Serializable:** yêu cầu hành vi tuần tự hóa cao hơn, có thể tăng contention/retries.
+Key concepts:
+- **Read Committed:** each statement may acquire a fresh snapshot.
+- **Repeatable Read:** the transaction retains a consistent snapshot across its lifetime.
+- **Serializable:** enforces stricter serializability, increasing contention/retries.
 
-Tính năng và mức mặc định **khác nhau theo MySQL/Oracle mode và version**. Không tự chọn Serializable rồi cho rằng “an toàn hơn mà không giảm performance”; phải đo lock waits, conflict, deadlock và retry.
+Supported levels and defaults **differ between MySQL/Oracle modes and versions**. Never pick Serializable assuming it is “safer with zero performance penalty”; measure lock waits, conflicts, deadlocks, and retries.
 
-### 12.3. Strong consistency vs follower reads
+### 12.3. Strong Consistency vs Follower Reads
 
-Những thao tác yêu cầu strong consistency có thể phải đến leader theo semantics của phiên bản. Một số cấu hình đọc replica/follower có thể hỗ trợ consistency khác hoặc read-only endpoints; **không giả định mọi follower read thấy write mới nhất**.
+Strongly consistent operations generally read from leaders per version semantics. Some follower/replica-read setups support different consistency modes or read-only endpoints; **never assume follower reads reflect the latest write**.
 
-Với ứng dụng thanh toán/đơn hàng:
-- Read-after-write của chính transaction cần nhất quán đúng.
-- Các truy vấn báo cáo có thể cân nhắc stale nếu nghiệp vụ chấp nhận.
-- Với retry, idempotency và transaction boundaries vẫn bắt buộc.
+For payment/order apps:
+- Read-after-write within the flow must read accurately.
+- Reporting queries can accept bounded staleness if business allows.
+- Retries, idempotency, and clear transaction boundaries remain mandatory.
 
-### 12.4. Multi-tenant không mặc nhiên là cross-tenant transaction
+### 12.4. Multi-Tenancy Does Not Mean Cross-Tenant ACID Transactions
 
-Một transaction bên trong một tenant có thể trải nhiều partitions của tenant đó. Nhưng hai tenants là hai database instances logic tách biệt; **không mặc định có một ACID transaction bao trùm hai tenants**. Khi chuyển tiền/đồng bộ đơn giữa tenants, cần xác minh khả năng cụ thể hoặc dùng saga/outbox/idempotency.
+A transaction within one tenant can span multiple partitions of that tenant. However, two tenants are separate logical database instances; **do not assume a single ACID transaction spans two tenants**. When moving funds/orders across tenants, verify exact support or use saga/outbox/idempotency patterns.
 
-## 13. Chọn giữa OLTP, HTAP và phân tích chuyên dụng
+## 13. Choosing Between OLTP, HTAP, and Dedicated Analytics
 
-OceanBase hỗ trợ khối lượng **OLTP** và các khả năng **HTAP** (Hybrid Transactional/Analytical Processing). Tuy nhiên HTAP không có nghĩa một cluster nhỏ có thể chịu mọi báo cáo OLAP không giới hạn.
+OceanBase supports **OLTP** and **HTAP** (Hybrid Transactional/Analytical Processing) capabilities. Yet HTAP does not mean a small cluster can absorb unbounded OLAP reports.
 
 ### 13.1. OLTP
 
-Đặc trưng:
-- Transactions ngắn, concurrency cao.
-- Lookup/update theo primary key/partition key.
-- Nhiều writes nhỏ.
-- SLO p95/p99 nghiêm ngặt.
-- Contention ở hot rows/keys quan trọng.
+Characteristics:
+- Short transactions, high concurrency.
+- Point lookups/updates by primary key/partition key.
+- Many small writes.
+- Strict p95/p99 SLOs.
+- Contention centered on hot rows/keys.
 
-Ví dụ: giỏ hàng, tạo đơn, thanh toán, cập nhật trạng thái, ví điểm thưởng.
+Examples: shopping carts, order creation, payments, status updates, loyalty wallets.
 
 ### 13.2. HTAP
 
-Đặc trưng:
-- Trên dữ liệu giao dịch đang cập nhật, cần tổng hợp hoặc tính toán theo lô.
-- Parallel execution/columnar/compression có thể hữu ích tùy edition/version.
-- Query có thể chạm nhiều partitions, làm tăng CPU, RAM, I/O.
-- Nên đánh giá isolation của tenant/resource pool/replicas cho reporting.
+Characteristics:
+- Aggregations or batch calculations directly over live transactional data.
+- Parallel execution/columnar/compression features vary by edition/version.
+- Queries may touch many partitions, spiking CPU, RAM, and I/O.
+- Evaluate tenant/resource pool/replica isolation for reporting.
 
-Ví dụ: dashboard doanh thu theo khu vực gần thời gian thực bên cạnh hệ thống bán hàng.
+Example: near-real-time regional revenue dashboards alongside live sales.
 
-### 13.3. Khi nào vẫn cần data warehouse?
+### 13.3. When Do You Still Need a Data Warehouse?
 
-Nếu có nhiều năm dữ liệu lịch sử, các truy vấn join nặng, full table scans, machine learning trên hàng petabyte, cần đánh giá một warehouse/lakehouse riêng hoặc OSS-based analytics. OceanBase HTAP có thể giảm nhu cầu ETL trong một số bài toán nhưng không làm kho dữ liệu chuyên dụng trở nên vô ích.
+For multi-year history, heavy multi-way joins, full table scans, or petabyte-scale machine learning, evaluate a dedicated warehouse/lakehouse or OSS-based analytics. OceanBase HTAP reduces ETL needs in select cases without making dedicated warehouses obsolete.
 
-| Yêu cầu | OceanBase phù hợp khi | Cân nhắc dịch vụ khác khi |
+| Requirement | OceanBase Fits When | Consider Another Service When |
 | --- | --- | --- |
-| OLTP lớn | Distributed ACID và partition-aware queries | Workload vừa, RDS đơn giản hơn |
-| Reporting gần realtime | HTAP giúp dùng dữ liệu giao dịch trực tiếp | Báo cáo nặng ảnh hưởng SLO giao dịch |
-| Archive logs | Cần truy vấn SQL quan hệ | OSS/Lindorm/warehouse có thể kinh tế hơn |
-| Document/graph chuyên biệt | Cần SQL relational joins | Data model chuyên biệt có ích hơn |
-| Search toàn văn/vector | Tùy phiên bản/feature thực tế | Cần engine tối ưu search riêng |
+| Large OLTP | Distributed ACID and partition-aware queries | Moderate load where RDS is simpler |
+| Near-real-time reporting | HTAP queries live transactional data directly | Heavy reports threaten transactional SLOs |
+| Archiving logs | Need relational SQL querying | OSS/Lindorm/warehouse is far cheaper |
+| Specialized document/graph | Need relational SQL joins | Native document/graph models fit better |
+| Full-text/vector search | Depends on live version/features | Dedicated search engine is needed |
 
-## 14. Hotspots và ba loại scaling thường bị nhầm
+## 14. Hotspots and Three Frequently Confused Scaling Types
 
-### 14.1. Scale-up
+### 14.1. Scale-Up
 
-Tăng CPU/RAM hoặc resources của tenant/instance. Lợi ích dễ dự đoán hơn, nhưng có giới hạn mỗi node, có thể ảnh hưởng đơn giá/quá trình thay cấu hình.
+Increasing CPU/RAM or tenant/instance resources. Predictable gains, though capped per node and affecting unit pricing/resize steps.
 
-### 14.2. Scale-out
+### 14.2. Scale-Out
 
-Thêm nodes/resource units và cho OceanBase **rebalance** data/log streams. Có thể tăng throughput tổng nếu workload được phân phối theo partitions, nhưng:
-- Migration/rebalance tiêu tốn network, disk và CPU.
-- Một vài bảng chưa phân vùng hoặc hot row không được chữa.
-- Performance có thể dao động trong thời gian rebalance.
-- Thêm nodes không nhất thiết đồng nghĩa mọi tenant tự được cấp thêm CPU.
-- Quorum/locality và tài nguyên theo zone cần phù hợp.
+Adding nodes/resource units so OceanBase **rebalances** data/log streams. Increases total throughput when workloads spread evenly across partitions, though:
+- Data migration/rebalancing consumes network, disk, and CPU.
+- Unpartitioned tables or single hot rows remain bottlenecked.
+- Latency can fluctuate during rebalancing.
+- Adding cluster nodes does not automatically expand every tenant's CPU quota.
+- Quorum/locality and per-zone resources must stay aligned.
 
-### 14.3. Read scaling
+### 14.3. Read Scaling
 
-Read traffic có thể phục vụ theo nhiều đường tùy leader/follower/consistency và ODP routing; không coi follower replica là read replica MySQL với semantics mặc định giống hệt.
+Read traffic routes across paths depending on leader/follower/consistency and ODP config; never treat follower replicas as identical to MySQL async read replicas with identical defaults.
 
-### 14.4. Hot partition
+### 14.4. Hot Partition
 
-Nếu phân vùng theo **merchant_id** và một merchant lớn nhận 60% đơn, partition đó có thể bị quá tải dù còn 15 partitions nhàn rỗi. Cân nhắc:
-- Hash trên khóa có độ phân tán cao hơn.
-- Composite key hoặc buckets theo chiến lược đọc/ghi.
-- Split hot tenant/merchant nếu business cho phép.
-- Partitioning theo nhiều chiều khi workload yêu cầu.
-- Queue/batch cho hot updates và tránh một row counter duy nhất.
-- Kiểm tra distribution histogram, p99 và leader CPU thay vì chỉ global average.
+If partitioned by **`merchant_id`** and one large merchant generates 60% of orders, its partition overloads while 15 others sit mostly idle. Mitigations:
+- Hash on a higher-cardinality key.
+- Use composite keys or bucketing aligned with read/write patterns.
+- Isolate/split hot tenants/merchants if business allows.
+- Multi-dimensional partitioning where workload requires.
+- Queue/batch hot updates and avoid single-row global counters.
+- Inspect distribution histograms, p99, and per-leader CPU rather than global averages.
 
-**Không thêm random suffix vào khóa để tránh hotspot mà không có mô hình đọc/merge/uniqueness rõ**; điều này có thể làm transaction và report phức tạp hơn.
+**Never tack random suffixes onto keys to dodge hotspots without a clear read/merge/uniqueness model**; it complicates transactions and reporting.
 
-## 15. Kết nối Spring Boot và JDBC tới OceanBase
+## 15. Connecting Spring Boot and JDBC to OceanBase
 
-Một ứng dụng Java trên **ECS/ACK** có thể kết nối tới **MySQL-compatible tenant** bằng JDBC theo MySQL protocol, với driver tương thích và cấu hình phù hợp. OceanBase cũng cung cấp connectors chính thức; cần kiểm thử phiên bản driver thực tế, JDBC feature compatibility và behavior khi failover.
+Java apps on **ECS/ACK** can connect to a **MySQL-compatible tenant** via JDBC over the MySQL protocol with a compatible driver and config. OceanBase also ships official connectors; test exact driver versions, JDBC features, and failover behavior.
 
-### 15.1. Sơ đồ kết nối ứng dụng
+### 15.1. Application Connectivity Diagram
 
 ~~~mermaid
 flowchart TD
-    LB["ALB / API Gateway"] --> APP1["Spring Boot Pod 1 trên ACK"]
-    LB --> APP2["Spring Boot Pod 2 trên ACK"]
-    APP1 --> ODP["OceanBase proxy/ODP endpoint private"]
+    LB["ALB / API Gateway"] --> APP1["Spring Boot Pod 1 on ACK"]
+    LB --> APP2["Spring Boot Pod 2 on ACK"]
+    APP1 --> ODP["Private OceanBase proxy/ODP endpoint"]
     APP2 --> ODP
     ODP --> TENANT["MySQL-compatible tenant"]
     TENANT --> DATA["Partitions/LS replicas across zones"]
-    APP1 --> OSS["OSS cho object/blob"]
+    APP1 --> OSS["OSS for objects/blobs"]
     APP2 --> OSS
 ~~~
 
-Payload lớn như ảnh/tệp tài liệu nên nằm ở **OSS**, DB giữ metadata và object key; không nhồi toàn bộ ảnh vào một VARCHAR/BLOB lớn rồi mong distributed SQL tự tối ưu.
+Large payloads like images/documents belong in **OSS**, with the DB holding metadata and object keys; never stuff images into huge `VARCHAR`/`BLOB` columns expecting distributed SQL to optimize them.
 
-### 15.2. Cấu hình Spring Boot mẫu
+### 15.2. Sample Spring Boot Config
 
 ~~~yaml
-# application.yaml - chỉ chứa cấu hình không bí mật
+# application.yaml - non-secret configuration only
 spring:
   datasource:
     url: "jdbc:mysql://ob-proxy.example.internal:2883/shop"
@@ -677,60 +677,60 @@ management:
         enabled: true
 ~~~
 
-**ob-proxy.example.internal** là hostname giả, **2883** là default phổ biến của ODP self-managed, **không phải managed endpoint cụ thể**. Trong OceanBase Cloud, phải dùng **endpoint và port do nhà cung cấp cấp**; có thể là cổng khác.
+**`ob-proxy.example.internal`** is a dummy hostname and **`2883`** is a common self-managed ODP default, **not a universal managed endpoint**. On OceanBase Cloud, use the **provider-supplied endpoint and port** (which may differ).
 
-Thông tin xác thực từ **Kubernetes Secret/Secret Manager** hoặc một nguồn an toàn:
+Credentials come from **Kubernetes Secrets/Secret Manager** or another secure vault:
 
 ~~~text
 SPRING_DATASOURCE_USERNAME=app_user@shop_tenant#ob_cluster
 SPRING_DATASOURCE_PASSWORD=<provided-by-approved-secret-source>
 ~~~
 
-Giá trị username là **mẫu phổ biến qua ODP**, không tự dùng nếu managed service đã cung cấp tên khác. **Không lưu password thật trong application.yaml, Java source, container image, Git repository hoặc log**.
+The username illustrates a **common ODP format**; use whatever format your managed provider issues. **Never store real passwords in `application.yaml`, Java source, container images, Git repos, or logs.**
 
-### 15.3. TLS và connection-string security
+### 15.3. TLS and Connection-String Security
 
-Một ví dụ JDBC trong tài liệu công khai có thể dùng tùy chọn không bật SSL để thử nghiệm đơn giản. **Không sao chép cấu hình tắt TLS sang production**. Trong hệ thống thật:
+Public doc examples sometimes omit SSL for quick tests. **Never copy TLS-disabled settings into production.** In real systems:
 
-- Dùng SSL/TLS nếu sản phẩm/endpoint hỗ trợ, bật hostname và CA validation thích hợp.
-- Kiểm tra thời hạn cert và cơ chế rotation.
-- Dùng private VPC address, không mở public DB port vô điều kiện.
-- Giới hạn source IP/SG/CIDR và DB account permissions.
-- Không đưa username/password vào query string của URL được ghi vào logs.
-- Test reconnect sau failover và certificate change.
+- Enable SSL/TLS if supported by product/endpoint, with hostname and CA validation.
+- Track cert expiration and rotation workflows.
+- Use private VPC addresses; never expose DB ports publicly without strict controls.
+- Restrict source IPs/SGs/CIDRs and DB account grants.
+- Never place usernames/passwords in URL query strings that get logged.
+- Test reconnection across failovers and certificate renewals.
 
-### 15.4. Connection pool phải tính toàn cluster ứng dụng
+### 15.4. Connection Pools Must Account for the Entire App Cluster
 
-Nếu **20 Pods**, mỗi Pod Hikari pool max **12 connections**, mức kết nối tối đa lý thuyết ứng dụng có thể mở:
+With **20 Pods**, each having Hikari max **12 connections**, the theoretical app ceiling is:
 
 \[
 Connections_{\max}=20\times12=240
 \]
 
-Chưa kể jobs, admin sessions, migrations, analytics và read workers. Một backend autoscale từ 20 lên 100 Pods có thể đẩy tối đa **1.200 connections** và làm ODP/tenant hết giới hạn hoặc tăng context switching.
+Excluding background jobs, admin sessions, migrations, analytics, and read workers. An autoscale spike from 20 to 100 Pods drives **1,200 connections**, potentially exhausting ODP/tenant limits or raising context switching.
 
-Không tăng pool size tùy ý để “tăng throughput”: cần đo DB active sessions, wait events, transactions, CPU và p95. Giữ concurrency đầu vào trong giới hạn, có backpressure và retry đúng.
+Never raise pool sizes arbitrarily to “boost throughput”: inspect DB active sessions, wait events, transactions, CPU, and p95. Cap incoming concurrency with backpressure and proper retries.
 
-### 15.5. Retry failover đúng cách
+### 15.5. Proper Failover Retries
 
-Khi leader election hoặc node chuyển, JDBC connection có thể timeout, reset hoặc trả lỗi transaction. Ứng dụng cần:
-1. Phân loại transient connection errors/serialization/deadlock.
-2. Retry **toàn transaction** nếu an toàn, không chỉ retry một câu INSERT ở giữa.
-3. Có exponential backoff + jitter và số lần tối đa.
-4. Dùng idempotency key cho create order/payment.
-5. Không retry giao dịch có side effect ngoài DB nếu không có outbox/saga.
-6. Cập nhật trạng thái request/trace để tránh trả “thất bại” khi commit thực ra đã thành công.
+During leader elections or node transitions, JDBC connections can time out, reset, or fail transactions. Applications must:
+1. Classify transient connection/serialization/deadlock errors.
+2. Retry the **entire transaction** when safe, never a single `INSERT` mid-flow.
+3. Apply exponential backoff + jitter and a strict attempt cap.
+4. Enforce idempotency keys on order/payment creation.
+5. Avoid retrying transactions with external side effects unless backed by outbox/saga.
+6. Verify request/trace status before telling users a write “failed” when commit may have succeeded.
 
-## 16. Thiết kế transaction đơn hàng và idempotency
+## 16. Order Transaction Design and Idempotency
 
-Giả sử API tạo đơn hàng và các dòng chi tiết. Nếu mạng ngắt sau khi COMMIT nhưng trước khi client nhận response, client sẽ gửi lại. Không thể chỉ nhìn timeout rồi kết luận transaction thất bại.
+Suppose an API creates an order and its line items. If the network drops after `COMMIT` but before the client receives the HTTP response, the client retries. Never treat a timeout alone as proof the transaction failed.
 
-### 16.1. Transaction đơn giản trong cùng tenant
+### 16.1. Simple Transaction Within One Tenant
 
 ~~~sql
--- Ví dụ thao tác trên MySQL-compatible tenant và schema sandbox.
--- Application phải dùng transaction API/connection chứ không ghép nhiều
--- kết nối khác nhau cho một transaction.
+-- Example operations on a MySQL-compatible tenant and sandbox schema.
+-- Application must use one transaction API/connection rather than mixing
+-- separate connections inside one transaction.
 START TRANSACTION;
 
 INSERT INTO orders (
@@ -748,11 +748,11 @@ INSERT INTO order_items (
 COMMIT;
 ~~~
 
-Trong hệ thống thật, còn có nghiệp vụ inventory, payment, address, tax và business validation. Cần test handling của **rollback** khi một statement thất bại, isolation/deadlock và uniqueness.
+Real systems also involve inventory, payments, addresses, taxes, and validation. Test **rollback** handling on mid-transaction failures, isolation/deadlocks, and uniqueness.
 
-### 16.2. Idempotency table cùng tenant
+### 16.2. Idempotency Table in the Same Tenant
 
-Một cấu trúc logic:
+Logical structure:
 
 ~~~sql
 CREATE TABLE order_requests (
@@ -765,34 +765,34 @@ CREATE TABLE order_requests (
 PARTITION BY HASH(customer_id) PARTITIONS 16;
 ~~~
 
-Khi nhận request:
-- Check business idempotency key theo **customer_id + request_id**.
-- Trong transaction, cố gắng INSERT record uniqueness trước khi tạo order.
-- Nếu duplicate, đọc kết quả trước theo policy, không tạo order thứ hai.
-- Nếu transaction timeout chưa rõ, query trạng thái bằng idempotency key và request trace.
-- Một constraint DB tốt chống race tốt hơn cách **SELECT xem chưa có rồi INSERT** không khóa.
+On incoming request:
+- Check business idempotency key by **`customer_id` + `request_id`**.
+- Inside the transaction, attempt inserting the uniqueness record before creating the order.
+- On duplicate key, read and return the prior result per policy without creating a second order.
+- On ambiguous timeout, query status by idempotency key and request trace.
+- A DB constraint stops races far more reliably than an unlocked **`SELECT` then `INSERT`**.
 
-### 16.3. Vì sao cross-partition cần thận trọng?
+### 16.3. Why Cross-Partition/External Steps Need Care
 
-Nếu payment ledger ở tenant khác hoặc external payment gateway, transaction SQL nói trên **không bao trùm** side effect ngoài DB. Cần:
-- Transactional outbox trong cùng tenant khi khả thi.
-- Worker gửi events theo at-least-once, consumer idempotent.
-- Saga với compensating actions rõ.
-- Không giữ DB transaction mở trong lúc chờ HTTP API bên ngoài nhiều giây.
-- Không ghi “đã thanh toán” chỉ vì sự kiện gửi thành công nhưng chưa được xác nhận.
+If the payment ledger lives in another tenant or external payment gateway, the SQL transaction above **does not cover** external side effects. Use:
+- Transactional outbox in the same tenant when feasible.
+- At-least-once event workers paired with idempotent consumers.
+- Sagas with explicit compensating actions.
+- Never hold DB transactions open for seconds waiting on external HTTP calls.
+- Never mark an order “paid” solely because an event published without confirmation.
 
-## 17. Ví dụ ledger và yêu cầu độ chính xác cao
+## 17. Ledger Example and High-Accuracy Requirements
 
-Một ví điện tử phải bảo đảm:
-- Tổng số dư và entries nhất quán theo nghiệp vụ.
-- Transaction không mất hoặc lặp khi client retry.
-- Có audit trail và cơ chế reconciliation.
-- Không dùng floating point cho tiền.
+An e-wallet must ensure:
+- Balances and ledger entries reconcile strictly per business rules.
+- Retries never drop or duplicate transactions.
+- Full audit trails and reconciliation processes exist.
+- Never use floating-point types for money.
 
-### 17.1. Đề xuất schema khái niệm
+### 17.1. Conceptual Schema Proposal
 
 ~~~sql
--- Sandbox: lưu số tiền ở đơn vị nhỏ nhất hoặc DECIMAL phù hợp.
+-- Sandbox: store amounts in minor units or exact DECIMAL.
 CREATE TABLE ledger_entries (
   account_id BIGINT NOT NULL,
   entry_id BIGINT NOT NULL,
@@ -806,267 +806,267 @@ CREATE TABLE ledger_entries (
 PARTITION BY HASH(account_id) PARTITIONS 32;
 ~~~
 
-Nếu một transfer chuyển giữa account A và B thuộc **hai partitions khác nhau**, việc ghi hai ledger entries cần một distributed transaction hoặc thiết kế bù trừ có kiểm soát. Không thể tránh mọi cross-partition transaction bằng cách chia shard thủ công và cập nhật mỗi shard độc lập rồi gọi đó là chuyển tiền nguyên tử.
+If a transfer moves funds between account A and B in **two different partitions**, writing both ledger entries needs either a distributed transaction or controlled compensation. You cannot avoid all cross-partition transactions by manually sharding and updating each shard independently while still calling it an atomic transfer.
 
-### 17.2. ACID trong một tenant không thay quy tắc kế toán
+### 17.2. Single-Tenant ACID Does Not Replace Accounting Rules
 
-Một distributed ACID engine bảo vệ commit/rollback trong phạm vi giao dịch được hỗ trợ. Nhưng:
-- Không tự bảo đảm tổng debit = tổng credit nếu ứng dụng không đặt constraint/logic.
-- Không chống double charge ngoài DB nếu external gateway không idempotent.
-- Không làm hết hot-account lock contention.
-- Không tự sinh audit trail bất biến hoặc đáp ứng mọi quy định kế toán.
-- Không bảo đảm dữ liệu backup đã được thử restore.
+A distributed ACID engine enforces commit/rollback within supported transaction scopes. However, it:
+- Does not enforce `sum(debits) = sum(credits)` unless your app enforces invariants/constraints.
+- Does not stop external double-charges if the payment gateway lacks idempotency.
+- Does not eliminate hot-account row-lock contention.
+- Does not automatically produce immutable audit trails or satisfy all accounting regulations.
+- Does not guarantee backups have been restore-tested.
 
-### 17.3. Hot account
+### 17.3. Hot Account
 
-Một tài khoản có hàng nghìn updates/giây tới **cùng một balance row** vẫn phải giải quyết contention dù partitions nằm trên nhiều servers. Các phương án phải xét nghiệp vụ: append-only ledger, batches, account-level queueing, optimistic concurrency, preaggregation, sharded counters cho số liệu không đòi exact realtime. **Không dùng eventual sharded counter thay số dư giao dịch chính xác** mà chưa chứng minh invariant được giữ.
+An account receiving thousands of updates/sec on the **same balance row** still faces lock contention even with partitions spread across servers. Designs must evaluate business trade-offs: append-only ledgers, batching, account-level queues, optimistic concurrency, pre-aggregation, or sharded counters for non-exact metrics. **Never substitute eventual sharded counters for exact transactional balances** without proving invariants hold.
 
-## 18. Thiết kế SaaS: tenant của OceanBase hay tenant trong ứng dụng?
+## 18. SaaS Design: OceanBase Tenant vs Application-Level Tenant
 
-Giả sử nền tảng quản trị bán hàng phục vụ 3.000 cửa hàng. “Tenant” trong SaaS (shop/customer) và **OceanBase tenant** không bắt buộc là cùng cấp.
+Suppose a commerce SaaS serves 3,000 stores. A SaaS “tenant” (store/customer) and an **OceanBase tenant** do not have to be 1:1.
 
-### 18.1. Ba kiến trúc
+### 18.1. Three Architectures
 
-| Thiết kế | Cách làm | Ưu điểm | Chi phí/rủi ro |
+| Design | Approach | Pros | Cost / Risk |
 | --- | --- | --- | --- |
-| **Mỗi khách hàng một OceanBase tenant** | Một database instance logic/khách | Isolation và quota rõ | Rất nhiều tenants, overhead quản trị/giới hạn |
-| **Nhiều khách hàng trong một OceanBase tenant** | Bảng có app_tenant_id/merchant_id | Hiệu quả tài nguyên và số lượng lớn | Cần kiểm soát row-level access nghiêm ngặt |
-| **Hybrid** | Khách lớn tenant riêng, khách nhỏ shared | Cân bằng isolation và chi phí | Migration giữa tiers và monitoring phức tạp |
+| **One OceanBase tenant per customer** | Dedicated logical DB instance/customer | Clear isolation and quotas | High tenant count hits admin overhead/limits |
+| **Many customers in one OceanBase tenant** | Tables include `app_tenant_id`/`merchant_id` | High resource efficiency and scale | Requires strict row-level access enforcement |
+| **Hybrid** | Large customers get dedicated tenants; small ones share | Balances isolation and cost | Cross-tier migrations and monitoring add complexity |
 
-Không đồng nhất giới hạn tenants của một managed cluster cụ thể với số lượng ứng dụng SaaS customers. Thực tế có thể có **một OceanBase tenant chứa nhiều nghìn business tenants**.
+Never equate a specific managed cluster's tenant limit with your max SaaS customer count. In practice, **one OceanBase tenant can hold thousands of business tenants**.
 
-### 18.2. Bảo vệ dữ liệu đa khách hàng
+### 18.2. Protecting Multi-Tenant Data
 
-Trong một shared tenant:
-- Mọi truy vấn nghiệp vụ phải có **app_tenant_id** hoặc ranh giới truy cập đúng.
-- API không tin tenant ID trong request không được xác thực.
-- Unique constraints và partitioning cần xét cả app_tenant_id.
-- Không tạo global index/analytics endpoint làm lộ dữ liệu chéo.
-- Dùng DB accounts/permissions khác nhau cho các service khi có thể.
-- Audit truy vấn bất thường, thực hiện penetration/security tests.
+Inside a shared tenant:
+- Every business query must scope by **`app_tenant_id`** or verified access boundaries.
+- APIs must never trust unauthenticated tenant IDs from client requests.
+- Unique constraints and partitioning should account for `app_tenant_id`.
+- Avoid global indexes/analytics endpoints leaking cross-tenant rows.
+- Use separate DB accounts/permissions per service where feasible.
+- Audit anomalous queries and run penetration/security tests.
 
-### 18.3. Capacity isolation
+### 18.3. Capacity Isolation
 
-Nếu một merchant tải 10 triệu rows trong batch, có thể tranh CPU/RAM/I/O với khách khác trên cùng OceanBase tenant. Các phương án:
-- Queue/rate limit theo business tenant.
-- Resource groups/quotas theo khả năng database/managed edition.
-- Tách tenant OceanBase riêng cho khách hàng lớn.
-- Tách worker analytics/batch ra khỏi OLTP hot path.
-- Theo dõi usage và chargeback.
+If one merchant bulk-imports 10 million rows, it can starve CPU/RAM/I/O for neighbors sharing the OceanBase tenant. Mitigations:
+- Per-business-tenant queueing/rate limiting.
+- Resource groups/quotas per database/managed edition features.
+- Graduate large customers to dedicated OceanBase tenants.
+- Isolate analytics/batch workers from the OLTP hot path.
+- Track usage and chargeback.
 
-## 19. Chọn topology zones, locality và đọc/ghi
+## 19. Choosing Zone Topologies, Locality, and Read/Write Placement
 
-Một tenant cần cấu hình replicas và placements. Tùy OceanBase version, **locality** mô tả số/loại replicas phân bố giữa zones; **primary_zone** ảnh hưởng ưu tiên leadership.
+A tenant configures replicas and placement. Depending on OceanBase version, **locality** defines replica counts/types across zones, while **`primary_zone`** influences leader preference.
 
-### 19.1. Ví dụ bố trí ba zones
+### 19.1. Three-Zone Layout Example
 
 ~~~text
-Region: giả định R1
-Zone A: replica thuộc nhóm 3F
-Zone B: replica thuộc nhóm 3F
-Zone C: replica thuộc nhóm 3F
+Region: hypothetical R1
+Zone A: replica in 3F group
+Zone B: replica in 3F group
+Zone C: replica in 3F group
 
-Một log stream:
+One log stream:
   leader:   Zone A
   follower: Zone B
   follower: Zone C
   majority: 2/3
 ~~~
 
-Các log streams khác có thể có leaders ở zones khác, không phải toàn cluster luôn tập trung vào Zone A.
+Other log streams can hold leaders in other zones rather than pinning the whole cluster to Zone A.
 
-### 19.2. Khi lỗi một zone
+### 19.2. When One Zone Fails
 
-Nếu 3 full voting replicas ở ba zones độc lập, có thể chịu một zone lỗi mà vẫn có quorum hai replicas còn lại. Nhưng failover có:
+With 3 full voting replicas across 3 independent zones, losing one zone preserves quorum with the remaining two. Failover still incurs:
 - Detection/election delays.
-- Client reconnect/retry.
-- Tạm tăng latency hoặc giảm headroom.
-- Cân bằng tải sau sự cố.
-- Giới hạn chịu lỗi tiếp theo khi còn hai replicas.
+- Client reconnects/retries.
+- Temporary latency spikes or reduced headroom.
+- Post-incident rebalancing.
+- Reduced fault tolerance while down to two replicas.
 
-Cần test **availability SLO** bằng node/zone failure drills được nhà cung cấp cho phép; không tự phá zone hoặc xóa volume trên production để xác minh.
+Test **availability SLOs** using provider-approved node/zone failure drills; never break zones or delete volumes in production to verify.
 
-### 19.3. Cross-region không tự là multi-region active-active
+### 19.3. Cross-Region Is Not Automatically Multi-Region Active-Active
 
-Đặt replicas hoặc DR cluster ở region khác có thể ảnh hưởng RTT và commit latency. **Paxos quorum qua WAN** nếu dùng cần mạng ổn định và thiết kế đúng. Không biến một cluster 3-zone trong cùng region thành “DR đa region” chỉ bằng cách đổi tên zones.
+Placing replicas or DR clusters in another region impacts RTT and commit latency. **Cross-WAN Paxos quorum**, if used, needs stable networking and careful design. Never treat a 3-zone intra-region cluster as “multi-region DR” simply by renaming zones.
 
-Nếu muốn multi-region:
-- Xem topology được OceanBase Cloud thực sự hỗ trợ.
-- Đọc replication/DR mode và consistency semantics.
-- Chọn RPO/RTO đã được kiểm chứng.
-- Có failover/failback runbook và DNS/application routing.
-- Đánh giá giá network cross-region và data residency.
+For multi-region:
+- Verify topologies genuinely supported by OceanBase Cloud.
+- Understand replication/DR modes and consistency semantics.
+- Commit only to tested RPO/RTO targets.
+- Maintain failover/failback runbooks and DNS/app routing.
+- Budget cross-region network costs and data residency rules.
 
-## 20. Backup, restore và PITR: replication không thay backup
+## 20. Backup, Restore, and PITR: Replication Does Not Replace Backups
 
-Replication bảo vệ khỏi một số lỗi node, **không bảo vệ khỏi mọi lỗi logic**. Nếu ứng dụng chạy câu DELETE sai và commit, thay đổi sai cũng được đồng bộ tới các replicas.
+Replication protects against node failures, **not logical mistakes**. If an app commits an accidental `DELETE`, that deletion replicates to every replica.
 
-### 20.1. Cách backup theo OceanBase
+### 20.1. Backups in OceanBase
 
-Tài liệu OceanBase/ApsaraDB mô tả:
-- **Data backup:** dữ liệu baseline/SSTable theo cơ chế phù hợp.
-- **Log backup:** các log cần thiết để phục hồi theo thời điểm.
-- **Physical backup/restore:** khôi phục trạng thái vật lý/cluster theo quy trình.
-- **Logical backup/restore:** sao lưu ở mức database/table/schema trong các khả năng edition hỗ trợ.
+OceanBase/ApsaraDB docs describe:
+- **Data backup:** baseline/SSTable backups per mechanism.
+- **Log backup:** logs needed for point-in-time recovery.
+- **Physical backup/restore:** physical/cluster-level restoration workflows.
+- **Logical backup/restore:** database/table/schema-level backups where supported by edition.
 
-**Lưu ý kênh managed:** Trang Help Center cũ ghi một số loại backup chỉ hỗ trợ **cluster instance hoặc serverless instance**, không áp dụng giống hệt với mọi **tenant instance**, và một số logic backup yêu cầu liên hệ hỗ trợ. Với OceanBase Cloud qua Marketplace cần kiểm tra **chính sách hiện hành của nhà cung cấp**, không áp dụng mọi nút Console và quota từ ApsaraDB cũ.
+**Managed channel note:** legacy Help Center pages noted certain backup types applied only to **cluster or serverless instances** rather than identically to **tenant instances**, with some logical backups requiring support tickets. For OceanBase Cloud via Marketplace, verify **the provider's current policies** rather than assuming legacy ApsaraDB buttons and quotas apply.
 
-### 20.2. RPO/RTO là yêu cầu cần thử
+### 20.2. RPO/RTO Must Be Tested
 
-| Ký hiệu | Ý nghĩa | Bài test |
+| Metric | Meaning | Test |
 | --- | --- | --- |
-| **RPO** | Mất tối đa bao lâu dữ liệu được chấp nhận | Restore tới thời điểm gần nhất, đối chiếu record |
-| **RTO** | Thời gian tối đa để khôi phục phục vụ | Tạo restore instance, chuyển kết nối, kiểm tra ứng dụng |
-| **Retention** | Giữ backup/log bao lâu | Đọc policy và kiểm tra restore thời điểm cũ |
-| **Backup success rate** | Tỷ lệ job backup hoàn tất | Alert backup bị lỗi/thiếu |
-| **Restore integrity** | Dữ liệu và account/config có hoạt động? | Query checks, permission, application integration |
+| **RPO** | Maximum acceptable data loss window | Restore to latest available point; reconcile records |
+| **RTO** | Maximum time to restore service | Provision restore instance, switch endpoints, verify app |
+| **Retention** | How long backups/logs are kept | Read policy and test restoring an older timestamp |
+| **Backup success rate** | Ratio of successful backup jobs | Alert on failed/missed backups |
+| **Restore integrity** | Are data and accounts/configs usable? | Query checks, permissions, app integration |
 
-### 20.3. Ví dụ lịch phục hồi
+### 20.3. Recovery Schedule Example
 
-Giả sử một đội đặt **RPO 5 phút** và **RTO 1 giờ**. Phải xác minh:
-- Backup data + archived logs có thể restore tới thời điểm trong vòng 5 phút không?
-- Copy backup cross-region có lag và phí riêng không?
-- Phải khôi phục cả user permissions, stored procedures, schema và config gì?
-- Cần cấp đủ compute/storage để restore một DB nhiều TiB trong dưới 1 giờ không?
-- Ứng dụng có đường VPC/DNS/TLS tới restore endpoint không?
-- Ai được phép quyết định point-in-time và cutover?
+Suppose a team sets **5-minute RPO** and **1-hour RTO**. Verify:
+- Can data backups + archived logs restore to within 5 minutes?
+- Do cross-region backup copies introduce extra lag and fees?
+- Which user permissions, stored procedures, schemas, and configs must also be restored?
+- Is there enough compute/storage provisioned to restore multi-TiB DBs in under 1 hour?
+- Does the app have VPC/DNS/TLS routes to the restore endpoint?
+- Who is authorized to pick the point-in-time and approve cutover?
 
-Các mục tiêu trên là **giả định nghiệp vụ**, không phải cam kết OceanBase đạt được.
+These targets are **business assumptions**, not OceanBase SLA commitments.
 
-### 20.4. Bài tập DELETE nhầm
+### 20.4. Accidental DELETE Drill
 
-Trong sandbox:
-1. Tạo dataset và backup/restore point được phê duyệt.
-2. Ghi log số lượng records và checksum logic.
-3. Mô phỏng một DELETE trên **bảng test có giới hạn**.
-4. Restore vào **instance/tenant test khác**, không ghi đè production.
-5. So sánh data/schema/permissions.
-6. Ghi thời gian và quyền thao tác.
-7. Chỉ thực hiện cutover nếu kết quả phù hợp.
+In a sandbox:
+1. Prepare a dataset and an approved backup/restore point.
+2. Log record counts and logical checksums.
+3. Simulate a `DELETE` on a **scoped test table**.
+4. Restore to a **separate test instance/tenant**, never overwriting production.
+5. Compare data/schemas/permissions.
+6. Measure duration and required privileges.
+7. Proceed to cutover only if validation passes.
 
-**Không chạy thử xóa bản ghi thật trên production** để chứng minh backup.
+**Never delete real production records** just to prove backups work.
 
-## 21. Migrate MySQL/Oracle tới OceanBase có kiểm soát
+## 21. Controlled Migration from MySQL/Oracle to OceanBase
 
-**Tương thích SQL không tương đương 100% drop-in replacement.** Một ứng dụng MySQL có thể dùng stored procedures, triggers, collations, transaction semantics, isolation defaults, partition syntax hoặc JDBC behavior không tương thích hoàn toàn với OceanBase mode/edition. Tương tự Oracle-compatible mode không bảo đảm mọi tính năng Oracle có sẵn.
+**SQL compatibility does not equal a 100% drop-in replacement.** A MySQL app may rely on stored procedures, triggers, collations, transaction semantics, isolation defaults, partition syntax, or JDBC quirks that behave differently in OceanBase modes/editions. Likewise, Oracle-compatible mode does not promise every native Oracle feature exists.
 
-### 21.1. Quy trình migration tổng quát
+### 21.1. General Migration Flow
 
 ~~~mermaid
 flowchart TD
     SRC["MySQL/Oracle source"] --> ASSESS["Compatibility assessment + schema audit"]
-    ASSESS --> TARGET["Provision OceanBase target tenant và VPC"]
+    ASSESS --> TARGET["Provision OceanBase target tenant and VPC"]
     TARGET --> SCHEMA["Schema/DDL migration"]
     SCHEMA --> FULL["Full data copy"]
     FULL --> INCR["Incremental CDC / synchronization"]
     INCR --> VERIFY["Data checksums/counts, SQL performance test"]
     VERIFY --> CUT{"Cutover gate pass?"}
-    CUT -->|Không| HOLD["Giữ source, sửa lỗi và tiếp tục sync"]
-    CUT -->|Có| QUIESCE["Tạm kiểm soát writes, giảm CDC lag"]
+    CUT -->|No| HOLD["Keep source, fix issues and resume sync"]
+    CUT -->|Yes| QUIESCE["Quiesce writes, drain CDC lag"]
     QUIESCE --> SWITCH["Switch application endpoints/credentials"]
     SWITCH --> MON["Observe errors, latency, consistency"]
-    MON --> END["Kết thúc sync và cleanup có kiểm soát"]
+    MON --> END["End sync and controlled cleanup"]
 ~~~
 
-### 21.2. OceanBase Migration Service / data transmission
+### 21.2. OceanBase Migration Service / Data Transmission
 
-Tài liệu cho OceanBase mô tả **OMS/data transmission** hỗ trợ data migration và incremental synchronization giữa một số nguồn quan hệ. Trong kênh cũ Alibaba Cloud, giao diện **Data Transmission** có workflow tạo data source, cấp quyền, full migration, incremental sync, kiểm tra và cutover.
+OceanBase documentation describes **OMS/data transmission** for migrating and incrementally syncing supported relational sources. In Alibaba Cloud's legacy channel, **Data Transmission** walked through configuring sources, privileges, full load, incremental sync, verification, and cutover.
 
-Trước khi chọn tool cần xác minh:
-- Kênh OceanBase Cloud/Marketplace có hỗ trợ OMS tương ứng không.
-- Nguồn và đích được hỗ trợ theo version/mode/region.
-- Những DDL/columns/data types có tương thích không.
-- Cơ chế log capture/CDC có cần bật binlog, quyền và retention không.
-- Cần whitelist IP/VPC đường truyền giữa source và target.
-- Task lỗi nhiều ngày có thể vượt log retention, không resume được.
-- Phí, quota và tối đa số tasks/connections hiện hành.
+Before selecting a tool, verify:
+- Does current OceanBase Cloud/Marketplace support the required OMS edition?
+- Are your exact source and target versions/modes/regions supported?
+- Are all DDLs/columns/data types compatible?
+- Does CDC log capture require enabling binlogs, grants, and retention on source?
+- Are IP/VPC whitelists configured along the source–target path?
+- Multi-day task failures can exceed log retention and block resuming.
+- Current fees, quotas, and max concurrent tasks/connections.
 
-### 21.3. Cắt chuyển an toàn
+### 21.3. Safe Cutover
 
-Một kế hoạch giảm downtime:
-1. Freeze **schema changes** ở nguồn trong cửa sổ phù hợp.
-2. Chạy full copy rồi CDC tới độ trễ nhỏ.
-3. Tạm dừng/kiểm soát writes trên ứng dụng theo kịch bản.
-4. Chờ incremental lag về gần 0 theo mục tiêu.
-5. So record counts, key constraints và các tổng tiền critical.
-6. Chuyển service discovery/JDBC connection theo rollout.
-7. Smoke test đọc/ghi vào target và p95.
-8. Theo dõi lỗi ứng dụng/SQL và canary cutover nếu architecture cho phép.
-9. Duy trì rollback strategy có tính đến writes mới tại target.
+Plan for minimal downtime:
+1. Freeze **schema changes** on source during the cutover window.
+2. Run full load then CDC until lag shrinks.
+3. Pause/quiesce app writes per runbook.
+4. Wait for incremental lag to reach near-zero target.
+5. Verify record counts, key constraints, and critical financial totals.
+6. Switch service discovery/JDBC endpoints via controlled rollout.
+7. Smoke-test reads/writes on target and check p95.
+8. Watch app/SQL errors and canary cutover if architecture allows.
+9. Keep a rollback strategy accounting for any new writes on target.
 
-**Cảnh báo:** Sau khi đã cho write vào target, quay lại source cũ không chỉ là đổi connection URL. Cần **reverse CDC, reconciliation, freeze hoặc compensating plan**. Không hứa “rollback tức thì” khi đã phát sinh dữ liệu mới ở đích.
+**Warning:** once writes hit the target, going back to the old source is never just swapping a connection URL. You need **reverse CDC, reconciliation, write freezes, or compensation**. Never promise “instant rollback” after live target writes occur.
 
-### 21.4. Schema compatibility checklist
+### 21.4. Schema Compatibility Checklist
 
-- Data types: DECIMAL, TIMESTAMP/DATETIME, timezone, JSON, TEXT/BLOB.
-- Character set, collation, case sensitivity, index prefix/length.
-- Auto increment, sequences và key generation strategy.
-- Primary/unique keys và partition key constraints.
-- Stored procedures/triggers/functions và permissions.
+- Data types: `DECIMAL`, `TIMESTAMP`/`DATETIME`, timezones, `JSON`, `TEXT`/`BLOB`.
+- Charsets, collations, case sensitivity, index prefix lengths.
+- Auto-increment, sequences, and ID generation strategies.
+- Primary/unique keys and partition-key constraints.
+- Stored procedures/triggers/functions and grants.
 - Isolation defaults, locking, deadlocks, autocommit, transaction retries.
-- Connection protocol, SSL/TLS, prepared statements và JDBC dialect.
-- EXPLAIN/query plans, index usability, long-running joins.
-- DDL online behavior và migration tool compatibility.
-- CDC schema drift, checkpoints, error/replay behavior.
+- Connection protocols, SSL/TLS, prepared statements, and JDBC dialects.
+- `EXPLAIN`/query plans, index usability, long-running joins.
+- Online DDL behavior and migration tool compatibility.
+- CDC schema drift, checkpoints, and error/replay behavior.
 
-## 22. Sizing, khả năng mở rộng và chi phí
+## 22. Sizing, Scalability, and Cost
 
-### 22.1. Ước lượng dung lượng thô
+### 22.1. Rough Capacity Estimation
 
-Giả sử:
-- Logical user data + indexes theo ước lượng là **2 TiB**.
-- Topology 3 full replicas cho toàn bộ phần dữ liệu cần nhân bản.
-- Bỏ qua compression, log, temporary space, backup, compaction và metadata.
+Suppose:
+- Logical user data + indexes estimated at **2 TiB**.
+- Topology uses 3 full replicas for all replicated data.
+- Ignoring compression, logs, temp space, backups, compaction, and metadata.
 
-Dung lượng nhân bản lý thuyết:
+Naive replicated size:
 
 \[
 PhysicalReplicatedData_{\text{naive}}\approx2\ \text{TiB}\times3=6\ \text{TiB}
 \]
 
-**6 TiB không phải giá trị disk capacity/giá thật**. OceanBase có compression và storage engine riêng; log, compaction, reserve headroom, system tenants, backup và replica types có thể làm thay đổi nhu cầu. Cần dùng **managed storage metrics và capacity planning theo phiên bản**.
+**6 TiB is not actual disk capacity or billing.** OceanBase uses compression and a specialized storage engine; logs, compaction, reserve headroom, system tenants, backups, and replica types alter real usage. Rely on **managed storage metrics and version-specific capacity planning**.
 
-### 22.2. Headroom và failover capacity
+### 22.2. Headroom and Failover Capacity
 
-Nếu 3 zones đều vận hành ở 95% CPU, khi một zone lỗi hai zones còn lại có thể không đủ sức xử lý traffic đã chuyển. Vì vậy không chỉ size cho normal peak, mà size cho **peak sau khi mất một failure domain** theo yêu cầu availability.
+If 3 zones all run at 95% CPU, losing one zone leaves the remaining two unable to absorb shifted traffic. Size not just for normal peak, but for **peak after losing one failure domain** per availability goals.
 
-Một mô hình sơ bộ cho tải phân bổ đều:
+Rough model for evenly distributed load:
 
 \[
 Utilization_{\text{survivors}}
 \approx\frac{U\times N}{N-1}
 \]
 
-Với **N=3** zones và tải CPU ban đầu **U=60%**:
+With **$N=3$** zones and initial CPU **$U=60\%$**:
 
 \[
 Utilization_{\text{survivors}}\approx
-\frac{0,60\times3}{2}=0,90=90\%
+\frac{0.60\times3}{2}=0.90=90\%
 \]
 
-Đây là mô hình giả định **tải phân đều và chuyển hoàn toàn**, không phải tính toán chuẩn của OceanBase: latency, quorum traffic, leader placement, CPU limits và rebalance còn ảnh hưởng. Kết quả cho thấy cần headroom và failure drills.
+This assumes **even distribution and full traffic shift**, not exact OceanBase scheduling: latency, quorum traffic, leader placement, CPU limits, and rebalancing also apply. It highlights why headroom and failure drills matter.
 
-### 22.3. Tính giá thực tế
+### 22.3. Real Cost Breakdown
 
-Tổng chi phí có thể gồm:
+Total cost can include:
 
-| Hạng mục | Điều cần tính |
+| Item | What to Account For |
 | --- | --- |
-| Compute/instances | Số nodes, CPU/RAM/tenant resources, billing mode |
-| Storage | Data, indexes, logs, compression, replicas, reserve |
-| Database proxy | ODP managed instance hoặc proxy nodes nếu tính riêng |
-| Backup/restore | Capacity, backup log, archive/cross-region/retention |
-| Network | VPC endpoints, cross-AZ/region egress, connectivity |
-| Migration/OMS | Migration tasks, CDC, source/target double-run |
+| Compute/instances | Node counts, CPU/RAM/tenant resources, billing mode |
+| Storage | Data, indexes, logs, compression, replicas, reserves |
+| Database proxy | Managed ODP instances or proxy nodes if billed separately |
+| Backup/restore | Capacity, backup logs, archives/cross-region/retention |
+| Network | VPC endpoints, cross-AZ/region egress, interconnects |
+| Migration/OMS | Migration tasks, CDC, source/target overlap |
 | Monitoring/diagnostics | Logs, metrics, auditing, retention |
-| HA/DR | Secondary cluster/region và replication |
+| HA/DR | Secondary clusters/regions and replication |
 | Engineering | Schema design, migration, tuning, incident response |
 
-**Không so giá OceanBase bằng “một node” với một RDS primary/standby** mà bỏ replicas, proxy, backup và DR. Ngược lại, đừng kết luận OceanBase đắt hơn nếu workload phải tốn nhiều sharding servers/proxies tự quản trị ở phương án khác.
+**Do not compare OceanBase “single-node” pricing against RDS primary/standby** while omitting replicas, proxies, backups, and DR. Conversely, do not assume OceanBase is pricier if the alternative demands dozens of self-managed sharded MySQL servers and proxies.
 
-### 22.4. Cost per transaction
+### 22.4. Cost per Transaction
 
-Có thể dùng:
+You can measure:
 
 \[
 CostPerMillionTxns=
@@ -1074,362 +1074,362 @@ CostPerMillionTxns=
 {SuccessfulCommittedTransactions/10^6}
 \]
 
-Nhưng chỉ có ý nghĩa khi SLO, tính nhất quán, khả năng phục hồi và data retention tương đương. Một cấu hình rẻ nhưng p99 timeout cao hoặc không thể restore không phải lựa chọn tối ưu.
+Only meaningful when SLOs, consistency, recoverability, and retention are equivalent. A cheap setup with high p99 timeouts or broken backups is never optimal.
 
-## 23. Benchmark OceanBase theo workload thật
+## 23. Benchmarking OceanBase on Real Workloads
 
-Benchmark phải giữ nguyên **SQL pattern, transaction boundaries, concurrency và dữ liệu thử đại diện**. Một benchmark SELECT 1 với QPS rất cao không đo được chi phí phân tán khi join và commit transaction nhiều partitions.
+Benchmarks must preserve **SQL patterns, transaction boundaries, concurrency, and representative test data**. A synthetic `SELECT 1` hitting huge QPS cannot measure distributed join or multi-partition commit costs.
 
-### 23.1. Các kịch bản nên benchmark
+### 23.1. Scenarios to Benchmark
 
-| Bài | Mẫu SQL | Metric quan trọng |
+| Test | SQL Pattern | Key Metrics |
 | --- | --- | --- |
-| Point lookup | SELECT theo full partition + primary key | p50/p95/p99 latency, QPS |
-| Point update | UPDATE row theo PK | TPS, commit latency |
-| Multi-row single-partition txn | INSERT order + items cùng customer_id | TPS, lock waits |
-| Cross-partition txn | UPDATE nhiều accounts/SKUs | Commit p95/p99, retries |
-| Scatter query | SELECT thiếu partition predicate | CPU/RPC, scanned partitions |
-| Reporting | GROUP BY/joins trên nhiều partitions | Memory, execution time, spill |
-| Hot key | Rất nhiều updates cùng ID | Lock contention, saturation |
-| Mixed workload | OLTP và batch/reporting đồng thời | SLO interference và tenant isolation |
-| Failover test | Mất một node test hợp lệ | Reconnect time, errors, RPO/RTO |
-| Rebalance | Scale out tenant/cluster sandbox | Migration latency, resource overhead |
+| Point lookup | `SELECT` by full partition + primary key | p50/p95/p99 latency, QPS |
+| Point update | `UPDATE` row by PK | TPS, commit latency |
+| Multi-row single-partition txn | `INSERT` order + items for same `customer_id` | TPS, lock waits |
+| Cross-partition txn | `UPDATE` multiple accounts/SKUs | Commit p95/p99, retries |
+| Scatter query | `SELECT` lacking partition predicate | CPU/RPC, scanned partitions |
+| Reporting | `GROUP BY`/joins across partitions | Memory, execution time, spills |
+| Hot key | Heavy updates to the same ID | Lock contention, saturation |
+| Mixed workload | Concurrent OLTP and batch/reporting | SLO interference and tenant isolation |
+| Failover test | Authorized test node loss | Reconnect time, errors, RPO/RTO |
+| Rebalance | Sandbox tenant/cluster scale-out | Migration latency, resource overhead |
 
-### 23.2. Mô hình lượng tải
+### 23.2. Load Modeling
 
-Giả sử 10.000 requests/giây, mỗi request tạo trung bình 2 SQL statements, trong đó 15% yêu cầu transaction cross-partition:
-
-\[
-StatementRate=10.000\times2=20.000\ \text{statements/s}
-\]
-
-Nếu 15% requests là cross-partition:
+Suppose 10,000 requests/sec, each running 2 SQL statements on average, with 15% requiring cross-partition transactions:
 
 \[
-CrossPartitionRequests=10.000\times0,15=1.500\ \text{req/s}
+StatementRate=10{,}000\times2=20{,}000\ \text{statements/s}
 \]
 
-**Không thể từ đây suy ra chính xác CPU hoặc số nodes cần mua**. Cần transaction sizes, RPCs, keys, lock contention, data locality, replica count, I/O và commit protocol. Các con số là ví dụ để lập benchmark workload.
+With 15% cross-partition requests:
 
-### 23.3. Benchmark an toàn
+\[
+CrossPartitionRequests=10{,}000\times0.15=1{,}500\ \text{req/s}
+\]
 
-1. Dùng **tenant/cluster sandbox** hoặc môi trường staging đã được cho phép.
-2. Tạo dữ liệu thử, không dùng thông tin cá nhân/thanh toán thật.
-3. Giới hạn test duration, concurrent clients, tổng DB writes và ngân sách.
-4. Không chạy DELETE/TRUNCATE trên bảng production.
-5. Đo baseline trước khi thay partition/index/scale.
-6. Chỉ đổi một biến chính mỗi vòng (schema, node count, concurrency).
-7. Quan sát cả proxy, OBServer, network, CPU, memory, disk, log/compaction và p99.
-8. Ghi engine version, mode, topology, tenant resources, workload và ngày thử.
-9. Kết thúc bằng kiểm thử integrity và cleanup dữ liệu thử.
-10. Không khẳng định benchmark synthetic đạt QPS đó sẽ áp dụng cho application thật.
+**You cannot deduce exact CPU or node counts from this alone.** Transaction sizes, RPC counts, keys, lock contention, data locality, replica count, I/O, and commit protocols all matter. These numbers illustrate workload modeling only.
 
-## 24. Monitoring, tracing và vận hành sự cố
+### 23.3. Safe Benchmarking
 
-### 24.1. Tối thiểu trên dashboard
+1. Use an authorized **sandbox tenant/cluster** or staging environment.
+2. Generate synthetic test data—never real PII or payment info.
+3. Bound test duration, concurrent clients, total DB writes, and budget.
+4. Never run `DELETE`/`TRUNCATE` on production tables.
+5. Capture baselines before changing partitions/indexes/scale.
+6. Change one major variable per run (schema, node count, concurrency).
+7. Watch proxy, OBServer, network, CPU, memory, disk, log/compaction, and p99.
+8. Record engine version, mode, topology, tenant resources, workload, and test date.
+9. Finish with integrity checks and cleanup of test data.
+10. Never claim synthetic QPS transfers 1:1 to real applications.
+
+## 24. Monitoring, Tracing, and Incident Operations
+
+### 24.1. Minimum Dashboard Coverage
 
 **Application layer:**
-- Request throughput, error rate, p95/p99.
-- JDBC pool active/idle/pending, timeouts và new connection failures.
-- Transaction commit retries, deadlocks và idempotency collisions.
-- Business counters: đơn trùng, thanh toán lỗi, dữ liệu lệch.
+- Request throughput, error rates, p95/p99.
+- JDBC pool active/idle/pending, timeouts, new connection failures.
+- Transaction commit retries, deadlocks, idempotency collisions.
+- Business counters: duplicate orders, failed payments, data mismatches.
 
 **OceanBase/ODP:**
-- Tenant CPU/memory/IOPS, disk usage và log disk headroom.
+- Tenant CPU/memory/IOPS, disk usage, log disk headroom.
 - SQL QPS/TPS, slow queries, latency percentiles.
 - Transaction lock waits/conflicts/deadlocks.
 - Partition/tablet skew, hot log stream leaders.
 - Replication lag/state, leader elections, quorum health.
-- ODP connections/latency/errors và route mismatch.
+- ODP connections/latency/errors and routing mismatches.
 - Backup/restore status, CDC/migration lag.
-- Compaction/memtable pressure và resource rebalance status.
+- Compaction/memtable pressure and resource rebalancing status.
 
 **Infrastructure:**
 - VPC latency, network errors, Security Group changes.
-- Storage space, disk health, availability by zone.
+- Storage space, disk health, per-zone availability.
 - RAM/account changes, KMS/secret expiry.
 - Provider service notices, Marketplace support and incident channels.
 
-### 24.2. Ghi truy vết SQL
+### 24.2. SQL Trace Logging
 
-Trong Spring Boot, log nên có:
-- Correlation/request ID, transaction ID nếu phù hợp.
-- Query class hoặc fingerprint, không log thông tin nhạy cảm nguyên văn.
-- Endpoint/tenant logic, pool metrics, error code.
-- Duration và retry count.
-- Partition key hiện diện/không (khi là metadata không nhạy cảm).
-- Statement execution vs commit time.
+In Spring Boot, log:
+- Correlation/request ID, transaction ID where helpful.
+- Query class or fingerprint—never log raw sensitive values.
+- Endpoint/logical tenant, pool metrics, error codes.
+- Duration and retry count.
+- Whether partition key was present (as non-sensitive metadata).
+- Statement execution time vs commit time.
 
-Không log parameter chứa số thẻ, mật khẩu, token, thông tin định danh cá nhân hoặc dữ liệu khách hàng chỉ để debug.
+Never log card numbers, passwords, tokens, PII, or customer payloads just for debugging.
 
-### 24.3. Bảng triệu chứng
+### 24.3. Symptom Matrix
 
-| Triệu chứng | Giả thuyết | Cách xác minh |
+| Symptom | Hypothesis | How to Verify |
 | --- | --- | --- |
-| p99 tăng khi scale nodes | Rebalance, leader movement, cache cold | Rebalance events, node metrics |
-| Một partition CPU cao | Hot key/skew | Top partitions, query key distribution |
-| UPDATE bị lock wait | Contention ở row/transaction | Lock stats, transaction duration |
-| Query theo order_id rất chậm | Thiếu customer_id/partition pruning | EXPLAIN, index access |
-| DB tổng CPU thấp nhưng API chậm | ODP, network, pool exhaustion, locks | Pool metrics/ODP latencies |
-| Failover gây 500/timeout | Connection stale, retry policy sai | Node election events, JDBC errors |
-| Read sau write thấy giá trị cũ | Read consistency/replica routing/transaction | Isolation, read settings, topology |
-| OLAP làm OLTP chậm | Cạnh tranh tenant resources | Tenant CPU/memory/I/O, query classes |
-| Migrate xong dữ liệu lệch | CDC lag, DDL drift, lọc sai | Row counts/checksums, task logs |
-| Backup pass nhưng restore fail | Thiếu logs/permissions/storage/quota | Restore drill và backup chain |
-| DB 403/timed out | Network/allowlist/TLS/role/credential | VPC/endpoint, DNS, SQL auth |
-| Storage tăng quá dự kiến | Logs, indexes, replicas, retention | Per-tenant storage breakdown |
-| Connection tăng khi autoscale ACK | Nhiều Pods × pool size | Connections limit, Hikari metrics |
-| Query timeout khi cross-zone | RTT/quorum/network | Network latency, leader locality |
-| Old managed portal không mua mới được | Kênh ApsaraDB cũ đã chuyển | Kiểm tra Marketplace/nhà cung cấp |
+| p99 spikes while scaling nodes | Rebalancing, leader moves, cold caches | Rebalance events, per-node metrics |
+| Single partition high CPU | Hot key/skew | Top partitions, query key distribution |
+| `UPDATE` hits lock waits | Row/transaction contention | Lock stats, transaction duration |
+| Query by `order_id` very slow | Missing `customer_id`/partition pruning | `EXPLAIN`, index access |
+| Low overall DB CPU yet slow API | ODP, network, pool exhaustion, locks | Pool metrics/ODP latencies |
+| Failover causes 500/timeouts | Stale connections, bad retry policy | Node election events, JDBC errors |
+| Read after write returns stale data | Read consistency/replica routing/transaction | Isolation, read settings, topology |
+| OLAP slows OLTP | Contention on tenant resources | Tenant CPU/memory/I/O, query classes |
+| Post-migration data mismatch | CDC lag, DDL drift, wrong filters | Row counts/checksums, task logs |
+| Backups pass yet restore fails | Missing logs/permissions/storage/quota | Restore drills and backup chain |
+| DB 403/timed out | Network/allowlist/TLS/role/credentials | VPC/endpoint, DNS, SQL auth |
+| Storage grows faster than expected | Logs, indexes, replicas, retention | Per-tenant storage breakdown |
+| Connections jump on ACK autoscale | Pods × pool size | Connection caps, Hikari metrics |
+| Query timeout cross-zone | RTT/quorum/network | Network latency, leader locality |
+| Legacy portal won't allow new purchases | Legacy ApsaraDB channel retired | Check Marketplace/vendor |
 
-### 24.4. Sơ đồ điều tra
+### 24.4. Investigation Flowchart
 
 ~~~mermaid
 flowchart TD
-    A["Ứng dụng chậm hoặc giao dịch lỗi"] --> B{"Có thay đổi app/schema/cluster gần đây?"}
-    B -->|Có| C["So sánh release, migration, rebalance events"]
-    B -->|Không| D{"DB có đủ quorum/healthy replicas?"}
+    A["App slow or transactions failing"] --> B{"Recent app/schema/cluster changes?"}
+    B -->|Yes| C["Compare releases, migrations, rebalance events"]
+    B -->|No| D{"DB has quorum/healthy replicas?"}
     C --> D
-    D -->|Không| E["Failover runbook, provider incident"]
-    D -->|Có| F{"Lỗi ở app pool/ODP/network?"}
-    F -->|Có| G["Connection metrics, route, TLS, retry"]
-    F -->|Không| H{"SQL/partition hot hoặc lock contention?"}
-    H -->|Có| I["EXPLAIN, workload skew, index/transaction scope"]
-    H -->|Không| J["Resource pressure, storage/log/compaction, downstream"]
+    D -->|No| E["Failover runbook, provider incident"]
+    D -->|Yes| F{"Error in app pool/ODP/network?"}
+    F -->|Yes| G["Connection metrics, routing, TLS, retries"]
+    F -->|No| H{"Hot SQL/partition or lock contention?"}
+    H -->|Yes| I["EXPLAIN, workload skew, index/transaction scope"]
+    H -->|No| J["Resource pressure, storage/log/compaction, downstream"]
     E --> K["Verify SLO/data integrity"]
     G --> K
     I --> K
     J --> K
 ~~~
 
-## 25. Bài thực hành A: partitions và locality
+## 25. Lab Exercise A: Partitions and Locality
 
-**Môi trường:** Tenant MySQL-compatible **sandbox** trên OceanBase self-managed hoặc dịch vụ managed mà người học được cấp quyền. Không dùng quyền sys tenant của production.
+**Environment:** MySQL-compatible **sandbox** tenant on self-managed or authorized managed OceanBase. Never use production `sys` tenant rights.
 
-### 25.1. Chuẩn bị
+### 25.1. Preparation
 
-- Xác nhận provider/kênh và database version.
-- Tạo một database sandbox, DB user hạn chế quyền.
-- Ghi private endpoint/port, mode, tenant name.
-- Có app/test client truy cập qua VPC/VPN được phép, không mở public broad CIDR.
-- Ghi baseline quota/giá trước khi tạo resources.
-- Có quyền tạo/drop **chỉ các bảng test** được cho phép.
+- Confirm provider/channel and database version.
+- Create a sandbox database and restricted DB user.
+- Record private endpoint/port, mode, and tenant name.
+- Ensure test client connects over authorized VPC/VPN, without broad public CIDRs.
+- Record baseline quotas/pricing before provisioning.
+- Ensure privileges cover creating/dropping **test tables only**.
 
-### 25.2. Các bước
+### 25.2. Steps
 
-1. Tạo bảng **orders** với HASH(customer_id) PARTITIONS 16.
-2. Tạo **order_items** tương ứng trong sandbox.
-3. Seed dữ liệu test có customer_id phân bố đều.
-4. Thử SELECT với đầy đủ customer_id, order_id.
-5. Thử SELECT chỉ có order_id.
-6. Chạy EXPLAIN hai truy vấn và ghi số partitions/scan/operators.
-7. Thử UPDATE một đơn có transaction explicit, kiểm tra commit/rollback.
-8. Thử query tổng hợp theo created_at toàn bảng.
-9. Đo latency và CPU/IO cho mỗi loại.
-10. Viết nhận xét: có phải index/query mới giải quyết scatter hay phải thay schema?
+1. Create table **`orders`** with `HASH(customer_id) PARTITIONS 16`.
+2. Create matching **`order_items`** in the sandbox.
+3. Seed test data with evenly distributed `customer_id`s.
+4. Run `SELECT` providing both `customer_id` and `order_id`.
+5. Run `SELECT` providing only `order_id`.
+6. Run `EXPLAIN` on both queries, recording scanned partitions/operators.
+7. Run an explicit `UPDATE` transaction, testing both commit and rollback.
+8. Run a table-wide aggregation query by `created_at`.
+9. Measure latency and CPU/IO for each query type.
+10. Document analysis: should a new index/query fix scatter queries, or does the schema need redesign?
 
-### 25.3. Kết quả cần nộp
+### 25.3. Results to Submit
 
-| Test | Predicate | Số partition được scan | p95 latency | Nhận xét |
+| Test | Predicate | Partitions Scanned | p95 Latency | Notes |
 | --- | --- | --- | --- | --- |
-| Point query | customer_id + order_id | ... | ... | ... |
-| Lookup thiếu key | order_id | ... | ... | ... |
-| Range by customer | customer_id + created_at | ... | ... | ... |
-| Reporting | created_at | ... | ... | ... |
+| Point query | `customer_id` + `order_id` | ... | ... | ... |
+| Keyless lookup | `order_id` | ... | ... | ... |
+| Range by customer | `customer_id` + `created_at` | ... | ... | ... |
+| Reporting | `created_at` | ... | ... | ... |
 
-**Không điền trước số đo hoặc số partitions nếu chưa xem execution plan thực**. Điều kiện optimizer/plan cache và stats có thể làm kết quả khác mô tả lý thuyết.
+**Never pre-fill measurements or partition counts before inspecting live execution plans.** Optimizer settings, plan caches, and stats can alter real plans vs textbook expectations.
 
-## 26. Bài thực hành B: thiết kế và kiểm thử distributed transaction
+## 26. Lab Exercise B: Designing and Testing Distributed Transactions
 
-### 26.1. Bài toán
+### 26.1. Problem Statement
 
-Một đơn hàng cần tạo order, order_items và ghi một entry ledger cho tài khoản khác. Thiết kế transaction bảo vệ tính nhất quán, đồng thời giảm giao dịch qua nhiều partitions khi có thể.
+An order must create `orders`, `order_items`, and write a ledger entry for another account. Design a transaction protecting consistency while minimizing cross-partition spans where feasible.
 
-### 26.2. Các câu hỏi phải trả lời
+### 26.2. Questions to Answer
 
-1. Bảng nào được partition theo customer_id và bảng nào theo account_id?
-2. Có thể đảm bảo order và items cùng một partition/log stream không? Nếu không, cần kiểm tra gì?
-3. Nếu ledger và orders ở hai partitions, commit coordinator cần làm gì?
-4. Nếu client timeout sau COMMIT, làm sao tránh tạo đơn/ledger entry lần hai?
-5. Nếu external payment gateway trả timeout, DB rollback có tự hủy khoản charge không?
-6. Nếu một node mất, transaction in-flight có cần retry không?
-7. Nếu isolation tăng lên Serializable, lock/conflict impact có gì?
-8. Chứng minh invariant bằng truy vấn/audit nào?
+1. Which tables partition by `customer_id` vs `account_id`?
+2. Can `orders` and `order_items` share a partition/log stream? If not, what must be checked?
+3. If `ledger` and `orders` sit in separate partitions, what must the commit coordinator do?
+4. If the client times out after `COMMIT`, how do you prevent duplicate order/ledger entries?
+5. If an external payment gateway times out, does DB rollback cancel the charge?
+6. If a node drops, must in-flight transactions retry?
+7. If isolation rises to Serializable, what lock/conflict impacts appear?
+8. Which queries/audits prove invariants hold?
 
-### 26.3. Test có kiểm soát
+### 26.3. Controlled Tests
 
-- Chạy transaction với hai test accounts, trong một tenant.
-- Mô phỏng một statement lỗi trước COMMIT, xác minh không có partial writes.
-- Retry cùng idempotency key và xác minh không tạo duplicate.
-- Đo p95 transaction duration ở single-partition và cross-partition cases.
-- **Không chủ động kill node hoặc cắt mạng production**. Nếu muốn chaos/failover, chỉ thao tác trên sandbox và theo khả năng provider cho phép.
+- Run transactions across two test accounts within one tenant.
+- Inject a failing statement before `COMMIT`, confirming zero partial writes persist.
+- Retry with the same idempotency key, confirming no duplicates appear.
+- Measure p95 transaction duration for single-partition vs cross-partition cases.
+- **Never intentionally kill nodes or sever production networks.** Perform chaos/failover drills strictly in sandboxes per provider policies.
 
-## 27. Bài thực hành C: migration và restore
+## 27. Lab Exercise C: Migration and Restore
 
-### 27.1. Migration MySQL → OceanBase (sandbox)
+### 27.1. MySQL → OceanBase Migration (Sandbox)
 
-1. Tạo schema MySQL nguồn và MySQL-compatible tenant đích.
-2. Chuẩn bị 10.000 records giả, trong đó có NULL, Unicode, decimals và timestamps.
-3. Chạy compatibility assessment cho DDL/data types.
-4. Chạy schema + full data migration bằng công cụ được hỗ trợ.
-5. Tạo writes mới ở source; quan sát incremental sync/CDC nếu môi trường hỗ trợ.
-6. So row counts, keyed hashes hoặc business aggregate invariants.
-7. Chuyển một ứng dụng test sang ODP/target endpoint.
-8. Đo SQL plan/p95 và khả năng rollback.
-9. Nếu rollback sau target writes, lập kế hoạch reverse sync/reconciliation trước.
-10. Dọn resources theo chính sách sandbox, không xóa dữ liệu gốc không được phép.
+1. Provision a source MySQL schema and target MySQL-compatible tenant.
+2. Seed 10,000 dummy rows including `NULL`s, Unicode, decimals, and timestamps.
+3. Run compatibility assessment on DDL/data types.
+4. Execute schema + full data migration with supported tooling.
+5. Insert fresh writes on source; observe incremental CDC sync if supported.
+6. Compare row counts, keyed hashes, or aggregate business invariants.
+7. Point a test app at ODP/target endpoint.
+8. Measure SQL plans/p95 and verify rollback feasibility.
+9. If rolling back after target writes, plan reverse sync/reconciliation first.
+10. Clean up per sandbox policy without touching unauthorized source data.
 
-### 27.2. Backup/restore drill
+### 27.2. Backup/Restore Drill
 
-1. Có backup hợp lệ và kế hoạch restore của provider.
-2. Chọn **restore target riêng**, đủ disk/quota và network.
-3. Chọn point-in-time hoặc backup set được hỗ trợ.
-4. Chạy restore, đo thời gian.
-5. Kiểm tra users, schema, record count và test queries.
-6. Kết nối app test tới restore target.
-7. Ghi RPO/RTO đo được, không suy từ thông số quảng bá.
-8. Đánh giá backup chain/retention và kế hoạch sự cố cả region.
+1. Confirm a valid backup and provider restore workflow.
+2. Pick a **separate restore target** with sufficient disk/quota and networking.
+3. Pick a supported point-in-time or backup set.
+4. Run restore and measure elapsed time.
+5. Verify users, schemas, row counts, and test queries.
+6. Connect a test app to the restored target.
+7. Record measured RPO/RTO rather than quoting brochure figures.
+8. Review backup chain/retention and full-region outage plans.
 
-## 28. Case study: nền tảng thương mại điện tử đa cửa hàng
+## 28. Case Study: Multi-Merchant E-Commerce Platform
 
-### 28.1. Bối cảnh
+### 28.1. Context
 
-Một công ty cung cấp API cho:
-- **2.000 merchants**.
-- **5 triệu đơn/ngày**, tăng mạnh vào giờ khuyến mãi.
-- Spring Boot pods trên ACK, product media trên OSS.
-- Phân tích doanh thu gần thời gian thực.
-- Yêu cầu không tạo trùng đơn khi client retry.
-- Kế hoạch chịu lỗi một AZ và có DR/restore.
-- Muốn giảm tự quản trị sharding MySQL.
+A company provides APIs for:
+- **2,000 merchants**.
+- **5 million orders/day**, spiking sharply during promotions.
+- Spring Boot pods on ACK, product media on OSS.
+- Near-real-time revenue analytics.
+- Zero duplicate orders on client retries.
+- Single-AZ fault tolerance and DR/restore readiness.
+- Wants to stop self-managing sharded MySQL.
 
-### 28.2. Lựa chọn kiến trúc
+### 28.2. Architectural Choices
 
 ~~~mermaid
 flowchart TD
-    USER["Client mobile/web"] --> ALB["ALB"]
+    USER["Mobile/Web client"] --> ALB["ALB"]
     ALB --> API["Spring Boot / ACK"]
     API --> ODP["ODP private endpoint"]
     ODP --> OB["OceanBase MySQL-compatible tenant"]
     OB --> P["orders/order_items partitions"]
     API --> OSS["OSS images / invoices"]
     OB --> CDC["CDC / OMS / analytics integration"]
-    CDC --> REPORT["Reporting/warehouse nếu cần"]
+    CDC --> REPORT["Reporting/warehouse if needed"]
     OB --> BK["Backup, logs, restore plan"]
 ~~~
 
-**Quyết định thiết kế:**
-1. Dữ liệu đơn hàng trong một/nhóm tenants phù hợp SLO/isolation.
-2. Tables orders và items partition theo customer_id nếu pattern đọc theo customer.
-3. Với merchant có hotspot, thử nghiệm thêm phân phối hoặc isolate tenant.
-4. Dùng global index có chọn lọc cho order_id lookup khi thiếu customer_id.
-5. Dùng idempotency table cho create-order retries.
-6. Phân tách event delivery khỏi DB transaction bằng outbox.
-7. Đặt ODP private endpoint qua VPC và TLS.
-8. Quản trị capacity nhiều zones, budget và failover.
-9. Dùng OMS migration với CDC và kế hoạch cutover/rollback.
-10. Dùng backup/PITR và DR drill định kỳ.
+**Design decisions:**
+1. Group orders into tenant(s) aligned with SLO/isolation needs.
+2. Partition `orders` and `order_items` by `customer_id` if reads center on customers.
+3. For merchants causing hotspots, test further distribution or isolate into dedicated tenants.
+4. Add selective global indexes for `order_id` lookups lacking `customer_id`.
+5. Maintain an idempotency table for create-order retries.
+6. Decouple event delivery from DB transactions via outbox.
+7. Place ODP behind private VPC endpoints and TLS.
+8. Manage multi-zone capacity, budgets, and failover.
+9. Use OMS with CDC for migration, backed by cutover/rollback plans.
+10. Schedule periodic backup/PITR and DR drills.
 
-### 28.3. Không bắt đầu bằng 1000 partitions vì “càng nhiều càng tốt”
+### 28.3. Do Not Start With 1,000 Partitions Thinking “More Is Better”
 
-Số lượng partition hợp lý phụ thuộc dữ liệu, nodes, stats, scheduling overhead, query plans, rebalancing và engine version. Quá ít partition có thể tạo hotspot; quá nhiều có thể tăng metadata, planning và maintenance cost. **Benchmark 16, 64, 128 hoặc cấu hình phù hợp trong sandbox** theo workload thật trước khi chọn.
+Optimal partition count depends on data size, nodes, statistics, scheduling overhead, query plans, rebalancing, and engine version. Too few partitions create hotspots; too many bloat metadata, planning, and maintenance costs. **Benchmark 16, 64, 128, or appropriate configurations in a sandbox** on your real workload before committing.
 
-### 28.4. Các chỉ số thành công
+### 28.4. Success Metrics
 
-- Orders committed đúng; duplicate order rate gần 0 theo business invariant.
-- p95/p99 create-order latency dưới SLO đã duyệt.
-- Không còn full-partition scans bất ngờ trên hot API.
-- DB/ODP còn headroom trong peak và failover.
-- CDC lag và reporting freshness phù hợp.
-- Backup success và restore tested theo RPO/RTO.
-- Chi phí theo successful transaction và data volume chấp nhận được.
+- Orders committed accurately; duplicate order rate near 0 per business invariants.
+- Create-order p95/p99 latency below approved SLO.
+- Zero unexpected full-partition scans on hot APIs.
+- DB/ODP retains headroom through peaks and failovers.
+- CDC lag and reporting freshness within bounds.
+- Backups succeed and restores tested against RPO/RTO.
+- Acceptable cost per successful transaction and data volume.
 
-## 29. So sánh nhanh: RDS MySQL, PolarDB và OceanBase
+## 29. Quick Comparison: RDS MySQL, PolarDB, and OceanBase
 
-| Tiêu chí | RDS MySQL | PolarDB for MySQL (tùy edition) | OceanBase Database |
+| Criterion | RDS MySQL | PolarDB for MySQL (Edition-Dependent) | OceanBase Database |
 | --- | --- | --- | --- |
-| Kiến trúc cơ bản | Managed MySQL primary/standby và read replicas theo cấu hình | Cloud-native database, compute/storage theo kiến trúc PolarDB | Shared-nothing distributed SQL, replicas/partitions |
-| Mở rộng reads | Read replicas | Read scaling theo cluster/edition | Phân phối workload và routing theo topology |
-| Mở rộng writes | Thường tập trung vào writer, cần sharding nếu quá tải | Tùy product/edition; không tự khẳng định multi-writer | Writes trên nhiều partitions/leaders |
-| ACID trên nhiều partitions | Một MySQL instance có transaction; cross-shard app phải điều phối | Theo transaction scope/edition | Distributed transactions trong tenant |
-| Partition design | MySQL partitioning và app sharding | Tùy DB/feature | Partition/tablet/log stream là kiến trúc cốt lõi |
-| Failure domains | Managed HA theo SKU | Cluster HA theo SKU | Quorum, zone placement và topology theo cấu hình |
-| Vận hành | Đơn giản hơn cho workload vừa | Managed có khả năng mở rộng mạnh, tính năng đa dạng | Cần hiểu tenant, locality, ODP, partition và consensus |
-| Vendor/channel 2026 | Alibaba Cloud service | Alibaba Cloud service | OceanBase Cloud qua Marketplace; ApsaraDB channel cũ đang rút |
-| Khi cân nhắc | Đơn giản, MySQL tương thích cao | Scale/HA cloud-native theo feature phù hợp | Distributed OLTP, multi-tenancy, distributed ACID và HTAP phù hợp |
+| Core architecture | Managed MySQL primary/standby and read replicas per config | Cloud-native DB, compute/storage per PolarDB architecture | Shared-nothing distributed SQL, replicas/partitions |
+| Read scaling | Read replicas | Read scaling per cluster/edition | Workload distribution and routing per topology |
+| Write scaling | Centered on single writer; needs sharding if overloaded | Product/edition-dependent; do not assume multi-writer | Distributed writes across partitions/leaders |
+| Multi-partition ACID | Single MySQL instance transactions; app coordinates cross-shard | Per edition/transaction scope | Distributed transactions within tenant |
+| Partition design | MySQL partitioning and app sharding | DB/feature-dependent | Partitions/tablets/log streams are core architecture |
+| Failure domains | Managed HA per SKU | Cluster HA per SKU | Quorum, zone placement, and topology per config |
+| Operations | Simpler for moderate workloads | Highly scalable managed service with diverse features | Requires mastering tenants, locality, ODP, partitions, consensus |
+| 2026 Vendor/channel | Alibaba Cloud service | Alibaba Cloud service | OceanBase Cloud via Marketplace; legacy ApsaraDB channel retiring |
+| When to consider | Simplicity, high MySQL compatibility | Cloud-native scale/HA matching features | Distributed OLTP, multi-tenancy, distributed ACID, and fitting HTAP |
 
-Không xếp hạng hiệu năng tuyệt đối giữa ba sản phẩm nếu thiếu version, instance specs, workload, region và kết quả benchmark. “Distributed SQL” có thể giải quyết nhiều vấn đề nhưng tăng độ phức tạp và footprint tối thiểu.
+Never declare an absolute performance winner across the three without specifying versions, instance specs, workloads, regions, and benchmark results. “Distributed SQL” solves large-scale challenges while adding operational complexity and minimum footprint costs.
 
-## 30. Các ngộ nhận thường gặp
+## 30. Common Misconceptions
 
-| Ngộ nhận | Cách hiểu đúng |
+| Misconception | Correct Understanding |
 | --- | --- |
-| “OceanBase là một MySQL có thêm replicas” | Đây là distributed SQL engine có cluster/tenant/partition/consensus |
-| “Nhiều nodes chắc chắn tăng tốc mọi truy vấn” | Phụ thuộc partition distribution, hotspots, locks và SQL plans |
-| “Paxos 3 replicas luôn chịu được mọi loại sự cố” | Majority 2/3 chịu tối đa một voting replica lỗi trong nhóm |
-| “Replication là backup” | DELETE/corruption logic cũng được nhân bản; cần backup/restore |
-| “Zone luôn bằng Alibaba Cloud AZ” | Zone là logical placement/fault domain; mapping tùy deployment |
-| “Tạo một tenant cho từng user SaaS là tối ưu” | Tenant có overhead và quotas; nhiều business tenants có thể chung tenant |
-| “Partition key không ảnh hưởng SQL application” | Predicate thiếu key gây scatter, indexes/uniqueness bị ảnh hưởng |
-| “Local unique(order_id) bảo đảm global uniqueness” | Nếu partition theo customer_id, phải xem rule local/global unique |
-| “Global index miễn phí vì đã có nhiều node” | Tốn RPC, write amplification, storage và distributed coordination |
-| “Chung HASH key là hai bảng ở cùng node” | Cần xem placement/tablegroup/partition topology thật |
-| “Một transaction trên hai tenants luôn ACID” | Transaction support thường trong tenant, cross-tenant cần thiết kế riêng |
-| “Follower read lúc nào cũng mới nhất” | Read consistency theo mode/config, không tự giả định strong |
-| “ODP tự tối ưu tất cả SQL cross-partition” | ODP định tuyến, không thay schema/index/query design |
-| “MySQL-compatible là không cần migration test” | DDL, SQL semantics, driver/permissions vẫn cần assessment |
-| “Failover tự hồi phục mọi request” | Client pool/retry/idempotency vẫn quan trọng |
-| “Backup job thành công là đã có DR” | Phải thử restore và application cutover theo RTO |
-| “ApsaraDB for OceanBase mua mới trên cổng cũ như trước” | Theo thông báo, kênh cũ đang retired; mua OceanBase Cloud qua Marketplace |
-| “OceanBase deprecated nghĩa công nghệ ngừng phát triển” | Nhãn Deprecated chỉ gắn với kênh sản phẩm ApsaraDB cũ |
+| “OceanBase is just MySQL with extra replicas.” | It is a distributed SQL engine with clusters/tenants/partitions/consensus. |
+| “More nodes automatically speed up every query.” | Depends on partition spread, hotspots, locks, and SQL plans. |
+| “3-replica Paxos survives every kind of failure.” | 2/3 majority tolerates losing at most one voting replica in the group. |
+| “Replication is a backup.” | Logical `DELETE`/corruption also replicates; you still need backups/restore. |
+| “Zone always equals an Alibaba Cloud AZ.” | Zone is a logical placement/fault domain; mapping depends on deployment. |
+| “Creating one tenant per SaaS end-user is optimal.” | Tenants carry overhead and quotas; thousands of business tenants can share one tenant. |
+| “Partition keys don't affect SQL application logic.” | Predicates missing the key cause scatter scans; indexes/uniqueness are affected. |
+| “Local `UNIQUE(order_id)` ensures global uniqueness.” | If partitioned by `customer_id`, check local vs global unique rules. |
+| “Global indexes are free because there are many nodes.” | They cost RPCs, write amplification, storage, and distributed coordination. |
+| “Sharing a `HASH` key places two tables on the same node.” | Check real placement/tablegroups/partition topology. |
+| “A single transaction across two tenants is always ACID.” | Transactions normally scope within one tenant; cross-tenant needs separate patterns. |
+| “Follower reads are always up to date.” | Read consistency depends on mode/config; never assume strong by default. |
+| “ODP automatically optimizes all cross-partition SQL.” | ODP routes; it cannot replace schema/index/query design. |
+| “MySQL-compatible means skipping migration tests.” | DDL, SQL semantics, drivers, and permissions still need thorough assessment. |
+| “Failover automatically recovers all in-flight requests.” | Client pools, retries, and idempotency remain critical. |
+| “Backup job succeeding means DR is ready.” | You must test restores and app cutover against RTO. |
+| “ApsaraDB for OceanBase can still be bought via the legacy portal.” | Per notices, the legacy channel is retiring; buy OceanBase Cloud via Marketplace. |
+| “OceanBase deprecated means the technology is dead.” | The Deprecated label applies solely to the legacy ApsaraDB product channel. |
 
-## 31. Checklist quyết định trước production
+## 31. Pre-Production Decision Checklist
 
-- [ ] Đã đo workload thật: TPS/QPS, read/write ratio, p95/p99, data distribution.
-- [ ] Có lý do rõ vì sao RDS/PolarDB/vertical scale không đủ.
-- [ ] Đã kiểm tra kênh OceanBase Cloud/Marketplace, edition, region, SLA và chi phí.
-- [ ] Không sử dụng quy trình mua mới ở ApsaraDB for OceanBase cũ trong năm 2026.
-- [ ] Đã xác định OceanBase engine version và compatibility mode.
-- [ ] Đã chọn topology zones/replica type/locality bảo đảm quorum theo yêu cầu.
-- [ ] Đã thiết kế tenant resource pools, CPU/RAM/I/O và headroom khi failover.
-- [ ] Đã review partition keys theo truy vấn phổ biến, skew và growth.
-- [ ] Đã EXPLAIN các SQL hot path và kiểm tra partition pruning.
-- [ ] Đã thiết kế primary/unique constraints và global index khi cần.
-- [ ] Đã đo cross-partition transaction rate, locks và p99.
-- [ ] Đã bảo vệ idempotency cho retry/timeout trong business transactions.
-- [ ] Đã tách external side effects bằng outbox/saga khi cần.
-- [ ] Có ODP/proxy HA, connection pool sizing và retry/backoff phù hợp.
-- [ ] Ứng dụng ECS/ACK dùng endpoint private VPC/TLS và không chứa plaintext secret.
-- [ ] Đã kiểm tra RAM, DB users, audit và least privilege theo tenant.
-- [ ] Đã lên migration/CDC full+incremental và kiểm tra data consistency.
-- [ ] Có cutover runbook và xác định rõ cách rollback sau writes ở target.
-- [ ] Có backup/data+log retention, PITR và restore drills theo RPO/RTO.
-- [ ] Có alerts cho quorum, leader election, node failure, disk/log disk, ODP.
-- [ ] Có dashboard transaction/lock waits, SQL plan, partition hotspots và p99.
-- [ ] Đã benchmark scale-out và sự kiện rebalance trong sandbox.
-- [ ] Đã dự toán toàn bộ compute, replicas, backup, proxy, DR, migration, network.
-- [ ] Có người chịu trách nhiệm vận hành, hỗ trợ, escalation và kiểm thử định kỳ.
+- [ ] Measured actual workload: TPS/QPS, read/write ratio, p95/p99, data skew.
+- [ ] Clear justification why RDS/PolarDB/vertical scaling is insufficient.
+- [ ] Verified OceanBase Cloud/Marketplace channel, edition, region, SLA, and pricing.
+- [ ] Avoided new-purchase workflows on the legacy ApsaraDB for OceanBase portal in 2026.
+- [ ] Confirmed OceanBase engine version and compatibility mode.
+- [ ] Selected zone/replica-type/locality topology guaranteeing required quorum.
+- [ ] Sized tenant resource pools (CPU/RAM/I/O) including failover headroom.
+- [ ] Reviewed partition keys against common queries, skew, and growth.
+- [ ] Ran `EXPLAIN` on SQL hot paths verifying partition pruning.
+- [ ] Designed primary/unique constraints and global indexes only where needed.
+- [ ] Measured cross-partition transaction rate, locks, and p99.
+- [ ] Enforced idempotency for retries/timeouts in business transactions.
+- [ ] Isolated external side effects via outbox/saga where needed.
+- [ ] ODP/proxy HA, connection pool sizing, and retry/backoff properly configured.
+- [ ] ECS/ACK apps use private VPC/TLS endpoints with zero plaintext secrets.
+- [ ] Audited RAM, DB users, and tenant least-privilege controls.
+- [ ] Planned full+incremental CDC migration with data consistency checks.
+- [ ] Prepared cutover runbooks and target-write rollback reconciliation plans.
+- [ ] Verified data+log backup retention, PITR, and restore drills against RPO/RTO.
+- [ ] Configured alerts for quorum, leader elections, node drops, disk/log disk, and ODP.
+- [ ] Dashboards track transaction/lock waits, SQL plans, partition hotspots, and p99.
+- [ ] Benchmarked scale-out and rebalancing in a sandbox.
+- [ ] Budgeted full compute, replicas, backups, proxy, DR, migration, and network costs.
+- [ ] Assigned operations, support, escalation, and recurring drill owners.
 
-## 32. Tài liệu tham khảo chính thức
+## 32. Official Reference Documentation
 
-**Kênh sản phẩm và quản lý trên Alibaba Cloud:**
+**Alibaba Cloud Product Channel and Management:**
 
-1. [Alibaba Cloud service notice — ApsaraDB for OceanBase chuyển sang Marketplace](https://www.alibabacloud.com/en/notice/service_update_apsaradb_for_oceanbase_moving_to_alibaba_cloud_marketplace_435) — ngày 30/12/2024; timeline 2025–2027.
-2. [Hướng dẫn đổi kênh quản lý OceanBase instances](https://www.alibabacloud.com/help/en/apsaradb-for-oceanbase/latest/oceanbase-switch-from-aliyun-official-website-channel-to-cloud-market) — mô tả migrate từ cổng sản phẩm cũ.
-3. [ApsaraDB for OceanBase — Manage tenants](https://www.alibabacloud.com/help/en/apsaradb-for-oceanbase/latest/new-tenant) — tenant, resource unit và resource isolation; tài liệu legacy.
-4. [ApsaraDB for OceanBase — Backup/restore](https://www.alibabacloud.com/help/en/apsaradb-for-oceanbase/latest/backup-and-restoration-overview) — data/log backup và restore; kiểm tra áp dụng theo managed edition.
-5. [ApsaraDB for OceanBase — Migration overview](https://www.alibabacloud.com/help/en/apsaradb-for-oceanbase/latest/data-migration) — quy trình data transmission/OMS legacy.
-6. [OceanBase Cloud Marketplace/channel](https://marketplace.alibabacloud.com/) — xác minh listing, điều khoản, giá, region và support hiện hành.
+1. [Alibaba Cloud service notice — ApsaraDB for OceanBase moving to Marketplace](https://www.alibabacloud.com/en/notice/service_update_apsaradb_for_oceanbase_moving_to_alibaba_cloud_marketplace_435) — 30/12/2024; 2025–2027 timeline.
+2. [Guide to switching OceanBase instance management channel](https://www.alibabacloud.com/help/en/apsaradb-for-oceanbase/latest/oceanbase-switch-from-aliyun-official-website-channel-to-cloud-market) — migrating off the legacy product portal.
+3. [ApsaraDB for OceanBase — Manage tenants](https://www.alibabacloud.com/help/en/apsaradb-for-oceanbase/latest/new-tenant) — tenants, resource units, and isolation (legacy doc).
+4. [ApsaraDB for OceanBase — Backup/restore](https://www.alibabacloud.com/help/en/apsaradb-for-oceanbase/latest/backup-and-restoration-overview) — data/log backups and restores; verify applicability per managed edition.
+5. [ApsaraDB for OceanBase — Migration overview](https://www.alibabacloud.com/help/en/apsaradb-for-oceanbase/latest/data-migration) — legacy data transmission/OMS workflow.
+6. [OceanBase Cloud Marketplace/channel](https://marketplace.alibabacloud.com/) — verify active listings, terms, pricing, regions, and support.
 
-**Kiến trúc và phát triển OceanBase Database:**
+**OceanBase Database Architecture and Development:**
 
-7. [OceanBase Database architecture](https://docs.oceanbase.com/oceanbase-database/oceanbase-architecture) — shared-nothing, zone, tenant, OBServer, Paxos, log stream, transaction, GTS, ODP.
-8. [OceanBase create table — MySQL mode](https://docs.oceanbase.com/oceanbase-database/V4.2.1-create-table-mysql-compatible-mode-develop) — PK và partitioning.
-9. [OceanBase partitioned indexes](https://docs.oceanbase.com/oceanbase-database/V4.2.1-partitioned-index-mysql-compatible-mode) — local/global index và unique constraints.
-10. [OceanBase partition operations](https://docs.oceanbase.com/oceanbase-database/V4.2.1-partition-operations-mysql-compatible-mode) — đổi partitioning scheme, add/drop/truncate partition.
-11. [OceanBase Database Proxy](https://docs.oceanbase.com/odp) — ODP routing, connection management và HA.
-12. [OceanBase Spring JDBC integration](https://docs.oceanbase.com/integrations-oceanbase-database/connect-to-oceanbase-by-using-spring-jdbc) — MySQL protocol, JDBC username/tenant/cluster và proxy port.
+7. [OceanBase Database architecture](https://docs.oceanbase.com/oceanbase-database/oceanbase-architecture) — shared-nothing, zones, tenants, OBServer, Paxos, log streams, transactions, GTS, ODP.
+8. [OceanBase create table — MySQL mode](https://docs.oceanbase.com/oceanbase-database/V4.2.1-create-table-mysql-compatible-mode-develop) — PKs and partitioning.
+9. [OceanBase partitioned indexes](https://docs.oceanbase.com/oceanbase-database/V4.2.1-partitioned-index-mysql-compatible-mode) — local/global indexes and unique constraints.
+10. [OceanBase partition operations](https://docs.oceanbase.com/oceanbase-database/V4.2.1-partition-operations-mysql-compatible-mode) — changing schemes, add/drop/truncate partitions.
+11. [OceanBase Database Proxy](https://docs.oceanbase.com/odp) — ODP routing, connection management, and HA.
+12. [OceanBase Spring JDBC integration](https://docs.oceanbase.com/integrations-oceanbase-database/connect-to-oceanbase-by-using-spring-jdbc) — MySQL protocol, JDBC username/tenant/cluster syntax, and proxy port.
 
-**Lưu ý phiên bản:** Tài liệu engine có thể đề cập **V5.0.1, V4.4.x hoặc V4.2.x**, trong khi managed service/Marketplace thực tế dùng phiên bản khác. **Không sao chép DDL hoặc một giới hạn tài nguyên từ version khác mà chưa thử trên tenant đích.** Tương tự, phần Console/giá của ApsaraDB for OceanBase cũ có thể không còn đúng cho OceanBase Cloud hiện tại.
+**Version note:** engine docs may reference **V5.0.1, V4.4.x, or V4.2.x**, whereas live managed/Marketplace services run specific builds. **Never copy DDL or resource limits from another version without testing on the target tenant.** Likewise, legacy ApsaraDB for OceanBase Console UI and pricing may not reflect current OceanBase Cloud offerings.
 
-**Kết luận:** OceanBase giải bài toán dữ liệu quan hệ phân tán bằng **shared-nothing cluster, phân vùng/tablet/log stream, multi-tenant resource isolation, Paxos quorum, distributed ACID và SQL compatibility**. Nhưng hiệu quả phụ thuộc thiết kế partition key, index locality, transaction boundaries, client retry, backup/restore và năng lực vận hành. Trong bối cảnh Alibaba Cloud năm 2026, cần đặc biệt phân biệt **công nghệ OceanBase** với **kênh ApsaraDB for OceanBase cũ đang được thay thế bằng OceanBase Cloud qua Marketplace**. Chỉ chọn OceanBase khi benchmark chứng minh lợi ích về quy mô, độ sẵn sàng, tính nhất quán và chi phí so với các phương án đơn giản hơn.
+**Conclusion:** OceanBase tackles distributed relational data using **shared-nothing clusters, partitions/tablets/log streams, multi-tenant resource isolation, Paxos quorum, distributed ACID, and SQL compatibility**. Its effectiveness depends heavily on partition-key design, index locality, transaction boundaries, client retries, backups/restore, and operational maturity. In the 2026 Alibaba Cloud ecosystem, clearly separate **OceanBase technology** from **the legacy ApsaraDB for OceanBase channel being replaced by OceanBase Cloud via Marketplace**. Adopt OceanBase only when benchmarks prove clear scale, availability, consistency, and cost advantages over simpler options.

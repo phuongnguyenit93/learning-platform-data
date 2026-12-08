@@ -1,69 +1,69 @@
-# Tính nhất quán trong một tệp, mô-đun và nhóm
+# Consistency Within a File, Module, and Team
 
-> **Chương:** Quy ước và nhất quán  
-> **Học phần:** Code Quality Fundamentals (`CODE_QUALITY_FUNDAMENTALS`) — hiểu những thuộc tính quyết định mã nguồn có đáng tin cậy, dễ hiểu và dễ thay đổi hay không.
+> **Chapter:** Conventions and Consistency  
+> **Module:** Code Quality Fundamentals (`CODE_QUALITY_FUNDAMENTALS`) — understanding the properties that determine whether source code is reliable, understandable, and changeable.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Giải thích **tính nhất quán (consistency)** giúp người đọc dự đoán cấu trúc và hành vi của mã nguồn như thế nào, đồng thời phân biệt nó với việc ép mọi đoạn mã phải giống hệt nhau.
-2. Nhận diện sự nhất quán ở ba phạm vi: **trong một tệp**, **giữa các thành phần của mô-đun** và **trong quy trình làm việc của nhóm**.
-3. Phân biệt quy ước **hình thức** (format, tên gọi, thứ tự sắp xếp) với quy ước **ngữ nghĩa** (đơn vị dữ liệu, xử lý lỗi, trạng thái vắng mặt, hành vi API).
-4. Áp dụng các quy tắc Java để làm rõ kiểu dữ liệu, tên phương thức, hợp đồng trả về, tác dụng phụ và bài kiểm thử mà không vô tình thay đổi nghiệp vụ.
-5. Đề xuất cơ chế thiết lập, thực thi và cải tiến quy ước bằng **ví dụ chuẩn, công cụ tự động, code review và quyết định có ghi nhận**.
-6. Lập kế hoạch xử lý khu vực mã thiếu nhất quán theo thứ tự ưu tiên, nhận diện khi nào “đồng bộ phong cách” lại gây rủi ro tương thích hoặc làm giảm khả năng đọc.
+1. Explain how **consistency** helps readers predict code structure and behavior, while distinguishing it from forcing every piece of code to look identical.
+2. Recognize consistency across three scopes: **within a file**, **across module components**, and **within team workflows**.
+3. Distinguish **formal** conventions (formatting, naming, ordering) from **semantic** conventions (data units, error handling, absence states, API behavior).
+4. Apply Java rules to clarify data types, method names, return contracts, side effects, and tests without unintentionally altering business logic.
+5. Propose mechanisms to establish, enforce, and evolve conventions using **canonical examples, automated tools, code review, and recorded decisions**.
+6. Plan prioritized remediation for inconsistent code areas, recognizing when "style alignment" introduces compatibility risks or reduces readability.
 
-## 1. Vì sao nhất quán là một thuộc tính của chất lượng mã?
+## 1. Why Is Consistency a Code Quality Attribute?
 
-Hãy tưởng tượng bạn mới tiếp nhận một dự án Java. Trong cùng mô-đun đặt hàng:
+Imagine onboarding onto a Java project. Within the same orders module:
 
-- Hàm `findOrder` trả `null` nếu không thấy dữ liệu.
-- Hàm `getCustomer` trả `Optional.empty()` trong tình huống tương tự.
-- Hàm `loadInvoice` ném exception khi bản ghi không tồn tại.
-- Có nơi biểu diễn tiền bằng `long amountVnd`, nơi khác bằng `double amount`, và nơi thứ ba dùng chuỗi `"250000"` mà không giải thích đơn vị.
-- Một controller trả lỗi theo `{"code":"..."}`, controller khác trả chuỗi tự do.
-- Có file đặt tên method bằng động từ rõ ràng, file khác dùng `process()` hoặc `handle()` cho nhiều hành vi không liên quan.
+- `findOrder` returns `null` when data is missing.
+- `getCustomer` returns `Optional.empty()` in the same situation.
+- `loadInvoice` throws an exception when the record does not exist.
+- One place represents money as `long amountVnd`, another uses `double amount`, and a third uses the string `"250000"` without explaining units.
+- One controller returns errors as `{"code":"..."}`, while another returns free-form strings.
+- Some files name methods with clear verbs, while others use `process()` or `handle()` for unrelated behaviors.
 
-Mỗi lựa chọn riêng lẻ có thể có lý do. Nhưng khi không có **quy tắc giải thích vì sao khác nhau**, người đọc phải suy lại hợp đồng của từng hàm. Một thay đổi nhỏ đòi hỏi nhiều lần kiểm tra, tăng nguy cơ đưa vào cách xử lý không tương thích.
+Each individual choice may have had a reason. Yet without a **rule explaining why they differ**, readers must re-infer the contract of every function. Even a small change requires extra checks, increasing the risk of introducing incompatible handling.
 
-**Tính nhất quán** nghĩa là những trường hợp giống nhau về mục đích và ngữ cảnh được biểu diễn, xử lý và kiểm chứng theo cách **có thể dự đoán**, còn sự khác biệt có ý nghĩa được diễn đạt **tường minh**.
+**Consistency** means that cases sharing the same purpose and context are represented, handled, and verified in a **predictable** way, while meaningful differences are expressed **explicitly**.
 
-Nhất quán có giá trị vì giúp giảm chi phí nhận thức:
+Consistency is valuable because it lowers cognitive cost:
 
-- **Dễ đọc:** người mới biết tên, vị trí và cấu trúc dự kiến của phần cần tìm.
-- **Dễ thay đổi:** thay một quy tắc ở đúng chỗ, không phải đoán từng phương thức dùng quy ước nào.
-- **Đáng tin cậy:** hợp đồng lỗi, dữ liệu và quyền không bị diễn giải khác nhau do thói quen viết mã.
-- **Dễ kiểm thử:** nhóm thống nhất nên kiểm tra ranh giới, trường hợp biên và cách đặt tên test ra sao.
-- **Dễ cộng tác:** code review tập trung vào hành vi và thiết kế thay vì tranh luận lặp lại về dấu cách, import hay cách viết tên.
+- **Readable:** newcomers know the expected names, locations, and structure of what they need to find.
+- **Changeable:** update a rule in the right place without guessing which convention each method uses.
+- **Reliable:** error, data, and permission contracts are not interpreted differently due to coding habits.
+- **Testable:** the team aligns on how boundaries, edge cases, and test names should be written.
+- **Collaborative:** code review focuses on behavior and design instead of repeating debates over whitespace, imports, or casing.
 
-Điều quan trọng: **nhất quán không tự đồng nghĩa với đúng**. Nếu cả dự án cùng bỏ qua `InterruptedException` hoặc cùng trả `null` khi database lỗi, đó là một sự nhất quán **sai** cần thay đổi. Quy ước tốt phải phục vụ tính đúng đắn, khả năng đọc và khả năng tiến hóa, không chỉ tạo vẻ đồng đều.
+Crucially: **consistency does not automatically mean correctness**. If an entire project swallows `InterruptedException` or returns `null` on database failure, that is a **wrong** consistency that needs changing. Good conventions must serve correctness, readability, and evolvability—not merely visual uniformity.
 
-## 2. Ba phạm vi: tệp, mô-đun và nhóm
+## 2. Three Scopes: File, Module, and Team
 
-| Phạm vi | Câu hỏi quan trọng | Ví dụ quy ước | Rủi ro khi thiếu nhất quán |
+| Scope | Key question | Convention examples | Risk when inconsistent |
 | --- | --- | --- | --- |
-| **Một tệp** | Những phần gần nhau có cùng cách biểu diễn ý nghĩa và tổ chức không? | Tên biến, độ dài biểu thức, nhánh lỗi, thứ tự hàm, sử dụng bất biến | Người đọc phải đổi cách hiểu giữa các đoạn trong cùng lớp |
-| **Một mô-đun** | Các thành phần cùng phục vụ một năng lực có tuân hợp đồng và ranh giới chung không? | Tiền/đơn vị, lỗi, `Optional`, package, DTO, transaction, chính sách truy vấn | Tích hợp sai, dữ liệu không tương thích, quy tắc rải rác |
-| **Một nhóm** | Mọi người biết quy tắc đang áp dụng, lý do, công cụ và cách thay đổi nó không? | Formatter, review checklist, quyết định thiết kế, test conventions, kế hoạch migration | PR tranh luận lại chuyện cũ, mỗi người sửa theo ý riêng |
+| **A file** | Do nearby parts express meaning and organization the same way? | Variable names, expression length, error paths, method ordering, immutability usage | Readers must switch mental models between sections of the same class |
+| **A module** | Do components serving the same capability follow shared contracts and boundaries? | Money/units, errors, `Optional`, packages, DTOs, transactions, query policies | Broken integrations, incompatible data, scattered rules |
+| **A team** | Does everyone know the active rules, rationale, tools, and how to change them? | Formatter, review checklist, design decisions, test conventions, migration plan | PRs re-litigate old debates; everyone edits their own way |
 
-Ba phạm vi liên quan nhưng **không đồng nhất**. Một lớp có thể được format hoàn hảo mà vẫn trả lỗi trái hợp đồng của mô-đun. Một mô-đun có API nhất quán nhưng cách review của nhóm thiếu rõ ràng khiến lỗi mới tiếp tục lọt vào.
+The three scopes are related yet **not identical**. A class can be formatted perfectly while still returning errors that violate the module's contract. A module can have a consistent API while unclear team review practices let new bugs slip through.
 
-### Nhất quán không có nghĩa đồng phục tuyệt đối
+### Consistency Does Not Mean Absolute Uniformity
 
-Một DTO bất biến, một adapter JDBC, một state machine và một lớp điều phối HTTP có **trách nhiệm khác nhau**. Không nên ép tất cả chúng có cùng số phương thức, cấu trúc constructor hay cách dùng exception. Thay vào đó, hãy hỏi:
+An immutable DTO, a JDBC adapter, a state machine, and an HTTP orchestrator have **different responsibilities**. Do not force them all into the same method count, constructor layout, or exception style. Instead, ask:
 
-> “Khi hai phần làm **cùng loại trách nhiệm**, người đọc có thể dự đoán cách chúng được viết và hoạt động không? Khi chúng khác loại, ranh giới khác biệt có dễ nhận biết không?”
+> "When two parts perform **the same kind of responsibility**, can readers predict how they are written and behave? When they are different kinds, is the boundary of difference easy to recognize?"
 
-Nếu hai quy ước khác nhau tồn tại do **hai hợp đồng khác nhau**, hãy ghi rõ phạm vi áp dụng. Sự khác biệt có chủ đích không phải là thiếu nhất quán.
+If two different conventions exist because of **two different contracts**, state the scope explicitly. Intentional differences are not inconsistency.
 
-## 3. Nhất quán trong một tệp: xây dựng cách đọc có thể dự đoán
+## 3. Consistency Within a File: Building Predictable Reading
 
-Một tệp Java thường gồm package/import, khai báo kiểu, các trường, constructor, phương thức công khai, hàm phụ trợ. Thứ tự cụ thể nên theo chuẩn đã chọn, nhưng quan trọng là người đọc nhận ra **cấu trúc và trách nhiệm**.
+A Java file typically contains package/imports, type declaration, fields, constructors, public methods, and helper functions. Specific ordering should follow the chosen standard, while helping readers identify **structure and responsibility**.
 
-### 3.1. Tên có cùng cách biểu diễn ý nghĩa
+### 3.1. Names Express Meaning the Same Way
 
-Ví dụ trong một lớp tính giá:
+Example in a pricing class:
 
 ~~~java
 long totalVnd = 0L;
@@ -72,20 +72,20 @@ long discountVnd = 0L;
 long amountDueVnd = totalVnd + taxVnd - discountVnd;
 ~~~
 
-Các tên cùng đơn vị `Vnd` giúp người đọc không phải đoán giữa `total`, `price` và `money`. Nếu một biến khác là phần trăm thuế, nên đặt `taxRate` thay vì `taxVnd` vì **ý nghĩa khác nhau**.
+Sharing the `Vnd` unit suffix keeps readers from guessing among `total`, `price`, and `money`. If another variable is a tax percentage, name it `taxRate` rather than `taxVnd` because **the meaning differs**.
 
-Với tên phương thức, nên có quy tắc về **động từ và mức tác dụng phụ**. Ví dụ:
+For method names, have rules on **verbs and side-effect level**. For example:
 
-- `calculateAmountDue(...)`: gợi ý trả giá trị được tính, không tự gửi thanh toán.
-- `saveOrder(...)`: thể hiện hành động ghi dữ liệu.
-- `findById(...)`: cần hợp đồng rõ về kết quả vắng mặt.
-- `requireOrder(...)`: có thể dùng cho truy xuất bắt buộc và ném lỗi nếu không có, nếu đó là quy ước đã được định nghĩa.
+- `calculateAmountDue(...)`: suggests returning a computed value without sending a payment.
+- `saveOrder(...)`: expresses a data-writing action.
+- `findById(...)`: needs a clear contract for missing results.
+- `requireOrder(...)`: can represent a mandatory lookup throwing an error if missing, if that is the defined convention.
 
-Tên không phải bằng chứng tuyệt đối về hành vi; chúng cần **khớp implementation và hợp đồng**. Tránh thay tên chỉ để trông đẹp khi API công khai hoặc mã phía ngoài đã phụ thuộc tên cũ.
+Names are not absolute proof of behavior; they must **match implementation and contract**. Avoid renaming solely to look neat when public APIs or external callers depend on old names.
 
-### 3.2. Thống nhất cách xử lý đầu vào và đường lỗi
+### 3.2. Align Input Handling and Error Paths
 
-Xét hai phương thức trong cùng một lớp:
+Consider two methods in the same class:
 
 ~~~java
 String displayName(Customer customer) {
@@ -96,18 +96,18 @@ String displayName(Customer customer) {
 }
 
 String email(Customer customer) {
-    return customer.email(); // Có thể NPE nếu customer null.
+    return customer.email(); // Can NPE if customer is null.
 }
 ~~~
 
-Nếu `customer` là đầu vào bắt buộc ở cả hai, hành vi khác nhau với `null` khiến caller phải nhớ từng ngoại lệ. Nếu khác biệt thật sự được yêu cầu (ví dụ tên dùng để hiển thị dự phòng, email bắt buộc để gửi thông báo), hãy tách mục đích và ghi rõ:
+If `customer` is a required input in both, differing behavior for `null` forces callers to memorize each exception. If the difference is genuinely required (for instance, display name uses a fallback while email is mandatory for sending notifications), separate the intent and make it explicit:
 
 ~~~java
 import java.util.Objects;
 
 static String displayNameOrFallback(Customer customer) {
     if (customer == null || customer.name() == null) {
-        return "Khách hàng";
+        return "Customer";
     }
     return customer.name();
 }
@@ -119,17 +119,17 @@ static String requiredEmail(Customer customer) {
 }
 ~~~
 
-Đoạn trên giả định `Customer` có `name()` và `email()` trả `String`. Đây là **hai hợp đồng khác nhau có tên rõ ràng**, không phải lý do để dùng một chính sách null cho mọi trường.
+The snippet assumes `Customer` has `name()` and `email()` returning `String`. These are **two distinct contracts with clear names**, not a reason to force a single null policy across every field.
 
-### 3.3. Một biến không nên đổi ý nghĩa ngầm giữa các dòng
+### 3.3. A Variable Should Not Silently Change Meaning Across Lines
 
 ~~~java
 long amount = subtotalVnd;
-amount = amount * 90 / 100; // Sau giảm VIP?
-amount -= couponVnd;       // Sau mã?
+amount = amount * 90 / 100; // After VIP discount?
+amount -= couponVnd;       // After coupon?
 ~~~
 
-Mã có thể chạy đúng theo một chính sách, nhưng tên `amount` không giúp nhận biết bước nào đã áp dụng. Các giá trị trung gian có tên phản ánh giai đoạn thường dễ đọc hơn:
+The code may work under a policy, yet the name `amount` does not reveal which step has been applied. Intermediate values named after their stage are usually easier to read:
 
 ~~~java
 long subtotalVnd = sumLines(lines);
@@ -137,79 +137,79 @@ long afterVipVnd = applyVipDiscount(subtotalVnd, isVip);
 long amountDueVnd = applyCoupon(afterVipVnd, couponVnd);
 ~~~
 
-`sumLines`, `applyVipDiscount` và `applyCoupon` là các hàm minh họa chưa được định nghĩa ở đây. Chúng thể hiện cách diễn đạt **các bước khác nhau bằng tên nhất quán theo đơn vị**. Việc tách nhỏ chỉ có ích nếu mỗi hàm có trách nhiệm, hợp đồng và test đủ rõ, không làm người đọc phải nhảy qua quá nhiều lớp.
+`sumLines`, `applyVipDiscount`, and `applyCoupon` are illustrative functions not defined here. They show how to express **distinct stages with unit-consistent names**. Splitting only helps when each function has a clear responsibility, contract, and tests without forcing readers to jump through excessive layers.
 
-### 3.4. Format hỗ trợ đọc, không thay thế ý nghĩa
+### 3.4. Formatting Aids Reading, Does Not Replace Meaning
 
-Dấu cách, xuống dòng, import và vị trí dấu ngoặc giúp mã dễ quét mắt. Nên dùng một formatter được chọn chung; tránh mỗi người tự viết lại style toàn file khi chỉ sửa một điều kiện.
+Spacing, line breaks, imports, and brace placement make code easy to scan. Use a shared formatter; avoid manually restyling an entire file when editing a single condition.
 
-Nhưng một phương thức được format chuẩn vẫn có thể sai về quyền, tràn số hoặc đơn vị tiền. **Format thống nhất là nền tảng để dễ đọc và review, không phải chứng chỉ về tính đúng đắn.**
+Yet a cleanly formatted method can still be wrong on permissions, integer overflow, or currency units. **Consistent formatting is a foundation for readability and review, not a certificate of correctness.**
 
-## 4. Nhất quán trong một mô-đun: hợp đồng hành vi quan trọng hơn vẻ ngoài
+## 4. Consistency Within a Module: Behavioral Contracts Matter More Than Appearances
 
-Trong mô-đun, những lựa chọn quan trọng nhất thường là **đơn vị dữ liệu, lỗi, vắng mặt, trạng thái và ranh giới tác dụng phụ**. Chúng quyết định các thành phần có hiểu nhau hay không.
+Within a module, the most consequential choices usually involve **data units, errors, absence, state, and side-effect boundaries**. They determine whether components understand one another.
 
-### 4.1. Quy ước đơn vị và kiểu dữ liệu
+### 4.1. Unit and Data-Type Conventions
 
-Một service dùng `long amountDueVnd`, service khác dùng `double amount`, controller gửi `"amount":"250.00"`: khác biệt này không thể giải quyết chỉ bằng formatter.
+One service uses `long amountDueVnd`, another uses `double amount`, and a controller sends `"amount":"250.00"`: this discrepancy cannot be solved by a formatter.
 
-Nếu mô-đun xử lý VND nguyên, có thể quy định:
+If a module handles whole VND, you might specify:
 
-- Biến và field giữ số nguyên bằng `long` mang hậu tố `Vnd`.
-- Các phép cộng/nhân có thể tràn phải có cách kiểm soát.
-- Các mức giảm và quy tắc làm tròn phải được mô tả riêng, không tự suy từ kiểu dữ liệu.
-- DTO công khai phải nêu rõ đơn vị và phạm vi số; không tự chuyển sang chuỗi khi gặp số lớn mà không đổi hợp đồng.
+- Variables and fields holding whole amounts use `long` with a `Vnd` suffix.
+- Additions/multiplications that can overflow must have overflow guards.
+- Discount rates and rounding rules must be documented separately rather than inferred from data types.
+- Public DTOs must state units and numeric ranges; do not switch to strings for large numbers without updating the contract.
 
-Nếu mô-đun nhiều tiền tệ, có thể cần một kiểu `Money` chứa currency, số lượng và quy tắc số thập phân thích hợp. **Không nên cưỡng ép `long Vnd` lên tính năng nhiều currency chỉ để đồng nhất cú pháp**.
+If a module supports multiple currencies, a `Money` type holding currency, amount, and decimal rules may be needed. **Do not force `long Vnd` onto multi-currency features just for syntactic uniformity.**
 
-### 4.2. Quy ước khi không có dữ liệu hoặc có lỗi
+### 4.2. Conventions for Missing Data or Errors
 
-Một hợp đồng có thể định nghĩa:
+A contract may define:
 
-| Tình huống | Hướng biểu diễn trong mô-đun giả định | Vì sao |
+| Situation | Representation in hypothetical module | Why |
 | --- | --- | --- |
-| Tra cứu thành công nhưng không có bản ghi | `Optional.empty()` ở repository query | Vắng dữ liệu là kết quả hợp lệ |
-| Không kết nối được DB | Exception hoặc kiểu thất bại rõ | Không được giả vờ “không tìm thấy” |
-| Danh sách hợp lệ không có phần tử | `List.of()` | Có kết quả danh sách rỗng |
-| Dữ liệu bắt buộc bị thiếu | Lỗi validation rõ ràng | `null` không phải dữ liệu hợp lệ |
-| API nhận PATCH không gửi trường | Giữ nguyên (nếu hợp đồng định nghĩa) | Khác với gửi `null` để xóa |
+| Successful lookup with no record | `Optional.empty()` in repository query | Absence is a valid outcome |
+| Unable to connect to DB | Exception or explicit failure type | Must not pretend "not found" |
+| Valid list with zero elements | `List.of()` | Represents an empty list result |
+| Required data missing | Explicit validation error | `null` is not valid input |
+| PATCH API omits a field | Keep existing value (if contract defines) | Distinct from sending `null` to clear |
 
-Đây là một **quy ước minh họa**, cần điều chỉnh theo module và framework thực. Quan trọng là các hàm cùng loại không trả `null`, empty và exception một cách ngẫu nhiên cho cùng tình huống.
+This is an **illustrative convention**, to be adapted to actual modules and frameworks. What matters is that functions of the same kind do not randomly mix returning `null`, empty, and throwing exceptions for the same situation.
 
-### 4.3. Quy ước lỗi qua các tầng
+### 4.3. Error Conventions Across Layers
 
-Một mô-đun có thể phân biệt:
+A module can distinguish:
 
-- **Lỗi dữ liệu vào:** yêu cầu vi phạm hợp đồng.
-- **Không tìm thấy:** tra cứu thành công nhưng tài nguyên không tồn tại.
-- **Không có quyền:** chủ thể không được phép thực hiện hành động trên tài nguyên.
-- **Xung đột trạng thái:** thao tác không hợp lệ với trạng thái hiện tại hoặc có thay đổi đồng thời.
-- **Sự cố phụ thuộc:** database, mạng hoặc dịch vụ ngoài không sẵn sàng.
+- **Input error:** request violates contract.
+- **Not found:** lookup succeeded, yet resource does not exist.
+- **Unauthorized/forbidden:** principal is not allowed to perform the action on the resource.
+- **State conflict:** operation invalid for current state or concurrent modification occurred.
+- **Dependency failure:** database, network, or external service unavailable.
 
-Tầng domain nên diễn đạt lỗi nghiệp vụ; ranh giới HTTP ánh xạ chúng sang status/error schema đã được công bố. Không nên rải điều kiện `return null` ở service này và `throw RuntimeException("bad")` ở service khác chỉ vì tác giả khác nhau.
+The domain layer should express business errors; the HTTP boundary maps them to published status/error schemas. Do not scatter `return null` in one service and `throw RuntimeException("bad")` in another simply due to different authors.
 
-**Lưu ý:** HTTP 401, 403, 404, 409, 422 và 5xx có ý nghĩa khác nhau; việc dùng chính xác mã nào phải theo hợp đồng công khai và chính sách không tiết lộ thông tin. “Nhất quán” không đồng nghĩa biến tất cả lỗi thành một mã HTTP.
+**Note:** HTTP 401, 403, 404, 409, 422, and 5xx have distinct meanings; exact status codes must follow the public contract and non-disclosure policies. "Consistency" does not mean turning every error into a single HTTP status code.
 
-### 4.4. Quy ước về transaction và tác dụng phụ
+### 4.4. Transaction and Side-Effect Conventions
 
-Trong cùng mô-đun đặt hàng, nếu có phương thức `createOrder` ghi DB rồi gửi email, và `updateOrder` gửi email trước khi commit DB, đội ngũ cần hiểu tại sao thứ tự khác nhau.
+In the same orders module, if `createOrder` writes to the DB then sends an email, while `updateOrder` sends an email before DB commit, the team needs to understand why the order differs.
 
-Những câu hỏi cần thống nhất:
+Questions to align on:
 
-1. Ai sở hữu transaction; trường hợp nào được rollback?
-2. Thao tác ngoài DB (thanh toán, gửi email, phát event) có retry/idempotency không?
-3. Khi hệ thống ngoài timeout nhưng đã xử lý, trạng thái nghiệp vụ được đối soát thế nào?
-4. Log và audit ghi theo chính sách chung nào?
-5. Tác vụ chạy nền có cùng quy tắc ownership và kiểm tra quyền không?
+1. Who owns the transaction; under which conditions does rollback occur?
+2. Do non-DB operations (payment, email, event publishing) have retries/idempotency?
+3. When an external system times out after processing, how is business state reconciled?
+4. Under what shared policy are logs and audits recorded?
+5. Do background tasks enforce the same ownership and permission checks?
 
-Dùng cùng thứ tự thao tác chỉ vì đồng đều có thể **sai nghiệp vụ**. Cần ghi **lý do khác biệt** nếu các workflow có ranh giới commit hoặc tính nhất quán khác nhau.
+Using the same operation order solely for uniformity can be **wrong for business logic**. Record **the reason for differences** when workflows have different commit or consistency boundaries.
 
-## 5. Ví dụ Java: cùng một ý nghĩa, ba hợp đồng trái nhau
+## 5. Java Example: Same Meaning, Three Conflicting Contracts
 
-Giả sử trong cùng mô-đun có ba phương thức truy vấn đơn hàng:
+Suppose the same module has three order lookup methods:
 
 ~~~java
-// Cả ba cùng muốn tìm một đơn hàng theo ID, nhưng hợp đồng mơ hồ.
+// All three try to look up an order by ID, yet contracts are ambiguous.
 Order getOrder(long id) {
     return repository.find(id).orElse(null);
 }
@@ -223,16 +223,16 @@ Optional<Order> lookupOrder(long id) {
     try {
         return repository.find(id);
     } catch (RuntimeException ignored) {
-        return Optional.empty(); // Lỗi bị giấu thành "không thấy".
+        return Optional.empty(); // Error hidden as "not found".
     }
 }
 ~~~
 
-`repository`, `Order` và các import chưa được định nghĩa trong đoạn phản ví dụ; mục tiêu là so sánh **ba cách truyền thông tin**. Đặc biệt, phương thức thứ ba có thể khiến timeout database bị hiểu thành bản ghi không tồn tại.
+`repository`, `Order`, and imports are omitted in this anti-example; the goal is to compare **three ways of communicating results**. In particular, the third method can cause a database timeout to be interpreted as a missing record.
 
-### 5.1. Chọn hợp đồng nhất quán ở ranh giới mô-đun
+### 5.1. Choose Consistent Contracts at the Module Boundary
 
-Giả định mô-đun quy định: `findById` dùng `Optional` khi truy vấn thành công nhưng không có dữ liệu; sự cố DB được truyền bằng lỗi tương ứng; `requireById` dùng cho ca cần bản ghi bắt buộc.
+Assume the module specifies: `findById` uses `Optional` when a query succeeds with no data; DB failures propagate via appropriate errors; `requireById` serves cases where the record is mandatory.
 
 ~~~java
 import java.util.Objects;
@@ -268,26 +268,26 @@ final class OrderNotFoundException extends RuntimeException {
 }
 ~~~
 
-Trong ví dụ này:
+In this example:
 
-- Cùng một tình huống không thấy dữ liệu được thể hiện **nhất quán** bằng `Optional.empty()` tại API truy vấn tùy chọn.
-- Tình huống “bắt buộc phải có” có **tên và exception riêng**, thay vì mỗi caller tự `get()` rồi gặp `NoSuchElementException` thiếu ngữ cảnh.
-- Lỗi database không bị biến thành empty. Hợp đồng repository phải được thực thi đúng ở implementation.
-- Hai phương thức khác nhau vì **mục đích caller khác nhau**, không phải sự tùy tiện về style.
+- The same missing-data case is represented **consistently** with `Optional.empty()` in the optional query API.
+- The "must exist" case has its own **name and exception**, rather than every caller calling `get()` and getting a context-free `NoSuchElementException`.
+- Database errors are not converted into empty. The repository contract must be upheld properly in implementations.
+- Two methods differ because **caller intent differs**, not out of arbitrary style choices.
 
-Khi xuất exception ra API công khai, không nên tự lộ chi tiết nhận diện, dữ liệu nhạy cảm hoặc thông tin DB trong error response. Tầng HTTP nên ánh xạ lỗi theo chính sách phân quyền/không tiết lộ sự tồn tại tài nguyên.
+When exposing exceptions to a public API, do not automatically leak internal identifiers, sensitive data, or DB details in error responses. The HTTP layer should map errors according to authorization and resource-existence non-disclosure policies.
 
-### 5.2. Thống nhất hành vi không đồng nghĩa gộp mọi method
+### 5.2. Behavior Alignment Does Not Mean Merging All Methods
 
-Một hàm `searchOrders` trả danh sách rỗng nếu không có kết quả là hợp lý; không cần ép nó trả `Optional<List<Order>>` nếu không có trạng thái vắng mặt riêng cần phân biệt.
+Having `searchOrders` return an empty list when there are no matches makes sense; do not force it to return `Optional<List<Order>>` unless there is a separate absence state to distinguish.
 
-Một hàm `createOrder` có thể trả `OrderCreated` hoặc ID mới, đồng thời ném lỗi nghiệp vụ khi dữ liệu không hợp lệ. Cố khiến tất cả method trả `Optional` chỉ để cùng kiểu sẽ làm mã **kém rõ nghĩa**.
+`createOrder` might return `OrderCreated` or a new ID while throwing business errors on invalid data. Forcing every method to return `Optional` just for type uniformity makes code **less clear**.
 
-**Nguyên tắc:** các lựa chọn giống nhau cho **trường hợp giống nhau**, sự khác biệt cho **ngữ nghĩa khác nhau** được làm rõ bằng kiểu và tên.
+**Principle:** identical choices for **identical cases**, with differences for **different semantics** made explicit via types and names.
 
-## 6. Tên, package và ranh giới sở hữu ở cấp mô-đun
+## 6. Names, Packages, and Ownership Boundaries at the Module Level
 
-Nhất quán về tên và vị trí giúp người mới biết tìm code ở đâu:
+Consistent naming and placement help newcomers know where to find code:
 
 ~~~text
 orders/
@@ -304,23 +304,23 @@ orders/
     OrderResponse.java
 ~~~
 
-Đây là **một sơ đồ minh họa**, không phải cấu trúc bắt buộc. Một mô-đun nhỏ có thể đơn giản hơn; mô-đun lớn có thể tổ chức theo feature dọc thay vì theo layer. Mục tiêu là **trách nhiệm có chỗ ở nhất quán**.
+This is an **illustrative layout**, not a mandatory structure. A small module can be simpler; a large module might organize by vertical features instead of layers. The goal is **consistent homes for responsibilities**.
 
-Đặt câu hỏi:
+Ask:
 
-- DTO HTTP nằm gần controller hay domain? Có quy ước chuyển đổi rõ không?
-- Repository interface biểu diễn nhu cầu domain/application hay bị lộ mọi chi tiết của DB?
-- Chính sách tính giá được tái sử dụng từ một nơi hay sao chép trong nhiều handler?
-- Những package tên `common`, `helpers` có mục đích đủ hẹp không?
-- Nơi định nghĩa lỗi, logging và validation có được người mới tìm thấy nhanh không?
+- Do HTTP DTOs live near controllers or domain? Is there a clear conversion convention?
+- Do repository interfaces express domain/application needs or leak every DB detail?
+- Are pricing policies reused from one place or copied across handlers?
+- Do packages named `common` or `helpers` have narrow enough purposes?
+- Can newcomers quickly locate where errors, logging, and validation are defined?
 
-Không nên tạo hàng loạt package rỗng chỉ để trông giống kiến trúc mẫu. **Cấu trúc nhất quán phải đi cùng độ gắn kết và quan hệ phụ thuộc hợp lý.**
+Do not create swarms of empty packages just to resemble a template architecture. **Consistent structure must come with cohesion and sensible dependency direction.**
 
-## 7. Nhất quán trong hợp đồng API và dữ liệu bên ngoài
+## 7. Consistency in External API and Data Contracts
 
-Sự nhất quán nội bộ có thể thay đổi dần; hợp đồng công khai có **consumer độc lập** nên cần thận trọng hơn.
+Internal consistency can evolve gradually; public contracts have **independent consumers** and demand greater caution.
 
-Giả sử API v1 trả:
+Suppose API v1 returns:
 
 ~~~json
 {
@@ -330,37 +330,37 @@ Giả sử API v1 trả:
 }
 ~~~
 
-Nhóm muốn thống nhất tên `amountDueVnd` ở các endpoint mới. **Không được đổi tên JSON rồi xóa `totalVnd` ngay** chỉ vì chuẩn đặt tên mới đẹp hơn. Client cũ có thể dựa vào trường này.
+The team wants to standardize on `amountDueVnd` in new endpoints. **Do not rename the JSON field and delete `totalVnd` immediately** just because the new naming standard looks nicer. Legacy clients may depend on that field.
 
-Một lộ trình có thể là:
+A possible migration path:
 
-1. Xác định `totalVnd` đang có **ý nghĩa chính xác** gì (trước hay sau giảm, đơn vị ra sao).
-2. Thêm `amountDueVnd` trong giai đoạn mở rộng, giữ `totalVnd` cùng giá trị theo hợp đồng.
-3. Cập nhật tài liệu và contract tests, thông báo tên mới và lộ trình ngừng hỗ trợ tên cũ.
-4. Di chuyển consumer, kiểm tra cả provider mới/client cũ và provider cũ/client mới khi rollout song song.
-5. Chỉ bỏ trường cũ theo chính sách phiên bản/deprecation đã được thống nhất.
+1. Confirm the **exact meaning** of `totalVnd` (pre- or post-discount, unit).
+2. Add `amountDueVnd` during an expansion phase while keeping `totalVnd` with the same contractual value.
+3. Update documentation and contract tests, announcing the new name and deprecation schedule for the old name.
+4. Migrate consumers, testing both new-provider/old-client and old-provider/new-client during parallel rollouts.
+5. Remove the old field only according to the agreed versioning/deprecation policy.
 
-**Tính nhất quán nội bộ không được phá vỡ tương thích bên ngoài một cách âm thầm.** Nhiều khi một adapter chấp nhận tên cũ là lựa chọn thực tế tốt hơn việc buộc mọi client nâng cấp cùng ngày.
+**Internal consistency must never silently break external compatibility.** Often an adapter accepting legacy names is a better practical choice than forcing every client to upgrade on the same day.
 
-### “Thống nhất” không có nghĩa tự đổi đơn vị
+### "Standardizing" Does Not Mean Silently Changing Units
 
-Hai API dùng `amount` nhưng một bên là VND nguyên và một bên là cent của USD **không phải cùng một kiểu nghĩa**. Thay đổi tên mà không làm rõ currency/scale chỉ che vấn đề. Trước khi thống nhất format, hãy thống nhất **khái niệm nghiệp vụ**.
+Two APIs both using `amount`, where one is whole VND and the other is USD cents, **do not share the same semantic type**. Changing names without clarifying currency/scale only hides the issue. Before standardizing formats, standardize **the business concept**.
 
-## 8. Quy ước kiểm thử cũng là một phần của thiết kế
+## 8. Test Conventions Are Part of Design
 
-Mã sản phẩm cùng một kiểu hợp đồng nhưng bài test có quy tắc tùy tiện có thể khiến lỗi khó chẩn đoán.
+Production code following consistent contracts paired with arbitrary test conventions can still make failures hard to diagnose.
 
-Các quy ước hữu ích ở mô-đun hoặc nhóm:
+Useful conventions at the module or team level:
 
-- Tên test nêu **điều kiện và hành vi**, không chỉ `testMethod1`.
-- Arrange/Act/Assert hoặc cách viết tương đương được dùng nhất quán khi giúp đọc.
-- Fake/mock dùng tại ranh giới có lý do; test không verify mọi lời gọi nội bộ không thuộc hợp đồng.
-- Test có dữ liệu cụ thể, giới hạn, và thông báo thất bại rõ; không phụ thuộc ngẫu nhiên vào thứ tự chạy.
-- Clock, nguồn ID hoặc các dependency thời gian được điều khiển khi muốn test lặp lại.
-- Các trường hợp lỗi/người dùng không có quyền được kiểm tra phù hợp với rủi ro.
-- Cấp unit/integration/contract/E2E được lựa chọn theo **khả năng phát hiện loại lỗi**, không phải theo tên class.
+- Test names state **condition and behavior**, not just `testMethod1`.
+- Arrange/Act/Assert or an equivalent structure is used consistently when it aids readability.
+- Fakes/mocks are used at boundaries with purpose; tests do not verify every internal call outside the contract.
+- Tests use concrete data, boundaries, and clear failure messages, without accidental dependence on execution order.
+- Clocks, ID generators, or time-dependent dependencies are controlled when repeatable tests are desired.
+- Error cases and unauthorized users are tested proportionate to risk.
+- Unit/integration/contract/E2E levels are chosen by **which failure class they catch**, not by class names.
 
-Ví dụ JUnit 5 cho hợp đồng truy vấn trong phần 5:
+JUnit 5 example for the query contract in Section 5:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.*;
@@ -408,50 +408,50 @@ class OrderQueriesTest {
 }
 ~~~
 
-Bài test này xác minh **hợp đồng Java ở cấp component** với repository thay thế, chưa chứng minh cách SQL/ORM xử lý hàng không tồn tại và lỗi DB thật. Cần kiểm thử tích hợp tại ranh giới dữ liệu nếu đó là nguồn rủi ro.
+This test verifies the **component-level Java contract** with a substitute repository; it does not yet prove how real SQL/ORM handles missing rows and real DB failures. Integration tests at the data boundary are needed when that is a source of risk.
 
-Khi test khác nhau về tên hoặc cấu trúc do framework/kiểu kiểm thử khác nhau, hãy giữ các nguyên tắc chung **ở cấp mục tiêu và bằng chứng**, không ép mọi bài test thành cùng số dòng.
+When tests differ in naming or structure across frameworks or test types, keep shared principles **at the level of intent and evidence** rather than forcing every test into the same line count.
 
-## 9. Quy ước nhóm: giúp các quyết định không phụ thuộc trí nhớ cá nhân
+## 9. Team Conventions: Keeping Decisions From Relying on Personal Memory
 
-Ở cấp nhóm, quy ước tốt cần đáp ứng:
+At the team level, good conventions should satisfy:
 
-1. **Có thể tìm thấy:** người mới biết tài liệu/điểm bắt đầu nào mô tả chuẩn.
-2. **Có ví dụ tích cực và tiêu cực:** không chỉ “viết code sạch”, mà nêu trường hợp cùng phạm vi nên làm gì.
-3. **Có lý do:** giải thích chuẩn bảo vệ readability, compatibility, correctness hay security nào.
-4. **Có công cụ phù hợp:** format và lint được tự động hóa khi có thể; không bắt reviewer làm máy kiểm tra khoảng trắng.
-5. **Có người và quy trình sửa:** chuẩn lỗi thời được đề xuất thay đổi thế nào, ai quyết định, đường migration ra sao.
-6. **Có chỗ cho ngoại lệ có chủ đích:** kèm phạm vi, lý do và bài kiểm thử, không biến ngoại lệ thành cách làm mặc định.
+1. **Discoverable:** newcomers know which document or starting point describes the standard.
+2. **Positive and negative examples:** not just "write clean code", but what to do in comparable scope.
+3. **Rationale:** explains which readability, compatibility, correctness, or security property the standard protects.
+4. **Appropriate tooling:** formatting and linting are automated where possible; reviewers are not turned into whitespace checkers.
+5. **Owner and change process:** how outdated standards are proposed for revision, who decides, and what migration looks like.
+6. **Room for deliberate exceptions:** with scope, rationale, and tests, without making exceptions the default practice.
 
-### Một bảng quyết định nhóm minh họa
+### An Illustrative Team Decision Table
 
-| Quyết định | Quy ước đề xuất | Lý do | Ngoại lệ cần ghi rõ |
+| Decision | Proposed convention | Rationale | Exceptions to document |
 | --- | --- | --- | --- |
-| Format Java | Dùng cùng formatter trên file thay đổi | Giảm diff hình thức | Generated code do tool sở hữu |
-| Tên tiền VND | `amountDueVnd`, `subtotalVnd` | Không mơ hồ đơn vị | Domain hỗ trợ nhiều currency dùng kiểu Money |
-| Tra cứu tùy chọn | `Optional<T>` | Không nhầm với lỗi | API thư viện có hợp đồng khác phải adapter |
-| Lỗi cơ sở dữ liệu | Truyền/làm rõ lỗi, không trả empty | Giữ tín hiệu thất bại | Fallback có mô tả nghiệp vụ và quan sát rõ |
-| Thời gian hiện tại | Truyền `Clock` ở logic cần kiểm thử | Test có thể lặp lại | Mã ứng dụng nhỏ không có chính sách thời gian phức tạp |
-| Response API | DTO riêng, không xuất entity toàn bộ | Kiểm soát hợp đồng và dữ liệu | API nội bộ có hợp đồng riêng được duyệt |
-| Cấu trúc PR | Tách thay đổi format lớn khỏi sửa hành vi khi hợp lý | Giữ lịch sử dễ review | Thay đổi bắt buộc đi cùng migration |
+| Java formatting | Use the same formatter on modified files | Reduce cosmetic diffs | Generated code owned by tools |
+| VND money names | `amountDueVnd`, `subtotalVnd` | Avoid unit ambiguity | Multi-currency domains use a Money type |
+| Optional lookup | `Optional<T>` | Avoid confusion with errors | Library APIs with different contracts require adapters |
+| Database errors | Propagate/clarify error, do not return empty | Preserve failure signal | Fallbacks with clear business spec and observability |
+| Current time | Inject `Clock` in logic needing testability | Repeatable tests | Small app code without complex time rules |
+| API responses | Dedicated DTOs, do not expose entities directly | Control contract and data | Approved internal APIs with dedicated contracts |
+| PR structure | Separate large format changes from behavioral fixes when sensible | Keep history reviewable | Mandatory changes tied directly to migrations |
 
-Bảng là **ví dụ**, không phải quy ước đã được xác nhận cho repository hiện tại. Một nhóm có thể chọn quyết định khác, miễn là có lý do, phạm vi rõ và được thực thi nhất quán.
+This table is an **example**, not a confirmed decision set for the current repository. A team may choose different decisions provided they have rationale, clear scope, and consistent enforcement.
 
-## 10. Dùng công cụ để tự động hóa phần có thể tự động hóa
+## 10. Automating What Can Be Automated
 
-Quy ước format và một số loại lỗi có thể được kiểm tra tự động, giúp code review tập trung vào thiết kế và nghiệp vụ.
+Formatting rules and certain classes of bugs can be checked automatically, freeing code review to focus on design and business logic.
 
-| Loại quy tắc | Công cụ/biện pháp thường dùng | Giới hạn |
+| Rule type | Common tool/mechanism | Limitations |
 | --- | --- | --- |
-| Thụt lề, cuối dòng, khoảng trắng | `.editorconfig`, IDE formatter | Không thể chứng minh API đúng |
-| Java formatting/import | Spotless, formatter được nhóm chọn | Có thể tạo diff lớn; cần thống nhất phiên bản/cấu hình |
-| Quy tắc tên, style và một số lỗi tĩnh | Checkstyle, PMD, static analysis | Cần chọn rule và quản lý false positive |
-| Lỗi mẫu trong Java | Error Prone, SpotBugs hoặc công cụ phù hợp | Không thay thế test nghiệp vụ hay review kiến trúc |
-| Hợp đồng API | Schema/contract test, OpenAPI validation | Chưa phát hiện hết thay đổi nghĩa |
-| Quy ước dependency và kiến trúc | Architecture tests/static rules khi phù hợp | Không đo được toàn bộ lý do nghiệp vụ |
-| Test và khả năng chạy lại | Unit/integration tests, pipeline CI | Chỉ chứng minh những trường hợp và môi trường đã kiểm tra |
+| Indentation, line endings, whitespace | `.editorconfig`, IDE formatter | Cannot prove an API is correct |
+| Java formatting/imports | Spotless, team-chosen formatter | Can create large diffs; versions/configs must align |
+| Naming, style, and static checks | Checkstyle, PMD, static analysis | Must select rules and manage false positives |
+| Java bug patterns | Error Prone, SpotBugs, or suitable tools | Does not replace business tests or architecture review |
+| API contracts | Schema/contract tests, OpenAPI validation | May not catch all semantic changes |
+| Dependency & architecture rules | Architecture tests/static rules when suitable | Cannot capture full business rationale |
+| Tests and repeatability | Unit/integration tests, CI pipelines | Only proves tested cases and environments |
 
-Một ví dụ `.editorconfig` mang tính minh họa:
+An illustrative `.editorconfig` example:
 
 ~~~ini
 root = true
@@ -467,304 +467,304 @@ indent_size = 4
 trim_trailing_whitespace = true
 ~~~
 
-**Không cần copy nguyên xi cấu hình này vào mọi dự án.** Nếu repository đã chọn tab hoặc formatter khác, phải xem xét ràng buộc hiện có và thống nhất trước. Mục tiêu của cấu hình là **giảm quyết định lặp lại của con người**, không thay thế quyết định thiết kế.
+**Do not copy this configuration verbatim into every project.** If a repository already chose tabs or another formatter, examine existing constraints and align first. The goal of configuration is **reducing repetitive human decisions**, not replacing design decisions.
 
-### Khi chạy formatter tự động
+### When Running Auto-Formatters
 
-- Dùng **một phiên bản/cấu hình** thống nhất giữa IDE và CI để tránh việc định dạng thay đổi qua lại.
-- Ưu tiên kiểm tra định dạng trong PR; nếu cần format toàn bộ codebase, làm riêng hoặc theo kế hoạch để lịch sử diff dễ đọc.
-- Không sửa generated file thủ công nếu nguồn sinh mới là nơi phải thay.
-- Với repository tồn tại lâu, có thể giới hạn thay đổi ban đầu ở file mới hoặc file đang sửa, sau đó có kế hoạch mở rộng.
-- Đừng coi hết cảnh báo lint là bằng chứng không còn lỗi bảo mật, race condition hoặc hợp đồng mơ hồ.
+- Use **one unified version/configuration** across IDEs and CI to avoid formatting flipping back and forth.
+- Prefer checking formatting in PRs; if formatting the entire codebase, do it separately or on a planned schedule so diff history stays readable.
+- Do not hand-edit generated files if the generator source is what should change.
+- For long-lived repositories, start by scoping checks to new or modified files, then expand systematically.
+- Never treat zero lint warnings as proof of no security vulnerabilities, race conditions, or ambiguous contracts.
 
-## 11. Thứ tự ưu tiên khi có nhiều quy ước xung đột
+## 11. Priority Order When Conventions Conflict
 
-Thực tế có thể xuất hiện:
+In practice, conflicts arise:
 
-- Mã cũ trong file dùng dấu ngoặc và tên theo một cách.
-- Chuẩn mô-đun mới quy định cách khác.
-- Một thư viện bên ngoài có tên API bắt buộc không theo chuẩn nội bộ.
-- API v1 cần giữ tên cũ để bảo vệ consumer.
+- Legacy code in a file uses one brace and naming style.
+- New module standards specify another.
+- An external library enforces API names outside internal conventions.
+- API v1 must preserve old names to protect consumers.
 
-Không thể giải quyết mọi trường hợp bằng “hãy theo file đang có”. Có thể dùng **trật tự cân nhắc** sau:
+Not every case can be solved by "just follow the current file". Use a **deliberation order** like this:
 
-1. **Tính đúng đắn, bảo mật và hợp đồng công khai:** không được hy sinh để đồng nhất style.
-2. **Ràng buộc của ngôn ngữ/framework/giao thức:** tuân theo những phần bắt buộc để tích hợp đúng.
-3. **Quy ước đã công bố cho khu vực đang sửa:** chọn chuẩn đang áp dụng thay vì tự đưa ra sở thích riêng.
-4. **Nhất quán cục bộ có lý do:** khi chưa có chuẩn cao hơn, ưu tiên cách viết đang được dùng cho trách nhiệm tương tự.
-5. **Cải tiến có kiểm chứng:** nếu chuẩn hiện tại rõ ràng gây lỗi hoặc khó thay đổi, đề xuất đổi kèm phạm vi và kế hoạch.
+1. **Correctness, security, and public contracts:** never sacrifice these for style uniformity.
+2. **Language/framework/protocol constraints:** obey mandatory rules for proper integration.
+3. **Published conventions for the area being edited:** follow the active standard rather than inventing personal preferences.
+4. **Justified local consistency:** when no higher standard exists, prefer the style used for similar responsibilities.
+5. **Verified improvement:** if the current standard clearly causes bugs or friction, propose changing it with scope and plan.
 
-Đây là **thứ tự ra quyết định gợi ý**, không phải thứ bậc bất biến của mọi tổ chức. Khi ràng buộc mâu thuẫn, cần ghi lại lựa chọn có chủ đích để người sau không phải suy đoán.
+This is a **suggested decision order**, not an immutable hierarchy for every organization. When constraints conflict, document the intentional choice so future readers do not have to guess.
 
-### Ví dụ ngoại lệ chính đáng
+### Example of a Valid Exception
 
-Một API công khai dùng JSON field `totalVnd` còn client cũ. Trong nội bộ, chuẩn mới là `amountDueVnd`. Giải pháp có thể là một mapper xuất **cả hai field** trong giai đoạn chuyển đổi; không đổi ngay hợp đồng cũ. Như vậy **nội bộ nhất quán với tên mới**, còn ranh giới giữ tương thích.
+A public API exposes JSON field `totalVnd` to legacy clients. Internally, the new standard is `amountDueVnd`. A solution is a mapper outputting **both fields** during the transition period without immediately breaking the old contract. That keeps **internals consistent with the new name** while the boundary preserves compatibility.
 
-Không nên cố “xóa ngoại lệ” bằng cách thay đổi dữ liệu công khai ngay cả khi mọi bài unit test nội bộ vẫn xanh.
+Do not try to "eliminate exceptions" by breaking public payloads even if every internal unit test stays green.
 
-## 12. Nhất quán khác với đồng nhất máy móc
+## 12. Consistency Differs From Mechanical Sameness
 
-Có nhiều trường hợp cùng một mẫu code **không nên** được sao chép:
+Many code patterns **should not** be copied blindly:
 
-### 12.1. Dùng exception và Optional
+### 12.1. Using Exceptions vs. Optional
 
-`findById` trả `Optional.empty()` khi không có dữ liệu; `requireById` ném lỗi trong tình huống ấy. Hai hành vi khác nhau vì **hợp đồng sử dụng khác nhau**, không phải vi phạm consistency.
+`findById` returns `Optional.empty()` when missing; `requireById` throws an error in that situation. Two behaviors differ because **usage contracts differ**, not as a consistency violation.
 
-### 12.2. Số thực và tiền
+### 12.2. Floating-Point vs. Money
 
-Dùng `double` cho số đo vật lý có dung sai và `BigDecimal`/số nguyên đơn vị nhỏ nhất cho tiền không phải thiếu nhất quán. Đó là **chọn kiểu theo ý nghĩa**.
+Using `double` for physical measurements with tolerances and `BigDecimal`/smallest-unit integers for money is not inconsistency. It is **choosing types by meaning**.
 
-### 12.3. Phân quyền
+### 12.3. Authorization
 
-Endpoint chỉ đọc dữ liệu công khai và endpoint hoàn tiền có thể cần các lớp kiểm soát khác nhau. Cố ép cả hai dùng chung một cờ `isLoggedIn` để “thống nhất” có thể tạo lỗi bảo mật.
+A read-only public data endpoint and a refund endpoint need different control layers. Forcing both to use the same `isLoggedIn` flag to be "consistent" can create security vulnerabilities.
 
-### 12.4. Đồng bộ và bất đồng bộ
+### 12.4. Synchronous vs. Asynchronous
 
-Một phép tính CPU rất nhỏ có thể trả kết quả trực tiếp; một tác vụ báo cáo dài có thể cần job ID, trạng thái và cơ chế hủy. Tính nhất quán ở đây là **quy tắc lựa chọn và định nghĩa trạng thái**, không phải ép tất cả API đều đồng bộ.
+A tiny CPU calculation can return directly; a long-running report job may need a job ID, status, and cancellation mechanism. Consistency here lies in **selection rules and status definitions**, not forcing every API to be synchronous.
 
-### 12.5. Cấu trúc khác nhau theo trách nhiệm
+### 12.5. Structure by Responsibility
 
-Một DTO bất biến, repository adapter, domain aggregate và HTTP controller không nhất thiết có cùng cấu trúc class. Mỗi nhóm trách nhiệm có thể có convention riêng. Điều cần tránh là **cùng một loại trách nhiệm nhưng được giải quyết tùy tiện theo sở thích cá nhân**.
+An immutable DTO, repository adapter, domain aggregate, and HTTP controller do not need identical class structure. Each responsibility group can have its own conventions. What to avoid is **the same kind of responsibility solved arbitrarily by personal preference**.
 
-## 13. Khi nào nên đổi quy ước của một mô-đun?
+## 13. When Should a Module's Convention Change?
 
-Có những dấu hiệu quy ước hiện tại không còn phù hợp:
+Signs that a current convention no longer fits:
 
-- Nhóm liên tục gặp lỗi từ việc hiểu nhầm `null`, đơn vị, thời gian hoặc mã lỗi.
-- Mỗi thay đổi API phải sửa nhiều chỗ do dữ liệu bị biểu diễn theo nhiều cách khác nhau.
-- Code review lặp lại cùng một loại nhận xét dù đã có tài liệu nhưng không có kiểm tra tự động.
-- Một quyết định cũ gây chi phí bảo trì đáng kể khi công nghệ hoặc yêu cầu đã đổi.
-- Test khó viết vì quy ước vô tình trộn logic nghiệp vụ và phụ thuộc bên ngoài.
-- Người mới thường xuyên phải hỏi “hàm này khác hàm kia ở chỗ nào?” mà không có lý do nghiệp vụ.
+- The team repeatedly encounters bugs from misunderstanding `null`, units, timestamps, or error codes.
+- Every API change touches many places because data is represented in multiple ways.
+- Code reviews repeat the same feedback despite docs, lacking automated checks.
+- An old decision creates high maintenance cost after technology or requirements shifted.
+- Tests are hard to write because conventions accidentally mix business logic with external dependencies.
+- Newcomers frequently ask "how does this function differ from that one?" without any business reason.
 
-Tuy nhiên, **khác chuẩn mới không đồng nghĩa có lợi ích khi sửa ngay**. Trước khi thay, phải cân nhắc:
+However, **differing from a new standard does not automatically make immediate rewriting worthwhile**. Before changing, weigh:
 
-| Câu hỏi | Vì sao quan trọng? |
+| Question | Why does it matter? |
 | --- | --- |
-| Vấn đề nào đã được quan sát? | Tránh đổi theo sở thích không mang lại lợi ích |
-| Phạm vi tác động đến đâu? | Mã nội bộ, API công khai, dữ liệu lưu, migration, SDK |
-| Có thể bảo toàn hành vi không? | Refactor khác với thay đổi hợp đồng hoặc sửa lỗi nghiệp vụ |
-| Chi phí churn/diff là bao nhiêu? | Review, merge conflict, mất khả năng `git blame` hữu ích |
-| Có test cho hành vi cũ và mới không? | Đảm bảo không thay lỗi này bằng lỗi khác |
-| Cần duy trì hai cách trong giai đoạn chuyển đổi không? | Client hoặc dữ liệu cũ có thể cần tương thích |
-| Có công cụ giữ quy ước mới không? | Nếu không, sai khác dễ xuất hiện trở lại |
+| What problem has actually been observed? | Avoid preference-driven churn with no real benefit |
+| What is the blast radius? | Internal code, public APIs, stored data, migrations, SDKs |
+| Can behavior be preserved? | Refactors differ from contract changes or business fixes |
+| What is the churn/diff cost? | Review load, merge conflicts, loss of useful `git blame` |
+| Are there tests for old and new behavior? | Ensure one bug is not traded for another |
+| Must both approaches coexist during migration? | Legacy clients or data may require compatibility |
+| Are tools available to enforce the new convention? | Without them, drift will quickly return |
 
-Không nên đồng loạt đổi hàng nghìn tên chỉ để báo cáo “100% nhất quán” trong khi chưa xác định được ảnh hưởng API hoặc build.
+Do not rename thousands of identifiers in bulk just to report "100% consistency" before assessing API or build impact.
 
-## 14. Quy trình chuyển đổi quy ước an toàn
+## 14. Safe Convention Migration Process
 
-Một cách tiếp cận theo bước:
+A stepwise approach:
 
 ~~~mermaid
 flowchart TD
-    A["Quan sát thiếu nhất quán"] --> B["Xác định hậu quả và phạm vi"]
-    B --> C["Chọn quy ước + ngoại lệ có lý do"]
-    C --> D["Bổ sung test/hợp đồng bảo vệ hành vi"]
-    D --> E["Thay đổi nhỏ theo khu vực"]
-    E --> F["Đối chiếu kết quả và ranh giới"]
-    F --> G["Tự động hóa và ghi nhận quy ước"]
-    G --> H["Theo dõi việc áp dụng trong PR"]
+    A["Observe inconsistency"] --> B["Identify impact and scope"]
+    B --> C["Choose convention + justified exceptions"]
+    C --> D["Add tests/contracts protecting behavior"]
+    D --> E["Small changes by area"]
+    E --> F["Verify outputs and boundaries"]
+    F --> G["Automate and document convention"]
+    G --> H["Track adoption in PRs"]
 ~~~
 
-### Bước 1 — Chọn một vấn đề có chi phí thực
+### Step 1 — Pick a Problem With Real Cost
 
-Ví dụ: trong mô-đun orders, các query trả `null` và empty khác nhau khiến service nhiều lần xử lý sai “không tìm thấy”. Mục tiêu cụ thể hơn “cả repo phải dùng Optional”.
+For instance: in the orders module, queries inconsistently return `null` and empty, causing services to mishandle "not found" repeatedly. This target is more concrete than "the entire repo must use Optional".
 
-### Bước 2 — Viết hợp đồng và phạm vi trước khi sửa
+### Step 2 — Write Down Contracts and Scope Before Editing
 
-Định nghĩa: với phương thức tra cứu thành công, `Optional.empty()` là không tìm thấy; lỗi DB phải được giữ riêng. Xác định những API cũ phải được giữ bằng adapter hoặc tạm hỗ trợ song song.
+Define: for successful lookup methods, `Optional.empty()` means not found; DB errors stay distinct. Identify legacy APIs that must remain via adapters or temporary parallel support.
 
-### Bước 3 — Tạo bằng chứng hồi quy
+### Step 3 — Build Regression Evidence
 
-Test ít nhất ba tình huống: tìm thấy, không tìm thấy và lỗi hạ tầng. Nếu chuyển đổi qua HTTP/JSON hoặc DB, thêm test tại ranh giới thật. Không dựa vào “compile thành công” để chứng minh tương thích.
+Test at least three cases: found, not found, and infrastructure failure. If crossing HTTP/JSON or DB, add tests at real boundaries. Do not rely on "it compiles" to prove compatibility.
 
-### Bước 4 — Chuyển đổi từng lớp có chủ sở hữu
+### Step 4 — Migrate Class by Class With Ownership
 
-Có thể đổi API nội bộ ở một lớp, sửa các caller tương ứng và kiểm tra kết quả trước khi di chuyển nhóm khác. Với public API, dùng mở rộng/di chuyển/thu hẹp để không phá consumer đang chạy.
+Internal APIs can be updated in one class along with callers and verified before moving to the next group. For public APIs, use expand/migrate/contract so active consumers do not break.
 
-### Bước 5 — Chuẩn hóa công cụ
+### Step 5 — Standardize Tooling
 
-Formatter xử lý style, static analysis xử lý một số lỗi mẫu, contract test bảo vệ hợp đồng. Không tự phát triển lint rule phức tạp nếu chi phí duy trì vượt lợi ích của quy tắc.
+Formatters handle style, static analysis catches certain bug patterns, and contract tests guard contracts. Do not build complex custom lint rules if maintenance cost exceeds the rule's value.
 
-### Bước 6 — Ghi nhận những ngoại lệ và cập nhật cách review
+### Step 6 — Document Exceptions and Update Review Practices
 
-Thay đổi thành chuẩn mới nên có **ví dụ đúng/sai**, người phụ trách và cách xử lý khi gặp mã cũ. Reviewer cần phân biệt “chưa chuyển đổi theo lộ trình” với “code mới vi phạm quy ước”.
+Changes to a new standard should include **good/bad examples**, an owner, and guidance on handling legacy code. Reviewers must distinguish "not yet migrated on schedule" from "new code violating convention".
 
-### Bước 7 — Đánh giá sau khi áp dụng
+### Step 7 — Evaluate After Adoption
 
-Theo dõi những tín hiệu thực tế: lỗi hiểu nhầm dữ liệu giảm hay không, PR có ít tranh luận style hơn không, thời gian onboarding, số hồi quy do migration và độ ổn định CI. Không suy giá trị chỉ từ số file đã format.
+Track real signals: whether data-misinterpretation bugs drop, PRs have fewer style arguments, onboarding time improves, migration regressions occur, and CI stability holds. Do not measure value solely by the number of formatted files.
 
-## 15. Tình huống xuyên suốt: thống nhất contract trong nhóm phát triển đơn hàng
+## 15. End-to-End Scenario: Aligning Contracts in an Orders Team
 
-Một nhóm có ba ứng dụng cùng dùng mô-đun orders: backend, công cụ quản trị và báo cáo. Những khác biệt hiện tại:
+A team maintains three applications sharing the orders module: backend, admin tool, and reporting. Current discrepancies:
 
-| Vấn đề | Hành vi đang có | Rủi ro |
+| Issue | Current behavior | Risk |
 | --- | --- | --- |
-| Tên tiền | `amount`, `total`, `totalVnd` | Nhầm đơn vị/ý nghĩa |
-| Tra cứu đơn | Trả `null`, empty hoặc exception | Caller xử lý thiếu trường hợp |
-| Thời gian | Có nơi dùng `LocalDateTime` không zone, nơi dùng `Instant` | Sai thời điểm khi deploy ở vùng khác |
-| HTTP lỗi | Lúc JSON error code, lúc chuỗi tự do | Client không xử lý ổn định |
-| Quyền | Controller kiểm tra role, service khác bỏ qua owner | Truy cập sai đơn |
-| Test | Có test happy path, ít test âm tính và biên | Hồi quy khó phát hiện |
+| Money names | `amount`, `total`, `totalVnd` | Unit/meaning confusion |
+| Order lookup | Returns `null`, empty, or throws | Callers miss cases |
+| Time | `LocalDateTime` without zone in some places, `Instant` in others | Wrong timestamps when deployed across regions |
+| HTTP errors | JSON error codes sometimes, free text other times | Clients cannot handle errors reliably |
+| Authorization | Controller checks role, another service skips owner | Unauthorized order access |
+| Tests | Happy-path tests exist, few negative/boundary tests | Hard-to-catch regressions |
 
-Nhóm thống nhất một **bộ quyết định có phạm vi**:
+The team agrees on a **scoped set of decisions**:
 
-- Trong mã nội bộ, tiền đơn hàng là `amountDueVnd` kiểu số nguyên VND khi nghiệp vụ áp dụng; không thay trường API cũ mà chưa có lộ trình tương thích.
-- Query tùy chọn dùng `Optional<Order>`, tìm bắt buộc có API tên rõ; lỗi hạ tầng không thành empty.
-- Thời điểm tuyệt đối dùng `Instant`; ngày theo lịch dùng `LocalDate` kèm vùng khi chuyển sang thời điểm.
-- API lỗi có schema/mã ổn định; không đưa exception nội bộ thẳng ra ngoài.
-- Kiểm tra quyền theo đối tượng/tenant ở đường thực thi, không dựa vào UI hay role chung.
-- Test bao phủ thành công, không tìm thấy, lỗi, sai quyền và các giá trị biên theo rủi ro.
+- Internally, order amounts are `amountDueVnd` as whole VND integers where business rules apply; do not alter legacy API fields without a compatibility plan.
+- Optional queries return `Optional<Order>`, mandatory lookups have distinctly named APIs; infrastructure failures never become empty.
+- Absolute instants use `Instant`; calendar dates use `LocalDate` paired with a zone when converted to instants.
+- Error APIs follow a stable schema/code; internal exceptions are never exposed directly.
+- Object/tenant ownership checks run on the execution path rather than relying on UI or generic roles.
+- Tests cover success, not found, failures, unauthorized access, and risk-relevant boundaries.
 
-### Hai thay đổi cần xử lý khác nhau
+### Two Changes Handled Differently
 
-**Thay đổi A — format và tên biến cục bộ:** đổi tên `x` thành `amountDueVnd` ở một phương thức không công khai và không đổi hành vi. Có thể được review như refactor nhỏ sau khi xác nhận phạm vi.
+**Change A — formatting and local variable naming:** renaming `x` to `amountDueVnd` in a non-public method without changing behavior. Can be reviewed as a small refactor after verifying scope.
 
-**Thay đổi B — hợp đồng API:** đổi JSON `totalVnd` thành `amountDueVnd`. Đây là **thay đổi có thể phá consumer**, cần lộ trình mở rộng và kiểm thử tương thích, không được gộp lẫn vào PR format.
+**Change B — API contract:** renaming JSON `totalVnd` to `amountDueVnd`. This is a **potentially consumer-breaking change**, requiring an expansion path and compatibility testing, and must not be mixed into a formatting PR.
 
-Một quy ước tốt giúp reviewer nhận ra **hai loại rủi ro** này ngay từ đầu.
+Good conventions help reviewers spot **these two risk levels** right away.
 
-### Bản ghi quyết định mẫu
+### Sample Decision Record
 
 ~~~text
-Decision: Giá trị tiền trong nội bộ module orders
-Status: Đã thống nhất cho code mới; mã cũ chuyển đổi dần
-Scope: Application/domain trong module orders
-Rule: Tên có hậu tố Vnd cho số tiền nguyên theo nghiệp vụ hiện tại
-Reason: Tránh nhầm với tỉ lệ, phần trăm hoặc đơn vị ngoại tệ
-Exceptions: API v1 còn trường totalVnd được giữ để tương thích
-Verification: Unit test tính tiền, contract test JSON, kiểm tra static khi phù hợp
-Migration: Ưu tiên code đang thay đổi; không đổi API công khai ngoài lộ trình
-Owner: Nhóm sở hữu module orders
+Decision: Money values inside the orders module
+Status: Agreed for new code; legacy code migrated gradually
+Scope: Application/domain inside orders module
+Rule: Names carry Vnd suffix for whole amounts under current business rules
+Reason: Avoid confusion with rates, percentages, or foreign currencies
+Exceptions: API v1 keeps totalVnd field for compatibility
+Verification: Pricing unit tests, JSON contract tests, static checks where suitable
+Migration: Prioritize code being edited; do not change public APIs off-schedule
+Owner: Orders module owning team
 ~~~
 
-Đây là **mẫu minh họa**, không phải quyết định thực sự đã có trong dự án. Giá trị của bản ghi nằm ở việc nêu *quy tắc, lý do, phạm vi, ngoại lệ và phương pháp kiểm chứng*.
+This is an **illustrative template**, not an actual decision already in force in a project. The value of the record lies in stating *rule, reason, scope, exceptions, and verification method*.
 
-## 16. Code review: nhận xét có bằng chứng thay vì sở thích
+## 16. Code Review: Evidence-Based Feedback Over Preference
 
-Một nhận xét kém hữu ích:
+A less helpful comment:
 
-> “Tớ thích `get()` hơn `find()`, sửa cho giống nhé.”
+> "I prefer `get()` over `find()`, change it to match."
 
-Một nhận xét rõ hơn:
+A clearer comment:
 
-> “Các phương thức `findById` của mô-đun hiện trả `Optional.empty()` khi tra cứu thành công nhưng không có bản ghi. Phương thức này trả `null` nên caller phải kiểm tra riêng, dễ bỏ sót nhánh. Có thể giữ cùng hợp đồng `Optional<Order>` và bổ sung test tìm thấy/không tìm thấy/lỗi DB không?”
+> "The module's `findById` methods currently return `Optional.empty()` when lookup succeeds with no record. Returning `null` here forces callers into special checks that are easy to miss. Can we keep the `Optional<Order>` contract and add tests for found/not-found/DB-error?"
 
-Nhận xét thứ hai nêu **quy ước đã tồn tại trong phạm vi**, **rủi ro**, **đề xuất** và **cách kiểm chứng**. Nó cũng tạo cơ hội phản biện nếu method mới thật sự có ý nghĩa khác.
+The second comment cites **the existing convention within scope**, **the risk**, **a proposal**, and **how to verify**. It also leaves room to push back if the new method genuinely carries a different meaning.
 
-### Khi chuẩn hiện tại chưa có câu trả lời
+### When Current Standards Have No Answer
 
-Reviewer không nên áp đặt một sở thích riêng rồi gọi đó là “team convention”. Có thể:
+Reviewers should not impose personal preference and label it "team convention". Instead:
 
-1. Hỏi loại hành vi nào đang được triển khai và nó giống trường hợp nào đã có.
-2. So sánh các lựa chọn theo readability, correctness, compatibility và chi phí thay đổi.
-3. Chọn quyết định trong phạm vi nhỏ nhất đủ dùng.
-4. Ghi lại để lần sau không cần tranh luận lại.
-5. Tự động hóa nếu quy tắc đủ ổn định và kiểm tra được bằng máy.
+1. Ask what kind of behavior is being implemented and which existing cases it resembles.
+2. Compare options on readability, correctness, compatibility, and cost of change.
+3. Choose a decision in the smallest sufficient scope.
+4. Record it so the next review does not re-debate it.
+5. Automate if the rule is stable enough and machine-checkable.
 
-Cách này giúp **tính nhất quán được hình thành từ quyết định chung**, không phải từ người review mạnh tiếng nhất.
+This ensures **consistency emerges from shared decisions**, not from the loudest reviewer.
 
-## 17. Checklist khi đọc và sửa một đoạn mã
+## 17. Checklist When Reading and Editing Code
 
-### Trong một tệp
+### Within a File
 
-- [ ] Tên biến/phương thức phản ánh cùng quy tắc đơn vị và ý nghĩa.
-- [ ] Các hàm cùng loại thể hiện đường thành công, đường lỗi và nullability dễ dự đoán.
-- [ ] Biến không đổi ý nghĩa ngầm khiến người đọc phải lần ngược lịch sử gán.
-- [ ] Quy tắc format/import được áp dụng bằng công cụ hoặc cấu hình đã chọn.
-- [ ] Tác dụng phụ, thời điểm đọc dữ liệu và ranh giới trách nhiệm có thể nhận biết.
-- [ ] Nếu có ngoại lệ với pattern cục bộ, lý do nghiệp vụ được giải thích.
+- [ ] Variable/method names reflect the same unit and semantic conventions.
+- [ ] Similar functions express success paths, error paths, and nullability predictably.
+- [ ] Variables do not silently change meaning, forcing readers to trace assignment history.
+- [ ] Formatting/import rules are applied via the chosen tool or configuration.
+- [ ] Side effects, data read timing, and responsibility boundaries are recognizable.
+- [ ] When deviating from a local pattern, the business reason is explained.
 
-### Trong mô-đun
+### Within a Module
 
-- [ ] Kiểu tiền, thời gian, ID và trạng thái có ý nghĩa thống nhất tại các ranh giới.
-- [ ] Không tìm thấy, dữ liệu rỗng, dữ liệu thiếu và lỗi được phân biệt theo hợp đồng.
-- [ ] Mapping giữa domain, DB và API không tự đổi đơn vị hoặc làm mất trạng thái.
-- [ ] Package và tên lớp giúp tìm đúng chủ sở hữu của một quy tắc.
-- [ ] Transaction, retry và idempotency có người chịu trách nhiệm rõ.
-- [ ] Phân quyền theo hành động/tài nguyên được áp dụng nhất quán ở các đường truy cập.
-- [ ] Kiểm thử phản ánh rủi ro tại cả logic thuần và ranh giới tích hợp quan trọng.
+- [ ] Money, time, ID, and status types have consistent meaning across boundaries.
+- [ ] Not found, empty data, missing input, and errors are distinguished per contract.
+- [ ] Mappings across domain, DB, and API do not silently alter units or drop states.
+- [ ] Packages and class names help locate the owner of a rule.
+- [ ] Transactions, retries, and idempotency have clear owners.
+- [ ] Action/resource authorization is enforced consistently across access paths.
+- [ ] Tests reflect risks in both pure logic and critical integration boundaries.
 
-### Trong nhóm
+### Within a Team
 
-- [ ] Quy ước đang áp dụng có thể tìm thấy, có lý do và ví dụ.
-- [ ] Formatter/linter/CI kiểm tra những việc máy có thể làm ổn định.
-- [ ] Review tập trung vào hành vi, không ép sở thích riêng khi chưa có chuẩn.
-- [ ] Có đường đề xuất thay đổi và ngoại lệ có thời hạn/phạm vi.
-- [ ] Migration không gộp lặng lẽ thay đổi format với breaking API/business behavior.
-- [ ] Người mới có thể xác định chuẩn cần áp dụng mà không phải hỏi từng tác giả.
+- [ ] Active conventions are discoverable, reasoned, and illustrated with examples.
+- [ ] Formatters/linters/CI enforce what machines can verify reliably.
+- [ ] Reviews focus on behavior without imposing personal preferences as unwritten rules.
+- [ ] There is a path to propose changes and scoped/time-bounded exceptions.
+- [ ] Migrations do not silently mix formatting with breaking API/business changes.
+- [ ] Newcomers can determine which standard applies without polling every author.
 
-## 18. Những ngộ nhận thường gặp
+## 18. Common Misconceptions
 
-**“Nhất quán nghĩa là mọi lớp trông giống nhau.”** DTO, domain aggregate, adapter và controller có mục đích khác nhau. Nhất quán là **cùng ngữ nghĩa thì cùng cách thể hiện**.
+**"Consistency means every class looks alike."** DTOs, domain aggregates, adapters, and controllers have different purposes. Consistency means **same semantics, same representation**.
 
-**“Cứ theo code cũ là đúng.”** Code cũ có thể chứa anti-pattern hoặc lỗi. Phải cân nhắc tính đúng đắn và lộ trình cải thiện.
+**"Just follow old code—it's right."** Legacy code may contain anti-patterns or bugs. Weigh correctness and improvement paths.
 
-**“Một formatter là đủ.”** Formatter không quyết định có được trả null khi lỗi DB, đơn vị tiền là gì hoặc ai có quyền xem dữ liệu.
+**"A formatter is enough."** A formatter does not decide whether to return null on DB failure, what currency unit applies, or who may view data.
 
-**“Tên giống nhau là hành vi giống nhau.”** Hai field `amount` có thể khác currency/scale; hợp đồng phải diễn đạt điều đó.
+**"Same name means same behavior."** Two `amount` fields may differ in currency or scale; contracts must express that.
 
-**“Một quy ước tốt phải có càng nhiều luật càng tốt.”** Quá nhiều luật không mang giá trị làm code review và CI tốn kém. Ưu tiên luật bảo vệ rủi ro thực.
+**"A good convention should have as many rules as possible."** Too many low-value rules make code review and CI expensive. Prioritize rules guarding real risks.
 
-**“Đổi tên public field để thống nhất là refactor an toàn.”** API/JSON, DB hoặc SDK có consumer; đổi tên có thể là breaking change.
+**"Renaming a public field for consistency is a safe refactor."** APIs/JSON, DBs, or SDKs have consumers; renaming can be a breaking change.
 
-**“Sử dụng `Optional` cho mọi thứ sẽ nhất quán hơn.”** Không nên ép thao tác ghi, lỗi hạ tầng và danh sách rỗng vào cùng biểu diễn.
+**"Using `Optional` for everything is more consistent."** Do not force writes, infrastructure failures, and empty lists into the same representation.
 
-**“Không đồng ý style là lỗi của người mới.”** Nếu quy ước không được mô tả và áp dụng bằng công cụ, hệ thống đang phụ thuộc trí nhớ cá nhân.
+**"Disagreeing on style is the newcomer's fault."** If conventions are neither documented nor enforced by tools, the team relies on personal memory.
 
-**“Mọi file phải được format lại trong cùng một PR.”** Diff lớn dễ che lỗi và gây xung đột; cần cân nhắc tách migration style.
+**"Every file must be reformatted in the same PR."** Huge diffs hide bugs and cause conflicts; consider separating style migrations.
 
-**“Đã có lint xanh thì code chắc chắn đáng tin cậy.”** Còn cần test nghiệp vụ, kiểm tra quyền, lỗi tích hợp và review thiết kế.
+**"Green lint means code is definitely reliable."** You still need business tests, permission checks, integration error handling, and design review.
 
-## 19. Bài tập thực hành
+## 19. Practice Exercises
 
-### Bài tập A — tìm những khác biệt có ý nghĩa
+### Exercise A — Identify Meaningful Differences
 
-Bạn thấy trong một module:
+In a module, you see:
 
 ~~~java
-Order find(long id);             // Trả null khi không có dữ liệu.
-Optional<Order> lookup(long id); // Trả empty khi không có dữ liệu.
-List<Order> search(String term); // Trả danh sách rỗng khi không có kết quả.
+Order find(long id);             // Returns null when missing.
+Optional<Order> lookup(long id); // Returns empty when missing.
+List<Order> search(String term); // Returns empty list when no results.
 ~~~
 
-Hãy trả lời:
+Answer:
 
-1. Hai phương thức đầu có cùng loại trách nhiệm không?
-2. Có nên đổi tất cả thành `Optional` không? Tại sao?
-3. Lỗi DB nên xuất hiện qua kiểu trả về nào hoặc cơ chế nào?
-4. Bạn sẽ viết những test nào để tránh làm thay đổi hành vi không mong đợi?
-5. Nếu `find` là public API đã có consumer, lộ trình cải thiện cần điều gì?
+1. Do the first two methods share the same kind of responsibility?
+2. Should all of them be changed to return `Optional`? Why or why not?
+3. Through which return type or mechanism should DB errors surface?
+4. Which tests would you write to prevent unexpected behavioral changes?
+5. If `find` is a public API with existing consumers, what does an improvement path need?
 
-### Bài tập B — cân nhắc tính nhất quán và tính đúng đắn
+### Exercise B — Weighing Consistency vs. Correctness
 
-Trong mô-đun thanh toán, tất cả phép tính đang dùng `double`. Một người đề xuất giữ `double` vì “cả nhóm đang nhất quán”; người khác đề xuất chuyển sang cách biểu diễn tiền chính xác hơn.
+In a payments module, all calculations currently use `double`. One person suggests keeping `double` because "the team is being consistent"; another proposes moving to a more exact money representation.
 
-Hãy so sánh rủi ro số học, phạm vi data/API, test hồi quy, chi phí migration và cách ghi quyết định. Vì sao **nhất quán với một lỗi** không phải mục tiêu cần bảo vệ?
+Compare arithmetic risks, data/API scope, regression tests, migration costs, and how to record the decision. Why is **consistency with a bug** not a goal worth preserving?
 
-### Bài tập C — review một pull request
+### Exercise C — Reviewing a Pull Request
 
-Một PR vừa đổi formatter trên 1.000 file, vừa đổi tên JSON field và sửa quy tắc chiết khấu. Hãy đề xuất cách tách thay đổi, những contract test cần có và chiến lược tránh để style diff che mất thay đổi hành vi.
+A PR reformats 1,000 files, renames a JSON field, and fixes a discount rule. Propose how to split the changes, which contract tests are needed, and a strategy to keep style diffs from hiding behavioral changes.
 
-### Bài tập D — thiết kế quy ước nhóm
+### Exercise D — Designing Team Conventions
 
-Viết một quyết định ngắn cho: cách biểu diễn “không tìm thấy dữ liệu”; cách ghi log lỗi DB; và cách đặt tên field tiền. Mỗi quyết định phải có **scope, rule, reason, exception và verification**.
+Write a short decision record for: representing "data not found"; logging DB errors; and naming money fields. Each decision must include **scope, rule, reason, exception, and verification**.
 
-## 20. Câu hỏi tự kiểm tra
+## 20. Self-Check Questions
 
-1. Vì sao tính nhất quán cải thiện khả năng đọc dù nó không tự sửa mọi lỗi?
-2. Phân biệt ba cấp nhất quán trong **tệp**, **mô-đun** và **nhóm**, kèm một ví dụ mỗi cấp.
-3. Hai method khác nhau dùng `Optional` và exception có nhất thiết thiếu nhất quán không? Khi nào sự khác biệt là đúng?
-4. Quy ước về tiền hoặc thời gian khác quy ước thụt lề ở điểm nào?
-5. Vì sao kết quả lint xanh không chứng minh hợp đồng API đúng?
-6. Một module có hai định nghĩa của “không tìm thấy”. Những rủi ro nào có thể xảy ra nếu người đọc nhầm?
-7. Tại sao không nên đổi JSON field của API công khai chỉ vì chuẩn tên nội bộ mới?
-8. Khi thay một quy ước cũ, cần có những bằng chứng nào để phân biệt refactor với thay đổi hành vi?
-9. Vì sao generated code hoặc library integration có thể là ngoại lệ hợp lý đối với quy ước nhóm?
-10. Khi một file chưa theo chuẩn mới, bạn sẽ ưu tiên “thống nhất với file” hay “thống nhất với module” theo những điều kiện nào?
-11. Một review comment tốt về thiếu nhất quán nên có những phần nào?
-12. Hãy nêu hai cách giảm tranh luận style nhưng vẫn giữ quyền thay đổi quy ước khi có lý do chính đáng.
+1. Why does consistency improve readability even if it does not fix all bugs on its own?
+2. Distinguish the three consistency levels within **a file**, **a module**, and **a team**, with one example each.
+3. Do two methods using `Optional` and exceptions necessarily lack consistency? When is the difference right?
+4. How do money or time conventions differ from indentation conventions?
+5. Why does a green lint run not prove an API contract is correct?
+6. A module has two definitions of "not found". What risks arise if a reader confuses them?
+7. Why should a public API JSON field not be renamed solely for a new internal naming standard?
+8. When replacing an old convention, what evidence distinguishes a refactor from a behavioral change?
+9. Why might generated code or library integrations be justified exceptions to team conventions?
+10. When a file has not adopted a new standard yet, under what conditions do you prioritize "consistent with file" versus "consistent with module"?
+11. What parts should a good review comment about inconsistency contain?
+12. Name two ways to reduce style debates while keeping the right to revise conventions when justified.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Tính nhất quán không phải là làm mọi đoạn mã trông giống nhau; đó là giúp người đọc dự đoán được cách những trường hợp cùng ý nghĩa được biểu diễn và xử lý.** Trong một tệp, hãy giữ tên gọi, luồng dữ liệu và đường lỗi dễ theo dõi. Trong mô-đun, bảo vệ hợp đồng về đơn vị, trạng thái, lỗi, quyền và tác dụng phụ. Trong nhóm, ghi lại quy ước có lý do, tự động hóa phần máy kiểm tra được và chuyển đổi theo lộ trình an toàn. Một chuẩn tốt luôn phải phục vụ tính đúng đắn, khả năng đọc và khả năng thay đổi — không được đặt sự đồng đều bề ngoài cao hơn những mục tiêu đó.
+**Consistency is not making every snippet look the same; it is helping readers predict how cases with the same meaning are represented and handled.** Within a file, keep names, data flow, and error paths easy to follow. Within a module, protect contracts for units, states, errors, permissions, and side effects. Within a team, document reasoned conventions, automate machine-checkable parts, and migrate along safe paths. Good standards always serve correctness, readability, and changeability—never placing surface uniformity above those goals.

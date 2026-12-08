@@ -1,144 +1,144 @@
-# Cài đặt Apache Ant từ bản phân phối và kiểm tra tính toàn vẹn
+# Installing Apache Ant from a Distribution Archive and Verifying Integrity
 
-Apache Ant là công cụ tự động hóa quá trình build dự án Java. Ant được phân phối dưới dạng gói nén đã biên dịch sẵn, vì vậy bạn có thể tải gói binary, xác minh tệp tải về, giải nén và cấu hình biến môi trường để sử dụng mà không cần tự biên dịch Ant từ mã nguồn.
+Apache Ant is a build automation tool for Java projects. Ant is distributed as a pre-compiled archive package, so you can download the binary package, verify the downloaded file, extract it, and configure environment variables for use without having to compile Ant from source.
 
-Quy trình cài đặt an toàn gồm bốn việc: chọn đúng gói binary từ nguồn chính thức, kiểm tra checksum và chữ ký phát hành, giải nén vào thư mục ổn định, rồi xác nhận Ant chạy được bằng một build nhỏ.
+A safe installation process consists of four steps: choosing the right binary package from the official source, verifying the checksum and release signature, extracting it into a stable directory, and confirming Ant works with a small build.
 
-## 1. Chuẩn bị môi trường Java
+## 1. Preparing the Java Environment
 
-Ant chạy trên Java. Hãy cài đặt một JDK tương thích với phiên bản Ant bạn định sử dụng trước khi cấu hình Ant. Trang tải xuống và ghi chú phát hành của Apache Ant nêu yêu cầu Java cho từng phiên bản; hãy đối chiếu yêu cầu đó với JDK trên máy.
+Ant runs on Java. Install a JDK compatible with the Ant version you intend to use before configuring Ant. The Apache Ant download page and release notes state the Java requirements for each version; cross-check those requirements against the JDK on your machine.
 
-Mở terminal và kiểm tra Java:
+Open a terminal and check Java:
 
 ```bash
 java -version
 javac -version
 ```
 
-Nếu cả hai lệnh trả về phiên bản, JDK đã có thể được gọi từ `PATH`. Kiểm tra thêm `JAVA_HOME`:
+If both commands return a version, the JDK can already be invoked from `PATH`. Also check `JAVA_HOME`:
 
-Trên Windows PowerShell:
+On Windows PowerShell:
 
 ```powershell
 $env:JAVA_HOME
 ```
 
-Trên Linux hoặc macOS:
+On Linux or macOS:
 
 ```bash
 echo "$JAVA_HOME"
 ```
 
-`JAVA_HOME` nên trỏ đến thư mục gốc của JDK, không phải thư mục `bin` và cũng không phải đường dẫn đến tệp `java`. Ví dụ, nếu Java nằm trong `C:\Program Files\Java\jdk-21`, giá trị `JAVA_HOME` là `C:\Program Files\Java\jdk-21`.
+`JAVA_HOME` should point to the JDK root directory, not the `bin` directory and not the path to the `java` executable. For example, if Java is located at `C:\Program Files\Java\jdk-21`, the `JAVA_HOME` value is `C:\Program Files\Java\jdk-21`.
 
-Nếu máy chưa có JDK hoặc `java` không được nhận diện, hãy cài đặt JDK và cấu hình `JAVA_HOME` cùng `PATH` trước. Việc Ant không tìm thấy Java thường bắt nguồn từ bước này.
+If the machine does not have a JDK installed or `java` is not recognized, install a JDK and configure `JAVA_HOME` and `PATH` first. Issues where Ant cannot find Java usually originate at this step.
 
-## 2. Tải đúng bản phân phối Ant
+## 2. Downloading the Right Ant Distribution
 
-Mở trang tải xuống chính thức của dự án: [Apache Ant — Binary Distributions](https://ant.apache.org/bindownload.cgi). Trang này dẫn đến các máy chủ phân phối Apache và cung cấp những tệp đi kèm để xác minh bản phát hành.
+Open the project's official download page: [Apache Ant — Binary Distributions](https://ant.apache.org/bindownload.cgi). This page directs to Apache distribution mirrors and provides accompanying files to verify the release.
 
-Chọn gói **binary distribution** có tên theo dạng `apache-ant-<version>-bin`. Hai định dạng phổ biến là:
+Choose the **binary distribution** package named in the format `apache-ant-<version>-bin`. Two common formats are:
 
-| Tệp | Mục đích |
+| File | Purpose |
 |---|---|
-| `apache-ant-<version>-bin.zip` | Gói ZIP, thuận tiện trên Windows và cũng dùng được trên các hệ điều hành khác |
-| `apache-ant-<version>-bin.tar.gz` | Gói TAR nén GZIP, thường được dùng trên Linux và macOS |
-| `apache-ant-<version>-src.zip` hoặc `-src.tar.gz` | Mã nguồn Ant; không phải gói cần chọn khi muốn cài đặt nhanh từ bản phân phối |
-| Tệp `.sha512` | Giá trị checksum SHA-512 để kiểm tra nội dung tệp |
-| Tệp `.asc` | Chữ ký OpenPGP của bản phát hành |
+| `apache-ant-<version>-bin.zip` | ZIP archive, convenient on Windows and also usable on other operating systems |
+| `apache-ant-<version>-bin.tar.gz` | GZIP-compressed TAR archive, commonly used on Linux and macOS |
+| `apache-ant-<version>-src.zip` or `-src.tar.gz` | Ant source code; not the package to choose for quick installation from a distribution |
+| `.sha512` file | SHA-512 checksum value to verify file contents |
+| `.asc` file | OpenPGP signature of the release |
 
-Thay `<version>` bằng phiên bản thực tế hiển thị trên trang tải xuống. Chọn một trong hai gói binary ZIP hoặc TAR.GZ; không cần tải cả hai. Không lấy bản cài đặt từ trang chia sẻ phần mềm không rõ nguồn gốc hoặc từ một gói đã được bên thứ ba đóng gói lại.
+Replace `<version>` with the actual version shown on the download page. Choose either the ZIP or TAR.GZ binary package; you do not need to download both. Do not obtain installers from unknown software-sharing sites or third-party repackaged archives.
 
-Nên tải gói binary và các tệp xác minh tương ứng vào cùng một thư mục. Giữ nguyên tên tệp để việc đối chiếu checksum và chữ ký không bị nhầm giữa các phiên bản.
+Download the binary package and its corresponding verification files into the same directory. Keep the original filenames so checksum and signature verification do not get mixed up between versions.
 
-## 3. Kiểm tra tính toàn vẹn của tệp tải về
+## 3. Verifying Integrity of the Downloaded File
 
-Không giải nén và sử dụng ngay tệp vừa tải. Trước tiên, kiểm tra checksum SHA-512 và chữ ký OpenPGP của đúng gói binary.
+Do not extract and use the downloaded file immediately. First, verify the SHA-512 checksum and OpenPGP signature of that exact binary package.
 
-### 3.1. Kiểm tra checksum SHA-512
+### 3.1. Checking the SHA-512 Checksum
 
-Checksum là giá trị băm được tính từ toàn bộ nội dung của tệp. Nếu chỉ một phần dữ liệu thay đổi, giá trị SHA-512 gần như chắc chắn sẽ khác. Hãy tính checksum của gói binary trên máy rồi so sánh với giá trị trong tệp `.sha512` tương ứng được cung cấp cùng bản phát hành.
+A checksum is a hash value calculated from the entire contents of a file. If even a small portion of data changes, the SHA-512 value will almost certainly differ. Compute the checksum of the binary package locally and compare it against the value in the corresponding `.sha512` file provided with the release.
 
-Ví dụ với gói TAR.GZ trên Linux. Đặt biến phiên bản theo đúng tên hiển thị trên trang tải xuống:
+Example with the TAR.GZ package on Linux. Set the version variable to match the exact name shown on the download page:
 
 ```bash
-ANT_VERSION="1.10.x" # Thay bằng phiên bản thực tế
+ANT_VERSION="1.10.x" # Replace with actual version
 sha512sum "apache-ant-${ANT_VERSION}-bin.tar.gz"
 ```
 
-Trên macOS:
+On macOS:
 
 ```bash
-ANT_VERSION="1.10.x" # Thay bằng phiên bản thực tế
+ANT_VERSION="1.10.x" # Replace with actual version
 shasum -a 512 "apache-ant-${ANT_VERSION}-bin.tar.gz"
 ```
 
-Trên Windows PowerShell, dùng `Get-FileHash`:
+On Windows PowerShell, use `Get-FileHash`:
 
 ```powershell
-$antVersion = "1.10.x" # Thay bằng phiên bản thực tế
+$antVersion = "1.10.x" # Replace with actual version
 Get-FileHash ".\apache-ant-$antVersion-bin.zip" -Algorithm SHA512
 ```
 
-Lệnh sẽ in ra một chuỗi SHA-512. Đối chiếu toàn bộ chuỗi đó với giá trị của đúng tên tệp trong tệp `.sha512` tải từ trang phân phối Apache. Không bỏ qua ký tự, không so sánh với checksum của phiên bản khác và không chỉ so sánh vài ký tự đầu hoặc cuối.
+The command will print a SHA-512 string. Compare the entire string against the value for that exact filename in the `.sha512` file downloaded from the Apache distribution page. Do not skip characters, do not compare against a checksum from another version, and do not compare only the first or last few characters.
 
-Định dạng tệp checksum có thể khác nhau giữa các công cụ. Nếu tệp có định dạng tương thích với `sha512sum -c`, có thể kiểm tra trực tiếp:
+Checksum file formats can vary between tools. If the file has a format compatible with `sha512sum -c`, you can check it directly:
 
 ```bash
-ANT_VERSION="1.10.x" # Thay bằng phiên bản thực tế
+ANT_VERSION="1.10.x" # Replace with actual version
 sha512sum -c "apache-ant-${ANT_VERSION}-bin.tar.gz.sha512"
 ```
 
-Nếu lệnh báo sai định dạng, hãy đọc giá trị trong tệp `.sha512` và so sánh với kết quả băm vừa tính. Lỗi định dạng đầu vào không tự nó chứng minh gói binary bị hỏng.
+If the command reports a format error, inspect the value inside the `.sha512` file and compare it with the hash you computed. An input format error by itself does not prove the binary package is corrupted.
 
-Kết quả mong đợi là giá trị băm của gói binary trùng khớp hoàn toàn với checksum do dự án công bố. Nếu khác nhau, hãy xóa tệp tải về, tải lại từ máy chủ phân phối chính thức và kiểm tra lại. Nếu vẫn không khớp, không sử dụng gói đó.
+The expected outcome is that the hash of the binary package matches the checksum published by the project completely. If they differ, delete the downloaded file, download it again from the official distribution server, and re-verify. If it still does not match, do not use that package.
 
-### 3.2. Xác minh chữ ký OpenPGP
+### 3.2. Verifying the OpenPGP Signature
 
-Checksum giúp phát hiện nội dung bị thay đổi so với giá trị đối chiếu. Chữ ký OpenPGP cung cấp thêm bằng chứng rằng tệp phát hành được ký bằng khóa của người phát hành. Vì vậy, hãy xác minh chữ ký `.asc` của chính gói binary.
+Checksums detect content changes relative to a reference value. An OpenPGP signature provides additional proof that the release file was signed using the release manager's key. Therefore, verify the `.asc` signature of the binary package itself.
 
-Trước tiên, cài đặt GnuPG nếu máy chưa có lệnh `gpg`, sau đó tải tệp `KEYS` từ trang phân phối chính thức của Apache Ant. Nhập các khóa công khai:
+First, install GnuPG if your machine does not have the `gpg` command, then download the `KEYS` file from the official Apache Ant distribution page. Import the public keys:
 
 ```bash
 gpg --import KEYS
 ```
 
-Thực hiện xác minh. Ví dụ với gói TAR.GZ:
+Perform the verification. Example with the TAR.GZ package:
 
 ```bash
-ANT_VERSION="1.10.x" # Thay bằng phiên bản thực tế
+ANT_VERSION="1.10.x" # Replace with actual version
 gpg --verify "apache-ant-${ANT_VERSION}-bin.tar.gz.asc" "apache-ant-${ANT_VERSION}-bin.tar.gz"
 ```
 
-Với gói ZIP, thay cả hai tên tệp bằng `apache-ant-<version>-bin.zip.asc` và `apache-ant-<version>-bin.zip` tương ứng.
+For the ZIP package, replace both filenames with `apache-ant-<version>-bin.zip.asc` and `apache-ant-<version>-bin.zip` respectively.
 
-Khi chữ ký hợp lệ, GnuPG thường hiển thị thông báo `Good signature`. Tuy nhiên, chỉ thấy thông báo này chưa đủ để xác nhận danh tính người ký: bạn còn phải kiểm tra dấu vân tay (fingerprint) của khóa đã dùng để ký. Dùng mã khóa hiển thị trong kết quả xác minh để xem fingerprint:
+When the signature is valid, GnuPG usually displays `Good signature`. However, seeing this message alone is not enough to confirm the signer's identity: you must also verify the fingerprint of the key used to sign it. Use the key ID shown in the verification output to view the fingerprint:
 
 ```bash
 gpg --fingerprint 0x1234ABCD
 ```
 
-Thay `0x1234ABCD` bằng mã khóa hiển thị trong kết quả xác minh, sau đó đối chiếu fingerprint đầy đủ với khóa được công bố trong `KEYS` trên nguồn chính thức của Apache Ant. Nếu có thể, đối chiếu thêm thông tin khóa từ một kênh chính thức độc lập. Cảnh báo của GnuPG về việc khóa chưa được người dùng tin cậy không đồng nghĩa chữ ký sai; nó cho biết mức độ tin cậy của khóa trong kho khóa cá nhân chưa được thiết lập.
+Replace `0x1234ABCD` with the key ID shown in the verification output, then compare the full fingerprint against the key published in `KEYS` from the official Apache Ant source. If possible, cross-check the key information from an independent official channel. A GnuPG warning stating that the key is not trusted by the user does not mean the signature is invalid; it indicates that the trust level for that key in your personal keyring has not been set.
 
-Chỉ tiếp tục khi chữ ký hợp lệ và fingerprint khớp với khóa phát hành đáng tin cậy. Nếu GnuPG báo `BAD signature`, không tìm thấy khóa phù hợp hoặc fingerprint không khớp, không giải nén và không chạy gói đó. Hãy tải lại `KEYS`, chữ ký và gói binary từ nguồn chính thức rồi xác minh lại.
+Proceed only when the signature is valid and the fingerprint matches a trusted release key. If GnuPG reports `BAD signature`, no matching key is found, or the fingerprint does not match, do not extract or run the package. Re-download `KEYS`, the signature, and the binary package from the official source and verify again.
 
-### 3.3. Hiểu đúng kết quả xác minh
+### 3.3. Understanding Verification Results Correctly
 
-| Kiểm tra | Điều nó chứng minh | Điều nó không tự chứng minh |
+| Check | What it proves | What it does not prove on its own |
 |---|---|---|
-| SHA-512 trùng khớp | Nội dung gói tải về trùng với nội dung được mô tả bởi checksum đã tải | Người tạo checksum chắc chắn là dự án Apache nếu checksum và gói cùng bị thay thế |
-| Chữ ký OpenPGP hợp lệ | Nội dung gói khớp với chữ ký được tạo bởi khóa riêng tương ứng | Khóa đó thuộc đúng người phát hành nếu bạn chưa xác minh fingerprint |
-| Fingerprint khớp nguồn tin cậy | Khóa công khai dùng xác minh là khóa được dự án công bố | Máy tính đã an toàn trước mọi loại mã độc khác |
+| SHA-512 match | The downloaded package contents match the contents described by the downloaded checksum | That the checksum creator is definitely the Apache project if both the checksum and package were replaced |
+| Valid OpenPGP signature | The package contents match the signature created by the corresponding private key | That the key belongs to the right release manager if you have not verified the fingerprint |
+| Fingerprint matches trusted source | The public key used for verification is the key published by the project | That your machine is safe from all other types of malware |
 
-Kết hợp checksum, chữ ký và việc xác minh fingerprint giúp kiểm tra cả lỗi truyền tải lẫn nguồn gốc bản phát hành. Không nên bỏ qua bước xác minh chữ ký chỉ vì checksum đã khớp.
+Combining checksums, signatures, and fingerprint verification checks both transmission errors and release provenance. You should not skip signature verification merely because the checksum matched.
 
-## 4. Giải nén và cấu hình Ant
+## 4. Extracting and Configuring Ant
 
-Sau khi xác minh thành công, giải nén gói binary vào một thư mục cài đặt ổn định. Tránh giải nén vào thư mục tải xuống tạm thời vì thư mục này có thể bị dọn dẹp hoặc di chuyển.
+After successful verification, extract the binary package into a stable installation directory. Avoid extracting into a temporary downloads folder because it may be cleaned up or moved.
 
 ### 4.1. Windows
 
-Ví dụ sử dụng PowerShell và gói ZIP. Thay `<version>` bằng phiên bản đã tải:
+Example using PowerShell and the ZIP package. Replace `<version>` with the downloaded version:
 
 ```powershell
 $antVersion = "<version>"
@@ -149,7 +149,7 @@ New-Item -ItemType Directory -Force -Path $installRoot | Out-Null
 Expand-Archive -LiteralPath $archive -DestinationPath $installRoot
 ```
 
-Sau khi giải nén, cấu trúc thư mục thường có dạng:
+After extraction, the directory structure typically looks like:
 
 ```text
 C:\tools\
@@ -160,9 +160,9 @@ C:\tools\
     └── manual\
 ```
 
-Đặt `ANT_HOME` trỏ đến thư mục gốc `apache-ant-<version>`. Thêm `%ANT_HOME%\bin` vào biến môi trường `Path` của người dùng trong phần **Environment Variables** của Windows. Không đặt `ANT_HOME` trỏ thẳng vào thư mục `bin`.
+Set `ANT_HOME` to point to the `apache-ant-<version>` root directory. Add `%ANT_HOME%\bin` to the user `Path` environment variable in Windows **Environment Variables**. Do not set `ANT_HOME` directly to the `bin` directory.
 
-Đóng terminal đang mở và mở PowerShell mới để nhận các biến môi trường vừa cập nhật. Kiểm tra:
+Close any open terminals and open a new PowerShell window to pick up the updated environment variables. Verify:
 
 ```powershell
 $env:ANT_HOME
@@ -170,36 +170,36 @@ $env:JAVA_HOME
 ant -version
 ```
 
-### 4.2. Linux và macOS
+### 4.2. Linux and macOS
 
-Ví dụ dùng gói TAR.GZ và cài vào thư mục `~/tools` của người dùng:
+Example using the TAR.GZ package and installing into the user's `~/tools` directory:
 
 ```bash
-ant_version="1.10.x" # Thay bằng phiên bản thực tế
+ant_version="1.10.x" # Replace with actual version
 mkdir -p "$HOME/tools"
 tar -xzf "apache-ant-${ant_version}-bin.tar.gz" -C "$HOME/tools"
 ```
 
-Kết quả thường là thư mục `~/tools/apache-ant-<version>` chứa các thư mục `bin`, `lib`, `etc` và `manual`. Có thể cấu hình tạm thời cho terminal hiện tại:
+The result is usually a `~/tools/apache-ant-<version>` directory containing `bin`, `lib`, `etc`, and `manual`. You can configure it temporarily for the current terminal:
 
 ```bash
 export ANT_HOME="$HOME/tools/apache-ant-${ant_version}"
 export PATH="$ANT_HOME/bin:$PATH"
 ```
 
-Để cấu hình lâu dài, thêm hai dòng `export` vào tệp khởi tạo shell đang dùng, chẳng hạn `~/.bashrc` cho Bash hoặc `~/.zshrc` cho Zsh. Sau đó mở terminal mới hoặc nạp lại tệp cấu hình tương ứng:
+For persistent configuration, add the two `export` lines to your shell startup file, such as `~/.bashrc` for Bash or `~/.zshrc` for Zsh. Then open a new terminal or reload the corresponding configuration file:
 
 ```bash
 source ~/.bashrc
 ```
 
-Nếu đang dùng Zsh, thay bằng:
+If using Zsh, replace with:
 
 ```bash
 source ~/.zshrc
 ```
 
-Kiểm tra các biến và phiên bản Ant:
+Verify the variables and Ant version:
 
 ```bash
 echo "$ANT_HOME"
@@ -207,19 +207,19 @@ echo "$JAVA_HOME"
 ant -version
 ```
 
-`ANT_HOME` phải trỏ đến thư mục gốc của bản Ant đã giải nén. `PATH` cần chứa đường dẫn đến `$ANT_HOME/bin` để có thể gọi lệnh `ant` từ mọi thư mục.
+`ANT_HOME` must point to the root directory of the extracted Ant installation. `PATH` needs to contain the path to `$ANT_HOME/bin` so you can invoke `ant` from any directory.
 
-## 5. Kiểm tra Ant hoạt động thực tế
+## 5. Testing Ant in Practice
 
-Lệnh `ant -version` xác nhận trình khởi chạy tìm thấy Ant và có thể hiển thị phiên bản. Để kiểm tra sâu hơn, chạy:
+The `ant -version` command confirms the launcher finds Ant and can display its version. For deeper verification, run:
 
 ```bash
 ant -diagnostics
 ```
 
-Lệnh này hiển thị thông tin môi trường, Java, thư viện và cấu hình Ant. Nếu lệnh kết thúc bình thường, hãy tạo một thư mục thử nghiệm riêng và chạy một target đơn giản.
+This command displays information about the environment, Java, libraries, and Ant configuration. If it finishes normally, create a separate test directory and run a simple target.
 
-Tạo tệp `build.xml` trong thư mục thử nghiệm với nội dung:
+Create a `build.xml` file in the test directory with the following contents:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -232,43 +232,43 @@ Tạo tệp `build.xml` trong thư mục thử nghiệm với nội dung:
 </project>
 ```
 
-Chạy lệnh sau ngay trong thư mục có `build.xml`:
+Run the following command right inside the directory containing `build.xml`:
 
 ```bash
 ant hello
 ```
 
-Nếu không chỉ định tệp build khác, Ant sẽ tìm `build.xml` trong thư mục hiện tại và thực thi target mặc định `hello`. Kết quả cần có dòng `Apache Ant is working.` cùng thông tin phiên bản Ant và Java. Điều đó xác nhận Ant có thể khởi động, đọc build file và thực thi target.
+If no other build file is specified, Ant searches for `build.xml` in the current directory and executes the default `hello` target. The output should include the line `Apache Ant is working.` along with Ant and Java version information. That confirms Ant can start up, read a build file, and execute a target.
 
-Bạn cũng có thể xem các target được khai báo trong build file bằng:
+You can also view the targets declared in the build file using:
 
 ```bash
 ant -p
 ```
 
-## 6. Xử lý lỗi thường gặp
+## 6. Troubleshooting Common Issues
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách kiểm tra và xử lý |
+| Symptom | Common cause | How to check and resolve |
 |---|---|---|
-| `ant` không được nhận diện | Thư mục `bin` chưa có trong `PATH`, hoặc terminal chưa nạp biến mới | Kiểm tra `ANT_HOME`, kiểm tra `PATH` có `ANT_HOME\bin` (Windows) hoặc `$ANT_HOME/bin` (Linux/macOS), rồi mở terminal mới |
-| Không tìm thấy Java hoặc báo lỗi Java | JDK chưa được cài, `JAVA_HOME` sai hoặc `PATH` chưa có Java | Chạy `java -version`, kiểm tra `JAVA_HOME` trỏ đến thư mục gốc JDK và sửa biến môi trường |
-| `ant -version` chạy nhưng build file thất bại | Lỗi có thể nằm trong `build.xml`, target hoặc dependency của dự án | Chạy Ant từ đúng thư mục, đọc dòng lỗi đầu tiên và kiểm tra tên target, cú pháp XML, đường dẫn và thư viện mà build file yêu cầu |
-| Không tìm thấy `build.xml` | Đang chạy lệnh ở thư mục không chứa build file | Chuyển đến thư mục dự án hoặc dùng `ant -f path/to/build.xml target`, thay đường dẫn và tên target theo dự án |
-| Giải nén xong nhưng không thấy `bin/ant` hoặc `bin/ant.bat` | Chọn nhầm gói nguồn, giải nén sai cấp thư mục hoặc tải gói không đầy đủ | Kiểm tra tên gói có hậu tố `-bin`, xem cấu trúc thư mục và xác minh lại checksum/chữ ký |
-| SHA-512 không khớp | Tệp tải về bị hỏng, tải nhầm phiên bản hoặc checksum không thuộc đúng gói | Đối chiếu tên tệp, tải lại gói và checksum tương ứng từ nguồn chính thức; không sử dụng tệp chưa xác minh |
-| Chữ ký không hợp lệ hoặc fingerprint không khớp | Tệp `.asc`, gói binary hoặc khóa công khai không tương ứng | Tải lại các tệp từ nguồn chính thức, kiểm tra đúng phiên bản và xác minh fingerprint trước khi cài |
+| `ant` is not recognized | The `bin` directory is not yet in `PATH`, or the terminal has not loaded the new variables | Check `ANT_HOME`, verify `PATH` contains `ANT_HOME\bin` (Windows) or `$ANT_HOME/bin` (Linux/macOS), then open a new terminal |
+| Java not found or Java error reported | JDK is not installed, `JAVA_HOME` is wrong, or Java is not in `PATH` | Run `java -version`, verify `JAVA_HOME` points to the JDK root directory, and fix environment variables |
+| `ant -version` runs, but the build file fails | The error may be in `build.xml`, the target, or project dependencies | Run Ant from the right directory, read the first error line, and check target names, XML syntax, paths, and libraries required by the build file |
+| `build.xml` not found | Running the command in a directory that does not contain a build file | Change to the project directory or use `ant -f path/to/build.xml target`, substituting the project's path and target name |
+| Extracted archive has no `bin/ant` or `bin/ant.bat` | Wrongly chose the source package, extracted at the wrong directory level, or downloaded an incomplete package | Check that the package name has the `-bin` suffix, inspect the directory structure, and re-verify checksum/signature |
+| SHA-512 mismatch | Downloaded file is corrupted, wrong version downloaded, or checksum belongs to a different package | Match filenames, re-download the package and corresponding checksum from the official source; do not use unverified files |
+| Invalid signature or fingerprint mismatch | `.asc` file, binary package, or public key do not correspond | Re-download the files from the official source, verify the exact version, and verify the fingerprint before installing |
 
-Khi thay đổi `ANT_HOME` hoặc `PATH`, hãy kiểm tra trong một terminal mới để tránh nhầm lẫn giữa cấu hình đã lưu và môi trường của tiến trình đang chạy. Trên Windows, ưu tiên chỉnh biến môi trường qua giao diện hệ thống hoặc công cụ quản trị cấu hình; tránh ghi đè toàn bộ `Path` bằng một giá trị rút gọn.
+When changing `ANT_HOME` or `PATH`, verify in a new terminal to avoid confusion between saved configuration and the running process's environment. On Windows, prefer editing environment variables through the system UI or configuration management tools; avoid overwriting the entire `Path` with a truncated value.
 
-## 7. Checklist hoàn tất cài đặt
+## 7. Installation Completion Checklist
 
-- [ ] Đã chọn đúng gói `-bin` từ trang phân phối chính thức của Apache Ant.
-- [ ] Đã tính SHA-512 và đối chiếu toàn bộ giá trị với checksum của đúng gói.
-- [ ] Đã xác minh chữ ký `.asc` và đối chiếu fingerprint của khóa ký với nguồn chính thức.
-- [ ] Đã giải nén vào thư mục ổn định và xác định đúng thư mục gốc Ant.
-- [ ] `JAVA_HOME` trỏ đến JDK tương thích và `java -version` chạy thành công.
-- [ ] `ANT_HOME` trỏ đến thư mục gốc Ant và `PATH` có thư mục `bin`.
-- [ ] `ant -version` hiển thị phiên bản dự kiến.
-- [ ] `ant -diagnostics` chạy được và target `hello` trong build file thử nghiệm thực thi thành công.
+- [ ] Selected the right `-bin` package from the official Apache Ant distribution page.
+- [ ] Computed SHA-512 and compared the entire value against the checksum for that exact package.
+- [ ] Verified the `.asc` signature and compared the signing key's fingerprint against the official source.
+- [ ] Extracted into a stable directory and identified the Ant root directory properly.
+- [ ] `JAVA_HOME` points to a compatible JDK and `java -version` succeeds.
+- [ ] `ANT_HOME` points to the Ant root directory and `PATH` includes the `bin` directory.
+- [ ] `ant -version` displays the expected version.
+- [ ] `ant -diagnostics` runs and the `hello` target in the test build file executes successfully.
 
-Khi các bước trên hoàn tất, Apache Ant đã được cài đặt từ bản phân phối và bản binary đã được kiểm tra tính toàn vẹn trước khi sử dụng. Khi nâng cấp, hãy tải gói của phiên bản mới, xác minh checksum và chữ ký lại từ đầu, rồi cập nhật `ANT_HOME` đến thư mục cài đặt mới.
+Once the steps above are complete, Apache Ant has been installed from a distribution archive and the binary package has been verified for integrity before use. When upgrading, download the new version's package, verify the checksum and signature from scratch, and then update `ANT_HOME` to the new installation directory.

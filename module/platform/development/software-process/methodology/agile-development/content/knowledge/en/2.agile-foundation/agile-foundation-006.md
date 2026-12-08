@@ -1,398 +1,398 @@
-# Phân biệt thực hiện hoạt động Agile với thay đổi cách ra quyết định
+# Distinguishing Performing Agile Activities from Changing How Decisions Are Made
 
-Một nhóm có thể tổ chức Sprint Planning, Daily Scrum, Sprint Review và Retrospective đều đặn, duy trì bảng Kanban đẹp mắt, viết user story đúng mẫu, nhưng vẫn phát triển sản phẩm theo những quyết định đã được chốt cứng từ nhiều tháng trước. Khi người dùng phản hồi rằng một tính năng không giải quyết vấn đề, nhóm vẫn phải hoàn thành toàn bộ danh sách vì “đã cam kết trong kế hoạch”. Nhóm đó **đang thực hiện các hoạt động thường gắn với Agile**, nhưng chưa chắc đã **làm việc theo tư duy Agile**.
+A team can hold Sprint Planning, Daily Scrum, Sprint Review, and Retrospective regularly, maintain a neat Kanban board, and write user stories in the standard template, yet still build the product according to decisions locked down months earlier. When users report that a feature fails to solve their problem, the team still finishes the entire list because it was “committed in the plan.” That team is **performing activities commonly associated with Agile**, without necessarily **working with an Agile mindset**.
 
-Sự khác biệt quan trọng nằm ở câu hỏi: **Thông tin mới có thực sự thay đổi lựa chọn tiếp theo của nhóm hay không?** Một buổi họp, bảng công việc hoặc bản phát hành ngắn chỉ tạo ra giá trị Agile khi nó giúp những người có trách nhiệm nhìn rõ thực tế, cân nhắc đánh đổi và điều chỉnh hành động kịp thời.
+The critical difference lies in this question: **Does new information actually change the team's next choice?** A meeting, task board, or short release only produces Agile value when it helps accountable people see reality clearly, weigh trade-offs, and adjust actions in time.
 
-Trong nền tảng Agile, chủ đề này kết nối trực tiếp với các giá trị cộng tác, phần mềm hoạt động được, phản hồi sớm, giao sản phẩm tăng dần và cải tiến liên tục. Những thực hành như Scrum, Kanban và Extreme Programming (XP) là phương tiện hỗ trợ các giá trị ấy; bản thân việc áp dụng thực hành chưa chứng minh rằng cách ra quyết định đã thay đổi.
+In Agile Foundations, this topic connects directly to collaboration, working software, early feedback, incremental delivery, and continuous improvement. Practices such as Scrum, Kanban, and Extreme Programming (XP) are vehicles to support those values; adopting practices by itself does not prove that decision-making has changed.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **hoạt động**, **đầu ra**, **quyết định** và **kết quả** trong một chu trình phát triển phần mềm.
-2. Nhận ra dấu hiệu “Agile trên hình thức” và dấu hiệu một nhóm thực sự sử dụng phản hồi để điều chỉnh mục tiêu, ưu tiên, phạm vi và cách làm.
-3. Giải thích mỗi thực hành phổ biến của Scrum, Kanban và XP nên giúp đưa ra hoặc cải thiện quyết định nào.
-4. Thiết kế vòng phản hồi, quyền quyết định, tiêu chí đánh giá và cách ghi nhận thay đổi cho một tình huống thực tế.
-5. Đánh giá sự tiến bộ bằng giá trị mang lại, chất lượng và khả năng thích ứng, thay vì chỉ đếm số nghi thức đã thực hiện.
+1. Distinguish **activities**, **outputs**, **decisions**, and **outcomes** in a software development cycle.
+2. Recognize signs of “Agile in form only” versus signs of a team genuinely using feedback to adjust goals, priorities, scope, and ways of working.
+3. Explain which decisions each common Scrum, Kanban, and XP practice should enable or improve.
+4. Design feedback loops, decision rights, evaluation criteria, and change tracking for a practical scenario.
+5. Evaluate progress by delivered value, quality, and adaptability instead of merely counting ceremonies held.
 
-## 1. Hai lớp khác nhau của việc “làm Agile”
+## 1. Two Different Layers of “Doing Agile”
 
-**Hoạt động Agile** là hành vi quan sát được: họp ngắn mỗi ngày, chia công việc thành iteration, viết backlog, cập nhật trạng thái trên bảng, demo sản phẩm, tổ chức retrospective, viết kiểm thử tự động. Các hoạt động này tạo cơ hội phối hợp và học hỏi.
+**Agile activities** are observable behaviors: holding short daily meetings, splitting work into iterations, writing a backlog, updating board statuses, demoing software, running retrospectives, and writing automated tests. These activities create opportunities for coordination and learning.
 
-**Thay đổi cách ra quyết định** là thay đổi cơ chế lựa chọn công việc và hành động: ai có quyền quyết định, dựa trên bằng chứng nào, quyết định được kiểm tra khi nào, điều gì có thể thay đổi, và nhóm sẽ làm gì khi giả định ban đầu không còn đúng.
+**Changing how decisions are made** means changing the mechanism for choosing work and actions: who holds decision rights, what evidence informs decisions, when decisions are inspected, what can change, and what the team does when initial assumptions no longer hold.
 
-Hai lớp này liên quan chặt chẽ nhưng không đồng nhất:
+These two layers are closely related yet not identical:
 
-| Khía cạnh | Chỉ thực hiện hoạt động | Thực sự thay đổi cách ra quyết định |
+| Aspect | Merely Performing Activities | Truly Changing Decision-Making |
 |---|---|---|
-| Lập kế hoạch | Chia kế hoạch năm thành các Sprint và giữ nguyên toàn bộ danh sách | Xác định hướng đi, ưu tiên phần chưa chắc chắn, cập nhật kế hoạch khi có bằng chứng mới |
-| Daily Scrum | Mỗi người lần lượt báo cáo đã làm gì cho người quản lý | Các thành viên cùng đánh giá tiến độ hướng tới Sprint Goal, phối hợp và điều chỉnh kế hoạch trong ngày |
-| Sprint Review hoặc demo | Trình diễn những chức năng đã hoàn tất để “được ký duyệt” | Kiểm tra Increment với người liên quan; học điều gì có ích và điều chỉnh Product Backlog |
-| Backlog | Danh sách yêu cầu bất biến được gắn nhãn user story | Danh sách được làm rõ, sắp xếp lại hoặc loại bỏ theo mục tiêu và điều học được |
-| Kanban | Các thẻ di chuyển qua cột To do–Doing–Done | Dữ liệu về tồn đọng, tắc nghẽn và thời gian hoàn tất dẫn đến quyết định giới hạn việc đang làm, tháo gỡ vướng mắc |
-| Retrospective | Mọi người kể điều tốt, điều chưa tốt; lần sau lặp lại như cũ | Nhóm chọn một thay đổi có thể thử, có người theo dõi và có thời điểm kiểm chứng |
-| Đo lường | Báo cáo số story point, số ticket hoặc số buổi họp | Sử dụng chỉ số phù hợp để nhận biết giá trị, độ tin cậy, chất lượng và khả năng dự báo |
+| Planning | Splits an annual plan into Sprints and keeps the entire list fixed | Sets direction, prioritizes uncertain parts, and updates the plan when new evidence arrives |
+| Daily Scrum | Everyone takes turns reporting status to a manager | Team members jointly inspect progress toward the Sprint Goal, coordinate, and adapt the daily plan |
+| Sprint Review or demo | Demonstrates finished features to get “sign-off” | Inspects the Increment with stakeholders; learns what helps and adapts the Product Backlog |
+| Backlog | Immutable requirements list labeled as user stories | List is refined, reordered, or pruned based on goals and what is learned |
+| Kanban | Cards move across To Do–Doing–Done columns | Backlog, bottleneck, and completion-time data drive decisions to cap WIP and unblock work |
+| Retrospective | Everyone lists what went well and poorly; next cycle repeats the same | Team picks one testable improvement with an owner and a time to verify |
+| Measurement | Reports story points, ticket counts, or number of meetings | Uses appropriate metrics to inspect value, reliability, quality, and predictability |
 
-Một nhóm có thể **bắt đầu** bằng việc thiết lập hoạt động trước khi quen với lối tư duy mới. Điều đó bình thường. Vấn đề xuất hiện khi các hoạt động trở thành đích đến và nhóm không còn tự hỏi chúng giúp ra quyết định gì.
+A team may **start** by setting up activities before getting comfortable with the new mindset. That is normal. Trouble begins when activities become the goal itself and the team stops asking what decisions those activities help make.
 
-### 1.1. Hoạt động, đầu ra, quyết định, kết quả
+### 1.1. Activity, Output, Decision, Outcome
 
-Bốn khái niệm này rất dễ bị trộn lẫn:
+These four concepts are frequently mixed up:
 
-- **Hoạt động (activity):** điều nhóm làm, chẳng hạn phỏng vấn năm người dùng hoặc tổ chức Sprint Review.
-- **Đầu ra (output):** thứ nhóm tạo ra, chẳng hạn một bản Increment có thể sử dụng, năm user story hoặc mười ticket hoàn tất.
-- **Quyết định (decision):** lựa chọn được đưa ra dựa trên điều đã biết, chẳng hạn dừng phát triển tính năng A và thử cách giải quyết B.
-- **Kết quả (outcome):** thay đổi có ý nghĩa đối với người dùng, khách hàng hoặc hệ thống, chẳng hạn người dùng hoàn tất đăng ký nhanh hơn, ít lỗi nghiêm trọng hơn.
+- **Activity:** what the team does, such as interviewing five users or holding a Sprint Review.
+- **Output:** what the team produces, such as a usable Increment, five user stories, or ten completed tickets.
+- **Decision:** a choice made based on what is known, such as halting feature A and testing approach B.
+- **Outcome:** a meaningful change for users, customers, or the system, such as users completing signup faster or fewer critical incidents.
 
-Ví dụ: “Đã demo chức năng tìm kiếm” là một hoạt động; “đã phát hành bộ lọc mới” là đầu ra; “ưu tiên sửa độ chính xác kết quả trước khi thêm bộ lọc” là quyết định; “người dùng tìm thấy tài liệu cần thiết thường xuyên hơn” là kết quả. Một đầu ra có thể hoạt động đúng kỹ thuật mà vẫn chưa tạo ra kết quả mong muốn.
+For example: “Demoed the search feature” is an activity; “released new filters” is an output; “prioritized fixing result relevance before adding more filters” is a decision; “users find required documents more often” is an outcome. An output can work technically while still failing to generate the desired outcome.
 
-### 1.2. Vòng phản hồi là trung tâm
+### 1.2. Feedback Loops at the Center
 
-Agile sử dụng cách tiếp cận thực nghiệm: **minh bạch thông tin, kiểm tra thực tế, rồi thích ứng**. Không phải mọi quyết định đều cần thử nghiệm phức tạp; điều cốt lõi là các giả định quan trọng được đem ra đối chiếu với bằng chứng trong thời gian đủ ngắn.
+Agile uses an empirical approach: **make information transparent, inspect reality, then adapt**. Not every decision requires an elaborate experiment; the essence is testing key assumptions against evidence within a short enough window.
 
 ~~~mermaid
 flowchart LR
-    A["Mục tiêu và giả định"] --> B["Chọn bước nhỏ có thể kiểm chứng"]
-    B --> C["Xây dựng và đưa ra sử dụng"]
-    C --> D["Quan sát phản hồi, dữ liệu và rủi ro"]
-    D --> E{"Giả định còn phù hợp?"}
-    E -->|Có bằng chứng ủng hộ| F["Tiếp tục hoặc mở rộng"]
-    E -->|Có bằng chứng trái chiều| G["Đổi ưu tiên, giải pháp hoặc kế hoạch"]
-    E -->|Chưa đủ bằng chứng| H["Thiết kế bước kiểm chứng tiếp theo"]
+    A["Goals and assumptions"] --> B["Choose a small verifiable step"]
+    B --> C["Build and put into use"]
+    C --> D["Observe feedback, data, and risks"]
+    D --> E{"Does the assumption still hold?"}
+    E -->|Supporting evidence| F["Continue or expand"]
+    E -->|Contradicting evidence| G["Change priorities, solution, or plan"]
+    E -->|Insufficient evidence| H["Design the next validation step"]
     F --> A
     G --> A
     H --> B
 ~~~
 
-Vòng phản hồi có thể kéo dài vài giờ đối với một lỗi đang ảnh hưởng người dùng, vài ngày đối với luồng thao tác nhỏ hoặc vài tuần đối với giả thuyết sản phẩm lớn. **Sprint ngắn chưa chắc tạo phản hồi nhanh** nếu công việc chỉ được tích hợp, kiểm thử hoặc đưa đến người dùng sau nhiều tháng.
+A feedback loop can span a few hours for a live user-facing bug, a few days for a small interaction flow, or a few weeks for a major product hypothesis. **Short Sprints do not guarantee fast feedback** if work is only integrated, tested, or put in front of users months later.
 
-Một câu hỏi kiểm tra hữu ích là: *“Nếu kết quả quan sát được trái với giả định, quyết định cụ thể nào sẽ khác đi?”* Nếu câu trả lời luôn là “không có gì thay đổi vì lộ trình đã khóa”, vòng phản hồi hiện tại có thể chỉ mang tính nghi thức.
+A useful sanity-check question is: *“If observed results contradict our assumption, which specific decision will change?”* If the answer is always “nothing changes because the roadmap is locked,” the current feedback loop may be purely ceremonial.
 
-## 2. Sáu thay đổi cốt lõi trong cơ chế quyết định
+## 2. Six Core Shifts in Decision-Making Mechanics
 
-### 2.1. Từ bàn giao phạm vi cố định sang hướng đến mục tiêu
+### 2.1. From Delivering Fixed Scope to Focusing on Outcomes
 
-Trong cách quản lý chỉ xoay quanh đầu ra, thành công dễ bị hiểu là giao đủ các hạng mục ban đầu. Trong Agile, nhóm vẫn cần cam kết, nhưng cam kết nên gắn với **mục tiêu có ý nghĩa**, chất lượng và sự minh bạch về dự báo. Phạm vi chi tiết có thể là biến số điều chỉnh để phục vụ mục tiêu.
+In output-driven management, success is easily defined as shipping every item on the initial list. In Agile, teams still make commitments, but commitments should center on **meaningful goals**, quality, and transparent forecasting. Detailed scope can serve as an adjustable variable in service of the goal.
 
-Ví dụ, mục tiêu “giúp khách hàng tự hoàn thành thiết lập tài khoản” tốt hơn một danh sách rời rạc gồm “làm màn hình chào mừng, thêm ba biểu mẫu và tạo video hướng dẫn”. Nhóm có thể phát hiện một thông báo lỗi rõ ràng mang lại cải thiện lớn hơn cả video mới. Khi đó, điều chỉnh phạm vi là phản ứng hợp lý đối với thông tin mới.
+For instance, the goal “help customers complete account setup independently” is better than a disconnected checklist of “build welcome screen, add three forms, create tutorial video.” The team might discover that clear error messages yield bigger gains than a new video. Adjusting scope in response is a rational reaction to new information.
 
-Điều này **không có nghĩa** mục tiêu, ngân sách, ngày ra mắt hay nghĩa vụ pháp lý có thể đổi tùy hứng. Agile yêu cầu làm rõ các ràng buộc không thể thương lượng và phần nào còn có thể lựa chọn.
+This **does not mean** goals, budgets, launch dates, or legal obligations can change arbitrarily. Agile requires clarifying non-negotiable constraints versus what remains open to choice.
 
-### 2.2. Từ ý kiến cấp bậc sang bằng chứng và giả thuyết
+### 2.2. From Hierarchy Opinions to Evidence and Hypotheses
 
-Kinh nghiệm và nhận định của lãnh đạo vẫn có vai trò, nhưng cần được diễn đạt thành giả thuyết có thể kiểm tra:
+Leadership experience and judgment still matter, but they should be framed as testable hypotheses:
 
-> Chúng tôi tin rằng đơn giản hóa bước xác minh email sẽ giúp người dùng mới hoàn tất thiết lập nhiều hơn. Chúng tôi sẽ quan sát tỷ lệ hoàn tất trong bảy ngày sau đăng ký, đồng thời theo dõi lỗi bảo mật và tỷ lệ yêu cầu hỗ trợ.
+> We believe simplifying email verification will help more new users complete setup. We will observe seven-day post-signup completion rates while monitoring security errors and support ticket rates.
 
-Một giả thuyết tốt nói rõ **ai** gặp vấn đề, **thay đổi** nào được đề xuất, **tác động** mong đợi và **dấu hiệu** có thể xác nhận hoặc bác bỏ. Các chỉ số kiểm soát rủi ro (guardrail) giúp nhóm tránh cải thiện một con số bằng cách gây hại ở nơi khác.
+A strong hypothesis specifies **who** has the problem, what **change** is proposed, the expected **impact**, and the **signals** that confirm or refute it. Guardrail metrics prevent a team from improving one number by causing harm elsewhere.
 
-Không chỉ dữ liệu định lượng mới là bằng chứng: quan sát người dùng, phỏng vấn, phản ánh từ hỗ trợ khách hàng, lỗi sản xuất, khả năng tiếp cận và kiến thức kỹ thuật đều có giá trị. Cần xem xét giới hạn mẫu và bối cảnh, tránh kết luận nguyên nhân chỉ từ một biến động ngẫu nhiên.
+Quantitative data is not the only valid evidence: user observation, interviews, support reports, production defects, accessibility checks, and technical expertise all count. Consider sample limits and context to avoid attributing random fluctuations to causality.
 
-### 2.3. Từ quyết định lớn, muộn và khó đảo ngược sang quyết định nhỏ, sớm
+### 2.3. From Large, Late, Hard-to-Reverse Decisions to Small, Early Ones
 
-Nhóm không cần đợi giải xong toàn bộ bài toán mới bắt đầu. Khi rủi ro cho phép, hãy chọn bước nhỏ tạo ra thông tin hữu ích: một bản prototype, một lát cắt chức năng chạy xuyên suốt, một thử nghiệm có phạm vi giới hạn hoặc một cải tiến quy trình trong một tuần.
+Teams do not have to solve the entire problem before starting. Where risk allows, pick small steps that generate useful information: a prototype, an end-to-end functional slice, a narrowly scoped experiment, or a one-week process tweak.
 
-Chi phí thay đổi càng thấp, nhóm càng có cơ hội học và điều chỉnh. Các thực hành kỹ thuật như kiểm thử tự động, tích hợp liên tục, chia thay đổi nhỏ và triển khai an toàn hỗ trợ điều này. Nhưng với quyết định khó đảo ngược — ví dụ di chuyển dữ liệu nhạy cảm hoặc thay đổi hợp đồng — vẫn cần thẩm định, kiểm soát và phê duyệt thích hợp.
+The lower the cost of change, the more opportunities a team has to learn and adapt. Engineering practices such as automated testing, continuous integration, small batch changes, and safe deployment support this. Still, hard-to-reverse decisions—such as migrating sensitive data or altering contracts—require thorough review, controls, and appropriate approvals.
 
-### 2.4. Từ xin phép cho mọi bước sang quyền quyết định rõ ràng
+### 2.4. From Seeking Permission for Every Step to Clear Decision Rights
 
-Trao quyền không đồng nghĩa “ai cũng có thể quyết định mọi thứ”. Nhóm cần biết:
+Empowerment does not mean “anyone can decide anything.” A team needs to know:
 
-- **Ai chịu trách nhiệm về giá trị và thứ tự ưu tiên?** Trong Scrum, Product Owner chịu trách nhiệm tối đa hóa giá trị sản phẩm và quản lý Product Backlog hiệu quả.
-- **Ai chịu trách nhiệm tổ chức cách thực hiện công việc?** Trong Scrum, Developers tự quản lý kế hoạch và cách tạo Increment đạt Definition of Done.
-- **Ai cung cấp bằng chứng và ràng buộc?** Người dùng, các bên liên quan, chuyên gia vận hành, bảo mật, pháp lý hoặc kiến trúc có thể đưa ra thông tin quan trọng.
-- **Khi có xung đột, ai quyết định và theo tiêu chí nào?** Cần nói rõ trước khi xung đột xảy ra, thay vì để mọi quyết định phải chờ người có chức danh cao nhất.
+- **Who is accountable for value and priority order?** In Scrum, the Product Owner is accountable for maximizing product value and effective Product Backlog management.
+- **Who is accountable for organizing how work is done?** In Scrum, Developers manage their own Sprint plan and how to build an Increment meeting the Definition of Done.
+- **Who provides evidence and constraints?** Users, stakeholders, operations, security, legal, or architecture specialists supply essential input.
+- **When conflicts arise, who decides and by what criteria?** This should be clarified before conflict occurs rather than waiting on the highest title for every call.
 
-Một nhóm phối hợp tốt không nhất thiết phải đồng thuận tuyệt đối. Quyền quyết định rõ và trách nhiệm giải trình rõ giúp giảm thời gian chờ, đồng thời giữ được các ranh giới an toàn.
+Well-coordinated teams do not require unanimous consensus on everything. Clear decision rights and clear accountability cut wait times while preserving safety boundaries.
 
-### 2.5. Từ tối ưu mức bận rộn sang tối ưu dòng giá trị
+### 2.5. From Optimizing Busyness to Optimizing Value Flow
 
-“Mọi người đều có việc” không bảo đảm khách hàng nhận giá trị nhanh hơn. Khi nhóm bắt đầu quá nhiều việc cùng lúc, công việc nằm chờ, chuyển giao liên tục và khó hoàn tất. Cách nghĩ theo dòng giá trị khuyến khích nhóm nhìn toàn bộ quá trình từ nhu cầu đến kết quả, giới hạn công việc đang thực hiện (work in progress, WIP) khi phù hợp và chủ động tháo tắc nghẽn.
+“Everyone is busy” does not ensure customers receive value faster. When a team starts too many tasks at once, items wait in queues, handoffs multiply, and finishing stalls. Value-flow thinking encourages viewing the entire journey from need to outcome, limiting work in progress (WIP) when appropriate, and actively clearing bottlenecks.
 
-Quyết định có thể là: “Hôm nay hai thành viên cùng hoàn tất một ticket bị chặn kiểm thử; chưa bắt đầu thêm ticket mới”. Từ góc nhìn cá nhân, một người có thể đang “không bận hết công suất”; từ góc nhìn toàn hệ thống, lựa chọn đó giúp hoàn thành và nhận phản hồi sớm hơn.
+A decision might be: “Today two members pair to finish a ticket blocked in QA; nobody pulls a new ticket yet.” Locally, one person might seem “not at 100% individual utilization”; system-wide, that choice gets work done and feedback collected sooner.
 
-### 2.6. Từ rút kinh nghiệm cho có sang học tập có trách nhiệm
+### 2.6. From Pro-Forma Lessons Learned to Accountable Learning
 
-Retrospective chỉ có tác dụng khi nó tạo ra một thử nghiệm cải tiến cụ thể. Ví dụ: “Trong hai tuần tới, các yêu cầu thay đổi API phải có ví dụ dữ liệu vào/ra trước khi bắt đầu; theo dõi số lần làm lại vì hiểu sai hợp đồng”. Nhóm kiểm tra xem thử nghiệm có giúp ích không, rồi giữ, sửa hoặc bỏ nó.
+A Retrospective only works when it produces a concrete improvement experiment. For example: “For the next two weeks, API change requests must include sample request/response payloads before starting; we will track rework caused by contract misunderstandings.” The team checks whether the experiment helped, then keeps, refines, or drops it.
 
-Một thay đổi tốt cần có **người theo dõi, thời hạn kiểm tra và dấu hiệu thành công**. Không nhất thiết phải tạo thêm quy trình; đôi khi quyết định quan trọng nhất là loại bỏ một bước không còn tạo giá trị.
+A good change needs an **owner, a review timeframe, and a signal of success**. It does not require adding more process; sometimes the most valuable decision is removing a step that no longer adds value.
 
-## 3. Nhìn từng thực hành qua quyết định mà nó hỗ trợ
+## 3. Viewing Each Practice Through the Decisions It Supports
 
-Scrum, Kanban và XP giải quyết những khía cạnh khác nhau của công việc. Không có quy tắc “phải áp dụng đủ cả ba mới là Agile”. Điều cần hiểu là **mỗi thực hành giúp quan sát, phối hợp hoặc quyết định điều gì**.
+Scrum, Kanban, and XP address different facets of work. There is no rule saying “you must adopt all three to be Agile.” What matters is understanding **what each practice helps you observe, coordinate, or decide**.
 
-### 3.1. Scrum: các sự kiện phải tạo ra cơ hội kiểm tra và thích ứng
+### 3.1. Scrum: Events Must Create Opportunities to Inspect and Adapt
 
-| Thực hành | Dấu hiệu làm vì nghi thức | Quyết định hoặc điều chỉnh nên được hỗ trợ |
+| Practice | Sign of Ceremonial Compliance | Decision or Adjustment It Should Support |
 |---|---|---|
-| Product Goal và Product Backlog | Liệt kê tất cả yêu cầu đã được duyệt, không nêu mục đích | Làm rõ mục tiêu dài hạn của sản phẩm; sắp xếp lại các hạng mục dựa trên giá trị, rủi ro và điều mới học |
-| Sprint Planning | Lấp đầy Sprint theo năng lực ước lượng, không ai giải thích được mục tiêu | Chọn Sprint Goal có ý nghĩa; Developers dự báo công việc có thể làm và lập kế hoạch thực hiện |
-| Daily Scrum | Báo cáo từng cá nhân cho người giám sát, không xử lý vướng mắc | Developers kiểm tra tiến độ hướng tới Sprint Goal và thích ứng Sprint Backlog, thống nhất cách phối hợp ngay |
-| Sprint Review | Demo một chiều, nhận lời khen rồi chuyển sang Sprint mới | Scrum Team và stakeholders kiểm tra kết quả Sprint, môi trường sử dụng và các lựa chọn tiếp theo; Product Backlog có thể được điều chỉnh |
-| Sprint Retrospective | Lặp lại danh sách “cần giao tiếp tốt hơn” qua nhiều Sprint | Chọn cải tiến cụ thể để tăng chất lượng và hiệu quả, kiểm tra tác động ở Sprint sau |
-| Definition of Done | Nhãn “Done” nghĩa là lập trình viên hoàn thành phần code của mình | Cùng hiểu thế nào là Increment đạt chất lượng; phát hiện sớm công việc chưa thật sự hoàn tất |
+| Product Goal and Product Backlog | Lists all approved requests with no stated purpose | Clarifies long-term product direction; reorders items based on value, risk, and new learning |
+| Sprint Planning | Fills the Sprint to estimated capacity, yet no one can explain the goal | Selects a meaningful Sprint Goal; Developers forecast achievable work and plan execution |
+| Daily Scrum | Individual status reports to a supervisor, leaving blockers unaddressed | Developers inspect progress toward the Sprint Goal, adapt the Sprint Backlog, and align daily coordination |
+| Sprint Review | One-way demo to collect praise and move to the next Sprint | Scrum Team and stakeholders inspect Sprint outcomes, usage context, and next options; Product Backlog may be adapted |
+| Sprint Retrospective | Repeats “we need better communication” Sprint after Sprint | Selects concrete improvements to boost quality and effectiveness, checking impact in the next Sprint |
+| Definition of Done | “Done” simply means the developer finished writing their code | Shared understanding of an Increment meeting quality standards; catches unfinished work early |
 
-**Lưu ý quan trọng:** Trong Scrum, Sprint Goal tạo ra sự tập trung và linh hoạt về cách đạt mục tiêu. Nếu học được điều mới trong Sprint, phạm vi có thể được làm rõ hoặc thương lượng lại với Product Owner mà không làm mất Sprint Goal. Không được âm thầm hạ tiêu chuẩn Definition of Done để “đạt cam kết”. Sprint Review cũng không phải một cổng phê duyệt bắt buộc để phát hành sản phẩm.
+**Important note:** In Scrum, the Sprint Goal creates focus alongside flexibility in how to achieve it. If new insight emerges during a Sprint, scope can be clarified or renegotiated with the Product Owner without losing the Sprint Goal. Never quietly lower the Definition of Done just to “meet a commitment.” Nor is the Sprint Review a mandatory approval gate blocking product releases.
 
-**Một cuộc Daily Scrum chuyển đổi quyết định ra sao?**
+**How does a Daily Scrum change decisions?**
 
-Giả sử Sprint Goal là “người dùng có thể đặt lại mật khẩu thành công”. Sáng thứ Ba, API gửi email có nguy cơ trễ hai ngày.
+Suppose the Sprint Goal is “users can reset their password successfully.” Tuesday morning, the email-sending API risks a two-day delay.
 
-- Nếu chỉ báo cáo trạng thái: từng người nói mình đã hoàn thành bao nhiêu phần trăm; nhóm tiếp tục làm việc riêng lẻ.
-- Nếu quyết định theo Agile: Developers cùng đánh giá nguy cơ đối với Sprint Goal, hỗ trợ kiểm tra API, chuyển sang một phương án tích hợp khả thi hoặc điều chỉnh Sprint Backlog. Khi cần thay đổi phạm vi, trao đổi với Product Owner.
+- If merely reporting status: each person states a percentage complete and returns to working in isolation.
+- If deciding in an Agile way: Developers jointly assess the risk to the Sprint Goal, assist with testing the API, switch to a viable integration fallback, or adjust the Sprint Backlog. When scope needs adjustment, they confer with the Product Owner.
 
-Sự khác biệt nằm ở **quyết định được đưa ra sau khi nhìn thấy vấn đề**, không nằm ở việc cuộc họp kéo dài 10 hay 15 phút.
+The difference lies in the **decisions made after spotting the issue**, not whether the meeting lasted 10 or 15 minutes.
 
-### 3.2. Kanban: chính sách dòng công việc phải ảnh hưởng hành vi
+### 3.2. Kanban: Flow Policies Must Influence Behavior
 
-Một bảng cột không tự động làm giảm thời gian giao hàng. Hệ thống Kanban hữu ích khi nhóm **hiển thị công việc, quản lý các hạng mục đang thực hiện và cải thiện dòng chảy một cách chủ động**, với các chính sách minh bạch.
+A column board does not automatically cut delivery time. A Kanban system helps when the team **visualizes work, actively manages work in progress, and improves flow** with explicit policies.
 
-Ví dụ một nhóm xử lý lỗi sản phẩm có chính sách:
+For example, a bug-triage team has these policies:
 
-1. Cột “Đang xử lý” tối đa ba mục.
-2. Nếu đã chạm giới hạn WIP, ưu tiên giúp hoàn tất hoặc tháo chặn mục đang làm trước khi nhận việc mới.
-3. Mục bị chặn phải thể hiện lý do và người hỗ trợ, không được che trong cột “Đang xử lý”.
-4. Hằng tuần kiểm tra tuổi của công việc đang làm, thời gian hoàn tất và các nhóm nguyên nhân gây chờ.
+1. “In Progress” column has a maximum of three items.
+2. When at the WIP limit, prioritize finishing or unblocking active items before pulling new work.
+3. Blocked items must display the blocker reason and helper rather than hiding silently in “In Progress.”
+4. Weekly review of work item age, completion time, and recurring wait causes.
 
-Các chính sách này dẫn đến những quyết định cụ thể: **có kéo việc mới không, hỗ trợ mục nào trước, tháo chặn ở đâu, thay đổi giới hạn WIP hay cách phối hợp khi nào**. Không nên xem giới hạn WIP là con số thần kỳ; cần thử, quan sát và điều chỉnh theo hệ thống thực tế.
+These policies drive concrete decisions: **whether to pull new work, which item to help first, where to unblock, and when to adjust WIP limits or collaboration**. Do not treat WIP limits as magic numbers; test, observe, and tune them to the actual system.
 
-Một vài chỉ số dòng công việc thường gặp:
+Common flow metrics include:
 
-| Chỉ số | Cách hiểu thực dụng | Câu hỏi để ra quyết định |
+| Metric | Pragmatic Meaning | Decision Question |
 |---|---|---|
-| WIP | Số mục đã bắt đầu nhưng chưa hoàn thành | Nhóm có đang mở quá nhiều việc khiến hoàn tất chậm không? |
-| Work item age | Thời gian một mục đang mở đã tồn tại tới thời điểm quan sát | Mục nào cần được giúp hoặc tháo chặn ngay? |
-| Cycle time | Thời gian từ khi bắt đầu xử lý đến khi hoàn tất, theo ranh giới được thống nhất | Công việc mất bao lâu để đi qua hệ thống? Vì sao có nhóm mục quá chậm? |
-| Throughput | Số mục hoàn thành trong một khoảng thời gian | Nhóm có thể dự báo khả năng hoàn tất ra sao với loại công việc tương tự? |
-| Lead time | Thời gian từ mốc yêu cầu được ghi nhận/chấp nhận đến khi được giao, theo định nghĩa đã thống nhất | Khách hàng thực tế phải chờ bao lâu? Đoạn chờ nào cần cải thiện? |
+| WIP | Number of items started but not yet finished | Are we opening too much work and slowing completion? |
+| Work item age | How long an open item has been in progress up to now | Which item needs help or unblocking immediately? |
+| Cycle time | Time from starting work to completion per agreed boundaries | How long does work take to pass through the system? Why are some groups of items slow? |
+| Throughput | Number of items completed in a period | How can we forecast completion capacity for similar work? |
+| Lead time | Time from when a request is logged/accepted until delivered per agreed definition | How long do customers actually wait? Which queue needs improvement? |
 
-Phải thống nhất rõ điểm bắt đầu/kết thúc của từng phép đo. Không dùng số ticket hoàn thành làm thước đo năng suất cá nhân khi ticket có độ lớn và độ phức tạp khác nhau. Nếu tối ưu chỉ số khiến mọi người chia ticket giả tạo hoặc giấu việc bị chặn, cách đo đang tạo hành vi sai.
+Start and end boundaries for each metric must be clearly agreed upon. Never use closed ticket counts to measure individual productivity when tickets vary in size and complexity. If optimizing a metric pushes people to artificially split tickets or hide blocked items, the measurement is driving the wrong behavior.
 
-### 3.3. XP: năng lực kỹ thuật làm quyết định thích ứng khả thi
+### 3.3. XP: Engineering Capability Makes Adaptive Decisions Feasible
 
-Nhóm có thể đồng ý đổi ưu tiên sau phản hồi nhưng vẫn không thể thay đổi an toàn vì code khó kiểm thử, build lâu, tích hợp muộn hoặc triển khai rủi ro. Các thực hành XP như phát triển hướng kiểm thử (TDD), lập trình cặp khi phù hợp, refactoring, tích hợp liên tục, thiết kế đơn giản và phát hành nhỏ giúp giảm chi phí nhận phản hồi và chi phí sửa quyết định.
+A team might agree to reprioritize after feedback yet still be unable to change safely because code is hard to test, builds take too long, integration happens late, or deployments are risky. XP practices like test-driven development (TDD), pair programming when appropriate, refactoring, continuous integration, simple design, and small releases lower both feedback cost and the cost of reversing decisions.
 
-Ví dụ, trước kia một thay đổi quy tắc tính phí phải kiểm thử thủ công nhiều ngày nên nhóm tránh điều chỉnh. Sau khi bổ sung các kiểm thử hồi quy có ý nghĩa và pipeline ổn định, nhóm có thể thử một thay đổi phạm vi nhỏ, phát hiện lỗi sớm và đưa ra quyết định tiếp tục hoặc quay lại dựa trên kết quả. **Kỹ thuật tốt không tự chọn được điều có giá trị**, nhưng giúp nhóm thay đổi hướng đi mà vẫn kiểm soát chất lượng.
+For instance, previously a fee-rule change required days of manual testing, so the team avoided touching it. After adding meaningful regression tests and a reliable pipeline, the team can test a small-scope change, catch issues early, and decide whether to proceed or roll back based on results. **Good engineering cannot by itself pick what is valuable**, but it enables teams to change direction while keeping quality under control.
 
-## 4. Khi phản hồi đến, quyết định nào thực sự đổi?
+## 4. When Feedback Arrives, Which Decisions Actually Change?
 
-Để đánh giá một hoạt động Agile, hãy truy ngược từ hành động đến quyết định:
+To evaluate an Agile activity, trace backward from action to decision:
 
-| Câu hỏi kiểm tra | Minh chứng có thể quan sát |
+| Check Question | Observable Evidence |
 |---|---|
-| Nhóm muốn học hoặc giải quyết điều gì? | Mục tiêu Sprint, vấn đề người dùng, rủi ro hoặc giả thuyết được diễn đạt rõ |
-| Tín hiệu nào được thu thập? | Phản hồi người dùng, Increment chạy được, dữ liệu dòng công việc, lỗi hoặc quan sát có bối cảnh |
-| Ai có quyền quyết định và ai cần được tham vấn? | Vai trò, trách nhiệm và ranh giới được làm rõ trước khi lựa chọn |
-| Nhóm đã cân nhắc những lựa chọn nào? | Tiếp tục, dừng, ưu tiên lại, giảm phạm vi, thay giải pháp, hỗ trợ gỡ chặn hoặc thử nghiệm thêm |
-| Điều gì thay đổi sau cuộc họp hoặc lần kiểm tra? | Backlog được điều chỉnh, kế hoạch làm việc đổi, một thử nghiệm mới được chọn, hay một giả định được xác nhận rõ |
-| Khi nào nhóm biết quyết định đó hiệu quả? | Mốc kiểm tra tiếp theo và tín hiệu kết quả/chất lượng đã thống nhất |
+| What does the team want to learn or solve? | Clearly articulated Sprint Goal, user problem, risk, or hypothesis |
+| Which signals were collected? | User feedback, working Increment, flow data, bugs, or contextual observations |
+| Who holds decision rights and who must be consulted? | Roles, accountabilities, and boundaries clarified before choosing |
+| Which options did the team weigh? | Continue, stop, reprioritize, trim scope, change solution, help unblock, or test further |
+| What changed after the meeting or inspection? | Backlog adjusted, work plan changed, a new experiment picked, or an assumption clearly confirmed |
+| When will the team know if the decision worked? | Agreed next check-in point and outcome/quality signals |
 
-Nếu không có thay đổi, cũng **không mặc nhiên là thất bại**: có thể bằng chứng mới cho thấy hướng hiện tại vẫn đúng. Quan trọng là nhóm đã kiểm tra lựa chọn một cách có chủ đích, hiểu mức độ chắc chắn và biết điều gì sẽ khiến mình đổi hướng.
+No change occurring is **not automatically a failure**: new evidence may confirm the current direction remains sound. What matters is that the team intentionally tested the option, understands its confidence level, and knows what would trigger a pivot.
 
-### 4.1. Mẫu quyết định ngắn gọn
+### 4.1. Concise Decision Template
 
-Nhóm có thể ghi lại quyết định quan trọng ngay trong backlog, tài liệu sản phẩm hoặc nhật ký quyết định:
+Teams can record key decisions right inside the backlog, product docs, or a decision log:
 
 ~~~text
-VẤN ĐỀ / MỤC TIÊU: Người dùng mới bỏ dở bước xác minh tài khoản.
-GIẢ ĐỊNH: Thông báo lỗi quá khó hiểu là một nguyên nhân chính.
-BẰNG CHỨNG HIỆN CÓ: Phản hồi hỗ trợ, quan sát 6 phiên dùng thử,
-                      log lỗi và hành trình hoàn tất đăng ký.
-LỰA CHỌN: (A) Viết lại thông báo và đường dẫn xử lý lỗi;
-          (B) Làm lại toàn bộ luồng xác minh.
-QUYẾT ĐỊNH: Thử A trước cho nhóm người dùng giới hạn.
-NGƯỜI CHỊU TRÁCH NHIỆM: Product Owner quyết định ưu tiên;
-                        Developers chọn phương án triển khai an toàn.
-RÀNG BUỘC: Không giảm yêu cầu bảo mật hoặc lưu dữ liệu nhạy cảm trái phép.
-TÍN HIỆU KIỂM CHỨNG: Tỷ lệ hoàn tất, lỗi xác minh,
-                     số yêu cầu hỗ trợ liên quan.
-THỜI ĐIỂM XEM LẠI: Sau khi đủ dữ liệu quan sát phù hợp.
-NẾU KẾT QUẢ KHÔNG ĐẠT: Phỏng vấn sâu hơn và cân nhắc phương án B.
+PROBLEM / GOAL: New users drop off during the account verification step.
+ASSUMPTION: Confusing error messages are a primary cause.
+CURRENT EVIDENCE: Support feedback, observation of 6 test sessions,
+                  error logs, and signup completion funnel.
+OPTIONS: (A) Rewrite error messages and recovery links;
+         (B) Rebuild the entire verification flow.
+DECISION: Test Option A first with a limited user group.
+OWNERSHIP: Product Owner decides priority;
+           Developers choose a safe implementation approach.
+CONSTRAINTS: Do not weaken security requirements or store sensitive data improperly.
+VALIDATION SIGNALS: Completion rate, verification errors,
+                    related support ticket volume.
+REVIEW TIMING: Once sufficient observational data is collected.
+IF UNSUCCESSFUL: Conduct deeper interviews and consider Option B.
 ~~~
 
-Với quyết định thường ngày, không cần biểu mẫu dài như trên; chỉ cần mục tiêu, lý do, người chịu trách nhiệm và thời điểm xem lại đủ rõ. Quyết định có ảnh hưởng lớn cần ghi chi tiết hơn để thuận tiện kiểm tra và giải trình.
+For routine daily decisions, a full template is unnecessary; clear goal, rationale, owner, and review timing suffice. High-impact decisions warrant fuller records for easier inspection and accountability.
 
-## 5. Tình huống xuyên suốt: cải thiện quá trình kích hoạt tài khoản
+## 5. End-to-End Scenario: Improving Account Activation
 
-> **Tình huống giả định để học tập.** Những con số dưới đây chỉ nhằm minh họa cách sử dụng bằng chứng, không phải kết quả nghiên cứu hay tiêu chuẩn chung cho sản phẩm.
+> **Hypothetical learning scenario.** The numbers below only illustrate how to use evidence, not research findings or universal product benchmarks.
 
-Một nhóm phát triển nền tảng SaaS có 1.000 lượt đăng ký mới trong giai đoạn quan sát ban đầu; khoảng **38%** hoàn tất bước cấu hình đầu tiên trong vòng bảy ngày. Bộ phận kinh doanh yêu cầu xây dựng 12 tính năng onboarding trong quý. Kỹ sư đề xuất chia danh sách đó thành sáu Sprint và phát hành cuối quý.
+A team building a SaaS platform observes 1,000 new signups in an initial observation period; roughly **38%** complete initial setup within seven days. Business leadership requests building 12 onboarding features this quarter. Engineering proposes splitting that list across six Sprints and releasing at quarter end.
 
-### Cách A: có hoạt động Agile nhưng quyết định vẫn cố định
+### Approach A: Agile Activities with Fixed Decisions
 
-- Nhóm tạo đủ 12 user story lớn từ danh sách yêu cầu đã được chấp thuận.
-- Mỗi hai tuần tổ chức planning, daily, review và retrospective.
-- Review chủ yếu trình diễn số story đã xong; phản hồi “người dùng không hiểu hướng dẫn” được ghi thành việc để quý sau.
-- Khi một biểu mẫu mới không đem lại chuyển biến, nhóm vẫn phát triển năm biểu mẫu còn lại vì kế hoạch quý đã cam kết.
-- Báo cáo tập trung vào “đã hoàn thành 10/12 tính năng” và “velocity không giảm”.
+- The team creates all 12 large user stories from the approved request list.
+- Every two weeks they hold planning, daily, review, and retrospective.
+- Reviews mostly demo completed stories; feedback that “users don't understand the instructions” gets logged for next quarter.
+- When one new form produces no improvement, the team still builds the remaining five forms because the quarterly plan was committed.
+- Reports highlight “10/12 features completed” and “velocity stayed steady.”
 
-Vấn đề không phải nhóm đã chọn Scrum, mà là **bằng chứng không ảnh hưởng đến thứ tự ưu tiên hoặc cách giải quyết vấn đề**. Hoàn thành kế hoạch có thể tạo nhiều đầu ra nhưng không cho biết tỷ lệ kích hoạt có cải thiện hay không.
+The issue is not choosing Scrum, but that **evidence does not influence priority order or how the problem is solved**. Completing a plan can yield high output without showing whether activation improved.
 
-### Cách B: dùng hoạt động để thay đổi quyết định
+### Approach B: Using Activities to Change Decisions
 
-**Bước 1 — Xác định mục tiêu và vùng linh hoạt.** Product Owner và stakeholders thống nhất muốn tăng tỷ lệ hoàn tất cấu hình trong bảy ngày từ mức quan sát ban đầu 38% lên mức mục tiêu phù hợp; lấy **50%** làm mục tiêu minh họa cho giai đoạn này. Ngân sách, an toàn dữ liệu và thời điểm đánh giá vẫn là ràng buộc. Danh sách 12 ý tưởng được xem là các phương án có thể thay đổi, không phải 12 đầu ra bắt buộc bất kể hiệu quả.
+**Step 1 — Define the goal and flexible zone.** The Product Owner and stakeholders agree to raise seven-day setup completion from the observed 38% baseline to an appropriate target, using **50%** as an illustrative goal for this phase. Budget, data safety, and review dates remain constraints. The list of 12 ideas is treated as changeable options rather than 12 mandatory outputs regardless of effect.
 
-**Bước 2 — Thu thập bằng chứng trước khi chọn giải pháp lớn.** Nhóm xem hành trình người dùng, kiểm tra các lỗi kỹ thuật, trao đổi với bộ phận hỗ trợ và quan sát một số phiên sử dụng. Nhóm phát hiện nhiều người không hiểu vì sao phải nhập thông tin cấu hình ở bước thứ hai. Đây là **giả thuyết cần kiểm tra**, chưa đủ để khẳng định nguyên nhân duy nhất.
+**Step 2 — Gather evidence before picking a big solution.** The team examines user journeys, checks technical errors, talks with support, and observes several user sessions. They discover many users do not understand why setup information is required in step two. This is a **hypothesis to test**, not yet sufficient proof of a single root cause.
 
-**Bước 3 — Giao một lát cắt nhỏ.** Sprint Goal tập trung vào việc giúp người dùng hiểu và hoàn tất bước cấu hình. Nhóm chọn cách đơn giản hóa hướng dẫn và hiển thị lỗi ngay tại trường nhập. Developers chia công việc, bổ sung kiểm thử cần thiết và hoàn tất Increment theo Definition of Done.
+**Step 3 — Deliver a small slice.** The Sprint Goal focuses on helping users understand and finish the setup step. The team simplifies instructions and surfaces inline field validation errors. Developers break down the work, add necessary tests, and finish an Increment meeting the Definition of Done.
 
-**Bước 4 — Kiểm tra và ra quyết định.** Nhóm phát hành có kiểm soát, quan sát dữ liệu theo cùng định nghĩa chỉ số và xem phản hồi định tính. Giả sử giai đoạn sau cho thấy tỷ lệ hoàn tất tăng từ 38% lên **43%**, trong khi lỗi và yêu cầu hỗ trợ không tăng đáng kể. Nhóm ghi nhận tín hiệu tích cực, nhưng kiểm tra lượng mẫu, khác biệt nhóm người dùng và thay đổi bên ngoài trước khi kết luận đây là tác động nhân quả của tính năng.
+**Step 4 — Inspect and decide.** The team conducts a controlled rollout, observes data under the same metric definitions, and reviews qualitative feedback. Suppose the next period shows completion rising from 38% to **43%**, without meaningful spikes in errors or support requests. The team notes a positive signal while checking sample size, user cohort differences, and external factors before concluding causality.
 
-**Bước 5 — Điều chỉnh kế hoạch.** Trong Sprint Review, nhóm thảo luận cùng stakeholders. Thay vì tiếp tục ngay mọi màn hình dự kiến, Product Owner ưu tiên giải quyết phần người dùng vẫn mắc ở bước xác minh. Một ý tưởng làm video dài được lùi lại; một thử nghiệm hướng dẫn ngắn được đưa lên trước. Sprint Retrospective đồng thời phát hiện chu kỳ chờ môi trường kiểm thử quá lâu và chọn cải tiến pipeline.
+**Step 5 — Adapt the plan.** In the Sprint Review, the team discusses findings with stakeholders. Instead of immediately building all remaining planned screens, the Product Owner prioritizes fixing where users still stall on verification. A long video idea is deferred; a short inline-guidance experiment moves up. Meanwhile, the Sprint Retrospective flags long wait times for QA environments and chooses a pipeline improvement.
 
-**Bước 6 — Tiếp tục học.** Nhóm theo dõi lại tỷ lệ kích hoạt, chất lượng và phản hồi sau mỗi thay đổi. Khi đạt mục tiêu hoặc phát hiện vấn đề có giá trị hơn, nhóm ra quyết định tiếp theo dựa trên bằng chứng và ưu tiên hiện tại, thay vì mặc định tiếp tục danh sách cũ.
+**Step 6 — Keep learning.** The team tracks activation, quality, and feedback after every change. When the goal is met or a higher-value problem emerges, the team bases its next decision on current evidence and priorities rather than defaulting back to the old list.
 
-| Thành phần | Cách A | Cách B |
+| Element | Approach A | Approach B |
 |---|---|---|
-| Thứ được bảo vệ | Danh sách 12 tính năng | Mục tiêu cải thiện trải nghiệm trong ràng buộc đã thống nhất |
-| Phản hồi người dùng | Chỉ để ghi nhận | Để điều chỉnh giả thuyết, ưu tiên và phạm vi |
-| Sprint Review | Báo cáo phần trăm hoàn tất | Kiểm tra Increment, kết quả và chọn bước tiếp theo |
-| Thành công | Số tính năng đã giao | Kết quả sử dụng, chất lượng và điều nhóm đã học |
-| Trách nhiệm | “Làm đúng những gì được giao” | Minh bạch về quyết định, dự báo, giá trị và rủi ro |
+| What is protected | List of 12 features | Goal of improving experience within agreed constraints |
+| User feedback | Logged only | Used to adjust hypotheses, priorities, and scope |
+| Sprint Review | Reports percentage completed | Inspects Increment, outcomes, and chooses next steps |
+| Success | Number of features shipped | Usage outcomes, quality, and what the team learned |
+| Accountability | “Built exactly what was assigned” | Transparency over decisions, forecasts, value, and risks |
 
-Đây không phải lời khuyên bỏ hết lập kế hoạch dài hạn. Nhóm vẫn cần định hướng, kinh phí, phối hợp liên phòng ban và quản lý phụ thuộc. Khác biệt là kế hoạch được xem như **dự báo có thể điều chỉnh khi thực tế thay đổi**, cùng với cơ chế công khai ai được điều chỉnh điều gì.
+This is not advice to abandon long-term planning. Teams still need direction, funding, cross-department coordination, and dependency management. The difference is treating the plan as a **forecast adjustable as reality evolves**, backed by transparent authority over who adjusts what.
 
-## 6. Bốn tình huống dễ nhầm lẫn
+## 6. Four Easily Confused Situations
 
-### Tình huống 1: “Chúng tôi có Sprint hai tuần, vậy đã thích ứng nhanh”
+### Situation 1: “We have two-week Sprints, so we are already adaptive”
 
-Không đủ. Nếu mỗi Sprint chỉ hoàn tất một phần code, còn kiểm thử tích hợp và phát hành dồn vào cuối quý, người dùng chưa thể phản hồi sớm. Nhóm có thể cần chia công việc thành lát cắt chạy xuyên suốt, tích hợp thường xuyên, cải thiện Definition of Done và tìm cách kiểm chứng giá trị sớm hơn.
+Not sufficient. If each Sprint only completes partial code while integration testing and releases wait until quarter end, users still cannot give early feedback. The team may need vertical slices, frequent integration, a stronger Definition of Done, and ways to validate value sooner.
 
-**Câu hỏi quyết định:** Mỗi Sprint tạo ra được thông tin thực tế nào giúp chọn việc tiếp theo?
+**Decision question:** What concrete real-world insight does each Sprint produce to guide what comes next?
 
-### Tình huống 2: “Stakeholder đổi ý liên tục nên nhóm phải nhận mọi yêu cầu”
+### Situation 2: “Stakeholders keep changing their minds, so the team must accept every request”
 
-Phản hồi mới đáng xem xét, nhưng Agile không có nghĩa thay đổi tùy tiện hoặc bỏ qua tập trung. Product Owner cần cân nhắc giá trị, chi phí, rủi ro và mục tiêu sản phẩm. Trong Sprint, Scrum Team giữ Sprint Goal làm điểm định hướng; nếu phát sinh yêu cầu, nhóm đánh giá ảnh hưởng và thương lượng phạm vi một cách minh bạch.
+Fresh feedback deserves consideration, yet Agile does not mean arbitrary churn or losing focus. The Product Owner must weigh value, cost, risk, and product goals. During a Sprint, the Scrum Team uses the Sprint Goal as its anchor; if new requests arise, impact is assessed and scope negotiated transparently.
 
-**Câu hỏi quyết định:** Thông tin mới có đủ quan trọng để đổi ưu tiên ngay, hay nên đưa vào vòng đánh giá kế tiếp?
+**Decision question:** Is the new information important enough to reprioritize now, or should it wait for the next review cycle?
 
-### Tình huống 3: “Đã retrospective, ai cũng đồng ý cần giao tiếp tốt hơn”
+### Situation 3: “We held a retrospective and everyone agreed we need better communication”
 
-Một mong muốn chung chưa phải thay đổi có thể kiểm chứng. Hãy thử quy tắc cụ thể, chẳng hạn trước khi bắt đầu thay đổi API phải có ví dụ request/response được hai bên thống nhất; sau hai tuần xem số lần sửa lại do hiểu nhầm có giảm không.
+A general wish is not yet a testable change. Try a concrete rule, such as requiring mutually agreed request/response examples before starting an API change; after two weeks, check whether rework from misunderstandings decreased.
 
-**Câu hỏi quyết định:** Nhóm sẽ làm điều gì khác từ ngày mai, ai kiểm tra và khi nào?
+**Decision question:** What will the team do differently starting tomorrow, who will check it, and when?
 
-### Tình huống 4: “Velocity tăng, nghĩa là nhóm Agile hơn”
+### Situation 4: “Velocity went up, so the team is more Agile”
 
-Velocity trong Scrum (nếu nhóm dùng) là một công cụ lập kế hoạch nội bộ dựa trên cách nhóm ước lượng, không phải thước đo giá trị tuyệt đối và càng không thích hợp để xếp hạng nhiều nhóm. Tăng điểm có thể chỉ phản ánh thay đổi cách ước lượng hoặc cách chia việc.
+Velocity in Scrum (if used) is an internal planning aid based on a team's own estimation habits, not an absolute measure of value and certainly unsuitable for ranking teams. Rising points might just reflect estimation drift or smaller task splits.
 
-**Câu hỏi quyết định:** Người dùng nhận giá trị sớm và đều hơn không? Sự cố, thời gian chờ và khả năng dự báo có cải thiện không?
+**Decision question:** Are users getting value earlier and more steadily? Have incidents, wait times, and predictability improved?
 
-## 7. Đo lường sự thay đổi theo nhiều góc nhìn
+## 7. Measuring Change from Multiple Perspectives
 
-Một nhóm có thể “qua mặt” bất kỳ chỉ số đơn lẻ nào nếu chỉ tối ưu con số đó. Cần chọn một tập nhỏ chỉ số gắn với mục tiêu, có định nghĩa rõ và được diễn giải trong bối cảnh.
+A team can game any single metric if it optimizes only that number. Select a small set of metrics tied to goals, clearly defined, and interpreted in context.
 
-| Góc nhìn | Ví dụ tín hiệu | Cách sử dụng hợp lý |
+| Perspective | Example Signals | Sensible Usage |
 |---|---|---|
-| Kết quả người dùng / kinh doanh | Tỷ lệ hoàn tất tác vụ, thời gian đạt giá trị đầu tiên, tỷ lệ lỗi thao tác, khả năng sử dụng | Kiểm tra giả thuyết về giá trị, ưu tiên vấn đề thực sự |
-| Dòng công việc | Lead time, cycle time, WIP, work item age, throughput | Nhận diện chờ đợi, tắc nghẽn và cải thiện dự báo |
-| Chất lượng và độ tin cậy | Lỗi lọt ra sản xuất, thời gian khôi phục, kết quả kiểm thử, sự cố sau thay đổi | Tránh giao nhanh bằng cách tích lũy lỗi hoặc rủi ro |
-| Học tập và thích ứng | Số giả thuyết quan trọng được kiểm tra, thời gian từ phản hồi đến quyết định, cải tiến đã được kiểm chứng | Xem vòng phản hồi có vận hành hay chỉ lặp nghi thức |
-| Sức bền của nhóm | Tình trạng làm thêm kéo dài, gánh nặng chuyển ngữ cảnh, phản hồi về khả năng phối hợp | Xem tốc độ hiện tại có bền vững hay gây kiệt sức |
+| User / business outcomes | Task completion rate, time to first value, user error rate, usability | Validate value hypotheses, prioritize real problems |
+| Workflow | Lead time, cycle time, WIP, work item age, throughput | Spot waiting, bottlenecks, and improve forecasting |
+| Quality and reliability | Escaped production bugs, recovery time, test results, post-change incidents | Avoid shipping fast by accumulating defects or risk |
+| Learning and adaptation | Key hypotheses tested, time from feedback to decision, verified improvements | Check whether feedback loops operate or merely repeat rituals |
+| Team sustainability | Chronic overtime, context-switching load, collaboration feedback | Check whether current pace is sustainable or causing burnout |
 
-Một phép đo không chỉ cần **đếm**, mà còn phải dẫn đến **hành động**. Chẳng hạn cycle time tăng có thể do loại việc khó hơn chứ không nhất thiết do hiệu suất đi xuống. Nhóm nên phân nhóm công việc, xem dữ liệu phân bố và tìm nguyên nhân trước khi áp chính sách mới.
+Measurement must not stop at **counting**; it must lead to **action**. For example, rising cycle time could stem from harder work types rather than declining performance. Teams should segment work types, inspect distributions, and find root causes before imposing new rules.
 
-Tránh các cách sử dụng sai: so năng suất cá nhân bằng story point, thưởng theo số ticket đóng, yêu cầu mọi Sprint phải tăng velocity, hoặc chỉ lấy dữ liệu thuận lợi để chứng minh một quyết định đã đúng. Khi chỉ số trở thành mục tiêu đối phó, nó mất giá trị làm tín hiệu học hỏi.
+Avoid misuses: comparing individual productivity by story points, rewarding closed ticket counts, demanding velocity increases every Sprint, or cherry-picking favorable data to defend a past choice. Once a metric becomes a gaming target, it loses its value as a learning signal.
 
-## 8. Tạo điều kiện để quyết định tốt được thực thi
+## 8. Creating Conditions for Good Decisions to Be Executed
 
-Ngay cả khi đồng ý dùng phản hồi, nhóm vẫn có thể mắc kẹt nếu không có cơ chế thực hiện. Cần giải quyết đồng thời một số yếu tố:
+Even when a team agrees to use feedback, it can still get stuck without execution mechanisms. Several factors must be addressed together:
 
-**Mục tiêu rõ và phạm vi được phép thay đổi.** Nhóm hiểu vì sao làm sản phẩm, điều gì là ràng buộc bắt buộc, điều gì có thể thương lượng. Product Goal hoặc mục tiêu dịch vụ giúp nối quyết định ngắn hạn với hướng đi dài hạn.
+**Clear goals and adjustable scope.** The team understands why the product exists, what constraints are mandatory, and what is negotiable. A Product Goal or service objective connects short-term choices to long-term direction.
 
-**Quyền quyết định đúng nơi có thông tin.** Người chịu trách nhiệm về giá trị phải có quyền sắp xếp ưu tiên; người trực tiếp phát triển cần có quyền quyết định kỹ thuật trong ranh giới đã thống nhất. Các quyết định liên quan bảo mật, dữ liệu, pháp lý hoặc chi phí lớn vẫn tuân thủ cơ chế kiểm soát thích hợp.
+**Decision rights aligned with information.** Whoever is accountable for value must have authority to order priorities; developers need technical decision rights within agreed boundaries. Decisions involving security, data, legal, or major costs still follow appropriate governance controls.
 
-**Khả năng tạo ra Increment có thể kiểm tra.** Chia việc theo lát cắt tạo giá trị, tự động hóa kiểm thử ở nơi hiệu quả, tích hợp thường xuyên và giữ Definition of Done đáng tin cậy. Nếu mọi thay đổi đều cần sáu tuần để triển khai, “được phép thích ứng” vẫn rất khó biến thành hành động.
+**Ability to produce inspectable Increments.** Slice by value, automate testing where effective, integrate frequently, and keep a trustworthy Definition of Done. If every change takes six weeks to deploy, “permission to adapt” remains hard to act on.
 
-**Tiếp cận được phản hồi thật.** Phối hợp với người dùng, khách hàng và bộ phận hỗ trợ; quan sát hành vi sử dụng với quyền riêng tư phù hợp. Đảm bảo có kênh để phản hồi tác động đến backlog, thay vì bị lưu ở một báo cáo không ai dùng.
+**Access to real feedback.** Engage users, customers, and support teams; observe usage behavior while respecting privacy. Ensure a direct path for feedback to reshape the backlog instead of dying in an unread report.
 
-**An toàn để nêu rủi ro và sai lầm.** Nếu nhóm bị phạt khi phát hiện giả thuyết sai, mọi người có xu hướng trình bày kết quả đẹp và tránh thử nghiệm. Cần khuyến khích minh bạch, học từ sai sót và giải quyết vấn đề theo hệ thống, đồng thời vẫn giữ trách nhiệm đối với chất lượng và hành động.
+**Safety to surface risks and mistakes.** If a team is penalized when a hypothesis fails, people polish reports and avoid experiments. Encourage transparency, learning from mistakes, and systemic problem-solving while keeping accountability for quality and action.
 
-**Thời điểm xem lại phù hợp.** Không phải mọi quyết định đều cần một cuộc họp. Sự cố sản xuất có thể yêu cầu phản ứng tức thời; kế hoạch Sprint được kiểm tra hằng ngày; lựa chọn sản phẩm thường được xem lại sau khi có Increment và tín hiệu đủ tin cậy. Cadence là công cụ tổ chức học tập, không phải lý do trì hoãn phản hồi quan trọng.
+**Appropriate review cadence.** Not every decision needs a meeting. Production incidents may demand immediate action; Sprint plans are inspected daily; product choices are usually revisited once an Increment and reliable signals are ready. Cadence organizes learning rather than serving as an excuse to delay critical feedback.
 
-### 8.1. Thực hành chuyển đổi trong bốn tuần
+### 8.1. Four-Week Transition Practice
 
-Đây là lịch thử nghiệm minh họa cho một nhóm đã có hoạt động Agile nhưng cảm thấy quyết định không thay đổi. Có thể rút ngắn hoặc kéo dài theo bối cảnh.
+Here is an illustrative trial schedule for a team already doing Agile activities that feels decisions are not changing. Shorten or extend based on context.
 
-| Thời điểm | Việc cần làm | Bằng chứng kết thúc bước |
+| Timing | Actions | End-of-Step Evidence |
 |---|---|---|
-| Tuần 1: Quan sát | Chọn ba quyết định gần đây, ghi lại ai quyết, dùng dữ liệu gì, mất bao lâu, có được xem lại không | Nhìn rõ một điểm nghẽn trong quyền quyết định hoặc phản hồi |
-| Tuần 2: Chọn thử nghiệm | Viết một mục tiêu có ý nghĩa, một giả thuyết kiểm chứng được và một thay đổi nhỏ trong backlog hoặc chính sách WIP | Có người chịu trách nhiệm, tiêu chí chấp nhận và mốc xem lại |
-| Tuần 3: Thực hiện | Giao lát cắt nhỏ hoặc áp dụng chính sách mới; lấy phản hồi thật và theo dõi rủi ro | Có dữ liệu thực tế và những điều còn chưa chắc |
-| Tuần 4: Kiểm tra và thích ứng | Đối chiếu giả thuyết, trao đổi với người liên quan, chọn tiếp tục/chỉnh sửa/dừng | Có quyết định cụ thể và bài học được phản ánh vào cách làm tiếp theo |
+| Week 1: Observe | Pick three recent decisions; log who decided, what data was used, how long it took, and whether it was revisited | Clear visibility into one bottleneck in decision rights or feedback |
+| Week 2: Pick an experiment | Write one meaningful goal, one testable hypothesis, and one small change in the backlog or WIP policy | Named owner, acceptance criteria, and review date |
+| Week 3: Execute | Deliver a small slice or apply the new policy; gather real feedback and monitor risks | Actual data and remaining uncertainties |
+| Week 4: Inspect and adapt | Compare against the hypothesis, discuss with stakeholders, choose continue/revise/stop | Concrete decision and lessons reflected in the next way of working |
 
-Hãy bắt đầu với một quyết định có ảnh hưởng vừa đủ để thấy kết quả nhưng không quá rủi ro. Không cần cải tổ toàn bộ quy trình trước khi có bằng chứng rằng thay đổi đầu tiên hữu ích.
+Start with a decision impactful enough to show results without excessive risk. Do not overhaul the entire process before having evidence that the first change helped.
 
-## 9. Bộ câu hỏi tự đánh giá nhóm
+## 9. Team Self-Assessment Questions
 
-Với từng câu, hãy tìm **một ví dụ thực tế trong các tuần gần đây**. “Có họp” hoặc “có tài liệu” chưa phải minh chứng.
+For each question, find **one concrete example from recent weeks**. “We held a meeting” or “we have a document” is not sufficient evidence.
 
-1. Nhóm có diễn đạt được kết quả mà sản phẩm hoặc Sprint muốn tạo ra, vượt ra ngoài danh sách tính năng không?
-2. Lần gần nhất phản hồi người dùng khiến backlog được đổi ưu tiên hoặc một ý tưởng bị loại bỏ là khi nào?
-3. Khi một kế hoạch có nguy cơ không đạt, nhóm có thể chủ động điều chỉnh hành động trong giới hạn trách nhiệm không?
-4. Stakeholders có được tham gia kiểm tra Increment và thảo luận lựa chọn tương lai, hay chỉ xem demo một chiều?
-5. Các vấn đề lặp lại trong retrospective có dẫn đến thử nghiệm cải tiến được kiểm chứng hay không?
-6. Nhóm biết công việc đang bị chặn ở đâu và có quyết định hỗ trợ hoàn tất trước khi mở quá nhiều việc mới không?
-7. Các chỉ số dùng trong họp có giúp chọn hành động hay chỉ để đánh giá và so sánh người làm?
-8. Nhóm có đủ kiểm thử, tích hợp và cơ chế triển khai để thay đổi một phần sản phẩm an toàn không?
-9. Những gì bắt buộc phải giữ nguyên (bảo mật, pháp lý, ngân sách, mục tiêu Sprint...) có được nói rõ với các bên liên quan không?
-10. Khi bằng chứng chưa đủ, nhóm có biết thử nghiệm/quan sát nào cần làm tiếp không?
+1. Can the team articulate the outcome the product or Sprint aims to achieve beyond a feature list?
+2. When did user feedback last change backlog order or drop an idea?
+3. When a plan is at risk of slipping, can the team proactively adjust actions within its scope of accountability?
+4. Do stakeholders participate in inspecting Increments and discussing future options, or only watch a one-way demo?
+5. Do recurring retrospective issues lead to verified improvement experiments?
+6. Does the team know where work is blocked and choose to finish open items before pulling too much new work?
+7. Do metrics discussed in meetings help pick actions rather than judging and comparing individuals?
+8. Does the team have adequate testing, integration, and deployment mechanisms to safely change part of the product?
+9. Are non-negotiable constraints (security, legal, budget, Sprint Goal, etc.) clearly communicated to stakeholders?
+10. When evidence is insufficient, does the team know which experiment or observation to run next?
 
-Nếu nhiều câu chưa có ví dụ cụ thể, hãy chọn **một vòng quyết định** để cải thiện. Thay đổi có tác dụng thường bắt đầu từ một vấn đề được theo dõi đến cùng, thay vì đồng loạt thêm nhiều cuộc họp và biểu mẫu.
+If several questions lack concrete examples, pick **one decision loop** to improve. Effective change usually starts from following one issue all the way through rather than adding many meetings and templates at once.
 
-## 10. Bài tập vận dụng
+## 10. Practice Exercises
 
-### Bài tập A — Phân loại bốn phát biểu
+### Exercise A — Classify Four Statements
 
-Cho các phát biểu:
+Given these statements:
 
-1. “Đội đã tổ chức đủ bốn sự kiện Scrum trong Sprint này.”
-2. “Đội hoàn thành tám user story.”
-3. “Sau khi khách hàng thử Increment, Product Owner đưa khả năng truy cập bằng bàn phím lên ưu tiên cao hơn tính năng giao diện mới.”
-4. “Tỷ lệ người dùng hoàn tất tác vụ bằng bàn phím đã tăng trong nhóm được kiểm tra.”
+1. “The team held all four Scrum events this Sprint.”
+2. “The team completed eight user stories.”
+3. “After customers tested the Increment, the Product Owner moved keyboard accessibility ahead of a new UI theme.”
+4. “The task completion rate via keyboard increased in the tested group.”
 
-Hãy xác định câu nào chủ yếu nói về **hoạt động**, **đầu ra**, **quyết định**, **kết quả**; sau đó cho biết vì sao cả bốn thông tin đều có thể hữu ích nhưng không thể thay thế nhau.
+Identify which statement mainly describes an **activity**, **output**, **decision**, or **outcome**; then explain why all four pieces of information can be useful yet cannot substitute for one another.
 
 <details>
-<summary>Gợi ý đáp án</summary>
+<summary>Suggested Answer</summary>
 
-1 là hoạt động; 2 là đầu ra; 3 là quyết định; 4 là kết quả được quan sát. Một hoạt động giúp tạo cơ hội phối hợp, đầu ra tạo điều kiện nhận phản hồi, quyết định chọn hướng hành động và kết quả cho biết mức độ đạt mục tiêu. Cần kiểm tra thêm cách đo kết quả trước khi quy kết nguyên nhân.
+1 is an activity; 2 is an output; 3 is a decision; 4 is an observed outcome. Activities create coordination opportunities, outputs enable feedback, decisions choose courses of action, and outcomes indicate progress toward goals. Measurement methods should still be checked before claiming causality.
 
 </details>
 
-### Bài tập B — Sửa một Sprint Review hình thức
+### Exercise B — Fixing a Ceremonial Sprint Review
 
-Nhóm vừa trình diễn màn hình tìm kiếm mới. Một khách hàng cho biết tìm thấy ít kết quả liên quan dù màn hình tải nhanh. Cuộc họp kết thúc bằng câu “Ghi nhận ý kiến, chúng ta tiếp tục kế hoạch quý”.
+The team just demoed a new search screen. A customer notes that few relevant results appear even though the screen loads fast. The meeting closes with “Feedback noted, let's stick to the quarterly plan.”
 
-Hãy đề xuất ít nhất ba câu hỏi hoặc hành động giúp biến phản hồi thành quyết định có trách nhiệm. Có thể xem xét mục tiêu tìm kiếm, phân loại người dùng bị ảnh hưởng, bằng chứng cần thu thập, đánh đổi với tính năng mới và ai có quyền đổi ưu tiên.
+Propose at least three questions or actions that turn feedback into an accountable decision. Consider search intent, affected user segments, evidence to gather, trade-offs against new features, and who holds prioritization rights.
 
 <details>
-<summary>Gợi ý đáp án</summary>
+<summary>Suggested Answer</summary>
 
-Hỏi người dùng đang cố tìm loại nội dung nào và định nghĩa thế nào là “liên quan”; kiểm tra log truy vấn hoặc quan sát phiên sử dụng phù hợp; xác định liệu lỗi xếp hạng kết quả có làm hỏng mục tiêu hiện tại không; để Product Owner cân nhắc điều chỉnh Product Backlog cùng stakeholders; chọn một thay đổi nhỏ, có chỉ số chất lượng tìm kiếm và mốc xem lại. Không cần hứa đổi ưu tiên ngay nếu chưa đủ bằng chứng.
+Ask what content the user was trying to find and how they define “relevant”; check query logs or observe relevant sessions; determine whether ranking issues jeopardize the current goal; have the Product Owner weigh Product Backlog adjustments with stakeholders; choose one small change with a search-quality metric and review milestone. There is no need to promise immediate reprioritization before enough evidence is gathered.
 
 </details>
 
-### Bài tập C — Quyết định của nhóm Kanban
+### Exercise C — A Kanban Team's Decision
 
-Một nhóm hỗ trợ có bốn việc đang thực hiện, hai việc bị chặn chờ kiểm thử, trong khi ba yêu cầu mới vừa đến. Người quản lý nói: “Nhận cả ba để ai cũng bận”.
+A support team has four items in progress, two items blocked awaiting testing, while three new requests just arrived. A manager says: “Pull all three so everyone stays busy.”
 
-Thiết kế một chính sách đơn giản để xử lý tình huống. Nêu ít nhất một chỉ số sẽ xem lại sau hai tuần và một điều kiện ngoại lệ cho yêu cầu khẩn cấp thực sự.
+Design a simple policy to handle this situation. Name at least one metric to review after two weeks and one exception condition for genuinely urgent requests.
 
 <details>
-<summary>Gợi ý đáp án</summary>
+<summary>Suggested Answer</summary>
 
-Nhóm có thể đặt giới hạn WIP phù hợp, ưu tiên cùng nhau gỡ hai việc đang chặn trước khi kéo việc mới, hiển thị rõ lý do chặn và dùng chính sách xử lý khẩn cấp đã thống nhất. Sau hai tuần xem work item age, cycle time và số mục bị chặn kéo dài. Với sự cố nghiêm trọng đang gây tác động sản xuất, có thể áp dụng luồng khẩn cấp riêng và đánh giá ảnh hưởng lên công việc hiện tại.
+The team can set an appropriate WIP limit, prioritize pairing to unblock the two waiting items before pulling new work, display blocker reasons visibly, and follow an agreed urgent-handling policy. After two weeks, inspect work item age, cycle time, and chronically blocked items. For severe production incidents impacting users, an expedite lane can be used while assessing its effect on existing work.
 
 </details>
 
-## 11. Những nguyên tắc cần nhớ
+## 11. Principles to Remember
 
-- **Nghi thức tạo cơ hội; quyết định mới tạo ra sự thích ứng.** Họp, bảng và công cụ cần phục vụ việc kiểm tra thực tế và lựa chọn hành động.
-- **Giá trị không đồng nhất với số lượng tính năng.** Hãy nối đầu ra với vấn đề của người dùng, chất lượng và kết quả mong đợi.
-- **Phản hồi chỉ hữu ích khi có người chịu trách nhiệm xem xét nó.** Quyền quyết định, tiêu chí và thời điểm kiểm tra phải đủ rõ.
-- **Linh hoạt luôn đi cùng kỷ luật.** Có mục tiêu, ràng buộc, Definition of Done, cơ chế quản lý rủi ro và sự minh bạch khi điều chỉnh.
-- **Cải tiến liên tục là thử một thay đổi rồi kiểm chứng.** Một retrospective tốt, một chính sách WIP hữu ích hoặc một Increment nhỏ phải giúp nhóm đưa ra quyết định tốt hơn ở vòng tiếp theo.
+- **Ceremonies create opportunities; decisions create adaptation.** Meetings, boards, and tools must serve reality checks and action choices.
+- **Value does not equal feature count.** Connect outputs to user problems, quality, and desired outcomes.
+- **Feedback is only useful when someone is accountable for reviewing it.** Decision rights, criteria, and inspection timing must be clear enough.
+- **Flexibility always pairs with discipline.** Maintain goals, constraints, Definition of Done, risk management, and transparency when adjusting.
+- **Continuous improvement means testing a change and verifying it.** A good retrospective, helpful WIP policy, or small Increment must help the team make better decisions in the next cycle.
 
-Hãy kết thúc mỗi hoạt động Agile bằng câu hỏi: **“Chúng ta vừa học được điều gì, điều đó ảnh hưởng tới quyết định nào và khi nào sẽ kiểm tra lại?”** Khi nhóm trả lời được bằng ví dụ cụ thể, Agile đang trở thành cách vận hành chứ không chỉ là tên gọi cho lịch họp.
+End every Agile activity with the question: **“What did we just learn, which decision does it affect, and when will we check again?”** When a team can answer with concrete examples, Agile is becoming how it operates rather than just a label for its meeting calendar.

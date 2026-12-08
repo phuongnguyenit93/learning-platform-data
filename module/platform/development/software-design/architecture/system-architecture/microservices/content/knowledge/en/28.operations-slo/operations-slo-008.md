@@ -1,28 +1,28 @@
-# Thay đổi vận hành có kiểm soát và diễn tập sự cố
+# Controlled Operational Changes and Incident Drills
 
-Một hệ thống microservices hiếm khi ngừng thay đổi sau khi phát hành. Nhóm kỹ thuật phải điều chỉnh cấu hình, đổi phiên bản ứng dụng, nâng thư viện, xoay bí mật, thay chính sách mạng, mở rộng tài nguyên, di chuyển dữ liệu và bảo trì hạ tầng. Mỗi thay đổi có thể cải thiện hiệu năng hoặc an toàn, nhưng đồng thời tạo ra một đường phát sinh sự cố: cấu hình sai, hợp đồng API không tương thích, tăng tải lên dependency, quá hạn timeout, mất quyền truy cập hoặc thay đổi trạng thái dữ liệu không thể đảo ngược.
+A microservices system rarely stops changing after release. Engineering teams must tune configurations, upgrade application versions, bump libraries, rotate secrets, adjust network policies, scale resources, migrate data, and maintain infrastructure. Every change can improve performance or security, yet simultaneously opens a path to incidents: misconfiguration, incompatible API contracts, added load on dependencies, missed timeouts, lost access permissions, or irreversible data state mutations.
 
-**Thay đổi vận hành có kiểm soát** là cách đưa một thay đổi vào hệ thống bằng quy trình có mục tiêu, phạm vi, điều kiện cho phép, quan sát và phương án dừng/khôi phục xác định trước. **Diễn tập sự cố** là việc chủ động thực hành phát hiện, phối hợp, giảm tác động và phục hồi trong một tình huống được thiết kế an toàn, thay vì đợi một sự cố thật mới kiểm tra năng lực của tổ chức.
+**Controlled operational changes** introduce modifications through a process with pre-defined goals, scope, eligibility criteria, observability, and stop/recovery plans. **Incident drills** proactively practice detection, coordination, mitigation, and recovery in a safely designed scenario, rather than waiting for a live outage to test organizational readiness.
 
-Hai hoạt động bổ sung cho nhau: thay đổi được kiểm soát giúp giảm xác suất hoặc phạm vi sự cố; diễn tập giúp phát hiện khoảng trống trong runbook, quyền truy cập, giám sát và đường khôi phục trước khi sự cố thật xảy ra.
+The two practices reinforce each other: controlled changes reduce the probability or blast radius of incidents; drills uncover gaps in runbooks, access permissions, monitoring, and recovery paths before real incidents strike.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt thay đổi theo kế hoạch, thay đổi khẩn cấp, thao tác vận hành định kỳ và diễn tập lỗi.
-2. Liên hệ quyết định thay đổi với **SLI**, **SLO**, **error budget**, rủi ro của dịch vụ và các dependency liên quan.
-3. Thiết kế một change record có mục tiêu, phạm vi, chủ sở hữu, bằng chứng kiểm thử, kế hoạch triển khai, rollback và tiêu chí thành công.
-4. Dùng progressive delivery, feature flag, maintenance window và promotion gate khi phù hợp để giới hạn blast radius.
-5. Tổ chức game day và chaos experiment với giả thuyết, steady state, inject fault, guardrails và điều kiện dừng.
-6. Thực hành các vai trò trong incident response: incident commander, technical lead, communications lead và scribe.
-7. Đánh giá khả năng khôi phục qua các số đo như MTTD, MTTA, MTTR, RTO, RPO và business impact.
-8. Viết post-incident review và chuyển bài học từ diễn tập thành các cải tiến cụ thể có người chịu trách nhiệm.
-9. Phân biệt một diễn tập thành công với một hệ thống thực sự đã đủ năng lực chống chịu mọi lỗi.
+1. Distinguish planned changes, standard changes, emergency changes, routine operational tasks, and fault drills.
+2. Connect change decisions to **SLIs**, **SLOs**, **error budgets**, service risk, and affected dependencies.
+3. Design a change record capturing purpose, scope, owner, test evidence, rollout plan, rollback, and success criteria.
+4. Use progressive delivery, feature flags, maintenance windows, and promotion gates appropriately to bound blast radius.
+5. Run game days and chaos experiments with hypotheses, steady state, fault injection, guardrails, and stop conditions.
+6. Practice incident response roles: incident commander, technical lead, communications lead, and scribe.
+7. Evaluate recoverability using metrics such as MTTD, MTTA, MTTR, RTO, RPO, and business impact.
+8. Write post-incident reviews and convert drill lessons into concrete, owned improvements.
+9. Distinguish a successful drill from a system proven resilient against all failures.
 
-## 2. Vì sao microservices làm thay đổi vận hành khó hơn?
+## 2. Why Do Microservices Make Operational Changes Harder?
 
-Một ứng dụng đơn khối thường có một đường triển khai chính; microservices có nhiều thành phần với vòng đời độc lập:
+A monolith typically has one primary deployment path; microservices contain many components with independent lifecycles:
 
 ~~~text
 Client
@@ -44,96 +44,96 @@ API Gateway
   +--> Catalog Service -------> Cache / Catalog DB
 ~~~
 
-Thay đổi `payment.timeout` ở Order Service có thể làm tăng lỗi cho người dùng, tăng retry tới Payment Service, tăng các giao dịch có trạng thái chưa xác định và gián tiếp làm backlog của message broker lớn hơn. Một thay đổi Kubernetes NetworkPolicy có thể cắt kết nối tới DNS hoặc external payment provider dù tất cả Pod vẫn đang Running.
+Changing `payment.timeout` in Order Service can raise user errors, trigger retries to Payment Service, create indeterminate transactions, and indirectly bloat the message broker backlog. Changing a Kubernetes `NetworkPolicy` can sever connections to DNS or an external payment provider even while all Pods report Running.
 
-Vì vậy, một thay đổi vận hành cần hiểu:
+Therefore, an operational change requires understanding:
 
-- **Đường đi của request:** service nào gọi service nào; sync/async boundaries; deadline và retries.
-- **Tài nguyên chia sẻ:** database, cache, broker, gateway, cluster node, service mesh, cloud quota.
-- **Hợp đồng dữ liệu:** event schema, database schema, API contract, idempotency và version compatibility.
-- **Phạm vi người dùng:** region, tenant, user cohort, endpoint quan trọng và luồng nghiệp vụ.
-- **Quan sát được hay không:** có đủ SLI, telemetry, log/trace và alert để phân biệt phiên bản mới với phiên bản ổn định?
-- **Phục hồi được hay không:** rollback code có đủ không, hay còn migration, stateful side effects và dữ liệu đã ghi?
+- **Request paths:** which service calls which; sync/async boundaries; deadlines and retries.
+- **Shared resources:** databases, caches, brokers, gateways, cluster nodes, service meshes, cloud quotas.
+- **Data contracts:** event schemas, database schemas, API contracts, idempotency, and version compatibility.
+- **User scope:** regions, tenants, user cohorts, critical endpoints, and business flows.
+- **Observability:** whether SLIs, telemetry, logs/traces, and alerts can distinguish the new version from stable.
+- **Recoverability:** whether code rollback suffices, or if migrations, stateful side effects, and persisted data are involved.
 
-Một thao tác đơn giản ở một service có thể là thay đổi rủi ro cao nếu chạm đến dependency có nhiều consumer hoặc dữ liệu không thể phục hồi.
+A seemingly simple tweak in one service can be high-risk if it touches a shared dependency with many consumers or irreversible state.
 
-## 3. Thay đổi vận hành khác sự cố như thế nào?
+## 3. How Operational Changes Differ from Incidents
 
-| Khái niệm | Mục tiêu | Đặc điểm |
+| Concept | Purpose | Characteristics |
 |---|---|---|
-| **Planned change** | Chủ động nâng chất lượng, bảo trì hoặc phát hành | Có kế hoạch, đánh giá rủi ro và cửa sổ triển khai |
-| **Standard change** | Thực thi một thao tác lặp lại, rủi ro thấp, đã được phê duyệt theo quy trình | Có runbook tự động và điều kiện tiền đề rõ |
-| **Emergency change** | Khôi phục dịch vụ hoặc giảm rủi ro đang xảy ra | Cần nhanh nhưng vẫn có owner, audit và kiểm tra tối thiểu |
-| **Incident** | Ứng phó với suy giảm khả năng phục vụ hoặc tác động khách hàng | Ưu tiên giới hạn thiệt hại và khôi phục an toàn |
-| **Game day** | Luyện tập ứng phó và kiểm tra quy trình trong tình huống giả lập | Có kịch bản, vai trò, quan sát và điều kiện dừng |
-| **Chaos experiment** | Kiểm tra một giả thuyết về tính chịu lỗi bằng cách tạo nhiễu có kiểm soát | Có steady state, fault injection, giới hạn blast radius và đánh giá |
-| **Disaster recovery exercise** | Xác minh năng lực phục hồi sau mất dữ liệu, vùng triển khai hoặc hạ tầng | Đo RTO/RPO, integrity và khả năng vận hành sau restore |
+| **Planned change** | Proactively improve quality, maintain, or release | Has a plan, risk assessment, and deployment window |
+| **Standard change** | Execute a repeatable, low-risk, pre-approved operation | Has an automated runbook and clear preconditions |
+| **Emergency change** | Restore service or mitigate active risk | Needs speed while retaining owner, audit, and minimum checks |
+| **Incident** | Respond to service degradation or customer impact | Prioritizes damage containment and safe recovery |
+| **Game day** | Practice response and test procedures in a simulated scenario | Has script, roles, observation, and stop conditions |
+| **Chaos experiment** | Test a fault-tolerance hypothesis via controlled disruption | Has steady state, fault injection, blast-radius cap, and evaluation |
+| **Disaster recovery exercise** | Verify recovery after losing data, region, or infra | Measures RTO/RPO, integrity, and post-restore operability |
 
-Không đồng nhất chaos engineering với việc “ngẫu nhiên tắt máy”. Một thí nghiệm chỉ có giá trị khi đã biết **muốn chứng minh giả thuyết gì**, có đường quan sát, giới hạn thiệt hại và phương án dừng.
+Never equate chaos engineering with "shutting off machines at random." An experiment is valuable only when you know **what hypothesis you are testing**, have observability, cap potential harm, and maintain a halt path.
 
-## 4. SLI, SLO và error budget trong quyết định thay đổi
+## 4. SLIs, SLOs, and Error Budgets in Change Decisions
 
-**SLI (Service Level Indicator)** là chỉ số mô tả chất lượng dịch vụ như tỷ lệ request thành công, latency hoặc tỷ lệ job hoàn tất đúng hạn.
+An **SLI (Service Level Indicator)** measures service quality, such as request success ratio, latency, or timely job completion ratio.
 
-**SLO (Service Level Objective)** là mục tiêu cho SLI trong một cửa sổ xác định, ví dụ:
+An **SLO (Service Level Objective)** is the target for an SLI over a defined window, for example:
 
-- 99,9% request `POST /orders` hợp lệ hoàn tất thành công trong 30 ngày.
-- 99% request đọc catalog có latency không quá 200 ms trong cửa sổ 28 ngày.
-- 99,5% event `OrderCreated` được xử lý trong 5 phút.
+- 99.9% of valid `POST /orders` requests complete successfully over 30 days.
+- 99% of catalog read requests have latency <= 200 ms over a 28-day window.
+- 99.5% of `OrderCreated` events are processed within 5 minutes.
 
-**Error budget** là phần không đạt mục tiêu mà SLO cho phép trong cửa sổ đó. Với SLO thành công 99,9% theo request, ngân sách lỗi là 0,1% số request hợp lệ trong cùng cửa sổ. Cách tính phải nhất quán với định nghĩa SLI, mẫu số và các request được loại trừ; không được lấy thời gian downtime thay cho tỷ lệ lỗi request khi SLI không đo theo thời gian.
+An **error budget** is the allowable failure to meet the objective over that window. For a 99.9% request-based success SLO, the error budget is 0.1% of valid requests in the same window. Calculations must align with the SLI definition, denominator, and exclusions; never swap downtime duration for request error ratio when the SLI is not time-based.
 
-Ví dụ ước lượng minh họa:
+Illustrative estimate:
 
 ~~~text
-SLO success: 99,9%
-Cửa sổ: 30 ngày
-Số request hợp lệ: 1.000.000
-Lỗi tối đa theo budget: 1.000 request
+SLO success: 99.9%
+Window: 30 days
+Eligible requests: 1,000,000
+Max errors per budget: 1,000 requests
 
-Một sự cố có 700 lỗi được tính vào SLI
-  -> đã tiêu thụ khoảng 70% budget của ví dụ.
+An incident with 700 SLI-counted errors
+  -> consumed roughly 70% of the example budget.
 ~~~
 
-Điều quan trọng hơn số phép tính là **chính sách sử dụng budget**. Nếu ngân sách lỗi đang cạn hoặc burn rate tăng nhanh, nhóm có thể hạn chế thay đổi rủi ro cao, ưu tiên sửa reliability và yêu cầu kiểm soát chặt hơn với các release còn lại. Đây là ví dụ về một chính sách có thể áp dụng, không có nghĩa mọi tổ chức phải tự động đóng băng mọi thay đổi khi budget về 0.
+More important than the arithmetic is the **budget policy**. If the error budget is nearly exhausted or burn rate spikes, teams can restrict high-risk changes, prioritize reliability fixes, and demand tighter controls on remaining releases. This illustrates one usable policy—it does not mean every organization must mechanically freeze all changes when budget hits 0.
 
-### 4.1. Error budget không phải “quota để làm hỏng”
+### 4.1. Error Budgets Are Not a "Quota to Break Things"
 
-Budget giúp cân bằng tốc độ thay đổi với độ tin cậy đã cam kết. Nó không cho phép bỏ qua rủi ro bảo mật, sai lệch thanh toán, mất dữ liệu hoặc vi phạm pháp lý. Các failure mode có tác động không thể đảo ngược phải có guardrail riêng, dù SLO latency/availability vẫn đang tốt.
+Budgets balance change velocity against committed reliability. They never authorize ignoring security risks, payment discrepancies, data loss, or legal violations. Failure modes with irreversible impact require dedicated guardrails even while latency/availability SLOs look green.
 
-Một thay đổi có thể không gây 5xx nhưng làm sai giá bán, tạo trùng giao dịch hoặc gửi sai email. Vì vậy, ngoài SLI kỹ thuật cần quan sát **business correctness** và các invariant quan trọng.
+A change can cause zero 5xx errors while corrupting prices, duplicating transactions, or sending wrong emails. Alongside technical SLIs, monitor **business correctness** and core invariants.
 
-## 5. Mô hình quyết định trước thay đổi: người dùng, dịch vụ và dữ liệu
+## 5. Pre-Change Decision Model: Users, Services, and Data
 
-Trước một thay đổi, đội vận hành cần trả lời:
+Before making a change, operations should answer:
 
-1. **Tại sao thay đổi?** Khắc phục lỗi, tăng capacity, nâng an toàn, giảm chi phí hay thay đổi chức năng?
-2. **Tác động ở đâu?** Service, namespace, cluster, region, tenant, endpoint và dependency.
-3. **Đâu là rủi ro chính?** Downtime, data loss, permission failure, latency regression, backlog hoặc thông điệp xử lý trùng?
-4. **Có được triển khai từng phần không?** Canary theo traffic, theo Pod, theo region, theo tenant hoặc feature flag?
-5. **Nhận biết tốt/xấu bằng cách nào?** SLI, health, cảnh báo, business KPIs và logs/traces đã gắn version.
-6. **Rollback hoặc roll-forward ra sao?** Điều kiện bắt đầu, thời gian dự kiến, tác động đến dữ liệu và ai có quyền thực hiện.
-7. **Khi thiếu dữ liệu thì sao?** HOLD, không tự suy đoán hệ thống khỏe chỉ vì dashboard rỗng.
-8. **Ai chịu trách nhiệm?** Change owner, người quan sát, on-call của dependency, người có quyền phê duyệt emergency action.
+1. **Why change?** Fix a bug, add capacity, harden security, cut cost, or alter behavior?
+2. **Where is the impact?** Services, namespaces, clusters, regions, tenants, endpoints, and dependencies.
+3. **What is the primary risk?** Downtime, data loss, auth failures, latency regression, backlogs, or duplicate messages?
+4. **Can it roll out incrementally?** Canary by traffic, Pod, region, tenant, or feature flag?
+5. **How will we tell good from bad?** SLIs, health, alerts, business KPIs, and version-tagged logs/traces?
+6. **How do we roll back or roll forward?** Trigger criteria, expected duration, data impact, and execution authority?
+7. **What if data is missing?** HOLD—never guess the system is healthy from an empty dashboard.
+8. **Who is accountable?** Change owner, observer, dependency on-call, and emergency approver.
 
-### Phân loại độ rủi ro
+### Risk Classification
 
-| Ví dụ | Rủi ro điển hình | Kiểm soát phù hợp |
+| Example | Typical Risk | Appropriate Control |
 |---|---|---|
-| Sửa dashboard title | Thấp | Review và audit đơn giản |
-| Tăng số replicas trong ngưỡng đã thử | Thấp đến vừa | Capacity check, auto scale guardrail, quan sát |
-| Đổi timeout/retry ở gateway | Vừa đến cao | Load test, canary, theo dõi timeout và retries |
-| Bật policy mạng mới | Cao nếu chạm critical path | Dry run/kiểm tra rule, staged rollout, backout |
-| Di chuyển database primary | Cao | Rehearsal, bảo vệ dữ liệu, kiểm tra replication, failback |
-| Xoay secret thanh toán | Cao | Overlap/rotation plan, kiểm tra mọi Pod và job |
-| Xóa schema cũ | Rất cao nếu còn consumer | Contract matrix, compatibility gate, kế hoạch phục hồi |
-| Tắt feature flag không còn dùng | Tùy ảnh hưởng | Kiểm tra cohort và behavior đã tương đương |
+| Edit dashboard title | Low | Simple review and audit |
+| Scale replicas within tested bounds | Low to moderate | Capacity check, autoscaling guardrails, monitoring |
+| Change gateway timeout/retry | Moderate to high | Load tests, canary, watch timeouts and retries |
+| Enable new network policy | High if touching critical path | Dry run/rule check, staged rollout, backout |
+| Migrate database primary | High | Rehearsal, data protection, replication checks, failback |
+| Rotate payment secret | High | Overlap/rotation plan, verify all Pods and jobs |
+| Drop old schema | Very high if consumers remain | Contract matrix, compatibility gate, recovery plan |
+| Remove unused feature flag | Depends on impact | Verify cohorts and equivalent behavior |
 
-Mức rủi ro không chỉ phụ thuộc loại thay đổi; còn phụ thuộc lượng traffic, thời điểm, maturity của runbook và khả năng khôi phục.
+Risk depends not just on change type, but also on traffic volume, timing, runbook maturity, and recoverability.
 
-## 6. Change record: mô tả đủ để một người khác kiểm tra
+## 6. Change Records: Document Enough for Someone Else to Verify
 
-Một thay đổi nên có một bản ghi ngắn gọn, đọc được, có phiên bản và bằng chứng.
+Every change should have a concise, readable, versioned, and evidenced record.
 
 ~~~yaml
 change:
@@ -171,49 +171,49 @@ onFailure: "Stop promotion and revert config rollout"
 onUnknown: "Hold and investigate telemetry"
 ~~~
 
-Đây là YAML **minh họa nội dung change record**, không phải schema của một công cụ triển khai cụ thể. Bản ghi thật có thể được lưu trong ticket, GitOps PR, release orchestration hoặc hệ thống quản lý thay đổi.
+This YAML **illustrates change-record contents**, not a schema for a specific deployment tool. Real records can live in tickets, GitOps PRs, release orchestration, or change-management systems.
 
-Tối thiểu cần có: nguyên nhân, phạm vi, owner, bằng chứng trước thay đổi, cách triển khai, điều kiện dừng, cách phục hồi và xác nhận sau thay đổi. Không cần điền biểu mẫu dài khi thao tác đã được tự động hóa và đủ bằng chứng; tránh biến change management thành thủ tục phê duyệt hình thức.
+At minimum, capture: reason, scope, owner, pre-change evidence, rollout method, stop conditions, recovery path, and post-change verification. Do not force heavy manual forms when actions are automated with strong evidence; avoid turning change management into rubber-stamp bureaucracy.
 
-### 6.1. Liên kết thay đổi với phiên bản thực sự
+### 6.1. Tying Changes to Exact Revisions
 
-Không ghi “deploy phiên bản mới nhất” mà thiếu định danh. Với ứng dụng nên dùng commit SHA, image digest và manifest revision. Với cấu hình nên dùng config revision/feature flag version. Với database cần migration ID. Khi điều tra sự cố, các mốc này giúp biết điều gì đã thay đổi **trước khi** SLI bắt đầu suy giảm.
+Never log "deployed latest" without identifiers. For apps, record commit SHA, image digest, and manifest revision. For configs, record config revision/feature-flag version. For databases, record migration IDs. During incident triage, these markers pinpoint what changed **before** SLIs degraded.
 
-## 7. Change calendar, freeze và cửa sổ triển khai
+## 7. Change Calendars, Freezes, and Deployment Windows
 
-Không phải thời điểm nào cũng có cùng rủi ro. Một thay đổi trên Payment Service trong giờ cao điểm có thể gây tác động lớn hơn vào giờ thấp điểm; nhưng triển khai ban đêm khi không có người trực cũng có rủi ro nếu phát hiện chậm.
+Not all times carry equal risk. Changing Payment Service at peak hours hits more traffic than off-peak; deploying overnight with thin on-call coverage delays detection.
 
-Cân nhắc:
+Consider:
 
-- Dự báo traffic và phân phối theo khu vực.
-- Lịch chiến dịch, batch reconciliation, payroll, flash sale hoặc peak season.
-- Khả năng có mặt của người phụ trách dịch vụ và dependency.
-- Những thay đổi khác trên cùng cluster/DB/broker.
-- Sự cố chưa được khôi phục hoặc error budget đang burn nhanh.
-- Thời gian cần để quan sát đủ mẫu và thời gian phục hồi.
+- Traffic forecasts and regional distributions.
+- Campaign schedules, batch reconciliation, payroll, flash sales, or peak seasons.
+- Availability of service and dependency owners.
+- Concurrent changes on the same cluster/DB/broker.
+- Unresolved incidents or fast error-budget burn.
+- Time needed to gather sufficient samples and recover if needed.
 
-**Change freeze** có thể có ý nghĩa khi dịch vụ đang rất bất ổn hoặc sự kiện kinh doanh có rủi ro cao. Nhưng freeze phải có phạm vi, ngoại lệ và điều kiện kết thúc; không dùng nó như giải pháp thay cho cải thiện rollout và năng lực khôi phục.
+A **change freeze** makes sense during severe instability or high-stakes business events. Yet freezes must carry scope, exceptions, and end criteria; never treat freezes as a substitute for improving rollout safety and recovery capability.
 
-## 8. Tự động hóa preflight
+## 8. Automating Preflight Checks
 
-Một preflight có thể kiểm tra tự động:
+Preflight automation can verify:
 
-1. Artifact và config revision khớp với kế hoạch đã phê duyệt.
-2. Pipeline compile, unit, integration, security và contract checks đã đạt ngưỡng.
-3. Không có deployment khác đang chiếm cùng target.
-4. Thay đổi tương thích với Pod/consumer cũ đang chạy.
-5. Backups, replication và restore path được xác minh nếu thay đổi có rủi ro dữ liệu.
-6. Dashboards/alerts/trace correlation đủ phân biệt canary và stable.
-7. Có capacity để chạy canary, blue-green hoặc rollback về stable.
-8. Có quyền thực hiện pause, abort và traffic shift khi cần.
-9. Bản ghi change có owner, thời điểm, phiên bản và điều kiện dừng.
-10. Cảnh báo SLO hoặc incident có mức độ chặn phát hành được xử lý theo policy.
+1. Artifact and config revisions match the approved plan.
+2. Compile, unit, integration, security, and contract checks passed thresholds.
+3. No other deployment is targeting the same workload concurrently.
+4. Change is compatible with running legacy Pods/consumers.
+5. Backups, replication, and restore paths are verified if data is at risk.
+6. Dashboards/alerts/trace correlation distinguish canary from stable.
+7. Capacity exists for canary, blue-green, or rolling back to stable.
+8. Permissions exist to pause, abort, and shift traffic if needed.
+9. Change record captures owner, timestamp, version, and halt conditions.
+10. Release-blocking SLO alerts or incidents are cleared per policy.
 
-Preflight khác điều kiện chứng minh thay đổi thành công. Việc API Kubernetes chấp nhận Deployment mới chỉ xác nhận một phần cấu hình được áp dụng; cần nhìn vào request, business KPI và tình trạng dependency sau khi chuyển traffic.
+Preflight differs from post-change proof. Kubernetes accepting a new Deployment only confirms partial configuration validity; inspect live requests, business KPIs, and dependency health once traffic shifts.
 
-## 9. Triển khai từng phần để giới hạn blast radius
+## 9. Staged Rollouts to Bound Blast Radius
 
-Thay đổi nhỏ có thể gây hậu quả lớn nếu đồng thời áp trên 100% replicas. Một lộ trình staged rollout:
+A tiny change can cause massive damage if applied to 100% of replicas at once. Staged rollout flow:
 
 ~~~text
 Stable: 100%, New: 0%
@@ -235,149 +235,149 @@ Canary 5% -> observe -> gate
 100% -> post-change monitoring
 ~~~
 
-Đối với cấu hình, có thể tạo một deployment revision riêng và rollout một nhóm Pods. Đối với feature flags, có thể mở theo cohort. Đối với cluster/network changes, có thể triển khai ở một namespace hoặc region không trọng yếu trước khi mở rộng.
+For configs, roll out a separate revision to a subset of Pods. For feature flags, enable per cohort. For cluster/network changes, target a non-critical namespace or region before expanding.
 
-### 9.1. Chọn canary theo tác động, không chỉ theo phần trăm
+### 9.1. Pick Canaries by Impact, Not Percentage Alone
 
-Một canary 5% không hữu ích nếu:
+A 5% canary is unhelpful when:
 
-- Traffic đi vào không kích hoạt code path vừa sửa.
-- Tất cả request là health checks, không có business transactions.
-- Cohort không đại diện cho khách hàng sẽ chịu thay đổi.
-- Backend shared dependency bị ảnh hưởng bởi cả stable và canary, làm so sánh khó hiểu.
-- Đường thay đổi là schema/database migration tác động tất cả users trước khi chuyển traffic.
-- Khối lượng request quá thấp khiến không đủ mẫu để ra quyết định.
+- Traffic hitting it never exercises the modified code path.
+- All requests are health checks with zero business transactions.
+- The cohort does not represent customers affected by the change.
+- A shared backend dependency is impacted by both stable and canary, muddying comparison.
+- The change is a database schema migration affecting all users before traffic shifts.
+- Request volume is too low for statistically meaningful decisions.
 
-Cần chọn cơ chế giới hạn phạm vi phù hợp nhất. Với migration dữ liệu, giới hạn theo batch/partition và kiểm tra checkpoint có thể hữu ích hơn canary HTTP đơn thuần.
+Pick the containment boundary that fits best. For data migrations, batch/partition limits and checkpoint validation beat simple HTTP traffic percentages.
 
-## 10. Promotion gate: PASS, FAIL và UNKNOWN
+## 10. Promotion Gates: PASS, FAIL, and UNKNOWN
 
-Một gate tốt phải phân biệt ba kết quả:
+A good gate distinguishes three outcomes:
 
-- **PASS:** các điều kiện bắt buộc có đủ dữ liệu và đạt ngưỡng; có thể tăng phạm vi.
-- **FAIL:** có vi phạm ngưỡng hoặc invariant cần chặn; dừng hoặc rollback theo playbook.
-- **UNKNOWN:** thiếu mẫu, mất telemetry, query trễ, baseline không hợp lệ hoặc dependency có incident; giữ rollout để điều tra.
+- **PASS:** required metrics have adequate data and meet thresholds; proceed to expand scope.
+- **FAIL:** thresholds or invariants are breached; halt or roll back per playbook.
+- **UNKNOWN:** insufficient samples, missing telemetry, delayed queries, invalid baseline, or concurrent dependency incident; hold rollout and investigate.
 
-| Signal | Ví dụ điều kiện | Khi không đáp ứng |
+| Signal | Example Condition | When Unmet |
 |---|---|---|
-| Ready replicas | Số replica sẵn sàng không dưới mức tối thiểu | HOLD hoặc FAIL tùy loại lỗi |
-| 5xx rate | Không vượt ngưỡng SLO/change policy | FAIL nếu có đủ dữ liệu |
-| p95/p99 latency | Không tăng vượt mức cho phép so với stable | FAIL/HOLD |
-| Payment success | Không giảm dưới ngưỡng nghiệp vụ | FAIL ngay với regression nghiêm trọng |
-| Queue lag | Không tăng bất thường sau thay đổi | HOLD/FAIL |
-| Dependency health | Không có lỗi lan sang downstream | HOLD/FAIL |
-| Metric freshness | Mẫu mới, nhãn version đúng, đủ request | UNKNOWN nếu thiếu |
-| Error-budget burn | Không có mức burn báo động | FAIL/HOLD theo policy |
-| Security/data invariant | Không có truy cập sai, giao dịch trùng hoặc mất dữ liệu | FAIL và kích hoạt xử lý sự cố |
+| Ready replicas | Available replicas not below minimum | HOLD or FAIL depending on fault |
+| 5xx ratio | Within SLO/change policy threshold | FAIL if data sufficient |
+| p95/p99 latency | No regression above allowed delta vs. stable | FAIL/HOLD |
+| Payment success | Not below business threshold | Immediate FAIL for severe regression |
+| Queue lag | No abnormal growth post-change | HOLD/FAIL |
+| Dependency health | No cascading downstream errors | HOLD/FAIL |
+| Metric freshness | Fresh samples, accurate version labels, enough requests | UNKNOWN if missing |
+| Error-budget burn | No alarming burn rate | FAIL/HOLD per policy |
+| Security/data invariants | No unauthorized access, duplicate transactions, or data loss | FAIL and trigger incident response |
 
-Các ngưỡng phải được chọn từ SLO, baseline và độ nhạy nghiệp vụ thực tế. Con số minh họa không phải mặc định áp cho mọi tổ chức. Đặc biệt, **không có metric** không được giải thích thành “0 lỗi”.
+Choose thresholds from actual SLOs, baselines, and business sensitivity. Illustrative numbers are not universal defaults. Above all, **missing metrics never equate to "zero errors."**
 
-## 11. SLO burn-rate và cửa sổ quan sát
+## 11. SLO Burn Rate and Observation Windows
 
-SLO có thể chỉ báo cáo giá trị tổng hợp 30 ngày, trong khi một release xấu gây lỗi trong vài phút. **Burn rate** so sánh tốc độ tiêu thụ error budget hiện tại với tốc độ tương ứng nếu phân bổ đều qua cửa sổ SLO.
+SLOs may report 30-day rolling figures while a bad release causes outages within minutes. **Burn rate** compares current error-budget consumption speed against uniform consumption across the SLO window.
 
-Ví dụ với mục tiêu 99,9%, error fraction cho phép là 0,1%. Nếu tỷ lệ request lỗi là 1% trong một cửa sổ có đủ mẫu, burn rate so với budget đó khoảng 10 lần. Đây là ví dụ theo request-based SLI với sample đủ lớn, không phải phép đo tác động của một incident cụ thể nếu định nghĩa SLI khác.
+For a 99.9% target, allowed error fraction is 0.1%. If error rate hits 1% in a window with adequate samples, burn rate against that budget is roughly 10×. That is an example for a request-based SLI with sufficient samples, not a direct measure of a specific incident if the SLI is defined differently.
 
-Một chính sách có thể dùng multi-window alerts để tránh vừa chậm phát hiện vừa nhiễu. Nhưng change gate còn cần:
+Policies often pair multi-window alerts to avoid slow detection and noise. Change gates also need:
 
-- Minimum number of requests hoặc jobs có ý nghĩa.
-- Window bắt đầu **sau khi** canary thật sự nhận traffic.
-- Dữ liệu telemetry mới và có nhãn version/cohort.
-- So sánh stable/canary trên các loại request tương đương.
-- Một tín hiệu business correctness độc lập với SLO kỹ thuật.
-- Tình trạng dependency chung có thể làm sai lệch kết luận.
+- Minimum meaningful request or job counts.
+- Windows starting **after** the canary actually receives traffic.
+- Fresh telemetry tagged by version/cohort.
+- Comparing stable vs. canary across comparable request mixes.
+- A business-correctness signal independent of technical SLOs.
+- Awareness of shared dependency outages that could skew results.
 
-Không phải lúc nào “không thấy burn-rate alert” cũng là bằng chứng đủ để promote. Alert có thể chưa kích hoạt vì quy tắc suppress, mất data hoặc chưa đủ thời gian.
+"No burn-rate alert fired" is not always proof to promote. Alerts can be suppressed, lose data, or lack enough elapsed time.
 
-## 12. Kế hoạch rollback trước khi triển khai
+## 12. Rollback Plans Before Deployment
 
-Một kế hoạch “nếu lỗi thì rollback” chưa đủ. Cần trả lời rõ:
+Saying "roll back if it fails" is not enough. Specify clearly:
 
-1. **Rollback cái gì?** Traffic, image digest, config, feature flag, network policy, database schema hay credential?
-2. **Ai thực hiện?** Người/on-call hoặc controller có quyền trên đúng môi trường.
-3. **Điều kiện kích hoạt?** 5xx vượt ngưỡng, invariant sai, không đủ readiness, latency cao, error-budget burn.
-4. **Mất bao lâu?** Thời gian đo thực tế của traffic switch, Pod readiness, cache warm-up hoặc failover.
-5. **State có đảo ngược được không?** Message đã phát, payment đã thực hiện, DB migration đã chạy.
-6. **Xác nhận phục hồi ra sao?** Không chỉ lệnh thành công mà còn traffic/SLI/business KPI trở lại trạng thái chấp nhận.
-7. **Khi rollback không an toàn?** Roll-forward fix, tắt feature flag, compatibility layer hoặc restore đã diễn tập.
+1. **Roll back what?** Traffic, image digest, config, feature flag, network policy, database schema, or credentials?
+2. **Who executes it?** Human/on-call or controller holding permissions in the target environment.
+3. **Trigger conditions?** 5xx spike, violated invariant, lost readiness, high latency, error-budget burn.
+4. **How long does it take?** Measured duration of traffic shifts, Pod readiness, cache warm-up, or failovers.
+5. **Is state reversible?** Emitted messages, executed payments, applied DB migrations.
+6. **How is recovery verified?** Not just command success, but traffic/SLIs/business KPIs returning to acceptable levels.
+7. **When is rollback unsafe?** Roll-forward fix, disable feature flag, compatibility layer, or rehearsed restore.
 
-### 12.1. Rollback code không hoàn tác dữ liệu
+### 12.1. Code Rollback Does Not Undo Data
 
 ~~~text
 App v1 -> DB schema v1
    |
    | EXPAND schema
    v
-App v1 + v2 chạy song song -> DB schema mở rộng
+App v1 + v2 running concurrently -> expanded DB schema
    |
-   | v2 bắt đầu ghi định dạng mới
+   | v2 begins writing new format
    v
 Rollback image v2 -> v1
    |
-   +--> v1 có còn hiểu được dữ liệu đã ghi hay không?
+   +--> Can v1 still understand the written data?
 ~~~
 
-Không được mặc định v1 đọc được schema/data do v2 ghi. Dùng expand–migrate–contract, compatibility tests, versioned events và kế hoạch compensation/reconciliation. Với giao dịch tài chính, side effect đã hoàn tất cần được xử lý bằng nghiệp vụ phù hợp, không phải “xóa log” hay chỉ chuyển image cũ lên.
+Never assume v1 can read schemas/data written by v2. Use expand–migrate–contract, compatibility tests, versioned events, and compensation/reconciliation plans. For financial transactions, completed side effects require proper business handling—not "deleting logs" or blindly deploying an older image.
 
-## 13. Runbook và playbook: làm được khi đang áp lực
+## 13. Runbooks and Playbooks: Usable Under Pressure
 
-**Runbook** là hướng dẫn thao tác lặp lại, ví dụ xác minh readiness, rollback Deployment, xử lý queue lag. **Incident playbook** mô tả cách phản ứng trước một loại sự cố có triệu chứng đặc trưng như Payment timeout tăng cao hoặc database failover.
+A **runbook** guides repeatable operational procedures, e.g., verifying readiness, rolling back a Deployment, clearing queue lag. An **incident playbook** outlines response to a characteristic incident class like elevated Payment timeouts or database failover.
 
-Một runbook hữu ích phải có:
+A useful runbook includes:
 
-- Mục tiêu, service/namespace/cluster cụ thể.
-- Điều kiện kích hoạt và dấu hiệu không được phép thực hiện.
-- Quyền và tài khoản cần dùng.
-- Lệnh hoặc thao tác từng bước, kèm ý nghĩa.
-- Bằng chứng phải quan sát sau mỗi bước.
-- Điều kiện dừng/khôi phục nếu kết quả không như mong đợi.
-- Cách liên hệ on-call và eskalate.
-- Ngày/phiên bản cập nhật, người sở hữu và kết quả lần diễn tập gần nhất.
+- Purpose, exact service/namespace/cluster.
+- Trigger conditions and red flags forbidding execution.
+- Required permissions and accounts.
+- Step-by-step commands/actions and what they mean.
+- Expected evidence to inspect after each step.
+- Stop/recovery rules if results diverge from expectations.
+- On-call contacts and escalation paths.
+- Last updated date/version, owner, and latest drill result.
 
-Đừng viết runbook chỉ gồm “restart service” nếu không giải thích vì sao restart an toàn, có đủ replicas không và chuyện gì xảy ra với request hoặc message đang xử lý.
+Never write a runbook saying only "restart service" without explaining why restarting is safe, whether enough replicas exist, and what happens to in-flight requests or messages.
 
-## 14. Ví dụ runbook: rollback một Deployment Kubernetes
+## 14. Runbook Example: Rolling Back a Kubernetes Deployment
 
-Đoạn sau là ví dụ cho Deployment stateless, với điều kiện image/config revision cũ còn tương thích và release controller không đồng thời tự động ghi đè trạng thái.
+The following applies to a stateless Deployment, assuming the prior image/config revision remains compatible and no release controller simultaneously overwrites state.
 
 ~~~bash
-# Xác định revision và trạng thái hiện tại.
+# Identify revisions and current status.
 kubectl -n orders rollout history deployment/orders-api
 
-# Kiểm tra rollout và Pods trước khi thao tác.
+# Check rollout and Pods before mutating.
 kubectl -n orders rollout status deployment/orders-api
 kubectl -n orders get pods -l app=orders-api
 
-# Nếu đã xác định cần rollback một revision theo playbook:
+# If playbook criteria call for rolling back one revision:
 kubectl -n orders rollout undo deployment/orders-api
 
-# Theo dõi rollback, không chỉ nhìn lệnh đã gửi thành công.
+# Watch rollout completion, not just command submission.
 kubectl -n orders rollout status deployment/orders-api
 
-# Tiếp tục xác minh ở gateway/tracing/metrics:
-# traffic thực đã quay về stable revision,
-# error rate, latency, business completion rate đã phục hồi.
+# Continue verifying via gateway/tracing/metrics:
+# live traffic returned to stable revision,
+# error rate, latency, and business completion rate recovered.
 ~~~
 
-Lệnh chỉ là **ví dụ trên môi trường đã được cấp quyền**. Trong hệ thống GitOps, controller có thể đồng bộ lại desired state và ghi đè undo; phải xử lý nguồn khai báo GitOps hoặc dùng chức năng rollback của release controller theo quy trình, tránh hai công cụ kéo trạng thái theo hai hướng.
+Commands are **examples for authorized environments**. In GitOps setups, controllers reconcile desired state and can overwrite manual `undo`s; modify the GitOps source of truth or trigger rollback via the release controller per process so two tools do not fight over state.
 
-Một bản rollback chỉ hoàn tất khi kết quả thực tế được xác minh:
+A rollback is complete only once actual results are verified:
 
-- Đúng replica set/digest nhận traffic.
-- Capacity đủ cho toàn bộ traffic.
-- Errors, latency, saturation và business KPIs ổn định.
-- Background jobs và consumer không còn tiếp tục side effect lỗi.
-- Không có DB/event schema incompatibility do thay đổi đã thực hiện.
+- Expected replica set/digest is serving traffic.
+- Capacity suffices for full load.
+- Errors, latency, saturation, and business KPIs stabilize.
+- Background jobs and consumers stop producing faulty side effects.
+- No DB/event schema incompatibilities surface from the reverted change.
 
-## 15. Incident response: mục tiêu đầu tiên là giảm tác động
+## 15. Incident Response: First Priority Is Reducing Impact
 
-Một sự cố vận hành cần được xử lý theo thứ tự ưu tiên:
+Handle operational incidents in priority order:
 
 ~~~text
 Detect
    |
    v
-Triage: tác động, phạm vi, mức nghiêm trọng
+Triage: impact, scope, severity
    |
    v
 Assign roles / establish communication
@@ -395,129 +395,129 @@ Verify recovery and observe
 Document timeline, root causes and follow-ups
 ~~~
 
-Trong giai đoạn đầu, không nhất thiết xác định chính xác root cause trước khi giảm tác động. Nếu vừa đổi timeout và tỷ lệ thanh toán thất bại tăng mạnh, **dừng rollout hoặc revert an toàn** có thể là biện pháp cần làm ngay trong khi nhóm tiếp tục điều tra.
+Early on, you do not have to prove the exact root cause before reducing harm. If a timeout tweak just spiked payment failures, **halting the rollout or safely reverting** may be the immediate move while investigation continues.
 
-### 15.1. Severity dựa trên ảnh hưởng thực
+### 15.1. Severity Based on Real Impact
 
-Một mô hình minh họa:
+Illustrative model:
 
-| Mức độ | Dấu hiệu | Phản ứng |
+| Level | Indicators | Response |
 |---|---|---|
-| SEV-1 | Luồng thanh toán/đặt hàng ngưng diện rộng, mất dữ liệu hoặc nguy cơ an toàn nghiêm trọng | Kích hoạt chỉ huy sự cố, giảm tác động ngay, thông tin định kỳ |
-| SEV-2 | Một vùng hoặc nhóm người dùng lớn bị lỗi; SLO burn nhanh | Phối hợp nhiều service, điều tra và khôi phục theo ưu tiên |
-| SEV-3 | Suy giảm giới hạn, workaround tồn tại, ít ảnh hưởng người dùng | Triage theo on-call, theo dõi và lập kế hoạch sửa |
-| SEV-4 | Lỗi không ảnh hưởng dịch vụ hoặc vấn đề nội bộ | Đưa vào backlog với owner và ưu tiên |
+| SEV-1 | Widespread payment/ordering outage, data loss, or severe security risk | Activate incident command, mitigate immediately, regular comms |
+| SEV-2 | Region or large user cohort degraded; rapid SLO burn | Cross-service coordination, prioritized investigation and recovery |
+| SEV-3 | Scoped degradation with workaround, minor user impact | On-call triage, monitor, schedule fix |
+| SEV-4 | Non-user-facing bug or internal issue | Backlog with owner and priority |
 
-Đây là ví dụ; tổ chức cần định nghĩa severity theo business impact, security, tài chính, data integrity và nghĩa vụ thông báo, không chỉ dựa vào số lượng 5xx.
+These are examples; organizations must define severity by business impact, security, financials, data integrity, and notification obligations, not merely 5xx volume.
 
-## 16. Các vai trò trong một cuộc ứng phó
+## 16. Incident Response Roles
 
-Một người có thể giữ nhiều vai trò trong sự cố nhỏ, nhưng sự cố lớn nên tránh để một người vừa điều tra, vừa điều phối, vừa gửi thông báo.
+One person can handle multiple roles in minor outages, yet major incidents should avoid making one individual investigate, coordinate, and communicate simultaneously.
 
-| Vai trò | Trách nhiệm |
+| Role | Responsibilities |
 |---|---|
-| **Incident Commander (IC)** | Xác định ưu tiên, quyết định hành động tổng thể, điều phối và thay đổi mức độ sự cố |
-| **Technical Lead / Ops Lead** | Điều tra, đề xuất và thực hiện giảm tác động, bảo đảm lệnh có người kiểm tra |
-| **Communications Lead** | Cập nhật người dùng/đơn vị liên quan theo nhịp và thông tin đã xác minh |
-| **Scribe / Timeline Owner** | Ghi sự kiện, timestamp, quyết định, telemetry và người thực hiện |
-| **Service Owner / SME** | Cung cấp kiến thức hệ thống và đánh giá rủi ro kỹ thuật của các bước |
-| **Security/Data Lead** | Tham gia khi có secret, data loss, phân quyền hoặc nghĩa vụ bảo mật |
+| **Incident Commander (IC)** | Sets priorities, owns overall action decisions, coordinates, adjusts severity |
+| **Technical Lead / Ops Lead** | Leads technical investigation, proposes/executes mitigations, ensures commands are peer-checked |
+| **Communications Lead** | Updates users/stakeholders on cadence with verified facts |
+| **Scribe / Timeline Owner** | Logs events, timestamps, decisions, telemetry, and operators |
+| **Service Owner / SME** | Supplies system context and assesses technical risks of steps |
+| **Security/Data Lead** | Joins whenever secrets, data loss, authorization, or security obligations arise |
 
-Nên có một **incident channel** và một tài liệu diễn biến được thống nhất. Quyết định quan trọng như failover DB hoặc tắt tích hợp thanh toán phải có người chịu trách nhiệm và người xác minh kết quả. Ghi các mốc thời gian chính xác giúp phân biệt thứ tự nhân quả, nhưng không sao chép token hoặc dữ liệu khách hàng vào timeline.
+Use one **incident channel** and one shared timeline document. Major decisions like DB failover or disabling payment integrations require clear owners and result verification. Precise timestamps establish causal ordering, yet never paste tokens or customer data into timelines.
 
-## 17. Tạo một giả thuyết trước diễn tập
+## 17. Formulate a Hypothesis Before Drilling
 
-Diễn tập có giá trị nhất khi kiểm tra một giả thuyết có thể quan sát:
+Drills are most valuable when testing an observable hypothesis:
 
-> “Nếu một instance Redis không truy cập được trong 3 phút, Catalog Service vẫn giữ tỷ lệ lỗi dưới ngưỡng đã đặt nhờ local cache và fallback được giới hạn, đồng thời không gây quá tải database.”
+> "If one Redis instance becomes unreachable for 3 minutes, Catalog Service holds error rates below its threshold using local caching and bounded fallback, without overloading the database."
 
-Giả thuyết tốt xác định:
+A strong hypothesis specifies:
 
-- **Steady state:** điều kiện bình thường trước thử nghiệm, ví dụ tỷ lệ request thành công, latency, queue lag.
-- **Fault:** lỗi định tạo, ví dụ chặn kết nối từ một canary Pod tới Redis.
-- **Blast radius:** một Pod, một namespace test, một region hoặc một phần traffic.
-- **Expected behavior:** timeout, circuit breaker, graceful degradation, retry budget và recovery.
-- **Measurements:** SLI, error budget impact, rate of origin fallback, p95 latency, DB CPU.
-- **Guardrails/stop:** giới hạn 5xx, DB saturation, ảnh hưởng khách hàng và thời gian tối đa.
-- **Recovery action:** bỏ fault injection, restore route, scale capacity, kiểm tra dữ liệu.
-- **Owner/approval:** người biết cách can thiệp và có quyền kết thúc thí nghiệm.
+- **Steady state:** normal baseline metrics before the test, e.g., success ratio, latency, queue lag.
+- **Fault:** injected failure, e.g., blocking traffic from one canary Pod to Redis.
+- **Blast radius:** one Pod, a test namespace, a region, or a traffic slice.
+- **Expected behavior:** timeouts, circuit breakers, graceful degradation, retry budgets, and recovery.
+- **Measurements:** SLIs, error-budget impact, origin fallback rate, p95 latency, DB CPU.
+- **Guardrails/stop:** caps on 5xx, DB saturation, customer impact, and max duration.
+- **Recovery action:** clear fault injection, restore routes, scale capacity, verify data.
+- **Owner/approval:** who knows how to intervene and holds authority to abort.
 
-**“Tắt Redis xem sao”** thiếu giả thuyết, phạm vi và điều kiện dừng. Nếu không thể đo hành vi cần kiểm chứng, nên cải thiện observability trước khi chạy lỗi thật.
+**"Let's kill Redis and see what happens"** lacks a hypothesis, scope, and stop rules. If you cannot measure the behavior under test, improve observability before injecting faults.
 
-## 18. Các loại diễn tập từ ít rủi ro đến có fault injection
+## 18. Drill Types from Low Risk to Fault Injection
 
-Không cần bắt đầu bằng cách ngắt network production.
+You do not need to start by severing production networks.
 
-### 18.1. Tabletop exercise
+### 18.1. Tabletop Exercise
 
-Các thành viên giả định tình huống và diễn giải cách phản ứng trên giấy hoặc qua cuộc họp có kịch bản:
+Participants step through a scenario on paper or in a scripted meeting:
 
 ~~~text
-10:00 Alert: checkout 5xx vượt ngưỡng
-10:03 Dashboard: payment timeout tăng ở region-a
-10:06 Phát hiện vừa thay config timeout
-10:08 Chủ sở hữu config đang không trực
-10:10 Câu hỏi: ai có quyền abort release?
-10:12 Câu hỏi: khi rollback, DB có tương thích không?
+10:00 Alert: checkout 5xx exceeds threshold
+10:03 Dashboard: payment timeouts rising in region-a
+10:06 Found recent timeout config change
+10:08 Config owner is off-shift
+10:10 Question: who has permission to abort the release?
+10:12 Question: if we roll back, is the DB compatible?
 ~~~
 
-Đo khả năng tìm đúng runbook, gọi đúng người, xác định scope và quyết định an toàn. Không có thay đổi hệ thống thật nên rủi ro thấp; tuy vậy không chứng minh các lệnh thực sự chạy được.
+Measures ability to locate runbooks, page the right people, scope impact, and make safe choices. Zero live-system changes keep risk tiny; however, it does not prove commands actually execute cleanly.
 
-### 18.2. Game day trên staging
+### 18.2. Game Day on Staging
 
-Tạo lỗi ở môi trường đại diện gần production, ví dụ:
+Inject faults in a production-representative environment, such as:
 
-- Kill một Pod đang xử lý request.
-- Chặn DNS hoặc một dependency giả lập.
-- Giới hạn CPU/memory để kiểm tra autoscaling và readiness.
-- Tăng latency hoặc timeout của một endpoint downstream.
-- Dừng một consumer để xem backlog/lag và phục hồi.
-- Phát sự kiện trùng để kiểm tra idempotency.
-- Mô phỏng lỗi quyền truy cập của ServiceAccount.
+- Killing a Pod actively serving requests.
+- Blocking DNS or a mocked dependency.
+- Throttling CPU/memory to test autoscaling and readiness.
+- Adding latency or timeouts on a downstream endpoint.
+- Pausing a consumer to observe backlog/lag and recovery.
+- Emitting duplicate events to test idempotency.
+- Simulating broken `ServiceAccount` permissions.
 
-Phải dùng dữ liệu thử nghiệm, giới hạn tài nguyên và không kết nối nhầm vào hệ thống production.
+Use synthetic test data, bound resources, and never accidentally connect to production systems.
 
-### 18.3. Chaos experiment trong phạm vi hẹp
+### 18.3. Narrowly Scoped Chaos Experiments
 
-Sau khi có bằng chứng staging, tổ chức có thể chạy một thí nghiệm rất giới hạn trên production nếu đã có approvals, observability, kiểm soát blast radius và cơ chế rollback tự động phù hợp. Ví dụ chỉ ảnh hưởng một Pod canary nhận traffic nhỏ, kết thúc nhanh và có ngưỡng dừng.
+After staging validation, teams may run tightly bounded production experiments given approvals, observability, blast-radius limits, and automated rollbacks—for instance, targeting a single canary Pod with tiny traffic, short duration, and strict abort thresholds.
 
-Không mặc định rằng production chaos là yêu cầu bắt buộc. Nếu dịch vụ có dữ liệu/khách hàng nhạy cảm, rủi ro không thể đảo ngược hoặc chưa chứng minh được restore, hãy dùng staging, shadow hoặc tabletop cho đến khi đủ điều kiện.
+Never treat production chaos as mandatory. If a service holds sensitive customer data, irreversible risks, or unproven restores, stick to staging, shadow traffic, or tabletops until ready.
 
-### 18.4. Disaster recovery exercise
+### 18.4. Disaster Recovery Exercises
 
-Một số giả định cần thử:
+Assumptions worth testing:
 
-- Mất một availability zone.
-- Mất một node pool, broker partition hoặc database replica.
-- Không thể truy cập region chính.
-- Có backup nhưng restore chậm hoặc backup không hợp lệ.
-- Secret manager hoặc identity provider không sẵn sàng.
-- Khả năng phát hành hotfix khi CI/CD hoặc GitOps controller đang lỗi.
+- Losing an availability zone.
+- Losing a node pool, broker partition, or database replica.
+- Losing access to the primary region.
+- Having backups that restore slowly or turn out corrupted.
+- Secrets manager or identity provider unavailable.
+- Shipping a hotfix while CI/CD or the GitOps controller is down.
 
-Diễn tập DR phải kiểm tra tính toàn vẹn dữ liệu và kết quả nghiệp vụ sau khôi phục, không chỉ việc máy chủ khởi động được.
+DR drills must verify data integrity and business outcomes post-restore, not merely that servers boot.
 
-## 19. Phạm vi an toàn và điều kiện dừng diễn tập
+## 19. Safety Scope and Drill Stop Conditions
 
-Mỗi bài tập fault injection phải có bộ rào chắn rõ ràng:
+Every fault-injection drill needs explicit guardrails:
 
-1. Kịch bản có chủ sở hữu và được chấp thuận theo môi trường.
-2. Không dùng dữ liệu khách hàng thật ở hệ thống test nếu thiếu chính sách bảo vệ.
-3. Có một người quan sát có quyền dừng fault, không phụ thuộc hoàn toàn vào controller đang được kiểm thử.
-4. Giới hạn vùng, service, replica, traffic cohort và thời gian.
-5. Thu thập baseline và xác nhận dashboard/alert hoạt động trước khi inject.
-6. Có **stop condition** theo error rate, latency, DB saturation, impact khách hàng hoặc dấu hiệu data corruption.
-7. Có rollback/restore đã chuẩn bị và kiểm thử trên phạm vi nhỏ.
-8. Không triển khai thay đổi khác cùng lúc trên đối tượng thí nghiệm.
-9. Có kênh liên hệ on-call và thông báo nếu bài tập ảnh hưởng người ngoài phạm vi.
-10. Sau khi dừng phải xác nhận đã thu hồi fault injection, không để cấu hình lỗi tồn tại.
+1. Scenario has an owner and environment-appropriate approval.
+2. Never use real customer data in test environments lacking equivalent protections.
+3. An observer holds fault-abort authority independent of the controller under test.
+4. Bound region, service, replicas, traffic cohort, and duration.
+5. Capture baseline and verify dashboards/alerts work before injecting.
+6. Define **stop conditions** on error rate, latency, DB saturation, customer impact, or data corruption signs.
+7. Prepare and pre-test rollback/restore on a small scope.
+8. Forbid concurrent unrelated changes on the test target.
+9. Maintain on-call comms and alerts in case impact leaks outside scope.
+10. After stopping, verify fault injection is fully cleared so broken configs never linger.
 
-**Stop condition không chỉ là thời gian hết hạn.** Nếu xuất hiện lỗi dữ liệu hoặc ảnh hưởng ngoài phạm vi, phải dừng ngay theo quyền đã phân công dù chưa đến thời hạn.
+**Stop conditions are not just timers expiring.** If data corruption or out-of-bounds impact appears, abort immediately per assigned authority without waiting for the timer.
 
-## 20. Ví dụ game day: Payment Provider tăng latency
+## 20. Game Day Example: Payment Provider Latency Spike
 
-### 20.1. Bối cảnh
+### 20.1. Context
 
-Order Service gọi Payment Service, rồi Payment Service gọi provider bên ngoài. Luồng thanh toán có timeout budget và cơ chế idempotency. Nhóm muốn kiểm tra xem latency tăng có làm tồn đọng request, retry storm hoặc duplicate payment hay không.
+Order Service calls Payment Service, which calls an external provider. The payment path enforces a timeout budget and idempotency. The team wants to test whether elevated latency causes request pile-ups, retry storms, or duplicate payments.
 
 ~~~text
 Client -> Gateway -> Order -> Payment -> Provider
@@ -527,76 +527,76 @@ Client -> Gateway -> Order -> Payment -> Provider
                           +-> Order DB / event broker
 ~~~
 
-### 20.2. Giả thuyết
+### 20.2. Hypothesis
 
-“Nếu provider tăng latency thêm một lượng đã xác định trong môi trường test, Payment Service trả kết quả có kiểm soát trong request deadline, circuit breaker/timeout bảo vệ thread pool, retry không vượt budget và không tạo giao dịch trùng.”
+"If the provider adds a defined latency delay in the test environment, Payment Service returns controlled outcomes within the request deadline, circuit breakers/timeouts protect thread pools, retries stay within budget, and zero duplicate transactions occur."
 
-### 20.3. Chuẩn bị
+### 20.3. Preparation
 
-- Chạy trên staging hoặc sandbox provider có dữ liệu giả lập.
-- Định nghĩa baseline 10–15 phút phù hợp traffic test.
-- Ghi p95/p99, timeout rate, retry count, pool utilization, queue depth và transaction status.
-- Đảm bảo mỗi lệnh thanh toán dùng idempotency key đúng ngữ nghĩa.
-- Chuẩn bị chức năng tắt fault injection và quay về cấu hình cũ.
-- Cấm dùng credential/payment account production trong bài tập.
+- Run in staging or against a sandbox provider with synthetic data.
+- Establish a 10–15 minute baseline matching test traffic.
+- Record p95/p99, timeout rates, retry counts, pool utilization, queue depths, and transaction statuses.
+- Ensure every payment command carries proper idempotency keys.
+- Prepare one-click fault removal and config restoration.
+- Strictly forbid production credentials or live payment accounts.
 
-### 20.4. Thực hiện theo giai đoạn
+### 20.4. Phased Execution
 
 ~~~text
-T0:  Xác nhận hệ thống steady state
-T1:  Bật latency injection cho tập traffic test đã giới hạn
-T2:  Quan sát timeout, retry, error categories và queueing
-T3:  Phát hiện alert; người trực thực hiện triage
-T4:  Thử mitigation theo runbook (giảm retry, circuit breaker...)
-T5:  Thu hồi fault injection
-T6:  Xác nhận thời gian phục hồi, dữ liệu và trạng thái jobs
+T0:  Confirm system steady state
+T1:  Enable latency injection for bounded test traffic
+T2:  Observe timeouts, retries, error classes, and queueing
+T3:  Alert fires; on-call performs triage
+T4:  Test runbook mitigations (curb retries, circuit breaker...)
+T5:  Remove fault injection
+T6:  Verify recovery time, data integrity, and job states
 ~~~
 
-Không phải mọi bước phải thực hiện trong một khoảng thời gian cứng. Nếu stop condition vượt ngưỡng, dừng và phục hồi sớm.
+Steps need not follow rigid fixed intervals. If any stop condition trips, abort and recover immediately.
 
-### 20.5. Kết quả cần ghi
+### 20.5. Results to Record
 
-- Alert có đến đúng người không?
-- Nhóm có nhận ra đường Payment → Provider là nguyên nhân không?
-- Có tạo nhiều retries vượt budget không?
-- Có request nào bị treo lâu hơn deadline đã hứa với client không?
-- Pool/thread/DB có suy giảm không?
-- Có giao dịch trùng hoặc trạng thái “unknown” không được reconciliation không?
-- Sau khi bỏ fault, service có tự phục hồi hay cần restart?
-- Runbook có thể áp dụng trong phạm vi an toàn hay không?
+- Did alerts reach the right responders?
+- Did the team pinpoint `Payment → Provider` as the bottleneck?
+- Did retries exceed budget?
+- Did any request hang longer than promised client deadlines?
+- Did pools/threads/DB degrade?
+- Were there duplicate transactions or unreconciled "unknown" states?
+- After clearing the fault, did services self-heal or need restarts?
+- Were runbooks executable safely?
 
-Đây là một bài diễn tập nhằm tìm khoảng trống; kết quả có vấn đề là thông tin hữu ích để sửa hệ thống, không phải lý do bỏ hoặc che giấu dữ liệu quan sát.
+Drills exist to expose gaps; finding flaws is valuable data for hardening the system, never a reason to hide or discard observations.
 
-## 21. Ví dụ game day: message broker backlog
+## 21. Game Day Example: Message Broker Backlog
 
-Giả sử Notification Worker tiêu thụ event từ broker và gửi email. Nhóm muốn biết điều gì xảy ra khi consumer tạm dừng 10 phút.
+Suppose Notification Worker consumes broker events to send emails. The team tests pausing consumers for 10 minutes.
 
 ~~~text
 Order Service -> Broker Topic -> Consumer Group -> Notification Worker
                      |
                      v
-               Queue lag tăng
+               Queue lag climbs
 ~~~
 
-Giả thuyết: khi một consumer mất, broker giữ message theo durability policy; lag tăng trong phạm vi dự kiến; khi consumer phục hồi, backlog giảm và không gửi email trùng ngoài idempotency contract.
+Hypothesis: while consumers are down, the broker retains messages per durability policy; lag climbs as expected; once consumers recover, backlogs drain without sending duplicate emails outside the idempotency contract.
 
-Kiểm tra:
+Verify:
 
-- Producer vẫn thành công hay bị backpressure?
-- Broker retention và storage có đủ để giữ messages trong thời gian test?
-- Consumer group rebalance diễn ra như thế nào?
-- Có message bị duplicate delivery sau restart không?
-- Worker có idempotency key và deduplication đúng không?
-- Khi xử lý backlog, worker có rate limit để không làm email provider quá tải không?
-- Alert queue lag có phát ra không?
-- Có cơ chế dead-letter và cách phân biệt malformed message với lỗi tạm thời không?
-- MTTD và recovery time có đáp ứng SLO xử lý event không?
+- Do producers keep succeeding or hit backpressure?
+- Do broker retention and disk hold messages across the test window?
+- How do consumer group rebalances behave?
+- Are messages redelivered upon restart?
+- Do workers enforce idempotency keys and deduplication?
+- While draining backlog, do workers rate-limit to avoid overloading the email provider?
+- Did queue-lag alerts fire?
+- Is there dead-letter handling separating malformed messages from transient errors?
+- Do MTTD and recovery time meet event-processing SLOs?
 
-Cảnh báo: **broker lag trở về 0 không tự chứng minh không mất hoặc không gửi trùng message**. Cần đối chiếu message count, outcome và business invariants trong test.
+Warning: **broker lag returning to 0 does not prove zero lost or duplicate messages**. Cross-check message counts, outcomes, and business invariants during the test.
 
-## 22. Ví dụ diễn tập database failover
+## 22. Database Failover Drill Example
 
-Một DB primary failover là bài thử khác với rollback Deployment vì có state và replication:
+A DB primary failover differs from Deployment rollbacks because of state and replication:
 
 ~~~text
 Service Pods -> DB Primary A ---- replication ----> Replica B
@@ -606,86 +606,86 @@ Service Pods -> DB Primary A ---- replication ----> Replica B
                      New Primary B
 ~~~
 
-Trước diễn tập:
+Before the drill:
 
-- Xác nhận backup/restore point và phạm vi quyền.
-- Đánh giá độ trễ replication, failover policy và khả năng dữ liệu chưa replicate.
-- Dùng dữ liệu test hoặc môi trường phù hợp với rủi ro.
-- Kiểm tra DNS/service discovery, connection pools và transaction retries.
-- Bảo đảm các thao tác ghi có idempotency/transaction handling đúng.
-- Xác định RPO chấp nhận và cách đối chiếu dữ liệu sau failover.
+- Verify backup/restore points and permissions.
+- Assess replication lag, failover policy, and risk of unreplicated writes.
+- Use test data or risk-matched environments.
+- Inspect DNS/service discovery, connection pools, and transaction retries.
+- Ensure writes enforce proper idempotency/transaction semantics.
+- Define acceptable RPO and post-failover data reconciliation checks.
 
-Trong diễn tập, ghi thời điểm write bị gián đoạn, khi new primary sẵn sàng, khi service bắt đầu thành công lại và độ trễ phục hồi client connections. Không khởi động failover production chỉ để “xem thử” nếu chưa có approvals và bảo đảm an toàn dữ liệu.
+During the drill, log when writes stall, when the new primary accepts traffic, when services succeed again, and client connection recovery lag. Never trigger production failovers "just to see" without formal approvals and data-safety guarantees.
 
-## 23. RTO, RPO, MTTD, MTTA và MTTR
+## 23. RTO, RPO, MTTD, MTTA, and MTTR
 
-Các số đo giúp so sánh năng lực phục hồi, nhưng cần định nghĩa rõ mốc đo.
+Metrics enable comparing recovery capability, provided measurement points are defined explicitly.
 
-| Chỉ số | Ý nghĩa thực dụng | Điểm chú ý |
+| Metric | Practical Meaning | Caveat |
 |---|---|---|
-| **MTTD** – Mean Time To Detect | Thời gian trung bình từ lúc lỗi bắt đầu đến lúc hệ thống/người trực nhận biết | “Bắt đầu lỗi” phải được mô phỏng hoặc xác định bằng timeline đáng tin |
-| **MTTA** – Mean Time To Acknowledge | Thời gian trung bình để người trực xác nhận cảnh báo | Không đồng nghĩa với mitigation |
-| **MTTR** – Mean Time To Restore/Recover | Thời gian trung bình để khôi phục dịch vụ, tùy định nghĩa tổ chức | Cần định nghĩa “restored”: users phục vụ được, không chỉ Pod Ready |
-| **RTO** – Recovery Time Objective | Mục tiêu thời gian tối đa để khôi phục dịch vụ sau gián đoạn | Mục tiêu, không phải số đo tự động |
-| **RPO** – Recovery Point Objective | Mức mất dữ liệu theo thời gian tối đa có thể chấp nhận | Phù hợp bài toán stateful restore/DR |
-| **Error-budget burn** | Tốc độ tiêu thụ phần không đạt SLO trong cửa sổ | Phụ thuộc SLI và mẫu số |
+| **MTTD** – Mean Time To Detect | Average time from failure onset until monitoring/on-call detects it | "Failure onset" must be simulated or derived from a trusted timeline |
+| **MTTA** – Mean Time To Acknowledge | Average time for on-call to acknowledge an alert | Not equivalent to mitigation |
+| **MTTR** – Mean Time To Restore/Recover | Average time to restore service per organizational definition | Define "restored": serving users properly, not merely Pod Ready |
+| **RTO** – Recovery Time Objective | Target maximum time to restore service after disruption | A target, not an automated measurement |
+| **RPO** – Recovery Point Objective | Maximum acceptable data loss measured in time | Applies to stateful restore/DR scenarios |
+| **Error-budget burn** | Consumption speed of allowable SLO misses in a window | Depends on SLI and denominator |
 
-Một buổi diễn tập có thể đo thực tế 9 phút từ lúc bắt đầu fault tới khi dịch vụ trở lại ổn định. Con số này không tự động là MTTR của toàn tổ chức; nó là **một quan sát** trong một kịch bản. Cần thu thập nhiều sự cố/diễn tập có phân loại trước khi kết luận xu hướng.
+A single drill measuring 9 minutes from fault injection to steady state is **one observation** in one scenario, not your organization's MTTR. Collect multiple categorized incidents/drills before claiming trends.
 
-### Ví dụ đặt mục tiêu theo critical flow
+### Example Targets by Critical Flow
 
-- Checkout: mục tiêu phục hồi trong một khoảng do business quyết định; không được duplicate charge.
-- Search: có thể cho phép degraded mode trong khi index được phục hồi.
-- Notification: có thể chấp nhận xử lý chậm ngắn hạn nếu broker retention và user commitments cho phép.
-- Reporting batch: RTO tính theo giờ có thể phù hợp, nhưng RPO/data completeness cần bảo đảm.
+- Checkout: recovery target set by business needs; zero duplicate charges allowed.
+- Search: degraded mode acceptable while rebuilding indexes.
+- Notifications: brief delays tolerable if broker retention and user commitments allow.
+- Reporting batches: multi-hour RTO may fit, while RPO/data completeness remains strict.
 
-Không lấy cùng RTO/RPO cho mọi service; phải dựa trên nhu cầu nghiệp vụ và khả năng kiến trúc.
+Never apply identical RTO/RPO across every service; ground targets in business requirements and architectural reality.
 
-## 24. Post-incident review không nhằm tìm người có lỗi
+## 24. Blameless Post-Incident Reviews
 
-Sau sự cố hoặc game day, nhóm cần làm rõ **điều gì xảy ra, vì sao hệ thống cho phép nó xảy ra, đã phản ứng như thế nào và thay đổi gì để lần sau tốt hơn**.
+After an incident or game day, clarify **what happened, why the system allowed it to happen, how teams responded, and what changes will make the next time better**.
 
-Một cấu trúc review:
+Review outline:
 
-1. **Summary:** tác động người dùng và hệ thống, phạm vi và thời gian.
-2. **Timeline:** các mốc thay đổi, metric, alert, phát hiện, hành động và phục hồi.
-3. **What worked:** biện pháp có hiệu quả, ví dụ canary giới hạn 5% traffic.
-4. **What did not work:** cảnh báo muộn, thiếu quyền rollback, dashboard không phân biệt version.
-5. **Contributing factors:** kiến trúc, chính sách, tests, dependency, giao tiếp và runbook.
-6. **Detection gap:** SLI/cảnh báo nào chưa thể hiện đúng business impact.
-7. **Recovery gap:** bước nào quá lâu, thao tác nào chưa có đường thực hiện an toàn.
-8. **Action items:** cải tiến cụ thể, ưu tiên, owner, hạn hoàn tất và phép kiểm tra lại.
-9. **Follow-up:** kế hoạch xác minh fix và diễn tập lại phần đã thất bại.
+1. **Summary:** user and system impact, scope, duration.
+2. **Timeline:** changes, metrics, alerts, detection, actions, recovery.
+3. **What worked:** effective measures, e.g., canary capping blast radius at 5%.
+4. **What did not work:** late alerts, missing rollback permissions, dashboards lacking version splits.
+5. **Contributing factors:** architecture, policies, tests, dependencies, comms, runbooks.
+6. **Detection gap:** which SLIs/alerts missed real business impact.
+7. **Recovery gap:** slow steps or actions lacking safe execution paths.
+8. **Action items:** concrete improvements, priorities, owners, due dates, verification checks.
+9. **Follow-up:** plan to verify fixes and re-drill failed parts.
 
-Tinh thần **blameless** không có nghĩa bỏ qua trách nhiệm chuyên môn; nó giúp tìm các điều kiện hệ thống, incentives và kỹ thuật làm lỗi dễ xảy ra, thay vì dừng ở kết luận “người vận hành gõ sai lệnh”. Mọi hành động sửa chữa vẫn cần chủ sở hữu và deadline rõ.
+A **blameless** mindset does not mean skipping professional accountability; it uncovers the systemic, incentive, and technical conditions that invited error rather than stopping at "operator typed the wrong command." Every remediation item still requires clear owners and deadlines.
 
-## 25. Hành động cải tiến phải kiểm chứng được
+## 25. Remediation Actions Must Be Verifiable
 
-Các hạng mục “cần giám sát tốt hơn” hoặc “hãy cẩn thận” khó xác định đã hoàn thành. Thay bằng việc cụ thể:
+Items like "improve monitoring" or "be more careful" are impossible to verify complete. Replace them with specifics:
 
-| Phát hiện | Hành động có thể kiểm chứng |
+| Finding | Verifiable Action |
 |---|---|
-| Alert chỉ gửi tới người nghỉ phép | Cấu hình on-call escalation và kiểm thử tới backup |
-| Không biết Pod nào chạy config mới | Gắn config revision trong deployment metadata và dashboard |
-| Rollback GitOps bị controller ghi đè | Tạo runbook rollback tại nguồn desired state và diễn tập |
-| Cache outage làm database quá tải | Giới hạn concurrent fallback, thêm circuit breaker và load test |
-| 5xx thấp nhưng checkout sai | Thêm business completion SLI và invariant checks |
-| Không tìm thấy secret rotation owner | Đăng ký ownership, expiry alert và rotation drill |
-| Broker redelivery gửi email trùng | Thêm idempotency store và integration test duplicate messages |
-| Không biết trạng thái migration sau revert | Bổ sung expand–contract checklist và compatibility test |
+| Alerts paged someone on vacation | Configure on-call escalation and test paging backup |
+| Couldn't tell which Pods ran new config | Tag config revisions in deployment metadata and dashboards |
+| GitOps controller overwrote manual rollback | Create GitOps source-of-truth rollback runbook and drill it |
+| Cache outage overloaded database | Bound fallback concurrency, add circuit breaker, and load-test |
+| Low 5xx yet broken checkout | Add business completion SLI and invariant checks |
+| Secret rotation owner unknown | Register ownership, expiry alerts, and rotation drills |
+| Broker redelivery sent duplicate emails | Add idempotency store and duplicate-message integration tests |
+| Migration state unclear post-revert | Add expand–contract checklist and compatibility tests |
 
-Mỗi action item nên có:
+Each action item needs:
 
-- Owner chịu trách nhiệm.
-- Mức ưu tiên theo tác động.
-- Tiêu chí hoàn tất đo được.
-- Evidence từ test hoặc production rollout.
-- Ngày dự định kiểm tra lại.
-- Cách chứng minh đã giảm failure mode được phát hiện.
+- Accountable owner.
+- Impact-based priority.
+- Measurable completion criteria.
+- Evidence from tests or production rollout.
+- Target verification date.
+- Proof that the identified failure mode is reduced.
 
-## 26. Automating incident drills without automating harm
+## 26. Automating Incident Drills Without Automating Harm
 
-Một framework diễn tập có thể kích hoạt tình huống trên test environment từ script hoặc chaos controller. Tuy nhiên, bộ tự động phải có giới hạn:
+A drill framework can trigger test-environment scenarios via scripts or chaos controllers. However, automation needs strict bounds:
 
 ~~~text
 Controller starts experiment
@@ -719,46 +719,46 @@ Remove fault + verify recovered steady state
 Export evidence and open action items
 ~~~
 
-**Cấu hình “tắt fault injection sau X phút” không đủ nếu automation chết giữa chừng.** Cần thiết kế TTL/lease, external cleanup hoặc cơ chế watchdog tách khỏi thành phần đang được kiểm thử. Có thể đặt fault có thời hạn cứng cùng một controller độc lập giám sát; kiểm chứng quá trình dọn dẹp trong môi trường test trước.
+**"Disable fault injection after X minutes" is unsafe if automation crashes midway.** Build TTLs/leases, external cleanup, or watchdogs decoupled from the component under test. Pair hard-timed faults with an independent monitor controller and verify cleanup in test environments first.
 
-Nếu môi trường dùng network policies, chaos mesh hoặc fault injection trong service mesh, chỉ cho phép các target đã đăng ký; không nhận raw namespace/Pod selector bất kỳ từ người dùng thiếu thẩm quyền.
+When using network policies, chaos meshes, or service-mesh fault injection, allow only registered targets; never accept arbitrary namespace/Pod selectors from unauthorized callers.
 
-## 27. Kế hoạch một game day mẫu
+## 27. Sample Game Day Plan
 
-**Chủ đề:** “Mất một Pod của Order Service và retry tăng khi Payment Service chậm.”
+**Topic:** "Loss of one Order Service Pod and rising retries when Payment Service slows down."
 
-**Mục tiêu:** kiểm tra readiness, retry budget, error rate, alerting, runbook và khả năng phối hợp nhiều nhóm.
+**Goal:** verify readiness, retry budgets, error rates, alerting, runbooks, and multi-team coordination.
 
-### 27.1. Trước buổi tập
+### 27.1. Before the Exercise
 
-- Chọn môi trường staging hoặc phạm vi production đã được duyệt.
-- Viết giả thuyết và điều kiện dừng.
-- Xác nhận traffic synthetic, data test, không có payment thật.
-- Ghi baseline SLI và thông số hạ tầng.
-- Chỉ định IC, technical lead, communications lead và scribe.
-- Kiểm thử quyền dừng fault và đường rollback.
-- Thông báo cho các nhóm có thể nhìn thấy alert test để tránh hiểu nhầm sự cố thật.
+- Pick staging or an approved production slice.
+- Write the hypothesis and stop conditions.
+- Confirm synthetic traffic, test data, and zero real payments.
+- Record baseline SLIs and infra metrics.
+- Assign IC, technical lead, communications lead, and scribe.
+- Test fault-abort permissions and rollback paths.
+- Notify teams who might see test alerts so drills are not mistaken for live outages.
 
-### 27.2. Trong buổi tập
+### 27.2. During the Exercise
 
-1. Inject một fault đã giới hạn, ví dụ tăng latency của Payment mock.
-2. Scribe ghi timestamp inject và metric đầu tiên thay đổi.
-3. Quan sát hệ thống phát alert và on-call xác nhận.
-4. IC phân loại mức độ tác động, gắn người điều tra.
-5. Technical lead xác định dependency chậm và chọn mitigation.
-6. Nếu vượt guardrail, chủ động abort thay vì tiếp tục để “đủ bài”.
-7. Thu hồi fault và xác minh request thành công lại.
-8. Kiểm tra các giao dịch hoặc events chưa có trạng thái cuối.
+1. Inject a bounded fault, e.g., latency on the Payment mock.
+2. Scribe logs injection timestamp and first shifting metric.
+3. Observe alert firing and on-call acknowledgment.
+4. IC classifies impact severity and assigns investigators.
+5. Technical lead isolates the slow dependency and selects mitigation.
+6. If guardrails trip, abort proactively rather than forcing completion.
+7. Remove the fault and verify requests succeed again.
+8. Inspect non-terminal transactions or events.
 
-### 27.3. Sau buổi tập
+### 27.3. After the Exercise
 
-- Chốt timeline phát hiện và phục hồi.
-- Đối chiếu với SLO/error budget và giới hạn blast radius.
-- Nêu khoảng trống của runbook, quyền, dashboard và cách phối hợp.
-- Tạo action items có owner và test lại.
-- Lưu kết quả theo môi trường và release/config revisions để có thể so sánh các lần sau.
+- Finalize detection and recovery timelines.
+- Compare against SLOs/error budgets and blast-radius limits.
+- Document gaps in runbooks, permissions, dashboards, and coordination.
+- Create owned action items and re-test.
+- Archive results by environment and release/config revision for future comparison.
 
-## 28. Mẫu báo cáo game day
+## 28. Game Day Report Template
 
 ~~~markdown
 # Game Day: Payment latency
@@ -804,75 +804,75 @@ Nếu môi trường dùng network policies, chaos mesh hoặc fault injection t
 - Verification:
 ~~~
 
-Các trường `[measurement]` là placeholder của biểu mẫu thực hành, không phải thông số đã đo. Một báo cáo thật phải có timestamp, link dashboard/traces và bản ghi thay đổi phù hợp, nhưng tránh đính kèm secret hoặc dữ liệu khách hàng.
+`[measurement]` fields are template placeholders, not real measurements. Actual reports must include timestamps, dashboard/trace links, and change records while omitting secrets or customer data.
 
-## 29. Kiểm soát dữ liệu và bảo mật trong diễn tập
+## 29. Data and Security Controls in Drills
 
-Một game day cũng có thể gây sự cố bảo mật nếu tự ý dùng tài khoản production, xem secret, ngắt xác thực hoặc gửi synthetic payload sang đối tác thật.
+Game days can trigger security incidents if teams casually use production accounts, inspect secrets, disable auth, or send synthetic payloads to live partners.
 
-Nguyên tắc:
+Rules:
 
-- Dùng test/sandbox credentials và data tổng hợp cho staging.
-- Không copy PII, token hay nội dung giao dịch thật vào ticket/recording.
-- Nếu thí nghiệm tác động third-party provider, phải dùng sandbox hoặc có thỏa thuận và giới hạn rõ.
-- Thao tác có quyền cao cần được quản lý qua role tạm thời, audit và thời hạn.
-- Không vô hiệu hóa security controls “cho dễ chạy game day” trên môi trường thật.
-- Không truyền fault injection payload qua đường thực thi không xác thực.
-- Nếu ghi replay messages, phải phân biệt synthetic traffic với business events production.
-- Sau diễn tập, kiểm tra tài nguyên test, quyền tạm, debug logs và config fault đã được thu hồi.
+- Use test/sandbox credentials and synthetic data in staging.
+- Never copy PII, tokens, or live transaction payloads into tickets/recordings.
+- If experiments touch third-party providers, use sandboxes or explicit agreements and bounds.
+- Manage privileged steps via temporary roles, audits, and expirations.
+- Never disable security controls "to make the game day easier" in live environments.
+- Never pass fault-injection payloads through unauthenticated paths.
+- When replaying recorded messages, isolate synthetic traffic from production business events.
+- Post-drill, confirm test resources, temporary permissions, debug logs, and fault configs are cleaned up.
 
-Bảo mật là một phần của sự thành công: một bài tập chứng minh hệ thống chịu latency tốt nhưng để lộ secret trong logs vẫn cho thấy lỗ hổng cần xử lý.
+Security is part of success: a drill proving great latency resilience while leaking secrets into logs still exposes a flaw needing remediation.
 
-## 30. Khi nào phải dừng một thay đổi?
+## 30. When Must a Change Be Halted?
 
-Những tình huống sau thường đáng cân nhắc HOLD hoặc ABORT tùy chính sách:
+The following situations typically warrant HOLD or ABORT depending on policy:
 
-- SLI của luồng trọng yếu giảm và có evidence gắn với thay đổi.
-- Canary xuất hiện lỗi correctness hoặc tác dụng phụ không thể đảo ngược.
-- Readiness không ổn định, Pod restart liên tục hoặc capacity dự phòng không đủ.
-- Metrics không còn phân biệt version/stable/canary hoặc bị trễ nhiều.
-- Database replication lag vượt mức an toàn.
-- Queue lag và retries tăng theo hướng làm kiệt dependency.
-- Có incident đang mở ảnh hưởng cùng nhóm tài nguyên khiến kết quả không đáng tin.
-- Không còn người có quyền rollback hoặc đường rollback chưa hoạt động.
-- Kết quả preflight không khớp artifact/config revision đã được phê duyệt.
-- Cảnh báo bảo mật, mất dữ liệu hoặc truy cập trái quyền.
+- Critical-flow SLIs drop with evidence linked to the change.
+- Canary exhibits correctness bugs or irreversible side effects.
+- Unstable readiness, recurring Pod restarts, or insufficient spare capacity.
+- Metrics stop distinguishing stable/canary versions or lag severely.
+- Database replication lag crosses safe limits.
+- Queue lag and retries trend toward exhausting dependencies.
+- An active incident hits the same resource group, corrupting test comparisons.
+- No one holds rollback permissions or the rollback path is broken.
+- Preflight results mismatch approved artifact/config revisions.
+- Security, data-loss, or unauthorized-access alerts fire.
 
-Tuy nhiên, trong một sự cố cần hotfix khẩn cấp, tổ chức có thể có đường ngoại lệ với phê duyệt và kiểm soát riêng. Điều quan trọng là ghi nhận lý do, quyền thực hiện và bằng chứng hậu kiểm, không cho phép bypass vô danh.
+During an urgent hotfix for an active outage, organizations may allow exception paths with dedicated approvals and controls. Always log rationale, execution authority, and post-action verification—never allow anonymous bypasses.
 
-## 31. Liên hệ thay đổi với observability
+## 31. Connecting Changes to Observability
 
-Nếu chỉ có dashboard CPU và Pod Ready, nhóm khó biết thay đổi làm người dùng thất bại ở đâu. Một bộ observability tối thiểu để vận hành theo SLO có thể gồm:
+With only CPU and Pod Ready dashboards, teams struggle to tell where a change breaks users. A minimum SLO-based observability stack includes:
 
-- **Metrics:** request success/latency, dependency errors, retry rate, queue lag, saturation và business outcomes.
-- **Traces:** đường đi request qua HTTP/RPC/broker; span có release/config revision nếu policy cho phép.
-- **Logs:** structured event theo severity, mã lỗi và trace correlation; không ghi raw token/PII.
-- **Release annotations:** đánh dấu thời điểm deployment/config switch trên dashboard.
-- **Alerts:** multi-window SLO burn rate, critical invariant và dependency outage.
-- **Synthetic checks:** hành trình test an toàn giúp có signal khi traffic thật quá ít.
-- **Audit:** ai thay đổi config/feature flag/network policy, lúc nào và kết quả.
+- **Metrics:** request success/latency, dependency errors, retry rates, queue lag, saturation, and business outcomes.
+- **Traces:** request paths across HTTP/RPC/brokers; spans tagged with release/config revisions where policy permits.
+- **Logs:** structured events by severity, error codes, and trace correlation; zero raw tokens/PII.
+- **Release annotations:** deployment/config-switch markers overlaid on dashboards.
+- **Alerts:** multi-window SLO burn rate, critical invariants, and dependency outages.
+- **Synthetic checks:** safe test journeys supplying signal when real traffic is sparse.
+- **Audit trails:** who changed configs/feature flags/network policies, when, and the outcome.
 
-Với trace mất một phần do sampling, không thể kết luận hệ thống an toàn chỉ từ một trace. Ngược lại, một trace lỗi cá biệt không tự chứng minh toàn bộ canary đang suy giảm; cần kết hợp metric và business impact.
+When traces are sampled, one healthy trace never proves the whole system is safe. Conversely, one isolated error trace does not prove the entire canary is failing; combine metrics and business impact.
 
-## 32. Thực hành phối hợp với các service owners
+## 32. Coordinating with Peer Service Owners
 
-Một thay đổi Gateway có thể ảnh hưởng Order, Catalog và Auth. Nhóm Gateway không thể tự kết luận thay đổi an toàn chỉ vì gateway Pods Ready.
+A Gateway change can impact Order, Catalog, and Auth. The Gateway team cannot declare a change safe solely because gateway Pods are Ready.
 
-Phối hợp có thể gồm:
+Coordination steps:
 
-1. Liệt kê downstream cùng loại request chịu ảnh hưởng.
-2. Xác định on-call và thông tin liên hệ theo dependency.
-3. Thống nhất invariant nghiệp vụ: không double charge, không mất đơn, không lộ dữ liệu.
-4. Xác định dashboard nào cần cùng xem và owner của từng SLI.
-5. Ghi quyền can thiệp: ai có thể rollback gateway, tắt feature flag, stop consumer hay chuyển traffic.
-6. Thử một đường E2E có thật bằng synthetic data.
-7. Sau thay đổi, quan sát cả luồng user và dependency, không chỉ thành phần vừa đổi.
+1. List affected downstream services and request classes.
+2. Confirm on-call responders and contacts across dependencies.
+3. Align on business invariants: no double charges, no lost orders, no data leaks.
+4. Identify shared dashboards to watch and owners per SLI.
+5. Document intervention authority: who can roll back gateway, toggle flags, stop consumers, or shift traffic.
+6. Run an end-to-end check with synthetic data.
+7. Post-change, watch both user flows and dependencies, not just the modified component.
 
-Nếu team có nhiều timezone, tạo runbook đủ rõ để on-call của ca sau tiếp nhận từ change record mà không cần hỏi người làm ban đầu.
+Across multiple timezones, make runbooks explicit enough that the next shift's on-call can take over from the change record without tracking down the original author.
 
-## 33. Bài tập tình huống: một thay đổi cấu hình gây sự cố
+## 33. Case Exercise: A Config Change Triggers an Outage
 
-Hệ thống đặt hàng có đường đi:
+An ordering flow follows:
 
 ~~~text
 Mobile Client
@@ -891,86 +891,86 @@ Order Service
          Notification Worker
 ~~~
 
-Một nhóm dự kiến giảm `payment-client-timeout` từ 800 ms xuống 250 ms để cải thiện latency. Service xử lý 40.000 request hợp lệ trong 1 giờ; Payment Provider đôi khi trả kết quả sau 300–500 ms. Một rollout canary 10% được lên lịch, nhưng dashboard chỉ đang hiển thị tổng tỷ lệ 5xx của Order Service.
+A team plans to lower `payment-client-timeout` from 800 ms to 250 ms to improve latency. The service processes 40,000 valid requests per hour; Payment Provider occasionally responds in 300–500 ms. A 10% canary rollout is scheduled, yet dashboards currently track only aggregate 5xx ratio for Order Service.
 
-### Câu hỏi
+### Questions
 
-1. Thay đổi này có thể tác động đến những dependency và hành vi nghiệp vụ nào?
-2. Preflight cần bổ sung điều gì trước khi mở 10% traffic?
-3. Vì sao 5xx tổng của Order Service có thể không đủ để quyết định promote?
-4. Cần định nghĩa các tiêu chí PASS, FAIL và UNKNOWN như thế nào?
-5. Nếu Payment Service nhận request timeout, có được retry thanh toán vô điều kiện không?
-6. Khi lỗi tăng, phương án rollback có cần xem xét transaction hoặc messages đã phát không?
-7. Hãy thiết kế một game day staging để kiểm tra latency tăng của provider mà không gọi giao dịch thật.
-8. Sau diễn tập, hành động nào cần có owner và phép kiểm tra lại?
+1. Which dependencies and business behaviors could this change impact?
+2. What preflight checks are missing before opening 10% traffic?
+3. Why is Order Service's aggregate 5xx insufficient to decide promotion?
+4. How should PASS, FAIL, and UNKNOWN criteria be defined?
+5. If Payment Service sees a request timeout, should it unconditionally retry the charge?
+6. When errors spike, must rollback plans consider already-emitted transactions or messages?
+7. Design a staging game day to test elevated provider latency without triggering real charges.
+8. Post-drill, which actions need owners and re-testing?
 
-### Hướng phân tích
+### Analysis Guide
 
-- Timeout thấp có thể gây tăng client cancel, retry, pending payment và trạng thái chưa xác định; phải dùng idempotency/reconciliation, tránh double charge.
-- Preflight cần đo distribution latency provider, retry budget, deadlines, khả năng phân biệt canary/stable, business success rate và rollback config.
-- Tổng 5xx có thể che mất sự cố chỉ ở 10% cohort; cần metric theo release version, route và dependency.
-- PASS khi đủ sample, metric mới, timeout/latency/success đạt ngưỡng. FAIL khi lỗi hoặc correctness vượt giới hạn. UNKNOWN khi thiếu dữ liệu/cohort sai hoặc dependency incident gây nhiễu.
-- Retry phải theo hợp đồng idempotency và trạng thái chắc chắn của provider, không giả định timeout nghĩa là chưa thanh toán.
-- Rollback timeout config không hoàn tác thanh toán hoặc event đã gửi; cần theo dõi các trạng thái đang chờ và điều hòa dữ liệu.
-- Game day dùng provider mock có latency injection, synthetic orders, guardrails và stop switch.
-- Action items có thể gồm dashboard phân version, retry budget test, timeout SLO review, playbook rollback và bài test không tạo giao dịch trùng.
+- Tight timeouts can spike client cancellations, retries, pending payments, and indeterminate outcomes; rely on idempotency/reconciliation to prevent double charges.
+- Preflight needs provider latency distributions, retry budgets, deadlines, canary/stable isolation in metrics, business success rates, and validated rollback configs.
+- Aggregate 5xx masks failures confined to a 10% cohort; slice metrics by release version, route, and dependency.
+- PASS requires sufficient samples, fresh metrics, and passing timeout/latency/success thresholds. FAIL triggers when errors or correctness cross limits. UNKNOWN applies on missing data, cohort mismatch, or concurrent dependency incidents.
+- Retries must follow idempotency contracts and confirmed provider states, never assuming a timeout means unpaid.
+- Rolling back timeout configs does not undo already-sent payments or events; monitor pending states and reconcile data.
+- Game day uses a latency-injected provider mock, synthetic orders, guardrails, and an abort switch.
+- Action items cover version-sliced dashboards, retry-budget tests, timeout SLO reviews, rollback playbooks, and duplicate-prevention tests.
 
-## 34. Những sai lầm phổ biến
+## 34. Common Mistakes
 
-1. **Triển khai 100% rồi mới kiểm tra:** không giới hạn blast radius dù có thể canary.
-2. **Chỉ dựa vào health Pod:** không nhìn business success và downstream.
-3. **Không có owner/đường rollback:** khi incident xảy ra không ai biết ai có quyền dừng.
-4. **Đổi cấu hình không có revision:** khó biết Pod nào dùng giá trị nào.
-5. **Thấy dashboard rỗng và coi là 0 lỗi:** dữ liệu có thể thiếu, phải HOLD.
-6. **Coi error budget là quyền gây lỗi:** bỏ qua data corruption và security risk.
-7. **Diễn tập bằng cách tắt ngẫu nhiên service production:** không có giả thuyết, guardrail hoặc approval.
-8. **Không đo steady state trước inject:** không thể biết lỗi được tạo tác động thế nào.
-9. **Chỉ dọn fault bằng tay mà không có timeout/lease:** controller lỗi có thể để hệ thống ở trạng thái hỏng lâu.
-10. **Chỉ đo Pod trở lại Ready:** chưa chứng minh người dùng khôi phục.
-11. **Không xét queue và side effects:** worker có thể gửi lại message, tạo giao dịch trùng.
-12. **Rollback image mà quên database migration:** code cũ có thể không hiểu dữ liệu mới.
-13. **Ghi raw secret/PII vào biên bản diễn tập:** tạo rò rỉ ngoài production logs.
-14. **Postmortem tập trung đổ lỗi cá nhân:** bỏ qua lỗ hổng công cụ, quy trình và thiết kế.
-15. **Action item chỉ là khẩu hiệu:** không có owner hoặc phép thử xác nhận hoàn tất.
-16. **Không diễn tập lại sau sửa:** không biết thay đổi có thật sự loại failure mode.
-17. **Tạo nhiều thay đổi chồng nhau:** khó tìm quan hệ nhân quả và rollback đúng phiên bản.
-18. **Đóng incident khi alert tắt:** chưa kiểm tra data integrity và job còn tồn đọng.
+1. **Deploying to 100% before verifying:** failing to bound blast radius when canarying is possible.
+2. **Relying solely on Pod health:** ignoring business success and downstream effects.
+3. **Lacking owners/rollback paths:** nobody knows who holds halt authority during outages.
+4. **Changing configs without revisions:** impossible to trace which Pods hold which values.
+5. **Treating an empty dashboard as zero errors:** data may be missing; HOLD instead.
+6. **Treating error budgets as permission to break things:** ignoring data corruption and security risks.
+7. **Drilling by randomly killing production services:** lacking hypotheses, guardrails, or approvals.
+8. **Skipping baseline measurements before injection:** impossible to isolate the injected impact.
+9. **Cleaning up faults manually without TTLs/leases:** a crashed controller leaves faults active indefinitely.
+10. **Measuring only Pods returning Ready:** fails to prove user journeys recovered.
+11. **Ignoring queues and side effects:** workers replay messages and duplicate transactions.
+12. **Rolling back images while forgetting DB migrations:** legacy code breaks on newer data formats.
+13. **Writing raw secrets/PII into drill reports:** leaking sensitive data outside production logs.
+14. **Blame-focused postmortems:** overlooking tooling, process, and design flaws.
+15. **Slogan action items:** lacking owners or verification tests.
+16. **Not re-drilling after fixes:** never verifying the failure mode is truly eliminated.
+17. **Stacking overlapping changes:** obscuring causality and complicating targeted rollbacks.
+18. **Closing incidents when alerts clear:** ignoring data integrity and lingering backlogs.
 
-## 35. Checklist thay đổi vận hành có kiểm soát
+## 35. Controlled Operational Change Checklist
 
-- [ ] Xác định mục tiêu, phiên bản artifact/config và service owner.
-- [ ] Liệt kê dependencies, phạm vi người dùng và dữ liệu bị ảnh hưởng.
-- [ ] Phân loại rủi ro, cân nhắc SLO/error budget và incident hiện tại.
-- [ ] Có kiểm tra tương thích API, message và database schema nếu liên quan.
-- [ ] Có preflight và bằng chứng metric/trace đủ phân biệt rollout.
-- [ ] Có staged rollout, canary/flag hoặc giới hạn blast radius phù hợp.
-- [ ] Định nghĩa chính xác PASS, FAIL, UNKNOWN và hành động sau mỗi kết quả.
-- [ ] Có sample tối thiểu, observation window và điều kiện dữ liệu đủ mới.
-- [ ] Có đường rollback/roll-forward thực tế, đã kiểm chứng quyền thao tác.
-- [ ] Không có thay đổi khác đồng thời gây nhiễu trên cùng đích.
-- [ ] Có người quan sát và liên hệ on-call trong thời gian rollout.
-- [ ] Sau thay đổi, xác nhận SLI, business outcomes và dữ liệu không sai.
-- [ ] Lưu change record, quyết định và bằng chứng mà không chứa bí mật.
-- [ ] Có quy trình follow-up nếu xuất hiện sai lệch hoặc sự cố.
+- [ ] Purpose, artifact/config revisions, and service owner identified.
+- [ ] Affected dependencies, user scope, and data mapped.
+- [ ] Risk classified; SLO/error budget and active incidents weighed.
+- [ ] API, message, and database schema compatibility verified where relevant.
+- [ ] Preflight checks and version-sliced metrics/traces ready.
+- [ ] Staged rollout, canary/flags, or appropriate blast-radius bounds configured.
+- [ ] Explicit PASS, FAIL, UNKNOWN criteria and next actions defined.
+- [ ] Minimum sample size, observation window, and metric freshness enforced.
+- [ ] Practical rollback/roll-forward path and operator permissions verified.
+- [ ] No conflicting concurrent changes against the same target.
+- [ ] Active observer and on-call contacts confirmed during rollout.
+- [ ] Post-change verification confirms SLIs, business outcomes, and data integrity.
+- [ ] Change record, decisions, and evidence archived without secrets.
+- [ ] Follow-up process ready for any deviations or incidents.
 
-## 36. Checklist diễn tập sự cố
+## 36. Incident Drill Checklist
 
-- [ ] Viết giả thuyết về một failure mode cụ thể.
-- [ ] Đo steady state trước thí nghiệm.
-- [ ] Chọn môi trường và scope nhỏ nhất có ý nghĩa.
-- [ ] Có dữ liệu synthetic và loại bỏ side effects thật nếu có thể.
-- [ ] Xác định fault, thời gian, blast radius và stop conditions.
-- [ ] Chỉ định IC/technical observer và người có quyền abort.
-- [ ] Kiểm tra dashboard, alert, runbook và permissions trước inject.
-- [ ] Có rollback/cleanup hoạt động độc lập với thành phần bị kiểm thử.
-- [ ] Thực hành triage, mitigation, communication và recovery.
-- [ ] Đo MTTD/MTTA/recovery, backlog và business invariants.
-- [ ] Xác nhận fault đã được thu hồi và hệ thống quay về steady state.
-- [ ] Viết báo cáo timeline, phát hiện và action items có owner.
-- [ ] Xác minh fix bằng bài diễn tập lại hoặc integration tests thích hợp.
+- [ ] Hypothesis stated for a specific failure mode.
+- [ ] Steady state measured before the experiment.
+- [ ] Smallest meaningful environment and scope selected.
+- [ ] Synthetic data used and real side effects isolated where possible.
+- [ ] Fault, duration, blast radius, and stop conditions defined.
+- [ ] IC/technical observer and abort-authorized operator assigned.
+- [ ] Dashboards, alerts, runbooks, and permissions checked before injection.
+- [ ] Rollback/cleanup operates independently of the component under test.
+- [ ] Practiced triage, mitigation, communications, and recovery.
+- [ ] Measured MTTD/MTTA/recovery, backlogs, and business invariants.
+- [ ] Verified fault removed and system returned to steady state.
+- [ ] Archived timeline report, findings, and owned action items.
+- [ ] Verified fixes via re-drill or appropriate integration tests.
 
-## 37. Kết luận
+## 37. Conclusion
 
-Thay đổi vận hành có kiểm soát là việc **đưa rủi ro ra ánh sáng trước khi mở rộng tác động**: biết chính xác điều gì sẽ đổi, ai chịu trách nhiệm, chỉ số nào chứng minh an toàn, khi nào phải HOLD hoặc ABORT và cách phục hồi khi cần. SLO và error budget cung cấp ngôn ngữ chung để cân bằng tốc độ thay đổi với chất lượng phục vụ, nhưng không thay thế các điều kiện bảo vệ dữ liệu, bảo mật và tính đúng đắn nghiệp vụ.
+Controlled operational change means **exposing risk before expanding blast radius**: knowing exactly what changes, who owns it, which metrics prove safety, when to HOLD or ABORT, and how to recover. SLOs and error budgets offer a shared language to balance change velocity against service quality, without replacing data protection, security, and business correctness.
 
-Diễn tập sự cố biến runbook thành năng lực thực tế. Một game day tốt có giả thuyết, steady state, fault được giới hạn, quan sát đầy đủ, điều kiện dừng và kiểm chứng phục hồi; kết quả của nó là bằng chứng để cải thiện hệ thống và khả năng phối hợp, không phải một cuộc thử độ liều lĩnh. Khi ghép **progressive delivery + SLO-based decisions + practiced recovery**, microservices có thể thay đổi thường xuyên hơn mà vẫn kiểm soát được phạm vi và thời gian của sự cố.
+Incident drills turn runbooks into real capability. A strong game day pairs a hypothesis, steady state, bounded fault, thorough observation, stop conditions, and recovery verification; its output is evidence to harden systems and teamwork, never reckless risk-taking. Combining **progressive delivery + SLO-based decisions + practiced recovery** lets microservices ship more frequently while keeping incident scope and duration under control.

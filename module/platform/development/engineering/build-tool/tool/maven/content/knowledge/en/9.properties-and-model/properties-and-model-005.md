@@ -1,8 +1,8 @@
-# Quá trình nội suy thuộc tính và hình thành mô hình có hiệu lực trong Maven
+# Property Interpolation and Effective Model Formation in Maven
 
-Khi chạy `mvn package`, Maven không sử dụng tệp `pom.xml` như một đoạn XML đứng riêng. Nó **xây dựng một mô hình dự án có hiệu lực** từ POM đang chọn, POM cha, các giá trị mặc định, những profile được kích hoạt và các cấu hình liên quan. Trong quá trình đó, các biểu thức như `${project.version}` hoặc `${java.release}` có thể được **nội suy** (*interpolation*) thành giá trị cụ thể.
+When running `mvn package`, Maven does not treat `pom.xml` as a standalone XML snippet. It **builds an effective project model** from the selected POM, parent POM, default values, activated profiles, and related configurations. During that process, expressions such as `${project.version}` or `${java.release}` can be **interpolated** into concrete values.
 
-Ví dụ một POM có:
+For example, a POM has:
 
 ```xml
 <properties>
@@ -13,15 +13,15 @@ Ví dụ một POM có:
 </build>
 ```
 
-Nếu dự án có `artifactId=hello-model` và `version=1.0.0`, tên cuối cùng được Maven tính ra là `hello-model-1.0.0`. Nếu plugin đóng gói JAR theo tên mặc định và không bị cấu hình khác ghi đè, artifact thường nằm ở `target/hello-model-1.0.0.jar`.
+If the project has `artifactId=hello-model` and `version=1.0.0`, the final name computed by Maven is `hello-model-1.0.0`. If the JAR packaging plugin uses the default name and is not overridden by other configuration, the artifact will usually reside at `target/hello-model-1.0.0.jar`.
 
-Điểm quan trọng là **nội suy thuộc tính chỉ là một phần** trong quá trình hình thành mô hình có hiệu lực. Maven còn phải tìm POM cha, áp dụng kế thừa, chọn profile, quản lý dependency/plugin và kiểm tra mô hình. Vì vậy, hai người có cùng POM nhưng chọn profile, JDK hoặc tham số dòng lệnh khác nhau có thể nhận các cấu hình build khác nhau.
+The key point is that **property interpolation is only one part** of forming the effective model. Maven must also locate the parent POM, apply inheritance, choose profiles, handle dependency/plugin management, and validate the model. Therefore, two people with the same POM who choose different profiles, JDKs, or command-line arguments can end up with different build configurations.
 
-Bài này tập trung vào Maven 3.x và cách làm việc thực tế với `pom.xml`, `${...}`, `<properties>`, POM cha, profile, *effective POM*, cùng công cụ xác minh giá trị Maven thực sự dùng. Một số khác biệt giữa các phiên bản Maven được nêu khi có ảnh hưởng.
+This lesson focuses on Maven 3.x and practical work with `pom.xml`, `${...}`, `<properties>`, parent POMs, profiles, the *effective POM*, along with tools to verify the values Maven actually uses. Some differences across Maven versions are noted where relevant.
 
-## 1. Phân biệt POM nguồn và mô hình có hiệu lực
+## 1. Distinguishing the Source POM from the Effective Model
 
-**POM nguồn (raw/source POM)** là nội dung bạn quản lý trong `pom.xml`. Nó có thể rất ngắn và chứa nhiều tham chiếu tới thuộc tính:
+The **source POM (raw/source POM)** is the content you maintain in `pom.xml`. It can be very concise and contain many property references:
 
 ```xml
 <groupId>com.example</groupId>
@@ -30,100 +30,100 @@ Bài này tập trung vào Maven 3.x và cách làm việc thực tế với `po
 <name>${project.artifactId} example</name>
 ```
 
-Đoạn trên chỉ minh họa một phần của POM; POM đầy đủ cần `<project>` và `<modelVersion>`.
+The snippet above illustrates only part of a POM; a full POM requires `<project>` and `<modelVersion>`.
 
-**Effective POM** là cách xem mô hình dự án sau khi Maven đã tổng hợp các cấu hình phù hợp với một phiên chạy cụ thể. Mô hình này có thể chứa:
+The **Effective POM** is a view of the project model after Maven has combined all configurations applicable to a specific run. This model may include:
 
-- Tọa độ dự án nhận từ chính POM hoặc kế thừa từ parent.
-- Giá trị từ **Super POM**, chẳng hạn nhiều thiết lập mặc định về repository, thư mục build.
-- Các phần của POM cha và tác động của những profile đang hoạt động.
-- Các thuộc tính hoặc biểu thức đã được thay bằng giá trị có thể xác định.
-- Cấu hình quản lý dependency, plugin và các giá trị mặc định/thiết lập đã hợp nhất theo quy tắc Maven.
+- Project coordinates taken from the POM itself or inherited from the parent.
+- Values from the **Super POM**, such as many default repository settings and build directories.
+- Parts of the parent POM and the effects of active profiles.
+- Properties or expressions replaced with determinable values.
+- Dependency management, plugin management, and defaults/settings merged according to Maven rules.
 
-Ví dụ, ngay cả khi bạn không viết `<build><directory>target</directory></build>`, Maven vẫn thường dùng thư mục `target`. Tên thư mục này đến từ quy ước và mô hình mặc định, không phải một dòng ẩn trong POM nguồn.
+For example, even if you never write `<build><directory>target</directory></build>`, Maven still normally uses the `target` directory. That directory name comes from convention and the default model, not a hidden line in your source POM.
 
-| Khái niệm | Nội dung | Mục đích |
+| Concept | Contents | Purpose |
 | --- | --- | --- |
-| `pom.xml` | XML do dự án quản lý, có thể chứa `${...}` | Nguồn cấu hình dự án, thường commit vào Git. |
-| Parent POM | POM được khai báo trong `<parent>` | Cung cấp tọa độ và cấu hình kế thừa. |
-| Super POM | POM mặc định do Maven cung cấp | Bổ sung cấu hình nền khi không có khai báo cụ thể. |
-| Profile | Các cấu hình được chọn theo lệnh/môi trường | Điều chỉnh mô hình cho phiên build. |
-| Interpolation | Thay tham chiếu `${...}` bằng giá trị đã biết | Hoàn thiện những trường có hỗ trợ biểu thức. |
-| Effective POM | Mô hình dự án sau khi tổng hợp | Dùng để chẩn đoán Maven thực sự hiểu POM như thế nào. |
-| Plugin execution | Chạy goal/phase dựa trên mô hình và tham số plugin | Thực hiện compile, test, package, deploy… |
+| `pom.xml` | XML managed by the project, may contain `${...}` | Source of project configuration, usually committed to Git. |
+| Parent POM | POM declared in `<parent>` | Provides coordinates and inherited configuration. |
+| Super POM | Default POM supplied by Maven | Supplies baseline configuration when not explicitly declared. |
+| Profile | Configurations selected by command/environment | Tailors the model for a build session. |
+| Interpolation | Replacing `${...}` references with known values | Completes fields that support expressions. |
+| Effective POM | Project model after assembly | Used to diagnose how Maven actually interprets the POM. |
+| Plugin execution | Running goals/phases based on the model and plugin parameters | Performs compile, test, package, deploy, etc. |
 
-Maven không đơn giản nối tất cả các POM rồi thay chuỗi văn bản. Nó xử lý các phần tử theo **ngữ nghĩa mô hình**: có trường kế thừa, trường ghi đè, danh sách hợp nhất theo khóa và những bước kiểm tra riêng.
+Maven does not simply concatenate all POMs and perform raw string substitution. It processes elements according to **model semantics**: there are inherited fields, overridden fields, key-merged lists, and dedicated validation steps.
 
-## 2. Các giai đoạn hình thành mô hình Maven
+## 2. Stages of Maven Model Formation
 
-Ở mức khái niệm, Maven Model Builder xử lý một dự án theo luồng sau. Đây là **sơ đồ học tập**; triển khai chi tiết có nhiều bước, thứ tự nội bộ và xử lý hai pha tùy phiên bản Maven.
+Conceptually, the Maven Model Builder processes a project along the following flow. This is a **learning diagram**; the detailed implementation has multiple steps, internal ordering, and two-phase processing depending on the Maven version.
 
 ```text
-            pom.xml của dự án
+            Project's pom.xml
                     |
                     v
-          Đọc, kiểm tra cấu trúc
+      Read, validate XML structure
                     |
                     v
-        Xác định profile hoạt động
-        và đưa tác động của chúng
-           vào mô hình tương ứng
+       Determine active profiles
+       and inject their effects
+        into the model accordingly
                     |
                     v
-         Giải quyết POM cha, tiếp
-         tục đến các nguồn mặc định
+      Resolve parent POM, continuing
+          to default sources
                     |
                     v
-         Ghép mô hình theo quy tắc
-         inheritance / normalization
+       Assemble model according to
+     inheritance / normalization rules
                     |
                     v
-         Nội suy các giá trị ${...}
-         từ những nguồn đã có
+       Interpolate ${...} values
+         from available sources
                     |
                     v
-         Hoàn thiện quản lý plugin,
-         dependency và các cấu hình
-         có hiệu lực cần thiết
+     Finalize plugin management,
+    dependency management, and needed
+          effective configurations
                     |
                     v
-            Effective Model
+             Effective Model
                     |
                     v
-          Lập kế hoạch lifecycle,
-           thực thi các plugin goal
+       Plan lifecycle, execute
+           plugin goals
 ```
 
-Đọc sơ đồ theo những điểm sau:
+Read the diagram with these points in mind:
 
-1. **Đọc POM và kiểm tra tính hợp lệ.** Maven xác định tọa độ, cấu trúc XML và các phần tử đúng mô hình. POM không có `modelVersion` hợp lệ hoặc sai XML có thể bị từ chối trước khi chạy plugin.
-2. **Kích hoạt profile.** Maven đánh giá profile được chọn bằng `-P` và profile tự kích hoạt theo một số điều kiện như JDK, hệ điều hành, thuộc tính hệ thống/user property hoặc tệp. Việc xác định profile diễn ra sớm, **trước khi toàn bộ nội suy POM hoàn thành**.
-3. **Giải quyết parent.** Nếu POM con có `<parent>`, Maven phải tìm POM cha phù hợp (qua đường dẫn tương đối hoặc repository), rồi xử lý chuỗi parent theo quy tắc áp dụng.
-4. **Ghép kế thừa.** Các thuộc tính và phần cấu hình hợp lệ từ parent được hợp nhất vào con; giá trị con có thể ghi đè giá trị kế thừa.
-5. **Nội suy.** Các biểu thức `${...}` trong những vị trí được hỗ trợ được đánh giá từ mô hình đã ghép và các nguồn thuộc tính khác.
-6. **Hoàn thiện effective model.** Maven xử lý thêm dependency management, plugin management, thông tin đường dẫn và kiểm tra mô hình; sau đó lifecycle/plugin dùng các cấu hình thích hợp để thực thi công việc.
+1. **Read the POM and validate structure.** Maven checks coordinates, XML structure, and valid model elements. A POM without a valid `modelVersion` or with malformed XML can be rejected before any plugin runs.
+2. **Activate profiles.** Maven evaluates profiles selected with `-P` and profiles auto-activated by conditions such as JDK, OS, system/user properties, or files. Profile evaluation occurs early, **before full POM interpolation finishes**.
+3. **Resolve parent.** If a child POM has `<parent>`, Maven must locate the matching parent POM (via relative path or repository), and then process the parent chain per applicable rules.
+4. **Assemble inheritance.** Eligible properties and configuration sections from the parent are merged into the child; child values can override inherited values.
+5. **Interpolation.** `${...}` expressions in supported positions are evaluated from the assembled model and other property sources.
+6. **Finalize effective model.** Maven additionally processes dependency management, plugin management, path info, and model validation; afterward, the lifecycle/plugins use the appropriate configurations to perform work.
 
-Tài liệu *Maven Model Builder* mô tả việc xây dựng mô hình thành nhiều bước, gồm profile activation/injection, parent resolution, inheritance assembly, interpolation, dependency/plugin management và effective model validation. **Không xem sơ đồ trên như cam kết rằng mọi biểu thức ở mọi plugin đều được thay đúng một lần ở một thời điểm duy nhất.** Một số tham số được đánh giá thêm khi cấu hình goal của plugin.
+The *Maven Model Builder* documentation describes model construction in multiple phases, including profile activation/injection, parent resolution, inheritance assembly, interpolation, dependency/plugin management, and effective model validation. **Do not treat the diagram above as a guarantee that every expression in every plugin is replaced exactly once at a single point in time.** Some parameters are evaluated later when configuring a plugin goal.
 
-Một hệ quả quan trọng: chỉ sửa một thuộc tính trong POM không bảo đảm mọi giai đoạn khác đều đọc được giá trị đó. Đặc biệt, **điều kiện kích hoạt profile không được dùng tùy ý mọi thuộc tính POM như nội suy mô hình thông thường**.
+An important consequence: simply editing one property in a POM does not guarantee every other stage can read that value. In particular, **profile activation conditions cannot arbitrarily use every POM property like normal model interpolation**.
 
-## 3. Cú pháp `${...}` và những nhóm thuộc tính thường gặp
+## 3. `${...}` Syntax and Common Property Groups
 
-Maven dùng cú pháp `${ten.thuoc.tinh}` để tham chiếu giá trị. Thuộc tính bên trong dấu ngoặc có thể đến từ những nguồn khác nhau.
+Maven uses `${property.name}` syntax to reference values. The property inside the braces can come from different sources.
 
-| Loại | Ví dụ | Nguồn/ý nghĩa |
+| Category | Examples | Source/Meaning |
 | --- | --- | --- |
-| Project model | `${project.groupId}`, `${project.artifactId}`, `${project.version}` | Tọa độ và trường của dự án sau khi mô hình được xử lý. |
-| Project build | `${project.build.directory}`, `${project.build.finalName}` | Thư mục đầu ra và tên artifact do mô hình build xác định. |
-| POM properties | `${java.release}`, `${demo.flavor}` | Các khóa trong `<properties>` ở POM hoặc profile phù hợp. |
-| CLI user properties | `-Ddemo.flavor=ci` | Giá trị được người chạy truyền qua command line. |
-| Java system properties | `${user.home}`, `${java.version}` | Giá trị có sẵn trong JVM chạy Maven. |
-| Environment variables | `${env.JAVA_HOME}`, `${env.CI}` | Biến môi trường được đặt trước khi Maven chạy. |
-| Maven-related | `${maven.home}`, `${maven.version}` | Thông tin của phiên Maven đang chạy. |
-| Settings-related | `${settings.localRepository}` | Thông tin settings trong ngữ cảnh được hỗ trợ; có thể được đánh giá muộn hơn. |
-| Project base directory | `${project.basedir}` | Thư mục chứa `pom.xml` đang được xử lý. |
+| Project model | `${project.groupId}`, `${project.artifactId}`, `${project.version}` | Project coordinates and fields after the model is processed. |
+| Project build | `${project.build.directory}`, `${project.build.finalName}` | Output directory and artifact name defined by the build model. |
+| POM properties | `${java.release}`, `${demo.flavor}` | Keys in `<properties>` in the POM or applicable profile. |
+| CLI user properties | `-Ddemo.flavor=ci` | Values passed by the caller via the command line. |
+| Java system properties | `${user.home}`, `${java.version}` | Values available in the JVM running Maven. |
+| Environment variables | `${env.JAVA_HOME}`, `${env.CI}` | Environment variables set before Maven starts. |
+| Maven-related | `${maven.home}`, `${maven.version}` | Information about the running Maven installation. |
+| Settings-related | `${settings.localRepository}` | Settings info in supported contexts; may be evaluated later. |
+| Project base directory | `${project.basedir}` | Directory containing the `pom.xml` currently being processed. |
 
-Trong ví dụ:
+In the example:
 
 ```xml
 <properties>
@@ -135,42 +135,42 @@ Trong ví dụ:
 </build>
 ```
 
-Nếu `project.artifactId=hello-model`, `project.version=1.0.0` và `demo.flavor=local`, `finalName` mong đợi là `hello-model-1.0.0-local`.
+If `project.artifactId=hello-model`, `project.version=1.0.0`, and `demo.flavor=local`, the expected `finalName` is `hello-model-1.0.0-local`.
 
-**Cần phân biệt tên của biểu thức với giá trị nó tham chiếu:**
+**Distinguish an expression's name from the value it references:**
 
-- `${project.version}` là một trường của mô hình dự án; không cần tạo `<properties><project.version>…</project.version></properties>` để dùng nó.
-- `${demo.flavor}` là khóa tùy chỉnh; thông thường phải được định nghĩa ở `<properties>` hoặc truyền từ nguồn khác.
-- `${env.JAVA_HOME}` đọc giá trị môi trường; nó **không phải** `${project.basedir}` hoặc đường dẫn Maven Home.
-- `${project.build.directory}` thường trỏ đến `target` của dự án, trừ khi cấu hình build thay đổi.
+- `${project.version}` is a field of the project model; you do not need to create `<properties><project.version>…</project.version></properties>` to use it.
+- `${demo.flavor}` is a custom key; normally it must be defined in `<properties>` or passed from another source.
+- `${env.JAVA_HOME}` reads an environment value; it is **not** `${project.basedir}` or the Maven Home path.
+- `${project.build.directory}` normally points to the project's `target` directory unless altered by build configuration.
 
-Đừng tùy tiện dùng tên khóa bắt đầu bằng `project.` để làm thuộc tính tùy chỉnh; tên dạng này dễ gây nhầm lẫn với trường Maven cung cấp. Dùng namespace rõ nghĩa như `demo.flavor`, `quality.level` hoặc `myteam.docs.url`.
+Do not arbitrarily name custom properties starting with `project.`; such names easily cause confusion with Maven-provided fields. Use clear namespaces like `demo.flavor`, `quality.level`, or `myteam.docs.url`.
 
-## 4. Nội suy không giống việc thay thế văn bản một cách mù quáng
+## 4. Interpolation Is Not Blind Text Replacement
 
-Hãy xét một POM con khai báo:
+Consider a child POM declaring:
 
 ```xml
 <name>${project.artifactId} (${demo.flavor})</name>
 ```
 
-Maven phải có thông tin `artifactId` của dự án và nguồn giá trị `demo.flavor`. Khi nội suy thành công, `name` trở thành tên hiển thị, ví dụ `hello-model (local)`.
+Maven must have the project's `artifactId` and a source for `demo.flavor`. When interpolation succeeds, `name` becomes the display name, e.g., `hello-model (local)`.
 
-Tuy nhiên, có các giới hạn:
+However, there are limitations:
 
-- **Không phải mọi trường trong POM đều cho phép cùng một biểu thức.** Những phần Maven cần để tự giải quyết mô hình, như tọa độ parent, bị ràng buộc chặt hơn các giá trị mô tả hay cấu hình plugin.
-- **Không phải mọi tham chiếu được giải quyết ngay trong Model Builder.** Một số biểu thức liên quan settings hoặc tham số plugin có thể được đánh giá ở giai đoạn sau.
-- **Không có bảo đảm thuộc tính chưa định nghĩa sẽ thành chuỗi rỗng.** Biểu thức có thể còn nguyên, tạo cảnh báo hoặc gây lỗi khi được dùng.
-- **Giá trị có thể phụ thuộc môi trường.** Cùng POM nhưng khác `-D`, profile, JDK hoặc environment có thể cho kết quả khác.
-- **Các giá trị kế thừa có thể bị ghi đè.** Nếu parent khai báo thuộc tính và con khai báo lại cùng khóa, mô hình con có thể dùng giá trị của mình.
+- **Not every field in a POM allows the same expressions.** Parts Maven needs to resolve the model itself, such as parent coordinates, are more strictly constrained than descriptive values or plugin configurations.
+- **Not every reference is resolved immediately inside Model Builder.** Some expressions involving settings or plugin parameters may be evaluated at a later stage.
+- **There is no guarantee an undefined property becomes an empty string.** The expression may remain intact, produce a warning, or cause an error when used.
+- **Values can depend on the environment.** The same POM with different `-D`, profiles, JDK, or environment can yield different results.
+- **Inherited values can be overridden.** If a parent declares a property and the child redeclares the same key, the child model may use its own value.
 
-Vì thế cần **kiểm tra effective model và giá trị thực tế** trước khi khẳng định một tên file, URL, version hoặc cấu hình plugin đã được nội suy như mong đợi.
+Therefore, **inspect the effective model and actual values** before claiming a filename, URL, version, or plugin configuration has been interpolated as expected.
 
-## 5. Ví dụ thực hành: parent, child, property và profile
+## 5. Hands-On Example: Parent, Child, Properties, and Profile
 
-Phần này tạo một dự án Maven nhỏ sử dụng Java 17. Parent khai báo các giá trị chung; child có `artifactId` riêng và một profile thay đổi thuộc tính `demo.flavor`. Mục tiêu là quan sát quá trình kế thừa và nội suy bằng lệnh Maven thực tế.
+This section creates a small Maven project using Java 17. The parent declares shared values; the child has its own `artifactId` and a profile changing the `demo.flavor` property. The goal is to observe inheritance and interpolation using real Maven commands.
 
-### 5.1. Cấu trúc thư mục
+### 5.1. Directory Structure
 
 ```text
 model-parent/
@@ -184,7 +184,7 @@ model-parent/
                     └── App.java
 ```
 
-Parent POM ở `model-parent/pom.xml`; child POM ở `model-parent/hello-model/pom.xml`. Mỗi POM có `project.basedir` riêng. Muốn tạo cấu trúc này, có thể dùng IDE hoặc lệnh:
+The parent POM is at `model-parent/pom.xml`; the child POM is at `model-parent/hello-model/pom.xml`. Each POM has its own `project.basedir`. To create this structure, you can use an IDE or commands:
 
 Linux/macOS:
 
@@ -200,9 +200,9 @@ New-Item -ItemType Directory -Force model-parent/hello-model/src/main/java/com/e
 Set-Location model-parent
 ```
 
-### 5.2. Parent POM hoàn chỉnh
+### 5.2. Complete Parent POM
 
-Tệp `model-parent/pom.xml`:
+File `model-parent/pom.xml`:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -247,19 +247,19 @@ Tệp `model-parent/pom.xml`:
 </project>
 ```
 
-Giải thích:
+Explanation:
 
-- `groupId` và `version` của parent có thể được child kế thừa.
-- `packaging=pom` phù hợp cho parent/aggregator.
-- `<modules>` đưa `hello-model` vào reactor khi chạy Maven từ thư mục parent; **aggregation** khác **inheritance**.
-- `demo.flavor` là thuộc tính tùy chỉnh có giá trị mặc định `local`.
-- `maven.compiler.release=17` là thuộc tính được Maven Compiler Plugin hỗ trợ để tạo mã tương thích Java 17.
-- `<finalName>` ghép ba giá trị bằng nội suy. Khi tính cho child, `project.artifactId` và `project.version` được hiểu theo **mô hình child đang được build**.
-- `pluginManagement` quản lý phiên bản plugin để các plugin tương ứng dùng trong lifecycle nhận được cấu hình đã định. Nó không đồng nghĩa kích hoạt mọi plugin chỉ vì được liệt kê.
+- The parent's `groupId` and `version` can be inherited by the child.
+- `packaging=pom` fits a parent/aggregator.
+- `<modules>` puts `hello-model` in the reactor when running Maven from the parent directory; **aggregation** differs from **inheritance**.
+- `demo.flavor` is a custom property with default value `local`.
+- `maven.compiler.release=17` is a property supported by the Maven Compiler Plugin to generate Java 17-compatible bytecode.
+- `<finalName>` combines three interpolated values. When computed for the child, `project.artifactId` and `project.version` are resolved against the **child model being built**.
+- `pluginManagement` manages plugin versions so plugins used in the lifecycle receive the defined configuration. It does not mean executing every plugin simply because it is listed there.
 
-### 5.3. Child POM hoàn chỉnh
+### 5.3. Complete Child POM
 
-Tệp `model-parent/hello-model/pom.xml`:
+File `model-parent/hello-model/pom.xml`:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -291,13 +291,13 @@ Tệp `model-parent/hello-model/pom.xml`:
 </project>
 ```
 
-POM con **không khai báo `groupId` và `version` ở cấp `project`**: nó kế thừa hai giá trị từ parent. Ngược lại, nó phải có `artifactId=hello-model` riêng. Khối `<parent>` chứa tọa độ **của cha** để Maven tìm đúng mô hình.
+The child POM **does not declare `groupId` and `version` at the `project` level**: it inherits both values from the parent. Conversely, it must have its own `artifactId=hello-model`. The `<parent>` block holds the **parent's** coordinates so Maven locates the right model.
 
-Profile `ci` chỉ đặt một property mới khi được kích hoạt. Khi không bật profile, child kế thừa `demo.flavor=local` từ parent. Khi chạy với `-Pci`, giá trị `demo.flavor` có hiệu lực trong child thành `ci`.
+The `ci` profile simply sets a new property when activated. When the profile is not enabled, the child inherits `demo.flavor=local` from the parent. When run with `-Pci`, the effective `demo.flavor` value in the child becomes `ci`.
 
-### 5.4. Lớp Java có thể chạy
+### 5.4. Runnable Java Class
 
-Tệp `model-parent/hello-model/src/main/java/com/example/model/App.java`:
+File `model-parent/hello-model/src/main/java/com/example/model/App.java`:
 
 ```java
 package com.example.model;
@@ -312,11 +312,11 @@ public final class App {
 }
 ```
 
-Lớp Java này độc lập, không cần dependency ngoài JDK. Thư mục nguồn khớp với package `com.example.model`.
+This Java class is standalone and needs no dependencies outside the JDK. The source directory matches the `com.example.model` package.
 
-### 5.5. Build với cấu hình mặc định
+### 5.5. Build with Default Configuration
 
-Trong thư mục `model-parent`:
+Inside the `model-parent` directory:
 
 ```bash
 mvn -version
@@ -324,13 +324,13 @@ mvn clean package
 java -cp hello-model/target/classes com.example.model.App
 ```
 
-Nếu máy có Maven/JDK phù hợp và các plugin có thể được giải quyết, Maven build parent và child; chương trình Java in **đúng một dòng stdout**:
+If the machine has compatible Maven/JDK and the plugins can be resolved, Maven builds the parent and child; the Java program prints **exactly one stdout line**:
 
 ```text
 Hello from Maven model
 ```
 
-Không dự đoán cố định toàn bộ log Maven vì nó phụ thuộc phiên bản, plugin và môi trường. Trong ví dụ, khi không bật profile và không truyền giá trị ghi đè, các giá trị mong đợi của child là:
+Do not assume a fixed full Maven log because it depends on versions, plugins, and environment. In the example, when no profile is active and no override value is passed, the expected child values are:
 
 ```text
 project.groupId    = com.example.model
@@ -341,13 +341,13 @@ project.name       = hello-model (local)
 build.finalName    = hello-model-1.0.0-SNAPSHOT-local
 ```
 
-Với Maven JAR Plugin và cấu hình này, artifact JAR thường có tên `hello-model-1.0.0-SNAPSHOT-local.jar` trong `hello-model/target`. JAR thông thường không tự có `Main-Class` trong manifest; ví dụ chạy bằng classpath `target/classes` nên không phụ thuộc thiết lập manifest.
+With the Maven JAR Plugin and this configuration, the JAR artifact is normally named `hello-model-1.0.0-SNAPSHOT-local.jar` in `hello-model/target`. Plain JARs do not automatically have `Main-Class` in their manifest; the example runs with the `target/classes` classpath so it does not depend on manifest configuration.
 
-## 6. Kiểm chứng kết quả nội suy bằng Maven Help Plugin
+## 6. Verifying Interpolation Results with Maven Help Plugin
 
-### 6.1. Đánh giá từng thuộc tính
+### 6.1. Evaluating Individual Properties
 
-Từ thư mục `model-parent`, dùng `-f` trỏ trực tiếp vào child POM. Lệnh sau đọc **giá trị có hiệu lực của child**:
+From `model-parent`, use `-f` to point directly at the child POM. The following commands read the **effective values of the child**:
 
 ```bash
 mvn -f hello-model/pom.xml help:evaluate -Dexpression=project.groupId -q -DforceStdout
@@ -357,7 +357,7 @@ mvn -f hello-model/pom.xml help:evaluate -Dexpression=project.name -q -DforceStd
 mvn -f hello-model/pom.xml help:evaluate -Dexpression=project.build.finalName -q -DforceStdout
 ```
 
-Với POM ví dụ ở mục 5, **kết quả được kỳ vọng của năm lệnh riêng biệt**, theo thứ tự:
+With the example POM in section 5, the **expected results of the five separate commands**, in order, are:
 
 ```text
 com.example.model
@@ -367,83 +367,83 @@ hello-model (local)
 hello-model-1.0.0-SNAPSHOT-local
 ```
 
-Đây là bảng kết quả ghép để minh họa, **không phải stdout chung của một lần chạy Maven**. `help:evaluate` được Maven Help Plugin cung cấp; plugin có thể cần tải từ repository lần đầu. `-q -DforceStdout` thường giúp in giá trị ở chế độ log ngắn.
+These lines are a combined table for illustration, **not the combined stdout of a single Maven run**. `help:evaluate` is provided by the Maven Help Plugin; the plugin may need to download from a repository on the first run. `-q -DforceStdout` usually prints the value in quiet log mode.
 
-Muốn kiểm tra property tùy chỉnh:
+To inspect a custom property:
 
 ```bash
 mvn -f hello-model/pom.xml help:evaluate -Dexpression=demo.flavor -q -DforceStdout
 ```
 
-Giá trị mong đợi là `local`. Nếu giá trị khác, hãy kiểm tra các profile đang kích hoạt và các `-D` mà lệnh thực sự nhận.
+The expected value is `local`. If the value differs, check active profiles and any `-D` flags the command actually received.
 
-### 6.2. Bật profile để thấy mô hình thay đổi
+### 6.2. Enabling a Profile to See the Model Change
 
 ```bash
 mvn -f hello-model/pom.xml -Pci help:evaluate -Dexpression=project.build.finalName -q -DforceStdout
 ```
 
-Kết quả mong đợi:
+Expected result:
 
 ```text
 hello-model-1.0.0-SNAPSHOT-ci
 ```
 
-Khi chạy build từ parent, profile `ci` của child được kích hoạt trong phạm vi phù hợp với child:
+When running the build from the parent, the child's `ci` profile activates within the child's scope:
 
 ```bash
 mvn -Pci clean package
 ```
 
-Artifact child khi đó thường mang hậu tố `-ci`. Đừng nhầm `-Pci` (chọn profile) với `-Dci=...` (đặt một user property tên `ci`).
+The child artifact will then typically carry the `-ci` suffix. Do not confuse `-Pci` (selecting a profile) with `-Dci=...` (setting a user property named `ci`).
 
-### 6.3. Ghi đè thuộc tính từ dòng lệnh
+### 6.3. Overriding a Property from the Command Line
 
-Người chạy có thể truyền user property qua `-D`:
+The caller can pass a user property via `-D`:
 
 ```bash
 mvn -f hello-model/pom.xml -Ddemo.flavor=staging help:evaluate -Dexpression=project.build.finalName -q -DforceStdout
 ```
 
-Giá trị mong đợi:
+Expected result:
 
 ```text
 hello-model-1.0.0-SNAPSHOT-staging
 ```
 
-Trong trường hợp thông dụng này, `-Ddemo.flavor=staging` cung cấp user property có độ ưu tiên cao hơn property tương ứng trong POM để nội suy. Tuy nhiên, **không suy ra một thứ tự ưu tiên tuyệt đối giống nhau cho mọi loại trường**; parent resolution, profile activation, model interpolation và plugin parameter evaluation là các bước khác nhau.
+In this common case, `-Ddemo.flavor=staging` supplies a user property with higher precedence than the corresponding POM property for interpolation. However, **do not deduce a single absolute precedence order identical for every kind of field**; parent resolution, profile activation, model interpolation, and plugin parameter evaluation are distinct steps.
 
-Nếu dùng cùng lệnh kiểm tra với `-Pci` và `-Ddemo.flavor=staging`, cần xem nguồn nào đang được Maven áp dụng ở ngữ cảnh thực tế. Để tránh nhầm khi học, thử từng thay đổi riêng, rồi dùng `help:evaluate` xác nhận kết quả kết hợp.
+If you run the same check with both `-Pci` and `-Ddemo.flavor=staging`, inspect which source Maven applies in the actual context. To avoid confusion while learning, test one change at a time, then use `help:evaluate` to confirm the combined result.
 
-### 6.4. Xem toàn bộ effective POM
+### 6.4. Viewing the Full Effective POM
 
 ```bash
 mvn -f hello-model/pom.xml help:effective-pom
 ```
 
-Hoặc lưu vào tệp để tìm bằng editor:
+Or save to a file to search with an editor:
 
 ```bash
 mvn -f hello-model/pom.xml help:effective-pom -Doutput=effective-pom.xml
 ```
 
-Tệp đầu ra là **bản xem mô hình**, không phải POM nguồn cần commit thay thế `hello-model/pom.xml`. Nếu thêm `-Pci` hoặc thay `-D`, hãy dùng cùng tham số khi tạo bản effective POM để có thể so sánh.
+The output file is a **model inspection view**, not a source POM to commit in place of `hello-model/pom.xml`. If you add `-Pci` or change `-D`, pass the same arguments when generating the effective POM so you can compare accurately.
 
-Khi chẩn đoán, thường chỉ cần so những vùng liên quan:
+When diagnosing, you usually only need to compare relevant sections:
 
-- `groupId`, `artifactId`, `version` của child sau kế thừa.
-- `<properties>`, nhất là property mà plugin đang sử dụng.
-- `<build><finalName>` và những cấu hình plugin hiệu lực.
-- `<dependencies>`, `<dependencyManagement>` khi thắc mắc phiên bản dependency.
-- `<profiles>` / `help:active-profiles` khi điều kiện môi trường có thể khác.
+- `groupId`, `artifactId`, `version` of the child after inheritance.
+- `<properties>`, especially properties used by plugins.
+- `<build><finalName>` and effective plugin configurations.
+- `<dependencies>`, `<dependencyManagement>` when questioning dependency versions.
+- `<profiles>` / `help:active-profiles` when environmental conditions may differ.
 
-**Giới hạn:** effective POM không bảo đảm mọi placeholder trong toàn bộ cấu hình mọi plugin đã được đánh giá cuối cùng. Một số biểu thức được giải quyết muộn khi plugin được cấu hình/chạy, và một số giá trị chưa định nghĩa có thể còn nguyên. Hãy kiểm tra thêm hành vi goal và đầu ra thực tế.
+**Limitation:** the effective POM does not guarantee that every placeholder in every plugin's configuration has already been evaluated to its final runtime value. Some expressions are resolved later when plugins are configured/executed, and undefined values may remain untouched. Also verify goal behavior and actual build output.
 
-## 7. Kế thừa và nội suy: tại sao thứ tự có ý nghĩa?
+## 7. Inheritance and Interpolation: Why Order Matters
 
-Một khả năng hữu ích của Maven là **parent có thể sử dụng property mà child ghi đè** trong những trường được nội suy sau kế thừa.
+A useful Maven capability is that **a parent can use a property that a child overrides** in fields interpolated after inheritance.
 
-Ví dụ POM cha chứa:
+For example, the parent POM contains:
 
 ```xml
 <properties>
@@ -454,7 +454,7 @@ Ví dụ POM cha chứa:
 </build>
 ```
 
-POM con có thể khai báo:
+The child POM can declare:
 
 ```xml
 <properties>
@@ -462,22 +462,22 @@ POM con có thể khai báo:
 </properties>
 ```
 
-Trong mô hình con, giá trị property riêng của con được áp dụng, nên `finalName` có thể trở thành `hello-model-custom`. Cơ chế này khác với việc lấy một chuỗi đã nội suy sẵn từ mô hình parent rồi dùng nguyên xi cho mọi module.
+In the child model, the child's own property value is applied, so `finalName` can become `hello-model-custom`. This mechanism differs from taking a pre-interpolated string from the parent model and using it verbatim across all modules.
 
-Nhưng **không phải mọi khái niệm đều kế thừa**:
+However, **not every concept is inherited**:
 
-- `artifactId` của child phải khai báo riêng; nó không được suy từ `artifactId` của parent.
-- `packaging` của child có mặc định của chính dự án (thông thường là `jar`) nếu không khai báo; parent thường dùng `pom`.
-- `<modules>` của aggregator mô tả những module thuộc reactor, **không phải danh sách dependency hoặc tọa độ kế thừa**.
-- Những profile khai báo trong parent **không được kế thừa như một tập profile để child kích hoạt lại độc lập**. Maven đánh giá profile tại POM chứa profile rồi kế thừa **tác động của profile đã hoạt động** trong những phần cấu hình hỗ trợ.
+- The child's `artifactId` must be declared separately; it is not derived from the parent's `artifactId`.
+- The child's `packaging` defaults to its own project default (typically `jar`) if omitted; the parent normally uses `pom`.
+- `<modules>` in an aggregator lists the modules belonging to the reactor, **not a dependency list or inheritance coordinates**.
+- Profiles declared in a parent **are not inherited as a profile set for the child to re-activate independently**. Maven evaluates profiles in the POM declaring them and then inherits the **effects of active profiles** in supported configuration sections.
 
-Ví dụ nếu parent có một profile tạo property `demo.flavor=release` và profile đó hoạt động, tác động của nó có thể ảnh hưởng tới mô hình con theo quy tắc kế thừa. Tuy nhiên profile cùng `id` trong child không mặc nhiên được kích hoạt chỉ vì một profile trùng `id` trong parent đang hoạt động.
+For example, if a parent has a profile that sets `demo.flavor=release` and that profile is active, its effects can influence the child model according to inheritance rules. However, a profile with the same `id` in the child is not automatically activated simply because a profile with that `id` in the parent is active.
 
-Khi debug, cần hỏi **biểu thức được đánh giá cho mô hình nào** (cha hay con) và **giá trị đã bị ghi đè ở cấp nào**. Cùng tên property có thể có giá trị khác nhau ở hai module do inheritance, profile và user property.
+When debugging, ask **which model the expression is evaluated for** (parent or child) and **at which level the value was overridden**. The same property name can have different values across two modules due to inheritance, profiles, and user properties.
 
-## 8. Profile activation xảy ra trước nội suy đầy đủ
+## 8. Profile Activation Happens Before Full Interpolation
 
-Profile có thể được kích hoạt bằng `-P` hoặc tự động theo điều kiện như JDK, OS, thuộc tính và tệp. Ví dụ profile tự kích hoạt theo user property:
+Profiles can be activated with `-P` or automatically by conditions such as JDK, OS, properties, and files. Example of a profile auto-activated by a user property:
 
 ```xml
 <profiles>
@@ -496,15 +496,15 @@ Profile có thể được kích hoạt bằng `-P` hoặc tự động theo đi
 </profiles>
 ```
 
-Đoạn XML này đặt bên trong `<project>`. Khi lệnh truyền:
+This XML snippet is placed inside `<project>`. When the command passes:
 
 ```bash
 mvn -DrunQuality=true validate
 ```
 
-profile `quality` có thể được kích hoạt và đưa `demo.qualityLevel=strict` vào mô hình áp dụng. Khóa `runQuality` ở điều kiện được đánh giá từ các nguồn phù hợp cho **activation**. Không được mặc định rằng một property chỉ khai báo trong chính `<properties>` của POM sẽ có thể dùng như user/system property để kích hoạt profile ở thời điểm này.
+the `quality` profile can be activated and inject `demo.qualityLevel=strict` into the active model. The `runQuality` key in the condition is evaluated from sources eligible for **activation**. Do not assume a property declared only inside the same POM's `<properties>` can be used like a user/system property to trigger profile activation at this point.
 
-Đối với điều kiện dựa vào file:
+For file-based conditions:
 
 ```xml
 <activation>
@@ -514,9 +514,9 @@ profile `quality` có thể được kích hoạt và đưa `demo.qualityLevel=s
 </activation>
 ```
 
-Đây là **ví dụ cần cảnh giác**, bởi đánh giá điều kiện file xảy ra trước nội suy mô hình đầy đủ: Maven 3 hỗ trợ một tập biến giới hạn như `${basedir}`, system/user properties và một số biểu thức môi trường phù hợp; **không nên dựa vào `${project.basedir}` hoặc property POM tùy ý trong trường `<activation><file>` như khi nội suy các trường build thông thường**. Dùng đường dẫn tương đối đơn giản hoặc cú pháp được tài liệu phiên bản Maven xác nhận.
+This is a **cautionary example**, because file condition evaluation occurs before full model interpolation: Maven 3 supports a limited set of variables such as `${basedir}`, system/user properties, and certain suitable environment expressions; **do not rely on `${project.basedir}` or arbitrary POM properties inside `<activation><file>` as you would in normal build-field interpolation**. Use a simple relative path or syntax confirmed by your Maven version's documentation.
 
-Ví dụ an toàn, rõ ràng hơn cho dự án:
+A safer, clearer example for a project:
 
 ```xml
 <activation>
@@ -526,23 +526,23 @@ Ví dụ an toàn, rõ ràng hơn cho dự án:
 </activation>
 ```
 
-Khi Maven đánh giá activation, sự tồn tại của file cần được xét theo base directory và quy tắc phiên bản tương ứng; đừng giả định nó nhìn vào một file ở thư mục làm việc khác chỉ vì terminal đang ở đó.
+When Maven evaluates activation, file existence must be considered relative to the base directory and the corresponding version's rules; do not assume it checks a file in another working directory just because the terminal is there.
 
-**Điểm cốt lõi:** profile activation và model interpolation là **hai cơ chế riêng có thời điểm khác nhau**. Nếu muốn bật profile chắc chắn cho một lệnh, dùng `-Pprofile-id`; nếu muốn activation tự động theo môi trường, chỉ dùng các biến được hỗ trợ trong điều kiện của phiên bản Maven đang chạy.
+**Core takeaway:** profile activation and model interpolation are **two separate mechanisms with different timing**. If you want to enable a profile reliably for a command, use `-Pprofile-id`; if you want automatic environment-based activation, only use variables supported in activation conditions by the Maven version you are running.
 
-## 9. Thứ tự ưu tiên thuộc tính: hiểu theo ngữ cảnh
+## 9. Property Precedence Order: Understand by Context
 
-Câu hỏi thường gặp: “Nếu cùng một khóa `demo.flavor` xuất hiện ở parent, child, profile và `-D`, Maven chọn giá trị nào?”
+A common question: "If the same key `demo.flavor` appears in parent, child, profile, and `-D`, which value does Maven pick?"
 
-Với các property thông thường được nội suy vào POM, có thể nhớ các quy tắc thực dụng sau:
+For ordinary properties interpolated into the POM, you can remember these practical rules:
 
-1. **Child có thể ghi đè giá trị kế thừa từ parent** ở `<properties>` bằng cách khai báo cùng khóa.
-2. **Profile đang hoạt động** có thể đưa thuộc tính vào mô hình và ghi đè các giá trị ở nơi nó được áp dụng, theo quy tắc hợp nhất profile.
-3. **User property từ `-Dkey=value`** thường được ưu tiên khi nội suy khóa tương ứng; kiểm tra bằng `help:evaluate` vì biểu thức được giải quyết trong nhiều ngữ cảnh.
-4. **System properties/environment** là những nguồn có sẵn, nhưng tên biến và cú pháp tham chiếu có quy tắc riêng; không tự coi `env.MY_VAR` và `MY_VAR` là một khóa.
-5. **Trường model như `project.version`** là giá trị thuộc mô hình dự án. Không nên dùng một property tùy ý cùng tên để “ghi đè” tọa độ dự án ở mọi giai đoạn.
+1. **The child can override values inherited from the parent** in `<properties>` by declaring the same key.
+2. **An active profile** can inject properties into the model and override values where it applies, following profile merge rules.
+3. **A user property from `-Dkey=value`** generally takes precedence when interpolating the corresponding key; verify with `help:evaluate` because expressions are resolved in multiple contexts.
+4. **System properties/environment** are available sources, but variable names and reference syntax have their own rules; do not treat `env.MY_VAR` and `MY_VAR` as the same key.
+5. **Model fields like `project.version`** are values belonging to the project model. Do not use an arbitrary same-named property to "override" project coordinates at every stage.
 
-Ví dụ, giả sử parent có:
+For example, suppose the parent has:
 
 ```xml
 <properties>
@@ -550,7 +550,7 @@ Ví dụ, giả sử parent có:
 </properties>
 ```
 
-và child có:
+and the child has:
 
 ```xml
 <properties>
@@ -558,32 +558,32 @@ và child có:
 </properties>
 ```
 
-Khi không có profile/`-D` khác tác động, mô hình child thường dùng `team`; mô hình parent vẫn dùng cấu hình parent của chính nó. Nếu lệnh dùng `-Ddemo.flavor=staging`, nội suy ở child có thể dùng `staging`.
+With no other profile/`-D` involved, the child model normally uses `team`; the parent model still uses the parent's own configuration. If the command uses `-Ddemo.flavor=staging`, interpolation in the child can use `staging`.
 
-**Không viết quy tắc “một thứ tự ưu tiên duy nhất cho mọi nơi”** vì Maven còn có:
-- thứ tự hợp nhất parent/child;
-- kích hoạt profile trước model interpolation;
-- nội suy expression khi cấu hình plugin goal;
-- dependencyManagement và pluginManagement;
-- nguồn user settings, system properties, environment;
-- hạn chế đối với các trường tọa độ phải biết sớm.
+**Do not formulate a rule of "one single precedence order everywhere"** because Maven also involves:
+- parent/child merge ordering;
+- profile activation before model interpolation;
+- expression interpolation when configuring plugin goals;
+- `dependencyManagement` and `pluginManagement`;
+- user settings, system properties, and environment sources;
+- constraints on coordinate fields that must be known early.
 
-Khi mâu thuẫn, chạy cùng POM/CLI/profiles như build thật rồi kiểm tra bằng `help:evaluate`, `help:active-profiles` và `help:effective-pom`.
+When conflicts arise, run with the exact same POM/CLI/profiles as the real build and verify using `help:evaluate`, `help:active-profiles`, and `help:effective-pom`.
 
-## 10. Nội suy POM khác resource filtering
+## 10. POM Interpolation Is Not Resource Filtering
 
-Một nhầm lẫn phổ biến là: “Đã khai báo `<properties>` trong POM, vậy Maven sẽ tự thay mọi `${...}` trong mọi tệp của dự án.”
+A common misconception is: "I declared `<properties>` in the POM, so Maven will automatically replace every `${...}` in every file of the project."
 
-**Không đúng.** Interpolation trong mô hình Maven là việc xử lý **cấu hình POM và các expression hỗ trợ**. Nội dung tệp nguồn `.java`, `.properties`, `.xml` hoặc README **không mặc nhiên được thay thế** chỉ vì có property trong POM.
+**Incorrect.** Interpolation in the Maven model processes **POM configuration and supported expressions**. The contents of `.java`, `.properties`, `.xml`, or README source files **are not automatically substituted** simply because a property exists in the POM.
 
-Ví dụ có tệp `src/main/resources/app.properties`:
+For example, given `src/main/resources/app.properties`:
 
 ```properties
 app.name=${project.artifactId}
 app.flavor=${demo.flavor}
 ```
 
-Nếu resource filtering không được bật, các chuỗi `${project.artifactId}` và `${demo.flavor}` có thể được chép nguyên vào output. Muốn thay giá trị khi xử lý resources, cần cấu hình Maven Resources Plugin phù hợp, ví dụ trong POM:
+If resource filtering is not enabled, the strings `${project.artifactId}` and `${demo.flavor}` may be copied verbatim into the output. To substitute values while processing resources, configure the Maven Resources Plugin appropriately, for example in the POM:
 
 ```xml
 <build>
@@ -596,54 +596,54 @@ Nếu resource filtering không được bật, các chuỗi `${project.artifact
 </build>
 ```
 
-Đây là đoạn cấu hình trong `<project>`, không phải POM hoàn chỉnh. Khi bật filtering, plugin có thể thay các token hỗ trợ trong tài nguyên. Cần thận trọng với tệp nhị phân, ký tự escape, thông tin bí mật và khác biệt định dạng token.
+This is a configuration snippet inside `<project>`, not a complete POM. When filtering is enabled, the plugin can replace supported tokens in resources. Be cautious with binary files, escape characters, sensitive data, and token format differences.
 
-Tương tự, **Maven không nội suy mã Java nguồn**. Ví dụ Java:
+Likewise, **Maven does not interpolate Java source code**. For instance, in Java:
 
 ```java
 System.out.println("${demo.flavor}");
 ```
 
-nếu được biên dịch như văn bản Java thông thường thì in ra chính chuỗi `${demo.flavor}`. Muốn ứng dụng sử dụng giá trị build-time hoặc runtime, cần đưa nó qua cơ chế phù hợp như resource filtering, generated sources, tham số hệ thống hoặc cấu hình ứng dụng. Đây là tầng xử lý khác với model interpolation.
+when compiled as normal Java text, prints the literal string `${demo.flavor}`. If the application needs build-time or runtime values, pass them through an appropriate mechanism such as resource filtering, generated sources, system properties, or application configuration. That is a different processing layer from model interpolation.
 
-## 11. Vì sao effective POM không phải “toàn bộ sự thật” của build?
+## 11. Why Is the Effective POM Not the "Whole Truth" of a Build?
 
-Maven Help Plugin hỗ trợ nhìn thấy phần lớn mô hình cuối, nhưng một lệnh build thật còn có:
+The Maven Help Plugin lets you view most of the final model, but a real build invocation also involves:
 
-- **Lifecycle bindings:** `packaging` quyết định những goal plugin nào được gắn mặc định vào các phase. Các mặc định này không nhất thiết tương đương một dòng tự viết trong POM nguồn.
-- **Plugin parameter evaluation:** các tham số của plugin có thể đọc giá trị thuộc tính, mặc định goal và ngữ cảnh thực thi khi plugin được gọi.
-- **Dependency resolution:** effective POM mô tả dependency, nhưng việc tìm artifact thực tế còn phụ thuộc repository, mirror, local cache và mạng.
-- **Toolchain/JDK:** cùng cấu hình compiler release nhưng JDK chạy Maven hoặc toolchain được chọn khác nhau có thể khiến build lỗi.
-- **Tài nguyên ngoài mô hình:** biến môi trường, secrets, file trên disk hoặc dịch vụ bên ngoài có thể ảnh hưởng plugin.
-- **Profile theo môi trường:** profile kích hoạt vì JDK/OS hoặc file có thể làm effective model khác khi chạy trên CI và máy cá nhân.
+- **Lifecycle bindings:** `packaging` determines which plugin goals are bound by default to which phases. Those defaults do not necessarily correspond to lines explicitly written in the source POM.
+- **Plugin parameter evaluation:** plugin parameters can read property values, goal defaults, and execution context when the plugin is invoked.
+- **Dependency resolution:** the effective POM describes dependencies, but actually finding artifacts depends on repositories, mirrors, local cache, and networking.
+- **Toolchain/JDK:** the same compiler release configuration with a different JDK running Maven or a different selected toolchain can cause the build to fail.
+- **Resources outside the model:** environment variables, secrets, files on disk, or external services can affect plugins.
+- **Environment-based profiles:** profiles activated by JDK, OS, or files can make the effective model differ between CI and a personal machine.
 
-Vì thế việc có `BUILD SUCCESS` chưa thay thế việc xác minh kết quả test và artifact; tương tự, việc thấy một giá trị đẹp trong effective POM chưa chứng minh plugin đã thực thi đúng trong mọi môi trường.
+Therefore, getting `BUILD SUCCESS` does not replace verifying test results and artifacts; similarly, seeing a clean value in the effective POM does not prove the plugin executed properly across all environments.
 
-**Effective settings** cũng khác **effective POM**:
+**Effective settings** also differ from **effective POM**:
 
-- `mvn help:effective-settings` hiển thị settings đã tổng hợp (mirror, proxy, servers, localRepository, một số profile settings).
-- `mvn help:effective-pom` hiển thị mô hình dự án đã hình thành từ POM và các nguồn liên quan.
+- `mvn help:effective-settings` displays the assembled settings (mirrors, proxies, servers, `localRepository`, certain settings profiles).
+- `mvn help:effective-pom` displays the project model formed from the POM and related sources.
 
-Nếu gặp lỗi tải dependency qua mirror, kiểm tra settings là cần thiết; nếu nghi ngờ property, plugin config hoặc kế thừa parent, effective POM hữu ích hơn. Nhiều sự cố phải kiểm tra cả hai.
+If you run into dependency download errors through a mirror, checking settings is essential; if you suspect properties, plugin config, or parent inheritance, the effective POM is more helpful. Many incidents require checking both.
 
-## 12. Chẩn đoán khi thuộc tính không được nội suy như mong đợi
+## 12. Diagnosing When Properties Are Not Interpolated as Expected
 
-### Tình huống A: vẫn thấy `${demo.flavor}` nguyên văn
+### Scenario A: Still Seeing Literal `${demo.flavor}`
 
-Nguyên nhân có thể là không có định nghĩa property trong ngữ cảnh đang được dùng, tên khóa sai hoặc expression đặt trong trường không hỗ trợ nội suy theo cách mong đợi.
+Possible causes include the property not being defined in the context where it is used, a misspelled key name, or placing the expression in a field that does not support interpolation as expected.
 
-Cách kiểm tra:
+How to check:
 
 ```bash
 mvn -f hello-model/pom.xml help:evaluate -Dexpression=demo.flavor -q -DforceStdout
 mvn -f hello-model/pom.xml help:effective-pom
 ```
 
-Xác định property tồn tại, profile có hoạt động không, POM con có ghi đè không. Không vội thêm `${demo.flavor}` vào mọi file hoặc thay chuỗi thủ công.
+Verify that the property exists, whether profiles are active, and whether the child POM overrides it. Do not rush to sprinkle `${demo.flavor}` across every file or replace strings manually.
 
-### Tình huống B: giá trị ở máy cá nhân và CI khác nhau
+### Scenario B: Values Differ Between Personal Machine and CI
 
-Kiểm tra lệnh thực tế của mỗi môi trường: `-P`, `-D`, JDK, OS, biến `env.*`, settings và file kích hoạt profile. Dùng các lệnh:
+Check the actual command in each environment: `-P`, `-D`, JDK, OS, `env.*` variables, settings, and profile-activating files. Run:
 
 ```bash
 mvn -version
@@ -651,106 +651,106 @@ mvn -f hello-model/pom.xml help:active-profiles
 mvn -f hello-model/pom.xml help:effective-pom
 ```
 
-Nếu cần, thêm `-Pci` hoặc cùng cờ `-D` để tái hiện. Đừng cố sửa POM chỉ vì môi trường đã chọn một profile khác theo chủ đích.
+If needed, add `-Pci` or the same `-D` flags to reproduce. Do not modify the POM just because an environment intentionally selected a different profile.
 
-### Tình huống C: parent property không có tác dụng ở con
+### Scenario C: Parent Property Has No Effect in Child
 
-Kiểm tra:
+Check:
 
-- POM con có `<parent>` với tọa độ chính xác không?
-- `<relativePath>` có trỏ đến parent đúng phiên bản không?
-- Child có tự khai báo property cùng khóa không?
-- Profile đang hoạt động ở parent/child có ghi đè không?
-- Bạn đã dùng `-f` trỏ tới **POM con** khi xem effective POM chưa?
+- Does the child POM have `<parent>` with exact coordinates?
+- Does `<relativePath>` point to the right parent version?
+- Does the child declare the same property key itself?
+- Do active profiles in parent/child override it?
+- Did you use `-f` pointing to the **child POM** when viewing the effective POM?
 
-Cùng một `artifactId` trong log không bảo đảm bạn đang xem đúng module; hãy đối chiếu `project.basedir` và `project.artifactId`.
+Seeing the same `artifactId` in logs does not guarantee you are looking at the right module; cross-check `project.basedir` and `project.artifactId`.
 
-### Tình huống D: profile không kích hoạt theo property POM
+### Scenario D: Profile Does Not Activate from a POM Property
 
-Một profile có `<activation><property>` nhưng property chỉ được khai báo trong `<properties>` của cùng POM có thể không kích hoạt như bạn dự đoán. Đây là vấn đề **thời điểm profile activation**. Hãy thử kích hoạt rõ bằng `-Pprofile-id` hoặc dùng user/system property được hỗ trợ.
+A profile with `<activation><property>` where the property is declared only in `<properties>` of the same POM may not activate as you predict. This is a **profile activation timing** issue. Try activating explicitly with `-Pprofile-id` or using a supported user/system property.
 
-### Tình huống E: file trong resources vẫn chứa `${...}`
+### Scenario E: File in `resources` Still Contains `${...}`
 
-Kiểm tra cấu hình Resources Plugin và `filtering`. `pom.xml` có nội suy thành công không có nghĩa một tệp trong `src/main/resources` đã được filter. Xem file thực trong `target/classes` để xác nhận.
+Check the Resources Plugin configuration and `filtering`. Successful interpolation in `pom.xml` does not mean a file in `src/main/resources` was filtered. Inspect the actual file in `target/classes` to confirm.
 
-### Tình huống F: dependency hoặc plugin dùng version khác với giá trị mong đợi
+### Scenario F: Dependency or Plugin Uses a Different Version Than Expected
 
-Kiểm tra `dependencyManagement`, plugin management, parent POM, import BOM và profile. Một số giá trị liên quan dependency/plugin được hợp nhất theo quy tắc riêng, không chỉ lấy property cùng tên trong POM nguồn.
+Check `dependencyManagement`, `pluginManagement`, parent POM, imported BOMs, and profiles. Some dependency/plugin-related values are merged by dedicated rules rather than simply taking a same-named property in the source POM.
 
-Có thể dùng:
+You can run:
 
 ```bash
 mvn -f hello-model/pom.xml help:effective-pom
 mvn -f hello-model/pom.xml dependency:tree
 ```
 
-Goal `dependency:tree` cần Maven Dependency Plugin; nó giúp kiểm tra dependency graph thực tế trong phạm vi plugin hỗ trợ. Đừng chỉ suy ra cây dependency từ `<dependencyManagement>` vì các mục ở đó không tự tạo dependency mới.
+The `dependency:tree` goal requires the Maven Dependency Plugin; it helps inspect the actual dependency graph within the plugin's scope. Do not infer the dependency tree solely from `<dependencyManagement>`, as entries there do not create dependencies on their own.
 
-### Tình huống G: Maven cảnh báo về biểu thức version
+### Scenario G: Maven Warns About Version Expressions
 
-Các trường tọa độ `groupId`/`artifactId`/`version` được dùng để định danh POM và giải quyết parent/dependency. Không thể tùy ý đặt mọi biểu thức `${some.property}` trong `<parent><version>` rồi mong Maven xử lý giống `<name>`. Với mô hình phiên bản CI-friendly, Maven hỗ trợ các dạng đặc biệt như `${revision}`, `${sha1}`, `${changelist}` theo điều kiện phiên bản và quy trình phù hợp.
+The `groupId`/`artifactId`/`version` coordinate fields are used to identify POMs and resolve parents/dependencies. You cannot arbitrarily put any `${some.property}` expression in `<parent><version>` and expect Maven to treat it like `<name>`. For CI-friendly versioning models, Maven supports special forms such as `${revision}`, `${sha1}`, `${changelist}` subject to version conditions and appropriate workflows.
 
-Nếu cần đổi phiên bản parent hoặc module, hãy dùng cơ chế được Maven hỗ trợ, cập nhật các tham chiếu cần thiết và xác minh bằng effective POM. Không dùng property tùy ý để né việc giữ tọa độ parent nhất quán.
+If you need to change a parent or module version, use a Maven-supported mechanism, update the necessary references, and verify with the effective POM. Do not use arbitrary properties to avoid keeping parent coordinates consistent.
 
-## 13. Các nguyên tắc để POM dễ hiểu và tái lập
+## 13. Principles for Readable and Reproducible POMs
 
-1. **Đặt thuộc tính dùng chung tại parent khi thực sự dùng chung.** Ví dụ Java release, encoding và những phiên bản plugin được nhóm thống nhất.
-2. **Giữ tọa độ rõ ràng.** Parent phải có định danh có thể giải quyết; child có `artifactId` riêng và kế thừa có chủ đích.
-3. **Đặt tên property rõ mục đích.** Ví dụ `maven.compiler.release`, `demo.flavor`; tránh trùng tên với namespace model một cách tùy tiện.
-4. **Ưu tiên một nguồn cấu hình cho từng quyết định.** Không rải các giá trị giống nhau ở parent, child, profile và command line nếu không có nhu cầu.
-5. **Giới hạn profile theo biến thể thật sự.** Đừng dùng profile để che lỗi dependency hoặc biến build phụ thuộc máy mà không tài liệu.
-6. **Tách bí mật khỏi POM.** Dữ liệu xác thực repository thường thuộc user/CI settings hoặc secret manager; tránh đưa token vào POM có thể phát hành.
-7. **Pin những plugin quan trọng.** Khi cần build có thể tái lập, quản lý phiên bản plugin và JDK/toolchain phù hợp.
-8. **Dùng effective POM như bằng chứng mô hình, không thay thế test.** Chạy goal thật, kiểm tra artifact/test output.
-9. **Xác minh cùng tham số như CI.** `-f`, `-P`, `-D` và JDK có thể đổi kết quả.
-10. **Giữ thay đổi ở đúng cấp.** Property dùng chung sửa ở parent; cấu hình riêng của module sửa ở child; tùy chọn một lần chạy có thể dùng `-D` khi thích hợp.
+1. **Place shared properties in the parent when truly shared.** E.g., Java release, encoding, and team-standardized plugin versions.
+2. **Keep coordinates explicit.** The parent must have resolvable identifiers; the child has its own `artifactId` and intentional inheritance.
+3. **Name properties clearly after their purpose.** E.g., `maven.compiler.release`, `demo.flavor`; avoid colliding arbitrarily with model namespaces.
+4. **Prefer a single configuration source per decision.** Do not scatter identical values across parent, child, profiles, and command line unless needed.
+5. **Limit profiles to genuine variants.** Do not use profiles to mask dependency errors or make builds rely on undocumented machine state.
+6. **Keep secrets out of the POM.** Repository credentials belong in user/CI settings or a secret manager; avoid putting tokens into publishable POMs.
+7. **Pin critical plugins.** When build reproducibility matters, manage plugin versions and matching JDK/toolchains.
+8. **Use the effective POM as model evidence, not a substitute for tests.** Run real goals and inspect artifacts/test output.
+9. **Verify with the same arguments as CI.** `-f`, `-P`, `-D`, and JDK can alter results.
+10. **Keep changes at the right level.** Edit shared properties in the parent; edit module-specific settings in the child; use `-D` for single-run overrides when appropriate.
 
-## 14. Bài tập tự kiểm tra
+## 14. Self-Check Exercises
 
-**Câu 1.** Parent định nghĩa `demo.flavor=local`, child có profile `ci` đặt `demo.flavor=ci`. Không bật profile và không dùng `-D`, `${demo.flavor}` trong child thường là gì?
+**Question 1.** The parent defines `demo.flavor=local`, and the child has a `ci` profile setting `demo.flavor=ci`. With no profile enabled and no `-D`, what is `${demo.flavor}` in the child usually?
 
-**Đáp án:** `local`, được kế thừa từ parent.
+**Answer:** `local`, inherited from the parent.
 
-**Câu 2.** Với cùng dự án, nếu chạy `mvn -Pci clean package`, `project.build.finalName` dự kiến có hậu tố nào?
+**Question 2.** With the same project, if you run `mvn -Pci clean package`, what suffix is `project.build.finalName` expected to have?
 
-**Đáp án:** `-ci`, vì profile đang hoạt động thay đổi property `demo.flavor` được dùng trong `finalName`.
+**Answer:** `-ci`, because the active profile changes the `demo.flavor` property used in `finalName`.
 
-**Câu 3.** Nếu parent khai báo `<finalName>${project.artifactId}-${project.version}</finalName>`, child có artifactId riêng, giá trị dùng cho child là artifactId của ai?
+**Question 3.** If the parent declares `<finalName>${project.artifactId}-${project.version}</finalName>` and the child has its own `artifactId`, whose `artifactId` is used for the child?
 
-**Đáp án:** ArtifactId của **child**; Maven xử lý cấu hình kế thừa trong mô hình child trước khi nội suy phù hợp.
+**Answer:** The **child's** `artifactId`; Maven processes inherited configuration within the child model before performing the corresponding interpolation.
 
-**Câu 4.** Có `${project.version}` trong POM. Đây là property tùy chỉnh cần tự khai báo trong `<properties>` không?
+**Question 4.** `${project.version}` appears in the POM. Is this a custom property that needs to be declared in `<properties>`?
 
-**Đáp án:** Không. Nó tham chiếu trường version trong mô hình Maven đang có hiệu lực.
+**Answer:** No. It references the `version` field in the active Maven model.
 
-**Câu 5.** Tại sao profile kích hoạt bằng một property tự khai báo trong cùng POM có thể không bật?
+**Question 5.** Why might a profile activated by a property declared in the same POM fail to turn on?
 
-**Đáp án:** Profile activation diễn ra sớm, trước nội suy POM đầy đủ, và chỉ dùng các nguồn/biểu thức được phép cho activation. Dùng `-P` hoặc user/system property đúng loại để kích hoạt.
+**Answer:** Profile activation happens early, before full POM interpolation, and only uses sources/expressions allowed for activation. Use `-P` or an eligible user/system property to activate.
 
-**Câu 6.** Một file `src/main/resources/app.properties` còn nguyên chuỗi `${project.artifactId}` dù effective POM đã hiển thị artifactId đúng. Đó có phải lỗi model interpolation không?
+**Question 6.** A file `src/main/resources/app.properties` still contains the literal string `${project.artifactId}` even though the effective POM shows the right `artifactId`. Is that a model interpolation bug?
 
-**Đáp án:** Không nhất thiết. Resource filtering là cơ chế riêng; cần bật và cấu hình Resources Plugin nếu muốn thay placeholder trong tài nguyên.
+**Answer:** Not necessarily. Resource filtering is a separate mechanism; you must enable and configure the Resources Plugin if you want placeholders replaced in resources.
 
-**Câu 7.** Bạn chạy `mvn help:effective-pom` ở thư mục root nhưng muốn xem thuộc tính riêng của module con. Cần làm gì?
+**Question 7.** You run `mvn help:effective-pom` at the root directory but want to inspect properties specific to a child module. What should you do?
 
-**Đáp án:** Chỉ định chính xác POM con, ví dụ `mvn -f hello-model/pom.xml help:effective-pom`, cùng profile/`-D` đang dùng khi build.
+**Answer:** Target the child POM explicitly, e.g., `mvn -f hello-model/pom.xml help:effective-pom`, with the same profile/`-D` flags used when building.
 
-**Câu 8.** Effective POM có một phiên bản dependency nhưng CI tải dependency thất bại. Vì sao kết quả mô hình chưa đủ?
+**Question 8.** The effective POM shows a dependency version, yet CI fails to download that dependency. Why is the model output not enough?
 
-**Đáp án:** Vì dependency resolution còn phụ thuộc repository, mirror, cache, quyền truy cập và kết nối mạng. Cần kiểm tra `help:effective-settings`, log resolution và cấu hình môi trường.
+**Answer:** Because dependency resolution also depends on repositories, mirrors, caches, credentials, and network connectivity. Check `help:effective-settings`, resolution logs, and environment configuration.
 
-**Câu 9.** Một POM con có cùng property key ở parent và ở con. Giá trị nào thường được dùng khi nội suy trong mô hình con?
+**Question 9.** A child POM has the same property key in both the parent and the child. Which value is typically used during interpolation in the child model?
 
-**Đáp án:** Giá trị của con có thể ghi đè giá trị kế thừa của cha; còn profile và `-D` có thể tác động thêm. Hãy kiểm chứng bằng `help:evaluate` thay vì suy đoán.
+**Answer:** The child's value can override the parent's inherited value; profiles and `-D` may have further effects. Verify with `help:evaluate` rather than guessing.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
-- [Apache Maven – Maven Model Builder](https://maven.apache.org/ref/3.9.11/maven-model-builder/): mô tả các giai đoạn Model Builder, profile, inheritance, interpolation và effective model trong Maven 3.9.
-- [Apache Maven – Introduction to the POM](https://maven.apache.org/guides/introduction/introduction-to-the-pom.html): ví dụ POM, inheritance, project interpolation và biến POM.
-- [Apache Maven – POM Reference](https://maven.apache.org/pom.html): cấu trúc mô hình và các phần tử `properties`, `build`, `parent`, `profiles`.
-- [Apache Maven – Introduction to Build Profiles](https://maven.apache.org/guides/introduction/introduction-to-profiles.html): các dạng profile, cách kích hoạt, tác động inheritance và giới hạn điều kiện.
-- [Apache Maven Help Plugin – effective-pom](https://maven.apache.org/plugins/maven-help-plugin/effective-pom-mojo.html): cách xem mô hình POM có hiệu lực.
-- [Apache Maven Help Plugin – evaluate](https://maven.apache.org/plugins/maven-help-plugin/evaluate-mojo.html): cách đánh giá expression cụ thể.
-- [Apache Maven Help Plugin – active-profiles](https://maven.apache.org/plugins/maven-help-plugin/active-profiles-mojo.html): xác định những profile đang hoạt động.
-- [Apache Maven Resources Plugin – Filtering](https://maven.apache.org/plugins/maven-resources-plugin/examples/filter.html): xử lý placeholders trong tệp tài nguyên, khác với nội suy mô hình POM.
-- [Apache Maven – CI Friendly Versions](https://maven.apache.org/maven-ci-friendly.html): giới hạn và cú pháp phiên bản `revision`, `sha1`, `changelist`.
+- [Apache Maven – Maven Model Builder](https://maven.apache.org/ref/3.9.11/maven-model-builder/): describes Model Builder phases, profiles, inheritance, interpolation, and effective model in Maven 3.9.
+- [Apache Maven – Introduction to the POM](https://maven.apache.org/guides/introduction/introduction-to-the-pom.html): POM examples, inheritance, project interpolation, and POM variables.
+- [Apache Maven – POM Reference](https://maven.apache.org/pom.html): model structure and `properties`, `build`, `parent`, `profiles` elements.
+- [Apache Maven – Introduction to Build Profiles](https://maven.apache.org/guides/introduction/introduction-to-profiles.html): profile types, activation methods, inheritance effects, and condition limits.
+- [Apache Maven Help Plugin – effective-pom](https://maven.apache.org/plugins/maven-help-plugin/effective-pom-mojo.html): how to view the effective POM model.
+- [Apache Maven Help Plugin – evaluate](https://maven.apache.org/plugins/maven-help-plugin/evaluate-mojo.html): how to evaluate a specific expression.
+- [Apache Maven Help Plugin – active-profiles](https://maven.apache.org/plugins/maven-help-plugin/active-profiles-mojo.html): identifying active profiles.
+- [Apache Maven Resources Plugin – Filtering](https://maven.apache.org/plugins/maven-resources-plugin/examples/filter.html): handling placeholders in resource files, distinct from POM model interpolation.
+- [Apache Maven – CI Friendly Versions](https://maven.apache.org/maven-ci-friendly.html): constraints and syntax for `revision`, `sha1`, `changelist` versions.

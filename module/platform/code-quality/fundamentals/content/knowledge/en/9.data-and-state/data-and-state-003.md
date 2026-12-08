@@ -1,55 +1,55 @@
-# Giá trị bất biến và thay đổi có kiểm soát
+# Immutable Values and Controlled Mutation
 
-## 1. Mục tiêu bài học
+## 1. Lesson Objectives
 
-Trong chương **Dữ liệu và trạng thái** của module **CODE_QUALITY_FUNDAMENTALS**, chúng ta tìm hiểu cách biểu diễn dữ liệu để người đọc biết **giá trị nào được bảo đảm không đổi**, **ai được phép thay đổi trạng thái** và **mỗi thay đổi phải tuân theo quy tắc nào**.
+In the **Data and State** chapter of the **CODE_QUALITY_FUNDAMENTALS** module, we examine how to represent data so readers know **which values are guaranteed not to change**, **who is allowed to change state**, and **which rules every change must obey**.
 
-Module hướng đến việc hiểu những thuộc tính quyết định mã nguồn có **đáng tin cậy, dễ hiểu và dễ thay đổi** hay không. Giá trị bất biến giúp hạn chế tác động ngoài ý muốn; cơ chế thay đổi có kiểm soát giúp bảo vệ quy tắc nghiệp vụ, đặc biệt khi nhiều phần mã cùng truy cập trạng thái.
+The module focuses on understanding the properties that determine whether source code is **reliable, understandable, and easy to change**. Immutable values limit unintended side effects; controlled mutation mechanisms protect business rules, especially when multiple parts of the code access state together.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt **giá trị bất biến (immutable value)** với **trạng thái có thể thay đổi (mutable state)**.
-- Giải thích vì sao `final`, `record` hoặc một collection không sửa được chưa tự bảo đảm toàn bộ đồ thị đối tượng là bất biến.
-- Thiết kế một phép chuyển trạng thái rõ ràng: nhận trạng thái cũ và yêu cầu hợp lệ, tạo trạng thái mới mà không sửa giá trị cũ.
-- Nhận diện nguy cơ cập nhật thất lạc khi hai luồng cùng sửa trạng thái, và hiểu vai trò của cập nhật nguyên tử.
-- Chọn giữa snapshot bất biến, cập nhật thông qua một đối tượng đóng gói và giao dịch dữ liệu theo quy mô bài toán.
+- Distinguish an **immutable value** from **mutable state**.
+- Explain why `final`, `record`, or an unmodifiable collection does not automatically guarantee that the entire object graph is immutable.
+- Design a clear state transition: take the old state and a valid request, and produce a new state without mutating the old value.
+- Recognize the risk of lost updates when two threads modify state concurrently, and understand the role of atomic updates.
+- Choose between immutable snapshots, updates through an encapsulating object, and data transactions according to problem scale.
 
-## 2. Giá trị và trạng thái khác nhau ở đâu?
+## 2. Where Do Value and State Differ?
 
-**Giá trị (value)** mô tả một tập dữ liệu tại một thời điểm. Ví dụ: giá tiền 120.000 VND, địa chỉ giao hàng đã được xác nhận, hoặc ảnh chụp số lượng tồn kho lúc 10:00. Hai giá trị có nội dung như nhau thường có thể được sử dụng thay thế cho nhau khi chỉ xét nội dung đó.
+A **value** describes a set of data at a point in time. For example: a price of 120,000 VND, a confirmed shipping address, or a snapshot of inventory counts at 10:00. Two values with identical contents can typically be used interchangeably when only that content matters.
 
-**Trạng thái (state)** là thông tin hiện hành của một đối tượng hay hệ thống tại một thời điểm và có thể thay đổi qua một chuỗi hành động. Ví dụ, số lượng sản phẩm còn bán được thay đổi khi có đơn được giữ hàng, hủy hoặc nhập kho.
+**State** is the current information of an object or system at a point in time and can change across a sequence of actions. For instance, the sellable quantity of a product changes when an order reserves stock, cancels, or restocks.
 
-**Bất biến (immutability)** nghĩa là sau khi một giá trị đã được tạo, nội dung quan sát được qua hợp đồng của nó không thể bị thay đổi. Muốn phản ánh dữ liệu mới, chương trình tạo **giá trị khác**. Điều này không có nghĩa cả ứng dụng không có trạng thái: một biến hoặc nơi lưu trữ vẫn có thể chuyển từ việc tham chiếu **snapshot A** sang **snapshot B**.
+**Immutability** means that once a value is created, the contents observable through its contract cannot be changed. To reflect new data, the program creates **another value**. This does not mean the whole application is stateless: a variable or storage slot can still switch from referencing **snapshot A** to **snapshot B**.
 
-**Thay đổi có kiểm soát (controlled mutation)** nghĩa là việc cập nhật trạng thái diễn ra tại ranh giới có trách nhiệm, qua hành động được định nghĩa rõ, có kiểm tra điều kiện và không để người gọi tự ý sửa dữ liệu bên trong.
+**Controlled mutation** means state updates take place at a responsible boundary, through well-defined actions that check preconditions and do not allow callers to alter internal data directly.
 
-Ví dụ:
+Examples:
 
-| Cách biểu diễn | Điều người đọc cần biết | Rủi ro thường gặp |
+| Representation | What readers need to know | Common risk |
 | --- | --- | --- |
-| `Map<String, Integer>` dùng chung, ai cũng có thể `put` | Mọi nơi có thể thay tồn kho | Một thay đổi có thể phá quy tắc và khó truy nguyên. |
-| Snapshot bất biến + hàm `reserve` trả snapshot mới | Một phép tính biến đổi có đầu vào/đầu ra rõ | Nếu nhiều luồng thay snapshot hiện hành không nguyên tử, vẫn mất cập nhật. |
-| Đối tượng quản lý trạng thái, chỉ mở phương thức `reserve` | Việc thay đổi phải đi qua một hợp đồng nghiệp vụ | Bản thân phương thức vẫn phải xử lý đồng thời và bảo vệ bất biến. |
-| Cơ sở dữ liệu với giao dịch và kiểm tra điều kiện | Nhiều tiến trình có thể phối hợp trên dữ liệu bền vững | Cần thiết kế khóa, phiên bản, giao dịch và cách xử lý xung đột. |
+| Shared `Map<String, Integer>` where anyone can call `put` | Anywhere in the code can alter stock | A single change can break rules and be hard to trace. |
+| Immutable snapshot + `reserve` returning a new snapshot | A transformation with clear inputs/outputs | If multiple threads swap the current snapshot non-atomically, updates are still lost. |
+| State-managing object exposing only `reserve` | Changes must go through a business contract | The method itself still needs concurrency handling and invariant protection. |
+| Database with transactions and conditional checks | Multiple processes can coordinate over durable data | Requires designing locks, versions, transactions, and conflict handling. |
 
-Điểm cần nhớ: **giá trị bất biến giúp ổn định điều ta đọc; cơ chế cập nhật quyết định trạng thái hiện hành được thay thế an toàn ra sao**.
+Key takeaway: **immutable values stabilize what we read; update mechanisms govern how current state is replaced safely**.
 
-## 3. Những hiểu lầm về `final`, `record` và collection
+## 3. Misconceptions About `final`, `record`, and Collections
 
-Java có nhiều công cụ hỗ trợ bất biến, nhưng mỗi công cụ có phạm vi bảo đảm khác nhau.
+Java offers several tools that support immutability, each with different guarantees.
 
-### 3.1. `final` chỉ ngăn đổi tham chiếu của biến
+### 3.1. `final` Only Prevents Reassigning the Variable Reference
 
 ```java
 final java.util.List<String> items = new java.util.ArrayList<>();
-items.add("SKU-A"); // Hợp lệ: nội dung List vẫn thay đổi.
-// items = new java.util.ArrayList<>(); // Không hợp lệ: đổi tham chiếu.
+items.add("SKU-A"); // Valid: the List contents still change.
+// items = new java.util.ArrayList<>(); // Invalid: reassigning the reference.
 ```
 
-Biến `items` không thể trỏ sang danh sách khác, nhưng đối tượng `ArrayList` vẫn có thể bị sửa. Đặt `final` cho một trường chứa `Map` hay `List` cũng không làm các phần tử bên trong tự trở thành bất biến.
+The variable `items` cannot point to a different list, but the `ArrayList` object itself can still be modified. Marking a field holding a `Map` or `List` as `final` also does not make the elements inside immutable.
 
-### 3.2. `record` không tự tạo bất biến sâu
+### 3.2. `record` Does Not Automatically Provide Deep Immutability
 
 ```java
 record UnsafeSnapshot(java.util.List<String> skus) {}
@@ -62,9 +62,9 @@ source.add("SKU-B");
 System.out.println(snapshot.skus()); // [SKU-A, SKU-B]
 ```
 
-Trường thành phần của `record` là `final`, nhưng giá trị đang trỏ tới là một danh sách có thể thay đổi. Người gọi còn có thể lấy `snapshot.skus()` rồi sửa trực tiếp nếu danh sách vẫn cho phép.
+The component field of a `record` is `final`, but the value it points to is a mutable list. Callers can also retrieve `snapshot.skus()` and mutate it directly if the list allows it.
 
-### 3.3. Sao chép phòng vệ khi tạo snapshot
+### 3.3. Defensive Copying When Creating a Snapshot
 
 ```java
 import java.util.List;
@@ -78,25 +78,25 @@ public record SkuSnapshot(List<String> skus) {
 }
 ```
 
-`List.copyOf` tạo một collection không cho sửa nội dung qua API và tách snapshot khỏi một nguồn `ArrayList` có thể bị thay đổi sau đó. Nó từ chối phần tử `null`; điều này phù hợp khi hợp đồng không chấp nhận SKU null.
+`List.copyOf` produces a collection whose contents cannot be altered via the collection API and isolates the snapshot from a source `ArrayList` that might be modified later. It rejects `null` elements, which fits when the contract forbids null SKUs.
 
-Tuy nhiên, đây là **sao chép nông (shallow copy)**: nếu phần tử là một đối tượng mutable, có thể sửa nội dung của chính phần tử ấy qua một tham chiếu khác. Trong ví dụ, `String` là bất biến nên danh sách `String` có thể được xem là snapshot giá trị an toàn theo phạm vi đã mô tả.
+However, this is a **shallow copy**: if elements are mutable objects, the contents of an element itself can still be modified through another reference. In this example, `String` is immutable, so a list of `String` can be treated as a safe value snapshot within the described scope.
 
-**`Collections.unmodifiableList(original)` khác với `List.copyOf(original)`:** cách đầu tạo một *view* không cho sửa qua view, nhưng vẫn có thể phản ánh các sửa đổi thực hiện qua `original`. Khi cần một ảnh chụp độc lập, hãy chọn cách tạo bản sao hoặc xây dựng một kiểu giá trị riêng với quyền sở hữu dữ liệu rõ ràng.
+**`Collections.unmodifiableList(original)` differs from `List.copyOf(original)`:** the former creates a *view* that forbids modification through the view, yet still reflects edits made via `original`. When an independent snapshot is required, choose copying or build a dedicated value type with clear data ownership.
 
-## 4. Ví dụ Java 17: tồn kho được biểu diễn bằng snapshot bất biến
+## 4. Java 17 Example: Inventory Represented by an Immutable Snapshot
 
-Giả sử một ứng dụng quản lý **số lượng còn sẵn để giữ cho đơn hàng** theo mã hàng (`SKU`). Trong phạm vi ví dụ, nhóm xác định hợp đồng:
+Suppose an application manages **available quantity to reserve for orders** by item code (`SKU`). Within this example's scope, the team defines the contract:
 
-1. `availableBySku` chứa các SKU đã biết và số lượng nguyên **không âm**; khóa SKU không được trống.
-2. Yêu cầu giữ hàng cần SKU đã có trong danh mục và `units > 0`.
-3. Không được giữ quá số lượng còn sẵn. Giữ hàng thành công giảm tồn kho đúng `units`.
-4. Mỗi **lần giữ hàng thành công** tạo phiên bản mới với `version` tăng một.
-5. Snapshot cũ không đổi sau khi tạo snapshot mới. Phiên bản ban đầu do nơi khởi tạo trạng thái quyết định.
+1. `availableBySku` holds known SKUs and **non-negative** integer quantities; SKU keys must not be blank.
+2. Reservation requests require an SKU already in the catalog and `units > 0`.
+3. Do not reserve more than the available quantity. A successful reservation reduces stock by exactly `units`.
+4. Each **successful reservation** creates a new version with `version` incremented by one.
+5. Old snapshots remain unchanged after creating a new snapshot. The initial version is decided by whoever initializes the state.
 
-Ví dụ này chỉ mô tả **giữ số lượng còn sẵn trong bộ nhớ**. Nó không tự thực hiện thanh toán, hết hạn giữ hàng, nhập kho, đồng bộ nhiều máy hoặc lưu dữ liệu bền vững.
+This example only models **reserving available quantity in memory**. It does not itself handle payment, reservation expiration, restocking, multi-node synchronization, or durable persistence.
 
-### 4.1. Một giá trị mang bất biến và phép chuyển trạng thái
+### 4.1. A Value Carrying Invariants and State Transitions
 
 ```java
 // InventoryState.java
@@ -159,16 +159,16 @@ public record InventoryState(
 }
 ```
 
-Các điểm đáng chú ý:
+Notable points:
 
-- **Bất biến tại thời điểm khởi tạo:** constructor kiểm tra phiên bản và từng bản ghi, rồi tạo bản sao bằng `Map.copyOf`. Người gọi không thể sửa tồn kho của snapshot bằng `availableBySku().put(...)`.
-- **Bất biến của giá trị thành phần:** khóa `String` và số lượng `Integer` là bất biến. Nếu map chứa đối tượng mutable, sao chép map thôi chưa đủ.
-- **Ý nghĩa nghiệp vụ được đặt tên:** `reserve` cho biết hành động giữ hàng, thay vì để caller tự tính và gọi `put`.
-- **Thất bại không sửa trạng thái:** SKU lạ hoặc không đủ hàng khiến hàm ném ngoại lệ trước khi tạo trạng thái mới; snapshot cũ vẫn còn nguyên.
-- **Không sửa đối tượng hiện hành:** thao tác tạo `HashMap` mới rồi trả một `InventoryState` khác; `Math.addExact` ngăn phiên bản bị tràn âm thầm.
-- **Hợp đồng kiểm soát hành vi:** chỉ các phép chuyển trạng thái được cho phép mới nên trở thành phương thức công khai. Việc trả map đọc được không đồng nghĩa cho phép caller thay map.
+- **Invariants at creation time:** the constructor checks the version and every entry, then copies the map with `Map.copyOf`. Callers cannot alter a snapshot's stock via `availableBySku().put(...)`.
+- **Immutability of component values:** `String` keys and `Integer` quantities are immutable. If the map held mutable objects, copying the map alone would not be enough.
+- **Named business intent:** `reserve` expresses the reservation action, rather than letting callers calculate and call `put` themselves.
+- **Failures do not mutate state:** unknown SKUs or insufficient stock cause the method to throw an exception before constructing a new state; the old snapshot stays intact.
+- **No mutation of the current object:** the operation builds a new `HashMap` and returns a separate `InventoryState`; `Math.addExact` prevents silent version overflow.
+- **Behavior-controlling contract:** only allowed state transitions should become public methods. Returning a readable map does not mean callers are permitted to change the map.
 
-Ví dụ cách dùng:
+Usage example:
 
 ```java
 import java.util.Map;
@@ -183,38 +183,38 @@ System.out.println(original.version());                             // 0
 System.out.println(afterReservation.version());                      // 1
 ```
 
-Ta có thể đối chiếu hai snapshot để biết hành động nào làm thay đổi dữ liệu. Không cần lo rằng một tham chiếu đến `original` bất ngờ nhận giá trị mới khi mã ở nơi khác thay đổi `afterReservation`.
+We can compare the two snapshots to see which action changed the data. There is no need to worry that a reference to `original` will unexpectedly see new values when other code changes `afterReservation`.
 
-### 4.2. Tính đúng đắn của chuyển trạng thái
+### 4.2. Correctness of State Transitions
 
-Một phép biến đổi như `reserve` có đầu vào gồm **trạng thái cũ** và **lệnh cần thực hiện**, rồi trả trạng thái mới hoặc báo lỗi. Đây là một hàm **không có tác dụng phụ lên dữ liệu bên ngoài** trong phạm vi ví dụ; vì vậy ta dễ kiểm tra các bất biến:
+A transformation like `reserve` takes **the old state** and **the command to execute**, then returns a new state or reports an error. Within the scope of this example, it is a function with **no side effects on external data**, making invariants easy to verify:
 
-| Trường hợp | Kết quả mong đợi |
+| Case | Expected outcome |
 | --- | --- |
-| `reserve("SKU-A", 3)` với tồn kho 5 | Snapshot mới có 2 đơn vị, version tăng một. |
-| `reserve("SKU-A", 5)` với tồn kho 5 | Snapshot mới có 0 đơn vị; được phép vì không vượt tồn kho. |
-| `reserve("SKU-A", 6)` với tồn kho 5 | Báo không đủ hàng, snapshot cũ không bị sửa. |
-| `reserve("SKU-C", 1)` với SKU chưa biết | Báo SKU không tồn tại theo hợp đồng. |
-| `reserve("SKU-A", 0)` | Báo yêu cầu không hợp lệ. |
-| Thay dữ liệu trong map dùng để tạo snapshot | Không làm snapshot đã tạo thay đổi. |
+| `reserve("SKU-A", 3)` with stock 5 | New snapshot has 2 units, version increments by one. |
+| `reserve("SKU-A", 5)` with stock 5 | New snapshot has 0 units; allowed because it does not exceed stock. |
+| `reserve("SKU-A", 6)` with stock 5 | Reports insufficient stock, old snapshot is untouched. |
+| `reserve("SKU-C", 1)` with unknown SKU | Reports unknown SKU per the contract. |
+| `reserve("SKU-A", 0)` | Reports invalid request. |
+| Modifying data in the map used to construct a snapshot | Does not alter the already created snapshot. |
 
-Tính bất biến không tự bảo đảm **quy tắc nghiệp vụ đúng**. Nếu chương trình trừ nhầm số lượng, tạo ra một snapshot sai vẫn là lỗi. Giá trị bất biến làm sai lệch dễ định vị và tái hiện hơn, nhưng kiểm thử và đặc tả vẫn cần thiết.
+Immutability does not by itself guarantee **correct business rules**. If the program subtracts the wrong quantity, producing an incorrect new snapshot is still a bug. Immutable values make discrepancies easier to locate and reproduce, but tests and specifications remain essential.
 
-## 5. Thay thế snapshot hiện hành: kiểm soát cập nhật đồng thời
+## 5. Replacing the Current Snapshot: Controlling Concurrent Updates
 
-Đến đây, mỗi `InventoryState` là bất biến. Tuy nhiên, ứng dụng vẫn phải xác định **snapshot nào đang là trạng thái hiện hành**.
+So far, each `InventoryState` is immutable. However, the application still has to determine **which snapshot is currently active**.
 
-Một cách viết nguy hiểm khi có nhiều luồng là:
+A dangerous pattern when multiple threads are present is:
 
 ```java
 InventoryState before = current.get();
 InventoryState after = before.reserve("SKU-A", 1);
-current.set(after); // Không an toàn khi luồng khác cũng cập nhật.
+current.set(after); // Unsafe when another thread also updates.
 ```
 
-Giả sử ban đầu chỉ còn **1** đơn vị. Hai luồng có thể cùng đọc snapshot phiên bản 0, cùng tạo snapshot có tồn kho 0, rồi lần lượt gọi `set`. Cả hai cùng báo rằng mình đã giữ hàng thành công, dù hệ thống chỉ có một đơn vị. Đây là lỗi **cập nhật thất lạc (lost update)**. Việc snapshot bất biến không ngăn hai luồng cùng dựa vào một ảnh chụp cũ.
+Suppose initially only **1** unit remains. Two threads can both read version 0 of the snapshot, both create snapshots with 0 stock, and each call `set` in turn. Both report that they reserved stock successfully, even though the system only had one unit. This is a **lost update** bug. Having immutable snapshots does not stop two threads from basing their work on the same stale snapshot.
 
-Để thay thế snapshot có kiểm soát trong **một tiến trình Java**, ta có thể dùng `AtomicReference` với phép **compare-and-set (CAS)**:
+To swap snapshots in a controlled way within **a single Java process**, you can use `AtomicReference` with **compare-and-set (CAS)**:
 
 ```java
 // InMemoryInventory.java
@@ -240,36 +240,36 @@ public final class InMemoryInventory {
             if (current.compareAndSet(before, after)) {
                 return after;
             }
-            // Có cập nhật khác chen vào: đọc trạng thái mới và tính lại.
+            // Another update intervened: read the new state and recompute.
         }
     }
 }
 ```
 
-Khi CAS thành công, tham chiếu hiện hành được thay bằng snapshot mới như **một thao tác nguyên tử**. Nếu có luồng khác đã thay trạng thái sau lần đọc của mình, CAS thất bại và vòng lặp đọc lại trạng thái mới, rồi **kiểm tra điều kiện giữ hàng lại**.
+When CAS succeeds, the current reference is replaced with the new snapshot as **an atomic operation**. If another thread changed the state after our read, CAS fails and the loop re-reads the new state and **re-checks the reservation condition**.
 
-Với 1 đơn vị còn lại, chỉ một luồng có thể cập nhật thành công từ phiên bản 0. Luồng còn lại thử lại trên phiên bản 1, thấy tồn kho bằng 0 và nhận `InsufficientStock`. Kết quả này phù hợp với quy tắc không giữ quá hàng còn sẵn.
+With 1 unit remaining, only one thread can succeed in updating from version 0. The other thread retries against version 1, sees stock equal to 0, and receives `InsufficientStock`. This outcome matches the rule against overselling available stock.
 
 ```mermaid
 flowchart TD
-    A[Nhận lệnh giữ hàng] --> B[Đọc snapshot hiện hành]
-    B --> C{Đủ số lượng và hợp lệ?}
-    C -->|Không| D[Trả lỗi nghiệp vụ]
-    C -->|Có| E[Tạo snapshot mới]
-    E --> F{CAS thành công?}
-    F -->|Có| G[Ghi nhận cập nhật thành công]
-    F -->|Không, có xung đột| B
+    A[Receive reserve command] --> B[Read current snapshot]
+    B --> C{Sufficient stock and valid?}
+    C -->|No| D[Return business error]
+    C -->|Yes| E[Create new snapshot]
+    E --> F{CAS succeeded?}
+    F -->|Yes| G[Record successful update]
+    F -->|No, conflict| B
 ```
 
-**Lưu ý về tác dụng phụ:** hàm được chạy lại trong vòng CAS phải giữ tính thuần trong phạm vi cập nhật. Không gửi email, thu tiền hoặc phát sự kiện nghiệp vụ bên trong `InventoryState.reserve`, vì nếu CAS thất bại thì phép tính có thể chạy nhiều lần. Các tác dụng phụ liên quan cần một thiết kế nhất quán riêng, chẳng hạn ghi sự kiện trong giao dịch dữ liệu hoặc dùng outbox ở hệ thống có lưu trữ bền vững.
+**Note on side effects:** a function retried inside a CAS loop must remain pure with respect to the update. Do not send emails, charge money, or emit business events inside `InventoryState.reserve`, because if CAS fails, the computation may execute multiple times. Related side effects require a separate consistency design, such as recording events within a data transaction or using an outbox in systems with durable storage.
 
-**Giới hạn của ví dụ:** `AtomicReference` chỉ phối hợp các luồng cùng dùng đúng đối tượng `InMemoryInventory` trong một JVM. Nó không tự lưu dữ liệu khi tiến trình tắt, không đồng bộ giữa các instance và không giải quyết giữ hàng đồng thời qua nhiều dịch vụ. Vòng CAS cũng có thể tốn công tính lại khi xung đột cao, nhất là khi mỗi lần sửa phải sao chép cả map.
+**Limitations of this example:** `AtomicReference` only coordinates threads sharing the exact same `InMemoryInventory` object in one JVM. It does not persist data when the process stops, synchronize across instances, or resolve concurrent reservations across multiple services. A CAS loop can also incur recomputation cost under high contention, especially when each edit copies the entire map.
 
-## 6. Kiểm thử giá trị bất biến và cập nhật
+## 6. Testing Immutability and Updates
 
-Cần kiểm thử cả hai thuộc tính: **không sửa được snapshot cũ** và **việc thay trạng thái hiện hành tuân theo quy tắc**.
+You need to test both properties: **old snapshots cannot be modified** and **replacing current state obeys the rules**.
 
-Ví dụ JUnit 5:
+JUnit 5 example:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -321,7 +321,7 @@ class InventoryStateTest {
 }
 ```
 
-Một kiểm thử phối hợp hai luồng có thể kiểm tra rằng chỉ một lần giữ hàng thành công khi chỉ còn một đơn vị:
+A two-thread coordination test can verify that only one reservation succeeds when only one unit remains:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -369,15 +369,15 @@ class InMemoryInventoryTest {
 }
 ```
 
-Phép thử nhiều luồng là một **tín hiệu kiểm chứng hữu ích**, nhưng không thay thế phân tích tính nguyên tử hoặc kiểm thử tải, vì lịch chạy của các luồng không cố định. Cần thêm trường hợp hai luồng giữ số lượng khác nhau, nhiều lần cập nhật liên tiếp, đầu vào sai, SKU không tồn tại và tình huống version tràn (nếu hệ thống có thể hoạt động đến giới hạn đó).
+A multithreaded test is a **useful verification signal**, but it does not replace atomicity analysis or load testing, because thread scheduling is non-deterministic. You should add cases where two threads reserve different quantities, consecutive updates, invalid inputs, non-existent SKUs, and version overflow (if the system can run up to that limit).
 
-Trong thiết kế thực, cũng cần kiểm thử tầng lưu trữ và đường đi của giao dịch, bởi một bộ test trên `InMemoryInventory` không chứng minh tính đúng đắn của hệ thống phân tán.
+In real designs, you also need to test the storage layer and transaction paths, since a test suite on `InMemoryInventory` does not prove correctness of a distributed system.
 
-## 7. Khi dữ liệu nằm trong database hoặc nhiều tiến trình
+## 7. When Data Lives in a Database or Across Multiple Processes
 
-Khi ứng dụng chạy trên nhiều JVM, mỗi instance có `AtomicReference` riêng. Việc cập nhật tại một máy không bảo đảm máy khác nhìn thấy thay đổi. Với tồn kho cần bền vững, **database** thường là nơi điều phối cập nhật.
+When an application runs on multiple JVMs, each instance has its own `AtomicReference`. Updating on one machine does not ensure other machines see the change. For inventory that must be durable, the **database** is usually where updates are coordinated.
 
-Một hướng triển khai là phép trừ có điều kiện trong cùng transaction tại database. Ví dụ SQL mang tính minh họa, giả sử bảng có các cột `sku`, `available` và `version`:
+One implementation approach is a conditional subtraction inside a database transaction. Illustrative SQL example, assuming a table with columns `sku`, `available`, and `version`:
 
 ```sql
 UPDATE inventory
@@ -388,72 +388,72 @@ WHERE sku = :sku
   AND version = :expected_version;
 ```
 
-Trước khi chạy, ứng dụng phải kiểm tra `:units > 0` và hợp đồng đầu vào. Khi **một dòng** được cập nhật, thao tác giữ hàng thành công cho SKU đó theo điều kiện của truy vấn. Khi **không có dòng nào** được cập nhật, có thể là SKU không tồn tại, không đủ tồn kho hoặc phiên bản đọc trước đã cũ: caller cần xử lý hoặc đọc lại trạng thái để phân loại đúng lý do, và quyết định có thử lại hay trả lỗi.
+Before executing, the application must validate `:units > 0` and the input contract. When **one row** is updated, the reservation succeeded for that SKU under the query conditions. When **zero rows** are updated, either the SKU does not exist, stock is insufficient, or the previously read version is stale: the caller must handle it or re-read state to classify the exact reason, and decide whether to retry or return an error.
 
-Điều kiện `available >= :units` giúp tránh số âm tại thời điểm cập nhật, còn `version = :expected_version` là một dạng **kiểm soát đồng thời lạc quan (optimistic concurrency control)**. Tính nguyên tử phụ thuộc vào database, transaction và ràng buộc thực tế. Với một đơn hàng gồm nhiều SKU, nếu cần giữ **tất cả hoặc không giữ gì**, cần thiết kế ranh giới transaction cho nhiều dòng hoặc cơ chế nhất quán khác; một câu `UPDATE` đơn lẻ không giải quyết toàn bộ luồng nghiệp vụ.
+The condition `available >= :units` prevents negative numbers at update time, while `version = :expected_version` is a form of **optimistic concurrency control**. Atomicity depends on the database, transactions, and real constraints. For an order containing multiple SKUs, if you must reserve **all or nothing**, you need transaction boundaries spanning multiple rows or another consistency mechanism; a single `UPDATE` statement does not solve the entire business flow.
 
-Ngay cả khi dùng database, các bản **giá trị bất biến** ở tầng ứng dụng vẫn có ích: kết quả đọc được mô tả rõ, không bị thành phần khác sửa âm thầm và có thể kiểm thử các quy tắc tính toán độc lập với I/O.
+Even when using a database, **immutable values** at the application layer remain useful: read results are clearly described, cannot be silently altered by another component, and calculation rules can be tested independently of I/O.
 
-## 8. Bất biến không có nghĩa phải tạo bản sao cho mọi thay đổi
+## 8. Immutability Does Not Mean Copying Everything on Every Change
 
-Giá trị bất biến thường giúp đọc hiểu và kiểm thử, nhưng có chi phí:
+Immutable values generally aid readability and testing, but they come with costs:
 
-| Lựa chọn | Điểm mạnh | Chi phí hoặc giới hạn |
+| Option | Strengths | Costs or limitations |
 | --- | --- | --- |
-| Snapshot bất biến + tạo bản sao | Dễ so sánh trước/sau; ít thay đổi ngoài ý muốn; dễ truyền giữa các thành phần | Có thể cấp phát và sao chép nhiều dữ liệu mỗi lần cập nhật. |
-| Mutable object đóng gói, cập nhật bằng phương thức | Không cần sao chép toàn bộ cấu trúc cho mỗi phép sửa; có thể giữ bất biến tại một ranh giới | Cần kiểm soát tham chiếu, đồng thời, transaction và thời điểm quan sát. |
-| Cấu trúc dữ liệu persistent/structural sharing | Có thể chia sẻ phần lớn cấu trúc giữa các phiên bản | Độ phức tạp thư viện, bộ nhớ và hiệu năng cụ thể cần đánh giá. |
-| Transaction trong database | Phối hợp cập nhật bền vững trên nhiều tiến trình | I/O, khóa hoặc xung đột, độ trễ và vận hành database. |
+| Immutable snapshot + creating copies | Easy before/after comparison; fewer unintended changes; safe to pass between components | Can allocate and copy substantial data on each update. |
+| Encapsulated mutable object updated via methods | Avoids copying the whole structure per edit; can uphold invariants at a boundary | Must control references, concurrency, transactions, and observation timing. |
+| Persistent / structural-sharing data structures | Can share most structure across versions | Library complexity, memory, and specific performance need evaluation. |
+| Database transactions | Coordinates durable updates across multiple processes | I/O, locks or contention, latency, and database operations. |
 
-Trong ví dụ, `new HashMap<>(availableBySku)` tốn **O(n)** thời gian và bộ nhớ phụ trội theo số SKU, dù chỉ đổi một mục. `Map.copyOf` trong constructor còn có thể tiếp tục tạo bản sao. Phương án này phù hợp để **minh họa và quản lý tập dữ liệu nhỏ**, nhưng có thể không phù hợp với kho hàng lớn thay đổi liên tục. Cần đo và lựa chọn mô hình lưu trữ phù hợp thay vì áp dụng bất biến sâu một cách máy móc.
+In the example, `new HashMap<>(availableBySku)` incurs **O(n)** time and extra memory proportional to the number of SKUs, even when changing only one entry. `Map.copyOf` in the constructor may make yet another copy. This approach fits **demonstration and managing small datasets**, but may not suit a large warehouse changing continuously. Measure and select an appropriate storage model rather than applying deep immutability mechanically.
 
-Một đối tượng mutable vẫn có thể **chất lượng tốt** nếu không để lộ collection có thể sửa, chỉ cho phép các phương thức theo nghiệp vụ, bảo vệ bất biến và xử lý đồng thời phù hợp. Ví dụ, một aggregate trong transaction có thể sửa một trường nội bộ, rồi chỉ công bố kết quả hợp lệ sau khi commit. **Điều cần kiểm soát là quyền và quy tắc thay đổi**, không phải cấm mọi phép gán.
+A mutable object can still be **high quality** if it does not expose mutable collections, allows only business-meaningful methods, protects invariants, and handles concurrency appropriately. For example, an aggregate inside a transaction can modify an internal field, then publish only the valid result after commit. **What needs control is the permission and rules for mutation**, not banning every assignment.
 
-## 9. Những lỗi thiết kế thường gặp
+## 9. Common Design Mistakes
 
-**Trả trực tiếp một collection mutable từ getter.** Người gọi có thể `put` hoặc `remove` mà không qua kiểm tra quy tắc. Cần trả snapshot đọc được, bản sao phù hợp hoặc API thao tác có trách nhiệm.
+**Returning a mutable collection directly from a getter.** Callers can call `put` or `remove` without going through rule checks. Return a readable snapshot, an appropriate copy, or a responsible mutation API.
 
-**Cho rằng `final` hoặc `record` bảo đảm bất biến sâu.** Nếu thành phần bên trong là `List<MutableProduct>`, người khác vẫn có thể sửa từng `MutableProduct`. Cần dùng giá trị thành phần bất biến hoặc sao chép sâu có kiểm soát khi hợp đồng yêu cầu.
+**Assuming `final` or `record` guarantees deep immutability.** If an inner component is `List<MutableProduct>`, others can still modify each `MutableProduct`. Use immutable component values or controlled deep copies when the contract requires it.
 
-**Dùng một snapshot cũ để ghi đè trạng thái mới.** Đọc rồi gọi `set` không có kiểm tra xung đột có thể mất cập nhật. Cần cập nhật nguyên tử hoặc giao dịch phù hợp nơi lưu trạng thái thật.
+**Using a stale snapshot to overwrite newer state.** Reading and calling `set` without conflict detection can lose updates. Use atomic updates or proper transactions where the true state lives.
 
-**Chạy tác dụng phụ trong phép cập nhật có thể thử lại.** Vòng CAS, callback retry hoặc xử lý lại thông điệp có thể gọi logic nhiều lần. Không được tự động gửi hai email, trừ tiền hai lần hoặc phát hai sự kiện chỉ vì hàm đã bị gọi lại.
+**Running side effects inside a retryable update.** CAS loops, retry callbacks, or message redeliveries can invoke logic multiple times. Do not automatically send two emails, charge twice, or emit two events just because a function was retried.
 
-**Cho phép trạng thái không hợp lệ tồn tại rồi hy vọng caller sửa sau.** Ví dụ số lượng âm được ghi vào map rồi mới kiểm tra ở controller khác. Nên đặt bất biến tại ranh giới tạo hoặc cập nhật trạng thái, ngay nơi có đủ ngữ cảnh để kiểm tra.
+**Allowing invalid state to exist and hoping the caller fixes it later.** For example, putting negative quantities into a map and checking them only in another controller. Place invariants at the boundary where state is created or updated, right where enough context exists to validate.
 
-**Sao chép sâu mọi đối tượng không cần thiết.** Điều này có thể làm tăng CPU và GC, đặc biệt với cấu trúc lớn; cần xét chi phí thực tế và quyền sở hữu dữ liệu.
+**Unnecessarily deep-copying every object.** This can increase CPU and GC overhead, especially with large structures; weigh actual cost and data ownership.
 
-**Nhầm tính bất biến với tính nhất quán phân tán.** Mỗi JVM có bản ghi bất biến riêng vẫn có thể giữ tồn kho khác nhau. Phải xác định nguồn trạng thái có thẩm quyền và cơ chế cập nhật xuyên tiến trình.
+**Confusing immutability with distributed consistency.** Each JVM holding its own immutable record can still have different stock levels. Identify the authoritative source of state and the cross-process update mechanism.
 
-## 10. Cách review thay đổi dữ liệu và trạng thái
+## 10. How to Review Data and State Changes
 
-Khi đọc một đoạn mã có trạng thái, hãy kiểm tra theo thứ tự:
+When reading code that manages state, check in order:
 
-1. **Dữ liệu nào là giá trị, dữ liệu nào là trạng thái hiện hành?** Ai sở hữu nó, ai đọc được và ai được phép cập nhật?
-2. **Các bất biến là gì?** Ví dụ tồn kho không âm, SKU hợp lệ, phiên bản tăng khi thành công, dữ liệu cũ không bị sửa.
-3. **Đường cập nhật chính thức nằm ở đâu?** Caller có thể sửa nội dung map qua getter hoặc giữ tham chiếu mutable không?
-4. **Nếu thao tác thất bại, trạng thái còn nguyên không?** Có trường hợp thay một nửa rồi ném ngoại lệ không?
-5. **Nếu hai yêu cầu đến đồng thời thì sao?** Có mất cập nhật, giữ trùng hàng hay ghi đè bản mới bằng dữ liệu cũ không?
-6. **Nếu tiến trình dừng hoặc có nhiều máy, trạng thái có được duy trì đúng không?** Bất biến trong bộ nhớ chưa đủ để trả lời câu hỏi này.
-7. **Giá phải trả cho bất biến là gì?** Số lần sao chép, cấp phát, độ phức tạp và giới hạn quy mô có phù hợp yêu cầu không?
-8. **Có thể kiểm thử trường hợp biên và quan sát sự cố không?** Kiểm tra đầu vào bất hợp lệ, xung đột cập nhật và đường thất bại.
+1. **Which data are values, and which are current state?** Who owns it, who can read it, and who is allowed to update it?
+2. **What are the invariants?** For example, non-negative stock, valid SKUs, version increments on success, old data unmodified.
+3. **Where is the official update path?** Can callers modify map contents via getters or keep mutable references?
+4. **If an operation fails, does the state remain intact?** Is there any case of half-updating before throwing an exception?
+5. **What if two requests arrive concurrently?** Can updates be lost, stock double-reserved, or newer versions overwritten by stale data?
+6. **If the process stops or multiple servers run, is state maintained accurately?** In-memory immutability is not enough to answer this question.
+7. **What is the price paid for immutability?** Do copy counts, allocations, complexity, and scale limits fit the requirements?
+8. **Can edge cases and failures be tested and observed?** Check invalid inputs, update conflicts, and failure paths.
 
-Cách tiếp cận này giúp giữ mã **đáng tin cậy** vì các bất biến được bảo vệ; **dễ hiểu** vì thay đổi có ranh giới và tên gọi rõ; **dễ thay đổi** vì một quy tắc không bị phân tán ở nhiều caller.
+This approach keeps code **reliable** because invariants are protected; **understandable** because changes have clear boundaries and names; and **easy to change** because rules are not scattered across callers.
 
-## 11. Câu hỏi tự kiểm tra
+## 11. Self-Check Questions
 
-**Câu 1.** Một trường `private final List<OrderLine> lines` có phải bất biến không nếu `OrderLine` có setter, còn constructor chỉ gọi `List.copyOf(lines)`?
+**Question 1.** Is a `private final List<OrderLine> lines` field immutable if `OrderLine` has setters and the constructor only calls `List.copyOf(lines)`?
 
-**Câu 2.** Hai luồng đều nhận một `InventoryState` bất biến có tồn kho bằng 1, cùng tạo trạng thái mới có tồn kho 0. Vì sao hai luồng vẫn có thể cùng báo thành công nếu code dùng `current.set(after)`?
+**Question 2.** Two threads both receive an immutable `InventoryState` with stock equal to 1, and both create a new state with stock 0. Why can both threads still report success if the code uses `current.set(after)`?
 
-**Câu 3.** Tại sao việc trả trạng thái mới qua `reserve` giúp kiểm thử trường hợp “không đủ hàng” thuận lợi hơn việc để caller tự `put` vào map?
+**Question 3.** Why does returning a new state via `reserve` make testing the "insufficient stock" case easier than letting callers `put` directly into a map?
 
-**Câu 4.** Khi ứng dụng chạy trên hai server, `AtomicReference` có bảo đảm không giữ trùng một đơn vị tồn kho không? Cần thêm ranh giới nào?
+**Question 4.** When the application runs on two servers, does `AtomicReference` guarantee not double-reserving one unit of stock? What additional boundary is needed?
 
-**Câu 5.** Với một kho có hàng triệu SKU cập nhật liên tục, tại sao tạo lại toàn bộ `HashMap` sau mỗi lần giữ hàng có thể không phù hợp?
+**Question 5.** For a warehouse with millions of SKUs updated continuously, why might recreating the entire `HashMap` after every reservation be unsuitable?
 
-**Gợi ý trả lời:** (1) Chưa bất biến sâu: các `OrderLine` có thể bị sửa từ nơi khác. (2) Bất biến của ảnh chụp không đồng nghĩa việc thay tham chiếu là nguyên tử theo điều kiện; `set` thiếu kiểm tra xung đột. (3) Quy tắc và đường thất bại được tập trung; snapshot cũ vẫn nguyên để đối chiếu. (4) Không; cần nguồn lưu trữ có thẩm quyền và cập nhật đồng thời an toàn qua nhiều tiến trình, thường bằng transaction/điều kiện cập nhật ở database. (5) Chi phí sao chép O(n), cấp phát và GC có thể lớn; cần đo và chọn cấu trúc hoặc cách cập nhật khác.
+**Answer hints:** (1) Not deeply immutable: the `OrderLine` objects can be mutated from elsewhere. (2) Snapshot immutability does not make replacing the reference conditionally atomic; `set` lacks conflict checking. (3) Rules and failure paths are centralized; the old snapshot stays intact for comparison. (4) No; an authoritative storage source and concurrency-safe updates across processes are needed, usually via database transactions/conditional updates. (5) The O(n) copying cost, allocations, and GC pressure can be large; measure and choose another structure or update approach.
 
-## 12. Ghi nhớ
+## 12. Key Takeaways
 
-**Giá trị bất biến giúp điều đã quan sát không bị thay đổi ngoài ý muốn; thay đổi có kiểm soát giúp trạng thái hiện hành chỉ chuyển sang giá trị hợp lệ.** Trong Java, `final`, `record` và collection không sửa được là công cụ hỗ trợ, nhưng phải xét cả các đối tượng thành phần, quyền sở hữu dữ liệu và ranh giới đồng thời. Một hàm chuyển trạng thái dễ kiểm thử không thể thay thế cập nhật nguyên tử hay giao dịch khi nhiều bên cùng sửa. Chọn cơ chế phù hợp với quy mô và yêu cầu để mã nguồn vừa **đáng tin cậy, dễ hiểu, vừa có thể thay đổi an toàn**.
+**Immutable values keep what has been observed from changing unexpectedly; controlled mutation ensures current state transitions only to valid values.** In Java, `final`, `record`, and unmodifiable collections are helpful tools, but you must also consider component objects, data ownership, and concurrency boundaries. A testable state-transition function cannot replace atomic updates or transactions when multiple parties mutate shared data. Choose mechanisms suited to scale and requirements so code stays **reliable, understandable, and safe to change**.

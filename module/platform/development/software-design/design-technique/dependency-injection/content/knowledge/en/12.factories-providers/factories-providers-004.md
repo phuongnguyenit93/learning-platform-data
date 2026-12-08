@@ -1,42 +1,42 @@
-# Kết hợp phụ thuộc cố định với dữ liệu chỉ biết lúc chạy
+# Combining Fixed Dependencies with Data Known Only at Runtime
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt **phụ thuộc ổn định khi lắp ghép** với **dữ liệu chỉ xuất hiện ở thời điểm xử lý** một request hoặc thao tác.
-- Chọn giữa **constructor injection**, **tham số phương thức**, **factory có tham số** và **provider không tham số** theo nhu cầu thực tế.
-- Tạo một đối tượng cần cả dependency cố định lẫn dữ liệu runtime mà không để consumer tự tạo client hạ tầng hoặc tự tìm dependency trong DI container.
-- Quy định rõ **thời điểm tạo**, **scope**, **danh tính instance** và **quyền đóng tài nguyên** được factory trả về.
-- Kiểm thử việc truyền dữ liệu và quản lý vòng đời bằng **Java thuần**, trước khi mở rộng sang các DI container hỗ trợ assisted injection.
+- Distinguish **stable dependencies fixed at wiring time** from **data that only appears when handling** a request or operation.
+- Choose among **constructor injection**, **method parameters**, **parameterized factories**, and **parameterless providers** based on real needs.
+- Create an object requiring both fixed dependencies and runtime data without letting the consumer instantiate infrastructure clients or look up dependencies in a DI container.
+- Explicitly define **creation timing**, **scope**, **instance identity**, and **resource closing rights** for objects returned by a factory.
+- Test data passing and lifecycle management in **plain Java**, before scaling up to DI containers supporting assisted injection.
 
-Bài nằm trong chương **Factory và Provider** của module **Dependency Injection (DI)** và **Inversion of Control (IoC)**. DI giúp tách việc *sử dụng phụ thuộc* khỏi việc *tạo và lắp ghép đối tượng*. Nhưng không phải mọi thông tin cần để tạo đối tượng đều có sẵn khi ứng dụng khởi động: mã yêu cầu, người nhận, tenant hoặc định dạng xuất báo cáo có thể chỉ được biết khi một thao tác diễn ra.
+This lesson is in the **Factory and Provider** chapter of the **Dependency Injection (DI)** and **Inversion of Control (IoC)** module. DI separates *using dependencies* from *creating and wiring objects*. However, not all information required to construct an object is available when the application starts: request IDs, recipients, tenants, or report export formats may only be known when an operation executes.
 
-## 1. Hai nhóm đầu vào có thời điểm xuất hiện khác nhau
+## 1. Two Input Groups That Appear at Different Times
 
-Xét một chức năng gửi xác nhận đơn hàng:
+Consider an order confirmation feature:
 
-- **Phụ thuộc cố định theo vòng đời của thành phần:** `MessageTransport` đảm nhiệm việc chuyển thông báo và `ActivityLog` ghi hoạt động. Composition root chọn implementation và tạo chúng khi lắp ghép ứng dụng. “Cố định” ở đây nói về **tham chiếu được chọn cho một instance**, không có nghĩa toàn ứng dụng phải dùng singleton hoặc dependency không có trạng thái.
-- **Dữ liệu chỉ biết khi chạy:** `requestId` và `recipient` chỉ được biết khi yêu cầu gửi xác nhận đến. Hai giá trị này thuộc **lần xử lý cụ thể**, không phải cấu hình khởi động chung.
+- **Fixed dependencies over the component's lifetime:** `MessageTransport` handles delivering messages and `ActivityLog` records activity. The composition root selects their implementations and creates them when wiring the application. "Fixed" here refers to **the reference chosen for an instance**, not that the whole application must use singletons or stateless dependencies.
+- **Data known only at runtime:** `requestId` and `recipient` are known only when a confirmation request arrives. These two values belong to **a specific execution**, not shared startup configuration.
 
-Ta muốn tạo một `DeliverySession` cho mỗi lần gửi. Session cần `MessageTransport`, `ActivityLog` **và** `requestId`, `recipient`. Một factory có thể giữ hai dependency ổn định trong field và nhận hai giá trị runtime lúc gọi `open(...)`.
+We want to create a `DeliverySession` for each send. The session needs `MessageTransport`, `ActivityLog`, **and** `requestId`, `recipient`. A factory can hold the two stable dependencies in fields and accept the two runtime values when `open(...)` is called.
 
-| Thông tin | Có từ khi nào? | Nên nằm ở đâu? | Ví dụ |
+| Information | Available when? | Where should it live? | Example |
 | --- | --- | --- | --- |
-| Hợp đồng chuyển thông báo | Khi chọn cấu hình ứng dụng | Constructor của factory hoặc service thích hợp | `MessageTransport` |
-| Hợp đồng ghi hoạt động | Khi lắp ghép đối tượng | Constructor của factory | `ActivityLog` |
-| Mã yêu cầu | Mỗi lần có yêu cầu mới | Tham số method / DTO của request | `requestId = "req-01"` |
-| Người nhận | Mỗi lần gọi chức năng gửi | Tham số method / DTO của request | `recipient = "a@example.com"` |
-| Phiên gửi thông báo | Khi thao tác cần dùng | Kết quả từ factory, dùng trong một phạm vi xác định | `DeliverySession` |
+| Message delivery contract | When selecting app configuration | Constructor of the factory or appropriate service | `MessageTransport` |
+| Activity logging contract | When wiring objects | Constructor of the factory | `ActivityLog` |
+| Request ID | Each time a new request arrives | Method parameter / request DTO | `requestId = "req-01"` |
+| Recipient | Each time the send feature is invoked | Method parameter / request DTO | `recipient = "a@example.com"` |
+| Notification delivery session | When the operation needs it | Result from the factory, used within a defined scope | `DeliverySession` |
 
-**Câu hỏi thiết kế:** *Ai chọn implementation? Ai biết dữ liệu runtime? Ai tạo session? Ai sử dụng và đóng session?* Mỗi vai trò cần được thể hiện rõ trong code.
+**Design question:** *Who chooses implementations? Who knows runtime data? Who creates the session? Who uses and closes the session?* Each role must be clearly expressed in code.
 
-## 2. Vì sao không đưa mọi thứ vào constructor của service?
+## 2. Why Not Put Everything Into the Service Constructor?
 
-Một service phục vụ nhiều request thường được tạo **một lần rồi tái sử dụng**. Nếu constructor của service nhận cả `recipient` hay `requestId`, service có thể vô tình gắn với một yêu cầu cụ thể:
+A service serving multiple requests is typically created **once and reused**. If the service's constructor took `recipient` or `requestId`, the service might inadvertently become bound to one specific request:
 
 ```java
-// Phản ví dụ: instance được dùng lại sẽ giữ nguyên thông tin yêu cầu cũ.
+// Counterexample: a reused instance would retain stale request info.
 final class WrongReceiptService {
     private final String recipient;
     private final String requestId;
@@ -46,26 +46,26 @@ final class WrongReceiptService {
         this.requestId = requestId;
     }
 
-    // Nếu được chia sẻ giữa nhiều request, hai field ở trên không phù hợp.
+    // If shared across multiple requests, the two fields above are inappropriate.
 }
 ```
 
-Một biến thể khác là lưu `currentRecipient` trong field và dùng setter trước mỗi lần gửi. Nếu hai request chạy đồng thời, request B có thể ghi đè giá trị mà request A sắp sử dụng. `volatile` hoặc setter đồng bộ riêng lẻ không tự giải quyết việc **phân tách dữ liệu theo request**.
+Another variant is storing `currentRecipient` in a field and using a setter before each send. If two requests run concurrently, request B can overwrite the value request A is about to use. `volatile` or individually synchronized setters do not by themselves solve **per-request data isolation**.
 
-Khi dữ liệu chỉ dùng để thực hiện **một lời gọi**, cách đơn giản nhất thường là **truyền qua tham số method**:
+When data is used only to perform **a single call**, the simplest approach is usually **passing via method parameters**:
 
 ```java
 service.sendReceipt(new ReceiptRequest(
         "DH-01", 150_000L, "req-01", "a@example.com"));
 ```
 
-`ReceiptRequest` là **dữ liệu của nghiệp vụ**, không phải một collaborator có hành vi như `MessageTransport`. Không cần đưa `ReceiptRequest` vào container hoặc biến mỗi request thành một dependency của constructor. Service có thể giữ các cộng tác viên ổn định, còn dữ liệu thay đổi đi cùng lời gọi.
+`ReceiptRequest` is **business data**, not a behavioral collaborator like `MessageTransport`. There is no need to register `ReceiptRequest` in a container or turn every request into a constructor dependency. The service can hold stable collaborators while varying data travels with the call.
 
-Nhưng nếu một **đối tượng cộng tác mới** phải được tạo từ cả dependency cố định và dữ liệu request, factory có tham số là cách diễn tả đúng nhu cầu đó.
+However, if a **new collaborator object** must be constructed from both fixed dependencies and request data, a parameterized factory is the right way to express that need.
 
-## 3. Factory có tham số kết hợp hai nhóm đầu vào như thế nào?
+## 3. How Does a Parameterized Factory Combine Both Input Groups?
 
-Ta định nghĩa ba hợp đồng riêng:
+We define three separate contracts:
 
 ```java
 interface MessageTransport {
@@ -84,38 +84,38 @@ interface DeliverySessionFactory {
 }
 ```
 
-`MessageTransport` là khả năng chuyển thông báo. `DeliverySession` là một phiên gắn với **một request và một người nhận**, có bước đóng rõ ràng. `DeliverySessionFactory` định nghĩa chính xác **đối tượng nào được cấp** và **dữ liệu runtime cần có để cấp nó**.
+`MessageTransport` represents the capability to transport messages. `DeliverySession` is a session bound to **one request and one recipient**, with an explicit closing step. `DeliverySessionFactory` defines precisely **what object is provisioned** and **what runtime data is required to provision it**.
 
-Sơ đồ kết hợp dependency:
+Dependency combination diagram:
 
 ```mermaid
 flowchart TB
-    Root["Main / composition root"] -->|"tạo"| T["MessageTransport"]
-    Root -->|"tạo"| L["ActivityLog"]
-    Root -->|"tạo và inject"| F["DefaultDeliverySessionFactory"]
-    F -->|"phụ thuộc cố định"| T
-    F -->|"phụ thuộc cố định"| L
-    Root -->|"tạo và inject factory"| S["ReceiptService"]
+    Root["Main / composition root"] -->|"creates"| T["MessageTransport"]
+    Root -->|"creates"| L["ActivityLog"]
+    Root -->|"creates and injects"| F["DefaultDeliverySessionFactory"]
+    F -->|"fixed dependency"| T
+    F -->|"fixed dependency"| L
+    Root -->|"creates and injects factory"| S["ReceiptService"]
     S -->|"open(requestId, recipient)"| F
-    R["ReceiptRequest<br/>dữ liệu từng lần gọi"] -.->|"truyền qua method"| S
-    F -->|"cấp một session mỗi lần open"| D["DeliverySession"]
-    S -->|"send và close"| D
+    R["ReceiptRequest<br/>per-call data"] -.->|"passed via method"| S
+    F -->|"supplies one session per open"| D["DeliverySession"]
+    S -->|"send and close"| D
 ```
 
-Trong sơ đồ, `MessageTransport` và `ActivityLog` là **dependency lâu dài của factory**; `requestId`, `recipient` đến từ **yêu cầu hiện tại**. Factory không cần biết `ReceiptService` là ai. Service cũng không cần biết `DefaultDeliverySession` được khởi tạo ra sao.
+In the diagram, `MessageTransport` and `ActivityLog` are **long-lived dependencies of the factory**; `requestId` and `recipient` come from **the current request**. The factory does not need to know who `ReceiptService` is. Nor does the service need to know how `DefaultDeliverySession` is initialized.
 
-Một cách gọi cho mô hình này là **assisted injection**: một phần tham số tạo đối tượng do cơ chế DI cung cấp, phần còn lại do caller truyền vào lúc chạy. Trong Java thuần, ta thực hiện trực tiếp bằng constructor và factory method; chưa cần framework nào có tính năng “assisted”.
+One name for this pattern is **assisted injection**: part of the object's construction parameters are supplied by the DI mechanism, while the rest are passed by the caller at runtime. In plain Java, we implement it directly using constructors and a factory method; no framework with an "assisted" feature is needed yet.
 
-## 4. Ví dụ Java thuần hoàn chỉnh
+## 4. Complete Plain Java Example
 
-Ví dụ chỉ in thông báo ra console và ghi log mô phỏng. Không gửi email thật và không kết nối hệ thống bên ngoài.
+This example only prints notifications to the console and writes simulated logs. It does not send real emails or connect to external systems.
 
-Lưu toàn bộ đoạn sau vào **`Main.java`** (JDK 8 trở lên):
+Save the entire snippet below into **`Main.java`** (JDK 8 or later):
 
 ```java
 import java.util.Objects;
 
-// Dữ liệu riêng của một lần yêu cầu gửi biên nhận.
+// Data specific to a single receipt-sending request.
 final class ReceiptRequest {
     final String orderId;
     final long totalVnd;
@@ -142,7 +142,7 @@ final class ReceiptRequest {
     }
 }
 
-// Dependency ổn định: cách tạo nội dung biên nhận.
+// Stable dependency: how receipt content is formatted.
 interface ReceiptTemplate {
     String render(String orderId, long totalVnd);
 }
@@ -150,11 +150,11 @@ interface ReceiptTemplate {
 final class SimpleReceiptTemplate implements ReceiptTemplate {
     @Override
     public String render(String orderId, long totalVnd) {
-        return "Đơn " + orderId + " có tổng tiền " + totalVnd + " VND";
+        return "Order " + orderId + " has total amount " + totalVnd + " VND";
     }
 }
 
-// Các dependency hạ tầng được composition root cung cấp cho factory.
+// Infrastructure dependencies provided to the factory by the composition root.
 interface MessageTransport {
     void send(String recipient, String body);
 }
@@ -177,7 +177,7 @@ final class ConsoleActivityLog implements ActivityLog {
     }
 }
 
-// Hợp đồng một phiên gửi gắn với một request và một recipient.
+// Contract for a delivery session bound to one request and one recipient.
 interface DeliverySession extends AutoCloseable {
     void send(String body);
 
@@ -189,7 +189,7 @@ interface DeliverySessionFactory {
     DeliverySession open(String requestId, String recipient);
 }
 
-// Provider thực hiện hành vi gửi cho một phiên ngắn hạn.
+// Performs sending behavior for a short-lived session.
 final class DemoDeliverySession implements DeliverySession {
     private final MessageTransport transport;
     private final ActivityLog log;
@@ -223,7 +223,7 @@ final class DemoDeliverySession implements DeliverySession {
     }
 }
 
-// Giữ dependency cố định; nhận dữ liệu runtime khi open().
+// Holds fixed dependencies; receives runtime data in open().
 final class DefaultDeliverySessionFactory implements DeliverySessionFactory {
     private final MessageTransport transport;
     private final ActivityLog log;
@@ -242,7 +242,7 @@ final class DefaultDeliverySessionFactory implements DeliverySessionFactory {
     }
 }
 
-// Consumer chỉ phụ thuộc vào các hợp đồng cần dùng.
+// Consumer depends only on the contracts it needs.
 final class ReceiptService {
     private final ReceiptTemplate template;
     private final DeliverySessionFactory sessionFactory;
@@ -256,7 +256,7 @@ final class ReceiptService {
         Objects.requireNonNull(request, "request");
         String body = template.render(request.orderId, request.totalVnd);
 
-        // Dữ liệu request chỉ đi vào phiên của thao tác hiện tại.
+        // Request data enters only the session for the current operation.
         try (DeliverySession session =
                      sessionFactory.open(request.requestId, request.recipient)) {
             session.send(body);
@@ -264,7 +264,7 @@ final class ReceiptService {
     }
 }
 
-// Composition root: quyết định implementation và đồ thị các instance.
+// Composition root: decides implementations and object instance graph.
 public class Main {
     public static void main(String[] args) {
         MessageTransport transport = new ConsoleTransport();
@@ -283,95 +283,95 @@ public class Main {
 }
 ```
 
-Chạy bằng JDK:
+Run using the JDK:
 
 ```bash
 javac -encoding UTF-8 Main.java
 java Main
 ```
 
-Kết quả dự kiến:
+Expected output:
 
 ```text
 [LOG] OPEN req-01
 [LOG] SEND req-01
-[DEMO] a@example.com <- Đơn DH-01 có tổng tiền 150000 VND
+[DEMO] a@example.com <- Order DH-01 has total amount 150000 VND
 [LOG] CLOSE req-01
 [LOG] OPEN req-02
 [LOG] SEND req-02
-[DEMO] b@example.com <- Đơn DH-02 có tổng tiền 220000 VND
+[DEMO] b@example.com <- Order DH-02 has total amount 220000 VND
 [LOG] CLOSE req-02
 ```
 
-`Main` tạo một `ReceiptService`, một `DefaultDeliverySessionFactory`, một `MessageTransport` và một `ActivityLog` cho chương trình demo. `ReceiptService` được **dùng lại** cho cả hai request, nhưng mỗi lời gọi `open(...)` tạo **một `DemoDeliverySession` mới** giữ đúng `requestId` và `recipient` của lần gửi đó.
+`Main` creates one `ReceiptService`, one `DefaultDeliverySessionFactory`, one `MessageTransport`, and one `ActivityLog` for the demo program. `ReceiptService` is **reused** for both requests, yet each `open(...)` call creates **a new `DemoDeliverySession`** holding the exact `requestId` and `recipient` of that send.
 
-### Theo dõi từng thời điểm
+### Tracing Step by Step
 
-| Thời điểm | Hành động | Dependency/dữ liệu liên quan |
+| Moment | Action | Related dependencies/data |
 | --- | --- | --- |
-| **Khởi động** | Tạo transport, log, template và factory | Các dependency được chọn cố định tại composition root. |
-| **Lắp ghép** | `new ReceiptService(template, factory)` | Constructor injection: service nhận collaborator ổn định. |
-| **Request 1 tới** | Nhận `ReceiptRequest(..., "req-01", "a@example.com")` | Dữ liệu runtime đi qua tham số method. |
-| **Tạo session 1** | `factory.open("req-01", "a@example.com")` | Factory phối hợp dependency cố định với dữ liệu runtime. |
-| **Kết thúc request 1** | Gửi và `close()` session 1 | Chỉ session 1 kết thúc; factory, transport và service vẫn sống. |
-| **Request 2 tới** | Tạo session 2 với `req-02` và người nhận B | Một instance khác, không kế thừa dữ liệu của session 1. |
+| **Startup** | Create transport, log, template, and factory | Dependencies are fixed at the composition root. |
+| **Wiring** | `new ReceiptService(template, factory)` | Constructor injection: service receives stable collaborators. |
+| **Request 1 arrives** | Receive `ReceiptRequest(..., "req-01", "a@example.com")` | Runtime data arrives via method parameter. |
+| **Create session 1** | `factory.open("req-01", "a@example.com")` | Factory combines fixed dependencies with runtime data. |
+| **Request 1 finishes** | Send and `close()` session 1 | Only session 1 ends; factory, transport, and service remain alive. |
+| **Request 2 arrives** | Create session 2 with `req-02` and recipient B | Another instance, inheriting no data from session 1. |
 
-Đó là cách **factory tham số hóa lúc chạy**: không phải tạo lại toàn bộ `ReceiptService` hay `MessageTransport` mỗi lần request đến; cũng không phải ghi đè `currentRecipient` trong một singleton để dùng cho request khác.
+That is how **runtime-parameterized factories** work: you do not recreate the entire `ReceiptService` or `MessageTransport` on every request; nor do you overwrite `currentRecipient` in a singleton to serve another request.
 
-## 5. Factory và Provider: chọn công cụ theo nhu cầu tạo
+## 5. Factory vs. Provider: Picking the Tool by Creation Need
 
-Trong nhiều hệ sinh thái DI, *provider* được dùng cho đối tượng có thể được lấy **sau thời điểm consumer được khởi tạo**. *Factory* thường diễn tả việc tạo/cấp đối tượng với một hợp đồng rõ hơn, đặc biệt khi có **tham số runtime**. Tên gọi và API của từng framework có thể khác nhau, vì thế cần xem chính **hợp đồng** thay vì suy đoán từ tên.
+In many DI ecosystems, *provider* refers to an object from which a dependency can be obtained **after the consumer has been constructed**. *Factory* usually describes creating/provisioning objects under a more explicit contract, especially when **runtime parameters** exist. Names and APIs vary across frameworks, so always inspect the **contract** rather than guessing from the name.
 
-| Câu hỏi | Provider không tham số | Factory có tham số |
+| Question | Parameterless provider | Parameterized factory |
 | --- | --- | --- |
-| Caller có cần đưa dữ liệu chỉ biết lúc chạy không? | Không, hoặc dữ liệu đã nằm trong một context được quy định rõ. | **Có**, ví dụ `open(requestId, recipient)`. |
-| API tối thiểu | `T get()` hoặc `T create()` | `T create(Args args)` / `T open(String id, ...)` |
-| Khi nào được lấy instance? | Khi gọi provider. | Khi gọi factory với đủ tham số. |
-| Có chắc tạo instance mới mỗi lần? | **Không**, còn tùy hợp đồng/provider scope. | **Không**, trừ khi factory quy định điều đó. |
-| Có thể che dependency nếu lạm dụng không? | Có, nếu provider là cổng tra cứu mọi kiểu. | Có, nếu factory tổng quát nhận bất kỳ `Class<T>` nào. |
+| Must the caller supply data known only at runtime? | No, or the data already resides in a clearly specified context. | **Yes**, e.g. `open(requestId, recipient)`. |
+| Minimal API | `T get()` or `T create()` | `T create(Args args)` / `T open(String id, ...)` |
+| When is the instance obtained? | When calling the provider. | When calling the factory with all parameters. |
+| Guaranteed to create a new instance each time? | **No**, depends on contract/provider scope. | **No**, unless the factory specifies it. |
+| Can it hide dependencies if abused? | Yes, if the provider is a lookup portal for any type. | Yes, if a generic factory accepts any `Class<T>`. |
 
-Một provider không tham số bằng Java thuần có thể biểu diễn bởi `Supplier<T>`:
+A parameterless provider in plain Java can be represented by `Supplier<T>`:
 
 ```java
 import java.util.function.Supplier;
 
-// Chỉ minh họa cú pháp, không dùng trong Main.java phía trên.
+// Syntax illustration only, not used in Main.java above.
 Supplier<StringBuilder> bufferProvider = StringBuilder::new;
 StringBuilder first = bufferProvider.get();
 StringBuilder second = bufferProvider.get();
-System.out.println(first == second); // false với supplier cụ thể này
+System.out.println(first == second); // false for this specific supplier
 ```
 
-Đây là ví dụ **supplier này** được lập trình để gọi `new` mỗi lần; giao diện `Supplier<T>` **không tự cam kết** kết quả luôn là instance mới. Một provider lấy dependency từ scope hiện hành có thể trả cùng instance nhiều lần.
+In this example **this supplier** is programmed to call `new` every time; the `Supplier<T>` interface **does not itself promise** the result is always a new instance. A provider fetching a dependency from the current scope can return the same instance multiple times.
 
-Với bài toán session, `Supplier<DeliverySession>` **không nhận được** `requestId` và `recipient` của lời gọi trừ khi chúng được nhét vào trạng thái hoặc context bên ngoài. Việc dùng biến toàn cục hoặc `ThreadLocal` để lén truyền hai giá trị này có thể gây lỗi khi xử lý đồng thời hay chuyển luồng bất đồng bộ. `DeliverySessionFactory.open(requestId, recipient)` biểu diễn dữ liệu cần thiết một cách tường minh hơn.
+For the session problem, `Supplier<DeliverySession>` **cannot receive** the call's `requestId` and `recipient` unless they are tucked into external state or context. Using global variables or `ThreadLocal` to smuggle those two values in can cause bugs under concurrency or asynchronous thread handoffs. `DeliverySessionFactory.open(requestId, recipient)` expresses the required data much more explicitly.
 
-Khi chỉ cần truyền một kết quả theo **mỗi lần gọi** mà không cần quản lý object dài hơn lời gọi, đôi khi không cần factory: một method `send(String recipient, String body)` trên transport đã tiêm sẵn có thể đủ. Chỉ thêm factory khi có lý do thực tế như **phiên có trạng thái, tài nguyên cần đóng, chọn implementation theo dữ liệu runtime hoặc bảo đảm tạo object độc lập**.
+When you only need to pass a value per **call** without managing an object longer than the call itself, sometimes no factory is needed: a `send(String recipient, String body)` method on an already injected transport can suffice. Add a factory only for concrete reasons such as **stateful sessions, closeable resources, implementation selection by runtime data, or ensuring independent object creation**.
 
-## 6. Những cách triển khai dễ gây lỗi
+## 6. Error-Prone Implementation Approaches
 
-### 6.1. Consumer tự tạo cả dependency hạ tầng
+### 6.1. Consumer Creates Infrastructure Dependencies Itself
 
 ```java
-// Phản ví dụ: service đang tự quyết định chọn transport và log.
+// Counterexample: service is deciding transport and log itself.
 void sendReceipt(ReceiptRequest request) {
     MessageTransport transport = new ConsoleTransport();
     ActivityLog log = new ConsoleActivityLog();
     try (DeliverySession session = new DemoDeliverySession(
             transport, log, request.requestId, request.recipient)) {
-        session.send("Nội dung xác nhận");
+        session.send("Confirmation content");
     }
 }
 ```
 
-Đây là **đoạn minh họa rút gọn**, không phải phương thức thay thế nguyên vẹn trong `Main.java`. Nó vẫn chạy được về mặt ý tưởng, nhưng business service quyết định dùng transport nào, cách cấu hình và quản lý các phụ thuộc ổn định. Muốn dùng SMTP client, message queue hay fake để kiểm thử, phải sửa hoặc can thiệp vào lớp nghiệp vụ.
+This is an **abbreviated illustrative snippet**, not an intact replacement method in `Main.java`. It works conceptually, yet the business service decides which transport to use, how to configure it, and manages stable dependencies. To swap in an SMTP client, message queue, or test fake, you would have to modify or patch the business class.
 
-Việc tạo **đối tượng dữ liệu ngắn hạn** trong nghiệp vụ như `new ReceiptRequest(...)` không có cùng vấn đề. Điểm cần đưa ra ngoài consumer là **quyết định tạo collaborator cung cấp hành vi/tài nguyên hạ tầng**.
+Creating **short-lived data objects** inside business logic such as `new ReceiptRequest(...)` does not have the same problem. What should be kept outside the consumer is **the decision to create collaborators providing behavior or infrastructure resources**.
 
-### 6.2. Giữ dữ liệu request trong field dùng chung
+### 6.2. Holding Request Data in a Shared Field
 
 ```java
-// Phản ví dụ khi singleton dùng đồng thời nhiều request.
+// Counterexample when a singleton serves concurrent requests.
 class UnsafeDeliveryService {
     private String currentRecipient;
 
@@ -385,14 +385,14 @@ class UnsafeDeliveryService {
 }
 ```
 
-Request A có thể gọi `setRecipient("a@example.com")`, request B đổi thành `b@example.com` trước khi A đọc lại field. Khi đó dữ liệu của hai request bị trộn. Thay bằng đối tượng `ReceiptRequest` riêng cho mỗi lời gọi và đưa recipient vào `factory.open(...)` giúp cô lập dữ liệu theo thao tác.
+Request A may call `setRecipient("a@example.com")`, and request B changes it to `b@example.com` before A reads the field back. Then the two requests' data gets mixed. Replacing this with a separate `ReceiptRequest` per call and passing the recipient into `factory.open(...)` isolates data per operation.
 
-Đặc biệt, một `ThreadLocal` không tự động giải quyết việc truyền request vào tác vụ async: callback có thể chạy ở một luồng khác. Nếu dùng context ngầm, toàn hệ thống phải có cơ chế lan truyền, dọn dẹp và xác định vòng đời rõ ràng; tham số tường minh thường dễ kiểm thử hơn.
+In particular, a `ThreadLocal` does not automatically solve passing request context into async tasks: callbacks may run on another thread. If implicit context is used, the whole system must have clear propagation, cleanup, and lifecycle rules; explicit parameters are generally easier to test.
 
-### 6.3. Truyền cả container vào nghiệp vụ
+### 6.3. Passing the Entire Container Into Business Logic
 
 ```java
-// Phản ví dụ dạng Service Locator.
+// Service Locator style counterexample.
 class WrongService {
     private final Container container;
 
@@ -404,19 +404,19 @@ class WrongService {
         DeliverySessionFactory factory =
                 container.resolve(DeliverySessionFactory.class);
         try (DeliverySession session = factory.open(requestId, recipient)) {
-            session.send("Nội dung xác nhận");
+            session.send("Confirmation content");
         }
     }
 }
 ```
 
-Trong đoạn trên, `Container` là một API giả định có `resolve(...)`, dùng để minh họa anti-pattern; không có class `Container` trong chương trình chạy ở mục 4. Service phải biết cơ chế tra cứu tổng quát và che đi dependency thật. Thay `Container` bằng một field `DeliverySessionFactory` được tiêm qua constructor giữ hợp đồng rõ ràng, dễ thay fake và không kéo mã DI container vào lớp nghiệp vụ.
+In the snippet above, `Container` is a hypothetical API with `resolve(...)`, used to illustrate the anti-pattern; there is no `Container` class in section 4's runnable program. The service must know the general lookup mechanism and hides its real dependencies. Replacing `Container` with a `DeliverySessionFactory` field injected via constructor keeps contracts clear, makes fake substitution easy, and avoids pulling DI container code into business classes.
 
-## 7. Scope, vòng đời và quyền sở hữu tài nguyên
+## 7. Scope, Lifecycle, and Resource Ownership
 
-Trong chương trình, factory được giữ trong `ReceiptService` nhưng **session chỉ tồn tại trong phạm vi `sendReceipt(...)`**. Khi `session.send(...)` thành công, `try-with-resources` đóng session; nếu `send` ném ngoại lệ, Java vẫn gọi `close()` khi rời khối.
+In the program, the factory is held inside `ReceiptService`, while **each session exists only within the scope of `sendReceipt(...)`**. When `session.send(...)` succeeds, `try-with-resources` closes the session; if `send` throws an exception, Java still calls `close()` upon leaving the block.
 
-Đồ thị hai lần xử lý có thể hình dung như sau:
+The graph of two executions can be visualized as follows:
 
 ```mermaid
 sequenceDiagram
@@ -437,37 +437,37 @@ sequenceDiagram
     S->>B: close()
 ```
 
-Ở đây, factory và service có thể dùng chung lâu dài, nhưng **hai session là hai instance khác nhau** bởi vì implementation `DefaultDeliverySessionFactory.open(...)` tạo mới mỗi lần. Nếu thay bằng factory có pooling, `close()` có thể mang nghĩa **trả handle về pool**, không nhất thiết hủy kết nối vật lý. Hợp đồng factory cần nói rõ khi nào cấp instance mới, khi nào chia sẻ, và quyền đóng thuộc về ai.
+Here, the factory and service can be shared long-term, yet **the two sessions are two distinct instances** because `DefaultDeliverySessionFactory.open(...)` creates a new one each time. If replaced with a pooling factory, `close()` might mean **returning a handle to the pool**, not necessarily destroying a physical connection. The factory contract must state clearly when a new instance is issued, when it is shared, and who holds closing rights.
 
-| Thành phần | Vòng đời trong ví dụ | Bên chịu trách nhiệm |
+| Component | Lifecycle in the example | Responsible party |
 | --- | --- | --- |
-| `ReceiptService` | Tạo một lần, phục vụ hai yêu cầu | `Main` tạo và giữ tham chiếu. |
-| `ReceiptTemplate` | Một instance dùng chung | `Main` chọn implementation. |
-| `MessageTransport`, `ActivityLog` | Một instance của mỗi loại, được factory dùng lại | `Main` tạo, có trách nhiệm quản lý nếu implementation có tài nguyên. |
-| `DefaultDeliverySessionFactory` | Một instance giữ hai dependency cố định | `Main` tạo và tiêm vào service. |
-| `ReceiptRequest` | Dữ liệu của từng lần gọi | Caller tạo và đưa vào `sendReceipt(...)`. |
-| `DemoDeliverySession` | Một instance cho từng `open(...)` | Service dùng rồi đóng session đúng một phạm vi. |
+| `ReceiptService` | Created once, serves two requests | `Main` creates and holds the reference. |
+| `ReceiptTemplate` | One shared instance | `Main` selects the implementation. |
+| `MessageTransport`, `ActivityLog` | One instance of each, reused by the factory | `Main` creates them and manages them if the implementation holds resources. |
+| `DefaultDeliverySessionFactory` | One instance holding two fixed dependencies | `Main` creates and injects into the service. |
+| `ReceiptRequest` | Per-call data | Caller creates and passes to `sendReceipt(...)`. |
+| `DemoDeliverySession` | One instance per `open(...)` | Service uses and closes the session within a single scope. |
 
-**Không nên gọi `close()` trên transport dùng chung** từ trong `DemoDeliverySession` nếu contract không chuyển quyền sở hữu transport cho session. Session demo chỉ đánh dấu phiên của mình đã đóng và ghi log. Một bản triển khai thực dùng socket/connection phải thiết kế rõ đối tượng nào sở hữu kết nối và cách trả về pool.
+**Do not call `close()` on a shared transport** from inside `DemoDeliverySession` if the contract did not transfer transport ownership to the session. The demo session only marks itself closed and writes a log entry. A real implementation using sockets/connections must explicitly design which object owns the connection and how it is returned to a pool.
 
-### Lưu ý với xử lý bất đồng bộ
+### Note on Asynchronous Processing
 
-Ví dụ dùng `send(...)` **đồng bộ**: thao tác gửi đã kết thúc theo hợp đồng trước khi rời khối `try`. Nếu đổi sang `CompletionStage<Void> sendAsync(...)`, **không được** mở session, lên lịch gửi rồi đóng ngay trong cùng khối `try` khi công việc nền chưa hoàn thành:
+The example uses **synchronous** `send(...)`: the send operation has finished by contract before leaving the `try` block. If changed to `CompletionStage<Void> sendAsync(...)`, you **must not** open a session, schedule the send, and immediately close it in the same `try` block while background work has not finished:
 
 ```java
-// Phản ví dụ khi sendAsync chỉ mới lên lịch công việc.
+// Counterexample when sendAsync only schedules work.
 try (DeliverySession session = factory.open(requestId, recipient)) {
-    // future = session.sendAsync(body); // tác vụ có thể chưa chạy xong
-} // session bị đóng quá sớm
+    // future = session.sendAsync(body); // task might still be running
+} // session gets closed too early
 ```
 
-Hợp đồng async phải quy định **mốc hoàn thành**, lỗi và thời điểm đóng. Một hướng là để tầng điều phối giữ session đến khi stage hoàn thành, bảo đảm đóng cả đường thành công và thất bại. Việc dùng callback hoặc quản lý scope bất đồng bộ cần được thiết kế riêng; constructor injection không tự giải quyết vòng đời này.
+An async contract must define **the completion boundary**, error handling, and closing time. One approach is for the orchestrator to hold the session until the stage completes, ensuring closure on both success and failure paths. Using callbacks or managing async scopes must be designed explicitly; constructor injection does not automatically solve that lifecycle.
 
-## 8. Kiểm thử truyền dữ liệu runtime và đóng session bằng Java thuần
+## 8. Testing Runtime Data Passing and Session Closing in Plain Java
 
-Ta muốn kiểm chứng ba điều: `ReceiptService` gửi đúng thông tin từng request cho factory, mỗi lần `open()` trả một session độc lập, và session được **đóng ngay cả khi gửi thất bại**.
+We want to verify three things: `ReceiptService` forwards each request's data accurately to the factory, each `open()` call returns an independent session, and the session is **closed even when sending fails**.
 
-Lưu toàn bộ đoạn dưới thành **`ReceiptServiceCheck.java`** cạnh `Main.java`:
+Save the entire snippet below as **`ReceiptServiceCheck.java`** beside `Main.java`:
 
 ```java
 import java.util.ArrayList;
@@ -529,7 +529,7 @@ public class ReceiptServiceCheck {
 
         if (factory.sessions.size() != 2
                 || factory.sessions.get(0) == factory.sessions.get(1)) {
-            throw new AssertionError("Factory phải cấp hai session khác nhau");
+            throw new AssertionError("Factory must issue two distinct sessions");
         }
 
         RecordingSession one = factory.sessions.get(0);
@@ -538,18 +538,18 @@ public class ReceiptServiceCheck {
                 || !"a@example.com".equals(one.recipient)
                 || !"req-02".equals(two.requestId)
                 || !"b@example.com".equals(two.recipient)
-                || !"Đơn DH-01 có tổng tiền 150000 VND".equals(one.body)
-                || !"Đơn DH-02 có tổng tiền 220000 VND".equals(two.body)
+                || !"Order DH-01 has total amount 150000 VND".equals(one.body)
+                || !"Order DH-02 has total amount 220000 VND".equals(two.body)
                 || one.sends != 1 || one.closes != 1
                 || two.sends != 1 || two.closes != 1) {
-            throw new AssertionError("Sai dữ liệu hoặc vòng đời của session");
+            throw new AssertionError("Incorrect session data or lifecycle");
         }
 
         factory.failNext = true;
         try {
             service.sendReceipt(new ReceiptRequest(
                     "DH-03", 300_000L, "req-03", "c@example.com"));
-            throw new AssertionError("Phải báo lỗi khi gửi thất bại");
+            throw new AssertionError("Must fail when send fails");
         } catch (IllegalStateException expected) {
             if (!"demo failure".equals(expected.getMessage())) {
                 throw expected;
@@ -558,54 +558,54 @@ public class ReceiptServiceCheck {
 
         RecordingSession failedSession = factory.sessions.get(2);
         if (failedSession.sends != 1 || failedSession.closes != 1) {
-            throw new AssertionError("Session thất bại vẫn phải được đóng");
+            throw new AssertionError("Failed session must still be closed");
         }
 
-        System.out.println("PASS: dữ liệu runtime và vòng đời session chính xác");
+        System.out.println("PASS: runtime data and session lifecycle are accurate");
     }
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac -encoding UTF-8 Main.java ReceiptServiceCheck.java
 java ReceiptServiceCheck
 ```
 
-Phép kiểm tra không cần một client thật hay DI container. `ReceiptService` chỉ dùng hai interface `ReceiptTemplate` và `DeliverySessionFactory`; ta có thể thay implementation của factory mà không sửa consumer. Khi gửi thất bại, `try-with-resources` vẫn gọi `close()`, thể hiện rõ hợp đồng quyền sở hữu tài nguyên ở ranh giới method.
+The test needs no real client or DI container. `ReceiptService` uses only the two interfaces `ReceiptTemplate` and `DeliverySessionFactory`; we can swap the factory implementation without editing the consumer. When sending fails, `try-with-resources` still calls `close()`, demonstrating a clear resource ownership contract at the method boundary.
 
-## 9. Khi chuyển sang DI container
+## 9. When Moving to a DI Container
 
-Một DI container có thể quản lý `MessageTransport`, `ActivityLog`, `ReceiptTemplate`, `DeliverySessionFactory` và `ReceiptService` theo các scope đã cấu hình. Trong một số framework, **assisted injection** còn cho phép phát sinh factory mà không phải viết tay phần nối dependency cố định và dữ liệu runtime.
+A DI container can manage `MessageTransport`, `ActivityLog`, `ReceiptTemplate`, `DeliverySessionFactory`, and `ReceiptService` according to configured scopes. In some frameworks, **assisted injection** even generates factories automatically without hand-writing the wiring between fixed dependencies and runtime data.
 
-Nhưng DI container **không tự biết** `requestId` và `recipient` của mỗi lần gọi `sendReceipt(...)`. Những dữ liệu này phải được chuyển tới đúng nơi cần dùng qua API phù hợp hoặc qua một request scope đã được thiết kế rõ. Không nên để lớp nghiệp vụ tự gọi `container.resolve(...)` rồi tìm mọi phụ thuộc, vì như vậy làm mờ hợp đồng và chuyển trách nhiệm lắp ghép xuống consumer.
+However, a DI container **cannot automatically know** the `requestId` and `recipient` of each `sendReceipt(...)` call. That data must be passed to where it is needed via an appropriate API or a clearly designed request scope. Avoid letting business classes call `container.resolve(...)` to look up every dependency, as doing so obscures contracts and pushes wiring responsibility down into the consumer.
 
-Đặc biệt, cấu hình **prototype/transient** của một class chưa đủ để bảo đảm service dùng chung sẽ nhận dependency mới **ở mỗi method call**. Nếu một prototype được resolve **một lần tại constructor** của service dùng chung, service vẫn giữ instance đã được tiêm. Khi cần session mới theo từng lần xử lý, phải thể hiện yêu cầu đó bằng factory/provider được gọi tại thời điểm phù hợp hoặc scope riêng theo framework.
+In particular, configuring a class as **prototype/transient** is not enough to ensure a shared service receives a fresh dependency **on every method call**. If a prototype is resolved **once at the constructor** of a shared service, the service retains that injected instance. When a fresh session per operation is required, express that requirement through a factory/provider called at the appropriate time or a framework-specific scope.
 
-## 10. Checklist chọn cách kết hợp phụ thuộc và dữ liệu runtime
+## 10. Checklist for Combining Dependencies and Runtime Data
 
-1. **Thứ gì là hành vi ổn định?** Client, repository, logger và template có thể được chọn tại composition root và tiêm qua constructor.
-2. **Thứ gì chỉ biết khi request đến?** `requestId`, `recipient`, `tenantId`, định dạng hoặc ngày cần xuất báo cáo nên đi qua method parameter/DTO của lần xử lý.
-3. **Có thực sự cần tạo một collaborator mới không?** Nếu chỉ gọi được một phương thức trên dependency sẵn có, hãy cân nhắc dùng method trực tiếp trước khi thêm factory.
-4. **Nếu cần tạo mới, factory nhận tham số nào?** Chỉ nhận dữ liệu runtime cần thiết; dependency ổn định đi vào constructor của factory.
-5. **Provider không tham số có đủ thông tin không?** Nếu không, tránh giấu dữ liệu bằng biến toàn cục; dùng factory có tham số hoặc một request-context được quản lý rõ ràng.
-6. **`open()` cấp mới hay tái sử dụng?** Quy định bằng hợp đồng, đặc biệt nếu đối tượng có trạng thái hoặc không được gọi đồng thời.
-7. **Ai sở hữu và đóng tài nguyên?** Service, factory, pool hoặc container phải có trách nhiệm rõ; không đóng nhầm dependency dùng chung.
-8. **Có nguy cơ dữ liệu hai request lẫn nhau không?** Không lưu `currentRecipient` trong singleton; xác nhận dữ liệu runtime được gắn với session riêng.
-9. **Có xử lý async không?** Nếu có, đảm bảo tài nguyên sống đủ lâu đến lúc tác vụ thực sự hoàn thành.
-10. **Có thay factory bằng fake được không?** Nếu có, kiểm thử sẽ không phụ thuộc vào chi tiết khởi tạo hay framework.
+1. **What is stable behavior?** Clients, repositories, loggers, and templates can be selected at the composition root and injected via constructor.
+2. **What is known only when a request arrives?** `requestId`, `recipient`, `tenantId`, format, or report export date should travel via method parameters/operation DTOs.
+3. **Is creating a new collaborator truly necessary?** If calling a method on an existing dependency works, consider a direct method before adding a factory.
+4. **If creation is needed, which parameters does the factory take?** Only the required runtime data; stable dependencies go into the factory's constructor.
+5. **Does a parameterless provider have enough information?** If not, avoid smuggling data via globals; use a parameterized factory or an explicitly managed request context.
+6. **Does `open()` issue a new instance or reuse one?** Specify this in the contract, especially if the object holds state or cannot be called concurrently.
+7. **Who owns and closes resources?** The service, factory, pool, or container must have clear responsibilities; never accidentally close a shared dependency.
+8. **Is there a risk of two requests mixing data?** Do not store `currentRecipient` in a singleton; ensure runtime data is bound to a separate session.
+9. **Is there async processing?** If so, ensure resources stay alive long enough until the task truly finishes.
+10. **Can the factory be swapped with a fake?** If yes, tests will not depend on initialization details or frameworks.
 
-### Bài tập vận dụng
+### Applied Exercise
 
-Giả sử một `ReportService` sống trong suốt quá trình chạy ứng dụng. Mỗi lần `export(...)` nhận `reportId`, `locale` và `fileName`, rồi cần mở một phiên xuất báo cáo dùng một `StorageClient` đã cấu hình sẵn và một `AuditLog` dùng chung.
+Suppose an application-lived `ReportService` runs throughout the application's lifetime. Each `export(...)` call receives `reportId`, `locale`, and `fileName`, and needs to open a report export session using a pre-configured `StorageClient` and a shared `AuditLog`.
 
-Hãy thử thiết kế:
+Try designing:
 
-- `ReportService` nên nhận **`ReportSessionFactory` qua constructor** nếu cần mở session riêng mỗi lần.
-- `ReportSessionFactory` nhận **`StorageClient` và `AuditLog` trong constructor**; method `open(reportId, locale, fileName)` nhận các giá trị runtime và trả session theo hợp đồng.
-- `ReportService.export(...)` chuyển dữ liệu vào `factory.open(...)`, ghi báo cáo và đóng session đúng phạm vi.
-- Nếu storage có tài nguyên dùng chung, factory/session không được tự ý đóng client thuộc quyền sở hữu của composition root; nếu mở stream riêng, phải làm rõ ai đóng stream.
-- Trong kiểm thử, thay factory bằng fake ghi lại `reportId`, `locale`, `fileName`, số session được cấp và số lần đóng, thay vì khởi động storage thật.
+- `ReportService` should receive **`ReportSessionFactory` via its constructor** if a separate session must be opened each time.
+- `ReportSessionFactory` receives **`StorageClient` and `AuditLog` in its constructor**; the `open(reportId, locale, fileName)` method takes the runtime values and returns a session per contract.
+- `ReportService.export(...)` forwards the data into `factory.open(...)`, writes the report, and closes the session within the right scope.
+- If storage holds shared resources, the factory/session must not arbitrarily close a client owned by the composition root; if opening a dedicated stream, clarify who closes the stream.
+- In tests, replace the factory with a fake recording `reportId`, `locale`, `fileName`, number of provisioned sessions, and close count, rather than starting real storage.
 
-Nền tảng của cách thiết kế này là **hai thời điểm không trùng nhau**: composition root chuẩn bị các phụ thuộc ổn định, còn request cung cấp dữ liệu runtime khi thao tác cần tạo đối tượng mới. Factory có hợp đồng hẹp nối hai nhóm thông tin đó, giúp consumer giữ đúng trách nhiệm sử dụng và làm cho scope, vòng đời, kiểm thử bằng Java thuần trở nên rõ ràng trước khi mở rộng sang DI container.
+The foundation of this design is **two non-overlapping moments in time**: the composition root prepares stable dependencies, while the request supplies runtime data when an operation needs to create a new object. A narrowly contracted factory bridges those two groups of information, helping the consumer preserve clean usage responsibilities and keeping scope, lifecycle, and plain Java testing transparent before scaling to a DI container.

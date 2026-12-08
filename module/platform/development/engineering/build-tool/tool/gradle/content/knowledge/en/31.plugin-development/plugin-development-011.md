@@ -1,28 +1,28 @@
-# Công bố plugin nội bộ hoặc lên Gradle Plugin Portal
+# Publishing Plugins Internally or to the Gradle Plugin Portal
 
-## 1. Vì sao plugin cần một quy trình phát hành riêng?
+## 1. Why does a plugin need its own release process?
 
-Một Gradle plugin là mã **chạy trong quá trình Gradle thực hiện build**, thường được dùng để đăng ký task, tạo extension, áp dụng conventions, kiểm soát dependency hoặc cấu hình công cụ. Plugin có thể hoạt động tốt trong `buildSrc` hoặc `includeBuild("build-logic")` nhưng vẫn chưa phải là một **bản phát hành** có thể dùng từ repository.
+A Gradle plugin is code **executed while Gradle runs a build**, commonly used to register tasks, create extensions, apply conventions, control dependencies, or configure tools. A plugin may work smoothly inside `buildSrc` or `includeBuild("build-logic")` yet still not be a **release** consumable from a repository.
 
-Khi muốn tái sử dụng ở nhiều Gradle builds độc lập, nhà phát triển phải cung cấp:
+To reuse it across multiple independent Gradle builds, developers must provide:
 
-- **Plugin ID** ổn định để consumer viết trong `plugins { ... }`.
-- **Implementation class** thực hiện `Plugin<Project>`.
-- **Implementation JAR** có classes và descriptor.
-- **Plugin marker module** giúp Gradle tra plugin ID ra tọa độ của implementation.
-- **Maven POM** và thường có Gradle Module Metadata `.module` để mô tả artifact và dependencies.
-- **Version** thể hiện một bản phát hành được quản trị.
-- **Repository** mà consumer có quyền đọc và producer có quyền publish.
-- **Kiểm thử và metadata** đảm bảo consumer bên ngoài sử dụng được plugin.
+- A stable **Plugin ID** for consumers to declare inside `plugins { ... }`.
+- An **Implementation class** implementing `Plugin<Project>`.
+- An **Implementation JAR** containing classes and the descriptor.
+- A **Plugin marker module** letting Gradle translate the plugin ID into implementation coordinates.
+- A **Maven POM** and usually Gradle Module Metadata `.module` describing artifacts and dependencies.
+- A **Version** representing a governed release.
+- A **Repository** readable by consumers and writable by the producer.
+- **Verification and metadata** ensuring external consumers can apply the plugin cleanly.
 
-Hai kênh phổ biến:
+Two common distribution channels:
 
-1. **Công bố nội bộ** qua Maven-compatible repository của tổ chức: kết hợp `java-gradle-plugin` với `maven-publish`.
-2. **Công bố công khai** qua **Gradle Plugin Portal**: dùng plugin `com.gradle.plugin-publish`, metadata công khai, tài khoản/credentials và quy trình duyệt của Portal.
+1. **Internal publishing** via an organization's Maven-compatible repository: combining `java-gradle-plugin` with `maven-publish`.
+2. **Public publishing** via the **Gradle Plugin Portal**: using the `com.gradle.plugin-publish` plugin, public metadata, account/credentials, and the Portal's approval workflow.
 
-Một plugin có thể phát hành trên cả hai kênh, nhưng **không phải mọi plugin nội bộ đều phù hợp với Portal**. Plugin chứa policy độc quyền, địa chỉ infrastructure không được công khai hoặc mã nhạy cảm nên được quản lý tại repository riêng.
+A plugin can target both channels, yet **not every internal plugin belongs on the Portal**. Plugins carrying proprietary policies, non-public infrastructure URLs, or sensitive code should remain in a private repository.
 
-### 1.1. Luồng tổng quát
+### 1.1. Overall flow
 
 ```text
 Producer Gradle plugin source
@@ -39,7 +39,7 @@ java-gradle-plugin + maven-publish
    +-- plugin marker POM
    |
    v
-Maven nội bộ hoặc Portal
+Internal Maven or Portal
    |
    v
 Consumer settings.gradle.kts
@@ -50,31 +50,31 @@ Consumer build.gradle.kts
    plugins { id("dev.learning.greeting") version "1.0.0" }
    |
    v
-Marker → implementation module → load plugin → register tasks
+Marker -> implementation module -> load plugin -> register tasks
 ```
 
-Điểm then chốt: **publish JAR thôi thường chưa đủ để `plugins` DSL tự tìm thấy plugin**. Consumer cần một plugin marker hoặc một cơ chế mapping tương đương.
+Key takeaway: **publishing the JAR alone is usually insufficient for the `plugins` DSL to locate the plugin**. Consumers need a plugin marker or an equivalent mapping mechanism.
 
-## 2. Công bố nội bộ và Gradle Plugin Portal khác nhau thế nào?
+## 2. How do internal publishing and the Gradle Plugin Portal differ?
 
-| Hạng mục | Maven repository nội bộ | Gradle Plugin Portal |
+| Aspect | Internal Maven repository | Gradle Plugin Portal |
 | --- | --- | --- |
-| Mục đích | Dùng trong nhóm/doanh nghiệp | Chia sẻ công khai |
-| Repository | Nexus, Artifactory, GitHub Packages, Maven file/HTTP | Dịch vụ Gradle Plugin Portal |
+| Purpose | Shared within a team/enterprise | Shared publicly |
+| Repository | Nexus, Artifactory, GitHub Packages, file/HTTP Maven | Gradle Plugin Portal service |
 | Plugin publishing | `java-gradle-plugin` + `maven-publish` | `com.gradle.plugin-publish` |
-| Authentication | Token, user/password hoặc cơ chế riêng của repository | Portal API key và secret |
-| Quyền truy cập | Có thể chỉ cấp cho nội bộ | Plugin đã duyệt thường có thể tải công khai |
-| Marker module | Cần publish cho `plugins` DSL thông thường | Được công cụ plugin publishing xử lý |
-| Metadata | POM, GMM, JAR, checksums, có thể signatures | Thêm website, VCS URL, displayName, description, tags và thông tin compatibility |
-| Quy trình duyệt | Theo policy tổ chức | Theo điều khoản và quá trình phê duyệt Portal |
-| Hợp với plugin chuyên biệt công ty | Rất phù hợp | Thường không |
-| Upload thật | `publish` hoặc task Maven publication cụ thể | `publishPlugins` |
+| Authentication | Token, username/password, or repository-specific auth | Portal API key and secret |
+| Access control | Can be restricted internally | Approved plugins are generally downloadable publicly |
+| Marker module | Must be published for standard `plugins` DSL | Handled by the plugin publishing tooling |
+| Metadata | POM, GMM, JAR, checksums, optional signatures | Adds website, VCS URL, displayName, description, tags, and compatibility info |
+| Review process | Per organizational policy | Per Portal terms and approval workflow |
+| Fit for company-specific plugins | Ideal fit | Usually not |
+| Actual upload | `publish` or specific Maven publication task | `publishPlugins` |
 
-Một Maven repository có thể chứa nhiều loại artifact, từ thư viện đến Gradle plugin. Nó không tự biết plugin ID nào thuộc implementation artifact nào nếu thiếu metadata marker. Ngược lại, Gradle Plugin Portal có workflow và yêu cầu metadata dành riêng cho plugin.
+A Maven repository can host many artifact kinds, from libraries to Gradle plugins. It has no built-in knowledge of which plugin ID maps to which implementation artifact without marker metadata. By contrast, the Gradle Plugin Portal has workflows and metadata requirements dedicated to plugins.
 
-## 3. Plugin ID, implementation module, marker: ba danh tính cần tách
+## 3. Plugin ID, implementation module, marker: three identities to separate
 
-Giả sử plugin của bài học có:
+Suppose this lesson's plugin has:
 
 ```text
 Plugin ID:
@@ -90,14 +90,14 @@ Plugin marker Maven module:
   dev.learning.greeting:dev.learning.greeting.gradle.plugin:1.0.0
 ```
 
-Mặc dù các tên liên quan, chúng **không đồng nhất**.
+Although these names are related, they are **not identical**.
 
-- `dev.learning.greeting` là định danh người dùng ghi trong `plugins` DSL.
-- `dev.learning.GreetingPlugin` là Java class được load.
-- `dev.learning:greeting-plugin:1.0.0` là Maven coordinates của implementation.
-- Marker có quy ước `plugin-id:plugin-id.gradle.plugin:version`.
+- `dev.learning.greeting` is the identifier users write in the `plugins` DSL.
+- `dev.learning.GreetingPlugin` is the Java class loaded at runtime.
+- `dev.learning:greeting-plugin:1.0.0` is the implementation's Maven coordinates.
+- Markers follow `plugin-id:plugin-id.gradle.plugin:version`.
 
-Một consumer dùng:
+When a consumer writes:
 
 ```kotlin
 plugins {
@@ -105,41 +105,41 @@ plugins {
 }
 ```
 
-Gradle tìm **plugin marker** qua plugin repositories. Marker trỏ đến implementation coordinates. Sau đó Gradle lấy implementation JAR và dependencies cần để chạy plugin.
+Gradle locates the **plugin marker** across plugin repositories. The marker points to the implementation coordinates. Gradle then fetches the implementation JAR and dependencies needed to run the plugin.
 
-### 3.1. Plugin descriptor trong JAR
+### 3.1. Plugin descriptor inside the JAR
 
-Gradle còn cần một descriptor ánh xạ plugin ID tới implementation class. Với ví dụ này, implementation JAR chứa đường dẫn:
+Gradle also needs a descriptor mapping the plugin ID to the implementation class. Here, the implementation JAR contains the path:
 
 ```text
 META-INF/gradle-plugins/dev.learning.greeting.properties
 ```
 
-và nội dung tương đương:
+with equivalent content:
 
 ```properties
 implementation-class=dev.learning.GreetingPlugin
 ```
 
-`java-gradle-plugin` có thể sinh descriptor từ khai báo `gradlePlugin { plugins { ... } }`.
+`java-gradle-plugin` generates the descriptor from the `gradlePlugin { plugins { ... } }` declaration.
 
-**Phân biệt rõ:** descriptor nằm **trong JAR** giúp Gradle áp dụng plugin; marker nằm **ở repository** giúp Gradle tra từ plugin ID tới JAR.
+**Clear distinction:** the descriptor lives **inside the JAR** so Gradle can apply the plugin; the marker lives **in the repository** so Gradle can resolve a plugin ID to its JAR.
 
-### 3.2. Không nhầm plugin marker với Maven POM của implementation
+### 3.2. Do not confuse the plugin marker with the implementation's Maven POM
 
-| File/module | Công dụng |
+| File/module | Purpose |
 | --- | --- |
-| `greeting-plugin-1.0.0.jar` | Bytecode/plugin descriptor |
-| `greeting-plugin-1.0.0.pom` | Maven metadata của implementation module |
-| `greeting-plugin-1.0.0.module` | Gradle Module Metadata khi được phát hành |
-| `dev.learning.greeting.gradle.plugin-1.0.0.pom` | Marker POM cho plugin ID |
-| `META-INF/gradle-plugins/dev.learning.greeting.properties` | File bên trong JAR khai báo implementation class |
+| `greeting-plugin-1.0.0.jar` | Bytecode and plugin descriptor |
+| `greeting-plugin-1.0.0.pom` | Maven metadata for the implementation module |
+| `greeting-plugin-1.0.0.module` | Gradle Module Metadata when published |
+| `dev.learning.greeting.gradle.plugin-1.0.0.pom` | Marker POM for the plugin ID |
+| `META-INF/gradle-plugins/dev.learning.greeting.properties` | File inside the JAR declaring the implementation class |
 
-Consumer có thể bị lỗi **Plugin not found** dù file JAR chính đã có trong repository nếu marker không hiện diện và không có custom resolution strategy phù hợp.
+Consumers can hit **Plugin not found** even when the main JAR sits in the repository if the marker is missing and no custom resolution strategy is configured.
 
-## 4. `java-gradle-plugin` và `maven-publish` tạo những gì?
+## 4. What do `java-gradle-plugin` and `maven-publish` create?
 
-Plugin phát triển Gradle:
+Gradle plugin development:
 
 ```kotlin
 plugins {
@@ -148,26 +148,26 @@ plugins {
 }
 ```
 
-Trong Kotlin DSL hai plugin accessors có dấu gạch nối được viết trong **backticks**.
+In Kotlin DSL, hyphenated plugin accessors are written in **backticks**.
 
-- `java-gradle-plugin` hỗ trợ Java Gradle plugin development, plugin IDs, descriptors, các task/test integration liên quan.
-- `maven-publish` cho phép publish Maven publications đến repository được định nghĩa.
-- Khi cả hai được áp dụng và không tắt automated publishing, Gradle tạo một implementation publication và các marker publications phù hợp.
+- `java-gradle-plugin` enables Java Gradle plugin development, plugin IDs, descriptors, and related tasks/test integration.
+- `maven-publish` enables publishing Maven publications to defined repositories.
+- When both are applied and automated publishing is not disabled, Gradle creates an implementation publication and corresponding marker publications.
 
-Với registration name `greeting`:
+With registration name `greeting`:
 
-- Implementation publication thường có tên `pluginMaven`.
-- Marker publication thường có tên `greetingPluginMarkerMaven`.
+- Implementation publication is normally named `pluginMaven`.
+- Marker publication is normally named `greetingPluginMarkerMaven`.
 - Main POM task: `generatePomFileForPluginMavenPublication`.
 - Marker POM task: `generatePomFileForGreetingPluginMarkerMavenPublication`.
 - Main GMM task: `generateMetadataFileForPluginMavenPublication`.
 - Aggregate Maven publishing task: `publish`.
 
-Không cần tạo thêm một `MavenPublication` chỉ attach `jar` nếu `java-gradle-plugin` đã cấu hình đầy đủ. Việc publish artifact thủ công mà không hiểu marker dễ khiến consumer không tìm được plugin.
+Do not create another `MavenPublication` attaching `jar` manually when `java-gradle-plugin` already configures publications. Manually publishing artifacts without understanding markers often leaves consumers unable to locate the plugin.
 
-### 4.1. Plugin ID và tên registration
+### 4.1. Plugin ID vs. registration name
 
-Trong:
+In:
 
 ```kotlin
 gradlePlugin {
@@ -180,15 +180,15 @@ gradlePlugin {
 }
 ```
 
-`create("greeting")` là **tên registration** phục vụ Gradle model/task/publication naming; `id` mới là **ID công khai** dùng trong consumer. Đổi registration name không đồng nghĩa đổi plugin ID. Đổi `id` có thể là breaking change và cần migration plan.
+`create("greeting")` is the **registration name** used for Gradle model/task/publication naming; `id` is the **public ID** used by consumers. Changing the registration name does not change the plugin ID. Changing `id` can be a breaking change requiring a migration plan.
 
-## 5. Bài thực hành có thể chạy: Java 17, publish vào Maven repository file-based
+## 5. Runnable hands-on lab: Java 17, publishing to a file-based Maven repository
 
-Ta sẽ tạo **hai Gradle builds độc lập**: `plugin-producer` và `plugin-consumer`. Một thư mục thứ ba `plugin-repo` đóng vai trò kho Maven nội bộ thử nghiệm.
+We will create **two independent Gradle builds**: `plugin-producer` and `plugin-consumer`. A third directory `plugin-repo` acts as a simulated internal Maven repository.
 
-Ưu điểm: không cần upload Internet, không cần API key Portal và không sửa Maven local của máy. Consumer vẫn thử đúng **cơ chế plugin marker + implementation artifact** như một project bên ngoài.
+Advantages: no Internet upload, no Portal API key needed, and no mutation of the machine's local Maven cache. The consumer still exercises the real **plugin marker + implementation artifact** resolution path like an external project.
 
-### 5.1. Cây thư mục
+### 5.1. Directory tree
 
 ```text
 plugin-publishing-lab/
@@ -205,12 +205,12 @@ plugin-publishing-lab/
 │   ├── settings.gradle.kts
 │   └── build.gradle.kts
 └── plugin-repo/
-    └── ...             (được tạo khi publish)
+    └── ...             (created upon publish)
 ```
 
-Hai builds có settings riêng. Bài thực hành chọn plugin ID `dev.learning.greeting`, group `dev.learning` và version `1.0.0` chỉ trong phạm vi lab.
+Both builds have their own settings. The lab picks plugin ID `dev.learning.greeting`, group `dev.learning`, and version `1.0.0` solely within lab scope.
 
-Môi trường cần Gradle hiện đại chạy với Java 17, có JDK 17/toolchain và Maven Central hoặc cache để tải dependencies của JUnit tests. Gradle Wrapper có thể được tạo cho mỗi build nếu chưa có.
+The environment requires a modern Gradle running with Java 17, JDK 17/toolchain, and Maven Central or a cache to fetch JUnit test dependencies. A Gradle Wrapper can be generated for each build if not yet present.
 
 ### 5.2. Producer settings
 
@@ -220,7 +220,7 @@ Môi trường cần Gradle hiện đại chạy với Java 17, có JDK 17/toolc
 rootProject.name = "greeting-plugin"
 ```
 
-Tên root project ảnh hưởng artifactId của Maven implementation module, tạo `dev.learning:greeting-plugin:1.0.0` khi group/version được cấu hình bên dưới.
+The root project name sets the `artifactId` of the Maven implementation module, producing `dev.learning:greeting-plugin:1.0.0` once `group`/`version` are configured below.
 
 ### 5.3. Producer build script
 
@@ -271,17 +271,17 @@ tasks.test {
 }
 ```
 
-Phân tích:
+Analysis:
 
-- `java-gradle-plugin` đăng ký plugin và hỗ trợ sinh descriptor, publications/validation.
-- `maven-publish` tạo khả năng publish tới repository Maven.
-- `gradlePlugin.plugins` quyết định plugin ID và implementation class.
-- `group`, root project name và `version` tạo implementation coordinates.
-- `publishing.repositories` chọn nơi **ghi artifact** chứ không phải nơi resolve dependencies của consumer.
-- JUnit dependencies chỉ phục vụ **test của producer**, không phải plugin runtime dependency.
-- File repo `../plugin-repo` được tạo bên cạnh build, không phải kho public.
+- `java-gradle-plugin` registers the plugin and assists descriptor, publication, and validation generation.
+- `maven-publish` provides publishing to Maven repositories.
+- `gradlePlugin.plugins` defines the plugin ID and implementation class.
+- `group`, root project name, and `version` form the implementation coordinates.
+- `publishing.repositories` chooses where to **write artifacts**, not where consumers resolve dependencies.
+- JUnit dependencies serve only **producer tests**, not plugin runtime dependencies.
+- File repo `../plugin-repo` is created next to the build, not on a public registry.
 
-Đừng thêm `artifact(tasks.jar)` vào một publication trùng khi publications tự động đã tồn tại.
+Do not add `artifact(tasks.jar)` into a duplicate publication when automatic publications already exist.
 
 ### 5.4. Java plugin implementation
 
@@ -320,19 +320,19 @@ public abstract class GreetingTask extends DefaultTask {
 }
 ```
 
-Plugin tạo một task `greet`. Task class ghi thông báo qua Gradle logger, không tạo output file. Với code sản xuất có file output, task cần các property/input/output annotations và kiểm thử tính tương thích Gradle configuration cache.
+The plugin creates a `greet` task. The task class logs a message via the Gradle logger and writes no output file. For production code producing file outputs, tasks need property/input/output annotations and Gradle Configuration Cache testing.
 
-Dòng log do task tạo ra là:
+The log line emitted by the task is:
 
 ```text
 Hello from internal plugin!
 ```
 
-Đây không phải toàn bộ console log của Gradle, chỉ là thông điệp của task.
+This is not the entire Gradle console log, only the task's message.
 
-### 5.5. Test plugin bằng Gradle TestKit
+### 5.5. Testing the plugin with Gradle TestKit
 
-`java-gradle-plugin` có tích hợp hỗ trợ plugin-under-test classpath cho Gradle TestKit. Functional test tạo một Gradle project tạm, áp dụng ID của plugin và chạy `greet` mà không publish artifact.
+`java-gradle-plugin` integrates plugin-under-test classpath support for Gradle TestKit. The functional test creates a temporary Gradle project, applies the plugin ID, and runs `greet` without publishing artifacts.
 
 **File `plugin-producer/src/test/java/dev/learning/GreetingPluginTest.java`:**
 
@@ -377,28 +377,28 @@ final class GreetingPluginTest {
 }
 ```
 
-Chạy từ `plugin-producer`:
+Run from `plugin-producer`:
 
 ```bash
 ./gradlew test --console=plain
 ./gradlew validatePlugins --console=plain
 ```
 
-TestKit xác minh plugin có thể được áp dụng và task thực thi. `validatePlugins` kiểm tra một số quy tắc cấu hình task/plugin của Gradle. Hai bước này hữu ích, nhưng **chưa chứng minh artifact đã publish có marker/POM đúng**; bước tiếp theo phải kiểm tra repository.
+TestKit verifies the plugin can be applied and the task executes. `validatePlugins` checks Gradle task/plugin configuration rules. Both steps are valuable, yet **do not prove the published artifact has proper marker/POM metadata**; the next step must verify the repository.
 
-### 5.6. Chuẩn bị Gradle Wrapper
+### 5.6. Preparing the Gradle Wrapper
 
-Nếu repo đã có Gradle Wrapper, dùng Wrapper của repo. Nếu mới tạo thư mục, cần một bản Gradle tương thích đã cài để sinh Wrapper:
+If the repo already has a Gradle Wrapper, use it. If creating fresh directories, use a compatible pre-installed Gradle to generate the Wrapper:
 
 ```bash
 gradle wrapper
 ```
 
-Chạy một lần trong mỗi build khi cần, rồi dùng `./gradlew` hoặc Windows PowerShell `.\gradlew.bat`. Kiểm tra `./gradlew --version` để biết Gradle JVM và phiên bản Gradle, không giả định JDK 17 tự được đóng vào wrapper.
+Run once per build when needed, then use `./gradlew` or Windows PowerShell `.\gradlew.bat`. Run `./gradlew --version` to verify the Gradle JVM and Gradle version rather than assuming JDK 17 is bundled inside the wrapper.
 
-## 6. Công bố vào repository nội bộ mô phỏng
+## 6. Publishing to the simulated internal repository
 
-Từ thư mục `plugin-producer`:
+From `plugin-producer`:
 
 ```bash
 ./gradlew clean check publish --console=plain
@@ -410,11 +410,11 @@ Windows PowerShell:
 .\gradlew.bat clean check publish --console=plain
 ```
 
-Task `publish` được `maven-publish` tạo để yêu cầu các publication được cấu hình đến publishing repositories. Nó khác `publishPlugins` của Plugin Publish Plugin dùng cho Gradle Plugin Portal.
+The `publish` task is created by `maven-publish` to push configured publications to publishing repositories. It differs from `publishPlugins` of the Plugin Publish Plugin for the Gradle Plugin Portal.
 
 ### 6.1. Implementation publication
 
-Đường dẫn chính:
+Main paths:
 
 ```text
 plugin-repo/
@@ -424,11 +424,11 @@ plugin-repo/
     └── greeting-plugin-1.0.0.module
 ```
 
-Artifact repository có thể thêm checksum sidecars và Maven metadata, tùy Gradle/repository.
+The artifact repository may add checksum sidecars and Maven metadata depending on Gradle/repository settings.
 
 ### 6.2. Marker publication
 
-Marker coordinates có quy tắc:
+Marker coordinates follow:
 
 ```text
 group    = dev.learning.greeting
@@ -436,7 +436,7 @@ artifact = dev.learning.greeting.gradle.plugin
 version  = 1.0.0
 ```
 
-Đường dẫn file Maven marker:
+Maven marker file path:
 
 ```text
 plugin-repo/
@@ -446,11 +446,11 @@ plugin-repo/
             └── dev.learning.greeting.gradle.plugin-1.0.0.pom
 ```
 
-Marker POM tham chiếu implementation module `dev.learning:greeting-plugin:1.0.0`. Khi marker sai hoặc bị thiếu, consumer `plugins` DSL thường không tìm được plugin ID theo đường resolution chuẩn dù implementation JAR còn nguyên.
+The marker POM references implementation module `dev.learning:greeting-plugin:1.0.0`. When the marker is wrong or missing, consumer `plugins` DSL normally cannot resolve the plugin ID via standard resolution even if the implementation JAR is intact.
 
-### 6.3. Kiểm tra POM và Gradle metadata
+### 6.3. Inspecting POM and Gradle metadata
 
-Từ producer:
+From producer:
 
 ```bash
 ./gradlew generatePomFileForPluginMavenPublication
@@ -458,7 +458,7 @@ Từ producer:
 ./gradlew generateMetadataFileForPluginMavenPublication
 ```
 
-Output trung gian thường nằm ở:
+Intermediate outputs typically live at:
 
 ```text
 build/publications/pluginMaven/pom-default.xml
@@ -466,23 +466,23 @@ build/publications/pluginMaven/module.json
 build/publications/greetingPluginMarkerMaven/pom-default.xml
 ```
 
-Đọc:
+Inspect:
 
-- Main POM: implementation coordinates và runtime dependencies của plugin.
-- Main `.module`: Gradle Module Metadata mô tả variants/artifacts/dependencies.
-- Marker POM: tọa độ theo plugin ID và dependency đến main module.
+- Main POM: implementation coordinates and plugin runtime dependencies.
+- Main `.module`: Gradle Module Metadata describing variants/artifacts/dependencies.
+- Marker POM: plugin-ID coordinates and dependency on the main module.
 
-Nếu các publications không tồn tại, kiểm tra plugin IDs, `java-gradle-plugin`, `maven-publish` và việc có ai đã tắt `gradlePlugin.automatedPublishing` hoặc thay đổi publication setup không.
+If these publications do not exist, check plugin IDs, `java-gradle-plugin`, `maven-publish`, and whether someone disabled `gradlePlugin.automatedPublishing` or altered publication setup.
 
-### 6.4. Kiểm tra plugin descriptor trong JAR
+### 6.4. Inspecting the plugin descriptor inside the JAR
 
-Với JDK cung cấp lệnh `jar`:
+With the JDK `jar` tool:
 
 ```bash
 jar tf build/libs/greeting-plugin-1.0.0.jar
 ```
 
-Tìm:
+Look for:
 
 ```text
 META-INF/gradle-plugins/dev.learning.greeting.properties
@@ -490,9 +490,9 @@ dev/learning/GreetingPlugin.class
 dev/learning/GreetingTask.class
 ```
 
-Một JAR có descriptor đúng chưa đủ nếu plugin marker chưa được publish. Ngược lại marker đúng nhưng implementation class bị thiếu cũng không dùng được.
+A JAR with an accurate descriptor is still insufficient if the plugin marker has not been published. Conversely, an accurate marker without the implementation class will fail too.
 
-## 7. Consumer dùng plugin đã publish, không dùng source local
+## 7. Consumer applying the published plugin, not local source
 
 **File `plugin-consumer/settings.gradle.kts`:**
 
@@ -517,7 +517,7 @@ plugins {
 }
 ```
 
-Chạy trong `plugin-consumer`:
+Run inside `plugin-consumer`:
 
 ```bash
 ./gradlew tasks --all
@@ -531,17 +531,17 @@ PowerShell:
 .\gradlew.bat greet --console=plain
 ```
 
-Khi plugin resolve được, dòng do task in:
+Once the plugin resolves, the line printed by the task:
 
 ```text
 Hello from internal plugin!
 ```
 
-**Đây là phép thử publish end-to-end.** Consumer không có `includeBuild("../plugin-producer")`, không dùng `withPluginClasspath()` của TestKit và không dùng implementation JAR như dependency Java application. Gradle phải truy cập marker và implementation từ repository.
+**This is the end-to-end publish check.** The consumer has no `includeBuild("../plugin-producer")`, uses no TestKit `withPluginClasspath()`, and does not declare the implementation JAR as a Java application dependency. Gradle must fetch the marker and implementation from the repository.
 
-### 7.1. `pluginManagement.repositories` không giống `repositories`
+### 7.1. `pluginManagement.repositories` is not the same as `repositories`
 
-`plugins` DSL cần resolve plugin **trước khi** Gradle chạy các câu lệnh project build script thông thường. Plugin repositories được khai báo tại settings:
+The `plugins` DSL must resolve plugins **before** Gradle runs ordinary project build script statements. Plugin repositories are declared in settings:
 
 ```kotlin
 pluginManagement {
@@ -552,7 +552,7 @@ pluginManagement {
 }
 ```
 
-Đoạn này đặt tại **settings.gradle.kts**. Chỉ khai báo:
+This block goes in **`settings.gradle.kts`**. Declaring only:
 
 ```kotlin
 repositories {
@@ -560,11 +560,11 @@ repositories {
 }
 ```
 
-trong `build.gradle.kts` chỉ cấu hình project dependency repositories, không phải thay thế cho plugin resolution.
+inside `build.gradle.kts` only configures project dependency repositories, not a replacement for plugin resolution.
 
-### 7.2. Đừng dùng `implementation` để áp dụng plugin
+### 7.2. Do not use `implementation` to apply a plugin
 
-Sai mục đích:
+Misuse:
 
 ```kotlin
 dependencies {
@@ -572,15 +572,15 @@ dependencies {
 }
 ```
 
-Đây là dependency dành cho Java application/library code nếu project có configuration `implementation`. Nó **không tự gọi `Plugin.apply`** hoặc tạo task `greet`. Muốn áp dụng plugin hãy dùng `plugins` DSL hay cơ chế plugin application tương ứng.
+This is a dependency for Java application/library code when the project has an `implementation` configuration. It **does not call `Plugin.apply`** or create the `greet` task. To apply a plugin, use the `plugins` DSL or appropriate plugin application mechanism.
 
-### 7.3. TestKit không thay thế consumer test
+### 7.3. TestKit does not replace consumer tests
 
-TestKit với `withPluginClasspath()` kiểm tra plugin code hiện tại. Consumer từ repo kiểm tra cả publication artifacts, marker, POM/GMM, coordinates, plugin implementation và repository accessibility. Cả hai loại test bổ trợ nhau.
+TestKit with `withPluginClasspath()` verifies current plugin code. A consumer resolving from a repo verifies publication artifacts, marker, POM/GMM, coordinates, plugin implementation, and repository accessibility. Both test layers complement each other.
 
-## 8. Nếu thiếu marker: cách dùng `resolutionStrategy`
+## 8. When a marker is missing: using `resolutionStrategy`
 
-Một plugin đời cũ có thể chỉ publish implementation JAR/POM, không có marker. Một consumer có thể ánh xạ plugin ID sang implementation coordinates trong settings:
+A legacy plugin might publish only the implementation JAR/POM without a marker. A consumer can map the plugin ID to implementation coordinates inside settings:
 
 ```kotlin
 pluginManagement {
@@ -602,32 +602,32 @@ pluginManagement {
 rootProject.name = "plugin-consumer"
 ```
 
-Đây là **phương án thay thế** cho settings ở mục 7, không phải block cần dán thêm vào cấu hình đã có marker.
+This is an **alternative** to the settings in section 7, not a block to append onto a configuration that already has markers.
 
-Lợi ích: workaround cho một implementation module đã biết.
+Benefit: workaround for a known implementation module.
 
-Giới hạn:
+Limitations:
 
-- Không sửa hoặc tạo marker trong repository.
-- Hardcode implementation coordinates, nên phải quản lý version mapping.
-- Nếu consumer request `2.0.0` mà rule vẫn ép `1.0.0`, consumer có thể dùng sai version.
-- Một rule quá rộng có thể đổi plugin ID khác ngoài dự kiến.
+- Does not fix or create the marker in the repository.
+- Hardcodes implementation coordinates, requiring manual version mapping maintenance.
+- If a consumer requests `2.0.0` while the rule still pins `1.0.0`, the consumer silently gets the wrong version.
+- Overly broad rules can redirect unintended plugin IDs.
 
-Hướng bền vững là **sửa producer publishing** để phát hành marker đúng, không bắt mọi consumer giữ workaround riêng.
+The sustainable fix is **correcting producer publishing** to emit proper markers, rather than forcing every consumer to maintain custom workarounds.
 
-## 9. Đưa plugin lên Maven repository nội bộ thực
+## 9. Publishing to a real internal Maven repository
 
-Khi chuyển từ file repo sang Nexus/Artifactory hoặc Maven server khác, cần xác định:
+When moving from a file repo to Nexus/Artifactory or another Maven server, determine:
 
-- HTTPS repository URL đúng, endpoint snapshot/release nếu tách.
-- Phương thức authentication: username/password, token hoặc HTTP header.
-- Publisher có quyền ghi, consumer chỉ cần quyền đọc.
-- Chính sách immutable release và retention.
-- Các loại file được cho phép: marker POM, main POM, `.module`, JAR, checksums.
-- Mirror/proxy configuration của máy dev và CI.
-- Credentials được cấp qua secret store, không commit.
+- Accurate HTTPS repository URL, separating snapshot/release endpoints if needed.
+- Authentication method: username/password, token, or HTTP header.
+- Write permissions for publisher, read-only permissions for consumers.
+- Immutable release and retention policies.
+- Permitted file types: marker POM, main POM, `.module`, JAR, checksums.
+- Mirror/proxy configurations on developer machines and CI.
+- Credentials supplied via secret stores, never committed.
 
-Ví dụ Kotlin DSL **minh họa private Maven endpoint**:
+Kotlin DSL example **illustrating a private Maven endpoint**:
 
 ```kotlin
 publishing {
@@ -645,11 +645,11 @@ publishing {
 }
 ```
 
-`example.org` là domain minh họa, không phải server của một tổ chức cụ thể. Cần dùng endpoint thật do quản trị kho cung cấp trước khi chạy upload. Với repository dùng HTTP header token, phải dùng cơ chế auth tương ứng; đừng giả định `PasswordCredentials` áp dụng cho mọi dịch vụ.
+`example.org` is an illustrative domain, not a specific organization's server. Use the real endpoint provided by repository admins before uploading. For repositories using HTTP header tokens, use the matching auth mechanism; do not assume `PasswordCredentials` fits every service.
 
-### 9.1. Phân biệt hai chiều repository
+### 9.1. Distinguishing the two repository directions
 
-Trong producer:
+In the producer:
 
 ```kotlin
 publishing {
@@ -659,9 +659,9 @@ publishing {
 }
 ```
 
-chỉ định **nơi ghi** publication.
+specifies **where to write** publications.
 
-Trong consumer settings:
+In consumer settings:
 
 ```kotlin
 pluginManagement {
@@ -671,11 +671,11 @@ pluginManagement {
 }
 ```
 
-chỉ định **nơi đọc** plugin marker/implementation khi resolve `plugins` DSL. Hai cấu hình có thể cùng URL, nhưng quyền truy cập và mục đích khác nhau.
+specifies **where to read** plugin markers/implementations when resolving the `plugins` DSL. Both may point to the same URL, yet access permissions and purposes differ.
 
-### 9.2. Plugin dependencies phải resolve được
+### 9.2. Plugin dependencies must be resolvable
 
-Nếu plugin implementation có:
+If the plugin implementation declares:
 
 ```kotlin
 dependencies {
@@ -683,13 +683,13 @@ dependencies {
 }
 ```
 
-thì Maven publication của plugin phải biểu diễn Guava dependency phù hợp; consumer còn cần plugin repositories/mirrors để tải Guava khi Gradle load plugin.
+then the plugin's Maven publication must declare the Guava dependency properly; consumers also need plugin repositories/mirrors capable of fetching Guava when Gradle loads the plugin.
 
-Việc main JAR tồn tại trên internal repo chưa chắc đủ nếu transitive dependency nằm ở Maven Central mà consumer bị chặn network. Kiểm tra cả dependency graph và repository access ở **Gradle plugin classpath**, không chỉ project `runtimeClasspath` của ứng dụng.
+Having the main JAR on an internal repo is not enough if a transitive dependency resides on Maven Central and the consumer is network-restricted. Verify both the dependency graph and repository access on the **Gradle plugin classpath**, not just the application's `runtimeClasspath`.
 
-## 10. Gradle Plugin Portal: con đường công khai
+## 10. Gradle Plugin Portal: the public route
 
-Gradle Plugin Portal cung cấp khả năng khám phá plugins và áp dụng qua:
+The Gradle Plugin Portal provides discovery and application via:
 
 ```kotlin
 plugins {
@@ -697,13 +697,13 @@ plugins {
 }
 ```
 
-khi plugin ID và version đã được xuất bản/chấp nhận. Khác kho Maven riêng, Portal có yêu cầu về account, plugin metadata, plugin ID, tài liệu và quá trình phê duyệt.
+once the plugin ID and version are published and approved. Unlike private Maven repos, the Portal enforces requirements on accounts, plugin metadata, plugin IDs, documentation, and an approval process.
 
-Theo tài liệu chính thức được tham khảo cho bài này, phiên bản ví dụ của **Plugin Publish Plugin** là `2.2.1`. Nên pin version phù hợp Gradle Wrapper của project và đối chiếu release notes trước khi nâng cấp.
+Per the official documentation referenced for this lesson, the example version of the **Plugin Publish Plugin** is `2.2.1`. Pin a version compatible with your project's Gradle Wrapper and consult release notes before upgrading.
 
-### 10.1. Plugin Publish Plugin tự động làm gì?
+### 10.1. What does the Plugin Publish Plugin do automatically?
 
-Khi dùng:
+When using:
 
 ```kotlin
 plugins {
@@ -711,13 +711,13 @@ plugins {
 }
 ```
 
-Plugin Publish Plugin hiện đại (1.0+) tự áp dụng **Gradle Plugin Development Plugin** và **Maven Publish Plugin**. Nó dùng Maven publication model để tạo implementation/marker metadata và cung cấp task **`publishPlugins`** cho Portal.
+Modern Plugin Publish Plugin (1.0+) automatically applies the **Gradle Plugin Development Plugin** and **Maven Publish Plugin**. It uses the Maven publication model to generate implementation/marker metadata and provides the **`publishPlugins`** task for the Portal.
 
-Không cần lặp `java-gradle-plugin`/`maven-publish` chỉ vì muốn kích hoạt Portal plugin. Nhưng nếu cùng project còn phát hành nội bộ, phải hiểu publication tự động để tránh tạo trùng.
+You do not need to repeat `java-gradle-plugin`/`maven-publish` just to enable the Portal plugin. However, if the same project also publishes internally, understand its automatic publications to avoid creating duplicates.
 
-### 10.2. Cấu hình Portal bằng Kotlin DSL
+### 10.2. Portal configuration in Kotlin DSL
 
-Đây là **cấu hình mô phỏng**, không phải project được phép phát hành công khai ngay lập tức:
+This is a **simulated configuration**, not a project immediately eligible for public release:
 
 ```kotlin
 plugins {
@@ -747,29 +747,29 @@ gradlePlugin {
 }
 ```
 
-Trong bài tập, `example.org` chỉ giúp thể hiện định dạng URL; nó không chứng minh có docs/source repo thật. Plugin ID cũng chỉ là một ID minh họa trong lab, không khẳng định quyền sở hữu namespace trên Portal.
+In this exercise, `example.org` only shows URL format; it does not prove real docs/source repos exist. The plugin ID is also purely illustrative in the lab and claims no Portal namespace ownership.
 
-**Trước khi publish thật:** dùng website/VCS URL thực có tài liệu và source phù hợp, plugin ID thuộc quyền sử dụng của chủ dự án, nội dung có ích cho công chúng, metadata đúng yêu cầu Portal, và bảo đảm mã có thể được phân phối hợp pháp.
+**Before real publishing:** use real website/VCS URLs with proper documentation and source, own or hold rights to the plugin ID, provide broadly useful functionality, meet Portal metadata requirements, and ensure the code can be legally distributed.
 
-### 10.3. Metadata đáng chú ý
+### 10.3. Key metadata fields
 
-| Trường | Mục đích |
+| Field | Purpose |
 | --- | --- |
-| `website` | Trang giới thiệu/docs plugin |
-| `vcsUrl` | URL hệ thống quản lý mã nguồn |
-| `id` | Plugin ID được người dùng áp dụng |
-| `implementationClass` | Implementation class load trong Gradle |
-| `displayName` | Tên hiển thị |
-| `description` | Chức năng và giá trị plugin |
-| `tags` | Phân loại/tìm kiếm |
-| `group` / `version` | Coordinates và release identity |
-| Compatibility declarations | Tình trạng hỗ trợ các Gradle features |
+| `website` | Plugin landing/docs page |
+| `vcsUrl` | Source control repository URL |
+| `id` | Plugin ID applied by users |
+| `implementationClass` | Implementation class loaded in Gradle |
+| `displayName` | Display name |
+| `description` | Plugin purpose and value |
+| `tags` | Categorization/search |
+| `group` / `version` | Coordinates and release identity |
+| Compatibility declarations | Support status for Gradle features |
 
-Một plugin demo chỉ in “Hello world” mà không có chức năng có giá trị rộng rãi có thể không đạt yêu cầu phê duyệt Portal. **Không dùng Portal để test một plugin học tập chưa hoàn thiện**.
+A demo plugin that merely prints "Hello world" without broad utility may fail Portal approval. **Never use the Portal as a testbed for unfinished learning plugins**.
 
-### 10.4. Compatibility với Gradle features
+### 10.4. Compatibility with Gradle features
 
-Với Plugin Publish Plugin 2.1+, có API để khai báo hỗ trợ configuration cache và một số tính năng. Mảnh Kotlin DSL tham khảo:
+With Plugin Publish Plugin 2.1+, an API exists to declare support for configuration cache and certain features. Reference Kotlin DSL snippet:
 
 ```kotlin
 import org.gradle.plugin.compatibility.compatibility
@@ -793,92 +793,92 @@ gradlePlugin {
 }
 ```
 
-Đây là **cấu hình thay thế registration `greeting` trong ví dụ Portal**, không nên khai báo hai registration cùng tên trong một project. `configurationCache = true` chỉ được khai báo khi plugin đã qua kiểm thử tương thích thật. Đừng khai báo sai chỉ để có badge hay ranking tốt.
+This **replaces the `greeting` registration in the Portal example**; never declare two registrations with the same name in one project. Only set `configurationCache = true` after actually testing the plugin for compatibility. Never claim support inaccurately just for badges or ranking.
 
-Nếu chưa kiểm tra tương thích, cần đánh giá rõ trước khi công khai tuyên bố. Plugin có task action sử dụng `Project` object sai giai đoạn hoặc giữ state không serialize được có thể gây lỗi configuration cache.
+If compatibility has not been verified, evaluate carefully before announcing it publicly. Plugins whose task actions touch `Project` improperly or retain unserializable state will break under the configuration cache.
 
-## 11. Chuẩn bị tài khoản và credentials Portal
+## 11. Preparing a Portal account and credentials
 
-Để publish, nhà phát triển cần đăng ký tài khoản Portal và lấy **API key/secret** trong khu vực quản lý API Keys theo hướng dẫn chính thức.
+To publish, developers must register a Portal account and obtain an **API key/secret** from the API Keys management area per official instructions.
 
-Gradle có thể dùng hai Gradle properties:
+Gradle can read two Gradle properties:
 
 ```properties
 gradle.publish.key=...
 gradle.publish.secret=...
 ```
 
-Dấu ba chấm ở đây chỉ mô tả **kiểu giá trị bí mật được cấp ngoài source**, không phải credentials có thể dùng thử. Không commit credentials thật trong `gradle.properties` của repository.
+The ellipsis here represents **secret values provisioned outside source**, not runnable credentials. Never commit real credentials into `gradle.properties` in a repository.
 
-Môi trường CI thường cấp:
+CI environments normally supply:
 
 ```text
 GRADLE_PUBLISH_KEY
 GRADLE_PUBLISH_SECRET
 ```
 
-Sử dụng secret manager của CI để inject environment vars chỉ vào **release job** có quyền publish. Không truyền raw secret như `-Pgradle.publish.secret=...` trên command line nếu môi trường có phương án injection an toàn hơn, vì command-line args có thể bị ghi vào process listing/logs.
+Use your CI's secret manager to inject environment variables solely into **release jobs** authorized to publish. Do not pass raw secrets via `-Pgradle.publish.secret=...` on the command line when safer injection mechanisms exist, as CLI arguments can leak into process listings/logs.
 
-### 11.1. Không nhầm nội bộ và Portal credentials
+### 11.1. Do not confuse internal and Portal credentials
 
-- `INTERNAL_REPO_USER`/`INTERNAL_REPO_PASSWORD` trong ví dụ là secrets của Maven nội bộ.
-- `GRADLE_PUBLISH_KEY`/`GRADLE_PUBLISH_SECRET` là secrets cho Gradle Plugin Portal.
-- Chúng không được dùng thay nhau.
-- Một CI job thử Maven repo cục bộ không cần Portal credentials.
-- PR từ nguồn không tin cậy không nên được cấp quyền publish production/Portal.
+- `INTERNAL_REPO_USER`/`INTERNAL_REPO_PASSWORD` in the example are secrets for internal Maven.
+- `GRADLE_PUBLISH_KEY`/`GRADLE_PUBLISH_SECRET` are secrets for the Gradle Plugin Portal.
+- They are not interchangeable.
+- A CI job testing a local Maven repo needs no Portal credentials.
+- PRs from untrusted sources must never receive production/Portal publishing privileges.
 
-### 11.2. Không in secrets để debug
+### 11.2. Never print secrets while debugging
 
-Sai:
+Wrong:
 
 ```kotlin
-// KHÔNG sử dụng:
+// DO NOT USE:
 println(System.getenv("GRADLE_PUBLISH_SECRET"))
 ```
 
-Nếu cần xác minh biến được cấu hình, chỉ log **trạng thái có/không**, không log giá trị. Khi credentials bị lộ trong log, cần xử lý/rotate theo chính sách sự cố của tổ chức.
+If you need to verify a variable is configured, log only **present/missing status**, never its value. If credentials leak into logs, rotate them immediately per your organization's incident policy.
 
-## 12. Kiểm tra trước khi upload và publish thật lên Portal
+## 12. Pre-upload checks and publishing to the Portal
 
-### 12.1. Kiểm tra producer
+### 12.1. Checking the producer
 
-Trong project Plugin Publish Plugin đã cấu hình:
+In a project with Plugin Publish Plugin configured:
 
 ```bash
 ./gradlew clean check validatePlugins --console=plain
 ```
 
-Kiểm tra compilation, unit/functional tests và plugin validation. Tùy test setup, `check` có thể bao gồm nhiều loại verification hơn hoặc ít hơn; phải biết task graph thực tế.
+Verifies compilation, unit/functional tests, and plugin validation. Depending on test setup, `check` may include more or fewer verifications; know your actual task graph.
 
-### 12.2. Portal validation mà không upload
+### 12.2. Portal validation without uploading
 
 ```bash
 ./gradlew publishPlugins --validate-only --console=plain
 ```
 
-`--validate-only` phục vụ kiểm tra publication mà **không tải plugin lên Portal**. Nó không thay thế việc review license, quyền plugin ID, source/docs, TestKit và các integration tests từ Maven staging.
+`--validate-only` validates publication readiness **without uploading the plugin to the Portal**. It does not replace reviewing licenses, plugin ID ownership, source/docs, TestKit, and integration tests against Maven staging.
 
-### 12.3. Publish thật
+### 12.3. Actual publish
 
-Chỉ khi đã được cấp quyền và phê duyệt phát hành công khai:
+Only once authorized and approved for public release:
 
 ```bash
 ./gradlew publishPlugins --console=plain
 ```
 
-**Đây là lệnh có side effect bên ngoài**. Không chạy chỉ để “xem có ổn không”. Sau khi upload, plugin có thể trải qua quá trình xét duyệt của Portal; thành công ở task upload không đồng nghĩa plugin đã có thể được consumer tải ngay.
+**This command has external side effects.** Never run it casually "just to see if it works." After upload, the plugin may undergo Portal review; upload task success does not mean consumers can immediately download it.
 
-Khi plugin được chấp nhận/hiển thị, cần thử một **consumer sạch** sử dụng `gradlePluginPortal()` và ID/version chính thức. Consumer test từ Maven file repo không bảo đảm Portal approval hoặc indexing đã xong.
+Once the plugin is approved/listed, test a **clean consumer** using `gradlePluginPortal()` and the official ID/version. Testing a consumer against a file-based Maven repo does not guarantee Portal approval or indexing has finished.
 
-### 12.4. Không dùng SNAPSHOT release trên Portal như Maven nội bộ
+### 12.4. Do not treat the Portal like an internal Maven SNAPSHOT repository
 
-Plugin Portal có chính sách version/release riêng; không coi nó như Maven snapshot repository được phép liên tục overwrite. Với bản công khai, phát hành version ổn định và quản lý sự thay đổi qua version mới.
+The Plugin Portal enforces strict version/release policies; never treat it as a Maven snapshot repo allowing repeated overwrites. For public releases, ship stable versions and manage changes via new versions.
 
-Nếu phải sửa bug của `1.0.0` sau khi công bố, quy trình nên là sửa nguồn, kiểm thử và phát hành `1.0.1` (hoặc version thích hợp), không upload bytes khác dưới cùng tọa độ release.
+If a bug is found in `1.0.0` after release, fix the source, test, and release `1.0.1` (or appropriate version)—never upload different bytes under the same release coordinates.
 
-## 13. Groovy DSL tương đương
+## 13. Groovy DSL equivalents
 
-Một producer Groovy DSL cho kho Maven nội bộ có thể viết:
+A Groovy DSL producer for an internal Maven repo can be written as:
 
 **`plugin-producer/build.gradle`:**
 
@@ -951,7 +951,7 @@ plugins {
 }
 ```
 
-Khi đổi DSL, Java classes `GreetingPlugin`, `GreetingTask` không cần đổi. Chọn **một** build script DSL phù hợp cho một project; không để hai file build scripts mâu thuẫn rồi kỳ vọng Gradle gộp.
+Switching DSLs leaves Java classes `GreetingPlugin` and `GreetingTask` unchanged. Pick **one** build script DSL per project; do not leave two conflicting build scripts expecting Gradle to merge them.
 
 Portal Groovy DSL:
 
@@ -979,13 +979,13 @@ gradlePlugin {
 }
 ```
 
-Đây cũng chỉ là **ví dụ cú pháp**, không phải metadata Portal của một dự án thật.
+This too is only a **syntax example**, not Portal metadata for a real project.
 
-## 14. Kết hợp Portal và Maven private repository trong cùng producer
+## 14. Combining Portal and a private Maven repository in the same producer
 
-Plugin Publish Plugin hiện đại tự áp dụng Maven Publish Plugin, nên với project công khai có thể thêm một Maven staging repository để kiểm thử publication trước khi upload Portal.
+Modern Plugin Publish Plugin applies the Maven Publish Plugin automatically, so public projects can add a Maven staging repository to verify publications before uploading to the Portal.
 
-Mảnh cấu hình bổ sung:
+Additive configuration snippet:
 
 ```kotlin
 publishing {
@@ -998,28 +998,28 @@ publishing {
 }
 ```
 
-Phân biệt:
+Distinguish:
 
-- `publish` phát hành các Maven publications tới các `publishing.repositories` đã cấu hình.
-- `publishPlugins` gửi plugin lên Gradle Plugin Portal.
-- `publishPlugins --validate-only` chỉ kiểm tra metadata/upload readiness theo cơ chế Portal plugin mà không upload.
-- `publishToMavenLocal` ghi vào Maven local của người dùng, không giống repository staging riêng.
+- `publish` pushes Maven publications to configured `publishing.repositories`.
+- `publishPlugins` submits the plugin to the Gradle Plugin Portal.
+- `publishPlugins --validate-only` checks metadata/upload readiness per Portal plugin rules without uploading.
+- `publishToMavenLocal` writes to the user's local Maven cache, different from a dedicated staging repository.
 
-**Không tạo publications trùng** khi Portal plugin đã tự áp dụng `java-gradle-plugin` và `maven-publish`. Kiểm tra task list/repository path trước khi thêm customization.
+**Do not create duplicate publications** when the Portal plugin already applies `java-gradle-plugin` and `maven-publish`. Inspect the task list/repository paths before adding customizations.
 
-### 14.1. Vì sao staging consumer test quan trọng?
+### 14.1. Why is a staging consumer test essential?
 
-Một plugin dùng qua `includeBuild` có thể chạy tốt nhưng bản Maven publication thiếu marker hoặc POM dependencies. Consumer đọc từ staging repository sẽ phát hiện:
+A plugin working via `includeBuild` may still produce Maven publications missing markers or POM dependencies. A consumer reading from a staging repository catches:
 
-- Marker không tồn tại.
-- Marker trỏ implementation sai.
-- JAR thiếu descriptor.
-- Transitive dependencies không resolve.
-- Plugin compiled target không hợp Gradle JVM của consumer.
+- Missing markers.
+- Markers pointing to the wrong implementation.
+- JARs missing descriptors.
+- Unresolvable transitive dependencies.
+- Plugin compiled bytecode incompatible with the consumer's Gradle JVM.
 
-Vì vậy nên có ít nhất **một vòng published-mode test** trong release pipeline.
+Hence include at least **one published-mode test pass** in your release pipeline.
 
-## 15. Source mode và published mode là hai phép thử khác nhau
+## 15. Source mode and published mode are two distinct checks
 
 **Source mode:**
 
@@ -1029,7 +1029,7 @@ pluginManagement {
 }
 ```
 
-Plugin có thể được áp dụng từ included build, không phải tải implementation/marker đã publish.
+The plugin applies directly from the included build without downloading published implementations/markers.
 
 **Published mode:**
 
@@ -1041,30 +1041,30 @@ pluginManagement {
 }
 ```
 
-Consumer khai báo `id("dev.learning.greeting") version "1.0.0"` và phải resolve từ repository.
+The consumer declares `id("dev.learning.greeting") version "1.0.0"` and must resolve it from the repository.
 
-Source mode giúp debug nhanh. Published mode kiểm tra toàn bộ contract sau phát hành. **Đừng bật includeBuild trong smoke test mà lại tuyên bố marker đã hoạt động.**
+Source mode speeds up local debugging. Published mode verifies the full post-release contract. **Never leave `includeBuild` enabled in a smoke test and claim the marker works.**
 
-## 16. Supply chain và bảo mật plugin
+## 16. Supply chain and plugin security
 
-Gradle plugin có thể chạy code trong build process với quyền đọc source, filesystem và môi trường CI. Vì thế nó phải được review như **thành phần có khả năng thực thi**, không chỉ là một library ngẫu nhiên.
+A Gradle plugin runs code inside the build process with access to sources, the filesystem, and the CI environment. Thus it must be reviewed as **executable code**, not an inert library.
 
-Cần:
+Required practices:
 
-1. Pin plugin version và Gradle Wrapper version.
-2. Kiểm tra plugin source/maintainer/permissions.
-3. Dùng repository HTTPS đáng tin, giới hạn mirror/filter theo policy.
-4. Không cấp production tokens cho PR từ nguồn không tin cậy.
-5. Kiểm tra plugin transitive dependency graph và CVE liên quan.
-6. Quản lý checksum/signatures/dependency verification phù hợp.
-7. Không in secrets trong task action hoặc build scan.
-8. Xoay/revoke credentials khi lộ hoặc thay đổi quyền.
-9. Có audit trail cho releases và approvals.
-10. Không publish code, keys hoặc internal endpoints nhạy cảm ra public Portal.
+1. Pin plugin versions and the Gradle Wrapper version.
+2. Review plugin sources/maintainers/permissions.
+3. Use trusted HTTPS repositories, restricting mirrors/filters by policy.
+4. Never grant production tokens to untrusted PRs.
+5. Audit plugin transitive dependency graphs and associated CVEs.
+6. Enforce appropriate checksums/signatures/dependency verification.
+7. Never log secrets inside task actions or build scans.
+8. Rotate/revoke credentials upon exposure or permission changes.
+9. Maintain an audit trail for releases and approvals.
+10. Never publish sensitive internal code, keys, or endpoints to the public Portal.
 
 ### 16.1. Signing
 
-Gradle có Signing Plugin `signing` để hỗ trợ ký artifacts khi pipeline cấu hình signing keys. Với Plugin Publish Plugin 1.0+, signing integration có thể áp dụng khi thêm plugin Signing và cấu hình phù hợp.
+Gradle provides the `signing` plugin to sign artifacts when pipelines supply signing keys. With Plugin Publish Plugin 1.0+, signing integration applies when adding the Signing plugin and proper configuration.
 
 ```kotlin
 plugins {
@@ -1072,11 +1072,11 @@ plugins {
 }
 ```
 
-Đoạn trên chỉ **áp dụng plugin Signing**, không phải một signing configuration hoàn chỉnh. Các khóa ký phải được cấp an toàn qua secrets manager và yêu cầu của kho. Không commit private signing keys hoặc passwords.
+The snippet above only **applies the Signing plugin**, not a complete signing configuration. Signing keys must be supplied securely via a secrets manager per repository requirements. Never commit private signing keys or passphrases.
 
-### 16.2. Không nhầm plugin classpath với application classpath
+### 16.2. Do not confuse the plugin classpath with the application classpath
 
-Nếu code plugin cần Guava:
+If plugin code needs Guava:
 
 ```kotlin
 dependencies {
@@ -1084,13 +1084,13 @@ dependencies {
 }
 ```
 
-khai báo trong **plugin producer**, thì Guava hỗ trợ plugin implementation. Nó **không tự được thêm vào app `implementation`** chỉ vì app áp dụng plugin.
+declared inside the **plugin producer**, Guava supports the plugin implementation. It is **not automatically added to the app's `implementation`** merely because the app applies the plugin.
 
-Nếu plugin chủ động gọi `project.dependencies.add(...)`, lúc đó nó mới thay đổi dependency graph của app. Đây là quyết định của plugin code, cần documentation và tests.
+Only if plugin code actively calls `project.dependencies.add(...)` does it alter the app's dependency graph. That is an explicit plugin design decision requiring documentation and tests.
 
-## 17. Tổ chức release CI/CD
+## 17. Organizing release CI/CD
 
-Một pipeline đáng tin có thể đi theo hai nhánh:
+A reliable pipeline can split into two branches:
 
 ```text
 Pull request:
@@ -1100,7 +1100,7 @@ Pull request:
          |
     generate implementation POM / marker POM
          |
-    publish vào staging Maven file repo
+    publish to staging Maven file repo
          |
     consumer apply plugin / run greet
          |
@@ -1111,36 +1111,36 @@ Release approval:
     +----+----+
     |         |
     v         v
-  Nội bộ    Public Portal
+  Internal  Public Portal
   publish   validate-only
   Maven     publishPlugins
   verify    Portal review
   consumer  consumer after approval
 ```
 
-PR job không nên có release secrets. Khi cần credentials để đọc dependencies, chỉ cấp quyền tối thiểu; khi publish, job tách riêng có approval và protected environment.
+PR jobs should have no release secrets. When credentials are required to read dependencies, grant minimum privileges; for publishing, isolate a separate job gated by approval and protected environments.
 
-### 17.1. Internal CI command
+### 17.1. Internal CI commands
 
-Khi dùng repo file-based của lab:
+With the lab's file-based repo:
 
 ```bash
 ./gradlew clean check validatePlugins --console=plain
 ./gradlew publish --console=plain
 ```
 
-Lệnh thứ hai là một hành động publish đến repository cấu hình. Nếu thay URL bằng kho production, cần đảm bảo job đã được phép làm điều đó.
+The second command publishes to configured repositories. When pointing the URL to a production registry, ensure only authorized jobs run it.
 
-### 17.2. Public Portal CI command
+### 17.2. Public Portal CI commands
 
-Với Plugin Publish Plugin đã cấu hình:
+With Plugin Publish Plugin configured:
 
 ```bash
 ./gradlew clean check validatePlugins --console=plain
 ./gradlew publishPlugins --validate-only --console=plain
 ```
 
-Chỉ sau release approval, credentials và plugin ID ownership hợp lệ:
+Only after release approval, valid credentials, and plugin ID ownership:
 
 ```bash
 ./gradlew publishPlugins --console=plain
@@ -1148,72 +1148,72 @@ Chỉ sau release approval, credentials và plugin ID ownership hợp lệ:
 
 ### 17.3. Artifact immutability
 
-Một plugin release version nên tương ứng với **một bộ JAR/POM/GMM/marker bất biến**. Nếu version bị overwrite, caches và proxies có thể chứa các bản khác nhau. Dùng version mới để sửa, giữ changelog và support matrix rõ ràng.
+One plugin release version should correspond to **an immutable set of JAR/POM/GMM/marker artifacts**. Overwriting a version leaves caches and proxies serving inconsistent copies. Ship a new version for fixes, keeping changelogs and support matrices clear.
 
-## 18. Những lỗi thường gặp và cách chẩn đoán
+## 18. Common errors and diagnostics
 
-| Hiện tượng | Nguyên nhân khả dĩ | Kiểm tra/sửa |
+| Symptom | Possible cause | Check/fix |
 | --- | --- | --- |
-| `Plugin not found` | Không có `pluginManagement.repositories` đúng | Sửa consumer settings |
-| Chỉ có plugin JAR, không có marker | Publish artifact thủ công | Dùng `java-gradle-plugin` + `maven-publish` và automated publishing |
-| Marker trỏ implementation sai | Group/artifact/version mismatch | Đọc marker POM, main POM |
-| Plugin descriptor thiếu | Plugin ID/implementation registration sai | Kiểm tra JAR `META-INF/gradle-plugins` |
-| `ClassNotFoundException` implementation class | Sai package, JAR thiếu class | Kiểm tra `implementationClass` và archive |
-| `UnsupportedClassVersionError` | Gradle daemon JVM quá cũ | Chọn JVM/target tương thích |
-| `NoClassDefFoundError` bên trong plugin task | Plugin dependency thiếu hoặc conflict | Kiểm tra plugin POM/GMM và repositories |
-| Consumer 401/403 | Auth/ACL của plugin repo không hợp lệ | Cấp quyền read đúng |
-| 404 marker | Repository thiếu marker hoặc URL sai | Kiểm tra marker coordinates |
-| 404 implementation | Marker đúng nhưng main module chưa publish | Publish implementation và marker |
-| `publishPlugins` không tồn tại | Thiếu Plugin Publish Plugin | Kiểm tra `plugins` block |
-| Portal từ chối ID | Namespace/ownership không đạt | Dùng plugin ID được phép |
-| Portal từ chối metadata | Thiếu URL, description, tags, chức năng | Sửa metadata và docs |
-| Portal chưa hiển thị sau upload | Review/approval/indexing chưa xong | Kiểm tra trạng thái Portal |
-| Upload credential lỗi | Secret không inject/không còn quyền | Kiểm tra CI secret config mà không in secret |
-| `publish` chạy nhưng consumer vẫn không thấy plugin | Sai repository, chưa có marker hoặc cache/proxy | Kiểm tra endpoint consumer thực sự truy cập |
-| Portal plugin gây lỗi version | Plugin Publish Plugin và Gradle version không tương thích | Pin phiên bản được hỗ trợ |
-| Local source mode pass, published mode fail | Publication metadata thiếu/sai | Test consumer từ Maven staging |
-| Chỉ có POM mà không có `.module` | GMM không được publish/proxy chặn | Kiểm tra generation và Maven repository policy |
-| Plugin Java test pass nhưng Portal validation fail | Portal yêu cầu metadata/policy bổ sung | Chạy `publishPlugins --validate-only` và đọc lỗi |
-| Consumer load plugin nhưng `greet` không tồn tại | Plugin code/version khác hoặc task không đăng ký | Xem `tasks --all` và source |
-| CI gửi token vào logs | Logging/command line sai | Rotate token, cải thiện secret handling |
+| `Plugin not found` | Missing proper `pluginManagement.repositories` | Fix consumer settings |
+| Plugin JAR present, no marker | Artifact published manually | Use `java-gradle-plugin` + `maven-publish` with automated publishing |
+| Marker points to wrong implementation | Group/artifact/version mismatch | Inspect marker POM, main POM |
+| Missing plugin descriptor | Wrong plugin ID/implementation registration | Inspect JAR `META-INF/gradle-plugins` |
+| `ClassNotFoundException` implementation class | Wrong package, JAR missing class | Check `implementationClass` and archive |
+| `UnsupportedClassVersionError` | Gradle daemon JVM too old | Pick compatible JVM/target |
+| `NoClassDefFoundError` inside plugin task | Missing or conflicting plugin dependency | Check plugin POM/GMM and repositories |
+| Consumer 401/403 | Invalid auth/ACL on plugin repo | Grant proper read access |
+| 404 marker | Repo lacks marker or wrong URL | Check marker coordinates |
+| 404 implementation | Marker exists yet main module unpublished | Publish both implementation and marker |
+| `publishPlugins` missing | Missing Plugin Publish Plugin | Check `plugins` block |
+| Portal rejects ID | Namespace/ownership rules unmet | Use an authorized plugin ID |
+| Portal rejects metadata | Missing URL, description, tags, utility | Fix metadata and docs |
+| Portal listing missing after upload | Review/approval/indexing pending | Check Portal status |
+| Upload credential error | Secret not injected or lacks permissions | Check CI secret config without printing secret |
+| `publish` ran yet consumer still misses plugin | Wrong repo, missing marker, or cache/proxy | Verify exact endpoint accessed by consumer |
+| Portal plugin version error | Plugin Publish Plugin incompatible with Gradle version | Pin a supported version |
+| Local source mode passes, published mode fails | Missing/wrong publication metadata | Test consumer from Maven staging |
+| POM present yet `.module` missing | GMM not published or blocked by proxy | Check generation and Maven repo policy |
+| Plugin Java tests pass yet Portal validation fails | Portal enforces extra metadata/policy | Run `publishPlugins --validate-only` and read errors |
+| Consumer loads plugin yet `greet` missing | Wrong code/version or task unregistered | Inspect `tasks --all` and source |
+| CI prints token to logs | Bad logging/CLI usage | Rotate token, fix secret handling |
 
-### 18.1. Quy trình debug
+### 18.1. Debugging sequence
 
-1. Xác định plugin ID/version trong consumer.
-2. Đọc `settings.pluginManagement.repositories` và URL/permissions.
-3. Kiểm tra marker path theo `id:id.gradle.plugin:version`.
-4. Đọc marker POM để biết implementation coordinates.
-5. Kiểm tra main JAR/POM/GMM và dependencies.
-6. Mở plugin JAR xem descriptor/class names.
-7. Kiểm tra Gradle JVM/Java target compatibility.
-8. Chạy `./gradlew greet --stacktrace --info`.
-9. Với Proxy, kiểm tra đúng repository endpoint mà consumer sử dụng.
-10. Nếu publication sai, sửa producer và phát hành version mới theo policy.
+1. Identify plugin ID/version in consumer.
+2. Read `settings.pluginManagement.repositories` and URL/permissions.
+3. Verify marker path via `id:id.gradle.plugin:version`.
+4. Read marker POM for implementation coordinates.
+5. Check main JAR/POM/GMM and dependencies.
+6. Inspect plugin JAR for descriptor/class names.
+7. Verify Gradle JVM/Java target compatibility.
+8. Run `./gradlew greet --stacktrace --info`.
+9. Behind proxies, verify the exact repository endpoint used by the consumer.
+10. If publication metadata is wrong, fix the producer and release a new version per policy.
 
-Đừng bắt đầu bằng xóa toàn bộ Gradle caches. `--refresh-dependencies` không tạo được marker chưa bao giờ được publish.
+Never start by nuking all Gradle caches. `--refresh-dependencies` cannot conjure a marker that was never published.
 
-## 19. Plugin Publish Plugin version và metadata compatibility
+## 19. Plugin Publish Plugin versions and metadata compatibility
 
-Plugin Publish Plugin phiên bản 1.0+ dùng Maven publication và tự áp dụng Java Plugin Development/Maven Publish. Các hướng dẫn rất cũ dùng `pluginBundle` hoặc `mavenCoordinates` có thể không phù hợp với phiên bản mới.
+Plugin Publish Plugin 1.0+ uses Maven publications and automatically applies Java Plugin Development/Maven Publish. Very old guides using `pluginBundle` or `mavenCoordinates` are outdated for newer versions.
 
-Khi đọc ví dụ Internet:
+When reading examples online:
 
-- Kiểm tra **Plugin Publish Plugin version** mà tài liệu dùng.
-- Kiểm tra **Gradle Wrapper version** được hỗ trợ.
-- Ưu tiên các mẫu `gradlePlugin.website`, `gradlePlugin.vcsUrl`, `gradlePlugin.plugins` hiện đại.
-- Không dùng `mavenCoordinates` của API cũ trong Plugin Publish Plugin 2.x.
-- Khi dùng compatibility metadata 2.1+, làm theo extension/import và kiểm tra hỗ trợ thật.
-- Không pin một version ngẫu nhiên chỉ vì khác bài viết có cùng cú pháp.
+- Check the **Plugin Publish Plugin version** used in the doc.
+- Check the supported **Gradle Wrapper version**.
+- Prefer modern `gradlePlugin.website`, `gradlePlugin.vcsUrl`, `gradlePlugin.plugins`.
+- Never use legacy `mavenCoordinates` with Plugin Publish Plugin 2.x.
+- When using 2.1+ compatibility metadata, follow its extension/imports and verify actual support.
+- Never pin a random version differing from an article while assuming identical syntax.
 
-### 19.1. Version public và namespace
+### 19.1. Public versioning and namespaces
 
-Plugin ID là một API tồn tại lâu. Trước khi công bố trên Portal, cần chắc chắn plugin ID được phép dùng, không giả mạo namespace của tổ chức khác và không gây nhầm lẫn với plugin đã tồn tại.
+A plugin ID is a long-lived API. Before publishing on the Portal, ensure you are authorized to use the plugin ID, never impersonating another organization's namespace or colliding with existing plugins.
 
-Đổi plugin ID có thể buộc mọi consumer sửa `plugins` DSL. Nếu cần đổi, phát hành và hướng dẫn migration rõ, không âm thầm dùng cùng implementation module với nhiều marker có ý nghĩa khác nhau.
+Changing a plugin ID forces every consumer to edit their `plugins` DSL. When a rename is unavoidable, release and document a clear migration instead of silently repurposing one implementation module behind unrelated markers.
 
-### 19.2. Khi nào nên dùng một plugin project cho nhiều IDs?
+### 19.2. When should one plugin project host multiple IDs?
 
-Một producer có thể đăng ký:
+A producer can register:
 
 ```kotlin
 gradlePlugin {
@@ -1230,76 +1230,76 @@ gradlePlugin {
 }
 ```
 
-Đây là **mảnh kiến trúc**, chỉ dùng khi `ReportingPlugin` được triển khai thật. Mỗi ID sẽ có marker riêng, có thể cùng trỏ về main implementation module theo model publishing. Nếu các plugin có release cycles, dependencies hoặc support matrix khác nhau đáng kể, tách project/module có thể dễ bảo trì hơn.
+This is an **architectural snippet**, valid only when `ReportingPlugin` is actually implemented. Each ID gets its own marker pointing to the main implementation module per the publishing model. If plugins diverge significantly in release cycles, dependencies, or support matrices, splitting modules/projects is easier to maintain.
 
-## 20. Bài tập thực hành
+## 20. Practice exercises
 
-**Bài tập A — ánh xạ các định danh.** Với `dev.learning.greeting`, `dev.learning:greeting-plugin:1.0.0` và `dev.learning.greeting:dev.learning.greeting.gradle.plugin:1.0.0`, hãy giải thích vai trò mỗi tọa độ.
+**Exercise A — mapping identifiers.** Given `dev.learning.greeting`, `dev.learning:greeting-plugin:1.0.0`, and `dev.learning.greeting:dev.learning.greeting.gradle.plugin:1.0.0`, explain the role of each coordinate.
 
-**Bài tập B — xây producer.** Tạo `plugin-producer` theo mục 5. Chạy `test`, `validatePlugins` và `jar`. Xác nhận JAR có plugin descriptor cùng hai Java classes.
+**Exercise B — build the producer.** Create `plugin-producer` from section 5. Run `test`, `validatePlugins`, and `jar`. Confirm the JAR contains the plugin descriptor and both Java classes.
 
-**Bài tập C — publish private lab.** Chạy `publish`, kiểm tra `plugin-repo` có main JAR/POM/GMM và marker POM. Giải thích tại sao marker không giống implementation JAR.
+**Exercise C — private lab publish.** Run `publish`, inspect `plugin-repo` for main JAR/POM/GMM and marker POM. Explain why the marker differs from the implementation JAR.
 
-**Bài tập D — chạy consumer.** Tạo `plugin-consumer`, sử dụng `plugins` DSL qua Maven repo. Chạy `greet` và xác nhận log `Hello from internal plugin!`.
+**Exercise D — run the consumer.** Create `plugin-consumer` using the `plugins` DSL against the Maven repo. Run `greet` and verify log `Hello from internal plugin!`.
 
-**Bài tập E — thiếu marker.** Trong bản sao repository thử nghiệm, tạm bỏ marker POM rồi chạy consumer. Vì sao việc còn JAR không đủ?
+**Exercise E — missing marker.** In a test copy of the repository, temporarily delete the marker POM and run the consumer. Why isn't having the JAR alone enough?
 
-**Bài tập F — explicit resolution.** Dùng `pluginManagement.resolutionStrategy` ánh xạ plugin ID vào implementation module, sau đó giải thích giới hạn với version thay đổi.
+**Exercise F — explicit resolution.** Use `pluginManagement.resolutionStrategy` to map the plugin ID to the implementation module, then explain its limits when versions change.
 
-**Bài tập G — thiếu main module.** Trong repo thử nghiệm, giữ marker nhưng bỏ implementation JAR. Quan sát lỗi và giải thích việc marker không tự mang plugin classes.
+**Exercise G — missing main module.** In the test repo, keep the marker yet remove the implementation JAR. Observe the failure and explain why markers do not carry plugin classes.
 
-**Bài tập H — đổi plugin ID.** Tạo version mới với plugin ID khác. Những phần của producer/consumer/marker sẽ cần thay đổi gì?
+**Exercise H — changing plugin ID.** Create a new version with a different plugin ID. Which parts of producer, consumer, and marker must change?
 
-**Bài tập I — repository permissions.** Thiết kế private Maven repository có quyền read và write tách biệt, credentials cấp từ CI secret store.
+**Exercise I — repository permissions.** Design a private Maven repository separating read and write permissions, with credentials injected from a CI secret store.
 
-**Bài tập J — plugin classpath.** Thêm một library vào implementation code của plugin. Vì sao phải khai báo dependency ở producer và bảo đảm consumer resolve được transitive module, không phải app `implementation`?
+**Exercise J — plugin classpath.** Add a library to the plugin implementation. Why must the dependency be declared on the producer and resolvable transitively by consumers, rather than in app `implementation`?
 
-**Bài tập K — Portal validation.** Cấu hình metadata công khai trong môi trường được phép, chạy `publishPlugins --validate-only` rồi phân biệt với upload thật.
+**Exercise K — Portal validation.** Configure public metadata in an authorized environment, run `publishPlugins --validate-only`, and contrast with real upload.
 
-**Bài tập L — public hay private?** Một plugin áp dụng security policy bí mật cho repository công ty nên chọn kênh phát hành nào? Giải thích.
+**Exercise L — public vs. private.** Which release channel should a plugin enforcing confidential corporate security policies choose? Explain.
 
-**Bài tập M — TestKit vs published mode.** Viết một test dùng `withPluginClasspath()` và một consumer test từ repository. Lỗi nào chỉ published-mode test mới phát hiện?
+**Exercise M — TestKit vs. published mode.** Write one test using `withPluginClasspath()` and one consumer test against the repository. Which bugs does only published-mode testing catch?
 
-**Bài tập N — CI release.** Thiết kế PR job không có token và release job chỉ chạy sau approval; xác định chỗ upload thật xảy ra.
+**Exercise N — CI release.** Design a PR job with no tokens and a release job running only after approval; identify where actual upload occurs.
 
-**Bài tập O — immutable version.** Sau khi phát hành `1.0.0`, thấy bug nhỏ. Vì sao nên xuất bản `1.0.1` thay vì overwrite `1.0.0`?
+**Exercise O — immutable versions.** After releasing `1.0.0`, a minor bug is found. Why publish `1.0.1` instead of overwriting `1.0.0`?
 
-**Bài tập P — Gradle versions.** Dùng TestKit matrix để xác nhận plugin hoạt động trên versions được hỗ trợ. Vì sao không được quảng cáo compatibility khi chưa thử?
+**Exercise P — Gradle versions.** Use a TestKit matrix to verify the plugin across supported versions. Why never advertise compatibility without testing?
 
-### Câu hỏi tự kiểm tra
+### Self-check questions
 
-1. Một Gradle plugin implementation có nhất thiết là một Java application có `main` không?
-2. `Plugin<Project>.apply` được dùng lúc nào?
-3. Plugin ID khác implementation Maven coordinates ra sao?
-4. Plugin marker có convention group/artifact như thế nào?
-5. Descriptor trong JAR chứa thông tin gì?
-6. `java-gradle-plugin` và `maven-publish` phối hợp thế nào?
-7. Publication `pluginMaven` khác marker publication ở điểm nào?
-8. Vì sao `publish` không đồng nghĩa `publishPlugins`?
-9. `pluginManagement.repositories` khác `repositories` project ở đâu?
-10. Có thể dùng `plugins` DSL khi không có marker không, cần cơ chế nào?
-11. Consumer TestKit với `withPluginClasspath` có kiểm tra repository upload không?
-12. Vì sao nên kiểm thử consumer thật qua Maven repository staging?
-13. Plugin Publish Plugin hiện đại tự áp dụng những plugin nền tảng nào?
-14. `website`, `vcsUrl`, `description` và `tags` giúp ích gì trên Portal?
-15. Credentials `GRADLE_PUBLISH_KEY`/`GRADLE_PUBLISH_SECRET` dùng khi nào?
-16. `publishPlugins --validate-only` có upload công khai không?
-17. Publish task thành công có đảm bảo Portal đã phê duyệt plugin chưa?
-18. Vì sao không nên phát hành plugin nội bộ nhạy cảm lên Portal?
-19. Plugin dependency trong producer có tự thành runtime dependency của Java app không?
-20. Tại sao plugin code phải tương thích với JVM chạy Gradle?
-21. Marker POM thiếu thì `--refresh-dependencies` có tự sửa được không?
-22. Nếu repository proxy chặn file `.module`, cần kiểm tra những gì?
-23. Version release bất biến giúp chống những lỗi cache nào?
-24. Vì sao signing không thay thế source review và functional tests?
-25. Khi nào dùng Gradle TestKit matrix?
-26. Vì sao một plugin ID mới cần xét namespace/ownership?
-27. Vì sao PR job không nên được cấp Portal publishing secrets?
-28. Một plugin project đăng ký hai IDs có thể tạo bao nhiêu marker publications?
-29. Vì sao không nên copy toàn bộ plugin implementation dependencies vào `app:implementation`?
-30. Một plugin đã công bố cần duy trì documentation và migration policy thế nào?
+1. Must a Gradle plugin implementation be a Java application with `main`?
+2. When is `Plugin<Project>.apply` invoked?
+3. How does a plugin ID differ from implementation Maven coordinates?
+4. What is the group/artifact convention of a plugin marker?
+5. What information does the descriptor inside the JAR hold?
+6. How do `java-gradle-plugin` and `maven-publish` work together?
+7. How does publication `pluginMaven` differ from a marker publication?
+8. Why is `publish` not synonymous with `publishPlugins`?
+9. How does `pluginManagement.repositories` differ from project `repositories`?
+10. Can you use the `plugins` DSL without markers, and via what mechanism?
+11. Does a consumer TestKit test using `withPluginClasspath` verify repository uploads?
+12. Why test a real consumer against a staging Maven repository?
+13. Which foundational plugins does the modern Plugin Publish Plugin apply automatically?
+14. How do `website`, `vcsUrl`, `description`, and `tags` help on the Portal?
+15. When are `GRADLE_PUBLISH_KEY`/`GRADLE_PUBLISH_SECRET` credentials used?
+16. Does `publishPlugins --validate-only` upload publicly?
+17. Does publish task success guarantee the Portal has approved the plugin?
+18. Why shouldn't sensitive internal plugins be published to the Portal?
+19. Does a plugin dependency in the producer automatically become a runtime dependency of the Java app?
+20. Why must plugin code be compatible with the JVM running Gradle?
+21. If a marker POM is missing, can `--refresh-dependencies` fix it?
+22. If a repository proxy blocks `.module` files, what should you check?
+23. What cache errors do immutable release versions prevent?
+24. Why doesn't signing replace source review and functional tests?
+25. When is a Gradle TestKit matrix used?
+26. Why must a new plugin ID consider namespace/ownership?
+27. Why shouldn't PR jobs receive Portal publishing secrets?
+28. How many marker publications does a plugin project registering two IDs create?
+29. Why shouldn't all plugin implementation dependencies be copied into `app:implementation`?
+30. How should a published plugin maintain documentation and migration policies?
 
-## 21. Tài liệu chính thức
+## 21. Official documentation
 
 - [Gradle — Publishing Plugins to the Gradle Plugin Portal](https://docs.gradle.org/current/userguide/publishing_gradle_plugins.html)
 - [Gradle Plugin Portal — How to Publish a Plugin](https://plugins.gradle.org/docs/publish-plugin)
@@ -1310,4 +1310,4 @@ gradlePlugin {
 - [Gradle — Testing Plugins with TestKit](https://docs.gradle.org/current/userguide/test_kit.html)
 - [Gradle Plugin Portal — Plugin Publish Plugin](https://plugins.gradle.org/plugin/com.gradle.plugin-publish)
 
-**Ghi nhớ:** Khi công bố Gradle plugin, cần **implementation JAR/POM/GMM và plugin marker**, để consumer viết `plugins { id("...") version "..." }` và Gradle tìm được đúng implementation. Với plugin nội bộ, dùng `java-gradle-plugin` + `maven-publish` vào Maven repository có kiểm soát. Với plugin công khai, dùng `com.gradle.plugin-publish`, cung cấp metadata thật, credentials an toàn và tuân thủ xét duyệt của Portal. Kiểm thử **plugin thật từ repository đã publish** trước khi phát hành, không nhầm `publish` và `publishPlugins`.
+**Remember:** When publishing a Gradle plugin, you need **both the implementation JAR/POM/GMM and the plugin marker**, so consumers can write `plugins { id("...") version "..." }` and Gradle can resolve the right implementation. For internal plugins, combine `java-gradle-plugin` + `maven-publish` into a controlled Maven repository. For public plugins, use `com.gradle.plugin-publish`, supply real metadata and secure credentials, and follow Portal review policies. Verify **the real plugin from a published repository** prior to release, never confusing `publish` with `publishPlugins`.

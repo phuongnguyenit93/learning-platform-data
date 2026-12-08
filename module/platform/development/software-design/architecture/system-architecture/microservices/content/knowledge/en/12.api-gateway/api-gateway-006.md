@@ -1,13 +1,13 @@
-# Quản lý timeout và suy giảm tính năng ở lớp biên
+# Managing Timeouts and Graceful Degradation at the Edge
 
-> **Chủ đề:** Software Design Architecture → System Architecture → Microservices  
-> **Nhóm kiến thức:** Cổng API (API Gateway)
+> **Topic:** Software Design Architecture → System Architecture → Microservices  
+> **Knowledge Area:** API Gateway
 
-## 1. Vấn đề: lớp biên không được biến một sự cố nhỏ thành mất dịch vụ toàn hệ thống
+## 1. Problem: The Edge Must Not Turn a Minor Incident into a System-Wide Outage
 
-Trong một hệ thống microservices, **lớp biên** là nơi nhiều yêu cầu từ bên ngoài đi vào: API Gateway, reverse proxy, ingress hoặc Backend for Frontend (BFF). Lớp này thường thực hiện định tuyến, xác thực, giới hạn lưu lượng, quản lý kết nối, truyền ngữ cảnh và đôi khi tổng hợp dữ liệu từ nhiều service.
+In a microservices system, **the edge** is where external requests enter: API Gateway, reverse proxy, ingress, or Backend for Frontend (BFF). This layer typically handles routing, authentication, rate limiting, connection management, context propagation, and sometimes data aggregation across services.
 
-Một request đơn giản nhìn từ client có thể phụ thuộc nhiều nhánh phía sau:
+What looks like a simple client request can fan out across multiple backend branches:
 
 ```text
 Mobile / Browser
@@ -16,65 +16,65 @@ Mobile / Browser
       v
 API Gateway / BFF
       |
-      +---> ProfileService          (bắt buộc)
-      +---> OrderService            (bắt buộc)
-      +---> RecommendationService   (tùy chọn)
-      '---> PromotionService        (tùy chọn)
+      +---> ProfileService          (required)
+      +---> OrderService            (required)
+      +---> RecommendationService   (optional)
+      '---> PromotionService        (optional)
       |
       v
-Phản hồi trang chủ
+Home Page Response
 ```
 
-Giả sử RecommendationService chậm 8 giây, trong khi phần hồ sơ và đơn hàng chỉ cần 200 ms. Nếu gateway chờ mọi nhánh hoặc tự retry không giới hạn, người dùng có thể mất cả trang chủ vì một tính năng gợi ý không thiết yếu.
+Suppose `RecommendationService` takes 8 seconds while profile and orders take 200 ms. If the gateway waits on every branch or retries endlessly, users lose the entire home page because of a non-essential recommendations widget.
 
-Ngược lại, nếu gateway cắt timeout quá ngắn hoặc thay mọi dữ liệu lỗi bằng giá trị mặc định, nó có thể hiển thị **số dư sai, trạng thái thanh toán sai hoặc quyền truy cập sai**. Một hệ thống phản hồi nhanh nhưng sai nghiệp vụ không phải một hệ thống đáng tin cậy.
+Conversely, if the gateway cuts timeouts too aggressively or replaces every failed lookup with default values, it could display **wrong balances, wrong payment statuses, or wrong access permissions**. A fast system that returns business falsehoods is not reliable.
 
-Bài toán có hai mục tiêu gắn chặt với nhau:
+The problem has two tightly coupled goals:
 
-1. **Quản lý thời gian chờ có chủ đích:** mỗi request và mỗi nhánh có ngân sách thời gian hữu hạn; chờ đúng phần cần chờ, hủy hoặc dừng phát sinh công việc khi deadline không còn.
-2. **Suy giảm tính năng có kiểm soát (graceful degradation):** khi dependency lỗi, giữ lại những chức năng vẫn có thể cung cấp **đúng nghĩa, an toàn và minh bạch**, thay vì để một nhánh tùy chọn làm sập toàn bộ hành trình.
+1. **Intentional timeout management:** each request and branch operates under a finite time budget; wait only for what is needed, and cancel or halt new work once the deadline expires.
+2. **Controlled graceful degradation:** when a dependency fails, preserve capabilities that remain **semantically valid, safe, and transparent**, instead of letting an optional branch crash the whole user journey.
 
-Nguyên tắc cốt lõi:
+Core principle:
 
-> Lớp biên phải bảo vệ **ngân sách thời gian, tài nguyên và hợp đồng phản hồi**. Fallback chỉ hợp lệ khi dữ liệu thay thế có ý nghĩa nghiệp vụ và được phép sử dụng.
+> The edge must protect **time budgets, resources, and response contracts**. Fallbacks are valid only when replacement data is semantically meaningful and authorized.
 
-## 2. API Gateway, BFF và backend: ai chịu trách nhiệm điều gì?
+## 2. API Gateway, BFF, and Backend: Who Is Responsible for What?
 
-Không phải mọi cơ chế phục hồi đều nên đặt ở gateway.
+Not every resilience mechanism belongs in the gateway.
 
-| Thành phần | Trách nhiệm phù hợp | Điều không nên làm |
+| Component | Appropriate Responsibilities | What It Should Not Do |
 | --- | --- | --- |
-| API Gateway / ingress | Routing, connection timeout, giới hạn tải, xác thực ban đầu, deadline, lỗi proxy, telemetry, có thể cache theo policy | Tự suy đoán trạng thái nghiệp vụ hoặc quyết định thanh toán |
-| BFF / API composition | Tổng hợp dữ liệu cho một giao diện; phân loại required/optional; tạo partial response theo contract | Sao chép toàn bộ quy tắc domain của mọi service |
-| Backend service | Bảo vệ invariant, validation nghiệp vụ, idempotency, transaction, quyết định authoritative | Phụ thuộc gateway để bảo đảm dữ liệu đúng |
-| Client | Đặt timeout tổng cho trải nghiệm, hiển thị trạng thái tải/lỗi, retry hành vi an toàn, cho phép làm mới | Diễn giải timeout là “thao tác chắc chắn chưa thực hiện” |
-| Hạ tầng network/proxy | Kết nối, service discovery, balancing, transport retry trong phạm vi an toàn | Bảo đảm tác dụng phụ nghiệp vụ đúng một lần |
+| API Gateway / ingress | Routing, connection timeouts, load limits, initial auth, deadlines, proxy errors, telemetry, policy-driven caching | Guess business states or decide payment outcomes |
+| BFF / API composition | Aggregating UI data; classifying required/optional branches; building partial responses per contract | Duplicate every domain service's business rules |
+| Backend service | Protecting invariants, business validation, idempotency, transactions, authoritative decisions | Rely on the gateway to ensure data correctness |
+| Client | Setting overall UX timeouts, rendering loading/error states, safe retries, offering refresh actions | Interpret a timeout as "the operation definitely never ran" |
+| Network / proxy infra | Connections, service discovery, balancing, transport retries within safe bounds | Guarantee exactly-once business side effects |
 
-Ví dụ, gateway có thể biết **PaymentService không phản hồi trong deadline**. Nó không nên kết luận “thanh toán thất bại” hoặc “thanh toán thành công”; đó là **trạng thái chưa xác định** nếu request có thể đã tới Payment và được thực hiện.
+For example, the gateway may observe that **`PaymentService` did not respond within the deadline**. It must not conclude "payment failed" or "payment succeeded"; that is an **undetermined state** if the request might have reached Payment and executed.
 
-Ngược lại, BFF có thể quyết định một widget gợi ý sản phẩm là optional và trả trang chủ không có widget đó, vì hợp đồng giao diện đã định nghĩa cách hiển thị thông tin thiếu.
+By contrast, a BFF may decide a product recommendations widget is optional and render the home page without it, because the UI contract explicitly defines how missing widgets appear.
 
-Phân tách trách nhiệm giúp fallback đúng chỗ và tránh tạo một gateway vừa phức tạp, vừa khó phát hành độc lập.
+Separating responsibilities puts fallbacks in the right layer and prevents building a gateway that is both fragile and hard to release independently.
 
-## 3. Năm khái niệm thời gian dễ nhầm lẫn
+## 3. Five Easily Confused Timing Concepts
 
-### 3.1. Connection timeout
+### 3.1. Connection Timeout
 
-Giới hạn thời gian thiết lập kết nối tới downstream, bao gồm những bước do thư viện client định nghĩa. Nó không nhất thiết bao gồm DNS, TLS và toàn bộ request theo cùng một cách ở mọi stack. Cần đọc chính xác nghĩa cấu hình trong HTTP client/proxy đang dùng.
+Limits the time to establish a connection to a downstream, covering steps defined by the client library. It does not necessarily include DNS, TLS, and the entire request identically across all stacks. Read the exact configuration semantics of your HTTP client or proxy.
 
-Khi không mở được kết nối trong thời gian cho phép, request thất bại sớm thay vì chiếm tài nguyên vô hạn.
+When a connection cannot open in time, failing fast prevents tying up resources indefinitely.
 
-### 3.2. Read/response timeout
+### 3.2. Read / Response Timeout
 
-Giới hạn thời gian chờ phản hồi hoặc đọc dữ liệu theo chính sách của transport. Một số proxy dùng **idle timeout giữa các lần nhận byte**, không phải tổng thời gian cả response. Vì thế cấu hình `read_timeout=3s` không nhất thiết bảo đảm cả request kết thúc trong 3 giây.
+Limits waiting for a response or reading data per transport rules. Some proxies implement an **idle timeout between incoming bytes**, not a cap on total response duration. Thus, `read_timeout=3s` does not always guarantee the whole request finishes within 3 seconds.
 
-### 3.3. Request timeout
+### 3.3. Request Timeout
 
-Một giới hạn áp dụng cho một lời gọi cụ thể. Với một số HTTP client, request timeout gồm nhiều pha của lần gọi; với proxy khác cần kết hợp nhiều giá trị. Không nên suy ra tất cả timeout cùng tên có cùng semantics.
+A bound applied to a specific call. In some HTTP clients, request timeout spans multiple phases of the call; in other proxies, multiple timers must be combined. Never assume identically named timeouts share identical semantics across tools.
 
-### 3.4. Deadline end-to-end
+### 3.4. End-to-End Deadline
 
-**Deadline** là thời điểm tuyệt đối mà toàn bộ hành trình cần kết thúc, ví dụ “trước 14:30:05.300 UTC”. Mọi bước downstream phải biết mình còn bao nhiêu thời gian hữu ích.
+A **deadline** is an absolute point in time by which the entire journey must finish, e.g., "before 14:30:05.300 UTC." Every downstream hop must know how much useful time remains.
 
 ```text
 Client deadline: T = 1000 ms
@@ -83,49 +83,49 @@ Client deadline: T = 1000 ms
   BFF orchestration    50 ms
   Downstream calls    650 ms
   Response/transport  120 ms
-  Reserve              100 ms
+  Reserve             100 ms
                      --------
-  Total               1000 ms
+  Total              1000 ms
 ```
 
-Các con số chỉ minh họa **phân bổ ngân sách**. Thời gian thực tế phải đo bằng latency và tải ở từng môi trường.
+These numbers only illustrate **budget allocation**. Actual times must be measured under real latency and load in each environment.
 
-### 3.5. Timeout nghiệp vụ / thời hạn xử lý job
+### 3.5. Business Timeout / Job Processing Limit
 
-Một yêu cầu xuất báo cáo có thể có deadline HTTP 1 giây để **nhận job**, nhưng job được phép chạy nhiều phút. Một giao dịch thanh toán có thể trả PENDING sau timeout HTTP và tiếp tục đối soát với đối tác. Không gắn thời gian sống của nghiệp vụ vào một kết nối mạng ngắn một cách máy móc.
+A report-export request may have a 1-second HTTP deadline to **accept the job**, while the job itself runs for minutes. A payment transaction may return `PENDING` after an HTTP timeout and reconcile asynchronously with a partner. Never mechanically tie a business lifecycle's lifespan to a short network socket timeout.
 
-**Phân biệt:** Timeout của kết nối nói “tôi đã ngừng chờ”, không tự khẳng định “tác vụ đích đã ngừng” hay “transaction chưa commit”.
+**Distinction:** A connection timeout says "I stopped waiting"; it never proves "the target task stopped" or "the transaction did not commit."
 
-## 4. Mô hình ngân sách thời gian: tránh cộng dồn timeout qua nhiều tầng
+## 4. Time Budget Model: Avoiding Stacked Timeouts Across Layers
 
-Giả sử luồng:
+Consider this flow:
 
 ```text
 Client
   | deadline 1200 ms
   v
 Gateway
-  | gọi BFF
+  | calls BFF
   v
 BFF
   |---> OrderService
   '---> PaymentService
 ```
 
-Một cấu hình nguy hiểm:
+A dangerous configuration:
 
-- Gateway chờ BFF 1200 ms.
-- BFF chờ mỗi service 1200 ms.
-- OrderService lại gọi database 1200 ms.
-- Khi timeout, mỗi tầng có thêm nhiều lần retry.
+- Gateway waits 1200 ms on BFF.
+- BFF waits 1200 ms on each service.
+- OrderService queries the database with a 1200 ms timeout.
+- On timeout, every layer adds multiple retries.
 
-Một request của người dùng có thể hết thời gian từ lâu nhưng các nhánh phía dưới vẫn giữ thread, connection và transaction. Số request vô ích tích tụ, gây tail latency cao và quá tải lan truyền.
+A user request may have long expired while downstream branches continue holding threads, connections, and transactions. Useless in-flight work accumulates, inflating tail latency and causing cascading overload.
 
-### 4.1. Deadline giảm dần
+### 4.1. Decreasing Remaining Deadlines
 
-Nếu request bắt đầu tại thời điểm `T0` với ngân sách 1200 ms, deadline cuối là `T0 + 1200 ms`. Khi gateway đã dùng 90 ms, BFF không nên nhận lại toàn bộ 1200 ms; nó chỉ còn tối đa khoảng 1110 ms, trừ buffer cho thời gian truyền và phản hồi.
+If a request starts at `T0` with a 1200 ms budget, the final deadline is `T0 + 1200 ms`. Once the gateway spends 90 ms, the BFF must not receive a fresh 1200 ms; it has at most ~1110 ms left, minus a buffer for network transit and response serialization.
 
-Quy tắc khái niệm:
+Conceptual rule:
 
 ```text
 remaining = endToEndDeadline - now
@@ -139,74 +139,74 @@ if childBudget <= 0:
     failFast("DEADLINE_EXCEEDED")
 ```
 
-Dùng **đồng hồ monotonic** để tính thời gian trôi qua trong một tiến trình khi có thể. Nếu deadline được truyền qua máy khác bằng timestamp tuyệt đối, cần xét clock skew và định dạng/chuẩn thời gian; có thể truyền thời gian còn lại theo quy ước của giao thức. Trong gRPC có khái niệm deadline truyền qua ngữ cảnh; với HTTP có thể dùng header nội bộ riêng, nhưng phải định nghĩa bên nào được quyền đặt và giới hạn giá trị.
+Use a **monotonic clock** to measure elapsed time within a process wherever possible. When propagating absolute deadlines across machines, account for clock skew and standard time formats; alternatively, pass remaining time per protocol conventions. gRPC supports deadline propagation natively; HTTP can use a dedicated internal header, with strict rules on who may set and cap values.
 
-### 4.2. Chừa ngân sách cho response
+### 4.2. Reserve Budget for the Response
 
-Không dành toàn bộ deadline cho downstream. Gateway/BFF còn cần serialization, nén, ghi response, proxying, TLS hoặc network delay. Nếu downstream hoàn tất đúng lúc deadline hết, client vẫn có thể không nhận được trả lời hữu ích.
+Do not allocate 100% of the deadline to downstreams. The gateway/BFF still needs time for serialization, compression, writing the response, proxying, TLS, and network transit. If a downstream finishes right as the deadline expires, the client still misses a useful response.
 
-### 4.3. Timeout phải theo SLO thực tế
+### 4.3. Align Timeouts with Real SLOs
 
-Một downstream có p99 400 ms không có nghĩa đặt timeout 400 ms chắc chắn chỉ mất 1% request: latency phân phối thay đổi theo tải, vùng địa lý và kích thước request. Cần xác định SLO end-to-end, lưu lượng và error budget; đo khi hệ thống khỏe lẫn khi lỗi để chọn ngưỡng.
+A downstream with a 400 ms p99 does not mean a 400 ms timeout drops only 1% of requests: latency distributions shift with load, region, and payload size. Define end-to-end SLOs, traffic profiles, and error budgets, measuring both healthy and degraded behavior to pick thresholds.
 
-Timeout quá **ngắn** tạo false timeout, retry và tải thừa. Timeout quá **dài** tăng số request đang chờ và làm chậm khả năng phục hồi. Không có một con số mặc định đúng cho tất cả endpoint.
+Too **short** a timeout triggers false timeouts, retries, and wasted load. Too **long** a timeout piles up waiting requests and slows recovery. No single default fits every endpoint.
 
-## 5. Timeout tại mỗi tầng phải nhất quán
+## 5. Timeouts Across Layers Must Be Consistent
 
-Ví dụ một hành trình GET /dashboard:
+Example `GET /dashboard` journey:
 
-| Tầng | Chính sách minh họa | Vai trò |
+| Layer | Illustrative Policy | Role |
 | --- | --- | --- |
-| Client | Deadline 1500 ms | Trải nghiệm người dùng |
-| Edge | Tổng xử lý tối đa khoảng 1300 ms | Chừa thời gian nhận/trả qua mạng |
-| BFF | Deadline còn lại từ edge | Điều phối các nhánh |
-| OrderService | Giới hạn riêng 600 ms | Nhánh required |
-| Recommendation | Giới hạn riêng 250 ms | Nhánh optional |
-| DB query | Statement/query timeout phù hợp | Không giữ tài nguyên sau khi request vô ích |
+| Client | 1500 ms deadline | User experience |
+| Edge | Max ~1300 ms processing | Leaves network transit margin |
+| BFF | Remaining deadline from edge | Coordinates branches |
+| OrderService | 600 ms cap | Required branch |
+| Recommendation | 250 ms cap | Optional branch |
+| DB query | Matching statement/query timeout | Stops holding resources after request expires |
 
-Các giá trị không phải khuyến nghị dùng nguyên cho production. Chúng cho thấy sự cần thiết của **một ngân sách chung** và giới hạn cụ thể theo dependency.
+These values are not production defaults. They show the need for **one shared budget** and per-dependency caps.
 
-Nếu gateway timeout ở 500 ms còn BFF tiếp tục gọi backend tới 5 giây, request mà client đã bỏ sẽ tiếp tục tiêu thụ tài nguyên. Ngược lại, nếu gateway cho phép 10 giây nhưng client ngắt sau 1 giây, cần có đường truyền cancellation phù hợp để giảm công việc không còn người nhận.
+If the gateway times out at 500 ms while the BFF keeps calling backends for 5 seconds, abandoned requests keep consuming capacity. Conversely, if the gateway allows 10 seconds while clients disconnect after 1 second, cancellation propagation is needed to halt unneeded work.
 
-### 5.1. Hủy request không đồng nghĩa rollback
+### 5.1. Request Cancellation Does Not Mean Rollback
 
-Ngay cả khi client đóng kết nối và proxy hủy upstream, backend có thể:
+Even when a client closes the socket and a proxy cancels upstream, the backend may have:
 
-- Chưa nhận request.
-- Đã nhận nhưng chưa bắt đầu xử lý.
-- Đang xử lý một transaction.
-- Đã commit và đang gửi response.
-- Đã chuyển công việc sang queue/job.
+- Not yet received the request.
+- Received it without starting work.
+- Currently mid-transaction.
+- Already committed and started writing the response.
+- Enqueued the work onto a job queue.
 
-Vì vậy không thể suy từ `TimeoutException` rằng thao tác chưa xảy ra. Đặc biệt với POST thanh toán, đặt hàng và hoàn tiền, client cần **idempotency key, trạng thái có thể tra cứu và cơ chế đối soát**.
+Therefore, a `TimeoutException` never proves an operation did not run. Especially for payment, order, and refund POSTs, clients need **idempotency keys, queryable status, and reconciliation**.
 
-## 6. Phân loại dependency trước khi thiết kế suy giảm
+## 6. Classify Dependencies Before Designing Degradation
 
-Một phản hồi tổng hợp không phải tập hợp các field có mức quan trọng như nhau.
+An aggregated response is not a flat bag of equally important fields.
 
-| Loại dependency | Ví dụ | Chính sách phù hợp |
+| Dependency Class | Example | Appropriate Policy |
 | --- | --- | --- |
-| Bắt buộc để trả lời đúng | OrderService trong GET /orders/{id} | Nếu unavailable, trả lỗi rõ; không tự dựng đơn hàng giả |
-| Bắt buộc cho quyết định nhạy cảm | Payment/Inventory trong xác nhận hoặc hoàn tiền | Không phê duyệt hành động khi trạng thái chưa biết |
-| Tùy chọn để hiển thị | Gợi ý sản phẩm, banner marketing | Có thể ẩn widget hoặc trả trạng thái unavailable |
-| Có thể dùng cache | Hình ảnh/tên sản phẩm với freshness được chấp nhận | Dùng stale cache có hạn và hiển thị độ mới phù hợp |
-| Có thể xử lý sau | Email, analytics, tạo báo cáo | Trả trạng thái accepted/pending, xử lý qua worker |
-| Có thể dùng dữ liệu dự phòng | Nội dung tĩnh, cấu hình hiển thị đã xác nhận | Dùng bản dự phòng nếu chính sách cho phép |
-| Không được fallback sang trạng thái an toàn giả | Quyền truy cập, số dư, kết quả thu tiền | Fail closed hoặc trạng thái UNKNOWN theo contract |
+| Required for correctness | `OrderService` in `GET /orders/{id}` | If unavailable, return a clear error; never fabricate an order |
+| Required for sensitive decisions | Payment/Inventory during confirmation or refund | Never approve actions while status is unknown |
+| Optional for display | Product recommendations, marketing banners | Hide widget or mark section unavailable |
+| Cacheable | Product titles/images with acceptable freshness | Serve bounded stale cache and disclose freshness |
+| Deferrable | Emails, analytics, report generation | Return accepted/pending status; process via worker |
+| Static fallback eligible | Static content, verified display config | Use fallback copy if policy allows |
+| Never degrade to false safety | Access permissions, balances, payment capture | Fail closed or return `UNKNOWN` per contract |
 
-Phân loại này phải gắn với **use case**, không chỉ tên service. Payment có thể optional trên trang tổng quan để xem lịch sử, nhưng là required trong hành động giải ngân. Một cache trạng thái đơn hàng có thể đủ cho màn hình đọc, nhưng không đủ để quyết định hủy đơn nếu trạng thái đã thay đổi.
+Classification must tie to the **use case**, not merely the service name. Payment may be optional on an order overview page, yet strictly required when releasing funds. A cached order status may suffice for a read screen, yet be unsafe for deciding a cancellation if state changed.
 
-**Chỉ suy giảm nếu có thể giữ đúng ngữ nghĩa.** Nếu không, trả lỗi hoặc trạng thái chưa chắc chắn là hành vi chính xác hơn.
+**Degrade only when semantics remain accurate.** Otherwise, returning a clear error or undetermined status is the right behavior.
 
-## 7. Partial response: giữ phần có giá trị mà không nói dối
+## 7. Partial Responses: Keep Useful Data Without Lying
 
-Một BFF lấy dữ liệu trang chủ từ Profile, Orders và Recommendations. Nếu Recommendations timeout, phản hồi có thể là:
+A BFF fetches home page data from Profile, Orders, and Recommendations. If Recommendations times out, the response can be:
 
 ```json
 {
   "profile": {
     "id": "cust-42",
-    "displayName": "Khách hàng"
+    "displayName": "Customer"
   },
   "recentOrders": [
     { "orderId": "ord-91", "status": "CONFIRMED" }
@@ -221,46 +221,46 @@ Một BFF lấy dữ liệu trang chủ từ Profile, Orders và Recommendations
 }
 ```
 
-Điều kiện: hợp đồng endpoint **đã cho phép** `recommendations` có thể thiếu. `items: []` ở đây phải được hiểu cùng `status: UNAVAILABLE`; nếu chỉ trả mảng rỗng, client có thể hiểu sai là “không có đề xuất nào” thay vì “không lấy được dữ liệu”.
+Condition: the endpoint contract **explicitly permits** `recommendations` to be missing. `items: []` must be read alongside `status: UNAVAILABLE`; returning an empty array alone could mislead clients into displaying "No recommendations available" instead of "Unable to load recommendations."
 
-Một số phương án biểu diễn:
+Representation options:
 
-- Mỗi section có `status` và `data`.
-- Danh sách `degradedComponents` ở cấp response.
-- Trường `partial: true` và mô tả loại thành phần còn thiếu.
-- Header hoặc metadata nội bộ báo nguồn cache và mức độ mới.
+- Each section carries `status` and `data`.
+- Top-level `degradedComponents` list.
+- `partial: true` flag plus missing component descriptors.
+- Headers or internal metadata indicating cache origin and freshness.
 
-Lựa chọn nào cũng cần **schema và semantic thống nhất**; không nên cho từng endpoint tự đặt tên tùy hứng.
+Whichever option is chosen needs **consistent schemas and semantics**; never let individual endpoints invent ad-hoc field names.
 
-### 7.1. Chọn HTTP status code cho partial response
+### 7.1. Choosing an HTTP Status Code for Partial Responses
 
-Không có một status code HTTP chung bắt buộc cho mọi trường hợp “một phần dữ liệu tổng hợp”. Nếu endpoint vốn có hợp đồng trả thông tin optional, **200 OK kèm metadata partial** có thể hợp lý, vì response vẫn đáp ứng hợp đồng.
+No single universal HTTP status applies to every "partially aggregated" payload. When an endpoint contract explicitly allows optional sections, **`200 OK` with partial metadata** makes sense because the contract was fulfilled.
 
-Không mặc định dùng **206 Partial Content** để diễn tả thiếu một widget: 206 chủ yếu gắn với cơ chế range request của HTTP. **207 Multi-Status** thuộc hệ sinh thái WebDAV và cũng không phải lựa chọn mặc định cho BFF. Nếu phần thiếu là bắt buộc khiến endpoint không còn đáp ứng yêu cầu, cần trả mã lỗi thích hợp.
+Do not default to **`206 Partial Content`** for a missing widget: 206 is tied to HTTP byte-range requests. **`207 Multi-Status`** belongs to WebDAV and is not a standard BFF default either. If a missing branch was required and breaks the contract, return an appropriate error status.
 
-### 7.2. Không trả partial ở các endpoint giao dịch quan trọng một cách vô điều kiện
+### 7.2. Never Return Partial Success Unconditionally on Critical Transactional Endpoints
 
-Nếu endpoint có nghĩa “xác nhận khả năng giao hàng và thu tiền”, thiếu kết quả Payment hoặc Inventory có thể khiến kết quả **không đủ điều kiện xác nhận**. Không trả `200 { "confirmed": true, "payment": null }` để tránh lỗi UI. Tách hành động sang trạng thái PENDING hoặc từ chối với lý do có thể kiểm soát theo thiết kế nghiệp vụ.
+If an endpoint means "confirm stock availability and payment capture," missing Payment or Inventory leaves the action **unqualified for confirmation**. Never return `200 { "confirmed": true, "payment": null }` just to satisfy the UI. Transition to `PENDING` or fail with a controlled reason per business design.
 
-## 8. Fallback: lựa chọn theo mức độ tin cậy của dữ liệu
+## 8. Fallbacks: Selecting by Data Trustworthiness
 
-Fallback là hành vi dự phòng khi đường gọi chính không thể hoàn tất trong chính sách.
+A fallback is a contingency behavior when the primary path cannot complete within policy.
 
-| Fallback | Ví dụ | Điều kiện |
+| Fallback | Example | Preconditions |
 | --- | --- | --- |
-| Bỏ tính năng tùy chọn | Không hiển thị gợi ý sản phẩm | UI biết section unavailable |
-| Trả cache | Hiển thị thông tin sản phẩm đã cache | Có TTL, staleness và quyền truy cập phù hợp |
-| Dùng bản sao đọc | Đọc projection của Orders | Độ trễ cập nhật được công bố; không dùng cho invariant mạnh |
-| Dùng cấu hình dự phòng | Bộ banner hoặc thông điệp tĩnh cuối cùng hợp lệ | Dữ liệu đã xác minh và không ảnh hưởng bảo mật |
-| Hàng đợi công việc | Tiếp nhận yêu cầu export và trả job ID | Job được ghi nhận bền vững, có trạng thái tra cứu |
-| Chuyển vùng | Gửi sang region khác đã được chuẩn bị | Dữ liệu, quyền, quota và failover được kiểm chứng |
-| Trả lỗi có cấu trúc | 503/504 hoặc lỗi domain hợp lệ | Không có kết quả thay thế đúng nghĩa |
+| Drop optional feature | Hide product recommendations | UI understands section is unavailable |
+| Serve cache | Show cached product info | Valid TTL, staleness, and access checks |
+| Read replica / projection | Read Orders projection | Published lag; never used for strict invariants |
+| Static fallback config | Last verified banners or static copy | Validated data with no security impact |
+| Work queue | Accept export request and return job ID | Durably persisted job with status polling |
+| Region failover | Route to prepared standby region | Verified data, permissions, quotas, and failover |
+| Structured error | 503/504 or valid domain error | No semantically valid substitute exists |
 
-Một cache `stale-if-error` có thể hợp lý cho dữ liệu công khai như mô tả sản phẩm. Nó có thể không chấp nhận được cho giá thanh toán cuối cùng, số lượng hàng có thể giữ hoặc trạng thái quyền truy cập.
+A `stale-if-error` cache fits public catalog descriptions well. It is unacceptable for final checkout prices, reservable inventory counts, or authorization permissions.
 
-### 8.1. Stale data không đồng nghĩa dữ liệu sai trong mọi ngữ cảnh
+### 8.1. Stale Data Does Not Equal Wrong Data in Every Context
 
-Một màn hình đọc lịch sử giao dịch có thể chấp nhận projection trễ vài giây nếu được trình bày rõ; một API đặt lệnh chuyển tiền thì không. Có thể cung cấp:
+A transaction history view might accept a few seconds of projection lag if clearly labeled; a funds-transfer API does not. You can expose:
 
 ```json
 {
@@ -273,93 +273,93 @@ Một màn hình đọc lịch sử giao dịch có thể chấp nhận projecti
 }
 ```
 
-**Đây là ví dụ giao diện hiển thị**, không phải khuyến nghị dùng số dư cũ để phê duyệt chuyển tiền. Đặc biệt cần bảo vệ cache key theo tenant/user, kiểm tra authorization và tránh trộn dữ liệu của những người dùng khác nhau.
+**This is a display-only example**, not advice to approve transfers from stale balances. Always isolate cache keys by tenant/user, enforce authorization, and prevent cross-user data leaks.
 
-### 8.2. Fallback không được phát minh dữ liệu
+### 8.2. Fallbacks Must Never Fabricate Data
 
-Một kiểu lỗi nguy hiểm:
+A dangerous bug:
 
 ```java
 try {
     return paymentClient.getStatus(paymentId);
 } catch (TimeoutException ex) {
-    return PaymentStatus.PAID; // SAI: Không biết kết quả.
+    return PaymentStatus.PAID; // WRONG: Outcome is unknown.
 }
 ```
 
-Khi chưa có bằng chứng Payment đã thu tiền, fallback đúng có thể là trạng thái `UNKNOWN`, một lỗi có mã rõ ràng hoặc cơ chế hỏi lại nguồn authoritative. Việc “cho UI xanh” không thể quan trọng hơn tính đúng đắn của giao dịch.
+Without proof Payment captured funds, a sound fallback is `UNKNOWN`, an explicit error code, or polling the authoritative source. Keeping the UI "green" never outweighs transactional correctness.
 
-## 9. Một gateway nên trả lỗi HTTP nào?
+## 9. Which HTTP Error Should a Gateway Return?
 
-Trong thực tế phải xem điểm lỗi, hợp đồng, loại gateway và phương pháp proxying. Một bảng hướng dẫn thường gặp:
+In practice, examine the failure point, contract, gateway type, and proxying mode. Common guidelines:
 
-| Tình huống | Mã thường được cân nhắc | Lưu ý |
+| Situation | Typical Status to Consider | Notes |
 | --- | --- | --- |
-| Client vượt rate limit do policy | **429 Too Many Requests** | Có thể kèm Retry-After khi phù hợp |
-| Gateway không thể phục vụ do quá tải hoặc dependency unavailable | **503 Service Unavailable** | Có thể là tình trạng tạm thời, không bảo đảm sẽ tự phục hồi ngay |
-| Gateway chờ upstream quá deadline | **504 Gateway Timeout** | Gateway/proxy đóng vai trò trung gian và không nhận response kịp |
-| Gateway nhận response không hợp lệ hoặc lỗi giao tiếp từ upstream | **502 Bad Gateway** | Phụ thuộc trường hợp; không dùng cho mọi lỗi nghiệp vụ |
-| Client không được xác thực | **401 Unauthorized** theo HTTP semantics | Không được fallback vượt qua auth |
-| Client đã xác thực nhưng không có quyền | **403 Forbidden** | Không biến thành 200 hoặc dùng cache của người khác |
-| Client yêu cầu resource không có | **404 Not Found** | Tùy chính sách bảo vệ thông tin |
-| Trạng thái nghiệp vụ xung đột | **409 Conflict** ở nơi phù hợp | Không nên coi mọi 409 là lỗi mạng có thể retry |
-| Công việc được ghi nhận để xử lý sau | **202 Accepted** | Không có nghĩa đã hoàn tất |
+| Client exceeds policy rate limit | **429 Too Many Requests** | May include `Retry-After` when useful |
+| Gateway cannot serve due to overload or dependency outage | **503 Service Unavailable** | Temporary condition; immediate recovery not guaranteed |
+| Gateway exceeds deadline waiting for upstream | **504 Gateway Timeout** | Gateway/proxy intermediary did not receive response in time |
+| Gateway receives invalid response or comm error from upstream | **502 Bad Gateway** | Context-dependent; not for business rejections |
+| Client unauthenticated | **401 Unauthorized** per HTTP semantics | Never fall back past auth |
+| Client authenticated but unauthorized | **403 Forbidden** | Never flip to 200 or serve someone else's cache |
+| Client requests missing resource | **404 Not Found** | Subject to information-disclosure policy |
+| Conflicting business state | **409 Conflict** where appropriate | Do not treat every 409 as a retryable network glitch |
+| Work accepted for async processing | **202 Accepted** | Does not mean completed |
 
-Những mã này không hoàn toàn thay thế **error code ở mức ứng dụng**, ví dụ `UPSTREAM_TIMEOUT`, `DEPENDENCY_UNAVAILABLE`, `REQUEST_DEADLINE_EXCEEDED` hoặc `PAYMENT_RESULT_UNKNOWN`.
+Status codes do not replace **application-level error codes**, such as `UPSTREAM_TIMEOUT`, `DEPENDENCY_UNAVAILABLE`, `REQUEST_DEADLINE_EXCEEDED`, or `PAYMENT_RESULT_UNKNOWN`.
 
-Có một số gateway/log sử dụng mã **499** để diễn tả client đóng kết nối, nhưng 499 không phải HTTP status chuẩn để server tùy tiện trả như một hợp đồng phổ quát. Phải phân biệt metadata quan sát nội bộ với response thật sự mà client nhận.
+Some gateways/logs record **`499`** when a client closes the connection early, but 499 is not a standard HTTP status for servers to emit as a public contract. Separate internal observability codes from actual client-facing responses.
 
-### 9.1. Mẫu lỗi chuẩn hóa
+### 9.1. Standardized Error Sample
 
 ```json
 {
   "type": "https://api.example.test/problems/upstream-timeout",
-  "title": "Dịch vụ tạm thời không phản hồi",
+  "title": "Service temporarily unresponsive",
   "status": 504,
-  "detail": "Không thể hoàn tất yêu cầu trong thời gian cho phép.",
+  "detail": "Unable to complete the request within the allowed time.",
   "code": "UPSTREAM_TIMEOUT",
   "requestId": "req-1828",
   "retryable": true
 }
 ```
 
-Ví dụ trên theo ý tưởng **Problem Details for HTTP APIs**; các trường mở rộng như `code`, `requestId`, `retryable` cần được định nghĩa trong contract. `retryable: true` không cho phép tự retry vô hạn hay gửi lại một thao tác có side effect không idempotent. Có thể chỉ trả retryable với những thao tác được thiết kế an toàn.
+This follows **Problem Details for HTTP APIs**; extensions like `code`, `requestId`, and `retryable` must be defined in the contract. `retryable: true` does not authorize infinite retries or replaying non-idempotent side effects—ideally only expose `retryable` for safely designed operations.
 
-Với một endpoint thanh toán, nếu kết quả đang **UNKNOWN** thì cần dẫn client sang truy vấn trạng thái theo ID/idempotency key, không chỉ hiển thị thông báo “thử thanh toán lại”.
+For payment endpoints, an **`UNKNOWN`** outcome should guide clients to poll status by ID/idempotency key rather than prompting "try paying again."
 
-## 10. Circuit breaker: thất bại sớm khi downstream đang không khỏe
+## 10. Circuit Breakers: Fail Fast When Downstreams Are Unhealthy
 
-**Circuit breaker** quan sát các lời gọi tới dependency và hạn chế gọi khi tỷ lệ lỗi hoặc độ trễ vượt ngưỡng theo chính sách.
+A **circuit breaker** monitors downstream calls and throttles new calls when error rates or slow-call ratios cross policy thresholds.
 
 ```text
-                lỗi/slow calls vượt ngưỡng
+                errors / slow calls exceed threshold
     CLOSED --------------------------------> OPEN
       ^                                       |
-      |                                       | hết thời gian chờ
+      |                                       | wait interval elapses
       |                                       v
       '------------- HALF_OPEN <------------'
-               thử số lời gọi có giới hạn
+               test limited probe calls
 ```
 
-- **CLOSED:** cho phép lời gọi bình thường; ghi nhận lỗi/độ trễ.
-- **OPEN:** từ chối nhanh các lời gọi mới, tránh tạo thêm tải vào dependency đã được đánh giá không khỏe.
-- **HALF_OPEN:** cho phép lượng nhỏ request thử; nếu phục hồi thì đóng, nếu vẫn lỗi thì lại mở theo policy.
+- **CLOSED:** permits normal traffic while tracking failures/latency.
+- **OPEN:** fails fast on new calls, relieving load on an unhealthy dependency.
+- **HALF_OPEN:** admits a small probe set; closes on recovery, re-opens on failure per policy.
 
-Circuit breaker **không phải** là cơ chế kiểm soát thời gian của từng request. Một request có thể bị treo ngay cả khi breaker còn CLOSED nếu transport không có timeout hữu hạn. Ngược lại, breaker OPEN cần chính sách fallback hoặc error đúng hợp đồng.
+A circuit breaker is **not** a per-request timer. A call can hang even while the breaker is `CLOSED` if transport timeouts are absent. Conversely, an `OPEN` breaker needs a contract-compliant fallback or error response.
 
-### 10.1. Đặt breaker theo dependency và loại operation
+### 10.1. Scope Breakers by Dependency and Operation Type
 
-Nếu gateway có Catalog, Payment và Recommendation, không nên dùng một breaker chung tới mức lỗi Recommendation làm khóa Payment. Tách theo downstream, thậm chí theo operation quan trọng khi đủ căn cứ.
+If a gateway fronts Catalog, Payment, and Recommendation, never share one breaker such that Recommendation errors block Payment. Isolate breakers per downstream, and even per critical operation when warranted.
 
-Không nên cấu hình breaker chỉ đếm mọi mã 4xx như lỗi dependency: một 400 do client gửi request sai không có nghĩa service đang không khỏe. Phải phân loại lỗi có thể phục hồi, lỗi business và lỗi cấu hình.
+Do not count all 4xx responses as dependency failures: a client-caused 400 does not mean the service is unhealthy. Separate transient/recoverable faults from client business errors and misconfigurations.
 
-### 10.2. Tránh dao động khi nhiều instance cùng thử phục hồi
+### 10.2. Avoid Thundering Probes Across Multiple Instances
 
-Nếu hàng chục gateway cùng HALF_OPEN một thời điểm, request thử có thể lại làm quá tải upstream. Các biện pháp như giới hạn probe, jitter và rate limit giúp giảm đồng bộ hóa khởi động lại. Nên quan sát số circuit đang OPEN/HALF_OPEN, không chỉ tỷ lệ request thành công.
+If dozens of gateway instances enter `HALF_OPEN` simultaneously, probe traffic can re-overload the upstream. Probe caps, jitter, and rate limits dampen restart synchronization. Monitor how many circuits are `OPEN`/`HALF_OPEN`, not only request success rates.
 
-## 11. Bulkhead: không để một nhánh chiếm hết tài nguyên
+## 11. Bulkheads: Keep One Branch from Consuming All Resources
 
-**Bulkhead** cô lập tài nguyên giữa các nhóm lời gọi. Ví dụ một BFF sử dụng chung executor có 20 worker. Nếu 20 request tới Recommendation chậm chiếm toàn bộ worker, ngay cả OrderService khỏe cũng không được gọi. Một bulkhead theo dependency giúp giới hạn số tác vụ in-flight.
+A **bulkhead** isolates resource pools across call groups. Suppose a BFF shares a 20-worker executor. If 20 slow Recommendation requests occupy every worker, even a healthy `OrderService` cannot be called. Per-dependency bulkheads cap in-flight concurrency.
 
 ```text
 BFF / Gateway
@@ -369,74 +369,74 @@ BFF / Gateway
   '--> Recommendations: max 10 in-flight
 ```
 
-Các số minh họa, không phải cấu hình mặc định. Giới hạn có thể là semaphore, executor hữu hạn, connection pool hoặc queue bounded tùy stack. **Rate limit** (request trên một khoảng thời gian) khác **concurrency limit** (request đang hoạt động). Cần dùng đúng công cụ cho vấn đề đang gặp.
+Numbers are illustrative, not defaults. Isolation mechanisms include semaphores, bounded executors, connection pools, or bounded queues depending on the stack. **Rate limits** (requests per interval) differ from **concurrency limits** (active in-flight calls)—pick the right tool for the bottleneck.
 
-### 11.1. Quá tải cần phản hồi rõ, không xếp hàng vô hạn
+### 11.1. Reject Clearly Under Overload Instead of Queuing Indefinitely
 
-Nếu queue nội bộ vô hạn, gateway có thể nhận request với tốc độ cao hơn tốc độ xử lý trong thời gian dài, tăng memory, queue wait và timeout. Khi sát giới hạn, nên có admission control, queue hữu hạn và từ chối có mã/metrics rõ ràng thay vì nhận mọi việc rồi để hết deadline.
+With unbounded internal queues, a gateway keeps accepting requests faster than it drains them, inflating memory, queue wait times, and timeouts. Near capacity, enforce admission control, bounded queues, and explicit rejections/metrics instead of accepting everything only to time out.
 
-### 11.2. Tính giới hạn trên toàn cụm
+### 11.2. Compute Limits Cluster-Wide
 
-Semaphore 20 permits **trên mỗi replica** không tương đương 20 permits toàn hệ thống. Với 8 gateway replicas, tổng mức đồng thời tới cùng downstream có thể cao hơn rất nhiều. Cần phối hợp quota của upstream, autoscaling, connection pools và số replica.
+A 20-permit semaphore **per replica** does not equal 20 permits system-wide. Across 8 gateway replicas, total concurrency hitting a downstream can be much higher. Coordinate upstream quotas, autoscaling, connection pools, and replica counts.
 
-## 12. Retry: chỉ hữu ích khi có ngân sách và có lý do
+## 12. Retries: Useful Only with Budgets and Clear Justification
 
-Retry giúp vượt qua một số lỗi tạm thời: kết nối vừa reset, một backend vừa rút khỏi load balancer, lỗi 503 nhất thời. Nhưng retry cũng **khuếch đại lưu lượng**.
+Retries smooth transient hiccups: reset connections, a pod draining from a load balancer, or brief 503s. Yet retries also **amplify traffic**.
 
-Giả sử có ba tầng gateway → BFF → service client, mỗi tầng thử tối đa ba lần (1 lần đầu + 2 retry). Ở kịch bản xấu nhất, một yêu cầu ban đầu có thể nhân lên tới (3 	imes 3 	imes 3 = 27) lần thử ở downstream cuối nếu mọi tầng lồng retry tương ứng. Điều này có thể làm dependency đang quá tải trở nên tồi tệ hơn.
+Suppose three layers—gateway → BFF → service client—each try up to three times (1 initial + 2 retries). In the worst case, one initial request can multiply into (3 × 3 × 3 = 27) attempts hitting the final downstream if every tier nests retries. This can push an overloaded dependency deeper into failure.
 
-### 12.1. Quy tắc retry có kiểm soát
+### 12.1. Controlled Retry Rules
 
-1. Chọn **một tầng chịu trách nhiệm retry chính** cho một thao tác, tránh retry chồng tầng.
-2. Chỉ retry lỗi được phân loại là tạm thời và có thể hồi phục.
-3. Giới hạn số lần, backoff theo hàm tăng và jitter.
-4. Tôn trọng deadline end-to-end; nếu hết ngân sách thì không retry.
-5. Dùng **retry budget** để giới hạn tỷ lệ lưu lượng do retry tạo ra.
-6. Kiểm tra idempotency trước khi retry request có side effect.
-7. Theo dõi attempt count, reason và outcome, thay vì chỉ xem request thành công sau retry.
+1. Designate **one primary retry owner** for an operation to avoid nested retries.
+2. Retry only failures classified as transient and recoverable.
+3. Cap attempt counts and use exponential backoff with jitter.
+4. Respect end-to-end deadlines; never retry once time budget is gone.
+5. Enforce a **retry budget** bounding the ratio of retry traffic.
+6. Verify idempotency before retrying operations with side effects.
+7. Track attempt counts, reasons, and outcomes—not only eventual success rates.
 
-### 12.2. Không retry thao tác nhạy cảm một cách mù quáng
+### 12.2. Never Retry Sensitive Operations Blindly
 
 ```text
 Client --> Gateway --> PaymentService
                     |
-                    | xử lý thành công, đã commit
+                    | processed, committed
                     |
-           response bị mất / timeout
+           response lost / timeout
                     |
                     v
-                Client thấy lỗi
+                Client sees error
 ```
 
-Nếu gateway tự retry POST thanh toán với một transaction ID mới, có thể thu tiền hai lần. Một thiết kế an toàn hơn dùng **idempotency key ổn định**, PaymentService lưu trạng thái theo khóa đó và cung cấp API tra cứu kết quả khi response chưa rõ.
+If the gateway retries a payment POST with a fresh transaction ID, customers can be double-charged. A safer design passes a **stable idempotency key**, has `PaymentService` persist outcomes by key, and offers a status lookup API when responses are lost.
 
-Ngay cả với phương thức HTTP thường được coi là idempotent, cần xác minh implementation và proxy logic có thực sự bảo toàn semantics. Retry không tự làm operation trở thành idempotent.
+Even for HTTP methods conventionally labeled idempotent, verify that actual implementations and proxies preserve idempotency. Retrying does not make an unsafe operation idempotent.
 
-### 12.3. Hedged requests không phải mặc định
+### 12.3. Hedged Requests Are Not a Default
 
-Gửi lời gọi đồng thời tới nhiều replica để lấy response đầu tiên (hedging) có thể giảm tail latency cho một số truy vấn chỉ đọc. Tuy nhiên nó làm tăng tải, có thể tạo side effect trùng và gây bất lợi khi downstream đã quá tải. Không nên áp dụng toàn cục tại gateway mà không đo kết quả, giới hạn số bản sao và phân loại operation rõ ràng.
+Issuing duplicate concurrent calls to multiple replicas and taking the first response (hedging) can cut tail latency on safe reads. However, it raises load, risks duplicate side effects, and worsens saturation during overloads. Never enable hedging globally at a gateway without measurements, replica caps, and strict operation filtering.
 
-## 13. Fallback ở lớp biên khác với fallback trong domain
+## 13. Edge Fallbacks vs. Domain Fallbacks
 
-Một API Gateway có thể biết endpoint đang không reachable, nhưng chỉ domain owner mới định nghĩa được:
+An API Gateway knows an endpoint is unreachable, but only the domain owner can decide:
 
-- Tồn kho “không rõ” có cho phép tiếp tục đặt hàng hay không?
-- Payment PENDING có thể cho khách rời màn hình không?
-- Một chương trình ưu đãi đã hết hạn có được dùng cache stale không?
-- Khi xác thực thất bại vì identity provider unavailable, có được dùng phiên đăng nhập hiện hữu không, và trong phạm vi nào?
+- Should checkout proceed when inventory status is "unknown"?
+- Can a user leave checkout while Payment is `PENDING`?
+- Can an expired promotion use stale cache?
+- When authentication fails because the identity provider is down, may existing sessions continue, and within what bounds?
 
-### 13.1. Fail-open và fail-closed
+### 13.1. Fail-Open vs. Fail-Closed
 
-- **Fail-open:** khi một kiểm soát gặp lỗi, cho phép hành vi tiếp tục. Chỉ phù hợp nếu đã đánh giá và được chấp thuận cho một số thành phần không nhạy cảm.
-- **Fail-closed:** khi không thể xác minh điều kiện bảo mật/cho phép, không cấp quyền dựa trên suy đoán.
+- **Fail-open:** when a control fails, permit the action to proceed. Acceptable only when explicitly assessed and approved for non-sensitive components.
+- **Fail-closed:** when security or authorization checks cannot be verified, deny access rather than guessing.
 
-Không tự động “fail-open cho tính sẵn sàng cao” với authentication, authorization, chống gian lận hoặc quyết định chuyển tiền. Những trường hợp đó phải ưu tiên bảo vệ tài sản và dữ liệu, có chính sách rủi ro do chủ domain/security quyết định.
+Never automatically "fail-open for high availability" on authentication, authorization, fraud checks, or fund transfers. Those paths must prioritize protecting assets and data under risk policies set by domain and security owners.
 
-Ví dụ banner quảng cáo lỗi có thể bỏ qua. Dịch vụ kiểm tra quyền xem hồ sơ khách khác lỗi thì không được trả hồ sơ từ cache không kiểm tra quyền.
+For instance, a failing ad banner can be skipped. A failing permission check for viewing another customer's profile must never fall back to an unchecked cache.
 
-## 14. API composition: song song nhưng giới hạn số nhánh
+## 14. API Composition: Parallelize, Yet Bound Branch Count
 
-Một BFF có thể bắt đầu các lời gọi độc lập cùng lúc để giảm thời gian, nhưng phải quản lý deadline và concurrency:
+A BFF can fire independent calls concurrently to save time, while enforcing deadlines and concurrency limits:
 
 ```text
                        +--> Profile (required, 300 ms)
@@ -445,38 +445,38 @@ Client --> Gateway ---> +--> Orders  (required, 500 ms) ---> Combine
                        '--> Recs    (optional, 220 ms)
 ```
 
-Nếu lấy lần lượt Profile 150 ms, Orders 280 ms, Promo 100 ms, Recs 210 ms thì tổng thời gian gần 740 ms, chưa tính overhead. Nếu các nhánh độc lập và được phát đồng thời, độ trễ lý tưởng gần nhánh chậm nhất là 280 ms cộng overhead. Nhưng như vậy lượng outbound in-flight cao hơn, nên cần giới hạn theo request và theo dependency.
+Sequential calls of 150 ms + 280 ms + 100 ms + 210 ms total ~740 ms before overhead. If independent and run in parallel, ideal latency tracks the slowest branch (~280 ms) plus overhead. However, concurrent outbound in-flight volume increases, requiring per-request and per-dependency bounds.
 
-### 14.1. Tránh `allOf` cho mọi nhánh với cùng mức bắt buộc
+### 14.1. Avoid `allOf` Treating Every Branch as Equally Critical
 
-Nếu một phần optional timeout, không nên tự động hủy toàn bộ response nếu còn phần required đủ dữ liệu. Ngược lại, không nên coi một lời gọi required bị lỗi là optional chỉ để trả 200.
+If an optional branch times out, do not abort the entire response when required branches succeeded. Conversely, never downgrade a failed required call to optional just to return 200.
 
-Một kế hoạch:
+A structured plan:
 
-1. Xác định các nhánh bắt buộc từ contract trước.
-2. Xác định deadline và budget riêng từng nhánh.
-3. Phát song song trong giới hạn concurrency.
-4. Khi nhánh optional lỗi, ghi nhận lý do và xây partial response.
-5. Khi nhánh required lỗi, quyết định fail-fast hoặc trạng thái nghiệp vụ chưa rõ.
-6. Hủy hoặc ngừng phát công việc vô ích khi deadline hết, trong phạm vi client/transport hỗ trợ.
-7. Ghi telemetry cho từng nhánh và tình trạng partial.
+1. Identify required branches from the contract upfront.
+2. Assign deadlines and per-branch budgets.
+3. Dispatch in parallel within concurrency caps.
+4. On optional failure, record the reason and assemble a partial response.
+5. On required failure, fail fast or surface an undetermined business state.
+6. Cancel or halt wasted downstream work once the deadline expires, as supported by client/transport.
+7. Emit telemetry per branch and partial-response flag.
 
-### 14.2. Nếu fan-out quá lớn, xem lại thiết kế
+### 14.2. If Fan-Out Is Excessive, Revisit the Design
 
-Đừng chỉ tăng số thread. Có thể:
+Do not just add threads. Instead:
 
-- Dùng bulk API thay cho N+1 calls.
-- Dùng read projection/CQRS cho màn hình tổng hợp.
-- Cache dữ liệu hiển thị có chính sách freshness.
-- Giảm số trường được tải mặc định.
-- Tách widget có thể tải sau trên client.
-- Chuyển hậu xử lý không cần phản hồi ngay sang queue/job.
+- Replace N+1 calls with bulk APIs.
+- Use read projections / CQRS for composite screens.
+- Cache display data under defined freshness policies.
+- Reduce fields fetched by default.
+- Split non-critical widgets to lazy-load on the client.
+- Move non-immediate post-processing to queues/jobs.
 
-Mục tiêu là **giảm số dependency bắt buộc trên critical path**, không phải che phủ một thiết kế quá nhiều lời gọi bằng timeout.
+The aim is to **shrink required dependencies on the critical path**, not paper over chatty architectures with timeouts.
 
-## 15. Cách dùng HTTP 202 và job status để suy giảm hợp lý
+## 15. Using HTTP 202 and Job Status for Clean Degradation
 
-Một tác vụ có thể chạy lâu hơn thời gian người dùng muốn giữ kết nối, ví dụ tạo báo cáo hoặc tải dữ liệu phân tích. Thay vì cấu hình gateway timeout 5 phút:
+Tasks like generating reports or exporting analytics outlast how long users want to hold open an HTTP socket. Instead of setting a 5-minute gateway timeout:
 
 ```http
 POST /report-exports
@@ -495,21 +495,21 @@ Content-Type: application/json
 {"jobId":"job-91","status":"PENDING"}
 ```
 
-Client có thể:
+The client can poll:
 
 ```http
 GET /report-exports/job-91
 ```
 
-và nhận trạng thái `PENDING`, `RUNNING`, `COMPLETED` hoặc `FAILED` theo contract. Khi hoàn tất, kết quả có thể được truy cập qua đường dẫn tải được phân quyền và có thời hạn.
+and receive `PENDING`, `RUNNING`, `COMPLETED`, or `FAILED` per contract. Once complete, output is fetched via an authorized, expiring download link.
 
-**202 chỉ có nghĩa yêu cầu đã được tiếp nhận theo hợp đồng**, không nói job chắc chắn sẽ hoàn tất. Hệ thống cần lưu job bền vững, truy vấn trạng thái, idempotency nếu client gửi lại, giới hạn số job, retry và quản lý lỗi.
+**202 only guarantees the request was accepted per contract**, not that the job will definitely succeed. Systems need durable job storage, status queries, idempotency on resubmission, job quotas, retries, and error tracking.
 
-Đây là một phương pháp chuyển **thời gian xử lý nghiệp vụ dài** ra khỏi **timeout HTTP ngắn**, không phải cơ chế để che giấu lỗi bắt buộc.
+This shifts **long business processing** off **short HTTP timeouts**, rather than hiding required failures.
 
-## 16. Ví dụ cấu hình gateway: timeout không phải tất cả đều giống nhau
+## 16. Gateway Configuration Examples: Not All Timeouts Are Alike
 
-Nhiều gateway hỗ trợ các cấu hình tên gần giống:
+Many gateways expose similarly named settings:
 
 ```text
 connect timeout
@@ -523,9 +523,9 @@ max pending requests / connections
 circuit breaker / outlier detection
 ```
 
-Tên và nghĩa chính xác thay đổi theo NGINX, Envoy, Spring Cloud Gateway, ingress controller, API management platform và phiên bản cụ thể. Không sao chép một bộ số giữa các hệ thống nếu chưa hiểu semantics.
+Exact names and behaviors vary across NGINX, Envoy, Spring Cloud Gateway, ingress controllers, API management platforms, and specific versions. Never copy numbers blindly between platforms without verifying semantics.
 
-Ví dụ khái niệm với NGINX reverse proxy:
+Conceptual NGINX reverse proxy example:
 
 ```nginx
 location /api/catalog/ {
@@ -537,22 +537,22 @@ location /api/catalog/ {
 }
 ```
 
-Các giá trị chỉ minh họa. **`proxy_read_timeout` thường giới hạn khoảng thời gian giữa các lần đọc từ upstream**, không phải deadline tổng của cả response; `proxy_send_timeout` cũng có semantics liên quan tới khoảng cách giữa các thao tác ghi. Vì vậy muốn enforce **deadline toàn hành trình** cần xem thêm timeout tổng ở tầng phù hợp, hành vi client và propagation tới backend.
+Values are illustrative. **`proxy_read_timeout` typically bounds idle gaps between consecutive reads from the upstream**, not the total response deadline; `proxy_send_timeout` similarly governs gaps between writes. Enforcing an **end-to-end journey deadline** requires appropriate total request timeouts, client behavior, and deadline propagation to backends.
 
-Ngoài ra cần kiểm tra:
+Also verify:
 
-- Gateway sẽ trả response gì khi không có upstream hoặc upstream chậm?
-- Retry có được bật mặc định không, và có retry POST không?
-- Proxy có tự buffer request/response không?
-- Bắt đầu gửi response cho client rồi mà upstream lỗi thì còn đổi HTTP status được không?
-- Có hỗ trợ stream, WebSocket, SSE hoặc gRPC với semantics timeout riêng không?
-- Thay đổi cấu hình có áp dụng giống nhau cho tất cả route, tenant và zone không?
+- What response does the gateway return when no upstream exists or upstreams stall?
+- Are retries enabled by default, and do they retry POSTs?
+- Does the proxy buffer requests/responses automatically?
+- If the upstream fails after response headers have started streaming to the client, can the HTTP status still change?
+- Are streaming, WebSocket, SSE, or gRPC routes given distinct timeout semantics?
+- Do config changes apply uniformly across all routes, tenants, and zones?
 
-Không phải mọi yêu cầu nên đi qua một timeout đồng nhất. API truy vấn nhẹ, download file, upload lớn, stream dài và command không đồng bộ có **hợp đồng thời gian khác nhau**.
+Not all requests should share a uniform timeout. Fast lookup APIs, file downloads, large uploads, long-lived streams, and async commands have **distinct timing contracts**.
 
-## 17. Ví dụ Java/BFF: truyền deadline và fallback theo contract
+## 17. Java/BFF Example: Propagating Deadlines and Contracted Fallbacks
 
-Pseudocode sau nhấn mạnh **trình tự tư duy**, không phụ thuộc một framework cụ thể:
+The following pseudocode highlights **decision flow**, independent of any specific framework:
 
 ```java
 Summary getHomeSummary(Request req) {
@@ -570,11 +570,11 @@ Summary getHomeSummary(Request req) {
         () -> recommendationClient.forUser(
             req.userId(), deadline.childMaxMillis(250)));
 
-    // Profile/Orders là required theo hợp đồng.
+    // Profile/Orders are required per contract.
     Profile p = awaitRequired(profile, deadline);
     List<Order> o = awaitRequired(orders, deadline);
 
-    // Recommendation được phép không có dữ liệu.
+    // Recommendations are allowed to degrade.
     Optional<List<Product>> r = awaitOptional(recs, deadline);
 
     return Summary.builder()
@@ -588,137 +588,137 @@ Summary getHomeSummary(Request req) {
 }
 ```
 
-Ở đây `Deadline`, `boundedCall`, `awaitRequired`, `awaitOptional` là **các abstraction giả định**; ví dụ không nhằm biên dịch nguyên văn. Trong triển khai thật:
+Here `Deadline`, `boundedCall`, `awaitRequired`, and `awaitOptional` are **hypothetical abstractions**; this snippet is not meant to compile verbatim. In real implementations:
 
-- `boundedCall` phải giới hạn in-flight và queue, không tạo thread vô hạn.
-- `childMaxMillis` không được cấp ngân sách lớn hơn thời gian còn lại thực.
-- HTTP client phải có connect/request/response timeout phù hợp ở transport.
-- Hủy `Future` không tự đảm bảo request mạng đã dừng hoặc transaction rollback.
-- `awaitOptional` cần phân biệt lỗi timeout, unauthorized và lỗi schema; không chuyển mọi lỗi thành “danh sách rỗng”.
-- Không đợi nhánh optional quá deadline chỉ vì nhánh required đã hoàn thành.
-- Response contract cần mô tả trạng thái partial để client không hiểu sai.
+- `boundedCall` must bound in-flight calls and queues without spawning unbounded threads.
+- `childMaxMillis` must never grant more budget than remains.
+- HTTP clients must configure matching transport connect/request/response timeouts.
+- Cancelling a `Future` does not automatically stop the network call or roll back a transaction.
+- `awaitOptional` must distinguish timeouts, 403 unauthorized, and schema errors rather than collapsing every failure into an empty list.
+- Never let optional branches keep waiting past the deadline simply because required branches finished early.
+- Response contracts must surface partial state so clients do not misinterpret missing data.
 
-### 17.1. Java CompletableFuture không tự tạo deadline end-to-end
+### 17.1. Java `CompletableFuture` Does Not Enforce End-to-End Deadlines Alone
 
-`CompletableFuture.orTimeout(...)` có thể làm future hoàn tất ngoại lệ sau thời gian chờ, nhưng không mặc nhiên chấm dứt HTTP request đang chạy bên dưới. Nếu dùng blocking client trong executor, thread có thể vẫn bị giữ. Cần timeout ở client transport và có thể cấu hình cancellation/connection close theo khả năng thực.
+`CompletableFuture.orTimeout(...)` completes the future exceptionally on timeout, yet does not stop an underlying blocking HTTP request. Blocking clients inside executors can stay pinned on threads. Configure transport-level client timeouts and cancellation/connection-close hooks where supported.
 
-### 17.2. Reactive và virtual threads cũng cần giới hạn
+### 17.2. Reactive and Virtual Threads Still Need Bounds
 
-Reactive/non-blocking I/O hoặc Java virtual threads có thể giảm chi phí giữ thread khi nhiều I/O, nhưng **không tăng sức chịu tải của upstream vô hạn**. Vẫn phải áp concurrency limits, queue/backpressure, deadline, rate limit và giảm tải khi downstream saturation.
+Reactive/non-blocking I/O or Java virtual threads cut thread-holding overhead under heavy I/O, yet **do not expand upstream capacity infinitely**. You still need concurrency limits, bounded queues/backpressure, deadlines, rate limits, and load shedding under downstream saturation.
 
-## 18. Failure mode: chờ quá lâu, retry storm và cascading failure
+## 18. Failure Modes: Waiting Too Long, Retry Storms, and Cascading Failures
 
-Một sự cố nhỏ có thể khuếch đại:
-
-```text
-Payment chậm
-    |
-    v
-Gateway đợi lâu hơn
-    |
-    v
-Nhiều request đang bay tăng
-    |
-    v
-Thread/connection pool bão hòa
-    |
-    v
-Các route khác cùng chậm
-    |
-    v
-Client timeout và retry
-    |
-    v
-Tải tăng thêm lên Payment và Gateway
-```
-
-Đây là dạng **cascading failure**. Cách cắt vòng lặp:
-
-1. Giữ timeout và deadline hữu hạn.
-2. Giới hạn request đang bay và queue.
-3. Có bulkhead theo dependency/route quan trọng.
-4. Dùng circuit breaker có phân loại lỗi đúng.
-5. Retry hữu hạn, có budget và không lồng tầng.
-6. Chọn partial/fallback chỉ khi hợp đồng cho phép.
-7. Giảm tải ở lớp biên bằng admission control/rate limit.
-8. Quan sát độ trễ phần đuôi và saturation, không chỉ latency trung bình.
-9. Khi cần, chuyển công việc dài ra khỏi request đồng bộ.
-10. Bảo vệ các thao tác giao dịch bằng idempotency và tra cứu trạng thái.
-
-**Sự phục hồi thường bắt đầu từ việc ngừng tạo thêm công việc vô ích**, thay vì liên tục retry để cố giữ mọi request thành công.
-
-## 19. Tính toán một ví dụ fan-out và chi phí tài nguyên
-
-Giả sử gateway nhận 400 request/giây tới trang tổng hợp, mỗi request tạo 4 downstream calls:
+A small slowdown can amplify:
 
 ```text
-Outbound calls/giây = 400 × 4 = 1.600
+Payment slows down
+    |
+    v
+Gateway waits longer
+    |
+    v
+In-flight requests climb
+    |
+    v
+Thread/connection pools saturate
+    |
+    v
+Other routes slow down too
+    |
+    v
+Clients time out and retry
+    |
+    v
+Extra load hits Payment and Gateway
 ```
 
-Nếu downstream trung bình mất 0,15 giây, lượng outbound in-flight trung bình theo trực giác Little's Law trong trạng thái ổn định có thể khoảng:
+This is a classic **cascading failure**. How to break the loop:
+
+1. Enforce finite timeouts and deadlines.
+2. Bound in-flight requests and queues.
+3. Isolate critical dependencies/routes with bulkheads.
+4. Use circuit breakers with accurate error classification.
+5. Keep retries finite, budgeted, and never stacked across tiers.
+6. Use partial responses/fallbacks only when contracts permit.
+7. Shed load at the edge via admission control and rate limits.
+8. Monitor tail latency and saturation, not only average latency.
+9. Offload slow work out of synchronous request paths when needed.
+10. Protect transactional operations with idempotency and status polling.
+
+**Recovery usually starts by stopping useless new work**, rather than retrying harder to force every request to succeed.
+
+## 19. Sizing Example: Fan-Out and Resource Cost
+
+Suppose a gateway serves 400 requests/second to a composite endpoint, each making 4 downstream calls:
 
 ```text
-1.600 × 0,15 = 240 in-flight calls
+Outbound calls/second = 400 × 4 = 1,600
 ```
 
-Khi nhiều downstream chậm lên 0,8 giây mà arrival rate vẫn như cũ:
+If downstreams average 0.15 seconds, steady-state average outbound concurrency (via Little's Law intuition) is roughly:
 
 ```text
-1.600 × 0,8 = 1.280 in-flight calls
+1,600 × 0.15 = 240 in-flight calls
 ```
 
-Những con số trên là **ước lượng trung bình với giả định minh họa**, không phải số connection thực tế hay kích thước executor phải dùng. Fan-out có thể phân bố không đều giữa service, connection HTTP/2 có multiplexing và có nhiều lớp queue. Chọn cấu hình phải dựa trên p95/p99, số replica, quota và thí nghiệm tải.
+If downstreams degrade to 0.8 seconds while the arrival rate holds steady:
 
-Nó cho thấy vì sao timeout và concurrency có quan hệ nhân quả: thời gian chờ dài làm tăng công việc đang tồn tại, trong khi retry còn làm tăng số request mới. Một BFF “chỉ ghép dữ liệu” vẫn có thể trở thành điểm khuếch đại tải của toàn hệ thống.
+```text
+1,600 × 0.8 = 1,280 in-flight calls
+```
 
-## 20. Streaming, download và kết nối dài: không áp cùng timeout
+These numbers are **average estimates under illustrative assumptions**, not exact connection or executor sizes. Fan-out skews across services, HTTP/2 multiplexes streams, and multiple queues interact. Size real pools using p95/p99, replica counts, quotas, and load tests.
 
-Không phải mọi phản hồi phải hoàn tất trong 1–2 giây:
+Still, this demonstrates the causal link between timeouts and concurrency: longer waits multiply active work in flight, while retries add fresh arrivals. Even a "read-only aggregator" BFF can act as a system-wide load amplifier.
 
-- **File download:** có thể truyền dữ liệu trong thời gian dài; cần phân biệt idle timeout với total timeout, hỗ trợ range/resume nếu phù hợp.
-- **Server-Sent Events:** giữ kết nối để đẩy dữ liệu một chiều, cần heartbeat/reconnect và giới hạn số kết nối.
-- **WebSocket:** có cơ chế keepalive/idle riêng, cần xử lý client disconnect và quá tải.
-- **gRPC streaming:** có deadline, flow control, stream lifetime và cancellation; không dùng chính sách unary RPC máy móc.
-- **Long polling:** mỗi request chờ một khoảng có chủ đích; gateway phải hỗ trợ thời hạn đó, nhưng vẫn cần giới hạn số kết nối.
-- **Upload lớn:** có thể cần giới hạn kích thước, idle timeout, streaming và cơ chế lưu tạm phù hợp.
+## 20. Streaming, Downloads, and Long-Lived Connections: Never Share One Timeout
 
-**Không tăng timeout toàn bộ gateway chỉ để cứu một endpoint streaming.** Nên cấu hình policy theo route/operation và giới hạn tài nguyên theo loại lưu lượng.
+Not every response completes in 1–2 seconds:
 
-## 21. Bảo mật khi suy giảm tính năng
+- **File downloads:** transfer data over minutes; separate idle timeout from total timeout and support range/resume where suitable.
+- **Server-Sent Events:** hold connections open for one-way pushes; require heartbeats/reconnects and connection caps.
+- **WebSockets:** maintain dedicated keepalive/idle checks; handle disconnects and backpressure cleanly.
+- **gRPC streaming:** uses deadlines, flow control, stream lifetimes, and cancellation; never apply unary RPC settings blindly.
+- **Long polling:** intentionally parks each request for a window; the gateway must allow that wait while capping concurrent open connections.
+- **Large uploads:** require size limits, idle timeouts, streaming pass-through, and safe temporary storage.
 
-Suy giảm chức năng không có nghĩa bỏ những điều kiện bắt buộc:
+**Never raise timeouts gateway-wide just to save one streaming route.** Configure policies per route/operation and cap resources by traffic class.
 
-1. Không bỏ xác thực chỉ vì Identity Provider chậm, trừ một policy đã được đánh giá và kiểm soát rõ cho loại request cụ thể.
-2. Không trả cache của người dùng khác vì cache key thiếu tenant/subject.
-3. Không fallback sang backend không mã hóa hoặc không kiểm tra chứng chỉ chỉ vì TLS handshake lỗi.
-4. Không cho phép giao dịch nếu hệ thống chống gian lận hoặc kiểm soát hạn mức không đưa ra quyết định bắt buộc.
-5. Không phát raw downstream error chứa token, connection string hoặc PII ra client.
-6. Không để header deadline/correlation từ bên ngoài được dùng để gây quá tải hoặc vượt quá giới hạn tài nguyên nội bộ.
-7. Không ghi log toàn bộ payload nhạy cảm chỉ để debug timeout.
-8. Bảo vệ retry, circuit-breaker reset và các endpoint quản trị bằng quyền truy cập phù hợp.
+## 21. Security During Graceful Degradation
 
-Một gateway có thể chọn **ẩn tính năng không nhạy cảm** khi dependency lỗi, nhưng không được “suy giảm chính sách bảo mật” thành cấp quyền mặc định.
+Degrading functionality never means dropping mandatory security controls:
 
-## 22. Quan sát và metrics để biết chính sách có hiệu quả không
+1. Never skip authentication just because the Identity Provider is slow, unless an explicitly evaluated and bounded policy authorizes it for specific request classes.
+2. Never serve another user's cached response due to missing tenant/subject keys.
+3. Never fall back to unencrypted backends or skip certificate validation on TLS errors.
+4. Never approve transactions when fraud detection or quota checks fail to return a required verdict.
+5. Never expose raw downstream errors containing tokens, connection strings, or PII.
+6. Never allow external deadline/correlation headers to trigger overload or bypass internal resource caps.
+7. Never log full sensitive payloads just to debug timeouts.
+8. Protect retry triggers, circuit-breaker resets, and admin endpoints with strict access controls.
 
-Không chỉ nhìn 5xx của gateway. Một fallback có thể làm 200 tăng lên trong khi dữ liệu thiếu nhiều hơn; nếu chỉ xem HTTP success rate, người vận hành sẽ bỏ lỡ sự suy giảm trải nghiệm.
+A gateway may **hide non-sensitive features** when dependencies fail, but must never "degrade security policies" into default access.
 
-| Nhóm chỉ số | Ví dụ |
+## 22. Observability and Metrics to Verify Policy Effectiveness
+
+Do not watch gateway 5xx alone. Fallbacks can raise HTTP 200 rates while more data goes missing; looking solely at HTTP success rates blinds operators to degraded user experiences.
+
+| Metric Group | Examples |
 | --- | --- |
-| End-to-end | Request rate, p50/p95/p99 latency, tỉ lệ timeout, error rate theo route |
-| Downstream | Latency, success/error rate, connect/read timeout theo từng service |
-| Degradation | Partial-response rate, fallback rate, cache-stale rate, component-unavailable count |
-| Retry | Attempts/request, retry rate, retry-success, retry-exhausted, amplification |
-| Circuit breaker | OPEN/HALF_OPEN transitions, rejected-by-breaker |
-| Bulkhead | In-flight, permit usage, queue wait, queue depth, rejection count |
-| Pool và network | Active connections, pool wait, connection reset, TLS handshake failures |
-| Client | Client cancellation, deadline exceeded, mobile/network context nếu được phép |
-| Business | Đơn bị trì hoãn, thanh toán kết quả UNKNOWN, số lượng thao tác trùng, sai lệch dữ liệu |
-| Saturation | CPU, memory, executor queue, downstream connection limit, quota usage |
+| End-to-end | Request rate, p50/p95/p99 latency, timeout rate, error rate by route |
+| Downstream | Per-service latency, success/error rates, connect/read timeouts |
+| Degradation | Partial-response rate, fallback rate, stale-cache rate, `component_unavailable` counts |
+| Retry | Attempts/request, retry rate, retry success, retries exhausted, amplification factor |
+| Circuit breaker | `OPEN`/`HALF_OPEN` transitions, breaker rejections |
+| Bulkhead | In-flight count, permit utilization, queue wait, queue depth, rejections |
+| Pool and network | Active connections, pool wait time, connection resets, TLS handshake errors |
+| Client | Client cancellations, deadlines exceeded, allowed mobile/network context |
+| Business | Delayed orders, `UNKNOWN` payment outcomes, duplicate operations, data drift |
+| Saturation | CPU, memory, executor queues, downstream connection limits, quota usage |
 
-### 22.1. Trace một request qua nhiều service
+### 22.1. Tracing a Request Across Multiple Services
 
-Một distributed trace nên thể hiện:
+A distributed trace should reveal:
 
 ```text
 GET /home                       total 540 ms
@@ -730,58 +730,58 @@ GET /home                       total 540 ms
   └─ Response write             35 ms
 ```
 
-Các con số minh họa. Trace giúp nhận ra nhánh nào là critical path và fallback đã kích hoạt. Nên ghi request/correlation ID, deadline còn lại, route, retry attempt và outcome, nhưng kiểm soát độ nhạy cảm và cardinality của attribute.
+Numbers are illustrative. Traces reveal the critical path and which fallbacks fired. Record request/correlation IDs, remaining deadlines, routes, retry attempts, and outcomes, while controlling attribute sensitivity and cardinality.
 
-### 22.2. SLO phải kể cả chất lượng partial
+### 22.2. SLOs Must Measure Partial Quality
 
-Một hệ thống chỉ báo “99,95% request trả 200” có thể vẫn kém nếu 40% trang chủ thiếu đơn hàng. Cân nhắc phân biệt:
+Reporting "99.95% HTTP 200s" can still mean a broken product if 40% of home pages lack orders. Separate:
 
-- **Full-success:** đủ dữ liệu bắt buộc và tùy chọn theo mục tiêu trải nghiệm.
-- **Useful partial:** đủ phần cốt lõi; có thành phần tùy chọn bị thiếu.
-- **Hard failure:** không đáp ứng được hợp đồng.
-- **Incorrect success:** HTTP 200 nhưng dữ liệu nghiệp vụ sai.
+- **Full-success:** all required and optional data met experience goals.
+- **Useful partial:** core data intact; optional parts degraded.
+- **Hard failure:** contract could not be fulfilled.
+- **Incorrect success:** HTTP 200 carrying wrong business data.
 
-Không thể thay thế việc đo tính đúng đắn bằng status code. Với partial hợp lệ, có thể xác định SLO riêng về tỷ lệ xuất hiện và thời gian phục hồi của từng widget.
+Status codes cannot substitute for correctness tracking. For valid partial modes, define dedicated SLOs on widget availability and recovery time.
 
-## 23. Kiểm thử timeout và graceful degradation có kiểm soát
+## 23. Testing Timeouts and Controlled Graceful Degradation
 
-Chạy thử trên môi trường có các giới hạn rõ, không gây ảnh hưởng production ngoài kế hoạch.
+Run tests in bounded environments without risking unplanned production impact.
 
-### 23.1. Kịch bản kiểm thử thiết yếu
+### 23.1. Essential Test Scenarios
 
-1. **Downstream chậm hơn budget:** gateway/BFF phải kết thúc theo deadline, không giữ tài nguyên vô hạn.
-2. **Downstream không có endpoint:** trả lỗi hoặc fallback đúng, tránh retry storm.
-3. **Một optional dependency lỗi:** phần required vẫn hoạt động, response khai báo partial.
-4. **Một required dependency lỗi:** không trả dữ liệu giả để tạo thành công.
-5. **Lỗi sau khi backend đã commit:** client nhận trạng thái chưa chắc chắn và có cách tra cứu/idempotency.
-6. **Circuit breaker OPEN:** request thất bại nhanh, không tràn sang service khỏe.
-7. **Pool/queue đầy:** từ chối theo policy, không tạo queue vô hạn.
-8. **Nhiều lớp cùng retry:** số downstream attempts nằm trong giới hạn đã định.
-9. **Cache stale:** dữ liệu có metadata thời gian, không vi phạm quyền truy cập hoặc business freshness.
-10. **Client hủy request:** kiểm tra backend có ngừng công việc khi có thể và không rơi vào trạng thái sai.
-11. **Rolling update backend:** connection reset ngắn không dẫn tới tỷ lệ lỗi kéo dài; retry chỉ khi an toàn.
-12. **SSE/WebSocket/download:** route dài sống theo timeout phù hợp, không ảnh hưởng route HTTP thông thường.
+1. **Downstream slower than budget:** gateway/BFF aborts cleanly at deadline without leaking resources.
+2. **Unreachable downstream:** emits proper error or fallback without triggering a retry storm.
+3. **Optional dependency fails:** required sections remain intact; response declares partial state.
+4. **Required dependency fails:** never invents fake data to return success.
+5. **Failure after backend commit:** client gets undetermined state plus status polling/idempotency.
+6. **Circuit breaker `OPEN`:** requests fail fast without spilling into healthy services.
+7. **Full pool/queue:** rejects per policy instead of queuing unboundedly.
+8. **Multi-layer retries:** total downstream attempts stay within configured limits.
+9. **Stale cache:** carries freshness metadata without violating access controls or business freshness.
+10. **Client cancels request:** verifies backends halt work where possible without corrupting state.
+11. **Backend rolling updates:** brief connection resets do not cause sustained error spikes; only safe ops retry.
+12. **SSE/WebSocket/downloads:** long-lived routes honor dedicated timeouts without starving standard HTTP routes.
 
-### 23.2. Failure injection và latency injection
+### 23.2. Failure Injection and Latency Injection
 
-Có thể tiêm delay, 503, connection reset, DNS failure hoặc tạm cắt một downstream để quan sát hành vi. Khi dùng chaos engineering, phải định nghĩa phạm vi, giới hạn và tiêu chí dừng; không biến bài thử thành một sự cố thật.
+Inject delays, 503s, connection resets, DNS failures, or cut off a downstream to observe behavior. For chaos experiments, define blast radius, safety limits, and abort criteria so tests do not trigger real outages.
 
-Ghi lại trước và sau: p99, tỉ lệ fallback, circuit state, số retry, resource saturation và business outcome. Một thay đổi khiến mean latency giảm nhưng p99, lượng lỗi hoặc số giao dịch chưa rõ tăng có thể không đáng áp dụng.
+Compare before and after: p99 latency, fallback rates, breaker states, retry counts, resource saturation, and business outcomes. A change that improves mean latency while worsening p99, error rates, or undetermined transactions may not be worth shipping.
 
-## 24. Case study: trang chủ hoạt động khi RecommendationService mất kết nối
+## 24. Case Study: Keeping the Home Page Up When `RecommendationService` Goes Down
 
-### 24.1. Yêu cầu
+### 24.1. Requirements
 
-Một ứng dụng bán hàng hiển thị:
+A commerce app displays:
 
-- Hồ sơ khách hàng (required).
-- Đơn gần đây (required).
-- Gợi ý sản phẩm (optional).
-- Banner khuyến mãi (optional).
+- Customer profile (required).
+- Recent orders (required).
+- Product recommendations (optional).
+- Promotional banners (optional).
 
-Mục tiêu trải nghiệm là phần dữ liệu chính xuất hiện trong khoảng 1 giây ở điều kiện phục vụ bình thường. Hệ thống không được hiển thị thông tin khách khác hoặc kết luận sai tình trạng đơn.
+Target UX renders primary content within ~1 second normally. The system must never leak another customer's data or misreport order statuses.
 
-### 24.2. Thiết kế tuyến dữ liệu
+### 24.2. Data Path Design
 
 ```text
 Mobile
@@ -795,141 +795,141 @@ HomeBFF (bounded concurrency)
   |
   +--> ProfileService --------- required
   +--> OrderService ----------- required
-  +--> RecommendationService -- optional, deadline ngắn
-  '--> PromotionService ------- optional, cache nếu được phép
+  +--> RecommendationService -- optional, short deadline
+  '--> PromotionService ------- optional, cacheable if permitted
 ```
 
-### 24.3. Khi Recommendation timeout
+### 24.3. When `RecommendationService` Times Out
 
-BFF không đợi vô thời hạn và không retry liên tục. Nó trả `recommendations.status=UNAVAILABLE`, cho phép client ẩn widget và giữ phần dữ liệu chính. Metrics tăng `partial_response_count` và `recommendation_timeout_count`; tracing ghi rõ nhánh thiếu.
+The BFF neither blocks indefinitely nor retries aggressively. It returns `recommendations.status=UNAVAILABLE`, letting the client hide the widget while preserving core data. Metrics increment `partial_response_count` and `recommendation_timeout_count`; traces mark the degraded branch.
 
-### 24.4. Khi OrderService timeout
+### 24.4. When `OrderService` Times Out
 
-Nếu dữ liệu đơn hàng là required, BFF không thể trả 200 và dùng danh sách rỗng như thể khách không có đơn. Một lựa chọn là trả lỗi có cấu trúc và client hiển thị trạng thái không tải được, hoặc nếu hợp đồng đã thiết kế để tách phần hồ sơ khỏi đơn hàng thì trả partial theo thiết kế đó.
+Because orders are required, the BFF must not return 200 with an empty list pretending the customer has zero orders. Either return a structured error so the client shows "Unable to load orders," or—only if the contract explicitly splits profile from orders—return a declared partial view.
 
-Cách chọn phụ thuộc hợp đồng cụ thể, không phải “đã bật graceful degradation nên mọi lỗi đều có thể bỏ qua”.
+The right choice follows the explicit contract, never "graceful degradation means ignoring every failure."
 
-### 24.5. Khi ProfileService trả 403
+### 24.5. When `ProfileService` Returns 403
 
-Gateway/BFF không fallback sang cache không kiểm tra quyền. Lỗi phân quyền phải được xử lý đúng chính sách bảo mật. Circuit breaker và retry không được làm thay đổi quyết định từ 403 thành 200.
+Gateway/BFF must not fall back to an unauthorized cache. Authorization denials must enforce security policy. Circuit breakers and retries must never turn a 403 into a 200.
 
-### 24.6. Khi gateway mất kết nối với mọi downstream
+### 24.6. When the Gateway Loses Connectivity to All Downstreams
 
-Đây là hard failure hoặc có thể là tình trạng quá tải của tuyến mạng. Trả mã lỗi tương ứng và request ID để điều tra. Nếu vẫn có nội dung công khai được cache hợp lệ, có thể phục vụ theo policy riêng, nhưng không ngụy trang những endpoint cá nhân hóa thành dữ liệu đã xác thực.
+This is a hard failure or network outage. Return appropriate error codes and a request ID for investigation. Validly cached public content can still be served per policy, but never disguise personalized endpoints as freshly authenticated user data.
 
-## 25. Case study: thanh toán timeout sau khi đã xử lý
+## 25. Case Study: Payment Timeout After Processing
 
-### 25.1. Chuỗi sự kiện
+### 25.1. Sequence of Events
 
 ```text
 Client             Gateway          Payment
   | POST /pay         |                |
   |------------------>|---------------->
-  |                   |             xử lý/commit
+  |                   |          process/commit
   |                   |                |
-  |                   |<--- response ---X  (mất gói)
+  |                   |<--- response ---X  (packet lost)
   |<--- timeout ------|
   |
-  | Người dùng thấy chưa có kết quả
+  | User sees no result yet
 ```
 
-Nếu client/gateway diễn giải timeout là thất bại chắc chắn và gửi một POST mới với ID khác, có thể tạo tác dụng phụ trùng.
+If the client or gateway treats the timeout as a confirmed failure and fires a fresh POST with a new ID, duplicate charges can occur.
 
-### 25.2. Thiết kế đáng tin cậy hơn
+### 25.2. More Reliable Design
 
-- Client tạo `Idempotency-Key` ổn định cho **một ý định giao dịch**.
-- Gateway truyền khóa tới Payment, không tự tạo khóa mới trên mỗi attempt.
-- Payment lưu kết quả theo khóa cùng logic nghiệp vụ phù hợp.
-- Khi timeout, client truy vấn `GET /payments/by-idempotency-key/... ` hoặc một endpoint/status resource tương đương đã được bảo mật.
-- Nếu không thể xác định kết quả ngay, trạng thái là `PENDING` hoặc `UNKNOWN` theo contract, không tự chọn `FAILED`.
-- Retry chỉ được phép theo policy và khả năng chống lặp của Payment; khi cần, dùng reconciliation với đối tác thanh toán.
+- Client generates a stable `Idempotency-Key` for **one transaction intent**.
+- Gateway forwards that key to Payment without minting a new key per attempt.
+- Payment stores the outcome against the key atomically with business logic.
+- On timeout, client queries `GET /payments/by-idempotency-key/...` or an equivalent secured status resource.
+- If the outcome cannot be confirmed immediately, status stays `PENDING` or `UNKNOWN` per contract—never auto-set to `FAILED`.
+- Retries run only within policy and Payment's deduplication guarantees, backed by payment-partner reconciliation when needed.
 
-Đây là ví dụ cho thấy **timeout là vấn đề về sự không chắc chắn trong giao tiếp**, không chỉ là độ trễ. Fallback phải bảo toàn invariant “không thu tiền hai lần”.
+This shows that **a timeout represents communication uncertainty**, not simply latency. Fallbacks must uphold the invariant "never charge twice."
 
-## 26. Checklist cấu hình trước production
+## 26. Pre-Production Configuration Checklist
 
-### 26.1. Ranh giới và hợp đồng
+### 26.1. Boundaries and Contracts
 
-- Endpoint nào là query, command, upload, download, stream hoặc job initiation?
-- Những downstream nào required, optional, có thể cache hoặc xử lý sau?
-- Partial response có schema/semantic rõ ràng và client có hiểu nó không?
-- Timeout có được diễn giải thành UNKNOWN khi kết quả nghiệp vụ chưa xác định?
-- Có idempotency key cho thao tác có side effect khi client/proxy retry không?
+- Which endpoints are queries, commands, uploads, downloads, streams, or job initiations?
+- Which downstreams are required, optional, cacheable, or deferrable?
+- Do partial responses have clear schemas/semantics understood by clients?
+- Are timeouts surfaced as `UNKNOWN` when business outcomes remain uncertain?
+- Are idempotency keys enforced for side-effecting operations when clients/proxies retry?
 
-### 26.2. Thời gian và tài nguyên
+### 26.2. Time and Resources
 
-- Có deadline end-to-end và cách truyền time budget giữa các tầng không?
-- Connect/read/write/request/idle timeout của stack thật có nghĩa chính xác gì?
-- Có chừa buffer cho serialization và trả response không?
-- Có giới hạn concurrency, queue, connection pool, body size và rate limit theo route không?
-- Có ngăn retry nhiều tầng và đảm bảo retry không vượt deadline không?
-- Nếu client hủy request, có đường giảm công việc vô ích khi khả thi không?
+- Are end-to-end deadlines and budget propagation configured across tiers?
+- Are the exact meanings of connect/read/write/request/idle timeouts verified for your stack?
+- Is margin reserved for serialization and writing responses?
+- Are concurrency, queues, connection pools, body sizes, and rate limits capped per route?
+- Are stacked multi-layer retries prevented, and do retries respect deadlines?
+- When clients cancel requests, is cancellation propagated to curb wasted work where feasible?
 
-### 26.3. Fallback và bảo mật
+### 26.3. Fallbacks and Security
 
-- Mỗi fallback có được domain owner chấp thuận và phù hợp với freshness không?
-- Cache key có bao gồm tenant/user/authorization context cần thiết không?
-- Có tránh tạo trạng thái `PAID`, `AVAILABLE`, `AUTHORIZED` giả từ lỗi mạng không?
-- Khi authz không xác minh được, hệ thống có fail closed theo policy không?
-- Lỗi gửi ra client có tránh lộ thông tin nhạy cảm và có request ID không?
+- Is every fallback approved by its domain owner and matched to freshness requirements?
+- Do cache keys include tenant/user/authorization context where needed?
+- Are fake `PAID`, `AVAILABLE`, or `AUTHORIZED` states prevented on network failures?
+- Does the system fail closed when authorization cannot be verified?
+- Do client-facing errors exclude sensitive internals and carry a request ID?
 
-### 26.4. Quan sát và vận hành
+### 26.4. Observability and Operations
 
-- Có metrics tách full-success, partial-success và hard failure không?
-- Có phân biệt timeout gateway, BFF, HTTP client, DB và downstream không?
-- Có đo retry amplification, breaker state, queue wait và rejected requests không?
-- Có trace qua các nhánh song song và tên dependency không?
-- Có load test và failure injection cho trường hợp optional/required hỏng không?
-- Có chính sách rollback khi một thay đổi timeout làm tăng lỗi thật không?
+- Do metrics distinguish full success, partial success, and hard failures?
+- Can timeouts be pinpointed across gateway, BFF, HTTP client, DB, and downstream?
+- Are retry amplification, breaker state, queue waits, and rejections monitored?
+- Do traces cover parallel branches and dependency names?
+- Have load tests and failure injection exercised optional and required failures?
+- Is there a rollback plan if timeout tuning raises real error rates?
 
-## 27. Bài tập thực hành
+## 27. Hands-On Exercise
 
-Một API Gateway cung cấp `GET /account-overview` gồm:
+An API Gateway exposes `GET /account-overview` combining:
 
-| Nguồn | Latency một lần đo | Mức cần thiết |
+| Source | Single Measured Latency | Criticality |
 | --- | ---: | --- |
-| Identity | 100 ms | Xác thực/phân quyền bắt buộc |
-| Profile | 130 ms | Bắt buộc |
-| Balance | 240 ms | Bắt buộc để hiển thị số dư có thẩm quyền |
-| Offers | 700 ms | Tùy chọn |
-| RecentActivity | 280 ms | Tùy chọn nếu contract cho phép |
+| Identity | 100 ms | Required authN/authZ |
+| Profile | 130 ms | Required |
+| Balance | 240 ms | Required to display authoritative balance |
+| Offers | 700 ms | Optional |
+| RecentActivity | 280 ms | Optional if contract permits |
 
-Client đặt deadline 900 ms. Gateway có overhead xác thực/định tuyến 70 ms và thời gian serialization/transport dự kiến 100 ms.
+The client sets a 900 ms deadline. The gateway incurs 70 ms auth/routing overhead and 100 ms expected serialization/transport time.
 
-Hãy phân tích:
+Analyze:
 
-1. Có bao nhiêu thời gian lý thuyết còn lại dành cho các nhánh downstream nếu cần thêm buffer?
-2. Nếu gọi nối tiếp toàn bộ nhánh, giới hạn thời gian nào dễ bị vượt?
-3. Nếu gọi song song, vì sao nhánh Offers 700 ms vẫn có thể làm tổng response chậm quá mức?
-4. Có nên trả offers trống khi Offers timeout? Contract cần thông tin gì để không bị hiểu sai?
-5. Nếu Balance timeout, có nên dùng số dư cache 10 phút để quyết định cho phép chuyển tiền không?
-6. Nếu Identity không phản hồi, tại sao fail-open có thể nguy hiểm?
-7. Nếu 1.000 client cùng retry sau 504, có những cơ chế nào cắt retry storm?
-8. Nếu backend xử lý xong một POST nhưng response mất, vì sao timeout không cho phép kết luận thao tác thất bại?
-9. Những metrics nào giúp phân biệt gateway quá tải, pool chờ và downstream chậm?
-10. Hãy đề xuất một cách thử nghiệm khi RecentActivity tắt hoàn toàn nhưng Profile/Balance vẫn khỏe.
+1. Theoretically, how much time budget remains for downstream branches before subtracting extra safety buffers?
+2. If all branches ran sequentially, which limits would easily be exceeded?
+3. If run in parallel, why could the 700 ms Offers branch still push the total response past budget?
+4. Should empty offers be returned if Offers times out? What contract metadata prevents misinterpretation?
+5. If Balance times out, should a 10-minute-old cached balance be used to authorize a funds transfer?
+6. If Identity stops responding, why would failing open be dangerous?
+7. If 1,000 clients retry simultaneously after a 504, which mechanisms stop a retry storm?
+8. If a backend commits a POST yet the response is lost, why does a timeout not prove failure?
+9. Which metrics separate gateway overload, pool queuing, and slow downstreams?
+10. Propose a test verifying `RecentActivity` completely down while `Profile`/`Balance` stay healthy.
 
-**Gợi ý:** Thời gian còn lại theo phép trừ đơn giản là 900 − 70 − 100 = 730 ms trước khi trừ buffer khác. Đó là **giới hạn ngân sách**, không phải thời gian phải cấp hết cho mỗi nhánh. Offers nên có budget ngắn hơn nếu không phải thành phần cốt lõi; Identity và Balance đòi xử lý an toàn, không được “thành công giả”.
+**Hint:** Simple subtraction leaves 900 − 70 − 100 = 730 ms before extra buffers. That is a **total budget ceiling**, not time to grant in full to every branch. Offers needs a tighter cap since it is non-core; Identity and Balance demand safe handling without "fake successes."
 
-## 28. Những ngộ nhận cần tránh
+## 28. Misconceptions to Avoid
 
-1. **“Timeout nghĩa là request chắc chắn chưa chạy.”** Sai; tác dụng phụ có thể đã được commit.
-2. **“Cấu hình read timeout là đã giới hạn tổng request.”** Không luôn đúng; nhiều transport dùng idle timeout.
-3. **“Càng retry nhiều càng tăng độ tin cậy.”** Có thể gây amplification và cascading failure.
-4. **“200 OK nghĩa là đủ dữ liệu.”** Chỉ đúng nếu hợp đồng khẳng định như vậy; partial cần được biểu diễn rõ.
-5. **“Mọi lỗi đều có thể trả cache.”** Sai đối với quyền truy cập, thanh toán hoặc dữ liệu phải nhất quán mạnh.
-6. **“Circuit breaker thay thế timeout.”** Sai; breaker và timeout bảo vệ các chiều khác nhau.
-7. **“Một semaphore trên gateway giới hạn toàn cụm.”** Sai khi có nhiều replica.
-8. **“Gateway phải tự giải quyết mọi lỗi nghiệp vụ.”** Không; domain owner quyết định semantic và invariant.
-9. **“Dùng reactive/virtual threads thì không cần giới hạn số request.”** Sai; downstream vẫn có năng lực hữu hạn.
-10. **“Timeout chung 30 giây là đủ cho mọi route.”** Streaming, job, query và giao dịch có yêu cầu khác nhau.
-11. **“Giảm 5xx bằng cách luôn trả dữ liệu mặc định là cải thiện SLO.”** Có thể chỉ che giấu lỗi và tạo dữ liệu sai.
-12. **“Khi client hủy, các downstream tự động hủy theo.”** Cần hỗ trợ và truyền cancellation thực tế.
+1. **"A timeout means the request definitely didn't run."** False; side effects may already have committed.
+2. **"Setting read timeout caps total request time."** Not always; many transports use idle timeouts between reads.
+3. **"More retries always boost reliability."** Can trigger amplification and cascading failures.
+4. **"200 OK means complete data."** Only if the contract promises it; partial responses must be explicit.
+5. **"Any error can fall back to cache."** False for permissions, payments, or strongly consistent data.
+6. **"Circuit breakers replace timeouts."** False; breakers and timeouts guard different failure dimensions.
+7. **"One gateway semaphore caps cluster-wide load."** False across multiple replicas.
+8. **"The gateway must resolve all business errors."** No; domain owners define semantics and invariants.
+9. **"Reactive/virtual threads eliminate the need for request caps."** False; downstreams still have finite capacity.
+10. **"A global 30-second timeout works for every route."** Streams, jobs, queries, and transactions have different needs.
+11. **"Cutting 5xx by returning defaults improves SLOs."** It merely hides failures and serves wrong data.
+12. **"When a client cancels, all downstreams stop automatically."** Requires explicit cancellation support and propagation.
 
-## 29. Kết luận
+## 29. Conclusion
 
-**Timeout** đặt giới hạn cho sự chờ đợi; **deadline** kết nối ngân sách thời gian giữa các tầng; **bulkhead, admission control và circuit breaker** hạn chế mức độ lan truyền của lỗi; **retry có kiểm soát** chỉ giúp khi thao tác an toàn và còn đủ thời gian; **graceful degradation** giữ trải nghiệm hữu ích khi những thành phần không bắt buộc gặp sự cố.
+**Timeouts** cap waiting; **deadlines** tie time budgets across tiers; **bulkheads, admission control, and circuit breakers** contain blast radius; **controlled retries** help only when operations are safe and budget remains; **graceful degradation** preserves useful UX when non-critical parts fail.
 
-Ở lớp biên, thiết kế tốt không chỉ là chọn giá trị `timeout=3000`. Nó là một cam kết rõ giữa client, gateway/BFF và service: đâu là dữ liệu bắt buộc, đâu có thể thiếu, khi nào được dùng cache, lỗi nào được retry, thao tác nào cần trạng thái UNKNOWN, và bằng chứng nào chứng minh hệ thống đã xử lý đúng.
+At the edge, good design is more than picking `timeout=3000`. It is an explicit contract across clients, gateways/BFFs, and services defining what is required, what may degrade, when caches are valid, what may be retried, which actions require `UNKNOWN`, and what telemetry proves correct behavior.
 
-Mục tiêu cuối cùng là **phản hồi đúng trong thời gian hữu ích và chịu lỗi có giới hạn**, chứ không phải tối đa số lượng response 200 hoặc che giấu mọi dấu hiệu downstream gặp sự cố.
+The ultimate goal is **accurate responses within useful time and bounded fault tolerance**—not maximizing `200` counts or sweeping downstream failures under the rug.

@@ -1,103 +1,103 @@
-# Làm việc với NIO buffer và API ngoài Netty
+# Working with NIO Buffers and Non-Netty APIs
 
-Trong chương **ByteBuf** của mô-đun **RUNTIME_NETWORK_ENGINE_NETTY**, `ByteBuf` là cấu trúc dữ liệu chủ đạo để xử lý byte trong `ChannelPipeline`, codec và các transport TCP/UDP. Tuy nhiên, nhiều API của JDK và thư viện bên ngoài nhận **`java.nio.ByteBuffer`**, `byte[]`, `InputStream` hoặc một vùng nhớ riêng, không hiểu trực tiếp kiểu `io.netty.buffer.ByteBuf`. Khi cần dùng chung, lập trình viên phải giải quyết ba vấn đề độc lập:
+In the **ByteBuf** chapter of module **RUNTIME_NETWORK_ENGINE_NETTY**, `ByteBuf` is the primary data structure for manipulating bytes in `ChannelPipeline`, codecs, and TCP/UDP transports. However, many JDK APIs and third-party libraries accept **`java.nio.ByteBuffer`**, `byte[]`, `InputStream`, or their own memory regions, and do not understand `io.netty.buffer.ByteBuf` directly. When interoperating, a developer must solve three independent problems:
 
-1. **Ánh xạ dữ liệu:** lấy đúng những byte muốn chuyển mà không đọc nhầm vùng chưa ghi hoặc làm thay đổi chỉ số ngoài ý muốn.
-2. **Vòng đời bộ nhớ:** biết khi nào dữ liệu được chia sẻ, sao chép, giữ reference và giải phóng.
-3. **Mô hình thực thi:** xác định API ngoài Netty có thể **blocking**, giữ buffer bất đồng bộ hoặc chạy trên thread khác hay không; tuyệt đối tránh chặn `EventLoop`.
+1. **Data mapping:** extract the exact bytes intended without reading unwritten regions or mutating indices unintentionally.
+2. **Memory lifetime:** know when data is shared, copied, retained, and released.
+3. **Execution model:** determine whether the external API can **block**, retain buffers asynchronously, or run on another thread; strictly avoid blocking the `EventLoop`.
 
-Điều quan trọng nhất: **một `ByteBuffer` được lấy từ `ByteBuf.nioBuffer()` không đồng nghĩa với một bản sao độc lập có vòng đời riêng**. Nó có thể là view trên vùng nhớ do Netty quản lý; nếu `ByteBuf` đã `release()`, việc tiếp tục dùng view có thể đọc dữ liệu đã tái sử dụng hoặc gặp lỗi không dự đoán được. Ngược lại, với buffer phức hợp, API có thể phải tạo bản sao để gom dữ liệu thành một vùng liên tục, làm thay đổi cả chi phí và tính chất chia sẻ.
+Most importantly: **a `ByteBuffer` obtained from `ByteBuf.nioBuffer()` is not an independent copy with its own lifecycle**. It can be a view over Netty-managed memory; once the `ByteBuf` is `release()`d, continuing to use the view can read recycled data or fail unpredictably. Conversely, for composite buffers, the API may have to allocate a copy to merge segments into a contiguous region, changing both cost and sharing semantics.
 
-Bài viết sử dụng API phổ biến của **Netty 4.1.x** và Java NIO. Những ví dụ dùng Java 8+ khi có thể; nếu API của thư viện ngoài giữ lại `ByteBuffer` sau khi phương thức trả về, phải tuân theo hợp đồng async và ownership riêng của thư viện đó.
+This article uses standard **Netty 4.1.x** and Java NIO APIs. Examples use Java 8+ where possible; if an external library retains a `ByteBuffer` after a method returns, you must follow that library's specific async and ownership contracts.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt `ByteBuf.readerIndex()/writerIndex()` với `ByteBuffer.position()/limit()`.
-2. Dùng `nioBuffer()`, `nioBuffer(index, length)`, `nioBuffers()`, `nioBufferCount()` đúng cho buffer thông thường và buffer phức hợp.
-3. Phân biệt **view/sharing** với **copy**, kể cả khi bọc `ByteBuffer` thành `ByteBuf` bằng `Unpooled.wrappedBuffer(...)`.
-4. Truyền dữ liệu an toàn sang API JDK như `MessageDigest.update(ByteBuffer)`, `FileChannel.write(ByteBuffer)` hoặc API NIO nhận nhiều buffers.
-5. Xử lý partial read/write và không nhầm thay đổi position của NIO buffer với chỉ số của Netty buffer.
-6. Tổ chức xử lý ngoài EventLoop có giới hạn khi cần API có thể blocking hoặc tác vụ CPU nặng.
-7. Giữ đúng lifetime khi một API bất đồng bộ giữ buffer sau khi lời gọi trả về.
-8. Kiểm thử, chẩn đoán lỗi `IllegalReferenceCountException`, memory leak, dữ liệu sai và hiệu năng chuyển đổi.
+1. Distinguish `ByteBuf.readerIndex()/writerIndex()` from `ByteBuffer.position()/limit()`.
+2. Use `nioBuffer()`, `nioBuffer(index, length)`, `nioBuffers()`, and `nioBufferCount()` accurately for single and composite buffers.
+3. Distinguish **views/sharing** from **copying**, including when wrapping a `ByteBuffer` into a `ByteBuf` via `Unpooled.wrappedBuffer(...)`.
+4. Pass data safely to JDK APIs such as `MessageDigest.update(ByteBuffer)`, `FileChannel.write(ByteBuffer)`, or multi-buffer NIO APIs.
+5. Handle partial reads/writes and avoid confusing NIO buffer `position` advances with Netty buffer indices.
+6. Organize bounded off-EventLoop execution when interacting with potentially blocking APIs or CPU-heavy tasks.
+7. Maintain proper lifetimes when an asynchronous API retains a buffer after returning.
+8. Test and diagnose `IllegalReferenceCountException`, memory leaks, data corruption, and conversion overhead.
 
-## 2. Hai mô hình vùng nhớ: ByteBuf và ByteBuffer
+## 2. Two Memory Models: ByteBuf and ByteBuffer
 
-### 2.1. `ByteBuf` của Netty
+### 2.1. Netty's `ByteBuf`
 
-`ByteBuf` có những chỉ số quan trọng:
+`ByteBuf` tracks these key indices:
 
-- `readerIndex`: vị trí đọc tiếp theo.
-- `writerIndex`: ranh giới byte đã được ghi vào buffer.
-- `capacity`: dung lượng vùng lưu trữ.
+- `readerIndex`: next read position.
+- `writerIndex`: boundary of bytes already written into the buffer.
+- `capacity`: capacity of the storage region.
 - `readableBytes() = writerIndex - readerIndex`.
 - `writableBytes() = capacity - writerIndex`.
 
-Một buffer Netty có thể dùng **heap memory**, **direct memory** hoặc gồm nhiều thành phần như `CompositeByteBuf`. Buffer có thể được cấp phát từ allocator có **pooling**, tái sử dụng vùng nhớ và **reference counting**. Chỉ số của Netty được quản lý bởi chính `ByteBuf`.
+A Netty buffer can use **heap memory**, **direct memory**, or multiple components like `CompositeByteBuf`. Buffers may come from a **pooling** allocator reusing memory blocks with **reference counting**. Netty's indices are maintained by the `ByteBuf` itself.
 
 ```text
 ByteBuf:
 0           readerIndex             writerIndex          capacity
 |----------------|========================|---------------------|
-    đã đọc             readable bytes         vùng còn có thể ghi
+    read bytes         readable bytes         writable region
 ```
 
-### 2.2. `ByteBuffer` của Java NIO
+### 2.2. Java NIO's `ByteBuffer`
 
-`ByteBuffer` sử dụng những thuộc tính khác:
+`ByteBuffer` uses different properties:
 
-- `position`: vị trí đọc/ghi tiếp theo của **view NIO hiện tại**.
-- `limit`: ranh giới mà thao tác tương đối được phép chạm tới.
-- `capacity`: dung lượng cố định của buffer NIO.
+- `position`: next read/write index of the **current NIO view**.
+- `limit`: exclusive bound that relative operations may reach.
+- `capacity`: fixed capacity of the NIO buffer.
 - `remaining() = limit - position`.
-- `flip()`: thường dùng sau khi **ghi dữ liệu vào ByteBuffer**, chuẩn bị nó để **đọc**.
-- `clear()`: đặt lại position/limit để **ghi đè/tái sử dụng**, không xóa nội dung vùng nhớ.
-- `slice()` và `duplicate()`: tạo view NIO có trạng thái position/limit riêng nhưng có thể **chung nội dung bộ nhớ**.
+- `flip()`: typically called after **writing into a `ByteBuffer`** to prepare it for **reading**.
+- `clear()`: resets `position`/`limit` to **overwrite/reuse** without erasing memory contents.
+- `slice()` and `duplicate()`: create NIO views with independent `position`/`limit` states while potentially **sharing backing memory**.
 
 ```text
-ByteBuffer (đang đọc):
+ByteBuffer (reading):
 0         position          limit                capacity
 |-------------|================|----------------------|
-    đã dùng        remaining        ngoài giới hạn hiện tại
+    consumed      remaining        beyond current limit
 ```
 
-**Không có phép đồng bộ tự động hai bộ chỉ số.** Nếu bạn lấy `ByteBuffer nio = byteBuf.nioBuffer()` rồi một API làm `nio.position()` tăng, `byteBuf.readerIndex()` **không vì thế tự tăng**. Ngược lại, việc gọi `byteBuf.skipBytes(n)` không tự cập nhật position của những `ByteBuffer` view đã lấy ra trước đó.
+**There is no automatic synchronization between the two index sets.** If you obtain `ByteBuffer nio = byteBuf.nioBuffer()` and an API advances `nio.position()`, `byteBuf.readerIndex()` **does not advance with it**. Conversely, calling `byteBuf.skipBytes(n)` does not update the `position` of previously obtained `ByteBuffer` views.
 
-### 2.3. Bảng so sánh nhanh
+### 2.3. Quick Comparison Table
 
-| Khía cạnh | Netty `ByteBuf` | JDK `ByteBuffer` |
+| Aspect | Netty `ByteBuf` | JDK `ByteBuffer` |
 | --- | --- | --- |
-| Vị trí đọc | `readerIndex` | `position` trong chế độ đọc |
-| Vùng có dữ liệu | `[readerIndex, writerIndex)` | `[position, limit)` |
-| Ghi thêm dữ liệu | `writeBytes(...)` cập nhật `writerIndex` | `put(...)` cập nhật `position` |
-| Quản lý bộ nhớ | Có thể pooled, reference-counted | Bản thân ByteBuffer không expose `release()` |
-| Heap/direct | Có | Có |
-| Buffer nhiều thành phần | `CompositeByteBuf` | Một `ByteBuffer` diễn tả một vùng liên tục; API có thể nhận mảng buffers |
-| Tương thích API Java NIO | `nioBuffer()/nioBuffers()` | Là kiểu đầu vào trực tiếp của nhiều JDK NIO APIs |
-| Sở hữu dữ liệu khi chuyển view | Phải giữ vòng đời Netty buffer | View **không tự tăng** reference count Netty |
+| Read position | `readerIndex` | `position` in read mode |
+| Data range | `[readerIndex, writerIndex)` | `[position, limit)` |
+| Appending data | `writeBytes(...)` updates `writerIndex` | `put(...)` updates `position` |
+| Memory management | May be pooled, reference-counted | `ByteBuffer` itself exposes no `release()` |
+| Heap/direct | Yes | Yes |
+| Multi-component buffers | `CompositeByteBuf` | One `ByteBuffer` describes one contiguous region; APIs may take buffer arrays |
+| Java NIO API interop | `nioBuffer()/nioBuffers()` | Direct input type of many JDK NIO APIs |
+| Data ownership on view conversion | Must preserve Netty buffer lifetime | View **does not increment** Netty reference count |
 
-Vì vậy, chọn kiểu buffer không chỉ là chọn tên class. Nó quyết định **ai được phép sửa dữ liệu**, **chỉ số nào tiến lên** và **ai phải thu hồi vùng nhớ**.
+Therefore, choosing a buffer type is not just choosing a class name. It determines **who may mutate data**, **which indices advance**, and **who must reclaim the memory**.
 
-## 3. Chuyển từ ByteBuf sang ByteBuffer
+## 3. Converting from ByteBuf to ByteBuffer
 
-Các API quan trọng của `ByteBuf`:
+Key `ByteBuf` APIs:
 
-| Phương thức | Kết quả | Tình huống |
+| Method | Result | Use case |
 | --- | --- | --- |
-| `nioBuffer()` | Một `ByteBuffer` đại diện vùng byte đang đọc | API ngoài chỉ nhận một buffer |
-| `nioBuffer(index, length)` | `ByteBuffer` cho một vùng chỉ định, không tự tiêu thụ chỉ số Netty | Hash/checksum hoặc chuyển một field cụ thể |
-| `nioBuffers()` | Mảng `ByteBuffer[]` cho vùng readable | Gathering write, nhất là với `CompositeByteBuf` |
-| `nioBuffers(index, length)` | Mảng NIO views cho vùng cụ thể | Ghi một phần của buffer phức hợp |
-| `nioBufferCount()` | Thông tin số buffer NIO liên quan biểu diễn dữ liệu | Quyết định dùng API single-buffer hay multiple-buffer |
-| `internalNioBuffer(index, length)` | Truy cập một NIO buffer nội bộ khi implementation hỗ trợ | Chỉ dành cho code hiểu rõ hiệu năng và ownership |
-| `getBytes(index, byte[])` | Copy byte mà không tiêu thụ `readerIndex` | Snapshot nhỏ, API chỉ chấp nhận array |
-| `copy(index, length)` | Tạo `ByteBuf` độc lập với dữ liệu được sao chép | Cần tách lifetime khỏi nguồn |
+| `nioBuffer()` | One `ByteBuffer` representing the readable region | External API accepts a single buffer |
+| `nioBuffer(index, length)` | `ByteBuffer` for an explicit range without consuming Netty indices | Hashing/checksum or passing a specific field |
+| `nioBuffers()` | `ByteBuffer[]` array for the readable region | Gathering writes, especially with `CompositeByteBuf` |
+| `nioBuffers(index, length)` | Array of NIO views for a specific range | Writing a slice of a composite buffer |
+| `nioBufferCount()` | Number of NIO buffers involved in representing the data | Deciding between single-buffer and multi-buffer APIs |
+| `internalNioBuffer(index, length)` | Accesses an internal NIO buffer when supported by implementation | Only for code thoroughly understanding performance and ownership |
+| `getBytes(index, byte[])` | Copies bytes without consuming `readerIndex` | Small snapshots, array-only APIs |
+| `copy(index, length)` | Creates an independent `ByteBuf` with copied data | Detaching lifetime from the source |
 
-**Đối với hầu hết code tích hợp, bắt đầu bằng `nioBuffer(...)` hoặc `nioBuffers(...)`; tránh `internalNioBuffer(...)`.** Một số buffer không hỗ trợ cách truy cập nội bộ, và phương thức này có các ràng buộc về reuse/view khiến việc giữ lại hoặc sửa position của buffer nội bộ đặc biệt nguy hiểm.
+**For most integration code, start with `nioBuffer(...)` or `nioBuffers(...)`; avoid `internalNioBuffer(...)`.** Some buffers do not support internal access, and that method carries reuse/view constraints that make retaining or mutating the internal buffer's position especially hazardous.
 
-### 3.1. Lấy đúng vùng readable
+### 3.1. Extracting Only the Readable Region
 
 ```java
 ByteBuf data = ...;
@@ -106,43 +106,43 @@ int start = data.readerIndex();
 int length = data.readableBytes();
 
 ByteBuffer nio = data.nioBuffer(start, length);
-// nio.remaining() biểu diễn số byte cần chuyển;
-// data.readerIndex() không đổi chỉ vì tạo view.
+// nio.remaining() represents the bytes to pass;
+// data.readerIndex() does not change just from creating the view.
 ```
 
-Đoạn trên là ví dụ trích; `data` phải còn hợp lệ (refCnt lớn hơn 0) trong suốt thời gian dùng view. `index/length` là chỉ số **theo ByteBuf gốc**, không phải offset trực tiếp vào mảng backing tùy ý.
+This is an excerpt; `data` must remain valid (`refCnt > 0`) for the entire time the view is used. `index`/`length` are offsets **relative to the source `ByteBuf`**, not arbitrary offsets into a backing array.
 
-Khi cần quan sát mà **không tiêu thụ** dữ liệu Netty, nên dùng `getBytes` hoặc view như trên. Khi thực sự muốn tiêu thụ, cập nhật `readerIndex` **một cách có chủ đích** sau khi API xử lý xong và đã xác minh số byte cần chuyển.
+When you need to inspect without **consuming** Netty data, use `getBytes` or a view as above. When you genuinely want to consume, advance `readerIndex` **deliberately** after the API finishes and you have verified how many bytes were processed.
 
-### 3.2. View có thật sự zero-copy?
+### 3.2. Is the View Really Zero-Copy?
 
-Không được khẳng định mọi `nioBuffer()` đều zero-copy.
+Never claim every `nioBuffer()` call is zero-copy.
 
-- Với `ByteBuf` tương ứng một vùng heap/direct contiguous, nhiều implementation trả một NIO view **chia sẻ nội dung**, không copy byte.
-- Với `CompositeByteBuf` chứa nhiều thành phần, tạo **một ByteBuffer duy nhất** có thể yêu cầu **gom/copy** sang vùng tạm.
-- Với các buffer/read-only wrapper khác, tính chất sharing hoặc khả năng sửa nội dung có thể khác nhau.
+- For a `ByteBuf` backed by a contiguous heap or direct region, many implementations return an NIO view **sharing content** without copying bytes.
+- For a multi-component `CompositeByteBuf`, producing **a single `ByteBuffer`** may require **merging/copying** into a temporary region.
+- For other buffer or read-only wrappers, sharing behavior and mutability may vary.
 
-Vì vậy khi muốn hạn chế copy trên `CompositeByteBuf`, ưu tiên `nioBuffers()` nếu API bên ngoài hỗ trợ **scatter/gather**. Và dù việc chuyển đổi có copy hay không, **đừng dùng sự tình cờ ấy làm hợp đồng lifetime**: nếu cần dữ liệu tồn tại độc lập, hãy sao chép rõ ràng.
+Therefore, to reduce copies on `CompositeByteBuf`, prefer `nioBuffers()` when the external API supports **scatter/gather**. Regardless of whether conversion happens to copy or share, **never treat that accident as a lifetime contract**: if data must survive independently, copy explicitly.
 
-### 3.3. Lưu ý ByteBuffer có thể read-only
+### 3.3. Note That ByteBuffer Can Be Read-Only
 
-Không nên mặc định `nio.hasArray()` là true hoặc `nio.put(...)` luôn hợp lệ. Một NIO view có thể là **direct buffer**, **read-only buffer** hoặc không expose mảng Java. `ByteBuffer.array()` có thể ném `UnsupportedOperationException` hoặc `ReadOnlyBufferException` tùy loại buffer.
+Never assume `nio.hasArray()` is true or `nio.put(...)` is valid. An NIO view may be a **direct buffer**, a **read-only buffer**, or not expose a Java array. `ByteBuffer.array()` can throw `UnsupportedOperationException` or `ReadOnlyBufferException` depending on buffer type.
 
-Nếu một API chỉ nhận `byte[]`, dùng copy có kiểm soát:
+If an API only accepts `byte[]`, perform a controlled copy:
 
 ```java
 byte[] snapshot = new byte[buf.readableBytes()];
 buf.getBytes(buf.readerIndex(), snapshot);
 
-// snapshot là mảng độc lập để truyền cho API chỉ nhận byte[].
-// Không tự thay đổi readerIndex của buf.
+// snapshot is an independent array to pass to array-only APIs.
+// Does not alter buf's readerIndex.
 ```
 
-Với dữ liệu lớn, hãy giới hạn kích thước snapshot; đừng cấp phát mảng theo length do client không tin cậy khai báo mà chưa kiểm tra quota.
+For large payloads, bound snapshot sizes; never allocate arrays sized by an untrusted client-declared length before checking quotas.
 
-## 4. Ví dụ chạy độc lập: position của ByteBuffer không thay readerIndex của ByteBuf
+## 4. Standalone Example: ByteBuffer Position Does Not Advance ByteBuf readerIndex
 
-Ví dụ sau dùng Netty 4.x và Java chuẩn; nó minh họa cả hai chiều chuyển dữ liệu, cách JDK `MessageDigest` tiêu thụ một NIO view và cách copy từ NIO về Netty.
+The following example uses Netty 4.x and standard Java; it demonstrates both conversion directions, how JDK `MessageDigest` consumes an NIO view, and copying from NIO back into Netty.
 
 ```java
 import io.netty.buffer.ByteBuf;
@@ -162,7 +162,7 @@ public final class ByteBufNioInteropDemo {
             int initialReader = netty.readerIndex();
             int initialWriter = netty.writerIndex();
 
-            // Chỉ chọn vùng đã ghi; không thay chỉ số Netty.
+            // Select only written region; does not alter Netty indices.
             ByteBuffer nioView = netty.nioBuffer(
                 netty.readerIndex(), netty.readableBytes());
 
@@ -175,17 +175,17 @@ public final class ByteBufNioInteropDemo {
                 + (netty.readerIndex() == initialReader)
                 + ", " + (netty.writerIndex() == initialWriter));
 
-            // Nguồn là ByteBuffer: chuyển bytes vào ByteBuf.
+            // Source is ByteBuffer: transfer bytes into ByteBuf.
             ByteBuffer source = ByteBuffer.wrap(
                 " world".getBytes(StandardCharsets.UTF_8));
             netty.writeBytes(source);
             System.out.println("NIO source remaining: "
-                + source.remaining()); // 0: source.position tiến lên.
+                + source.remaining()); // 0: source.position advanced.
 
-            // Tiêu thụ dữ liệu Netty sang một ByteBuffer đích.
+            // Consume Netty data into a destination ByteBuffer.
             ByteBuffer target = ByteBuffer.allocate(netty.readableBytes());
-            netty.readBytes(target);   // readerIndex của Netty tiến lên.
-            target.flip();             // NIO chuyển sang chế độ đọc.
+            netty.readBytes(target);   // Netty's readerIndex advances.
+            target.flip();             // NIO switches to read mode.
 
             System.out.println("Message: "
                 + StandardCharsets.UTF_8.decode(target));
@@ -198,27 +198,27 @@ public final class ByteBufNioInteropDemo {
 }
 ```
 
-**Điểm cần quan sát:**
+**Observations to make:**
 
-1. `digest.update(nioView.duplicate())` tiêu thụ `position` của **duplicate**, không thay `position` của `nioView` và không tự thay `netty.readerIndex()`.
-2. `netty.writeBytes(source)` lấy các byte ở vùng `[source.position(), source.limit())`; sau đó `source.position()` tiến lên và `netty.writerIndex()` cũng tăng.
-3. `netty.readBytes(target)` chuyển dữ liệu từ vùng readable sang ByteBuffer đích; `netty.readerIndex()` tăng theo số byte đọc, còn `target.position()` tăng theo số byte ghi vào.
-4. `target.flip()` áp dụng cho ByteBuffer đích vì ta vừa **ghi** dữ liệu vào nó. Không gọi `flip()` bừa bãi trên view đang ở trạng thái sẵn sàng đọc.
-5. `release()` thuộc **ByteBuf**; JDK `ByteBuffer` không có phương thức release tương đương và không tự quản lý reference count Netty.
+1. `digest.update(nioView.duplicate())` advances the **duplicate**'s `position`, leaving `nioView.position()` and `netty.readerIndex()` unchanged.
+2. `netty.writeBytes(source)` reads bytes from `[source.position(), source.limit())`; afterward `source.position()` advances and `netty.writerIndex()` increases.
+3. `netty.readBytes(target)` transfers data from the readable region into the destination `ByteBuffer`; `netty.readerIndex()` advances by bytes read while `target.position()` advances by bytes written.
+4. `target.flip()` applies to the destination `ByteBuffer` because we just **wrote** into it. Never blindly call `flip()` on a view already in readable state.
+5. `release()` belongs to **`ByteBuf`**; JDK `ByteBuffer` has no equivalent release method and does not manage Netty reference counts.
 
-Nếu sử dụng view chia sẻ vùng nhớ, không được tiếp tục truy cập view **sau khi finally release nguồn**. Trong ví dụ, mọi thao tác với view đều hoàn tất trước `release()`.
+If using a shared-memory view, never access the view **after `finally` releases the source**. In this example, all view operations finish before `release()`.
 
-## 5. Chuyển từ ByteBuffer sang ByteBuf
+## 5. Converting from ByteBuffer to ByteBuf
 
-Khi API ngoài trả về một NIO `ByteBuffer`, có ít nhất ba lựa chọn:
+When an external API returns an NIO `ByteBuffer`, there are at least three options:
 
-| Cách | Ý nghĩa | Ownership và chi phí |
+| Option | Meaning | Ownership and cost |
 | --- | --- | --- |
-| `Unpooled.wrappedBuffer(nio)` | Bọc vùng **remaining** của ByteBuffer để Netty đọc | Có thể chia sẻ dữ liệu, không copy; phải bảo đảm backing memory còn hợp lệ |
-| `Unpooled.copiedBuffer(nio)` | Copy vùng bytes đang đọc sang ByteBuf mới | Dữ liệu độc lập hơn; tốn copy và vẫn cần release ByteBuf mới |
-| `allocator.buffer(n).writeBytes(nio)` | Cấp buffer Netty rồi copy từ NIO source | Dùng allocator có pooling nếu phù hợp; xử lý exception và release đúng |
+| `Unpooled.wrappedBuffer(nio)` | Wraps the **remaining** region of `ByteBuffer` for Netty to read | May share data without copying; caller must keep backing memory valid |
+| `Unpooled.copiedBuffer(nio)` | Copies readable bytes into a new `ByteBuf` | Data is independent; incurs copy and new `ByteBuf` still needs `release()` |
+| `allocator.buffer(n).writeBytes(nio)` | Allocates Netty buffer then copies from NIO source | Uses pooled allocator if configured; handle exceptions and release properly |
 
-### 5.1. Wrapping không phải cloning
+### 5.1. Wrapping Is Not Cloning
 
 ```java
 ByteBuffer external = ByteBuffer.wrap(
@@ -232,11 +232,11 @@ try {
 }
 ```
 
-Trong trường hợp dữ liệu được bọc chia sẻ, người gọi cần đảm bảo backing storage của `external` không bị ghi đè hoặc tái sử dụng khi Netty còn dùng. `wrappedBuffer` không tự tạo isolation giữa các luồng và không được dùng để “chữa” một lifetime chưa rõ ràng của API ngoài.
+When wrapped data is shared, the caller must ensure `external`'s backing storage is not overwritten or reused while Netty still uses it. `wrappedBuffer` creates no thread isolation and must never be used to "patch over" an unclear external lifetime.
 
-Với `ByteBuffer` là một view của **ByteBuf khác**, hãy đặc biệt cẩn thận: bọc lại view bằng một ByteBuf mới không tự động tạo **reference-count link** quản lý vòng đời của ByteBuf nguồn. Không phát minh ownership mới bằng cách bọc qua lại nhiều lần; nếu cần truyền ownership độc lập, chọn copy hoặc dùng API retain/duplicate của Netty phù hợp.
+If a `ByteBuffer` is itself a view of **another `ByteBuf`**, be extra careful: wrapping that view in a new `ByteBuf` does not create a **reference-count link** managing the original `ByteBuf`'s lifetime. Never invent synthetic ownership by wrapping back and forth; when independent ownership is needed, copy or use Netty's retain/duplicate APIs directly.
 
-### 5.2. Copy khi cần snapshot độc lập
+### 5.2. Copy When an Independent Snapshot Is Needed
 
 ```java
 ByteBuffer source = ByteBuffer.wrap(
@@ -244,24 +244,24 @@ ByteBuffer source = ByteBuffer.wrap(
 
 ByteBuf detached = Unpooled.copiedBuffer(source);
 try {
-    // detached sở hữu dữ liệu độc lập được copy từ source.
-    // Có thể truyền detached vào Netty pipeline theo hợp đồng ownership.
+    // detached owns independent data copied from source.
+    // Can pass detached into Netty pipeline per ownership contract.
 } finally {
-    detached.release(); // Chỉ khi chưa chuyển quyền sở hữu.
+    detached.release(); // Only when ownership was not transferred.
 }
 ```
 
-Nếu gọi `channel.writeAndFlush(detached)` và Netty đã tiếp quản message, **không được unconditional release lại** cùng reference trong `finally`. Cần phân biệt code chỉ *đọc/sử dụng tạm* buffer với code *chuyển ownership cho pipeline*.
+If you call `channel.writeAndFlush(detached)` and Netty takes over the message, **never unconditionally release** that same reference again in `finally`. Distinguish code that temporarily *uses* a buffer from code that *transfers ownership to the pipeline*.
 
-### 5.3. ByteOrder và định dạng nhị phân
+### 5.3. ByteOrder and Binary Formats
 
-`ByteBuffer.order(ByteOrder.LITTLE_ENDIAN)` ảnh hưởng việc diễn giải multi-byte values trên NIO view. `ByteBuf` cũng có API đọc big-endian/little-endian (ví dụ `readInt()` và `readIntLE()`). Khi tích hợp binary protocol, đừng phụ thuộc vào thứ tự byte mặc định của hai thư viện mà không đặt contract rõ.
+`ByteBuffer.order(ByteOrder.LITTLE_ENDIAN)` affects multi-byte integer interpretation on an NIO view. `ByteBuf` also provides big-endian/little-endian APIs (e.g., `readInt()` vs. `readIntLE()`). When integrating binary protocols, never rely on default byte orders of either library without an explicit contract.
 
-Một message TCP phải quy định byte order, encoding, length-prefix và cách xử lý frame dở dang. **Chuyển buffer không tự sinh ranh giới request**. Nếu đã có decoder Netty biến TCP byte stream thành complete message, nên chuyển đúng payload đã được xác minh thay vì đưa toàn bộ socket buffer thẳng tới API bên ngoài.
+A TCP message must define byte order, encoding, length prefixes, and partial-frame handling. **Converting buffers does not create request boundaries.** Once a Netty decoder turns the TCP byte stream into complete messages, pass the validated payload rather than feeding raw socket buffers straight to external APIs.
 
-## 6. CompositeByteBuf và API scatter/gather
+## 6. CompositeByteBuf and Scatter/Gather APIs
 
-`CompositeByteBuf` là buffer logic có nhiều thành phần. Nó cho phép biểu diễn dữ liệu ghép từ nhiều ByteBuf mà không nhất thiết copy tất cả bytes thành một vùng mới ngay khi ghép. Nhưng một API đòi **một** ByteBuffer contiguous có thể buộc Netty **copy khi chuyển đổi**.
+`CompositeByteBuf` is a multi-component logical buffer. It lets you assemble data from multiple `ByteBuf` instances without necessarily copying everything into one block at creation time. However, an API demanding **one** contiguous `ByteBuffer` may force Netty to **copy on conversion**.
 
 ```mermaid
 flowchart LR
@@ -271,14 +271,14 @@ flowchart LR
     A --> NV1["ByteBuffer 1"]
     B --> NV2["ByteBuffer 2"]
     C --> NV3["ByteBuffer 3"]
-    NV1 --> IO["API nhận ByteBuffer[]"]
+    NV1 --> IO["API accepting ByteBuffer[]"]
     NV2 --> IO
     NV3 --> IO
 ```
 
-Khi `nioBufferCount()` lớn hơn 1, `nioBuffers()` thường là cách tự nhiên để truyền dữ liệu tới API hỗ trợ **gathering write**, chẳng hạn `GatheringByteChannel.write(ByteBuffer[])` hoặc `FileChannel.write(ByteBuffer[])`.
+When `nioBufferCount()` exceeds 1, `nioBuffers()` is usually the natural way to pass data to APIs supporting **gathering writes**, such as `GatheringByteChannel.write(ByteBuffer[])` or `FileChannel.write(ByteBuffer[])`.
 
-### 6.1. Ví dụ kiểm tra nhiều NIO views
+### 6.1. Example Inspecting Multiple NIO Views
 
 ```java
 import io.netty.buffer.ByteBuf;
@@ -296,7 +296,7 @@ public final class CompositeNioDemo {
             "def", StandardCharsets.UTF_8);
 
         CompositeByteBuf composite = Unpooled.compositeBuffer();
-        // Khi addComponents thành công, composite sở hữu components.
+        // Once addComponents succeeds, composite owns the components.
         composite.addComponents(true, first, second);
 
         try {
@@ -313,30 +313,30 @@ public final class CompositeNioDemo {
             }
             System.out.println();
         } finally {
-            // Giải phóng composite sẽ giải phóng components mà nó sở hữu.
+            // Releasing composite frees the components it owns.
             composite.release();
         }
     }
 }
 ```
 
-**Ownership:** `addComponents(true, first, second)` chuyển các component vào composite khi thành công; không gọi `first.release()` và `second.release()` thêm lần nữa ở đường thành công. Khi xây code production có thể gặp exception trong lúc ghép, cần xử lý ownership của từng buffer chưa được chuyển thành công.
+**Ownership:** `addComponents(true, first, second)` transfers both components into the composite on success; never call `first.release()` or `second.release()` again on the success path. In production code where exceptions might occur during assembly, ensure each un-transferred buffer is properly released.
 
-**Cảnh báo về hiệu năng:** `composite.nioBuffer(index, length)` có thể tạo **một copy mới** để gom các component thành một vùng nếu API yêu cầu single-buffer. Không đoán rằng “`nioBuffer` luôn zero-copy”. Ưu tiên `nioBuffers` với các API có khả năng nhận mảng buffers; nếu consumer yêu cầu contiguous buffer, cân nhắc copy có chủ ý và đo chi phí.
+**Performance warning:** `composite.nioBuffer(index, length)` can allocate a **new copy** to merge components if a single-buffer view is requested. Never guess that "`nioBuffer` is always zero-copy". Prefer `nioBuffers` for array-capable APIs; if a consumer demands a contiguous buffer, copy deliberately and measure the cost.
 
-## 7. Kết nối với FileChannel và các API JDK có thể blocking
+## 7. Interfacing with FileChannel and Potentially Blocking JDK APIs
 
-`FileChannel` nhận `ByteBuffer` và có overload nhận mảng `ByteBuffer[]`. Nhiều người thấy từ “NIO” rồi suy ra mọi lời gọi của `FileChannel` **không blocking**. Điều đó sai: thao tác đọc/ghi file của `FileChannel` có thể **chặn thread đang gọi** để đợi OS/storage.
+`FileChannel` accepts `ByteBuffer` and has overloads taking `ByteBuffer[]`. Many developers see "NIO" and assume every `FileChannel` call is **non-blocking**. That is false: file read/write calls on `FileChannel` can **block the calling thread** waiting on OS/storage.
 
-**Không thực hiện `FileChannel.write(...)` trên Netty EventLoop** chỉ vì tham số của nó là ByteBuffer. Nếu cần thao tác file đáng kể, hãy chuyển sang **bounded executor** hoặc kiến trúc I/O thích hợp, và bảo vệ dữ liệu giữ qua ranh giới luồng.
+**Never call `FileChannel.write(...)` on a Netty EventLoop** merely because its parameter is a `ByteBuffer`. When non-trivial file I/O is needed, offload to a **bounded executor** or suitable I/O architecture and protect data crossing thread boundaries.
 
-### 7.1. Partial write: phải kiểm tra `hasRemaining()`
+### 7.1. Partial Writes: Always Check `hasRemaining()`
 
-Ví dụ ghi một ByteBuffer vào `FileChannel`:
+Example writing a `ByteBuffer` to a `FileChannel`:
 
 ```java
-// Đoạn trích chạy trong worker thread dành cho file I/O,
-// không chạy trong channelRead() trên Netty EventLoop.
+// Runs inside a file I/O worker thread,
+// NOT inside channelRead() on a Netty EventLoop.
 while (nio.hasRemaining()) {
     int written = fileChannel.write(nio);
     if (written <= 0) {
@@ -345,30 +345,30 @@ while (nio.hasRemaining()) {
 }
 ```
 
-Một lần `write(nio)` **không buộc ghi hết `nio.remaining()` byte**. Nó có thể chỉ chuyển một phần, và `nio.position()` tiến lên tương ứng. Vòng lặp kiểm tra `hasRemaining` để tránh cắt cụt dữ liệu. Trong ví dụ có chính sách fail-fast khi không tiến triển để tránh busy-spin vô hạn; production cần chính sách retry/timeout phù hợp đặc tính storage/API.
+A single `write(nio)` call **does not guarantee writing all `nio.remaining()` bytes**. It may transfer only a portion, advancing `nio.position()` accordingly. Looping on `hasRemaining` prevents silent data truncation. The example fails fast on zero progress to avoid infinite busy-spins; production code needs retry/timeout policies tailored to storage/API semantics.
 
-Tương tự, khi truyền `ByteBuffer[]` cho một gathering channel, phải biết **tổng số byte thực sự đã ghi** và **những buffer nào còn remaining**. Đừng giả định gọi một lần `write(buffers)` là toàn bộ message đã được xử lý.
+Similarly, when passing `ByteBuffer[]` to a gathering channel, track **total bytes actually written** and **which buffers still have remaining bytes**. Never assume a single `write(buffers)` call wrote the entire message.
 
-### 7.2. Không tự tăng readerIndex theo số byte đã *dự định* ghi
+### 7.2. Never Advance readerIndex by the Intended Write Size
 
-Nếu dùng NIO views lấy từ `ByteBuf`, việc `FileChannel.write(view)` thay đổi `view.position()` nhưng không cập nhật `ByteBuf.readerIndex()`. Nếu muốn đánh dấu đã tiêu thụ dữ liệu sau một thao tác thành công, hãy dùng **số byte thực tế đã ghi**:
+When passing NIO views from a `ByteBuf`, `FileChannel.write(view)` advances `view.position()` without updating `ByteBuf.readerIndex()`. To mark bytes consumed after a successful operation, advance by the **exact bytes actually written**:
 
 ```java
 int before = nio.position();
 int written = fileChannel.write(nio);
 
-// Nếu đây là một ByteBuf do caller sở hữu và muốn tiêu thụ,
-// chỉ sau khi bảo đảm đúng thread/đúng ranh giới:
+// If this is a caller-owned ByteBuf to consume,
+// only after ensuring proper thread and bounds:
 source.skipBytes(written);
 
-// Không sử dụng source.skipBytes(nio.limit()) một cách mù quáng.
+// Never call source.skipBytes(nio.limit()) blindly.
 ```
 
-Đoạn trích minh họa dành cho một vùng liên tục với `source` đang ở đúng readerIndex tương ứng `nio`, và chỉ khi không có thread nào khác đồng thời thay đổi chỉ số. Với nhiều NIO views/partial writes, nên tách một biến `consumed` được kiểm soát và cập nhật Netty index tại điểm an toàn sau khi tổng hợp tiến trình. **Không** cập nhật ByteBuf đang thuộc một handler khác hoặc đã được pipeline tiếp quản.
+This snippet applies to a single contiguous region where `source` sits at the matching `readerIndex` for `nio`, with no other thread mutating indices concurrently. Across multiple NIO views or partial writes, track a controlled `consumed` counter and update Netty indices safely after aggregating progress. **Never** mutate a `ByteBuf` owned by another handler or already handed to the pipeline.
 
-### 7.3. Ví dụ offload file I/O với ownership rõ ràng
+### 7.3. File I/O Offload Example with Explicit Ownership
 
-Một handler nhận **một payload `ByteBuf` đã được đóng khung đầy đủ** có thể snapshot dữ liệu rồi gửi tác vụ ghi file sang pool riêng. Ví dụ trích dưới đây minh họa rõ **không sử dụng inbound ByteBuf sau callback** và **không ghi file trên EventLoop**:
+A handler receiving **a completely framed `ByteBuf` payload** can snapshot the data and submit a file-write task to a dedicated pool. The snippet below clearly **avoids using the inbound `ByteBuf` after the callback** and **avoids writing files on the EventLoop**:
 
 ```java
 import io.netty.buffer.ByteBuf;
@@ -388,7 +388,7 @@ public final class FileOffloadHandler
     private final Executor boundedFileExecutor;
     private final Path uniqueTarget;
 
-    // uniqueTarget phải được xác thực, cô lập riêng cho payload này.
+    // uniqueTarget must be validated and isolated for this payload.
     public FileOffloadHandler(
             Executor boundedFileExecutor, Path uniqueTarget) {
         this.boundedFileExecutor = boundedFileExecutor;
@@ -398,13 +398,13 @@ public final class FileOffloadHandler
     @Override
     protected void channelRead0(
             ChannelHandlerContext ctx, ByteBuf input) {
-        // Snapshot độc lập, tránh use-after-release từ auto-release.
+        // Independent snapshot prevents use-after-release from auto-release.
         ByteBuf owned = input.copy();
 
         try {
             boundedFileExecutor.execute(() -> {
                 try {
-                    // Trên thread của file pool; không chặn EventLoop.
+                    // Runs on file pool thread; does not block EventLoop.
                     try (FileChannel out = FileChannel.open(
                             uniqueTarget,
                             StandardOpenOption.CREATE_NEW,
@@ -422,7 +422,7 @@ public final class FileOffloadHandler
                         }
                     }
 
-                    // Kết quả trả về đúng executor của handler.
+                    // Return result to the handler's executor.
                     ctx.executor().execute(() -> {
                         if (ctx.channel().isActive()) {
                             ctx.writeAndFlush("SAVED\n");
@@ -432,244 +432,244 @@ public final class FileOffloadHandler
                     ctx.executor().execute(
                         () -> ctx.fireExceptionCaught(e));
                 } finally {
-                    owned.release(); // Cleanup success/error file I/O.
+                    owned.release(); // Cleanup on file I/O success or error.
                 }
             });
         } catch (RejectedExecutionException rejected) {
-            owned.release(); // Chưa bàn giao task: caller vẫn sở hữu.
+            owned.release(); // Task not accepted: caller still owns buffer.
             ctx.fireExceptionCaught(rejected);
         }
     }
 }
 ```
 
-**Điều kiện của mẫu:** `uniqueTarget` không được dùng đồng thời cho các payload khác và đã được kiểm soát chống path traversal; `boundedFileExecutor` là executor **có giới hạn** do ứng dụng quản lý. Pipeline phải có outbound encoder cho `String` nếu muốn gửi `"SAVED\n"` như trong code; nếu không, tạo response `ByteBuf` phù hợp. Ví dụ chưa định nghĩa quota payload, deadline, xử lý executor bị từ chối khi shutdown, deadline của thao tác file hoặc cơ chế rollback file tạo dở dang.
+**Conditions of this pattern:** `uniqueTarget` must not be shared concurrently across payloads and must be validated against path traversal; `boundedFileExecutor` is an application-managed **bounded** executor. The pipeline needs an outbound `String` encoder to write `"SAVED\n"` as shown; otherwise build a `ByteBuf` response. This example omits payload quotas, executor shutdown rejection handling, file operation deadlines, or rollback of partially written files.
 
-Nếu `ctx.executor().execute(...)` bị từ chối khi Channel/EventLoopGroup đang đóng, callback completion không chạy; production phải xử lý trường hợp đó và log kết quả **ngoài EventLoop** nếu cần. Buffer `owned` trong ví dụ vẫn được giải phóng ở `finally` của file task. Với tác vụ có thể bị hủy **trước khi chạy**, cần cơ chế cleanup bổ sung: `finally` trong Runnable không chạy nếu Runnable chưa bắt đầu.
+If `ctx.executor().execute(...)` is rejected while the Channel/EventLoopGroup is shutting down, the completion callback will not run; production code must handle that case and log off the EventLoop if needed. The `owned` buffer here is still released in the file task's `finally`. For tasks that may be cancelled **before starting**, add external cleanup: `finally` inside a `Runnable` never runs if the `Runnable` never starts.
 
-### 7.4. Bảo vệ trạng thái application trước file I/O chậm
+### 7.4. Protecting Application State Against Slow File I/O
 
-Khi offload, completion có thể đến **sau** khi Channel đóng, timeout hết hoặc request ID đã bị hủy. Trước khi gửi kết quả, kiểm tra trạng thái request, không chỉ `channel.isActive()`. Việc file đã được ghi thành công **không tự biến mất** nếu client disconnect; cần quy định rõ tác dụng phụ có được giữ, bị bù trừ hoặc bị bỏ.
+When offloading, completion may arrive **after** the Channel closed, a timeout fired, or the request ID was cancelled. Check request state—not just `channel.isActive()`—before sending results. A file written to disk **does not vanish automatically** if the client disconnects; specify whether side effects are kept, compensated, or rolled back.
 
-Nếu một Channel nhận nhiều payload, kết quả file I/O có thể hoàn tất **khác thứ tự nhận** trên pool nhiều worker. Cần sequence/request ID và điểm cập nhật state thống nhất. Nếu để các kết quả tự ghi vào cùng một file, phải thiết kế locking, offset hoặc thứ tự append phù hợp; `ByteBuffer[]` không giải quyết những vấn đề này.
+If one Channel receives multiple payloads, file I/O tasks on a multi-worker pool may finish **out of arrival order**. Maintain sequence/request IDs and a unified state update point. If multiple tasks write to the same file, design locking, explicit offsets, or serialized appending; `ByteBuffer[]` does not solve concurrency.
 
-## 8. AsynchronousFileChannel và API giữ ByteBuffer sau khi trả về
+## 8. AsynchronousFileChannel and APIs Retaining ByteBuffer After Returning
 
-`AsynchronousFileChannel.write(ByteBuffer src, long position, A attachment, CompletionHandler<Integer, ? super A> handler)` là API bất đồng bộ ở JDK: phương thức có thể **trả về trước khi dữ liệu trong ByteBuffer được xử lý xong**. Trong khoảng đó, API có thể **giữ tham chiếu và đọc nội dung buffer ở thời điểm sau**.
+`AsynchronousFileChannel.write(ByteBuffer src, long position, A attachment, CompletionHandler<Integer, ? super A> handler)` is an asynchronous JDK API: the method can **return before processing the `ByteBuffer` finishes**. Meanwhile, the API may **retain the reference and read buffer contents later**.
 
-Nếu truyền một view từ `ByteBuf.nioBuffer()` cho một API kiểu này:
+If you pass a view from `ByteBuf.nioBuffer()` to such an API:
 
 ```java
 ByteBuffer nioView = inbound.nioBuffer(
     inbound.readerIndex(), inbound.readableBytes());
 
-// NGUY HIỂM nếu inbound bị auto-release ngay sau channelRead0,
-// trong khi tác vụ bất đồng bộ còn giữ nioView.
+// DANGEROUS if inbound is auto-released right after channelRead0,
+// while the async operation still holds nioView.
 asyncFileChannel.write(nioView, 0L, null, completionHandler);
 ```
 
-Bạn không thể giải phóng `inbound` khi callback `channelRead0` kết thúc rồi mong async writer luôn nhìn thấy dữ liệu gốc hợp lệ. `ByteBuffer` không tự tăng `ByteBuf.refCnt()` và pooled memory có thể được Netty tái sử dụng.
+You cannot let `inbound` be released when `channelRead0` exits and expect the async writer to always read valid original bytes. `ByteBuffer` does not increment `ByteBuf.refCnt()`, and pooled memory may be recycled by Netty.
 
-### 8.1. Cách an toàn: snapshot độc lập và giữ tới completion
+### 8.1. Safe Approach: Independent Snapshot Kept Until Completion
 
-Ví dụ chuyển dữ liệu sang **byte array copy** rồi tạo NIO buffer bao mảng:
+Example copying into a **byte array** and wrapping it in an NIO buffer:
 
 ```java
 byte[] snapshot = new byte[inbound.readableBytes()];
 inbound.getBytes(inbound.readerIndex(), snapshot);
 ByteBuffer ownedNio = ByteBuffer.wrap(snapshot);
 
-// ownedNio và snapshot không dựa vào lifetime của inbound ByteBuf.
-// Giữ chúng không bị sửa/clear/put cho đến khi async write hoàn tất.
+// ownedNio and snapshot do not depend on inbound ByteBuf's lifetime.
+// Keep them untouched (no mutate/clear/put) until async write completes.
 asyncFileChannel.write(ownedNio, offset, null,
     new CompletionHandler<Integer, Void>() {
         @Override
         public void completed(Integer count, Void ignored) {
-            // Một lần write có thể chỉ hoàn thành một phần.
-            // Nếu còn ownedNio.hasRemaining(), lên lịch lần ghi tiếp
-            // tại offset đã tăng đúng count, hoặc báo lỗi theo policy.
-            // Chỉ thông báo request done khi toàn bộ bytes đã ghi.
+            // One write may complete only partially.
+            // If ownedNio.hasRemaining(), schedule the next write
+            // at offset + count, or report error per policy.
+            // Report request done only after all bytes are written.
         }
 
         @Override
         public void failed(Throwable cause, Void ignored) {
-            // Ghi nhận lỗi, cleanup request/channel state.
+            // Record failure, clean up request/channel state.
         }
     });
 ```
 
-Đây là **đoạn minh họa ý tưởng**, không phải thủ tục ghi file đầy đủ; cần giữ `AsynchronousFileChannel` mở, quản lý partial writes, offset và completion. Dữ liệu `snapshot` do GC quản lý, nhưng không được sửa trước khi API dùng xong. Kết quả callback có thể xuất hiện trên thread khác; nếu cần cập nhật state của Netty Channel, đưa kết quả về đúng executor.
+This is a **conceptual illustration**, not a full file-writing routine; you must keep `AsynchronousFileChannel` open and manage partial writes, offsets, and completion. `snapshot` is GC-managed, yet must not be mutated before the API finishes. Callbacks may fire on another thread; marshal state updates back to the Netty Channel's executor.
 
-### 8.2. Nếu không muốn copy thì phải giữ reference đúng
+### 8.2. Avoiding Copies Requires Strict Reference Retention
 
-Có thể `retain()` hoặc tạo `retainedDuplicate()` cho `ByteBuf`, lấy NIO views từ buffer được giữ và chỉ `release()` **sau completion cuối cùng**, miễn là:
+You can `retain()` or create a `retainedDuplicate()` of the `ByteBuf`, obtain NIO views from the retained buffer, and `release()` **only after final completion**, provided:
 
-- API bên ngoài cho phép truyền direct/heap ByteBuffer view như mong muốn.
-- Vùng nhớ không bị producer/consumer khác sửa đồng thời.
-- Không có đường callback error, timeout hoặc cancellation nào quên `release()`.
-- Một task bị hủy nhưng callback hoàn thành sau đó vẫn có chính sách ownership đúng.
-- Không giải phóng vùng nhớ ngay khi caller “không cần kết quả”, nếu I/O có thể **vẫn đang đọc buffer**.
+- The external API allows direct/heap `ByteBuffer` views as intended.
+- Memory is not mutated concurrently by another producer/consumer.
+- No error, timeout, or cancellation path forgets to call `release()`.
+- A cancelled task whose completion callback still fires later follows a clear ownership rule.
+- Memory is never released early merely because the caller "no longer wants the result" if I/O may **still be reading the buffer**.
 
-**Hủy Future không chứng minh underlying asynchronous I/O đã ngừng chạm vào memory.** Trước khi release retained buffer, cần dựa vào hợp đồng completion/cancellation thực tế của API ngoài, không suy đoán.
+**Cancelling a `Future` does not prove underlying async I/O stopped touching memory.** Before releasing a retained buffer, rely on the external API's actual completion/cancellation guarantees, never guesswork.
 
-## 9. Giao tiếp với SocketChannel, SSLEngine và thư viện ngoài
+## 9. Interoperating with SocketChannel, SSLEngine, and External Libraries
 
-### 9.1. SocketChannel Java NIO
+### 9.1. Java NIO SocketChannel
 
-Java `SocketChannel.write(ByteBuffer)` hoặc `GatheringByteChannel.write(ByteBuffer[])` làm `position` của các NIO buffer tiến lên theo **số byte thực tế đã ghi**. Với non-blocking socket, một lần write có thể ghi **ít hơn yêu cầu**, kể cả ghi **0 byte**. Bạn phải chờ readiness/thời điểm có thể ghi lại; **không** lặp vô hạn trong EventLoop khi `write` trả 0.
+Java's `SocketChannel.write(ByteBuffer)` or `GatheringByteChannel.write(ByteBuffer[])` advances the NIO buffers' `position` by the **number of bytes actually written**. On a non-blocking socket, a write call may write **fewer bytes than requested**, including **0 bytes**. You must wait for write readiness; **never** spin in an infinite loop on the EventLoop when `write` returns 0.
 
-Trong Netty application, **không** tự truy cập/chèn một `SocketChannel` JDK vào đường ghi của Netty `Channel` đã đăng ký rồi cạnh tranh với cơ chế flush/selector của Netty. Cách đúng là `ctx.write()/writeAndFlush()` qua ChannelPipeline; chỉ tích hợp Java SocketChannel khi bạn **thực sự sở hữu** socket/selector đó trong một thành phần riêng.
+In a Netty application, **never** reach underneath a Netty-managed `Channel` to invoke JDK `SocketChannel` writes directly and compete with Netty's flush/selector loop. Always send via `ctx.write()/writeAndFlush()` through `ChannelPipeline`; only touch a Java `SocketChannel` directly when you **truly own** that socket and selector in an isolated component.
 
-### 9.2. SSLEngine và TLS
+### 9.2. SSLEngine and TLS
 
-`javax.net.ssl.SSLEngine` nhận các NIO buffers cho quá trình `wrap/unwrap`, nhưng nó mang theo **trạng thái handshake, delegated tasks, overflow/underflow và quy tắc close_notify**. Không nên tự gọi `SSLEngine.unwrap` trên `ByteBuf.nioBuffer()` rồi bỏ qua `SslHandler` đã nằm trong pipeline.
+`javax.net.ssl.SSLEngine` takes NIO buffers for `wrap/unwrap`, yet carries **handshake state, delegated tasks, overflow/underflow handling, and `close_notify` rules**. Never manually call `SSLEngine.unwrap` on `ByteBuf.nioBuffer()` bypassing an `SslHandler` already in the pipeline.
 
-Nếu dùng Netty, thông thường hãy đặt `SslHandler` đúng vị trí trong child pipeline để Netty điều phối TLS. Chỉ trực tiếp tích hợp SSLEngine nếu xây dựng transport adapter độc lập và đã xử lý trọn vẹn trạng thái non-blocking TLS, buffer sizing, delegated tasks và lỗi bảo mật.
+When using Netty, place `SslHandler` in the right position in the child pipeline so Netty orchestrates TLS. Only integrate `SSLEngine` directly if building a standalone transport adapter while handling full non-blocking TLS state, buffer sizing, delegated tasks, and security checks.
 
-**Một ByteBuffer hợp lệ không phải bằng chứng TLS message hợp lệ.** Transport framing và application protocol phải được decode qua các lớp đúng thứ tự.
+**A valid `ByteBuffer` is not proof of a valid TLS message.** Transport framing and application protocols must be decoded in their proper layers.
 
-### 9.3. MessageDigest, compression và native libraries
+### 9.3. MessageDigest, Compression, and Native Libraries
 
-Với API đồng bộ không blocking và tác vụ nhỏ như `MessageDigest.update(ByteBuffer)`, có thể dùng NIO view trực tiếp **trong thời gian ByteBuf còn sống**. Với payload lớn và hashing/compression CPU-intensive, đo chi phí trước khi đặt trong EventLoop; có thể cần offload.
+For non-blocking synchronous APIs with small inputs such as `MessageDigest.update(ByteBuffer)`, you can pass an NIO view directly **while the `ByteBuf` stays alive**. For large payloads and CPU-intensive hashing/compression, measure costs before keeping them on the EventLoop; offloading may be needed.
 
-Nếu API native/FFI giữ địa chỉ direct memory qua callback, rủi ro lifetime còn cao hơn: **một vùng pooled Netty có thể được recycle ngay sau release**. Tránh lấy địa chỉ bộ nhớ thô hoặc bọc view cho thư viện giữ pointer khi chưa có hợp đồng memory ownership và completion cụ thể.
+If native/FFI libraries retain direct memory addresses across callbacks, lifetime risks escalate: **a Netty pooled block may be recycled right after `release()`**. Avoid passing raw memory addresses or views to pointer-retaining libraries without strict memory-ownership and completion contracts.
 
-## 10. Direct, heap, pooled và byte order: ảnh hưởng gì tới interop?
+## 10. How Direct, Heap, Pooled, and Byte Order Affect Interop
 
-| Đặc tính | Ý nghĩa với API ngoài Netty | Rủi ro |
+| Property | Meaning for non-Netty APIs | Risks |
 | --- | --- | --- |
-| Heap `ByteBuf` | Dữ liệu có thể ở Java heap, đôi khi expose backing array | Không phải mọi heap wrapper cho phép `array()`; đừng giả định offset 0 |
-| Direct `ByteBuf` | Giảm một số copy trên đường I/O, được NIO/native APIs hỗ trợ | `hasArray()` thường false; release/reuse có thể làm view không an toàn |
-| Pooled `ByteBuf` | Allocator tái sử dụng vùng nhớ giảm allocation | View giữ lại sau release có thể nhìn thấy dữ liệu của allocation khác |
-| `CompositeByteBuf` | Ghép các vùng byte logic không cần copy lúc tạo | Single-buffer conversion có thể copy; phù hợp `nioBuffers()` |
-| Read-only buffer | Phù hợp tiêu thụ không sửa dữ liệu | API yêu cầu ghi vào view có thể lỗi |
-| Byte order khác nhau | Ảnh hưởng đọc/ghi multi-byte integer/float | Diễn giải sai binary protocol |
-| Slice/duplicate | View khác chỉ số trên cùng backing memory | Không tự cấp reference độc lập; có thể chia sẻ dữ liệu |
-| Copy | Tạo snapshot tách dữ liệu khỏi nguồn | Tốn CPU/memory, cần giới hạn số byte |
+| Heap `ByteBuf` | Data may sit on Java heap, sometimes exposing backing array | Not every heap wrapper exposes `array()`; do not assume offset 0 |
+| Direct `ByteBuf` | Cuts some copies on I/O paths; supported by NIO/native APIs | `hasArray()` usually false; release/reuse makes lingering views unsafe |
+| Pooled `ByteBuf` | Allocator reuses memory to cut allocations | View held past release may see data from another allocation |
+| `CompositeByteBuf` | Logically joins byte blocks without copying at creation | Single-buffer conversion may copy; prefer `nioBuffers()` |
+| Read-only buffer | Suits read-only consumption | APIs attempting to write into the view fail |
+| Different byte orders | Affects multi-byte integer/float interpretation | Misinterpreting binary protocols |
+| Slice/duplicate | Views with separate indices over same backing memory | No independent reference added; data may be shared |
+| Copy | Creates snapshot detached from source | Costs CPU/memory; bound byte sizes |
 
-### 10.1. Khi API yêu cầu backing array
+### 10.1. When an API Demands a Backing Array
 
-Không dùng cách sau một cách mù quáng:
+Never do this blindly:
 
 ```java
-// Không an toàn cho mọi ByteBuf:
+// Unsafe across arbitrary ByteBufs:
 byte[] bytes = buffer.array();
 ```
 
-Nếu buffer có backing array, `arrayOffset()` và `readerIndex()` còn ảnh hưởng offset thực. Với direct buffer hoặc wrapper không expose array, phải copy:
+If a buffer has a backing array, `arrayOffset()` and `readerIndex()` also shift the effective offset. For direct buffers or wrappers without arrays, copy explicitly:
 
 ```java
 byte[] bytes = new byte[buffer.readableBytes()];
 buffer.getBytes(buffer.readerIndex(), bytes);
 ```
 
-Tương tự với NIO `ByteBuffer`: kiểm tra `hasArray()` trước `array()`, và tính offset đúng theo `arrayOffset() + position()` nếu API cần một vùng mảng. Trong code public API, copy đôi khi an toàn và dễ kiểm chứng hơn tối ưu zero-copy quá sớm.
+The same holds for NIO `ByteBuffer`: check `hasArray()` before calling `array()`, and compute offset via `arrayOffset() + position()` if an array segment is required. In public API integration code, copying is often safer and easier to verify than premature zero-copy optimization.
 
-### 10.2. ByteOrder không tự dịch khi bọc view
+### 10.2. ByteOrder Does Not Auto-Translate When Wrapping Views
 
-Một protocol truyền `0x01 0x02 0x03 0x04` dưới dạng một số nguyên cần thống nhất little-endian hay big-endian. Netty có `getIntLE()`/`readIntLE()` và các API big-endian; NIO có `ByteBuffer.order(ByteOrder.LITTLE_ENDIAN)`. **Wrapping không thay đổi thứ tự byte trên wire**. Đảm bảo cả hai phía dùng cùng contract, và không nhầm ByteBuffer `order()` với thứ tự của trường do codec khác đã giải mã.
+A protocol sending `0x01 0x02 0x03 0x04` as an integer must agree on little-endian vs. big-endian. Netty offers `getIntLE()`/`readIntLE()` and big-endian methods; NIO offers `ByteBuffer.order(ByteOrder.LITTLE_ENDIAN)`. **Wrapping never alters wire byte order.** Ensure both sides follow the same contract, and do not confuse `ByteBuffer.order()` with values already decoded by another codec.
 
-## 11. Thread safety và lifetime qua ranh giới executor
+## 11. Thread Safety and Lifetimes Across Executor Boundaries
 
-Một `ByteBuf` thường được xử lý tuần tự trên EventLoop của `Channel`, nhưng điều đó **không** làm object tự thread-safe khi được chuyển sang business pool. Khi một view chia sẻ backing memory được gửi sang thread khác, hãy trả lời:
+A `ByteBuf` is normally processed sequentially on its `Channel`'s EventLoop, yet that **does not** make the object thread-safe when handed to a business pool. Before sending a shared-memory view to another thread, answer:
 
-- Có thread nào tiếp tục ghi vào vùng dữ liệu gốc không?
-- Handler inbound có auto-release buffer sau callback không?
-- Ai giữ reference bổ sung nếu cần? Ai release và khi nào?
-- Một task có thể bị từ chối, bị cancel trước khi chạy hoặc hoàn tất sau `channelInactive` không?
-- Có giới hạn số job và tổng số byte được giữ trong queue không?
-- Kết quả có cần trả về EventLoop trước khi sửa state phiên hoặc viết outbound không?
+- Is any thread continuing to write into the underlying memory?
+- Does the inbound handler auto-release the buffer after the callback?
+- Who holds the extra reference if needed? Who releases it and when?
+- Can a task be rejected, cancelled before running, or finish after `channelInactive`?
+- Are queued job counts and total retained bytes bounded?
+- Must results return to the EventLoop before mutating session state or writing outbound?
 
-Một số phương án:
+Options:
 
-| Phương án | Ưu điểm | Nhược điểm/điều kiện |
+| Approach | Pros | Cons / requirements |
 | --- | --- | --- |
-| Đọc/biến đổi nhỏ ngay trên EventLoop | Không cần chuyển executor; lifetime đơn giản | Chỉ dành cho việc ngắn, không blocking |
-| Snapshot `byte[]` hoặc immutable DTO | Không lệ thuộc ByteBuf ref-count nguồn | Copy và memory overhead, cần quota |
-| `ByteBuf.copy()` rồi offload | Snapshot độc lập nhưng vẫn dùng API Netty | Bắt buộc release bản copy trên mọi đường |
-| `retainedDuplicate()` rồi offload | Có thể tránh copy | Chia sẻ vùng nhớ; cần thread-safety và release trên completion/cancel/reject |
-| Streaming/chunking | Giảm peak memory; hợp file/upload lớn | Cần backpressure, framing, trạng thái và error handling đầy đủ |
+| Small read/transform right on EventLoop | No executor hop; simple lifetime | Only for short, non-blocking work |
+| `byte[]` snapshot or immutable DTO | Independent of source `ByteBuf` `refCnt` | Copy and memory overhead; requires quotas |
+| `ByteBuf.copy()` then offload | Independent snapshot while keeping Netty APIs | Must release copy on every path |
+| `retainedDuplicate()` then offload | May avoid copying | Shared memory; requires thread safety and release on completion/cancel/reject |
+| Streaming/chunking | Lowers peak memory; suits large files/uploads | Needs backpressure, framing, state, and thorough error handling |
 
-**Không biến `CompletableFuture`, `Promise` hoặc `ScheduledFuture.cancel(false)` thành chính sách sở hữu bộ nhớ.** Future báo trạng thái completion; nếu underlying I/O vẫn đọc buffer, phải giữ buffer đúng cho đến khi consumer thực sự kết thúc theo API contract.
+**Never treat `CompletableFuture`, `Promise`, or `ScheduledFuture.cancel(false)` as a memory ownership policy.** Futures report completion status; if underlying I/O is still reading a buffer, keep the buffer alive until the consumer truly finishes per API contract.
 
-## 12. Backpressure khi chuyển dữ liệu qua API ngoài
+## 12. Backpressure When Passing Data to External APIs
 
-Một TCP client có thể gửi nhanh hơn khả năng disk ghi hoặc thư viện nén dữ liệu. Nếu handler liên tục gọi `ByteBuf.copy()` rồi đẩy vào executor có hàng đợi vô hạn, **không chặn EventLoop** chưa đủ: direct/heap memory và queue vẫn có thể tăng không giới hạn.
+A TCP client can send faster than a disk writes or a compression library runs. If a handler continuously calls `ByteBuf.copy()` and pushes into an unbounded executor queue, **not blocking the EventLoop** is insufficient: direct/heap memory and queues can still grow unboundedly.
 
-Nên dùng:
+Use:
 
-1. **Giới hạn frame/payload:** `LengthFieldBasedFrameDecoder`, `LineBasedFrameDecoder` hoặc decoder riêng có max size.
-2. **Bounded executor và bounded queue:** từ chối sớm khi không có capacity.
-3. **Giới hạn inflight theo Channel/tenant:** số task, tổng byte snapshot, tổng request đang chờ.
-4. **Điều tiết inbound:** tạm dừng `autoRead` có kiểm soát khi quota đầy, bật lại khi downstream có capacity.
-5. **Điều tiết outbound:** `channel.isWritable()`, `channelWritabilityChanged()` và write-buffer watermarks khi phản hồi cho peer chậm.
-6. **Deadline/cancellation có cleanup:** yêu cầu hủy và tác vụ hoàn tất là hai trạng thái khác nhau; không release buffer đang được API ngoài sử dụng.
-7. **Metrics:** bytes queued, task queue age, offload time, event-loop lag, direct memory, leak detection và p95/p99 latency.
+1. **Frame/payload limits:** `LengthFieldBasedFrameDecoder`, `LineBasedFrameDecoder`, or custom bounded decoders.
+2. **Bounded executors and bounded queues:** reject early when out of capacity.
+3. **Per-Channel/tenant in-flight limits:** task counts, total snapshot bytes, pending requests.
+4. **Inbound throttling:** controlled pausing of `autoRead` when quotas fill, resuming when downstream frees up.
+5. **Outbound throttling:** `channel.isWritable()`, `channelWritabilityChanged()`, and write-buffer watermarks when replying to slow peers.
+6. **Deadlines/cancellation with cleanup:** request cancellation and I/O completion are separate states; never release buffers still used by external APIs.
+7. **Metrics:** queued bytes, task queue age, offload duration, EventLoop lag, direct memory, leak detection, and p95/p99 latency.
 
 ```mermaid
 flowchart TB
     NET["TCP inbound ByteBuf"] --> CODEC["Frame decoder + size limit"]
-    CODEC --> GATE{"Quota/inflight còn chỗ?"}
-    GATE -->|Không| PAUSE["Pause autoRead / reject có kiểm soát"]
-    GATE -->|Có| SNAP["Snapshot hoặc retain đúng ownership"]
+    CODEC --> GATE{"Quota/in-flight has room?"}
+    GATE -->|No| PAUSE["Pause autoRead / controlled reject"]
+    GATE -->|Yes| SNAP["Snapshot or retain with proper ownership"]
     SNAP --> POOL["Bounded external API executor"]
     POOL --> RES["Result / error / cancel"]
-    RES --> LOOP["Quay về EventLoop để cập nhật session"]
+    RES --> LOOP["Return to EventLoop to update session"]
     LOOP --> OUT{"Outbound writable?"}
-    OUT -->|Có| WRITE["writeAndFlush response"]
-    OUT -->|Không| WAIT["Điều tiết producer, giới hạn queue"]
+    OUT -->|Yes| WRITE["writeAndFlush response"]
+    OUT -->|No| WAIT["Throttle producer, bound queue"]
     PAUSE --> GATE
     WAIT --> OUT
 ```
 
-Sơ đồ minh họa ý tưởng, không phải vòng lặp polling thực thi. Trong code thật, việc resume inbound/outbound được kích hoạt bằng tín hiệu capacity, completion callback và `channelWritabilityChanged`; **không dùng vòng `while(!isWritable()) Thread.sleep(...)` trên EventLoop**.
+The diagram is conceptual, not a busy-polling loop. In real code, resuming inbound/outbound is driven by capacity signals, completion callbacks, and `channelWritabilityChanged`; **never run `while (!isWritable()) Thread.sleep(...)` on the EventLoop**.
 
-## 13. Những lỗi phổ biến khi chuyển đổi
+## 13. Common Mistakes During Conversion
 
-| Sai lầm | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Dùng `nioBuffer()` rồi nghĩ NIO `position` cập nhật `readerIndex` | Đọc lại hoặc bỏ sót dữ liệu | Ghi nhận số byte thật và cập nhật Netty index có chủ đích |
-| Lấy `nioBuffer()` của composite rồi mặc định zero-copy | Copy ngầm, tăng allocation/latency | Dùng `nioBuffers()` khi API hỗ trợ scatter/gather |
-| Release ByteBuf trước khi async NIO callback chạy | View còn dùng vùng nhớ đã thu hồi | Snapshot độc lập hoặc giữ ref đến completion |
-| `retain()` nhưng không `release()` khi task bị cancel trước khi chạy | Leak direct memory | Ownership state/cleanup riêng cho cancel/reject |
-| Gọi `ByteBuffer.array()` trên direct buffer | Exception | Kiểm tra `hasArray()` hoặc copy |
-| Quên `arrayOffset()` và `position()` | Đọc nhầm dữ liệu | Tính offset thực và bounds đúng |
-| Gọi `flip()` sai thời điểm | `remaining()==0` hoặc đọc dữ liệu cũ | Phân biệt ByteBuffer vừa được ghi với view đang đọc |
-| Gọi `FileChannel.write` trong `channelRead` | Chặn EventLoop, tăng tail latency | Bounded file executor |
-| Giả định một NIO `write` ghi hết buffer | Truncated file/message | Lặp theo `hasRemaining` và xử lý partial writes |
-| Copy payload vô hạn từ frame size do client khai | OutOfMemoryError | Validate max length trước allocation |
-| Ghi vào shared view từ thread khác | Race/corruption | Snapshot hoặc thread confinement |
-| Bọc `ByteBuffer` từ ByteBuf khác rồi tin wrapper quản lý lifetime gốc | Use-after-release | Dùng copy hoặc hợp đồng retain của nguồn |
-| Dùng `setAutoRead(false)` rồi quên bật lại | Kết nối treo | Theo dõi quota và có cơ chế resume |
-| Tự đụng `SocketChannel` JDK dưới một Netty Channel | Cạnh tranh với EventLoop/selector | Gửi qua Netty pipeline |
-| Gọi outbound `writeAndFlush` rồi tự release cùng ByteBuf | Double-release/use-after-release | Hiểu rõ quyền sở hữu sau khi chuyển cho pipeline |
+| Calling `nioBuffer()` and thinking NIO `position` updates `readerIndex` | Re-reading or skipping data | Track actual bytes processed and advance Netty index deliberately |
+| Calling `nioBuffer()` on a composite expecting zero-copy | Hidden copy, extra allocations/latency | Use `nioBuffers()` when API supports scatter/gather |
+| Releasing `ByteBuf` before async NIO callback runs | View reads reclaimed memory | Independent snapshot or retain until actual completion |
+| `retain()` without `release()` when task is cancelled before starting | Direct memory leak | Explicit ownership state/cleanup for cancel/reject |
+| Calling `ByteBuffer.array()` on a direct buffer | Exception | Check `hasArray()` or copy |
+| Forgetting `arrayOffset()` and `position()` | Reading wrong data | Compute true offset and bounds |
+| Calling `flip()` at the wrong moment | `remaining() == 0` or reading stale bytes | Distinguish newly written `ByteBuffer` from a readable view |
+| Calling `FileChannel.write` inside `channelRead` | Blocks EventLoop, spikes tail latency | Use a bounded file executor |
+| Assuming one NIO `write` writes the entire buffer | Truncated file/message | Loop on `hasRemaining` and handle partial writes |
+| Copying unbounded payload from client-declared frame size | `OutOfMemoryError` | Validate max length before allocating |
+| Writing to a shared view from another thread | Race/corruption | Snapshot or thread confinement |
+| Wrapping a `ByteBuffer` from another `ByteBuf` assuming wrapper manages source lifetime | Use-after-release | Copy or obey source's retain contract |
+| Calling `setAutoRead(false)` and forgetting to re-enable | Hung connection | Track quotas and ensure a resume path |
+| Touching JDK `SocketChannel` directly under a Netty Channel | Races with EventLoop/selector | Send through Netty pipeline |
+| Calling outbound `writeAndFlush` then manually releasing the same `ByteBuf` | Double-release / use-after-release | Respect ownership transfer to pipeline |
 
-## 14. Kiểm thử bằng EmbeddedChannel và test tương tác ngoài Netty
+## 14. Testing with EmbeddedChannel and Non-Netty Interop Tests
 
-`EmbeddedChannel` hữu ích để kiểm tra decode/encode và ownership của handler trong môi trường không có socket thật. Nhưng một số lỗi lifetime liên quan NIO thực hiện bất đồng bộ trên thread khác chỉ có thể kiểm thử bằng **integration/concurrency tests** và API ngoài thực tế.
+`EmbeddedChannel` is useful for verifying codecs and handler ownership without real sockets. However, async NIO lifetime bugs across threads can only be caught properly with **integration/concurrency tests** and real external APIs.
 
-### 14.1. Test các chỉ số và position
+### 14.1. Testing Indices and Position
 
-Với ví dụ `ByteBufNioInteropDemo`, hãy assert:
+Using `ByteBufNioInteropDemo`, assert that:
 
-- `nioBuffer(...)` đọc đúng vùng `[readerIndex, writerIndex)`.
-- `MessageDigest.update(nio.duplicate())` không thay `ByteBuf.readerIndex`.
-- `writeBytes(ByteBuffer)` làm Netty `writerIndex` tăng và JDK `ByteBuffer.position` tiến đúng số byte.
-- `readBytes(ByteBuffer)` làm `readerIndex` tiến và ByteBuffer đích cần `flip()` để đọc.
-- `ByteBuf.copy()` tạo dữ liệu độc lập, còn view/duplicate có thể chia sẻ nội dung.
+- `nioBuffer(...)` reads the exact `[readerIndex, writerIndex)` range.
+- `MessageDigest.update(nio.duplicate())` leaves `ByteBuf.readerIndex` unchanged.
+- `writeBytes(ByteBuffer)` increases Netty `writerIndex` and advances JDK `ByteBuffer.position` by exact byte count.
+- `readBytes(ByteBuffer)` advances `readerIndex` and destination `ByteBuffer` requires `flip()` to read.
+- `ByteBuf.copy()` yields independent data, whereas views/duplicates can share content.
 
-### 14.2. Test composite
+### 14.2. Testing Composites
 
-Tạo `CompositeByteBuf` có hai thành phần rồi kiểm tra:
+Build a two-component `CompositeByteBuf` and verify:
 
-- Logic dữ liệu sau ghép vẫn là `abcdef`.
-- `nioBuffers()` có thể biểu diễn các phần bằng nhiều ByteBuffers.
-- Những thao tác relative read trên từng ByteBuffer không tự thay đổi chỉ số Netty.
-- Khi release composite, không release thêm các component đã chuyển ownership.
+- Logical combined data equals `abcdef`.
+- `nioBuffers()` can represent parts across multiple `ByteBuffer`s.
+- Relative reads on each `ByteBuffer` do not mutate Netty indices.
+- Releasing the composite does not require releasing components whose ownership already transferred.
 
-**Đừng viết assertion cứng rằng mỗi bản Netty luôn có đúng hai NIO buffers** trong mọi cấu hình wrapper/composition; test nên tập trung vào byte sequence, ownership và behavior cần thiết.
+**Never hardcode assertions requiring every Netty version to produce exactly two NIO buffers** across all wrapper/composition configurations; test byte sequences, ownership, and expected behavior.
 
-### 14.3. Mẫu test EmbeddedChannel về handler chuyển sang API ngoài
+### 14.3. EmbeddedChannel Test Pattern for Offloading to External APIs
 
 ```java
 import io.netty.buffer.ByteBuf;
@@ -678,8 +678,8 @@ import io.netty.channel.embedded.EmbeddedChannel;
 
 import java.nio.charset.StandardCharsets;
 
-// Ví dụ ý tưởng: SnapshotHandler là handler do ứng dụng định nghĩa,
-// có nhiệm vụ copy dữ liệu trong channelRead0 và chuyển sang service.
+// Conceptual example: SnapshotHandler is an application-defined handler
+// that copies data in channelRead0 and passes it to a service.
 EmbeddedChannel channel = new EmbeddedChannel(
     new SnapshotHandler()
 );
@@ -691,73 +691,73 @@ try {
     channel.writeInbound(input);
     channel.runPendingTasks();
 
-    // Assert service nhận đúng byte[] độc lập; không giữ inbound ByteBuf
-    // sau khi SimpleChannelInboundHandler đã auto-release.
+    // Assert service received exact independent byte[]; did not keep
+    // inbound ByteBuf after SimpleChannelInboundHandler auto-released.
 } finally {
     channel.finishAndReleaseAll();
 }
 ```
 
-Đây là **khung minh họa**, chưa phải bài test chạy độc lập vì cần định nghĩa `SnapshotHandler` và service test double. Nếu handler không forward inbound, `writeInbound(...)` có thể không trả message outbound/inbound để đọc ở test; kết quả cần assert qua fake service hoặc biến quan sát được.
+This is a **conceptual skeleton**, not a standalone runnable test since `SnapshotHandler` and the service test double must be defined. If the handler does not forward inbound, `writeInbound(...)` may leave no inbound/outbound message to read on the channel; assert outcomes through a fake service or observable state.
 
-### 14.4. Test cancellation và FileChannel
+### 14.4. Testing Cancellation and FileChannel
 
-Thiết kế test với executor kiểm soát được lúc task bắt đầu và lúc task hoàn tất; kiểm tra các đường:
+Design tests with an executor whose task start and completion timing you can control; verify these paths:
 
-| Tình huống | Bằng chứng cần có |
+| Scenario | Required evidence |
 | --- | --- |
-| Task ghi file thành công | File chứa đúng bytes; buffer đã release; Channel nhận response khi active |
-| Executor từ chối trước khi task nhận | Snapshot/referenced buffer được release ngay |
-| Channel đóng trong lúc file task đang chạy | Không dùng Channel cũ để trả kết quả; trạng thái yêu cầu được dọn |
-| Task bị cancel trước khi chạy | Bản copy/retain được cleanup dù Runnable chưa chạy |
-| Write file thất bại một phần | Lỗi được truyền về đúng context; không báo success |
-| AsyncFileChannel callback trễ | Snapshot/retained buffer vẫn hợp lệ tới completion thực tế |
-| Peer gửi frame vượt quota | Không snapshot quá giới hạn, không OOM |
+| File write task succeeds | File has exact bytes; buffer released; Channel receives reply when active |
+| Executor rejects before accepting task | Snapshot/retained buffer released immediately |
+| Channel closes while file task runs | Reply is not sent to dead Channel; request state cleaned up |
+| Task cancelled before starting | Copy/retained buffer cleaned up even though `Runnable` never ran |
+| Partial file write fails | Error propagates to right context; never reports success |
+| Delayed `AsyncFileChannel` callback | Snapshot/retained buffer remains valid until real completion |
+| Peer sends oversized frame | No over-limit snapshot, no OOM |
 
-Dùng `ByteBuf.refCnt()` để chẩn đoán vòng đời trong test và bật leak detector ở mức phù hợp khi cần. Không dựa vào việc GC chạy hay không để chứng minh reference-count đúng. Test socket/transport thực tế cần chạy riêng nếu muốn kiểm chứng TCP framing, backpressure và các điều kiện OS.
+Use `ByteBuf.refCnt()` to diagnose lifecycles in tests and turn on leak detection at an appropriate level when needed. Never rely on whether GC happened to run as proof of correct reference counting. Real socket/transport tests must run separately to verify TCP framing, backpressure, and OS conditions.
 
-## 15. Bài tập thực hành
+## 15. Practice Exercises
 
-**Bài 1 — Bộ chỉ số.** Tạo ByteBuf chứa chuỗi `hello world`, gọi `skipBytes(6)` rồi `nioBuffer()`. Xác định byte đầu tiên NIO API nhận được, `remaining` và hai chỉ số Netty trước/sau khi API làm NIO `position` tăng.
+**Exercise 1 — Index Sets.** Create a `ByteBuf` holding `"hello world"`, call `skipBytes(6)`, and then call `nioBuffer()`. Identify the first byte the NIO API reads, `remaining()`, and both Netty indices before and after the NIO API advances `position`.
 
-**Bài 2 — Hash bằng MessageDigest.** Viết hàm tạo SHA-256 từ vùng readable của ByteBuf mà không thay `readerIndex`. So sánh trực tiếp NIO view với cách copy sang byte[]; phân tích chi phí và giới hạn lifetime.
+**Exercise 2 — Hashing with MessageDigest.** Write a function computing SHA-256 over the readable region of a `ByteBuf` without advancing `readerIndex`. Compare using an NIO view directly vs. copying to `byte[]`; analyze cost and lifetime constraints.
 
-**Bài 3 — Composite.** Ghép ba ByteBuf thành một `CompositeByteBuf`; gọi `nioBuffers()` và truyền từng phần cho một consumer. So sánh với `nioBuffer()` về số buffer, copy và chi phí bộ nhớ.
+**Exercise 3 — Composite.** Join three `ByteBuf`s into a `CompositeByteBuf`; call `nioBuffers()` and feed each segment to a consumer. Compare against `nioBuffer()` in buffer count, copies, and memory cost.
 
-**Bài 4 — Wrapping/copying.** Tạo `ByteBuffer` rồi sinh hai ByteBuf: một wrapped, một copied. Sửa backing array của nguồn (trong điều kiện test kiểm soát), quan sát sự khác nhau và giải thích vì sao shared view không phù hợp khi ownership nguồn không rõ.
+**Exercise 4 — Wrapping/Copying.** Create a `ByteBuffer` and derive two `ByteBuf`s: one wrapped, one copied. Mutate the source's backing array (in a controlled test), observe the difference, and explain why a shared view is inappropriate when source ownership is unclear.
 
-**Bài 5 — Direct memory.** Cấp một direct ByteBuf bằng allocator; thử `hasArray()`, `array()` và chuyển sang NIO view. Viết phiên bản API adapter hoạt động với cả heap/direct mà không dựa vào backing array.
+**Exercise 5 — Direct Memory.** Allocate a direct `ByteBuf` via an allocator; test `hasArray()`, `array()`, and converting to an NIO view. Write an API adapter working on both heap and direct buffers without relying on a backing array.
 
-**Bài 6 — FileChannel.** Viết file từ payload đã decode đầy đủ trong bounded worker pool, xử lý partial writes và giải phóng ByteBuf khi thành công/thất bại. Đo event-loop lag để so sánh với phiên bản cố ý ghi file blocking trên EventLoop **chỉ trong môi trường thử nghiệm**.
+**Exercise 6 — FileChannel.** Write fully decoded payloads to a file in a bounded worker pool, handling partial writes and releasing the `ByteBuf` on success/failure. Measure EventLoop lag and compare against an intentionally blocking file write on the EventLoop **only in a test environment**.
 
-**Bài 7 — Async lifetime.** Truyền một ByteBuffer tới một API mock giữ lại và chỉ đọc sau callback. Cho ByteBuf gốc bị release trước lúc API mock đọc để tái hiện nguy cơ, rồi sửa bằng snapshot hoặc retained reference có cleanup.
+**Exercise 7 — Async Lifetime.** Pass a `ByteBuffer` to a mock API that retains it and reads only after the callback returns. Release the original `ByteBuf` before the mock API reads to reproduce the hazard, then fix it with a snapshot or retained reference with proper cleanup.
 
-**Bài 8 — Cancellation.** Hủy task **trước khi nó bắt đầu**, sau khi đã giữ thêm `ByteBuf` reference. Vì sao `finally` trong Runnable không chạy? Thiết kế owner bảo đảm release đúng một lần.
+**Exercise 8 — Cancellation.** Cancel a task **before it starts**, after retaining an extra `ByteBuf` reference. Why does `finally` in the `Runnable` not execute? Design an owner guaranteeing exactly-once release.
 
-**Bài 9 — Binary protocol.** Dùng `ByteBuf.readIntLE()` và `ByteBuffer.order(LITTLE_ENDIAN).getInt()` để kiểm tra diễn giải số nguyên. Thêm test với big-endian và frame length không hợp lệ.
+**Exercise 9 — Binary Protocol.** Compare `ByteBuf.readIntLE()` and `ByteBuffer.order(LITTLE_ENDIAN).getInt()` to verify integer decoding. Add tests for big-endian and invalid frame lengths.
 
-**Bài 10 — Backpressure.** Cho client gửi payload nhanh hơn tốc độ ghi file. Thêm quota tổng byte snapshot/inflight, điều kiện pause/resume `autoRead` và reject policy. Đo heap/direct memory, số pending tasks và thời gian chờ.
+**Exercise 10 — Backpressure.** Have a client send payloads faster than file writing can keep up. Add total snapshot/in-flight byte quotas, `autoRead` pause/resume rules, and a rejection policy. Measure heap/direct memory, pending task counts, and wait times.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. `readerIndex` và `writerIndex` của ByteBuf khác `position`/`limit` của ByteBuffer thế nào?
-2. `ByteBuf.nioBuffer()` có luôn trả view zero-copy không?
-3. Khi nào nên dùng `nioBuffers()` thay vì `nioBuffer()`?
-4. Gọi `MessageDigest.update(ByteBuffer)` có tự tiêu thụ `ByteBuf.readerIndex()` không?
-5. Tại sao không gọi `ByteBuffer.array()` trên mọi direct buffer?
-6. `Unpooled.wrappedBuffer(ByteBuffer)` có bảo đảm ownership độc lập khỏi buffer nguồn không?
-7. Nếu handler inbound auto-release ByteBuf, có thể giữ NIO view để async writer dùng sau callback không?
-8. `FileChannel.write(ByteBuffer)` có thể blocking không, dù tên thuộc NIO?
-9. Vì sao một lần gọi `FileChannel.write` không đồng nghĩa toàn bộ bytes đã ghi?
-10. Ai phải `release()` một ByteBuf được giữ thêm khi task bị cancel trước khi chạy?
-11. Tại sao không được tự sử dụng JDK `SocketChannel.write` trên kết nối đang do Netty quản lý?
-12. `isWritable()` giải quyết gì và không giải quyết gì khi upstream tạo dữ liệu nhanh hơn file writer?
-13. Vì sao cần kiểm tra request status/Channel lifecycle khi completion ngoài EventLoop tới muộn?
-14. Một `ByteBuffer` view của pooled ByteBuf có thể an toàn sau `ByteBuf.release()` không?
+1. How do `ByteBuf`'s `readerIndex`/`writerIndex` differ from `ByteBuffer`'s `position`/`limit`?
+2. Does `ByteBuf.nioBuffer()` always return a zero-copy view?
+3. When should you prefer `nioBuffers()` over `nioBuffer()`?
+4. Does calling `MessageDigest.update(ByteBuffer)` automatically consume `ByteBuf.readerIndex()`?
+5. Why can you not call `ByteBuffer.array()` on arbitrary direct buffers?
+6. Does `Unpooled.wrappedBuffer(ByteBuffer)` guarantee independent ownership from the source buffer?
+7. If an inbound handler auto-releases `ByteBuf`, is it safe to pass an NIO view to an async writer used after the callback?
+8. Can `FileChannel.write(ByteBuffer)` block despite being in the NIO package?
+9. Why does a single `FileChannel.write` call not mean all bytes were written?
+10. Who must `release()` a retained `ByteBuf` when a queued task is cancelled before starting?
+11. Why must you never manually call JDK `SocketChannel.write` on a Netty-managed connection?
+12. What does `isWritable()` solve—and not solve—when upstream produces data faster than a file writer?
+13. Why check request status/Channel lifecycle when off-EventLoop completion arrives late?
+14. Can a `ByteBuffer` view of a pooled `ByteBuf` stay safe after `ByteBuf.release()`?
 
-**Kết luận:** `ByteBuf` và `ByteBuffer` có thể trao đổi dữ liệu qua các API NIO của Netty, nhưng **chuyển đổi kiểu không chuyển đổi trách nhiệm sở hữu**. Cần phân biệt view với copy, giữ đúng `readerIndex/writerIndex` và `position/limit`, chọn `nioBuffers()` khi làm việc với composite, xử lý partial I/O và không để vùng nhớ pooled bị sử dụng sau release. Đặc biệt, một API bên ngoài có thể **blocking** hoặc **giữ dữ liệu bất đồng bộ**; hãy offload đúng chỗ, đặt quota/backpressure và gắn cleanup vào **completion thật** của consumer.
+**Conclusion:** `ByteBuf` and `ByteBuffer` can exchange data through Netty's NIO APIs, yet **converting types does not transfer ownership responsibilities**. Distinguish views from copies, align `readerIndex/writerIndex` with `position/limit`, use `nioBuffers()` for composites, handle partial I/O, and never let pooled memory be accessed after release. Crucially, external APIs may **block** or **retain data asynchronously**; offload properly, apply quotas/backpressure, and tie cleanup to the consumer's **true completion**.
 
-## Tài liệu tham khảo
+## References
 
 - [Netty 4.x — User Guide](https://netty.io/wiki/user-guide-for-4.x.html)
 - [Netty 4.1 API — ByteBuf](https://netty.io/4.1/api/io/netty/buffer/ByteBuf.html)

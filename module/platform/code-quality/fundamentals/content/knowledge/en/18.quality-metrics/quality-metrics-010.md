@@ -1,199 +1,199 @@
-# Không suy ra chất lượng từ số lượng cảnh báo riêng lẻ
+# Do Not Infer Quality From Raw Warning Counts Alone
 
-> **Chương:** Chỉ số chất lượng  
-> **Học phần:** CODE_QUALITY_FUNDAMENTALS — Hiểu những thuộc tính quyết định mã nguồn có đáng tin cậy, dễ hiểu và dễ thay đổi hay không.
+> **Chapter:** Quality Metrics  
+> **Module:** CODE_QUALITY_FUNDAMENTALS — Understanding the properties that determine whether source code is reliable, understandable, and easy to change.
 
-Một dashboard kiểm tra mã hiển thị “120 cảnh báo”. Nhóm sửa một số quy tắc, chạy lại và chỉ còn “45 cảnh báo”. Có phải chất lượng mã đã tăng tương ứng? **Không thể kết luận chỉ từ hai con số đó.** Phạm vi quét có thể đã bị thu hẹp, bộ quy tắc đã đổi, một số cảnh báo có thể bị ẩn, hoặc các cảnh báo nhỏ được xử lý trong khi một lỗi phân quyền nghiêm trọng vẫn tồn tại.
+A code inspection dashboard displays "120 warnings." A team tweaks some rules, reruns the check, and sees only "45 warnings." Did code quality improve proportionally? **You cannot conclude that from those two numbers alone.** Scan scope may have narrowed, rulesets may have changed, warnings may have been suppressed, or minor style items were cleaned up while a critical authorization flaw remained untouched.
 
-Chiều ngược lại cũng có thể xảy ra: sau khi thêm công cụ phân tích, số cảnh báo tăng từ 15 lên 80 vì công cụ mới phát hiện những vấn đề trước đó chưa được nhìn thấy. **Khả năng quan sát tốt hơn không tự động đồng nghĩa mã vừa trở nên tệ hơn.**
+The reverse also happens: after adding an analyzer, warnings jump from 15 to 80 because the new tool surfaces problems previously invisible. **Better observability does not automatically mean code just got worse.**
 
-Trong quản lý chất lượng phần mềm, số lượng cảnh báo (*warning count*) là **một tín hiệu từ quá trình kiểm tra**, không phải phép đo đầy đủ của chất lượng. Nó có giá trị nếu được đặt trong ngữ cảnh **phạm vi, loại lỗi, độ tin cậy của phát hiện, mức độ ảnh hưởng, trạng thái xử lý và những bằng chứng khác**.
+In software quality management, a *warning count* is **one signal from an inspection process**, not a complete measure of quality. It gains value only when placed in the context of **scope, finding type, detection confidence, impact, triage status, and supporting evidence**.
 
-Mục tiêu bài học là xây dựng cách đọc chỉ số có trách nhiệm: biết **số đếm nói được gì, chưa nói được gì, điều gì cần điều tra và cách kết hợp nó với bằng chứng về tính đúng đắn, độ tin cậy, bảo mật và khả năng thay đổi**.
+This lesson builds a responsible way to read warning counts: knowing **what counts say, what they miss, what to investigate, and how to combine them with evidence of correctness, reliability, security, and modifiability**.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vì sao nhiều hay ít cảnh báo chưa đủ để đánh giá chất lượng mã.
-- Phân biệt cảnh báo về phong cách, khả năng bảo trì, lỗi tiềm tàng, bảo mật và phụ thuộc.
-- So sánh kết quả quét qua các lần build khi **phạm vi và cấu hình** đã được xác định.
-- Ưu tiên xử lý theo **rủi ro và bằng chứng**, không theo số lượng đơn thuần.
-- Thiết kế quality gate và bảng theo dõi hữu ích, có quy tắc xử lý false positive và ngoại lệ rõ ràng.
+- Explain why high or low warning counts alone cannot evaluate code quality.
+- Distinguish warnings about style, maintainability, potential defects, security, and dependencies.
+- Compare scan results across builds once **scope and configuration** are pinned down.
+- Prioritize fixes by **risk and evidence** rather than raw count alone.
+- Design practical quality gates and tracking tables with clear handling of false positives and exemptions.
 
-## 1. “Cảnh báo” là gì và vì sao nó không đồng nghĩa “lỗi đã xảy ra”?
+## 1. What Is a "Warning" and Why Is It Not Equal to an "Occurred Defect"?
 
-Một **cảnh báo** là thông tin công cụ hoặc quy trình kiểm tra tạo ra khi phát hiện một mẫu, một điều kiện hoặc một dấu hiệu cần chú ý. Nó có thể chỉ ra lỗi rất rõ, một nguy cơ cần xác minh, một vi phạm quy ước hoặc một vấn đề từ thành phần bên ngoài.
+A **warning** is information emitted by a tool or check when detecting a pattern, condition, or signal worth attention. It might point to a clear bug, a risk needing verification, a style deviation, or an issue inside an external component.
 
-| Nguồn cảnh báo | Ví dụ | Điều cảnh báo thể hiện | Điều chưa thể kết luận |
+| Warning source | Example | What the warning shows | What cannot be concluded yet |
 | --- | --- | --- | --- |
-| Formatter/linter | Tên biến hoặc cách đặt dấu ngoặc không theo chuẩn nhóm | Mã chưa theo quy ước được chọn | Chương trình trả kết quả sai |
-| Static analyzer | Có nhánh có thể dereference `null` | Tồn tại đường thực thi đáng xem xét | Đường đó chắc chắn xảy ra trong mọi ngữ cảnh |
-| SCA/dependency scanner | Một phiên bản thư viện khớp advisory | Có vấn đề đã biết cần xác minh phạm vi ảnh hưởng | Ứng dụng chắc chắn khai thác được |
-| Kiểm tra API/schema | DTO thiếu trường hoặc dùng kiểu khác hợp đồng | Có khả năng không tương thích giao tiếp | Mọi client đang hỏng |
-| Kiểm tra cấu hình | Endpoint có cấu hình đáng nghi | Có bề mặt rủi ro cần điều tra | Đã xảy ra sự cố bảo mật |
-| Bộ kiểm thử | Một assertion thất bại | Hành vi đã quan sát không khớp kỳ vọng của test | Nguyên nhân chắc chắn nằm trong một dòng mã cụ thể |
+| Formatter/linter | Variable naming or braces diverge from team convention | Code violates chosen style rules | That the program returns wrong answers |
+| Static analyzer | A branch could dereference `null` | An execution path worth reviewing exists | That the path definitely occurs in all contexts |
+| SCA/dependency scanner | A library version matches an advisory | A known advisory needs impact assessment | That the application is definitely exploitable |
+| API/schema check | DTO lacks a field or mismatches contract type | Potential communication incompatibility | That all clients are currently broken |
+| Config check | Endpoint uses suspicious settings | A risk surface worth investigating | That a security incident has already occurred |
+| Test suite | An assertion failed | Observed behavior mismatched test expectations | That the root cause sits on one exact line |
 
-Đừng đánh đồng **warning**, **finding**, **defect**, **incident** và **risk**:
+Never equate **warning**, **finding**, **defect**, **incident**, and **risk**:
 
-- *Warning/finding*: tín hiệu được ghi nhận, có thể cần review.
-- *Defect*: sai sót được xác minh so với yêu cầu hoặc hợp đồng.
-- *Incident*: vấn đề thực tế đã gây ảnh hưởng hoặc làm gián đoạn hệ thống.
-- *Risk*: khả năng và hậu quả của một sự kiện không mong muốn, có thể tồn tại trước khi có defect hoặc incident được xác nhận.
+- *Warning/finding:* a recorded signal that may warrant review.
+- *Defect:* a verified flaw relative to requirements or contracts.
+- *Incident:* an actual production problem causing user impact or disruption.
+- *Risk:* likelihood and consequence of an unwanted event, which can exist before any defect or incident is confirmed.
 
-Một cảnh báo có thể dẫn tới việc xác minh một defect, nhưng quá trình xác minh là **một bước riêng**. Ngược lại, một defect có thể không tạo bất kỳ cảnh báo tự động nào.
+A warning may lead to confirming a defect, yet verification is **a separate step**. Conversely, a real defect may trigger zero automated warnings.
 
-## 2. Chất lượng mã có nhiều chiều, còn số cảnh báo chỉ nhìn qua một lăng kính
+## 2. Code Quality Has Many Dimensions; Warning Counts See Only One Lens
 
-Chất lượng mã liên quan đến nhiều khả năng: **đúng theo hợp đồng, hoạt động đáng tin cậy, dễ đọc, dễ kiểm thử, dễ thay đổi, phù hợp giới hạn tài nguyên và có kiểm soát bảo mật**. Mỗi công cụ kiểm tra chỉ quan sát được một phần trong số đó.
+Code quality spans multiple capabilities: **contract correctness, reliable failure handling, readability, testability, modifiability, resource bounds, and security controls**. Any single tool observes only a slice of these.
 
 ```mermaid
 flowchart TD
-    Q["Đánh giá chất lượng phần mềm"] --> A["Tính đúng đắn và hợp đồng"]
-    Q --> B["Độ tin cậy khi thất bại"]
-    Q --> C["Bảo mật và phụ thuộc"]
-    Q --> D["Khả năng đọc và thay đổi"]
-    Q --> E["Khả năng kiểm thử"]
-    A --> T["Kiểm thử và đối chiếu nghiệp vụ"]
-    B --> F["Kiểm thử lỗi và dữ liệu vận hành"]
-    C --> S["Threat review, SCA, cấu hình"]
-    D --> L["Review, linter, phân tích cấu trúc"]
+    Q["Software quality evaluation"] --> A["Correctness and contracts"]
+    Q --> B["Reliability under failure"]
+    Q --> C["Security and dependencies"]
+    Q --> D["Readability and modifiability"]
+    Q --> E["Testability"]
+    A --> T["Testing and business verification"]
+    B --> F["Fault testing and operational telemetry"]
+    C --> S["Threat review, SCA, configuration"]
+    D --> L["Reviews, linters, structural analysis"]
     E --> M["Coverage, mutation, test isolation"]
 ```
 
-Các nhánh này bổ sung cho nhau; không có nhánh nào là một chứng nhận chất lượng toàn diện. Chẳng hạn:
+These branches complement one another; none serves as a blanket quality certificate. For instance:
 
-1. Một phương thức tính tiền có thể đạt chuẩn formatter nhưng sai đúng tại giá trị ngưỡng.
-2. Một lớp chứa vài cảnh báo tên biến có thể vẫn đáp ứng đầy đủ hợp đồng nghiệp vụ.
-3. Một bộ test đạt 100% line coverage vẫn có thể thiếu assertion để phát hiện sai phép tính.
-4. Một scanner dependency không thấy advisory không chứng minh mọi thư viện và đường tích hợp an toàn.
-5. Một hệ thống có code sạch vẫn có thể thất bại khi cơ sở dữ liệu không khả dụng vì cách xử lý lỗi sai.
+1. A pricing method can pass every formatter check yet fail right at a threshold value.
+2. A class with several naming warnings may still satisfy every business contract cleanly.
+3. A test suite at 100% line coverage may lack assertions capable of catching math bugs.
+4. A dependency scanner showing zero advisories does not prove all libraries and integration boundaries are safe.
+5. Clean-looking code can still crash or corrupt state when the database goes down if error handling is wrong.
 
-Vì thế, câu hỏi “còn bao nhiêu cảnh báo?” chỉ là điểm khởi đầu. Cần hỏi tiếp: **những cảnh báo đó thuộc thuộc tính chất lượng nào và còn lỗ hổng quan sát nào ngoài phạm vi công cụ?**
+Thus, asking "how many warnings are left?" is just a starting point. Next ask: **which quality attributes do those warnings cover, and what blind spots lie outside the tools?**
 
-## 3. Bảy lý do số lượng cảnh báo riêng lẻ dễ gây hiểu lầm
+## 3. Seven Reasons Raw Warning Counts Mislead
 
-### 3.1. Mức độ nghiêm trọng không đồng đều
+### 3.1. Severities Are Unequal
 
-Một cảnh báo về khoảng trắng và một cảnh báo về khả năng bỏ qua kiểm tra quyền không có cùng tác động. Đếm cả hai là “1” rồi cộng lại sẽ làm mất thông tin quan trọng.
+A whitespace warning and a potential authorization bypass do not carry equal weight. Counting both as "1" and summing them discards vital context.
 
-Đừng chỉ dựa vào nhãn `HIGH`, `MEDIUM` hoặc `LOW` của công cụ: nhãn này được định nghĩa theo **loại rule và mô hình đánh giá của chính công cụ**, không tự chuyển thành mức ảnh hưởng của sản phẩm. Cần xét dữ liệu, người dùng và đường khai thác thực tế.
+Do not rely blindly on a tool's `HIGH`, `MEDIUM`, or `LOW` tags either: those labels follow **the tool's generic rule model**, not your product's specific impact. Evaluate real data, users, and reachability.
 
-### 3.2. Một lỗi có thể tạo nhiều cảnh báo
+### 3.2. One Flaw Can Trigger Multiple Warnings
 
-Một nhánh kiểm tra `null` sai có thể được nhiều rule hoặc nhiều công cụ báo. Một thư viện có thể được nhiều module sử dụng và xuất hiện ở nhiều kết quả scan. Cộng tất cả sẽ đếm **lượt phát hiện**, không chắc là **số lỗi độc lập**.
+One faulty `null` check can trip multiple rules or multiple tools. One vulnerable library used across several modules can multiply scan findings. Summing everything counts **detections**, not necessarily **independent bugs**.
 
-Ngược lại, một cảnh báo duy nhất ở hàm dùng chung có thể tác động tới hàng chục luồng nghiệp vụ.
+Conversely, a single warning in a widely shared utility can affect dozens of business flows.
 
-### 3.3. Công cụ có thể báo sai hoặc bỏ sót
+### 3.3. Tools Produce False Positives and False Negatives
 
-*False positive* là phát hiện không tương ứng với vấn đề thực tế trong phạm vi hợp đồng đã đánh giá. *False negative* là vấn đề có thật nhưng công cụ không phát hiện. Cả hai có thể xảy ra do hạn chế phân tích, dữ liệu không đầy đủ, cấu hình hoặc điều kiện runtime.
+A *false positive* flags something that is not an actual issue within the evaluated contract. A *false negative* misses a real issue. Both arise from static analysis limits, missing context, configuration, or runtime conditions.
 
-**0 cảnh báo không đồng nghĩa 0 lỗi.** Nó chỉ cho biết công cụ đã không tạo cảnh báo trong **phạm vi, cấu hình và dữ liệu** của lần chạy đó.
+**Zero warnings does not mean zero bugs.** It only means the tool emitted no warnings under **the scope, config, and inputs** of that specific run.
 
-### 3.4. Phạm vi quét có thể thay đổi
+### 3.4. Scan Scope Can Shift
 
-Nếu lần đầu scan toàn bộ module, lần sau chỉ scan thư mục `src/main/java` hoặc loại khỏi phạm vi các file phức tạp, số cảnh báo giảm mà **mã có thể không hề tốt hơn**.
+If the first run scanned the whole module and the next scanned only `src/main/java` or excluded complex files, warning counts fall while **code may not have improved at all**.
 
-Quy mô cũng quan trọng: 20 finding trong 2.000 dòng mã và 20 finding trong 100.000 dòng là hai ngữ cảnh khác nhau. Tuy nhiên, chia cảnh báo cho số dòng mã cũng chỉ tạo **một tỷ lệ tham khảo**, chưa đo rủi ro hay chất lượng tổng thể.
+Scale matters too: 20 findings in 2,000 lines vs. 20 findings in 100,000 lines represent very different contexts. Still, dividing warnings by LOC gives only a **reference density**, not a complete measure of risk or overall quality.
 
-### 3.5. Bộ rule hoặc phiên bản công cụ có thể đổi
+### 3.5. Rulesets and Tool Versions Change
 
-Thêm rule, bật phân tích luồng dữ liệu, nâng scanner hoặc cập nhật cơ sở dữ liệu advisory có thể làm số cảnh báo tăng **dù mã không đổi**. Tắt rule hay đổi ngưỡng lọc có thể làm số cảnh báo giảm.
+Adding rules, enabling dataflow analysis, upgrading scanners, or refreshing advisory databases can raise warning counts **even when code is untouched**. Disabling rules or raising severity filters lowers counts.
 
-Khi so sánh các lần đo, cần lưu **phiên bản công cụ, ruleset, mức độ bật/tắt, scope và dữ liệu đầu vào**.
+When comparing scans, record **tool version, ruleset, enabled/disabled checks, scope, and inputs**.
 
-### 3.6. Cảnh báo cũ và cảnh báo mới không giống nhau về quản lý
+### 3.6. Legacy Backlog and New Warnings Differ Operationally
 
-Một codebase lâu năm có thể chứa backlog đã được đánh giá và có kế hoạch sửa, trong khi một pull request mới đưa vào một lỗi nguy hiểm. Nếu chỉ nhìn tổng số, lỗi mới có thể bị chìm giữa các cảnh báo cũ.
+An older codebase may hold a triaged backlog with a remediation plan, while a new PR introduces a dangerous bug. Looking only at totals buries the fresh bug inside legacy noise.
 
-Đếm **new findings**, **resolved findings**, **open findings**, trạng thái đã triage và thời gian tồn đọng giúp hiểu diễn biến hơn một tổng duy nhất.
+Tracking **new findings**, **resolved findings**, **open findings**, triage status, and age clarifies progress far better than one grand total.
 
-### 3.7. Việc ẩn cảnh báo có thể cải thiện điểm số nhưng không cải thiện sản phẩm
+### 3.7. Hiding Warnings Improves Scores Without Improving Software
 
-Tắt rule, thêm suppression diện rộng, bỏ hẳn đường quét hoặc chuyển lỗi thành “không cần kiểm tra” sẽ làm dashboard đẹp hơn. Nếu không có bằng chứng về việc rủi ro đã được xử lý, **số đếm giảm chỉ thể hiện thay đổi trong cơ chế quan sát**.
+Disabling rules, adding broad suppressions, skipping folders, or downgrading errors makes dashboards look cleaner. Without evidence the underlying risk was addressed, **lower counts reflect only reduced visibility**.
 
-Đây là lý do chỉ số phải được thiết kế sao cho khuyến khích **giải quyết vấn đề**, không khuyến khích **làm mất dấu vấn đề**.
+Design metrics to reward **solving problems**, never **hiding signals**.
 
-## 4. Ví dụ: ít cảnh báo hơn nhưng rủi ro có thể cao hơn
+## 4. Example: Fewer Warnings Yet Higher Risk
 
-Giả sử hai phiên bản của một dịch vụ bán hàng được kiểm tra với cùng phạm vi và quy tắc, cho kết quả **hoàn toàn minh họa**:
+Suppose two versions of an ordering service are scanned under identical scope and rules, producing **purely illustrative** results:
 
-| Loại finding | Bản A | Bản B |
+| Finding category | Version A | Version B |
 | --- | ---: | ---: |
-| Vi phạm định dạng/tên gọi | 60 | 8 |
-| Dấu hiệu khó bảo trì | 15 | 6 |
-| Lỗi đúng đắn tiềm tàng cần review | 2 | 3 |
-| Cảnh báo bảo mật cần ưu tiên đánh giá | 0 | 1 |
-| **Tổng** | **77** | **18** |
+| Formatting/naming violations | 60 | 8 |
+| Maintainability smells | 15 | 6 |
+| Potential correctness bugs needing review | 2 | 3 |
+| Security warnings needing priority assessment | 0 | 1 |
+| **Total** | **77** | **18** |
 
-Bản B có số cảnh báo **thấp hơn 59**. Nhưng một finding bảo mật ở đường truy cập dữ liệu khách hàng, nếu được xác nhận, có thể nghiêm trọng hơn hàng chục cảnh báo định dạng trong bản A. Ngoài ra, số dấu hiệu lỗi đúng đắn còn tăng từ 2 lên 3.
+Version B has **59 fewer warnings**. Yet one confirmed security finding on a customer-data path can far outweigh dozens of formatting warnings in Version A. Meanwhile, potential correctness signs even ticked up from 2 to 3.
 
-Ta có thể nói chắc rằng **số finding trong báo cáo này giảm**. Chưa đủ để nói chắc rằng **chất lượng hoặc rủi ro tổng thể của bản B tốt hơn**.
+We can state safely that **reported findings dropped in this scan**. We cannot safely declare **overall quality or risk in Version B is better**.
 
-### 4.1. Ngược lại, nhiều cảnh báo hơn có thể do quan sát tốt hơn
+### 4.1. Conversely, More Warnings Can Mean Better Visibility
 
-Giả sử từ bản C sang bản D, nhóm bật thêm SCA cho phụ thuộc bắc cầu. Số finding tăng từ 12 lên 35, dù không thêm dependency mới. Khi đó, phép đo mới có thể đang phát hiện **vấn đề trước đây nằm ngoài tầm nhìn**.
+Suppose moving from Version C to D, a team enables transitive dependency scanning in SCA. Findings jump from 12 to 35 despite adding no new libraries. The updated measurement is simply **surfacing pre-existing hidden exposure**.
 
-Đánh giá hợp lý cần phân biệt:
+A fair assessment separates:
 
 ```text
-Số cảnh báo thay đổi
-   = ảnh hưởng của thay đổi mã / phụ thuộc
-   + ảnh hưởng của phạm vi và cấu hình kiểm tra
-   + ảnh hưởng của dữ liệu và phiên bản công cụ
-   + ảnh hưởng của cách nhóm phân loại/ẩn finding
+Change in warning count
+   = effect of code / dependency edits
+   + effect of scan scope and configuration
+   + effect of tool version and advisory updates
+   + effect of team triage / suppression habits
 ```
 
-Biểu thức trên là **sơ đồ tư duy**, không phải công thức số học tách được chính xác từng thành phần. Nó nhắc rằng nguyên nhân thay đổi số đếm có thể đến từ **hệ thống đo** chứ không chỉ từ **hệ thống được đo**.
+This expression is a **mental model**, not an exact arithmetic decomposition. It reminds you that count changes can originate in the **measurement instrument**, not only the **system under test**.
 
-## 5. So sánh theo thời gian: phải giữ được ngữ cảnh đo
+## 5. Comparing Over Time Requires Preserving Measurement Context
 
-Để nhận xét “tình trạng cảnh báo đã tốt lên”, hãy lưu lại điều kiện của từng lần quét:
+Before claiming "warning trends improved," capture scan conditions per run:
 
-| Metadata cần có | Vì sao quan trọng? |
+| Required metadata | Why does it matter? |
 | --- | --- |
-| Commit, nhánh, bản build và artifact | Biết chính xác đối tượng được đo |
-| Module, đường dẫn và loại mã trong scope | Tránh so số đếm của hai tập mã khác nhau |
-| Công cụ và phiên bản | Nhận biết thay đổi khả năng phân tích |
-| Ruleset và cấu hình bật/tắt | Nhận biết thay đổi số loại phát hiện |
-| Cơ sở advisory / thời điểm cập nhật | Quan trọng với scan dependency |
-| Số finding theo loại, mức nghiêm trọng, trạng thái | Không làm mất bối cảnh khi cộng tổng |
-| Quy tắc suppression và baseline | Biết cảnh báo giảm vì sửa hay vì bị ẩn |
-| Kết quả kiểm thử và dữ liệu rủi ro liên quan | Bổ sung bằng chứng ngoài static findings |
+| Commit, branch, build, and artifact | Identifies exactly what was scanned |
+| Modules, paths, and code types in scope | Prevents comparing totals from mismatched code sets |
+| Tool and version | Spots shifts in analyzer capability |
+| Ruleset and toggle configuration | Spots rule additions or removals |
+| Advisory DB / update timestamp | Critical for dependency scanners |
+| Findings by type, severity, and status | Prevents losing meaning inside raw totals |
+| Suppression rules and baselines | Distinguishes real fixes from hidden warnings |
+| Test outcomes and related risk context | Adds evidence beyond static findings |
 
-### 5.1. Ví dụ số liệu tỷ lệ có thể gây đảo chiều nhận định
+### 5.1. Example: Ratio Metrics Can Invert Conclusions
 
-Giả sử cùng một bộ rule cho hai scope:
+Suppose one ruleset runs across two scopes:
 
-| Lần đo | Tổng cảnh báo | Số dòng mã thuộc scope (LOC) | Cảnh báo trên 1.000 LOC |
+| Run | Total warnings | Lines of code in scope (LOC) | Warnings per 1,000 LOC |
 | --- | ---: | ---: | ---: |
-| A | 40 | 20.000 | 2,0 |
-| B | 25 | 10.000 | 2,5 |
+| A | 40 | 20,000 | 2.0 |
+| B | 25 | 10,000 | 2.5 |
 
-Số đếm giảm từ 40 xuống 25, nhưng tỷ lệ lại tăng từ 2,0 lên 2,5 cảnh báo/1.000 LOC:
+Counts dropped from 40 to 25, while density rose from 2.0 to 2.5 warnings per 1,000 LOC:
 
 ```text
-A: 40 / 20.000 * 1.000 = 2,0
-B: 25 / 10.000 * 1.000 = 2,5
+A: 40 / 20,000 * 1,000 = 2.0
+B: 25 / 10,000 * 1,000 = 2.5
 ```
 
-Tuy nhiên, **không được kết luận B chắc chắn tệ hơn** chỉ vì mật độ tăng. Nếu B bỏ một module có cấu trúc rất khác, phép chia LOC không làm hai tập mã trở nên tương đương. LOC cũng không phản ánh độ phức tạp hay mức tác động của từng cảnh báo.
+Even so, **never declare B worse** solely because density climbed. If B excluded a structurally different module, dividing by LOC does not make the remaining code equivalent. LOC also ignores complexity and impact per warning.
 
-**Bài học:** phép chuẩn hóa bằng quy mô giúp đặt thêm câu hỏi; nó không loại bỏ nhu cầu so sánh đúng phạm vi và đúng ngữ nghĩa.
+**Lesson:** size normalization prompts deeper questions; it never removes the need for matching scope and semantics.
 
-### 5.2. So sánh “phát hiện mới” với baseline có thể hữu ích hơn
+### 5.2. Comparing "New Findings" Against a Baseline Helps More
 
-Với một codebase có backlog lớn, nhóm có thể:
+In codebases with large legacy backlogs, teams can:
 
-1. **Ghi nhận baseline** đã review ở thời điểm bắt đầu.
-2. Tập trung chặn **finding mới có mức rủi ro không chấp nhận được**.
-3. Lập kế hoạch xử lý backlog theo khu vực rủi ro và nguồn lực.
-4. Không cho phép baseline biến thành **danh sách bỏ qua vĩnh viễn**.
+1. **Establish a reviewed baseline** at adoption time.
+2. Focus on blocking **unacceptable new findings**.
+3. Schedule backlog cleanup by risk area and capacity.
+4. Prevent the baseline from turning into a **permanent ignore list**.
 
-Một backlog giảm chậm chưa nhất thiết chứng minh chất lượng phát triển mới kém; ngược lại, backlog giữ nguyên không bảo đảm không có lỗi mới. Cần theo dõi cả **dòng vào, dòng ra và trạng thái đánh giá**.
+Slow backlog burn-down does not prove new work is sloppy; an unchanged backlog does not guarantee zero new bugs. Monitor **inflow, outflow, and triage status** together.
 
-## 6. Ví dụ Java: không có cảnh báo style vẫn có thể sai nghiệp vụ
+## 6. Java Example: Zero Style Warnings Can Still Break Business Rules
 
-Giả sử quy tắc: một đơn hàng chỉ được giao đi nếu **đã thanh toán**, **chưa hủy**, và **người thao tác là chủ đơn**. Để thấy rõ giới hạn của số cảnh báo, xét một lớp Java được định dạng gọn gàng:
+Suppose the rule is: an order may ship only if **paid**, **not cancelled**, and **requested by the order owner**. To see why warning counts have limits, examine a cleanly formatted Java class:
 
 ```java
 // ShippingPermission.java
@@ -238,17 +238,17 @@ public final class ShippingPermission {
 }
 ```
 
-Mã có tên tương đối rõ, không cần dùng nhiều nhánh lồng nhau, và có thể vượt qua một bộ kiểm tra định dạng. Nhưng biểu thức:
+The code uses clear naming, shallow logic, and likely passes style checks cleanly. Yet the condition:
 
 ```java
 order.isPaid() || !order.isCancelled()
 ```
 
-cho phép một đơn **chưa thanh toán nhưng chưa hủy**, hoặc **đã thanh toán nhưng đã hủy**, được xử lý nếu đúng chủ đơn. Hợp đồng yêu cầu **cả hai điều kiện** nên toán tử đúng là `&&`.
+lets an **unpaid yet uncancelled** order—or a **paid yet cancelled** order—proceed whenever the owner matches. The contract requires **both conditions**, so the operator must be `&&`.
 
-Đây là **lỗi đúng đắn có hậu quả nghiệp vụ**, thậm chí có thể ảnh hưởng kiểm soát quy trình. Không thể suy ra lỗi có hay không từ số lượng cảnh báo style; một số static analyzer có thể nhận diện mẫu đáng ngờ, nhưng không công cụ nào tự hiểu mọi đặc tả nghiệp vụ.
+This is a **correctness bug with business consequences**, potentially violating workflow controls. You cannot detect whether such a bug exists from style warning counts; static analyzers catch certain suspicious patterns, yet no tool knows every business specification automatically.
 
-### 6.1. Test theo hợp đồng phát hiện điều mà số đếm không nói
+### 6.1. Contract Tests Catch What Counts Miss
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -296,9 +296,9 @@ class ShippingPermissionTest {
 }
 ```
 
-Với phiên bản sai ở trên, hai test về **đơn chưa thanh toán** và **đơn đã hủy** sẽ thất bại; đó là bằng chứng cụ thể hơn một dashboard không có cảnh báo style.
+Against the buggy version, the **unpaid order** and **cancelled order** tests fail—concrete proof far stronger than a zero-warning style dashboard.
 
-Sửa biểu thức theo hợp đồng:
+Fixing the expression to honor the contract:
 
 ```java
 return order.isPaid()
@@ -306,73 +306,73 @@ return order.isPaid()
         && requesterId.equals(order.ownerId());
 ```
 
-Bản sửa thay đổi hành vi và cần được xem là **bug fix**, không phải đổi định dạng. Các test minh họa giúp bảo vệ những trường hợp đã nêu; chúng không tự chứng minh toàn bộ quy trình giao hàng an toàn trong hệ thống thật, nơi còn có dữ liệu lưu trữ, xác thực, đồng thời và tác dụng phụ.
+This edit alters behavior and counts as a **bug fix**, not a style cleanup. These unit tests guard the specified cases, though in a full system you still need integration checks covering persistence, authentication, concurrency, and side effects.
 
-### 6.2. Ngược lại, cảnh báo style chưa chắc là sai nghiệp vụ
+### 6.2. Conversely, Style Warnings Do Not Mean Broken Business Logic
 
 ```java
-// Ví dụ dễ nhận một số cảnh báo về quy ước:
+// Likely to trigger several convention warnings:
 long f(long n) {
     if (n >= 500000L) return 0L;
     return 30000L;
 }
 ```
 
-Mã có thể bị nhắc về tên `f`, tên `n`, hằng số “ma thuật”, cách dùng dấu ngoặc hoặc format. Nếu hợp đồng của phép tính đúng là “miễn phí từ 500.000 VND, phí 30.000 VND dưới ngưỡng”, riêng biểu thức điều kiện ở đây **có thể đúng cho đầu vào hợp lệ** dù khó đọc và chưa kiểm tra đầu vào âm.
+Tools may flag method name `f`, parameter `n`, magic numbers, braces, or formatting. Yet if the contract says "free from 500,000 VND, 30,000 VND below," the condition itself **works right for valid inputs** despite poor readability and missing negative-input validation.
 
-Cần đánh giá **hợp đồng cụ thể** để xác định thiếu kiểm tra đầu vào âm có phải là lỗi hay không. Việc chỉnh quy ước vẫn có ích cho khả năng bảo trì, nhưng không nên tự tuyên bố mọi cảnh báo là bug nghiêm trọng.
+Check the **actual contract** to know whether missing negative checks are a bug. Cleaning up style helps maintainability, without making every style warning a critical defect.
 
-## 7. Phân loại finding để quyết định ưu tiên hợp lý
+## 7. Classifying Findings to Prioritize Sensibly
 
-Một câu hỏi tốt hơn “cảnh báo nào nhiều nhất?” là “**cảnh báo nào có khả năng gây sai khác quan trọng nhất và bằng chứng về nó mạnh đến đâu?**”
+A better question than "which warning appears most?" is "**which warning carries the greatest potential impact and strongest supporting evidence?**"
 
-### 7.1. Tách mức độ ảnh hưởng khỏi độ tin cậy của phát hiện
+### 7.1. Separate Impact From Detection Confidence
 
-| Yếu tố | Câu hỏi |
+| Factor | Question |
 | --- | --- |
-| **Ảnh hưởng** (*impact*) | Nếu vấn đề xảy ra, hậu quả tới dữ liệu, tiền, quyền truy cập, độ sẵn sàng hoặc người dùng là gì? |
-| **Khả năng xảy ra/điều kiện kích hoạt** | Đường mã có được sử dụng thường xuyên, tiếp xúc với đầu vào không tin cậy hay điều kiện đặc biệt không? |
-| **Độ tin cậy của finding** (*confidence*) | Công cụ có bằng chứng cụ thể về đường thực thi hay chỉ nhận diện mẫu có thể đúng/sai? |
-| **Phạm vi ảnh hưởng** (*blast radius*) | Lỗi nằm ở một helper cục bộ hay một thư viện/luồng dùng chung? |
-| **Khả năng phát hiện và phục hồi** | Có kiểm thử, log, cảnh báo vận hành, cơ chế rollback hoặc đối soát không? |
-| **Chi phí và rủi ro sửa** | Có bản vá tương thích? Sửa ngay có thể tạo regression nào? |
+| **Impact** | If real, what is the consequence on data, money, access control, availability, or users? |
+| **Trigger likelihood/exposure** | Does the path run often, face untrusted input, or hit special conditions? |
+| **Finding confidence** | Does the tool have concrete path evidence or just a heuristic pattern match? |
+| **Blast radius** | Is it inside a local helper or a shared library/core flow? |
+| **Detection and recovery** | Do tests, logs, operational alerts, rollbacks, or reconciliation exist? |
+| **Fix cost and risk** | Is a compatible patch available? Could immediate edits cause regressions? |
 
-Một finding có điểm tool thấp vẫn có thể cần ưu tiên nếu nó nằm trên đường thu tiền hoặc kiểm soát truy cập. Một finding gắn nhãn “high” cũng cần xác minh danh tính thành phần, phiên bản và đường khai thác.
+A finding tagged low by a tool can still deserve top priority on a payment or access-control path. Likewise, a "high" warning still requires verifying component identity, version, and reachability.
 
-### 7.2. Ví dụ ưu tiên trong cùng một pull request
+### 7.2. Example Prioritization Within One Pull Request
 
-| Finding giả định | Mức ưu tiên để điều tra | Lý do |
+| Hypothetical finding | Investigation priority | Rationale |
 | --- | --- | --- |
-| Điều kiện phân quyền sai, người dùng khác có thể xem đơn | **Rất cao** | Có thể gây truy cập trái phép vào dữ liệu |
-| Bộ giải mã tệp tải lên khớp advisory đã biết | **Cao, cần xác minh** | Đầu vào không tin cậy và đường sử dụng có ý nghĩa |
-| Ngoại lệ database bị bắt rồi trả danh sách rỗng | **Cao hoặc trung bình tùy tác động** | Che thất bại bằng kết quả hợp lệ |
-| Trùng logic tính phí giữa checkout và báo cáo | **Cần xem hợp đồng** | Có thể lệch chính sách, nhưng dữ liệu lịch sử có thể có lý do khác |
-| 30 cảnh báo format do chưa chạy formatter | **Thấp về rủi ro nghiệp vụ riêng lẻ** | Có thể sửa tự động, có giá trị nhất quán |
+| Flawed authorization check lets other users view orders | **Very high** | Risk of unauthorized data access |
+| Upload decoder matches known advisory | **High, needs verification** | Untrusted input on an active execution path |
+| Database exception caught and returns empty list | **High or medium depending on impact** | Masks failures as valid empty results |
+| Duplicate fee logic between checkout and reporting | **Check contract** | Possible policy drift, though historical reports may differ intentionally |
+| 30 formatting warnings from skipped formatter | **Low standalone business risk** | Auto-fixable, worthwhile for consistency |
 
-Các mức ưu tiên ở bảng là định hướng minh họa. Không phải một hệ thống chấm điểm hay chính sách áp dụng cho mọi sản phẩm; kết luận cuối phải dựa trên ngữ cảnh và chứng cứ cụ thể.
+These priority tiers are illustrative guides, not a universal scoring formula; final calls depend on concrete context and evidence.
 
-## 8. Triage: từ số cảnh báo sang danh sách vấn đề có thể hành động
+## 8. Triage: From Warning Counts to an Actionable Worklist
 
-Một quy trình triage giúp tránh hai cực đoan: “đã thấy warning thì tất cả đều lỗi” và “scanner hay báo nhiễu nên bỏ qua hết”.
+A triage process avoids both extremes: "every warning is a bug" and "scanners are noisy so ignore everything."
 
 ```mermaid
 flowchart TD
-    A["Công cụ tạo finding"] --> B["Xác định code, cấu hình và phạm vi quét"]
-    B --> C{"Đúng thành phần và đường đi?"}
-    C -->|Không| D["Sửa nhận diện / ghi false positive có căn cứ"]
-    C -->|Có| E["Đối chiếu với hợp đồng và rủi ro"]
-    E --> F{"Có vấn đề cần xử lý?"}
-    F -->|Có| G["Ưu tiên, giao chủ sở hữu, sửa và kiểm chứng"]
-    F -->|Chưa chắc| H["Thu thập bằng chứng hoặc giới hạn tạm thời"]
-    F -->|Không| I["Ghi lý do, phạm vi và thời hạn xem lại"]
-    G --> J["Chạy lại kiểm tra và theo dõi kết quả"]
+    A["Tool emits finding"] --> B["Verify code, config, and scan scope"]
+    B --> C{"Right component and reachable path?"}
+    C -->|No| D["Fix detection / record justified false positive"]
+    C -->|Yes| E["Check against contract and risk"]
+    E --> F{"Actionable problem?"}
+    F -->|Yes| G["Prioritize, assign owner, fix, and verify"]
+    F -->|Uncertain| H["Gather evidence or apply temporary safeguard"]
+    F -->|No| I["Record reason, scope, and review date"]
+    G --> J["Re-run check and track outcome"]
     H --> E
 ```
 
-Một bản ghi finding có thể chứa:
+A finding record might track:
 
 ```yaml
-# MẪU MINH HỌA, không phải định dạng bắt buộc của công cụ nào.
+# ILLUSTRATIVE TEMPLATE, not a required format for any specific tool.
 id: CHECK-042
 source: static-analysis
 rule: potential-null-dereference
@@ -386,232 +386,232 @@ action: validate-input-before-access
 verification: boundary-test-and-re-scan
 ```
 
-Các tên và ID chỉ phục vụ ví dụ. Hồ sơ thực tế cần phù hợp quy trình tổ chức và tránh đưa thông tin nhạy cảm không cần thiết vào dashboard công khai.
+Names and IDs here are illustrative. Real records should fit team workflows and avoid exposing sensitive details on public dashboards.
 
-### Các trạng thái nên phân biệt
+### Statuses Worth Distinguishing
 
-| Trạng thái | Ý nghĩa |
+| Status | Meaning |
 | --- | --- |
-| **Mới phát hiện** | Có tín hiệu cần review, chưa đủ bằng chứng |
-| **Đã xác nhận** | Vấn đề tồn tại theo hợp đồng hoặc rủi ro đã đánh giá |
-| **Không bị ảnh hưởng có căn cứ** | Có bằng chứng rằng điều kiện gây lỗi không áp dụng trong phạm vi nhất định |
-| **False positive** | Phát hiện sai về đối tượng/đường đi theo bằng chứng đã kiểm tra |
-| **Đang xử lý** | Có chủ sở hữu và hành động cụ thể |
-| **Đã xử lý và xác minh** | Mã/phụ thuộc/cấu hình đã sửa, kiểm tra lại theo phạm vi |
-| **Ngoại lệ được chấp nhận** | Có người duyệt, lý do, thời hạn và điều kiện đánh giá lại |
+| **Newly detected** | Signal needing review; insufficient evidence yet |
+| **Confirmed** | Verified issue against contract or assessed risk |
+| **Justifiably unaffected** | Evidence shows trigger conditions cannot apply in this scope |
+| **False positive** | Verified mismatch on target or path per evidence |
+| **In progress** | Assigned owner with concrete remediation plan |
+| **Fixed and verified** | Code/dependency/config updated and re-checked in scope |
+| **Accepted exception** | Approved by owner with rationale, expiration, and review trigger |
 
-Đừng cộng tất cả các trạng thái trên thành “lỗi còn tồn tại”. Việc phân loại đúng giúp dashboard phản ánh **tình trạng quản lý rủi ro**, không chỉ hiển thị số dòng trong report.
+Never lump all these statuses together as "open bugs." Proper classification lets dashboards reflect **risk-management status**, not raw tool line counts.
 
-## 9. Kết hợp cảnh báo với các bằng chứng khác
+## 9. Combining Warnings With Other Evidence
 
-Không có chỉ số nào thay thế tất cả. Cần chọn những chỉ số **đo được câu hỏi cần ra quyết định**.
+No single metric replaces the rest. Pick measurements that **answer the decision question**.
 
-| Loại bằng chứng | Cho biết gì | Giới hạn |
+| Evidence source | What it reveals | Limitation |
 | --- | --- | --- |
-| Cảnh báo static analysis | Mẫu mã hoặc đường lỗi tiềm tàng đã phát hiện | Có thể báo sai hoặc bỏ sót nghiệp vụ |
-| Cảnh báo dependency/SCA | Vấn đề đã biết ở phiên bản thành phần trong scope | Không chứng minh khả năng khai thác trong ứng dụng |
-| Line/branch coverage | Những dòng và nhánh được test đi qua | Không cho biết assertion có mạnh không |
-| Mutation testing | Các biến đổi lỗi được chọn có bị test phát hiện không | Bị giới hạn bởi loại mutant và equivalent mutant |
-| Test pass/fail | Hành vi có khớp kỳ vọng trong ca đã chạy không | Không bao phủ những tình huống chưa được mô tả |
-| Review thiết kế/API | Ranh giới trách nhiệm, hợp đồng và thay đổi có phù hợp không | Cần kiến thức bối cảnh và bằng chứng từ mã |
-| Dữ liệu lỗi production | Những vấn đề xảy ra trong vận hành | Phụ thuộc khả năng quan sát, lưu lượng và thời gian |
-| Chỉ số bảo trì | Thời gian xử lý lỗi, độ phức tạp, phạm vi thay đổi | Có thể bị ảnh hưởng bởi tổ chức và độ khó nghiệp vụ |
+| Static analysis warnings | Code patterns or potential fault paths found | Can emit false positives or miss business logic |
+| Dependency/SCA warnings | Known advisories in scoped library versions | Does not prove exploitability in your app |
+| Line/branch coverage | Executed lines and branches in tests | Does not measure assertion strength |
+| Mutation testing | Whether tests catch chosen fault mutations | Limited by mutant operators and equivalents |
+| Test pass/fail | Whether behavior matches expectations on tested cases | Leaves untested scenarios unverified |
+| Design/API review | Whether responsibilities, contracts, and edits fit | Requires domain context and code evidence |
+| Production defect data | Issues occurring during live operations | Depends on observability, traffic, and time |
+| Maintenance metrics | Fix times, complexity, change scope | Influenced by org structure and domain difficulty |
 
-### 9.1. Không tạo “điểm chất lượng tổng hợp” thiếu giải thích
+### 9.1. Avoid Unexplained "Composite Quality Scores"
 
-Một công thức kiểu:
+A formula like:
 
 ```text
 qualityScore = 100 - warningCount
 ```
 
-không có cơ sở để so sánh hai module khác quy mô hoặc rủi ro. Nó còn khiến người dùng có động lực loại bớt cảnh báo khỏi cấu hình hơn là giải quyết vấn đề.
+has no basis for comparing modules of different scale or risk, and motivates stripping checks out of configs rather than fixing issues.
 
-Ngay cả nếu gán trọng số như “high = 10 điểm, low = 1 điểm”, điểm tổng cũng dễ gây hiểu lầm: **một lỗi phân quyền duy nhất không thể được coi là được “bù” bởi việc sửa nhiều lỗi format**. Nếu dùng điểm tổng để tham khảo, cần công bố cách tính, các giới hạn và những điều kiện **không được cộng bù**, đồng thời giữ thông tin thành phần để người xem có thể kiểm tra.
+Even weighted formulas like "high = 10 pts, low = 1 pt" mislead: **fixing ten formatting warnings never compensates for leaving one authorization flaw open**. If using summary scores at all, publish weights, limits, and **non-compensable conditions**, keeping component breakdowns visible for inspection.
 
-### 9.2. Chọn bằng chứng theo loại rủi ro
+### 9.2. Match Evidence to Risk Type
 
-Với tính tiền: test ngưỡng, phép tính, tràn số và đối soát.  
-Với phân quyền: kiểm thử âm tính, xác thực danh tính và kiểm soát ranh giới.  
-Với thư viện xử lý tệp: SCA, dữ liệu lỗi, giới hạn tài nguyên và kiểm thử tích hợp.  
-Với độ khó bảo trì: xem luồng xử lý, phụ thuộc, testability, lịch sử thay đổi và review của người hiểu module.
+For billing: boundary tests, arithmetic checks, overflow guards, reconciliation.  
+For authorization: negative tests, identity verification, boundary checks.  
+For file-processing libraries: SCA, malformed input tests, resource limits, integration checks.  
+For maintainability: control flow, dependencies, testability, change history, and owner reviews.
 
-**Số cảnh báo đóng góp vào bức tranh**, không thay thế việc xác định bức tranh cần thể hiện điều gì.
+**Warning counts inform the picture**; they do not define what the picture needs to show.
 
-## 10. Thiết kế quality gate trong CI có trách nhiệm
+## 10. Designing Responsible CI Quality Gates
 
-Một cổng kiểm soát chất lượng (*quality gate*) giúp ngăn những thay đổi có rủi ro không chấp nhận được, nhưng nếu chỉ đặt “warning count phải bằng 0” có thể tạo ra hai vấn đề:
+A *quality gate* stops changes carrying unacceptable risk, yet setting "warning count must be 0" creates two problems:
 
-- Chặn cả những cảnh báo định dạng ít tác động trong khi lỗi nghiệp vụ không có cảnh báo vẫn lọt.
-- Khuyến khích tắt rule hoặc tăng suppression để đạt mục tiêu số.
+- Blocking low-impact formatting nits while subtle business bugs with zero warnings pass right through.
+- Encouraging teams to disable rules or sprinkle suppressions just to pass numbers.
 
-Một quality gate hợp lý có thể dùng **nhiều điều kiện độc lập**:
+A sound quality gate uses **multiple independent criteria**:
 
-1. Build và những bài kiểm thử bắt buộc phải đạt.
-2. Thay đổi API/hợp đồng quan trọng phải được kiểm tra tương thích phù hợp.
-3. Finding mới liên quan bảo mật hoặc dữ liệu nhạy cảm phải được triage theo chính sách rủi ro.
-4. Quy tắc formatter/linters đã thống nhất phải được thực thi ổn định và dễ sửa bằng công cụ.
-5. Không được thêm suppression không có lý do hoặc mở rộng vùng không scan mà không review.
-6. Scanner lỗi hoặc thiếu dữ liệu không được báo giả thành “0 finding”; pipeline phải ghi rõ **chưa kiểm tra được**.
+1. Builds and required tests must pass.
+2. Critical API/contract edits receive proper compatibility checks.
+3. New security or sensitive-data findings undergo risk-policy triage.
+4. Agreed formatter/linter checks run stably and offer easy automated fixes.
+5. Unjustified suppressions or shrinking scan scopes trigger mandatory review.
+6. Failed scanners or stale data must never silently report "0 findings"; pipelines must clearly flag **unchecked**.
 
-### Ví dụ chính sách minh họa
+### Illustrative Gate Policy
 
-| Tín hiệu CI | Hành động mẫu | Ý nghĩa |
+| CI signal | Sample action | Rationale |
 | --- | --- | --- |
-| Unit test trọng yếu thất bại | Chặn merge | Hành vi không khớp kỳ vọng đang kiểm tra |
-| Có finding bảo mật mới ở đường nhạy cảm | Chặn hoặc yêu cầu phê duyệt rủi ro theo quy trình | Cần xác minh mức ảnh hưởng trước phát hành |
-| Một số cảnh báo formatter có thể tự sửa | Yêu cầu chạy formatter | Giữ tính nhất quán với chi phí thấp |
-| Backlog cảnh báo bảo trì cũ chưa được giải quyết hết | Theo dõi kế hoạch giảm dần | Không bỏ qua, nhưng tránh khiến mọi PR đều bất khả thi |
-| Công cụ SCA không cập nhật được advisory | Ghi scan không hoàn chỉnh; xử lý theo chính sách | Không giả định không có rủi ro |
-| Có suppression mới không được giải thích | Yêu cầu review | Tránh làm số đếm đẹp giả |
+| Critical unit test fails | Block merge | Behavior breaks checked expectations |
+| New security finding on sensitive path | Block or require formal risk sign-off | Impact must be verified pre-release |
+| Auto-fixable formatter warnings | Require running formatter | Maintains consistency at low cost |
+| Existing legacy maintainability backlog | Track burn-down plan | Keeps visibility without paralyzing every PR |
+| SCA tool fails to fetch advisories | Flag incomplete scan; follow policy | Never assume zero risk |
+| Unexplained new suppression | Require review | Prevents artificial clean counts |
 
-Đây là ví dụ quyết định kỹ thuật, **không phải ngưỡng mặc định bắt buộc**. Độ nghiêm ngặt của gate phải phù hợp loại sản phẩm, khả năng tác động và những yêu cầu kiểm soát thực tế.
+These are example engineering decisions, **not mandatory universal defaults**. Gate strictness should match product type, blast radius, and actual control needs.
 
-### 10.1. Bảo vệ “new code” mà không bỏ quên nợ kỹ thuật cũ
+### 10.1. Protecting "New Code" Without Ignoring Legacy Debt
 
-Một chiến lược hữu ích là:
+A practical strategy:
 
-- Không cho phép thêm **finding mới không được chấp nhận** trong mã đang thay đổi.
-- Giữ backlog tồn tại với chủ sở hữu và ưu tiên theo rủi ro.
-- Chọn những khu vực rủi ro cao để cải thiện có chủ đích, thay vì buộc mọi thành viên sửa toàn bộ warning của codebase trước một thay đổi nhỏ.
-- Định kỳ đánh giá backlog và suppression hết hạn.
+- Block **unacceptable new findings** in modified code.
+- Maintain existing backlog with explicit owners prioritized by risk.
+- Target high-risk legacy zones intentionally rather than forcing every small PR to scrub the entire repo.
+- Periodically review backlog items and expiring suppressions.
 
-Chiến lược này có thể giảm rào cản phát triển nhưng không được dùng làm lý do để **tạm hoãn vĩnh viễn lỗi nghiêm trọng đã biết**.
+This lowers day-to-day friction without becoming an excuse to **indefinitely defer known severe bugs**.
 
-## 11. False positive, suppression và “điểm số đẹp”
+## 11. False Positives, Suppressions, and "Pretty Numbers"
 
-Không phải mọi cảnh báo đều phải sửa mã. Một rule có thể đưa ra kết quả không phù hợp do thiếu ngữ cảnh hoặc cách phân tích. Nhưng cách xử lý nên minh bạch.
+Not every warning calls for code edits. Rules can misfire due to missing context or analyzer limits. Still, handling should stay transparent.
 
-Một suppression có trách nhiệm cần nêu:
+A responsible suppression states:
 
-| Nội dung | Ví dụ câu hỏi |
+| Field | Example question |
 | --- | --- |
-| Finding cụ thể | Rule nào, ở đoạn mã hoặc component nào? |
-| Lý do | Vì sao đây là false positive, không bị ảnh hưởng hoặc rủi ro được chấp nhận? |
-| Bằng chứng | Có test, log, đồ thị phụ thuộc, hợp đồng hay phân tích đường thực thi không? |
-| Phạm vi | Chỉ suppress vị trí cần thiết hay đang tắt cả rule? |
-| Người chịu trách nhiệm | Ai duyệt và ai theo dõi? |
-| Thời hạn hoặc điều kiện xem lại | Khi nào phải đánh giá lại nếu mã, dependency hoặc môi trường đổi? |
+| Specific finding | Which rule, in which snippet or component? |
+| Rationale | Why is this a false positive, unaffected, or accepted risk? |
+| Evidence | Are there tests, logs, call graphs, contracts, or path proofs? |
+| Scope | Suppressing only the exact spot, or disabling an entire rule? |
+| Owner | Who approved and who tracks it? |
+| Expiry or review trigger | When must it be re-evaluated if code, dependencies, or environments shift? |
 
-Ví dụ một bình luận giả định:
+Hypothetical explanatory comment:
 
 ```java
-// Scanner rule XYZ là false positive tại đây vì input đã được
-// validate trong constructor bất biến; xem test constructorRejectsNull().
-// Chỉ áp dụng ngoại lệ tại vị trí này, review lại nếu hợp đồng thay đổi.
+// Scanner rule XYZ is a false positive here because input is validated
+// in the immutable constructor; see test constructorRejectsNull().
+// Scoped strictly to this site; review if the contract changes.
 ```
 
-Đoạn trên là **mẫu thông tin giải thích**, không phải annotation hay cú pháp suppression của một công cụ cụ thể. Trong dự án thật, dùng đúng cơ chế suppress có phạm vi tối thiểu mà công cụ hỗ trợ.
+That snippet is an **explanatory template**, not tool-specific suppression syntax. In real projects, use the narrowest suppression mechanism supported by your tool.
 
-Nếu nhiều cảnh báo giống nhau xuất hiện vì công cụ không hiểu mô hình mã, nên xem lại cấu hình rule, khả năng phân tích hoặc cách thiết kế API. Nhưng **tắt toàn bộ nhóm rule để đạt 0 warning** không phải bằng chứng rằng vấn đề đã biến mất.
+When similar false positives repeat because a tool misreads a code pattern, revisit rule config or API clarity. **Disabling entire rule categories to reach 0 warnings** is never proof the risk disappeared.
 
-## 12. Sai lầm khi dùng số cảnh báo làm mục tiêu thành tích
+## 12. Pitfalls of Using Warning Counts as Performance Targets
 
-Khi một chỉ số trở thành mục tiêu duy nhất, người chịu đo lường có thể vô tình tối ưu **hình thức số liệu** thay vì thuộc tính chất lượng cần quan tâm.
+When a count becomes the sole target, people inevitably optimize **reported numbers** over the quality attribute itself.
 
-Ví dụ:
+Examples:
 
-- Chuyển mã khó sang thư mục không được scan.
-- Thay rule nghiêm ngặt bằng rule ít phát hiện hơn.
-- Dùng suppression diện rộng.
-- Chọn những cảnh báo dễ xử lý nhất để làm tổng giảm nhanh, bỏ qua vấn đề tác động cao.
-- Gộp mọi lỗi thành một khối helper lớn khiến scanner bớt báo một số rule nhưng code khó hiểu và khó kiểm thử hơn.
-- Ngừng mở rộng công cụ quét vì sợ “cảnh báo tăng”.
+- Moving complex code into unscanned directories.
+- Swapping strict rules for lenient ones.
+- Adding blanket suppressions.
+- Cherry-picking easy trivial warnings to drop totals quickly while ignoring high-impact issues.
+- Stuffing code into giant helpers that dodge certain checks while hurting readability and testability.
+- Avoiding enabling new scanners for fear of "warnings going up."
 
-Những hành vi này có thể xảy ra ngay cả khi mọi người đều muốn cải thiện chất lượng, bởi mục tiêu “ít cảnh báo nhất” không phản ánh mục tiêu thực **giảm sai sót và giảm rủi ro**.
+These distortions happen even among well-intentioned engineers, because "fewest warnings" fails to capture the real aim: **fewer defects and lower risk**.
 
-### 12.1. Chỉ số tốt phải hỗ trợ quyết định cụ thể
+### 12.1. Good Metrics Support Concrete Decisions
 
-Thay vì hỏi “đã giảm được bao nhiêu warning?”, hỏi:
+Instead of asking "how many warnings did we eliminate?", ask:
 
-1. Finding mới nào đã được xác nhận và xử lý?
-2. Những rủi ro tác động lớn còn mở nằm ở đâu, ai sở hữu?
-3. Các báo cáo có cùng phạm vi và cấu hình để so sánh không?
-4. Bộ test có thể phát hiện loại lỗi quan trọng nào?
-5. Có bằng chứng sản phẩm chạy đúng khi lỗi hệ thống và đầu vào bất thường không?
-6. Những suppression đã được xem lại hay đang tích tụ?
+1. Which new findings were confirmed and resolved?
+2. Where do open high-impact risks sit, and who owns them?
+3. Do reports share scope and rulesets for valid comparison?
+4. Which critical bug classes can our test suite catch?
+5. Do we have evidence the system handles failures and bad inputs properly?
+6. Are suppressions being reviewed or silently piling up?
 
-Số cảnh báo vẫn hữu ích cho việc **phát hiện xu hướng và phân bổ công sức**, nếu nó luôn đi kèm thông tin giúp tránh kết luận quá mức.
+Warning counts remain valuable for **spotting trends and allocating effort**, provided they always carry context preventing overreach.
 
-## 13. Đọc một dashboard chất lượng có ý nghĩa
+## 13. Reading a Meaningful Quality Dashboard
 
-Một dashboard tốt không cần nhiều hiệu ứng. Nó cần giúp người xem thấy **phạm vi, trạng thái và việc phải làm tiếp theo**.
+A good dashboard needs no flashy widgets. It helps readers see **scope, status, and what to do next**.
 
-Ví dụ báo cáo **giả định** cho một module:
+**Hypothetical** report for a module:
 
-| Nhóm tín hiệu | Kết quả minh họa | Cách đọc có trách nhiệm |
+| Signal group | Illustrative result | Responsible reading |
 | --- | --- | --- |
-| Phạm vi | 18.000 LOC, runtime dependencies, Java main sources | Không bao gồm plugin build và integration environment |
-| Static findings đang mở | 23 | Xem phân loại và độ tin cậy, không chỉ tổng |
-| Finding mới trong PR | 2 | Cần xem mức ảnh hưởng trước merge |
-| Finding đã xác nhận tác động cao | 1 | Có chủ sở hữu, phương án và kỳ xử lý |
-| Finding đã đánh giá là false positive | 3 | Có bằng chứng và suppression đúng phạm vi |
-| Unit tests | 418/418 đạt | Chưa suy ra các tình huống không test cũng đúng |
-| Branch coverage | 78% | Có nhánh chưa được thực thi; chưa đo sức phát hiện của assertion |
-| Mutation score của phần mã ưu tiên | 72% theo quy ước công cụ | Cần xem mutant sống sót và phạm vi |
-| Finding dependency | 4 cần review | Cần xác minh đường sử dụng, phiên bản và bản vá |
-| Scan plugin CI | Chưa có | Đây là **khoảng trống quan sát**, không phải “0 vấn đề” |
+| Scope | 18,000 LOC, runtime dependencies, main Java sources | Excludes build plugins and integration setup |
+| Open static findings | 23 | Inspect category and confidence, not total alone |
+| New findings in PR | 2 | Assess impact before merging |
+| Confirmed high-impact findings | 1 | Assigned owner, plan, and due cycle |
+| Assessed false positives | 3 | Documented evidence and narrow suppressions |
+| Unit tests | 418/418 passed | Does not prove untested scenarios pass |
+| Branch coverage | 78% | Unexecuted branches remain; assertion strength unmeasured |
+| Priority-code mutation score | 72% per tool convention | Review surviving mutants and scope |
+| Dependency findings | 4 needing review | Verify usage paths, versions, and patches |
+| CI plugin scan | Not configured | This is an **observability gap**, not "0 issues" |
 
-Từ bảng này, quyết định tiếp theo có thể là **xác minh finding có tác động cao**, review hai finding mới, và mở rộng kiểm tra plugin CI. Không nhất thiết nên dành toàn bộ thời gian để giảm 23 cảnh báo xuống 20 trước khi xử lý ba việc trên.
+From this table, the next actions are **addressing the confirmed high-impact finding**, reviewing the two new PR findings, and adding CI plugin scanning. Spending all effort trimming 23 open warnings down to 20 first would miss the priorities.
 
-### 13.1. Khi thay đổi dashboard, phải ghi thay đổi phương pháp
+### 13.1. Annotate Methodology Changes on Dashboards
 
-Nếu sprint mới bật thêm rule phát hiện race condition, số cảnh báo tăng cần được chú thích “đã mở rộng rule”. Nếu thay bộ scanner, cần kiểm tra khả năng ánh xạ finding cũ/mới trước khi vẽ biểu đồ xu hướng. Nếu thu hẹp scope do tái cấu trúc module, phải điều chỉnh baseline hoặc báo rõ hai tập đo không tương đương.
+If a sprint enables a new race-condition rule, mark the warning spike as "expanded ruleset." If swapping scanners, verify finding mapping before plotting continuous lines. If refactoring narrows scanned scope, reset baselines or label periods non-comparable.
 
-Một biểu đồ đẹp nhưng không có chú thích phương pháp có thể dẫn đến quyết định sai, đặc biệt khi các nhóm bị đánh giá chỉ bằng tổng số cảnh báo.
+A polished chart lacking methodology notes drives bad decisions—especially if teams are evaluated on raw warning totals.
 
-## 14. Checklist review khi ai đó kết luận chất lượng từ số cảnh báo
+## 14. Review Checklist When Someone Infers Quality From Warning Counts
 
-Khi nghe câu “module này tốt vì chỉ có 3 warning” hoặc “bản mới kém vì có 40 warning”, hãy hỏi:
+When hearing "this module is clean because it only has 3 warnings" or "the new build is bad because it has 40 warnings," ask:
 
-1. **Đang đo thuộc tính nào?** Style, maintainability, correctness, security hay dependency?
-2. **Công cụ và ruleset là gì?** Những rule nào bị tắt hoặc thay đổi?
-3. **Phạm vi có đủ và tương đương không?** Module, đường dẫn, runtime/test/build, file sinh?
-4. **Báo cáo gắn với bản nào?** Commit, build, artifact, môi trường?
-5. **Số đếm có bị lặp không?** Một lỗi có sinh nhiều finding?
-6. **Mức tác động và độ tin cậy ra sao?** Có review từng finding quan trọng?
-7. **Finding nào mới, tồn đọng, đã xử lý hoặc bị suppress?**
-8. **Có false positive và false negative đã biết không?** Bằng chứng là gì?
-9. **Kết quả kiểm thử và bằng chứng nghiệp vụ có nói gì khác không?**
-10. **Việc giảm cảnh báo là do sửa mã hay đổi cách quan sát?**
-11. **Rủi ro nào vẫn còn ở nơi công cụ chưa quét?**
-12. **Hành động nào tạo ra cải thiện quan sát được cho người dùng hoặc người bảo trì?**
+1. **Which attribute is measured?** Style, maintainability, correctness, security, or dependencies?
+2. **Which tool and ruleset?** Were any rules disabled or altered?
+3. **Is scope complete and comparable?** Modules, paths, runtime/test/build, generated code?
+4. **Which build does it cover?** Commit, build, artifact, environment?
+5. **Are counts inflated by duplicates?** Can one root bug emit multiple findings?
+6. **What are impact and confidence?** Were critical findings individually reviewed?
+7. **Which findings are new, open, resolved, or suppressed?**
+8. **Are there known false positives and false negatives?** On what evidence?
+9. **What do tests and business evidence show?**
+10. **Did warnings drop from real code fixes or shifted scan settings?**
+11. **What risks sit in unscanned areas?**
+12. **Which actions create observable improvements for users or maintainers?**
 
-Nếu chưa trả lời được những câu hỏi quan trọng, hãy mô tả kết luận ở mức đúng với dữ liệu: **“Số cảnh báo của lần quét này giảm”**, không nâng nó thành **“chất lượng toàn hệ thống chắc chắn tốt hơn”**.
+Until key questions are answered, keep conclusions faithful to the data: **"Reported warnings in this scan decreased,"** rather than **"overall system quality definitely improved."**
 
-## 15. Bài tập thực hành
+## 15. Practice Exercise
 
-Hai nhóm báo cáo kết quả sau khi hoàn thành một đợt thay đổi. Các số liệu **hoàn toàn giả định**:
+Two teams report outcomes after a change cycle. All numbers are **purely hypothetical**:
 
-| Thông tin | Nhóm A — Module checkout | Nhóm B — Module báo cáo |
+| Data point | Team A — Checkout module | Team B — Reporting module |
 | --- | --- | --- |
-| Cảnh báo static analysis | 12 | 65 |
-| Trong đó cảnh báo format | 3 | 54 |
-| Finding đúng đắn chưa được triage | 2 | 1 |
-| Finding liên quan bảo mật | 1 | 0 |
-| Độ phủ nhánh | 88% | 92% |
-| Test đạt | 210/210 | 380/380 |
-| Phạm vi scan | Chỉ `src/main/java` | `src/main/java` và phần mã sinh |
-| Quét phụ thuộc bắc cầu | Chưa có | Có |
-| Cảnh báo mới từ đợt thay đổi | 3 | 2 |
+| Static analysis warnings | 12 | 65 |
+| Formatting warnings among those | 3 | 54 |
+| Untriaged correctness findings | 2 | 1 |
+| Security-related findings | 1 | 0 |
+| Branch coverage | 88% | 92% |
+| Passing tests | 210/210 | 380/380 |
+| Scan scope | `src/main/java` only | `src/main/java` and generated sources |
+| Transitive dependency scan | Not yet enabled | Enabled |
+| New warnings from recent edits | 3 | 2 |
 
-Nhóm A tuyên bố “checkout có ít cảnh báo hơn nên tốt hơn”. Nhóm B tuyên bố “báo cáo có coverage cao hơn nên test của chúng tôi chắc chắn mạnh hơn”.
+Team A claims "checkout has fewer warnings so it's better code." Team B claims "reporting has higher coverage so our tests are definitely stronger."
 
-Hãy thực hiện:
+Complete these tasks:
 
-1. Chỉ ra **ít nhất bốn lý do** hai kết luận trên chưa đủ cơ sở.
-2. Xác định những thông tin còn thiếu trước khi so sánh: quy mô, công cụ, ruleset, trạng thái triage, độ nghiêm trọng, ngữ cảnh dữ liệu và thời gian quét.
-3. Giải thích vì sao một finding bảo mật ở checkout cần được xem xét riêng, dù tổng số warning của A thấp hơn.
-4. Lập bảng phân loại **new / open / confirmed / false positive / suppressed / resolved** cho hai nhóm bằng các trạng thái giả định hợp lý, không được tự khẳng định các finding chưa triage là lỗi thật.
-5. Đề xuất tối thiểu ba bằng chứng bổ sung cho checkout: kiểm thử giá trị biên tính tiền, kiểm thử phân quyền âm tính, kiểm thử thất bại của dependency hoặc dữ liệu thanh toán.
-6. Đề xuất cách kiểm tra sức phát hiện của test ở module báo cáo thay vì chỉ nhìn 92% branch coverage.
-7. Thiết kế một quality gate cho pull request có phân biệt **cảnh báo định dạng** với **finding mới có rủi ro cao**. Ngoại lệ cần ghi thông tin gì?
-8. Nếu số cảnh báo của B giảm từ 65 xuống 20 sau khi loại phần mã sinh khỏi scan, bạn sẽ mô tả kết quả đó thế nào để không gây hiểu lầm?
-9. Giả sử A bật quét dependency bắc cầu và phát hiện thêm 8 advisory mới dù code không đổi. Việc tăng số cảnh báo có chứng minh chất lượng A vừa giảm không? Nhóm cần hành động gì?
-10. Chọn một câu kết luận ngắn cho báo cáo quản lý, vừa phản ánh những gì đã biết vừa nêu **khoảng trống bằng chứng** quan trọng nhất của mỗi nhóm.
+1. Identify **at least four reasons** why both conclusions lack solid support.
+2. List missing context needed before comparing: scale, tools, rulesets, triage status, severity, data context, and scan timing.
+3. Explain why checkout's single security finding warrants dedicated attention despite Team A's lower warning total.
+4. Build a hypothetical **new / open / confirmed / false positive / suppressed / resolved** triage table for both teams without assuming untriaged findings are real bugs.
+5. Propose at least three additional verification steps for checkout: billing boundary tests, negative authorization tests, dependency/payment failure tests.
+6. Suggest how to verify test fault-detection strength in reporting instead of relying only on 92% branch coverage.
+7. Design a PR quality gate distinguishing **formatting warnings** from **high-risk new findings**. What metadata must exemptions record?
+8. If Team B's warnings drop from 65 to 20 after excluding generated code from scans, how should that result be reported without misleading readers?
+9. Suppose Team A enables transitive dependency scanning and uncovers 8 new advisories without changing code. Does the higher warning count prove Team A's quality just dropped? What should the team do?
+10. Write a concise summary sentence for leadership stating both what is known and the key **evidence gaps** for each team.
 
-**Gợi ý:** kết luận tốt không nhất thiết chọn A hoặc B là “nhóm có mã tốt hơn”. Nó phân biệt **số liệu đã quan sát**, **cách dữ liệu được tạo ra**, **rủi ro có thể ảnh hưởng người dùng** và **những kiểm tra còn thiếu**.
+**Hint:** A strong conclusion does not need to declare Team A or Team B "winner." It separates **observed metrics**, **how data was produced**, **potential user risks**, and **missing verifications**.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Số lượng cảnh báo là một tín hiệu, không phải thước đo độc lập của chất lượng mã.** Muốn đọc đúng, phải biết công cụ đã kiểm tra gì, theo quy tắc nào, trên bản build nào và mức độ ảnh hưởng của từng finding. Hãy phân biệt số đếm với lỗi đã xác nhận; ưu tiên rủi ro theo hợp đồng và ngữ cảnh; theo dõi finding mới, backlog và suppression; kết hợp kiểm thử, review, dữ liệu vận hành và bằng chứng từ phụ thuộc bên ngoài. Chất lượng được cải thiện khi **hành vi đáng tin cậy hơn và rủi ro được kiểm soát tốt hơn**, không đơn thuần khi dashboard hiển thị một con số nhỏ.
+**Warning counts are signals, not standalone measures of code quality.** Reading them right requires knowing what the tool checked, under which rules, on which build, and the real impact of each finding. Separate raw counts from confirmed defects; prioritize risks by contracts and context; track new findings, backlogs, and suppressions; and pair warnings with tests, reviews, operational data, and external dependency evidence. Quality improves when **behavior gets more reliable and risks are better controlled**, not merely when a dashboard displays a smaller number.

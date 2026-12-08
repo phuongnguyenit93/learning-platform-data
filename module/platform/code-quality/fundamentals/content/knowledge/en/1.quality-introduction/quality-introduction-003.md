@@ -1,90 +1,90 @@
-# Mối liên hệ giữa chất lượng mã và chất lượng sản phẩm
+# The Relationship Between Code Quality and Product Quality
 
-## 1. Mục tiêu bài học
+## 1. Lesson Objectives
 
-Trong phần **Nhập môn** của module **CODE_QUALITY_FUNDAMENTALS**, chúng ta tìm hiểu vì sao việc viết mã **đáng tin cậy, dễ hiểu và dễ thay đổi** có ảnh hưởng đến sản phẩm mà người dùng nhận được. Hai khái niệm *chất lượng mã nguồn* và *chất lượng sản phẩm* liên quan chặt chẽ, nhưng không đồng nghĩa.
+In the **Introduction** section of the **CODE_QUALITY_FUNDAMENTALS** module, we explore why writing code that is **reliable, understandable, and easy to change** affects the product users receive. The two concepts *code quality* and *product quality* are closely linked, yet not synonymous.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt chất lượng của phần mã bên trong với chất lượng sản phẩm được người dùng và các bên liên quan đánh giá.
-- Giải thích các cơ chế mà tính đúng đắn, khả năng bảo trì, kiểm thử, bảo mật và hiệu năng của mã tác động đến sản phẩm.
-- Phân tích tình huống một chương trình có mã dễ đọc nhưng vẫn tạo ra trải nghiệm không tốt, hoặc một sản phẩm đang chạy ổn nhưng tiềm ẩn rủi ro khi thay đổi.
-- Chọn bằng chứng để đánh giá **cả mã nguồn lẫn kết quả sản phẩm**, tránh kết luận chỉ từ một chỉ số.
+- Distinguish the quality of internal code from the product quality evaluated by users and stakeholders.
+- Explain the mechanisms through which code correctness, maintainability, testability, security, and performance affect the product.
+- Analyze scenarios where a program has readable code yet delivers a poor experience, or where a product currently runs smoothly yet hides risks during changes.
+- Select evidence to evaluate **both source code and product outcomes**, avoiding conclusions drawn from a single metric.
 
-## 2. Hai lớp chất lượng nhìn từ hai góc độ
+## 2. Two Layers of Quality Seen from Two Perspectives
 
-**Chất lượng mã nguồn (code quality)** là mức độ mã đáp ứng các yêu cầu kỹ thuật và giúp nhóm phát triển hiểu, kiểm tra, sửa lỗi và thay đổi nó một cách an toàn. Các thuộc tính thường xét gồm tính đúng đắn, tính dễ đọc, khả năng kiểm thử, khả năng bảo trì, tính an toàn và hiệu quả tài nguyên.
+**Code quality** is the extent to which code meets technical requirements and helps the development team understand, verify, debug, and modify it safely. Commonly examined attributes include correctness, readability, testability, maintainability, security, and resource efficiency.
 
-**Chất lượng sản phẩm (product quality)** là mức độ **sản phẩm hoàn chỉnh** đáp ứng nhu cầu và kỳ vọng hợp lý của người dùng, khách hàng cùng các bên liên quan trong bối cảnh sử dụng cụ thể. Người dùng thường đánh giá sản phẩm qua khả năng giải quyết công việc, hành vi đúng, tốc độ phản hồi, độ ổn định, mức độ dễ dùng, sự an toàn và hỗ trợ khi xảy ra sự cố.
+**Product quality** is the extent to which the **complete product** meets the needs and reasonable expectations of users, customers, and stakeholders in a specific usage context. Users typically judge a product by task completion, correct behavior, responsiveness, stability, usability, safety, and support when issues happen.
 
-Sự khác biệt nằm ở **đối tượng được đánh giá**:
+The difference lies in **what is being evaluated**:
 
-| Góc nhìn | Chất lượng mã nguồn | Chất lượng sản phẩm |
+| Perspective | Code Quality | Product Quality |
 | --- | --- | --- |
-| Đối tượng | Cách hệ thống được hiện thực và duy trì bằng mã | Kết quả mà toàn bộ sản phẩm mang đến trong sử dụng thực tế |
-| Câu hỏi trung tâm | Người phát triển có thể tin vào, hiểu, kiểm thử và sửa mã an toàn không? | Người dùng có hoàn thành công việc đúng, thuận tiện và tin cậy không? |
-| Bằng chứng điển hình | Review, kiểm thử, phân tích tĩnh, cấu trúc phụ thuộc, tốc độ sửa đổi, lỗi hồi quy | Tỷ lệ hoàn thành tác vụ, lỗi sản xuất, hiệu năng đầu cuối, phản hồi người dùng, yêu cầu hỗ trợ |
-| Phạm vi | Mã nguồn và những tương tác kỹ thuật liên quan | Mã, kiến trúc, hạ tầng, dữ liệu, giao diện, nội dung, quy trình vận hành và giá trị nghiệp vụ |
-| Người quan tâm | Lập trình viên, người kiểm thử, kiến trúc sư, nhóm vận hành | Người dùng, chủ sản phẩm, khách hàng, đội hỗ trợ và cả nhóm kỹ thuật |
+| Subject | How the system is implemented and maintained in code | The outcomes the entire product delivers in real-world use |
+| Central question | Can developers trust, understand, test, and modify the code safely? | Can users complete their tasks accurately, conveniently, and reliably? |
+| Typical evidence | Reviews, tests, static analysis, dependency structure, modification speed, regression defects | Task completion rate, production defects, end-to-end performance, user feedback, support tickets |
+| Scope | Source code and related technical interactions | Code, architecture, infrastructure, data, UI, content, operational processes, and business value |
+| Stakeholders | Developers, testers, architects, operations teams | Users, product owners, customers, support teams, and engineering teams |
 
-Ví dụ, một màn hình đặt hàng có thể được xây dựng bằng các lớp Java đặt tên rõ ràng, có kiểm thử và ít phụ thuộc. Nếu nút thanh toán khó tìm, phí giao hàng hiển thị sai hoặc hệ thống thường xuyên hết hàng mà vẫn cho đặt, người dùng vẫn có lý do đánh giá sản phẩm kém. Ngược lại, một trang đặt hàng hiện tại có thể rất dễ dùng và hiếm gặp lỗi, nhưng bên trong lại chứa logic chồng chéo, khiến mọi lần thay đổi chính sách giá đều tiềm ẩn rủi ro.
+For instance, an order placement screen might be built with clearly named Java classes, good tests, and low coupling. Yet if the checkout button is hard to find, shipping fees display wrongly, or items frequently appear available when out of stock, users still have good reason to rate the product poorly. Conversely, an existing checkout page might currently be easy to use and rarely fail, yet contain tangled logic inside that makes every pricing policy change risky.
 
-## 3. Mã nguồn ảnh hưởng đến sản phẩm bằng cách nào?
+## 3. How Does Source Code Affect the Product?
 
-Ảnh hưởng của mã đến sản phẩm có **hai con đường chính**:
+Code influences the product through **two primary pathways**:
 
-1. **Ảnh hưởng trực tiếp đến hành vi khi chạy:** một nhánh tính tiền sai, xử lý ngoại lệ không phù hợp, chậm phản hồi hoặc kiểm soát quyền không đúng có thể gây lỗi cho người dùng ngay lập tức.
-2. **Ảnh hưởng gián tiếp qua khả năng thay đổi:** mã khó hiểu và khó kiểm thử làm chậm sửa lỗi, tăng khả năng lỗi hồi quy và khiến nhóm ngại điều chỉnh sản phẩm theo nhu cầu mới.
+1. **Direct impact on runtime behavior:** a wrong billing branch, improper exception handling, slow response, or incorrect access control can cause immediate errors for users.
+2. **Indirect impact through changeability:** code that is hard to understand and test slows down bug fixes, increases regression risk, and makes the team hesitant to adapt the product to new needs.
 
-Có thể hình dung quan hệ như sau:
+This relationship can be visualized as follows:
 
 ```mermaid
 flowchart TD
-    A[Chất lượng mã nguồn] --> B[Hành vi khi chạy]
-    A --> C[Khả năng kiểm tra và thay đổi]
-    C --> D[Chất lượng các lần sửa lỗi và phát hành]
+    A[Code Quality] --> B[Runtime Behavior]
+    A --> C[Testability and Changeability]
+    C --> D[Quality of Fixes and Releases]
     D --> B
-    B --> E[Trải nghiệm và độ tin cậy của sản phẩm]
-    F[Yêu cầu nghiệp vụ, UX, dữ liệu, hạ tầng, vận hành] --> E
+    B --> E[Product Experience and Reliability]
+    F[Business Requirements, UX, Data, Infrastructure, Operations] --> E
 ```
 
-Sơ đồ là cách **giải thích cơ chế ảnh hưởng**, không phải công thức bảo đảm: tăng một chỉ số chất lượng mã không tự động làm người dùng hài lòng hơn. Những yếu tố nằm ngoài đoạn mã cụ thể vẫn có thể quyết định trải nghiệm thực tế.
+This diagram explains **mechanisms of influence**, not a guaranteed formula: raising a code quality metric does not automatically make users happier. Factors outside a specific piece of code can still determine the real-world experience.
 
-### Liên hệ các thuộc tính bằng kết quả cụ thể
+### Connecting Attributes to Concrete Outcomes
 
-| Thuộc tính của mã | Cơ chế tác động | Điều người dùng có thể nhận thấy |
+| Code Attribute | Impact Mechanism | What Users Can Notice |
 | --- | --- | --- |
-| **Tính đúng đắn** | Hiện thực đúng quy tắc nghiệp vụ, điều kiện biên và hợp đồng dữ liệu | Đơn hàng, số dư hoặc quyền truy cập được xử lý đúng |
-| **Độ tin cậy và xử lý lỗi** | Kiểm soát ngoại lệ, giới hạn lỗi và duy trì trạng thái hợp lệ | Ít giao dịch hỏng, thông báo lỗi rõ hơn và khả năng khôi phục tốt hơn |
-| **Khả năng kiểm thử** | Phát hiện sai lệch trước khi phát hành và khi sửa quy tắc | Ít lỗi hồi quy lọt đến người dùng hơn khi bộ kiểm thử phù hợp |
-| **Độ rõ ràng và khả năng bảo trì** | Giúp xác định nơi cần sửa và hiểu phạm vi ảnh hưởng | Sửa lỗi, bổ sung tính năng nhanh hơn và ít tạo thêm vấn đề |
-| **Tính an toàn** | Hạn chế lỗ hổng do mã và xử lý dữ liệu/ủy quyền không phù hợp | Giảm nguy cơ lộ dữ liệu hoặc thao tác trái phép |
-| **Hiệu quả tài nguyên** | Tránh công việc thừa, giảm chi phí tính toán ở điểm nghẽn | Thời gian phản hồi và khả năng phục vụ tải có thể tốt hơn |
+| **Correctness** | Accurately implements business rules, boundary conditions, and data contracts | Orders, balances, or access permissions are processed accurately |
+| **Reliability and error handling** | Controls exceptions, contains failures, and maintains valid state | Fewer broken transactions, clearer error messages, better recovery |
+| **Testability** | Catches deviations before release and when rules are modified | Fewer regressions reaching users when test suites are adequate |
+| **Clarity and maintainability** | Helps locate change points and understand impact scope | Faster bug fixes and feature delivery with fewer side effects |
+| **Security** | Reduces code vulnerabilities and improper data/authorization handling | Lower risk of data leaks or unauthorized actions |
+| **Resource efficiency** | Eliminates unnecessary work, reduces computational bottlenecks | Better response times and capacity under load |
 
-Các liên hệ này là **khả năng tác động**, không phải quan hệ một chiều chắc chắn. Chẳng hạn, kiểm thử nhiều chưa chắc phát hiện sai sót nếu test chỉ kiểm tra đúng điều mà lập trình viên đã hiểu nhầm từ yêu cầu.
+These links represent **potential impact**, not guaranteed one-way causality. For instance, having many tests will not catch a defect if those tests verify the exact misunderstanding a developer had about a requirement.
 
-## 4. Ví dụ Java: một ký tự so sánh có thể thành lỗi sản phẩm
+## 4. Java Example: One Comparison Character Can Become a Product Defect
 
-Giả sử cửa hàng quy định phí giao hàng như sau:
+Suppose a store defines its shipping fee policy as follows:
 
-- Đơn có tổng tiền hàng **từ 500.000 VND trở lên** được miễn phí giao hàng.
-- Đơn dưới ngưỡng phải trả **30.000 VND** phí giao hàng.
-- Tổng tiền hàng đầu vào được tính theo VND và không được âm.
+- Orders with a subtotal of **500,000 VND or more** get free shipping.
+- Orders below the threshold pay **30,000 VND** for shipping.
+- Input subtotal is denominated in VND and must not be negative.
 
-Một đoạn mã có thể trông gọn và dễ đọc nhưng lại sai ngay tại ranh giới:
+A snippet can look concise and readable yet be wrong right at the boundary:
 
 ```java
 static long shippingFee(long subtotalVnd) {
-    if (subtotalVnd > 500_000) { // Sai: 500.000 phải được miễn phí.
+    if (subtotalVnd > 500_000) { // Bug: 500,000 must qualify for free shipping.
         return 0;
     }
     return 30_000;
 }
 ```
 
-Người dùng có đơn đúng **500.000 VND** bị thu thừa **30.000 VND**. Đây trước hết là lỗi về **tính đúng đắn của mã**, và biểu hiện ra ngoài là lỗi của **sản phẩm thanh toán**. Việc mã chỉ có vài dòng, đặt tên dễ hiểu hoặc chạy nhanh không bù được hậu quả này.
+A user with an order of exactly **500,000 VND** is overcharged **30,000 VND**. This is first a defect in **code correctness**, manifesting externally as a **checkout product defect**. Having only a few lines, readable names, or fast execution does not compensate for this consequence.
 
-Một phiên bản diễn đạt rõ chính sách và xử lý đầu vào bị cấm là:
+A version that expresses the policy clearly and rejects prohibited input is:
 
 ```java
 public final class ShippingFeePolicy {
@@ -107,11 +107,11 @@ public final class ShippingFeePolicy {
 }
 ```
 
-**Tại sao mã này hữu ích cho chất lượng sản phẩm?** Quy tắc miễn phí được đặt tên; điều kiện tại ngưỡng phản ánh đúng câu “từ ... trở lên”; giá trị âm bị từ chối rõ ràng; hàm không phụ thuộc vào mạng hay cơ sở dữ liệu nên dễ kiểm tra bằng đầu vào xác định.
+**Why does this code benefit product quality?** The free-shipping rule is named; the threshold condition matches "...or more"; negative values are explicitly rejected; the function does not depend on network or database, making it easy to verify with deterministic inputs.
 
-Tuy nhiên, việc sửa mã chỉ có ý nghĩa khi chính sách thực sự là **`>= 500_000`** và đầu vào âm được coi là lỗi. Nếu yêu cầu nghiệp vụ khác, mã phải tuân theo yêu cầu đã được xác nhận. Đặt tên hằng số và tách lớp không bảo đảm rằng quy tắc đã được hiểu đúng.
+However, fixing the code only makes sense if the actual policy is **`>= 500_000`** and negative input is treated as an error. If business requirements differ, the code must follow the confirmed requirement. Naming constants and extracting a class do not guarantee that the rule itself was understood correctly.
 
-### Kiểm thử ranh giới với JUnit 5
+### Boundary Testing with JUnit 5
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -135,100 +135,100 @@ class ShippingFeePolicyTest {
 }
 ```
 
-Những kiểm thử trên giúp bảo vệ quy tắc trước lỗi hồi quy. Chúng không chứng minh toàn bộ luồng thanh toán đã đúng: tổng tiền hàng có thể bị tính sai ở bước trước, giao diện có thể hiển thị khác kết quả backend, hoặc phương thức thanh toán có thể thu sai tiền. Do đó cần thêm kiểm thử tích hợp, kiểm thử đầu cuối hoặc đối soát giao dịch tùy mức độ rủi ro.
+These tests help guard the rule against regressions. They do not prove the entire checkout flow is right: the subtotal might be miscalculated in a previous step, the UI might display something different from the backend result, or the payment gateway might charge the wrong amount. Therefore, integration tests, end-to-end tests, or transaction reconciliation are needed depending on risk.
 
-### Khi sản phẩm thay đổi yêu cầu
+### When Product Requirements Change
 
-Giả sử sau này cửa hàng hỗ trợ mức phí riêng cho khách hàng thành viên. Một hàm có trách nhiệm rõ và các kiểm thử bảo vệ quy tắc cũ giúp nhóm nhận ra cần thay đổi đầu vào, logic nào và những trường hợp nào phải xác nhận lại. Trái lại, nếu điều kiện `500_000` bị sao chép trong nhiều service, controller và giao diện, việc cập nhật có nguy cơ bỏ sót, tạo ra các kết quả không thống nhất.
+Suppose later the store adds custom shipping tiers for loyalty members. A function with a clear responsibility and tests protecting the old rule help the team identify which inputs, logic, and cases must be updated and re-verified. By contrast, if the `500_000` condition were duplicated across multiple services, controllers, and UI templates, updates would risk missing places and producing inconsistent outcomes.
 
-Đây là tác động **gián tiếp** của chất lượng mã đến sản phẩm: mã dễ thay đổi giúp nhóm triển khai nhu cầu mới an toàn hơn, dù bản thân người dùng không nhìn thấy cấu trúc lớp Java.
+This is the **indirect impact** of code quality on the product: easily changeable code helps the team deliver new needs more safely, even though users never see the Java class structure.
 
-## 5. Những trường hợp không thể đồng nhất hai loại chất lượng
+## 5. Cases Where the Two Types of Quality Cannot Be Equated
 
-### Trường hợp A: mã dễ bảo trì nhưng sản phẩm chưa hữu ích
+### Case A: maintainable code, yet the product is not useful
 
-Một ứng dụng đặt lịch có kiến trúc rõ, kiểm thử tốt và thời gian phản hồi thấp. Tuy nhiên, sản phẩm thiếu chức năng hủy lịch mà người dùng cần mỗi ngày. Mã có thể được đánh giá tốt ở nhiều thuộc tính kỹ thuật, nhưng **sự phù hợp với nhu cầu người dùng** vẫn thấp. Vấn đề phải được giải quyết từ lựa chọn sản phẩm và yêu cầu, không chỉ bằng refactor.
+A scheduling app has a clean architecture, solid tests, and low latency. However, the product lacks a booking cancellation feature that users need every day. The code may score well on many technical attributes, yet **fitness for user need** remains low. The issue must be solved through product decisions and requirements, not just refactoring.
 
-### Trường hợp B: sản phẩm đang tốt, mã tiềm ẩn nợ kỹ thuật
+### Case B: product works well now, yet code hides technical debt
 
-Một trang thương mại điện tử có tỷ lệ thanh toán thành công cao. Nhưng quy tắc giảm giá được sao chép ở năm vị trí và không có kiểm thử ranh giới. Người dùng hiện tại có thể chưa thấy vấn đề; rủi ro xuất hiện khi chiến dịch khuyến mãi thay đổi. Chất lượng sản phẩm **ở thời điểm hiện tại** không xóa đi chi phí và rủi ro cho các lần phát hành tiếp theo.
+An e-commerce site has a high checkout success rate. Yet discount rules are copied across five places with no boundary tests. Current users may not notice any issue; risk surfaces when a promotional campaign changes. Product quality **at the current moment** does not erase the cost and risk for upcoming releases.
 
-### Trường hợp C: mã tốt nhưng sản phẩm vẫn gặp sự cố
+### Case C: good code, yet the product still suffers outages
 
-Một service xử lý đúng và có kiểm thử, song hệ thống hết dung lượng lưu trữ hoặc nhà cung cấp thanh toán ngừng hoạt động. Người dùng vẫn không hoàn thành được giao dịch. Chất lượng sản phẩm phụ thuộc cả kiến trúc tổng thể, năng lực hạ tầng, quy trình vận hành và việc xử lý sự cố; không thể quy mọi lỗi sản phẩm cho một đoạn mã.
+A service processes logic correctly and is well-tested, but the system runs out of disk space or a payment provider goes down. Users still fail to complete transactions. Product quality also depends on overall architecture, infrastructure capacity, operational processes, and incident response; not every product failure can be blamed on a piece of code.
 
-### Trường hợp D: tối ưu mã làm giảm trải nghiệm
+### Case D: code optimization degrades user experience
 
-Nhóm thêm cache để tăng tốc hiển thị giá. Thời gian phản hồi giảm, nhưng giá trong cache không được làm mới khi khuyến mãi thay đổi. Người dùng thấy giá cũ và có thể bị tính tiền khác khi thanh toán. Ở đây **cải thiện hiệu năng cục bộ** lại tạo vấn đề về tính đúng đắn và độ tin cậy của sản phẩm. Cần làm rõ quy tắc nhất quán dữ liệu và đo cả kết quả nghiệp vụ trước khi chấp nhận tối ưu hóa.
+A team adds a cache to speed up price display. Response time drops, but cached prices are not invalidated when promotions change. Users see stale prices and may be charged a different amount at checkout. Here, a **local performance improvement** creates correctness and reliability issues for the product. Data consistency rules must be clarified and business outcomes measured before accepting an optimization.
 
-## 6. Chất lượng mã tạo giá trị theo thời gian
+## 6. Code Quality Creates Value Over Time
 
-Trong một phiên bản sản phẩm, người dùng thường chú ý chức năng hoạt động ra sao. Qua nhiều phiên bản, **khả năng sửa đổi an toàn** cũng trở thành yếu tố quyết định. Một chính sách kinh doanh có thể đổi liên tục, hệ điều hành và thư viện có thể được nâng cấp, hay một lỗ hổng cần được xử lý khẩn cấp.
+Within a single product version, users mainly notice how features work right now. Across multiple versions, **the ability to modify safely** also becomes decisive. Business policies may shift constantly, operating systems and libraries may need upgrades, or a vulnerability may require an urgent patch.
 
-Mã dễ hiểu và có thể kiểm chứng giúp quá trình thay đổi diễn ra với ít rủi ro hơn:
+Understandable and verifiable code reduces risk during change:
 
-| Giai đoạn | Vấn đề khi mã khó thay đổi | Lợi ích khi chất lượng mã phù hợp |
+| Stage | Problem When Code Is Hard to Change | Benefit When Code Quality Is Adequate |
 | --- | --- | --- |
-| Phân tích yêu cầu mới | Khó xác định quy tắc hiện có nằm ở đâu | Dễ tìm nơi xử lý và hiểu hành vi liên quan |
-| Triển khai | Phụ thuộc chằng chịt; sửa một nơi ảnh hưởng nhiều nơi | Ranh giới trách nhiệm và hợp đồng rõ hơn |
-| Xác minh | Thiếu điểm kiểm thử, phải kiểm tra thủ công nhiều | Có kiểm thử hồi quy và dữ liệu kiểm thử có ý nghĩa |
-| Phát hành | Lỗi khó dự báo, khó quay lui hoặc khoanh vùng | Có cơ sở đánh giá rủi ro và quan sát sự cố |
-| Bảo trì lâu dài | Chi phí hiểu và sửa mã tăng sau nhiều lần vá | Có thể bổ sung chức năng mà vẫn kiểm soát độ phức tạp |
+| Analyzing new requirements | Hard to locate where existing rules live | Easier to find handling points and understand related behavior |
+| Implementation | Tangled dependencies; editing one place breaks others | Clearer responsibility boundaries and contracts |
+| Verification | Missing test seams, heavy reliance on manual checks | Meaningful regression tests and test data |
+| Release | Unpredictable failures, hard to roll back or isolate | Better basis for risk assessment and incident observability |
+| Long-term maintenance | Cost to understand and edit rises after repeated patches | Features can be added while keeping complexity under control |
 
-Tuy vậy, không nên suy ra rằng càng nhiều lớp, nhiều mẫu thiết kế hoặc càng nhiều kiểm thử thì chất lượng sản phẩm càng tốt. Trừu tượng không cần thiết cũng khiến nhóm mất thời gian hiểu và sửa. Mục tiêu là **mức độ cấu trúc đủ phục vụ những yêu cầu có thật và rủi ro cần kiểm soát**.
+Still, one should not conclude that more classes, more design patterns, or more tests always yield higher product quality. Unnecessary abstraction also costs the team time to understand and modify. The goal is **enough structure to serve real requirements and the risks that need control**.
 
-## 7. Đánh giá mối liên hệ bằng bằng chứng
+## 7. Evaluating the Relationship with Evidence
 
-Một nhóm phát triển cần nhìn đồng thời các chỉ báo kỹ thuật và sản phẩm. Mỗi chỉ báo chỉ phản ánh một phần vấn đề:
+A development team needs to look at technical and product indicators together. Each indicator reflects only part of the picture:
 
-| Nhóm bằng chứng | Ví dụ | Giới hạn |
+| Evidence Group | Examples | Limitations |
 | --- | --- | --- |
-| Mã nguồn và kiểm thử | Review, độ phức tạp, cảnh báo phân tích tĩnh, kiểm thử trường hợp biên, kiểm thử hồi quy | Chỉ số đẹp không chứng minh đúng nhu cầu nghiệp vụ hay trải nghiệm đầu cuối |
-| Khả năng thay đổi | Thời gian sửa lỗi, thời gian từ thay đổi đến phát hành, tần suất lỗi hồi quy | Bị ảnh hưởng bởi quy mô công việc, quy trình và chất lượng yêu cầu |
-| Chạy trong môi trường thật | Tỷ lệ lỗi, độ trễ p95/p99, khả năng phục hồi, sự cố bảo mật | Cần phân biệt lỗi mã với vấn đề hạ tầng, dữ liệu hoặc bên thứ ba |
-| Kết quả người dùng | Tỷ lệ hoàn thành tác vụ, tỷ lệ giao dịch thành công, số yêu cầu hỗ trợ, phản hồi về dễ dùng | Còn phụ thuộc giá, thiết kế trải nghiệm, nhu cầu thị trường và nhiều yếu tố khác |
+| Source code and tests | Reviews, complexity, static analysis warnings, boundary tests, regression tests | Good metrics do not prove business fit or end-to-end experience |
+| Changeability | Bug-fix lead time, time from change to release, regression rate | Influenced by task size, processes, and requirement clarity |
+| Production runtime | Error rate, p95/p99 latency, recoverability, security incidents | Must distinguish code bugs from infrastructure, data, or third-party issues |
+| User outcomes | Task completion rate, checkout success rate, support tickets, usability feedback | Also depends on pricing, UX design, market demand, and other factors |
 
-Ví dụ, sau khi nhóm làm rõ một chính sách phí, bổ sung kiểm thử ranh giới và triển khai bản sửa lỗi, có thể theo dõi hai phía:
+For example, after a team clarifies a fee policy, adds boundary tests, and deploys a fix, both sides can be tracked:
 
-1. **Phía kỹ thuật:** kiểm thử bắt được sai lệch ở ngưỡng, không xuất hiện lỗi hồi quy liên quan và mã có thể được chỉnh sửa trong phạm vi dự kiến.
-2. **Phía sản phẩm:** giảm số giao dịch tính sai phí, giảm khiếu nại liên quan hoặc tăng tỷ lệ thanh toán hoàn tất trong nhóm khách hàng bị ảnh hưởng.
+1. **Technical side:** tests catch threshold discrepancies, no related regressions appear, and the code can be adjusted within the expected scope.
+2. **Product side:** fewer fee miscalculation transactions, fewer related complaints, or higher checkout completion rate among affected customers.
 
-Nếu chỉ thấy số khiếu nại giảm, chưa đủ kết luận **duy nhất** việc cải thiện mã đã gây ra thay đổi; có thể đồng thời có điều chỉnh giao diện hoặc chính sách. Để đánh giá tác động, cần xác định mốc trước/sau, nhóm người dùng bị ảnh hưởng, thay đổi đi kèm và khả năng ghi nhận sự cố. Còn nếu chỉ thấy kiểm thử mới chuyển xanh, ta mới biết hành vi đã qua những phép kiểm tra đó, chưa biết toàn bộ sản phẩm có được cải thiện trong thực tế hay không.
+Seeing complaints drop alone is not enough to conclude that the code change **alone** caused the improvement; UI or policy adjustments might have happened at the same time. To assess impact, establish before/after baselines, affected user cohorts, concurrent changes, and incident logging. Conversely, seeing new tests turn green only tells you behavior passed those specific checks, not whether the overall product improved in practice.
 
-### Chọn ưu tiên phù hợp với rủi ro
+### Prioritizing According to Risk
 
-Không phải mọi vấn đề về mã có mức ưu tiên như nhau. Có thể dùng ba câu hỏi trước khi quyết định sửa ngay, đưa vào kế hoạch hay tiếp tục theo dõi:
+Not all code issues carry equal priority. Three questions help decide whether to fix now, schedule later, or keep monitoring:
 
-1. **Tác động:** Vấn đề có thể dẫn tới sai tiền, mất dữ liệu, lộ thông tin, gián đoạn giao dịch hay chỉ là bất tiện khi đọc mã?
-2. **Khả năng xảy ra và phạm vi ảnh hưởng:** Đường chạy này có được dùng thường xuyên không, có nhiều người phụ thuộc vào nó không, và sự cố có dễ lan rộng không?
-3. **Chi phí và rủi ro khi sửa:** Có kiểm thử hỗ trợ không, thay đổi có làm ảnh hưởng hành vi khác không và có thể triển khai, quan sát, quay lui an toàn không?
+1. **Impact:** Could the issue lead to wrong charges, data loss, information leaks, transaction outages, or is it merely a reading inconvenience?
+2. **Likelihood and blast radius:** Is this code path used frequently, do many dependents rely on it, and can failures spread easily?
+3. **Fix cost and risk:** Are tests available to support the change, might it affect other behavior, and can it be deployed, observed, and rolled back safely?
 
-Những lỗi có thể gây hậu quả lớn cho khách hàng thường cần ưu tiên cao hơn một vấn đề trình bày mã thuần túy. Tuy nhiên, một đoạn mã khó hiểu nằm ở chức năng được sửa mỗi tuần vẫn có thể là nguồn rủi ro lâu dài, đáng cải thiện trong phạm vi phù hợp.
+Defects with severe consequences for customers usually take higher priority than pure formatting or naming issues. Still, hard-to-read code inside a feature modified every week can be a long-term risk source worth improving within an appropriate scope.
 
-## 8. Quy trình kết nối cải thiện mã với giá trị sản phẩm
+## 8. Process for Connecting Code Improvements to Product Value
 
-Khi đề xuất refactor hoặc khắc phục vấn đề kỹ thuật, hãy kết nối quyết định với kết quả mong muốn:
+When proposing a refactor or technical fix, connect the decision to desired outcomes:
 
-1. **Xác định hành vi hoặc rủi ro:** Nêu rõ lỗi hoặc khó khăn nào đang ảnh hưởng đến người dùng, phát hành hay vận hành. Ví dụ: chính sách phí giao hàng liên tục sai ở điều kiện biên.
-2. **Tìm nguyên nhân tại đúng lớp:** Phân biệt yêu cầu nghiệp vụ chưa rõ, cài đặt sai, thiếu kiểm thử, dữ liệu sai hoặc sự cố hạ tầng. Một vấn đề sản phẩm có thể có nhiều nguyên nhân.
-3. **Chọn thay đổi nhỏ, kiểm chứng được:** Bổ sung hợp đồng, làm rõ quy tắc, tách trách nhiệm hoặc tối ưu một điểm nghẽn đã được đo. Tránh mở rộng sửa đổi quá phạm vi cần thiết.
-4. **Bảo vệ hành vi:** Kiểm thử các trường hợp quan trọng và kiểm tra tác động tích hợp, đặc biệt với chức năng có rủi ro cao.
-5. **Đo kết quả thực tế:** Theo dõi cả chỉ báo kỹ thuật và sản phẩm liên quan sau phát hành. Nếu kết quả chưa đạt, điều tra nguyên nhân tiếp theo thay vì mặc định thay đổi mã đã đủ.
+1. **Identify the behavior or risk:** State clearly which defect or friction is affecting users, releases, or operations. Example: the shipping fee policy repeatedly fails at boundary conditions.
+2. **Locate the root cause at the right layer:** Distinguish unclear business requirements, faulty implementation, missing tests, bad data, or infrastructure issues. One product problem can have multiple causes.
+3. **Pick a small, verifiable change:** Add contracts, clarify rules, separate responsibilities, or optimize a measured bottleneck. Avoid expanding edits beyond necessary scope.
+4. **Protect behavior:** Test key cases and check integration impact, especially for high-risk features.
+5. **Measure real outcomes:** Monitor both related technical and product indicators after release. If targets are missed, investigate further instead of assuming the code change was enough.
 
-Quy trình này giúp trả lời được câu hỏi: **“Thay đổi mã này làm sản phẩm đáng tin cậy hơn hoặc dễ phát triển hơn bằng cơ chế nào, và chúng ta sẽ biết điều đó qua bằng chứng gì?”**
+This workflow answers the question: **"Through what mechanism does this code change make the product more reliable or easier to evolve, and what evidence will tell us?"**
 
-## 9. Tự kiểm tra kiến thức
+## 9. Self-Check
 
-**Câu 1.** Một hệ thống có cấu trúc lớp rõ ràng, kiểm thử tự động đầy đủ theo đặc tả, nhưng người dùng không tìm được chức năng họ cần. Vấn đề thuộc chất lượng nào?
+**Question 1.** A system has a clean class structure and comprehensive automated tests against specifications, yet users cannot find the feature they need. Which type of quality is lacking?
 
-**Câu 2.** Một sản phẩm đang hoạt động ổn định, nhưng mỗi lần thay chính sách khuyến mãi lại phải sửa logic tương tự ở nhiều chỗ. Điều này có ý nghĩa gì đối với chất lượng sản phẩm về lâu dài?
+**Question 2.** A product runs stably today, yet every promotion policy update requires editing similar logic in multiple places. What does this imply for long-term product quality?
 
-**Câu 3.** Vì sao phép kiểm thử `shippingFee(500_000)` có thể mang lại giá trị sản phẩm lớn hơn việc chỉ đổi tên biến cho dễ đọc trong tình huống trên?
+**Question 3.** Why might testing `shippingFee(500_000)` bring greater product value than merely renaming variables for readability in the scenario above?
 
-**Câu 4.** Sau khi thay một phép tra cứu tuyến tính bằng cache, p95 độ trễ giảm nhưng số khiếu nại về giá sai tăng. Có nên giữ nguyên tối ưu hóa chỉ vì hệ thống nhanh hơn không?
+**Question 4.** After replacing a linear lookup with a cache, p95 latency drops while complaints about wrong prices rise. Should you keep the optimization simply because the system is faster?
 
-**Gợi ý trả lời:** (1) Sản phẩm chưa đáp ứng nhu cầu hoặc khả năng sử dụng; mã rõ ràng chưa giải quyết được vấn đề lựa chọn chức năng hay UX. (2) Mã khó thay đổi gây nguy cơ lỗi hồi quy, chậm phát hành và giảm chất lượng trong các phiên bản tiếp theo. (3) Kiểm thử bảo vệ điều kiện biên có thể gây thu phí sai thực tế; đổi tên hỗ trợ đọc hiểu nhưng không tự chứng minh đúng quy tắc. (4) Cần ưu tiên điều tra tính đúng đắn và nhất quán giá, cân nhắc tác động đến người dùng, rồi mới quyết định có giữ hoặc điều chỉnh tối ưu hóa.
+**Suggested answers:** (1) The product fails to meet user needs or usability; clean code does not solve feature selection or UX problems. (2) Hard-to-change code creates regression risks, slows releases, and degrades quality in future versions. (3) Boundary tests guard against real-world overcharging; renaming aids comprehension but does not prove rule correctness. (4) Prioritize investigating price correctness and consistency, weigh user impact, and only then decide whether to keep or adjust the optimization.
 
-## 10. Ghi nhớ
+## 10. Key Takeaways
 
-**Chất lượng mã nguồn là một nền tảng quan trọng của chất lượng sản phẩm, nhưng không phải toàn bộ chất lượng sản phẩm.** Mã đúng và đáng tin giúp bảo vệ hành vi hiện tại; mã dễ hiểu, dễ kiểm thử và dễ thay đổi giúp bảo vệ những lần phát hành tiếp theo. Sản phẩm còn phụ thuộc vào việc hiểu đúng nhu cầu, thiết kế trải nghiệm, dữ liệu, hạ tầng và vận hành. Muốn kết luận một cải thiện kỹ thuật có giá trị, hãy liên hệ nó với **rủi ro được giảm, hành vi được bảo vệ và kết quả người dùng có thể kiểm chứng**.
+**Code quality is a vital foundation of product quality, though not the entirety of product quality.** Correct and reliable code protects current behavior; understandable, testable, and changeable code protects future releases. A product also depends on understanding user needs, experience design, data, infrastructure, and operations. To judge whether a technical improvement is valuable, link it to **reduced risk, protected behavior, and verifiable user outcomes**.

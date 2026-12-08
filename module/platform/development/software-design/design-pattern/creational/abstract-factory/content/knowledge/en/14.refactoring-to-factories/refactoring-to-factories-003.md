@@ -1,37 +1,37 @@
-# Trích xuất product interface từ các lớp cụ thể đang được sử dụng
+# Extracting Product Interfaces from Concrete Classes Currently in Use
 
-## 1. Bối cảnh và mục tiêu tái cấu trúc
+## 1. Context and Refactoring Goal
 
-Trong một ứng dụng Java đang phát triển, mã giao diện đôi khi tạo và sử dụng trực tiếp các lớp cụ thể như `LightButton` và `LightCheckbox`. Cách làm này có thể đủ đơn giản ở giai đoạn đầu. Vấn đề xuất hiện khi ứng dụng cần hỗ trợ thêm giao diện **Dark**: mỗi màn hình lại phải biết tên các lớp mới và tự lựa chọn chúng.
+In a growing Java application, UI code sometimes directly instantiates and uses concrete classes such as `LightButton` and `LightCheckbox`. This approach can be simple enough in the early stages. The problem arises when the application needs to support an additional **Dark** theme: every screen has to know the names of the new classes and select them on its own.
 
-Để tiến tới **Abstract Factory** — mẫu thiết kế khởi tạo giúp tạo **các họ sản phẩm liên quan** qua một hợp đồng chung — cần xác định trước các **product interface** (*Abstract Product*). Chúng mô tả **những hành vi client thật sự cần**, không gắn với cách triển khai của một biến thể.
+To move toward **Abstract Factory** — a creational design pattern that produces **families of related products** through a shared contract — you first need to define the **product interfaces** (*Abstract Products*). They describe **the behaviors the client actually needs**, decoupled from any single variant's implementation details.
 
-Bài học này tập trung vào một bước **tái cấu trúc** cụ thể:
+This lesson focuses on one specific **refactoring** step:
 
-> Từ những lớp sản phẩm đã được ứng dụng sử dụng trực tiếp, trích xuất các interface sản phẩm phù hợp rồi chuyển client sang phụ thuộc vào các interface đó.
+> From product classes already used directly by the application, extract appropriate product interfaces and switch the client to depend on those interfaces.
 
-Mục tiêu là giữ nguyên hành vi đang hoạt động trong khi mở ra khả năng thay thế lớp cụ thể bằng các biến thể khác. Việc xây dựng một `GUIFactory` có thể diễn ra **sau** khi ranh giới product interface đã rõ ràng.
+The goal is to preserve existing working behavior while opening up the ability to substitute concrete classes with other variants. Building a `GUIFactory` can happen **after** product interface boundaries are clear.
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-- Nhận diện chỗ client phụ thuộc vào lớp sản phẩm cụ thể.
-- Chọn phương thức đưa vào interface từ nhu cầu sử dụng thực tế.
-- Cho lớp cũ `implements` interface mới mà vẫn giữ hành vi.
-- Chuyển trường, tham số, kiểu trả về của client sang interface một cách có kiểm soát.
-- Đưa việc khởi tạo lớp cụ thể ra khỏi client để chuẩn bị cho Abstract Factory.
-- Nhận biết nguy cơ khi trích interface quá lớn, đổi hợp đồng hoặc ép kiểu ngược về lớp cụ thể.
+- Identify where clients depend on concrete product classes.
+- Select methods for an interface based on actual usage needs.
+- Have existing classes `implements` the new interface while preserving behavior.
+- Transition client fields, parameters, and return types to interfaces in a controlled manner.
+- Move concrete class instantiation out of clients in preparation for Abstract Factory.
+- Recognize risks from extracting oversized interfaces, changing contracts, or downcasting back to concrete classes.
 
-## 2. Hiện trạng: client phụ thuộc trực tiếp vào product cụ thể
+## 2. Current State: Client Directly Depends on Concrete Products
 
-Giả sử có một màn hình cài đặt, đang chạy với hai thành phần giao diện Light:
+Suppose there is a settings screen currently running with two Light UI components:
 
-- `LightButton`: nút **Lưu**.
-- `LightCheckbox`: lựa chọn **Bật thông báo**.
+- `LightButton`: the **Save** button.
+- `LightCheckbox`: the **Enable notifications** option.
 
-Mã hiện tại có thể được tổ chức như sau:
+The current code might be structured as follows:
 
 ~~~java
-// Minh họa hiện trạng: các class đã có trong dự án.
+// Current state illustration: existing classes in the project.
 class LightButton {
     private String text = "";
 
@@ -43,9 +43,9 @@ class LightButton {
         System.out.println("[Light] Button: " + text);
     }
 
-    // Phương thức dành riêng cho hiệu ứng Light.
+    // Method specific to Light visual effects.
     public void setLightShadow(int depth) {
-        // Cấu hình hiệu ứng hiển thị.
+        // Configure visual effect.
     }
 }
 
@@ -70,26 +70,26 @@ class SettingsScreen {
     private final LightCheckbox notifications = new LightCheckbox();
 
     void show() {
-        saveButton.setText("Lưu");
+        saveButton.setText("Save");
         notifications.setChecked(true);
 
         saveButton.render();
         notifications.render();
         System.out.println(
-            "Thông báo được bật: " + notifications.isChecked()
+            "Notifications enabled: " + notifications.isChecked()
         );
     }
 }
 ~~~
 
-Ở đây, `SettingsScreen` gắn chặt với hai lớp cụ thể theo **hai cách**:
+Here, `SettingsScreen` is tightly coupled to the two concrete classes in **two ways**:
 
-1. Các trường có kiểu `LightButton` và `LightCheckbox`.
-2. Chính màn hình gọi `new LightButton()` và `new LightCheckbox()` để tạo đối tượng.
+1. Fields are typed as `LightButton` and `LightCheckbox`.
+2. The screen itself calls `new LightButton()` and `new LightCheckbox()` to create objects.
 
-Nếu muốn đổi sang giao diện Dark, màn hình phải sửa cả kiểu và cách tạo sản phẩm, hoặc chứa điều kiện chọn lớp. Khi nhiều màn hình làm giống vậy, quy tắc chọn biến thể bị lặp lại.
+To switch to the Dark theme, the screen must change both types and product creation, or contain class selection conditions. When multiple screens do the same thing, variant selection rules get duplicated.
 
-Sơ đồ phụ thuộc ban đầu:
+Initial dependency diagram:
 
 ~~~mermaid
 flowchart LR
@@ -97,65 +97,65 @@ flowchart LR
     Screen --> LC["LightCheckbox"]
 ~~~
 
-Bản chất vấn đề **không phải** toán tử `new` luôn xấu. Vấn đề là **một client vốn chỉ cần thao tác chung của Button và Checkbox lại bị buộc phải biết chính xác lớp Light**. Đây là điểm nên trích xuất interface.
+The root of the issue is **not** that the `new` operator is always bad. The problem is that **a client that only needs generic Button and Checkbox operations is forced to know the exact Light classes**. This is where interfaces should be extracted.
 
-## 3. Bước 1: khảo sát hành vi client đang thực sự dùng
+## 3. Step 1: Survey the Behavior the Client Actually Uses
 
-Trước khi tạo interface, hãy lập danh sách những thao tác mà client cần. Có thể tìm các chỗ sử dụng lớp cụ thể trong trường dữ liệu, tham số, kiểu trả về, chỗ gọi constructor, chỗ dùng `instanceof` hoặc ép kiểu và các lời gọi phương thức.
+Before creating interfaces, list the operations the client needs. You can search for usages of concrete classes in fields, parameters, return types, constructor calls, `instanceof` checks or casts, and method calls.
 
-Với ví dụ, `SettingsScreen` đang sử dụng:
+In the example, `SettingsScreen` uses:
 
-| Lớp cụ thể | Thao tác client cần | Đưa vào product interface? | Lý do |
+| Concrete class | Operation client needs | Include in product interface? | Reason |
 | --- | --- | --- | --- |
-| `LightButton` | `setText(String)` | **Có** | Mọi biến thể Button đều cần đặt nhãn |
-| `LightButton` | `render()` | **Có** trong ví dụ | Client yêu cầu hiển thị nút mà không quan tâm cách vẽ |
-| `LightButton` | `setLightShadow(int)` | **Không** | Chỉ mang ý nghĩa với cách hiển thị Light |
-| `LightCheckbox` | `setChecked(boolean)` | **Có** | Mọi biến thể Checkbox đều biểu diễn trạng thái chọn |
-| `LightCheckbox` | `isChecked()` | **Có** | Client cần đọc lựa chọn hiện tại |
-| `LightCheckbox` | `render()` | **Có** trong ví dụ | Hành vi hiển thị chung của loại Checkbox |
-| Cả hai | Constructor, trường `text`/`checked` | **Không** | Chi tiết tạo và lưu trạng thái thuộc lớp triển khai |
+| `LightButton` | `setText(String)` | **Yes** | Every Button variant needs a label set |
+| `LightButton` | `render()` | **Yes** in example | Client asks to display the button without caring how it is drawn |
+| `LightButton` | `setLightShadow(int)` | **No** | Only meaningful for Light rendering |
+| `LightCheckbox` | `setChecked(boolean)` | **Yes** | Every Checkbox variant represents a checked state |
+| `LightCheckbox` | `isChecked()` | **Yes** | Client needs to read the current selection |
+| `LightCheckbox` | `render()` | **Yes** in example | Common display behavior of the Checkbox type |
+| Both | Constructors, `text`/`checked` fields | **No** | Creation and state storage details belong to implementation classes |
 
-**Quy tắc trích xuất:** bắt đầu từ **nhu cầu của client**, không sao chép toàn bộ phương thức public của lớp cụ thể. Nếu client không cần thao tác `setLightShadow()`, hoặc thao tác đó không có ý nghĩa với Dark Button, không nên đưa nó vào hợp đồng chung.
+**Extraction rule:** start from **client needs**, do not copy all public methods of concrete classes. If the client does not need `setLightShadow()`, or that operation has no meaning for a Dark Button, do not put it in the shared contract.
 
-### 3.1. Xác định «loại sản phẩm» trước khi trích interface
+### 3.1. Identify "Product Types" Before Extracting Interfaces
 
-Hai loại sản phẩm trong bài này có trách nhiệm khác nhau:
+The two product types in this lesson have different responsibilities:
 
-- **Button** biểu diễn một hành động, có nội dung để hiển thị.
-- **Checkbox** biểu diễn một lựa chọn nhị phân, có trạng thái để đặt và đọc.
+- **Button** represents an action and has text to display.
+- **Checkbox** represents a binary choice and has a state to set and read.
 
-Vì thế cần hai interface độc lập: `Button` và `Checkbox`. Không nên vì cả hai đều có `render()` mà ép chúng thành một interface duy nhất chỉ gồm `render()`: client sẽ mất khả năng gọi `setText()` hoặc `isChecked()` theo kiểu an toàn.
+Therefore, two independent interfaces are needed: `Button` and `Checkbox`. Do not force them into a single interface containing only `render()` just because both have `render()`: the client would lose the ability to call `setText()` or `isChecked()` in a type-safe way.
 
-Tương tự, không nên tạo một interface khổng lồ có đủ các phương thức của cả hai loại. Một `Button` thông thường không cần triển khai `isChecked()`, và interface như vậy dễ vi phạm **Interface Segregation Principle**.
+Similarly, do not create one giant interface containing all methods of both types. A regular `Button` does not need to implement `isChecked()`, and such an interface easily violates the **Interface Segregation Principle**.
 
-### 3.2. Xác định hợp đồng, không chỉ chữ ký
+### 3.2. Define Contracts, Not Just Signatures
 
-Một phương thức trong interface phải có **ý nghĩa nhất quán** giữa các lớp triển khai.
+A method in an interface must have **consistent semantics** across implementing classes.
 
-| Phương thức | Ngữ nghĩa cần thống nhất |
+| Method | Semantics to keep consistent |
 | --- | --- |
-| `Button.setText(String)` | Cập nhật nhãn sẽ được sử dụng khi hiển thị nút |
-| `Button.render()` | Hiển thị nút theo dữ liệu hiện tại của nó |
-| `Checkbox.setChecked(boolean)` | Đặt trạng thái lựa chọn thành giá trị truyền vào |
-| `Checkbox.isChecked()` | Trả về trạng thái hiện tại; bản thân việc đọc không đổi trạng thái |
-| `Checkbox.render()` | Hiển thị checkbox theo trạng thái hiện tại |
+| `Button.setText(String)` | Updates the label to be used when rendering the button |
+| `Button.render()` | Renders the button according to its current data |
+| `Checkbox.setChecked(boolean)` | Sets the selection state to the supplied value |
+| `Checkbox.isChecked()` | Returns the current state; reading itself does not mutate state |
+| `Checkbox.render()` | Renders the checkbox according to its current state |
 
-Ví dụ, nếu `setChecked(true)` đã thực thi thành công và không có thao tác khác xen vào, `isChecked()` cần trả về `true`. Nếu biến thể Dark trả về ngược giá trị chỉ để phục vụ cách vẽ, nó đã vi phạm hợp đồng logic mà client dựa vào.
+For example, if `setChecked(true)` completes successfully with no intervening operation, `isChecked()` must return `true`. If the Dark variant returns the inverted value just to suit how it draws, it breaks the logical contract the client relies on.
 
-Trong hệ thống thật, còn cần xác định chính sách xử lý `null`, ngoại lệ, luồng UI và sự kiện. **Tái cấu trúc nên giữ nguyên những quy ước đang được client trông đợi**, hoặc chỉ thay đổi chúng trong một công việc riêng có kiểm thử phù hợp.
+In a real system, you also need to establish policies for `null`, exceptions, UI threading, and events. **Refactoring should preserve the conventions expected by clients**, or change them only in a separate task with appropriate tests.
 
-## 4. Bước 2: trích xuất Abstract Product từ các lớp cũ
+## 4. Step 2: Extract Abstract Products from Existing Classes
 
-Sau khi đã biết client cần gì, khai báo hai interface:
+Once you know what the client needs, declare the two interfaces:
 
 ~~~java
-// Product interface cho loại sản phẩm Button.
+// Product interface for the Button product type.
 interface Button {
     void setText(String text);
     void render();
 }
 
-// Product interface cho loại sản phẩm Checkbox.
+// Product interface for the Checkbox product type.
 interface Checkbox {
     void setChecked(boolean checked);
     boolean isChecked();
@@ -163,41 +163,41 @@ interface Checkbox {
 }
 ~~~
 
-Chỉ những khả năng chung, hữu ích với client mới có mặt trong hợp đồng. Các chi tiết như màu Light, bóng đổ hoặc thư viện vẽ cụ thể tiếp tục nằm trong lớp triển khai.
+Only capabilities that are shared and useful to the client appear in the contract. Details such as Light colors, shadows, or specific drawing libraries remain inside implementing classes.
 
-Có thể hình dung ý nghĩa của tên gọi:
+You can see what the names mean:
 
 - **Abstract Product**: `Button`, `Checkbox`.
-- **Concrete Product**: `LightButton`, `LightCheckbox`; về sau có thể thêm `DarkButton` và `DarkCheckbox`.
+- **Concrete Product**: `LightButton`, `LightCheckbox`; later, `DarkButton` and `DarkCheckbox` can be added.
 
-**Java interface không tạo ra đối tượng trực tiếp.** Khi một biến có kiểu `Button`, đối tượng thực tế vẫn là instance của một lớp `implements Button`. Interface chỉ quy định những thao tác client được phép dựa vào.
+**Java interfaces do not instantiate objects directly.** When a variable has type `Button`, the actual object is still an instance of a class that `implements Button`. The interface only defines the operations the client is allowed to rely on.
 
-### 4.1. Cho các lớp đang tồn tại implements interface mới
+### 4.1. Have Existing Classes Implement the New Interfaces
 
-Bước thay đổi đầu tiên đối với lớp cũ nên thật nhỏ:
+The first change to an existing class should be small:
 
 ~~~java
 class LightButton implements Button {
-    // Giữ nguyên trạng thái và cài đặt đang có.
+    // Keep existing state and implementation untouched.
 
     @Override
     public void setText(String text) {
-        // Giữ nguyên xử lý cũ.
+        // Keep existing handling.
     }
 
     @Override
     public void render() {
-        // Giữ nguyên cách hiển thị Light.
+        // Keep Light rendering.
     }
 
-    // Phương thức riêng vẫn được phép tồn tại.
+    // Specific methods are still allowed to exist.
     public void setLightShadow(int depth) {
-        // Chỉ dành cho LightButton.
+        // Specific to LightButton only.
     }
 }
 ~~~
 
-Tương tự:
+Similarly:
 
 ~~~java
 class LightCheckbox implements Checkbox {
@@ -220,28 +220,28 @@ class LightCheckbox implements Checkbox {
 }
 ~~~
 
-Hai đoạn trên minh họa **bước chỉnh sửa tại chỗ** của lớp cũ; chúng không phải toàn bộ chương trình để chạy riêng. Ví dụ tự chạy ở phần 7 sẽ chứa đầy đủ các lớp.
+The two snippets above illustrate **in-place edits** to existing classes; they are not complete standalone runnable programs. The self-contained example in Section 7 includes all classes.
 
-Nếu chữ ký ban đầu đã trùng với interface, thường chỉ cần thêm `implements Button` hoặc `implements Checkbox` và `@Override`. Phần triển khai phương thức không cần thay đổi.
+If the original signatures already match the interface, usually all you need is to add `implements Button` or `implements Checkbox` and `@Override`. Method implementations do not need to change.
 
-Nếu phương thức cũ có tên hoặc tham số khác, hãy đánh giá cách thích ứng thay vì sửa đồng loạt toàn bộ ứng dụng. Ví dụ, lớp cũ có `setCaption(String)`, còn interface thống nhất dùng `setText(String)`, có thể tạo cầu nối:
+If an existing method has a different name or parameters, evaluate how to adapt it rather than changing the entire application at once. For example, if the old class has `setCaption(String)` while the unified interface uses `setText(String)`, you can create a bridge:
 
 ~~~java
 @Override
 public void setText(String text) {
-    setCaption(text); // Tái sử dụng hành vi cũ.
+    setCaption(text); // Reuse existing behavior.
 }
 ~~~
 
-**Lưu ý Java:** phương thức triển khai phương thức của interface phải có mức truy cập `public`; `@Override` giúp trình biên dịch phát hiện lỗi sai tên hoặc sai chữ ký.
+**Java note:** methods implementing interface methods must have `public` visibility; `@Override` helps the compiler catch misspelled names or mismatched signatures.
 
-## 5. Bước 3: chuyển client từ concrete type sang interface
+## 5. Step 3: Switch the Client from Concrete Types to Interfaces
 
-Sau khi lớp cũ triển khai interface, có thể thay kiểu phụ thuộc trong `SettingsScreen`.
+Once existing classes implement the interfaces, you can change dependency types in `SettingsScreen`.
 
-### 5.1. Thay kiểu trường và tham số
+### 5.1. Replace Field and Parameter Types
 
-Trước:
+Before:
 
 ~~~java
 class SettingsScreen {
@@ -256,7 +256,7 @@ class SettingsScreen {
 }
 ~~~
 
-Sau:
+After:
 
 ~~~java
 class SettingsScreen {
@@ -271,9 +271,9 @@ class SettingsScreen {
 }
 ~~~
 
-Điểm quan trọng là **logic client vẫn gọi cùng các thao tác** như `setText()`, `render()`, `setChecked()` và `isChecked()`. Chỉ ranh giới kiểu dữ liệu thay đổi.
+The key point is that **client logic still calls the same operations** such as `setText()`, `render()`, `setChecked()`, and `isChecked()`. Only the type boundary changes.
 
-Mã lắp ghép vẫn có thể truyền các đối tượng Light hiện tại:
+Assembly code can still pass the existing Light objects:
 
 ~~~java
 SettingsScreen screen = new SettingsScreen(
@@ -282,13 +282,13 @@ SettingsScreen screen = new SettingsScreen(
 );
 ~~~
 
-Cách này cho phép thực hiện một bước tái cấu trúc **có thể kiểm tra độc lập**: client đã phụ thuộc vào interface sản phẩm, nhưng chưa cần thêm một factory mới ngay lập tức. Việc tạo concrete product vẫn diễn ra ở nơi lắp ghép.
+This enables an **independently testable** refactoring step: the client already depends on product interfaces without needing to add a new factory immediately. Concrete product creation still happens at the assembly point.
 
-Trong ứng dụng có nhiều lớp gọi `new`, hãy chuyển từng khu vực về nơi khởi tạo thích hợp một cách có kiểm soát. Đừng thay cùng lúc tất cả màn hình và tất cả đường dẫn tạo đối tượng nếu chưa có khả năng kiểm tra hành vi sau mỗi bước.
+In an application with many classes calling `new`, migrate each area to an appropriate initialization point in a controlled way. Do not replace all screens and all object creation paths simultaneously unless you can verify behavior after each step.
 
-### 5.2. Đổi kiểu trả về ở ranh giới phù hợp
+### 5.2. Change Return Types at Appropriate Boundaries
 
-Một phương thức client chỉ cần trả sản phẩm qua hợp đồng nên khai báo:
+A client-facing method that only needs to return a product via the contract should declare:
 
 ~~~java
 Button createSaveButton() {
@@ -296,45 +296,45 @@ Button createSaveButton() {
 }
 ~~~
 
-Để ý đây vẫn là một phương thức trả về **sản phẩm theo interface**, nhưng chưa chắc đã là **Abstract Factory pattern**. Abstract Factory cần một giao diện tạo **nhiều loại sản phẩm thuộc cùng họ**.
+Notice this is still a method returning **a product by interface**, not necessarily the **Abstract Factory pattern**. Abstract Factory requires an interface creating **multiple product types belonging to the same family**.
 
-Trong thư viện Java đang có người dùng bên ngoài, việc thay đổi kiểu trả về hoặc chữ ký của **API public** có thể làm hỏng tương thích mã nguồn hoặc nhị phân. Cần đánh giá phạm vi người gọi và cân nhắc overload, adapter hoặc giai đoạn chuyển tiếp, thay vì thay đổi API công khai một cách máy móc.
+In a Java library with external consumers, changing the return type or signature of a **public API** can break source or binary compatibility. Assess caller scope and consider overloads, adapters, or a transition period rather than mechanically altering public APIs.
 
-### 5.3. Chuyển tập hợp sản phẩm
+### 5.3. Transition Product Collections
 
-Một lỗi thường gặp là giả định `List<LightButton>` có thể gán trực tiếp cho `List<Button>`. Java generics **không hiệp biến** đối với `List`:
+A common mistake is assuming `List<LightButton>` can be assigned directly to `List<Button>`. Java generics are **not covariant** for `List`:
 
 ~~~java
-// Không hợp lệ:
+// Invalid:
 // List<Button> buttons = new ArrayList<LightButton>();
 ~~~
 
-Có thể khai báo tập hợp theo kiểu interface ngay từ nơi tạo:
+You can declare the collection with the interface type right at creation:
 
 ~~~java
 java.util.List<Button> buttons = new java.util.ArrayList<>();
 buttons.add(new LightButton());
 ~~~
 
-Hoặc nếu API chỉ cần **đọc** các phần tử như `Button`, cân nhắc `List<? extends Button>`. Không nên dùng ép kiểu thô để «lách» lỗi vì có thể tạo ra lỗi kiểu dữ liệu ở runtime.
+Or, if an API only needs to **read** elements as `Button`, consider `List<? extends Button>`. Do not use raw casts to "bypass" the error, as that can introduce type errors at runtime.
 
-## 6. Bước 4: chuẩn bị thêm họ mới và trích xuất factory
+## 6. Step 4: Prepare to Add a New Family and Extract a Factory
 
-Khi client chỉ sử dụng `Button` và `Checkbox`, việc thêm các sản phẩm Dark sẽ không còn đòi hỏi sửa các thao tác màn hình đang dùng.
+Once the client uses only `Button` and `Checkbox`, adding Dark products no longer requires editing the screen operations in use.
 
 ~~~java
 class DarkButton implements Button {
-    // Triển khai setText/render theo cách của Dark.
+    // Implement setText/render the Dark way.
 }
 
 class DarkCheckbox implements Checkbox {
-    // Triển khai setChecked/isChecked/render theo cách của Dark.
+    // Implement setChecked/isChecked/render the Dark way.
 }
 ~~~
 
-*Đây là phác thảo vai trò; bản triển khai đầy đủ có ở phần tiếp theo.*
+*This is a role outline; the full implementation is in the next section.*
 
-Bây giờ việc khởi tạo các sản phẩm có thể chuyển vào một **Abstract Factory**:
+Now product instantiation can be moved into an **Abstract Factory**:
 
 ~~~java
 interface GUIFactory {
@@ -343,7 +343,7 @@ interface GUIFactory {
 }
 ~~~
 
-Các concrete factory chọn sản phẩm tương ứng với mỗi họ:
+Concrete factories select the products corresponding to each family:
 
 ~~~java
 class LightGUIFactory implements GUIFactory {
@@ -371,7 +371,7 @@ class DarkGUIFactory implements GUIFactory {
 }
 ~~~
 
-Từ đây, thay vì nhận hai product riêng lẻ, client có thể nhận một `GUIFactory` và yêu cầu cả hai qua interface:
+From here, instead of receiving two individual products, the client can receive a `GUIFactory` and request both through the interface:
 
 ~~~java
 class SettingsScreen {
@@ -385,9 +385,9 @@ class SettingsScreen {
 }
 ~~~
 
-Điểm khác với bước trước: **một factory đại diện cho cả họ**. Việc tạo Button và Checkbox được phối hợp ở một nơi, giảm nguy cơ màn hình vô tình dùng `DarkButton` cùng `LightCheckbox`.
+What changed from the previous step: **one factory represents the entire family**. Creating the Button and Checkbox is coordinated in one place, reducing the risk of a screen accidentally pairing `DarkButton` with `LightCheckbox`.
 
-Sơ đồ phụ thuộc sau khi tái cấu trúc:
+Dependency diagram after refactoring:
 
 ~~~mermaid
 flowchart TB
@@ -406,18 +406,18 @@ flowchart TB
     DC -. "implements" .-> Checkbox
 ~~~
 
-Tách rõ **hai ranh giới**:
+Clearly separate **two boundaries**:
 
-1. `GUIFactory` (Abstract Factory): client yêu cầu **tạo loại sản phẩm nào**.
-2. `Button` và `Checkbox` (Abstract Product): client được **làm gì với sản phẩm đã tạo**.
+1. `GUIFactory` (Abstract Factory): the client asks **which product type to create**.
+2. `Button` and `Checkbox` (Abstract Products): what the client is allowed to **do with the created products**.
 
-Trong quá trình refactor, trích xuất product interface trước thường giúp mỗi thay đổi nhỏ, dễ kiểm soát và dễ đối chiếu hành vi.
+During refactoring, extracting product interfaces first typically keeps each change small, controllable, and easy to verify behaviorally.
 
-## 7. Ví dụ Java hoàn chỉnh sau khi tái cấu trúc
+## 7. Complete Java Example After Refactoring
 
-Ví dụ dưới đây là **một tệp Java độc lập**. Nó kết hợp hai product interface, hai họ sản phẩm và hai concrete factory. Các phương thức `render()` chỉ in kết quả để minh họa; chúng không thay thế cơ chế vẽ và xử lý sự kiện của UI toolkit thực tế.
+The example below is **a standalone Java file**. It combines two product interfaces, two product families, and two concrete factories. The `render()` methods simply print output for illustration; they do not replace the rendering and event-handling mechanisms of a real UI toolkit.
 
-Lưu nội dung sau thành `ExtractProductInterfaceDemo.java`:
+Save the following as `ExtractProductInterfaceDemo.java`:
 
 ~~~java
 // ==== Abstract Products ====
@@ -446,9 +446,9 @@ class LightButton implements Button {
         System.out.println("[Light] Button: " + text);
     }
 
-    // API riêng, không có trong product interface.
+    // Specific API, not in the product interface.
     public void setLightShadow(int depth) {
-        // Cấu hình hiệu ứng Light nếu cần.
+        // Configure Light visual effect if needed.
     }
 }
 
@@ -547,24 +547,24 @@ class SettingsScreen {
     }
 
     void show() {
-        saveButton.setText("Lưu");
+        saveButton.setText("Save");
         notifications.setChecked(true);
 
         saveButton.render();
         notifications.render();
         System.out.println(
-            "Thông báo được bật: " + notifications.isChecked()
+            "Notifications enabled: " + notifications.isChecked()
         );
     }
 }
 
 public class ExtractProductInterfaceDemo {
     public static void main(String[] args) {
-        // Kiểm tra hợp đồng trạng thái cho cả hai họ.
+        // Check state contract for both families.
         checkCheckboxContract(new LightGUIFactory());
         checkCheckboxContract(new DarkGUIFactory());
 
-        // Nơi lắp ghép ứng dụng quyết định họ sản phẩm.
+        // Application assembly point decides the product family.
         boolean useDark = args.length > 0
                 && "dark".equalsIgnoreCase(args[0]);
 
@@ -582,21 +582,21 @@ public class ExtractProductInterfaceDemo {
         checkbox.setChecked(true);
         if (!checkbox.isChecked()) {
             throw new AssertionError(
-                "isChecked() phải là true sau setChecked(true)"
+                "isChecked() must be true after setChecked(true)"
             );
         }
 
         checkbox.setChecked(false);
         if (checkbox.isChecked()) {
             throw new AssertionError(
-                "isChecked() phải là false sau setChecked(false)"
+                "isChecked() must be false after setChecked(false)"
             );
         }
     }
 }
 ~~~
 
-Biên dịch và chạy trong thư mục chứa tệp, với JDK có sẵn:
+Compile and run in the directory containing the file, with an available JDK:
 
 ~~~bash
 javac -encoding UTF-8 ExtractProductInterfaceDemo.java
@@ -604,94 +604,94 @@ java ExtractProductInterfaceDemo
 java ExtractProductInterfaceDemo dark
 ~~~
 
-Lần chạy không có tham số hiển thị:
+Running with no arguments displays:
 
 ~~~text
-[Light] Button: Lưu
+[Light] Button: Save
 [Light] Checkbox: true
-Thông báo được bật: true
+Notifications enabled: true
 ~~~
 
-Lần chạy với tham số `dark` hiển thị:
+Running with the `dark` argument displays:
 
 ~~~text
-[Dark] Button: Lưu
+[Dark] Button: Save
 [Dark] Checkbox: true
-Thông báo được bật: true
+Notifications enabled: true
 ~~~
 
-Quan sát: `SettingsScreen` **không tham chiếu bất kỳ lớp cụ thể nào**. Kết quả có tiền tố Light hoặc Dark do phương thức `render()` của concrete product quyết định. Tính nhất quán về họ do concrete factory chịu trách nhiệm.
+Observation: `SettingsScreen` **does not reference any concrete class**. Output having a Light or Dark prefix is decided by the concrete product's `render()` method. Family consistency is the concrete factory's responsibility.
 
-Hàm `checkCheckboxContract()` minh họa một phép kiểm tra đơn giản cho **hợp đồng trạng thái của interface**: cả hai biến thể phải phản ánh đúng giá trị đặt qua `setChecked()`. Phép kiểm tra này không bao phủ mọi hành vi của UI, nhưng cho thấy lý do cần xác định **ngữ nghĩa hợp đồng** khi trích interface.
+`checkCheckboxContract()` illustrates a simple check for **the interface's state contract**: both variants must accurately reflect the value set via `setChecked()`. This check does not cover all UI behavior, but shows why **contract semantics** must be defined when extracting interfaces.
 
-### 7.1. Vì sao đây là tái cấu trúc, không chỉ viết lại mã?
+### 7.1. Why Is This Refactoring, Not Just Rewriting Code?
 
-Nhìn vào các phần sau khi đổi:
+Looking at the parts after the change:
 
-- `LightButton`, `LightCheckbox` **vẫn tồn tại**, vẫn có trách nhiệm và hành vi cơ bản như trước.
-- Hai interface mới chỉ diễn tả **những phương thức client đã dùng**.
-- Client không còn phụ thuộc trực tiếp vào các lớp Light.
-- Quyết định chọn Light/Dark được tập trung tại nơi tạo `GUIFactory`.
-- Các lớp Dark được thêm vào mà không phải sửa logic `SettingsScreen.show()`.
+- `LightButton` and `LightCheckbox` **still exist**, retaining their previous responsibilities and basic behavior.
+- The two new interfaces only express **methods the client already used**.
+- The client no longer depends directly on Light classes.
+- The decision to select Light/Dark is centralized where `GUIFactory` is created.
+- Dark classes are added without editing `SettingsScreen.show()` logic.
 
-Phần chuyển từ mã ban đầu sang các ranh giới mới nên được thực hiện theo những **bước nhỏ, có đối chiếu hành vi**; việc thêm họ Dark là một bước mở rộng tiếp theo. Với một dự án đang hoạt động, nên giữ quá trình «trích interface» và quá trình «thêm biến thể mới» thành những thay đổi dễ đánh giá riêng biệt.
+Moving from the initial code to the new boundaries should be done in **small, behavior-verified steps**; adding the Dark family is a subsequent extension step. In an active project, keep "extracting interfaces" and "adding a new variant" as separate, easily reviewable changes.
 
-## 8. Cách giữ hành vi ổn định trong lúc refactor
+## 8. How to Keep Behavior Stable During Refactoring
 
-Tái cấu trúc có mục đích thay đổi **cấu trúc mã** trong khi duy trì hành vi được quan sát từ bên ngoài, trừ khi có yêu cầu thay đổi chức năng rõ ràng.
+Refactoring aims to change **code structure** while maintaining externally observed behavior, unless there is an explicit functional change requirement.
 
-Một quy trình thực tế:
+A practical workflow:
 
-1. **Ghi nhận hành vi hiện tại:** quan sát trạng thái checkbox, nhãn nút, kết quả hiển thị và các lỗi đang được xử lý.
-2. **Lập bảng API client đang dùng:** phân biệt thao tác chung và thao tác đặc thù Light.
-3. **Trích interface sản phẩm nhỏ nhất có ích:** ghi rõ hợp đồng, các kiểu tham số, kiểu trả về và chính sách ngoại lệ.
-4. **Cho lớp cũ implements interface:** ưu tiên giữ nguyên logic cũ trong các phương thức.
-5. **Chuyển các điểm phụ thuộc từng nơi:** đổi kiểu tham số/trường/kiểu trả về cần thiết sang interface và đưa constructor ra ranh giới lắp ghép.
-6. **Đối chiếu hành vi ở từng điểm:** kiểm tra client cũ có vẫn cho kết quả như trước; tránh đưa thay đổi chức năng vào cùng lúc.
-7. **Khi ranh giới ổn định, thêm factory và họ mới:** kiểm tra các biến thể cùng tuân thủ hợp đồng sản phẩm.
+1. **Record current behavior:** observe checkbox state, button labels, rendered output, and handled errors.
+2. **Map the API the client currently uses:** distinguish common operations from Light-specific operations.
+3. **Extract the smallest useful product interface:** document the contract, parameter types, return types, and exception policy.
+4. **Have existing classes implement the interfaces:** prioritize keeping existing logic inside methods unchanged.
+5. **Switch dependency points one location at a time:** change needed parameter/field/return types to interfaces and move constructors to the assembly boundary.
+6. **Verify behavior at each point:** check whether existing clients still produce the same results; avoid introducing functional changes at the same time.
+7. **Once boundaries stabilize, add factories and new families:** verify that variants jointly adhere to product contracts.
 
-### 8.1. Những điều cần kiểm chứng
+### 8.1. What to Verify
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected result |
 | --- | --- |
-| `setChecked(true)` rồi `isChecked()` | Trả về `true` |
-| `setChecked(false)` rồi `isChecked()` | Trả về `false` |
-| `setText("Lưu")` rồi `render()` | Nhãn hiển thị được cập nhật đúng |
-| Client nhận `LightGUIFactory` | Sử dụng được cả Button lẫn Checkbox qua interface |
-| Client nhận `DarkGUIFactory` | Không sửa mã client, cùng thao tác vẫn hoạt động |
-| Factory của một họ tạo cả hai sản phẩm | Các sản phẩm có biến thể phù hợp nhau |
-| API Light riêng `setLightShadow()` | Không bị đưa nhầm vào interface chung |
+| `setChecked(true)` then `isChecked()` | Returns `true` |
+| `setChecked(false)` then `isChecked()` | Returns `false` |
+| `setText("Save")` then `render()` | Displayed label is updated properly |
+| Client receives `LightGUIFactory` | Uses both Button and Checkbox via interfaces |
+| Client receives `DarkGUIFactory` | Without editing client code, same actions still work |
+| One family's factory creates both products | Products have matching variants |
+| Light-specific API `setLightShadow()` | Not mistakenly pulled into the shared interface |
 
-**Giới hạn của compiler:** nếu cả `LightCheckbox` và `DarkCheckbox` đều triển khai `Checkbox`, một factory Dark viết sai vẫn có thể trả về `new LightCheckbox()` mà Java không báo lỗi kiểu. **Tính tương thích theo họ** phải được bảo đảm bằng cách triển khai và kiểm thử phù hợp, chứ interface không tự mã hóa toàn bộ quy tắc đó.
+**Compiler limitation:** if both `LightCheckbox` and `DarkCheckbox` implement `Checkbox`, a buggy Dark factory could still return `new LightCheckbox()` without Java reporting a type error. **Family compatibility** must be ensured through proper implementation and testing, as interfaces alone cannot encode the entire rule.
 
-### 8.2. Các khác biệt hành vi cần chú ý
+### 8.2. Behavioral Differences to Watch For
 
-Khi chuyển client sang interface, hãy xem xét đặc biệt nếu mã cũ có:
+When switching clients to interfaces, inspect carefully if legacy code contains:
 
-- **Ép kiểu hoặc `instanceof`:** ví dụ client dùng `((LightButton) button).setLightShadow(...)`. Đây là dấu hiệu client còn cần chi tiết của biến thể; cần điều chỉnh trách nhiệm hoặc tạo abstraction phù hợp, thay vì ép kiểu trong mọi màn hình.
-- **Trạng thái và vòng đời:** mỗi lời gọi tạo product có cần instance mới, hay phải dùng chung một đối tượng? Factory tạo sai vòng đời có thể làm mất trạng thái dù interface đúng.
-- **Tham số và ngoại lệ:** các concrete product phải giữ ngữ nghĩa tương thích về `null`, giá trị không hợp lệ và thông báo lỗi nếu client có phụ thuộc vào chúng.
-- **API công khai:** thay kiểu trả về/chữ ký ở thư viện dùng chung có thể gây lỗi tương thích nguồn hoặc nhị phân cho các module khác.
-- **Thao tác đặc thù nền tảng:** không phải mọi khác biệt đều nên được ép vào hợp đồng chung; một số tính năng nên tách sau thành interface năng lực riêng.
+- **Casts or `instanceof`:** for example, the client uses `((LightButton) button).setLightShadow(...)`. This indicates the client still needs variant specifics; adjust responsibilities or create an appropriate abstraction rather than casting in every screen.
+- **State and lifecycle:** should each product creation call return a new instance, or share one object? A factory with the wrong lifecycle can lose state even if interfaces match.
+- **Arguments and exceptions:** concrete products must maintain compatible semantics regarding `null`, invalid values, and error messages if clients depend on them.
+- **Public APIs:** changing return types/signatures in shared libraries can cause source or binary compatibility errors for other modules.
+- **Platform-specific operations:** not every difference should be forced into a shared contract; some capabilities should later be split into separate capability interfaces.
 
-## 9. Sai lầm thường gặp khi trích product interface
+## 9. Common Mistakes When Extracting Product Interfaces
 
-### 9.1. Sao chép toàn bộ API của concrete class
+### 9.1. Copying the Entire Concrete Class API
 
-Một lớp Light có thể chứa `setLightShadow()`, `applyLightGradient()` hoặc phương thức lấy đối tượng UI native. Đưa tất cả vào interface `Button` sẽ buộc các biến thể Dark triển khai những thao tác không có ý nghĩa.
+A Light class might contain `setLightShadow()`, `applyLightGradient()`, or methods returning native UI objects. Putting all of them into the `Button` interface forces Dark variants to implement meaningless operations.
 
-**Cách xử lý:** xác định client cần gì theo vai trò Button. Giữ API riêng trong concrete product hoặc tách thành một interface năng lực riêng khi thật sự có nhiều client cần.
+**How to handle:** identify what the client needs in the Button role. Keep specialized APIs in concrete products or extract a separate capability interface when multiple clients genuinely need it.
 
-### 9.2. Đổi kiểu biến nhưng vẫn tạo concrete product ở mọi client
+### 9.2. Changing Variable Types While Still Instantiating Concrete Products in Every Client
 
 ~~~java
-// Client vẫn biết lớp cụ thể nên lợi ích tách phụ thuộc còn hạn chế.
+// The client still knows the concrete class, so decoupling benefits are limited.
 Button button = new LightButton();
 ~~~
 
-Khai báo biến kiểu `Button` là bước tốt, nhưng nếu tất cả màn hình vẫn `new LightButton()`, quyết định chọn biến thể vẫn rải rác. **Bước tiếp theo** là truyền sản phẩm/factory từ ngoài hoặc chuyển lệnh khởi tạo về một nơi lắp ghép.
+Declaring variables with type `Button` is a good step, but if every screen still calls `new LightButton()`, variant selection decisions remain scattered. **The next step** is to pass products/factories from outside or move instantiation statements to one assembly point.
 
-### 9.3. Trích interface quá trừu tượng
+### 9.3. Extracting Overly Abstract Interfaces
 
 ~~~java
 interface Widget {
@@ -699,46 +699,46 @@ interface Widget {
 }
 ~~~
 
-Nếu client cần `Checkbox.isChecked()`, chỉ có `Widget.render()` là chưa đủ. Không nên buộc client ép kiểu về concrete class để đọc trạng thái. Hãy thiết kế **interface theo loại sản phẩm** và những thao tác thực sự cần.
+If the client needs `Checkbox.isChecked()`, having only `Widget.render()` is insufficient. Do not force the client to cast back to a concrete class to read state. Design **interfaces per product type** with the operations actually needed.
 
-### 9.4. Viết lại toàn bộ triển khai khi mới thêm interface
+### 9.4. Rewriting the Entire Implementation Just When Adding Interfaces
 
-Mục tiêu của bước này là **tách hợp đồng**. Nếu đồng thời thay đổi cách vẽ, cấu trúc trạng thái, tên sự kiện và xử lý ngoại lệ, sẽ khó xác định nguồn gốc lỗi.
+The goal of this step is to **decouple contracts**. Simultaneously changing drawing logic, state structures, event names, and exception handling makes it hard to pinpoint the source of bugs.
 
-**Cách xử lý:** thêm `implements`, giữ nguyên logic sẵn có, đổi từng điểm phụ thuộc, rồi mới mở rộng các biến thể.
+**How to handle:** add `implements`, preserve existing logic, update dependency points one by one, and only then extend with new variants.
 
-### 9.5. Nhầm product interface với factory interface
+### 9.5. Confusing Product Interfaces with Factory Interfaces
 
-`Button` mô tả **một Button có thể làm gì**. `GUIFactory` mô tả **cách yêu cầu tạo ra một Button hoặc Checkbox**. Đây là hai vai trò khác nhau; không nên cho `Button` tự quản lý việc tạo cả họ sản phẩm.
+`Button` describes **what a Button can do**. `GUIFactory` describes **how to request the creation of a Button or Checkbox**. These are two distinct roles; do not make `Button` manage the creation of the entire product family.
 
-### 9.6. Giả định thay factory là mọi sản phẩm cũ tự đổi họ
+### 9.6. Assuming Swapping the Factory Automatically Changes Existing Products
 
-Factory quyết định các **lần khởi tạo tiếp theo**. Nếu màn hình đang giữ instance `LightButton`, đổi biến factory ở nơi khác không biến instance đó thành `DarkButton`. Ứng dụng cần tạo lại thành phần hoặc có cơ chế cập nhật trạng thái/giao diện riêng.
+A factory controls **subsequent instantiations**. If a screen currently holds a `LightButton` instance, changing a factory variable elsewhere does not transform that instance into a `DarkButton`. The application needs to recreate components or have a separate state/UI update mechanism.
 
-## 10. Câu hỏi tự kiểm tra
+## 10. Self-Check Questions
 
-**Câu 1.** Vì sao không trích `setLightShadow()` vào interface `Button`?
+**Question 1.** Why not extract `setLightShadow()` into the `Button` interface?
 
-**Trả lời:** Vì đó là hành vi đặc thù của lớp Light, không phải hợp đồng mà mọi biến thể Button cần bảo đảm. Đưa nó vào interface chung sẽ làm các biến thể khác phải hỗ trợ thao tác không phù hợp.
+**Answer:** Because it is Light-specific behavior, not a contract that every Button variant needs to guarantee. Putting it in the shared interface forces other variants to support an inappropriate operation.
 
-**Câu 2.** Khi nào client thực sự thôi phụ thuộc trực tiếp vào `LightButton`?
+**Question 2.** When does a client genuinely stop depending directly on `LightButton`?
 
-**Trả lời:** Khi những trường, tham số và thao tác mà client dựa vào sử dụng `Button`, đồng thời quyết định gọi `new LightButton()` đã được chuyển ra ngoài client hoặc vào một factory phù hợp.
+**Answer:** When the fields, parameters, and operations the client relies on use `Button`, and the decision to call `new LightButton()` has been moved outside the client or into an appropriate factory.
 
-**Câu 3.** Nếu muốn thêm `DarkCheckbox` nhưng client vẫn dùng `Checkbox.isChecked()`, cần sửa client không?
+**Question 3.** If we want to add `DarkCheckbox` while the client still uses `Checkbox.isChecked()`, does the client need modification?
 
-**Trả lời:** Thường không, miễn là `DarkCheckbox` triển khai đúng hợp đồng `Checkbox` và được cung cấp qua factory hoặc cơ chế truyền dependency phù hợp.
+**Answer:** Usually no, provided `DarkCheckbox` implements the `Checkbox` contract properly and is supplied via a factory or suitable dependency-passing mechanism.
 
-**Câu 4.** Vì sao việc chuyển `List<LightButton>` thành `List<Button>` không thể chỉ gán trực tiếp?
+**Question 4.** Why can't converting `List<LightButton>` to `List<Button>` be done by direct assignment?
 
-**Trả lời:** Vì generic `List` trong Java là bất biến theo tham số kiểu. Cần khai báo tập hợp mới theo interface hoặc sử dụng wildcard thích hợp theo yêu cầu truy cập.
+**Answer:** Because generic `List` in Java is invariant in its type parameter. You must declare a new collection using the interface type or use an appropriate wildcard depending on access requirements.
 
-**Câu 5.** Đã có hai product interface, liệu hệ thống đã tự động áp dụng Abstract Factory chưa?
+**Question 5.** Once two product interfaces exist, has the system automatically applied Abstract Factory?
 
-**Trả lời:** Chưa. Product interface là điều kiện thuận lợi để thiết kế factory, nhưng Abstract Factory cần thêm **hợp đồng tạo những loại sản phẩm liên quan** và các concrete factory đại diện cho từng họ.
+**Answer:** Not yet. Product interfaces are a helpful prerequisite for designing a factory, but Abstract Factory additionally requires **a contract for creating related product types** and concrete factories representing each family.
 
-## 11. Tổng kết
+## 11. Summary
 
-**Trích xuất product interface** là bước quan trọng khi tái cấu trúc mã Java từ phụ thuộc lớp cụ thể sang **Abstract Factory**. Quy trình đúng bắt đầu ở **những hành vi client đang dùng**, hình thành interface sản phẩm nhỏ và có ngữ nghĩa rõ ràng, cho lớp hiện có triển khai interface, rồi chuyển client sang phụ thuộc vào hợp đồng.
+**Extracting product interfaces** is an essential step when refactoring Java code from concrete class dependencies to **Abstract Factory**. The right workflow starts from **behaviors the client currently uses**, forms small product interfaces with clear semantics, has existing classes implement the interfaces, and then transitions clients to depend on the contracts.
 
-Sau khi `SettingsScreen` chỉ biết `Button` và `Checkbox`, ứng dụng mới dễ đưa việc tạo cả hai vào `GUIFactory` và thay các họ Light/Dark mà không viết lại thao tác của màn hình. Cần giữ nguyên hành vi trong quá trình chuyển đổi, giới hạn việc thay đổi API public và kiểm tra tính tương thích giữa các sản phẩm của mỗi họ.
+Once `SettingsScreen` knows only `Button` and `Checkbox`, the application can easily move creation of both into `GUIFactory` and swap Light/Dark families without rewriting screen operations. Preserve behavior during the transition, constrain public API changes, and verify compatibility across the products of each family.

@@ -1,195 +1,195 @@
 # Workflow integration tests
 
-## 1. Mục tiêu của bài học
+## 1. Lesson objective
 
-Trong chương **Testing Strategy** của module bảo mật logic nghiệp vụ, workflow integration tests là kiểm thử tích hợp thực thi một chuỗi thao tác nghiệp vụ qua nhiều thành phần để xác minh rằng hệ thống chỉ tạo kết quả hợp lệ. Trọng tâm là quan hệ giữa các bước: ai được thực hiện, trên đối tượng nào, khi nào, với dữ liệu đã được phê duyệt nào và bao nhiêu lần.
+In the **Testing Strategy** chapter of the business logic security module, workflow integration tests are integration tests that execute a sequence of business operations across multiple components to verify that the system produces only valid outcomes. The focus is on the relationships between steps: who may perform an action, on which object, when, with which approved data, and how many times.
 
-Ví dụ, kiểm thử riêng endpoint thanh toán có thể chứng minh rằng JSON đúng định dạng và người gọi đã đăng nhập. Kiểm thử workflow cần chứng minh thêm rằng đơn đã được người có quyền phê duyệt, giá chưa bị thay đổi sau phê duyệt và một lần thử lại không tạo thêm khoản thu.
+For example, testing a payment endpoint in isolation may prove that the JSON is well-formed and the caller is authenticated. Workflow testing must additionally prove that the order was approved by an authorized person, the price was not modified after approval, and a retry does not create an extra charge.
 
-OWASP mô tả kiểm thử vượt luồng nghiệp vụ bằng cách thử bỏ bước, đổi thứ tự hoặc lặp thao tác nhằm đạt kết quả ngoài quy trình dự kiến. Bài học này dùng cách tiếp cận đó để thiết kế các ca tích hợp có bằng chứng ở dữ liệu và tác dụng phụ. Xem [OWASP WSTG — Circumvention of Work Flows](https://wstg.owasp.org/latest/4-Web_Application_Security_Testing/10-Business_Logic/06-Circumvention_of_Work_Flows/).
+OWASP describes testing workflow circumvention by attempting to skip steps, reorder actions, or repeat operations to reach outcomes outside the intended process. This lesson uses that approach to design integration cases backed by evidence in data and side effects. See [OWASP WSTG — Circumvention of Work Flows](https://wstg.owasp.org/latest/4-Web_Application_Security_Testing/10-Business_Logic/06-Circumvention_of_Work_Flows/).
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Chuyển quy tắc nghiệp vụ thành các bất biến có thể kiểm tra.
-- Thiết kế ca kiểm thử cho luồng hợp lệ, luồng bị lạm dụng và các điểm giao giữa chúng.
-- Kiểm tra quyền theo đối tượng, tính nguyên tử của transaction và hiệu lực của phê duyệt.
-- Kiểm thử yêu cầu trùng, thực thi đồng thời và lỗi giữa các bước.
-- Chọn bằng chứng đủ mạnh để phát hiện trường hợp API báo lỗi nhưng hệ thống vẫn ghi tiền hoặc phát lệnh.
+- Translate business rules into testable invariants.
+- Design test cases for valid flows, abused flows, and the intersections between them.
+- Verify object-level permissions, transaction atomicity, and approval validity.
+- Test duplicate requests, concurrent execution, and mid-step failures.
+- Choose evidence strong enough to detect cases where an API returns an error yet the system still records funds or dispatches commands.
 
-## 2. Phân biệt phạm vi kiểm thử
+## 2. Distinguishing testing scopes
 
-| Loại kiểm thử | Câu hỏi chính | Ví dụ |
+| Test type | Primary question | Example |
 | --- | --- | --- |
-| Unit test | Một quy tắc hoặc hàm chuyển trạng thái có đúng không? | Người tạo đơn không được tự phê duyệt |
-| Kiểm thử tích hợp một thao tác | Endpoint, security, service và database phối hợp đúng không? | Lệnh phê duyệt lưu đúng người duyệt và phiên bản nội dung |
-| Workflow integration test | Một chuỗi thao tác có duy trì bất biến qua các ranh giới không? | Duyệt đơn, sửa giá, rồi thử thanh toán bằng phê duyệt cũ |
-| End-to-end test | Hành trình qua toàn bộ hệ thống triển khai có hoạt động không? | Người dùng thao tác trình duyệt, thanh toán qua sandbox và nhận thông báo |
+| Unit test | Is a single rule or state transition function correct? | An order creator cannot self-approve |
+| Single-operation integration test | Do endpoint, security, service, and database work together properly? | Approval command stores the right approver and content version |
+| Workflow integration test | Does a sequence of operations preserve invariants across boundaries? | Approve order, edit price, then attempt payment using stale approval |
+| End-to-end test | Does the journey through the entire deployed system work? | User interacts via browser, pays through sandbox, and receives notification |
 
-Tên gọi có thể khác giữa các đội. Trong bài này, workflow integration test đi qua API thật của ứng dụng, cơ chế xác thực và phân quyền, service nghiệp vụ, transaction và database thật của môi trường kiểm thử. Dịch vụ bên ngoài có thể được thay bằng một bộ mô phỏng có trạng thái.
+Terminology may vary across teams. In this lesson, a workflow integration test goes through the application's real API, authentication and authorization mechanisms, business services, transactions, and real test-environment database. External services may be replaced by a stateful simulator.
 
-Không cần đưa trình duyệt vào mọi ca. Một yêu cầu HTTP gọi thẳng bước cuối thường giúp kiểm tra khả năng bỏ qua giao diện rõ hơn. Một số ca end-to-end vẫn hữu ích để xác minh rằng cấu hình triển khai và tích hợp thật phù hợp với hợp đồng đã kiểm thử.
+There is no need to involve a browser in every case. An HTTP request calling the final step directly often tests UI bypass more clearly. A few end-to-end cases remain useful to verify that deployment configuration and real integrations match the tested contract.
 
-## 3. Chốt một hợp đồng nghiệp vụ cụ thể trước khi viết test
+## 3. Lock down a concrete business contract before writing tests
 
-Xét hệ thống mua hàng nội bộ của nhiều tổ chức. Mỗi đơn thuộc một tenant, do một requester tạo và được một approver phù hợp phê duyệt. Người tạo không được tự phê duyệt. Approver phải cùng tenant và có hạn mức đủ cho tổng tiền của đơn.
+Consider an internal purchasing system for multiple organizations. Each order belongs to a tenant, is created by a requester, and is approved by an eligible approver. The creator cannot self-approve. The approver must belong to the same tenant and have an approval limit sufficient for the order total.
 
-Đây là **hợp đồng ví dụ của bài học**, không phải quy tắc mặc định cho mọi hệ thống:
+This is the **lesson's example contract**, not a default rule for every system:
 
-1. Requester được tạo, gửi duyệt và thanh toán đơn của mình trong tenant hiện tại.
-2. Server tính tổng tiền từ dữ liệu giá và chính sách được phép áp dụng; tổng tiền do client gửi không phải nguồn có thẩm quyền.
-3. Phê duyệt gắn với nội dung đơn và số tiền tại thời điểm duyệt.
-4. Sửa dữ liệu ảnh hưởng số tiền hoặc đối tượng thụ hưởng sau khi gửi duyệt phải đưa đơn về trạng thái nháp và vô hiệu phê duyệt trước đó.
-5. Chỉ đơn được duyệt hợp lệ mới được bắt đầu thanh toán.
-6. Mỗi đơn chỉ có tối đa một khoản thu thành công. Retry cùng thao tác được phép, nhưng không được thu thêm.
-7. Đơn đang thanh toán không được sửa nội dung hoặc hủy ngay như một đơn chưa gửi sang cổng thanh toán.
-8. Tổng tiền hoàn thành công cộng các khoản hoàn đang giữ chỗ không được vượt số đã thu.
+1. A requester may create, submit for approval, and pay for their own order in the current tenant.
+2. The server computes the total from authorized pricing data and applicable policies; a client-sent total is not authoritative.
+3. Approval is bound to the order content and amount at the time of approval.
+4. Editing data affecting the amount or beneficiary after submission must return the order to draft and invalidate any prior approval.
+5. Only a validly approved order may initiate payment.
+6. Each order has at most one successful charge. Retrying the same operation is allowed, but must not collect additional charges.
+7. An order currently in payment cannot have its content edited or be cancelled immediately as if it had not been sent to the payment gateway.
+8. Total successfully refunded amount plus reserved refund amounts must not exceed the captured amount.
 
-### 3.1. Mô hình trạng thái tối thiểu
+### 3.1. Minimal state model
 
 ```mermaid
 stateDiagram-v2
     [*] --> DRAFT
-    DRAFT --> SUBMITTED: Gửi duyệt
-    SUBMITTED --> APPROVED: Phê duyệt hợp lệ
-    SUBMITTED --> DRAFT: Sửa nội dung bảo vệ
-    APPROVED --> DRAFT: Sửa nội dung bảo vệ
-    APPROVED --> PAYMENT_PENDING: Tạo thao tác thanh toán
-    PAYMENT_PENDING --> PAID: Xác nhận thu tiền
-    PAYMENT_PENDING --> APPROVED: Xác nhận thất bại cuối cùng
-    DRAFT --> CANCELLED: Hủy
-    SUBMITTED --> CANCELLED: Hủy
-    APPROVED --> CANCELLED: Hủy
+    DRAFT --> SUBMITTED: Submit for approval
+    SUBMITTED --> APPROVED: Valid approval
+    SUBMITTED --> DRAFT: Edit protected content
+    APPROVED --> DRAFT: Edit protected content
+    APPROVED --> PAYMENT_PENDING: Create payment operation
+    PAYMENT_PENDING --> PAID: Confirm capture
+    PAYMENT_PENDING --> APPROVED: Confirm final failure
+    DRAFT --> CANCELLED: Cancel
+    SUBMITTED --> CANCELLED: Cancel
+    APPROVED --> CANCELLED: Cancel
 ```
 
-Mũi tên là khả năng chuyển trạng thái, chưa phải toàn bộ điều kiện cho phép. Mỗi chuyển đổi còn phải thỏa quyền, tenant, phiên bản nội dung và các ràng buộc tiền tệ.
+Arrows indicate possible state transitions, not the complete set of enabling conditions. Each transition must also satisfy permissions, tenant scope, content version, and monetary constraints.
 
-Timeout không chứng minh thanh toán thất bại. Nếu chưa biết cổng thanh toán đã thu tiền hay chưa, đơn tiếp tục ở trạng thái chờ xử lý hoặc trạng thái đối soát theo thiết kế. Chỉ nhánh có kết quả thất bại cuối cùng mới được trở lại `APPROVED`.
+A timeout does not prove payment failure. If it is unknown whether the payment gateway has captured funds, the order remains in a pending state or a reconciliation state per design. Only the branch with a confirmed final failure may return to `APPROVED`.
 
-Mô hình trên chưa vẽ đầy đủ trạng thái hết hạn, từ chối duyệt hoặc hoàn tiền. Khi sản phẩm có những trạng thái đó, đưa chúng vào mô hình và kiểm thử các nhánh liên quan thay vì suy diễn từ sơ đồ rút gọn.
+The model above does not depict expiration, rejection, or refund states in full. When a product has those states, include them in the model and test the related branches instead of extrapolating from a simplified diagram.
 
-### 3.2. Tách phiên bản nội dung và phiên bản ghi
+### 3.2. Separating content version and row version
 
-Nên phân biệt hai khái niệm khi diễn đạt hợp đồng kiểm thử:
+Distinguish two concepts when expressing the test contract:
 
-- `contentVersion`: tăng khi dữ liệu cần phê duyệt thay đổi, chẳng hạn số lượng, giá áp dụng, loại tiền hoặc người thụ hưởng.
-- `rowVersion`: phục vụ phát hiện cập nhật cạnh tranh; có thể tăng khi trạng thái chuyển từ đã duyệt sang đang thanh toán.
+- `contentVersion`: increments when data requiring approval changes, such as quantity, applicable price, currency, or beneficiary.
+- `rowVersion`: used for optimistic concurrency conflict detection; may increment when the state transitions from approved to payment pending.
 
-Ví dụ phê duyệt lưu `approvedContentVersion = 7` và `approvedAmount = 1_000_000 VND`. Thanh toán phải dùng nội dung phiên bản 7 với cùng số tiền và loại tiền. Không nên vô tình làm phê duyệt hết hiệu lực chỉ vì một thay đổi kỹ thuật tăng `rowVersion`.
+For example, an approval stores `approvedContentVersion = 7` and `approvedAmount = 1_000_000 VND`. Payment must use content version 7 with the same amount and currency. Avoid accidentally invalidating an approval just because a technical update incremented `rowVersion`.
 
-Ngược lại, nếu số lượng thay đổi làm `contentVersion` thành 8, một chữ ký hoặc mã phê duyệt của phiên bản 7 không được dùng tiếp.
+Conversely, if a quantity change advances `contentVersion` to 8, a signature or approval token for version 7 must no longer be accepted.
 
-## 4. Viết bất biến trước khi viết kịch bản
+## 4. Write invariants before writing scenarios
 
-Bất biến là thuộc tính phải đúng ở mọi trạng thái quan sát được theo hợp đồng, đặc biệt sau khi transaction commit và sau khi xử lý bất đồng bộ hội tụ.
+An invariant is a property that must hold across all observable states under the contract, especially after transaction commits and after asynchronous processing converges.
 
-| Mã | Bất biến cần bảo vệ | Bằng chứng quan sát |
+| ID | Invariant to protect | Observable evidence |
 | --- | --- | --- |
-| I1 | Chỉ chủ thể được phép mới tác động lên đơn thuộc tenant phù hợp | Đơn, tenant, người thao tác và quyết định phân quyền |
-| I2 | Không tạo thao tác thanh toán khi thiếu phê duyệt hợp lệ | Trạng thái, bản ghi phê duyệt, bảng thao tác và outbox |
-| I3 | Nội dung và số tiền thanh toán khớp nội dung được duyệt | `contentVersion`, số tiền, loại tiền và dữ liệu tính giá |
-| I4 | Một đơn có tối đa một khoản thu thành công | Sổ giao dịch và sổ khoản thu của bộ mô phỏng cổng thanh toán |
-| I5 | Retry không tạo thêm tác dụng nghiệp vụ cho cùng thao tác | Bản ghi idempotency, operation ID và số khoản thu |
-| I6 | Một thay đổi nghiệp vụ và ý định phát sự kiện tương ứng cùng commit hoặc cùng rollback | Đơn, bản ghi thao tác và outbox trong database |
-| I7 | Tổng đã hoàn cộng tổng hoàn đang giữ chỗ không vượt số đã thu | Refund ledger và các yêu cầu hoàn ở trạng thái đang xử lý |
-| I8 | Quyết định cho phép dựa trên dữ liệu còn hiệu lực tại điểm quyết định đã xác định | Phiên bản đơn, chính sách quyền và lịch sử thay đổi |
+| I1 | Only authorized principals act on orders in the matching tenant | Order, tenant, actor, and authorization decision |
+| I2 | No payment operation created without a valid approval | State, approval record, operations table, and outbox |
+| I3 | Payment content and amount match the approved content | `contentVersion`, amount, currency, and pricing inputs |
+| I4 | An order has at most one successful charge | Transaction ledger and charge ledger of the payment gateway simulator |
+| I5 | Retries create no additional business effects for the same operation | Idempotency record, operation ID, and charge count |
+| I6 | A business change and its corresponding event intent commit or roll back together | Order, operation record, and outbox in the database |
+| I7 | Total refunded plus total reserved refunds does not exceed captured amount | Refund ledger and refund requests in pending states |
+| I8 | Allow decisions rely on data still valid at the defined decision point | Order version, permission policy, and change history |
 
-Một yêu cầu bị từ chối có thể tạo security audit hoặc tăng bộ đếm giám sát. Vì vậy, câu “không có thay đổi” cần được hiểu là **không có thay đổi nghiệp vụ bị cấm**, không phải database tuyệt đối không được ghi bất cứ thứ gì.
+A rejected request may create a security audit record or increment monitoring counters. Therefore, "no changes" should be understood as **no forbidden business mutations**, not that the database must write absolutely nothing.
 
-Với xử lý bất đồng bộ, có thể tồn tại khoảng thời gian cổng thanh toán đã thu nhưng đơn vẫn là `PAYMENT_PENDING`. Trạng thái trung gian này phải có thao tác và dữ liệu đối soát tương ứng; không yêu cầu hai hệ thống độc lập cập nhật tức thời như một transaction duy nhất.
+With asynchronous processing, there can be a window where the payment gateway has captured funds while the order is still `PAYMENT_PENDING`. This intermediate state must have corresponding operation and reconciliation data; do not require two independent systems to update instantaneously as a single transaction.
 
-## 5. Chọn ranh giới tích hợp có thể phát hiện lỗi thật
+## 5. Choosing an integration boundary that catches real bugs
 
-Một bố trí kiểm thử phù hợp gồm:
+An appropriate test setup includes:
 
 ```text
 HTTP test client
-    -> bộ lọc xác thực và phân quyền thật
-    -> controller và application service thật
-    -> domain policy và transaction thật
-    -> database dùng migration thật
-    -> outbox worker thật
-    -> payment simulator có sổ khoản thu
+    -> real authentication and authorization filters
+    -> real controllers and application services
+    -> real domain policies and transactions
+    -> database using real migrations
+    -> real outbox worker
+    -> payment simulator with a charge ledger
 ```
 
-Database kiểm thử nên cùng loại hệ quản trị với môi trường triển khai, nhất là khi test liên quan khóa, unique constraint, mức cô lập hoặc truy vấn đặc thù. Database trong bộ nhớ có thể khác hành vi ở những điểm này.
+The test database should be the same database engine as production, especially when tests involve locks, unique constraints, isolation levels, or engine-specific queries. In-memory databases can behave differently in these areas.
 
-Giữ thật các thành phần đang bảo vệ bất biến: policy phân quyền, truy vấn tenant, cơ chế idempotency, transaction, ràng buộc dữ liệu và bộ xử lý sự kiện trong phạm vi ca kiểm thử. Nếu mock service nghiệp vụ trả sẵn “đã duyệt”, test không còn chứng minh rằng phê duyệt được kiểm tra.
+Keep the components protecting invariants real: authorization policies, tenant-filtered queries, idempotency mechanisms, transactions, data constraints, and event processors within the test case's scope. If you mock the business service to always return "approved", the test no longer proves that approval is checked.
 
-Bộ mô phỏng thanh toán nên hỗ trợ:
+The payment simulator should support:
 
-- Ghi riêng số lần nhận yêu cầu và số khoản thu thành công.
-- Gắn khoản thu với merchant, operation ID, số tiền và loại tiền.
-- Mô phỏng việc đã nhận và thu tiền nhưng làm mất phản hồi.
-- Trả kết quả xác định thất bại hoặc kết quả chưa xác định.
-- Gửi lại webhook, gửi sai thứ tự và dùng cùng event ID.
-- Tuân thủ hợp đồng idempotency của dịch vụ được mô phỏng.
+- Recording the number of received requests separately from the number of successful charges.
+- Binding charges to merchant, operation ID, amount, and currency.
+- Simulating receiving and capturing funds while dropping the response.
+- Returning deterministic failure or indeterminate outcomes.
+- Redelivering webhooks, delivering out of order, and reusing the same event ID.
+- Honoring the idempotency contract of the simulated service.
 
-Bộ mô phỏng cần có hành vi bám sát hợp đồng tích hợp. Một mock luôn trả `200 OK` không đủ để kiểm tra khôi phục sau timeout. Các ca hợp đồng hoặc sandbox riêng giúp phát hiện khác biệt giữa mô phỏng và nhà cung cấp thật.
+The simulator's behavior must adhere closely to the integration contract. A mock that always returns `200 OK` is insufficient to test recovery after a timeout. Dedicated contract cases or a sandbox help detect discrepancies between the simulator and the real provider.
 
-## 6. Lập ma trận thay vì chỉ liệt kê endpoint
+## 6. Build a matrix instead of merely listing endpoints
 
-Mỗi ca kiểm thử nên xác định ít nhất: trạng thái ban đầu, actor, đối tượng, chuỗi hành động, biến thể lạm dụng và bất biến cần kiểm tra.
+Each test case should specify at least: initial state, actor, object, action sequence, abuse variant, and invariant to verify.
 
-| Ca | Chuỗi hoặc biến thể | Kết quả nghiệp vụ mong đợi |
+| Case | Sequence or variant | Expected business outcome |
 | --- | --- | --- |
-| Luồng chuẩn | Tạo → gửi duyệt → người khác duyệt → thanh toán | Một khoản thu đúng số tiền được duyệt |
-| Bỏ bước | Tạo → gọi thanh toán trực tiếp | Bị từ chối; không có payment operation hoặc lệnh thu |
-| Đảo thứ tự | Duyệt khi đơn còn nháp | Không ghi phê duyệt có hiệu lực |
-| Tự duyệt | Requester có thêm vai trò approver rồi duyệt đơn của mình | Vẫn bị từ chối theo quy tắc tách nhiệm vụ |
-| Sai đối tượng | Người cùng tenant đổi ID sang đơn của người khác | Không được thanh toán đơn ngoài quyền |
-| Sai tenant | Approver của tenant A duyệt đơn tenant B | Không thay đổi đơn hoặc tiết lộ dữ liệu bị cấm |
-| Phê duyệt cũ | Duyệt → sửa số lượng → thanh toán | Phê duyệt cũ không còn dùng được |
-| Sửa giá qua payload | Chèn `total`, `approvedAmount` hoặc `status` vào request | Không dùng giá hoặc trạng thái do client tự quyết |
-| Replay | Gửi lại cùng key và cùng nội dung | Không tạo thêm khoản thu |
-| Key xung đột | Dùng lại key với nội dung khác | Xử lý theo hợp đồng xung đột; không dùng nhầm kết quả cũ |
-| Hai key | Gửi hai yêu cầu thanh toán cùng đơn bằng hai key khác nhau | Vẫn tối đa một khoản thu |
-| Thu hồi quyền | Gửi duyệt → thu hồi quyền approver → thử duyệt | Quyết định theo chính sách hiệu lực quyền đã công bố |
-| Hết hạn | Thanh toán đúng trước, tại và sau hạn phê duyệt | Thỏa quy ước biên thời gian đã xác định |
-| Hủy và thanh toán | Hai thao tác cạnh tranh trên đơn đã duyệt | Chỉ kết quả tương thích với một thứ tự hợp lệ được chấp nhận |
-| Hoàn tiền cạnh tranh | Hai yêu cầu hoàn riêng lẻ hợp lệ nhưng tổng vượt số đã thu | Tổng hoàn và giữ chỗ không vượt giới hạn |
-| Callback giả | Callback cho sai đơn, sai số tiền hoặc không xác thực | Không đánh dấu đơn đã trả tiền |
-| Callback trùng | Xử lý lại cùng xác nhận thanh toán | Không nhân đôi ledger hoặc lệnh giao hàng |
+| Standard flow | Create → submit → another user approves → pay | One charge matching the approved amount |
+| Skip step | Create → call pay directly | Rejected; no payment operation or capture command |
+| Out-of-order | Approve while order is still draft | No effective approval recorded |
+| Self-approval | Requester also holds approver role and approves own order | Still rejected per separation-of-duties rule |
+| Wrong object | Same-tenant user swaps ID to another user's order | Cannot pay for an order outside their scope |
+| Wrong tenant | Approver in tenant A approves tenant B's order | No order mutation or unauthorized data disclosure |
+| Stale approval | Approve → edit quantity → pay | Old approval is no longer usable |
+| Price tampering via payload | Inject `total`, `approvedAmount`, or `status` into request | Does not use client-dictated price or status |
+| Replay | Resend same key and same content | Creates no extra charge |
+| Key conflict | Reuse key with different content | Handled per conflict contract; does not mistakenly return old result |
+| Two keys | Send two payment requests for the same order using two different keys | Still at most one charge |
+| Permission revocation | Submit → revoke approver permission → attempt approval | Decided per published permission-validity policy |
+| Expiration | Pay just before, at, and after approval deadline | Satisfies defined time-boundary convention |
+| Cancel vs. pay | Two concurrent operations on an approved order | Only outcomes compatible with a valid ordering are accepted |
+| Concurrent refunds | Two individually valid refund requests whose sum exceeds captured amount | Refunded plus reserved total stays within limit |
+| Fake callback | Callback for wrong order, wrong amount, or unauthenticated | Order is not marked paid |
+| Duplicate callback | Re-process the same payment confirmation | Does not duplicate ledger entries or fulfillment commands |
 
-Không cần thực thi toàn bộ tích Descartes của mọi biến. Ưu tiên những tổ hợp có khả năng phá bất biến, đặc biệt điểm đổi actor, đổi trạng thái, thay nội dung và giao tiếp với hệ thống ngoài.
+There is no need to execute the full Cartesian product of every variable. Prioritize combinations capable of breaking invariants, especially actor switches, state transitions, content changes, and communication with external systems.
 
-Quyền theo đối tượng phải được kiểm tra tại thao tác sử dụng đối tượng; quyền gọi một chức năng chưa đủ để chứng minh quyền trên mọi ID. Đây là trọng tâm của [OWASP API1:2023 — Broken Object Level Authorization](https://api-security.owasp.org/editions/2023/en/0xa1-broken-object-level-authorization/).
+Object-level permissions must be checked at the operation using the object; permission to invoke a feature is not enough to prove permission on every ID. This is the focus of [OWASP API1:2023 — Broken Object Level Authorization](https://api-security.owasp.org/editions/2023/en/0xa1-broken-object-level-authorization/).
 
-## 7. Tạo fixture đúng ranh giới bảo mật
+## 7. Creating fixtures along proper security boundaries
 
-Một bộ dữ liệu tối thiểu có thể gồm:
+A minimal dataset can include:
 
-| Chủ thể | Tenant | Quyền và quan hệ |
+| Subject | Tenant | Permissions and relationships |
 | --- | --- | --- |
-| Alice | A | Requester, sở hữu đơn A1 |
-| Bob | A | Approver có hạn mức đủ, không phải người tạo A1 |
-| Carol | A | Requester khác, không có quyền thanh toán A1 |
-| Dave | B | Requester, sở hữu đơn B1 |
-| Erin | B | Approver có hạn mức đủ cho B1 |
+| Alice | A | Requester, owns order A1 |
+| Bob | A | Approver with sufficient limit, not the creator of A1 |
+| Carol | A | Another requester, has no permission to pay for A1 |
+| Dave | B | Requester, owns order B1 |
+| Erin | B | Approver with sufficient limit for B1 |
 
-Khởi tạo tài khoản, tenant và danh mục sản phẩm bằng fixture hạ tầng là hợp lý. Với các ca chứng minh một luồng bình thường, nên tạo đơn và đưa đơn đến trạng thái cần thiết bằng các lệnh ứng dụng thật.
+Initializing accounts, tenants, and product catalogs with infrastructure fixtures is reasonable. For cases proving a normal flow, create the order and advance it to the required state using real application commands.
 
-Nếu chèn trực tiếp một hàng `status = APPROVED`, test có thể bỏ qua việc hệ thống không hề lưu người duyệt hoặc phiên bản được duyệt. Fixture trực tiếp vẫn hữu ích để tái tạo dữ liệu cũ, dữ liệu hỏng hoặc tình huống migration, nhưng phải ghi rõ mục tiêu khác biệt đó.
+If you directly insert a row with `status = APPROVED`, the test might overlook that the system fails to store the approver or approved version. Direct fixtures remain useful for reproducing legacy data, corrupted data, or migration scenarios, but that distinct purpose must be documented explicitly.
 
-Khi gọi API, sử dụng cơ chế xác thực được ứng dụng kiểm tra thật: tài khoản của môi trường test hoặc token được ký bởi bộ phát hành test mà cấu hình test tin cậy. Không giả định thêm header `X-Role: ADMIN` là tương đương với một principal đã được xác thực.
+When calling APIs, use the authentication mechanism that the application actually verifies: test-environment accounts or tokens signed by a test issuer trusted by the test configuration. Do not assume adding an `X-Role: ADMIN` header is equivalent to an authenticated principal.
 
-Mỗi test cần ID riêng cho tenant, đơn, idempotency key và correlation ID. Cô lập cả dữ liệu database lẫn hàng đợi, trạng thái của payment simulator và các tác vụ nền. Chỉ rollback transaction của luồng test không dọn được dữ liệu đã commit bởi HTTP server hoặc worker chạy ở luồng khác.
+Each test needs distinct IDs for tenant, order, idempotency key, and correlation ID. Isolate database data as well as queues, payment simulator state, and background jobs. Rolling back only the test thread's transaction does not clean up data committed by an HTTP server or worker running on another thread.
 
-## 8. Ví dụ Java: kiểm tra chuỗi hành động và hậu điều kiện
+## 8. Java examples: verifying action sequences and postconditions
 
-Các đoạn dưới đây là **mã minh họa theo phong cách JUnit**, dùng DSL kiểm thử do dự án tự cung cấp. Chúng không phải một lớp có thể sao chép rồi chạy ngay.
+The snippets below are **illustrative JUnit-style code** using a project-provided testing DSL. They are not a copy-paste-ready runnable class.
 
-Quy ước của DSL:
+DSL conventions:
 
-- `flow.draftOwnedBy` và `flow.approvedOwnedBy` gọi các API thật theo thứ tự hợp lệ.
-- `api` là HTTP client đến server test; danh tính truyền vào được chuyển thành thông tin xác thực hợp lệ.
-- `probe` đọc dữ liệu đã commit qua kết nối riêng; không dùng đối tượng ORM còn nằm trong persistence context cũ.
-- `gateway` truy vấn sổ khoản thu của payment simulator.
-- `businessSnapshot` chỉ lấy các trường và bản ghi nghiệp vụ cần bảo vệ, loại trừ security audit được phép ghi khi từ chối.
-- `awaitPaid` chờ có giới hạn thời gian và trả về khi trạng thái cùng các bằng chứng liên quan đã hội tụ.
+- `flow.draftOwnedBy` and `flow.approvedOwnedBy` invoke real APIs in valid order.
+- `api` is an HTTP client to the test server; the passed identity is converted into valid authentication credentials.
+- `probe` reads committed data over a separate connection; it does not use ORM entities sitting in a stale persistence context.
+- `gateway` queries the payment simulator's charge ledger.
+- `businessSnapshot` captures only the business fields and records to protect, excluding security audit logs allowed on rejection.
+- `awaitPaid` waits with a timeout and returns once the state and related evidence have converged.
 
-Trong hợp đồng API minh họa, sai trạng thái trả `409 STATE_CONFLICT`, truy cập đối tượng bị ẩn trả `404` và yêu cầu thanh toán mới được tiếp nhận trả `202`. Sản phẩm có thể chọn mã khác; test cần theo hợp đồng sản phẩm và luôn kiểm tra hậu điều kiện.
+In this illustrative API contract, invalid state returns `409 STATE_CONFLICT`, hidden object access returns `404`, and an accepted new payment request returns `202`. Products may choose different codes; tests must follow the product contract and always verify postconditions.
 
-### 8.1. Không thanh toán được khi bỏ bước duyệt
+### 8.1. Cannot pay when skipping the approval step
 
 ```java
 @Test
@@ -211,9 +211,9 @@ void paymentCannotSkipApproval() {
 }
 ```
 
-Kiểm tra không có payment operation hoặc payment outbox giúp chứng minh lệnh thu chưa được lập lịch. Nếu hệ thống còn đường gọi trực tiếp cổng thanh toán hoặc cơ chế hàng đợi khác, bổ sung quan sát tương ứng; không suy ra “không thu tiền” chỉ từ một bảng trống.
+Checking for zero payment operations or payment outbox rows helps prove no charge command was scheduled. If the system also has a direct call path to the payment gateway or another queue mechanism, add corresponding observations; do not infer "no charge" from a single empty table.
 
-### 8.2. Sửa dữ liệu làm mất hiệu lực phê duyệt cũ
+### 8.2. Editing data invalidates prior approval
 
 ```java
 @Test
@@ -260,11 +260,11 @@ void changedContentRequiresFreshApproval() {
 }
 ```
 
-Ca này vừa chứng minh đường tấn công bị chặn, vừa xác minh người dùng có thể tiếp tục luồng hợp lệ sau khi duyệt lại. Nó cũng kiểm tra rằng số tiền thật được thu khớp nội dung mới.
+This case both proves the attack path is blocked and verifies the user can continue the valid flow after re-approval. It also verifies that the actual captured amount matches the new content.
 
-Nếu sản phẩm chọn cấm sửa đơn sau khi duyệt, kết quả mong đợi phải đổi thành “yêu cầu sửa bị từ chối và phiên bản cũ giữ nguyên”. Không áp đặt chính sách quay về nháp khi hợp đồng thực tế không cho phép.
+If the product chooses to forbid editing an order after approval, the expected outcome must change to "the edit request is rejected and the old version remains intact". Do not impose a revert-to-draft policy when the actual contract does not allow it.
 
-### 8.3. Vai trò đúng nhưng tenant sai vẫn phải bị chặn
+### 8.3. Right role in the wrong tenant must still be blocked
 
 ```java
 @Test
@@ -278,56 +278,56 @@ void approverCannotApproveAnotherTenantsOrder() {
     assertFalse(probe.hasEffectiveApproval(foreignOrder.id()));
     assertEquals(0, probe.paymentOutboxCount(foreignOrder.id()));
 
-    // Đối chứng: người có quyền thật vẫn duyệt được.
+    // Control case: the truly authorized actor can still approve.
     api.approve(erin, foreignOrder.id()).expectStatus(200);
 }
 ```
 
-Đối chứng hợp lệ giúp phân biệt “hệ thống bảo vệ đúng” với “mọi lời gọi đều hỏng vì fixture hoặc xác thực sai”. Cũng cần ca trong cùng tenant, vì một truy vấn có điều kiện tenant chưa chứng minh đã kiểm tra quyền sở hữu hoặc quyền theo đối tượng.
+The valid control case distinguishes "the system protects correctly" from "every call fails due to a broken fixture or authentication". Same-tenant cases are also needed, because a tenant-filtered query alone does not prove ownership or object-level permission checks.
 
-## 9. Kiểm thử idempotency theo tác dụng nghiệp vụ
+## 9. Testing idempotency by business effect
 
-Idempotency là khả năng xử lý retry mà không lặp tác dụng cần được bảo vệ. Cần phân biệt:
+Idempotency is the ability to handle retries without repeating protected effects. Distinguish:
 
-- Cùng một yêu cầu được gửi lại do client không nhận phản hồi.
-- Hai yêu cầu có key khác nhau nhưng đều cố thu tiền cho cùng một đơn.
-- Cùng key nhưng nội dung đã thay đổi.
-- Một người khác cố dùng key đã biết để đọc lại kết quả không thuộc quyền mình.
+- The same request resent because the client did not receive a response.
+- Two requests with different keys both attempting to collect money for the same order.
+- Same key with modified content.
+- Another user attempting to use a known key to read back results outside their permission.
 
-| Tình huống | Điều cần kiểm chứng |
+| Scenario | What to verify |
 | --- | --- |
-| Cùng key, cùng nội dung, thực thi tuần tự | Trả cùng operation ID theo hợp đồng; chỉ một khoản thu |
-| Cùng key, cùng nội dung, gửi đồng thời | Có thể báo đang xử lý hoặc trả kết quả đã có; không tạo hai thao tác độc lập |
-| Cùng key, khác nội dung có ý nghĩa | Không trả nhầm kết quả cũ như thể nội dung mới đã được xử lý |
-| Khác key, cùng đơn đã trả tiền | Ràng buộc nghiệp vụ vẫn ngăn thu lần hai |
-| Client timeout sau khi server đã commit | Retry truy ra thao tác cũ và không tạo khoản thu mới |
-| Nhà cung cấp đã thu nhưng phản hồi bị mất | Đối soát hoặc retry với định danh thao tác ổn định; không tạo giao dịch mới tùy tiện |
-| Actor không có quyền gửi lại key hợp lệ của người khác | Không nhận kết quả nhạy cảm và không gây tác dụng nghiệp vụ |
-| Key hết thời gian lưu | Đơn đã thanh toán vẫn được bảo vệ bởi trạng thái và ràng buộc nghiệp vụ |
+| Same key, same content, sequential execution | Returns the same operation ID per contract; only one charge |
+| Same key, same content, concurrent submission | May report in-progress or return existing result; does not create two independent operations |
+| Same key, different meaningful content | Does not mistakenly return old result as if new content was processed |
+| Different key, same already-paid order | Business constraints still prevent a second charge |
+| Client timeout after server committed | Retry traces back to the old operation and creates no new charge |
+| Provider captured funds but response was lost | Reconciliation or retry with stable operation ID; does not arbitrarily create a new transaction |
+| Unauthorized actor replays another's valid key | Receives no sensitive result and causes no business effect |
+| Key retention expires | Paid order remains protected by state and business constraints |
 
-Phạm vi key phải được công bố, chẳng hạn theo tenant, principal và loại thao tác. Nếu hợp đồng cho phép nhiều actor cùng retry một thao tác được ủy quyền, phạm vi cần phản ánh chính sách đó. Kiểm thử cả trường hợp hai tenant dùng chuỗi key giống nhau.
+Key scope must be declared, such as by tenant, principal, and operation type. If the contract allows multiple actors to retry an authorized operation, the scope must reflect that policy. Also test the case where two tenants use identical key strings.
 
-Request fingerprint phải phản ánh các dữ liệu có ý nghĩa theo hợp đồng, chẳng hạn đối tượng đích, payment method hoặc loại tiền khi được phép truyền. Tránh coi việc đổi thứ tự thuộc tính JSON là thay đổi nghiệp vụ nếu API coi hai nội dung đó tương đương.
+The request fingerprint must reflect meaningful fields per contract, such as target object, payment method, or currency when allowed. Avoid treating JSON property reordering as a business change if the API considers both payloads equivalent.
 
-Việc tìm thấy kết quả trong kho idempotency không được tự động bỏ qua kiểm tra quyền truy cập hiện tại. Cần thử retry sau khi actor bị thu hồi quyền hoặc mất quyền trên đối tượng, với kỳ vọng dựa trên chính sách hiệu lực đã định.
+Finding a result in the idempotency store must not automatically skip current access permission checks. Test retrying after an actor's permissions are revoked or object access is lost, with expectations based on the defined validity policy.
 
-Với cổng thanh toán, số lần gọi HTTP có thể lớn hơn một trong khi số khoản thu vẫn bằng một. Đếm số lần gọi mock rồi yêu cầu luôn bằng một có thể làm test sai khi cơ chế retry hoạt động đúng.
+For payment gateways, the number of HTTP calls can exceed one while the number of charges remains one. Counting mock calls and requiring it to always equal one can break tests when legitimate retry logic is working properly.
 
-## 10. Kiểm thử cạnh tranh bằng các request độc lập
+## 10. Concurrency testing with independent requests
 
-Một lỗi điển hình:
+A typical bug:
 
 ```text
-Request A đọc đơn APPROVED
-Request B đọc đơn APPROVED
-Request A tạo payment operation
-Request B tạo payment operation
-Hai operation cùng được gửi sang cổng thanh toán
+Request A reads APPROVED order
+Request B reads APPROVED order
+Request A creates payment operation
+Request B creates payment operation
+Both operations are sent to the payment gateway
 ```
 
-Test tuần tự khó làm lộ lỗi này. Cần cho hai request chạy qua hai transaction độc lập và xác minh trạng thái cuối cùng cùng toàn bộ tác dụng phụ.
+Sequential tests rarely expose this bug. Run two requests across two independent transactions and verify the final state along with all side effects.
 
-Đoạn mã sau đồng bộ thời điểm bắt đầu ở phía client:
+The following snippet synchronizes the start time on the client side:
 
 ```java
 @Test
@@ -387,210 +387,210 @@ void differentKeysCannotChargeOneOrderTwice() throws Exception {
 }
 ```
 
-HTTP client trong ví dụ phải dùng an toàn giữa các luồng hoặc tạo session riêng cho mỗi request. Cấu hình connection pool và server cũng phải cho phép hai yêu cầu thực sự cùng tiến triển.
+The HTTP client in the example must be thread-safe or create a separate session per request. Connection pool and server settings must also allow both requests to actually progress concurrently.
 
-Helper `assertAllowedConcurrentPaymentResponses` cần đối chiếu hợp đồng cụ thể. Ví dụ, một request nhận `202`, request còn lại nhận `409 ALREADY_PROCESSING`; hệ thống khác có thể trả cùng operation ID cho cả hai. Không chấp nhận tùy tiện mọi mã lỗi chỉ để làm test xanh.
+The `assertAllowedConcurrentPaymentResponses` helper must check against the concrete contract. For instance, one request receives `202` and the other receives `409 ALREADY_PROCESSING`; another system might return the same operation ID to both. Do not arbitrarily accept any error code just to make the test green.
 
-### 10.1. Start gate chưa chứng minh đã chạm đúng cửa sổ lỗi
+### 10.1. A start gate does not prove the exact bug window was hit
 
-Hai request bắt đầu gần nhau vẫn có thể được xử lý tuần tự. Để tái hiện một race quan trọng ổn định hơn, có thể đặt test hook kiểm soát được tại ranh giới phù hợp trong server:
+Two requests starting close together may still execute sequentially. To reproduce an important race more deterministically, place a controllable test hook at the appropriate server boundary:
 
-- Với thiết kế optimistic concurrency, cho hai transaction cùng đọc phiên bản ban đầu rồi mới cho tiếp tục ghi.
-- Với thiết kế khóa bi quan, quan sát transaction thứ hai đang chờ khóa và kiểm tra nó đọc lại điều kiện sau khi transaction đầu commit.
-- Không đặt một barrier yêu cầu cả hai request cùng vào sau đoạn đã giữ khóa độc quyền; request thứ hai có thể không bao giờ tới được barrier.
+- For optimistic concurrency designs, let both transactions read the initial version before allowing either to write.
+- For pessimistic locking designs, observe the second transaction waiting on the lock and verify it re-reads conditions after the first transaction commits.
+- Do not place a barrier requiring both requests to enter past an exclusive lock acquisition; the second request may never reach the barrier.
 
-Hook chỉ phối hợp lịch thực thi, không thay policy hoặc bỏ qua transaction. Nếu cần fault injection, cấu hình đó chỉ được bật trong môi trường kiểm thử.
+Hooks only coordinate execution scheduling; they must not alter policies or bypass transactions. If fault injection is needed, enable that configuration only in the test environment.
 
-Ngoài hai lần thanh toán, nên kiểm tra những cặp thao tác có xung đột nghiệp vụ: thanh toán với hủy, duyệt với sửa nội dung, hai lần áp mã ưu đãi và hai yêu cầu hoàn tiền. Kết quả phải tương ứng với một thứ tự thực thi hợp lệ đã được hợp đồng cho phép.
+Beyond two payments, test operation pairs with business conflicts: payment vs. cancel, approval vs. content edit, two coupon applications, and two refund requests. Outcomes must correspond to a valid execution order permitted by the contract.
 
-## 11. Kiểm thử transaction và lỗi giữa các bước
+## 11. Testing transactions and mid-step failures
 
-Chỉ kiểm tra trường hợp mọi thành phần thành công sẽ bỏ sót nhiều lỗi logic. Hãy đặt điểm lỗi tại những ranh giới mà dữ liệu hoặc tác dụng phụ bắt đầu thay đổi.
+Testing only when every component succeeds misses many logic bugs. Place failure points at boundaries where data or side effects begin to change.
 
-| Điểm lỗi được chủ động tạo | Điều cần kiểm tra sau lỗi hoặc sau khôi phục |
+| Intentionally injected failure point | What to verify after failure or recovery |
 | --- | --- |
-| Lỗi trước commit khi đã sửa đơn nhưng chưa ghi xong outbox | Thay đổi đơn, payment operation và outbox cùng rollback |
-| Database đã commit nhưng server chưa trả HTTP response | Retry nhận diện thao tác đã có; không tạo thao tác thanh toán mới |
-| Outbox đã commit nhưng worker chưa nhận | Sau khi worker hoạt động lại, lệnh được xử lý và vẫn gắn với operation cũ |
-| Worker gửi thành công rồi chết trước khi đánh dấu đã gửi | Gửi lại không tạo khoản thu hoặc tác dụng nghiệp vụ trùng |
-| Cổng thanh toán đã thu nhưng trả timeout | Đơn giữ trạng thái chưa xác định phù hợp; đối soát tìm được khoản thu |
-| Callback được xử lý rồi mất ACK | Lần giao lại không thêm capture ledger hoặc lệnh giao hàng |
-| Callback báo thu tiền cho sai số tiền hoặc sai loại tiền | Không chuyển đơn thành đã thanh toán hợp lệ; ghi nhận để đối soát |
-| Bước hậu xử lý thất bại sau khi đã thu tiền | Không tuyên bố rollback được khoản thu; thực hiện retry hoặc quy trình bù theo thiết kế |
+| Failure before commit after editing order but before writing outbox | Order mutation, payment operation, and outbox all roll back together |
+| Database committed but server has not returned HTTP response | Retry identifies the existing operation; no new payment operation created |
+| Outbox committed but worker has not picked it up | Once worker resumes, command is processed and remains tied to the old operation |
+| Worker dispatches successfully then crashes before marking sent | Redelivery does not create duplicate charges or business effects |
+| Payment gateway captured funds but returned timeout | Order remains in an appropriate indeterminate state; reconciliation finds the charge |
+| Callback processed then ACK lost | Redelivery does not add capture ledger entries or fulfillment commands |
+| Callback reports capture for wrong amount or wrong currency | Order does not transition to validly paid; recorded for reconciliation |
+| Post-processing step fails after capture | Do not claim the charge can be rolled back; run retry or compensation flow per design |
 
-Giả sử hệ thống cần lưu đồng thời chuyển trạng thái đơn và một ý định thanh toán trong outbox. Kiểm thử rollback phải đọc cả hai sau khi transaction thất bại. Chỉ xác minh rằng service ném exception không chứng minh rollback đã xảy ra.
+Suppose the system must atomically save an order state transition and a payment intent in the outbox. Rollback tests must read both after the transaction fails. Simply verifying that the service throws an exception does not prove rollback occurred.
 
-Transaction của database không tự rollback được một khoản thu đã thực hiện ở nhà cung cấp. Vì vậy, không thiết kế oracle theo giả định “bất kỳ exception nào cũng làm mọi hệ thống trở về như cũ”. Hãy kiểm tra trạng thái chờ đối soát, định danh thao tác ổn định và hành vi bù đã được quy định.
+A database transaction cannot automatically roll back a charge already executed at an external provider. Therefore, do not design an oracle assuming "any exception restores all systems to their prior state". Verify the pending-reconciliation state, stable operation identity, and defined compensation behavior.
 
-Khi dùng outbox, thông điệp có thể được gửi lại. Mục tiêu cần chứng minh là việc giao lại không làm nhân đôi tác dụng nghiệp vụ. Không suy ra bảo đảm “exactly once” toàn hệ thống chỉ từ một test có một thông điệp.
+With an outbox, messages may be redelivered. The goal to prove is that redelivery does not duplicate business effects. Do not infer system-wide "exactly once" guarantees from a single test with one message.
 
-### 11.1. Một kịch bản khôi phục đầy đủ
+### 11.1. A complete recovery scenario
 
 ```text
-Given: đơn đã duyệt, chưa có khoản thu
-And: simulator sẽ thu tiền rồi làm mất phản hồi
-When: requester gửi lệnh thanh toán
-Then: simulator ghi đúng một khoản thu
-And: ứng dụng chưa tùy tiện coi timeout là thất bại cuối cùng
+Given: approved order, no charges yet
+And: simulator will capture funds then drop the response
+When: requester submits payment command
+Then: simulator records exactly one charge
+And: application does not prematurely treat timeout as a final failure
 
-When: client retry và worker thực hiện đối soát
-Then: ứng dụng tìm lại cùng thao tác thanh toán
-And: đơn cuối cùng chuyển PAID
-And: capture ledger có đúng một bản ghi thành công
-And: simulator vẫn chỉ có một khoản thu đúng số tiền được duyệt
-And: mọi lệnh còn chờ của đơn đã được xử lý hoặc kết thúc hợp lệ
+When: client retries and worker performs reconciliation
+Then: application finds the same payment operation
+And: order eventually transitions to PAID
+And: capture ledger has exactly one successful record
+And: simulator still has only one charge matching the approved amount
+And: all remaining pending commands for the order are processed or validly closed
 ```
 
-Nếu ứng dụng không có worker đối soát mà dùng truy vấn trạng thái khi retry, thay bước thực thi cho đúng kiến trúc. Bất biến về số khoản thu và số tiền vẫn giữ nguyên.
+If the application uses status polling on retry instead of a reconciliation worker, adjust the execution step to match the architecture. The invariants on charge count and amount remain the same.
 
-## 12. Xử lý bất đồng bộ: chọn thời điểm assert đúng
+## 12. Asynchronous processing: choosing the right time to assert
 
-Trong hệ thống có hàng đợi, `202 Accepted` thường chỉ cho biết đã tiếp nhận công việc. Không dùng nó làm bằng chứng đã thu tiền thành công.
+In queued systems, `202 Accepted` usually indicates only that work was accepted. Do not use it as proof that funds were captured.
 
-Một điều kiện chờ tốt gồm thời hạn tối đa và điều kiện nghiệp vụ có thể quan sát được. Chẳng hạn, với một đơn:
+A good wait condition consists of a maximum deadline and an observable business condition. For instance, for an order:
 
-1. Đơn đạt trạng thái cuối mong đợi.
-2. Các payment operation liên quan đã kết thúc hoặc có trạng thái chờ được hợp đồng cho phép.
-3. Outbox và consumer trong phạm vi ca kiểm thử đã xử lý hết công việc liên quan.
-4. Sổ khoản thu bên ngoài và ledger nội bộ đối chiếu đúng số tiền, loại tiền và operation ID.
+1. The order reaches the expected final state.
+2. Related payment operations have finished or reached a pending state allowed by the contract.
+3. Outbox and consumers within the test scope have finished processing related work.
+4. The external charge ledger and internal ledger reconcile with matching amount, currency, and operation ID.
 
-Trong các ví dụ Java, `awaitPaid` cần thực hiện điều kiện hội tụ tương ứng trong môi trường test đã kiểm soát. Nếu helper chỉ chờ thấy cột `state = PAID`, cần thêm bước chờ các lệnh còn lại trước khi khẳng định không có khoản thu trùng.
+In the Java examples, `awaitPaid` should implement the corresponding convergence condition in the controlled test environment. If the helper only waits to see `state = PAID`, add a step to wait for any remaining commands before asserting there are no duplicate charges.
 
-Không dùng `Thread.sleep(3000)` làm điều kiện hoàn tất. Nó có thể quá ngắn khi máy bận và quá dài khi mọi thứ đã xong. Dùng polling có timeout hoặc tín hiệu hoàn tất, đồng thời xuất chẩn đoán về operation và thông điệp đang chờ khi hết hạn.
+Do not use `Thread.sleep(3000)` as a completion condition. It can be too short on a busy machine and too long when everything has already finished. Use bounded polling or a completion signal, and output diagnostics about pending operations and messages upon timeout.
 
-Đối với mệnh đề phủ định như “không phát lệnh thu”, việc thấy số lượng bằng 0 ngay sau response chưa đủ nếu một worker vẫn có thể tạo lệnh sau đó. Tùy kiến trúc, cần chứng minh không hề tạo ý định thanh toán trong transaction, hoặc cho công việc liên quan được xử lý hết rồi kiểm tra lại.
+For negative claims such as "no charge command issued", seeing a count of 0 immediately after the response is insufficient if a worker can still create the command afterward. Depending on architecture, either prove no payment intent was created in the transaction or let related work drain before checking again.
 
-Một khoảng chờ hữu hạn không thể chứng minh sự kiện sẽ không bao giờ xảy ra trong tương lai. Độ tin cậy đến từ mô hình công việc đã được kiểm soát, các ràng buộc bảo vệ bất biến và quan sát tại những ranh giới thực thi phù hợp.
+A finite wait cannot prove an event will never happen in the future. Confidence comes from controlled work modeling, constraints protecting invariants, and observations at the appropriate execution boundaries.
 
-## 13. Kiểm thử thời gian, phiên và thay đổi quyền
+## 13. Testing time, sessions, and permission changes
 
-Một workflow có thể kéo dài qua nhiều phút hoặc nhiều ngày. Không giữ nguyên mọi giả định của bước đầu cho các bước sau.
+A workflow may span minutes or days. Do not hold all assumptions from the first step constant for later steps.
 
-### 13.1. Hạn phê duyệt
+### 13.1. Approval expiration
 
-Nếu hợp đồng yêu cầu `now < approval.expiresAt`, cần kiểm thử:
+If the contract requires `now < approval.expiresAt`, test:
 
-- Ngay trước hạn: được tiếp tục khi các điều kiện khác hợp lệ.
-- Đúng tại hạn: bị từ chối.
-- Sau hạn: bị từ chối và không tạo payment operation.
-- Phê duyệt đã hết hạn nhưng client gửi lại timestamp hoặc approval token cũ: không làm thời gian phía server thay đổi.
+- Just before expiration: proceeds when other conditions are valid.
+- Exactly at expiration: rejected.
+- After expiration: rejected and creates no payment operation.
+- Approval already expired, yet client resends an old timestamp or approval token: does not alter server-side time.
 
-Dùng đồng hồ có thể điều khiển trong môi trường test thay cho chờ thời gian thực. Nếu thời gian được lấy từ database hoặc một dịch vụ khác, phải kiểm soát hoặc chuẩn bị dữ liệu theo nguồn thời gian đó; thay một `Clock` trong service chưa chắc đã tác động đến toàn bộ hệ thống.
+Use a controllable clock in the test environment instead of waiting for wall-clock time. If time is obtained from the database or another service, control or seed data according to that time source; swapping a `Clock` inside one service may not affect the rest of the system.
 
-Cũng cần chốt thời điểm kiểm tra hiệu lực: lúc tiếp nhận lệnh, lúc tạo operation hay lúc thực hiện tác vụ nền. Khi một yêu cầu bắt đầu trước hạn nhưng xử lý sau hạn, test phải dựa trên quy tắc đã công bố.
+Also lock down when validity is evaluated: at command intake, at operation creation, or when a background job executes. When a request starts before expiration but processes after expiration, tests must follow the published rule.
 
-### 13.2. Quyền thay đổi giữa các bước
+### 13.2. Permission changes between steps
 
-Ví dụ: Bob xem được đơn, sau đó bị hạ hạn mức hoặc mất vai trò approver trước khi gửi lệnh duyệt. Kiểm thử phải xác minh điểm ra quyết định đọc đúng nguồn quyền còn hiệu lực theo thiết kế.
+For example: Bob can view the order, then has his limit lowered or loses the approver role before submitting the approval command. Tests must verify that the decision point reads the effective permission source as designed.
 
-Token tự chứa có thể mang claims còn hợp lệ đến khi hết hạn nếu hệ thống không có cơ chế thu hồi sớm. Không viết test giả định thay đổi quyền trong database lập tức vô hiệu mọi token cũ khi sản phẩm chưa có bảo đảm đó. Thay vào đó, mô tả rõ chính sách hiệu lực, rủi ro được chấp nhận và kiểm tra cơ chế tái xác thực hoặc tra cứu quyền mà thiết kế thực sự cung cấp.
+Self-contained tokens may carry claims valid until expiry if the system has no early revocation mechanism. Do not write tests assuming a database permission update immediately invalidates every old token when the product provides no such guarantee. Instead, state the validity policy and accepted risk clearly, and test the re-authentication or permission-lookup mechanism the design actually provides.
 
-Với thao tác nhạy cảm, cần phân biệt quyền của người khởi tạo lệnh và quyền của tài khoản dịch vụ chạy worker. Worker có quyền kỹ thuật để gọi nhà cung cấp không có nghĩa một lệnh do người dùng không được phép tạo trở thành hợp lệ.
+For sensitive operations, distinguish the permissions of the user initiating the command from those of the service account running the worker. The fact that a worker has technical permission to call a provider does not make a command created by an unauthorized user valid.
 
-## 14. Kiểm thử hoàn tiền như một workflow có ngân sách
+## 14. Testing refunds as a budgeted workflow
 
-Hoàn tiền minh họa rõ việc một request hợp lệ riêng lẻ vẫn có thể phá bất biến tổng hợp.
+Refunds clearly illustrate how individually valid requests can still break an aggregate invariant.
 
-Giả sử đã thu `100_000 VND`. Hai yêu cầu hoàn cùng lúc, mỗi yêu cầu `60_000 VND`, đều nhỏ hơn số đã thu nếu kiểm tra độc lập. Tuy nhiên, chấp nhận cả hai sẽ vượt ngân sách hoàn.
+Suppose `100_000 VND` has been captured. Two concurrent refund requests, each for `60_000 VND`, are both smaller than the captured amount if checked independently. However, accepting both exceeds the refund budget.
 
-Một ca tích hợp cần:
+An integration case needs to:
 
-1. Tạo khoản thu thành công qua luồng hợp lệ.
-2. Gửi đồng thời hai yêu cầu hoàn với hai key khác nhau.
-3. Kiểm tra việc giữ chỗ ngân sách hoàn diễn ra an toàn trong transaction.
-4. Cho worker xử lý các yêu cầu đã được chấp nhận.
-5. Đối chiếu số tiền hoàn tại simulator với refund ledger.
+1. Create a successful capture via the valid flow.
+2. Submit two refund requests concurrently using two different keys.
+3. Verify that reserving the refund budget happens safely inside transactions.
+4. Let workers process the accepted requests.
+5. Reconcile the refunded amount at the simulator against the refund ledger.
 
-Oracle chính là:
+The primary oracle is:
 
 ```text
 successfulRefundAmount + reservedPendingRefundAmount
     <= capturedAmount
 ```
 
-Khi một khoản hoàn chuyển từ đang giữ chỗ sang thành công, không được tính nó hai lần. Khi kết quả còn chưa xác định do timeout, không giải phóng giữ chỗ như thể đã thất bại chắc chắn.
+When a refund moves from reserved to succeeded, it must not be counted twice. When an outcome is still indeterminate due to a timeout, do not release the reservation as if it had definitively failed.
 
-Sau khi xác nhận thất bại cuối cùng và giải phóng giữ chỗ, một yêu cầu mới hợp lệ phải có thể tiếp tục. Kiểm thử cả khả năng khôi phục này để phát hiện lỗi giữ chỗ vĩnh viễn khiến hệ thống ngăn cả hành vi hợp pháp.
+After confirming a final failure and releasing the reservation, a new valid request must be able to proceed. Test this recovery capability as well to catch permanent-reservation bugs that cause the system to block legitimate actions.
 
-## 15. Mở rộng bằng kiểm thử dựa trên mô hình
+## 15. Expanding with model-based testing
 
-Một số lỗi chỉ xuất hiện sau chuỗi thao tác dài:
+Some bugs only appear after long sequences of operations:
 
 ```text
-tạo -> gửi duyệt -> duyệt -> sửa -> gửi lại
--> duyệt lại -> thanh toán -> retry -> callback trùng
+create -> submit -> approve -> edit -> resubmit
+-> re-approve -> pay -> retry -> duplicate callback
 ```
 
-Có thể xây dựng một mô hình tham chiếu nhỏ chứa trạng thái, chủ sở hữu, tenant, phiên bản nội dung, phê duyệt có hiệu lực và ngân sách tiền. Bộ sinh lệnh tạo cả thao tác hợp lệ lẫn thao tác đáng lẽ bị từ chối.
+You can build a small reference model holding state, owner, tenant, content version, active approval, and monetary budget. A command generator produces both valid operations and operations that should be rejected.
 
-Sau mỗi bước đã commit hoặc sau điểm hội tụ được xác định, so sánh kết quả hệ thống với mô hình và kiểm tra các bất biến. Nếu thất bại, lưu seed, chuỗi lệnh, actor, thời gian giả lập và các điểm gây lỗi để chạy lại.
+After each committed step or defined convergence point, compare the system's outcome with the model and verify invariants. On failure, save the seed, command sequence, actors, simulated time, and injected fault points for replay.
 
-Mô hình nên độc lập với implementation. Nếu dùng lại chính hàm policy trong production để tính đáp án mong đợi, cùng một lỗi có thể xuất hiện ở cả hệ thống lẫn oracle.
+The model should be independent of the implementation. Reusing the production policy function to compute expected answers risks reproducing the exact same bug in both the system and the oracle.
 
-Tách hai nhóm:
+Separate two groups:
 
-- Chuỗi tuần tự để kiểm tra thứ tự, phiên bản và hiệu lực quyền.
-- Lịch thực thi đồng thời có kiểm soát để kiểm tra tương tác giữa transaction.
+- Sequential chains to verify ordering, versioning, and permission validity.
+- Controlled concurrent schedules to verify interactions between transactions.
 
-Thu nhỏ chuỗi lỗi giúp biến một kết quả ngẫu nhiên thành ca hồi quy ngắn. Giới hạn độ dài chuỗi và số lượng biến thể theo chi phí thực thi, sau đó tăng phạm vi có chủ đích cho các bất biến rủi ro cao.
+Shrinking failing sequences turns a random finding into a short regression case. Cap sequence length and variant counts according to execution cost, then expand deliberately for high-risk invariants.
 
-## 16. Tổ chức bộ test và bằng chứng thất bại
+## 16. Organizing test suites and failure evidence
 
-Trong CI, có thể chia theo tốc độ và mức rủi ro:
+In CI, tests can be split by speed and risk level:
 
-| Nhóm | Nội dung điển hình | Cách sử dụng |
+| Group | Typical content | Usage |
 | --- | --- | --- |
-| Bộ cốt lõi ổn định | Luồng chuẩn, bỏ bước, tự duyệt, chéo tenant, sửa sau duyệt, replay | Chạy cho thay đổi ảnh hưởng workflow |
-| Bộ tích hợp sâu | Tranh chấp transaction, timeout sau khi thu, crash và giao lại thông điệp | Chạy khi thay đổi cơ chế liên quan và trong kiểm tra định kỳ của dự án |
-| Bộ mở rộng | Chuỗi sinh từ mô hình, nhiều lịch thực thi và nhiều điểm lỗi | Tìm kiếm tình huống mới; lưu ca tối giản làm hồi quy |
+| Stable core suite | Standard flow, step skipping, self-approval, cross-tenant, post-approval edit, replay | Run on changes affecting workflows |
+| Deep integration suite | Transaction contention, post-capture timeout, crashes, and message redelivery | Run on changes to related mechanisms and in periodic project checks |
+| Extended suite | Model-generated sequences, multiple schedules, and multiple fault points | Discover new scenarios; save minimal cases as regressions |
 
-Khi một ca thất bại, nên thu thập bằng chứng có cấu trúc:
+When a case fails, collect structured evidence:
 
-- Test case ID, seed, correlation ID và operation ID.
-- Actor và tenant theo định danh kiểm thử.
-- Trình tự request, mã phản hồi và lỗi nghiệp vụ.
-- Trạng thái đơn, phiên bản nội dung và phiên bản được duyệt.
-- Số tiền, loại tiền, capture ledger, refund ledger và giữ chỗ.
-- Thông điệp outbox, trạng thái consumer và sổ thao tác tại simulator.
-- Điểm lỗi được kích hoạt và tiến trình chờ nào hết hạn.
+- Test case ID, seed, correlation ID, and operation ID.
+- Actor and tenant using test identifiers.
+- Request sequence, response codes, and business errors.
+- Order state, content version, and approved version.
+- Amount, currency, capture ledger, refund ledger, and reservations.
+- Outbox messages, consumer states, and simulator operation ledger.
+- Activated fault points and which waiter timed out.
 
-Không ghi token xác thực, dữ liệu thanh toán thật hoặc bí mật của nhà cung cấp vào log test. Dùng dữ liệu tổng hợp và token của môi trường kiểm thử.
+Never write real authentication tokens, real payment data, or provider secrets into test logs. Use synthetic data and test-environment tokens.
 
-Đối với lỗi race, giữ bằng chứng về lịch thực thi hoặc test hook đã chạm tới. Chạy lại nhiều lần để làm lỗi biến mất không thay thế việc hiểu điều kiện phá bất biến.
+For race bugs, preserve evidence of the execution schedule or test hooks reached. Re-running repeatedly until the failure disappears is no substitute for understanding the invariant-breaking condition.
 
-## 17. Những sai lầm làm test xanh nhưng không bảo vệ workflow
+## 17. Mistakes that make tests green without protecting workflows
 
-| Sai lầm | Vì sao bỏ sót lỗi | Cách thiết kế tốt hơn |
+| Mistake | Why bugs slip through | Better design |
 | --- | --- | --- |
-| Chỉ kiểm tra mã HTTP | Response lỗi có thể xuất hiện sau một phần ghi dữ liệu | Kiểm tra trạng thái và tác dụng phụ đã commit |
-| Chỉ dùng actor có quyền cao nhất | Không chạm vào tách nhiệm vụ hoặc quyền theo đối tượng | Tạo actor khác vai trò, khác chủ sở hữu và khác tenant |
-| Mock toàn bộ nghiệp vụ | Quy tắc cần kiểm tra đã bị thay bằng giá trị dựng sẵn | Giữ thật các thành phần bảo vệ bất biến |
-| Seed mọi đơn ở trạng thái đã duyệt | Không kiểm tra quan hệ giữa phê duyệt và nội dung | Dựng trạng thái qua API thật cho luồng thông thường |
-| Chỉ retry cùng một key | Không kiểm tra ràng buộc “một đơn chỉ thu một lần” | Thử thêm nhiều key cho cùng hành động nghiệp vụ |
-| Đếm HTTP call thay số khoản thu | Retry hợp lệ có thể gọi nhiều lần | Phân biệt số lần thử với tác dụng thành công |
-| Dùng một transaction cho toàn bộ test | Che khuất commit, tranh chấp và hành vi worker | Dùng request và kết nối độc lập |
-| Chờ một khoảng thời gian cố định | Không chứng minh công việc hoàn tất | Chờ điều kiện nghiệp vụ có timeout và chẩn đoán |
-| Chỉ kiểm tra giao diện chính | API phụ, bulk action hoặc callback có thể đi đường khác | Ánh xạ mọi đường ghi vào cùng bất biến |
-| Chỉ kiểm tra tấn công bị chặn | Có thể chặn luôn cả luồng hợp lệ sau đó | Thêm đối chứng và kiểm tra khả năng tiếp tục hợp pháp |
+| Checking only HTTP status codes | Error responses can occur after partial data writes | Verify committed state and side effects |
+| Using only the highest-privilege actor | Never exercises separation of duties or object-level permissions | Create actors with different roles, owners, and tenants |
+| Mocking all business logic | The rules under test were replaced by canned values | Keep invariant-protecting components real |
+| Seeding every order in approved state | Fails to check the link between approval and content | Build state via real APIs for normal flows |
+| Retrying only the same key | Fails to test the "one order charged at most once" constraint | Also test multiple keys for the same business action |
+| Counting HTTP calls instead of charges | Legitimate retries may make multiple calls | Distinguish attempt count from successful effects |
+| Wrapping the entire test in one transaction | Masks commits, contention, and worker behavior | Use independent requests and connections |
+| Waiting a fixed duration | Does not prove work completed | Wait on business conditions with timeout and diagnostics |
+| Testing only the primary UI flow | Secondary APIs, bulk actions, or callbacks may take another path | Map all write paths to the same invariants |
+| Testing only blocked attacks | May end up blocking valid follow-up flows too | Add control cases and verify legitimate continuation |
 
-Đặc biệt, cần kiểm tra các đường sửa dữ liệu như `PUT`, `PATCH`, thao tác hàng loạt, chức năng quản trị hoặc lệnh nội bộ mà hệ thống thực sự cung cấp. Một đường cập nhật số lượng bỏ qua việc vô hiệu phê duyệt có thể phá toàn bộ bảo đảm của đường cập nhật chính.
+In particular, inspect data-modification paths such as `PUT`, `PATCH`, bulk operations, administrative features, or internal commands that the system actually provides. A quantity-update path that skips invalidating approval can break every guarantee of the main update path.
 
-Các endpoint callback cũng là đầu vào của workflow. Kiểm tra xác thực callback, quan hệ giữa merchant, payment operation và order, số tiền, loại tiền, event ID và tính hợp lệ của chuyển trạng thái. Không tin trường `status = SUCCESS` chỉ vì payload có hình thức đúng.
+Callback endpoints are also workflow inputs. Test callback authentication, relationships among merchant, payment operation, and order, amount, currency, event ID, and transition validity. Do not trust a `status = SUCCESS` field solely because the payload is well-formed.
 
-## 18. Checklist hoàn tất thiết kế kiểm thử
+## 18. Checklist for completing test design
 
-Một bộ workflow integration tests có cơ sở khi trả lời được các câu hỏi sau:
+A workflow integration test suite is well-grounded when it can answer the following questions:
 
-- Những bất biến nào đang được bảo vệ, và mỗi bất biến có ca kiểm thử nào?
-- Có đường hợp lệ chứng minh fixture, xác thực và luồng nghiệp vụ hoạt động không?
-- Có thử bỏ bước, đảo thứ tự, sửa sau duyệt và gọi thẳng bước cuối không?
-- Có kiểm tra người cùng tenant nhưng sai đối tượng, người sai tenant và người tự duyệt không?
-- Có phân biệt phiên bản nội dung được duyệt với phiên bản ghi phục vụ concurrency không?
-- Có kiểm tra cả key trùng, key xung đột và nhiều key cho một hành động không?
-- Có request cạnh tranh qua transaction độc lập và bằng chứng đã chạm cửa sổ lỗi cần kiểm tra không?
-- Có thử lỗi trước commit, sau commit và sau tác dụng bên ngoài không?
-- Có đối chiếu ledger, outbox, trạng thái và sổ tác dụng phụ sau khi hội tụ không?
-- Có kiểm tra hoàn tiền hoặc giới hạn tổng hợp tương đương khi nghiệp vụ có những chức năng đó không?
-- Có thể tái hiện một thất bại bằng dữ liệu, seed và lịch thực thi đã lưu không?
+- Which invariants are being protected, and which test cases cover each invariant?
+- Are there valid paths proving that fixtures, authentication, and business flows work?
+- Have step skipping, reordering, post-approval editing, and direct calls to the final step been tested?
+- Have same-tenant wrong-object, wrong-tenant, and self-approval cases been tested?
+- Is the approved content version distinguished from the row version used for concurrency?
+- Have duplicate keys, conflicting keys, and multiple keys for one action been tested?
+- Are there concurrent requests across independent transactions with evidence that the target bug window was exercised?
+- Have failures before commit, after commit, and after external effects been tested?
+- Are ledgers, outbox, state, and external side-effect logs reconciled after convergence?
+- Are refunds or equivalent aggregate limits tested when the business includes those features?
+- Can a failure be reproduced using the saved data, seed, and execution schedule?
 
-Mục tiêu là biến câu “người dùng phải làm đúng quy trình” thành các thuộc tính có thể đo được tại ranh giới thật của hệ thống. Khi một chuỗi yêu cầu hợp lệ về cú pháp vẫn cố vượt quyền, dùng phê duyệt cũ hoặc nhân đôi tác dụng, bộ test phải chỉ ra bất biến nào bị đe dọa và bằng chứng nào cho thấy nó vẫn được giữ.
+The goal is to turn "users must follow the process" into measurable properties at real system boundaries. When a syntactically valid sequence of requests attempts to bypass permissions, reuse a stale approval, or duplicate effects, the test suite should pinpoint which invariant is threatened and what evidence shows it remains intact.

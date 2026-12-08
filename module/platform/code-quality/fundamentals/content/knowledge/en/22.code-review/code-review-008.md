@@ -1,190 +1,190 @@
-# Viết nhận xét có vị trí, lý do và tác động cụ thể
+# Writing Comments with Specific Location, Rationale, and Impact
 
-Một bình luận code review như “Đoạn này chưa ổn”, “Nên làm cho sạch hơn” hoặc “Có bug” có thể khiến tác giả phải đoán người review muốn nói đến đâu, vì sao lại có vấn đề và cần sửa thế nào. Thậm chí hai người có thể đồng ý rằng mã cần cải thiện nhưng vẫn mất nhiều vòng trao đổi chỉ vì nhận xét không chỉ ra **hành vi bị ảnh hưởng**.
+A code review comment like “This looks off,” “Should be cleaner,” or “Bug here” can force the author to guess where the reviewer is pointing, why there is a problem, and how to fix it. Even when both people agree the code needs improvement, they can burn multiple rounds of discussion just because the comment fails to identify **the affected behavior**.
 
-Nhận xét hữu ích không nhất thiết dài. Nó nên giúp tác giả trả lời nhanh: **Vấn đề nằm ở đâu? Nhận định dựa trên căn cứ nào? Hậu quả đối với hệ thống là gì? Cần thay đổi hoặc kiểm chứng điều gì?** Khi reviewer chưa chắc chắn, nhận xét cũng phải cho thấy đâu là quan sát, đâu là giả thiết và điều gì cần xác minh.
+A useful comment does not need to be long. It should help the author answer quickly: **Where is the issue? What basis supports the claim? What is the consequence for the system? What needs to change or be verified?** When the reviewer is unsure, the comment should also show what is an observation, what is a hypothesis, and what needs verification.
 
-Bài học thuộc chương **Rà soát mã** của **CODE_QUALITY_FUNDAMENTALS**. Theo mục tiêu module — hiểu những thuộc tính quyết định mã nguồn có **đáng tin cậy, dễ hiểu và dễ thay đổi** hay không — chúng ta sẽ luyện cách viết nhận xét có vị trí, lý do và tác động cụ thể, ưu tiên theo rủi ro, diễn đạt với thái độ hợp tác, và biến phát hiện trong review thành hành động có thể kiểm tra.
+This lesson belongs to the **Code Review** chapter of **CODE_QUALITY_FUNDAMENTALS**. Aligned with the module's objective—understanding the attributes that determine whether source code is **reliable, understandable, and easy to change**—we will practice writing comments with specific location, rationale, and impact, prioritizing by risk, phrasing feedback collaboratively, and turning review findings into verifiable actions.
 
-## 1. Nhận xét code review là một đơn vị thông tin kỹ thuật
+## 1. A Code Review Comment Is a Unit of Engineering Information
 
-Một nhận xét tốt không chỉ thể hiện sở thích của người đọc. Nó chuyển một quan sát thành **bằng chứng phục vụ quyết định thay đổi mã**.
+A good comment does not merely express the reader's taste. It turns an observation into **evidence serving a code-change decision**.
 
-Ví dụ:
+Example:
 
-> “Ở điều kiện miễn phí vận chuyển trong `ShippingPolicy.feeVnd`, toán tử `>` loại đơn hàng đúng 500.000 VND khỏi nhánh miễn phí, trong khi quy tắc là *từ 500.000 VND trở lên*. Khách ở đúng ngưỡng sẽ bị thu thêm 30.000 VND. Đề xuất dùng `>=` và thêm test cho đúng ngưỡng để ngăn hồi quy. **Blocking — lỗi tính phí**.”
+> “In the free-shipping condition inside `ShippingPolicy.feeVnd`, the `>` operator excludes orders of exactly 500,000 VND from the free branch, whereas the rule is *from 500,000 VND and up*. Customers right at the threshold will be charged an extra 30,000 VND. Suggest using `>=` and adding a test at the exact threshold to prevent regressions. **Blocking — fee calculation bug**.”
 
-Nhận xét này có bốn phần kiểm tra được:
+This comment has four verifiable parts:
 
-1. **Vị trí:** điều kiện trong phương thức đang được review.
-2. **Lý do:** `>` không bao gồm giá trị bằng ngưỡng, trái đặc tả.
-3. **Tác động:** tính sai phí đối với một nhóm đơn hàng xác định.
-4. **Hành động:** đổi toán tử, bổ sung regression test và xác minh kết quả.
+1. **Location:** the condition inside the method under review.
+2. **Rationale:** `>` excludes the threshold value, contradicting the specification.
+3. **Impact:** mischarges a defined group of orders.
+4. **Action:** switch the operator, add a regression test, and verify results.
 
-Nó cũng nói rõ **mức ưu tiên**. Người viết mã có thể xử lý mà không phải hỏi lại “vấn đề cụ thể là gì?”.
+It also states **priority** explicitly. The author can act on it without asking back, “what specifically is the problem?”.
 
-### 1.1. Một công thức thực dụng
+### 1.1. A Pragmatic Formula
 
 ~~~text
-[Tại vị trí nào / khi điều kiện nào]
-[Tôi quan sát thấy gì, dựa trên hợp đồng hoặc bằng chứng nào]
-[Điều đó gây tác động gì]
-[Đề nghị thay đổi hoặc cách kiểm chứng]
-[Mức ưu tiên, khi cần]
+[At which location / under which condition]
+[What I observe, based on which contract or evidence]
+[What impact that causes]
+[Suggested change or verification]
+[Priority level, when needed]
 ~~~
 
-Đây là khung suy nghĩ, **không phải khuôn bắt buộc mọi comment phải đủ năm dòng**. Với một lỗi rõ ràng, hai câu có thể đủ; với vấn đề xuyên nhiều module, một nhận xét ở cấp PR và liên kết tới bằng chứng có thể cần thiết hơn.
+This is a thinking framework, **not a mandatory template forcing every comment to have five lines**. For an obvious bug, two sentences may suffice; for cross-module issues, a PR-level comment linking to evidence may be better.
 
-### 1.2. “Cụ thể” khác “dài”
+### 1.2. “Specific” Differs from “Long”
 
-| Nhận xét | Khả năng hành động |
+| Comment | Actionability |
 | --- | --- |
-| “Sai rồi.” | Không rõ sai gì và ở đâu |
-| “Cần thêm test.” | Không rõ điều kiện nào chưa được bảo vệ |
-| “Nên tách hàm.” | Chưa biết trách nhiệm nào đang bị trộn |
-| “Ở nhánh `if` kiểm tra tổng tiền, chưa có ca đúng ngưỡng 500.000 VND; nếu dùng `>` thì đơn đúng ngưỡng bị tính phí. Thêm test cho trường hợp này giúp bắt lỗi so sánh.” | Rõ tình huống, hậu quả và phép kiểm chứng |
-| “Hàm đang mở transaction trước khi gọi HTTP; nếu API timeout, kết nối DB có thể bị giữ lâu. Có thể chuyển cuộc gọi ra ngoài transaction hoặc giải thích vì sao cần tính nguyên tử ở đây?” | Rõ đường rủi ro nhưng có ngôn ngữ thận trọng khi chưa biết hợp đồng |
+| “Wrong.” | Unclear what is wrong and where |
+| “Need more tests.” | Unclear which condition is unguarded |
+| “Should split this function.” | Unclear which responsibilities are mixed |
+| “In the `if` branch checking subtotal, there's no test at exactly 500,000 VND; if `>` is used, orders at the threshold still pay shipping. Adding a test for that case catches comparison bugs.” | Clear scenario, consequence, and verification check |
+| “This method opens a transaction before calling HTTP; if the API times out, DB connections could be held open. Could we move the call outside the transaction or explain why atomicity is required here?” | Clear risk path with cautious wording when contract is unknown |
 
-Mục tiêu không phải số từ, mà là **giảm sự mơ hồ và công trao đổi lại**.
+The goal is not word count, but **reducing ambiguity and back-and-forth effort**.
 
-## 2. Chọn đúng vị trí: dòng, đoạn, phương thức hay toàn PR?
+## 2. Choosing the Right Location: Line, Block, Method, or Whole PR?
 
-Một nhận xét nên gắn vào **đơn vị nhỏ nhất đủ chứa nguyên nhân**, đồng thời cho người viết thấy bối cảnh cần thiết.
+A comment should attach to **the smallest unit large enough to contain the cause**, while giving the author necessary context.
 
-| Vị trí | Khi nên dùng | Ví dụ |
+| Location | When to Use | Example |
 | --- | --- | --- |
-| **Một dòng trong diff** | Lỗi gắn trực tiếp với điều kiện, lời gọi hoặc hằng số | Toán tử `>` sai ở ngưỡng |
-| **Một đoạn nhiều dòng** | Tương tác giữa vài câu lệnh mới gây vấn đề | Ghi trạng thái trước khi xác thực quyền |
-| **Phương thức/class** | Trách nhiệm hoặc hợp đồng của thành phần chưa rõ | Method xử lý vừa tính giá vừa gửi email |
-| **File/module** | Phụ thuộc, tổ chức lớp hoặc cấu hình ảnh hưởng nhiều chỗ | Domain import trực tiếp lớp JDBC |
-| **Nhận xét cấp PR** | Vấn đề xuyên nhiều file hoặc cần nói về phương án thiết kế chung | Migration xóa field trước khi consumer cũ dừng dùng |
-| **Issue/ADR riêng** | Vấn đề lớn ngoài phạm vi thay đổi hiện tại | Kế hoạch tách toàn bộ một module theo quý |
+| **A single line in the diff** | Bug tied directly to a condition, call, or constant | Wrong `>` operator at threshold |
+| **A multi-line block** | Interaction among several statements causes the issue | Writing state before checking permissions |
+| **Method / class** | Component responsibility or contract is unclear | Method both prices orders and sends emails |
+| **File / module** | Dependencies, class organization, or config affecting multiple places | Domain directly importing JDBC classes |
+| **PR-level comment** | Cross-file issue or overall design direction | Migration dropping a field before old consumers stop reading it |
+| **Separate Issue / ADR** | Large problem outside the current change's scope | Quarterly plan to extract an entire module |
 
-### 2.1. Vị trí trong diff không nhất thiết là “số dòng cố định”
+### 2.1. Diff Location Does Not Necessarily Mean “Fixed Line Numbers”
 
-Trong công cụ review, gắn comment trực tiếp vào dòng hoặc đoạn thay đổi thường tốt hơn ghi “ở đâu đó trong class”. Nhưng **số dòng có thể dịch chuyển** sau khi tác giả push commit mới.
+In review tools, attaching a comment directly to the changed line or block is usually better than writing “somewhere in the class.” However, **line numbers can shift** after the author pushes new commits.
 
-Với ví dụ minh họa, có thể ghi:
+In illustrative examples, you can write:
 
 ~~~text
 File: src/main/java/example/checkout/ShippingPolicy.java
-Vị trí: điều kiện kiểm tra ngưỡng trong feeVnd(...)
-Điều kiện: subtotalVnd > FREE_THRESHOLD_VND
+Location: threshold check inside feeVnd(...)
+Condition: subtotalVnd > FREE_THRESHOLD_VND
 ~~~
 
-Đường dẫn trên chỉ minh họa, không phải vị trí đã được xác minh trong repository của người học. Khi review thật, hãy dùng **đường dẫn và vị trí thực** từ diff; nếu comment đã lỗi thời vì mã thay đổi, hãy xem phiên bản mới trước khi giữ yêu cầu.
+The path above is illustrative only, not a verified path in the learner's repository. In real reviews, use **actual paths and locations** from the diff; if a comment becomes outdated after code edits, inspect the new version before keeping the request.
 
-### 2.2. Không buộc một lỗi xuyên nhiều file vào một dòng ngẫu nhiên
+### 2.2. Do Not Force a Multi-File Issue onto One Random Line
 
-Ví dụ, việc **producer phát event phiên bản mới trước khi consumer được nâng cấp** không thể được giải thích hoàn chỉnh bằng một dòng thay đổi serializer. Nên tạo nhận xét cấp PR nói rõ luồng triển khai, hợp đồng dữ liệu và điều kiện tương thích, rồi có thể đặt comment cục bộ vào nơi tạo event để dẫn chiếu.
+For instance, **a producer emitting a new event version before consumers are upgraded** cannot be explained completely on one serializer line. Post a PR-level comment explaining rollout flow, data contracts, and compatibility requirements, and optionally link from a local comment where the event is built.
 
-### 2.3. Không biến một nguyên nhân thành mười bình luận trùng nhau
+### 2.3. Do Not Turn One Root Cause into Ten Duplicate Comments
 
-Nếu năm dòng đều dùng cùng một validation helper sai, bình luận tại **định nghĩa helper** và nhắc một hoặc hai đường tác động đại diện thường hiệu quả hơn gắn cùng thông điệp lên cả năm nơi gọi.
+If five lines call the same broken validation helper, commenting at **the helper definition** and mentioning one or two representative affected paths is more effective than pasting the same message on all five call sites.
 
-Nếu các nơi gọi có **hậu quả khác nhau**, có thể ghi riêng phần tác động quan trọng. Reviewer nên giúp tác giả thấy **nguyên nhân chung**, không chỉ liệt kê triệu chứng.
+If call sites have **distinct consequences**, note the major impacts separately. Reviewers should help authors see the **common root cause**, not just enumerate symptoms.
 
-## 3. Tách quan sát, giả thiết và kết luận
+## 3. Separating Observations, Hypotheses, and Conclusions
 
-Độ tin cậy của nhận xét tăng khi người review phân biệt những gì đã thấy trong mã với những gì mới suy đoán.
+Comment credibility rises when reviewers distinguish what they saw in the code from what they are inferring.
 
-| Thành phần | Cách viết | Ví dụ |
+| Component | Phrasing | Example |
 | --- | --- | --- |
-| **Quan sát** | “Ở dòng này...” hoặc “Trong diff, ...” | `ownerId` đang lấy từ request body |
-| **Hợp đồng / căn cứ** | “Theo yêu cầu...” hoặc “Trong test...” | Người dùng chỉ được xem đơn của chính mình |
-| **Suy luận** | “Vì vậy...” hoặc “Nếu...” | Caller có thể thay `ownerId` để tìm đơn của người khác |
-| **Mức chắc chắn** | “Đã xác nhận” hay “Cần kiểm chứng” | Chưa thấy bước xác thực `ownerId` ở server |
-| **Yêu cầu** | “Có thể sửa bằng...” hoặc “Nhờ bổ sung test...” | Lấy ID từ authentication context và test hai tài khoản |
+| **Observation** | “On this line...” or “In the diff, ...” | `ownerId` is read from the request body |
+| **Contract / basis** | “Per requirement...” or “In tests...” | Users may only view their own orders |
+| **Inference** | “Therefore...” or “If...” | Callers could swap `ownerId` to query another user's order |
+| **Certainty level** | “Confirmed” vs. “Needs verification” | No server-side verification of `ownerId` visible here |
+| **Request** | “Can fix by...” or “Please add a test...” | Derive ID from authentication context and test two accounts |
 
-Câu khẳng định tuyệt đối cần bằng chứng tương xứng. Nếu reviewer chưa biết có middleware kiểm tra quyền, hãy hỏi:
+Absolute assertions demand matching evidence. If the reviewer does not yet know whether middleware enforces permissions, ask:
 
-> “Mình thấy `ownerId` được lấy từ body ở đây. Có kiểm soát nào phía trước ràng buộc nó với người dùng đã xác thực không? Nếu không, caller có thể chọn ID khác để truy cập đơn ngoài quyền. Nhờ bổ sung kiểm tra tại server hoặc chỉ rõ test/hợp đồng đang bảo vệ trường hợp này.”
+> “I see `ownerId` comes from the request body here. Is there an upstream check binding it to the authenticated user? If not, callers could pass another ID to access orders outside their scope. Please add server-side validation or point to the test/contract protecting this case.”
 
-Cách viết này **không giả vờ chắc chắn** rằng lỗi phân quyền đã tồn tại. Nhưng nó vẫn chỉ ra đường rủi ro và cách đóng câu hỏi.
+This phrasing **does not pretend to know for sure** that an authorization flaw exists, yet still maps out the risk path and how to close the question.
 
-### 3.1. Tránh “có thể” quá mơ hồ
+### 3.1. Avoid Overly Vague “Might” Statements
 
-Câu “Có thể có vấn đề bảo mật” không hữu ích vì không cho biết điều kiện và tài sản. Thay bằng:
+Saying “There might be a security issue” is unhelpful because it omits conditions and assets. Replace it with:
 
-> “Nếu `accountId` lấy trực tiếp từ query parameter và repository không lọc theo danh tính đăng nhập, tài khoản A có thể yêu cầu bản ghi của B. Nhờ xác nhận nơi kiểm tra quyền và thêm ca thử bị từ chối.”
+> “If `accountId` comes straight from the query parameter and the repository does not filter by authenticated identity, account A could request B's records. Please confirm where permissions are checked and add a rejected-access test case.”
 
-Sự thận trọng tốt là **xác định điều kiện làm kết luận đúng**, không phải loại bỏ mọi thông tin cụ thể.
+Good caution **specifies the conditions that make the conclusion true**, rather than stripping out all concrete details.
 
-## 4. Lý do và tác động không phải là một
+## 4. Rationale and Impact Are Not the Same Thing
 
-Người review đôi khi viết “không nên dùng `HashMap` vì không an toàn”, nhưng không cho biết “không an toàn” theo nghĩa nào: dữ liệu sai, race condition, truy cập không được phép hay không giữ thứ tự?
+Reviewers sometimes write “don't use `HashMap` because it's unsafe,” without explaining “unsafe” in what sense: wrong data, race conditions, unauthorized access, or lost ordering?
 
-- **Lý do (why):** cơ chế kỹ thuật hoặc hợp đồng bị vi phạm.
-- **Tác động (impact):** hậu quả có thể quan sát trong hệ thống, sản phẩm hoặc quá trình bảo trì.
+- **Rationale (why):** the technical mechanism or violated contract.
+- **Impact (impact):** observable consequence in the system, product, or maintenance.
 
-Ví dụ:
+Example:
 
-**Lý do:** “Biến `currentRequestId` là field của singleton và bị nhiều request ghi lại.”
+**Rationale:** “`currentRequestId` is a singleton field overwritten by multiple requests.”
 
-**Tác động:** “Request A có thể ghi log hoặc gắn kết quả theo ID của request B, gây nhầm truy vết và rò ngữ cảnh.”
+**Impact:** “Request A can log or tag responses with Request B's ID, scrambling traces and leaking context.”
 
-**Hành động:** “Giữ ID trong biến cục bộ hoặc đối tượng context riêng cho mỗi request; bổ sung test đồng thời nếu handler thực sự được chia sẻ.”
+**Action:** “Keep the ID in a local variable or per-request context object; add a concurrency test if the handler is genuinely shared.”
 
-Một bình luận chỉ nói “vi phạm single responsibility” cũng chưa đủ. Cần nối quy tắc thiết kế với chi phí thực:
+A comment saying only “violates single responsibility” is also insufficient. Connect design rules to real cost:
 
-> “Phương thức đang tính chiết khấu và ghi tệp. Khi đổi chính sách giá, unit test phải dựng hệ thống tệp, khiến ca kiểm tra ngưỡng khó chạy độc lập. Tách tính toán thành hàm nhận `Order` và trả `PriceQuote` sẽ cho phép test chính sách mà không cần I/O.”
+> “This method calculates discounts and writes files. When pricing policies change, unit tests must spin up the filesystem, making threshold tests hard to run in isolation. Separating calculation into a function taking `Order` and returning `PriceQuote` lets us test policies without I/O.”
 
-Điểm quan trọng là người đọc hiểu **vì sao thay đổi được đề xuất**, không phải chỉ nhận tên một nguyên tắc.
+What matters is helping readers understand **why the change is suggested**, not merely throwing out principle names.
 
-## 5. Viết tác động cụ thể: ai bị ảnh hưởng và trong điều kiện nào?
+## 5. Writing Concrete Impact: Who Is Affected and Under What Conditions?
 
-Một nhận xét có thể nêu một trong các loại tác động sau:
+A comment can specify one of these impact types:
 
-| Loại | Câu hỏi cần giải thích | Ví dụ |
+| Type | Question to Explain | Example |
 | --- | --- | --- |
-| **Tính đúng đắn** | Đầu vào nào trả kết quả sai? | Đơn đúng ngưỡng bị tính thêm 30.000 VND |
-| **Dữ liệu** | Bản ghi nào bị mất, trùng hoặc sai? | Retry sau timeout có thể tạo hai đơn cùng request ID |
-| **Bảo mật** | Quyền hoặc tài sản nào bị ảnh hưởng? | Khách A xem hóa đơn của khách B |
-| **Độ tin cậy** | Hệ thống thất bại thế nào? | File ghi dở để lại báo cáo không đầy đủ |
-| **Hiệu năng** | Workload nào gây chậm, tài nguyên nào tăng? | Một query riêng mỗi sản phẩm khiến số lượt gọi DB tăng theo `n` |
-| **Khả năng kiểm thử** | Vì sao không kiểm tra độc lập được? | Tính phí phụ thuộc HTTP client ở mỗi lần gọi |
-| **Khả năng thay đổi** | Một yêu cầu nhỏ phải sửa những nơi nào? | Đổi quy tắc giảm giá cần cập nhật ba controller |
-| **Tương thích** | Người tiêu thụ nào không còn hiểu hợp đồng? | Consumer cũ không biết trường event mới bắt buộc |
+| **Correctness** | Which inputs return wrong results? | Exact-threshold orders get charged 30,000 VND extra |
+| **Data** | Which records are lost, duplicated, or corrupted? | Retrying after timeout can create two orders with the same request ID |
+| **Security** | Which permissions or assets are exposed? | Customer A views Customer B's invoice |
+| **Reliability** | How does the system fail? | Half-written file leaves incomplete report |
+| **Performance** | Which workload slows down, which resource spikes? | Per-product DB query scales calls by `n` |
+| **Testability** | Why can't it be tested independently? | Fee logic calls HTTP client on every invocation |
+| **Changeability** | Which places must change for a small requirement? | Changing discount rule requires editing three controllers |
+| **Compatibility** | Which consumers stop understanding the contract? | Legacy consumers fail on new required event field |
 
-Đừng biến tác động **giả định** thành một sự cố đã xảy ra. “Có thể đọc dữ liệu của người khác nếu...” khác với “Đã có rò rỉ dữ liệu”. Khi thiếu số liệu, dùng mô tả **đường gây hậu quả**, không tự tạo tỷ lệ lỗi hoặc số người dùng bị ảnh hưởng.
+Never turn a **hypothetical** impact into an actual incident. “Could read others' data if...” differs from “Data leak already occurred.” When lacking metrics, describe **the causal path to harm**, never inventing error rates or affected user counts.
 
-## 6. Mức ưu tiên: cần sửa trước merge hay chỉ là đề xuất?
+## 6. Priority: Fix Before Merge or Just a Suggestion?
 
-Một PR có thể có lỗi làm sai tiền, vấn đề đặt tên và cơ hội refactor tương lai. Nếu tất cả comment đều viết “please fix”, tác giả khó biết cái gì thật sự chặn merge.
+A PR may have a money-calculation bug, naming issues, and future refactoring ideas. If every comment says “please fix,” the author cannot tell what actually blocks merge.
 
-Có thể thống nhất nhãn trong nhóm, ví dụ:
+Teams can agree on labels, for example:
 
-| Nhãn minh họa | Ý nghĩa | Ví dụ |
+| Illustrative Label | Meaning | Example |
 | --- | --- | --- |
-| **Blocking / Must fix** | Vi phạm hợp đồng, rủi ro nghiêm trọng hoặc không đủ bằng chứng cho thay đổi hiện tại | Thiếu kiểm tra quyền, sai phép tính, nguy cơ mất dữ liệu |
-| **Should fix** | Vấn đề đáng giải quyết trong PR, có tác động rõ nhưng không nhất thiết khẩn cấp nhất | Lỗi xử lý một nhánh thất bại hoặc test biên thiếu |
-| **Suggestion / Non-blocking** | Phương án cải thiện hợp lý, có thể thảo luận và trì hoãn | Tách một helper để giảm trùng lặp |
-| **Nit** | Chi tiết nhỏ, ưu tiên thấp và không ảnh hưởng hợp đồng đáng kể | Cách đặt tên phụ không đúng quy ước đã được formatter bao phủ |
-| **Question** | Cần làm rõ giả thiết để đánh giá đúng | Middleware đã kiểm tra quyền ở đâu? |
+| **Blocking / Must fix** | Contract breach, severe risk, or insufficient evidence for current change | Missing permission check, wrong math, data-loss risk |
+| **Should fix** | Issue worth addressing in PR with clear impact, though not necessarily urgent | Flawed failure branch handling or missing boundary test |
+| **Suggestion / Non-blocking** | Reasonable improvement idea, open to discussion and deferral | Extracting a helper to reduce duplication |
+| **Nit** | Minor, low-priority detail with no material contract impact | Secondary naming detail not covered by formatter |
+| **Question** | Need to clarify assumptions to evaluate properly | Where does middleware check permissions? |
 
-Đây là **thang nhãn minh họa**, không phải tiêu chuẩn bắt buộc của mọi tổ chức. Một số công cụ dùng P0/P1/P2, `blocking`, `non-blocking` hoặc định nghĩa khác. Nên bám vào chính sách review đang có và **nói rõ kỳ vọng hành động**.
+This is an **illustrative label scale**, not a mandatory standard for every organization. Some tools use P0/P1/P2, `blocking`, `non-blocking`, or other definitions. Follow your team's active review policy and **state expected action clearly**.
 
-### 6.1. Ưu tiên dựa trên tác động, không dựa trên giọng văn
+### 6.1. Priority Depends on Impact, Not Tone
 
-Một nhận xét viết rất lịch sự vẫn có thể là **blocking** nếu phát hiện nguy cơ lộ dữ liệu. Ngược lại, một góp ý về tên biến không nên được làm thành mệnh lệnh tuyệt đối chỉ vì reviewer có sở thích mạnh.
+A very polite comment can still be **blocking** if it uncovers a data-leak risk. Conversely, a variable-naming suggestion should not become an absolute command just because the reviewer feels strongly.
 
-Một comment có thể viết:
+A comment could read:
 
-> “[Blocking — phân quyền] Có thể giúp mình xác nhận `tenantId` được lấy từ ngữ cảnh xác thực? Hiện repository nhận `tenantId` từ request body, nên nếu không có kiểm tra ở tầng trước, người dùng có thể đổi ID để truy cập tenant khác. Nếu đã có middleware, nhờ dẫn đường kiểm chứng; nếu chưa, cần bổ sung kiểm tra và test từ chối.”
+> “[Blocking — authorization] Could you confirm `tenantId` comes from the verified authentication context? Currently the repository takes `tenantId` from the request body, so without an upstream guard, users could swap IDs to access another tenant. If middleware handles this, please link the verification path; if not, add enforcement and a negative test.”
 
-Thân thiện và kiên quyết **không mâu thuẫn**.
+Being friendly and being firm **do not conflict**.
 
-### 6.2. Không yêu cầu sửa mọi nợ kỹ thuật trong PR
+### 6.2. Do Not Demand Fixing All Technical Debt in One PR
 
-Nếu reviewer tìm một kiến trúc còn rối nhưng PR chỉ sửa một bug nhỏ, có thể tách vấn đề kiến trúc thành issue được mô tả, trừ khi **phần đang thay đổi làm rủi ro lớn hơn hoặc không thể kiểm chứng an toàn**.
+If a reviewer spots messy architecture while the PR fixes a small bug, file the architectural issue separately unless **the changed area amplifies risk or prevents safe verification**.
 
-Việc thêm yêu cầu ngoài phạm vi liên tục có thể khiến PR dài, khó review và khó rollback. Nhận xét tốt còn biết **giới hạn phạm vi đề nghị**.
+Continually adding out-of-scope demands bloats PRs, slows reviews, and complicates rollbacks. Good comments also know how to **bound proposal scope**.
 
-## 7. Ví dụ Java: biến “có bug” thành nhận xét có thể kiểm chứng
+## 7. Java Example: Turning “Bug Here” into a Verifiable Comment
 
-Giả sử đặc tả là: **đơn từ 500.000 VND trở lên được miễn phí vận chuyển; dưới mức đó phí 30.000 VND**. Đầu vào không âm; ví dụ dùng số nguyên VND.
+Suppose the specification is: **orders from 500,000 VND and up get free shipping; below that, shipping is 30,000 VND**. Inputs are non-negative; the example uses whole VND integers.
 
-### 7.1. Đoạn mã cần review
+### 7.1. Code Under Review
 
 ~~~java
 final class ShippingPolicy {
@@ -205,35 +205,35 @@ final class ShippingPolicy {
 }
 ~~~
 
-Phương thức có xử lý đầu vào âm, hai nhánh tính phí và tên trường có đơn vị rõ. Tuy nhiên dấu `>` không bao gồm đúng ngưỡng.
+The method handles negative inputs, has two fee branches, and names fields with clear units. However, `>` excludes the exact threshold.
 
-### 7.2. Nhận xét yếu
-
-~~~text
-Bug ở đây. Sửa lại điều kiện.
-~~~
-
-Tác giả biết có người phản đối nhưng chưa biết vì sao. Nếu người viết hiểu yêu cầu là “trên 500.000” thay vì “từ 500.000”, tranh luận tiếp là điều dễ xảy ra.
-
-### 7.3. Nhận xét tốt hơn
+### 7.2. Weak Comment
 
 ~~~text
-[Blocking — tính phí]
-Vị trí: ShippingPolicy.feeVnd, điều kiện subtotalVnd > FREE_THRESHOLD_VND.
-
-Theo quy tắc "từ 500.000 VND trở lên miễn phí", dấu > bỏ qua
-trường hợp subtotalVnd = 500_000. Khi đó hàm trả 30.000 VND,
-nên đơn đúng ngưỡng bị thu phí sai.
-
-Đề xuất dùng >= và bổ sung regression test với 499_999,
-500_000 và 500_001 VND để bảo vệ cả ba phía của ngưỡng.
+Bug here. Fix the condition.
 ~~~
 
-Vị trí và dữ liệu đủ cụ thể để tác giả tái hiện. Reviewer không cần nói “code này rất tệ” hoặc viện dẫn một quy tắc mơ hồ.
+The author sees pushback without knowing why. If the author read the requirement as “above 500,000” instead of “from 500,000,” back-and-forth friction easily follows.
 
-### 7.4. Test hồi quy theo hợp đồng
+### 7.3. Better Comment
 
-Ví dụ JUnit 5:
+~~~text
+[Blocking — fee calculation]
+Location: ShippingPolicy.feeVnd, condition subtotalVnd > FREE_THRESHOLD_VND.
+
+Per the rule "free shipping from 500,000 VND and up", > skips
+the case subtotalVnd = 500_000. The method then returns 30,000 VND,
+mischarging orders right at the threshold.
+
+Suggest using >= and adding regression tests for 499_999,
+500_000, and 500_001 VND to guard all three sides of the boundary.
+~~~
+
+Location and data are concrete enough for the author to reproduce. The reviewer needs neither “this code is terrible” nor vague rules.
+
+### 7.4. Contract-Based Regression Tests
+
+JUnit 5 example:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -272,21 +272,21 @@ class ShippingPolicyTest {
 }
 ~~~
 
-Test `waivesFeeAtExactThreshold` **sẽ thất bại** với mã có lỗi. Thay `>` thành `>=` làm test này qua, trong khi các ca còn lại giúp bảo vệ hai phía ngưỡng và đầu vào âm.
+`waivesFeeAtExactThreshold` **will fail** on the buggy code. Changing `>` to `>=` makes it pass, while the other cases guard both sides of the threshold and negative inputs.
 
-Không cần thêm công cụ mock hoặc database để kiểm tra phép tính thuần. Đây là ví dụ về comment yêu cầu **đúng cấp kiểm thử**, thay vì nói chung “tăng coverage”. Việc kiểm thử hành vi tại ngưỡng có giá trị hơn chỉ chạy qua cả hai nhánh.
+No mocks or database are needed to test pure arithmetic. This exemplifies asking for **the right level of testing**, rather than vaguely saying “raise coverage.” Testing behavior right at the threshold beats merely traversing both branches.
 
-### 7.5. Cần ghi rõ điều gì đã được xác minh
+### 7.5. Clearly State What Was Actually Verified
 
-Nếu reviewer chỉ đọc diff mà chưa chạy test, không nên viết “tôi đã xác nhận build lỗi”. Có thể nói:
+If the reviewer only read the diff without running tests, do not write “I confirmed the build fails.” Instead say:
 
-> “Theo điều kiện hiện tại, với đầu vào 500.000 VND hàm sẽ trả 30.000 VND; test ở ngưỡng trong ví dụ trên sẽ thất bại. Mình chưa chạy suite trên nhánh này.”
+> “Under the current condition, an input of 500,000 VND returns 30,000 VND; the threshold test above would fail. I have not run the test suite on this branch yet.”
 
-Nhận xét vẫn có lập luận từ mã mà không mạo nhận bằng chứng chạy thực tế. Sau khi test được thực thi, có thể bổ sung log hoặc kết quả nếu quy trình cần.
+The comment retains solid code reasoning without falsely claiming actual test execution. Once tests run, logs or results can be added if process requires.
 
-## 8. Ví dụ về nhận xét bảo mật: phân biệt truy vấn an toàn và quyền truy cập
+## 8. Security Comment Example: Safe Query vs. Access Control
 
-Một reviewer thấy đoạn Java sử dụng `PreparedStatement`:
+A reviewer sees Java code using `PreparedStatement`:
 
 ~~~java
 String sql =
@@ -294,45 +294,45 @@ String sql =
 
 try (PreparedStatement statement = connection.prepareStatement(sql)) {
     statement.setLong(1, orderId);
-    // Thực thi truy vấn, ánh xạ kết quả và trả về caller.
+    // Execute query, map result, and return to caller.
 }
 ~~~
 
-**Parameter binding** là một biện pháp phù hợp để tránh chèn dữ liệu thành cú pháp SQL ở vị trí giá trị. Nhưng không thể suy ra rằng truy vấn đã đảm bảo **quyền xem đơn hàng**.
+**Parameter binding** properly prevents user data from being parsed as SQL syntax in value positions. Yet one cannot conclude the query guarantees **authorization to view the order**.
 
-### 8.1. Nhận xét thiếu thông tin
-
-~~~text
-Thiếu bảo mật ở query này.
-~~~
-
-### 8.2. Nhận xét có đường tác động và câu hỏi rõ
+### 8.1. Under-Specified Comment
 
 ~~~text
-[Blocking nếu endpoint cho phép khách tự truy cập theo orderId]
-Vị trí: truy vấn lấy order theo id trong OrderReader.
-
-Truy vấn hiện lọc theo id, chưa ràng buộc người có quyền xem đơn.
-Nếu orderId đến từ URL của người dùng và không có bước kiểm tra
-quyền khác, người dùng A có thể thay id để xem đơn của B.
-
-Nhờ chỉ ra nơi xác thực owner/tenant ở server. Nếu chưa có,
-cần kiểm tra quyền theo đối tượng (ví dụ lọc thêm owner_id
-từ authentication context đáng tin) và test bằng hai tài khoản:
-A được xem đơn của A nhưng không xem được đơn của B.
+Missing security in this query.
 ~~~
 
-Nhận xét không kết luận chắc chắn có lỗ hổng khi chưa kiểm tra các lớp khác. Nó mô tả **đường dẫn giả định đến rủi ro**, yêu cầu bằng chứng và một trường hợp test cụ thể.
+### 8.2. Comment with Impact Path and Clear Question
 
-### 8.3. Không biến một cách sửa minh họa thành quy tắc chung
+~~~text
+[Blocking if the endpoint lets customers query by orderId directly]
+Location: query loading order by id in OrderReader.
 
-Ví dụ điều kiện `WHERE id = ? AND owner_id = ?` có thể phù hợp khi **quy tắc là chỉ chủ đơn được xem**. Nhưng ứng dụng thật có thể cho phép nhân viên hỗ trợ, người được ủy quyền hoặc quyền theo tenant. Reviewer nên hỏi về **chính sách đúng**, không ép mọi sản phẩm dùng đúng một truy vấn mẫu.
+The query filters by id without constraining who may view the order.
+If orderId comes from a user URL and no other authorization check exists,
+user A could swap ids to read user B's order.
 
-Đặc biệt, `ownerId` không được lấy từ tham số tự khai của client rồi dùng như bằng chứng quyền. Nó phải dựa trên danh tính và hợp đồng xác thực đáng tin.
+Please point to where owner/tenant is verified server-side. If missing,
+enforce per-object authorization (e.g., also filter owner_id from trusted
+authentication context) and test with two accounts:
+A can read A's order yet cannot read B's order.
+~~~
 
-## 9. Ví dụ về xử lý lỗi: nhận xét khi ngoại lệ bị nuốt
+The comment avoids declaring a definite vulnerability without checking other layers. It describes **the hypothetical risk path**, asks for evidence, and specifies a concrete test case.
 
-Xét đoạn mã:
+### 8.3. Do Not Turn One Illustrative Fix into a Universal Rule
+
+For instance, `WHERE id = ? AND owner_id = ?` fits when **the rule is owner-only read**. Real apps might permit support staff, delegates, or tenant-wide permissions. Reviewers should ask about **the true policy**, rather than forcing one template query on every product.
+
+In particular, `ownerId` must never be taken from a self-reported client parameter and trusted as proof of authorization. It must rely on verified identity and authentication contracts.
+
+## 9. Error-Handling Example: Commenting on Swallowed Exceptions
+
+Consider:
 
 ~~~java
 try {
@@ -342,23 +342,23 @@ try {
 }
 ~~~
 
-Nếu hợp đồng yêu cầu chỉ trả thành công sau khi hóa đơn đã được lưu, việc bắt mọi ngoại lệ rồi trả `true` có thể tạo kết quả sai.
+If the contract requires returning success only after the invoice is persisted, catching all exceptions and returning `true` creates false results.
 
-**Nhận xét chưa đủ:** “Không catch Exception.”
+**Insufficient comment:** “Don't catch Exception.”
 
-**Nhận xét có lý do và tác động:**
+**Comment with rationale and impact:**
 
-> “[Blocking — trạng thái kết quả] Trong nhánh catch của `saveInvoice`, lỗi ghi bị bỏ qua nhưng hàm trả thành công. Nếu database hoặc disk từ chối ghi, caller sẽ nghĩ hóa đơn đã lưu và có thể tiếp tục thanh toán, trong khi dữ liệu chưa tồn tại. Nhờ giữ thông tin lỗi và trả trạng thái thất bại theo hợp đồng hiện tại; thêm test cho `invoiceWriter.write` ném `IOException` (nếu đây là loại lỗi adapter trả ra).”
+> “[Blocking — outcome status] In `saveInvoice`'s catch block, write failures are ignored and the method returns success. If the database or disk rejects the write, callers will assume the invoice was saved and may proceed to payment even though the data does not exist. Preserve error reporting and return failure per current contract; add a test where `invoiceWriter.write` throws `IOException` (if that is what the adapter throws).”
 
-Điều cần bảo vệ là **tính trung thực của kết quả và trạng thái sau lỗi**, không chỉ quy tắc cú pháp “không catch rộng”. Có trường hợp boundary bắt rộng để chuyển thành HTTP 500 hoặc ghi log rồi ném lại có căn cứ; đánh giá phải dựa trên hợp đồng.
+What needs protection is **truthfulness of outcomes and post-error state**, not just a syntactic “never catch broadly” rule. Some boundaries legitimately catch broadly to map to HTTP 500 or log and rethrow; evaluate against the contract.
 
-### 9.1. Mức chắc chắn của comment
+### 9.1. Certainty Level of the Comment
 
-Nếu `write` có retry nội bộ hoặc việc lưu theo mô hình bất đồng bộ, reviewer cần xác minh hợp đồng “thành công” có nghĩa gì. Không được tự suy rằng mọi thành công phải đồng nghĩa dữ liệu đã ghi bền vững, nhưng nên **đặt câu hỏi tại ranh giới nơi caller dựa vào kết quả**.
+If `write` has internal retries or async persistence, the reviewer must verify what “success” means in the contract. Do not assume every success implies synchronous durable writes, yet **question boundaries where callers rely on the result**.
 
-## 10. Ví dụ về trạng thái dùng chung: chỉ rõ điều kiện đồng thời
+## 10. Shared-State Example: Specifying the Concurrency Condition
 
-Một handler được tạo theo scope singleton có field mutable:
+A singleton-scoped handler has a mutable field:
 
 ~~~java
 final class RequestHandler {
@@ -371,17 +371,17 @@ final class RequestHandler {
 }
 ~~~
 
-Trong chạy tuần tự, kết quả có thể đúng. Nhưng nếu hai thread gọi cùng instance, request A có thể gán ID rồi bị request B ghi đè trước khi A đọc lại.
+Sequentially, outputs look right. Yet if two threads invoke the same instance, request A can assign its ID and get overwritten by request B before A reads it back.
 
-**Nhận xét nên viết:**
+**Better comment to write:**
 
-> “[Blocking nếu handler được chia sẻ giữa request] Trong `RequestHandler.handle`, `currentRequestId` là field mutable được ghi rồi đọc lại. Nếu bean có scope singleton và hai request chạy đồng thời, ID của B có thể xuất hiện trong kết quả của A. Chúng ta có thể giữ ID bằng biến cục bộ `requestId` thay vì field không? Nhờ xác nhận lifecycle của handler; nếu được chia sẻ, cần test hoặc review tính an toàn đồng thời.”
+> “[Blocking if handler is shared across requests] In `RequestHandler.handle`, `currentRequestId` is a mutable field written and read back. If this bean is singleton-scoped and two requests run concurrently, B's ID can appear in A's response. Can we keep the ID in the local `requestId` parameter instead of a field? Please confirm the handler's lifecycle; if shared, add concurrency safety review or tests.”
 
-Ở đây **điều kiện “singleton và nhiều thread”** là thiết yếu. Nếu mỗi request có một instance, đường rủi ro có thể khác. Reviewer không nên mạo nhận đã chứng minh race từ một snippet khi chưa biết vòng đời đối tượng.
+Here the **condition “singleton and multiple threads”** is essential. If each request gets a fresh instance, the risk path differs. Reviewers should not claim a proven race from a snippet without knowing object lifecycles.
 
-### 10.1. Khi sửa, kiểm tra tác động quan sát được
+### 10.1. When Fixing, Check Observable Effects
 
-Một bản sửa đơn giản:
+A simple fix:
 
 ~~~java
 final class RequestHandler {
@@ -391,13 +391,13 @@ final class RequestHandler {
 }
 ~~~
 
-Mục tiêu là loại bỏ trạng thái chung không cần thiết. Không nên “sửa” bằng cách đưa `volatile` vào field: `volatile` không tạo quyền sở hữu riêng cho từng request và không bảo đảm hai lời gọi không ghi đè nhau.
+The goal is removing unnecessary shared state. Do not “fix” it by adding `volatile` to the field: `volatile` does not give per-request ownership and cannot stop two calls from overwriting each other.
 
-## 11. Nhận xét hiệu năng cần workload và dữ liệu, không chỉ trực giác
+## 11. Performance Comments Need Workloads and Data, Not Just Intuition
 
-Nhận xét kiểu “Đoạn này O(n²), phải tối ưu ngay” có thể đúng về tiệm cận nhưng thiếu bằng chứng rằng độ phức tạp đó đang ảnh hưởng đến yêu cầu thực tế.
+A comment like “This is O(n²), optimize immediately” may be asymptotically true yet lack evidence that complexity hurts real requirements.
 
-Giả sử mã:
+Suppose:
 
 ~~~java
 for (String requestedSku : requestedSkus) {
@@ -407,429 +407,429 @@ for (String requestedSku : requestedSkus) {
 }
 ~~~
 
-Nếu `allowedSkus` là `List`, mỗi lần `contains` thường phải quét tuần tự trong trường hợp xấu. Với `n` phần tử được phép và `m` yêu cầu, chi phí so sánh có thể tới **O(n × m)**.
+If `allowedSkus` is a `List`, each `contains` call scans linearly in the worst case. With `n` allowed elements and `m` requested items, comparison cost can reach **O(n × m)**.
 
-Một bình luận có ích:
+A helpful comment:
 
-> “[Suggestion — kiểm tra hiệu năng batch] Vòng lặp đang gọi `List.contains` cho từng SKU. Nếu danh mục có hàng chục nghìn phần tử và mỗi batch tra cứu nhiều lần, tổng số phép so sánh có thể tăng theo `n × m`. Chúng ta có số liệu kích thước danh mục và số lần tra cứu thực tế không? Nếu workload đủ lớn, có thể xây `HashSet` một lần cho batch và benchmark cả chi phí tạo index lẫn bộ nhớ.”
+> “[Suggestion — batch performance check] This loop calls `List.contains` per SKU. If the catalog holds tens of thousands of entries and batches look up many items, total comparisons scale by `n × m`. Do we have numbers on catalog size and typical lookup counts? If the workload is large enough, we could build a `HashSet` once per batch and benchmark both indexing cost and memory.”
 
-Câu này không tự khẳng định phương án mới luôn nhanh hơn. Với danh sách rất ngắn hoặc chỉ một lần tra cứu, xây `HashSet` có thể thêm chi phí không đáng.
+This avoids claiming the new approach is always faster. For tiny lists or single lookups, building a `HashSet` can add pointless overhead.
 
-### 11.1. Nếu đã có bằng chứng đo
+### 11.1. When Measurements Already Exist
 
-Một nhận xét có thể mạnh hơn khi có kết quả thực:
+A comment can be stronger given real data:
 
-> “Trong benchmark đính kèm dùng workload đại diện, đoạn tra cứu này chiếm phần đáng kể thời gian của batch và vượt ngưỡng mục tiêu đã thống nhất. Đề xuất index snapshot một lần; cần xác nhận kết quả trùng khớp với cách quét, và theo dõi heap/GC.”
+> “In the attached benchmark using a representative workload, this lookup takes a major share of batch runtime and exceeds our agreed target. Suggest indexing the snapshot once; verify identical matching semantics and watch heap/GC.”
 
-**Không bịa p95, thời gian hoặc kích thước dữ liệu** nếu chưa đo. Việc phát hiện nguy cơ hiệu năng có thể bắt đầu bằng câu hỏi; việc chặn merge cần căn cứ theo rủi ro, ngân sách hoặc yêu cầu đã có.
+**Never invent p95 latencies, timings, or dataset sizes** when unmeasured. Spotting performance risks can start with a question; blocking merge requires backing from risks, budgets, or stated requirements.
 
-## 12. Nhận xét về cấu trúc và khả năng bảo trì
+## 12. Comments on Structure and Maintainability
 
-Đối với nhận xét mang tính thiết kế, cần nói **chi phí thay đổi** thay vì chỉ gọi tên “code smell”.
+For design comments, explain **cost of change** instead of merely naming a “code smell.”
 
-### 12.1. Phương thức nhiều trách nhiệm
+### 12.1. Multi-Responsibility Method
 
-**Yếu:** “Hàm dài quá. Refactor.”
+**Weak:** “Function is too long. Refactor.”
 
-**Cụ thể:**
+**Specific:**
 
-> “[Should fix — testability] `generateQuote` vừa tính chiết khấu, vừa mở kết nối DB và ghi file. Hiện test trường hợp đúng ngưỡng phải dựng cả DB và filesystem; nếu lỗi định dạng tệp, test giá cũng thất bại. Có thể tách phần tính `PriceQuote` khỏi adapter đọc/ghi, rồi test chính sách với dữ liệu thuần không?”
+> “[Should fix — testability] `generateQuote` computes discounts, opens DB connections, and writes files. Right now, threshold tests must set up both DB and filesystem; if file formatting breaks, pricing tests fail too. Could we separate `PriceQuote` calculation from the I/O adapters so policy thresholds test with pure data?”
 
-Nhận xét thể hiện **vấn đề đang có** và phương án đủ hẹp. Không bắt buộc người viết tạo sáu lớp chỉ để dùng một mô hình kiến trúc.
+This states the **concrete problem** and a narrow fix. No need to demand six new classes just to fit a pattern.
 
-### 12.2. Trừu tượng hóa chưa có nhu cầu
+### 12.2. Premature Abstraction
 
-**Yếu:** “Đừng overengineer.”
+**Weak:** “Don't overengineer.”
 
-**Cụ thể:**
+**Specific:**
 
-> “[Suggestion] `DiscountStrategyFactory` hiện chỉ có một implementation và mọi `channel` đều trả cùng chiến lược. Khi đổi mức giảm giá, người đọc phải đi qua factory và registry dù chưa có lựa chọn thực. Nếu chưa có biến thể được phê duyệt, có thể gọi trực tiếp policy và ghi điều kiện xem lại khi chính sách theo kênh xuất hiện.”
+> “[Suggestion] `DiscountStrategyFactory` currently has one implementation and every `channel` returns the same strategy. When updating discount rates, readers traverse a factory and registry even though no real branching exists. Until approved channel variants appear, could we call the policy directly and note when to revisit?”
 
-Tuy nhiên, **một interface chỉ có một implementation không tự là mùi mã** nếu nó là ranh giới I/O hay public extension point. Reviewer phải kiểm tra trước khi yêu cầu xóa.
+Still, **an interface with one implementation is not automatically a smell** if it marks an I/O boundary or public extension point. Check before asking to remove it.
 
-### 12.3. Tên và đơn vị chưa rõ
+### 12.3. Unclear Names and Units
 
-**Yếu:** “Tên xấu.”
+**Weak:** “Bad name.”
 
-**Cụ thể:**
+**Specific:**
 
-> “[Non-blocking — clarity] Biến `amount` là giá trị VND trước hay sau giảm? Phương thức bên dưới cũng có `total`. Đặt thành `subtotalVnd` sẽ làm rõ đơn vị và tránh nhầm với `amountDueVnd` khi bổ sung phí vận chuyển.”
+> “[Non-blocking — clarity] Is `amount` pre-discount or post-discount VND? The method below also has `total`. Naming this `subtotalVnd` clarifies units and avoids confusion with `amountDueVnd` once shipping fees are added.”
 
-Đây là nhận xét nhỏ nhưng có lý do. Nếu formatter hoặc quy ước đặt tên đã xử lý được, có thể dẫn liên kết hoặc tự động sửa thay vì kéo dài trao đổi.
+This is a small comment with clear rationale. If formatters or naming rules handle it automatically, link them or apply directly instead of dragging out discussion.
 
-## 13. Mối quan hệ giữa comment và test
+## 13. Relationship Between Comments and Tests
 
-Review không phải chỉ “đọc cho có” trước merge. Một nhận xét phát hiện nguy cơ nên giúp nhóm tạo **bằng chứng phân biệt mã đúng và sai**.
+Review is not just “skimming before merge.” A risk-finding comment should help the team build **evidence distinguishing right code from wrong code**.
 
-| Vấn đề được nêu | Test hoặc bằng chứng phù hợp |
+| Issue Raised | Suitable Test or Evidence |
 | --- | --- |
-| Sai ở đúng ngưỡng | Unit test tại ngưỡng và hai phía |
-| Trả thành công sau khi ghi thất bại | Test lỗi adapter và trạng thái kết quả |
-| Có thể lộ dữ liệu giữa tenant | Test hai danh tính/two tenants, quyền được phép và bị từ chối |
-| Cache trả dữ liệu cũ | Test cập nhật, invalidation và hợp đồng độ tươi |
-| Retry tạo bản ghi trùng | Test idempotency với cùng request ID và lỗi trung gian |
-| Handler rò state giữa request | Kiểm tra scope, test đồng thời và quan sát state riêng |
-| SQL query sai mapping | Integration test với database/schema đại diện |
-| PR phá tương thích event | Contract test với consumer cũ và lộ trình migration |
-| Quy tắc quá khó hiểu | Review hành vi và cấu trúc; test chỉ xác nhận những phần có hợp đồng |
+| Wrong right at threshold | Unit tests at threshold and both adjacent sides |
+| Returning success after write failure | Adapter-failure test and outcome-state check |
+| Possible cross-tenant data leak | Two-identity / two-tenant tests, allowed and denied cases |
+| Cache serves stale data | Update, invalidation, and freshness-contract tests |
+| Retries create duplicate records | Idempotency tests with same request ID and mid-way errors |
+| Handler leaks state across requests | Scope verification, concurrency tests, and isolated state checks |
+| SQL query mis-maps columns | Integration tests with representative DB/schema |
+| PR breaks event compatibility | Contract tests with old consumers and migration plan |
+| Overly confusing rule | Behavior and structure review; tests cover contracted behavior |
 
-**Không nên yêu cầu “thêm unit test” cho mọi vấn đề**. Có những lỗi chỉ lộ khi framework wiring, transaction, cấu hình mạng hoặc client cũ tham gia. Cấp kiểm thử cần tương xứng với đường gây hậu quả.
+**Do not ask to “add unit tests” for every problem.** Some bugs surface only when framework wiring, transactions, network configs, or legacy clients interact. Test level must match the causal path to harm.
 
-### 13.1. Coverage không thay thế test oracle
+### 13.1. Coverage Does Not Replace a Test Oracle
 
-Nếu bộ test chạy cả nhánh `true` và `false` của `subtotal > 500_000`, nó vẫn có thể bỏ sót đúng giá trị 500.000. Một comment tốt nói **ca nào chưa được kiểm tra và expected gì**, không chỉ ghi “coverage thấp/cao”.
+If tests run both `true` and `false` branches of `subtotal > 500_000`, they can still miss exact `500_000`. A good comment specifies **which case is missing and what expected value applies**, instead of saying “coverage is low/high.”
 
-### 13.2. Không bắt tác giả viết test vô nghĩa để thỏa comment
+### 13.2. Never Force Meaningless Tests Just to Satisfy a Comment
 
-Một assertion như `assertNotNull(quote)` không bảo vệ việc giảm 10% chính xác. Reviewer có thể làm rõ:
+An assertion like `assertNotNull(quote)` does not protect an exact 10% discount. Reviewers can clarify:
 
-> “Để bắt lỗi điều kiện ngưỡng, test cần khẳng định `discountVnd == 50_000` và `amountDueVnd == 450_000` với đầu vào 500.000 VND, không chỉ assert object được tạo.”
+> “To catch threshold-operator bugs, the test must assert `discountVnd == 50_000` and `amountDueVnd == 450_000` for a 500,000 VND input, not just assert the object is non-null.”
 
-Như vậy, tác giả hiểu mục tiêu của test chứ không chỉ thêm số dòng kiểm thử.
+That way the author sees the test's true purpose rather than adding empty test lines.
 
-## 14. Cách đặt câu hỏi mà vẫn truyền đạt rủi ro
+## 14. How to Ask Questions While Communicating Risk
 
-Dùng câu hỏi là phù hợp khi reviewer thiếu dữ kiện, nhưng câu hỏi phải **giúp làm rõ điều quyết định**, không chỉ tạo một yêu cầu giải thích chung chung.
+Asking questions fits when reviewers lack facts, yet questions must **clarify the deciding point**, not ask for a generic explanation.
 
-| Câu hỏi yếu | Câu hỏi tốt hơn |
+| Weak Question | Better Question |
 | --- | --- |
-| “Sao làm thế này?” | “`retry` có thể chạy lại sau timeout không? Nếu có, đâu là khóa idempotency ngăn lưu trùng?” |
-| “Đã nghĩ đến security chưa?” | “Nguồn `tenantId` ở đây có được ràng buộc với người dùng đã xác thực không?” |
-| “Có thể nhanh hơn không?” | “Batch thực tế có bao nhiêu SKU? Nếu lớn, có benchmark giữa quét `List` và xây `Set` không?” |
-| “Sao không dùng interface?” | “Có ranh giới I/O hoặc biến thể đang tồn tại nào mà interface cần cô lập không?” |
-| “Có cần test không?” | “Có test nào bảo vệ trường hợp đúng ngưỡng và thất bại khi dịch vụ ngoài timeout không?” |
+| “Why do it this way?” | “Can `retry` re-run after a timeout? If so, what idempotency key prevents duplicate writes?” |
+| “Did you think about security?” | “Is `tenantId` here bound to the authenticated user?” |
+| “Could it be faster?” | “How many SKUs are in a typical batch? If large, is there a benchmark comparing `List` scan vs. `Set` lookup?” |
+| “Why not use an interface?” | “Is there an I/O boundary or existing variant this interface needs to isolate?” |
+| “Do we need tests?” | “Are there tests guarding the exact-threshold case and external timeout failures?” |
 
-Một câu hỏi tốt có **điều kiện**, **lý do hỏi** và **dữ liệu cần nhận**. Tác giả có thể trả lời bằng liên kết đến test, tài liệu, mã hoặc quyết định đã được xác nhận.
+A good question contains **conditions**, **why you ask**, and **the fact needed**. Authors can answer with links to tests, docs, code, or confirmed decisions.
 
-## 15. Giọng điệu cộng tác: tranh luận về mã, không đánh giá con người
+## 15. Collaborative Tone: Debate Code, Never Judge People
 
-Cùng một vấn đề có thể được nói theo cách gây phòng thủ hoặc tạo hợp tác.
+The exact same issue can trigger defensiveness or invite collaboration.
 
-| Nên tránh | Cách diễn đạt phù hợp hơn |
+| Avoid | Better Phrasing |
 | --- | --- |
-| “Sao bạn lại viết như vậy?” | “Mình đang hiểu đoạn này theo hướng X; hợp đồng có yêu cầu Y không?” |
-| “Rõ ràng là sai.” | “Với đầu vào Z, điều kiện hiện tại trả A trong khi đặc tả yêu cầu B.” |
-| “Bạn không biết SOLID à?” | “Logic giá đang phụ thuộc trực tiếp vào JDBC, nên test biên cần kết nối DB; tách ranh giới sẽ giảm chi phí test.” |
-| “Làm lại hết đi.” | “Mình đề xuất tách bước ghi ra khỏi phép tính trước; các phần còn lại có thể giữ nguyên trong PR này.” |
-| “Tôi thích cách này hơn.” | “Theo quy ước hiện hành về tên có đơn vị, `subtotalVnd` sẽ làm rõ ý nghĩa hơn `total`.” |
-| “Cứ sửa theo tôi.” | “Có phương án nào giữ đúng hợp đồng và loại được rủi ro này không? Cách A là một lựa chọn.” |
+| “Why did you write it like this?” | “I'm reading this as X; does the contract require Y?” |
+| “Obviously wrong.” | “For input Z, the current condition returns A while the spec requires B.” |
+| “Don't you know SOLID?” | “Pricing depends directly on JDBC, forcing boundary tests to hit a DB; separating boundaries lowers test cost.” |
+| “Redo all of this.” | “Suggest decoupling the persistence step from calculation first; the rest can stay as-is in this PR.” |
+| “I prefer this way.” | “Under our unit-naming convention, `subtotalVnd` clarifies meaning better than `total`.” |
+| “Just fix it my way.” | “Is there an approach preserving the contract while removing this risk? Option A is one possibility.” |
 
-Mục tiêu là **rõ ràng, lịch sự và có trách nhiệm**. Không cần làm yếu lời cảnh báo bảo mật chỉ để tỏ ra nhẹ nhàng; cũng không nên biến sở thích cá nhân thành mệnh lệnh chặn merge.
+The aim is **clarity, courtesy, and accountability**. Never soften a security warning just to sound gentle; never elevate personal taste into a merge blocker.
 
-### 15.1. Phân biệt yêu cầu và đề xuất
+### 15.1. Separating Requirements from Suggestions
 
-- **Yêu cầu:** “Nhờ bảo đảm đơn đúng ngưỡng không bị tính phí; cần test biên trước merge.”
-- **Đề xuất:** “Có thể dùng `PriceQuote` thay nhiều biến song song để làm rõ hợp đồng.”
-- **Câu hỏi:** “Có consumer nào còn đọc event schema cũ không?”
-- **Thông tin:** “Formatter hiện có thể tự xử lý khoảng trắng này; không cần sửa tay.”
+- **Requirement:** “Please ensure exact-threshold orders are not charged; boundary test required before merge.”
+- **Suggestion:** “We could use `PriceQuote` instead of parallel variables to make the contract clearer.”
+- **Question:** “Do any consumers still read the old event schema?”
+- **FYI:** “The formatter handles this whitespace automatically; no manual edit needed.”
 
-Không nên viết một comment dưới dạng câu hỏi nhưng kỳ vọng tác giả **bắt buộc sửa** mà không nói rõ. Nếu thật sự chặn merge, hãy nói tại sao và điều kiện để giải quyết.
+Never phrase a comment as a gentle question while expecting a **mandatory fix** without saying so. If it truly blocks merge, say why and what resolves it.
 
-### 15.2. Tránh quá nhiều lời mở đầu làm mờ vấn đề
+### 15.2. Avoid Excessive Hedging That Buries the Issue
 
-“Chỉ là ý kiến nhỏ thôi nhưng có thể có chút vấn đề...” có thể khiến lỗi tính tiền quan trọng trở nên khó nhận thấy. Một bình luận tốt có thể đồng thời **tôn trọng người viết** và **nêu mức độ nghiêm trọng chính xác**.
+“Just a tiny thought, maybe there's a slight issue...” can obscure a serious billing defect. A good comment simultaneously **respects the author** and **states severity accurately**.
 
-## 16. Khi nào nên đưa phương án sửa, khi nào nên để tác giả chọn?
+## 16. When to Propose a Fix vs. Let the Author Choose
 
-Reviewer cần nêu **kết quả cần đạt**. Phương án cụ thể hữu ích khi nó ngắn, phù hợp hợp đồng và dễ kiểm chứng. Nhưng reviewer có thể chưa biết đầy đủ trade-off triển khai.
+Reviewers need to state **the outcome to achieve**. A specific fix helps when short, contract-aligned, and easy to verify. Yet reviewers may not know every implementation trade-off.
 
-### 16.1. Nên đề nghị thay đổi cụ thể khi
+### 16.1. Propose a Concrete Fix When
 
-- Lỗi và cách sửa trực tiếp đã rõ, chẳng hạn `>` thành `>=`.
-- Có quy ước đã thống nhất, như đặt tên với đơn vị.
-- Cách xử lý an toàn có căn cứ mạnh, chẳng hạn dùng parameter binding cho giá trị SQL.
-- Test cần thêm đúng một trường hợp rõ ràng.
+- The bug and direct fix are obvious, such as `>` to `>=`.
+- An agreed convention applies, such as unit suffixes in names.
+- A strongly established safety mechanism exists, like parameter binding in SQL.
+- Exactly one missing test case is needed.
 
-### 16.2. Nên nêu mục tiêu và thảo luận phương án khi
+### 16.2. State Goal and Discuss Options When
 
-- Thay đổi vượt nhiều service hoặc schema.
-- Có nhiều lựa chọn với trade-off khác nhau.
-- Chưa biết đầy đủ vòng đời đối tượng, tải, dữ liệu hoặc consumer.
-- Một phép tối ưu phải đo trước khi chọn cấu trúc.
-- Cần phối hợp với đội sở hữu hệ thống khác.
+- Changes span multiple services or schemas.
+- Multiple options carry differing trade-offs.
+- Full object lifecycles, loads, data, or consumers are not yet known.
+- Optimization requires benchmarking before picking structures.
+- Coordination with another system-owning team is required.
 
-Ví dụ:
+Example:
 
-> “Mục tiêu là bảo đảm timeout không tạo thanh toán trùng. Mình nghĩ có thể dùng khóa idempotency gắn request và đối soát trạng thái trước retry, nhưng muốn xác nhận hợp đồng của cổng thanh toán và ranh giới transaction trước khi chọn cách triển khai.”
+> “The goal is ensuring timeouts never create duplicate payments. Using a request-bound idempotency key and reconciling status before retry looks promising, though I'd like to confirm the payment gateway's contract and transaction boundaries before locking in the design.”
 
-Comment như vậy vừa có **định hướng**, vừa tránh áp đặt giải pháp có thể không phù hợp.
+This gives **direction** without imposing an ill-fitting solution.
 
-## 17. Tác giả nên phản hồi nhận xét như thế nào?
+## 17. How Authors Should Respond to Comments
 
-Review là hoạt động hai chiều. Khi nhận comment có vị trí, lý do và tác động, tác giả có thể trả lời bằng bằng chứng thay vì chỉ “done”.
+Review is two-way. When receiving comments with location, rationale, and impact, authors can reply with evidence rather than just “done.”
 
-Một chu trình hợp tác:
+A collaborative cycle:
 
-1. **Xác nhận cách hiểu:** vấn đề là trường hợp nào, hợp đồng nào?
-2. **Kiểm tra căn cứ:** tái hiện test, truy vết caller hoặc xem cấu hình.
-3. **Sửa hoặc giải thích:** đưa commit, test hoặc lý do không thay theo đề xuất.
-4. **Nêu tác động:** hành vi nào đổi hoặc được giữ; có rủi ro chuyển chỗ không?
-5. **Mời kiểm chứng:** cung cấp đường dẫn diff, test và kết quả review lại.
+1. **Confirm understanding:** which scenario and contract are involved?
+2. **Check basis:** reproduce tests, trace callers, or inspect configs.
+3. **Fix or explain:** share commits, tests, or reasons for not taking the suggestion.
+4. **State impact:** which behaviors changed or stayed intact; did risk shift elsewhere?
+5. **Invite verification:** point to updated diff, tests, and results for re-review.
 
-### 17.1. Ví dụ phản hồi khi đã sửa
+### 17.1. Example Reply After Fixing
 
 ~~~text
-Đã đổi điều kiện thành >= ở ShippingPolicy.feeVnd.
-Bổ sung test cho 499_999, 500_000 và 500_001 VND,
-trong đó trường hợp đúng ngưỡng thất bại trên phiên bản cũ.
-Đã chạy bộ test liên quan trên nhánh cập nhật và cả ba ca đều qua.
-Nhờ xem lại phần thay đổi ở commit tương ứng.
+Changed condition to >= in ShippingPolicy.feeVnd.
+Added tests for 499_999, 500_000, and 500_001 VND,
+confirming the exact-threshold case failed on the prior version.
+Ran the relevant test suite on the updated branch and all three pass.
+Please re-review the change in the latest commit.
 ~~~
 
-Đây là **mẫu phản hồi**, không phải tuyên bố đã chạy test ở một repository thật.
+This is a **reply template**, not a claim of having run tests in a real repository.
 
-### 17.2. Ví dụ phản hồi khi có kiểm soát ở tầng khác
+### 17.2. Example Reply When Guarded at Another Layer
 
 ~~~text
-Cảm ơn đã chỉ ra rủi ro. tenantId ở đoạn này không lấy trực tiếp
-từ body; middleware đã ánh xạ từ authentication context và từ chối
-khác tenant. Mình đã bổ sung liên kết đến phần kiểm tra và một
-integration test cho tài khoản A truy cập dữ liệu của B. Nếu còn
-đường gọi nào bỏ qua middleware, mình sẽ rà soát thêm.
+Thanks for flagging this risk. tenantId here does not come directly
+from the body; middleware maps it from authentication context and rejects
+cross-tenant requests. I added a link to that guard and an integration
+test where account A attempts to read B's data. If any call path bypasses
+middleware, I'll check that too.
 ~~~
 
-Nếu reviewer đã sai giả thiết, người viết vẫn nên trả lời **vào lý do kỹ thuật** thay vì chỉ nói “không có bug”. Reviewer cũng cần sẵn sàng cập nhật kết luận sau khi có bằng chứng mới.
+If the reviewer started from a wrong assumption, reply with **technical reasons** rather than merely “no bug.” Reviewers must likewise be ready to update conclusions when new evidence arrives.
 
-### 17.3. Khi hai bên chưa thống nhất
+### 17.3. When Two Sides Have Not Aligned
 
-Có thể tổng hợp thành câu hỏi quyết định:
+Summarize into a decision question:
 
-> “Hợp đồng của API này có yêu cầu phản hồi đồng bộ sau khi dữ liệu đã ghi bền vững hay chỉ xác nhận đã nhận việc? Hai cách hiểu dẫn đến hai hướng xử lý lỗi khác nhau. Nhờ người sở hữu nghiệp vụ xác nhận trước khi chọn thiết kế.”
+> “Does this API's contract require synchronous confirmation after durable storage, or only acknowledging job acceptance? The two interpretations lead to different error-handling designs. Asking the business owner to confirm before choosing.”
 
-Không phải mọi bất đồng đều phải giải bằng tranh luận cú pháp ở một comment. Nếu cần quyết định rộng, có thể hẹn trao đổi hoặc tạo ADR/issue, nhưng **kết luận nên được ghi lại ở vị trí nhóm có thể tra cứu**.
+Not every disagreement belongs in syntax debates inside a comment thread. For broad decisions, schedule a brief discussion or write an ADR/issue, ensuring **conclusions are recorded where the team can find them**.
 
-## 18. Dùng công cụ tự động để giảm comment lặp lại
+## 18. Using Automated Tools to Cut Repetitive Comments
 
-Formatter, linter, static analysis, CI và test có thể xử lý những quy tắc khách quan lặp lại. Reviewer nên tập trung vào **ngữ nghĩa, rủi ro và lý do thiết kế** mà công cụ không thể tự kết luận đầy đủ.
+Formatters, linters, static analysis, CI, and tests handle objective, repetitive rules. Reviewers should focus on **semantics, risks, and design rationale** that tools cannot fully assess.
 
-| Vấn đề | Công cụ có thể hỗ trợ | Reviewer vẫn cần làm gì? |
+| Issue | What Tools Can Support | What Reviewers Still Must Do |
 | --- | --- | --- |
-| Thụt lề, sắp xếp import | Formatter / linter theo cấu hình | Không tranh luận thủ công nếu đã có chuẩn |
-| Vi phạm cấu trúc đơn giản | Static analysis, architecture checks | Xem quy tắc có áp dụng đúng phạm vi không |
-| Không đóng tài nguyên | Rule tĩnh và test lỗi | Kiểm tra ownership, lifecycle và đường thất bại |
-| Sai biên nghiệp vụ | Unit test với dữ liệu đúng | Xác nhận đặc tả và chất lượng oracle |
-| Thiếu phân quyền đối tượng | Test quyền và review luồng dữ liệu | Xác minh chính sách ownership/tenant thật |
-| Suy giảm hiệu năng | Profiling và benchmark | Xác nhận workload, mục tiêu và trade-off |
-| Phá hợp đồng API | Contract test, schema compatibility | Xác nhận consumer và lộ trình migration |
+| Indentation, import sorting | Configured formatter / linter | Stop debating manually once standardized |
+| Simple structural violations | Static analysis, architecture checks | Verify rules apply to the right scope |
+| Unclosed resources | Static rules and failure tests | Check ownership, lifecycles, and error paths |
+| Business boundary bugs | Unit tests with right data | Confirm specifications and oracle quality |
+| Missing object authorization | Auth tests and data-flow review | Verify real ownership/tenant policies |
+| Performance regressions | Profiling and benchmarks | Confirm workloads, targets, and trade-offs |
+| Broken API contracts | Contract tests, schema compatibility | Confirm consumers and migration plans |
 
-**Đừng trích một cảnh báo analyzer như thể đó là kết luận chắc chắn.** Có thể có dương tính giả và âm tính giả; reviewer cần xem source/sink, cấu hình và giả thiết công cụ. Tương tự, báo cáo CI xanh không chứng minh mọi trường hợp nghiệp vụ đã được kiểm tra.
+**Never cite an analyzer warning as an infallible verdict.** False positives and false negatives exist; inspect sources/sinks, configs, and tool assumptions. Likewise, a green CI report does not prove every business scenario was checked.
 
-### 18.1. Nhận xét về công cụ cũng cần cụ thể
+### 18.1. Comments About Tools Should Also Be Specific
 
-Thay vì:
+Instead of:
 
-> “Sonar báo rồi, sửa.”
+> “Sonar flagged this, fix it.”
 
-Nên ghi:
+Write:
 
-> “Rule X chỉ ra nhánh này có thể không đóng `ResultSet` nếu `executeQuery` ném ngoại lệ. Trong đường lỗi, tài nguyên có thể bị giữ đến khi connection đóng, gây áp lực lên pool khi có nhiều request thất bại. Nhờ xem có thể dùng `try-with-resources` và bổ sung test lỗi phù hợp không. Mình chưa xác nhận toàn bộ lifecycle ở adapter này.”
+> “Rule X flags that this branch may leave `ResultSet` unclosed if `executeQuery` throws an exception. On error paths, connections could stay held until closed, pressuring the pool under failing traffic. Please check whether `try-with-resources` fits and add a matching error test. I haven't verified the full lifecycle in this adapter.”
 
-Nếu review xác nhận cảnh báo là FP, ghi lý do và xử lý theo quy trình thay vì giữ comment vô hạn.
+If review confirms an alert is a false positive, document why and handle per process rather than leaving the comment open indefinitely.
 
-## 19. Một quy trình viết nhận xét trong PR
+## 19. A Workflow for Writing PR Comments
 
-### Bước 1 — Hiểu mục đích thay đổi
+### Step 1 — Understand the Goal of the Change
 
-Trước khi bình luận, đọc mô tả PR, yêu cầu, hợp đồng và những test liên quan. Một dòng trông kỳ lạ có thể là giải pháp tương thích đã được quyết định; ngược lại, một thay đổi nhỏ có thể ảnh hưởng dữ liệu quan trọng.
+Before commenting, read the PR description, requirements, contracts, and related tests. A weird line might be an agreed compatibility workaround; conversely, a tiny edit might impact critical data.
 
-### Bước 2 — Đọc luồng thay vì chỉ diff riêng lẻ
+### Step 2 — Read Flows Instead of Only Isolated Diffs
 
-Đặt đoạn mã vào bối cảnh: ai gọi, dữ liệu từ đâu đến, đầu ra đi đâu, có state/transaction/quyền nào liên quan. Với thay đổi nhiều file, xem phụ thuộc và tác động trước khi nêu nhận xét cấu trúc.
+Place code in context: who calls it, where data arrives from, where outputs go, and what state/transactions/permissions are involved. For multi-file edits, review dependencies and impact before structural comments.
 
-### Bước 3 — Phân loại phát hiện
+### Step 3 — Classify Findings
 
-Tách lỗi tính đúng, bảo mật, độ tin cậy, tương thích, hiệu năng và khả năng bảo trì. Chọn mức ưu tiên; cân nhắc xem vấn đề có thực sự do PR tạo ra hoặc làm trầm trọng thêm không.
+Separate correctness, security, reliability, compatibility, performance, and maintainability. Assign priority; weigh whether the PR actually introduced or worsened the issue.
 
-### Bước 4 — Đặt nhận xét đúng vị trí
+### Step 4 — Place Comments at the Right Location
 
-Gắn vào dòng chứa nguyên nhân nếu có thể. Nếu vấn đề vượt một đoạn, tạo comment cấp PR với các vị trí liên quan. Tránh để tác giả phải tìm lại cả repository để hiểu ý.
+Attach to the line holding the root cause whenever possible. If the issue spans blocks, write a PR-level comment citing relevant locations. Spare authors from searching the whole repository to guess your point.
 
-### Bước 5 — Nêu điều kiện và bằng chứng
+### Step 5 — State Conditions and Evidence
 
-Mô tả dữ liệu hoặc trạng thái gây lỗi, cách mã vận hành và hợp đồng bị ảnh hưởng. Nếu chưa chắc chắn, đánh dấu giả thiết và hỏi đúng điều cần xác minh.
+Describe triggering data or state, how code runs, and affected contracts. When unsure, mark hypotheses and ask directly what needs verifying.
 
-### Bước 6 — Nêu tác động và hành động
+### Step 6 — State Impact and Action
 
-Trả lời “nếu không sửa thì sao?” và “làm sao biết vấn đề đã được giải quyết?”. Có thể đề xuất test, thay đổi code nhỏ, điều tra cấu hình hoặc quyết định thiết kế.
+Answer “what happens if unfixed?” and “how do we know it's solved?”. Propose tests, small edits, config checks, or design decisions.
 
-### Bước 7 — Rà lại mức độ và giọng điệu
+### Step 7 — Review Severity and Tone
 
-Kiểm tra comment có vô tình thành công kích cá nhân, áp đặt sở thích hay làm vấn đề minor thành blocker không. Nếu nhiều comment cùng gốc, gom lại.
+Check that comments do not accidentally attack people, impose personal taste, or inflate minor items into blockers. Consolidate comments sharing one root cause.
 
-### Bước 8 — Theo dõi phiên bản mới
+### Step 8 — Follow Up on the New Version
 
-Sau khi tác giả sửa, đọc code mới và xác minh bằng bằng chứng phù hợp. Không đóng comment chỉ vì có câu “fixed”; cũng không giữ comment đã lỗi thời mà không đọc lại thay đổi.
+After the author edits, read the updated code and verify with fitting evidence. Do not close comments solely on “fixed”; nor leave outdated comments hanging without reading the new code.
 
-## 20. Ma trận ví dụ: từ nhận xét mơ hồ đến nhận xét có thể hành động
+## 20. Example Matrix: From Vague to Actionable Comments
 
-| Tình huống | Nhận xét mơ hồ | Nhận xét có ích |
+| Situation | Vague Comment | Useful Comment |
 | --- | --- | --- |
-| **Điều kiện biên** | “Sửa dấu so sánh.” | “Đơn đúng 500.000 VND chưa được miễn phí vì dùng `>`; cần `>=` và test ngưỡng.” |
-| **Phân quyền** | “Bảo mật chưa tốt.” | “Nếu ID từ URL không được kiểm tra ownership, A có thể xem đơn B; xác nhận guard và test bị từ chối.” |
-| **Trạng thái dùng chung** | “Thread unsafe.” | “Field chứa request ID bị hai request ghi trên singleton; chuyển sang state riêng từng lời gọi.” |
-| **Lỗi bị nuốt** | “Không catch rộng.” | “Khi ghi thất bại, hàm vẫn trả `true` nên caller tưởng đã lưu; cần phản ánh thất bại theo hợp đồng.” |
-| **Hiệu năng** | “N+1 query.” | “Mỗi item gọi DB một lần; batch 100 item tạo 100 round-trip. Có thể fetch theo batch và đo query count/latency?” |
-| **Tên biến** | “Tên chưa đẹp.” | “`total` chưa rõ trước/sau giảm và đơn vị; dùng `subtotalVnd` hoặc `amountDueVnd` theo vai trò.” |
-| **Tách trách nhiệm** | “SOLID!” | “Hàm tính tiền cũng ghi file, khiến unit test cần I/O; tách tính giá để test biên độc lập.” |
-| **Thay đổi schema** | “Migration nguy hiểm.” | “Cột cũ bị xóa trước khi job đọc cũ được nâng cấp; cần kế hoạch compatibility/expand–contract.” |
-| **Test yếu** | “Thêm test.” | “Test mới chỉ assert `notNull`; thêm expected cụ thể ở đúng ngưỡng vì lỗi `>` vẫn có thể qua.” |
-| **Đề xuất nhỏ** | “Dùng tên khác.” | “Non-blocking: `requestedAt` cho thấy đây là thời điểm yêu cầu, thay vì `date` dễ bị hiểu là ngày giao hàng.” |
+| **Boundary condition** | “Fix comparison operator.” | “Orders of exactly 500,000 VND miss free shipping due to `>`; need `>=` and a threshold test.” |
+| **Authorization** | “Weak security.” | “If URL IDs lack ownership checks, A can read B's order; confirm guard and add denied test.” |
+| **Shared state** | “Thread unsafe.” | “Field holding request ID is written by concurrent requests on a singleton; move to per-call state.” |
+| **Swallowed error** | “Don't catch broadly.” | “When writes fail, the function returns `true` so callers think it saved; surface failure per contract.” |
+| **Performance** | “N+1 query.” | “Each item hits the DB once; a 100-item batch makes 100 round-trips. Can we batch-fetch and measure query count/latency?” |
+| **Variable name** | “Bad name.” | “`total` leaves pre/post-discount and units unclear; use `subtotalVnd` or `amountDueVnd` by role.” |
+| **Separation of concerns** | “SOLID!” | “Pricing also writes files, forcing unit tests to use I/O; extract calculation to test boundaries independently.” |
+| **Schema change** | “Dangerous migration.” | “Old column is dropped before legacy reader jobs upgrade; need compatibility/expand–contract plan.” |
+| **Weak test** | “Add tests.” | “New test only asserts `notNull`; assert exact values at threshold since `>` would still pass.” |
+| **Minor suggestion** | “Use another name.” | “Non-blocking: `requestedAt` clarifies request timestamp vs. `date` which sounds like delivery date.” |
 
-Bảng nhằm thể hiện **cách lập luận**, không quyết định sẵn mức ưu tiên cho mọi dự án. Một lỗi ghi không bền vững có thể blocking ở hệ thống tiền tệ, nhưng yêu cầu về format báo cáo thử nghiệm có thể nhẹ hơn.
+This table illustrates **reasoning style**, not fixed priorities for every project. Non-durable writes may block a financial system while formatting on an internal report stays lighter.
 
-## 21. Khi nào không nên viết comment?
+## 21. When Not to Comment
 
-Có lúc **không bình luận** giúp review hiệu quả hơn.
+Sometimes **skipping a comment** makes reviews more effective.
 
-- Vấn đề đã được formatter xử lý tự động và CI sẽ sửa hoặc báo chính xác.
-- Nhận xét chỉ là sở thích cá nhân, không có quy ước hoặc tác động rõ.
-- Đoạn mã nằm ngoài phạm vi PR và không làm tăng rủi ro của thay đổi hiện tại; có thể ghi issue riêng nếu cần.
-- Reviewer chưa đọc đủ bối cảnh để hiểu đường dữ liệu; nên đọc tiếp hoặc hỏi một câu cụ thể trước.
-- Cùng một vấn đề đã được nêu ở comment khác và tác giả đang xử lý.
-- Comment cũ đã được giải quyết ở commit mới, không còn phản ánh mã hiện tại.
+- The issue is handled automatically by formatters and CI fixes or flags it accurately.
+- The remark is pure personal taste with no convention or clear impact.
+- The code lies outside PR scope and adds no risk to current changes; file a separate issue if needed.
+- The reviewer has not read enough context to trace the data path; read further or ask one targeted question first.
+- Another comment already raised the same issue and the author is addressing it.
+- An older comment was resolved in a newer commit and no longer reflects current code.
 
-Điều này **không có nghĩa bỏ qua lỗi nghiêm trọng ngoài diff**. Nếu phát hiện nguy cơ mất dữ liệu hoặc phân quyền, cần nêu với mức ưu tiên phù hợp và phối hợp phạm vi xử lý. Ý chính là không biến review thành một danh sách nhận xét trùng hoặc khó hành động.
+This **does not mean ignoring severe bugs outside the diff**. If you spot data-loss or authorization risks, report them with suitable priority and coordinate resolution scope. The point is not turning reviews into noisy lists of duplicate or unactionable remarks.
 
-## 22. Lỗi thường gặp khi viết nhận xét
+## 22. Common Mistakes When Writing Comments
 
-**“Chỗ này không tốt.”** Thiếu vị trí chính xác, điều kiện và tác động; người nhận phải đoán.
+**“This isn't good.”** Lacks exact location, conditions, and impact; forces recipients to guess.
 
-**“Tất cả nên dùng pattern X.”** Mẫu thiết kế không tự bảo đảm chất lượng. Nên giải thích một ranh giới hoặc biến thể có thật cần pattern ấy.
+**“Everything should use pattern X.”** Design patterns do not automatically ensure quality. Explain a real boundary or variation requiring that pattern.
 
-**“Chắc chắn gây lỗi” khi chưa xem cấu hình.** Giả thiết chưa xác minh cần được ghi dưới dạng điều kiện và câu hỏi có thể trả lời.
+**“Definitely causes a bug” without checking configs.** Unverified assumptions must be framed as conditions and answerable questions.
 
-**“Có thể có vấn đề hiệu năng” mà không nêu workload.** Nên phân biệt nguy cơ tiệm cận với nút thắt đã đo; không tự bịa số liệu.
+**“Possible performance issue” without workload.** Distinguish asymptotic concerns from measured bottlenecks; never invent numbers.
 
-**“Đề nghị thêm test” nhưng không nói ca nào.** Cần đầu vào, expected và lý do test sẽ bắt được sai lệch.
+**“Suggest adding tests” without specifying cases.** Provide inputs, expected values, and why tests catch discrepancies.
 
-**“Blocker” cho mọi khác biệt thẩm mỹ.** Làm mất ý nghĩa mức ưu tiên, khiến tác giả không phân biệt rủi ro lớn và nhỏ.
+**“Blocker” for every aesthetic difference.** Erodes severity meaning, making it hard for authors to separate major and minor risks.
 
-**“Nên viết lại toàn bộ class” trong PR sửa lỗi hẹp.** Có thể làm tăng diff và rủi ro hồi quy. Ưu tiên thay đổi nhỏ giải quyết vấn đề đã xác định.
+**“Rewrite the whole class” inside a narrow bugfix PR.** Inflates diffs and regression risk. Favor minimal edits solving the identified bug.
 
-**“Tại sao bạn không biết cách này?”** Chuyển tranh luận khỏi mã sang con người, giảm khả năng hợp tác.
+**“Why didn't you know this approach?”** Shifts debate from code to people, hurting collaboration.
 
-**“Đã sửa” nhưng không đưa bằng chứng.** Khi có nghi ngờ về hợp đồng, nên chỉ ra test hoặc đoạn mã mới cho thấy điều kiện đã được xử lý.
+**“Fixed” without evidence.** When contracts are in doubt, point to tests or updated code proving the condition holds.
 
-**“Tác động là code không sạch.”** Đây chỉ là đánh giá hình thức. Nên nói cụ thể khó đọc ở đâu, chi phí thay đổi hay khả năng kiểm thử bị ảnh hưởng thế nào.
+**“Impact is unclean code.”** That is a stylistic label. Explain specifically where readability suffers, which edits cost more, or what becomes untestable.
 
-**“Không có tác động vì test xanh.”** Test có thể thiếu trường hợp biên hoặc tích hợp. Kết luận phải dựa trên phạm vi test thực sự chạy và oracle của nó.
+**“No impact because tests are green.”** Tests may omit boundaries or integration. Conclusions must rest on executed test scope and its oracle.
 
-**“Người review luôn có quyền quyết định cuối cùng.”** Quy trình có thể trao quyền theo chủ sở hữu module, security hoặc team lead; dù thế nào, lập luận vẫn cần bằng chứng và hợp đồng, không chỉ chức danh.
+**“Reviewers always hold final say.”** Processes may vest authority in module owners, security, or team leads; either way, arguments rely on evidence and contracts, not titles.
 
-## 23. Bài tập tự luyện
+## 23. Self-Practice Scenarios
 
-### Tình huống A — Điều kiện ngưỡng
+### Scenario A — Threshold Condition
 
-Trong `ShippingPolicy`, quy tắc là miễn phí từ 500.000 VND. Code dùng `subtotalVnd > 500_000`. Người review định viết: “Sai toán tử”.
+In `ShippingPolicy`, the rule is free shipping from 500,000 VND. Code uses `subtotalVnd > 500_000`. The reviewer plans to write: “Wrong operator.”
 
-**Yêu cầu:** viết lại một comment có vị trí, lý do, tác động và hành động.
+**Task:** rewrite into a comment with location, rationale, impact, and action.
 
-**Gợi ý:** chỉ rõ nhánh `if`, đầu vào 500.000, kết quả 30.000 trái hợp đồng, dùng `>=` và thêm test đúng ngưỡng.
+**Hint:** point to the `if` branch, input 500,000, output 30,000 violating contract, use `>=`, and add exact-threshold tests.
 
-### Tình huống B — API trả dữ liệu theo ID
+### Scenario B — API Returning Data by ID
 
-Endpoint `GET /orders/{id}` có câu SQL parameterized, nhưng người review chưa thấy bước xác minh quyền xem đơn.
+Endpoint `GET /orders/{id}` runs a parameterized SQL query, yet the reviewer sees no authorization step for viewing orders.
 
-**Yêu cầu:** đặt câu hỏi đủ cụ thể mà không khẳng định lỗ hổng khi chưa đủ dữ liệu.
+**Task:** ask a specific enough question without asserting a definite vulnerability before having full data.
 
-**Gợi ý:** hỏi `ownerId`/tenant được kiểm tra ở đâu, xác định điều kiện nếu thiếu guard thì A có thể đọc đơn B, yêu cầu test với hai danh tính.
+**Hint:** ask where `ownerId`/tenant is checked, specify the condition that without a guard A can read B's order, and ask for two-identity tests.
 
-### Tình huống C — Viết log toàn bộ request
+### Scenario C — Logging the Entire Request
 
-Một nhánh lỗi có `logger.error("failed {}", request)` và request có thể chứa token.
+An error branch runs `logger.error("failed {}", request)` and the request may contain tokens.
 
-**Yêu cầu:** viết comment ưu tiên phù hợp với đường rủi ro.
+**Task:** write a comment prioritized proportionally to the risk path.
 
-**Gợi ý:** chỉ ra nguồn token, nơi log được ghi và người có thể xem log; đề nghị log trường có chọn lọc và test/policy che dữ liệu. Nếu chưa chắc `toString()` của request có chứa token, cần xác minh chứ không tuyên bố chắc chắn bị lộ.
+**Hint:** trace token source, log destination, and who reads logs; suggest logging selected fields and masking tests/policies. If unsure whether `request.toString()` includes the token, ask to verify instead of asserting exposure as fact.
 
-### Tình huống D — Cảnh báo hiệu năng chưa đo
+### Scenario D — Unmeasured Performance Warning
 
-Một vòng lặp gọi `List.contains` cho từng phần tử, nhưng danh sách thường chỉ có 5–10 phần tử. Reviewer muốn chặn PR để dùng `HashSet`.
+A loop calls `List.contains` per element, yet lists typically hold 5–10 elements. The reviewer wants to block the PR to use `HashSet`.
 
-**Yêu cầu:** quyết định cần thêm bằng chứng gì trước khi blocking.
+**Task:** decide what evidence is needed before blocking.
 
-**Gợi ý:** xem số truy vấn/batch, chi phí tạo set, bộ nhớ và mục tiêu latency. Nếu workload nhỏ, đổi cấu trúc có thể không cần. Một comment “suggestion/question” có thể phù hợp hơn.
+**Hint:** check queries/batch, set construction cost, memory, and latency targets. For tiny workloads, changing structures may be unnecessary. A “suggestion/question” fits better.
 
-### Tình huống E — Tác giả trả lời “đã có test”
+### Scenario E — Author Replies “Tests Exist”
 
-Một test mới gọi phương thức tính phí với 600.000 VND và chỉ kiểm tra kết quả khác null. Reviewer đang lo lỗi đúng ngưỡng 500.000 VND.
+A new test calls the fee method with 600,000 VND and only checks the result is non-null. The reviewer worries about exact 500,000 VND.
 
-**Yêu cầu:** viết phản hồi sao cho không tranh luận chung chung về coverage.
+**Task:** write a reply that avoids arguing vaguely about coverage.
 
-**Gợi ý:** nêu cụ thể test hiện chưa kích hoạt đầu vào 500.000, và khẳng định phải là phí 0. Có thể dẫn chứng bằng ca JUnit ngắn.
+**Hint:** note specifically that existing tests never hit input 500,000 and never assert fee 0. Illustrate with a brief JUnit case.
 
-### Tình huống F — Đổi schema qua nhiều service
+### Scenario F — Cross-Service Schema Change
 
-PR thêm field bắt buộc vào event và xóa field cũ. Một consumer vẫn đang dùng schema cũ.
+A PR adds a required field to an event and removes an old field. One consumer still runs on the old schema.
 
-**Yêu cầu:** chọn vị trí comment và giải thích vì sao khó hoàn tác.
+**Task:** pick comment placement and explain why it is hard to revert.
 
-**Gợi ý:** comment cấp PR với nơi producer và consumer liên quan, mô tả phiên bản cũ không đọc được event mới, đề nghị kiểm tra compatibility và kế hoạch expand–migrate–contract.
+**Hint:** PR-level comment linking producer and affected consumer, explaining old versions fail to parse new events, requesting compatibility checks and an expand–migrate–contract plan.
 
-### Tình huống G — Nhận xét chỉ dựa trên style cá nhân
+### Scenario G — Purely Style-Based Remark
 
-Reviewer viết “Tôi thích stream hơn vòng lặp”. Vòng lặp đang ngắn, dễ đọc và không vi phạm convention.
+Reviewer writes “I prefer streams over loops.” The loop is short, readable, and follows conventions.
 
-**Yêu cầu:** có nên comment không? Nếu có, mức nào?
+**Task:** should you comment? If yes, what level?
 
-**Gợi ý:** không cần ép thay. Nếu stream cải thiện điều gì thực sự, giải thích rõ; nếu chỉ là sở thích, có thể bỏ qua hoặc đánh dấu non-blocking với lời đề xuất nhẹ.
+**Hint:** no need to force a change. If streams bring a real benefit, explain clearly; if pure taste, skip or mark non-blocking as a light suggestion.
 
-### Tình huống H — Đồng thời và vòng đời object
+### Scenario H — Concurrency and Object Lifecycles
 
-Một field mutable bị cập nhật trong `handle`, nhưng reviewer chưa biết handler được tạo mỗi request hay dùng singleton.
+A mutable field is updated inside `handle`, yet the reviewer does not know whether the handler is instantiated per request or singleton-scoped.
 
-**Yêu cầu:** biến nhận định “race condition” thành comment dựa trên điều kiện.
+**Task:** turn a “race condition” suspicion into a conditional comment.
 
-**Gợi ý:** chỉ ra field, hai lần gọi có thể ghi xen kẽ nếu cùng instance, hỏi lifecycle/scope và đề nghị dùng biến cục bộ nếu không cần giữ state.
+**Hint:** point to the field, note two calls can interleave if sharing an instance, ask about lifecycle/scope, and suggest local variables if state need not persist.
 
-## 24. Mẫu comment và checklist có thể dùng khi review
+## 24. Comment Templates and Checklist for Reviews
 
-Một mẫu đầy đủ cho vấn đề quan trọng:
-
-~~~text
-[Mức ưu tiên — loại vấn đề]
-Vị trí: <file / method / đoạn điều kiện có thật trong diff>
-
-Quan sát:
-<Đoạn mã hiện làm gì; dữ liệu hoặc trạng thái nào liên quan?>
-
-Căn cứ:
-<Đặc tả, hợp đồng, test, quy ước hoặc bằng chứng đo nào?>
-
-Tác động:
-<Với điều kiện nào, ai hoặc tài nguyên nào chịu hậu quả gì?>
-
-Đề nghị:
-<Thay đổi tối thiểu hoặc cách xác minh; test cần bảo vệ điều gì?>
-
-Mức chắc chắn:
-<Đã tái hiện / suy luận trực tiếp / còn phải xác minh điều kiện nào?>
-~~~
-
-Một mẫu ngắn cho góp ý nhỏ:
+A full template for critical issues:
 
 ~~~text
-[Non-blocking] Ở <vị trí>, tên <tên cũ> chưa cho biết <ý nghĩa>.
-Có thể dùng <tên mới> để người đọc phân biệt <hai khái niệm>?
+[Priority level — issue type]
+Location: <actual file / method / condition in diff>
+
+Observation:
+<What does the code currently do; which data or state is involved?>
+
+Basis:
+<Which spec, contract, test, convention, or measurement?>
+
+Impact:
+<Under which conditions does who or what suffer what consequence?>
+
+Proposal:
+<Minimal edit or verification; what should tests guard?>
+
+Certainty:
+<Reproduced / direct deduction / what condition needs verifying?>
 ~~~
 
-### Checklist cho người viết nhận xét
+A short template for minor notes:
 
-- **Vị trí:** tôi đã chọn đúng dòng, đoạn hoặc cấp PR?
-- **Bối cảnh:** đã hiểu luồng gọi, dữ liệu và yêu cầu của thay đổi?
-- **Quan sát:** có thể mô tả điều mã đang làm mà không phán đoán người viết?
-- **Lý do:** có nêu hợp đồng hoặc cơ chế khiến đây là vấn đề?
-- **Tác động:** biết đầu vào/trạng thái nào và hậu quả cụ thể?
-- **Độ chắc chắn:** đã phân biệt bằng chứng xác nhận với giả thiết?
-- **Mức ưu tiên:** rõ là blocker, should fix, suggestion, nit hay question?
-- **Hành động:** tác giả biết cần thay đổi hoặc xác minh điều gì?
-- **Kiểm thử:** có thể đề xuất một test có expected thật sự phân biệt đúng/sai?
-- **Phạm vi:** nhận xét có nằm trong PR hay cần việc riêng?
-- **Giọng điệu:** đang nhận xét code và hợp đồng thay vì đánh giá con người?
-- **Theo dõi:** sau khi code đổi, có xem lại comment dựa trên phiên bản mới?
+~~~text
+[Non-blocking] At <location>, <old name> doesn't convey <meaning>.
+Could we use <new name> so readers distinguish <two concepts>?
+~~~
 
-## 25. Kết luận
+### Comment-Author Checklist
 
-**Nhận xét code review có chất lượng là nhận xét giúp đưa ra quyết định kỹ thuật, chứ không chỉ bày tỏ cảm giác rằng một đoạn mã “đẹp” hay “xấu”.** Vị trí cụ thể giúp người viết tìm đúng nơi. Lý do và bằng chứng giúp hai bên kiểm tra cùng một giả thiết. Tác động giúp xếp ưu tiên theo rủi ro. Hành động hoặc test đề xuất giúp xác nhận vấn đề đã được giải quyết.
+- **Location:** did I attach to the right line, block, or PR level?
+- **Context:** did I understand callers, data, and requirements of the change?
+- **Observation:** can I describe what the code does without judging the author?
+- **Rationale:** did I cite the contract or mechanism making this an issue?
+- **Impact:** do I know which inputs/states trigger what concrete consequence?
+- **Certainty:** did I separate confirmed evidence from hypotheses?
+- **Priority:** is it clearly marked blocker, should fix, suggestion, nit, or question?
+- **Action:** does the author know what to change or verify?
+- **Testing:** can I propose a test whose expected value actually distinguishes right from wrong?
+- **Scope:** does this belong in the PR or a separate task?
+- **Tone:** am I commenting on code and contracts instead of people?
+- **Follow-up:** after code changes, did I re-check the comment against the new version?
 
-Một nhận xét tốt cũng biết nói **“tôi chưa chắc chắn ở điều kiện này”** khi cần, biết giữ **blocking** cho vấn đề quan trọng và biết dừng ở mức **suggestion** nếu chỉ có một lựa chọn thiết kế khác cũng hợp lệ. Trong **CODE_QUALITY_FUNDAMENTALS**, kỹ năng này giúp review trở thành phương tiện cải thiện mã **đáng tin cậy hơn nhờ phát hiện lỗi thật, dễ hiểu hơn nhờ lý do rõ ràng và dễ thay đổi hơn nhờ quyết định có thể tra cứu và kiểm chứng**.
+## 25. Conclusion
+
+**Quality code review comments drive engineering decisions, rather than merely airing whether code feels “pretty” or “ugly.”** Specific locations help authors find the exact spot. Rationale and evidence let both sides test the same hypothesis. Impact enables risk-based prioritization. Proposed actions or tests confirm when issues are resolved.
+
+A good comment also knows when to say **“I am unsure under this condition,”** keeps **blocking** for critical risks, and stops at **suggestion** when an alternative design choice is equally valid. Within **CODE_QUALITY_FUNDAMENTALS**, this skill turns reviews into a tool that makes code **more reliable by catching real bugs, more understandable through clear rationale, and easier to change through discoverable, verifiable decisions**.

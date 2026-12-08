@@ -1,13 +1,13 @@
-# Quản lý dữ liệu dùng chung và dữ liệu tham chiếu trong Microservices
+# Managing Shared Data and Reference Data in Microservices
 
-> **Ngữ cảnh:** Software Design Architecture → System Architecture → Microservices → Quyền sở hữu dữ liệu.  
-> **Mục tiêu:** Phân biệt dữ liệu tham chiếu, dữ liệu chủ, dữ liệu giao dịch và cấu hình; xác định nguồn có thẩm quyền, chủ sở hữu và quyền ghi; lựa chọn cách phân phối qua API, snapshot, cache và event; xử lý phiên bản, thời gian hiệu lực, nhất quán, bảo mật, đồng bộ và migration khỏi shared database.
+> **Context:** Software Design Architecture → System Architecture → Microservices → Data Ownership.  
+> **Objective:** Distinguish reference data, master data, transactional data, and configuration; identify authoritative sources, owners, and write privileges; select distribution patterns via APIs, snapshots, caches, and events; and manage versioning, effective dating, consistency, security, synchronization, and migrating away from shared databases.
 
-## 1. Dữ liệu “dùng chung” không đồng nghĩa “cùng được sửa”
+## 1. "Shared" data does not mean "jointly writable"
 
-Một hệ thống thương mại điện tử thường cần những dữ liệu được nhiều nhóm sử dụng: mã quốc gia, loại tiền tệ, phương thức giao hàng, danh mục sản phẩm, khu vực vận chuyển, loại thuế, nhóm khách hàng hoặc bảng lý do từ chối.
+An e-commerce system relies on datasets used by multiple teams: country codes, currencies, shipping methods, product categories, delivery zones, tax types, customer segments, or rejection reason codes.
 
-Trong monolith, các module có thể truy cập một bảng chung và JOIN dữ liệu tại chỗ. Khi chuyển sang Microservices, nếu nhiều dịch vụ cùng truy cập SQL trực tiếp, bảng ấy trở thành một điểm coupling:
+In a monolith, modules access a shared table and `JOIN` data in place. In Microservices, if multiple services access that table via direct SQL, it becomes a coupling hub:
 
 ~~~text
 Ordering ----\
@@ -16,86 +16,86 @@ Shipping -----/
 Reporting ---/
 ~~~
 
-Các vấn đề nảy sinh:
+Problems arise:
 
-- Một service đổi nghĩa một code làm service khác áp sai nghiệp vụ.
-- Các nhóm chia sẻ quyền UPDATE mà không có owner rõ ràng.
-- Schema migration đòi triển khai đồng bộ nhiều ứng dụng.
-- Consumer phải hiểu cột và join private database của provider.
-- Lỗi DB hoặc query tốn tài nguyên gây ảnh hưởng đồng thời nhiều capability.
-- Không biết ai chịu trách nhiệm sửa một bản ghi sai và phát lại thay đổi.
-- Giá trị mới xuất hiện mà consumer cũ không hỗ trợ.
-- Giao dịch lịch sử bị diễn giải lại bằng định nghĩa danh mục hiện tại.
+- One service redefines a code, causing another service to misapply business logic.
+- Teams share `UPDATE` rights without a clear owner.
+- Schema migrations force synchronized deployments across apps.
+- Consumers depend on private columns and join into a provider's database.
+- DB outages or expensive queries impact multiple capabilities simultaneously.
+- No one knows who owns fixing bad rows and replaying corrections.
+- New values appear that older consumers fail to recognize.
+- Historical transactions get reinterpreted through current catalog definitions.
 
-Nguyên tắc trung tâm:
+Central principle:
 
-**Một thông tin có thể được nhiều service sử dụng nhưng phải có một nơi có thẩm quyền xác định ý nghĩa và một đường ghi được kiểm soát.**
+**Information may be consumed by many services, yet it must have one authoritative source defining semantics and one controlled write path.**
 
-Không bắt buộc mọi tập giá trị phải nằm trong một service ReferenceData riêng. Ranh giới ownership phụ thuộc vào **năng lực nghiệp vụ** và những bất biến cần bảo vệ.
+Every lookup set does not need its own `ReferenceData` microservice. Ownership boundaries follow **business capabilities** and the invariants requiring protection.
 
-## 2. Bốn loại dữ liệu không nên trộn thành một bảng
+## 2. Four data categories that should not be mixed into one table
 
-| Loại | Bản chất | Ví dụ | Cách nhìn về owner |
+| Category | Nature | Examples | Ownership view |
 |---|---|---|---|
-| **Reference data** | Bộ giá trị, phân loại hoặc định nghĩa được dùng lặp lại | Currency, Country, ShippingMethod, ProductCategory | Steward/Domain owner có quyền quản lý code list |
-| **Master data** | Thực thể nghiệp vụ có định danh và vòng đời riêng | Customer, Product, Supplier, Warehouse | Service sở hữu capability |
-| **Transactional data** | Trạng thái và lịch sử một giao dịch hoặc hành động | Order, Payment, Reservation, Invoice | Service chịu trách nhiệm thực thi transaction |
-| **Configuration/policy** | Giá trị điều khiển hành vi ứng dụng hoặc nghiệp vụ | Feature flag, retry limit, discount rule | Platform hoặc domain policy owner |
+| **Reference data** | Reusable code sets, classifications, or definitions | Currency, Country, `ShippingMethod`, `ProductCategory` | Steward/Domain owner authorized to manage code lists |
+| **Master data** | Business entities with independent identities and lifecycles | Customer, Product, Supplier, Warehouse | Service owning the capability |
+| **Transactional data** | State and history of an action or transaction | Order, Payment, Reservation, Invoice | Service responsible for executing the transaction |
+| **Configuration/policy** | Values governing runtime or business behavior | Feature flags, retry limits, discount rules | Platform or domain policy owner |
 
-Một nhóm “order statuses” thường không chỉ là reference table. Quy tắc khi nào DRAFT được chuyển sang CONFIRMED thuộc **Ordering state machine**. Không thể cho một công cụ quản trị chung thêm trạng thái bất kỳ mà không kiểm tra các chuyển trạng thái.
+An "order statuses" set is usually not just a static lookup table. Rules governing when `DRAFT` moves to `CONFIRMED` belong to the **Ordering state machine**. A generic admin tool must never add arbitrary statuses without respecting state transitions.
 
-Tương tự, một bảng “discount tiers” có thể chứa vài dòng nhưng nếu quyết định số tiền khách phải trả, nó thuộc **Pricing/Promotion policy**, không phải lookup table vô chủ.
+Similarly, a "discount tiers" table may hold just a few rows, yet if it dictates customer charges, it belongs to **Pricing/Promotion policy**, not an unowned lookup table.
 
-### Phân loại bằng câu hỏi
+### Classifying by questions
 
-- Giá trị này chỉ phục vụ nhận diện/hiển thị hay có quy tắc nghiệp vụ phức tạp?
-- Có identity và lifecycle riêng không?
-- Ai có quyền quyết định giá trị mới được dùng?
-- Có transaction nào phải bảo vệ invariant khi cập nhật?
-- Có cần dữ liệu hiện hành hay snapshot đã chốt trong quá khứ?
-- Giá trị thay đổi có thể ảnh hưởng tiền, quyền truy cập, tuân thủ hoặc vận hành không?
+- Does this value merely identify/display, or drive complex business rules?
+- Does it have its own identity and lifecycle?
+- Who holds authority to approve new values?
+- Must invariants be guarded atomically on updates?
+- Do consumers need current values or past transaction-time snapshots?
+- Can changes impact money, access permissions, compliance, or operations?
 
-Tên bảng, số lượng dòng hoặc tần suất thay đổi không đủ để xác định owner.
+Table names, row counts, or change frequency do not determine ownership.
 
-## 3. Những ví dụ cụ thể về quyền sở hữu
+## 3. Concrete ownership examples
 
-| Dataset | Owner gợi ý | Consumer | Điều phải bảo vệ |
+| Dataset | Suggested owner | Consumers | What must be protected |
 |---|---|---|---|
-| ProductCategory | Catalog/Merchandising | Search, Product, Analytics | Taxonomy và ý nghĩa category |
-| ShippingMethod | Fulfillment | Ordering, Checkout, Support | Method nào được cung cấp ở khu vực nào |
-| PaymentMethodType | Payment | Checkout, Billing | Các loại thanh toán hợp lệ |
-| Currency display metadata | Reference steward | UI, Reporting | Bộ mã và nhãn |
-| PricingTier | Pricing | Sales, Ordering | Quy tắc áp giá |
-| Country labels | Reference steward | Address UI, CRM | Tên, mã và locale |
-| CustomerSegment | CRM/Customer domain | Campaign, Sales | Ý nghĩa và eligibility |
-| WarehouseType | Inventory/Logistics | Inventory, Reporting | Phân loại vận hành kho |
-| Retry policy | Service/Platform owner | Runtime | Giới hạn tải và khôi phục |
-| OrderStatus | Ordering | Support, Reporting | Vòng đời đơn và transition hợp lệ |
+| `ProductCategory` | Catalog/Merchandising | Search, Product, Analytics | Taxonomy and category semantics |
+| `ShippingMethod` | Fulfillment | Ordering, Checkout, Support | Which methods serve which regions |
+| `PaymentMethodType` | Payment | Checkout, Billing | Valid payment methods |
+| Currency display metadata | Reference steward | UI, Reporting | Codes and labels |
+| `PricingTier` | Pricing | Sales, Ordering | Pricing application rules |
+| Country labels | Reference steward | Address UI, CRM | Names, codes, and locales |
+| `CustomerSegment` | CRM/Customer domain | Campaign, Sales | Meaning and eligibility |
+| `WarehouseType` | Inventory/Logistics | Inventory, Reporting | Operational classification |
+| Retry policy | Service/Platform owner | Runtime | Load and recovery limits |
+| `OrderStatus` | Ordering | Support, Reporting | Order lifecycle and valid transitions |
 
-Các owner ở đây chỉ là ví dụ. Tổ chức thực tế phải xem boundary hiện có và ra quyết định rõ ràng.
+These owners are illustrative. Real organizations must examine existing boundaries and make explicit assignments.
 
-Một điểm dễ nhầm: **Currency code** và **exchange rate** không nhất thiết cùng owner. Metadata VND/USD có thể là reference data ổn định, trong khi tỷ giá, thời điểm chốt tỷ giá và cách làm tròn là nghiệp vụ tài chính riêng.
+A frequent pitfall: **Currency codes** and **exchange rates** do not necessarily share an owner. VND/USD metadata is relatively stable reference data, whereas rates, lock timestamps, and rounding rules belong to dedicated financial capabilities.
 
-## 4. Source of truth, snapshot, projection và cache
+## 4. Source of truth, snapshots, projections, and caches
 
-Các bản sao của cùng một mã không nhất thiết là nhiều nguồn sự thật.
+Multiple copies of the same code do not imply multiple sources of truth.
 
-| Dạng lưu trữ | Ý nghĩa | Ai được ghi? |
+| Storage form | Meaning | Who may write? |
 |---|---|---|
-| **Authoritative dataset** | Định nghĩa chính thức, trạng thái và hiệu lực | Owner được ủy quyền |
-| **Consumer snapshot** | Bản phát hành immutable đã chấp nhận | Consumer tải hoặc đồng bộ từ owner |
-| **Read projection** | Bản tối ưu truy vấn, join hoặc phân loại | Projection writer theo contract |
-| **Cache** | Bản tạm để tăng tốc và giảm dependency | Cơ chế refresh/invalidate |
-| **Historical business snapshot** | Giá trị đúng tại thời điểm giao dịch chốt | Service sở hữu giao dịch |
-| **Data warehouse copy** | Dữ liệu phục vụ phân tích | Data pipeline quản lý, không sửa transaction nguồn |
+| **Authoritative dataset** | Official definition, status, and validity | Authorized owner |
+| **Consumer snapshot** | Accepted immutable release | Consumer fetching/syncing from owner |
+| **Read projection** | Structure optimized for queries, joins, or sorting | Projection writer per contract |
+| **Cache** | Temporary copy for speed and dependency reduction | Refresh/invalidation mechanism |
+| **Historical business snapshot** | Value valid when a transaction finalized | Transaction-owning service |
+| **Data warehouse copy** | Data serving analytics | Governed pipeline; never edits source txns |
 
-Ví dụ giá niêm yết hiện hành do Pricing xác định. Nhưng Ordering lưu giá đã chốt trên đơn tại thời điểm submit. Khi Pricing thay đổi giá mới, **đơn cũ không tự thay đổi**. Hai giá khác nhau có thể cùng đúng vì trả lời hai câu hỏi khác nhau.
+For example, current list prices are determined by Pricing. Yet Ordering persists the finalized price on an order at submission. When Pricing changes prices later, **past orders do not automatically change**. Both numbers are right because they answer different questions.
 
-Quyền sở hữu luôn gắn với **mệnh đề nghiệp vụ cụ thể**, không chỉ tên field hoặc giá trị trông giống nhau.
+Ownership always attaches to **specific business assertions**, never merely matching field names or values.
 
-## 5. Reference data cũng có vòng đời và thay đổi
+## 5. Reference data also has a lifecycle and evolves
 
-Reference data thường thay đổi chậm hơn transactions, nhưng không phải bất biến:
+Reference data changes more slowly than transactions, yet it is not immutable:
 
 ~~~text
 DRAFT / PROPOSED
@@ -115,52 +115,52 @@ DRAFT / PROPOSED
          +----------> RETIRED
 ~~~
 
-Một mã có thể được thêm, sửa label, điều chỉnh metadata, đổi quan hệ phân cấp, ngừng nhận giao dịch mới hoặc có replacement code.
+Codes can be added, relabeled, updated in metadata, reparented, retired from new transactions, or mapped to replacements.
 
-Cần phân biệt:
+Distinguish:
 
-- **Label change:** tên hiển thị đổi, semantics giữ nguyên.
-- **Metadata change:** mô tả bổ sung có thể thay đổi nhưng không nhất thiết là breaking.
-- **Semantic change:** ý nghĩa code thay đổi, có rủi ro lớn với consumer.
-- **Deprecation:** code cũ còn hợp lệ trong lịch sử nhưng không dùng cho giao dịch mới.
-- **Retirement:** kết thúc vòng đời sử dụng theo chính sách.
-- **Correction:** sửa dữ liệu sai, có thể ảnh hưởng kết quả trước đó.
+- **Label change:** display text changes while semantics stay intact.
+- **Metadata change:** supplemental attributes change without necessarily breaking consumers.
+- **Semantic change:** code meaning shifts—high risk for consumers.
+- **Deprecation:** old code remains historically valid yet barred from new transactions.
+- **Retirement:** end of usable lifecycle per policy.
+- **Correction:** fixing erroneous values, potentially impacting prior outcomes.
 
-Không đặt giả định “reference data hiếm đổi nên không cần versioning”. Chỉ một dòng sai trong danh mục khu vực giao hàng có thể ảnh hưởng nhiều đơn.
+Never assume "reference data rarely changes, so versioning isn't needed." A single bad row in delivery zones can misroute thousands of orders.
 
-## 6. Vai trò owner, steward, publisher và consumer
+## 6. Roles: owner, steward, publisher, and consumer
 
-| Vai trò | Trách nhiệm |
+| Role | Responsibilities |
 |---|---|
-| **Business owner** | Quyết định ý nghĩa, chính sách sử dụng và tác động nghiệp vụ |
-| **Data steward** | Chuẩn hóa code, duyệt thay đổi, chất lượng và lifecycle |
-| **Service owner** | Xây API, lưu dữ liệu, backup, migration và availability |
-| **Publisher** | Phát hành snapshot/event hoặc query API |
-| **Consumer** | Dùng dữ liệu đúng contract, quản lý cache và bản sao |
-| **Platform team** | Cung cấp hạ tầng DB, broker, catalog, IAM và observability |
-| **Security/privacy** | Phân loại mức nhạy cảm, quyền, retention và auditing |
+| **Business owner** | Determines meaning, usage policies, and business impact |
+| **Data steward** | Standardizes codes, reviews changes, enforces quality and lifecycle |
+| **Service owner** | Builds APIs, stores data, manages backups, migrations, and availability |
+| **Publisher** | Releases snapshots/events or query APIs |
+| **Consumer** | Uses data per contract, manages caches and copies |
+| **Platform team** | Provides DB, broker, catalog, IAM, and observability infrastructure |
+| **Security/privacy** | Classifies sensitivity, permissions, retention, and auditing |
 
-Một nhóm có thể kiêm nhiều vai trò. Quan trọng là biết **ai có quyền phê duyệt việc đổi nghĩa mã**, ai sửa dữ liệu và ai chịu trách nhiệm khi consumer bị lệch.
+One team can wear multiple hats. What matters is clarity on **who approves semantic changes**, who fixes records, and who owns divergence incidents.
 
-Một service catalog nên lưu: dataset, owner, steward, code namespace, API/schema version, publish mechanism, consumer list, SLO, security level, deprecation policy và runbook.
+A service catalog should record: dataset, owner, steward, code namespace, API/schema versions, publishing mechanism, consumer list, SLOs, security level, deprecation policy, and runbooks.
 
-## 7. Chọn owner theo năng lực nghiệp vụ
+## 7. Assigning owners by business capability
 
-Ba cách tổ chức phổ biến:
+Three common organizational patterns:
 
-**A. Domain owner trực tiếp sở hữu danh mục.** Fulfillment quản lý shipping methods, Catalog quản lý product categories, Payment quản lý payment types. Dùng khi semantics của danh mục gắn chặt quy tắc domain.
+**A. Domain owners directly own catalogs.** Fulfillment manages shipping methods, Catalog manages product categories, Payment manages payment types. Fits when catalog semantics tie tightly to domain rules.
 
-**B. Reference Data capability có steward chung.** Một đội quản trị những code lists chuẩn hóa toàn doanh nghiệp, công bố snapshot/API và kiểm soát phiên bản. Dùng khi dataset thực sự có chung lifecycle và governance.
+**B. Shared-steward Reference Data capability.** A team curates enterprise-wide standardized code lists, publishing versioned snapshots/APIs. Fits when datasets genuinely share governance and lifecycles.
 
-**C. Versioned dataset/package.** Bộ mã rất ổn định được phân phối như tệp được version/checksum hoặc package runtime. Dùng khi không cần network lookup cho mỗi request và thời gian cập nhật qua deployment được chấp nhận.
+**C. Versioned datasets/packages.** Highly stable code lists distributed as versioned/checksummed files or runtime packages. Fits when per-request network lookups aren't needed and deploy-time update cadences suffice.
 
-Không gom mọi bảng có ít dòng vào một ReferenceDataService khổng lồ. Làm vậy có thể biến nó thành một **God Service** và single point of failure cho nhiều capability.
+Never dump every small lookup table into one giant `ReferenceDataService`. Doing so turns it into a **God Service** and single point of failure across capabilities.
 
-Không tạo một microservice riêng cho từng bảng chỉ vì nguyên tắc database-per-service. Boundary phải có ý nghĩa nghiệp vụ và chi phí vận hành hợp lý.
+Equally, never spin up a microservice per table just for "database-per-service." Boundaries must reflect meaningful capabilities and sensible operational cost.
 
-## 8. Chỉ một writer có thẩm quyền
+## 8. Single authoritative writer
 
-Một anti-pattern:
+Anti-pattern:
 
 ~~~text
 Shared DB: lookup_values
@@ -173,9 +173,9 @@ Support tool: UPDATE lookup_values ...
 Pricing job: UPDATE lookup_values ...
 ~~~
 
-Các ứng dụng có thể sửa field của nhau mà không có validation/audit thống nhất.
+Applications mutate each other's rows without unified validation or auditing.
 
-Thay bằng:
+Replace with:
 
 ~~~text
 Fulfillment Owner
@@ -191,61 +191,61 @@ Authoritative Shipping Method Store
       +---- Snapshot ------> Reporting / offline consumers
 ~~~
 
-Chỉ service owner hoặc công cụ quản trị được ủy quyền ghi tập dữ liệu có thẩm quyền. Consumer không trực tiếp UPDATE table hoặc dùng credentials superuser của owner.
+Only the owner service or an authorized governance tool writes the authoritative dataset. Consumers never directly `UPDATE` tables or share the owner's superuser credentials.
 
-Đọc SQL trực tiếp cũng có thể tạo coupling với schema và tải database. Nếu dùng trong giai đoạn chuyển tiếp, cần scope, thời hạn loại bỏ và kiểm soát quyền.
+Direct SQL reads also introduce schema coupling and DB load. If permitted temporarily during migration, enforce scope, removal deadlines, and strict privilege controls.
 
-## 9. Public code, internal ID và display label
+## 9. Public codes, internal IDs, and display labels
 
-Một record có thể có:
+A record may look like:
 
 ~~~json
 {
   "id": "sm-542",
   "code": "STANDARD",
-  "displayName": "Giao tiêu chuẩn",
+  "displayName": "Standard delivery",
   "status": "ACTIVE",
   "version": 7
 }
 ~~~
 
-- **id:** identity ổn định trong domain.
-- **code:** mã được công bố trong API và data contracts.
-- **displayName:** nhãn cho con người, thay đổi theo locale.
-- **status:** ACTIVE/DEPRECATED/RETIRED theo contract.
-- **version:** bản sửa đổi có ý nghĩa.
+- **`id`:** stable domain identity.
+- **`code`:** code published in APIs and data contracts.
+- **`displayName`:** human-readable label varying by locale.
+- **`status`:** `ACTIVE`/`DEPRECATED`/`RETIRED` per contract.
+- **`version`:** meaningful revision number.
 
-Client không nên xử lý nghiệp vụ bằng so sánh displayName hoặc dùng enum ordinal. Label có thể chuyển từ “Giao tiêu chuẩn” thành “Giao thường” mà identity không đổi.
+Clients must never drive business logic by comparing `displayName` or enum ordinals. A label can shift from `"Standard delivery"` to `"Regular shipping"` without changing identity.
 
-Nếu code đã được nhiều consumer lưu và truyền, việc đổi code có thể là breaking change. Có thể dùng alias và deprecation, nhưng phải kiểm tra ngữ nghĩa tương đương thực sự.
+Once a code is persisted and passed by consumers, changing the code itself can be breaking. Aliases and deprecation periods can help, provided true semantic equivalence is verified.
 
-## 10. Namespace và uniqueness của code
+## 10. Namespaces and code uniqueness
 
-Một code “STANDARD” có thể tồn tại trong shipping methods và customer levels với nghĩa hoàn toàn khác nhau.
+The code `"STANDARD"` can exist in both shipping methods and customer tiers with completely different meanings.
 
-Nên định nghĩa identity theo:
+Define identity via:
 
 ~~~text
 dataset / namespace
 + scope (global, tenant, region)
 + code
-+ effective period (nếu có)
++ effective period (if applicable)
 ~~~
 
-Ví dụ:
+Examples:
 
 ~~~text
 shipping-method:GLOBAL:STANDARD
 customer-tier:tenant-A:STANDARD
 ~~~
 
-Không nối các phần tùy tiện nếu dấu phân cách có thể xuất hiện trong input; dùng encoding/escaping hoặc cấu trúc được chuẩn hóa. Cần xác định code phân biệt chữ hoa/thường và quy tắc Unicode normalization.
+Never concatenate parts naively if delimiters can appear in inputs; use proper encoding/escaping or structured composites. Specify case sensitivity and Unicode normalization rules.
 
-Nếu code là public contract, không dùng DB auto-increment ID đơn thuần khi việc di chuyển storage có thể làm ID thay đổi. Có thể sử dụng opaque stable ID, và public code với versioning phù hợp.
+When codes are public contracts, never rely solely on DB auto-increment IDs if storage migrations can alter them. Pair opaque stable IDs with properly versioned public codes.
 
-## 11. Dữ liệu tham chiếu không phải chỉ là một tập enum
+## 11. Reference data is often more than a flat enum
 
-Một shipping method có thể chứa:
+A shipping method may contain:
 
 ~~~json
 {
@@ -261,35 +261,35 @@ Một shipping method có thể chứa:
 }
 ~~~
 
-Nhưng việc **đơn nào đủ điều kiện EXPRESS** có thể cần tính theo địa chỉ, trọng lượng, loại hàng, công suất vận hành và giờ cutoff. Đó là một quyết định nghiệp vụ của Fulfillment, không chỉ thao tác đọc một enum.
+Yet **which orders qualify for `EXPRESS`** can depend on address, weight, item type, operational capacity, and cutoff times. That is a Fulfillment business decision, not merely reading an enum.
 
-API liệt kê options có thể phục vụ UI; command tạo shipment hoặc query GetEligibleDeliveryOptions vẫn cần owner kiểm tra quy tắc trong context hiện tại.
+Listing APIs serve UI display; `CreateShipment` commands or `GetEligibleDeliveryOptions` queries still require the owner to evaluate live context rules.
 
-## 12. Thiết kế schema có version và thời gian hiệu lực
+## 12. Versioning and effective dating in schema design
 
-Một bản ghi tham chiếu hữu ích có thể gồm:
+A useful reference record includes:
 
-| Trường | Mục đích |
+| Field | Purpose |
 |---|---|
-| datasetId | Định danh tập dữ liệu |
-| recordId | Identity bất biến của record |
-| code | Mã tích hợp |
-| status | ACTIVE/DEPRECATED/RETIRED |
-| labels | Nhãn theo locale |
-| description | Nghĩa nghiệp vụ |
-| recordVersion | Phiên bản record |
-| datasetVersion | Phiên bản tập công bố |
-| schemaVersion | Kiểu representation |
-| validFrom/validTo | Thời gian hiệu lực nghiệp vụ |
-| createdAt/updatedAt | Thời gian hệ thống ghi |
-| replacedBy | Mã thay thế, nếu có |
-| parentId | Quan hệ phân cấp |
-| ownerReference | Trách nhiệm và audit |
-| attributes | Metadata có schema riêng |
+| `datasetId` | Dataset identifier |
+| `recordId` | Immutable record identity |
+| `code` | Integration code |
+| `status` | `ACTIVE`/`DEPRECATED`/`RETIRED` |
+| `labels` | Locale-keyed labels |
+| `description` | Business meaning |
+| `recordVersion` | Record-level version |
+| `datasetVersion` | Published dataset release version |
+| `schemaVersion` | Representation format version |
+| `validFrom`/`validTo` | Business effective period |
+| `createdAt`/`updatedAt` | System write timestamps |
+| `replacedBy` | Replacement code, if any |
+| `parentId` | Hierarchy link |
+| `ownerReference` | Accountability and auditing |
+| `attributes` | Schema-validated custom metadata |
 
-Không nhét tất cả trường vào generic table với value1/value2/json mà không có validation. Mỗi dataset có thể có schema/domain DTO riêng trong khi dùng chung metadata convention.
+Do not stuff everything into a generic EAV table with `value1`/`value2`/`json` lacking validation. Each dataset can maintain typed domain DTOs/schemas alongside shared metadata conventions.
 
-### SQL minh họa
+### Illustrative SQL
 
 ~~~sql
 CREATE TABLE reference_method_versions (
@@ -305,58 +305,58 @@ CREATE TABLE reference_method_versions (
 );
 ~~~
 
-Cần ràng buộc bổ sung để tránh hai phiên bản cùng code/scope có **khoảng thời gian hiệu lực chồng lấn** nếu domain cấm. CHECK trên từng dòng không tự chặn overlap giữa hai dòng; có thể dùng exclusion constraint hoặc transaction validation theo DB thực tế.
+Add constraints preventing two versions of the same code/scope from having **overlapping effective windows** when domain rules forbid it. Row-level `CHECK`s cannot prevent cross-row overlaps; use exclusion constraints or transactional validation per database engine.
 
-## 13. Effective dating: dữ liệu đúng tại thời điểm nào?
+## 13. Effective dating: valid as of which timestamp?
 
-Ví dụ một shipping zone thay đổi vào ngày 20/11:
+Suppose a shipping zone changes on November 20:
 
 ~~~text
 Version 4: valid until 2026-11-20
 Version 5: valid from 2026-11-20
 ~~~
 
-Một đơn đặt trước mốc đó nhưng giao sau mốc đó nên áp phiên bản nào? Phải hỏi domain owner.
+An order placed before the cutoff yet delivered afterward must follow which version? Ask the domain owner.
 
-Các lựa chọn:
+Options:
 
-- Phiên bản có hiệu lực khi khách tạo yêu cầu.
-- Phiên bản khi quote được chốt.
-- Phiên bản lúc thực hiện fulfillment.
-- Phiên bản được pin xuyên workflow.
-- Một quy tắc migration cụ thể cho đơn đang chờ.
+- Version effective when the user created the request.
+- Version effective when the quote finalized.
+- Version effective at fulfillment execution.
+- Version pinned across the entire workflow.
+- An explicit migration rule for in-flight orders.
 
-Không suy từ updatedAt rằng đó là business effective time. Các thay đổi có thể được **công bố trước ngày hiệu lực**, hoặc được sửa hồi tố sau khi phát hiện sai.
+Never assume `updatedAt` equals business effective time. Changes are frequently **published ahead of effective dates**, or patched retroactively after errors are discovered.
 
-Nếu dữ liệu ảnh hưởng tính tiền, hạn mức hoặc trạng thái hợp đồng, lưu snapshot/version trên transaction để không tự đổi nghĩa lịch sử.
+Whenever data influences money, quotas, or contract states, store snapshots/versions on the transaction so history never mutates implicitly.
 
-## 14. Bitemporal: valid time khác recorded time
+## 14. Bitemporality: valid time vs. recorded time
 
-Hai mốc có thể cần phân biệt:
+Two timelines may need separation:
 
-1. **Valid time:** khi bản ghi có hiệu lực trong nghiệp vụ.
-2. **System/transaction time:** khi hệ thống thực sự ghi nhận thông tin đó.
+1. **Valid time:** when a fact takes effect in business reality.
+2. **System/transaction time:** when the system actually persisted the record.
 
-Ví dụ ngày 15/11 mới phát hiện một quy tắc đáng lẽ có hiệu lực ngày 01/11. Correction record có thể được ghi ngày 15/11 nhưng validFrom là 01/11.
+For example, on Nov 15 a team discovers a rule should have taken effect on Nov 1. A correction record is written on Nov 15 with `validFrom = Nov 1`.
 
-Nhờ phân biệt hai thời gian, có thể trả lời:
+Tracking both allows answering:
 
-- Theo dữ liệu đã sửa, quy tắc nào đúng vào 05/11?
-- Ngày 05/11 hệ thống khi ấy đã tin điều gì?
-- Giao dịch nào bị ảnh hưởng và cần đối soát?
+- According to corrected records, which rule applied on Nov 5?
+- On Nov 5, what did the system believe at that time?
+- Which transactions were impacted and need reconciliation?
 
-Không phải bộ mã đơn giản nào cũng cần bitemporal database. Chỉ dùng khi yêu cầu audit, đối soát hoặc semantics lịch sử thực sự biện minh cho độ phức tạp đó.
+Simple code lists rarely need bitemporal databases. Introduce bitemporality only when audit, reconciliation, or historical semantics genuinely warrant the complexity.
 
-## 15. Snapshot lịch sử không phải bản sao sai
+## 15. Historical snapshots are not corrupted copies
 
-Ví dụ Order lưu:
+Suppose Order stores:
 
 ~~~json
 {
   "orderId": "O-101",
   "shippingMethodCode": "STANDARD",
   "shippingMethodVersion": 7,
-  "shippingMethodLabelSnapshot": "Giao tiêu chuẩn",
+  "shippingMethodLabelSnapshot": "Standard delivery",
   "shippingFeeSnapshot": {
     "amount": "35000",
     "currency": "VND"
@@ -365,18 +365,18 @@ Ví dụ Order lưu:
 }
 ~~~
 
-Ngày mai label STANDARD thay đổi. Ordering không nên tự cập nhật phí và label đã chốt nếu contract yêu cầu chứng cứ lịch sử.
+Tomorrow the `STANDARD` label changes. Ordering should not automatically alter locked fees or historical labels when contracts require transaction-time evidence.
 
-Để báo cáo, cần phân biệt:
+For reporting, distinguish:
 
-- Doanh thu phân loại theo taxonomy **tại thời điểm bán**.
-- Doanh thu được quy đổi theo taxonomy **hiện hành**.
+- Revenue grouped by taxonomy **at time of sale**.
+- Revenue restated under **current** taxonomy.
 
-Hai phép tính có thể hợp lệ nhưng trả lời câu hỏi khác nhau. Thiết kế dữ liệu phải giữ được semantics chứ không chỉ bảo đảm mọi bảng có cùng giá trị mới nhất.
+Both calculations are valid yet answer distinct questions. Data design must preserve semantic distinctions rather than forcing every table to carry only the latest value.
 
-## 16. Dữ liệu phân cấp và taxonomy
+## 16. Hierarchical data and taxonomies
 
-Product categories, geographic zones và organization units có quan hệ cây hoặc đồ thị:
+Product categories, geographic zones, and org units form trees or graphs:
 
 ~~~text
 Electronics
@@ -390,21 +390,21 @@ Electronics
          +-- Headphones
 ~~~
 
-Cần xác định:
+Clarify:
 
-- Một node có thể có nhiều parent hay chỉ một?
-- Có cấm cycle và giới hạn depth không?
-- Đổi parent có giữ node identity không?
-- Một node có effective period hay không?
-- Consumer cần full tree, breadcrumb hay descendant lookup?
-- Phân loại lịch sử có dùng taxonomy lúc bán không?
-- Một code bị merge hoặc split thì các references cũ được xử lý thế nào?
+- Can a node have multiple parents or strictly one?
+- Are cycles forbidden and depth bounded?
+- Does reparenting preserve node identity?
+- Do nodes carry effective periods?
+- Do consumers need full trees, breadcrumbs, or descendant lookups?
+- Does historical reporting use purchase-time taxonomy?
+- When codes merge or split, how are legacy references mapped?
 
-Một công ty có thể dùng taxonomy hiển thị sản phẩm và classification cho tài chính, với hai owner và hai semantics khác nhau. Không ép chúng thành một cây “chung cho mọi phòng ban” nếu điều đó đánh mất nhu cầu nghiệp vụ.
+A company might run a merchandising display taxonomy alongside a financial classification taxonomy with distinct owners and rules. Never force both into one "universal tree" if doing so breaks business needs.
 
-## 17. Đa ngôn ngữ và đa khu vực
+## 17. Multi-language and multi-region support
 
-Một code có thể có labels:
+A code with localized labels:
 
 ~~~json
 {
@@ -416,20 +416,20 @@ Một code có thể có labels:
 }
 ~~~
 
-Contract cần nêu:
+Contracts must define:
 
-- Locale format và fallback khi thiếu bản dịch.
-- Nhãn có thể thay đổi độc lập với mã không?
-- Display metadata có cache theo locale không?
-- Label nào là legal copy và phải version riêng?
-- Có country/region availability tách với language preference không?
-- Có sử dụng dữ liệu nhạy cảm theo khu vực không?
+- Locale formats and fallbacks for missing translations.
+- Whether labels can update independently of codes.
+- Whether display metadata caches per locale.
+- Which labels constitute legal copy requiring separate versioning.
+- Whether country/region availability separates from language preferences.
+- Whether any localized data is regionally sensitive.
 
-Không dùng label tiếng Việt làm business key. Consumer có thể bản địa hóa bằng code ổn định, nhưng không được suy business eligibility từ tên hiển thị.
+Never use localized display labels as business keys. Consumers localize via stable codes, never inferring eligibility from display strings.
 
-## 18. Multi-tenancy: global default và tenant override
+## 18. Multi-tenancy: global defaults and tenant overrides
 
-Một ứng dụng SaaS có:
+In a SaaS application:
 
 ~~~text
 Global methods:
@@ -444,23 +444,23 @@ Tenant B:
   custom display label for EXPRESS
 ~~~
 
-Phân biệt:
+Separate:
 
-- Định nghĩa global của code và semantics.
-- Tenant được bật/tắt option nào.
-- Tenant-specific override nào được phép (label, cutoff, preference).
-- Một extension code riêng của tenant có được hỗ trợ không.
-- Quyền ai được thay đổi cấu hình tenant.
+- Global definition of codes and semantics.
+- Which options a tenant has enabled/disabled.
+- Permitted tenant-specific overrides (labels, cutoffs, preferences).
+- Whether tenant-defined extension codes are supported.
+- Who is authorized to edit tenant settings.
 
-Một cache key chỉ có dataset=shipping-methods có thể trả dữ liệu Tenant A cho Tenant B. Cache cần phân biệt tenant/scope, locale, filters và policy version khi response thay đổi theo các chiều đó.
+A cache key holding only `dataset=shipping-methods` can leak Tenant A data to Tenant B. Partition caches by tenant/scope, locale, filters, and policy version whenever responses vary along those axes.
 
-Không tin tenantId trong payload tự do thay cho authorization. Owner phải kiểm tra workload identity, tenant scope và quyền sử dụng reference record.
+Never trust a raw `tenantId` inside an unverified payload in place of authorization. Owners must validate workload identity, tenant scope, and access rights on reference records.
 
-## 19. Business policy khác danh mục
+## 19. Business policy differs from code catalogs
 
-CustomerTier có thể gồm SILVER, GOLD, PLATINUM. Đó là một danh mục. Nhưng quy tắc ai đủ điều kiện GOLD và chiết khấu bao nhiêu thuộc domain chính sách.
+`CustomerTier` may list `SILVER`, `GOLD`, `PLATINUM`—that is a code list. Yet who qualifies for `GOLD` and what discount applies belong to policy domains.
 
-Một thiết kế nguy hiểm:
+Dangerous design:
 
 ~~~text
 Checkout reads tier = GOLD
@@ -468,7 +468,7 @@ Checkout assumes discount = 20%
 Checkout calculates final price
 ~~~
 
-nếu Pricing đang sở hữu discount policy. Tốt hơn:
+when Pricing owns discount policy. Better:
 
 ~~~text
 CRM provides customer segment
@@ -476,25 +476,25 @@ Pricing calculates quote using current policy
 Ordering stores accepted quote snapshot
 ~~~
 
-Một reference value có thể là input của một quy tắc, không tự trở thành toàn bộ quy tắc. Nếu consumer phải tự viết lại cùng business logic, quyền sở hữu năng lực nghiệp vụ bị phân tán.
+Reference values act as inputs to rules, not the rules themselves. When every consumer reimplements business rules, capability ownership fragments.
 
-## 20. Cách phân phối reference data
+## 20. Distributing reference data
 
-| Phương án | Phù hợp | Đổi lại |
+| Mechanism | Best fit | Trade-offs |
 |---|---|---|
-| **Sync API** | Cần dữ liệu mới, query động hoặc owner validation | Network latency và dependency |
-| **Local cache** | Truy vấn nhiều, stale budget có thể chấp nhận | Invalidation và stampede |
-| **Immutable snapshot** | Danh mục tương đối nhỏ, cần một release nhất quán | Download/activation version |
-| **Change event** | Nhiều consumer cần cập nhật gần realtime | Duplicate, lag, ordering, gap |
-| **Versioned package** | Dữ liệu rất ổn định, cập nhật theo deploy | Version drift giữa applications |
-| **Read projection** | Query tổng hợp hoặc UI cần dữ liệu từ nhiều owners | Eventual consistency |
-| **CDC bridge** | Di chuyển dữ liệu từ legacy DB | Coupling schema, không nên dùng mãi |
+| **Sync API** | Fresh data, dynamic queries, or owner validation | Network latency and runtime dependency |
+| **Local cache** | High read volume, staleness budget acceptable | Invalidation and stampedes |
+| **Immutable snapshot** | Moderate datasets needing consistent releases | Download/version activation mechanics |
+| **Change event** | Multiple consumers needing near-real-time updates | Duplicates, lag, ordering, gaps |
+| **Versioned package** | Very static data updated on deploy cadence | Version drift across apps |
+| **Read projection** | Combined queries or UIs spanning multiple owners | Eventual consistency |
+| **CDC bridge** | Migrating from legacy DBs | Schema coupling; avoid keeping permanently |
 
-Chọn theo freshness, reliability, số consumer, kích thước dataset, tần suất thay đổi và rủi ro stale. Không dùng một ReferenceData HTTP service trong hot path của mọi request chỉ vì tất cả code lists “nằm chung”.
+Choose based on freshness, reliability, consumer count, dataset size, churn rate, and staleness risk. Never put a centralized `ReferenceData` HTTP call on the hot path of every request merely because code lists are grouped together.
 
-## 21. Sync API và HTTP cache semantics
+## 21. Sync APIs and HTTP cache semantics
 
-Một endpoint danh mục:
+Catalog endpoint:
 
 ~~~http
 GET /v1/reference-data/shipping-methods?locale=vi-VN
@@ -513,30 +513,30 @@ Cache-Control: private, max-age=300
   "dataset": "shipping-methods",
   "datasetVersion": 17,
   "items": [
-    {"code": "STANDARD", "label": "Giao tiêu chuẩn", "status": "ACTIVE"},
-    {"code": "EXPRESS", "label": "Giao nhanh", "status": "ACTIVE"}
+    {"code": "STANDARD", "label": "Standard delivery", "status": "ACTIVE"},
+    {"code": "EXPRESS", "label": "Express delivery", "status": "ACTIVE"}
   ]
 }
 ~~~
 
-Client gửi:
+Client revalidation:
 
 ~~~http
 GET /v1/reference-data/shipping-methods?locale=vi-VN
 If-None-Match: "shipping-methods-v17-viVN"
 ~~~
 
-Nếu representation không đổi, server có thể trả **304 Not Modified**. ETag giúp giảm băng thông, nhưng phải phản ánh đủ các chiều làm response thay đổi: locale, tenant, permission, filters, data version và trường được phép hiển thị.
+If unmodified, the server returns **304 Not Modified**. ETags save bandwidth, provided they cover every dimension affecting representation: locale, tenant, permissions, filters, data version, and visible fields.
 
-Cache-Control public/private phải phù hợp tính nhạy cảm; không cache thông tin tenant riêng trong shared cache nếu không có partition/access control an toàn.
+Set `Cache-Control` `public`/`private` to match data sensitivity; never cache tenant-specific data inside shared caches without safe partitioning and access controls.
 
-**ETag của HTTP representation không mặc nhiên là business policy version.** Cần đặt tên và mục đích riêng cho những loại version khác nhau.
+**An HTTP representation ETag is not automatically a business policy version.** Name and manage each version type distinctly.
 
-## 22. Không dùng danh mục global để thay quyết định nghiệp vụ
+## 22. Never replace domain decisions with global catalogs
 
-GET /shipping-methods có thể trả mọi loại phương thức được định nghĩa. Nhưng Checkout cần **options hợp lệ cho đơn cụ thể**.
+`GET /shipping-methods` lists all defined methods. Yet Checkout needs **eligible options for a specific order**.
 
-Ví dụ:
+Example:
 
 ~~~http
 POST /v1/delivery-options/quote
@@ -550,59 +550,59 @@ Content-Type: application/json
 }
 ~~~
 
-Fulfillment/Pricing owner kiểm tra vị trí, trọng lượng, hàng hóa, năng lực vận chuyển và chính sách giá. Trả eligible options hoặc quote với thời hạn.
+The Fulfillment/Pricing owner evaluates address, weight, item rules, carrier capacity, and pricing policies, returning eligible options or a time-bound quote.
 
-Khi submit order, owner kiểm tra quote/version còn hiệu lực. Frontend không được đưa code=EXPRESS từ cache cũ rồi tự kết luận giao hàng hợp lệ.
+At order submission, the owner verifies the quote/version remains valid. Frontends must never pull `code=EXPRESS` from a stale cache and unilaterally assume shipping eligibility.
 
-API danh mục giải quyết **nhận diện dữ liệu**, không tự giải quyết **ra quyết định domain**.
+Catalog APIs solve **data lookup**, not **domain decision-making**.
 
-## 23. Cache: TTL là quyết định về độ mới dữ liệu
+## 23. Caching: TTL is a freshness decision
 
-Các lựa chọn cache:
+Caching techniques:
 
-- Local in-memory cache, Redis hoặc snapshot file.
-- Read-through load khi miss.
-- Refresh-ahead trước khi TTL hết.
-- ETag conditional fetch.
-- Invalidation qua change event.
-- Coalescing để tránh stampede khi nhiều request cùng miss.
-- Stale-while-revalidate cho dữ liệu không nhạy cảm.
-- Stale-if-error trong một cửa sổ đã công bố.
-- Cache warming khi deploy.
+- Local in-memory cache, Redis, or local snapshot files.
+- Read-through loading on miss.
+- Refresh-ahead prior to TTL expiration.
+- Conditional ETag fetches.
+- Event-driven invalidation.
+- Request coalescing to prevent stampedes on cold misses.
+- Stale-while-revalidate for non-sensitive data.
+- Stale-if-error within a published window.
+- Cache warming on startup/deploy.
 
-Các tham số cần định nghĩa:
+Parameters to specify:
 
-| Tham số | Ý nghĩa |
+| Parameter | Meaning |
 |---|---|
-| Fresh TTL | Trong bao lâu cache được coi là mới |
-| Maximum stale age | Tuổi tối đa cho phép trả dữ liệu cũ |
-| Refresh interval | Chu kỳ cập nhật |
+| Fresh TTL | How long cached entries count as fresh |
+| Maximum stale age | Max tolerable age when serving stale fallback |
+| Refresh interval | Background refresh cadence |
 | Cache key scope | Dataset, tenant, locale, version, query |
-| Negative cache TTL | Bao lâu được nhớ rằng code không tồn tại |
-| Refresh timeout | Deadline gọi nguồn |
-| Eviction policy | Khi bộ nhớ đầy |
-| Failure fallback | Khi owner unavailable |
+| Negative cache TTL | How long missing/unknown codes remain cached |
+| Refresh timeout | Deadline calling the source |
+| Eviction policy | Behavior when memory fills |
+| Failure fallback | Behavior when the owner is unreachable |
 
-TTL=24 giờ có thể phù hợp hiển thị label nhưng không phù hợp khi một payment method bị disable khẩn cấp. **Không dùng một TTL toàn hệ thống cho mọi dataset.**
+A 24-hour TTL may suit country labels yet fail badly when a payment method is urgently disabled. **Never apply one global TTL across all datasets.**
 
-## 24. Stale cache: có thể và không thể
+## 24. Stale caches: what is and isn't safe
 
-| Tác vụ | Có thể dùng dữ liệu cũ? | Ghi chú |
+| Task | Stale data tolerable? | Notes |
 |---|---|---|
-| Hiển thị tên quốc gia | Thường có | Chủ yếu UI |
-| Hiển thị category label | Có trong hạn mức | Không ra quyết định kinh doanh từ stale |
-| Xem order snapshot đã chốt | Có | Snapshot giữ ý nghĩa lịch sử |
-| Tính shipping fee cuối | Không nên dựa riêng cache | Cần quote của owner |
-| Quyết định quyền refund | Không | Domain owner xác nhận |
-| Kiểm tra tenant permissions | Hạn chế nghiêm ngặt | Theo security consistency policy |
-| Analytics theo taxonomy cũ | Có nếu cố ý | Ghi rõ historical vs current |
-| Chọn phương thức giao hàng | Có cho UI, không đủ cho submit | Owner validate khi command |
+| Rendering country names | Usually yes | Purely UI |
+| Rendering category labels | Within limits | Do not drive business commits off stale data |
+| Viewing finalized order snapshots | Yes | Snapshots preserve historical truth |
+| Calculating final shipping fees | Never rely solely on cache | Require an owner quote |
+| Deciding refund eligibility | No | Domain owner must confirm |
+| Checking tenant permissions | Strictly constrained | Follow security consistency policies |
+| Analytics under historical taxonomy | Yes if intentional | Label historical vs. current clearly |
+| Selecting delivery method | UI only; insufficient for submit | Owner validates on command |
 
-Nếu cache unavailable, service có thể degrade read-only, dùng last-known-good, fail closed hoặc ghi operation pending. Chính sách fallback phải đi theo hậu quả nghiệp vụ, không chỉ kỳ vọng availability.
+When caches/sources are unavailable, services may degrade read-only, serve last-known-good, fail closed, or queue pending operations. Match fallback behavior to business consequences rather than blindly prioritizing availability.
 
-## 25. Versioned snapshot và atomic activation
+## 25. Versioned snapshots and atomic activation
 
-Với danh mục có 1.000 dòng, owner có thể công bố:
+For a 1,000-row catalog, owners can publish:
 
 ~~~json
 {
@@ -619,21 +619,21 @@ Với danh mục có 1.000 dòng, owner có thể công bố:
 }
 ~~~
 
-Consumer nên:
+Consumers should:
 
-1. Tải snapshot vào nơi tạm.
-2. Kiểm tra checksum/signature nếu có, schema, kích thước và version.
-3. Validate code uniqueness và quan hệ tham chiếu.
-4. Lưu bản phát hành mới bền vững nếu cần.
-5. Kích hoạt bằng **atomic pointer swap** khi đến effective time.
-6. Ghi active version và freshness metric.
-7. Duy trì rollback pointer/historical version trong retention hợp lý.
+1. Download the snapshot to a staging area.
+2. Verify checksums/signatures if present, schema, size, and version.
+3. Validate code uniqueness and referential integrity.
+4. Persist the new release durably if needed.
+5. Activate via **atomic pointer swap** once `effectiveFrom` arrives.
+6. Emit active version and freshness metrics.
+7. Keep rollback pointers/prior versions within reasonable retention.
 
-Tránh update từng record vào cache đang phục vụ traffic khiến một request thấy nửa dataset cũ, nửa dataset mới. **Atomic snapshot swap** là cơ chế đơn giản giúp bảo vệ tính nhất quán của một bản phát hành.
+Avoid mutating live cache entries record by record while traffic reads half-old, half-new datasets. **Atomic snapshot swaps** keep each release internally consistent.
 
-## 26. Incremental events, dedup và gap detection
+## 26. Incremental events, deduplication, and gap detection
 
-Một event:
+Sample event:
 
 ~~~json
 {
@@ -647,32 +647,32 @@ Một event:
 }
 ~~~
 
-Consumer nhận event và tải snapshot v18 hoặc áp delta theo contract.
+Consumers receive the event and pull snapshot v18 or apply deltas per contract.
 
-Rủi ro:
+Risks:
 
-- Event được giao trùng.
-- Consumer nhận v19 trước v18.
-- Version v18 bị thiếu do lỗi pipeline.
-- Retry v17 xuất hiện sau v19.
-- Dữ liệu đã được publish trước khi snapshot sẵn sàng.
-- Consumer chỉ subscribe một phần events nhưng giả định version liên tục.
+- Duplicate event delivery.
+- Consumer receives v19 before v18.
+- v18 is lost due to pipeline faults.
+- Retried v17 arrives after v19.
+- Events publish before snapshot artifacts become downloadable.
+- Consumers subscribe to partial streams yet assume contiguous version numbers.
 
-Biện pháp:
+Safeguards:
 
-- Idempotency theo eventId/datasetVersion.
-- Không ghi đè snapshot mới bằng version cũ.
-- Phát hiện version gap theo sequence thực sự được contract bảo đảm.
-- Re-fetch full snapshot từ owner khi cần.
-- Có retention, replay và reconciliation.
-- Phân biệt schema version với dataset version.
-- Monitor outbox lag, broker lag và active version theo consumer.
+- Deduplicate by `eventId`/`datasetVersion`.
+- Never let older versions overwrite newer snapshots.
+- Detect version gaps strictly against contract-guaranteed sequences.
+- Re-fetch full canonical snapshots from owners when gaps occur.
+- Maintain retention, replay, and reconciliation.
+- Separate `schemaVersion` from `datasetVersion`.
+- Monitor outbox lag, broker lag, and per-consumer active versions.
 
-Sự kiện cập nhật là **tín hiệu phân phối**, không phải lý do để consumer tự tạo nguồn ghi mới.
+Change events are **distribution signals**, not license for consumers to invent new write sources.
 
-## 27. Transactional Outbox cho publication đáng tin
+## 27. Transactional Outbox for reliable publication
 
-Tình huống lỗi:
+Failure scenario:
 
 ~~~text
 Reference DB commits datasetVersion=18
@@ -694,15 +694,15 @@ Dispatcher:
   Mark outbox as published
 ~~~
 
-Publisher có thể phát trùng khi broker ACK nhưng dispatcher crash trước mark-published. Consumer phải idempotent. Nếu nhiều dispatchers hoạt động song song, cần đảm bảo event ordering per dataset khi consumer phụ thuộc sequence.
+Publishers can emit duplicates if crashing after broker ACK before marking published. Consumers must be idempotent. With parallel dispatchers, guarantee per-dataset ordering if consumers depend on version sequences.
 
-Một bản cập nhật lớn nên được publish như **một dataset release nhất quán** thay vì đẩy hàng trăm record delta không có atomic activation, nếu business yêu cầu các bản ghi thay đổi cùng lúc.
+Publish major catalog updates as **one consistent dataset release** rather than streaming hundreds of uncoordinated deltas lacking atomic activation when business rules demand simultaneous switches.
 
-## 28. ReferenceData API ghi phải có workflow
+## 28. Write APIs for reference data need workflows
 
-Một API generic PUT /lookup/{type}/{code} cho mọi service rất dễ bypass governance.
+A generic `PUT /lookup/{type}/{code}` open to all services easily bypasses governance.
 
-Ví dụ đề xuất phương thức giao hàng mới:
+Proposing a new shipping method:
 
 ~~~http
 POST /v1/shipping-method-proposals
@@ -710,13 +710,13 @@ Content-Type: application/json
 
 {
   "code": "SAME_DAY",
-  "displayName": "Giao trong ngày",
+  "displayName": "Same-day delivery",
   "requestedEffectiveFrom": "2026-11-20T00:00:00Z",
   "reason": "Fulfillment capacity expanded"
 }
 ~~~
 
-Tùy mức độ ảnh hưởng, có các hành vi:
+Depending on impact, workflows follow:
 
 ~~~text
 Propose
@@ -737,36 +737,36 @@ Publish
 Monitor consumer adoption
 ~~~
 
-Nếu danh mục đơn giản, CRUD có validation/audit có thể đủ. Nhưng với code có tác động hàng nghìn giao dịch, cần approval, effective date và rollback policy.
+Low-impact lists may get by with audited CRUD validation. High-impact codes affecting thousands of transactions require approvals, effective dating, and rollback policies.
 
-Không để một Admin UI sửa trực tiếp database của nhiều service chỉ vì người dùng có quyền quản trị giao diện.
+Never allow one Admin UI to directly mutate multiple services' databases simply because a user holds UI admin privileges.
 
-## 29. Dataset release phải có tính tương thích
+## 29. Dataset releases must respect compatibility
 
-Các thay đổi thường tương thích hơn:
+Generally safer changes:
 
-- Thêm nhãn tùy chọn.
-- Thêm metadata mới với default rõ.
-- Thêm code mới khi consumers chịu được unknown values.
-- Thêm một API/query mới.
-- Cải thiện implementation storage mà không đổi public semantics.
+- Adding optional labels.
+- Adding metadata with explicit defaults.
+- Adding new codes when consumers tolerate unknown values.
+- Adding new query APIs.
+- Improving internal storage without altering public semantics.
 
-Các thay đổi có nguy cơ phá consumer:
+Potentially breaking changes:
 
-- Đổi nghĩa một code đang được dùng.
-- Xóa code trong historical references.
-- Đổi unit, precision hoặc format identifier.
-- Đổi status semantics.
-- Thêm giá trị enum khi client dùng exhaustive switch không có fallback.
-- Đổi validFrom làm thay đổi hành vi của transaction đang chờ.
-- Đổi key normalization, namespace hoặc cách lập compound ID.
-- Thay field bắt buộc hoặc xóa field cũ quá sớm.
+- Changing meanings of active codes.
+- Deleting codes referenced historically.
+- Changing units, precision, or identifier formats.
+- Altering status semantics.
+- Adding enum values when clients switch exhaustively without defaults.
+- Shifting `validFrom` such that pending transactions alter behavior.
+- Changing key normalization, namespaces, or compound ID assembly.
+- Altering required fields or dropping old fields prematurely.
 
-Versioning không chỉ là tăng một số. Cần consumer impact analysis, contract tests, deprecation notice, telemetry và migration plan.
+Versioning requires more than bumping a number. Run consumer impact analyses, contract tests, deprecation notices, telemetry, and migration plans.
 
-## 30. Deprecation và alias
+## 30. Deprecation and aliases
 
-Một code cũ có thể đi theo:
+Legacy codes transition through:
 
 ~~~text
 ACTIVE
@@ -781,44 +781,44 @@ RETIRED
 ARCHIVED (if allowed by retention policy)
 ~~~
 
-Khi thay code:
+When replacing a code:
 
-1. Công bố code mới và semantics.
-2. Xác định code cũ có thực sự tương đương không.
-3. Giữ historical decoding trong thời gian cần thiết.
-4. Cho phép hoặc cấm tạo giao dịch mới với code cũ theo policy.
-5. Hỗ trợ alias/mapping có thời hạn khi phù hợp.
-6. Theo dõi consumer nào còn gửi old code.
-7. Có sunset date hoặc criteria.
-8. Kiểm tra ảnh hưởng tới reports, ETL, warehouse và snapshots.
-9. Không tự đổi code trên transaction đã chốt mà thiếu migration nghiệp vụ.
+1. Publish the new code and semantics.
+2. Verify whether old and new codes are truly equivalent.
+3. Preserve historical decoding for as long as needed.
+4. Permit or block new transactions under old codes per policy.
+5. Support time-bound aliases/mappings where helpful.
+6. Track which consumers still send old codes.
+7. Set sunset dates or retirement criteria.
+8. Check impact on reports, ETL, warehouses, and snapshots.
+9. Never silently rewrite codes on finalized transactions without business migration.
 
-Một code không còn active có thể vẫn **phải đọc được mãi trong hồ sơ lưu giữ**. Ngừng cho phép sử dụng mới khác với xóa hoàn toàn lịch sử.
+Retired codes may still need to **remain readable indefinitely in archived records**. Disallowing new usage differs from erasing history.
 
-## 31. Chất lượng dữ liệu trước khi phát hành
+## 31. Pre-release data quality checks
 
-Các validation phổ biến:
+Common validations:
 
-- Code không rỗng, đúng pattern và unique theo scope.
-- Không có hai bản ACTIVE xung đột trong cùng effective period.
-- validFrom trước validTo.
-- Parent code tồn tại, không có cycle trong taxonomy.
-- ReplacedBy không tạo vòng thay thế.
-- Đủ nhãn bắt buộc theo locale.
-- Enum/code mới không phá consumer quan trọng.
-- Effective dating tuân thủ policy.
-- Không có PII/secret vô tình được xuất bản.
-- Có owner, approver, audit reference.
-- Checksum/schema serialization nhất quán.
-- Business policy có integration/contract tests phù hợp.
+- Non-empty codes matching patterns and unique within scope.
+- No two `ACTIVE` records colliding inside overlapping effective windows.
+- `validFrom` strictly precedes `validTo`.
+- Parent codes exist with zero taxonomy cycles.
+- `replacedBy` links form no cycles.
+- Mandatory locale translations present.
+- New enums/codes do not break critical consumers.
+- Effective dating obeys policy.
+- Zero accidental PII/secrets published.
+- Owner, approver, and audit references recorded.
+- Checksums and schema serialization consistent.
+- Business policies covered by integration/contract tests.
 
-Một dataset 30 dòng có thể gây thiệt hại lớn nếu chứa sai shipping fee classification. Data quality phải được xem như một phần của **release pipeline**, không chỉ thao tác nhập liệu.
+Even a 30-row dataset causes massive damage if shipping fee classifications are wrong. Treat data quality as part of the **release pipeline**, not casual data entry.
 
-## 32. Reconciliation khi các bản sao bị lệch
+## 32. Reconciling diverged copies
 
-Một consumer bị mất DatasetPublished v18, hiện ở v17 trong khi owner đã v19.
+Suppose a consumer missed `DatasetPublished` v18 and sits on v17 while the owner reached v19.
 
-Một quy trình:
+Process:
 
 ~~~text
 Consumer reports active datasetVersion
@@ -836,15 +836,15 @@ Compare version and checksum
                 record reconciliation outcome
 ~~~
 
-Không chỉ so số dòng. Hai datasets có cùng 100 records vẫn có thể khác status, effective period hoặc parent hierarchy.
+Do not check row counts alone. Two 100-row datasets can still differ in statuses, effective windows, or parent hierarchies.
 
-Với dataset rất lớn, dùng partition checksums và incremental backfill. Với dataset vừa/nhỏ, định kỳ tải full snapshot thường đơn giản hơn xây CDC phức tạp.
+For massive datasets, use partition checksums and incremental backfills. For small/medium datasets, periodically pulling full snapshots is usually simpler than maintaining complex CDC syncs.
 
-Một hệ thống đáng tin phải có cách **khôi phục dữ liệu từ authority**, không chỉ kỳ vọng stream events không bao giờ thiếu.
+Reliable systems always support **recovering directly from authority**, never trusting that event streams never drop messages.
 
-## 33. Java/Spring Boot: query API và ETag
+## 33. Java/Spring Boot: query API and ETag
 
-DTO minh họa:
+Illustrative DTOs:
 
 ~~~java
 import java.util.List;
@@ -899,9 +899,9 @@ public final class ReferenceController {
 }
 ~~~
 
-Đây là skeleton, chưa gồm auth, tenant scope, schema validation và cache-control. Production phải đảm bảo ETag phản ánh **đúng representation của từng locale/tenant và mọi field liên quan**. Nếu một label thay đổi nhưng datasetVersion không tăng, ETag này không còn hợp lệ. Có thể dùng hash của canonical representation.
+This is a skeleton omitting auth, tenant scoping, schema validation, and `Cache-Control`. Production must ensure ETags reflect **exact per-locale/tenant representations and every relevant field**. If a label updates without incrementing `datasetVersion`, this ETag becomes stale; hashing canonical representations avoids this.
 
-Không gọi public API ở mỗi phép tra cứu nội bộ nếu local snapshot có đủ freshness và contract cho phép.
+Do not call public APIs on every internal lookup when local snapshots meet freshness and contract rules.
 
 ## 34. Java: atomic local snapshot
 
@@ -938,29 +938,29 @@ public final class ReferenceCache {
 }
 ~~~
 
-AtomicReference giúp tránh đọc bản cache đang bị cập nhật nửa chừng. Nhưng để dùng production cần:
+`AtomicReference` prevents readers from seeing half-updated caches. Production usage additionally needs:
 
-- Map bất biến hoặc defensive copy.
-- Validate checksum/schema trước activate.
-- Giữ version bằng durable store nếu cần qua restart.
-- Retry khi compareAndSet thất bại do concurrent refresh.
-- Effective date activation, không kích hoạt bản future sớm.
+- Immutable maps or defensive copies.
+- Checksum/schema validation prior to activation.
+- Durable version persistence if needed across restarts.
+- Retry loops when `compareAndSet` loses to concurrent refreshes.
+- Effective-date gating so future releases never activate early.
 - Tenant/locale cache isolation.
-- Stale policy, metrics và refresh backoff.
-- Không để local cache thay authority của domain command.
+- Staleness policies, metrics, and refresh backoff.
+- Keeping local caches subordinate to authoritative domain commands.
 
-Mẫu code chỉ minh họa cơ chế atomically switching một snapshot trong process; không tự cung cấp distributed coordination cho toàn hệ thống.
+This code illustrates atomic in-process snapshot swapping only; it does not provide distributed coordination across clusters.
 
-## 35. Multi-service ví dụ: phương thức giao hàng
+## 35. Multi-service example: shipping methods
 
-Giả sử:
+Suppose:
 
-- Fulfillment sở hữu ShippingMethod và DeliveryZone.
-- Pricing sở hữu ShippingQuote.
-- Ordering sở hữu Order snapshot và lifecycle.
-- Billing sở hữu Invoice.
+- Fulfillment owns `ShippingMethod` and `DeliveryZone`.
+- Pricing owns `ShippingQuote`.
+- Ordering owns Order snapshots and lifecycle.
+- Billing owns `Invoice`.
 
-Luồng:
+Flow:
 
 ~~~text
 Client requests eligible options
@@ -985,41 +985,41 @@ Client requests eligible options
             Billing
 ~~~
 
-Nếu EXPRESS bị tạm disable:
+If `EXPRESS` is temporarily disabled:
 
-- UI cache có thể vẫn thấy EXPRESS trong một khoảng cho phép.
-- Fulfillment phải reject command không hợp lệ.
-- Ordering không tự ghi EXPRESS=ACTIVE để “giúp” user.
-- Order cũ đã chốt giữ reference snapshot theo contract.
-- Billing không thay invoice quá khứ khi current label đổi.
-- Consumer projection phải refresh khi nhận version mới.
+- UI caches may keep showing `EXPRESS` within permitted staleness bounds.
+- Fulfillment rejects invalid commands.
+- Ordering never flips `EXPRESS=ACTIVE` on its own to "help" the user.
+- Prior finalized orders keep their contracted reference snapshots.
+- Billing leaves past invoices intact when current labels update.
+- Consumer projections refresh upon receiving the new version.
 
-Reference data dùng chung không làm biến mất ownership của từng business capability.
+Shared reference data never erases individual capability ownership.
 
-## 36. Migration khỏi shared lookup table
+## 36. Migrating away from a shared lookup table
 
-Một hệ monolith có bảng lookup_values chứa COUNTRY, SHIPPING, CURRENCY, PRODUCT_CATEGORY, CUSTOMER_TIER và RETRY_POLICY.
+Suppose a monolith has a `lookup_values` table holding `COUNTRY`, `SHIPPING`, `CURRENCY`, `PRODUCT_CATEGORY`, `CUSTOMER_TIER`, and `RETRY_POLICY` read/written directly by many services.
 
-Lộ trình:
+Roadmap:
 
-1. **Inventory:** liệt kê types, rows, owner candidates, SQL readers/writers, business usage.
-2. **Classify:** phân biệt reference, master, business policy và technical config.
-3. **Assign ownership:** business steward và service chịu trách nhiệm writer.
-4. **Define contract:** ID, code, status, version, temporal semantics, auth.
-5. **Single writer:** chuyển write path sang owner; dừng quyền sửa tùy ý từ consumers.
-6. **Backfill:** tải dữ liệu sang storage mới, bảo lưu mapping legacy codes.
-7. **Publish:** API/snapshot/event; dùng outbox nếu cần reliable propagation.
-8. **Shadow reads:** so sánh nguồn mới và cũ mà chưa đổi quyết định nghiệp vụ.
-9. **Cutover:** chuyển consumers từng nhóm, đo mismatch/stale/error.
-10. **Revoke legacy grants:** cấm direct writes, giảm dần direct reads.
-11. **Retire bridge:** loại bỏ bảng cũ và CDC path theo kế hoạch.
-12. **Operate:** monitoring, contract tests, reconciliation, ownership catalog.
+1. **Inventory:** list types, rows, owner candidates, SQL readers/writers, business usage.
+2. **Classify:** separate reference, master, business policy, and technical config.
+3. **Assign ownership:** assign business stewards and writer services.
+4. **Define contracts:** IDs, codes, statuses, versions, temporal semantics, auth.
+5. **Single writer:** route writes through the owner; stop arbitrary consumer mutations.
+6. **Backfill:** copy into new storage preserving legacy code mappings.
+7. **Publish:** expose APIs/snapshots/events; use outbox for reliable propagation.
+8. **Shadow reads:** compare new and old sources without altering decisions.
+9. **Cutover:** switch consumer cohorts while measuring mismatches/staleness/errors.
+10. **Revoke legacy grants:** block direct writes, phase out direct reads.
+11. **Retire bridges:** remove legacy tables and CDC paths per plan.
+12. **Operate:** monitoring, contract tests, reconciliation, ownership catalogs.
 
-Không để hai nơi cùng authoritative write khi cutover trừ khi có conflict/transaction protocol được thiết kế rõ. **Một writer chính tại mỗi thời điểm** giảm đáng kể nguy cơ data drift.
+Never let two places serve as concurrent authoritative writers during cutover unless an explicit conflict/transaction protocol exists. **One primary writer at any moment** sharply cuts data-drift risk.
 
-## 37. CDC là cầu nối, không phải API hợp đồng lý tưởng
+## 37. CDC is a bridge, not an ideal contract API
 
-Change Data Capture có thể chuyển thay đổi legacy table sang broker:
+Change Data Capture streams legacy table changes to a broker:
 
 ~~~json
 {
@@ -1030,65 +1030,65 @@ Change Data Capture có thể chuyển thay đổi legacy table sang broker:
 }
 ~~~
 
-Consumer sẽ phải hiểu schema nội bộ value1, type. Khi owner đổi storage, mọi consumer có thể hỏng.
+Consumers are forced to understand `value1` and `type`. Whenever the owner refactors storage, consumers break.
 
-Dùng CDC có kiểm soát cho migration hoặc pipeline chuyên biệt. Sau khi domain owner ổn định, ưu tiên **semantic events** như ShippingDatasetPublished hoặc ShippingMethodDeprecated với schema/version và contract cụ thể.
+Use controlled CDC for migrations or specialized pipelines. Once domain owners stabilize, switch to **semantic events** such as `ShippingDatasetPublished` or `ShippingMethodDeprecated` with explicit schemas, versions, and contracts.
 
-Nếu legacy history không có validFrom/validTo, không bịa quá khứ khi chuyển đổi. Đánh dấu nguồn và mức tin cậy, dùng audit log/historical evidence khi có.
+If legacy history lacks `validFrom`/`validTo`, never fabricate historical timestamps during migration. Tag provenance and confidence levels, drawing from audit logs/historical evidence where available.
 
-## 38. Privacy, security và tenant isolation
+## 38. Privacy, security, and tenant isolation
 
-Reference data có thể có thông tin nhạy cảm: customer risk categories, fraud reasons, vùng hoạt động chưa công bố hoặc tenant-specific entitlements.
+Reference data can hold sensitive info: customer risk tiers, fraud reason codes, unannounced launch regions, or tenant-specific entitlements.
 
-Yêu cầu:
+Requirements:
 
-- Phân loại public/internal/confidential/restricted.
-- Authentication/authorization cho mọi query và write.
-- Tenant-aware filtering và cache partitioning.
-- Least-privilege quyền đọc, propose, approve, publish, rollback.
-- Encrypt in transit/at rest khi cần.
-- Audit ai sửa code nào, version và thời điểm.
-- Retention cho snapshots, event logs, DLQ, caches và backups.
-- Không đưa secrets hoặc API tokens vào “shared config” public.
-- Không cho frontend quyết định rule bảo mật từ một enum stale.
-- Kiểm thử cross-tenant cache leakage và field-level access.
+- Classify datasets as public/internal/confidential/restricted.
+- Authenticate and authorize all queries and writes.
+- Enforce tenant-aware filtering and cache partitioning.
+- Apply least-privilege permissions across read, propose, approve, publish, and rollback actions.
+- Encrypt in transit and at rest where required.
+- Audit who modified which code, version, and when.
+- Govern retention across snapshots, event logs, DLQs, caches, and backups.
+- Never place secrets or API tokens inside public "shared config."
+- Never let frontends enforce security rules off stale enums.
+- Test against cross-tenant cache leaks and unauthorized field access.
 
-Data catalog chỉ giúp discover dữ liệu, không tự cấp quyền đọc. Platform quản trị hạ tầng không mặc nhiên sở hữu semantics của dataset.
+Data catalogs aid discovery without granting read permissions. Infrastructure platform teams do not automatically own dataset semantics.
 
-## 39. Failure scenario: catalog bị phát hành sai
+## 39. Failure scenario: bad catalog release
 
-Người quản trị thay đổi ShippingZone làm 10.000 đơn mới bị báo sai phí.
+An admin modifies `ShippingZone`, causing 10,000 new orders to calculate wrong shipping fees.
 
-Khôi phục cần:
+Recovery steps:
 
-1. Xác định dataset version, changed records và thời gian có hiệu lực.
-2. Dừng publication mới nếu nguồn lỗi.
-3. Xuất bản correction version hoặc rollback release với quy trình rõ.
+1. Identify affected dataset version, changed rows, and effective window.
+2. Halt further publications if the source remains flawed.
+3. Publish a corrective version or rollback release via controlled workflows.
 4. Invalidate/refresh consumer caches.
-5. Đánh giá giao dịch đã phát sinh trong khoảng sai.
-6. Thực hiện data repair/compensation nếu domain quyết định cần.
-7. Đo mức phục hồi theo datasetVersion, error rate và business outcomes.
-8. Giữ audit trail, không xóa dấu vết sai.
-9. Thêm validation/approval/contract tests để tránh lặp.
+5. Assess transactions created during the faulty window.
+6. Execute data repair/compensation if domain owners determine necessary.
+7. Measure recovery via `datasetVersion`, error rates, and business outcomes.
+8. Preserve full audit trails—never erase evidence of the error.
+9. Add validation, approval, and contract tests to prevent recurrence.
 
-**Rollback data không giống rollback code.** Hành vi nghiệp vụ đã xảy ra có thể không tự đảo khi reference code trở về giá trị cũ.
+**Data rollback differs from code rollback.** Business actions already committed do not automatically unwind when reference codes revert.
 
-## 40. Failure scenario: một consumer mất event
+## 40. Failure scenario: a consumer drops an event
 
-Owner đã phát v21, Search projection mới ở v19.
+Owner published v21, while Search projection sits on v19.
 
-- Đọc active version và checksum.
-- Kiểm tra outbox/broker/consumer lag.
-- Replay v20/v21 nếu còn lịch sử và semantics cho phép.
-- Nếu thiếu event, tải canonical snapshot v21.
-- Validate và swap atomically.
-- Đo freshness age và SLO phục hồi.
-- Không tự sửa owner DB từ phía Search.
-- Với client critical, có thể fail closed khi stale vượt budget.
+- Inspect active versions and checksums.
+- Check outbox/broker/consumer lag.
+- Replay v20/v21 if stream history and semantics permit.
+- If events are missing, fetch canonical snapshot v21.
+- Validate and swap atomically.
+- Measure freshness age and recovery SLOs.
+- Never edit owner DBs from Search.
+- For critical clients, fail closed if staleness breaches budgets.
 
-Một dashboard “service healthy” chưa đủ; cần metric **consumer version lag**.
+A `"service healthy"` dashboard is insufficient; monitor **consumer version lag**.
 
-## 41. Failure scenario: cache trộn tenants
+## 41. Failure scenario: cache mixing tenants
 
 Cache key:
 
@@ -1096,9 +1096,9 @@ Cache key:
 shipping-methods:vi-VN
 ~~~
 
-không đủ nếu Tenant A và Tenant B có enablement khác nhau.
+breaks when Tenant A and Tenant B enable different methods.
 
-Phải xét:
+Include:
 
 ~~~text
 dataset
@@ -1108,34 +1108,34 @@ dataset
 + dataset/policy version
 ~~~
 
-Không nhất thiết mọi chiều đều cần trong key, nhưng tất cả biến nào làm response khác phải được xử lý. Cùng với cache key, service vẫn phải thực hiện authorization; biết ID hoặc code không đồng nghĩa có quyền truy cập dữ liệu tenant.
+Every parameter does not belong in every key, yet any variable altering responses must be isolated. Alongside cache keys, services must still enforce authorization; knowing an ID or code never authorizes access to another tenant's data.
 
-Test cache hit, miss, refresh, eviction và concurrent requests từ nhiều tenants.
+Test cache hits, misses, refreshes, evictions, and concurrent multi-tenant traffic.
 
-## 42. Observability và SLO
+## 42. Observability and SLOs
 
-Các tín hiệu nên có:
+Signals to track:
 
-| Metric | Mục đích |
+| Metric | Purpose |
 |---|---|
-| publishedDatasetVersion | Bản mới nhất ở owner |
-| consumerActiveVersion | Mức độ cập nhật của consumer |
-| versionAdoptionLag | Chậm đồng bộ bao lâu |
-| snapshotAge | Tuổi dữ liệu đang sử dụng |
-| refreshFailures | Đường đồng bộ đang lỗi |
-| checksumMismatch | Bản sao lệch dù version có vẻ đúng |
-| invalidCodeRate | Client gửi mã lạ hoặc lỗi thời |
-| deprecatedCodeUsage | Consumer chưa migration |
-| publicationLeadTime | Quy trình duyệt và phát hành |
-| outbox/brokerLag | Event đến trễ |
-| cacheHit/staleServeRate | Hiệu quả và rủi ro stale |
-| contractCompatibilityFailures | Breaking changes |
-| businessRejectionRate | User bị từ chối vì reference stale |
+| `publishedDatasetVersion` | Latest version at owner |
+| `consumerActiveVersion` | How current each consumer is |
+| `versionAdoptionLag` | How long sync lags behind |
+| `snapshotAge` | Age of actively served data |
+| `refreshFailures` | Broken synchronization paths |
+| `checksumMismatch` | Diverged copies despite matching version numbers |
+| `invalidCodeRate` | Clients submitting unknown or outdated codes |
+| `deprecatedCodeUsage` | Unmigrated consumers |
+| `publicationLeadTime` | Review-to-publish cycle duration |
+| `outbox`/`brokerLag` | Delayed event delivery |
+| `cacheHit`/`staleServeRate` | Cache efficiency vs. staleness exposure |
+| `contractCompatibilityFailures` | Breaking changes |
+| `businessRejectionRate` | Users rejected due to stale reference data |
 
-SLO minh họa:
+Illustrative SLOs:
 
 ~~~text
-99.9% critical consumers apply a published
+99.9% of critical consumers apply a published
 ShippingMethod dataset within 60 seconds.
 
 99.9% of reference API reads succeed within
@@ -1145,34 +1145,34 @@ All new shipping commands are validated
 against effective rules by the authoritative capability.
 ~~~
 
-Đây là ngưỡng ví dụ, không phải chuẩn áp dụng cho mọi hệ thống. Chọn theo business deadline và năng lực vận hành.
+These thresholds are examples, not universal standards. Tailor targets to business deadlines and operational maturity.
 
-Không gắn raw userId/orderId/tenantId làm metric labels bùng cardinality; dùng aggregate metrics và logs/traces có quyền truy cập phù hợp.
+Never attach unbounded raw `userId`/`orderId`/`tenantId` as metric labels; rely on aggregated metrics paired with access-controlled logs and traces.
 
-## 43. Contract testing và data quality testing
+## 43. Contract testing and data quality testing
 
-Test cần có:
+Required tests:
 
-- API schema và code type compatibility.
-- Consumer xử lý unknown code/new optional fields.
-- Validation duplicate code, overlapping time periods.
-- Hierarchy cycle, missing parent và replacedBy loops.
-- Locale fallback và nhãn bắt buộc.
-- Tenant isolation khi cache hit.
-- Outbox publish failure rồi retry/duplicate event.
-- Consumer nhận dataset v19 trước v18.
-- Snapshot refresh gặp checksum mismatch.
-- EffectiveFrom tương lai và timezone boundaries.
-- Command submit với stale code.
-- Transaction lịch sử giữ snapshot sau reference update.
-- Deprecation alias trong cửa sổ chuyển đổi.
-- Cutover shared DB với chỉ một authoritative writer.
-- Correction/rollback release có audit và không xóa giao dịch.
-- Provider/Reference API unavailable và stale-if-error/fail-closed đúng policy.
+- API schema and code-type compatibility.
+- Consumer handling of unknown codes and new optional fields.
+- Duplicate code and overlapping effective-period validation.
+- Hierarchy cycles, missing parents, and `replacedBy` loops.
+- Locale fallbacks and mandatory labels.
+- Tenant isolation on cache hits.
+- Outbox publish failures followed by retries/duplicate events.
+- Consumer receiving dataset v19 before v18.
+- Snapshot refresh detecting checksum mismatches.
+- Future `effectiveFrom` timestamps and timezone boundaries.
+- Commands submitted with stale codes.
+- Historical transactions retaining snapshots across reference updates.
+- Deprecation aliases across transition windows.
+- Shared DB cutover preserving a single authoritative writer.
+- Corrective/rollback releases preserving audits without erasing transactions.
+- Provider/Reference API unavailability obeying stale-if-error/fail-closed policies.
 
-Test không chỉ hỏi server trả HTTP 200. Phải chứng minh semantics, version adoption và tính đúng đắn của hành vi nghiệp vụ khi dữ liệu bị trễ.
+Tests must verify more than HTTP 200; prove semantics, version adoption, and business correctness under delayed data.
 
-## 44. ADR mẫu
+## 44. Sample ADR
 
 ~~~text
 ADR: Ownership of ShippingMethod reference data
@@ -1215,11 +1215,11 @@ Rejected:
   Shared SQL write access and runtime lookup for every UI request.
 ~~~
 
-ADR phải được hiện thực hóa bằng quyền database, API/contracts, deployment, tests và runbook. Một tài liệu không đủ ngăn service khác UPDATE bảng riêng.
+ADRs must materialize into database permissions, API contracts, deployments, tests, and runbooks. A document alone will not stop another service from running `UPDATE` on a shared table.
 
-## 45. Bài tập thực hành
+## 45. Practice exercise
 
-**Tình huống:** Một công ty có bảng chung:
+**Scenario:** A company has a shared table:
 
 ~~~sql
 CREATE TABLE common_codes (
@@ -1231,79 +1231,79 @@ CREATE TABLE common_codes (
 );
 ~~~
 
-Các loại gồm COUNTRY, SHIPPING_ZONE, DISCOUNT_TIER, ORDER_STATUS, CURRENCY, CUSTOMER_SEGMENT. Nhiều services đọc/ghi trực tiếp.
+Types include `COUNTRY`, `SHIPPING_ZONE`, `DISCOUNT_TIER`, `ORDER_STATUS`, `CURRENCY`, and `CUSTOMER_SEGMENT`. Multiple services read and write directly.
 
-**Yêu cầu:** Đề xuất kế hoạch ownership, dữ liệu nào phân phối bằng snapshot/API, cách đổi mã và migration.
+**Requirement:** Propose an ownership plan, distribution strategy (snapshot/API) per dataset, code-change strategy, and migration path.
 
-### Gợi ý
+### Hints
 
-1. COUNTRY/CURRENCY metadata: steward được chỉ định, versioned dataset nếu phù hợp.
-2. SHIPPING_ZONE: Fulfillment, có effective dating và policy liên quan.
-3. DISCOUNT_TIER: Pricing/Promotion, tách reference code khỏi quy tắc tính giá.
-4. ORDER_STATUS: Ordering state machine, không để bảng common_codes quyết định transition.
-5. CUSTOMER_SEGMENT: CRM/Customer capability, với chính sách tenant/PII phù hợp.
-6. Cấm các writers không sở hữu sau khi đã chuyển API/command.
-7. Backfill với mapping legacy codes, shadow-read và reconcile.
-8. Consumer sử dụng snapshot/API/event, không JOIN SQL private.
-9. Đặt deprecation window, unknown-code fallback và compatibility tests.
-10. Giữ historical snapshots, audit và SLO version adoption.
+1. `COUNTRY`/`CURRENCY` metadata: designated steward, versioned datasets if suitable.
+2. `SHIPPING_ZONE`: Fulfillment, with effective dating and related policies.
+3. `DISCOUNT_TIER`: Pricing/Promotion, separating reference codes from pricing rules.
+4. `ORDER_STATUS`: Ordering state machine; never let `common_codes` dictate transitions.
+5. `CUSTOMER_SEGMENT`: CRM/Customer capability under appropriate tenant/PII policies.
+6. Block non-owner writers after switching APIs/commands.
+7. Backfill preserving legacy code mappings, shadow-read, and reconcile.
+8. Consumers use snapshots/APIs/events rather than private SQL `JOIN`s.
+9. Establish deprecation windows, unknown-code fallbacks, and compatibility tests.
+10. Preserve historical snapshots, audits, and version adoption SLOs.
 
-### Câu hỏi tự kiểm tra
+### Self-check questions
 
-- Khi đổi nhãn SHIPPING_ZONE, đơn cũ có đổi không?
-- Ai quyết định một option bị disable ngay?
-- UI có thể hiển thị cache cũ nhưng submit vẫn đúng bằng cách nào?
-- Nếu một consumer bỏ lỡ version mới, nó khôi phục thế nào?
-- Có cần ReferenceDataService chung cho tất cả dataset không?
-- Nếu two tenants có labels khác nhau, cache key cần những gì?
-- Thay code nhưng giữ nghĩa có luôn an toàn không?
-- Khi rollback dataset sai, giao dịch đã tạo có được tự động rollback không?
+- When `SHIPPING_ZONE` labels change, should past orders change?
+- Who decides when an option is disabled immediately?
+- How can UIs show cached options while keeping order submission accurate?
+- If a consumer misses a new version, how does it recover?
+- Is one shared `ReferenceDataService` required for every dataset?
+- When two tenants customize labels, what must the cache key include?
+- Is changing a code while keeping its meaning always safe?
+- When rolling back a faulty dataset, do already-placed transactions roll back automatically?
 
-Mỗi câu trả lời cần chỉ rõ **authority, semantics, version, thời gian, consumer và failure recovery**.
+Every answer must specify **authority, semantics, versions, timing, consumers, and failure recovery**.
 
-## 46. Checklist triển khai
+## 46. Implementation checklist
 
-### Ownership và định nghĩa
+### Ownership and definitions
 
-- [ ] Phân biệt reference, master, transaction, config và business policy.
-- [ ] Mỗi dataset có business owner/steward.
-- [ ] Có một authoritative writer và quyền được thực thi.
-- [ ] Code/ID có semantics, namespace và uniqueness scope rõ.
-- [ ] Display label không dùng làm business key.
-- [ ] Có lifecycle ACTIVE/DEPRECATED/RETIRED khi cần.
-- [ ] Có record/dataset/schema/policy version phân biệt.
-- [ ] Có effective time và historical snapshot policy nếu cần.
-- [ ] Không để universal lookup table che giấu business rules.
+- [ ] Distinguished reference, master, transactional, config, and business policy data.
+- [ ] Each dataset has a business owner/steward.
+- [ ] Single authoritative writer enforced via permissions.
+- [ ] Codes/IDs carry clear semantics, namespaces, and uniqueness scopes.
+- [ ] Display labels never used as business keys.
+- [ ] `ACTIVE`/`DEPRECATED`/`RETIRED` lifecycle defined where needed.
+- [ ] `record`/`dataset`/`schema`/`policy` versions separated.
+- [ ] Effective dating and historical snapshot policies defined where needed.
+- [ ] Universal lookup tables do not hide business rules.
 
-### Phân phối và nhất quán
+### Distribution and consistency
 
-- [ ] Chọn API, cache, snapshot, event hoặc package theo freshness.
-- [ ] Cache key xét tenant, locale, query và version phù hợp.
-- [ ] Snapshot tải và activate atomically.
-- [ ] Event dedup, gap detection và reconciliation được thiết kế.
-- [ ] Outbox được dùng khi cần đảm bảo DB và publish intent nhất quán.
-- [ ] Consumer có bounded stale policy và fallback rõ.
-- [ ] Domain owner validate mọi command quan trọng.
-- [ ] Consumer không trực tiếp sửa storage private của owner.
-- [ ] Đã thiết kế migration khi tăng schema/dataset version.
+- [ ] API, cache, snapshot, event, or package chosen by freshness needs.
+- [ ] Cache keys include tenant, locale, query, and version appropriately.
+- [ ] Snapshots download and activate atomically.
+- [ ] Event deduplication, gap detection, and reconciliation designed.
+- [ ] Outbox used when DB state and publish intent must stay consistent.
+- [ ] Consumers enforce bounded staleness policies and clear fallbacks.
+- [ ] Domain owners validate all critical commands.
+- [ ] Consumers never directly mutate owners' private storage.
+- [ ] Migration plans exist for schema/dataset version bumps.
 
-### Quản trị, bảo mật và vận hành
+### Governance, security, and operations
 
-- [ ] Có approve/publish/audit phù hợp mức ảnh hưởng.
-- [ ] Có deprecation/alias/mapping và migration window.
-- [ ] Có contract tests và data quality checks.
-- [ ] Có authorization và tenant isolation.
-- [ ] Không đưa secrets/PII vào snapshots/events không cần thiết.
-- [ ] Theo dõi published version, consumer lag và cache stale.
-- [ ] Có snapshot checksum và cơ chế refresh khi gap.
-- [ ] Có runbook khi publication sai hoặc consumer mất event.
-- [ ] Lịch sử giao dịch không bị viết lại bởi danh mục hiện hành.
-- [ ] Migration khỏi shared DB có một writer và kế hoạch revoke grants.
+- [ ] Approval, publication, and auditing match impact severity.
+- [ ] Deprecation, aliases, mappings, and migration windows defined.
+- [ ] Contract tests and data quality checks active.
+- [ ] Authorization and tenant isolation enforced.
+- [ ] Unnecessary secrets/PII excluded from snapshots/events.
+- [ ] Published versions, consumer lag, and cache staleness monitored.
+- [ ] Snapshot checksums and gap-recovery refreshes implemented.
+- [ ] Runbooks ready for bad releases or missed events.
+- [ ] Transaction history never rewritten by current catalog updates.
+- [ ] Migration off shared DB enforces single writer and grant revocation.
 
-## 47. Kết luận
+## 47. Conclusion
 
-Dữ liệu dùng chung trong Microservices cần được quản lý như **một hợp đồng có owner và ngữ nghĩa**, không phải bảng SQL mà mọi service được tự do sửa. Danh mục tham chiếu có thể nhỏ nhưng ảnh hưởng rộng: identity và code phải ổn định, thay đổi có vòng đời, thời gian hiệu lực và kiểm soát tương thích, còn dữ liệu giao dịch lịch sử cần giữ đúng phiên bản/snapshot đã chốt.
+Shared data in Microservices must be governed as **an owner-backed, semantic contract**, never a SQL table every service freely edits. Reference catalogs may be small in rows yet broad in blast radius: identities and codes must stay stable, changes follow lifecycles, effective dating, and compatibility controls, and historical transactions keep finalized versions/snapshots intact.
 
-Hệ thống có thể chia sẻ qua API, immutable snapshot, cache, event hoặc read model tùy độ mới và độ tin cậy cần thiết. Một authoritative writer, quyền truy cập phù hợp, publication đáng tin cậy, idempotency, reconciliation và domain validation giúp consumer dùng chung thông tin mà không tạo ra nhiều nguồn sự thật cạnh tranh.
+Systems can share via APIs, immutable snapshots, caches, events, or read models depending on freshness and reliability targets. A single authoritative writer, strict permissions, reliable publishing, idempotency, reconciliation, and domain validation let consumers share information without spawning competing sources of truth.
 
-**Giữ ownership theo năng lực nghiệp vụ, chia sẻ có contract, và quản trị thay đổi theo phiên bản.** Đó là nền tảng để các service độc lập triển khai, dữ liệu vẫn giải thích được và hệ thống có thể phục hồi khi một bản phát hành hoặc một consumer gặp lỗi.
+**Keep ownership aligned with business capabilities, share through explicit contracts, and govern changes by version.** That foundation keeps services independently deployable, data explainable, and systems recoverable whenever a release or consumer fails.

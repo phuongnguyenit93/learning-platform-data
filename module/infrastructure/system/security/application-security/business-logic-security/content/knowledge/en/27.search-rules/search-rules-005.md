@@ -1,22 +1,22 @@
-# Search sensitive fields: kiểm soát tìm kiếm trên trường nhạy cảm
+# Search sensitive fields: controlling search over sensitive fields
 
-Trong chương **Search Rules**, bảo vệ trường nhạy cảm không chỉ là bỏ chúng khỏi JSON phản hồi. Nếu một trường vẫn được dùng để khớp từ khóa, lọc, sắp xếp hoặc tạo gợi ý, người gọi có thể suy ra thông tin dù không bao giờ nhận nguyên giá trị của trường đó.
+In the **Search Rules** chapter, protecting sensitive fields is not just omitting them from the JSON response. If a field is still used for keyword matching, filtering, sorting, or generating suggestions, callers can infer information even without ever receiving the field's raw value.
 
-Trong module bảo vệ logic nghiệp vụ, tìm kiếm cần giữ quyền theo đối tượng, tenant, trường và mục đích nghiệp vụ. Một kết quả tìm thấy không tự chứng minh caller được sửa tài khoản nhận tiền, xác nhận danh tính hay thực hiện bước tiếp theo trên đối tượng.
+In the Business Logic Security module, search must enforce permissions by object, tenant, field, and business purpose. Finding a result does not by itself prove the caller is authorized to edit a payee bank account, verify an identity, or execute the next workflow step on that object.
 
-Bài học dùng ví dụ tìm nhà cung cấp. Nhân sự mua hàng được tìm theo tên và mã hiển thị trong phạm vi được giao; tra cứu theo tài khoản nhận tiền hoặc dữ liệu điều tra có chính sách và luồng riêng.
+This lesson uses supplier search as its example. Procurement staff may search by display name and code within their assigned scope; looking up by payee bank account or investigation data requires separate policies and flows.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt quyền đọc trường với quyền dùng trường làm điều kiện tìm kiếm.
-- Nhận diện rò rỉ qua hit, count, sort, ranking, highlight và suggestion.
-- Thiết kế một API tìm kiếm thông thường có tập trường cho phép rõ ràng.
-- Thiết kế tra cứu nhạy cảm có phạm vi, mục đích và giới hạn phù hợp.
-- Kiểm thử chỉ mục, cache và metadata không mở một đường đọc ngoài quyền.
+- Distinguish permission to read a field from permission to use that field as a search condition.
+- Identify leakage through hits, counts, sorting, ranking, highlights, and suggestions.
+- Design a general search API with an explicit set of permitted fields.
+- Design sensitive lookups with appropriate scope, purpose, and limits.
+- Test indexes, caches, and metadata so they do not open an unauthorized read path.
 
-## 1. Không trả trường vẫn có thể làm lộ thông tin của trường
+## 1. Withholding a field can still leak that field's information
 
-Giả sử response chỉ có:
+Suppose the response returns only:
 
 ```json
 {
@@ -31,70 +31,70 @@ Giả sử response chỉ có:
 }
 ```
 
-Caller gửi:
+The caller sends:
 
 ```http
 GET /suppliers?bankAccountNumber=000012340000
 ```
 
-Nếu API dùng tham số đó để tìm trên số tài khoản, sự xuất hiện của nhà cung cấp đã xác nhận một quan hệ giữa đối tượng và giá trị được hỏi. Việc bỏ `bankAccountNumber` khỏi response không xóa thông tin mà phép khớp đã tiết lộ.
+If the API uses that parameter to search against bank account numbers, the supplier's appearance confirms a link between the object and the queried value. Stripping `bankAccountNumber` from the response does not erase the information the match disclosed.
 
-Tương tự, một từ chỉ xuất hiện trong ghi chú điều tra có thể làm nhà cung cấp trở thành hit của tìm kiếm toàn văn. Caller biết đối tượng có liên quan tới từ đó dù ghi chú không được trả về.
+Similarly, a word appearing solely in an investigation note can cause a supplier to show up as a full-text search hit. The caller learns that the object is associated with that word even though the note itself is never returned.
 
-Cần hỏi:
+The question to ask is:
 
-> Caller được phép sử dụng thuộc tính nào để khám phá, xác nhận hoặc suy luận thông tin về những đối tượng trong tập tìm kiếm?
+> Which attributes is the caller permitted to use to discover, confirm, or infer information about objects in the search set?
 
-Đây là một quyết định phân quyền riêng, không chỉ là cấu hình serializer.
+This is a dedicated authorization decision, not merely a serializer configuration.
 
-## 2. Tách các quyền liên quan tới một trường
+## 2. Separate the permissions associated with a field
 
-| Loại quyền | Câu hỏi | Ví dụ |
+| Permission type | Question | Example |
 | --- | --- | --- |
-| Đọc giá trị | Có được nhận nội dung trường không? | Đọc đầy đủ tài khoản nhận tiền |
-| Tìm khớp | Có được hỏi đối tượng nào mang giá trị này không? | Tra cứu chính xác một tài khoản |
-| Lọc theo khoảng hoặc điều kiện | Có được dùng trường để thu hẹp tập không? | Lọc điểm rủi ro lớn hơn một ngưỡng |
-| Sắp xếp hoặc xếp hạng | Có được để trường ảnh hưởng thứ tự không? | Sort theo điểm rủi ro nội bộ |
-| Tổng hợp | Có được đếm, nhóm hoặc thống kê theo trường không? | Đếm nhà cung cấp theo trạng thái điều tra |
-| Gợi ý hoặc trích đoạn | Có được đưa giá trị hoặc từ của trường vào tính năng phụ không? | Autocomplete hoặc highlight từ ghi chú |
+| Read value | Allowed to receive the field's contents? | Read full payee bank account |
+| Match lookup | Allowed to ask which object holds this value? | Exact lookup for a bank account |
+| Range or condition filter | Allowed to use the field to narrow the set? | Filter risk score above a threshold |
+| Sort or rank | Allowed to let the field affect ordering? | Sort by internal risk score |
+| Aggregate | Allowed to count, group, or summarize by the field? | Count suppliers by investigation status |
+| Suggest or excerpt | Allowed to feed the field's values or terms into auxiliary features? | Autocomplete or highlights from notes |
 
-Một người được đọc một giá trị khi mở hồ sơ cụ thể chưa chắc được phép dùng nó để tra cứu ngược trên toàn bộ tổ chức. Quyền khám phá tập đối tượng có thể rộng hơn quyền xem từng hồ sơ đã được cấp trước.
+Someone allowed to read a value when opening a specific record is not automatically allowed to run reverse lookups across the entire organization. Permission to discover a set of objects can be broader than permission to view pre-assigned records.
 
-Ngược lại, một nghiệp vụ có thể cho tra cứu chính xác và chỉ trả kết quả tối thiểu, không trả giá trị đầy đủ. Điều đó phải được định nghĩa có chủ đích cùng phạm vi, mục đích và giới hạn sử dụng.
+Conversely, a workflow may allow an exact lookup while returning only minimal results rather than the full value. That must be intentionally defined along with scope, purpose, and usage limits.
 
-Không suy tất cả các quyền trên từ một cờ `canViewSupplier` hoặc role nhân viên chung.
+Never infer all of the permissions above from a single `canViewSupplier` flag or a generic employee role.
 
-## 3. Phân loại dữ liệu và nhu cầu tìm kiếm
+## 3. Classify data and search needs
 
-Với nhà cung cấp, chính sách minh họa có thể là:
+For suppliers, an illustrative policy could be:
 
-| Trường | Tìm kiếm thông thường | Luồng nhạy cảm |
+| Field | General search | Sensitive flow |
 | --- | --- | --- |
-| `displayCode` | Theo hợp đồng, trong tenant và phạm vi được phép | Không cần quyền bổ sung chỉ vì là mã |
-| `displayName` | Tìm văn bản theo cơ chế được hỗ trợ | Vẫn là dữ liệu có scope, không mặc định công khai |
-| `status` | Bộ lọc trạng thái được cho phép | Không dùng để suy ra một trạng thái điều tra nội bộ không được đọc |
-| `contactEmail` | Chỉ nếu chính sách nghiệp vụ cho phép | Có thể cần quy tắc riêng về kiểu khớp và phạm vi |
-| `bankAccountNumber` | Không tham gia tìm kiếm chung | Tra cứu chính xác trong nghiệp vụ được cấp quyền |
-| `taxIdentifier` | Không tự động đưa vào mọi query | Theo quyền và mục đích cụ thể |
-| `internalRiskScore` | Không cho caller thường lọc hoặc sort | Phân tích theo quyền chuyên biệt |
-| `investigationNote` | Không tham gia từ khóa, gợi ý hoặc highlight chung | Luồng điều tra có kiểm soát nếu sản phẩm hỗ trợ |
+| `displayCode` | Per contract, within permitted tenant and scope | No extra permission needed solely because it is a code |
+| `displayName` | Text search via supported mechanism | Still scoped data, not public by default |
+| `status` | Permitted status filter | Not used to infer an unreadable internal investigation status |
+| `contactEmail` | Only if business policy allows | May need dedicated rules on match type and scope |
+| `bankAccountNumber` | Excluded from general search | Exact lookup within an authorized business workflow |
+| `taxIdentifier` | Not automatically included in every query | Subject to specific permission and purpose |
+| `internalRiskScore` | Not filterable or sortable by regular callers | Analyzed under specialized permissions |
+| `investigationNote` | Excluded from general keywords, suggestions, and highlights | Controlled investigation flow if supported by product |
 
-Phân loại phải bao gồm trường lồng nhau, alias và dữ liệu dẫn xuất. Một field `searchText` ghép tên, email, tài khoản và ghi chú vẫn có thể làm lộ dữ liệu nhạy cảm dù API không nhận các tên trường gốc.
+Classification must cover nested fields, aliases, and derived data. A `searchText` field concatenating name, email, bank account, and notes can still expose sensitive data even if the API does not accept the original field names.
 
-Không coi mọi dữ liệu có trong chỉ mục là được phép dùng cho mọi người. Chỉ mục phục vụ truy vấn, không tự định nghĩa chính sách truy cập.
+Never assume all data present in an index is permitted for everyone to use. Indexes serve query execution; they do not define access policy on their own.
 
-## 4. Tập đối tượng được phép phải bao quanh mọi điều kiện tìm kiếm
+## 4. The authorized object set must wrap every search condition
 
-Tìm kiếm thông thường cần giữ quan hệ:
+General search must preserve the relation:
 
 ```text
-kết quả = đối tượng trong tenant và phạm vi được phép
-          giao với điều kiện tìm trên các trường được phép
+results = objects within permitted tenant and scope
+          INTERSECT search criteria over permitted fields
 ```
 
-Không dùng từ khóa để chọn dữ liệu toàn cục rồi mới cố bỏ các hit ngoài quyền. Cách đó dễ làm count, ranking hoặc suggestion phản ánh dữ liệu đã bị loại ở bước sau.
+Do not use keywords to select data globally first and then attempt to strip out-of-scope hits. That approach easily lets counts, ranking, or suggestions reflect data removed in a later step.
 
-SQL minh họa khi người gọi được tìm trên cả tên và mã:
+Illustrative SQL when the caller is allowed to search across both name and code:
 
 ```sql
 SELECT id, display_code, display_name, status
@@ -109,15 +109,15 @@ ORDER BY display_name, id
 LIMIT :validated_limit;
 ```
 
-Cú pháp và cơ chế so sánh văn bản cần phù hợp hệ quản trị. Giá trị được bind; pattern được tạo theo hợp đồng tìm ký tự thông thường, xử lý các ký tự wildcard nếu chúng không được caller điều khiển.
+Syntax and text comparison mechanisms must suit the database engine. Values are bound; patterns are built according to literal-search contracts, handling wildcard characters when they are not caller-controlled.
 
-Prepared statement ngăn trộn dữ liệu vào cú pháp SQL nhưng không tự giới hạn trường, tenant hoặc ý nghĩa wildcard. Tên field và sort cũng phải được ánh xạ từ lựa chọn cho phép, không nối raw input thành cấu trúc query.
+Prepared statements prevent mixing data into SQL syntax, yet do not by themselves restrict fields, tenants, or wildcard semantics. Field names and sort orders must also be mapped from permitted choices rather than concatenating raw input into query structure.
 
-Tập bộ phận rỗng phải cho kết quả rỗng hoặc lỗi quyền phù hợp, không làm mất điều kiện phạm vi.
+An empty department set must yield an empty result or an appropriate authorization error, never dropping the scope condition.
 
-## 5. API tìm kiếm chung cần schema hẹp
+## 5. General search APIs need a narrow schema
 
-Ví dụ:
+Example:
 
 ```http
 POST /suppliers/search
@@ -131,23 +131,23 @@ Content-Type: application/json
 }
 ```
 
-`searchFields` là đề xuất của caller, không phải danh sách mà engine phải tin ngay. Trong hợp đồng ví dụ, chỉ hai trường trên được dùng ở luồng tìm kiếm chung; trường khác bị từ chối trước khi query được thực thi.
+`searchFields` is a caller proposal, not a list the engine should trust immediately. In this example contract, only those two fields are usable in the general search flow; other fields are rejected before query execution.
 
-Các điểm cần quy định:
+Points to specify:
 
-- Không nhận wildcard tên field như `*` nếu chưa có một hợp đồng an toàn cho nó.
-- Không nhận raw query language hoặc một graph điều kiện tùy ý chỉ vì backend hỗ trợ.
-- Phân biệt tập trường được tìm với tập trường được trả về.
-- Field bỏ trống có default máy chủ rõ ràng; tập field được gửi rỗng không tự trở thành tìm mọi trường.
-- Giới hạn query, page size, sort, filter và chi phí mở rộng phù hợp.
+- Do not accept field-name wildcards like `*` without a dedicated safety contract for them.
+- Do not accept raw query languages or arbitrary condition graphs merely because the backend supports them.
+- Distinguish the set of searchable fields from the set of returned fields.
+- Omitted fields must have an explicit server default; submitting an empty field set must not become search-all-fields.
+- Bound query length, page size, sorting, filters, and expansion cost appropriately.
 
-Một lỗi cần tránh là loại bỏ tất cả field không được phép, thấy danh sách còn rỗng rồi fallback sang cơ chế tìm mọi field của engine. Request bị cấm đã trở thành query rộng nhất.
+A pitfall to avoid is stripping all disallowed fields, seeing the remaining list is empty, and falling back to the engine's search-all-fields behavior. A forbidden request thereby turns into the broadest possible query.
 
-Chọn POST có thể giúp tránh đặt một giá trị nhạy cảm trong URL, nhưng không tự tạo bảo mật: body vẫn có thể bị proxy, tracing hoặc ứng dụng ghi lại. Quyền và cấu hình ghi log vẫn phải được xử lý riêng.
+Choosing `POST` helps avoid placing sensitive values in URLs, yet does not create security by itself: request bodies can still be captured by proxies, tracing, or application logs. Permissions and logging configurations must still be handled separately.
 
-## 6. Minh họa Java: tạo kế hoạch tìm kiếm chung có kiểm soát
+## 6. Java illustration: constructing a controlled general search plan
 
-Đoạn mã dùng record của Java 16 trở lên. `VerifiedSearchScope` được tạo từ danh tính, membership và policy máy chủ; không bind từ body. Đây là kế hoạch tìm kiếm thông thường, không phải API cho mọi loại tra cứu.
+This snippet uses Java 16+ records. `VerifiedSearchScope` is built from server-side identity, membership, and policy; it is never bound from the request body. This is a general search plan, not an API for every kind of lookup.
 
 ```java
 import java.util.Objects;
@@ -232,76 +232,76 @@ final class SupplierSearchPolicy {
 }
 ```
 
-Các giới hạn ký tự và số mục là ví dụ của hợp đồng, không chứng minh query luôn rẻ. Executor chỉ ánh xạ những field đã được duyệt sang các cấu trúc query cố định và phải trả rỗng khi `matchNone` là true.
+Character and item caps are contract examples and do not guarantee every query is cheap. The executor maps only approved fields to fixed query structures and must return empty results when `matchNone` is true.
 
-`literalQuery` là văn bản cần tìm theo hợp đồng, không tự trở thành cú pháp cho engine. Một chuỗi giống `bankAccountNumber:...` không được phép làm đổi tập field nếu API không hỗ trợ ngôn ngữ đó.
+`literalQuery` is text to match per contract, never syntax for the engine. A string like `bankAccountNumber:...` must not switch the target field set if the API does not support that language.
 
-Ví dụ chưa cấu hình parser JSON, xử lý wildcard, collation, phân trang hoặc rate limit. Chúng cần được triển khai và kiểm thử ở các lớp tương ứng. Tên record không ngăn việc dùng sai nếu controller cho client tự tạo `VerifiedSearchScope` hoặc executor bỏ các điều kiện trong plan.
+This example does not configure JSON parsing, wildcard escaping, collation, pagination, or rate limiting. Those must be implemented and tested at their respective layers. A record name does not prevent misuse if a controller lets clients supply `VerifiedSearchScope` or an executor drops conditions from the plan.
 
-## 7. Full-text index không được tự mở rộng phạm vi trường
+## 7. Full-text indexes must not silently widen field scope
 
-Một engine có thể hỗ trợ tìm trên nhiều trường, field mặc định hoặc một nội dung tổng hợp. Khi thêm dữ liệu mới vào index, cần xem nó có vô tình tham gia truy vấn chung hay không.
+An engine may support searching across multiple fields, a default field, or a composite field. Whenever new data is added to an index, check whether it inadvertently enters general queries.
 
-Ví dụ `searchText` được tạo từ:
+For example, suppose `searchText` is built from:
 
 ```text
 displayName + displayCode + bankAccountNumber + investigationNote
 ```
 
-Dù response chỉ lấy tên và mã, một query trúng phần ghi chú vẫn làm lộ quan hệ giữa nhà cung cấp và từ khóa. Loại field khỏi phần dữ liệu trả về không tự loại ảnh hưởng của nó lên matching.
+Even if the response returns only name and code, a query matching the note portion still leaks an association between the supplier and the keyword. Removing a field from returned data does not remove its effect on matching.
 
-Các điểm cần rà soát:
+Points to review:
 
-- Field mặc định mà query thực sự tìm.
-- Alias, field dẫn xuất hoặc nội dung được gộp từ nguồn khác.
-- Các nhánh nested hoặc quan hệ được tìm mở rộng.
-- Cấu hình highlight và đoạn trích.
-- Scoring, boost và explain có dùng dữ liệu nhạy cảm không.
-- Quy trình thêm field hoặc dựng lại index.
+- The default fields that queries actually target.
+- Aliases, derived fields, or content merged from other sources.
+- Nested branches or expanded relationships included in search.
+- Highlight and snippet configurations.
+- Whether scoring, boosting, and explain output use sensitive data.
+- Processes for adding fields or rebuilding indexes.
 
-Không dùng quy tắc tên gần đúng như “field bắt đầu bằng display thì được tìm” nếu nó có thể bao gồm cấu trúc riêng tư mới. Dùng định danh ngữ nghĩa và mapping máy chủ được kiểm soát.
+Never use approximate naming rules like "any field starting with `display` is searchable" if that could scoop up new private structures. Use semantic identifiers and server-controlled mappings.
 
-Nếu một luồng không cần tìm trên dữ liệu nhạy cảm, không đưa dữ liệu đó vào đường truy vấn của luồng chỉ để tiện cấu hình.
+If a flow does not need to search over sensitive data, do not index that data into the flow's query path just for configuration convenience.
 
-## 8. Count, sort và ranking cũng là kênh quan sát
+## 8. Counts, sorting, and ranking are also observation channels
 
-Caller có thể không cần nhìn giá trị đầy đủ để suy ra một thuộc tính:
+Callers do not need to view the full value to infer an attribute:
 
-- Có hay không có hit cho một điều kiện đã chọn.
-- Count thay đổi khi đổi ngưỡng lọc.
-- Thứ tự nhà cung cấp khi sort theo điểm nội bộ.
-- Score hoặc explain cho thấy một từ khớp trường điều tra.
-- Facet hoặc nhóm thống kê cho biết trạng thái nhạy cảm tồn tại.
+- Presence or absence of hits for a chosen condition.
+- Counts shifting as filter thresholds change.
+- Supplier ordering when sorting by an internal score.
+- Scores or explanations showing a term matched an investigation field.
+- Facets or statistical buckets revealing a sensitive status exists.
 
-Nếu người dùng không được dùng `internalRiskScore`, việc ẩn nó trong source nhưng cho phép range filter hoặc sort vẫn có thể làm lộ thông tin.
+If a user is not permitted to use `internalRiskScore`, omitting it from `_source` while allowing range filters or sorting still leaks information.
 
-Ranking cũng cần đánh giá. Một thuật toán có thể dùng tín hiệu nội bộ cho mục đích được phê duyệt, nhưng không nên coi thứ tự và score là metadata vô hại mặc định. Phải xem caller có thể quan sát và điều khiển query đến mức nào.
+Ranking must also be evaluated. An algorithm may use internal signals for approved purposes, yet ordering and scores must not be treated as harmless metadata by default. Assess how much callers can observe and steer queries.
 
-Không dùng việc ẩn các count nhỏ làm thay thế cho quyền sử dụng field. Nhiều truy vấn gần nhau có thể tiếp tục tiết lộ quan hệ hoặc khác biệt giữa các nhóm.
+Do not rely on suppressing small counts as a substitute for field-level authorization. Multiple closely spaced queries can still reveal relationships or differences between groups.
 
-Nếu không thể tính một metadata theo đúng phạm vi được phép, hợp đồng cần xử lý phù hợp, chẳng hạn không cung cấp metadata đó. Không trả số liệu toàn cục đi kèm một danh sách hits đã được lọc rồi kết luận quyền đã được giữ.
+If metadata cannot be computed within the permitted scope, handle it per contract—such as omitting that metadata. Never return global numbers alongside a filtered hit list and conclude permissions were upheld.
 
-## 9. Suggestion, autocomplete và lịch sử query cần chính sách riêng
+## 9. Suggestions, autocomplete, and query history require separate policies
 
-Các tính năng phụ thường có nguồn dữ liệu khác với hits:
+Auxiliary features often draw from different data sources than hits:
 
-| Tính năng | Nguồn có thể làm lộ thông tin |
+| Feature | Potential leak source |
 | --- | --- |
-| Autocomplete | Giá trị của field nhạy cảm hoặc dữ liệu tenant khác |
-| Sửa lỗi chính tả | Từ trong ghi chú nội bộ hoặc từ điển xây từ toàn bộ index |
-| Truy vấn phổ biến | Lịch sử người có quyền tra cứu nhạy cảm |
-| Highlight | Đoạn văn từ field không được phép đọc |
-| Tìm kiếm liên quan | Quan hệ hoặc nhóm đối tượng ngoài scope |
+| Autocomplete | Values from sensitive fields or other tenants' data |
+| Spelling correction | Terms from internal notes or dictionaries built across the entire index |
+| Popular queries | Histories of users with sensitive-lookup privileges |
+| Highlights | Excerpts from fields the caller cannot read |
+| Related searches | Out-of-scope relationships or object groups |
 
-Ví dụ nhân sự tài chính từng nhập một số tài khoản để đối soát. Nếu chuỗi đó được đưa vào gợi ý chung cho mọi nhân viên, dữ liệu bị lộ ngay cả khi endpoint lookup gốc được phân quyền đúng.
+For example, finance staff once entered a bank account number during reconciliation. If that string enters shared suggestions for all employees, data leaks even if the original lookup endpoint is properly authorized.
 
-Scope cần đi cùng dữ liệu gợi ý và cache của nó. Không chỉ lọc hits theo tenant rồi dùng một từ điển hoặc danh sách query phổ biến toàn hệ thống.
+Scope must travel with suggestion data and its caches. Never filter hits by tenant while using a system-wide dictionary or popular-query list.
 
-Kiểm thử cả trường hợp không có hit nhưng vẫn có suggestion hoặc highlight. Dữ liệu phụ không được dùng như một đường đọc thay thế cho field đã bị chặn.
+Test cases where zero hits are returned yet suggestions or highlights appear. Auxiliary data must never act as an alternate read path for a blocked field.
 
-## 10. Tra cứu nhạy cảm cần một hành động có mục đích rõ ràng
+## 10. Sensitive lookups require an action with an explicit purpose
 
-Nếu nghiệp vụ cần tra theo tài khoản nhận tiền, có thể thiết kế endpoint chuyên biệt:
+If business operations need lookup by payee bank account, design a dedicated endpoint:
 
 ```http
 POST /suppliers/bank-account-lookups
@@ -316,161 +316,161 @@ Content-Type: application/json
 }
 ```
 
-Các giá trị trên là dữ liệu thử nghiệm. Endpoint cần kiểm tra:
+The values above are test data. The endpoint must verify:
 
-- Actor có quyền lookup tương ứng trên tenant và phạm vi đối tượng.
-- Case hoặc công việc liên quan tồn tại, còn phù hợp và actor được phép xử lý.
-- Mục đích được chấp nhận cho hành động, không chỉ là một chuỗi đúng enum.
-- Kiểu khớp và giới hạn được policy cho phép.
-- Nguồn dữ liệu, chuẩn hóa và tham chiếu ngân hàng đúng ý nghĩa.
-- Quota, audit và response tối thiểu phù hợp.
+- The actor holds the corresponding lookup permission for the tenant and object scope.
+- The linked case or task exists, remains relevant, and the actor is authorized to handle it.
+- The purpose is valid for the action, not merely an enum-valid string.
+- Match type and limits comply with policy.
+- Data source, normalization, and bank reference have valid semantics.
+- Appropriate quotas, auditing, and minimal response apply.
 
-`purposeCode` không tự cấp quyền. Nếu chỉ cần gửi `purpose=investigation` là có thể tìm mọi dữ liệu, hệ thống đang để caller tự chọn mức truy cập.
+`purposeCode` does not grant permission on its own. If simply sending `purpose=investigation` lets a caller search everything, the system is letting callers choose their own access level.
 
-Theo ví dụ, lookup dùng khớp chính xác một khóa đã chuẩn hóa, không cung cấp wildcard, prefix hay autocomplete. Nếu sản phẩm cần tìm một phần, phải có chính sách riêng về phạm vi và rủi ro suy luận, không tự mở từ quyền exact lookup.
+In the example, lookup uses an exact match on a normalized key, providing no wildcards, prefixes, or autocomplete. If the product requires partial matching, it needs a dedicated policy addressing scope and inference risks rather than deriving it from exact-lookup permission.
 
-## 11. Chuẩn hóa, che dữ liệu và bảo vệ chỉ mục
+## 11. Normalization, masking, and index protection
 
-Giá trị nhận dạng cần được giữ đúng ngữ nghĩa. Không chuyển mọi số tài khoản thành số nguyên và làm mất số 0 đầu. Không mặc định cùng chuỗi ở hai ngân hàng hoặc hệ định danh là cùng một đối tượng.
+Identifiers must preserve their semantics. Never cast account numbers to integers and strip leading zeros. Never assume identical strings across two banks or identifier schemes denote the same object.
 
-Chuẩn hóa phải theo loại dữ liệu và nguồn phát hành. Các trường hợp có chữ cái, dấu phân cách hoặc quy tắc khác nhau cần hợp đồng rõ; không dùng một phép xóa ký tự tùy ý cho mọi quốc gia hay hệ thống.
+Normalization must follow the data type and issuing source. Cases involving letters, separators, or distinct formatting rules need an explicit contract; never apply an arbitrary character-stripping rule across all countries or systems.
 
-Che phần lớn giá trị trong response giúp giảm dữ liệu trả về, nhưng không xóa thông tin mà một phép tra cứu đã xác nhận. Bốn ký tự cuối cũng không phải một định danh duy nhất hoặc bằng chứng caller sở hữu tài khoản.
+Masking most of a value in the response reduces returned data, yet does not erase the information confirmed by a successful lookup. The last four digits are also neither a unique identifier nor proof that the caller owns the account.
 
-Mã hóa dữ liệu lưu trữ bảo vệ một phạm vi rủi ro khác với quyền tìm kiếm. Nếu ứng dụng được phép giải mã hoặc query chỉ mục dẫn xuất, nó vẫn phải kiểm tra ai được sử dụng khả năng đó.
+Encryption at rest protects a different threat boundary than search authorization. If the application can decrypt or query derived indexes, it must still verify who is permitted to exercise that capability.
 
-Nếu dùng cơ chế index để tra cứu giá trị được bảo vệ, cần thiết kế và đánh giá bảo mật phù hợp cho đúng nhu cầu. Một hash thông thường không tự làm giá trị dễ đoán hoặc quan hệ bằng nhau trở nên vô hại; index, metadata và quyền truy cập vẫn cần bảo vệ.
+If an indexing scheme is used to search protected values, design and security-review it for the specific requirement. A plain hash does not make predictable values or equality relations harmless; indexes, metadata, and access rights still need protection.
 
-Không tự thêm token tìm prefix hoặc dữ liệu dẫn xuất từ bí mật mà chưa đánh giá phần thông tin chúng tiết lộ. Tiện ích tìm kiếm và mức thông tin được bộc lộ là các quyết định phải đi cùng nhau.
+Never add prefix-search tokens or derived data from secrets without evaluating what information they disclose. Search utility and disclosure level are decisions that must be made together.
 
-## 12. Quyền thay đổi và chỉ mục cập nhật trễ
+## 12. Permission changes and lagging index updates
 
-Search index có thể là một bản chiếu cập nhật sau dữ liệu nguồn. Nhà cung cấp đổi bộ phận, tài liệu bị hạn chế hoặc membership bị thu hồi có thể chưa được phản ánh ngay.
+A search index can be an eventually consistent projection of source data. A supplier changing departments, a document becoming restricted, or a revoked membership may not be reflected immediately.
 
-Các câu hỏi cần xác định:
+Questions to answer:
 
-- Quyền được kiểm tra theo dữ liệu nào và tại thời điểm nào?
-- ACL hoặc security label trong index có hiệu lực tới đâu?
-- Cơ chế cache, epoch hoặc sự kiện thu hồi đáp ứng cam kết nào?
-- Count, facet và suggestion có cùng ranh giới quyền với hits không?
+- Against which data and at what point in time are permissions checked?
+- How far do ACLs or security labels in the index remain valid?
+- What guarantees do caches, epochs, or revocation events meet?
+- Do counts, facets, and suggestions enforce the exact same permission boundaries as hits?
 
-Tải lại hits từ database rồi lọc quyền có thể giúp chặn việc trả một số bản ghi, nhưng không tự sửa count, score hoặc gợi ý đã được tính từ tập có dữ liệu cũ ngoài quyền.
+Reloading hits from the database and filtering permissions can block returning certain records, yet it does not automatically fix counts, scores, or suggestions already computed from stale out-of-scope data.
 
-Thiết kế phải chọn cách kết hợp nguồn và kiểm tra đáp ứng hợp đồng hiệu lực. Không tuyên bố thu hồi tại mọi điểm chỉ vì một endpoint chi tiết đã chặn trong khi search vẫn trả dấu vết của đối tượng.
+Design the combination of sources and checks to satisfy the committed freshness contract. Never claim instant revocation everywhere just because a detail endpoint blocks access while search still returns traces of the object.
 
-Nếu một dữ liệu bắt buộc để xác lập quyền không khả dụng, không mặc định tìm toàn bộ index. Có thể từ chối hoặc giữ kết quả trong phạm vi được bảo đảm theo hợp đồng, nhưng không âm thầm bỏ điều kiện bảo mật.
+If data required to establish authorization is unavailable, never default to searching the entire index. Reject or constrain results to a contractually guaranteed scope, never silently dropping security conditions.
 
-## 13. Giới hạn sử dụng và chi phí là lớp bổ sung
+## 13. Usage limits and cost controls are an auxiliary layer
 
-Một lookup exact có page size bằng 1 vẫn có thể bị gọi nhiều lần để xác nhận nhiều giá trị. Ngược lại, một từ khóa bình thường có thể gây truy vấn đắt nếu cho phép fuzzy, wildcard hoặc nhiều field mở rộng không giới hạn.
+An exact lookup with page size 1 can still be called repeatedly to confirm many values. Conversely, a normal keyword can trigger an expensive query if unbounded fuzzy matching, wildcards, or wide field expansion are permitted.
 
-Có thể cần:
+You may need:
 
-- Giới hạn tần suất theo actor, tenant, mục đích hoặc nhóm hành động.
-- Trần công việc đang chạy và phạm vi dữ liệu được tra cứu.
-- Giới hạn query, số field, filter, page size và result window.
-- Quota lookup nhạy cảm được lưu ở cấp phù hợp, không chỉ mỗi session.
-- Theo dõi nhiều truy vấn tương tự hoặc liên tiếp trên một tập định danh.
+- Rate limits per actor, tenant, purpose, or action group.
+- Caps on concurrent work and searchable data scope.
+- Bounds on query length, field count, filters, page size, and result windows.
+- Sensitive-lookup quotas stored at the proper level, not per session alone.
+- Monitoring for repeated similar or sequential queries across an identifier set.
 
-Các trần cần từ policy máy chủ. Client không tự tăng quyền hoặc quota bằng `trustedClient`, số dòng tự khai hay một case mới tạo không có căn cứ phù hợp.
+Caps must come from server policy. Clients must not raise permissions or quotas via `trustedClient`, self-declared row limits, or an unsubstantiated newly created case.
 
-Giới hạn tối thiểu độ dài query, masking hoặc rate limit không thay thế việc cấm sử dụng field ngoài quyền. Nếu query không được phép về ý nghĩa, cho nó chạy chậm hơn vẫn chưa giải quyết rò rỉ.
+Minimum query lengths, masking, or rate limits do not replace prohibiting out-of-scope fields. If a query is semantically unauthorized, slowing it down does not resolve the leak.
 
-Với nhiều instance, việc kiểm tra và tiêu thụ quota cần cơ chế nhất quán tương ứng. Retry hoặc đổi thiết bị không được tự đặt lại một giới hạn được định nghĩa theo actor hoặc tenant.
+Across multiple instances, quota checks and consumption need appropriate consistency. Retries or switching devices must not reset limits defined per actor or tenant.
 
-## 14. Cache, URL, log và tracing có thể giữ lại giá trị nhạy cảm
+## 14. Caches, URLs, logs, and tracing can retain sensitive values
 
-Một search request chứa số tài khoản hoặc định danh cá nhân có thể xuất hiện trong URL, access log, trace, báo cáo lỗi hoặc lịch sử giao diện.
+A search request containing bank account numbers or personal identifiers can land in URLs, access logs, traces, error reports, or UI history.
 
-Thiết kế cần xác định:
+Design must specify:
 
-- Kênh truyền và nơi nào có thể ghi request.
-- Trường nào bị loại hoặc che trong log và telemetry.
-- Ai được xem lịch sử lookup và kết quả.
-- Cache có lưu query hoặc response không, theo scope nào.
-- Chính sách lưu và xóa dữ liệu tìm kiếm phù hợp với nhu cầu hệ thống.
+- Transmission channels and where requests may be recorded.
+- Which fields are stripped or masked in logs and telemetry.
+- Who may view lookup history and results.
+- Whether caches store queries or responses, and under what scope.
+- Data retention and deletion policies suited to system requirements.
 
-Không cho cache chỉ có key là chuỗi query dùng chung cho các tenant, actor hoặc loại hành động. Kết quả lookup đặc quyền không được trả từ cache cho tìm kiếm chung chỉ vì cùng giá trị query.
+Never let a cache keyed solely by query string be shared across tenants, actors, or action types. Privileged lookup results must not be served from cache to general searches simply because the query value matches.
 
-Fingerprint query có thể hỗ trợ đối chiếu hoặc thống kê, nhưng vẫn có thể tiết lộ việc nhiều request dùng cùng giá trị hoặc một giá trị dễ đoán. Không mặc định mọi dạng hash đều là metadata công khai an toàn.
+Query fingerprints can aid correlation or statistics, yet can still reveal that multiple requests used the same value or a guessable value. Do not assume every hash is safe public metadata.
 
-Lỗi không nên trả raw query nội bộ, source đầy đủ hoặc chi tiết một hồ sơ ngoài quyền. Audit có thể ghi loại field, purpose, actor, scope và định danh công việc mà không cần ghi nguyên bí mật đã tìm.
+Errors must not return raw internal queries, full `_source` documents, or details of unauthorized records. Audits can record field category, purpose, actor, scope, and task identifier without recording the searched secret verbatim.
 
-## 15. Kết quả tìm thấy không phải bằng chứng sở hữu hoặc quyền thay đổi
+## 15. A match result is not proof of ownership or change permission
 
-Giả sử lookup tìm được một nhà cung cấp mang tài khoản được hỏi. Điều đó không chứng minh người hỏi sở hữu tài khoản hoặc có quyền sửa tài khoản nhận tiền trên một đơn.
+Suppose a lookup finds a supplier associated with the queried bank account. That does not prove the caller owns the account or is authorized to change the payee account on an order.
 
-Hành động tiếp theo vẫn cần:
+Subsequent actions still require:
 
 ```text
-quyền hành động trên đúng đối tượng
-tenant và quan hệ tương thích
-trạng thái, version và snapshot phù hợp
-bằng chứng xác minh hoặc phê duyệt theo policy
-transaction và chống thực hiện trùng nếu có hiệu ứng
+action permission on the exact target object
+compatible tenant and relationship
+valid state, version, and snapshot
+verification proof or approval per policy
+transactionality and idempotency if side effects occur
 ```
 
-Không tự đặt `bankVerified=true` chỉ vì một giá trị khớp kết quả tìm kiếm. Xác minh là một quy trình có nguồn bằng chứng riêng.
+Never set `bankVerified=true` solely because a value matched a search result. Verification is a workflow with its own evidence sources.
 
-Nếu client chọn supplier từ một kết quả cũ, command tạo hoặc sửa đơn phải kiểm tra lại quyền và quan hệ tại ranh giới áp dụng. Việc một ID từng xuất hiện trên trang không tạo quyền sử dụng vĩnh viễn.
+If the client selects a supplier from an older search result, order creation or update commands must re-verify permissions and relationships at the execution boundary. An ID appearing on a page once does not grant perpetual usage rights.
 
-API cũ, import, mobile và worker cần giữ cùng ranh giới này. Không để một đường hỗ trợ raw field hoặc query nội bộ đi vòng policy đã áp dụng ở màn hình tìm kiếm mới.
+Legacy APIs, imports, mobile clients, and workers must maintain the exact same boundary. Do not leave an internal raw-field or query support path bypassing policies enforced on the new search screen.
 
-## 16. Ma trận kiểm thử tìm kiếm nhạy cảm
+## 16. Sensitive search test matrix
 
-Chuẩn bị fixture trong đó một marker chỉ xuất hiện ở ghi chú điều tra, một giá trị chỉ xuất hiện ở tài khoản và các marker riêng cho tenant khác. Tạo ca đối chứng tìm theo tên hoặc mã hợp lệ để chứng minh index và route đã sẵn sàng.
+Prepare fixtures in which one marker appears only in an investigation note, one value appears only in a bank account, and distinct markers belong to another tenant. Include control cases searching permitted names or codes to prove the index and routes are ready.
 
-| Ca kiểm thử | Kết quả cần giữ |
+| Test case | Expected outcome |
 | --- | --- |
-| Tìm tên hoặc mã được phép trong scope | Trả đúng đối tượng và trường hợp lệ |
-| Từ khóa chỉ có trong ghi chú nội bộ | Tìm kiếm chung không làm lộ hit hoặc metadata của ghi chú |
-| Yêu cầu field tài khoản, định danh hoặc điều tra ở route chung | Không query ngoài tập được phép |
-| Gửi alias, field lồng nhau hoặc wildcard tên field | Không mở đường khác tới cùng thuộc tính nhạy cảm |
-| Lọc hoặc sort theo điểm rủi ro không được phép | Không tạo kênh suy luận qua tập hoặc thứ tự |
-| Không có hit nhưng engine có suggestion nhạy cảm | Không trả gợi ý, trích đoạn hoặc từ nội bộ ngoài quyền |
-| Query đúng dữ liệu B từ scope A | Không trả hit, count hoặc dấu vết ngoài phạm vi |
-| Tập bộ phận được phép rỗng | Không trở thành tìm toàn tenant |
-| Nhân sự đủ quyền lookup exact với case hợp lệ | Có ca thành công trong đúng phạm vi |
-| Cùng actor tự khai purpose khác để xin quyền rộng | Purpose không thay quyền và điều kiện case |
-| Dùng prefix hoặc wildcard ở luồng chỉ cho exact | Không mở rộng kiểu khớp |
-| Chỉ có quyền đọc một trường trên hồ sơ cụ thể | Không tự có quyền tra ngược toàn bộ hệ thống |
+| Search permitted name or code within scope | Returns expected objects and valid fields |
+| Keyword exists only in internal note | General search leaks neither hits nor metadata from the note |
+| Request bank account, identifier, or investigation field on general route | Does not query outside permitted field set |
+| Send alias, nested field, or field-name wildcard | Opens no alternate path to the same sensitive attribute |
+| Filter or sort by unauthorized risk score | Creates no inference channel via membership or ordering |
+| Zero hits, yet engine holds sensitive suggestions | Returns no out-of-scope suggestions, excerpts, or internal terms |
+| Query valid tenant-B data from scope A | Returns no hits, counts, or traces outside scope |
+| Empty permitted department set | Does not become tenant-wide search |
+| Authorized staff runs exact lookup with valid case | Succeeds within proper scope |
+| Same actor self-declares another purpose for broader access | Purpose does not replace permissions or case checks |
+| Use prefix or wildcard on an exact-only flow | Does not widen match type |
+| Read access to a field on one specific record | Does not grant reverse-lookup permission across the entire system |
 
-Kiểm tra JSON thực tế, count, thứ tự, score nếu được trả, facet, highlight và suggestion. Chỉ tìm canary trong trường `items` sẽ bỏ sót nhiều đường rò rỉ.
+Inspect the actual JSON, counts, ordering, scores if returned, facets, highlights, and suggestions. Looking for canaries only in `items` misses many leak channels.
 
-Expected cần từ bảng quyền và dữ liệu fixture độc lập, không chỉ dựa vào production query builder. Marker không được vô tình xuất hiện trong field được phép, nếu không test sẽ khó xác định nguồn khớp.
+Expected results must derive from independent permission tables and fixture data rather than relying solely on the production query builder. Markers must not accidentally appear in permitted fields, or tests cannot pinpoint the match source.
 
-## 17. Kiểm thử cache, hiệu lực quyền và các hiệu ứng sau lookup
+## 17. Testing caching, permission freshness, and post-lookup effects
 
-Các lịch tích hợp quan trọng:
+Important integration scenarios:
 
-| Kịch bản | Điều cần xác minh |
+| Scenario | What to verify |
 | --- | --- |
-| User đặc quyền lookup trước, user thường query sau | Cache không trả response hoặc metadata đặc quyền |
-| Tenant A làm nóng cache rồi tenant B tìm cùng giá trị | Không dùng nhầm scope |
-| Quyền bị thu hồi nhưng index hoặc token cũ còn tồn tại | Hành vi đúng cam kết hiệu lực tại search và metadata |
-| Nhà cung cấp đổi bộ phận hoặc giới hạn truy cập | Hits và dữ liệu phụ không tiếp tục dùng phạm vi cũ ngoài hợp đồng |
-| Reindex hoặc thêm field mới | Không tự đưa field nhạy cảm vào tìm kiếm chung |
-| Lookup được retry hoặc gửi qua nhiều session | Quota cấp actor hoặc tenant không bị đặt lại ngoài policy |
-| Kết quả cũ được dùng để đổi tài khoản nhận tiền | Command vẫn kiểm tra quyền, version và phê duyệt riêng |
-| Log hoặc error trace được tạo khi query bị chặn | Không lưu hoặc tiết lộ nguyên dữ liệu nhạy cảm ngoài nhu cầu |
-| Worker hoặc báo cáo dùng cùng index | Không bỏ policy vì có credential kỹ thuật rộng |
+| Privileged user runs lookup first; regular user queries next | Cache never serves privileged response or metadata |
+| Tenant A warms cache; tenant B queries identical value | Never crosses tenant scope |
+| Permission revoked while stale index or token remains | Behavior honors freshness SLA across search and metadata |
+| Supplier changes department or access becomes restricted | Hits and auxiliary data stop using old scope per contract |
+| Reindexing or adding new fields | Sensitive fields do not automatically enter general search |
+| Lookup retried or sent across multiple sessions | Actor/tenant quotas do not reset outside policy |
+| Stale search result used to change payee bank account | Command still verifies permissions, version, and approvals independently |
+| Log or error trace generated on blocked query | Does not store or expose raw sensitive data unnecessarily |
+| Workers or reports use the same index | Do not drop policies due to broad technical credentials |
 
-Với index cập nhật trễ, chờ điều kiện sẵn sàng có giới hạn theo hợp đồng thay vì một khoảng sleep tùy ý. Tách test dữ liệu ổn định với test thay đổi quyền để oracle không lẫn hai ngữ nghĩa.
+With eventually consistent indexes, wait on contract-bound readiness conditions instead of arbitrary sleeps. Separate static-data tests from permission-change tests so oracles do not conflate the two semantics.
 
-Search thường là thao tác đọc, nên không được tạo quyết định xác minh, đổi chủ hoặc operation thanh toán chỉ vì query khớp. Log truy cập hoặc bộ đếm quota có thể thay đổi theo thiết kế; cần phân biệt chúng với hiệu ứng nghiệp vụ bị cấm.
+Search is normally a read operation and must not create verification decisions, ownership transfers, or payment operations simply because a query matched. Access logs or quota counters may change by design; distinguish those from prohibited business side effects.
 
-Audit nên nối được actor, tenant đã xác minh, loại lookup, nhóm field, purpose và case, policy hoặc version liên quan, kết quả được phép cùng mã tương quan. Không dùng toàn bộ giá trị tìm kiếm như cách duy nhất để giải thích quyết định.
+Audits should link actor, verified tenant, lookup type, field group, purpose and case, relevant policy/version, permitted outcome, and correlation ID. Never rely on logging the raw search value as the sole explanation for a decision.
 
-## 18. Cách bảo vệ tìm kiếm trên trường nhạy cảm
+## 18. How to protect search over sensitive fields
 
-1. Phân loại field theo quyền đọc, tìm khớp, filter, sort, aggregate và gợi ý.
-2. Định nghĩa tập đối tượng được phép theo tenant và quan hệ trước khi áp dụng query.
-3. Tạo schema và mapping field rõ cho tìm kiếm chung, không dùng raw DSL hoặc fallback tìm mọi field.
-4. Kiểm tra cả index, field dẫn xuất, ranking, count, highlight và suggestion.
-5. Tách lookup nhạy cảm thành hành động có quyền, mục đích, kiểu khớp và response tối thiểu phù hợp.
-6. Chuẩn hóa định danh đúng ngữ nghĩa và bảo vệ dữ liệu cùng chỉ mục dẫn xuất.
-7. Xác định hiệu lực quyền khi cache hoặc index trễ, không chỉ lọc lại hits rồi bỏ qua metadata.
-8. Giới hạn việc sử dụng, chi phí và dữ liệu lưu trong log hoặc cache.
-9. Kiểm thử suy luận qua kết quả cùng các command dùng kết quả tìm kiếm về sau.
+1. Classify fields across reading, matching, filtering, sorting, aggregation, and suggestions.
+2. Define the permitted object set by tenant and relationships before applying query criteria.
+3. Enforce explicit schemas and field mappings for general search—never raw DSLs or search-all-fields fallbacks.
+4. Audit indexes, derived fields, ranking, counts, highlights, and suggestions.
+5. Separate sensitive lookups into dedicated actions with permissions, purpose, match mode, and minimal responses.
+6. Normalize identifiers with proper semantics and protect both underlying data and derived indexes.
+7. Define permission freshness across caches and stale indexes rather than filtering hits while ignoring metadata.
+8. Bound usage, cost, and data recorded in logs or caches.
+9. Test inference through results as well as downstream commands acting on search outputs.
 
-Một trường được bảo vệ khi hệ thống kiểm soát cả việc trả giá trị lẫn những cách dùng giá trị đó để khám phá thông tin. Scope đúng, quyền sử dụng field rõ và các kênh phụ được kiểm thử giúp tìm kiếm phục vụ công việc mà không trở thành đường đọc dữ liệu nhạy cảm ngoài thẩm quyền.
+A field is protected when the system controls both returning its value and every way that value can be used to discover information. Sound scope, clear field-usage permissions, and tested auxiliary channels keep search productive without turning it into an unauthorized read path for sensitive data.

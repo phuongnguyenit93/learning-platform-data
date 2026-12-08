@@ -1,44 +1,44 @@
-# Lọc biến môi trường trong resources và tránh rò rỉ thông tin bí mật với Gradle
+# Filtering Environment Variables in Resources and Preventing Secret Leaks in Gradle
 
-## 1. Vấn đề: một resource được tạo lúc build có thể trở thành dữ liệu công khai
+## 1. The Problem: A Build-Time Filtered Resource Can Become Public Data
 
-Trong Gradle, thư mục `src/main/resources` thường chứa file cấu hình, mẫu văn bản, hình ảnh, chứng chỉ công khai, thông điệp, schema và những tài nguyên ứng dụng cần đọc bằng classpath. Task `processResources` sao chép các file này vào output; đối với project Java thông thường, chúng có thể được đưa vào JAR, ứng dụng phân phối, Docker image hoặc artifact được CI lưu trữ.
+In Gradle, `src/main/resources` typically contains configuration files, text templates, images, public certificates, messages, schemas, and application resources loaded via the classpath. The `processResources` task copies these files into output; in a typical Java project, they end up inside the JAR, application distribution, Docker image, or CI-stored artifacts.
 
-Một nhu cầu hợp lệ là thay biến môi trường **công khai** vào resource khi build. Ví dụ:
+One legitimate need is substituting **public** environment variables into resources at build time. For example:
 
-- `PUBLIC_LABEL=Staging Demo` để tạo một tên hiển thị trong `app.properties`.
-- `PUBLIC_BUILD_CHANNEL=beta` để ghi nhãn artifact thử nghiệm.
-- `PUBLIC_DOCS_URL=https://docs.example.org` để đưa một URL công khai vào HTML hoặc resource metadata.
+- `PUBLIC_LABEL=Staging Demo` to set a display name in `app.properties`.
+- `PUBLIC_BUILD_CHANNEL=beta` to label a pre-release artifact.
+- `PUBLIC_DOCS_URL=https://docs.example.org` to place a public URL into HTML or resource metadata.
 
-Nhưng nhu cầu nguy hiểm là thay **bí mật** vào cùng đường đi:
+However, a dangerous practice is substituting **secrets** through the exact same path:
 
 - `DB_PASSWORD`, `API_TOKEN`, `PRIVATE_KEY`, `CLOUD_SECRET_ACCESS_KEY`.
-- Mật khẩu production, access token CI, refresh token, credential repository.
-- Giá trị kết nối có chứa username/password hoặc URL có embedded token.
+- Production passwords, CI access tokens, refresh tokens, repository credentials.
+- Connection strings embedding usernames/passwords or URLs with embedded tokens.
 
-**Nguyên tắc trọng tâm:** Nếu một giá trị được thay vào resource lúc build, hãy mặc định rằng nó có thể bị **lưu lại trong artifact** và được người có quyền tải artifact đọc được. JAR chỉ là một định dạng archive; file `.properties` bên trong không được mã hóa chỉ vì nó nằm trong `.jar`.
+**Core principle:** If a value is substituted into a resource at build time, assume it can be **retained inside the artifact** and read by anyone allowed to download that artifact. A JAR is just an archive format; a `.properties` file inside it is not encrypted simply because it sits inside a `.jar`.
 
-Bài học này giải thích luồng `processResources`, cách dùng `providers.environmentVariable` và `CopySpec.expand` đúng chỗ, khai báo inputs để Gradle theo dõi thay đổi, thiết kế build “một lần, triển khai nhiều môi trường”, và các ranh giới cần giữ để **không đưa secret vào resource, log, cache hoặc artifact**.
+This lesson explains the `processResources` flow, how to use `providers.environmentVariable` and `CopySpec.expand` appropriately, declaring inputs so Gradle tracks changes, designing "build once, deploy many" pipelines, and the boundaries to maintain so **secrets never enter resources, logs, caches, or artifacts**.
 
-## 2. Luồng tài nguyên Java trong Gradle
+## 2. Java Resource Flow in Gradle
 
-Project áp dụng plugin `java` hoặc `application` thường có luồng:
+A project applying `java` or `application` typically follows this flow:
 
 ```text
 src/main/resources/
     |
-    +-- app.properties.template  (mẫu đầu vào)
-    +-- messages.txt             (file tĩnh)
+    +-- app.properties.template  (input template)
+    +-- messages.txt             (static file)
     |
     v
-:processResources (Copy task chuyên biệt)
+:processResources (specialized Copy task)
     |
-    +-- sao chép, đổi tên, mở rộng template nếu cấu hình
+    +-- copies, renames, expands template if configured
     |
     v
 build/resources/main/
     |
-    +-- app.properties           (resource đã render)
+    +-- app.properties           (rendered resource)
     +-- messages.txt
     |
     +-------------------+
@@ -50,69 +50,69 @@ build/resources/main/
                   app JAR / distribution
                         |
                         v
-              Java ClassLoader đọc resource
+              Java ClassLoader reads resource
 ```
 
-Tùy plugin, task và cách đóng gói, đường đi output cuối cùng có thể khác. Điều quan trọng là **resource được xử lý không chỉ phục vụ máy developer**: nó có thể đi vào sản phẩm được chia sẻ.
+Depending on plugins, tasks, and packaging, the final output path may vary. What matters is that **processed resources do not stay solely on the developer's machine**: they can enter shared deliverables.
 
-Một số thuật ngữ cần tách biệt:
+Terms to keep distinct:
 
-| Thành phần | Ý nghĩa |
+| Component | Meaning |
 | --- | --- |
-| `src/main/resources` | Nguồn tài nguyên thuộc project |
-| `processResources` | Task xử lý/sao chép resources cho source set main |
-| `ProcessResources` | Kiểu task Gradle hỗ trợ các thao tác CopySpec |
-| `filesMatching(...)` | Giới hạn phép xử lý vào những file khớp mẫu |
-| `expand(...)` | Mở rộng template theo các biến được cung cấp |
-| `build/resources/main` | Output tài nguyên đã xử lý trong cấu trúc Java phổ biến |
-| `jar` | Đóng gói classes và resources vào artifact JAR |
-| `ClassLoader.getResourceAsStream(...)` | Đọc resource từ classpath khi ứng dụng chạy |
+| `src/main/resources` | Project resource sources |
+| `processResources` | Task processing/copying resources for the `main` source set |
+| `ProcessResources` | Gradle task type supporting `CopySpec` operations |
+| `filesMatching(...)` | Restricts processing to files matching a pattern |
+| `expand(...)` | Expands templates using provided variables |
+| `build/resources/main` | Processed resource output in standard Java layouts |
+| `jar` | Packages classes and resources into a JAR artifact |
+| `ClassLoader.getResourceAsStream(...)` | Reads a resource from the classpath at runtime |
 
-**Không nhầm compile Java với lọc resource.** Task `compileJava` xử lý mã nguồn `.java`; `processResources` xử lý các file tài nguyên. Task `jar` có thể lấy output của cả hai. Mã Java có thể biên dịch sạch nhưng JAR vẫn mang secret nếu build đã chèn secret vào resource.
+**Do not confuse Java compilation with resource filtering.** `compileJava` processes `.java` source code; `processResources` handles resource files. `jar` consumes outputs from both. Java code can compile cleanly while the JAR still carries a secret if the build injected that secret into a resource.
 
-## 3. Ba loại dữ liệu và nơi chúng nên tồn tại
+## 3. Three Categories of Data and Where They Should Live
 
-Trước khi dùng `System.getenv` trong build script, hãy phân loại dữ liệu.
+Before calling `System.getenv` in a build script, classify the data.
 
-| Loại dữ liệu | Ví dụ | Có nên nhúng vào resource/JAR? | Cách dùng gợi ý |
+| Data category | Example | Embed in resource/JAR? | Recommended approach |
 | --- | --- | --- | --- |
-| Công khai, không nhạy cảm | Tên ứng dụng, kênh beta, URL trang tài liệu công khai | Có thể, nếu chấp nhận artifact khác nhau giữa môi trường | Lọc bằng `processResources` với whitelist |
-| Cấu hình môi trường không bí mật nhưng thay đổi thường xuyên | Hostname nội bộ không chứa credential, feature flag deploy | Tùy chính sách, thường nên đọc lúc chạy | Runtime environment/config injection |
-| Bí mật hoặc credential | Mật khẩu DB, access token, private key | **Không** | Secret manager hoặc runtime environment/volume/identity phù hợp |
+| Public, non-sensitive | App name, beta channel, public docs URL | Possibly, if per-environment artifacts are acceptable | Filter via `processResources` with an allowlist |
+| Non-secret environment config that changes frequently | Internal hostname without credentials, deploy feature flag | Policy-dependent, usually better read at runtime | Runtime environment/config injection |
+| Secrets or credentials | DB password, access token, private key | **No** | Secret manager or appropriate runtime environment/volume/identity |
 
-Ngay cả giá trị không phải secret cũng có thể là thông tin nội bộ không được công bố: hostname quản trị, endpoint staging, đường dẫn nội bộ hoặc mã khách hàng. **Tên biến có tiền tố `PUBLIC_` không tự chứng minh nó an toàn**. Giá trị cần được phân loại và được phê duyệt theo mục đích xuất bản.
+Even non-secret values can be internal data not meant for publication: admin hostnames, staging endpoints, internal paths, or customer IDs. **A variable name prefixed with `PUBLIC_` does not prove it is safe.** Values must be classified and approved for publication.
 
-Nếu build tạo artifact để triển khai ở staging rồi production, việc nhúng hostname/môi trường vào artifact có thể phá vỡ ý tưởng **build once, deploy many**. Khi có thể, hãy dùng cùng một artifact và cung cấp cấu hình cần thiết **lúc ứng dụng khởi động**.
+If a build produces an artifact deployed to staging and then production, baking hostnames/environments into the artifact breaks **build once, deploy many**. Whenever possible, build one artifact and supply environment configuration **when the application starts**.
 
-## 4. API Gradle để lấy biến môi trường: Provider thay vì đọc tùy tiện
+## 4. Gradle API for Environment Variables: `Provider` Instead of Ad-Hoc Reads
 
-Gradle có `ProviderFactory.environmentVariable(name)`. Trong Kotlin DSL:
+Gradle provides `ProviderFactory.environmentVariable(name)`. In Kotlin DSL:
 
 ```kotlin
 val publicLabel = providers.environmentVariable("PUBLIC_LABEL")
     .orElse("Gradle resources")
 ```
 
-`publicLabel` là `Provider<String>`, không phải giá trị String đã đọc ngay ở mọi trường hợp. Điều đó giúp Gradle quản lý giá trị đầu vào và tương tác tốt hơn với cấu hình lười.
+`publicLabel` is a `Provider<String>`, not an eagerly resolved `String` in all cases. This lets Gradle manage the input value and work cleanly with lazy configuration.
 
-Groovy DSL tương đương:
+Groovy DSL equivalent:
 
 ```groovy
 def publicLabel = providers.environmentVariable('PUBLIC_LABEL')
     .orElse('Gradle resources')
 ```
 
-### 4.1. Vì sao không dùng `System.getenv(...)` khắp build script?
+### 4.1. Why Not Call `System.getenv(...)` Everywhere in Build Scripts?
 
-Cú pháp Java vẫn có thể đọc biến môi trường:
+Java syntax can still read environment variables:
 
 ```kotlin
 val label = System.getenv("PUBLIC_LABEL") ?: "Gradle resources"
 ```
 
-Nhưng trong Gradle hiện đại, `providers.environmentVariable(...)` thường phù hợp hơn vì có thể được kết nối với inputs của task và giúp biểu diễn một nguồn giá trị được quản lý. Việc gọi `System.getenv` trực tiếp trong cấu hình không phải lúc nào cũng tự gây lỗi, nhưng **không tự tạo ra quan hệ input/output rõ ràng cho task**.
+In modern Gradle, however, `providers.environmentVariable(...)` is usually preferable because it wires cleanly into task inputs and represents a managed value source. Calling `System.getenv` directly during configuration does not always break immediately, yet **it does not automatically establish a clear task input/output relationship**.
 
-Một ví dụ thiếu an toàn về tính đúng đắn của build:
+An example unsafe for build correctness:
 
 ```kotlin
 tasks.named("processResources") {
@@ -122,61 +122,61 @@ tasks.named("processResources") {
 }
 ```
 
-Đoạn trên không lọc resource, in dữ liệu ra console và đọc giá trị ở một điểm khó kiểm soát. Nó chỉ dùng để minh họa **điều không nên làm**, không phải ví dụ cần thực thi. Nếu đổi biến môi trường, không có gì trong code đó biểu diễn resource template hoặc tính hợp lệ của output.
+This snippet neither filters resources, prints data to the console, nor reads the value in a controlled manner. It serves strictly to illustrate **what not to do**, not a runnable example. Changing the environment variable leaves nothing in that code modeling the resource template or output validity.
 
-### 4.2. `orElse` không phải thao tác che giấu secret
+### 4.2. `orElse` Does Not Mask Secrets
 
-`orElse("Gradle resources")` chỉ cung cấp giá trị dự phòng khi provider không có giá trị. Nó **không mã hóa**, **không redact log** và **không xác minh giá trị đầu vào đã an toàn**. Với credential quan trọng, việc dùng fallback mặc định yếu hoặc rỗng có thể gây hành vi nguy hiểm. Đừng đặt token giả “default-token” trong source rồi tưởng đó là chiến lược quản lý bí mật.
+`orElse("Gradle resources")` only supplies a fallback when the provider has no value. It **does not encrypt**, **does not redact logs**, and **does not validate input safety**. For sensitive credentials, a weak or empty fallback can cause dangerous behavior. Never place a fake `"default-token"` in source code and treat it as a secret-management strategy.
 
-### 4.3. Không cần đọc mọi biến môi trường
+### 4.3. Do Not Read All Environment Variables
 
-Chỉ đọc **tên biến đã được duyệt**:
+Read only **approved variable names**:
 
 ```kotlin
 providers.environmentVariable("PUBLIC_LABEL")
 ```
 
-Tránh lấy toàn bộ environment rồi đưa vào template:
+Avoid capturing the entire environment and passing it into templates:
 
 ```kotlin
-// NGUY HIỂM: ví dụ sai, không sử dụng.
+// DANGEROUS: bad example, do not use.
 val everyEnvironmentVariable = System.getenv()
 ```
 
-Mặc dù chương trình có thể lấy map này, việc đưa cả environment vào `expand` hoặc `filter` có nguy cơ làm lộ token CI, cloud credentials, PATH nội bộ hoặc các biến nhạy cảm khác.
+Although a program can read that map, passing the entire environment into `expand` or `filter` risks exposing CI tokens, cloud credentials, internal `PATH` details, or other sensitive variables.
 
-## 5. `expand` là gì và giới hạn vào file nào?
+## 5. What `expand` Does and Which Files to Restrict It To
 
-`ProcessResources` là một task dựa trên sao chép; nó hỗ trợ những cấu hình tương tự `CopySpec`. Phép `expand(mapOf(...))` cho phép một file văn bản nguồn có placeholder được thay theo mapping.
+`ProcessResources` is a copy-based task; it supports configurations like `CopySpec`. `expand(mapOf(...))` substitutes placeholders in a source text file according to a mapping.
 
-File mẫu:
+Template file:
 
 ```properties
 app.title=${label}
 ```
 
-Khi mapping là `label = "Gradle resources"`, kết quả:
+With mapping `label = "Gradle resources"`, result:
 
 ```properties
 app.title=Gradle resources
 ```
 
-Các điểm cần nhớ:
+Key points to remember:
 
-- `expand` hỗ trợ cú pháp Groovy template, không chỉ tìm-thay chuỗi thuần.
-- Chỉ áp dụng filter cho file văn bản cần render; không biến toàn bộ images, JAR, certificates, binary resources thành template.
-- `filesMatching("app.properties.template")` giới hạn hành động vào file phù hợp thay vì mọi resource.
-- File gốc có thể được đổi tên thành `app.properties` khi copy.
-- Nếu input chứa dấu xuống dòng, dấu `=`, backslash, dấu `$` hoặc biểu thức template phức tạp, output `.properties` có thể bị hỏng hoặc mang nội dung ngoài dự kiến.
-- **Không dùng template không đáng tin** như nơi thực thi các biểu thức tùy ý; chỉ cho phép template nằm trong source được review.
+- `expand` supports Groovy template syntax, not merely plain string find-and-replace.
+- Apply filters only to text files intended for rendering; never run templates over images, JARs, certificates, or binary resources.
+- `filesMatching("app.properties.template")` restricts the action to the matching file instead of every resource.
+- The original file can be renamed to `app.properties` during copying.
+- If input contains newlines, `=`, backslashes, `$`, or complex template expressions, `.properties` output can break or carry unintended content.
+- **Never treat untrusted templates** as places to execute arbitrary expressions; allow only reviewed templates in source.
 
-Với tên hiển thị đơn giản, ta có thể chấp nhận whitelist ký tự ASCII an toàn. Với dữ liệu tổng quát hơn (URL, Unicode, JSON, YAML), cần xử lý **escaping/serialization theo đúng định dạng đích**; `expand` không phải bộ mã hóa bảo mật tự động cho mọi loại file.
+For a simple display label, we can enforce a safe ASCII character allowlist. For general data (URLs, Unicode, JSON, YAML), apply **proper escaping/serialization for the target format**; `expand` is not an automatic security encoder for every file format.
 
-## 6. Ví dụ hoàn chỉnh: Java 17 + Gradle Kotlin DSL, chỉ lọc giá trị công khai
+## 6. Complete Example: Java 17 + Gradle Kotlin DSL, Filtering Only Public Values
 
-Dự án này chạy được mà không cần thư viện bên ngoài, chỉ cần JDK 17 và một phiên bản Gradle tương thích. Biến `PUBLIC_LABEL` có thể được cấp hoặc không; ví dụ **không đọc token/mật khẩu**.
+This project runs with no external libraries, requiring only JDK 17 and a compatible Gradle version. `PUBLIC_LABEL` may be set or unset; the example **never reads tokens/passwords**.
 
-### 6.1. Cây file
+### 6.1. File Tree
 
 ```text
 safe-resources-lab/
@@ -218,23 +218,23 @@ application {
     mainClass.set("demo.Main")
 }
 
-// Chỉ đọc một biến công khai đã được cho phép.
+// Read only a single approved public variable.
 val publicLabel = providers.environmentVariable("PUBLIC_LABEL")
     .orElse("Gradle resources")
     .map { raw ->
-        // Không đưa input tùy ý vào cú pháp .properties / Groovy template.
+        // Do not pass arbitrary input into .properties / Groovy template syntax.
         require(raw.matches(Regex("[A-Za-z0-9 ._-]{1,60}"))) {
             "PUBLIC_LABEL must be 1..60 safe ASCII characters"
         }
         raw
     }
 
-// ProcessResources là task sao chép resource của source set main.
+// ProcessResources is the task copying resources for the main source set.
 tasks.named<org.gradle.language.jvm.tasks.ProcessResources>("processResources") {
-    // Gradle theo dõi thay đổi giá trị công khai trong task inputs.
+    // Gradle tracks changes to the public value in task inputs.
     inputs.property("publicLabel", publicLabel)
 
-    // Chỉ biến đổi đúng một template, không quét tất cả resources.
+    // Transform only one specific template, do not scan all resources.
     filesMatching("app.properties.template") {
         name = "app.properties"
         expand(mapOf("label" to publicLabel.get()))
@@ -271,35 +271,35 @@ public final class Main {
 }
 ```
 
-### 6.2. Lệnh build và stdout mặc định
+### 6.2. Build Commands and Default Stdout
 
-Nếu project đã có Gradle Wrapper, dùng Wrapper. Nếu tạo thư mục mới chưa có Wrapper, cần một phiên bản Gradle tương thích đã cài để tạo Wrapper một lần:
+If the project already has a Gradle Wrapper, use the Wrapper. If creating a new directory without one, you need a compatible installed Gradle version to generate the Wrapper once:
 
 ```bash
 gradle wrapper
 ```
 
-Trên Linux/macOS:
+On Linux/macOS:
 
 ```bash
 ./gradlew --quiet run
 ```
 
-Trên Windows PowerShell:
+On Windows PowerShell:
 
 ```powershell
 .\gradlew.bat --quiet run
 ```
 
-Khi `PUBLIC_LABEL` không được thiết lập, stdout **do `Main.main` in ra**:
+When `PUBLIC_LABEL` is unset, stdout **printed by `Main.main`** is:
 
 ```text
 Gradle resources
 ```
 
-Đây là output của ứng dụng; Gradle có thể in thêm log trong môi trường cụ thể. `Properties.load(InputStream)` đọc file theo định dạng `.properties`. Vì ví dụ giới hạn label ở ASCII nên không gặp yêu cầu encoding Unicode phức tạp.
+This is application output; Gradle may print additional logs in specific environments. `Properties.load(InputStream)` reads files according to the `.properties` specification. Because the example restricts the label to ASCII, complex Unicode encoding requirements do not arise.
 
-### 6.3. Đổi giá trị công khai qua environment
+### 6.3. Changing the Public Value via Environment
 
 Linux/macOS:
 
@@ -321,64 +321,64 @@ Stdout:
 Staging Demo
 ```
 
-Không cần sửa `src/main/resources/app.properties.template`. Giá trị được dùng từ environment khi task `processResources` được thực thi.
+No edits to `src/main/resources/app.properties.template` are needed. The value is read from the environment when `processResources` runs.
 
-**Lưu ý:** nếu bạn chạy Gradle theo chế độ offline, task này vẫn có thể chạy khi Gradle và toolchain đã sẵn sàng vì ví dụ không cần thư viện remote. Nhưng việc dùng Gradle Wrapper chưa được tải hoặc JDK 17 toolchain chưa tồn tại vẫn có thể yêu cầu setup ngoài ví dụ.
+**Note:** if you run Gradle in offline mode, this task can still run once Gradle and the toolchain are ready because the example requires no remote libraries. However, an undownloaded Gradle Wrapper or missing JDK 17 toolchain may still require setup outside the example.
 
-### 6.4. Xem output đã xử lý
+### 6.4. Inspecting Processed Output
 
-Sau một lần build:
+After a build:
 
 ```bash
 ./gradlew --quiet processResources
 ```
 
-Kiểm tra:
+Inspect:
 
 ```bash
 cat build/resources/main/app.properties
 ```
 
-Hoặc PowerShell:
+Or PowerShell:
 
 ```powershell
 Get-Content build\resources\main\app.properties
 ```
 
-Giá trị mặc định:
+Default value:
 
 ```properties
 app.title=Gradle resources
 ```
 
-Khi environment `PUBLIC_LABEL="Staging Demo"` được cấp, output là:
+When `PUBLIC_LABEL="Staging Demo"` is supplied, output is:
 
 ```properties
 app.title=Staging Demo
 ```
 
-Đó là một **tài nguyên đã ghi vào ổ đĩa**. Dù chúng ta cố ý dùng giá trị không nhạy cảm, nó cho thấy vì sao không được thay `DB_PASSWORD` theo cách tương tự.
+That is a **resource written to disk**. Even though we intentionally used a non-sensitive value, it demonstrates why `DB_PASSWORD` must never be substituted the same way.
 
-### 6.5. Xem resource bên trong JAR
+### 6.5. Inspecting the Resource Inside the JAR
 
-Chạy:
+Run:
 
 ```bash
 ./gradlew --quiet jar
 jar tf build/libs/safe-resources-lab.jar
 ```
 
-Tìm đường dẫn:
+Look for path:
 
 ```text
 app.properties
 ```
 
-Với project/phiên bản `jar` thông thường, tên JAR mặc định dựa trên tên project và version nếu có; ở ví dụ không khai báo version nên đường dẫn trên là kỳ vọng mặc định. Nếu project đã được cấu hình archive naming khác, hãy dùng tên JAR thực tế trong `build/libs`.
+For standard `jar` project/version setups, the default JAR name derives from the project name and version if set; no version is declared in the example, so the path above is the default expectation. If a project configures custom archive naming, inspect the actual JAR name in `build/libs`.
 
-Điểm chính: `app.properties` không chỉ ở `build/resources/main`; nó đã đi vào artifact JAR. Người có JAR có thể giải nén và đọc tài nguyên, vì vậy **không bao giờ thay secret thật vào mẫu này**.
+Key point: `app.properties` does not merely sit in `build/resources/main`; it enters the JAR artifact. Anyone possessing the JAR can unpack and read the resource, so **never substitute real secrets into this template**.
 
-### 6.6. Kiểm tra whitelist hoạt động
+### 6.6. Testing the Allowlist
 
 Linux/macOS:
 
@@ -386,7 +386,7 @@ Linux/macOS:
 PUBLIC_LABEL='line1=line2' ./gradlew processResources
 ```
 
-Hoặc PowerShell:
+Or PowerShell:
 
 ```powershell
 $env:PUBLIC_LABEL = "line1=line2"
@@ -394,37 +394,37 @@ $env:PUBLIC_LABEL = "line1=line2"
 Remove-Item Env:PUBLIC_LABEL
 ```
 
-Giá trị có dấu `=`, không khớp whitelist nên build dự kiến thất bại với thông điệp:
+The value contains `=`, failing the allowlist, so the build is expected to fail with message:
 
 ```text
 PUBLIC_LABEL must be 1..60 safe ASCII characters
 ```
 
-Đây là hành vi **fail closed** cho dữ liệu công khai được phép đi vào `.properties`. Thông điệp không lặp lại giá trị đầu vào; nếu đây là một input nhạy cảm, việc in lại raw value trong exception sẽ gây rò rỉ log.
+This is **fail-closed** behavior for public data allowed into `.properties`. The message does not echo the input value; if an input were sensitive, printing raw values in exceptions would leak it into logs.
 
-### 6.7. Vì sao khai báo `inputs.property(...)`?
+### 6.7. Why Declare `inputs.property(...)`?
 
-Trong ví dụ:
+In the example:
 
 ```kotlin
 inputs.property("publicLabel", publicLabel)
 ```
 
-Task `processResources` phụ thuộc vào giá trị `PUBLIC_LABEL` đã qua kiểm tra. Khai báo input giúp Gradle tính trạng thái task từ dữ liệu cần thiết, để việc đổi giá trị công khai có thể khiến output được tạo lại đúng.
+`processResources` depends on the validated `PUBLIC_LABEL` value. Declaring the input lets Gradle compute task state from necessary data so changing the public value regenerates the resource output properly.
 
-Nếu chỉ lấy environment value trong một closure tác động tại runtime mà **không biểu diễn input**, build có thể mắc lỗi `UP-TO-DATE` không đúng hoặc dùng lại output cũ trong một cấu hình không được theo dõi đầy đủ.
+Reading an environment value only inside a runtime closure without **representing it as an input** can cause false `UP-TO-DATE` outcomes or reuse stale outputs in untracked configurations.
 
-Đừng làm vậy với **secret** rồi kết luận bảo mật đã được giải quyết. Việc đăng ký `inputs.property("dbPassword", secretProvider)` có thể khiến giá trị hoặc dấu vết liên quan đi vào các cơ chế fingerprint/caching/diagnostics tùy cấu hình. Với secret thật, ưu tiên **không nhúng vào task output** ngay từ đầu.
+Do not do that with a **secret** and conclude security is solved. Registering `inputs.property("dbPassword", secretProvider)` can push the value or traces into fingerprinting/caching/diagnostics depending on configuration. For real secrets, prefer **not embedding them into task outputs** in the first place.
 
-### 6.8. Giới hạn trách nhiệm của ví dụ
+### 6.8. Scope Limits of the Example
 
-Ví dụ này chủ đích chỉ giải quyết **một giá trị công khai có tập ký tự giới hạn**. Nó không phải engine dùng để render nội dung YAML/JSON, không phù hợp cho Unicode tùy ý, không xử lý escape cho bất kỳ URL phức tạp nào, và không được thiết kế để lưu secret.
+This example intentionally solves only **one public value with a restricted character set**. It is not a general YAML/JSON rendering engine, does not handle arbitrary Unicode, does not escape complex URLs, and is not designed to store secrets.
 
-Nếu dự án cần dữ liệu có dấu xuống dòng, dấu `:`, `=`, dấu ngoặc kép, backslash hoặc Unicode, hãy dùng serialization phù hợp với định dạng file. Đừng chỉ mở rộng regex một cách tùy tiện rồi tin `expand` luôn bảo toàn semantics.
+If a project needs newlines, `:`, `=`, quotes, backslashes, or Unicode, use proper serialization for the target file format. Never loosen a regex indiscriminately and assume `expand` always preserves semantics.
 
-## 7. Groovy DSL tương đương cho project Java
+## 7. Groovy DSL Equivalent for Java Projects
 
-Cùng mô hình trên có thể viết bằng `build.gradle` (Groovy DSL):
+The exact same model can be written in `build.gradle` (Groovy DSL):
 
 ```groovy
 plugins {
@@ -462,25 +462,25 @@ tasks.named('processResources', ProcessResources) {
 }
 ```
 
-Đây là **phương án thay thế** cho `build.gradle.kts`, không phải file cần chạy đồng thời. Các file `settings.gradle`, Java và resource template có thể chuyển tương ứng theo tên DSL; ví dụ Java và `app.properties.template` không thay đổi.
+This is an **alternative** to `build.gradle.kts`, not a file to run alongside it. `settings.gradle`, Java, and resource templates follow the corresponding DSL filenames; Java code and `app.properties.template` remain unchanged.
 
-Lưu ý Groovy regular expression `==~` yêu cầu chuỗi khớp toàn bộ pattern, tương đương ý định của Kotlin `Regex.matches`. Cách đọc Provider và khai báo input giống nhau về mặt mô hình; cú pháp thuộc hai ngôn ngữ DSL khác nhau.
+Note that Groovy's `==~` regex operator matches the full string, equivalent in intent to Kotlin's `Regex.matches`. Provider reads and input declarations share the same model; only DSL syntax differs.
 
-## 8. `processResources`, `Copy`, `Sync` và những nơi có thể làm rò rỉ
+## 8. `processResources`, `Copy`, `Sync`, and Potential Leak Paths
 
-Resource filtering không nhất thiết chỉ xuất hiện ở `processResources`. Gradle có `Copy`, `Sync`, các source set khác và những plugin đóng gói artifact. Ví dụ thao tác sai có thể xảy ra trong:
+Resource filtering does not occur solely in `processResources`. Gradle has `Copy`, `Sync`, other source sets, and artifact-packaging plugins. Unsafe operations can occur in:
 
-- `processResources` của Java/Kotlin JVM project.
-- Task `Copy` tạo thư mục phân phối.
-- Task `Sync` tạo tập tin cấu hình deploy.
-- Task `Jar`, `Zip`, `Tar` hoặc Docker build lấy output đã được render.
-- Plugin packaging bổ sung resource của source set test hoặc environment-specific.
-- Task custom generate-config tạo file rồi được đưa vào `src/main/resources` hoặc `build/resources`.
+- `processResources` of Java/Kotlin JVM projects.
+- `Copy` tasks assembling distribution directories.
+- `Sync` tasks producing deployment config sets.
+- `Jar`, `Zip`, `Tar`, or Docker builds consuming rendered outputs.
+- Packaging plugins adding test or environment-specific resources.
+- Custom config-generation tasks writing files into `src/main/resources` or `build/resources`.
 
-Ví dụ **mảnh cấu hình sai về bảo mật**:
+Example of a **security-broken configuration snippet**:
 
 ```kotlin
-// KHÔNG LÀM: minh họa anti-pattern.
+// DO NOT DO THIS: antipattern illustration.
 tasks.named<org.gradle.language.jvm.tasks.ProcessResources>("processResources") {
     filesMatching("application.properties") {
         expand(
@@ -494,41 +494,41 @@ tasks.named<org.gradle.language.jvm.tasks.ProcessResources>("processResources") 
 }
 ```
 
-Ngoài rủi ro config-cache vì cách tham chiếu tới project APIs ở execution-time, vấn đề lớn nhất là **mật khẩu sẽ xuất hiện trong file output được process**. Nếu file này đi vào JAR hoặc artifact CI, mật khẩu có thể bị trích xuất. Không “vá” bằng cách chỉ tránh in log; giá trị vẫn ở trong artifact.
+Beyond config-cache risks from referencing project APIs improperly at execution time, the biggest problem is that **the password ends up in the processed output file**. If that file enters a JAR or CI artifact, the password can be extracted. You cannot "patch" it simply by suppressing console logs; the value remains inside the artifact.
 
-**Đúng hơn:** resource được đóng gói chỉ chứa những thiết lập công khai/không nhạy cảm; secret được cung cấp ở runtime qua một cơ chế phù hợp.
+**Better:** packaged resources hold only public/non-sensitive settings; secrets are supplied at runtime via an appropriate mechanism.
 
-## 9. Secret nên được đưa vào ứng dụng ở runtime thế nào?
+## 9. How Should Secrets Be Provided at Runtime?
 
-Thay vì thay secret vào resource khi build:
+Instead of substituting secrets into resources at build time:
 
 ```text
-CI build (không có production secret)
+CI build (no production secrets)
    |
    +--> compile/test/package
    |
    v
-artifact JAR dùng chung
+shared JAR artifact
    |
-   +--> triển khai staging: inject secret staging ở runtime
+   +--> staging deploy: inject staging secret at runtime
    |
-   +--> triển khai production: inject secret production ở runtime
+   +--> production deploy: inject production secret at runtime
    |
    v
-ứng dụng đọc secret cần thiết khi chạy
+application reads needed secret at runtime
 ```
 
-Lợi ích:
+Benefits:
 
-- Không cần build lại chỉ để đổi credential.
-- Artifact không chứa credential theo thiết kế.
-- Có thể dùng một artifact đã kiểm thử cho nhiều môi trường.
-- Secret manager hoặc nền tảng deploy quản lý luân chuyển/quyền truy cập.
-- Cần ít quyền hơn trên runner thực hiện compilation/package.
+- No rebuild needed merely to rotate credentials.
+- Artifacts are credential-free by design.
+- A single tested artifact can be promoted across environments.
+- Secret managers or deployment platforms manage rotation/access control.
+- Fewer privileges required on runners performing compilation/packaging.
 
-### 9.1. Ví dụ Java 17 đọc credential lúc chạy mà không in giá trị
+### 9.1. Java 17 Example Reading a Credential at Runtime Without Printing Its Value
 
-Đây là **một chương trình riêng** minh họa runtime input, không dùng file `app.properties`:
+This is a **separate standalone program** illustrating runtime input without using `app.properties`:
 
 **File `RuntimeCredentialCheck.java`:**
 
@@ -545,26 +545,26 @@ public final class RuntimeCredentialCheck {
             return;
         }
 
-        // Không ghi token vào stdout, file, metrics hoặc exception message.
+        // Never write the token to stdout, files, metrics, or exception messages.
         System.out.println("Runtime credential available");
     }
 }
 ```
 
-Biên dịch:
+Compile:
 
 ```bash
 javac RuntimeCredentialCheck.java
 java RuntimeCredentialCheck
 ```
 
-Khi không có biến `APP_API_TOKEN`, stdout chính xác:
+Without `APP_API_TOKEN`, exact stdout:
 
 ```text
 Runtime credential unavailable
 ```
 
-Nếu thử bằng **giá trị giả, không có quyền truy cập thật**:
+If tested with a **dummy value carrying no real privileges**:
 
 ```bash
 APP_API_TOKEN=demo-only java RuntimeCredentialCheck
@@ -576,71 +576,71 @@ Stdout:
 Runtime credential available
 ```
 
-Ví dụ chỉ xác nhận sự hiện diện của giá trị, **không thực hiện xác thực API thật** và không bảo đảm mọi secret đều an toàn chỉ vì đã đọc ở runtime. Environment variables vẫn có thể bị lộ qua cấu hình container, quyền xem process, child process, crash dumps, telemetry hoặc người có quyền quản trị máy. Với hệ thống quan trọng, dùng secret manager, workload identity hoặc volume/FD được quản lý theo nền tảng thay vì xem environment là kênh bất khả xâm phạm.
+This example checks only presence of a value, **performs no real API authentication**, and does not guarantee every secret is safe merely because it is read at runtime. Environment variables can still leak via container configs, process inspection permissions, child processes, crash dumps, telemetry, or machine administrators. For critical systems, use a secret manager, workload identity, or platform-managed volumes/file descriptors instead of treating environment variables as impenetrable.
 
-### 9.2. Không biến runtime secret thành task input cho packaging
+### 9.2. Do Not Turn Runtime Secrets into Packaging Task Inputs
 
-Đừng dùng:
+Avoid:
 
 ```kotlin
-// KHÔNG LÀM:
+// DO NOT DO THIS:
 val token = providers.environmentVariable("APP_API_TOKEN")
 tasks.named<org.gradle.language.jvm.tasks.ProcessResources>("processResources") {
     inputs.property("apiToken", token)
 }
 ```
 
-Chỉ khai báo input mà chưa dùng nó không tạo ra lợi ích chức năng; nhưng việc đưa secret vào phạm vi Gradle task model/fingerprints khiến thiết kế khó kiểm soát hơn. Nếu resource không cần token, **đừng đọc token trong build logic**.
+Declaring an unused input provides no functional value, while pulling a secret into Gradle's task model/fingerprints makes the design harder to audit. If a resource does not need the token, **do not read the token in build logic**.
 
-Nếu một công việc build thực sự cần secret (ví dụ publish đến repository nội bộ), hãy dùng API credentials/secret injection tương ứng, phân quyền CI và tránh in hoặc ghi vào output. Đây là ngoại lệ có kiểm soát khác với **tạo resource cho ứng dụng**.
+If a build task genuinely needs a credential (such as publishing to a private repository), use the corresponding repository credentials API, CI permissions, and avoid printing or writing outputs. That is a controlled exception distinct from **generating application resources**.
 
-## 10. Những đường rò rỉ phổ biến
+## 10. Common Leak Paths
 
-Không phải chỉ có `println(password)` mới làm lộ bí mật. Hãy kiểm tra **toàn bộ vòng đời dữ liệu**:
+`println(password)` is far from the only way secrets leak. Audit **the entire data lifecycle**:
 
-| Đường rò rỉ | Ví dụ | Cách phòng |
+| Leak vector | Example | Prevention |
 | --- | --- | --- |
-| Resource output | `build/resources/main/application.properties` chứa token | Không đưa secret vào `expand`/`filter` |
-| JAR/ZIP/distribution | File resource được đóng gói vào artifact | Chỉ đóng gói dữ liệu được phép công khai |
-| Log build | `println(System.getenv("DB_PASSWORD"))` | Không in raw value, kể cả khi debug |
-| Exception | `error("Bad token: " + token)` | Thông báo lỗi không chứa secret |
-| Task inputs/diagnostics | Secret trở thành task input của packaging | Tránh tạo secret-dependent artifact |
-| Build cache | Output đã chứa secret được lưu/tái sử dụng | Thiết kế output không chứa secret; xem policy cache |
-| Configuration cache | Build logic giữ thông tin nhạy cảm trong state | Không đọc/giữ secret trong configuration nếu không cần |
-| Build scan / tracing | Tự động hoặc tùy biến thu thập environment/args | Kiểm tra data collection/redaction policy |
-| CI artifacts | Upload cả `build/` hoặc logs chứa file cấu hình | Allowlist paths; scan và giới hạn quyền tải |
-| Command line | `-Ppassword=...`, `-Dtoken=...` trong process args | Tránh đặt raw secret trên command line |
-| Source control | Commit `application-prod.properties` chứa credential | Không commit secret; dùng CI secret store |
-| Docker image | `COPY build/ ...` hoặc `ARG SECRET` ghi vào layer | Không nhúng secret vào image layers |
-| Test output | Integration tests log toàn bộ config | Test dùng giá trị giả; không in secret |
-| IDE sync | Plugin/init script/console lộ config | Review plugin và nơi lưu credential |
-| Lưu tạm trên disk | File config có secret trong workspace runner | Tránh tạo hoặc giới hạn thời gian/quyền tồn tại |
+| Resource output | `build/resources/main/application.properties` contains a token | Never pass secrets to `expand`/`filter` |
+| JAR/ZIP/distribution | Resource file packaged into an artifact | Package only data approved to be public |
+| Build logs | `println(System.getenv("DB_PASSWORD"))` | Never print raw values, even when debugging |
+| Exceptions | `error("Bad token: " + token)` | Keep secrets out of error messages |
+| Task inputs/diagnostics | Secret becomes a packaging task input | Avoid secret-dependent artifacts |
+| Build cache | Output containing a secret is stored/reused | Keep outputs secret-free; review cache policy |
+| Configuration cache | Build logic retains sensitive info in state | Do not read/hold secrets in configuration unnecessarily |
+| Build scan / tracing | Automatic or custom capture of env/args | Verify data collection/redaction policies |
+| CI artifacts | Uploading all of `build/` or logs with config files | Allowlist paths; scan and restrict download access |
+| Command line | `-Ppassword=...`, `-Dtoken=...` in process args | Avoid raw secrets on command lines |
+| Version control | Committing `application-prod.properties` with credentials | Never commit secrets; use CI secret stores |
+| Docker image | `COPY build/ ...` or `ARG SECRET` baked into layers | Never bake secrets into image layers |
+| Test output | Integration tests log full config | Use dummy values in tests; never print secrets |
+| IDE sync | Plugins/init scripts/console expose config | Review plugins and credential storage |
+| Temp disk files | Config file with secret left in runner workspace | Avoid creating or tightly scope lifetime/permissions |
 
-**Một cấu hình nguồn “không in secret” vẫn có thể làm lộ secret nếu sản phẩm build chứa secret.** Bảo mật phải bắt đầu ở việc chọn nơi đọc/ghi dữ liệu, không chỉ ở giao diện log.
+**A build script that "never prints secrets" can still leak secrets if build products contain them.** Security starts with deciding where data is read and written, not just scrubbing log formatting.
 
-## 11. Build cache và trạng thái UP-TO-DATE: tại sao secret-dependent outputs nguy hiểm?
+## 11. Build Cache and UP-TO-DATE: Why Secret-Dependent Outputs Are Dangerous
 
-Gradle dùng các inputs, outputs và metadata của task để quyết định có cần thực hiện task lại và có thể tái sử dụng output từ build cache hay không. Nếu một giá trị môi trường được **chèn vào output**, về nguyên tắc nó ảnh hưởng tới bytes của output.
+Gradle uses task inputs, outputs, and metadata to decide whether to re-run tasks and whether outputs can be reused from the build cache. If an environment value is **injected into output**, by principle it affects output bytes.
 
-Với giá trị **công khai** `PUBLIC_LABEL` trong ví dụ:
+For the **public** value `PUBLIC_LABEL` in our example:
 
 ```kotlin
 inputs.property("publicLabel", publicLabel)
 ```
 
-điều này là hợp lý: đổi label giúp Gradle theo dõi thay đổi và tạo lại resource. Tuy nhiên, hãy phân biệt:
+this makes sense: changing the label lets Gradle track the change and regenerate the resource. However, distinguish:
 
-- **`UP-TO-DATE`:** input/output task khớp trạng thái địa phương, không nhất thiết chạy lại action.
-- **`FROM-CACHE`:** output có thể được khôi phục từ build cache khi task đủ điều kiện và cache hit.
-- **`NO-SOURCE`/`SKIPPED`:** task không thực hiện theo điều kiện khác, không đồng nghĩa resource đã được tạo đúng.
-- **`--rerun-tasks`:** yêu cầu chạy lại tasks, **không làm secret trong output biến mất**.
-- **`clean`:** xóa output project thông thường, **không xóa mọi bản artifact đã upload hoặc cache từ xa**.
+- **`UP-TO-DATE`:** task inputs/outputs match local state, skipping re-execution.
+- **`FROM-CACHE`:** outputs are restored from the build cache when eligible and a cache hit occurs.
+- **`NO-SOURCE`/`SKIPPED`:** task skipped for another reason; does not guarantee the resource was generated properly.
+- **`--rerun-tasks`:** forces tasks to re-run; **does not erase secrets already written into outputs**.
+- **`clean`:** removes local project build outputs; **does not delete previously uploaded artifacts or remote cache entries**.
 
-Nếu secret được chèn vào file rồi output được cache hoặc upload, việc xóa file ở workspace không thể thu hồi mọi bản sao. Tắt build cache cho một task cụ thể có thể giảm một đường lan truyền **nhưng không giải quyết việc secret vẫn nằm trong output/JAR**. Biện pháp đúng là **không tạo artifact chứa secret**.
+If a secret enters an output file and that output gets cached or uploaded, deleting the workspace file cannot recall every copy. Disabling the build cache for a specific task may reduce one propagation path **without solving the fact that the secret is still in the output/JAR**. The real fix is **never producing artifacts containing secrets**.
 
-### 11.1. Không dựa vào cấu hình cache như một hàng rào bảo mật duy nhất
+### 11.1. Do Not Rely on Cache Configuration as Your Sole Security Barrier
 
-Một cấu hình kiểu:
+Configuration like:
 
 ```kotlin
 tasks.named("processResources") {
@@ -648,50 +648,50 @@ tasks.named("processResources") {
 }
 ```
 
-có thể ảnh hưởng tính được cache của task, nhưng **không** khiến resource có secret tự an toàn. Output vẫn có thể được task `jar` tiêu thụ và công bố; CI vẫn có thể lưu cả `build/`. Vì vậy đừng xem `cacheIf { false }` là cách thay thế cho secret management.
+affects task cacheability, yet **does not** make a secret-bearing resource safe. Output can still be consumed by `jar` and published; CI can still archive `build/`. Never treat `cacheIf { false }` as a substitute for secret management.
 
-### 11.2. Nếu môi trường khác nhau nhưng dùng chung remote cache?
+### 11.2. What If Different Environments Share a Remote Cache?
 
-Khi một task thực sự tạo ra output khác nhau theo biến **công khai**, cần đảm bảo mọi input ảnh hưởng output được Gradle theo dõi. Nếu một đầu vào không được khai báo đúng, task có thể tái sử dụng output sai môi trường.
+When a task legitimately produces different outputs based on **public** variables, ensure every output-affecting input is tracked by Gradle. Omitting an input can cause a task to reuse outputs meant for another environment.
 
-Nhưng với secret, “đăng ký secret làm input để cache đúng” vẫn là thiết kế rủi ro. Với artifact được triển khai qua nhiều môi trường, hãy loại secret khỏi bước build thay vì tìm cách cache đúng một file chứa secret.
+For secrets, however, "registering the secret as an input so caching keys stay accurate" remains a risky design. For artifacts deployed across multiple environments, remove secrets from the build step instead of trying to cache a secret-bearing file cleanly.
 
-## 12. Configuration cache và Provider: hiệu năng không đồng nghĩa bảo mật
+## 12. Configuration Cache and `Provider`: Performance Does Not Mean Security
 
-Configuration cache có thể giúp Gradle không phải cấu hình lại toàn bộ build khi cấu hình tương thích. API `providers.environmentVariable` hữu ích trong mô hình Provider và được thiết kế để làm việc với Gradle configuration tracking.
+The Configuration Cache helps Gradle avoid reconfiguring the entire build when build logic is compatible. `providers.environmentVariable` fits well in the Provider model and is designed to work with Gradle configuration tracking.
 
-Tuy nhiên:
+Nevertheless:
 
-1. **Hỗ trợ configuration cache không có nghĩa dữ liệu tự được mã hóa.**
-2. Nếu bạn materialize secret ở configuration phase, giá trị có thể đi vào trạng thái/logic mà plugin hoặc công cụ khác quan sát.
-3. Đưa secret vào closure/task action hoặc project model có thể tạo cả rủi ro bảo mật lẫn vấn đề tương thích configuration cache.
-4. Đọc environment quá rộng làm khó xác định đâu là input thực sự cần thiết.
-5. Một plugin bên ngoài vẫn có thể logging/capture dữ liệu; phải xem nguồn plugin và policy dữ liệu được thu thập.
+1. **Configuration cache compatibility does not encrypt data automatically.**
+2. If you materialize a secret during configuration phase, the value can enter state/logic observed by plugins or tools.
+3. Passing secrets into closures/task actions or the project model creates both security risks and configuration-cache compatibility issues.
+4. Reading the environment too broadly makes it hard to identify which inputs are truly needed.
+5. External plugins can still log/capture data; check plugin provenance and data-collection policies.
 
-**Nguyên tắc:** dùng Provider cho **những input build hợp lệ và tối thiểu**; không dùng sự tồn tại của Provider như lý do để đưa thông tin nhạy cảm vào Gradle.
+**Principle:** use `Provider` for **valid, minimal build inputs**; never treat the existence of `Provider` as an excuse to feed sensitive information into Gradle.
 
-Trong ví dụ `PUBLIC_LABEL`, task khai báo Provider làm input và chỉ đọc giá trị công khai trong hành động lọc file. Việc sử dụng giá trị trong execution-time action phải tránh tham chiếu tùy tiện tới `Project` object hoặc API bị hạn chế bởi configuration cache.
+In the `PUBLIC_LABEL` example, the task declares the `Provider` as an input and reads the public value only during file filtering. Execution-time actions should avoid arbitrary references to the `Project` object or APIs restricted by the configuration cache.
 
-## 13. Build once, deploy many so với lọc từng môi trường
+## 13. Build Once, Deploy Many vs. Per-Environment Filtering
 
-Có hai chiến lược:
+Two strategies exist:
 
-| Chiến lược | Cách hoạt động | Ưu điểm | Rủi ro/cân nhắc |
+| Strategy | How it works | Pros | Risks / considerations |
 | --- | --- | --- | --- |
-| Build-time public filtering | Gradle tạo resource khác nhau theo environment | Tiện cho nhãn giao diện, tài liệu, thông tin tĩnh | Phải build lại cho từng môi trường, dễ lẫn artifact |
-| Runtime config injection | Build tạo một artifact chung; môi trường cấp config khi chạy | Dễ kiểm thử/tái lập và tách credential | Cần cơ chế runtime config/secret manager |
+| Build-time public filtering | Gradle produces different resources per environment | Convenient for UI labels, docs, static metadata | Requires rebuilding per environment; easy to mix up artifacts |
+| Runtime config injection | Build creates one shared artifact; environment supplies config at startup | Easy testing/reproducibility and credential isolation | Requires runtime config / secret manager mechanism |
 
-Ví dụ nên dùng build-time filtering: ghi `app.title=Staging Demo` vào một artifact phục vụ thử nghiệm, với điều kiện nhãn này thực sự công khai và artifact được nhận diện rõ.
+Good fit for build-time filtering: writing `app.title=Staging Demo` into a test-purpose artifact, provided the label is truly public and the artifact is clearly identified.
 
-Ví dụ nên dùng runtime injection: DB password production, API token, tenant-specific keys, endpoint có credential hoặc certificate private key. Không nên tạo `application-prod.properties` chứa secret rồi đóng gói trong release JAR.
+Good fit for runtime injection: production DB passwords, API tokens, tenant-specific keys, credentialed endpoints, or certificate private keys. Never generate `application-prod.properties` containing secrets and package it into a release JAR.
 
-Một số hệ thống cần **runtime configuration file** ngoài JAR, ví dụ được mount dưới `/etc/app/config.properties` hoặc thư mục cấu hình của container. File đó phải được cấp đúng quyền, không được commit và không được upload nhầm vào artifact. Việc chuyển secret ra file runtime cần quản lý filesystem permissions và vòng đời secret, không mặc định an toàn hơn environment trong mọi mô hình đe dọa.
+Some systems require an **external runtime configuration file** outside the JAR, e.g., mounted at `/etc/app/config.properties` or a container config folder. That file must carry tight permissions, never be committed, and never be accidentally uploaded as a build artifact. Moving secrets into runtime files still requires filesystem permission management and secret lifecycle controls; it is not automatically safer than environment variables under every threat model.
 
-## 14. Kiểm tra artifact trước khi phát hành
+## 14. Inspecting Artifacts Before Release
 
-Đối với project ví dụ mục 6, một số phép kiểm tra:
+For the Section 6 example project, useful checks include:
 
-### 14.1. Xem source/template và output
+### 14.1. Inspecting Source/Template and Output
 
 ```bash
 ./gradlew --quiet clean processResources
@@ -699,7 +699,7 @@ cat src/main/resources/app.properties.template
 cat build/resources/main/app.properties
 ```
 
-Ở PowerShell:
+In PowerShell:
 
 ```powershell
 .\gradlew.bat --quiet clean processResources
@@ -707,22 +707,22 @@ Get-Content src\main\resources\app.properties.template
 Get-Content build\resources\main\app.properties
 ```
 
-Hai file này chỉ được phép chứa giá trị công khai. Trong dự án thực, nên có bước review/scan tự động cho output, không chỉ kiểm tra bằng mắt.
+Both files may contain only public values. In real projects, automate output scanning/review rather than relying solely on visual inspection.
 
-### 14.2. Xem danh sách file trong JAR
+### 14.2. Listing Files Inside the JAR
 
 ```bash
 ./gradlew --quiet jar
 jar tf build/libs/safe-resources-lab.jar
 ```
 
-Kiểm tra có file `app.properties` đúng dự kiến, không có `.env`, `credentials.json`, `private.key`, secret directories hoặc file phát sinh ngoài ý muốn.
+Verify `app.properties` is present as expected, with no `.env`, `credentials.json`, `private.key`, secret directories, or unexpected files.
 
-**Chỉ xem danh sách file là chưa đủ** để xác minh nội dung không chứa secret: một file tên `app.properties` vẫn có thể chứa mật khẩu. Cần scan nội dung resources đã render và các artifact theo chính sách bảo mật, bảo đảm không đưa raw secrets vào logs của scanner.
+**Listing filenames alone is not enough** to prove contents are secret-free: a file named `app.properties` can still hold a password. Scan rendered resource contents and artifacts per security policy, making sure the scanner never prints raw secrets to logs.
 
-### 14.3. Những file không nên đưa vào `src/main/resources`
+### 14.3. Files That Should Never Enter `src/main/resources`
 
-Ví dụ:
+Examples:
 
 ```text
 src/main/resources/.env
@@ -732,11 +732,11 @@ src/main/resources/private.key
 src/main/resources/service-account-key.json
 ```
 
-Đừng lưu file bí mật ở resource tree rồi chỉ mong `processResources` tự biết bỏ qua. Java plugin thường copy resources có trong source directory. Có thể bổ sung `exclude` như một lớp phòng vệ, nhưng cách đúng hơn là **không đưa secret vào source tree** và dùng allowlist các file đóng gói khi cần.
+Do not store secret files in the resource tree hoping `processResources` will skip them. The Java plugin copies resources present in the source directory by default. You can add `exclude` as defense-in-depth, yet the right fix is **never putting secrets in the source tree** and using an allowlist for packaged files when needed.
 
-### 14.4. Phòng vệ bổ sung bằng exclude
+### 14.4. Extra Defense with `exclude`
 
-Mảnh Kotlin DSL minh họa:
+Illustrative Kotlin DSL snippet:
 
 ```kotlin
 tasks.named<org.gradle.language.jvm.tasks.ProcessResources>("processResources") {
@@ -744,44 +744,44 @@ tasks.named<org.gradle.language.jvm.tasks.ProcessResources>("processResources") 
 }
 ```
 
-Điều này giảm nguy cơ copy những file có đường dẫn phù hợp pattern. Nó **không phát hiện secret đặt trong file có tên vô hại** và không bảo vệ các task khác nếu chúng trực tiếp copy source. Không coi exclude là đủ thay cho source hygiene, security review và artifact scanning.
+This reduces the risk of copying files matching those patterns. It **does not detect secrets inside innocuously named files** and does not protect other tasks that copy sources directly. Never rely on `exclude` alone instead of source hygiene, security reviews, and artifact scanning.
 
-## 15. Định dạng file và escaping: những bẫy thực tế
+## 15. File Formats and Escaping: Real-World Traps
 
-### 15.1. `.properties` không giống JSON hoặc YAML
+### 15.1. `.properties` Is Not JSON or YAML
 
-Trong Java `.properties`, dấu `=`, dấu `:`, backslash, dấu xuống dòng và Unicode có thể có quy tắc parsing riêng. `Properties.load(InputStream)` theo hành vi định dạng truyền thống; không nên đơn thuần nối chuỗi tùy ý vào file.
+In Java `.properties`, `=`, `:`, backslashes, newlines, and Unicode have specific parsing rules. `Properties.load(InputStream)` follows traditional format behavior; never blindly concatenate arbitrary strings into the file.
 
-Với ví dụ chỉ có nhãn ASCII, whitelist đủ cho mục tiêu bài học. Nếu cần hỗ trợ Unicode tiếng Việt, hãy chọn mã hóa/escape đúng và kiểm tra cả bước **write** lẫn bước Java **read**, thay vì chỉ tăng regex cho phép mọi ký tự.
+In the example with an ASCII label, the allowlist suffices for the lesson's goal. If Vietnamese Unicode or arbitrary characters are needed, pick proper encoding/escaping and test both the **write** step and the Java **read** step rather than simply widening a regex to permit everything.
 
-### 15.2. Placeholder dùng cú pháp template
+### 15.2. Placeholders Use Template Syntax
 
-Trong resource mẫu:
+In the resource template:
 
 ```properties
 app.title=${label}
 ```
 
-`expand` có thể hiểu placeholder từ Groovy template engine. Nếu file gốc có nội dung dùng dấu `$` cho một công cụ khác, có thể xảy ra va chạm template. Nên chỉ lọc đúng file cần thiết và dùng tên placeholder rõ ràng.
+`expand` interprets placeholders via the Groovy template engine. If source files already use `$` for another tool, template collisions can happen. Filter only target files and choose clear placeholder names.
 
-Một số file resource như JSON, CSS, shell script hoặc YAML có ký hiệu đặc biệt. Đừng chạy `expand` trên tất cả file theo `**/*`; việc này vừa có thể phá cú pháp vừa tăng bề mặt rò rỉ.
+Resource files like JSON, CSS, shell scripts, or YAML contain special characters. Never run `expand` across all files with `**/*`; doing so can corrupt syntax and widen leak surface.
 
-### 15.3. Không tin biến môi trường là dữ liệu sạch
+### 15.3. Never Trust Environment Variables as Clean Data
 
-Ngay cả biến công khai có thể được cấp từ CI job, terminal hoặc hệ thống orchestration. Nên:
+Even public variables can come from CI jobs, terminals, or orchestration systems. You should:
 
-- Giới hạn danh sách biến được đọc.
-- Kiểm tra giá trị theo định dạng đích.
-- Giới hạn độ dài.
-- Không đưa raw value vào lỗi hoặc log khi có thể nhạy cảm.
-- Chọn fallback rõ ràng khi giá trị vắng.
-- Không tự động render các environment variables chưa được review.
+- Restrict the list of variables read.
+- Validate values against the target format.
+- Limit length.
+- Never include raw values in errors or logs if potentially sensitive.
+- Pick explicit fallbacks when missing.
+- Never auto-render unreviewed environment variables.
 
-Một chuỗi dài chứa newline có thể biến một dòng `app.title=...` thành nhiều keys mới trong `.properties`. Whitelist nhỏ ở ví dụ chính tránh cả một loại lỗi ngẫu nhiên lẫn khả năng chèn thêm cấu hình ngoài dự kiến.
+A multi-line string containing a newline can turn a single `app.title=...` line into multiple new keys inside `.properties`. The small allowlist in the main example prevents both accidental breakage and unintended property injection.
 
-## 16. CI/CD: tách quyền build và quyền deploy
+## 16. CI/CD: Separating Build Permissions from Deploy Permissions
 
-Một pipeline tốt thường có:
+A sound pipeline typically looks like:
 
 ```text
 Checkout
@@ -800,90 +800,90 @@ Publish immutable artifact
   +--> Production deploy (inject runtime config + production secret)
 ```
 
-Gợi ý kiểm soát:
+Recommended controls:
 
-1. **Build runner** không được cấp production secrets trừ khi thật sự cần và đã có cơ chế cách ly.
-2. **Deploy job** có quyền truy cập secret theo môi trường, phân quyền tối thiểu.
-3. Artifact được tạo một lần nên có digest/checksum để xác nhận staging và production dùng cùng bytes.
-4. Logs và build scans phải theo policy redaction; không thêm `println(env)` để debug.
-5. Artifact retention và quyền tải phải được kiểm soát; resource nhạy cảm bị đưa vào artifact có thể tồn tại lâu trong storage.
-6. Secret rotation không nên bắt buộc build lại JAR nếu secret được cấp ở runtime.
-7. Những file generated trong workspace CI phải được xử lý theo chính sách cleanup, nhưng cleanup **không thu hồi bản đã upload**.
-8. Pipeline scanning nên báo fail khi phát hiện secret, đồng thời tránh in nguyên secret ra console khi tạo báo cáo.
+1. **Build runners** must not receive production secrets unless truly required and strictly isolated.
+2. **Deploy jobs** access only environment-specific secrets with least privilege.
+3. Single-build artifacts should have digests/checksums verifying staging and production run identical bytes.
+4. Logs and build scans must obey redaction policies; never add `println(env)` for debugging.
+5. Artifact retention and download permissions must be controlled; sensitive resources inside an artifact can persist long in storage.
+6. Secret rotation should not force rebuilding the JAR when secrets are supplied at runtime.
+7. Generated files in CI workspaces must follow cleanup policies, though cleanup **cannot recall already-uploaded artifacts**.
+8. Pipeline scanners should fail builds upon detecting secrets while avoiding printing raw secrets to console reports.
 
-Nếu build cần credential để **tải dependency từ repository riêng**, đó là một use case khác: credential phục vụ network access của Gradle, không phải cấu hình runtime của ứng dụng. Phải giữ credential trong phạm vi repository authentication, không đưa nó vào `expand` của app resources.
+If a build needs credentials to **download dependencies from a private repository**, that is a separate use case: credentials are for Gradle network access, not application runtime config. Keep credentials scoped to repository authentication, never passing them into `expand` on app resources.
 
-## 17. Secret trong Gradle properties và environment: chọn đúng mục đích
+## 17. Secrets in Gradle Properties and Environment: Picking the Right Purpose
 
-Gradle có nhiều nguồn cấu hình:
+Gradle has multiple configuration sources:
 
 - Environment variables (`providers.environmentVariable`).
 - Gradle properties (`providers.gradleProperty`).
 - System properties (`providers.systemProperty`).
-- Cấu hình riêng của CI/IDE, init script, credential helper và secret manager.
+- CI/IDE-specific settings, init scripts, credential helpers, and secret managers.
 
-**Không có nguồn nào tự biến giá trị thành “an toàn để nhúng vào JAR”.** Khác biệt chủ yếu là cách cung cấp và phạm vi truy cập.
+**No source automatically makes a value "safe to embed into a JAR".** Differences lie primarily in delivery mechanism and access scope.
 
-Đối với credential để **publish** artifact hoặc đọc Maven nội bộ, có thể dùng API credentials của task/repository và cơ chế secret management, không truyền qua task resource processing. Đối với API token của ứng dụng, cấp ở runtime. Đối với nhãn công khai, dùng Provider và `processResources` có kiểm soát nếu việc build-time embedding thực sự được chấp nhận.
+For credentials used to **publish** artifacts or read private Maven repos, use task/repository credential APIs and secret management, not resource processing tasks. For application API tokens, supply them at runtime. For public labels, use `Provider` and controlled `processResources` if build-time embedding is genuinely acceptable.
 
-### 17.1. `-Ppassword=...` có thể lộ qua command line
+### 17.1. `-Ppassword=...` Can Leak via the Command Line
 
-Lệnh như:
+A command like:
 
 ```bash
-# KHÔNG LÀM với secret thật.
+# DO NOT DO THIS with real secrets.
 ./gradlew assemble -PdbPassword=real-production-password
 ```
 
-có thể làm lộ dữ liệu qua process arguments, shell history, CI logs hoặc công cụ quan sát. Hãy dùng secret store và API credentials phù hợp. Không dùng giá trị của ví dụ này làm mật khẩu; đây chỉ là anti-pattern minh họa.
+can expose data through process argument listings, shell history, CI logs, or monitoring tools. Use secret stores and proper API credentials instead. Never use the example's placeholder string as an actual password; it illustrates an antipattern.
 
-### 17.2. `gradle.properties` không tự là kho secret an toàn
+### 17.2. `gradle.properties` Is Not Automatically a Safe Secret Vault
 
-Một `gradle.properties` trong repository có thể được commit hoặc được người có quyền đọc source xem. File ở user home có phạm vi khác nhưng vẫn cần kiểm soát quyền file và quản lý máy. Không commit token thật chỉ vì Gradle có API đọc property.
+A `gradle.properties` inside a repository may be committed or read by anyone with source access. A user-home file has a different scope yet still requires file permission controls and machine hygiene. Never commit real tokens just because Gradle has a property-reading API.
 
-### 17.3. Runtime environment không phải giải pháp hoàn hảo cho mọi trường hợp
+### 17.3. Runtime Environment Is Not Perfect for Every Case
 
-Lưu secret trong runtime environment có thể phù hợp với một số nền tảng, nhưng vẫn có nguy cơ nếu:
+Storing secrets in the runtime environment suits some platforms, yet carries risks if:
 
-- Process bị compromise.
-- Người dùng có quyền xem môi trường của process/container.
-- Application hoặc dependency log toàn bộ config.
-- Secret được truyền sang child process không cần thiết.
-- Hệ thống monitoring thu thập environment không đúng chính sách.
+- The process is compromised.
+- Users have permissions to inspect process/container environments.
+- The application or a dependency logs its entire config.
+- Secrets inherit into unnecessary child processes.
+- Monitoring systems collect environment variables without proper policy.
 
-Với yêu cầu bảo mật cao, dùng service identity, secret manager hoặc workload identity và tránh giữ secret lâu hơn cần thiết.
+For high security requirements, use service identities, secret managers, or workload identities, keeping secret lifetimes as short as needed.
 
-## 18. Debug khi resource filtering không như kỳ vọng
+## 18. Debugging When Resource Filtering Behaves Unexpectedly
 
-### 18.1. Task `processResources` báo `UP-TO-DATE` nhưng file không đổi
+### 18.1. `processResources` Reports `UP-TO-DATE` Yet File Did Not Change
 
-Kiểm tra:
+Check:
 
-- Biến `PUBLIC_LABEL` được cấp cho đúng Gradle invocation chưa?
-- Provider có nhận giá trị kỳ vọng không? Tránh in secret, chỉ kiểm tra biến công khai.
-- Task đã có `inputs.property("publicLabel", publicLabel)` chưa?
-- Có phải file mẫu `app.properties.template` thuộc `src/main/resources` không?
-- `filesMatching` có khớp đúng đường dẫn tương đối không?
-- Bạn đang đọc đúng `build/resources/main/app.properties` hay một file cũ ở thư mục khác?
-- Một plugin khác có override/copy lại resource sau task không?
+- Was `PUBLIC_LABEL` supplied to that exact Gradle invocation?
+- Did the `Provider` receive the expected value? Never print secrets; check only public variables.
+- Does the task have `inputs.property("publicLabel", publicLabel)`?
+- Is `app.properties.template` inside `src/main/resources`?
+- Does `filesMatching` match the exact relative path?
+- Are you reading `build/resources/main/app.properties` rather than an old file elsewhere?
+- Did another plugin overwrite/recopy the resource afterward?
 
-Chạy:
+Run:
 
 ```bash
 ./gradlew processResources --info --console=plain
 ```
 
-Nếu có nghi ngờ output cũ, có thể chạy:
+If stale output is suspected, you can run:
 
 ```bash
 ./gradlew clean processResources --console=plain
 ```
 
-Đây là thao tác dọn output build project; nó không chứng minh đã thu hồi các bản artifact/caches chứa secret nếu trước đây từng làm rò rỉ.
+This cleans project build outputs; it does not revoke any previously published artifacts or caches containing secrets if a leak occurred earlier.
 
-### 18.2. Lỗi “template variable not found”
+### 18.2. "Template variable not found" Errors
 
-Nếu template có `${label}` nhưng mapping dùng tên `title`, `expand` có thể báo lỗi vì không biết `label`. Cần thống nhất key:
+If the template has `${label}` while the mapping uses key `title`, `expand` fails because `label` is undefined. Align keys:
 
 ```kotlin
 filesMatching("app.properties.template") {
@@ -891,122 +891,122 @@ filesMatching("app.properties.template") {
 }
 ```
 
-Đây là **mảnh cấu hình** đặt trong `ProcessResources`; nó không tự là script runnable nếu thiếu `publicLabel` và plugin.
+This is a **configuration snippet** placed inside `ProcessResources`; it is not a standalone runnable script without `publicLabel` and the plugin.
 
-Không sửa bằng cách truyền toàn bộ `System.getenv()` chỉ để mong mọi placeholder đều có giá trị. Làm vậy có thể đưa secret vào template context.
+Never fix this by passing all of `System.getenv()` just to populate every placeholder. That can pull secrets into the template context.
 
-### 18.3. Resource bị thiếu ở runtime
+### 18.3. Resource Missing at Runtime
 
-Nếu Java code:
+If Java code:
 
 ```java
 Main.class.getResourceAsStream("/app.properties")
 ```
 
-trả về `null`, hãy kiểm tra:
+returns `null`, verify:
 
-1. `src/main/resources/app.properties.template` có tồn tại không?
-2. `processResources` có tạo file và đổi tên thành `app.properties` không?
-3. `build/resources/main/app.properties` có tồn tại không?
-4. File có ở root của JAR không?
-5. Ứng dụng chạy với classpath đúng chưa?
+1. Does `src/main/resources/app.properties.template` exist?
+2. Did `processResources` generate the file and rename it to `app.properties`?
+3. Does `build/resources/main/app.properties` exist?
+4. Is the file at the root of the JAR?
+5. Is the application running with the right classpath?
 
-Dấu `/` trong `getResourceAsStream("/app.properties")` biểu thị tìm ở root classpath, không phải root filesystem.
+The leading `/` in `getResourceAsStream("/app.properties")` means search at the classpath root, not the filesystem root.
 
-### 18.4. Build khác nhau giữa local và CI
+### 18.4. Build Differs Between Local and CI
 
-Các nguyên nhân thường gặp:
+Common causes:
 
-- CI không đặt `PUBLIC_LABEL` nên dùng fallback.
-- Local dùng biến shell khác, dẫn đến JAR khác.
-- Task không khai báo input nên cached/up-to-date output không được làm mới theo biến.
-- CI dùng JDK/Gradle Wrapper khác.
-- Mẫu resource hoặc environment có định dạng khác.
-- Một task packaging khác đưa vào resource chưa render.
-- Repo có file `.env` nhạy cảm bị vô tình commit và copy.
+- CI does not set `PUBLIC_LABEL`, so fallback is used.
+- Local sets different shell variables, producing a different JAR.
+- Task omits declaring the input, so cached/up-to-date outputs fail to refresh when variables change.
+- CI uses a different JDK/Gradle Wrapper.
+- Resource templates or environment formatting differ.
+- Another packaging task pulls in an unrendered resource.
+- Repository accidentally committed and copied a sensitive `.env` file.
 
-Một khác biệt environment **không tự là bug**, nếu thiết kế build cho từng môi trường. Nhưng phải có chính sách nhận diện artifact và không trộn staging JAR với production JAR. Nếu muốn một artifact chung, chuyển cấu hình biến động sang runtime.
+An environment difference **is not automatically a bug** if per-environment builds are intentional. However, establish clear artifact identification policies and never mix staging and production JARs. For a single shared artifact, move varying configs to runtime.
 
-## 19. Bảng lỗi và hướng xử lý
+## 19. Troubleshooting Table
 
-| Triệu chứng | Nguyên nhân có thể | Hướng giải quyết |
+| Symptom | Possible cause | Resolution |
 | --- | --- | --- |
-| `app.title=${label}` vẫn nguyên sau build | `filesMatching` không khớp, action chưa chạy hoặc resource không được lọc | Kiểm tra input path, output và task configuration |
-| `MissingPropertyException` khi expand | Template key thiếu trong map | Khai báo mapping cụ thể, không đổ cả env vào |
-| Output resource chứa literal `null` hoặc rỗng | Provider không có giá trị, fallback thiếu hoặc validation không đủ | `orElse` hợp lệ và validate giá trị công khai |
-| Giá trị xuống dòng làm hỏng `.properties` | Không escape/validate theo định dạng | Whitelist hoặc serializer phù hợp |
-| Resource từ lần build cũ xuất hiện trong JAR | Task output/cache/inputs không tương ứng | Kiểm tra `inputs`, clean trong môi trường thử và kiểm tra JAR |
-| `processResources` chạy nhưng Java không tìm được resource | File chưa rename/copy đúng classpath | Xem `build/resources/main` và `jar tf` |
-| Gradle báo không tìm JDK 17 | Toolchain chưa có/resolver chưa cấu hình | Cài/cấu hình JDK hoặc toolchain resolver đúng |
-| Lộ token trong JAR | Secret đã được lọc vào resource | Thu hồi artifact, xoay token, sửa pipeline và kiểm tra phạm vi ảnh hưởng |
-| Lộ token trong CI log | Print raw secret, exception hoặc plugin log | Thu hồi log nếu có thể, rotate và redact |
-| Build cache chứa secret | Task output hoặc input có secret | Kiểm soát cache access/retention, rotate và loại secret khỏi output |
-| Exclude `.env` mà vẫn lộ | Secret nằm trong file tên khác hoặc task khác copy | Source hygiene, artifact scanning, review packaging tasks |
-| Kotlin DSL code không nhận `ProcessResources` | Thiếu plugin/ngữ cảnh hoặc kiểu không import | Dùng tên kiểu đầy đủ và Java/Application plugin |
-| Gradle config-cache báo project access tại execution | Action sử dụng project APIs sai thời điểm | Chuẩn bị Provider/task inputs đúng, tránh capture `Project` object |
-| Runtime secret thiếu | Deploy chưa inject đúng runtime config/identity | Kiểm tra orchestration/secret manager; không chuyển secret vào JAR |
+| `app.title=${label}` remains unchanged after build | `filesMatching` did not match, action didn't run, or resource wasn't filtered | Check input path, output, and task configuration |
+| `MissingPropertyException` during `expand` | Template key missing from map | Declare explicit mapping; do not dump entire env |
+| Output resource contains literal `null` or is blank | Provider empty, missing fallback, or insufficient validation | Use valid `orElse` and validate public values |
+| Newline in value breaks `.properties` | Unescaped/unvalidated for target format | Use allowlist or appropriate serializer |
+| Resource from old build appears in JAR | Task outputs/cache/inputs mismatched | Check `inputs`, clean in test environment, inspect JAR |
+| `processResources` runs yet Java misses resource | File not renamed/copied to right classpath location | Inspect `build/resources/main` and `jar tf` |
+| Gradle says JDK 17 not found | Toolchain missing or resolver unconfigured | Install/configure JDK or proper toolchain resolver |
+| Token leaked in JAR | Secret filtered into resource | Revoke artifact, rotate token, fix pipeline, assess impact |
+| Token leaked in CI log | Printed raw secret, exception, or plugin log | Purge logs if possible, rotate, and redact |
+| Build cache contains secret | Task output or input holds secret | Control cache access/retention, rotate, remove secret from outputs |
+| Excluded `.env` yet still leaked | Secret sits in differently named file or copied by another task | Source hygiene, artifact scanning, review packaging tasks |
+| Kotlin DSL fails to resolve `ProcessResources` | Missing plugin/context or unimported type | Use fully qualified type name and Java/Application plugin |
+| Gradle config-cache reports project access at execution | Action uses project APIs at wrong time | Prepare `Provider`/task inputs properly; avoid capturing `Project` |
+| Runtime secret missing | Deploy did not inject runtime config/identity | Check orchestration/secret manager; do not bake secrets into JAR |
 
-### 19.1. Nếu đã thực sự rò rỉ secret
+### 19.1. If a Secret Has Actually Leaked
 
-Không chỉ sửa source rồi coi như xong. Cần thực hiện quy trình ứng cứu phù hợp:
+Do not merely edit source code and consider it done. Execute a proper incident response:
 
-1. **Vô hiệu hóa/rotate credential** đã bị lộ theo mức độ khẩn cấp.
-2. Xác định nơi xuất hiện: Git history, JAR, ZIP, Docker layer, CI artifact, build logs, build cache, build scans, backup.
-3. Thu hồi/quản lý quyền truy cập các bản sao còn giữ được; không tuyên bố đã xóa sạch khi không có bằng chứng.
-4. Đánh giá tác động truy cập, audit events và sự cố liên quan theo policy.
-5. Sửa pipeline để build không còn đọc hoặc đóng gói secret.
-6. Thêm secret scanning và kiểm thử release artifacts để phòng lặp lại.
-7. Kiểm tra lần phát hành mới từ đầu trên runner sạch trước khi sử dụng.
+1. **Revoke/rotate the exposed credential** with appropriate urgency.
+2. Identify every exposure location: Git history, JAR, ZIP, Docker layers, CI artifacts, build logs, build caches, build scans, backups.
+3. Revoke/restrict access to retained copies; never claim all copies are deleted without proof.
+4. Assess access impact, audit events, and incident scope per policy.
+5. Fix the pipeline so builds no longer read or package secrets.
+6. Add secret scanning and release artifact checks to prevent recurrence.
+7. Verify a fresh release build from scratch on a clean runner before use.
 
-**Đừng in token thật vào báo cáo sự cố** để chứng minh nó bị lộ. Có thể báo loại secret, nơi bị ảnh hưởng và thời điểm, kèm bằng chứng đã redact.
+**Never print the real token into incident reports** to prove it leaked. Report the secret type, affected locations, and timestamps with redacted evidence.
 
-## 20. Bài tập thực hành
+## 20. Practice Exercises
 
-**Bài tập A — phân loại dữ liệu.** Với các biến `PUBLIC_LABEL`, `DB_PASSWORD`, `PUBLIC_DOCS_URL`, `APP_API_TOKEN` và `PRIVATE_KEY`, hãy xác định biến nào có thể xuất hiện trong artifact khi đã được xác nhận công khai và biến nào phải được cấp ở runtime.
+**Exercise A — Classifying data.** Given `PUBLIC_LABEL`, `DB_PASSWORD`, `PUBLIC_DOCS_URL`, `APP_API_TOKEN`, and `PRIVATE_KEY`, determine which may appear in artifacts once confirmed public and which must be supplied at runtime.
 
-**Bài tập B — build resource từ biến công khai.** Tạo project mục 6, chạy mặc định và kiểm tra stdout `Gradle resources`. Sau đó đặt `PUBLIC_LABEL="Staging Demo"`, chạy lại và kiểm tra output resource đổi thành `app.title=Staging Demo`.
+**Exercise B — Building resources from a public variable.** Create the Section 6 project, run with defaults, and confirm stdout `Gradle resources`. Then set `PUBLIC_LABEL="Staging Demo"`, re-run, and confirm output resource updates to `app.title=Staging Demo`.
 
-**Bài tập C — thay đổi input.** Chạy `processResources` hai lần với cùng `PUBLIC_LABEL`, quan sát task state; đổi giá trị rồi chạy lại. Vì sao `inputs.property("publicLabel", publicLabel)` quan trọng?
+**Exercise C — Changing inputs.** Run `processResources` twice with the same `PUBLIC_LABEL` and observe task states; change the value and re-run. Why is `inputs.property("publicLabel", publicLabel)` critical?
 
-**Bài tập D — whitelist.** Thử `PUBLIC_LABEL='line1=line2'` trong project ví dụ. Vì sao build nên fail thay vì chèn thẳng chuỗi không hợp lệ vào `.properties`? Lý do nào khiến ta không in raw input trong exception?
+**Exercise D — Allowlist.** Try `PUBLIC_LABEL='line1=line2'` in the example project. Why should the build fail instead of inserting an invalid string into `.properties`? Why do we avoid printing the raw input in the exception?
 
-**Bài tập E — kiểm tra JAR.** Chạy `jar tf build/libs/safe-resources-lab.jar`. Xác định file `app.properties`, chứng minh resource đóng gói có thể được đọc và giải thích vì sao không dùng cách này cho `APP_API_TOKEN`.
+**Exercise E — Inspecting the JAR.** Run `jar tf build/libs/safe-resources-lab.jar`. Locate `app.properties`, show that packaged resources are readable, and explain why this mechanism must never be used for `APP_API_TOKEN`.
 
-**Bài tập F — runtime credential.** Biên dịch `RuntimeCredentialCheck.java`, chạy không có biến và với giá trị giả. Vì sao chương trình chỉ in trạng thái có/không, không in token thật?
+**Exercise F — Runtime credential.** Compile `RuntimeCredentialCheck.java`, run without the variable and with a dummy value. Why does the program print only available/unavailable status rather than the actual token?
 
-**Bài tập G — tách môi trường.** Đề xuất pipeline build một JAR chung cho staging và production; chỉ cấp secret khi deploy. Nêu cách xác nhận hai môi trường thực sự dùng cùng artifact hash.
+**Exercise G — Separating environments.** Propose a pipeline building one shared JAR for staging and production, supplying secrets only at deploy time. Describe how to verify both environments run the exact same artifact hash.
 
-**Bài tập H — anti-pattern.** Một đồng nghiệp viết `expand(mapOf("password" to System.getenv("DB_PASSWORD")))` trong `processResources`. Hãy giải thích ít nhất bốn nơi có thể lưu lại mật khẩu, và cách thiết kế lại.
+**Exercise H — Antipattern.** A teammate writes `expand(mapOf("password" to System.getenv("DB_PASSWORD")))` inside `processResources`. Explain at least four places the password can persist and how to redesign it.
 
-**Bài tập I — mã hóa dữ liệu.** Nếu cần một label tiếng Việt có dấu hoặc URL chứa ký tự đặc biệt trong `.properties`, vì sao ví dụ whitelist ASCII không đủ? Hãy chọn phương thức escaping/serialization và kiểm thử `Properties.load` thực tế.
+**Exercise I — Encoding data.** If a project needs Vietnamese accented labels or URLs with special characters in `.properties`, why is the ASCII allowlist insufficient? Choose a proper escaping/serialization approach and test with real `Properties.load`.
 
-**Bài tập J — kiểm tra CI.** Thiết kế checklist trước publish gồm: không có `.env`/keys trong archive, không có credential trong generated resources, secret không được đưa vào log, artifact retention phù hợp và chỉ cho phép runtime deploy job truy cập production secrets.
+**Exercise J — CI verification.** Design a pre-publish checklist covering: no `.env`/keys in archives, no credentials in generated resources, no secrets in logs, proper artifact retention, and restricting production secrets exclusively to runtime deploy jobs.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. `processResources` là task gì trong Java plugin?
-2. Tài nguyên từ `src/main/resources` thường đi đâu trước khi vào JAR?
-3. `filesMatching(...)` giúp giảm rủi ro và giới hạn hành động như thế nào?
-4. `expand(...)` chỉ thay chuỗi thuần hay có cơ chế template?
-5. Vì sao không nên render toàn bộ `System.getenv()`?
-6. `providers.environmentVariable` khác gì việc đọc env trực tiếp trong code build?
-7. `inputs.property` giúp Gradle xác định trạng thái task ra sao?
-8. Vì sao ghi secret vào task input không phải biện pháp bảo mật?
-9. Nếu JAR là ZIP archive, người nhận có thể đọc `app.properties` không?
-10. Lý do gì khiến `PUBLIC_` prefix chưa đủ chứng minh an toàn?
-11. Vì sao một file `.properties` cần escaping/validation riêng?
-12. `--quiet` có tự che secret nếu app in ra token không?
-13. `--offline` có tự bảo vệ secret trong build output không?
-14. Tại sao `outputs.cacheIf { false }` chưa giải quyết leak vào JAR?
-15. Khi nào nên dùng runtime environment hoặc secret manager?
-16. Build once, deploy many giúp giảm việc đưa production secret vào build thế nào?
-17. Runtime environment variables có thể rò rỉ qua những đường nào?
-18. Làm sao phân biệt `UP-TO-DATE` với `FROM-CACHE`?
-19. Nếu Java `getResourceAsStream` trả null, nên kiểm tra những file/đường dẫn nào?
-20. Nếu credential từng nằm trong artifact đã phát hành, vì sao chỉ xóa file ở workspace là chưa đủ?
-21. Vì sao một artifact khác nhau theo staging/production có thể khó bảo đảm tính tái lập?
-22. Điều gì cần kiểm tra sau khi thay đổi resource filtering nhưng IDE/CI báo kết quả khác nhau?
+1. What is `processResources` in the Java plugin?
+2. Where do resources from `src/main/resources` typically go before entering a JAR?
+3. How does `filesMatching(...)` reduce risk and scope filtering?
+4. Does `expand(...)` do only plain string replacement or use a template engine?
+5. Why should you never render all of `System.getenv()`?
+6. How does `providers.environmentVariable` differ from reading env directly in build code?
+7. How does `inputs.property` help Gradle determine task state?
+8. Why is recording a secret as a task input not a security measure?
+9. Since a JAR is a ZIP archive, can anyone receiving it read `app.properties`?
+10. Why is a `PUBLIC_` prefix not sufficient proof of safety?
+11. Why does a `.properties` file require format-specific escaping/validation?
+12. Does `--quiet` automatically hide secrets if an app prints a token?
+13. Does `--offline` protect secrets in build outputs?
+14. Why does `outputs.cacheIf { false }` fail to stop leaks into a JAR?
+15. When should you use runtime environment or a secret manager?
+16. How does "build once, deploy many" keep production secrets out of builds?
+17. Through which paths can runtime environment variables leak?
+18. How do you distinguish `UP-TO-DATE` from `FROM-CACHE`?
+19. If Java `getResourceAsStream` returns null, which files/paths should you check?
+20. If a credential already entered a published artifact, why is deleting the workspace file not enough?
+21. Why can an artifact that varies per staging/production make reproducibility harder?
+22. What should you check after modifying resource filtering when IDE/CI report different results?
 
-**Tài liệu tham khảo chính thức:** [Gradle — Copying files](https://docs.gradle.org/current/userguide/working_with_files.html); [Gradle — Build Environment](https://docs.gradle.org/current/userguide/build_environment.html); [Gradle — Incremental Build](https://docs.gradle.org/current/userguide/incremental_build.html); [Gradle — Build Cache](https://docs.gradle.org/current/userguide/build_cache.html); [Java — Properties API](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/Properties.html).
+**Official references:** [Gradle — Copying files](https://docs.gradle.org/current/userguide/working_with_files.html); [Gradle — Build Environment](https://docs.gradle.org/current/userguide/build_environment.html); [Gradle — Incremental Build](https://docs.gradle.org/current/userguide/incremental_build.html); [Gradle — Build Cache](https://docs.gradle.org/current/userguide/build_cache.html); [Java — Properties API](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/Properties.html).
 
-**Ghi nhớ:** Lọc resource là thao tác **ghi giá trị vào file output**; nếu giá trị là secret, nó có thể xuất hiện trong `build/resources`, JAR, distribution, CI artifacts, cache hoặc logs. Chỉ dùng `processResources`/`expand` cho **dữ liệu đã xác nhận được phép công khai**, với whitelist và task inputs rõ ràng; cung cấp credential ở runtime qua cơ chế được quản lý và kiểm tra artifact trước khi phát hành.
+**Takeaway:** Filtering resources **writes values into output files**; if a value is a secret, it can end up in `build/resources`, JARs, distributions, CI artifacts, caches, or logs. Use `processResources`/`expand` exclusively for **verified public data** with allowlists and explicit task inputs; supply credentials at runtime via managed mechanisms and scan artifacts before release.

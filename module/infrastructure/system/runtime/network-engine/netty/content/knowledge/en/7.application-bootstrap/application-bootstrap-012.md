@@ -1,149 +1,149 @@
-# Dọn tài nguyên khi quá trình khởi tạo chỉ thành công một phần
+# Cleaning Up Resources After Partial Initialization
 
-> **Chương:** Khởi tạo ứng dụng  
+> **Chapter:** Application Bootstrap  
 > **Module:** RUNTIME_NETWORK_ENGINE_NETTY  
-> **Trọng tâm:** Thu hồi đúng những tài nguyên đã cấp phát khi một bước khởi tạo client/server Netty bị lỗi, đồng thời tránh rò rỉ socket, luồng và bộ nhớ.
+> **Focus:** Reclaiming allocated resources properly when any step of Netty client/server bootstrap fails, while preventing leaked sockets, threads, and memory.
 
-Khi khởi tạo một ứng dụng Netty, nhiều thao tác diễn ra nối tiếp hoặc bất đồng bộ: tạo EventLoopGroup, tạo executor nghiệp vụ, cấu hình ChannelPipeline, đăng ký Channel, bind cổng TCP/UDP, kết nối tới server khác, thực hiện TLS handshake và cuối cùng công bố dịch vụ đã sẵn sàng. Chỉ cần một bước ở giữa thất bại, các bước trước đó **có thể đã cấp phát tài nguyên thật**.
+When bootstrapping a Netty application, several steps happen sequentially or asynchronously: creating `EventLoopGroup`s, creating business executors, configuring `ChannelPipeline`s, registering Channels, binding TCP/UDP ports, connecting to remote servers, performing TLS handshakes, and finally advertising service readiness. If just one intermediate step fails, earlier steps **may already have allocated real resources**.
 
-Ví dụ: server đã tạo 2 nhóm EventLoop và 1 thread pool, nhưng cổng TCP bị tiến trình khác chiếm giữ. Nếu chỉ bắt ngoại lệ rồi kết thúc phương thức mà không shutdown các nhóm luồng, ứng dụng có thể tiếp tục giữ thread nền. Ngược lại, nếu server đã bind thành công cổng thứ nhất rồi cấu hình cổng thứ hai thất bại, chỉ shutdown executor mà quên đóng cổng đầu tiên sẽ để lại một dịch vụ **khởi tạo dở dang**.
+For example, a server may have created 2 EventLoop groups and 1 thread pool, only for the TCP port to be held by another process. Merely catching the exception and returning without shutting down the thread groups leaves background threads alive. Conversely, if the server successfully binds a first port and fails configuring a second port, shutting down executors while forgetting to close the first port leaves the service **half-initialized**.
 
-Bài này hướng dẫn xử lý **partial initialization** trong module **RUNTIME_NETWORK_ENGINE_NETTY**: ứng dụng bất đồng bộ dùng EventLoop, Channel, pipeline handler, codec và các transport TCP/UDP; các nguyên tắc tương tự còn áp dụng cho ByteBuf/reference counting, backpressure, TLS và kiểm thử EmbeddedChannel. Nội dung ưu tiên cơ chế khởi tạo và dọn tài nguyên; các bước kiểm tra học thuật chuyên sâu thuộc giai đoạn QA tiếp theo.
+This lesson covers handling **partial initialization** in the **RUNTIME_NETWORK_ENGINE_NETTY** module: asynchronous apps built with `EventLoop`, `Channel`, pipeline handlers, codecs, and TCP/UDP transports; the same principles apply to `ByteBuf`/reference counting, backpressure, TLS, and `EmbeddedChannel` testing. Content prioritizes initialization and cleanup mechanics; deeper academic QA belongs to the next stage.
 
-Sau bài học, bạn cần có khả năng:
+After this lesson, you should be able to:
 
-1. Liệt kê tài nguyên nào đã được tạo ở mỗi bước khởi tạo và xác định **ai sở hữu trách nhiệm đóng**.
-2. Phân biệt lỗi xảy ra **trước bind**, **trong lúc bind** và **sau khi bind thành công**.
-3. Viết mã startup có **try/finally** để rollback cả khi exception xảy ra giữa các bước.
-4. Dọn tài nguyên có thứ tự: **ngừng nhận kết nối → đóng Channel → xử lý kết nối con → dừng executor/EventLoopGroup**.
-5. Xử lý khởi tạo bất đồng bộ mà không gọi **sync()/await()** trong callback EventLoop, đồng thời kiểm thử các điểm lỗi có chủ đích.
+1. List which resources were created at each startup step and determine **who owns closing responsibility**.
+2. Distinguish failures occurring **before bind**, **during bind**, and **after bind succeeds**.
+3. Write startup code with **`try/finally`** so rollback executes even if exceptions occur mid-step.
+4. Clean up resources in order: **stop accepting connections → close Channels → settle child connections → stop executors/`EventLoopGroup`s**.
+5. Handle asynchronous initialization without calling **`sync()/await()`** inside EventLoop callbacks, while deliberately testing fault-injection points.
 
-## 1. Partial initialization là gì và tại sao khó?
+## 1. What Is Partial Initialization and Why Is It Tricky?
 
-**Khởi tạo chỉ thành công một phần** xảy ra khi ít nhất một tài nguyên hoặc bước startup đã thành công nhưng ứng dụng chưa đạt điều kiện để phục vụ bình thường.
+**Partial initialization** occurs when at least one resource or startup step succeeded, yet the application failed to satisfy all conditions required to serve normally.
 
-Một server Netty thường có luồng khởi tạo:
+A Netty server typically follows this startup flow:
 
 ~~~mermaid
 flowchart TD
-    A[Đọc và kiểm tra cấu hình] --> B[Tạo boss EventLoopGroup]
-    B --> C[Tạo worker EventLoopGroup]
-    C --> D[Tạo executor và tài nguyên bổ trợ]
-    D --> E[Chuẩn bị ServerBootstrap và pipeline]
-    E --> F{bind TCP thành công?}
-    F -- Không --> R[Rollback tài nguyên đã tạo]
-    F -- Có --> G[Kiểm tra thêm readiness hoặc bind cổng khác]
-    G --> H{Mọi điều kiện đã đạt?}
-    H -- Không --> R
-    H -- Có --> I[Đánh dấu READY]
-    I --> J[Chạy và nhận request]
-    J --> K[Shutdown có kiểm soát]
+    A[Load and validate config] --> B[Create boss EventLoopGroup]
+    B --> C[Create worker EventLoopGroup]
+    C --> D[Create executors and auxiliary resources]
+    D --> E[Prepare ServerBootstrap and pipeline]
+    E --> F{TCP bind succeeds?}
+    F -- No --> R[Roll back created resources]
+    F -- Yes --> G[Verify extra readiness or bind other ports]
+    G --> H{All conditions met?}
+    H -- No --> R
+    H -- Yes --> I[Mark READY]
+    I --> J[Serve and accept requests]
+    J --> K[Controlled shutdown]
 ~~~
 
-Các sự kiện lỗi có thể đến từ hai nơi:
+Failure events arrive from two directions:
 
-- **Lỗi đồng bộ:** constructor ném exception, cấu hình sai, không đọc được file chứng chỉ, không thể cấp phát executor, một thao tác tạo tài nguyên thất bại ngay lúc gọi.
-- **Lỗi bất đồng bộ:** **bootstrap.bind(...)**, **bootstrap.connect(...)**, **SslHandler.handshakeFuture()**, hoặc thao tác đăng ký/gửi dữ liệu trả về **Future** rồi hoàn tất thất bại sau đó.
+- **Synchronous errors:** constructors throw exceptions, invalid config, unreadable certificate files, executor allocation failure, or an API fails immediately on call.
+- **Asynchronous errors:** **`bootstrap.bind(...)`**, **`bootstrap.connect(...)`**, **`SslHandler.handshakeFuture()`**, or registration/write calls return a **Future** that fails later.
 
-Nếu chỉ bao **bootstrap.bind()** trong try/catch mà không xử lý Future, lỗi bất đồng bộ có thể bị bỏ sót. Nếu chỉ dùng listener Future mà quên quản lý các tài nguyên được tạo **trước** khi Future xuất hiện, startup lỗi vẫn có thể làm rò rỉ executor.
+Wrapping **`bootstrap.bind()`** in `try/catch` without checking the Future can miss asynchronous failures. Handling only the Future listener while ignoring resources allocated **before** the Future appeared can still leak executors on early failure.
 
-**Nguyên tắc:** Mỗi tài nguyên được cấp phát thành công phải được gắn ngay với một chủ sở hữu có đường dọn dẹp rõ ràng, kể cả khi bước kế tiếp ném exception.
+**Rule:** Every successfully allocated resource must immediately attach to an owner with a guaranteed cleanup path, even if the very next step throws an exception.
 
-## 2. Những tài nguyên nào thực sự cần dọn?
+## 2. Which Resources Actually Need Cleanup?
 
-| Tài nguyên | Khi nào xuất hiện? | Ai dọn? | Hành vi dọn |
+| Resource | When Created? | Who Cleans Up? | Cleanup Action |
 | --- | --- | --- | --- |
-| **Boss EventLoopGroup** | Tạo server để accept TCP | Thành phần quản lý server | **shutdownGracefully()**, chờ termination theo chính sách |
-| **Worker EventLoopGroup** | Xử lý I/O của Channel con | Thành phần quản lý server | Dừng sau khi đóng các Channel được phục vụ |
-| **Executor nghiệp vụ / DefaultEventExecutorGroup** | Offload handler blocking hoặc CPU nặng | Thành phần đã tạo executor | Ngừng nhận việc mới, drain/hủy công việc, shutdown theo chính sách |
-| **Server Channel** | Bootstrap bắt đầu bind/listen | Thành phần sở hữu server socket | **close()**, theo dõi **ChannelFuture** đóng |
-| **Accepted child Channels** | Server đã accept kết nối TCP | Server / phiên kết nối theo hợp đồng | Đóng hoặc drain chủ động khi rollback/shutdown |
-| **Client Channel** | Bootstrap connect; có thể có Channel ngay cả khi kết nối thất bại | Client/session manager | Đóng Channel, hủy pending request/timer |
-| **DatagramChannel** | Bootstrap bind UDP | Thành phần sở hữu endpoint UDP | Đóng kênh và dọn handler |
-| **SslContext và TLS state** | Chuẩn bị SSL context, tạo SslHandler | Thành phần tạo/quản lý TLS | Giải phóng theo hợp đồng provider/reference count, sau khi phiên dùng nó đã dừng |
-| **Resolver, scheduler, file handle hoặc pool kết nối phụ trợ** | Tạo riêng trong startup | Thành phần tạo tài nguyên, trừ khi có chủ sở hữu khác | Gọi close/shutdown tương ứng, xử lý pending work |
-| **ByteBuf có reference counting** | Tạo trong codec/handler hoặc giữ để gửi sau | Handler/đường xử lý đang sở hữu tham chiếu | **release()** đúng số lần, tránh double release |
+| **Boss EventLoopGroup** | Server created to accept TCP | Server manager | **`shutdownGracefully()`**, await termination per policy |
+| **Worker EventLoopGroup** | Handles child Channel I/O | Server manager | Stop after served Channels have closed |
+| **Business executor / `DefaultEventExecutorGroup`** | Offloads blocking or CPU-heavy handlers | Component that created the executor | Stop accepting work, drain/cancel tasks, shut down per policy |
+| **Server Channel** | Bootstrap begins bind/listen | Owner of server socket | **`close()`**, monitor close **`ChannelFuture`** |
+| **Accepted child Channels** | Server accepted TCP connections | Server / session per contract | Proactively close or drain during rollback/shutdown |
+| **Client Channel** | Bootstrap connect; a Channel may exist even on failed connect | Client/session manager | Close Channel, cancel pending requests/timers |
+| **`DatagramChannel`** | Bootstrap binds UDP | UDP endpoint owner | Close channel and clean up handlers |
+| **`SslContext` and TLS state** | Preparing SSL context, creating `SslHandler` | TLS manager/creator | Release per provider/reference-count contract after active sessions stop |
+| **Resolvers, schedulers, file handles, or auxiliary pools** | Created specifically at startup | Creating component unless ownership transferred | Call close/shutdown and handle pending work |
+| **Reference-counted `ByteBuf`** | Created in codecs/handlers or queued to send | Handler/path owning the reference | **`release()`** balanced number of times; avoid double release |
 
-**Không phải tài nguyên nào cũng do chính bài toán startup sở hữu.** Ví dụ nếu EventLoopGroup được truyền vào từ một thành phần quản lý chung, việc server con bind thất bại **không cho phép shutdown nhóm dùng chung đó**. Trước khi cleanup, xác định rõ tài nguyên thuộc nhóm:
+**Not every resource belongs to the current startup unit.** For instance, if an `EventLoopGroup` is passed in from a shared parent manager, a child server failing to bind **must not shut down that shared group**. Before cleaning up, classify each resource:
 
-- **Owned:** chính instance đang khởi tạo đã cấp phát; phải đóng trong rollback.
-- **Borrowed/shared:** thành phần khác quản lý vòng đời; chỉ hoàn trả quyền dùng hoặc bỏ đăng ký phần mình.
-- **Transferred:** quyền sở hữu đã được chuyển giao rõ ràng; phía nhận chịu trách nhiệm đóng.
+- **Owned:** allocated by this startup unit; must be closed on rollback.
+- **Borrowed/shared:** lifecycle managed elsewhere; only release local usage or deregister self.
+- **Transferred:** ownership explicitly handed off; the recipient becomes responsible for closing.
 
-Đây là lý do không nên đưa lời gọi **group.shutdownGracefully()** một cách mù quáng vào mọi handler lỗi: có thể vô tình giết nhiều dịch vụ khác đang chia sẻ cùng EventLoopGroup.
+This is why you must never blindly drop **`group.shutdownGracefully()`** into every error handler: you could accidentally kill unrelated services sharing that `EventLoopGroup`.
 
-## 3. Xác định trạng thái startup và điểm có thể lỗi
+## 3. Tracking Startup State and Potential Failure Points
 
-Một cách tư duy an toàn là theo dõi **tài nguyên đã tạo được**, thay vì cố suy ra từ bước lẽ ra phải thực hiện tiếp theo.
+A safe mindset tracks **which resources have already been acquired**, rather than guessing from which step should come next.
 
-| Điểm thất bại | Trạng thái có thể đã đạt | Cần thu hồi |
+| Failure Point | State Possibly Reached | What Must Be Reclaimed |
 | --- | --- | --- |
-| Validate cấu hình thất bại | Chưa tạo tài nguyên runtime | Không có Netty group để dọn |
-| Tạo worker group thất bại sau khi boss đã tạo | Boss tồn tại; worker chưa chắc tồn tại | Shutdown boss; shutdown worker nếu đã cấp phát thành công |
-| Khởi tạo TLS/executor thất bại | Các EventLoopGroup đã được tạo | Giải phóng tài nguyên vừa tạo và shutdown các group sở hữu |
-| Cấu hình Bootstrap/handler thất bại trước bind | Group và phụ trợ đã tồn tại | Shutdown group, executor và tài nguyên phụ trợ |
-| **bindFuture** thất bại | Server Channel có thể đã được tạo/đăng ký hoặc đã đóng bởi Netty | Đóng Channel nếu có; dọn phụ trợ và các nhóm EventLoop |
-| Bind TCP thành công, bind cổng thứ hai thất bại | Cổng TCP thứ nhất đang lắng nghe | Đóng **mọi** Channel đã bind thành công trước khi shutdown |
-| Startup thành công nhưng bước health/readiness tiếp theo lỗi | Có thể đã nhận kết nối con | Ngừng accept, đóng/drain child Channels, rồi dọn group |
-| TLS handshake của một child Channel lỗi | Server tổng thể có thể vẫn hoạt động | Thường dọn **phiên đó**; chỉ rollback toàn server nếu chính sách startup yêu cầu |
-| Ứng dụng bị yêu cầu dừng đúng lúc bind đang pending | Future bind chưa có kết quả cuối | Xử lý cạnh tranh STARTING/STOPPING, đóng Channel nếu bind thành công muộn |
+| Config validation fails | No runtime resources created | No Netty groups to clean up |
+| Worker group creation fails after boss created | Boss exists; worker may not | Shut down boss; shut down worker only if allocated |
+| TLS/executor init fails | `EventLoopGroup`s exist | Release newly built resources and shut down owned groups |
+| Bootstrap/handler config fails before bind | Groups and auxiliaries exist | Shut down groups, executors, and auxiliaries |
+| **`bindFuture`** fails | Server Channel may be created/registered or already auto-closed | Close Channel if present; clean up auxiliaries and EventLoop groups |
+| First TCP bind succeeds, second port bind fails | First TCP port is actively listening | Close **all** successfully bound Channels before shutdown |
+| Startup binds cleanly yet health/readiness fails | Child connections may already be accepted | Stop accepting, close/drain child Channels, then shut down groups |
+| One child Channel's TLS handshake fails | Overall server can stay healthy | Normally clean up **only that session**; roll back full server only if policy demands |
+| App asked to stop while bind is pending | Bind Future not yet resolved | Handle STARTING/STOPPING race; close Channel if late bind succeeds |
 
-Đừng đánh đồng **Channel đang active** với **dịch vụ READY**. Với server TCP, bind Future thành công có nghĩa socket đã bind/listen theo contract của transport; nó chưa chứng minh TLS, cơ sở dữ liệu, codec, downstream hay toàn bộ điều kiện readiness đã sẵn sàng.
+Never equate **Channel active** with **service READY**. On a TCP server, a successful bind Future means the socket bound/listened per transport contract; it does not prove TLS, databases, codecs, downstreams, or all readiness gates are healthy.
 
-### Cấu trúc trạng thái khi cần quản lý vòng đời
+### State Structure for Lifecycle Management
 
 ~~~text
 NEW -> STARTING -> READY -> STOPPING -> STOPPED
          |           |
          +--> FAILED +--> FAILED/STOPPING
 
-Tại mọi thời điểm:
-  - Tài nguyên đã acquire phải thuộc một owner
-  - STOPPING không nhận thêm request startup mới
-  - Lỗi cũ hoặc callback đến muộn không được làm READY trở lại
-  - cleanup có thể gọi lại an toàn (idempotent)
+At all times:
+  - Every acquired resource has a clear owner
+  - STOPPING rejects new startup requests
+  - Stale errors or late callbacks never revert state back to READY
+  - cleanup can be invoked multiple times safely (idempotent)
 ~~~
 
-Nếu dùng startup bất đồng bộ và có nhiều request start/stop đồng thời, cần điều phối trạng thái qua **một executor quản lý vòng đời**, hoặc cơ chế đồng bộ rõ ràng. Chỉ đặt một biến boolean **started** chưa đủ cho các tình huống bind hoàn tất muộn sau khi stop được yêu cầu.
+If using asynchronous startup with concurrent start/stop triggers, serialize state transitions on **one lifecycle-coordination executor** or clear synchronization. A single boolean **`started`** flag is insufficient for races where bind finishes late right after stop was requested.
 
-## 4. Thứ tự rollback và shutdown
+## 4. Rollback and Shutdown Order
 
-Với server TCP có kết nối đang hoạt động, thứ tự dọn thường hợp lý là:
+For a TCP server with live connections, a sound cleanup order is:
 
-1. **Chặn khả năng READY/nhận công việc mới.** Cập nhật trạng thái stopping và bỏ endpoint khỏi readiness/discovery nếu hệ thống có cơ chế này.
-2. **Đóng Channel lắng nghe.** Không nhận thêm kết nối mới qua socket đó.
-3. **Đóng hoặc drain child Channels.** Khi có request đang chạy, quyết định cách hoàn tất, timeout và hủy pending response.
-4. **Dừng các executor/handler phụ trợ do server sở hữu.** Chờ hoặc hủy công việc còn lại; release tài nguyên mà task đang giữ.
-5. **Shutdown worker rồi boss EventLoopGroup** (hoặc theo phụ thuộc thực tế của ứng dụng), theo dõi các termination Future.
-6. **Báo kết quả shutdown rõ ràng.** Nếu không hoàn tất trước thời hạn, phải ghi lại điều gì chưa dọn được; không coi là đã giải phóng tất cả.
+1. **Withdraw READY / block new work.** Transition to stopping and remove the endpoint from readiness/discovery if applicable.
+2. **Close listening Channels.** Stop accepting new connections on those sockets.
+3. **Close or drain child Channels.** For in-flight requests, apply completion policies, deadlines, and cancellation for pending replies.
+4. **Stop server-owned auxiliary executors/handlers.** Await or cancel remaining tasks; release buffers held by tasks.
+5. **Shut down worker then boss `EventLoopGroup`** (or per actual dependency order), monitoring termination Futures.
+6. **Report shutdown outcome clearly.** If termination exceeds timeout, log what stayed open rather than falsely claiming full cleanup.
 
 ~~~mermaid
 flowchart LR
-  A[Đặt STOPPING] --> B[Đóng listening Channel]
-  B --> C[Đóng/drain child Channels]
-  C --> D[Dừng handler executor]
-  D --> E[Shutdown worker group]
-  E --> F[Shutdown boss group]
-  F --> G[Quan sát termination]
+  A[Mark STOPPING] --> B[Close listening Channel]
+  B --> C[Close/drain child Channels]
+  C --> D[Stop handler executor]
+  D --> E[Shut down worker group]
+  E --> F[Shut down boss group]
+  F --> G[Observe termination]
 ~~~
 
-Thứ tự có thể thay đổi nếu hệ thống có protocol drain riêng hoặc executor được chia sẻ. Nguyên tắc cốt lõi là **không tắt executor mà các Channel còn cần để phát channelInactive, handlerRemoved, handshake/cleanup callback**. Đồng thời, tránh giữ một server socket tiếp tục nhận kết nối khi các worker đã dừng.
+Order can adjust if the system uses custom protocol draining or shared executors. The core rule is **never shut down an executor that Channels still need to run `channelInactive`, `handlerRemoved`, or handshake/cleanup callbacks**. Likewise, avoid leaving a server socket accepting connections after workers have stopped.
 
-### Dọn resource an toàn khi lỗi tiếp tục xảy ra trong cleanup
+### Safe Resource Cleanup When Cleanup Itself Throws
 
-Một lỗi dọn dẹp không nên khiến các tài nguyên còn lại bị bỏ qua. Chẳng hạn, nếu close server Channel thất bại hoặc timeout, vẫn cần thử shutdown group và ghi lại lỗi. Có thể viết helper **closeBestEffort** có timeout và lưu thông tin lỗi để báo cho hệ thống quản lý vòng đời.
+One cleanup failure must not skip remaining cleanup steps. For example, if closing the server Channel fails or times out, still attempt to shut down groups and record the error. Write a **`closeBestEffort`** helper with timeouts that aggregates or logs errors for lifecycle reporting.
 
-**Lưu ý quan trọng về thread:** **ChannelFuture.sync()/await()** và **shutdownFuture.syncUninterruptibly()** có thể chặn. Chỉ gọi chúng trên một **luồng điều phối vòng đời được phép chờ**, ví dụ main của chương trình minh họa. Không được chờ các Future phụ thuộc chính EventLoop bên trong **channelRead**, **channelActive**, listener của bind Future hoặc callback TLS handshake.
+**Critical thread note:** **`ChannelFuture.sync()/await()`** and **`shutdownFuture.syncUninterruptibly()`** block. Call them only on a **lifecycle coordination thread permitted to wait**, such as `main` in a demo. Never wait on Futures tied to an EventLoop inside **`channelRead`**, **`channelActive`**, bind Future listeners, or TLS handshake callbacks.
 
-## 5. Ví dụ Java: server TCP tự dọn nếu khởi tạo thất bại giữa chừng
+## 5. Java Example: TCP Server Cleaning Up on Mid-Startup Failure
 
-Ví dụ dùng API **Netty 4.1.x**, chạy với các dependency Netty tương ứng trên classpath (đối với bài thực hành đơn giản có thể dùng **io.netty:netty-all** thuộc nhánh 4.1.x). Server nhận dòng UTF-8 và trả lời **echo:**. Nó tạo 3 nhóm tài nguyên do chính mình sở hữu:
+This example uses **Netty 4.1.x** APIs with matching Netty dependencies on the classpath (for practice exercises, **`io.netty:netty-all`** on 4.1.x works). The server reads UTF-8 lines and replies **`echo:`**. It allocates 3 owned resource groups:
 
-- **bossGroup** để accept.
-- **workerGroup** để xử lý I/O.
-- **businessGroup** (DefaultEventExecutorGroup) làm executor riêng cho handler nghiệp vụ.
+- **`bossGroup`** for accept.
+- **`workerGroup`** for I/O.
+- **`businessGroup`** (`DefaultEventExecutorGroup`) as a dedicated executor for the business handler.
 
-Tài nguyên được khai báo **null trước try**, chỉ gán sau khi constructor trả về thành công. Vì vậy nếu một constructor hoặc bind thất bại, **finally vẫn thấy và dọn được các thành phần đã cấp phát trước đó**. Server cũng quản lý các Channel con bằng **DefaultChannelGroup** để có thể đóng khi rollback sau bind.
+Resource references start as **`null` before `try`** and are assigned only once their constructors return. Thus if any constructor or bind throws, **`finally` sees and cleans up everything allocated up to that point**. The server also tracks child Channels in a **`DefaultChannelGroup`** so they can be closed during post-bind rollback.
 
 ~~~java
 import io.netty.bootstrap.ServerBootstrap;
@@ -198,8 +198,8 @@ public final class PartialBootstrapCleanupServer {
         DefaultEventExecutorGroup businessGroup = null;
         Channel serverChannel = null;
 
-        // Nhóm Channel con chỉ là container theo dõi; nó không tự tạo
-        // một EventLoopGroup thuộc vòng đời của server.
+        // Child group is only a tracking container; it does not create
+        // an EventLoopGroup tied to the server's lifecycle.
         ChannelGroup children =
             new DefaultChannelGroup(GlobalEventExecutor.INSTANCE);
         AtomicBoolean stopping = new AtomicBoolean(false);
@@ -217,15 +217,15 @@ public final class PartialBootstrapCleanupServer {
                 .childHandler(new ChannelInitializer<SocketChannel>() {
                     @Override
                     protected void initChannel(SocketChannel child) {
-                        // Có thể đang race với shutdown.
+                        // May race with shutdown.
                         if (stopping.get()) {
                             child.close();
                             return;
                         }
                         children.add(child);
-                        // Nếu STOPPING xảy ra ngay giữa hai thao tác,
-                        // child vẫn được đóng kể cả khi snapshot group
-                        // đã được chụp trước lúc child được thêm.
+                        // If STOPPING occurred between these two steps,
+                        // child is still closed even if the group snapshot
+                        // was already taken prior to adding child.
                         if (stopping.get()) {
                             child.close();
                             return;
@@ -241,20 +241,20 @@ public final class PartialBootstrapCleanupServer {
                     }
                 });
 
-            // bind() có thể trả future đang pending hoặc ném lỗi đồng bộ.
+            // bind() can return a pending future or throw synchronously.
             ChannelFuture bindFuture =
                 bootstrap.bind("127.0.0.1", 8080);
 
-            // Giữ tham chiếu Channel TRƯỚC khi đợi future hoàn tất.
-            // Như vậy finally vẫn xử lý được trường hợp bind thất bại.
+            // Capture Channel reference BEFORE awaiting future completion.
+            // That way finally still handles bind failure cases.
             serverChannel = bindFuture.channel();
 
-            // sync() chỉ ở main (luồng có quyền chờ), không ở EventLoop.
+            // sync() only on main (thread allowed to wait), never in EventLoop.
             bindFuture.sync();
             System.out.println("READY on 127.0.0.1:8080");
             serverChannel.closeFuture().sync();
         } finally {
-            // Rollback cũng chạy nếu constructor, cấu hình hoặc bind lỗi.
+            // Rollback also executes if constructors, config, or bind fail.
             stopping.set(true);
             closeBestEffort(serverChannel);
             closeChildrenBestEffort(children);
@@ -268,20 +268,20 @@ public final class PartialBootstrapCleanupServer {
         if (channel == null) return;
         try {
             if (!channel.close().awaitUninterruptibly(CLOSE_WAIT_MS)) {
-                System.err.println("Server Channel chưa đóng sau timeout");
+                System.err.println("Server Channel did not close before timeout");
             }
         } catch (RuntimeException error) {
-            System.err.println("Không đóng được Server Channel: " + error);
+            System.err.println("Failed closing Server Channel: " + error);
         }
     }
 
     private static void closeChildrenBestEffort(ChannelGroup children) {
         try {
             if (!children.close().awaitUninterruptibly(CLOSE_WAIT_MS)) {
-                System.err.println("Một số child Channel chưa đóng kịp");
+                System.err.println("Some child Channels did not close in time");
             }
         } catch (RuntimeException error) {
-            System.err.println("Không đóng hết child Channels: " + error);
+            System.err.println("Failed closing all child Channels: " + error);
         }
     }
 
@@ -289,13 +289,13 @@ public final class PartialBootstrapCleanupServer {
             EventExecutorGroup group, String name) {
         if (group == null) return;
         try {
-            // Quiet period = 0 để rollback không đợi có khoảng nhàn rỗi;
-            // timeoutGraceful = 5s; await tối đa 6s ở main.
+            // Quiet period = 0 so rollback doesn't wait for idle window;
+            // timeoutGraceful = 5s; await up to 6s on main.
             boolean done = group.shutdownGracefully(
                 0, 5, TimeUnit.SECONDS
             ).awaitUninterruptibly(6, TimeUnit.SECONDS);
             if (!done) {
-                System.err.println(name + " chưa terminate sau timeout");
+                System.err.println(name + " did not terminate before timeout");
             }
         } catch (RuntimeException error) {
             System.err.println("Shutdown group " + name + ": " + error);
@@ -304,63 +304,63 @@ public final class PartialBootstrapCleanupServer {
 }
 ~~~
 
-Chạy server rồi dùng **nc 127.0.0.1 8080** (nếu đã cài netcat), nhập một dòng như **xin chao**; phản hồi dự kiến là **echo: xin chao**. Muốn quan sát lỗi bind, có thể cố ý để một tiến trình khác đang chiếm cổng 8080 và chạy server thêm lần nữa.
+Run the server and use **`nc 127.0.0.1 8080`** (if netcat is installed), type a line like **`xin chao`**; expected reply is **`echo: xin chao`**. To observe a bind failure, intentionally hold port 8080 with another process and launch the server again.
 
-**Phân tích điểm quyết định trong ví dụ:**
+**Analysis of key design decisions:**
 
-1. **Try/finally bao phủ cả quá trình tạo group.** Nếu **workerGroup** hoặc **businessGroup** khởi tạo thất bại, các group đã tạo trước đó vẫn được shutdown.
-2. **Channel được lưu ngay sau bind().** Khi **bindFuture.sync()** báo lỗi, đoạn **finally** vẫn có thể close Channel trả về, kể cả Netty đã tự đóng nó; close nhiều lần là thao tác được thiết kế an toàn ở mức Channel.
-3. **Đóng listening Channel trước.** Server ngừng nhận kết nối mới rồi mới đóng các Channel con đã accept.
-4. **ChannelGroup** theo dõi child Channels. Khi Channel đóng, Netty loại nó khỏi group; khi rollback, gọi **children.close()** cho những Channel còn ở trong group.
-5. **Cờ stopping ngăn race khi shutdown.** Nếu có Channel vừa được accept đúng lúc bắt đầu cleanup, **initChannel** kiểm tra cờ trước/sau khi thêm vào group; những Channel đến muộn được đóng, tránh bỏ sót trong snapshot đóng nhóm.
-6. **Không tắt executor của handler trước khi đóng child Channel.** Các callback vòng đời của handler vẫn có executor để chạy trong giai đoạn đóng.
-7. **Cleanup dùng timeout và best effort.** Nếu một bước không hoàn tất, mã ghi lỗi rồi thử các bước còn lại; tránh bỏ qua toàn bộ cleanup vì một lỗi bất thường.
-8. **Không chặn EventLoop.** Chờ bind, close và shutdown chỉ diễn ra trên main. **EchoHandler** dùng write Future listener.
+1. **`try/finally` wraps group creation.** If **`workerGroup`** or **`businessGroup`** throws during construction, previously allocated groups still shut down.
+2. **Channel captured immediately after `bind()`.** When **`bindFuture.sync()`** fails, **`finally`** can still close the returned Channel even if Netty already closed it; calling close multiple times is designed to be safe at the Channel layer.
+3. **Close listening Channel first.** The server stops accepting new connections before closing accepted child Channels.
+4. **`ChannelGroup`** tracks child Channels. When a Channel closes, Netty removes it from the group; during rollback, **`children.close()`** closes any Channels still remaining in the group.
+5. **`stopping` flag prevents shutdown races.** If a Channel is accepted right as cleanup begins, **`initChannel`** checks the flag before and after adding to the group; late arrivals are closed rather than slipping past the group-close snapshot.
+6. **Never stop handler executors before closing child Channels.** Handler lifecycle callbacks still have an executor to run on during closure.
+7. **Cleanup uses timeouts and best effort.** If one step fails, code logs the error and proceeds with remaining steps, avoiding skipping full cleanup over one unexpected exception.
+8. **Never block the EventLoop.** Waiting on bind, close, and shutdown occurs only on `main`. **`EchoHandler`** uses a write Future listener.
 
-**Giới hạn:** Đây là server echo minh họa, chưa hỗ trợ readiness nhiều điều kiện, TLS, authentication, graceful draining ở tầng giao thức, công cụ quan sát shutdown hoặc chính sách ứng dụng cho yêu cầu đang thực thi. Cần kiểm tra tài nguyên nào là shared trước khi mang mẫu này vào hệ thống lớn: **chỉ shutdown group mà chính thành phần server đã tạo**.
+**Limitations:** This is an echo demo server without multi-condition readiness, TLS, authentication, protocol-level graceful draining, shutdown observability metrics, or app policies for in-flight requests. Check which resources are shared before bringing this pattern into a larger system: **shut down only groups created by the server component itself**.
 
-## 6. Điểm quan trọng: Future của bind có thể hoàn tất sau khi gọi API
+## 6. Key Point: The Bind Future Can Complete After the API Call Returns
 
-Trong Netty, **bootstrap.bind(...)** thường trả về **ChannelFuture** đại diện cho một thao tác bất đồng bộ. Code sau không đủ để xác nhận server đã khởi động thành công:
+In Netty, **`bootstrap.bind(...)`** normally returns a **`ChannelFuture`** representing an asynchronous operation. The code below is insufficient to confirm the server started cleanly:
 
 ~~~java
-// SAI nếu kết luận "READY" ngay sau lời gọi bind.
+// WRONG if concluding "READY" immediately after calling bind.
 ChannelFuture bindFuture = bootstrap.bind(8080);
-System.out.println("Server READY"); // bindFuture có thể chưa hoàn tất.
+System.out.println("Server READY"); // bindFuture may still be pending.
 ~~~
 
-Lúc này Future có thể đang pending hoặc đã thất bại. Không nên tự cho rằng cổng đã được bind chỉ vì **bind(...)** trả về một object Future. Phải dựa trên kết quả Future:
+At that instant, the Future may still be pending or already failed. Never assume the port is bound merely because **`bind(...)`** returned a Future object. Act on the Future's result:
 
 ~~~java
-// Hợp lý trong thread main của chương trình khởi tạo:
+// Valid on the main thread of an initialization program:
 ChannelFuture bindFuture = bootstrap.bind(8080);
 Channel listeningChannel = bindFuture.channel();
 try {
-    bindFuture.sync();  // Nếu bind thất bại, ném ra nguyên nhân thích hợp.
-    System.out.println("Bind thành công");
+    bindFuture.sync();  // Rethrows the proper cause if bind failed.
+    System.out.println("Bind succeeded");
 } finally {
     listeningChannel.close().syncUninterruptibly();
 }
 ~~~
 
-Đây là ví dụ cục bộ về vòng đời Channel; EventLoopGroup và tài nguyên khác vẫn phải được dọn trong **finally** ở phạm vi bên ngoài như mục 5. Nếu **bind() tự ném exception trước khi trả Future**, biến Channel có thể chưa được gán; outer finally vẫn dọn group.
+This is a local Channel-lifecycle snippet; `EventLoopGroup`s and other resources must still be cleaned up in an outer **`finally`** as in Section 5. If **`bind()` throws synchronously before returning a Future**, the Channel variable remains unassigned while the outer `finally` still shuts down the groups.
 
-### Nếu không muốn chặn thread điều phối?
+### What If You Cannot Block the Coordinating Thread?
 
-Bạn có thể dùng **bindFuture.addListener** thay vì **sync**. Tuy nhiên, listener của Future gắn với Channel có thể chạy trên EventLoop. Vì vậy **không thực hiện cleanup có chờ đồng bộ trực tiếp trong listener**.
+You can use **`bindFuture.addListener`** instead of **`sync`**. However, a Channel Future listener may run on an EventLoop. Thus **never perform blocking cleanup directly inside the listener**.
 
 ~~~java
-// Phác thảo tích hợp vào lifecycle manager; các đối tượng được tạo trước.
+// Integration sketch for a lifecycle manager; objects pre-created.
 ChannelFuture bindFuture = bootstrap.bind(address);
 Channel candidate = bindFuture.channel();
 
 bindFuture.addListener((ChannelFutureListener) result -> {
     if (!result.isSuccess()) {
-        candidate.close();  // Không chờ trong listener.
-        // Báo lỗi và lên lịch rollback trên executor quản lý vòng đời.
+        candidate.close();  // Do not block inside the listener.
+        // Report error and schedule rollback on lifecycle coordinator executor.
         lifecycleCoordinator.execute(() -> rollbackOnce(result.cause()));
     } else if (stopping.get()) {
-        // Lệnh stop có thể xuất hiện trước khi bind trả kết quả.
+        // Stop signal may have arrived before bind finished.
         candidate.close();
         lifecycleCoordinator.execute(() -> rollbackOnce(null));
     } else {
@@ -369,20 +369,20 @@ bindFuture.addListener((ChannelFutureListener) result -> {
 });
 ~~~
 
-Các tên **address**, **lifecycleCoordinator**, **stopping**, **rollbackOnce** và **validateThenPublishReady** đại diện cho thành phần do ứng dụng triển khai; đoạn phác thảo tập trung vào cách dispatch sự kiện, **không phải lớp có thể chạy độc lập**. Trong một lifecycle manager hoàn chỉnh, bước kiểm tra readiness cuối cùng và các lệnh start/stop phải được tuần tự hóa trên coordinator để tránh trường hợp **STOPPING** đã xảy ra nhưng một callback đến muộn lại xuất bản trạng thái READY.
+Names like **`address`**, **`lifecycleCoordinator`**, **`stopping`**, **`rollbackOnce`**, and **`validateThenPublishReady`** represent application-implemented components; this sketch focuses on event dispatch and is **not a runnable standalone class**. In a full lifecycle manager, final readiness checks and start/stop commands must serialize on the coordinator to avoid a race where **`STOPPING`** already happened yet a late callback publishes READY.
 
-Điều kiện vận hành của coordinator: nó cần còn sống đủ lâu để thực hiện rollback; nếu chính coordinator đã shutdown và từ chối task, phải có đường xử lý fallback và báo lỗi rõ. Không để mất tài nguyên vì một tác vụ rollback không được enqueue.
+Operational prerequisite for the coordinator: it must remain alive long enough to execute rollback; if the coordinator itself already shut down and rejects tasks, provide a fallback path and clear error logging. Never drop resources because a rollback task could not be enqueued.
 
-### Phân biệt lỗi cục bộ với kết quả từ máy bên kia
+### Distinguishing Local Errors from Peer Outcomes
 
-Với **Bootstrap.connect(...)**, một connect Future thất bại có nghĩa kết nối lần này không thiết lập được. Với **writeAndFlush(...)**, write Future thất bại có thể xảy ra sau khi một phần dữ liệu đã được hệ điều hành hoặc peer nhận. Nếu request nghiệp vụ đã được gửi, trạng thái thực thi phía server có thể **chưa xác định**. Cleanup Channel không tự biến timeout thành bằng chứng thất bại nghiệp vụ; cần correlation ID, idempotency và đối soát theo giao thức.
+With **`Bootstrap.connect(...)`**, a failed connect Future means that connection attempt failed to establish. With **`writeAndFlush(...)`**, a write Future failure can happen after part of the data already reached the OS or peer. If a business request was transmitted, server execution state may be **unknown**. Channel cleanup does not turn a timeout into proof of business failure; use correlation IDs, idempotency, and protocol reconciliation.
 
-## 7. Một bước thành công, bước sau thất bại: rollback nhiều cổng
+## 7. Step One Succeeds, Step Two Fails: Multi-Port Rollback
 
-Một hệ thống có thể khởi động cả cổng API, cổng quản trị và UDP endpoint. Nếu quy tắc là **mọi endpoint phải sẵn sàng thì mới công bố READY**, việc bind thành công cổng đầu tiên chỉ là thành công tạm thời.
+A system might start an API port, an admin port, and a UDP endpoint. If the rule is **every endpoint must be ready before advertising READY**, binding the first port is only tentative success.
 
 ~~~java
-// Đoạn minh họa nằm trong try/finally bao trùm cả EventLoopGroup.
+// Snippet inside a try/finally wrapping all EventLoopGroups.
 List<Channel> listeners = new ArrayList<>();
 try {
     ChannelFuture api = bootstrap.bind(9000);
@@ -393,40 +393,40 @@ try {
     listeners.add(admin.channel());
     admin.sync();
 
-    // Chỉ công bố READY khi các endpoint bắt buộc đã thành công.
+    // Publish READY only once all required endpoints succeed.
     System.out.println("READY: API + ADMIN");
 } finally {
-    // Rollback cả endpoint đã bind trước đó nếu endpoint sau lỗi.
+    // Roll back earlier bound endpoints if a later endpoint fails.
     for (Channel channel : listeners) {
         channel.close().syncUninterruptibly();
     }
 }
 ~~~
 
-Đây là đoạn mô tả **vòng đời nhiều Channel**, yêu cầu **bootstrap**, **List**, **ArrayList** và các group đã được tạo trong phạm vi bên ngoài. Trong sản phẩm, tách việc **khởi tạo** khỏi giai đoạn **phục vụ** để tránh đóng endpoint ngay sau khi đánh dấu READY; khi chạy bình thường, vòng đời phục vụ sẽ kéo dài tới lúc có yêu cầu stop. Dù đoạn mã minh họa đơn giản dùng try/finally, nguyên tắc thực tế là:
+This illustrates **multi-Channel lifecycle**, assuming **`bootstrap`**, **`List`**, **`ArrayList`**, and outer groups exist. In production, separate **initialization** from the **serving phase** so endpoints do not close right after marking READY; during normal runs, serving lasts until a stop request arrives. While the simple snippet uses `try/finally`, practical rules are:
 
-- Giữ tham chiếu **ngay sau mỗi bind() trả về**, trước khi chờ kết quả.
-- Nếu bind thứ hai thất bại, đóng Channel thứ nhất và thứ hai (nếu Channel thứ hai đã được tạo).
-- Nếu nhiều Future bind chạy song song, chờ/quan sát tất cả Future liên quan, dừng chấp nhận endpoint đã thành công nhưng không còn cần thiết, và xử lý kết quả đến muộn.
-- Không đánh dấu READY cho cả dịch vụ khi mới có một subset endpoint hợp lệ, trừ khi thiết kế cho phép **degraded mode** được định nghĩa rõ.
+- Track the reference **immediately after each `bind()` returns**, before awaiting completion.
+- If the second bind fails, close both the first Channel and the second (if created).
+- If multiple bind Futures run in parallel, await/observe all involved Futures, close endpoints that succeeded yet are no longer needed, and handle late completions.
+- Never mark the whole service READY when only a subset of endpoints came up, unless an explicit **degraded mode** is designed.
 
-Với UDP, bạn dùng **Bootstrap + NioDatagramChannel/EpollDatagramChannel/KQueueDatagramChannel** phù hợp, nhưng logic rollback vẫn tương tự: lưu Channel, quan sát bind Future, đóng endpoint và shutdown những EventLoopGroup đã cấp phát. DatagramChannel không có tập child TCP Channels riêng như server TCP.
+For UDP, use **`Bootstrap` + `NioDatagramChannel`/`EpollDatagramChannel`/`KQueueDatagramChannel`** as appropriate, with the same rollback logic: record the Channel, check bind Future, close the endpoint, and shut down allocated `EventLoopGroup`s. A `DatagramChannel` has no separate set of TCP child Channels like a TCP server.
 
-## 8. Nếu khởi tạo pipeline của một kết nối con bị lỗi?
+## 8. What If Initializing a Child Connection's Pipeline Fails?
 
-Server có thể đã READY và tiếp tục nhận các kết nối hợp lệ, nhưng **ChannelInitializer.initChannel** của một kết nối cụ thể gặp ngoại lệ: thiếu thành phần codec, tùy chọn handler không hợp lệ hoặc thất bại khi tạo trạng thái phiên.
+A server can be READY and accepting valid clients while **`ChannelInitializer.initChannel`** for one specific connection throws an exception: missing codec component, invalid handler option, or failure creating session state.
 
-Không nên shutdown toàn bộ server cho mọi lỗi này. Thường cần:
+You should not shut down the entire server for every such error. Normally:
 
-1. Ghi nhận sự cố của **Channel con** và đóng Channel bị ảnh hưởng.
-2. Giải phóng các object do khởi tạo phiên đã cấp phát trước điểm lỗi.
-3. Hủy timer, tác vụ pending và listener còn gắn với phiên đó.
-4. Bảo đảm các ByteBuf đã tạo mà **chưa bàn giao quyền sở hữu cho Netty** được release.
-5. Nếu tỷ lệ lỗi tăng, chuyển hệ thống sang chế độ unhealthy hoặc dừng server theo **chính sách vận hành**, thay vì để một handler tự shutdown EventLoopGroup chia sẻ.
+1. Log the **child Channel** failure and close the affected Channel.
+2. Release any objects allocated by session setup prior to the failure point.
+3. Cancel timers, pending tasks, and listeners tied to that session.
+4. Ensure any created `ByteBuf`s **not yet transferred to Netty ownership** are released.
+5. If failure rates spike, transition the system to unhealthy or stop the server per **operational policy**, rather than letting one handler shut down a shared `EventLoopGroup`.
 
-Netty có cơ chế xử lý ngoại lệ trong **ChannelInitializer** và thường đóng Channel khi khởi tạo pipeline thất bại. Dù vậy, Netty **không biết** về mọi tài nguyên ngoài Netty do code của bạn đã tạo, ví dụ một file handle, timer riêng, repository session hoặc kết nối phụ trợ. Chúng phải được quản lý ở phạm vi session.
+Netty catches exceptions inside **`ChannelInitializer`** and normally closes the Channel when pipeline initialization fails. Even so, Netty **knows nothing** about non-Netty resources your code created—such as file handles, custom timers, session repositories, or auxiliary connections. Those must be cleaned up at the session scope.
 
-### Ví dụ handler sở hữu một timeout
+### Example Handler Owning a Timer
 
 ~~~java
 import io.netty.channel.ChannelHandlerContext;
@@ -459,96 +459,96 @@ final class SessionTimeoutHandler extends ChannelInboundHandlerAdapter {
 
     @Override
     public void handlerRemoved(ChannelHandlerContext ctx) {
-        cancelTimeout();  // Cả trường hợp handler bị remove riêng.
+        cancelTimeout();  // Also handles removing the handler directly.
     }
 }
 ~~~
 
-Timer được tạo trên executor của context, nên callback xử lý timeout cũng ở executor tương ứng; không phải luồng mới tạo riêng cho mỗi kết nối. Đây là timer ví dụ đóng kết nối sau 10 giây từ khi active; để triển khai **idle timeout thực sự**, cần reset lịch khi có dữ liệu hoặc dùng **IdleStateHandler**. **cancelTimeout()** được gọi ở nhiều callback nhưng thực chất chỉ hủy một timer còn tồn tại, thể hiện nguyên tắc cleanup idempotent.
+The timer is scheduled on the context's executor, so the timeout callback runs on that executor too rather than spawning a new thread per connection. This example timer closes the connection 10 seconds after activation; to implement a **true idle timeout**, reschedule on activity or use **`IdleStateHandler`**. Calling **`cancelTimeout()`** from multiple callbacks safely cancels an active timer at most once, illustrating idempotent cleanup.
 
-Nếu một handler giữ ByteBuf đã **retain()**, nó phải **release()** trong mọi đường hoàn tất/timeout/đóng Channel theo đúng số tham chiếu đang sở hữu. Không release Buffer mà handler đã chuyển giao cho downstream hoặc outbound.
+If a handler holds a **`retain()`ed `ByteBuf`**, it must **`release()`** its owned references across every completion, timeout, and Channel-close path. Never release buffers whose ownership has already been transferred downstream or outbound.
 
-## 9. TLS, executor dùng chung và cleanup theo quyền sở hữu
+## 9. TLS, Shared Executors, and Ownership-Based Cleanup
 
-### TLS handshake thất bại
+### TLS Handshake Failures
 
-**SslHandler** thường nằm gần đầu pipeline, được thêm vào mỗi Channel từ cấu hình **SslContext**. Socket **channelActive** không bảo đảm TLS đã handshake xong; handshake có Future riêng. Nếu handshake của một client thất bại, chính sách thường là đóng **Channel của client đó** và hủy trạng thái phiên. Không tự động rollback cả listener TCP nếu các kết nối khác vẫn phục vụ được.
+**`SslHandler`** normally sits near the head of the pipeline, instantiated per Channel from **`SslContext`**. Socket **`channelActive`** does not guarantee TLS handshaking finished; the handshake exposes its own Future. If one client's handshake fails, policy usually closes **that client's Channel** and cleans up session state. Do not automatically roll back the entire TCP listener while other connections remain healthy.
 
-Nếu bước **xây dựng SslContext chung** thất bại trong startup do file chứng chỉ không tồn tại hoặc cấu hình TLS sai, server có thể chưa nên bind/READY. Khi đó phải rollback các EventLoopGroup/executor đã tạo trước đó.
+If **building the shared `SslContext`** fails at startup because certificate files are missing or TLS config is invalid, the server should not bind or go READY. Roll back previously created `EventLoopGroup`s and executors.
 
-**Lưu ý về SslContext:** Một số implementation/provider native của Netty có vòng đời **reference-counted**. Khi ứng dụng tự sở hữu context kiểu này, phải giải phóng theo hợp đồng API, **sau khi các Channel/SslHandler còn dùng nó đã kết thúc**. Tránh gọi release tùy tiện vào context được quản lý bởi thư viện khác hoặc đang được chia sẻ với server khác.
+**Note on `SslContext`:** Certain Netty native/OpenSSL implementations use **reference counting**. When the application owns such a context, release it per the API contract **after all Channels/`SslHandler`s using it have stopped**. Avoid releasing contexts managed by external libraries or shared with other servers.
 
-### Executor và pool tài nguyên dùng chung
+### Shared Executors and Resource Pools
 
-Hai server cùng chạy trong một tiến trình có thể chia sẻ worker EventLoopGroup hoặc executor nghiệp vụ. Nếu Server B startup thất bại, chỉ thu hồi Channel và tài nguyên **do B sở hữu**. Việc shutdown executor chung sẽ khiến Server A ngừng hoạt động.
+Two servers running in the same process may share a worker `EventLoopGroup` or business executor. If Server B fails startup, reclaim only the Channels and resources **owned by Server B**. Shutting down the shared executor would bring down Server A.
 
-Một bảng quản lý ownership đơn giản giúp tránh lỗi:
+A simple ownership table prevents errors:
 
-| Thành phần | Owner | Khi Server B startup lỗi |
+| Component | Owner | When Server B Startup Fails |
 | --- | --- | --- |
 | Server B listening Channel | Server B | Close |
-| Child Channels của Server B | Server B/session | Close hoặc drain theo chính sách |
-| Worker EventLoopGroup do B tạo | Server B | Shutdown |
-| EventLoopGroup được ứng dụng cha chia sẻ | Application lifecycle manager | B **không** shutdown |
-| Business executor riêng B | Server B | Shutdown |
-| SslContext dùng chung A+B | TLS lifecycle manager | B chỉ bỏ quyền sử dụng; manager quyết định thời điểm giải phóng |
+| Server B child Channels | Server B / session | Close or drain per policy |
+| Worker `EventLoopGroup` created by B | Server B | Shut down |
+| `EventLoopGroup` shared from parent app | Application lifecycle manager | B **must not** shut down |
+| B's dedicated business executor | Server B | Shut down |
+| `SslContext` shared by A+B | TLS lifecycle manager | B only drops usage; manager decides when to release |
 
-**Một tài nguyên được đóng đúng một lần theo owner** là mục tiêu về mặt thiết kế. Hàm cleanup có thể được gọi lại, nhưng phải an toàn khi chạy nhiều lần, không release hai lần ByteBuf và không thông báo READY sau khi trạng thái STOPPING đã xuất hiện.
+**Each resource closed once by its owner** is the design target. Cleanup functions may be invoked multiple times, yet must remain idempotent, never double-release `ByteBuf`s, and never publish READY once STOPPING has been entered.
 
-## 10. Kiểm thử partial startup bằng fault injection
+## 10. Testing Partial Startup with Fault Injection
 
-Viết test cho đường **thành công** là chưa đủ. Với cleanup, giá trị lớn nhất thường đến từ việc cố tình tạo lỗi sau mỗi mốc cấp phát và kiểm tra tài nguyên còn sống:
+Testing only the **happy path** is insufficient. For cleanup, the highest value comes from intentionally injecting faults after each allocation milestone and verifying no resources remain alive:
 
-| Tình huống tiêm lỗi | Cách mô phỏng | Kết quả mong đợi |
+| Fault Injection Scenario | How to Simulate | Expected Outcome |
 | --- | --- | --- |
-| Cấu hình không hợp lệ | Port sai, thiếu tham số bắt buộc | Chưa tạo group; báo lỗi sớm |
-| Lỗi sau khi tạo boss | Ném exception thử nghiệm trước khi tạo worker | Boss được shutdown; không còn thread giữ tiến trình |
-| Lỗi sau khi tạo cả hai group | Ném exception khi tạo business executor hoặc TLS setup | Tất cả group do ứng dụng sở hữu được dọn |
-| Cổng TCP bị chiếm | Giữ cổng 8080 bằng tiến trình/socket khác trước khi bind | Bind Future thất bại; listening Channel và group được đóng |
-| Cổng quản trị thứ hai bị chiếm | Bind cổng đầu thành công rồi cố tình gây lỗi cổng thứ hai | Đóng cả endpoint đã bind thành công |
-| Lỗi initChannel | Handler constructor/handlerAdded ném exception có kiểm soát | Child Channel đóng; timer/buffer phiên được dọn |
-| Stop đúng lúc bind pending | Điều phối stop khi Future bind chưa hoàn tất | Channel thành công muộn vẫn bị đóng; không xuất bản READY |
-| Child vừa accept khi shutdown | Tạo client liên tục trong lúc stop | Không để lọt Channel mới ngoài danh sách cleanup |
-| Handler đang giữ ByteBuf | Tạo payload và hủy phiên trước khi gửi | Reference count được release đúng, không leak hoặc double release |
-| Executor không terminate đúng hạn | Mô phỏng task blocking lâu hơn timeout shutdown | Log kết quả shutdown chưa hoàn tất; hệ thống không báo dọn sạch giả |
-| TLS handshake thất bại | Client dùng handshake sai hoặc cert không hợp lệ | Đóng phiên bị lỗi, listener khác vẫn hoạt động theo policy |
+| Invalid config | Bad port, missing required params | No groups created; early failure reported |
+| Error after boss creation | Throw test exception before worker creation | Boss shut down; no lingering threads keep process alive |
+| Error after both groups created | Throw exception during business executor or TLS setup | All app-owned groups cleaned up |
+| Occupied TCP port | Hold port 8080 with another socket/process before bind | Bind Future fails; listening Channel and groups closed |
+| Occupied second admin port | Bind first port cleanly then force second port error | Closes already-bound first endpoint too |
+| `initChannel` error | Handler constructor/`handlerAdded` throws controlled exception | Child Channel closed; session timers/buffers cleaned up |
+| Stop while bind pending | Trigger stop before bind Future resolves | Late-succeeding Channel still closed; READY never published |
+| Child accepted during shutdown | Connect clients continuously during stop | No newly accepted Channels escape group cleanup |
+| Handler holding `ByteBuf` | Create payload and cancel session before sending | Reference count released cleanly; no leak or double release |
+| Executor fails to terminate on time | Simulate task blocking longer than shutdown timeout | Logs incomplete shutdown clearly; does not falsely report clean stop |
+| TLS handshake failure | Client sends bad handshake or invalid cert | Closes failing session; other listeners stay up per policy |
 
-**Kiểm thử cấp độ nào?**
+**At which test levels?**
 
-- **Unit test**: tách lifecycle manager và fake factory để bơm lỗi theo từng giai đoạn; assert đã gọi cleanup đúng tài nguyên, đúng số lần và đúng thứ tự.
-- **EmbeddedChannel**: phù hợp kiểm tra **ChannelHandler/ChannelInitializer**, timer cleanup, inbound/outbound, ByteBuf ownership; không thay thế được bind cổng thật.
-- **Integration test**: dùng socket TCP/UDP thật để kiểm tra bind failure, đóng listening Channel, các child Channel, TLS handshake và khả năng group termination.
-- **Load/shutdown test**: nhiều client đang kết nối, request đang xử lý hoặc outbound buffer còn dữ liệu; kiểm tra số thread, số Channel và memory sau shutdown.
+- **Unit tests**: decouple lifecycle manager with fake factories to inject failures at each stage; assert cleanup ran on the right resources, right count, and right order.
+- **`EmbeddedChannel`**: ideal for testing **`ChannelHandler`/`ChannelInitializer`**, timer cleanup, inbound/outbound, and `ByteBuf` ownership; cannot substitute for real port binds.
+- **Integration tests**: use real TCP/UDP sockets to test bind failures, closing listening Channels, child Channels, TLS handshakes, and group termination.
+- **Load/shutdown tests**: run with many active clients, in-flight requests, or buffered outbound writes; verify thread counts, Channel counts, and memory after shutdown.
 
-Khi kiểm thử, đừng chỉ dựa vào việc phương thức **shutdownGracefully()** đã được gọi. **Future termination** phải hoàn tất theo kỳ vọng; nếu hết timeout hoặc Future thất bại, kết quả kiểm thử cần phát hiện.
+When testing, do not merely assert **`shutdownGracefully()`** was called. The **termination Future** must complete as expected; if it times out or fails, the test must catch it.
 
-## 11. Những lỗi triển khai thường gặp
+## 11. Common Implementation Mistakes
 
-| Lỗi | Tại sao nguy hiểm? | Cách sửa |
+| Mistake | Why Dangerous? | Fix |
 | --- | --- | --- |
-| Tạo group trước try/finally | Exception giữa các constructor bỏ qua cleanup | Đưa từng bước acquire vào phạm vi có finally, dùng biến null theo dõi |
-| Chỉ shutdown khi bind đã thành công | Lỗi bind vẫn để lại EventLoopGroup | Cleanup dù Future thành công hay thất bại |
-| Đánh dấu READY ngay sau bind() | Future có thể còn pending hoặc các bước khác chưa sẵn sàng | Chỉ READY sau khi mọi điều kiện bắt buộc hoàn tất |
-| Tắt worker group trước khi đóng Channel | Handler và close callback có thể không còn executor để hoàn tất | Ngừng accept, đóng Channel, sau đó shutdown groups |
-| Cleanup gọi sync() trong Future listener | Listener có thể chạy trên EventLoop và gây block/deadlock | Dùng nonblocking Future chain hoặc lifecycle coordinator bên ngoài |
-| Một ngoại lệ trong cleanup ngăn dọn các resource khác | Rò rỉ thêm tài nguyên không liên quan | Thử từng cleanup độc lập, gom/log lỗi |
-| Shutdown EventLoopGroup được chia sẻ | Dịch vụ khác bị ảnh hưởng | Phân định rõ owned và borrowed |
-| Quên đóng cổng đã bind trước khi cổng khác lỗi | Tiến trình vẫn nghe một phần cổng | Theo dõi danh sách Channel đã tạo |
-| Không xét bind/stop race | Callback đến muộn có thể đưa server trở lại READY | Cờ STOPPING + state machine, kiểm tra ở coordinator |
-| Quên hủy timer hoặc release ByteBuf | Rò rỉ tác vụ/bộ nhớ ngoài GC heap | Dọn theo vòng đời session và ownership |
-| Chờ shutdown vô thời hạn | Tiến trình dừng không dự đoán được | Timeout, quan sát trạng thái chưa terminate và xử lý escalation |
+| Creating groups before `try/finally` | Exception between constructors skips cleanup | Move every acquisition inside `finally`-guarded scope using `null`-initialized variables |
+| Shutting down only when bind succeeded | Failed bind leaks `EventLoopGroup`s | Clean up regardless of Future success or failure |
+| Marking READY right after `bind()` | Future may still be pending or later steps unready | Mark READY only once all mandatory prerequisites pass |
+| Stopping worker group before closing Channels | Handlers and close callbacks lose executor to finish | Stop accepts, close Channels, then shut down groups |
+| Cleanup calls `sync()` inside Future listener | Listener may run on EventLoop causing block/deadlock | Use non-blocking Future chains or external lifecycle coordinator |
+| One cleanup exception skips remaining resources | Leaks unrelated resources | Run each cleanup independently, aggregating/logging errors |
+| Shutting down shared `EventLoopGroup` | Disrupts other services | Strictly separate owned vs. borrowed resources |
+| Forgetting to close first bound port when second fails | Process remains listening on partial ports | Track created Channels in a list |
+| Ignoring bind/stop races | Late callback flips server back to READY | Use STOPPING flag + state machine serialized on coordinator |
+| Forgetting to cancel timers or release `ByteBuf` | Leaks tasks and off-heap memory | Clean up per session lifecycle and ownership |
+| Waiting indefinitely on shutdown | Process exit hangs unpredictably | Use timeouts, observe non-terminated state, escalate cleanly |
 
-## 12. Câu hỏi tự đánh giá và bài thực hành
+## 12. Self-Assessment Questions and Practice Exercises
 
-1. Server tạo **bossGroup** thành công rồi tạo **workerGroup** bị exception. Vì sao **finally** phải nằm bao quanh cả quá trình tạo resource?
-2. Nếu **bootstrap.bind(...)** trả Future nhưng **bindFuture.sync()** thất bại, biến **serverChannel** nên được gán vào thời điểm nào để cleanup có thể xử lý nó?
-3. Vì sao phải đóng listening Channel trước khi shutdown EventLoopGroup? Các child Channels đang tồn tại cần được xử lý thế nào?
-4. Server B dùng worker group chia sẻ từ ứng dụng cha. Server B bind lỗi. Tài nguyên nào B được tự shutdown, tài nguyên nào phải để ứng dụng cha quản lý?
-5. Hai endpoint 9000 và 9001 đều bắt buộc. Endpoint 9000 thành công, 9001 thất bại. Điều kiện READY và rollback nên hoạt động thế nào?
-6. Một callback **bindFuture.addListener** nhận lỗi. Vì sao không nên gọi **group.shutdownGracefully().syncUninterruptibly()** ngay trong listener đó?
-7. Cách phòng ngừa race khi Channel con được accept ngay lúc server bắt đầu shutdown là gì?
-8. Handler tạo timer rồi bị remove trước khi kết nối đóng. Callback nào cần hủy timer để không giữ state không cần thiết?
-9. Khi **SslHandler.handshakeFuture()** của một client thất bại, vì sao thường chỉ đóng phiên đó mà chưa nhất thiết shutdown toàn server?
-10. Thiết kế một test cố tình ném exception sau mỗi bước cấp phát và kiểm tra các Future shutdown để xác nhận không rò rỉ thread, Channel hoặc ByteBuf.
+1. A server creates **`bossGroup`** cleanly then throws an exception creating **`workerGroup`**. Why must **`finally`** wrap the entire resource-creation block?
+2. If **`bootstrap.bind(...)`** returns a Future yet **`bindFuture.sync()`** fails, when should **`serverChannel`** be assigned so cleanup can handle it?
+3. Why must listening Channels close before shutting down `EventLoopGroup`s? How should existing child Channels be handled?
+4. Server B uses a worker group shared from a parent app. Server B fails to bind. Which resources may B shut down itself, and which must remain managed by the parent app?
+5. Both endpoints 9000 and 9001 are mandatory. Endpoint 9000 succeeds and 9001 fails. How should READY status and rollback behave?
+6. A **`bindFuture.addListener`** callback receives a failure. Why shouldn't you call **`group.shutdownGracefully().syncUninterruptibly()`** directly inside that listener?
+7. How do you prevent races when a child Channel is accepted right as the server begins shutting down?
+8. A handler creates a timer and is removed before the connection closes. Which callback must cancel the timer to avoid retaining unnecessary state?
+9. When one client's **`SslHandler.handshakeFuture()`** fails, why do you normally close only that session rather than shutting down the whole server?
+10. Design a test that intentionally throws an exception after each allocation step and inspects shutdown Futures to verify zero leaked threads, Channels, or `ByteBuf`s.
 
-**Ghi nhớ:** Khởi tạo một phần vẫn tạo ra trách nhiệm dọn dẹp đầy đủ. Hãy xác định **owner của từng tài nguyên**, ghi nhận tài nguyên ngay khi acquire thành công, đánh giá kết quả bất đồng bộ qua **Future**, rollback những gì đã tạo theo thứ tự phụ thuộc và để cleanup **idempotent, có timeout, không chặn EventLoop**. Dịch vụ chỉ nên báo READY khi toàn bộ điều kiện bắt buộc đã hoàn tất; nếu startup thất bại, không để sót socket lắng nghe, child Channel, EventLoopGroup, timer hay ByteBuf.
+**Remember:** Partial initialization still imposes full cleanup responsibility. Identify **each resource's owner**, record resources immediately upon successful acquisition, evaluate asynchronous results via **Futures**, roll back acquired resources in dependency order, and keep cleanup **idempotent, time-bounded, and non-blocking on EventLoops**. A service should advertise READY only once every mandatory prerequisite succeeds; if startup fails, leave zero orphaned listening sockets, child Channels, `EventLoopGroup`s, timers, or `ByteBuf`s.

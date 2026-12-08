@@ -1,109 +1,109 @@
-# Tiêu chí chọn Abstract Factory và trường hợp một factory đơn giản đã đủ
+# Criteria for Choosing Abstract Factory and Cases Where a Simple Factory Suffices
 
-**Abstract Factory** là một mẫu thiết kế thuộc nhóm **Creational Design Pattern**, thường được dùng khi ứng dụng cần tạo **nhiều loại sản phẩm liên quan** theo **một họ (family) thống nhất**. Tuy nhiên, không phải cứ thấy nhiều constructor, nhiều class triển khai interface hay một câu lệnh `switch` là nên áp dụng Abstract Factory. Trong nhiều ứng dụng, **một factory đơn giản với một phương thức chọn implementation** đã giải quyết tốt bài toán, ít lớp hơn và dễ đọc hơn.
+**Abstract Factory** is a design pattern in the **Creational Design Pattern** group, typically used when an application needs to create **multiple related product types** belonging to **a unified family**. However, simply seeing many constructors, multiple classes implementing an interface, or a `switch` statement does not mean you should apply Abstract Factory. In many applications, **a simple factory with a single method selecting an implementation** already solves the problem well, with fewer classes and better readability.
 
-Bài học thuộc chương **Nhận diện bài toán** của module **SOFTWARE_DESIGN_DESIGN_PATTERN_CREATIONAL_ABSTRACT_FACTORY** — học về Abstract Factory trong design pattern. Mục tiêu là đưa ra **tiêu chí lựa chọn có thể kiểm chứng**, phân tích chi phí và dùng ví dụ Java 17 để xác định trường hợp nào nên dùng Abstract Factory, trường hợp nào chỉ cần một factory đơn giản.
+This lesson belongs to the **Problem Recognition** chapter of the **SOFTWARE_DESIGN_DESIGN_PATTERN_CREATIONAL_ABSTRACT_FACTORY** module — learning Abstract Factory in design patterns. The goal is to provide **verifiable selection criteria**, analyze trade-offs, and use Java 17 examples to determine when Abstract Factory is warranted and when a simple factory suffices.
 
-## 1. Hai nhu cầu khởi tạo khác nhau
+## 1. Two different creation needs
 
-Hãy so sánh hai yêu cầu sau:
+Compare the following two requirements:
 
-**Tình huống A — xuất báo cáo:** Người dùng chọn `PDF` hoặc `CSV`. Ứng dụng chỉ cần một đối tượng `ReportExporter` thực hiện việc xuất báo cáo theo định dạng đó.
+**Scenario A — report export:** The user chooses `PDF` or `CSV`. The application only needs a single `ReportExporter` object to export the report in that format.
 
-**Tình huống B — giao diện đa nền tảng:** Người dùng chọn `LIGHT` hoặc `DARK`. Một màn hình cần **cả** `Button` và `Dialog` cùng theme; nếu tạo `LightButton` cùng `DarkDialog` thì giao diện không nhất quán.
+**Scenario B — cross-platform UI:** The user chooses `LIGHT` or `DARK`. A screen needs **both** a `Button` and a `Dialog` of the same theme; creating a `LightButton` alongside a `DarkDialog` makes the UI inconsistent.
 
-| Câu hỏi | Xuất báo cáo | Giao diện đa theme |
+| Question | Report export | Multi-theme UI |
 | --- | --- | --- |
-| Có bao nhiêu **loại sản phẩm** client cần tạo? | Một: `ReportExporter` | Hai: `Button`, `Dialog` |
-| Có các implementation thay thế nhau không? | `PdfExporter`, `CsvExporter` | `LightButton`/`DarkButton` và `LightDialog`/`DarkDialog` |
-| Có yêu cầu các loại sản phẩm **đổi cùng nhau** không? | Không phát sinh vì chỉ có một loại | Có: cả hai thành phần phải chung theme |
-| Client cần yêu cầu factory làm gì? | `create(format)` trả một exporter | `createButton()` và `createDialog()` từ cùng một factory |
-| Thiết kế thường đủ dùng | **Simple Factory** hoặc hàm tạo có chọn biến thể | **Abstract Factory** |
+| How many **product types** does the client need to create? | One: `ReportExporter` | Two: `Button`, `Dialog` |
+| Are there interchangeable implementations? | `PdfExporter`, `CsvExporter` | `LightButton`/`DarkButton` and `LightDialog`/`DarkDialog` |
+| Must the product types **change together**? | Not applicable since there is only one type | Yes: both components must share the same theme |
+| What does the client need the factory to do? | `create(format)` returns one exporter | `createButton()` and `createDialog()` from the same factory |
+| Design that usually suffices | **Simple Factory** or a variant-selecting creation method | **Abstract Factory** |
 
-Số lượng class không phải tiêu chí quyết định. Tiêu chí có giá trị hơn là **bất biến nghiệp vụ**: *có nhiều loại sản phẩm buộc phải được tạo thành một bộ tương thích theo cùng quyết định chọn biến thể hay không?*
+Class count is not the deciding criterion. A more valuable criterion is the **business invariant**: *must multiple product types be created as a compatible set under the same variant decision?*
 
-## 2. Hiểu đúng các thuật ngữ trước khi lựa chọn
+## 2. Getting terminology right before choosing
 
-Một số thuật ngữ factory rất dễ bị dùng thay thế cho nhau:
+Several factory terms are easily used interchangeably:
 
-| Thuật ngữ | Vai trò | Dấu hiệu nhận biết |
+| Term | Role | Identifying sign |
 | --- | --- | --- |
-| **Simple Factory** | Một class hoặc hàm tập trung việc chọn và khởi tạo implementation | Thường có `create(type)` và `switch`/ánh xạ cấu hình bên trong |
-| **Abstract Factory** | Interface khai báo cách tạo **nhiều loại sản phẩm** trong một họ; mỗi concrete factory đại diện cho một họ | `UiFactory` có `createButton()`, `createDialog()`; `LightUiFactory` hiện thực cả hai |
-| **Factory Method** | Một phương thức tạo có thể được lớp con ghi đè để quyết định sản phẩm được tạo trong cấu trúc kế thừa | Lớp cơ sở gọi một factory method do subclass triển khai |
-| **Builder** | Xây dựng một đối tượng có nhiều bước hoặc nhiều tùy chọn cấu hình | `builder.set...().build()` tạo ra một đối tượng hoàn chỉnh |
+| **Simple Factory** | A class or method centralizing selection and instantiation of an implementation | Usually has `create(type)` and an internal `switch`/config mapping |
+| **Abstract Factory** | An interface declaring how to create **multiple product types** in a family; each concrete factory represents one family | `UiFactory` has `createButton()`, `createDialog()`; `LightUiFactory` implements both |
+| **Factory Method** | A creation method that subclasses can override to decide the created product within an inheritance hierarchy | A base class calls a factory method implemented by subclasses |
+| **Builder** | Constructs one object with multiple steps or optional configuration parameters | `builder.set...().build()` produces a complete object |
 
-**Simple Factory** là một cách tổ chức mã thường gặp, không phải một trong 23 mẫu GoF được đặt tên độc lập. Việc một class tên `ReportExporterFactory` **không tự biến nó thành Abstract Factory**. Cũng không nên đồng nhất một **static factory method** như `ReportExporter.of(format)` với pattern Factory Method của GoF: tên gọi gần nhau nhưng cơ chế và mục tiêu có thể khác.
+**Simple Factory** is a common code-organization idiom, not one of the 23 named GoF patterns. Naming a class `ReportExporterFactory` **does not automatically make it an Abstract Factory**. Nor should a **static factory method** like `ReportExporter.of(format)` be equated with the GoF Factory Method pattern: the names sound similar, yet the mechanics and goals can differ.
 
-## 3. Checklist tiêu chí: khi nào Abstract Factory có giá trị?
+## 3. Criteria checklist: when does Abstract Factory add value?
 
-Xem xét các câu hỏi sau theo thứ tự. Không nên chỉ đếm số chữ `new` trong code.
+Evaluate the following questions in order. Do not merely count occurrences of `new` in code.
 
-### Tiêu chí 1: Có từ hai **loại sản phẩm** thực sự liên quan?
+### Criterion 1: Are there at least two genuinely related **product types**?
 
-Ví dụ `Button` và `Dialog` là hai loại sản phẩm. Trong mỗi loại có nhiều class triển khai, nhưng chúng có trách nhiệm khác nhau trong cùng một màn hình. Nếu chỉ có `ReportExporter` với các phiên bản `PdfExporter`, `CsvExporter`, ta mới có **nhiều lựa chọn cho một loại sản phẩm**; một factory đơn giản thường đủ.
+For example, `Button` and `Dialog` are two product types. Each type has multiple implementing classes, yet they serve distinct responsibilities on the same screen. If there is only `ReportExporter` with `PdfExporter` and `CsvExporter`, we only have **multiple options for one product type**; a simple factory usually suffices.
 
-Con số hai là một **dấu hiệu nhận diện cách dùng điển hình**, không phải yêu cầu cứng của Java hay pattern: một hệ thống có thể thiết kế abstraction sớm để chuẩn bị mở rộng, nhưng nên có **nhu cầu rõ ràng** trước khi chấp nhận thêm lớp gián tiếp.
+The number two is a **heuristic for typical usage**, not a hard requirement of Java or the pattern: a system can introduce abstractions early to prepare for extension, yet there should be a **clear need** before accepting an extra layer of indirection.
 
-### Tiêu chí 2: Có các họ sản phẩm cùng thay theo một trục biến thể?
+### Criterion 2: Are there product families that change together along one variation axis?
 
-Ví dụ trục `theme` tạo ra các họ:
+For example, the `theme` axis creates the families:
 
 | Theme | Button | Dialog |
 | --- | --- | --- |
 | `LIGHT` | `LightButton` | `LightDialog` |
 | `DARK` | `DarkButton` | `DarkDialog` |
 
-Đổi từ `LIGHT` sang `DARK` có nghĩa **đổi cả bộ sản phẩm**. Nếu `Button` thay theo theme nhưng `Dialog` độc lập hoàn toàn với theme, việc ép chúng vào một `UiFactory` duy nhất có thể không mang lại lợi ích.
+Switching from `LIGHT` to `DARK` means **swapping the entire product set**. If `Button` changes with the theme while `Dialog` is completely independent of the theme, forcing them into a single `UiFactory` may bring no benefit.
 
-### Tiêu chí 3: Có tổ hợp không tương thích hoặc không mong muốn?
+### Criterion 3: Are there incompatible or undesirable combinations?
 
-Một bất biến có thể phát biểu rõ ràng là: **mọi `Button` và `Dialog` xuất hiện trong cùng một màn hình phải thuộc cùng theme**. Abstract Factory giúp tập trung trách nhiệm tuân thủ bất biến vào `LightUiFactory` hoặc `DarkUiFactory`.
+An invariant can be stated clearly: **every `Button` and `Dialog` appearing on the same screen must belong to the same theme**. Abstract Factory centralizes the responsibility for enforcing this invariant inside `LightUiFactory` or `DarkUiFactory`.
 
-Nếu *mọi tổ hợp sản phẩm đều hợp lệ*, không có yêu cầu thay cùng nhau, thì lý do gom thành một họ yếu đi rất nhiều. Chỉ có nhiều interface hoặc cùng tiền tố package chưa đủ chứng minh sự tồn tại của họ sản phẩm.
+If *every product combination is valid*, with no requirement to swap together, the reason to bundle them into one family becomes much weaker. Merely having multiple interfaces or a shared package prefix is not enough to prove a product family exists.
 
-### Tiêu chí 4: Client có cần độc lập với implementation cụ thể?
+### Criterion 4: Do clients need to stay independent of concrete implementations?
 
-Nếu nhiều màn hình, service hoặc module cùng cần `Button`/`Dialog`, việc client dùng `UiFactory`, `Button`, `Dialog` giúp tránh rải rác lệnh `new Light...` và điều kiện chọn theme. Nhưng nếu chỉ một điểm tạo ra một loại object đơn giản, **một factory nhỏ tập trung lựa chọn** cũng đã cung cấp sự tách biệt cần thiết.
+If many screens, services, or modules need `Button`/`Dialog`, having clients use `UiFactory`, `Button`, and `Dialog` avoids scattering `new Light...` calls and theme selection conditionals. However, if only one place creates one simple object type, **a small factory centralizing selection** already provides the needed decoupling.
 
-### Tiêu chí 5: Trục biến thể có khả năng thay đổi cùng nhau và loại sản phẩm tương đối ổn định?
+### Criterion 5: Is the variation axis likely to change together while product types stay relatively stable?
 
-Abstract Factory thường thuận lợi khi **thêm họ mới**: thêm `HighContrastUiFactory` mà client vẫn dùng contract cũ. Ngược lại, khi **thêm loại sản phẩm** như `Tooltip`, mọi concrete factory thường phải bổ sung `createTooltip()`. Nếu danh sách loại sản phẩm liên tục thay đổi, chi phí sửa hợp đồng và các factory sẽ tăng.
+Abstract Factory is usually favorable when **adding new families**: add `HighContrastUiFactory` while clients keep using the existing contract. Conversely, when **adding a new product type** such as `Tooltip`, every concrete factory typically has to add `createTooltip()`. If the list of product types changes constantly, the cost of updating the contract and factories rises.
 
-### Tiêu chí 6: Có đáng chấp nhận chi phí lớp gián tiếp?
+### Criterion 6: Is the indirection cost worth paying?
 
-Abstract Factory thường thêm product interface, abstract factory interface, concrete factory cho từng họ, các concrete product và điểm lắp ghép chọn factory. Lợi ích chỉ rõ khi các lớp đó giúp **giảm lỗi trộn họ, tránh lựa chọn lặp lại hoặc cô lập một biến động có thật**. Nếu không, chúng làm dài đường truy vết một lời gọi khởi tạo.
+Abstract Factory typically adds product interfaces, an abstract factory interface, a concrete factory per family, concrete products, and a wiring site to select the factory. The benefit is clear only when those classes help **prevent family-mixing bugs, avoid duplicated selection logic, or isolate real volatility**. Otherwise, they lengthen the trace of a single instantiation call.
 
-## 4. Sơ đồ quyết định thực dụng
+## 4. Pragmatic decision flowchart
 
 ```mermaid
 flowchart TD
-    Start["Cần chọn cách tạo đối tượng"]
-    Multi{"Có nhiều loại sản phẩm<br/>cần phối hợp không?"}
-    Families{"Chúng có phải đổi<br/>cùng một trục biến thể không?"}
-    Constraint{"Có bất biến tương thích<br/>giữa các loại sản phẩm không?"}
-    AF["Cân nhắc Abstract Factory"]
-    SF["Factory đơn giản / DI / new trực tiếp"]
-    Separated["Các factory nhỏ độc lập<br/>hoặc DI theo nhu cầu"]
+    Start["Need to choose an object creation approach"]
+    Multi{"Are there multiple product types<br/>that must coordinate?"}
+    Families{"Must they switch<br/>along the same variation axis?"}
+    Constraint{"Is there a compatibility invariant<br/>between the product types?"}
+    AF["Consider Abstract Factory"]
+    SF["Simple factory / DI / direct new"]
+    Separated["Small independent factories<br/>or DI as needed"]
 
     Start --> Multi
-    Multi -->|Không| SF
-    Multi -->|Có| Families
-    Families -->|Không| Separated
-    Families -->|Có| Constraint
-    Constraint -->|Có| AF
-    Constraint -->|Không hoặc chưa rõ| Separated
+    Multi -->|No| SF
+    Multi -->|Yes| Families
+    Families -->|No| Separated
+    Families -->|Yes| Constraint
+    Constraint -->|Yes| AF
+    Constraint -->|No or unclear| Separated
 ```
 
-Sơ đồ là **gợi ý phân tích**, không phải thuật toán bắt buộc. Chẳng hạn có một họ hiện tại nhưng kế hoạch thêm nhiều họ đã được phê duyệt, thiết kế theo Abstract Factory vẫn có thể có cơ sở. Ngược lại, dù đủ hai loại sản phẩm và hai họ, nếu việc tạo chúng chỉ diễn ra tại một vị trí nhỏ, hãy so sánh mức đơn giản của giải pháp hiện tại trước khi tách thêm nhiều interface.
+The diagram is an **analysis guide**, not a mandatory algorithm. For instance, if only one family exists today yet adding several families is already approved on the roadmap, an Abstract Factory design can still be justified. Conversely, even with two product types and two families, if creation happens in just one small place, compare the simplicity of the current solution before splitting out multiple interfaces.
 
-## 5. Trường hợp một Simple Factory đã đủ: chọn một ReportExporter
+## 5. When a Simple Factory suffices: selecting a ReportExporter
 
-Yêu cầu: ứng dụng xuất cùng dữ liệu sang `PDF` hoặc `CSV`. Client chỉ cần một **loại sản phẩm** `ReportExporter`; giữa `PdfExporter` và `CsvExporter` là quan hệ **thay thế cho nhau**, không có sản phẩm thứ hai cần ghép cùng họ.
+Requirement: the application exports the same data to `PDF` or `CSV`. The client needs only one **product type** `ReportExporter`; `PdfExporter` and `CsvExporter` are **interchangeable alternatives**, with no second product needing to match the family.
 
-### 5.1. Ví dụ Java 17 chạy độc lập
+### 5.1. Standalone Java 17 example
 
-Lưu mã sau vào `SimpleExporterDemo.java`:
+Save the following code into `SimpleExporterDemo.java`:
 
 ```java
 import java.util.Locale;
@@ -114,13 +114,13 @@ public final class SimpleExporterDemo {
 
         static Format parse(String raw) {
             if (raw == null || raw.isBlank()) {
-                throw new IllegalArgumentException("Format không được rỗng");
+                throw new IllegalArgumentException("Format must not be blank");
             }
             return switch (raw.trim().toLowerCase(Locale.ROOT)) {
                 case "pdf" -> PDF;
                 case "csv" -> CSV;
                 default -> throw new IllegalArgumentException(
-                        "Định dạng không hỗ trợ: " + raw);
+                        "Unsupported format: " + raw);
             };
         }
     }
@@ -143,7 +143,7 @@ public final class SimpleExporterDemo {
         }
     }
 
-    // Một factory đơn giản, một loại sản phẩm trả về.
+    // A simple factory returning one product type.
     static final class ReportExporterFactory {
         static ReportExporter create(Format format) {
             return switch (java.util.Objects.requireNonNull(format)) {
@@ -167,17 +167,17 @@ public final class SimpleExporterDemo {
 
     public static void main(String[] args) {
         if (args.length > 1) {
-            throw new IllegalArgumentException("Chỉ nhận tối đa một format");
+            throw new IllegalArgumentException("Accepts at most one format");
         }
 
         Format format = Format.parse(args.length == 0 ? "pdf" : args[0]);
         ReportExporter exporter = ReportExporterFactory.create(format);
-        System.out.println(new ReportService(exporter).run("Doanh thu quý 1"));
+        System.out.println(new ReportService(exporter).run("Q1 Revenue"));
     }
 }
 ```
 
-Biên dịch và chạy bằng JDK 17 trở lên:
+Compile and run with JDK 17 or later:
 
 ```bash
 javac -encoding UTF-8 SimpleExporterDemo.java
@@ -185,35 +185,35 @@ java SimpleExporterDemo pdf
 java SimpleExporterDemo csv
 ```
 
-Kết quả hai lần chạy:
+Output of both runs:
 
 ```text
-PDF report: Doanh thu quý 1
-CSV report: Doanh thu quý 1
+PDF report: Q1 Revenue
+CSV report: Q1 Revenue
 ```
 
-Ví dụ chỉ trả về chuỗi minh họa, không tạo file PDF/CSV thật. `ReportExporterFactory.create()` tập trung ánh xạ `Format → ReportExporter`; `ReportService` chỉ biết interface và được truyền implementation qua constructor. Như vậy **vẫn đạt sự tách biệt khỏi class cụ thể** mà không cần thêm `AbstractReportFactory`, `PdfReportFactory`, `CsvReportFactory` với nhiều phương thức tạo không có nhu cầu.
+The example returns illustrative strings only, without creating real PDF/CSV files. `ReportExporterFactory.create()` centralizes the `Format → ReportExporter` mapping; `ReportService` knows only the interface and receives the implementation via constructor injection. Thus, **decoupling from concrete classes is still achieved** without adding `AbstractReportFactory`, `PdfReportFactory`, and `CsvReportFactory` with unneeded creation methods.
 
-### 5.2. Khi nào còn có thể đơn giản hơn?
+### 5.2. When can it be even simpler?
 
-Nếu chỉ có một implementation `PdfExporter`, không có cấu hình chọn biến thể và chỉ tạo object ở một nơi, lời gọi `new PdfExporter()` ở composition root rồi truyền vào `ReportService` là hoàn toàn hợp lý. Một factory class riêng không tạo giá trị chỉ vì mục đích bọc duy nhất một constructor. Đặt mức trừu tượng theo **nhu cầu thay đổi thực tế**.
+If there is only one implementation `PdfExporter`, no variant-selection configuration, and the object is created in just one place, calling `new PdfExporter()` at the composition root and passing it into `ReportService` is completely reasonable. A separate factory class adds no value if it merely wraps a single constructor. Match abstraction level to **actual change needs**.
 
-## 6. Trường hợp Abstract Factory phát huy giá trị: tạo cả bộ giao diện
+## 6. When Abstract Factory shows its value: creating a full UI set
 
-Yêu cầu: mỗi màn hình phải tạo `Button` và `Dialog` cùng một theme. Nếu mỗi sản phẩm có factory riêng, client hoặc composition root phải nhớ chọn **đúng cả hai biến thể**. Việc để một `UiFactory` tạo trọn bộ giúp biến quy tắc này thành một ranh giới thiết kế.
+Requirement: every screen must create `Button` and `Dialog` in the same theme. If each product has its own separate factory, the client or composition root must remember to pick **both variants consistently**. Having one `UiFactory` create the entire set turns this rule into a design boundary.
 
-### 6.1. Ma trận sản phẩm và rủi ro trộn họ
+### 6.1. Product matrix and family-mixing risk
 
 | | `LightDialog` | `DarkDialog` |
 | --- | --- | --- |
-| `LightButton` | Hợp lệ: cùng `LIGHT` | Không mong muốn nếu phải thống nhất theme |
-| `DarkButton` | Không mong muốn nếu phải thống nhất theme | Hợp lệ: cùng `DARK` |
+| `LightButton` | Valid: both `LIGHT` | Undesirable when theme consistency is required |
+| `DarkButton` | Undesirable when theme consistency is required | Valid: both `DARK` |
 
-Điều làm Abstract Factory có ích chính là **hai ô chéo không mong muốn**. Java vẫn có thể biên dịch một đoạn tạo `LightButton` và `DarkDialog` nếu hai class đều hợp lệ theo interface. Một concrete factory được triển khai đúng sẽ tập trung trách nhiệm tạo các sản phẩm cùng họ, giúp client tránh lựa chọn độc lập.
+What makes Abstract Factory useful is **the two undesirable diagonal cells**. Java can still compile code creating `LightButton` and `DarkDialog` if both classes satisfy their interfaces. A properly implemented concrete factory centralizes responsibility for creating same-family products, helping clients avoid independent selection.
 
-### 6.2. Ví dụ Java 17 chạy độc lập
+### 6.2. Standalone Java 17 example
 
-Lưu mã vào `UiFamilyDemo.java`:
+Save the code into `UiFamilyDemo.java`:
 
 ```java
 import java.util.Locale;
@@ -227,7 +227,7 @@ public final class UiFamilyDemo {
         String render();
     }
 
-    // Abstract Factory: khai báo nhiều loại sản phẩm cùng một họ.
+    // Abstract Factory: declares multiple product types in one family.
     interface UiFactory {
         Button createButton();
         Dialog createDialog();
@@ -283,20 +283,20 @@ public final class UiFamilyDemo {
         }
     }
 
-    // Điểm lắp ráp chịu trách nhiệm chọn một concrete factory.
+    // Assembly point responsible for selecting one concrete factory.
     static UiFactory select(String rawTheme) {
         String theme = java.util.Objects.requireNonNull(rawTheme)
                 .trim().toLowerCase(Locale.ROOT);
         return switch (theme) {
             case "light" -> new LightUiFactory();
             case "dark" -> new DarkUiFactory();
-            default -> throw new IllegalArgumentException("Theme không hỗ trợ: " + rawTheme);
+            default -> throw new IllegalArgumentException("Unsupported theme: " + rawTheme);
         };
     }
 
     public static void main(String[] args) {
         if (args.length > 1) {
-            throw new IllegalArgumentException("Chỉ nhận tối đa một theme");
+            throw new IllegalArgumentException("Accepts at most one theme");
         }
 
         UiFactory factory = select(args.length == 0 ? "light" : args[0]);
@@ -305,7 +305,7 @@ public final class UiFamilyDemo {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```bash
 javac -encoding UTF-8 UiFamilyDemo.java
@@ -313,64 +313,64 @@ java UiFamilyDemo light
 java UiFamilyDemo dark
 ```
 
-Kết quả hai lần chạy:
+Output of both runs:
 
 ```text
 LIGHT button | LIGHT dialog
 DARK button | DARK dialog
 ```
 
-`SettingsScreen` không cần biết `LightButton` hoặc `DarkDialog`; nó chỉ gọi hai phương thức trên cùng một factory đã được chọn tại composition root. Đây là khác biệt cốt lõi so với Simple Factory ở phần 5: **một quyết định chọn theme chi phối nhiều loại sản phẩm cần hoạt động nhất quán**.
+`SettingsScreen` does not need to know `LightButton` or `DarkDialog`; it simply calls two methods on the same factory selected at the composition root. This is the core difference from Simple Factory in section 5: **one theme choice governs multiple product types that must operate consistently**.
 
-Abstract Factory **không tự động chứng minh** concrete factory luôn đúng: lập trình viên vẫn có thể viết nhầm `DarkUiFactory.createDialog()` trả về `LightDialog`. Vì thế cần kiểm thử tính tương thích ở cấp factory, đặc biệt khi có plugin hay implementation bên ngoài.
+Abstract Factory **does not automatically prove** a concrete factory is always bug-free: a developer can still mistakenly make `DarkUiFactory.createDialog()` return `LightDialog`. Hence, compatibility testing at the factory level is needed, especially when plugins or external implementations exist.
 
-## 7. Đừng nhầm nhiều loại sản phẩm với một họ sản phẩm
+## 7. Do not confuse multiple product types with a product family
 
-Một ứng dụng có thể cần cả `EmailSender`, `Logger`, `Cache` và `PaymentGateway`, nhưng sự xuất hiện đồng thời của bốn interface **không chứng minh** chúng phải nằm trong `ApplicationFactory`. Cần xem chúng có cùng thay theo một quyết định và có tổ hợp nào bị cấm không.
+An application might need `EmailSender`, `Logger`, `Cache`, and `PaymentGateway`, yet having four interfaces present together **does not prove** they belong in an `ApplicationFactory`. Examine whether they change together under one decision and whether any combinations are forbidden.
 
-Ví dụ:
+For example:
 
-- Nếu `Cache` có thể là Redis hoặc in-memory, còn `EmailSender` có thể là SMTP hoặc một nhà cung cấp API, và **mọi cặp kết hợp đều hợp lệ**, hai dependency nên được chọn độc lập. Constructor injection hoặc hai factory nhỏ thường dễ bảo trì hơn.
-- Nếu `SqlConnection` và `SqlQueryBuilder` phải dùng cùng dialect `PostgreSQL` hoặc `SQL Server`, đó là một lý do rõ ràng để cân nhắc `DatabaseFactory` tạo cả hai theo cùng họ.
-- Nếu `PdfExporter` và `CsvExporter` chỉ là hai implementation của **một** `ReportExporter`, việc có hai class chưa tạo ra một bộ sản phẩm.
+- If `Cache` can be Redis or in-memory, while `EmailSender` can be SMTP or an API provider, and **every pair combination is valid**, the two dependencies should be chosen independently. Constructor injection or two small factories are usually easier to maintain.
+- If `SqlConnection` and `SqlQueryBuilder` must use the same `PostgreSQL` or `SQL Server` dialect, that is a clear reason to consider a `DatabaseFactory` creating both under the same family.
+- If `PdfExporter` and `CsvExporter` are just two implementations of **one** `ReportExporter`, having two classes does not form a product suite.
 
-Điểm khác biệt là **mối quan hệ giữa các loại sản phẩm**, không phải vị trí package, số concrete class hay tên `Factory`.
+The distinction lies in **the relationship among product types**, not package location, concrete class count, or the name `Factory`.
 
-## 8. Chi phí đánh đổi khi chọn Abstract Factory
+## 8. Trade-off costs when choosing Abstract Factory
 
-Với `P` loại sản phẩm và `F` họ sản phẩm, cấu trúc Abstract Factory thường có `P` product interface, một abstract factory, `F` concrete factory và có thể tới `P × F` concrete product nếu mỗi ô trong ma trận cần một lớp riêng. Đây là một mô hình ước lượng **số kiểu mã nguồn**, không phải công thức hiệu năng lúc chạy.
+With `P` product types and `F` product families, an Abstract Factory structure typically has `P` product interfaces, one abstract factory, `F` concrete factories, and up to `P × F` concrete products if each matrix cell needs its own class. This is a model for estimating **source-code type count**, not a runtime performance formula.
 
-| Loại thay đổi | Simple Factory cho một product | Abstract Factory cho nhiều product |
+| Type of change | Simple Factory for one product | Abstract Factory for multiple products |
 | --- | --- | --- |
-| Thêm implementation của cùng một loại sản phẩm | Thêm class và một ánh xạ trong `create(type)` | Nếu là một **họ mới**, thường thêm product của từng loại, concrete factory và lựa chọn factory |
-| Thêm một loại sản phẩm độc lập | Thêm interface/class hoặc factory riêng nếu cần | Thêm product interface, phương thức vào abstract factory và cập nhật **tất cả** concrete factory bắt buộc hỗ trợ |
-| Truy vết nơi tạo object | Theo `create(type)` rồi tới constructor | Theo cấu hình → selector → concrete factory → phương thức `create...()` |
-| Bảo đảm các sản phẩm cùng họ | Không phát sinh nếu chỉ tạo một loại; nhiều factory độc lập cần điều phối riêng | Concrete factory tập trung trách nhiệm tạo bộ sản phẩm nhất quán |
-| Chi phí cho đội nhỏ | Ít abstraction, dễ đọc | Nhiều class, hợp đồng và bài kiểm tra hơn |
+| Add an implementation of the same product type | Add class and one mapping in `create(type)` | If it is a **new family**, usually add products for each type, a concrete factory, and factory selection |
+| Add an independent product type | Add interface/class or separate factory if needed | Add product interface, method on abstract factory, and update **all** required concrete factories |
+| Trace where an object is created | Follow `create(type)` then constructor | Follow configuration → selector → concrete factory → `create...()` method |
+| Ensure same-family products | Not applicable if creating only one type; multiple independent factories require separate coordination | Concrete factory centralizes creating a consistent product set |
+| Cost for a small team | Less abstraction, easier to read | More classes, contracts, and tests |
 
-Thêm họ sản phẩm thường thuận lợi với Abstract Factory vì client không đổi, nhưng thêm **loại** sản phẩm mới có thể làm hợp đồng phình to. Khi nhiều concrete factory do bên ngoài quản lý, thêm `createTooltip()` vào interface còn khiến các implementer đó phải cập nhật mã nguồn hoặc gặp rủi ro ở runtime với binary cũ.
+Adding a product family is usually smooth with Abstract Factory because clients stay unchanged, whereas adding a new **product type** can bloat the contract. When multiple concrete factories are maintained externally, adding `createTooltip()` to the interface also forces those implementers to update their source code or face runtime risks with older binaries.
 
-Một hệ thống chỉ có một màn hình, hai loại sản phẩm và một theme cố định có thể dùng cấu trúc trực tiếp tương đối đơn giản. Khi đã có **nhiều client cùng phải thay bộ sản phẩm**, rủi ro điều kiện chọn biến thể bị lặp ở nhiều nơi tăng lên, và Abstract Factory trở nên đáng cân nhắc hơn.
+A system with only one screen, two product types, and one fixed theme can use a relatively simple direct structure. Once there are **multiple clients all swapping a product set**, the risk of duplicated variant-selection conditionals rises, and Abstract Factory becomes more worthwhile.
 
-## 9. Lộ trình đi từ Simple Factory đến Abstract Factory khi yêu cầu phát triển
+## 9. Path from Simple Factory to Abstract Factory as requirements grow
 
-Không cần dự đoán trước mọi biến thể tương lai. Một cách tiến hóa thực tế:
+There is no need to predict every future variant upfront. A practical evolution path:
 
-1. **Bắt đầu từ nhu cầu có thật.** Nếu chỉ cần `ReportExporter`, xây `ReportExporterFactory.create(format)` hoặc chọn implementation ngay tại composition root.
-2. **Quan sát yêu cầu mới.** Nếu cùng định dạng xuất báo cáo còn bắt buộc chọn `DocumentWriter`, `ImageRenderer`, `ChartRenderer` nhất quán giữa `HTML`/`PDF`, hãy viết rõ ma trận các sản phẩm và bất biến tương thích.
-3. **Tách các product interface.** Ví dụ `DocumentWriter`, `ChartRenderer`, xác định hành vi chung mà client cần, tránh đưa type cụ thể của từng định dạng vào hợp đồng.
-4. **Tạo abstract factory.** Khai báo phương thức tạo các loại sản phẩm thực sự cần thay cùng nhau, chẳng hạn `ReportFamilyFactory.createWriter()` và `createChartRenderer()`.
-5. **Tạo concrete factory theo định dạng.** `HtmlReportFactory` tạo cả hai triển khai HTML, `PdfReportFactory` tạo cả hai triển khai PDF.
-6. **Chuyển lựa chọn vào composition root.** Đọc cấu hình một lần cho mỗi tác vụ xuất báo cáo, chọn một concrete factory và truyền nó cho client.
-7. **Thêm contract test.** Xác minh từng factory tạo đủ sản phẩm tương thích và kiểm tra các luồng nghiệp vụ cần kết hợp chúng.
+1. **Start from real needs.** If only `ReportExporter` is needed, build `ReportExporterFactory.create(format)` or pick the implementation right at the composition root.
+2. **Observe new requirements.** If the same export format also mandates choosing `DocumentWriter`, `ImageRenderer`, and `ChartRenderer` consistently between `HTML`/`PDF`, write out the product matrix and compatibility invariants explicitly.
+3. **Extract product interfaces.** For example, `DocumentWriter` and `ChartRenderer`: define the shared behavior clients need, avoiding format-specific types in the contract.
+4. **Create the abstract factory.** Declare creation methods for the product types that genuinely must switch together, such as `ReportFamilyFactory.createWriter()` and `createChartRenderer()`.
+5. **Create concrete factories per format.** `HtmlReportFactory` creates both HTML implementations; `PdfReportFactory` creates both PDF implementations.
+6. **Move selection into the composition root.** Read configuration once per export task, select one concrete factory, and pass it to clients.
+7. **Add contract tests.** Verify each factory produces compatible products and test business flows that combine them.
 
-Điều quan trọng là **không duy trì đồng thời hai đường tạo sản phẩm thiếu kiểm soát**. Nếu client vẫn gọi `ReportExporterFactory.create(PDF)` nhưng một nơi khác chọn renderer `HTML`, rủi ro trộn họ vẫn tồn tại dù đã thêm abstract factory. Khi refactor, cần chuyển những client có trách nhiệm phối hợp sản phẩm sang cùng một contract.
+Crucially, **do not maintain two uncontrolled product creation paths simultaneously**. If a client still calls `ReportExporterFactory.create(PDF)` while another place selects an `HTML` renderer, family-mixing risk remains despite having added an abstract factory. When refactoring, migrate all clients responsible for coordinating products onto the same contract.
 
-## 10. Kiểm thử tiêu chí bằng một bất biến cụ thể
+## 10. Testing the criterion with a concrete invariant
 
-Một thiết kế Abstract Factory có giá trị khi nó giúp bảo vệ một yêu cầu có thể kiểm tra. Với ví dụ UI, bất biến là: **cặp `Button` và `Dialog` do một factory trả về phải thuộc cùng theme**.
+An Abstract Factory design is valuable when it protects a testable requirement. For the UI example, the invariant is: **the `Button` and `Dialog` pair returned by a factory must belong to the same theme**.
 
-Ví dụ kiểm thử JUnit 5 (đặt cùng package phù hợp để có quyền truy cập các lớp lồng của `UiFamilyDemo`):
+JUnit 5 test example (placed in an appropriate package with access to `UiFamilyDemo`'s nested classes):
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -394,51 +394,51 @@ class UiFamilyDemoTest {
 }
 ```
 
-Test minh họa này cần dự án đã cấu hình JUnit Jupiter. Trong ứng dụng UI thật, nên kiểm tra **hành vi, quy tắc theme và tính tương thích thực tế** thay vì chỉ phụ thuộc chuỗi `LIGHT`/`DARK`. Nếu không nêu được bất biến quan trọng nào cần kiểm tra cho nhiều loại sản phẩm, đó là tín hiệu nên xem lại việc áp dụng Abstract Factory.
+This illustrative test assumes the project already has JUnit Jupiter configured. In real UI applications, verify **actual behavior, theme rules, and real compatibility** rather than relying only on `LIGHT`/`DARK` strings. If you cannot state an important multi-product invariant worth testing, that is a signal to reconsider applying Abstract Factory.
 
-## 11. Các sai lầm thường gặp khi chọn pattern
+## 11. Common mistakes when choosing a pattern
 
-| Sai lầm | Vì sao có vấn đề? | Cách xem xét lại |
+| Mistake | Why it is problematic | How to reconsider |
 | --- | --- | --- |
-| "Có nhiều class nên dùng Abstract Factory" | Số class không nói lên yêu cầu tạo nhiều product type cùng một họ | Liệt kê product type, family và ma trận tương thích |
-| "Có một interface với ba implementation nên cần Abstract Factory" | Vẫn chỉ là một product type | Dùng Simple Factory, DI hoặc chọn implementation tại composition root |
-| Tạo `AbstractFactory` chỉ có một phương thức `create()` rồi thêm subclass cho mọi biến thể | Tăng tầng kế thừa mà không giải quyết bài toán họ sản phẩm | Chọn factory đơn giản nếu chỉ tạo một loại sản phẩm |
-| Gộp mọi đối tượng thành `GlobalFactory` | Tạo contract lớn dù các object thay đổi độc lập | Chia theo các nhóm có bất biến tương thích thực sự |
-| Để client `switch(theme)` riêng cho mỗi product | Dễ chọn sản phẩm khác họ trong cùng workflow | Chọn một concrete factory cho cả bộ ở điểm lắp ráp |
-| Dùng Abstract Factory khi mọi tổ hợp đều hợp lệ | Đặt ràng buộc và chi phí bảo trì không cần thiết | Dùng các dependency/factory độc lập |
-| Chỉ vì sợ tương lai mà dựng hàng loạt factory chưa có sản phẩm | Tăng chi phí đọc hiểu và test, chưa có giá trị kiểm chứng | Thiết kế nhỏ trước và refactor khi yêu cầu thật xuất hiện |
-| Xem việc có factory là đủ bảo đảm cùng họ | Concrete factory vẫn có thể tạo nhầm product | Thêm contract test kiểm tra mỗi họ |
+| "There are many classes, so use Abstract Factory" | Class count does not indicate a need to create multiple product types of one family | List product types, families, and compatibility matrix |
+| "One interface has three implementations, so Abstract Factory is needed" | Still only one product type | Use Simple Factory, DI, or choose implementation at composition root |
+| Creating an `AbstractFactory` with just one `create()` method and subclassing it for every variant | Adds inheritance layers without solving a product-family problem | Pick a simple factory if creating only one product type |
+| Bundling everything into `GlobalFactory` | Creates a bloated contract even when objects vary independently | Split by groups that share a real compatibility invariant |
+| Letting clients `switch(theme)` separately for each product | Easy to pick cross-family products within one workflow | Select one concrete factory for the whole set at the assembly point |
+| Using Abstract Factory when every combination is valid | Imposes unnecessary constraints and maintenance cost | Use independent dependencies/factories |
+| Building factories upfront for non-existent products just out of fear of the future | Increases reading and test overhead with no verified value | Design small first and refactor when real requirements appear |
+| Treating having a factory as enough proof of same-family consistency | Concrete factories can still instantiate the wrong product | Add contract tests verifying each family |
 
-## 12. Ba tình huống để tự ra quyết định
+## 12. Three scenarios to make your own decision
 
-**Tình huống 1 — thanh toán:** Ứng dụng chọn `StripePaymentGateway` hoặc `BankTransferGateway`. Sau khi chọn, nghiệp vụ chỉ gọi `PaymentGateway.pay()`. Nếu không có loại sản phẩm thứ hai cần thay đồng bộ, **một factory đơn giản hoặc DI** là đủ. Việc đặt tên `PaymentGatewayFactory` không tự đòi hỏi Abstract Factory.
+**Scenario 1 — payments:** The application selects `StripePaymentGateway` or `BankTransferGateway`. Once selected, business logic only calls `PaymentGateway.pay()`. If there is no second product type that must switch together, **a simple factory or DI** suffices. Naming it `PaymentGatewayFactory` does not itself require Abstract Factory.
 
-**Tình huống 2 — giao diện đa nền tảng:** Ứng dụng chạy trên Windows và macOS; mỗi nền tảng có `Button`, `Menu` và `Dialog` khác nhau, cần giữ phong cách tương thích trong một cửa sổ. **Abstract Factory phù hợp** vì một quyết định chọn nền tảng chi phối nhiều loại sản phẩm liên quan.
+**Scenario 2 — cross-platform UI:** The application runs on Windows and macOS; each platform has a different `Button`, `Menu`, and `Dialog` that must preserve matching style within a window. **Abstract Factory fits** because one platform decision governs multiple related product types.
 
-**Tình huống 3 — hệ thống bán hàng:** Ứng dụng dùng `SmsSender` (nhà cung cấp A/B) và `InvoiceGenerator` (PDF/HTML). Hai lựa chọn độc lập; mọi tổ hợp đều hợp lệ. **Không nên ép vào một `SalesFactory` chỉ vì cả hai xuất hiện trong quy trình bán hàng.** Nếu sau này pháp lý hoặc nghiệp vụ yêu cầu một số bộ sender/generator phải đi cùng nhau, cần xác định rõ bất biến mới trước khi đổi thiết kế.
+**Scenario 3 — sales system:** The application uses `SmsSender` (provider A/B) and `InvoiceGenerator` (PDF/HTML). The two choices are independent; all combinations are valid. **Do not force them into a `SalesFactory` just because both appear in the sales flow.** If legal or business rules later require certain sender/generator pairs to go together, define the new invariant clearly before changing the design.
 
-Để rà soát một yêu cầu khác, có thể điền vào bảng:
+To review another requirement, fill out this table:
 
-| Cần ghi rõ | Câu hỏi |
+| Clarify | Question |
 | --- | --- |
-| Product types | Client cần **những loại sản phẩm khác nhau nào**? |
-| Families | Cấu hình/biến thể nào định nghĩa một **bộ** sản phẩm? |
-| Compatibility | Tổ hợp nào hợp lệ, tổ hợp nào cần cấm và vì sao? |
-| Variation | Có thường thêm họ mới không, hay thường thêm loại sản phẩm mới? |
-| Scope | Lựa chọn được thực hiện lúc startup, theo request hay theo tác vụ? |
-| Cost | Lợi ích giữ nhất quán có bù được chi phí contract và concrete factory không? |
+| Product types | **Which distinct product types** does the client need? |
+| Families | Which configuration/variant defines a **suite** of products? |
+| Compatibility | Which combinations are valid, which must be forbidden, and why? |
+| Variation | Are new families added often, or are new product types added often? |
+| Scope | Is the choice made at startup, per request, or per task? |
+| Cost | Does the consistency benefit outweigh the cost of contracts and concrete factories? |
 
-## 13. Checklist cuối cùng trước khi áp dụng Abstract Factory
+## 13. Final checklist before applying Abstract Factory
 
-- [ ] Có **nhiều loại sản phẩm**, không chỉ nhiều class triển khai của cùng một interface.
-- [ ] Có một **trục lựa chọn chung** (theme, platform, database dialect, provider...) tác động tới các loại sản phẩm đó.
-- [ ] Có **bất biến tương thích** hoặc lý do nghiệp vụ cụ thể để các sản phẩm phải cùng họ.
-- [ ] Client cần hoạt động với các họ mà không biết class cụ thể.
-- [ ] Có kế hoạch thêm/đổi họ khiến việc gom lựa chọn vào một factory thực sự tiết kiệm sửa đổi.
-- [ ] Đã cân nhắc chi phí thêm product interface, abstract factory, concrete factory, test và điểm lắp ráp.
-- [ ] Đã nhận diện hệ quả khi thêm một **loại** sản phẩm mới: các concrete factory sẽ phải cập nhật.
-- [ ] Nếu chỉ chọn một implementation của một loại sản phẩm, đã cân nhắc Simple Factory, DI hoặc `new` tại composition root.
-- [ ] Nếu các sản phẩm độc lập, không gộp chúng vào một factory lớn thiếu bất biến chung.
-- [ ] Có thể kiểm thử tính nhất quán của từng họ sản phẩm khi chọn Abstract Factory.
+- [ ] There are **multiple product types**, not just multiple classes implementing the same interface.
+- [ ] There is a **shared selection axis** (theme, platform, database dialect, provider...) affecting those product types.
+- [ ] There is a **compatibility invariant** or concrete business reason requiring the products to share a family.
+- [ ] Clients need to work across families without knowing concrete classes.
+- [ ] Planned family additions/changes make centralizing selection in a factory genuinely save edits.
+- [ ] Considered the cost of adding product interfaces, abstract factory, concrete factories, tests, and wiring site.
+- [ ] Recognized the consequence of adding a new **product type**: concrete factories will need updates.
+- [ ] If only selecting one implementation of one product type, considered Simple Factory, DI, or `new` at the composition root.
+- [ ] If products are independent, avoided lumping them into one large factory lacking a shared invariant.
+- [ ] Can test consistency of each product family when choosing Abstract Factory.
 
-**Ghi nhớ:** Hãy chọn **Abstract Factory** khi bài toán đòi tạo **một bộ sản phẩm thuộc cùng một họ** và cần cô lập quyết định chọn họ khỏi client. Hãy chọn **một factory đơn giản** khi yêu cầu chỉ là lựa chọn **một sản phẩm trong nhiều implementation**. Tiêu chí quan trọng nhất là **quan hệ tương thích và cùng thay đổi giữa các loại sản phẩm**, không phải số lượng class hay việc dự án có dùng từ `Factory`.
+**Takeaway:** Choose **Abstract Factory** when the problem demands creating **a suite of products belonging to the same family** and isolating family selection from clients. Choose **a simple factory** when the requirement is merely selecting **one product among multiple implementations**. The decisive criterion is **compatibility and co-variation among product types**, not class count or whether the project uses the word `Factory`.

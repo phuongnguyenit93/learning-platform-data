@@ -1,45 +1,45 @@
-# Biểu diễn trạng thái và kiểm tra đã gặp
+# State Representation and Visited Checking
 
-Trong **tìm kiếm trạng thái** (*state-space search*), câu hỏi quan trọng nhất là: **một trạng thái cần lưu những thông tin gì** để quyết định chính xác những bước tiếp theo, và **khi nào hai trạng thái được coi là giống nhau**? Nếu biểu diễn thiếu thông tin, thuật toán có thể bỏ sót nghiệm. Nếu biểu diễn thừa thông tin, số lượng trạng thái phình to. Nếu dùng `visited` sai, BFS/DFS có thể lặp lại công việc hoặc tìm sai kết quả.
+In **state-space search**, the most important questions are: **what information must a state store** to accurately determine subsequent steps, and **when are two states considered identical**? If the representation lacks information, the algorithm may miss solutions. If it stores redundant information, the number of states explodes. If `visited` is used incorrectly, BFS/DFS may repeat work or return wrong answers.
 
-Bài thuộc nhóm **Tìm kiếm trạng thái** trong Computer Science Algorithms. Ta sẽ xây dựng cách định nghĩa state, khóa nhận dạng và tập đã gặp, phân biệt BFS/DFS/Dijkstra, xử lý các lỗi Java về `equals/hashCode`, rồi giải một **mê cung có chìa khóa và cửa khóa** bằng Java 17 với kiểm thử độc lập trên **17.680 bản đồ nhỏ**.
+This lesson belongs to **State-Space Search** in Computer Science Algorithms. We will establish how to define states, identity keys, and seen sets; distinguish BFS/DFS/Dijkstra; handle Java pitfalls around `equals/hashCode`; and solve a **maze with keys and locked doors** in Java 17 with independent testing on **17,680 small grids**.
 
-## 1. Một trạng thái không nhất thiết chỉ là vị trí
+## 1. A state is not necessarily just a position
 
-Một bài toán tìm kiếm có:
-- Tập các cấu hình hợp lệ `S`; mỗi cấu hình là **một đỉnh trong đồ thị trạng thái**.
-- Trạng thái ban đầu `s_0`.
-- Hàm `neighbors(s)` sinh những cấu hình đạt được sau **một thao tác hợp lệ**.
-- Điều kiện `goal(s)` xác định khi nào hoàn thành.
-- Chi phí `cost(s,s')` nếu đề yêu cầu tối ưu tổng chi phí.
+A search problem has:
+- A set of valid configurations `S`; each configuration is **a vertex in the state graph**.
+- An initial state `s_0`.
+- A function `neighbors(s)` generating configurations reachable after **one valid operation**.
+- A condition `goal(s)` determining when the objective is met.
+- A cost `cost(s,s')` if the problem asks to optimize total cost.
 
-Đồ thị trạng thái thường được **sinh động**, không cần tạo trước mọi đỉnh/cạnh. Khi đang xét s, ta sinh các trạng thái kế tiếp theo đúng luật.
+The state graph is usually **generated dynamically**, without pre-creating every vertex and edge. When examining s, we generate the next states according to the rules.
 
-**Tiêu chuẩn đầy đủ:** hai lịch sử dẫn tới **cùng khóa trạng thái** phải có **cùng các hành động hợp lệ từ đó về sau**, cùng ý nghĩa đạt đích và chi phí các bước tương lai. Đây là cách hiểu “thông tin hiện tại đủ quyết định tương lai”.
+**Sufficiency criterion:** two histories reaching the **same state key** must have **the same valid actions from then on**, the same goal satisfaction, and the same future step costs. This is what "current information suffices to determine the future" means.
 
-Ví dụ:
+Examples:
 
-| Bài toán | Khóa trạng thái thường cần |
+| Problem | State key typically needed |
 | --- | --- |
-| Mê cung chỉ có tường tĩnh | `(row,col)` |
-| Mê cung có khóa/cửa | `(row,col,keysMask)` |
-| Robot có hướng nhìn, quay tốn bước | `(row,col,direction)` |
-| Robot tiêu thụ pin khi di chuyển | `(row,col,remainingEnergy)` |
-| Trò chơi theo lượt | `(board,whoseTurn)` |
-| Vật cản lặp đúng chu kỳ L | `(row,col,time mod L)`, nếu không có phụ thuộc thời gian tuyệt đối |
-| Xếp hình trượt | Toàn bộ cấu hình các ô, không chỉ vị trí ô trống |
+| Maze with static walls only | `(row,col)` |
+| Maze with keys/doors | `(row,col,keysMask)` |
+| Robot with facing direction where turning costs a step | `(row,col,direction)` |
+| Robot consuming battery while moving | `(row,col,remainingEnergy)` |
+| Turn-based game | `(board,whoseTurn)` |
+| Obstacles repeating with exact period L | `(row,col,time mod L)`, if there is no absolute time dependency |
+| Sliding tile puzzle | Entire tile configuration, not just the empty space's position |
 
-Không cần ghi lại **toàn bộ lịch sử** nếu nó không thay đổi tương lai. Với BFS mỗi bước giá 1, số bước đã đi thường được lưu ở `dist[state]` hoặc suy ra từ parent, **không dùng làm thành phần đồng nhất state**. Nếu bài có deadline hoặc số lượt còn lại, phải lưu thông tin đó vì nó có thể làm thay đổi những bước hợp lệ.
+There is no need to record **the entire history** if it does not alter the future. For BFS where each step costs 1, the number of steps taken is usually stored in `dist[state]` or derived from parent, **not used as part of state identity**. If the problem has a deadline or remaining turns, that information must be stored because it can change which steps remain valid.
 
-## 2. Mê cung có chìa khóa: phản ví dụ cho visited chỉ theo ô
+## 2. Maze with keys: counterexample to cell-only visited
 
-Quy tắc:
-- `#` là tường, `.` là ô trống, `S` là điểm đầu, `T` là đích.
-- Chữ thường `a..z` là chìa khóa, nhặt rồi giữ mãi.
-- Chữ hoa `A..Z` (trừ S,T được dành cho điểm đầu/đích) là cửa, qua được nếu có chìa tương ứng.
-- Mỗi bước sang ô kề trên/dưới/trái/phải có chi phí đúng 1.
+Rules:
+- `#` is a wall, `.` is an empty cell, `S` is the start, `T` is the target.
+- Lowercase `a..z` are keys, picked up and kept permanently.
+- Uppercase `A..Z` (except S,T reserved for start/target) are doors, passable if the corresponding key is held.
+- Each step to an adjacent up/down/left/right cell costs exactly 1.
 
-Mê cung:
+Maze:
 
 ~~~text
 #########
@@ -49,143 +49,143 @@ Mê cung:
 #########
 ~~~
 
-S ở (1,1), chìa a ở (3,1), cửa A ở (1,4), T ở (1,7), dùng tọa độ 0-based. Để tới T, phải nhặt a, quay lại vùng đã đi qua rồi mới qua A.
+S is at (1,1), key a at (3,1), door A at (1,4), T at (1,7), using 0-based coordinates. To reach T, one must pick up a, return through an already visited area, and then pass through A.
 
-Nếu chỉ lưu `visited[row][col]`, ô S được đánh dấu ở bước đầu. Khi quay về S sau khi nhặt a, thuật toán tưởng đây là trạng thái đã gặp và **không cho phép mở rộng tiếp**, dù lúc này có chìa để mở cửa A. Cách sai có thể kết luận `−1` (không có đường) trong khi nghiệm thật có **10 bước**.
+If we only store `visited[row][col]`, cell S is marked on the initial step. Upon returning to S after picking up a, the algorithm thinks this is an already seen state and **refuses to expand it further**, even though it now has the key to open door A. The buggy approach can conclude `−1` (no path) while the true solution takes **10 steps**.
 
-**Trạng thái đúng:**
+**Correct state:**
 
 \[
 state=(row,\ col,\ keyMask).
 \]
 
-Với bit 0 dành cho chìa a:
-- `(1,1,0)`: ở S, chưa có chìa.
-- `(1,1,1)`: ở S, đã có chìa.
+With bit 0 assigned to key a:
+- `(1,1,0)`: at S, without the key.
+- `(1,1,1)`: at S, with the key.
 
-Hai state cùng ô nhưng khác quyền hành động, nên **không được gộp**.
+Two states at the same cell differ in action permissions, so they **must not be merged**.
 
-Với hai chìa a,b, mask nhị phân:
-- 0: chưa có chìa nào;
-- 1: chỉ a;
-- 2: chỉ b;
-- 3: có cả a,b.
+With two keys a,b, the binary mask is:
+- 0: no keys;
+- 1: only a;
+- 2: only b;
+- 3: both a,b.
 
-Tập chìa là **không có thứ tự**: nhặt a rồi b và nhặt b rồi a đều cho mask=3; không cần nhớ thứ tự nhặt. Nếu chìa bị **tiêu hao** khi mở cửa, mô hình này phải bổ sung thông tin chìa còn lại/tình trạng cửa — bitmask đã từng nhặt không còn đủ.
+The key set is **unordered**: picking up a then b and picking up b then a both produce mask=3; no pickup order needs to be remembered. If a key is **consumed** upon opening a door, this model must additionally track remaining keys/door states — a bitmask of keys ever picked up is no longer sufficient.
 
-## 3. Sinh trạng thái kế tiếp đúng quy tắc
+## 3. Generating next states according to the rules
 
-Từ `(r,c,mask)`, đi theo một hướng:
-1. Tính ô đích `(nr,nc)`. Ra ngoài bảng hoặc gặp tường → không có bước hợp lệ.
-2. Gặp cửa K: phải có bit của chìa k trong mask **hiện tại**, nếu không → bỏ bước.
-3. Gặp chìa k: tính `newMask = mask OR (1 << index[k])`.
-4. Các ô khác giữ mask.
-5. Tạo khóa state mới `(nr,nc,newMask)`, rồi **mới kiểm tra visited**.
+From `(r,c,mask)`, moving in one direction:
+1. Compute target cell `(nr,nc)`. Out of bounds or hitting a wall → no valid step.
+2. Encountering door K: the bit for key k must be set in the **current** mask; otherwise → skip this step.
+3. Encountering key k: compute `newMask = mask OR (1 << index[k])`.
+4. Other cells keep mask unchanged.
+5. Construct the new state key `(nr,nc,newMask)`, and **only then check visited**.
 
-Biểu thức:
+Expression:
 
 \[
 newMask=mask\ \mathrm{OR}\ (1\ll k).
 \]
 
-Kiểm tra bit chìa:
+Checking a key bit:
 
 \[
 (mask\ \mathrm{AND}\ (1\ll k))\ne0.
 \]
 
-Nếu cập nhật mask **sau khi** thêm state vào visited, tập đã gặp chứa trạng thái sai. Nếu xem cửa là ô trống, ta cho phép đường không hợp lệ. Nếu chỉ đánh dấu theo tọa độ, ta đánh đồng hai tình huống khác quyền mở cửa.
+If mask is updated **after** inserting the state into visited, the seen set stores the wrong state. If doors are treated as empty cells, invalid paths are allowed. If marking only by coordinates, two situations with different door-opening permissions are conflated.
 
-### Nén bit cho chìa xuất hiện
+### Bit compression for present keys
 
-Quét bảng để tìm những chữ thường có mặt, gán mỗi **loại chìa** một bit từ 0 tới k−1. Nếu chỉ có a và q, ta có thể gán a→bit0, q→bit1, không cần cấp phát 2^26 mask. Nếu có cửa X mà không có chìa x, nó không thể mở trong mô hình.
+Scan the grid to find which lowercase letters appear, assigning each **key type** a bit from 0 to k−1. If only a and q appear, we can assign a→bit 0, q→bit 1, without allocating 2^26 masks. If a door X exists without key x, it cannot be opened in this model.
 
-Có tối đa 26 loại a..z, nên một `int` có thể chứa bitmask này. Tuy nhiên số cấu hình lý thuyết có thể tới `rows×cols×2^k`; dù bitmask gọn, **không gian trạng thái vẫn có thể rất lớn**.
+There are at most 26 types a..z, so an `int` can hold this bitmask. However, the theoretical number of configurations can reach `rows×cols×2^k`; even though the bitmask is compact, **the state space can still be very large**.
 
-## 4. Equality, hashCode và khóa bất biến
+## 4. Equality, hashCode, and immutable keys
 
-Đối với mê cung này, hai state bằng nhau khi và chỉ khi **cả row, col, keyMask cùng bằng nhau**.
+For this maze, two states are equal if and only if **row, col, and keyMask are all equal**.
 
-Trong Java 17, có thể viết:
+In Java 17, one can write:
 
 ~~~text
 record State(int row, int col, int keyMask) {}
 ~~~
 
-Record có `equals` và `hashCode` đúng theo ba trường nguyên thủy, các trường không thể sửa sau khi tạo. Dùng làm khóa `HashSet<State>` và `HashMap<State,Previous>` là hợp lý.
+A record has `equals` and `hashCode` over its three primitive fields, and fields cannot be modified after creation. Using it as a key in `HashSet<State>` and `HashMap<State,Previous>` is appropriate.
 
-Các lỗi phổ biến:
+Common mistakes:
 
-1. **Dùng mảng làm khóa:** hai mảng `new int[]{1,2}` khác đối tượng dù cùng nội dung; `HashSet<int[]>` không tự so từng phần tử.
-2. **Record chứa mảng:** `record Board(int[] tiles) {}` vẫn so trường mảng theo reference, không tự tạo deep equality; cần tự cài `Arrays.equals/Arrays.hashCode` trên snapshot bất biến hoặc dùng dạng lưu thích hợp.
-3. **Sửa khóa mutable sau khi thêm vào HashSet:** thay đổi giá trị tham gia hashCode có thể khiến tìm lại thất bại. Dùng khóa bất biến.
-4. **equals không khớp hashCode:** nếu hai đối tượng bằng nhau, hashCode bắt buộc bằng nhau.
-5. **Dùng `==` để so nội dung String:** phải dùng `equals` hoặc phương pháp so nội dung phù hợp.
-6. **Nối chuỗi khóa nhập nhằng:** `(1,23)` và `(12,3)` đều thành `"123"` nếu nối thô; dùng tuple hoặc delimiter rõ ràng.
+1. **Using arrays as keys:** two `new int[]{1,2}` arrays are different objects despite identical contents; `HashSet<int[]>` does not compare elements automatically.
+2. **Record containing an array:** `record Board(int[] tiles) {}` still compares the array field by reference and does not generate deep equality; you must implement `Arrays.equals/Arrays.hashCode` on an immutable snapshot or use a suitable representation.
+3. **Mutating a mutable key after adding to HashSet:** changing values involved in hashCode can cause lookups to fail. Use immutable keys.
+4. **equals inconsistent with hashCode:** if two objects are equal, their hashCodes must be equal.
+5. **Using `==` to compare String contents:** must use `equals` or an appropriate content-comparison method.
+6. **Ambiguous string key concatenation:** `(1,23)` and `(12,3)` both become `"123"` if concatenated raw; use a tuple or an explicit delimiter.
 
-### Cách lưu visited
+### Ways to store visited
 
-| Cách | Phù hợp | Hạn chế |
+| Approach | Suitable when | Limitation |
 | --- | --- | --- |
-| `boolean[R][C]` | Chỉ vị trí quyết định tương lai | **Sai** khi có keys/energy/direction |
-| `boolean[R][C][1<<k]` | k nhỏ, miền trạng thái dày | Bộ nhớ O(RC2^k) và overhead mảng |
-| `HashSet<State>` | State nhiều trường, chỉ lưu reachable | Tốn overhead hash/object, cần equals/hashCode đúng |
+| `boolean[R][C]` | Position alone determines the future | **Wrong** when keys/energy/direction exist |
+| `boolean[R][C][1<<k]` | k is small, state domain is dense | O(RC2^k) memory and array overhead |
+| `HashSet<State>` | Multi-field state, stores only reachable | Hash/object overhead, requires proper equals/hashCode |
 
-Có thể mã hóa duy nhất `id=((mask*R)+row)*C+col` để dùng `BitSet`/mảng một chiều khi tích `R*C*2^k` không tràn số và có thể cấp phát. Nhớ giữ nhất quán thứ tự mã hóa/giải mã.
+One can uniquely encode `id=((mask*R)+row)*C+col` to use a `BitSet` or 1D array when the product `R*C*2^k` does not overflow and is allocatable. Remember to keep encoding/decoding order consistent.
 
-## 5. Kiểm tra đã gặp trong BFS
+## 5. Visited checking in BFS
 
-Với **mỗi cạnh có chi phí bằng 1**, BFS duyệt theo lớp khoảng cách tăng dần. Trạng thái đầu ở lớp 0, các state đạt được sau một bước ở lớp 1, v.v.
+When **every edge has cost 1**, BFS traverses by increasing distance layers. The start state is at layer 0, states reached in one step are at layer 1, etc.
 
-**Đánh dấu visited ngay khi đưa trạng thái vào hàng đợi (enqueue).**
+**Mark visited immediately when enqueuing the state.**
 
 ~~~text
 queue.add(start)
 visited.add(start)
 distance[start] = 0
 
-while queue không rỗng:
+while queue is not empty:
     current = queue.removeFirst()
     if goal(current): return distance[current]
 
-    for next trong nextStates(current):
+    for next in nextStates(current):
         if visited.add(next):
             distance[next] = distance[current] + 1
             parent[next] = current
             queue.addLast(next)
 ~~~
 
-Vì FIFO xử lý lớp d trước lớp d+1, **lần đầu phát hiện** một state đã có đường ngắn nhất theo số bước. Nếu một đường khác tới cùng state xuất hiện sau, nó không thể ngắn hơn. Do đó chặn lần enqueue lặp là đúng và tiết kiệm bộ nhớ.
+Because FIFO processes layer d before layer d+1, **the first discovery** of a state already has the shortest path by step count. If another path to the same state appears later, it cannot be shorter. Thus blocking duplicate enqueues is both correct and memory-saving.
 
-Nếu chỉ đánh dấu khi dequeue, nhiều parent có thể enqueue cùng state trước khi state được pop; vẫn có thể cài đúng nếu kiểm tra trùng kỹ, nhưng dễ lãng phí. Nếu ghi đè parent của state đã visited bằng một đường dài hơn, chứng cứ đường đi có thể sai.
+If marking only on dequeue, multiple parents can enqueue the same state before it is popped; it can still be implemented correctly with careful duplicate checks, but it easily wastes work. Overwriting the parent of an already visited state with a longer path can corrupt the path witness.
 
-**Parent phải lưu theo state đầy đủ**, không chỉ theo ô địa lý. Cùng ô với mask khác có đường đi và trạng thái cha khác nhau.
+**Parent must be stored by full state**, not just by grid cell. The same cell with a different mask has a different path and predecessor state.
 
-### Phân biệt BFS, DFS và Dijkstra
+### Distinguishing BFS, DFS, and Dijkstra
 
-- **DFS** thích hợp tìm một nghiệm/kiểm tra có thể tới, không bảo đảm ít bước nhất. Với bài duyệt reachable, visited toàn cục ngăn vòng.
-- **BFS** thích hợp tìm ít bước nhất khi mỗi cạnh giá 1; visited-on-enqueue chốt lần phát hiện đầu.
-- **0–1 BFS** dùng deque và `dist[state]` khi mỗi cạnh giá 0 hoặc 1; phải relax khi tìm khoảng cách tốt hơn.
-- **Dijkstra** khi chi phí không âm: lưu `dist[state]`, priority queue và xử lý lại nếu thấy khoảng cách tốt hơn trước khi chốt; **không** dùng Boolean visited-on-enqueue như BFS đều bước.
-- **Bellman–Ford** khi có cạnh âm, cần kiểm soát chu trình âm và relax nhiều lượt.
-- **A*** dùng heuristic phù hợp, `gScore` và quy tắc reopen/finalize nhất quán với tính chất heuristic.
+- **DFS** is suitable for finding any solution or testing reachability, without guaranteeing fewest steps. For reachability traversal, a global visited prevents cycles.
+- **BFS** is suitable for fewest steps when every edge costs 1; visited-on-enqueue locks in the first discovery.
+- **0–1 BFS** uses a deque and `dist[state]` when edges cost 0 or 1; it must relax when a better distance is found.
+- **Dijkstra** for non-negative costs: stores `dist[state]`, uses a priority queue, and updates if a better distance is found before settling; **do not** use Boolean visited-on-enqueue like unit-step BFS.
+- **Bellman–Ford** when negative edges exist, requiring negative-cycle handling and multiple relaxation passes.
+- **A\*** uses an appropriate heuristic, `gScore`, and reopen/finalize rules consistent with the heuristic's properties.
 
-Nếu bài yêu cầu **liệt kê mọi đường đơn**, visited toàn cục có thể loại nhiều lời giải khác nhau đi qua cùng đỉnh. Khi đó dùng backtracking với tập những đỉnh trên **đường hiện tại** và bỏ đánh dấu khi quay lui, không dùng mô hình BFS chỉ cần một nghiệm.
+If the problem asks to **enumerate all simple paths**, a global visited would exclude many valid solutions passing through the same vertex. In that case, use backtracking with the set of vertices on the **current path** and unmark on backtrack, not the single-solution BFS pattern.
 
-## 6. Chuẩn hóa và dominance
+## 6. Canonicalization and dominance
 
-**Chuẩn hóa** giúp tránh state trùng:
-- Tập chìa không có thứ tự → bitmask.
-- Hai tác nhân thực sự **không phân biệt** → đôi khi sort vị trí để gộp (x,y) và (y,x).
-- Bẫy lặp chu kỳ L → có thể lưu `time mod L` thay vì thời gian tuyệt đối.
+**Canonicalization** avoids duplicate states:
+- Unordered set of keys → bitmask.
+- Two genuinely **indistinguishable** agents → sometimes sort positions to merge (x,y) and (y,x).
+- Traps with exact period L → can store `time mod L` instead of absolute time.
 
-**Chỉ được chuẩn hóa nếu chứng minh tương lai không đổi.** Nếu hai tác nhân có chức năng khác nhau, sort vị trí có thể gộp sai. Nếu có deadline, chỉ lưu pha thời gian có thể mất điều kiện hoàn thành.
+**Canonicalize only when you prove the future is unchanged.** If two agents have different roles, sorting positions can merge erroneously. If there is a deadline, storing only the time phase can lose completion conditions.
 
-**Dominance** là tối ưu nâng cao khác với equality. Trong mê cung chìa **không bị tiêu hao**, state tại cùng ô có **siêu tập chìa** có thể mạnh hơn, nhưng để loại state ít chìa còn phải đảm bảo nó được tới với khoảng cách **không nhỏ hơn** state nhiều chìa. Ví dụ giữ {a,b} sau 10 bước không tự động thắng giữ {a} sau 4 bước. Mã bài này chỉ dùng equality đầy đủ, không dùng dominance.
+**Dominance** is an advanced optimization distinct from equality. In a maze with **non-consumable** keys, a state at the same cell with a **superset of keys** can be stronger, but to discard a state with fewer keys you must also ensure it was reached at a distance **no smaller than** the state with more keys. For example, holding {a,b} after 10 steps does not automatically beat holding {a} after 4 steps. This lesson's code uses only full equality, not dominance.
 
-## 7. Ví dụ đi từ S tới T
+## 7. Example walk from S to T
 
-Mê cung:
+Maze:
 
 ~~~text
 #########
@@ -195,29 +195,29 @@ Mê cung:
 #########
 ~~~
 
-Với thứ tự thử hướng **D, U, R, L**, một đường ngắn nhất là:
+With direction search order **D, U, R, L**, a shortest path is:
 
 ~~~text
 DDUURRRRRR
 ~~~
 
-| Bước | Vị trí | Mask | Sự kiện |
+| Step | Position | Mask | Event |
 | ---: | --- | ---: | --- |
-| 0 | (1,1) | 0 | Đứng ở S, chưa có a |
-| 1 | (2,1) | 0 | Đi xuống |
-| 2 | (3,1) | 1 | Nhặt a |
-| 3 | (2,1) | 1 | Quay lên với a |
-| 4 | (1,1) | 1 | Lại tới S, nhưng **state khác** |
-| 5 | (1,2) | 1 | Sang phải |
-| 6 | (1,3) | 1 | Sang phải |
-| 7 | (1,4) | 1 | Qua cửa A |
-| 8 | (1,5) | 1 | Sang phải |
-| 9 | (1,6) | 1 | Sang phải |
-| 10 | (1,7) | 1 | Tới T |
+| 0 | (1,1) | 0 | At S, no key a yet |
+| 1 | (2,1) | 0 | Move down |
+| 2 | (3,1) | 1 | Pick up a |
+| 3 | (2,1) | 1 | Move up with a |
+| 4 | (1,1) | 1 | Back at S, but **different state** |
+| 5 | (1,2) | 1 | Move right |
+| 6 | (1,3) | 1 | Move right |
+| 7 | (1,4) | 1 | Pass door A |
+| 8 | (1,5) | 1 | Move right |
+| 9 | (1,6) | 1 | Move right |
+| 10 | (1,7) | 1 | Reach T |
 
-Một đường khác cùng số bước có thể tồn tại; BFS theo thứ tự hướng xác định sẽ trả một nghiệm cụ thể. **Số bước không bằng số ô khác nhau** vì có thể quay lại ô cũ với tài nguyên khác.
+Another path with the same step count may exist; BFS with a deterministic direction order returns one specific solution. **The number of steps does not equal the number of distinct cells** because a cell can be revisited with different resources.
 
-Mê cung hai khóa:
+Two-key maze:
 
 ~~~text
 ############
@@ -225,9 +225,9 @@ Mê cung hai khóa:
 ############
 ~~~
 
-Chìa a rồi cửa A, chìa b rồi cửa B. Mask tiến 0→1→3. Đường ngắn nhất là **9 bước** đi sang phải: `RRRRRRRRR`.
+Key a then door A, key b then door B. Mask progresses 0→1→3. Shortest path is **9 steps** moving right: `RRRRRRRRR`.
 
-Mê cung có cửa A mà **không có a**:
+Maze with door A but **without a**:
 
 ~~~text
 #######
@@ -235,17 +235,17 @@ Mê cung có cửa A mà **không có a**:
 #######
 ~~~
 
-Không đi qua được A, nên kết quả **−1**.
+Cannot pass through A, so the result is **−1**.
 
-## 8. Java 17: BFS với record State
+## 8. Java 17: BFS with record State
 
-Chương trình chạy độc lập, không cần thư viện ngoài JDK:
-- `State(row,col,keyMask)` bất biến, tự có equals/hashCode.
-- `Grid` kiểm tra bảng chữ nhật, đúng một S và T, ký hiệu hợp lệ; gán bit cho chìa xuất hiện.
-- BFS đúng lưu `HashSet<State>`, đánh dấu khi enqueue; `HashMap<State,Previous>` lưu parent và hướng.
-- `wrongCellOnly()` được **cố ý viết sai** để so sánh.
-- `oracle()` dùng Dijkstra quét tuyến tính trên **đồ thị trạng thái mã hóa theo số**, kiểm tra bước trực tiếp mà không gọi `Grid.move`.
-- `verifyTinyGrids()` duyệt 17.680 bảng nhỏ để đối chiếu kết quả.
+The program runs standalone without external libraries outside the JDK:
+- `State(row,col,keyMask)` is immutable, automatically having equals/hashCode.
+- `Grid` validates a rectangular grid, exactly one S and T, valid symbols; assigns bits to present keys.
+- Correct BFS stores `HashSet<State>`, marking on enqueue; `HashMap<State,Previous>` stores parent and direction.
+- `wrongCellOnly()` is **intentionally written wrong** for comparison.
+- `oracle()` uses Dijkstra with linear scan on a **numerically encoded state graph**, checking transitions directly without calling `Grid.move`.
+- `verifyTinyGrids()` enumerates 17,680 small grids to cross-check results.
 
 ~~~java
 import java.util.ArrayDeque;
@@ -386,7 +386,7 @@ public class StateIdentityVisitedDemo {
                     seen.size(), expanded);
         }
 
-        // PHAN SAI CO Y: visited chi theo row,col.
+        // INTENTIONALLY WRONG: visited by row,col only.
         int wrongCellOnly() {
             boolean[][] seen = new boolean[h][w];
             ArrayDeque<Item> queue = new ArrayDeque<>();
@@ -426,8 +426,8 @@ public class StateIdentityVisitedDemo {
             return goal(cur);
         }
 
-        // Oracle Dijkstra khong dung solve()/move().
-        // Chi cho bang nho voi <=4 loai khoa.
+        // Dijkstra oracle without using solve()/move().
+        // Only for small grids with <=4 key types.
         int oracle() {
             if (keyCount > 4)
                 throw new IllegalArgumentException(
@@ -604,14 +604,14 @@ public class StateIdentityVisitedDemo {
 }
 ~~~
 
-Lưu vào tệp **StateIdentityVisitedDemo.java** và chạy với **JDK 17 trở lên**:
+Save to **StateIdentityVisitedDemo.java** and run with **JDK 17 or later**:
 
 ~~~bash
 javac StateIdentityVisitedDemo.java
 java StateIdentityVisitedDemo
 ~~~
 
-**Đầu ra dự kiến:**
+**Expected output:**
 
 ~~~text
 mazeSteps=10
@@ -634,145 +634,145 @@ positionOnlyWrong=333
 maxShortestDistance=8
 ~~~
 
-Bốn dòng đầu cho thấy BFS tìm được đường 10 bước, và có 19 **trạng thái đầy đủ** đã được đưa vào visited. `sameCellDifferentState=true` chứng minh cùng tọa độ với mask khác được phân biệt; `wrongCellOnlyMaze=-1` là phản ví dụ cho cài đặt sai.
+The first four lines show that BFS finds a 10-step path, with 19 **full states** added to visited. `sameCellDifferentState=true` demonstrates that the same coordinate with different masks is distinguished; `wrongCellOnlyMaze=-1` is the counterexample for the faulty implementation.
 
-## 9. Kiểm chứng độc lập 17.680 bảng
+## 9. Independent verification of 17,680 grids
 
-Chương trình duyệt:
-- **2×3**: S đầu, T cuối, bốn ô còn lại mỗi ô có 6 lựa chọn `. # a A b B`, tổng `6^4=1.296`.
-- **3×3**: S đầu, T cuối, bảy ô còn lại có 4 lựa chọn `. # a A`, tổng `4^7=16.384`.
+The program enumerates:
+- **2×3**: S first, T last, the remaining four cells each having 6 choices `. # a A b B`, totaling `6^4=1,296`.
+- **3×3**: S first, T last, the remaining seven cells having 4 choices `. # a A`, totaling `4^7=16,384`.
 
-Với mỗi bảng, BFS đúng được so với **Dijkstra tường minh trên các state id**. Chuỗi hướng được phát lại bằng luật chuyển, kiểm tra không đi qua tường/cửa khóa. BFS sai chỉ visited tọa độ cũng được chạy để đếm số bảng có kết quả khác.
+For each grid, the correct BFS is compared against **explicit Dijkstra on state ids**. The direction sequence is replayed using the transition rules to verify it never passes through walls or locked doors. The buggy coordinate-only BFS is also run to count how many grids produce a wrong answer.
 
-| Kết quả | Số lượng |
+| Result | Count |
 | --- | ---: |
-| Tổng bảng | 17.680 |
-| Bảng tới được T | 10.366 |
-| Bảng không tới được | 7.314 |
-| Bảng mà visited chỉ theo ô trả sai | **333** |
-| Khoảng cách ngắn nhất lớn nhất trong tập | 8 |
+| Total grids | 17,680 |
+| Reachable T grids | 10,366 |
+| Unreachable grids | 7,314 |
+| Grids where cell-only visited returns wrong | **333** |
+| Largest shortest distance in the set | 8 |
 
-Phản ví dụ rất nhỏ:
+A minimal counterexample:
 
 ~~~text
 SA.
 a#T
 ~~~
 
-BFS trạng thái đầy đủ tìm đường dài **5 bước** bằng việc lấy a rồi quay lên mở A. Chỉ visited tọa độ báo **không tới được**. Đây là lỗi **biểu diễn state**, không phải lỗi FIFO hay thứ tự duyệt.
+Full-state BFS finds a **5-step** path by picking up a and returning up to open A. Coordinate-only visited reports **unreachable**. This is a **state representation** bug, not a FIFO or traversal-order bug.
 
-Oracle Dijkstra quét O(N²), chỉ phù hợp với **bảng nhỏ** và không phải thuật toán dùng trong bài sản xuất. Việc đối chiếu hữu hạn hữu ích để phát hiện sai sót, nhưng không thay thế chứng minh BFS.
+The O(N²) Dijkstra oracle is only suitable for **small grids** and is not the algorithm used in production. Finite cross-checking is useful for catching bugs, though it does not replace the BFS correctness proof.
 
-## 10. Chứng minh tính đúng
+## 10. Correctness proof
 
-**Tính đầy đủ của state.** Từ `(row,col,keyMask)`, bảng tĩnh và các quy tắc cho biết mọi bước kề hợp lệ, cửa nào mở được, việc nhặt chìa có thay đổi mask hay không, và đã tới T hay chưa. Hai lịch sử có cùng ba trường có cùng tương lai nên gộp an toàn. Chỉ lưu `(row,col)` là không đủ vì quyền mở cửa khác nhau.
+**State sufficiency.** Given `(row,col,keyMask)`, the static grid and rules determine all valid adjacent moves, which doors can open, whether picking up a key changes the mask, and whether T is reached. Two histories with identical values for all three fields share the same future and can be safely merged. Storing only `(row,col)` is insufficient because door-opening permissions differ.
 
-**BFS chốt khoảng cách lần phát hiện đầu.** Giả sử state v lần đầu được sinh từ u ở lớp d. Có một đường dài d+1 tới v. Nếu tồn tại đường ngắn hơn, state ngay trước v trên đường đó nằm ở lớp nhỏ hơn d và phải được BFS xử lý trước u, mâu thuẫn với lần phát hiện đầu. Do đó đánh dấu khi enqueue không làm mất đường ngắn hơn.
+**BFS locks in distance on first discovery.** Suppose state v is first generated from u at layer d. There is a path of length d+1 to v. If a shorter path existed, the state immediately preceding v on that path would lie in a layer smaller than d and would have been processed by BFS before u, contradicting first discovery. Hence marking on enqueue never drops a shorter path.
 
-**Hoàn thành hoặc kết luận không có đường.** Số khóa trạng thái hữu hạn (tối đa `RC·2^k`) và mỗi khóa chỉ enqueue một lần. BFS hoặc gặp T theo lớp khoảng cách tăng dần, cho số bước ít nhất, hoặc queue rỗng và không có đường hợp lệ.
+**Completion or no-path conclusion.** The number of state keys is finite (at most `RC·2^k`) and each key is enqueued at most once. BFS either reaches T in increasing layer order, yielding the fewest steps, or empties the queue with no valid path.
 
-**Khôi phục đúng đường.** Khi sinh state mới, parent và direction ghi lại bước hợp lệ từ state trước. Mỗi parent nằm ở lớp khoảng cách nhỏ hơn một đơn vị, nên chuỗi parent không có vòng. Đảo các hướng thu được đường từ nguồn tới đích có đúng độ dài BFS; `validMoves` kiểm tra thực nghiệm từng bước.
+**Correct path reconstruction.** When generating a new state, parent and direction record the valid move from the previous state. Every parent lies in a layer one unit smaller, so the parent chain has no cycles. Reversing the directions yields a source-to-target path of exact BFS length; `validMoves` empirically verifies every step.
 
-## 11. Độ phức tạp và giới hạn
+## 11. Complexity and limits
 
-Nếu bảng R×C và có k loại chìa, số trạng thái tối đa:
+For an R×C grid with k key types, the maximum number of states is:
 
 \[
 N=R\cdot C\cdot2^k.
 \]
 
-Mỗi trạng thái có tối đa 4 bước đi. Với phép hash trung bình O(1):
-- Tiền xử lý bảng: **O(RC)**.
-- BFS trường hợp xấu: **O(RC·2^k)** thời gian.
-- visited/parent/queue: **O(RC·2^k)** bộ nhớ.
-- Khôi phục đường cuối: O(L) với L là độ dài đường trả về.
+Each state has at most 4 moves. Assuming O(1) average hashing:
+- Grid preprocessing: **O(RC)**.
+- Worst-case BFS time: **O(RC·2^k)**.
+- visited/parent/queue memory: **O(RC·2^k)**.
+- Final path reconstruction: O(L) where L is the returned path length.
 
-Với k=0, giới hạn trở về O(RC). Khi k tăng, số state có thể tăng hàm mũ. HashSet chỉ lưu những state thực sự phát hiện, nhưng cũng có thể gần chạm giới hạn trên và tốn overhead lớn. Khi k nhỏ và miền state dày, dùng BitSet hoặc mảng visited mã hóa ID thường tiết kiệm bộ nhớ.
+When k=0, the bound reduces to O(RC). As k grows, the state count can grow exponentially. HashSet stores only discovered states, yet it can still approach the upper bound and incur significant overhead. When k is small and the state domain is dense, a BitSet or ID-encoded visited array usually saves memory.
 
-Nếu state là cả bàn cờ String dài M, mỗi lần tạo/hash/copy state có thể tốn O(M), nên cần tính thêm chi phí theo kích thước biểu diễn; không mặc định mọi state key đều được hash O(1).
+If the state is an entire board String of length M, each state creation/hashing/copy can cost O(M), so representation size must be factored into the cost; do not assume every state key hashes in O(1).
 
-## 12. Bài tập kèm đáp án
+## 12. Exercises with answers
 
-**Bài 1.** Robot có hướng nhìn, chỉ tiến theo hướng hiện tại và quay tốn bước. Lưu `(r,c)` đủ chưa?
+**Exercise 1.** A robot has a facing direction, can only move forward along its current heading, and turning costs a step. Is storing `(r,c)` sufficient?
 
-*Đáp án:* Chưa; cần `(r,c,direction)`.
+*Answer:* No; `(r,c,direction)` is required.
 
-**Bài 2.** Hai state cùng ô (2,3) nhưng mask1 (a) và mask3 (a,b) có bằng nhau không?
+**Exercise 2.** Are two states at the same cell (2,3) with mask 1 (a) and mask 3 (a,b) equal?
 
-*Đáp án:* Không; khả năng qua cửa B có thể khác.
+*Answer:* No; the ability to pass through door B may differ.
 
-**Bài 3.** Mask5 (nhị phân101), bit a=0,b=1,c=2 có những chìa nào?
+**Exercise 3.** Mask 5 (binary 101), with bits a=0, b=1, c=2, holds which keys?
 
-*Đáp án:* a và c, không có b.
+*Answer:* a and c, not b.
 
-**Bài 4.** Mask1 nhặt thêm b với bit1 thành mấy?
+**Exercise 4.** Mask 1 picks up b at bit 1; what does it become?
 
-*Đáp án:* `1 OR (1<<1)=3`.
+*Answer:* `1 OR (1<<1)=3`.
 
-**Bài 5.** Hai mảng Java `new int[]{1,2}` được tạo riêng có equals nội dung không?
+**Exercise 5.** Do two separately created Java arrays `new int[]{1,2}` compare equal by content with `equals`?
 
-*Đáp án:* Không; array equals theo reference.
+*Answer:* No; array equals checks reference equality.
 
-**Bài 6.** Vì sao BFS đều bước có thể visited ngay khi enqueue?
+**Exercise 6.** Why can unit-cost BFS mark visited immediately on enqueue?
 
-*Đáp án:* Lần phát hiện đầu qua FIFO đã tối ưu theo số bước.
+*Answer:* First discovery via FIFO is already optimal in step count.
 
-**Bài 7.** Cạnh có giá khác nhau, có thể dùng visited-on-enqueue để tìm chi phí ngắn nhất không?
+**Exercise 7.** When edges have different costs, can visited-on-enqueue be used to find the lowest cost?
 
-*Đáp án:* Không nói chung; phải dùng dist và thuật toán có relax như Dijkstra với trọng số không âm.
+*Answer:* Not in general; one must use dist and a relaxation algorithm such as Dijkstra for non-negative weights.
 
-**Bài 8.** Có cửa A mà không có chìa a; có đi qua A được không?
+**Exercise 8.** There is a door A without key a; can one pass through A?
 
-*Đáp án:* Không, trong luật của bài.
+*Answer:* No, under this problem's rules.
 
-**Bài 9.** Nhặt a rồi b hoặc b rồi a có phải hai state khác nhau khi chìa không tiêu hao?
+**Exercise 9.** Are picking up a then b versus b then a two different states when keys are not consumed?
 
-*Đáp án:* Không, cùng tập chìa và cùng mask.
+*Answer:* No, same key set and same mask.
 
-**Bài 10.** Vì sao ô S xuất hiện ở bước 0 và 4 không bị gộp?
+**Exercise 10.** Why is cell S appearing at step 0 and step 4 not merged?
 
-*Đáp án:* Trước khi nhặt chìa mask0, sau khi nhặt chìa mask1.
+*Answer:* Before picking up the key it has mask 0; after picking it up it has mask 1.
 
-**Bài 11.** Lưới 10×20, có 4 loại chìa. Giới hạn tối đa số state?
+**Exercise 11.** On a 10×20 grid with 4 key types, what is the maximum state bound?
 
-*Đáp án:* `10×20×2^4=3.200`.
+*Answer:* `10×20×2^4=3,200`.
 
-**Bài 12.** Hai robot có nhiệm vụ khác nhau có được chuẩn hóa bằng cách sort vị trí không?
+**Exercise 12.** Can two robots with different tasks be canonicalized by sorting their positions?
 
-*Đáp án:* Không nếu đổi nhãn làm thay đổi thao tác hoặc điều kiện đích.
+*Answer:* No, if swapping labels alters allowed operations or goal conditions.
 
-**Bài 13.** DFS liệt kê mọi đường đơn có nên visited toàn cục không?
+**Exercise 13.** Should DFS enumerating all simple paths use a global visited set?
 
-*Đáp án:* Không; cần tập trên đường hiện tại và backtrack.
+*Answer:* No; it needs the set on the current path and backtracking.
 
-**Bài 14.** Bẫy đúng chu kỳ 2 có thể lưu `time mod2` khi nào?
+**Exercise 14.** When can a trap with exact period 2 store `time mod 2`?
 
-*Đáp án:* Khi tương lai chỉ phụ thuộc parity, không có hạn chót phụ thuộc thời gian tuyệt đối.
+*Answer:* When the future depends only on parity, with no deadline depending on absolute time.
 
-**Bài 15.** Tại cùng ô, có a,b sau 10 bước và chỉ a sau 4 bước. Có bỏ state ít chìa vì bị state nhiều chìa thống trị không?
+**Exercise 15.** At the same cell, one arrival has a,b after 10 steps and another has only a after 4 steps. Can we discard the fewer-keys state as dominated by the more-keys state?
 
-*Đáp án:* Không tự động. Cần xét cả khoảng cách; state nhiều chìa đến muộn có thể không tốt hơn.
+*Answer:* Not automatically. Distance must also be considered; the more-keys state arriving later may not be better.
 
-## 13. Checklist và lỗi phổ biến
+## 13. Checklist and common mistakes
 
-1. Định nghĩa **toàn bộ thông tin quyết định tương lai**, không mặc định vị trí là state đầy đủ.
-2. Dùng khóa **bất biến**, equals/hashCode nhất quán; cẩn thận mảng, String và object mutable.
-3. Chuẩn hóa chỉ khi chứng minh hai cấu hình tương đương.
-4. Tính giới hạn số state, đặc biệt thừa số `2^k`.
-5. Sinh bước theo thứ tự kiểm tra tường/cửa → cập nhật mask → tạo state → kiểm tra visited.
-6. Chỉ dùng BFS với trọng số đều nhau nếu cần ít bước nhất.
-7. Đánh dấu visited **khi enqueue**, parent chỉ ghi cho state phát hiện đầu.
-8. Khôi phục đường theo state **đầy đủ**; phát lại chứng cứ để kiểm tra.
-9. Thử cửa không chìa, nhiều loại chìa, quay lại ô cũ với mask mới, bảng không hợp lệ và đích không tới được.
-10. So với oracle độc lập trên đồ thị nhỏ thay vì chỉ dựa vào một ví dụ.
+1. Define **all information determining the future**; do not assume position is the full state.
+2. Use **immutable** keys with consistent equals/hashCode; watch out for arrays, Strings, and mutable objects.
+3. Canonicalize only after proving two configurations are equivalent.
+4. Compute state-count bounds, especially the `2^k` factor.
+5. Generate steps in order: check walls/doors → update mask → create state → check visited.
+6. Use BFS only with uniform weights when fewest steps are desired.
+7. Mark visited **on enqueue**, recording parent only on first discovery.
+8. Reconstruct the path by **full** state; replay the witness to verify.
+9. Test doors without keys, multiple key types, revisiting cells with new masks, invalid grids, and unreachable targets.
+10. Cross-check against an independent oracle on small graphs rather than relying on a single example.
 
-Các lỗi thực tế hay gặp: gộp hai state cùng ô nhưng khác tài nguyên; dùng array làm HashSet key; sửa key sau insert; so String bằng `==`; dùng dấu nối tuple không rõ; quên cập nhật mask khi nhặt chìa; sai dấu so cửa; dùng visited-on-enqueue kiểu BFS cho Dijkstra; ghi đè parent của state cũ; không phân biệt DFS tìm một nghiệm với DFS liệt kê mọi đường; và đánh giá thiếu chi phí bộ nhớ.
+Common real-world mistakes: merging states at the same cell with different resources; using an array as a HashSet key; mutating a key after insertion; comparing Strings with `==`; using ambiguous tuple string delimiters; forgetting to update the mask when picking up a key; wrong bitmask check condition for doors; using BFS-style visited-on-enqueue for Dijkstra; overwriting an old state's parent; confusing single-solution DFS with all-paths DFS; and underestimating memory overhead.
 
-## Ghi nhớ
+## Key takeaways
 
-- **State identity quyết định tính đúng của search.** Một state cần đủ dữ liệu mô tả tương lai.
-- Trong mê cung có khóa, dùng `(row,col,keyMask)`; visited chỉ theo ô là thiếu và có thể trả sai.
-- Record với trường primitive là khóa HashSet/HashMap thuận tiện trong Java 17; record có mảng vẫn cần equality nội dung riêng.
-- BFS mọi cạnh giá 1: đánh dấu visited **khi enqueue**, lần phát hiện đầu đã cho khoảng cách ngắn nhất.
-- Bài có trọng số hoặc nhiệm vụ liệt kê lời giải cần quy tắc visited khác.
-- Kiểm thử 17.680 bản đồ nhỏ đã thấy 333 trường hợp visited chỉ theo vị trí không đúng: **trước khi tối ưu thuật toán duyệt, hãy mô hình hóa chính xác đồ thị trạng thái**.
+- **State identity determines search correctness.** A state must contain enough data to describe the future.
+- In a maze with keys, use `(row,col,keyMask)`; cell-only visited is incomplete and can return wrong answers.
+- A record with primitive fields is a convenient HashSet/HashMap key in Java 17; a record containing an array still requires custom content equality.
+- Unit-cost BFS: mark visited **on enqueue**; first discovery already yields the shortest distance.
+- Weighted problems or solution-enumeration tasks require different visited rules.
+- Testing 17,680 small grids uncovered 333 cases where position-only visited fails: **before optimizing the traversal algorithm, model the state graph accurately**.

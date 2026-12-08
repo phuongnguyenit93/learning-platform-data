@@ -1,49 +1,49 @@
-# BITPOS và tìm vị trí bit thỏa điều kiện trong Redis
+# BITPOS and Finding Matching Bit Positions in Redis
 
-> **Chương:** Bitmap và Bitfield  
-> **Phạm vi:** Redis Open Source, bitmap được lưu trong String; cách tìm bit `0` hoặc `1` bằng `BITPOS`, phạm vi byte/bit, trường hợp biên, tính toán hiệu năng và ứng dụng Java Jedis. Bài tập trung vào tìm kiếm vị trí bit, không thay thế nội dung chuyên sâu về toàn bộ lệnh `BITFIELD`.
+> **Chapter:** Bitmaps and Bitfields  
+> **Scope:** Redis Open Source, bitmaps stored in Strings; finding `0` or `1` bits with `BITPOS`, byte/bit ranges, edge cases, performance considerations, and Java Jedis usage. This lesson focuses on bit-position lookup and does not replace dedicated coverage of the full `BITFIELD` command.
 
-Trong Redis, một tập cờ đúng/sai có thể được biểu diễn bằng **bitmap**: mỗi phần tử được gắn với một vị trí bit và nhận giá trị `0` hoặc `1`. Nếu muốn biết **người dùng đầu tiên có mặt trong một bitmap**, **ngày đầu tiên có sự kiện**, hay **vị trí đầu tiên còn trống trong một vùng bit**, thao tác quét từng bit bằng hàng nghìn lệnh `GETBIT` sẽ tốn nhiều lần trao đổi mạng. Lệnh **`BITPOS`** cho phép Redis tìm vị trí của **bit đầu tiên bằng 0 hoặc 1** trong một String và trả về chỉ số bit đó.
+In Redis, a set of true/false flags can be represented as a **bitmap**: each item maps to a bit position and holds `0` or `1`. When you need to know **the first present user in a bitmap**, **the first day an event occurred**, or **the first free slot in a bit pool**, scanning bit-by-bit with thousands of `GETBIT` calls wastes network round trips. The **`BITPOS`** command lets Redis locate the position of **the first 0 or 1 bit** in a String and return its bit index.
 
-`BITPOS` không chỉ là một phép tra cứu nhanh theo key: nó **quét nội dung bit** từ trái sang phải trong phạm vi yêu cầu. Hiểu đúng biểu diễn nhị phân, ranh giới byte, chỉ số âm, và quy tắc các bit `0` ngoài cuối chuỗi sẽ tránh được những lỗi tinh vi như cấp phát vượt sức chứa hoặc coi key không tồn tại là đã có dữ liệu hợp lệ.
+`BITPOS` is not a direct key lookup: it **scans bit contents** from left to right within the requested range. Understanding binary representation, byte boundaries, negative indexes, and the rule for implicit `0` bits beyond the end of the String prevents subtle bugs such as allocating past capacity or treating a nonexistent key as initialized data.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích Redis Bitmap được xây dựng từ String và quy ước đánh số bit.
-- Viết `BITPOS key 0`, `BITPOS key 1` và các biến thể `start/end`, `BYTE`/`BIT`.
-- Dự đoán kết quả với chuỗi có bit `1`, chuỗi toàn `0`, toàn `1`, key không tồn tại và key String rỗng.
-- Phân biệt tìm **vị trí** với đếm bit bằng `BITCOUNT` hoặc đọc một bit bằng `GETBIT`.
-- Thiết kế vùng chỉ số hợp lệ cho bitmap người dùng, ngày hoạt động hoặc pool slot.
-- Hiểu rủi ro race giữa `BITPOS` và `SETBIT` và cách xử lý bằng Lua script/Redis Function.
-- Ước lượng ảnh hưởng `O(N)`, bộ nhớ, độ trễ, key TTL và Redis Cluster.
-- Thực hành bằng Redis CLI và Java Jedis với các bài kiểm tra có kết quả xác định.
+- Explain how Redis Bitmaps are built on Strings and their bit-numbering convention.
+- Write `BITPOS key 0`, `BITPOS key 1`, and variants with `start/end` and `BYTE`/`BIT`.
+- Predict results for Strings containing `1` bits, all-`0` Strings, all-`1` Strings, nonexistent keys, and empty Strings.
+- Distinguish finding a **position** from counting bits with `BITCOUNT` or reading a bit with `GETBIT`.
+- Design valid index ranges for user bitmaps, activity days, or slot pools.
+- Recognize the race condition between `BITPOS` and `SETBIT` and handle it with a Lua script or Redis Function.
+- Estimate `O(N)` impact, memory, latency, key TTL, and Redis Cluster behavior.
+- Practice with Redis CLI and Java Jedis using deterministic test cases.
 
-## 1. Redis Bitmap thực chất là gì?
+## 1. What Is a Redis Bitmap Really?
 
-Redis không có một kiểu key riêng tên `bitmap` trong nhóm kiểu dữ liệu lõi thông dụng. Các lệnh bitmap như `SETBIT`, `GETBIT`, `BITCOUNT` và `BITPOS` thao tác lên **chuỗi byte của Redis String**.
+Redis does not have a separate `bitmap` key type among its common core data types. Bitmap commands such as `SETBIT`, `GETBIT`, `BITCOUNT`, and `BITPOS` operate on the **byte sequence of a Redis String**.
 
-Ví dụ ánh xạ tám cờ hoạt động vào tám bit:
+Example mapping eight activity flags to eight bits:
 
 ```text
 Redis key: flags:group:17  (String, 1 byte)
 
-Vị trí bit:    0 1 2 3 4 5 6 7
-Giá trị bit:   0 1 0 1 0 0 0 1
-Byte nhị phân: 0 1 0 1 0 0 0 1 = 0x51
+Bit position:  0 1 2 3 4 5 6 7
+Bit value:     0 1 0 1 0 0 0 1
+Binary byte:   0 1 0 1 0 0 0 1 = 0x51
 ```
 
-Nếu bit bằng `1` nghĩa là hoạt động và `0` nghĩa là chưa hoạt động, thì vị trí `1`, `3` và `7` đang được đánh dấu. Một byte chứa được tám cờ; khoảng một triệu cờ cần khoảng 125.000 byte dữ liệu thô trước phần overhead của key, allocator và Redis.
+If bit `1` means active and `0` means inactive, positions `1`, `3`, and `7` are marked. One byte holds eight flags; one million flags need roughly 125,000 bytes of raw data before key, allocator, and Redis overhead.
 
-**Không bảo đảm cách diễn giải của từng bit:** Redis chỉ lưu giá trị. Ứng dụng phải xác định ý nghĩa offset, ví dụ:
+**No built-in bit interpretation:** Redis only stores values. The application must define what each offset means, for example:
 
 ```text
-offset 0 → ngày 1 trong tháng
-offset 1 → ngày 2 trong tháng
+offset 0 → day 1 of the month
+offset 1 → day 2 of the month
 ...
-offset 30 → ngày 31 trong tháng
+offset 30 → day 31 of the month
 ```
 
-Hoặc:
+Or:
 
 ```text
 offset 0 → slot #0
@@ -52,11 +52,11 @@ offset 1 → slot #1
 offset 999 → slot #999
 ```
 
-Nếu mapping từ ID sang offset không ổn định, `BITPOS` vẫn tìm chính xác bit nhưng kết quả nghiệp vụ có thể sai.
+If the ID-to-offset mapping is unstable, `BITPOS` still finds the exact bit, but the business interpretation will be wrong.
 
-### 1.1. Quy tắc đánh số bit: bit có trọng số cao nhất trước
+### 1.1. Bit Numbering Rule: Most Significant Bit First
 
-Vị trí bit của Redis được tính từ `0`, bắt đầu từ **bit có trọng số cao nhất** (most significant bit, MSB) của byte thứ nhất:
+Redis bit positions are 0-based, starting from the **most significant bit** (MSB) of the first byte:
 
 ```text
 Byte 0          Byte 1          Byte 2
@@ -67,34 +67,34 @@ bit: 0..7       bit: 8..15      bit: 16..23
   1           7   8      12
 ```
 
-Một cách tính:
+Calculation:
 
 ```text
 byteIndex = floor(bitPosition / 8)
-indexInsideByte = bitPosition % 8   // 0 tương ứng bit MSB của byte
+indexInsideByte = bitPosition % 8   // 0 corresponds to the MSB of the byte
 ```
 
-Với bit ở vị trí `12`, byte chứa nó là byte chỉ số `1`, còn vị trí bên trong byte là `4` nếu đánh từ MSB. **Không dùng quy ước least-significant-bit-first của một số thư viện khác mà không chuyển đổi**.
+For bit position `12`, its byte has index `1`, and its position within that byte is `4` when counted from the MSB. **Do not apply least-significant-bit-first conventions from other libraries without converting.**
 
-`GETBIT` và `SETBIT` dùng cùng hệ quy chiếu bit như `BITPOS`. Điều này giúp lấy offset trả về từ `BITPOS` rồi kiểm tra bằng `GETBIT key offset`.
+`GETBIT` and `SETBIT` share the exact same bit coordinate system as `BITPOS`. This lets you take an offset returned by `BITPOS` and inspect it directly with `GETBIT key offset`.
 
-## 2. Cú pháp BITPOS và kết quả trả về
+## 2. BITPOS Syntax and Return Values
 
-Cú pháp:
+Syntax:
 
 ```redis
 BITPOS key bit [start [end [BYTE | BIT]]]
 ```
 
-| Đối số | Ý nghĩa | Bắt buộc? |
+| Argument | Meaning | Required? |
 | --- | --- | --- |
-| `key` | Tên Redis String chứa các bit | Có |
-| `bit` | Giá trị cần tìm: chỉ `0` hoặc `1` | Có |
-| `start` | Vị trí bắt đầu xét; mặc định là offset **byte** | Không |
-| `end` | Vị trí kết thúc **bao gồm** chính vị trí đó | Không |
-| `BYTE` hoặc `BIT` | Đơn vị của `start`/`end`; mặc định là `BYTE` | Không; có từ Redis 7.0 |
+| `key` | Name of the Redis String holding the bits | Yes |
+| `bit` | Target bit value: only `0` or `1` | Yes |
+| `start` | Starting position to inspect; defaults to **byte** offset | No |
+| `end` | Ending position, **inclusive** | No |
+| `BYTE` or `BIT` | Unit for `start`/`end`; defaults to `BYTE` | No; added in Redis 7.0 |
 
-Một số lệnh hợp lệ:
+Valid command examples:
 
 ```redis
 BITPOS flags:group:17 1
@@ -105,21 +105,21 @@ BITPOS flags:group:17 1 2 5 BYTE
 BITPOS flags:group:17 1 8 23 BIT
 ```
 
-`BITPOS` trả về **một số nguyên chỉ vị trí bit tuyệt đối** bắt đầu từ `0`. Nó không trả về cả byte, không trả về chuỗi member, không có giá trị `nil` thông thường cho “không tìm thấy”. Trong những trường hợp không có bit phù hợp, lệnh trả `-1` — với các ngoại lệ đặc biệt khi tìm bit `0` ngoài chuỗi sẽ trình bày ở mục 5.
+`BITPOS` returns **an integer representing the absolute bit position** starting from `0`. It does not return a whole byte, does not return a member string, and does not return `nil` for "not found". When no matching bit exists, it returns `-1` — subject to special exceptions when searching for bit `0` past the end of the string, covered in Section 5.
 
-**Chú ý cú pháp:** để chọn đơn vị `BIT`, cần truyền `start` và `end` trước đó. Ví dụ `BITPOS key 1 8 23 BIT` hợp lệ từ Redis 7.0; `BITPOS key 1 8 BIT` không phải cú pháp tương đương.
+**Syntax note:** to specify the `BIT` unit, you must provide both `start` and `end` before it. For instance, `BITPOS key 1 8 23 BIT` is valid in Redis 7.0+, whereas `BITPOS key 1 8 BIT` is not an equivalent syntax.
 
-### 2.1. BITPOS có từ Redis 2.8.7; đơn vị BIT xuất hiện từ 7.0
+### 2.1. BITPOS Exists Since Redis 2.8.7; BIT Unit Arrived in 7.0
 
-- `BITPOS` cơ bản tồn tại từ Redis 2.8.7.
-- Trong các phiên bản cũ hơn 7.0, phạm vi `start/end` của `BITPOS` dùng **byte**.
-- Redis 7.0 bổ sung lựa chọn `BYTE | BIT` để tìm chính xác trong một vùng chỉ số bit.
+- Basic `BITPOS` has existed since Redis 2.8.7.
+- In versions older than 7.0, `BITPOS` `start/end` ranges always use **bytes**.
+- Redis 7.0 added the `BYTE | BIT` modifier to search precisely within a bit-index range.
 
-Khi triển khai Redis được quản lý hoặc cluster có nhiều phiên bản, phải xác minh server hỗ trợ cú pháp nào. Driver Java cũng cần tương thích với phiên bản Redis đó.
+When deploying to managed Redis or mixed-version clusters, verify which syntax the server supports. Your Java driver must also be compatible with that Redis version.
 
-## 3. Ví dụ đơn giản: tìm bit 1 đầu tiên và bit 0 đầu tiên
+## 3. Simple Example: Finding the First 1 Bit and First 0 Bit
 
-Có thể thử với một ký tự ASCII dễ quan sát:
+You can test with an easily readable ASCII character:
 
 ```redis
 SET lab:bitpos:003:ascii "A"
@@ -128,22 +128,22 @@ BITPOS lab:bitpos:003:ascii 0
 STRLEN lab:bitpos:003:ascii
 ```
 
-Ký tự ASCII `A` là byte `0x41`, dạng nhị phân `01000001`:
+ASCII `A` is byte `0x41`, binary `01000001`:
 
 ```text
-Vị trí:  0 1 2 3 4 5 6 7
-Giá trị: 0 1 0 0 0 0 0 1
+Position: 0 1 2 3 4 5 6 7
+Value:    0 1 0 0 0 0 0 1
 
 BITPOS key 1 → 1
 BITPOS key 0 → 0
 STRLEN key   → 1 (byte)
 ```
 
-Lưu ý: `BITPOS` tìm **bit**, không tìm ký tự `A`. Nếu String là UTF-8 nhiều byte, mỗi byte vẫn được đọc như tám bit; vị trí trả về không phải vị trí ký tự Unicode.
+Note: `BITPOS` searches for a **bit**, not the character `A`. If a String is multi-byte UTF-8, each byte is still read as eight bits; the returned position is not a Unicode character index.
 
-### 3.1. Dùng SETBIT để tạo dữ liệu không phụ thuộc ký tự
+### 3.1. Using SETBIT to Create Character-Independent Test Data
 
-Trên Redis test, trước tiên xóa đúng key ví dụ để kết quả không phụ thuộc lần thực hành trước:
+On a test Redis instance, delete the example key first so results do not depend on previous runs:
 
 ```redis
 DEL lab:bitpos:003:flags
@@ -153,7 +153,7 @@ SETBIT lab:bitpos:003:flags 3 1
 SETBIT lab:bitpos:003:flags 8 1
 ```
 
-`SETBIT ... 15 0` tạo String có đủ **hai byte** (16 bit), ban đầu các bit đều `0`; ba lệnh tiếp theo đánh dấu bit `1`, `3` và `8`.
+`SETBIT ... 15 0` creates a String of **two bytes** (16 bits), initially all `0`; the next three commands mark bits `1`, `3`, and `8`.
 
 ```text
 Offset:  0 1 2 3 4 5 6 7 | 8 9 10 11 12 13 14 15
@@ -161,7 +161,7 @@ Bit:     0 1 0 1 0 0 0 0 | 1 0  0  0  0  0  0  0
 Byte:          0x50       |         0x80
 ```
 
-Đọc:
+Read them back:
 
 ```redis
 BITPOS lab:bitpos:003:flags 1
@@ -172,34 +172,34 @@ BITCOUNT lab:bitpos:003:flags
 STRLEN lab:bitpos:003:flags
 ```
 
-Kết quả kỳ vọng:
+Expected output:
 
-| Lệnh | Trả về | Vì sao? |
+| Command | Returns | Why? |
 | --- | --- | --- |
-| `BITPOS ... 1` | `1` | Bit `1` đầu tiên ở offset 1 |
-| `BITPOS ... 0` | `0` | Bit `0` đầu tiên ở offset 0 |
-| `GETBIT ... 1` | `1` | Offset 1 đã được đánh dấu |
-| `GETBIT ... 2` | `0` | Offset 2 chưa được đánh dấu |
-| `BITCOUNT ...` | `3` | Có ba bit bằng `1` |
-| `STRLEN ...` | `2` | String có hai byte |
+| `BITPOS ... 1` | `1` | First `1` bit is at offset 1 |
+| `BITPOS ... 0` | `0` | First `0` bit is at offset 0 |
+| `GETBIT ... 1` | `1` | Offset 1 is marked |
+| `GETBIT ... 2` | `0` | Offset 2 is not marked |
+| `BITCOUNT ...` | `3` | Three bits equal `1` |
+| `STRLEN ...` | `2` | String has two bytes |
 
-Từ ví dụ có thể thấy: `BITPOS` trả vị trí **một bit phù hợp đầu tiên**, còn `BITCOUNT` đếm **tất cả bit 1**. Hai lệnh trả thông tin khác nhau.
+From this example: `BITPOS` returns the position of **the first matching bit**, while `BITCOUNT` counts **all 1 bits**. The two commands answer different questions.
 
-## 4. Giới hạn phạm vi tìm kiếm: BYTE hay BIT?
+## 4. Restricting the Search Range: BYTE or BIT?
 
-Một thao tác tìm bit trên bitmap lớn không nhất thiết phải quét toàn bộ String. Redis cho phép truyền `start` và `end` để tìm trong một khoảng nhất định.
+Searching a large bitmap does not have to scan the entire String. Redis lets you pass `start` and `end` to search within a specific interval.
 
-### 4.1. BYTE là mặc định
+### 4.1. BYTE Is the Default
 
-Không truyền từ khóa `BYTE`/`BIT`, Redis hiểu `start/end` là **chỉ số byte**:
+Without `BYTE`/`BIT`, Redis interprets `start/end` as **byte indexes**:
 
 ```redis
 BITPOS key 1 1 2
 ```
 
-Nghĩa là tìm bit `1` trong **byte thứ hai và thứ ba**, tương ứng phạm vi bit `8..23`. `end` được tính **bao gồm**, không phải kiểu khoảng mở như trong Java `subList(start, end)`.
+This searches for bit `1` in the **second and third bytes**, corresponding to bit range `8..23`. `end` is **inclusive**, unlike half-open intervals such as Java's `subList(start, end)`.
 
-Với bitmap `lab:bitpos:003:flags` đã tạo ở mục 3:
+Using `lab:bitpos:003:flags` from Section 3:
 
 ```redis
 BITPOS lab:bitpos:003:flags 1 0 0
@@ -207,19 +207,19 @@ BITPOS lab:bitpos:003:flags 1 1 1
 BITPOS lab:bitpos:003:flags 0 1 1
 ```
 
-Kết quả:
+Results:
 
 ```text
-1 0 0  → 1  (bit 1 thuộc byte 0)
-1 1 1  → 8  (bit 8 thuộc byte 1)
-0 1 1  → 9  (bit 0 đầu tiên trong byte 1 ở offset 9)
+1 0 0  → 1  (bit 1 in byte 0)
+1 1 1  → 8  (bit 8 in byte 1)
+0 1 1  → 9  (first 0 bit in byte 1 at offset 9)
 ```
 
-**Chỉ số trả về vẫn là offset bit tuyệt đối**, không đổi thành vị trí tương đối so với `start`. Với `BITPOS key 1 1 1`, trả `8` chứ không phải `0`.
+**The returned index is still an absolute bit offset**, never relative to `start`. For `BITPOS key 1 1 1`, it returns `8`, not `0`.
 
-### 4.2. BIT chỉ định phạm vi theo bit (Redis 7.0+)
+### 4.2. BIT Specifies a Bit-Level Range (Redis 7.0+)
 
-Khi cần tìm trong một cửa sổ không trùng ranh giới byte, dùng modifier `BIT`:
+When you need to search within a window not aligned to byte boundaries, use the `BIT` modifier:
 
 ```redis
 BITPOS lab:bitpos:003:flags 1 2 7 BIT
@@ -228,25 +228,25 @@ BITPOS lab:bitpos:003:flags 1 7 10 BIT
 BITPOS lab:bitpos:003:flags 0 8 8 BIT
 ```
 
-Dựa trên mẫu đã tạo:
+Based on the pattern above:
 
-| Lệnh | Trả về | Diễn giải |
+| Command | Returns | Interpretation |
 | --- | --- | --- |
-| `BITPOS ... 1 2 7 BIT` | `3` | Bit 3 là bit `1` đầu tiên trong đoạn 2..7 |
-| `BITPOS ... 1 4 7 BIT` | `-1` | Đoạn 4..7 toàn bit `0` |
-| `BITPOS ... 1 7 10 BIT` | `8` | Đoạn 7..10 chứa bit 8 bằng `1` |
-| `BITPOS ... 0 8 8 BIT` | `-1` | Duy nhất bit 8 có giá trị `1` |
+| `BITPOS ... 1 2 7 BIT` | `3` | Bit 3 is the first `1` bit in range 2..7 |
+| `BITPOS ... 1 4 7 BIT` | `-1` | Range 4..7 is all `0` bits |
+| `BITPOS ... 1 7 10 BIT` | `8` | Range 7..10 contains bit 8 set to `1` |
+| `BITPOS ... 0 8 8 BIT` | `-1` | Only bit 8 is checked and its value is `1` |
 
-Đây là khác biệt rất quan trọng khi giải bài toán “tìm slot trống trong [start, end]”: nếu dùng phạm vi byte, Redis sẽ xét những bit lân cận ngoài khoảng nghiệp vụ dù chúng nằm trong cùng byte.
+This distinction is critical for "find an empty slot in `[start, end]`": if you use byte ranges, Redis inspects neighboring bits outside your business range whenever they share the same byte.
 
-### 4.3. Chỉ số âm
+### 4.3. Negative Indexes
 
-`start` và `end` có thể âm để tham chiếu từ **cuối String**:
+`start` and `end` may be negative to reference from the **end of the String**:
 
-- Với đơn vị mặc định `BYTE`: `-1` là byte cuối, `-2` là byte áp chót.
-- Với `BIT`: `-1` là bit cuối, `-2` là bit áp chót.
+- With default `BYTE` unit: `-1` is the last byte, `-2` is the second-to-last byte.
+- With `BIT`: `-1` is the last bit, `-2` is the second-to-last bit.
 
-Ví dụ trên String hai byte ở mục 3:
+Example on the two-byte String from Section 3:
 
 ```redis
 BITPOS lab:bitpos:003:flags 1 -1 -1 BYTE
@@ -254,15 +254,15 @@ BITPOS lab:bitpos:003:flags 1 -2 -2 BYTE
 BITPOS lab:bitpos:003:flags 1 -8 -1 BIT
 ```
 
-Kết quả lần lượt là `8`, `1` và `8`. Chỉ số âm được dùng để **xác định vùng tìm**, không có nghĩa kết quả trả về là số âm khi tìm được bit. Giá trị `-1` trong **kết quả** có ý nghĩa riêng: không tìm thấy theo quy tắc lệnh.
+The results are `8`, `1`, and `8` respectively. Negative indexes specify **the search window**; a found bit never has a negative return value. A return value of `-1` has a dedicated meaning: not found under the command's rules.
 
-## 5. Các trường hợp biên quan trọng: bit 0, bit 1, key rỗng
+## 5. Critical Edge Cases: Bit 0, Bit 1, Empty Keys
 
-Phần dễ gây lỗi nhất của `BITPOS` là cách Redis xử lý **bit `0` ở ngoài cuối chuỗi**.
+The easiest source of bugs in `BITPOS` is how Redis handles **`0` bits past the end of the String**.
 
-### 5.1. Tìm 1 trong chuỗi không có bit 1
+### 5.1. Finding 1 in an All-Zero String
 
-Nếu String chứa toàn bit `0`:
+If the String contains only `0` bits:
 
 ```redis
 SETBIT lab:bitpos:003:all-zero 15 0
@@ -270,18 +270,18 @@ BITPOS lab:bitpos:003:all-zero 1
 BITPOS lab:bitpos:003:all-zero 0
 ```
 
-Kết quả:
+Results:
 
 ```text
-BITPOS key 1 → -1  (không có bit 1)
-BITPOS key 0 →  0  (bit 0 đầu tiên tại offset 0)
+BITPOS key 1 → -1  (no 1 bits)
+BITPOS key 0 →  0  (first 0 bit at offset 0)
 ```
 
-Đó là trường hợp tương đối trực quan.
+This case is fairly intuitive.
 
-### 5.2. Tìm 0 trong chuỗi toàn bit 1: vị trí ngoài cuối chuỗi
+### 5.2. Finding 0 in an All-One String: Position Past the End
 
-Dùng Redis CLI để tạo đúng một byte có tám bit `1`:
+Use Redis CLI to create one byte with eight `1` bits:
 
 ```redis
 SET lab:bitpos:003:full "\xff"
@@ -292,46 +292,46 @@ BITPOS lab:bitpos:003:full 0 0 0 BYTE
 BITPOS lab:bitpos:003:full 0 0 7 BIT
 ```
 
-Trong `redis-cli`, chuỗi `"\xff"` là một byte `0xFF`, không phải bốn ký tự ASCII. Kỳ vọng:
+In `redis-cli`, `"\xff"` represents a single `0xFF` byte, not four ASCII characters. Expected results:
 
-| Lệnh | Kết quả | Lý do |
+| Command | Result | Reason |
 | --- | --- | --- |
-| `STRLEN ...:full` | `1` | Một byte, tám bit |
-| `BITPOS ... 0` | `8` | Redis coi phía phải chuỗi là các bit `0` ngầm định khi không giới hạn phạm vi |
-| `BITPOS ... 0 0` | `8` | Chỉ truyền `start` vẫn có quy tắc đệm `0` về bên phải |
-| `BITPOS ... 0 0 0 BYTE` | `-1` | Chỉ xét byte 0 toàn bit `1` |
-| `BITPOS ... 0 0 7 BIT` | `-1` | Chỉ xét đúng tám bit 0..7 toàn bit `1` |
+| `STRLEN ...:full` | `1` | One byte, eight bits |
+| `BITPOS ... 0` | `8` | Redis treats the area past the right end as implicit `0` bits when range is unbounded |
+| `BITPOS ... 0 0` | `8` | Passing only `start` still applies right-side zero padding |
+| `BITPOS ... 0 0 0 BYTE` | `-1` | Only byte 0 is inspected, all `1` bits |
+| `BITPOS ... 0 0 7 BIT` | `-1` | Only bits 0..7 are inspected, all `1` bits |
 
-**Bài học:** `BITPOS bitmap 0` có thể trả **vị trí bằng đúng độ dài String tính bằng bit**, ngay cả khi vị trí ấy **chưa phải slot hợp lệ**. Nếu hệ thống có đúng tám slot 0..7, nhận `8` và lập tức `SETBIT bitmap 8 1` sẽ mở rộng bitmap ra ngoài capacity.
+**Lesson:** `BITPOS bitmap 0` can return **a position equal to the String length in bits**, even if that position **is not a valid slot**. If your system has exactly eight slots 0..7, receiving `8` and immediately running `SETBIT bitmap 8 1` expands the bitmap beyond capacity.
 
-Với dữ liệu có vùng quản lý hữu hạn, luôn kiểm tra giới hạn `position < capacity`. Trên Redis 7.0+, tốt hơn nữa dùng khoảng `BITPOS key 0 0 capacity-1 BIT` để không coi bit `0` ngoài vùng như một slot còn trống.
+For finite-capacity data, always enforce `position < capacity`. On Redis 7.0+, better yet use `BITPOS key 0 0 capacity-1 BIT` so `0` bits outside the domain are never treated as free slots.
 
-### 5.3. Vì sao có start mà không có end vẫn khác phạm vi tường minh?
+### 5.3. Why Specifying start Without end Differs from an Explicit Range
 
-Hai lệnh này không tương đương khi tìm bit `0` trong chuỗi toàn `1`:
+These two commands are not equivalent when searching for bit `0` in an all-`1` String:
 
 ```redis
 BITPOS lab:bitpos:003:full 0 0
 BITPOS lab:bitpos:003:full 0 0 0
 ```
 
-- `BITPOS key 0 0`: Redis vẫn xem phần bên phải chuỗi như các bit `0` ngầm định; kết quả `8`.
-- `BITPOS key 0 0 0`: phạm vi giới hạn chỉ byte 0, không có `0`; kết quả `-1`.
+- `BITPOS key 0 0`: Redis still treats bytes past the end of the String as implicit `0` bits; returns `8`.
+- `BITPOS key 0 0 0`: the range is bounded to byte 0 only, which has no `0`s; returns `-1`.
 
-Do đó, cần chọn cú pháp dựa trên ý nghĩa nghiệp vụ, không chỉ để “làm lệnh ngắn hơn”.
+Therefore, choose the syntax based on business semantics, not just to "make the command shorter".
 
-### 5.4. Key không tồn tại khác String rỗng tồn tại
+### 5.4. Nonexistent Key vs. Existing Empty String
 
-Theo tài liệu Redis hiện hành:
+Per current Redis documentation:
 
-| Tình trạng key | `BITPOS key 1` | `BITPOS key 0` |
+| Key state | `BITPOS key 1` | `BITPOS key 0` |
 | --- | --- | --- |
-| Key **không tồn tại** | `-1` | `0` |
-| Key tồn tại nhưng String có độ dài **0 byte** | `-1` | `-1` |
-| Key tồn tại gồm một byte `0x00` | `-1` | `0` |
-| Key tồn tại gồm một byte `0xFF` | `0` | `8` (khi không giới hạn vùng) |
+| Key **does not exist** | `-1` | `0` |
+| Key exists as **0-byte empty String** | `-1` | `-1` |
+| Key exists with one `0x00` byte | `-1` | `0` |
+| Key exists with one `0xFF` byte | `0` | `8` (when range is unbounded) |
 
-Thực hành:
+Practice:
 
 ```redis
 DEL lab:bitpos:003:absent
@@ -343,31 +343,31 @@ BITPOS lab:bitpos:003:empty 0
 BITPOS lab:bitpos:003:empty 1
 ```
 
-**Không dùng `BITPOS key 0 == 0` để kết luận bitmap đã được khởi tạo.** Trên key không tồn tại, bit `0` là kết quả do ngữ nghĩa bit `0` ngầm định, không phải bằng chứng có String hợp lệ. Phân biệt bằng `EXISTS`/`STRLEN` khi cần; nếu nhiều client cùng sửa, các lần kiểm tra riêng vẫn có thể gặp race và cần giải pháp nguyên tử.
+**Never use `BITPOS key 0 == 0` to conclude a bitmap has been initialized.** On a nonexistent key, `0` is returned because of implicit 0-bit semantics, not as proof of a valid String. Distinguish them using `EXISTS`/`STRLEN` when needed; if multiple clients modify data concurrently, separate checks still have race conditions and require an atomic solution.
 
-### 5.5. Key sai kiểu và tham số không hợp lệ
+### 5.5. Wrong Key Type and Invalid Arguments
 
-`BITPOS` chỉ thao tác trên Redis String. Nếu `key` tồn tại dưới dạng Hash, Set, List hoặc Sorted Set, lệnh thường trả `WRONGTYPE`. Đối số bit chỉ nhận `0` hoặc `1`; các giá trị như `2` và cú pháp `BIT` không đúng vị trí sẽ gây lỗi.
+`BITPOS` only operates on Redis Strings. If `key` exists as a Hash, Set, List, or Sorted Set, the command typically returns `WRONGTYPE`. The bit argument only accepts `0` or `1`; values like `2` or misplaced `BIT` syntax produce errors.
 
 ```redis
 HSET lab:bitpos:003:wrongtype name An
 BITPOS lab:bitpos:003:wrongtype 1
 ```
 
-Một key dùng làm bitmap phải có namespace rõ ràng để writer khác không vô tình ghi thành dữ liệu kiểu khác.
+A key used as a bitmap must have a distinct namespace so other writers do not accidentally store another data type under it.
 
-## 6. BITPOS, GETBIT, SETBIT, BITCOUNT và BITFIELD khác nhau gì?
+## 6. How BITPOS, GETBIT, SETBIT, BITCOUNT, and BITFIELD Differ
 
-| Lệnh | Câu hỏi/trách nhiệm | Độ phức tạp/cảnh báo |
+| Command | Question / responsibility | Complexity / caveats |
 | --- | --- | --- |
-| `GETBIT key offset` | Bit tại vị trí `offset` là 0 hay 1? | Tra cứu một offset; ngoài chuỗi thường được coi là 0 |
-| `SETBIT key offset value` | Ghi bit 0/1 tại vị trí được chỉ định | Có thể làm String mở rộng, nhất là offset cao |
-| `BITPOS key bit ...` | **Bit đầu tiên** có giá trị mong muốn nằm ở đâu? | Quét vùng; `O(N)` theo số byte được kiểm tra |
-| `BITCOUNT key [range]` | Có bao nhiêu bit `1` trong vùng? | Không trả vị trí |
-| `BITOP AND/OR/XOR/NOT ...` | Kết hợp nhiều String bitmap | Sinh/ghi String kết quả, có ràng buộc nhiều key trong Cluster |
-| `BITFIELD key ...` | Đọc/ghi/cộng trường số nguyên gồm **nhiều bit** | Không phải công cụ tìm vị trí bit đầu tiên |
+| `GETBIT key offset` | Is the bit at `offset` 0 or 1? | Single-offset lookup; past end of String treated as 0 |
+| `SETBIT key offset value` | Set bit 0/1 at the given position | May expand String, especially at high offsets |
+| `BITPOS key bit ...` | Where is the **first bit** with the desired value? | Scans range; `O(N)` by bytes inspected |
+| `BITCOUNT key [range]` | How many `1` bits are in the range? | Does not return positions |
+| `BITOP AND/OR/XOR/NOT ...` | Combine multiple bitmap Strings | Produces/overwrites destination String; multi-key Cluster constraints |
+| `BITFIELD key ...` | Read/write/increment **multi-bit** integer fields | Not a tool for finding the first bit position |
 
-Ví dụ:
+Example:
 
 ```redis
 GETBIT lab:bitpos:003:flags 3
@@ -375,51 +375,51 @@ BITPOS lab:bitpos:003:flags 1 4 15 BIT
 BITCOUNT lab:bitpos:003:flags
 ```
 
-Đọc:
-- `GETBIT` xác định trạng thái **bit 3**.
-- `BITPOS` tìm **bit 1 đầu tiên trong vùng 4..15**, dự kiến ở vị trí `8`.
-- `BITCOUNT` đếm tổng số bit 1, dự kiến `3`.
+Reading:
+- `GETBIT` checks the state of **bit 3**.
+- `BITPOS` finds the **first 1 bit in range 4..15**, expected at position `8`.
+- `BITCOUNT` counts total 1 bits, expected `3`.
 
-`BITFIELD` phù hợp khi mỗi đơn vị chiếm nhiều bit (ví dụ trường điểm `u8`, `u16`) và cần đọc/ghi/increment trường integer bit-packed. `BITPOS` chỉ so sánh từng bit riêng lẻ với `0` hoặc `1`. Không dùng `BITPOS` để tìm “trường 8-bit đầu tiên có giá trị 5” khi dữ liệu là các số nguyên packed.
+`BITFIELD` fits when each unit spans multiple bits (for example `u8`, `u16` score fields) and you need to read/write/increment bit-packed integers. `BITPOS` only compares individual bits against `0` or `1`. Do not use `BITPOS` to search for "the first 8-bit field equal to 5" in packed integer data.
 
-## 7. Chi phí O(N): BITPOS không phải phép tìm kiếm O(1)
+## 7. O(N) Cost: BITPOS Is Not an O(1) Lookup
 
-Tài liệu Redis phân loại `BITPOS` với độ phức tạp **`O(N)`**, trong đó `N` liên quan đến **độ dài vùng dữ liệu cần quét**. Redis có thể dừng sớm khi gặp bit phù hợp, nhưng trong trường hợp xấu nó phải kiểm tra toàn vùng.
+Redis documentation classifies `BITPOS` as **`O(N)`**, where `N` relates to the **length of the scanned region**. Redis can stop early upon hitting a matching bit, but in the worst case it inspects the entire range.
 
-Ví dụ:
-- Bitmap một triệu bit ≈ 125.000 byte; tìm `1` đầu tiên ở gần đầu chuỗi có thể ngắn.
-- Nếu các bit đầu đều `0` và bit `1` đầu tiên ở gần cuối, Redis phải quét phần lớn chuỗi.
-- Nếu tìm `1` không tồn tại, chi phí có thể gần quét hết vùng.
-- Nếu `BITPOS key 0` trên chuỗi toàn `1`, Redis phải xác định không có bit `0` trong chuỗi trước khi trả vị trí ngoài cuối.
+Examples:
+- A one-million-bit bitmap ≈ 125,000 bytes; finding a `1` near the beginning can finish quickly.
+- If leading bits are all `0` and the first `1` is near the end, Redis scans most of the string.
+- Searching for a `1` that does not exist scans essentially the entire range.
+- Running `BITPOS key 0` on an all-`1` string requires verifying no `0` exists in the string before returning the past-the-end position.
 
-Với một API gọi `BITPOS` trên cùng bitmap khổng lồ hàng nghìn lần mỗi giây, áp lực CPU và p95/p99 có thể tăng, dù phản hồi chỉ là một integer rất nhỏ.
+If an API calls `BITPOS` on the same huge bitmap thousands of times per second, CPU pressure and p95/p99 latency can climb, even though the reply is only a tiny integer.
 
-### 7.1. Vì sao giới hạn phạm vi giúp hiệu năng?
+### 7.1. Why Bounding the Range Helps Performance
 
-Nếu ứng dụng chỉ quan tâm tuần hiện tại (7 bit) hoặc một trang 512 slot, phạm vi `BIT` có thể giúp Redis tránh tìm qua mọi byte của cả bitmap.
+If an application only cares about the current week (7 bits) or a page of 512 slots, a `BIT` range prevents Redis from scanning every byte of the whole bitmap.
 
 ```redis
 BITPOS user:activity:2026 1 308 314 BIT
 BITPOS pool:slots 0 0 511 BIT
 ```
 
-Các ví dụ chỉ minh họa phạm vi; trước khi áp dụng, mapping offset cần được tính đúng từ ngày hoặc slot theo nghiệp vụ. Khi tìm trong vùng hữu hạn, việc trả `-1` phải được coi là **không có bit phù hợp trong vùng**, không được hiểu là “Redis hỏng”.
+These examples only illustrate range syntax; before applying them, compute offset mappings accurately from business dates or slots. When searching inside a finite region, returning `-1` must be treated as **no matching bit in the region**, not as "Redis failed".
 
-**Không nên lặp `BITPOS key 1 start ...` hàng nghìn lần từ vị trí gần đầu mà không cập nhật start đúng cách**. Nếu cần liệt kê mọi bit `1`, có thể dùng các lần tìm tiếp với `start = previousPosition + 1` (đơn vị `BIT` từ Redis 7.0), hoặc chọn cấu trúc Set/Sorted Set tùy yêu cầu truy vấn. Với nhiều lượt tìm, tổng chi phí phải được đánh giá chứ không chỉ một lệnh.
+**Do not loop `BITPOS key 1 start ...` thousands of times from near the beginning without advancing `start` properly.** If you need to enumerate all `1` bits, you can advance successive calls with `start = previousPosition + 1` (using `BIT` mode on Redis 7.0+), or choose a Set/Sorted Set depending on query requirements. For multi-step scans, evaluate total cumulative cost rather than a single call.
 
-### 7.2. Rủi ro offset rất lớn
+### 7.2. Risk of Very Large Offsets
 
-`SETBIT` tại offset cao có thể khiến Redis cấp phát String đủ lớn để chứa toàn bộ các bit từ 0 tới offset đó, dù phần lớn bit bằng 0. Hệ thống dùng user ID dạng số thưa, chẳng hạn `userId = 5_000_000_000`, không nên mặc định dùng trực tiếp ID làm bit offset.
+`SETBIT` at a high offset can force Redis to allocate a String large enough to hold every bit from 0 up to that offset, even when most bits are 0. Systems with sparse numeric user IDs, such as `userId = 5_000_000_000`, should not blindly use the ID directly as a bit offset.
 
-Chọn ánh xạ ID → offset **dày đặc và có giới hạn**, ví dụ số thứ tự trong một cohort, tenant hoặc cửa sổ thời gian. Với ID rời rạc mà chỉ có rất ít ID xuất hiện, Redis Set hoặc cấu trúc index khác có thể tiết kiệm RAM hơn.
+Choose a **dense, bounded** ID → offset mapping, such as sequential numbering within a cohort, tenant, or time window. For sparse IDs where very few appear, a Redis Set or another index structure may save RAM.
 
-### 7.3. Không nhầm O(N) của BITPOS với chi phí GETBIT
+### 7.3. Do Not Confuse BITPOS O(N) with GETBIT Cost
 
-`GETBIT` tra một vị trí xác định; `BITPOS` phải tìm bit đầu tiên thỏa điều kiện. Nếu nghiệp vụ biết sẵn ID/offset, `GETBIT key offset` thường phù hợp hơn và có mô hình chi phí dễ dự đoán hơn việc tìm trước rồi so sánh offset.
+`GETBIT` checks one known position; `BITPOS` searches for the first qualifying bit. If business logic already knows the ID/offset, `GETBIT key offset` is usually more suitable and has a much more predictable cost model than searching first and comparing offsets.
 
-## 8. Use case 1: tìm bit 1 đầu tiên trong danh sách hoạt động
+## 8. Use Case 1: Finding the First Active Bit in an Activity List
 
-Giả sử một nhóm thiết bị được gán số hiệu liên tục 0..15, với bit `1` nghĩa là thiết bị đang hoạt động. Ứng dụng dùng:
+Suppose a group of devices is numbered sequentially 0..15, where bit `1` means active. The application runs:
 
 ```redis
 SETBIT lab:bitpos:003:devices 15 0
@@ -429,43 +429,43 @@ SETBIT lab:bitpos:003:devices 12 1
 BITPOS lab:bitpos:003:devices 1
 ```
 
-Kết quả `2`: thiết bị có offset nhỏ nhất đang được đánh dấu. Không có nghĩa “thiết bị vừa hoạt động gần đây nhất” hay “thiết bị chạy lâu nhất” — bitmap không lưu timestamp.
+Result `2`: the device with the smallest offset currently marked. It does not mean "most recently active" or "longest running" — a bitmap stores no timestamps.
 
-Nếu chỉ quan tâm thiết bị số 8..15:
+If only interested in devices 8..15:
 
 ```redis
 BITPOS lab:bitpos:003:devices 1 8 15 BIT
 ```
 
-Kết quả `12`. Để kiểm tra chính xác thiết bị `12`, dùng:
+Result `12`. To verify device `12` specifically, use:
 
 ```redis
 GETBIT lab:bitpos:003:devices 12
 ```
 
-### 8.1. Khi cần lọc nhiều điều kiện
+### 8.1. When Multiple Conditions Need Filtering
 
-Có thể tạo bitmap riêng cho các điều kiện như `online`, `paid`, `eligible` và dùng `BITOP AND` để kết hợp, rồi `BITPOS kết_quả 1` tìm vị trí đầu tiên cùng thỏa điều kiện. Nhưng `BITOP` làm việc với **nhiều key**, tạo dữ liệu đích và có chi phí theo byte; trên Redis Cluster phải xét ràng buộc hash slot của mọi key liên quan.
+You can maintain separate bitmaps for conditions like `online`, `paid`, and `eligible`, combine them with `BITOP AND`, and then run `BITPOS result 1` to find the first position satisfying all conditions. However, `BITOP` is a **multi-key** command, writes a destination key, and scales with byte length; in Redis Cluster, all involved keys must satisfy hash slot constraints.
 
-Đừng dùng một lần `BITPOS online 1` rồi mặc định vị trí đó cũng thuộc `eligible`. Nếu cần tính giao, phép bitwise hoặc kiểm tra điều kiện bổ sung phải nằm trong thiết kế.
+Never call `BITPOS online 1` and assume that position is also in `eligible`. If intersection is required, the bitwise operation or extra condition check must be part of your design.
 
-## 9. Use case 2: tìm slot trống trong một pool hữu hạn
+## 9. Use Case 2: Finding a Free Slot in a Finite Pool
 
-Giả sử một tài nguyên có đúng **10 slot**, đánh số `0..9`:
-- `0`: slot đang trống.
-- `1`: slot đã được cấp phát.
+Suppose a resource has exactly **10 slots**, numbered `0..9`:
+- `0`: slot is free.
+- `1`: slot is allocated.
 
-Muốn tìm slot trống, ứng dụng có thể gọi:
+To find a free slot, the application can call:
 
 ```redis
 BITPOS lab:bitpos:003:pool 0 0 9 BIT
 ```
 
-Trên Redis 7.0+, phạm vi `BIT` giúp chỉ xét 10 vị trí hợp lệ.
+On Redis 7.0+, the `BIT` range ensures only the 10 valid positions are inspected.
 
-### 9.1. Phải khởi tạo bitmap và bảo vệ capacity
+### 9.1. Initialize the Bitmap and Protect Capacity
 
-Redis lưu theo byte; 10 bit cần ít nhất 2 byte (16 bit). Có thể khởi tạo **một lần**:
+Redis stores data in whole bytes; 10 bits require at least 2 bytes (16 bits). You can initialize **once**:
 
 ```redis
 DEL lab:bitpos:003:pool
@@ -474,13 +474,13 @@ STRLEN lab:bitpos:003:pool
 BITPOS lab:bitpos:003:pool 0 0 9 BIT
 ```
 
-`STRLEN` trả `2` byte; `BITPOS` trả `0` nếu chưa slot nào được đánh dấu. Sáu bit 10..15 thuộc byte thứ hai nhưng **không hợp lệ** theo capacity 10; vì thế tìm trong `0..9 BIT` có ý nghĩa hơn tìm trong toàn String.
+`STRLEN` returns `2` bytes; `BITPOS` returns `0` if no slot has been marked yet. Six bits 10..15 belong to the second byte but are **invalid** for a capacity of 10; hence searching `0..9 BIT` is safer than scanning the entire String.
 
-Nếu cả 10 slot đều có bit `1`, tìm trong vùng có giới hạn sẽ trả `-1`. Đó là tín hiệu pool đầy, không phải offset mới cần cấp phát.
+If all 10 slots have bit `1`, searching within the bounded range returns `-1`. That signals the pool is full, not a new offset to allocate.
 
-### 9.2. BITPOS rồi SETBIT riêng là một race condition
+### 9.2. BITPOS Followed by Separate SETBIT Is a Race Condition
 
-Một cách triển khai sai khi có nhiều client:
+An incorrect implementation under multiple concurrent clients:
 
 ```text
 Client A: BITPOS pool 0 0 9 BIT → 3
@@ -489,26 +489,26 @@ Client A: SETBIT pool 3 1
 Client B: SETBIT pool 3 1
 ```
 
-Hai client đều tin rằng mình nhận được slot 3. `BITPOS` chỉ là lệnh **đọc**; nó không chiếm slot. `SETBIT` có tính nguyên tử riêng, nhưng cặp lệnh `BITPOS → SETBIT` không phải một transaction nguyên tử.
+Both clients believe they were granted slot 3. `BITPOS` is only a **read** command; it does not reserve the slot. `SETBIT` is atomic by itself, but the `BITPOS → SETBIT` pair is not an atomic transaction.
 
-### 9.3. Giải pháp nguyên tử: script tìm và đánh dấu
+### 9.3. Atomic Solution: Find-and-Set Script
 
-Trên Redis 7.0+ có thể thực hiện tìm vị trí `0` và đánh dấu `1` **trong một Lua script** chạy trên server. Ví dụ sau giả định bitmap đã được khởi tạo sẵn và Redis đang quản lý một pool với capacity có giới hạn:
+On Redis 7.0+, you can find a `0` bit and set it to `1` **inside a single Lua script** running on the server. The following example assumes the bitmap has already been initialized and Redis manages a bounded-capacity pool:
 
 ```lua
--- KEYS[1] = key bitmap được khởi tạo trước
--- ARGV[1] = số slot hợp lệ, ví dụ 10
+-- KEYS[1] = pre-initialized bitmap key
+-- ARGV[1] = valid slot count, e.g. 10
 local capacity = tonumber(ARGV[1])
 if not capacity or capacity < 1 or capacity ~= math.floor(capacity) then
     return redis.error_reply('INVALID_CAPACITY')
 end
 
--- Giới hạn do ứng dụng đặt, để tránh tìm/cấp phát quá lớn.
+-- Application-enforced cap to avoid overly large scans/allocations.
 if capacity > 100000 then
     return redis.error_reply('CAPACITY_TOO_LARGE')
 end
 
--- Với một key mới, phải khởi tạo bitmap theo quy trình riêng.
+-- A new key must be initialized through a dedicated process.
 if redis.call('EXISTS', KEYS[1]) == 0 then
     return redis.error_reply('BITMAP_NOT_INITIALIZED')
 end
@@ -519,39 +519,39 @@ end
 
 local position = redis.call('BITPOS', KEYS[1], 0, 0, capacity - 1, 'BIT')
 if position == -1 then
-    return -1  -- Hết slot trong phạm vi hợp lệ
+    return -1  -- No free slot in valid range
 end
 
 redis.call('SETBIT', KEYS[1], position, 1)
 return position
 ```
 
-Script giữ việc **chọn offset và đặt bit** trong một lần thực thi nguyên tử trên Redis node đang sở hữu key. Các client cạnh tranh không thể cùng quan sát bit `0` tại một vị trí do script trước đã đánh dấu, miễn dữ liệu chưa bị cập nhật ngoài quy trình.
+The script keeps **offset selection and bit setting** within a single atomic execution on the Redis node owning the key. Competing clients cannot observe the same `0` bit that an earlier script already claimed, assuming no out-of-band modifications bypass the workflow.
 
-Cần phân biệt các bảo đảm:
+Distinguish what is guaranteed:
 
-- Có: hai script cấp phát cạnh tranh trên cùng key không nhận cùng slot đang trống vì thao tác chọn–đánh dấu bị chia nhỏ.
-- Không tự có: quyền sở hữu slot vĩnh viễn, tự trả slot khi worker chết, lưu bền chắc chắn sau failover, liên kết transaction với hệ thống bên ngoài.
-- Không tự có: bảo vệ khi một client khác gọi `SETBIT pool position 0` tùy tiện hoặc xóa key pool.
-- Cần thiết kế thêm: chủ sở hữu slot, lease, TTL của quyền sử dụng, idempotency key, thao tác release có điều kiện và audit.
+- Guaranteed: two concurrent allocation scripts on the same key will not receive the same free slot due to split select–mark steps.
+- Not automatic: permanent slot ownership, automatic slot release when a worker crashes, guaranteed survival across failover, or transactional coupling with external systems.
+- Not automatic: protection against another client arbitrarily calling `SETBIT pool position 0` or deleting the pool key.
+- Must be designed separately: slot owner tracking, leases, usage TTLs, idempotency keys, conditional release operations, and auditing.
 
-**Không gọi `SETBIT key capacity-1 0` trong mỗi lần cấp phát để “khởi tạo lại”.** Nếu bit cuối đang được cấp cho một client, lệnh đó sẽ đặt về `0` và làm slot cuối được cấp phát lần nữa. Chỉ khởi tạo trong một bước riêng có kiểm soát.
+**Never call `SETBIT key capacity-1 0` on every allocation to "re-initialize".** If the last bit is currently allocated to a client, that command resets it to `0` and causes the last slot to be allocated again. Initialize only in a controlled separate step.
 
-### 9.4. Redis 6.x không có phạm vi BIT
+### 9.4. Redis 6.x Lacks the BIT Range Modifier
 
-Nếu server dưới Redis 7.0, `BITPOS` chỉ hỗ trợ phạm vi byte. Có thể dùng phạm vi byte và **bắt buộc kiểm tra vị trí trả về nằm trong `0..capacity-1`** trước khi `SETBIT`. Tuy nhiên, bài toán cấp phát nguyên tử phải xây dựng script phù hợp phiên bản và ràng buộc capacity; không copy nguyên Lua sử dụng modifier `BIT` rồi kỳ vọng Redis 6.x chấp nhận.
+On servers older than Redis 7.0, `BITPOS` only supports byte ranges. You can use a byte range and **must verify the returned position lies within `0..capacity-1`** before `SETBIT`. However, atomic allocation scripts must be written specifically for your server version and capacity constraints; do not copy Lua using the `BIT` modifier expecting Redis 6.x to accept it.
 
-Một thiết kế thay thế khi số slot ít là Redis Set chứa danh sách slot còn trống: `SPOP` lấy một member nguyên tử, hoặc sử dụng Sorted Set khi cần ưu tiên. Cấu trúc đó có trade-off bộ nhớ và logic thu hồi khác bitmap.
+An alternative design for small slot counts is a Redis Set holding available slot IDs: `SPOP` pops a member atomically, or a Sorted Set can be used when priority matters. Those structures have different memory trade-offs and reclamation logic than a bitmap.
 
-## 10. Use case 3: tìm ngày đầu tiên người dùng hoạt động
+## 10. Use Case 3: Finding the First Day a User Was Active
 
-Một user được theo dõi trong tháng có 31 ngày. Quy ước:
-- Offset `0` = ngày 1.
-- Offset `1` = ngày 2.
+A user is tracked over a 31-day month. Convention:
+- Offset `0` = day 1.
+- Offset `1` = day 2.
 - …
-- Offset `30` = ngày 31.
+- Offset `30` = day 31.
 
-Mỗi lần có hoạt động trong ngày, ứng dụng đánh dấu:
+Each day the user is active, the application marks:
 
 ```redis
 SETBIT lab:bitpos:003:attendance 30 0
@@ -562,21 +562,21 @@ BITPOS lab:bitpos:003:attendance 1 0 30 BIT
 BITCOUNT lab:bitpos:003:attendance
 ```
 
-Nếu bắt đầu với key mới, kết quả lần tìm là `4`, tức **ngày 5**, vì ngày = offset + 1. `BITCOUNT` trả `3` vì có ba ngày được đánh dấu.
+Starting with a fresh key, the lookup returns `4`, which is **day 5** because `day = offset + 1`. `BITCOUNT` returns `3` since three days are marked.
 
-Lưu ý quan trọng:
+Important notes:
 
-1. Redis chỉ biết bit, không biết múi giờ hay lịch thực tế. Ứng dụng quyết định ngày theo múi giờ nghiệp vụ và phải xử lý ngày chuyển tháng.
-2. Nếu một user hoạt động nhiều lần trong cùng ngày, `SETBIT` 1 lặp lại vẫn giữ một bit `1`; phù hợp đánh dấu “đã có hoạt động”, không đếm số lần hoạt động.
-3. Tháng khác nhau nên có key/namespace khác, ví dụ `attendance:{user17}:2026-11`.
-4. Trên key bitmap chưa có TTL, `SETBIT` không tự đặt TTL. Cần chính sách retention theo kỳ dữ liệu.
-5. `BITPOS` trả offset ngày đầu tiên được đánh dấu, không trả timestamp chính xác của lần hoạt động đầu tiên.
+1. Redis only knows bits, not timezones or calendar rules. The application determines dates using the business timezone and must handle month rollovers.
+2. If a user is active multiple times on the same day, repeated `SETBIT` 1 keeps a single `1` bit; this suits tracking "was active on day", not counting activity frequency.
+3. Different months should use separate keys/namespaces, such as `attendance:{user17}:2026-11`.
+4. On a bitmap key without a TTL, `SETBIT` does not set a TTL automatically. Establish a periodic retention policy.
+5. `BITPOS` returns the offset of the first marked day, not the exact timestamp of the first activity.
 
-Nếu nghiệp vụ muốn lưu thời gian chính xác, redis Sorted Set theo score timestamp hoặc một cấu trúc event log có thể phù hợp hơn.
+If the business needs exact timestamps, a Redis Sorted Set scored by timestamp or an event log structure may be more appropriate.
 
-## 11. Thiết kế key, TTL và quản lý bộ nhớ
+## 11. Key Design, TTL, and Memory Management
 
-Các ví dụ tên key:
+Example key names:
 
 ```text
 activity:tenant42:user17:2026-11
@@ -585,22 +585,22 @@ allocator:{pool17}:occupied
 flag:campaign2026:cohort7
 ```
 
-Những điều cần xác định trước khi dùng bitmap:
+Questions to settle before using bitmaps:
 
-| Câu hỏi | Quyết định thiết kế |
+| Question | Design decision |
 | --- | --- |
-| Một offset đại diện gì? | User ID đã nén, thứ tự ngày, slot hoặc vị trí bản ghi |
-| Độ dài tối đa bao nhiêu bit? | Capacity cố định hoặc quy tắc mở rộng có kiểm soát |
-| Vị trí không tồn tại được hiểu thế nào? | Bit `0` ngầm định hay ID không hợp lệ? |
-| Tại sao tìm bit `0`? | Slot trống, ngày chưa có hoạt động, cờ chưa bật |
-| Khi nào key hết hạn? | TTL toàn bitmap theo user/cohort/cửa sổ thời gian |
-| Có nhiều tenant không? | Namespace tách biệt và ACL hợp lý |
-| Có writer đồng thời không? | Mọi read-modify-write phải có quy tắc nguyên tử |
-| Có cần liệt kê mọi ID không? | `BITPOS` chỉ tìm một vị trí; cân nhắc Set nếu ID thưa |
+| What does an offset represent? | Compact user ID, day index, slot, or record position |
+| What is the maximum bit length? | Fixed capacity or controlled growth rules |
+| How are nonexistent positions interpreted? | Implicit `0` bit or invalid ID? |
+| Why search for `0` bits? | Free slot, inactive day, unset flag |
+| When does the key expire? | Whole-bitmap TTL per user/cohort/time window |
+| Are there multiple tenants? | Isolated namespaces and appropriate ACLs |
+| Are there concurrent writers? | Any read-modify-write must use an atomic mechanism |
+| Do you need to enumerate all IDs? | `BITPOS` finds one position; consider Set if IDs are sparse |
 
-### 11.1. TTL là của toàn String
+### 11.1. TTL Applies to the Entire String
 
-`EXPIRE key seconds` đặt TTL của **toàn bộ bitmap String**. `SETBIT` in-place trên key hiện có thường giữ TTL; `BITPOS` là lệnh đọc nên không gia hạn TTL. Khi key hết hạn, những bit từng bằng `1` biến mất, và các lần đọc có thể nhận quy tắc như key không tồn tại.
+`EXPIRE key seconds` sets a TTL on the **entire bitmap String**. An in-place `SETBIT` on an existing key preserves its TTL; `BITPOS` is a read command and does not refresh TTL. When the key expires, all `1` bits disappear, and subsequent reads follow nonexistent-key semantics.
 
 ```redis
 SETBIT lab:bitpos:003:ttl 7 1
@@ -610,27 +610,27 @@ BITPOS lab:bitpos:003:ttl 1
 TTL lab:bitpos:003:ttl
 ```
 
-Nếu một key cũ hết hạn và một `SETBIT` mới tạo lại nó, key mới **không tự nhận TTL cũ**. Với bitmap theo tháng/ngày hoặc pool hữu hạn, cần thiết kế vòng đời/initialization rõ ràng, không dựa vào việc Redis “nhớ” cấu hình TTL của key đã xóa.
+If an old key expires and a new `SETBIT` recreates it, the new key **does not inherit the old TTL**. For monthly/daily bitmaps or finite pools, design clear lifecycle and initialization steps rather than relying on Redis "remembering" an expired key's TTL configuration.
 
-### 11.2. Mở rộng String, RAM và giới hạn offset
+### 11.2. String Expansion, RAM, and Offset Bounds
 
-`SETBIT` tại một offset lớn có thể buộc Redis mở rộng String và điền các bit giữa bằng `0`. Ví dụ ghi trực tiếp vào vị trí hàng trăm triệu có thể tạo vùng bộ nhớ lớn dù chỉ có một bit `1`. Chi phí thực tế còn phụ thuộc allocator, persistence và replica.
+`SETBIT` at a large offset can force Redis to expand the String and zero-fill intermediate bits. For instance, writing directly at offset several hundred million allocates a huge memory region even for a single `1` bit. Actual cost also depends on allocator, persistence, and replicas.
 
-Không dùng khóa hoặc offset nhận trực tiếp từ người dùng chưa được kiểm tra làm tham số `SETBIT`. Đặt giới hạn capacity ở service, áp dụng quota theo tenant và quan sát `STRLEN`, `MEMORY USAGE`, `INFO memory`.
+Never pass unvalidated user-supplied keys or offsets to `SETBIT`. Enforce capacity limits in the service, apply per-tenant quotas, and monitor `STRLEN`, `MEMORY USAGE`, and `INFO memory`.
 
-### 11.3. Bitmap dày đặc và dữ liệu thưa
+### 11.3. Dense Bitmaps vs. Sparse Data
 
-Một bitmap có dung lượng dữ liệu thô xấp xỉ:
+A bitmap has an approximate raw payload size of:
 
 ```text
 bytes ≈ ceil((highestValidOffset + 1) / 8)
 ```
 
-Nếu có một triệu user được đánh số liên tục từ 0 đến 999.999, bitmap một triệu bit cần khoảng 125 KB trước overhead. Nhưng nếu chỉ có 100 user và ID lớn nhất là 800 triệu, bitmap theo trực tiếp ID có thể tốn khoảng 100 MB. Với trường hợp thưa, một Redis Set chứa 100 ID hoặc một mapping dense-index có thể phù hợp hơn.
+If one million users are numbered contiguously from 0 to 999,999, a one-million-bit bitmap takes around 125 KB before overhead. However, if there are only 100 users and the highest ID is 800 million, using raw IDs directly in a bitmap can consume around 100 MB. For sparse cases, a Redis Set of 100 IDs or a dense-index mapping is far more suitable.
 
-## 12. Java Jedis: lấy vị trí bit bằng API Redis client
+## 12. Java Jedis: Finding Bit Positions via the Redis Client API
 
-Jedis cung cấp API `bitpos(String key, boolean value)`, cùng các biến thể dùng tham số vùng tìm theo phiên bản thư viện. Ví dụ sau chỉ dùng API cơ bản để giảm phụ thuộc phiên bản; vùng `BIT` chính xác có thể gọi qua tham số `BitPosParams` của bản Jedis hỗ trợ Redis 7.0+.
+Jedis provides `bitpos(String key, boolean value)`, along with variants taking search range parameters depending on library version. The example below uses only basic APIs to minimize version coupling; exact `BIT` ranges can be invoked via `BitPosParams` in Jedis versions supporting Redis 7.0+.
 
 ```java
 import redis.clients.jedis.Jedis;
@@ -645,7 +645,7 @@ public final class BitPositionReader {
 
     public long firstEnabledBit(String key) {
         try (Jedis jedis = pool.getResource()) {
-            // true nghĩa là tìm bit bằng 1.
+            // true means search for bit 1.
             return jedis.bitpos(key, true);
         }
     }
@@ -656,11 +656,11 @@ public final class BitPositionReader {
         }
 
         try (Jedis jedis = pool.getResource()) {
-            // Cú pháp này tìm 0 không giới hạn vùng, nên có thể trả
-            // offset NGAY SAU chuỗi toàn 1. Chỉ dùng như thao tác đọc.
+            // Unbounded search for 0 can return the offset
+            // IMMEDIATELY AFTER an all-1 string. Use only for reading.
             long candidate = jedis.bitpos(key, false);
 
-            // Không coi một key chưa được khởi tạo là pool hợp lệ.
+            // Do not treat an uninitialized key as a valid pool.
             boolean initialized = jedis.exists(key);
             if (!initialized || jedis.strlen(key) * 8L < capacity) {
                 throw new IllegalStateException("Bitmap not initialized");
@@ -672,19 +672,19 @@ public final class BitPositionReader {
 }
 ```
 
-**Không dùng hàm `firstZeroWithinCapacity` trên để cấp slot độc quyền.** Nó minh họa cách *đọc* và lọc theo capacity; kết quả của ba lệnh Redis riêng biệt có thể bị thay đổi bởi client khác. Muốn đặt bit độc quyền phải dùng một script/Function giống mục 9.3, đồng thời quản lý idempotency/lease nếu nghiệp vụ cần.
+**Do not use `firstZeroWithinCapacity` above to allocate exclusive slots.** It demonstrates *reading* and capacity filtering; results across three separate Redis commands can be interleaved by another client. Exclusive slot allocation requires a script/Function like Section 9.3, along with idempotency/lease management if the business requires it.
 
-Các chú ý khi triển khai Java:
+Java implementation notes:
 
-- Đóng borrowed Jedis bằng try-with-resources để trả connection về pool; pool có vòng đời theo ứng dụng.
-- `bitpos(key, true)` trả `long`/`Long`; `-1` phải được xử lý như không tìm thấy, không phải index hợp lệ.
-- `bitpos(key, false)` có thể trả offset vượt capacity và không nên được chuyển thành ID ngay.
-- Đặt timeout kết nối, timeout lệnh, ACL/TLS và metrics phù hợp môi trường.
-- Khi cần `BITPOS key bit start end BIT`, kiểm tra bản Redis từ 7.0 và chữ ký `BitPosParams` đúng bản Jedis đang sử dụng; không tự suy luận số `start/end` trong API Java là bit nếu không chỉ định đơn vị.
+- Close borrowed Jedis instances with try-with-resources to return connections to the pool; the pool lives for the application lifetime.
+- `bitpos(key, true)` returns `long`/`Long`; `-1` must be handled as not found, not a valid index.
+- `bitpos(key, false)` can return an offset beyond capacity and must not be turned into an ID unchecked.
+- Configure connection timeouts, command timeouts, ACL/TLS, and metrics appropriate for your environment.
+- When using `BITPOS key bit start end BIT`, verify Redis 7.0+ and the exact `BitPosParams` signature in your Jedis version; do not assume `start/end` numbers in a Java API are bits unless the unit is specified.
 
-### 12.1. Khi nào nên trả OptionalLong?
+### 12.1. When to Return OptionalLong?
 
-Nếu service muốn tránh magic number `-1`, có thể chuyển ở tầng ứng dụng:
+If a service wants to avoid the magic number `-1`, you can convert at the application layer:
 
 ```java
 import java.util.OptionalLong;
@@ -698,33 +698,33 @@ public final class BitPositions {
 }
 ```
 
-Nhưng với `BITPOS key 0`, một vị trí **không âm** chưa chắc là slot hợp lệ: cần kiểm tra capacity và key initialization trước khi xây dựng `OptionalLong` có nghĩa nghiệp vụ.
+However, for `BITPOS key 0`, a **non-negative** position is not necessarily a valid slot: validate capacity and key initialization before wrapping it in a business-meaningful `OptionalLong`.
 
-## 13. Đồng thời, lỗi mạng, retry và tính đúng đắn
+## 13. Concurrency, Network Failures, Retries, and Correctness
 
-Một lần `BITPOS` là lệnh đọc được thực hiện trên Redis node đang giữ key. Tuy nhiên, các thao tác:
+A single `BITPOS` is a read command executed on the Redis node holding the key. However, the sequence:
 
 ```text
-BITPOS -> quyết định -> SETBIT -> ghi database -> trả response HTTP
+BITPOS -> decide -> SETBIT -> write database -> return HTTP response
 ```
 
-không tự trở thành một giao dịch nguyên tử. Một số rủi ro:
+does not automatically form an atomic transaction. Several risks:
 
-| Tình huống | Rủi ro | Cách xử lý |
+| Scenario | Risk | Mitigation |
 | --- | --- | --- |
-| Hai client tìm cùng bit 0 rồi cùng `SETBIT` | Cấp một slot cho hai người | Gộp tìm–đánh dấu vào script/Function |
-| Redis đã chạy script cấp slot nhưng phản hồi mất | Retry có thể cấp **thêm** slot cho cùng một request | Idempotency key và mapping request → slot trong cùng logic |
-| Slot được đánh dấu 1 nhưng database ngoài Redis thất bại | Trạng thái slot và dữ liệu nghiệp vụ lệch | Transaction/outbox, reconciliation, lease |
-| Client release slot sai chủ sở hữu | Người khác có thể nhận slot đang dùng | Ownership/lease/fencing và thao tác release có điều kiện |
-| Key bitmap hết hạn hoặc bị evict | Mất lịch sử bit 1 và trạng thái phân bổ | TTL phù hợp hoặc giữ trạng thái bền ở nguồn dữ liệu |
-| Failover giữa các lần ghi | Tùy persistence/replication có thể mất thay đổi | Thiết kế durability và kiểm tra yêu cầu khôi phục |
-| Một writer đổi kiểu key thành Hash | `WRONGTYPE` khi BITPOS | Namespace, quyền ghi và contract kiểu dữ liệu |
+| Two clients find the same 0 bit and both run `SETBIT` | Same slot granted to two callers | Combine find-and-mark into a script/Function |
+| Redis ran the allocation script, but the reply was lost | Retry may allocate **another** slot for the same request | Idempotency key and request → slot mapping within the same logic |
+| Slot marked 1, but external database write fails | Slot state and business data diverge | Transaction/outbox, reconciliation, leases |
+| Client releases a slot owned by someone else | Someone else may claim an in-use slot | Ownership/lease/fencing and conditional release |
+| Bitmap key expires or is evicted | Lost 1-bit history and allocation state | Appropriate TTL or persist authoritative state in primary store |
+| Failover between writes | Depending on persistence/replication, edits may be lost | Design durability and verify recovery requirements |
+| Another writer changes key type to Hash | `WRONGTYPE` on BITPOS | Namespaces, write permissions, and data-type contracts |
 
-Không dùng một bitmap Redis không có metadata để đại diện tài nguyên có yêu cầu bảo đảm **độc quyền, thu hồi, audit, bền vững** ở mức cao mà thiếu những thành phần nghiệp vụ cần thiết.
+Do not rely on an unadorned Redis bitmap to represent resources requiring strong **exclusivity, reclamation, auditing, and durability** without the necessary business mechanisms.
 
-## 14. Redis Cluster, giới hạn truy cập và triển khai
+## 14. Redis Cluster, Access Control, and Deployment
 
-`BITPOS` chỉ truy cập **một Redis key**, nên bản thân nó không có vấn đề `CROSSSLOT` như các lệnh multi-key. Trong Redis Cluster, client cluster-aware phải gửi lệnh đến node sở hữu hash slot của bitmap đó. Nếu ứng dụng có nhiều bitmap theo tenant/user/cohort, chúng có thể được phân phối qua nhiều slot.
+`BITPOS` accesses only **one Redis key**, so by itself it does not trigger `CROSSSLOT` issues like multi-key commands. In Redis Cluster, a cluster-aware client routes the command to the node owning that bitmap's hash slot. If an application maintains many bitmaps per tenant/user/cohort, they can distribute across many slots.
 
 ```text
 activity:{tenant42}:user17:2026-11
@@ -732,35 +732,35 @@ activity:{tenant43}:user17:2026-11
 allocator:{pool17}:occupied
 ```
 
-Hash tag giúp điều phối các thao tác **nhiều key** khi cần; không nhất thiết dùng chung hash tag toàn hệ thống cho mọi bitmap. Một bitmap khổng lồ với tần suất `BITPOS` cao vẫn tập trung tải vào một node và có thể thành hot key.
+Hash tags help co-locate **multi-key** operations when required; there is no need to give every bitmap in the system the same hash tag. A massive bitmap with high `BITPOS` traffic still concentrates load on one node and can become a hot key.
 
-### 14.1. Khi cần phép giao trên nhiều bitmap
+### 14.1. When Intersecting Multiple Bitmaps
 
-`BITOP AND destination source1 source2` có thể tạo một bitmap kết quả; sau đó `BITPOS destination 1` tìm vị trí đầu tiên có bit 1 ở cả hai nguồn. Nhưng:
+`BITOP AND destination source1 source2` can produce a destination bitmap, followed by `BITPOS destination 1` to find the first position with bit 1 in both sources. However:
 
-- `BITOP` là lệnh nhiều key; trên Redis Cluster thông thường, các key phải tương thích hash slot.
-- Nó ghi kết quả vào key đích và có chi phí theo chiều dài String.
-- Một lệnh `BITOP` rồi một lệnh `BITPOS` riêng có thể gặp thay đổi chen vào nếu writer khác sửa key kết quả.
-- Phải đặt vòng đời key kết quả và không nhầm key đó với source-of-truth.
+- `BITOP` is a multi-key command; in standard Redis Cluster, all involved keys must share the same hash slot.
+- It writes the result into a destination key with cost scaling by String length.
+- Running `BITOP` followed by a separate `BITPOS` can observe intervening edits if another writer modifies the destination key.
+- You must manage the destination key's lifecycle and avoid mistaking it for the source of truth.
 
-Nếu cần kiểm tra một ID cụ thể có hai thuộc tính, hai `GETBIT` theo key có thể đơn giản hơn; nếu cần tìm đầu tiên thỏa nhiều điều kiện, cân nhắc trade-off của phép bitwise và chỉ mục khác.
+If you only need to check whether a specific ID has two attributes, two `GETBIT` calls by key may be simpler; if you need the first position matching multiple conditions, weigh the trade-offs of bitwise operations versus other index structures.
 
-## 15. Giám sát BITPOS trong production
+## 15. Monitoring BITPOS in Production
 
-Do `BITPOS` là lệnh quét với `O(N)`, theo dõi không chỉ số lượng lệnh mà cả **kích thước vùng tìm** và tần suất gọi.
+Because `BITPOS` is an `O(N)` scanning command, monitor not only command rate but also **scanned region size** and call frequency.
 
-| Metric / công cụ | Điều quan sát | Giới hạn |
+| Metric / tool | What to observe | Limitations |
 | --- | --- | --- |
-| `STRLEN key` | Số byte String đang chiếm ở mức dữ liệu | Không gồm mọi overhead allocator |
-| `MEMORY USAGE key` | Bộ nhớ ước tính của key | Phụ thuộc biểu diễn/allocator |
-| `BITCOUNT key` | Số bit 1 | Có thể cần quét vùng; không thay cho vị trí |
-| `INFO commandstats` | Số lần gọi, thời gian xử lý theo lệnh | Không có latency mạng của Java |
-| `SLOWLOG GET 10` | Lệnh xử lý chậm trên server | Không gồm network I/O |
-| `LATENCY DOCTOR` | Sự kiện latency được theo dõi | Tùy cấu hình latency monitor |
-| Java metrics | p50/p95/p99, pool wait, timeouts, RTT | Phân biệt Redis và client |
-| Business metrics | Capacity, số slot đã dùng, lỗi cấp phát, retry/duplicate | Phải xây ở tầng ứng dụng |
+| `STRLEN key` | Data-level byte length of the String | Excludes allocator overhead |
+| `MEMORY USAGE key` | Estimated memory used by key | Depends on encoding and allocator |
+| `BITCOUNT key` | Count of 1 bits | May require scanning; does not give positions |
+| `INFO commandstats` | Call counts and server-side processing time per command | Excludes Java network latency |
+| `SLOWLOG GET 10` | Slow commands on server | Excludes network I/O |
+| `LATENCY DOCTOR` | Monitored latency events | Depends on latency monitor configuration |
+| Java metrics | p50/p95/p99, pool wait, timeouts, RTT | Separates Redis from client delays |
+| Business metrics | Capacity, used slots, allocation failures, retries/duplicates | Must be built in application layer |
 
-Ví dụ lệnh chỉ đọc trên Redis test:
+Example read-only commands on test Redis:
 
 ```redis
 STRLEN lab:bitpos:003:flags
@@ -770,28 +770,28 @@ INFO commandstats
 SLOWLOG GET 10
 ```
 
-Nếu `SLOWLOG` có `BITPOS` trên String rất dài, cần xem xét giảm vùng tìm, đổi cấu trúc dữ liệu, chia shard, cache kết quả hoặc tính toán từ dữ liệu đã đánh dấu khác. Tăng số Redis connection không biến một lệnh quét trên cùng key thành phép tính song song vô hạn.
+If `SLOWLOG` flags `BITPOS` on very long Strings, consider narrowing the search range, changing data structures, sharding, caching results, or deriving counts from other tracked data. Adding more Redis connections does not parallelize scans over the same key infinitely.
 
-### 15.1. Trường hợp kết quả “khó hiểu”
+### 15.1. "Puzzling" Result Cases
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible cause | How to check |
 | --- | --- | --- |
-| `BITPOS key 0` trả đúng độ dài bit String | Chuỗi toàn bit 1, Redis xét bit 0 ngầm định ở phía phải | `STRLEN`, dùng khoảng `BIT` có giới hạn |
-| `BITPOS key 1` trả `-1` | Không có bit 1 trong vùng | `GETBIT` lấy mẫu hoặc `BITCOUNT` |
-| `BITPOS key 0` trả `0` nhưng key chưa có | Ngữ nghĩa key không tồn tại với bit 0 | `EXISTS`, quy trình initialization |
-| Kết quả ở vị trí 16 dù `start=2` | `start` là byte 2, kết quả là chỉ số bit tuyệt đối | Tính lại byte × 8 |
-| `BITPOS key 1 2 5 BIT` không có trên Redis cũ | Redis trước 7.0 chưa hỗ trợ `BIT` | Kiểm tra phiên bản, đổi cách tính |
-| Bit đã set nhưng BITPOS không tìm thấy | Phạm vi sai, dùng byte thay bit, dữ liệu bị ghi lại | `GETBIT` offset, `STRLEN`, tên key |
-| `WRONGTYPE` | Key bị dùng cho kiểu khác | `TYPE key` và quy ước namespace |
-| Pool cấp cùng slot cho hai client | Đọc rồi ghi bằng hai lệnh | Script tìm–đánh dấu nguyên tử |
-| Bộ nhớ tăng do một SETBIT | Offset lớn làm String mở rộng | Giới hạn offset và kiểm tra `MEMORY USAGE` |
-| Dữ liệu hoạt động biến mất | TTL/eviction hoặc failover | `TTL`, cấu hình bộ nhớ và persistence |
+| `BITPOS key 0` returns exact bit length of String | String is all 1 bits; Redis checks implicit 0 bits past right end | `STRLEN`, use bounded `BIT` range |
+| `BITPOS key 1` returns `-1` | No 1 bit in the range | Spot-check with `GETBIT` or `BITCOUNT` |
+| `BITPOS key 0` returns `0` but key does not exist | Nonexistent key semantics for bit 0 | `EXISTS`, check initialization flow |
+| Result is 16 even though `start=2` | `start` is byte 2; result is absolute bit index | Recompute `byte * 8` |
+| `BITPOS key 1 2 5 BIT` fails on older Redis | Pre-7.0 Redis lacks `BIT` unit | Check server version, adjust calculation |
+| Bit is set yet `BITPOS` does not find it | Wrong range, bytes used instead of bits, data overwritten | `GETBIT` offset, `STRLEN`, key name |
+| `WRONGTYPE` | Key holds another data type | `TYPE key` and namespace convention |
+| Pool assigns same slot to two clients | Read-then-write using two commands | Atomic find-and-mark script |
+| Memory jumps after one `SETBIT` | Large offset expanded String | Bound offsets and inspect `MEMORY USAGE` |
+| Activity data vanished | TTL/eviction or failover | Check `TTL`, memory config, and persistence |
 
-## 16. Thực hành có đối chiếu kết quả
+## 16. Verifiable Practice Lab
 
-**Điều kiện:** Redis test dành riêng cho bài học; trên Redis 7.0+ nếu sử dụng cú pháp `BIT`. Mọi key thực hành có prefix `lab:bitpos:003:`. Không cần chạy script bên ngoài hay dùng key production.
+**Prerequisites:** a dedicated learning Redis instance; Redis 7.0+ if using `BIT` syntax. All practice keys use the `lab:bitpos:003:` prefix. Do not run external scripts or touch production keys.
 
-### 16.1. Tạo bitmap có các bit 1 ở offset 1, 3, 8
+### 16.1. Create a Bitmap with 1 Bits at Offsets 1, 3, and 8
 
 ```redis
 DEL lab:bitpos:003:lab
@@ -805,13 +805,13 @@ BITPOS lab:bitpos:003:lab 1
 BITPOS lab:bitpos:003:lab 0
 ```
 
-Kỳ vọng lần lượt:
-- `STRLEN = 2` byte.
+Expected results respectively:
+- `STRLEN = 2` bytes.
 - `BITCOUNT = 3`.
 - `BITPOS ... 1 = 1`.
 - `BITPOS ... 0 = 0`.
 
-### 16.2. Chọn vùng BYTE và BIT
+### 16.2. Selecting BYTE and BIT Ranges
 
 ```redis
 BITPOS lab:bitpos:003:lab 1 1 1 BYTE
@@ -820,9 +820,9 @@ BITPOS lab:bitpos:003:lab 1 4 7 BIT
 BITPOS lab:bitpos:003:lab 0 8 8 BIT
 ```
 
-Kỳ vọng: `8`, `8`, `-1`, `-1`. Giải thích vì sao kết quả thứ nhất là `8` dù `start = 1`.
+Expected: `8`, `8`, `-1`, `-1`. Explain why the first result is `8` even though `start = 1`.
 
-### 16.3. Trường hợp key toàn bit 1 và giới hạn vùng
+### 16.3. All-1 Key and Bounded Ranges
 
 ```redis
 SET lab:bitpos:003:lab-full "\xff"
@@ -832,9 +832,9 @@ BITPOS lab:bitpos:003:lab-full 0 0 0 BYTE
 BITPOS lab:bitpos:003:lab-full 0 0 7 BIT
 ```
 
-Kỳ vọng: `1` byte, `8`, `-1`, `-1`. Đây là ví dụ quan trọng về việc **bit 0 ngầm định ngoài vùng** chỉ được tính trong một số cách gọi `BITPOS`.
+Expected: `1` byte, `8`, `-1`, `-1`. This is a key example showing that **implicit out-of-bounds 0 bits** are only considered in certain `BITPOS` invocations.
 
-### 16.4. Key không tồn tại so với String rỗng
+### 16.4. Nonexistent Key vs. Empty String
 
 ```redis
 DEL lab:bitpos:003:lab-missing
@@ -845,9 +845,9 @@ BITPOS lab:bitpos:003:lab-empty 0
 BITPOS lab:bitpos:003:lab-empty 1
 ```
 
-Theo tài liệu Redis hiện hành, kết quả lần lượt là `0`, `-1`, `-1` và `-1`. Hãy kiểm tra trên đúng phiên bản Redis dùng trong dự án, đặc biệt nếu hệ thống sử dụng driver/cache-layer có logic chuẩn hóa riêng.
+Per current Redis documentation, the results are `0`, `-1`, `-1`, and `-1` respectively. Verify against your project's exact Redis version, especially if your stack uses a driver or cache layer with custom normalization.
 
-### 16.5. Kiểm tra TTL và trạng thái dữ liệu
+### 16.5. Checking TTL and Data State
 
 ```redis
 SETBIT lab:bitpos:003:lab-ttl 7 1
@@ -857,9 +857,9 @@ BITPOS lab:bitpos:003:lab-ttl 1
 TTL lab:bitpos:003:lab-ttl
 ```
 
-Lệnh đọc `BITPOS` không được coi là gia hạn TTL; sau vài giây TTL còn lại giảm theo đồng hồ.
+The read command `BITPOS` does not refresh TTL; after a few seconds, the remaining TTL decreases with the clock.
 
-### 16.6. Dọn đúng key học tập
+### 16.6. Cleaning Up Only Study Keys
 
 ```redis
 UNLINK lab:bitpos:003:ascii lab:bitpos:003:flags lab:bitpos:003:full
@@ -870,66 +870,66 @@ UNLINK lab:bitpos:003:lab-full lab:bitpos:003:lab-missing
 UNLINK lab:bitpos:003:lab-empty lab:bitpos:003:lab-ttl
 ```
 
-Chỉ xóa key do bài học tạo ra trên instance được phép. Không chạy `FLUSHDB`, `FLUSHALL` hay xóa wildcard ngoài phạm vi thử nghiệm.
+Only remove keys created by this lesson on permitted instances. Do not run `FLUSHDB`, `FLUSHALL`, or wildcard deletions outside the exercise scope.
 
-## 17. Những sai lầm thường gặp
+## 17. Common Mistakes
 
-| Sai lầm | Hệ quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Nghĩ `start=2` trong `BITPOS key 1 2` nghĩa là bit 2 | Tìm từ byte thứ ba, kết quả sai nhu cầu | Dùng `BIT` với `start/end` khi Redis 7.0+ |
-| Nghĩ kết quả `BITPOS` là chỉ số tương đối trong vùng | Ánh xạ ID/ngày sai | Luôn hiểu kết quả là offset bit tuyệt đối |
-| Dùng `BITPOS key 0` để tìm slot trống không giới hạn | Có thể trả offset ngoài capacity | Dùng vùng `BIT` và kiểm tra capacity |
-| Coi `BITPOS missing 0 = 0` là key đã khởi tạo | Dùng bitmap không hợp lệ | Kiểm tra key length và quy trình init |
-| Coi `-1` là lỗi mạng | Xử lý ngoại lệ sai | Đây thường là không tìm thấy; lỗi Redis/client là kênh khác |
-| Lặp `BITPOS` toàn String rất dài trên hot path | Tăng CPU/p99 | Giới hạn vùng, đổi index hoặc chia dữ liệu |
-| Dùng `BITPOS` rồi `SETBIT` như một bước cấp slot nguyên tử | Race giữa các client | Dùng script/Function tìm–đánh dấu nguyên tử |
-| Dùng ID lớn, thưa làm offset | String mở rộng và tốn RAM | Mapping dense-index hoặc Set |
-| Quên TTL của bitmap theo ngày/tháng | Key tích tụ | Định nghĩa retention và chính sách tạo key |
-| Dùng `BITPOS` để tìm thời gian của sự kiện | Bitmap chỉ lưu bit, không có timestamp | Dùng dữ liệu thời gian ngoài bitmap |
-| Dùng modifier `BIT` trên Redis 6.x | Lỗi cú pháp | Kiểm tra phiên bản hoặc dùng byte + lọc offset |
-| Coi một bit 1 là giao dịch nghiệp vụ thành công | Sai khi crash/failover/retry | Dùng idempotency và nguồn sự thật phù hợp |
+| Assuming `start=2` in `BITPOS key 1 2` means bit 2 | Searches from the third byte, giving unexpected results | Use `BIT` with `start/end` on Redis 7.0+ |
+| Assuming `BITPOS` returns a relative offset inside the range | Wrong ID/day mapping | Always treat the return value as an absolute bit offset |
+| Using unbounded `BITPOS key 0` to find free slots | Can return an offset beyond capacity | Use a `BIT` range and validate capacity |
+| Treating `BITPOS missing 0 = 0` as an initialized key | Uses an invalid/uninitialized bitmap | Check key length and initialization workflow |
+| Treating `-1` as a network error | Misrouted exception handling | `-1` usually means not found; Redis/client errors arrive separately |
+| Looping `BITPOS` over huge Strings on a hot path | CPU/p99 spikes | Bound ranges, redesign indexes, or shard data |
+| Using `BITPOS` then `SETBIT` as an atomic slot allocation | Client race condition | Use an atomic find-and-mark script/Function |
+| Using large, sparse IDs as offsets | String expands and wastes RAM | Dense-index mapping or Set |
+| Forgetting TTL on daily/monthly bitmaps | Keys accumulate | Define retention and key-creation policy |
+| Using `BITPOS` to determine event timestamp | Bitmaps only store bits, not timestamps | Store time data outside the bitmap |
+| Using the `BIT` modifier on Redis 6.x | Syntax error | Check version or use byte range + offset filtering |
+| Treating a `1` bit as a completed business transaction | Wrong after crashes/failover/retries | Use idempotency and an authoritative source of truth |
 
-## 18. Câu hỏi tự kiểm tra
+## 18. Self-Check Questions
 
-**Câu 1.** Redis bitmap có phải một kiểu key độc lập với String không? `BITPOS` đánh số bit từ MSB hay LSB của byte đầu tiên?
+**Question 1.** Is a Redis bitmap a separate key type from String? Does `BITPOS` number bits from the MSB or LSB of the first byte?
 
-**Câu 2.** Một byte có giá trị nhị phân `00100000`. `BITPOS key 1` trả vị trí nào? `BITPOS key 0` trả vị trí nào?
+**Question 2.** A byte has binary value `00100000`. What position does `BITPOS key 1` return? What does `BITPOS key 0` return?
 
-**Câu 3.** Với bitmap hai byte có bit 1 tại offset `1` và `8`, `BITPOS key 1 1 1` trả gì? Nếu đổi thành `BITPOS key 1 1 1 BIT` thì sao?
+**Question 3.** On a two-byte bitmap with `1` bits at offsets `1` and `8`, what does `BITPOS key 1 1 1` return? What if changed to `BITPOS key 1 1 1 BIT`?
 
-**Câu 4.** Vì sao `BITPOS key 0` có thể trả `8` khi String chỉ có một byte toàn bit `1`? `BITPOS key 0 0 0 BYTE` trả gì?
+**Question 4.** Why can `BITPOS key 0` return `8` when a String contains a single byte of all `1` bits? What does `BITPOS key 0 0 0 BYTE` return?
 
-**Câu 5.** Phân biệt key không tồn tại và key String rỗng khi tìm bit `0`. Khi nào phải kiểm tra `EXISTS` hoặc `STRLEN`?
+**Question 5.** Distinguish a nonexistent key from an empty String key when searching for bit `0`. When must you check `EXISTS` or `STRLEN`?
 
-**Câu 6.** `BITPOS key 1 8 15 BIT` dùng các vị trí từ 8 tới 15. Nếu tìm thấy bit 1 ở offset 12, lệnh trả 12 hay 4? Vì sao?
+**Question 6.** `BITPOS key 1 8 15 BIT` inspects positions 8 through 15. If a `1` bit is found at offset 12, does the command return 12 or 4? Why?
 
-**Câu 7.** `BITPOS` và `BITCOUNT` khác nhau thế nào? Khi chỉ cần biết bit của user ID cụ thể, nên dùng lệnh nào?
+**Question 7.** How do `BITPOS` and `BITCOUNT` differ? When you only need the bit for a specific user ID, which command should you use?
 
-**Câu 8.** Hai worker cùng gọi `BITPOS pool 0` rồi `SETBIT pool pos 1`. Có được bảo đảm chúng không cùng nhận một slot không? Mô tả cách sửa.
+**Question 8.** Two workers concurrently call `BITPOS pool 0` and then `SETBIT pool pos 1`. Are they guaranteed not to receive the same slot? Describe how to fix it.
 
-**Câu 9.** Tại sao `BITPOS` có độ phức tạp `O(N)` và có thể tạo spike latency trên bitmap lớn? Có biện pháp nào để giới hạn công việc?
+**Question 9.** Why does `BITPOS` have `O(N)` complexity and potentially cause latency spikes on large bitmaps? What measures bound the work?
 
-**Câu 10.** Một bitmap đánh dấu hoạt động theo ngày. `BITPOS key 1` trả `9` thì đó là ngày mấy nếu offset 0 tương ứng ngày 1? Có biết giờ hoạt động hay không?
+**Question 10.** A bitmap tracks daily activity. If `BITPOS key 1` returns `9`, which day is it when offset 0 represents day 1? Does it tell you the time of activity?
 
-**Câu 11.** Một Redis key bitmap có TTL còn 60 giây. Gọi `BITPOS` có gia hạn TTL không? Nếu key đã hết hạn rồi `SETBIT` tạo mới, TTL cũ có tự trở lại không?
+**Question 11.** A Redis bitmap key has 60 seconds left on its TTL. Does calling `BITPOS` extend the TTL? If the key expires and `SETBIT` recreates it, does the old TTL automatically return?
 
-**Câu 12.** Trong Redis Cluster, `BITPOS` có yêu cầu nhiều key cùng hash slot không? Nếu dùng `BITOP AND` với nhiều nguồn để tạo bitmap kết quả thì sao?
+**Question 12.** In Redis Cluster, does `BITPOS` require multiple keys in the same hash slot? What about using `BITOP AND` across multiple sources to produce a result bitmap?
 
-**Gợi ý đáp án:** (1) Bitmap lưu bằng String, bit MSB của byte đầu tiên là offset 0. (2) Bit 1 đầu tiên ở 2, bit 0 đầu ở 0. (3) Byte 1 chứa bit 8 nên trả 8; phạm vi một bit offset 1 trả 1. (4) Bit 0 ngầm ở vị trí ngay sau chuỗi; giới hạn byte 0 trả -1. (5) Key thiếu tìm 0 có thể trả 0; String tồn tại độ dài 0 trả -1, cần xác minh initialization. (6) Trả vị trí tuyệt đối 12. (7) BITPOS tìm vị trí đầu tiên, BITCOUNT đếm số bit 1; dùng GETBIT cho một offset đã biết. (8) Không, phải gộp tìm–đánh dấu trong script/Function. (9) Cần quét vùng, giới hạn BYTE/BIT hoặc thiết kế index khác. (10) Ngày 10, không có timestamp. (11) Không, key mới cần đặt TTL lại. (12) BITPOS một key, còn BITOP nhiều key có ràng buộc slot trong Redis Cluster chuẩn.
+**Answer hints:** (1) Bitmaps are stored in Strings; the MSB of the first byte is offset 0. (2) First 1 bit at 2, first 0 bit at 0. (3) Byte 1 holds bit 8 so it returns 8; the single-bit range at offset 1 returns 1. (4) Implicit 0 bit immediately past the string; bounding to byte 0 returns -1. (5) Missing key searching for 0 can return 0; existing 0-length String returns -1, so verify initialization. (6) Returns absolute position 12. (7) BITPOS finds the first matching position, BITCOUNT counts 1 bits; use GETBIT for a known offset. (8) No; combine find-and-mark in a script/Function. (9) Must scan the region; bound with BYTE/BIT or redesign indexing. (10) Day 10, no timestamp. (11) No; new keys must have TTL set again. (12) BITPOS uses one key, whereas multi-key BITOP has hash-slot constraints in standard Redis Cluster.
 
-## Tài liệu tham khảo
+## References
 
-- [Redis BITPOS — cú pháp, độ phức tạp, BIT/BYTE, zero padding và ví dụ](https://redis.io/docs/latest/commands/bitpos/)
-- [Redis GETBIT — đọc một bit](https://redis.io/docs/latest/commands/getbit/)
-- [Redis SETBIT — ghi một bit và mở rộng String](https://redis.io/docs/latest/commands/setbit/)
-- [Redis BITCOUNT — đếm số bit 1](https://redis.io/docs/latest/commands/bitcount/)
-- [Redis BITFIELD — thao tác các trường nhiều bit](https://redis.io/docs/latest/commands/bitfield/)
-- [Redis BITOP — kết hợp nhiều bitmap](https://redis.io/docs/latest/commands/bitop/)
-- [Redis Bitmap data type — tổng quan cách lưu và truy cập](https://redis.io/docs/latest/develop/data-types/bitmaps/)
-- [Redis EXPIRE — TTL trên toàn key](https://redis.io/docs/latest/commands/expire/)
-- [Redis scripting — gộp nhiều thao tác một cách nguyên tử](https://redis.io/docs/latest/develop/programmability/eval-intro/)
-- [Redis Cluster specification — hash slot và multi-key](https://redis.io/docs/latest/operate/oss_and_stack/reference/cluster-spec/)
+- [Redis BITPOS — syntax, complexity, BIT/BYTE, zero padding, and examples](https://redis.io/docs/latest/commands/bitpos/)
+- [Redis GETBIT — read a single bit](https://redis.io/docs/latest/commands/getbit/)
+- [Redis SETBIT — write a single bit and expand String](https://redis.io/docs/latest/commands/setbit/)
+- [Redis BITCOUNT — count 1 bits](https://redis.io/docs/latest/commands/bitcount/)
+- [Redis BITFIELD — manipulate multi-bit fields](https://redis.io/docs/latest/commands/bitfield/)
+- [Redis BITOP — combine multiple bitmaps](https://redis.io/docs/latest/commands/bitop/)
+- [Redis Bitmap data type — storage and access overview](https://redis.io/docs/latest/develop/data-types/bitmaps/)
+- [Redis EXPIRE — key-level TTL](https://redis.io/docs/latest/commands/expire/)
+- [Redis scripting — grouping operations atomically](https://redis.io/docs/latest/develop/programmability/eval-intro/)
+- [Redis Cluster specification — hash slots and multi-key commands](https://redis.io/docs/latest/operate/oss_and_stack/reference/cluster-spec/)
 - [Redis Jedis — Java client](https://redis.io/docs/latest/develop/clients/jedis/)
-- [Redis INFO — giám sát hiệu năng và bộ nhớ](https://redis.io/docs/latest/commands/info/)
+- [Redis INFO — performance and memory monitoring](https://redis.io/docs/latest/commands/info/)
 
-**Ghi nhớ:** `BITPOS` trả **vị trí bit đầu tiên có giá trị 0 hoặc 1**, không phải danh sách mọi vị trí và không phải số lượng bit. Phải hiểu rõ **thứ tự MSB, phạm vi BYTE/BIT, chỉ số tuyệt đối, các bit 0 ngầm định và capacity**. Khi kết quả được dùng để cấp phát tài nguyên, **đọc vị trí rồi ghi bit** cần được thiết kế **nguyên tử**; khi bitmap lớn hoặc ID thưa, cần cân nhắc chi phí quét và mô hình dữ liệu thay thế.
+**Key takeaway:** `BITPOS` returns **the position of the first bit equal to 0 or 1**, not a list of all positions and not a bit count. You must understand **MSB ordering, BYTE/BIT ranges, absolute indexes, implicit 0 bits, and capacity bounds**. When the result is used to allocate resources, **reading the position and writing the bit** must be made **atomic**; when bitmaps are large or IDs are sparse, weigh scan costs and alternative data models.

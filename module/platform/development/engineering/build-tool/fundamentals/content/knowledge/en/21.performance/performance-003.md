@@ -1,486 +1,486 @@
-# Build lạnh, build ấm và điều kiện so sánh công bằng
+# Cold Builds, Warm Builds, and Fair Comparison Conditions
 
-Khi đánh giá hiệu năng Gradle, một câu hỏi thường gặp là: “Build mất bao lâu?”. Con số thời gian chỉ có ý nghĩa khi biết build bắt đầu từ trạng thái nào. Một lần chạy đầu tiên trên máy mới, một lần build sau khi đã tải dependency, một lần build không có file thay đổi và một lần build có thể khôi phục output từ build cache là những tình huống khác nhau.
+When evaluating Gradle performance, a common question is: "How long does the build take?". A time figure is meaningful only when you know what state the build started from. A first run on a new machine, a build after dependencies are downloaded, a build with no modified files, and a build restoring outputs from the build cache are completely different situations.
 
-**Build lạnh (cold build)** thường chỉ một lần chạy khi một hoặc nhiều lớp cache/trạng thái chưa được làm nóng. **Build ấm (warm build)** thường chỉ lần chạy sau khi daemon, dependency, cấu hình hoặc output đã được sử dụng trước đó. Hai thuật ngữ này không có một định nghĩa duy nhất áp dụng cho mọi benchmark. Vì vậy, cần mô tả chính xác trạng thái ban đầu thay vì chỉ ghi “cold” hoặc “warm”.
+A **cold build** generally refers to a run when one or more cache/state layers have not been warmed up. A **warm build** generally refers to a run after the daemon, dependencies, configuration, or outputs have been used previously. These two terms do not have a single universal definition for every benchmark. Therefore, describe the exact initial state rather than merely labeling runs "cold" or "warm".
 
-Một phép đo công bằng phải trả lời được: đang đo phần nào của build, cache nào được giữ, cache nào bị xóa hoặc vô hiệu hóa, task nào thực sự chạy, và các lần chạy có cùng điều kiện hay không. Nếu không, nhóm có thể kết luận sai rằng một thay đổi làm build nhanh hơn trong khi thực tế chỉ khác trạng thái cache hoặc môi trường.
+A fair measurement must answer: which part of the build is being measured, which caches are preserved, which caches are cleared or invalidated, which tasks actually ran, and whether runs share the same conditions. Otherwise, a team might falsely conclude that a change sped up the build when only the cache state or environment differed.
 
-## 1. Vì sao phải phân biệt build lạnh và build ấm?
+## 1. Why Distinguish Cold Builds and Warm Builds?
 
-Một Gradle build có nhiều nguồn chi phí:
+A Gradle build has many sources of cost:
 
-- Khởi động JVM và Gradle daemon.
-- Nạp class, khởi tạo plugin và thực hiện JIT compilation.
-- Đọc settings/build scripts, tạo project model và task graph.
-- Resolve dependency, tải metadata và artifact từ repository.
-- Kiểm tra snapshot input/output và lịch sử task.
-- Thực thi task như compile, test, code generation và packaging.
-- Đọc/ghi file trên hệ thống lưu trữ.
-- Khôi phục output từ local hoặc remote build cache.
-- Chạy process bên ngoài, truy cập mạng hoặc tương tác với dịch vụ.
+- Starting the JVM and Gradle daemon.
+- Loading classes, initializing plugins, and performing JIT compilation.
+- Reading settings/build scripts, building the project model, and creating the task graph.
+- Resolving dependencies, downloading metadata and artifacts from repositories.
+- Checking input/output snapshots and task history.
+- Executing tasks such as compilation, testing, code generation, and packaging.
+- Reading/writing files on storage.
+- Restoring outputs from local or remote build caches.
+- Running external processes, accessing the network, or interacting with services.
 
-Lần chạy đầu tiên có thể phải trả chi phí cho nhiều bước cùng lúc. Lần chạy thứ hai có thể tận dụng daemon đang sống, dependency đã tải, configuration cache đã lưu, output vẫn còn và OS filesystem cache đã nóng. Nếu chỉ so sánh hai con số tổng thời gian, không thể biết phần nào tạo ra chênh lệch.
+The first run may pay the cost for many of these steps at once. The second run can leverage a live daemon, downloaded dependencies, a stored configuration cache, existing outputs, and a warm OS filesystem cache. Comparing only two total duration numbers makes it impossible to know what caused the difference.
 
-Ví dụ, một project chạy lần đầu mất 90 giây và lần thứ hai mất 8 giây. Không thể kết luận chỉ từ hai con số rằng Gradle đã tối ưu compile nhanh hơn 82 giây. Có thể lần đầu tải dependency, khởi tạo daemon, biên dịch toàn bộ và chạy test; lần thứ hai các task đều `UP-TO-DATE` và Gradle chỉ kiểm tra trạng thái.
+For example, a project's first run takes 90 seconds and its second run takes 8 seconds. From those two numbers alone, you cannot conclude that Gradle optimized compilation to be 82 seconds faster. The first run may have downloaded dependencies, started the daemon, compiled everything, and run tests; on the second run, tasks were `UP-TO-DATE` and Gradle only checked status.
 
-## 2. “Cold” và “warm” có nhiều chiều độc lập
+## 2. "Cold" and "Warm" Have Multiple Independent Dimensions
 
-Không có một công tắc duy nhất biến toàn bộ build thành lạnh hoặc ấm. Cần xem từng lớp trạng thái.
+There is no single switch that turns an entire build cold or warm. Each state layer must be considered separately.
 
-| Lớp trạng thái | Lạnh thường có nghĩa là | Ấm thường có nghĩa là |
+| State Layer | Cold Usually Means | Warm Usually Means |
 |---|---|---|
-| Gradle daemon/JVM | Daemon chưa chạy hoặc process mới phải khởi động. | Daemon đã chạy, JVM đã nạp class và có thể đã JIT một phần. |
-| Dependency cache | Dependency metadata/artifact chưa có trong Gradle User Home. | Dependency đã được resolve/tải và còn trong cache. |
-| Project task outputs | Output chưa tồn tại hoặc đã bị xóa. | Output từ lần build trước vẫn tồn tại. |
-| Task history | Workspace chưa có trạng thái thực thi phù hợp. | Gradle có snapshot/lịch sử để so sánh input/output. |
-| Configuration cache | Chưa có entry phù hợp với build/configuration hiện tại. | Entry phù hợp có thể được tái sử dụng. |
-| Build cache | Không có cache entry phù hợp hoặc cache bị tắt. | Local/remote cache có output phù hợp để khôi phục. |
-| OS filesystem/page cache | Dữ liệu file có thể chưa nằm trong memory cache. | Các file vừa đọc có thể còn trong page cache của hệ điều hành. |
-| Repository/network | Metadata và artifact cần được lấy qua mạng. | Cache local hoặc mirror giảm nhu cầu truy cập mạng. |
+| Gradle daemon/JVM | Daemon is not running or a new process must start. | Daemon is running, JVM has loaded classes and may be partially JIT-compiled. |
+| Dependency cache | Dependency metadata/artifacts are not in Gradle User Home. | Dependencies were resolved/downloaded and remain cached. |
+| Project task outputs | Outputs do not exist or were deleted. | Outputs from a previous build still exist. |
+| Task history | Workspace lacks matching execution history. | Gradle has snapshots/history to compare inputs/outputs. |
+| Configuration cache | No matching entry exists for the current build/configuration. | A matching entry can be reused. |
+| Build cache | No matching cache entry exists or cache is disabled. | Local/remote cache has matching outputs to restore. |
+| OS filesystem/page cache | File data may not reside in memory cache. | Recently read files may remain in the OS page cache. |
+| Repository/network | Metadata and artifacts must be fetched over the network. | Local caches or mirrors reduce network access. |
 
-Một lần chạy có thể lạnh ở một lớp nhưng ấm ở lớp khác. Ví dụ, `clean build` có thể xóa output project nhưng vẫn giữ dependency cache, daemon và configuration cache. Đây là “build lại từ output sạch với dependency cache ấm”, không phải một cold build hoàn toàn.
+A single run can be cold in one layer and warm in another. For instance, `clean build` can delete project outputs while still preserving the dependency cache, daemon, and configuration cache. That is a "rebuild from clean outputs with a warm dependency cache", not a completely cold build.
 
-Khi báo cáo benchmark, nên mô tả trạng thái từng lớp quan trọng thay vì gắn một nhãn chung.
+When reporting benchmarks, describe the state of each important layer instead of applying a single blanket label.
 
-## 3. Phân biệt các loại cache của Gradle
+## 3. Distinguishing Gradle's Cache Types
 
-Những cơ chế dưới đây thường bị gọi chung là “Gradle cache”, nhưng chúng giữ dữ liệu khác nhau và tác động đến thời gian build theo cách khác nhau.
+The mechanisms below are often grouped together as "the Gradle cache", yet they hold different data and affect build times in different ways.
 
-### 3.1. Dependency cache
+### 3.1. Dependency Cache
 
-Gradle lưu metadata và artifact đã resolve trong Gradle User Home, thường là thư mục `~/.gradle/caches` trên Unix-like systems hoặc thư mục `.gradle` trong user profile trên Windows.
+Gradle stores resolved metadata and artifacts in Gradle User Home, typically `~/.gradle/caches` on Unix-like systems or the `.gradle` directory in the user profile on Windows.
 
-Dependency cache giúp tránh tải lại JAR/POM/module metadata ở mỗi lần build. Nếu cache còn hợp lệ, Gradle có thể resolve dependency nhanh hơn và giảm truy cập repository.
+The dependency cache avoids re-downloading JARs/POMs/module metadata on every build. If the cache remains valid, Gradle can resolve dependencies faster and reduce repository queries.
 
-`clean` không xóa dependency cache. Vì vậy:
+`clean` does not delete the dependency cache. Therefore:
 
 ```bash
 ./gradlew clean build
 ```
 
-thường vẫn dùng các dependency đã tải trước đó. Lệnh này không đo thời gian tải dependency trên một máy chưa có cache.
+typically still uses previously downloaded dependencies. This command does not measure dependency download time on an uncached machine.
 
-`--refresh-dependencies` yêu cầu Gradle refresh dependency metadata/cache theo quy tắc resolution. Nó không tương đương với một Gradle User Home hoàn toàn mới và không nên được dùng như cách chuẩn để tạo mọi loại cold build.
+`--refresh-dependencies` tells Gradle to refresh dependency metadata/cache according to resolution rules. It is not equivalent to a completely fresh Gradle User Home and should not be used as the standard way to create all kinds of cold builds.
 
-### 3.2. Task outputs và task history
+### 3.2. Task Outputs and Task History
 
-Task outputs thường nằm trong thư mục `build/` của từng project. Gradle dùng input/output snapshot và execution history để xác định task có thể `UP-TO-DATE` hay cần chạy lại.
+Task outputs typically reside in each project's `build/` directory. Gradle uses input/output snapshots and execution history to determine whether a task can be `UP-TO-DATE` or must re-run.
 
-Task `clean` thường xóa build directory của project. Nó không xóa toàn bộ Gradle User Home, không xóa dependency cache và không nhất thiết xóa project-local state như configuration cache trong `.gradle`.
+The `clean` task normally deletes the project's build directory. It does not delete all of Gradle User Home, does not delete the dependency cache, and does not necessarily clear project-local state such as the configuration cache inside `.gradle`.
 
-Sau `clean`, các task tạo output sẽ phải chạy lại hoặc có thể lấy output từ build cache nếu task cacheable và cache entry phù hợp. Vì vậy, bật build cache khi benchmark `clean build` có thể tạo kết quả `FROM-CACHE` thay vì thực thi compiler/task action.
+After `clean`, tasks that produce outputs must run again or restore outputs from the build cache if the task is cacheable and a matching cache entry exists. Therefore, enabling the build cache while benchmarking `clean build` can produce `FROM-CACHE` outcomes instead of executing the compiler/task actions.
 
-### 3.3. Configuration cache
+### 3.3. Configuration Cache
 
-Configuration cache lưu kết quả cấu hình build để Gradle có thể bỏ qua hoặc giảm đáng kể việc thực hiện lại configuration phase trong những lần chạy phù hợp.
+The configuration cache stores build configuration results so Gradle can skip or substantially reduce re-running the configuration phase on matching runs.
 
-Lần đầu dùng:
-
-```bash
-./gradlew build --configuration-cache
-```
-
-Gradle có thể tạo configuration cache entry. Lần chạy sau với cùng build logic, task request và các input configuration tương thích có thể tái sử dụng entry đó:
+First use:
 
 ```bash
 ./gradlew build --configuration-cache
 ```
 
-Nếu build script, plugin hoặc input configuration thay đổi, entry có thể bị invalidated và Gradle phải cấu hình lại. Nếu build chưa tương thích configuration cache, Gradle có thể báo vấn đề và không thể tái sử dụng như mong đợi.
+Gradle may create a configuration cache entry. Subsequent runs with compatible build logic, task requests, and configuration inputs can reuse that entry:
 
-Configuration cache không phải build cache. Nó lưu trạng thái cấu hình/task graph phù hợp, không thay thế output của compile/test task.
+```bash
+./gradlew build --configuration-cache
+```
 
-### 3.4. Build cache
+If build scripts, plugins, or configuration inputs change, the entry can be invalidated and Gradle must re-configure. If the build is not yet compatible with the configuration cache, Gradle may report problems and fail to reuse it as expected.
 
-Build cache lưu output của các task cacheable theo cache key được tính từ implementation và input đã khai báo. Nếu key phù hợp, Gradle có thể khôi phục output thay vì chạy task action.
+The configuration cache is not the build cache. It stores matching configuration/task graph state, and does not replace outputs of compile/test tasks.
 
-Build cache có thể là local hoặc remote. Local build cache thường dùng trong Gradle User Home; remote build cache có thể chia sẻ output giữa các máy hoặc CI job.
+### 3.4. Build Cache
 
-Một task báo `FROM-CACHE` có nghĩa output được khôi phục từ cache. Điều này khác với `UP-TO-DATE`, khi output hiện tại đã hợp lệ và Gradle không cần chạy action.
+The build cache stores outputs of cacheable tasks keyed by a cache key computed from implementation and declared inputs. If the key matches, Gradle can restore outputs instead of executing task actions.
 
-### 3.5. Daemon và JVM warm-up
+The build cache can be local or remote. The local build cache is typically stored in Gradle User Home; a remote build cache can share outputs across machines or CI jobs.
 
-Gradle daemon là process nền có thể được tái sử dụng giữa các lần build. Daemon giúp tránh chi phí khởi động JVM và giữ lại một số trạng thái process. JVM cũng có thể tối ưu code qua JIT sau khi các đường code được thực thi nhiều lần.
+A task reporting `FROM-CACHE` means outputs were restored from cache. This differs from `UP-TO-DATE`, where existing local outputs are already valid and Gradle needs no action.
 
-Lần build đầu sau khi daemon khởi động thường chịu chi phí startup, class loading và khởi tạo plugin. Những lần tiếp theo có thể nhanh hơn dù task graph và output không thay đổi.
+### 3.5. Daemon and JVM Warm-Up
 
-### 3.6. OS filesystem cache
+The Gradle daemon is a background process reusable across builds. The daemon avoids JVM startup costs and retains some process state. The JVM can also optimize code via JIT compilation after hot code paths execute repeatedly.
 
-Hệ điều hành có thể giữ nội dung file vừa đọc trong memory cache. Khi build đọc lại cùng source, JAR hoặc metadata, thao tác đọc có thể nhanh hơn do không cần truy cập storage vật lý.
+The first build after daemon startup typically incurs startup, class loading, and plugin initialization costs. Subsequent runs can be faster even when the task graph and outputs do not change.
 
-OS page cache nằm ngoài quản lý trực tiếp của Gradle. Cách xóa cache khác nhau theo hệ điều hành, thường cần quyền quản trị và có thể ảnh hưởng các process khác. Trong benchmark thông thường, nên ghi nhận đây là một yếu tố môi trường và giữ điều kiện chạy nhất quán, thay vì tùy tiện xóa page cache trước mỗi lần đo.
+### 3.6. OS Filesystem Cache
 
-## 4. Các kịch bản build cần đo riêng
+The operating system can retain recently read file contents in a memory cache. When a build re-reads the same sources, JARs, or metadata, read operations can be faster because physical storage access is avoided.
 
-Một benchmark hữu ích thường có nhiều kịch bản thay vì một con số tổng hợp.
+The OS page cache is outside Gradle's direct management. Methods for clearing it vary by OS, often require administrative privileges, and can affect other processes. In routine benchmarks, treat this as an environmental factor and keep run conditions consistent rather than arbitrarily purging the page cache before each run.
 
-| Kịch bản | Trạng thái ban đầu | Câu hỏi được trả lời |
+## 4. Build Scenarios That Should Be Measured Separately
+
+A useful benchmark usually includes multiple scenarios rather than a single aggregate number.
+
+| Scenario | Initial State | Question Answered |
 |---|---|---|
-| First build trên môi trường mới | Workspace và Gradle User Home mới, daemon mới, dependency chưa có cache. | Người dùng/CI mới phải chờ bao lâu để build lần đầu? |
-| Clean build với dependency cache ấm | Build outputs đã xóa; dependency cache có sẵn. | Chi phí compile/test/package đầy đủ khi không tính tải dependency ban đầu là bao nhiêu? |
-| Warm no-change build | Output còn nguyên, task history và daemon đã có; không sửa input. | Build kiểm tra trạng thái và kết thúc khi mọi task up-to-date mất bao lâu? |
-| Warm incremental build | Build đã chạy; một input cụ thể thay đổi. | Một thay đổi nhỏ khiến những task nào chạy và mất bao lâu? |
-| Build cache restore | Output local không có nhưng cache entry phù hợp tồn tại. | Có thể tiết kiệm bao nhiêu thời gian nhờ local/remote cache? |
-| Configuration cache reuse | Entry cấu hình phù hợp đã được tạo. | Có thể giảm chi phí configuration phase bao nhiêu? |
-| Daemon cold, dependency warm | Daemon mới nhưng dependency cache vẫn có. | Chi phí JVM/Gradle startup trong môi trường đã có dependency là bao nhiêu? |
+| First build on a fresh environment | Fresh workspace and Gradle User Home, new daemon, uncached dependencies. | How long must a new user/CI wait for the very first build? |
+| Clean build with warm dependency cache | Build outputs deleted; dependency cache present. | What is the full compile/test/package cost excluding initial dependency downloads? |
+| Warm no-change build | Outputs intact, task history and daemon present; no inputs modified. | How long does the build take to check status and finish when all tasks are up-to-date? |
+| Warm incremental build | Build already ran; one specific input changes. | Which tasks run after a small change and how long does it take? |
+| Build cache restore | Local outputs absent, but matching cache entries exist. | How much time can local/remote caching save? |
+| Configuration cache reuse | Matching configuration entry already created. | How much configuration phase cost can be saved? |
+| Cold daemon, warm dependencies | Fresh daemon, but dependency cache remains. | What is the JVM/Gradle startup cost in an environment with cached dependencies? |
 
-Không nên gộp các kịch bản này thành một “build time” duy nhất. Chúng đại diện cho trải nghiệm khác nhau: CI mới, CI có cache, developer lặp lại build, chỉnh sửa một file hoặc build ở workspace khác.
+Do not merge these scenarios into a single "build time". They represent different experiences: fresh CI, cached CI, repeated developer builds, editing a single file, or building in a different workspace.
 
-## 5. Kịch bản first build trên môi trường mới
+## 5. First Build on a Fresh Environment Scenario
 
-Kịch bản này mô phỏng máy mới hoặc CI runner chưa có Gradle User Home cache.
+This scenario simulates a fresh machine or CI runner lacking a Gradle User Home cache.
 
-Trạng thái cần mô tả:
+State to describe:
 
-- Workspace được checkout mới hoặc chưa có project build state.
-- Gradle User Home là thư mục mới, không có dependency cache và local build cache cũ.
-- Daemon chưa được khởi động.
-- Configuration cache chưa có entry.
-- Không có output project từ lần chạy trước.
-- Repository/network và quyền truy cập tương đương môi trường thực tế.
+- Workspace is freshly checked out or lacks prior project build state.
+- Gradle User Home is a new directory with no prior dependency cache or local build cache.
+- No daemon is running.
+- No configuration cache entry exists.
+- No project outputs from prior runs exist.
+- Repositories/network and access permissions match the real environment.
 
-Trên PowerShell có thể dùng một Gradle User Home riêng cho thí nghiệm:
+In PowerShell, you can use a dedicated Gradle User Home for the experiment:
 
 ```powershell
 $env:GRADLE_USER_HOME = "$env:TEMP\gradle-home-cold-01"
 .\gradlew.bat build --no-build-cache --no-configuration-cache
 ```
 
-Mỗi lần đo cold dependency nên dùng một Gradle User Home mới hoặc một môi trường đã được reset theo quy trình kiểm soát. Nếu tái sử dụng cùng thư mục sau lần đầu, các lần tiếp theo không còn là cold dependency run.
+Each cold dependency measurement should use a fresh Gradle User Home or an environment reset under a controlled procedure. Reusing the same directory after the first run means subsequent runs are no longer cold dependency runs.
 
-Kịch bản này bao gồm thời gian tải Gradle distribution nếu wrapper distribution chưa có, resolve plugin và dependency, khởi động JVM, cấu hình build và thực thi task. Nếu mục tiêu là đo trải nghiệm first build của người dùng, giữ các chi phí này là hợp lý. Nếu mục tiêu chỉ là đo tốc độ compile, cần một kịch bản khác để không trộn network/startup vào phép đo.
+This scenario includes time to download the Gradle distribution if the wrapper distribution is absent, resolve plugins and dependencies, start the JVM, configure the build, and execute tasks. If the goal is to measure a user's first-build experience, keeping these costs makes sense. If the goal is only to measure compilation speed, a different scenario is needed so network/startup costs are not mixed into the measurement.
 
-Không xóa Gradle User Home thật của người dùng để tạo thí nghiệm. Dùng thư mục thử nghiệm riêng giúp giữ nguyên cache cá nhân và tránh làm ảnh hưởng những project khác.
+Do not delete a user's real Gradle User Home to run experiments. Using a separate test directory preserves personal caches and avoids affecting other projects.
 
-## 6. Clean build với dependency cache ấm
+## 6. Clean Build with Warm Dependency Cache
 
-Đây là kịch bản thường được dùng để đo chi phí thực thi đầy đủ của project khi dependency đã có sẵn.
+This scenario is commonly used to measure full project execution cost when dependencies are already available.
 
-Ví dụ:
+Example:
 
 ```bash
 ./gradlew clean build --no-build-cache --no-configuration-cache
 ```
 
-Lệnh này:
+This command:
 
-- Xóa output thuộc build directory thông qua task `clean`.
-- Giữ dependency cache trong Gradle User Home.
-- Tắt build cache để task cacheable phải tạo output trong lần chạy này.
-- Tắt configuration cache để không tái sử dụng kết quả configuration phase.
-- Vẫn có thể dùng daemon hiện tại, trừ khi môi trường được reset riêng.
+- Deletes build directory outputs via the `clean` task.
+- Keeps the dependency cache in Gradle User Home.
+- Disables the build cache so cacheable tasks must regenerate outputs in this run.
+- Disables the configuration cache so configuration phase results are not reused.
+- May still use an active daemon unless the environment is reset separately.
 
-Đây không phải cold build hoàn toàn. Đây là một phép đo clean execution với dependency cache ấm và configuration cache bị tắt.
+This is not a completely cold build. It is a clean execution measurement with a warm dependency cache and configuration cache disabled.
 
-Nếu muốn đo clean build có configuration cache reuse, hãy tạo entry trước và chạy lại cùng điều kiện. Khi đó cần ghi rõ lần đo đang tái sử dụng configuration cache.
+If you want to measure a clean build with configuration cache reuse, generate the entry first and re-run under the same conditions. Note explicitly that the measurement reuses the configuration cache.
 
-Lưu ý: `clean` thường là task trong task graph. Không nên tự xóa thư mục `build/` trong lúc Gradle đang chạy hoặc khi các process build khác đang dùng cùng workspace.
+Note: `clean` is normally a task in the task graph. Do not manually delete the `build/` directory while Gradle is running or while other build processes share the workspace.
 
-## 7. Warm no-change build
+## 7. Warm No-Change Build
 
-Warm no-change build mô phỏng lập trình viên chạy lại cùng lệnh sau khi build đã thành công và không có input thay đổi.
+A warm no-change build simulates a developer re-running the same command after a successful build with no input changes.
 
-Ví dụ:
+Example:
 
 ```bash
 ./gradlew build --configuration-cache --build-cache
 ./gradlew build --configuration-cache --build-cache
 ```
 
-Lần đầu có thể cấu hình build, tải dependency còn thiếu, thực thi task và tạo configuration cache. Lần thứ hai có thể tái sử dụng configuration cache; nhiều task có output hợp lệ sẽ được đánh dấu `UP-TO-DATE`.
+The first run may configure the build, fetch missing dependencies, execute tasks, and store the configuration cache. The second run can reuse the configuration cache; many tasks with valid outputs will be marked `UP-TO-DATE`.
 
-Kịch bản này đo chi phí của một lần build lặp lại không có thay đổi. Nó hữu ích để đánh giá trải nghiệm developer khi chạy build liên tục, nhưng không đại diện cho thời gian compile/test đầy đủ.
+This scenario measures the cost of a repeated build with no changes. It is useful for evaluating the developer experience of repeated builds, but does not represent full compile/test times.
 
-Khi đọc kết quả, kiểm tra task outcomes:
+When reading results, inspect task outcomes:
 
-- `UP-TO-DATE`: task không cần chạy lại vì output hiện tại còn hợp lệ.
-- `FROM-CACHE`: output được khôi phục từ build cache.
-- `SUCCESS`: task action đã thực thi thành công.
-- `NO-SOURCE`: task không có source phù hợp để xử lý.
-- `SKIPPED`: task bị bỏ qua theo điều kiện.
+- `UP-TO-DATE`: task did not need to re-run because current outputs remain valid.
+- `FROM-CACHE`: outputs were restored from the build cache.
+- `SUCCESS`: task action executed successfully.
+- `NO-SOURCE`: task had no matching sources to process.
+- `SKIPPED`: task was skipped due to a condition.
 
-Nếu warm build nhanh vì hầu hết task `UP-TO-DATE`, đó là một kết quả hợp lệ cho kịch bản no-change. Không được diễn giải thành compile nhanh hơn nếu compiler thực tế không chạy.
+If a warm build is fast because most tasks are `UP-TO-DATE`, that is a valid result for a no-change scenario. Do not interpret it as faster compilation if the compiler did not actually run.
 
-## 8. Warm incremental build sau một thay đổi nhỏ
+## 8. Warm Incremental Build After a Small Change
 
-Đây thường là kịch bản có ý nghĩa lớn với vòng lặp phát triển hằng ngày. Quy trình:
+This is often the most meaningful scenario for the daily development loop. Workflow:
 
-1. Chạy build ban đầu để tạo output và task history.
-2. Thay đổi đúng một input đã xác định, ví dụ một file Java hoặc resource.
-3. Chạy lại cùng task request.
-4. Ghi lại task nào chạy, task nào `UP-TO-DATE` và thời gian tổng thể.
+1. Run an initial build to produce outputs and task history.
+2. Modify one specific defined input, such as one Java file or resource.
+3. Re-run the same task request.
+4. Record which tasks ran, which were `UP-TO-DATE`, and overall time.
 
-Ví dụ:
+Example:
 
 ```bash
 ./gradlew test
 ```
 
-Sau khi chỉnh một file Java, chạy:
+After editing a Java file, run:
 
 ```bash
 ./gradlew test --info
 ```
 
-Kết quả có thể gồm compile task liên quan được thực thi, task không phụ thuộc thay đổi vẫn `UP-TO-DATE`, và test task chạy lại theo dependency/output model. Gradle compiler có thể thực hiện incremental compilation nếu task/compiler hỗ trợ và điều kiện phù hợp.
+Results may include affected compile tasks executing, unaffected tasks remaining `UP-TO-DATE`, and test tasks re-running per the dependency/output model. The Gradle compiler can perform incremental compilation if supported by the task/compiler and conditions match.
 
-Không nên thay đổi nhiều file không liên quan trong cùng một lần benchmark incremental nếu muốn hiểu tác động của một thay đổi. Cũng cần kiểm soát nội dung thay đổi để mỗi lần đo bắt đầu từ cùng một baseline.
+Do not modify multiple unrelated files in the same incremental benchmark if you want to understand the impact of a single change. Also control the exact modification so each measurement starts from the same baseline.
 
-## 9. Build cache restore là một kịch bản riêng
+## 9. Build Cache Restore Is a Separate Scenario
 
-Build cache có thể khôi phục output khi task không thể dùng output local nhưng có cache entry tương ứng. Đây là tình huống thường gặp ở CI khi runner mới được tạo nhưng remote cache được chia sẻ.
+The build cache can restore outputs when tasks cannot use local outputs yet a matching cache entry exists. This is common in CI when fresh runners are provisioned with a shared remote cache.
 
-Để đo cache restore:
+To measure cache restore:
 
-- Dùng cùng source revision và cùng task inputs đã tạo cache entry trước đó.
-- Xóa output local hoặc dùng workspace mới.
-- Giữ remote/local build cache được cấu hình và truy cập được.
-- Bật build cache.
-- Quan sát task outcome `FROM-CACHE`.
+- Use the same source revision and same task inputs that created the prior cache entry.
+- Delete local outputs or use a fresh workspace.
+- Keep the remote/local build cache configured and accessible.
+- Enable the build cache.
+- Observe `FROM-CACHE` task outcomes.
 
-Ví dụ lệnh có thể là:
+An example command might be:
 
 ```bash
 ./gradlew build --build-cache --no-configuration-cache
 ```
 
-Lệnh này chỉ bật build cache; để chắc chắn đo cache restore, cần chuẩn bị workspace và cache state phù hợp. Nếu output local vẫn tồn tại và hợp lệ, task có thể `UP-TO-DATE` thay vì `FROM-CACHE`.
+This command only enables the build cache; to reliably measure cache restore, prepare an appropriate workspace and cache state. If local outputs still exist and are valid, tasks may report `UP-TO-DATE` instead of `FROM-CACHE`.
 
-Không nên gọi kết quả cache restore là “warm no-op build”. Một no-op build giữ output local; cache restore tái tạo output từ cache entry. Hai tình huống có thể có thời gian và chi phí I/O rất khác nhau.
+Do not call a cache restore result a "warm no-op build". A no-op build retains local outputs; cache restore reconstructs outputs from cache entries. The two situations can have very different durations and I/O costs.
 
-## 10. Đo riêng configuration cache và task execution
+## 10. Measuring Configuration Cache and Task Execution Separately
 
-Configuration cache giảm chi phí cấu hình. Nó có thể tác động mạnh đến build lớn có nhiều project/plugin và task registration, đặc biệt khi task execution vốn ngắn.
+The configuration cache reduces configuration cost. It can have a major impact on large builds with many projects/plugins and task registrations, especially when task execution itself is short.
 
-Để đo configuration cache:
+To measure configuration cache:
 
-1. Chọn cùng task request và cùng build revision.
-2. Chạy lần đầu với `--configuration-cache` để tạo entry.
-3. Chạy lại cùng request và cùng input configuration.
-4. Xác nhận log cho biết configuration cache được reused.
-5. So sánh với lần chạy dùng `--no-configuration-cache` trong cùng điều kiện cache khác được kiểm soát.
+1. Choose the same task request and same build revision.
+2. Run first with `--configuration-cache` to create the entry.
+3. Re-run the same request and same configuration inputs.
+4. Confirm logs indicate the configuration cache was reused.
+5. Compare against a run using `--no-configuration-cache` with other cache conditions controlled.
 
-Không thể kết luận configuration cache cải thiện bao nhiêu chỉ từ lần đầu bật nó, vì lần đầu phải trả chi phí tạo cache entry. Cần phân biệt lần store và lần reuse.
+You cannot determine how much configuration cache helps from the first run enabling it, because the first run pays the cost of storing the cache entry. Separate the store run from the reuse run.
 
-Tương tự, khi muốn đo build cache, phải phân biệt lần tạo cache entry (task thực thi và lưu output) với lần lấy output từ cache. Đo một lần store và một lần hit rồi gộp thành một trung bình sẽ che mất hành vi của từng trường hợp.
+Similarly, when measuring the build cache, separate the run that populates the cache entry (tasks execute and store outputs) from the run that fetches outputs from cache. Measuring one store and one hit and averaging them hides the behavior of each case.
 
-## 11. `clean`, `--rerun-tasks`, `--no-build-cache` và `--refresh-dependencies` không giống nhau
+## 11. `clean`, `--rerun-tasks`, `--no-build-cache`, and `--refresh-dependencies` Are Not the Same
 
-Các lệnh/tùy chọn sau thường bị dùng thay thế nhau khi muốn “làm lạnh build”, nhưng chúng thay đổi trạng thái khác nhau.
+The following commands/options are often used interchangeably when trying to "make a build cold", yet they change different states.
 
-| Lệnh/tùy chọn | Tác động chính | Không làm gì? |
+| Command/Option | Primary Effect | What Does It Not Do? |
 |---|---|---|
-| `clean` | Xóa build outputs thuộc phạm vi clean task. | Không xóa dependency cache, Gradle daemon, configuration cache hoặc toàn bộ build cache. |
-| `--rerun-tasks` | Yêu cầu thực thi lại các task trong graph thay vì dựa vào up-to-date state. | Không xóa dependency cache hoặc tạo Gradle User Home mới. |
-| `--no-build-cache` | Tắt đọc/ghi build cache cho lần chạy. | Không tắt up-to-date checking hoặc configuration cache. |
-| `--no-configuration-cache` | Không sử dụng configuration cache cho lần chạy. | Không tắt dependency cache, build cache hoặc task up-to-date checking. |
-| `--refresh-dependencies` | Yêu cầu refresh dependency metadata/artifact cache theo cơ chế Gradle. | Không xóa sạch mọi cache và không đảm bảo mọi artifact đều phải tải lại. |
-| `--stop` | Dừng các Gradle daemon tương ứng với Gradle version được gọi. | Không xóa dependency cache, task outputs hay cache files. |
-| `--no-daemon` | Không dùng persistent daemon theo yêu cầu; Gradle có thể vẫn khởi chạy single-use daemon để đáp ứng JVM settings. | Không đảm bảo bỏ mọi chi phí JVM startup hoặc làm lạnh dependency/task caches. |
+| `clean` | Deletes build outputs covered by the `clean` task. | Does not delete the dependency cache, Gradle daemon, configuration cache, or entire build cache. |
+| `--rerun-tasks` | Forces tasks in the graph to re-execute instead of relying on up-to-date state. | Does not clear the dependency cache or create a fresh Gradle User Home. |
+| `--no-build-cache` | Disables reading/writing the build cache for that run. | Does not disable up-to-date checking or the configuration cache. |
+| `--no-configuration-cache` | Does not use the configuration cache for that run. | Does not disable the dependency cache, build cache, or task up-to-date checking. |
+| `--refresh-dependencies` | Requests refreshing dependency metadata/artifact cache per Gradle rules. | Does not wipe all caches and does not guarantee every artifact is re-downloaded. |
+| `--stop` | Stops Gradle daemons matching the invoked Gradle version. | Does not delete the dependency cache, task outputs, or cache files. |
+| `--no-daemon` | Requests not using a persistent daemon; Gradle may still launch a single-use daemon to satisfy JVM settings. | Does not guarantee skipping all JVM startup costs or making dependency/task caches cold. |
 
-Ví dụ, `clean --no-build-cache` là một cách tạo điều kiện để task outputs được tạo lại thay vì lấy từ build cache. Nó vẫn có thể dùng dependency cache và daemon đang hoạt động.
+For example, `clean --no-build-cache` is one way to ensure task outputs are regenerated rather than fetched from the build cache. It can still use the dependency cache and an active daemon.
 
-`--rerun-tasks` hữu ích khi muốn buộc task chạy lại để điều tra. Tuy nhiên, nếu task có side effect hoặc tốn thời gian lớn, không nên dùng nó như benchmark warm no-change vì nó cố tình loại bỏ lợi ích up-to-date checking.
+`--rerun-tasks` is useful when forcing tasks to re-run for investigation. However, if tasks have side effects or large durations, do not use it as a warm no-change benchmark since it deliberately discards up-to-date checking benefits.
 
-## 12. Điều kiện so sánh công bằng giữa hai thay đổi
+## 12. Conditions for a Fair Comparison Between Two Changes
 
-Khi so sánh hai nhánh code, hai phiên bản Gradle, hai plugin hoặc hai cấu hình build, cần kiểm soát các biến có thể ảnh hưởng thời gian.
+When comparing two code branches, two Gradle versions, two plugins, or two build configurations, control the variables that can affect duration.
 
-### 12.1. Cùng phần cứng và môi trường
+### 12.1. Same Hardware and Environment
 
-- Cùng máy hoặc cùng loại runner với CPU, RAM và storage tương đương.
-- Cùng hệ điều hành, filesystem và power mode.
-- Không chạy các workload CPU/disk/network lớn khác đồng thời.
-- Cùng JDK distribution và version cho daemon/compiler/runtime liên quan.
-- Cùng Gradle Wrapper version, trừ khi chính version Gradle là biến đang được thử nghiệm.
-- Cùng JVM args, heap size, worker count và parallel execution settings.
+- Same machine or same runner class with equivalent CPU, RAM, and storage.
+- Same OS, filesystem, and power mode.
+- No other heavy CPU/disk/network workloads running concurrently.
+- Same JDK distribution and version for the relevant daemon/compiler/runtime.
+- Same Gradle Wrapper version, unless the Gradle version itself is the variable under test.
+- Same JVM args, heap size, worker count, and parallel execution settings.
 
-Nếu mục tiêu là so sánh Gradle version, giữ nguyên các điều kiện còn lại và chỉ thay Gradle Wrapper version. Nếu mục tiêu là so sánh `--parallel`, không đổi đồng thời heap, daemon, test set hoặc cache policy.
+If the goal is to compare Gradle versions, hold all other conditions constant and change only the Gradle Wrapper version. If the goal is to compare `--parallel`, do not simultaneously change heap, daemon, test suite, or cache policies.
 
-### 12.2. Cùng source và task request
+### 12.2. Same Source and Task Request
 
-- Dùng cùng commit hoặc cùng nội dung source tree.
-- Dùng cùng task request, ví dụ `build`, `test` hoặc `:app:assemble`.
-- Dùng cùng project properties, environment variables và build parameters.
-- Dùng cùng test filters, test data và external services.
-- Dùng cùng dependency lock state và repository/mirror nếu đang đo task execution.
-- Không để một nhánh có thêm generated file hoặc output từ lần build trước.
+- Use the same commit or identical source tree contents.
+- Use the same task request, such as `build`, `test`, or `:app:assemble`.
+- Use the same project properties, environment variables, and build parameters.
+- Use the same test filters, test data, and external services.
+- Use the same dependency lock state and repositories/mirrors when measuring task execution.
+- Do not allow one branch to have extra generated files or outputs left over from a prior build.
 
-### 12.3. Cùng trạng thái cache
+### 12.3. Same Cache State
 
-Trước khi đo, xác định rõ từng cache được giữ hay reset:
+Before measuring, explicitly define whether each cache is kept or reset:
 
-- Gradle daemon: reused hay fresh process?
-- Dependency cache: warm hay fresh Gradle User Home?
-- Task outputs/history: giữ nguyên hay clean workspace?
-- Configuration cache: entry được reuse hay bị tắt/invalidated?
-- Build cache: disabled, local hit hay remote hit?
-- OS filesystem cache: không kiểm soát được hay có quy trình kiểm soát cụ thể?
+- Gradle daemon: reused or fresh process?
+- Dependency cache: warm or fresh Gradle User Home?
+- Task outputs/history: preserved or clean workspace?
+- Configuration cache: entry reused or disabled/invalidated?
+- Build cache: disabled, local hit, or remote hit?
+- OS filesystem cache: uncontrolled or controlled by a specific procedure?
 
-Không so sánh một lần chạy A có dependency cache ấm với một lần chạy B phải tải dependency từ mạng. Đó không phải phép đo công bằng của tốc độ build logic.
+Do not compare run A with a warm dependency cache against run B that has to download dependencies over the network. That is not a fair measurement of build logic speed.
 
-### 12.4. Cùng network và repository conditions
+### 12.4. Same Network and Repository Conditions
 
-Nếu benchmark bao gồm dependency resolution, hãy kiểm soát repository endpoint, mirror, proxy, DNS và tốc độ mạng. Một lần tải artifact bị throttling hoặc repository tạm thời chậm có thể làm sai kết quả.
+If the benchmark includes dependency resolution, control repository endpoints, mirrors, proxies, DNS, and network speed. A throttled artifact download or temporary repository slowdown can skew results.
 
-Nếu benchmark không nhằm đo network, nên chuẩn bị dependency cache trước và dùng cùng trạng thái warm cache cho cả hai trường hợp. Không dùng dynamic versions hoặc changing modules không được khóa nếu chúng có thể resolve ra metadata khác giữa các lần chạy.
+If the benchmark is not meant to measure networking, pre-populate the dependency cache and use the same warm cache state for both cases. Avoid unlocked dynamic versions or changing modules if they could resolve to different metadata across runs.
 
-## 13. Warm-up, số lần chạy và cách tổng hợp kết quả
+## 13. Warm-Up, Run Counts, and Aggregating Results
 
-Một lần đo không đủ để kết luận. Thời gian build có thể dao động do JIT, GC, filesystem, scheduler, antivirus, network hoặc workload nền.
+A single measurement is insufficient for conclusions. Build times fluctuate due to JIT, GC, filesystem, scheduler, antivirus, network, or background load.
 
-Một quy trình đo warm build có thể gồm:
+A warm build measurement procedure might include:
 
-1. Chuẩn bị workspace và cache state đúng kịch bản.
-2. Chạy một hoặc vài lần warm-up không tính vào kết quả.
-3. Chạy nhiều iteration với cùng task request và không thay đổi input.
-4. Ghi wall-clock time và task outcomes từng iteration.
-5. Tính median và ghi thêm min/max hoặc percentile nếu số lần đo đủ lớn.
-6. Lặp lại cho cấu hình còn lại trong cùng điều kiện.
+1. Prepare the workspace and cache state for the scenario.
+2. Run one or more warm-up iterations excluded from results.
+3. Run multiple iterations with the same task request and unchanged inputs.
+4. Record wall-clock time and task outcomes for each iteration.
+5. Compute the median and record min/max or percentiles if sample size is large enough.
+6. Repeat for the other configuration under the same conditions.
 
-Median thường ít bị ảnh hưởng bởi một lần chạy bất thường hơn arithmetic mean. Tuy nhiên, không nên chỉ công bố median nếu các lần đo dao động rất lớn; hãy báo cả độ phân tán và điều tra nguyên nhân.
+The median is usually less distorted by a single anomalous run than the arithmetic mean. Still, do not report only the median if runs fluctuate wildly; report the spread and investigate the cause.
 
-Với cold build, mỗi iteration phải được reset về cùng trạng thái cold. Nếu chỉ reset ở iteration đầu, các iteration tiếp theo đã trở thành warm run. Có thể tạo workspace/Gradle User Home riêng cho mỗi lần đo, hoặc dùng một quy trình reset có kiểm soát và ghi rõ chi phí reset có được tính vào thời gian hay không.
+For cold builds, each iteration must be reset to the same cold state. Resetting only before the first iteration turns subsequent iterations into warm runs. You can use a separate workspace/Gradle User Home per measurement, or use a controlled reset procedure and state clearly whether reset cost is included in timing.
 
-## 14. Đo những gì ngoài tổng thời gian?
+## 14. What to Measure Beyond Total Duration
 
-Wall-clock time là số liệu quan trọng với người dùng, nhưng chưa đủ để giải thích nguyên nhân.
+Wall-clock time is the key metric for users, but it alone cannot explain causes.
 
-| Số liệu | Nó cho biết gì? |
+| Metric | What Does It Show? |
 |---|---|
-| Total wall-clock time | Thời gian từ lúc gọi lệnh đến khi Gradle kết thúc. |
-| Configuration time | Chi phí settings/build scripts/plugin configuration. |
-| Task execution time | Thời gian thực thi các task action. |
-| Critical path | Chuỗi task phụ thuộc quyết định thời gian hoàn thành tổng thể. |
-| Task outcomes | Task nào `SUCCESS`, `UP-TO-DATE`, `FROM-CACHE`, `NO-SOURCE` hoặc `SKIPPED`. |
-| CPU utilization | Build bị giới hạn bởi CPU hay có nhiều thời gian chờ. |
-| Memory/GC | Heap pressure, garbage collection và nguy cơ thiếu RAM. |
-| Disk I/O | Chi phí đọc/ghi source, JAR và output. |
-| Network traffic | Dependency download hoặc tương tác dịch vụ ngoài. |
+| Total wall-clock time | Time from invoking the command until Gradle exits. |
+| Configuration time | Cost of settings/build scripts/plugin configuration. |
+| Task execution time | Time spent executing task actions. |
+| Critical path | Chain of dependent tasks determining overall completion time. |
+| Task outcomes | Which tasks were `SUCCESS`, `UP-TO-DATE`, `FROM-CACHE`, `NO-SOURCE`, or `SKIPPED`. |
+| CPU utilization | Whether the build is CPU-bound or spending significant time waiting. |
+| Memory/GC | Heap pressure, garbage collection, and risk of running out of RAM. |
+| Disk I/O | Cost of reading/writing sources, JARs, and outputs. |
+| Network traffic | Dependency downloads or external service interactions. |
 
-Nếu total time giảm nhưng task execution time không đổi, cải thiện có thể đến từ configuration cache, daemon warm-up hoặc dependency resolution. Nếu task execution giảm, hãy xem task nào thay đổi outcome hoặc thực thi nhanh hơn.
+If total time drops while task execution time stays constant, the improvement may come from the configuration cache, daemon warm-up, or dependency resolution. If task execution time drops, check which tasks changed outcomes or ran faster.
 
-## 15. Công cụ đo hiệu năng Gradle
+## 15. Gradle Performance Measurement Tools
 
 ### 15.1. Gradle `--profile`
 
-Gradle có thể tạo profile report:
+Gradle can generate a profile report:
 
 ```bash
 ./gradlew build --profile
 ```
 
-Report thường được tạo trong `build/reports/profile/`. Nó cung cấp thông tin về thời gian configuration, task và một số hoạt động build. Profile có overhead và không nên được dùng làm thời gian chuẩn duy nhất cho benchmark cực ngắn; hãy dùng cùng tùy chọn cho cả hai lần so sánh.
+Reports are typically created in `build/reports/profile/`. They provide information on configuration time, tasks, and certain build operations. Profiling carries overhead and should not be used as the sole baseline timing for ultra-short benchmarks; use the same options for both sides of a comparison.
 
-### 15.2. `--info` và `--debug`
+### 15.2. `--info` and `--debug`
 
-`--info` hữu ích để xem task outcome và một số chi tiết về cache/up-to-date. `--debug` tạo log rất lớn và có thể làm thay đổi thời gian đo đáng kể. Dùng log chi tiết để chẩn đoán, còn phép đo thời gian chính nên chạy với mức logging nhất quán và tối thiểu.
+`--info` is useful for inspecting task outcomes and certain cache/up-to-date details. `--debug` generates very large logs and can noticeably alter measured times. Use verbose logging for diagnosis, and run primary timing measurements with consistent, minimal logging.
 
 ### 15.3. Gradle Profiler
 
-Gradle Profiler là công cụ chuyên dụng để benchmark Gradle build. Nó hỗ trợ mô tả scenario, warm-up, iteration và các kiểu thay đổi source nhằm mô phỏng build thực tế. Công cụ này phù hợp khi cần so sánh configuration cache, incremental build, build cache hoặc thay đổi build logic một cách lặp lại.
+Gradle Profiler is a dedicated tool for benchmarking Gradle builds. It supports defining scenarios, warm-ups, iterations, and source-change mutations to simulate real builds. It is suitable when repeatedly comparing configuration cache, incremental builds, build cache, or build logic changes.
 
-Khi dùng Gradle Profiler, cần đọc cấu hình scenario và xác nhận chính xác nó chuẩn bị workspace/cache ra sao. Không giả định mọi scenario mặc định đều mô phỏng cùng một loại cold/warm state.
+When using Gradle Profiler, read the scenario configuration and verify exactly how it prepares the workspace and caches. Do not assume every default scenario simulates the exact same cold/warm state.
 
-### 15.4. Build scans
+### 15.4. Build Scans
 
-Build scan có thể cung cấp phân tích task, configuration, cache và môi trường chi tiết. Khi sử dụng, tuân theo chính sách bảo mật của tổ chức vì build scan có thể gửi dữ liệu build đến dịch vụ scan được cấu hình. Không đưa secret, token hoặc dữ liệu nhạy cảm vào log/build scan.
+Build scans can provide detailed task, configuration, cache, and environment analysis. When using them, follow your organization's security policy because build scans may transmit build data to a configured scan service. Do not expose secrets, tokens, or sensitive data in logs/build scans.
 
-## 16. Một kế hoạch benchmark có thể tái lập
+## 16. A Reproducible Benchmark Plan
 
-Giả sử nhóm muốn so sánh hai phiên bản convention plugin và mục tiêu là biết tác động đến trải nghiệm developer.
+Suppose a team wants to compare two versions of a convention plugin, aiming to understand the impact on developer experience.
 
-Có thể thiết kế các scenario sau:
+You can design the following scenarios:
 
-| Scenario | Chuẩn bị | Lệnh đo | Điều cần ghi |
+| Scenario | Preparation | Measurement Command | What to Record |
 |---|---|---|---|
-| First build | Workspace mới, Gradle User Home mới. | `./gradlew build --no-build-cache --no-configuration-cache` | Tổng thời gian, dependency downloads, task outcomes. |
-| Clean execution | Dependency cache warm, output sạch, build cache/configuration cache tắt. | `./gradlew clean build --no-build-cache --no-configuration-cache` | Thời gian thực thi compile/test/package. |
-| Warm no-change | Build đã chạy thành công, không đổi input. | `./gradlew build --configuration-cache --build-cache` | Configuration cache reuse, số task up-to-date. |
-| Incremental source edit | Build baseline đã tạo output; sửa một source file xác định. | `./gradlew test --info` | Task bị invalidated, compile/test time. |
-| Remote cache restore | Workspace mới, remote cache đã có output cho cùng inputs. | `./gradlew build --build-cache` | Số task `FROM-CACHE`, thời gian tải cache. |
+| First build | Fresh workspace, fresh Gradle User Home. | `./gradlew build --no-build-cache --no-configuration-cache` | Total time, dependency downloads, task outcomes. |
+| Clean execution | Warm dependency cache, clean outputs, build cache/configuration cache off. | `./gradlew clean build --no-build-cache --no-configuration-cache` | Compile/test/package execution time. |
+| Warm no-change | Build succeeded previously, no input changes. | `./gradlew build --configuration-cache --build-cache` | Configuration cache reuse, count of up-to-date tasks. |
+| Incremental source edit | Baseline build generated outputs; edit one specific source file. | `./gradlew test --info` | Invalidated tasks, compile/test time. |
+| Remote cache restore | Fresh workspace, remote cache already holds outputs for the same inputs. | `./gradlew build --build-cache` | Count of `FROM-CACHE` tasks, cache download time. |
 
-Với mỗi scenario, chạy nhiều iteration phù hợp và ghi rõ warm-up. Đối với first build, dùng một Gradle User Home riêng cho từng iteration. Đối với warm no-change, không chạy `clean` giữa các iteration vì như vậy sẽ thay đổi kịch bản.
+For each scenario, run an appropriate number of iterations and document warm-up runs. For first builds, use a fresh Gradle User Home per iteration. For warm no-change, do not run `clean` between iterations as doing so changes the scenario.
 
-## 17. Ví dụ đọc kết quả benchmark
+## 17. Example of Reading Benchmark Results
 
-Giả sử hai cấu hình A và B có kết quả minh họa:
+Suppose two configurations A and B produce illustrative results:
 
-| Scenario | Cấu hình A | Cấu hình B | Nhận xét |
+| Scenario | Config A | Config B | Observations |
 |---|---:|---:|---|
-| First build, dependency cache cold | 120 s | 118 s | Chênh lệch nhỏ; tải dependency/network có thể chi phối. |
-| Clean execution, dependency cache warm | 72 s | 61 s | Có thể có cải thiện ở task execution hoặc graph. Cần xem profile. |
-| Warm no-change | 9 s | 4 s | Cần xác nhận configuration cache/task outcomes; phần lớn task có thể đã up-to-date. |
-| Incremental source edit | 18 s | 13 s | Xem task graph bị invalidated và compiler/test execution. |
-| Remote cache restore | 14 s | 8 s | Xem số task FROM-CACHE và chi phí tải output. |
+| First build, cold dependency cache | 120 s | 118 s | Small difference; dependency/network download may dominate. |
+| Clean execution, warm dependency cache | 72 s | 61 s | Likely improvement in task execution or graph. Inspect profile. |
+| Warm no-change | 9 s | 4 s | Confirm configuration cache/task outcomes; most tasks may be up-to-date. |
+| Incremental source edit | 18 s | 13 s | Check invalidated task graph and compiler/test execution. |
+| Remote cache restore | 14 s | 8 s | Check count of `FROM-CACHE` tasks and output download cost. |
 
-Các số liệu trên chỉ để minh họa cách phân tích, không phải kết quả benchmark thực tế. Không nên kết luận B nhanh hơn trong mọi tình huống chỉ vì B có số thấp hơn ở một scenario. Nếu người dùng chủ yếu làm việc với warm incremental build, scenario đó cần trọng số cao hơn first build; nếu CI runner mới thường xuyên được tạo, cold/remote-cache scenario lại quan trọng hơn.
+These figures only illustrate how to analyze results, not actual benchmark data. Do not conclude B is faster in every situation just because B has a lower number in one scenario. If users mostly work with warm incremental builds, that scenario should carry higher weight than first builds; if ephemeral CI runners are spun up constantly, cold/remote-cache scenarios become more important.
 
-Khi thấy khác biệt, hãy kiểm tra:
+When differences appear, check:
 
-- Task nào được thực thi ở A nhưng up-to-date hoặc from-cache ở B?
-- Có task nào bị loại khỏi graph hoặc test bị skip không?
-- Cấu hình B có thay đổi output/coverage/test behavior không?
-- Dependency graph có giống nhau không?
-- Configuration cache có được reuse ở cả hai không?
-- Có khác biệt về network, daemon, JDK hoặc machine load không?
+- Which tasks executed in A but were up-to-date or from-cache in B?
+- Were any tasks dropped from the graph or tests skipped?
+- Did config B alter output, coverage, or test behavior?
+- Is the dependency graph identical?
+- Was the configuration cache reused in both?
+- Were there differences in network, daemon, JDK, or machine load?
 
-Hiệu năng chỉ có ý nghĩa nếu build vẫn làm cùng một công việc và tạo cùng artifact/chất lượng kiểm tra.
+Performance is meaningful only if the build still performs the same work and produces the same artifacts and verification quality.
 
-## 18. Những phép so sánh không công bằng thường gặp
+## 18. Common Unfair Comparisons
 
-### 18.1. So sánh first run với second run
+### 18.1. Comparing First Run with Second Run
 
-Lần đầu có thể phải tải dependency và khởi động daemon; lần hai dùng cache. Chênh lệch không thể được quy hoàn toàn cho thay đổi code.
+The first run may have to download dependencies and start the daemon; the second uses caches. The difference cannot be attributed solely to code changes.
 
-### 18.2. Chỉ chạy `clean` ở một bên
+### 18.2. Running `clean` on Only One Side
 
-Một bên phải compile/package lại, bên còn lại có output `UP-TO-DATE`. Kết quả đo không cùng trạng thái ban đầu.
+One side must recompile/repackage while the other has `UP-TO-DATE` outputs. Measurements do not share the same initial state.
 
-### 18.3. Bật build cache ở một bên
+### 18.3. Enabling Build Cache on Only One Side
 
-Một cấu hình có thể khôi phục output từ cache, trong khi cấu hình kia thực thi task. Đây là benchmark cache policy, không phải so sánh thuần tốc độ thực thi task.
+One configuration can restore outputs from cache while the other executes tasks. That benchmarks cache policy, not pure task execution speed.
 
-### 18.4. Chỉ bật configuration cache ở một bên
+### 18.4. Enabling Configuration Cache on Only One Side
 
-Chênh lệch có thể đến từ configuration phase được reuse. Nếu đang so sánh plugin implementation, cần xác định có muốn đo cả tác động configuration cache hay không và giữ điều kiện nhất quán.
+Differences may come from reusing the configuration phase. When comparing plugin implementations, decide whether you want to include configuration cache effects and keep conditions consistent.
 
-### 18.5. Chạy hai benchmark song song trên cùng máy
+### 18.5. Running Two Benchmarks Concurrently on the Same Machine
 
-Hai build cạnh tranh CPU, disk, RAM, daemon và network. Thời gian mỗi bên không còn phản ánh hiệu năng khi chạy riêng. Hãy chạy tuần tự hoặc dùng runner riêng biệt có cấu hình tương đương.
+The two builds compete for CPU, disk, RAM, daemon, and network. Each side's duration no longer reflects standalone performance. Run sequentially or on separate equivalent runners.
 
-### 18.6. Thay đổi nhiều yếu tố cùng lúc
+### 18.6. Changing Multiple Factors at Once
 
-Ví dụ đổi Gradle version, JDK, worker count, parallel mode và heap size trong cùng một lần thử. Khi kết quả thay đổi, không thể xác định yếu tố nào tạo ra tác động. Chỉ thay một biến mỗi lần hoặc thiết kế factorial experiment có chủ đích.
+For example, changing Gradle version, JDK, worker count, parallel mode, and heap size in one experiment. When results change, you cannot determine which factor caused the effect. Change one variable at a time or design a deliberate factorial experiment.
 
-### 18.7. Dùng `--debug` cho một bên nhưng không dùng bên kia
+### 18.7. Using `--debug` on One Side Only
 
-Log debug có overhead và I/O lớn. Logging khác nhau làm benchmark lệch. Dùng cùng mức log và cùng công cụ đo cho các trường hợp.
+Debug logging incurs heavy overhead and I/O. Differing logging levels skew benchmarks. Use the same logging level and measurement tools across cases.
 
-### 18.8. Quên kiểm tra task outcomes
+### 18.8. Forgetting to Check Task Outcomes
 
-Build có thể nhanh hơn vì test không chạy, source set rỗng, task bị `onlyIf` skip hoặc task graph thiếu dependency. Luôn xác nhận hai build thực hiện cùng công việc.
+A build might be faster because tests did not run, source sets were empty, tasks were skipped by `onlyIf`, or the task graph lacked dependencies. Always confirm both builds performed the same work.
 
-## 19. Cách báo cáo kết quả để người khác có thể kiểm chứng
+## 19. How to Report Results So Others Can Verify Them
 
-Một báo cáo benchmark nên ghi:
+A benchmark report should record:
 
-- Mục tiêu đo: first build, clean execution, warm no-change, incremental hay cache restore.
-- Commit/source revision và task request.
-- Gradle Wrapper version, JDK version và OS.
-- CPU, RAM, storage và runner type.
-- JVM args, parallel/worker settings và environment variables quan trọng.
-- Trạng thái daemon, dependency cache, task outputs, configuration cache, build cache và network.
-- Cách chuẩn bị/reset state trước mỗi iteration.
-- Số lần warm-up và số lần đo.
-- Kết quả từng iteration, median và độ phân tán.
-- Task outcomes, configuration/task execution time và các thay đổi về graph.
-- Những khác biệt hoặc giới hạn chưa kiểm soát được.
+- Measurement goal: first build, clean execution, warm no-change, incremental, or cache restore.
+- Commit/source revision and task request.
+- Gradle Wrapper version, JDK version, and OS.
+- CPU, RAM, storage, and runner type.
+- JVM args, parallel/worker settings, and important environment variables.
+- State of daemon, dependency cache, task outputs, configuration cache, build cache, and network.
+- How state was prepared/reset before each iteration.
+- Number of warm-up and measured runs.
+- Individual iteration results, median, and spread.
+- Task outcomes, configuration/task execution times, and graph changes.
+- Uncontrolled differences or limitations.
 
-Ví dụ mẫu bảng ghi kết quả:
+Example reporting table template:
 
-| Trường | Giá trị |
+| Field | Value |
 |---|---|
 | Scenario | Warm incremental build |
 | Revision | `abc1234` |
@@ -488,42 +488,42 @@ Ví dụ mẫu bảng ghi kết quả:
 | Gradle/JDK | `Gradle 8.x / JDK 21` |
 | Daemon | Reused |
 | Dependency cache | Warm |
-| Task outputs | Baseline đã tạo |
+| Task outputs | Baseline generated |
 | Configuration cache | Reused |
 | Build cache | Disabled |
-| Input change | Một file Java trong `:service` |
+| Input change | One Java file in `:service` |
 | Iterations | 10 (2 warm-up, 8 measured) |
-| Result | Median và range của 8 lần đo |
-| Task outcomes | `compileJava`: SUCCESS; các task không liên quan: UP-TO-DATE; ... |
+| Result | Median and range of the 8 measured runs |
+| Task outcomes | `compileJava`: SUCCESS; unrelated tasks: UP-TO-DATE; ... |
 
-Các giá trị trong bảng là chỗ điền dữ liệu thực tế, không phải mặc định bắt buộc. Không nên ghi “warm build: 5 giây” mà không nói task nào chạy, cache nào được dùng và input có thay đổi không.
+Values in the table are placeholders for real data, not mandatory defaults. Do not simply report "warm build: 5 seconds" without stating which tasks ran, which caches were used, and whether inputs changed.
 
-## 20. Nguyên tắc chọn scenario theo mục tiêu
+## 20. Guidelines for Choosing Scenarios by Goal
 
-Không phải lúc nào cũng cần đo tất cả loại build. Chọn scenario theo trải nghiệm cần cải thiện:
+You do not always need to measure every build type. Choose scenarios matching the experience you need to improve:
 
-- **Máy developer mới:** first build với Gradle User Home mới, dependency cache lạnh.
-- **CI runner ephemeral:** clean execution có dependency cache/mirror hoặc remote build cache theo cấu hình CI thực tế.
-- **Developer chạy lại build sau khi không sửa gì:** warm no-change với daemon và configuration cache được reuse.
-- **Developer chỉnh một file rồi chạy test:** warm incremental build với input change có kiểm soát.
-- **CI chia sẻ output giữa runner:** remote build cache restore.
-- **Build nhiều project và plugin:** configuration cache store/reuse và thời gian configuration.
-- **Tác vụ compile/test nặng:** clean execution và task execution profile.
+- **New developer machine:** first build with a fresh Gradle User Home and cold dependency cache.
+- **Ephemeral CI runner:** clean execution with dependency cache/mirror or remote build cache per actual CI configuration.
+- **Developer re-running a build with no edits:** warm no-change with daemon and configuration cache reused.
+- **Developer editing one file and running tests:** warm incremental build with controlled input changes.
+- **CI sharing outputs across runners:** remote build cache restore.
+- **Build with many projects and plugins:** configuration cache store/reuse and configuration time.
+- **Heavy compile/test workloads:** clean execution and task execution profiles.
 
-Khi tối ưu, hãy ưu tiên scenario đại diện cho cách build được dùng thường xuyên và tác động kinh doanh lớn. Một cải thiện lớn ở first build có thể không giúp developer nếu vòng lặp incremental mới là chi phí chính; ngược lại, tối ưu warm no-op không giúp nhiều nếu CI luôn chạy trong workspace mới và không có cache.
+When optimizing, prioritize scenarios representing how the build is used most frequently and where business impact is highest. A major improvement in first builds may not help developers if the incremental loop is the main cost; conversely, optimizing warm no-ops helps little if CI always runs in fresh workspaces without caches.
 
-## 21. Nguyên tắc cần nhớ
+## 21. Principles to Remember
 
-- “Cold” và “warm” là mô tả trạng thái; luôn ghi rõ cache/process nào lạnh hoặc ấm.
-- `clean` xóa build outputs trong phạm vi task clean, không xóa dependency cache hoặc mọi Gradle cache.
-- `--no-build-cache`, `--no-configuration-cache`, `--rerun-tasks`, `--refresh-dependencies` và `--no-daemon` tác động đến các cơ chế khác nhau.
-- Warm no-change build thường đo chi phí kiểm tra trạng thái/configuration; nó không đo compile/test đầy đủ nếu task đều `UP-TO-DATE`.
-- Warm incremental build phải bắt đầu từ baseline giống nhau và thay đổi input có kiểm soát.
-- Build cache restore (`FROM-CACHE`) khác với output local up-to-date (`UP-TO-DATE`).
-- Configuration cache, dependency cache, build cache, task history và OS filesystem cache không phải một loại cache duy nhất.
-- So sánh công bằng cần cùng source, task request, JDK, Gradle, máy, network và cache state.
-- Chạy nhiều iteration, tách warm-up khỏi phép đo và báo median cùng độ phân tán.
-- Luôn xem task outcomes để chắc chắn các build thực hiện cùng công việc.
-- Không hy sinh test hoặc artifact correctness để có thời gian build thấp hơn.
+- "Cold" and "warm" describe state; always specify which caches/processes are cold or warm.
+- `clean` deletes build outputs within the clean task's scope, not the dependency cache or all Gradle caches.
+- `--no-build-cache`, `--no-configuration-cache`, `--rerun-tasks`, `--refresh-dependencies`, and `--no-daemon` affect different mechanisms.
+- Warm no-change builds typically measure status/configuration check overhead; they do not measure full compile/test if tasks are `UP-TO-DATE`.
+- Warm incremental builds must start from the same baseline with controlled input changes.
+- Build cache restore (`FROM-CACHE`) differs from up-to-date local outputs (`UP-TO-DATE`).
+- Configuration cache, dependency cache, build cache, task history, and OS filesystem cache are not a single cache.
+- Fair comparisons require matching source, task request, JDK, Gradle, machine, network, and cache states.
+- Run multiple iterations, separate warm-ups from measured runs, and report medians with spread.
+- Always inspect task outcomes to ensure builds perform the same work.
+- Never sacrifice test or artifact correctness for lower build times.
 
-Build lạnh và build ấm đại diện cho những trạng thái sử dụng khác nhau. Muốn benchmark Gradle có ý nghĩa, cần định nghĩa trạng thái daemon, dependency cache, task outputs, configuration cache, build cache và môi trường filesystem/network trước khi chạy. Sau đó chọn scenario phù hợp, giữ các điều kiện còn lại giống nhau, đo nhiều lần và kiểm tra task outcomes. Một báo cáo tốt không chỉ đưa ra số giây mà còn giải thích Gradle đã thực hiện hoặc bỏ qua công việc nào, vì sao kết quả có thể tái lập và giới hạn nào còn ảnh hưởng đến phép đo.
+Cold builds and warm builds represent different usage states. Meaningful Gradle benchmarking requires defining the state of the daemon, dependency cache, task outputs, configuration cache, build cache, and filesystem/network environment before running. Then choose appropriate scenarios, hold remaining conditions constant, measure multiple times, and check task outcomes. A good report does not merely present seconds—it explains what work Gradle executed or skipped, why results are reproducible, and what limitations still affect the measurement.

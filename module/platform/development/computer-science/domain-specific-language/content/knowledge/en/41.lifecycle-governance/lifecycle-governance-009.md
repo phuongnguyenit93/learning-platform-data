@@ -1,10 +1,10 @@
-# Kế hoạch ngừng dùng
+# Deprecation Plan
 
-Trong quản trị vòng đời của ngôn ngữ chuyên biệt miền (Domain-Specific Language, DSL), **kế hoạch ngừng dùng (deprecation plan)** là kế hoạch có kiểm soát để đưa một cú pháp, API, schema, plugin, provider hoặc capability ra khỏi phạm vi hỗ trợ. Kế hoạch mô tả vì sao cần ngừng dùng, ai và hệ thống nào bị ảnh hưởng, lựa chọn thay thế, thời gian chuyển tiếp, cách di trú, tiêu chí sẵn sàng loại bỏ và quy trình xử lý rủi ro.
+In the lifecycle governance of a Domain-Specific Language (DSL), a **deprecation plan** is a controlled plan for retiring a syntax construct, API, schema, plugin, provider, or capability from supported status. The plan details why retirement is necessary, which users and systems are impacted, the replacement options, the transition window, migration steps, readiness criteria for removal, and risk mitigation procedures.
 
-Đánh dấu một tính năng là deprecated chỉ là bước thông báo. Để thực sự loại bỏ nó, nhóm phát triển cần biết nơi nó đang được sử dụng, consumer nào còn phụ thuộc, replacement đã đủ khả năng chưa, migration có giữ nguyên semantics hay không và việc xóa có làm hỏng pipeline hoặc project đang vận hành không. Một kế hoạch tốt biến quyết định kỹ thuật thành chuỗi công việc có owner, mốc thời gian và bằng chứng hoàn tất.
+Marking a feature as deprecated is merely an announcement. To actually remove it, the development team must know where it is used, which consumers still depend on it, whether the replacement is mature enough, whether migration preserves semantics, and whether deletion will break active pipelines or projects. A sound plan turns a technical decision into an actionable sequence with owners, milestones, and completion evidence.
 
-Ví dụ, DSL từng hỗ trợ directive legacyHealthCheck nhưng nay có cấu trúc healthProbe rõ ràng hơn. Kế hoạch ngừng dùng cần xác định version bắt đầu cảnh báo, compiler nào còn chấp nhận directive cũ, project nào đang sử dụng, quick fix có chuyển đổi an toàn không, khi nào strict mode được bật và version nào sẽ loại bỏ hẳn. Nếu directive cũ được dùng trong hàng trăm repository hoặc template, chỉ phát warning rồi xóa ở release kế tiếp có thể tạo gián đoạn lớn.
+For example, suppose a DSL previously supported a `legacyHealthCheck` directive and now offers a clearer `healthProbe` construct. A deprecation plan must specify the version where warnings begin, which compilers still accept the old directive, which projects use it, whether quick fixes convert it safely, when strict mode activates, and which version removes it entirely. If the legacy directive appears in hundreds of repositories or templates, simply emitting a warning and deleting it in the very next release would cause widespread disruption.
 
 ~~~mermaid
 flowchart TD
@@ -19,508 +19,508 @@ flowchart TD
     H --> I[Verify and close lifecycle]
 ~~~
 
-## 1. Kế hoạch ngừng dùng là gì?
+## 1. What is a deprecation plan?
 
-Deprecation plan là tài liệu và quy trình quản trị vòng đời của một thành phần đã hoặc sẽ bị ngừng hỗ trợ. Nó kết nối quyết định thiết kế với công việc thực tế của consumer.
+A deprecation plan is the governance document and workflow managing the retirement of an unsupported or soon-to-be-retired component. It bridges design decisions with the practical migration work faced by consumers.
 
-### 1.1. Mục tiêu
+### 1.1. Goals
 
-Mục tiêu là loại bỏ thành phần cũ theo cách có thể dự đoán, giảm rủi ro breaking change, cung cấp lối chuyển đổi rõ ràng và tránh duy trì compatibility code vô thời hạn.
+The goal is retiring legacy components predictably, minimizing breaking-change risks, providing clear upgrade paths, and avoiding maintaining compatibility code indefinitely.
 
-### 1.2. Phạm vi
+### 1.2. Scope
 
-Kế hoạch có thể áp dụng cho một keyword, field, type, function, plugin API, generated class, CLI option, event contract, endpoint hoặc toàn bộ integration provider.
+Plans can apply to a keyword, field, type, function, plugin API, generated class, CLI option, event contract, endpoint, or entire integration provider.
 
-### 1.3. Artifact quản trị
+### 1.3. Governance artifact
 
-Một plan thường gồm rationale, scope, owner, consumer inventory, replacement, compatibility behavior, timeline, migration steps, communication plan, readiness criteria, rollback/mitigation và removal checklist.
+A plan typically contains rationale, scope, owner, consumer inventory, replacement, compatibility behavior, timeline, migration steps, communication plan, readiness criteria, rollback/mitigation, and a removal checklist.
 
-### 1.4. Kế hoạch khác với marker
+### 1.4. Plan vs. marker
 
-Marker là metadata gắn vào phần tử và được hiển thị trong compiler hoặc IDE. Plan mô tả toàn bộ hoạt động cần thiết để đưa phần tử qua các trạng thái deprecated, sunset và removed.
+A marker is metadata attached to an element and surfaced by the compiler or IDE. A plan governs all activities required to move an element through deprecated, sunset, and removed states.
 
-### 1.5. Kế hoạch khác với release note
+### 1.5. Plan vs. release notes
 
-Release note thông báo một thay đổi trong một bản phát hành. Deprecation plan quản lý nhiều release và nhiều nhóm consumer xuyên suốt thời gian chuyển tiếp.
+Release notes announce a change within a single release. A deprecation plan spans multiple releases and consumer groups across the entire transition period.
 
-## 2. Khi nào cần lập kế hoạch ngừng dùng?
+## 2. When is a deprecation plan needed?
 
-Không phải mọi thay đổi nhỏ đều cần một quy trình lớn. Kế hoạch chính thức đặc biệt cần thiết khi thành phần có consumer, trạng thái bền vững hoặc tác động vận hành.
+Not every minor tweak warrants a heavyweight process. Formal plans are essential when a component has active consumers, persisted state, or operational impact.
 
-### 2.1. Cú pháp hoặc API không còn phù hợp
+### 2.1. Unsuitable syntax or APIs
 
-Một cú pháp cũ có thể khó hiểu, trùng lặp hoặc cản trở phát triển ngôn ngữ. Plan giúp chuyển consumer sang model mới.
+Legacy syntax may be confusing, redundant, or block language evolution. A plan transitions consumers smoothly to the new model.
 
-### 2.2. Thay đổi kiến trúc
+### 2.2. Architectural shifts
 
-Một provider, plugin interface hoặc transport cũ có thể được thay bằng kiến trúc mới. Cần quản lý cả source configuration, runtime và deployment.
+An older provider, plugin interface, or transport may be replaced by a new architecture. Configuration sources, runtime, and deployments all need coordination.
 
-### 2.3. Vấn đề bảo mật
+### 2.3. Security issues
 
-Một option hoặc API có thể cho phép hành vi không an toàn. Kế hoạch có thể cần thời gian chuyển tiếp ngắn, mitigation ngay và removal sớm hơn lịch thông thường.
+An option or API may permit unsafe behavior. The plan might require a shorter transition window, immediate mitigations, and accelerated removal.
 
-### 2.4. Dependency upstream hết hỗ trợ
+### 2.4. Upstream dependencies reaching EOL
 
-Thư viện, protocol hoặc service bên ngoài có thể bị ngừng hỗ trợ. DSL cần có kế hoạch thay dependency và kiểm tra compatibility.
+External libraries, protocols, or services may lose vendor support. The DSL needs a plan to replace dependencies and verify compatibility.
 
-### 2.5. Schema hoặc contract tiến hóa
+### 2.5. Evolving schemas or contracts
 
-Field, event type hoặc endpoint có thể được thay bằng contract mới. Consumer có thể nâng cấp độc lập nên cần inventory và migration coordination.
+Fields, event types, or endpoints may transition to newer contracts. Because consumers upgrade independently, inventories and migration coordination are vital.
 
-### 2.6. Chi phí bảo trì quá cao
+### 2.6. Excessive maintenance overhead
 
-Một legacy path ít người dùng nhưng làm tăng code, test matrix và support burden có thể được lên kế hoạch loại bỏ.
+A rarely used legacy path that inflates code complexity, test matrices, and support burden can be scheduled for removal.
 
-### 2.7. Thay đổi sản phẩm hoặc policy
+### 2.7. Product or policy shifts
 
-Một capability có thể không còn phù hợp với định hướng sản phẩm hoặc policy tổ chức. Plan cần giải thích tác động đến người dùng hiện tại.
+A capability may no longer align with product strategy or organizational policies. The plan must clarify impacts on current users.
 
-## 3. Nguyên tắc lập kế hoạch
+## 3. Planning principles
 
-Một kế hoạch hiệu quả cân bằng tính minh bạch, an toàn, khả năng di trú và chi phí duy trì.
+An effective plan balances transparency, safety, migratability, and maintenance cost.
 
 ### 3.1. Consumer-first
 
-Bắt đầu từ hệ thống và người dùng bị ảnh hưởng. Không quyết định removal chỉ dựa trên việc code nội bộ đã được thay thế.
+Start from affected systems and users. Never schedule removal solely because internal code has already been replaced.
 
-### 3.2. Replacement trước removal
+### 3.2. Replacement before removal
 
-Khi có thể, làm cho replacement sẵn sàng và được kiểm chứng trước khi bắt đầu thời gian chuyển tiếp.
+Whenever possible, make the replacement available and battle-tested before starting the deprecation countdown.
 
-### 3.3. Mốc rõ ràng
+### 3.3. Explicit milestones
 
-Nêu version deprecated, mốc migration, version hoặc ngày removal và support window. Nếu mốc chưa xác định, ghi rõ điều kiện để xác định.
+Specify the deprecated version, migration checkpoints, target removal version or date, and support windows. If dates remain undetermined, state the exact criteria that will set them.
 
-### 3.4. Tính tương thích được công bố
+### 3.4. Published compatibility guarantees
 
-Mô tả chính xác phiên bản compiler/runtime nào vẫn đọc hoặc chạy được cấu hình cũ và khi nào hành vi thay đổi.
+State precisely which compiler/runtime versions still parse or execute legacy configurations and when behavior shifts.
 
-### 3.5. Di trú có thể kiểm chứng
+### 3.5. Verifiable migration
 
-Không chỉ yêu cầu người dùng “chuyển sang API mới”. Cần có migration guide, tool, test và tiêu chí chứng minh behavior tương đương.
+Do not merely tell users to "switch to the new API." Provide migration guides, tools, tests, and criteria demonstrating behavioral equivalence.
 
-### 3.6. Có owner và quyết định
+### 3.6. Ownership and decisions
 
-Mỗi action cần owner. Mỗi ngoại lệ cần người phê duyệt. Không để một kế hoạch tồn tại nhưng không ai chịu trách nhiệm cập nhật.
+Every action needs an owner. Every exception needs an approver. Never leave a plan drifting with no one updating it.
 
-### 3.7. An toàn khi không chắc chắn
+### 3.7. Err on the side of safety under uncertainty
 
-Nếu chưa biết consumer hoặc tác động, mở rộng assessment và giữ compatibility trong phạm vi được hỗ trợ. Không coi thiếu dữ liệu là không có rủi ro.
+If consumers or impacts remain unknown, broaden the assessment and maintain compatibility within supported windows. Never equate missing telemetry with zero risk.
 
-### 3.8. Không kéo dài vô hạn
+### 3.8. Time-bounded compatibility
 
-Compatibility layer cần thời hạn hoặc điều kiện removal. Nếu phải kéo dài, ghi lý do, owner và quyết định mới.
+Compatibility layers need deadlines or exit criteria. Extensions require documented rationale, owners, and formal decisions.
 
-## 4. Xác định đối tượng và phạm vi ngừng dùng
+## 4. Identifying deprecation targets and scope
 
-Trước tiên cần xác định chính xác phần tử nào bị loại bỏ và những hành vi liên quan.
+First pinpoint the exact elements being retired and their associated behaviors.
 
 ### 4.1. Element identity
 
-Dùng ID ổn định, namespace, element kind và version range. Tránh chỉ ghi tên hiển thị nếu tên có thể trùng.
+Use stable IDs, namespaces, element kinds, and version ranges. Avoid relying solely on display names when collisions are possible.
 
-### 4.2. Public và internal surface
+### 4.2. Public vs. internal surface
 
-Phân biệt API public, internal API, experimental feature và extension point. Public surface thường có cam kết hỗ trợ rộng hơn.
+Distinguish public APIs, internal APIs, experimental features, and extension points. Public surfaces carry broader support commitments.
 
 ### 4.3. Source-level scope
 
-Liệt kê keyword, directive, field, type, function, annotation và syntax form liên quan.
+List every affected keyword, directive, field, type, function, annotation, and syntactic form.
 
 ### 4.4. Runtime scope
 
-Xác định runtime behavior, generated code, service adapter, plugin, provider và external dependency nào bị ảnh hưởng.
+Determine which runtime behaviors, generated code, service adapters, plugins, providers, and external dependencies are impacted.
 
 ### 4.5. Tooling scope
 
-Kiểm tra parser, formatter, IDE completion, CLI, migration tool, schema registry, documentation generator và CI rules.
+Inspect the parser, formatter, IDE completion, CLI, migration tools, schema registry, doc generators, and CI rules.
 
 ### 4.6. Version scope
 
-Ghi các phiên bản DSL, compiler, runtime và plugin đang nhận diện thành phần. Cùng một element có thể có lifecycle khác nhau theo version.
+Record which DSL, compiler, runtime, and plugin versions recognize the element. The same element may sit at different lifecycle stages across versions.
 
 ### 4.7. Explicit exclusions
 
-Nêu những trường hợp không nằm trong plan, ví dụ nhánh LTS, API nội bộ không public hoặc integration vẫn được hỗ trợ theo hợp đồng riêng.
+Note cases excluded from the plan, such as LTS branches, private internal APIs, or integrations supported under separate contracts.
 
-## 5. Rationale và mục tiêu thay đổi
+## 5. Rationale and change objectives
 
-Người dùng cần hiểu lý do thay đổi để đánh giá mức ưu tiên và rủi ro migration.
+Users need to understand why the change is happening in order to prioritize and assess migration risks.
 
 ### 5.1. Problem statement
 
-Mô tả vấn đề cụ thể của thành phần cũ: semantics mơ hồ, khó mở rộng, thiếu bảo mật, phụ thuộc công nghệ hết hỗ trợ hoặc gây lỗi thường xuyên.
+Detail concrete flaws of the legacy element: ambiguous semantics, poor extensibility, security gaps, unsupported underlying tech, or frequent user errors.
 
 ### 5.2. Desired outcome
 
-Nêu trạng thái mong muốn sau removal: một API thống nhất, type-safe hơn, ít dependency hơn hoặc policy an toàn hơn.
+State the post-removal target state: a unified API, stronger type safety, fewer dependencies, or safer defaults.
 
 ### 5.3. Alternatives considered
 
-Ghi các phương án đã cân nhắc như giữ nguyên, sửa semantics, thêm alias hoặc thay hoàn toàn. Nêu trade-off quan trọng.
+Document alternatives weighed—such as keeping as-is, tweaking semantics, aliasing, or full replacement—along with key trade-offs.
 
 ### 5.4. User impact
 
-Giải thích việc thay đổi ảnh hưởng đến source, build, runtime, deployment, data migration và vận hành ra sao.
+Explain how the change affects source code, builds, runtimes, deployments, data migrations, and operations.
 
-### 5.5. Success measure
+### 5.5. Success measures
 
-Có thể dùng số project đã di trú, số consumer còn dùng, tỷ lệ build warning, số exception hoặc mức giảm support burden.
+Track migrated project counts, remaining legacy consumers, build warning rates, exception counts, or drops in support volume.
 
 ### 5.6. Non-goals
 
-Nêu phần không được giải quyết trong đợt này để tránh plan bị mở rộng không kiểm soát.
+Explicitly exclude unrelated issues so the deprecation plan does not suffer scope creep.
 
-## 6. Consumer inventory và dependency discovery
+## 6. Consumer inventory and dependency discovery
 
-Đây thường là bước quan trọng nhất. Không thể lập timeline thực tế nếu không biết ai đang dùng thành phần.
+This is often the single most critical step. Realistic timelines are impossible without knowing who uses the element.
 
 ### 6.1. Repository search
 
-Tìm identifier, syntax pattern, package coordinate, CLI flag hoặc schema field trong repository được quản lý.
+Scan managed repositories for identifiers, syntax patterns, package coordinates, CLI flags, or schema fields.
 
 ### 6.2. Static analysis
 
-Dùng parser hoặc semantic index để tìm usage chính xác, tránh nhầm comment, string literal và tên tương tự.
+Use parsers or semantic indexes to locate true usage accurately, avoiding false positives in comments, string literals, and similar names.
 
 ### 6.3. Build telemetry
 
-Compiler có thể tổng hợp deprecation diagnostic theo project hoặc CI job. Thu thập cần tuân thủ privacy và policy nội bộ.
+The compiler can aggregate deprecation diagnostics by project or CI job. Collection must comply with privacy and internal policies.
 
 ### 6.4. Runtime telemetry
 
-Với API hoặc provider, telemetry có thể xác định consumer thực sự gọi tính năng. Cần xác định phạm vi dữ liệu và retention.
+For APIs or providers, telemetry reveals active runtime callers. Define data scope and retention rules.
 
-### 6.5. Consumer registry
+### 6.5. Consumer registries
 
-Event/API catalog hoặc plugin registry có thể liệt kê consumer đã đăng ký. Registry cần được duy trì và kiểm tra tính đầy đủ.
+Event/API catalogs or plugin registries can list registered consumers. Keep registries maintained and audit completeness.
 
 ### 6.6. Generated and vendored usage
 
-Usage có thể nằm trong code được sinh, repository mirror, template, sample hoặc vendored package. Cần xác định ai sở hữu và cách cập nhật.
+Usage may hide inside generated code, repository mirrors, templates, samples, or vendored packages. Identify owners and update paths.
 
 ### 6.7. External consumers
 
-Public DSL hoặc integration có thể được dùng ngoài tổ chức. Không thể dựa hoàn toàn vào repository nội bộ để kết luận đã hết usage.
+Public DSLs or integrations may have external users outside organizational visibility. Never rely solely on internal repository scans to assume zero usage.
 
-### 6.8. Confidence level
+### 6.8. Confidence levels
 
-Ghi rõ inventory đầy đủ đến mức nào, dữ liệu được lấy từ đâu và khoảng mù còn lại. Một danh sách “không tìm thấy” không đồng nghĩa không có consumer.
+Document inventory completeness, data sources, and blind spots. "None found" does not guarantee zero consumers.
 
-## 7. Phân tích tác động
+## 7. Impact analysis
 
-Impact analysis đánh giá thay đổi lan đến thành phần, nhóm và quy trình nào.
+Impact analysis maps how removal ripples across components, teams, and processes.
 
 ### 7.1. Source compatibility
 
-Xác định source cũ có parse/compile được trên version mới không, warning xuất hiện ở đâu và replacement có thể chuyển tự động không.
+Determine whether legacy source parses/compiles on newer versions, where warnings surface, and whether replacements convert automatically.
 
 ### 7.2. Binary compatibility
 
-Nếu generated code hoặc runtime API được compile thành artifact, removal có thể làm consumer binary không liên kết được. Cần đánh giá ABI và runtime linkage.
+If generated code or runtime APIs compile into artifacts, removal may break linkage for pre-compiled consumers. Evaluate ABI and runtime linkage.
 
 ### 7.3. Configuration compatibility
 
-File cấu hình cũ có được đọc không? Nếu được, nó có được normalize sang model mới và có giữ nguyên behavior không?
+Can older config files still be parsed? If so, are they normalized to the new model while preserving behavior?
 
 ### 7.4. Data compatibility
 
-Schema hoặc database migration có thể cần chuyển dữ liệu đã lưu. Đánh giá field cũ, default, nullability, backfill và rollback.
+Schema or database migrations may require converting persisted data. Assess legacy fields, defaults, nullability, backfills, and rollbacks.
 
 ### 7.5. Runtime behavior
 
-Replacement có thể thay đổi timeout, ordering, retry, error handling hoặc default. Cần so sánh behavior chứ không chỉ source syntax.
+Replacements may alter timeouts, ordering, retries, error handling, or defaults. Compare actual behavior, not just source syntax.
 
 ### 7.6. Operational impact
 
-Đánh giá downtime, rollout order, credential, monitoring, alert, runbook và khả năng rollback.
+Evaluate downtime, rollout ordering, credentials, monitoring, alerts, runbooks, and rollback capability.
 
 ### 7.7. Ecosystem impact
 
-Plugin author, IDE extension, generator, tutorial, template và đối tác có thể cần thay đổi. Liệt kê các nhóm này trong plan.
+Plugin authors, IDE extensions, generators, tutorials, templates, and partners may require updates. List these stakeholders explicitly in the plan.
 
 ### 7.8. Risk classification
 
-Có thể phân loại low, medium, high hoặc critical dựa trên số consumer, mức độ ảnh hưởng, khả năng rollback và hậu quả khi migration sai.
+Classify risk as low, medium, high, or critical based on consumer count, blast radius, rollback feasibility, and consequences of flawed migration.
 
-## 8. Đánh giá replacement
+## 8. Evaluating the replacement
 
-Không nên bắt đầu đếm ngược removal nếu replacement chưa đáp ứng các use case cần thiết.
+Do not start the removal countdown before the replacement meets required use cases.
 
 ### 8.1. Feature parity
 
-So sánh khả năng của API cũ và mới. Nêu rõ chức năng nào tương đương, chức năng nào thay đổi và chức năng nào chưa có.
+Compare old and new API capabilities. Highlight exact equivalents, intentional shifts, and remaining gaps.
 
 ### 8.2. Semantic differences
 
-Xác định khác biệt về default, error behavior, ordering, type conversion, security và performance.
+Identify divergences in defaults, error handling, ordering, type conversions, security, and performance.
 
 ### 8.3. Performance
 
-Đo replacement trên workload đại diện. API mới có thể sạch hơn nhưng chậm hơn hoặc cần thêm resource.
+Benchmark the replacement on representative workloads. A cleaner API might run slower or consume extra resources.
 
 ### 8.4. Compatibility range
 
-Xác định replacement cần compiler/runtime version nào và có hỗ trợ nhánh LTS không.
+Identify which compiler/runtime versions the replacement needs and whether LTS branches support it.
 
 ### 8.5. Documentation and examples
 
-Replacement cần API reference, tutorial, sample và migration guide trước khi yêu cầu consumer sử dụng.
+The replacement needs API references, tutorials, samples, and migration guides before asking consumers to switch.
 
 ### 8.6. Operational readiness
 
-Với service/provider, xác minh capacity, monitoring, incident response và support ownership.
+For services/providers, verify capacity, monitoring, incident response, and support ownership.
 
-### 8.7. Adoption blocker
+### 8.7. Adoption blockers
 
-Ghi những trường hợp replacement chưa hỗ trợ. Nếu blocker quan trọng, giải quyết trước hoặc xác định exception chính thức.
+Record unsupported cases. Resolve critical blockers upfront or grant formal exceptions.
 
-## 9. Timeline và milestone
+## 9. Timeline and milestones
 
-Timeline biến kế hoạch thành các mốc có thể theo dõi.
+Timelines convert plans into trackable checkpoints.
 
-| Milestone | Nội dung | Bằng chứng hoàn tất |
+| Milestone | Scope | Completion Evidence |
 |---|---|---|
-| Proposal | Đề xuất ngừng dùng | Rationale và scope được review |
-| Assessment | Inventory và impact analysis | Consumer list, risk assessment |
-| Replacement ready | API mới và tài liệu sẵn sàng | Tests, docs, support sign-off |
-| Deprecation release | Phát marker và warning | Release note, compiler diagnostic |
-| Migration window | Consumer chuyển đổi | Progress report và migration evidence |
-| Removal candidate | Kiểm tra readiness | Removal criteria được đáp ứng |
-| Removal release | Xóa thành phần cũ | Release và compatibility tests |
-| Closure | Dọn adapter và cập nhật tài liệu | Owner sign-off, catalog cập nhật |
+| Proposal | Deprecation proposal | Rationale and scope reviewed |
+| Assessment | Inventory and impact analysis | Consumer list, risk assessment |
+| Replacement ready | New API and docs ready | Tests, docs, support sign-off |
+| Deprecation release | Markers and warnings active | Release notes, compiler diagnostics |
+| Migration window | Consumers transition | Progress reports and migration evidence |
+| Removal candidate | Readiness check | Removal criteria satisfied |
+| Removal release | Legacy element deleted | Release and compatibility tests |
+| Closure | Adapters cleaned, docs updated | Owner sign-off, catalog updated |
 
 ### 9.1. Deprecation release
 
-Phiên bản bắt đầu phát warning và công bố replacement. Mốc này cần thống nhất với release notes và metadata.
+The version introducing warnings and announcing the replacement. Must align across release notes and metadata.
 
 ### 9.2. Migration window
 
-Khoảng thời gian consumer có thể cập nhật. Độ dài phụ thuộc release cadence, số consumer, LTS và khả năng tự động hóa.
+The duration consumers have to update. Length depends on release cadence, consumer count, LTS policies, and automation tooling.
 
 ### 9.3. Feature freeze
 
-Có thể ngừng phát triển tính năng mới trên API cũ ngay khi deprecated, chỉ cho phép sửa lỗi hoặc security fix.
+Halt new feature work on the legacy API immediately upon deprecation, allowing only bug fixes or security patches.
 
 ### 9.4. Removal candidate
 
-Bản release candidate có thể bật removal trong môi trường thử nghiệm để consumer phát hiện usage còn sót.
+A release candidate or preview can enforce removal in test environments so consumers detect lingering usage early.
 
 ### 9.5. Removal release
 
-Version chính thức không còn chấp nhận thành phần cũ. Release notes cần nêu diagnostic và replacement.
+The official release that stops accepting the legacy element. Release notes must highlight diagnostics and replacements.
 
 ### 9.6. Post-removal monitoring
 
-Theo dõi lỗi upgrade, support ticket, build failure và consumer chưa di trú sau removal.
+Monitor upgrade failures, support tickets, build breaks, and unmigrated consumers after removal.
 
-### 9.7. Lịch có điều kiện
+### 9.7. Conditional schedules
 
-Nếu milestone phụ thuộc vào readiness, ghi điều kiện chuyển bước thay vì chỉ ghi ngày cố định.
+When milestones depend on readiness, state advancement criteria explicitly rather than relying solely on fixed calendar dates.
 
-## 10. Versioning và compatibility policy
+## 10. Versioning and compatibility policy
 
-Kế hoạch phải phù hợp với quy tắc versioning mà DSL đã công bố.
+Plans must conform to the DSL's published versioning rules.
 
 ### 10.1. Language version
 
-Source có thể khai báo DSL version. Compiler dùng version này để quyết định element là stable, deprecated hay removed.
+Source files can declare their DSL version. The compiler uses this to judge whether elements are stable, deprecated, or removed.
 
 ### 10.2. Compiler version
 
-Compiler mới có thể đọc nhiều language version. Cần phân biệt compiler release và language semantics.
+Newer compilers may read multiple language versions. Distinguish compiler releases from language semantics.
 
 ### 10.3. Semantic versioning
 
-Nếu dùng SemVer, deprecation có thể được đưa vào minor release và removal là breaking change trong major release. Policy cụ thể phải được công bố.
+Under SemVer, deprecations typically arrive in minor releases while removals—as breaking changes—land in major releases. Publish the exact policy.
 
-### 10.4. LTS branch
+### 10.4. LTS branches
 
-Nhánh LTS có thể giữ compatibility lâu hơn. Plan cần nêu rõ removal có áp dụng cho LTS hay chỉ nhánh hiện hành.
+LTS branches may retain legacy compatibility longer. Clarify whether removal hits LTS or only the current mainline.
 
-### 10.5. Compatibility mode
+### 10.5. Compatibility modes
 
-Compatibility mode có thể cho phép source cũ tiếp tục hoạt động trong một phạm vi version. Nó cần ngày hoặc version kết thúc.
+Compatibility flags may allow legacy source to run across a version range. Every mode requires an explicit expiration date or version.
 
 ### 10.6. Minimum supported toolchain
 
-Consumer có thể cần nâng compiler hoặc runtime trước khi dùng replacement. Nêu minimum version để tránh lỗi khi migration.
+Consumers may need to upgrade the compiler or runtime before adopting the replacement. Document minimum versions to prevent migration failures.
 
 ### 10.7. Version matrix
 
-Lập bảng tổ hợp source version, compiler version, runtime version và plugin version được hỗ trợ. Test những tổ hợp nằm trong cam kết.
+Publish supported combinations of source, compiler, runtime, and plugin versions. Test all committed combinations.
 
-## 11. Chiến lược migration
+## 11. Migration strategies
 
-Migration strategy xác định cách chuyển consumer từ cũ sang mới.
+Migration strategies define how consumers move from old to new.
 
 ### 11.1. Big-bang migration
 
-Mọi consumer chuyển trong một lần. Cách này đơn giản về trạng thái cuối nhưng rủi ro cao khi có nhiều repository hoặc hệ thống đang chạy.
+All consumers transition at once. Simple end state, yet risky across numerous repositories or live systems.
 
 ### 11.2. Phased migration
 
-Chuyển theo nhóm, domain, environment hoặc consumer tier. Cách này cho phép học từ nhóm đầu tiên và điều chỉnh hướng dẫn.
+Migrate by cohort, domain, environment, or consumer tier. Allows learning from early waves and refining guides.
 
 ### 11.3. Strangler approach
 
-Duy trì compatibility adapter trong khi consumer mới dùng API mới. Dần chuyển traffic hoặc usage cho đến khi phần cũ không còn được gọi.
+Maintain compatibility adapters while new consumers adopt the new API. Gradually shift traffic until the legacy path receives zero calls.
 
 ### 11.4. Dual-read
 
-Đọc cả format cũ và mới trong giai đoạn chuyển tiếp. Cần quy định precedence khi cả hai cùng tồn tại.
+Read both old and new formats during transition. Define explicit precedence if both exist simultaneously.
 
 ### 11.5. Dual-write
 
-Ghi cả representation cũ và mới có thể hỗ trợ consumer cũ nhưng tạo nguy cơ dữ liệu lệch. Cần xác định nguồn sự thật và cách reconciliation.
+Writing both old and new representations supports legacy consumers at the cost of divergence risk. Establish a source of truth and reconciliation strategy.
 
 ### 11.6. Adapter migration
 
-Adapter chuyển input cũ sang contract mới. Adapter nên có metrics để biết còn consumer nào sử dụng.
+Adapters translate legacy inputs into the new contract. Instrument adapters with metrics to spot lingering callers.
 
 ### 11.7. Consumer-by-consumer
 
-Di trú từng consumer giúp giới hạn blast radius. Cần tracking trạng thái và owner cho mỗi consumer.
+Migrating individual consumers caps blast radius. Track status and owners for every consumer.
 
 ### 11.8. Data migration
 
-Nếu thay schema lưu trữ, cần backfill, validation, cutover và kế hoạch rollback riêng với source migration.
+Storage schema updates require backfills, validation, cutovers, and rollback plans distinct from source migrations.
 
-## 12. Migration tooling và automation
+## 12. Migration tooling and automation
 
-Tooling giúp giảm công sức và làm migration nhất quán.
+Tooling reduces manual effort and enforces consistent transformations.
 
-### 12.1. Usage scanner
+### 12.1. Usage scanners
 
-Scanner tìm deprecated element trong source, config, script và generated file. Nó nên phân biệt exact semantic usage với text match.
+Scanners locate deprecated elements across source, configs, scripts, and generated files. Prefer exact semantic matches over naive text searches.
 
-### 12.2. Codemod
+### 12.2. Codemods
 
-Codemod chuyển AST pattern cũ sang mới. Rule cần có version range, precondition và report.
+Codemods rewrite legacy AST patterns into modern forms. Rules require version bounds, preconditions, and reporting.
 
-### 12.3. IDE quick fix
+### 12.3. IDE quick fixes
 
-Quick fix hữu ích cho một thay đổi cục bộ và có mapping rõ. Không nên tự áp dụng transformation phức tạp mà không cho người dùng xem diff.
+Quick fixes work well for localized edits with clear 1-to-1 mappings. Avoid applying complex multi-file rewrites without showing a diff first.
 
 ### 12.4. Bulk migration
 
-Tool có thể chạy trên nhiều repository. Cần dry-run, giới hạn scope, retry, audit và báo cáo partial success.
+Tools running across multiple repositories need dry-runs, scope limits, retries, auditing, and partial-success reporting.
 
-### 12.5. Compatibility analyzer
+### 12.5. Compatibility analyzers
 
-Analyzer kiểm tra source mới có còn sử dụng API cũ hoặc gọi adapter legacy không.
+Analyzers check whether updated source still touches legacy APIs or compatibility adapters.
 
 ### 12.6. Migration validation
 
-Sau rewrite, parse, type-check, test và build. Với deployment, tạo plan preview và kiểm tra drift trước khi apply.
+Post-rewrite, parse, type-check, test, and build. For deployments, generate preview plans and detect drift prior to applying.
 
-### 12.7. Machine-readable report
+### 12.7. Machine-readable reports
 
-Xuất kết quả dưới dạng JSON hoặc SARIF với element ID, file, location, owner, migration status và diagnostic code.
+Export results in JSON or SARIF containing element ID, file, location, owner, migration status, and diagnostic code.
 
 ### 12.8. Tool versioning
 
-Migration tool cần được version hóa và ghi nhận. Chạy cùng một migration rule trên cùng source revision nên cho kết quả xác định.
+Migration tools must be versioned and recorded. Running the same rule on the same source revision should yield deterministic output.
 
-## 13. Governance, ownership và approval
+## 13. Governance, ownership, and approvals
 
-Deprecation ảnh hưởng contract nên cần quy trình ra quyết định và trách nhiệm rõ.
+Deprecation modifies contracts and therefore requires clear decision workflows and accountability.
 
 ### 13.1. Proposal owner
 
-Người đề xuất chịu trách nhiệm mô tả lý do, scope, replacement và tác động dự kiến.
+The proposer is responsible for articulating rationale, scope, replacements, and projected impact.
 
 ### 13.2. API owner
 
-Owner của DSL/API xác nhận semantics, compatibility policy và thời điểm removal.
+The DSL/API owner validates semantics, compatibility policies, and removal timing.
 
 ### 13.3. Consumer owner
 
-Các nhóm sử dụng chịu trách nhiệm đánh giá migration và cập nhật hệ thống của họ.
+Consuming teams own assessing their migrations and updating their systems.
 
 ### 13.4. Security review
 
-Nếu thay đổi liên quan security, nhóm security đánh giá mitigation, deadline và rủi ro khi tiếp tục hỗ trợ.
+For security-driven changes, security teams evaluate mitigations, deadlines, and the risk of prolonged legacy support.
 
 ### 13.5. Release manager
 
-Release owner xác nhận timeline, release notes, support window và version matrix.
+The release owner verifies timelines, release notes, support windows, and version matrices.
 
-### 13.6. Approval gate
+### 13.6. Approval gates
 
-Removal có thể cần sign-off của owner, consumer đại diện và vận hành nếu tác động rộng hoặc không thể rollback dễ dàng.
+Removals may require sign-off from owners, consumer representatives, and operations when impact is broad or rollback is hard.
 
 ### 13.7. Exception authority
 
-Xác định ai có quyền cấp exception và điều kiện cấp. Không để từng team tự bỏ qua policy mà không có record.
+Clarify who can grant exceptions and under what criteria. Never allow teams to bypass policies silently without a record.
 
-### 13.8. Decision record
+### 13.8. Decision records
 
-Lưu quyết định, alternatives, rationale, approver và ngày review. Điều này giúp hiểu lý do khi người phụ trách thay đổi.
+Preserve decisions, alternatives, rationale, approvers, and review dates so future maintainers understand the history.
 
 ## 14. Communication plan
 
-Thông báo cần đến đúng người, đúng thời điểm và qua kênh họ sử dụng.
+Notices must reach the right audiences at the right times through channels they actively monitor.
 
 ### 14.1. Audience segmentation
 
-Phân nhóm người dùng DSL, plugin authors, API consumers, platform operators và đối tác. Mỗi nhóm có thể cần hướng dẫn khác nhau.
+Segment DSL users, plugin authors, API consumers, platform operators, and partners. Tailor guidance per audience.
 
 ### 14.2. Early notice
 
-Với thay đổi lớn, thông báo trong roadmap hoặc preview release trước khi bắt đầu deprecation window.
+For major changes, announce in roadmaps or preview releases ahead of the formal deprecation window.
 
 ### 14.3. Release notes
 
-Ghi element, version deprecated, reason, replacement và removal target.
+Record element, deprecated version, rationale, replacement, and target removal.
 
-### 14.4. Migration guide
+### 14.4. Migration guides
 
-Cung cấp before/after examples, behavior differences, manual steps và verification instructions.
+Supply before/after examples, behavioral differences, manual steps, and verification instructions.
 
 ### 14.5. Direct notification
 
-Với consumer được biết danh tính, gửi thông báo theo kênh quản trị đã thống nhất. Không chỉ dựa vào release notes chung.
+For known consumers, notify directly through agreed governance channels rather than relying solely on general release notes.
 
 ### 14.6. IDE and CLI notices
 
-Cảnh báo trong IDE/CLI giúp developer nhận biết khi đang sửa source. Nội dung phải có link đến guide hoặc replacement.
+In-editor and CLI warnings alert developers right as they touch source files. Include links to guides or replacements.
 
 ### 14.7. Reminder cadence
 
-Nhắc lại trước mốc removal theo lịch hợp lý. Tránh gửi thông báo quá dày gây mệt mỏi hoặc khiến người dùng bỏ qua.
+Send reminders ahead of removal milestones on a sensible schedule. Avoid alert fatigue from overly frequent notices.
 
-### 14.8. Feedback channel
+### 14.8. Feedback channels
 
-Cung cấp kênh báo blocker, yêu cầu exception và phản hồi về migration tool. Có owner và SLA phản hồi.
+Provide channels to report blockers, request exceptions, and give feedback on migration tools, backed by clear owners and response SLAs.
 
-## 15. Risk assessment và blast radius
+## 15. Risk assessment and blast radius
 
-Risk assessment giúp xác định mức độ thận trọng và thứ tự triển khai.
+Risk assessment guides caution levels and rollout sequencing.
 
 ### 15.1. Consumer count
 
-Số repository, service, tenant và external consumer càng lớn thì blast radius càng rộng.
+More repositories, services, tenants, and external consumers mean a wider blast radius.
 
 ### 15.2. Criticality
 
-Một config dùng trong production authentication hoặc payment có rủi ro cao hơn option chỉ dùng trong local development.
+A config used in production authentication or payments carries far higher risk than a local dev option.
 
 ### 15.3. Migration complexity
 
-Một identifier rename có thể đơn giản; thay semantics của workflow hoặc database schema có thể cần nhiều bước.
+Renaming an identifier is simple; changing workflow semantics or database schemas demands multi-step care.
 
 ### 15.4. Reversibility
 
-Nếu có thể rollback nhanh bằng config hoặc compatibility adapter, risk thấp hơn thay đổi data destructive hoặc protocol irreversible.
+Fast rollbacks via config or compatibility adapters carry lower risk than destructive data changes or irreversible protocol shifts.
 
 ### 15.5. Failure probability
 
-Dựa vào test coverage, migration tooling, số biến thể input và kinh nghiệm từ pilot.
+Gauge probability from test coverage, migration tooling quality, input variations, and pilot lessons.
 
 ### 15.6. Impact severity
 
-Đánh giá downtime, data loss, security exposure, failed deployment và support burden.
+Assess potential downtime, data loss, security exposure, failed deployments, and support load.
 
 ### 15.7. Risk matrix
 
@@ -530,359 +530,359 @@ Dựa vào test coverage, migration tooling, số biến thể input và kinh ng
 | Medium probability | Low–Medium | Medium | High |
 | High probability | Medium | High | Critical |
 
-Bảng chỉ là công cụ phân loại; tiêu chí cụ thể cần phù hợp tổ chức và domain.
+This table is a classification aid; concrete criteria must reflect organizational and domain context.
 
 ### 15.8. Mitigation
 
-Mitigation có thể gồm phased rollout, compatibility adapter, canary, backup, feature flag, extra monitoring và support window kéo dài.
+Mitigations include phased rollouts, compatibility adapters, canaries, backups, feature flags, heightened monitoring, and extended support windows.
 
-## 16. Readiness criteria trước removal
+## 16. Readiness criteria before removal
 
-Không nên loại bỏ chỉ vì đã đến ngày dự kiến. Cần các điều kiện có thể kiểm chứng.
+Do not remove an element simply because the target calendar date arrived. Verify measurable readiness gates.
 
 ### 16.1. Replacement stable
 
-Replacement đã được phát hành, tài liệu đầy đủ và được hỗ trợ trong toolchain cần thiết.
+The replacement is released, fully documented, and supported across necessary tooling.
 
 ### 16.2. Internal usage cleared
 
-Repository và service nội bộ quan trọng đã chuyển hoặc có exception được phê duyệt.
+Critical internal repositories and services have migrated or hold approved exceptions.
 
 ### 16.3. External consumer assessment
 
-Consumer đã đăng ký được thông báo và có trạng thái migration. Các hợp đồng công khai cần tuân thủ notice period.
+Registered consumers have been notified and tracked. Public contracts respect committed notice periods.
 
-### 16.4. Migration tool validated
+### 16.4. Migration tools validated
 
-Codemod hoặc migration guide đã được thử trên fixture và project đại diện.
+Codemods or migration guides have been verified against representative fixtures and projects.
 
 ### 16.5. Compatibility tests pass
 
-Các version combination còn được cam kết hỗ trợ đã được kiểm tra.
+All committed version combinations have been verified.
 
 ### 16.6. Operational readiness
 
-Monitoring, runbook, rollback/mitigation và support staffing đã sẵn sàng.
+Monitoring, runbooks, rollback/mitigation steps, and support staffing are prepared.
 
-### 16.7. No unresolved critical blocker
+### 16.7. No unresolved critical blockers
 
-Không còn blocker có mức độ critical hoặc high chưa có mitigation được chấp thuận.
+Zero unresolved critical or high blockers remain without approved mitigations.
 
 ### 16.8. Approval recorded
 
-Owner và release authority xác nhận criteria đã được đáp ứng. Quyết định cần được ghi lại.
+Owners and release authorities sign off that criteria are met, with decisions recorded.
 
-## 17. Rollout và staged removal
+## 17. Rollout and staged removal
 
-Removal có thể được triển khai theo nhiều giai đoạn để giới hạn rủi ro.
+Removal can proceed through progressive stages to limit risk.
 
 ### 17.1. Warning-only phase
 
-Compiler phát warning nhưng vẫn chấp nhận source. Đây là giai đoạn inventory và migration.
+The compiler emits warnings while still accepting legacy source. This drives inventory and migration.
 
 ### 17.2. Strict CI phase
 
-Repository có thể bật warning-as-error để ngăn usage mới trong khi compatibility runtime vẫn còn.
+Repositories can enable warnings-as-errors to block new legacy usage while the compatibility runtime remains active.
 
 ### 17.3. Opt-in removal phase
 
-Cho phép project bật chế độ tương lai để phát hiện sớm lỗi sẽ xuất hiện sau removal.
+Allow projects to opt into future-mode flags to surface post-removal errors early.
 
-### 17.4. Preview release
+### 17.4. Preview releases
 
-Release candidate hoặc preview compiler có thể từ chối thành phần cũ để consumer thử nghiệm trước.
+Release candidates or preview compilers can reject legacy elements so consumers test ahead of GA.
 
 ### 17.5. Canary rollout
 
-Với runtime service hoặc provider, có thể chuyển một phần consumer sang replacement trước và theo dõi metrics.
+For runtime services or providers, shift a subset of consumers to the replacement first and watch metrics.
 
 ### 17.6. General removal
 
-Khi criteria đạt, loại thành phần trong version đã công bố. Không âm thầm remove sớm trong patch release nếu policy không cho phép.
+Once criteria pass, remove the element in the announced release. Never silently remove early in a patch release unless policy permits.
 
 ### 17.7. Post-release monitoring
 
-Theo dõi build failures, support requests, runtime errors và usage telemetry. Có kế hoạch xử lý nhanh nếu phát hiện consumer quan trọng bị bỏ sót.
+Watch build failures, support tickets, runtime errors, and usage telemetry. Keep rapid mitigation plans ready if critical consumers were missed.
 
-## 18. Rollback và contingency plan
+## 18. Rollback and contingency plans
 
-Không phải mọi migration đều có thể đảo ngược, nhưng cần chuẩn bị cách giảm tác động khi có vấn đề.
+Not every migration is reversible, yet fallback plans must minimize incident impact.
 
-### 18.1. Rollback source
+### 18.1. Source rollback
 
-Consumer có thể revert commit migration nếu source thay đổi chưa được phát hành. Cần lưu diff và biết replacement có thay đổi dữ liệu hay không.
+Consumers can revert migration commits if changes have not shipped. Preserve diffs and verify whether the replacement altered persisted data.
 
-### 18.2. Compatibility patch
+### 18.2. Compatibility patches
 
-Có thể phát hành patch khôi phục alias hoặc adapter tạm thời nếu removal gây ảnh hưởng ngoài dự kiến, trong phạm vi policy cho phép.
+Issue an emergency patch restoring a temporary alias or adapter if removal triggers unexpected breakage, within policy boundaries.
 
 ### 18.3. Runtime rollback
 
-Nếu service/provider mới gây lỗi, chuyển traffic về implementation cũ khi nó còn hoạt động và dữ liệu tương thích.
+If a new service/provider fails, shift traffic back to the prior implementation while it remains operational and data-compatible.
 
 ### 18.4. Data rollback
 
-Data migration destructive có thể không rollback trực tiếp. Cần backup, forward-fix hoặc compensation plan.
+Destructive data migrations cannot be directly rolled back. Rely on backups, forward-fixes, or compensating scripts.
 
 ### 18.5. Stop criteria
 
-Định nghĩa ngưỡng để dừng rollout, ví dụ tỷ lệ lỗi vượt ngưỡng, latency tăng hoặc consumer critical chưa di trú.
+Predefine thresholds to halt rollout—such as error spikes, latency regressions, or unmigrated critical consumers.
 
 ### 18.6. Contingency owner
 
-Chỉ định người quyết định pause, rollback hoặc kéo dài compatibility. Không đợi sự cố xảy ra mới tìm người có thẩm quyền.
+Designate who holds authority to pause, roll back, or extend compatibility before an incident erupts.
 
-### 18.7. Communication during incident
+### 18.7. Communication during incidents
 
-Thông báo trạng thái, tác động và bước xử lý qua kênh đã thống nhất. Cập nhật timeline nếu removal phải hoãn.
+Broadcast status, impact, and actions through agreed channels. Update timelines if removal is postponed.
 
-## 19. Quản lý exception và LTS
+## 19. Managing exceptions and LTS
 
-Một số consumer không thể di trú đúng lịch chung.
+Some consumers cannot migrate on the general schedule.
 
-### 19.1. Exception request
+### 19.1. Exception requests
 
-Yêu cầu cần nêu consumer, lý do, tác động, thời hạn và kế hoạch di trú.
+Requests must document consumer, rationale, impact, duration, and migration plan.
 
-### 19.2. Exception approval
+### 19.2. Exception approvals
 
-Owner đánh giá liệu exception có an toàn và có làm tăng support burden hay không. Security-critical removal có thể không cho phép exception.
+Owners evaluate safety and support overhead. Security-critical removals may forbid exceptions altogether.
 
-### 19.3. Time-bound exception
+### 19.3. Time-bound exceptions
 
-Mỗi exception nên có expiry hoặc review date. Gia hạn cần rationale mới.
+Every exception needs an expiration or review date. Renewals require fresh justification.
 
 ### 19.4. LTS support
 
-LTS có thể giữ feature cũ trong một thời gian đã công bố. Cần tách rõ support branch và current branch.
+LTS branches may retain legacy features across a published window. Keep support branches and current branches clearly separated.
 
 ### 19.5. Backport policy
 
-Bug fix cho compatibility layer có thể được backport vào LTS. Không nhất thiết phải backport replacement mới nếu branch không hỗ trợ.
+Bug fixes for compatibility layers can backport to LTS. New replacements do not necessarily require backporting if the branch lacks support.
 
 ### 19.6. Exception inventory
 
-Lưu danh sách exception và owner để biết phần legacy nào vẫn cần hỗ trợ sau removal release.
+Maintain a registry of active exceptions and owners so support knows which legacy elements remain active post-removal.
 
-### 19.7. Exit plan
+### 19.7. Exit plans
 
-Exception cần có điều kiện kết thúc: consumer nâng cấp, dependency được thay hoặc hệ thống được retire.
+Exceptions need concrete exit conditions: consumer upgrades, dependency replacement, or system retirement.
 
-## 20. Metrics và theo dõi tiến độ
+## 20. Metrics and progress tracking
 
-Metrics giúp đánh giá plan đang tiến triển hay bị đình trệ.
+Metrics indicate whether the plan is advancing or stalled.
 
 ### 20.1. Deprecated usage count
 
-Đếm số usage theo element, repository, version và owner. Phân biệt declaration với reference nếu cả hai được ghi nhận.
+Count usages by element, repository, version, and owner. Separate declarations from references if both are tracked.
 
 ### 20.2. Active consumer count
 
-Theo dõi consumer đang chạy hoặc build với contract cũ, không chỉ số file source có chứa identifier.
+Track consumers actively running or building against the legacy contract—not just source files mentioning an identifier.
 
 ### 20.3. Migration completion rate
 
-Tỷ lệ consumer đã hoàn tất migration trên tổng số consumer đã biết. Cần ghi rõ mẫu số và dữ liệu thiếu.
+Ratio of migrated consumers to total known consumers. Document denominators and missing telemetry clearly.
 
-### 20.4. Warning trend
+### 20.4. Warning trends
 
-Theo dõi warning tăng hay giảm theo release. Nếu warning tăng, có thể replacement chưa được dùng hoặc template mới vẫn sinh syntax cũ.
+Watch whether warnings drop or rise across releases. Rising warnings indicate replacements are unused or templates still generate legacy syntax.
 
-### 20.5. Exception count
+### 20.5. Exception counts
 
-Số exception đang mở, sắp hết hạn và đã quá hạn.
+Track open, expiring, and overdue exceptions.
 
 ### 20.6. Migration failure rate
 
-Đo codemod fail, compile fail hoặc runtime regression sau migration.
+Measure codemod failures, compile errors, or runtime regressions post-migration.
 
 ### 20.7. Support load
 
-Theo dõi ticket và incident liên quan deprecation. Tăng đột biến có thể báo hiệu guide thiếu hoặc replacement có vấn đề.
+Monitor deprecation-related tickets and incidents. Spikes suggest gaps in guides or defects in replacements.
 
-### 20.8. Removal readiness dashboard
+### 20.8. Removal readiness dashboards
 
-Dashboard tổng hợp criteria, owner, milestone, blockers và sign-off. Tránh chỉ dùng một phần trăm hoàn thành không thể giải thích.
+Summarize readiness criteria, owners, milestones, blockers, and sign-offs. Never rely on an unexplained completion percentage alone.
 
-## 21. Quản lý dependency và ecosystem
+## 21. Managing dependencies and the ecosystem
 
-Deprecation có thể lan qua nhiều lớp dependency.
+Deprecations often ripple through multiple dependency layers.
 
-### 21.1. Direct dependency
+### 21.1. Direct dependencies
 
-Một module có thể trực tiếp dùng API cũ. Đây là nơi thường dễ tìm bằng static analysis.
+Modules calling legacy APIs directly. Easiest to spot via static analysis.
 
-### 21.2. Transitive dependency
+### 21.2. Transitive dependencies
 
-Plugin hoặc library có thể dùng API deprecated bên trong. Consumer không trực tiếp khai báo nhưng vẫn chịu ảnh hưởng khi nâng dependency.
+Plugins or libraries using deprecated APIs internally. Consumers do not declare them directly yet break on dependency upgrades.
 
 ### 21.3. Plugin ecosystem
 
-Plugin author cần thời gian cập nhật và phát hành version tương thích. Có thể cần compatibility API song song.
+Plugin authors need time to update and publish compatible releases. Parallel compatibility APIs may be required.
 
 ### 21.4. Generated artifacts
 
-Generated code có thể chứa reference cũ. Cần nâng generator và regenerate, đồng thời xác định file generated có được commit hay không.
+Generated code may hold legacy references. Upgrade generators and regenerate, respecting policies on committing generated files.
 
 ### 21.5. Templates and examples
 
-Template cũ có thể tiếp tục tạo usage deprecated cho project mới. Cập nhật template là điều kiện quan trọng để ngăn nợ mới.
+Stale templates perpetuate deprecated usage in new projects. Updating templates is vital to stop accumulating fresh debt.
 
 ### 21.6. Documentation dependencies
 
-Tutorial hoặc snippet cũ có thể được sao chép rộng. Tìm và cập nhật cả docs versioned và external sample được quản lý.
+Old tutorials or snippets get widely copy-pasted. Audit and update versioned docs and managed external samples.
 
-### 21.7. Ecosystem compatibility window
+### 21.7. Ecosystem compatibility windows
 
-Plugin registry hoặc marketplace có thể cần chính sách minimum host version và deadline riêng.
+Plugin registries or marketplaces may need dedicated minimum host version rules and transition deadlines.
 
-## 22. Deprecation plan cho schema, event và API
+## 22. Deprecation plans for schemas, events, and APIs
 
-Contract tích hợp cần cách di trú riêng vì producer và consumer thường triển khai độc lập.
+Integration contracts require tailored transitions because producers and consumers deploy independently.
 
-### 22.1. API endpoint
+### 22.1. API endpoints
 
-Công bố version cũ và mới, sunset date, replacement endpoint, auth behavior và error mapping.
+Publish old and new versions, sunset dates, replacement endpoints, auth behavior, and error mappings.
 
-### 22.2. Event field
+### 22.2. Event fields
 
-Theo dõi consumer đọc field cũ, phát field mới trong transition nếu semantics cho phép và xác định ngày ngừng field cũ.
+Track consumers reading legacy fields, emit new fields during transition if semantics allow, and set legacy field retirement dates.
 
-### 22.3. Schema version
+### 22.3. Schema versions
 
-Dùng compatibility checks trong registry. Không remove field chỉ vì producer đã ngừng ghi nếu consumer vẫn đọc.
+Enforce compatibility checks in registries. Never drop fields merely because producers stopped writing them while consumers still read them.
 
 ### 22.4. Consumer-driven contracts
 
-Consumer test thể hiện các field/behavior mà nó phụ thuộc. Producer có thể dùng test để xác nhận thay đổi không phá consumer đã đăng ký.
+Consumer tests express fields/behaviors relied upon. Producers run those contracts to verify changes do not break registered consumers.
 
 ### 22.5. Dual publishing
 
-Nếu phát cả event cũ và mới, xác định cách ngăn consumer xử lý hai message như hai sự kiện nghiệp vụ độc lập.
+If emitting both old and new events, prevent consumers from processing both messages as duplicate business events.
 
-### 22.6. Data backfill
+### 22.6. Data backfills
 
-Nếu contract mới cần field không có trong dữ liệu cũ, xác định có thể suy ra, backfill hoặc phải đánh dấu unknown.
+If new contracts require fields absent from legacy data, decide whether to derive, backfill, or mark unknown.
 
 ### 22.7. Sunset enforcement
 
-API gateway hoặc schema registry có thể từ chối request/publish sau mốc removal. Enforcement cần cảnh báo và report trước khi bật.
+API gateways or schema registries can reject legacy calls/publishes post-removal. Gate enforcement behind warning and reporting phases first.
 
-## 23. Documentation và release management
+## 23. Documentation and release management
 
-Tài liệu phải theo kịp trạng thái thực tế của tính năng.
+Documentation must stay aligned with actual feature lifecycle states.
 
 ### 23.1. Deprecation catalog
 
-Lưu danh sách element, status, since, removal target, replacement, owner và migration guide.
+Maintain a central catalog listing elements, statuses, `since` versions, removal targets, replacements, owners, and migration guides.
 
-### 23.2. API reference
+### 23.2. API references
 
-Đánh dấu deprecated rõ trên trang API. Không để ví dụ chính tiếp tục khuyến nghị cách dùng cũ.
+Mark deprecated items prominently in API docs. Primary examples must never recommend legacy usage.
 
-### 23.3. Migration guide
+### 23.3. Migration guides
 
-Cung cấp hướng dẫn cụ thể, before/after, behavior mapping, manual steps và verification.
+Provide concrete steps, before/after code, behavioral mappings, manual workarounds, and verification instructions.
 
-### 23.4. Release note
+### 23.4. Release notes
 
-Thông báo thay đổi trong từng release: newly deprecated, removal planned, removed và compatibility changes.
+Summarize changes per release: newly deprecated, scheduled for removal, removed, and compatibility shifts.
 
 ### 23.5. Versioned documentation
 
-Người dùng cần xem tài liệu phù hợp với version đang chạy. Link từ diagnostic nên trỏ đến guide tương ứng hoặc trang có version selector.
+Users must read docs matching their deployed version. Diagnostic links should target versioned guides or pages with version selectors.
 
-### 23.6. Support matrix
+### 23.6. Support matrices
 
-Nêu version compiler, runtime, plugin và LTS nào còn hỗ trợ legacy element.
+Show which compiler, runtime, plugin, and LTS versions still support legacy constructs.
 
-### 23.7. Documentation owner
+### 23.7. Documentation owners
 
-Mỗi thay đổi cần người chịu trách nhiệm cập nhật docs, examples và generated reference.
+Every change requires an owner responsible for updating docs, examples, and generated references.
 
-## 24. Removal execution và cleanup
+## 24. Removal execution and cleanup
 
-Khi đủ điều kiện, removal cần được thực hiện như một thay đổi kỹ thuật có kiểm soát.
+Once criteria pass, execute removal as a controlled engineering change.
 
 ### 24.1. Remove parser support
 
-Xóa grammar branch hoặc parser alias. Nếu có thể nhận diện cú pháp cũ, phát diagnostic chuyên biệt để hướng người dùng đến migration guide.
+Delete legacy grammar branches or parser aliases. If legacy syntax remains recognizable, emit tailored diagnostics pointing to migration guides.
 
 ### 24.2. Remove semantic symbols
 
-Xóa symbol hoặc API cũ khỏi registry, type environment và completion index.
+Purge old symbols or APIs from registries, type environments, and completion indexes.
 
-### 24.3. Remove compatibility adapter
+### 24.3. Remove compatibility adapters
 
-Xóa forwarding method, conversion layer và fallback path không còn cần thiết.
+Delete obsolete forwarding methods, conversion shims, and fallback paths.
 
 ### 24.4. Remove configuration defaults
 
-Dọn default hoặc alias legacy. Kiểm tra file cấu hình cũ không còn được đọc ngoài phạm vi đã công bố.
+Clean out legacy defaults or aliases. Ensure old config files are no longer accepted outside published scopes.
 
 ### 24.5. Remove tests and fixtures carefully
 
-Xóa test chỉ dành cho legacy path nhưng giữ migration fixtures và regression test chứng minh removed feature bị từ chối đúng cách.
+Drop tests targeting solely the removed path while retaining migration fixtures and negative tests confirming legacy syntax fails cleanly.
 
-### 24.6. Update generated output
+### 24.6. Update generated outputs
 
-Regenerate code hoặc manifest để không còn reference cũ. Kiểm tra file stale và ownership trước khi xóa.
+Regenerate code or manifests to strip legacy references. Check ownership and stale files before deletion.
 
-### 24.7. Remove docs for active use
+### 24.7. Archive active docs
 
-Chuyển tài liệu cũ sang migration/archive nếu cần lịch sử. Không để docs cũ xuất hiện như hướng dẫn hiện hành.
+Move legacy docs to migration/archives if historical reference is needed. Keep active docs focused on current usage.
 
 ### 24.8. Dependency cleanup
 
-Loại package hoặc plugin chỉ được giữ để hỗ trợ legacy. Kiểm tra lock file và transitive dependency.
+Drop packages or plugins retained solely for legacy compatibility. Audit lockfiles and transitive dependencies.
 
 ### 24.9. Final release audit
 
-Xác minh release version, changelog, migration note, diagnostic và support matrix thống nhất.
+Confirm release versions, changelogs, migration notes, diagnostics, and support matrices align.
 
-## 25. Kiểm thử kế hoạch và quá trình ngừng dùng
+## 25. Testing the deprecation plan and execution
 
-Không chỉ implementation removal cần test; cả migration path và version policy cũng cần được xác minh.
+Verify both the code removal and the entire migration and version policy.
 
 ### 25.1. Lifecycle tests
 
-Kiểm tra stable, deprecated, removal-planned và removed ở đúng version boundary.
+Verify stable, deprecated, removal-planned, and removed behaviors at exact version boundaries.
 
 ### 25.2. Compatibility matrix
 
-Test source cũ với compiler version được hỗ trợ và source mới với minimum toolchain.
+Test legacy source against supported compilers and new source against minimum supported toolchains.
 
 ### 25.3. Migration fixture tests
 
-Chạy migration tool trên project mẫu và so sánh output mong đợi.
+Run migration tools on sample projects and assert against expected outputs.
 
 ### 25.4. Semantic equivalence tests
 
-Chạy behavior trước/sau migration trên cùng input để xác minh semantics giữ nguyên hoặc khác biệt được chấp nhận.
+Run pre- and post-migration behaviors on identical inputs to verify equivalent semantics or expected deltas.
 
 ### 25.5. Negative tests after removal
 
-Ở version removal, usage cũ phải bị từ chối với diagnostic có replacement guidance.
+On the removal version, legacy usage must fail with diagnostics offering replacement guidance.
 
 ### 25.6. Consumer contract tests
 
-Xác minh API/event/schema mới đáp ứng consumer contract và không còn dependency vào phần tử cũ.
+Verify new APIs/events/schemas satisfy consumer contracts with zero lingering legacy dependencies.
 
 ### 25.7. Rollback drills
 
-Thử contingency plan trong môi trường staging hoặc test để bảo đảm có thể dừng rollout và phục hồi.
+Rehearse contingency plans in staging or test environments to verify halt and recovery procedures.
 
 ### 25.8. Documentation tests
 
-Kiểm tra link, version và replacement metadata. Nếu diagnostic link đến guide không tồn tại, migration experience bị hỏng.
+Validate links, version tags, and replacement metadata. Broken links from diagnostics break the migration experience.
 
 ### 25.9. Telemetry validation
 
-Xác minh usage metrics đếm đúng element và không ghi dữ liệu nhạy cảm. Metrics sai có thể dẫn đến quyết định removal sai.
+Verify usage metrics count target elements accurately without capturing sensitive data. Bad metrics lead to flawed removal calls.
 
-## 26. Mẫu cấu trúc một deprecation plan
+## 26. Sample structure of a deprecation plan
 
-Một plan có thể được lưu dưới dạng tài liệu hoặc record machine-readable.
+Plans can live as prose docs or machine-readable records.
 
 ~~~yaml
 deprecation:
@@ -892,7 +892,7 @@ deprecation:
   owner: platform-dsl
   status: deprecated
 
-  reason: "Được thay bằng healthProbe có cấu hình rõ hơn."
+  reason: "Replaced by healthProbe with clearer configuration."
   deprecatedSince: "3.2"
   removalTarget: "5.0"
 
@@ -902,7 +902,7 @@ deprecation:
 
   compatibility:
     acceptedThrough: "4.x"
-    behavior: "Compiler ánh xạ legacyHealthCheck sang healthProbe.enabled."
+    behavior: "Compiler maps legacyHealthCheck to healthProbe.enabled."
 
   milestones:
     - name: announce
@@ -919,194 +919,194 @@ deprecation:
 
   risks:
     level: medium
-    rollback: "Khôi phục compatibility adapter trong patch release nếu cần."
+    rollback: "Restore compatibility adapter in a patch release if needed."
 ~~~
 
 ### 26.1. Stable ID
 
-Plan ID không đổi khi message hoặc ngày được cập nhật. Nó giúp liên kết issue, diagnostic, release note và dashboard.
+Plan IDs remain constant even when messages or dates update. This links issues, diagnostics, release notes, and dashboards cleanly.
 
 ### 26.2. Status
 
-Status có thể là proposed, approved, deprecated, migration, removal-ready, removed hoặc cancelled. Trạng thái phải có transition rule.
+Statuses may include `proposed`, `approved`, `deprecated`, `migration`, `removal-ready`, `removed`, or `cancelled`. Enforce clear state transitions.
 
-### 26.3. Milestone
+### 26.3. Milestones
 
-Mỗi milestone có owner, due date, dependency và evidence. Không chỉ ghi ngày mà thiếu điều kiện hoàn thành.
+Each milestone specifies an owner, due date, dependencies, and completion evidence—never dates without exit criteria.
 
 ### 26.4. Readiness
 
-Readiness criteria nên là các điều kiện có thể kiểm chứng tự động hoặc có sign-off rõ.
+Readiness criteria should be automatically verifiable checks or explicit human sign-offs.
 
 ### 26.5. Risk and rollback
 
-Ghi mức rủi ro, mitigation, stop criteria và người quyết định rollback.
+Record risk level, mitigations, stop criteria, and rollback decision authority.
 
-## 27. Ví dụ: kế hoạch loại bỏ CLI flag cũ
+## 27. Example: deprecation plan for a legacy CLI flag
 
-Giả sử CLI có flag --legacy-output và được thay bằng --output-format.
+Suppose the CLI has `--legacy-output`, replaced by `--output-format`.
 
 ### 27.1. Scope
 
-Xác định flag cũ được parser CLI nhận ở những command nào, trong script, documentation và CI template nào.
+Identify every command, script, documentation page, and CI template parsing or passing the legacy flag.
 
 ### 27.2. Replacement
 
-Xác định mapping giữa giá trị cũ và mới. Nếu output mode mới có thêm lựa chọn, ghi rõ giá trị nào tương đương.
+Map old values to new values. If the new mode introduces extra options, document exact equivalents.
 
 ### 27.3. Timeline
 
-Một ví dụ là phát warning ở version 2.8, bật warning-as-error trong CI tùy chọn ở 3.0 và loại flag ở 4.0. Mốc cụ thể phải theo release policy thực tế.
+For example, warn in 2.8, enable optional CI warnings-as-errors in 3.0, and remove in 4.0. Concrete milestones follow the project's actual release policy.
 
 ### 27.4. Inventory
 
-Quét script repository, CI template và telemetry CLI nếu được phép. Ghi consumer owner và trạng thái migration.
+Scan script repositories, CI templates, and permitted CLI telemetry. Record consumer owners and migration status.
 
-### 27.5. Migration tool
+### 27.5. Migration tools
 
-Có thể cung cấp codemod cho YAML pipeline hoặc script có cấu trúc. Với shell script tùy ý, hướng dẫn thủ công có thể an toàn hơn.
+Provide codemods for structured YAML pipelines or scripts. For arbitrary shell scripts, manual guides may be safer.
 
 ### 27.6. Rollout
 
-Cập nhật template chính thức trước, chuyển internal CI, sau đó thông báo public consumer. Theo dõi lỗi unknown option trong preview release.
+Update official templates first, migrate internal CI, then notify public consumers. Monitor unknown-option errors in preview releases.
 
 ### 27.7. Removal
 
-Khi consumer quan trọng đã chuyển và support window kết thúc, xóa flag cũ và phát diagnostic gợi ý flag mới.
+Once key consumers migrate and the support window closes, remove the legacy flag and emit a diagnostic suggesting the new flag.
 
-## 28. Những sai lầm thường gặp
+## 28. Common pitfalls
 
-### 28.1. Không lập inventory
+### 28.1. Skipping the inventory
 
-Không biết ai đang dùng thành phần khiến removal dễ gây breaking change bất ngờ. Kết hợp static scan, telemetry và consumer registry.
+Not knowing who uses an element turns removal into a surprise breaking change. Combine static scans, telemetry, and consumer registries.
 
-### 28.2. Replacement chưa sẵn sàng
+### 28.2. Unready replacements
 
-Người dùng nhận warning nhưng không có cách chuyển phù hợp. Hoàn thiện replacement và migration guide trước khi bắt đầu window nếu có thể.
+Users receive warnings with nowhere viable to move. Ship stable replacements and migration guides before opening the countdown if possible.
 
-### 28.3. Timeline không thực tế
+### 28.3. Unrealistic timelines
 
-Một release cycle ngắn có thể không đủ cho nhiều consumer hoặc hệ thống LTS. Dựa vào cadence và mức độ phức tạp thực tế.
+Short release cycles may be inadequate for large consumer bases or LTS policies. Ground timelines in realistic cadence and complexity.
 
-### 28.4. Không có owner
+### 28.4. Missing owners
 
-Plan bị bỏ quên khi người đề xuất chuyển nhóm. Gán owner cho từng action và một accountable owner cho toàn plan.
+Plans stall when proposers switch teams. Assign owners per action and one accountable owner for the entire plan.
 
-### 28.5. Dựa vào telemetry duy nhất
+### 28.5. Relying solely on telemetry
 
-Consumer bên ngoài hoặc offline có thể không xuất hiện trong số liệu. Nêu confidence và các nguồn inventory.
+External or offline consumers will not appear in internal metrics. Document inventory confidence and sources.
 
-### 28.6. Migration chỉ sửa cú pháp
+### 28.6. Syntax-only migrations
 
-Source có thể compile nhưng behavior thay đổi. Kiểm tra semantics, default, ordering, security và operational behavior.
+Source compiles cleanly yet runtime behavior shifts. Verify semantics, defaults, ordering, security, and operations.
 
-### 28.7. Không có rollback plan
+### 28.7. No rollback plan
 
-Một removal không thể dễ dàng phục hồi có thể gây outage. Xác định stop criteria và contingency trước rollout.
+An irreversible removal can trigger an outage. Define stop criteria and contingencies upfront.
 
-### 28.8. Exception vô thời hạn
+### 28.8. Indefinite exceptions
 
-Exception không có expiry giữ compatibility debt mãi mãi. Đặt owner, review date và exit criteria.
+Unbounded exceptions lock in compatibility debt forever. Require owners, review dates, and exit criteria.
 
-### 28.9. Không cập nhật template
+### 28.9. Forgetting to update templates
 
-Project mới tiếp tục được tạo với API cũ dù consumer hiện tại đã di trú. Cập nhật template, sample và generator.
+New projects keep spawning with deprecated APIs even after existing ones migrate. Update templates, samples, and generators.
 
-### 28.10. Xóa quá nhiều cùng lúc
+### 28.10. Removing too much at once
 
-Gộp nhiều deprecation không liên quan vào một release làm tăng blast radius và khó xác định nguyên nhân lỗi. Nhóm thay đổi theo dependency và khả năng rollback.
+Bundling unrelated removals in one release widens blast radius and obscures root causes. Batch changes by dependencies and rollback safety.
 
-### 28.11. Không theo dõi sau removal
+### 28.11. No post-removal monitoring
 
-Lỗi có thể xuất hiện ở consumer không nằm trong inventory. Theo dõi support signal và có quy trình xử lý post-release.
+Breakage may surface in uninventoried consumers. Monitor support signals and keep hotfix paths ready.
 
-### 28.12. Không phân biệt removal khỏi nhánh LTS
+### 28.12. Conflating removal with LTS branches
 
-Người dùng có thể kỳ vọng LTS tiếp tục hỗ trợ. Nêu support branch và version matrix rõ ràng.
+Users may expect LTS branches to keep legacy support. Clearly publish branch and version support matrices.
 
-## 29. Nguyên tắc thiết kế kế hoạch ngừng dùng
+## 29. Principles for designing deprecation plans
 
-Một deprecation plan tốt biến việc loại bỏ thành một quy trình có thể theo dõi, kiểm chứng và điều chỉnh.
+A sound deprecation plan makes retirement trackable, verifiable, and adjustable.
 
-### 29.1. Xác định scope chính xác
+### 29.1. Define precise scope
 
-Ghi element identity, version range, source/runtime/tooling surface và các trường hợp ngoại lệ.
+Record element IDs, version ranges, source/runtime/tooling surfaces, and exclusions.
 
-### 29.2. Có rationale và replacement
+### 29.2. State rationale and replacement
 
-Giải thích vấn đề, mục tiêu và phương án thay thế. Đảm bảo replacement đã sẵn sàng cho các use case quan trọng.
+Explain the problem, target outcome, and replacement. Verify the replacement serves critical use cases.
 
-### 29.3. Inventory trước timeline
+### 29.3. Inventory before setting timelines
 
-Tìm consumer và dependency trước khi cam kết mốc removal. Ghi confidence của dữ liệu.
+Discover consumers and dependencies prior to locking removal dates. Document data confidence.
 
-### 29.4. Impact và risk assessment
+### 29.4. Assess impact and risk
 
-Đánh giá source, binary, configuration, data, runtime, operations và ecosystem. Lập mitigation tương ứng.
+Evaluate source, binary, config, data, runtime, operations, and ecosystem impacts with matching mitigations.
 
-### 29.5. Milestone có owner
+### 29.5. Assign milestone owners
 
-Mỗi giai đoạn có người chịu trách nhiệm, due date, dependency và evidence hoàn tất.
+Every phase has an accountable person, due date, dependencies, and completion evidence.
 
-### 29.6. Migration có công cụ
+### 29.6. Provide migration tooling
 
-Cung cấp codemod, scanner, quick fix, compatibility adapter hoặc hướng dẫn thủ công phù hợp với từng loại consumer.
+Supply codemods, scanners, quick fixes, adapters, or manual guides tailored per consumer type.
 
-### 29.7. Readiness có thể đo
+### 29.7. Enforce measurable readiness
 
-Không remove chỉ vì lịch đã đến. Kiểm tra consumer status, replacement stability, migration validation, operational readiness và approval.
+Never remove solely because a date arrived. Verify consumer progress, replacement stability, migration tests, operational readiness, and sign-offs.
 
-### 29.8. Compatibility có thời hạn
+### 29.8. Time-bound compatibility
 
-Mọi alias và adapter cần removal target hoặc exit criteria. Quản lý LTS và exception riêng.
+Every alias and adapter needs a removal target or exit criteria. Track LTS and exceptions separately.
 
-### 29.9. Truyền thông nhiều kênh
+### 29.9. Communicate across channels
 
-Đồng bộ diagnostic, IDE, CLI, release notes, migration guide, catalog và direct consumer notice.
+Align diagnostics, IDEs, CLIs, release notes, migration guides, catalogs, and direct notices.
 
-### 29.10. Chuẩn bị rollback
+### 29.10. Prepare rollbacks
 
-Đặt stop criteria, contingency owner và cách phục hồi trước khi rollout.
+Establish stop criteria, contingency owners, and recovery plans prior to rollout.
 
 ### 29.11. Test lifecycle end-to-end
 
-Test version boundaries, migration, behavior equivalence, removal diagnostic, contract và rollback.
+Verify version bounds, migrations, semantic equivalence, removal diagnostics, contracts, and rollbacks.
 
-### 29.12. Đóng plan bằng bằng chứng
+### 29.12. Close plans with evidence
 
-Sau removal, cập nhật catalog, tài liệu, dependency, adapter và metrics; ghi sign-off và các exception còn tồn tại.
+Post-removal, update catalogs, docs, dependencies, adapters, and metrics; log sign-offs and remaining exceptions.
 
-## 30. Thuật ngữ cần nhớ
+## 30. Key terminology
 
-| Thuật ngữ | Ý nghĩa |
+| Term | Meaning |
 |---|---|
-| Deprecation Plan | Kế hoạch quản trị việc ngừng hỗ trợ một thành phần |
-| Deprecation Lifecycle | Các trạng thái từ stable đến deprecated và removed |
-| Consumer Inventory | Danh sách project, service hoặc hệ thống đang dùng thành phần |
-| Impact Analysis | Phân tích phạm vi và hậu quả của việc loại bỏ |
-| Replacement | API, cú pháp hoặc capability thay thế |
-| Migration Window | Khoảng thời gian consumer được chuyển đổi |
-| Removal Target | Phiên bản hoặc thời điểm dự kiến loại bỏ |
-| Readiness Criteria | Điều kiện cần đạt trước khi removal |
-| Compatibility Layer | Lớp giữ cho consumer cũ tiếp tục hoạt động |
-| Migration Tool | Công cụ hỗ trợ chuyển source/configuration |
-| Codemod | Công cụ rewrite source theo cấu trúc |
-| Consumer-driven Contract | Hợp đồng được kiểm chứng từ nhu cầu của consumer |
-| Sunset Date | Ngày kết thúc hỗ trợ của API hoặc integration |
-| LTS | Nhánh hỗ trợ dài hạn |
-| Exception | Trường hợp được phép tiếp tục dùng legacy theo phê duyệt |
-| Blast Radius | Phạm vi tác động tiềm tàng của thay đổi |
-| Staged Rollout | Triển khai theo từng giai đoạn |
-| Canary | Chuyển một phần consumer để quan sát trước |
-| Stop Criteria | Ngưỡng khiến rollout phải dừng |
-| Rollback Plan | Kế hoạch quay lại hoặc phục hồi khi có sự cố |
-| Dual Read | Đọc cả representation cũ và mới |
-| Dual Write | Ghi cả representation cũ và mới |
-| Removal Readiness | Trạng thái đã đáp ứng điều kiện để loại bỏ |
-| Deprecation Catalog | Danh mục tập trung các phần tử và kế hoạch deprecated |
-| Migration Progress | Mức độ hoàn tất chuyển đổi của consumer |
-| Compatibility Matrix | Bảng tổ hợp version còn được hỗ trợ |
-| Post-removal Monitoring | Theo dõi lỗi và usage sau khi loại bỏ |
-| Decision Record | Hồ sơ ghi rationale, lựa chọn và người phê duyệt |
+| Deprecation Plan | Governance plan for retiring a component |
+| Deprecation Lifecycle | Progression from stable to deprecated and removed |
+| Consumer Inventory | List of projects, services, or systems using the element |
+| Impact Analysis | Evaluation of scope and consequences of removal |
+| Replacement | Substitute API, syntax, or capability |
+| Migration Window | Period allocated for consumers to transition |
+| Removal Target | Planned version or date for deletion |
+| Readiness Criteria | Gates required before removal proceeds |
+| Compatibility Layer | Shim keeping legacy consumers functional |
+| Migration Tool | Utility aiding source/configuration updates |
+| Codemod | Structural source rewriting tool |
+| Consumer-driven Contract | Contract verified against real consumer expectations |
+| Sunset Date | End-of-support date for an API or integration |
+| LTS | Long-term support branch |
+| Exception | Approved extension allowing continued legacy use |
+| Blast Radius | Potential impact scope of a change |
+| Staged Rollout | Phased deployment across waves |
+| Canary | Migrating a small subset first for observation |
+| Stop Criteria | Thresholds halting a rollout |
+| Rollback Plan | Plan to revert or recover upon incident |
+| Dual Read | Reading both old and new representations |
+| Dual Write | Writing both old and new representations |
+| Removal Readiness | State where removal gates are satisfied |
+| Deprecation Catalog | Central registry of deprecated elements and plans |
+| Migration Progress | Consumer transition completion level |
+| Compatibility Matrix | Table of supported version combinations |
+| Post-removal Monitoring | Tracking errors and usage after removal |
+| Decision Record | Log capturing rationale, alternatives, and approvers |
 
-Kế hoạch ngừng dùng giúp DSL thay đổi mà không biến mỗi lần cải tiến thành một sự cố tương thích. Kế hoạch cần xác định chính xác phần tử và consumer bị ảnh hưởng, chứng minh replacement đã sẵn sàng, đặt timeline có owner, cung cấp công cụ migration và chỉ cho phép removal khi readiness criteria được đáp ứng. Khi kết hợp inventory, impact/risk assessment, communication, compatibility window, exception management, rollback và kiểm thử lifecycle, việc loại bỏ legacy trở thành một quy trình có thể dự đoán và quản trị thay vì một thao tác xóa code đơn lẻ.
+A deprecation plan allows a DSL to evolve without turning every improvement into a compatibility crisis. It must pinpoint affected elements and consumers, prove replacements are ready, establish owned timelines, deliver migration tools, and gate removal on verified readiness criteria. Combining inventories, impact/risk analysis, communication, compatibility windows, exception tracking, rollbacks, and lifecycle testing turns legacy retirement into a predictable, governed process rather than an isolated code deletion.

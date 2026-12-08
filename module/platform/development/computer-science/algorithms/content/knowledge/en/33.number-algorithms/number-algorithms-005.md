@@ -1,8 +1,8 @@
-# Giải hệ tuyến tính bằng khử Gauss và chọn phần tử trụ
+# Solving Linear Systems with Gaussian Elimination and Pivoting
 
-## 1. Bài toán: giải hệ phương trình tuyến tính
+## 1. Problem: Solving a System of Linear Equations
 
-Một **hệ phương trình tuyến tính** có m phương trình và n ẩn x₁,x₂,…,xₙ được viết:
+A **system of linear equations** with m equations and n unknowns x₁,x₂,…,xₙ is written:
 
 ~~~text
 a11*x1 + a12*x2 + ... + a1n*xn = b1
@@ -11,9 +11,9 @@ a21*x1 + a22*x2 + ... + a2n*xn = b2
 am1*x1 + am2*x2 + ... + amn*xn = bm
 ~~~
 
-Dạng ma trận là **A·x=b**, trong đó A có kích thước m×n, x có n thành phần và b có m thành phần. Mục tiêu không chỉ là tìm một dãy số: ta còn phải biết hệ **có nghiệm duy nhất, vô số nghiệm hay vô nghiệm**.
+In matrix form this is **A·x=b**, where A has dimensions m×n, x has n components, and b has m components. The goal is not merely to find a sequence of numbers: we must also know whether the system **has a unique solution, infinitely many solutions, or no solution**.
 
-Ví dụ ba phương trình ba ẩn:
+Example of three equations in three unknowns:
 
 ~~~text
  2x +  y - z =  8
@@ -21,7 +21,7 @@ Ví dụ ba phương trình ba ẩn:
 -2x +  y +2z = -3
 ~~~
 
-Nghiệm là **(x,y,z)=(2,3,−1)**. Thay vào từng phương trình:
+The solution is **(x,y,z)=(2,3,−1)**. Substituting into each equation:
 
 ~~~text
 2*2+3-(-1) = 8
@@ -29,19 +29,19 @@ Nghiệm là **(x,y,z)=(2,3,−1)**. Thay vào từng phương trình:
 -2*2+3+2*(-1) = -3
 ~~~
 
-**Khử Gauss (Gaussian elimination)** biến đổi hệ thành dạng tam giác hoặc **dạng bậc thang theo hàng (row echelon form)** rồi dùng **thế ngược (back substitution)** để tìm nghiệm. **Chọn phần tử trụ (pivoting)** giúp tránh chia cho 0 và giảm sai số số thực trong nhiều tình huống.
+**Gaussian elimination** transforms the system into triangular form or **row echelon form** and then uses **back substitution** to find the solution. **Pivoting** avoids division by 0 and reduces floating-point error in many situations.
 
-### Các giả định trong bài
+### Assumptions in This Lesson
 
-- Hệ số và vế phải là số thực biểu diễn bằng `double` trong chương trình Java 17.
-- Một input có thể là hệ vuông (m=n), thiếu phương trình (m<n), hoặc thừa phương trình (m>n).
-- Trình tự biến trong mảng là x[0] đến x[n−1]. Hàng i chứa các hệ số của phương trình i.
-- Chúng ta dùng **partial pivoting**: chỉ **đổi hàng**, không đổi cột/đổi vị trí ẩn.
-- Mã sử dụng một ngưỡng `epsilon` để coi giá trị nhỏ là 0; vì thế phân loại nghiệm bằng `double` là **xấp xỉ số**, khác với chứng minh hạng chính xác trên số hữu tỉ.
+- Coefficients and right-hand side are real numbers represented as `double` in the Java 17 program.
+- An input may be square (m=n), underdetermined (m<n), or overdetermined (m>n).
+- Variables in the array are ordered x[0] through x[n−1]. Row i holds the coefficients of equation i.
+- We use **partial pivoting**: only **row swaps**, no column swaps/variable reordering.
+- The code uses a threshold `epsilon` to treat small values as 0; therefore solution classification in `double` is **numerical approximation**, distinct from exact rank proofs over rational numbers.
 
-## 2. Ma trận mở rộng [A|b]
+## 2. The Augmented Matrix [A|b]
 
-Thay vì mang theo ký hiệu x,y,z trong mỗi bước, ghép hệ số với vế phải thành **ma trận mở rộng**:
+Instead of carrying x,y,z symbols through every step, combine coefficients and right-hand side into an **augmented matrix**:
 
 ~~~text
 [  2   1  -1 |   8 ]
@@ -49,21 +49,21 @@ Thay vì mang theo ký hiệu x,y,z trong mỗi bước, ghép hệ số với v
 [ -2   1   2 |  -3 ]
 ~~~
 
-Mỗi hàng biểu diễn một phương trình. Vạch dọc phân biệt hệ số các ẩn với vế phải; trong mã Java, đây chỉ là cột cuối cùng `aug[row][n]`, không có phần tử riêng cho vạch dọc.
+Each row represents an equation. The vertical bar separates variable coefficients from the right-hand side; in Java code, this is simply the last column `aug[row][n]`, with no separate element for the bar.
 
-### Ba phép biến đổi sơ cấp bảo toàn tập nghiệm
+### Three Elementary Operations Preserving the Solution Set
 
-1. **Đổi hai hàng:** hoán đổi thứ tự phương trình.
-2. **Nhân một hàng với số khác 0:** đổi hệ số phương trình nhưng không đổi các nghiệm.
-3. **Cộng một bội của hàng này vào hàng khác:** thay phương trình i bởi phương trình i cộng λ lần phương trình j.
+1. **Swap two rows:** reorder the equations.
+2. **Multiply a row by a nonzero number:** scales equation coefficients without changing solutions.
+3. **Add a multiple of one row to another row:** replace equation i with equation i plus λ times equation j.
 
-Đó là các biến đổi hàng khả nghịch trong số học chính xác. Tập nghiệm của hệ không đổi, dù các hệ số trung gian trông khác hẳn.
+These are invertible row operations in exact arithmetic. The solution set of the system is unchanged, even though intermediate coefficients look completely different.
 
-**Không được** chỉ áp dụng phép biến đổi vào các cột hệ số mà quên cột b: như vậy bạn thay ma trận A nhưng giữ nguyên vế phải và đã tạo một hệ khác.
+**Never** apply row operations only to coefficient columns while forgetting column b: doing so changes matrix A while leaving the right-hand side intact, creating a different system.
 
-### Mục đích của khử Gauss
+### Goal of Gaussian Elimination
 
-Sau các biến đổi, ta muốn có các phần tử trụ từ trái sang phải và những số 0 **bên dưới mỗi trụ**:
+After transformations, we want pivots from left to right and zeros **below each pivot**:
 
 ~~~text
 [ p11  *    *    | * ]
@@ -71,38 +71,38 @@ Sau các biến đổi, ta muốn có các phần tử trụ từ trái sang ph�
 [  0    0   p33  | * ]
 ~~~
 
-Những hệ thiếu hạng có thể có **cột không có trụ**, hàng toàn 0, hoặc hàng mâu thuẫn `0 0 ... 0 | c` với c≠0. Không phải mọi hệ đều biến thành một ma trận tam giác có trụ trên tất cả đường chéo.
+Rank-deficient systems may have **pivotless columns**, all-zero rows, or contradictory rows `0 0 ... 0 | c` with c≠0. Not every system reduces to a triangular matrix with pivots down the entire diagonal.
 
-## 3. Chọn phần tử trụ và khử một cột
+## 3. Choosing a Pivot and Eliminating a Column
 
-Đang ở hàng `pivotRow` và cột hệ số `col`. Một phần tử trụ hợp lệ phải **khác 0** trong số học chính xác; nếu không, không thể chia khi tính hệ số khử.
+Suppose we are at row `pivotRow` and coefficient column `col`. A valid pivot must be **nonzero** in exact arithmetic; otherwise, we cannot divide when computing the elimination factor.
 
-**Partial pivoting** chọn hàng `best` trong các hàng từ `pivotRow` tới m−1 có giá trị tuyệt đối tại cột `col` lớn nhất:
+**Partial pivoting** chooses row `best` among rows `pivotRow` through m−1 having the largest absolute value in column `col`:
 
 ~~~text
 best = argmax_{r=pivotRow..m-1} |aug[r][col]|
 ~~~
 
-Nếu `|aug[best][col]|` lớn hơn ngưỡng đã chọn:
+If `|aug[best][col]|` is larger than the chosen threshold:
 
-1. Đổi hàng `pivotRow` với `best`.
-2. Với mỗi hàng r ở dưới, tính:
+1. Swap row `pivotRow` with `best`.
+2. For each row r below, compute:
 
 ~~~text
 factor = aug[r][col] / aug[pivotRow][col]
 row[r] = row[r] - factor * row[pivotRow]
 ~~~
 
-3. Đặt `aug[r][col]=0` (đó là phần tử đã được khử).
-4. Tiếp tục sang cột kế và hàng trụ kế.
+3. Set `aug[r][col]=0` (that entry has been eliminated).
+4. Advance to the next column and next pivot row.
 
-Nếu tất cả ứng viên tại cột gần 0 theo `epsilon`, **bỏ qua cột đó**; cột không có trụ có thể tương ứng với một **biến tự do** nếu hệ nhất quán.
+If all candidates in the column are near 0 per `epsilon`, **skip that column**; a pivotless column can correspond to a **free variable** if the system is consistent.
 
-### Vì sao chọn phần tử có trị tuyệt đối lớn?
+### Why Pick the Largest Absolute Value?
 
-Nếu trụ rất nhỏ, hệ số `factor` có thể rất lớn, làm khuếch đại sai số làm tròn. Khi chọn trị tuyệt đối lớn nhất trong cột, ta tránh dùng một trụ cực nhỏ nếu có ứng viên tốt hơn ngay bên dưới.
+If the pivot is tiny, `factor` can become huge, amplifying rounding error. Picking the largest magnitude in the column avoids using a tiny pivot when a better candidate lies directly below.
 
-Ví dụ:
+Example:
 
 ~~~text
 0*x + 2*y = 4
@@ -112,24 +112,24 @@ Ví dụ:
 [1 1 | 3]
 ~~~
 
-Trụ tại (hàng 0,cột 0) bằng 0, nhưng cột này còn giá trị 1 ở hàng dưới. Đổi hàng:
+The entry at (row 0, col 0) is 0, yet this column has 1 in the row below. Swap rows:
 
 ~~~text
 [1 1 | 3]
 [0 2 | 4]
 ~~~
 
-Từ hàng 2 suy ra y=2, thế ngược vào hàng 1: x=1. **Không kết luận vô nghiệm và cũng không chia cho trụ 0**.
+From row 2 we get y=2, back-substituting into row 1: x=1. **Neither conclude no solution nor divide by a 0 pivot**.
 
-### Chọn phần tử trụ không chỉ là tránh số 0
+### Pivoting Is Not Just About Avoiding Zero
 
-Kể cả khi trụ đầu khác 0, trụ lớn hơn ở hàng dưới vẫn có thể hữu ích. Trong hệ thực tế, nên có ít nhất **partial pivoting** thay vì cố giữ nguyên thứ tự phương trình.
+Even when the leading pivot is nonzero, a larger pivot in a lower row can still help. In practical systems, use at least **partial pivoting** rather than forcing original equation order.
 
-Đổi hàng **không đổi thứ tự biến**. Nếu dùng **complete pivoting** (đổi cả cột), phải theo dõi hoán vị các ẩn để đưa nghiệm trở về đúng thứ tự ban đầu.
+Row swaps **do not change variable order**. If using **complete pivoting** (swapping columns as well), variable permutations must be tracked to restore the solution to its original order.
 
-## 4. Truy vết hệ 3×3 có nghiệm duy nhất
+## 4. Tracing a 3×3 System with a Unique Solution
 
-Xét hệ:
+Consider the system:
 
 ~~~text
  2x +  y - z =  8
@@ -137,7 +137,7 @@ Xét hệ:
 -2x +  y +2z = -3
 ~~~
 
-Ma trận mở rộng ban đầu:
+Initial augmented matrix:
 
 ~~~text
 [  2   1  -1 |   8 ]
@@ -145,7 +145,7 @@ Ma trận mở rộng ban đầu:
 [ -2   1   2 |  -3 ]
 ~~~
 
-Ở cột x, giá trị tuyệt đối lớn nhất là 3 của hàng thứ hai. Đổi hàng 1 với hàng 2:
+In column x, the largest magnitude is 3 in the second row. Swap row 1 and row 2:
 
 ~~~text
 [ -3  -1   2 | -11 ]
@@ -153,7 +153,7 @@ Ma trận mở rộng ban đầu:
 [ -2   1   2 |  -3 ]
 ~~~
 
-Dùng hàng trụ khử x ở hai hàng dưới, thu được (các số dạng phân số nhằm tránh làm tròn):
+Use the pivot row to eliminate x from the two rows below, obtaining (written as fractions to avoid rounding):
 
 ~~~text
 [ -3   -1     2   | -11   ]
@@ -161,7 +161,7 @@ Dùng hàng trụ khử x ở hai hàng dưới, thu được (các số dạng 
 [  0   5/3   2/3  | 13/3 ]
 ~~~
 
-Đến cột y, chọn hàng có trị tuyệt đối lớn hơn trong hai hàng cuối: **5/3** lớn hơn **1/3**, nên đổi hai hàng cuối:
+At column y, pick the row with larger magnitude among the last two rows: **5/3** is larger than **1/3**, so swap the last two rows:
 
 ~~~text
 [ -3   -1     2   | -11   ]
@@ -169,7 +169,7 @@ Dùng hàng trụ khử x ở hai hàng dưới, thu được (các số dạng 
 [  0   1/3   1/3  |  2/3 ]
 ~~~
 
-Khử y ở hàng cuối theo hệ số (1/3)/(5/3)=1/5:
+Eliminate y in the last row using factor (1/3)/(5/3)=1/5:
 
 ~~~text
 [ -3   -1     2   | -11   ]
@@ -177,7 +177,7 @@ Khử y ở hàng cuối theo hệ số (1/3)/(5/3)=1/5:
 [  0    0    1/5  | -1/5 ]
 ~~~
 
-Thế ngược:
+Back substitution:
 
 ~~~text
 (1/5)*z = -1/5                  => z = -1
@@ -185,25 +185,25 @@ Thế ngược:
 -3*x - y + 2*z = -11            => x = 2
 ~~~
 
-Vậy nghiệm (2,3,−1) đúng cả theo thế ngược và khi thế vào hệ gốc. Ở mã Java, số thực trung gian có thể hiển thị khác phân số chính xác nhưng được làm tròn **chỉ khi in kết quả**, không làm tròn trong vòng khử.
+Thus (2,3,−1) satisfies both back substitution and the original system. In Java code, intermediate floats may display differently from exact fractions, but rounding is done **only when printing**, never during the elimination loop.
 
-## 5. Dạng bậc thang, cột trụ và biến tự do
+## 5. Echelon Form, Pivot Columns, and Free Variables
 
-Một hệ không nhất thiết có n trụ. Ví dụ hai phương trình ba ẩn:
+A system does not necessarily have n pivots. Example of two equations in three unknowns:
 
 ~~~text
 x + 2y - z = 3
 2x +4y -2z = 6
 ~~~
 
-Phương trình thứ hai chính là hai lần phương trình thứ nhất; chúng chỉ có **một điều kiện độc lập**. Sau khử:
+The second equation is simply twice the first; they impose only **one independent condition**. After elimination:
 
 ~~~text
 [2 4 -2 | 6]
 [0 0  0 | 0]
 ~~~
 
-Chỉ cột x (cột số 0) có trụ. Cột y và z không có trụ là **hai biến tự do**. Đặt y=s, z=t:
+Only column x (column 0) has a pivot. Columns y and z lack pivots and are **two free variables**. Let y=s, z=t:
 
 ~~~text
 x + 2s - t = 3
@@ -213,72 +213,72 @@ y = s
 z = t
 ~~~
 
-Có vô số nghiệm khi s,t chạy qua số thực. Đặt hai biến tự do bằng 0 cho một **nghiệm riêng**:
+There are infinitely many solutions as s,t range over real numbers. Setting both free variables to 0 gives a **particular solution**:
 
 ~~~text
 (x,y,z) = (3,0,0)
 ~~~
 
-Đó là nghiệm **hợp lệ nhưng không phải nghiệm duy nhất**. Một chương trình trả `(3,0,0)` mà không kèm trạng thái `INFINITE` sẽ gây hiểu nhầm.
+This is a **valid solution, not a unique solution**. A program returning `(3,0,0)` without an `INFINITE` status would be misleading.
 
-### Các cột không có trụ phải được ghi nhớ
+### Pivotless Columns Must Be Recorded
 
-Với hệ m×n, một thuật toán đúng cho cả ma trận chữ nhật cần lưu `pivotColumns`. Nếu ở cột nào không tìm được trụ, ta **không tăng hàng trụ** ở cột đó, nhưng vẫn xét cột tiếp theo.
+For an m×n system, a correct algorithm for rectangular matrices must store `pivotColumns`. If no pivot is found in a column, we **do not increment the pivot row** for that column, yet still proceed to the next column.
 
-Ví dụ:
+Example:
 
 ~~~text
 0*x + 2*y + z = 5
 0*x + 0*y + z = 1
 ~~~
 
-Cột x không có trụ; trụ có thể nằm ở y và z. Nếu mã giả định trụ ở các cột 0,1,... liên tục thì việc thế ngược sẽ sai.
+Column x has no pivot; pivots lie in y and z. If code assumes pivots sit consecutively at columns 0,1,..., back substitution will break.
 
-## 6. Phân biệt vô nghiệm, duy nhất và vô số nghiệm bằng hạng
+## 6. Distinguishing No Solution, Unique, and Infinitely Many Solutions by Rank
 
-**Hạng (rank)** của ma trận là số hàng (hoặc cột) độc lập tuyến tính. Trong phép khử chính xác, hạng của A là số trụ tìm được trong các cột hệ số.
+**Rank** of a matrix is the number of linearly independent rows (or columns). In exact elimination, the rank of A is the number of pivots found in the coefficient columns.
 
-Ký hiệu:
+Notation:
 
 ~~~text
 rankA   = rank(A)
 rankAug = rank([A|b])
-n       = so an
+n       = number of unknowns
 ~~~
 
-Định lý **Rouché–Capelli** cho hệ tuyến tính:
+**Rouché–Capelli theorem** for linear systems:
 
-| Điều kiện | Kết luận |
+| Condition | Conclusion |
 | --- | --- |
-| rankA < rankAug | **Vô nghiệm** |
-| rankA = rankAug = n | **Nghiệm duy nhất** |
-| rankA = rankAug < n | **Vô số nghiệm** (trên trường số thực) |
+| rankA < rankAug | **No solution** |
+| rankA = rankAug = n | **Unique solution** |
+| rankA = rankAug < n | **Infinitely many solutions** (over real numbers) |
 
-Nếu có hàng:
+If there is a row:
 
 ~~~text
 [0 0 ... 0 | c], c != 0
 ~~~
 
-hàng đó biểu diễn `0=c`, mâu thuẫn. Vì ma trận mở rộng thêm đúng **một cột**, rankAug chỉ có thể bằng rankA hoặc rankA+1. Do đó có thể ghi `rankAug = rankA+1` ngay khi phát hiện một hàng mâu thuẫn.
+that row represents `0=c`, a contradiction. Because the augmented matrix adds exactly **one column**, rankAug can only be rankA or rankA+1. Hence we can record `rankAug = rankA+1` as soon as a contradictory row is detected.
 
-### Ví dụ vô nghiệm
+### No-Solution Example
 
 ~~~text
 x + 2y - z = 3
 2x +4y -2z = 7
 ~~~
 
-Hai vế trái phụ thuộc nhưng vế phải không theo tỷ lệ tương ứng. Khử cho:
+The two left-hand sides are dependent, yet the right-hand sides are not in the same ratio. Elimination yields:
 
 ~~~text
 [2 4 -2 |  7]
 [0 0  0 | -1/2]
 ~~~
 
-Vì hàng cuối đòi 0=−1/2, hệ vô nghiệm; `rank(A)=1`, `rank([A|b])=2`.
+Since the last row demands 0=−1/2, the system has no solution; `rank(A)=1`, `rank([A|b])=2`.
 
-### Ví dụ duy nhất dù có thừa phương trình
+### Unique Despite Extra Equations
 
 ~~~text
 x + y = 3
@@ -286,20 +286,20 @@ x + y = 3
 x - y = 1
 ~~~
 
-Có m=3 phương trình, n=2 ẩn. Hàng thứ hai dư thừa, nhưng hai điều kiện độc lập đủ xác định nghiệm `(2,1)`. `rankA=rankAug=2=n`, nên **nghiệm duy nhất**.
+There are m=3 equations, n=2 unknowns. The second row is redundant, yet two independent conditions uniquely determine `(2,1)`. `rankA=rankAug=2=n`, so **unique solution**.
 
-### Ví dụ toàn bộ hệ số 0
+### All-Zero Coefficients Example
 
 ~~~text
 0*x+0*y=0
 0*x+0*y=0
 ~~~
 
-RankA=rankAug=0<n=2, nên mọi cặp (x,y) đều là nghiệm: vô số nghiệm. Nếu một vế phải đổi thành 1 thì rankAug=1>rankA, hệ vô nghiệm.
+RankA=rankAug=0<n=2, so every pair (x,y) is a solution: infinitely many solutions. If one RHS changes to 1 then rankAug=1>rankA, no solution.
 
-## 7. Giả mã khử Gauss với partial pivoting
+## 7. Pseudocode for Gaussian Elimination with Partial Pivoting
 
-Dưới đây là cách tổng quát cho m phương trình và n ẩn:
+Below is the general procedure for m equations and n unknowns:
 
 ~~~text
 solve(A,b,epsilon):
@@ -351,22 +351,22 @@ solve(A,b,epsilon):
         return INFINITE, solution, pivotCols
 ~~~
 
-Trong lý thuyết số học chính xác, phép kiểm “bằng 0” đúng nghĩa **bằng 0**. Trong bản Java `double`, `epsilon` là một quyết định ngưỡng; mã trả hạng **ước lượng** và cần kiểm tính phù hợp của ngưỡng với thang dữ liệu.
+In exact-arithmetic theory, the “zero” check means literally **equal to 0**. In the Java `double` implementation, `epsilon` is a threshold decision; the code returns an **estimated** rank and one must check whether the threshold suits the data scale.
 
-### Bất biến của vòng khử
+### Invariant of the Elimination Loop
 
-Sau khi chọn k trụ:
+After selecting k pivots:
 
-- Những cột trụ đã xử lý có giá trị 0 ở các hàng **bên dưới hàng trụ**.
-- Các cột trụ tăng dần từ trái qua phải.
-- Mỗi phép đổi hàng và trừ bội hàng giữ nguyên tập nghiệm **trong số học chính xác**.
-- Phần ma trận chưa khử nằm dưới và bên phải các trụ; không cần xét lại cột trụ đã hoàn thành.
+- Processed pivot columns have 0 in rows **below the pivot row**.
+- Pivot columns strictly increase from left to right.
+- Each row swap and row-multiple subtraction preserves the solution set **in exact arithmetic**.
+- The uneliminated submatrix lies below and right of the pivots; completed pivot columns need not be revisited.
 
-Điểm hay bị bỏ sót là cột b nằm tại `aug[r][n]` **phải** được cập nhật trong vòng trong, vì đó là vế phải đã biến đổi.
+An easily missed detail is that column b at `aug[r][n]` **must** be updated in the inner loop, as it holds the transformed right-hand side.
 
-## 8. Thế ngược và khôi phục nghiệm
+## 8. Back Substitution and Recovering the Solution
 
-Sau khi khử, hàng trụ thứ i có dạng:
+After elimination, the i-th pivot row has the form:
 
 ~~~text
 aug[i][pivotCols[i]] * x[pivotCols[i]]
@@ -374,7 +374,7 @@ aug[i][pivotCols[i]] * x[pivotCols[i]]
  = aug[i][n]
 ~~~
 
-Vì những phần tử bên dưới các trụ đã bằng 0, giải từ **hàng trụ cuối về hàng trụ đầu**:
+Since entries below pivots are zero, solve from the **last pivot row back to the first**:
 
 ~~~text
 x[pivotCols[i]] =
@@ -383,42 +383,42 @@ x[pivotCols[i]] =
    / aug[i][pivotCols[i]]
 ~~~
 
-Nếu hệ thiếu hạng, ta được phép đặt biến tự do bằng 0 để tìm **một nghiệm riêng**. Nhưng cần ghi rõ số lượng biến tự do `n−rankA`; nếu nhiều hơn 0 và hệ nhất quán thì có vô số nghiệm.
+If the system is rank-deficient, we may set free variables to 0 to obtain **a particular solution**. However, the number of free variables `n−rankA` must be reported clearly; if greater than 0 and consistent, infinitely many solutions exist.
 
-### Nghiệm tổng quát và cơ sở không gian nghiệm thuần nhất
+### General Solution and Null Space Basis
 
-Trong đại số tuyến tính, với hệ nhất quán A·x=b, tập nghiệm có dạng:
+In linear algebra, for a consistent system A·x=b, the solution set has the form:
 
 ~~~text
 x = particular + z
 A*z = 0
 ~~~
 
-Không gian các z thỏa A·z=0 gọi là **null space (hạt nhân)** của A, có số chiều `n−rankA`.
+The space of z satisfying A·z=0 is called the **null space (kernel)** of A, of dimension `n−rankA`.
 
-Nếu muốn trả **mọi nghiệm** hoặc tham số hóa đầy đủ, cần xây một cơ sở null space, chẳng hạn đặt từng biến tự do lần lượt bằng 1, các biến tự do khác bằng 0 rồi thế ngược trong hệ thuần nhất. Mã Java bài này **chỉ trả một nghiệm riêng** và danh sách cột trụ; không tuyên bố đã trả sẵn mọi vectơ của cơ sở null space.
+To return **all solutions** or a full parameterization, one builds a null space basis, e.g., setting each free variable to 1 in turn and others to 0, then back-substituting in the homogeneous system. This lesson's Java code **returns only one particular solution** and the list of pivot columns; it does not claim to return a full null space basis.
 
-### Gauss–Jordan khác khử Gauss thường
+### Gauss–Jordan vs. Standard Gaussian Elimination
 
-- **Gaussian elimination:** khử các phần tử **bên dưới** trụ, rồi thế ngược.
-- **Gauss–Jordan elimination:** khử cả **trên và dưới** trụ, thường chuẩn hóa trụ thành 1, để đạt dạng bậc thang rút gọn (RREF).
+- **Gaussian elimination:** eliminates entries **below** pivots, then performs back substitution.
+- **Gauss–Jordan elimination:** eliminates both **above and below** pivots, usually normalizing pivots to 1, reaching reduced row echelon form (RREF).
 
-Cả hai dùng biến đổi hàng hợp lệ và có thể kết hợp pivoting, nhưng số thao tác và cách xây nghiệm khác nhau. Bài Java dùng Gaussian forward elimination + back substitution, không khử toàn bộ các phần tử phía trên trụ.
+Both use valid row operations and can incorporate pivoting, yet operation counts and solution extraction differ. The Java code uses Gaussian forward elimination + back substitution, not eliminating entries above pivots.
 
-## 9. Java 17: chương trình tự chạy, hỗ trợ ma trận chữ nhật
+## 9. Java 17: Standalone Program Supporting Rectangular Matrices
 
-Chương trình `GaussianPivotDemo.java` sử dụng:
+The program `GaussianPivotDemo.java` uses:
 
-- `solve(double[][] A,double[] b,int variables,double epsilon)`; số ẩn được truyền rõ để xử lý cả **0 phương trình** hoặc **0 ẩn**.
-- `Status` phân biệt `UNIQUE`, `INFINITE`, `NO_SOLUTION`.
-- `Result` chứa rankA, rankAugmented, pivotColumns, nghiệm riêng (nếu có), và số lần đổi hàng.
-- Chọn hàng có trị tuyệt đối lớn nhất tại mỗi cột giữa những hàng chưa dùng.
-- Không đổi thứ tự cột, nên nghiệm được trả theo thứ tự x[0]..x[n−1].
-- Kiểm input hình chữ nhật, `NaN/Infinity`, epsilon dương, kích thước, phép khử tạo số không hữu hạn.
-- Dùng `String.format(Locale.ROOT,"%.4f",...)` chỉ để in ổn định; thuật toán không làm tròn sau mỗi phép khử.
-- Kiểm độc lập **625 ma trận nguyên 2×2** với các hệ số trong {−2,−1,0,1,2}, đối chiếu định thức và nghiệm đã cấy vào vế phải.
+- `solve(double[][] A,double[] b,int variables,double epsilon)`; the variable count is passed explicitly to handle **0 equations** or **0 unknowns**.
+- `Status` distinguishing `UNIQUE`, `INFINITE`, `NO_SOLUTION`.
+- `Result` storing rankA, rankAugmented, pivotColumns, particular solution (if any), and row swap count.
+- Choosing the row with largest absolute value per column among unused rows.
+- No column swaps, so the solution is returned in x[0]..x[n−1] order.
+- Checking rectangular input, `NaN/Infinity`, positive epsilon, dimensions, and non-finite elimination results.
+- Using `String.format(Locale.ROOT,"%.4f",...)` solely for stable printing; the algorithm never rounds mid-elimination.
+- Independent verification of **625 integer 2×2 matrices** with entries in {−2,−1,0,1,2}, checking determinants and planted solutions against the right-hand side.
 
-**Lưu toàn bộ mã bên dưới vào `GaussianPivotDemo.java`:**
+**Save the entire code below into `GaussianPivotDemo.java`:**
 
 ~~~java
 import java.util.Arrays;
@@ -737,14 +737,14 @@ public class GaussianPivotDemo {
 }
 ~~~
 
-**Biên dịch và chạy:**
+**Compile and run:**
 
 ~~~bash
 javac GaussianPivotDemo.java
 java GaussianPivotDemo
 ~~~
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ~~~text
 unique: UNIQUE, ranks=3/3, pivots=[0, 1, 2], x=[2.0000, 3.0000, -1.0000]
@@ -761,22 +761,22 @@ no equations: INFINITE, ranks=0/0, pivots=[], x=[0.0000, 0.0000]
 small 2x2 systems checked = 625
 ~~~
 
-### Giải thích output
+### Output Explanation
 
-- `unique` tìm đúng nghiệm (2,3,−1) và phần dư rất nhỏ.
-- `zero initial pivot` buộc **đổi hàng** vì phần tử ở hàng đầu, cột đầu bằng 0; kết quả là (1,2), một lần đổi hàng.
-- `infinite` có rank 1 nhỏ hơn 3; trả nghiệm riêng (3,0,0), nhưng còn hai biến tự do.
-- `inconsistent` có rank(A)=1, rank([A|b])=2 và không có nghiệm.
-- `overdetermined` có 3 phương trình, 2 ẩn, song rank=2 nên nghiệm duy nhất (2,1).
-- Hệ toàn 0 với hai ẩn có vô số nghiệm; khi số ẩn bằng 0 mà mọi vế phải bằng 0, nghiệm rỗng `[]` là **duy nhất** trong không gian R⁰.
-- Nếu số ẩn bằng 0 và có một phương trình `0=1`, hệ vô nghiệm.
-- Nếu không có phương trình mà vẫn có hai ẩn, mọi cặp là nghiệm; mã trả nghiệm riêng (0,0).
+- `unique` finds the exact solution (2,3,−1) with tiny residual.
+- `zero initial pivot` forces a **row swap** because the entry at row 0, col 0 is 0; result is (1,2) with 1 row swap.
+- `infinite` has rank 1 less than 3; returns particular solution (3,0,0), with two free variables.
+- `inconsistent` has rank(A)=1, rank([A|b])=2 and no solution.
+- `overdetermined` has 3 equations, 2 unknowns, yet rank=2 so unique solution (2,1).
+- All-zero system with two unknowns has infinitely many solutions; when unknowns=0 and all RHS=0, the empty tuple `[]` is **unique** in R⁰.
+- If unknowns=0 and an equation `0=1` exists, no solution.
+- If no equations exist with two unknowns, every pair is a solution; code returns particular solution (0,0).
 
-### Điều gì đã được kiểm tự động?
+### What Was Automatically Verified?
 
-Hàm `verifyAllSmallMatrices` duyệt mọi ma trận 2×2 có bốn hệ số thuộc {−2,−1,0,1,2}: có 5⁴=625 ma trận.
+`verifyAllSmallMatrices` iterates through all 2×2 matrices with four entries in {−2,−1,0,1,2}: there are 5⁴=625 matrices.
 
-Với mỗi A, mã tạo b=A·(2,−1), nên **hệ nhất quán**. Một oracle hoàn toàn độc lập từ định thức 2×2:
+For each A, the code constructs b=A·(2,−1), so the **system is consistent**. A completely independent oracle from the 2×2 determinant:
 
 ~~~text
 det(A) = a00*a11 - a01*a10
@@ -785,17 +785,17 @@ det != 0 -> unique
 det == 0 -> infinite (because b was constructed as A*x)
 ~~~
 
-Trong 625 ma trận có **496 ma trận không suy biến** và **129 ma trận suy biến**. Khi hệ có nghiệm duy nhất, nghiệm phải gần (2,−1); khi hệ vô số nghiệm, nghiệm riêng phải thỏa A·x≈b. Mã kiểm sai số phần dư không quá 1e−8 rồi mới in số ca.
+Among the 625 matrices there are **496 nonsingular** and **129 singular** matrices. When unique, the solution must be close to (2,−1); when infinite, the algorithm's particular solution must satisfy A·x≈b. The code verifies residual error at most 1e−8 before printing the count.
 
-Kiểm thử là đối chứng tốt cho **cách cài cụ thể**, nhưng không thay thế chứng minh phép biến đổi hàng bảo toàn nghiệm hoặc các giới hạn của số học double.
+Testing is a good cross-check for a **specific implementation**, though it does not replace proving that row operations preserve solutions or the limits of double arithmetic.
 
-## 10. Chứng minh tính đúng của khử Gauss
+## 10. Proof of Correctness of Gaussian Elimination
 
-Lập luận ở đây nói về **số học chính xác** trước, sau đó mới bàn tới sai số thực tế của double.
+The argument here addresses **exact arithmetic** first, before discussing practical double errors.
 
-**Mệnh đề 1 – Mỗi bước bảo toàn tập nghiệm.** Đổi hàng chỉ đổi thứ tự các phương trình. Thêm bội của một phương trình vào phương trình khác là phép biến đổi có phép đảo (trừ lại đúng bội ấy). Do đó nếu x giải hệ ban đầu, x giải hệ sau biến đổi và ngược lại.
+**Proposition 1 – Each step preserves the solution set.** Swapping rows merely reorders equations. Adding a multiple of one equation to another has an inverse operation (subtracting the same multiple). Hence if x solves the initial system, x solves the transformed system and vice versa.
 
-**Mệnh đề 2 – Sau k trụ, các phần tử dưới từng trụ bằng 0.** Ở cột trụ col, hàng r dưới trụ được cập nhật:
+**Proposition 2 – After k pivots, entries below each pivot are zero.** In pivot column col, row r below the pivot is updated:
 
 ~~~text
 newAug[r][col] =
@@ -805,212 +805,212 @@ newAug[r][col] =
 = 0
 ~~~
 
-Các cột trụ trước đó đã bằng 0 ở các hàng dưới trụ, và phép cập nhật dùng hàng trụ ở vùng phù hợp không phá hỏng cấu trúc đã khử.
+Earlier pivot columns already equal 0 in rows below the pivot, and updates using the pivot row in the right submatrix do not destroy the eliminated structure.
 
-**Mệnh đề 3 – Phân loại theo hạng.** Nếu có hàng `0 0 ... 0 | c` (c≠0), hệ tương đương chứa phương trình bất khả thi `0=c`, nên vô nghiệm. Nếu không có hàng mâu thuẫn, các hàng trụ tạo các phương trình độc lập. Khi mọi biến có cột trụ, nghiệm được xác định duy nhất. Khi thiếu cột trụ, các biến tương ứng tự do; trên R, có vô số lựa chọn cho các biến tự do và nghiệm tương ứng được khôi phục bằng thế ngược.
+**Proposition 3 – Rank-based classification.** If a row `0 0 ... 0 | c` (c≠0) exists, the equivalent system contains the impossible equation `0=c`, so no solution exists. If no contradictory row exists, pivot rows form independent equations. When every variable has a pivot column, the solution is uniquely determined. When pivot columns are missing, corresponding variables are free; over ℝ, there are infinitely many choices for free variables and corresponding solutions are recovered by back substitution.
 
-**Mệnh đề 4 – Thế ngược đúng.** Ở hàng trụ cuối, các biến bên phải đã biết (hoặc được đặt 0 nếu là biến tự do), nên giải đúng biến trụ cuối. Tiếp tục ngược lên theo quy nạp, mọi hàng trụ đều được thỏa. Các hàng không có trụ đều là `0=0` nếu hệ nhất quán; vậy nghiệm thu được thỏa toàn hệ đã khử, cũng như hệ ban đầu nhờ mệnh đề 1.
+**Proposition 4 – Back substitution is correct.** In the last pivot row, variables to the right are already known (or set to 0 if free), solving the last pivot variable correctly. Proceeding upward by induction, every pivot row is satisfied. Non-pivot rows are `0=0` if the system is consistent; thus the obtained solution satisfies the entire reduced system, as well as the original system by Proposition 1.
 
-Suy ra thuật toán Gaussian elimination với chọn các trụ khác 0 và các phép tính chính xác giải đúng hệ tuyến tính hoặc phân loại đúng ba trạng thái nghiệm.
+Therefore Gaussian elimination with nonzero pivot selection and exact arithmetic solves linear systems correctly or classifies all three solution statuses accurately.
 
-## 11. Phân tích độ phức tạp
+## 11. Complexity Analysis
 
-Gọi m là số phương trình, n là số ẩn, r là số trụ được chọn, với `r<=min(m,n)`.
+Let m be the number of equations, n the number of unknowns, and r the number of selected pivots, with `r<=min(m,n)`.
 
-- Sao chép m×n hệ số và b: **O(mn+m)** thời gian/bộ nhớ.
-- Với mỗi cột, tìm hàng trụ bằng quét các hàng còn lại: tối đa **O(mn)** phép so sánh.
-- Mỗi trụ có thể khử tối đa m−1 hàng dưới, mỗi hàng cập nhật tối đa n+1 phần tử: **O(mnr)** cận trên.
-- Thế ngược r hàng, mỗi hàng đọc tối đa n hệ số: **O(nr)**.
-- Kiểm hàng mâu thuẫn: **O(mn)**.
-- Bộ nhớ sao chép ma trận mở rộng: **O(m(n+1))**; thêm nghiệm O(n), pivotColumns O(r).
+- Copying m×n coefficients and b: **O(mn+m)** time/space.
+- For each column, finding pivot row by scanning remaining rows: at most **O(mn)** comparisons.
+- Each pivot eliminates at most m−1 lower rows, updating at most n+1 entries per row: **O(mnr)** upper bound.
+- Back-substituting r rows, reading at most n coefficients per row: **O(nr)**.
+- Checking contradictory rows: **O(mn)**.
+- Space for copying augmented matrix: **O(m(n+1))**; plus solution O(n), pivotColumns O(r).
 
-Với m,n≥1, thời gian cận trên thường viết:
+For m,n≥1, the upper bound time is commonly written:
 
 ~~~text
 O(m*n*min(m,n))
 ~~~
 
-Khi m=n=N, trở thành **O(N³)** thời gian và **O(N²)** bộ nhớ. Nếu m=0 hoặc n=0, cần xét trực tiếp các thao tác khởi tạo và phân loại; không diễn đạt cận bằng biểu thức nhân với 0 rồi hiểu là tổng công việc bằng 0.
+When m=n=N, this becomes **O(N³)** time and **O(N²)** space. If m=0 or n=0, examine initialization and classification operations directly; do not express bounds as an expression multiplied by 0 and read it as zero total work.
 
-Nếu cần giải nhiều hệ với **cùng A nhưng nhiều vế phải b**, không nên khử A từ đầu cho từng b nếu bài lớn. Có thể phân tích một lần bằng phân rã **LU với pivoting**, rồi giải tam giác cho từng vế phải; phần này vượt ra ngoài mã khử đơn lẻ của bài.
+If multiple systems with the **same A but different RHS b** need solving, do not eliminate A from scratch for each b if the problem is large. One can factor once using **LU decomposition with pivoting**, then solve triangular systems for each RHS; that goes beyond the single-system elimination code of this lesson.
 
-### Độ phức tạp phép toán số học
+### Arithmetic Operation Complexity
 
-Mô hình O(N³) giả định cộng/trừ/nhân/chia hệ số có chi phí O(1). Nếu dùng phân số hữu tỉ hoặc BigInteger để tránh sai số, kích thước tử/mẫu có thể tăng và chi phí phép toán không còn hằng số.
+The O(N³) model assumes coefficient addition/subtraction/multiplication/division takes O(1). If using exact rational fractions or BigInteger to avoid rounding error, numerator/denominator sizes can grow and operation cost is no longer constant.
 
-## 12. Chọn trụ: không chọn, partial, scaled và complete
+## 12. Pivoting: None, Partial, Scaled, and Complete
 
-### Không chọn trụ
+### No Pivoting
 
-Dùng phần tử hiện tại trên đường chéo mà không đổi hàng. Nếu nó bằng 0, chương trình có thể chia cho 0 dù hệ thực tế có nghiệm duy nhất. Nếu nó rất nhỏ, sai số có thể bùng lên.
+Uses the current diagonal entry without swapping rows. If it is 0, the program may divide by 0 even though the system actually has a unique solution. If it is very small, rounding error can blow up.
 
-### Partial pivoting
+### Partial Pivoting
 
-Đổi hàng để chọn **trị tuyệt đối lớn nhất trong một cột**, chỉ xét những hàng chưa có trụ. Đây là lựa chọn thường dùng trong giải hệ `double` vì tương đối đơn giản và cải thiện tính ổn định số trong nhiều bài.
+Swaps rows to select the **largest absolute value in a column**, considering only unused rows. This is the standard choice in `double` solvers because it is relatively simple and improves numerical stability in many problems.
 
-### Scaled partial pivoting
+### Scaled Partial Pivoting
 
-Một biến thể xét **tỷ lệ** giữa |a[r][col]| và một thang đo của hàng (ví dụ max trị tuyệt đối các hệ số của hàng) để tránh ưu tiên hàng có giá trị lớn chỉ vì toàn bộ hàng được nhân với một hệ số rất lớn.
+A variant considering the **ratio** between |a[r][col]| and a row scale (e.g., max absolute coefficient in the row) to avoid preferring a row merely because the entire row was multiplied by a huge factor.
 
-Khi dùng scaled pivoting, phải xác định rõ chuẩn hàng, xử lý hàng toàn 0 và theo dõi thang sau các biến đổi. Không thay tên một phép chọn |entry| lớn nhất thành “scaled” nếu chưa thực sự chia cho thang đo.
+When using scaled pivoting, clearly define the row norm, handle all-zero rows, and track scales across operations. Do not rename a plain max-|entry| selection “scaled” without actually dividing by the scale.
 
-### Complete pivoting
+### Complete Pivoting
 
-Chọn phần tử có trị tuyệt đối lớn nhất trong **toàn bộ khối ma trận chưa khử**, có thể đổi cả hàng và cột. Vì đổi cột tương ứng **đổi thứ tự biến**, cần lưu hoán vị cột và giải hoán vị khi trả nghiệm.
+Selects the largest magnitude entry in the **entire uneliminated submatrix**, swapping both rows and columns. Because swapping columns corresponds to **reordering variables**, column permutations must be stored and inverted when returning the solution.
 
-**Mã Java trong bài chỉ có partial pivoting.** Nó không theo dõi hoán vị cột và không nên áp dụng trực tiếp cho complete pivoting.
+**The Java code in this lesson uses partial pivoting only.** It does not track column permutations and should not be adapted directly to complete pivoting without that tracking.
 
-### Pivoting không chữa được mọi bài gần suy biến
+### Pivoting Does Not Cure Every Near-Singular System
 
-Một ma trận **ill-conditioned** vẫn có thể cho nghiệm nhạy mạnh với sai số, ngay cả khi dùng partial pivoting. Cần phân biệt ổn định của thuật toán và độ nhạy vốn có của bài toán.
+An **ill-conditioned** matrix can still produce a solution highly sensitive to error even with partial pivoting. Distinguish algorithm stability from inherent problem sensitivity.
 
-## 13. Epsilon, chuẩn hóa và hệ gần suy biến
+## 13. Epsilon, Scaling, and Near-Singular Systems
 
-Trong **số học chính xác**, một phần tử là trụ hợp lệ khi khác 0. Trong `double`, một số gần 0 có thể là kết quả làm tròn hoặc một trụ thực sự rất nhỏ.
+In **exact arithmetic**, an entry is a valid pivot iff nonzero. In `double`, a near-zero number may be rounding noise or a genuinely tiny pivot.
 
-Mã Java dùng ngưỡng tuyệt đối:
+The Java code uses an absolute threshold:
 
 ~~~text
 abs(value) <= epsilon
-=> xu ly nhu gia tri 0
+=> treat as 0
 ~~~
 
-Điều này dễ hiểu và hữu ích cho ví dụ số nhỏ, nhưng **phụ thuộc thang đo**. Cùng một hệ khi nhân toàn bộ một phương trình với 10^−12 có thể thay đổi việc trụ bị xem là 0 nếu giữ epsilon=10^−10.
+This is easy to understand and helpful for small-number examples, yet **scale-dependent**. Multiplying one equation by 10^−12 can change whether a pivot is treated as 0 if epsilon=10^−10 is kept fixed.
 
-### Ví dụ sai phân loại do epsilon lớn
+### Misclassification Example Due to Large Epsilon
 
-Xét hệ:
+Consider:
 
 ~~~text
 x + y = 2
 x + (1+10^(-12))*y = 2+10^(-12)
 ~~~
 
-Định thức toán học bằng 10^−12, nên hệ có nghiệm **duy nhất (1,1)**. Nhưng khi khử bằng double và dùng `epsilon=10^−10`, trụ thứ hai có độ lớn khoảng 10^−12, nhỏ hơn ngưỡng; thuật toán có thể **ước lượng rank=1** và gọi hệ là vô số nghiệm.
+The mathematical determinant is 10^−12, so the system has the **unique solution (1,1)**. Yet when eliminating in double with `epsilon=10^−10`, the second pivot has magnitude around 10^−12, below threshold; the algorithm may **estimate rank=1** and call the system infinitely many solutions.
 
-Đây là giới hạn của **quy tắc ngưỡng**, không phải bằng chứng hệ đại số có vô số nghiệm. Với dữ liệu đã làm tròn thành các số thực quá gần nhau, tình trạng có thể còn khó hơn.
+This is a limitation of **thresholding rules**, not proof that the algebraic system has infinitely many solutions. With input data already rounded into very close floating-point numbers, the situation can be even trickier.
 
-### Ngưỡng tương đối và chuẩn ma trận
+### Relative Thresholds and Matrix Norms
 
-Với input không đồng nhất về tỷ lệ, nên cân nhắc ngưỡng phụ thuộc chuẩn ma trận hoặc chuẩn cột/hàng, ví dụ `epsilonRelative * scale` đi kèm ngưỡng tuyệt đối trong một chính sách được thiết kế rõ. Thêm ngưỡng tương đối tùy tiện cũng có thể sai đối với các hàng có độ lớn chênh lệch cực lớn.
+For inputs with uneven scales, consider thresholds depending on matrix norm or column/row norms, e.g., `epsilonRelative * scale` combined with an absolute threshold under an explicit policy. Arbitrarily adding relative thresholds can also fail when rows differ wildly in magnitude.
 
-Trong ứng dụng số nghiêm túc, lựa chọn rank và phát hiện suy biến thường cần xem xét **SVD/QR**, condition number và tolerance theo bài toán, thay vì chỉ một con số epsilon cố định.
+In serious numerical applications, rank selection and singularity detection typically require **SVD/QR**, condition numbers, and problem-specific tolerances rather than a single fixed epsilon.
 
-### Sai số phần dư khác sai số nghiệm
+### Residual Error Differs from Solution Error
 
-**Residual** của một nghiệm x là:
+The **residual** of a solution x is:
 
 ~~~text
 r = A*x - b
 ||r||_infinity = max_i abs(r[i])
 ~~~
 
-Residual nhỏ nghĩa là x gần thỏa các phương trình. Nó **không bảo đảm** x gần nghiệm toán học thật nếu A rất ill-conditioned. Một thay đổi cực nhỏ ở b có thể làm nghiệm thay đổi rất lớn.
+A small residual means x nearly satisfies the equations. It **does not guarantee** x is close to the true mathematical solution if A is severely ill-conditioned. A tiny perturbation in b can cause a huge shift in x.
 
-Vì vậy báo cáo tốt nên ghi cả trạng thái nghiệm, rank ước lượng, các trụ và residual. Với yêu cầu chính xác cao, thêm kiểm tra condition/scale khi có thể.
+Therefore a good report records status, estimated rank, pivots, and residual. For high-precision needs, add condition/scale checks where possible.
 
-## 14. Ma trận chữ nhật và các trường hợp biên
+## 14. Rectangular Matrices and Edge Cases
 
-### Hệ thiếu phương trình (m<n)
+### Underdetermined System (m<n)
 
-Hai phương trình ba ẩn **không thể có nghiệm duy nhất** trên trường số thực nếu cả hai độc lập: rank≤m<n. Nó có thể **vô nghiệm hoặc vô số nghiệm**. Ví dụ phụ thuộc ở phần 5 có vô số nghiệm.
+Two equations in three unknowns **cannot have a unique solution** over real numbers if both are independent: rank≤m<n. It can have **no solution or infinitely many solutions**. The dependent example in Section 5 has infinitely many solutions.
 
-### Hệ thừa phương trình (m>n)
+### Overdetermined System (m>n)
 
-Hệ có thể vô nghiệm nếu các phương trình mâu thuẫn; nếu nhất quán và `rankA=n`, nó **có nghiệm duy nhất**. Nếu nhất quán nhưng rank<n, có vô số nghiệm.
+The system may have no solution if equations contradict; if consistent and `rankA=n`, it has a **unique solution**. If consistent yet rank<n, infinitely many solutions.
 
-### Hàng toàn 0
+### All-Zero Rows
 
-Hàng `0 0 ... 0 | 0` không tạo thêm ràng buộc. Hàng `0 0 ... 0 | c` với c khác 0 là mâu thuẫn. Hãy kiểm **vế phải** trước khi kết luận dựa vào hàng hệ số toàn 0.
+A row `0 0 ... 0 | 0` adds no constraint. A row `0 0 ... 0 | c` with c nonzero is a contradiction. Always check the **right-hand side** before concluding from an all-zero coefficient row.
 
-### Không có phương trình (m=0)
+### No Equations (m=0)
 
-Nếu còn n>0 ẩn, không có ràng buộc nên có vô số nghiệm; có thể trả nghiệm riêng toàn 0. Nếu m=n=0, không gian không có ẩn có đúng một bộ giá trị rỗng, nên nghiệm `[]` là duy nhất theo quy ước đại số.
+If n>0 unknowns remain, there are no constraints so infinitely many solutions exist; an all-zero particular solution can be returned. If m=n=0, the zero-unknown space has exactly one empty tuple, so `[]` is unique by algebraic convention.
 
-### Không có ẩn (n=0)
+### No Unknowns (n=0)
 
-Mọi phương trình trở thành `0=b[i]`. Nếu tất cả b[i]=0, nghiệm rỗng `[]` là duy nhất. Nếu có b[i] khác 0 thì vô nghiệm. Truyền n tường minh giúp chương trình hỗ trợ những ca này.
+Every equation becomes `0=b[i]`. If all b[i]=0, the empty tuple `[]` is unique. If any b[i] is nonzero, no solution exists. Passing n explicitly allows the program to handle these cases.
 
-### Input không phải hình chữ nhật
+### Non-Rectangular Input
 
-Nếu một hàng có số cột khác n, hệ không có mô tả ma trận m×n nhất quán. Mã Java ném `IllegalArgumentException` thay vì tự điền số 0 hoặc đọc ngoài mảng.
+If a row has column count ≠ n, the system lacks a consistent m×n matrix representation. The Java code throws `IllegalArgumentException` rather than zero-padding or reading out of bounds.
 
-### Dữ liệu không hữu hạn
+### Non-Finite Data
 
-`NaN` và `Infinity` không phải hệ số thực hữu hạn hợp lệ của mô hình đang dùng. Mã từ chối chúng để tránh phép chọn trụ có thứ tự không xác định hoặc phép khử lan truyền NaN.
+`NaN` and `Infinity` are not valid finite real coefficients in this model. The code rejects them to prevent undefined pivot ordering or NaN propagation during elimination.
 
-## 15. So sánh với các cách giải khác
+## 15. Comparison with Other Solvers
 
-| Phương pháp | Phù hợp khi | Điểm cần lưu ý |
+| Method | Suitable when | Notes |
 | --- | --- | --- |
-| Thế trực tiếp | Hệ rất nhỏ hoặc cấu trúc đặc biệt | Không tổng quát khi n lớn |
-| Quy tắc Cramer | Hệ vuông không suy biến rất nhỏ, mục tiêu lý thuyết | Đòi định thức; không phù hợp tính n lớn |
-| Khử Gauss + pivot | Hệ dense vừa/nhỏ, một vế phải | O(N³), cần xử lý near-zero |
-| Gauss–Jordan | Muốn RREF, dễ đọc nghiệm tổng quát | Khử cả trên và dưới |
-| LU với pivot | Nhiều vế phải cùng A | Phân tích một lần, thế hai hệ tam giác |
-| QR | Least squares, hệ thừa phương trình gần đủ hạng | Thường ổn định hơn normal equations |
-| SVD | Rank, hệ gần suy biến, nghiệm tối thiểu norm | Tốn chi phí hơn nhưng có thông tin singular values |
-| Cholesky | A đối xứng xác định dương | Cần đúng điều kiện của A |
-| Khử modulo p | Hệ trên trường hữu hạn modulo nguyên tố | Dùng nghịch đảo modulo, không dùng double |
-| Khử trên phân số | Đòi nghiệm hữu tỉ chính xác | Tử/mẫu có thể rất lớn |
+| Direct substitution | Very small systems or special structure | Does not generalize for large n |
+| Cramer's rule | Tiny nonsingular square systems, theoretical study | Needs determinants; unsuitable for large n |
+| Gaussian elimination + pivot | Small/medium dense systems, single RHS | O(N³), requires near-zero handling |
+| Gauss–Jordan | Want RREF, easy general-solution readout | Eliminates both above and below |
+| LU with pivoting | Multiple RHS with same A | Factor once, solve two triangular systems |
+| QR | Least squares, near-full-rank overdetermined systems | Generally more stable than normal equations |
+| SVD | Rank, near-singular systems, minimum-norm solutions | Higher cost, provides singular-value info |
+| Cholesky | Symmetric positive-definite A | Requires A to satisfy SPD conditions |
+| Elimination modulo p | Systems over finite fields mod prime | Uses modular inverses, not double |
+| Rational elimination | Exact rational solutions required | Numerators/denominators can grow huge |
 
-### Least squares không phải giải đúng Ax=b
+### Least Squares Is Not Solving Ax=b Exactly
 
-Nếu m>n và hệ vô nghiệm, có thể tìm x làm **tổng bình phương phần dư nhỏ nhất**. Đó là bài toán **least squares**, khác với “có x sao cho Ax=b chính xác”.
+If m>n and the system is inconsistent, one can find x minimizing the **sum of squared residuals**. That is the **least squares** problem, different from “does there exist x such that Ax=b exactly”.
 
-Mã trong bài trả `NO_SOLUTION` cho hệ vô nghiệm; nó **không** tự trả nghiệm least squares. Đừng nhầm một phương pháp xấp xỉ tối ưu phần dư với nghiệm đúng của hệ ban đầu.
+This lesson's code returns `NO_SOLUTION` for inconsistent systems; it **does not** return a least-squares solution. Do not confuse a residual-minimizing approximation with an exact solution to the original system.
 
-### Nghịch đảo ma trận không phải lựa chọn mặc định
+### Matrix Inversion Is Not the Default Choice
 
-Với A vuông không suy biến, x=A⁻¹b về mặt đại số. Nhưng tính toàn bộ ma trận nghịch đảo chỉ để giải một vế phải thường tốn công hơn và có thể làm tăng sai số so với giải trực tiếp bằng Gaussian/LU.
+For square nonsingular A, x=A⁻¹b algebraically. However, computing the entire inverse matrix just to solve one RHS usually does more work and can introduce extra error compared to solving directly via Gaussian/LU.
 
-## 16. Một số lỗi lập trình thường gặp
+## 16. Common Programming Mistakes
 
-| Lỗi | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Chia cho phần tử đường chéo bằng 0 | NaN/Infinity | Chọn trụ và đổi hàng |
-| Chọn pivot bằng trị tuyệt đối nhỏ nhất | Khuếch đại sai số | Chọn lớn nhất trong cột chưa khử |
-| Dùng pivot sau khi đã thay hàng mà không cập nhật | Khử sai | Đổi hàng trước rồi lấy trụ |
-| Không biến đổi cột b | Thay đổi hệ | Khử cả vế phải |
-| Duyệt vòng cột chỉ tới n−1 khi cập nhật hàng | Bỏ vế phải | `j <= n` |
-| Đặt `factor = aug[pivot]/aug[r]` | Hệ số khử ngược | `aug[r][col]/aug[pivot][col]` |
-| Tăng hàng trụ ngay khi cột toàn 0 | Hạng và nghiệm sai | Chỉ tăng rank khi tìm trụ |
-| Coi cột không có trụ là vô nghiệm | Bỏ qua biến tự do | Xét rank và hàng mâu thuẫn |
-| Chỉ kiểm rankA<n rồi kết luận vô số | Có thể hệ vô nghiệm | Kiểm rankAug trước |
-| Chỉ giải hệ vuông | Không xử lý m≠n | Theo dõi m,n riêng |
-| Giả định pivotColumns=[0,1,...] | Sai khi bỏ cột | Lưu chỉ số cột trụ |
-| Đặt biến tự do bằng 0 rồi nói duy nhất | Sai diễn giải | Trả trạng thái INFINITE |
-| Quên thế ngược từ trụ cuối | Dùng biến chưa biết | Duyệt trụ từ dưới lên |
-| Không kiểm đầu vào rỗng | Lỗi chỉ số | Truyền số ẩn tường minh |
-| Sử dụng `==0` trên double thiếu chính sách | Nhạy sai số | Đặt tolerance/scale có ý nghĩa |
-| Dùng epsilon tuyệt đối bất chấp thang | Sai phân loại rank | Nêu giới hạn; cân nhắc relative/QR/SVD |
-| Chuẩn hóa mỗi hàng sau phép khử rồi bỏ scale | Sai ngưỡng | Theo dõi thang nếu áp dụng |
-| Nhầm nhỏ residual với nghiệm chính xác | Sai về conditioning | Kiểm độ nhạy |
-| Dùng `int` cho ma trận hệ số chung | Không lưu được số thực | Dùng double hoặc rational đúng miền |
-| Hoán vị cột rồi quên hoán vị biến về | Trả nghiệm sai thứ tự | Theo dõi permutation |
-| Dùng phép chia thông thường modulo p | Sai trong trường hữu hạn | Nhân nghịch đảo modulo |
-| Gọi hệ vô nghiệm là least squares | Đổi bài toán | Phân biệt exact/approx |
-| Không so nghiệm với hệ gốc | Lỗi khó phát hiện | Tính residual trên A,b gốc |
+| Dividing by zero diagonal entry | NaN/Infinity | Pivot and swap rows |
+| Choosing smallest-magnitude pivot | Amplifies error | Choose largest in uneliminated column |
+| Using pivot after row swap without updating reference | Wrong elimination | Swap rows first then read pivot |
+| Failing to transform column b | Changes the system | Eliminate RHS as well |
+| Column loop stopping at n−1 when updating rows | Skips RHS | `j <= n` |
+| Setting `factor = aug[pivot]/aug[r]` | Inverted elimination factor | `aug[r][col]/aug[pivot][col]` |
+| Incrementing pivot row when column is all zero | Wrong rank and solution | Increment rank only when a pivot is found |
+| Treating a pivotless column as no solution | Misses free variables | Check rank and contradictory rows |
+| Checking only rankA<n and concluding infinite | System might be inconsistent | Check rankAug first |
+| Solving only square systems | Fails for m≠n | Track m,n separately |
+| Assuming pivotColumns=[0,1,...] | Wrong when columns skipped | Store pivot column indices |
+| Setting free variables to 0 and claiming unique | Misinterpretation | Return INFINITE status |
+| Forgetting back substitution from last pivot | Uses unknown variables | Iterate pivots bottom-up |
+| Failing to check empty inputs | Index errors | Pass unknown count explicitly |
+| Using `==0` on double without policy | Error-sensitive | Set meaningful tolerance/scale |
+| Using absolute epsilon regardless of scale | Wrong rank classification | Note limits; consider relative/QR/SVD |
+| Scaling each row mid-elimination without adjusting threshold | Wrong threshold checks | Track scaling if applied |
+| Confusing small residual with accurate solution | Conditioning mistake | Check sensitivity |
+| Using `int` for general coefficient matrices | Cannot store reals | Use double or domain-appropriate rationals |
+| Swapping columns and forgetting to unpermute variables | Solution returned in wrong order | Track permutation |
+| Using ordinary division modulo p | Wrong in finite field | Multiply by modular inverse |
+| Calling inconsistent systems least squares | Changes the problem | Distinguish exact/approx |
+| Not checking solution against original system | Hard-to-spot bugs | Compute residual on original A,b |
 
-## 17. Kiểm thử và oracle độc lập
+## 17. Testing and Independent Oracles
 
-### Ví dụ chuẩn cần có
+### Standard Cases to Include
 
-| Dạng hệ | Dữ liệu | Kết quả |
+| System type | Data | Result |
 | --- | --- | --- |
-| 3×3 đủ hạng | Hệ 2x+y−z=8; −3x−y+2z=−11; −2x+y+2z=−3 | UNIQUE: (2,3,−1) |
-| Trụ đầu bằng 0 | 0x+2y=4; x+y=3 | UNIQUE: (1,2), cần đổi hàng |
-| Phụ thuộc nhất quán | x+2y−z=3; 2x+4y−2z=6 | INFINITE, nghiệm riêng (3,0,0) |
-| Phụ thuộc mâu thuẫn | x+2y−z=3; 2x+4y−2z=7 | NO_SOLUTION |
-| Thừa phương trình | x+y=3; 2x+2y=6; x−y=1 | UNIQUE (2,1) |
-| Toàn 0 và b=0 | Hai hàng 0, hai ẩn | INFINITE |
-| Không có ẩn, b=0 | n=0 | UNIQUE [] |
-| Không có ẩn, b có phần tử 1 | n=0 | NO_SOLUTION |
-| Không có phương trình, n=2 | m=0 | INFINITE |
+| Full-rank 3×3 | 2x+y−z=8; −3x−y+2z=−11; −2x+y+2z=−3 | UNIQUE: (2,3,−1) |
+| Zero leading pivot | 0x+2y=4; x+y=3 | UNIQUE: (1,2), needs row swap |
+| Consistent dependent | x+2y−z=3; 2x+4y−2z=6 | INFINITE, particular (3,0,0) |
+| Contradictory dependent | x+2y−z=3; 2x+4y−2z=7 | NO_SOLUTION |
+| Overdetermined | x+y=3; 2x+2y=6; x−y=1 | UNIQUE (2,1) |
+| All zeros and b=0 | Two zero rows, two unknowns | INFINITE |
+| Zero unknowns, b=0 | n=0 | UNIQUE [] |
+| Zero unknowns, b has 1 | n=0 | NO_SOLUTION |
+| No equations, n=2 | m=0 | INFINITE |
 
-### Oracle định thức 2×2
+### 2×2 Determinant Oracle
 
-Với:
+With:
 
 ~~~text
 A=[ a b ]
@@ -1019,112 +1019,112 @@ A=[ a b ]
 det(A) = a*d - b*c
 ~~~
 
-Trên số thực **chính xác**, hệ 2×2 có nghiệm duy nhất khi det(A)≠0. Với det(A)=0 và b đã được xây từ một nghiệm cho trước, hệ luôn **nhất quán** nhưng không duy nhất.
+Over **exact** real numbers, a 2×2 system has a unique solution when det(A)≠0. With det(A)=0 and b constructed from a known vector, the system is always **consistent** yet non-unique.
 
-Test sinh b=A·(2,−1) trên toàn bộ 5⁴=625 ma trận có hệ số nguyên từ −2 tới 2. Khi det≠0, nghiệm duy nhất phải là (2,−1). Khi det=0, nghiệm vô số và nghiệm riêng của thuật toán phải thỏa hệ. Đây là oracle khác cấu trúc với khử Gauss.
+The test generates b=A·(2,−1) over all 5⁴=625 matrices with integer entries from −2 to 2. When det≠0, the unique solution must be (2,−1). When det=0, infinitely many solutions exist and the algorithm's particular solution must satisfy the system. This oracle is structurally independent of Gaussian elimination.
 
-### Test tính chất
+### Property Tests
 
-1. Nghiệm trả về phải có đúng n thành phần khi hệ nhất quán.
-2. Nếu UNIQUE, rankA=rankAug=n.
-3. Nếu INFINITE, rankA=rankAug<n và có n−rankA biến tự do.
-4. Nếu NO_SOLUTION, rankAug>rankA.
-5. `pivotColumns` tăng nghiêm ngặt, không trùng, thuộc [0,n).
-6. Số trụ không vượt min(m,n).
-7. Kết quả không phụ thuộc hoán vị các hàng trong **số học chính xác**; trong double có thể khác sai số nhỏ.
-8. Thêm một hàng `0=0` không đổi tập nghiệm.
-9. Nhân một phương trình với số khác 0 bảo toàn tập nghiệm toán học, dù epsilon tuyệt đối có thể làm thay đổi phân loại số học.
-10. Nếu b=A·xKnown và A đủ hạng cột, nghiệm phải gần xKnown.
-11. Tính `||Ax−b||∞` bằng dữ liệu gốc; đừng chỉ kiểm ma trận sau khử.
-12. Với hàng `0=c` c khác 0 rõ ràng, phải phân loại vô nghiệm.
-13. Nếu đổi hàng trước một trụ 0, nghiệm vẫn phải giống bài gốc.
-14. Test m<n, m=n, m>n, m=0 và n=0.
-15. Test hệ gần suy biến và nhiều thang dữ liệu, diễn giải sai lệch do epsilon.
-16. Kiểm đầu vào có `NaN`, `Infinity`, số cột thiếu/thừa phải bị từ chối.
+1. Returned solution must have exactly n components when consistent.
+2. If UNIQUE, rankA=rankAug=n.
+3. If INFINITE, rankA=rankAug<n and there are n−rankA free variables.
+4. If NO_SOLUTION, rankAug>rankA.
+5. `pivotColumns` strictly increasing, no duplicates, in [0,n).
+6. Pivot count at most min(m,n).
+7. Result independent of row permutations in **exact arithmetic**; in double small differences may occur.
+8. Appending a `0=0` row does not change the solution set.
+9. Multiplying an equation by a nonzero scalar preserves the mathematical solution set, though absolute epsilon can alter numerical classification.
+10. If b=A·xKnown and A has full column rank, solution must be close to xKnown.
+11. Compute `||Ax−b||∞` using original data; do not check only the eliminated matrix.
+12. With an obvious `0=c` row (c nonzero), must classify NO_SOLUTION.
+13. If rows are swapped before a zero pivot, solution must match the original system.
+14. Test m<n, m=n, m>n, m=0, and n=0.
+15. Test near-singular systems and multiple data scales, interpreting epsilon-induced shifts.
+16. Verify inputs with `NaN`, `Infinity`, or mismatched column counts are rejected.
 
-### Không chỉ nhìn stdout
+### Do Not Rely Only on Stdout
 
-Số học double có thể in đẹp với bốn chữ số thập phân dù phần dư không nhỏ. Vì vậy chương trình kiểm **residual riêng** với hệ gốc. Tương tự, nhìn một nghiệm riêng không đủ biết hệ UNIQUE hay INFINITE; cần đọc cả trạng thái/hạng.
+Double arithmetic can print nicely to four decimal places even when the residual is not small. Hence the program checks the **residual separately** against the original system. Similarly, looking at one particular solution does not distinguish UNIQUE from INFINITE; read status/rank as well.
 
-## 18. Khi cần nghiệm chính xác hoặc mô hình số khác
+## 18. When Exact Solutions or Other Number Models Are Needed
 
-### Số hữu tỉ chính xác
+### Exact Rational Numbers
 
-Nếu hệ số là các số nguyên nhỏ và đề đòi nghiệm phân số **chính xác**, có thể dùng phân số tử/mẫu BigInteger, rút gọn bằng gcd. Các phép khử vẫn như trên nhưng thay phép chia double bằng phép chia phân số.
+If coefficients are small integers and the problem demands **exact** fractional solutions, one can use BigInteger numerator/denominator fractions reduced by gcd. Elimination steps stay the same while replacing double division with fraction division.
 
-Đổi lại, kích thước tử/mẫu có thể tăng nhanh; nên cân nhắc khử không phân số (fraction-free elimination, ví dụ Bareiss trong các điều kiện thích hợp) hoặc thuật toán đại số máy tính.
+In trade, numerator/denominator sizes can grow rapidly; consider fraction-free elimination (e.g., Bareiss under suitable conditions) or computer algebra algorithms.
 
-### Hệ modulo số nguyên tố
+### Systems Modulo a Prime
 
-Với hệ trên trường F_p, một trụ khác 0 có nghịch đảo modulo p. Bước khử tương tự nhưng phép chia dùng **nghịch đảo nhân modulo**. Không thể lấy code double rồi ép kiểu khi cần nghiệm trong F_p; quy tắc hạng, số nghiệm và trường cơ sở cần phân biệt.
+For systems over the field F_p, every nonzero pivot has a modular inverse mod p. Elimination steps are similar, using **modular multiplicative inverse** for division. You cannot take double code and cast when solving in F_p; rank rules, solution counts, and the base field must be kept distinct.
 
-### Hệ bình phương tối thiểu và phân rã
+### Least Squares and Matrix Factorizations
 
-Nếu cần tối ưu sai số của một hệ vô nghiệm Ax=b, có thể chuyển sang least squares, thường dùng QR/SVD. Nếu cần kiểm rank ổn định trên dữ liệu gần suy biến, SVD cho thông tin singular values và ngưỡng rank có ý nghĩa hơn một epsilon tuyệt đối trên từng trụ.
+To optimize residual error for an inconsistent Ax=b, switch to least squares, usually via QR/SVD. For stable rank detection on near-singular data, SVD gives singular values and far more meaningful rank thresholds than an absolute epsilon on single pivots.
 
-Mục tiêu của khử Gauss trong bài là **giải hệ tuyến tính bằng các phép biến đổi hàng**, chứ không phải tự động giải mọi bài xấp xỉ hình học, regression hoặc sparse large-scale optimization.
+The goal of Gaussian elimination here is **solving linear systems via row operations**, not automatically solving every geometric approximation, regression, or sparse large-scale optimization problem.
 
-## 19. Bài tập thực hành
+## 19. Practice Exercises
 
-1. Viết ma trận mở rộng của hệ hai phương trình hai ẩn.
-2. Nêu ba phép biến đổi hàng bảo toàn tập nghiệm.
-3. Mô phỏng khử cột đầu của hệ ba phương trình ở phần 4.
-4. Giải thích vì sao phải đổi hàng khi trụ ban đầu bằng 0.
-5. Tính phần tử trụ lớn nhất theo trị tuyệt đối cho một cột có các giá trị −3,2,−2.
-6. Tự khử tiếp hệ 3×3 để thu dạng bậc thang.
-7. Thế ngược từ hàng cuối và kiểm nghiệm (2,3,−1).
-8. Giải hệ 0x+2y=4; x+y=3 bằng đổi hàng.
-9. Cài `partialPivot` chỉ đổi hàng.
-10. Cài `gaussianForwardElimination` có cập nhật vế phải.
-11. Cài `backSubstitution` sử dụng `pivotColumns`.
-12. Tự tạo một hệ bỏ cột x nhưng có trụ tại y,z.
-13. Tìm nghiệm tổng quát của x+2y−z=3.
-14. Với hệ x+2y−z=3; 2x+4y−2z=7, chứng minh vô nghiệm.
-15. Phân biệt rank(A) và rank([A|b]).
-16. Tạo một hệ m>n có nghiệm duy nhất.
-17. Tạo một hệ m<n có vô số nghiệm.
-18. Tạo một hệ m<n nhưng vô nghiệm.
-19. Giải thích vì sao hàng 0=0 không ảnh hưởng nghiệm.
-20. Giải thích vì sao hàng 0=5 là mâu thuẫn.
-21. Cài đọc input ma trận chữ nhật và kiểm mỗi hàng có đúng n hệ số.
-22. Trả một nghiệm riêng khi tồn tại biến tự do, ghi rõ không phải duy nhất.
-23. Tính cơ sở null space của hệ x+2y−z=3.
-24. Thử m=0,n=2 và lý giải vì sao vô số nghiệm.
-25. Thử m>0,n=0 với mọi b=0 và b có phần tử khác 0.
-26. Cài hàm residualInfinity trên A,b gốc.
-27. Kiểm định thức 2×2 làm oracle độc lập cho Gaussian.
-28. Sinh 625 ma trận 2×2 với hệ số từ −2 tới 2; thống kê 496 không suy biến và 129 suy biến.
-29. Tạo hệ gần suy biến với định thức 10^−12 và xem epsilon ảnh hưởng rank.
-30. Đổi toàn bộ một phương trình theo tỷ lệ 10^−12 và phân tích rủi ro epsilon tuyệt đối.
-31. So partial pivoting với không chọn pivot trên trụ đầu 0.
-32. Tìm một hệ ill-conditioned có residual nhỏ nhưng nghiệm rất nhạy.
-33. Nêu khác biệt giữa Gaussian elimination và Gauss–Jordan.
-34. Trình bày cách đổi cột của complete pivoting làm đổi thứ tự ẩn.
-35. Giải thích tại sao LU hữu ích với nhiều vế phải cùng A.
-36. Phân biệt giải exact Ax=b với least squares khi hệ vô nghiệm.
-37. Mô tả cách giải hệ modulo số nguyên tố bằng nghịch đảo nhân.
-38. Mô tả lợi ích và chi phí dùng phân số BigInteger.
-39. Chứng minh O(N³) thời gian khử Gauss cho ma trận vuông N×N.
-40. Viết property test khẳng định hoán đổi thứ tự phương trình không đổi tập nghiệm.
-41. Thử NaN/Infinity hoặc ma trận ragged và xác nhận API từ chối.
-42. Giải thích vì sao không nên tính A⁻¹ chỉ để giải một vế phải.
+1. Write the augmented matrix of a two-equation, two-unknown system.
+2. State the three row operations that preserve the solution set.
+3. Trace elimination of the first column for the 3-equation system in Section 4.
+4. Explain why rows must be swapped when the initial pivot is 0.
+5. Find the pivot with largest absolute value in a column with entries −3,2,−2.
+6. Complete eliminating the 3×3 system to row echelon form.
+7. Back-substitute from the last row and verify (2,3,−1).
+8. Solve 0x+2y=4; x+y=3 using a row swap.
+9. Implement `partialPivot` using row swaps only.
+10. Implement `gaussianForwardElimination` updating the right-hand side.
+11. Implement `backSubstitution` using `pivotColumns`.
+12. Construct a system skipping column x while having pivots in y,z.
+13. Find the general solution of x+2y−z=3.
+14. For x+2y−z=3; 2x+4y−2z=7, prove inconsistency.
+15. Distinguish rank(A) and rank([A|b]).
+16. Construct an m>n system with a unique solution.
+17. Construct an m<n system with infinitely many solutions.
+18. Construct an m<n system with no solution.
+19. Explain why row 0=0 does not affect solutions.
+20. Explain why row 0=5 is a contradiction.
+21. Implement reading rectangular matrix input and verifying each row has exactly n coefficients.
+22. Return a particular solution when free variables exist, explicitly noting non-uniqueness.
+23. Compute a null space basis for x+2y−z=3.
+24. Try m=0,n=2 and explain why infinitely many solutions exist.
+25. Try m>0,n=0 with all b=0 and with a nonzero b entry.
+26. Implement `residualInfinity` on original A,b.
+27. Check the 2×2 determinant as an independent oracle for Gaussian elimination.
+28. Generate 625 2×2 matrices with entries from −2 to 2; verify 496 nonsingular and 129 singular.
+29. Construct a near-singular system with determinant 10^−12 and observe how epsilon affects rank.
+30. Scale an entire equation by 10^−12 and analyze the risk of absolute epsilon.
+31. Compare partial pivoting against no pivoting on a zero leading pivot.
+32. Find an ill-conditioned system with small residual yet very sensitive solution.
+33. State differences between Gaussian elimination and Gauss–Jordan.
+34. Explain how column swaps in complete pivoting alter unknown ordering.
+35. Explain why LU is helpful for multiple RHS sharing A.
+36. Distinguish exact Ax=b solving from least squares on inconsistent systems.
+37. Describe how to solve systems modulo a prime using modular inverses.
+38. Describe benefits and costs of BigInteger fractions.
+39. Prove O(N³) time for Gaussian elimination on a square N×N matrix.
+40. Write a property test verifying reordering equations preserves the solution set.
+41. Try NaN/Infinity or ragged matrices and confirm the API rejects them.
+42. Explain why one should not compute A⁻¹ just to solve a single RHS.
 
-## 20. Checklist và tổng kết
+## 20. Checklist and Summary
 
-Trước khi áp dụng khử Gauss:
+Before applying Gaussian elimination:
 
-- Đã tách rõ **m phương trình, n ẩn và ma trận mở rộng [A|b]**?
-- Mỗi phép biến đổi hàng có cập nhật vế phải b?
-- Khi chọn trụ, đã xét các hàng chưa dùng và chọn **trị tuyệt đối lớn nhất** trong cột?
-- Nếu một cột không có trụ, đã **bỏ cột** chứ không kết luận vô nghiệm ngay?
-- Đã lưu **pivotColumns** để thế ngược đúng khi có biến tự do?
-- Đã kiểm hàng `0...0 | c` với c khác 0 để phát hiện vô nghiệm?
-- Đã phân biệt `rankA<rankAug`, `rankA=rankAug=n`, `rankA=rankAug<n`?
-- Nếu INFINITE, có nói rõ nghiệm trả về chỉ là **nghiệm riêng**?
-- Có xử lý m<n, m>n, hệ toàn 0, m=0 và n=0?
-- Có nêu **epsilon** là ngưỡng xấp xỉ, không phải một định lý toán học?
-- Có kiểm overflow/NaN/Infinity trong bước số thực và tính residual trên hệ gốc?
-- Có kiểm nghiệm qua một oracle độc lập hoặc thế trực tiếp?
-- Nếu bài yêu cầu độ chính xác cao/modulo, đã chọn mô hình số học phù hợp?
+- Clearly separated **m equations, n unknowns, and augmented matrix [A|b]**?
+- Does every row operation update the right-hand side b?
+- When choosing a pivot, inspected unused rows and selected the **largest magnitude** in the column?
+- If a column has no pivot, **skipped the column** rather than immediately concluding no solution?
+- Stored **pivotColumns** to back-substitute properly when free variables exist?
+- Checked rows `0...0 | c` with nonzero c to detect inconsistency?
+- Distinguished `rankA<rankAug`, `rankA=rankAug=n`, `rankA=rankAug<n`?
+- If INFINITE, clearly stated the returned vector is only a **particular solution**?
+- Handled m<n, m>n, all-zero systems, m=0, and n=0?
+- Noted **epsilon** is an approximation threshold, not a mathematical theorem?
+- Guarded against overflow/NaN/Infinity in floating-point steps and computed residual on original system?
+- Verified via an independent oracle or direct substitution?
+- If the problem requires high precision / modulo arithmetic, chosen an appropriate number model?
 
-**Kết luận:** khử Gauss dựa trên các phép biến đổi hàng bảo toàn tập nghiệm, chọn **phần tử trụ** để loại hệ số phía dưới, và **thế ngược** để tính nghiệm. Partial pivoting đổi hàng nhằm tránh trụ bằng 0 và cải thiện ổn định số. Theo hạng của A và ma trận mở rộng [A|b], hệ có **vô nghiệm**, **nghiệm duy nhất**, hoặc **vô số nghiệm**. Với ma trận vuông N×N, cách khử dense tiêu chuẩn tốn **O(N³) thời gian và O(N²) bộ nhớ**. Trong triển khai `double`, luôn phân biệt các mệnh đề của đại số chính xác với ước lượng rank theo epsilon; với hệ gần suy biến, kết quả cần được diễn giải thận trọng và có thể phải dùng những phương pháp số ổn định hơn.
+**Conclusion:** Gaussian elimination relies on solution-preserving row operations, chooses **pivots** to eliminate lower coefficients, and uses **back substitution** to compute solutions. Partial pivoting swaps rows to avoid zero pivots and improve numerical stability. By the ranks of A and the augmented matrix [A|b], a system has **no solution**, a **unique solution**, or **infinitely many solutions**. For a square N×N matrix, standard dense elimination takes **O(N³) time and O(N²) space**. In `double` implementations, always separate exact-algebra theorems from epsilon-based rank estimation; for near-singular systems, interpret results cautiously and consider more stable numerical methods.

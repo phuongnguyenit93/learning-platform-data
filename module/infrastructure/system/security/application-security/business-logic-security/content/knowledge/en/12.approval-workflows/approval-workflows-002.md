@@ -1,117 +1,117 @@
-# Approval reviewer selection: chọn người duyệt theo chính sách nghiệp vụ
+# Approval reviewer selection: selecting reviewers by business policy
 
-## 1. Mục tiêu bài học
+## 1. Lesson objectives
 
-Trong chương **Approval Workflows** của module **Bảo mật logic nghiệp vụ** (mã dịch vụ: SECURITY_APPLICATION_SECURITY_BUSINESS_LOGIC_SECURITY), **approval reviewer selection** là quá trình xác định ai được giao xem xét và quyết định một yêu cầu cụ thể.
+In the **Approval Workflows** chapter of the **Business Logic Security** module (service code: SECURITY_APPLICATION_SECURITY_BUSINESS_LOGIC_SECURITY), **approval reviewer selection** is the process of determining who is assigned to review and decide on a specific request.
 
-Chọn reviewer không chỉ là tìm một tài khoản có role APPROVER. Hệ thống phải xác định người đó có quyền với đúng đối tượng, đủ hạn mức, thuộc đúng phạm vi tổ chức, không có xung đột lợi ích bị cấm và đáp ứng yêu cầu độc lập với những người khác trong quy trình.
+Selecting a reviewer is not just finding an account with the APPROVER role. The system must verify that the person has permission for that exact object, sufficient approval limit, belongs to the right organizational scope, has no prohibited conflict of interest, and meets independence requirements relative to others in the workflow.
 
-Nếu bước lựa chọn sai, state machine vẫn có thể chạy đúng các trạng thái SUBMITTED → UNDER_REVIEW → APPROVED nhưng phê duyệt không có giá trị nghiệp vụ.
+If selection is wrong, the state machine may still cleanly transition through SUBMITTED → UNDER_REVIEW → APPROVED, yet the approval holds no business validity.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt tập ứng viên, người đủ điều kiện, người được phân công và người thực sự ra quyết định.
-- Thiết kế quy tắc lựa chọn dựa trên dữ liệu có thẩm quyền ở server.
-- Bảo vệ phân tách nhiệm vụ, phê duyệt nhiều vai trò và số người độc lập.
-- Xử lý người vắng mặt, ủy quyền và thay người duyệt mà không hạ chuẩn kiểm soát.
-- Ràng buộc assignment với revision, vòng duyệt và phiên bản chính sách.
-- Kiểm thử các cách lạm dụng việc chọn người duyệt, kể cả khi có request cạnh tranh.
+- Distinguish candidates, eligible reviewers, assignees, and actual decision makers.
+- Design selection rules grounded in authoritative server-side data.
+- Protect separation of duties, multi-role approvals, and independent reviewer counts.
+- Handle absence, delegation, and reviewer replacement without weakening controls.
+- Bind assignments to revision, approval round, and policy version.
+- Test reviewer-selection abuse cases, including under concurrent requests.
 
-## 2. Chọn sai reviewer tạo ra lỗ hổng gì?
+## 2. What vulnerabilities does poor reviewer selection create?
 
-Xét một yêu cầu chi trả do An tạo. Chính sách yêu cầu quản lý phụ trách ngân sách và một người thuộc tài chính cùng duyệt khi số tiền vượt ngưỡng.
+Consider a payout request created by An. Policy requires both a budget manager and a finance member to approve when the amount exceeds a threshold.
 
-Các lỗi sau đều có thể khiến yêu cầu được “duyệt thành công” sai chính sách:
+Each of the following mistakes can allow a request to be "successfully approved" in violation of policy:
 
-| Cách triển khai | Cách bị lạm dụng |
+| Implementation flaw | How it is abused |
 |---|---|
-| Client gửi approverId và server lưu trực tiếp | Người yêu cầu chỉ định người không đủ thẩm quyền hoặc một tài khoản mình kiểm soát |
-| Chỉ kiểm tra role APPROVER | Reviewer không có quyền trên đơn vị, ngân sách hoặc tenant của yêu cầu |
-| Chọn quản lý theo departmentId do client cung cấp | Người yêu cầu thay thuộc tính để đi vào nhánh phê duyệt dễ hơn |
-| Đếm số tài khoản đã duyệt | Một người dùng nhiều tài khoản hoặc nhiều role để đủ số lượng |
-| Khi không có reviewer thì tự duyệt | Người dùng tạo tình huống thiếu reviewer để bỏ qua kiểm soát |
-| Cho phép đổi reviewer không giới hạn | Người yêu cầu thử lại cho đến khi gặp người dễ thông qua |
-| Giữ assignment cũ sau khi tăng số tiền | Reviewer được giao theo hạn mức thấp nhưng quyết định trên nội dung vượt quyền |
-| Ủy quyền cho người tạo yêu cầu | Vòng ủy quyền làm mất quy tắc không tự duyệt |
-| Hai người đồng thời thay assignment | Reviewer cũ và reviewer mới đều có thể bỏ phiếu cho cùng một vị trí |
+| Client sends approverId and server saves it directly | Requester designates someone lacking authority or an account they control |
+| Checking only the APPROVER role | Reviewer lacks authority over the request's unit, budget, or tenant |
+| Selecting manager via client-supplied departmentId | Requester alters attribute to route into an easier approval branch |
+| Counting number of approving accounts | One person uses multiple accounts or roles to meet the count |
+| Self-approving when no reviewer exists | User manufactures a missing-reviewer state to bypass controls |
+| Allowing unlimited reviewer changes | Requester retries until landing on a compliant reviewer |
+| Keeping old assignment after amount increases | Reviewer assigned under a lower limit decides on out-of-authority content |
+| Delegating to the request creator | Delegation cycle defeats the no-self-approval rule |
+| Two people concurrently replacing an assignment | Both old and new reviewers end up able to vote on the same slot |
 
-Quyền quản trị hệ thống cũng không mặc nhiên là thẩm quyền duyệt nghiệp vụ. Người cấu hình tài khoản có thể không phải người được phép duyệt khoản chi.
+System administrator privileges also do not automatically confer business approval authority. Someone who configures accounts may not be authorized to approve expenditures.
 
-## 3. Phân biệt các khái niệm
+## 3. Distinguishing key concepts
 
-| Khái niệm | Ý nghĩa |
+| Concept | Meaning |
 |---|---|
-| Candidate | Người có thể được xét, ví dụ thành viên nhóm quản lý ngân sách |
-| Eligible reviewer | Candidate đáp ứng tất cả điều kiện của yêu cầu và vị trí duyệt tại thời điểm kiểm tra |
-| Assignee | Người được giao một vị trí duyệt cụ thể |
-| Reviewer | Chủ thể thực hiện việc xem xét; trong API phải xác định rõ có được ra quyết định hay chỉ được góp ý |
-| Decision maker | Danh tính được ghi nhận đã approve/reject và được tính vào điều kiện hoàn thành |
-| Approval slot | Một vị trí cần được đáp ứng, ví dụ BUSINESS_OWNER hoặc FINANCE |
-| Quorum | Số lượng và cơ cấu quyết định hợp lệ cần có để hoàn tất |
-| Approval round | Một vòng duyệt gắn với nội dung và điều kiện cụ thể |
-| Principal/person identity | Danh tính chuẩn dùng để xác định sự độc lập theo mô hình tổ chức |
+| Candidate | Someone who may be considered, e.g., a member of the budget management group |
+| Eligible reviewer | A candidate meeting all conditions of the request and approval slot at evaluation time |
+| Assignee | Person assigned to a specific approval slot |
+| Reviewer | Subject performing review; the API must specify whether they can decide or only comment |
+| Decision maker | Identity recorded as approving/rejecting and counted toward completion criteria |
+| Approval slot | A position that must be satisfied, e.g., BUSINESS_OWNER or FINANCE |
+| Quorum | Number and composition of valid decisions required to complete |
+| Approval round | A review cycle bound to specific content and conditions |
+| Principal/person identity | Canonical identity used to determine independence under the organizational model |
 
-Một người có thể đủ điều kiện nhưng chưa được phân công. Ngược lại, người đã được phân công hôm qua có thể không còn đủ điều kiện khi bấm duyệt hôm nay.
+Someone may be eligible without being assigned. Conversely, someone assigned yesterday may no longer be eligible when clicking approve today.
 
-Assignment là một phần bằng chứng về định tuyến. Nó không thay thế việc kiểm tra quyền tại thời điểm quyết định.
+Assignment is part of the routing evidence. It does not replace permission checks at decision time.
 
-### 3.1. Xác định đơn vị độc lập trước khi đếm
+### 3.1. Defining the unit of independence before counting
 
-Nếu yêu cầu nghiệp vụ là “hai người độc lập”, không được mặc định:
+If the business requirement is "two independent people", never assume:
 
 ~~~text
-hai userId khác nhau = hai người độc lập
+two distinct userIds = two independent people
 ~~~
 
-Cần dùng quan hệ danh tính có thẩm quyền, chẳng hạn personId trong hệ thống nhân sự, để nhận diện các tài khoản thuộc cùng một người. Không suy luận danh tính từ tên hiển thị hoặc so chuỗi email một cách tùy ý.
+Use authoritative identity relationships, such as personId in an HR system, to identify accounts belonging to the same person. Do not infer identity from display names or arbitrary email string matching.
 
-Trong một số tổ chức, độc lập còn có nghĩa là khác bộ phận, khác tuyến báo cáo hoặc không tham gia giao dịch. Những điều kiện này phải được đặc tả riêng; hai personId khác nhau mới chỉ đáp ứng yêu cầu “khác người”.
+In some organizations, independence also requires different departments, different reporting lines, or non-involvement in the transaction. Those conditions must be specified separately; two distinct personIds only satisfy "different individuals".
 
-Service account không được tính như một người phê duyệt chỉ vì có role tương tự. Nếu có bước đánh giá tự động, cần mô hình hóa nó như một loại kiểm soát riêng với ý nghĩa được chính sách công nhận.
+A service account must not be counted as a human approver merely because it carries a similar role. If automated evaluation exists, model it as a separate control type with semantics recognized by policy.
 
-## 4. Chính sách minh họa
+## 4. Illustrative policy
 
-Bài học dùng yêu cầu chi trả nội bộ bằng VND với chính sách giả định sau. Các ngưỡng chỉ phục vụ ví dụ:
+This lesson uses internal payout requests in VND with the following hypothetical policy. Thresholds are for illustration only:
 
-| Giá trị yêu cầu | Vị trí duyệt bắt buộc | Điều kiện |
+| Request value | Required approval slots | Conditions |
 |---|---|---|
-| Lớn hơn 0 và không quá 20 triệu | BUSINESS_OWNER | Một người phụ trách ngân sách đúng đơn vị, đủ hạn mức |
-| Trên 20 triệu đến 100 triệu | BUSINESS_OWNER và FINANCE | Hai người khác nhau, đúng phạm vi và đủ hạn mức |
-| Trên 100 triệu | BUSINESS_OWNER, FINANCE và RISK | Ba người khác nhau, đáp ứng từng thẩm quyền |
+| Greater than 0 and up to 20 million | BUSINESS_OWNER | One budget owner in the right unit with sufficient limit |
+| Over 20 million up to 100 million | BUSINESS_OWNER and FINANCE | Two different people, right scope and sufficient limits |
+| Over 100 million | BUSINESS_OWNER, FINANCE, and RISK | Three different people, each meeting respective authority |
 
-Các quy tắc áp dụng cho mọi mức:
+Rules applying across all tiers:
 
-- Người tạo và người thụ hưởng bị cấm tham gia quyết định theo chính sách ví dụ.
-- Mỗi reviewer thuộc đúng tenant, đang hoạt động và có quyền với đối tượng.
-- Assignment gắn với revision của yêu cầu và một approval round.
-- Một người không được tính vào hai slot trong cùng round.
-- Người yêu cầu không được sửa số tiền, đơn vị hoặc người thụ hưởng trong nội dung đang được duyệt mà vẫn giữ hiệu lực phê duyệt cũ.
-- Thiếu người phù hợp thì chuyển sang chờ định tuyến/xử lý ngoại lệ được kiểm soát; không tự giảm số slot.
+- The creator and beneficiary are prohibited from participating in the decision under the example policy.
+- Each reviewer belongs to the right tenant, is active, and has permission on the object.
+- Assignments bind to a request revision and an approval round.
+- One person cannot count toward two slots in the same round.
+- The requester cannot modify amount, unit, or beneficiary in content under review while keeping old approvals valid.
+- Lacking eligible reviewers transitions to controlled pending routing or exception handling; never silently reduce slot counts.
 
-“Đủ hạn mức” ở đây là đủ cho toàn bộ giá trị yêu cầu theo chính sách, không phải chia giá trị cho số reviewer. Nếu nghiệp vụ có cơ chế đồng phê duyệt hạn mức khác, phải đặc tả cơ chế đó riêng.
+"Sufficient limit" here means sufficient for the entire request value per policy, not dividing the value across reviewers. If the business uses another co-approval limit model, specify that mechanism explicitly.
 
-Với yêu cầu đa tiền tệ, phải quy định tỷ giá, thời điểm quy đổi và nguồn dữ liệu có thẩm quyền. Không so sánh trực tiếp các con số thuộc hai loại tiền khác nhau.
+For multi-currency requests, specify exchange rates, conversion timestamp, and authoritative data source. Never compare raw numbers across two different currencies directly.
 
-### 4.1. Dữ liệu nào có thẩm quyền?
+### 4.1. Which data is authoritative?
 
-| Thuộc tính | Nguồn quyết định |
+| Attribute | Authoritative source |
 |---|---|
-| Người tạo | Danh tính đã xác thực và bản ghi yêu cầu |
-| Tenant | Ngữ cảnh được kiểm chứng, ràng buộc trong truy vấn |
-| Số tiền, currency, người thụ hưởng | Revision yêu cầu được server xác thực và lưu |
-| Đơn vị chịu ngân sách | Quan hệ ngân sách/đối tượng có thẩm quyền, không chỉ một mã client tự khai |
-| Quản lý và tuyến tổ chức | Nguồn tổ chức được hệ thống tin cậy |
-| Role, phạm vi, hạn mức | Kho quyền và chính sách được quản lý |
-| Quan hệ ủy quyền | Bản ghi ủy quyền hợp lệ, có phạm vi và thời hạn |
-| Xung đột lợi ích | Dữ liệu quan hệ được xác minh và khai báo theo chính sách |
+| Creator | Authenticated identity and request record |
+| Tenant | Verified context, enforced in queries |
+| Amount, currency, beneficiary | Server-validated and persisted request revision |
+| Budget-bearing unit | Authoritative budget/object relationship, not a self-declared client code |
+| Managers and org hierarchy | Trusted organizational directory source |
+| Roles, scopes, limits | Managed entitlement and policy store |
+| Delegation relationships | Valid delegation record with scope and time bounds |
+| Conflicts of interest | Verified relationship data declared under policy |
 
-Dữ liệu do người dùng nhập có thể là một đề xuất cần xác thực. Nó không tự trở thành cơ sở có thẩm quyền để chọn chính người sẽ duyệt.
+User-supplied data can be a proposal requiring validation. It does not itself become an authoritative basis for choosing who will approve.
 
-Ví dụ, nếu cho phép chọn costCenter, server phải xác minh yêu cầu thực sự được phép dùng cost center đó; nếu không, người dùng có thể chọn đơn vị có tuyến duyệt thuận lợi hơn.
+For example, if selecting a costCenter is allowed, the server must verify the request is actually permitted to use that cost center; otherwise, a user could pick a unit with an easier approval route.
 
-### 4.2. Điều kiện đủ tư cách
+### 4.2. Eligibility conditions
 
-Có thể mô tả:
+This can be expressed as:
 
 ~~~text
 eligible(person, requestRevision, slot, context) =
@@ -125,98 +125,98 @@ eligible(person, requestRevision, slot, context) =
     ∧ policyConditionsSatisfied(context)
 ~~~
 
-Sau đó, bộ chọn còn phải thỏa điều kiện **giữa các reviewer**:
+Next, the selector must satisfy **cross-reviewer** conditions:
 
 ~~~text
-mọi slot bắt buộc đều được gán
-mọi assignment đều hợp lệ
-mỗi người chỉ chiếm số slot được chính sách cho phép
-các ràng buộc độc lập giữa người/đơn vị/tuyến báo cáo đều đúng
+every required slot is assigned
+every assignment is valid
+each person occupies at most the policy-permitted number of slots
+independence constraints across people/units/reporting lines all hold
 ~~~
 
-Kiểm tra eligible cho từng người riêng lẻ chưa chứng minh cả kế hoạch duyệt hợp lệ.
+Checking individual eligibility does not prove the overall review plan is valid.
 
-## 5. Bài toán lựa chọn là bài toán thỏa ràng buộc
+## 5. Selection is a constraint-satisfaction problem
 
-Giả sử hai slot bắt buộc có tập người đủ điều kiện:
+Suppose two required slots have eligible sets:
 
 ~~~text
 BUSINESS_OWNER: {Lan, Minh}
 FINANCE:        {Lan}
 ~~~
 
-Nếu thuật toán luôn chọn người đầu tiên cho từng slot:
+If an algorithm always picks the first person for each slot:
 
 ~~~text
 BUSINESS_OWNER = Lan
-FINANCE = không còn ai khác
+FINANCE = nobody left
 ~~~
 
-Nó có thể kết luận sai rằng không đủ reviewer, dù có phương án:
+It may falsely conclude there are not enough reviewers, even though a valid assignment exists:
 
 ~~~text
 BUSINESS_OWNER = Minh
 FINANCE = Lan
 ~~~
 
-Với yêu cầu “khác người”, đây có thể được mô hình hóa như bài toán ghép slot với person, mỗi person có sức chứa một. Khi có thêm điều kiện khác bộ phận hoặc quan hệ xung đột giữa người với người, cần bộ giải ràng buộc hoặc tìm kiếm có giới hạn phù hợp với quy mô.
+For "distinct people", this can be modeled as matching slots to persons where each person has capacity one. When additional conditions like different departments or interpersonal conflicts apply, use a constraint solver or bounded search appropriate to the scale.
 
-Điều không được làm là cho Lan chiếm cả hai slot chỉ để tránh lỗi thuật toán.
+What must never be done is letting Lan fill both slots simply to avoid an algorithm failure.
 
-### 5.1. Quy tắc ưu tiên chỉ chạy sau các điều kiện bắt buộc
+### 5.1. Priority rules run only after mandatory conditions
 
-Giữa nhiều kế hoạch đều hợp lệ, hệ thống có thể ưu tiên theo tải công việc, khu vực, ca trực hoặc thứ tự ổn định. Việc chọn ngẫu nhiên cũng chỉ được thực hiện trong tập đáp ứng cùng mức kiểm soát.
+Among multiple valid plans, the system can prioritize by workload, region, shift, or deterministic order. Random selection may only happen within the set meeting the same control level.
 
-Một reviewer “đang rảnh” không được thay reviewer có thẩm quyền cao hơn nếu người đó thiếu hạn mức hoặc thiếu phạm vi. Thứ tự ưu tiên là cách vận hành trong tập hợp lệ, không phải lý do nới điều kiện đủ tư cách.
+An "available" reviewer must not replace a higher-authority reviewer if they lack the limit or scope. Priority order is an operational preference within the valid set, not a reason to relax eligibility conditions.
 
-Cũng cần hạn chế việc liên tục tính lại kế hoạch do người yêu cầu kích hoạt. Nếu mỗi lần resubmit lại chọn bộ người khác mà không đổi nội dung, tính ngẫu nhiên có thể trở thành đường tìm kiếm reviewer thuận lợi.
+Also restrict repeated plan recalculation triggered by the requester. If each resubmission picks a different set of people without changing content, randomness can become a path to search for a favorable reviewer.
 
-### 5.2. Không có kế hoạch hợp lệ là một kết quả nghiệp vụ
+### 5.2. Having no valid plan is a business outcome
 
-Các trường hợp cần phân biệt:
+Distinguish these cases:
 
-- Không có candidate cho một slot.
-- Có candidate nhưng tất cả không đủ điều kiện.
-- Mỗi slot có người đủ điều kiện nhưng không có tổ hợp đáp ứng yêu cầu độc lập.
-- Nguồn quyền/tổ chức chưa đủ tin cậy hoặc đang không truy cập được.
-- Có kế hoạch hợp lệ nhưng tất cả reviewer chưa sẵn sàng xử lý.
+- No candidates exist for a slot.
+- Candidates exist, but none are eligible.
+- Each slot has eligible candidates, but no combination satisfies independence requirements.
+- Entitlement/org sources are untrusted or currently unreachable.
+- A valid plan exists, but all reviewers are currently unavailable.
 
-Thông thường, hệ thống lưu yêu cầu ở trạng thái chờ định tuyến hoặc cần hỗ trợ. Chưa đủ dữ liệu để chọn reviewer không phải bằng chứng cho phép bỏ qua reviewer.
+Typically, the system places the request in a pending-routing or assistance-required state. Insufficient data to pick a reviewer is never permission to skip the reviewer.
 
-## 6. Quy trình chọn và lưu assignment ở server
+## 6. Server-side selection and assignment persistence flow
 
-Một luồng định tuyến có thể gồm:
+A routing flow may look like:
 
 ~~~text
-Xác thực người yêu cầu định tuyến
-    → đọc đúng đối tượng trong tenant
-    → khóa/kiểm tra revision và version
-    → xác định chính sách áp dụng
-    → lấy dữ liệu tổ chức và quyền có thẩm quyền
-    → tính tập đủ điều kiện cho từng slot
-    → giải ràng buộc của toàn bộ kế hoạch
-    → lưu round, assignment, audit và outbox
+Authenticate routing caller
+    → load target object within tenant
+    → lock/verify revision and version
+    → determine applicable policy
+    → fetch authoritative org and entitlement data
+    → compute eligible set per slot
+    → solve constraints for the complete plan
+    → persist round, assignments, audit, and outbox
     → commit
 ~~~
 
-### 6.1. Bảo vệ dữ liệu được dùng để định tuyến
+### 6.1. Protecting data used for routing
 
-Số tiền, người thụ hưởng, đơn vị ngân sách hoặc loại giao dịch có thể làm thay đổi tuyến duyệt. Khi bắt đầu round, phải gắn quyết định định tuyến với một revision xác định của các trường này.
+Amount, beneficiary, budget unit, or transaction type can alter the approval route. When starting a round, bind the routing decision to a specific revision of these fields.
 
-Nếu nội dung thay đổi từ 15 triệu lên 150 triệu:
+If content changes from 15 million to 150 million:
 
-- Không giữ nguyên tuyến chỉ có BUSINESS_OWNER.
-- Không áp dụng quyết định đã ký cho revision cũ lên revision mới.
-- Tạo revision và round mới hoặc thực hiện quy trình tái phê duyệt được chính sách quy định.
-- Giữ lịch sử assignment và quyết định cũ để truy vết.
+- Do not keep the BUSINESS_OWNER-only route.
+- Do not apply decisions signed on the old revision to the new revision.
+- Create a new revision and round or execute the policy-defined re-approval workflow.
+- Retain old assignments and decisions for traceability.
 
-Nếu có trường không ảnh hưởng đến phê duyệt, như một ghi chú thuần mô tả, chính sách có thể cho phép sửa mà không hủy round. Phải xác định tập trường đó rõ ràng; không để client tự đánh dấu thay đổi là “không quan trọng”.
+If certain fields do not affect approval, such as a purely descriptive note, policy may allow editing without invalidating the round. Define that field set explicitly; never let the client flag a change as "minor".
 
-Một hash của nội dung giúp đối chiếu đúng revision, nhưng không tự xác minh nội dung hợp lệ hoặc cấp thẩm quyền phê duyệt.
+A content hash helps verify matching revisions, but does not itself validate business correctness or approval authority level.
 
-### 6.2. Lưu phiên bản chính sách và dữ liệu tổ chức
+### 6.2. Persisting policy version and organizational data
 
-Một bản ghi round nên giải thích được vì sao các reviewer này được chọn:
+A round record should explain why these reviewers were chosen:
 
 ~~~text
 roundId, requestId, requestRevision
@@ -227,21 +227,21 @@ selectedAssignments
 routingReason, createdAt, routingActor
 ~~~
 
-Snapshot phục vụ tính nhất quán và audit. Nó không làm quyền cũ có hiệu lực vô hạn.
+Snapshots support consistency and auditing. They do not keep stale permissions valid forever.
 
-Cần phân biệt:
+Distinguish between:
 
-- **Tại định tuyến:** kế hoạch hợp lệ theo dữ liệu và chính sách áp dụng lúc chọn.
-- **Tại quyết định:** người thực hiện vẫn đáp ứng điều kiện cần thiết để quyết định được tính.
-- **Tại thực thi nghiệp vụ:** tập quyết định còn đáp ứng chính sách về nội dung, hiệu lực và điều kiện giải ngân/thực thi.
+- **At routing:** the plan is valid per data and policy applicable at selection time.
+- **At decision:** the actor still meets necessary conditions for the decision to count.
+- **At business execution:** the decision set still satisfies policy on content, validity, and disbursement/execution conditions.
 
-Khi chính sách thay đổi, hệ thống phải có quy tắc rõ về round đang mở: áp dụng bản mới, yêu cầu định tuyến lại hay cho phép tiếp tục bản đã chốt trong một phạm vi xác định. Người dùng không được tự gửi policyVersion cũ để chọn chế độ dễ hơn.
+When policy changes, the system must define clear rules for open rounds: apply the new version, require re-routing, or permit continuing the locked plan within a defined scope. Users must not supply an old policyVersion to pick a more lenient mode.
 
-Nếu dữ liệu quyền/tổ chức ở dịch vụ ngoài, transaction cơ sở dữ liệu cục bộ không khóa được dịch vụ đó. Phải quy định độ mới dữ liệu, cách kiểm chứng phiên bản và hành vi khi không xác nhận được thẩm quyền. Với yêu cầu thu hồi quyền có hiệu lực ngay, cần cơ chế kiểm tra/phối hợp đáp ứng cam kết đó; chỉ lưu một snapshot cũ là chưa đủ.
+If entitlement/org data lives in an external service, local database transactions cannot lock that service. Specify data freshness, version verification, and behavior when authority cannot be confirmed. Where immediate revocation is required, implement verification/coordination mechanisms meeting that guarantee; storing a stale snapshot alone is insufficient.
 
-### 6.3. Java minh họa tầng định tuyến
+### 6.3. Java illustration of the routing layer
 
-Đây là mã phác thảo dùng các interface giả định, không phải chương trình độc lập. Snapshot nội dung và các nguồn quyền trong ví dụ do server cung cấp; giao thức đọc dữ liệu có thẩm quyền phải được triển khai theo yêu cầu nhất quán thực tế.
+This is a sketch using hypothetical interfaces, not a standalone program. Content snapshots and entitlement sources in the example are server-provided; protocols for reading authoritative data must match real consistency requirements.
 
 ~~~java
 RoutingResult routeReview(Actor actor, RouteCommand cmd) {
@@ -269,7 +269,7 @@ RoutingResult routeReview(Actor actor, RouteCommand cmd) {
                 eligibleBySlot, requirements,
                 policy.independenceRules());
 
-        // Kiểm tra toàn kế hoạch trước khi lưu, không chỉ từng người.
+        // Validate the entire plan before saving, not just individuals.
         planValidator.requireValid(
                 plan, snapshot, requirements, policy, facts);
 
@@ -289,60 +289,60 @@ RoutingResult routeReview(Actor actor, RouteCommand cmd) {
 }
 ~~~
 
-Các điểm quan trọng:
+Key points:
 
-- Không có tham số reviewerId tự do được lưu trực tiếp vào assignment.
-- selector không được giảm requirements khi không tìm thấy lời giải.
-- requireFeasiblePlan thất bại thì không có round phê duyệt nửa vời; yêu cầu vẫn chưa được phê duyệt.
-- requireState và requireNoActiveRound ngăn việc gọi lại định tuyến để thay bộ reviewer đang hoạt động.
-- Các luồng thay đổi cùng request phải dùng cơ chế khóa/version nhất quán.
-- Unique constraint nên ngăn nhiều active round trái chính sách và nhiều assignment đang hiệu lực cho cùng slot; nếu mỗi người chỉ được chiếm một slot, cần thêm ràng buộc tương ứng theo personId.
-- Notification được phát sau commit qua outbox; nhận email không phải điều kiện cấp quyền.
+- No free-form reviewerId parameter is written directly into an assignment.
+- selector must not drop requirements when no solution is found.
+- If requireFeasiblePlan fails, no half-baked approval round exists; the request remains unapproved.
+- requireState and requireNoActiveRound prevent re-invoking routing to swap an active reviewer set.
+- All flows mutating the same request must use a consistent locking/versioning protocol.
+- Unique constraints should prevent multiple active rounds violating policy and multiple active assignments for the same slot; if each person may occupy only one slot, add a corresponding constraint on personId.
+- Notifications are emitted post-commit via outbox; receiving an email is not a permission grant.
 
-Nếu API định tuyến hỗ trợ idempotency, receipt phải gắn khóa với nội dung command và trả lại round đã tạo. Nếu chọn trả xung đột cho một request định tuyến lặp, client truy vấn round hiện có; không vì mất response mà chạy lại phép chọn để tạo round mới.
+If the routing API supports idempotency, receipts must bind the key to command content and return the already created round. If returning a conflict for repeated routing requests, the client queries the existing round; never re-run selection to create a new round just because a response was lost.
 
-Khi không chọn được reviewer, có thể dùng một transaction riêng theo thiết kế để ghi trạng thái chờ định tuyến và mã lý do. Mã lý do không được diễn giải thành quyền tự động duyệt.
+When no reviewer can be selected, a separate transaction by design can record a pending-routing status and reason code. Reason codes must never be interpreted as automatic approval authority.
 
-## 7. Lựa chọn từ gợi ý của người dùng
+## 7. Selecting from user suggestions
 
-Một số sản phẩm cho người yêu cầu chọn reviewer vì họ biết chuyên môn hoặc đơn vị liên quan. Điều đó vẫn có thể phù hợp nếu gợi ý không trở thành quyền tự cấp.
+Some products let requesters pick reviewers because they know domain expertise or relevant units. That can be safe if suggestions do not become self-granted authority.
 
-Có ba mô hình thường gặp:
+Three common patterns:
 
-| Mô hình | Quy tắc an toàn |
+| Pattern | Security rule |
 |---|---|
-| Server tự chọn | Client không quyết định assignment; có thể xem kế hoạch trong phạm vi được phép |
-| Client chọn trong danh sách server cấp | Server kiểm tra lại người được chọn tại lúc lưu; danh sách cũ không bảo đảm còn hợp lệ |
-| Client đề xuất người ngoài danh sách | Đề xuất đi qua quy trình xác minh có kiểm soát, chưa được tính là assignment có quyền |
+| Server auto-selects | Client does not decide assignments; may view plan within allowed scope |
+| Client picks from server-provided list | Server re-validates chosen person on save; stale list does not guarantee current validity |
+| Client suggests someone outside list | Suggestion goes through controlled verification; does not immediately become an authoritative assignment |
 
-Dù dùng mô hình nào, server vẫn phải kiểm tra tenant, object scope, hạn mức, xung đột và tính hợp lệ của cả nhóm.
+Regardless of pattern, the server must verify tenant, object scope, limits, conflicts, and group-wide validity.
 
-Không chỉ kiểm tra reviewerId từng xuất hiện trong một response trước đó. Giữa thời điểm hiển thị và lúc submit, quyền, tổ chức, yêu cầu hoặc assignment khác có thể thay đổi.
+Do not just check whether reviewerId appeared in an earlier response. Between display and submission, permissions, organization, request, or other assignments may have changed.
 
-Nếu cho phép lựa chọn trong tập hợp lệ, cần cân nhắc rủi ro người yêu cầu chủ động chọn người quen để thông qua giao dịch. Chính sách có thể hạn chế một số slot do server phân công độc lập, dù người dùng được đề xuất ở slot khác.
+When picking from a valid set is allowed, weigh the risk of requesters intentionally choosing acquaintances to push transactions through. Policy may reserve certain slots for independent server assignment even if users suggest other slots.
 
-## 8. Vắng mặt, fallback và delegation
+## 8. Absence, fallback, and delegation
 
-### 8.1. Không có mặt khác với không đủ thẩm quyền
+### 8.1. Unavailability differs from insufficient authority
 
-Một reviewer có thể đủ tư cách nhưng đang nghỉ. Hệ thống có thể chờ, nhắc việc, chuyển tuyến hoặc dùng người thay thế theo chính sách. Thời gian chờ lâu không tự tạo thẩm quyền cho người khác.
+An eligible reviewer may be on leave. The system can wait, remind, escalate, or substitute per policy. Long wait times do not automatically grant authority to someone else.
 
-Fallback phải được định nghĩa trước, ví dụ:
+Fallbacks must be pre-defined, for example:
 
 ~~~text
-Quản lý ngân sách được chỉ định
-    → quản lý cấp trên có thẩm quyền tương ứng
-    → pool dự phòng được phê chuẩn
-    → trạng thái cần xử lý ngoại lệ
+Designated budget manager
+    → upper-tier manager with corresponding authority
+    → approved backup pool
+    → exception-handling state
 ~~~
 
-Mỗi bước vẫn áp dụng tenant, phạm vi, hạn mức, phân tách nhiệm vụ và yêu cầu độc lập. Chức danh cao hơn trong sơ đồ tổ chức không tự chứng minh đủ quyền nghiệp vụ.
+Every step still enforces tenant, scope, limit, separation of duties, and independence rules. A higher title on an org chart does not automatically prove business approval authority.
 
-Không dùng “chọn bất kỳ admin nào”, “giảm còn một người” hoặc “hết hạn thì auto-approve” làm nhánh mặc định để giải quyết thiếu reviewer.
+Never use "pick any admin", "reduce to one person", or "auto-approve on timeout" as default branches to resolve missing reviewers.
 
-### 8.2. Delegation phải là một quyền có phạm vi
+### 8.2. Delegation must be scoped authority
 
-Bản ghi ủy quyền có thể cần:
+A delegation record may require:
 
 ~~~text
 delegationId
@@ -354,114 +354,114 @@ allowSubdelegation
 createdBy, approvalEvidence, revokedAt
 ~~~
 
-Một delegation hợp lệ không chỉ là quan hệ “A chọn B”. Hệ thống phải xác minh A có quyền được ủy quyền trong phạm vi đó, người thiết lập có thẩm quyền và B được phép thực hiện theo mô hình ủy quyền đã chọn.
+A valid delegation is not just "A picks B". The system must verify A holds authority within that scope, the creator of the delegation was authorized, and B is permitted to act under the chosen delegation model.
 
-Có hệ thống yêu cầu B vốn đã có thẩm quyền tương ứng; hệ thống khác cho phép B nhận một năng lực ủy quyền giới hạn. Cả hai đều phải bảo đảm quyền có hiệu lực không vượt phạm vi được phép của chính sách và nguồn ủy quyền.
+Some systems require B to already hold equivalent authority; others grant B limited delegated capacity. Both must ensure effective authority never exceeds policy bounds or the delegating source.
 
-Các kiểm tra thường cần:
+Typical required checks:
 
-- Delegation còn hiệu lực, chưa bị thu hồi.
-- Slot, đối tượng và hạn mức thuộc phạm vi cho phép.
-- Người nhận không phải người tạo/người hưởng lợi bị cấm.
-- Không tạo vòng ủy quyền hoặc chuỗi vượt độ sâu cho phép.
-- Không làm một người được tính thành nhiều người độc lập.
-- Lưu cả người thực hiện thực tế và nguồn thẩm quyền được sử dụng.
+- Delegation is active and unrevoked.
+- Slot, object, and limit fall within permitted scope.
+- Delegate is not a prohibited creator/beneficiary.
+- No delegation loops or chains exceeding allowed depth.
+- Does not allow one person to count as multiple independent people.
+- Persists both the actual acting person and the authority source used.
 
-### 8.3. Kiểm tra lại cả nhóm sau khi thay bằng người được ủy quyền
+### 8.3. Re-checking the entire group after substituting a delegate
 
-Ví dụ:
+Example:
 
 ~~~text
 BUSINESS_OWNER = Minh
 FINANCE = Lan
 
-Minh ủy quyền BUSINESS_OWNER cho Lan.
+Minh delegates BUSINESS_OWNER to Lan.
 ~~~
 
-Nếu chính sách yêu cầu hai người khác nhau, phương án sau không hợp lệ:
+If policy requires two distinct individuals, the following outcome is invalid:
 
 ~~~text
-BUSINESS_OWNER = Lan, thay Minh
+BUSINESS_OWNER = Lan, acting for Minh
 FINANCE = Lan
 ~~~
 
-Phải tìm người khác cho một slot hoặc giữ trạng thái chờ.
+Another person must be found for one slot, or the request stays pending.
 
-Hai reviewer khác nhau cùng ủy quyền cho một người cũng không tạo thành hai quyết định độc lập. Ngược lại, một nguồn thẩm quyền được chia qua nhiều người có thể vẫn không đáp ứng quy tắc về các nguồn độc lập, nếu chính sách yêu cầu điều đó.
+Two different reviewers delegating to the same person likewise do not yield two independent decisions. Conversely, one authority source split across multiple people may still fail independent-source rules if policy requires separate sources.
 
-Vì vậy mô hình cần giữ được **người quyết định thực tế**, **nguồn thẩm quyền** và **slot được đáp ứng**, thay vì chỉ lưu một approverId đã bị thay thế.
+Therefore the model must retain the **actual decision maker**, **authority source**, and **satisfied slot**, rather than only storing a substituted approverId.
 
-## 9. Thay reviewer mà không tạo đường lách
+## 9. Replacing a reviewer without creating bypass paths
 
-### 9.1. Reassignment là một command nghiệp vụ
+### 9.1. Reassignment is a business command
 
-Thay người duyệt cần có:
+Replacing a reviewer requires:
 
-- Actor được phép thay assignment trong đúng phạm vi.
-- Lý do thuộc chính sách và được audit.
-- Version của request/round/assignment để phát hiện dữ liệu cũ.
-- Kiểm tra đủ tư cách người thay và ràng buộc toàn nhóm.
-- Vô hiệu hóa assignment cũ và tạo assignment mới một cách nguyên tử.
-- Notification cho các bên phù hợp sau commit.
+- An actor authorized to change assignments within that scope.
+- A policy-valid, audited reason.
+- Request/round/assignment versions to detect stale data.
+- Re-checking eligibility of the replacement and group-wide constraints.
+- Atomically deactivating the old assignment and creating the new assignment.
+- Post-commit notifications to relevant parties.
 
-Một link hoặc tab cũ của reviewer đã bị thay không được tiếp tục tạo quyết định có hiệu lực. Endpoint quyết định phải kiểm tra assignment đang hoạt động, không chỉ kiểm tra người đó có từng được giao.
+An old link or open tab belonging to a replaced reviewer must not continue to produce valid decisions. The decision endpoint must verify an active assignment, not merely whether the person was ever assigned.
 
-### 9.2. Không xóa lịch sử để thay đổi kết quả
+### 9.2. Never erase history to alter an outcome
 
-Nếu reviewer đã reject, việc thay người không được mặc định xóa quyết định đó rồi tiếp tục tìm một người approve.
+If a reviewer has already rejected, replacing them must not by default erase that decision and keep searching for someone to approve.
 
-Quy trình khiếu nại hoặc xét lại, nếu có, phải xác định:
+An appeal or reconsideration workflow, if supported, must define:
 
-- Ai được mở lại và vì lý do gì.
-- Có cần revision mới hoặc cấp duyệt cao hơn không.
-- Những quyết định nào còn hiệu lực.
-- Quorum và yêu cầu độc lập của vòng xét lại.
-- Giới hạn và khả năng phát hiện việc lặp lại để tìm kết quả thuận lợi.
+- Who may reopen and for what reason.
+- Whether a new revision or higher approval tier is required.
+- Which prior decisions remain valid.
+- Quorum and independence rules for the reconsideration round.
+- Limits and detection against repeated attempts to find a favorable outcome.
 
-Giữ quyết định cũ dưới dạng bằng chứng không sửa/xóa tùy ý. Nếu hiệu lực thay đổi, ghi sự kiện hoặc trạng thái hiệu lực riêng để giải thích; không viết lại lịch sử như thể quyết định chưa từng tồn tại.
+Preserve old decisions as evidence not subject to arbitrary edits or deletion. If validity changes, record a separate event or validity status to explain why; never rewrite history as if the decision never existed.
 
-### 9.3. Chống cuộc đua approve và reassign
+### 9.3. Preventing approve-vs-reassign races
 
-Ví dụ reviewer cũ đang bấm duyệt đúng lúc operator thay người. Hai command phải tranh chấp qua cùng cơ chế nhất quán trên round/assignment:
-
-~~~text
-Nếu approve thắng:
-    quyết định được ghi theo assignment còn hiệu lực
-    reassignment phải xử lý lại theo trạng thái mới và chính sách
-
-Nếu reassign thắng:
-    assignment cũ mất hiệu lực
-    approve dựa trên assignment/version cũ bị từ chối
-~~~
-
-Nếu mọi luồng không dùng cùng giao thức khóa/version, cả hai đều có thể cho rằng mình đang xử lý assignment hiện tại.
-
-## 10. Từ assignment đến quyết định có hiệu lực
-
-### 10.1. Endpoint approve phải xác nhận lại điều gì?
-
-Khi nhận command approve, server cần xác định actor từ danh tính đã xác thực rồi kiểm tra tối thiểu:
+Suppose an old reviewer clicks approve at the exact moment an operator reassigns. Both commands must contend via the same consistency mechanism on the round/assignment:
 
 ~~~text
-request thuộc đúng tenant và phạm vi actor
-assignment thuộc đúng request và round đang xử lý
-assignment còn hoạt động và gắn đúng revision
-actor là người được phép thực hiện assignment
-delegation, nếu có, vẫn hợp lệ cho hành động này
-actor còn đủ điều kiện theo chính sách áp dụng
-version/trạng thái cho phép nhận quyết định
-quyết định chưa được áp dụng trước đó
+If approve wins:
+    decision is recorded under the active assignment
+    reassignment must re-evaluate against new state and policy
+
+If reassign wins:
+    old assignment becomes inactive
+    approve against stale assignment/version is rejected
 ~~~
 
-Không tin trường reviewerId trong body để quyết định ai vừa duyệt. Cũng không chấp nhận một decisionId cũ như bằng chứng rằng actor hiện có quyền với request khác.
+If all flows do not share the same locking/versioning protocol, both may believe they are operating on the current assignment.
 
-Nếu nhân sự vừa chuyển đơn vị hoặc bị thu hồi quyền trước khi quyết định, assignment cũ không đủ làm căn cứ cho phép approve.
+## 10. From assignment to valid decision
 
-Đối với quyết định đã hợp lệ ở thời điểm được ghi nhận, việc một người mất quyền sau đó có làm mất hiệu lực quyết định cũ hay không là vấn đề chính sách. Phải xử lý bằng quy tắc hiệu lực rõ ràng, giữ nguyên lịch sử và đánh giá lại điều kiện thực thi khi cần; không âm thầm xóa phê duyệt.
+### 10.1. What must the approve endpoint re-verify?
 
-### 10.2. Quorum phải kiểm tra cơ cấu, không chỉ số lượng
+Upon receiving an approve command, the server determines the actor from authenticated identity and checks at minimum:
 
-Biểu thức sau thường không đủ:
+~~~text
+request belongs to correct tenant and actor scope
+assignment belongs to correct request and active round
+assignment is active and bound to correct revision
+actor is permitted to fulfill this assignment
+delegation, if any, remains valid for this action
+actor remains eligible under applicable policy
+version/state permits recording a decision
+decision has not already been applied
+~~~
+
+Never trust a reviewerId field in the body to determine who just approved. Nor accept an old decisionId as proof that the actor currently holds rights on another request.
+
+If an employee transferred departments or had permissions revoked before deciding, the old assignment is insufficient grounds to permit approving.
+
+For a decision already valid when recorded, whether losing authority later invalidates the prior decision is a policy question. Handle it via explicit validity rules, preserving history and re-evaluating execution conditions when needed; never silently delete approvals.
+
+### 10.2. Quorum must check composition, not just count
+
+The following expression is usually insufficient:
 
 ~~~sql
 SELECT COUNT(*)
@@ -470,211 +470,211 @@ WHERE request_id = :request_id
   AND decision = 'APPROVE';
 ~~~
 
-Nó có thể đếm:
+It may count:
 
-- Quyết định của revision hoặc round cũ.
-- Nhiều bản ghi của cùng một người.
-- Quyết định qua assignment đã bị vô hiệu hóa.
-- Hai tài khoản thuộc cùng một người.
-- Đủ số lượng nhưng thiếu FINANCE hoặc RISK.
-- Quyết định được tạo từ delegation không còn phù hợp.
-- Phiếu approve dù request đã có một reject có quyền phủ quyết theo chính sách.
+- Decisions from stale revisions or rounds.
+- Multiple records by the same person.
+- Decisions via deactivated assignments.
+- Two accounts belonging to the same person.
+- Enough count while missing FINANCE or RISK.
+- Decisions made under a delegation no longer valid.
+- Approve votes despite the request already having a vetoing reject per policy.
 
-Một mô hình kiểm tra phù hợp hơn là:
+A more appropriate evaluation model is:
 
 ~~~text
-Tập quyết định hợp lệ cho đúng round và revision
-    → ánh xạ về người thực hiện và nguồn thẩm quyền
-    → kiểm tra mọi slot bắt buộc được đáp ứng
-    → kiểm tra độc lập và giới hạn tính mỗi người
-    → áp dụng quy tắc reject/veto/majority đã đặc tả
-    → xác nhận điều kiện hoàn thành round
+Valid decisions for exact round and revision
+    → map to actual actor and authority source
+    → verify all required slots are satisfied
+    → verify independence and per-person limits
+    → apply specified reject/veto/majority rules
+    → confirm round completion condition
 ~~~
 
-Nếu chính sách dùng đa số, đồng thuận hay phủ quyết, phải mô tả rõ. Không suy luận một quy tắc chung chỉ từ tên “approval workflow”.
+Whether policy uses majority, unanimity, or veto must be explicitly specified. Never infer a generic rule solely from the label "approval workflow".
 
-### 10.3. Thực thi sau duyệt vẫn cần ràng buộc với nội dung
+### 10.3. Post-approval execution must remain bound to content
 
-Trước khi chi trả, phát hành quyền hoặc thực hiện thao tác được phê duyệt:
+Before disbursing funds, granting access, or performing an approved operation:
 
-- Revision hiện được thực thi phải là revision mà các quyết định có hiệu lực đã chấp thuận.
-- Chính sách về hiệu lực round và thời hạn quyết định phải còn được đáp ứng.
-- Không còn điều kiện ngăn thực thi, như request bị hủy hoặc kiểm soát bắt buộc chưa xong.
-- Việc mở bước thực thi chỉ xảy ra một lần theo state/version và định danh nghiệp vụ.
-- Ý định thực thi, trạng thái và audit liên quan phải được ghi nhất quán.
+- The revision currently being executed must be the exact revision accepted by valid decisions.
+- Policy rules on round validity and decision expiration must still hold.
+- No blocking conditions exist, such as request cancellation or incomplete mandatory controls.
+- Triggering execution occurs at most once per state/version and business identifier.
+- Execution intent, state, and related audit records are persisted consistently.
 
-Một nhóm reviewer được chọn đúng không bảo vệ được khoản chi nếu endpoint chi trả có thể bỏ qua việc kiểm tra round. Mọi đường thực thi, kể cả batch job và công cụ vận hành, phải dùng cùng điều kiện nghiệp vụ.
+A properly selected reviewer group will not protect a disbursement if the payout endpoint can skip round verification. All execution paths, including batch jobs and operational tools, must enforce the same business conditions.
 
-## 11. Kiểm thử lựa chọn reviewer bằng tình huống lạm dụng
+## 11. Testing reviewer selection with abuse cases
 
-Các tình huống dưới đây hướng dẫn xây dựng kiểm thử cho hệ thống thực. Khi kiểm tra transaction và constraint, cần đọc lại trạng thái đã commit; chỉ kiểm tra danh sách Java trả về chưa đủ.
+The scenarios below guide writing tests against a real system. When testing transactions and constraints, read back committed state; checking only returned Java lists is insufficient.
 
-### 11.1. Ma trận kiểm thử
+### 11.1. Test matrix
 
-| Tình huống | Kết quả cần kiểm chứng |
+| Scenario | Outcome to verify |
 |---|---|
-| Client tự gửi approverId ngoài tập hợp lệ | Không tạo được assignment có hiệu lực |
-| Reviewer có role đúng nhưng thuộc tenant khác | Bị loại; không nhận quyền với request |
-| Reviewer đúng tenant nhưng sai đơn vị/ngân sách | Bị loại theo object scope |
-| Người tạo cũng có role APPROVER | Không được tự duyệt trong chính sách ví dụ |
-| Người thụ hưởng nằm trong candidate pool | Bị loại theo quy tắc xung đột lợi ích |
-| Một person có hai userId | Không được tính là hai người độc lập |
-| Một người có cả BUSINESS_OWNER và FINANCE | Có thể đủ điều kiện từng slot nhưng không được chiếm cả hai nếu chính sách cấm |
-| Mỗi slot có ứng viên nhưng không tồn tại tổ hợp độc lập | Không hạ quorum; yêu cầu chờ định tuyến |
-| Bộ chọn tham lam bỏ sót phương án hợp lệ | Bộ chọn vẫn tìm được phương án thỏa ràng buộc hoặc báo giới hạn rõ ràng |
-| Không có reviewer hoặc nguồn quyền chưa truy cập được | Không auto-approve và không tạo kế hoạch chưa được kiểm chứng |
-| Tăng số tiền làm đổi hạn mức/tuyến duyệt | Assignment và quyết định cũ không được áp dụng nguyên trạng cho revision mới |
-| Sửa đơn vị để đổi tuyến | Server xác minh quyền và quan hệ nghiệp vụ, không tin thuộc tính tự khai |
-| Delegation cho người tạo hoặc người hưởng lợi bị cấm | Không có assignment/decision hợp lệ |
-| Hai reviewer cùng ủy quyền cho một người | Không đạt yêu cầu hai người độc lập |
-| Delegation hết hạn hoặc bị thu hồi trước approve | Không chấp nhận quyết định qua quyền ủy quyền đó |
-| Reviewer mất quyền sau lúc được chọn | Không thể duyệt chỉ nhờ assignment cũ |
-| Reviewer cũ dùng link sau reassignment | Không tạo được quyết định có hiệu lực |
-| Hai command định tuyến hoặc thay người chạy đồng thời | Không có hai active round/assignment trái quy tắc |
-| Gửi lại command định tuyến sau khi mất response | Trả/tra cứu round cũ hoặc báo xung đột; không chọn bộ mới tùy ý |
-| Đã reject rồi gọi API thay reviewer | Không xóa kết quả để tiếp tục tìm người approve |
-| Lỗi khi ghi assignment/audit/outbox bắt buộc | Không để lại round hoạt động thiếu các thành phần bắt buộc |
-| Gọi thẳng bước thực thi chưa đủ quorum | Không tạo hiệu ứng nghiệp vụ |
+| Client sends out-of-set approverId | No valid assignment created |
+| Reviewer has right role but belongs to another tenant | Excluded; gains no access to request |
+| Reviewer in right tenant but wrong unit/budget | Excluded by object scope |
+| Creator also holds APPROVER role | Barred from self-approval in example policy |
+| Beneficiary is in candidate pool | Excluded by conflict-of-interest rule |
+| One person owns two userIds | Not counted as two independent individuals |
+| One person holds both BUSINESS_OWNER and FINANCE | Eligible per slot individually, but barred from both if policy forbids |
+| Each slot has candidates but no independent combination exists | Does not lower quorum; requires pending routing |
+| Greedy selector misses valid combination | Selector still finds a constraint-satisfying plan or reports clear bound |
+| No reviewers or entitlement source unreachable | Does not auto-approve or create unverified plan |
+| Amount increase changes limit/route | Old assignments and decisions are not applied unchanged to new revision |
+| Editing unit to alter route | Server verifies authority and business links, rejects self-declared attributes |
+| Delegation to forbidden creator or beneficiary | No valid assignment/decision produced |
+| Two reviewers delegate to the same person | Does not satisfy two-independent-reviewers requirement |
+| Delegation expires or revoked before approve | Decision through that delegation is rejected |
+| Reviewer loses permission after selection | Cannot approve solely via stale assignment |
+| Old reviewer uses link after reassignment | Cannot record a valid decision |
+| Two routing or reassignment commands run concurrently | No two conflicting active rounds/assignments exist |
+| Re-sending routing command after lost response | Returns/queries existing round or reports conflict; never picks an arbitrary new set |
+| Calling reassign API after rejection | Does not erase outcome to keep looking for an approval |
+| Failure writing required assignment/audit/outbox | Does not leave an active round missing mandatory components |
+| Calling execution directly before quorum met | Produces no business effect |
 
-### 11.2. Kiểm thử thuật toán bằng tập ứng viên nhỏ
+### 11.2. Testing the algorithm with small candidate sets
 
-Một bộ dữ liệu tối thiểu hữu ích:
+A minimal useful dataset:
 
 ~~~text
 Slot B: {person-1, person-2}
 Slot F: {person-1}
-Quy tắc: mỗi person tối đa một slot
+Rule: max one slot per person
 
-Kết quả hợp lệ:
+Valid result:
   B = person-2
   F = person-1
 ~~~
 
-Và một bộ không có lời giải:
+And an unsolvable dataset:
 
 ~~~text
 Slot B: {person-1}
 Slot F: {person-1}
-Quy tắc: mỗi person tối đa một slot
+Rule: max one slot per person
 
-Kết quả:
-  Không có kế hoạch hợp lệ.
-  Không được gán person-1 vào cả hai slot.
+Result:
+  No valid plan.
+  Must not assign person-1 to both slots.
 ~~~
 
-Thêm một trường hợp có hai tài khoản cùng personId để xác nhận thuật toán chạy trên đơn vị danh tính nghiệp vụ, không chỉ trên userId.
+Add a case with two accounts sharing the same personId to verify the algorithm operates on business person identity, not just userId.
 
-Những ca này kiểm tra hành vi có ý nghĩa: tìm được kế hoạch hợp lệ khi tồn tại và không tạo kế hoạch vi phạm khi thiếu người. Không cần ràng buộc test vào thứ tự nội bộ của một thuật toán cụ thể nếu chính sách cho phép nhiều lời giải.
+These cases test meaningful behavior: finding a valid plan when one exists and refusing to emit violating plans when people are lacking. Do not couple tests to internal ordering of a specific algorithm if policy allows multiple solutions.
 
-### 11.3. Kiểm thử cuộc đua quyết định và thay reviewer
+### 11.3. Testing decision-vs-reassignment races
 
-Dùng hai transaction hoặc kết nối độc lập:
+Use two independent transactions or connections:
 
-1. Tạo assignment A đang hoạt động cho Lan ở version xác định.
-2. Cho transaction thứ nhất xử lý approve của Lan.
-3. Cho transaction thứ hai thay A bằng assignment B cho Hoa.
-4. Điều phối để hai command thật sự cạnh tranh tại điểm kiểm tra/ghi.
-5. Đọc lại request, round, assignment và decision sau khi cả hai kết thúc.
+1. Create active assignment A for Lan at a specific version.
+2. Have transaction one process Lan's approval.
+3. Have transaction two replace A with assignment B for Hoa.
+4. Coordinate so both commands genuinely contend at check/write time.
+5. Read back request, round, assignment, and decision after both finish.
 
-Kết quả phải phù hợp với thứ tự đã được tuần tự hóa:
+The outcome must match a serialized order:
 
-- Approve được nhận khi A còn hiệu lực, rồi lệnh thay người xử lý theo trạng thái mới; hoặc
-- A bị thay trước và approve theo A/version cũ bị từ chối.
+- Approve is accepted while A is active, and reassignment handles the updated state per policy; or
+- A is replaced first, and approve on stale A/version is rejected.
 
-Không được có hai decision cùng được tính cho một slot chỉ vì hai transaction cùng đọc thấy trạng thái ban đầu.
+Never allow two decisions to both count for one slot merely because both transactions read the initial state.
 
-### 11.4. Kiểm thử nguồn dữ liệu thay đổi
+### 11.4. Testing changing data sources
 
-Dừng luồng giữa lúc chọn ứng viên và lúc nhận quyết định, rồi thay đổi một trong các dữ liệu:
+Pause flow between candidate selection and decision acceptance, then mutate one source:
 
-- Reviewer bị vô hiệu hóa.
-- Hạn mức bị giảm.
-- Quan hệ quản lý thay đổi.
-- Delegation bị thu hồi.
-- Revision hoặc chính sách áp dụng của request thay đổi.
+- Reviewer is deactivated.
+- Limit is reduced.
+- Reporting line changes.
+- Delegation is revoked.
+- Request revision or applicable policy changes.
 
-Kiểm chứng rằng cơ chế hiệu lực được thiết kế thực sự chặn quyết định không còn đáp ứng yêu cầu. Nếu hệ thống có cửa sổ đồng bộ quyền, kiểm thử theo đúng cam kết đó và không tuyên bố khả năng thu hồi tức thời mà kiến trúc chưa bảo đảm.
+Verify the designed validity mechanism actually blocks decisions no longer meeting requirements. If the system has an entitlement sync window, test against that exact guarantee and do not claim instant revocation that the architecture does not uphold.
 
-## 12. Audit và phát hiện reviewer shopping
+## 12. Audit and detecting reviewer shopping
 
-### 12.1. Lưu được lý do chọn, không chỉ kết quả chọn
+### 12.1. Recording selection rationale, not just outcomes
 
-Audit nên giúp trả lời:
+Audit logs should help answer:
 
-- Chính sách và revision nào tạo ra các slot?
-- Reviewer được chọn bằng thẩm quyền trực tiếp hay qua delegation nào?
-- Những yêu cầu độc lập nào đã được áp dụng?
-- Ai mở round, thay reviewer hoặc cho phép xét lại?
-- Người thay có đủ điều kiện tại thời điểm nào và dựa trên nguồn dữ liệu nào?
-- Vì sao không chọn được kế hoạch, hoặc vì sao phải dùng fallback?
+- Which policy and revision produced the slots?
+- Was the reviewer chosen via direct authority or which delegation?
+- Which independence rules were applied?
+- Who opened the round, replaced a reviewer, or authorized reconsideration?
+- When was a replacement verified eligible and against which data source?
+- Why could no plan be selected, or why was fallback used?
 
-Không nhất thiết lưu toàn bộ hồ sơ nhân sự hay toàn bộ candidate pool vào mọi bản ghi. Lưu dữ liệu, phiên bản và bằng chứng cần thiết để giải thích quyết định theo chính sách lưu trữ của hệ thống.
+Full HR profiles or entire candidate pools need not be stored on every record. Store the data, versions, and evidence required to explain the decision per retention policy.
 
-Tài khoản bị khóa hoặc người dùng rời tổ chức không nên làm mất khả năng truy vết danh tính đã thực hiện quyết định trước đây.
+Locked accounts or departing employees must not erase traceability of who made past decisions.
 
-### 12.2. Những mẫu hành vi đáng theo dõi
+### 12.2. Behavioral patterns worth monitoring
 
-- Một người yêu cầu thường xuyên tạo lại request ngay sau khi thấy reviewer.
-- Nhiều lần đổi cost center, số tiền hoặc loại giao dịch sát ngưỡng tuyến duyệt.
-- Reassignment tập trung bất thường về một người.
-- Nhiều nguồn ủy quyền cùng trỏ về một reviewer trong các giao dịch liên quan.
-- Tỷ lệ thay người sau reject cao.
-- Thường xuyên rơi vào fallback hoặc cơ chế ngoại lệ.
-- Một tài khoản vận hành mở lại nhiều vòng duyệt mà không có lý do phù hợp.
+- A requester repeatedly recreates requests immediately upon seeing the assigned reviewer.
+- Frequent tweaks to cost center, amount, or transaction type right below routing thresholds.
+- Reassignments unusually concentrated on one individual.
+- Multiple delegations pointing to the same reviewer across related transactions.
+- High reassignment rate immediately after rejections.
+- Frequent fallback or exception-path triggers.
+- An operational account reopening multiple review rounds without proper justification.
 
-Các dấu hiệu này phục vụ điều tra; không tự chứng minh có gian lận.
+These indicators guide investigation; they do not prove fraud on their own.
 
-Chia nhỏ một giao dịch để tránh ngưỡng phê duyệt còn cần quy tắc nhận diện giao dịch liên quan hoặc tổng mức cam kết theo nghiệp vụ. Chọn reviewer đúng cho từng request riêng lẻ không tự giải quyết được việc cố ý tách request.
+Splitting a transaction to evade approval thresholds also requires rules detecting related transactions or cumulative business commitments. Selecting the right reviewer per individual request does not by itself solve deliberate request splitting.
 
-### 12.3. Giới hạn thông tin được tiết lộ
+### 12.3. Limiting disclosed information
 
-Danh sách reviewer có thể chứa thông tin tổ chức nhạy cảm. API cần giới hạn theo quyền của người xem và mục đích thao tác, tránh cho phép dò toàn bộ danh bạ hoặc hạn mức cá nhân.
+Reviewer lists may contain sensitive organizational information. APIs must restrict visibility per viewer permission and operational purpose, preventing enumeration of the full directory or individual limits.
 
-Người yêu cầu có thể nhận thông báo “chưa có tuyến duyệt phù hợp”; người vận hành có quyền mới xem chi tiết rằng thiếu slot nào hoặc điều kiện nào chưa đạt.
+Requesters may see "no suitable approval route yet"; only authorized operators see details of which slot or condition failed.
 
-Email hoặc notification chỉ dẫn tới đối tượng cần xác thực. Sở hữu đường dẫn không tự cấp quyền duyệt.
+Emails or notifications merely link to an object requiring authentication. Possessing a link never grants approval permission.
 
-## 13. Tình huống thực hành
+## 13. Practical scenario
 
-Mai tạo yêu cầu chi 80 triệu VND. Chính sách yêu cầu BUSINESS_OWNER và FINANCE là hai người khác nhau.
+Mai creates an 80 million VND spend request. Policy requires BUSINESS_OWNER and FINANCE to be two different individuals.
 
-Dữ liệu có thẩm quyền cho biết:
+Authoritative data indicates:
 
 ~~~text
 BUSINESS_OWNER candidates:
-  Mai   → person-M, cũng là người tạo
-  Lan   → person-L, đủ phạm vi và hạn mức
-  Hùng  → person-H, đủ phạm vi và hạn mức
+  Mai   → person-M, also creator
+  Lan   → person-L, sufficient scope and limit
+  Hùng  → person-H, sufficient scope and limit
 
 FINANCE candidates:
   Lan         → person-L
   Lan-admin   → person-L
-  Hoa         → person-O, đủ phạm vi và hạn mức
+  Hoa         → person-O, sufficient scope and limit
 ~~~
 
-Các kết luận cần rút ra:
+Conclusions to draw:
 
-1. Mai bị loại theo quy tắc không tự duyệt.
-2. Lan và Lan-admin chỉ là một người khi kiểm tra độc lập.
-3. BUSINESS_OWNER = Hùng, FINANCE = Lan là một phương án hợp lệ.
-4. BUSINESS_OWNER = Lan, FINANCE = Hoa cũng có thể hợp lệ.
-5. BUSINESS_OWNER = Lan, FINANCE = Lan-admin không hợp lệ.
+1. Mai is excluded by the no-self-approval rule.
+2. Lan and Lan-admin count as one person during independence checks.
+3. BUSINESS_OWNER = Hùng, FINANCE = Lan is a valid plan.
+4. BUSINESS_OWNER = Lan, FINANCE = Hoa can also be valid.
+5. BUSINESS_OWNER = Lan, FINANCE = Lan-admin is invalid.
 
-Giả sử đã chọn Hùng và Lan, rồi Hùng ủy quyền cho Lan. Hệ thống không được chỉ thay tên Hùng bằng Lan và giữ nguyên kế hoạch. Nó phải đánh giá lại độc lập; có thể chọn Hoa cho FINANCE nếu chính sách cho phép và Hoa vẫn đủ điều kiện.
+Suppose Hùng and Lan are selected, and Hùng then delegates to Lan. The system must not simply substitute Hùng's name with Lan and keep the plan. It must re-evaluate independence; Hoa can be selected for FINANCE if policy permits and Hoa remains eligible.
 
-Nếu Mai tăng yêu cầu lên 150 triệu, kế hoạch cũ không còn đủ: phải xét thêm RISK, kiểm tra lại hạn mức và gắn quyết định với revision mới. Không được lấy hai phiếu của yêu cầu 80 triệu để thực thi yêu cầu 150 triệu.
+If Mai increases the request to 150 million, the old plan no longer suffices: RISK must be added, limits re-checked, and decisions bound to the new revision. Never take two votes from the 80 million request to execute the 150 million request.
 
-Nếu không có người phù hợp, kết quả là chưa đủ điều kiện duyệt, không phải “đã có hai người nên cho qua”.
+If no eligible person exists, the outcome is insufficient eligibility to approve, never "two people already exist so let it through".
 
-## 14. Câu hỏi tự kiểm tra
+## 14. Self-check questions
 
-1. Vì sao role APPROVER chưa đủ để chọn reviewer cho một đối tượng?
-2. Khi nào hai tài khoản khác nhau vẫn chỉ được tính là một người duyệt?
-3. Vì sao kiểm tra từng reviewer riêng lẻ chưa chứng minh cả kế hoạch hợp lệ?
-4. Một snapshot chính sách giúp audit như thế nào, và vì sao nó không thay thế kiểm tra quyền khi quyết định?
-5. Delegation có thể làm mất yêu cầu độc lập bằng những cách nào?
-6. Hệ thống nên làm gì nếu mỗi slot đều có ứng viên nhưng không thể gán những người khác nhau?
-7. Sau khi một reviewer reject, vì sao reassignment cần quy trình riêng?
-8. Kiểm tra nào phải xuất hiện ở endpoint thực thi để không bỏ qua toàn bộ workflow phê duyệt?
+1. Why is the APPROVER role insufficient to select a reviewer for an object?
+2. When do two different accounts still count as a single approver?
+3. Why does checking each reviewer individually fail to prove the whole plan is valid?
+4. How does a policy snapshot aid auditing, and why does it not replace permission checks at decision time?
+5. In what ways can delegation defeat independence requirements?
+6. What should the system do if every slot has candidates, yet no assignment of distinct people is possible?
+7. After a reviewer rejects, why does reassignment require a separate workflow?
+8. Which checks must appear at the execution endpoint so the entire approval workflow cannot be bypassed?
 
-Khi thiết kế, hãy mô tả đủ bốn yếu tố: **ai có thẩm quyền**, **với nội dung nào**, **thông qua nguồn quyền nào** và **được tính vào điều kiện hoàn thành ra sao**. Một reviewer được chọn chỉ có ý nghĩa bảo mật khi tất cả các yếu tố đó cùng được giữ đúng đến lúc quyết định được sử dụng.
+When designing, explicitly specify all four elements: **who holds authority**, **over what content**, **through which authority source**, and **how it counts toward completion conditions**. Reviewer selection only carries security value when all of those elements hold true until the decision is used.

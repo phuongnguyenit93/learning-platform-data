@@ -1,39 +1,39 @@
-# Trình điều khiển dữ liệu phản ứng và giới hạn của bộ chuyển đổi
+# Reactive Data Drivers and Adapter Limitations
 
-Một ứng dụng reactive chỉ giữ được lợi ích về khả năng mở rộng nếu các thao tác I/O quan trọng không chặn thread xử lý tín hiệu. Khi làm việc với cơ sở dữ liệu, khác biệt giữa một driver reactive thực sự và một adapter bọc API đồng bộ rất quan trọng. Cả hai có thể trả về **Mono** hoặc **Flux**, nhưng chỉ driver có API I/O bất đồng bộ mới tránh việc giữ worker trong lúc chờ database phản hồi.
+A reactive application only preserves its scalability benefits if critical I/O operations do not block signal-processing threads. When working with databases, the difference between a true reactive driver and an adapter wrapping a synchronous API is crucial. Both can return a **Mono** or **Flux**, but only a driver with an asynchronous I/O API avoids holding onto a worker thread while waiting for the database to respond.
 
-Bài học thuộc chương **Dữ liệu và giao dịch** của module **REACTIVE_PROGRAMMING**. Module hướng dẫn tư duy theo các luồng sự kiện bất đồng bộ, hợp đồng Publisher–Subscriber và backpressure của Reactive Streams; người học thực hành **Mono**, **Flux**, kết hợp toán tử, kiểm soát scheduler, xử lý lỗi và kiểm thử pipeline trong hệ sinh thái Java. Bài này tập trung vào driver dữ liệu reactive, đặc biệt là R2DBC trong hệ sinh thái Java, đồng thời làm rõ những gì một bộ chuyển đổi từ JDBC có thể và không thể cung cấp.
+This lesson belongs to the **Data and Transactions** chapter of the **REACTIVE_PROGRAMMING** module. The module teaches thinking in terms of asynchronous event streams, the Publisher–Subscriber contract, and Reactive Streams backpressure; learners practice **Mono**, **Flux**, operator composition, scheduler control, error handling, and pipeline testing in the Java ecosystem. This lesson focuses on reactive data drivers, particularly R2DBC in the Java ecosystem, while clarifying what a JDBC adapter can and cannot provide.
 
-## Driver reactive thực sự khác adapter blocking ở đâu?
+## Where Does a True Reactive Driver Differ from a Blocking Adapter?
 
-JDBC cung cấp API đồng bộ. Khi gọi **executeQuery()** hoặc đọc kết quả từ **ResultSet**, thread gọi phương thức phải chờ driver hoàn thành I/O. Bọc lời gọi đó trong **Mono.fromCallable()** và chạy bằng **Schedulers.boundedElastic()** giúp cô lập việc chờ khỏi event loop, nhưng thao tác bên dưới vẫn blocking.
+JDBC provides a synchronous API. When calling **executeQuery()** or reading results from a **ResultSet**, the calling thread must wait for the driver to complete I/O. Wrapping that call in **Mono.fromCallable()** and running it on **Schedulers.boundedElastic()** isolates the waiting from the event loop, but the underlying operation remains blocking.
 
-Một driver reactive cung cấp API bất đồng bộ và trả về Publisher theo hợp đồng Reactive Streams. Khi ứng dụng subscribe, driver có thể gửi lệnh qua giao thức mạng và tiếp tục xử lý khi dữ liệu hoặc tín hiệu hoàn tất đến. Thread gọi không phải ngồi chờ đồng bộ cho từng thao tác I/O. Driver có thể quản lý socket, bộ đệm và việc đọc dữ liệu bằng cơ chế bất đồng bộ của nó.
+A reactive driver provides an asynchronous API and returns a Publisher following the Reactive Streams contract. When the application subscribes, the driver can send commands over the network protocol and resume processing when data or completion signals arrive. The calling thread does not have to sit waiting synchronously for each I/O operation. The driver can manage sockets, buffers, and data reads using its own asynchronous mechanism.
 
-| Đặc điểm | JDBC được bọc bằng adapter | Driver database reactive |
+| Characteristic | JDBC Wrapped with an Adapter | Reactive Database Driver |
 |---|---|---|
-| API ở tầng ứng dụng | Có thể trả về **Mono** hoặc **Flux** | Trả về Publisher theo API reactive |
-| I/O bên dưới | Vẫn đồng bộ và blocking | Được triển khai theo cơ chế I/O bất đồng bộ của driver |
-| Scheduler | Thường cần **boundedElastic** để cô lập blocking | Thường không cần chuyển thao tác I/O sang pool blocking |
-| Thread khi chờ database | Worker bị giữ trong lúc lời gọi đồng bộ chờ | Không cần giữ thread gọi chỉ để chờ phản hồi mạng |
-| Backpressure | Adapter phải tự kiểm soát việc đọc và bộ đệm; JDBC không có demand protocol | Có thể tích hợp demand và phát dữ liệu theo Reactive Streams, tùy khả năng driver |
-| Cancellation | Không bảo đảm lời gọi JDBC đang chạy dừng ngay | Driver có thể hỗ trợ hủy thao tác; hiệu lực thực tế tùy driver và giao thức |
-| Transaction | Thường theo cơ chế imperative, có thể gắn với thread | Có thể quản lý theo reactive context nếu framework và driver hỗ trợ |
+| API at the application layer | Can return **Mono** or **Flux** | Returns a Publisher following a reactive API |
+| Underlying I/O | Still synchronous and blocking | Implemented using the driver's asynchronous I/O mechanism |
+| Scheduler | Typically requires **boundedElastic** to isolate blocking | Typically does not need to offload I/O operations to a blocking pool |
+| Thread while waiting for database | Worker is held while the synchronous call waits | Does not need to hold the calling thread just to wait for network responses |
+| Backpressure | Adapter must manage reading and buffering itself; JDBC has no demand protocol | Can integrate demand and emit data according to Reactive Streams, depending on driver capabilities |
+| Cancellation | Does not guarantee an in-flight JDBC call stops immediately | Driver may support operation cancellation; actual effectiveness depends on driver and protocol |
+| Transaction | Usually follows an imperative mechanism, may be thread-bound | Can be managed via reactive context if supported by the framework and driver |
 
-Điểm quan trọng là kiểu trả về không chứng minh hành vi I/O. Một phương thức trả về **Mono<Customer>** vẫn có thể gọi JDBC đồng bộ ngay trong quá trình tạo Publisher hoặc bên trong một worker blocking. Cần xem cách triển khai của driver và adapter, không chỉ xem chữ ký phương thức.
+The key point is that the return type does not prove I/O behavior. A method returning **Mono<Customer>** can still call synchronous JDBC directly during Publisher creation or inside a blocking worker. You must inspect the implementation of the driver and adapter, not just the method signature.
 
-## R2DBC và hợp đồng truy cập dữ liệu reactive
+## R2DBC and the Reactive Data Access Contract
 
-R2DBC (Reactive Relational Database Connectivity) định nghĩa SPI để truy cập cơ sở dữ liệu quan hệ bằng API reactive. Các thành phần chính gồm:
+R2DBC (Reactive Relational Database Connectivity) defines an SPI for accessing relational databases using a reactive API. The core components include:
 
-- **ConnectionFactory**: tạo Publisher cung cấp connection.
-- **Connection**: đại diện kết nối và hỗ trợ thao tác transaction.
-- **Statement**: mô tả câu lệnh cần thực thi.
-- **Result**: biểu diễn kết quả thực thi và các hàng dữ liệu.
+- **ConnectionFactory**: creates a Publisher providing a connection.
+- **Connection**: represents a connection and supports transaction operations.
+- **Statement**: describes a statement to be executed.
+- **Result**: represents execution results and data rows.
 
-Driver R2DBC triển khai SPI cho một hệ quản trị cơ sở dữ liệu cụ thể. Framework như Spring Data R2DBC hoặc Spring Framework **DatabaseClient** cung cấp lớp trừu tượng tiện dụng hơn để tạo câu lệnh, bind tham số và ánh xạ hàng dữ liệu.
+An R2DBC driver implements the SPI for a specific database management system. Frameworks such as Spring Data R2DBC or Spring Framework's **DatabaseClient** provide a higher-level abstraction for building statements, binding parameters, and mapping data rows.
 
-Ví dụ truy vấn bằng Spring **DatabaseClient**:
+Example query using Spring **DatabaseClient**:
 
 ~~~java
 DatabaseClient database = DatabaseClient.create(connectionFactory);
@@ -52,19 +52,19 @@ Flux<Customer> customers = database.sql("""
     .all();
 ~~~
 
-**all()** trả về một **Flux<Customer>**, phù hợp khi truy vấn có thể trả nhiều hàng. Publisher được tiêu thụ khi có subscription; ứng dụng không cần gọi **block()** để chờ kết quả. Driver và framework chịu trách nhiệm thực thi câu lệnh, đọc kết quả và chuyển các hàng thành phần tử downstream.
+**all()** returns a **Flux<Customer>**, suitable when a query may return multiple rows. The Publisher is consumed when subscribed to; the application does not need to call **block()** to wait for results. The driver and framework are responsible for executing the statement, reading results, and turning rows into downstream elements.
 
-Với truy vấn kỳ vọng một kết quả, có thể dùng **one()** hoặc API tương ứng của phiên bản Spring đang sử dụng. Cần chọn đúng hợp đồng:
+For queries expecting a single result, you can use **one()** or the corresponding API in the Spring version in use. Choose the right contract:
 
-- **one()** phù hợp khi kết quả phải có tối đa một hàng; nhiều hàng là lỗi.
-- **first()** lấy hàng đầu tiên nếu có và không yêu cầu xác nhận rằng truy vấn chỉ trả một hàng.
-- **all()** phát các hàng dưới dạng luồng.
+- **one()** is appropriate when the result must have at most one row; multiple rows are an error.
+- **first()** takes the first row if present and does not require verifying that the query returned only one row.
+- **all()** emits rows as a stream.
 
-Hãy dùng **ORDER BY** nếu nghiệp vụ phụ thuộc vào thứ tự hàng. Cơ sở dữ liệu không bảo đảm thứ tự kết quả khi truy vấn không chỉ định thứ tự.
+Use **ORDER BY** if business logic depends on row order. Databases do not guarantee result ordering when a query does not specify an order.
 
-## Đọc hàng dữ liệu theo luồng
+## Reading Data Rows as a Stream
 
-Một lợi ích quan trọng của API reactive là có thể tiêu thụ kết quả tăng dần thay vì buộc phải tải toàn bộ dữ liệu vào một collection. Với **Flux**, downstream có thể biến đổi, lọc, giới hạn hoặc ghi từng hàng vào một pipeline khác:
+A key benefit of a reactive API is consuming results incrementally rather than being forced to load all data into a collection. With **Flux**, downstream can transform, filter, limit, or write individual rows into another pipeline:
 
 ~~~java
 Flux<CustomerSummary> summaries = database.sql("""
@@ -81,37 +81,37 @@ Flux<CustomerSummary> summaries = database.sql("""
     .map(CustomerSummary::from);
 ~~~
 
-Tránh gọi **collectList()** chỉ để dễ xử lý nếu tập kết quả có thể lớn. **collectList()** giữ mọi phần tử trong bộ nhớ cho đến khi nguồn hoàn tất. Nếu downstream chỉ cần tổng hợp, có thể dùng các phép gộp như **reduce**, hoặc xử lý theo từng lô có giới hạn.
+Avoid calling **collectList()** just for convenience if the result set could be large. **collectList()** holds all elements in memory until the source completes. If downstream only needs aggregation, you can use folding operators like **reduce**, or process in bounded batches.
 
-Tuy nhiên, **Flux** phát hàng theo luồng không có nghĩa database chỉ tạo đúng một hàng mỗi lần downstream yêu cầu. Driver có thể đọc trước, giữ dữ liệu trong buffer hoặc dùng cơ chế fetch theo lô tùy giao thức và cấu hình. Một số driver hỗ trợ fetch size hoặc cursor; một số khác có giới hạn riêng. Hãy kiểm tra tài liệu driver và đo bộ nhớ khi xử lý tập dữ liệu lớn.
+However, **Flux** emitting rows as a stream does not mean the database only produces one row at a time as downstream requests. The driver may prefetch, buffer data, or fetch in batches depending on the protocol and configuration. Some drivers support fetch size or cursors; others have their own limitations. Check the driver documentation and measure memory when processing large datasets.
 
-Backpressure điều phối demand giữa Subscriber và Publisher trong pipeline. Nó có thể giúp giới hạn số phần tử được yêu cầu từ upstream, nhưng không đảm bảo mọi tầng bên dưới đều có cùng một cơ chế điều tiết. Khả năng truyền demand đến socket, giao thức database và quá trình thực thi truy vấn phụ thuộc driver. Không nên giả định một lời gọi **request(10)** luôn tương đương database chỉ đọc đúng 10 hàng từ đĩa.
+Backpressure coordinates demand between Subscriber and Publisher in a pipeline. It can help limit the number of elements requested from upstream, but it does not guarantee every underlying layer uses the same throttling mechanism. How demand propagates to the socket, database protocol, and query execution depends on the driver. Do not assume a **request(10)** call always equates to the database reading only 10 rows from disk.
 
-## Backpressure không thay thế thiết kế truy vấn
+## Backpressure Does Not Replace Query Design
 
-Ngay cả khi driver hỗ trợ Reactive Streams, truy vấn vẫn có thể tiêu tốn nhiều tài nguyên ở database:
+Even when a driver supports Reactive Streams, a query can still consume heavy resources on the database:
 
-- Truy vấn quét toàn bảng vẫn tốn CPU và I/O ở phía server.
-- **ORDER BY** hoặc phép join lớn có thể cần bộ nhớ và thao tác sắp xếp.
-- Một truy vấn thiếu index có thể chậm dù downstream yêu cầu dữ liệu từ từ.
-- Driver có thể buffer nhiều hàng trước khi phát chúng.
+- A full table scan still consumes CPU and I/O on the server side.
+- **ORDER BY** or large joins can require memory and sorting operations.
+- A query missing an index can be slow even if downstream requests data slowly.
+- The driver can buffer multiple rows before emitting them.
 
-Vì vậy, hãy kết hợp backpressure với thiết kế truy vấn:
+Therefore, combine backpressure with query design:
 
-1. Chỉ chọn các cột cần dùng.
-2. Dùng điều kiện lọc và index phù hợp.
-3. Dùng phân trang hoặc keyset pagination cho tập dữ liệu rất lớn.
-4. Chọn fetch size nếu driver hỗ trợ và xác minh tác dụng thực tế.
-5. Tránh gom toàn bộ luồng thành collection khi không cần thiết.
-6. Theo dõi thời gian truy vấn, số hàng đọc, buffer và độ trễ downstream.
+1. Select only the columns you need.
+2. Use appropriate filter conditions and indexes.
+3. Use pagination or keyset pagination for very large datasets.
+4. Configure fetch size if the driver supports it and verify its actual effect.
+5. Avoid collecting the entire stream into a collection unnecessarily.
+6. Monitor query duration, rows read, buffering, and downstream latency.
 
-Backpressure điều tiết việc tiêu thụ phần tử trong pipeline. Nó không làm truy vấn kém hiệu quả trở nên hiệu quả và không thay thế giới hạn tài nguyên ở database.
+Backpressure regulates element consumption in the pipeline. It does not make an inefficient query efficient and does not replace database resource limits.
 
-## Transaction reactive phải nằm trong reactive pipeline
+## Reactive Transactions Must Stay Inside the Reactive Pipeline
 
-Transaction JDBC imperative thường dựa vào connection gắn với thread hoặc transaction context của framework. R2DBC có thể hỗ trợ transaction reactive, trong đó connection được quản lý theo subscription context thay vì giả định toàn bộ pipeline luôn chạy trên một thread.
+Imperative JDBC transactions typically rely on thread-bound connections or a framework transaction context. R2DBC can support reactive transactions, where the connection is managed by the subscription context rather than assuming the entire pipeline always runs on one thread.
 
-Với Spring, **R2dbcTransactionManager** và **TransactionalOperator** cho phép bao một chuỗi Publisher trong transaction:
+With Spring, **R2dbcTransactionManager** and **TransactionalOperator** let you wrap a chain of Publishers in a transaction:
 
 ~~~java
 TransactionalOperator transactional =
@@ -138,17 +138,17 @@ Mono<Void> updateOrder = database.sql("""
     .as(transactional::transactional);
 ~~~
 
-**TransactionalOperator** bao cả chuỗi thao tác để chúng tham gia cùng transaction reactive. Nếu Publisher hoàn tất bình thường, transaction được commit; nếu Publisher kết thúc bằng lỗi, transaction manager thực hiện rollback theo cơ chế của nó.
+**TransactionalOperator** wraps the entire chain of operations so they participate in the same reactive transaction. If the Publisher completes normally, the transaction is committed; if the Publisher terminates with an error, the transaction manager rolls back according to its mechanism.
 
-Không gọi **subscribe()** hoặc **block()** ở giữa một transaction reactive. Làm vậy có thể tạo subscription độc lập, tách thao tác khỏi transaction context mà **TransactionalOperator** đang quản lý. Hãy trả Publisher về cho tầng gọi và để framework điều khiển subscription.
+Do not call **subscribe()** or **block()** in the middle of a reactive transaction. Doing so can create an independent subscription, detaching the operation from the transaction context managed by **TransactionalOperator**. Return the Publisher to the caller and let the framework control subscription.
 
-Không nên mở transaction reactive rồi gọi JDBC imperative bên trong và mong JDBC tự tham gia. JDBC transaction manager và R2DBC transaction manager quản lý các loại connection khác nhau. Nếu một nghiệp vụ cần cập nhật cả JDBC và R2DBC, phải thiết kế rõ ranh giới nhất quán dữ liệu; không giả định một transaction manager đơn lẻ tự động tạo distributed transaction cho cả hai.
+Do not open a reactive transaction and call imperative JDBC inside it expecting JDBC to join automatically. JDBC transaction managers and R2DBC transaction managers manage different types of connections. If a business flow needs to update both JDBC and R2DBC, design explicit data consistency boundaries; do not assume a single transaction manager automatically creates a distributed transaction for both.
 
-## Connection pool vẫn cần giới hạn
+## Connection Pools Still Need Bounds
 
-Driver reactive không làm cho connection trở thành tài nguyên vô hạn. Mỗi connection có chi phí ở database, driver và pool. Nếu ứng dụng tạo quá nhiều truy vấn đồng thời, pool có thể cạn, các request phải chờ lấy connection và độ trễ tăng.
+A reactive driver does not make connections an infinite resource. Every connection has overhead in the database, driver, and pool. If the application issues too many concurrent queries, the pool can be exhausted, requests have to wait for a connection, and latency rises.
 
-Khi xử lý một luồng yêu cầu, giới hạn concurrency ở tầng ứng dụng:
+When processing a stream of requests, bound concurrency at the application layer:
 
 ~~~java
 Flux<OrderSummary> summaries = orderIds
@@ -156,33 +156,33 @@ Flux<OrderSummary> summaries = orderIds
         maxConcurrent);
 ~~~
 
-**maxConcurrent** cần được chọn dựa trên kích thước pool, năng lực database và lưu lượng của các endpoint khác dùng chung pool. Không nên đặt concurrency bằng toàn bộ số connection tối đa nếu hệ thống còn cần connection cho giao dịch quan trọng khác.
+**maxConcurrent** should be chosen based on pool size, database capacity, and traffic from other endpoints sharing the pool. Do not set concurrency equal to the maximum number of connections if the system still needs connections for other critical transactions.
 
-Một số điểm cần theo dõi:
+Key metrics to monitor:
 
-- Số connection đang hoạt động và đang chờ.
-- Thời gian chờ lấy connection từ pool.
-- Số truy vấn đồng thời và thời gian chạy truy vấn.
-- Số lần timeout, lỗi kết nối và cancellation.
-- Mức buffer hoặc prefetch mà driver sử dụng.
+- Active and waiting connections.
+- Wait time to acquire a connection from the pool.
+- Concurrent query count and query execution duration.
+- Timeouts, connection errors, and cancellations.
+- Buffer or prefetch levels used by the driver.
 
-Nếu nguồn dữ liệu phát nhanh hơn downstream, hãy xác định pipeline có hỗ trợ backpressure và hàng đợi có giới hạn hay không. Tránh dùng **onBackpressureBuffer()** không giới hạn như một cách chữa quá tải; nó có thể chuyển áp lực thành lỗi hết bộ nhớ.
+If the data source emits faster than downstream can consume, verify whether the pipeline supports backpressure and has bounded queues. Avoid using unbounded **onBackpressureBuffer()** as a cure for overload; it can turn backpressure into out-of-memory errors.
 
-## Cancellation và truy vấn đang chạy
+## Cancellation and In-Flight Queries
 
-Khi downstream hủy subscription, tín hiệu cancellation được truyền ngược qua pipeline. Driver reactive có thể hỗ trợ hủy truy vấn hoặc dừng việc đọc kết quả, nhưng mức độ hỗ trợ phụ thuộc driver, giao thức và database. Có trường hợp driver dừng phát dữ liệu cho ứng dụng nhưng truy vấn phía server vẫn tiếp tục một thời gian.
+When downstream cancels a subscription, the cancellation signal propagates upstream through the pipeline. A reactive driver may support canceling queries or stopping result reads, but the degree of support depends on the driver, protocol, and database. In some cases, the driver stops emitting data to the application while the server-side query continues running for a while.
 
-Không nên đồng nhất cancellation với rollback:
+Do not equate cancellation with rollback:
 
-- Hủy việc đọc kết quả không nhất thiết hoàn tác một câu lệnh ghi đã được thực hiện.
-- Hủy subscription không chứng minh server đã dừng truy vấn ngay lập tức.
-- Transaction manager có thể thực hiện rollback khi subscription bị hủy trong phạm vi transaction, nhưng hành vi cụ thể cần được kiểm chứng với driver và framework.
+- Canceling result reading does not necessarily undo a write statement that has already executed.
+- Canceling a subscription does not prove the server stopped the query immediately.
+- A transaction manager may roll back when a subscription is canceled within a transaction scope, but exact behavior must be verified with the driver and framework.
 
-Với thao tác ghi, cần thiết kế idempotency và khả năng đối soát. Nếu client mất kết nối sau khi gửi lệnh, ứng dụng có thể không biết database đã commit hay chưa. Hãy dùng mã giao dịch, khóa duy nhất hoặc trạng thái nghiệp vụ để xác định kết quả thay vì tự động gửi lại mọi lệnh.
+For write operations, design idempotency and reconciliation capabilities. If a client loses connection after sending a command, the application may not know whether the database committed or not. Use transaction IDs, unique keys, or business states to determine the outcome instead of automatically resending every command.
 
-## Adapter JDBC có thể làm gì và giới hạn ở đâu?
+## What Can a JDBC Adapter Do and Where Are Its Limits?
 
-Khi chưa thể thay JDBC, có thể cô lập lời gọi đồng bộ bằng **Mono.fromCallable()** và **Schedulers.boundedElastic()**:
+When JDBC cannot yet be replaced, synchronous calls can be isolated with **Mono.fromCallable()** and **Schedulers.boundedElastic()**:
 
 ~~~java
 Mono<Customer> findCustomerWithJdbc(String customerId) {
@@ -196,26 +196,26 @@ Mono<Customer> findCustomerWithJdbc(String customerId) {
 }
 ~~~
 
-Cách này có giá trị thực tế:
+This approach has practical value:
 
-- Không để event loop trực tiếp chờ JDBC.
-- Tích hợp API đồng bộ vào chữ ký **Mono**/**Flux** của service.
-- Chuyển exception thành tín hiệu **onError**.
-- Có thể đặt timeout reactive, giới hạn concurrency và quan sát thời gian thực thi.
+- Keeps the event loop from directly waiting on JDBC.
+- Integrates synchronous APIs into service **Mono**/**Flux** signatures.
+- Translates exceptions into **onError** signals.
+- Allows setting reactive timeouts, bounding concurrency, and observing execution duration.
 
-Nhưng adapter không thay đổi bản chất của JDBC:
+However, an adapter does not change the nature of JDBC:
 
-- Worker **boundedElastic** vẫn bị giữ trong lúc truy vấn chờ.
-- JDBC không cung cấp Reactive Streams demand cho từng hàng.
-- Cancellation không bảo đảm lời gọi driver đang chạy dừng ngay.
-- Transaction imperative vẫn cần được giữ trong phạm vi thực thi đồng bộ phù hợp.
-- Nếu adapter tải toàn bộ **ResultSet** vào **List**, bộ nhớ vẫn tăng theo kích thước kết quả.
+- The **boundedElastic** worker is still held while the query waits.
+- JDBC does not provide Reactive Streams demand per row.
+- Cancellation does not guarantee an in-flight driver call stops immediately.
+- Imperative transactions still need to be kept within an appropriate synchronous execution scope.
+- If the adapter loads the entire **ResultSet** into a **List**, memory still grows with result size.
 
-Vì vậy, adapter là giải pháp cô lập và tương thích, không phải driver reactive. Nó phù hợp khi cần chuyển đổi dần một hệ thống cũ hoặc khi tải và độ trễ vẫn nằm trong giới hạn chấp nhận được. Nếu mục tiêu là xử lý nhiều kết nối đồng thời mà không giữ thread chờ I/O, cần cân nhắc driver reactive native.
+Thus, an adapter is an isolation and compatibility solution, not a reactive driver. It fits when gradually migrating a legacy system or when load and latency stay within acceptable bounds. If the goal is handling high concurrency without holding threads while waiting for I/O, consider a native reactive driver.
 
-## Kiểm thử driver và transaction reactive
+## Testing Reactive Drivers and Transactions
 
-Kiểm thử đơn vị có thể xác nhận pipeline phát dữ liệu và lỗi như mong đợi:
+Unit tests can verify that a pipeline emits data and errors as expected:
 
 ~~~java
 StepVerifier.create(customerRepository.findActiveCustomers())
@@ -225,7 +225,7 @@ StepVerifier.create(customerRepository.findActiveCustomers())
     .verifyComplete();
 ~~~
 
-Với truy vấn có kết quả lớn, kiểm tra rằng pipeline có thể tiêu thụ từng phần tử mà không bắt buộc gom tất cả vào một collection. Có thể dùng **take(n)** để xác minh luồng phát đúng số hàng cần thiết và subscription được hủy sau đó:
+For queries with large results, verify that the pipeline can consume elements one by one without forcing everything into a collection. You can use **take(n)** to verify the stream emits the required number of rows and cancels the subscription afterward:
 
 ~~~java
 StepVerifier.create(customerRepository.findAll().take(3))
@@ -233,50 +233,50 @@ StepVerifier.create(customerRepository.findAll().take(3))
     .verifyComplete();
 ~~~
 
-Kiểm thử transaction cần xác nhận cả commit và rollback. Một integration test có thể:
+Transaction tests need to verify both commit and rollback. An integration test can:
 
-1. Chạy chuỗi cập nhật thành công và xác nhận dữ liệu được commit.
-2. Cố ý phát lỗi ở bước thứ hai và xác nhận thay đổi bước đầu được rollback.
-3. Hủy subscription trong một thao tác dài và quan sát hành vi cleanup/rollback của transaction manager.
-4. Chạy với driver và database thực tế trong môi trường kiểm thử, vì mock Publisher không mô phỏng đầy đủ protocol, pool hoặc cancellation phía server.
+1. Run a successful update chain and verify that data is committed.
+2. Intentionally emit an error in the second step and verify that changes from the first step are rolled back.
+3. Cancel the subscription during a long-running operation and observe the transaction manager's cleanup/rollback behavior.
+4. Run against a real driver and database in the test environment, because mock Publishers do not faithfully simulate the protocol, pool, or server-side cancellation.
 
-Không nên chỉ kiểm thử bằng mock **Mono.just(...)** rồi kết luận driver không blocking hoặc hỗ trợ backpressure đúng. Các đặc tính đó cần được kiểm chứng ở integration test, đo thời gian và quan sát thread thực thi.
+Do not test solely with mock **Mono.just(...)** and conclude that the driver is non-blocking or handles backpressure properly. Those properties must be verified in integration tests by measuring timings and observing execution threads.
 
-## Khi nào nên chọn driver reactive?
+## When Should You Choose a Reactive Driver?
 
-Driver reactive phù hợp khi ứng dụng cần xử lý nhiều I/O đồng thời, muốn tránh giữ thread trong lúc chờ database và cần tích hợp transaction vào pipeline reactive. Trước khi chuyển đổi, cần xác nhận:
+A reactive driver fits when the application needs to handle high concurrent I/O, wants to avoid holding threads while waiting on the database, and needs to integrate transactions into reactive pipelines. Before migrating, verify:
 
-- Database có driver reactive được hỗ trợ và đủ ổn định không?
-- Những tính năng SQL, kiểu dữ liệu, stored procedure và dialect cần dùng có được hỗ trợ không?
-- Transaction, isolation level và locking có đáp ứng yêu cầu nghiệp vụ không?
-- Connection pool và observability có tương thích không?
-- Đội ngũ có thể vận hành và gỡ lỗi stack công nghệ mới không?
+- Does the database have a supported and sufficiently mature reactive driver?
+- Are the required SQL features, data types, stored procedures, and dialects supported?
+- Do transactions, isolation levels, and locking meet business requirements?
+- Are the connection pool and observability compatible?
+- Can the team operate and debug the new technology stack?
 
-Nếu hệ thống chủ yếu dùng JDBC, tải không cao và việc thay driver có chi phí lớn, adapter blocking được giới hạn tốt có thể là lựa chọn hợp lý trong giai đoạn chuyển tiếp. Hãy đo hiệu năng và xác định ngưỡng cần chuyển đổi, thay vì coi reactive driver là mục tiêu bắt buộc cho mọi ứng dụng.
+If the system primarily uses JDBC, load is moderate, and replacing the driver is costly, a well-bounded blocking adapter can be a reasonable choice during a transition period. Measure performance and define clear thresholds for migration rather than treating a reactive driver as a mandatory goal for every application.
 
-## Những lỗi thường gặp
+## Common Mistakes
 
-| Cách làm | Vấn đề | Cách xử lý |
+| Practice | Problem | How to Handle |
 |---|---|---|
-| Cho rằng trả về **Mono** nghĩa là driver non-blocking | Adapter có thể vẫn gọi JDBC đồng bộ | Kiểm tra implementation và thread thực thi |
-| Dùng JDBC trong event loop | Chặn thread phục vụ nhiều request | Cô lập bằng **fromCallable** và **boundedElastic** khi chưa thể thay driver |
-| Dùng **collectList()** cho tập dữ liệu lớn | Giữ toàn bộ kết quả trong bộ nhớ | Xử lý theo luồng, trang hoặc lô có giới hạn |
-| Cho rằng backpressure giới hạn mọi buffer trong database | Driver và protocol có thể prefetch hoặc buffer | Kiểm tra fetch behavior và cấu hình của driver |
-| Gọi **subscribe()** trong transaction reactive | Tạo subscription ngoài transaction context | Kết hợp Publisher và để tầng gọi subscribe |
-| Cho rằng cancellation luôn dừng query hoặc rollback | Driver/server có thể vẫn đang thực thi | Kiểm thử driver, cấu hình timeout và đối soát side effect |
-| Tăng concurrency theo số request mà không xét pool | Connection pool và database có thể quá tải | Giới hạn **flatMap** và theo dõi pool |
-| Dùng adapter JDBC như giải pháp non-blocking lâu dài | Worker vẫn bị giữ khi chờ I/O | Cân nhắc driver reactive native khi yêu cầu tải đòi hỏi |
+| Assuming returning **Mono** means the driver is non-blocking | An adapter might still call synchronous JDBC | Check the implementation and execution threads |
+| Using JDBC on the event loop | Blocks threads serving many requests | Isolate with **fromCallable** and **boundedElastic** until the driver can be replaced |
+| Using **collectList()** for large datasets | Holds the entire result set in memory | Process as a stream, pages, or bounded batches |
+| Assuming backpressure limits all buffers in the database | The driver and protocol may prefetch or buffer | Check driver fetch behavior and configuration |
+| Calling **subscribe()** inside a reactive transaction | Creates a subscription outside the transaction context | Compose Publishers and let the caller subscribe |
+| Assuming cancellation always stops queries or rolls back | The driver/server may still be executing | Test the driver, configure timeouts, and reconcile side effects |
+| Scaling concurrency with request count without considering the pool | Connection pool and database can become overloaded | Limit **flatMap** concurrency and monitor the pool |
+| Using a JDBC adapter as a long-term non-blocking solution | Workers are still held while waiting for I/O | Consider a native reactive driver when load demands it |
 
-## Nguyên tắc lựa chọn và tích hợp
+## Selection and Integration Principles
 
-Trước khi chọn driver hoặc adapter cho một pipeline dữ liệu, hãy xác định:
+Before choosing a driver or adapter for a data pipeline, determine:
 
-1. API bên dưới có thực sự dùng I/O bất đồng bộ hay chỉ bọc lời gọi blocking?
-2. Dữ liệu được phát theo luồng hay bị gom toàn bộ trước khi trả về?
-3. Backpressure có được driver hỗ trợ đến mức nào và còn buffer/prefetch ở đâu?
-4. Transaction được quản lý theo thread hay reactive context?
-5. Connection pool, concurrency và timeout đã được đặt theo năng lực database chưa?
-6. Cancellation có dừng việc đọc, hủy truy vấn hoặc rollback theo mức nào?
-7. Integration test có chạy với driver và database thật để xác minh các hành vi này không?
+1. Does the underlying API actually use asynchronous I/O or merely wrap blocking calls?
+2. Is data emitted as a stream or collected in full before returning?
+3. To what extent does the driver support backpressure, and where do buffering/prefetching still occur?
+4. Are transactions managed by thread or by reactive context?
+5. Are the connection pool, concurrency, and timeouts sized to database capacity?
+6. To what extent does cancellation stop reading, cancel queries, or roll back?
+7. Do integration tests run against a real driver and database to verify these behaviors?
 
-Driver reactive cung cấp nền tảng I/O bất đồng bộ và có thể phối hợp demand, transaction cùng vòng đời subscription trong một pipeline. Adapter JDBC giúp tích hợp hệ thống cũ và bảo vệ event loop, nhưng worker vẫn chờ I/O và các giới hạn của JDBC vẫn còn. Phân biệt đúng hai cách tiếp cận giúp chọn kiến trúc dữ liệu phù hợp với tải, yêu cầu nhất quán và khả năng vận hành của ứng dụng.
+A reactive driver provides an asynchronous I/O foundation and can coordinate demand, transactions, and subscription lifecycles within one pipeline. A JDBC adapter helps integrate legacy systems and protect the event loop, though workers still wait on I/O and JDBC limitations remain. Distinguishing both approaches accurately helps choose a data architecture aligned with load, consistency requirements, and operational capability.

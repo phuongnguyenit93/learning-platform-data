@@ -1,18 +1,18 @@
-# Tránh lộ token hoặc mật khẩu qua POM, log và báo cáo trong Maven
+# Avoiding Token or Password Exposure Through POMs, Logs, and Reports in Maven
 
-## 1. Vì sao bảo vệ credentials là một phần của an toàn phụ thuộc?
+## 1. Why is credential protection part of dependency security?
 
-Trong chủ đề **An toàn phụ thuộc**, Maven cần kết nối các repository để tải dependencies, plugins và đôi khi để publish artifacts. Private Maven repositories (Nexus Repository, Artifactory, GitHub Packages, các dịch vụ nội bộ...) thường yêu cầu **username/password, access token hoặc credentials ngắn hạn**.
+In **Dependency Security**, Maven needs to connect to repositories to download dependencies, plugins, and occasionally to publish artifacts. Private Maven repositories (Nexus Repository, Artifactory, GitHub Packages, internal services...) typically require **usernames/passwords, access tokens, or short-lived credentials**.
 
-Nếu credential bị đặt sai vị trí hoặc in ra diagnostic output, nó có thể bị lộ qua **ba đường chính**:
+If a credential is placed in the wrong location or printed to diagnostic output, it can leak through **three main paths**:
 
-1. **POM và source control**: `pom.xml`, `.mvn/maven.config`, profiles, Git history, source JAR, tệp resources hoặc cấu hình được commit.
-2. **Maven, plugin và CI logs**: Maven `-X` debug, `-e` stack trace, lệnh có `-Dsecret=value`, process listing, shell history, HTTP URL chứa username/token, exceptions, `System.out.println` hoặc step log của CI.
-3. **Báo cáo/artifacts**: Surefire XML/text report, HTML test/site reports, dependency or plugin outputs, SBOM/báo cáo security, crash dumps, archived workspace, screenshots và các file đính kèm ticket.
+1. **POM and source control**: `pom.xml`, `.mvn/maven.config`, profiles, Git history, source JARs, resource files, or committed configuration.
+2. **Maven, plugin, and CI logs**: Maven `-X` debug output, `-e` stack traces, commands with `-Dsecret=value`, process listings, shell history, HTTP URLs containing usernames/tokens, exceptions, `System.out.println`, or CI step logs.
+3. **Reports and artifacts**: Surefire XML/text reports, HTML test/site reports, dependency or plugin outputs, SBOM/security reports, crash dumps, archived workspaces, screenshots, and ticket attachments.
 
-**Mục tiêu không chỉ là “không viết mật khẩu trực tiếp trong POM”.** Cần quản lý cả vòng đời secret: **tạo với quyền tối thiểu → cấp cho đúng job/tool → không in/đóng gói → bảo vệ log/report → thu hồi/rotate khi nghi ngờ**.
+**The goal is not merely "don't write passwords directly in the POM".** You must manage the entire secret lifecycle: **issue with least privilege → inject into the right job/tool → never print or package → protect logs/reports → revoke/rotate upon suspicion**.
 
-Đường đi lý tưởng:
+Ideal flow:
 
 ```text
 Private Maven repository
@@ -27,39 +27,39 @@ user/CI settings.xml  <---- CI secret store / short-lived credential
          ^
          | server <id> matches repository or mirror id
          |
-POM chỉ chứa repository id, URL không có thông tin đăng nhập
+POM contains only repository id and credential-free URL
          |
-         +-- Git: chỉ source và cấu hình không bí mật
-         +-- Log: chỉ trạng thái không nhạy cảm
-         +-- Report: đã loại bỏ secret trước khi chia sẻ
+         +-- Git: only source and non-secret configuration
+         +-- Log: only non-sensitive status
+         +-- Report: secrets excluded before sharing
 ```
 
-Bài này dựa trên Maven 3.9.x và Java 17, đồng thời giải thích các thay đổi bảo mật trên Maven 3.10+/Maven 4. Các ví dụ **không chứa credential thật**, không yêu cầu đăng nhập hay deploy lên hệ thống bên ngoài.
+This lesson is based on Maven 3.9.x and Java 17, while explaining security improvements in Maven 3.10+/Maven 4. Examples **contain no real credentials** and do not require logging in or deploying to external systems.
 
-## 2. Phân biệt những giá trị nào là secret
+## 2. Distinguishing which values are secrets
 
-| Giá trị | Thông thường là secret? | Cách xử lý |
+| Value | Usually a secret? | How to handle |
 | --- | --- | --- |
-| `repository id` như `team-releases` | Không, nhưng có thể tiết lộ cấu trúc tổ chức | Để trong POM nếu được phép; không coi là token |
-| URL `https://repo.example.invalid/maven/releases/` | Không chứa credential; endpoint nội bộ có thể nhạy cảm | URL tách khỏi token; kiểm tra trước khi chia sẻ |
-| Git commit SHA, Maven GAV | Không phải secret theo mặc định | Ghi log để truy vết nếu chính sách cho phép |
-| Username triển khai | Có thể là thông tin cần bảo vệ | Không in tùy tiện, không hardcode |
-| Password/token/API key | **Có** | CI secret store/secret manager, quyền tối thiểu, không in |
-| `Authorization: Bearer ...` | **Có** | Không ghi header vào logs/reports |
-| HTTP Basic Base64 của `username:token` | **Có** | Base64 là encoding, không phải encryption |
-| Password đã mã hóa theo cơ chế Maven 3 | **Vẫn phải bảo vệ** | Không commit hoặc chia sẻ như giá trị công khai |
-| Private SSH key/GPG signing key | **Có** | Key store/agent, quyền file nghiêm ngặt |
-| Maven Central dependency version/checksum | Thường không | Có thể công khai, nhưng vẫn phải xác thực nguồn |
-| Test fixture rõ ràng không phải credential | Không | Không dùng nhầm secret thật để viết test |
+| `repository id` such as `team-releases` | No, though it may reveal org structure | Keep in POM if allowed; do not treat as a token |
+| URL `https://repo.example.invalid/maven/releases/` | Contains no credential; internal endpoints may be sensitive | Keep URL separate from tokens; review before sharing |
+| Git commit SHA, Maven GAV | Not a secret by default | Log for traceability if policy allows |
+| Deployment username | May be sensitive information | Do not print casually or hardcode |
+| Password/token/API key | **Yes** | CI secret store/secret manager, least privilege, never print |
+| `Authorization: Bearer ...` | **Yes** | Never log header in logs/reports |
+| HTTP Basic Base64 of `username:token` | **Yes** | Base64 is encoding, not encryption |
+| Password encrypted with Maven 3 mechanism | **Still must be protected** | Never commit or share as public data |
+| Private SSH key/GPG signing key | **Yes** | Key store/agent, strict file permissions |
+| Maven Central dependency version/checksum | Usually not | Typically public, yet source must still be verified |
+| Clearly non-credential test fixture | No | Never accidentally use a real secret in tests |
 
-**Một chuỗi chỉ an toàn khi nó thực sự không cấp quyền.** Đừng gọi token còn hiệu lực là “sample token” rồi đưa vào tài liệu. Trong ví dụ của bài, domain `example.invalid` và chuỗi fixture trong JUnit đều **không hoạt động và không đại diện token thật**.
+**A string is safe only when it truly grants no access.** Never label a live token as a "sample token" and put it in documentation. In this lesson's examples, the `example.invalid` domain and JUnit fixture strings are **non-functional and represent no real tokens**.
 
-## 3. Anti-pattern nguy hiểm: secret trực tiếp trong pom.xml
+## 3. Dangerous anti-pattern: secrets directly inside `pom.xml`
 
-Một cấu hình cần tránh:
+A configuration to avoid:
 
 ```xml
-<!-- PHẢN VÍ DỤ: đừng dùng trong dự án thật -->
+<!-- ANTI-PATTERN: do not use in real projects -->
 <repositories>
     <repository>
         <id>private-libs</id>
@@ -68,31 +68,31 @@ Một cấu hình cần tránh:
 </repositories>
 ```
 
-Chuỗi `DEMO_NOT_A_REAL_SECRET` chỉ là **fixture minh họa vô hiệu**. Vấn đề nằm ở **cách nhúng credential trong URL**, không phải giá trị cụ thể.
+`DEMO_NOT_A_REAL_SECRET` is strictly an **inert illustrative fixture**. The danger lies in **embedding credentials inside the URL**, not the specific placeholder string.
 
-Các nguy cơ:
+Risks include:
 
-- POM được commit, fork, review, xuất hiện trong Git history và pull-request diffs.
-- Một số Maven artifacts còn kèm POM metadata, làm secret có khả năng bị phân phối theo artifact.
-- Maven/debug/log/error có thể in URL đầy đủ hoặc URL sau biến đổi.
-- CI, scanners và IDE plugins có thể đọc, sao lưu, cache POM.
-- Git history vẫn lưu giá trị cũ dù bạn xóa dòng ở commit mới.
+- The POM is committed, forked, reviewed, and stored in Git history and pull-request diffs.
+- Some Maven artifacts include POM metadata, potentially distributing the secret with the artifact.
+- Maven, debug logs, or errors may print the full URL or resolved URL.
+- CI, scanners, and IDE plugins read, back up, and cache POMs.
+- Git history retains the old value even after you delete the line in a new commit.
 
-Cũng tránh:
+Also avoid:
 
 ```xml
-<!-- PHẢN VÍ DỤ: secret literal trong Maven properties -->
+<!-- ANTI-PATTERN: secret literal inside Maven properties -->
 <properties>
     <internal.api.token>DEMO_NOT_A_REAL_SECRET</internal.api.token>
     <internal.repo.password>DEMO_NOT_A_REAL_SECRET</internal.repo.password>
 </properties>
 ```
 
-Đừng dùng `<properties>` làm kho bí mật. Maven property interpolation có thể khiến giá trị di chuyển sang plugin configuration, generated resources, reports hoặc effective POM.
+Never use `<properties>` as a secret vault. Maven property interpolation can carry the value into plugin configurations, generated resources, reports, or the effective POM.
 
-### 3.1. POM đúng: chỉ giữ repository ID/URL không chứa secret
+### 3.1. Proper POM: keep only credential-free repository IDs and URLs
 
-Ví dụ download repository:
+Download repository example:
 
 ```xml
 <repositories>
@@ -109,7 +109,7 @@ Ví dụ download repository:
 </repositories>
 ```
 
-Ví dụ đích phát hành (đoạn khác trong cùng POM, **chỉ dành cho project được cấp quyền deploy**):
+Publication destination example (another section in the POM, **only for projects authorized to deploy**):
 
 ```xml
 <distributionManagement>
@@ -124,20 +124,20 @@ Ví dụ đích phát hành (đoạn khác trong cùng POM, **chỉ dành cho pr
 </distributionManagement>
 ```
 
-**Hai khái niệm khác nhau**:
+**Two distinct concepts**:
 
-- `<repositories>` và `<pluginRepositories>` định nghĩa nơi **tải về** dependencies/plugins.
-- `<distributionManagement>` định nghĩa đích **upload/publish** của Maven Deploy Plugin.
-- `<mirrors>` ở `settings.xml` có thể thay đổi endpoint download; mirror không mặc nhiên đổi đích deploy.
-- `<servers><server><id>...` liên kết repository hoặc mirror đến credentials ở môi trường người dùng/CI.
+- `<repositories>` and `<pluginRepositories>` define where to **download** dependencies and plugins.
+- `<distributionManagement>` defines the **upload/publish** target for Maven Deploy Plugin.
+- `<mirrors>` in `settings.xml` can override download endpoints; mirrors do not automatically alter deployment targets.
+- `<servers><server><id>...` links repositories or mirrors to credentials in the user/CI environment.
 
-**Repository ID không phải token.** ID dùng để Maven chọn cấu hình authentication; giá trị secret phải được cấp ở nơi khác.
+**A repository ID is not a token.** The ID lets Maven pick authentication configuration; the actual secret must be supplied elsewhere.
 
-## 4. Dùng settings.xml cho authentication
+## 4. Using `settings.xml` for authentication
 
-Maven hỗ trợ user settings tại `${user.home}/.m2/settings.xml`, thường là `~/.m2/settings.xml` trên Unix/macOS. File này dùng cho **môi trường/máy**, không phải mã nguồn của một project.
+Maven supports user settings at `${user.home}/.m2/settings.xml`, typically `~/.m2/settings.xml` on Unix/macOS. This file belongs to **the environment/machine**, not project source code.
 
-Một ví dụ không chứa secret literal:
+An example free of literal secrets:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -162,125 +162,125 @@ Một ví dụ không chứa secret literal:
 </settings>
 ```
 
-**Đây là mẫu user/CI settings**, không yêu cầu chép file này vào Git. Các biến môi trường phải được secret manager cấp thật khi job cần dùng chúng.
+**This is a user/CI settings template**—do not commit it to Git. Environment variables must be supplied by a real secret manager when the job needs them.
 
-### 4.1. ID phải trùng đúng
+### 4.1. IDs must match exactly
 
-| Thao tác | ID trong cấu hình POM/settings | Cấu hình server cần khớp |
+| Operation | ID in POM/settings config | Server config to match |
 | --- | --- | --- |
 | Download private dependency | `team-private-read` | `servers/server/id = team-private-read` |
 | Deploy release | `team-releases` | `servers/server/id = team-releases` |
 | Deploy SNAPSHOT | `team-snapshots` | `servers/server/id = team-snapshots` |
-| Download qua mirror | ID của mirror hiệu lực | Server ID thường phải khớp mirror ID mà resolver dùng |
+| Download via mirror | Effective mirror ID | Server ID usually must match the mirror ID used by Resolver |
 
-Nếu repository URL đúng nhưng ID bị lệch, Maven có thể **không lấy được credentials phù hợp**, gây 401/403. Không “sửa” bằng cách chuyển password từ settings vào POM.
+If the repository URL is right yet the ID mismatches, Maven may **fail to pick up the credentials**, causing 401/403. Never "fix" this by moving passwords from settings into the POM.
 
-### 4.2. Environment interpolation trong settings
+### 4.2. Environment interpolation in settings
 
-Maven Settings Reference hỗ trợ interpolation các environment variables qua cú pháp:
+Maven Settings Reference supports interpolating environment variables via:
 
 ```text
 ${env.MAVEN_READ_TOKEN}
 ```
 
-và Java system properties như `${user.home}`. Tuy nhiên **properties định nghĩa trong profile của chính settings.xml không dùng để interpolate phần settings khác** theo cách đó.
+and Java system properties such as `${user.home}`. However, **properties defined in a `settings.xml` profile cannot be used to interpolate other parts of `settings.xml`** in that manner.
 
-Giá trị thật có thể do shell hoặc CI secret manager cung cấp. Nếu biến không có mặt, kết quả có thể là lỗi resolution/xác thực hoặc giá trị chưa được thay; kiểm tra nguyên nhân trong môi trường bảo mật, **không echo giá trị** để debug.
+Actual values can be supplied by the shell or CI secret manager. If a variable is missing, the outcome may be resolution/authentication failure or an unsubstituted literal; diagnose inside a secure environment, **never echoing the value** to debug.
 
-### 4.3. Quyền file và đường dẫn
+### 4.3. File permissions and paths
 
-Trên Unix/macOS:
+On Unix/macOS:
 
 ```bash
 chmod 700 ~/.m2
 chmod 600 ~/.m2/settings.xml
 ```
 
-Chỉ áp dụng cho **settings file của chính bạn** khi file đã tồn tại và chính sách cho phép. Trong CI, tạo file cấu hình tạm ở nơi chỉ job được đọc và xóa an toàn theo vòng đời runner.
+Apply only to **your own settings file** when it exists and policy allows. In CI, generate temporary config files readable only by the job and delete them securely per runner lifecycle.
 
-Trên Windows, dùng NTFS ACL để giới hạn quyền đọc; `chmod` không phải cơ chế tương đương trên Windows PowerShell.
+On Windows, use NTFS ACLs to restrict read access; `chmod` has no equivalent mechanism in Windows PowerShell.
 
-**Không commit `settings.xml` có credentials vào Git**. Thư mục Maven local repository cũng không phải nơi lưu trữ secrets lâu dài; plugins có thể ghi metadata/cache không mong đợi, nên kiểm soát quyền truy cập máy build.
+**Never commit `settings.xml` containing credentials to Git.** The Maven local repository directory is also not a long-term secret vault; plugins can write unexpected metadata/caches, so restrict access to build machines.
 
-### 4.4. Maven 4 project settings: không phải nơi đặt passwords
+### 4.4. Maven 4 project settings: not a place for passwords
 
-Maven 4 hỗ trợ project-level `.mvn/settings.xml` nhưng **bỏ qua user-specific credentials trong project settings**, theo Settings Reference. Không dùng file dưới repository làm cách “chia sẻ cấu hình có token” cho cả team. Vẫn cần user/CI secret settings bên ngoài source tree.
+Maven 4 supports project-level `.mvn/settings.xml`, yet **ignores user-specific credentials in project settings**, per the Settings Reference. Do not use a repository-committed file to "share configuration with tokens" across the team. User/CI secret settings must still stay outside the source tree.
 
-## 5. Maven 3 password encryption không thay secret manager
+## 5. Maven 3 password encryption does not replace a secret manager
 
-Maven 3.x cung cấp cơ chế mã hóa password qua các lệnh `--encrypt-master-password` và `--encrypt-password`, dùng file `settings-security.xml`.
+Maven 3.x provides password encryption via `--encrypt-master-password` and `--encrypt-password`, using `settings-security.xml`.
 
-**Nhưng tài liệu chính thức mô tả bảo vệ này ở mức obfuscation-grade**, không thay thế secrets management hay file permissions. Ai có được cả encrypted values và master material có thể giải mã.
+**However, official documentation describes this protection as obfuscation-grade**, not a substitute for secrets management or file permissions. Anyone able to read both encrypted values and the master material can decrypt them.
 
-Khi sử dụng Maven 3:
+When using Maven 3:
 
-1. Tránh truyền mật khẩu thẳng thành argument của lệnh encryption.
-2. Sử dụng cách nhập tương tác theo phiên bản được hỗ trợ.
-3. Bảo vệ `settings.xml` và `settings-security.xml` cùng những file backup/editor history.
-4. Không commit encrypted credential và master configuration vào repository.
-5. Với CI, thường ưu tiên token ngắn hạn do secret manager cấp và settings file sinh tạm thay vì cố coi encrypted literal là “an toàn để public”.
-6. Nếu máy build bị xâm nhập, **mã hóa Maven 3 không ngăn việc token đang sử dụng bị lấy ra**.
+1. Avoid passing passwords directly as command-line arguments to the encryption commands.
+2. Use interactive input per supported versions.
+3. Protect `settings.xml`, `settings-security.xml`, and any editor backups/history.
+4. Never commit encrypted credentials or master configurations into a repository.
+5. In CI, prefer short-lived tokens issued by a secret manager with ephemeral generated settings rather than treating encrypted literals as "safe to make public".
+6. If a build machine is compromised, **Maven 3 encryption cannot prevent the active token from being extracted**.
 
-Maven 4 đưa vào cơ chế password encryption mạnh hơn và công cụ `mvnenc`, với các dispatchers và master-key sources. Theo tài liệu Maven 4, có thể dùng:
+Maven 4 introduces stronger password encryption and the `mvnenc` tool with dispatchers and master-key sources. Per Maven 4 documentation, commands include:
 
 ```bash
 mvnenc init
 mvnenc diag
 ```
 
-Các lệnh này liên quan Maven 4 và cấu hình mã hóa, **không phải Maven 3 commands**. Khi tổ chức chuyển phiên bản, tham khảo tài liệu Maven 4 cho `settings-security4.xml` và cách quản lý master key.
+These commands belong to Maven 4 and its encryption setup, **not Maven 3**. When migrating versions, consult Maven 4 docs for `settings-security4.xml` and master-key management.
 
-**Quy tắc:** mã hóa giá trị lưu trên ổ đĩa là một lớp phòng vệ, nhưng **không có nghĩa có thể in nó ra log, phát tán bản settings, hoặc dùng token có quyền quá rộng**.
+**Rule:** encrypting values on disk is one defense layer, **not license to print them in logs, distribute settings files, or issue overly broad tokens**.
 
-## 6. Không truyền token qua Maven CLI arguments
+## 6. Never pass tokens via Maven CLI arguments
 
-Phản ví dụ:
+Anti-pattern:
 
 ```bash
-# KHÔNG CHẠY: có thể lộ vào shell history, process list và CI logs
+# DO NOT RUN: can leak into shell history, process list, and CI logs
 mvn deploy -Drepository.password=DEMO_NOT_A_REAL_SECRET
 ```
 
-Chuỗi minh họa không có quyền truy cập. Nhưng nếu thay bằng token thật, các nguy cơ gồm:
+The placeholder grants no access. If replaced with a real token, risks include:
 
-- Shell history ghi toàn command line.
-- Process listing của hệ điều hành có thể nhìn thấy arguments.
-- CI lưu thông số command dưới dạng log/metadata.
-- Maven và plugin có thể echo user properties trong debug/exception.
-- Maven Surefire có thể chuyển user/system properties sang forked tests.
-- Lệnh được copy vào issue/ticket/chat làm tăng phạm vi phát tán.
+- Shell history records the full command line.
+- Operating system process listings can expose arguments.
+- CI records command parameters as logs/metadata.
+- Maven and plugins may echo user properties in debug logs or exceptions.
+- Maven Surefire may forward user/system properties into forked test JVMs.
+- Commands pasted into issues/tickets/chat broaden exposure.
 
-Cũng tránh `-Dtoken=...`, `-Dpassword=...`, secret trong `MAVEN_OPTS`, `JAVA_TOOL_OPTIONS`, `.mvn/maven.config` hoặc `.mvn/jvm.config`. Một số file `.mvn/*` được commit theo project và JVM command-line options có thể lộ qua process inspection.
+Also avoid `-Dtoken=...`, `-Dpassword=...`, or secrets inside `MAVEN_OPTS`, `JAVA_TOOL_OPTIONS`, `.mvn/maven.config`, or `.mvn/jvm.config`. Several `.mvn/*` files are committed with the project, and JVM command-line flags can be visible via process inspection.
 
-**Thay thế:** gắn credentials với server ID trong **user/CI settings.xml**, lấy giá trị từ CI secret manager qua env interpolation. Các plugin không dùng Maven server authentication cần cơ chế chính thức của plugin (ví dụ credential provider, env var name, secret file), không tự biến token thành POM property.
+**Alternative:** bind credentials to server IDs in **user/CI `settings.xml`**, pulling values from a CI secret manager via env interpolation. Plugins that do not use Maven server authentication should use their official secret mechanisms (credential provider, env var name, secret file), never turning tokens into POM properties.
 
-### 6.1. Environment variables cũng cần bảo vệ
+### 6.1. Environment variables also need protection
 
-Biến môi trường **không phải vault**:
+Environment variables **are not a vault**:
 
-- Process con hoặc code chạy cùng job có thể đọc env.
-- Debuggers/crash dumps, telemetry và plugin độc hại có thể thu thập env.
-- Nếu shell in biến hoặc `env`/`printenv`, nó vẫn lộ.
-- Trên shared runners, đặc quyền OS và cô lập job có ý nghĩa lớn.
+- Child processes or code running in the same job can read env vars.
+- Debuggers, crash dumps, telemetry, and malicious plugins can harvest env vars.
+- If a shell prints variables or runs `env`/`printenv`, they leak.
+- On shared runners, OS privileges and job isolation matter greatly.
 
-Vì thế **cấp env chỉ ở bước thực sự cần** và chạy trên trusted runner. Không đưa secrets vào job của pull request không đáng tin cậy hoặc scripts do attacker kiểm soát.
+Therefore **supply env vars only to the exact step needing them** on a trusted runner. Never pass secrets to untrusted pull-request jobs or attacker-controlled scripts.
 
-### 6.2. Không nhúng credential vào URL
+### 6.2. Never embed credentials in URLs
 
-Tránh:
+Avoid:
 
 ```text
 https://username:DEMO_NOT_A_REAL_SECRET@repo.example.invalid/repository/releases/
 scm:git:https://username:DEMO_NOT_A_REAL_SECRET@git.example.invalid/team/repo.git
 ```
 
-Những URL này có thể bị ghi vào POM, Git config, process logs, exceptions hoặc report. Dùng URL sạch và cơ chế authentication riêng như server settings, SSH agent hoặc SCM provider credential store.
+These URLs can be recorded in POMs, Git configs, process logs, exceptions, or reports. Use clean URLs and separate authentication mechanisms such as server settings, SSH agents, or SCM provider credential stores.
 
-**Đừng gửi token trong query string** dạng `?access_token=...`; proxies, access logs, monitoring và reports có thể ghi nguyên URL.
+**Never send tokens in query strings** like `?access_token=...`; proxies, access logs, monitoring, and reports may log the full URL.
 
-## 7. Maven log: giảm dữ liệu chứ không chỉ che chuỗi
+## 7. Maven logs: minimize data rather than relying solely on redaction
 
-Một log có thể vô tình chứa:
+A log can inadvertently contain:
 
 ```text
 [INFO] Downloading from team-private-read: https://repo.example.invalid/...
@@ -288,84 +288,84 @@ Một log có thể vô tình chứa:
 [DEBUG] ... plugin configuration / system properties ...
 ```
 
-Các dòng chỉ là **minh họa format**, không phải log thực tế. URL hoặc server ID có thể không phải secret nhưng vẫn lộ topology nội bộ.
+These lines only **illustrate formatting**, not actual logs. URLs or server IDs might not be secrets themselves yet can still reveal internal topology.
 
-### 7.1. Các tùy chọn cần phân biệt
+### 7.1. Maven flags to distinguish
 
-| Tùy chọn Maven | Tác dụng | Đánh giá bảo mật |
+| Maven option | Effect | Security assessment |
 | --- | --- | --- |
-| `-B` / `--batch-mode` | Không hỏi tương tác | Có ích trong CI, **không che secrets** |
-| `-ntp` | Không hiển thị download transfer progress | Giảm noise, **không phải redaction** |
-| `-q` | Quiet mode | Giảm log, **không đảm bảo log không lộ** |
-| `-e` | Stack traces của lỗi | Có thể chứa dữ liệu plugin/config/path |
-| `-X` | Full debug logging | **Chỉ dùng ở môi trường được kiểm soát**, dễ lộ cấu hình nhạy cảm |
-| `-s /path/settings.xml` | Chọn settings file | Giúp dùng CI settings riêng; path vẫn có thể bị in |
-| `-D...` | Truyền user property | Tránh dùng để mang giá trị secret |
+| `-B` / `--batch-mode` | Disables interactive prompts | Useful in CI; **does not hide secrets** |
+| `-ntp` | Suppresses download transfer progress | Reduces noise; **not redaction** |
+| `-q` | Quiet mode | Reduces logs; **does not guarantee no leaks** |
+| `-e` | Error stack traces | Can expose plugin/config/path details |
+| `-X` | Full debug logging | **Use only in controlled environments**; easily exposes sensitive config |
+| `-s /path/settings.xml` | Selects settings file | Enables isolated CI settings; path may still print |
+| `-D...` | Passes user property | Never use to carry secret values |
 
-**Không bao giờ coi `mvn -q` là lớp bảo vệ đủ để publish raw logs ra công khai.** Những Maven plugins và custom scripts có thể tự in nội dung họ nhận được.
+**Never treat `mvn -q` as sufficient protection to publish raw logs publicly.** Maven plugins and custom scripts can print whatever inputs they receive directly.
 
-### 7.2. Debug 401/403 mà không xuất token
+### 7.2. Debugging 401/403 without printing tokens
 
-Cách đọc lỗi:
+Reading errors:
 
-- **401 Unauthorized**: credentials thiếu/sai, challenge authentication hoặc cấu hình server ID không khớp.
-- **403 Forbidden**: tài khoản bị hạn chế quyền hoặc repository policy chặn.
-- **404/400/409**: URL sai, version policy, conflict/redeploy forbidden... tùy server.
+- **401 Unauthorized**: missing/invalid credentials, auth challenge, or mismatched server ID config.
+- **403 Forbidden**: account lacks permission or blocked by repository policy.
+- **404/400/409**: wrong URL, version policy, conflict/redeploy forbidden, etc., depending on server.
 
-Kiểm tra theo thứ tự:
+Check in order:
 
-1. Effective repository ID và URL **không chứa userinfo/token**.
-2. `settings.xml/servers/server/id` khớp ID cần dùng.
-3. CI job có được cấp secret **ở đúng step** không (kiểm tra biến có mặt, không in giá trị).
-4. Token còn hiệu lực, scope đủ hẹp nhưng đúng operation (read vs publish).
-5. Repository manager còn tồn tại, policy snapshot/release và origin binding.
-6. Xem status code, non-sensitive error code và phần log đã rà soát.
-7. Nếu cần debug sâu, chạy trong **ephemeral private runner**, không đăng nguyên `-X` output lên công khai.
+1. Effective repository ID and URL **contain no userinfo/tokens**.
+2. `settings.xml/servers/server/id` matches the required ID.
+3. The CI job actually received the secret **in that exact step** (check variable presence without printing its value).
+4. The token is unexpired and has the narrowest scope fitting the operation (read vs. publish).
+5. The repository manager still exists, and snapshot/release policies and origin bindings match.
+6. Share status codes, non-sensitive error codes, and sanitized log excerpts.
+7. If deep debugging is required, run in an **ephemeral private runner**, never posting raw `-X` output publicly.
 
-**Không yêu cầu người dùng gửi password/token để “xem giúp”**. Một screenshot có phần password bị che thủ công cũng có thể lộ ở tab khác hoặc clipboard; chia sẻ cấu hình đã xóa hoàn toàn secrets mới là cách đúng.
+**Never ask a user to send their password/token so you can "help inspect it".** Even a screenshot with a manually blurred password can leak via another tab or clipboard; share configurations with secrets completely stripped instead.
 
-## 8. help:effective-settings và help:effective-pom: hữu ích nhưng cần kiểm soát
+## 8. `help:effective-settings` and `help:effective-pom`: useful but require control
 
-Hai lệnh thường dùng:
+Two common commands:
 
 ```bash
 mvn help:effective-pom
 mvn help:effective-settings
 ```
 
-- `help:effective-pom` hiển thị POM sau inheritance/profiles/interpolation, có thể chứa URLs, plugin properties hoặc giá trị config nhạy cảm nếu đã đưa secret sai chỗ.
-- `help:effective-settings` hiển thị settings được hợp nhất; Maven Help Plugin **mặc định ẩn passwords**, nhưng vẫn có thể hiển thị nhiều thông tin về servers, URLs, profiles và proxy endpoints.
-- Maven Help Plugin có tùy chọn **`showPasswords=true`** để hiện passwords. **Không bật trên CI hoặc khi chuẩn bị gửi log ra ngoài**.
-- Một report khác hoặc Maven plugin version cũ có thể không thực hiện redaction giống Help Plugin, vì vậy đừng suy luận “Maven luôn tự che tất cả secrets”.
+- `help:effective-pom` shows the POM after inheritance/profiles/interpolation and can contain URLs, plugin properties, or sensitive config values if secrets were misplaced.
+- `help:effective-settings` shows merged settings; Maven Help Plugin **masks passwords by default**, yet still reveals servers, URLs, profiles, and proxy endpoints.
+- Maven Help Plugin has a **`showPasswords=true`** option to reveal passwords. **Never enable it in CI or when preparing logs to share externally.**
+- Other reports or older Maven plugin versions may not redact like Help Plugin, so never assume "Maven always masks every secret".
 
-Tập lệnh kiểm tra tương đối ít noise:
+Lower-noise inspection commands:
 
 ```bash
 mvn -B -ntp help:effective-pom
 mvn -B -ntp help:effective-settings
 ```
 
-**Chạy trong môi trường riêng rồi kiểm tra output trước khi share.** Không coi stdout của lệnh này là đã được approve để đính vào ticket, upload làm artifact hoặc copy sang diễn đàn.
+**Run in a private environment and inspect the output before sharing.** Never assume stdout from these commands is automatically safe to attach to tickets, upload as CI artifacts, or paste into forums.
 
-### 8.1. Dấu hiệu rò rỉ khó nhận ra
+### 8.1. Subtle signs of leakage
 
-Một credential có thể xuất hiện dưới nhiều dạng:
+A credential can appear in many forms:
 
-- URL-encoded: ký tự đặc biệt được percent-encode.
-- Base64 HTTP Basic: vẫn giải mã dễ dàng.
-- Prefix/suffix hoặc token bị cắt bớt trong log.
+- URL-encoded: special characters percent-encoded.
+- Base64 HTTP Basic: trivially decoded.
+- Prefixes/suffixes or truncated tokens in logs.
 - JSON/XML-escaped strings.
-- Header authorization, cookies hoặc proxy credentials.
-- Key-value `password=...` và `token=...`.
-- Stack trace exception message chứa request URL.
-- Artifact metadata hoặc generated resources.
-- Hash của token: thường không cần in và có thể vẫn gây lộ thông tin khi token yếu hoặc bị đối chiếu.
+- Authorization headers, cookies, or proxy credentials.
+- Key-value pairs like `password=...` and `token=...`.
+- Stack-trace exception messages containing request URLs.
+- Artifact metadata or generated resources.
+- Token hashes: rarely needed in logs and still risky if tokens are weak or correlated.
 
-**Masking tự động không bảo đảm nhận diện mọi biến thể.** Ưu tiên **không bao giờ tạo bản log chứa credential** thay vì chỉ tìm và thay chuỗi sau đó.
+**Automated masking cannot catch every variant.** Prioritize **never writing credentials into logs in the first place** over trying to search-and-replace strings afterward.
 
-## 9. Test reports: Surefire có thể mang theo secret
+## 9. Test reports: Surefire can carry secrets
 
-Maven Surefire Plugin chạy unit tests ở phase `test` và thường tạo:
+Maven Surefire Plugin runs unit tests at `test` and typically writes:
 
 ```text
 target/surefire-reports/
@@ -373,40 +373,40 @@ target/surefire-reports/
     dev.course.SafeDiagnosticsTest.txt
 ```
 
-Các files này có thể được CI upload, lưu lâu hoặc gắn vào PR. Tùy cấu hình/plugin version, reports có thể chứa:
+CI may archive, retain long-term, or attach these files to PRs. Depending on configuration and plugin version, reports can capture:
 
-- Test case names/status/time.
-- `system-out` / `system-err` hoặc console output được capture.
-- Exception messages, assertion expected/actual values.
-- Stack traces khi fail.
-- Properties của test JVM và một số environment-derived configuration khi được chuyển thành system properties.
-- Đường dẫn workspace, URLs, hostnames, classpaths và các thông tin build khác.
+- Test case names, status, and duration.
+- Captured `system-out` / `system-err` or console output.
+- Exception messages and assertion expected/actual values.
+- Failure stack traces.
+- Test JVM properties and environment-derived config passed as system properties.
+- Workspace paths, URLs, hostnames, classpaths, and other build metadata.
 
-**Không assume mọi env var tự động có trong XML**, nhưng **bất cứ secret nào bạn chuyển vào system property, in ra stdout/stderr hoặc đưa vào exception có thể bị đưa vào report**.
+**Do not assume every env var automatically enters the XML**, yet **any secret forwarded into a system property, printed to stdout/stderr, or embedded in an exception can enter the report**.
 
-### 9.1. Anti-pattern test logs
+### 9.1. Test log anti-patterns
 
-Phản ví dụ Java:
+Java anti-pattern:
 
 ```java
-// PHẢN VÍ DỤ, không dùng token thật ở đây:
+// ANTI-PATTERN, never use a real token here:
 System.out.println(System.getenv("MAVEN_READ_TOKEN"));
 ```
 
-Và một cấu hình Surefire nguy hiểm nếu biến là secret:
+And a dangerous Surefire configuration when the variable holds a secret:
 
 ```xml
-<!-- PHẢN VÍ DỤ: có thể đưa secret vào JVM properties/report -->
+<!-- ANTI-PATTERN: can leak secret into JVM properties/reports -->
 <systemPropertyVariables>
     <access.token>${env.MAVEN_READ_TOKEN}</access.token>
 </systemPropertyVariables>
 ```
 
-**Dù Maven resolver cần token để tải artifacts, unit test thường không cần biết token đó.** Đừng truyền credentials đọc repository qua `systemPropertyVariables` của test JVM nếu không có yêu cầu hợp lệ và kiểm soát reports chặt.
+**Even when Maven Resolver needs a token to download artifacts, unit tests rarely need that token.** Never pass repository read credentials into `systemPropertyVariables` of the test JVM without a valid requirement and strict report controls.
 
-### 9.2. Report upload không phải hành động vô hại
+### 9.2. Uploading reports is not a harmless action
 
-Ví dụ nếu workflow có bước kiểu:
+For example, if a workflow includes:
 
 ```yaml
 - name: Upload test reports
@@ -416,15 +416,15 @@ Ví dụ nếu workflow có bước kiểu:
     path: target/surefire-reports/
 ```
 
-thì reports có thể được lưu/cho phép tải theo quyền artifact retention. **Trước khi upload, phải bảo đảm tests không đưa secrets vào XML/txt**, và áp quyền truy cập/retention phù hợp. Một CI job fail nhưng report vẫn được upload để debug không tự tạo ra quyền công khai; cấu hình quyền cụ thể theo platform.
+the reports are stored and downloadable per artifact retention permissions. **Before uploading, ensure tests never write secrets into XML/txt files**, and apply proper access controls and retention. A failing CI job uploading reports for debugging does not make them public by itself, yet permissions must be configured explicitly per platform.
 
-**Không tự thêm `-DtrimStackTrace=false` hoặc bật debug trong tests chứa credentials rồi upload toàn bộ logs.** Hãy giảm dữ liệu ở nguồn và rà soát trước chia sẻ.
+**Never add `-DtrimStackTrace=false` or enable debug logs in tests handling credentials and then upload full logs.** Minimize data at the source and review before sharing.
 
-## 10. Một ví dụ Java 17: diagnostic không in credentials
+## 10. Java 17 example: diagnostics that do not print credentials
 
-Mục tiêu lab là dạy **cách hiển thị trạng thái an toàn** thay vì in raw token, với mã chạy được và test tự kiểm tra rằng token fixture không xuất hiện.
+The lab goal is teaching **how to display safe status** instead of printing raw tokens, using runnable code and tests verifying that the fixture token never appears.
 
-### 10.1. Cấu trúc Maven project
+### 10.1. Maven project structure
 
 ```text
 secret-hygiene-lab/
@@ -437,11 +437,11 @@ secret-hygiene-lab/
         └── SafeDiagnosticsTest.java
 ```
 
-**Project này không đăng nhập vào repository thật.** Maven tải JUnit/plugins qua repository đã có quyền truy cập theo môi trường, còn Java demo chỉ nhận **giá trị giả lập trong tests** để minh họa an toàn khi ghi log.
+**This project never logs into any real repository.** Maven downloads JUnit/plugins from repositories accessible in your environment, while the Java demo accepts only **synthetic values inside tests** to illustrate safe logging.
 
-### 10.2. pom.xml hoàn chỉnh
+### 10.2. Complete `pom.xml`
 
-Tạo `secret-hygiene-lab/pom.xml`:
+Create `secret-hygiene-lab/pom.xml`:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -496,11 +496,11 @@ Tạo `secret-hygiene-lab/pom.xml`:
 </project>
 ```
 
-Project không có `<distributionManagement>` vì lab **không thực hiện deploy**. Không cần cấp token xuất bản cho một bài học có mục đích học cách tránh leak.
+The project has no `<distributionManagement>` because the lab **never deploys**. There is no reason to provision publishing tokens for a lesson on preventing leaks.
 
-### 10.3. SafeDiagnostics.java
+### 10.3. `SafeDiagnostics.java`
 
-Tạo `src/main/java/dev/course/SafeDiagnostics.java`:
+Create `src/main/java/dev/course/SafeDiagnostics.java`:
 
 ```java
 package dev.course;
@@ -529,19 +529,19 @@ public final class SafeDiagnostics {
 }
 ```
 
-Điểm thiết kế:
+Design notes:
 
-- Method nhận username/token nhưng **không nối chúng vào string output**, không dùng `toString()` của một credential object.
-- Nó chỉ in trạng thái boolean `credentialsConfigured`.
-- Repository ID bị giới hạn ký tự để tránh newline/control characters trong output, giảm log-injection đối với ID.
-- Thông báo lỗi invalid ID không echo input.
-- Đây là **demo log hygiene**, không phải một class authentication client hay thư viện redaction hoàn chỉnh.
+- The method accepts username/token yet **never concatenates them into the output string** and never calls `toString()` on a credential object.
+- It prints only the boolean status `credentialsConfigured`.
+- Repository ID characters are constrained to prevent newline/control characters in output, reducing log injection on the ID.
+- The invalid-ID error message does not echo the input.
+- This is a **log hygiene demo**, not a full authentication client or redaction library.
 
-Một số tổ chức còn coi việc “có credential” là thông tin nhạy cảm. Khi đó chỉ log trạng thái chung như `Repository connection configured` theo policy hoặc bỏ log hoàn toàn.
+Some organizations consider even "whether credentials are present" sensitive. In that case, log only a generic status such as `Repository connection configured` per policy, or omit logging entirely.
 
-### 10.4. App.java
+### 10.4. `App.java`
 
-Tạo `src/main/java/dev/course/App.java`:
+Create `src/main/java/dev/course/App.java`:
 
 ```java
 package dev.course;
@@ -558,17 +558,17 @@ public final class App {
 }
 ```
 
-Stdout chính xác:
+Exact stdout:
 
 ```text
 Repository=demo-releases; credentialsConfigured=false
 ```
 
-Không đọc token từ env trong main của ví dụ, nên stdout không phụ thuộc các secrets trên máy của người học.
+The example's `main` does not read tokens from env vars, so stdout never depends on secrets present on the learner's machine.
 
-### 10.5. SafeDiagnosticsTest.java
+### 10.5. `SafeDiagnosticsTest.java`
 
-Tạo `src/test/java/dev/course/SafeDiagnosticsTest.java`:
+Create `src/test/java/dev/course/SafeDiagnosticsTest.java`:
 
 ```java
 package dev.course;
@@ -611,13 +611,13 @@ class SafeDiagnosticsTest {
 }
 ```
 
-**Có 3 JUnit 5 tests.** Chuỗi `FIXTURE_ONLY_NOT_A_REAL_CREDENTIAL` là test-only fixture không cấp quyền ở bất kỳ hệ thống nào, không phải token thật. Bài test chủ ý **không in syntheticValue ra stdout/stderr**. Không sao chép cách dùng fake fixture thành việc nhúng **mật khẩu thật** trong test source.
+**There are 3 JUnit 5 tests.** The string `FIXTURE_ONLY_NOT_A_REAL_CREDENTIAL` is a test-only fixture granting access to no system whatsoever, not a real token. The test deliberately **never prints `syntheticValue` to stdout/stderr**. Never turn the fake-fixture pattern into embedding **real passwords** in test source code.
 
-**Tính giới hạn của unit test:** test này chỉ chứng minh method `summary` không đưa giá trị fixture vào chuỗi output. Nó **không chứng minh** toàn bộ Maven, CI, third-party plugins hoặc HTTP client của dự án thật không có đường rò rỉ khác.
+**Unit test limitation:** this test proves only that `summary` does not include the fixture value in its returned string. It **does not prove** that Maven, CI, third-party plugins, or HTTP clients in a real project have no other leak paths.
 
-## 11. Chạy ví dụ và quan sát reports
+## 11. Running the example and inspecting reports
 
-Từ thư mục `secret-hygiene-lab`:
+From the `secret-hygiene-lab` directory:
 
 ```bash
 mvn -version
@@ -625,40 +625,40 @@ mvn -B -ntp clean verify
 java -cp target/classes dev.course.App
 ```
 
-Với JDK 17+/Maven/JUnit plugins được resolve thành công:
+With JDK 17+/Maven/JUnit plugins resolved successfully:
 
-- Compiler tạo `target/classes`.
-- Surefire chạy 3 tests, không có failure/error.
-- Maven tạo ordinary JAR ở `target/secret-hygiene-lab-1.0.0-SNAPSHOT.jar`.
-- Ứng dụng in đúng một dòng:
+- Compiler creates `target/classes`.
+- Surefire runs 3 tests with no failures or errors.
+- Maven creates an ordinary JAR at `target/secret-hygiene-lab-1.0.0-SNAPSHOT.jar`.
+- The application prints exactly one line:
 
 ```text
 Repository=demo-releases; credentialsConfigured=false
 ```
 
-Các dấu hiệu trong Maven log:
+Indicators in the Maven log:
 
 ```text
 Tests run: 3, Failures: 0, Errors: 0, Skipped: 0
 BUILD SUCCESS
 ```
 
-Đây là **log rút gọn**, không phải toàn bộ output chính xác của một lần chạy cụ thể.
+This is an **abbreviated log**, not verbatim output of a specific run.
 
-Reports điển hình:
+Typical reports:
 
 ```text
 target/surefire-reports/TEST-dev.course.SafeDiagnosticsTest.xml
 target/surefire-reports/dev.course.SafeDiagnosticsTest.txt
 ```
 
-**Kiểm tra an toàn:** đọc report trên máy/runner riêng để chắc chắn không có **credential thật** trước khi publish. Fixture trong bài không có quyền truy cập. Đừng chỉ xem status PASS: một test vẫn có thể PASS nhưng in một secret vào console nếu viết test/production logging sai.
+**Safety check:** inspect reports on a private machine/runner to confirm no **real credentials** exist before publishing. The fixture in this lesson grants no access. Never look solely at PASS status: a test can PASS while still printing a secret to console if test or production logging is flawed.
 
-Để chạy một JAR dạng executable cần manifest `Main-Class` hoặc plugin đặc biệt; POM bài không cấu hình chúng. Lệnh chạy đúng là `java -cp target/classes dev.course.App`.
+Running a JAR via `java -jar` requires a `Main-Class` manifest or dedicated plugin; this POM configures neither. The right command is `java -cp target/classes dev.course.App`.
 
-## 12. Tránh đưa secrets vào source/resources và packaged JAR
+## 12. Avoiding secrets in source/resources and packaged JARs
 
-Một lỗi khác rất thực tế là credentials trong files bị đóng vào artifact:
+Another very real mistake is credentials in files bundled into artifacts:
 
 ```text
 src/main/resources/
@@ -668,39 +668,39 @@ src/main/resources/
     credentials.txt
 ```
 
-Maven Resources Plugin có thể copy resources vào `target/classes`, và JAR Plugin đóng chúng vào JAR. Nếu chúng chứa token thật, **bí mật đã trở thành một phần của artifact**.
+Maven Resources Plugin copies resources into `target/classes`, and JAR Plugin packages them into the JAR. If they contain real tokens, **the secret becomes part of the artifact**.
 
-Ví dụ cấu hình cần tránh:
+Example configuration to avoid:
 
 ```properties
-# PHẢN VÍ DỤ; không ghi token thật vào resource
+# ANTI-PATTERN; never write real tokens into resources
 maven.repo.token=DEMO_NOT_A_REAL_SECRET
 ```
 
-Giải pháp:
-- Tách runtime secrets khỏi packaged resources.
-- Chỉ đóng các non-sensitive defaults/keys names; lấy secret từ runtime secret store khi chương trình thật sự cần.
-- Không cho build plugin resource filtering copy `${env.MAVEN_READ_TOKEN}` vào output.
-- Đặt file mẫu ví dụ không bí mật (tên trường, mô tả), không có giá trị cấp quyền.
-- Nếu project có Spring Boot hoặc framework khác, hiểu đúng cơ chế externalized configuration của framework đang dùng và kiểm soát nơi package/scanner đọc.
-- Kiểm tra **JAR/WAR/ZIP sau build**, không chỉ source folder.
-- Cẩn thận `-sources.jar`, site/report/Javadoc và Docker build context, vì chúng có thể chứa những file không nằm trong runtime JAR.
+Solutions:
+- Separate runtime secrets from packaged resources.
+- Package only non-sensitive defaults/key names; retrieve secrets from a runtime secret store when truly needed.
+- Never let build plugin resource filtering copy `${env.MAVEN_READ_TOKEN}` into output.
+- Keep example template files non-secret (field names, descriptions), never granting credentials.
+- If using Spring Boot or another framework, understand its externalized configuration rules and control where packages/scanners read from.
+- Inspect **JAR/WAR/ZIP files after building**, not just source folders.
+- Watch `-sources.jar`, site/report/Javadoc outputs, and Docker build contexts, which may include files excluded from the runtime JAR.
 
-### 12.1. Kiểm tra nội dung artifact mà không làm lộ
+### 12.1. Inspecting artifact contents without leaking
 
-Để liệt kê entries:
+List archive entries:
 
 ```bash
 jar tf target/secret-hygiene-lab-1.0.0-SNAPSHOT.jar
 ```
 
-Lệnh này không in file payload, nhưng entry names/paths có thể vẫn mang thông tin nhạy cảm trong project thật. Nếu phát hiện tệp không mong muốn, xem nội dung trong môi trường riêng, **không đăng đầy đủ archive lên ticket công khai**.
+This command does not print file payloads, though entry names/paths themselves can still be sensitive in real projects. If unexpected files appear, inspect contents in a private environment; **never attach the full archive to a public ticket**.
 
-Một bài học quan trọng: **file .gitignore chỉ ngăn Git track files chưa được add; nó không ngăn Maven đóng gói các file trong `src/main/resources`**. Phải kiểm soát cả Git và packaging.
+Key lesson: **`.gitignore` only stops Git from tracking untracked files; it does not stop Maven from packaging files inside `src/main/resources`**. Govern both Git and packaging.
 
-## 13. .gitignore và Git history
+## 13. `.gitignore` and Git history
 
-Một tệp `.gitignore` minh họa:
+An illustrative `.gitignore`:
 
 ```gitignore
 # Build outputs and local secrets
@@ -713,29 +713,29 @@ target/
 *.log
 ```
 
-Đây chỉ là phần **phòng ngừa**. Không phải mọi dự án đều nên ignore tất cả `*.log` vì có thể có test fixtures/log examples; cân nhắc cấu trúc repo thực tế.
+This is only **preventive**. Not every project should ignore all `*.log` files if there are legitimate test fixtures/log examples; tailor to your repo structure.
 
-**Quan trọng:** nếu một file chứa token **đã từng được commit**, thêm vào `.gitignore` không xóa nó khỏi Git history, remote clones, CI caches hoặc mirrors. Hành động đúng khi secret đã lộ được trình bày ở mục incident response.
+**Important:** if a file containing a token **was ever committed**, adding it to `.gitignore` does not remove it from Git history, remote clones, CI caches, or mirrors. Proper response when a secret has leaked is covered in the incident response section.
 
-Không tạo file `.env.example` có password “tạm dùng chung” còn hiệu lực. File example chỉ chứa **tên biến, định dạng và hướng dẫn cấp qua secret store**, không phải dữ liệu truy cập thật.
+Never create an `.env.example` containing a live "temporary shared" password. Example files should contain only **variable names, formats, and secret-store instructions**, never live access data.
 
-### 13.1. Kiểm tra trước commit
+### 13.1. Pre-commit checks
 
-Checklist review:
+Review checklist:
 
-- POM không có credentials hoặc userinfo trong URL.
-- Không có literal `password`, `accessKey`, `token` kèm giá trị thực.
-- Không có private key, certificate signing key hoặc service-account JSON trong resources.
-- `.mvn/maven.config` và `.mvn/jvm.config` không mang secrets.
-- Git diff không thêm file cấu hình local.
-- Secret scanner đã được chạy trên changes/history theo policy.
-- Sau build, JAR/ZIP/sources/report không chứa dữ liệu cấp quyền.
+- POM contains no credentials or URL userinfo.
+- No literal `password`, `accessKey`, or `token` paired with real values.
+- No private keys, certificate signing keys, or service-account JSONs in resources.
+- `.mvn/maven.config` and `.mvn/jvm.config` contain no secrets.
+- Git diff adds no local configuration files.
+- Secret scanner executed on changes/history per policy.
+- Post-build JAR/ZIP/sources/reports contain no credential-granting data.
 
-**Không rely duy nhất vào tìm keyword `token`**: tên biến hoặc giá trị có thể không chứa những chữ đó, bị encoded, split hoặc được lấy từ plugin khác.
+**Never rely solely on searching for the keyword `token`**: variable names or values may avoid those words, be encoded, split, or read by another plugin.
 
-## 14. CI/CD: inject credential vào đúng job, không in ra
+## 14. CI/CD: injecting credentials into the right job without printing them
 
-Một mẫu GitHub Actions dành cho **release job được cấp quyền** (không chạy cho pull requests):
+A GitHub Actions template for an **authorized release job** (never run on pull requests):
 
 ```yaml
 name: Publish Maven release
@@ -772,223 +772,223 @@ jobs:
         run: mvn -B -ntp clean deploy
 ```
 
-**Đây là workflow minh họa, không phải lệnh đã được chạy.** Nó giả định:
-1. POM **đã có release version** và `distributionManagement/repository/id = team-releases` với URL hợp lệ.
-2. Environment `release` trên GitHub đã được cấu hình đúng approval/protection policy.
-3. Repository/environment secrets được cấp an toàn.
-4. Runner có version tương thích với Actions đang dùng.
-5. Các plugin/signing/quality gates bắt buộc của tổ chức đã có trong Maven lifecycle/CI.
+**This is an illustrative workflow, not an executed command.** It assumes:
+1. The POM **already has a release version** and `distributionManagement/repository/id = team-releases` with a valid URL.
+2. GitHub's `release` environment is configured with proper approval/protection policies.
+3. Repository/environment secrets are provisioned securely.
+4. Runner versions are compatible with the Actions referenced.
+5. Required organizational plugins, signing, and quality gates exist in the Maven lifecycle/CI.
 
-**Hành vi setup-java@v6 quan trọng:** các tham số `server-username-env-var` và `server-password-env-var` là **TÊN biến môi trường**, không phải secret values. Action có thể tạo user settings theo dạng `${env.MAVEN_RELEASE_TOKEN}`; giá trị secret chỉ được inject tại step cần `mvn deploy`.
+**Important `setup-java@v6` behavior:** `server-username-env-var` and `server-password-env-var` accept **environment variable NAMES**, not secret values. The action generates user settings referencing `${env.MAVEN_RELEASE_TOKEN}`; the secret value is injected only in the step running `mvn deploy`.
 
-Không bật release secrets ở job PR của forks/untrusted code. GitHub Actions thường không cấp repository/environment secrets cho fork PRs; **đừng viết workaround để chuyển secret vào PR kiểm tra không đáng tin cậy**. Dùng job `mvn verify` không có publish credentials cho PR.
+Never enable release secrets on fork/untrusted PR jobs. GitHub Actions normally withholds repository/environment secrets from fork PRs; **never write workarounds to pass secrets into untrusted PR checks**. Run a `mvn verify` job without publish credentials on PRs.
 
-### 14.1. Masking trên CI chỉ là lưới an toàn
+### 14.1. CI masking is only a safety net
 
-CI systems có thể mask known secrets trong logs, nhưng điều đó **không đảm bảo** nhận ra:
+CI platforms can mask known secrets in logs, yet masking is **not guaranteed** to catch:
 
-- Token đã bị biến đổi thành Base64 hoặc URL encoding.
-- Secret split thành nhiều đoạn.
-- Prefix/suffix được in tách dòng.
-- Exception/proxy/log downstream ở hệ thống khác.
-- File reports đã upload.
-- Build tools tự ghi secret vào artifacts/metadata.
+- Tokens transformed via Base64 or URL encoding.
+- Secrets split into multiple chunks.
+- Prefixes/suffixes printed across lines.
+- Exceptions, proxies, or downstream logs in external systems.
+- Uploaded report files.
+- Build tools writing secrets into artifacts or metadata.
 
-GitHub có lệnh `::add-mask::` cho một giá trị phát sinh tại runtime, nhưng phải mask **trước khi có log chứa giá trị**; chính câu lệnh đăng ký masking cũng cần được vận hành an toàn. Tốt hơn là **không in token**, hạn chế debug và chỉ cấp quyền cần thiết.
+GitHub provides `::add-mask::` for dynamically generated runtime values, which must be called **before any log prints the value**; even the masking step itself must be operated safely. Far better is **never printing tokens**, limiting debug verbosity, and granting only necessary privileges.
 
-### 14.2. Quyền tối thiểu và thời hạn
+### 14.2. Least privilege and lifetime
 
-- Token tải dependency: **read-only** ở repository cần thiết.
-- Token deploy SNAPSHOT: chỉ ghi snapshot hosted repository.
-- Token release: chỉ ghi release/staging repository theo approval.
-- Không dùng một account admin toàn bộ repository manager cho mọi CI job.
-- Ưu tiên credentials ngắn hạn, workload identity/OIDC khi hệ thống đích hỗ trợ.
-- Ràng buộc release secrets vào protected environment; không dùng cho PR tùy ý.
-- Không truyền secret cho third-party build plugins hoặc CI actions không tin cậy.
-- Ghim/pin tool versions và review build extensions vì code chạy trong CI với quyền của runner có thể đọc env/settings.
+- Dependency download token: **read-only** on required repositories.
+- SNAPSHOT deploy token: writes only to the snapshot hosted repository.
+- Release token: writes only to release/staging repositories after approval.
+- Never reuse a single repository-manager admin account across all CI jobs.
+- Prefer short-lived credentials and workload identity/OIDC where supported by target systems.
+- Bind release secrets to protected environments; never use on arbitrary PRs.
+- Never pass secrets to untrusted third-party build plugins or CI actions.
+- Pin tool versions and review build extensions, since code running in CI with runner privileges can read env vars and settings.
 
-**Secret manager không bảo vệ được token sau khi chính bạn đưa nó vào process không tin cậy.** Cần bảo vệ source/CI action/plugin supply chain đồng thời.
+**A secret manager cannot protect a token once you hand it to an untrusted process.** Protect the source, CI actions, and plugin supply chain simultaneously.
 
 ## 15. Maven 3.10+/4 repository origin binding
 
-Một rủi ro tinh vi: credential trong `settings.xml/server/id` được Maven Resolver dùng để truy cập repository. Nếu cấu hình repository/mirror bị thay đổi URL sang host do attacker kiểm soát, credentials có thể bị dùng sai đích trong những cấu hình/version cũ.
+A subtle risk: a credential in `settings.xml/server/id` is used by Maven Resolver to access a repository. If repository/mirror configuration shifts the URL to an attacker-controlled host, credentials could be sent to the wrong destination under older configurations/versions.
 
-Maven versions mới bổ sung **repository credential origin binding**:
+Newer Maven versions add **repository credential origin binding**:
 
-- Maven 3.10+ có cơ chế ràng buộc server credentials với các origins đã biết/cấu hình.
-- Maven 4 mở rộng và thay đổi quy tắc từ Settings Reference; Maven 4 mặc định `maven.repository.credentialScope=origin`, cũng có lựa chọn `strict` hoặc `id`.
-- Một server không có origin binding trong chế độ strict có thể bị bỏ qua thay vì được cấp credentials mù.
-- Những plugin **tự đọc settings server credentials** ngoài Resolver có thể không được cơ chế origin binding bảo vệ giống dependency download/deploy thông thường.
+- Maven 3.10+ supports binding server credentials to known/configured origins.
+- Maven 4 expands and updates rules in the Settings Reference; Maven 4 defaults to `maven.repository.credentialScope=origin`, also supporting `strict` or `id`.
+- A server without an origin binding in strict mode can be ignored rather than blindly handed credentials.
+- Plugins that **read settings server credentials directly** outside Resolver may not receive the same origin-binding protection as standard dependency download/deploy.
 
-Đây là **lớp bổ sung**, không thay thế HTTPS/TLS validation, code review POM, repository allowlist, trusted plugin sources, secret rotation và quyền tối thiểu.
+This is an **additional defense layer**, not a replacement for HTTPS/TLS validation, POM code review, repository allowlists, trusted plugin sources, secret rotation, and least privilege.
 
-Nếu cần chính sách origin cụ thể, dùng **Settings Reference của chính Maven version đang triển khai** và kiểm tra behavior với repository manager staging. Không copy tags cấu hình Maven 4 vào Maven 3.9.x rồi mong được bảo vệ.
+When designing a specific origin policy, consult the **Settings Reference for your exact deployed Maven version** and test behavior against a staging repository manager. Do not copy Maven 4 configuration tags into Maven 3.9.x expecting protection.
 
-## 16. Báo cáo phân tích phụ thuộc, SBOM và chất lượng
+## 16. Dependency analysis, SBOM, and quality reports
 
-Các công cụ tạo report như Maven Dependency Plugin, PMD, Checkstyle, SpotBugs, Surefire, Jacoco, Dependency-Check hoặc SBOM generators có vai trò khác nhau nhưng đều có thể **ghi dữ liệu** ra files/logs.
+Reporting tools like Maven Dependency Plugin, PMD, Checkstyle, SpotBugs, Surefire, JaCoCo, Dependency-Check, or SBOM generators serve different roles yet all **write data** to files or logs.
 
-Không nhất thiết chúng sẽ in token; nguy cơ phụ thuộc configuration và dữ liệu chúng nhận:
+They do not necessarily print tokens; risk depends on configuration and the data they receive:
 
-- Dependency graph có thể chứa **internal coordinates, private repository URLs, organization identifiers**.
-- Effective POM/settings có thể ghi những properties và endpoints nội bộ.
-- Exceptions có thể ghi URL có userinfo nếu project cấu hình sai.
-- Test reports có thể chứa stdout/stderr và assertion values.
-- HTML site docs có thể nhúng metadata/config đã được filtering.
-- Scan debug dumps có thể có headers/configuration và nên được lưu riêng.
-- SBOM có thể liệt kê dependencies nội bộ, licenses và supply-chain metadata, không tự động là báo cáo công khai.
+- Dependency graphs can reveal **internal coordinates, private repository URLs, and organizational identifiers**.
+- Effective POM/settings can expose internal properties and endpoints.
+- Exceptions can log URLs containing userinfo if misconfigured.
+- Test reports can include stdout/stderr and assertion values.
+- HTML site docs can embed filtered metadata/config.
+- Scan debug dumps can contain headers/configurations and should be stored privately.
+- SBOMs can list internal dependencies, licenses, and supply-chain metadata and are not automatically public documents.
 
-**Trước khi upload reports** vào GitHub artifacts, Sonar dashboard, security ticket hoặc hệ thống third-party, phải kiểm tra:
-1. Nội dung có secrets, credentials, access tokens, private keys hoặc signed URLs không?
-2. Có thông tin nội bộ không nên public dù không cấp quyền truy cập không?
-3. Retention và access scope phù hợp với policy không?
-4. Tools có được cập nhật để không in secret trong error paths không?
-5. Nếu phát hiện finding, có thể gửi **đoạn log đã redacted và context đủ** thay vì full dump không?
+**Before uploading reports** to GitHub artifacts, Sonar dashboards, security tickets, or third-party systems, verify:
+1. Do contents include secrets, credentials, access tokens, private keys, or signed URLs?
+2. Is there internal information that should not be public even if it does not grant direct access?
+3. Do retention and access scopes match policy?
+4. Are tools updated so error paths do not print secrets?
+5. When filing an issue, can you send **redacted log excerpts with sufficient context** instead of a full dump?
 
-Một quality gate có thể FAIL mà vẫn tạo artifact chứa sensitive logs. **Báo cáo chẩn đoán cũng là dữ liệu cần phân quyền**.
+A failing quality gate can still produce an artifact containing sensitive logs. **Diagnostic reports are also data requiring access control.**
 
-## 17. Chính sách log an toàn trong Java và build plugins
+## 17. Safe logging policy in Java and build plugins
 
-Quy tắc tốt nhất: **log sự kiện/ID/trạng thái, không log nguyên request, response headers hoặc configuration object có secrets**.
+Best rule: **log events, IDs, and status—never log raw requests, response headers, or configuration objects containing secrets**.
 
-Ví dụ an toàn:
+Safe example:
 
 ```java
 System.out.println(
         "Repository authentication configured: true");
 ```
 
-Ví dụ không an toàn:
+Unsafe example:
 
 ```java
-// PHẢN VÍ DỤ:
+// ANTI-PATTERN:
 System.out.println(
         "Authorization: Bearer " + System.getenv("MAVEN_READ_TOKEN"));
 ```
 
-Kể cả khi logger tự động che một số fields, `toString()` của object chứa secrets hoặc serializing config sang JSON vẫn có thể lộ. Một redaction function có regex đơn giản **không bao quát** biến thể Base64, URL encoding, multiline secret, structured tokens.
+Even when a logger masks certain fields automatically, `toString()` on a secret-bearing object or JSON serialization of config can still leak. A simple regex redaction helper **will not cover** Base64 variants, URL encoding, multiline secrets, or structured tokens.
 
-**Ưu tiên không lưu vào log ở điểm phát sinh.** Nếu buộc phải redact, dùng API/schema có biết rõ field types, unit tests và log pipeline policy; kiểm tra cả error/exception paths, không chỉ happy path.
+**Prefer preventing secrets from ever entering logs at the source.** If redaction is unavoidable, use schema-aware APIs with unit tests and log pipeline policies, verifying error/exception paths as well as the happy path.
 
-### 17.1. Khi một plugin yêu cầu -Dsecret
+### 17.1. When a plugin demands `-Dsecret`
 
-Một số third-party Maven plugins có interface chỉ chấp nhận `-Dpassword=...` hoặc POM property. Trước khi dùng:
-- Kiểm tra plugin docs có hỗ trợ env var **name**, settings server id, credentials provider, secret file path hoặc stdin không.
-- Ưu tiên API không để secret xuất hiện trong command arguments.
-- Nếu thực sự không có, đánh giá plugin/phiên bản khác hoặc wrapper/service được cấp phép với bảo vệ process/logs chặt.
-- Không biến việc “CI masks logs” thành lý do coi `-Dsecret=value` an toàn.
-- Báo cáo risk tới owner tool/security để có phương án phù hợp.
+Some third-party Maven plugins expose interfaces accepting only `-Dpassword=...` or a POM property. Before using them:
+- Check plugin docs for env var **name** support, settings server IDs, credential providers, secret file paths, or stdin.
+- Prefer APIs that keep secrets out of command arguments.
+- If truly unavailable, evaluate alternative plugins/versions or an authorized wrapper/service with tight process and log protection.
+- Never use "CI masks logs" as an excuse to treat `-Dsecret=value` as safe.
+- Report the risk to tool/security owners to establish a proper mitigation plan.
 
-Không tự giả định Maven core sẽ che mọi custom property có chữ `password`. Plugin có thể đọc/in chính giá trị đó.
+Never assume Maven core automatically masks any custom property containing the word `password`. Plugins can read and print that property directly.
 
-## 18. Debug checklist và incident response khi nghi lộ secret
+## 18. Debug checklist and incident response when a secret leak is suspected
 
-### 18.1. Kiểm tra trước khi phát hành
+### 18.1. Pre-release check
 
-- [ ] POM/repository URLs không có userinfo, tokens hoặc passwords.
-- [ ] Maven settings nằm ở user/CI secret scope, không trong project source.
-- [ ] IDs của Maven servers khớp repositories/mirrors hiệu lực.
-- [ ] CI chỉ cấp read/write credentials theo nhiệm vụ cụ thể.
-- [ ] Không có secret trong CLI args, shell history, `MAVEN_OPTS` hoặc `.mvn/*`.
-- [ ] Không bật `mvn -X`, `showPasswords=true` hoặc debug headers trên public CI.
-- [ ] Tests không print env/system properties/config objects chứa secrets.
-- [ ] `target/surefire-reports`, site reports, scanner reports không có credential thật.
-- [ ] JAR/WAR/sources JAR/Docker context không đóng gói settings/private key.
-- [ ] CI artifact upload scopes và retention phù hợp.
-- [ ] Secret scanner đã kiểm tra Git diff/history theo policy.
-- [ ] Credentials có rotation/expiration và monitoring.
+- [ ] POM and repository URLs contain no userinfo, tokens, or passwords.
+- [ ] Maven settings stay in user/CI secret scope, never inside project source.
+- [ ] Maven server IDs match effective repositories/mirrors.
+- [ ] CI provisions read/write credentials strictly per job role.
+- [ ] No secrets in CLI args, shell history, `MAVEN_OPTS`, or `.mvn/*`.
+- [ ] No `mvn -X`, `showPasswords=true`, or debug headers in public CI.
+- [ ] Tests do not print env vars, system properties, or secret-bearing config objects.
+- [ ] `target/surefire-reports`, site reports, and scanner reports contain no real credentials.
+- [ ] JAR/WAR/sources JAR/Docker contexts do not package settings or private keys.
+- [ ] CI artifact upload scopes and retention align with policy.
+- [ ] Secret scanner checked Git diffs/history per policy.
+- [ ] Credentials have rotation, expiration, and monitoring.
 
-### 18.2. Nếu phát hiện secret trong POM, log hoặc report
+### 18.2. If a secret is found in a POM, log, or report
 
-Thực hiện theo thứ tự giảm thiểu tác hại, **không chỉ xóa dòng rồi coi xong**:
+Follow damage-containment order rather than **merely deleting the line and calling it done**:
 
-1. **Ngừng sử dụng token bị nghi lộ, revoke hoặc rotate** bằng cơ chế repository manager/identity provider phù hợp. Nếu chưa thể revoke tức thì vì availability, cần kích hoạt incident process, hạn chế quyền/thời hạn và xác định kế hoạch thay.
-2. **Đánh giá phạm vi lộ:** Git commits/tags/history, forks/clones, PR logs, CI artifacts, ticket attachments, scanners, backup/log shipping.
-3. **Thu hồi quyền truy cập vào bản đã lộ:** hạn chế/takedown artifacts/logs/reports ở nơi có thể; hiểu rằng người đã tải vẫn có thể giữ bản sao.
-4. **Điều tra hoạt động bất thường:** xem server access/audit logs, scopes, IP/time/use patterns; không tự kết luận token không bị sử dụng nếu chưa có chứng cứ.
-5. **Sửa nguồn rò rỉ:** chuyển credentials khỏi POM/URL/CLI, ngừng log request/config, cập nhật CI secret injection.
-6. **Thực hiện Git history cleanup nếu cần** theo hướng dẫn platform và phối hợp với maintainers; rewrite history có thể ảnh hưởng commits, forks và signed tags.
-7. **Kiểm tra lại**: token cũ đã bị vô hiệu, bản mới chỉ được cấp quyền tối thiểu, secrets scanner/report review PASS.
-8. **Ghi nhận incident** và cải thiện pre-commit/CI controls để ngăn lặp.
+1. **Stop using the suspected compromised token; revoke or rotate it** via the repository manager or identity provider. If immediate revocation impacts availability, trigger the incident process, restrict scope/TTL, and set a replacement timeline.
+2. **Assess exposure scope:** Git commits/tags/history, forks/clones, PR logs, CI artifacts, ticket attachments, scanners, backups, and log shipping.
+3. **Cut off access to the exposed copy:** restrict or take down artifacts/logs/reports where possible, recognizing that anyone who already pulled them may retain copies.
+4. **Investigate anomalous activity:** review server access/audit logs, scopes, IP/time/usage patterns; never assume a token went unused without evidence.
+5. **Fix the root leak:** strip credentials from POMs/URLs/CLI, stop logging requests/configs, and fix CI secret injection.
+6. **Perform Git history cleanup if needed** per platform guidance and in coordination with maintainers; rewriting history impacts commits, forks, and signed tags.
+7. **Verify:** old token invalidated, new token least-privileged, secret scanners and report reviews PASS.
+8. **Document the incident** and strengthen pre-commit and CI controls to prevent recurrence.
 
-**Xóa token khỏi latest commit không làm token cũ mất khỏi Git history.** Bởi vậy **rotation/revocation là ưu tiên**, kể cả khi sau đó lịch sử được làm sạch.
+**Removing a token from the latest commit does not remove the old token from Git history.** Therefore **rotation/revocation is the first priority**, even if history is cleaned afterward.
 
-Không đăng **giá trị secret đã lộ** lên issue để xin hỗ trợ; dùng token ID đã được rút gọn hoặc timestamp/status thông tin an toàn.
+Never post **the exposed secret value** in an issue asking for help; use a truncated token ID or safe timestamp/status metadata.
 
-### 18.3. Bảng chẩn đoán ngắn
+### 18.3. Quick diagnosis table
 
-| Triệu chứng | Nguyên nhân thường gặp | Hướng xử lý |
+| Symptom | Common cause | Resolution |
 | --- | --- | --- |
-| Maven 401 với private repository | Server ID sai hoặc CI không cấp env | So ID và scope, không in token |
-| Maven 403 khi deploy | Token chỉ có quyền read hoặc policy chặn | Điều chỉnh role/pipeline qua admin |
-| Local build PASS, CI FAIL 401 | CI không có secrets hoặc khác settings | Xem injection/CI environment |
-| PR từ fork thiếu secrets | Hành vi bảo vệ CI đúng | Không cấp secrets cho untrusted PR |
-| Password xuất hiện trong POM | Hardcoded property/URL | Revoke, loại khỏi source/history |
-| Password xuất hiện ở terminal | `-Dtoken=...` hoặc shell `set -x` | Dừng debug, rotate và sửa cách truyền |
-| Token xuất hiện trong test XML | Tests/logs/assertions/system properties | Loại khỏi forked test context, xử lý reports |
-| Help Plugin in password | `showPasswords=true` hoặc tooling sai | Bỏ option, kiểm soát output, rotate nếu lộ |
-| `-q` nhưng vẫn có leak | Plugin in stdout/error độc lập | Sửa logging ở nguồn |
-| Scanner report chứa private URLs | Nội dung metadata hoặc debug enabled | Phân quyền/giảm dữ liệu trước upload |
-| JAR có file credentials | Resource packaging sai | Bỏ file, revoke, rebuild/publish version mới |
-| Token xuất hiện trong Git history | Secret đã commit | Rotate trước, xử lý history theo policy |
-| CI mask `***` nhưng output khác vẫn lộ | Encoded/transformed secret | Không reliance vào mask, giảm logging |
-| Maven 3 encrypted password bị copy | Mã hóa không phải vault | Giữ file/master an toàn, rotate khi cần |
-| Downloader gửi credential sai host | Repo URL/mirror/origin policy | Kiểm tra effective origins, nâng Maven |
-| Lệnh deploy không tìm được auth | `server/id` khác distributionManagement ID | Đồng bộ ID, không đưa token vào URL |
+| Maven 401 against private repository | Wrong server ID or CI omitted env var | Match ID and scope; never print token |
+| Maven 403 on deploy | Read-only token or policy block | Adjust role/pipeline via admin |
+| Local build PASSES, CI FAILS 401 | CI lacks secrets or uses different settings | Inspect injection and CI environment |
+| Fork PR lacks secrets | Proper CI protection behavior | Never grant secrets to untrusted PRs |
+| Password appears in POM | Hardcoded property/URL | Revoke; scrub from source/history |
+| Password appears in terminal | `-Dtoken=...` or shell `set -x` | Stop debug mode, rotate, fix delivery |
+| Token appears in test XML | Tests/logs/assertions/system properties | Remove from forked test context; sanitize reports |
+| Help Plugin prints password | `showPasswords=true` or wrong tooling | Remove option, restrict output, rotate if leaked |
+| `-q` yet leak persists | Plugin prints stdout/errors independently | Fix logging at the source |
+| Scanner report contains private URLs | Metadata content or debug enabled | Restrict access and minimize data before upload |
+| JAR contains credentials file | Misconfigured resource packaging | Remove file, revoke, rebuild/publish new version |
+| Token appears in Git history | Committed secret | Rotate first; handle history per policy |
+| CI masks `***` yet other output leaks | Encoded/transformed secret | Never rely on masking; reduce logging |
+| Maven 3 encrypted password copied | Encryption is not a vault | Protect files/master key; rotate as needed |
+| Downloader sends credential to wrong host | Repo URL/mirror/origin policy | Check effective origins; upgrade Maven |
+| Deploy cannot find auth | `server/id` differs from `distributionManagement` ID | Align IDs; never embed token in URL |
 
-## 19. Bài tập thực hành
+## 19. Practice exercises
 
-1. Giải thích vì sao token trong `pom.xml` nguy hiểm dù repository Git là private.
-2. Phân biệt `<repositories>`, `<distributionManagement>` và `settings.xml/servers`.
-3. Chỉ ra cách khớp `team-private-read`, `team-releases` và `team-snapshots` với server IDs.
-4. Giải thích cú pháp `${env.MAVEN_READ_TOKEN}` và vì sao không hardcode token.
-5. Vì sao dùng `-Dpassword=...` trên CLI không an toàn?
-6. Vì sao shell history và process listing có thể trở thành nguồn rò rỉ?
-7. So sánh tác dụng `-B`, `-ntp`, `-q`, `-e` và `-X` đối với log security.
-8. Vì sao `help:effective-settings` mặc định che passwords nhưng output vẫn cần review?
-9. Điều gì xảy ra nếu chạy `help:effective-settings` với `showPasswords=true` trên CI public?
-10. Vì sao Maven 3 password encryption không thay thế secret manager?
-11. Maven 4 cung cấp cải tiến nào so với Maven 3 trong mã hóa secrets?
-12. Khi nào một test report có thể chứa token dù unit test FAIL hay PASS?
-13. Vì sao gửi Maven token xuống `systemPropertyVariables` của Surefire là rủi ro?
-14. Tạo dự án Java 17 đầy đủ của bài, chạy `mvn -B -ntp clean verify`.
-15. Xác nhận có 3 tests và stdout chính xác `Repository=demo-releases; credentialsConfigured=false`.
-16. Vì sao method `SafeDiagnostics.summary` không phản hồi nguyên token?
-17. Ý nghĩa của test `doesNotPrintFixtureSecret` là gì, và giới hạn của nó?
-18. Lệnh `jar tf` có ích gì khi kiểm tra secrets bị package vào archive?
-19. Vì sao `.gitignore` không xóa secret đã commit trong quá khứ?
-20. Một GitHub Actions workflow dùng `setup-java` lấy env var **name** khác gì truyền secret value?
-21. Vì sao không cấp release token cho pull request từ fork?
-22. Những biến đổi như Base64/URL-encoding làm masking kém tin cậy ra sao?
-23. Credential origin binding trong Maven 3.10+/4 giúp giảm rủi ro gì?
-24. Nếu CI log đã lộ token, việc đầu tiên là xóa log hay rotate/revoke token?
-25. Xây một checklist chỉ cho phép public một Surefire/HTML report sau khi kiểm tra secrets.
-26. Giải thích tại sao token có read-only scope vẫn cần bảo vệ.
-27. Với 401/403, cách debug nào giữ token bí mật mà vẫn đủ thông tin cho quản trị?
-28. Một plugin bên thứ ba log nguyên config object có thể làm lộ những gì?
-29. Vì sao một masked log không bảo đảm server access log và uploaded reports đều sạch?
-30. Nếu token được commit từ nhiều tháng trước, phải xử lý Git history và forks thế nào?
+1. Explain why a token in `pom.xml` is dangerous even when the Git repository is private.
+2. Distinguish `<repositories>`, `<distributionManagement>`, and `settings.xml/servers`.
+3. Show how to match `team-private-read`, `team-releases`, and `team-snapshots` to server IDs.
+4. Explain `${env.MAVEN_READ_TOKEN}` syntax and why tokens should not be hardcoded.
+5. Why is passing `-Dpassword=...` on the CLI insecure?
+6. How can shell history and process listings become leak vectors?
+7. Compare `-B`, `-ntp`, `-q`, `-e`, and `-X` in terms of log security.
+8. Why does `help:effective-settings` still require review before sharing even though passwords are masked by default?
+9. What happens if `help:effective-settings` runs with `showPasswords=true` in public CI?
+10. Why doesn't Maven 3 password encryption replace a secret manager?
+11. What improvements does Maven 4 introduce over Maven 3 for secret encryption?
+12. When can a test report contain a token regardless of whether unit tests FAIL or PASS?
+13. Why is forwarding a Maven token into Surefire's `systemPropertyVariables` risky?
+14. Create the complete Java 17 project from the lesson and run `mvn -B -ntp clean verify`.
+15. Confirm there are 3 tests and exact stdout `Repository=demo-releases; credentialsConfigured=false`.
+16. Why doesn't `SafeDiagnostics.summary` echo back the raw token?
+17. What does the `doesNotPrintFixtureSecret` test prove, and what are its limits?
+18. How is `jar tf` helpful when checking for secrets packaged inside archives?
+19. Why doesn't `.gitignore` delete a secret committed in the past?
+20. How does passing an env var **name** to `setup-java` in a GitHub Actions workflow differ from passing a raw secret value?
+21. Why shouldn't release tokens be granted to fork pull requests?
+22. How do transformations like Base64 or URL encoding weaken log masking?
+23. What risk does credential origin binding in Maven 3.10+/4 mitigate?
+24. If a CI log leaks a token, should the first action be deleting the log or rotating/revoking the token?
+25. Build a checklist permitting a Surefire/HTML report to be published only after secret checks.
+26. Explain why a read-only token still requires protection.
+27. For 401/403 errors, how can you debug while keeping tokens secret yet giving admins enough context?
+28. What can a third-party plugin leak if it logs its entire configuration object?
+29. Why doesn't a masked log guarantee server access logs and uploaded reports are clean?
+30. If a token was committed months ago, how must Git history and forks be handled?
 
-## 20. Tổng kết
+## 20. Summary
 
-Để tránh lộ token hoặc mật khẩu qua Maven **POM, log và báo cáo**, cần bảo vệ toàn bộ đường đi của credential:
+To avoid leaking tokens or passwords via Maven **POMs, logs, and reports**, protect the entire credential path:
 
-- **POM:** chỉ lưu IDs, URLs và build metadata không nhạy cảm. Không lưu passwords, tokens, URL userinfo hoặc `-Dsecret` trong file commit.
-- **Authentication:** dùng user/CI `settings.xml/servers`, khớp `id` với repository/mirror, cấp giá trị thật từ secrets manager/env interpolation ở môi trường được tin cậy.
-- **Logs:** hạn chế `-X`/`-e`, không in env/request headers, không truyền token qua process args. `-q` và CI masking không phải biện pháp bảo vệ đủ.
-- **Reports/artifacts:** xem Surefire XML/text, scanner/site outputs, resources và archive attachments như dữ liệu cần rà soát và phân quyền.
-- **CI policy:** cấp credential tối thiểu, ngắn hạn, theo step/environment; không cấp release token cho untrusted PR.
-- **Nếu đã lộ:** ưu tiên revoke/rotate rồi điều tra phạm vi, xử lý Git history/logs/artifacts và sửa nguồn leak.
+- **POM:** store only non-sensitive IDs, URLs, and build metadata. Never store passwords, tokens, URL userinfo, or `-Dsecret` in committed files.
+- **Authentication:** use user/CI `settings.xml/servers`, match `id` with repositories/mirrors, and supply real values via secret managers/env interpolation in trusted environments.
+- **Logs:** restrict `-X`/`-e`, never print env vars/request headers, and never pass tokens via process arguments. `-q` and CI masking are insufficient defenses.
+- **Reports/artifacts:** treat Surefire XML/text, scanner/site outputs, resources, and archive attachments as data requiring review and access control.
+- **CI policy:** issue least-privilege, short-lived credentials scoped per step/environment; never grant release tokens to untrusted PRs.
+- **If leaked:** prioritize revoking/rotating first, then investigate scope, clean up Git history/logs/artifacts, and fix the leak source.
 
-Ví dụ Java 17 của bài có **3 JUnit tests**, một hàm diagnostic chỉ in thông tin không nhạy cảm và stdout chính xác:
+The Java 17 example in this lesson has **3 JUnit tests**, a diagnostic function printing only non-sensitive status, and exact stdout:
 
 ```text
 Repository=demo-releases; credentialsConfigured=false
 ```
 
-**Nguyên tắc quan trọng nhất:** **secret an toàn nhất trong log hoặc báo cáo là secret không bao giờ được đưa vào đó.**
+**Most important rule:** **the safest secret in a log or report is the secret that was never put there.**
 
-## 21. Tài liệu tham khảo
+## 21. References
 
 - [Apache Maven — Settings Reference](https://maven.apache.org/settings.html)
 - [Apache Maven — Guide to Password Encryption (Maven 3)](https://maven.apache.org/guides/mini/guide-encryption.html)

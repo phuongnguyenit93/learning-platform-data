@@ -1,10 +1,10 @@
-# Thực thi tuần tự các phase khi gọi một phase phía sau trong Maven
+# Sequential Execution of Phases When Invoking a Later Phase in Maven
 
-## 1. Nguyên tắc cốt lõi của Maven Build Lifecycle
+## 1. Core Principle of the Maven Build Lifecycle
 
-Khi chạy `mvn package`, Maven **không chỉ chạy riêng phase `package`**. Maven đi qua các phase trước đó trong cùng **default lifecycle**, theo thứ tự xác định sẵn, đến hết `package`. Tương tự, `mvn verify` đi qua các phase từ `validate` đến `verify`; `mvn install` đi tiếp tới `install`; `mvn deploy` đi tới `deploy`.
+When running `mvn package`, Maven **does not run only the `package` phase**. Maven passes through the phases preceding it within the same **default lifecycle**, in a predefined order, up through `package`. Similarly, `mvn verify` runs phases from `validate` to `verify`; `mvn install` continues to `install`; `mvn deploy` goes to `deploy`.
 
-Ví dụ rút gọn:
+Abbreviated example:
 
 ```text
 validate
@@ -28,30 +28,30 @@ install
 deploy
 ```
 
-Đây là **những mốc chính** của default lifecycle, không phải toàn bộ danh sách phase. Giữa chúng còn nhiều phase trung gian như `generate-sources`, `process-resources`, `test-compile`, `prepare-package` và `integration-test`. Maven đi qua **tất cả các phase đứng trước phase đích trong cùng lifecycle**; tại mỗi phase, nó thực thi các plugin goal được gắn vào phase đó, nếu có.
+These are the **main milestones** of the default lifecycle, not the full phase list. Between them sit many intermediate phases such as `generate-sources`, `process-resources`, `test-compile`, `prepare-package`, and `integration-test`. Maven passes through **all phases preceding the target phase in the same lifecycle**; at each phase, it executes the plugin goals bound to that phase, if any.
 
-Quy tắc thực hành:
+Practical rule:
 
-- Muốn **biên dịch mã chính**, gọi `mvn compile`.
-- Muốn **chạy unit test**, gọi `mvn test`; Maven đã thực hiện các phase cần để chuẩn bị và biên dịch mã.
-- Muốn **tạo JAR/WAR**, gọi `mvn package`; không cần tự gõ lại `compile` và `test`.
-- Muốn **kiểm tra build đến bước verify**, gọi `mvn verify`; nó bao gồm `package` và các phase trước.
-- Muốn **cài artifact vào local Maven repository**, gọi `mvn install`; nó đã bao gồm `verify` và các phase trước.
-- Muốn **đưa artifact lên remote repository**, gọi `mvn deploy` khi đã cấu hình quyền và đích triển khai; đây là thao tác xuất bản có tác động bên ngoài.
+- To **compile main code**, invoke `mvn compile`.
+- To **run unit tests**, invoke `mvn test`; Maven already executes the phases needed to prepare and compile code.
+- To **create a JAR/WAR**, invoke `mvn package`; no need to type `compile` and `test` again.
+- To **check the build up to verify**, invoke `mvn verify`; it includes `package` and preceding phases.
+- To **install the artifact into the local Maven repository**, invoke `mvn install`; it already includes `verify` and preceding phases.
+- To **push the artifact to a remote repository**, invoke `mvn deploy` once permissions and distribution targets are configured; this is a publishing operation with external effects.
 
-Điều này giúp script CI/CD ngắn gọn và giữ thứ tự chuẩn. Chạy một phase ở phía sau có thể **làm nhiều việc hơn tên phase gợi ý**, nên cần chọn đúng điểm kết thúc mong muốn.
+This keeps CI/CD scripts concise and preserves standard ordering. Running a later phase can **do more work than the phase name alone suggests**, so pick the desired stopping point carefully.
 
-## 2. Lifecycle, phase và plugin goal là ba khái niệm khác nhau
+## 2. Lifecycle, Phase, and Plugin Goal Are Three Different Concepts
 
-Để hiểu nguyên tắc tuần tự, phải phân biệt:
+To understand the sequential principle, distinguish:
 
-| Khái niệm | Định nghĩa | Ví dụ |
+| Concept | Definition | Example |
 | --- | --- | --- |
-| **Lifecycle** | Quy trình cấp cao gồm danh sách phase có thứ tự | `default`, `clean`, `site` |
-| **Phase** | Một mốc trong lifecycle; có thể chứa 0, 1 hoặc nhiều goal | `compile`, `test`, `package`, `verify` |
-| **Plugin goal** | Công việc cụ thể do một Maven plugin triển khai | `compiler:compile`, `surefire:test`, `jar:jar` |
+| **Lifecycle** | High-level workflow consisting of an ordered list of phases | `default`, `clean`, `site` |
+| **Phase** | A milestone in a lifecycle; may contain 0, 1, or multiple goals | `compile`, `test`, `package`, `verify` |
+| **Plugin goal** | Specific task implemented by a Maven plugin | `compiler:compile`, `surefire:test`, `jar:jar` |
 
-**Phase không phải tên một chương trình độc lập.** Chẳng hạn, với dự án có `<packaging>jar</packaging>`, Maven thường có những liên kết mặc định:
+**A phase is not the name of an independent program.** For example, for a project with `<packaging>jar</packaging>`, Maven typically has these default bindings:
 
 ```text
 process-resources  -> resources:resources
@@ -64,121 +64,121 @@ install            -> install:install
 deploy             -> deploy:deploy
 ```
 
-Đây là các goal điển hình, **không phải bảng bắt buộc giống nhau cho mọi packaging**. Dự án `war` có goal tạo WAR ở `package`; dự án `pom` có thể không cần biên dịch Java hoặc tạo JAR. Các plugin được khai báo trong POM còn có thể bổ sung goal cho phase.
+These are typical goals, **not a mandatory table identical for all packaging types**. A `war` project has a goal creating a WAR at `package`; a `pom` project may not need to compile Java or create a JAR. Plugins declared in the POM can also add goals to phases.
 
-**Điểm quan trọng:** “Maven chạy qua mọi phase trước” không có nghĩa “mọi phase đều có công việc thấy được trên log”. Phase không có goal nào được liên kết có thể đi qua mà không chạy task cụ thể; vì vậy đừng đếm số dòng log để suy ra Maven đã “bỏ qua” phase.
+**Key point:** “Maven runs through all preceding phases” does not mean “every phase produces visible work in the log”. A phase with no bound goals can pass without executing a specific task; therefore do not count log lines to infer that Maven “skipped” a phase.
 
-## 3. Maven có ba lifecycle tích hợp và mỗi lifecycle có thứ tự riêng
+## 3. Maven Has Three Built-in Lifecycles and Each Has Its Own Order
 
-Maven thường có ba lifecycle tích hợp:
+Maven normally has three built-in lifecycles:
 
-1. **`default`**: biên dịch, kiểm thử, đóng gói, kiểm tra, cài và triển khai artifact.
-2. **`clean`**: dọn các output đã sinh từ lần build trước.
-3. **`site`**: tạo và công bố trang tài liệu cho dự án.
+1. **`default`**: compile, test, package, verify, install, and deploy the artifact.
+2. **`clean`**: clean outputs generated from the previous build.
+3. **`site`**: generate and publish the project's documentation site.
 
-### `default`: các mốc thường gặp
+### `default`: common milestones
 
 ```text
 validate -> compile -> test -> package -> verify -> install -> deploy
 ```
 
-Khi gọi một phase cuối hơn, Maven thực hiện các phase trước thuộc **default lifecycle**.
+When invoking a later phase, Maven executes preceding phases belonging to the **default lifecycle**.
 
-### `clean`: thứ tự độc lập
+### `clean`: independent order
 
 ```text
 pre-clean -> clean -> post-clean
 ```
 
-`mvn clean` chỉ đi tới phase `clean` của clean lifecycle; nó **không tự chạy** `compile`, `test` hay `package` trong default lifecycle. `mvn post-clean` mới đi qua cả ba phase của clean lifecycle.
+`mvn clean` only goes up to the `clean` phase of the clean lifecycle; it **does not automatically run** `compile`, `test`, or `package` in the default lifecycle. Only `mvn post-clean` traverses all three phases of the clean lifecycle.
 
-### `site`: thứ tự độc lập
+### `site`: independent order
 
 ```text
 pre-site -> site -> post-site -> site-deploy
 ```
 
-`mvn site` tạo site theo lifecycle riêng, **không mặc định chạy `test` hoặc `package`**. `mvn site-deploy` có thể xuất bản tài liệu ra đích đã cấu hình.
+`mvn site` builds the site per its separate lifecycle and **does not by default run `test` or `package`**. `mvn site-deploy` can publish documentation to a configured destination.
 
-**Không có một chuỗi duy nhất “clean → default → site” chạy tự động ở mọi lệnh.** Maven chỉ thực hiện những lifecycle/phase/goal được yêu cầu trên dòng lệnh (và những liên kết do plugin/build quy định).
+**There is no single “clean → default → site” chain running automatically on every command.** Maven only executes the lifecycles/phases/goals requested on the command line (and bindings defined by plugins/builds).
 
-## 4. Danh sách thứ tự đầy đủ của default lifecycle trong Maven 3
+## 4. Complete Ordered List of the default Lifecycle in Maven 3
 
-Bảng dưới đây giúp nhìn thấy các phase trung gian mà một sơ đồ rút gọn thường bỏ qua. Đây là thứ tự chuẩn của **Maven 3 default lifecycle**; nhiều phase chỉ làm việc khi dự án/plugin gắn goal tương ứng.
+The table below helps show the intermediate phases that abbreviated diagrams often omit. This is the standard order of the **Maven 3 default lifecycle**; many phases only perform work when the project/plugin binds corresponding goals.
 
-| Thứ tự | Phase | Chức năng chính |
+| Order | Phase | Main Function |
 | ---: | --- | --- |
-| 1 | `validate` | Kiểm tra POM và thông tin cần cho build |
-| 2 | `initialize` | Khởi tạo trạng thái build, thuộc tính, thư mục cần thiết |
-| 3 | `generate-sources` | Sinh mã nguồn nếu có generator |
-| 4 | `process-sources` | Xử lý nguồn trước biên dịch nếu được cấu hình |
-| 5 | `generate-resources` | Sinh tài nguyên |
-| 6 | `process-resources` | Sao chép/xử lý tài nguyên chính |
-| 7 | `compile` | Biên dịch nguồn chính |
-| 8 | `process-classes` | Xử lý thêm lớp đã biên dịch nếu có |
-| 9 | `generate-test-sources` | Sinh mã nguồn test |
-| 10 | `process-test-sources` | Xử lý mã nguồn test |
-| 11 | `generate-test-resources` | Sinh tài nguyên test |
-| 12 | `process-test-resources` | Sao chép/xử lý tài nguyên test |
-| 13 | `test-compile` | Biên dịch mã nguồn test |
-| 14 | `process-test-classes` | Xử lý thêm lớp test đã biên dịch |
-| 15 | `test` | Thực hiện unit test bằng plugin thích hợp |
-| 16 | `prepare-package` | Chuẩn bị cho đóng gói nếu có cấu hình |
-| 17 | `package` | Đóng gói artifact như JAR/WAR |
-| 18 | `pre-integration-test` | Thiết lập môi trường integration test |
-| 19 | `integration-test` | Chạy thao tác integration test khi có plugin gắn vào |
-| 20 | `post-integration-test` | Thu dọn môi trường integration test |
-| 21 | `verify` | Xác minh kết quả và các tiêu chí chất lượng |
-| 22 | `install` | Đưa artifact vào local Maven repository |
-| 23 | `deploy` | Đưa artifact tới remote repository đã cấu hình |
+| 1 | `validate` | Validate POM and info required for the build |
+| 2 | `initialize` | Initialize build state, properties, needed directories |
+| 3 | `generate-sources` | Generate source code if generators exist |
+| 4 | `process-sources` | Process sources before compile if configured |
+| 5 | `generate-resources` | Generate resources |
+| 6 | `process-resources` | Copy/process main resources |
+| 7 | `compile` | Compile main sources |
+| 8 | `process-classes` | Further process compiled classes if any |
+| 9 | `generate-test-sources` | Generate test source code |
+| 10 | `process-test-sources` | Process test source code |
+| 11 | `generate-test-resources` | Generate test resources |
+| 12 | `process-test-resources` | Copy/process test resources |
+| 13 | `test-compile` | Compile test source code |
+| 14 | `process-test-classes` | Further process compiled test classes |
+| 15 | `test` | Execute unit tests via appropriate plugin |
+| 16 | `prepare-package` | Prepare for packaging if configured |
+| 17 | `package` | Package artifact such as JAR/WAR |
+| 18 | `pre-integration-test` | Set up integration test environment |
+| 19 | `integration-test` | Run integration test operations when plugins are bound |
+| 20 | `post-integration-test` | Tear down integration test environment |
+| 21 | `verify` | Verify results and quality criteria |
+| 22 | `install` | Place artifact into local Maven repository |
+| 23 | `deploy` | Push artifact to configured remote repository |
 
-Các mô tả là mục tiêu của từng phase, **không bảo đảm Maven có công việc tương ứng để chạy** trong mọi dự án. Ví dụ dự án JAR thuần Java không có plugin integration test thì đi qua các phase integration test mà không tự động chạy test tích hợp nào.
+Descriptions indicate each phase's purpose, **not a guarantee that Maven has matching work to run** in every project. For example, a plain Java JAR project without an integration-test plugin passes through integration-test phases without automatically running any integration tests.
 
-Maven 4 có bổ sung cơ chế phase trước/sau và một số thay đổi orchestration; bảng trên dành cho Maven 3 và mô hình lifecycle phổ biến trong dự án Maven hiện tại. Luôn xem phiên bản Maven dự án đang sử dụng khi phân tích log rất chi tiết.
+Maven 4 introduces before/after phase mechanisms and some orchestration changes; the table above is for Maven 3 and the common lifecycle model in current Maven projects. Always check the Maven version your project uses when analyzing detailed logs.
 
-## 5. Lấy một phase làm điểm kết thúc: điều gì được thực thi?
+## 5. Taking a Phase as the Endpoint: What Gets Executed?
 
-Với project JAR thông thường, xét các lệnh riêng biệt:
+For a standard JAR project, consider separate commands:
 
-| Lệnh | Các phase mặc định được đi qua | Kết quả thường mong đợi |
+| Command | Default Phases Traversed | Typically Expected Result |
 | --- | --- | --- |
-| `mvn validate` | Từ `validate` đến `validate` | Kiểm tra mô hình dự án; chưa biên dịch |
-| `mvn compile` | `validate` → ... → `compile` | Biên dịch mã chính vào `target/classes` |
-| `mvn test` | `validate` → ... → `test` | Biên dịch mã chính + test rồi chạy unit test |
-| `mvn package` | `validate` → ... → `package` | Chạy các bước trước và tạo JAR/WAR |
-| `mvn verify` | `validate` → ... → `verify` | Có artifact và các kiểm tra gắn đến `verify` |
-| `mvn install` | `validate` → ... → `install` | Cài artifact vào kho cục bộ |
-| `mvn deploy` | `validate` → ... → `deploy` | Triển khai artifact lên kho từ xa nếu cấu hình hợp lệ |
+| `mvn validate` | From `validate` to `validate` | Validates project model; not yet compiled |
+| `mvn compile` | `validate` → ... → `compile` | Compiles main code into `target/classes` |
+| `mvn test` | `validate` → ... → `test` | Compiles main + test code and runs unit tests |
+| `mvn package` | `validate` → ... → `package` | Runs preceding steps and creates JAR/WAR |
+| `mvn verify` | `validate` → ... → `verify` | Produces artifact and runs checks bound up to `verify` |
+| `mvn install` | `validate` → ... → `install` | Installs artifact into local repository |
+| `mvn deploy` | `validate` → ... → `deploy` | Deploys artifact to remote repository if configuration is valid |
 
-Ký hiệu `...` bao gồm **mọi phase trung gian** theo bảng mục 4. Những lệnh trong bảng được hiểu là **các lần chạy riêng biệt**, không phải một lệnh duy nhất có bảy đối số.
+The notation `...` includes **all intermediate phases** from the table in section 4. Commands in the table are understood as **separate runs**, not a single command with seven arguments.
 
-Ví dụ:
+Example:
 
 ```bash
 mvn -B -ntp package
 ```
 
-Maven không nhảy thẳng đến JAR Plugin; nó trải qua giai đoạn xử lý tài nguyên, biên dịch nguồn, biên dịch test, test và những phase đã được định nghĩa trước `package`. Tại phase có goal được gắn, plugin thực hiện goal đó. Nếu một goal lỗi, Maven thường dừng build trước khi đến phase sau.
+Maven does not jump directly to JAR Plugin; it goes through resource processing, source compilation, test compilation, testing, and the phases defined before `package`. At phases with bound goals, plugins execute those goals. If a goal fails, Maven normally halts the build before reaching later phases.
 
 ```bash
 mvn -B -ntp verify
 ```
 
-Lệnh này đi tiếp qua các phase sau `package`, gồm `pre-integration-test`, `integration-test`, `post-integration-test` và `verify`. Nó **không có nghĩa chắc chắn sẽ có integration test**: phải có plugin và cấu hình thích hợp. Nếu cần kiểm tra tổng thể trong CI, `verify` thường là một điểm kết thúc phù hợp.
+This command continues through phases after `package`, including `pre-integration-test`, `integration-test`, `post-integration-test`, and `verify`. It **does not guarantee integration tests will run**: appropriate plugins and configuration must exist. When needing comprehensive checks in CI, `verify` is usually a suitable endpoint.
 
-## 6. Hai câu hỏi dễ nhầm về thứ tự phase
+## 6. Two Easily Confused Questions About Phase Order
 
-### “Nếu chạy `mvn package`, có cần gọi `mvn compile` trước không?”
+### “If running `mvn package`, do I need to invoke `mvn compile` first?”
 
-**Không.** `compile` đứng trước `package` trong default lifecycle. Maven đi qua `compile` ở cùng lượt gọi `package`.
+**No.** `compile` precedes `package` in the default lifecycle. Maven passes through `compile` in the very same `mvn package` invocation.
 
-Ví dụ, **chỉ cần**:
+For example, **all you need is**:
 
 ```bash
 mvn -B -ntp package
 ```
 
-Không bắt buộc chạy:
+You do not have to run:
 
 ```bash
 mvn compile
@@ -186,19 +186,19 @@ mvn test
 mvn package
 ```
 
-Ba lệnh trên là **ba lượt build**. Lượt cuối vẫn đi qua các phase từ đầu đến `package`. Maven/plugin có thể dùng cơ chế incremental hoặc tái sử dụng output nên công việc thực tế không nhất thiết diễn ra y hệt, nhưng đó không phải cách rút gọn lifecycle.
+The three commands above are **three build runs**. The final run still traverses phases from the start up to `package`. Maven/plugins may use incremental mechanisms or reuse outputs so actual work is not necessarily identical, yet that is not a way to shortcut the lifecycle.
 
-### “Nếu chạy `mvn verify`, có phải nó bỏ qua `package` không?”
+### “If running `mvn verify`, does it skip `package`?”
 
-**Không.** `package` đứng trước `verify`. Maven cần đi qua `package` và các phase trung gian trước khi đến `verify`. Với `jar`, nó thường sinh artifact ở `package` rồi mới chạy các kiểm tra hậu đóng gói được liên kết.
+**No.** `package` precedes `verify`. Maven must pass through `package` and intermediate phases before reaching `verify`. With `jar`, it normally produces the artifact at `package` before running bound post-packaging checks.
 
-**Lưu ý:** Nếu chạy nhiều phase trong **cùng dòng lệnh**, Maven xử lý các task được chỉ định theo thứ tự, và mỗi yêu cầu phase có thể dẫn tới thực hiện lại các phase trước. Vì thế không gõ `mvn compile test package` để “ép tuần tự hơn”. Khi chỉ muốn đi tới một phase thuộc cùng lifecycle, chọn **phase cuối cần đạt**: `mvn package`, `mvn verify` hoặc `mvn install`.
+**Note:** If running multiple phases on **the same command line**, Maven processes the specified tasks in order, and each phase request can cause preceding phases to be re-evaluated. Therefore do not type `mvn compile test package` to “enforce order more strictly”. When only wanting to reach a phase in the same lifecycle, pick **the final phase to reach**: `mvn package`, `mvn verify`, or `mvn install`.
 
-## 7. Ví dụ đầy đủ: từ Java 17 đến JAR bằng một phase đích
+## 7. Complete Example: From Java 17 to JAR with One Target Phase
 
-Tạo một dự án mẫu. Ví dụ có mã Java 17 và một unit test JUnit 5 để người học quan sát rõ `compile`, `test` và `package` trong một lần gọi.
+Create a sample project. The example contains Java 17 code and a JUnit 5 unit test so learners can clearly observe `compile`, `test`, and `package` in a single invocation.
 
-Cấu trúc file:
+File structure:
 
 ```text
 lifecycle-demo/
@@ -256,7 +256,7 @@ lifecycle-demo/
 </project>
 ```
 
-`junit-jupiter` cung cấp JUnit 5 để viết/chạy test; `scope=test` không đưa nó vào dependency runtime của ứng dụng. `maven-compiler-plugin` biên dịch Java theo `release=17`; `maven-surefire-plugin` chạy unit test ở phase `test`. Các phiên bản được ghi cố định để ví dụ dễ tái tạo; thực tế còn cần mạng tải dependency/plugin ở lần build đầu.
+`junit-jupiter` provides JUnit 5 to write/run tests; `scope=test` keeps it out of application runtime dependencies. `maven-compiler-plugin` compiles Java with `release=17`; `maven-surefire-plugin` runs unit tests at the `test` phase. Versions are pinned so the example is easy to reproduce; in practice network access is still needed to download dependencies/plugins on the first build.
 
 ### `src/main/java/com/example/lifecycle/App.java`
 
@@ -293,18 +293,18 @@ class AppTest {
 }
 ```
 
-Hai tệp Java có tên, package và thư mục khớp nhau. Test minh họa không cần công cụ test ngoài Maven và JUnit 5 đã khai báo trong POM.
+Both Java files have matching names, packages, and directories. The illustrative test requires no test tools beyond Maven and JUnit 5 declared in the POM.
 
-### Cách 1: gọi `mvn package`
+### Approach 1: Invoke `mvn package`
 
-Đặt terminal ở thư mục chứa `pom.xml` và dùng JDK 17+:
+Point a terminal to the directory containing `pom.xml` and use JDK 17+:
 
 ```bash
 mvn -version
 mvn -B -ntp clean package
 ```
 
-Đây là yêu cầu **hai lifecycle**: `clean` dọn output cũ trước, rồi default lifecycle chạy từ `validate` đến `package`. Trong một lượt build thành công với `jar`, người học sẽ thấy các goal biên dịch mã chính, biên dịch test, chạy test và tạo JAR. Kết quả dự kiến sau build:
+This requests **two lifecycles**: `clean` clears old outputs first, then the default lifecycle runs from `validate` to `package`. In a successful build with `jar`, learners will see goals compiling main code, compiling tests, running tests, and creating the JAR. Expected results after the build:
 
 ```text
 target/classes/com/example/lifecycle/App.class
@@ -313,41 +313,41 @@ target/lifecycle-demo-1.0.0.jar
 target/surefire-reports/
 ```
 
-Các đường dẫn trên là các output thông dụng của những plugin trong ví dụ; log cụ thể, thời gian chạy và file report chi tiết tùy phiên bản/môi trường.
+These paths are standard outputs of the plugins in the example; exact logs, runtimes, and detailed report files vary by version/environment.
 
-Chạy mã đã biên dịch:
+Run the compiled code:
 
 ```bash
 java -cp target/classes com.example.lifecycle.App
 ```
 
-**Stdout chính xác của lệnh `java`:**
+**Exact stdout of the `java` command:**
 
 ```text
 Hello, Maven lifecycle!
 ```
 
-Không nhầm stdout chương trình với hàng loạt dòng `[INFO]` của Maven trong lệnh build trước. POM không cấu hình `Main-Class` trong manifest, vì vậy `java -jar target/lifecycle-demo-1.0.0.jar` không phải lệnh chạy thích hợp cho JAR mẫu này.
+Do not confuse program stdout with the many `[INFO]` lines from Maven in the preceding build command. The POM does not configure `Main-Class` in the manifest, so `java -jar target/lifecycle-demo-1.0.0.jar` is not an appropriate invocation for this sample JAR.
 
-### Cách 2: chỉ định phase cuối hơn
+### Approach 2: Specify a Later Phase
 
 ```bash
 mvn -B -ntp clean verify
 ```
 
-Maven vẫn đi qua `compile`, `test`, `package` trước khi tới `verify`. Với POM mẫu chưa cấu hình plugin integration test và kiểm tra bổ sung ở `verify`, đừng kỳ vọng sẽ xuất hiện một loạt integration test mới. Dù vậy, quy tắc tuần tự của phase vẫn giữ nguyên.
+Maven still traverses `compile`, `test`, and `package` before reaching `verify`. With the sample POM having no integration test plugin or extra checks configured at `verify`, do not expect new integration tests to appear. Even so, the sequential phase rule remains unchanged.
 
-### Cách 3: cài artifact vào local repository (khi thực sự cần)
+### Approach 3: Install Artifact into the Local Repository (When Actually Needed)
 
 ```bash
 mvn -B -ntp install
 ```
 
-Default lifecycle đi đến `install`, bao gồm `verify`. Artifact có thể được cài vào local repository của Maven (thường là `~/.m2/repository/com/example/lifecycle-demo/1.0.0/`) để dự án Maven khác trên cùng máy tham chiếu. Ví dụ này không cần `deploy` và không thiết lập đích repository từ xa.
+The default lifecycle runs up to `install`, including `verify`. The artifact can be installed into Maven's local repository (typically `~/.m2/repository/com/example/lifecycle-demo/1.0.0/`) for other Maven projects on the same machine to reference. This example does not need `deploy` and sets no remote repository target.
 
-## 8. Vì sao log chỉ hiện vài goal dù có nhiều phase?
+## 8. Why Do Logs Show Only a Few Goals Despite Many Phases?
 
-Khi chạy `mvn package` trong project `jar`, có thể thấy các dòng tương tự:
+When running `mvn package` in a `jar` project, lines similar to these may appear:
 
 ```text
 [INFO] --- maven-resources-plugin:...:resources (...) @ lifecycle-demo ---
@@ -359,34 +359,34 @@ Khi chạy `mvn package` trong project `jar`, có thể thấy các dòng tươn
 [INFO] BUILD SUCCESS
 ```
 
-**Đoạn này là sơ đồ log minh họa**, ký hiệu `...` cố ý thay phần phiên bản/execution không cố định và không phải output chính xác của một lượt chạy đã được ghi nhận. Plugin nào thật sự xuất hiện còn tùy Maven/POM/packaging.
+**This snippet is an illustrative log diagram**; `...` intentionally stands in for variable version/execution parts and is not verbatim output of a recorded run. Which plugins actually appear also depends on Maven/POM/packaging.
 
-Giải thích:
-- Goal `resources:resources` gắn với `process-resources`.
-- Goal `compiler:compile` gắn với `compile`.
-- Goal `resources:testResources` gắn với `process-test-resources`.
-- Goal `compiler:testCompile` gắn với `test-compile`.
-- Goal `surefire:test` gắn với `test`.
-- Goal `jar:jar` gắn với `package`.
+Explanation:
+- Goal `resources:resources` is bound to `process-resources`.
+- Goal `compiler:compile` is bound to `compile`.
+- Goal `resources:testResources` is bound to `process-test-resources`.
+- Goal `compiler:testCompile` is bound to `test-compile`.
+- Goal `surefire:test` is bound to `test`.
+- Goal `jar:jar` is bound to `package`.
 
-Không thấy dòng riêng cho `initialize`, `generate-resources`, `process-classes` hay `prepare-package` **không có nghĩa thứ tự phase bị phá vỡ**. Chúng có thể không có goal tương ứng nên không tạo dòng thực thi hiển thị.
+Not seeing separate lines for `initialize`, `generate-resources`, `process-classes`, or `prepare-package` **does not mean phase order was broken**. They may have no bound goals and thus produce no visible execution lines.
 
-Nếu `surefire:test` thất bại vì test sai, Maven thường dừng trước `jar:jar`. Bởi vậy không được kết luận “cứ gọi `mvn package` là luôn có JAR”; đó là **mục tiêu** nếu các bước trước hoàn tất thành công.
+If `surefire:test` fails due to a broken test, Maven normally halts before `jar:jar`. Hence never conclude “calling `mvn package` always produces a JAR”; that is the **target** provided prior steps complete successfully.
 
-## 9. Packaging quyết định goal mặc định trong các phase
+## 9. Packaging Determines Default Goals in Phases
 
-Hai dự án cùng gọi `mvn package` nhưng có thể thực hiện công việc khác nhau vì `<packaging>` và cấu hình plugin:
+Two projects both invoking `mvn package` can perform different work because of `<packaging>` and plugin configurations:
 
-| Packaging | Đầu ra điển hình ở `package` | Điều cần nhớ |
+| Packaging | Typical Output at `package` | What to Remember |
 | --- | --- | --- |
-| `jar` | Tạo JAR bằng JAR Plugin | Biên dịch Java/test với những binding thông thường |
-| `war` | Tạo WAR bằng WAR Plugin | Có cách đóng gói ứng dụng web riêng |
-| `pom` | Thường không có artifact JAR/WAR để đóng gói ở `package` | Thường dùng cho parent/aggregator; `install/deploy` vẫn có ý nghĩa |
-| Loại đóng gói khác | Phụ thuộc extension/plugin tương ứng | Không suy từ thứ tự phase để khẳng định tên artifact |
+| `jar` | Creates JAR via JAR Plugin | Compiles Java/tests with standard bindings |
+| `war` | Creates WAR via WAR Plugin | Has web-application-specific packaging |
+| `pom` | Usually no JAR/WAR artifact packaged at `package` | Often used for parent/aggregator; `install/deploy` still apply |
+| Other packaging types | Depends on corresponding extension/plugin | Do not infer artifact name purely from phase order |
 
-**Thứ tự phase của lifecycle** là khung điều phối; **plugin goal được gắn vào phase** quyết định công việc cụ thể. Khung này giúp Maven mở rộng mà không yêu cầu mỗi dự án phải tự lập một danh sách bước build từ đầu.
+**Lifecycle phase order** is the orchestration framework; **plugin goals bound to phases** determine specific work. This framework makes Maven extensible without forcing each project to assemble a list of build steps from scratch.
 
-Ví dụ thêm một goal vào một phase thông qua POM:
+Example of adding a goal to a phase through the POM:
 
 ```xml
 <build>
@@ -414,177 +414,177 @@ Ví dụ thêm một goal vào một phase thông qua POM:
 </build>
 ```
 
-Đây là **một đoạn cấu hình minh họa để chèn vào `<project>` trong POM**, không phải file POM độc lập và không nên chèn thêm `<build>` thứ hai vào POM đã có `<build>`. Trong Maven 3, khi được cấu hình hợp lệ, goal `antrun:run` sẽ gắn vào `validate`; vì thế gọi `mvn package` cũng đi qua `validate` và chạy goal này trước các goal gắn ở phase sau. Ví dụ có tác dụng giảng giải, không bắt buộc dùng Antrun trong dự án thực tế.
+This is **an illustrative configuration snippet to insert into `<project>` in the POM**, not a standalone POM file, and a second `<build>` element must not be inserted into a POM that already has `<build>`. In Maven 3, when validly configured, `antrun:run` binds to `validate`; thus calling `mvn package` also passes through `validate` and runs this goal before goals bound to later phases. The example serves instructional purposes and does not require using Antrun in real projects.
 
-**Nhiều goal trong cùng một phase** chạy theo thứ tự Maven xác định từ binding của packaging và cấu hình POM: các goal mặc định do packaging gắn thường chạy trước các goal khai báo bổ sung trong POM cho phase đó. Giữa **các phase khác nhau**, Maven giữ thứ tự lifecycle.
+**Multiple goals in the same phase** run in the order Maven determines from packaging bindings and POM configuration: default goals bound by packaging normally run before additional goals declared in the POM for that phase. Between **different phases**, Maven preserves lifecycle order.
 
-## 10. Khi nào `clean` chạy, và tại sao `clean package` thường hữu ích?
+## 10. When Does `clean` Run, and Why Is `clean package` Often Useful?
 
-`clean` thuộc **clean lifecycle**; `package` thuộc **default lifecycle**. Lệnh:
+`clean` belongs to the **clean lifecycle**; `package` belongs to the **default lifecycle**. The command:
 
 ```bash
 mvn clean package
 ```
 
-được hiểu là:
+is interpreted as:
 
 ```text
 clean lifecycle:   pre-clean -> clean
 default lifecycle: validate -> ... -> package
 ```
 
-Sau đó Maven có thể sinh lại `target/classes` và artifact. `clean` thường xóa output build cũ, có ích khi kiểm tra thay đổi có thể bị che khuất bởi dữ liệu build từ lần trước.
+Afterward Maven can regenerate `target/classes` and the artifact. `clean` normally deletes old build outputs, useful when testing changes that might be masked by stale build data from a previous run.
 
-Ngược lại:
+Conversely:
 
 ```bash
 mvn package
 ```
 
-không tự dọn `target/`. Điều này thường giúp build nhanh hơn nếu công cụ có thể tận dụng đầu ra hiện có, nhưng cũng có thể khiến việc kiểm tra môi trường sạch chưa đầy đủ.
+does not automatically clean `target/`. This often makes builds faster if tools can reuse existing outputs, yet can also make clean-environment verification incomplete.
 
-Lệnh `mvn clean verify` thường phù hợp khi cần chạy một lượt build mới và các kiểm tra đến `verify`. Không nên chèn `clean` vào mọi bước nhỏ không cần thiết vì nó khiến phải tạo lại output.
+`mvn clean verify` is usually suitable when needing a fresh build and checks up to `verify`. Avoid inserting `clean` into every minor step unnecessarily because it forces regenerating outputs.
 
-**Về cú pháp:** `mvn clean package` đặt các phase trên cùng dòng lệnh, lần lượt chạy clean rồi đến package. Nó không có nghĩa `clean` là phase đứng trước `compile` trong **default lifecycle**.
+**Regarding syntax:** `mvn clean package` places phases on the same command line, running clean first and then package. It does not mean `clean` is a phase preceding `compile` in the **default lifecycle**.
 
-## 11. Gọi trực tiếp plugin goal có khác gọi phase không?
+## 11. Does Directly Invoking a Plugin Goal Differ From Invoking a Phase?
 
-Có. Hãy so sánh:
+Yes. Compare:
 
 ```bash
 mvn compile
 ```
 
-Lệnh trên yêu cầu **phase** `compile`, nên Maven thực hiện các phase trước trong default lifecycle và mọi goal được gắn phù hợp.
+The command above requests the `compile` **phase**, so Maven executes preceding phases in the default lifecycle and all appropriately bound goals.
 
 ```bash
 mvn compiler:compile
 ```
 
-Lệnh này yêu cầu **goal** `compile` của Maven Compiler Plugin. Gọi goal trực tiếp **không tương đương việc yêu cầu chạy toàn bộ default lifecycle đến `compile`**. Các bước như xử lý tài nguyên hoặc sinh mã trước biên dịch có thể không được thực hiện theo chuỗi mà ứng dụng cần, nếu goal được gọi trực tiếp không tự kích hoạt chúng qua cơ chế riêng.
+This command requests the `compile` **goal** of Maven Compiler Plugin. Invoking a goal directly **is not equivalent to requesting running the full default lifecycle up to `compile`**. Steps like resource processing or pre-compile code generation may not run in the sequence the application needs, unless the directly invoked goal triggers them via its own mechanism.
 
-Ví dụ khác:
+Another example:
 
 ```bash
 mvn clean dependency:tree package
 ```
 
-`clean` và `package` là phase của những lifecycle tương ứng; `dependency:tree` là goal được yêu cầu trực tiếp ở giữa. Maven xử lý các task theo thứ tự gọi: dọn output, chạy goal hiển thị cây dependency, rồi chạy default lifecycle đến `package`.
+`clean` and `package` are phases of their respective lifecycles; `dependency:tree` is a goal requested directly in between. Maven processes tasks in invocation order: clean outputs, run the dependency-tree goal, then run the default lifecycle up to `package`.
 
-**Nguyên tắc chọn lệnh:** Khi mục tiêu là kết quả build chuẩn như compile/test/package/verify, nên gọi **phase**. Chỉ gọi goal trực tiếp khi cần chính tác vụ do plugin đó cung cấp và hiểu rõ điều kiện đầu vào của nó.
+**Rule for choosing commands:** When the goal is a standard build outcome like compile/test/package/verify, invoke a **phase**. Only invoke a goal directly when needing the exact task provided by that plugin and clearly understanding its input preconditions.
 
-## 12. Những điều thứ tự phase KHÔNG bảo đảm
+## 12. Things Phase Order Does NOT Guarantee
 
-1. **Không bảo đảm build thành công.** Một test có thể fail, dependency tải thất bại, hoặc plugin báo lỗi; Maven dừng theo chính sách lỗi tương ứng trước phase cuối.
-2. **Không bảo đảm mỗi phase đều in log.** Nhiều phase không có goal gắn sẵn.
-3. **Không bảo đảm có integration test khi gọi `verify`.** Cần plugin (ví dụ Failsafe) và cấu hình/execution tương ứng. Với Maven 3, không nên chỉ gọi thẳng `integration-test` nếu project có bước dọn môi trường ở `post-integration-test`; gọi `verify` giúp các phase sau integration test được thực hiện.
-4. **Không tự động chạy `clean` trước build.** `clean` là lifecycle riêng.
-5. **Không tự động triển khai ra remote repository trừ khi gọi phase liên quan và có cấu hình.** `install` ghi vào local repo; `deploy` mới là bước phát hành tới remote repo.
-6. **Không làm mọi plugin chạy song song.** Thứ tự phase có tính tuần tự trong lifecycle của một project. Trong build đa module hoặc với tùy chọn chạy song song, các project/luồng có thể xen kẽ trên log; không suy từ thứ tự dòng log tổng thể rằng Maven đã đảo thứ tự phase trong từng project.
-7. **Không loại trừ tối ưu/incremental.** Nếu mã không thay đổi, plugin có thể báo không cần biên dịch lại; Maven vẫn đi qua chuỗi phase.
-8. **Không mặc định bỏ test.** Gọi `package`/`verify` vẫn tới phase `test`. Có thể bật cơ chế skip test, nhưng đó là thay đổi hành vi plugin, không phải bỏ qua logic thứ tự phase.
-9. **Không giống giữa mọi phiên bản Maven.** Các ví dụ thứ tự đầy đủ ở đây mô tả Maven 3; Maven 4 có một số thay đổi về before/after phase và cơ chế build. Khi cần chẩn đoán chính xác, phải dùng tài liệu tương ứng bản Maven của dự án.
+1. **Does not guarantee build success.** A test may fail, a dependency download may fail, or a plugin may report an error; Maven stops per its failure policy before the final phase.
+2. **Does not guarantee every phase prints logs.** Many phases have no default bound goals.
+3. **Does not guarantee integration tests run when invoking `verify`.** Requires plugins (e.g., Failsafe) and matching configuration/executions. With Maven 3, do not just invoke `integration-test` directly if the project has teardown at `post-integration-test`; invoking `verify` lets post-integration-test phases execute.
+4. **Does not automatically run `clean` before building.** `clean` is a separate lifecycle.
+5. **Does not automatically deploy to a remote repository unless the relevant phase is invoked and configured.** `install` writes to the local repo; `deploy` is the step publishing to a remote repo.
+6. **Does not make all plugins run in parallel.** Phase order is sequential within a project's lifecycle. In multi-module builds or parallel execution options, projects/threads may interleave in logs; do not infer from overall log line order that Maven reversed phase order within a project.
+7. **Does not rule out incremental optimization.** If code has not changed, plugins may report nothing needs recompiling; Maven still traverses the phase chain.
+8. **Does not skip tests by default.** Calling `package`/`verify` still reaches the `test` phase. Test skipping can be enabled, yet that alters plugin behavior rather than removing phase ordering logic.
+9. **Is not identical across all Maven versions.** The complete order examples here describe Maven 3; Maven 4 introduces changes in before/after phases and build mechanics. When precise diagnosis is needed, consult documentation for the exact Maven version of the project.
 
-## 13. Skip test là bỏ qua goal hay xóa phase khỏi lifecycle?
+## 13. Is Skipping Tests Skipping a Goal or Removing a Phase from the Lifecycle?
 
-Trong dự án dùng Surefire, một lựa chọn thường gặp:
+In projects using Surefire, a common option is:
 
 ```bash
 mvn -DskipTests package
 ```
 
-`-DskipTests` thường yêu cầu Surefire **không chạy test**, nhưng Maven vẫn đi qua phase `test` và có thể tiếp tục biên dịch mã test tùy cấu hình/plugin. Tùy chọn `-Dmaven.test.skip=true` còn ảnh hưởng tới bước biên dịch test của các plugin hỗ trợ thuộc tính này.
+`-DskipTests` normally tells Surefire **not to run tests**, yet Maven still traverses the `test` phase and may continue compiling test code depending on configuration/plugins. The `-Dmaven.test.skip=true` option also affects the test compilation step for plugins supporting this property.
 
-Vì vậy:
+Therefore:
 
-- **Phase `test` vẫn nằm trong thứ tự lifecycle**.
-- **Goal/plugin có thể quyết định bỏ việc chạy test** theo tùy chọn của nó.
-- Dự án vẫn có thể có các goal khác gắn cùng phase hoặc trước đó.
-- Bỏ test chỉ nên dùng khi có chủ đích và hiểu tác động tới kiểm chứng chất lượng.
+- **The `test` phase remains in the lifecycle order**.
+- **The goal/plugin may decide to skip running tests** according to its option.
+- The project can still have other goals bound to the same phase or earlier ones.
+- Skipping tests should only be done deliberately while understanding the impact on quality verification.
 
-Nếu bài build thất bại do unit test, không nên mặc định thêm `-DskipTests` chỉ để làm cho lệnh `package` thành công. Cần xử lý lỗi test hoặc phân biệt rõ một lượt build chưa được kiểm thử đầy đủ.
+If a build fails due to unit tests, never blindly add `-DskipTests` just to make `mvn package` succeed. Fix the test failure or clearly distinguish a build run that has not been fully tested.
 
-## 14. Bài thực hành quan sát thứ tự theo từng lệnh
+## 14. Practice Exercise: Observing Order Command by Command
 
-Dùng dự án `lifecycle-demo` ở mục 7:
+Using the `lifecycle-demo` project from section 7:
 
-1. **Chỉ validate**:
+1. **Validate only**:
    
    ```bash
    mvn -B -ntp validate
    ```
 
-   Maven đọc POM và chạy đến `validate`; không nên kỳ vọng có `target/lifecycle-demo-1.0.0.jar` mới chỉ nhờ lệnh này.
+   Maven reads the POM and runs up to `validate`; do not expect a new `target/lifecycle-demo-1.0.0.jar` from this command alone.
 
-2. **Chỉ compile đến điểm đích**:
+2. **Compile only up to target point**:
    
    ```bash
    mvn -B -ntp clean compile
    ```
 
-   Clean chạy trước; các phase từ `validate` đến `compile` tiếp theo. Kiểm tra `target/classes/com/example/lifecycle/App.class`.
+   Clean runs first; phases from `validate` to `compile` follow. Check `target/classes/com/example/lifecycle/App.class`.
 
-3. **Chạy unit test**:
-
+3. **Run unit tests**:
+   
    ```bash
    mvn -B -ntp clean test
    ```
 
-   Maven đi đến `test` và Surefire chạy `AppTest`. Kiểm tra `target/surefire-reports/`; không kỳ vọng có JAR mới vì `package` chưa được gọi.
+   Maven proceeds to `test` and Surefire runs `AppTest`. Check `target/surefire-reports/`; do not expect a new JAR since `package` was not called.
 
-4. **Đóng gói**:
-
+4. **Package**:
+   
    ```bash
    mvn -B -ntp clean package
    ```
 
-   Lượt này đi qua `test` rồi mới `package`. Kiểm tra `target/lifecycle-demo-1.0.0.jar`.
+   This run goes through `test` and then `package`. Check `target/lifecycle-demo-1.0.0.jar`.
 
-5. **Kiểm tra tới verify**:
-
+5. **Check up to verify**:
+   
    ```bash
    mvn -B -ntp clean verify
    ```
 
-   Lượt này bao gồm `package` và các phase tiếp theo đến `verify`. Với POM hiện tại, không có cấu hình integration test riêng; kiểm tra thực tế bằng log và file được sinh.
+   This run includes `package` and subsequent phases up to `verify`. With the current POM having no dedicated integration-test configuration, verify via logs and generated files.
 
-6. **Đối chiếu log**: tìm các dòng tương ứng với `compiler:compile`, `compiler:testCompile`, `surefire:test`, `jar:jar` (khi áp dụng). Xem số lượng/tên goal phụ thuộc mục tiêu và POM.
+6. **Cross-check logs**: find lines corresponding to `compiler:compile`, `compiler:testCompile`, `surefire:test`, and `jar:jar` (when applicable). Observe how goal counts/names depend on target and POM.
 
-Các lệnh ở bước 1–5 là những **lượt chạy độc lập để học tập**. Trong công việc hằng ngày, chỉ chạy lệnh với phase cuối cần thiết, ví dụ `mvn -B -ntp clean verify`, thay vì chạy đủ cả năm lượt nối tiếp.
+The commands in steps 1–5 are **independent runs for learning**. In daily work, just run a single command with the final phase needed, such as `mvn -B -ntp clean verify`, instead of running all five sequentially.
 
-## 15. Lỗi thường gặp và cách xử lý
+## 15. Common Errors and Resolutions
 
-| Hiện tượng | Nguyên nhân hoặc nhầm lẫn | Hướng xử lý |
+| Symptom | Cause or Misconception | Resolution |
 | --- | --- | --- |
-| `mvn package` chạy test dù chỉ muốn JAR | `test` đứng trước `package` | Đây là hành vi đúng của lifecycle; chọn mục tiêu/chiến lược test phù hợp |
-| `mvn verify` không thấy integration test | Chưa gắn goal Failsafe/integration test vào phase liên quan | Kiểm tra cấu hình plugin và report; đừng suy chỉ từ tên phase |
-| Không thấy phase `initialize` trong log | Phase không có goal được gắn nên không có dòng riêng | Kiểm tra binding/plugin, phân biệt “đi qua phase” và “chạy goal” |
-| `mvn compile` không tạo JAR | `package` đứng sau `compile` | Gọi `mvn package` khi cần artifact |
-| `mvn package` không xóa `target/` cũ | `clean` thuộc lifecycle khác | Chạy `mvn clean package` khi cần build sạch |
-| `mvn install` cài vào máy nhưng không xuất bản lên server | `install` là local repository, `deploy` mới là remote | Dùng `deploy` chỉ khi có quyền/cấu hình đích hợp lệ |
-| `mvn compiler:compile` không chạy chuẩn toàn chuỗi | Đang gọi trực tiếp plugin goal | Sử dụng `mvn compile` nếu muốn lifecycle đến compile |
-| Build dừng trước `package` | Goal ở `compile`/`test` hoặc trước đó lỗi | Xem lỗi đầu tiên và sửa, không bỏ qua test tùy tiện |
-| Log đa module xuất hiện xen kẽ khi build song song | Nhiều module/luồng log đồng thời | Đối chiếu theo module, packaging và command; không kết luận thứ tự nội bộ sai |
-| `mvn integration-test` để lại container/test environment | Phase dọn ở `post-integration-test` chưa được chạy | Trong Maven 3, thường gọi `mvn verify` cho chuỗi test tích hợp có setup/teardown |
-| `mvn deploy` báo thiếu repository hoặc quyền ghi | Cần `distributionManagement`/settings phù hợp | Kiểm tra cấu hình deploy; không tự chạy lại vào remote sai đích |
+| `mvn package` runs tests even when only wanting a JAR | `test` precedes `package` | This is proper lifecycle behavior; choose an appropriate test strategy/target |
+| `mvn verify` shows no integration tests | Failsafe/integration-test goals not bound to relevant phases | Check plugin configuration and reports; do not infer solely from phase name |
+| `initialize` phase missing from log | Phase has no bound goals so no dedicated line appears | Check bindings/plugins; distinguish “passing through phase” from “running goal” |
+| `mvn compile` creates no JAR | `package` follows `compile` | Call `mvn package` when an artifact is needed |
+| `mvn package` does not delete old `target/` | `clean` belongs to a different lifecycle | Run `mvn clean package` when a clean build is required |
+| `mvn install` installs locally yet does not publish to server | `install` is local repository, `deploy` is remote | Use `deploy` only with valid permissions and target config |
+| `mvn compiler:compile` does not run the full chain | Invoking a plugin goal directly | Use `mvn compile` when wanting the lifecycle up to compile |
+| Build stops before `package` | Goal at `compile`/`test` or earlier failed | Inspect first error and fix it, rather than arbitrarily skipping tests |
+| Multi-module logs interleave during parallel builds | Multiple modules/threads logging simultaneously | Check per module, packaging, and command; do not conclude internal order is wrong |
+| `mvn integration-test` leaves containers/test environment up | Teardown phase at `post-integration-test` has not run | In Maven 3, typically call `mvn verify` for integration test suites with setup/teardown |
+| `mvn deploy` reports missing repository or write permission | Requires proper `distributionManagement`/settings | Inspect deploy configuration; do not re-run against the wrong remote target |
 
-## 16. Checklist đọc nhanh một lệnh Maven
+## 16. Quick Checklist for Reading a Maven Command
 
-Khi thấy một lệnh Maven trong tài liệu hoặc CI, hãy tự hỏi:
+When encountering a Maven command in documentation or CI, ask yourself:
 
-- **Tham số là phase hay goal?** `package` là phase; `jar:jar` là goal.
-- **Phase đích thuộc lifecycle nào?** `clean` khác `default`; `site` là lifecycle riêng.
-- **Maven sẽ đi qua những phase nào trước đích?** Xem thứ tự ở mục 4.
-- **Goal nào gắn vào các phase?** Phụ thuộc packaging, POM và plugin.
-- **Có kết thúc ở phase phù hợp chưa?** Muốn JAR dùng `package`; muốn kiểm tra sau đóng gói có thể dùng `verify`.
-- **Có đang gọi nhiều phase thừa không?** Trong cùng lifecycle, thông thường chỉ cần phase cuối.
-- **Đã xét failure, test và môi trường chưa?** Một phase trước thất bại thì phase sau không thể hoàn tất.
-- **Có tác động cục bộ hay bên ngoài không?** `install` ảnh hưởng local repository, `deploy` ảnh hưởng remote repository.
-- **Nếu log khác dự đoán, phiên bản Maven và POM có gì đặc biệt?** Plugin binding, packaging, profile, reactor mode và phiên bản đều có thể giải thích.
+- **Is the argument a phase or a goal?** `package` is a phase; `jar:jar` is a goal.
+- **Which lifecycle does the target phase belong to?** `clean` differs from `default`; `site` is its own lifecycle.
+- **Which phases will Maven pass through before the target?** Check the order in section 4.
+- **Which goals are bound to those phases?** Depends on packaging, POM, and plugins.
+- **Does it end at the right phase?** Use `package` for a JAR; use `verify` for post-packaging checks.
+- **Is it invoking redundant phases?** Within the same lifecycle, usually only the final phase is needed.
+- **Are failures, tests, and environment accounted for?** If an earlier phase fails, later phases cannot complete.
+- **Does it have local or external effects?** `install` affects the local repository; `deploy` affects a remote repository.
+- **If logs differ from predictions, what is special about the Maven version and POM?** Plugin bindings, packaging, profiles, reactor mode, and version can all explain it.
 
-**Kết luận kiến thức:** Khi gọi một phase ở phía sau, Maven thực hiện các phase đứng trước nó **trong cùng lifecycle theo thứ tự định sẵn**. Phase quyết định *mốc thứ tự*; plugin goal quyết định *việc thực sự chạy*. Chọn phase cuối cần đạt sẽ đủ để Maven tự thực hiện các bước chuẩn bị, kiểm thử và đóng gói tương ứng theo cấu hình dự án.
+**Knowledge takeaway:** When invoking a later phase, Maven executes the phases preceding it **in the same lifecycle in a predefined order**. Phases determine *milestone order*; plugin goals determine *actual work executed*. Selecting the final phase to reach suffices for Maven to carry out the corresponding preparation, testing, and packaging steps per project configuration.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
 - [Apache Maven — Introduction to the Build Lifecycle](https://maven.apache.org/guides/introduction/introduction-to-the-lifecycle.html)
 - [Apache Maven — Running Apache Maven](https://maven.apache.org/run.html)

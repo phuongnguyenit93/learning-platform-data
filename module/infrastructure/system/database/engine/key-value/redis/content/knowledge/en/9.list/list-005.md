@@ -1,27 +1,27 @@
-# BLPOP, BRPOP và kết nối dành cho lệnh chặn trong Redis
+# BLPOP, BRPOP, and Dedicated Connections for Blocking Commands in Redis
 
-Redis List là một cấu trúc dữ liệu có thứ tự, cho phép thêm và lấy phần tử ở **đầu trái** hoặc **đầu phải**. Hai lệnh **BLPOP** và **BRPOP** giúp consumer **đợi** cho tới khi có phần tử thay vì liên tục gọi LPOP/RPOP. Đây là cơ sở để xây dựng hàng đợi tác vụ đơn giản, hệ thống producer–consumer và worker chạy nền.
+A Redis List is an ordered data structure that supports adding and removing elements at the **left end** or **right end**. The two commands **BLPOP** and **BRPOP** allow a consumer to **wait** until an element arrives instead of repeatedly calling LPOP/RPOP. This forms the basis for simple work queues, producer–consumer systems, and background workers.
 
-Vấn đề không chỉ nằm ở cách viết lệnh. Một lệnh blocking có thể giữ **một kết nối Redis** đang chờ trong thời gian dài. Nếu ứng dụng Java dùng lại chính kết nối đó cho các lệnh GET, SET, INCR hay publish công việc, những lệnh phía sau có thể không được xử lý kịp. Đồng thời, việc pop phần tử **không tạo cơ chế xác nhận hoàn thành công việc**: worker chết sau khi nhận phần tử thì dữ liệu đã bị lấy khỏi List nguồn.
+The challenge is not just how the command is written. A blocking command can hold **a Redis connection** waiting for a long time. If a Java application reuses that same connection for GET, SET, INCR, or job publishing, subsequent commands may be delayed. At the same time, popping an element **does not create a job-completion acknowledgement mechanism**: if a worker crashes after receiving an element, the data has already been removed from the source List.
 
-Bài học thuộc chương **List** của module Redis, tập trung vào ngữ nghĩa BLPOP/BRPOP, timeout, nhiều khóa, kết nối chuyên dụng, Java/Lettuce và chiến lược tăng độ tin cậy khi ứng dụng cần xử lý công việc có giá trị.
+This lesson belongs to the **List** chapter of the Redis module, focusing on BLPOP/BRPOP semantics, timeouts, multiple keys, dedicated connections, Java/Lettuce, and strategies for improving reliability when processing valuable work.
 
-## 1. List và các hướng thêm, lấy phần tử
+## 1. Lists and Insertion/Retrieval Directions
 
-Một List trong Redis là dãy có thứ tự. Các phần tử giữ nguyên thứ tự theo các lệnh thêm vào đầu hoặc cuối:
+A List in Redis is an ordered sequence. Elements retain the order established by head or tail insertions:
 
-| Lệnh | Tác dụng |
+| Command | Effect |
 | --- | --- |
-| **LPUSH key value [value ...]** | Thêm phần tử vào **bên trái** List. |
-| **RPUSH key value [value ...]** | Thêm phần tử vào **bên phải** List. |
-| **LPOP key [count]** | Lấy và xóa phần tử ở **bên trái**; nếu rỗng trả nil. |
-| **RPOP key [count]** | Lấy và xóa phần tử ở **bên phải**; nếu rỗng trả nil. |
-| **BLPOP key [key ...] timeout** | Chờ tới khi lấy được phần tử ở **bên trái** của một List. |
-| **BRPOP key [key ...] timeout** | Chờ tới khi lấy được phần tử ở **bên phải** của một List. |
-| **LLEN key** | Đếm số phần tử hiện còn trong List. |
-| **LRANGE key start stop** | Đọc một phần hoặc toàn bộ List, **không** lấy phần tử ra. |
+| **LPUSH key value [value ...]** | Add elements to the **left** side of the List. |
+| **RPUSH key value [value ...]** | Add elements to the **right** side of the List. |
+| **LPOP key [count]** | Retrieve and remove elements from the **left**; returns nil if empty. |
+| **RPOP key [count]** | Retrieve and remove elements from the **right**; returns nil if empty. |
+| **BLPOP key [key ...] timeout** | Wait until an element can be popped from the **left** of a List. |
+| **BRPOP key [key ...] timeout** | Wait until an element can be popped from the **right** of a List. |
+| **LLEN key** | Count elements currently in the List. |
+| **LRANGE key start stop** | Read part or all of the List, **without** removing elements. |
 
-Ví dụ tạo một List:
+Example creating a List:
 
 ~~~bash
 redis-cli DEL lab:list:basic
@@ -34,10 +34,10 @@ redis-cli LRANGE lab:list:basic 0 -1
 # 3) "job-C"
 ~~~
 
-Danh sách theo thứ tự **trái → phải**:
+The list in **left → right** order:
 
 ~~~text
-Đầu trái                                    Đầu phải
+Left end                                    Right end
    |                                            |
    v                                            v
 [ job-A ]  <-->  [ job-B ]  <-->  [ job-C ]
@@ -46,39 +46,39 @@ Danh sách theo thứ tự **trái → phải**:
  LPOP / BLPOP                               RPOP / BRPOP
 ~~~
 
-Nếu lấy bằng **LPOP** hoặc **BLPOP**, phần tử đầu tiên là **job-A**. Nếu lấy bằng **RPOP** hoặc **BRPOP**, phần tử đầu tiên là **job-C**. Sự khác biệt này quyết định hàng đợi của bạn là FIFO hay LIFO.
+If retrieved with **LPOP** or **BLPOP**, the first element is **job-A**. If retrieved with **RPOP** or **BRPOP**, the first element is **job-C**. This difference determines whether your queue is FIFO or LIFO.
 
-### 1.1. Hai cách xây dựng FIFO
+### 1.1. Two ways to build FIFO
 
-Có thể dùng một trong hai cặp sau:
+You can use either of these pairs:
 
 ~~~text
-RPUSH để thêm bên phải + BLPOP để lấy bên trái
-LPUSH để thêm bên trái + BRPOP để lấy bên phải
+RPUSH to add on the right + BLPOP to pop from the left
+LPUSH to add on the left + BRPOP to pop from the right
 ~~~
 
-Cả hai đều lấy phần tử vào trước ra trước (**FIFO**) khi producer thêm theo trình tự bình thường.
+Both retrieve elements first in, first out (**FIFO**) when producers insert sequentially under normal operation.
 
-Ngược lại, **LPUSH + BLPOP** hoặc **RPUSH + BRPOP** lấy từ chính phía vừa thêm và có tính chất **LIFO** (ngăn xếp). Không suy ra FIFO chỉ từ tên lệnh BLPOP hoặc BRPOP; phải xét **cả hướng producer đẩy vào**.
+Conversely, **LPUSH + BLPOP** or **RPUSH + BRPOP** pops from the exact same side where items were inserted and behaves as **LIFO** (a stack). Do not assume FIFO solely from the command name BLPOP or BRPOP; you must consider **the producer's push direction as well**.
 
-## 2. BLPOP: chờ rồi lấy phần tử ở đầu trái
+## 2. BLPOP: Wait and Pop from the Left End
 
-### 2.1. Cú pháp
+### 2.1. Syntax
 
 ~~~redis
 BLPOP key [key ...] timeout
 ~~~
 
-Lệnh kiểm tra các List được chỉ định:
+The command inspects the specified Lists:
 
-- Nếu đã có phần tử khả dụng, Redis **lấy và xóa** một phần tử ở đầu trái của List được chọn rồi trả kết quả ngay.
-- Nếu tất cả List đều trống hoặc chưa tồn tại, Redis đưa client vào trạng thái **blocked**, chờ một trong các List có phần tử hoặc chờ hết thời hạn.
-- Nếu timeout hết mà không có phần tử, trả kết quả **nil/null** theo giao thức và client.
-- Nếu thao tác trên một khóa có kiểu dữ liệu không phải List, Redis báo lỗi kiểu dữ liệu không phù hợp.
+- If an element is already available, Redis **retrieves and removes** one element from the left end of the selected List and returns immediately.
+- If all Lists are empty or do not exist, Redis places the client in a **blocked** state, waiting until one of the Lists receives an element or the timeout expires.
+- If the timeout expires without an element, it returns **nil/null** according to the protocol and client.
+- If executed against a key holding a non-List data type, Redis returns a wrong-type error.
 
-Khi thành công, BLPOP trả **hai thông tin**: tên List đã cung cấp phần tử và giá trị phần tử đó. Đây không phải một String đơn lẻ.
+When successful, BLPOP returns **two pieces of information**: the name of the List that supplied the element and the element's value. This is not a single String.
 
-### 2.2. Thực hành với hai cửa sổ terminal
+### 2.2. Practice with two terminal windows
 
 **Terminal A — consumer:**
 
@@ -87,51 +87,51 @@ redis-cli DEL lab:queue:jobs
 redis-cli BLPOP lab:queue:jobs 10
 ~~~
 
-Lệnh ở terminal A có thể chờ tối đa **10 giây**. Trong khoảng này, ở **terminal B — producer**:
+The command in terminal A can wait up to **10 seconds**. During this window, in **terminal B — producer**:
 
 ~~~bash
 redis-cli RPUSH lab:queue:jobs task-001
 # (integer) 1
 ~~~
 
-Nếu producer thêm trước khi hết 10 giây, terminal A nhận kết quả tương tự:
+If the producer pushes before the 10 seconds expire, terminal A receives output similar to:
 
 ~~~text
 1) "lab:queue:jobs"
 2) "task-001"
 ~~~
 
-Sau đó:
+Afterward:
 
 ~~~bash
 redis-cli LLEN lab:queue:jobs
 # (integer) 0
 ~~~
 
-**BLPOP đã lấy và loại bỏ phần tử khỏi List**. Nếu không có producer đẩy dữ liệu trong thời hạn, BLPOP trả nil; đó là **kết quả timeout bình thường của lệnh chặn**, không nhất thiết là lỗi kết nối.
+**BLPOP popped and removed the element from the List**. If no producer pushes data within the timeout, BLPOP returns nil; that is a **normal timeout result of a blocking command**, not necessarily a connection error.
 
-### 2.3. Redis có thể chặn khi List chưa tồn tại
+### 2.3. Redis can block even when the List does not exist yet
 
-Redis thường không giữ một key List rỗng: khi phần tử cuối cùng bị pop, key List có thể biến mất khỏi keyspace. Điều này không cản trở BLPOP.
+Redis normally does not retain an empty List key: when the last element is popped, the List key disappears from the keyspace. This does not prevent BLPOP from working.
 
 ~~~bash
 redis-cli DEL lab:queue:waiting
 redis-cli BLPOP lab:queue:waiting 5
 ~~~
 
-Dù key chưa tồn tại, BLPOP vẫn có thể đợi. Khi producer **RPUSH** hoặc **LPUSH** phần tử vào key đó, Redis có thể đánh thức client đang chờ. Không cần tạo sẵn một List rỗng trước khi consumer khởi động.
+Even if the key does not exist yet, BLPOP can wait. When a producer executes **RPUSH** or **LPUSH** on that key, Redis wakes the waiting client. There is no need to pre-create an empty List before starting the consumer.
 
-## 3. BRPOP: chờ rồi lấy phần tử ở đầu phải
+## 3. BRPOP: Wait and Pop from the Right End
 
-### 3.1. Cú pháp
+### 3.1. Syntax
 
 ~~~redis
 BRPOP key [key ...] timeout
 ~~~
 
-**BRPOP** giống BLPOP về nguyên tắc blocking, timeout và dạng kết quả, nhưng lấy phần tử **ở cuối phải** của List.
+**BRPOP** works like BLPOP in terms of blocking semantics, timeout, and return shape, except it pops the element from the **right tail** of the List.
 
-Ví dụ thực hành độc lập:
+Independent practice example:
 
 **Terminal A:**
 
@@ -147,14 +147,14 @@ redis-cli LPUSH lab:queue:emails email-001
 # (integer) 1
 ~~~
 
-Nếu producer chạy trong thời gian A đang chờ, A nhận:
+If the producer runs while A is waiting, A receives:
 
 ~~~text
 1) "lab:queue:emails"
 2) "email-001"
 ~~~
 
-Trong một ví dụ List có sẵn:
+On an existing List example:
 
 ~~~bash
 redis-cli DEL lab:list:direction
@@ -167,66 +167,66 @@ redis-cli LRANGE lab:list:direction 0 -1
 # 1) "B"
 ~~~
 
-**BLPOP** và **BRPOP** đều là lệnh **blocking pop**, không phải cơ chế subscribe/broadcast. Mỗi phần tử bị lấy ra chỉ giao cho **một lần pop thành công** trong luồng thực thi hiện tại. Một producer có thể thêm nhiều phần tử, nhiều worker có thể lấy mỗi worker một phần tử; không có fan-out tự động đến mọi subscriber như Pub/Sub.
+**BLPOP** and **BRPOP** are both **blocking pop** commands, not a subscribe/broadcast mechanism. Each popped element is delivered to **one successful pop** in the current execution flow. A producer can add multiple elements and multiple workers can each pop one element; there is no automatic fan-out to every subscriber like Pub/Sub.
 
-## 4. Timeout của BLPOP/BRPOP và những timeout khác
+## 4. BLPOP/BRPOP Timeout vs. Other Timeouts
 
-### 4.1. Tham số cuối cùng là timeout tính bằng giây
+### 4.1. The last argument is timeout in seconds
 
 ~~~redis
 BLPOP queue:jobs 5
 BRPOP queue:jobs 0
 ~~~
 
-- **5**: đợi tối đa khoảng 5 giây để có phần tử.
-- **0**: chờ **vô hạn** ở tầng lệnh Redis cho đến khi có phần tử hoặc kết nối/trạng thái client bị can thiệp.
-- Trên các phiên bản Redis hỗ trợ, timeout có thể là số giây dạng thập phân; nên kiểm tra phiên bản Redis và API client nếu cần giới hạn dưới một giây.
+- **5**: wait up to approximately 5 seconds for an element.
+- **0**: wait **indefinitely** at the Redis command level until an element arrives or the connection/client state is interrupted.
+- On supported Redis versions, the timeout can be a fractional number of seconds; check your Redis version and client API if sub-second bounds are needed.
 
-Timeout **chỉ được dùng khi chưa lấy được phần tử**. Nếu List đã có phần tử, Redis trả kết quả ngay, không cố chờ đủ 5 giây.
+The timeout **is only used when no element can be popped immediately**. If the List already contains an element, Redis returns immediately without waiting 5 seconds.
 
-### 4.2. Timeout của lệnh Redis khác với timeout phía Java
+### 4.2. Redis command timeout differs from Java-side timeouts
 
-Giả sử:
+Suppose:
 
 ~~~text
-BLPOP queue:jobs 30           # Redis được phép chờ đến 30 giây
-Command timeout Java = 3 giây # Java chỉ đợi tối đa 3 giây
+BLPOP queue:jobs 30           # Redis is allowed to wait up to 30 seconds
+Java command timeout = 3 sec  # Java waits at most 3 seconds
 ~~~
 
-Sau 3 giây, Java client có thể báo timeout, trong khi ở phía Redis **lệnh blocking có thể vẫn đang chờ**. Nếu một phần tử được thêm vào ở giây thứ 4, tùy hành vi client và kết nối, phần tử có thể đã được pop nhưng ứng dụng không còn xử lý kết quả đó.
+After 3 seconds, the Java client may throw a timeout error while on Redis **the blocking command may still be waiting**. If an element arrives at second 4, depending on client and connection behavior, the element might be popped while the application is no longer handling that result.
 
-Vì vậy phải xác định quan hệ thời gian:
+Therefore, time budgets must be aligned:
 
-| Lớp | Ví dụ | Ý nghĩa |
+| Layer | Example | Meaning |
 | --- | --- | --- |
-| **BLPOP/BRPOP timeout** | 10 giây | Redis chờ phần tử trước khi trả nil. |
-| **Connect timeout** | 2 giây | Giới hạn thời gian thiết lập kết nối TCP của client. |
-| **Command/read timeout của Java** | 12–15 giây | Thời gian client chờ kết quả lệnh; nên lớn hơn thời gian block có hữu hạn cộng khoảng dự phòng phù hợp. |
-| **Pool wait timeout** | 1 giây | Chờ mượn một kết nối từ pool; có thể xảy ra trước khi gửi BLPOP. |
-| **Redis server timeout** | Cấu hình timeout trong redis.conf | Chính sách ngắt client thông thường khi nhàn rỗi; không thay thế deadline của lệnh blocking. |
-| **TCP keepalive / proxy idle timeout** | Phụ thuộc hệ điều hành hoặc thiết bị mạng | Kiểm tra sức sống của đường TCP hoặc chính sách của mạng trung gian. |
+| **BLPOP/BRPOP timeout** | 10 seconds | Redis waits for an element before returning nil. |
+| **Connect timeout** | 2 seconds | Time limit for client TCP connection establishment. |
+| **Java command/read timeout** | 12–15 seconds | Time the client waits for a command reply; should exceed a finite block duration plus an appropriate margin. |
+| **Pool wait timeout** | 1 second | Waiting to borrow a connection from a pool; can occur before sending BLPOP. |
+| **Redis server timeout** | `timeout` setting in redis.conf | Policy for disconnecting ordinary idle clients; does not replace blocking command deadlines. |
+| **TCP keepalive / proxy idle timeout** | OS or network device dependent | Liveness probing on TCP paths or intermediary network policies. |
 
-Các số trên **chỉ là ví dụ**, không phải khuyến nghị cố định. Mục tiêu là tránh đặt timeout phía Java quá ngắn so với thời gian chặn chủ động của Redis. Với BLPOP timeout bằng **0** (đợi vô hạn), phải thiết kế riêng cơ chế dừng worker và giới hạn chờ của ứng dụng; không tự suy ra command timeout hữu hạn sẽ hủy tác vụ ở server.
+The numbers above are **examples only**, not fixed recommendations. The goal is to avoid setting Java-side timeouts shorter than the intentional Redis blocking duration. With BLPOP timeout **0** (infinite wait), you must design an explicit worker shutdown mechanism and application-side wait limits; do not assume a finite command timeout will cleanly cancel work on the server.
 
-### 4.3. Redis server timeout không phải command timeout
+### 4.3. Redis server timeout is not command timeout
 
-Trong cấu hình Redis:
+In Redis configuration:
 
 ~~~conf
-# Đóng client thông thường idle sau 600 giây.
+# Close ordinary idle clients after 600 seconds.
 timeout 600
 
-# TCP keepalive được cấu hình ở tầng socket, đơn vị giây.
+# TCP keepalive configured at socket layer, in seconds.
 tcp-keepalive 300
 ~~~
 
-Đây là chính sách **kết nối**, không phải timeout của **BLPOP**. Redis xử lý client đang ở trạng thái blocked bởi lệnh blocking theo quy tắc riêng, không nên giả định timeout nhàn rỗi của client thông thường sẽ tự hủy BLPOP. TCP keepalive cũng không tạo một lệnh Redis mới hay tự trả kết quả cho worker.
+These are **connection** policies, not **BLPOP** timeouts. Redis handles clients blocked by blocking commands under its own rules; do not assume an ordinary client idle timeout will automatically cancel BLPOP. TCP keepalive also does not issue a new Redis command or return a reply to the worker.
 
-## 5. Vì sao cần kết nối dành riêng cho lệnh chặn?
+## 5. Why Do Blocking Commands Need Dedicated Connections?
 
-### 5.1. Một Redis connection có thể bị chiếm bởi BLPOP
+### 5.1. A Redis connection can be occupied by BLPOP
 
-Đường truyền RESP thông thường được tổ chức trên TCP connection. Khi client gửi **BLPOP** và server đưa connection đó vào trạng thái blocked, Redis **chưa trả phản hồi của BLPOP**. Các lệnh gửi tiếp trên cùng connection phải chờ đến khi trạng thái chặn được giải quyết theo quy tắc giao thức và client.
+Normal RESP traffic runs over a TCP connection. When a client sends **BLPOP** and the server puts that connection into the blocked state, Redis **has not yet sent the BLPOP reply**. Subsequent commands sent over the same connection must wait until the blocked state resolves according to protocol and client rules.
 
 ~~~mermaid
 sequenceDiagram
@@ -235,64 +235,64 @@ sequenceDiagram
     participant Redis as Redis
     App->>Conn: BLPOP jobs 0
     Conn->>Redis: BLPOP jobs 0
-    Note over Conn,Redis: Đợi cho đến khi có phần tử
+    Note over Conn,Redis: Waiting until an element arrives
     App->>Conn: GET cache:42
-    Note over Conn: GET không có đường thực thi độc lập
-    Note over App: GET có thể chờ lâu, timeout hoặc bị xếp hàng
-    Note over Redis: Producer trên connection B đẩy item
+    Note over Conn: GET has no independent execution path
+    Note over App: GET may stall, time out, or queue behind
+    Note over Redis: Producer on connection B pushes item
     Redis-->>Conn: [jobs, item]
-    Conn-->>App: Kết quả BLPOP
+    Conn-->>App: BLPOP result
     Conn->>Redis: GET cache:42
-    Redis-->>Conn: Giá trị GET
+    Redis-->>Conn: GET value
 ~~~
 
-Điều này đặc biệt nguy hiểm trong ứng dụng dùng **Lettuce**, vốn hỗ trợ chia sẻ một kết nối thread-safe cho nhiều lệnh thông thường: thread-safe **không** đồng nghĩa các lệnh khác được phục vụ độc lập khi connection đang blocked.
+This is especially dangerous in applications using **Lettuce**, which allows sharing a single thread-safe connection across normal commands: thread-safe **does not** mean other commands are served independently while the connection is blocked.
 
-**Quy tắc quan trọng:** dùng **kết nối riêng cho consumer chạy BLPOP/BRPOP**, hoặc pool/connection factory được cấu hình dành riêng cho loại tác vụ blocking, và dùng kết nối khác cho GET/SET/INCR, producer và các thao tác nghiệp vụ bình thường.
+**Key rule:** use **a dedicated connection for consumers running BLPOP/BRPOP**, or a pool/connection factory configured specifically for blocking tasks, and use separate connections for GET/SET/INCR, producers, and regular business operations.
 
-### 5.2. Kết nối riêng không nhất thiết là một server riêng
+### 5.2. A dedicated connection does not require a separate server
 
-Ví dụ kiến trúc:
+Architecture example:
 
 ~~~mermaid
 flowchart LR
-    P["HTTP handlers / cache reads"] --> C1["Redis connection/pool thường"]
-    W1["Worker 1"] --> B1["Connection blocking 1"]
-    W2["Worker 2"] --> B2["Connection blocking 2"]
-    PR["Producer"] --> C2["Connection producer"]
+    P["HTTP handlers / cache reads"] --> C1["Normal Redis connection/pool"]
+    W1["Worker 1"] --> B1["Blocking connection 1"]
+    W2["Worker 2"] --> B2["Blocking connection 2"]
+    PR["Producer"] --> C2["Producer connection"]
     C1 --> R["Redis node"]
     B1 --> R
     B2 --> R
     C2 --> R
 ~~~
 
-Mọi connection có thể trỏ tới **cùng Redis node**. Điểm khác biệt là **không tái sử dụng một socket đang đợi BLPOP cho các request cần phản hồi ngay**.
+All connections can point to **the same Redis node**. The distinction is **never reusing a socket waiting on BLPOP for latency-sensitive requests**.
 
-Nếu worker có một thread đang gọi BLPOP vô hạn, thread đó có thể bị giữ ở thao tác chờ. Với API bất đồng bộ, thread Java không nhất thiết bị chặn giống API sync, nhưng **connection Redis tương ứng vẫn blocked ở phía server**. Việc chuyển sang async không tự loại bỏ yêu cầu tách đường kết nối.
+If a worker has a thread calling infinite BLPOP, that thread can remain blocked waiting. With async APIs, a Java thread is not necessarily blocked like a sync call, yet **the underlying Redis connection is still blocked on the server**. Switching to async does not eliminate the need to separate connection paths.
 
-### 5.3. Connection pool cần tính đúng dung lượng
+### 5.3. Connection pools must be sized accurately
 
-Giả sử có 30 pod, mỗi pod chạy 8 consumer blocking trên **cùng một Redis node**. Chỉ riêng consumer có thể cần **30 × 8 = 240 connection** chờ lâu, chưa kể kết nối producer, cache, giám sát, tác vụ quản trị và các lần reconnect.
+Suppose there are 30 pods, each running 8 blocking consumers against **the same Redis node**. Consumers alone can require **30 × 8 = 240 long-lived waiting connections**, plus connections for producers, caches, monitoring, admin tasks, and reconnects.
 
-Nếu pool chung có **max-active = 8** và cả 8 suất đều bị BLPOP chiếm, những lệnh bình thường cần mượn connection có thể bị **pool wait timeout** dù Redis server chưa chạm **maxclients**.
+If a shared pool has **max-active = 8** and all 8 slots are held by BLPOP, ordinary commands trying to borrow a connection can hit **pool wait timeout** even though the Redis server has not reached **maxclients**.
 
-Cần kiểm soát:
+You need to control:
 
-1. Số worker đang block đồng thời trên mỗi pod.
-2. Pool hoặc connection dành riêng cho blocking.
-3. Tổng số connection tới **từng Redis node** và giới hạn **maxclients**.
-4. Cơ chế reconnect, shutdown và thời gian chờ của pool.
-5. Thời gian chặn hữu hạn nếu worker cần được dừng/triển khai lại sạch sẽ.
+1. The number of concurrently blocking workers per pod.
+2. Dedicated pools or connections for blocking operations.
+3. Total connections to **each Redis node** and the **maxclients** limit.
+4. Reconnect, shutdown, and pool wait timeout settings.
+5. Finite blocking durations if workers need clean stops or redeployments.
 
-## 6. Chờ trên nhiều List và thứ tự ưu tiên
+## 6. Waiting on Multiple Lists and Priority Order
 
-Một lệnh BLPOP/BRPOP có thể nhận **nhiều key**:
+A single BLPOP/BRPOP command can accept **multiple keys**:
 
 ~~~redis
 BLPOP queue:urgent queue:normal 5
 ~~~
 
-Redis kiểm tra theo **thứ tự key trong câu lệnh**. Khi nhiều List đã có phần tử ngay lúc gọi, List xuất hiện trước được chọn:
+Redis checks keys in **the order listed in the command**. When multiple Lists already have elements at call time, the first listed List is chosen:
 
 ~~~bash
 redis-cli DEL lab:queue:urgent lab:queue:normal
@@ -304,7 +304,7 @@ redis-cli BLPOP lab:queue:urgent lab:queue:normal 1
 # 2) "urgent-001"
 ~~~
 
-Sau khi urgent hết phần tử, lần gọi tiếp theo có thể lấy normal:
+Once urgent has no elements left, the next call pops from normal:
 
 ~~~bash
 redis-cli BLPOP lab:queue:urgent lab:queue:normal 1
@@ -312,29 +312,29 @@ redis-cli BLPOP lab:queue:urgent lab:queue:normal 1
 # 2) "normal-001"
 ~~~
 
-Thứ tự danh sách key giúp triển khai **ưu tiên đơn giản**, nhưng cần nhìn nhận hệ quả: nếu hàng đợi ưu tiên cao luôn đầy, hàng đợi ưu tiên thấp có thể chờ rất lâu khi worker tiếp tục chọn key ưu tiên cao.
+Key ordering enables **simple priority**, though its consequence must be recognized: if the high-priority queue stays full, the low-priority queue can starve for a long time while workers keep selecting the higher-priority key.
 
-Khi một client đang blocked trên nhiều key trống, Redis đánh thức client khi có phần tử phù hợp; thứ tự những thao tác đẩy vào các key và cách Redis xử lý các thay đổi trong giao dịch có thể ảnh hưởng key được lấy. Đừng sử dụng một BLPOP nhiều key như cơ chế lập lịch ưu tiên công bằng tuyệt đối.
+When a client is blocked on multiple empty keys, Redis wakes it when an eligible element arrives; the order of pushes across keys and how Redis processes changes inside transactions can influence which key is popped. Do not rely on multi-key BLPOP as a strictly fair priority scheduler.
 
-### 6.1. Nhiều consumer cùng đợi một List
+### 6.1. Multiple consumers waiting on the same List
 
 ~~~text
-Consumer A: BLPOP queue:work 0  (đã block trước)
-Consumer B: BLPOP queue:work 0  (block sau)
-Producer:  RPUSH queue:work job-1
+Consumer A: BLPOP queue:work 0  (blocked first)
+Consumer B: BLPOP queue:work 0  (blocked second)
+Producer:   RPUSH queue:work job-1
 ~~~
 
-Khi List chưa có phần tử và nhiều client đang chờ trên cùng key, Redis thường phục vụ những client bị blocked **theo thứ tự vào hàng đợi chờ** cho key đó. Nếu producer thêm nhiều phần tử, các consumer có thể lần lượt được phục vụ.
+When the List is empty and multiple clients wait on the same key, Redis generally serves blocked clients **in the order they entered the wait queue** for that key. If a producer pushes multiple elements, consumers can be served sequentially.
 
-Không diễn giải điều này thành cam kết phân phối tải công bằng toàn hệ thống. Sau khi một consumer nhận phần tử, tốc độ xử lý và thời điểm consumer quay lại BLPOP quyết định thứ tự các lần nhận tiếp theo. Worker nhanh có thể lấy nhiều công việc hơn worker chậm.
+Do not interpret this as a system-wide fair load-distribution guarantee. Once a consumer receives an element, its processing speed and when it returns to BLPOP determine subsequent deliveries. Fast workers can consume far more jobs than slow workers.
 
-Nếu dùng nhiều Redis Cluster node, mỗi List được định tuyến theo hash slot và trạng thái chờ là trên node quản lý key đó.
+When using multiple Redis Cluster nodes, each List is routed by hash slot and waiting state lives on the node managing that key.
 
-## 7. Tính nguyên tử của pop và giới hạn đảm bảo giao việc
+## 7. Pop Atomicity vs. Job Delivery Guarantees
 
-**BLPOP và BRPOP lấy một phần tử ra khỏi List một cách nguyên tử** trên Redis server: hai worker không cùng pop một phần tử từ một List bằng hai lệnh thành công độc lập trong điều kiện keyspace không bị phục hồi/ghi lại ngoài mô hình này.
+**BLPOP and BRPOP pop an element from a List atomically** on the Redis server: two workers will not both pop the same element from a List via two independent successful commands as long as the keyspace is not restored or rewritten outside this model.
 
-Nhưng câu “một phần tử được lấy ra một lần” **không tương đương** “một công việc được xử lý thành công đúng một lần”.
+However, "an element is popped once" **is not equivalent to** "a job is processed successfully once".
 
 ~~~mermaid
 sequenceDiagram
@@ -345,140 +345,140 @@ sequenceDiagram
     Redis-->>Producer: OK / list length
     Worker->>Redis: BLPOP jobs 0
     Redis-->>Worker: [jobs, job-17]
-    Note over Redis: job-17 không còn trong jobs
-    Note over Worker: Worker gặp sự cố trước khi lưu kết quả
-    Note over Redis,Worker: Không có ACK hoặc auto-redelivery từ BLPOP
+    Note over Redis: job-17 is no longer in jobs
+    Note over Worker: Worker crashes before saving result
+    Note over Redis,Worker: No ACK or auto-redelivery from BLPOP
 ~~~
 
-**Điểm mất dữ liệu về mặt nghiệp vụ:** nếu worker chết **sau khi Redis đã pop nhưng trước khi công việc hoàn tất**, Redis không tự cho phần tử trở lại List. Trường hợp client bị command timeout cũng có thể dẫn tới kết quả không chắc chắn: Redis có thể đã pop phần tử trong khi ứng dụng không nhận được dữ liệu để xử lý.
+**Business data-loss point:** if the worker dies **after Redis has popped the item but before the job finishes**, Redis does not automatically put the element back into the List. Client command timeouts can also leave an uncertain outcome: Redis may have popped the element while the application never received it to process.
 
-Do đó, BLPOP/BRPOP phù hợp nhất với các tác vụ:
+Therefore, BLPOP/BRPOP are best suited for tasks that:
 
-- Có thể chấp nhận mất một số phần tử, hoặc có nguồn dữ liệu khác để tái tạo.
-- Chạy nền đơn giản, không cần xác nhận, retry hoặc kiểm toán từng phần tử.
-- Đã có cơ chế khôi phục ở tầng nghiệp vụ và chấp nhận rủi ro pop rồi worker ngừng.
+- Can tolerate losing some elements, or have another source of truth to regenerate them.
+- Run as simple background work without requiring per-item acks, retries, or auditing.
+- Already have business-level recovery mechanisms and accept the risk of a worker crashing right after pop.
 
-Với đơn hàng, thanh toán, email quan trọng hoặc event phải xử lý, cần bổ sung mô hình xác nhận/khôi phục hoặc chọn cơ chế hàng đợi phù hợp hơn.
+For orders, payments, critical emails, or mandatory events, add an acknowledgement/recovery pattern or choose a more suitable queueing mechanism.
 
-## 8. Mẫu hàng đợi cải thiện độ tin cậy với BLMOVE
+## 8. Improving Reliability with the BLMOVE Queue Pattern
 
-### 8.1. Chuyển nguyên tử từ pending sang processing
+### 8.1. Atomic move from pending to processing
 
-Redis 6.2 bổ sung **BLMOVE**, có thể đợi phần tử rồi **di chuyển** nó từ một List nguồn sang một List đích trong cùng thao tác:
+Redis 6.2 added **BLMOVE**, which can wait for an element and then **move** it from a source List to a destination List in the same operation:
 
 ~~~redis
 BLMOVE source destination LEFT|RIGHT LEFT|RIGHT timeout
 ~~~
 
-Ví dụ dùng pending theo chiều **LPUSH** và lấy ở bên phải (**FIFO**):
+Example using pending populated via **LPUSH** and popped from the right (**FIFO**):
 
 ~~~text
 Producer: LPUSH jobs:{email}:pending job-001
 Consumer: BLMOVE jobs:{email}:pending jobs:{email}:processing RIGHT LEFT 10
 ~~~
 
-Lệnh BLMOVE lấy phần tử ở đầu phải của **pending**, đồng thời thêm nó vào đầu trái của **processing**, rồi **trả về giá trị phần tử**. Việc chuyển hai List là nguyên tử trong phạm vi Redis node.
+BLMOVE takes the element from the right end of **pending**, simultaneously inserts it at the left end of **processing**, and **returns the element's value**. Moving between the two Lists is atomic within the Redis node.
 
 ~~~mermaid
 flowchart LR
     P["Producer LPUSH"] --> A["jobs:{email}:pending"]
     A -->|"BLMOVE RIGHT LEFT"| B["jobs:{email}:processing"]
-    B --> C["Worker xử lý"]
-    C -->|"LREM khi thành công"| D["Đã xác nhận"]
-    B -->|"Worker chết"| R["Cần cơ chế quét và requeue"]
+    B --> C["Worker processes"]
+    C -->|"LREM on success"| D["Acknowledged"]
+    B -->|"Worker crashes"| R["Requires scan and requeue mechanism"]
     R --> A
 ~~~
 
-Với mẫu này, nếu worker ngừng ngay sau khi BLMOVE trả kết quả, phần tử **không biến mất khỏi mọi List**: nó vẫn có thể nằm trong processing và được một tiến trình phục hồi xét lại.
+With this pattern, if the worker crashes right after BLMOVE returns, the element **does not vanish from all Lists**: it remains in processing so a recovery process can re-examine it.
 
-### 8.2. Xác nhận xử lý bằng LREM
+### 8.2. Acknowledging completion with LREM
 
-Khi tác vụ hoàn tất:
+Once the task completes:
 
 ~~~redis
 LREM jobs:{email}:processing 1 job-001
 ~~~
 
-Lệnh **LREM key 1 value** xóa một phần tử khớp giá trị bắt đầu từ đầu trái List, trả về số phần tử đã xóa. Tuy nhiên:
+**LREM key 1 value** removes one matching element starting from the left end of the List and returns the count removed. However:
 
-- Nếu nhiều job có cùng chuỗi payload, **LREM có thể xóa nhầm bản ghi**. Nên gắn **job ID duy nhất** và biểu diễn dữ liệu đủ để phân biệt.
-- Cần quản lý **processing timestamp**, chủ worker và thời gian lease nếu muốn biết job nào thực sự quá hạn.
-- Nếu worker chết, Redis **không tự chuyển phần tử từ processing về pending**. Phải có một reaper/recovery worker, hoặc dùng cơ chế quản lý hàng đợi có sẵn.
-- Nếu worker xử lý xong nghiệp vụ rồi chết trước LREM, job có thể được giao lại và **xử lý trùng**. Cần bảo đảm idempotency khi xử lý.
+- If multiple jobs share the same payload string, **LREM can delete the wrong entry**. Assign **unique job IDs** and represent data unambiguously.
+- You must track **processing timestamps**, worker ownership, and lease durations to know which jobs are genuinely overdue.
+- If a worker dies, Redis **does not automatically move elements back from processing to pending**. You need a reaper/recovery worker, or a built-in queue management mechanism.
+- If a worker finishes business processing and crashes before LREM, the job may be redelivered and **processed twice**. Idempotency is required during processing.
 
-### 8.3. BRPOPLPUSH và thay thế bằng BLMOVE
+### 8.3. BRPOPLPUSH and replacing it with BLMOVE
 
-Trong Redis trước 6.2, một mẫu thường dùng là:
+In Redis prior to 6.2, a common pattern was:
 
 ~~~redis
 BRPOPLPUSH source destination timeout
 ~~~
 
-Lệnh này lấy từ bên phải source và đẩy sang bên trái destination. Từ Redis 6.2, **BLMOVE source destination RIGHT LEFT timeout** biểu đạt cùng hướng di chuyển và được ưu tiên dùng cho code mới. **BRPOPLPUSH** được đánh dấu deprecated trong các phiên bản Redis hiện đại.
+This command popped from the right of source and pushed to the left of destination. Starting in Redis 6.2, **BLMOVE source destination RIGHT LEFT timeout** expresses the same transfer direction and is preferred for new code. **BRPOPLPUSH** is marked deprecated in modern Redis versions.
 
-Với Redis Cluster, **source và destination cần cùng hash slot**. Hash tag như **jobs:{email}:pending** và **jobs:{email}:processing** giúp đáp ứng ràng buộc này.
+With Redis Cluster, **source and destination must share the same hash slot**. Hash tags such as **jobs:{email}:pending** and **jobs:{email}:processing** satisfy this constraint.
 
-BLMOVE chỉ là một thành phần của quy trình **at-least-once nếu hệ thống chủ động requeue và retry**; nó không tự tạo exactly-once, không tự xác nhận, và vẫn phụ thuộc persistence/replication của Redis.
+BLMOVE is only one component of an **at-least-once workflow if the system actively requeues and retries**; it does not provide exactly-once delivery or built-in acks, and still depends on Redis persistence/replication.
 
-## 9. Khi nào nên dùng Redis Streams?
+## 9. When Should You Use Redis Streams?
 
-**Redis Streams** cung cấp các khái niệm hữu ích cho hàng đợi công việc cần theo dõi trạng thái:
+**Redis Streams** provide useful primitives for work queues that need state tracking:
 
-- **XADD** ghi entry vào Stream với ID.
-- **XREADGROUP** cho consumer group đọc entry theo chính sách tương ứng.
-- **Pending Entries List (PEL)** giúp nhóm theo dõi các entry đã được giao nhưng chưa được xác nhận.
-- **XACK** xác nhận đã xử lý.
-- **XAUTOCLAIM** hoặc cơ chế claim khác hỗ trợ nhận lại các entry pending quá lâu.
+- **XADD** appends an entry with an ID to the Stream.
+- **XREADGROUP** lets consumer groups read entries under their respective delivery policies.
+- **Pending Entries List (PEL)** lets the group track entries delivered but not yet acknowledged.
+- **XACK** acknowledges processing completion.
+- **XAUTOCLAIM** or other claim commands help reclaim entries pending too long.
 
-Mô hình Streams thuận tiện hơn List + BLMOVE nếu hệ thống cần audit, consumer groups, retry và recovery nhiều worker. Dù vậy, Streams cũng **không bảo đảm exactly-once end-to-end** chỉ nhờ XACK; consumer vẫn cần idempotency, xử lý lỗi và chính sách persistence/replication. Stream bị trim/xóa/eviction có thể làm mất dữ liệu bất chấp PEL.
+The Streams model is more convenient than List + BLMOVE if the system needs auditing, consumer groups, retries, and multi-worker recovery. Even so, Streams **do not guarantee end-to-end exactly-once** via XACK alone; consumers still need idempotency, error handling, and persistence/replication policies. Trimming, deleting, or evicting a Stream can still lose data regardless of PEL.
 
-| Nhu cầu | List + BLPOP/BRPOP | List + BLMOVE | Streams + consumer group |
+| Requirement | List + BLPOP/BRPOP | List + BLMOVE | Streams + consumer group |
 | --- | --- | --- | --- |
-| Worker chờ có dữ liệu | Có | Có | Có (XREADGROUP BLOCK) |
-| Đơn giản, ít trạng thái | Rất phù hợp | Trung bình | Phức tạp hơn |
-| Pop khỏi pending | Có | Có, đồng thời đưa sang processing | Entry vẫn nằm trong Stream theo chính sách retention |
-| Có ACK tích hợp | Không | Không; tự xây LREM và metadata | Có XACK và PEL |
-| Tự động retry job khi worker chết | Không | Không; cần reaper | Cần cấu hình/logic claim và retry |
-| Dễ quan sát pending theo consumer | Không | Cần tự xây | Có cấu trúc hỗ trợ |
-| Bảo đảm xử lý đúng một lần | Không | Không | Không tự động |
+| Worker waits for data | Yes | Yes | Yes (XREADGROUP BLOCK) |
+| Simple, minimal state | Very suitable | Moderate | More complex |
+| Pops out of pending | Yes | Yes, while moving to processing | Entry remains in Stream per retention policy |
+| Built-in ACK | No | No; custom LREM and metadata | Has XACK and PEL |
+| Auto-retry jobs on worker crash | No | No; requires reaper | Requires claim/retry config and logic |
+| Easy per-consumer pending inspection | No | Must build manually | Built-in structures |
+| Guarantees exactly-once processing | No | No | Not automatically |
 
-Việc chọn công cụ tùy vào độ tin cậy nghiệp vụ, khả năng vận hành và lượng dữ liệu cần giữ. Không cần triển khai Streams cho một hàng đợi test rất nhỏ, nhưng cũng không nên dùng BLPOP đơn giản làm hệ thống đảm bảo giao dịch nếu thiếu kế hoạch phục hồi.
+The choice depends on business reliability, operational capacity, and data retention needs. You do not need Streams for a tiny test queue, nor should you use bare BLPOP as a transaction-guaranteed system without a recovery plan.
 
-## 10. Redis Cluster và nhiều khóa blocking
+## 10. Redis Cluster and Multi-Key Blocking
 
-Với Redis Cluster, mỗi key thuộc một **hash slot**. Khi gọi BLPOP hoặc BRPOP với nhiều List trong một lệnh, các key phải đáp ứng yêu cầu định tuyến của lệnh nhiều khóa.
+With Redis Cluster, every key belongs to a **hash slot**. When calling BLPOP or BRPOP with multiple Lists in one command, the keys must satisfy multi-key routing requirements.
 
-Ví dụ có thể gặp **CROSSSLOT**:
+An example that can hit **CROSSSLOT**:
 
 ~~~redis
 BLPOP queue:urgent queue:normal 5
 ~~~
 
-Hai tên này không được bảo đảm cùng hash slot. Thiết kế key cùng hash tag nếu chúng cần được kiểm tra trong cùng một lệnh:
+These two names are not guaranteed to land in the same hash slot. Design keys with a shared hash tag if they must be checked in the same command:
 
 ~~~redis
 BLPOP queue:{tenant42}:urgent queue:{tenant42}:normal 5
 ~~~
 
-Cả hai dùng **{tenant42}**, vì vậy cùng slot.
+Both use **{tenant42}**, placing them in the same slot.
 
-Một List duy nhất như **queue:{tenant42}:jobs** có thể hoạt động trên một slot mà không cần nhiều khóa cùng slot. Tuy nhiên mọi producer và consumer cho List đó đều truy cập primary phụ trách slot; nếu hàng đợi cực lớn, nó có thể trở thành điểm nóng về tải.
+A single List like **queue:{tenant42}:jobs** works within one slot without needing multiple keys in the same slot. However, all producers and consumers for that List hit the primary managing that slot; if the queue is huge, it can become a load hotspot.
 
-Các điều cần lưu ý:
+Things to keep in mind:
 
-1. Client cần **hỗ trợ Redis Cluster** và biết định tuyến đến đúng primary của slot.
-2. Nếu xảy ra failover, slot migration hoặc mất kết nối, lệnh BLPOP đang chờ có thể bị gián đoạn và cần reconnect.
-3. **Không coi số lần pop thành công trên primary cũ là bền vững tuyệt đối** khi replication bất đồng bộ và failover.
-4. Nếu cần phân vùng tải, dùng nhiều List theo tenant/shard hoặc chuyển sang cấu trúc hàng đợi có quy tắc partition phù hợp.
-5. Không dùng một hash tag **{global}** cho tất cả tenant chỉ để tránh CROSSSLOT, vì có thể dồn tải vào một slot.
+1. The client must **be Redis Cluster-aware** and route to the primary owning the slot.
+2. During failover, slot migration, or disconnect, a waiting BLPOP command may be interrupted and require reconnecting.
+3. **Do not treat pops acknowledged on an old primary as unconditionally durable** under asynchronous replication and failover.
+4. To distribute load, use multiple Lists by tenant/shard or switch to a queue structure with appropriate partitioning rules.
+5. Do not put a single **{global}** hash tag on all tenants just to avoid CROSSSLOT, as that concentrates all traffic into one slot.
 
-## 11. Java với Lettuce: dành kết nối riêng cho BLPOP
+## 11. Java with Lettuce: Dedicating Connections for BLPOP
 
-Lettuce là Redis client thường dùng trong Java và Spring Data Redis. Với lệnh blocking, có thể **tạo connection riêng cho worker** và sử dụng connection khác cho producer, cache và các thao tác CRUD.
+Lettuce is a widely used Redis client in Java and Spring Data Redis. For blocking commands, **create a dedicated connection for workers** and use separate connections for producers, caches, and CRUD operations.
 
-### 11.1. Consumer blocking dùng kết nối chuyên dụng
+### 11.1. Blocking consumer using a dedicated connection
 
-Ví dụ sau dùng Lettuce sync API:
+The following example uses the Lettuce sync API:
 
 ~~~java
 import io.lettuce.core.KeyValue;
@@ -492,7 +492,7 @@ public final class BlockingListWorker {
         RedisClient client = RedisClient.create("redis://localhost:6379");
 
         try {
-            // Connection này dành riêng cho vòng lặp consumer.
+            // This connection is dedicated exclusively to the consumer loop.
             try (StatefulRedisConnection<String, String> blockingConnection =
                     client.connect()) {
 
@@ -502,12 +502,12 @@ public final class BlockingListWorker {
                 boolean running = true;
 
                 while (running && !Thread.currentThread().isInterrupted()) {
-                    // Chờ hữu hạn để có cơ hội kiểm tra trạng thái dừng.
+                    // Wait finitely so we have a chance to check stop state.
                     KeyValue<String, String> popped =
                         commands.blpop(5, "lab:queue:jobs");
 
                     if (popped == null) {
-                        continue; // Hết 5 giây mà chưa có job.
+                        continue; // 5 seconds elapsed with no job.
                     }
 
                     String key = popped.getKey();
@@ -515,8 +515,8 @@ public final class BlockingListWorker {
 
                     System.out.printf("Received from %s: %s%n", key, job);
 
-                    // Xử lý job thực tế tại đây.
-                    // Với BLPOP, job đã bị loại khỏi List nguồn.
+                    // Process the actual job here.
+                    // With BLPOP, the job has already been removed from the source List.
                 }
             }
         } finally {
@@ -526,24 +526,24 @@ public final class BlockingListWorker {
 }
 ~~~
 
-Để thử, mở một terminal khác:
+To test, open another terminal:
 
 ~~~bash
 redis-cli RPUSH lab:queue:jobs job-1
 redis-cli RPUSH lab:queue:jobs job-2
 ~~~
 
-Worker lấy các job theo FIFO do producer **RPUSH** và consumer **BLPOP**.
+The worker retrieves jobs in FIFO order because the producer uses **RPUSH** and the consumer uses **BLPOP**.
 
-**Lưu ý triển khai:**
+**Implementation notes:**
 
-- Mẫu trên giả định Redis local không yêu cầu authentication/TLS; cấu hình client phải phù hợp môi trường thật.
-- Tùy phiên bản Lettuce, thời gian chờ lệnh có thể cần được thiết lập để **command timeout lớn hơn thời gian block 5 giây**, cộng độ dự phòng. Kiểm tra cấu hình client thực tế trước khi chạy.
-- Một số API thể hiện kết quả timeout bằng **null**; trong ứng dụng dùng thư viện/phiên bản khác cần kiểm tra kiểu trả về và xử lý đúng.
-- Việc đặt cờ **running** thành false trong một thread khác không tự chấm dứt ngay một lời gọi BLPOP vô hạn. Chọn block hữu hạn hoặc cơ chế dừng connection có kiểm soát.
-- Bài này dùng **sync API** cho dễ đọc. Khi dùng async/reactive, vẫn cần connection không bị các lệnh không liên quan sử dụng trong lúc server đang blocked.
+- The example assumes local Redis without authentication/TLS; client configuration must match the real environment.
+- Depending on the Lettuce version, command timeouts may need to be configured so **command timeout exceeds the 5-second block duration**, plus margin. Verify actual client configuration before running.
+- Some APIs represent timeouts as **null**; when using other libraries or versions, check the return type and handle it properly.
+- Setting the **running** flag to false from another thread does not immediately terminate an infinite BLPOP call. Choose a finite block duration or a controlled connection-close mechanism.
+- This lesson uses the **sync API** for readability. With async/reactive APIs, the connection still must not be shared with unrelated commands while blocked on the server.
 
-### 11.2. Producer dùng một connection khác
+### 11.2. Producer using a separate connection
 
 ~~~java
 import io.lettuce.core.RedisClient;
@@ -573,11 +573,11 @@ public final class ListProducer {
 }
 ~~~
 
-Đây là ví dụ hai tiến trình để dễ quan sát. Trong một ứng dụng thực tế, có thể quản lý RedisClient dùng chung theo vòng đời dịch vụ, **không tạo RedisClient mới cho từng request**. Consumer dùng connection chuyên dụng; producer dùng connection bình thường được quản lý riêng.
+This uses two processes for easy observation. In a real application, manage a shared RedisClient across the service lifecycle rather than **creating a new RedisClient per request**. Consumers use dedicated connections; producers use separately managed normal connections.
 
-### 11.3. Thiết lập Lettuce timeout phù hợp
+### 11.3. Configuring appropriate Lettuce timeouts
 
-Một cấu hình minh họa nếu muốn dành 5 giây chờ trên Redis:
+An illustrative configuration for allowing a 5-second wait on Redis:
 
 ~~~yaml
 spring:
@@ -589,38 +589,38 @@ spring:
       timeout: 8s
 ~~~
 
-Cấu hình trên thuộc **Spring Boot 3.x**, mô tả command timeout phía ứng dụng. Nó **không tạo kết nối riêng** cho consumer chỉ bằng khai báo YAML. Tách connection cần thực hiện trong cấu trúc ứng dụng (ví dụ RedisConnectionFactory riêng, cấu hình pool hoặc quản lý connection chuyên dụng) tùy version Spring Data Redis/Lettuce đang sử dụng.
+The configuration above is for **Spring Boot 3.x**, specifying the application-side command timeout. It **does not create a dedicated connection** for consumers via YAML alone. Separating connections must be done in application structure (for example, a separate RedisConnectionFactory, dedicated pool config, or managed connection) depending on your Spring Data Redis/Lettuce version.
 
-Khi gọi BLPOP bằng API Spring Data Redis, có thể dùng **ListOperations.leftPop(key, Duration.ofSeconds(5))** nếu phiên bản hỗ trợ; cũng phải kiểm tra connection thực tế, vì cách Spring Data Redis quản lý kết nối có thể khác với code Lettuce trực tiếp.
+When calling BLPOP via Spring Data Redis, you can use **ListOperations.leftPop(key, Duration.ofSeconds(5))** if supported by your version; also verify actual connection behavior, as Spring Data Redis connection management can differ from direct Lettuce code.
 
-### 11.4. Hủy worker và shutdown
+### 11.4. Canceling workers and shutdown
 
-Một quy trình dừng worker hợp lý:
+A sound worker shutdown sequence:
 
-1. **Ngừng nhận thêm công việc mới** theo trạng thái ứng dụng.
-2. Dùng **timeout hữu hạn** (ví dụ 5 giây) để BLPOP định kỳ trả về và vòng lặp kiểm tra cờ shutdown.
-3. Cho phép job đã nhận được hoàn tất hoặc được xử lý theo quy tắc recovery.
-4. Đóng **blocking connection**, sau đó đóng RedisClient/pool khi không còn dùng.
-5. Ghi log lý do dừng và số job đang xử lý, không log payload nhạy cảm.
+1. **Stop accepting new work** according to application lifecycle state.
+2. Use a **finite timeout** (e.g., 5 seconds) so BLPOP periodically returns and the loop checks the shutdown flag.
+3. Allow already-claimed jobs to finish or be handled under recovery rules.
+4. Close the **blocking connection**, then close RedisClient/pools when no longer needed.
+5. Log the stop reason and in-flight job count without logging sensitive payloads.
 
-Nếu buộc phải dùng timeout bằng 0, cơ chế đóng kết nối hoặc unblocking có thể là phương án giải phóng worker. Tuy nhiên việc đóng connection và cancel Future **không bảo đảm** rằng Redis chưa pop một phần tử; phải chuẩn bị cho kết quả chưa chắc chắn.
+If forced to use timeout 0, closing the connection or unblocking may be options to release the worker. However, closing a connection or canceling a Future **does not guarantee** Redis did not already pop an element; be prepared for ambiguous outcomes.
 
-## 12. CLIENT LIST, CLIENT UNBLOCK và chẩn đoán blocked client
+## 12. CLIENT LIST, CLIENT UNBLOCK, and Diagnosing Blocked Clients
 
-### 12.1. Quan sát client đang blocked
+### 12.1. Inspecting blocked clients
 
-Từ một **connection quản trị riêng**, có quyền phù hợp:
+From a **separate admin connection** with appropriate permissions:
 
 ~~~bash
 redis-cli INFO clients
 redis-cli CLIENT LIST
 ~~~
 
-**INFO clients** có chỉ số như **blocked_clients** cho biết số client đang chờ trong các thao tác blocking tại thời điểm truy vấn. **CLIENT LIST** liệt kê thông tin từng connection, trong đó có ID, flags, địa chỉ, tuổi kết nối, thời gian nhàn rỗi và lệnh gần đây.
+**INFO clients** includes metrics such as **blocked_clients**, reporting the number of clients currently waiting in blocking operations at query time. **CLIENT LIST** lists details for each connection, including ID, flags, address, connection age, idle time, and recent command.
 
-Ở một số phiên bản, **flags** có ký hiệu **b** đối với client đang blocked. Đừng dựa hoàn toàn vào một ký hiệu nếu phiên bản Redis hoặc cách xuất metric đã thay đổi; hãy đối chiếu lệnh hiện hành và tài liệu của đúng bản.
+In some versions, **flags** shows **b** for a blocked client. Do not rely exclusively on a single flag character if your Redis version or metric format changes; cross-check the current commands and documentation for your version.
 
-Ví dụ:
+Example:
 
 ~~~bash
 redis-cli INFO clients
@@ -630,96 +630,96 @@ redis-cli CLIENT LIST
 # ... id=123 ... flags=b ... cmd=blpop ...
 ~~~
 
-Đây là **đầu ra minh họa**, không phải kết quả cố định.
+This is **illustrative output**, not a fixed result.
 
-### 12.2. Bỏ trạng thái block bằng CLIENT UNBLOCK
+### 12.2. Unblocking via CLIENT UNBLOCK
 
-Ở terminal A:
+In terminal A:
 
 ~~~bash
 redis-cli CLIENT ID
-# Ví dụ trả 123
+# Example returns 123
 redis-cli BLPOP lab:queue:empty 0
 ~~~
 
-Ở terminal B:
+In terminal B:
 
 ~~~bash
 redis-cli CLIENT UNBLOCK 123 ERROR
-# (integer) 1 nếu có một client đang blocked được unblocking
+# (integer) 1 if a blocked client was unblocked
 ~~~
 
-Redis trả lỗi về terminal A do chế độ **ERROR**. Có thể dùng:
+Redis returns an error to terminal A due to **ERROR** mode. You can also use:
 
 ~~~redis
 CLIENT UNBLOCK 123 TIMEOUT
 ~~~
 
-để tạo phản hồi tương tự khi lệnh blocking hết thời gian chờ.
+to produce a reply equivalent to when a blocking command times out.
 
-**CLIENT UNBLOCK** chỉ áp dụng cho client đang bị block theo cơ chế Redis hỗ trợ; không phải lệnh hủy chung cho mọi GET/SET/INCR hoặc rollback thao tác đã hoàn tất. Thao tác quản trị cần quyền ACL phù hợp và phải xác nhận **ID đúng connection** trước khi dùng.
+**CLIENT UNBLOCK** only applies to clients blocked in a Redis-supported blocking state; it is not a general cancel command for GET/SET/INCR or a rollback for completed operations. Administrative actions require appropriate ACL permissions and verifying the **exact connection ID** beforehand.
 
-### 12.3. CLIENT KILL có thể đóng connection
+### 12.3. CLIENT KILL can close a connection
 
-Nếu cần chấm dứt hẳn một connection, Redis còn có **CLIENT KILL ID <id>**. Đây là hành động đóng connection, không thu hồi công việc đã được pop hoặc thao tác ghi đã thực thi. Dùng trong quy trình xử lý sự cố có kiểm soát, tránh đóng nhầm connection của ứng dụng khác.
+If you need to terminate a connection completely, Redis also provides **CLIENT KILL ID <id>**. This closes the connection; it does not undo popped jobs or executed writes. Use it under controlled incident response procedures to avoid closing another application's connection by mistake.
 
-### 12.4. Những dấu hiệu thường gặp
+### 12.4. Common symptoms
 
-| Triệu chứng | Nguyên nhân cần kiểm tra | Hướng xử lý |
+| Symptom | Cause to check | Remediation |
 | --- | --- | --- |
-| GET/SET bị timeout khi consumer BLPOP 0 | Dùng chung socket với lệnh blocking | Cấp connection riêng cho consumer. |
-| Pool báo hết connection dù Redis vẫn còn chỗ | Các suất pool đều bị worker giữ khi block | Pool riêng, tăng/tối ưu kích thước pool hợp lý. |
-| Worker cứ timeout mỗi 5 giây, không nhận job | Không có producer, producer sai key/DB, job không được enqueue | Kiểm tra key, kết nối, RPUSH/LPUSH và log producer. |
-| Job có trong List nhưng worker không lấy | Worker đang chờ key khác, dùng sai Redis node, lỗi kết nối hoặc TYPE sai | Kiểm tra LLEN, TYPE, CLIENT LIST, key name và routing. |
-| Worker nhận job rồi tiến trình chết, job biến mất | BLPOP đã xóa phần tử, không có ACK | Cân nhắc BLMOVE/Streams với phục hồi và idempotency. |
-| Có backlog dài dù nhiều worker | Worker xử lý chậm, số consumer thấp, hot slot hoặc downstream nghẽn | Quan sát LLEN, tốc độ enqueue/dequeue, CPU và số worker. |
-| App báo command timeout trước khi BLPOP hết hạn | Command timeout phía client ngắn hơn blocking timeout | Điều chỉnh ngân sách thời gian và cơ chế cancel. |
-| Sau failover worker mất kết nối | Kết nối cũ đến node không còn phục vụ slot | Reconnect bằng cluster-aware client, xử lý kết quả chưa rõ. |
-| Không thể BLPOP nhiều List trên Cluster | Các key khác hash slot | Thiết kế hash tag chung cho key liên quan. |
+| GET/SET times out while consumer runs BLPOP 0 | Sharing socket with blocking command | Give the consumer a dedicated connection. |
+| Pool exhausted even though Redis has room | Pool slots all held by blocking workers | Dedicated pool, size pool appropriately. |
+| Worker times out every 5s, receives no jobs | No producer, wrong key/DB, jobs not enqueued | Check key, connection, RPUSH/LPUSH, and producer logs. |
+| Jobs exist in List but worker does not pick up | Worker listening on wrong key, wrong Redis node, connection error, or wrong TYPE | Check LLEN, TYPE, CLIENT LIST, key name, and routing. |
+| Worker receives job then crashes, job vanishes | BLPOP deleted the element, no ACK | Consider BLMOVE/Streams with recovery and idempotency. |
+| Long backlog despite many workers | Slow workers, too few consumers, hot slot, or downstream bottleneck | Monitor LLEN, enqueue/dequeue rates, CPU, and worker count. |
+| App reports command timeout before BLPOP expires | Client command timeout shorter than blocking timeout | Align timeout budgets and cancellation handling. |
+| Workers lose connection after failover | Stale connection to node no longer serving slot | Reconnect with cluster-aware client, handle ambiguous outcomes. |
+| Cannot BLPOP multiple Lists on Cluster | Keys belong to different hash slots | Use a common hash tag for related keys. |
 
-### 12.5. Metric nên theo dõi
+### 12.5. Metrics to monitor
 
-Ở **Redis**: số lượng blocked clients, connected clients, rejected connections, LLEN của những hàng đợi quan trọng, INFO stats, INFO memory, độ trễ và tình trạng replication.
+On **Redis**: blocked clients count, connected clients, rejected connections, LLEN of critical queues, INFO stats, INFO memory, latency, and replication status.
 
-Ở **ứng dụng Java**: số worker đang chờ, số job enqueue/dequeue mỗi giây, thời gian từ lúc enqueue tới lúc nhận, thời gian xử lý, lỗi command timeout/reconnect, số lần requeue và số job pending quá hạn (nếu dùng BLMOVE).
+In the **Java application**: waiting worker count, jobs enqueued/dequeued per second, time from enqueue to claim, processing time, command timeout/reconnect errors, requeue count, and overdue pending jobs (if using BLMOVE).
 
-**LLEN chỉ đo số phần tử còn trong List hiện tại**. Với BLPOP, job đang xử lý đã rời List; LLEN = 0 không chứng minh hệ thống không còn job dang dở.
+**LLEN only measures elements currently remaining in the List**. With BLPOP, in-flight jobs have already left the List; LLEN = 0 does not prove no work is still in progress.
 
-## 13. Những tình huống dễ hiểu sai
+## 13. Common Misunderstandings
 
-### 13.1. BLPOP trong MULTI/EXEC
+### 13.1. BLPOP inside MULTI/EXEC
 
-Các lệnh blocking được gọi trong một giao dịch **MULTI/EXEC** không hoạt động như một lời gọi BLPOP độc lập có thể chờ vô hạn. Khi List không có phần tử, lệnh blocking trong ngữ cảnh giao dịch có thể trả kết quả nil thay vì chặn EXEC chờ dữ liệu.
+Blocking commands invoked inside a **MULTI/EXEC** transaction do not behave like standalone BLPOP calls that wait indefinitely. When the List has no elements, a blocking command in a transaction context returns nil rather than blocking EXEC to wait for data.
 
-Không dùng **MULTI/EXEC + BLPOP** để xây dựng quy trình “đợi đến khi có job rồi mới chạy toàn bộ giao dịch”. Nếu cần chờ rồi chuyển trạng thái atomically, dùng BLMOVE cho mô hình List phù hợp hoặc công cụ hàng đợi khác.
+Do not use **MULTI/EXEC + BLPOP** to build a "wait until a job exists and then run the transaction" flow. If you need to wait and transition state atomically, use BLMOVE for an appropriate List model or another queueing tool.
 
-### 13.2. Command timeout không chứng minh chưa pop
+### 13.2. Command timeout does not prove nothing was popped
 
 ~~~text
-t=0s: Java gửi BLPOP queue 10
-t=2s: Producer thêm job
-t=3s: Client Java báo timeout do bị nghẽn/đường mạng
+t=0s: Java sends BLPOP queue 10
+t=2s: Producer pushes job
+t=3s: Java client times out due to stall/network issue
 ~~~
 
-Redis **có thể đã pop job ở t=2s** nhưng client không nhận được phản hồi hợp lệ trước deadline. Nếu ngay lập tức retry, có thể nhận job khác, còn job cũ cần được đối soát theo mô hình nghiệp vụ.
+Redis **may have already popped the job at t=2s** while the client failed to receive a valid reply before its deadline. Immediately retrying can pick up another job, while the earlier job must be reconciled by business logic.
 
-### 13.3. Một consumer không phải subscription
+### 13.3. A consumer is not a subscription
 
-BLPOP không phát bản sao cùng phần tử cho tất cả worker. Nếu muốn nhiều hệ thống nhận cùng một sự kiện, phải thiết kế fan-out: nhiều hàng đợi, Pub/Sub, hoặc Streams với consumer groups riêng tùy mức độ bền vững cần thiết.
+BLPOP does not broadcast a copy of the same element to every worker. If multiple systems must receive the same event, design fan-out: multiple queues, Pub/Sub, or Streams with separate consumer groups depending on durability requirements.
 
-### 13.4. Lệnh blocking không tự bảo đảm persistence
+### 13.4. Blocking commands do not guarantee persistence
 
-Khi RPUSH trả thành công, dữ liệu có thể chưa được fsync bền vững hoặc replication đầy đủ. Khi worker nhận job, việc pop cũng là một thay đổi dữ liệu. Nếu primary bị lỗi và failover xảy ra trước khi cập nhật được truyền/lưu theo cấu hình, trạng thái List sau khôi phục có thể không giống trạng thái client đã quan sát.
+When RPUSH returns success, data may not yet be durably fsynced or fully replicated. When a worker claims a job, the pop is also a data mutation. If a primary fails and failover occurs before updates are propagated/persisted according to configuration, post-recovery List state may differ from what the client observed.
 
-Các yêu cầu giao dịch quan trọng cần đánh giá RDB/AOF, replication, retry/idempotency và nguồn sự thật bên ngoài, thay vì dựa vào BLPOP như một cam kết bền vững tuyệt đối.
+Critical transactional workloads must evaluate RDB/AOF, replication, retry/idempotency, and external sources of truth rather than treating BLPOP as an absolute durability guarantee.
 
-## 14. Thực hành trên Redis local hoặc staging
+## 14. Practice on Local or Staging Redis
 
-Chỉ chạy trong môi trường riêng dành cho học tập, sử dụng prefix **lab:**.
+Run only in an isolated learning environment using the **lab:** prefix.
 
-### Bài 1 — Kiểm tra FIFO theo hai hướng
+### Exercise 1 — Test FIFO in both directions
 
-Chạy:
+Run:
 
 ~~~bash
 redis-cli DEL lab:list:fifo1 lab:list:fifo2
@@ -731,26 +731,26 @@ redis-cli LPUSH lab:list:fifo2 A B C
 redis-cli BRPOP lab:list:fifo2 1
 ~~~
 
-Cả hai lần blocking pop trả phần tử **A** nếu List chưa bị thay đổi bởi tiến trình khác. Giải thích cách thứ tự các phần tử hình thành ở hai phương án.
+Both blocking pops return **A** if no other process modified the Lists. Explain how element ordering is formed in both approaches.
 
-### Bài 2 — Quan sát block khi List chưa tồn tại
+### Exercise 2 — Observe blocking when the List does not exist yet
 
-Trên terminal A:
+In terminal A:
 
 ~~~bash
 redis-cli DEL lab:list:wait
 redis-cli BLPOP lab:list:wait 10
 ~~~
 
-Trên terminal B, trong khoảng 10 giây:
+In terminal B, within 10 seconds:
 
 ~~~bash
 redis-cli RPUSH lab:list:wait first-job
 ~~~
 
-Quan sát terminal A trả về tên key và giá trị. Lặp lại nhưng không đẩy phần tử để xem kết quả nil khi timeout.
+Observe terminal A returning the key name and value. Repeat without pushing an element to observe the nil timeout result.
 
-### Bài 3 — Kiểm tra thứ tự nhiều key
+### Exercise 3 — Test multi-key priority ordering
 
 ~~~bash
 redis-cli DEL lab:list:high lab:list:low
@@ -761,50 +761,50 @@ redis-cli BLPOP lab:list:high lab:list:low 1
 redis-cli BLPOP lab:list:high lab:list:low 1
 ~~~
 
-Dự đoán lần đầu nhận high, lần hai nhận low. Phân tích trường hợp high luôn có backlog và low chờ rất lâu.
+Predict receiving high first and low second. Analyze what happens when high always has a backlog and low waits indefinitely.
 
-### Bài 4 — Quan sát blocked_clients
+### Exercise 4 — Observe blocked_clients
 
-Trên terminal A chạy:
+In terminal A run:
 
 ~~~bash
 redis-cli BLPOP lab:list:never 0
 ~~~
 
-Trên terminal B:
+In terminal B:
 
 ~~~bash
 redis-cli INFO clients
 redis-cli CLIENT LIST
 ~~~
 
-Tìm số blocked_clients và thông tin client đang chờ. Nếu muốn dừng qua lệnh quản trị, xác nhận client ID thực tế trước khi gọi **CLIENT UNBLOCK <id> ERROR**; trong CLI thực tế thay <id> bằng số, không gõ nguyên ký hiệu ngoặc.
+Locate `blocked_clients` and details of the waiting client. If you want to unblock via admin command, verify the actual client ID before calling **CLIENT UNBLOCK <id> ERROR**; in the real CLI replace `<id>` with the number, without angle brackets.
 
-### Bài 5 — Mô phỏng lỗi worker sau BLPOP
+### Exercise 5 — Simulate worker failure after BLPOP
 
-1. Producer đưa job-1 vào List.
-2. Worker dùng BLPOP lấy job-1.
-3. Giả lập worker chết ngay sau khi nhận mà chưa lưu kết quả.
-4. Kiểm tra LLEN: liệu job-1 còn trong List không?
-5. Đề xuất thiết kế BLMOVE hoặc Streams để một worker khác có thể nhận lại job.
+1. Producer pushes `job-1` into a List.
+2. Worker uses BLPOP to pop `job-1`.
+3. Simulate the worker crashing immediately after receiving without saving results.
+4. Check LLEN: is `job-1` still in the List?
+5. Propose a BLMOVE or Streams design so another worker can reclaim the job.
 
-### Bài 6 — Thiết kế 20 pod Java
+### Exercise 6 — Sizing 20 Java pods
 
-Giả sử mỗi pod có 4 consumer blocking và một pool cache riêng. Hãy tính tối thiểu số kết nối blocking về một Redis node (**20 × 4 = 80**), sau đó kể thêm các nguồn connection khác cần tính. Trình bày cách shutdown worker, đặt thời gian chờ lệnh, giám sát backlog và xử lý failover.
+Suppose each pod has 4 blocking consumers and a separate cache pool. Calculate the minimum number of blocking connections to a single Redis node (**20 × 4 = 80**), then list other connection sources to account for. Describe worker shutdown, command timeouts, backlog monitoring, and failover handling.
 
-### Câu hỏi tự đánh giá
+### Self-Assessment Questions
 
-1. Kết hợp hướng push/pop nào tạo FIFO khi dùng BLPOP hoặc BRPOP?
-2. Vì sao BLPOP có thể chặn khi key List chưa tồn tại?
-3. Khi hết timeout BLPOP trả gì, và điều đó có đồng nghĩa Redis kết nối thất bại không?
-4. Vì sao Lettuce connection thread-safe vẫn không nên dùng chung cho BLPOP và GET?
-5. Khi có ba List trong BLPOP, Redis chọn List nào nếu tất cả đều có phần tử?
-6. Vì sao một job đã được BLPOP có thể mất nếu worker chết trước khi xử lý xong?
-7. BLMOVE cải thiện điều gì so với BLPOP, và vẫn còn phải tự xây phần nào?
-8. Tại sao CLIENT UNBLOCK không phải cơ chế rollback?
-9. Khi nào nên ưu tiên Streams consumer group thay vì List blocking?
-10. Trong Redis Cluster, các key của BLPOP nhiều List cần tuân thủ quy tắc gì?
-11. Vì sao command timeout của Java cần được xem xét cùng timeout blocking trên Redis?
-12. LLEN = 0 có chứng minh không còn công việc đang xử lý không?
+1. Which push/pop direction pairs produce FIFO when using BLPOP or BRPOP?
+2. Why can BLPOP block when the List key does not exist yet?
+3. What does BLPOP return on timeout, and does that mean the Redis connection failed?
+4. Why should a thread-safe Lettuce connection still not be shared between BLPOP and GET?
+5. With three Lists in BLPOP, which List does Redis choose if all three have elements?
+6. Why can a job returned by BLPOP be lost if the worker crashes before finishing?
+7. What does BLMOVE improve over BLPOP, and what still has to be built manually?
+8. Why is CLIENT UNBLOCK not a rollback mechanism?
+9. When should Streams consumer groups be preferred over blocking Lists?
+10. In Redis Cluster, what rule must keys in a multi-List BLPOP satisfy?
+11. Why must Java command timeout be evaluated alongside the Redis blocking timeout?
+12. Does LLEN = 0 prove there is no work still being processed?
 
-**Điểm cần nhớ:** **BLPOP** chờ và lấy phần tử ở đầu trái; **BRPOP** chờ và lấy ở đầu phải. Dùng cặp push/pop nhất quán để bảo đảm thứ tự hàng đợi. Mỗi consumer blocking nên có **connection Redis riêng hoặc pool chuyên dụng**, cùng timeout và cơ chế dừng phù hợp. Với công việc quan trọng, phải bổ sung **xác nhận, phục hồi và idempotency**, hoặc sử dụng Redis Streams thay vì giả định BLPOP tự bảo đảm xử lý thành công.
+**Key takeaway:** **BLPOP** waits and pops from the left end; **BRPOP** waits and pops from the right end. Use consistent push/pop pairs to preserve queue ordering. Each blocking consumer should have a **dedicated Redis connection or dedicated pool**, along with appropriate timeouts and shutdown handling. For critical jobs, add **acknowledgements, recovery, and idempotency**, or use Redis Streams rather than assuming BLPOP guarantees successful completion.

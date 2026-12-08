@@ -1,116 +1,116 @@
-# Cách đọc một nền tảng theo trách nhiệm Model, View và Controller
+# How to Read a Platform by Model, View, and Controller Responsibilities
 
-Khi học một nền tảng web, người mới thường tìm ba lớp có tên Model, View và Controller rồi ghép chúng thành sơ đồ MVC. Cách đọc này hữu ích khi framework dùng đúng thuật ngữ cổ điển, nhưng dễ gây nhầm khi tên gọi giữa các nền tảng khác nhau. Spring MVC có `Model` là nơi Controller đặt thuộc tính cho template; Django gọi hàm xử lý request là “view”; Rails thường dùng Active Record làm Model; ASP.NET Core MVC dùng model binding để tạo object từ request. Các thành phần có tên giống nhau chưa chắc có cùng trách nhiệm.
+When learning a web platform, beginners often look for three classes named Model, View, and Controller and assemble them into an MVC diagram. This approach is helpful when a framework uses classical terminology literally, but it easily causes confusion when names differ across platforms. Spring MVC has `Model` as the place where the Controller puts attributes for templates; Django calls the request-handling function a "view"; Rails commonly uses Active Record as the Model; ASP.NET Core MVC uses model binding to create objects from requests. Components with the same name do not necessarily share the same responsibility.
 
-Vì vậy, hãy đọc một nền tảng theo **việc mỗi thành phần làm trong luồng request/response**, sau đó mới gắn nó vào vai trò Model, View hoặc Controller. Cách này giúp nhận diện đúng nơi tiếp nhận HTTP, nơi giữ quy tắc nghiệp vụ, nơi chuyển đổi dữ liệu, nơi render HTML hoặc serialize JSON, cùng những cơ chế validation, bảo mật và kiểm thử đi kèm.
+Therefore, read a platform according to **what each component does in the request/response flow**, and only then map it to the Model, View, or Controller role. This helps accurately identify where HTTP is received, where business rules live, where data is transformed, where HTML is rendered or JSON is serialized, along with the accompanying validation, security, and testing mechanisms.
 
-Bài học này thuộc module Model–View–Controller: tổ chức ứng dụng để phân tách trạng thái/nghiệp vụ, trình bày và tiếp nhận tương tác. Khi đọc một nền tảng, mục tiêu không phải ghi nhớ tên annotation hay folder, mà là hiểu cách nền tảng hỗ trợ những trách nhiệm đó và cách chúng kết nối thành một ứng dụng có thể bảo trì.
+This lesson belongs to the Model–View–Controller module: organizing an application to separate state/business logic, presentation, and interaction intake. When reading a platform, the goal is not memorizing annotation or folder names, but understanding how the platform supports those responsibilities and how they connect into a maintainable application.
 
-## 1. Đọc theo trách nhiệm, không chỉ theo tên gọi
+## 1. Read by Responsibility, Not Just by Name
 
-Ba vai trò MVC có thể được mô tả bằng những câu hỏi:
+The three MVC roles can be described with these questions:
 
-- **Model:** dữ liệu và quy tắc nào mô tả trạng thái, nghiệp vụ hoặc kết quả xử lý của ứng dụng?
-- **View:** dữ liệu được trình bày thành HTML, giao diện hoặc response representation như thế nào?
-- **Controller:** request hoặc tương tác đi vào hệ thống ở đâu, được chuyển thành hành động nào và kết quả được điều hướng ra sao?
+- **Model:** What data and rules describe the application's state, business logic, or processing result?
+- **View:** How is data presented as HTML, UI, or a response representation?
+- **Controller:** Where does a request or interaction enter the system, what action is it translated into, and how is the result routed/dispatched?
 
-Trong ứng dụng thực tế, mỗi vai trò có thể gồm nhiều thành phần. Nếu dùng “Model” theo nghĩa rộng để chỉ phần dữ liệu và nghiệp vụ phía sau giao diện, vùng này có thể gồm domain entity, value object, application service, repository và DTO; trong một kiến trúc phân lớp, các thành phần đó vẫn có trách nhiệm riêng. View có thể là template HTML, component UI hoặc bộ serialize JSON. Controller có thể bao gồm router, request handler, action method hoặc adapter nhận message.
+In real-world applications, each role may consist of multiple components. If "Model" is used in the broad sense to refer to the data and business logic behind the UI, this area may include domain entities, value objects, application services, repositories, and DTOs; in a layered architecture, those components still have distinct responsibilities. The View can be an HTML template, a UI component, or a JSON serializer. The Controller can include a router, request handler, action method, or message-receiving adapter.
 
-Một số trách nhiệm thường nằm cạnh MVC nhưng không nên gộp tùy tiện vào ba vai trò:
+Several responsibilities often sit alongside MVC and should not be arbitrarily lumped into the three roles:
 
-| Trách nhiệm | Câu hỏi cần đặt ra |
+| Responsibility | Question to Ask |
 |---|---|
-| Routing | URL hoặc loại message nào được chuyển đến handler nào? |
-| Binding | Dữ liệu request được chuyển thành kiểu dữ liệu ứng dụng ra sao? |
-| Validation | Đầu vào sai cấu trúc hoặc vi phạm quy tắc bị phát hiện ở đâu? |
-| Authentication | Hệ thống xác định người gọi là ai bằng cách nào? |
-| Authorization | Người gọi có được phép thực hiện hành động hoặc xem tài nguyên không? |
-| Transaction | Những thao tác dữ liệu nào phải thành công hoặc thất bại cùng nhau? |
-| Serialization | Kết quả được chuyển thành JSON, XML hoặc định dạng khác ra sao? |
-| Error handling | Lỗi được chuyển thành trang lỗi, redirect hay HTTP status nào? |
+| Routing | Which URL or message type is dispatched to which handler? |
+| Binding | How is request data converted into application data types? |
+| Validation | Where is structurally invalid or rule-violating input detected? |
+| Authentication | How does the system identify who the caller is? |
+| Authorization | Is the caller permitted to perform the action or view the resource? |
+| Transaction | Which data operations must succeed or fail together? |
+| Serialization | How is the result converted into JSON, XML, or another format? |
+| Error handling | Which error page, redirect, or HTTP status are errors converted into? |
 
-Những cơ chế này có thể được framework cung cấp, nhưng cần xác định chúng phục vụ vai trò nào và ranh giới nào của ứng dụng.
+These mechanisms may be provided by the framework, but you must determine which role and which boundary of the application they serve.
 
-## 2. Một phương pháp đọc nền tảng theo từng bước
+## 2. A Step-by-Step Method for Reading a Platform
 
-Khi mở tài liệu hoặc một dự án mẫu của framework, hãy đi theo luồng từ đầu vào đến đầu ra. Không cần bắt đầu bằng việc tìm class tên `Model`.
+When opening a framework's documentation or sample project, trace the flow from input to output. You do not need to start by looking for a class named `Model`.
 
-### Bước 1: Tìm điểm tiếp nhận request
+### Step 1: Find the Request Entry Point
 
-Tìm cơ chế ánh xạ URL, HTTP method hoặc route đến handler. Hãy trả lời:
+Find the mechanism that maps a URL, HTTP method, or route to a handler. Answer:
 
-- Request đi vào ứng dụng qua thành phần nào?
-- Route được khai báo bằng annotation, file cấu hình, convention hay hàm đăng ký?
-- Path variable, query parameter, header và body được lấy ở đâu?
-- Handler nào quyết định request này cần chạy use case nào?
+- Through which component does a request enter the application?
+- Are routes declared via annotations, configuration files, conventions, or registration functions?
+- Where are path variables, query parameters, headers, and the body extracted?
+- Which handler decides which use case this request needs to execute?
 
-Thành phần nhận request và điều phối hành động thường thuộc vai trò Controller hoặc input adapter.
+The component that receives requests and coordinates actions usually belongs to the Controller role or input adapter.
 
-### Bước 2: Tìm nơi chuyển đổi đầu vào
+### Step 2: Find Where Input Is Transformed
 
-Tìm model binding, form binding, request DTO, command object và validation:
+Look for model binding, form binding, request DTOs, command objects, and validation:
 
-- Framework tự chuyển chuỗi thành số/ngày/enum ở đâu?
-- Dữ liệu thiếu hoặc sai định dạng được báo thế nào?
-- Validation chỉ kiểm tra cấu trúc hay có cả quy tắc nghiệp vụ?
-- Dữ liệu danh tính và tenant đến từ nguồn tin cậy nào?
+- Where does the framework automatically convert strings into numbers/dates/enums?
+- How are missing or malformed data reported?
+- Does validation only check structure, or does it include business rules as well?
+- From what trusted source do identity and tenant data originate?
 
-Request object thường là dữ liệu của adapter. Không nên mặc định nó chính là domain entity.
+A request object is usually adapter data. Do not assume by default that it is the domain entity itself.
 
-### Bước 3: Tìm nơi thực thi nghiệp vụ
+### Step 3: Find Where Business Logic Executes
 
-Theo dõi handler gọi thành phần nào tiếp theo:
+Trace which component the handler calls next:
 
-- Service hoặc use case nào thực hiện hành động?
-- Quy tắc trạng thái và bất biến nằm trong entity, policy hay service?
-- Thành phần nào truy cập database hoặc dịch vụ bên ngoài?
-- Transaction bắt đầu và kết thúc ở đâu?
+- Which service or use case performs the action?
+- Do state rules and invariants live in an entity, policy, or service?
+- Which component accesses the database or external services?
+- Where does a transaction begin and end?
 
-Đây thường là phần cốt lõi của Model theo nghĩa rộng, dù framework có thể đặt tên nó là service, manager, model, handler hoặc use case.
+This is usually the core of the Model in the broad sense, even if the framework names it a service, manager, model, handler, or use case.
 
-### Bước 4: Tìm dữ liệu đầu ra
+### Step 4: Find the Output Data
 
-Xác định kết quả nghiệp vụ được chuyển thành cấu trúc nào:
+Determine what structure the business result is converted into:
 
-- ViewModel hoặc response DTO có được tạo riêng không?
-- Có presenter, mapper hoặc serializer không?
-- Trường nhạy cảm nào được loại bỏ?
-- Nhãn trạng thái, tiền tệ và ngày giờ được định dạng ở đâu?
+- Is a separate ViewModel or response DTO created?
+- Is there a presenter, mapper, or serializer?
+- Which sensitive fields are stripped out?
+- Where are status labels, currencies, and dates/times formatted?
 
-Kết quả use case và dữ liệu trình bày có thể khác nhau. Một ứng dụng có thể dùng chung application result cho HTML và JSON nhưng tạo hai DTO đầu ra riêng.
+The use case result and presentation data can differ. An application can share the same application result for HTML and JSON while creating two separate output DTOs.
 
-### Bước 5: Tìm nơi tạo response
+### Step 5: Find Where the Response Is Produced
 
-Kiểm tra handler trả về loại kết quả nào:
+Check what type of result the handler returns:
 
-- Tên template hoặc View object?
-- Redirect đến URL khác?
-- JSON response?
-- File download hoặc stream?
-- Status code và header nào được thiết lập?
+- A template name or View object?
+- A redirect to another URL?
+- A JSON response?
+- A file download or stream?
+- What status codes and headers are set?
 
-Template hoặc component hiển thị thường thuộc vai trò View. Serializer cũng có thể đóng vai trò View cho API, dù không tạo HTML.
+Templates or display components usually belong to the View role. Serializers can also play the View role for APIs, even though they do not produce HTML.
 
-### Bước 6: Theo dõi các cơ chế xuyên suốt
+### Step 6: Trace Cross-Cutting Mechanisms
 
-Cuối cùng, xác định authentication, authorization, exception handling, logging, caching và transaction được kết nối vào luồng ở đâu. Không giả định vì framework có annotation cho một cơ chế thì mọi quy tắc bảo mật hoặc nghiệp vụ đã được xử lý.
+Finally, identify where authentication, authorization, exception handling, logging, caching, and transactions plug into the flow. Do not assume that because a framework has an annotation for a mechanism, every security or business rule is already handled.
 
 ~~~mermaid
 flowchart TD
-    A[Đọc route và điểm vào] --> B[Đọc binding và validation]
-    B --> C[Theo dõi use case và domain]
-    C --> D[Theo dõi repository và tích hợp]
-    D --> E[Đọc application result]
-    E --> F[Đọc presenter, ViewModel hoặc DTO]
-    F --> G[Đọc template hoặc serializer]
-    G --> H[Kiểm tra auth, lỗi, transaction và test]
+    A[Read route and entry point] --> B[Read binding and validation]
+    B --> C[Trace use case and domain]
+    C --> D[Trace repository and integrations]
+    D --> E[Read application result]
+    E --> F[Read presenter, ViewModel, or DTO]
+    F --> G[Read template or serializer]
+    G --> H[Check auth, errors, transactions, and tests]
 ~~~
 
-## 3. Spring MVC: ánh xạ thành phần theo trách nhiệm
+## 3. Spring MVC: Mapping Components by Responsibility
 
-Spring MVC là ví dụ Java phổ biến cho mô hình request-driven MVC. Một request thường được Servlet container chuyển đến `DispatcherServlet`. DispatcherServlet tìm handler phù hợp, gọi handler thông qua HandlerAdapter rồi xử lý kết quả để tạo response.
+Spring MVC is a common Java example of the request-driven MVC pattern. A request is typically forwarded by the Servlet container to `DispatcherServlet`. DispatcherServlet locates the matching handler, invokes it through a HandlerAdapter, and then processes the result to produce a response.
 
-Luồng khái quát:
+Overview flow:
 
 ~~~mermaid
 sequenceDiagram
@@ -122,39 +122,39 @@ sequenceDiagram
     participant R as Repository
     participant V as ViewResolver / Serializer
     B->>D: HTTP Request
-    D->>M: Tìm handler
-    M-->>D: Handler phù hợp
-    D->>C: Gọi Controller qua HandlerAdapter
-    C->>S: Gọi use case/service
-    S->>R: Đọc hoặc ghi dữ liệu
-    R-->>S: Kết quả
+    D->>M: Find handler
+    M-->>D: Matching handler
+    D->>C: Invoke Controller via HandlerAdapter
+    C->>S: Call use case/service
+    S->>R: Read or write data
+    R-->>S: Result
     S-->>C: Application result
-    C-->>D: View name + Model hoặc response body
-    D->>V: Render View hoặc serialize
+    C-->>D: View name + Model or response body
+    D->>V: Render View or serialize
     V-->>B: HTTP Response
 ~~~
 
-Các thành phần quan trọng:
+Key components:
 
-| Thành phần Spring | Trách nhiệm thực tế | Cách đọc theo MVC |
+| Spring Component | Actual Responsibility | How to Read in MVC |
 |---|---|---|
-| `DispatcherServlet` | Front controller nhận request và điều phối | Điểm vào của Controller layer |
-| `HandlerMapping` | Tìm handler phù hợp với request | Routing |
-| `HandlerAdapter` | Gọi handler theo loại được hỗ trợ | Cơ chế thực thi Controller |
-| `@Controller` | Đánh dấu component xử lý request và có thể trả View | Controller |
-| `@RequestMapping`, `@GetMapping`, `@PostMapping` | Khai báo route và HTTP method | Routing của Controller |
-| `@PathVariable`, `@RequestParam`, `@RequestHeader` | Bind dữ liệu từ request | Input binding |
-| `@ModelAttribute` | Bind form hoặc đưa thuộc tính vào model | Adapter input / dữ liệu cho View, tùy cách dùng |
-| `@RequestBody` | Đọc body và chuyển thành object bằng converter | Input binding cho API |
-| `Model` | Chứa thuộc tính được chuyển sang View | View data carrier, không phải domain model |
-| `ModelAndView` | Kết hợp tên View và dữ liệu model | Kết quả điều hướng/render |
-| Thymeleaf/JSP | Render template thành HTML | View |
-| `@ResponseBody`, `@RestController` | Ghi kết quả qua HttpMessageConverter | API output/serialization |
-| `@ControllerAdvice` | Xử lý lỗi và binding ở phạm vi Controller | Adapter error handling |
+| `DispatcherServlet` | Front controller receiving requests and dispatching | Entry point of the Controller layer |
+| `HandlerMapping` | Finds the handler matching the request | Routing |
+| `HandlerAdapter` | Invokes the handler according to supported types | Controller execution mechanism |
+| `@Controller` | Marks a component handling requests and capable of returning a View | Controller |
+| `@RequestMapping`, `@GetMapping`, `@PostMapping` | Declares route and HTTP method | Controller routing |
+| `@PathVariable`, `@RequestParam`, `@RequestHeader` | Binds data from the request | Input binding |
+| `@ModelAttribute` | Binds a form or adds attributes to the model | Adapter input / data for View, depending on usage |
+| `@RequestBody` | Reads the body and converts it into an object using a converter | Input binding for APIs |
+| `Model` | Holds attributes passed to the View | View data carrier, not a domain model |
+| `ModelAndView` | Combines a View name and model data | Navigation/rendering result |
+| Thymeleaf/JSP | Renders templates into HTML | View |
+| `@ResponseBody`, `@RestController` | Writes the result via HttpMessageConverter | API output/serialization |
+| `@ControllerAdvice` | Handles errors and binding across Controllers | Adapter error handling |
 
-### 3.1. Phân biệt `Model` của Spring và Domain Model
+### 3.1. Distinguishing Spring's `Model` from Domain Model
 
-Trong Spring MVC, interface `org.springframework.ui.Model` là nơi Controller thêm thuộc tính để template sử dụng. Nó không phải đối tượng nghiệp vụ và cũng không phải một kho lưu trạng thái lâu dài.
+In Spring MVC, the `org.springframework.ui.Model` interface is where the Controller adds attributes for the template to use. It is not a business object and not a long-lived state store.
 
 ~~~java
 @Controller
@@ -183,23 +183,23 @@ public class ProductPageController {
 }
 ~~~
 
-Ở đây:
+Here:
 
-- `ProductPageController` nhận request và điều phối: Controller.
-- `ProductQueryService` lấy kết quả use case: application/model logic.
-- `ProductDetails` biểu diễn kết quả truy vấn: application result.
-- `ProductPresenter` tạo dữ liệu phù hợp cho màn hình: presentation adapter.
-- `ProductViewModel` chứa dữ liệu cần hiển thị: View data.
-- `Model` của Spring chỉ mang thuộc tính `product` đến template.
-- `products/detail` là tên View được ViewResolver xử lý.
+- `ProductPageController` receives requests and coordinates: Controller.
+- `ProductQueryService` retrieves the use case result: application/model logic.
+- `ProductDetails` represents the query result: application result.
+- `ProductPresenter` builds data suitable for the screen: presentation adapter.
+- `ProductViewModel` holds the data to display: View data.
+- Spring's `Model` only carries the `product` attribute to the template.
+- `products/detail` is the View name resolved by ViewResolver.
 
-Không nên lưu `Model` vào field của Controller hoặc truyền nó vào service. Controller Spring thường là singleton; field mutable dùng chung giữa request có thể gây race condition và rò dữ liệu giữa người dùng.
+Do not store `Model` in a Controller field or pass it into a service. Spring Controllers are typically singletons; mutable fields shared across requests can cause race conditions and data leaks between users.
 
-### 3.2. `@Controller` và `@RestController` không trả cùng loại View
+### 3.2. `@Controller` and `@RestController` Do Not Return the Same Kind of View
 
-`@Controller` thường được dùng cho handler trả tên template hoặc `ModelAndView`. Khi method dùng `@ResponseBody`, kết quả được ghi trực tiếp vào response qua `HttpMessageConverter`.
+`@Controller` is typically used for handlers returning a template name or `ModelAndView`. When a method uses `@ResponseBody`, the result is written directly to the response via `HttpMessageConverter`.
 
-`@RestController` là cách kết hợp `@Controller` và `@ResponseBody`. Vì vậy, một method REST trả DTO không đi qua ViewResolver để render Thymeleaf. Bộ chuyển đổi HTTP có thể serialize DTO thành JSON.
+`@RestController` combines `@Controller` and `@ResponseBody`. Therefore, a REST method returning a DTO does not go through ViewResolver to render Thymeleaf. The HTTP converter can serialize the DTO into JSON.
 
 ~~~java
 @RestController
@@ -224,11 +224,11 @@ public class ProductApiController {
 }
 ~~~
 
-REST response DTO là hợp đồng API. Nó không phải entity JPA và cũng không cần giống ViewModel của trang HTML.
+A REST response DTO is an API contract. It is not a JPA entity and does not need to match the ViewModel of an HTML page.
 
-### 3.3. Đọc `@ModelAttribute` đúng ngữ cảnh
+### 3.3. Reading `@ModelAttribute` in the Right Context
 
-`@ModelAttribute` có thể xuất hiện ở tham số handler để bind form/request parameter vào object, hoặc ở method để chuẩn bị thuộc tính dùng trong model. Vì cùng annotation có nhiều cách dùng, hãy đọc vị trí và chữ ký method thay vì suy ra chỉ từ tên annotation.
+`@ModelAttribute` can appear on a handler parameter to bind form/request parameters into an object, or on a method to prepare attributes used in the model. Because the same annotation has multiple usages, read its placement and method signature rather than inferring from the annotation name alone.
 
 ~~~java
 public record CreateProductForm(
@@ -258,211 +258,211 @@ public class ProductFormController {
         long id = createProduct.execute(
                 new CreateProductCommand(form.name(), form.price())
         );
-        redirect.addFlashAttribute("notice", "Đã tạo sản phẩm");
+        redirect.addFlashAttribute("notice", "Product created");
         return "redirect:/products/" + id;
     }
 }
 ~~~
 
-Form object thuộc biên web. Nó mô tả dữ liệu người dùng gửi lên và có thể dùng Bean Validation cho lỗi cấu trúc. Use case vẫn cần kiểm tra các quy tắc nghiệp vụ có thể bị vi phạm từ adapter khác hoặc từ dữ liệu đã thay đổi.
+A form object belongs to the web boundary. It describes user-submitted data and can use Bean Validation for structural errors. The use case still needs to enforce business rules that could be violated by another adapter or by changed data.
 
-## 4. Phân biệt các loại Model trong một nền tảng
+## 4. Distinguishing Types of Models in a Platform
 
-Khi đọc tài liệu framework, hãy xác định rõ “Model” đang nói đến loại nào:
+When reading framework documentation, clearly identify which type "Model" refers to:
 
-| Loại | Ví dụ | Vai trò |
+| Type | Example | Role |
 |---|---|---|
-| Domain model | `Order`, `Money`, `OrderStatus` | Quy tắc và trạng thái nghiệp vụ |
-| Persistence model | `OrderEntity` được JPA ánh xạ | Lưu trữ dữ liệu |
-| Request model | `CreateOrderForm`, `CreateOrderRequest` | Nhận dữ liệu từ client |
-| Application model | `PlaceOrderCommand`, `PlaceOrderResult` | Hợp đồng của use case |
-| ViewModel | `OrderDetailViewModel` | Dữ liệu cho màn hình |
-| Framework View model container | Spring `Model` | Truyền thuộc tính sang template |
+| Domain model | `Order`, `Money`, `OrderStatus` | Business rules and state |
+| Persistence model | `OrderEntity` mapped by JPA | Data storage |
+| Request model | `CreateOrderForm`, `CreateOrderRequest` | Receiving data from clients |
+| Application model | `PlaceOrderCommand`, `PlaceOrderResult` | Use case contract |
+| ViewModel | `OrderDetailViewModel` | Data for a screen |
+| Framework View model container | Spring `Model` | Passing attributes to a template |
 
-Một nền tảng có thể dùng từ Model để chỉ một hoặc nhiều loại trong bảng. Không được mặc định class tên `Product` là domain model chỉ vì nó nằm trong folder `models`.
+A platform may use the word Model to refer to one or several types in this table. Never assume a class named `Product` is a domain model simply because it resides in a `models` folder.
 
-### 4.1. Dấu hiệu nhận biết domain model
+### 4.1. Signs of a Domain Model
 
-Một domain model thường:
+A domain model typically:
 
-- Có tên theo khái niệm nghiệp vụ như Order, Invoice, Subscription hoặc Money.
-- Bảo vệ bất biến và quy tắc trạng thái.
-- Có hành vi có ý nghĩa nghiệp vụ, không chỉ getter/setter.
-- Không phụ thuộc HTTP request, template hoặc cách serialize.
-- Có thể được kiểm thử bằng unit test mà không cần khởi động web server.
+- Is named after business concepts such as Order, Invoice, Subscription, or Money.
+- Protects invariants and state transition rules.
+- Has business-meaningful behavior, not just getters/setters.
+- Does not depend on HTTP requests, templates, or serialization formats.
+- Can be unit tested without starting a web server.
 
-### 4.2. Dấu hiệu nhận biết persistence model
+### 4.2. Signs of a Persistence Model
 
-Một persistence entity thường:
+A persistence entity typically:
 
-- Có annotation ORM hoặc mapping metadata.
-- Có ID, quan hệ và cấu hình fetch.
-- Chịu ảnh hưởng của schema và cách lưu trữ.
-- Có thể chứa field kỹ thuật phục vụ database.
+- Has ORM annotations or mapping metadata.
+- Has an ID, relationships, and fetch configuration.
+- Is shaped by the database schema and storage strategy.
+- May contain technical fields serving the database.
 
-Entity JPA có thể trùng với domain entity trong ứng dụng đơn giản. Tuy nhiên, không nên trả nó trực tiếp ra JSON chỉ vì framework có thể serialize object đó.
+A JPA entity can coincide with a domain entity in simple applications. However, do not return it directly as JSON simply because the framework can serialize that object.
 
-### 4.3. Dấu hiệu nhận biết ViewModel
+### 4.3. Signs of a ViewModel
 
-ViewModel thường:
+A ViewModel typically:
 
-- Chỉ chứa trường mà một màn hình cần.
-- Có thể có nhãn đã bản địa hóa, cờ hiển thị hoặc dữ liệu nhóm theo bố cục.
-- Có thể thay đổi khi thiết kế màn hình thay đổi.
-- Không tự quyết định quy tắc nghiệp vụ như có được hủy đơn hay không.
+- Contains only the fields a single screen needs.
+- May include localized labels, display flags, or layout-grouped data.
+- Can change when screen design changes.
+- Does not itself decide business rules such as whether an order can be canceled.
 
-Nếu một cờ như `canCancel` được đưa vào ViewModel, giá trị đó nên đến từ policy hoặc use case có thẩm quyền. Việc ẩn nút trên View không thay thế kiểm tra quyền ở endpoint hủy đơn.
+If a flag such as `canCancel` is included in a ViewModel, its value should come from an authoritative policy or use case. Hiding a button in the View does not replace authorization checks at the order-cancellation endpoint.
 
-## 5. Cách đọc View và cơ chế hiển thị
+## 5. How to Read the View and Rendering Mechanisms
 
-View không nhất thiết là một class có tên `View`. Hãy tìm nơi dữ liệu được chuyển thành biểu diễn mà người dùng hoặc client nhận được.
+A View does not necessarily have to be a class named `View`. Look for where data is transformed into the representation received by the user or client.
 
-Trong server-side MVC, View có thể là:
+In server-side MVC, a View can be:
 
-- Template Thymeleaf, JSP hoặc FreeMarker.
-- Razor view trong ASP.NET Core.
-- Template trong Rails hoặc Django.
-- Component hoặc template server-rendered.
+- A Thymeleaf, JSP, or FreeMarker template.
+- A Razor view in ASP.NET Core.
+- A template in Rails or Django.
+- A server-rendered component or template.
 
-Trong API, output representation thường được tạo bởi serializer hoặc HTTP message converter. Có thể xem serializer là phần trình bày representation cho client, nhưng nó không nhất thiết là View template theo nghĩa HTML cổ điển.
+In APIs, the output representation is typically produced by a serializer or HTTP message converter. You can regard the serializer as the component presenting the representation to the client, though it is not necessarily a View template in the classical HTML sense.
 
-Hãy kiểm tra:
+Check:
 
-- View nhận dữ liệu từ đâu?
-- Có gọi repository hoặc service trực tiếp không?
-- Có tính lại quy tắc nghiệp vụ không?
-- Dữ liệu nhạy cảm có bị đưa vào HTML hoặc JSON không?
-- Escaping và output encoding có được thực hiện đúng không?
-- Locale, timezone và định dạng tiền tệ được áp dụng ở đâu?
+- Where does the View receive its data from?
+- Does it call repositories or services directly?
+- Does it recompute business rules?
+- Is sensitive data exposed in HTML or JSON?
+- Are escaping and output encoding applied properly?
+- Where are locale, timezone, and currency formatting applied?
 
-Một View tốt chủ yếu trình bày dữ liệu đã chuẩn bị. Nếu template tự truy vấn dữ liệu hoặc thực hiện nhiều phép tính nghiệp vụ, ranh giới MVC đã bị làm mờ.
+A good View primarily presents prepared data. If a template queries data itself or performs significant business calculations, MVC boundaries have been blurred.
 
-### 5.1. HTML View và JSON representation
+### 5.1. HTML View and JSON Representation
 
-Hai đầu ra có thể dùng cùng kết quả use case nhưng cần cách trình bày khác nhau:
+Two outputs can use the same use case result while requiring different presentations:
 
-| Dữ liệu đầu ra | HTML View | JSON API |
+| Output Data | HTML View | JSON API |
 |---|---|---|
-| Trạng thái | Nhãn đã dịch theo locale | Mã trạng thái ổn định |
-| Tiền | Chuỗi định dạng cho người dùng | Số tiền và mã tiền tệ |
-| Ngày giờ | Có thể hiển thị theo múi giờ người dùng | Timestamp/ISO representation theo hợp đồng |
-| Quyền thao tác | Có thể dùng để ẩn/hiện nút | Có thể trả capability nếu hợp đồng cần |
-| Bố cục | Nhóm trường theo màn hình | Cấu trúc dữ liệu theo API contract |
+| Status | Locale-translated label | Stable status code |
+| Money | User-formatted string | Numeric amount and currency code |
+| Date/Time | Can be displayed in the user's timezone | Timestamp/ISO representation per contract |
+| Action permissions | Can be used to show/hide buttons | Can return capabilities if the contract requires |
+| Layout | Fields grouped by screen | Data structure per API contract |
 
-Không đưa các thuộc tính chỉ phục vụ bố cục như `activeTab` hoặc `isExpanded` vào API công khai nếu client không cần chúng.
+Do not expose layout-only properties such as `activeTab` or `isExpanded` in a public API if clients do not need them.
 
-## 6. So sánh cách đặt tên giữa các nền tảng
+## 6. Comparing Naming Across Platforms
 
-Các framework có thể dùng cùng từ nhưng gán cho nó trách nhiệm khác nhau. Bảng sau giúp đọc nhanh một số quy ước phổ biến:
+Frameworks may use the same term while assigning it different responsibilities. The following table helps quickly read common conventions:
 
-| Nền tảng | Thành phần nhận request | Thành phần dữ liệu/nghiệp vụ | Thành phần trình bày |
+| Platform | Request-Receiving Component | Data/Business Component | Presentation Component |
 |---|---|---|---|
-| Spring MVC | `@Controller`, handler method | Domain/service/repository; `Model` của Spring chỉ mang dữ liệu cho View | Thymeleaf, JSP, hoặc JSON converter |
-| ASP.NET Core MVC | Controller và action, routing | Domain/service; model binding tạo input model; ViewModel tùy ứng dụng | Razor View, formatter hoặc JSON output |
-| Django | URLconf gọi function/class “view” | `models.Model` thường là ORM model; service/domain logic có thể tách riêng | Django template |
-| Ruby on Rails | Controller action | Active Record Model thường kết hợp domain và persistence | ERB/Haml template hoặc JSON serializer |
-| Jakarta Faces | Managed/backing bean và lifecycle component | CDI bean, service và domain object | Facelets/component tree |
+| Spring MVC | `@Controller`, handler method | Domain/service/repository; Spring `Model` only carries data to the View | Thymeleaf, JSP, or JSON converter |
+| ASP.NET Core MVC | Controller and action, routing | Domain/service; model binding creates input models; ViewModel varies by app | Razor View, formatter, or JSON output |
+| Django | URLconf calls a "view" function/class | `models.Model` is usually an ORM model; service/domain logic can be separated | Django template |
+| Ruby on Rails | Controller action | Active Record Model often combines domain and persistence | ERB/Haml template or JSON serializer |
+| Jakarta Faces | Managed/backing bean and component lifecycle | CDI bean, service, and domain objects | Facelets/component tree |
 
-Đây là bản đồ trách nhiệm ở mức khái quát. Một dự án có thể tổ chức khác theo convention, phiên bản framework hoặc kiến trúc riêng.
+This is a high-level responsibility map. A specific project may organize things differently according to conventions, framework version, or custom architecture.
 
 ### 6.1. ASP.NET Core MVC
 
-Trong ASP.NET Core MVC:
+In ASP.NET Core MVC:
 
-- Routing chọn controller/action.
-- Model binding tạo tham số hoặc object từ route, query, form và body.
-- Model validation ghi lỗi vào `ModelState`.
-- Controller action trả `IActionResult`, `ViewResult`, `RedirectToAction` hoặc kết quả JSON.
-- Razor View render HTML từ ViewModel.
+- Routing selects the controller/action.
+- Model binding builds parameters or objects from route, query, form, and body.
+- Model validation records errors in `ModelState`.
+- Controller actions return `IActionResult`, `ViewResult`, `RedirectToAction`, or JSON results.
+- Razor View renders HTML from a ViewModel.
 
-Từ “Model” có thể chỉ request model hoặc ViewModel. Nó không tự động có nghĩa domain model. Khi đọc code, hãy tìm nơi controller action gọi service và nơi service thực thi nghiệp vụ.
+The term "Model" may refer to a request model or a ViewModel. It does not automatically mean domain model. When reading code, look for where controller actions call services and where services execute business logic.
 
 ### 6.2. Django
 
-Django có cách đặt tên khác với MVC cổ điển:
+Django uses terminology different from classical MVC:
 
-- URLconf ánh xạ URL tới một view function hoặc class-based view.
-- View nhận request, điều phối xử lý và trả response; về trách nhiệm, nó thường gần với Controller.
-- `models.Model` thường là lớp ORM biểu diễn dữ liệu lưu trữ.
-- Template chịu trách nhiệm render HTML.
+- URLconf maps URLs to a view function or class-based view.
+- The view receives the request, coordinates processing, and returns a response; in terms of responsibility, it is usually close to a Controller.
+- `models.Model` is typically an ORM class representing persisted data.
+- Templates are responsible for rendering HTML.
 
-Do đó, khi đọc Django, không nên kết luận rằng `views.py` là View trong MVC chỉ vì tên file. Nó thường chứa request handler, tức phần Controller-like. Template mới là phần trình bày.
+Therefore, when reading Django, do not conclude that `views.py` is the View in MVC merely from the filename. It usually contains request handlers—the Controller-like part. Templates are the presentation part.
 
 ### 6.3. Ruby on Rails
 
-Rails theo convention MVC rõ ràng:
+Rails follows explicit MVC conventions:
 
-- Router ánh xạ request đến controller action.
-- Model thường là Active Record class, vừa biểu diễn dữ liệu vừa gắn với persistence.
-- Controller điều phối request và chọn response.
-- View template render HTML.
+- The router maps requests to controller actions.
+- The Model is typically an Active Record class, representing both data and persistence.
+- The Controller coordinates requests and selects responses.
+- View templates render HTML.
 
-Một ứng dụng Rails có nghiệp vụ phức tạp vẫn có thể cần service object, form object hoặc domain object để tránh dồn toàn bộ logic vào Active Record model hoặc controller.
+A Rails application with complex business logic may still need service objects, form objects, or domain objects to avoid dumping all logic into Active Record models or controllers.
 
 ### 6.4. Jakarta Faces
 
-Jakarta Faces là framework UI component-based. Người đọc thường gặp Facelets view, managed/backing bean, CDI bean và service. Lifecycle của component xử lý submit, conversion và validation theo cách khác Spring MVC request handler truyền thống.
+Jakarta Faces is a component-based UI framework. Readers typically encounter Facelets views, managed/backing beans, CDI beans, and services. The component lifecycle handles submission, conversion, and validation differently from traditional Spring MVC request handlers.
 
-Không nên ép mọi thành phần của Jakarta Faces vào một sơ đồ class MVC đơn giản. Hãy tìm component view, bean tiếp nhận hành động, service/domain xử lý nghiệp vụ và cơ chế render response; sau đó mới đối chiếu trách nhiệm.
+Do not force every Jakarta Faces component into a simplistic MVC class diagram. Look for view components, action-receiving beans, services/domains handling business logic, and the response-rendering mechanism; only then compare responsibilities.
 
-## 7. Ví dụ đọc cùng một chức năng trên hai nền tảng
+## 7. Example: Reading the Same Feature Across Two Platforms
 
-Giả sử chức năng là xem chi tiết sản phẩm. Hợp đồng mong muốn:
+Suppose the feature is viewing product details. Desired contract:
 
-- Nhận product ID.
-- Chỉ trả sản phẩm tồn tại và người dùng được phép xem.
-- Lấy dữ liệu cần cho trang hoặc API.
-- Trả HTML hoặc JSON theo adapter.
+- Accept a product ID.
+- Only return products that exist and that the user is permitted to view.
+- Retrieve the data needed for the page or API.
+- Return HTML or JSON depending on the adapter.
 
-Trong Spring MVC, ta có thể tìm:
+In Spring MVC, we might find:
 
-1. `@GetMapping("/products/{id}")`: route và Controller.
-2. `@PathVariable`: binding ID.
+1. `@GetMapping("/products/{id}")`: route and Controller.
+2. `@PathVariable`: ID binding.
 3. `ProductQueryService`: application logic.
-4. `ProductRepository`: truy cập dữ liệu.
-5. `ProductViewModelMapper`: ánh xạ cho màn hình.
-6. `return "products/detail"`: chọn HTML View.
+4. `ProductRepository`: data access.
+5. `ProductViewModelMapper`: mapping for the screen.
+6. `return "products/detail"`: selecting the HTML View.
 
-Trong Django, cùng chức năng có thể xuất hiện dưới dạng:
+In Django, the same feature might appear as:
 
 1. `path("products/<int:pk>/", product_detail)`: route.
-2. `product_detail(request, pk)`: request handler, có trách nhiệm Controller-like.
-3. Service hoặc query function: xử lý use case.
+2. `product_detail(request, pk)`: request handler, with Controller-like responsibility.
+3. Service or query function: handles the use case.
 4. Django ORM model/manager: persistence access.
-5. Context dictionary: dữ liệu đưa vào template.
-6. `render(request, "products/detail.html", context)`: tạo HTML response.
+5. Context dictionary: data passed into the template.
+6. `render(request, "products/detail.html", context)`: produces the HTML response.
 
-Tên gọi khác nhau, nhưng câu hỏi về trách nhiệm vẫn giống nhau. Nếu view function Django chứa cả truy vấn, kiểm tra quyền, tính giá và định dạng HTML, đó là dấu hiệu nhiều trách nhiệm đang bị gộp; có thể tách use case/service và presenter khi độ phức tạp tăng.
+The names differ, but the questions about responsibility remain the same. If a Django view function contains queries, permission checks, price calculations, and HTML formatting all together, that is a sign multiple responsibilities are mixed; you can extract a use case/service and presenter as complexity grows.
 
-## 8. Phân biệt routing, Controller và middleware/filter
+## 8. Distinguishing Routing, Controller, and Middleware/Filters
 
-Các nền tảng thường cung cấp middleware, filter, interceptor hoặc request pipeline. Chúng có thể chạy trước hoặc sau Controller, nhưng không mặc định là Controller.
+Platforms often provide middleware, filters, interceptors, or a request pipeline. They can run before or after a Controller, but they are not Controllers by default.
 
-| Thành phần | Vai trò |
+| Component | Role |
 |---|---|
-| Router / HandlerMapping | Chọn handler theo URL và HTTP method |
-| Middleware / Filter | Xử lý xuyên suốt request như correlation ID, CORS hoặc logging |
-| Authentication filter | Xác thực danh tính trước khi handler chạy |
-| Authorization interceptor/policy | Kiểm tra quyền theo endpoint hoặc resource |
-| Controller/action/view function | Điều phối request cụ thể và gọi use case |
-| Exception handler | Chuyển lỗi thành response |
-| View resolver/serializer | Tạo representation đầu ra |
+| Router / HandlerMapping | Selects the handler by URL and HTTP method |
+| Middleware / Filter | Cross-cutting request handling such as correlation ID, CORS, or logging |
+| Authentication filter | Verifies identity before the handler runs |
+| Authorization interceptor/policy | Checks permissions by endpoint or resource |
+| Controller/action/view function | Coordinates a specific request and calls a use case |
+| Exception handler | Converts errors into responses |
+| View resolver/serializer | Produces the output representation |
 
-Không nên đưa quy tắc nghiệp vụ riêng của một use case vào middleware chỉ vì middleware có thể chạy trước Controller. Middleware phù hợp với chính sách xuyên suốt hoặc xử lý giao thức.
+Do not put business rules specific to a single use case into middleware just because middleware can run before the Controller. Middleware is suited for cross-cutting policies or protocol handling.
 
-## 9. Đọc validation và bảo mật theo trách nhiệm
+## 9. Reading Validation and Security by Responsibility
 
-Một nền tảng có thể tự động bind và validate dữ liệu, nhưng điều đó không có nghĩa mọi quy tắc nghiệp vụ đã được bảo vệ.
+A platform can automatically bind and validate data, but that does not mean all business rules are protected.
 
-Hãy phân biệt:
+Distinguish:
 
-1. **Binding/conversion:** `"12"` được chuyển thành số 12; ngày có đúng định dạng không?
-2. **Input validation:** tên có rỗng không; số lượng có lớn hơn 0 không?
-3. **Business validation:** sản phẩm còn được bán không; đơn có thể chuyển trạng thái này không?
-4. **Authorization:** người dùng có quyền xem hoặc thay đổi tài nguyên này không?
-5. **Persistence constraint:** database có chặn dữ liệu trùng hoặc quan hệ không hợp lệ không?
+1. **Binding/conversion:** `"12"` is converted to the number 12; is the date properly formatted?
+2. **Input validation:** is the name blank; is the quantity greater than 0?
+3. **Business validation:** is the product still available for sale; can the order transition to this state?
+4. **Authorization:** does the user have permission to view or modify this resource?
+5. **Persistence constraint:** does the database block duplicate data or invalid relationships?
 
-Ví dụ Spring:
+Spring example:
 
 ~~~java
 public record UpdateProfileRequest(
@@ -492,126 +492,126 @@ public class ProfileController {
 }
 ~~~
 
-Controller lấy user ID từ principal đã xác thực, không tin một `userId` tùy ý trong body. Use case vẫn cần kiểm tra quy tắc cập nhật và quyền ở mức tài nguyên nếu có nhiều phạm vi truy cập.
+The Controller takes the user ID from the authenticated principal, without trusting an arbitrary `userId` in the body. The use case still needs to check update rules and resource-level permissions if there are multiple access scopes.
 
-Khi đọc framework, hãy tìm cơ chế CSRF, CORS, authentication, authorization, output escaping và error handling. Không suy ra ứng dụng an toàn chỉ vì framework có sẵn annotation hoặc middleware cho các cơ chế này.
+When reading a framework, look for CSRF, CORS, authentication, authorization, output escaping, and error handling mechanisms. Do not infer an application is secure merely because the framework provides built-in annotations or middleware for these mechanisms.
 
-## 10. Đọc transaction và persistence
+## 10. Reading Transactions and Persistence
 
-Transaction thường liên quan đến use case hoặc application service, không phải View. Khi theo dõi một request ghi dữ liệu, hãy tìm:
+Transactions usually relate to a use case or application service, not a View. When tracing a write request, check:
 
-- Transaction bắt đầu ở đâu?
-- Có bao nhiêu repository hoặc dịch vụ được gọi?
-- Các thao tác nào cần nguyên tử?
-- Lỗi nào làm rollback?
-- Có thao tác bên ngoài transaction như gửi email hoặc gọi thanh toán không?
-- Có dùng outbox, idempotency hoặc cơ chế bù trừ khi cần không?
+- Where does the transaction begin?
+- How many repositories or services are called?
+- Which operations must be atomic?
+- Which errors trigger rollback?
+- Are there operations outside the transaction, such as sending email or calling a payment gateway?
+- Is an outbox, idempotency, or compensation mechanism used when needed?
 
-Trong Spring, `@Transactional` thường được đặt ở service/use case method. Tuy nhiên, annotation chỉ có hiệu lực theo cơ chế proxy và transaction manager được cấu hình; self-invocation có thể không đi qua proxy trong cấu hình proxy thông thường. Hãy đọc cấu hình và cách gọi thực tế thay vì chỉ tìm annotation.
+In Spring, `@Transactional` is commonly placed on service/use case methods. However, the annotation only takes effect according to the configured proxy mechanism and transaction manager; self-invocation may bypass the proxy in standard proxy configurations. Read the configuration and actual call paths instead of just searching for the annotation.
 
-Repository là cơ chế truy cập dữ liệu. Domain model không nhất thiết phải là entity JPA. Khi một class vừa có annotation ORM vừa chứa nghiệp vụ, cần xác định liệu coupling đó có phù hợp quy mô ứng dụng hay đã làm domain phụ thuộc quá nhiều vào persistence.
+A repository is a data access mechanism. A domain model does not have to be a JPA entity. When a class carries both ORM annotations and business logic, assess whether that coupling fits the application's scale or makes the domain overly dependent on persistence.
 
-## 11. Đọc error handling và response contract
+## 11. Reading Error Handling and Response Contracts
 
-Controller thường chuyển kết quả hoặc lỗi thành HTTP response. Hãy tìm:
+The Controller usually translates results or errors into an HTTP response. Check:
 
-- Lỗi validation trả lại form với dữ liệu người dùng đã nhập hay trả JSON lỗi?
-- Lỗi không tìm thấy dùng 404 hay một response chung?
-- Lỗi quyền truy cập dùng 403 hay 404 theo chính sách bảo mật?
-- Lỗi xung đột trạng thái dùng 409 hay mã khác?
-- Exception không dự kiến có để lộ stack trace hoặc SQL không?
-- Redirect có tuân theo Post/Redirect/Get không?
+- Do validation errors return the form with user-entered data or a JSON error payload?
+- Do not-found errors return 404 or a generic response?
+- Do permission errors return 403 or 404 according to security policy?
+- Do state conflicts return 409 or another status code?
+- Do unexpected exceptions leak stack traces or SQL?
+- Do redirects follow Post/Redirect/Get?
 
-Trong Spring MVC, `@ExceptionHandler` và `@ControllerAdvice` có thể chuyển exception thành View hoặc response body. Trong ASP.NET Core, exception middleware hoặc exception filter có thể đảm nhiệm vai trò tương tự. Trong Django, exception handling và middleware có thể tạo response lỗi. Hãy xác định trách nhiệm và phạm vi áp dụng, không chỉ ghi nhớ tên API.
+In Spring MVC, `@ExceptionHandler` and `@ControllerAdvice` can convert exceptions into a View or response body. In ASP.NET Core, exception middleware or exception filters can fulfill a similar role. In Django, exception handling and middleware can produce error responses. Identify the responsibility and scope of application rather than merely memorizing API names.
 
-Response contract là thứ client quan sát. Đổi class nội bộ hoặc tên service không nhất thiết phải đổi contract; đổi field JSON, status code hoặc redirect URL có thể là thay đổi tương thích cần được quản lý.
+The response contract is what clients observe. Renaming internal classes or services does not necessarily change the contract; changing JSON fields, status codes, or redirect URLs can be a breaking change that must be managed.
 
-## 12. Đọc testing theo từng ranh giới
+## 12. Reading Testing Across Boundaries
 
-Một nền tảng thường cung cấp nhiều loại công cụ kiểm thử. Chọn công cụ dựa trên trách nhiệm cần xác nhận:
+A platform typically provides multiple testing tools. Choose tools based on the responsibility to verify:
 
-| Ranh giới | Điều cần kiểm tra | Ví dụ công cụ trong Java/Spring |
+| Boundary | What to Verify | Example Tools in Java/Spring |
 |---|---|---|
-| Domain Model | Bất biến, phép tính, chuyển trạng thái | JUnit, AssertJ |
-| Application service | Use case và tương tác với port | JUnit, Mockito |
+| Domain Model | Invariants, calculations, state transitions | JUnit, AssertJ |
+| Application service | Use cases and port interactions | JUnit, Mockito |
 | Controller/HTTP | Binding, validation, status, response | MockMvc, `@WebMvcTest` |
-| View | Nội dung và khả năng render | MVC test, browser test |
-| Repository | Query, mapping, transaction, constraint | `@DataJpaTest`, Testcontainers |
-| Toàn luồng | Hành trình người dùng | `@SpringBootTest`, Playwright/Selenium |
+| View | Content and rendering capability | MVC tests, browser tests |
+| Repository | Queries, mapping, transactions, constraints | `@DataJpaTest`, Testcontainers |
+| Full flow | User journeys | `@SpringBootTest`, Playwright/Selenium |
 
-Không nên chỉ kiểm tra Controller đã gọi service. Hãy kiểm tra HTTP response và hành vi nghiệp vụ ở ranh giới tương ứng. Test domain không cần Spring context; test repository nên dùng database phù hợp để xác nhận hành vi ORM thật.
+Do not merely verify that the Controller called the service. Verify the HTTP response and business behavior at their respective boundaries. Domain tests do not need a Spring context; repository tests should use a suitable database to verify real ORM behavior.
 
-Một số dấu hiệu test bám sát chi tiết triển khai:
+Signs of tests tightly coupled to implementation details:
 
-- Dùng reflection gọi private method.
-- Verify thứ tự gọi helper nội bộ không thuộc hợp đồng.
-- Mock mọi lớp trong cùng một luồng.
-- Dùng selector CSS phụ thuộc cấu trúc DOM sâu.
-- So sánh toàn bộ HTML hoặc object lớn khi chỉ một vài trường quan trọng.
+- Using reflection to invoke private methods.
+- Verifying the call order of internal helpers that are not part of the contract.
+- Mocking every class in the same flow.
+- Using CSS selectors dependent on deep DOM structure.
+- Comparing entire HTML documents or large objects when only a few fields matter.
 
-Test bền vững tập trung vào những điều người dùng, client hoặc nghiệp vụ có quyền kỳ vọng.
+Resilient tests focus on what users, clients, or business rules are entitled to expect.
 
-## 13. Bài tập thực hành: lập bản đồ một nền tảng
+## 13. Practical Exercise: Mapping a Platform
 
-Chọn một chức năng có sẵn trong dự án mẫu, chẳng hạn xem chi tiết sản phẩm hoặc tạo tài khoản. Điền bảng sau khi đọc route, handler, service, model và template:
+Pick an existing feature in a sample project, such as viewing product details or creating an account. Fill out the following table after reading the route, handler, service, model, and template:
 
-| Câu hỏi | Thành phần tìm được | Vai trò |
+| Question | Component Found | Role |
 |---|---|---|
-| Request vào từ đâu? |  | Routing / Controller |
-| Dữ liệu request được bind ở đâu? |  | Input adapter |
-| Validation cấu trúc nằm ở đâu? |  | Input validation |
-| Quy tắc nghiệp vụ được gọi ở đâu? |  | Model / Use case |
-| Dữ liệu được đọc/ghi ở đâu? |  | Repository / Gateway |
-| Kết quả được chuyển đổi ở đâu? |  | Presenter / Mapper |
-| HTML hoặc JSON được tạo ở đâu? |  | View / Serializer |
-| Lỗi được chuyển thành response ở đâu? |  | Error adapter |
-| Quyền được kiểm tra ở đâu? |  | Authentication / Authorization |
-| Hành vi được kiểm thử ở đâu? |  | Test boundary |
+| Where does the request enter? |  | Routing / Controller |
+| Where is request data bound? |  | Input adapter |
+| Where is structural validation located? |  | Input validation |
+| Where are business rules invoked? |  | Model / Use case |
+| Where is data read/written? |  | Repository / Gateway |
+| Where is the result transformed? |  | Presenter / Mapper |
+| Where is HTML or JSON generated? |  | View / Serializer |
+| Where are errors turned into responses? |  | Error adapter |
+| Where are permissions checked? |  | Authentication / Authorization |
+| Where is behavior tested? |  | Test boundary |
 
-Sau khi điền, vẽ luồng từ request đến response. Đánh dấu nơi có nhiều trách nhiệm bị trộn, ví dụ Controller truy vấn database và tự tính giá, template gọi service, hoặc entity ORM được serialize trực tiếp.
+After filling it out, diagram the flow from request to response. Highlight places where multiple responsibilities are mixed—for example, a Controller querying the database and computing prices itself, a template calling a service, or an ORM entity being serialized directly.
 
-### 13.1. Câu hỏi tự kiểm tra
+### 13.1. Self-Check Questions
 
-1. Trong Spring MVC, `Model` truyền cho template có phải domain model không? Vì sao?
-2. Vì sao file `views.py` trong Django thường đảm nhiệm vai trò Controller-like?
-3. `@RestController` khác `@Controller` trả tên template ở điểm nào?
-4. Request DTO và domain entity có nên dùng chung trong mọi trường hợp không?
-5. Middleware/filter thường phù hợp với loại trách nhiệm nào?
-6. Nếu đổi template engine nhưng giữ nguyên use case, những thành phần nào nên ít bị ảnh hưởng?
-7. Một test chỉ verify Controller gọi mapper có đủ chứng minh response đúng không?
+1. In Spring MVC, is the `Model` passed to a template a domain model? Why or why not?
+2. Why does the `views.py` file in Django typically fulfill a Controller-like role?
+3. How does `@RestController` differ from `@Controller` returning a template name?
+4. Should a request DTO and a domain entity be shared in every case?
+5. What types of responsibilities is middleware/filter typically suited for?
+6. If you switch template engines while keeping the use case unchanged, which components should remain minimally affected?
+7. Is a test that only verifies a Controller called a mapper enough to prove the response is correct?
 
-## 14. Các lỗi thường gặp khi ánh xạ nền tảng
+## 14. Common Mistakes When Mapping a Platform
 
-| Cách đọc sai | Vì sao sai | Cách đọc đúng |
+| Misreading | Why It Is Wrong | Correct Reading |
 |---|---|---|
-| Thấy class tên `Model` rồi xem đó là domain model | Framework có thể dùng tên này cho container dữ liệu View | Đọc field, hành vi và người tiêu thụ của class |
-| Thấy file `views.py` rồi xem nó là HTML View | Django view thường nhận request và trả response | Tìm template để xác định phần trình bày |
-| Xem JPA entity là DTO API | Entity có quan hệ ORM và field nội bộ | Tìm response DTO hoặc serializer contract |
-| Xem mọi validation là quy tắc nghiệp vụ | Binding/Bean Validation chỉ kiểm tra một phần đầu vào | Phân chia input validation và business invariants |
-| Xem middleware là Controller | Middleware thường chạy xuyên suốt nhiều endpoint | Tìm handler cụ thể được route chọn |
-| Xem JSON serializer là use case | Serializer chỉ chuyển object thành representation | Theo dõi service/use case tạo dữ liệu |
-| Xem ẩn nút là bảo vệ quyền | Client vẫn có thể gọi endpoint trực tiếp | Kiểm tra authorization ở server |
-| Tìm annotation rồi kết luận tính năng hoạt động | Proxy, lifecycle hoặc cấu hình có thể ảnh hưởng | Theo dõi luồng gọi và kiểm thử hành vi |
-| Ép mọi framework vào cùng cấu trúc folder | Convention của framework khác nhau | Ánh xạ theo trách nhiệm thay vì tên folder |
+| Seeing a class named `Model` and treating it as a domain model | The framework may use that name for a View data container | Read the class's fields, behavior, and consumers |
+| Seeing `views.py` and treating it as an HTML View | Django views typically receive requests and return responses | Locate templates to identify the presentation part |
+| Treating a JPA entity as an API DTO | Entities have ORM relationships and internal fields | Find the response DTO or serializer contract |
+| Treating all validation as business rules | Binding/Bean Validation only checks part of the input | Separate input validation from business invariants |
+| Treating middleware as a Controller | Middleware typically runs across many endpoints | Find the specific handler selected by the route |
+| Treating a JSON serializer as a use case | Serializers only convert objects into representations | Trace the service/use case producing the data |
+| Treating a hidden button as permission protection | Clients can still call the endpoint directly | Check authorization on the server |
+| Seeing an annotation and concluding the feature works | Proxies, lifecycle, or configuration can affect behavior | Trace the call flow and test behavior |
+| Forcing every framework into the same folder structure | Framework conventions differ | Map by responsibility rather than folder names |
 
-## 15. Checklist đọc một nền tảng MVC
+## 15. Checklist for Reading an MVC Platform
 
-Khi bắt đầu với một framework hoặc dự án mới, hãy xác nhận:
+When starting with a new framework or project, verify:
 
-- Đã tìm được router và điểm vào của request chưa?
-- Đã xác định Controller hoặc request handler thực tế chưa?
-- Đã hiểu cách binding route, query, header và body chưa?
-- Đã phân biệt request model, application model, domain model và persistence model chưa?
-- Đã tìm được nơi thực thi use case và quy tắc nghiệp vụ chưa?
-- Đã xác định repository/gateway và transaction boundary chưa?
-- Đã tìm được View template hoặc JSON serializer chưa?
-- Đã hiểu response contract, redirect và error mapping chưa?
-- Đã xác định authentication và authorization được áp dụng ở đâu chưa?
-- Đã tìm được test cho domain, Controller, persistence và luồng người dùng chưa?
-- Đã nhận diện nơi các trách nhiệm MVC đang bị trộn chưa?
+- Have you found the router and request entry point?
+- Have you identified the actual Controller or request handler?
+- Do you understand how routes, queries, headers, and bodies are bound?
+- Have you distinguished request models, application models, domain models, and persistence models?
+- Have you found where use cases and business rules execute?
+- Have you identified repositories/gateways and transaction boundaries?
+- Have you located the View templates or JSON serializers?
+- Do you understand the response contract, redirects, and error mapping?
+- Have you identified where authentication and authorization are enforced?
+- Have you found tests for the domain, Controller, persistence, and user flows?
+- Have you identified where MVC responsibilities are currently mixed?
 
-## 16. Kết luận
+## 16. Conclusion
 
-Đọc một nền tảng theo MVC hiệu quả nhất khi bắt đầu từ request và lần theo dữ liệu đến response. Hãy tìm nơi tiếp nhận tương tác để nhận diện Controller, nơi thực thi trạng thái và quy tắc để nhận diện Model, và nơi tạo HTML hoặc representation để nhận diện View. Sau đó kiểm tra binding, validation, bảo mật, transaction, lỗi và test như những cơ chế hỗ trợ các ranh giới đó.
+Reading a platform through MVC is most effective when starting from the request and tracing data through to the response. Locate where interactions are received to identify the Controller, where state and rules are executed to identify the Model, and where HTML or representations are generated to identify the View. Then inspect binding, validation, security, transactions, error handling, and tests as mechanisms supporting those boundaries.
 
-Tên gọi của framework chỉ là quy ước. Spring `Model`, Django `view`, Rails Active Record và ASP.NET Core ViewModel có thể mang ý nghĩa khác nhau. Khi hiểu trách nhiệm thực tế, người học có thể đọc nhiều nền tảng mà không nhầm tên lớp với kiến trúc, đồng thời nhận ra nơi cần tách dữ liệu request, nghiệp vụ, persistence và trình bày trong một ứng dụng MVC có thể phát triển lâu dài.
+Framework names are merely conventions. Spring `Model`, Django `view`, Rails Active Record, and ASP.NET Core ViewModel can carry different meanings. By understanding actual responsibilities, learners can read multiple platforms without confusing class names with architecture, while recognizing where request data, business logic, persistence, and presentation should be separated in an MVC application built to evolve over the long term.

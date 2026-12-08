@@ -1,10 +1,10 @@
-# Cô lập môi trường chạy DSL
+# DSL Runtime Isolation
 
-Một DSL (*Domain-Specific Language*) có thể cho phép người dùng mô tả quy tắc, truy vấn, workflow, tác vụ tự động hoặc cấu hình. Khi hệ thống thực thi các mô tả này, chương trình có thể cần đọc dữ liệu, gọi hàm, ghi tệp hoặc giao tiếp với dịch vụ. Nếu mọi DSL chạy trực tiếp trong tiến trình chính với toàn bộ quyền của ứng dụng, một rule sai hoặc độc hại có thể ảnh hưởng tới dữ liệu và tài nguyên ngoài phạm vi mong muốn.
+A DSL (*Domain-Specific Language*) can allow users to describe rules, queries, workflows, automation tasks, or configurations. When the system executes these descriptions, programs may need to read data, call functions, write files, or communicate with services. If every DSL runs directly inside the main process with all permissions of the application, a buggy or malicious rule could affect data and resources beyond its intended scope.
 
-**Cô lập môi trường chạy** (*runtime isolation*) là việc giới hạn tài nguyên, quyền và phạm vi ảnh hưởng của một lần thực thi DSL. Mục tiêu là bảo đảm mỗi chương trình chỉ sử dụng những khả năng được cấp, không tùy ý can thiệp vào host hoặc phiên chạy khác, đồng thời giúp hệ thống quản lý lỗi và tài nguyên có kiểm soát.
+**Runtime isolation** is the practice of restricting the resources, permissions, and blast radius of a DSL execution. The goal is to ensure each program uses only granted capabilities, cannot arbitrarily interfere with the host or other sessions, and allows the system to manage failures and resources cleanly.
 
-Ví dụ, một nền tảng workflow cho phép khách hàng viết:
+For example, a workflow platform lets customers write:
 
 ```text
 workflow "monthly-report" {
@@ -14,64 +14,64 @@ workflow "monthly-report" {
 }
 ```
 
-Workflow này có thể cần đọc một dataset và tạo report. Nó không nhất thiết cần quyền đọc mọi tệp trên máy chủ, truy cập database của khách hàng khác hoặc gọi bất kỳ địa chỉ mạng nào. Runtime isolation giới hạn workflow trong dataset, thao tác và tài nguyên đã được cấp.
+This workflow may need to read one dataset and produce a report. It does not need permission to read arbitrary files on the server, access another customer's database, or connect to arbitrary network addresses. Runtime isolation confines the workflow to its granted datasets, operations, and resources.
 
-Cô lập không chỉ là chạy trong container hoặc tạo process riêng. Đây là thiết kế nhiều lớp gồm danh tính, quyền, filesystem, network, tài nguyên, vòng đời và giám sát.
+Isolation is not merely running inside a container or spawning a separate process. It is a multi-layered design spanning identity, permissions, filesystem, network, resources, lifecycle, and monitoring.
 
-## 1. Vì sao cần cô lập môi trường chạy?
+## 1. Why Is Runtime Isolation Needed?
 
-Một DSL có thể được viết bởi đội phát triển nội bộ, người dùng cuối, đối tác hoặc dịch vụ tự động sinh nội dung. Mức độ tin cậy của đầu vào có thể khác nhau. Ngay cả khi người viết có thiện chí, rule vẫn có thể chứa vòng lặp vô hạn, truy vấn quá lớn hoặc thao tác sai phạm vi.
+A DSL may be written by internal engineering teams, end users, partners, or automated generation services. Input trustworthiness varies. Even when authors act in good faith, rules can contain infinite loops, oversized queries, or out-of-scope operations.
 
-Cô lập giúp:
+Isolation helps:
 
-- **Bảo vệ dữ liệu:** workflow chỉ đọc dữ liệu thuộc workspace hoặc tenant của nó.
-- **Bảo vệ host:** DSL không tự ý đọc file hệ thống, ghi đè thư viện hoặc truy cập socket quản trị.
-- **Giới hạn tác động của lỗi:** worker bị treo hoặc crash không làm sập toàn bộ ứng dụng.
-- **Ngăn lạm dụng tài nguyên:** quota giới hạn CPU, memory, thời gian, số tác vụ và dung lượng đầu ra.
-- **Kiểm soát truy cập bên ngoài:** rule chỉ gọi dịch vụ và destination đã được cấp quyền.
-- **Hỗ trợ nhiều người dùng:** một tenant không chiếm tài nguyên hoặc đọc dữ liệu của tenant khác.
+- **Protect data:** workflows read only data belonging to their workspace or tenant.
+- **Protect the host:** DSLs cannot arbitrarily read system files, overwrite libraries, or access administrative sockets.
+- **Contain failure blast radius:** a hung or crashed worker does not bring down the whole application.
+- **Prevent resource abuse:** quotas limit CPU, memory, duration, task counts, and output sizes.
+- **Control external access:** rules call only authorized services and destinations.
+- **Support multi-tenancy:** one tenant cannot starve resources or read another tenant's data.
 
-## 2. Trust boundary và threat model
+## 2. Trust Boundaries and Threat Models
 
-Trước khi chọn công nghệ sandbox, cần xác định ai có thể cung cấp DSL, dữ liệu nào cần bảo vệ và hậu quả nào cần ngăn chặn.
+Before selecting sandboxing technologies, determine who can supply DSL code, which assets need protection, and which harms must be prevented.
 
-Một số câu hỏi thiết kế:
+Design questions:
 
-- Người viết DSL là nhân viên đáng tin cậy hay người dùng bên ngoài?
-- DSL có cho phép gọi hàm mở rộng hoặc plugin không?
-- Chương trình có thể đọc file, truy cập mạng hoặc gọi database không?
-- Một lần chạy có thể ảnh hưởng tới phiên chạy khác không?
-- Runtime có dùng chung process hoặc tài khoản hệ điều hành với ứng dụng chính không?
-- Dữ liệu đầu vào và output có chứa secret hoặc thông tin cá nhân không?
-- Khi chương trình treo, ai có quyền hủy và giải phóng tài nguyên?
-- Có cần bảo vệ trước mã cố ý tìm cách thoát sandbox không?
+- Are DSL authors trusted employees or external users?
+- Does the DSL permit calling extension functions or plugins?
+- Can programs read files, access the network, or query databases?
+- Can one run affect another session?
+- Does the runtime share a process or OS user account with the main application?
+- Do inputs and outputs contain secrets or personal data?
+- When a program hangs, who can cancel it and reclaim resources?
+- Do we need defense against code actively attempting to escape the sandbox?
 
-**Trust boundary** là ranh giới mà dữ liệu hoặc hành động đi qua từ một miền tin cậy sang miền khác. DSL do người dùng cung cấp là dữ liệu không đáng tin cậy cho tới khi được phân tích và cấp quyền phù hợp. Việc parse thành công không làm chương trình trở nên đáng tin cậy.
+A **trust boundary** is a boundary across which data or actions pass from one trust zone to another. User-supplied DSL is untrusted data until parsed and authorized appropriately. Successful parsing does not make a program trustworthy.
 
-**Threat model** mô tả tài sản cần bảo vệ, tác nhân có thể gây rủi ro, đường tấn công và biện pháp giảm thiểu. Không có một mức cô lập phù hợp cho mọi DSL: trình cấu hình nội bộ đơn giản có thể cần sandbox nhẹ, còn nền tảng chạy rule tùy ý từ khách hàng cần ranh giới mạnh hơn.
+A **threat model** describes assets to protect, potential threat actors, attack paths, and mitigations. No single isolation level fits every DSL: a simple internal configuration tool may need a lightweight sandbox, whereas a platform running arbitrary customer rules requires stronger boundaries.
 
-## 3. Các lớp cô lập
+## 3. Isolation Layers
 
-Runtime isolation thường kết hợp nhiều lớp:
+Runtime isolation typically combines multiple layers:
 
-| Lớp | Phạm vi kiểm soát | Ví dụ |
+| Layer | Control Scope | Example |
 |---|---|---|
-| Language/runtime | Khả năng DSL được phép biểu đạt | Chỉ cung cấp hàm đã đăng ký |
-| Process | Bộ nhớ và vòng đời tiến trình | Worker process riêng |
-| OS security | Quyền của tiến trình | User riêng, syscall policy |
-| Filesystem | Đường dẫn được đọc/ghi | Workspace riêng, root read-only |
-| Network | Kết nối được phép | Chỉ gọi API qua gateway |
-| Resource | CPU, memory, thời gian, I/O | Quota và timeout |
-| Container/VM | Ranh giới môi trường | Container hoặc microVM |
-| Application/tenant | Danh tính và dữ liệu nghiệp vụ | Tenant-scoped credentials |
+| Language/runtime | Expressible DSL capabilities | Expose only registered functions |
+| Process | Process memory and lifecycle | Dedicated worker process |
+| OS security | Process privileges | Dedicated OS user, syscall policy |
+| Filesystem | Readable/writable paths | Isolated workspace, read-only root |
+| Network | Permitted connections | Call APIs only through a gateway |
+| Resource | CPU, memory, time, I/O | Quotas and timeouts |
+| Container/VM | Environment boundary | Container or microVM |
+| Application/tenant | Business identity and data | Tenant-scoped credentials |
 
-Container có thể giới hạn filesystem và process nhưng không tự quyết định DSL được phép truy cập bảng dữ liệu nào. Quyền nghiệp vụ vẫn phải được kiểm tra ở application layer.
+A container can restrict filesystem and processes yet cannot by itself decide which database tables a DSL is authorized to read. Business authorization must still be enforced at the application layer.
 
-## 4. Giới hạn khả năng ngay trong DSL runtime
+## 4. Restricting Capabilities Directly in the DSL Runtime
 
-Lớp cô lập đầu tiên là thiết kế ngôn ngữ và runtime API. Nếu DSL không cần thực thi mã tùy ý, không nên cung cấp những khả năng đó.
+The first isolation layer is language and runtime API design. If a DSL does not need arbitrary code execution, those capabilities should not be provided.
 
-Một runtime có thể chỉ công bố:
+A runtime can expose only:
 
 ```text
 readDataset(name)
@@ -80,93 +80,93 @@ sendNotification(channel, message)
 currentUser()
 ```
 
-Mỗi hàm kiểm tra danh tính và quyền trong ngữ cảnh hiện tại. DSL không trực tiếp nhận đối tượng hệ điều hành như File, Process, Socket hoặc ClassLoader.
+Each function checks identity and permissions within the current context. The DSL never directly receives operating system objects such as `File`, `Process`, `Socket`, or `ClassLoader`.
 
-### Allowlist và denylist
+### Allowlist vs. Denylist
 
-- **Allowlist:** chỉ thao tác được liệt kê mới được phép.
-- **Denylist:** mặc định cho phép rồi chặn một số thao tác bị cấm.
+- **Allowlist:** only explicitly listed operations are permitted.
+- **Denylist:** allowed by default, blocking specific prohibited operations.
 
-Với DSL nhận nội dung từ nguồn không đáng tin cậy, allowlist thường dễ kiểm soát hơn. Một API mới chỉ có quyền khi được chủ động đưa vào hợp đồng runtime. Denylist dễ bỏ sót khả năng mới hoặc đường vòng không được dự đoán.
+For DSLs accepting untrusted input, allowlists are much easier to govern. A new API gains access only when explicitly added to the runtime contract. Denylists easily miss new capabilities or unexpected bypass paths.
 
-### Capability-based design
+### Capability-Based Design
 
-**Capability** là quyền cụ thể được biểu diễn bằng đối tượng hoặc handle mà chương trình phải sở hữu mới có thể thực hiện thao tác.
+A **capability** is a specific right represented by an object or handle that a program must possess to perform an operation.
 
 ```text
 dataset = capabilities.openDataset("sales", mode = READ_ONLY)
 rows = dataset.query(...)
 ```
 
-DSL không nhận quyền truy cập database tổng quát. Nó chỉ nhận capability cho dataset cụ thể, với thao tác cụ thể. Capability nên có phạm vi hẹp, thời hạn rõ và không thể tự nâng quyền.
+The DSL does not receive broad database access. It receives only a capability for a specific dataset with specific operations. Capabilities should be narrowly scoped, time-bounded, and incapable of self-escalation.
 
-## 5. Process isolation
+## 5. Process Isolation
 
-Một cách triển khai là chạy mỗi tác vụ hoặc nhóm tác vụ trong process worker riêng. Ứng dụng chính gửi đầu vào qua IPC hoặc giao thức có cấu trúc. Worker phân tích và thực thi DSL, sau đó trả kết quả.
+One deployment model runs each task or group of tasks in a separate worker process. The main application sends inputs via IPC or a structured protocol. The worker parses and executes the DSL, then returns the result.
 
 ```mermaid
 flowchart TD
-    A["Ứng dụng chính"] --> B["Xác thực và cấp quyền"]
-    B --> C["Tạo execution context"]
+    A["Main application"] --> B["Authenticate and authorize"]
+    B --> C["Create execution context"]
     C --> D["Worker process"]
     D --> E["DSL runtime"]
-    E --> F["Kết quả / diagnostics"]
+    E --> F["Result / diagnostics"]
     F --> A
-    D --> G["Timeout hoặc crash"]
-    G --> H["Kết thúc worker"]
+    D --> G["Timeout or crash"]
+    G --> H["Terminate worker"]
 ```
 
-Ưu điểm:
+Advantages:
 
-- Lỗi native hoặc crash trong worker thường không làm sập process chính.
-- Có thể giới hạn thời gian và kết thúc process.
-- Hệ điều hành thu hồi bộ nhớ của worker khi process kết thúc.
-- Có thể chạy worker dưới user hoặc quyền riêng.
-- Có thể dùng pool worker để giảm chi phí khởi tạo.
+- Native bugs or crashes in a worker normally do not crash the main process.
+- Execution time can be capped and the process killed cleanly.
+- The OS reclaims worker memory upon process termination.
+- Workers can run under a dedicated user or privilege set.
+- Worker pools can amortize startup costs.
 
-Process riêng không tự động là sandbox an toàn. Nếu worker chạy cùng user với ứng dụng chính, nó có thể vẫn đọc được nhiều file hoặc truy cập tài nguyên giống ứng dụng. Cần kết hợp process isolation với OS user riêng, filesystem policy, network policy và giới hạn tài nguyên. Giao thức IPC cũng phải xác thực và giới hạn kích thước message.
+A separate process is not automatically a secure sandbox. If the worker runs as the same OS user as the main application, it may still read many of the same files or access the same resources. Combine process isolation with a dedicated OS user, filesystem policies, network policies, and resource limits. IPC protocols must also validate and size-limit messages.
 
-## 6. Container isolation
+## 6. Container Isolation
 
-Container đóng gói ứng dụng cùng dependencies và cung cấp môi trường chạy với namespace, control group và filesystem view riêng theo cơ chế của nền tảng.
+Containers package an application with its dependencies and provide an execution environment with isolated namespaces, control groups, and filesystem views per platform mechanisms.
 
-Container có thể giới hạn process nhìn thấy, network namespace, mount, CPU, memory, số process, user/group, capability hệ điều hành và syscall được phép.
+Containers can restrict visible processes, network namespaces, mounts, CPU, memory, process counts, user/group IDs, OS capabilities, and allowed syscalls.
 
-Container thường dùng chung kernel với host. Cấu hình sai hoặc lỗ hổng kernel/runtime có thể làm giảm mức cô lập. Một số nguyên tắc:
+Containers usually share the host kernel. Misconfiguration or kernel/runtime vulnerabilities can weaken isolation. Key practices:
 
-- Chạy bằng user không có quyền root khi có thể.
-- Không bật privileged mode nếu không có yêu cầu đặc biệt.
-- Không mount thư mục host nhạy cảm.
-- Không đưa socket quản trị container vào worker.
-- Dùng filesystem root read-only nếu phù hợp.
-- Chỉ cấp capability hệ điều hành cần thiết.
-- Áp dụng seccomp hoặc cơ chế policy tương đương.
-- Đặt CPU, memory, PID và I/O limits.
-- Dùng network policy mặc định chặn hoặc giới hạn egress.
-- Dùng image tối giản, có nguồn gốc và phiên bản xác định.
+- Run as a non-root user whenever possible.
+- Do not enable privileged mode without a specialized need.
+- Do not mount sensitive host directories.
+- Do not expose container management sockets inside workers.
+- Use a read-only root filesystem where appropriate.
+- Grant only necessary OS capabilities.
+- Apply seccomp or equivalent syscall policies.
+- Set CPU, memory, PID, and I/O limits.
+- Use default-deny or egress-restricted network policies.
+- Use minimal images with verified provenance and pinned versions.
 
-Container cần được xem xét như một phần của security boundary, không chỉ là cách đóng gói ứng dụng.
+Containers should be treated as part of the security boundary, not merely a packaging format.
 
-## 7. Virtual machine và microVM
+## 7. Virtual Machines and MicroVMs
 
-VM cung cấp kernel và hệ điều hành guest riêng. Hypervisor quản lý việc phân chia CPU, memory và thiết bị ảo. **MicroVM** là máy ảo được tối giản để khởi động nhanh và dùng cho workload ngắn hoặc cô lập theo phiên.
+VMs provide a separate guest kernel and operating system. A hypervisor manages CPU, memory, and virtual device partitioning. A **microVM** is a stripped-down virtual machine optimized for fast boot and short-lived or per-session workloads.
 
-| Cơ chế | Ranh giới chính | Chi phí tương đối | Trường hợp phù hợp |
+| Mechanism | Primary Boundary | Relative Cost | Best Fit |
 |---|---|---|---|
-| Runtime sandbox | API và semantics ngôn ngữ | Thấp | DSL giới hạn khả năng |
-| Process | Không gian bộ nhớ và vòng đời process | Thấp đến vừa | Worker tách biệt |
-| Container | Namespace, cgroup, filesystem và policy | Vừa | Worker dùng chung kernel |
-| VM/microVM | Guest kernel và hypervisor | Cao hơn | Code ít tin cậy, cần boundary mạnh |
+| Runtime sandbox | API and language semantics | Low | Capability-restricted DSLs |
+| Process | Memory space and process lifecycle | Low to moderate | Separated workers |
+| Container | Namespaces, cgroups, filesystem, policies | Moderate | Workers sharing a kernel |
+| VM/microVM | Guest kernel and hypervisor | Higher | Untrusted code requiring strong boundaries |
 
-VM vẫn cần cấu hình quyền, mạng và tài nguyên. Một guest có quyền truy cập metadata service hoặc credentials rộng vẫn có thể gây rủi ro. Ranh giới mạnh hơn không thay thế thiết kế least privilege.
+VMs still require proper permission, network, and resource configuration. A guest able to reach a metadata service or broad credentials still poses risk. Stronger boundaries do not replace least-privilege design.
 
-Nếu DSL chỉ biểu đạt biểu thức thuần, interpreter giới hạn hàm có thể đủ. Nếu DSL cho phép plugin hoặc native extension, process/container/VM có thể cần thiết. Nếu chạy code do khách hàng không tin cậy cung cấp, cần đánh giá khả năng thoát sandbox và lỗ hổng của nền tảng.
+If a DSL expresses only pure expressions, an operation-restricted interpreter may suffice. If the DSL allows plugins or native extensions, processes/containers/VMs may be necessary. When executing untrusted customer-supplied code, evaluate sandbox escape risks and platform vulnerabilities.
 
-## 8. WebAssembly và sandbox theo runtime
+## 8. WebAssembly and Runtime-Level Sandboxing
 
-WebAssembly (Wasm) cung cấp mô hình thực thi module với bộ nhớ tuyến tính và các import/host function được khai báo. Module chỉ truy cập những khả năng mà host cung cấp qua imports.
+WebAssembly (Wasm) offers a module execution model with linear memory and explicitly declared imports/host functions. Modules access only the capabilities the host provides via imports.
 
-Ví dụ, host chỉ cung cấp:
+For example, the host provides only:
 
 ```text
 imports:
@@ -175,19 +175,19 @@ imports:
   log_message(message)
 ```
 
-Nếu module không được import hàm truy cập filesystem hoặc network, nó không thể gọi trực tiếp những khả năng đó qua giao diện host đã định nghĩa.
+If a module does not import filesystem or network functions, it cannot invoke those capabilities directly through the defined host interface.
 
-Ưu điểm của Wasm là mô hình module và import/export rõ, có thể đặt giới hạn memory và fuel/instruction theo runtime hỗ trợ, có nhiều runtime nhúng được vào ứng dụng và phù hợp cho plugin cần tính di động.
+Advantages of Wasm include a clean module and import/export model, configurable memory and fuel/instruction limits where supported by the runtime, embeddable runtimes across host applications, and portability for plugins.
 
-Wasm không tự bảo đảm an toàn cho host function. Nếu host cung cấp hàm truy cập tệp hoặc gọi mạng quá rộng, module vẫn có thể sử dụng quyền đó. Host cũng phải kiểm tra tenant, resource và operation cho mỗi lần gọi.
+Wasm does not automatically make host functions safe. If the host exposes overly broad file or network functions, the module can abuse those privileges. The host must still enforce tenant, resource, and operation checks on every call.
 
-## 9. Cô lập filesystem
+## 9. Filesystem Isolation
 
-DSL có thể cần đọc tệp cấu hình, template hoặc dữ liệu được tải lên. Cần xác định chính xác thư mục nào có thể truy cập và thao tác nào được phép.
+A DSL may need to read configuration files, templates, or uploaded data. It must be defined precisely which directories are accessible and which operations are allowed.
 
-### Workspace riêng
+### Dedicated Workspaces
 
-Mỗi execution có thể có thư mục làm việc riêng:
+Each execution can receive its own working directory:
 
 ```text
 /workspaces/
@@ -201,76 +201,76 @@ Mỗi execution có thể có thư mục làm việc riêng:
         output/
 ```
 
-Worker chỉ nhìn thấy workspace được cấp. Input có thể read-only, output được ghi vào vùng riêng, còn thư mục hệ thống không được mount nếu không cần.
+The worker sees only its assigned workspace. `input/` can be read-only, `output/` writes to a dedicated area, and system directories remain unmounted unless required.
 
-### Path traversal
+### Path Traversal
 
-Không nên chỉ kiểm tra đường dẫn bằng cách xem nó có bắt đầu bằng chuỗi tên workspace hay không. Đường dẫn có .., symbolic link hoặc khác biệt chuẩn hóa có thể dẫn ra ngoài thư mục cho phép.
+Do not validate paths merely by checking whether a string starts with the workspace path prefix. Paths containing `..`, symbolic links, or normalization discrepancies can escape permitted directories.
 
-Cần chuẩn hóa và resolve đường dẫn theo cơ chế an toàn của hệ điều hành, kiểm tra quyền sau khi resolve và tránh race condition giữa lúc kiểm tra với lúc mở tệp. Nếu có thể, dùng API mở file tương đối với directory handle đã được cấp.
+Canonicalize and resolve paths using OS-safe mechanisms, check permissions after resolution, and avoid TOCTOU race conditions between check time and file-open time. When possible, use APIs that open files relative to an already-acquired directory handle.
 
-### Read-only và writable mounts
+### Read-Only and Writable Mounts
 
-- Input chứa DSL và dữ liệu có thể được mount read-only.
-- Output có thể được mount riêng với quota.
-- Thư mục tạm cần được dọn sau khi hoàn tất.
-- Root filesystem có thể read-only.
-- Không chia sẻ thư mục tạm giữa các tenant.
+- Inputs containing DSL code and data can be mounted read-only.
+- Outputs can be mounted separately with quotas.
+- Temporary directories must be cleaned up upon completion.
+- The root filesystem can be read-only.
+- Do not share temporary directories across tenants.
 
-Không nên cho worker ghi trực tiếp vào thư mục source hoặc cấu hình vận hành của host.
+Workers should never write directly into host source or operational configuration directories.
 
-## 10. Cô lập network
+## 10. Network Isolation
 
-Network access mở rộng đáng kể bề mặt tấn công: chương trình có thể gửi dữ liệu ra ngoài, dò mạng nội bộ hoặc gọi endpoint không mong muốn.
+Network access significantly expands the attack surface: programs could exfiltrate data, scan internal networks, or call unintended endpoints.
 
-### Default deny và egress control
+### Default Deny and Egress Control
 
-Một chính sách an toàn thường bắt đầu bằng việc chặn kết nối không được khai báo. Chỉ cho phép destination, protocol và operation cần thiết.
+A secure policy typically starts by blocking undeclared connections. Permit only required destinations, protocols, and operations.
 
-Ví dụ, thay vì cung cấp socket tổng quát, runtime cấp capability:
+For example, instead of exposing raw sockets, the runtime grants capabilities:
 
 ```text
 currency = services.currencyRates()
 notify = services.sendNotification("ops-channel", message)
 ```
 
-Host thực hiện xác thực, kiểm tra quyền và gọi dịch vụ. DSL không tự chọn IP tùy ý.
+The host handles authentication, authorization, and service invocation. The DSL cannot pick arbitrary IP addresses.
 
-Cần cân nhắc:
+Considerations:
 
-- Chỉ cho phép hostname hoặc service đã duyệt.
-- Chặn truy cập metadata endpoint và mạng quản trị.
-- Kiểm tra DNS resolution và địa chỉ IP sau khi resolve.
-- Chặn loopback, link-local hoặc private ranges nếu không cần.
-- Kiểm soát redirect để không chuyển request sang destination bị cấm.
-- Giới hạn request size, số lần gọi và thời gian chờ.
-- Dùng proxy hoặc gateway để ghi nhận và áp dụng policy tập trung.
+- Allow only approved hostnames or services.
+- Block access to metadata endpoints and management networks.
+- Validate DNS resolution and resolved IP addresses.
+- Block loopback, link-local, or private IP ranges unless required.
+- Control redirects so requests cannot bounce to prohibited destinations.
+- Cap request sizes, call counts, and timeouts.
+- Route through a proxy or gateway for centralized policy enforcement and logging.
 
-Chỉ kiểm tra hostname một lần là chưa đủ nếu DNS có thể trả địa chỉ khác hoặc request redirect. Policy cần được áp dụng ở tầng kết nối thực tế.
+Checking a hostname once is insufficient if DNS can rebind or HTTP redirects occur. Policies must be enforced at the actual connection layer.
 
-Worker thường không cần mở cổng nhận kết nối từ mạng bên ngoài. Nếu cần callback, nên dùng broker hoặc gateway có xác thực thay vì expose trực tiếp worker.
+Workers usually do not need listening ports exposed to external networks. If callbacks are needed, use an authenticated broker or gateway rather than exposing workers directly.
 
-## 11. Quản lý credentials và secrets
+## 11. Managing Credentials and Secrets
 
-Không nên đặt secret trực tiếp trong DSL hoặc truyền toàn bộ biến môi trường của ứng dụng chính vào worker.
+Never embed secrets directly in DSL code or pass all host application environment variables into workers.
 
-Nguyên tắc quản lý:
+Management principles:
 
-- Cấp credential riêng cho từng execution hoặc tenant.
-- Chỉ cấp quyền cần thiết và thời hạn ngắn.
-- Tránh đưa secret vào source text, AST dump hoặc error message.
-- Không ghi secret vào log.
-- Thu hồi credential khi execution kết thúc hoặc bị hủy.
-- Không tái sử dụng token của ứng dụng quản trị cho worker.
-- Truy cập secret qua broker hoặc host capability có kiểm soát.
+- Issue distinct credentials per execution or tenant.
+- Grant only necessary permissions with short lifetimes.
+- Avoid putting secrets into source text, AST dumps, or error messages.
+- Never log secrets.
+- Revoke credentials when an execution finishes or is cancelled.
+- Do not reuse administrative application tokens for workers.
+- Access secrets through controlled brokers or host capabilities.
 
-Thay vì DSL tự đọc biến môi trường chứa mật khẩu database, runtime có thể cấp một database capability đã giới hạn schema và operation. Worker không cần nhìn thấy password thô.
+Rather than letting a DSL read an environment variable holding a database password, the runtime can supply a database capability scoped to specific schemas and operations. The worker never sees raw passwords.
 
-Nếu execution chạy lâu, credential có thể hết hạn hoặc bị thu hồi. Runtime cần xác định hành vi khi token hết hạn, cách refresh có kiểm soát và cách dừng execution khi quyền không còn hợp lệ. Không nên cấp credential dài hạn chỉ để tránh xử lý vòng đời token.
+If executions are long-running, credentials may expire or be revoked. The runtime must define behavior on token expiry, controlled refresh, and stopping executions if permissions become invalid. Avoid issuing long-lived credentials simply to skip token lifecycle handling.
 
-## 12. Giới hạn CPU, memory và thời gian
+## 12. Limiting CPU, Memory, and Time
 
-Một chương trình hợp lệ về cú pháp vẫn có thể tiêu thụ tài nguyên không giới hạn.
+A syntactically valid program can still consume unbounded resources.
 
 ```text
 while true {
@@ -278,39 +278,39 @@ while true {
 }
 ```
 
-Các giới hạn phổ biến:
+Common limits:
 
-| Tài nguyên | Cách giới hạn |
+| Resource | Limiting Mechanism |
 |---|---|
-| Wall-clock time | Deadline hoặc timeout |
-| CPU time | CPU quota hoặc execution budget |
-| Memory | Heap limit hoặc container memory limit |
-| Số process/thread | PID/thread quota |
-| Số lần gọi host function | Call budget |
-| Dung lượng output | Output size limit |
-| Dung lượng tệp tạm | Workspace quota |
+| Wall-clock time | Deadline or timeout |
+| CPU time | CPU quota or execution budget |
+| Memory | Heap limit or container memory limit |
+| Process/thread count | PID/thread quota |
+| Host function call count | Call budget |
+| Output size | Output size limit |
+| Temporary file size | Workspace quota |
 | Network | Request count, bandwidth, timeout |
-| Độ sâu đệ quy | Recursion limit |
+| Recursion depth | Recursion limit |
 
-**Wall-clock timeout** đo thời gian thực tế từ lúc bắt đầu đến lúc kết thúc, gồm cả thời gian chờ I/O. **CPU time** đo thời gian CPU thực sự dùng. Một tác vụ có thể dùng ít CPU nhưng chờ network rất lâu, vì vậy hai giới hạn giải quyết vấn đề khác nhau.
+**Wall-clock timeout** measures elapsed real time from start to finish, including I/O wait. **CPU time** measures actual CPU consumption. A task may use little CPU while waiting indefinitely on the network, so both limits address different failure modes.
 
-Khi hết deadline, runtime cần có cách dừng worker. Nếu interpreter chạy trong cùng thread và không kiểm tra cancellation, tín hiệu hủy có thể không có tác dụng. Cần thiết kế cancellation point hoặc thực thi trong process có thể kết thúc.
+When a deadline expires, the runtime needs a way to stop the worker. If an interpreter runs in the same thread and never checks cancellation, cancellation signals have no effect. Design explicit cancellation points or run in a terminable process.
 
-Sau khi hủy, hệ thống cần giải phóng file handle, socket, temporary data và quota đang giữ.
+After cancellation, the system must release file handles, sockets, temporary data, and held quotas.
 
-## 13. Giới hạn độ phức tạp của chương trình DSL
+## 13. Limiting DSL Program Complexity
 
-Ngoài tài nguyên hệ điều hành, runtime có thể giới hạn:
+Beyond OS resources, the runtime can cap:
 
-- Số lượng AST node hoặc instruction.
-- Độ sâu lồng nhau và đệ quy.
-- Số vòng lặp hoặc iteration.
-- Số truy vấn dữ liệu.
-- Số lượng record được xử lý.
-- Kích thước collection.
-- Số lượng event hoặc message được phát.
+- AST node or instruction counts.
+- Nesting and recursion depth.
+- Loop or iteration counts.
+- Database query counts.
+- Processed record counts.
+- Collection sizes.
+- Emitted event or message counts.
 
-Một DSL có thể dùng **fuel** hoặc instruction budget: mỗi thao tác tiêu thụ một lượng budget; khi hết budget, execution bị dừng.
+A DSL can use **fuel** or an instruction budget: each operation consumes budget; when budget hits zero, execution stops.
 
 ```text
 ExecutionContext {
@@ -321,15 +321,15 @@ ExecutionContext {
 }
 ```
 
-Các con số chỉ minh họa. Giá trị thực tế cần dựa trên workload, latency mục tiêu và chi phí hạ tầng.
+Numbers above are illustrative. Real limits should reflect workloads, target latency, and infrastructure cost.
 
-## 14. Multi-tenancy và cô lập dữ liệu
+## 14. Multi-Tenancy and Data Isolation
 
-Trong nền tảng phục vụ nhiều khách hàng, cô lập runtime cần gắn với tenant identity.
+In multi-tenant platforms, runtime isolation must tie directly to tenant identity.
 
-Một execution context nên có danh tính tenant, user hoặc service account, danh sách capability và quota tương ứng. Mọi thao tác đọc/ghi dữ liệu phải kiểm tra quyền ở phía dịch vụ sở hữu dữ liệu. Không nên chỉ dựa vào tên bảng hoặc đường dẫn do DSL cung cấp để xác định quyền.
+An execution context should carry tenant identity, user or service account, capability list, and quotas. Every data read/write must verify permissions inside the data-owning service. Do not rely solely on table names or paths supplied by the DSL to determine access rights.
 
-Ví dụ:
+Example:
 
 ```text
 ExecutionContext {
@@ -343,54 +343,54 @@ ExecutionContext {
 }
 ```
 
-Runtime truyền context này tới host service. Service xác thực capability và tenant trước khi trả dữ liệu hoặc thực hiện thao tác.
+The runtime passes this context to host services. Services validate both capability and tenant before returning data or mutating state.
 
-### Confused deputy
+### Confused Deputy
 
-**Confused deputy** xảy ra khi một thành phần có quyền cao thực hiện hành động thay cho caller mà không kiểm tra caller có được phép hay không.
+A **confused deputy** occurs when a privileged component acts on behalf of a caller without checking whether the caller is authorized.
 
-Ví dụ, worker gọi host function có quyền truy cập database quản trị. Nếu host function chỉ kiểm tra rằng chính nó có credentials mà không kiểm tra tenant của execution, worker có thể khiến dịch vụ dùng quyền của host để truy cập dữ liệu ngoài phạm vi.
+For example, a worker calls a host function holding administrative database credentials. If the host function checks only that it holds valid credentials without checking the execution's tenant, the worker can trick the service into reading out-of-scope data using host privileges.
 
-Mỗi host function cần kiểm tra principal và resource scope của execution context.
+Every host function must verify both principal and resource scope from the execution context.
 
-## 15. Cô lập trạng thái và dữ liệu tạm
+## 15. Isolating State and Temporary Data
 
-Một execution có thể tạo biến, cache, file tạm, connection hoặc stateful object. Cần xác định trạng thái nào chỉ tồn tại trong lần chạy và trạng thái nào được lưu bền vững.
+An execution can create variables, caches, temporary files, connections, or stateful objects. Distinguish ephemeral run state from durable state.
 
-- **Ephemeral state:** biến runtime, temporary file, cache cục bộ, buffer và intermediate result. Khi execution kết thúc, các tài nguyên này cần được giải phóng.
-- **Persistent state:** dữ liệu cần tồn tại qua nhiều lần chạy, được lưu qua API hoặc storage service có authorization, transaction và audit.
+- **Ephemeral state:** runtime variables, temporary files, local caches, buffers, and intermediate results. When the execution ends, these resources must be freed.
+- **Persistent state:** data persisting across runs, stored via APIs or storage services with authorization, transactions, and auditing.
 
-Nếu dùng worker pool, cần reset context, globals, caches và handles trước khi gán worker cho execution tiếp theo. Nếu không thể chứng minh reset đầy đủ, nên hủy worker và tạo worker mới sau mỗi execution hoặc sau một số lần chạy được kiểm soát.
+When using worker pools, reset contexts, globals, caches, and handles before assigning a worker to the next execution. If complete reset cannot be guaranteed, terminate and replace the worker after every execution or after a controlled number of runs.
 
-## 16. Deterministic execution và reproducibility
+## 16. Deterministic Execution and Reproducibility
 
-Kết quả DSL có thể phụ thuộc vào phiên bản runtime và thư viện, time zone và locale, thời gian hiện tại, random seed, environment variables, dataset snapshot, network response, thứ tự xử lý đồng thời và phiên bản schema/policy.
+DSL outcomes can depend on runtime and library versions, timezones and locales, current time, random seeds, environment variables, dataset snapshots, network responses, concurrency order, and schema/policy versions.
 
-Nếu cần reproducibility, runtime nên cung cấp những giá trị này qua execution context thay vì để chương trình đọc trạng thái host tùy ý.
+If reproducibility is needed, the runtime should supply these inputs via the execution context rather than letting programs read arbitrary host state.
 
-Ví dụ, thay vì DSL tự lấy thời gian hệ thống, runtime có thể cung cấp clock:
+For example, instead of reading system time directly, the runtime can expose a clock:
 
 ```text
 now = context.clock.currentTime()
 ```
 
-Trong chế độ replay, clock có thể được cố định. Randomness cũng có thể nhận seed xác định. Request bên ngoài có thể được ghi nhận hoặc thay bằng fixture theo chính sách.
+In replay mode, the clock can be pinned. Randomness can accept a deterministic seed. External requests can be recorded or replaced with fixtures per policy.
 
-Không phải mọi DSL đều cần deterministic execution tuyệt đối. Nhưng cần biết yếu tố nào được kiểm soát để giải thích vì sao hai lần chạy cho kết quả khác nhau.
+Not every DSL requires absolute determinism. Yet knowing which factors are controlled helps explain why two runs produced different outcomes.
 
-## 17. Kiến trúc runtime và execution lifecycle
+## 17. Runtime Architecture and Execution Lifecycle
 
-Một kiến trúc thực tế có thể tách:
+A practical architecture can separate:
 
-- **Control plane:** xác thực người dùng, kiểm tra quyền, tạo execution, chọn worker, áp dụng policy và theo dõi trạng thái.
-- **Execution plane:** chạy parser/runtime trong môi trường được cô lập và trả kết quả.
-- **Data/service plane:** cung cấp capability truy cập dữ liệu và dịch vụ nghiệp vụ.
+- **Control plane:** authenticates users, checks permissions, creates executions, selects workers, enforces policies, and tracks status.
+- **Execution plane:** runs the parser/runtime inside an isolated environment and returns results.
+- **Data/service plane:** provides capabilities to access data and business services.
 
 ```mermaid
 flowchart TD
-    A["Client gửi DSL"] --> B["Control plane"]
+    A["Client submits DSL"] --> B["Control plane"]
     B --> C["Parse + validate + authorize"]
-    C --> D["Tạo execution context"]
+    C --> D["Create execution context"]
     D --> E["Scheduler"]
     E --> F["Isolated worker"]
     F --> G["DSL interpreter"]
@@ -401,160 +401,159 @@ flowchart TD
     B --> K["Client"]
 ```
 
-Gateway giữ credentials và quyền truy cập dịch vụ ở phía host. Worker chỉ nhận kết quả của thao tác được cho phép.
+The gateway holds credentials and service access on the host side. The worker receives only outcomes of authorized operations.
 
-Một lần chạy thường có các trạng thái:
+A single run typically transitions through:
 
-1. **Submitted:** nhận DSL và metadata.
-2. **Validated:** parse, semantic check và authorization đã hoàn tất.
-3. **Queued:** chờ tài nguyên worker.
-4. **Starting:** tạo sandbox và cấp context.
-5. **Running:** thực thi DSL.
-6. **Completed/Failed/Cancelled/Timed out:** kết thúc với trạng thái tương ứng.
-7. **Cleanup:** thu hồi credential, đóng handle, xóa dữ liệu tạm và giải phóng quota.
+1. **Submitted:** receives DSL and metadata.
+2. **Validated:** parsing, semantic checks, and authorization complete.
+3. **Queued:** waiting for worker resources.
+4. **Starting:** provisioning sandbox and injecting context.
+5. **Running:** executing DSL.
+6. **Completed/Failed/Cancelled/Timed out:** terminating with corresponding status.
+7. **Cleanup:** revoking credentials, closing handles, deleting temporary data, and releasing quotas.
 
-Cleanup phải xảy ra cả khi có exception, timeout hoặc worker crash. Có thể dùng finally block ở application layer và cơ chế thu hồi ở scheduler/orchestrator để tránh tài nguyên mồ côi.
+Cleanup must happen even on exceptions, timeouts, or worker crashes. Use `finally` blocks at the application layer alongside out-of-band reclamation in the scheduler/orchestrator to avoid orphaned resources.
 
-## 18. Quan sát và audit execution
+## 18. Observing and Auditing Executions
 
-Cô lập cũng giúp hiểu điều gì đã xảy ra trong một lần chạy. Các thông tin có thể ghi nhận:
+Isolation also helps track what happened during a run. Recorded data can include:
 
-- Execution ID và tenant ID.
-- Phiên bản DSL và runtime.
-- Thời điểm bắt đầu/kết thúc.
-- CPU, memory và output size.
-- Capability được sử dụng.
-- Số lần gọi service.
-- Trạng thái hoàn thành, lỗi hoặc bị hủy.
-- Diagnostic và source location liên quan.
+- Execution ID and tenant ID.
+- DSL and runtime versions.
+- Start/end timestamps.
+- CPU, memory, and output sizes.
+- Capabilities exercised.
+- Service call counts.
+- Completion, failure, or cancellation status.
+- Relevant diagnostics and source locations.
 
-Không nên ghi toàn bộ source text hoặc dữ liệu nhạy cảm vào log nếu không cần. Audit event nên mô tả hành động và danh tính theo chính sách, đồng thời bảo vệ nội dung secret.
+Avoid logging full source texts or sensitive data unnecessarily. Audit events should describe actions and identities per policy while protecting secret values.
 
-Một execution ID có thể được truyền qua worker, gateway và service để liên kết log của cùng một lần chạy. DSL có thể tạo lượng log lớn hoặc đưa nội dung không tin cậy vào log; cần giới hạn kích thước, tốc độ và thời gian lưu, đồng thời escape dữ liệu trước khi hiển thị.
+An execution ID can propagate across worker, gateway, and services to correlate logs for a single run. DSLs can emit excessive log volume or untrusted text into logs; cap log size, rate, and retention, and escape untrusted data before display.
 
-## 19. Xử lý lỗi và phục hồi
+## 19. Error Handling and Recovery
 
-Một execution có thể thất bại vì lỗi DSL, lỗi dịch vụ, hết quota hoặc lỗi hạ tầng. Cần phân biệt các loại này để quyết định retry hoặc báo lỗi.
+An execution can fail due to DSL errors, service errors, quota exhaustion, or infrastructure failures. Distinguish categories to decide retries or error reporting.
 
-| Loại lỗi | Ví dụ | Hành vi thường phù hợp |
+| Error Kind | Example | Typically Appropriate Behavior |
 |---|---|---|
-| DSL error | Type mismatch, undefined field | Không retry; trả diagnostic |
-| Policy violation | Capability không được cấp | Từ chối thao tác và audit |
-| Resource limit | Hết memory hoặc deadline | Kết thúc execution |
-| External transient error | Dịch vụ tạm thời unavailable | Retry có giới hạn nếu thao tác an toàn |
-| Worker crash | Process thoát bất thường | Đánh dấu failed, tạo worker mới |
-| Host failure | Node hoặc scheduler lỗi | Khôi phục theo trạng thái orchestration |
+| DSL error | Type mismatch, undefined field | Do not retry; return diagnostic |
+| Policy violation | Ungranted capability | Reject operation and audit |
+| Resource limit | Out of memory or deadline exceeded | Terminate execution |
+| External transient error | Service temporarily unavailable | Bounded retry if operation is safe |
+| Worker crash | Process exits abnormally | Mark failed, spawn fresh worker |
+| Host failure | Node or scheduler error | Recover per orchestration state |
 
-Không nên tự động retry mọi thao tác. Nếu DSL đã gửi email hoặc tạo giao dịch rồi worker crash trước khi ghi nhận kết quả, retry có thể gây hành động lặp. Host service cần idempotency key hoặc transaction semantics khi thao tác có tác dụng phụ.
+Never automatically retry every operation. If a DSL sent an email or created a transaction before the worker crashed prior to recording success, retrying can repeat the action. Host services need idempotency keys or transaction semantics for side-effecting operations.
 
-## 20. Cô lập plugin và host function
+## 20. Isolating Plugins and Host Functions
 
-Plugin mở rộng khả năng của DSL nhưng cũng mở rộng trust boundary. Một plugin có thể chạy code riêng, giữ state hoặc gọi API.
+Plugins extend DSL capabilities while also expanding trust boundaries. A plugin can execute custom code, hold state, or call APIs.
 
-Một số lựa chọn:
+Options include:
 
-- Chỉ cho phép plugin đã được duyệt và ký.
-- Chạy plugin trong process hoặc sandbox riêng nếu code không đáng tin cậy.
-- Cấp capability theo từng plugin.
-- Giới hạn thời gian, memory và số lần gọi.
-- Version hóa API và schema.
-- Kiểm soát dependency và nguồn tải plugin.
-- Không truyền secret chung cho mọi plugin.
-- Thu hồi plugin hoặc capability khi phát hiện rủi ro.
+- Allow only reviewed and signed plugins.
+- Run plugins in separate processes or sandboxes if code is untrusted.
+- Grant capabilities per plugin.
+- Cap duration, memory, and call counts.
+- Version APIs and schemas.
+- Control dependencies and plugin download sources.
+- Never share global secrets across plugins.
+- Revoke plugins or capabilities when risks emerge.
 
-Host function cũng cần được xem xét như API công khai của runtime. Một hàm tiện lợi nhưng có quyền quá rộng có thể làm mất hiệu lực của sandbox bên dưới.
+Host functions must also be treated as public runtime APIs. A convenient helper with overly broad privileges can invalidate underlying sandbox boundaries.
 
-## 21. Chọn mức cô lập phù hợp
+## 21. Selecting an Appropriate Isolation Level
 
-| Tình huống | Hướng tiếp cận thường dùng |
+| Scenario | Common Approach |
 |---|---|
-| Biểu thức thuần, không có I/O | Interpreter giới hạn operations |
-| Rule nội bộ, nguồn được kiểm soát | Runtime capability + process worker |
-| Plugin từ nhiều đội phát triển | Process/container riêng và API giới hạn |
-| DSL do khách hàng cung cấp | Container/VM hoặc Wasm kết hợp policy chặt |
-| Native extension không tin cậy | Ranh giới OS/VM mạnh, không chạy trong host process |
-| Workload cần môi trường nhất quán | Image/container bất biến hoặc VM template |
+| Pure expressions, no I/O | Operation-restricted interpreter |
+| Internal rules, controlled sources | Runtime capabilities + worker process |
+| Plugins from multiple engineering teams | Separate processes/containers and restricted APIs |
+| Customer-supplied DSL | Containers/VMs or Wasm combined with strict policies |
+| Untrusted native extensions | Strong OS/VM boundaries, never inside host process |
+| Workloads needing consistent environments | Immutable images/containers or VM templates |
 
-Đây là các hướng tham khảo. Quyết định cuối cùng cần dựa trên threat model, nền tảng triển khai và mức độ bảo đảm cần đạt.
+These are reference guidelines. Final decisions must rest on the threat model, deployment platform, and required assurance levels.
 
-### Defense in depth
+### Defense in Depth
 
-Một kiến trúc an toàn thường kết hợp:
+A secure architecture typically combines:
 
-1. Giới hạn khả năng trong DSL.
-2. Kiểm tra quyền tại host API.
-3. Chạy worker bằng danh tính riêng.
-4. Giới hạn filesystem và network.
-5. Đặt quota và deadline.
-6. Giám sát và audit.
-7. Có quy trình hủy, cleanup và cập nhật runtime.
+1. Restricting capabilities within the DSL.
+2. Enforcing permissions at host APIs.
+3. Running workers under dedicated identities.
+4. Restricting filesystem and network access.
+5. Setting quotas and deadlines.
+6. Monitoring and auditing.
+7. Maintaining cancellation, cleanup, and runtime patching procedures.
 
-Nếu một lớp bị cấu hình sai, các lớp còn lại vẫn có thể hạn chế tác động.
+If one layer is misconfigured, remaining layers can still limit impact.
 
-## 22. Những sai lầm thường gặp
+## 22. Common Mistakes
 
-**Chỉ dùng process riêng và cho rằng đã an toàn.** Process vẫn có thể dùng cùng user, credentials và filesystem với host. Cần kết hợp OS policy và capability.
+**Running a separate process and assuming it is already secure.** A process can still share the host's user, credentials, and filesystem. Pair with OS policies and capabilities.
 
-**Chỉ dùng container mặc định.** Container privileged, mount host rộng hoặc network mở có thể phá vỡ boundary. Cần cấu hình least privilege.
+**Using default container configurations.** Privileged containers, broad host mounts, or open networking break boundaries. Configure least privilege.
 
-**Cho DSL truy cập filesystem tùy ý.** Path traversal hoặc symbolic link có thể đưa thao tác ra ngoài workspace. Cần resolve và kiểm tra đường dẫn an toàn.
+**Giving DSLs arbitrary filesystem access.** Path traversal or symlinks can escape the workspace. Canonicalize and validate paths safely.
 
-**Cho phép network mặc định.** DSL có thể gửi dữ liệu ra ngoài hoặc dò mạng nội bộ. Dùng default deny và gateway/capability.
+**Allowing outbound network access by default.** DSLs can exfiltrate data or probe internal networks. Use default-deny and gateways/capabilities.
 
-**Truyền toàn bộ environment variables.** Worker có thể đọc secret hoặc credentials của ứng dụng. Chỉ truyền cấu hình cần thiết và dùng credential riêng.
+**Forwarding all environment variables.** Workers can read application secrets or credentials. Pass only needed config and issue dedicated credentials.
 
-**Chỉ giới hạn wall-clock timeout.** Một tác vụ có thể tạo quá nhiều memory hoặc file trước khi timeout. Cần nhiều quota độc lập.
+**Limiting only wall-clock timeout.** A task can allocate excessive memory or files before timing out. Enforce multiple independent quotas.
 
-**Tái sử dụng worker mà không reset state.** Biến global, cache hoặc handle có thể rò rỉ giữa các execution. Cần reset có kiểm chứng hoặc hủy worker.
+**Reusing workers without resetting state.** Globals, caches, or handles can leak across executions. Use verifiable resets or replace workers.
 
-**Retry thao tác có tác dụng phụ mà không có idempotency.** Có thể gửi thông báo hoặc tạo giao dịch nhiều lần. Cần idempotency key hoặc quy tắc transaction.
+**Retrying side-effecting operations without idempotency.** Can send duplicate alerts or create duplicate transactions. Use idempotency keys or transaction rules.
 
-**Cho host function quyền quá rộng.** Sandbox không thể bù cho API host thiếu kiểm tra authorization. Mỗi capability cần phạm vi hẹp.
+**Giving host functions overly broad permissions.** Sandboxes cannot compensate for host APIs lacking authorization checks. Scope each capability narrowly.
 
-**Không dọn tài nguyên sau crash.** Temporary file, credential và quota có thể bị giữ lại. Cleanup cần chạy cả trong đường lỗi và cơ chế phục hồi bên ngoài worker.
+**Failing to clean up resources after crashes.** Temporary files, credentials, and quotas remain held. Cleanup must run on error paths and via out-of-band orchestrator recovery.
 
-**Nhầm isolation với authorization.** Container tách môi trường nhưng không tự biết user có quyền đọc dataset nào. Authorization nghiệp vụ phải được kiểm tra riêng.
+**Confusing isolation with authorization.** Containers isolate environments yet do not know which datasets a user may read. Business authorization must be verified separately.
 
-## 23. Quy trình thiết kế runtime isolation
+## 23. Runtime Isolation Design Process
 
-Khi triển khai hệ thống thực thi DSL, có thể thực hiện theo trình tự:
+When deploying a DSL execution system, follow this sequence:
 
-1. Xác định nguồn cung cấp DSL và mức độ tin cậy của từng nguồn.
-2. Liệt kê dữ liệu, tài nguyên và dịch vụ cần bảo vệ.
-3. Xác định thao tác DSL thực sự cần và tạo allowlist capability.
-4. Chọn execution model: interpreter, process, container, VM hoặc Wasm.
-5. Tạo execution context gắn tenant, principal, deadline và quota.
-6. Cấp filesystem workspace riêng, giới hạn read/write và dung lượng.
-7. Thiết kế network policy mặc định chặn, chỉ mở destination cần thiết.
-8. Cấp credential riêng, thời hạn ngắn và quyền tối thiểu.
-9. Đặt CPU, memory, wall-clock, instruction và output limits.
-10. Xây dựng cancellation, worker termination và cleanup.
-11. Kiểm tra mọi host function theo capability và tenant context.
-12. Ghi nhận execution metadata và audit mà không làm lộ secret.
-13. Định nghĩa retry, idempotency và trạng thái lỗi.
-14. Quản lý phiên bản runtime, image, plugin và schema.
-15. Đánh giá lại threat model khi thêm khả năng mới vào DSL.
+1. Identify all DSL sources and the trust level of each source.
+2. List data, resources, and services requiring protection.
+3. Determine actual operations the DSL needs and build capability allowlists.
+4. Choose the execution model: interpreter, process, container, VM, or Wasm.
+5. Construct execution contexts bound to tenant, principal, deadline, and quotas.
+6. Provision dedicated filesystem workspaces with read/write and size limits.
+7. Design default-deny network policies, opening only required destinations.
+8. Issue dedicated, short-lived, least-privilege credentials.
+9. Set CPU, memory, wall-clock, instruction, and output limits.
+10. Build cancellation, worker termination, and cleanup.
+11. Enforce capability and tenant checks in every host function.
+12. Record execution metadata and audits without leaking secrets.
+13. Define retries, idempotency, and error states.
+14. Manage versions of runtimes, images, plugins, and schemas.
+15. Re-evaluate the threat model whenever adding new DSL capabilities.
 
-## 24. Câu hỏi tự kiểm tra
+## 24. Self-Assessment Questions
 
-1. Runtime isolation là gì và vì sao DSL cần cô lập môi trường chạy?
-2. Trust boundary và threat model giúp quyết định mức cô lập như thế nào?
-3. Phân biệt cô lập ở cấp language runtime, process, container và VM.
-4. Vì sao process riêng chưa đủ để bảo vệ host?
-5. Container sử dụng những cơ chế nào để giới hạn process, filesystem và tài nguyên?
-6. Khi nào VM hoặc microVM có thể phù hợp hơn container?
-7. WebAssembly giới hạn khả năng module như thế nào và host function tạo ra rủi ro gì?
-8. Capability-based design khác việc cấp một tài khoản có quyền rộng ra sao?
-9. Làm thế nào để giới hạn filesystem và tránh path traversal?
-10. Vì sao network egress cần default deny và kiểm tra redirect/DNS?
-11. Cách quản lý credential nào giúp tránh lộ secret giữa các execution?
-12. Phân biệt wall-clock timeout, CPU limit và instruction budget.
-13. Làm thế nào để ngăn một tenant truy cập dữ liệu của tenant khác?
-14. Confused deputy là gì và host function cần kiểm tra điều gì?
-15. Vì sao worker pool cần reset state hoặc thay worker?
-16. Deterministic execution hỗ trợ replay và điều tra lỗi như thế nào?
-17. Cần làm gì khi worker crash sau khi đã thực hiện một thao tác có tác dụng phụ?
-18. Hãy thiết kế runtime cho DSL workflow do khách hàng cung cấp, nêu capability, filesystem, network, quota và cleanup.
+1. What is runtime isolation and why do DSLs need isolated execution environments?
+2. How do trust boundaries and threat models guide choosing isolation levels?
+3. Distinguish isolation at language runtime, process, container, and VM levels.
+4. Why is a separate process alone insufficient to protect the host?
+5. Which mechanisms do containers use to restrict processes, filesystems, and resources?
+6. When might VMs or microVMs be more suitable than containers?
+7. How does WebAssembly restrict module capabilities and what risks do host functions pose?
+8. How does capability-based design differ from granting a broadly privileged account?
+9. How can you restrict filesystem access and prevent path traversal?
+10. Why does network egress require default-deny and redirect/DNS validation?
+11. Which credential management practices prevent leaking secrets across executions?
+12. Distinguish wall-clock timeout, CPU limit, and instruction budget.
+13. How do you prevent one tenant from accessing another tenant's data?
+14. What is a confused deputy and what must host functions verify?
+15. Why must worker pools reset state or replace workers?
+16. How does deterministic execution support replay and bug investigation?
+17. What must be done when a worker crashes after performing a side-effecting operation?
+18. Design a runtime for a customer-supplied workflow DSL, specifying capabilities, filesystem, network, quotas, and cleanup.
 
-Cô lập môi trường chạy giúp DSL thực thi trong phạm vi quyền và tài nguyên đã xác định. Khi kết hợp giới hạn ở cấp ngôn ngữ, hệ điều hành, filesystem, network, tenant và lifecycle, hệ thống có thể hỗ trợ nhiều execution mà vẫn kiểm soát được dữ liệu, tài nguyên và tác động của từng lần chạy.
-
+Runtime isolation keeps DSLs executing within defined permission and resource boundaries. Combining controls across language, operating system, filesystem, network, tenant, and lifecycle layers enables systems to support many executions while maintaining control over data, resources, and the effects of every run.

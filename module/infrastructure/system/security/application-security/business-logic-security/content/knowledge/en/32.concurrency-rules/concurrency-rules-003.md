@@ -1,55 +1,55 @@
 # Optimistic version checking
 
-## Mục tiêu bài học
+## Lesson objectives
 
-Optimistic version checking là cơ chế chỉ cho phép một thay đổi được áp dụng khi phiên bản dữ liệu hiện tại vẫn khớp với phiên bản mà thao tác đó dựa vào. Nếu dữ liệu đã thay đổi, hệ thống báo xung đột thay vì âm thầm dùng một quyết định được tính từ trạng thái cũ.
+Optimistic version checking is a mechanism that allows a change to be applied only when the current data version still matches the version on which the operation was based. If the data has changed, the system reports a conflict instead of silently applying a decision computed from a stale state.
 
-Trong bảo mật logic nghiệp vụ, cơ chế này giúp ngăn ghi đè cập nhật, phê duyệt một nội dung khác với nội dung đã xem và áp dụng một thao tác khi trạng thái nghiệp vụ đã chuyển. Hiệu quả bảo vệ phụ thuộc vào việc version bao phủ đúng dữ liệu cần bảo vệ và mọi đường ghi đều tuân thủ cùng quy tắc.
+In business logic security, this mechanism helps prevent lost updates, approving content different from what was viewed, and applying an operation after the business state has already transitioned. Protection effectiveness depends on the version covering the right data to protect and every write path obeying the same rule.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Nhận diện khoảng trống giữa lúc đọc, kiểm tra và ghi dữ liệu.
-- Thiết kế câu lệnh cập nhật nguyên tử với version kỳ vọng.
-- Kết hợp version với quyền theo đối tượng, state machine và transaction.
-- Xác định khi nào version của một bản ghi chưa đủ bảo vệ bất biến nhiều bản ghi.
-- Phân biệt xung đột cần người dùng xem lại với lỗi có thể retry an toàn.
-- Kiểm thử đồng thời bằng lịch thực thi có kiểm soát.
+- Identify the gap between reading, checking, and writing data.
+- Design atomic update statements with an expected version.
+- Combine versioning with object-level permissions, state machines, and transactions.
+- Determine when a single record's version is insufficient to protect multi-record invariants.
+- Distinguish conflicts requiring user review from errors that can be safely retried.
+- Test concurrency using controlled execution schedules.
 
-## 1. Vấn đề: quyết định đúng với dữ liệu cũ có thể sai khi được ghi
+## 1. Problem: a decision valid on stale data may be wrong at write time
 
-Giả sử một đơn hàng nháp có dòng sản phẩm với số lượng 2, tổng tiền 200.000 và `version=9`.
+Suppose a draft order has a line item with quantity 2, total amount 200,000, and `version=9`.
 
-Hai yêu cầu cùng đọc trạng thái này:
+Two requests both read this state:
 
-- A muốn đổi số lượng thành 4 và tính tổng tiền mới là 400.000.
-- B muốn đổi số lượng thành 5 và tính tổng tiền mới là 500.000.
+- A wants to change quantity to 4 and calculates a new total of 400,000.
+- B wants to change quantity to 5 and calculates a new total of 500,000.
 
-Nếu cả hai chỉ cập nhật theo ID, yêu cầu ghi sau có thể thay kết quả của yêu cầu ghi trước mà không biết đã có thay đổi khác.
+If both update only by ID, the later write can replace the result of the earlier write without knowing another change occurred.
 
-| Thời điểm | Yêu cầu A | Yêu cầu B | Trạng thái lưu trữ |
+| Time | Request A | Request B | Stored state |
 |---|---|---|---|
-| T1 | Đọc số lượng 2, version 9 | | Số lượng 2, version 9 |
-| T2 | | Đọc số lượng 2, version 9 | Số lượng 2, version 9 |
-| T3 | Ghi số lượng 4 | | Số lượng 4 |
-| T4 | | Ghi số lượng 5 | Số lượng 5; thay đổi của A không được nhận biết |
+| T1 | Read quantity 2, version 9 | | Quantity 2, version 9 |
+| T2 | | Read quantity 2, version 9 | Quantity 2, version 9 |
+| T3 | Write quantity 4 | | Quantity 4 |
+| T4 | | Write quantity 5 | Quantity 5; A's change goes undetected |
 
-Đây là một dạng mất cập nhật, thường gọi là lost update. Tác động nghiệp vụ có thể lớn hơn một trường dữ liệu: tổng tiền, giới hạn mua, quyết định duyệt hoặc tài liệu đi kèm có thể không còn tương ứng với điều người dùng đã xem.
+This is a form of lost update. The business impact can go beyond a single field: totals, purchase limits, approval decisions, or attached documents may no longer correspond to what the user viewed.
 
-Với kiểm tra version, cả hai yêu cầu phải gửi điều kiện `expectedVersion=9`. Một yêu cầu cập nhật thành công và tăng version lên 10. Yêu cầu còn lại không còn thỏa điều kiện nên phải nhận xung đột.
+With version checking, both requests must supply `expectedVersion=9`. One request updates successfully and increments the version to 10. The other no longer satisfies the condition and must receive a conflict.
 
-Cơ chế này không quyết định A hay B đáng được ưu tiên. Nó bảo đảm hai ý định cùng dựa vào một phiên bản không âm thầm ghi đè nhau.
+This mechanism does not decide whether A or B deserves priority. It ensures two intents based on the same version do not silently overwrite each other.
 
-## 2. Nguyên tắc cốt lõi: so sánh và cập nhật trong cùng thao tác nguyên tử
+## 2. Core principle: compare and update in the same atomic operation
 
-Một kiểm tra trong mã ứng dụng chưa đủ:
+A check in application code is not enough:
 
 ```text
-current = đọc đơn hàng
-nếu current.version == expectedVersion:
-    cập nhật đơn hàng chỉ theo ID
+current = read order
+if current.version == expectedVersion:
+    update order by ID only
 ```
 
-Dữ liệu có thể đổi sau câu `if` và trước câu cập nhật. Cần đưa điều kiện version vào chính thao tác ghi:
+Data can change after the `if` statement and before the update statement. Put the version condition inside the write operation itself:
 
 ```sql
 UPDATE purchase_order
@@ -61,21 +61,21 @@ WHERE tenant_id = :authenticatedTenantId
   AND version = :expectedVersion;
 ```
 
-Các tham số phải được bind bằng cơ chế truy vấn có tham số, không ghép trực tiếp chuỗi người dùng vào SQL.
+Parameters must be bound via parameterized queries; never concatenate user strings directly into SQL.
 
-- Cập nhật đúng 1 dòng: điều kiện ghi đã khớp ở lần thực thi đó.
-- Cập nhật 0 dòng: ít nhất một điều kiện không còn đúng hoặc đối tượng không thuộc phạm vi truy vấn.
-- Không được bỏ điều kiện version rồi chạy lại cùng thay đổi để “khắc phục” kết quả 0 dòng.
+- Exactly 1 row updated: write conditions matched for that execution.
+- 0 rows updated: at least one condition no longer holds or the object is outside query scope.
+- Never drop the version condition and re-run the same change to "fix" a 0-row result.
 
-Số dòng cập nhật bằng 1 chưa có nghĩa toàn bộ nghiệp vụ đã commit. Nếu transaction sau đó thất bại, thay đổi và version phải cùng rollback.
+An updated row count of 1 does not yet mean the whole business operation committed. If the transaction fails later, the change and version must roll back together.
 
-Khi dùng kiểu số nguyên hữu hạn cho version, phải có chính sách tránh tràn số. Không để bộ đếm quay về giá trị cũ hoặc bị reset bởi import, script sửa dữ liệu hay quá trình phục hồi.
+When using a finite integer type for version, enforce an overflow-prevention policy. Never allow the counter to wrap back to old values or be reset by imports, data-fix scripts, or recovery processes.
 
-## 3. Xác định dữ liệu nào phải được version bảo vệ
+## 3. Identify which data must be protected by version
 
-Version nên đại diện cho phạm vi mà quyết định nghiệp vụ dựa vào. Phạm vi đó thường là một aggregate: tập dữ liệu có những bất biến cần được duy trì cùng nhau.
+The version should represent the scope on which the business decision depends. That scope is typically an aggregate: a set of data with invariants that must be maintained together.
 
-Ví dụ một đơn hàng có:
+For example, an order contains:
 
 ```text
 PurchaseOrder
@@ -89,24 +89,24 @@ PurchaseOrder
         unitPriceSnapshot
 ```
 
-Nếu quyết định phê duyệt dựa vào các dòng hàng và tổng tiền, mọi thay đổi ảnh hưởng những dữ liệu đó phải làm thay đổi version của đơn hàng hoặc một snapshot được liên kết rõ ràng với version đó.
+If an approval decision relies on the line items and total amount, every change affecting that data must change the order's version or a snapshot explicitly linked to that version.
 
-| Thay đổi | Có cần tác động tới version dùng để bảo vệ nội dung đơn hàng? |
+| Change | Must it affect the version protecting order content? |
 |---|---|
-| Đổi số lượng, sản phẩm hoặc giá được phép áp dụng | Có |
-| Thêm hoặc xóa dòng | Có |
-| Chuyển `DRAFT` sang `SUBMITTED` | Có |
-| Đổi tài liệu làm bằng chứng phê duyệt | Có, hoặc đổi định danh snapshot được kiểm tra cùng version |
-| Cập nhật thông tin kỹ thuật không ảnh hưởng quyết định | Tùy mô hình; có thể tách version nếu không làm mất bất biến |
-| Thay đổi dữ liệu ngoài aggregate, như hạn mức chung của dự án | Cần cơ chế bảo vệ riêng cho dữ liệu ngoài đó |
+| Changing quantity, product, or applicable price | Yes |
+| Adding or deleting a line item | Yes |
+| Transitioning `DRAFT` to `SUBMITTED` | Yes |
+| Changing supporting approval documents | Yes, or changing a snapshot identifier checked alongside version |
+| Updating technical metadata not affecting decisions | Depends on model; version can be separated if invariants are preserved |
+| Changing data outside the aggregate, like shared project quota | Requires a separate protection mechanism for that external data |
 
-Không nên có một đường API cập nhật dòng và tăng version, trong khi tác vụ import hoặc admin script sửa trực tiếp dòng mà không thay đổi version gốc. Khi đó, người duyệt có thể thấy version không đổi dù nội dung thực tế đã khác.
+Avoid having an API path that updates lines and increments the version while an import job or admin script modifies lines directly without changing the root version. Otherwise, an approver may see an unchanged version even though the actual content changed.
 
-Đối với một màn hình tổng hợp nhiều nguồn, version của riêng đơn hàng không tự bao phủ bảng giá, quyền truy cập, hạn mức dự án hoặc tồn kho. Cần xác định dữ liệu nào được chốt thành snapshot và dữ liệu nào phải kiểm tra lại khi ghi.
+For a screen aggregating multiple sources, the order's own version does not automatically cover price lists, access permissions, project quotas, or stock. Determine which data is frozen as a snapshot and which must be re-checked at write time.
 
-## 4. Hợp đồng yêu cầu: version biểu diễn điều kiện, không biểu diễn quyền
+## 4. Request contract: version expresses a condition, not permission
 
-Một lệnh sửa số lượng có thể có dạng:
+A quantity-update command may look like:
 
 ```json
 {
@@ -117,46 +117,46 @@ Một lệnh sửa số lượng có thể có dạng:
 }
 ```
 
-Máy chủ vẫn phải tự xác định tenant từ ngữ cảnh xác thực, kiểm tra quyền sửa đơn hàng và xác minh dòng thuộc đúng đơn hàng.
+The server must still determine the tenant from the authenticated context, check permission to edit the order, and verify the line belongs to the exact order.
 
-`expectedVersion` có ba tính chất cần giữ:
+`expectedVersion` has three properties to preserve:
 
-1. Nó mô tả phiên bản mà phía gọi đã dựa vào.
-2. Máy chủ so sánh nó với dữ liệu thực, không dùng nó để tự gán version hiện tại.
-3. Nó không phải bí mật, chữ ký, quyền truy cập hoặc bằng chứng rằng người dùng thật sự đã đọc nội dung.
+1. It describes the version the caller relied upon.
+2. The server compares it against actual data rather than using it to set the current version.
+3. It is not a secret, signature, access right, or proof that the user actually read the content.
 
-Một người dùng gửi đúng version của đơn hàng ngoài quyền vẫn phải bị từ chối. Một người gửi version rất lớn không được làm bộ đếm nhảy tới giá trị đó. Thiếu version cũng không được hiểu là bỏ qua kiểm tra đối với thao tác yêu cầu điều kiện này.
+A user sending the right version of an out-of-scope order must still be rejected. A user sending a huge version must not make the counter jump to that value. Missing version must also not be interpreted as skipping the check for an operation requiring this condition.
 
-Nếu HTTP API dùng `ETag` và `If-Match`, cần thiết kế validator phù hợp với tài nguyên hoặc biểu diễn được bảo vệ và ánh xạ đúng về điều kiện ghi. Không dùng một ETag không bao phủ phần dữ liệu đã thay đổi rồi cho rằng nó tương đương version nghiệp vụ. Có thể dùng version trong body nếu đó là hợp đồng được chọn; các đường gọi khác nhau phải có ngữ nghĩa nhất quán.
+If an HTTP API uses `ETag` and `If-Match`, design a validator matching the protected resource or representation and map it accurately to the write condition. Do not use an ETag that fails to cover changed data and assume it equals a business version. Version in the body can be used if that is the chosen contract; different call paths must share consistent semantics.
 
-## 5. Duy trì version mà người dùng đã dựa vào
+## 5. Preserve the version the user relied upon
 
-Một lỗi dễ gặp là đọc lại dữ liệu mới nhất rồi thay luôn version kỳ vọng của phía gọi:
+A common mistake is reading the latest data and replacing the caller's expected version:
 
 ```text
-client gửi expectedVersion = 9
-server đọc thấy version = 10
-server dùng version = 10 để cập nhật ý định được tính từ version 9
+client sends expectedVersion = 9
+server reads version = 10
+server uses version = 10 to write an intent computed from version 9
 ```
 
-Cách này làm câu lệnh cập nhật có vẻ an toàn nhưng bỏ qua xung đột mà người dùng cần biết.
+This makes the update statement look safe while hiding the conflict the user needs to know about.
 
-Luồng hợp lệ thường là:
+A valid flow is typically:
 
-1. Nhận version kỳ vọng từ lệnh và kiểm tra kiểu, miền giá trị.
-2. Đọc dữ liệu trong phạm vi được phép.
-3. Nếu snapshot đọc được khác version kỳ vọng, dừng hoặc đi vào một quy trình gộp đã được thiết kế rõ ràng.
-4. Kiểm tra quyền, trạng thái và tính toán giá trị mới từ dữ liệu tin cậy.
-5. Ghi với điều kiện version kỳ vọng ban đầu.
-6. Nếu câu ghi không cập nhật đúng một bản ghi, rollback và báo xung đột hoặc lỗi phạm vi thích hợp.
+1. Receive the expected version from the command and validate type and range.
+2. Read data within the authorized scope.
+3. If the read snapshot differs from expected version, stop or enter an explicitly designed merge workflow.
+4. Check permissions, state, and calculate new values from trusted data.
+5. Write with the original expected version condition.
+6. If the write does not update exactly one record, roll back and report an appropriate conflict or scope error.
 
-Kiểm tra ở bước 3 giúp báo lỗi sớm. Điều kiện ghi ở bước 5 vẫn bắt buộc vì dữ liệu có thể đổi giữa hai bước đó.
+Checking at step 3 fails fast. The write condition at step 5 remains mandatory because data can change between those two steps.
 
-Nếu thao tác được thiết kế là một ý định có thể tính lại trên trạng thái mới, việc retry phải đọc, kiểm tra và tính lại toàn bộ phần liên quan. Nó không phải một ngoại lệ cho phép ghi đè bằng kết quả tính từ snapshot cũ.
+If an operation is designed as an intent that can be recomputed on a fresh state, retrying must re-read, re-check, and recompute all related parts. It is not an exception permitting overwrites using results computed from an old snapshot.
 
-## 6. Ví dụ SQL: thay số lượng và tổng tiền trong một transaction
+## 6. SQL example: updating quantity and total in one transaction
 
-Giả sử máy chủ đã xác minh số lượng hợp lệ, tra đúng dòng hàng và tính tổng mới theo chính sách giá của đơn hàng. Các giá trị tiền không được lấy tùy ý từ request.
+Assume the server has validated the quantity, looked up the exact line item, and calculated the new total under the order's pricing policy. Monetary values must never be taken arbitrarily from the request.
 
 ```sql
 BEGIN;
@@ -169,8 +169,8 @@ WHERE tenant_id = :authenticatedTenantId
   AND status = 'DRAFT'
   AND version = :expectedVersion;
 
--- Mã ứng dụng phải kiểm tra đúng 1 dòng được cập nhật.
--- Nếu không đạt: ROLLBACK, không chạy tiếp các thay đổi phụ thuộc.
+-- Application code must verify exactly 1 row updated.
+-- If not met: ROLLBACK, do not proceed with dependent changes.
 
 UPDATE order_line
 SET quantity = :validatedQuantity
@@ -178,7 +178,7 @@ WHERE tenant_id = :authenticatedTenantId
   AND order_id = :orderId
   AND id = :lineId;
 
--- Mã ứng dụng tiếp tục kiểm tra đúng 1 dòng được cập nhật.
+-- Application code continues to verify exactly 1 row updated.
 
 INSERT INTO order_audit (
     tenant_id, order_id, actor_id, event_type, from_version, to_version
@@ -190,23 +190,23 @@ INSERT INTO order_audit (
 COMMIT;
 ```
 
-Khối SQL minh họa thứ tự thao tác; các dòng comment không tự tạo cơ chế rollback. Service phải kiểm tra update count, bắt lỗi và điều khiển transaction tương ứng.
+The SQL block illustrates the sequence of operations; comment lines do not automatically implement rollback. The service must inspect update counts, catch errors, and control the transaction accordingly.
 
-Các điều kiện để ví dụ bảo vệ được dữ liệu:
+Conditions for the example to protect data:
 
-- Mọi đường sửa nội dung liên quan đều tham gia cơ chế version của đơn hàng.
-- Dòng hàng được xác minh thuộc đúng đơn hàng, và việc cập nhật dòng, tổng tiền, version, audit nằm trong cùng transaction.
-- Chính sách quyền được thực thi trong phạm vi thích hợp; điều kiện tenant không thay thế đầy đủ kiểm tra quyền sửa.
-- `serverCalculatedTotal` được tính từ dữ liệu mà version bảo vệ hoặc từ các phụ thuộc được kiểm soát riêng.
-- Nếu có một lỗi sau cập nhật đơn hàng, transaction rollback cả version lẫn dữ liệu nghiệp vụ.
+- Every path modifying related content participates in the order's version mechanism.
+- The line item is verified to belong to the exact order, and updating the line, total amount, version, and audit occur in the same transaction.
+- Permission policies are enforced within the proper scope; tenant filtering does not substitute for edit permission checks.
+- `serverCalculatedTotal` is computed from data protected by the version or from separately controlled dependencies.
+- If any error occurs after updating the order, the transaction rolls back both the version and the business data.
 
-Cập nhật root trước giúp xác lập quyền thực hiện lần ghi theo version trước khi áp dụng thay đổi phụ thuộc. Điều đó không thay thế việc kiểm tra các bất biến trên trạng thái kết quả, chẳng hạn giới hạn tổng tiền hoặc tổng số lượng.
+Updating the root first establishes the right to execute this write by version before applying dependent changes. That does not replace checking invariants on the resulting state, such as total amount or total quantity limits.
 
-## 7. Ví dụ Java với JDBC: bắt buộc kiểm tra số dòng cập nhật
+## 7. Java example with JDBC: mandatory updated row count check
 
-Đoạn Java 17 sau minh họa lớp ghi dữ liệu, không phải một endpoint hoàn chỉnh. `ValidatedChange` là kế hoạch do service tạo sau khi kiểm tra quyền và nghiệp vụ; không bind trực tiếp `newTotal` hoặc `tenantId` từ request của người dùng vào record này.
+The following Java 17 snippet illustrates the data-writing layer, not a complete endpoint. `ValidatedChange` is a plan created by the service after authorization and business checks; never bind `newTotal` or `tenantId` directly from user request input into this record.
 
-Đối với ví dụ, tổng tiền đã được tính từ snapshot nội dung đơn hàng tương ứng `expectedVersion`. Những phụ thuộc khác, nếu có, cần được service bảo vệ riêng.
+For this example, the total amount has been computed from the order content snapshot matching `expectedVersion`. Other dependencies, if any, must be protected separately by the service.
 
 ```java
 import java.math.BigDecimal;
@@ -284,36 +284,36 @@ public final class OptimisticQuantityWriter {
 }
 ```
 
-Việc bind UUID bằng `setObject` phụ thuộc khả năng driver và kiểu cột đã chọn. Nếu cơ sở dữ liệu lưu UUID theo kiểu khác, dùng ánh xạ tương ứng; không chuyển thành ghép chuỗi SQL.
+Binding UUIDs with `setObject` depends on driver capabilities and chosen column type. If the database stores UUIDs in another type, use the corresponding mapping; never fall back to SQL string concatenation.
 
-Caller phải điều khiển transaction và không trả thành công trước commit:
+The caller must manage the transaction and never return success before commit:
 
 ```text
-mở connection và bắt đầu transaction
+open connection and start transaction
 try:
-    tải dữ liệu, xác minh quyền và tạo kế hoạch hợp lệ
+    load data, verify permissions, and build valid plan
     nextVersion = applyInTransaction(connection, plan)
-    ghi audit, kết quả idempotency và outbox nếu cần
+    write audit, idempotency result, and outbox if needed
     commit
-    trả kết quả thành công với nextVersion
-catch bất kỳ lỗi làm thao tác không hợp lệ:
+    return success result with nextVersion
+catch any error invalidating the operation:
     rollback
-    phân loại lỗi để phản hồi hoặc retry
+    classify error for response or retry
 ```
 
-Nếu cập nhật dòng hàng thất bại sau khi root đã tăng version, không được bắt lỗi rồi vẫn commit root. Tương tự, một framework có cơ chế transaction cần được cấu hình để loại lỗi xung đột thực sự làm rollback theo hợp đồng của nó.
+If updating the order line fails after the root already incremented its version, never catch the error and still commit the root. Similarly, a framework with transaction management must be configured so conflict exception types actually trigger rollback per its contract.
 
-Ví dụ cố ý giữ việc đọc và quyết định nghiệp vụ ở service. Repository thực hiện cập nhật có điều kiện; nó không tự chữa xung đột bằng cách đọc version mới rồi ghi lại.
+The example intentionally keeps reading and business decisions in the service. The repository performs conditional writes; it does not self-heal conflicts by reading a new version and writing back.
 
-## 8. Kết hợp với state machine và quyết định phê duyệt
+## 8. Combining with state machines and approval decisions
 
-### 8.1. Version và trạng thái có trách nhiệm khác nhau
+### 8.1. Version and state have different responsibilities
 
-Điều kiện `status='DRAFT'` trả lời: trạng thái hiện tại có cho phép sửa không?
+The condition `status='DRAFT'` answers: does the current state permit editing?
 
-Điều kiện `version=:expectedVersion` trả lời: dữ liệu còn đúng phiên bản mà ý định này dựa vào không?
+The condition `version=:expectedVersion` answers: is the data still at the exact version this intent was based on?
 
-Một đơn hàng có thể đi qua:
+An order may go through:
 
 ```text
 DRAFT, version 9
@@ -321,13 +321,13 @@ DRAFT, version 9
     -> DRAFT, version 11
 ```
 
-Trạng thái cuối vẫn là `DRAFT`, nhưng yêu cầu sửa từ version 9 đã cũ. Chỉ kiểm tra trạng thái sẽ không phát hiện chu trình này. Đây là một tình huống tương tự vấn đề ABA: giá trị quan sát quay lại như trước, trong khi lịch sử ở giữa đã thay đổi.
+The final state is still `DRAFT`, yet an edit request from version 9 is stale. Checking state alone would miss this cycle. This resembles the ABA problem: the observed value returns to what it was before, while intermediate history changed.
 
-Version phải tiếp tục tăng khi chuyển trạng thái; không reset về 0 khi trả hồ sơ về nháp.
+Version must keep incrementing across state transitions; never reset it to 0 when returning a record to draft.
 
-### 8.2. Phê duyệt phải gắn với nội dung đã xem
+### 8.2. Approval must bind to viewed content
 
-Một thao tác duyệt có thể yêu cầu:
+An approval operation may require:
 
 ```sql
 UPDATE purchase_order
@@ -340,56 +340,56 @@ WHERE tenant_id = :authenticatedTenantId
   AND version = :reviewedVersion;
 ```
 
-Máy chủ còn phải kiểm tra quyền duyệt, quy tắc phân tách người tạo và người duyệt nếu có, cùng các điều kiện nghiệp vụ khác. Nếu số dòng cập nhật không bằng 1, không tạo một bản ghi phê duyệt thành công độc lập bên ngoài transaction.
+The server must also verify approval permission, requester–approver separation of duties if applicable, and other business conditions. If the updated row count is not 1, do not create an independent successful approval record outside the transaction.
 
-`reviewedVersion` chỉ hữu ích khi nó bao phủ nội dung mà người duyệt đã xem. Nếu thay file đính kèm không làm đổi version hoặc snapshot liên quan, câu lệnh trên vẫn có thể duyệt nội dung khác với nội dung đã xem.
+`reviewedVersion` is only useful if it covers the content the approver viewed. If replacing an attachment does not change the version or associated snapshot, the statement above can still approve content different from what was viewed.
 
-Quyết định duyệt nên lưu version hoặc snapshot nguồn đã được chấp thuận, không chỉ trạng thái cuối. Version mới sau chuyển trạng thái và version nội dung được xét duyệt cần được diễn giải rõ trong audit.
+The approval decision should record the approved source version or snapshot, not only the final state. The new version after state transition and the content version evaluated for approval must be clearly distinguished in the audit log.
 
-## 9. Quyền truy cập cũng có thể thay đổi đồng thời
+## 9. Access permissions can also change concurrently
 
-Kiểm tra version dữ liệu không tự bảo vệ quyền. Ví dụ:
+Data version checking does not automatically protect permissions. For example:
 
 ```text
-T1: dịch vụ đọc quyền của người được ủy quyền, thấy còn hiệu lực
-T2: quản trị viên thu hồi ủy quyền
-T3: dịch vụ cập nhật đơn hàng với version vẫn khớp
+T1: service reads delegate's permission, finds it valid
+T2: administrator revokes delegation
+T3: service updates order with matching version
 ```
 
-Nếu quyền ủy quyền không nằm trong phạm vi version đơn hàng, điều kiện version không phát hiện thay đổi ở T2.
+If delegation permissions are not within the order's version scope, the version condition does not detect the change at T2.
 
-Hệ thống phải xác định rõ thời điểm mà quyết định quyền có hiệu lực và cơ chế nhất quán tương ứng. Tùy chính sách, có thể kiểm tra quyền trong điều kiện ghi, kiểm tra một authorization revision, hoặc phối hợp khóa hay transaction với dữ liệu quyền.
+The system must define clearly when permission decisions take effect and the corresponding consistency mechanism. Depending on policy, check permissions within the write condition, check an authorization revision, or coordinate locks or transactions with permission data.
 
-Một phép đọc quyền trước đó trong cùng transaction không mặc nhiên giải quyết mọi lịch thu hồi quyền. Cần xem cơ chế isolation và cách đường thu hồi quyền tham gia cùng quy tắc.
+An earlier permission read inside the same transaction does not by default resolve every revocation schedule. Inspect the isolation mechanism and how permission revocation paths participate in the same rules.
 
-Không đưa ra bảo đảm “thu hồi có hiệu lực ngay trước commit” nếu cách triển khai chỉ dùng một snapshot quyền đã đọc từ đầu. Với tác vụ nền và lệnh bị trì hoãn, cần quyết định kiểm tra lại quyền tại thời điểm thực thi theo chính sách nghiệp vụ.
+Do not promise "revocation takes effect right up to commit" if the implementation only uses a permission snapshot read at the start. For background tasks and delayed commands, decide whether to re-check permissions at execution time per business policy.
 
-## 10. Giới hạn: version từng bản ghi không tự bảo vệ bất biến nhiều bản ghi
+## 10. Limitation: per-record version does not automatically protect multi-record invariants
 
-### 10.1. Ví dụ write skew với ngân sách chung
+### 10.1. Write skew example with shared budget
 
-Một dự án còn ngân sách 100 đơn vị. Hai yêu cầu tạo cam kết chi:
+A project has 100 units of remaining budget. Two requests create spending commitments:
 
-- A tạo khoản 80 trên chứng từ A.
-- B tạo khoản 80 trên chứng từ B.
+- A creates an item of 80 on document A.
+- B creates an item of 80 on document B.
 
-Cả hai đọc tổng cam kết hiện tại bằng 0. Mỗi yêu cầu sửa một chứng từ khác nhau, với version khác nhau, nên các điều kiện version riêng lẻ đều có thể thành công. Tổng cam kết sau đó thành 160, vi phạm giới hạn 100.
+Both read the current total commitment as 0. Each request modifies a different document with different versions, so individual version checks can both succeed. Total commitments then become 160, violating the 100 limit.
 
-Đây là một dạng write skew: các transaction ghi vào các bản ghi khác nhau nhưng cùng phá một bất biến được tính từ tập dữ liệu chung.
+This is a form of write skew: transactions write to different records yet jointly break an invariant computed over a shared dataset.
 
-Không thể giải quyết chỉ bằng việc thêm `version` vào mỗi chứng từ nếu các yêu cầu không tranh chấp trên một điều kiện bao phủ ngân sách chung.
+Adding `version` to each document cannot solve this if requests do not contend on a condition covering the shared budget.
 
-### 10.2. Chọn ranh giới kiểm soát phù hợp
+### 10.2. Choose an appropriate control boundary
 
-| Cách tiếp cận | Cơ chế bảo vệ |
+| Approach | Protection mechanism |
 |---|---|
-| Aggregate ngân sách có revision | Mọi thay đổi cam kết phải cập nhật có điều kiện cùng root ngân sách trong transaction |
-| Cập nhật số dư có điều kiện | Chỉ tăng mức sử dụng nếu tổng sau thay đổi không vượt hạn mức |
-| Khóa tài nguyên chung | Mọi đường ghi đọc và cập nhật bất biến dưới cùng quy ước khóa |
-| Isolation mạnh hơn | Thiết kế transaction với khả năng phát hiện lịch không hợp lệ và xử lý rollback/retry |
-| Ràng buộc lưu trữ phù hợp | Dùng constraint cho những bất biến có thể biểu diễn trực tiếp trong mô hình |
+| Versioned budget aggregate | Every commitment change must conditionally update the shared budget root in the transaction |
+| Conditional balance update | Increase utilization only if the post-change total does not exceed the limit |
+| Shared resource lock | All write paths read and update the invariant under the same locking convention |
+| Stronger isolation | Design transactions to detect invalid schedules and handle rollback/retry |
+| Appropriate storage constraints | Use constraints for invariants directly expressible in the schema |
 
-Ví dụ một cập nhật điều kiện cho ngân sách:
+Example of a conditional budget update:
 
 ```sql
 UPDATE project_budget
@@ -402,199 +402,199 @@ WHERE tenant_id = :authenticatedTenantId
   AND committed_amount + :amount <= limit_amount;
 ```
 
-Việc tạo chứng từ và tăng cam kết phải cùng transaction. Giá trị tiền phải dùng kiểu và đơn vị phù hợp, cùng kiểm tra tràn miền số theo cách triển khai.
+Creating the document and increasing the commitment must occur in the same transaction. Monetary values must use suitable types and units, with range-overflow validation per implementation.
 
-Nếu bất biến là “chỉ có một yêu cầu đang mở” hoặc “không được tạo thêm khi đã có bản ghi thỏa điều kiện”, nó còn liên quan tới sự xuất hiện của bản ghi mới. Version của những hàng đã đọc không tự phát hiện mọi trường hợp thêm hàng. Cần ràng buộc duy nhất, root chung hoặc cơ chế kiểm soát tương ứng với bất biến đó.
+If the invariant is "only one open request" or "do not insert another when a matching record already exists," it also involves the appearance of new records. Versions of already-read rows do not automatically detect all row insertions. Use unique constraints, a shared root, or a control mechanism matching that invariant.
 
-## 11. Optimistic checking không đồng nghĩa không có khóa
+## 11. Optimistic checking does not mean lock-free
 
-Tên “optimistic” mô tả cách giả định xung đột không thường xuyên rồi xác nhận điều kiện khi ghi. Nó không có nghĩa cơ sở dữ liệu không dùng khóa nội bộ.
+The name "optimistic" describes assuming conflicts are rare and confirming conditions at write time. It does not mean the database uses no internal locks.
 
-Một câu `UPDATE` có điều kiện vẫn có thể chờ transaction khác đang giữ tài nguyên cần thiết. Kết quả có thể là cập nhật thành công, không có dòng phù hợp, timeout hoặc một lỗi cạnh tranh khác tùy hệ quản trị và mức isolation.
+A conditional `UPDATE` can still wait for another transaction holding the needed resource. Outcomes may be a successful update, zero matching rows, a timeout, or another concurrency error depending on the DBMS and isolation level.
 
-Vì vậy, service cần xử lý cả xung đột nghiệp vụ và lỗi transaction. Không giả định mọi cạnh tranh đều chỉ biểu hiện bằng update count bằng 0.
+Therefore, the service needs to handle both business conflicts and transaction errors. Do not assume all contention manifests solely as an update count of 0.
 
-| Đặc tính | Optimistic version checking | Khóa bi quan |
+| Property | Optimistic version checking | Pessimistic locking |
 |---|---|---|
-| Cách phối hợp | Đọc rồi xác nhận version khi ghi | Giành quyền truy cập tài nguyên trước phần xử lý cần bảo vệ |
-| Chi phí khi ít xung đột | Thường thuận tiện cho các thao tác ngắn | Có thể giữ khóa lâu hơn nếu phạm vi xử lý rộng |
-| Khi xung đột thường xuyên | Có nhiều rollback hoặc yêu cầu xem lại | Có thể tạo chờ đợi và tranh chấp khóa |
-| Bảo vệ ý định dựa trên màn hình cũ | Version kỳ vọng thể hiện điều kiện rõ ràng | Khóa ở transaction ngắn không tự bao phủ khoảng thời gian người dùng đang đọc màn hình |
-| Bất biến nhiều bản ghi | Cần đúng ranh giới version | Cần đúng tài nguyên và quy ước khóa |
+| Coordination style | Read, then confirm version at write time | Acquire resource access before the protected work |
+| Cost under low contention | Often convenient for short operations | May hold locks longer if processing scope is wide |
+| Under frequent contention | Produces many rollbacks or review prompts | Can cause waiting and lock contention |
+| Protecting intent from stale screen | Expected version expresses the condition explicitly | Short transaction locks do not cover user think time |
+| Multi-record invariants | Requires correct version boundaries | Requires correct resource and locking conventions |
 
-Có thể kết hợp version kỳ vọng từ phía gọi với khóa trong transaction để bảo vệ một bất biến phức tạp. Hai cơ chế giải quyết những phần khác nhau của bài toán.
+Expected version from the caller can be combined with in-transaction locking to protect complex invariants. Both mechanisms solve different parts of the problem.
 
-Không giữ transaction hoặc khóa cơ sở dữ liệu trong suốt thời gian người dùng đọc màn hình, chờ phê duyệt hay thực hiện một cuộc gọi mạng dài.
+Never hold database transactions or locks open while a user reads a screen, waits for approval, or makes a long network call.
 
-## 12. Xung đột và retry: giữ đúng ý định nghiệp vụ
+## 12. Conflicts and retries: preserve business intent
 
-### 12.1. Những trường hợp nên yêu cầu xem lại
+### 12.1. Cases that require user review
 
-Không tự động thay version rồi áp dụng lại các thao tác mà quyết định phụ thuộc mạnh vào snapshot:
+Do not automatically swap versions and replay operations whose decisions depend heavily on a snapshot:
 
-- Phê duyệt tổng tiền hoặc tài liệu đã xem.
-- Ghi đè một biểu mẫu gồm nhiều trường.
-- Thay thế nội dung hoặc bằng chứng nghiệp vụ.
-- Đặt một giá trị tuyệt đối dựa trên lựa chọn cũ.
+- Approving a viewed total amount or document.
+- Overwriting a multi-field form.
+- Replacing business content or evidence.
+- Setting an absolute value based on an old choice.
 
-Khi đó, trả xung đột và cho phía gọi tải lại dữ liệu, xem khác biệt rồi gửi ý định mới nếu vẫn muốn thực hiện.
+In such cases, return a conflict and let the caller reload data, inspect differences, and submit a new intent if desired.
 
-### 12.2. Những trường hợp có thể tính lại
+### 12.2. Cases that can be recomputed
 
-Một ý định như “thêm một đơn vị” có thể được thiết kế để tính lại trên trạng thái mới. Tuy nhiên, retry phải kiểm tra lại quyền, trạng thái, giá, giới hạn và mọi phụ thuộc liên quan.
+An intent like "add one unit" can be designed to recompute on the new state. However, retrying must re-check permissions, state, price, limits, and all related dependencies.
 
-Ngay cả phép cộng cũng không tự an toàn: thêm một đơn vị có thể vượt tồn kho, giới hạn đơn hàng hoặc làm thay đổi tổng tiền mà người dùng cần xác nhận.
+Even addition is not automatically safe: adding one unit may exceed stock, order limits, or alter the total amount that the user needs to confirm.
 
-Retry nên có số lần hoặc thời gian tối đa, có khoảng lùi phù hợp và không giữ lại kết quả tính từ snapshot đã thất bại. Nếu xung đột liên tục, cần trả trạng thái rõ ràng hoặc thiết kế lại ranh giới tranh chấp.
+Retries should have a maximum count or duration, suitable backoff, and must not retain results computed from a failed snapshot. If contention persists, return a clear status or redesign the contention boundary.
 
-### 12.3. Retry transaction khác với retry quyết định của con người
+### 12.3. Transaction retry differs from human decision retry
 
-Deadlock hoặc lỗi serialization có thể dẫn tới yêu cầu chạy lại toàn bộ transaction theo hợp đồng của cơ sở dữ liệu. Điều đó không có nghĩa được tự chấp thuận một version mới thay người dùng.
+A deadlock or serialization error may require re-running the entire transaction per the database contract. That does not permit silently accepting a new version on the user's behalf.
 
-Khi chạy lại, điều kiện `reviewedVersion` ban đầu vẫn phải được giữ. Nếu nội dung đã đổi, lần chạy lại phải kết thúc bằng xung đột nghiệp vụ thay vì cập nhật quyết định duyệt sang nội dung mới.
+When re-running, the original `reviewedVersion` condition must still be preserved. If content changed, the retry must end in a business conflict rather than applying the approval decision to new content.
 
-Các hiệu ứng bên ngoài như gửi email, thanh toán hoặc phát message không được thực hiện lặp tùy ý trong một vòng retry. Có thể dùng outbox và consumer chống trùng để tách hiệu ứng khỏi lần thực thi transaction.
+External effects like sending email, payments, or publishing messages must not run repeatedly inside a retry loop. Use an outbox and deduplicating consumer to decouple side effects from transaction attempts.
 
-## 13. Version checking và idempotency bổ sung cho nhau
+## 13. Version checking and idempotency complement each other
 
-Hai cơ chế trả lời hai câu hỏi khác nhau:
+These two mechanisms answer two different questions:
 
-| Cơ chế | Câu hỏi |
+| Mechanism | Question |
 |---|---|
-| Version checking | Dữ liệu còn là trạng thái mà ý định này dựa vào không? |
-| Idempotency | Yêu cầu này đã tạo hiệu ứng nghiệp vụ trước đó chưa? |
+| Version checking | Is the data still in the state this intent relied upon? |
+| Idempotency | Has this request already produced its business effect earlier? |
 
-Giả sử yêu cầu dùng version 9 đã commit và tăng version lên 10, nhưng phản hồi bị mất. Nếu retry chỉ kiểm tra version 9, phía gọi nhận xung đột dù thao tác ban đầu đã thành công.
+Suppose a request using version 9 commits and increments version to 10, but the response is lost. If a retry only checks version 9, the caller receives a conflict even though the original operation succeeded.
 
-Khi có khóa idempotency, service có thể nhận ra cùng thao tác và trả lại kết quả đã commit sau khi xác minh phạm vi, quyền đọc kết quả và fingerprint.
+With an idempotency key, the service can recognize the same operation and return the committed result after verifying scope, result read permission, and fingerprint.
 
-Một thiết kế cần bảo đảm:
+A design must ensure:
 
-- Khóa idempotency có phạm vi phù hợp, chẳng hạn tenant, loại thao tác và đối tượng.
-- Fingerprint bao gồm nội dung có ý nghĩa, trong đó có version kỳ vọng nếu version là một phần của ý định.
-- Cùng khóa nhưng đổi số lượng hoặc version kỳ vọng phải được xử lý như xung đột fingerprint, không âm thầm diễn giải lại.
-- Kết quả idempotency được ghi nhất quán với thay đổi dữ liệu.
-- Hai yêu cầu cùng khóa đến đồng thời chỉ có một lần tạo hiệu ứng, thông qua ràng buộc duy nhất hoặc cơ chế tương đương.
-- Retry một thao tác đã thành công không áp dụng lại nó hoặc đưa dữ liệu quay về kết quả cũ sau khi có thay đổi tiếp theo.
+- The idempotency key has an appropriate scope, such as tenant, operation type, and object.
+- The fingerprint covers meaningful content, including expected version if version is part of the intent.
+- Same key with changed quantity or expected version is treated as a fingerprint conflict, not silently reinterpreted.
+- The idempotency outcome is recorded consistently with data changes.
+- Two concurrent requests with the same key produce an effect only once, via a unique constraint or equivalent mechanism.
+- Retrying an already-succeeded operation does not reapply it or revert data to an old result after subsequent changes.
 
-Sau khi người dùng xem lại và quyết định sửa trên version mới, đó có thể là một ý định mới và cần khóa mới theo hợp đồng API. Không thay version trong fingerprint nhưng giữ nguyên khóa cũ để né một lỗi xung đột.
+After a user reviews and decides to edit on a new version, that may be a new intent requiring a new key per the API contract. Never alter the version in the fingerprint while keeping the old key to bypass a conflict error.
 
-## 14. ORM, bulk update và những đường ghi dễ bỏ sót
+## 14. ORMs, bulk updates, and easily overlooked write paths
 
-Nhiều ORM hỗ trợ trường version và kiểm tra optimistic locking. Khi dùng, cần hiểu chính xác thời điểm câu ghi được thực thi và thời điểm lỗi xung đột xuất hiện: có thể ở lúc flush hoặc commit, không nhất thiết ở lệnh gán thuộc tính.
+Many ORMs support version fields and optimistic locking checks. When using them, understand precisely when write statements execute and when conflict errors surface: it may be at flush or commit time, not necessarily on property assignment.
 
-Các điểm cần kiểm soát:
+Points to control:
 
-- Không trả thành công trước khi flush/commit cần thiết đã hoàn tất.
-- Không nuốt lỗi optimistic locking rồi tiếp tục commit một phần nghiệp vụ.
-- Không mặc định một bulk update hoặc native SQL tự áp dụng cùng cơ chế version với cập nhật entity thông thường.
-- Không cho mapper ghi đè trường version của entity chỉ vì request có trường cùng tên.
-- Khi ghi từ một DTO cũ, phải giữ điều kiện version mà DTO đại diện, thay vì đọc entity mới nhất rồi áp toàn bộ DTO lên đó.
-- Sau cập nhật ngoài cơ chế theo dõi của ORM, xử lý trạng thái cache hoặc persistence context theo cách phù hợp để tránh tiếp tục dùng snapshot cũ.
+- Never return success before required flush/commit has completed.
+- Never swallow optimistic locking errors and proceed to commit part of the business work.
+- Never assume a bulk update or native SQL automatically applies the same version mechanism as normal entity updates.
+- Never let a mapper overwrite an entity's version field just because the request contains a similarly named field.
+- When writing from a stale DTO, retain the version condition the DTO represents, rather than loading the latest entity and applying the entire DTO over it.
+- After updates bypassing ORM tracking, handle cache or persistence context state appropriately to avoid reusing stale snapshots.
 
-Tác vụ import, job nền, API nội bộ, công cụ hỗ trợ và script vận hành đều có thể làm mất bảo đảm nếu sửa dữ liệu liên quan mà không tăng version đúng phạm vi.
+Imports, background jobs, internal APIs, support tools, and operational scripts can all break guarantees if they modify related data without updating the version in the proper scope.
 
-Nếu hệ thống phục hồi một bản dữ liệu cũ, không tái sử dụng cặp định danh và version theo cách làm yêu cầu cũ trở nên hợp lệ. Có thể cần revision tiếp tục tăng hoặc một định danh thế hệ mới tùy thiết kế. Không dùng timestamp có độ phân giải hạn chế như thể nó chắc chắn phân biệt mọi lần cập nhật.
+If the system restores an old data backup, never reuse identifier–version pairs in a way that makes stale requests valid again. Continuously increasing revisions or a new generation identifier may be needed depending on design. Never use limited-resolution timestamps as if they reliably distinguish every update.
 
-## 15. Phản hồi lỗi và audit
+## 15. Error responses and audit
 
-Một lỗi xung đột có thể có cấu trúc:
+A conflict error can be structured as:
 
 ```json
 {
   "code": "STALE_ORDER_VERSION",
-  "message": "Đơn hàng đã thay đổi. Hãy tải lại trước khi tiếp tục.",
+  "message": "The order has changed. Please reload before continuing.",
   "expectedVersion": 9,
   "action": "RELOAD"
 }
 ```
 
-Chỉ trả dữ liệu hiện tại, current version hoặc nội dung khác biệt nếu chủ thể được phép đọc chúng. Cập nhật 0 dòng không tự chứng minh đối tượng tồn tại ở version khác: nó còn có thể sai tenant, đã bị xóa hoặc không còn ở trạng thái cho phép.
+Only return current data, current version, or diff content if the actor is permitted to read them. A 0-row update does not prove the object exists at another version: it could also be a wrong tenant, deleted, or no longer in an allowed state.
 
-Mã HTTP cần theo hợp đồng API. Nếu dùng cơ chế điều kiện HTTP như `If-Match`, phản hồi cần phù hợp với ngữ nghĩa điều kiện đó; nếu dùng lệnh nghiệp vụ với version trong body, dịch vụ có thể định nghĩa phản hồi xung đột cùng mã lỗi ổn định.
+HTTP status codes must follow the API contract. If using HTTP preconditions like `If-Match`, the response should match those precondition semantics; if using business commands with version in the body, the service can define a conflict response with a stable error code.
 
-Audit thành công nên ghi:
+Successful audits should record:
 
-- Tenant, đối tượng và chủ thể từ ngữ cảnh tin cậy.
-- Loại thao tác, version nguồn và version kết quả.
-- Thay đổi nghiệp vụ hoặc snapshot liên quan.
-- Request ID, thông tin idempotency cần thiết và thời điểm commit theo thiết kế.
+- Tenant, object, and actor from trusted context.
+- Operation type, source version, and result version.
+- Business change or related snapshot.
+- Request ID, required idempotency info, and commit timestamp per design.
 
-Bản ghi audit thành công cần nhất quán với transaction tạo hiệu ứng. Nếu transaction rollback, không để lại một bản ghi độc lập tuyên bố rằng thay đổi đã thành công.
+Successful audit records must be consistent with the transaction producing the effect. If the transaction rolls back, do not leave an independent record claiming the change succeeded.
 
-Các lần xung đột có thể được theo dõi ở luồng quan sát hoặc audit riêng với trạng thái thất bại rõ ràng. Không ghi đầy đủ payload nhạy cảm chỉ để chẩn đoán tranh chấp, và không coi mọi xung đột đều là tấn công: nhiều trường hợp là hoạt động hợp lệ của người dùng hoặc tác vụ nền.
+Conflicts can be tracked in observability streams or a separate audit with a clear failure status. Avoid logging full sensitive payloads just to diagnose contention, and do not treat every conflict as an attack: many cases are normal user activity or background jobs.
 
-## 16. Kiểm thử tình huống đồng thời có chủ đích
+## 16. Deliberate concurrency testing
 
-### 16.1. Lịch kiểm thử tối thiểu
+### 16.1. Minimal test schedule
 
-Một kiểm thử tích hợp chống lost update nên tạo hai transaction thực sự độc lập:
+An integration test against lost updates should create two truly independent transactions:
 
 ```text
-Chuẩn bị đơn hàng DRAFT, version 9.
+Prepare DRAFT order, version 9.
 
-A đọc snapshot version 9.
-B đọc snapshot version 9.
-Điểm đồng bộ: chỉ cho ghi khi cả hai đã đọc xong.
+A reads snapshot version 9.
+B reads snapshot version 9.
+Sync point: allow writing only after both have finished reading.
 
-Cho A và B thực hiện câu UPDATE có expectedVersion = 9.
-Transaction thắng commit.
-Transaction còn lại rollback khi xung đột hoặc lỗi cạnh tranh tương ứng.
+Have A and B execute the UPDATE with expectedVersion = 9.
+Winning transaction commits.
+Remaining transaction rolls back on conflict or corresponding contention error.
 
-Đọc lại bằng transaction mới và kiểm tra trạng thái cuối.
+Re-read in a fresh transaction and verify final state.
 ```
 
-Không đặt một barrier yêu cầu cả hai câu `UPDATE` hoàn tất rồi mới cho transaction thắng commit. Transaction còn lại có thể đang chờ khóa của transaction thắng, khiến chính kiểm thử bị kẹt.
+Do not place a barrier requiring both `UPDATE` statements to finish before allowing the winning transaction to commit. The other transaction may be waiting on the winner's lock, causing the test itself to deadlock.
 
-Không dùng hai lời gọi nối tiếp trên cùng connection làm bằng chứng rằng đã kiểm thử cạnh tranh. Cũng không dựa vào một khoảng `sleep` ngẫu nhiên làm cơ chế duy nhất để tạo lịch cần kiểm tra.
+Do not use two sequential calls on the same connection as proof that concurrency was tested. Also do not rely on a random `sleep` as the sole mechanism to create the target schedule.
 
-### 16.2. Ma trận kiểm thử lạm dụng và sai lệch logic
+### 16.2. Logic abuse and deviation test matrix
 
-| Tình huống | Kết quả cần quan sát |
+| Scenario | Outcome to observe |
 |---|---|
-| Hai lệnh sửa cùng đơn hàng, cùng version | Một lần thay đổi hợp lệ; lần còn lại không ghi đè |
-| Hai lệnh sửa hai dòng khác nhau nhưng chung root version | Tuân thủ phạm vi aggregate; không có tổng tiền sai do hai snapshot cũ |
-| Version khớp nhưng người gọi không có quyền | Không thay đổi dữ liệu hoặc tiết lộ snapshot ngoài quyền |
-| Thiếu version hoặc version ngoài miền hợp đồng | Từ chối trước khi tạo hiệu ứng |
-| Gửi version rất lớn | Không gán version máy chủ theo giá trị client |
-| Sửa ở `DRAFT`, đồng thời có người nộp hồ sơ | Kết quả tuân thủ một thứ tự hợp lệ của state machine |
-| Trạng thái đi `DRAFT -> SUBMITTED -> DRAFT` | Lệnh từ version cũ vẫn bị từ chối |
-| File bằng chứng thay đổi trước lúc duyệt | Quyết định cũ không chấp thuận nội dung mới |
-| Cập nhật root thành công nhưng cập nhật dòng thất bại | Rollback cả root, version, audit và hiệu ứng liên quan |
-| Hai chứng từ khác nhau cùng dùng ngân sách chung | Tổng cam kết không vượt bất biến, không chỉ kiểm tra version từng chứng từ |
-| Quyền bị thu hồi trong khi lệnh đang xử lý | Hành vi đúng với chính sách nhất quán quyền đã công bố |
-| Mất phản hồi sau commit rồi retry cùng khóa | Trả kết quả cũ nhất quán, không tạo hiệu ứng lần nữa |
-| Retry cùng khóa nhưng đổi expected version | Xung đột fingerprint theo hợp đồng idempotency |
-| Bulk update hoặc import thay nội dung | Version bảo vệ snapshot được cập nhật đúng |
-| Deadlock hoặc serialization failure | Rollback và retry theo chính sách; không lặp hiệu ứng ngoài transaction |
-| Version gần giới hạn kiểu số | Không tràn số hoặc quay lại một version cũ |
+| Two commands editing same order, same version | One valid change applied; the other does not overwrite |
+| Two commands editing two different lines sharing root version | Aggregate scope respected; no wrong total from two stale snapshots |
+| Version matches but caller lacks permission | No data changed or out-of-scope snapshot leaked |
+| Missing version or out-of-contract range | Rejected before creating effects |
+| Sending a very large version | Server version not set to client value |
+| Editing in `DRAFT` concurrently with submission | Outcome obeys a valid state machine ordering |
+| State transitions `DRAFT -> SUBMITTED -> DRAFT` | Command from old version is still rejected |
+| Evidence file changes before approval | Old decision does not approve new content |
+| Root update succeeds while line update fails | Rolls back root, version, audit, and related effects |
+| Two different documents sharing a budget | Total commitments do not exceed invariant, not just per-document version checks |
+| Permission revoked while command is processing | Behavior matches published permission consistency policy |
+| Response lost after commit, then retry with same key | Returns consistent previous result, creates no second effect |
+| Retry with same key but changed expected version | Fingerprint conflict per idempotency contract |
+| Bulk update or import alters content | Snapshot-protecting version is updated properly |
+| Deadlock or serialization failure | Rolls back and retries per policy; no duplicate off-transaction effects |
+| Version near numeric type limit | No overflow or wrapping back to an old version |
 
-Ngoài response, kiểm tra số dòng hàng, tổng tiền, trạng thái, version, bản ghi idempotency và audit/outbox theo thiết kế. Một lỗi được trả về đúng nhưng dữ liệu đã bị thay một phần vẫn là thất bại của cơ chế bảo vệ.
+Beyond responses, verify line counts, total amount, state, version, idempotency records, and audit/outbox per design. Returning the right error while data was partially modified is still a failure of the protection mechanism.
 
-## 17. Các lỗi thiết kế thường gặp
+## 17. Common design mistakes
 
-| Cách triển khai | Vì sao không đủ | Cách sửa |
+| Implementation | Why it is insufficient | Fix |
 |---|---|---|
-| Đọc version, so sánh bằng `if`, rồi cập nhật chỉ theo ID | Có khoảng trống giữa kiểm tra và ghi | Đưa version vào điều kiện ghi nguyên tử |
-| Tự lấy version mới nhất khi client gửi version cũ | Biến xung đột thành ghi đè âm thầm | Giữ điều kiện gốc hoặc gộp theo chính sách tường minh |
-| Tăng version nhưng không kiểm tra version kỳ vọng | Có bộ đếm lịch sử nhưng không chặn lệnh cũ | So sánh và tăng trong cùng thao tác |
-| Chỉ version hóa root nhưng sửa con trực tiếp | Snapshot thay đổi mà version không đổi | Mọi thay đổi ảnh hưởng bất biến phải tham gia quy ước chung |
-| Cho rằng đúng version là đủ quyền | Người ngoài phạm vi vẫn có thể đoán hoặc đọc version | Kiểm tra quyền theo đối tượng và tenant |
-| Chỉ dùng version từng hàng cho hạn mức chung | Không phát hiện write skew giữa các hàng khác nhau | Bảo vệ tài nguyên hoặc bất biến chung |
-| Retry bằng cách đổi expected version rồi giữ kết quả tính cũ | Ý định và dữ liệu không còn cùng snapshot | Đọc, kiểm tra và tính lại hoặc yêu cầu xác nhận mới |
-| Tách audit và cập nhật nghiệp vụ thiếu phối hợp | Có thể ghi thành công giả hoặc mất dấu vết | Transaction chung hoặc thiết kế điều phối nhất quán |
-| Đồng nhất version với idempotency | Không phân biệt lệnh cũ với retry của lệnh đã thành công | Dùng cả hai theo trách nhiệm riêng |
+| Read version, compare via `if`, then update by ID only | Gap exists between check and write | Put version inside atomic write condition |
+| Fetch latest version when client sends stale version | Turns conflict into silent overwrite | Keep original condition or merge under explicit policy |
+| Increment version without checking expected version | Maintains history counter without blocking stale commands | Compare and increment in the same operation |
+| Version only root while editing child rows directly | Snapshot changes without changing version | All invariant-affecting changes must follow shared convention |
+| Treat matching version as sufficient authorization | Outsiders might still guess or read version | Enforce object-level and tenant permissions |
+| Use only per-row version for shared quotas | Fails to detect write skew across different rows | Protect the shared resource or invariant |
+| Retry by swapping expected version while reusing old calculation | Intent and data no longer share the same snapshot | Re-read, re-check, and recompute or require re-confirmation |
+| Separate audit and business updates without coordination | Can record false success or lose trace | Shared transaction or consistent coordination design |
+| Equate version with idempotency | Fails to distinguish stale command from retry of succeeded command | Use both for their separate responsibilities |
 
-## 18. Áp dụng vào một thao tác nghiệp vụ mới
+## 18. Applying to a new business operation
 
-Trước khi thêm optimistic version checking, hãy xác định rõ:
+Before adding optimistic version checking, explicitly establish:
 
-1. Ý định nào đang được bảo vệ, và nó dựa vào snapshot dữ liệu nào?
-2. Version thuộc bản ghi hay aggregate nào, và mọi đường ghi nào phải làm nó thay đổi?
-3. Câu ghi nguyên tử kiểm tra những điều kiện nào về tenant, đối tượng, trạng thái và version?
-4. Những phụ thuộc ngoài version, như quyền, hạn mức hoặc tài nguyên chung, được bảo vệ ra sao?
-5. Khi cập nhật 0 dòng hoặc transaction thất bại, hệ thống rollback và phân loại kết quả như thế nào?
-6. Xung đột nào cần xem lại, xung đột nào có thể tính lại, và idempotency xử lý mất phản hồi ra sao?
-7. Kiểm thử nào chứng minh hai yêu cầu đồng thời không thể phá bất biến?
+1. Which intent is being protected, and which data snapshot does it depend on?
+2. Which record or aggregate owns the version, and which write paths must change it?
+3. Which tenant, object, state, and version conditions does the atomic write check?
+4. How are non-version dependencies—such as permissions, limits, or shared resources—protected?
+5. When 0 rows are updated or a transaction fails, how does the system roll back and classify the outcome?
+6. Which conflicts require review, which can recompute, and how does idempotency handle lost responses?
+7. Which tests prove two concurrent requests cannot violate the invariant?
 
-Optimistic version checking phát huy tác dụng khi version đại diện đúng dữ liệu quyết định, điều kiện được xác nhận ngay trong thao tác ghi và các thay đổi phụ thuộc cùng nằm trong một ranh giới nhất quán. Nó giúp hệ thống từ chối ý định đã cũ một cách có thể giải thích, thay vì để thứ tự chạy ngẫu nhiên quyết định kết quả nghiệp vụ.
+Optimistic version checking works when the version accurately represents decision data, conditions are verified inside the write operation, and dependent changes live within a consistent boundary. It enables the system to reject stale intents predictably instead of letting random execution order dictate business outcomes.

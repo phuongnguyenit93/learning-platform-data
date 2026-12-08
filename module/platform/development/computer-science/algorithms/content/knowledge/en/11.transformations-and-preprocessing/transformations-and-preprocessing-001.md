@@ -1,210 +1,210 @@
-# Biến bài toán về một bài toán đã biết cách giải
+# Transforming a Problem into a Known Problem
 
-Khi gặp một đề thuật toán mới, đôi khi phần khó nhất không phải viết một thuật toán hoàn toàn mới, mà là **nhận ra cấu trúc đã quen** ẩn sau cách diễn đạt của đề. Ta có thể chuyển đầu vào hoặc cách nhìn về bài toán sang một biểu diễn khác, giải bằng một phương pháp đã hiểu và kiểm chứng, rồi chuyển kết quả trở lại đúng thứ đề gốc yêu cầu.
+When encountering a new algorithmic problem, sometimes the hardest part is not writing an entirely new algorithm, but **recognizing a familiar structure** hidden behind the problem statement. We can transform the input or perspective of the problem into another representation, solve it using an understood and verified method, and transform the result back into the exact output required by the original problem.
 
-Cách tiếp cận này gọi là **biến đổi bài toán** hoặc **quy giảm về bài toán đã biết (reduction)**. Trong chương **Biến đổi và tiền xử lý** của Computer Science Algorithms, kỹ năng quan trọng không phải thuộc nhiều “mẹo”, mà là biết thiết lập một ánh xạ giữ nguyên đáp án, kiểm tra tiền điều kiện và tính đủ cả chi phí biến đổi lẫn chi phí giải.
+This approach is called **problem transformation** or **reduction to a known problem**. In the **Transformations and Preprocessing** chapter of Computer Science Algorithms, the key skill is not memorizing "tricks," but knowing how to establish an answer-preserving mapping, verify preconditions, and account for both the transformation cost and the solving cost.
 
-Bài học sẽ đi từ khuôn thiết kế tổng quát tới hai ví dụ đủ sâu: **tổng của đoạn liên tiếp → hiệu của hai tổng tiền tố → tra cứu bằng HashMap**, và **số phòng họp tối thiểu → số khoảng đồng thời lớn nhất → quét mốc thời gian đã sắp xếp**. Cả hai có chương trình Java 17+ và bộ kiểm thử vét cạn độc lập.
+This lesson moves from a general design template to two in-depth examples: **contiguous subarray sum → difference of two prefix sums → HashMap lookup**, and **minimum meeting rooms → maximum number of concurrent intervals → sweep over sorted timestamps**. Both include standalone Java 17+ programs and independent brute-force test suites.
 
-## 1. Thế nào là biến một bài toán thành bài toán khác?
+## 1. What Does It Mean to Transform One Problem into Another?
 
-Gọi A là bài toán gốc và B là bài toán đã có lời giải. Một phép biến đổi đúng cần ba phần:
+Let A be the original problem and B be a problem with a known solution. A valid transformation requires three parts:
 
-1. **Mã hóa đầu vào:** từ trường hợp x của A, tạo trường hợp f(x) cho B.
-2. **Giải bài toán quen:** dùng thuật toán đã biết để tính y = solveB(f(x)).
-3. **Giải mã kết quả:** chuyển y trở lại z = g(x, y), là kết quả hợp lệ cho A.
+1. **Input encoding:** from an instance x of A, construct an instance f(x) for B.
+2. **Solving the known problem:** use the known algorithm to compute y = solveB(f(x)).
+3. **Output decoding:** convert y back to z = g(x, y), which is a valid result for A.
 
-Sơ đồ:
+Diagram:
 
 ~~~text
-Dữ liệu của A
+Data of A
    |
    v
-Biến đổi f (có điều kiện cần thỏa)
+Transformation f (with conditions to satisfy)
    |
    v
-Dữ liệu / truy vấn của B
+Data / queries of B
    |
    v
-Thuật toán đã biết solveB
+Known algorithm solveB
    |
    v
-Đáp án của B
+Answer of B
    |
    v
-Khôi phục g hoặc diễn giải lại
+Recovery g or reinterpretation
    |
    v
-Đáp án theo hợp đồng của A
+Answer per A's contract
 ~~~
 
-Ví dụ, bài toán hỏi “có đoạn liên tiếp nào có tổng T không?” có thể đổi thành câu hỏi “trong những tổng tiền tố đã xuất hiện, có giá trị nào bằng tổng hiện tại trừ T không?”. Hai cách nói trông khác nhau, nhưng được nối bằng một đẳng thức chính xác.
+For example, a problem asking "is there any contiguous subarray with sum T?" can be rephrased as "among the prefix sums seen so far, is there a value equal to the current sum minus T?" The two phrasings look different, yet they are connected by an exact algebraic identity.
 
-**Phân biệt với xấp xỉ:** một phép biến đổi mà chỉ giữ gần đúng giá trị tối ưu chưa đủ để dùng như quy giảm chính xác. Nếu yêu cầu đáp án đúng tuyệt đối, phải chứng minh kết quả dựng lại cũng đúng tuyệt đối.
+**Distinction from approximation:** a transformation that only preserves an approximate optimal value is insufficient for use as an exact reduction. If an exact answer is required, you must prove that the reconstructed result is also exact.
 
-**Phân biệt với thay đổi đề bài:** nếu A yêu cầu đoạn *liên tiếp*, không thể bỏ điều kiện liên tiếp rồi giải một bài toán chọn tập con bất kỳ; đó là một bài toán khác, dù cùng có từ “tổng”.
+**Distinction from changing the problem:** if A requires a *contiguous* segment, you cannot drop the contiguity condition and solve an arbitrary subset selection problem; that is a different problem, even though both contain the word "sum."
 
-## 2. Hợp đồng cần giữ: đúng chiều, đủ chiều và khôi phục
+## 2. Contracts to Preserve: Soundness, Completeness, and Recovery
 
-Trước khi tin một phép quy giảm, hãy viết rõ:
+Before trusting a reduction, explicitly state:
 
-- **Đúng chiều (soundness):** mỗi lời giải B được chọn và giải mã phải tạo ra một đáp án hợp lệ cho A. Không đưa về A một ứng viên vi phạm ràng buộc ban đầu.
-- **Đủ chiều (completeness):** mỗi lời giải hợp lệ cần xét của A phải được phản ánh trong B; phép chuyển không được bỏ sót đáp án tốt hơn.
-- **Bảo toàn mục tiêu tối ưu:** khi A hỏi “dài nhất”, “ngắn nhất”, “ít nhất”, cần chứng minh cách chọn kết quả trong B cũng tối ưu cho A, không chỉ chứng minh sự tồn tại.
-- **Khôi phục đầu ra:** A có thể cần chỉ số gốc, dãy thao tác, danh sách đỉnh hoặc một lịch thực tế, chứ không chỉ giá trị số.
-- **Tính toán được với chi phí hợp lý:** chi phí dựng f, giải B và dựng g đều phải nằm trong phân tích.
+- **Soundness:** every chosen and decoded solution of B must yield a valid answer for A. Never return a candidate to A that violates the original constraints.
+- **Completeness:** every valid solution of A that needs to be considered must be reflected in B; the transformation must not miss a better answer.
+- **Preservation of optimality objective:** when A asks for "longest," "shortest," or "minimum," you must prove that choosing the optimal result in B is also optimal for A, not merely prove existence.
+- **Output recovery:** A may require original indices, a sequence of operations, a list of vertices, or a concrete schedule, rather than just a numeric value.
+- **Computability at reasonable cost:** the costs of constructing f, solving B, and constructing g must all be included in the analysis.
 
-Chẳng hạn, sắp xếp dữ liệu có thể giúp áp dụng kỹ thuật hai con trỏ nhưng sẽ làm thay đổi vị trí các phần tử. Nếu đề cần trả về **chỉ số ban đầu**, hãy giữ cặp (giá trị, chỉ số) hoặc có cách ánh xạ ngược hợp lệ. Nếu đề chỉ hỏi số lượng hoặc giá trị, có thể không cần phục hồi thứ tự đầu vào.
+For instance, sorting data may enable the two-pointers technique, but it alters element positions. If the problem requires returning **original indices**, keep `(value, index)` pairs or maintain a valid reverse mapping. If the problem only asks for a count or a value, restoring the input order may not be necessary.
 
-Một phép biến đổi tốt thường làm cho **bất biến của thuật toán quen trở thành bất biến của bài toán gốc**. Bằng chứng phải đi qua ánh xạ chứ không chỉ nói “thuật toán này thường chạy đúng”.
+A good transformation often turns **the invariant of a known algorithm into the invariant of the original problem**. The proof must go through the mapping rather than merely claiming "this algorithm usually works."
 
-## 3. Nhận ra cấu trúc quen từ cách hỏi đề bài
+## 3. Recognizing Familiar Structures from Problem Phrasing
 
-| Dấu hiệu trong bài toán | Cách biểu diễn lại | Kỹ thuật quen cần cân nhắc | Điều kiện cần kiểm tra |
+| Cue in the problem | Reformulation | Familiar technique to consider | Conditions to check |
 | --- | --- | --- | --- |
-| Tổng một **đoạn liên tiếp** | Hiệu hai tổng tiền tố | Prefix sum + HashMap, hoặc truy vấn prefix | Biên đoạn, overflow, có số âm hay không |
-| Nhiều truy vấn tổng đoạn | Tiền xử lý mảng tổng tiền tố | Trả truy vấn O(1) sau O(n) | Mảng có thay đổi giữa truy vấn không |
-| Số hoạt động diễn ra cùng lúc | Điểm bắt đầu/kết thúc của các khoảng | Sweep line, sắp xếp sự kiện | Quy ước khoảng đóng/nửa mở và xử lý đồng thời |
-| Ít phòng/tài nguyên tối thiểu cho các khoảng | Đỉnh số khoảng chồng nhau | Quét endpoint | Tài nguyên có thể tái sử dụng ngay khi kết thúc không |
-| Đường đi ngắn nhất trên lưới không trọng số | Ô hợp lệ là đỉnh, bước đi là cạnh | BFS trên đồ thị ẩn | Mỗi bước cùng chi phí, quy tắc di chuyển |
-| Khóa nguyên rất rộng nhưng ít giá trị phân biệt | Thứ hạng 0..k−1 của các khóa | Nén tọa độ, cấu trúc Fenwick / segment tree | Cần giữ quan hệ thứ tự và ánh xạ ngược |
-| Bài toán chọn nhiều lựa chọn với ràng buộc phụ thuộc | Trạng thái + chuyển trạng thái | Dynamic programming / đồ thị trạng thái | Trạng thái có đủ thông tin, không bỏ điều kiện |
-| Bài toán với thứ tự hoặc các khoảng trên trục | Sắp xếp rồi xử lý tuần tự | Two pointers, binary search, greedy | Sắp xếp có giữ được thông tin cần trả về |
+| Sum of a **contiguous segment** | Difference of two prefix sums | Prefix sum + HashMap, or prefix queries | Segment boundaries, overflow, whether negative numbers exist |
+| Multiple range sum queries | Precompute prefix sum array | Answer queries in O(1) after O(n) | Whether the array changes between queries |
+| Number of concurrent activities | Start/end points of intervals | Sweep line, sorting events | Closed/half-open interval convention and tie-breaking |
+| Minimum rooms/resources for intervals | Peak number of overlapping intervals | Endpoint sweep | Whether a resource can be reused immediately upon completion |
+| Shortest path on an unweighted grid | Valid cells as vertices, moves as edges | BFS on an implicit graph | Uniform step cost, movement rules |
+| Very wide integer keys with few distinct values | Ranks 0..k−1 of the keys | Coordinate compression, Fenwick / segment tree | Need to preserve order relations and reverse mapping |
+| Multi-choice problem with dependency constraints | State + state transitions | Dynamic programming / state graph | Whether states carry enough information without dropping conditions |
+| Problem with order or intervals on an axis | Sort then process sequentially | Two pointers, binary search, greedy | Whether sorting preserves information needed for the return value |
 
-Bảng là **danh sách gợi ý**, không phải phép chứng minh rằng kỹ thuật luôn áp dụng. Ví dụ BFS chỉ cho đường đi ngắn nhất theo số cạnh khi các bước có cùng trọng số; nếu cạnh có trọng số dương khác nhau, cần xét Dijkstra hoặc thuật toán phù hợp khác.
+This table is a **list of heuristics**, not a proof that a technique always applies. For example, BFS only gives the shortest path by edge count when all steps have equal weight; if edges have varying positive weights, consider Dijkstra or another suitable algorithm.
 
-## 4. Ví dụ chính: tìm đoạn liên tiếp dài nhất có tổng bằng T
+## 4. Main Example: Finding the Longest Contiguous Subarray with Sum T
 
-**Đề bài A:** cho mảng số nguyên a độ dài n (cho phép âm, 0 và trùng), cùng số T. Tìm **đoạn liên tiếp không rỗng dài nhất** có tổng bằng T.
+**Problem A:** given an integer array `a` of length n (allowing negatives, zeros, and duplicates) and a target T. Find the **longest non-empty contiguous subarray** with sum equal to T.
 
-Hợp đồng kết quả:
+Result contract:
 
-- Trả về cặp chỉ số **[start, end)**, gồm các vị trí start, start+1, ..., end−1.
-- Nếu có nhiều đoạn có độ dài lớn nhất bằng nhau, chọn đoạn có **start nhỏ nhất**.
-- Nếu không có đoạn phù hợp, trả về **[-1, -1]**.
-- Mảng rỗng không có đoạn không rỗng, nên cũng trả [-1, -1].
-- Mảng không được sắp xếp lại; các chỉ số phải thuộc mảng đầu vào ban đầu.
+- Return the index pair **[start, end)**, comprising positions `start, start+1, ..., end−1`.
+- If multiple subarrays tie for the maximum length, choose the one with the **smallest start**.
+- If no suitable subarray exists, return **[-1, -1]**.
+- An empty array has no non-empty subarray, so it also returns `[-1, -1]`.
+- The array must not be reordered; indices must belong to the original input array.
 
-Vét cạn xét mọi start, mọi end > start và tính tổng của từng đoạn, có thể O(n²) nếu dùng tổng cộng dồn từ mỗi start; cách ngây thơ tính lại tổng cho mọi đoạn còn tốn hơn.
+Brute force checks every `start` and every `end > start` to compute each subarray's sum, taking O(n²) if using a running sum from each `start`; naively recomputing the sum for every subarray costs even more.
 
-Ta muốn áp dụng một bài toán đã biết: **tra cứu sự tồn tại của một khóa trong HashMap**. Điều còn thiếu là ánh xạ chính xác từ “tổng của đoạn” sang “khóa cần tra”.
+We want to apply a known problem: **looking up the existence of a key in a HashMap**. What is missing is the exact mapping from "subarray sum" to "key to look up."
 
-## 5. Biến đổi bằng tổng tiền tố và đẳng thức hai chiều
+## 5. Transforming via Prefix Sums and Two-Way Equivalence
 
-Đặt P[0] = 0 và P[r] = a[0] + a[1] + ... + a[r−1] với 1 ≤ r ≤ n.
+Define `P[0] = 0` and `P[r] = a[0] + a[1] + ... + a[r−1]` for `1 ≤ r ≤ n`.
 
-Tổng đoạn [l, r), với 0 ≤ l < r ≤ n, bằng:
+The sum of subarray `[l, r)`, with `0 ≤ l < r ≤ n`, equals:
 
 ~~~text
 sum(a[l .. r-1]) = P[r] - P[l].
 ~~~
 
-Vì thế điều kiện tổng bằng T tương đương:
+Therefore, the condition that the sum equals T is equivalent to:
 
 ~~~text
 P[r] - P[l] = T
 <=> P[l] = P[r] - T.
 ~~~
 
-Đây là một **tương đương hai chiều**. Mỗi đoạn có tổng T tạo ra một cặp tổng tiền tố thỏa hiệu T, và mỗi cặp chỉ số tiền tố l < r thỏa hiệu T tạo ra đúng một đoạn liên tiếp hợp lệ.
+This is a **two-way equivalence (if and only if)**. Every subarray with sum T produces a pair of prefix sums with difference T, and every pair of prefix indices `l < r` with difference T produces a unique valid contiguous subarray.
 
-Khi duyệt r tăng dần, ta biết P[r]. Chỉ cần hỏi **HashMap đã thấy khóa P[r] − T ở vị trí l nào trước đó chưa?**. Như vậy ta đưa bài toán tính tổng đoạn về **bài toán tra cứu khóa chính xác**, có O(1) thời gian trung bình cho mỗi lần tra.
+As we iterate `r` in increasing order, we know `P[r]`. We only need to ask: **has the HashMap seen the key `P[r] − T` at any earlier position `l`?**. Thus, we reduce the subarray sum problem to an **exact key lookup problem**, taking O(1) average time per lookup.
 
-**Vì sao phải lưu cả chỉ số?** Nếu chỉ ghi một cờ “đã gặp prefix”, ta có thể biết có một đoạn phù hợp nhưng không khôi phục được [l, r). Hợp đồng A yêu cầu chỉ số nên phải có ánh xạ từ giá trị prefix về vị trí l.
+**Why must we also store the index?** If we only record a "prefix seen" boolean flag, we can tell whether a matching subarray exists, but we cannot recover `[l, r)`. Problem A's contract requires indices, so we need a mapping from prefix value to position `l`.
 
-## 6. Vì sao phải lưu chỉ số xuất hiện sớm nhất?
+## 6. Why Must We Store the Earliest Occurrence Index?
 
-Tại đầu một lượt xét r, ánh xạ earliest chứa tổng tiền tố P[l] → **chỉ số l nhỏ nhất đã gặp**, với 0 ≤ l < r.
+At the start of processing `r`, the `earliest` map holds each prefix sum `P[l]` → **the smallest index `l` seen so far**, with `0 ≤ l < r`.
 
-Nếu P[r] − T xuất hiện nhiều lần, chọn l **nhỏ nhất** tạo ra đoạn [l, r) có **độ dài r−l lớn nhất** trong tất cả các đoạn kết thúc tại r. Vì thế chỉ giữ vị trí sớm nhất cho từng tổng tiền tố là đủ để tìm đáp án dài nhất toàn cục.
+If `P[r] − T` appears multiple times, choosing the **smallest `l`** yields the subarray `[l, r)` with the **largest length `r − l`** among all subarrays ending at `r`. Therefore, keeping only the earliest position for each prefix sum suffices to find the global longest answer.
 
-Ba chi tiết triển khai:
+Three implementation details:
 
-1. Khởi tạo **earliest[0] = 0** trước khi đọc phần tử đầu tiên. Nếu bỏ P[0], ta sẽ bỏ sót mọi đoạn bắt đầu tại chỉ số 0.
-2. Với mỗi r từ 1 tới n, tính prefix hiện tại, **tra cứu P[r]−T trước**, sau đó mới dùng **putIfAbsent(prefix, r)**. Việc này bảo đảm chỉ xét l < r, nên đoạn không rỗng.
-3. Không ghi đè chỉ số đã lưu của cùng tổng tiền tố. Ghi đè bằng vị trí mới hơn có thể làm mất đoạn dài hơn.
+1. Initialize **earliest[0] = 0** before reading the first element. Omitting `P[0]` would miss all subarrays starting at index 0.
+2. For each `r` from 1 to n, compute the current prefix, **look up `P[r] − T` first**, and only then call **putIfAbsent(prefix, r)**. This guarantees only `l < r` are considered, so the subarray is non-empty.
+3. Do not overwrite an already stored index for the same prefix sum. Overwriting with a newer position can cause a longer subarray to be lost.
 
-Khi tìm được một ứng viên [l, r), cập nhật nếu nó dài hơn kết quả hiện tại; nếu độ dài bằng nhau, chỉ thay khi l nhỏ hơn. Tại cuối, kết quả dài nhất được tìm giữa tất cả r. Quy tắc hòa này tạo ra kết quả xác định.
+When a candidate `[l, r)` is found, update the answer if it is longer than the current best; if lengths are equal, replace only when `l` is smaller. At the end, the global longest result across all `r` is found. This tie-breaking rule makes the result deterministic.
 
-**Cảnh báo hai con trỏ:** cửa sổ trượt theo tổng thường chỉ điều chỉnh được một chiều nếu các số không âm. Với số âm, mở rộng có thể làm tổng giảm và thu hẹp có thể làm tổng tăng, nên không được máy móc áp dụng cách “tổng lớn thì rút trái”. Công thức tổng tiền tố không cần giả thiết không âm.
+**Two-pointers warning:** a sum-based sliding window usually adjusts monotonically in one direction only when numbers are non-negative. With negative numbers, expanding can decrease the sum and shrinking can increase it, so do not mechanically apply "sum too large, advance left." The prefix sum formula requires no non-negativity assumption.
 
-## 7. Lần theo ví dụ có số âm và hai đáp án cùng độ dài
+## 7. Tracing an Example with Negative Numbers and Tied Lengths
 
-Với a = [3, −2, 5, −1, 2, −2] và T = 4, tổng tiền tố:
+With `a = [3, −2, 5, −1, 2, −2]` and `T = 4`, the prefix sums are:
 
 ~~~text
 P[0..6] = [0, 3, 1, 6, 5, 7, 5].
 ~~~
 
-Ta tra khóa cần tìm P[r] − 4.
+We look up the target key `P[r] − 4`.
 
-| r (biên cuối) | P[r] | P[r]−4 | Có prefix sớm hơn? | Kết quả / hành động |
+| r (end boundary) | P[r] | P[r]−4 | Earlier prefix exists? | Result / action |
 | ---: | ---: | ---: | --- | --- |
-| 1 | 3 | −1 | Không | Lưu P[1]=3 tại r=1 |
-| 2 | 1 | −3 | Không | Lưu P[2]=1 tại r=2 |
-| 3 | 6 | 2 | Không | Lưu P[3]=6 tại r=3 |
-| 4 | 5 | 1 | Có, P[2]=1 | [2,4), tổng 5+(−1)=4, độ dài 2 |
-| 5 | 7 | 3 | Có, P[1]=3 | [1,5), tổng −2+5−1+2=4, độ dài 4 |
-| 6 | 5 | 1 | Có, P[2]=1 | [2,6), tổng 5−1+2−2=4, độ dài 4 |
+| 1 | 3 | −1 | No | Store P[1]=3 at r=1 |
+| 2 | 1 | −3 | No | Store P[2]=1 at r=2 |
+| 3 | 6 | 2 | No | Store P[3]=6 at r=3 |
+| 4 | 5 | 1 | Yes, P[2]=1 | `[2,4)`, sum 5+(−1)=4, length 2 |
+| 5 | 7 | 3 | Yes, P[1]=3 | `[1,5)`, sum −2+5−1+2=4, length 4 |
+| 6 | 5 | 1 | Yes, P[2]=1 | `[2,6)`, sum 5−1+2−2=4, length 4 |
 
-Đoạn [1,5) và [2,6) cùng dài 4. Theo quy tắc chọn **start nhỏ nhất**, đáp án là **[1,5)**. Nếu chỉ lưu một chỉ số tùy ý cho P[l], hoặc dùng chiến lược chỉ dừng ở ứng viên đầu tiên, có thể đưa ra đoạn ngắn hoặc chọn sai quy tắc hòa.
+Subarrays `[1,5)` and `[2,6)` both have length 4. By the **smallest start** tie-breaking rule, the answer is **[1,5)**. Storing an arbitrary index for `P[l]`, or stopping at the first candidate, could return a shorter subarray or break ties incorrectly.
 
-**Trường hợp T = 0 và nhiều số 0:** với [0,0,0], prefix ở mọi bước đều là 0. Giữ earliest[0]=0 sẽ cho đoạn dài nhất [0,3), không phải ba đoạn độ dài 1.
+**Case `T = 0` with multiple zeros:** with `[0,0,0]`, the prefix sum at every step is 0. Keeping `earliest[0]=0` yields the longest subarray `[0,3)`, rather than three length-1 subarrays.
 
-## 8. Chứng minh phép biến đổi và thuật toán HashMap đúng
+## 8. Proving Correctness of the Transformation and HashMap Algorithm
 
-**Đúng chiều:** bất cứ ứng viên [l,r) nào thuật toán lấy từ lookup đều có 0 ≤ l < r ≤ n và P[l] = P[r]−T, nên tổng đoạn bằng T. Thuật toán không trả về đoạn có tổng sai.
+**Soundness:** any candidate `[l,r)` retrieved by the algorithm from the lookup satisfies `0 ≤ l < r ≤ n` and `P[l] = P[r]−T`, so the subarray sum equals T. The algorithm never returns a subarray with the wrong sum.
 
-**Đủ chiều:** xét một đoạn hợp lệ bất kỳ [l,r). Khi duyệt tới r, P[l] đã có trong earliest vì l < r. Có thể map ghi một chỉ số l0 ≤ l thay vì l nếu tổng tiền tố P[l] xuất hiện trước, nhưng [l0,r) vẫn có tổng T và không ngắn hơn [l,r). Vì vậy không bỏ sót cơ hội đạt độ dài tối ưu.
+**Completeness:** consider any valid subarray `[l,r)`. When reaching `r`, `P[l]` is already in `earliest` because `l < r`. The map might hold an index `l0 ≤ l` instead of `l` if the prefix sum `P[l]` appeared earlier, but `[l0,r)` still sums to T and is no shorter than `[l,r)`. Thus, no opportunity to achieve optimal length is missed.
 
-**Tối ưu và hòa:** ở mỗi r, thuật toán xét ứng viên dài nhất trong các đoạn kết thúc tại r. So sánh qua tất cả r đưa ra độ dài lớn nhất toàn cục; nếu bằng độ dài, điều kiện start nhỏ nhất giữ đúng quy tắc hòa.
+**Optimality and tie-breaking:** at each `r`, the algorithm considers the longest candidate among subarrays ending at `r`. Comparing across all `r` yields the global maximum length; on equal lengths, the smallest-start condition preserves the tie-breaking rule.
 
-**Kết thúc:** vòng for chạy đúng n lần, không có đệ quy; mọi thao tác tính toán và tra cứu trên một lượt là hữu hạn. Khi n = 0, không vào vòng và trả đúng [-1,-1].
+**Termination:** the `for` loop executes exactly n times, with no recursion; every computation and lookup in a pass is finite. When `n = 0`, the loop is skipped and `[-1,-1]` is returned directly.
 
-**Bảo toàn dữ liệu:** thuật toán chỉ đọc mảng đầu vào; không sắp xếp hay thay đổi chỉ số gốc. Đây là điều kiện quan trọng của phép khôi phục.
+**Data preservation:** the algorithm only reads the input array; it neither sorts nor alters original indices. This is a crucial condition for output recovery.
 
-**Độ phức tạp:** tính prefix trong một lượt; mỗi lần thao tác HashMap có thời gian O(1) **trung bình**, nên tổng thời gian trung bình O(n), bộ nhớ phụ O(n) cho tối đa n+1 giá trị prefix. Không gọi O(1) HashMap là cam kết tuyệt đối trong mọi tình huống va chạm hash.
+**Complexity:** prefix sums are computed in one pass; each HashMap operation takes O(1) **average** time, so total average time is O(n), with O(n) auxiliary space for at most `n+1` prefix values. Do not claim HashMap's O(1) as an absolute worst-case guarantee under all hash collision scenarios.
 
-## 9. Tràn số: phép biến đổi đại số đúng nhưng kiểu dữ liệu có thể sai
+## 9. Integer Overflow: Algebraically Sound Transformation, Wrong Data Type
 
-Tổng của các phần tử int có thể vượt miền biểu diễn int. Ví dụ Integer.MAX_VALUE + Integer.MAX_VALUE = 4.294.967.294, nhưng int không chứa được giá trị đó. Nếu prefix bị tràn và wrap, điều kiện hiệu hai prefix có thể không còn phản ánh phép cộng trên số nguyên toán học, dẫn đến đối chiếu sai.
+The sum of `int` elements can exceed the `int` range. For example, `Integer.MAX_VALUE + Integer.MAX_VALUE = 4,294,967,294`, which `int` cannot hold. If prefixes overflow and wrap around, the difference condition between two prefixes may no longer reflect mathematical integer addition, causing false matches or misses.
 
-Chương trình Java dùng **long** cho tổng tiền tố và target, cùng HashMap<Long,Integer>. Với một mảng Java int có chiều dài hợp lệ, tổng các phần tử nằm trong giới hạn long, nên cách cộng này đáp ứng miền dữ liệu của ví dụ. Những bài toán dùng long đầu vào với số phần tử rất lớn phải đánh giá lại tràn số và có thể cần BigInteger.
+The Java program uses **`long`** for prefix sums and `target`, along with `HashMap<Long,Integer>`. For any Java `int` array of valid length, the sum of its elements fits within `long`, so this addition satisfies the example's data domain. Problems with `long` inputs and very large element counts must re-evaluate overflow and may require `BigInteger`.
 
-Đừng nhầm việc biến đổi được chứng minh trên số nguyên toán học với khả năng thực thi an toàn trong kiểu dữ liệu hữu hạn. **Chứng minh đúng cần bao gồm giả thiết về biểu diễn số.**
+Do not confuse a transformation proved over mathematical integers with safe execution in finite-width data types. **A correctness proof must include assumptions about numeric representation.**
 
-## 10. Ví dụ thứ hai: số phòng họp ít nhất chuyển thành số khoảng chồng nhau lớn nhất
+## 10. Second Example: Minimum Meeting Rooms Reduced to Maximum Overlapping Intervals
 
-**Đề bài A:** cho n cuộc họp, cuộc họp i chiếm khoảng thời gian **[start_i, end_i)** với start_i < end_i. Cần bao nhiêu phòng ít nhất để không có hai cuộc họp cùng sử dụng một phòng ở thời điểm chồng nhau?
+**Problem A:** given n meetings, where meeting `i` occupies the time interval **[start_i, end_i)** with `start_i < end_i`. What is the minimum number of rooms needed so that no two meetings occupy the same room at overlapping times?
 
-Quy ước nửa mở rất quan trọng: cuộc họp [0,2) kết thúc đúng lúc 2 và cuộc họp [2,4) bắt đầu lúc 2 **có thể dùng cùng một phòng**. Mảng cuộc họp rỗng cần 0 phòng.
+The half-open convention is critical: a meeting `[0,2)` ending right at 2 and a meeting `[2,4)` starting at 2 **can share the same room**. An empty array of meetings requires 0 rooms.
 
-**Biến đổi:** yêu cầu số phòng tối thiểu bằng **số cuộc họp đồng thời lớn nhất**. Ta không cần thử mọi cách gán phòng. Thay vào đó, lấy hai dãy thời điểm bắt đầu và kết thúc, sắp xếp chúng, rồi quét các mốc bắt đầu theo thứ tự.
+**Transformation:** the minimum required number of rooms equals the **maximum number of concurrent meetings**. We do not need to try all room assignments. Instead, extract two sequences of start times and end times, sort them, and sweep through the start timestamps in order.
 
-- Mỗi cuộc họp đang diễn ra cần một phòng, nên số phòng tối thiểu **không thể nhỏ hơn** số cuộc họp chồng nhau cực đại.
-- Ngược lại, nếu đang có q cuộc họp thì cần q phòng. Khi cuộc họp kết thúc, phòng của nó sẵn sàng tái sử dụng. Xử lý lịch theo thứ tự bắt đầu cho phép cấp phòng rảnh trước khi mở phòng mới. Vì thế có thể tổ chức lịch với đúng số phòng bằng đỉnh chồng nhau.
+- Each ongoing meeting requires a room, so the minimum number of rooms **cannot be less than** the peak number of overlapping meetings.
+- Conversely, if `q` meetings are active, `q` rooms are needed. When a meeting ends, its room becomes available for reuse. Processing the schedule in start-time order lets us allocate a freed room before opening a new one. Hence, the schedule can always be organized using exactly the peak overlap count of rooms.
 
-Đó là lập luận **hai chiều**: một phía là cận dưới bắt buộc, phía kia là chứng minh có cách đạt được cận dưới.
+This is a **two-sided argument**: one side gives a mandatory lower bound, and the other proves that the lower bound is achievable.
 
-## 11. Quy tắc sắp xếp endpoint và bất biến sweep line
+## 11. Endpoint Sorting Rules and the Sweep Line Invariant
 
-Tạo hai mảng starts[], ends[] có cùng độ dài n rồi **sắp xếp riêng từng mảng**. Duyệt mỗi thời điểm bắt đầu theo thứ tự tăng:
+Create two arrays `starts[]` and `ends[]` of equal length n, then **sort each array independently**. Iterate over each start time in non-decreasing order:
 
-1. Giải phóng mọi cuộc họp có end ≤ start đang xét.
-2. Tăng số cuộc họp đang hoạt động thêm một cho cuộc họp vừa bắt đầu.
-3. Ghi lại số hoạt động lớn nhất.
+1. Release all meetings with `end ≤ start` under consideration.
+2. Increment the active meeting count by one for the newly started meeting.
+3. Record the maximum active count.
 
-**Bất biến:** ngay trước khi thêm cuộc họp bắt đầu tại thời điểm start, sau khi xử lý mọi end ≤ start, biến active bằng số cuộc họp đã bắt đầu trước đó nhưng chưa kết thúc tại start. Sau khi tăng, active là số cuộc họp đang hoạt động gồm cả cuộc họp mới. Giá trị lớn nhất qua mọi lần thêm bằng đỉnh chồng nhau.
+**Invariant:** right before adding the meeting starting at `start`, after processing all `end ≤ start`, the variable `active` equals the number of meetings that started earlier and have not yet ended at `start`. After incrementing, `active` is the number of currently active meetings including the new one. The maximum value across all additions equals the peak overlap.
 
-**Vì sao khi end = start phải giải phóng trước?** Với [s,e), thời điểm e không còn thuộc khoảng. Nếu xử lý sự kiện bắt đầu trước sự kiện kết thúc cùng thời điểm, chương trình sẽ đếm thừa một cuộc họp và có thể yêu cầu thêm phòng không cần thiết.
+**Why must `end = start` be released first?** With `[s,e)`, time `e` no longer belongs to the interval. If a start event were processed before an end event at the same timestamp, the program would overcount active meetings by one and could request an unnecessary extra room.
 
-**Vì sao có thể sắp starts và ends riêng, làm mất từng cặp ban đầu?** Để tính số cuộc họp đang hoạt động, ta chỉ cần số lượt bắt đầu và kết thúc trước mỗi mốc, không cần biết “kết thúc này thuộc cuộc họp nào”. Điều này **không có nghĩa** có thể dùng kết quả đó để dựng trực tiếp bản phân phòng cụ thể; nếu bài toán yêu cầu phòng của từng cuộc họp, ta phải giữ thông tin nhận dạng và dùng cấu trúc phân phòng thích hợp.
+**Why can `starts` and `ends` be sorted separately, losing their original pairings?** To count active meetings, we only need how many starts and ends occurred prior to each timestamp, without knowing "which meeting this end belongs to." This **does not mean** we can use that result directly to construct an explicit room assignment; if the problem asks for each meeting's assigned room, we must retain meeting identities and use an appropriate allocation structure.
 
-**Giả thiết:** mọi khoảng đều có start < end. Nếu cho phép khoảng rỗng [t,t), cần xác định cách xử lý vì cuộc họp đó không chiếm thời lượng; chương trình ví dụ từ chối khoảng có start ≥ end thay vì âm thầm coi nó là một cuộc họp thực.
+**Assumption:** all intervals satisfy `start < end`. If empty intervals `[t,t)` were allowed, their handling would need to be specified because such a meeting occupies zero duration; the example program rejects intervals with `start ≥ end` rather than silently treating them as real meetings.
 
-## 12. Theo dõi ví dụ lịch họp
+## 12. Tracing the Meeting Schedule Example
 
-Các cuộc họp:
+Meetings:
 
 ~~~text
 A: [0,3)
@@ -213,51 +213,51 @@ C: [2,5)
 D: [4,6)
 ~~~
 
-Sau khi chuyển thành hai dãy có thứ tự:
+After transforming into two sorted sequences:
 
 ~~~text
 starts = [0, 2, 2, 4]
 ends   = [3, 4, 5, 6]
 ~~~
 
-| Lần mở họp | start | Kết thúc được giải phóng trước | active sau khi mở | max |
+| Meeting opened | start | Ends released before opening | active after opening | max |
 | --- | ---: | --- | ---: | ---: |
-| A | 0 | Không | 1 | 1 |
-| B | 2 | Không | 2 | 2 |
-| C | 2 | Không | 3 | 3 |
-| D | 4 | 3 và 4 | 2 | 3 |
+| A | 0 | None | 1 | 1 |
+| B | 2 | None | 2 | 2 |
+| C | 2 | None | 3 | 3 |
+| D | 4 | 3 and 4 | 2 | 3 |
 
-Tại thời điểm 2, ba cuộc họp A, B, C cùng hoạt động nên bắt buộc có ít nhất 3 phòng. Từ thời điểm 4, A và B đã kết thúc; D có thể dùng lại một trong các phòng rảnh, và không thời điểm nào vượt quá 3. Do đó số phòng ít nhất là **3**.
+At time 2, three meetings A, B, and C are concurrently active, so at least 3 rooms are mandatory. By time 4, A and B have ended; D can reuse one of the freed rooms, and no timestamp exceeds 3. Therefore, the minimum number of rooms is **3**.
 
-Chỉ thay một chi tiết quy ước, chẳng hạn coi end = start vẫn chồng nhau, có thể đổi đáp án. Vì vậy phải viết rõ quy ước biên trước khi chọn thuật toán sweep line.
+Changing just one boundary convention—such as treating `end = start` as overlapping—can change the answer. Thus, boundary conventions must be stated explicitly before choosing the sweep-line algorithm.
 
-## 13. Hai ví dụ: tiền xử lý, bảo toàn và độ phức tạp
+## 13. Both Examples: Preprocessing, Preservation, and Complexity
 
-| Thuộc tính | Đoạn tổng T dài nhất | Số phòng ít nhất |
+| Property | Longest subarray with sum T | Minimum meeting rooms |
 | --- | --- | --- |
-| Bài toán gốc | Tối ưu độ dài đoạn liên tiếp có tổng T | Tối thiểu tài nguyên cho các khoảng |
-| Biến đổi | Tổng đoạn → hiệu hai tổng tiền tố | Phân phòng → đếm số khoảng đồng thời |
-| Công cụ đã biết | HashMap tra cứu khóa | Sắp xếp và quét hai dãy endpoint |
-| Dữ liệu bổ sung | Giá trị prefix → chỉ số sớm nhất | Hai mảng starts và ends |
-| Tiền điều kiện trọng yếu | Đoạn không rỗng, tổng dùng long | start < end, khoảng nửa mở |
-| Cách khôi phục | Trả [start,end) trên mảng gốc | Trả giá trị đỉnh số cuộc họp |
-| Thời gian | O(n) trung bình | Thường O(n log n) do sắp xếp |
-| Bộ nhớ phụ | O(n) | O(n) cho hai mảng endpoint |
-| Mất thông tin? | Không mất vị trí cần khôi phục | Mất cặp ID nhưng không cần cho đầu ra số phòng |
+| Original problem | Maximize length of contiguous subarray with sum T | Minimize resources for intervals |
+| Transformation | Subarray sum → difference of two prefix sums | Room allocation → peak concurrent interval count |
+| Known tool | HashMap key lookup | Sorting and sweeping two endpoint arrays |
+| Auxiliary data | Prefix value → earliest index | Two arrays `starts` and `ends` |
+| Critical preconditions | Non-empty subarray, sums stored as `long` | `start < end`, half-open intervals |
+| Recovery | Return `[start,end)` in original array | Return peak meeting count |
+| Time | O(n) average | Typically O(n log n) due to sorting |
+| Auxiliary space | O(n) | O(n) for the two endpoint arrays |
+| Information loss? | Preserves positions needed for recovery | Loses pairing IDs, not needed for room count output |
 
-Cần tính **cả phép biến đổi**: tạo prefix có thể làm trực tiếp trong một lượt; tạo hai mảng endpoint mất O(n), sắp xếp thường O(n log n), rồi quét O(n). Nếu chỉ ghi chi phí quét O(n) và kết luận toàn bộ bài phòng họp là O(n), đó là bỏ sót bước tiền xử lý.
+We must count **the transformation cost as well**: prefix sums can be built on the fly in one pass; creating the two endpoint arrays takes O(n), sorting typically takes O(n log n), and sweeping takes O(n). Reporting only the O(n) sweep cost and concluding the entire meeting-rooms algorithm is O(n) overlooks the preprocessing step.
 
-Với sắp xếp số nguyên Java, trường hợp xấu cụ thể còn tùy phiên bản/hiện thực Arrays.sort. Kết luận O(n log n) là mức phân tích thường dùng cho cách tiếp cận sắp xếp endpoint, và có thể được bảo đảm bằng thuật toán sắp xếp so sánh thích hợp nếu bài toán yêu cầu ràng buộc chặt.
+For Java primitive integer sorting, specific worst-case behavior depends on the JDK version/implementation of `Arrays.sort`. The O(n log n) conclusion is the standard analysis for the endpoint-sorting approach and can be strictly guaranteed with an appropriate comparison sort if the problem imposes hard worst-case bounds.
 
-## 14. Java 17+: chương trình độc lập chứng minh hai phép biến đổi
+## 14. Java 17+: Standalone Program Verifying Both Transformations
 
-Tệp **KnownProblemReductions.java** sau triển khai hai phương thức công khai:
+The following file **KnownProblemReductions.java** implements two public methods:
 
-- longestTargetSubarray(a, target) trả [start,end) với độ dài lớn nhất, ưu tiên start nhỏ nhất; không thay đổi a, cho phép số âm, số 0 và tổng vượt int.
-- minRooms(intervals) trả số phòng tối thiểu đối với các khoảng nửa mở không rỗng; không thay đổi intervals, nhưng sẽ tạo và sắp xếp hai mảng phụ.
-- Hai bộ oracle vét cạn chỉ sử dụng trong kiểm thử: bruteLongest duyệt mọi đoạn; bruteRooms đếm số khoảng hoạt động theo từng thời điểm nguyên trên bộ test có endpoint từ 0 tới 4.
+- `longestTargetSubarray(a, target)` returns `[start,end)` with maximum length, preferring smallest `start`; does not modify `a`, and allows negative numbers, zeros, and sums exceeding `int`.
+- `minRooms(intervals)` returns the minimum number of rooms for non-empty half-open intervals; does not modify `intervals`, but allocates and sorts two auxiliary arrays.
+- Two brute-force oracles are used exclusively in testing: `bruteLongest` checks all subarrays; `bruteRooms` counts active intervals at each integer time point on test cases with endpoints from 0 to 4.
 
-Các phương thức công khai ném IllegalArgumentException nếu gặp đầu vào null hoặc khoảng không hợp lệ, thay vì âm thầm tạo đáp án cho đầu vào ngoài hợp đồng.
+Public methods throw `IllegalArgumentException` on null inputs or invalid intervals, rather than silently producing answers for out-of-contract inputs.
 
 ~~~java
 import java.util.Arrays;
@@ -453,14 +453,14 @@ public final class KnownProblemReductions {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac KnownProblemReductions.java
 java KnownProblemReductions
 ~~~
 
-Đầu ra chính xác:
+Exact output:
 
 ~~~text
 subarray target 4 = [1, 5]
@@ -474,63 +474,63 @@ Verified 35154 subarray cases: PASS
 Verified 2801 interval cases: PASS
 ~~~
 
-Dòng **Verified 35154 subarray cases: PASS** là kết quả duyệt mọi mảng có độ dài từ 0 tới 5 trên tập {-2,−1,0,1,2}, tương ứng:
+The line **Verified 35154 subarray cases: PASS** is the result of checking all arrays of lengths 0 through 5 over the set `{-2,−1,0,1,2}`, corresponding to:
 
 ~~~text
-Số mảng = 5^0 + 5^1 + 5^2 + 5^3 + 5^4 + 5^5 = 3906.
-Mỗi mảng thử target từ -4 tới 4: 9 giá trị.
-Số ca = 3906 × 9 = 35154.
+Number of arrays = 5^0 + 5^1 + 5^2 + 5^3 + 5^4 + 5^5 = 3906.
+Each array tested with target from -4 to 4: 9 values.
+Total cases = 3906 × 9 = 35154.
 ~~~
 
-Dòng **Verified 2801 interval cases: PASS** là kết quả duyệt mọi danh sách có độ dài từ 0 tới 4 chọn từ 7 khoảng hợp lệ: 1+7+49+343+2401 = 2801 danh sách. Với các khoảng thử chỉ có mốc nguyên 0..4, đếm active tại các thời điểm 0,1,2,3 đủ để xác định đỉnh: số khoảng đang hoạt động chỉ thay đổi tại các endpoint nguyên và khoảng rỗng bị loại.
+The line **Verified 2801 interval cases: PASS** is the result of checking all lists of lengths 0 through 4 chosen from 7 valid intervals: `1+7+49+343+2401 = 2801` lists. Because the test intervals only have integer endpoints `0..4`, counting `active` at times `0,1,2,3` suffices to determine the peak: the number of active intervals only changes at integer endpoints, and empty intervals are excluded.
 
-Cách kiểm thử này so sánh **phương pháp quy giảm** với **oracle trực tiếp** độc lập, chứ không lấy cùng một hiện thực làm tiêu chuẩn cho chính nó. Dù tất cả ca nhỏ đều PASS, chứng minh soundness/completeness vẫn cần để khẳng định đúng cho đầu vào tùy ý.
+This testing approach compares the **reduction method** against an independent **direct oracle**, rather than using the same implementation as its own reference. Even though all small cases PASS, soundness and completeness proofs remain necessary to establish correctness for arbitrary inputs.
 
-## 15. Lỗi thường gặp khi đưa về bài toán quen
+## 15. Common Pitfalls When Reducing to a Known Problem
 
-1. **Giải sai biến thể.** Dùng bài toán “có tồn tại đoạn tổng T” để trả cho yêu cầu “đoạn dài nhất” mà không lưu vị trí sớm nhất của prefix.
-2. **Làm mất ràng buộc gốc.** Đổi đoạn *liên tiếp* thành chọn một tập phần tử bất kỳ hoặc làm mất ID khi đề yêu cầu trả lại ID.
-3. **Chỉ chứng minh một chiều.** “Nếu B có đáp án thì A có đáp án” chưa đủ nếu phép biến đổi bỏ sót các đáp án tối ưu của A.
-4. **Quên khôi phục lời giải.** Trả số lượng mà đề đòi chỉ số, đường đi, lịch phân phòng hoặc chuỗi thao tác.
-5. **Bỏ qua tính toán tràn số.** Dùng int cho prefix và phép trừ trong khi tổng có thể vượt int.
-6. **Quên prefix đầu tiên.** Không có P[0]=0 làm mất các đoạn bắt đầu tại chỉ số 0.
-7. **Ghi đè vị trí sớm nhất.** Dùng map.put(prefix,r) thay vì putIfAbsent, khiến các ứng viên dài hơn biến mất.
-8. **Tra cứu sau khi chèn prefix hiện tại.** Với T=0 có thể tạo “đoạn rỗng” [r,r) nếu không yêu cầu l < r.
-9. **Áp dụng sliding window bất kể số âm.** Định hướng tăng/giảm tổng không còn đơn điệu khi chứa số âm.
-10. **Xử lý tie endpoint sai.** Khi khoảng là [start,end), end bằng start phải giải phóng trước khi mở cuộc họp mới.
-11. **Bỏ qua chi phí biến đổi.** Phân tích quét endpoint O(n) nhưng quên sắp xếp O(n log n).
-12. **Chuyển sai loại đồ thị.** Mô hình bài toán ngắn nhất có trọng số khác nhau nhưng vẫn dùng BFS như đồ thị không trọng số.
-13. **Sai quy ước chỉ số.** Một nơi dùng [l,r), nơi khác dùng [l,r] sẽ gây lệch 1 trong tổng và độ dài.
-14. **Bỏ qua input đặc biệt.** Mảng rỗng, không có đáp án, target=0, khoảng chạm biên hoặc dữ liệu có giá trị cực đại.
+1. **Solving the wrong variant.** Using the "does a subarray with sum T exist" solution for a "longest subarray" requirement without storing the earliest prefix position.
+2. **Dropping original constraints.** Turning a *contiguous* subarray into an arbitrary subset selection, or losing IDs when the problem requires returning IDs.
+3. **Proving only one direction.** "If B has an answer then A has an answer" is insufficient if the transformation misses A's optimal answers.
+4. **Forgetting solution recovery.** Returning a count when the problem asks for indices, a path, a room schedule, or a sequence of operations.
+5. **Ignoring arithmetic overflow.** Using `int` for prefix sums and subtraction when sums can exceed `int`.
+6. **Forgetting the initial prefix.** Omitting `P[0]=0` misses all subarrays starting at index 0.
+7. **Overwriting the earliest position.** Using `map.put(prefix,r)` instead of `putIfAbsent`, causing longer candidates to disappear.
+8. **Looking up after inserting the current prefix.** With `T=0`, this can produce an "empty subarray" `[r,r)` if `l < r` is not enforced.
+9. **Applying sliding window regardless of negative numbers.** Monotonicity of sum increase/decrease breaks when negative numbers are present.
+10. **Handling tied endpoints incorrectly.** With intervals `[start,end)`, `end` equal to `start` must be released before opening a new meeting.
+11. **Ignoring transformation cost.** Analyzing the O(n) endpoint sweep while forgetting the O(n log n) sort.
+12. **Converting to the wrong graph model.** Modeling a shortest-path problem with varying weights and still applying BFS as if the graph were unweighted.
+13. **Inconsistent indexing conventions.** Using `[l,r)` in one place and `[l,r]` in another causes off-by-one errors in sums and lengths.
+14. **Neglecting edge inputs.** Empty arrays, no matching solution, `target=0`, touching intervals, or extreme boundary values.
 
-Phép quy giảm nên làm vấn đề **đơn giản hơn mà không làm yếu đặc tả**. Nếu phải bổ sung quá nhiều giả thiết không có trong đề bài, hãy xem lại việc chọn B.
+A reduction should make the problem **simpler without weakening the specification**. If you must add too many assumptions absent from the problem statement, reconsider your choice of B.
 
-## 16. Quy trình chọn phép biến đổi trong bài thi hoặc dự án
+## 16. Workflow for Choosing a Transformation in Exams or Projects
 
-Dùng một checklist thực tế:
+Use a practical checklist:
 
-1. **Ghi rõ yêu cầu.** Đầu vào và đầu ra; có cần trả lại vị trí gốc, thứ tự, phương án cụ thể hay chỉ một giá trị?
-2. **Tìm biểu thức/quan hệ cốt lõi.** Tổng, số khoảng chồng nhau, đường đi, thứ tự giá trị, điều kiện tồn tại hay một quan hệ đơn điệu?
-3. **Liệt kê công cụ quen.** Prefix sum, HashMap, sorting/sweep line, binary search, BFS, Dijkstra, DP, union-find, đồ thị trạng thái, nén tọa độ.
-4. **Đề xuất ánh xạ f.** Nêu chính xác dữ liệu nào tạo ra, kể cả cách giữ hoặc bỏ thông tin gốc.
-5. **Chứng minh hai chiều.** Mỗi đáp án B giải mã hợp lệ cho A; mọi đáp án A liên quan đến tối ưu có đại diện tương ứng trong B.
-6. **Kiểm tra mục tiêu tối ưu.** Độ dài, số lượng, tổng chi phí hay thứ tự hòa có được giữ sau biến đổi không?
-7. **Tính chi phí thật.** Dựng dữ liệu + sắp xếp/tiền xử lý + giải B + khôi phục; tính bộ nhớ tạm và khả năng tràn số.
-8. **Viết oracle nhỏ.** Duyệt hết trên n nhỏ, rồi so sánh với thuật toán mới trên nhiều dữ liệu tự sinh, kể cả ca biên.
-9. **Kiểm tra giả thiết ngầm.** Số âm, phần tử trùng, khoảng chạm nhau, trọng số, vòng lặp, null/empty, chỉ số ban đầu và tính ổn định.
+1. **Specify the requirements clearly.** Inputs and outputs; do you need to return original positions, order, a concrete plan, or just a single value?
+2. **Identify the core expression or relationship.** Sum, overlap count, path, value order, existence condition, or a monotonic relationship?
+3. **List familiar tools.** Prefix sum, HashMap, sorting/sweep line, binary search, BFS, Dijkstra, DP, union-find, state graph, coordinate compression.
+4. **Propose mapping f.** State precisely what data is constructed, including how original information is retained or discarded.
+5. **Prove both directions.** Every answer of B decodes validly for A; every optimality-relevant answer of A has a corresponding representative in B.
+6. **Verify the optimality objective.** Are length, count, total cost, and tie-breaking order preserved under the transformation?
+7. **Account for true cost.** Data construction + sorting/preprocessing + solving B + recovery; include auxiliary memory and overflow risk.
+8. **Write a small oracle.** Exhaustively test small `n`, then compare against the new algorithm on generated cases, including edge cases.
+9. **Check hidden assumptions.** Negative numbers, duplicate elements, touching intervals, weights, cycles, null/empty inputs, initial indices, and stability.
 
-Nếu không chứng minh được hai chiều, thử xác định một **phản ví dụ nhỏ** thay vì tiếp tục tối ưu theo trực giác. Phản ví dụ thường chỉ ra một tiền điều kiện đã bị bỏ quên.
+If you cannot prove both directions, try finding a **small counterexample** instead of continuing to optimize by intuition. Counterexamples usually expose an overlooked precondition.
 
-## 17. Bài tập tự luyện và mở rộng
+## 17. Practice Exercises and Extensions
 
-**Bài 1 — Đoạn tổng bằng T ngắn nhất:** biến bài toán longestTargetSubarray thành tìm **đoạn không rỗng ngắn nhất** có tổng T, ưu tiên start nhỏ nhất khi hòa. Hãy phân tích vì sao giữ **prefix xuất hiện sớm nhất** không còn phù hợp với mục tiêu ngắn nhất và cần bảo đảm không sử dụng chỉ số r hiện tại trước khi tra.
+**Exercise 1 — Shortest subarray with sum T:** modify `longestTargetSubarray` to find the **shortest non-empty subarray** with sum T, preferring the smallest `start` on ties. Analyze why keeping the **earliest prefix** is no longer suitable for the shortest objective, and how to ensure the current index `r` is not used before lookup.
 
-**Bài 2 — Có đoạn tổng bằng 0:** đầu vào có cả số âm và dương. Biến “đã có prefix lặp lại hay chưa” thành thuật toán kiểm tra tồn tại đoạn không rỗng có tổng bằng 0. Chứng minh P[l]=P[r] với l<r tương đương có đoạn [l,r) tổng 0.
+**Exercise 2 — Subarray with sum 0 exists:** the input contains both negative and positive numbers. Turn "has a prefix sum repeated?" into an algorithm that checks whether a non-empty subarray with sum 0 exists. Prove that `P[l]=P[r]` with `l<r` is equivalent to having a subarray `[l,r)` with sum 0.
 
-**Bài 3 — Dựng lịch phòng thật:** ngoài số phòng tối thiểu, hãy gán roomId cho từng cuộc họp. Nêu vì sao hai mảng starts/ends đã sắp xếp riêng không còn đủ thông tin ID, rồi thiết kế thuật toán có giữ từng cuộc họp và dùng min-heap theo thời điểm kết thúc để tái sử dụng phòng.
+**Exercise 3 — Constructing an actual room schedule:** beyond the minimum room count, assign a `roomId` to each meeting. Explain why two independently sorted `starts`/`ends` arrays no longer hold enough ID information, then design an algorithm that preserves each meeting and uses a min-heap ordered by end time to reuse rooms.
 
-**Bài 4 — Các đoạn nửa mở:** thay đổi đặc tả để một cuộc họp kết thúc tại t và một cuộc họp bắt đầu tại t **không** được dùng chung phòng. Viết lại quy tắc đồng thời và cách xử lý sự kiện cùng thời điểm. Cho một ví dụ có đáp án khác.
+**Exercise 4 — Closed vs. half-open intervals:** change the specification so that a meeting ending at `t` and a meeting starting at `t` **cannot** share a room. Rewrite the concurrency rule and tie-breaking behavior for simultaneous events. Give an example where the answer differs.
 
-**Bài 5 — Chuyển về đồ thị:** cho lưới ký tự, mỗi ô trống là đỉnh, bốn hướng di chuyển là cạnh có cùng giá 1. Định nghĩa phép mã hóa tọa độ thành đỉnh, quy tắc sinh hàng xóm và cách phục hồi đường đi từ mảng parent của BFS. Giải thích vì sao nếu một số bước có chi phí 2 thì BFS thường không còn đủ để tối ưu tổng chi phí.
+**Exercise 5 — Graph reduction:** given a character grid where each empty cell is a vertex and four-directional moves are edges of uniform cost 1. Define coordinate-to-vertex encoding, neighbor generation rules, and path reconstruction from BFS's `parent` array. Explain why if some steps cost 2, standard BFS is usually no longer sufficient to minimize total cost.
 
-**Tổng kết:** giải bài toán bằng quy giảm là năng lực **nhìn ra bài toán đã biết đằng sau biểu diễn mới**. Một phép biến đổi đáng tin có ánh xạ rõ ràng, chứng minh hai chiều, bảo toàn mục tiêu tối ưu, khôi phục được đúng đầu ra và tính đủ chi phí tiền xử lý. Kết hợp các điều đó với kiểm thử tham chiếu sẽ giúp biến một đề tưởng xa lạ thành một lời giải vừa hiệu quả vừa có căn cứ.
+**Summary:** solving problems via reduction is the ability to **recognize a known problem behind a new representation**. A reliable transformation has a clear mapping, a two-way proof, preserved optimality objectives, accurate output recovery, and full accounting of preprocessing costs. Combining these with reference testing turns an unfamiliar prompt into a solution that is both efficient and well-founded.

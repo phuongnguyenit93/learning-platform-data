@@ -1,8 +1,8 @@
-# Vì sao nên kết thúc chuỗi kiểm chứng bằng verify trong Maven
+# Why You Should End the Verification Chain with verify in Maven
 
-Trong dự án Maven có **kiểm thử tích hợp (integration test)**, câu hỏi quan trọng không chỉ là “test đã chạy chưa?” mà còn là “hệ thống đã được dọn dẹp chưa, kết quả test đã được đánh giá chưa, và build có thật sự đủ điều kiện để phát hành không?”.
+In a Maven project with **integration testing**, the critical question is not just "did the tests run?" but also "was the system cleaned up, were the test results evaluated, and is the build genuinely fit for release?".
 
-Với Maven 3, **`mvn verify` là điểm kết thúc phù hợp cho chuỗi kiểm chứng tích hợp** vì nó chạy các phase trước đó theo đúng thứ tự:
+With Maven 3, **`mvn verify` is the right endpoint for the integration verification chain** because it runs preceding phases in exact order:
 
 ```text
 validate → compile → test → package
@@ -12,103 +12,103 @@ validate → compile → test → package
         → verify
 ```
 
-Khi sử dụng **Maven Failsafe Plugin** đúng cách, goal `failsafe:integration-test` thực hiện integration tests và **ghi nhận lỗi test mà không dừng build ngay vì test assertion thất bại**. Nhờ đó `post-integration-test` vẫn có cơ hội dọn container, fixture hoặc dịch vụ thử nghiệm. Sau cùng, goal **`failsafe:verify` đọc kết quả đã ghi và quyết định build PASS/FAIL**. Nếu chỉ gọi `mvn integration-test`, Maven 3 dừng trước `post-integration-test` và `verify`, dễ để lại tài nguyên và chưa áp dụng kết luận chất lượng cuối cùng.
+When using the **Maven Failsafe Plugin** properly, the `failsafe:integration-test` goal executes integration tests and **records test failures without immediately stopping the build on a test assertion failure**. This gives `post-integration-test` a chance to clean up containers, fixtures, or test services. Finally, the **`failsafe:verify` goal reads the recorded results and decides whether the build PASSES or FAILS**. If you only invoke `mvn integration-test`, Maven 3 stops before `post-integration-test` and `verify`, easily leaving resources behind and failing to apply the final quality verdict.
 
-**Thông điệp cốt lõi:** `verify` không phải một phép kiểm thử khác do Maven tự tạo ra. Nó là **mốc lifecycle sau integration-test và cleanup**; chỉ những goal/quality gates được ràng buộc vào lifecycle mới chạy. Cần cấu hình Failsafe và các bước kiểm chứng một cách tường minh.
+**Core message:** `verify` is not a separate test suite Maven invents automatically. It is a **lifecycle milestone after `integration-test` and cleanup**; only goals/quality gates bound to the lifecycle execute. You must explicitly configure Failsafe and verification steps.
 
-Bài học dùng Maven 3.9.x, Java 17, Maven Failsafe Plugin 3.5.2, Surefire Plugin 3.5.2 và Maven Antrun Plugin 3.1.0 để minh họa một build có setup, integration test, teardown và kiểm tra kết quả. Ở phần cuối có lưu ý khác biệt với Maven 4.
+This lesson uses Maven 3.9.x, Java 17, Maven Failsafe Plugin 3.5.2, Surefire Plugin 3.5.2, and Maven Antrun Plugin 3.1.0 to demonstrate a build with setup, integration test, teardown, and result verification. At the end, differences in Maven 4 are noted.
 
-## 1. Phân biệt test, package, integration-test và verify
+## 1. Distinguishing test, package, integration-test, and verify
 
-Maven có ba lifecycle chuẩn: `default`, `clean` và `site`. Các phase `test`, `package`, `integration-test` và `verify` nằm trong **default lifecycle**. `clean` thuộc clean lifecycle riêng, vì vậy lệnh `mvn clean verify` nghĩa là thực hiện clean trước, sau đó chạy default lifecycle đến verify.
+Maven has three standard lifecycles: `default`, `clean`, and `site`. The phases `test`, `package`, `integration-test`, and `verify` belong to the **default lifecycle**. `clean` belongs to the separate clean lifecycle, so `mvn clean verify` means running `clean` first, then running the default lifecycle up to `verify`.
 
-| Lệnh | Kết thúc ở phase | Những việc có thể đã chạy | Những việc chưa chắc đã chạy |
+| Command | Ends at phase | What may have run | What is not guaranteed to have run |
 | --- | --- | --- | --- |
-| `mvn test` | `test` | Compile main/test và unit tests qua Surefire theo binding | Chưa đóng gói, chưa integration test/cleanup/verify |
-| `mvn package` | `package` | Unit tests, JAR/WAR packaging | Chưa đến pre-integration-test và Failsafe |
-| `mvn integration-test` | `integration-test` | Các phase trước, setup, integration tests nếu đã bind | **Chưa đến post-integration-test và verify** trong Maven 3 |
-| `mvn verify` | `verify` | Packaging, setup, integration tests, cleanup, kiểm tra kết quả nếu các goal đã bind | Không tự deploy/install, không tự sinh các quality gates chưa cấu hình |
-| `mvn install` | `install` | Đi qua verify trước khi install | Không tự đưa artifact lên remote repository |
-| `mvn deploy` | `deploy` | Đi qua verify/install trước khi deploy | Không tự khắc phục lỗi hoặc bypass quality gates, trừ khi bị cấu hình skip |
+| `mvn test` | `test` | Compiles main/test and runs unit tests via Surefire per binding | Not packaged yet, no integration tests/cleanup/verify |
+| `mvn package` | `package` | Unit tests, JAR/WAR packaging | Has not reached `pre-integration-test` and Failsafe |
+| `mvn integration-test` | `integration-test` | Prior phases, setup, integration tests if bound | **Has not reached `post-integration-test` and `verify`** in Maven 3 |
+| `mvn verify` | `verify` | Packaging, setup, integration tests, cleanup, result checking if goals are bound | Does not auto-deploy/install, does not conjure unconfigured quality gates |
+| `mvn install` | `install` | Passes through `verify` before installing | Does not push artifacts to a remote repository |
+| `mvn deploy` | `deploy` | Passes through `verify`/`install` before deploying | Does not fix errors or bypass quality gates, unless configured to skip |
 
-**Maven thực thi tất cả phase trước phase đích theo thứ tự**, không chỉ phase được nhập. Nhưng việc một phase tồn tại **không đồng nghĩa có goal được bind vào phase đó**. Ví dụ, với project JAR tiêu chuẩn, Surefire thường được bind vào `test`; còn **Failsafe không được tự động bind vào tất cả project** chỉ vì Maven có phase `integration-test`. Cần khai báo executions của Failsafe.
+**Maven executes all phases prior to the target phase in order**, not just the typed phase. However, the mere existence of a phase **does not mean goals are bound to that phase**. For instance, in a standard JAR project, Surefire is normally bound to `test`; **Failsafe is not automatically bound to every project** simply because Maven has an `integration-test` phase. You must declare Failsafe executions.
 
-### 1.1. Lệnh mvn verify có bao gồm mvn test và mvn package không?
+### 1.1. Does `mvn verify` include `mvn test` and `mvn package`?
 
-Có, theo thứ tự default lifecycle. Khi chạy:
+Yes, per the default lifecycle order. When running:
 
 ```bash
 mvn -B verify
 ```
 
-Maven đi qua `validate`, `compile`, `test`, `package`, các integration-test phases và `verify`. Nếu những goal có binding hợp lệ, chúng được chạy khi tới phase của mình.
+Maven steps through `validate`, `compile`, `test`, `package`, the integration-test phases, and `verify`. Any goals with valid bindings execute when their phase is reached.
 
-**Nhưng không phải mọi project đều chạy integration tests.** Một project chưa cấu hình Failsafe hoặc một plugin kiểm thử khác tại `integration-test` có thể `BUILD SUCCESS` với `mvn verify` dù **chưa có một integration test nào được chạy**. Đây là lỗi nhận thức thường gặp nhất khi người học cho rằng “verify là một nút tự động chạy đủ mọi loại test”.
+**Yet not every project runs integration tests.** A project that has not configured Failsafe or another test plugin at `integration-test` can report `BUILD SUCCESS` on `mvn verify` even though **not a single integration test ran**. This is the most common misconception when learners think "`verify` is an automatic button that runs every kind of test".
 
-### 1.2. Vì sao package chưa đủ?
+### 1.2. Why is `package` not enough?
 
-`package` chứng minh Maven đã tới bước tạo artifact phân phối (JAR/WAR...) nếu packaging và build hợp lệ. Nó chưa kiểm tra chắc chắn ứng dụng hoạt động khi tương tác với filesystem, service khác, DB hoặc artifact đã đóng gói.
+`package` proves Maven reached the step of creating a distributable artifact (JAR/WAR...) if packaging and the build are valid. It does not reliably verify that the application works when interacting with the filesystem, other services, databases, or the packaged artifact itself.
 
-Ví dụ một JAR có thể compile và package thành công nhưng integration test phát hiện lỗi đọc cấu hình đã được deploy, lỗi serialization, HTTP contract hoặc migration script. Muốn dùng kết quả đó làm **release gate**, cần đến phases kiểm chứng tương ứng, thường là `verify`.
+For example, a JAR may compile and package cleanly while an integration test catches an error reading deployed config, a serialization bug, an HTTP contract mismatch, or a migration script failure. To turn those findings into a **release gate**, you must reach the corresponding verification phases, typically `verify`.
 
-## 2. Chuỗi bốn phase dành cho kiểm thử tích hợp
+## 2. The four-phase chain for integration testing
 
-Theo Apache Maven Build Lifecycle và Maven Failsafe:
+According to the Apache Maven Build Lifecycle and Maven Failsafe:
 
-| Phase | Trách nhiệm điển hình | Plugin/goal có thể gắn |
+| Phase | Typical responsibility | Bindable plugin/goal |
 | --- | --- | --- |
-| `pre-integration-test` | Khởi động dependency, chuẩn bị DB, tạo test fixture, deploy app vào container | Antrun, Cargo, Docker orchestration, script chuẩn bị |
-| `integration-test` | Gọi test để kiểm tra hoạt động xuyên thành phần | `failsafe:integration-test` |
-| `post-integration-test` | Dừng container, thu thập log/coverage, xóa fixture, trả môi trường về trạng thái sạch | Antrun, plugin cleanup, teardown goal |
-| `verify` | Đọc kết quả test đã được lưu; quyết định pass/fail; chạy additional validation gates được bind | `failsafe:verify`, các quality plugins khác |
+| `pre-integration-test` | Start dependencies, prepare DB, create test fixtures, deploy app into container | Antrun, Cargo, Docker orchestration, setup scripts |
+| `integration-test` | Run tests checking cross-component behavior | `failsafe:integration-test` |
+| `post-integration-test` | Stop containers, collect logs/coverage, delete fixtures, return environment to clean state | Antrun, cleanup plugin, teardown goal |
+| `verify` | Read saved test results; decide pass/fail; run additional bound validation gates | `failsafe:verify`, other quality plugins |
 
-**Thứ tự** là điểm quan trọng. Không nên chuyển bước cleanup lên trước Failsafe test; cũng không nên để một plugin trực tiếp fail build ngay ở `integration-test` vì test assertion nếu mục tiêu là luôn cho `post-integration-test` có cơ hội chạy.
+**Ordering** is critical. Never move cleanup ahead of Failsafe tests; and never let a plugin directly fail the build in `integration-test` on a test assertion if the goal is always to give `post-integration-test` a chance to run.
 
-Một minh họa:
+Illustration:
 
 ```text
-[pre-IT]      tạo /target/it-fixture/status.txt = "ready"
+[pre-IT]      create /target/it-fixture/status.txt = "ready"
      |
-[integration] test đọc fixture và xác thực trạng thái
-     |         (nếu assertion fail, Failsafe ghi kết quả)
+[integration] test reads fixture and validates state
+     |         (if assertion fails, Failsafe records the result)
      v
-[post-IT]     xóa /target/it-fixture
+[post-IT]     delete /target/it-fixture
      |
-[verify]      đọc failsafe-summary.xml
-               ├─ 0 failure/error → BUILD SUCCESS (nếu các gate khác đạt)
-               └─ failure/error   → BUILD FAILURE
+[verify]      read failsafe-summary.xml
+               ├─ 0 failures/errors → BUILD SUCCESS (if other gates pass)
+               └─ failures/errors   → BUILD FAILURE
 ```
 
-Tệp `failsafe-summary.xml` chứa tổng hợp kết quả để goal `verify` xử lý. Nó không phải tệp “xác minh Maven core” tự có ở mọi project; đây là một phần cơ chế của Maven Failsafe Plugin.
+The `failsafe-summary.xml` file holds the summary results processed by `verify`. It is not a built-in "Maven core verification file" present in every project; it is part of the Maven Failsafe Plugin's mechanism.
 
-### 2.1. Vì sao không chỉ chạy integration-test?
+### 2.1. Why not run only `integration-test`?
 
-Trong **Maven 3**, khi gọi trực tiếp:
+In **Maven 3**, when invoking directly:
 
 ```bash
 mvn integration-test
 ```
 
-Maven dừng ở **phase integration-test**. Các goals gắn với `post-integration-test` và `verify` **chưa được thực thi**. Nếu pre-phase đã bật database, container hoặc test server, chúng có thể tiếp tục chạy. Nếu integration-test có assertions thất bại được Failsafe trì hoãn, lệnh trực tiếp này cũng không có điểm kiểm tra cuối để biến kết quả đó thành một build failure đáng tin.
+Maven stops at the **`integration-test` phase**. Goals bound to `post-integration-test` and `verify` **have not executed**. If the pre-phase started a database, container, or test server, they can stay running. If `integration-test` had assertion failures deferred by Failsafe, this direct command also lacks the final checkpoint to turn that outcome into a reliable build failure.
 
-Do đó, với workflow setup → IT → cleanup → đánh giá, **ưu tiên `mvn verify` hoặc `mvn clean verify`** thay vì gọi đến `integration-test` như mốc cuối.
+Therefore, for a setup → IT → cleanup → evaluation workflow, **prefer `mvn verify` or `mvn clean verify`** instead of stopping at `integration-test`.
 
-### 2.2. Vì sao không chạy Surefire tại integration-test?
+### 2.2. Why not run Surefire in `integration-test`?
 
-Surefire được thiết kế chủ yếu cho unit tests, thường chạy tại `test` và fail build khi gặp test failure (trừ khi có cấu hình bỏ qua). Nếu cố gắn goal `surefire:test` ở `integration-test`, failure có thể làm Maven **ngừng ngay** trước `post-integration-test`, để lại môi trường chưa dọn.
+Surefire is designed primarily for unit tests, normally running in `test` and failing the build upon test failure (unless configured to ignore). If you force `surefire:test` into `integration-test`, a failure can **halt Maven immediately** before `post-integration-test`, leaving the environment uncleaned.
 
-Failsafe được thiết kế tách:
+Failsafe is designed as a pair:
 
-- **`failsafe:integration-test`:** chạy tests và ghi kết quả, trì hoãn fail build khi test assertion/error thông thường;
-- **`failsafe:verify`:** đọc kết quả, fail build nếu integration tests không đạt.
+- **`failsafe:integration-test`:** runs tests and records results, deferring build failure on ordinary test assertions/errors;
+- **`failsafe:verify`:** reads results and fails the build if integration tests did not pass.
 
-Cơ chế đó là lý do tên *Failsafe*: xử lý lỗi kiểm thử tích hợp sao cho cleanup vẫn có thể diễn ra.
+That mechanism explains the name *Failsafe*: handling integration test failures so cleanup can still proceed.
 
-**Giới hạn quan trọng:** điều này **không biến Maven thành hệ thống try/finally tuyệt đối**. Nếu setup plugin lỗi nghiêm trọng, Java process bị kill, VM mất điện, plugin ném lỗi ngoài cơ chế ghi nhận test failure, hoặc CI runner mất kết nối, Maven có thể không chạy được post-phase. CI/provisioning vẫn cần cleanup độc lập (job finally, container TTL, lifecycle quản lý hạ tầng) cho tài nguyên quan trọng.
+**Important limitation:** this **does not turn Maven into an absolute `try/finally` system**. If a setup plugin fails critically, the Java process is killed, the VM loses power, a plugin throws an error outside test-failure recording, or the CI runner disconnects, Maven may fail to run the post-phase. CI/provisioning still needs independent cleanup (job `finally`, container TTL, infrastructure lifecycle management) for critical resources.
 
-## 3. Failsafe cần được bind vào hai goals, không chỉ một
+## 3. Failsafe must be bound to two goals, not just one
 
-Trong POM, cấu hình tối thiểu quan trọng là:
+In the POM, the essential minimal configuration is:
 
 ```xml
 <plugin>
@@ -127,18 +127,18 @@ Trong POM, cấu hình tối thiểu quan trọng là:
 </plugin>
 ```
 
-Đây là **đoạn plugin đặt trong `<build><plugins>` của POM**, không phải file POM độc lập.
+This is a **plugin snippet placed in `<build><plugins>` of a POM**, not a standalone POM file.
 
-Theo metadata goal của Failsafe:
+Per Failsafe's goal metadata:
 
-- `integration-test` có default phase là `integration-test`;
-- `verify` có default phase là `verify`.
+- `integration-test` has default phase `integration-test`;
+- `verify` has default phase `verify`.
 
-Khai cả hai goals trong execution giúp `mvn verify` thực thi cả chạy test và chấm kết quả. Khi cần minh bạch, có thể tách thành hai executions và khai báo phase tường minh cho mỗi goal; tuy nhiên **không đặt cả hai goal cùng phase `integration-test`** vì sẽ mất lợi ích trì hoãn đánh giá sau cleanup.
+Declaring both goals in the execution allows `mvn verify` to both execute tests and judge results. When clarity is desired, you can split them into two executions with explicit phases for each goal; however, **do not put both goals in the `integration-test` phase**, or you lose the benefit of deferring evaluation until after cleanup.
 
-### 3.1. Điều gì xảy ra nếu chỉ khai integration-test?
+### 3.1. What happens if only `integration-test` is declared?
 
-Ví dụ cấu hình sai ý định:
+An unintended misconfiguration example:
 
 ```xml
 <executions>
@@ -150,17 +150,17 @@ Ví dụ cấu hình sai ý định:
 </executions>
 ```
 
-Đoạn này có thể chạy integration tests và tạo reports, nhưng **không có goal `failsafe:verify` để kiểm tra tổng kết ở phase verify**. Nếu test assertion fail và goal integration-test trì hoãn failure đúng thiết kế, build có nguy cơ vẫn được xem là thành công vì **không ai chốt kết quả cuối**.
+This snippet can run integration tests and generate reports, yet **has no `failsafe:verify` goal to check the summary in `verify`**. If a test assertion fails and `integration-test` defers the failure by design, the build risks still being treated as successful because **nothing finalizes the verdict**.
 
-### 3.2. Điều gì xảy ra nếu chỉ khai verify?
+### 3.2. What happens if only `verify` is declared?
 
-Khi chỉ chạy `failsafe:verify` nhưng chưa có `failsafe:integration-test` tạo summary file trong cùng build, kiểm tra có thể không phản ánh test run mong muốn hoặc cho kết quả thiếu dữ liệu tùy cấu hình. Đừng dùng nó làm bằng chứng đã chạy integration tests.
+Running only `failsafe:verify` without `failsafe:integration-test` creating a summary file in the same build may fail to reflect the desired test run or yield incomplete data depending on configuration. Do not use it as proof that integration tests ran.
 
-Quy tắc an toàn là **hai goal đi cùng nhau**, kết hợp một chính sách phát hiện “không có integration test nào được chạy”.
+The safe rule is **both goals together**, paired with a policy that catches "zero integration tests executed".
 
-### 3.3. failIfNoTests để tránh build xanh giả
+### 3.3. `failIfNoTests` to avoid false-green builds
 
-Failsafe có tham số `failIfNoTests`, mặc định thường là `false`. Đối với module **bắt buộc phải có integration tests**, có thể đặt:
+Failsafe has the `failIfNoTests` parameter, defaulting to `false`. For a module that **must have integration tests**, you can set:
 
 ```xml
 <configuration>
@@ -168,46 +168,46 @@ Failsafe có tham số `failIfNoTests`, mặc định thường là `false`. Đ�
 </configuration>
 ```
 
-Nếu project chỉ là library phụ trợ không có `*IT.java`, cấu hình này ở parent cho mọi module có thể làm reactor fail ngoài ý muốn. Hãy đặt quality gate **ở module được yêu cầu có IT**, và kiểm tra reports thay vì giả định mọi module có cùng vai trò.
+If a project is just an auxiliary library without `*IT.java`, putting this in a parent for all modules can fail the reactor unexpectedly. Place the quality gate **on modules required to have ITs**, and inspect reports rather than assuming all modules play the same role.
 
-## 4. Quy ước đặt tên unit tests và integration tests
+## 4. Naming conventions for unit tests and integration tests
 
-Maven Surefire và Failsafe quét các lớp test theo những mẫu khác nhau.
+Maven Surefire and Failsafe scan test classes using different patterns.
 
-| Plugin | Các mẫu thường gặp | Mục tiêu |
+| Plugin | Common patterns | Target |
 | --- | --- | --- |
-| Surefire | `**/Test*.java`, `**/*Test.java`, `**/*Tests.java`, `**/*TestCase.java` | Unit tests tại phase `test` |
-| Failsafe | `**/IT*.java`, `**/*IT.java`, `**/*ITCase.java` | Integration tests tại phase `integration-test` |
+| Surefire | `**/Test*.java`, `**/*Test.java`, `**/*Tests.java`, `**/*TestCase.java` | Unit tests in `test` phase |
+| Failsafe | `**/IT*.java`, `**/*IT.java`, `**/*ITCase.java` | Integration tests in `integration-test` phase |
 
-Hai plugin thường dùng cùng nguồn test `src/test/java` và compiler output `target/test-classes`, nhưng **phân loại lớp chạy theo tên và cấu hình plugin**, không theo việc chúng nằm ở hai source folders mặc định tách biệt.
+Both plugins typically share the `src/test/java` source directory and `target/test-classes` compiler output, yet **classify classes to run by name and plugin configuration**, rather than requiring two separate default source folders.
 
-Ví dụ:
+Example:
 
 ```text
 src/test/java/vn/example/verify/StatusServiceTest.java  # Surefire
 src/test/java/vn/example/verify/StatusServiceIT.java    # Failsafe
 ```
 
-Nếu đặt integration test tên `DatabaseIntegrationTest.java`, nó có thể lọt Surefire vì suffix `*Test`. Khi đó test kết nối DB có thể chạy sớm ở phase `test` trước khi `pre-integration-test` tạo môi trường, dẫn đến lỗi sai thời điểm. Nên giữ quy ước `*IT` cho integration tests hoặc cấu hình include/exclude chủ động.
+If an integration test is named `DatabaseIntegrationTest.java`, it can slip into Surefire due to the `*Test` suffix. Then a DB-connecting test could run prematurely in `test` before `pre-integration-test` sets up the environment, causing timing errors. Keep the `*IT` convention for integration tests or actively configure includes/excludes.
 
-Dùng `@Tag("integration")` trong JUnit Jupiter **không tự chuyển test tới phase `integration-test`**: tag chỉ là nhãn framework và cần bộ lọc tương ứng.
+Using `@Tag("integration")` in JUnit Jupiter **does not automatically move a test to the `integration-test` phase**: tags are just framework metadata and require matching filters.
 
-## 5. Ví dụ thực hành Java 17: setup fixture → IT → cleanup → verify
+## 5. Hands-on Java 17 example: setup fixture → IT → cleanup → verify
 
-Đây là bài thực hành hoàn chỉnh với **một Maven project JAR**. Ta dùng file fixture tạm để mô phỏng một tài nguyên được provision cho integration test, thay vì yêu cầu database hay container ngoài. Điều này giúp ví dụ chạy được trên máy không có Docker; cùng nguyên lý áp dụng khi thay fixture bằng server/database thật.
+This is a complete exercise with **a single JAR Maven project**. We use a temporary fixture file to simulate a provisioned resource for integration testing, rather than requiring an external database or container. This lets the example run on machines without Docker; the same principle applies when replacing the fixture with a real server/database.
 
-**Mục tiêu quan sát được:**
+**Observable goals:**
 
-1. `maven-antrun-plugin` tạo file `target/it-fixture/status.txt` ở `pre-integration-test`.
-2. `maven-failsafe-plugin:integration-test` chạy JUnit Jupiter `StatusServiceIT` để đọc fixture và kiểm tra logic sản phẩm.
-3. `maven-antrun-plugin` xóa thư mục fixture ở `post-integration-test`.
-4. `maven-failsafe-plugin:verify` chốt trạng thái pass/fail từ summary.
-5. Với test cố tình fail, ta vẫn kỳ vọng **cleanup đã thực hiện trước khi build báo FAIL ở verify**.
-6. Lệnh chạy Java từ JAR in stdout chính xác `Status=READY`.
+1. `maven-antrun-plugin` creates `target/it-fixture/status.txt` in `pre-integration-test`.
+2. `maven-failsafe-plugin:integration-test` runs JUnit Jupiter `StatusServiceIT` to read the fixture and check product logic.
+3. `maven-antrun-plugin` deletes the fixture directory in `post-integration-test`.
+4. `maven-failsafe-plugin:verify` finalizes pass/fail status from the summary.
+5. With an intentionally failing test, we still expect **cleanup to have executed before the build reports FAIL at `verify`**.
+6. Running Java from the JAR prints the exact stdout `Status=READY`.
 
-Yêu cầu: **JDK 17+**, Maven 3.9.x, có thể tải plugins/JUnit từ repository được cấu hình (hoặc đã cache đầy đủ); project không yêu cầu internet khi chạy Java main sau build.
+Requirements: **JDK 17+**, Maven 3.9.x, ability to download plugins/JUnit from configured repositories (or already cached); the project does not require internet access when running Java `main` after build.
 
-### 5.1. Cấu trúc thư mục
+### 5.1. Directory structure
 
 ```text
 verify-lifecycle-demo/
@@ -220,7 +220,7 @@ verify-lifecycle-demo/
         ├── StatusServiceTest.java
         └── StatusServiceIT.java
 
-# Sau mvn verify:
+# After mvn verify:
 target/
 ├── verify-lifecycle-demo-1.0.0.jar
 ├── surefire-reports/
@@ -228,12 +228,12 @@ target/
     ├── failsafe-summary.xml
     └── TEST-vn.example.verify.StatusServiceIT.xml
 
-# target/it-fixture/ đã bị xóa bởi post-integration-test
+# target/it-fixture/ has been deleted by post-integration-test
 ```
 
-Sơ đồ các tệp trong `target` là **những file tiêu biểu cần tìm**, không phải danh sách bắt buộc/đầy đủ mọi file. Các plugin còn tạo `classes`, `test-classes`, metadata và log.
+The tree of files under `target` shows **key files to look for**, not an exhaustive list of every file. Plugins also generate `classes`, `test-classes`, metadata, and logs.
 
-### 5.2. POM hoàn chỉnh
+### 5.2. Complete POM
 
 File `verify-lifecycle-demo/pom.xml`:
 
@@ -360,21 +360,21 @@ File `verify-lifecycle-demo/pom.xml`:
 </project>
 ```
 
-**Tại sao POM này có chủ ý như vậy?**
+**Why is this POM structured this way?**
 
-- `maven-compiler-plugin` đặt Java release 17 để project dùng JDK17+ mà tạo class-file Java17.
-- `junit-jupiter:5.11.0` ở scope `test` nên không cần có trong runtime JAR.
-- Surefire chạy test `StatusServiceTest` ở phase `test`; class `StatusServiceIT` không khớp suffix mặc định `*Test`, nên dành cho Failsafe.
-- Antrun có **hai executions độc lập** được bind vào `pre-integration-test` và `post-integration-test`.
-- `<mkdir>` và `<echo>` dùng Ant tasks để tạo file fixture; `<delete>` dọn thư mục sau khi integration test hoàn tất.
-- Failsafe có **cả hai goals** `integration-test` và `verify`, được Maven bind vào default phases của từng goal theo metadata.
-- `systemPropertyVariables` đưa đường dẫn file fixture và expected result tới **test JVM**. Nó không biến chúng thành biến môi trường của mọi process.
-- `failIfNoTests=true` buộc module kiểm thử tích hợp này không âm thầm thành công khi thiếu `*IT`.
-- Property `it.expected` ở POM cho phép tạo một lượt test sai có chủ ý qua CLI `-Dit.expected=Status=WRONG` mà không cần sửa mã Java.
+- `maven-compiler-plugin` sets Java release 17 so the project requires JDK 17+ and produces Java 17 class files.
+- `junit-jupiter:5.11.0` is in `test` scope so it is not needed in the runtime JAR.
+- Surefire runs `StatusServiceTest` in `test`; `StatusServiceIT` does not match the default `*Test` suffix, so it is left for Failsafe.
+- Antrun has **two independent executions** bound to `pre-integration-test` and `post-integration-test`.
+- `<mkdir>` and `<echo>` use Ant tasks to create the fixture file; `<delete>` cleans the directory after integration tests finish.
+- Failsafe has **both goals** `integration-test` and `verify`, bound by Maven to each goal's default phase per metadata.
+- `systemPropertyVariables` passes the fixture file path and expected result to the **test JVM**. It does not turn them into environment variables for every process.
+- `failIfNoTests=true` ensures this integration testing module cannot silently succeed when `*IT` is missing.
+- The POM property `it.expected` lets you trigger an intentional failure via CLI `-Dit.expected=Status=WRONG` without editing Java code.
 
-**Không đặt JAR Plugin ở `verify`** nếu muốn Failsafe kiểm thử artifact đã package: package phải chạy **trước** IT, và trong default lifecycle nó đã ở đúng vị trí. Trong ví dụ này integration test dùng compiled classes cùng fixture; muốn thực sự kiểm thử **JAR/WAR được triển khai**, cần một deploy/launch step ở pre-phase thay vì chỉ đọc classes.
+**Do not put JAR Plugin in `verify`** if you want Failsafe to test the packaged artifact: `package` must run **before** ITs, and in the default lifecycle it is already in the right place. In this example the integration test uses compiled classes and a fixture; to truly test a **deployed JAR/WAR**, add a deploy/launch step in the pre-phase rather than just reading classes.
 
-### 5.3. Java service thực sự được kiểm tra
+### 5.3. The Java service under test
 
 File `src/main/java/vn/example/verify/StatusService.java`:
 
@@ -401,9 +401,9 @@ public final class StatusService {
 }
 ```
 
-`format` là logic nghiệp vụ nhỏ có thể unit test không cần I/O. `fromFile` kết hợp file I/O với logic chuyển đổi, là điểm tích hợp để kiểm thử qua fixture được tạo ở `pre-integration-test`. Dùng `Locale.ROOT` tránh khác biệt chuyển chữ hoa do locale máy chạy; `strip()` bỏ whitespace đầu/cuối để file do Ant ghi thêm line ending vẫn cho kết quả ổn định.
+`format` is small business logic that can be unit tested without I/O. `fromFile` combines file I/O with transformation logic, serving as the integration point tested via the fixture created in `pre-integration-test`. Using `Locale.ROOT` avoids machine-locale uppercasing differences; `strip()` trims leading/trailing whitespace so a file written by Ant with extra line endings still yields a deterministic result.
 
-### 5.4. Java main và stdout dự kiến
+### 5.4. Java main and expected stdout
 
 File `src/main/java/vn/example/verify/App.java`:
 
@@ -420,15 +420,15 @@ public final class App {
 }
 ```
 
-Ứng dụng main không đòi fixture. Khi build được JAR thường, ta sẽ chạy bằng `java -cp`. Chương trình in **chính xác**:
+The main application needs no fixture. Once the normal JAR is built, we will run it with `java -cp`. The program prints **exactly**:
 
 ```text
 Status=READY
 ```
 
-Đây là stdout của Java program, **không phải output của Maven `verify`**. Việc in đúng dòng này một mình chưa chứng minh integration tests đã chạy; bài yêu cầu kiểm tra cả báo cáo và cleanup.
+This is the Java program's stdout, **not Maven `verify` output**. Printing this line alone does not prove integration tests ran; the exercise requires checking both reports and cleanup.
 
-### 5.5. Unit test chạy qua Surefire
+### 5.5. Unit test run by Surefire
 
 File `src/test/java/vn/example/verify/StatusServiceTest.java`:
 
@@ -452,9 +452,9 @@ class StatusServiceTest {
 }
 ```
 
-Có **hai unit test methods**; chúng không phụ thuộc `target/it-fixture`. Vì vậy phase `test` có thể chạy an toàn **trước** setup integration fixture. Nếu một unit test fail và Surefire dừng build ở phase `test`, pre-integration-test chưa bắt đầu, nên fixture của bài không cần dọn.
+There are **two unit test methods**; they do not depend on `target/it-fixture`. Thus the `test` phase runs safely **before** integration fixture setup. If a unit test fails and Surefire stops the build in `test`, `pre-integration-test` has not started, so the lesson's fixture does not need cleaning.
 
-### 5.6. Integration test chạy qua Failsafe
+### 5.6. Integration test run by Failsafe
 
 File `src/test/java/vn/example/verify/StatusServiceIT.java`:
 
@@ -490,11 +490,11 @@ class StatusServiceIT {
 }
 ```
 
-Đây là **một integration test method**. File fixture chỉ được tạo tại `pre-integration-test`, tức **sau phase `test` và `package`**. Do đó, nếu class này bị Surefire nhận chạy ở phase test (vì đặt nhầm tên `*Test.java` hoặc cấu hình includes quá rộng), nó có thể fail do fixture chưa tồn tại. Đặt `*IT.java` là một cách bảo vệ lifecycle.
+This is **one integration test method**. The fixture file is created only in `pre-integration-test`, i.e., **after `test` and `package`**. Consequently, if Surefire mistakenly ran this class in `test` (due to misnaming as `*Test.java` or overly broad `includes`), it would fail because the fixture does not exist yet. Naming it `*IT.java` protects the lifecycle.
 
-### 5.7. Chạy đúng chuỗi đến verify
+### 5.7. Running the full sequence up to verify
 
-Mở terminal trong `verify-lifecycle-demo`:
+Open a terminal in `verify-lifecycle-demo`:
 
 ```bash
 java -version
@@ -502,33 +502,33 @@ mvn --version
 mvn -B clean verify
 ```
 
-Dự kiến với file POM, JDK 17+ và plugins resolve thành công:
+Expected with this POM, JDK 17+, and plugins resolving cleanly:
 
-1. `clean` xóa build output của lần trước.
-2. `test`: Surefire chạy **2 unit tests** và đạt.
-3. `package`: Maven tạo `target/verify-lifecycle-demo-1.0.0.jar`.
-4. `pre-integration-test`: Antrun tạo `target/it-fixture/status.txt` chứa `ready`.
-5. `integration-test`: Failsafe chạy **1 integration test** và ghi summary.
-6. `post-integration-test`: Antrun xóa `target/it-fixture`.
-7. `verify`: Failsafe kiểm tra summary, build **SUCCESS** nếu không có lỗi.
+1. `clean` removes prior build outputs.
+2. `test`: Surefire runs **2 unit tests** and passes.
+3. `package`: Maven creates `target/verify-lifecycle-demo-1.0.0.jar`.
+4. `pre-integration-test`: Antrun creates `target/it-fixture/status.txt` containing `ready`.
+5. `integration-test`: Failsafe runs **1 integration test** and writes the summary.
+6. `post-integration-test`: Antrun deletes `target/it-fixture`.
+7. `verify`: Failsafe checks the summary; build is **SUCCESS** if no errors occurred.
 
-Lệnh Java sau đó:
+Java command afterward:
 
 ```bash
 java -cp target/verify-lifecycle-demo-1.0.0.jar vn.example.verify.App
 ```
 
-Stdout chính xác:
+Exact stdout:
 
 ```text
 Status=READY
 ```
 
-JAR này không cần JUnit tại runtime vì classes chính chỉ dùng JDK API. Các test dependencies chỉ dùng cho build/test. Không dùng `java -jar` nếu manifest chưa có `Main-Class`; ví dụ này dùng `java -cp` và tên class đầy đủ để khỏi phụ thuộc thêm cấu hình manifest.
+This JAR needs no JUnit at runtime because main classes use only JDK APIs. Test dependencies are used only during build/testing. Do not use `java -jar` unless the manifest declares `Main-Class`; this example uses `java -cp` with the fully qualified class name to avoid extra manifest configuration.
 
-### 5.8. Kiểm chứng cả báo cáo và cleanup
+### 5.8. Verifying both reports and cleanup
 
-Sau `mvn verify` thành công, tìm:
+After `mvn verify` succeeds, look for:
 
 ```text
 target/surefire-reports/
@@ -537,27 +537,27 @@ target/failsafe-reports/failsafe-summary.xml
 target/verify-lifecycle-demo-1.0.0.jar
 ```
 
-Trong `failsafe-summary.xml`, Failsafe lưu số errors/failures/skipped và trạng thái tổng hợp. Dùng XML/TXT reports để xác nhận test nào đã chạy; không kiểm tra bằng cách chỉ xem một dòng `BUILD SUCCESS`.
+In `failsafe-summary.xml`, Failsafe stores error/failure/skipped counts and aggregate status. Use XML/TXT reports to confirm which tests ran; do not verify simply by glancing at a `BUILD SUCCESS` line.
 
-Điểm then chốt của chuỗi là:
+The key invariant of the chain is:
 
 ```text
-target/it-fixture/   KHÔNG còn tồn tại sau post-integration-test
+target/it-fixture/   NO LONGER exists after post-integration-test
 ```
 
-Lệnh kiểm tra trên Linux/macOS:
+Verification command on Linux/macOS:
 
 ```bash
 test ! -d target/it-fixture && echo "fixture-cleaned"
 ```
 
-Output của **lệnh shell** trong trường hợp cleanup thành công:
+Output of the **shell command** when cleanup succeeded:
 
 ```text
 fixture-cleaned
 ```
 
-Trên Windows PowerShell:
+On Windows PowerShell:
 
 ```powershell
 if (-not (Test-Path -LiteralPath "target\it-fixture")) {
@@ -565,186 +565,186 @@ if (-not (Test-Path -LiteralPath "target\it-fixture")) {
 }
 ```
 
-Đây là phép kiểm tra hậu điều kiện trên project demo. Nếu không in ra gì, xem log/post-phase và kiểm tra đường dẫn thực tế; không tự coi nó là PASS.
+This is a post-condition check on the demo project. If nothing prints, inspect logs/post-phase and verify actual paths; do not assume it passed.
 
-### 5.9. Cố tình làm IT thất bại để thấy lý do cần verify
+### 5.9. Intentionally failing an IT to see why verify is needed
 
-Đây là phần chứng minh đặc tính Failsafe. **Không sửa Java hoặc POM**; chỉ override expected value:
+This proves Failsafe's defining behavior. **Do not edit Java or POM files**; only override the expected value:
 
 ```bash
 mvn -B -Dit.expected=Status=WRONG clean verify
 ```
 
-Test `StatusServiceIT.readsPreparedFixture` nhận:
+`StatusServiceIT.readsPreparedFixture` receives:
 
 ```text
 Expected: Status=WRONG
 Actual:   Status=READY
 ```
 
-Đây là **mô tả nội dung assertion**; format lỗi cụ thể trong JUnit XML/log có thể khác. Kết quả kỳ vọng với Maven 3 và Failsafe 3.5.2:
+This **describes the assertion mismatch**; exact error formatting in JUnit XML/logs may vary. Expected behavior with Maven 3 and Failsafe 3.5.2:
 
-1. Unit tests ở `test` vẫn PASS.
-2. Antrun tạo fixture.
-3. Integration test thất bại do assertion; Failsafe ghi failure vào summary và cho lifecycle tiếp tục tới cleanup.
-4. Antrun `post-integration-test` **vẫn xóa** fixture.
-5. `failsafe:verify` đọc summary và đánh dấu **BUILD FAILURE**.
+1. Unit tests in `test` still PASS.
+2. Antrun creates the fixture.
+3. Integration test fails the assertion; Failsafe records the failure in the summary and lets the lifecycle continue to cleanup.
+4. Antrun `post-integration-test` **still deletes** the fixture.
+5. `failsafe:verify` reads the summary and flags **BUILD FAILURE**.
 
-Chạy kiểm tra fixture sau lệnh build thất bại:
+Run the fixture check after the failed build command:
 
 ```bash
 test ! -d target/it-fixture && echo "fixture-cleaned"
 ```
 
-Trong điều kiện chuỗi plugin hoàn tất đúng như dự kiến, vẫn thấy:
+Provided the plugin chain completes as expected, you still see:
 
 ```text
 fixture-cleaned
 ```
 
-**Đây mới là lập luận “failsafe”:** test FAIL không đồng nghĩa teardown bị bỏ qua; lỗi chất lượng được báo **sau** khi có cơ hội dọn môi trường. Tuy nhiên một lỗi thiết lập hạ tầng/Ant task hoặc runner bị kill có thể ngăn phase cleanup; cần cơ chế cleanup phụ trợ ở CI.
+**This is the essence of "failsafe":** a failing test does not mean teardown is skipped; quality failures are reported **after** cleanup gets a chance to run. Still, an infrastructure/Ant task setup error or killed runner can prevent the cleanup phase; CI needs auxiliary cleanup mechanisms.
 
-Nếu dùng PowerShell, chạy lại lệnh kiểm tra Windows ở mục 5.8.
+If using PowerShell, re-run the Windows check command from section 5.8.
 
-### 5.10. Vì sao không thực hành bằng mvn integration-test trên môi trường thật?
+### 5.10. Why not practice stopping at `mvn integration-test` in a real environment?
 
-Với Maven 3, gọi:
+In Maven 3, running:
 
 ```bash
 mvn -B integration-test
 ```
 
-sẽ dừng trước post-phase và verify. Trong project demo, fixture có thể còn lại; trong project dùng Docker/DB/server, hậu quả có thể là service chạy tiếp, kết nối bị treo hoặc dữ liệu test chưa được xóa. Vì vậy **không khuyến khích chạy lệnh này làm điểm dừng khi có tài nguyên thật**.
+stops before `post-phase` and `verify`. In the demo project, the fixture may be left behind; in a project using Docker/DB/servers, consequences can include still-running services, hung connections, or leftover test data. Hence **stopping at this command when real resources exist is discouraged**.
 
-Nếu đã chạy nhầm, không chỉ tiếp tục deploy: kiểm tra tài nguyên và dùng quy trình teardown được quản lý; sau đó chạy lại `mvn clean verify` với môi trường sạch. Tránh xóa dữ liệu test bên ngoài phạm vi dự án nếu chưa xác định quyền sở hữu và ảnh hưởng.
+If run by mistake, do not proceed to deploy: check resources and use a managed teardown procedure; then re-run `mvn clean verify` against a clean environment. Avoid deleting test data outside project scope without verifying ownership and impact.
 
-## 6. So sánh kết quả theo phase trong ví dụ
+## 6. Comparing phase outcomes in the example
 
-| Invocation | Unit (2) | Package JAR | Tạo fixture | IT (1) | Xóa fixture | Kiểm tra IT PASS/FAIL |
+| Invocation | Unit (2) | Package JAR | Create fixture | IT (1) | Delete fixture | Check IT PASS/FAIL |
 | --- | --- | --- | --- | --- | --- | --- |
-| `mvn test` | Có | Không | Không | Không | Không cần | Chưa |
-| `mvn package` | Có | Có | Không | Không | Không cần | Chưa |
-| `mvn integration-test` (Maven 3) | Có | Có | Có | Có | **Chưa** | **Chưa qua failsafe:verify** |
-| `mvn verify` | Có | Có | Có | Có | Có nếu tới post-phase | **Có** |
-| `mvn install` | Có | Có | Có | Có | Có nếu tới post-phase | Có trước install |
-| `mvn deploy` | Có | Có | Có | Có | Có nếu tới post-phase | Có trước deploy |
+| `mvn test` | Yes | No | No | No | Not needed | Not yet |
+| `mvn package` | Yes | Yes | No | No | Not needed | Not yet |
+| `mvn integration-test` (Maven 3) | Yes | Yes | Yes | Yes | **Not yet** | **Not checked by failsafe:verify** |
+| `mvn verify` | Yes | Yes | Yes | Yes | Yes if post-phase reached | **Yes** |
+| `mvn install` | Yes | Yes | Yes | Yes | Yes if post-phase reached | Yes before `install` |
+| `mvn deploy` | Yes | Yes | Yes | Yes | Yes if post-phase reached | Yes before `deploy` |
 
-Bảng giả định **đúng POM mẫu**, không có `-DskipTests`/`-DskipITs`, các plugin không bị override và build không gặp lỗi khác ngoài tình huống test assertion đã được Failsafe ghi nhận.
+The table assumes **this exact sample POM**, no `-DskipTests`/`-DskipITs`, no overridden plugins, and no failures other than a test assertion captured by Failsafe.
 
-**Đừng hiểu “mvn verify luôn bảo đảm cleanup tuyệt đối”.** Nếu một goal ở `compile`, `package`, `pre-integration-test` hoặc bản thân `post-integration-test` fail trước khi lifecycle tới verify, Maven có thể dừng. CI phải thiết kế resource lifecycle đủ an toàn ngay cả khi job bị hủy.
+**Do not think "`mvn verify` always guarantees absolute cleanup".** If a goal in `compile`, `package`, `pre-integration-test`, or `post-integration-test` itself fails before reaching `verify`, Maven can stop. CI must design resource lifecycles safely even if a job is cancelled.
 
-## 7. Các lỗi hiểu sai thường gặp
+## 7. Common misconceptions
 
-### 7.1. “Verify chỉ chạy thêm một số test, có gì khác package?”
+### 7.1. "Verify just runs a few extra tests; how is it different from package?"
 
-Sai ở hai điểm. `verify` là phase **sau** `integration-test` và `post-integration-test`, nên nó bảo đảm thứ tự thực thi các goal đã được bind. Và `failsafe:verify` dùng kết quả do goal `integration-test` ghi lại để quyết định build failure sau cleanup.
+Wrong on two counts. `verify` is a phase **after** `integration-test` and `post-integration-test`, so it enforces execution order of bound goals. And `failsafe:verify` uses the results recorded by `integration-test` to decide build failure after cleanup.
 
-Một project không có integration tests vẫn có thể `mvn verify` thành công; điều đó là vấn đề **cấu hình test quality gates**, không phải Maven Core tự thiếu phase.
+A project without integration tests can still succeed on `mvn verify`; that is an issue of **configuring test quality gates**, not Maven Core lacking a phase.
 
-### 7.2. “Chỉ cần Failsafe integration-test, không cần goal verify.”
+### 7.2. "Only Failsafe integration-test is needed, not the verify goal."
 
-Không đúng nếu muốn CI báo thất bại khi integration test không đạt. Failsafe trì hoãn test failure ở `integration-test` nhằm dọn môi trường trước; thiếu goal `verify` có nguy cơ **mất kết luận fail cuối cùng**.
+False if you want CI to fail when integration tests do not pass. Failsafe defers test failures in `integration-test` so the environment is cleaned first; omitting `verify` risks **losing the final failure verdict**.
 
-### 7.3. “Gắn Surefire vào integration-test cũng như Failsafe.”
+### 7.3. "Binding Surefire to integration-test is just as good as Failsafe."
 
-Không hoàn toàn. Surefire thường fail ngay khi test fail, do đó có thể chặn `post-integration-test`. Failsafe chia chạy test và xác minh để xử lý trường hợp integration-test thất bại tốt hơn.
+Not quite. Surefire usually fails immediately when a test fails, which can block `post-integration-test`. Failsafe splits test execution and verification specifically to handle integration-test failures safely.
 
-### 7.4. “Build success nghĩa là IT đã chạy.”
+### 7.4. "Build success means ITs ran."
 
-Không. Có thể không khai Failsafe execution, không có `*IT`, skip flag, hoặc includes/excludes lọc mất mọi test. **Quan sát reports và test counts**, và đặt `failIfNoTests` đúng chỗ khi IT bắt buộc.
+No. You might lack a Failsafe execution, lack `*IT` classes, have skip flags enabled, or have `includes/excludes` filtering out all tests. **Check reports and test counts**, and set `failIfNoTests` where ITs are mandatory.
 
-### 7.5. “Có @Tag integration thì Maven tự chuyển test tới integration-test.”
+### 7.5. "Adding @Tag integration automatically moves tests to integration-test."
 
-Không. `@Tag` chỉ là framework metadata. Cần Surefire/Failsafe provider và include/tag filters. Nên dùng naming convention `*IT` hoặc cấu hình rõ.
+No. `@Tag` is only framework metadata. You need Surefire/Failsafe providers and include/tag filters. Prefer the `*IT` naming convention or explicit configuration.
 
-### 7.6. “Maven verify sẽ tự sinh coverage, security scan hoặc container.”
+### 7.6. "Maven verify automatically runs coverage, security scans, or containers."
 
-Không. JaCoCo, SpotBugs, Checkstyle, OWASP Dependency-Check, container/deployment plugins và các quality gates khác **chỉ chạy khi được khai báo và bind**. Phase verify là điểm phù hợp để gắn một số gate, nhưng nó không tự bật tất cả công cụ.
+No. JaCoCo, SpotBugs, Checkstyle, OWASP Dependency-Check, container/deployment plugins, and other quality gates **only run when declared and bound**. The `verify` phase is an appropriate place to bind certain gates, but it does not enable tools automatically.
 
-### 7.7. “Chạy mvn integration-test rồi sau đó mvn verify là tương đương.”
+### 7.7. "Running mvn integration-test followed by mvn verify is equivalent."
 
-Về tổng thể không nên dùng làm quy trình mặc định. Lệnh thứ nhất có thể để lại tài nguyên do chưa post-cleanup; lệnh thứ hai **chạy lại toàn bộ lifecycle đến verify** (tùy cache/incremental behavior), có thể lặp lại setup và test. Dùng **một invocation `mvn clean verify`** cho chuỗi đầy đủ, hoặc một orchestration rõ ràng có teardown/verify độc lập nếu thực sự cần nhiều invocation.
+Generally not recommended as a default workflow. The first command can leave resources uncleaned due to missing post-cleanup; the second **re-runs the entire lifecycle up to `verify`** (depending on cache/incremental behavior), potentially repeating setup and tests. Use a **single `mvn clean verify` invocation** for the full chain, or explicit orchestration with independent teardown/verification if multiple invocations are genuinely required.
 
-## 8. Khi nào dùng mvn verify, mvn install và mvn deploy?
+## 8. When to use mvn verify, mvn install, and mvn deploy?
 
-| Mục đích | Lệnh phù hợp | Vì sao |
+| Purpose | Appropriate command | Why |
 | --- | --- | --- |
-| Xác minh chất lượng một change/PR | `mvn -B clean verify` | Build/test/package/IT/cleanup/verify các gates được bind |
-| Chỉ kiểm tra unit tests nhanh | `mvn -B test` | Không khởi động môi trường IT, vòng phản hồi nhanh hơn |
-| Tạo JAR để thử thủ công | `mvn -B package` | Tạo artifact; chưa thay thế full verify |
-| Cài artifact vào local repository của developer | `mvn -B install` | Đi qua verify trước khi `install` |
-| Publish artifact ra Maven repository | `mvn -B deploy` | Đi qua verify trước khi deploy nếu không skip, cần distribution management/credentials |
-| Chạy IT trong một pipeline chuẩn | `mvn -B verify` | Failsafe có cơ hội chạy post-phase và chốt kết quả |
-| Chẩn đoán riêng một integration test | `mvn -Dit.test=StatusServiceIT verify` | Chọn đúng Failsafe test, nhưng vẫn đi đủ phases |
+| Verify quality of a change/PR | `mvn -B clean verify` | Builds/tests/packages/runs IT/cleans up/verifies bound gates |
+| Quick unit-test-only check | `mvn -B test` | Skips IT environment startup, faster feedback loop |
+| Build JAR for manual testing | `mvn -B package` | Produces artifact; does not replace full verify |
+| Install artifact into developer's local repository | `mvn -B install` | Passes through `verify` before `install` |
+| Publish artifact to a Maven repository | `mvn -B deploy` | Passes through `verify` before `deploy` unless skipped, needs distribution management/credentials |
+| Run ITs in a standard pipeline | `mvn -B verify` | Gives Failsafe a chance to run post-phase and finalize results |
+| Diagnose a single integration test | `mvn -Dit.test=StatusServiceIT verify` | Selects the Failsafe test while still running all needed phases |
 
-### 8.1. -Dtest khác -Dit.test
+### 8.1. -Dtest vs. -Dit.test
 
-Surefire thường dùng `-Dtest=ClassName` để chọn unit test. Failsafe cung cấp `-Dit.test=ClassName` để chọn integration test. Ví dụ:
+Surefire normally uses `-Dtest=ClassName` to select unit tests. Failsafe provides `-Dit.test=ClassName` to select integration tests. Example:
 
 ```bash
-# Unit test cụ thể
+# Specific unit test
 mvn -Dtest=StatusServiceTest test
 
-# Integration test cụ thể, vẫn đến verify
+# Specific integration test, still reaching verify
 mvn -Dit.test=StatusServiceIT verify
 ```
 
-Không thay `-Dit.test` bằng `-Dtest` rồi tin chắc Failsafe sẽ nhận đúng lựa chọn. Xem documentation của đúng plugin version, nhất là multi-module project.
+Do not swap `-Dit.test` for `-Dtest` expecting Failsafe to honor the selection. Check documentation for your exact plugin version, especially in multi-module projects.
 
-### 8.2. -DskipITs và các dạng skip có thể làm vô hiệu gate
+### 8.2. -DskipITs and skip flags can bypass gates
 
-Failsafe hỗ trợ `-DskipITs` để bỏ qua integration tests và verification step liên quan, còn Surefire có `-DskipTests`. `-Dmaven.test.skip=true` có thể làm bỏ cả bước biên dịch/running test theo plugins hỗ trợ.
+Failsafe supports `-DskipITs` to skip integration tests and the corresponding verification step, while Surefire has `-DskipTests`. `-Dmaven.test.skip=true` can skip both compiling and running tests in supporting plugins.
 
-Ví dụ:
+Example:
 
 ```bash
 mvn -B -DskipITs verify
 ```
 
-Lệnh này **có thể vẫn BUILD SUCCESS nhưng không có IT thực thi**, vì skip flag bỏ test. Và nó **không tự làm Antrun setup/cleanup ở pre/post-phase bị skip**: những plugin khác vẫn có thể chạy trong lifecycle.
+This command **can still report `BUILD SUCCESS` without any ITs executing**, because the skip flag omits the tests. And it **does not automatically skip Antrun setup/cleanup in `pre`/`post` phases**: other plugins can still run in the lifecycle.
 
-Trong CI release, ghi rõ flags và policy cho phép skip. **Không coi “mvn verify SUCCESS” là đủ nếu pipeline có thể bỏ qua integration tests mà không ai biết.**
+In release CI, explicitly document allowed flags and policies. **Do not treat "`mvn verify` SUCCESS" as sufficient if the pipeline can silently skip integration tests.**
 
-### 8.3. failIfNoTests trên reactor nhiều module
+### 8.3. failIfNoTests in a multi-module reactor
 
-Nếu áp `<failIfNoTests>true</failIfNoTests>` vào parent với hàng chục modules, những module chỉ chứa interfaces hoặc utilities không có integration test có thể fail. Thiết kế một hoặc vài module IT chuyên dụng, hoặc cấu hình profile/entry gate theo từng module.
+Applying `<failIfNoTests>true</failIfNoTests>` in a parent across dozens of modules can break modules containing only interfaces or utilities without integration tests. Design one or more dedicated IT modules, or configure per-module profiles/entry gates.
 
-Đừng xóa hoàn toàn check này chỉ vì không phù hợp với mọi module; hãy đặt tại **đúng nơi bắt buộc có IT** và kiểm chứng số tests trong CI.
+Do not remove this check entirely just because it does not fit every module; place it **exactly where ITs are required** and verify test counts in CI.
 
-## 9. Những kiểm chứng khác có thể đặt ở verify
+## 9. Other checks that can be placed in verify
 
-Tùy nhu cầu dự án, `verify` còn có thể là điểm chặn trước khi `install`/`deploy`:
+Depending on project needs, `verify` can also act as a gate before `install`/`deploy`:
 
-- **Coverage thresholds:** JaCoCo `jacoco:check` thường có thể được bind tới `verify`, dùng data thu ở unit và integration tests khi plugin/configuration đúng.
-- **Static analysis:** Checkstyle, PMD hoặc SpotBugs có thể chạy trong các phase phù hợp; không nhất thiết phải đợi đúng verify nếu cần phát hiện sớm.
-- **API compatibility:** kiểm tra public API khi nâng library version.
-- **Artifact verification:** kiểm tra nội dung JAR/WAR, manifest, chữ ký, SBOM/metadata, dependency policy với plugin tương ứng.
-- **Integration contracts:** xác minh service endpoints, database migrations, serializer compatibility hoặc môi trường test.
-- **Security/license gates:** dependency scan và policy check khi có plugin/rules được cấu hình.
+- **Coverage thresholds:** JaCoCo `jacoco:check` can often be bound to `verify`, using data gathered from unit and integration tests when plugins/configurations align.
+- **Static analysis:** Checkstyle, PMD, or SpotBugs can run in appropriate phases; they do not strictly have to wait until `verify` if earlier feedback is desired.
+- **API compatibility:** check public API compatibility when upgrading library versions.
+- **Artifact verification:** check JAR/WAR contents, manifest, signatures, SBOM/metadata, and dependency policies using corresponding plugins.
+- **Integration contracts:** verify service endpoints, database migrations, serializer compatibility, or test environments.
+- **Security/license gates:** dependency scans and policy checks when plugins/rules are configured.
 
-**Cảnh báo thứ tự trong cùng phase:** Nếu có nhiều goal được bind vào `verify`, thứ tự chạy phụ thuộc lifecycle mapping, POM order và executions. Với mục đích cleanup trước check thì đặt cleanup ở **`post-integration-test`**, không đặt lẫn với Failsafe verify rồi hy vọng trật tự ngẫu nhiên. Đối với các quality checks đòi dữ liệu sau IT, bảo đảm report/coverage đã được tạo trước khi gate chạy.
+**Phase ordering warning:** If multiple goals are bound to `verify`, execution order depends on lifecycle mapping, POM order, and executions. To ensure cleanup runs before checking, put cleanup in **`post-integration-test`**, rather than mixing it into `verify` alongside Failsafe `verify` and hoping for a lucky order. For quality checks requiring post-IT data, ensure reports/coverage are generated before the gate runs.
 
-### 9.1. JaCoCo + Failsafe có cần gì đặc biệt?
+### 9.1. Does JaCoCo + Failsafe require anything special?
 
-Không đủ khi chỉ thêm `jacoco:check` vào verify. JaCoCo cần instrumentation/agent được gắn đúng JVM thực thi test, các reports/data files phải được tạo và threshold rules đúng. Đối với integration tests forked JVM, cần kiểm tra agent arguments, exec file merging và lifecycle goals cụ thể.
+Simply adding `jacoco:check` to `verify` is not enough. JaCoCo needs its instrumentation/agent attached to the exact JVM executing tests, data/report files must be generated, and threshold rules must be accurate. For forked integration test JVMs, inspect agent arguments, exec-file merging, and specific lifecycle goals.
 
-Ví dụ test JVM không mang JaCoCo agent có thể tạo IT reports mà không tăng số coverage. Vì vậy chất lượng phải dựa trên **kết quả coverage report kiểm chứng**, không chỉ tên phase.
+For example, a test JVM lacking the JaCoCo agent can produce IT reports without increasing coverage numbers. Quality must therefore rest on **verified coverage reports**, not just phase names.
 
-### 9.2. Gate sau packaging có thể kiểm tra gì?
+### 9.2. What can post-packaging gates check?
 
-Một project `jar` có thể kiểm:
+A `jar` project can verify:
 
-- JAR tồn tại ở `target/<artifactId>-<version>.jar`.
-- Manifest có main class/metadata mong đợi khi đã cấu hình.
-- Runtime Java version tương thích.
-- Không chứa thông tin nhạy cảm/lỗi đóng gói resource.
-- IT thực sự chạy trên **artifact đã đóng gói** nếu đây là điều muốn chứng minh; project demo ở mục 5 chỉ kiểm tra compiled classes và fixture.
+- The JAR exists at `target/<artifactId>-<version>.jar`.
+- The manifest contains the expected `Main-Class`/metadata when configured.
+- Runtime Java version compatibility.
+- Absence of sensitive data or resource packaging errors.
+- ITs actually run against the **packaged artifact** if that is what must be proven; the demo in section 5 checks only compiled classes and a fixture.
 
-Đây là phần **cần cấu hình thêm**, không phải những việc Maven verify tự thực hiện.
+These require **additional configuration**, not checks Maven `verify` performs automatically.
 
-## 10. Khi kiểm thử có Docker, DB hoặc server bên ngoài
+## 10. When testing involves Docker, a DB, or an external server
 
-Trong hệ thống thực, `pre-integration-test` có thể start container hoặc deploy ứng dụng; `post-integration-test` có thể stop container/restore state. Ví dụ luồng khái niệm:
+In real systems, `pre-integration-test` can start containers or deploy the application; `post-integration-test` can stop containers/restore state. Conceptual flow:
 
 ```text
 mvn clean verify
@@ -756,55 +756,55 @@ mvn clean verify
     +-- verify             → read test result, gate artifacts
 ```
 
-**Phải tránh side effects ngoài phạm vi build**. Container nên có project/job label, tên riêng và TTL. Test database phải tách khỏi production. Secrets nên được lấy từ CI secret manager thay vì hardcode trong POM hoặc log.
+**Avoid side effects outside the build's scope.** Containers should carry project/job labels, unique names, and TTLs. Test databases must be isolated from production. Secrets should come from a CI secret manager rather than being hardcoded in POMs or logs.
 
-### 10.1. Cleanup có thể không chạy dù dùng verify
+### 10.1. Cleanup can still be skipped even when using verify
 
-Điều này xảy ra nếu:
+This happens if:
 
-- `pre-integration-test` setup fail ngay trước khi Failsafe bắt đầu;
-- Maven process hoặc CI runner bị kill, hết timeout, mất điện;
-- một goal/plugin khác ném exception làm lifecycle dừng;
-- test thực thi ở plugin không trì hoãn failure;
-- script teardown tự fail hoặc bị chặn quyền;
-- môi trường hạ tầng nằm ngoài quyền kiểm soát của Maven process.
+- `pre-integration-test` setup fails right before Failsafe starts;
+- the Maven process or CI runner is killed, times out, or loses power;
+- another goal/plugin throws an exception that halts the lifecycle;
+- tests execute under a plugin that does not defer failures;
+- the teardown script itself fails or hits permission errors;
+- infrastructure lives outside the Maven process's control.
 
-Vì thế cần **hai lớp bảo vệ**:
+Therefore **two layers of defense** are required:
 
-1. Trong Maven lifecycle, bind setup/IT/cleanup/verify đúng phases.
-2. Trong CI/orchestration, có cleanup cuối cùng độc lập (container TTL, after/finally step, namespacing) cho trường hợp Maven không thể đi tiếp.
+1. In the Maven lifecycle, bind setup/IT/cleanup/verify to the proper phases.
+2. In CI/orchestration, maintain independent final cleanup (container TTL, `after`/`finally` step, namespacing) for cases where Maven cannot continue.
 
-Không mô tả Failsafe như một transactional rollback engine. Nó chủ yếu bảo đảm rằng **test failures thông thường không ngăn post-integration-test** theo thiết kế.
+Do not describe Failsafe as a transactional rollback engine. It primarily ensures that **ordinary test failures do not block `post-integration-test`** by design.
 
-### 10.2. Dọn dẹp trong @AfterEach và post-integration-test có giống nhau?
+### 10.2. Is cleanup in `@AfterEach` the same as `post-integration-test`?
 
-Không:
+No:
 
-- `@AfterEach` của JUnit làm cleanup **trong test runtime** cho từng method (nếu framework chạy callback đến đó).
-- `@AfterAll` làm teardown theo class.
-- `post-integration-test` làm cleanup **ở Maven lifecycle**, ngoài phạm vi một test class.
-- CI finally/after-step xử lý **ngoài Maven invocation** khi cần.
+- JUnit's `@AfterEach` cleans up **inside the test runtime** per method (if the framework reaches the callback).
+- `@AfterAll` tears down per class.
+- `post-integration-test` cleans up **in the Maven lifecycle**, outside the scope of a single test class.
+- CI `finally`/`after` steps handle cleanup **outside the Maven invocation** when needed.
 
-Phối hợp nhiều tầng tốt hơn việc buộc một callback JUnit dọn toàn bộ hạ tầng CI. Tài nguyên thuộc test method nên để test framework quản lý; tài nguyên khởi tạo cho cả Maven build nên có teardown tương ứng ở lifecycle/CI.
+Coordinating multiple layers is better than forcing one JUnit callback to tear down entire CI infrastructure. Resources owned by a test method should be managed by the test framework; resources provisioned for the whole Maven build should have corresponding lifecycle/CI teardown.
 
-## 11. Cách xác minh việc verify thực sự chặn release
+## 11. How to verify that `verify` truly gates releases
 
-Một pipeline chất lượng không chỉ nhìn exit code; cần bằng chứng các mục tiêu chất lượng đã được thực thi.
+A quality pipeline looks beyond exit codes; it requires evidence that quality objectives were actually executed.
 
-### Checklist theo thứ tự
+### Ordered checklist
 
-1. **Kiểm tra POM hiệu lực**: có Failsafe execution với **cả** `integration-test` và `verify` không?
-2. **Kiểm tra tên test**: `*IT` và Failsafe includes phù hợp?
-3. **Kiểm tra báo cáo**: `target/failsafe-reports/failsafe-summary.xml` và XML test details có số test thật không?
-4. **Kiểm tra cleanup**: tài nguyên đã được dừng/xóa trước khi có verdict?
-5. **Chạy negative test có chủ đích trên môi trường an toàn**: một integration assertion fail thì pipeline có fail tại verify sau khi teardown không?
-6. **Kiểm tra quality gate khác**: coverage/security/package checks có được bind và reports được sinh?
-7. **Kiểm tra skip flags**: không có `-DskipITs` hay những profile vô tình bỏ test?
-8. **Kiểm tra release pipeline**: chỉ install/deploy sau khi bước verify trong cùng workflow đạt.
-9. **Bảo vệ CI secrets và logs**: lọc thông tin nhạy cảm khi lưu artifact reports.
-10. **Quan sát trên reactor**: module nào có IT và module nào chỉ build dependencies; không ép mọi module có test giống nhau.
+1. **Check the effective POM**: is there a Failsafe execution with **both** `integration-test` and `verify`?
+2. **Check test names**: do `*IT` and Failsafe `includes` align?
+3. **Check reports**: do `target/failsafe-reports/failsafe-summary.xml` and XML test details show real test counts?
+4. **Check cleanup**: were resources stopped/deleted before the final verdict?
+5. **Run an intentional negative test in a safe environment**: when an integration assertion fails, does the pipeline fail at `verify` after teardown?
+6. **Check other quality gates**: are coverage/security/package checks bound and generating reports?
+7. **Check skip flags**: are `-DskipITs` or profiles accidentally skipping tests?
+8. **Check the release pipeline**: are `install`/`deploy` executed only after `verify` passes in the same workflow?
+9. **Protect CI secrets and logs**: sanitize sensitive data when archiving report artifacts.
+10. **Inspect the reactor**: which modules have ITs and which only build dependencies; do not force identical test expectations onto every module.
 
-Ví dụ chẩn đoán cấu hình:
+Configuration diagnostic example:
 
 ```bash
 mvn --version
@@ -812,86 +812,86 @@ mvn help:effective-pom -Doutput=target/effective-pom.xml
 mvn -B clean verify
 ```
 
-`help:effective-pom` cần Maven Help Plugin resolve được. Nó hiển thị POM sau inheritance/profiles/merge, nhưng **không chứng minh plugin đã chạy hoặc test count**; phải kết hợp build log và report.
+`help:effective-pom` requires the Maven Help Plugin to resolve. It displays the POM after inheritance/profiles/merging, yet **does not prove plugins ran or report test counts**; combine it with build logs and reports.
 
-Nếu dùng debug:
+If debugging is needed:
 
 ```bash
 mvn -B -X verify
 ```
 
-**Bảo mật:** log `-X` có thể chứa repository URLs, filesystem paths và thông tin hạ tầng; lọc secrets trước khi chia sẻ.
+**Security:** `-X` logs can expose repository URLs, filesystem paths, and infrastructure details; redact secrets before sharing.
 
-## 12. Khi nào Maven verify chưa đủ?
+## 12. When is Maven verify not enough?
 
-`verify` là một phase trong build system, không thay thế mọi giai đoạn release.
+`verify` is a phase in the build system, not a substitute for every release stage.
 
-| Mong muốn | Maven verify có tự bảo đảm? | Cần bổ sung |
+| Goal | Does Maven `verify` guarantee it alone? | What must be added |
 | --- | --- | --- |
-| Unit tests đạt | Có, nếu Surefire đúng binding và không skip | Assert test counts, CI reports |
-| Integration tests đạt | Có, nếu Failsafe đúng hai goals và không skip | Test environment, test coverage, reports |
-| Container đã dừng | Không tuyệt đối | Teardown phase + CI finally/TTL |
-| JAR/WAR hoạt động trong production | Không | Smoke test trên staging và runtime monitoring |
-| Artifact không có CVE | Không | Dependency/security scan và policy |
-| Đã kiểm tra license/SBOM | Không | Tool/rules tạo SBOM và license checks |
-| Được publish lên Maven repository | Không | `mvn deploy` hoặc release automation có credentials |
-| Migrations rollback an toàn | Không | DB migration strategy/test/backup |
-| Test đã bao phủ mọi case | Không | Kịch bản/chính sách chất lượng, test design |
-| Build tái lập giữa máy | Không tự động | Pin plugin/dependency versions, JDK/CI environment |
+| Unit tests pass | Yes, if Surefire is bound properly and not skipped | Assert test counts, CI reports |
+| Integration tests pass | Yes, if Failsafe has both goals and is not skipped | Test environment, test coverage, reports |
+| Containers stopped | Not absolutely | Teardown phase + CI `finally`/TTL |
+| JAR/WAR works in production | No | Staging smoke tests and runtime monitoring |
+| Artifact has no CVEs | No | Dependency/security scans and policies |
+| License/SBOM checked | No | SBOM generation and license check tools/rules |
+| Published to Maven repository | No | `mvn deploy` or release automation with credentials |
+| Migrations roll back safely | No | DB migration strategy/tests/backups |
+| Tests cover all cases | No | Scenarios/quality policies, test design |
+| Builds reproducible across machines | Not automatically | Pin plugin/dependency versions, JDK/CI environment |
 
-**Cách hiểu đúng:** `verify` là một **mốc tổng hợp các kiểm chứng đã cấu hình**, trước khi `install/deploy`. Chất lượng thực tế phụ thuộc những gate nào được gắn vào build và các bằng chứng chúng tạo ra.
+**Correct mental model:** `verify` is an **aggregation milestone for configured checks**, prior to `install`/`deploy`. Actual quality depends on which gates are attached to the build and the evidence they produce.
 
-## 13. Điều cần biết nếu dự án dùng Maven 4
+## 13. What to know if the project uses Maven 4
 
-Bài thực hành nhắm tới Maven 3.9.x, vì trong Maven 3 **gọi trực tiếp phase `integration-test` không chạy tiếp `post-integration-test`**. Apache Maven 4 đã bổ sung các phase `before:` và `after:` và thay đổi semantics khi gọi một phase trực tiếp: tài liệu lifecycle hiện tại nói Maven 4 sẽ chạy các bindings `post-integration-test` cần thiết ngay cả khi lệnh dừng tại `integration-test`. Do đó không nên khẳng định mọi phiên bản Maven đều xử lý đúng như Maven 3.
+This lesson targets Maven 3.9.x, because in Maven 3 **calling the `integration-test` phase directly does not proceed to `post-integration-test`**. Apache Maven 4 adds `before:` and `after:` phases and changes semantics when invoking a phase directly: current lifecycle documentation states Maven 4 will run necessary `post-integration-test` bindings even when a command stops at `integration-test`. Therefore, do not claim all Maven versions behave identically to Maven 3.
 
-Tuy nhiên, **`verify` vẫn là mốc kiểm tra kết quả Failsafe** khi goal `failsafe:verify` được bind, và vẫn là cách thể hiện rõ “đi qua toàn bộ chuỗi kiểm chứng trước install/deploy”. Khi nâng Maven 3 lên Maven 4, hãy đối chiếu thay đổi lifecycle, plugin compatibility và chạy lại CI verification cases trước khi đổi pipeline.
+Nevertheless, **`verify` remains the milestone for checking Failsafe results** when `failsafe:verify` is bound, and remains the clearest way to express "run through the entire verification chain before `install`/`deploy`". When upgrading from Maven 3 to Maven 4, review lifecycle changes, plugin compatibility, and re-run CI verification cases before altering pipelines.
 
-Không dùng thay đổi của Maven 4 để biện minh cho việc **bỏ `failsafe:verify`** trong POM: đó là goal chấm kết quả test, khác việc Maven có chạy teardown hay không.
+Do not use Maven 4's changes as an excuse to **omit `failsafe:verify`** from the POM: that is the goal that grades test results, distinct from whether Maven runs teardown.
 
-## 14. Câu hỏi tự luyện và đáp án
+## 14. Practice questions and answers
 
-**Câu 1.** Dự án cấu hình Failsafe đúng, chạy `mvn integration-test` trên Maven 3. Integration test fail do assertion; đã chắc build fail và container được stop chưa?
+**Question 1.** A project configures Failsafe properly and runs `mvn integration-test` on Maven 3. An integration test fails on an assertion; is the build guaranteed to fail and the container guaranteed to stop?
 
-**Đáp án:** Chưa. Failsafe thường trì hoãn failure của integration tests; lệnh dừng trước `post-integration-test` và `verify`. Cần chạy `mvn verify` hoặc `mvn clean verify` để có cleanup rồi kiểm tra kết quả.
+**Answer:** No. Failsafe typically defers integration test failures; the command stops before `post-integration-test` and `verify`. Run `mvn verify` or `mvn clean verify` so cleanup runs and results are evaluated.
 
-**Câu 2.** `mvn package` thành công. Có thể kết luận integration tests đã pass không?
+**Question 2.** `mvn package` succeeds. Can you conclude integration tests passed?
 
-**Đáp án:** Không. `package` diễn ra trước các phase integration-test. Chỉ kết luận từ kết quả Failsafe thực sự được chạy và verified.
+**Answer:** No. `package` runs before the integration-test phases. Only conclude from actual Failsafe runs that executed and were verified.
 
-**Câu 3.** Nếu thiếu goal `failsafe:verify` nhưng có `failsafe:integration-test`, nguy cơ nào xuất hiện?
+**Question 3.** If `failsafe:verify` is missing while `failsafe:integration-test` is present, what risk arises?
 
-**Đáp án:** Lỗi assertions có thể được ghi vào reports nhưng build không bị fail ở giai đoạn chốt, vì Failsafe đã trì hoãn báo lỗi. Phải bind cả hai goals.
+**Answer:** Assertion errors may be written to reports yet the build is not failed at the final stage, because Failsafe deferred failure reporting. Both goals must be bound.
 
-**Câu 4.** Trong bài Java 17, sau khi override `-Dit.expected=Status=WRONG`, điều gì kỳ vọng xảy ra?
+**Question 4.** In the Java 17 exercise, after overriding `-Dit.expected=Status=WRONG`, what is expected to happen?
 
-**Đáp án:** Failsafe IT ghi một assertion failure, Antrun post-integration-test xóa fixture, sau đó Failsafe verify đánh dấu BUILD FAILURE. Unit tests vẫn đạt.
+**Answer:** Failsafe IT records an assertion failure, Antrun `post-integration-test` deletes the fixture, and then Failsafe `verify` flags `BUILD FAILURE`. Unit tests still pass.
 
-**Câu 5.** `mvn verify` thành công nhưng thư mục `target/failsafe-reports` trống hoặc không tồn tại. Có thể kết luận Failsafe pass không?
+**Question 5.** `mvn verify` succeeds yet `target/failsafe-reports` is empty or missing. Can you conclude Failsafe passed?
 
-**Đáp án:** Không. Có thể Failsafe chưa được bind, không có test phù hợp hoặc đã skip. Kiểm tra POM, execution logs và test counts.
+**Answer:** No. Failsafe might be unbound, have no matching tests, or be skipped. Inspect the POM, execution logs, and test counts.
 
-**Câu 6.** Nếu một unit test của Surefire fail ở phase `test`, có cần Failsafe dọn container do `pre-integration-test` tạo không?
+**Question 6.** If a Surefire unit test fails in the `test` phase, does Failsafe need to clean up the container created by `pre-integration-test`?
 
-**Đáp án:** Trong chuỗi này chưa chạy pre-integration-test, nên container/fixture từ phase đó chưa được tạo trong lượt Maven hiện tại. Những tài nguyên tồn từ lần trước hoặc CI khác cần quản lý riêng; không phụ thuộc Failsafe dọn chúng.
+**Answer:** In this sequence `pre-integration-test` has not run yet, so the container/fixture from that phase was not created in the current Maven run. Leftover resources from prior runs or other CI jobs must be managed separately; do not rely on Failsafe to clean them.
 
-**Câu 7.** Vì sao `mvn -DskipITs verify` không phải bằng chứng integration tests đạt?
+**Question 7.** Why is `mvn -DskipITs verify` not proof that integration tests passed?
 
-**Đáp án:** Cờ `skipITs` làm Failsafe bỏ qua integration tests. Build có thể thành công dù test không thực thi; cần policy hạn chế skip và reports thực.
+**Answer:** The `skipITs` flag tells Failsafe to skip integration tests. The build can succeed even though tests did not execute; enforce policies restricting skips and inspect real reports.
 
-**Câu 8.** Nếu pre-integration-test plugin không khởi động được database, `mvn verify` có bảo đảm chạy post-integration-test cleanup không?
+**Question 8.** If the `pre-integration-test` plugin fails to start the database, does `mvn verify` guarantee `post-integration-test` cleanup runs?
 
-**Đáp án:** Không. Maven có thể dừng vì setup failure trước khi post-phase. Cần thiết kế teardown idempotent/CI finally và quản lý lifetime của tài nguyên ngoài.
+**Answer:** No. Maven can halt on the setup failure before reaching the post-phase. Design idempotent teardown/CI `finally` steps and manage external resource lifetimes.
 
-**Câu 9.** Tại sao tên `SomeIT.java` thường tốt hơn `SomeIntegrationTest.java` trong cấu hình mặc định?
+**Question 9.** Why is `SomeIT.java` usually better than `SomeIntegrationTest.java` under default configuration?
 
-**Đáp án:** `*IT` thường được Failsafe quét, không khớp mẫu Surefire mặc định; `*IntegrationTest` lại khớp `*Test` của Surefire và có thể chạy quá sớm trước setup.
+**Answer:** `*IT` is scanned by Failsafe and does not match Surefire's default pattern; `*IntegrationTest` matches Surefire's `*Test` and can run too early before setup.
 
-**Câu 10.** Muốn Maven 3 hoàn thành unit tests, packaging, IT setup, IT test, teardown rồi fail khi quality gate thất bại, nên chọn invocation nào?
+**Question 10.** To make Maven 3 complete unit tests, packaging, IT setup, IT execution, teardown, and fail if quality gates fail, which invocation should you choose?
 
-**Đáp án:** `mvn -B clean verify` với Failsafe cả hai goals, setup/teardown plugins và các quality gates được bind đúng phases.
+**Answer:** `mvn -B clean verify` with both Failsafe goals, setup/teardown plugins, and quality gates bound to the appropriate phases.
 
-## Tài liệu chính thức để đối chiếu
+## Official documentation for reference
 
 - [Apache Maven — Introduction to the Build Lifecycle](https://maven.apache.org/guides/introduction/introduction-to-the-lifecycle.html)
 - [Apache Maven Failsafe Plugin — Introduction](https://maven.apache.org/surefire/maven-failsafe-plugin/)

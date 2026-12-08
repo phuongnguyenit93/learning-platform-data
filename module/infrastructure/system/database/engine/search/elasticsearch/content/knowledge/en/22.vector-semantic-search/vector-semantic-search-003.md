@@ -1,134 +1,134 @@
-# Dense Vector, số chiều và lựa chọn độ tương đồng
+# Dense Vectors, Dimensions, and Choosing Similarity Metrics
 
-## 1. Dense Vector trong tìm kiếm ngữ nghĩa
+## 1. Dense Vectors in Semantic Search
 
-Elasticsearch có thể lưu vector số để biểu diễn nội dung, sau đó tìm những document có vector gần với vector truy vấn. Đây là nền tảng của **semantic search**: hệ thống tìm theo ý nghĩa mà mô hình embedding mã hóa, thay vì chỉ so khớp những từ xuất hiện giống nhau.
+Elasticsearch can store numeric vectors to represent content, then find documents whose vectors are close to a query vector. This is the foundation of **semantic search**: the system searches by the meaning encoded by an embedding model rather than matching only identical words.
 
-Ví dụ, người dùng tìm “cách giảm tiếng ồn khi làm việc”. Một document nói “tai nghe chống ồn chủ động cho văn phòng” có thể phù hợp dù không lặp lại nguyên cụm từ. Mô hình embedding chuyển văn bản thành một dãy số nhiều chiều. Elasticsearch lưu dãy số đó trong field `dense_vector` và so sánh vector truy vấn với vector đã index.
+For example, a user searches for “how to reduce noise while working”. A document saying “active noise cancelling headphones for the office” may match even without repeating the exact phrase. An embedding model converts text into a multi-dimensional sequence of numbers. Elasticsearch stores that sequence in a `dense_vector` field and compares the query vector against indexed vectors.
 
-Một vector có thể được hình dung như một điểm trong không gian nhiều chiều. Mỗi thành phần là một tọa độ số. **Số chiều (dimensions)** là số thành phần của vector, còn **độ tương đồng (similarity)** là cách đo hai vector gần hoặc phù hợp với nhau.
+A vector can be visualized as a point in a multi-dimensional space. Each component is a numeric coordinate. **Dimensions** is the number of components in a vector, while **similarity** is how proximity or relevance between two vectors is measured.
 
-Hai quyết định này gắn với mô hình embedding:
+These two decisions are tied to the embedding model:
 
-- Số chiều phải khớp với số chiều model tạo ra.
-- Metric phải phù hợp với cách model được huấn luyện và cách vector được chuẩn hóa.
+- The number of dimensions must match the dimensions produced by the model.
+- The metric must match how the model was trained and how vectors are normalized.
 
-Không thể chọn số chiều hoặc metric tùy ý chỉ vì Elasticsearch chấp nhận cấu hình. Cấu hình sai có thể làm mất khả năng index, khiến điểm xếp hạng không có ý nghĩa hoặc làm tăng chi phí lưu trữ và truy vấn.
+You cannot pick dimensions or a metric arbitrarily just because Elasticsearch accepts the configuration. Misconfiguration can break indexing, render ranking scores meaningless, or increase storage and query costs.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Giải thích dense vector và vai trò của embedding trong semantic search.
-2. Phân biệt số chiều của vector với số token, số field hoặc kích thước văn bản.
-3. Thiết kế mapping `dense_vector` với `dims` rõ ràng.
-4. Hiểu mối liên hệ giữa dimensions, model và vector space.
-5. Phân biệt cosine similarity, dot product, L2 norm và maximum inner product.
-6. Xác định khi nào cần chuẩn hóa vector về unit length.
-7. Index vector và thực hiện approximate kNN search.
-8. Dùng `script_score` để kiểm tra exact vector scoring trên tập document đã lọc.
-9. Đánh giá ảnh hưởng của số chiều, HNSW và quantization đến tài nguyên.
-10. Quản lý model version, embedding pipeline và tích hợp Java/Spring Data Elasticsearch.
+1. Explain dense vectors and the role of embeddings in semantic search.
+2. Distinguish vector dimensions from token count, field count, or text length.
+3. Design a `dense_vector` mapping with explicit `dims`.
+4. Understand the relationship between dimensions, models, and vector spaces.
+5. Distinguish cosine similarity, dot product, L2 norm, and maximum inner product.
+6. Identify when vectors must be normalized to unit length.
+7. Index vectors and perform approximate kNN search.
+8. Use `script_score` to verify exact vector scoring on a filtered document set.
+9. Evaluate the impact of dimensions, HNSW, and quantization on resources.
+10. Manage model versions, embedding pipelines, and Java/Spring Data Elasticsearch integration.
 
-## 2. Embedding là gì?
+## 2. What Is an Embedding?
 
-Embedding là biểu diễn một đối tượng thành vector số để mô hình hóa các đặc trưng mà model đã học. Đối tượng có thể là:
+An embedding is a representation of an object as a numeric vector modeling features learned by a model. The object can be:
 
-- Một câu hoặc đoạn văn.
-- Một tài liệu đã chia chunk.
-- Một hình ảnh.
-- Một sản phẩm hoặc hồ sơ.
-- Một đoạn âm thanh sau khi qua model phù hợp.
+- A sentence or paragraph.
+- A chunked document.
+- An image.
+- A product or profile.
+- An audio clip after passing through an appropriate model.
 
-Với văn bản, pipeline phổ biến là:
+For text, a common pipeline is:
 
-1. Làm sạch và chuẩn hóa nội dung.
-2. Chia tài liệu thành đoạn (chunk) theo chiến lược đã chọn.
-3. Gửi từng chunk vào embedding model.
-4. Nhận vector số từ model.
-5. Lưu vector cùng nội dung, metadata và định danh chunk.
-6. Khi truy vấn, tạo embedding cho câu hỏi bằng model tương thích.
-7. Tìm các vector gần nhất rồi lấy nội dung tương ứng.
+1. Clean and normalize content.
+2. Split documents into passages (chunks) according to a chosen strategy.
+3. Send each chunk to an embedding model.
+4. Receive numeric vectors from the model.
+5. Store vectors alongside content, metadata, and chunk identifiers.
+6. At query time, generate an embedding for the question using a compatible model.
+7. Find the nearest vectors and retrieve the corresponding content.
 
 ```mermaid
 flowchart TD
-    A["Văn bản nguồn"] --> B["Chuẩn hóa và chia chunk"]
+    A["Source text"] --> B["Normalize and chunk"]
     B --> C["Embedding model"]
-    C --> D["Vector số nhiều chiều"]
+    C --> D["Multi-dimensional numeric vector"]
     D --> E["Elasticsearch dense_vector"]
-    Q["Câu hỏi người dùng"] --> M["Cùng embedding space"]
+    Q["User question"] --> M["Same embedding space"]
     M --> V["Query vector"]
     V --> K["kNN / vector similarity"]
     E --> K
-    K --> R["Các chunk gần nhất"]
+    K --> R["Nearest chunks"]
 ```
 
-### 2.1. Vector biểu diễn ngữ nghĩa, không phải mã hóa từ điển đơn giản
+### 2.1. Vectors Represent Semantics, Not Simple Dictionary Encoding
 
-Không nên diễn giải từng phần tử vector như một thuộc tính nghiệp vụ dễ đọc. Thành phần thứ 17 không nhất thiết có nghĩa là “mức độ nói về âm thanh”. Embedding là biểu diễn phân tán do model học; ý nghĩa thường nằm trong quan hệ giữa toàn bộ vector.
+Do not interpret individual vector elements as human-readable business attributes. The 17th element does not necessarily mean “degree of talking about audio”. Embeddings are distributed representations learned by the model; meaning usually resides in relationships across the entire vector.
 
-### 2.2. Hai vector chỉ so sánh có ý nghĩa khi cùng vector space
+### 2.2. Two Vectors Are Only Meaningfully Comparable in the Same Vector Space
 
-Vector do hai model khác nhau tạo ra có thể cùng 768 chiều nhưng vẫn không thể so sánh trực tiếp một cách đáng tin cậy. Chúng có thể được huấn luyện với dữ liệu, mục tiêu, tokenizer và cách chuẩn hóa khác nhau.
+Vectors generated by two different models can both have 768 dimensions and still cannot be reliably compared directly. They may have been trained with different data, objectives, tokenizers, and normalization methods.
 
-Ngay cả cùng một họ model, phiên bản hoặc cấu hình khác nhau cũng có thể tạo ra vector space khác. Hãy dùng model và preprocessing tương thích cho cả document vectors lẫn query vectors.
+Even within the same model family, different versions or configurations can produce different vector spaces. Use compatible models and preprocessing for both document vectors and query vectors.
 
-### 2.3. Dense và sparse vector
+### 2.3. Dense and Sparse Vectors
 
-Dense vector thường có nhiều thành phần số, phần lớn khác 0. Sparse vector biểu diễn tập đặc trưng thưa, chỉ một số chiều có trọng số khác 0.
+Dense vectors typically have many numeric components, most of which are non-zero. Sparse vectors represent a sparse set of features, where only a few dimensions have non-zero weights.
 
-- `dense_vector` thường dùng cho embedding đặc và kNN.
-- `sparse_vector` phù hợp với biểu diễn sparse do model sinh ra, ví dụ trọng số token.
-- Lexical search như BM25 vẫn hữu ích cho từ khóa, mã sản phẩm và thuật ngữ chính xác.
+- `dense_vector` is typically used for dense embeddings and kNN.
+- `sparse_vector` fits model-generated sparse representations, such as token weights.
+- Lexical search such as BM25 remains useful for keywords, product codes, and exact terms.
 
-Không chọn dense vector chỉ vì bài toán có chữ “semantic”. Có thể cần kết hợp lexical search, dense retrieval và reranking.
+Do not choose dense vectors solely because the problem mentions “semantic”. You may need to combine lexical search, dense retrieval, and reranking.
 
-## 3. Số chiều (dimensions) có nghĩa gì?
+## 3. What Does Dimensions Mean?
 
-Một vector có `dims = 4` gồm bốn thành phần:
+A vector with `dims = 4` has four components:
 
 ```json
 [0.12, -0.35, 0.80, 0.04]
 ```
 
-Một vector 768 chiều có 768 giá trị số. Mỗi giá trị là một tọa độ trong không gian embedding.
+A 768-dimensional vector has 768 numeric values. Each value is a coordinate in the embedding space.
 
-Số chiều cho biết kích thước biểu diễn do model tạo ra. Nó không phải:
+Dimensions indicate the size of the representation produced by the model. It is not:
 
-- Số từ trong văn bản.
-- Số token đầu vào.
-- Số document trong index.
-- Số field của mapping.
-- Số lượng chunk của tài liệu.
+- The number of words in the text.
+- The number of input tokens.
+- The number of documents in the index.
+- The number of fields in the mapping.
+- The number of chunks in a document.
 
-### 3.1. Dimensions được quyết định bởi model
+### 3.1. Dimensions Are Determined by the Model
 
-Một model embedding có thể tạo vector 384, 768 hoặc 1024 chiều. Một số model hỗ trợ nhiều kích thước output hoặc Matryoshka representation, nhưng chỉ dùng kích thước rút gọn khi model và hướng dẫn của nhà cung cấp hỗ trợ rõ ràng.
+An embedding model may produce 384-, 768-, or 1024-dimensional vectors. Some models support multiple output sizes or Matryoshka representations, yet you should only use reduced sizes when clearly supported by the model and provider documentation.
 
-Nếu model trả 768 giá trị, mapping và mọi query vector phải dùng cùng số chiều 768. Không tự cắt vector 768 chiều xuống 512 phần tử để “vừa” mapping 512 chiều nếu model không hỗ trợ cách rút gọn đó.
+If the model returns 768 values, the mapping and all query vectors must use the same 768 dimensions. Do not truncate a 768-dimensional vector to 512 elements to “fit” a 512-dimensional mapping if the model does not support that truncation method.
 
-### 3.2. Số chiều không tự nói lên chất lượng
+### 3.2. Dimensions Alone Do Not Indicate Quality
 
-Vector nhiều chiều hơn không mặc định luôn tìm kiếm tốt hơn. Chất lượng phụ thuộc:
+Higher-dimensional vectors do not automatically search better. Quality depends on:
 
-- Model được huấn luyện cho tác vụ nào.
-- Dữ liệu và ngôn ngữ của corpus.
-- Cách chia chunk và tiền xử lý.
-- Kích thước vector model hỗ trợ.
-- Metric và normalization.
-- Chất lượng đánh giá retrieval trên dữ liệu thật.
+- What task the model was trained for.
+- Data and language of the corpus.
+- Chunking and preprocessing methods.
+- Supported vector sizes of the model.
+- Metric and normalization.
+- Retrieval quality evaluated on real data.
 
-Một model nhỏ hơn có thể phù hợp hơn nếu độ trễ, chi phí và chất lượng trên tập dữ liệu mục tiêu tốt hơn.
+A smaller model can be more suitable if latency, cost, and quality on the target dataset are better.
 
-### 3.3. Không tự thay đổi dimensions giữa các document
+### 3.3. Do Not Vary Dimensions Across Documents
 
-Một field dense_vector có mapping dimensions cố định. Nếu document đầu vào có vector dài ngắn khác nhau, dữ liệu không phù hợp với cùng field đó.
+A dense_vector field has a fixed mapped dimension count. If incoming documents have vectors of varying lengths, the data does not fit in the same field.
 
-Đừng cố thêm 0 vào cuối vector ngắn hoặc cắt bớt vector dài để vượt qua lỗi mapping. Việc đó thay đổi biểu diễn và làm metric mất ý nghĩa.
+Do not append zeros to short vectors or truncate long vectors to bypass mapping errors. Doing so alters the representation and renders metrics meaningless.
 
 ## 4. Mapping dense_vector
 
-Field `dense_vector` lưu một vector số có số chiều xác định. Ví dụ mapping với vector 4 chiều cho lab:
+The `dense_vector` field stores a numeric vector of a defined dimensionality. Example mapping with 4-dimensional vectors for the lab:
 
 ```http
 PUT /semantic-docs-lab
@@ -158,42 +158,42 @@ PUT /semantic-docs-lab
 }
 ```
 
-Các thuộc tính chính:
+Key properties:
 
-- `type`: khai báo dense_vector.
-- `dims`: số chiều của vector.
-- `index`: cho phép xây cấu trúc vector index phục vụ approximate kNN.
-- `similarity`: metric được dùng cho vector search có index.
+- `type`: declares dense_vector.
+- `dims`: number of vector dimensions.
+- `index`: enables building a vector index structure for approximate kNN.
+- `similarity`: metric used for indexed vector search.
 
-Ví dụ dùng 4 chiều chỉ để dễ đọc và kiểm tra. Embedding production thường có số chiều do model quy định.
+The example uses 4 dimensions purely for readability and inspection. Production embeddings usually have dimensions determined by the model.
 
-### 4.1. Khai báo dimensions tường minh
+### 4.1. Explicit Dimensions Declaration
 
-Một số phiên bản Elasticsearch có thể hỗ trợ suy ra dimensions từ vector đầu tiên khi mapping không khai báo rõ. Trong hệ thống có schema được quản lý, khai báo `dims` tường minh giúp phát hiện lỗi ngay khi ingest và tránh phụ thuộc hành vi mặc định theo phiên bản.
+Some Elasticsearch versions may support inferring dimensions from the first vector when the mapping does not declare it explicitly. In systems with managed schemas, declaring `dims` explicitly helps catch errors immediately at ingest time and avoids relying on version-dependent default behavior.
 
-### 4.2. Index true và index false
+### 4.2. Index true and index false
 
-- `index: true` cho phép sử dụng approximate kNN với vector index tương ứng.
-- `index: false` không tạo cấu trúc vector index cho approximate kNN; vẫn có thể dùng vector values trong các phép tính chính xác bằng script trên tập document phù hợp.
+- `index: true` enables approximate kNN using the corresponding vector index.
+- `index: false` does not create a vector index structure for approximate kNN; vector values can still be used in exact calculations via scripts over an appropriate document subset.
 
-Cấu hình mặc định và các giới hạn liên quan có thể thay đổi theo phiên bản Elasticsearch. Trong ví dụ production, khai báo rõ ràng để ý định mapping dễ kiểm tra.
+Default configurations and related limits may vary by Elasticsearch version. In production examples, declare explicitly so mapping intent is easy to audit.
 
-### 4.3. similarity là cấu hình quan trọng
+### 4.3. similarity Is a Critical Configuration
 
-Các lựa chọn phổ biến gồm:
+Common choices include:
 
 - `cosine`.
 - `dot_product`.
 - `l2_norm`.
 - `max_inner_product`.
 
-Không chọn metric chỉ theo tên nghe quen thuộc. Cần hiểu model được huấn luyện với metric nào, vector có được normalize hay không và cách ranking mong muốn.
+Do not choose a metric simply because its name sounds familiar. You need to understand which metric the model was trained with, whether vectors are normalized, and the desired ranking behavior.
 
-## 5. Dimensions phải khớp ở mọi điểm của pipeline
+## 5. Dimensions Must Match at Every Point in the Pipeline
 
-Giả sử mapping khai báo `dims: 4`. Document và query vector đều phải có bốn phần tử.
+Suppose the mapping declares `dims: 4`. Both document and query vectors must have four elements.
 
-Document hợp lệ:
+Valid document:
 
 ```http
 PUT /semantic-docs-lab/_doc/doc-01
@@ -206,7 +206,7 @@ PUT /semantic-docs-lab/_doc/doc-01
 }
 ```
 
-Vector ba chiều không phù hợp:
+Three-dimensional vector is invalid:
 
 ```json
 {
@@ -214,7 +214,7 @@ Vector ba chiều không phù hợp:
 }
 ```
 
-Vector năm chiều cũng không phù hợp:
+Five-dimensional vector is also invalid:
 
 ```json
 {
@@ -222,70 +222,70 @@ Vector năm chiều cũng không phù hợp:
 }
 ```
 
-Cả hai đều không khớp mapping 4 chiều.
+Both fail to match the 4-dimensional mapping.
 
-### 5.1. Kiểm tra dimensions tại application boundary
+### 5.1. Validate Dimensions at the Application Boundary
 
-Trước khi gọi Elasticsearch, ứng dụng nên xác minh:
+Before calling Elasticsearch, the application should verify:
 
-- Vector không null.
-- Độ dài bằng dimensions đã cấu hình.
-- Mọi phần tử là số hữu hạn.
-- Không có NaN hoặc Infinity.
-- Vector tuân theo yêu cầu normalization của metric.
-- Model ID và model version đúng với index.
+- Vector is not null.
+- Length equals the configured dimensions.
+- Every element is a finite number.
+- No NaN or Infinity values.
+- Vector complies with the metric's normalization requirements.
+- Model ID and model version match the index.
 
-Điều này giúp trả lỗi rõ ràng ngay tại tầng ingest hoặc API, thay vì để batch indexing thất bại rải rác.
+This returns clear errors immediately at the ingest or API layer instead of letting bulk indexing fail sporadically.
 
-### 5.2. Không trộn nhiều model trong cùng field chỉ vì cùng dims
+### 5.2. Do Not Mix Multiple Models in the Same Field Just Because dims Match
 
-Một index có thể lưu metadata model, nhưng không nên trộn vector từ các model khác nhau vào cùng một trường rồi tìm chung như một vector space. Nếu cần chuyển model, dùng field/index version riêng hoặc re-embed toàn bộ dữ liệu theo kế hoạch migration.
+An index can store model metadata, yet you should not mix vectors from different models into the same field and search them together as one vector space. If you need to switch models, use a separate versioned field/index or re-embed all data according to a migration plan.
 
-## 6. Chọn similarity theo cách model tạo vector
+## 6. Choosing Similarity Based on How the Model Generates Vectors
 
-Similarity là quy tắc đánh giá quan hệ giữa query vector và document vector. Với vector search, metric ảnh hưởng thứ tự kết quả.
+Similarity is the rule for evaluating the relationship between a query vector and a document vector. For vector search, the metric affects result ordering.
 
-| Metric | Đo lường | Khi phù hợp |
+| Metric | Measures | When appropriate |
 | --- | --- | --- |
-| Cosine similarity | Góc giữa hai vector | Embedding quan tâm hướng, ít quan tâm độ lớn |
-| Dot product | Tổng tích các cặp thành phần | Model được huấn luyện cho inner product; thường cần unit normalization với float vector |
-| L2 norm | Khoảng cách Euclidean | Model hoặc tác vụ được thiết kế quanh khoảng cách Euclidean |
-| Maximum inner product | Inner product lớn nhất | Model cần giữ thông tin về magnitude của vector |
+| Cosine similarity | Angle between two vectors | Embeddings focused on direction, less on magnitude |
+| Dot product | Sum of element-wise products | Models trained for inner product; typically requires unit normalization with float vectors |
+| L2 norm | Euclidean distance | Models or tasks designed around Euclidean distance |
+| Maximum inner product | Largest inner product | Models that need to preserve vector magnitude information |
 
-Metric phải thống nhất giữa lúc index và lúc query. Nếu model card hoặc hướng dẫn embedding chỉ định cosine hoặc dot product, hãy bắt đầu từ chỉ định đó rồi đánh giá trên dữ liệu của bạn.
+The metric must be consistent between index time and query time. If a model card or embedding guide specifies cosine or dot product, start from that specification and evaluate on your data.
 
-### 6.1. Không so sánh score giữa các metric một cách tùy tiện
+### 6.1. Do Not Compare Scores Across Metrics Arbitrarily
 
-Score của cosine, dot product và L2 có thang điểm, phép biến đổi và ý nghĩa khác nhau. Không nên so sánh trực tiếp score từ hai index dùng metric khác nhau rồi kết luận document ở index này “gần hơn”.
+Cosine, dot product, and L2 scores have different scales, transformations, and meanings. Do not directly compare scores from two indexes using different metrics and conclude that a document in one index is “closer”.
 
-Nếu cần kết hợp nhiều nguồn retrieval, dùng chiến lược rank fusion hoặc reranker phù hợp thay vì trộn raw score không hiệu chỉnh.
+If you need to combine multiple retrieval sources, use an appropriate rank fusion strategy or reranker instead of mixing uncalibrated raw scores.
 
-## 7. Cosine similarity
+## 7. Cosine Similarity
 
-Cosine similarity đo cosine của góc giữa hai vector:
+Cosine similarity measures the cosine of the angle between two vectors:
 
 \[
 \operatorname{cosine}(A,B)=
 \frac{A \cdot B}{\|A\|\|B\|}
 \]
 
-Trong đó:
+Where:
 
-- \(A \cdot B\) là dot product.
-- \(\|A\|\) và \(\|B\|\) là độ dài Euclidean của vector.
+- \(A \cdot B\) is the dot product.
+- \(\|A\|\) and \(\|B\|\) are the Euclidean lengths of the vectors.
 
-Cosine tập trung vào hướng của vector. Nếu hai vector cùng hướng nhưng khác độ lớn, cosine vẫn bằng nhau.
+Cosine focuses on vector direction. If two vectors point in the same direction yet have different magnitudes, their cosine remains equal.
 
-### 7.1. Ví dụ trực quan
+### 7.1. Intuitive Example
 
-Hai vector:
+Two vectors:
 
 ```json
 A = [1, 0]
 B = [10, 0]
 ```
 
-cùng hướng nên cosine bằng 1, dù B có độ lớn lớn hơn A.
+have the same direction, so cosine equals 1, even though B has a larger magnitude than A.
 
 Vector:
 
@@ -293,7 +293,7 @@ Vector:
 C = [0, 1]
 ```
 
-vuông góc với A nên cosine bằng 0.
+is orthogonal to A, so cosine equals 0.
 
 Vector:
 
@@ -301,81 +301,81 @@ Vector:
 D = [-1, 0]
 ```
 
-ngược hướng A nên cosine bằng -1.
+is opposite to A, so cosine equals -1.
 
-### 7.2. Khi nào dùng cosine?
+### 7.2. When to Use Cosine?
 
-Cosine là lựa chọn phổ biến cho text embedding và nhiều semantic embedding model. Nó phù hợp khi hướng biểu diễn là tín hiệu quan trọng hơn độ lớn vector.
+Cosine is a common choice for text embeddings and many semantic embedding models. It fits when representation direction is a stronger signal than vector magnitude.
 
-Không giả định mọi model đều tối ưu cho cosine. Kiểm tra model documentation và đánh giá Recall@k, MRR hoặc nDCG trên query thật.
+Do not assume every model is optimized for cosine. Check the model documentation and evaluate Recall@k, MRR, or nDCG on real queries.
 
-### 7.3. Vector zero không phù hợp với cosine
+### 7.3. Zero Vectors Are Unsuitable for Cosine
 
-Cosine cần độ dài vector khác 0. Vector toàn số 0 không có hướng, vì vậy không tạo được cosine similarity có ý nghĩa. Không dùng vector rỗng/zero làm giá trị thay thế cho embedding bị lỗi.
+Cosine requires non-zero vector length. An all-zero vector has no direction, so it cannot produce a meaningful cosine similarity. Do not use an empty/zero vector as a fallback for failed embeddings.
 
-### 7.4. Score trong Elasticsearch
+### 7.4. Scores in Elasticsearch
 
-Elasticsearch biến đổi similarity thành score không âm phù hợp với cơ chế ranking của Search API. Với cosine, score không nhất thiết bằng trực tiếp giá trị cosine thô. Khi cần hiển thị hoặc phân tích, hãy hiểu metric và phép biến đổi của phiên bản Elasticsearch đang dùng.
+Elasticsearch transforms similarity into a non-negative score compatible with the Search API ranking mechanism. For cosine, the score is not necessarily equal to the raw cosine value directly. When displaying or analyzing scores, understand the metric and transformation of your Elasticsearch version.
 
-## 8. Dot product
+## 8. Dot Product
 
-Dot product của hai vector là tổng tích từng cặp thành phần:
+The dot product of two vectors is the sum of element-wise products:
 
 \[
 A \cdot B = \sum_{i=1}^{d} A_i B_i
 \]
 
-Khác với cosine, dot product bị ảnh hưởng bởi cả hướng và độ lớn vector.
+Unlike cosine, dot product is affected by both vector direction and magnitude.
 
-### 8.1. Dot product và normalization
+### 8.1. Dot Product and Normalization
 
-Với float vectors, Elasticsearch yêu cầu vector được dùng với similarity `dot_product` phải được chuẩn hóa về unit length. Khi cả query và document vector có norm bằng 1, dot product tương đương cosine similarity về thứ tự ranking.
+For float vectors, Elasticsearch requires vectors used with `dot_product` similarity to be normalized to unit length. When both query and document vectors have a norm of 1, dot product is equivalent to cosine similarity in ranking order.
 
-Một vector unit length thỏa:
+A unit-length vector satisfies:
 
 \[
 \|V\|_2 = 1
 \]
 
-Chuẩn hóa vector A:
+Normalizing vector A:
 
 \[
 A_{\text{normalized}}=\frac{A}{\|A\|_2}
 \]
 
-### 8.2. Ví dụ chuẩn hóa
+### 8.2. Normalization Example
 
-Vector đầu vào:
+Input vector:
 
 ```json
 [3, 4]
 ```
 
-Norm là 5, nên vector chuẩn hóa:
+Its norm is 5, so the normalized vector is:
 
 ```json
 [0.6, 0.8]
 ```
 
-Khi dùng dot product với float vector, phải áp dụng cùng quy trình normalization cho document vectors và query vectors. Không chỉ normalize một phía.
+When using dot product with float vectors, the same normalization pipeline must be applied to both document vectors and query vectors. Do not normalize only one side.
 
-### 8.3. Khi nào dùng dot product?
+### 8.3. When to Use Dot Product?
 
-Dùng khi embedding model được thiết kế và huấn luyện cho inner product, đồng thời đảm bảo yêu cầu normalization của Elasticsearch. Một số model dùng dot product như metric chính; một số model có vector magnitude mang ý nghĩa nên không thể tùy ý normalize.
+Use when the embedding model is designed and trained for inner product while satisfying Elasticsearch's normalization requirement. Some models use dot product as their primary metric; some models have meaningful vector magnitudes that cannot be arbitrarily normalized.
 
-Nếu model hướng dẫn sử dụng cosine, không chuyển sang dot product chỉ để thử một setting mà chưa kiểm tra giả định vector.
+If the model instructs using cosine, do not switch to dot product just to try a setting without verifying vector assumptions.
 
-## 9. L2 norm (Euclidean distance)
+## 9. L2 Norm (Euclidean Distance)
 
-L2 norm đo khoảng cách Euclidean giữa hai vector:
+L2 norm measures the Euclidean distance between two vectors:
 
 \[
 d(A,B)=\sqrt{\sum_{i=1}^{n}(A_i-B_i)^2}
 \]
 
-Khoảng cách càng nhỏ thì hai vector càng gần nhau theo metric này.
+The smaller the distance, the closer the two vectors are under this metric.
 
-Ví dụ:
+Example:
 
 ```json
 A = [1, 2]
@@ -383,70 +383,70 @@ B = [1, 3]
 C = [5, 8]
 ```
 
-B gần A hơn C theo L2 distance.
+B is closer to A than C by L2 distance.
 
-### 9.1. L2 nhạy với magnitude
+### 9.1. L2 Is Sensitive to Magnitude
 
-Nếu một vector được nhân với hệ số, vị trí của nó trong không gian thay đổi. L2 có thể phản ánh sự khác biệt về độ lớn mà cosine bỏ qua.
+If a vector is multiplied by a scalar, its position in space changes. L2 can reflect differences in magnitude that cosine ignores.
 
-Điều này phù hợp khi magnitude có ý nghĩa theo cách model được huấn luyện. Nếu magnitude chỉ là biến thiên không mong muốn, hãy xem model có khuyến nghị normalization hay metric khác không.
+This fits when magnitude carries meaning per the model's training. If magnitude is merely unwanted variance, check whether the model recommends normalization or a different metric.
 
-### 9.2. Elasticsearch xếp hạng theo similarity score
+### 9.2. Elasticsearch Ranks by Similarity Score
 
-Trong truy vấn kNN, Elasticsearch trả score theo chiều “cao hơn tốt hơn”. Với L2, hệ thống chuyển khoảng cách thành score tương ứng để vector gần hơn được xếp cao hơn.
+In kNN queries, Elasticsearch returns scores in a “higher is better” direction. For L2, the system converts distance into a corresponding score so that closer vectors rank higher.
 
-Không đọc score như khoảng cách Euclidean thô. Nếu cần khoảng cách vật lý hoặc giá trị metric để hiển thị, hãy tính và diễn giải riêng theo yêu cầu ứng dụng.
+Do not read the score as a raw Euclidean distance. If you need physical distance or raw metric values for display, compute and interpret them separately per application requirements.
 
-## 10. Maximum inner product
+## 10. Maximum Inner Product
 
-Maximum inner product search (MIPS) tìm vector có inner product lớn nhất với query vector. Không giống cosine, MIPS có thể giữ thông tin về độ lớn vector.
+Maximum inner product search (MIPS) finds vectors with the largest inner product with the query vector. Unlike cosine, MIPS can preserve vector magnitude information.
 
-Điều này quan trọng với model mà norm của vector mang thông tin học được. Tự normalize các vector đó có thể làm mất tín hiệu ranking.
+This matters for models where the vector norm carries learned information. Arbitrarily normalizing those vectors can strip away ranking signals.
 
-### 10.1. Khi nào dùng max_inner_product?
+### 10.1. When to Use max_inner_product?
 
-Chỉ chọn `max_inner_product` khi model và quy trình embedding được thiết kế cho inner-product retrieval. Kiểm tra hướng dẫn model và benchmark trên tập đánh giá.
+Only choose `max_inner_product` when the model and embedding pipeline are designed for inner-product retrieval. Check model guidelines and benchmark on an evaluation set.
 
-### 10.2. Score không phải raw inner product
+### 10.2. Score Is Not the Raw Inner Product
 
-Elasticsearch chuyển inner product thành score không âm theo quy tắc của engine. Vì vậy score trả về không nhất thiết bằng giá trị \(A \cdot B\) ban đầu.
+Elasticsearch transforms inner product into a non-negative score per engine rules. Therefore, the returned score does not necessarily equal the original \(A \cdot B\) value.
 
-Không dùng ngưỡng score của cosine cho một index MIPS. Calibrate threshold theo metric, model và dữ liệu thực tế.
+Do not apply cosine score thresholds to a MIPS index. Calibrate thresholds based on the actual metric, model, and data.
 
-## 11. Quyết định normalization
+## 11. Normalization Decisions
 
-Normalization biến vector về một quy mô hoặc độ dài nhất định. Với unit normalization, vector được chia cho norm của nó để độ dài bằng 1.
+Normalization transforms a vector to a specific scale or length. With unit normalization, the vector is divided by its norm so its length equals 1.
 
-| Metric | Có cần unit normalization? | Lưu ý |
+| Metric | Unit normalization required? | Notes |
 | --- | --- | --- |
-| Cosine | Không bắt buộc | Cosine tự chia theo norm; vector zero không hợp lệ về mặt toán học |
-| Dot product với float vectors | Có | Elasticsearch yêu cầu vector unit length |
-| L2 norm | Không mặc định | Chỉ normalize nếu model yêu cầu hoặc magnitude không mang ý nghĩa |
-| Maximum inner product | Không mặc định | Normalize có thể làm mất thông tin magnitude |
+| Cosine | Not mandatory | Cosine divides by norm automatically; zero vectors are mathematically invalid |
+| Dot product with float vectors | Yes | Elasticsearch requires unit-length vectors |
+| L2 norm | Not by default | Only normalize if the model requires it or magnitude carries no meaning |
+| Maximum inner product | Not by default | Normalization can strip magnitude information |
 
-### 11.1. Normalize cùng một cách ở hai phía
+### 11.1. Normalize the Same Way on Both Sides
 
-Nếu pipeline index document dùng một normalization transform, query pipeline cũng phải dùng cùng transform. Khác biệt preprocessing sẽ làm khoảng cách giữa hai vector không còn được diễn giải như thiết kế.
+If the document indexing pipeline applies a normalization transform, the query pipeline must apply the same transform. Preprocessing mismatches prevent distances between two vectors from being interpreted as designed.
 
-### 11.2. Không normalize nhiều lần
+### 11.2. Do Not Normalize Multiple Times
 
-Một vector đã unit-normalized không cần chia norm lần nữa. Về số học, phép chuẩn hóa lặp có thể chỉ gây sai số làm tròn nhỏ, nhưng nó cho thấy pipeline thiếu trạng thái rõ ràng.
+An already unit-normalized vector does not need to be divided by its norm again. Numerically, repeated normalization may only cause minor rounding errors, yet it indicates the pipeline lacks clear state tracking.
 
-Lưu metadata về model và normalization version để tránh xử lý không nhất quán.
+Store metadata about model and normalization version to prevent inconsistent processing.
 
-### 11.3. Kiểm tra norm
+### 11.3. Checking the Norm
 
-Với unit vectors, có thể kiểm tra:
+For unit vectors, you can verify:
 
 \[
 \left|\|V\|_2-1\right| \le \epsilon
 \]
 
-Chọn epsilon phù hợp với precision và quy trình serialization. Không đòi hỏi so sánh số thực bằng chính xác tuyệt đối.
+Choose an epsilon appropriate for precision and serialization workflows. Do not demand exact floating-point equality.
 
-## 12. Index vector mẫu và chạy kNN
+## 12. Indexing Sample Vectors and Running kNN
 
-Mapping lab ở mục 4 dùng 4 chiều và cosine. Nạp vài document có vector minh họa:
+The lab mapping in section 4 uses 4 dimensions and cosine. Ingest a few documents with illustrative vectors:
 
 ```http
 PUT /semantic-docs-lab/_doc/doc-01
@@ -485,9 +485,9 @@ PUT /semantic-docs-lab/_doc/doc-04
 }
 ```
 
-Các vector này là số giả lập để minh họa cách gọi API. Chúng không phải embedding được sinh từ model ngôn ngữ và không thể dùng để kết luận chất lượng semantic search.
+These vectors are mock numbers to illustrate API calls. They are not embeddings generated from a language model and cannot be used to judge semantic search quality.
 
-Query kNN:
+kNN query:
 
 ```http
 POST /semantic-docs-lab/_search
@@ -502,28 +502,28 @@ POST /semantic-docs-lab/_search
 }
 ```
 
-- `field` chọn dense vector field.
-- `query_vector` là embedding của câu truy vấn.
-- `k` là số neighbor mong muốn.
-- `num_candidates` điều khiển số candidate được xem xét trên mỗi shard cho approximate search.
+- `field` selects the dense vector field.
+- `query_vector` is the embedding of the search query.
+- `k` is the desired number of neighbors.
+- `num_candidates` controls how many candidates are considered per shard for approximate search.
 
-Với lab nhỏ, kết quả có thể dễ kiểm tra bằng exact scoring. Trong production, chọn candidate count qua benchmark và recall evaluation.
+In a small lab, results can easily be checked with exact scoring. In production, choose candidate counts through benchmarking and recall evaluation.
 
-### 12.1. Dimensions của query phải khớp
+### 12.1. Query Dimensions Must Match
 
-Query vector ví dụ có bốn phần tử, đúng với `dims: 4`. Nếu gửi ba hoặc năm phần tử, request sẽ lỗi vì dimension mismatch.
+The example query vector has four elements, matching `dims: 4`. Sending three or five elements will fail the request due to dimension mismatch.
 
-### 12.2. k và num_candidates
+### 12.2. k and num_candidates
 
-`k` xác định số neighbor mong muốn. `num_candidates` lớn hơn thường giúp tăng khả năng tìm được neighbor tốt hơn, nhưng có thể tăng latency và CPU. Nó được áp dụng theo shard; hãy xem tài liệu phiên bản để hiểu giới hạn và mặc định cụ thể.
+`k` defines the desired number of neighbors. A larger `num_candidates` usually improves the chance of finding better neighbors, yet can increase latency and CPU. It applies per shard; consult version documentation for specific limits and defaults.
 
-Không đặt `num_candidates` bằng một con số rất lớn mà không đo. Tăng dần và theo dõi Recall@k, p95 latency, CPU và tải search.
+Do not set `num_candidates` to a very large number without measuring. Increase gradually and monitor Recall@k, p95 latency, CPU, and search load.
 
-## 13. Lọc kết quả kNN
+## 13. Filtering kNN Results
 
-Vector search thường phải kết hợp điều kiện nghiệp vụ: tenant, trạng thái xuất bản, danh mục, quyền truy cập hoặc ngôn ngữ.
+Vector search often needs to combine business conditions: tenant, publication status, category, access permissions, or language.
 
-Ví dụ chỉ tìm document đang published trong category audio:
+Example searching only published documents in category audio:
 
 ```http
 POST /semantic-docs-lab/_search
@@ -550,27 +550,27 @@ POST /semantic-docs-lab/_search
 }
 ```
 
-Field status cần có trong mapping và document nếu dùng filter này.
+The status field must exist in the mapping and documents when using this filter.
 
-### 13.1. Prefilter trong knn
+### 13.1. Prefilter Inside knn
 
-`filter` nằm trong knn clause là bộ lọc trước khi vector search chọn kết quả phù hợp. Đây là lựa chọn hữu ích khi chỉ một phần corpus được phép tham gia tìm kiếm.
+`filter` inside the knn clause acts as a filter before vector search selects matching results. This is a useful option when only part of the corpus is permitted to participate in the search.
 
-### 13.2. post_filter có semantics khác
+### 13.2. post_filter Has Different Semantics
 
-`post_filter` được áp dụng sau khi search đã chọn tập hits. Nó có thể khiến số kết quả cuối cùng ít hơn k vì một số neighbor bị loại sau khi chọn.
+`post_filter` is applied after search has selected the hit set. It can cause the final result count to be fewer than k because some neighbors are removed after selection.
 
-Nếu điều kiện là bắt buộc, chẳng hạn tenant isolation hoặc quyền truy cập, hãy thực hiện filter đúng ở backend và chọn semantics prefilter phù hợp. Không dùng post-filter như biện pháp authorization duy nhất.
+If a condition is mandatory, such as tenant isolation or access permissions, enforce the filter properly in the backend and choose appropriate prefilter semantics. Do not use post-filter as the sole authorization measure.
 
-### 13.3. Filter phải được kiểm soát ở server
+### 13.3. Filters Must Be Controlled Server-Side
 
-Không để client gửi tùy ý tenant ID hoặc điều kiện quyền truy cập mà server không xác minh. Vector similarity không thay thế authorization.
+Do not allow clients to pass arbitrary tenant IDs or permission conditions without server verification. Vector similarity does not replace authorization.
 
-## 14. Exact scoring với script_score
+## 14. Exact Scoring with script_score
 
-Approximate kNN dùng cấu trúc vector index như HNSW để tìm nhanh trên corpus lớn. Để kiểm tra chất lượng hoặc tìm chính xác trên một tập đã lọc nhỏ, có thể dùng `script_score`.
+Approximate kNN uses vector index structures such as HNSW for fast lookup on large corpora. To verify quality or search accurately on a small filtered subset, you can use `script_score`.
 
-Ví dụ cosine scoring:
+Example cosine scoring:
 
 ```http
 POST /semantic-docs-lab/_search
@@ -594,220 +594,220 @@ POST /semantic-docs-lab/_search
 }
 ```
 
-Script chỉ chấm điểm document thuộc category audio. Cộng 1.0 để dịch miền cosine [-1,1] sang score không âm.
+The script scores only documents belonging to category audio. Adding 1.0 shifts the cosine range [-1,1] into non-negative scores.
 
-### 14.1. Exact search và approximate search
+### 14.1. Exact Search vs. Approximate Search
 
-| Đặc điểm | kNN approximate | script_score exact |
+| Characteristic | kNN approximate | script_score exact |
 | --- | --- | --- |
-| Cách làm | Dùng vector index và ANN | Tính score cho từng document trong tập query |
-| Corpus lớn | Phù hợp hơn | Có thể tốn kém |
-| Độ chính xác | Có thể bỏ sót neighbor thật | Exact trong tập document được chấm |
-| Filter | Có thể prefilter trong knn | Filter query xác định tập document |
-| Use case | Retrieval production quy mô lớn | Evaluation, tập nhỏ, baseline |
+| Approach | Uses vector index and ANN | Computes score for every document in the query set |
+| Large corpus | Better suited | Can be expensive |
+| Accuracy | May miss true neighbors | Exact within the scored document set |
+| Filter | Can prefilter inside knn | Filter query defines the document set |
+| Use case | Large-scale production retrieval | Evaluation, small sets, baseline |
 
-Exact ở đây có nghĩa là tính metric cho mọi document trong tập candidate được query chọn; nếu query chỉ filter một phần index thì không phải exact trên toàn bộ index.
+Exact here means computing the metric for every document in the candidate set selected by the query; if the query only filters part of the index, it is not exact across the entire index.
 
-### 14.2. Dùng exact scoring làm ground truth
+### 14.2. Using Exact Scoring as Ground Truth
 
-Để đánh giá HNSW:
+To evaluate HNSW:
 
-1. Chọn một tập query đại diện.
-2. Chạy exact scoring trên tập corpus hoặc subset có thể xử lý.
-3. Lưu top-k kết quả exact.
-4. Chạy approximate kNN với các giá trị num_candidates khác nhau.
-5. Tính Recall@k so với exact result.
-6. So sánh latency và tài nguyên.
+1. Select a representative query set.
+2. Run exact scoring on the corpus or a manageable subset.
+3. Save the exact top-k results.
+4. Run approximate kNN with varying num_candidates values.
+5. Compute Recall@k against the exact results.
+6. Compare latency and resources.
 
-Cách này giúp chọn cấu hình ANN dựa trên số liệu thay vì cảm giác.
+This approach helps choose ANN settings based on metrics rather than intuition.
 
-### 14.3. Script có chi phí
+### 14.3. Scripts Have Cost
 
-Script score phải tính vector similarity cho mỗi document được xét. Không chạy script trên toàn bộ index lớn nếu không có filter và giới hạn phù hợp. Dùng nó làm baseline hoặc cho tập dữ liệu nhỏ, sau đó dùng ANN cho retrieval quy mô lớn.
+Script score must compute vector similarity for each evaluated document. Do not run scripts over an entire large index without appropriate filters and limits. Use it as a baseline or for small datasets, then use ANN for large-scale retrieval.
 
-## 15. HNSW và approximate nearest neighbor
+## 15. HNSW and Approximate Nearest Neighbors
 
-HNSW (Hierarchical Navigable Small World) là cấu trúc đồ thị hỗ trợ approximate nearest neighbor search. Nó giúp tránh so sánh query vector với mọi vector trong corpus.
+HNSW (Hierarchical Navigable Small World) is a graph structure supporting approximate nearest neighbor search. It avoids comparing the query vector against every vector in the corpus.
 
-Với dense_vector được index cho kNN, Elasticsearch xây cấu trúc tìm kiếm vector dựa trên các tùy chọn index tương ứng của phiên bản.
+For dense_vector indexed for kNN, Elasticsearch builds a vector search structure based on the version's corresponding index options.
 
-### 15.1. Approximate có nghĩa gì?
+### 15.1. What Does Approximate Mean?
 
-ANN tối ưu tốc độ và khả năng mở rộng. Nó có thể không trả đúng toàn bộ top-k neighbor mà phép tính exhaustive search sẽ trả.
+ANN optimizes speed and scalability. It may not return the exact entire top-k neighbors that an exhaustive search would return.
 
-Đánh đổi thường là:
+Typical trade-offs are:
 
-- Recall cao hơn có thể cần nhiều candidate hơn.
-- Latency thấp hơn có thể đi kèm recall thấp hơn.
-- Bộ nhớ và chi phí xây index tăng theo corpus và cấu hình.
-- Filter selectivity ảnh hưởng hiệu quả truy vấn.
+- Higher recall may require more candidates.
+- Lower latency may come with lower recall.
+- Memory and index build costs increase with corpus size and configuration.
+- Filter selectivity affects query efficiency.
 
-### 15.2. num_candidates là nút điều chỉnh quan trọng
+### 15.2. num_candidates Is a Key Tuning Knob
 
-Thử các mức candidate count khác nhau, ví dụ 50, 100, 200 hoặc cao hơn tùy corpus. Đo:
+Test different candidate counts, such as 50, 100, 200, or higher depending on the corpus. Measure:
 
 - Recall@k.
-- p50, p95 và p99 latency.
-- CPU và memory.
-- Throughput khi có nhiều request đồng thời.
+- p50, p95, and p99 latency.
+- CPU and memory.
+- Throughput under concurrent requests.
 
-Không dùng cùng một con số cho mọi kích thước index và mọi phân bố vector.
+Do not use the same number for every index size and every vector distribution.
 
-### 15.3. Index option phụ thuộc phiên bản
+### 15.3. Index Options Depend on Version
 
-Elasticsearch có các loại vector index và chiến lược quantization khác nhau theo phiên bản, ví dụ HNSW và các biến thể lượng tử hóa. Tên option, giới hạn dimensions và khả năng tương thích cần kiểm tra theo phiên bản cluster.
+Elasticsearch has different vector index types and quantization strategies depending on version, such as HNSW and quantized variants. Option names, dimension limits, and compatibility must be checked against your cluster version.
 
-Không sao chép một mapping có `index_options` từ tài liệu của phiên bản khác mà chưa xác nhận cluster hỗ trợ.
+Do not copy a mapping with `index_options` from another version's documentation without verifying that your cluster supports it.
 
-## 16. Element type và độ chính xác lưu trữ
+## 16. Element Types and Storage Precision
 
-Dense vector có thể hỗ trợ các kiểu phần tử khác nhau tùy phiên bản Elasticsearch, chẳng hạn float, byte và bit.
+Dense vectors can support different element types depending on Elasticsearch version, such as float, byte, and bit.
 
-- Float lưu giá trị số thực với độ chính xác cao hơn.
-- Byte lưu giá trị nguyên trong phạm vi biểu diễn của kiểu byte, cần quantize/scale đúng.
-- Bit biểu diễn vector nhị phân và dùng metric/operation tương ứng với phiên bản hỗ trợ.
+- Float stores real numbers with higher precision.
+- Byte stores integer values within the byte range, requiring proper quantization/scaling.
+- Bit represents binary vectors and uses metrics/operations supported by the version.
 
-Float là lựa chọn phổ biến cho embedding model thông thường. Chỉ chọn byte hoặc bit khi model/pipeline có chiến lược lượng tử hóa rõ ràng và metric tương thích.
+Float is the common choice for standard embedding models. Only choose byte or bit when the model/pipeline has a clear quantization strategy and a compatible metric.
 
 ### 16.1. Quantization
 
-Quantization giảm độ chính xác biểu diễn để giảm bộ nhớ hoặc tăng hiệu quả tìm kiếm. Ví dụ chuyển float vector sang biểu diễn ít bit hơn.
+Quantization reduces representation precision to save memory or improve search efficiency. For example, converting float vectors to fewer-bit representations.
 
-Lợi ích có thể gồm:
+Benefits can include:
 
-- Giảm dung lượng vector index.
-- Tăng khả năng chứa vector trong bộ nhớ.
-- Giảm băng thông và chi phí tính toán ở một số giai đoạn.
+- Reduced vector index size.
+- Higher ability to fit vectors in memory.
+- Lower bandwidth and compute cost in certain stages.
 
-Đánh đổi có thể gồm giảm recall hoặc thay đổi thứ tự ranking. Đánh giá trên tập query thật trước khi triển khai.
+Trade-offs can include lower recall or altered ranking order. Evaluate on a real query set before deployment.
 
-### 16.2. Không tự ép float thành byte
+### 16.2. Do Not Cast Float to Byte Manually
 
-Không ép từng giá trị float sang integer bằng cách cast đơn giản rồi hy vọng giữ nguyên semantic similarity. Quantization cần scale, range, zero point hoặc chiến lược mã hóa được thiết kế và kiểm tra.
+Do not convert float values to integers using simple casting and expect semantic similarity to hold. Quantization requires designed and tested scaling, range, zero-point, or encoding strategies.
 
-### 16.3. Lưu vector gốc khi cần
+### 16.3. Keep Original Vectors When Needed
 
-Nếu hệ thống cần reindex, đổi quantization hoặc audit, cân nhắc giữ embedding gốc ở nguồn dữ liệu có thể tái tạo. Không phải lúc nào cũng cần lưu hai bản trong Elasticsearch vì sẽ tăng dung lượng; có thể lưu tại object storage hoặc data lake tùy kiến trúc.
+If the system needs to reindex, change quantization, or audit, consider keeping original embeddings in a reproducible data source. It is not always necessary to store two copies inside Elasticsearch since that increases storage; they can be stored in object storage or a data lake depending on architecture.
 
-## 17. Tác động của dimensions đến tài nguyên
+## 17. Impact of Dimensions on Resources
 
-Với float32, riêng dữ liệu vector thô cần khoảng 4 byte cho mỗi chiều.
+With float32, raw vector data alone requires about 4 bytes per dimension.
 
-Ví dụ vector 768 chiều:
+Example for a 768-dimensional vector:
 
 \[
 768 \times 4 = 3072 \text{ bytes}
 \]
 
-Một triệu vector 768 chiều cần khoảng 3.072 GB theo đơn vị thập phân chỉ tính payload float thô. Đây chưa phải kích thước đầy đủ của index.
+One million 768-dimensional vectors require roughly 3.072 GB in decimal units for raw float payloads alone. This is not yet the full index size.
 
-Dung lượng thực tế còn có:
+Actual storage also includes:
 
-- HNSW graph và metadata.
-- Overhead của segment và Lucene.
-- Document fields và stored source.
+- HNSW graph and metadata.
+- Segment and Lucene overhead.
+- Document fields and stored source.
 - Replicas.
-- Buffer, cache và cấu trúc phục vụ query.
-- Quantization hoặc bản sao vector tùy cấu hình.
+- Buffers, caches, and query-serving structures.
+- Quantization or vector copies depending on configuration.
 
-### 17.1. Dimensions tăng thì chi phí tăng
+### 17.1. Increasing Dimensions Increases Cost
 
-Khi dimensions tăng, thường tăng:
+As dimensions increase, the following typically increase:
 
-- Bytes cần lưu cho mỗi vector.
-- Công việc tính similarity.
-- Memory và I/O khi xây hoặc truy vấn vector index.
-- Thời gian ingest và merge trong một số workload.
+- Bytes stored per vector.
+- Similarity computation work.
+- Memory and I/O when building or querying vector indexes.
+- Ingest and merge time in certain workloads.
 
-Tuy nhiên, không thể suy ra latency chính xác chỉ từ dimensions. Số document, số shard, hardware, filter, index type và concurrency đều ảnh hưởng.
+However, exact latency cannot be inferred from dimensions alone. Document count, shard count, hardware, filters, index type, and concurrency all matter.
 
-### 17.2. Chọn dimensions theo đo lường
+### 17.2. Choosing Dimensions by Measurement
 
-Đánh giá các lựa chọn model/dimension trên cùng một tập dữ liệu và query:
+Evaluate model/dimension options on the same dataset and queries:
 
-| Tiêu chí | Câu hỏi cần trả lời |
+| Criterion | Question to answer |
 | --- | --- |
-| Retrieval quality | Recall@k, MRR, nDCG thay đổi thế nào? |
-| Latency | p95/p99 có đạt SLO không? |
-| Storage | Dung lượng vector và index tăng bao nhiêu? |
-| Throughput | Cluster xử lý được bao nhiêu query/giây? |
-| Ingest | Tạo embedding và index mất bao lâu? |
-| Cost | Hạ tầng và embedding API tiêu tốn bao nhiêu? |
+| Retrieval quality | How do Recall@k, MRR, and nDCG change? |
+| Latency | Do p95/p99 meet the SLO? |
+| Storage | How much do vector and index storage grow? |
+| Throughput | How many queries/sec can the cluster handle? |
+| Ingest | How long do embedding generation and indexing take? |
+| Cost | How much do infrastructure and embedding APIs cost? |
 
-Chọn model/dimensions theo chất lượng trên dữ liệu thật và ngân sách vận hành.
+Choose the model/dimensions based on quality on real data and operational budget.
 
-## 18. Embedding model, chunking và versioning
+## 18. Embedding Models, Chunking, and Versioning
 
-Một vector chỉ có ý nghĩa trong ngữ cảnh model và pipeline đã tạo ra nó. Vì vậy, cần quản lý phiên bản như một phần của schema dữ liệu.
+A vector only has meaning in the context of the model and pipeline that generated it. Therefore, versioning must be managed as part of the data schema.
 
-Metadata nên theo dõi:
+Metadata to track:
 
-- Model ID và model version.
+- Model ID and model version.
 - Dimensions.
 - Similarity metric.
 - Normalization strategy.
-- Text normalization và language handling.
-- Chunking strategy và chunk size.
+- Text normalization and language handling.
+- Chunking strategy and chunk size.
 - Embedding generation timestamp.
 - Pipeline version.
 
-### 18.1. Thay model thường cần re-embedding
+### 18.1. Changing Models Usually Requires Re-Embedding
 
-Khi đổi model, vector space có thể thay đổi. Dù dimensions trùng nhau, vector cũ và mới không mặc định tương thích.
+When switching models, the vector space can change. Even if dimensions match, old and new vectors are not compatible by default.
 
-Quy trình migration an toàn thường là:
+A safe migration process is typically:
 
-1. Tạo index mới với mapping/model version mới.
-2. Re-embed corpus bằng model mới.
-3. Index vectors và metadata vào index mới.
-4. Đánh giá retrieval trên query benchmark.
-5. Chuyển alias hoặc routing ứng dụng sang index mới.
-6. Giữ đường rollback trong thời gian kiểm soát.
+1. Create a new index with the new mapping/model version.
+2. Re-embed the corpus using the new model.
+3. Index vectors and metadata into the new index.
+4. Evaluate retrieval on the query benchmark.
+5. Switch the alias or application routing to the new index.
+6. Keep a rollback path during a controlled observation window.
 
-Không trộn embedding cũ và mới trong cùng field chỉ để tránh reindex.
+Do not mix old and new embeddings in the same field just to avoid reindexing.
 
-### 18.2. Chunking thay đổi ý nghĩa retrieval
+### 18.2. Chunking Changes Retrieval Meaning
 
-Một tài liệu lớn có thể được chia thành nhiều chunk. Vector của chunk giúp tìm đoạn liên quan hơn là chỉ lưu một vector cho toàn bộ tài liệu.
+A large document can be split into multiple chunks. Chunk vectors help locate relevant passages rather than storing only one vector for the whole document.
 
-Nhưng chunk quá ngắn có thể mất ngữ cảnh; chunk quá dài có thể trộn nhiều chủ đề. Chunking strategy ảnh hưởng chất lượng tương đương việc chọn model.
+However, chunks that are too short can lose context; chunks that are too long can mix multiple topics. Chunking strategy affects quality as much as model selection.
 
-### 18.3. Lưu metadata liên kết chunk
+### 18.3. Store Chunk Linking Metadata
 
-Mỗi chunk nên có document ID gốc, chunk ID, vị trí hoặc thứ tự, tiêu đề và quyền truy cập. Khi retrieval trả chunk, ứng dụng có thể ghép về tài liệu gốc và tạo citation đúng nguồn.
+Each chunk should carry the parent document ID, chunk ID, position or order, title, and access permissions. When retrieval returns chunks, the application can assemble them back to the parent document and generate accurate source citations.
 
-## 19. Kết hợp lexical search và vector search
+## 19. Combining Lexical Search and Vector Search
 
-Dense vector tìm theo quan hệ ngữ nghĩa; BM25 tìm theo token và mức độ khớp từ. Hai phương pháp bổ sung nhau.
+Dense vectors search by semantic relationships; BM25 searches by tokens and term matching. The two approaches complement each other.
 
-Ví dụ:
+Examples:
 
-- Tìm “máy ảnh Sony A7 IV”: lexical search giúp khớp model number chính xác.
-- Tìm “máy chụp ảnh thiếu sáng tốt”: vector search giúp tìm nội dung mô tả cùng ý nghĩa dù từ ngữ khác nhau.
-- Kết hợp hai nguồn có thể tăng recall và giữ các match chính xác.
+- Searching “Sony A7 IV camera”: lexical search helps match the exact model number.
+- Searching “camera good in low light”: vector search helps find content describing the same meaning despite different wording.
+- Combining both sources can improve recall while preserving exact matches.
 
-### 19.1. Hybrid retrieval
+### 19.1. Hybrid Retrieval
 
-Một pipeline hybrid có thể:
+A hybrid pipeline can:
 
-1. Chạy lexical retrieval.
-2. Chạy vector kNN retrieval.
-3. Hợp nhất thứ hạng bằng phương pháp rank fusion, ví dụ Reciprocal Rank Fusion (RRF) nếu phiên bản Elasticsearch hỗ trợ.
-4. Rerank tập ứng viên nếu có model phù hợp.
-5. Áp dụng quyền truy cập và business rules.
-6. Trả nội dung và nguồn trích dẫn.
+1. Run lexical retrieval.
+2. Run vector kNN retrieval.
+3. Merge rankings using a rank fusion method, such as Reciprocal Rank Fusion (RRF) if supported by the Elasticsearch version.
+4. Rerank the candidate set if a suitable model is available.
+5. Enforce access permissions and business rules.
+6. Return content and citations.
 
-Không cộng raw BM25 score với cosine score một cách trực tiếp nếu chưa chuẩn hóa/calibrate. Hai score có thang đo và phân bố khác nhau.
+Do not directly add raw BM25 scores and cosine scores without normalization/calibration. The two scores have different scales and distributions.
 
-### 19.2. Khi nào chỉ dùng vector search?
+### 19.2. When to Use Vector Search Alone?
 
-Vector-only có thể phù hợp với truy vấn ngôn ngữ tự nhiên và corpus nội dung tương đối đồng nhất. Với mã định danh, SKU, số hiệu tài liệu hoặc tên riêng, lexical search thường rất quan trọng.
+Vector-only can fit natural language queries and relatively uniform content corpora. For identifiers, SKUs, document numbers, or proper names, lexical search is often critical.
 
-Đánh giá theo tập query thực tế thay vì mặc định vector search luôn tốt hơn BM25.
+Evaluate on a real query set instead of assuming vector search is always better than BM25.
 
-## 20. Thiết kế mapping production
+## 20. Production Mapping Design
 
-Một index production nên lưu vector và metadata cần cho retrieval:
+A production index should store vectors and metadata needed for retrieval:
 
 ```http
 PUT /knowledge-chunks-v1
@@ -846,25 +846,25 @@ PUT /knowledge-chunks-v1
 }
 ```
 
-Ở đây 768 chỉ là ví dụ. Phải thay bằng dimensions thực tế của model đã chọn.
+Here 768 is just an example. It must be replaced with the actual dimensions of the chosen model.
 
-### 20.1. Không đặt dimensions theo ví dụ
+### 20.1. Do Not Set Dimensions From Examples
 
-Nếu model thực tế trả 1024 chiều, mapping phải dùng 1024. Không giữ 768 chỉ vì ví dụ trong tài liệu.
+If the actual model returns 1024 dimensions, the mapping must use 1024. Do not keep 768 just because an example in documentation used it.
 
-### 20.2. Giữ model metadata nhất quán
+### 20.2. Keep Model Metadata Consistent
 
-Có thể lưu model ID/version để audit và filter. Nhưng filter model metadata không biến vector spaces khác nhau thành tương thích. Chỉ query vector từ model phù hợp mới được so sánh với vector của index đó.
+You can store model ID/version for auditing and filtering. However, filtering on model metadata does not make different vector spaces compatible. Only query vectors from the matching model should be compared against vectors in that index.
 
-### 20.3. Tách index theo model version khi cần
+### 20.3. Separate Indexes by Model Version When Needed
 
-Nếu phải phục vụ nhiều model cùng lúc, dùng index hoặc field riêng có mapping và metadata rõ ràng. Alias có thể giúp ứng dụng chuyển index version mà không thay đổi endpoint công khai.
+If multiple models must be served simultaneously, use separate indexes or fields with clear mappings and metadata. Aliases can help applications switch index versions without changing public endpoints.
 
-## 21. Tích hợp Java và Spring Data Elasticsearch
+## 21. Java and Spring Data Elasticsearch Integration
 
-Trong Java, biểu diễn vector thường là mảng số thực hoặc list float. Cần validate trước khi serialize.
+In Java, vector representations are typically floating-point arrays or lists of floats. Validation is needed before serialization.
 
-Ví dụ pseudocode:
+Pseudocode example:
 
 ```java
 record EmbeddingVector(String modelVersion, float[] values) {
@@ -882,11 +882,11 @@ record EmbeddingVector(String modelVersion, float[] values) {
 }
 ```
 
-Đây là pseudocode với dimensions minh họa là 768. Trong production, dimensions nên lấy từ cấu hình model/index đã quản lý, không hard-code không kiểm soát.
+This is pseudocode with an illustrative dimension count of 768. In production, dimensions should come from managed model/index configurations, not uncontrolled hard-coding.
 
-### 21.1. Normalize cho dot product
+### 21.1. Normalization for Dot Product
 
-Pseudocode chuẩn hóa unit vector:
+Unit vector normalization pseudocode:
 
 ```java
 static float[] normalize(float[] vector) {
@@ -910,23 +910,23 @@ static float[] normalize(float[] vector) {
 }
 ```
 
-Áp dụng cùng quy trình cho query và document vectors nếu metric yêu cầu unit normalization. Nếu dùng cosine, không cần normalize chỉ để tính cosine, trừ khi model/pipeline có lý do riêng.
+Apply the same procedure to both query and document vectors if the metric requires unit normalization. If using cosine, there is no need to normalize solely for cosine calculation unless the model/pipeline has another specific reason.
 
-### 21.2. Java API Client và kNN
+### 21.2. Java API Client and kNN
 
-Tên builder có thể khác giữa các phiên bản Java API Client. Về cấu trúc, request cần:
+Builder names may vary across Java API Client versions. Structurally, the request needs:
 
-- Index hoặc alias.
+- Index or alias.
 - Dense vector field.
-- Query vector có đúng dimensions.
-- k và num_candidates.
-- Filter nghiệp vụ.
-- Size của Search API response.
+- Query vector with matching dimensions.
+- k and num_candidates.
+- Business filters.
+- Search API response size.
 
-Mã giả:
+Pseudocode:
 
 ```java
-// Pseudocode: API builder phụ thuộc phiên bản Java API Client.
+// Pseudocode: builder API depends on Java API Client version.
 SearchRequest request = buildSearchRequest(
     indexAlias,
     knnField("embedding"),
@@ -942,142 +942,142 @@ SearchResponse<KnowledgeChunk> response = client.search(
 );
 ```
 
-Không nối JSON Query DSL trực tiếp từ input người dùng. Dùng builder hoặc serializer có kiểm soát.
+Do not concatenate JSON Query DSL directly from user input. Use controlled builders or serializers.
 
 ### 21.3. Spring Data Elasticsearch
 
-Spring Data Elasticsearch có thể map dense vector qua các abstraction/client phù hợp với phiên bản. Khả năng biểu diễn kNN, vector field và response metadata phụ thuộc phiên bản Spring Data và Elasticsearch Java API Client.
+Spring Data Elasticsearch can map dense vectors via abstractions/clients appropriate for the version. Support for representing kNN, vector fields, and response metadata depends on the Spring Data and Elasticsearch Java API Client versions.
 
-Khi tích hợp:
+When integrating:
 
-- Kiểm tra mapping thực tế trên cluster.
-- Kiểm tra cách serialize float array.
-- Xác minh dimensions trước khi gửi.
-- Kiểm tra request kNN và filter.
-- Đọc score như similarity score, không mặc định là cosine thô.
-- Version hóa model và pipeline.
-- Có test cho vector mismatch và vector không hữu hạn.
+- Check the actual mapping on the cluster.
+- Check how float arrays are serialized.
+- Verify dimensions before sending.
+- Check kNN requests and filters.
+- Treat scores as similarity scores, not raw cosine by default.
+- Version models and pipelines.
+- Include tests for vector mismatches and non-finite vectors.
 
-## 22. Bài lab tổng hợp
+## 22. Comprehensive Lab
 
-Lab dùng index `semantic-docs-lab` với vector 4 chiều đã tạo ở mục 12.
+The lab uses the `semantic-docs-lab` index with 4-dimensional vectors created in section 12.
 
-### Bài A — Kiểm tra mapping
+### Task A — Inspect Mapping
 
 ```http
 GET /semantic-docs-lab/_mapping
 ```
 
-Xác minh embedding là dense_vector, dims bằng 4, index bật và similarity là cosine.
+Verify that embedding is dense_vector, dims equals 4, index is enabled, and similarity is cosine.
 
-### Bài B — Index document vectors
+### Task B — Index Document Vectors
 
-Index bốn document mẫu ở mục 12. Xác minh mỗi vector có đúng bốn giá trị số hữu hạn.
+Index the four sample documents from section 12. Verify that each vector has exactly four finite numeric values.
 
-### Bài C — kNN search
+### Task C — kNN Search
 
-Chạy query vector bốn chiều và lấy top 2. Ghi lại document ID và score thực tế từ cluster.
+Run a four-dimensional query vector and fetch the top 2. Record the actual document IDs and scores from the cluster.
 
-### Bài D — Thử dimension mismatch
+### Task D — Test Dimension Mismatch
 
-Gửi query vector ba chiều và năm chiều. Ghi nhận lỗi. Không thay đổi mapping production để làm request sai chạy được.
+Send three-dimensional and five-dimensional query vectors. Record the error. Do not modify production mappings to make invalid requests pass.
 
-### Bài E — Thử metric khác trên index lab mới
+### Task E — Try Another Metric on a New Lab Index
 
-Tạo một index khác với `similarity: dot_product`. Chuẩn hóa cả document và query vectors về unit length trước khi index/search. So sánh thứ tự kết quả với cosine trên vector đã chuẩn hóa.
+Create another index with `similarity: dot_product`. Normalize both document and query vectors to unit length before indexing/searching. Compare result ordering with cosine on normalized vectors.
 
-### Bài F — L2 norm
+### Task F — L2 Norm
 
-Tạo index lab riêng dùng `similarity: l2_norm`. Dùng vector nhỏ có thể tính tay để hiểu vector gần hơn sẽ được xếp hạng cao hơn.
+Create a separate lab index using `similarity: l2_norm`. Use small vectors that can be calculated by hand to verify that closer vectors rank higher.
 
-### Bài G — Script score
+### Task G — Script Score
 
-Chạy `script_score` với cosineSimilarity trên subset category audio. So sánh kết quả exact với approximate kNN.
+Run `script_score` with cosineSimilarity on the audio category subset. Compare exact results with approximate kNN.
 
-### Bài H — Filter
+### Task H — Filters
 
-Thêm filter category hoặc trạng thái. Xác minh chỉ document hợp lệ tham gia vector retrieval. Thử so sánh knn filter với post_filter để thấy khác biệt số hit.
+Add a category or status filter. Verify that only eligible documents participate in vector retrieval. Compare knn filter with post_filter to observe the difference in hit counts.
 
-### Bài I — Benchmark num_candidates
+### Task I — Benchmark num_candidates
 
-Thử nhiều mức num_candidates. Ghi Recall@k so với exact scoring, p95 latency và CPU. Dùng corpus lớn hơn lab nếu muốn đánh giá hiệu năng.
+Test multiple num_candidates levels. Record Recall@k against exact scoring, p95 latency, and CPU. Use a corpus larger than the lab if evaluating performance.
 
-### Bài J — Ghi kết quả
+### Task J — Record Results
 
-| Cấu hình | Metric | Dimensions | k | num_candidates | Recall@k | p95 latency |
+| Configuration | Metric | Dimensions | k | num_candidates | Recall@k | p95 latency |
 | --- | --- | ---: | ---: | ---: | ---: | ---: |
 | A | cosine | 4 | … | … | … | … |
 | B | dot_product | 4 | … | … | … | … |
 | C | l2_norm | 4 | … | … | … | … |
 
-Các giá trị đo phải lấy từ cluster thực tế. Không suy đoán score hoặc latency.
+Measured values must come from a real cluster. Do not guess scores or latency.
 
-## 23. Những lỗi thường gặp
+## 23. Common Mistakes
 
-| Lỗi | Nguyên nhân | Cách xử lý |
+| Mistake | Cause | Resolution |
 | --- | --- | --- |
-| Vector length không khớp dims | Model/index config không đồng nhất | Validate dimensions trước ingest/query |
-| Cùng dims nhưng khác model | Vector spaces không tương thích | Tách index/model version hoặc re-embed |
-| Dùng dot_product với vector float chưa normalize | Vi phạm giả định unit vector | Normalize cả document và query vectors |
-| Normalize vector MIPS tùy tiện | Làm mất thông tin magnitude | Theo hướng dẫn model |
-| Dùng cosine với zero vector | Norm bằng 0 | Loại vector lỗi hoặc tạo embedding lại |
-| Nhầm score với metric thô | Elasticsearch biến đổi score để ranking | Diễn giải theo metric và phiên bản |
-| num_candidates quá thấp | ANN bỏ sót neighbor tốt | Benchmark và tăng candidate count |
-| num_candidates quá cao | Tốn CPU và latency | Chọn theo recall/latency SLO |
-| Chỉ dùng script_score trên corpus lớn | Chấm điểm exhaustive quá tốn kém | Filter trước hoặc dùng ANN |
-| post_filter làm thiếu kết quả | Lọc sau khi chọn neighbor | Dùng prefilter khi điều kiện phải áp dụng trước |
-| Trộn model version trong cùng vector field | Không cùng embedding space | Version hóa index và pipeline |
-| Dimensions quá lớn không cần thiết | Tốn storage và compute | Benchmark model/dimension nhỏ hơn |
-| Ép float sang byte không có quantization | Mất thông tin và sai scale | Dùng quantization strategy được thiết kế |
-| Chọn metric theo mặc định | Không khớp mục tiêu model | Kiểm tra model docs và đánh giá retrieval |
+| Vector length does not match dims | Inconsistent model/index config | Validate dimensions before ingest/query |
+| Same dims yet different models | Incompatible vector spaces | Separate index/model versions or re-embed |
+| Using dot_product with unnormalized float vectors | Violates unit vector assumption | Normalize both document and query vectors |
+| Arbitrarily normalizing MIPS vectors | Strips magnitude information | Follow model guidelines |
+| Using cosine with zero vector | Norm equals 0 | Filter out invalid vectors or re-generate embeddings |
+| Confusing score with raw metric | Elasticsearch transforms scores for ranking | Interpret according to metric and version |
+| num_candidates too low | ANN misses good neighbors | Benchmark and increase candidate count |
+| num_candidates too high | Wastes CPU and latency | Choose per recall/latency SLO |
+| Using script_score alone on large corpus | Exhaustive scoring is too expensive | Filter first or use ANN |
+| post_filter causes missing results | Filters after selecting neighbors | Use prefilter when conditions must apply beforehand |
+| Mixing model versions in same vector field | Not in the same embedding space | Version indexes and pipelines |
+| Unnecessarily large dimensions | Wastes storage and compute | Benchmark smaller models/dimensions |
+| Casting float to byte without quantization | Loses information and distorts scale | Use a designed quantization strategy |
+| Choosing default metric blindly | Does not match model objective | Check model docs and evaluate retrieval |
 
-## 24. Checklist trước khi triển khai production
+## 24. Pre-Production Checklist
 
-- [ ] Xác định embedding model và version.
-- [ ] Xác minh model output dimensions.
-- [ ] Khai báo dense_vector mapping với dimensions phù hợp.
-- [ ] Chọn element type theo output và quantization strategy.
-- [ ] Chọn similarity theo hướng dẫn model.
-- [ ] Xác định normalization strategy.
-- [ ] Validate độ dài vector và giá trị hữu hạn.
-- [ ] Không trộn vector spaces khác nhau.
-- [ ] Chọn index true/false theo ANN hoặc exact use case.
-- [ ] Benchmark k, num_candidates và filter selectivity.
-- [ ] Đánh giá ANN recall bằng exact baseline.
-- [ ] Đo p50/p95/p99 latency, throughput và tài nguyên.
-- [ ] Ước tính storage cả vector lẫn HNSW/metadata.
-- [ ] Kiểm tra quantization ảnh hưởng recall.
-- [ ] Version hóa chunking và preprocessing.
-- [ ] Bảo đảm tenant và authorization filters ở backend.
-- [ ] Có kế hoạch re-embedding/reindex khi đổi model.
-- [ ] Kiểm thử Java/Spring serialization và dimension mismatch.
-- [ ] Có benchmark trên dữ liệu và query đại diện.
+- [ ] Embedding model and version identified.
+- [ ] Model output dimensions verified.
+- [ ] dense_vector mapping declared with appropriate dimensions.
+- [ ] Element type chosen per output and quantization strategy.
+- [ ] Similarity chosen per model guidelines.
+- [ ] Normalization strategy defined.
+- [ ] Vector length and finite values validated.
+- [ ] Different vector spaces never mixed.
+- [ ] index true/false chosen per ANN or exact use case.
+- [ ] k, num_candidates, and filter selectivity benchmarked.
+- [ ] ANN recall evaluated against exact baseline.
+- [ ] p50/p95/p99 latency, throughput, and resources measured.
+- [ ] Storage estimated for both vectors and HNSW/metadata.
+- [ ] Quantization impact on recall verified.
+- [ ] Chunking and preprocessing versioned.
+- [ ] Tenant and authorization filters enforced in backend.
+- [ ] Re-embedding/reindexing plan ready for model changes.
+- [ ] Java/Spring serialization and dimension mismatch tested.
+- [ ] Benchmarked on representative data and queries.
 
-## 25. Câu hỏi tự kiểm tra
+## 25. Self-Check Questions
 
-1. Dense vector là gì và embedding model tạo ra nó như thế nào?
-2. Dimensions biểu thị điều gì?
-3. Dimensions có phải số token của văn bản không?
-4. Vì sao mapping và query vector phải có cùng dimensions?
-5. Hai model tạo vector cùng số chiều có mặc định tương thích không?
-6. Cosine similarity đo điều gì?
-7. Dot product khác cosine ở điểm nào?
-8. Vì sao dot_product với float vectors cần unit normalization?
-9. L2 norm xếp hạng vector theo nguyên tắc nào?
-10. Khi nào max_inner_product phù hợp?
-11. Vì sao zero vector không dùng được với cosine?
-12. Elasticsearch biến đổi similarity thành score như thế nào?
-13. `index` trong dense_vector mapping kiểm soát điều gì?
-14. kNN approximate khác script_score exact ra sao?
-15. num_candidates ảnh hưởng recall và latency thế nào?
-16. Filter trong knn khác post_filter thế nào?
-17. HNSW giúp tìm nearest neighbor ra sao?
-18. Quantization có lợi ích và đánh đổi gì?
-19. Dimensions ảnh hưởng storage và compute thế nào?
-20. Khi đổi embedding model, vì sao thường phải re-embed?
-21. Vì sao cần lưu model version và chunking strategy?
-22. Khi nào nên kết hợp lexical search với vector search?
-23. Làm thế nào đánh giá Recall@k của ANN?
-24. Cần kiểm tra gì trước khi serialize vector từ Java?
+1. What is a dense vector and how does an embedding model generate it?
+2. What do dimensions represent?
+3. Is dimensions the number of tokens in the text?
+4. Why must the mapping and query vector have the same dimensions?
+5. Are two models generating vectors of the same dimension count compatible by default?
+6. What does cosine similarity measure?
+7. How does dot product differ from cosine?
+8. Why does dot_product with float vectors require unit normalization?
+9. What principle does L2 norm use to rank vectors?
+10. When is max_inner_product appropriate?
+11. Why cannot zero vectors be used with cosine?
+12. How does Elasticsearch transform similarity into score?
+13. What does `index` in a dense_vector mapping control?
+14. How does approximate kNN differ from exact script_score?
+15. How does num_candidates affect recall and latency?
+16. How does a filter inside knn differ from post_filter?
+17. How does HNSW help find nearest neighbors?
+18. What are the benefits and trade-offs of quantization?
+19. How do dimensions affect storage and compute?
+20. Why is re-embedding usually required when changing embedding models?
+21. Why must model version and chunking strategy be stored?
+22. When should lexical search be combined with vector search?
+23. How do you evaluate Recall@k of ANN?
+24. What should be checked before serializing vectors from Java?
 
-**Ghi nhớ:** Dimensions là số phần tử của embedding do model tạo ra; mapping, document vector và query vector phải khớp nhau. Cosine tập trung vào góc, dot product phụ thuộc độ lớn và với float vector cần unit normalization, L2 đo khoảng cách Euclidean, còn maximum inner product giữ ý nghĩa inner product theo model. Dùng kNN/HNSW cho retrieval quy mô lớn, script_score làm exact baseline trên tập phù hợp. Version hóa model, preprocessing và chunking; đánh giá recall, latency và chi phí trước khi chọn cấu hình production.
+**Key takeaway:** Dimensions are the number of elements in an embedding generated by a model; the mapping, document vectors, and query vectors must match. Cosine focuses on angle, dot product depends on magnitude and requires unit normalization for float vectors, L2 measures Euclidean distance, and maximum inner product preserves inner product semantics per the model. Use kNN/HNSW for large-scale retrieval and script_score as an exact baseline on suitable subsets. Version models, preprocessing, and chunking; evaluate recall, latency, and cost before choosing production configurations.

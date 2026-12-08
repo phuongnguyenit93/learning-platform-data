@@ -1,41 +1,41 @@
-# Join point là điểm có thể can thiệp trong mô hình thực thi AOP
+# A Join Point Is an Interceptable Point in the AOP Execution Model
 
-## 1. Join point là gì?
+## 1. What Is a Join Point?
 
-Trong **lập trình hướng khía cạnh (Aspect-Oriented Programming — AOP)**, **join point** là **một điểm được xác định trong mô hình thực thi của chương trình mà cơ chế AOP cho phép gắn thêm hành vi**. Hành vi gắn thêm này thường được gọi là **advice**; tập hợp các điểm cần tác động có thể được diễn đạt bằng **pointcut**.
+In **Aspect-Oriented Programming (AOP)**, a **join point** is **a defined point in the execution model of a program where the AOP mechanism allows attaching additional behavior**. This attached behavior is usually called **advice**; the set of points to affect can be expressed using a **pointcut**.
 
-Định nghĩa cần hiểu theo hai lớp:
+The definition should be understood in two layers:
 
-1. **Điểm có ý nghĩa trong luồng thực thi:** chẳng hạn trước khi một phương thức bắt đầu, tại một lời gọi phương thức, khi trường dữ liệu được đọc, hoặc khi một ngoại lệ được xử lý.
-2. **Điểm thuộc mô hình join point được công cụ hỗ trợ:** một sự kiện xảy ra khi chạy chương trình chưa chắc là join point nếu cơ chế AOP đang sử dụng không thể nhận biết hoặc can thiệp tại đó.
+1. **A meaningful point in the execution flow:** for example, before a method starts, at a method call, when a field is read, or when an exception is handled.
+2. **A point belonging to the join-point model supported by the tool:** an event occurring at runtime is not necessarily a join point if the AOP mechanism being used cannot recognize or intervene at it.
 
-Ví dụ, ứng dụng có các phương thức `PaymentService.pay()` và `RefundService.refund()`. Ta muốn đo thời gian mỗi lần thực hiện nghiệp vụ:
+For example, an application has methods `PaymentService.pay()` and `RefundService.refund()`. We want to measure the duration of each business execution:
 
 ```text
-Người dùng gọi pay()
+User calls pay()
         |
         v
-[điểm thực thi pay() bắt đầu]  <-- join point có thể gắn advice bắt đầu đo
+[pay() execution point starts] <-- join point where start-timing advice can attach
         |
-   xử lý thanh toán
+   payment processing
         |
         v
-[điểm thực thi kết thúc]       <-- advice có thể ghi kết quả/thời gian
+[execution point ends]         <-- advice can record result/duration
 ```
 
-Sơ đồ mang tính **khái niệm**. Trong một mô hình AOP có join point kiểu *method execution*, việc vào thực thi phương thức `pay()` là một join point; advice `around` có thể bao cả lần thực thi đó. Không phải cứ có dòng chương trình hoặc mốc thời gian bất kỳ thì tự nhiên có thể đặt advice vào.
+This diagram is **conceptual**. In an AOP model with *method execution* join points, entering the execution of `pay()` is a join point; `around` advice can wrap that execution. Not every arbitrary line of code or moment in time automatically supports placing advice.
 
-**Phân biệt quan trọng:** join point cho biết **điểm nào có thể can thiệp**, pointcut trả lời **chọn điểm nào**, còn advice mô tả **làm gì tại điểm được chọn**.
+**Important distinction:** join point tells you **which points can be intervened at**, pointcut answers **which points to select**, and advice describes **what to do at the selected points**.
 
-## 2. Join point tồn tại trong mô hình thực thi, không chỉ trong mã nguồn
+## 2. Join Points Exist in the Execution Model, Not Only in Source Code
 
-Một chương trình có thể nhìn theo **cấu trúc tĩnh** (lớp, hàm, dòng lệnh) và **diễn tiến động** (những lần gọi, nhánh, ngoại lệ, luồng thực thi). Join point liên quan đến cả hai:
+A program can be viewed in terms of **static structure** (classes, functions, statements) and **dynamic progression** (calls, branches, exceptions, execution flows). Join points relate to both:
 
-- **Vị trí hoặc loại điểm thực thi xác định được:** ví dụ vị trí gọi `gateway.charge()` ở trong phương thức `checkout()`, hoặc việc bắt đầu thực thi `charge()`.
-- **Một lần xuất hiện khi chương trình chạy:** mỗi lần đi qua vị trí đó có thể mang ngữ cảnh khác nhau như tham số, đối tượng đích, kết quả hoặc ngoại lệ.
-- **Khả năng can thiệp của công cụ:** có công cụ biến đổi mã đã biên dịch; có công cụ chặn lời gọi qua một đối tượng trung gian. Chúng không nhất thiết quan sát được cùng các điểm.
+- **An identifiable location or execution-point type:** for example, the call site `gateway.charge()` inside `checkout()`, or the start of executing `charge()`.
+- **An occurrence when the program runs:** each pass through that location can carry different context such as parameters, target object, return value, or exception.
+- **The tool's intervention capability:** some tools transform compiled code; some tools intercept calls through an intermediary object. They do not necessarily observe the same points.
 
-Một số hệ thống AOP dùng thuật ngữ **join-point shadow** cho vị trí tĩnh trong mã tương ứng với các join point có thể phát sinh lúc chạy. Ví dụ một lời gọi được viết một lần trong vòng lặp có thể tạo ra nhiều lần xuất hiện join point:
+Some AOP systems use the term **join-point shadow** for the static location in code corresponding to join points that can arise at runtime. For instance, a call written once inside a loop can produce multiple join-point occurrences:
 
 ```java
 for (int i = 0; i < 3; i++) {
@@ -43,21 +43,21 @@ for (int i = 0; i < 3; i++) {
 }
 ```
 
-Nếu cơ chế chọn được điểm gọi `pay(i)`, **một vị trí lời gọi** có thể phát sinh **ba lần thực thi tại điểm đó**, mỗi lần với giá trị `i` khác nhau. Không nên đồng nhất "một dòng mã" với "một lần chạy join point".
+If the mechanism can select the call site `pay(i)`, **one call site** can produce **three executions at that point**, each with a different value of `i`. Do not equate "one line of code" with "one join-point execution."
 
-Khi một pointcut chứa điều kiện theo tham số hoặc trạng thái khi chạy, việc một vị trí tĩnh có khả năng khớp chưa bảo đảm **mọi lần xuất hiện động** đều thỏa điều kiện. Chẳng hạn chỉ can thiệp khi số tiền thanh toán vượt một ngưỡng; các lần gọi cùng vị trí nhưng số tiền khác nhau có thể cho kết quả khớp khác nhau.
+When a pointcut contains conditions on runtime parameters or state, the fact that a static location can potentially match does not guarantee that **every dynamic occurrence** satisfies the condition. For example, intervening only when the payment amount exceeds a threshold; calls at the same site with different amounts can yield different match outcomes.
 
-## 3. Join point, pointcut, advice và aspect phối hợp ra sao?
+## 3. How Do Join Point, Pointcut, Advice, and Aspect Work Together?
 
-| Khái niệm | Vai trò | Ví dụ |
+| Concept | Role | Example |
 | --- | --- | --- |
-| **Join point** | Điểm/sự kiện thực thi thuộc mô hình có thể can thiệp | Một lần bắt đầu thực thi `pay()` |
-| **Pointcut** | Điều kiện/quy tắc lựa chọn tập join point | Chọn các lần thực thi thao tác thanh toán |
-| **Advice** | Hành vi gắn vào join point được chọn | Ghi log, đo thời gian, kiểm tra chính sách |
-| **Aspect** | Đơn vị mô-đun hóa một mối quan tâm xuyên suốt, thường chứa pointcut và advice | `AuditAspect` |
-| **Weaving** | Cơ chế kết hợp advice với điểm được chọn trong chương trình | Biến đổi mã hoặc chặn lời gọi tại thời điểm chạy |
+| **Join point** | An execution point/event in the model that can be intervened at | An execution entry of `pay()` |
+| **Pointcut** | Condition/rule selecting a set of join points | Selecting executions of payment operations |
+| **Advice** | Behavior attached to selected join points | Logging, timing, policy checks |
+| **Aspect** | Unit modularizing a cross-cutting concern, typically holding pointcuts and advice | `AuditAspect` |
+| **Weaving** | Mechanism combining advice with selected points in the program | Transforming code or intercepting calls at runtime |
 
-Ví dụ **mã giả AOP tổng quát** (không phải cú pháp Java có thể biên dịch trực tiếp):
+A **generic AOP pseudocode** example (not directly compilable Java syntax):
 
 ```text
 aspect AuditPayment:
@@ -72,18 +72,18 @@ aspect AuditPayment:
         audit("end", context.operationName)
 ```
 
-Trong ví dụ:
+In this example:
 
-1. Hệ thống thực thi các thao tác thanh toán/hoàn tiền sẽ tạo ra các điểm thực thi tương ứng, **nếu loại điểm này được công cụ hỗ trợ**.
-2. `paidOperations` là pointcut chọn các join point thích hợp.
-3. Hai advice ghi thông tin trước và khi kết thúc thao tác.
-4. Aspect gom mô tả chính sách kiểm toán; weaving làm cho advice thực sự chạy ở các điểm được chọn.
+1. Executing payment/refund operations produces corresponding execution points, **if this point type is supported by the tool**.
+2. `paidOperations` is the pointcut selecting appropriate join points.
+3. The two advice definitions record information before and upon completion of the operation.
+4. The aspect packages the audit policy description; weaving makes the advice actually run at the selected points.
 
-Cú pháp `executionsOf` và `afterFinally` trong ví dụ chỉ diễn đạt ý tưởng; mỗi ngôn ngữ/công cụ AOP có quy ước và khả năng khác nhau. **Chỉ khai báo pointcut không tạo được join point mới ngoài mô hình mà công cụ hỗ trợ.**
+The syntax `executionsOf` and `afterFinally` in the example only conveys the idea; each AOP language/tool has different conventions and capabilities. **Declaring a pointcut alone does not create new join points outside the model supported by the tool.**
 
-### 3.1. Join point khác lời gọi helper như thế nào?
+### 3.1. How Does a Join Point Differ from a Helper Call?
 
-Ở mã thông thường, lập trình viên chèn lời gọi tường minh:
+In regular code, a developer inserts explicit calls:
 
 ```text
 logStart()
@@ -91,40 +91,40 @@ pay()
 logEnd()
 ```
 
-Trong AOP, người viết nghiệp vụ có thể chỉ gọi `pay()`; pointcut và cơ chế weaving khiến việc ghi log được áp dụng ở điểm thực thi được chọn. Lợi ích nằm ở khả năng **mô-đun hóa chính sách trải rộng ở nhiều nơi**, nhưng luồng thực tế phải được tài liệu hóa và kiểm thử vì advice có thể không xuất hiện trong thân phương thức nghiệp vụ.
+In AOP, the business author may just call `pay()`; the pointcut and weaving mechanism cause logging to be applied at the selected execution point. The benefit lies in **modularizing a policy spread across many places**, though the actual flow must be documented and tested because advice may not appear inside the business method body.
 
-### 3.2. Join point khác event nghiệp vụ như thế nào?
+### 3.2. How Does a Join Point Differ from a Business Event?
 
-Một **event nghiệp vụ** như `OrderPaid` là thông tin do ứng dụng chủ động phát ra để mô tả sự kiện miền. Một **join point** là vị trí/sự kiện được xác định bởi mô hình thực thi của AOP. Chúng có thể liên quan nhưng không đồng nghĩa: việc trả về từ `pay()` không tự chứng minh thanh toán đã được hệ thống bên ngoài ghi nhận thành công, và một event có thể được phát ra sau nhiều bước bất đồng bộ.
+A **business event** such as `OrderPaid` is information actively emitted by the application to describe a domain occurrence. A **join point** is a location/event defined by the AOP execution model. They can relate, but they are not synonymous: returning from `pay()` does not by itself prove that an external system has confirmed payment, and an event may be emitted after multiple asynchronous steps.
 
-## 4. Những loại join point thường gặp
+## 4. Common Types of Join Points
 
-**Không có một danh sách join point bắt buộc chung cho mọi nền tảng AOP.** Một mô hình có thể bao quát nhiều loại; một cơ chế đơn giản có thể chỉ chặn được lời gọi phương thức đi qua lớp trung gian.
+**There is no mandatory list of join points shared across all AOP platforms.** One model may cover many types; a simple mechanism may only intercept method calls passing through an intermediary layer.
 
-| Loại điểm thực thi | Ý nghĩa | Tình huống sử dụng |
+| Execution point type | Meaning | Use case |
 | --- | --- | --- |
-| **Method execution** | Khi thân một phương thức được thực thi | Đo thời gian xử lý một phương thức |
-| **Method call** | Tại vị trí mã gọi một phương thức | Quan sát một lời gọi từ phía bên gọi |
-| **Constructor call/execution** | Khi gọi hoặc thực thi logic khởi tạo đối tượng | Theo dõi hoạt động tạo đối tượng |
-| **Field get/set** | Khi đọc hoặc gán giá trị trường | Quan sát truy cập trạng thái |
-| **Exception handler** | Khi luồng điều khiển đi vào phần xử lý ngoại lệ | Ghi nhận đường đi xử lý lỗi |
-| **Initialization/static initialization** | Các điểm trong vòng đời khởi tạo (nếu được hỗ trợ) | Phân tích giai đoạn khởi tạo |
-| **Sự kiện khác do công cụ định nghĩa** | Chỉ tồn tại nếu mô hình join point mô tả được | Những điểm can thiệp dành riêng cho nền tảng |
+| **Method execution** | When the body of a method executes | Measuring processing time of a method |
+| **Method call** | At the code site calling a method | Observing a call from the caller's side |
+| **Constructor call/execution** | When calling or executing object construction logic | Tracking object creation activity |
+| **Field get/set** | When reading or assigning a field's value | Observing state access |
+| **Exception handler** | When control flow enters exception-handling code | Recording error-handling paths |
+| **Initialization/static initialization** | Points in the initialization lifecycle (if supported) | Analyzing initialization phases |
+| **Other tool-defined events** | Exist only if describable by the join-point model | Platform-specific interception points |
 
-Một vài điểm cần lưu ý:
+A few points to keep in mind:
 
-- **Đọc trường dữ liệu** và **gọi getter** có thể là hai dạng hoạt động khác nhau; không được coi chúng luôn tương đương.
-- **Gọi constructor** khác với **thực thi phần thân constructor**, và có mô hình còn phân biệt các giai đoạn khởi tạo.
-- **Ngoại lệ được ném** và **đi vào handler bắt ngoại lệ** là hai sự kiện khác nhau. Một công cụ chỉ hỗ trợ join point của handler không có nghĩa là nó can thiệp được tại mọi lệnh `throw`.
-- Một công cụ hỗ trợ method execution không nhất thiết hỗ trợ field access, thao tác native, đoạn code được tối ưu hóa đặc biệt hoặc mọi lời gọi ở môi trường chạy.
+- **Reading a field** and **calling a getter** can be two different kinds of operations; never treat them as always equivalent.
+- **Calling a constructor** differs from **executing the constructor body**, and some models also distinguish initialization stages.
+- **Throwing an exception** and **entering a catch handler** are two different events. A tool supporting only handler join points does not mean it can intervene at every `throw` statement.
+- A tool supporting method execution does not necessarily support field access, native operations, specially optimized code, or every call in the runtime environment.
 
-Chính **mô hình join point của giải pháp AOP** xác định tập các điểm có thể áp dụng advice. Không nên suy từ tên các loại điểm phổ biến để kết luận ứng dụng cụ thể đã hỗ trợ hết.
+It is the **join-point model of the AOP solution** that defines the set of points where advice can apply. Do not infer from the names of common point types that a specific tool supports all of them.
 
-## 5. Method call và method execution: hai góc nhìn khác nhau
+## 5. Method Call vs. Method Execution: Two Different Perspectives
 
-Đây là phân biệt quan trọng khi học join point ở mức nâng cao.
+This is an essential distinction when studying join points at a deeper level.
 
-Giả sử có mã Java:
+Suppose we have Java code:
 
 ```java
 class PaymentGateway {
@@ -140,12 +140,12 @@ class CheckoutService {
 }
 ```
 
-Đây là **đoạn mã minh họa** (không phải chương trình độc lập có `main`).
+This is an **illustrative snippet** (not a standalone program with `main`).
 
-- **Method-call join point** nằm ở **phía gọi**, tương ứng vị trí biểu thức `gateway.charge()` trong `checkout()`. Ngữ cảnh có thể liên quan đến vị trí, kiểu và đối tượng bên gọi.
-- **Method-execution join point** nằm ở **phía phương thức được gọi**, tương ứng việc chạy thân `charge()`. Các lời gọi khác nhau tới cùng phương thức có thể đi vào cùng loại execution join point.
+- **Method-call join point** sits on the **caller side**, corresponding to the `gateway.charge()` expression inside `checkout()`. Context may involve the caller's location, type, and caller object.
+- **Method-execution join point** sits on the **callee side**, corresponding to running the body of `charge()`. Different calls to the same method can enter the same execution join-point kind.
 
-Sơ đồ:
+Diagram:
 
 ```text
 CheckoutService.checkout()              PaymentGateway.charge()
@@ -154,34 +154,34 @@ CheckoutService.checkout()              PaymentGateway.charge()
     ^                                           ^
     |                                           |
   call join point                         execution join point
-  (phía gọi)                              (phía được gọi)
+  (caller side)                           (callee side)
 ```
 
-Sự phân biệt này có hậu quả thực tế:
+This distinction has practical consequences:
 
-1. Nhiều vị trí gọi có thể cùng hướng tới một phương thức thực thi.
-2. Một vị trí gọi có thể dẫn đến những triển khai khác nhau qua đa hình hoặc dispatch động.
-3. Mã thư viện, lời gọi phản xạ, lời gọi được tạo bởi công cụ hoặc những đường gọi đặc biệt có thể không nằm trong phạm vi weaving đã cấu hình.
-4. Một advice gắn ở phía gọi có thể thu thập ngữ cảnh khác với advice gắn ở phía thực thi.
+1. Multiple call sites can target the same executing method.
+2. One call site can lead to different implementations via polymorphism or dynamic dispatch.
+3. Library code, reflective calls, tool-generated calls, or special call paths may fall outside the configured weaving scope.
+4. Advice attached on the call side may gather different context than advice attached on the execution side.
 
-**Không nên đồng nhất** tên phương thức trong pointcut với khái niệm "mọi đường chạy qua phương thức này"; phải xác định pointcut đang chọn kiểu join point nào.
+**Do not equate** a method name in a pointcut with "every path running through this method"; you must verify which kind of join point the pointcut selects.
 
-### 5.1. Tương tác với đa hình
+### 5.1. Interaction with Polymorphism
 
-Ví dụ biến có kiểu giao diện `PaymentGateway` nhưng lúc chạy trỏ tới một hiện thực cụ thể. Kiểu khai báo tại vị trí call, chữ ký phương thức được gọi, kiểu đối tượng thực tế và việc dispatch tới phần thân thực thi **có thể khác nhau**. Tùy ngôn ngữ và công cụ, các điều kiện pointcut dựa trên kiểu tĩnh hoặc kiểu thực tế có thể khớp khác nhau.
+For example, a variable has interface type `PaymentGateway` yet points to a concrete implementation at runtime. The declared type at the call site, the invoked method signature, the runtime object type, and dispatch to the actual execution body **can differ**. Depending on the language and tool, pointcut conditions based on static type versus runtime type can match differently.
 
-Khi kiểm chứng, cần phân biệt:
+When verifying, distinguish:
 
-- Kiểu/chữ ký phương thức nhìn từ **vị trí gọi**.
-- Kiểu/chữ ký của **phần thực thi thực tế**.
-- Đối tượng **bên gọi** và đối tượng **đích** (nếu công cụ cung cấp).
-- Giá trị **tham số thực tế** tại lần gọi cụ thể.
+- The method type/signature seen from the **call site**.
+- The type/signature of the **actual execution**.
+- The **caller** object and the **target** object (if provided by the tool).
+- The **actual argument values** at a specific call.
 
-## 6. Ví dụ Java 17 chạy được: giới hạn điểm can thiệp qua proxy
+## 6. Runnable Java 17 Example: Interception Boundaries via Proxy
 
-Không có cú pháp AOP tích hợp sẵn trong ngôn ngữ Java thông thường. Để quan sát rõ tác động của **cơ chế can thiệp**, ta dùng `java.lang.reflect.Proxy` trong JDK để chặn **lời gọi đi qua một proxy giao diện**. Đây là **ví dụ kỹ thuật interception**, không phải một hệ thống AOP tổng quát và không chứng minh mọi loại join point đều được hỗ trợ.
+Standard Java has no built-in AOP syntax. To clearly observe the effect of an **interception mechanism**, we use `java.lang.reflect.Proxy` in the JDK to intercept **calls passing through an interface proxy**. This is an **interception technique example**, not a general AOP system and not proof that all join-point types are supported.
 
-Tạo tệp `JoinPointDemo.java`:
+Create file `JoinPointDemo.java`:
 
 ```java
 import java.lang.reflect.InvocationTargetException;
@@ -229,14 +229,14 @@ public class JoinPointDemo {
 }
 ```
 
-Biên dịch và chạy với JDK 17 hoặc mới hơn:
+Compile and run with JDK 17 or newer:
 
 ```bash
 javac JoinPointDemo.java
 java JoinPointDemo
 ```
 
-Kết quả mong đợi chính xác:
+Exact expected output:
 
 ```text
 before:outer
@@ -248,33 +248,33 @@ body:inner
 after:inner
 ```
 
-**Giải thích kỹ:**
+**Detailed explanation:**
 
-- `proxy.outer()` đi qua proxy nên handler được gọi và in `before:outer`; sau đó nó chuyển tiếp vào `target.outer()`.
-- Trong `target.outer()`, lời gọi `inner()` là lời gọi trên chính đối tượng đích; nó **không đi lại qua proxy**, nên không có `before:inner` hay `after:inner` cho lần gọi bên trong này.
-- `proxy.inner()` ở cuối chương trình là một lời gọi **đi qua proxy**, nên handler ghi cả `before:inner` và `after:inner`.
+- `proxy.outer()` goes through the proxy so the handler is invoked and prints `before:outer`; it then forwards to `target.outer()`.
+- Inside `target.outer()`, the call `inner()` is a call on the target object itself; it **does not go back through the proxy**, so there is no `before:inner` or `after:inner` for this internal call.
+- `proxy.inner()` at the end of the program is a call **through the proxy**, so the handler prints both `before:inner` and `after:inner`.
 
-Ví dụ giúp phân biệt **“phương thức đã được thực thi”** và **“lời gọi đã đi qua cơ chế can thiệp cụ thể”**. Ở mô hình can thiệp bằng proxy này, điểm có thể chặn là lời gọi đi qua proxy; việc thực thi trực tiếp trên đối tượng đích không tự động được chặn. Một giải pháp AOP có weaving vào mã chương trình có thể quan sát được những điểm thực thi khác. Đây là **giới hạn của cơ chế triển khai**, không phải quy luật rằng mọi AOP đều bỏ qua lời gọi nội bộ.
+The example helps distinguish **"a method was executed"** from **"a call passed through a specific interception mechanism."** In this proxy-based interception model, the interceptable point is a call passing through the proxy; direct execution on the target object is not automatically intercepted. An AOP solution that weaves into program code may observe other execution points. This is a **limitation of the implementation mechanism**, not a universal law that all AOP skips internal calls.
 
-## 7. Điều gì xảy ra khi advice can thiệp vào join point?
+## 7. What Happens When Advice Intervenes at a Join Point?
 
-Khi pointcut chọn một join point và weaving đã áp dụng advice, hành vi phụ trợ có thể chạy ở các thời điểm khác nhau so với thao tác gốc:
+Once a pointcut selects a join point and weaving has applied advice, auxiliary behavior can run at different times relative to the original operation:
 
 ```text
-Một lần thực thi thao tác
+Single operation execution
   |
-  +--> advice trước (before)
+  +--> before advice
   |
-  +--> phần xử lý gốc
+  +--> original processing
   |       |
-  |       +--> trả về bình thường ----> after returning
+  |       +--> normal return --------> after returning
   |       |
-  |       +--> ném ngoại lệ ----------> after throwing
+  |       +--> throws exception -----> after throwing
   |
-  +--> advice kết thúc/finally (nếu được hỗ trợ)
+  +--> exit/finally advice (if supported)
 ```
 
-**Around advice** có thể bao toàn bộ chuỗi, tùy ngữ nghĩa của công cụ. Mã giả:
+**Around advice** can wrap the entire sequence, depending on the tool's semantics. Pseudocode:
 
 ```text
 around selectedExecution(joinPointContext):
@@ -288,175 +288,175 @@ around selectedExecution(joinPointContext):
         throw error
 ```
 
-Đây là **mã giả**, không phải Java độc lập. `proceed` biểu thị việc tiếp tục thao tác được bao quanh. Việc dùng đồng hồ tăng đơn điệu giúp tính thời lượng; ném lại ngoại lệ giúp giữ tín hiệu lỗi, trong phạm vi ngữ nghĩa của cơ chế advice.
+This is **pseudocode**, not standalone Java. `proceed` denotes continuing into the wrapped operation. Using a monotonic clock calculates duration; rethrowing the error preserves the failure signal, within the semantics of the advice mechanism.
 
-Các kiểu advice có ý nghĩa khác nhau:
+Advice types have different meanings:
 
-- **Before:** xảy ra trước phần xử lý được chọn, nhưng không nhất thiết có quyền sửa kết quả.
-- **After returning:** chỉ áp dụng khi hoàn tất bình thường.
-- **After throwing:** xử lý đường kết thúc bằng ngoại lệ.
-- **After/finally:** dành cho mọi đường kết thúc nếu công cụ cung cấp.
-- **Around:** có thể quyết định việc tiếp tục, thứ tự và cách xử lý kết quả/ngoại lệ; cần đặc biệt cẩn trọng.
+- **Before:** occurs before the selected processing, though it does not necessarily have permission to alter the result.
+- **After returning:** applies only on normal completion.
+- **After throwing:** handles paths exiting with an exception.
+- **After/finally:** runs for all exit paths if provided by the tool.
+- **Around:** can decide whether to proceed, ordering, and result/exception handling; requires special care.
 
-Không phải mọi hệ thống đều có tất cả những kiểu advice này; ranh giới và thứ tự áp dụng phải được xác định theo mô hình AOP thực tế.
+Not every system has all of these advice types; boundaries and application order must be determined according to the actual AOP model.
 
-### 7.1. Join point không quyết định chính sách lỗi
+### 7.1. A Join Point Does Not Decide Error Policy
 
-Join point chỉ định **chỗ có thể can thiệp**. Nó không tự quyết định:
+A join point only specifies **where intervention can occur**. It does not by itself decide:
 
-- Có tiếp tục thao tác gốc hay không.
-- Có biến đổi kết quả trả về hay không.
-- Có bắt, thay thế hoặc ném lại ngoại lệ hay không.
-- Có chạy lại thao tác gốc khi lỗi hay không.
+- Whether to continue the original operation.
+- Whether to transform the return value.
+- Whether to catch, replace, or rethrow an exception.
+- Whether to retry the original operation on failure.
 
-Những quyết định ấy thuộc về advice và hợp đồng ứng dụng. Một around advice vô tình gọi `proceed` hai lần có thể khiến thao tác có tác dụng phụ được thực hiện hai lần; điều này nguy hiểm cho nghiệp vụ thanh toán, gửi thông báo hoặc cập nhật dữ liệu.
+Those decisions belong to the advice and the application contract. An around advice that accidentally calls `proceed` twice can cause an operation with side effects to execute twice; this is dangerous for payments, notifications, or data updates.
 
-## 8. Ngữ cảnh sẵn có tại một join point
+## 8. Context Available at a Join Point
 
-Một join point có thể mang theo **ngữ cảnh** cho advice. Mức độ thông tin phụ thuộc vào loại join point và công cụ:
+A join point can carry **context** for advice. The amount of information depends on the join-point type and tool:
 
-| Thành phần ngữ cảnh | Dùng để làm gì? | Lưu ý |
+| Context element | What is it for? | Notes |
 | --- | --- | --- |
-| Loại join point | Phân biệt call, execution, field access… | Tập loại điểm tùy công cụ |
-| Chữ ký phương thức/thành phần | Định danh thao tác | Chữ ký tĩnh và đích thực tế có thể khác |
-| Vị trí mã nguồn | Truy vết điểm xuất phát | Có thể không có trong mã biên dịch không kèm thông tin nguồn |
-| Đối tượng phía gọi/đích | Theo dõi ngữ cảnh đối tượng | Có loại join point không có một hoặc cả hai |
-| Tham số thực tế | Phân loại, đo đạc hoặc kiểm tra quy tắc | Cẩn thận dữ liệu nhạy cảm, dữ liệu thay đổi |
-| Giá trị trả về | Quan sát kết quả thành công | Chỉ có sau khi hoàn thành bình thường nếu công cụ hỗ trợ |
-| Ngoại lệ | Ghi nhận đường thất bại | Chỉ có tại những thời điểm/kiểu advice thích hợp |
+| Join-point kind | Distinguish call, execution, field access… | Set of point kinds varies by tool |
+| Method/member signature | Identify the operation | Static and actual target signatures may differ |
+| Source location | Trace origin point | May be absent in compiled code without debug info |
+| Caller/target object | Track object context | Some join-point types lack one or both |
+| Actual arguments | Classify, measure, or check rules | Beware sensitive data and mutable data |
+| Return value | Observe successful outcome | Available only after normal completion if supported |
+| Exception | Record failure path | Available only at appropriate moments/advice types |
 
-Nhiều framework AOP định nghĩa một đối tượng ngữ cảnh cho join point, nhưng tên API và tập thuộc tính không thống nhất. Tránh thiết kế advice dựa trên dữ liệu mà kiểu join point hoặc cơ chế thực thi không bảo đảm cung cấp.
+Many AOP frameworks define a join-point context object, but API names and property sets are not uniform. Avoid designing advice around data that the join-point type or execution mechanism does not guarantee to provide.
 
-**Vấn đề riêng tư và bảo mật:** tự động ghi lại mọi tham số/kết quả có thể làm lộ mật khẩu, mã truy cập hoặc dữ liệu cá nhân. Nếu dùng join point để quan sát, nên chọn metadata cần thiết, che dữ liệu nhạy cảm và định nghĩa chính sách lưu trữ phù hợp.
+**Privacy and security concern:** automatically logging all arguments/results can expose passwords, access tokens, or personal data. When using join points for observability, choose required metadata selectively, mask sensitive data, and define an appropriate retention policy.
 
-## 9. Weaving quyết định điểm nào thật sự có hiệu lực
+## 9. Weaving Decides Which Points Actually Take Effect
 
-Về mặt ý tưởng, join point nằm trong mô hình thực thi; để advice chạy tại điểm đó, hệ thống cần một cơ chế **weaving/interception**.
+Conceptually, a join point lives in the execution model; for advice to run at that point, the system needs a **weaving/interception** mechanism.
 
-Các hướng triển khai thường gặp:
+Common implementation approaches:
 
-1. **Compile-time weaving:** kết hợp hành vi vào mã trong quá trình biên dịch.
-2. **Load-time weaving:** kết hợp hoặc biến đổi mã khi thành phần được nạp vào môi trường chạy.
-3. **Runtime interception/weaving:** dùng cơ chế tại thời điểm chạy, có thể bao gồm proxy hoặc cách biến đổi/can thiệp khác.
+1. **Compile-time weaving:** combines behavior into code during compilation.
+2. **Load-time weaving:** combines or transforms code when components are loaded into the runtime environment.
+3. **Runtime interception/weaving:** uses runtime mechanisms, which may include proxies or other transformation/interception techniques.
 
-Không phải ba cách này có cùng khả năng chọn join point. Ví dụ một proxy chỉ nhìn thấy cuộc gọi qua proxy của nó; cơ chế biến đổi bytecode có thể tác động đến điểm thực thi trong thân lớp mà proxy không thấy, nếu được thiết kế và cấu hình tương ứng.
+These three approaches do not have the same join-point selection capability. For instance, a proxy only sees calls going through that proxy; a bytecode transformation mechanism can affect execution points inside class bodies that a proxy cannot see, if designed and configured accordingly.
 
-**Đừng suy luận rằng chỉ cần viết pointcut chọn `execute()` thì mọi đường gọi đều bị can thiệp.** Cần xác minh:
+**Do not deduce that merely writing a pointcut selecting `execute()` means every call path is intercepted.** Verify:
 
-- **Loại join point:** call hay execution, hoặc một loại khác?
-- **Vùng mã được weaving:** chương trình của mình, mã thư viện, mã được nạp động?
-- **Đường gọi:** bên ngoài, nội bộ, qua proxy, phản xạ hay native?
-- **Khả năng công cụ:** có hỗ trợ đúng loại điểm và đối tượng đích không?
-- **Thứ tự áp dụng:** nếu nhiều advice cùng khớp, ai chạy trước/sau?
+- **Join-point kind:** call or execution, or another kind?
+- **Woven code scope:** your own application, library code, dynamically loaded code?
+- **Call paths:** external, internal, via proxy, reflective, or native?
+- **Tool capability:** does it support the exact point kind and target object?
+- **Application order:** if multiple advice match, which runs before/after?
 
-Một lời gọi không bị advice chạm tới có thể là do **điểm đó nằm ngoài mô hình hoặc phạm vi can thiệp**, không nhất thiết do biểu thức pointcut viết sai.
+A call untouched by advice may be because **that point lies outside the model or interception scope**, not necessarily because the pointcut expression was written wrong.
 
-## 10. Các tình huống nâng cao cần hiểu đúng
+## 10. Advanced Scenarios to Understand Accurately
 
-### 10.1. Một điểm tĩnh, nhiều lần chạy
+### 10.1. One Static Site, Many Runtime Occurrences
 
-Một phương thức có thể được gọi nhiều lần, đồng thời trên nhiều luồng và với các tham số khác nhau. Mỗi lần đi qua join point là một **lần xuất hiện động**. Advice đo thời gian không nên dùng chung một biến mốc thời gian có thể ghi đè giữa các lần gọi; nên giữ trạng thái theo lần thực thi tương ứng.
+A method can be called many times, concurrently across multiple threads and with different arguments. Each pass through a join point is a **dynamic occurrence**. Timing advice must not share a single timestamp variable that can be overwritten across calls; state should be kept per corresponding execution.
 
-Với chương trình có đệ quy, cùng một vị trí method execution có thể xuất hiện nhiều lần lồng nhau. Advice quanh thao tác đệ quy cần bảo toàn quan hệ gọi lồng nhau và tránh giả định luôn chỉ có một lần bắt đầu/kết thúc đang hoạt động.
+In programs with recursion, the same method execution site can appear multiple times nested. Advice around recursive operations must preserve nested call relationships and avoid assuming only one active start/end exists at a time.
 
-### 10.2. Một join point khớp nhiều pointcut
+### 10.2. One Join Point Matches Multiple Pointcuts
 
-Một lần thực thi `pay()` có thể đồng thời được chọn bởi pointcut kiểm toán, đo thời gian và kiểm soát quyền. Thứ tự quanh thao tác có thể làm thay đổi ngữ nghĩa:
+A single execution of `pay()` can simultaneously be selected by audit, timing, and authorization pointcuts. The wrapping order around the operation can change semantics:
 
 ```text
 Audit(Authorization(Timing(pay)))
 ```
 
-Trong thứ tự minh họa này, audit có thể nhìn thấy một lần gọi bị từ chối quyền, còn timer bên trong chỉ đo được các lần vượt qua kiểm tra. Nếu đổi thứ tự thành `Authorization(Audit(Timing(pay)))`, việc bị từ chối sớm có thể không được audit bởi advice bên trong. Cách công cụ chọn thứ tự mặc định có thể khác nhau: **phải xác định thứ tự rõ ràng, rồi kiểm thử các đường thành công và thất bại**.
+In this illustrative order, audit can see a call rejected for lack of permission, while the inner timer only measures calls that pass the check. If reversed to `Authorization(Audit(Timing(pay)))`, an early rejection may not be audited by the inner advice. How tools choose default ordering varies: **explicitly specify the order, then test both success and failure paths**.
 
-### 10.3. Kiểm soát điều kiện động
+### 10.3. Dynamic Condition Checks
 
-Một pointcut có thể chọn join point dựa trên cả điều kiện cấu trúc (loại phương thức, kiểu đối tượng) và điều kiện lúc chạy (giá trị tham số, trạng thái). Trong trường hợp đó:
+A pointcut can select join points based on both structural conditions (method kind, object type) and runtime conditions (argument values, state). In that case:
 
-- Vị trí tĩnh thuộc **tập điểm có khả năng khớp**.
-- Một lần xuất hiện cụ thể chỉ **thật sự được advice xử lý** khi điều kiện động thỏa.
-- Điều kiện động có thể tăng chi phí kiểm tra; điều kiện dựa vào trạng thái dễ đổi có thể khiến việc quan sát khó dự đoán.
+- The static site belongs to the **potentially matching set**.
+- A specific occurrence is **actually handled by advice** only when the dynamic condition holds.
+- Dynamic conditions can increase checking overhead; conditions relying on mutable state can make observability unpredictable.
 
-Chọn điểm bằng quy tắc quá rộng gây tác động không mong muốn; quy tắc quá hẹp bỏ sót điểm cần bảo vệ.
+Selecting points with overly broad rules causes unintended effects; overly narrow rules miss points that need protection.
 
-### 10.4. Bất đồng bộ và ranh giới thời gian
+### 10.4. Asynchrony and Timing Boundaries
 
-Giả sử phương thức `startPaymentAsync()` trả về ngay một đối tượng công việc hoặc tương lai (future), rồi công việc mới hoàn tất sau đó. Advice quanh **lần thực thi phương thức trả về** có thể đo được thời gian khởi tạo tác vụ, **không nhất thiết là thời gian thanh toán hoàn tất**.
+Suppose `startPaymentAsync()` returns a task object or future immediately, and the actual work completes later. Advice around **the method execution returning** may measure task-creation time, **not necessarily the time until payment completes**.
 
-Muốn theo dõi trọn công việc bất đồng bộ, thiết kế phải chọn ranh giới hoàn tất thật sự (ví dụ callback/completion) và quản lý ngữ cảnh giữa các luồng/tác vụ. Không được coi mọi kết quả trả về là kết thúc nghiệp vụ.
+To track an entire asynchronous job, the design must choose the real completion boundary (such as callback/completion) and manage context across threads/tasks. Do not treat every method return as business completion.
 
-### 10.5. Tác động của tối ưu hóa và mã không thuộc phạm vi quản lý
+### 10.5. Effects of Optimization and Unmanaged Code
 
-JIT, mã native, thư viện nạp riêng, phản xạ hoặc trình biên dịch có thể thay đổi cách thực thi. Khả năng nhìn thấy join point và bảo toàn advice phụ thuộc vào cam kết của công cụ AOP cũng như điểm weaving đã được cài đặt. Việc phương thức được inline hay tối ưu hóa không nên bị suy đoán là chắc chắn làm mất hoặc giữ join point trong mọi hệ thống.
+JIT, native code, separately loaded libraries, reflection, or compilers can alter execution. Join-point visibility and advice preservation depend on the AOP tool's guarantees and where weaving is installed. Whether a method is inlined or optimized should not be guessed as always losing or always keeping join points across all systems.
 
-### 10.6. Join point là ranh giới kỹ thuật, không tự tạo bảo đảm an ninh
+### 10.6. Join Points Are Technical Boundaries, Not Automatic Security Guarantees
 
-Nếu dùng advice tại join point để kiểm tra truy cập, hãy chứng minh **mọi đường vào cần bảo vệ** đều đi qua điểm can thiệp. Nếu còn đường gọi trực tiếp bỏ qua proxy hoặc một lời gọi không được weaving, chính sách có thể bị bỏ qua. Các bất biến an toàn quan trọng phải được thiết kế với ranh giới tin cậy rõ ràng và kiểm chứng đầy đủ.
+If using advice at join points for access control, prove that **every entry path needing protection** passes through the interception point. If a direct call path bypasses the proxy or an unwoven call exists, the policy can be bypassed. Critical safety invariants must be designed with clear trust boundaries and thorough verification.
 
-## 11. Cách thiết kế, kiểm chứng một tập join point
+## 11. How to Design and Verify a Set of Join Points
 
-Khi muốn áp dụng chính sách AOP vào nhiều thao tác, có thể làm lần lượt:
+When applying an AOP policy across multiple operations, proceed step by step:
 
-1. **Xác định concern:** ví dụ đo thời gian xử lý thao tác thanh toán; không lẫn vào thuật toán tính tiền.
-2. **Xác định ranh giới mong muốn:** muốn đo *lần gọi từ phía bên ngoài* hay *lần thực thi phương thức*, trước khi khởi tạo hay sau khi hoàn tất?
-3. **Chọn loại join point mà công cụ hỗ trợ:** method call, execution, field access hay loại khác; đọc đúng khả năng triển khai.
-4. **Diễn đạt pointcut tối thiểu:** chọn những điểm có chủ ý; tránh wildcard quá rộng hoặc phụ thuộc vào tên tình cờ.
-5. **Xác định advice và thứ tự:** kết quả, ngoại lệ, chạy một lần hay nhiều lần, tình huống bị ngăn thực thi.
-6. **Kiểm thử hành vi:** một đường phải được can thiệp; một đường không được can thiệp; lời gọi nội bộ/đa hình nếu liên quan; lỗi, đồng thời và bất đồng bộ.
-7. **Kiểm tra chi phí và khả năng quan sát:** tác động hiệu năng, dữ liệu ghi nhận, độ dễ truy vết và chính sách nhạy cảm dữ liệu.
+1. **Identify the concern:** e.g., timing payment operations; do not mix with price-calculation algorithms.
+2. **Identify the desired boundary:** do you want to measure *the external call* or *the method execution*, before creation or after completion?
+3. **Choose a tool-supported join-point kind:** method call, execution, field access, or another type; verify actual implementation capabilities.
+4. **Express a minimal pointcut:** select intended points; avoid overly broad wildcards or accidental name dependencies.
+5. **Define advice and ordering:** results, exceptions, single vs. multiple runs, and prevention of execution.
+6. **Test behavior:** a path that must be intercepted; a path that must not be intercepted; internal/polymorphic calls if relevant; errors, concurrency, and asynchrony.
+7. **Check overhead and observability:** performance impact, recorded data, traceability, and data-sensitivity policies.
 
-Ví dụ bảng ca kiểm thử cho một hệ thống muốn đo mọi lần thực thi của một nhóm thao tác:
+Example test-case table for a system wanting to time every execution of a group of operations:
 
-| Tình huống | Kết quả mong muốn | Điều cần xác minh |
+| Scenario | Expected outcome | What to verify |
 | --- | --- | --- |
-| Gọi `pay()` ở đường sử dụng chuẩn | Đo đúng một lần | Điểm khớp pointcut và advice chạy |
-| Gọi `pay()` qua một đường khác | Theo chính sách đã thiết kế | Đường đó nằm trong phạm vi weaving hay không |
-| Lời gọi nội bộ trong cùng đối tượng | Theo bảo đảm thực tế của công cụ | Có bị bỏ qua do proxy không |
-| Phương thức ném lỗi | Có đo và ghi trạng thái lỗi nếu yêu cầu | Advice không nuốt ngoại lệ |
-| Nhiều luồng chạy đồng thời | Dữ liệu từng lần không chồng lẫn | Mốc thời gian/ngữ cảnh theo từng invocation |
-| Gọi tác vụ bất đồng bộ | Đo đúng ranh giới đã công bố | Phương thức trả về hay tác vụ hoàn thành |
-| Phương thức ngoài danh sách | Không bị ảnh hưởng | Pointcut không quá rộng |
+| Call `pay()` on standard path | Measured once | Point matches pointcut and advice runs |
+| Call `pay()` via another path | Per designed policy | Whether that path is inside weaving scope |
+| Internal call within the same object | Per tool's actual guarantees | Whether bypassed due to proxy |
+| Method throws error | Measured and error state recorded if required | Advice does not swallow exception |
+| Multiple concurrent threads | Per-call data does not collide | Timestamps/context scoped per invocation |
+| Call asynchronous task | Measures declared boundary | Method return vs. task completion |
+| Method outside the list | Unaffected | Pointcut is not overly broad |
 
-Kiểm thử cả trường hợp **không khớp** là thiết yếu, vì pointcut quá rộng có thể tạo lỗi dù những ca cần can thiệp đều hoạt động.
+Testing **non-matching** cases is essential, because an overly broad pointcut can cause bugs even when all cases needing intervention work.
 
-## 12. Lỗi hiểu sai thường gặp
+## 12. Common Misconceptions
 
-**Nhầm “mọi chỗ có thể đặt lệnh” với join point.** Join point chỉ bao gồm các điểm mà mô hình AOP cụ thể xác định và hỗ trợ. Không phải từng dòng lệnh, từng phép cộng hoặc mọi sự kiện chạy đều có join point độc lập.
+**Confusing "anywhere a statement can be placed" with a join point.** Join points only include points defined and supported by a specific AOP model. Not every line of code, addition operation, or runtime event has an independent join point.
 
-**Nhầm join point với pointcut.** Join point là điểm/sự kiện thực thi; pointcut là quy tắc chọn nhiều điểm. Một pointcut có thể khớp nhiều điểm và một điểm có thể khớp nhiều pointcut.
+**Confusing join point with pointcut.** A join point is an execution point/event; a pointcut is a rule selecting many points. One pointcut can match many points and one point can match many pointcuts.
 
-**Nhầm method call với method execution.** Method call nhìn từ phía vị trí gọi; method execution nhìn từ phía thân được thực thi. Điều này ảnh hưởng đến nơi advice chạy và ngữ cảnh quan sát được.
+**Confusing method call with method execution.** Method call views from the call site; method execution views from the executed body. This affects where advice runs and what context is observable.
 
-**Nhầm lời gọi đi qua proxy với toàn bộ lần thực thi của target.** Proxy chỉ thấy những lời gọi đi qua nó. Cơ chế weaving khác có thể có tập điểm rộng hơn hoặc những giới hạn khác.
+**Confusing calls through a proxy with all executions of the target.** A proxy only sees calls passing through it. Other weaving mechanisms may have a broader point set or different limits.
 
-**Cho rằng advice không thể ảnh hưởng nghiệp vụ.** Around advice có thể bỏ qua, gọi lại hoặc làm biến đổi kết quả nếu cơ chế cho phép. Phải kiểm soát rõ hợp đồng của thao tác gốc.
+**Assuming advice cannot affect business logic.** Around advice can skip, re-invoke, or transform results if the mechanism allows. The original operation's contract must be explicitly controlled.
 
-**Cho rằng thấy method return nghĩa là việc bất đồng bộ đã hoàn tất.** Một phương thức trả về future hoặc handle có thể kết thúc trước tác vụ thật sự.
+**Assuming seeing a method return means asynchronous work is done.** A method returning a future or handle may finish before the actual work.
 
-**Cho rằng quan sát được join point là bảo đảm mọi đường gọi đều bị bảo vệ.** Một chính sách quan trọng cần kiểm tra phạm vi weaving và các đường truy cập khác, không chỉ kiểm tra cú pháp pointcut.
+**Assuming observing a join point guarantees every call path is protected.** An important policy must verify weaving scope and alternate access paths, not just pointcut syntax.
 
-## 13. Câu hỏi tự kiểm tra
+## 13. Self-Check Questions
 
-**1. Một vị trí gọi `pay()` nằm trong vòng lặp chạy năm lần. Có bao nhiêu join point?**
+**1. A call site `pay()` sits inside a loop that runs five times. How many join points are there?**
 
-Có thể có **một vị trí tĩnh** tương ứng nhiều lần xuất hiện khi chạy — thường là năm lần, nếu mỗi lượt đều đi qua vị trí đó. Việc công cụ có thực sự chọn/can thiệp hay không còn tùy pointcut và cơ chế weaving.
+There can be **one static site** corresponding to multiple runtime occurrences — usually five times, if each iteration passes through that site. Whether the tool actually selects/intervenes depends on the pointcut and weaving mechanism.
 
-**2. Vì sao advice cho `inner()` không chạy trong lời gọi `outer() -> inner()` ở ví dụ Java?**
+**2. Why did advice for `inner()` not run during the `outer() -> inner()` call in the Java example?**
 
-Vì lời gọi nội bộ được thực hiện trực tiếp trên `target`, không đi qua `proxy`. Lệnh `proxy.inner()` độc lập sau đó đi qua proxy nên bị chặn. Đây là đặc điểm của ví dụ interception bằng proxy.
+Because the internal call is made directly on `target`, not through `proxy`. The separate `proxy.inner()` call afterward goes through the proxy and is intercepted. This is a characteristic of the proxy-based interception example.
 
-**3. Khi nào cần phân biệt call và execution join point?**
+**3. When do you need to distinguish call and execution join points?**
 
-Khi quan tâm đến phía gọi hoặc phía được gọi, nhiều vị trí gọi tới cùng phương thức, đa hình, phạm vi mã được weaving, hoặc metadata chỉ có ở một phía.
+When caring about the caller side vs. callee side, multiple call sites to the same method, polymorphism, woven code scope, or metadata only available on one side.
 
-**4. Một join point được chọn bởi hai aspect có đảm bảo hai advice chạy theo thứ tự viết trong mã không?**
+**4. If a join point is selected by two aspects, are the two advice guaranteed to run in the order written in code?**
 
-Không thể kết luận chung. Cần xác minh quy tắc ưu tiên/thứ tự của cơ chế AOP đang dùng và kiểm thử sự kết hợp của advice, đặc biệt khi có quyền từ chối thao tác hoặc thay đổi ngoại lệ.
+No general conclusion can be drawn. You must verify the priority/ordering rules of the AOP mechanism in use and test advice composition, especially when advice can reject operations or alter exceptions.
 
-**5. Có nên dùng join point để đo thời gian hoàn thành của một tác vụ bất đồng bộ chỉ bằng advice quanh phương thức khởi tạo không?**
+**5. Should you use join points to measure completion time of an async task solely via advice around the initiating method?**
 
-Không đủ trong nhiều trường hợp. Advice đó có thể chỉ đo thời gian phương thức tạo/trả tác vụ; cần xác định điểm hoàn tất công việc và ràng buộc ngữ cảnh đúng.
+Insufficient in many cases. That advice may only measure the method creating/returning the task; you must identify the work-completion point and bind context properly.
 
-## 14. Ghi nhớ
+## 14. Key Takeaways
 
-**Join point là một điểm có thể can thiệp trong mô hình thực thi mà giải pháp AOP hỗ trợ.** Tại những điểm được **pointcut** chọn, **advice** mới có thể được kết hợp thông qua **weaving/interception**. Muốn hiểu đúng và dùng AOP an toàn phải phân biệt *vị trí tĩnh* với *lần xuất hiện động*, *call* với *execution*, và *điểm mong muốn can thiệp* với *điểm công cụ thật sự chặn được*. Đây là nền tảng để thiết kế, giải thích và kiểm chứng các aspect mà không làm mơ hồ luồng chạy của chương trình.
+**A join point is an interceptable point in the execution model supported by the AOP solution.** Only at points selected by a **pointcut** can **advice** be combined via **weaving/interception**. Understanding and using AOP safely requires distinguishing *static site* from *dynamic occurrence*, *call* from *execution*, and *intended point of intervention* from *point the tool actually intercepts*. This is the foundation for designing, explaining, and verifying aspects without obscuring program execution flow.

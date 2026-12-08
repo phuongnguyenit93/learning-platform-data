@@ -1,55 +1,55 @@
-# Phân biệt chế độ độc lập, Sentinel và Redis Cluster
+# Comparing Standalone Mode, Sentinel, and Redis Cluster
 
-## 1. Vì sao Redis có nhiều mô hình triển khai?
+## 1. Why Does Redis Have Multiple Deployment Models?
 
-Redis là hệ thống dữ liệu khóa–giá trị trong bộ nhớ, hỗ trợ String, Hash, Set, Sorted Set, Streams, TTL, lưu bền và replication. Redis thường phục vụ cache, session, bộ đếm, hàng đợi, bảng xếp hạng hoặc dữ liệu cần truy cập với độ trễ thấp. Khi ứng dụng Java tăng trưởng, cách triển khai Redis quyết định **dữ liệu được đặt ở đâu, lệnh chạy trên node nào, ứng dụng tìm địa chỉ Redis thế nào và chuyện gì xảy ra khi một node ngừng hoạt động**.
+Redis is an in-memory key-value data store supporting String, Hash, Set, Sorted Set, Streams, TTL, persistence, and replication. Redis commonly serves caches, sessions, counters, queues, leaderboards, or data requiring low-latency access. As a Java application grows, the Redis deployment topology determines **where data resides, which node executes commands, how the application discovers Redis addresses, and what happens when a node goes down**.
 
-Ba mô hình cần phân biệt:
+Three models must be distinguished:
 
-1. **Standalone (chế độ độc lập):** một Redis server sở hữu toàn bộ keyspace, phù hợp cách triển khai đơn giản. Có thể cấu hình replication riêng nhưng một instance đơn lẻ không có cơ chế tự động đổi primary.
-2. **Redis với Sentinel:** một primary giữ keyspace, các replica nhận bản sao; nhiều tiến trình Sentinel theo dõi và phối hợp chuyển replica thành primary khi primary cũ bị lỗi. Mục tiêu chính là **high availability** (HA) trên *một* keyspace.
-3. **Redis Cluster:** keyspace được chia thành những phần logic gọi là **hash slots**, phân bố trên nhiều master. Cluster có replication và cơ chế failover nội bộ; mục tiêu là **sharding** để tăng dung lượng, thông lượng và cải thiện khả năng phục vụ khi một số node hỏng.
+1. **Standalone:** A single Redis server owns the entire keyspace, suitable for simple deployments. Replication can be configured separately, but a single standalone instance has no automatic primary failover mechanism.
+2. **Redis with Sentinel:** One primary holds the keyspace while replicas receive copies; multiple Sentinel processes monitor nodes and coordinate promoting a replica to primary if the old primary fails. The primary goal is **high availability** (HA) over *one* keyspace.
+3. **Redis Cluster:** The keyspace is partitioned into logical units called **hash slots**, distributed across multiple masters. Cluster includes built-in replication and failover; its goal is **sharding** to scale capacity and throughput while improving availability when individual nodes fail.
 
-**Bốn khả năng không đồng nghĩa:** replication tạo bản sao; failover chọn node thay thế; sharding phân phối các key khác nhau lên nhiều master; RDB/AOF lưu dữ liệu để phục hồi sau khởi động. Việc tăng số bản sao không tự tăng dung lượng dữ liệu khác nhau mà hệ thống chứa được. Việc bật AOF không khiến failover tự động. Sentinel cũng không biến một keyspace thành nhiều shard.
+**Four distinct capabilities not to conflate:** replication creates copies; failover promotes a replacement node; sharding distributes different keys across multiple masters; RDB/AOF persist data for recovery on restart. Adding more replicas does not increase how much distinct data the system can store. Enabling AOF does not automate failover. Nor does Sentinel split one keyspace into multiple shards.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, bạn có thể vẽ luồng yêu cầu trong ba mô hình, phân biệt primary/replica/Sentinel/master/slot/quorum; giải thích MOVED/ASK và CROSSSLOT; chọn client Java đúng topology; nhận diện giới hạn nhất quán của failover; và thực hiện các lệnh kiểm tra kiến trúc ở môi trường lab.
+After this lesson, you will be able to sketch request flows across all three models; distinguish primary/replica/Sentinel/master/slot/quorum; explain `MOVED`/`ASK` and `CROSSSLOT`; configure topology-aware Java clients; identify consistency limits during failover; and run topology inspection commands in a lab environment.
 
-## 2. Cách tổ chức node ở ba mô hình
+## 2. Node Organization in the Three Models
 
-### 2.1. Standalone: một điểm xử lý
+### 2.1. Standalone: Single Processing Point
 
 ~~~mermaid
 flowchart LR
-    A["Ứng dụng Java"] --> M["Redis standalone<br/>Toàn bộ keyspace"]
+    A["Java application"] --> M["Redis standalone<br/>Entire keyspace"]
     M --> D["String / Hash / Set / ZSet / Stream / TTL"]
 ~~~
 
-Client gửi GET, SET, INCR, XADD... tới một địa chỉ Redis. Mỗi key được quản lý trên cùng instance. Khi instance không phục vụ, không có node khác được tự động chỉ định thay thế trong cấu hình standalone tối giản.
+Clients send `GET`, `SET`, `INCR`, `XADD`, etc., to one Redis address. Every key is managed on the same instance. When that instance is unavailable, no other node is automatically designated to take over in a basic standalone setup.
 
-### 2.2. Sentinel: bản sao và bộ giám sát
+### 2.2. Sentinel: Replicas and Monitors
 
 ~~~mermaid
 flowchart TB
-    A["Ứng dụng / Sentinel-aware client"] -. "Hỏi primary hiện tại" .-> S["Nhóm Sentinel S1 / S2 / S3"]
-    A --> M["Redis primary<br/>Toàn bộ keyspace"]
+    A["Application / Sentinel-aware client"] -. "Query current primary" .-> S["Sentinel group S1 / S2 / S3"]
+    A --> M["Redis primary<br/>Entire keyspace"]
     M -- "Replication" --> R1["Redis replica 1"]
     M -- "Replication" --> R2["Redis replica 2"]
-    S -. "Theo dõi và phối hợp failover" .-> M
-    S -. "Theo dõi" .-> R1
-    S -. "Theo dõi" .-> R2
+    S -. "Monitor and coordinate failover" .-> M
+    S -. "Monitor" .-> R1
+    S -. "Monitor" .-> R2
 ~~~
 
-Ứng dụng hỏi Sentinel để khám phá primary, rồi gửi **lệnh dữ liệu** tới Redis primary. Sentinel **không** là proxy xử lý GET/SET. Dữ liệu nằm trên primary và được sao chép sang replica. Trong quá trình failover, vai trò primary có thể chuyển sang replica khác.
+The application queries Sentinel to discover the primary, then sends **data commands** directly to the Redis primary. Sentinel is **not** a proxy forwarding `GET`/`SET` traffic. Data lives on the primary and is replicated to replicas. During failover, the primary role can move to another replica.
 
-### 2.3. Cluster: nhiều master sở hữu những nhóm slot
+### 2.3. Cluster: Multiple Masters Owning Slot Ranges
 
 ~~~mermaid
 flowchart TB
-    A["Ứng dụng / Cluster-aware client"] --> M1["Master A<br/>Một số hash slots"]
-    A --> M2["Master B<br/>Một số hash slots"]
-    A --> M3["Master C<br/>Một số hash slots"]
+    A["Application / Cluster-aware client"] --> M1["Master A<br/>Subset of hash slots"]
+    A --> M2["Master B<br/>Subset of hash slots"]
+    A --> M3["Master C<br/>Subset of hash slots"]
     M1 -- "Replication" --> R1["Replica A"]
     M2 -- "Replication" --> R2["Replica B"]
     M3 -- "Replication" --> R3["Replica C"]
@@ -57,30 +57,30 @@ flowchart TB
     M2 <-. "Cluster bus" .-> M3
 ~~~
 
-Master A/B/C lưu **những key khác nhau** dựa trên hash slot. Mỗi replica sao chép dữ liệu của master tương ứng. Cluster-aware client học vị trí slot và định tuyến lệnh. Các node Cluster tự trao đổi trạng thái và phối hợp failover; không cần Sentinel để quản lý chính cluster đó.
+Masters A/B/C store **different keys** based on hash slots. Each replica replicates data from its corresponding master. Cluster-aware clients learn slot ownership and route commands accordingly. Cluster nodes exchange state and coordinate failover internally; Sentinel is not needed to manage a Redis Cluster.
 
-## 3. So sánh kiến trúc và năng lực
+## 3. Comparing Architecture and Capabilities
 
-| Tiêu chí | Standalone | Redis + Sentinel | Redis Cluster |
+| Criterion | Standalone | Redis + Sentinel | Redis Cluster |
 | --- | --- | --- | --- |
-| Mục tiêu | Đơn giản, một instance | Tự chuyển primary khi lỗi | Phân mảnh dữ liệu và có thể tự failover |
-| Keyspace | Một instance giữ toàn bộ | Một primary giữ toàn bộ; replica giữ bản sao | 16.384 hash slots được phân cho nhiều master |
-| Khả năng mở rộng dung lượng dữ liệu | Phụ thuộc RAM một instance | Vẫn phụ thuộc một primary | Có thể bổ sung master và phân lại slots |
-| Thông lượng ghi | Tập trung ở một primary | Tập trung ở một primary | Có thể phân tải qua nhiều master |
-| Replication | Tùy chọn cấu hình | Thường dùng để có ứng viên failover | Replica theo shard/master |
-| Failover tự động | Không trong bản một server | Sentinel phối hợp | Các node Cluster phối hợp |
-| Client kết nối | Một endpoint | Khám phá primary qua Sentinel | Tìm node sở hữu slot và xử lý chuyển hướng |
-| Giao dịch và lệnh nhiều key | Trong một instance | Trong một primary | Thường phải thuộc cùng một hash slot |
-| Các logical database | Có thể dùng SELECT nếu được cấu hình | Theo Redis primary | Cluster thông thường chỉ hỗ trợ database 0 |
-| Chi phí vận hành | Thấp | Trung bình | Cao hơn, có quản lý shard và resharding |
-| Mất một node | Ứng dụng gián đoạn đến khi khôi phục | Có thể chuyển replica thành primary | Có thể thăng cấp replica của shard bị lỗi |
-| Không mất dữ liệu khi failover | Không được bảo đảm | Không được bảo đảm | Không được bảo đảm |
+| Primary Goal | Simplicity, single instance | Automatic primary switchover on failure | Data sharding with built-in failover |
+| Keyspace | Single instance holds everything | Single primary holds everything; replicas hold copies | 16,384 hash slots distributed across multiple masters |
+| Data capacity scaling | Bounded by one instance's RAM | Still bounded by one primary | Can add masters and rebalance slots |
+| Write throughput | Concentrated on one primary | Concentrated on one primary | Distributed across multiple masters |
+| Replication | Optional configuration | Typically used to provide failover candidates | Per-shard/master replicas |
+| Automatic failover | No in a single-server setup | Coordinated by Sentinel | Coordinated by Cluster nodes |
+| Client connection | Single endpoint | Discovers primary via Sentinel | Locates slot-owning node and handles redirections |
+| Transactions and multi-key commands | Within one instance | Within one primary | Usually must reside in the same hash slot |
+| Logical databases | `SELECT` available if configured | Follows Redis primary | Cluster typically supports only database 0 |
+| Operational overhead | Low | Medium | Higher, includes shard management and resharding |
+| Losing one node | Application disrupted until restored | Can promote a replica to primary | Can promote a replica of the failed shard |
+| Zero data loss on failover | Not guaranteed | Not guaranteed | Not guaranteed |
 
-**Điểm quyết định:** Sentinel giúp giữ khả năng phục vụ cho dữ liệu vẫn vừa một primary; Cluster giúp khi lượng dữ liệu hoặc tải ghi vượt giới hạn một instance. Nếu dữ liệu có nhiều thao tác nguyên tử trên các key không thể gom vào cùng slot, giới hạn của Cluster cần được đánh giá trước khi lựa chọn.
+**Decision point:** Sentinel preserves availability while data still fits on one primary; Cluster helps when data volume or write load exceeds a single instance. If the workload relies heavily on atomic multi-key operations across keys that cannot be grouped into the same slot, evaluate Cluster constraints before choosing it.
 
-## 4. Standalone: đơn giản nhưng phụ thuộc một instance
+## 4. Standalone: Simple but Tied to One Instance
 
-Ví dụ Redis chạy ở máy học tập:
+Example of Redis running on a learning workstation:
 
 ~~~bash
 redis-cli -h 127.0.0.1 -p 6379 PING
@@ -88,31 +88,31 @@ redis-cli -h 127.0.0.1 -p 6379 SET cart:42 active EX 300
 redis-cli -h 127.0.0.1 -p 6379 GET cart:42
 ~~~
 
-SET với EX 300 đặt TTL 300 giây. Các lệnh được xử lý trong một instance, bao gồm đọc/ghi dữ liệu, TTL, giao dịch MULTI/EXEC và các thao tác Lua phù hợp. Persistence RDB/AOF có thể dùng để khôi phục trạng thái khi restart. Nếu máy hỏng, một RDB/AOF trên chính ổ đĩa máy đó có thể cũng không truy cập được; vì vậy cần chiến lược backup riêng theo mức độ quan trọng của dữ liệu.
+`SET` with `EX 300` assigns a 300-second TTL. All commands execute on one instance, including reads/writes, TTLs, `MULTI/EXEC` transactions, and compatible Lua scripts. RDB/AOF persistence can restore state on restart. If the machine fails, RDB/AOF files on that same disk may also become inaccessible; therefore maintain an independent backup strategy matching data criticality.
 
-Redis standalone **vẫn có thể dùng replica** mà không có Sentinel:
+Standalone Redis **can still use a replica** without Sentinel:
 
 ~~~text
-Ứng dụng --> Primary P
-                 |
-                 +-----> Replica R
+Application --> Primary P
+                   |
+                   +-----> Replica R
 ~~~
 
-Replica nhận bản sao của P, nhưng chỉ có replication không có nghĩa R sẽ tự được bầu làm primary nếu P mất kết nối. Người vận hành cần promote và đổi địa chỉ client theo kế hoạch, hoặc thêm Sentinel để điều phối chuyển đổi.
+The replica receives copies from P, yet replication alone does not mean R will automatically be elected primary if P loses connectivity. Operators must manually promote R and update client endpoints, or add Sentinel to automate transition.
 
-**Trường hợp phù hợp:** local development, test, cache tái tạo được, hệ thống nhỏ hoặc môi trường đã có quy trình khôi phục chấp nhận thời gian dừng. **Hạn chế:** bộ nhớ/dung lượng ghi gắn với một primary; nếu cần sẵn sàng cao hơn, phải bổ sung hạ tầng và cách kết nối tương ứng.
+**Good fit:** local development, testing, reconstructible caches, small systems, or environments with recovery procedures that tolerate downtime. **Limitation:** memory and write capacity are bound to a single primary; higher availability requires additional infrastructure and client handling.
 
-## 5. Redis Sentinel: HA trên một keyspace
+## 5. Redis Sentinel: HA Over a Single Keyspace
 
-### 5.1. Vai trò của từng thành phần
+### 5.1. Role of Each Component
 
-Một nhóm Sentinel điển hình có primary M, các replica R1/R2 và ba Sentinel S1/S2/S3. Các tiến trình Sentinel giám sát primary/replica và trao đổi đánh giá trạng thái. Ứng dụng dùng **Sentinel-aware client** để tìm primary theo **master name** như mymaster. Client vẫn gửi lệnh đọc/ghi tới Redis instance, không gửi dữ liệu qua Sentinel.
+A typical Sentinel deployment has primary M, replicas R1/R2, and three Sentinels S1/S2/S3. Sentinel processes monitor the primary and replicas and exchange health assessments. Applications use a **Sentinel-aware client** to look up the primary by **master name**, such as `mymaster`. Clients still send read/write commands directly to the Redis instance, not through Sentinel.
 
-Trong cấu hình thông dụng, Redis nghe ở cổng **6379**, Sentinel ở cổng **26379**. Đó là các giá trị thường dùng, không phải địa chỉ bắt buộc.
+In common setups, Redis listens on port **6379** and Sentinel on port **26379**. These are conventional defaults, not mandatory ports.
 
-### 5.2. Cấu hình minh họa
+### 5.2. Illustrative Configuration
 
-Mỗi tiến trình Sentinel của nhóm có thể có cấu hình tương tự dưới đây, giả sử primary ban đầu là 10.0.0.10:6379:
+Each Sentinel process in the group might have a configuration similar to the following, assuming the initial primary is `10.0.0.10:6379`:
 
 ~~~conf
 port 26379
@@ -122,89 +122,89 @@ sentinel failover-timeout mymaster 60000
 sentinel parallel-syncs mymaster 1
 ~~~
 
-| Tham số | Ý nghĩa |
+| Parameter | Meaning |
 | --- | --- |
-| sentinel monitor mymaster ... 2 | Theo dõi primary theo tên mymaster; cần ít nhất **2 Sentinel** cùng đồng ý node bị lỗi để đạt điều kiện lỗi khách quan |
-| down-after-milliseconds | Khoảng thời gian phục vụ việc phát hiện node không phản hồi (SDOWN), không phải thời gian failover chắc chắn |
-| failover-timeout | Tham gia điều khiển các khoảng chờ/retry của failover, không phải SLA cố định |
-| parallel-syncs | Giới hạn số replica có thể đồng bộ lại song song trong giai đoạn phù hợp |
+| `sentinel monitor mymaster ... 2` | Monitors primary named `mymaster`; at least **2 Sentinels** must agree the node is down to reach objective down state |
+| `down-after-milliseconds` | Threshold for detecting an unresponsive node (`SDOWN`), not a guaranteed failover time |
+| `failover-timeout` | Governs failover timers and retry windows, not a fixed SLA |
+| `parallel-syncs` | Caps how many replicas can resynchronize simultaneously during the applicable phase |
 
-**Quorum trong Sentinel đếm tiến trình Sentinel**, không đếm Redis replica. Cần phân biệt:
+**Quorum in Sentinel counts Sentinel processes**, not Redis replicas. Distinguish two thresholds:
 
-1. **Quorum để xác nhận ODOWN:** đủ Sentinel cùng cho rằng primary đã hỏng.
-2. **Đa số để cho phép failover:** quá trình bầu chọn Sentinel lãnh đạo đòi hỏi sự ủy quyền của đa số Sentinel đã biết, đồng thời đáp ứng quorum.
+1. **Quorum to declare ODOWN:** enough Sentinels agree the primary is objectively down.
+2. **Majority to authorize failover:** electing a leader Sentinel requires authorization from a majority of known Sentinels in addition to meeting quorum.
 
-Với ba Sentinel độc lập và quorum 2, thông thường cần ít nhất hai Sentinel liên lạc được để bầu chọn thành công. Một Sentinel còn sống đơn độc không thể tự quyết định thăng cấp replica sau khi bị tách khỏi hai Sentinel còn lại. Đặt cả ba Sentinel cùng một máy hoặc cùng một miền lỗi làm suy yếu chính mục tiêu HA.
+With three independent Sentinels and quorum 2, at least two reachable Sentinels are normally required to succeed in an election. A lone surviving Sentinel cut off from the other two cannot unilaterally promote a replica. Placing all three Sentinels on the same host or failure domain undermines the HA goal itself.
 
-### 5.3. Failover diễn ra theo trình tự nào?
+### 5.3. How Failover Proceeds
 
 ~~~mermaid
 sequenceDiagram
-    participant A as Ứng dụng
-    participant S as Nhóm Sentinel
-    participant M as Primary cũ M
+    participant A as Application
+    participant S as Sentinel group
+    participant M as Old Primary M
     participant R as Replica R1
     A->>M: SET order:9 paid
     M-->>A: OK
-    Note over M: M không còn liên lạc bình thường
-    S->>M: Kiểm tra trạng thái
-    Note over S: SDOWN, ODOWN, bầu chọn leader
-    S->>R: Phối hợp thăng cấp R1
-    A->>S: Hỏi primary của mymaster
-    S-->>A: Địa chỉ R1
-    A->>R: GET / SET tiếp theo
+    Note over M: M stops responding normally
+    S->>M: Health check
+    Note over S: SDOWN, ODOWN, leader election
+    S->>R: Coordinate promotion of R1
+    A->>S: Ask for primary of mymaster
+    S-->>A: Address of R1
+    A->>R: Subsequent GET / SET
 ~~~
 
-Các pha chính:
+Main phases:
 
-1. **SDOWN (subjectively down):** từng Sentinel riêng lẻ nghi ngờ primary lỗi vì không nhận phản hồi như mong đợi.
-2. **ODOWN (objectively down):** các Sentinel đạt quorum để coi primary bị lỗi khách quan.
-3. **Bầu chọn:** Sentinel được đa số ủy quyền sẽ đứng ra điều phối lần failover phù hợp.
-4. **Chọn replica:** dựa trên điều kiện có thể thăng cấp, ưu tiên, tình trạng replication và độ mới dữ liệu.
-5. **Promote và chuyển replication:** một replica trở thành primary; replica khác được yêu cầu theo primary mới. Khi primary cũ hồi phục, nó có thể trở thành replica.
-6. **Client phục hồi kết nối:** tìm lại primary mới qua Sentinel; lệnh đang bay ở thời điểm cắt chuyển có thể gặp lỗi hoặc timeout.
+1. **SDOWN (subjectively down):** individual Sentinels suspect the primary is down due to missing expected responses.
+2. **ODOWN (objectively down):** Sentinels reach quorum agreeing the primary is objectively unreachable.
+3. **Leader election:** a Sentinel authorized by a majority coordinates the failover.
+4. **Replica selection:** based on promotion eligibility, priority, replication state, and data freshness.
+5. **Promotion and replication switch:** one replica becomes primary; remaining replicas are reconfigured to follow the new primary. When the old primary recovers, it can be reconfigured as a replica.
+6. **Client reconnection:** clients discover the new primary via Sentinel; in-flight commands during cutover may error or time out.
 
-Do phải phát hiện sự cố, hội ý, bầu chọn và kết nối lại, **failover không tức thời và có khoảng gián đoạn phục vụ**. Thời gian phụ thuộc tải, mạng, trạng thái replica và cấu hình; không lấy giá trị down-after-milliseconds làm cam kết RTO.
+Because detection, consensus, election, and reconnection take time, **failover is not instantaneous and involves a brief service interruption**. Actual duration depends on load, networking, replica state, and configuration; never treat `down-after-milliseconds` as an RTO guarantee.
 
-### 5.4. Lệnh kiểm tra Sentinel
+### 5.4. Sentinel Inspection Commands
 
 ~~~bash
-# Các lệnh này gửi tới cổng Sentinel, không phải cổng Redis dữ liệu.
+# Send these commands to the Sentinel port, not the Redis data port.
 redis-cli -h 10.0.0.21 -p 26379 SENTINEL get-master-addr-by-name mymaster
 redis-cli -h 10.0.0.21 -p 26379 SENTINEL master mymaster
 redis-cli -h 10.0.0.21 -p 26379 SENTINEL replicas mymaster
 redis-cli -h 10.0.0.21 -p 26379 SENTINEL sentinels mymaster
 ~~~
 
-Kết quả get-master-addr-by-name là địa chỉ Redis primary theo quan sát của Sentinel đó. Sau failover, địa chỉ có thể đổi. Ứng dụng production nên dùng thư viện Sentinel-aware và biết cách reconnect, thay vì giữ cứng địa chỉ primary cũ.
+The output of `get-master-addr-by-name` reflects the Redis primary address as observed by that Sentinel. After a failover, that address can change. Production applications should use a Sentinel-aware client capable of reconnecting rather than hardcoding the old primary address.
 
-Sentinel còn cần quyền và đường mạng để truy cập Redis node; ứng dụng phải truy cập được địa chỉ Redis mà Sentinel cung cấp. Cần cấu hình ACL/xác thực, TLS và cơ chế công bố địa chỉ theo phiên bản, mạng và quy định bảo mật thực tế. Sentinel có thể tự viết lại file cấu hình của nó khi topology thay đổi: phải cấp quyền ghi phù hợp và vận hành file cấu hình theo đặc điểm này.
+Sentinel also needs network connectivity and credentials to reach Redis nodes, and applications must be able to reach the Redis address Sentinel advertises. Configure ACLs/authentication, TLS, and address announcement according to your Redis version, network layout, and security policy. Sentinel rewrites its own configuration file as topology changes: ensure appropriate write permissions and manage its config lifecycle accordingly.
 
-### 5.5. Sentinel giải quyết và không giải quyết điều gì?
+### 5.5. What Sentinel Solves—and What It Does Not
 
-Sentinel giúp **tự tìm và chuyển primary** cho một keyspace, giảm phụ thuộc vào thao tác thủ công khi primary lỗi. Tuy nhiên, primary vẫn giữ toàn bộ tập key và xử lý các lệnh ghi; nếu mọi dữ liệu không vừa RAM một server, thêm replica + Sentinel không chia nhỏ keyspace để khắc phục. Đọc từ replica có thể tăng khả năng phục vụ một phần lưu lượng đọc, nhưng ứng dụng phải chấp nhận khả năng thấy dữ liệu cũ do replication lag.
+Sentinel solves **automatic primary discovery and failover** for a single keyspace, reducing manual intervention on primary outages. However, the primary still holds the entire keyset and handles writes; if data outgrows one server's RAM, adding replicas plus Sentinel does not shard the keyspace to solve it. Reading from replicas can offload some read traffic, provided the application tolerates potentially stale reads due to replication lag.
 
-## 6. Redis Cluster: phân mảnh bằng 16.384 hash slots
+## 6. Redis Cluster: Sharding via 16,384 Hash Slots
 
-### 6.1. Hash slot quyết định nơi đặt key
+### 6.1. Hash Slots Determine Key Placement
 
-Redis Cluster chia không gian khóa thành **16.384 slots** đánh số từ 0 đến 16383. Ở mức khái niệm:
+Redis Cluster partitions the keyspace into **16,384 slots** numbered `0` through `16383`. Conceptually:
 
 ~~~text
-slot = CRC16(key hoặc hash tag hợp lệ) mod 16384
+slot = CRC16(key or valid hash tag) mod 16384
 ~~~
 
-Ví dụ ba master có thể sở hữu các khoảng:
+For instance, three masters might own the following ranges:
 
-| Master | Các slot minh họa | Dữ liệu lưu trữ |
+| Master | Illustrative Slots | Stored Data |
 | --- | --- | --- |
-| A | 0–5460 | Những key băm vào nhóm slot này |
-| B | 5461–10922 | Những key băm vào nhóm slot này |
-| C | 10923–16383 | Những key băm vào nhóm slot này |
+| A | 0–5460 | Keys hashing into this slot group |
+| B | 5461–10922 | Keys hashing into this slot group |
+| C | 10923–16383 | Keys hashing into this slot group |
 
-Một master có thể sở hữu nhiều khoảng slot rời rạc. **Số 16.384 là số slot logic cố định**, không phải giới hạn số key và không tương ứng với số tiến trình Redis. Khi có thêm master, cần phân phối/di chuyển slot và dữ liệu phù hợp, còn gọi là resharding hoặc rebalancing.
+A single master can own multiple non-contiguous slot ranges. **16,384 is a fixed logical slot count**, not a key count limit and not equal to the number of Redis processes. When adding masters, slots and their keys must be migrated accordingly—a process called resharding or rebalancing.
 
-### 6.2. Hash tags để giữ key liên quan cùng slot
+### 6.2. Hash Tags to Co-Locate Related Keys in One Slot
 
 ~~~text
 user:{42}:profile
@@ -212,66 +212,66 @@ user:{42}:cart
 user:{42}:session
 ~~~
 
-Ba key này dùng chung hash tag **42**, nên cùng hash slot và được quản lý trên cùng shard. Khóa **user:42:profile** và **user:42:cart** thì không có cơ chế đảm bảo cùng slot dù có tiền tố gần giống nhau.
+These three keys share the hash tag **42**, so they map to the same hash slot and reside on the same shard. Keys `user:42:profile` and `user:42:cart` without braces have no guarantee of sharing a slot despite sharing a similar prefix.
 
-Hash tag hữu ích khi cần thao tác nguyên tử trên một nhóm key của cùng user/order. Ngược lại, dùng cùng tag **{all}** cho mọi key của hệ thống sẽ dồn chúng vào một slot, vô hiệu hóa lợi ích phân tải. Thiết kế tag phải cân bằng giới hạn thao tác đa khóa và phân bố tải đều giữa các shard.
+Hash tags are useful when atomic operations are required across a small group of keys for the same user or order. Conversely, applying a tag like `{all}` to every key forces everything into a single slot, defeating load distribution. Tag design must balance multi-key operation needs against even distribution across shards.
 
-### 6.3. Máy khách tìm master sở hữu slot bằng cách nào?
+### 6.3. How Clients Locate the Master Owning a Slot
 
-Cluster-aware client kết nối một hoặc nhiều seed node ban đầu để khám phá topology và bảng slot. Khi gửi lệnh, client xác định slot của key và định tuyến đến node phù hợp. Nếu client gửi sai node hoặc slot vừa thay đổi, Redis có thể trả chuyển hướng:
+A Cluster-aware client connects to one or more initial seed nodes to discover the topology and slot table. When issuing a command, the client computes the key's slot and routes it to the corresponding node. If the client hits the wrong node or a slot has moved, Redis can return a redirection:
 
 ~~~text
 -MOVED 1234 10.0.0.32:7002
 ~~~
 
-**MOVED** cho biết chủ sở hữu hiện tại của slot 1234 là node khác. Client cần chuyển lệnh tới địa chỉ này và cập nhật kiến thức về topology.
+**MOVED** indicates the current permanent owner of slot `1234` is another node. The client should send the command to that address and refresh its topology table.
 
-Trong quá trình di chuyển slot giữa các node, Redis có thể trả:
+During live slot migration between nodes, Redis may return:
 
 ~~~text
 -ASK 1234 10.0.0.33:7003
 ~~~
 
-**ASK** là điều hướng tạm thời cho yêu cầu cụ thể; client gửi **ASKING** đến node đích trước khi thực hiện lệnh được chuyển hướng, không được tự coi slot đã chuyển vĩnh viễn. Thư viện Redis Cluster chuẩn xử lý các tình huống này và cập nhật topology khi cần.
+**ASK** is a temporary redirection for that specific request; the client sends `ASKING` to the target node right before the redirected command and must not treat the slot as permanently moved yet. Standard Redis Cluster client libraries handle these redirections and update topology automatically.
 
 ~~~mermaid
 flowchart LR
-    A["Client tính hash slot"] --> B["Gửi lệnh tới node được ghi nhớ"]
-    B --> C{"Đúng node?"}
-    C -- "Đúng" --> D["Thực thi và trả kết quả"]
-    C -- "MOVED" --> E["Đổi ánh xạ slot và gửi lại"]
-    C -- "ASK" --> F["Gửi ASKING và lệnh tới đích tạm thời"]
+    A["Client computes hash slot"] --> B["Send command to cached node"]
+    B --> C{"Correct node?"}
+    C -- "Yes" --> D["Execute and return result"]
+    C -- "MOVED" --> E["Update slot map and resend"]
+    C -- "ASK" --> F["Send ASKING and command to temporary target"]
     E --> D
     F --> D
 ~~~
 
-### 6.4. Cluster topology và đường mạng
+### 6.4. Cluster Topology and Networking
 
-Các node Cluster trao đổi thông tin thành viên, slot, trạng thái lỗi và failover thông qua **cluster bus**. Ngoài cổng Redis client (ví dụ **7000**), cổng bus theo mặc định thường bằng cổng client cộng **10000** (ví dụ **17000**), trừ khi cấu hình khác. Mạng phải cho phép các node giao tiếp đúng cả cổng dữ liệu và bus.
+Cluster nodes exchange membership, slot ownership, failure state, and failover coordination over the **cluster bus**. Besides the Redis client port (for example, **7000**), the bus port defaults to the client port plus **10000** (for example, **17000**) unless configured otherwise. Network rules must allow nodes to communicate over both data and bus ports.
 
-Trong Docker, Kubernetes, NAT, hệ thống đa mạng, cần chú ý địa chỉ/cổng mà node công bố và địa chỉ client thực sự truy cập được. Truy cập thành công một seed node chưa chứng minh client sẽ gọi được tất cả node mà topology trả về. Cần tính cả ACL, TLS và chính sách mạng tương ứng.
+In Docker, Kubernetes, NAT, or multi-network environments, pay careful attention to the addresses/ports nodes announce versus what clients can actually reach. Reaching one seed node does not prove the client can reach all nodes advertised in the cluster topology. Also account for ACLs, TLS, and network policies.
 
-Một Cluster có ba master mà **không có replica** có thể shard dữ liệu nhưng không có node dự phòng của shard khi master hỏng. Mô hình ví dụ thường dùng để minh họa cả sharding và HA là **ba master + ba replica**, phân bố qua các failure domain độc lập.
+A Cluster with three masters and **no replicas** shards data, yet lacks standby failover capacity per shard if a master dies. A common baseline topology illustrating both sharding and HA is **three masters + three replicas**, spread across independent failure domains.
 
-### 6.5. Failover và sự bao phủ slot
+### 6.5. Failover and Slot Coverage
 
-Redis Cluster có cơ chế phát hiện node lỗi và cho phép replica thăng cấp thành master mới khi đáp ứng điều kiện. Việc failover phụ thuộc quy trình trao đổi trạng thái và sự ủy quyền của **đa số master có quyền biểu quyết**. Khi mạng bị chia cắt hoặc không còn replica thích hợp, việc phục vụ một số slot có thể gián đoạn.
+Redis Cluster detects failed nodes and promotes an eligible replica to master when conditions are met. Failover depends on state propagation and authorization from a **majority of voting masters**. During network partitions or when no suitable replica remains, service for some slots may become unavailable.
 
-Thiết lập **cluster-require-full-coverage** ảnh hưởng cách cluster phản ứng khi slot thiếu chủ sở hữu sẵn sàng. Trong cấu hình yêu cầu đủ bao phủ, việc thiếu slot có thể khiến toàn cluster từ chối thao tác; nới chính sách có thể cho phép phục vụ những slot còn hoạt động, nhưng không mang lại khả năng đọc/ghi ở slot đã mất và cần đánh giá kỹ theo phiên bản. Redis Cluster không cam kết mọi key luôn truy cập được sau bất kỳ lỗi node nào.
+The **cluster-require-full-coverage** setting controls how the cluster responds when any slot lacks an available owner. Under full-coverage requirements, missing even a few slots can cause the entire cluster to reject operations; relaxing the setting allows surviving slots to keep serving, though it does not restore reads/writes for lost slots and must be evaluated carefully per version. Redis Cluster does not guarantee every key remains accessible after arbitrary node failures.
 
-## 7. Lệnh nhiều khóa, transaction và script trong Cluster
+## 7. Multi-Key Commands, Transactions, and Scripts in Cluster
 
-Ở standalone và Sentinel, các lệnh trên một primary nhìn thấy cùng một keyspace nên thao tác MGET/MSET trên nhiều key không có vấn đề phân chia slot. Trong Cluster, **lệnh đụng tới nhiều key phải thỏa các quy tắc cùng hash slot của Redis Cluster**; nếu không thường xuất hiện lỗi **CROSSSLOT**.
+In Standalone and Sentinel, commands on one primary see a unified keyspace, so multi-key `MGET`/`MSET` works freely. In Cluster, **commands touching multiple keys must satisfy Redis Cluster's same-hash-slot rules**; otherwise a **CROSSSLOT** error typically occurs.
 
 ~~~bash
-# redis-cli -c tự theo những chuyển hướng cluster phổ biến.
+# redis-cli -c automatically follows standard cluster redirections.
 redis-cli -c -h 127.0.0.1 -p 7000 MGET user:{42}:name user:{42}:cart
 
-# Dùng hash tag khác nhau có thể dẫn tới CROSSSLOT.
+# Different hash tags can trigger CROSSSLOT.
 redis-cli -c -h 127.0.0.1 -p 7000 MGET user:{42}:name user:{43}:name
 ~~~
 
-Để kiểm chứng hai tên khóa được đưa vào slot nào:
+To check which slot two keys map to:
 
 ~~~bash
 redis-cli -c -p 7000 CLUSTER KEYSLOT user:{42}:name
@@ -279,59 +279,59 @@ redis-cli -c -p 7000 CLUSTER KEYSLOT user:{42}:cart
 redis-cli -c -p 7000 CLUSTER KEYSLOT user:{43}:name
 ~~~
 
-Hai key có tag **42** chắc chắn có cùng slot; key có tag **43** thường thuộc slot khác, dù về mặt toán học các tag khác nhau vẫn có thể bị trùng số slot vì hàm băm có số kết quả hữu hạn.
+Keys sharing tag `42` always map to the same slot; keys with tag `43` usually map to a different slot, though distinct tags can mathematically collide in a finite hash space.
 
-| Kỹ thuật | Standalone / Sentinel | Redis Cluster |
+| Technique | Standalone / Sentinel | Redis Cluster |
 | --- | --- | --- |
-| GET/SET trên một key | Gửi tới primary phù hợp | Tính slot, gửi tới master sở hữu slot |
-| MGET/MSET nhiều key | Có thể sử dụng trong một instance | Phải tuân thủ quy tắc cùng slot; thư viện có thể hỗ trợ tách một số thao tác thành nhiều lệnh, nhưng không có tính nguyên tử liên shard |
-| MULTI/EXEC | Giao dịch được chạy tuần tự trên một primary | Các key thuộc giao dịch phải phù hợp các ràng buộc slot và cách định tuyến của client |
-| Lua script / Redis Functions | Chạy nguyên tử trong phạm vi Redis instance | Không phải công cụ vượt ranh giới shard; key được thao tác phải đáp ứng ràng buộc của Cluster |
-| SCAN / KEYS | Duyệt keyspace của instance | Chỉ quan sát dữ liệu node đang được truy vấn; muốn quét toàn cluster cần tiếp cận các master liên quan |
-| XREAD trên nhiều Streams | Có thể đọc nhiều Stream trong cùng instance | Phải xét ràng buộc slot cho các key Stream trong một lệnh |
+| Single-key GET/SET | Sent to the appropriate primary | Compute slot, route to slot-owning master |
+| Multi-key MGET/MSET | Supported across any keys in the instance | Must obey same-slot rules; some libraries scatter/gather into multiple commands, without cross-shard atomicity |
+| MULTI/EXEC | Transactions execute sequentially on one primary | Keys in the transaction must satisfy slot and client routing constraints |
+| Lua scripts / Redis Functions | Execute atomically within the Redis instance | Cannot span shard boundaries; accessed keys must satisfy Cluster constraints |
+| SCAN / KEYS | Traverses the instance's keyspace | Inspects only the queried node; scanning the whole cluster requires querying all relevant masters |
+| XREAD across multiple Streams | Can read multiple Streams in one instance | Must satisfy slot constraints for the Stream keys in a single command |
 
-**Ví dụ thiết kế key cho ứng dụng Java:** nếu cần cập nhật giỏ hàng và phiên checkout của user 42 cùng một giao dịch, có thể đặt tên **cart:{42}** và **checkout:{42}**. Các user khác có tag khác để phân phối tải. Nếu dùng **cart:{all}**, **checkout:{all}** cho toàn ứng dụng, gần như mọi lệnh liên quan sẽ dồn về cùng slot, gây hot shard.
+**Key design example for Java apps:** if an order flow updates a shopping cart and checkout session for user `42` in one transaction, name them `cart:{42}` and `checkout:{42}`. Other users get their own tags to spread load. Using `cart:{all}` and `checkout:{all}` across the entire app funnels nearly all commands into one slot, creating a hot shard.
 
-Lưu ý rằng **một lệnh duy nhất** trên một key vẫn có tính nguyên tử ở mức Redis, nhưng Redis Cluster không cung cấp giao dịch phân tán nguyên tử trên nhiều master. Nếu một nghiệp vụ cần thay đổi dữ liệu nằm trên nhiều shard, cần thay đổi cách phân vùng khóa hoặc thiết kế cơ chế phối hợp ở tầng ứng dụng.
+Note that **a single command** on one key remains atomic in Redis, but Redis Cluster provides no atomic distributed transactions across multiple masters. If a workflow must update data spanning different shards, either adjust key partitioning or implement application-level coordination.
 
-## 8. Khi có failover, có mất dữ liệu không?
+## 8. Can Failover Lose Data?
 
-**Có thể.** Redis replication thông thường là **bất đồng bộ**. Primary có thể trả **OK** cho client trước khi replica kịp nhận/cập nhật dữ liệu. Nếu primary biến mất ở thời điểm đó, replica được chọn lên primary mới có thể thiếu những ghi cuối cùng.
+**Yes.** Standard Redis replication is **asynchronous**. A primary can return `OK` to a client before replicas have received and applied the write. If the primary crashes at that moment, the promoted replica may be missing those latest writes.
 
 ~~~text
 T0  Client -> Primary M: SET payment:9 completed
 T1  Primary M -> Client: OK
-T2  M bị lỗi trước khi Replica R nhận đủ dữ liệu
-T3  R được promote
+T2  M fails before Replica R receives all updates
+T3  R is promoted
 T4  Client -> R: GET payment:9
-    Kết quả có thể không có giá trị vừa SET
+    Result may lack the newly SET value
 ~~~
 
-Điều này áp dụng cho cả Sentinel và Cluster. Quorum trong hai cơ chế chủ yếu phục vụ **quyết định thay đổi topology/failover**, không biến mọi lệnh ghi thành một thao tác commit bền vững trên đa số bản sao. Trong phân hoạch mạng, primary cũ cũng có thể tạm phục vụ một nhóm client cô lập trước khi vai trò được điều chỉnh; đây là rủi ro cần hiểu khi lựa chọn tính nhất quán và xử lý retry.
+This applies to both Sentinel and Cluster. Quorum in both systems primarily governs **topology/failover decisions**, rather than making every write a synchronous majority commit. During a network partition, an isolated old primary may also briefly accept writes from partitioned clients before being demoted; this risk must be factored into consistency and retry designs.
 
-| Biện pháp | Công dụng chính | Giới hạn |
+| Measure | Primary Purpose | Limitation |
 | --- | --- | --- |
-| **RDB snapshot** | Khôi phục dữ liệu theo ảnh chụp đã lưu | Có thể mất thay đổi sau snapshot |
-| **AOF** | Ghi lại thao tác để dựng lại dữ liệu với chính sách fsync cấu hình được | Không bảo đảm mọi lần ghi trả OK đã bền vững khi chính sách fsync chưa đồng bộ xuống đĩa |
-| **Replication** | Có bản sao, có ứng viên failover | Replica có thể trễ so với primary |
-| **WAIT** | Chờ số replica được yêu cầu xác nhận đã xử lý đến offset replication phù hợp | Không biến Redis thành hệ nhất quán mạnh hay cam kết mọi bản sao đã fsync bền vững |
-| **min-replicas-to-write / min-replicas-max-lag** | Có thể từ chối ghi khi không đủ replica đáp ứng điều kiện | Vẫn có cửa sổ mất ghi khi xảy ra sự cố |
-| **Backup và diễn tập restore** | Phục hồi khi mất dữ liệu, xóa nhầm hoặc thảm họa | Không tự chuyển traffic sang máy khác |
+| **RDB snapshot** | Restores data from a saved point-in-time image | Changes after the snapshot can be lost |
+| **AOF** | Logs operations to rebuild data with configurable fsync policies | Does not guarantee every `OK` write is durable when fsync is asynchronous |
+| **Replication** | Provides copies and failover candidates | Replicas can lag behind the primary |
+| **WAIT** | Waits for a requested number of replicas to acknowledge up to a replication offset | Does not turn Redis into a strongly consistent system or guarantee fsync durability on replicas |
+| **min-replicas-to-write / min-replicas-max-lag** | Refuses writes when too few healthy replicas meet lag bounds | A window for losing writes during crashes still remains |
+| **Backups and restore drills** | Recovers from data loss, accidental deletes, or disasters | Does not automatically shift traffic to another node |
 
-Đọc từ replica có thể trả dữ liệu cũ do replication lag. Nếu cần **read-your-writes** cho một luồng nghiệp vụ, nên xem xét đọc lại từ primary và dùng cơ chế xác nhận phù hợp. Với giao dịch tiền, đơn hàng hoặc trạng thái nghiệp vụ không được phép mất, cần xác định rõ nguồn dữ liệu có thẩm quyền, RPO/RTO, kiểm tra lại trạng thái và thiết kế idempotency; không suy ra Redis Cluster tự đáp ứng yêu cầu nhất quán mạnh.
+Reading from replicas can return stale data due to replication lag. If a workflow requires **read-your-writes**, read from the primary and use suitable confirmation mechanisms. For financial transactions, orders, or critical state that must never be lost, designate an authoritative system of record, define RPO/RTO, validate state, and design idempotency; never assume Redis Cluster alone guarantees strong consistency.
 
-### So sánh RPO và RTO
+### Comparing RPO and RTO
 
-- **RPO (Recovery Point Objective):** tối đa bao nhiêu dữ liệu đã ghi có thể bị mất khi xảy ra sự cố? Tùy chiến lược replication, persistence và ứng dụng.
-- **RTO (Recovery Time Objective):** mất tối đa bao lâu để dịch vụ phục hồi đủ chức năng? Tùy phát hiện lỗi, bầu chọn, thời gian client kết nối lại, độ trễ mạng và cách triển khai.
+- **RPO (Recovery Point Objective):** how much recently written data can be lost during an incident? Depends on replication, persistence, and application strategy.
+- **RTO (Recovery Time Objective):** how long at most can the service take to restore functionality? Depends on failure detection, election, client reconnection time, network latency, and deployment setup.
 
-Standalone phục hồi bằng restart/khôi phục thủ công có RTO phụ thuộc vận hành; Sentinel và Cluster có cơ chế failover tự động để giảm gián đoạn nhưng **không tự đảm bảo RPO = 0 hoặc RTO = 0**.
+Standalone recovery via restart or manual restore has an operationally dependent RTO; Sentinel and Cluster automate failover to shorten outages, yet **neither guarantees RPO = 0 or RTO = 0**.
 
-## 9. Java client: cấu hình đúng topology
+## 9. Java Clients: Configuring the Right Topology
 
-Để ứng dụng Java tự định tuyến lệnh và phục hồi sau sự cố, cần chọn driver theo loại Redis đang chạy. Ví dụ sau sử dụng **Lettuce**, minh họa kết nối cơ bản; cần khai báo dependency tương thích, TLS, quyền truy cập, timeout, retry và địa chỉ thật khi triển khai.
+For a Java application to route commands properly and recover after outages, choose a driver mode matching your Redis deployment. The examples below use **Lettuce** to illustrate basic connectivity; configure compatible dependencies, TLS, credentials, timeouts, retries, and real addresses in production.
 
-### 9.1. Kết nối standalone
+### 9.1. Connecting to Standalone
 
 ~~~java
 import io.lettuce.core.RedisClient;
@@ -346,9 +346,9 @@ try (StatefulRedisConnection<String, String> connection = client.connect()) {
 }
 ~~~
 
-Client dùng một endpoint đã biết. Khi primary biến mất, ứng dụng phải chờ endpoint đó hoạt động lại hoặc được cấu hình lại theo kế hoạch.
+The client talks to a single known endpoint. If the primary goes down, the application must wait until that endpoint recovers or is reconfigured per plan.
 
-### 9.2. Kết nối qua Sentinel
+### 9.2. Connecting via Sentinel
 
 ~~~java
 import io.lettuce.core.RedisClient;
@@ -369,9 +369,9 @@ try (StatefulRedisConnection<String, String> connection = client.connect()) {
 }
 ~~~
 
-**mymaster** là tên nhóm được Sentinel theo dõi, không phải hostname. Nhiều Sentinel endpoint cung cấp các điểm khám phá dự phòng, **không phải ba endpoint nhận lệnh ghi song song**. Sau failover, driver cần xử lý discovery/reconnect tới primary mới.
+`mymaster` is the monitored group name in Sentinel, not a hostname. Multiple Sentinel endpoints provide redundant discovery points—**not three endpoints accepting parallel writes**. After failover, the driver handles discovering and reconnecting to the new primary.
 
-### 9.3. Kết nối Redis Cluster
+### 9.3. Connecting to Redis Cluster
 
 ~~~java
 import io.lettuce.core.cluster.RedisClusterClient;
@@ -387,19 +387,19 @@ try (StatefulRedisClusterConnection<String, String> connection = client.connect(
 }
 ~~~
 
-Trong production, nên cân nhắc nhiều seed node và tùy chọn topology refresh phù hợp để driver tìm lại node/slot sau thay đổi. Seed node không phải proxy chung chuyển tiếp mọi lệnh; máy Java phải truy cập được địa chỉ các node mà cluster công bố. Cần dùng client thực sự nhận biết Cluster, xử lý MOVED/ASK và lỗi slot.
+In production, configure multiple seed nodes and appropriate topology-refresh options so the driver discovers updated nodes and slots after changes. Seed nodes are not proxies forwarding all traffic; the Java host must be able to reach the node addresses advertised by the cluster. Always use a truly Cluster-aware client that handles `MOVED`/`ASK` and slot errors.
 
-### 9.4. Retry sau timeout hoặc failover
+### 9.4. Retrying After Timeouts or Failover
 
-Giả sử ứng dụng gọi **INCR order:counter**, Redis đã tăng thành công nhưng kết nối đứt trước khi phản hồi về Java. Nếu client retry INCR vô điều kiện, bộ đếm có thể tăng **hai lần**. Bản thân timeout không cho biết chắc lệnh có được thực thi hay không.
+Suppose an application calls `INCR order:counter`, Redis successfully increments it, and the connection drops before the reply reaches Java. If the client unconditionally retries `INCR`, the counter can increment **twice**. A timeout alone does not tell you whether the command executed on the server.
 
-Vì vậy, cần phân loại lỗi kết nối/topology và lỗi dữ liệu; đặt timeout và giới hạn retry; thiết kế các thao tác nghiệp vụ quan trọng để xử lý lặp lại an toàn; và đo reconnect, MOVED/ASK, timeout, lỗi CROSSSLOT cùng latency p95/p99. Với một thao tác SET cùng giá trị cố định, retry có thể an toàn hơn về mặt lặp lại; với INCR hoặc việc thanh toán, phải có chiến lược xác nhận và chống xử lý trùng phù hợp.
+Therefore, classify connection/topology errors separately from data errors; configure bounded timeouts and retries; design critical business operations to handle retries safely; and monitor reconnects, `MOVED`/`ASK`, timeouts, `CROSSSLOT` errors, and p95/p99 latency. Setting a fixed value with `SET` can be idempotent on retry; for `INCR` or payments, build explicit verification and deduplication strategies.
 
-## 10. Thực hành trong môi trường lab
+## 10. Hands-On Lab Exercises
 
-Các lệnh bên dưới dùng những địa chỉ ví dụ. Chỉ chạy mô phỏng sự cố hoặc thử cấu hình cluster trong môi trường có quyền quản lý, dành cho kiểm thử; lệnh tạo cluster giả định các Redis instance đã được chuẩn bị và chưa thuộc cluster nào.
+The commands below use example addresses. Run failure simulations or cluster setup tests only in controlled test environments you administer; cluster creation assumes Redis instances are freshly prepared and not yet part of another cluster.
 
-### Bài A — Xem trạng thái standalone
+### Exercise A — Inspecting Standalone State
 
 ~~~bash
 redis-cli -h 127.0.0.1 -p 6379 PING
@@ -407,11 +407,11 @@ redis-cli -h 127.0.0.1 -p 6379 INFO replication
 redis-cli -h 127.0.0.1 -p 6379 INFO persistence
 ~~~
 
-Quan sát vai trò master/replica, số replica đã kết nối và trạng thái RDB/AOF. Nếu INFO replication cho thấy có replica, chưa thể kết luận Sentinel đang tồn tại: replication có thể được cấu hình độc lập.
+Observe master/replica role, connected replica count, and RDB/AOF status. Seeing replicas in `INFO replication` does not by itself prove Sentinel exists: replication can be configured standalone.
 
-### Bài B — Xem Sentinel nhận diện primary
+### Exercise B — Observing Sentinel Primary Discovery
 
-Giả sử đã triển khai primary, một hoặc nhiều replica và ba Sentinel độc lập. Trên một Sentinel:
+Suppose a primary, one or more replicas, and three independent Sentinels are deployed. Against one Sentinel:
 
 ~~~bash
 redis-cli -h sentinel-a.example -p 26379 SENTINEL get-master-addr-by-name mymaster
@@ -419,17 +419,17 @@ redis-cli -h sentinel-a.example -p 26379 SENTINEL master mymaster
 redis-cli -h sentinel-a.example -p 26379 SENTINEL replicas mymaster
 ~~~
 
-Ghi địa chỉ primary, mô phỏng ngắt primary trong lab có kiểm soát và so sánh địa chỉ trả về sau failover. Quan sát ứng dụng Java mất bao lâu để tìm và kết nối lại, những lệnh nào lỗi/timeout và dữ liệu ghi cuối cùng còn hay mất.
+Record the primary address, simulate stopping the primary in a controlled lab, and compare the returned address after failover. Observe how long the Java application takes to discover and reconnect, which commands error or time out, and whether the last writes survived.
 
-### Bài C — Kiểm tra cluster và hash slots
+### Exercise C — Inspecting Cluster and Hash Slots
 
-Giả sử sáu Redis instance đã được tạo với cấu hình **cluster-enabled yes**, cổng client từ 7000 đến 7005, cluster bus cho phép các node liên lạc, mỗi instance có địa chỉ/cổng, persistence path và file cluster-config riêng. Có thể thiết lập cluster lab ba master + ba replica bằng:
+Suppose six Redis instances are running with `cluster-enabled yes` on client ports `7000` through `7005`, cluster bus ports open between nodes, and each instance configured with its own address/port, persistence path, and cluster-config file. Create a lab cluster of three masters + three replicas via:
 
 ~~~bash
 redis-cli --cluster create 127.0.0.1:7000 127.0.0.1:7001 127.0.0.1:7002 127.0.0.1:7003 127.0.0.1:7004 127.0.0.1:7005 --cluster-replicas 1
 ~~~
 
-Quan sát topology và kiểm tra slot:
+Inspect topology and check slots:
 
 ~~~bash
 redis-cli -c -p 7000 CLUSTER INFO
@@ -439,7 +439,7 @@ redis-cli -c -p 7000 CLUSTER KEYSLOT cart:{42}
 redis-cli -c -p 7000 CLUSTER KEYSLOT checkout:{42}
 ~~~
 
-Hai lệnh CLUSTER KEYSLOT cuối phải có cùng kết quả. Dùng **-c** để redis-cli theo chuyển hướng MOVED/ASK:
+The last two `CLUSTER KEYSLOT` commands must yield the same number. Pass `-c` so `redis-cli` follows `MOVED`/`ASK` redirections:
 
 ~~~bash
 redis-cli -c -p 7000 SET cart:{42} active
@@ -447,51 +447,51 @@ redis-cli -c -p 7000 SET checkout:{42} pending
 redis-cli -c -p 7000 MGET cart:{42} checkout:{42}
 ~~~
 
-Thử thêm một lệnh nhiều key khác tag, đối chiếu số slot để giải thích trường hợp CROSSSLOT. **Không** gắn tag giống nhau cho mọi key của hệ thống chỉ để tránh lỗi; điều này dồn tải vào một shard.
+Try a multi-key command with different tags and compare their slot numbers to observe `CROSSSLOT`. **Never** put the same tag on every key in a real system just to avoid errors; that forces all load onto one shard.
 
-## 11. Chọn mô hình theo nhu cầu
+## 11. Choosing a Model for Your Requirements
 
-| Tình huống | Mô hình nên cân nhắc | Lý do |
+| Situation | Model to Consider | Reasoning |
 | --- | --- | --- |
-| Học Redis, dev/test, cache có thể dựng lại | **Standalone** | Dễ cài, ít node, dễ quan sát TTL và lệnh |
-| Dữ liệu vừa một primary, cần tự chuyển khi primary lỗi | **Sentinel + replica** | HA nhưng không phải thiết kế lại keyspace để chia shard |
-| Dữ liệu/thông lượng ghi vượt sức một máy | **Cluster** | Chia hash slots cho nhiều master |
-| Ứng dụng sử dụng nhiều giao dịch đa khóa khó gom cùng slot | **Standalone/Sentinel** hoặc thiết kế lại ranh giới dữ liệu | Tránh giới hạn CROSSSLOT và nhu cầu giao dịch phân tán |
-| Cần vừa HA vừa sharding | **Cluster có replica** | Các shard có ứng viên failover; bảo đảm topology và quorum |
-| Dữ liệu tài chính đòi hỏi xác nhận bền vững, không mất ghi | **Bổ sung thiết kế lưu trữ có thẩm quyền và kiểm soát nhất quán** | Cả ba chế độ Redis đều không tự bảo đảm các yêu cầu này |
+| Learning Redis, dev/test, rebuildable cache | **Standalone** | Simple setup, few nodes, easy to observe TTLs and commands |
+| Data fits one primary, needs automatic failover on primary outage | **Sentinel + replicas** | HA without redesigning the keyspace for sharding |
+| Data size or write throughput exceeds one machine | **Cluster** | Distributes hash slots across multiple masters |
+| Heavy use of multi-key transactions hard to group into one slot | **Standalone/Sentinel** or redesign data boundaries | Avoids `CROSSSLOT` limits and distributed transaction needs |
+| Need both HA and sharding | **Cluster with replicas** | Shards have failover candidates; ensure proper topology and quorum |
+| Financial data demanding durable confirmation with zero lost writes | **Add an authoritative store and consistency controls** | None of the three Redis modes independently guarantee those properties |
 
-### Ví dụ lộ trình một ứng dụng
+### Example Application Evolution Path
 
-**Bước 1 — cache kết quả API:** ứng dụng Java lưu cache với TTL 120 giây, khi lỗi có thể đọc lại từ database nguồn. Standalone có thể đủ và tiết kiệm chi phí vận hành.
+**Stage 1 — API response caching:** a Java application caches responses with a 120-second TTL and falls back to the source database on failure. Standalone can be sufficient and cost-effective.
 
-**Bước 2 — yêu cầu phục vụ cao hơn:** dữ liệu vẫn vừa một Redis primary nhưng gián đoạn khi máy chết không còn chấp nhận được. Bổ sung replica và Sentinel; dùng Sentinel-aware client, timeout và kiểm thử failover.
+**Stage 2 — Higher availability needs:** the dataset still fits on one Redis primary, but downtime when a machine dies is unacceptable. Add replicas and Sentinel; use a Sentinel-aware client, configure timeouts, and test failover.
 
-**Bước 3 — vượt ngưỡng dung lượng hoặc tải ghi:** thiết kế key theo user/order và hash tag hợp lý, chuyển sang Cluster, đổi sang cluster-aware client; kiểm tra giao dịch, script, thao tác đa khóa, topology refresh, rebalancing và failover.
+**Stage 3 — Outgrowing capacity or write throughput:** design keys by user/order with sensible hash tags, move to Cluster, switch to a Cluster-aware client, and verify transactions, scripts, multi-key operations, topology refresh, rebalancing, and failover.
 
-Không bắt buộc mọi hệ thống phải trải qua đủ ba bước. Điều kiện về quy mô và nghiệp vụ mới quyết định mô hình phù hợp.
+Not every system needs to pass through all three stages. Scale and business requirements dictate the right architecture.
 
-## 12. Những điểm cần kiểm tra trước production
+## 12. Production Readiness Checklist
 
-1. **RPO/RTO:** mức mất dữ liệu và thời gian gián đoạn thực tế chấp nhận được là bao nhiêu? Kiểm tra bằng diễn tập.
-2. **Failure domains:** primary/replica/Sentinel hoặc master/replica Cluster có thật sự ở các máy/miền lỗi độc lập?
-3. **Mạng và địa chỉ công bố:** client truy cập được primary do Sentinel trả về và các node do Cluster quảng bá? Các node Cluster trao đổi được qua cluster bus?
-4. **Driver Java:** có hỗ trợ topology, MOVED/ASK, reconnect, timeouts, idempotency và xử lý lỗi CROSSSLOT?
-5. **Thiết kế key:** những key dùng chung transaction, Lua hoặc lệnh multi-key nằm ở slot phù hợp? Hash tag có gây nóng shard?
-6. **Persistence/backup:** chính sách RDB/AOF, backup và quy trình restore đã được xác nhận?
-7. **Đo đạc:** có chỉ số replication lag, trạng thái Sentinel/Cluster, slot coverage, CPU/RAM, network, persistence và độ trễ p95/p99?
-8. **Thử sự cố:** đã diễn tập primary mất kết nối, replica bị lỗi, phân hoạch mạng, khôi phục node và resharding?
+1. **RPO/RTO:** What data-loss window and downtime are truly acceptable? Verify through drills.
+2. **Failure domains:** Are primary/replicas/Sentinels or Cluster masters/replicas placed across genuinely independent hosts/availability zones?
+3. **Networking and announced addresses:** Can clients reach the primary returned by Sentinel and all nodes advertised by Cluster? Can Cluster nodes reach each other over the cluster bus?
+4. **Java driver:** Does it support topology discovery, `MOVED`/`ASK`, reconnects, timeouts, idempotency, and `CROSSSLOT` error handling?
+5. **Key design:** Do keys sharing transactions, Lua scripts, or multi-key commands map to compatible slots? Do hash tags create hot shards?
+6. **Persistence/backups:** Are RDB/AOF policies, backups, and restore procedures verified?
+7. **Observability:** Are you tracking replication lag, Sentinel/Cluster status, slot coverage, CPU/RAM, network, persistence, and p95/p99 latency?
+8. **Failure testing:** Have you rehearsed primary disconnects, replica failures, network partitions, node recovery, and resharding?
 
-### Bảng sửa hiểu nhầm
+### Misconception Correction Table
 
-| Nhận định sai | Cách hiểu đúng |
+| Misconception | Accurate Understanding |
 | --- | --- |
-| “Ba máy Redis là Cluster.” | Cluster đòi hỏi cấu hình cluster mode, hash slots, giao tiếp node và client phù hợp. |
-| “Sentinel phân phối các key lên nhiều server.” | Sentinel giúp failover; các replica sao chép cùng keyspace. |
-| “Redis Cluster cần Sentinel để tự failover.” | Redis Cluster đã có cơ chế failover nội bộ. |
-| “Quorum 2 nghĩa là chỉ cần hai Redis replica.” | Sentinel quorum đếm Sentinel xác nhận sự cố; failover còn cần đa số tham gia bầu chọn. |
-| “Replication bảo đảm mọi ghi đã OK đều ở replica.” | Replication thường bất đồng bộ và có thể mất các ghi cuối khi failover. |
-| “Cluster cho phép transaction xuyên mọi master.” | Ranh giới hash slot hạn chế thao tác nguyên tử nhiều key. |
-| “Thêm seed node là xong phần Java.” | Cần client nhận biết Cluster, định tuyến slot và xử lý chuyển hướng/topology. |
-| “Cho mọi key vào cùng {all} sẽ tối ưu Cluster.” | Tất cả key dồn vào một slot, có thể thành nút thắt CPU/RAM. |
+| "Three Redis servers make a Cluster." | Cluster requires cluster-mode config, hash slots, inter-node bus communication, and a Cluster-aware client. |
+| "Sentinel distributes keys across multiple servers." | Sentinel coordinates failover; replicas copy the same keyspace. |
+| "Redis Cluster needs Sentinel to fail over." | Redis Cluster has its own built-in failover mechanism. |
+| "Quorum 2 means you only need two Redis replicas." | Sentinel quorum counts Sentinels agreeing on failure; failover also requires majority Sentinel authorization. |
+| "Replication guarantees every OK write is on replicas." | Replication is typically asynchronous and recent writes can be lost on failover. |
+| "Cluster allows transactions across any masters." | Hash slot boundaries constrain atomic multi-key operations. |
+| "Passing a seed node is all Java needs." | A Cluster-aware client is needed for slot routing, redirections, and topology refresh. |
+| "Putting every key under `{all}` optimizes Cluster." | Every key lands in one slot, turning one shard into a CPU/RAM bottleneck. |
 
-Khi quyết định kiến trúc Redis, hãy xét ba câu hỏi: **Lệnh thực thi tại node nào? Dữ liệu của các key được đặt chung hay tách trên nhiều master? Nếu node đó hỏng thì ai phát hiện và chọn node thay thế?** Standalone có một server cho một keyspace; Sentinel bổ sung giám sát và failover cho keyspace đó; Cluster chia keyspace theo hash slots và có cơ chế failover theo từng shard. Những khác biệt này quyết định cách ứng dụng Java tổ chức key, kết nối, retry và giám sát độ trễ khi hệ thống phát triển.
+When choosing a Redis architecture, ask three questions: **Which node executes commands? Are keys co-located or split across multiple masters? If a node fails, what detects it and picks a replacement?** Standalone uses one server for one keyspace; Sentinel adds monitoring and failover for that keyspace; Cluster shards the keyspace by hash slots and performs per-shard failover. These differences shape how Java applications organize keys, connections, retries, and latency monitoring as systems scale.

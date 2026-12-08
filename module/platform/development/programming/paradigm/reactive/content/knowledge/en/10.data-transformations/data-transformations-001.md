@@ -1,18 +1,18 @@
-# Biến đổi từng phần tử và giữ quan hệ một–một
+# Element-by-Element Transformation Preserving One-to-One Cardinality
 
-Trong một pipeline reactive, nhiều bước chỉ cần đổi cách biểu diễn của từng phần tử mà không thay đổi số lượng phần tử. Ví dụ, một luồng Order có thể được chuyển thành luồng OrderSummary, một chuỗi nhiệt độ có thể được chuẩn hóa sang độ Fahrenheit, hoặc một bản ghi database có thể được chuyển thành DTO trước khi trả về API. Với Reactor, toán tử **map** là lựa chọn cơ bản cho kiểu biến đổi một–một này.
+In a reactive pipeline, many steps only need to change the representation of each element without changing the number of elements. For example, a stream of `Order` objects can be converted into a stream of `OrderSummary` objects, a sequence of temperatures can be normalized to degrees Fahrenheit, or a database record can be converted into a DTO before returning from an API. With Reactor, the **map** operator is the fundamental choice for this kind of one-to-one transformation.
 
-Quan hệ một–một có nghĩa là mỗi giá trị được phát từ upstream và đi đến toán tử sẽ tạo ra đúng một giá trị tương ứng ở downstream. map không lọc phần tử, không tạo thêm publisher con và không tự chạy một tác vụ bất đồng bộ. Nó nhận một giá trị, áp dụng hàm biến đổi đồng bộ rồi phát kết quả. Hiểu đúng semantics này giúp chọn map thay vì filter, flatMap hoặc concatMap, đồng thời dự đoán được số lượng, thứ tự và cách lỗi đi qua pipeline.
+A one-to-one relationship means that each value emitted from upstream that reaches the operator produces exactly one corresponding value downstream. `map` does not filter elements, does not spawn additional inner publishers, and does not itself run an asynchronous task. It receives a value, applies a synchronous transformation function, and emits the result. Understanding these semantics accurately helps you choose `map` instead of `filter`, `flatMap`, or `concatMap`, while also predicting cardinality, ordering, and how errors flow through the pipeline.
 
-## 1. Biến đổi một–một là gì?
+## 1. What Is a One-to-One Transformation?
 
-Giả sử nguồn phát ba số nguyên:
+Suppose a source emits three integers:
 
 ~~~text
 1 -> 2 -> 3
 ~~~
 
-Ta muốn nhân mỗi giá trị với 10:
+We want to multiply each value by 10:
 
 ~~~text
 1 -> 10
@@ -20,9 +20,9 @@ Ta muốn nhân mỗi giá trị với 10:
 3 -> 30
 ~~~
 
-Mỗi phần tử đầu vào tạo ra đúng một phần tử đầu ra. Số lượng vẫn là ba, thứ tự vẫn theo thứ tự nguồn phát và kiểu dữ liệu có thể thay đổi từ Integer sang một kiểu khác.
+Each input element produces exactly one output element. The count remains three, the order still follows the source emission order, and the data type can change from `Integer` to another type.
 
-Trong Reactor:
+In Reactor:
 
 ~~~java
 Flux<Integer> numbers = Flux.just(1, 2, 3);
@@ -31,9 +31,9 @@ Flux<Integer> multiplied = numbers
     .map(number -> number * 10);
 ~~~
 
-map tạo một publisher mới mô tả phép biến đổi. Publisher nguồn không bị thay đổi. Khi có subscriber đăng ký multiplied, từng giá trị từ numbers được chuyển qua hàm mapper và kết quả được phát xuống downstream.
+`map` creates a new publisher describing the transformation. The source publisher is not mutated. When a subscriber subscribes to `multiplied`, each value from `numbers` is passed through the mapper function and the result is emitted downstream.
 
-Với Mono, semantics tương tự nhưng publisher chỉ có tối đa một giá trị:
+With `Mono`, the semantics are similar, except the publisher has at most one value:
 
 ~~~java
 Mono<String> normalizedName = Mono.just("  Nguyen An  ")
@@ -41,13 +41,13 @@ Mono<String> normalizedName = Mono.just("  Nguyen An  ")
     .map(String::toUpperCase);
 ~~~
 
-Nếu Mono phát một giá trị, mapper tạo một giá trị mới. Nếu Mono rỗng, mapper không được gọi và publisher kết quả vẫn rỗng. Nếu Mono kết thúc bằng lỗi, lỗi được truyền xuống và mapper không được gọi cho giá trị nào.
+If the `Mono` emits a value, the mapper produces a new value. If the `Mono` is empty, the mapper is not invoked and the resulting publisher remains empty. If the `Mono` terminates with an error, the error is propagated downstream and the mapper is not invoked for any value.
 
-## 2. Dùng map để chuyển đổi kiểu dữ liệu
+## 2. Using map to Convert Data Types
 
-Một ứng dụng thường nhận dữ liệu ở dạng phù hợp với tầng lưu trữ hoặc nguồn bên ngoài, sau đó chuyển thành kiểu phù hợp với tầng nghiệp vụ hoặc API. map giúp thực hiện việc chuyển đổi ngay trong pipeline.
+An application often receives data in a form suited for the persistence layer or an external source, and then converts it into a type suited for the business layer or API. `map` allows performing that conversion directly inside the pipeline.
 
-Ví dụ, repository phát các đơn hàng và service muốn trả về dữ liệu tóm tắt:
+For example, a repository emits orders and a service wants to return summary data:
 
 ~~~java
 record Order(
@@ -70,9 +70,9 @@ Flux<OrderSummary> summaries = orderRepository.findByCustomer(customerId)
     ));
 ~~~
 
-Mỗi Order tạo một OrderSummary. Publisher đầu vào là Flux<Order> và publisher đầu ra là Flux<OrderSummary>. Số lượng phần tử không đổi do mapper tạo đúng một summary cho mỗi order được nhận.
+Each `Order` produces one `OrderSummary`. The input publisher is `Flux<Order>` and the output publisher is `Flux<OrderSummary>`. The number of elements does not change because the mapper creates exactly one summary for each order received.
 
-Có thể tách phép biến đổi thành một method reference nếu logic đã có tên rõ ràng:
+You can extract the transformation into a method reference if the logic has a clear name:
 
 ~~~java
 private OrderSummary toSummary(Order order) {
@@ -87,27 +87,27 @@ Flux<OrderSummary> summaries = orderRepository.findByCustomer(customerId)
     .map(this::toSummary);
 ~~~
 
-Cách này giúp pipeline dễ đọc hơn khi phép biến đổi có nhiều trường hoặc cần tái sử dụng. Hàm toSummary nên tập trung vào việc chuyển đổi một giá trị, tránh thực hiện I/O hoặc thay đổi trạng thái bên ngoài.
+This approach makes the pipeline easier to read when the transformation has many fields or needs to be reused. The `toSummary` method should focus on converting a single value and avoid performing I/O or mutating external state.
 
-## 3. map giữ số lượng và thứ tự mà nó nhận được
+## 3. map Preserves the Count and Order It Receives
 
-Với một upstream phát tuần tự các phần tử A, B, C, toán tử map chuyển chúng thành f(A), f(B), f(C) theo đúng trình tự tín hiệu nhận được. Bản thân map không bỏ phần tử và không đổi thứ tự.
+Given an upstream sequentially emitting elements A, B, C, the `map` operator transforms them into f(A), f(B), f(C) in the exact signal order received. `map` itself neither drops elements nor reorders them.
 
-| Đặc điểm | Hành vi của map |
+| Characteristic | Behavior of map |
 | --- | --- |
-| Cardinality | Một giá trị đầu vào tạo một giá trị đầu ra |
-| Kiểu dữ liệu | Có thể đổi từ T sang R |
-| Thứ tự | Giữ thứ tự tín hiệu upstream đã phát |
-| Empty publisher | Vẫn empty; mapper không được gọi |
-| Error signal | Được chuyển tiếp; mapper không được gọi sau terminal error |
-| Mapper ném exception | Pipeline kết thúc bằng onError |
-| Mapper trả null | Không hợp lệ trong Reactive Streams; Reactor chuyển thành lỗi |
+| Cardinality | One input value produces one output value |
+| Data type | Can change from T to R |
+| Ordering | Preserves the order of signals emitted by upstream |
+| Empty publisher | Remains empty; mapper is not called |
+| Error signal | Forwarded; mapper is not called after a terminal error |
+| Mapper throws an exception | Pipeline terminates with onError |
+| Mapper returns null | Invalid in Reactive Streams; Reactor turns it into an error |
 
-Điểm “giữ thứ tự” cần được hiểu tại ranh giới của toán tử: map phát kết quả theo thứ tự mà nó nhận tín hiệu upstream. Nếu upstream trước đó đã kết hợp nhiều nguồn đồng thời và phát kết quả theo thứ tự hoàn tất, map không tự sắp xếp lại theo một khóa nghiệp vụ. Khi cần sắp xếp, phải dùng bước sắp xếp hoặc chiến lược kết hợp có semantics giữ thứ tự phù hợp.
+The "preserves ordering" point must be understood at the operator boundary: `map` emits results in the order it receives upstream signals. If an earlier upstream stage combined multiple concurrent sources and emitted results in completion order, `map` does not automatically sort them back by a business key. When sorting is needed, you must use a sorting step or a combination strategy with appropriate order-preserving semantics.
 
-## 4. Kết hợp nhiều map để biểu diễn các bước chuyển đổi
+## 4. Chaining Multiple map Operators to Express Transformation Steps
 
-Một giá trị có thể đi qua nhiều phép biến đổi nhỏ. Có thể nối nhiều map để mỗi bước thể hiện một ý nghĩa riêng:
+A value can go through several small transformations. You can chain multiple `map` operators so that each step expresses a distinct meaning:
 
 ~~~java
 Flux<String> displayNames = userRepository.findActiveUsers()
@@ -116,20 +116,20 @@ Flux<String> displayNames = userRepository.findActiveUsers()
     .map(String::toUpperCase);
 ~~~
 
-Pipeline lần lượt lấy tên hiển thị, loại bỏ khoảng trắng ở hai đầu và chuyển thành chữ hoa. Mỗi bước vẫn duy trì quan hệ một–một. Việc tách các phép biến đổi nhỏ thường giúp đọc, kiểm thử và tái sử dụng dễ hơn.
+The pipeline sequentially extracts the display name, trims leading and trailing whitespace, and converts it to uppercase. Each step still maintains a one-to-one relationship. Separating small transformations often makes reading, testing, and reuse easier.
 
-Nếu các bước quá đơn giản và chỉ có ý nghĩa khi kết hợp, có thể gộp chúng vào một mapper:
+If the steps are too trivial and only make sense together, you can combine them into a single mapper:
 
 ~~~java
 Flux<String> displayNames = userRepository.findActiveUsers()
     .map(user -> user.displayName().trim().toUpperCase());
 ~~~
 
-Hãy chọn cách thể hiện giúp người đọc hiểu nghiệp vụ. Không cần tạo một toán tử map cho mọi biểu thức nhỏ nếu nó làm pipeline dài và khó theo dõi. Ngược lại, một mapper quá lớn có thể che giấu nhiều quy tắc chuyển đổi và khiến test khó xác định nguyên nhân lỗi.
+Choose the style that helps readers understand the business logic. There is no need to create a `map` operator for every tiny expression if it makes the pipeline long and hard to follow. Conversely, an overly large mapper can hide multiple transformation rules and make it difficult in tests to pinpoint the cause of an error.
 
-## 5. map chạy hàm biến đổi đồng bộ trên thread phát tín hiệu
+## 5. map Runs the Transformation Function Synchronously on the Signal-Emitting Thread
 
-map không tự chuyển công việc sang scheduler khác. Mapper được gọi khi phần tử đi qua toán tử, trên thread đang thực thi tín hiệu tại vị trí đó. Nếu upstream phát đồng bộ trong lúc subscribe, mapper có thể chạy ngay trên thread gọi subscribe. Nếu upstream phát trên event-loop hoặc scheduler cụ thể, mapper thường chạy trên thread đó cho đến khi pipeline có ranh giới scheduler khác.
+`map` does not automatically switch work to another scheduler. The mapper is invoked when an element passes through the operator, on the thread executing the signal at that position. If upstream emits synchronously during `subscribe`, the mapper can run directly on the thread calling `subscribe`. If upstream emits on a specific event loop or scheduler, the mapper typically runs on that thread until the pipeline reaches another scheduler boundary.
 
 ~~~java
 Flux<Integer> result = Flux.range(1, 3)
@@ -139,9 +139,9 @@ Flux<Integer> result = Flux.range(1, 3)
     });
 ~~~
 
-Đoạn mã minh họa cách quan sát thread. Không nên dùng map để thực hiện một lời gọi blocking nặng trên event-loop. Nếu phải gọi thư viện blocking, hãy cô lập nguồn blocking bằng Mono.fromCallable hoặc Flux.defer kết hợp subscribeOn(Schedulers.boundedElastic()) theo đúng ranh giới. Nếu mapper chỉ thực hiện tính toán CPU, cần đánh giá chi phí và quyết định có cần chuyển sang scheduler CPU-bound hay không; việc chuyển thread cũng có overhead.
+This snippet illustrates how to observe the thread. You should not use `map` to perform heavy blocking calls on an event loop. If you must call a blocking library, isolate the blocking source with `Mono.fromCallable` or `Flux.defer` combined with `subscribeOn(Schedulers.boundedElastic())` at the proper boundary. If the mapper only performs CPU computation, evaluate its cost and decide whether to switch to a CPU-bound scheduler; thread switching also carries overhead.
 
-Ví dụ cô lập lời gọi blocking trước khi biến đổi:
+Example of isolating a blocking call before transforming:
 
 ~~~java
 Mono<User> user = Mono.fromCallable(() -> legacyRepository.findById(userId))
@@ -151,11 +151,11 @@ Mono<UserView> view = user
     .map(this::toUserView);
 ~~~
 
-fromCallable trì hoãn lời gọi đến subscription và subscribeOn đặt công việc blocking trên boundedElastic. map sau đó chuyển đổi kết quả trên thread phát tín hiệu. Nếu toUserView cũng thực hiện blocking hoặc tính toán rất nặng, cần đánh giá riêng thay vì cho rằng scheduler của nguồn tự động là lựa chọn tốt cho mọi bước.
+`fromCallable` defers the call until subscription and `subscribeOn` places the blocking work on `boundedElastic`. `map` then transforms the result on the signal-emitting thread. If `toUserView` also performs blocking or very heavy computation, evaluate it separately rather than assuming the source's scheduler is automatically a good choice for every step.
 
-## 6. Hàm mapper nên tập trung vào chuyển đổi
+## 6. Mapper Functions Should Focus on Transformation
 
-Một mapper dễ kiểm thử thường nhận một giá trị và trả về một giá trị mới, không phụ thuộc vào thời điểm thực thi hoặc trạng thái bên ngoài. Ví dụ tốt:
+A mapper that is easy to test typically takes a value and returns a new value, without depending on execution timing or external state. Good example:
 
 ~~~java
 OrderSummary toSummary(Order order) {
@@ -167,114 +167,114 @@ OrderSummary toSummary(Order order) {
 }
 ~~~
 
-Ngược lại, tránh dùng mapper như nơi thực hiện side effect:
+Conversely, avoid using a mapper as a place to perform side effects:
 
 ~~~java
-// Không nên: mapper vừa chuyển đổi vừa ghi dữ liệu ra ngoài.
+// Avoid: the mapper both transforms and writes data externally.
 Flux<OrderView> views = orders.map(order -> {
     auditRepository.save(order);
     return toView(order);
 });
 ~~~
 
-Đoạn mã trên khiến việc biến đổi dữ liệu phụ thuộc vào một thao tác ghi. Nếu pipeline được subscribe nhiều lần, thao tác ghi có thể lặp lại. Nếu thao tác ghi blocking, nó có thể chặn thread đang phát tín hiệu. Nếu ghi thất bại, mapper ném exception và pipeline kết thúc bằng lỗi.
+The code above makes data transformation depend on a write operation. If the pipeline is subscribed to multiple times, the write operation may be repeated. If the write operation is blocking, it can block the signal-emitting thread. If the write fails, the mapper throws an exception and the pipeline terminates with an error.
 
-Nếu cần thực hiện side effect, hãy thể hiện nó rõ ràng bằng một bước phù hợp và xác định semantics bất đồng bộ. doOnNext chỉ phù hợp cho hành động quan sát nhẹ như logging hoặc metric; nó không phải cơ chế compose một thao tác I/O có kết quả. Với một thao tác bất đồng bộ, thường cần flatMap để kết hợp publisher của thao tác đó.
+If you need to perform a side effect, express it explicitly with an appropriate step and clearly define its asynchronous semantics. `doOnNext` is only suitable for lightweight observation actions such as logging or metrics; it is not a mechanism for composing an I/O operation that produces a result. For an asynchronous operation, `flatMap` is typically needed to compose that operation's publisher.
 
-## 7. Xử lý null và giá trị vắng mặt
+## 7. Handling null and Absent Values
 
-Reactive Streams không cho phép publisher phát null qua onNext. Vì vậy, mapper không được trả null để biểu diễn “không có kết quả”. Trong Reactor, nếu mapper trả null, pipeline kết thúc bằng lỗi NullPointerException.
+Reactive Streams does not allow a publisher to emit `null` via `onNext`. Therefore, a mapper must not return `null` to represent "no result". In Reactor, if a mapper returns `null`, the pipeline terminates with a `NullPointerException`.
 
-Không nên viết:
+Avoid writing:
 
 ~~~java
 Mono<String> name = userMono
     .map(user -> user.nickname() == null ? null : user.nickname());
 ~~~
 
-Nếu nickname có thể vắng mặt, hãy chọn cách biểu diễn rõ ràng:
+If `nickname` can be absent, choose an explicit representation:
 
 ~~~java
 Mono<Optional<String>> nickname = userMono
     .map(user -> Optional.ofNullable(user.nickname()));
 ~~~
 
-Hoặc nếu yêu cầu nghiệp vụ là không phát kết quả khi nickname vắng mặt:
+Or, if the business requirement is to emit no result when `nickname` is absent:
 
 ~~~java
 Mono<String> nickname = userMono
     .flatMap(user -> Mono.justOrEmpty(user.nickname()));
 ~~~
 
-Ví dụ thứ hai dùng flatMap vì hàm chuyển đổi trả về Mono<String> có thể rỗng. Nếu chỉ cần biểu diễn một trường nullable bên trong một DTO và vẫn muốn một DTO cho mỗi user, map cùng Optional có thể giữ quan hệ một–một.
+The second example uses `flatMap` because the conversion function returns a `Mono<String>` that can be empty. If you only need to represent a nullable field inside a DTO and still want one DTO per user, `map` together with `Optional` can preserve the one-to-one relationship.
 
-## 8. Exception trong mapper trở thành onError
+## 8. Exceptions in the Mapper Become onError
 
-Mapper có thể ném exception khi dữ liệu không hợp lệ hoặc phép chuyển đổi thất bại. Reactor bắt exception phát sinh từ mapper và chuyển nó thành tín hiệu onError. Tín hiệu lỗi kết thúc pipeline hiện tại; các phần tử upstream tiếp theo không tiếp tục được xử lý qua mapper đó.
+A mapper can throw an exception when data is invalid or conversion fails. Reactor catches exceptions thrown by the mapper and turns them into an `onError` signal. The error signal terminates the current pipeline; subsequent upstream elements are no longer processed through that mapper.
 
 ~~~java
 Flux<Integer> parsed = Flux.just("10", "20", "abc", "40")
     .map(Integer::parseInt);
 ~~~
 
-Pipeline phát 10 và 20, sau đó Integer.parseInt("abc") ném NumberFormatException. Subscriber nhận onError; giá trị 40 phía sau không được xử lý trong subscription này.
+The pipeline emits `10` and `20`, then `Integer.parseInt("abc")` throws `NumberFormatException`. The subscriber receives `onError`; the subsequent value `40` is not processed in this subscription.
 
-Nếu lỗi chuyển đổi cần được ánh xạ sang lỗi miền nghiệp vụ, có thể dùng onErrorMap:
+If a transformation error needs to be mapped to a domain error, you can use `onErrorMap`:
 
 ~~~java
 Flux<Integer> parsed = rawValues
     .map(Integer::parseInt)
     .onErrorMap(NumberFormatException.class,
-        error -> new InvalidInputException("Giá trị số không hợp lệ", error));
+        error -> new InvalidInputException("Invalid numeric value", error));
 ~~~
 
-Nếu mỗi phần tử lỗi cần được thay bằng một kết quả khác và tiếp tục xử lý phần tử sau, cần thiết kế ranh giới phục hồi theo từng phần tử. Không nên giả định map tự bỏ qua phần tử lỗi. Có thể chuyển từng phần tử thành publisher con với flatMap và đặt xử lý lỗi bên trong publisher con, hoặc dùng một hàm chuyển đổi trả về kiểu kết quả thể hiện success/failure. Cách chọn phụ thuộc yêu cầu giữ hay bỏ lỗi của từng phần tử.
+If each failing element needs to be replaced with another result while continuing to process subsequent elements, you must design a per-element recovery boundary. Do not assume `map` automatically skips failing elements. You can convert each element into an inner publisher with `flatMap` and place error handling inside the inner publisher, or use a transformation function returning a result type representing success/failure. The choice depends on whether you need to preserve or drop per-element errors.
 
-## 9. Phân biệt map với filter, flatMap và concatMap
+## 9. Distinguishing map from filter, flatMap, and concatMap
 
-Các toán tử này có hình dạng tương tự nhưng semantics khác nhau. Chọn theo quan hệ giữa một phần tử đầu vào và kết quả mong muốn.
+These operators look similar in shape, but their semantics differ. Choose based on the relationship between one input element and the desired result.
 
-| Toán tử | Quan hệ cardinality | Mục đích |
+| Operator | Cardinality relationship | Purpose |
 | --- | --- | --- |
-| map | 1 -> 1 | Chuyển một giá trị thành một giá trị khác |
-| filter | 1 -> 0 hoặc 1 | Giữ hoặc loại bỏ phần tử theo điều kiện |
-| flatMap | 1 -> 0, 1 hoặc nhiều phần tử | Chuyển mỗi giá trị thành publisher con và hợp nhất kết quả; có thể chạy đồng thời |
-| concatMap | 1 -> 0, 1 hoặc nhiều phần tử | Chuyển mỗi giá trị thành publisher con và xử lý tuần tự theo thứ tự nguồn |
-| handle | 1 -> 0 hoặc 1 | Kết hợp kiểm tra và phát kết quả có điều kiện trong một callback |
+| map | 1 -> 1 | Converts one value into another value |
+| filter | 1 -> 0 or 1 | Keeps or drops an element based on a condition |
+| flatMap | 1 -> 0, 1, or many elements | Converts each value into an inner publisher and merges results; can run concurrently |
+| concatMap | 1 -> 0, 1, or many elements | Converts each value into an inner publisher and processes sequentially in source order |
+| handle | 1 -> 0 or 1 | Combines validation and conditional result emission in a single callback |
 
-Ví dụ dùng map khi mỗi đơn hàng tạo đúng một nhãn:
+Example using `map` when each order produces exactly one label:
 
 ~~~java
 Flux<String> labels = orders
     .map(order -> order.id() + ":" + order.status());
 ~~~
 
-Dùng filter khi chỉ muốn giữ đơn hàng đã thanh toán:
+Use `filter` when you only want to keep paid orders:
 
 ~~~java
 Flux<Order> paidOrders = orders
     .filter(order -> order.status() == OrderStatus.PAID);
 ~~~
 
-Dùng flatMap khi mỗi đơn hàng cần gọi một publisher khác để lấy thông tin giao hàng:
+Use `flatMap` when each order needs to call another publisher to fetch delivery information:
 
 ~~~java
 Flux<Delivery> deliveries = orders
     .flatMap(order -> deliveryClient.findByOrderId(order.id()));
 ~~~
 
-Dùng concatMap nếu các publisher con phải được xử lý lần lượt và kết quả phải giữ thứ tự nguồn:
+Use `concatMap` if inner publishers must be processed one after another and results must preserve source order:
 
 ~~~java
 Flux<Delivery> deliveriesInOrder = orders
     .concatMap(order -> deliveryClient.findByOrderId(order.id()));
 ~~~
 
-Đừng dùng map khi mapper trả về một Mono hoặc Flux mà bạn muốn hợp nhất. Nếu viết orders.map(order -> deliveryClient.findByOrderId(...)), kết quả sẽ là Flux<Mono<Delivery>>: một luồng chứa các publisher con chưa được flatten. flatMap hoặc concatMap thể hiện rõ việc đăng ký và kết hợp các publisher con.
+Do not use `map` when the mapper returns a `Mono` or `Flux` that you want to flatten. If you write `orders.map(order -> deliveryClient.findByOrderId(...))`, the result will be `Flux<Mono<Delivery>>`: a stream containing unflattened inner publishers. `flatMap` or `concatMap` clearly expresses subscribing to and combining those inner publishers.
 
-## 10. Biến đổi lồng nhau và cấu trúc dữ liệu
+## 10. Nested Transformations and Data Structures
 
-map phù hợp để chuyển đổi cấu trúc một phần tử mà không thay đổi số lượng phần tử của luồng. Ví dụ, một Customer có thể chứa địa chỉ và danh sách thông tin liên hệ; mapper có thể tạo DTO phẳng cho API:
+`map` is suitable for transforming an element's structure without changing the number of elements in the stream. For example, a `Customer` may contain an address and a list of contact entries; the mapper can build a flat DTO for the API:
 
 ~~~java
 Flux<CustomerView> views = customers
@@ -286,13 +286,13 @@ Flux<CustomerView> views = customers
     ));
 ~~~
 
-Mỗi customer tạo một view. Số liên hệ được tính thành một trường số, không phát thành nhiều phần tử. Nếu yêu cầu là phát riêng từng contact, quan hệ không còn một–một; khi đó cần flatMap hoặc một toán tử biến đổi luồng phù hợp.
+Each customer produces one view. The number of contacts is computed as a numeric field, rather than emitted as multiple elements. If the requirement is to emit each contact individually, the relationship is no longer one-to-one; in that case you need `flatMap` or an appropriate stream-transforming operator.
 
-Khi dữ liệu lồng nhau có thể null, cần xác định hợp đồng miền trước khi truy cập. Có thể dùng Optional, kiểu dữ liệu biểu diễn sự vắng mặt hoặc một hàm chuyển đổi có kiểm soát. Đừng để một chuỗi truy cập có thể null tạo lỗi bất ngờ mà không có test cho trường hợp đó.
+When nested data can be `null`, define the domain contract before accessing it. You can use `Optional`, a type representing absence, or a guarded transformation function. Do not let a potentially nullable access chain cause unexpected errors without tests covering that case.
 
-## 11. Kiểm thử phép biến đổi một–một
+## 11. Testing One-to-One Transformations
 
-Reactor Test cung cấp StepVerifier để kiểm tra các phần tử và terminal signal mà publisher phát ra. Một test cơ bản xác minh cả giá trị lẫn số lượng:
+Reactor Test provides `StepVerifier` to verify the elements and terminal signals emitted by a publisher. A basic test verifies both values and count:
 
 ~~~java
 Flux<Integer> transformed = Flux.just(1, 2, 3)
@@ -303,18 +303,18 @@ StepVerifier.create(transformed)
     .verifyComplete();
 ~~~
 
-expectNext(10, 20, 30) xác minh đúng ba giá trị theo đúng thứ tự; verifyComplete() xác minh nguồn kết thúc bình thường. Nếu mapper vô tình lọc phần tử hoặc phát sai giá trị, test sẽ thất bại.
+`expectNext(10, 20, 30)` verifies exactly three values in the exact order; `verifyComplete()` verifies that the source completes normally. If the mapper accidentally filters an element or emits a wrong value, the test will fail.
 
-Có thể kiểm tra trường hợp Mono rỗng:
+You can test the empty `Mono` case:
 
 ~~~java
 StepVerifier.create(Mono.<String>empty().map(String::toUpperCase))
     .verifyComplete();
 ~~~
 
-Mapper không được gọi vì không có giá trị. Có thể dùng một counter trong test để xác nhận điều đó, nhưng tránh đưa side effect vào mapper của code production chỉ để dễ test.
+The mapper is not called because there is no value. You can use a counter in a test to verify this, while avoiding putting side effects into mappers in production code just for testability.
 
-Kiểm tra lỗi từ mapper:
+Testing an error from the mapper:
 
 ~~~java
 StepVerifier.create(
@@ -324,30 +324,30 @@ StepVerifier.create(
     .verify();
 ~~~
 
-Test xác minh phần tử hợp lệ đầu tiên được phát, sau đó lỗi chuyển đổi kết thúc pipeline. Phần tử "30" không được phát sau lỗi. Với logic chuyển đổi nghiệp vụ, nên bổ sung unit test trực tiếp cho hàm mapper để kiểm tra biên dữ liệu, định dạng và các trường hợp không hợp lệ.
+The test verifies that the first valid element is emitted, and then the conversion error terminates the pipeline. The element `"30"` is not emitted after the error. For business transformation logic, you should add direct unit tests for the mapper function to check data boundaries, formatting, and invalid cases.
 
-## 12. Những lỗi thường gặp
+## 12. Common Pitfalls
 
-- **Dùng map để gọi một API bất đồng bộ:** mapper tạo Mono/Flux lồng nhau; dùng flatMap hoặc concatMap để compose publisher con.
-- **Nghĩ map thay đổi số lượng phần tử:** map giữ quan hệ một–một; dùng filter để loại bỏ hoặc flatMap để phát nhiều/không phần tử.
-- **Trả về null từ mapper:** Reactive Streams không cho phép null qua onNext; dùng Optional, publisher rỗng hoặc kiểu kết quả tường minh.
-- **Thực hiện I/O blocking trong mapper:** mapper chạy trên thread phát tín hiệu và có thể chặn event-loop; cô lập nguồn blocking bằng scheduler phù hợp.
-- **Đặt side effect vào mapper:** mỗi subscription có thể chạy lại nguồn và mapper; side effect có thể lặp ngoài dự kiến.
-- **Cho rằng mapper ném exception chỉ làm hỏng một phần tử:** exception thường kết thúc subscription bằng onError; muốn phục hồi từng phần tử phải đặt ranh giới xử lý lỗi theo từng phần tử.
-- **Dùng map để sắp xếp dữ liệu:** map chỉ biến đổi; nó giữ thứ tự nhận được chứ không sắp xếp theo khóa.
-- **Gộp quá nhiều logic vào một mapper:** hàm dài làm khó kiểm thử và khó xác định quy tắc nào gây lỗi; tách method khi cần.
-- **Cho rằng map tạo thread mới:** map không đổi scheduler; dùng publishOn/subscribeOn khi có yêu cầu thực thi cụ thể.
+- **Using `map` to call an asynchronous API:** the mapper produces nested `Mono`/`Flux`; use `flatMap` or `concatMap` to compose inner publishers.
+- **Thinking `map` changes the element count:** `map` preserves a one-to-one relationship; use `filter` to drop elements or `flatMap` to emit zero or many elements.
+- **Returning `null` from a mapper:** Reactive Streams does not allow `null` via `onNext`; use `Optional`, an empty publisher, or an explicit result type.
+- **Performing blocking I/O in a mapper:** the mapper runs on the signal-emitting thread and can block the event loop; isolate blocking sources with an appropriate scheduler.
+- **Putting side effects in a mapper:** each subscription can re-run the source and mapper; side effects may repeat unexpectedly.
+- **Assuming a mapper throwing an exception only corrupts one element:** an exception normally terminates the subscription with `onError`; per-element recovery requires placing an error-handling boundary per element.
+- **Using `map` to sort data:** `map` only transforms; it preserves the order received rather than sorting by a key.
+- **Packing too much logic into a single mapper:** long functions hinder testing and make it hard to identify which rule caused an error; extract methods when needed.
+- **Assuming `map` creates a new thread:** `map` does not switch schedulers; use `publishOn`/`subscribeOn` when specific execution threading is required.
 
-## 13. Quy trình chọn toán tử cho một phép biến đổi
+## 13. Process for Choosing an Operator for a Transformation
 
-Trước khi viết một bước xử lý, hãy xác định quan hệ giữa một phần tử đầu vào và kết quả:
+Before writing a processing step, determine the relationship between an input element and the result:
 
-1. Nếu mỗi giá trị tạo đúng một giá trị mới, dùng map.
-2. Nếu giá trị có thể bị loại bỏ theo điều kiện, dùng filter hoặc handle.
-3. Nếu một giá trị dẫn đến một publisher khác, dùng flatMap hoặc concatMap tùy yêu cầu concurrency và thứ tự.
-4. Nếu mapper có thể không tạo kết quả, biểu diễn rõ bằng Mono.empty, Optional hoặc một kiểu kết quả phù hợp; không trả null.
-5. Nếu mapper có thể lỗi, xác định lỗi có nên kết thúc toàn pipeline hay được phục hồi riêng cho phần tử đó.
-6. Nếu mapper thực hiện blocking hoặc tính toán nặng, xác định scheduler và giới hạn tài nguyên trước khi triển khai.
-7. Viết test cho số lượng, thứ tự, giá trị, empty và lỗi.
+1. If each value produces exactly one new value, use `map`.
+2. If a value may be dropped conditionally, use `filter` or `handle`.
+3. If one value leads to another publisher, use `flatMap` or `concatMap` depending on concurrency and ordering requirements.
+4. If the mapper might produce no result, express it explicitly with `Mono.empty`, `Optional`, or an appropriate result type; never return `null`.
+5. If the mapper can fail, decide whether the error should terminate the entire pipeline or be recovered individually for that element.
+6. If the mapper performs blocking or heavy computation, determine the scheduler and resource limits before implementation.
+7. Write tests for count, order, values, emptiness, and errors.
 
-map là toán tử cốt lõi để chuyển đổi từng phần tử trong Mono và Flux mà giữ quan hệ một–một. Nó làm pipeline thể hiện rõ việc đổi kiểu hoặc tạo một biểu diễn mới, đồng thời giữ nguyên số lượng và thứ tự tín hiệu mà nó nhận được. Khi cần lọc, phát nhiều kết quả, gọi publisher bất đồng bộ hoặc phục hồi lỗi theo từng phần tử, hãy chọn toán tử có semantics tương ứng. Mapper nên tập trung vào chuyển đổi giá trị, không trả null, không chặn thread và không che giấu side effect. Với những nguyên tắc này, các bước biến đổi dữ liệu trong Reactor sẽ dễ đọc, kiểm thử và kết hợp thành pipeline lớn hơn.
+`map` is the core operator for transforming individual elements in `Mono` and `Flux` while preserving a one-to-one relationship. It makes the pipeline clearly express type conversion or creating a new representation, while preserving the count and order of signals it receives. When you need to filter, emit multiple results, call an asynchronous publisher, or recover from errors per element, choose the operator with the corresponding semantics. Mappers should focus on value transformation, never return `null`, never block threads, and never hide side effects. Following these principles makes data transformation steps in Reactor easier to read, test, and compose into larger pipelines.

@@ -1,166 +1,166 @@
-# Ghép cặp trọng số và bài toán phân công
+# Weighted Matching and the Assignment Problem
 
-## 1. Bài toán và phạm vi
+## 1. Problem and Scope
 
-**Ghép cặp (matching)** trên một đồ thị là tập cạnh mà không có hai cạnh nào chung đỉnh. Trong **đồ thị hai phía (bipartite graph)**, các đỉnh chia thành phía trái L và phía phải R, cạnh chỉ nối một đỉnh trái với một đỉnh phải.
+A **matching** in a graph is a set of edges in which no two edges share a vertex. In a **bipartite graph**, vertices are partitioned into left side L and right side R, and edges only connect a left vertex to a right vertex.
 
-**Bài toán phân công (assignment)** là trường hợp quan trọng của ghép cặp hai phía. Hãy coi L là người/robot/máy và R là công việc/vị trí. Chi phí hoặc điểm lợi ích của cặp người i–công việc j được cho bởi một ô ma trận. Mỗi người nhận nhiều nhất một việc và mỗi việc được dùng nhiều nhất một lần.
+The **assignment problem** is a major special case of bipartite matching. Think of L as people/robots/machines and R as jobs/slots. The cost or profit score of pairing person i with job j is given by a matrix cell. Each person receives at most one job and each job is used at most once.
 
-Ví dụ thực tế: gán nhân viên theo kỹ năng; phân bổ robot đến trạm sạc; gán tác vụ cho máy xử lý; phân bổ quảng cáo vào vị trí hiển thị; chọn các cặp người–việc đem lại doanh thu lớn nhất.
+Real-world examples: assigning staff by skill; dispatching robots to charging stations; allocating tasks to processors; placing ads into display slots; selecting person–job pairs that maximize total revenue.
 
-Trước khi chọn thuật toán, phải phân biệt **ba yêu cầu**:
+Before selecting an algorithm, distinguish **three requirements**:
 
-1. **Min-cost full assignment:** tất cả n người phải được ghép; tổng chi phí nhỏ nhất.
-2. **Max-weight full assignment:** tất cả n người phải được ghép; tổng lợi ích lớn nhất.
-3. **Max-weight optional matching:** người có thể không được ghép nếu ghép làm giảm lợi ích; tối đa tổng điểm của các cặp được chọn.
+1. **Min-cost full assignment:** all n people must be matched; minimize total cost.
+2. **Max-weight full assignment:** all n people must be matched; maximize total profit.
+3. **Max-weight optional matching:** people may remain unmatched if matching reduces profit; maximize total score of selected pairs.
 
-Bài học sử dụng **Hungarian (Kuhn–Munkres)** cho ma trận hình chữ nhật và kỹ thuật thêm **công việc ảo** để giải matching tùy chọn. Trình bày cách sửa ghép cặp qua đường tăng, thế vị đối ngẫu, chi phí giảm, chứng chỉ tối ưu, ví dụ chi phí âm, code **Java 17 BigInteger**, kiểm thử độc lập và ranh giới áp dụng.
+This lesson uses the **Hungarian (Kuhn–Munkres)** algorithm for rectangular matrices and the **dummy jobs** technique to solve optional matching. It covers revising pairings via augmenting paths, dual potentials, reduced costs, optimality certificates, negative-cost examples, **Java 17 BigInteger** code, independent testing, and applicability boundaries.
 
-Hungarian chuẩn ở đây giả định **mọi cặp trong ma trận là hợp lệ**. Bài toán có cặp bị cấm hoặc dung lượng công việc lớn hơn một cần mô hình khác/phiên bản thuật toán phù hợp.
+Standard Hungarian here assumes **every pair in the matrix is valid**. Problems with forbidden pairs or job capacities greater than one require a different model or tailored algorithm variant.
 
-## 2. Matching thường, matching trọng số và assignment khác nhau thế nào?
+## 2. How Do Unweighted Matching, Weighted Matching, and Assignment Differ?
 
-Với matching M, số cặp là \(|M|\).
+For a matching M, the number of pairs is \(|M|\).
 
-- **Maximum-cardinality matching:** tối đa \(|M|\), không xét trọng số.
-- **Maximum-weight matching:** tối đa \(\sum_{(i,j)\in M}w_{ij}\).
-- **Min-cost full assignment:** tối thiểu tổng chi phí nhưng phải ghép hết phía trái.
-- **Max-weight full assignment:** tối đa lợi ích nhưng vẫn phải ghép hết phía trái.
+- **Maximum-cardinality matching:** maximize \(|M|\), ignoring weights.
+- **Maximum-weight matching:** maximize \(\sum_{(i,j)\in M}w_{ij}\).
+- **Min-cost full assignment:** minimize total cost while matching the entire left side.
+- **Max-weight full assignment:** maximize profit while still matching the entire left side.
 
-**Tối đa số cặp** và **tối đa tổng trọng số** không đồng nghĩa. Nếu mọi lợi ích âm và cho phép bỏ các cặp, matching rỗng có tổng 0 tốt hơn mọi matching có tổng âm. Một bài yêu cầu tối đa số cặp trước rồi mới tối đa điểm là **mục tiêu từ điển hai tầng**, không phải max-weight optional thông thường.
+**Maximizing pair count** and **maximizing total weight** are not synonymous. If all profits are negative and leaving vertices unmatched is permitted, the empty matching of sum 0 beats any negative-sum matching. A problem asking to maximize pair count first and then maximize score is a **two-level lexicographic objective**, not standard max-weight optional matching.
 
-Cũng phải phân biệt **maximal matching** (không thể thêm một cạnh mà không phá tính matching) với **maximum matching** (có số cặp nhiều nhất). Một matching maximal chưa chắc có số cặp lớn nhất, lại càng chưa chắc tối ưu trọng số.
+Also distinguish **maximal matching** (no single edge can be added without breaking the matching property) from **maximum matching** (largest pair count). A maximal matching need not have the largest pair count, and still less optimize weight.
 
-### Hàng và cột trong bài toán phân công
+### Rows and Columns in Assignment
 
-Cho n người (hàng), m công việc (cột).
+Given n people (rows), m jobs (columns).
 
-- **n=m**: ghép đủ mọi người có thể đồng thời dùng hết mọi việc.
-- **n<m**: ghép đủ n người, để trống m−n công việc.
-- **n>m**: không thể ghép đủ mọi người vào công việc thật nếu mỗi công việc chỉ có một slot.
+- **n=m**: all people can be matched while simultaneously filling all jobs.
+- **n<m**: all n people are matched, leaving m−n jobs idle.
+- **n>m**: impossible to match all people to real jobs if each job has only one slot.
 
-Trong phần min-cost và max-weight full của code, hợp đồng là **n≤m**, mọi hàng bắt buộc có một cột phân biệt. Khi n>m, API full sẽ từ chối. Optional matching cho phép người không được ghép và hoạt động được khi n>m.
+In the full min-cost and max-weight code, the contract is **n≤m**, requiring every row to receive a distinct column. When n>m, the full API rejects the input. Optional matching allows leaving people unmatched and works even when n>m.
 
-**Trọng số âm vẫn hợp lệ.** Chi phí âm có thể là ưu đãi/hoàn tiền; điểm lợi ích âm có thể là rủi ro hoặc thiệt hại. Không được coi chi phí âm là “không có cạnh”. Một cặp **bị cấm** cần được biểu diễn bằng sự không tồn tại của cạnh hoặc mô hình ràng buộc riêng.
+**Negative weights are valid.** Negative costs can model rebates/incentives; negative profits can model risks or losses. Do not treat negative costs as "no edge". A **forbidden** pair must be represented by the absence of an edge or a dedicated constraint model.
 
-## 3. Mô hình toán học của full assignment
+## 3. Mathematical Model of Full Assignment
 
-Gọi \(c_{ij}\) là chi phí giao việc j cho người i. Đặt biến nhị phân \(x_{ij}\in\{0,1\}\) với ý nghĩa bằng 1 khi giao cặp (i,j).
+Let \(c_{ij}\) be the cost of assigning job j to person i. Introduce binary variables \(x_{ij}\in\{0,1\}\) equal to 1 when pair `(i,j)` is chosen.
 
-Hàm mục tiêu:
+Objective function:
 
 \[
 \min\sum_{i=1}^{n}\sum_{j=1}^{m}c_{ij}x_{ij}.
 \]
 
-Ràng buộc mỗi người đúng một việc:
+Each person gets exactly one job:
 
 \[
 \sum_{j=1}^{m}x_{ij}=1\quad\forall i.
 \]
 
-Ràng buộc một việc tối đa một người:
+Each job gets at most one person:
 
 \[
 \sum_{i=1}^{n}x_{ij}\le1\quad\forall j.
 \]
 
-Cần có **n≤m** để ghép đủ n người vào m công việc khi mọi ô đều là cặp khả thi.
+We need **n≤m** to match all n people to m jobs when every cell is feasible.
 
-Nếu mô tả một nghiệm bằng mảng \(\pi(i)\), với \(\pi(i)\) là công việc của người i, thì mọi \(\pi(i)\) phải khác nhau và:
+Representing a solution as an array \(\pi(i)\), where \(\pi(i)\) is person i's job, all \(\pi(i)\) must be distinct and:
 
 \[
 C(\pi)=\sum_{i=1}^{n}c_{i,\pi(i)}.
 \]
 
-Với n=m có n! hoán vị; với n<m có \(m!/(m-n)!\) phép gán. Duyệt mọi trường hợp tăng nhanh theo giai thừa, vì vậy cần thuật toán tối ưu cấu trúc như Hungarian.
+With n=m there are `n!` permutations; with n<m there are \(m!/(m-n)!\) assignments. Enumerating all cases grows factorially, so a structure-exploiting algorithm like Hungarian is needed.
 
-Trong Java, chỉ số người/công việc là **0-based**; công thức toán học trên dùng chỉ số 1-based để dễ đọc.
+In Java, person/job indices are **0-based**; the mathematical formulas above use 1-based indexing for readability.
 
-## 4. Ví dụ chi phí nhỏ nhất 3×3
+## 4. 3×3 Minimum-Cost Example
 
-Ma trận chi phí:
+Cost matrix:
 
-| Người / Việc | 0 | 1 | 2 |
+| Person / Job | 0 | 1 | 2 |
 |---|---:|---:|---:|
 | 0 | 4 | 1 | 3 |
 | 1 | 2 | 0 | 5 |
 | 2 | 3 | 2 | 2 |
 
-Một phân công tối ưu:
-- Người 0 → việc 1: chi phí 1.
-- Người 1 → việc 0: chi phí 2.
-- Người 2 → việc 2: chi phí 2.
+An optimal assignment:
+- Person 0 → job 1: cost 1.
+- Person 1 → job 0: cost 2.
+- Person 2 → job 2: cost 2.
 
-Tổng bằng **5**, mảng công việc theo người là **[1,0,2]**. Không có hai người dùng cùng một việc.
+Total equals **5**, job-by-person array is **[1,0,2]**. No two people share a job.
 
-Với chỉ ba hàng, có thể liệt kê cả 3!=6 cách để kiểm chứng; với n lớn hơn, không thể coi liệt kê giai thừa là thuật toán chính.
+With only three rows, all `3!=6` possibilities can be listed to verify; for larger n, factorial enumeration cannot serve as the main algorithm.
 
-### Bẫy của greedy
+### The Greedy Trap
 
-Cho ma trận:
+Given matrix:
 
-| Người / Việc | 0 | 1 |
+| Person / Job | 0 | 1 |
 |---|---:|---:|
 | 0 | 1 | 2 |
 | 1 | 2 | 100 |
 
-Nếu chọn công việc rẻ nhất trước cho người 0, ta chọn cột 0 chi phí 1 và buộc người 1 nhận cột 1 chi phí 100; tổng **101**.
+Picking the cheapest job first for person 0 selects column 0 at cost 1, forcing person 1 into column 1 at cost 100; total **101**.
 
-Nhưng nếu đảo:
-- Người 0 → việc 1: chi phí 2.
-- Người 1 → việc 0: chi phí 2.
+Instead, swapping:
+- Person 0 → job 1: cost 2.
+- Person 1 → job 0: cost 2.
 
-Tổng chỉ **4**, là tối ưu. Như vậy **chọn cặp rẻ nhất tại từng bước không đủ**, vì một công việc rẻ cho người đầu có thể là lựa chọn không thể thay thế cho người sau.
+Total is only **4**, which is optimal. Thus **picking the cheapest pair at each step is insufficient**, because a cheap job for an early person may be irreplaceable for a later person.
 
-Hungarian có khả năng **điều chỉnh lại các cặp đã gán** bằng đường tăng, nên không mắc lỗi chốt cứng lựa chọn ban đầu.
+Hungarian can **revise already assigned pairs** via augmenting paths, avoiding greedy lock-in.
 
-## 5. Đường xen kẽ và đường tăng
+## 5. Alternating Paths and Augmenting Paths
 
-**Đường xen kẽ (alternating path)** gồm những cạnh lần lượt thuộc matching và chưa thuộc matching. Nếu nó bắt đầu ở một người chưa được ghép và kết thúc ở một công việc chưa được dùng, lật trạng thái ghép dọc đường sẽ tạo một matching có **thêm một cặp**.
+An **alternating path** consists of edges alternating between inside the matching and outside the matching. If it starts at an unmatched person and ends at an unused job, flipping matched states along the path yields a matching with **one more pair**.
 
-Ví dụ người A muốn việc X nhưng X đã thuộc B; nếu B có thể chuyển sang việc Y còn trống, ta dịch B sang Y, nhường X cho A. Quá trình dịch có thể qua nhiều người và việc, nhưng kết quả vẫn không trùng cột.
+For instance, person A wants job X, which belongs to B; if B can move to a vacant job Y, we move B to Y and yield X to A. This shifting chain can span multiple people and jobs while still keeping columns distinct.
 
-Hungarian xây **matching tăng dần theo hàng**. Ở vòng i, các hàng 1..i−1 đã được ghép; thuật toán tìm một đường tăng để ghép thêm hàng i, có thể xoay lại những cặp cũ.
+Hungarian builds the **matching incrementally row by row**. At iteration i, rows 1..i−1 are already matched; the algorithm finds an augmenting path to add row i, potentially rotating old pairs.
 
-Tuy nhiên, một đường tăng bất kỳ chỉ cải thiện **số cặp**. Muốn còn tối ưu **tổng chi phí**, Hungarian sử dụng **thế vị (potentials)** và **chi phí giảm (reduced costs)** để quyết định đường tăng và điều chỉnh giá.
+However, an arbitrary augmenting path only improves **pair count**. To optimize **total cost** as well, Hungarian uses **potentials** and **reduced costs** to guide augmenting paths and adjust prices.
 
-## 6. Thế vị đối ngẫu và cạnh chặt
+## 6. Dual Potentials and Tight Edges
 
-Với full assignment n≤m, đặt:
-- \(u_i\): thế vị của hàng i.
-- \(v_j\): thế vị của cột j.
-- \(r_{ij}=c_{ij}-u_i-v_j\): chi phí giảm.
+For full assignment with n≤m, let:
+- \(u_i\): potential of row i.
+- \(v_j\): potential of column j.
+- \(r_{ij}=c_{ij}-u_i-v_j\): reduced cost.
 
-Đối ngẫu cho bài toán min-cost có dạng:
+The dual of the min-cost problem has the form:
 
 \[
 \max\left(\sum_i u_i+\sum_j v_j\right)
 \]
 
-với ràng buộc:
+subject to:
 
 \[
 u_i+v_j\le c_{ij},\qquad v_j\le0.
 \]
 
-Khi các ràng buộc đúng, mọi \(r_{ij}\ge0\). Một cạnh với r_ij=0 gọi là **cạnh chặt (tight edge)**.
+When the constraints hold, all \(r_{ij}\ge0\). An edge with `r_ij=0` is called a **tight edge**.
 
-### Khởi tạo với chi phí âm
+### Initialization with Negative Costs
 
-Cách khởi tạo dễ kiểm chứng:
+An easily verified initialization:
 
 \[
 u_i=\min_j c_{ij},\qquad v_j=0.
 \]
 
-Khi đó u_i+v_j≤c_ij ngay từ đầu, **kể cả chi phí âm**. Ví dụ hàng [4,−2,3,1] có u_i=−2, mọi reduced cost không âm.
+Then `u_i+v_j≤c_ij` holds from the outset, **even with negative costs**. For instance, row `[4,−2,3,1]` has `u_i=−2`, keeping all reduced costs non-negative.
 
-Không cần cộng hằng số vào ma trận chỉ để loại số âm; cũng không được tự thay chi phí âm thành 0.
+There is no need to shift the matrix by a constant just to remove negatives; nor should negative costs ever be replaced with 0.
 
-### Vì sao nghiệm chặt là tối ưu?
+### Why Is a Tight Solution Optimal?
 
-Với mọi matching ghép đủ hàng và thế vị đối ngẫu khả thi:
+For every row-saturating matching and feasible dual potentials:
 
 \[
 \sum_i c_{i,\pi(i)}
@@ -168,188 +168,188 @@ Với mọi matching ghép đủ hàng và thế vị đối ngẫu khả thi:
 \ge\sum_i u_i+\sum_j v_j.
 \]
 
-Tổng đối ngẫu là **cận dưới** của tổng chi phí matching.
+The dual sum is a **lower bound** on the total cost of any matching.
 
-Nếu:
-1. Mọi cạnh được chọn đều chặt: \(u_i+v_{\pi(i)}=c_{i,\pi(i)}\).
-2. Mọi cột không được dùng có \(v_j=0\).
+If:
+1. Every chosen edge is tight: \(u_i+v_{\pi(i)}=c_{i,\pi(i)}\).
+2. Every unused column has \(v_j=0\).
 
-Thì:
+Then:
 
 \[
 \boxed{\sum_i c_{i,\pi(i)}=\sum_i u_i+\sum_j v_j}.
 \]
 
-Matching đã đạt **cận dưới đối ngẫu**, nên không tồn tại matching nào có tổng nhỏ hơn. Đây là chứng minh tối ưu; không chỉ là kiểm thử thực nghiệm.
+The matching attains the **dual lower bound**, so no matching can have a smaller total. This is a mathematical proof of optimality, not just empirical testing.
 
-**Vì sao v_j≤0?** Ràng buộc mỗi cột “được dùng tối đa một lần” là bất đẳng thức ≤1 trong bài toán tối thiểu hóa, nên biến đối ngẫu tương ứng không dương. Ràng buộc mỗi hàng “đúng một lần” là đẳng thức nên u_i không bị cố định dấu.
+**Why `v_j≤0`?** Each column constraint "used at most once" is a `≤1` inequality in a minimization problem, so the corresponding dual variable is non-positive. Each row constraint "exactly once" is an equality, so `u_i` is unconstrained in sign.
 
-## 7. Hungarian hình chữ nhật: dữ liệu và cập nhật
+## 7. Rectangular Hungarian: Data and Updates
 
-Một cài đặt phổ biến dùng chỉ số nội bộ 1-based, riêng **cột 0** là cột giả hỗ trợ bắt đầu đường tăng.
+A common implementation uses 1-based internal indexing, with **column 0** serving as a dummy column to initiate augmenting paths.
 
-Các mảng:
-- **u, v**: thế vị hàng và cột.
-- **p[j]**: hàng hiện đang ghép với cột j; p[j]=0 nếu cột trống.
-- **p[0]**: hàng mới cần gán.
-- **way[j]**: cột đứng trước để truy ngược đường tăng đến j.
-- **used[j]**: cột đã được đưa vào cây xen kẽ trong lượt hiện tại.
-- **minv[j]**: reduced-cost/slack tốt nhất hiện tại để tới cột j từ cây xen kẽ.
+Arrays:
+- **u, v**: row and column potentials.
+- **p[j]**: row currently matched to column j; `p[j]=0` if column is free.
+- **p[0]**: new row being assigned.
+- **way[j]**: previous column for tracing the augmenting path to j.
+- **used[j]**: whether column j has been added to the alternating tree in the current pass.
+- **minv[j]**: best known reduced-cost/slack to reach column j from the alternating tree.
 
-Ở vòng thêm hàng i:
-1. Gán p[0]=i, j0=0, các minv chưa biết, used=false.
-2. Tại cột j0, đánh dấu used[j0]=true và lấy hàng i0=p[j0].
-3. Với cột j chưa dùng, tính cur=c[i0][j]−u[i0]−v[j].
-4. Nếu cur tốt hơn minv[j], cập nhật minv[j] và way[j]=j0.
-5. Chọn Δ là minv nhỏ nhất của các cột chưa dùng.
-6. Với cột used, tăng u[p[j]] thêm Δ, giảm v[j] đi Δ. Với cột chưa dùng có slack đã biết, trừ Δ khỏi minv[j].
-7. Chọn cột j1 có slack nhỏ nhất. Nếu p[j1]!=0 thì tiếp tục mở rộng cây; nếu p[j1]==0 thì đã gặp cột trống.
-8. Truy ngược way[] và **xoay matching** dọc đường tăng để thêm hàng i.
+In the pass adding row i:
+1. Set `p[0]=i`, `j0=0`, `minv` unknown, `used=false`.
+2. At column `j0`, mark `used[j0]=true` and take `i0=p[j0]`.
+3. For each unused column j, compute `cur=c[i0][j]−u[i0]−v[j]`.
+4. If `cur` improves on `minv[j]`, update `minv[j]` and `way[j]=j0`.
+5. Pick `Δ` as the smallest `minv` among unused columns.
+6. For used columns, add `Δ` to `u[p[j]]` and subtract `Δ` from `v[j]`. For unused columns with known slack, subtract `Δ` from `minv[j]`.
+7. Pick column `j1` achieving the minimum slack. If `p[j1]!=0`, continue expanding the tree; if `p[j1]==0`, a free column is reached.
+8. Trace `way[]` backward and **rotate the matching** along the augmenting path to insert row i.
 
-**Tính an toàn của Δ:** do Δ là slack nhỏ nhất, trừ Δ không khiến slack nào trở thành âm. Các thế vị được chỉnh để giữ cạnh chặt cần thiết và tạo thêm ít nhất một cạnh chặt mới. Với m≥n, khi đang ghép hàng i và chỉ i−1 hàng đã có việc, luôn có cột trống để hoàn thành đường tăng.
+**Safety of `Δ`:** since `Δ` is the smallest slack, subtracting `Δ` never turns any slack negative. Potentials adjust to keep needed tight edges tight and create at least one new tight edge. With `m≥n`, when matching row i and only `i−1` rows hold jobs, a free column always exists to complete the augmenting path.
 
-Nếu nhiều cột bằng reduced cost, có thể chọn theo ID cột để tái lập output. Nhưng **một nghiệm được chọn có thứ tự xác định không chứng minh nghiệm tối ưu là duy nhất**.
+When multiple columns tie on reduced cost, tie-breaking by column ID ensures reproducible output. However, **picking one deterministically does not prove the optimal solution is unique**.
 
-## 8. Ma trận hình chữ nhật và chi phí âm
+## 8. Rectangular Matrices and Negative Costs
 
-Xét 3 người, 4 công việc:
+Consider 3 people, 4 jobs:
 
-| Người / Việc | 0 | 1 | 2 | 3 |
+| Person / Job | 0 | 1 | 2 | 3 |
 |---|---:|---:|---:|---:|
 | 0 | 4 | −2 | 3 | 1 |
 | 1 | 2 | 0 | 5 | 2 |
 | 2 | 3 | −1 | 2 | −4 |
 
-Một lời giải tối ưu là:
-- Người 0 → việc 1, chi phí −2.
-- Người 1 → việc 0, chi phí 2.
-- Người 2 → việc 3, chi phí −4.
-- Việc 2 để trống.
+An optimal solution is:
+- Person 0 → job 1, cost −2.
+- Person 1 → job 0, cost 2.
+- Person 2 → job 3, cost −4.
+- Job 2 left unused.
 
-Tổng **−4**, output columns=[1,0,3].
+Total **−4**, output `columns=[1,0,3]`.
 
-Tổng âm không gây lỗi: nếu chi phí âm biểu diễn khoản hoàn tiền, mục tiêu minimization vẫn hợp lệ. Hungarian xử lý âm thông qua thế vị khả thi, không phải bằng cách thay chúng thành dương.
+A negative total causes no error: if negative costs represent rebates, minimization remains valid. Hungarian handles negatives through feasible potentials, not by shifting them positive.
 
-**n<m:** có việc không được dùng là bình thường, vì ràng buộc cột là ≤1, không phải =1.
+**n<m:** leaving jobs unused is normal, because column constraints are `≤1`, not `=1`.
 
-**n>m:** không có full assignment bão hòa mọi hàng. Muốn cho phép bỏ người, cần mô hình optional matching; muốn mỗi việc nhận nhiều người, cần mô hình sức chứa.
+**n>m:** no full assignment saturating all rows exists. To allow dropping people, use optional matching; to allow a job to take multiple people, use a capacitated model.
 
-## 9. Tối đa lợi ích nhưng vẫn buộc ghép tất cả
+## 9. Maximizing Profit While Requiring Everyone Matched
 
-Nếu bảng là **điểm lợi ích** thay vì chi phí:
+If the table holds **profit scores** instead of costs:
 
-| Người / Việc | 0 | 1 | 2 |
+| Person / Job | 0 | 1 | 2 |
 |---|---:|---:|---:|
 | 0 | 8 | 4 | 7 |
 | 1 | 7 | 6 | 6 |
 | 2 | 5 | 9 | 8 |
 
-Một matching tối ưu full:
-- Người 0→việc 0: lợi ích 8.
-- Người 1→việc 2: lợi ích 6.
-- Người 2→việc 1: lợi ích 9.
-- Tổng **23**.
+An optimal full matching:
+- Person 0 → job 0: profit 8.
+- Person 1 → job 2: profit 6.
+- Person 2 → job 1: profit 9.
+- Total **23**.
 
-Để giải bằng Hungarian min-cost, đặt:
+To solve with min-cost Hungarian, set:
 
 \[
 c_{ij}=-w_{ij}.
 \]
 
-Vì **số cặp bắt buộc đúng n**, cực tiểu tổng −w tương đương cực đại tổng w. Chạy Hungarian trên cost đối dấu rồi đổi dấu total.
+Because the **number of pairs is forced to be exactly n**, minimizing the sum of `−w` is equivalent to maximizing the sum of `w`. Run Hungarian on negated costs, then negate the returned total.
 
-Không dùng trị tuyệt đối của trọng số; điều đó có thể phá thứ tự tối ưu.
+Do not take absolute values of weights; that can destroy optimal ordering.
 
-**Lưu ý tràn số của Java:** Long.MIN_VALUE không thể đổi dấu bằng long thông thường. Code chuyển mỗi phần tử sang **BigInteger** trước khi .negate(), bảo đảm an toàn cho cả Long.MIN_VALUE và tổng vượt long.
+**Java overflow warning:** `Long.MIN_VALUE` cannot be negated in plain `long`. The code converts each entry to **`BigInteger`** before calling `.negate()`, safely handling both `Long.MIN_VALUE` and sums exceeding `long`.
 
-Có thể có nhiều matching cùng tổng 23. Khi test, nên kiểm tra tổng, không trùng cột và tuân thủ hợp đồng thay vì đòi một bộ ID duy nhất trừ khi đã quy định tie-break.
+Multiple matchings may share total 23. When testing, check the total, distinct columns, and contract compliance instead of demanding one fixed ID tuple unless tie-breaking is specified.
 
-## 10. Ghép cặp có trọng số được phép bỏ trống
+## 10. Weighted Matching Allowing Unmatched People
 
-Cho điểm lợi ích:
+Given profit scores:
 
-| Người / Việc | 0 | 1 |
+| Person / Job | 0 | 1 |
 |---|---:|---:|
 | 0 | −8 | −2 |
 | 1 | −4 | −6 |
 
-**Bắt buộc ghép hết**: matching có tổng lớn nhất là −2 + (−4) = **−6**.
+**Required full matching:** maximum-sum matching is `−2 + (−4) =` **−6**.
 
-**Được phép không ghép**: matching rỗng có tổng **0**, tốt hơn −6.
+**Allowed unmatched:** the empty matching has sum **0**, better than −6.
 
-Đây là hai đáp án đúng cho **hai bài toán khác nhau**; không được chọn theo cảm tính hay tự sửa điểm âm.
+These are two correct answers to **two different problems**; do not pick by gut feeling or alter negative scores.
 
-### 10.1. Thêm n công việc ảo
+### 10.1. Adding n Dummy Jobs
 
-Với n người và m việc thật, thêm **n cột ảo (dummy jobs)** có điểm lợi ích bằng 0 cho mọi người. Ma trận mở rộng có n hàng, m+n cột và mọi hàng phải được ghép.
+With n people and m real jobs, add **n dummy jobs** of score 0 for everyone. The expanded matrix has n rows and `m+n` columns, and every row must be matched.
 
-- Nếu người i được gán công việc thật j<m, output columns[i]=j.
-- Nếu người i được gán cột ảo j≥m, output columns[i]=**−1**, nghĩa là không có việc thật.
+- If person i is assigned real job `j<m`, output `columns[i]=j`.
+- If person i is assigned dummy column `j≥m`, output `columns[i]=` **−1**, meaning no real job.
 
-Vì có n cột ảo, **tất cả n người đều có thể không ghép**. Chỉ thêm một cột ảo là sai, vì theo ràng buộc assignment mỗi cột chỉ dành cho tối đa một người.
+Because there are n dummy columns, **all n people can remain unmatched**. Adding only one dummy column is wrong, since each column accepts at most one person under assignment constraints.
 
-Chứng minh tương đương:
-- Mỗi matching tùy chọn trên việc thật có thể được mở rộng thành full assignment bằng cách gán các người chưa có việc vào những cột ảo phân biệt; tổng điểm không đổi vì điểm ảo bằng 0.
-- Ngược lại, bỏ các cột ảo khỏi full assignment cho một matching hợp lệ trên việc thật có cùng tổng điểm.
+Proof of equivalence:
+- Any optional matching on real jobs extends to a full assignment by assigning unmatched people to distinct dummy columns; total score is unchanged since dummy scores are 0.
+- Conversely, dropping dummy columns from a full assignment yields a valid matching on real jobs with the same total score.
 
-Vậy tối đa hóa tổng trên ma trận mở rộng trả đúng **maximum-weight optional matching** trên dữ liệu thật.
+Thus maximizing the sum on the expanded matrix returns the exact **maximum-weight optional matching** on real data.
 
-### 10.2. Ba người, hai công việc
+### 10.2. Three People, Two Jobs
 
-| Người / Việc | 0 | 1 |
+| Person / Job | 0 | 1 |
 |---|---:|---:|
 | 0 | 5 | −1 |
 | 1 | 4 | −3 |
 | 2 | 2 | 1 |
 
-Có 3 người nhưng chỉ 2 việc thật. Optional matching tốt nhất chọn:
-- Người 0→việc 0, được 5.
-- Người 1 không ghép.
-- Người 2→việc 1, được 1.
+There are 3 people but only 2 real jobs. The best optional matching selects:
+- Person 0 → job 0, score 5.
+- Person 1 unmatched.
+- Person 2 → job 1, score 1.
 
-Tổng **6**, kết quả columns=[0,−1,1].
+Total **6**, result `columns=[0,−1,1]`.
 
-### 10.3. Nếu phải tối đa số cặp trước rồi mới tối đa lợi ích
+### 10.3. If Pair Count Must Be Maximized First, Then Profit
 
-Đề có thể đặt thứ tự ưu tiên:
-1. Ghép được **nhiều người nhất**.
-2. Trong số matching đạt cardinality đó, có **tổng lợi ích lớn nhất**.
+A problem may specify priority order:
+1. Match the **largest number of people**.
+2. Among matchings achieving that cardinality, maximize **total profit**.
 
-Bài này khác optional max-weight. Với điểm toàn âm, optional có thể chọn matching rỗng, còn cardinality-first cố ghép nhiều cặp.
+This differs from optional max-weight. With all negative scores, optional picks the empty matching, whereas cardinality-first tries to match as many pairs as possible.
 
-Có thể dùng matching cực đại về số lượng để biết cardinality k, sau đó min-cost flow tìm lời giải có đúng k cặp và chi phí đối dấu tối thiểu. Nếu dùng thủ thuật cộng thưởng lớn vào trọng số, phải có cận giá trị để chứng minh thứ tự ưu tiên được bảo toàn; không được dùng hằng tùy ý.
+You can use maximum-cardinality matching to determine cardinality k, then min-cost flow to find a solution of exact size k minimizing negated cost. If using a large-bonus trick on weights, prove value bounds showing priority order is preserved; never pick arbitrary constants.
 
-## 11. Ranh giới áp dụng Hungarian
+## 11. Applicability Boundaries of Hungarian
 
-**Hungarian ma trận dày đầy đủ** phù hợp khi có chi phí/lợi ích của mọi cặp người–việc và mỗi công việc chỉ nhận tối đa một người.
+**Dense full-matrix Hungarian** fits when costs/profits are available for every person–job pair and each job takes at most one person.
 
-Các biến thể cần cẩn thận:
+Variants requiring care:
 
-- **Cặp bị cấm:** code không có sentinel “cạnh không tồn tại”. Dùng chi phí rất lớn M chỉ là penalty, không tự cấm cặp; nếu mọi full matching đều cần nó, thuật toán có thể vẫn chọn. Có thể dùng **min-cost max-flow** trên các cặp hợp lệ hoặc Hungarian có xử lý cặp thiếu thật sự.
-- **Công việc có sức chứa 2 trở lên:** cần capacity, không còn ràng buộc mỗi cột ≤1; có thể dùng min-cost flow hoặc slot hóa đúng đặc tả.
-- **Một người nhận nhiều công việc:** cần mô hình tổng quát hơn, thường là luồng chi phí nhỏ nhất hoặc quy hoạch số nguyên.
-- **Đồ thị không hai phía:** matching trọng số tổng quát có thể cần **weighted blossom**, không dùng Hungarian trực tiếp.
-- **Ràng buộc thời gian/ca/kỹ năng kết hợp:** đôi khi không biểu diễn được bằng tổng chi phí từng cặp độc lập.
-- **Nhiều tiêu chí từ điển:** phải quy định rõ cardinality, lợi ích, công bằng, quota; không tự suy rằng Hungarian tối ưu tất cả.
+- **Forbidden pairs:** this code has no "non-existent edge" sentinel. Using a large penalty M only penalizes rather than forbids; if every full matching needs it, the algorithm may still pick it. Use **min-cost max-flow** over valid pairs or a Hungarian implementation handling missing edges explicitly.
+- **Jobs with capacity ≥2:** needs capacities instead of `≤1` per column; use min-cost flow or explicit slot replication per spec.
+- **One person taking multiple jobs:** requires a more general model, typically min-cost flow or integer programming.
+- **Non-bipartite graphs:** general weighted matching may require **weighted blossom**, not Hungarian directly.
+- **Combined time/shift/skill constraints:** sometimes cannot be expressed as sums of independent pair costs.
+- **Multiple lexicographic criteria:** cardinality, profit, fairness, and quotas must be specified explicitly; do not assume Hungarian optimizes everything.
 
-Không được nhầm cặp chi phí âm với cặp bị cấm. Không được dùng Long.MAX_VALUE làm “vô hạn” một cách mù quáng trong code tính chi phí giảm, vì một phép tính trừ nhiều thế vị có thể tràn long.
+Do not confuse negative-cost pairs with forbidden pairs. Never blindly use `Long.MAX_VALUE` as "infinity" in reduced-cost arithmetic, as subtracting potentials can overflow `long`.
 
-## 12. Chương trình Java 17: Hungarian hình chữ nhật bằng BigInteger
+## 12. Java 17 Program: Rectangular Hungarian with `BigInteger`
 
 API:
-- **minCost(costs)**: tối thiểu chi phí, ghép hết hàng; yêu cầu n≤m.
-- **maxWeightAll(scores)**: tối đa lợi ích, ghép hết hàng; chuyển score thành chi phí âm.
-- **maxWeightOptional(scores)**: tối đa lợi ích, cho phép bỏ hàng; thêm n công việc ảo điểm 0.
+- **`minCost(costs)`**: minimize cost, match all rows; requires `n≤m`.
+- **`maxWeightAll(scores)`**: maximize profit, match all rows; negates scores into costs.
+- **`maxWeightOptional(scores)`**: maximize profit, allow dropping rows; adds n zero-score dummy jobs.
 
-Input là long[][] hình chữ nhật; mỗi ô là cặp hợp lệ. Output **Assignment(total,columns)**; total dùng BigInteger, columns[i] là ID việc thật 0-based của người i, hoặc −1 trong phiên bản optional nếu người ấy không ghép.
+Input is a rectangular `long[][]`; every cell is a valid pair. Output `Assignment(total,columns)`; `total` uses `BigInteger`, `columns[i]` is person i's 0-based real job ID, or `−1` in optional mode if unmatched.
 
-Chương trình kiểm tra:
-- Ma trận không rỗng, không ragged/null.
-- Full assignment phải có m≥n.
-- Chi phí giảm và thế vị dùng BigInteger, không overflow.
-- Đối ngẫu khả thi; mọi cạnh ghép chặt; v của cột chưa dùng bằng 0; tổng primal bằng dual.
+The program verifies:
+- Non-empty, non-ragged, non-null matrix.
+- Full assignment has `m≥n`.
+- Reduced costs and potentials use `BigInteger`, no overflow.
+- Dual feasibility; every matched edge tight; unused columns have `v=0`; primal sum equals dual sum.
 
-Lưu thành **WeightedAssignmentDemo.java**:
+Save as **`WeightedAssignmentDemo.java`**:
 
 ~~~java
 import java.math.BigInteger;
@@ -689,16 +689,16 @@ public final class WeightedAssignmentDemo {
 }
 ~~~
 
-### 12.1. Biên dịch và chạy
+### 12.1. Compile and Run
 
-Dùng JDK 17 trở lên, lưu tệp đúng theo public class:
+Requires JDK 17 or later; save the file matching the public class name:
 
 ~~~bash
 javac -encoding UTF-8 WeightedAssignmentDemo.java
 java WeightedAssignmentDemo
 ~~~
 
-**Stdout chính xác theo thứ tự duyệt của chương trình:**
+**Exact stdout following the program's traversal order:**
 
 ~~~text
 Classic min: total=5, columns=[1, 0, 2]
@@ -717,42 +717,42 @@ Ragged rejected: true
 Empty rejected: true
 ~~~
 
-### 12.2. Các chi tiết Java quan trọng
+### 12.2. Key Java Implementation Details
 
-**Ma trận chữ nhật:** readMatrix từ chối null, rỗng và hàng có độ dài khác nhau. Nếu n>m, hungarian từ chối full assignment không khả thi. Optional thêm n cột ảo nên sau mở rộng luôn có đủ cột.
+**Rectangular matrix:** `readMatrix` rejects null, empty, and rows of differing lengths. If `n>m`, `hungarian` rejects infeasible full assignment. Optional mode adds n dummy columns so enough columns always exist after expansion.
 
-**Số học chính xác:** long đầu vào được chuyển sang BigInteger trước phép đổi dấu, cộng hoặc trừ thế vị. Tổng hai Long.MAX_VALUE là 18446744073709551614, không nằm trong long nhưng hoàn toàn hợp lệ với BigInteger.
+**Exact arithmetic:** input `long` values are converted to `BigInteger` before negation, addition, or potential subtraction. The sum of two `Long.MAX_VALUE` entries is `18446744073709551614`, outside `long` range yet completely valid in `BigInteger`.
 
-**Khởi tạo u_i theo min của hàng:** bảo đảm thế vị đối ngẫu khả thi khi chi phí âm. Nếu mặc định u=v=0 rồi khẳng định đối ngẫu khả thi từ đầu với ma trận có âm, lập luận sẽ sai.
+**Initializing `u_i` by row minimum:** ensures feasible dual potentials when costs are negative. Defaulting `u=v=0` and claiming initial dual feasibility on negative matrices would be wrong.
 
-**minv[j] chưa biết dùng null:** không dùng một INF giả làm số nguyên lớn; trong BigInteger không có một số hữu hạn cố định lớn hơn mọi dữ liệu.
+**Unknown `minv[j]` uses null:** avoids a fake large integer `INF`; in `BigInteger` there is no fixed finite integer larger than all possible inputs.
 
-**p[0] và way[]:** hỗ trợ truy đường tăng và xoay matching. Khi một cột đã có người, có thể dời người ấy sang cột khác trước khi gán người mới.
+**`p[0]` and `way[]`:** support augmenting-path traceback and matching rotation. When a column already holds a person, that person can be moved to another column before assigning the new person.
 
-**Dual certificate:** code xác minh tất cả reduced cost không âm, matched edge chặt, cột trống có thế vị 0 và tổng primal bằng dual. Nếu bất biến sai, không coi đáp án như đã chứng minh đúng.
+**Dual certificate:** the code verifies all reduced costs are non-negative, matched edges are tight, unused columns have potential 0, and primal sum equals dual sum. If any invariant fails, do not treat the answer as proved optimal.
 
-**Tie-break:** quét cột theo thứ tự ID tăng, chỉ cập nhật minv khi nhỏ hơn nghiêm ngặt. Nếu nhiều matching đồng tối ưu, output có thể phụ thuộc quy tắc ấy; matching toán học không nhất thiết duy nhất.
+**Tie-breaking:** columns are scanned in ascending ID order, updating `minv` only on strict inequality. When multiple matchings tie as optimal, output can depend on this rule; mathematically the matching need not be unique.
 
-**−1 của optional:** chỉ để báo người chưa được ghép việc thật; nội bộ Hungarian đã gán người đó một **cột ảo cụ thể**. Không nhầm −1 với ID công việc thật.
+**`−1` in optional mode:** indicates the person received no real job; internally Hungarian assigned that person a **specific dummy column**. Never confuse `−1` with a real job ID.
 
-## 13. Độ phức tạp
+## 13. Complexity
 
-Với n người, m công việc, n≤m:
-- Có n lần thêm một hàng vào matching.
-- Trong mỗi lần, cây xen kẽ có tối đa O(n) cột đã ghép cần mở rộng.
-- Mỗi lần mở rộng có thể duyệt O(m) cột.
+With n people, m jobs, `n≤m`:
+- There are n passes adding one row to the matching.
+- In each pass, the alternating tree has at most O(n) matched columns to expand.
+- Each expansion can scan O(m) columns.
 
-Vì vậy Hungarian có cận **O(n²m)** phép toán số học, trường hợp n=m thành **O(n³)**.
+Hence Hungarian has a bound of **O(n²m)** arithmetic operations, becoming **O(n³)** when `n=m`.
 
-Ma trận BigInteger cần **O(nm)** bộ nhớ. Các mảng u,v,p,way,minv,used cần **O(n+m)**; danh sách cột kết quả cần O(n). Kiểm tra đối ngẫu O(nm) sau thuật toán không thay đổi cận tổng.
+The `BigInteger` matrix requires **O(nm)** space. Arrays `u,v,p,way,minv,used` require **O(n+m)**; the output column list takes O(n). The O(nm) dual verification afterward does not change the overall bound.
 
-BigInteger là số nguyên có độ dài biến đổi: một phép cộng/trừ/so sánh không luôn là O(1) theo **số bit**. Cận trên đang nói tới số phép toán mức cao; hiệu năng thực tế còn phụ thuộc độ lớn các số.
+`BigInteger` has variable-length integers: an addition/subtraction/comparison is not always O(1) in **bit length**. The bounds above count high-level arithmetic operations; actual runtime also depends on value magnitudes.
 
-Khi optional thêm n cột ảo, ma trận thành n×(m+n). Thời gian **O(n²(m+n))**, bộ nhớ **O(n(m+n))**. Với đồ thị hai phía **thưa** và số cặp hợp lệ rất ít, cách lưu ma trận dày có thể không phù hợp; min-cost flow hoặc thuật toán matching trên danh sách cạnh có thể tốt hơn.
+When optional mode adds n dummy columns, the matrix becomes `n×(m+n)`. Time is **O(n²(m+n))**, space **O(n(m+n))**. For **sparse** bipartite graphs with very few valid pairs, dense matrix storage may be unsuitable; min-cost flow or edge-list matching algorithms can be better.
 
-## 14. Kiểm thử độc lập bằng brute force
+## 14. Independent Testing via Brute Force
 
-Trên ma trận nhỏ, một oracle độc lập là **liệt kê các phép gán cột không trùng**:
+On small matrices, an independent oracle is **enumerating column assignments without repeats**:
 
 ~~~text
 bruteFull(row, usedColumns, currentTotal):
@@ -768,138 +768,138 @@ bruteFull(row, usedColumns, currentTotal):
             unmark job
 ~~~
 
-Với optional matching, ở mỗi hàng thêm một nhánh **không ghép người này**, cộng 0 và không dùng cột thật. Matching rỗng luôn hợp lệ, nên tổng tối ưu optional **không âm** khi không có ràng buộc ghép tối thiểu.
+For optional matching, add a branch at each row **leaving this person unmatched**, adding 0 without using a real column. The empty matching is always valid, so the optimal optional sum is **non-negative** when no minimum pairing constraint exists.
 
-Kiểm tra cả:
-- Không có hai hàng dùng cùng một cột thật.
-- Full assignment có đúng n cột thật.
-- Optional cho phép nhiều −1 nhưng không lặp cột thật.
-- Tổng trọng số được tính lại từ ma trận bằng đúng total.
-- Kết quả bằng oracle brute force.
-- Đối ngẫu Hungarian khả thi và tổng primal=dual.
-- Ma trận hình chữ nhật, chi phí âm, nhiều ô bằng nhau và dữ liệu cực đại long.
-- Đổi tên/hoán vị cột không làm thay đổi tổng tối ưu.
-- Với full assignment, cộng cùng K vào mọi chi phí làm tổng tối ưu tăng nK.
-- Nếu mọi điểm âm, optional có thể chọn matching rỗng.
-- Input n>m phải bị từ chối khi full, nhưng optional vẫn có thể có matching.
+Verify all of the following:
+- No two rows use the same real column.
+- Full assignment uses exactly n real columns.
+- Optional allows multiple `−1` entries without repeating real columns.
+- Recomputed weight sum from the matrix equals `total`.
+- Result matches the brute-force oracle.
+- Hungarian duals are feasible and `primal == dual`.
+- Rectangular matrices, negative costs, many tied cells, and extreme `long` values.
+- Renaming/permuting columns does not alter the optimal sum.
+- For full assignment, adding a constant K to all costs shifts the optimal sum by `nK`.
+- If all scores are negative, optional mode can pick the empty matching.
+- Input `n>m` must be rejected in full mode, while optional mode can still produce a matching.
 
-### Bảng test định hướng
+### Guiding Test Matrix
 
-| Dữ liệu | Kết quả |
+| Data | Result |
 |---|---|
-| Classic 3×3 | min 5; columns [1,0,2] |
-| Greedy trap 2×2 | min 4, không phải 101 |
-| Rectangular 3×4 có âm | min −4; columns [1,0,3] |
+| Classic 3×3 | min 5; columns `[1,0,2]` |
+| Greedy trap 2×2 | min 4, not 101 |
+| Rectangular 3×4 with negatives | min −4; columns `[1,0,3]` |
 | Profit 3×3 | max full 23 |
-| Ma trận 2×2 toàn cost 1 | min 2; nhiều nghiệm hòa |
-| Score 2×2 toàn âm | max full −6, optional 0 |
-| Score 3×2 | max optional 6; một người không ghép |
-| Một người ba việc | Chọn việc min/max đúng |
-| Hai điểm Long.MAX_VALUE | BigInteger max 18446744073709551614 |
-| Một chi phí Long.MIN_VALUE | Không overflow |
-| Full n>m | Báo đầu vào không khả thi |
-| Hàng ragged hoặc ma trận rỗng | Báo đầu vào không hợp lệ |
-| Có cặp người–việc bị cấm | Không dùng code ma trận đầy đủ nếu chưa mô hình hóa |
+| 2×2 matrix all cost 1 | min 2; multiple tied optima |
+| All-negative 2×2 scores | max full −6, optional 0 |
+| Score 3×2 | max optional 6; one person unmatched |
+| One person, three jobs | Picks right min/max job |
+| Two scores `Long.MAX_VALUE` | `BigInteger` max 18446744073709551614 |
+| One cost `Long.MIN_VALUE` | No overflow |
+| Full `n>m` | Reports infeasible input |
+| Ragged rows or empty matrix | Reports invalid input |
+| Forbidden person–job pairs | Do not use full-matrix code without modeling them |
 
-Nếu đề chỉ cần tổng tối ưu hoặc một matching bất kỳ, khi có nhiều lời giải hòa thì **không nên bắt buộc so đúng một bộ ID**. Hãy so tổng và tính hợp lệ trước; chỉ so ID khi thuật toán và tie-break cụ thể đã được yêu cầu.
+If the problem asks only for the optimal sum or any optimal matching, when multiple optima tie **do not force an exact ID list match**. Check total and validity first; only assert exact IDs when a specific algorithm and tie-breaking rule are mandated.
 
-## 15. Lỗi phổ biến
+## 15. Common Pitfalls
 
-1. **Nhầm tối đa số cặp với tối đa tổng trọng số.**
-2. **Nhầm maximal matching với maximum matching.**
-3. **Cho phép bỏ người khi đề bắt buộc ghép hết** và trả matching không khả thi.
-4. **Bắt buộc ghép hết khi đề cho bỏ**, chọn cạnh âm làm tổng lợi ích thấp đi.
-5. **Chọn chi phí nhỏ nhất của từng hàng theo greedy**, mắc bẫy 101 thay vì 4.
-6. **Không kiểm tra công việc đã dùng**, gán cùng một việc cho hai người.
-7. **Không phân biệt n<m và n>m** trong full assignment.
-8. **Chỉ thêm một cột ảo**, không cho nhiều người cùng bỏ trống.
-9. **Dùng −1 như một công việc thật**, trong khi đó là ký hiệu không ghép.
-10. **Đổi dấu trực tiếp Long.MIN_VALUE**, gây overflow.
-11. **Cộng tổng bằng int/long không kiểm tra**, gây overflow ở dữ liệu lớn.
-12. **Coi chi phí âm là cạnh bị cấm**, làm sai ý nghĩa trọng số.
-13. **Thay cạnh cấm bằng Long.MAX_VALUE** rồi tin thuật toán chắc chắn tránh nó.
-14. **Áp dụng Hungarian cho đồ thị không hai phía**, thiếu thuật toán blossom.
-15. **Dùng Hungarian để xử lý công việc có sức chứa >1** mà không sửa mô hình.
-16. **Không kiểm tra ma trận ragged**, đọc sai số cột.
-17. **Khởi tạo minv bằng 0** dù chưa biết slack, làm thuật toán không cập nhật đúng.
-18. **Không lưu way[] khi cải thiện slack**, truy đường tăng sai.
-19. **Không xoay matching trên đường tăng**, làm một hàng mất công việc.
-20. **Nhầm p[j] là cột của hàng j**, trong khi p[j] là hàng tại cột j.
-21. **Bỏ cập nhật thế vị bằng Δ**, phá điều kiện chặt/đối ngẫu.
-22. **Đổi dấu sai khi chuyển min sang max**, tối ưu nhầm chiều.
-23. **Cho rằng có nhiều trọng số bằng nhau chắc chắn có nhiều matching tối ưu**, bỏ qua các ràng buộc còn lại.
-24. **Cho rằng tie-break cố định chứng minh nghiệm là duy nhất**, dù nó chỉ chọn một nghiệm.
-25. **Cho rằng max-weight optional cũng tối đa số cặp**, khác mục tiêu từ điển.
-26. **Bỏ qua bộ nhớ O(nm)** khi chỉ có vài cặp hợp lệ.
-27. **Không so tổng thực tế từ columns với total**, không phát hiện sai truy vết.
-28. **Không kiểm tra thế vị đối ngẫu**, bỏ mất chứng chỉ tối ưu mạnh.
-29. **Chỉ test ma trận vuông, chi phí dương**, bỏ sót âm, rectangular và dummy.
-30. **Ép so danh sách ID cột với một đáp án duy nhất** trong bài có nhiều nghiệm hòa.
+1. **Confusing maximum pair count with maximum total weight.**
+2. **Confusing maximal matching with maximum matching.**
+3. **Allowing people to be dropped when full matching is required** and returning an infeasible matching.
+4. **Forcing full matching when dropping is allowed**, picking negative edges that lower total profit.
+5. **Greedily choosing each row's minimum cost**, falling into the 101 vs. 4 trap.
+6. **Failing to check used jobs**, assigning the same job to two people.
+7. **Failing to distinguish `n<m` and `n>m`** in full assignment.
+8. **Adding only one dummy column**, preventing multiple people from being left unmatched simultaneously.
+9. **Treating `−1` as a real job**, when it denotes unmatched.
+10. **Negating `Long.MIN_VALUE` directly**, causing overflow.
+11. **Summing with unchecked `int`/`long`**, overflowing on large values.
+12. **Treating negative costs as forbidden edges**, corrupting weight semantics.
+13. **Replacing forbidden edges with `Long.MAX_VALUE`** and trusting the algorithm will definitely avoid them.
+14. **Applying Hungarian to non-bipartite graphs**, missing the blossom algorithm.
+15. **Using Hungarian for jobs with capacity >1** without adapting the model.
+16. **Failing to check for ragged matrices**, misreading column counts.
+17. **Initializing `minv` to 0** when slack is unknown, preventing proper updates.
+18. **Updating `minv[j]` without updating `way[j]`**, corrupting augmenting-path trace.
+19. **Not rotating the matching along the augmenting path**, leaving a row jobless.
+20. **Confusing `p[j]` as the column of row j**, when `p[j]` is the row at column j.
+21. **Omitting potential updates by `Δ`**, breaking tightness/duality conditions.
+22. **Flipping signs wrong when converting min to max**, optimizing the wrong direction.
+23. **Assuming equal weights guarantee multiple optimal matchings**, ignoring remaining constraints.
+24. **Thinking deterministic tie-breaking proves solution uniqueness**, when it merely selects one solution.
+25. **Thinking max-weight optional also maximizes pair count**, confusing it with the lexicographic objective.
+26. **Ignoring O(nm) memory** when only a few valid pairs exist.
+27. **Failing to cross-check actual sum from `columns` against `total`**, missing traceback bugs.
+28. **Skipping dual potential verification**, losing a strong optimality certificate.
+29. **Testing only square positive-cost matrices**, missing negatives, rectangular shapes, and dummy jobs.
+30. **Asserting column IDs match one unique solution** when ties exist.
 
-## 16. Câu hỏi tự kiểm tra
+## 16. Self-Check Questions
 
-**Câu 1.** Ghép cặp trọng số khác matching cực đại số lượng ở đâu?
+**Question 1.** How does weighted matching differ from maximum-cardinality matching?
 
-**Đáp án:** Một bài tối ưu tổng điểm, một bài tối đa số cạnh. Với điểm âm và cho phép bỏ ghép, các nghiệm có thể khác nhau.
+**Answer:** One optimizes total score, while the other maximizes edge count. With negative scores and optional matching allowed, their optima can differ.
 
-**Câu 2.** Khi nào có full left assignment trên ma trận đầy đủ n×m?
+**Question 2.** When does a full left assignment exist on a complete n×m matrix?
 
-**Đáp án:** Khi n≤m. Mỗi người có một cột riêng; m−n cột có thể không dùng.
+**Answer:** When `n≤m`. Each person gets a distinct column; `m−n` columns remain unused.
 
-**Câu 3.** Vì sao greedy trên [[1,2],[2,100]] trả sai?
+**Question 3.** Why does greedy fail on `[[1,2],[2,100]]`?
 
-**Đáp án:** Greedy có thể trả tổng 1+100=101, nhưng phân công đảo cột cho hai hàng có tổng 2+2=4.
+**Answer:** Greedy can return `1+100=101`, whereas swapping columns for both rows achieves `2+2=4`.
 
-**Câu 4.** Đường tăng trong Hungarian dùng để làm gì?
+**Question 4.** What is the role of augmenting paths in Hungarian?
 
-**Đáp án:** Chuyển các hàng đã ghép sang cột khác theo đường xen kẽ để nhường công việc cho hàng mới mà không trùng cột.
+**Answer:** Moving matched rows to different columns along an alternating path to make room for a new row without column collisions.
 
-**Câu 5.** Reduced cost là gì?
+**Question 5.** What is reduced cost?
 
-**Đáp án:** \(r_{ij}=c_{ij}-u_i-v_j\). Nó không âm với thế vị đối ngẫu khả thi; cạnh chặt có reduced cost 0.
+**Answer:** \(r_{ij}=c_{ij}-u_i-v_j\). It is non-negative for feasible dual potentials; tight edges have reduced cost 0.
 
-**Câu 6.** Vì sao có thể khởi tạo u_i bằng min của hàng?
+**Question 6.** Why can `u_i` be initialized to the row minimum?
 
-**Đáp án:** Vì khi v_j=0, ta có u_i+v_j≤c_ij cho mọi j, kể cả khi c_ij âm.
+**Answer:** Because with `v_j=0`, `u_i+v_j≤c_ij` holds for all j, even when `c_ij` is negative.
 
-**Câu 7.** Vì sao tổng primal bằng dual chứng minh tối ưu?
+**Question 7.** Why does primal sum equal to dual sum prove optimality?
 
-**Đáp án:** Dual khả thi là cận dưới mọi full assignment. Nghiệm ghép đạt đúng cận dưới ấy nên không có nghiệm nào rẻ hơn.
+**Answer:** Feasible dual sum is a lower bound on every full assignment. The matching achieves that exact lower bound, so no cheaper assignment exists.
 
-**Câu 8.** Muốn tối đa điểm nhưng vẫn ghép mọi người, làm thế nào?
+**Question 8.** How do you maximize total score while still matching everyone?
 
-**Đáp án:** Lấy chi phí đối dấu của điểm, giải Hungarian min-cost, đảo dấu tổng. Dùng BigInteger để không tràn khi điểm bằng Long.MIN_VALUE.
+**Answer:** Negate scores into costs, solve min-cost Hungarian, then negate the total. Use `BigInteger` to avoid overflow when a score equals `Long.MIN_VALUE`.
 
-**Câu 9.** Vì sao max-weight optional cần n cột ảo?
+**Question 9.** Why does max-weight optional need n dummy columns?
 
-**Đáp án:** Vì có thể cả n người không được ghép, trong khi mỗi cột chỉ được dùng tối đa một lần.
+**Answer:** Because all n people might go unmatched, whereas each column can be used at most once.
 
-**Câu 10.** Điểm toàn âm có thể cho matching tối ưu tổng 0 khi nào?
+**Question 10.** When can all-negative scores give an optimal total of 0?
 
-**Đáp án:** Khi được phép không ghép ai; matching rỗng có tổng 0. Full matching có thể buộc chấp nhận tổng âm.
+**Answer:** When leaving people unmatched is allowed; the empty matching has sum 0. Full matching may force a negative sum.
 
-**Câu 11.** Với ba người hai việc, có thể gọi minCost full không?
+**Question 11.** With three people and two jobs, can full `minCost` be called?
 
-**Đáp án:** Không; cần ít nhất ba việc thật. Nhưng optional matching thêm các cột ảo có thể xử lý.
+**Answer:** No; at least three real jobs are needed. Optional matching with dummy columns can handle it.
 
-**Câu 12.** Hungarian trong bài có tự hiểu cặp bị cấm không?
+**Question 12.** Does Hungarian here automatically understand forbidden pairs?
 
-**Đáp án:** Không, mọi ô đều là cặp hợp lệ. Phải mô hình hóa cặp không tồn tại và dùng thuật toán có khả năng xử lý chúng.
+**Answer:** No, every cell is treated as a valid pair. Missing edges must be modeled explicitly using an algorithm capable of handling them.
 
-**Câu 13.** Có thể giải matching trọng số đồ thị không hai phía bằng Hungarian không?
+**Question 13.** Can weighted matching on non-bipartite graphs be solved directly by Hungarian?
 
-**Đáp án:** Không trực tiếp. Có thể cần weighted blossom hoặc phương pháp matching tổng quát.
+**Answer:** Not directly. Weighted blossom or a general matching method may be needed.
 
-**Câu 14.** Độ phức tạp Hungarian hình chữ nhật n×m?
+**Question 14.** What is the complexity of rectangular n×m Hungarian?
 
-**Đáp án:** O(n²m) phép toán số học với n≤m; hình vuông O(n³). Optional có m+n cột nên O(n²(m+n)).
+**Answer:** `O(n²m)` arithmetic operations for `n≤m`; `O(n³)` for square matrices. Optional has `m+n` columns, so `O(n²(m+n))`.
 
-**Câu 15.** BigInteger giải quyết vấn đề nào?
+**Question 15.** What issue does `BigInteger` solve?
 
-**Đáp án:** Đổi dấu Long.MIN_VALUE và cộng/trừ thế vị/tổng trọng số mà không tràn long.
+**Answer:** Negating `Long.MIN_VALUE` and adding/subtracting potentials/total weights without `long` overflow.
 
-**Câu 16.** Nếu có nhiều matching cùng tổng tối ưu, nên test ra sao?
+**Question 16.** If multiple matchings share the optimal total, how should tests validate results?
 
-**Đáp án:** Kiểm tra giá trị tối ưu và tính hợp lệ của matching; chỉ áp đúng một danh sách ID khi có yêu cầu tie-break cụ thể.
+**Answer:** Verify the optimal total and validity of the matching; enforce a single ID list only when a specific tie-breaking rule is required.
 
-**Ghi nhớ:** Bài toán phân công là **matching hai phía có trọng số** với ràng buộc phủ đủ người. Hungarian dùng **đường tăng, thế vị và chi phí giảm** để giải full assignment trong O(n²m). Với maximization, đổi dấu điểm; nếu cho phép người không có việc, thêm **n cột ảo điểm 0**. Luôn phân biệt cardinality với weight, chi phí âm với cạnh bị cấm, full với optional, và bài hai phía với matching tổng quát.
+**Key takeaway:** The assignment problem is **weighted bipartite matching** constrained to cover all people. Hungarian uses **augmenting paths, potentials, and reduced costs** to solve full assignment in `O(n²m)`. For maximization, negate scores; if leaving people unmatched is permitted, add **n zero-score dummy columns**. Always distinguish cardinality from weight, negative costs from forbidden edges, full from optional, and bipartite assignment from general-graph matching.

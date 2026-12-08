@@ -1,37 +1,37 @@
-# Hạt giống ngẫu nhiên, khả năng tái hiện lỗi và dữ liệu bất lợi
+# Random Seeds, Reproducibility, and Adversarial Inputs
 
-Một cấu trúc dữ liệu ngẫu nhiên có thể chạy tốt hàng nghìn lần rồi bất ngờ chậm hoặc trả kết quả sai ở một lần chạy khác. Khi lỗi phụ thuộc vào cách cây treap được tạo, chiều cao các tầng của skip list, pivot quicksort hoặc chuỗi va chạm trong bảng băm, việc chỉ lưu đầu vào thường chưa đủ để tái hiện sự cố. Ta cần kiểm soát và ghi lại nguồn ngẫu nhiên.
+A randomized data structure can run smoothly thousands of times and then suddenly run slowly or return an incorrect result on another run. When a bug depends on how a treap was shaped, skip list level heights, quicksort pivots, or hash table collision chains, saving only the input is often insufficient to reproduce the failure. We need to control and record the source of randomness.
 
-**Hạt giống ngẫu nhiên (random seed)** xác định trạng thái khởi đầu của một bộ sinh số giả ngẫu nhiên. Khi dùng cùng seed, cùng thuật toán sinh và cùng chuỗi lời gọi, chương trình có thể tái tạo cùng chuỗi giá trị ngẫu nhiên. Điều này biến một lỗi khó lặp lại thành một trường hợp kiểm thử có thể chạy lại. Tuy nhiên, seed không tự bảo đảm toàn bộ chương trình luôn xác định: phiên bản thư viện, thứ tự gọi RNG, môi trường chạy, song song hóa và những nguồn ngẫu nhiên khác cũng có thể ảnh hưởng kết quả.
+A **random seed** determines the initial state of a pseudorandom number generator. When using the same seed, the same generation algorithm, and the same sequence of calls, a program can reproduce the exact same sequence of random values. This turns a hard-to-repeat bug into a re-runnable test case. However, a seed alone does not guarantee the entire program is deterministic: library versions, RNG call order, runtime environment, parallelism, and other sources of randomness can also affect results.
 
-Bài này giải thích cách quản lý seed và trạng thái RNG, cách ghi nhận một lỗi trong cấu trúc ngẫu nhiên, cách tạo dữ liệu bất lợi để kiểm thử, và giới hạn của tính tái hiện. Các ví dụ dùng Python với đối tượng random.Random được truyền tường minh vào thuật toán; nhờ đó mỗi cấu trúc có luồng ngẫu nhiên riêng, dễ kiểm soát và dễ phát lại.
+This lesson explains how to manage seeds and RNG state, how to record a bug in a randomized structure, how to craft adversarial inputs for testing, and the limits of reproducibility. Examples use Python with explicit `random.Random` objects passed into algorithms; each structure thus gets its own isolated, controllable, and replayable random stream.
 
-Bài thuộc chương **Cấu trúc ngẫu nhiên** của mô-đun **COMPUTER_SCIENCE_DATA_STRUCTURES**. Mô-đun xây dựng nền tảng qua **mảng, danh sách liên kết, stack, queue, bảng băm, cây, heap và đồ thị**, tập trung vào bất biến, thao tác và độ phức tạp thời gian/bộ nhớ để lựa chọn cấu trúc phù hợp. Bài này tập trung vào seed, khả năng tái hiện lỗi và dữ liệu bất lợi khi dùng cấu trúc hoặc thuật toán có yếu tố ngẫu nhiên.
+This lesson belongs to the **Randomized Structures** chapter of the **COMPUTER_SCIENCE_DATA_STRUCTURES** module. The module builds foundations across **arrays, linked lists, stacks, queues, hash tables, trees, heaps, and graphs**, focusing on invariants, operations, and time/space complexity to choose suitable structures. This lesson focuses on seeds, bug reproducibility, and adversarial inputs when using structures or algorithms with randomness.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Giải thích sự khác nhau giữa số ngẫu nhiên thật, số giả ngẫu nhiên, seed và trạng thái RNG.
-2. Tạo bộ sinh cục bộ bằng random.Random(seed) thay vì phụ thuộc RNG toàn cục.
-3. Tái tạo một chuỗi thao tác ngẫu nhiên bằng seed và thứ tự lời gọi giống nhau.
-4. Giải thích vì sao cùng seed chưa chắc tái hiện được toàn bộ lỗi trong mọi môi trường.
-5. Ghi lại seed, đầu vào, thao tác, phiên bản và thông tin môi trường khi phát hiện lỗi.
-6. Thu nhỏ đầu vào lỗi và biến nó thành regression test.
-7. Tạo dữ liệu bất lợi cho treap, skip list, quicksort, quickselect và bảng băm.
-8. Phân biệt độ phức tạp worst-case với expected time của thuật toán ngẫu nhiên.
-9. Chọn seed cố định cho kiểm thử và seed khó đoán cho tình huống cần chống đối thủ.
-10. Phân biệt PRNG dùng trong thuật toán với nguồn ngẫu nhiên mật mã.
-11. Thiết kế kiểm thử property-based, differential và fuzz testing có thể tái hiện.
-12. Xây dựng quy trình phát lại lỗi mà không phụ thuộc vào may rủi.
+1. Explain the differences between true random numbers, pseudorandom numbers, seeds, and RNG state.
+2. Create local generators with `random.Random(seed)` rather than relying on a global RNG.
+3. Reproduce a sequence of random operations using the same seed and call order.
+4. Explain why the same seed might not reproduce the entire bug across every environment.
+5. Record seed, input, operations, versions, and environment details when a bug occurs.
+6. Minimize a failing input and turn it into a regression test.
+7. Construct adversarial inputs for treaps, skip lists, quicksort, quickselect, and hash tables.
+8. Distinguish worst-case complexity from expected time of randomized algorithms.
+9. Choose fixed seeds for testing and unpredictable seeds where adversary resistance is needed.
+10. Distinguish PRNGs used in algorithms from cryptographic randomness sources.
+11. Design reproducible property-based, differential, and fuzz tests.
+12. Establish a bug replay workflow that does not rely on luck.
 
-## 2. Nguồn ngẫu nhiên và seed
+## 2. Randomness sources and seeds
 
-### 2.1. Số ngẫu nhiên thật và số giả ngẫu nhiên
+### 2.1. True random numbers vs. pseudorandom numbers
 
-Máy tính thường không tạo ra một chuỗi số ngẫu nhiên độc lập tuyệt đối bằng phép tính thông thường. Một **bộ sinh số giả ngẫu nhiên (PRNG — Pseudorandom Number Generator)** bắt đầu từ trạng thái nội bộ rồi tính ra chuỗi giá trị có vẻ ngẫu nhiên.
+Computers generally cannot produce an absolutely independent sequence of random numbers through ordinary arithmetic alone. A **pseudorandom number generator (PRNG)** starts from an internal state and computes a sequence of values that appears random.
 
-Một PRNG có thể được mô hình hóa:
+A PRNG can be modeled as:
 
 \[
 state_{t+1}=F(state_t)
@@ -41,21 +41,21 @@ state_{t+1}=F(state_t)
 output_t=G(state_t).
 \]
 
-Hàm F cập nhật trạng thái; hàm G chuyển trạng thái thành giá trị đầu ra. Khi trạng thái ban đầu giống nhau và các lời gọi giống nhau, chuỗi đầu ra sẽ giống nhau.
+Function F updates the state; function G maps the state to an output value. Given the same initial state and the same calls, the output sequence is identical.
 
-Nguồn entropy từ hệ điều hành có thể được dùng để khởi tạo một bộ sinh, nhưng sau khi khởi tạo, PRNG vẫn tiếp tục sinh giá trị bằng thuật toán xác định.
+OS entropy sources can be used to initialize a generator, yet after initialization, a PRNG continues producing values via a deterministic algorithm.
 
-### 2.2. Seed là gì?
+### 2.2. What is a seed?
 
-Seed là dữ liệu dùng để khởi tạo trạng thái ban đầu của PRNG. Với cùng loại PRNG và cùng quy tắc khởi tạo:
+A seed is data used to initialize a PRNG's starting state. Given the same PRNG type and initialization rule:
 
-- Cùng seed thường tạo cùng trạng thái ban đầu.
-- Cùng trạng thái và cùng chuỗi lời gọi tạo cùng chuỗi đầu ra.
-- Seed khác nhau thường tạo chuỗi khác nhau, nhưng không có nghĩa mỗi seed ánh xạ duy nhất tới một chuỗi vô hạn.
+- The same seed generally produces the same initial state.
+- The same state and call sequence produce the same output sequence.
+- Different seeds generally produce different sequences, though this does not mean every seed maps uniquely to an infinite sequence.
 
-Seed không phải là bản thân chuỗi số ngẫu nhiên. Nó là đầu vào khởi tạo bộ sinh.
+A seed is not the random number sequence itself. It is the input that initializes the generator.
 
-### 2.3. Ví dụ với Python
+### 2.3. Python example
 
 ~~~python
 import random
@@ -69,11 +69,11 @@ sequence_b = [rng_b.randrange(100) for _ in range(5)]
 assert sequence_a == sequence_b
 ~~~
 
-Hai đối tượng RNG độc lập được khởi tạo cùng seed. Vì chúng nhận cùng loại lời gọi theo cùng thứ tự, hai chuỗi kết quả khớp nhau.
+Two independent RNG objects are initialized with the same seed. Because they receive the same call types in the same order, the two resulting sequences match.
 
-### 2.4. Seed mặc định
+### 2.4. Default seed
 
-Nếu không truyền seed, Python thường khởi tạo bộ sinh từ nguồn entropy của hệ điều hành hoặc nguồn thay thế phù hợp. Hai lần chạy riêng biệt vì vậy thường tạo chuỗi khác nhau.
+If no seed is passed, Python typically initializes the generator from an OS entropy source or an appropriate fallback. Two separate runs therefore generally produce different sequences.
 
 ~~~python
 import random
@@ -82,19 +82,19 @@ rng = random.Random()
 print(rng.randrange(1_000_000))
 ~~~
 
-Cách này hữu ích khi muốn các lần chạy có tính đa dạng. Nó không phù hợp nếu ta cần tái hiện một lỗi mà không lưu lại seed hoặc trạng thái.
+This is useful when run-to-run variety is desired. It is unsuitable if you need to reproduce a bug without having saved the seed or state.
 
-### 2.5. Seed không bảo đảm tính ngẫu nhiên tốt
+### 2.5. A seed does not guarantee good randomness
 
-Seed chỉ chọn trạng thái ban đầu. Một PRNG có chất lượng kém vẫn có thể tạo chuỗi có tương quan, chu kỳ ngắn hoặc phân bố không phù hợp dù seed được chọn tốt.
+A seed only picks the starting state. A poor-quality PRNG can still generate sequences with correlations, short periods, or unsuitable distributions even with a well-chosen seed.
 
-Đối với thuật toán ngẫu nhiên thông thường, hãy dùng PRNG thư viện đáng tin cậy và API đúng mục đích. Không tự thiết kế bộ sinh bằng cách lấy thời gian hệ thống, cộng một hằng số hoặc dùng vài phép modulo nếu chưa hiểu đặc tính thống kê của nó.
+For ordinary randomized algorithms, use a reliable library PRNG and purpose-built APIs. Do not invent your own generator by taking system time, adding a constant, or applying modulo operations without understanding its statistical properties.
 
-## 3. Trạng thái RNG và khả năng phát lại
+## 3. RNG state and replayability
 
-### 3.1. Seed và trạng thái là hai khái niệm khác nhau
+### 3.1. Seed and state are two different concepts
 
-Seed khởi tạo bộ sinh. Trạng thái RNG là toàn bộ thông tin nội bộ cần thiết để tiếp tục sinh từ đúng điểm hiện tại.
+The seed initializes the generator. The RNG state is the complete internal information needed to continue generating from the exact current point.
 
 ~~~python
 import random
@@ -112,13 +112,13 @@ replayed = [rng.randrange(10) for _ in range(4)]
 assert replayed == next_values
 ~~~
 
-getstate() lấy trạng thái hiện tại; setstate() khôi phục trạng thái đó. Cách này hữu ích khi muốn tái hiện từ giữa một phiên chạy mà không cần chạy lại mọi thao tác trước đó.
+`getstate()` captures the current state; `setstate()` restores that state. This is helpful when replaying from the middle of a run without re-executing every preceding operation.
 
-Trạng thái thường gắn với cách triển khai và phiên bản của thư viện. Khi lưu lâu dài, hãy lưu cả phiên bản runtime; đừng mặc định một state object có thể chuyển nguyên vẹn giữa mọi phiên bản Python.
+State is typically tied to the library's implementation and version. For long-term storage, record the runtime version as well; do not assume a state object is portable across all Python versions unchanged.
 
-### 3.2. Vì sao cùng seed nhưng kết quả có thể khác?
+### 3.2. Why can the same seed produce different results?
 
-Giả sử hai phiên bản chương trình dùng cùng seed:
+Suppose two versions of a program use the same seed:
 
 ~~~python
 import random
@@ -127,24 +127,24 @@ rng = random.Random(12345)
 pivot = rng.randrange(100)
 ~~~
 
-Nếu một phiên bản mới thêm lời gọi ngẫu nhiên trước khi chọn pivot, giá trị pivot sẽ dịch sang vị trí tiếp theo trong luồng RNG.
+If a newer version adds a random call before picking the pivot, the pivot value shifts to the next position in the RNG stream.
 
-Các nguyên nhân phổ biến:
+Common causes:
 
-- Thêm hoặc xóa một lời gọi random.
-- Thay randrange bằng choice, shuffle hoặc một API khác.
-- Thay đổi thứ tự duyệt dữ liệu.
-- Chạy nhiều luồng cùng chia sẻ một RNG.
-- Thay đổi thuật toán hoặc phiên bản thư viện.
-- Một thư viện khác cũng dùng RNG toàn cục.
-- Đầu vào được tạo khác, khiến số lần gọi ngẫu nhiên thay đổi.
-- Kết quả phụ thuộc hash randomization, thứ tự set hoặc lịch chạy song song.
+- Adding or removing a `random` call.
+- Replacing `randrange` with `choice`, `shuffle`, or another API.
+- Changing data traversal order.
+- Running multiple threads sharing one RNG.
+- Changing the algorithm or library version.
+- Another library also calling the global RNG.
+- Input being generated differently, altering the number of random calls.
+- Results depending on hash randomization, `set` iteration order, or parallel scheduling.
 
-Do đó, seed tái hiện luồng ngẫu nhiên khi các điều kiện liên quan cũng được giữ nguyên; nó không phải bản ghi đầy đủ của chương trình.
+Therefore, a seed reproduces the random stream when related conditions are also kept fixed; it is not a complete recording of the program.
 
-### 3.3. Truyền RNG tường minh
+### 3.3. Passing RNG explicitly
 
-Một hàm tự gọi RNG toàn cục sẽ khó kiểm soát hơn:
+A function that calls the global RNG is harder to control:
 
 ~~~python
 import random
@@ -153,16 +153,16 @@ def random_priority():
     return random.randrange(1 << 30)
 ~~~
 
-Phiên bản nhận RNG từ bên ngoài dễ kiểm thử hơn:
+A version accepting an external RNG is easier to test:
 
 ~~~python
 def random_priority(rng):
     return rng.randrange(1 << 30)
 ~~~
 
-Caller quyết định seed, vòng đời và phạm vi sử dụng của bộ sinh. Một cấu trúc có thể nhận một RNG riêng, không vô tình tiêu thụ số ngẫu nhiên của cấu trúc khác.
+The caller controls the seed, lifetime, and scope of the generator. One structure can receive its own dedicated RNG without inadvertently consuming random numbers from another structure.
 
-### 3.4. Mỗi thành phần dùng RNG riêng
+### 3.4. Separate RNG per component
 
 ~~~python
 import random
@@ -173,25 +173,25 @@ test_data_rng = random.Random(seed + 1)
 skip_list_rng = random.Random(seed + 2)
 ~~~
 
-Nếu treap thêm một lời gọi ngẫu nhiên, luồng của skip list không đổi. Dùng seed riêng cũng giúp báo cáo rõ thành phần nào tạo ra lỗi.
+If the treap adds an extra random call, the skip list stream stays unchanged. Using separate seeds also helps pinpoint which component triggered a bug.
 
-Không nên chỉ cộng seed một cách tùy tiện trong hệ thống lớn nếu cần đảm bảo các luồng độc lập về thống kê. Với ứng dụng phức tạp, dùng cơ chế tạo stream/substream được thiết kế cho thư viện PRNG đang sử dụng hoặc quản lý seed riêng có quy ước rõ ràng.
+Do not just arbitrarily add integers to a seed in large systems if statistical independence between streams is required. For complex applications, use stream/substream mechanisms designed for the PRNG library in use, or manage separate seeds under clear conventions.
 
-## 4. Tái hiện lỗi trong cấu trúc dữ liệu ngẫu nhiên
+## 4. Reproducing bugs in randomized data structures
 
-### 4.1. Lỗi có thể phụ thuộc vào hình dạng cấu trúc
+### 4.1. Bugs can depend on structural shape
 
-Một treap dùng priority ngẫu nhiên để quyết định hình dạng cây. Cùng một tập khóa có thể tạo ra các cây khác nhau ở các lần chạy.
+A treap uses random priorities to decide tree shape. The same key set can produce different trees across runs.
 
-Một skip list chọn chiều cao tầng của mỗi nút bằng các lần tung ngẫu nhiên. Một lần chạy có thể tạo tầng trên thưa hợp lý; lần khác có thể tạo cấu trúc rất lệch.
+A skip list chooses each node's level height via random flips. One run might produce well-spaced upper levels; another might produce a very skewed structure.
 
-Một thuật toán quicksort ngẫu nhiên chọn pivot khác nhau. Với một chuỗi pivot, phân hoạch cân bằng; với chuỗi khác, phân hoạch có thể rất lệch.
+Randomized quicksort chooses different pivots. One pivot sequence yields balanced partitions; another yields heavily lopsided partitions.
 
-Khi lỗi xuất hiện, cần ghi nhận cả dữ liệu và các lựa chọn ngẫu nhiên có liên quan.
+When a bug surfaces, record both the data and the relevant random choices.
 
-### 4.2. Tạo treap với RNG được tiêm vào
+### 4.2. Building a treap with an injected RNG
 
-Ví dụ dưới đây chỉ minh họa cách sinh priority ổn định theo seed; nó chưa phải cài đặt đầy đủ của treap.
+The example below only illustrates generating seed-stable priorities; it is not a full treap implementation.
 
 ~~~python
 class PrioritySource:
@@ -207,11 +207,11 @@ source = PrioritySource(seed=424242)
 priorities = [source.next_priority() for _ in range(5)]
 ~~~
 
-Khi cần phát lại, tạo lại PrioritySource với seed đó và gọi next_priority() theo đúng thứ tự.
+When replaying, recreate `PrioritySource` with that seed and call `next_priority()` in the exact same order.
 
-### 4.3. Ghi lại thao tác, không chỉ dữ liệu cuối
+### 4.3. Recording operations, not just final data
 
-Với cấu trúc dữ liệu có cập nhật, lỗi có thể phụ thuộc vào thứ tự thao tác:
+For mutable data structures, bugs can depend on operation ordering:
 
 ~~~text
 insert(8)
@@ -222,20 +222,20 @@ find(3)
 range_query(0, 10)
 ~~~
 
-Chỉ ghi tập khóa cuối cùng có thể làm mất nguyên nhân. Hãy lưu chuỗi thao tác, bao gồm cả thao tác xóa, truy vấn và các lần khởi tạo lại cấu trúc.
+Recording only the final set of keys can lose the root cause. Save the operation sequence, including deletions, queries, and reinitializations of the structure.
 
-Một trace tốt nên có:
+A good trace should include:
 
-- Seed và tên RNG.
-- Dữ liệu đầu vào ban đầu.
-- Chuỗi thao tác theo thứ tự.
-- Phiên bản code hoặc commit.
-- Phiên bản ngôn ngữ và thư viện.
-- Các tham số cấu hình ảnh hưởng tới ngẫu nhiên.
-- Kết quả mong đợi và kết quả thực tế.
-- State RNG tại checkpoint nếu cần phát lại từ giữa.
+- Seed and RNG name.
+- Initial input data.
+- Ordered sequence of operations.
+- Code version or commit hash.
+- Language and library versions.
+- Configuration parameters affecting randomness.
+- Expected and actual outputs.
+- RNG state at checkpoints if replaying from mid-run.
 
-### 4.4. Ví dụ ghi seed cùng trace
+### 4.4. Example logging seed alongside trace
 
 ~~~python
 import random
@@ -259,183 +259,183 @@ print("seed:", seed)
 print("operations:", operations)
 ~~~
 
-Nếu test thất bại, lưu cả seed và danh sách operations. Khi phát lại, có thể chạy trực tiếp trace đã lưu thay vì phụ thuộc việc bộ sinh có tiếp tục tạo cùng dãy hay không.
+If a test fails, save both the seed and the `operations` list. When replaying, you can execute the saved trace directly rather than relying on the generator continuing to emit the exact same sequence.
 
-## 5. Quy trình xử lý một lỗi ngẫu nhiên
+## 5. Workflow for handling a randomized bug
 
-### 5.1. Bước 1: Đóng băng sự cố
+### 5.1. Step 1: Freeze the failure
 
-Ngay khi phát hiện lỗi:
+As soon as a bug is detected:
 
-1. Lưu seed.
-2. Lưu đầu vào.
-3. Lưu chuỗi thao tác.
-4. Lưu thông tin phiên bản và cấu hình.
-5. Lưu thông báo lỗi, stack trace hoặc sai khác kết quả.
+1. Save the seed.
+2. Save the input.
+3. Save the operation sequence.
+4. Save version and configuration details.
+5. Save the error message, stack trace, or output discrepancy.
 
-Đừng chỉ ghi “lỗi xảy ra với seed 123”. Một seed không nói được cấu trúc đã nhận những thao tác nào nếu chương trình còn nhiều RNG hoặc thứ tự gọi thay đổi.
+Do not merely log "bug happened with seed 123". A seed alone does not tell which operations the structure received if the program has multiple RNGs or call order changes.
 
-### 5.2. Bước 2: Phát lại chính xác
+### 5.2. Step 2: Replay accurately
 
-Tạo một test nhỏ chỉ chạy trace gây lỗi. Nếu test không tái hiện, kiểm tra:
+Write a small test running only the failing trace. If the test fails to reproduce, check:
 
-- Có dùng cùng seed ở đúng thời điểm khởi tạo không?
-- Có thành phần nào gọi RNG toàn cục không?
-- Có thêm lời gọi ngẫu nhiên trong quá trình setup không?
-- Có khác thứ tự thao tác hoặc thứ tự duyệt không?
-- Có khác hash seed, phiên bản thư viện hoặc lịch chạy song song không?
+- Is the same seed used at the exact same initialization point?
+- Is any component calling the global RNG?
+- Were extra random calls added during setup?
+- Did operation order or traversal order change?
+- Did hash seed, library version, or parallel scheduling differ?
 
-### 5.3. Bước 3: Thu nhỏ đầu vào
+### 5.3. Step 3: Minimize the input
 
-Một trace có hàng triệu thao tác thường khó hiểu. Hãy thử bỏ một phần thao tác, rồi kiểm tra lỗi còn xảy ra không. Lặp lại để tìm trace ngắn nhất hoặc đủ nhỏ để giải thích.
+A trace with millions of operations is usually hard to understand. Try removing subsets of operations and checking whether the bug still triggers. Repeat to find the shortest or small enough trace to explain.
 
-Có thể thu nhỏ:
+You can shrink:
 
-- Số phần tử.
-- Số khóa phân biệt.
-- Số thao tác.
-- Miền giá trị.
-- Độ dài chuỗi.
-- Số cạnh hoặc số đỉnh.
-- Số truy vấn.
+- Number of elements.
+- Number of distinct keys.
+- Number of operations.
+- Value range.
+- String lengths.
+- Number of edges or vertices.
+- Number of queries.
 
-Khi thu nhỏ, phải giữ nguyên seed hoặc lưu các quyết định ngẫu nhiên đã phát sinh. Nếu thay đổi đầu vào khiến số lần gọi RNG thay đổi, hình dạng cấu trúc cũng có thể thay đổi và lỗi biến mất.
+While shrinking, keep the same seed or save the generated random decisions. If changing the input alters the number of RNG calls, the structure shape may shift and the bug can vanish.
 
-### 5.4. Bước 4: Chuyển thành regression test
+### 5.4. Step 4: Convert into a regression test
 
-Sau khi tìm được trường hợp nhỏ:
+Once a minimal case is found:
 
-- Ghi trace tối thiểu thành fixture.
-- Giữ seed nếu lỗi phụ thuộc vào luồng RNG.
-- Thêm assertion cho bất biến bị vi phạm.
-- Chạy test trong mọi lần thay đổi code.
-- Giữ test độc lập với những test ngẫu nhiên khác.
+- Record the minimal trace as a fixture.
+- Preserve the seed if the bug depends on the RNG stream.
+- Add assertions for the violated invariant.
+- Run the test on every code change.
+- Keep the test isolated from other randomized tests.
 
-Một regression test tốt không chỉ xác nhận lỗi đã biến mất; nó còn nói rõ bất biến nào cần được bảo vệ.
+A good regression test does not merely confirm the bug disappeared; it clearly documents which invariant must be protected.
 
-## 6. Dữ liệu bất lợi là gì?
+## 6. What is adversarial input?
 
-**Dữ liệu bất lợi (adversarial input)** là dữ liệu được chọn có chủ đích để làm lộ điểm yếu của cấu trúc hoặc thuật toán: thời gian chạy xấu, bộ nhớ tăng nhanh, nhiều va chạm, cây mất cân bằng hoặc sai sót ở biên.
+**Adversarial input** is data deliberately chosen to expose weaknesses in a structure or algorithm: bad running time, rapid memory growth, excessive collisions, unbalanced trees, or boundary bugs.
 
-Dữ liệu bất lợi không nhất thiết là dữ liệu độc hại. Trong kiểm thử, ta chủ động tạo những trường hợp cực đoan để đánh giá giới hạn của thiết kế.
+Adversarial input is not necessarily malicious data. In testing, we proactively craft extreme cases to evaluate design limits.
 
-### 6.1. Các nhóm dữ liệu nên thử
+### 6.1. Categories of data worth testing
 
-- Dữ liệu đã sắp xếp tăng dần.
-- Dữ liệu sắp xếp giảm dần.
-- Tất cả phần tử bằng nhau.
-- Rất nhiều phần tử trùng lặp.
-- Giá trị cực nhỏ và cực lớn.
-- Khóa âm, khóa 0 và khóa sát biên miền.
-- Đầu vào rỗng và chỉ có một phần tử.
-- Kích thước ngay dưới, đúng và ngay trên lũy thừa của hai.
-- Chuỗi có ký tự lặp dài.
-- Đồ thị dạng đường thẳng, hình sao hoặc clique.
-- Nhiều khóa có cùng hash trong bảng băm tự cài đặt.
-- Chuỗi thao tác xen kẽ insert/erase/query làm cấu trúc liên tục thay đổi.
+- Data sorted ascending.
+- Data sorted descending.
+- All elements equal.
+- Heavy duplicates.
+- Extremely small and extremely large values.
+- Negative keys, zero keys, and keys near domain boundaries.
+- Empty input and single-element input.
+- Sizes just below, at, and just above powers of two.
+- Strings with long repeated characters.
+- Path, star, or clique graphs.
+- Many keys sharing the same hash in a custom hash table.
+- Alternating insert/erase/query sequences causing continuous structural churn.
 
-Không có một bộ dữ liệu bất lợi chung cho mọi cấu trúc. Cần chọn theo bất biến và cơ chế ngẫu nhiên mà cấu trúc dùng.
+There is no single universal adversarial dataset for all structures. Choose cases matching the invariants and randomization mechanism the structure relies on.
 
-## 7. Dữ liệu bất lợi cho các cấu trúc ngẫu nhiên
+## 7. Adversarial inputs for randomized structures
 
 ### 7.1. Treap
 
-Treap kết hợp thứ tự tìm kiếm theo khóa với thứ tự heap theo priority. Nếu priority được sinh độc lập và phân bố phù hợp, chiều cao kỳ vọng của treap với một tập khóa cố định là O(log n).
+A treap combines key search order with priority heap order. If priorities are generated independently and properly distributed, expected treap height for a fixed key set is O(log n).
 
-Các trường hợp nên kiểm thử:
+Cases to test:
 
-- Khóa tăng dần.
-- Khóa giảm dần.
-- Khóa chèn theo thứ tự ngẫu nhiên.
-- Nhiều khóa trùng lặp nếu API cho phép.
-- Priority trùng nhau nếu miền priority hữu hạn.
-- Seed tạo ra cây có chiều cao lớn bất thường.
+- Ascending keys.
+- Descending keys.
+- Keys inserted in random order.
+- Many duplicate keys if the API permits them.
+- Colliding priorities if the priority domain is finite.
+- Seeds producing unusually tall trees.
 
-Khóa tăng dần không tự động làm treap ngẫu nhiên mất cân bằng nếu priority độc lập với khóa. Tuy vậy, nó vẫn là trường hợp tốt để phát hiện lỗi so sánh, xử lý biên và giả định sai về thứ tự chèn.
+Ascending keys do not automatically unbalance a randomized treap if priorities are independent of keys. Even so, it remains a good case to catch comparison bugs, boundary handling, and wrong assumptions about insertion order.
 
-Nếu priority có thể bị dự đoán và đối thủ được quyền chọn khóa sau khi biết priority, giả định độc lập giữa dữ liệu và ngẫu nhiên có thể không còn đúng. Với hệ thống có đối thủ chủ động, cần xem xét khả năng dự đoán, thay đổi seed và giới hạn tài nguyên.
+If priorities are predictable and an adversary can choose keys after learning priorities, the independence assumption between data and randomness can break down. For systems facing active adversaries, consider predictability, seed rotation, and resource limits.
 
 ### 7.2. Skip list
 
-Skip list dùng chiều cao ngẫu nhiên của nút để tạo các tầng tìm kiếm. Chiều cao thường được sinh theo phân bố hình học với xác suất p để đi lên tầng tiếp theo.
+A skip list uses random node heights to build search levels. Height is typically generated from a geometric distribution with probability p of advancing to the next level.
 
-Nên thử:
+Test:
 
-- Chỉ một phần tử.
-- Tăng dần và giảm dần.
-- Nhiều khóa trùng nhau theo chính sách của API.
-- Seed tạo ra nhiều nút có chiều cao thấp.
-- Một số nút có chiều cao lớn bất thường.
-- Xóa liên tiếp nút ở tầng cao.
-- Chèn và xóa xen kẽ tại cùng khóa.
+- Single element only.
+- Ascending and descending sequences.
+- Heavy duplicate keys per API policy.
+- Seeds generating many low-height nodes.
+- A few nodes with unusually large heights.
+- Consecutive deletions of tall-level nodes.
+- Alternating insertions and deletions at the same key.
 
-Độ phức tạp tìm kiếm là O(log n) kỳ vọng dưới giả định chiều cao được lấy ngẫu nhiên đúng cách; worst-case vẫn có thể là O(n).
+Search complexity is expected O(log n) assuming heights are sampled properly; worst-case can still be O(n).
 
-### 7.3. Quicksort và quickselect ngẫu nhiên
+### 7.3. Randomized quicksort and quickselect
 
-Randomized quicksort chọn pivot ngẫu nhiên. Với đầu vào cố định và pivot được chọn độc lập, thời gian kỳ vọng là O(n log n). Worst-case vẫn là O(n²) nếu phân hoạch liên tục lệch cực độ.
+Randomized quicksort picks pivots randomly. For a fixed input and independent pivot choices, expected time is O(n log n). Worst-case remains O(n²) if partitions are repeatedly skewed to the extreme.
 
-Nên thử:
+Test:
 
-- Mảng tăng dần.
-- Mảng giảm dần.
-- Tất cả phần tử bằng nhau.
-- Nhiều phần tử trùng.
-- Mảng gần như đã sắp xếp.
-- Mảng có một phần tử cực lớn hoặc cực nhỏ.
-- Seed khiến chuỗi pivot tạo phân hoạch xấu.
+- Ascending array.
+- Descending array.
+- All elements equal.
+- Many duplicate elements.
+- Nearly sorted array.
+- Array with one extreme minimum or maximum element.
+- Seeds causing pivot sequences that produce bad partitions.
 
-Quicksort dùng partition ba chiều hoặc xử lý riêng vùng bằng pivot thường phù hợp hơn khi có nhiều giá trị trùng. Với quickselect, hãy kiểm thử cả trường hợp tìm phần tử nhỏ nhất, lớn nhất và median; thời gian kỳ vọng là O(n), nhưng worst-case vẫn có thể là O(n²).
+Quicksort using three-way partitioning or dedicated handling for pivot-equal regions is generally better when duplicates are common. For quickselect, test finding the minimum, maximum, and median; expected time is O(n), yet worst-case can still be O(n²).
 
-### 7.4. Bảng băm
+### 7.4. Hash table
 
-Bảng băm có thể suy giảm khi nhiều khóa rơi vào cùng bucket hoặc cùng cụm probe. Những trường hợp nên thử:
+A hash table can degrade when many keys fall into the same bucket or probe cluster. Cases to test:
 
-- Khóa có hash giống nhau.
-- Khóa tuần tự.
-- Khóa có mẫu bit giống nhau.
-- Tải bảng gần ngưỡng resize.
-- Chèn rồi xóa nhiều lần.
-- Các đối tượng khóa khác nhau nhưng được `__eq__` xem là bằng nhau; kiểm tra hợp đồng giữa equality và hash.
-- Hash function tự cài đặt có phân bố kém.
+- Keys with identical hashes.
+- Sequential keys.
+- Keys sharing similar bit patterns.
+- Table load near resize thresholds.
+- Repeated insertions and deletions.
+- Distinct key objects treated as equal by `__eq__`; check the equality-and-hash contract.
+- Custom hash functions with poor distribution.
 
-Randomized hashing hoặc keyed hashing có thể làm đối thủ khó tạo va chạm có chủ đích, nhưng không thay thế kiểm tra chất lượng hash, resize và giới hạn tài nguyên.
+Randomized hashing or keyed hashing makes deliberate collisions harder for an adversary to craft, yet does not replace testing hash quality, resizing, and resource limits.
 
-### 7.5. Bảng tổng hợp
+### 7.5. Summary table
 
-| Cấu trúc | Yếu tố ngẫu nhiên | Dữ liệu/trace nên thử | Chỉ số cần quan sát |
+| Structure | Random component | Data/traces to test | Metrics to observe |
 | --- | --- | --- | --- |
-| Treap | Priority | Khóa tăng/giảm, seed khác nhau, priority trùng | Chiều cao, số phép so sánh |
-| Skip list | Chiều cao tầng | Thứ tự chèn, xóa nút tầng cao, seed | Số tầng, số bước tìm |
-| Randomized quicksort | Pivot | Đã sắp xếp, đảo ngược, nhiều phần tử bằng nhau | Số phép so sánh, độ sâu đệ quy |
-| Quickselect | Pivot | k ở hai đầu, k ở giữa, nhiều phần tử trùng | Số lần partition |
-| Hash table | Hash seed hoặc salt | Va chạm, cụm probe, tải cao | Số probe, chiều dài bucket |
+| Treap | Priority | Ascending/descending keys, varied seeds, colliding priorities | Height, comparison count |
+| Skip list | Level height | Insertion orders, deleting tall nodes, seeds | Level count, search steps |
+| Randomized quicksort | Pivot | Sorted, reversed, many equal elements | Comparison count, recursion depth |
+| Quickselect | Pivot | k at endpoints, k in middle, many duplicates | Partition count |
+| Hash table | Hash seed or salt | Collisions, probe clusters, high load | Probe count, bucket length |
 
-## 8. Expected time không phải worst-case guarantee
+## 8. Expected time is not a worst-case guarantee
 
-### 8.1. Ba loại cận cần phân biệt
+### 8.1. Three bounds to distinguish
 
-- **Worst-case:** thời gian lớn nhất trên mọi đầu vào và mọi lựa chọn ngẫu nhiên có thể xảy ra.
-- **Expected time:** trung bình theo phân bố ngẫu nhiên của thuật toán, với đầu vào được giữ cố định trong mô hình phân tích.
-- **Amortized time:** trung bình trên một chuỗi thao tác theo phân tích chi phí, không nhất thiết dùng xác suất.
+- **Worst-case:** maximum time across all inputs and all possible random choices.
+- **Expected time:** average over the algorithm's random distribution, with input held fixed in the analysis model.
+- **Amortized time:** average over an operation sequence via cost analysis, not necessarily using probability.
 
-Ví dụ randomized quicksort có expected time O(n log n), nhưng vẫn có worst-case O(n²). Treap với priority ngẫu nhiên có chiều cao kỳ vọng O(log n), nhưng vẫn tồn tại hình dạng cây cao O(n).
+For example, randomized quicksort has O(n log n) expected time, yet still has O(n²) worst-case. A treap with random priorities has O(log n) expected height, yet trees of height O(n) still exist.
 
-### 8.2. Đầu vào cố định và đối thủ thích nghi
+### 8.2. Fixed input vs. adaptive adversary
 
-Nhiều chứng minh expected time giả định đầu vào được cố định trước khi thuật toán rút thăm ngẫu nhiên. Nếu đối thủ quan sát được lựa chọn ngẫu nhiên rồi mới chọn đầu vào tiếp theo, giả định này có thể bị phá vỡ.
+Many expected-time proofs assume the input is fixed before the algorithm draws random values. If an adversary observes random choices before choosing the next input, that assumption can break.
 
-Ví dụ, nếu priority treap bị lộ trước khi đối thủ chọn khóa, họ có thể tìm cách chọn khóa tương quan với priority để tạo cấu trúc xấu. Nếu seed bí mật và priority độc lập với khóa, việc tạo đầu vào bất lợi khó hơn, nhưng vẫn cần giới hạn tài nguyên và kiểm thử.
+For example, if treap priorities leak before an adversary picks keys, they can choose keys correlated with priorities to force a bad shape. With a secret seed and key-independent priorities, crafting adversarial inputs is harder, yet resource limits and testing are still necessary.
 
-### 8.3. Seed cố định có thể làm lộ một cấu hình xấu
+### 8.3. A fixed seed can expose a bad configuration
 
-Seed cố định rất hữu ích cho kiểm thử và tái hiện. Nhưng nếu triển khai production dùng một seed cố định đã biết, cùng một chuỗi lựa chọn sẽ lặp lại qua mọi lần chạy.
+A fixed seed is great for testing and reproduction. Yet if a production deployment uses a known fixed seed, the exact same sequence of choices repeats on every run.
 
-Điều này có thể tạo một mục tiêu ổn định cho đối thủ biết thuật toán. Đối với cấu trúc trong môi trường không tin cậy, cân nhắc nguồn seed khó đoán và thuật toán hash có bảo vệ phù hợp; không dựa vào việc seed bí mật như biện pháp bảo mật duy nhất.
+This can create a stable target for an adversary who knows the algorithm. For structures in untrusted environments, consider unpredictable seed sources and appropriately protected hash algorithms; do not rely on a secret seed as the sole defense.
 
-## 9. Quản lý seed trong kiểm thử
+## 9. Managing seeds in testing
 
-### 9.1. Seed cố định cho test hồi quy
+### 9.1. Fixed seed for regression tests
 
 ~~~python
 import random
@@ -452,9 +452,9 @@ def test_repeatable_input():
     assert first == second
 ~~~
 
-Test cố định giúp kết quả ổn định giữa các lần chạy trong cùng môi trường tương thích. Khi thư viện hoặc thuật toán thay đổi, nếu chuỗi cụ thể không còn giống, test có thể cần cập nhật; điều quan trọng là kiểm tra thuộc tính và kết quả đúng.
+Fixed tests keep outcomes stable across runs in compatible environments. When libraries or algorithms change, if a specific sequence differs, tests may need updating; what matters is checking properties and correct outputs.
 
-### 9.2. Nhiều seed cố định để tăng độ bao phủ
+### 9.2. Multiple fixed seeds for broader coverage
 
 ~~~python
 import random
@@ -469,9 +469,9 @@ def test_many_seeds():
         assert all(0 <= value < 1000 for value in values)
 ~~~
 
-Trong test cấu trúc dữ liệu, thay assertion minh họa bằng các bất biến thực tế: thứ tự duyệt, kết quả truy vấn, số phần tử, tính chất heap hoặc thứ tự inorder.
+In data structure tests, replace illustrative assertions with real invariants: traversal order, query results, element count, heap property, or inorder sequence.
 
-### 9.3. Fuzz test có thể tái hiện
+### 9.3. Reproducible fuzz testing
 
 ~~~python
 import random
@@ -491,20 +491,20 @@ def run_random_trace(seed, operation_count):
 seed = 13579
 trace = run_random_trace(seed, 500)
 
-# Nếu test thất bại, lưu seed và trace này thành regression fixture.
+# If the test fails, save this seed and trace as a regression fixture.
 ~~~
 
-Fuzz test nên kết hợp:
+Fuzz tests should combine:
 
-- Generator có seed.
-- Oracle đơn giản, dễ tin cậy.
-- Kiểm tra bất biến sau từng thao tác hoặc theo checkpoint.
-- Giới hạn kích thước để lỗi có thể thu nhỏ.
-- Lưu trace khi thất bại.
+- A seeded generator.
+- A simple, trustworthy oracle.
+- Invariant checks after every operation or at checkpoints.
+- Size bounds so failures can be minimized.
+- Saving the trace upon failure.
 
 ### 9.4. Differential testing
 
-So sánh cấu trúc tối ưu với một mô hình tham chiếu đơn giản. Ví dụ treap có thể được so sánh với Python list đã sắp xếp hoặc multiset giả lập bằng list; hash table tự cài đặt có thể so với dict.
+Compare the optimized structure against a simple reference model. For example, a treap can be compared against a sorted Python list or a list-simulated multiset; a custom hash table can be compared against `dict`.
 
 ~~~python
 def check_sorted_structure(structure, reference):
@@ -514,67 +514,67 @@ def check_sorted_structure(structure, reference):
     assert actual == expected
 ~~~
 
-Sau mỗi thao tác ngẫu nhiên, cập nhật cả cấu trúc và mô hình tham chiếu, rồi so sánh kết quả. Nếu có sai khác, seed và trace cho phép tái hiện.
+After each random operation, update both the structure and the reference model, then compare results. If a mismatch occurs, the seed and trace enable reproduction.
 
-## 10. Ghi nhận môi trường và các nguồn không xác định khác
+## 10. Recording environment and other non-deterministic sources
 
-### 10.1. Những thông tin nên lưu
+### 10.1. Information worth saving
 
-Một báo cáo lỗi nên có tối thiểu:
+A bug report should contain at minimum:
 
-| Trường | Ví dụ |
+| Field | Example |
 | --- | --- |
 | Seed | 20261130 |
 | RNG | Python random.Random |
-| Phiên bản ngôn ngữ | Python 3.x.y |
-| Phiên bản thư viện | Tên và phiên bản package liên quan |
-| Commit | Mã commit hoặc phiên bản build |
-| Input | File hoặc dữ liệu tối thiểu |
-| Operation trace | Danh sách thao tác theo thứ tự |
-| Hash seed | Giá trị PYTHONHASHSEED nếu có liên quan |
-| Parallelism | Số worker/thread và cách chia việc |
-| Kết quả | Expected và actual |
-| Checkpoint | RNG state nếu phát lại từ giữa |
+| Language version | Python 3.x.y |
+| Library versions | Relevant package names and versions |
+| Commit | Commit hash or build version |
+| Input | Minimal file or data |
+| Operation trace | Ordered list of operations |
+| Hash seed | PYTHONHASHSEED value if relevant |
+| Parallelism | Worker/thread count and work partitioning |
+| Outcome | Expected and actual |
+| Checkpoint | RNG state if replaying mid-run |
 
-Không cần ghi thông tin không liên quan vào mọi log. Hãy ghi đủ để một người khác có thể dựng lại cùng điều kiện chạy.
+Do not clutter every log with irrelevant details. Record enough so another person can reconstruct the same execution conditions.
 
-### 10.2. Hash randomization trong Python
+### 10.2. Hash randomization in Python
 
-Python có thể dùng hash randomization cho một số kiểu dữ liệu như chuỗi và bytes. Seed hash của tiến trình có thể ảnh hưởng kết quả hash và thứ tự duyệt một số cấu trúc dựa trên hash.
+Python may apply hash randomization to types such as strings and bytes. A process's hash seed can affect hash values and iteration order of certain hash-based structures.
 
-PYTHONHASHSEED được thiết lập trước khi khởi chạy tiến trình. Nó không phải seed của random.Random và không được thay đổi bằng cách gán biến trong chương trình sau khi interpreter đã khởi động.
+`PYTHONHASHSEED` is set before launching the process. It is not the `random.Random` seed and cannot be changed by assigning a variable inside the program once the interpreter has started.
 
-Nếu lỗi phụ thuộc thứ tự duyệt set hoặc hash của khóa chuỗi, hãy ghi nhận hash seed và chạy lại với cùng cấu hình. Tuy nhiên, đừng dựa vào thứ tự set như một hợp đồng ổn định của chương trình.
+If a bug depends on `set` iteration order or string key hashes, record the hash seed and rerun with the same setting. However, never rely on `set` iteration order as a stable program contract.
 
-### 10.3. Song song hóa
+### 10.3. Parallelism
 
-Khi nhiều luồng cùng dùng một RNG, thứ tự các luồng lấy số có thể phụ thuộc lịch chạy. Dù seed giống nhau, một luồng có thể lấy số trước trong lần chạy này nhưng lấy sau ở lần khác.
+When multiple threads share one RNG, the order in which threads draw numbers can depend on scheduling. Even with the same seed, one thread may draw first in one run and second in another.
 
-Cách giảm phụ thuộc:
+Ways to reduce dependency:
 
-- Dùng RNG riêng cho từng worker.
-- Gán seed/substream theo ID worker ổn định.
-- Ghi lại phân công công việc và trace.
-- Tránh để kết quả đúng/sai phụ thuộc thứ tự hoàn thành tác vụ.
-- Khi cần tái hiện tuyệt đối, lưu các lựa chọn ngẫu nhiên hoặc trace đã phát sinh.
+- Use a separate RNG per worker.
+- Assign seeds/substreams by stable worker ID.
+- Log work assignments and traces.
+- Avoid making pass/fail outcomes depend on task completion order.
+- When strict reproducibility is required, save the generated random choices or trace.
 
-## 11. Seed cho kiểm thử và seed cho bảo mật
+## 11. Seeds for testing vs. seeds for security
 
-### 11.1. PRNG thông thường
+### 11.1. Ordinary PRNGs
 
-random.Random trong Python phù hợp cho mô phỏng, thuật toán ngẫu nhiên và test có thể tái hiện. Nó không được thiết kế để bảo vệ bí mật trước người quan sát chủ động.
+Python's `random.Random` suits simulations, randomized algorithms, and reproducible tests. It is not designed to protect secrets against an active observer.
 
-Không dùng nó để tạo:
+Do not use it to generate:
 
-- Mật khẩu tạm thời.
-- Token đăng nhập.
-- Khóa mã hóa.
-- Nonce cần tính không thể đoán.
-- Seed bảo mật cho giao thức.
+- Temporary passwords.
+- Login tokens.
+- Encryption keys.
+- Nonces requiring unpredictability.
+- Security seeds for protocols.
 
-### 11.2. Nguồn ngẫu nhiên mật mã
+### 11.2. Cryptographic randomness sources
 
-Khi cần giá trị khó đoán, dùng secrets hoặc nguồn CSPRNG của hệ điều hành.
+When unpredictable values are needed, use `secrets` or the OS CSPRNG source.
 
 ~~~python
 import secrets
@@ -583,202 +583,202 @@ token = secrets.token_urlsafe(32)
 random_value = secrets.randbits(128)
 ~~~
 
-Nếu một cấu trúc cần các lựa chọn ngẫu nhiên không thể đoán trong môi trường có đối thủ, hãy dùng trực tiếp nguồn CSPRNG phù hợp, chẳng hạn `random.SystemRandom()` hoặc API `secrets` tương ứng. Không nên lấy một seed bí mật rồi dùng `random.Random(seed)` với kỳ vọng bộ sinh trở thành an toàn mật mã; random.Random là PRNG xác định và không được thiết kế cho mục đích đó.
+If a structure requires unpredictable random choices in an adversarial environment, directly use an appropriate CSPRNG source such as `random.SystemRandom()` or the corresponding `secrets` API. Do not pick a secret seed and pass it to `random.Random(seed)` expecting the generator to become cryptographically secure; `random.Random` is a deterministic PRNG and is not designed for that purpose.
 
-Cần phân biệt mục tiêu:
+Distinguish goals:
 
-- Test tái hiện: seed cố định, lưu trong fixture.
-- Production chống dự đoán: dùng CSPRNG cho các lựa chọn cần khó đoán; nếu chỉ dùng seed để khởi tạo thuật toán, đánh giá riêng khả năng dự đoán của PRNG được chọn.
-- Điều tra lỗi production: lưu trace/đầu vào và thông tin có thể ghi an toàn; tránh ghi bí mật nhạy cảm vào log.
+- Reproducible tests: fixed seed, stored in fixtures.
+- Unpredictable production: use a CSPRNG for choices requiring unpredictability; if only using a seed to initialize an algorithm, separately evaluate the predictability of the chosen PRNG.
+- Production debugging: save safe traces/inputs and loggable metadata; avoid writing sensitive secrets into logs.
 
-Một seed khó đoán không thay thế việc thiết kế cấu trúc an toàn, giới hạn kích thước đầu vào, giới hạn thời gian và xử lý va chạm.
+An unpredictable seed does not replace secure structure design, input size limits, timeouts, and collision handling.
 
-### 11.3. Không biến seed thành dữ liệu bí mật trong log
+### 11.3. Do not turn secret seeds into leaked log data
 
-Nếu seed được dùng để bảo vệ trước đối thủ, ghi seed vào log có thể làm mất lợi ích khó đoán. Cần cân nhắc:
+If a seed is used to defend against adversaries, logging the seed can forfeit unpredictability. Consider:
 
-- Môi trường test có thể lưu seed rõ.
-- Production có thể lưu ID sự kiện, trace đã lọc hoặc trạng thái được bảo vệ.
-- Nếu cần phát lại nội bộ, lưu seed trong kho log có kiểm soát truy cập.
-- Không đưa seed nhạy cảm vào thông báo lỗi công khai.
+- Test environments can log seeds in plaintext.
+- Production can log event IDs, sanitized traces, or protected state.
+- If internal replay is required, store seeds in an access-controlled log store.
+- Never include sensitive seeds in public error messages.
 
-## 12. Một mẫu báo cáo lỗi có thể phát lại
+## 12. A replayable bug report template
 
-Mẫu dưới đây đủ ngắn để đính kèm issue hoặc regression test:
+The template below is short enough to attach to an issue or regression test:
 
 ~~~text
-Tên lỗi:
-Cấu trúc/thuật toán:
+Bug title:
+Structure/algorithm:
 Seed:
-RNG và phiên bản:
-Phiên bản ngôn ngữ:
+RNG and version:
+Language version:
 Commit:
-Hash seed (nếu liên quan):
-Cấu hình song song:
-Đầu vào tối thiểu:
-Chuỗi thao tác:
-Kết quả mong đợi:
-Kết quả thực tế:
-Bất biến bị vi phạm:
-Lệnh hoặc test để phát lại:
+Hash seed (if relevant):
+Parallel config:
+Minimal input:
+Operation sequence:
+Expected result:
+Actual result:
+Violated invariant:
+Command or test to replay:
 ~~~
 
-Ví dụ minh họa:
+Illustrative example:
 
 ~~~text
-Tên lỗi: Treap inorder bị thiếu khóa sau chuỗi erase/insert
-Cấu trúc: Randomized treap
+Bug title: Treap inorder missing key after erase/insert sequence
+Structure: Randomized treap
 Seed: 424242
 RNG: random.Random
-Đầu vào: keys = [8, 3, 12, 5]
-Chuỗi thao tác:
+Input: keys = [8, 3, 12, 5]
+Operation sequence:
   insert(8), insert(3), insert(12), erase(8), insert(5)
-Kết quả mong đợi: [3, 5, 12]
-Kết quả thực tế: [3, 12]
-Bất biến: inorder phải chứa đúng multiset khóa hiện hành
+Expected result: [3, 5, 12]
+Actual result: [3, 12]
+Invariant: inorder must contain exact active key multiset
 ~~~
 
-Ví dụ này minh họa định dạng báo cáo, không khẳng định một seed cụ thể gây lỗi trong một cài đặt treap nào.
+This example illustrates the report format and does not assert that a specific seed triggers a bug in any particular treap implementation.
 
-## 13. Những lỗi thường gặp
+## 13. Common pitfalls
 
-**Lỗi 1 — Chỉ ghi seed mà không ghi đầu vào.** Cùng seed nhưng dữ liệu khác có thể làm thuật toán gọi RNG khác số lần hoặc theo thứ tự khác.
+**Pitfall 1 — Recording only the seed without the input.** Same seed with different data can make the algorithm invoke the RNG a different number of times or in a different order.
 
-**Lỗi 2 — Ghi đầu vào nhưng không ghi chuỗi thao tác.** Với cấu trúc mutable, thứ tự insert, erase và query có thể quyết định hình dạng và trạng thái lỗi.
+**Pitfall 2 — Recording input without the operation sequence.** For mutable structures, the order of insert, erase, and query can determine shape and error state.
 
-**Lỗi 3 — Dùng RNG toàn cục trong nhiều thành phần.** Một thành phần thêm lời gọi random có thể làm thay đổi chuỗi ngẫu nhiên của thành phần khác.
+**Pitfall 3 — Using a global RNG across multiple components.** One component adding a random call shifts the random sequence of another component.
 
-**Lỗi 4 — Cho rằng seed bảo đảm kết quả giống nhau qua mọi phiên bản.** API, thuật toán nội bộ hoặc thứ tự lời gọi có thể thay đổi; cần ghi phiên bản runtime và thư viện.
+**Pitfall 4 — Assuming a seed guarantees identical results across all versions.** APIs, internal algorithms, or call order may change; record runtime and library versions.
 
-**Lỗi 5 — Dùng một seed duy nhất để kiểm thử.** Một luồng không đại diện cho mọi hình dạng cấu trúc; cần nhiều seed và dữ liệu biên.
+**Pitfall 5 — Testing with only a single seed.** One stream does not represent all structural shapes; use multiple seeds and boundary data.
 
-**Lỗi 6 — Thu nhỏ đầu vào nhưng không giữ luồng ngẫu nhiên.** Bớt thao tác có thể làm RNG lệch vị trí và thay đổi lỗi; lưu trace hoặc checkpoint state.
+**Pitfall 6 — Shrinking input without preserving the random stream.** Dropping operations can shift RNG positions and make the bug disappear; save the trace or checkpoint state.
 
-**Lỗi 7 — Chỉ kiểm tra thời gian chạy trung bình.** Expected time tốt không loại bỏ trường hợp worst-case; hãy đo phân vị cao, chiều cao cây, số phép so sánh và số probe.
+**Pitfall 7 — Measuring only average running time.** Good expected time does not rule out worst-case; measure high percentiles, tree height, comparisons, and probes.
 
-**Lỗi 8 — Nghĩ dữ liệu đã sắp xếp luôn làm hỏng cấu trúc ngẫu nhiên.** Với pivot hoặc priority độc lập, dữ liệu cố định đã sắp xếp không tự động tạo worst-case; cần xét cơ chế ngẫu nhiên và khả năng đối thủ thích nghi.
+**Pitfall 8 — Thinking sorted data always breaks randomized structures.** With independent pivots or priorities, fixed sorted data does not automatically trigger worst-case; consider the randomization mechanism and adaptive adversaries.
 
-**Lỗi 9 — Dùng random.Random cho bí mật.** PRNG này phục vụ mô phỏng và test, không phải nguồn mật mã.
+**Pitfall 9 — Using `random.Random` for secrets.** This PRNG is for simulation and testing, not cryptographic use.
 
-**Lỗi 10 — Nhầm PYTHONHASHSEED với seed của random module.** Hai cơ chế độc lập và được cấu hình theo cách khác nhau.
+**Pitfall 10 — Confusing `PYTHONHASHSEED` with the `random` module seed.** The two mechanisms are independent and configured differently.
 
-**Lỗi 11 — Dùng chung RNG giữa các thread rồi kỳ vọng trace luôn giống nhau.** Lịch chạy có thể thay đổi thứ tự tiêu thụ số.
+**Pitfall 11 — Sharing one RNG across threads and expecting identical traces.** Thread scheduling can alter consumption order.
 
-**Lỗi 12 — Không lưu phiên bản và commit.** Một lỗi có thể biến mất hoặc thay đổi sau khi thuật toán, dependency hay runtime được nâng cấp.
+**Pitfall 12 — Not recording version and commit.** A bug can vanish or change after upgrading algorithms, dependencies, or runtimes.
 
-**Lỗi 13 — Không kiểm tra bất biến sau từng thao tác.** Chỉ kiểm tra kết quả cuối khiến trace dài và khó xác định thao tác đầu tiên làm hỏng cấu trúc.
+**Pitfall 13 — Not checking invariants after every operation.** Checking only the final result leaves long traces and makes locating the first corrupting operation difficult.
 
-**Lỗi 14 — Coi seed bí mật là lớp bảo vệ duy nhất.** Hệ thống vẫn cần hash phù hợp, giới hạn tài nguyên, kiểm tra đầu vào và khả năng phục hồi.
+**Pitfall 14 — Treating a secret seed as the sole defense.** Systems still need proper hashing, resource limits, input validation, and resilience.
 
-## 14. Bài tập vận dụng có đáp án
+## 14. Practice exercises with answers
 
-### Bài 1 — Hai RNG cùng seed
+### Exercise 1 — Two RNGs with the same seed
 
-Hai đối tượng random.Random(42) nhận cùng năm lời gọi randrange(100). Điều gì được kỳ vọng trong cùng môi trường tương thích?
+Two `random.Random(42)` objects receive the exact same five `randrange(100)` calls. What is expected in the same compatible environment?
 
-**Đáp án:** Hai chuỗi đầu ra giống nhau vì trạng thái ban đầu và thứ tự lời gọi giống nhau.
+**Answer:** Both output sequences match because initial state and call order are identical.
 
-### Bài 2 — Thêm một lời gọi
+### Exercise 2 — Adding one call
 
-Một chương trình thêm một lần gọi RNG trước khi tạo priority treap. Vì sao hình dạng cây có thể thay đổi dù seed không đổi?
+A program adds one extra RNG call before generating treap priorities. Why can the tree shape change even though the seed is unchanged?
 
-**Đáp án:** Lời gọi mới tiêu thụ một giá trị trong luồng, làm các lần gọi sau nhận giá trị ở vị trí khác.
+**Answer:** The new call consumes one value from the stream, shifting subsequent calls to later values.
 
-### Bài 3 — Seed và state
+### Exercise 3 — Seed and state
 
-Seed khác gì trạng thái trả về bởi getstate()?
+How does a seed differ from the state returned by `getstate()`?
 
-**Đáp án:** Seed dùng khởi tạo RNG; state mô tả trạng thái hiện tại để tiếp tục hoặc phát lại từ một checkpoint.
+**Answer:** A seed initializes the RNG; state describes the current internal state to continue or replay from a checkpoint.
 
-### Bài 4 — Test hồi quy
+### Exercise 4 — Regression testing
 
-Một lỗi chỉ xuất hiện với seed 918273. Nên lưu những gì ngoài seed?
+A bug only appears with seed 918273. What should be saved besides the seed?
 
-**Đáp án:** Đầu vào, chuỗi thao tác, RNG, phiên bản runtime/dependency, commit và kết quả mong đợi/thực tế.
+**Answer:** Input, operation sequence, RNG, runtime/dependency versions, commit, and expected/actual results.
 
-### Bài 5 — Treap
+### Exercise 5 — Treap
 
-Nếu priority độc lập với khóa, chèn khóa tăng dần có tự động làm treap lệch như BST thường không?
+If priorities are independent of keys, does inserting ascending keys automatically skew a treap like an ordinary BST?
 
-**Đáp án:** Không. Hình dạng còn phụ thuộc priority ngẫu nhiên; khóa tăng dần vẫn nên được thử để kiểm tra logic và giả định.
+**Answer:** No. Shape also depends on random priorities; ascending keys should still be tested to verify logic and assumptions.
 
-### Bài 6 — Skip list
+### Exercise 6 — Skip list
 
-Skip list có worst-case O(log n) cho tìm kiếm không?
+Does a skip list have O(log n) worst-case for search?
 
-**Đáp án:** Không. O(log n) là kỳ vọng theo phân bố chiều cao; worst-case vẫn có thể O(n).
+**Answer:** No. O(log n) is expected under the height distribution; worst-case can still be O(n).
 
-### Bài 7 — Quicksort
+### Exercise 7 — Quicksort
 
-Randomized quicksort có worst-case O(n log n) không?
+Does randomized quicksort have O(n log n) worst-case?
 
-**Đáp án:** Không. Expected time O(n log n), worst-case O(n²).
+**Answer:** No. Expected time is O(n log n), worst-case is O(n²).
 
-### Bài 8 — Hash table
+### Exercise 8 — Hash table
 
-Tại sao cần tạo khóa va chạm khi kiểm thử bảng băm tự cài đặt?
+Why craft colliding keys when testing a custom hash table?
 
-**Đáp án:** Để kiểm tra xử lý bucket/probing, hiệu năng suy giảm, resize và tính đúng khi nhiều khóa chia sẻ hash.
+**Answer:** To test bucket/probing handling, performance degradation, resizing, and correctness when many keys share hashes.
 
-### Bài 9 — RNG riêng
+### Exercise 9 — Dedicated RNG
 
-Vì sao nên truyền RNG vào constructor của treap?
+Why pass an RNG into a treap's constructor?
 
-**Đáp án:** Để kiểm soát seed, cô lập luồng ngẫu nhiên và tái hiện lỗi mà không phụ thuộc RNG toàn cục.
+**Answer:** To control the seed, isolate the random stream, and reproduce bugs without depending on the global RNG.
 
-### Bài 10 — Fuzz testing
+### Exercise 10 — Fuzz testing
 
-Fuzz test tạo 1.000 thao tác rồi thất bại. Thông tin nào giúp phát lại?
+A fuzz test runs 1,000 operations and fails. What information enables replay?
 
-**Đáp án:** Seed cùng trace thao tác; nếu có nguồn không xác định khác thì ghi thêm state/checkpoint và môi trường.
+**Answer:** Seed plus the operation trace; if other non-deterministic sources exist, also log state/checkpoints and environment.
 
-### Bài 11 — Thu nhỏ lỗi
+### Exercise 11 — Bug minimization
 
-Vì sao bỏ bớt thao tác có thể làm lỗi biến mất dù seed giữ nguyên?
+Why can removing operations make a bug disappear even when keeping the same seed?
 
-**Đáp án:** Số lần gọi RNG hoặc trạng thái cấu trúc thay đổi, nên luồng priority/pivot/level không còn giống.
+**Answer:** The number of RNG calls or structural state changes, so the priority/pivot/level stream no longer aligns.
 
-### Bài 12 — Security
+### Exercise 12 — Security
 
-Có nên dùng random.Random để tạo token reset mật khẩu không?
+Should `random.Random` be used to generate password reset tokens?
 
-**Đáp án:** Không. Dùng secrets hoặc nguồn CSPRNG của hệ điều hành.
+**Answer:** No. Use `secrets` or the OS CSPRNG source.
 
-### Bài 13 — Hash seed
+### Exercise 13 — Hash seed
 
-PYTHONHASHSEED có phải seed của random.Random không?
+Is `PYTHONHASHSEED` the seed of `random.Random`?
 
-**Đáp án:** Không. Nó điều khiển hash randomization ở cấp tiến trình cho những kiểu dữ liệu liên quan.
+**Answer:** No. It controls process-level hash randomization for applicable data types.
 
-### Bài 14 — Đối thủ thích nghi
+### Exercise 14 — Adaptive adversary
 
-Vì sao chứng minh expected time trên đầu vào cố định có thể không áp dụng trực tiếp khi đối thủ quan sát được các lựa chọn ngẫu nhiên?
+Why may an expected-time proof on fixed inputs not apply directly when an adversary can observe random choices?
 
-**Đáp án:** Đối thủ có thể chọn đầu vào tiếp theo dựa trên thông tin ngẫu nhiên đã lộ, làm mất giả định độc lập giữa input và random choices.
+**Answer:** The adversary can select subsequent inputs based on leaked random information, breaking the independence assumption between input and random choices.
 
-## 15. Quy trình kiểm thử và tái hiện lỗi
+## 15. Testing and bug-reproduction workflow
 
-Khi kiểm thử một cấu trúc dữ liệu ngẫu nhiên, hãy thực hiện theo trình tự:
+When testing a randomized data structure, follow this sequence:
 
-1. **Chọn RNG:** dùng bộ sinh phù hợp và tạo đối tượng RNG riêng cho từng thành phần.
-2. **Chọn seed:** dùng seed cố định cho test hồi quy; dùng nhiều seed cho fuzz/property tests.
-3. **Tạo trace:** lưu dữ liệu đầu vào và toàn bộ thao tác theo thứ tự.
-4. **Kiểm tra bất biến:** xác nhận cấu trúc sau mỗi thao tác hoặc checkpoint.
-5. **So với oracle:** dùng cấu trúc đơn giản làm mô hình tham chiếu.
-6. **Theo dõi hiệu năng:** ghi chiều cao cây, số phép so sánh, số probe, số lần partition hoặc số tầng.
-7. **Lưu môi trường:** phiên bản runtime, dependency, commit, hash seed và cấu hình song song khi có liên quan.
-8. **Phát lại:** chạy lại bằng seed và trace đã lưu; nếu cần, khôi phục RNG state tại checkpoint.
-9. **Thu nhỏ:** loại bỏ thao tác và dữ liệu không cần thiết nhưng giữ nguyên điều kiện làm lỗi xuất hiện.
-10. **Regression:** thêm test tối thiểu vào bộ kiểm thử cố định.
-11. **Mở rộng seed:** chạy thêm các seed cố định và dữ liệu biên để tìm lỗi tương tự.
-12. **Đánh giá đối thủ:** nếu input không đáng tin cậy, kiểm tra khả năng dự đoán seed, tạo va chạm và khai thác worst-case.
+1. **Choose RNG:** use a suitable generator and create a dedicated RNG instance per component.
+2. **Choose seeds:** use fixed seeds for regression tests; use multiple seeds for fuzz/property tests.
+3. **Record trace:** save input data and all operations in order.
+4. **Verify invariants:** check the structure after each operation or checkpoint.
+5. **Compare against oracle:** use a simple structure as a reference model.
+6. **Monitor metrics:** log tree height, comparison counts, probe counts, partition counts, or level counts.
+7. **Save environment:** runtime version, dependencies, commit, hash seed, and parallelism configuration where relevant.
+8. **Replay:** rerun using the saved seed and trace; if needed, restore RNG state at a checkpoint.
+9. **Minimize:** strip unnecessary operations and data while preserving the bug-triggering condition.
+10. **Regression:** add the minimal test to the fixed test suite.
+11. **Expand seeds:** run additional fixed seeds and boundary data to catch similar bugs.
+12. **Assess adversaries:** if input is untrusted, evaluate seed predictability, collision crafting, and worst-case exploitation.
 
-Một bộ kiểm thử tốt kết hợp test xác định với test ngẫu nhiên có thể tái hiện. Test xác định bảo vệ lỗi đã biết; fuzz test tìm trường hợp mới; trace và seed biến phát hiện mới thành regression test.
+A strong test suite combines deterministic tests with reproducible randomized tests. Deterministic tests guard known bugs; fuzz tests uncover new cases; traces and seeds turn new discoveries into regression tests.
 
-## 16. Tổng kết
+## 16. Summary
 
-**Seed** khởi tạo trạng thái của PRNG; **RNG state** cho phép tiếp tục hoặc phát lại từ một thời điểm cụ thể. Cùng seed chỉ tái tạo cùng chuỗi lựa chọn khi thuật toán sinh, thứ tự lời gọi và các điều kiện liên quan được giữ tương thích. Vì vậy, một báo cáo lỗi tốt phải lưu cả đầu vào, trace thao tác, phiên bản và cấu hình môi trường.
+A **seed** initializes a PRNG's state; **RNG state** allows continuing or replaying from a specific point. The same seed only reproduces the same sequence of choices when the generation algorithm, call order, and related conditions stay compatible. A good bug report must therefore store inputs, operation trace, versions, and environment configuration.
 
-Với treap, skip list, randomized quicksort, quickselect và bảng băm, dữ liệu bất lợi cần bám theo cơ chế của từng cấu trúc. Hãy thử dữ liệu tăng/giảm, trùng lặp, va chạm, kích thước biên và nhiều seed; đồng thời theo dõi bất biến và chỉ số hiệu năng thay vì chỉ đo thời gian trung bình.
+For treaps, skip lists, randomized quicksort, quickselect, and hash tables, adversarial inputs should target each structure's specific mechanism. Test ascending/descending data, duplicates, collisions, boundary sizes, and multiple seeds; and track invariants and performance metrics rather than measuring only average running time.
 
-Dùng seed cố định để tái hiện lỗi và xây regression test. Dùng RNG riêng để cô lập thành phần. Khi cần chống dự đoán, dùng nguồn ngẫu nhiên mật mã phù hợp và thiết kế phòng vệ nhiều lớp. **Khả năng tái hiện giúp sửa lỗi; kiểm thử dữ liệu bất lợi giúp hiểu giới hạn; cả hai cần đi cùng phân tích expected và worst-case.**
+Use fixed seeds to reproduce bugs and build regression tests. Use dedicated RNGs to isolate components. When unpredictability is needed, use appropriate cryptographic randomness sources and layered defenses. **Reproducibility helps fix bugs; adversarial testing reveals limits; both must go hand in hand with expected and worst-case analysis.**

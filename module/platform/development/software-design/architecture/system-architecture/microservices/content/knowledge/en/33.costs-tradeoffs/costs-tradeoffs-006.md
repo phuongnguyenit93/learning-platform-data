@@ -1,223 +1,223 @@
-# Cân bằng đa dạng công nghệ với khả năng bảo trì trong Microservices
+# Balancing Technology Diversity with Maintainability in Microservices
 
-Microservices cho phép mỗi dịch vụ chọn công nghệ phù hợp với đặc tính công việc. Một dịch vụ xử lý dữ liệu thời gian thực có thể cần nền tảng khác với một dịch vụ phân tích batch; một workload cần latency thấp có thể có lựa chọn khác với một API CRUD thông thường. Sự linh hoạt này tạo ra **đa dạng công nghệ (technology diversity)** hoặc **polyglot architecture**.
+Microservices allow each service to pick technologies tailored to its workload characteristics. A real-time data processing service may need a different platform than a batch analytics service; a low-latency workload may choose differently than a standard CRUD API. This flexibility creates **technology diversity** or a **polyglot architecture**.
 
-Tuy nhiên, nếu mỗi team tự chọn ngôn ngữ, framework, database, message broker, build tool và cách triển khai mà không có giới hạn, tổ chức sẽ phải duy trì quá nhiều runtime, pipeline, thư viện, kỹ năng và quy trình vận hành. Chi phí không chỉ nằm ở giấy phép hay máy chủ mà còn ở thời gian tuyển dụng, onboarding, xử lý sự cố, vá bảo mật, nâng cấp và chuyển giao người phụ trách.
+However, if every team picks its own language, framework, database, message broker, build tool, and deployment style without guardrails, the organization ends up maintaining too many runtimes, pipelines, libraries, skill sets, and operational procedures. The cost sits not only in licenses or servers, but also in hiring, onboarding, incident response, security patching, upgrades, and ownership handoffs.
 
-Bài toán kiến trúc là tìm điểm cân bằng: **cho phép khác biệt khi nó tạo ra giá trị đo được, đồng thời chuẩn hóa những phần không cần khác biệt**. Không nên ép mọi dịch vụ dùng một stack duy nhất nếu workload có nhu cầu đặc biệt; cũng không nên coi quyền tự do công nghệ là lý do để tạo thêm một nền tảng phải bảo trì.
+The architectural challenge is finding the balance: **allowing divergence when it creates measurable value, while standardizing everything that does not need to differ**. Never force every service onto a single stack when workloads have genuine special needs; equally, never treat technology freedom as an excuse to spawn yet another platform to maintain.
 
-Bài học thuộc nhóm **Chi phí và đánh đổi** trong kiến trúc hệ thống Microservices.
+This lesson belongs to **Costs and Trade-offs** in Microservices system architecture.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích polyglot architecture và lý do Microservices thường có nhiều công nghệ.
-- Phân biệt đa dạng có chủ đích với technology sprawl.
-- Đánh giá trade-off giữa hiệu năng, năng suất, khả năng tuyển dụng, vận hành, bảo mật và chi phí vòng đời.
-- Chọn một bộ công nghệ mặc định được hỗ trợ và quy trình phê duyệt ngoại lệ.
-- Dùng tiêu chí kỹ thuật và nghiệp vụ để quyết định có nên thêm một ngôn ngữ, framework hoặc datastore.
-- Hiểu ảnh hưởng của nhiều runtime lên CI/CD, observability, on-call, dependency management và disaster recovery.
-- Thiết kế paved road, service template, platform capability và guardrail để giảm chi phí lặp lại.
-- Quản lý vòng đời công nghệ: lựa chọn, áp dụng, nâng cấp, deprecate và loại bỏ.
-- Lập kế hoạch giảm đa dạng không còn giá trị mà không tạo big-bang migration.
-- Đo lợi ích và chi phí bằng dữ liệu thay vì chỉ dựa trên sở thích của team.
+- Explain polyglot architecture and why microservices often accumulate multiple technologies.
+- Distinguish intentional diversity from technology sprawl.
+- Evaluate trade-offs across performance, productivity, hiring, operations, security, and lifecycle costs.
+- Establish a default supported technology stack and an exception approval process.
+- Apply technical and business criteria to decide whether to adopt a new language, framework, or datastore.
+- Understand how multiple runtimes impact CI/CD, observability, on-call, dependency management, and disaster recovery.
+- Design paved roads, service templates, platform capabilities, and guardrails to cut duplicated effort.
+- Manage the technology lifecycle: selection, adoption, upgrading, deprecation, and retirement.
+- Plan to reduce low-value diversity without triggering big-bang migrations.
+- Measure benefits and costs with data rather than team preference.
 
-## 2. Đa dạng công nghệ trong Microservices là gì?
+## 2. What is technology diversity in Microservices?
 
-**Technology diversity** là việc hệ thống sử dụng nhiều lựa chọn kỹ thuật khác nhau cho các phần khác nhau. Phạm vi có thể bao gồm:
+**Technology diversity** is the use of different technical choices for different parts of a system. Its scope can span:
 
-- Ngôn ngữ: Java, Kotlin, Go, C#, Python, TypeScript, Rust.
-- Runtime: JVM, .NET, Node.js, CPython hoặc runtime chuyên dụng.
-- Framework: Spring Boot, ASP.NET Core, FastAPI, NestJS.
-- Database: PostgreSQL, MySQL, MongoDB, Redis, Elasticsearch, columnar warehouse.
+- Languages: Java, Kotlin, Go, C#, Python, TypeScript, Rust.
+- Runtimes: JVM, .NET, Node.js, CPython, or specialized runtimes.
+- Frameworks: Spring Boot, ASP.NET Core, FastAPI, NestJS.
+- Databases: PostgreSQL, MySQL, MongoDB, Redis, Elasticsearch, columnar warehouses.
 - Messaging: Kafka, RabbitMQ, cloud queues, streaming platforms.
-- Giao thức: REST/JSON, gRPC/Protobuf, event schemas.
-- Build/dependency: Maven, Gradle, npm, Poetry, Go modules.
-- Deployment: container, serverless, managed runtimes, Kubernetes.
-- Observability/security tooling: agent, SDK, scanner và cách cấu hình khác nhau.
+- Protocols: REST/JSON, gRPC/Protobuf, event schemas.
+- Build/dependencies: Maven, Gradle, npm, Poetry, Go modules.
+- Deployment: containers, serverless, managed runtimes, Kubernetes.
+- Observability/security tooling: different agents, SDKs, scanners, and configurations.
 
-**Polyglot architecture** là cách chọn nhiều ngôn ngữ hoặc công nghệ trong cùng hệ thống để đáp ứng nhu cầu khác nhau. Ví dụ, một service Java xử lý nghiệp vụ giao dịch, một worker Python chạy mô hình machine learning và một gateway Go xử lý kết nối nhẹ.
+**Polyglot architecture** is the practice of choosing multiple languages or technologies within one system to serve distinct needs. For instance, a Java service handles transactional business logic, a Python worker runs machine learning models, and a Go gateway handles lightweight connections.
 
-Đa dạng không đồng nghĩa với việc mỗi service phải khác nhau. Một tổ chức có thể dùng Java cho phần lớn backend, PostgreSQL làm transactional store và Kafka cho event streaming, nhưng vẫn dùng Python ở một subsystem có nhu cầu khoa học dữ liệu rõ ràng.
+Diversity does not mean every service must look different. An organization can use Java for most backend services, PostgreSQL as its transactional store, and Kafka for event streaming, while still using Python in a subsystem with clear data-science needs.
 
-### 2.1. Ba dạng đa dạng thường gặp
+### 2.1. Three common forms of diversity
 
-| Dạng | Ví dụ | Lợi ích tiềm năng | Chi phí cần quản lý |
+| Form | Example | Potential benefit | Cost to manage |
 |---|---|---|---|
-| Đa dạng theo workload | Python cho ML, Java cho transaction | Dùng công cụ phù hợp công việc | Nhiều runtime và kỹ năng |
-| Đa dạng theo domain | Một số domain dùng document store, domain khác dùng relational DB | Mô hình dữ liệu sát nhu cầu | Backup, consistency và vận hành khác nhau |
-| Đa dạng do lịch sử | Service cũ dùng framework cũ, service mới dùng framework mới | Tránh rewrite ngay lập tức | Nhiều phiên bản, dependency và kiến thức legacy |
+| Workload-driven diversity | Python for ML, Java for transactions | Right tool for the job | Multiple runtimes and skill sets |
+| Domain-driven diversity | Document store for some domains, relational DB for others | Data model fits domain needs | Different backups, consistency, and operations |
+| Historical diversity | Legacy services on old frameworks, new services on newer ones | Avoids immediate rewrites | Multiple versions, dependencies, and legacy knowledge |
 
-Dạng đầu có thể là lựa chọn có chủ đích. Dạng thứ hai có thể phù hợp khi mô hình dữ liệu khác biệt thực sự. Dạng thứ ba thường cần kế hoạch quản lý vòng đời, vì công nghệ tồn tại do lịch sử không nhất thiết còn tạo giá trị.
+The first can be an intentional choice. The second can fit when data models genuinely diverge. The third usually requires lifecycle management, since technologies lingering from history do not necessarily continue delivering value.
 
-## 3. Vì sao Microservices dễ dẫn đến đa dạng công nghệ?
+## 3. Why do Microservices easily lead to technology diversity?
 
-Microservices tách trách nhiệm thành nhiều service có vòng đời tương đối độc lập. Mỗi team có thể lựa chọn:
+Microservices split responsibilities into services with relatively independent lifecycles. Each team can pick:
 
-- Ngôn ngữ phù hợp kỹ năng và bài toán.
-- Framework phù hợp giao thức và yêu cầu vận hành.
-- Database phù hợp access pattern.
-- Cách scale phù hợp CPU, memory hoặc I/O.
-- Thư viện và công cụ phù hợp domain.
+- Languages matching skills and problems.
+- Frameworks matching protocols and operational needs.
+- Databases matching access patterns.
+- Scaling models suited to CPU, memory, or I/O.
+- Libraries and tools tailored to the domain.
 
-Sự tự chủ có thể cải thiện tốc độ quyết định. Nhưng mỗi lựa chọn thêm vào hệ sinh thái đều tạo một phần chi phí phải trả trong nhiều năm.
+Autonomy can speed up local decisions. Yet every addition to the ecosystem carries a cost paid over many years.
 
-Ví dụ một service mới dùng ngôn ngữ X có thể nhanh hơn 15% trong một benchmark. Để đưa nó vào production, tổ chức còn phải có build image, dependency scanning, tracing, metrics, secrets, runtime patching, deployment, rollback, backup, on-call và người có khả năng xử lý sự cố. Nếu chỉ một service nhỏ sử dụng X, phần chi phí nền này có thể lớn hơn lợi ích hiệu năng.
+For example, a new service in language X might benchmark 15% faster. To run it in production, the organization also needs image builds, dependency scanning, tracing, metrics, secrets, runtime patching, deployment, rollbacks, backups, on-call coverage, and people able to troubleshoot outages. If only one small service uses X, that foundational cost can outweigh the performance gain.
 
-**Quyết định công nghệ cần được đánh giá ở cấp toàn hệ thống và vòng đời**, không chỉ ở cấp source code của một service.
+**Technology decisions must be evaluated at the system and lifecycle level**, not just within one service's source code.
 
-## 4. Technology diversity và technology sprawl
+## 4. Technology diversity vs. technology sprawl
 
-Đa dạng có chủ đích khác với đa dạng phát sinh không kiểm soát.
+Intentional diversity differs sharply from uncontrolled sprawl.
 
-| Đa dạng có chủ đích | Technology sprawl |
+| Intentional diversity | Technology sprawl |
 |---|---|
-| Có lý do gắn với workload/domain | Chọn theo sở thích hoặc xu hướng |
-| Có owner và người hỗ trợ | Không rõ ai duy trì |
-| Có template, pipeline và observability | Mỗi service tự cấu hình |
-| Có version/support policy | Nhiều version không kiểm kê |
-| Có phương án tuyển dụng và on-call | Chỉ một người hiểu stack |
-| Có tiêu chí tiếp tục hoặc loại bỏ | Công nghệ tồn tại vô thời hạn |
-| Có security patch cadence | Không biết ai chịu trách nhiệm vá |
-| Có contract liên dịch vụ ổn định | Tích hợp riêng theo từng stack |
+| Grounded in workload/domain needs | Chosen by personal preference or hype |
+| Clear owner and support team | Unclear who maintains it |
+| Templates, pipelines, and observability exist | Each service hand-rolls configs |
+| Version/support policy in place | Uninventoried versions everywhere |
+| Hiring and on-call coverage planned | Only one person knows the stack |
+| Criteria to continue or retire | Technologies linger indefinitely |
+| Security patch cadence defined | Unclear who owns patching |
+| Stable inter-service contracts | Bespoke per-stack integrations |
 
-Một hệ thống có mười ngôn ngữ không nhất thiết tệ nếu mỗi ngôn ngữ phục vụ một nhu cầu quan trọng, có đội ngũ và platform hỗ trợ. Ngược lại, ba ngôn ngữ cũng có thể là quá nhiều nếu tổ chức nhỏ và không đủ người vận hành.
+Ten languages are not inherently bad if each serves an essential need with dedicated teams and platform support. Conversely, three languages can be too many for a small organization lacking operational staffing.
 
-**Số lượng công nghệ không phải chỉ số chất lượng độc lập.** Cần đo độ phức tạp và lợi ích mà mỗi công nghệ mang lại.
+**Technology count is not an independent quality metric.** Measure the complexity added alongside the value each technology delivers.
 
-## 5. Lợi ích của đa dạng công nghệ
+## 5. Benefits of technology diversity
 
-### 5.1. Dùng đúng công cụ cho workload
+### 5.1. Right tool for the workload
 
-Một tác vụ có thể phù hợp với runtime khác nhau:
+Different tasks suit different runtimes:
 
-- CPU-bound computation cần tối ưu concurrency hoặc native performance.
-- Data science/ML cần hệ sinh thái thư viện phân tích và model.
-- API CRUD có thể ưu tiên hệ sinh thái framework, validation và persistence ổn định.
-- Worker xử lý stream có thể cần throughput, backpressure và memory footprint đặc thù.
-- Frontend/server-side rendering cần runtime và tooling phù hợp web.
+- CPU-bound computation needing concurrency optimization or native speed.
+- Data science/ML needing analytical and modeling library ecosystems.
+- CRUD APIs prioritizing mature frameworks, validation, and stable persistence.
+- Stream workers needing specific throughput, backpressure, and memory profiles.
+- Frontend/server-side rendering needing web-aligned runtimes and tooling.
 
-Việc chọn công nghệ đúng có thể giảm code tùy biến và tăng hiệu quả phát triển.
+Picking the right fit cuts custom boilerplate and boosts development productivity.
 
-### 5.2. Tối ưu hiệu năng hoặc tài nguyên
+### 5.2. Performance or resource efficiency
 
-Một runtime nhẹ có thể giảm memory footprint cho hàng nghìn worker ngắn hạn; một thư viện native có thể tăng tốc phép tính; một database chuyên biệt có thể cải thiện truy vấn phân tích. Nhưng phải đo bằng workload đại diện, không chỉ dựa vào quảng cáo hoặc microbenchmark.
+A lightweight runtime can shrink memory footprints across thousands of short-lived workers; a native library can speed up math; a specialized database can accelerate analytical queries. Measure on representative workloads rather than marketing claims or microbenchmarks.
 
-### 5.3. Khai thác năng lực chuyên môn
+### 5.3. Leveraging specialist expertise
 
-Team có chuyên môn sâu về Python ML hoặc .NET có thể tạo giá trị nhanh hơn khi dùng công cụ họ hiểu. Bắt buộc chuyển toàn bộ team sang một stack mới có thể làm tăng rủi ro và chi phí đào tạo.
+Teams deeply skilled in Python ML or .NET ship faster using tools they know well. Forcing an entire team onto an unfamiliar stack increases defect risk and training costs.
 
-### 5.4. Giảm phụ thuộc vào một công nghệ
+### 5.4. Reducing dependence on a single technology
 
-Đa dạng có thể giảm rủi ro khi một công nghệ không còn phù hợp, bị giới hạn license hoặc không đáp ứng yêu cầu. Tuy nhiên, thêm một stack không tự động giảm vendor lock-in; nó cũng có thể tạo một dependency mới.
+Diversity can soften exposure if one technology hits licensing constraints or stops fitting needs. However, adding a stack does not automatically reduce vendor lock-in; it can introduce a new dependency.
 
-### 5.5. Cho phép tiến hóa theo domain
+### 5.5. Domain-aligned evolution
 
-Một số domain có data model và workload khác biệt đáng kể. Polyglot persistence cho phép chọn relational database cho giao dịch, search engine cho tìm kiếm và object storage cho blob. Mỗi datastore vẫn cần owner, backup, access policy và đường khôi phục.
+Domains differ markedly in data models and workloads. Polyglot persistence allows relational databases for transactions, search engines for text search, and object storage for blobs. Each datastore still requires an owner, backups, access policies, and a recovery path.
 
-## 6. Chi phí ẩn của mỗi công nghệ mới
+## 6. Hidden costs of every new technology
 
-Chi phí thường không xuất hiện đầy đủ trong estimate của feature ban đầu.
+These costs rarely appear in initial feature estimates.
 
-### 6.1. Chi phí xây dựng nền tảng
+### 6.1. Platform-building costs
 
-- Service template và build image.
-- Pipeline compile/test/package/deploy.
-- Dependency cache và artifact repository.
-- Secret management và configuration.
+- Service templates and image builds.
+- Compile/test/package/deploy pipelines.
+- Dependency caches and artifact repositories.
+- Secret management and configuration.
 - Health checks, readiness, graceful shutdown.
-- Metrics, logs, tracing và alert.
-- Security scanner, SBOM và vulnerability policy.
-- Backup, restore và disaster recovery.
+- Metrics, logs, tracing, and alerts.
+- Security scanners, SBOMs, and vulnerability policies.
+- Backups, restores, and disaster recovery.
 
-### 6.2. Chi phí vận hành
+### 6.2. Operational costs
 
-- Cài đặt và vá runtime.
-- Nâng version framework và thư viện.
-- Theo dõi CVE và dependency lifecycle.
-- Xử lý memory leak, thread starvation, GC hoặc event loop.
-- Debug production với tool và profiler khác nhau.
-- Quản lý certificate, TLS và connection pool.
-- Tương thích base image, architecture và operating system.
+- Installing and patching runtimes.
+- Upgrading framework and library versions.
+- Tracking CVEs and dependency lifecycles.
+- Diagnosing memory leaks, thread starvation, GC, or event loops.
+- Debugging production with distinct tools and profilers.
+- Managing certificates, TLS, and connection pools.
+- Base image, architecture, and OS compatibility.
 
-### 6.3. Chi phí nhân sự
+### 6.3. Staffing costs
 
-- Tuyển người có kỹ năng phù hợp.
-- Đào tạo và onboarding.
-- Phân ca on-call.
-- Hỗ trợ khi chuyên gia nghỉ việc.
-- Duy trì kiến thức qua tài liệu, pairing và runbook.
-- Phân bổ thời gian của platform/security team cho stack mới.
+- Recruiting candidates with matching skills.
+- Training and onboarding.
+- Staffing on-call rotations.
+- Covering when a specialist departs.
+- Maintaining knowledge through docs, pairing, and runbooks.
+- Platform/security team hours spent supporting the new stack.
 
-### 6.4. Chi phí phối hợp
+### 6.4. Coordination costs
 
-Nhiều stack có thể khiến team khó chia sẻ thư viện, convention, test harness và cách quan sát. Một incident xuyên service đòi hỏi người hiểu nhiều runtime và protocol. Nếu mỗi team có cách đặt metric hoặc log khác nhau, thời gian điều tra tăng.
+Multiple stacks make sharing libraries, conventions, test harnesses, and observability harder. Cross-service incidents require responders fluent in multiple runtimes and protocols. When teams emit metrics or logs differently, investigation times climb.
 
-## 7. Đánh giá theo Total Cost of Ownership
+## 7. Evaluating via Total Cost of Ownership
 
-Không nên so sánh công nghệ chỉ bằng chi phí license hoặc hiệu năng request. **Total Cost of Ownership (TCO)** cần xét toàn bộ vòng đời.
+Never compare technologies solely on licensing or request benchmarks. **Total Cost of Ownership (TCO)** spans the entire lifecycle.
 
-Một mô hình khái niệm:
+Conceptual model:
 
 ~~~text
-TCO trong một khoảng thời gian
-= Chi phí xây dựng ban đầu
-+ Chi phí runtime/hạ tầng
-+ Chi phí platform integration
-+ Chi phí bảo trì và nâng cấp
-+ Chi phí bảo mật/compliance
-+ Chi phí tuyển dụng và đào tạo
-+ Chi phí on-call/incident
-+ Chi phí chuyển đổi hoặc loại bỏ
+TCO over a period
+= Initial build cost
++ Runtime/infrastructure cost
++ Platform integration cost
++ Maintenance and upgrade cost
++ Security/compliance cost
++ Recruiting and training cost
++ On-call/incident cost
++ Migration or retirement cost
 ~~~
 
-Đây là khung để lập estimate, không phải công thức kế toán bắt buộc. Một số chi phí khó quy đổi tiền trực tiếp; có thể ghi riêng effort, risk và opportunity cost.
+This is an estimation framework, not a mandatory accounting formula. Some costs resist exact currency conversion; record effort, risk, and opportunity cost alongside cash spend.
 
-### 7.1. Ví dụ so sánh giả định
+### 7.1. Hypothetical comparison example
 
-Một nhóm muốn dùng Runtime B cho một worker có thể xử lý 20.000 message/giây thay vì Runtime A xử lý 15.000 message/giây trong benchmark.
+A team proposes Runtime B for a worker handling 20,000 messages/second instead of Runtime A's 15,000 messages/second in benchmarks.
 
-| Thành phần | Runtime A | Runtime B |
+| Component | Runtime A | Runtime B |
 |---|---:|---:|
-| Năng lực benchmark | 15.000 msg/s | 20.000 msg/s |
-| Hạ tầng hàng tháng | 1.000 đơn vị | 800 đơn vị |
-| Platform integration ban đầu | Đã có | 30 ngày công |
-| On-call support | Nhiều người biết | 1-2 người |
-| Dependency/security tooling | Đã chuẩn hóa | Cần tích hợp |
-| Khả năng tuyển dụng | Rộng | Hẹp hơn trong tổ chức |
-| Nâng cấp/patch | Quy trình sẵn | Chưa có quy trình |
+| Benchmark capacity | 15,000 msg/s | 20,000 msg/s |
+| Monthly infrastructure | 1,000 units | 800 units |
+| Initial platform integration | Already exists | 30 person-days |
+| On-call support | Many capable engineers | 1–2 engineers |
+| Dependency/security tooling | Standardized | Needs integration |
+| Recruiting pool | Broad | Narrower internally |
+| Upgrades/patching | Established process | No process yet |
 
-Các số liệu là minh họa. Runtime B có thể tiết kiệm compute nhưng chi phí platform và rủi ro vận hành ban đầu lớn. Nếu worker tạo 60% chi phí compute của nền tảng, lợi ích có thể đáng để đầu tư. Nếu nó chỉ chiếm 1% workload, có thể không đáng thêm stack.
+Figures are illustrative. Runtime B saves compute, yet carries heavy initial platform and operational risk. If this worker drives 60% of platform compute spend, the investment may pay off. If it is 1% of workload, adding a stack rarely pencils out.
 
-### 7.2. Chi phí cơ hội
+### 7.2. Opportunity cost
 
-Một kỹ sư xây integration cho stack mới có thể không dành thời gian cải thiện nền tảng chung, xử lý lỗi người dùng hoặc nâng cấp dependency cũ. TCO cần tính cả công việc bị trì hoãn, không chỉ hóa đơn cloud.
+An engineer building integrations for a new stack is not improving the shared platform, fixing user bugs, or upgrading aging dependencies. TCO must reflect deferred work, not just cloud bills.
 
-## 8. Ma trận lựa chọn công nghệ
+## 8. Technology selection matrix
 
-Trước khi thêm một stack, xác định tiêu chí và trọng số phù hợp với sản phẩm.
+Before adding a stack, define weighted criteria tailored to your product.
 
-| Tiêu chí | Câu hỏi cần trả lời |
+| Criterion | Question to answer |
 |---|---|
-| Functional fit | Công nghệ giải quyết nhu cầu nào mà stack hiện tại khó đáp ứng? |
-| Performance | Có benchmark trên workload thực không? |
-| Reliability | Runtime có hành vi failure/recovery dễ kiểm soát không? |
-| Security | Có patch cadence, scanner, SBOM và support policy không? |
-| Maintainability | Team có đủ kỹ năng và khả năng nâng cấp không? |
-| Operability | Có logs, metrics, traces, profiling và runbook không? |
-| Interoperability | Có contract/API/event tiêu chuẩn không? |
-| Ecosystem | Thư viện, community, documentation và vendor support ra sao? |
-| Hiring | Có thể tuyển hoặc đào tạo người thay thế không? |
-| Cost | TCO trong 2-3 năm và chi phí loại bỏ là gì? |
-| Lifecycle | Công nghệ có roadmap và thời hạn support phù hợp không? |
-| Portability | Có bị phụ thuộc vào API/runtime độc quyền không? |
+| Functional fit | What problem does this solve that the current stack handles poorly? |
+| Performance | Are there benchmarks on realistic workloads? |
+| Reliability | Are runtime failure/recovery behaviors manageable? |
+| Security | Are patch cadences, scanners, SBOMs, and support policies available? |
+| Maintainability | Does the team have skills and upgrade capacity? |
+| Operability | Are logs, metrics, traces, profiling, and runbooks ready? |
+| Interoperability | Are API/event contracts standardized? |
+| Ecosystem | How strong are libraries, community, docs, and vendor support? |
+| Hiring | Can replacements be hired or trained internally? |
+| Cost | What is 2–3 year TCO and retirement cost? |
+| Lifecycle | Does the technology have a viable roadmap and support window? |
+| Portability | Does it lock into proprietary APIs/runtimes? |
 
-Có thể chấm điểm từ 1 đến 5, nhưng không nên cộng điểm một cách máy móc. Một rủi ro bảo mật hoặc thiếu owner có thể là điều kiện loại trừ, dù tổng điểm cao.
+Score 1–5 if helpful, without adding numbers mechanically. A severe security gap or missing owner can be a disqualifier regardless of high total score.
 
-### 8.1. Ví dụ ma trận có trọng số
+### 8.1. Weighted matrix example
 
-| Tiêu chí | Trọng số | Stack A | Stack B |
+| Criterion | Weight | Stack A | Stack B |
 |---|---:|---:|---:|
 | Functional fit | 20% | 4 | 5 |
 | Performance | 15% | 4 | 5 |
@@ -226,7 +226,7 @@ Có thể chấm điểm từ 1 đến 5, nhưng không nên cộng điểm mộ
 | Hiring/skills | 10% | 5 | 2 |
 | TCO | 20% | 4 | 3 |
 
-Điểm giả định:
+Hypothetical scores:
 
 ~~~text
 Score(A) = 0.20×4 + 0.15×4 + 0.20×5
@@ -238,134 +238,134 @@ Score(B) = 0.20×5 + 0.15×5 + 0.20×2
          = 3.35
 ~~~
 
-Stack B có functional fit/performance tốt hơn nhưng chưa có khả năng vận hành và kỹ năng đủ mạnh. Kết quả không có nghĩa B bị cấm; có thể đầu tư platform support trước rồi đánh giá lại.
+Stack B scores higher on functional fit and performance, yet trails in operability and skills. This does not permanently ban B; the organization could invest in platform support first and re-evaluate.
 
-## 9. Xây dựng supported technology portfolio
+## 9. Building a supported technology portfolio
 
-Một tổ chức có thể công bố **technology portfolio** hoặc tech radar để cho biết công nghệ nào được khuyến nghị và ở trạng thái nào.
+An organization can publish a **technology portfolio** or tech radar showing recommended choices and their lifecycle status.
 
-| Trạng thái | Ý nghĩa | Chính sách gợi ý |
+| Status | Meaning | Suggested policy |
 |---|---|---|
-| Adopt | Đã được hỗ trợ và khuyến nghị cho use case rõ | Có template, pipeline, owner và support |
-| Trial | Đang thử nghiệm có giới hạn | Chỉ áp dụng trong dự án thử, có thời hạn |
-| Assess | Đang nghiên cứu giá trị và rủi ro | Chưa dùng cho workload production trọng yếu |
-| Hold | Không khuyến khích cho dự án mới | Chỉ duy trì hệ thống hiện có hoặc có ngoại lệ |
-| Retire | Đang trong lộ trình loại bỏ | Không tạo service mới, có kế hoạch migration |
+| Adopt | Fully supported and recommended for clear use cases | Templates, pipelines, owners, and support ready |
+| Trial | Under bounded evaluation | Pilot projects only, with time limits |
+| Assess | Researching value and risks | Not for critical production workloads |
+| Hold | Discouraged for new projects | Maintain existing systems or grant exceptions |
+| Retire | Scheduled for removal | No new services; active migration plan |
 
-Các trạng thái này là một cách tổ chức thông tin, không phải chuẩn bắt buộc. Cần gắn mỗi lựa chọn với version, runtime support, owner và ngày xem xét.
+These statuses organize guidance rather than acting as rigid laws. Attach versions, runtime support windows, owners, and review dates to every entry.
 
 ### 9.1. Default stack
 
-Một default stack có thể gồm:
+A default stack typically covers:
 
-- Ngôn ngữ/runtime phổ biến nhất của backend.
-- Một framework API được hỗ trợ.
-- Một relational database mặc định.
-- Một message broker/event platform mặc định.
-- Một bộ logging/metrics/tracing.
-- Một build/deploy template.
-- Một policy dependency/security.
+- The primary backend language/runtime.
+- One supported API framework.
+- One default relational database.
+- One default message broker/event platform.
+- One logging/metrics/tracing suite.
+- One build/deploy template.
+- One dependency/security policy.
 
-Default stack giúp giảm quyết định lặp lại và chi phí platform. Nó không cấm công nghệ khác khi có lý do thuyết phục.
+A default stack eliminates repetitive decisions and platform costs without prohibiting alternatives backed by solid evidence.
 
-### 9.2. Ngoại lệ phải có thời hạn
+### 9.2. Exceptions must be timeboxed
 
-Một request ngoại lệ nên nêu:
+An exception request should state:
 
-1. Vấn đề cụ thể mà default stack không giải quyết tốt.
-2. Lợi ích đo được hoặc yêu cầu bắt buộc.
-3. Owner chịu trách nhiệm runtime và security.
-4. Cách tích hợp CI/CD, observability và secrets.
-5. Kế hoạch đào tạo/on-call.
-6. TCO và dependency lifecycle.
-7. Phạm vi thử nghiệm và tiêu chí thành công.
-8. Ngày review lại hoặc điều kiện loại bỏ.
+1. Specific problem the default stack handles poorly.
+2. Measurable benefit or mandatory requirement.
+3. Owner responsible for runtime and security.
+4. Plan for CI/CD, observability, and secrets integration.
+5. Training and on-call coverage plan.
+6. TCO and dependency lifecycle.
+7. Pilot scope and success criteria.
+8. Review date or retirement triggers.
 
-Ngoại lệ không nên là một cuộc họp phê duyệt chung cho mọi thư viện. Chỉ yêu cầu review sâu khi có tác động hệ thống, security, dữ liệu hoặc chi phí vận hành đáng kể.
+Exceptions should not require heavyweight committee meetings for every small library. Reserve deep reviews for additions carrying substantial system, security, data, or operational cost impact.
 
-## 10. Polyglot persistence: đa dạng database có chủ đích
+## 10. Polyglot persistence: intentional database diversity
 
-Microservices có thể dùng nhiều loại datastore vì mỗi domain có access pattern khác nhau.
+Microservices may use multiple datastore types because domains have distinct access patterns.
 
-| Loại lưu trữ | Use case thường gặp | Rủi ro/chi phí |
+| Store type | Common use cases | Risks / costs |
 |---|---|---|
-| Relational DB | Transaction, constraint, query quan hệ | Schema migration, lock, connection capacity |
-| Document DB | Aggregate document, schema linh hoạt | Index, consistency và query cross-document |
-| Key-value/cache | Lookup nhanh, ephemeral state | TTL, eviction, invalidation, hot key |
-| Search engine | Full-text search, relevance | Index lag, storage và cluster operations |
-| Columnar warehouse | Analytics, aggregation lớn | Không phù hợp transaction latency thấp |
-| Object storage | Blob, file, export/import | Quyền truy cập, lifecycle, metadata consistency |
-| Graph DB | Quan hệ nhiều bước đặc thù | Query model và vận hành chuyên biệt |
+| Relational DB | Transactions, constraints, relational queries | Schema migrations, locks, connection limits |
+| Document DB | Aggregate documents, flexible schemas | Indexing, consistency, cross-document queries |
+| Key-value/cache | Fast lookups, ephemeral state | TTLs, eviction, invalidation, hot keys |
+| Search engine | Full-text search, relevance | Index lag, storage, cluster operations |
+| Columnar warehouse | Analytics, large aggregations | Unsuited for low-latency transactions |
+| Object storage | Blobs, files, exports/imports | Access controls, lifecycle, metadata consistency |
+| Graph DB | Specialized multi-hop relationships | Specialized query models and operations |
 
-### 10.1. Không chọn database chỉ theo xu hướng
+### 10.1. Never pick a database just for trends
 
-Ví dụ một service CRUD đơn giản dùng PostgreSQL đã đáp ứng latency, transaction và scale. Chuyển sang document database chỉ vì team muốn schema linh hoạt có thể tạo thêm chi phí backup, query, consistency và kỹ năng mà không đem lại lợi ích đáng kể.
+For example, a simple CRUD service already meets latency, transaction, and scale targets on PostgreSQL. Switching to a document database solely for "schema flexibility" can add backup, query, consistency, and skill costs for negligible return.
 
-Ngược lại, search engine có thể hợp lý cho full-text search thay vì tự xây inverted index trong relational DB. Tuy nhiên, search index thường là projection có thể rebuild từ nguồn dữ liệu chính; không nên mặc nhiên coi nó là nguồn sự thật cho giao dịch.
+Conversely, a dedicated search engine makes sense for full-text search rather than hand-rolling inverted indexes inside a relational DB. Even then, search indexes are typically rebuildable projections from primary stores—never treat them by default as the transactional source of truth.
 
-### 10.2. Data ownership và integration
+### 10.2. Data ownership and integration
 
-Mỗi service nên có owner cho dữ liệu chính của nó. Service khác truy cập qua API/event hoặc read model phù hợp, thay vì kết nối trực tiếp database của nhau. Đa dạng database làm quy tắc này càng quan trọng vì cross-database transaction và migration có thể phức tạp.
+Each service should own its primary data. Other services access it via APIs/events or dedicated read models rather than querying each other's databases directly. Database diversity makes this rule even more vital because cross-database transactions and migrations quickly turn brittle.
 
-## 11. Chuẩn hóa những gì, cho phép khác biệt những gì?
+## 11. What to standardize vs. where to allow diversity
 
-Một chiến lược thực tế thường chuẩn hóa **cách vận hành và giao tiếp**, còn cho phép **implementation khác nhau** khi có lý do.
+A pragmatic strategy standardizes **operations and communication**, while allowing **implementation diversity** where justified.
 
-| Lĩnh vực | Mức chuẩn hóa gợi ý | Lý do |
+| Area | Suggested standardization | Rationale |
 |---|---|---|
-| API conventions | Cao | Dễ tích hợp, auth và debug |
-| Logging/metrics/tracing | Cao | Quan sát nhất quán |
-| CI/CD artifact and provenance | Cao | Bảo mật và triển khai |
-| Secrets/configuration | Cao | Giảm rủi ro vận hành |
-| Health checks/graceful shutdown | Cao | Platform cần hiểu hành vi service |
-| Language | Mặc định có giới hạn, có ngoại lệ | Giảm runtime sprawl |
-| Framework | Một vài lựa chọn được hỗ trợ | Cân bằng năng suất và diversity |
-| Database | Theo domain/access pattern | Có thể cần nhiều mô hình dữ liệu |
-| Internal libraries | Chọn lọc | Tránh shared model coupling |
-| Deployment topology | Theo SLO/workload, có mẫu | Giảm khác biệt vận hành không cần thiết |
+| API conventions | High | Simplifies integration, auth, and debugging |
+| Logging/metrics/tracing | High | Consistent cross-service observability |
+| CI/CD artifacts and provenance | High | Security and reliable deployment |
+| Secrets/configuration | High | Cuts operational risk |
+| Health checks/graceful shutdown | High | Platform needs uniform lifecycle signals |
+| Languages | Bounded default with exceptions | Prevents runtime sprawl |
+| Frameworks | A few supported options | Balances productivity and diversity |
+| Databases | By domain/access pattern | Multiple data models may be warranted |
+| Internal libraries | Selective | Avoids shared-model coupling |
+| Deployment topology | By SLO/workload using templates | Cuts needless operational variance |
 
-Chuẩn hóa không nhất thiết là dùng một thư viện duy nhất cho mọi ngôn ngữ. Có thể định nghĩa contract và telemetry schema chung, sau đó cung cấp SDK chính thức cho từng runtime được hỗ trợ.
+Standardization does not mean forcing one library across all languages. Define shared contracts and telemetry schemas, then provide official SDKs per supported runtime.
 
-## 12. Golden path và paved road
+## 12. Golden paths and paved roads
 
-**Golden path** là cách làm mặc định được platform hỗ trợ tốt, giúp team tạo service an toàn và vận hành được mà không phải tự phát minh mọi thứ.
+A **golden path** is a well-supported platform default helping teams build secure, operable services without reinventing foundational plumbing.
 
-Một service template có thể tạo sẵn:
+A service template can pre-wire:
 
-- Cấu trúc repository và module convention.
-- Build/test/package pipeline.
-- Container image có base image được quản lý.
-- SBOM và dependency/vulnerability scan.
-- Structured logs, metrics, distributed tracing.
-- Liveness/readiness/startup checks.
-- Secret/config integration.
-- Deployment manifests, resource requests/limits.
-- Alert/runbook template.
-- Contract test và versioning conventions.
-- Quy trình rollback và ownership metadata.
+- Repository layout and module conventions.
+- Build/test/package pipelines.
+- Container images built on managed base images.
+- SBOMs and dependency/vulnerability scans.
+- Structured logs, metrics, and distributed tracing.
+- Liveness/readiness/startup probes.
+- Secrets/config integration.
+- Deployment manifests and resource requests/limits.
+- Alert and runbook templates.
+- Contract tests and versioning conventions.
+- Rollback workflows and ownership metadata.
 
-### 12.1. Vì sao golden path giúp cân bằng diversity?
+### 12.1. Why golden paths help balance diversity
 
-Nếu một team dùng ngôn ngữ khác nhưng vẫn tích hợp được vào pipeline, logs, tracing, policy và deploy workflow chuẩn, chi phí khác biệt giảm. Platform có thể hỗ trợ một số runtime có chọn lọc thay vì mọi công nghệ tùy ý.
+If a team adopts a different language yet plugs cleanly into standard pipelines, logging, tracing, policies, and deployment workflows, the marginal cost of difference shrinks. Platforms can support a curated set of runtimes rather than anything arbitrary.
 
-### 12.2. Đừng biến golden path thành rào cản
+### 12.2. Never turn golden paths into roadblocks
 
-Golden path cần có đường thoát có kiểm soát. Nếu một workload cần streaming hoặc native library đặc biệt, team có thể đề xuất extension. Platform nên cho phép cấu hình và plugin ở những điểm đã thiết kế, thay vì buộc mọi service giống nhau đến mức không giải quyết được use case.
+Golden paths need controlled escape hatches. If a workload needs specialized streaming or native libraries, teams should be able to propose extensions. Platforms should expose designed extension points and plugins rather than forcing uniformity that blocks valid use cases.
 
-## 13. Chuẩn hóa observability xuyên nhiều runtime
+## 13. Standardizing observability across multiple runtimes
 
-Khi service viết bằng nhiều ngôn ngữ, cách log và metric khác nhau làm incident khó điều tra. Nên thống nhất:
+When services span multiple languages, inconsistent logs and metrics slow incident triage. Standardize:
 
-- Trace context propagation, ví dụ W3C Trace Context khi hệ sinh thái hỗ trợ.
-- Correlation ID và request ID.
-- Structured logging với timestamp, severity, service name, environment và version.
-- Metric naming, unit và label cardinality.
-- Error classification và status mapping.
-- Redaction dữ liệu nhạy cảm.
-- Sampling và retention.
+- Trace context propagation, e.g., W3C Trace Context where ecosystems support it.
+- Correlation IDs and request IDs.
+- Structured logging with timestamp, severity, service name, environment, and version.
+- Metric naming, units, and label cardinality.
+- Error classification and status mapping.
+- Sensitive data redaction.
+- Sampling and retention.
 - Health/readiness semantics.
 
-Ví dụ log có cấu trúc:
+Example structured log:
 
 ~~~json
 {
@@ -379,138 +379,138 @@ Ví dụ log có cấu trúc:
 }
 ~~~
 
-Ví dụ là dữ liệu minh họa. Các trường chung giúp truy vấn xuyên service, nhưng không nên thêm mọi thuộc tính có cardinality vô hạn thành metric label. Platform có thể cung cấp SDK hoặc agent phù hợp cho từng runtime.
+Data shown is illustrative. Shared fields enable cross-service querying, while unbounded attributes must stay out of metric labels. Platforms can supply runtime-appropriate SDKs or agents.
 
-## 14. Security và compliance trong môi trường đa công nghệ
+## 14. Security and compliance in polyglot environments
 
-Mỗi runtime/framework có vòng đời và cách quản lý dependency riêng. Đa dạng công nghệ mở rộng bề mặt cần bảo vệ:
+Every runtime/framework has its own lifecycle and dependency model. Technology diversity widens the attack surface to defend:
 
-- Base image và runtime patching.
-- Package manager, lockfile và transitive dependencies.
-- CVE detection, exploitability và thời gian xử lý.
-- SBOM, artifact signing và provenance.
+- Base image and runtime patching.
+- Package managers, lockfiles, and transitive dependencies.
+- CVE detection, exploitability triage, and remediation SLAs.
+- SBOMs, artifact signing, and provenance.
 - Secret storage, TLS, certificate rotation.
-- Authentication/authorization SDK.
-- Data encryption, audit và retention.
-- Quy trình xử lý lỗ hổng nghiêm trọng.
-- Hỗ trợ version và end-of-life.
+- Authentication/authorization SDKs.
+- Data encryption, auditing, and retention.
+- Critical-vulnerability response processes.
+- Version support and end-of-life tracking.
 
-Một runtime không còn security support có thể buộc tổ chức phải nâng cấp hoặc thay thế dù service vẫn chạy tốt. Vì vậy, lifecycle policy phải là một phần của quyết định lựa chọn ban đầu.
+An unsupported runtime reaching end-of-life can force an organization to upgrade or rewrite even when the service runs fine. Lifecycle policies must therefore be part of the initial selection decision.
 
-### 14.1. Security baseline xuyên ngôn ngữ
+### 14.1. Cross-language security baseline
 
-Không cần mọi service dùng cùng framework để có chính sách bảo mật nhất quán. Có thể đặt yêu cầu:
+Services do not need identical frameworks to enforce consistent security:
 
-1. Dependency phải được kiểm kê và scan.
-2. Artifact có thể truy vết đến source commit và pipeline.
-3. Secret không được hardcode trong repository/image.
-4. TLS và authentication theo chuẩn tổ chức.
-5. Image/runtime có patch cadence.
-6. Log không lộ dữ liệu nhạy cảm.
-7. Có owner và SLA xử lý lỗ hổng.
-8. Production version phải nằm trong supported lifecycle.
+1. Inventory and scan all dependencies.
+2. Trace artifacts back to source commits and pipelines.
+3. Never hardcode secrets in repositories or images.
+4. Follow organizational TLS and authentication standards.
+5. Enforce patch cadences on images and runtimes.
+6. Keep sensitive data out of logs.
+7. Maintain owners and SLAs for vulnerability remediation.
+8. Keep production versions inside supported lifecycles.
 
-## 15. Version sprawl và dependency management
+## 15. Version sprawl and dependency management
 
-Đa dạng ngôn ngữ chỉ là một phần. Một tổ chức có thể dùng Java ở mọi nơi nhưng vẫn có hàng chục phiên bản JDK, Spring Boot, logging framework và database driver khác nhau.
+Language diversity is only half the story. An organization running Java everywhere can still accumulate dozens of JDK, Spring Boot, logging library, and database driver versions.
 
-Version sprawl gây:
+Version sprawl causes:
 
-- Lỗ hổng nằm trong dependency cũ.
-- Build reproducibility thấp.
-- Khó chia sẻ base image và pipeline.
-- Một service không thể nâng cấp vì library không còn tương thích.
-- Người on-call phải nhớ hành vi nhiều version.
-- Các tool scanning không còn hỗ trợ một số phiên bản.
+- Vulnerabilities lingering in aging dependencies.
+- Poor build reproducibility.
+- Inability to share base images and pipelines.
+- Services blocked from upgrading due to incompatible libraries.
+- On-call engineers forced to remember quirks across versions.
+- Scanners dropping support for obsolete releases.
 
 ### 15.1. Supported version matrix
 
-Có thể công bố bảng:
+Publish a clear matrix:
 
-| Thành phần | Supported | Maintenance | End-of-life |
+| Component | Supported | Maintenance | End-of-life |
 |---|---|---|---|
-| JDK/runtime | Phiên bản được khuyến nghị | Chỉ security fixes | Không nhận production workload mới |
-| Framework | Phiên bản tương thích runtime | Kế hoạch nâng cấp | Có deadline migration |
-| Base image | Image đã scan | Security patch | Không được deploy |
-| Database driver | Được kiểm thử | Giới hạn cập nhật | Phải nâng cấp |
+| JDK/runtime | Recommended versions | Security fixes only | No new production workloads |
+| Framework | Runtime-compatible versions | Upgrade plan required | Migration deadline enforced |
+| Base image | Scanned images | Security patches | Blocked from deployment |
+| Database driver | Verified versions | Limited updates | Mandatory upgrade |
 
-Các giá trị cụ thể phải được cập nhật theo vendor và policy của tổ chức; không nên cố định một version trong tài liệu lâu dài nếu support window đã thay đổi.
+Update concrete version numbers per vendor and organizational policy; avoid hardcoding static version strings in long-lived docs once support windows shift.
 
-### 15.2. Nâng cấp theo nhịp
+### 15.2. Regular upgrade cadence
 
-- Theo dõi release/security advisory.
-- Có owner cho mỗi service và dependency.
-- Dùng automated PR hoặc dependency update bot.
-- Chạy unit, integration và contract tests.
-- Nâng cấp theo wave, canary khi rủi ro cao.
-- Đặt thời hạn xử lý CVE theo severity.
-- Loại bỏ dependency không dùng.
-- Ghi lại compatibility constraints và lý do pin version.
+- Monitor release and security advisories.
+- Assign owners to every service and shared dependency.
+- Use automated PRs or dependency update bots.
+- Run unit, integration, and contract tests.
+- Roll out upgrades in waves, with canaries for higher-risk changes.
+- Enforce CVE remediation deadlines by severity.
+- Prune unused dependencies.
+- Document compatibility constraints and reasons for pinned versions.
 
-Nâng cấp thường xuyên, nhỏ và có kiểm thử thường dễ quản lý hơn một lần nâng cấp lớn sau nhiều năm.
+Small, frequent, well-tested upgrades cost far less than massive multi-year catch-up upgrades.
 
-## 16. Tuyển dụng, onboarding và bus factor
+## 16. Hiring, onboarding, and bus factor
 
-Một công nghệ mới có thể giảm chi phí compute nhưng tăng rủi ro nếu chỉ một người hiểu nó. **Bus factor** là cách nói về mức độ tập trung tri thức; nếu một cá nhân rời nhóm và không ai có thể vận hành service, rủi ro duy trì rất cao.
+A new technology might trim compute costs while creating single-person risk. **Bus factor** reflects knowledge concentration; if one engineer leaves and nobody else can run the service, maintenance risk spikes.
 
-Trước khi chấp nhận stack mới, hỏi:
+Before approving a new stack, ask:
 
-- Có ít nhất hai người có thể review và xử lý production không?
-- Team khác có thể hỗ trợ khi on-call không?
-- Có tài liệu setup, deploy, debug và rollback không?
-- Có thể tuyển người trên thị trường hoặc đào tạo nội bộ không?
-- Có test và automated checks giảm phụ thuộc kiến thức cá nhân không?
-- Platform có thể cung cấp phần runtime chung không?
+- Can at least two engineers review code and handle production incidents?
+- Can other teams back up on-call rotations?
+- Do docs cover setup, deploy, debugging, and rollbacks?
+- Can replacements be hired externally or trained internally?
+- Do tests and automated checks reduce reliance on tribal knowledge?
+- Can the platform supply shared runtime infrastructure?
 
-### 16.1. Onboarding time là một chi phí
+### 16.1. Onboarding time is a real cost
 
-Nếu mỗi stack mới cần 6 tuần để kỹ sư hiểu toolchain, deploy và debug, việc luân chuyển người giữa team trở nên khó. Một số chuẩn chung như repository conventions, tracing, pipeline và API contracts giúp người mới chuyển domain dễ hơn dù ngôn ngữ khác nhau.
+If each new stack takes six weeks for engineers to learn tooling, deploys, and debugging, moving people across teams stalls. Shared conventions—repo layouts, tracing, pipelines, and API contracts—ease cross-domain mobility even across different languages.
 
-### 16.2. Không dùng “ai cũng biết Java” làm tiêu chí duy nhất
+### 16.2. Do not use "everyone knows Java" as the sole criterion
 
-Năng lực hiện tại quan trọng, nhưng không phải lý do vĩnh viễn để giữ một công nghệ không phù hợp. Nếu một workload có lợi ích rõ rệt từ stack khác, có thể đào tạo và xây platform support. Quyết định cần tính thời gian chuyển tiếp và khả năng duy trì sau khi chuyên gia đầu tiên rời dự án.
+Existing skills matter, yet shouldn't permanently lock teams into ill-fitting tools. When a workload gains clear value from another stack, invest in training and platform support—while factoring transition time and long-term sustainability after initial champions move on.
 
-## 17. Khả năng bảo trì: những thành phần cần nhất quán
+## 17. Maintainability: what must stay consistent
 
-Một hệ thống đa ngôn ngữ vẫn có thể dễ bảo trì nếu các điểm giao tiếp và quy trình vận hành được thống nhất.
+A polyglot system remains maintainable when interfaces and operational workflows stay uniform.
 
 ### 17.1. Contract-first
 
-API/event contract phải độc lập với language-specific object model. Dùng OpenAPI, Protobuf, AsyncAPI hoặc schema phù hợp; không chia sẻ class Java làm hợp đồng xuyên ngôn ngữ.
+Keep API/event contracts independent of language-specific object models. Use OpenAPI, Protobuf, AsyncAPI, or suitable schemas; never share Java classes as cross-language contracts.
 
 ### 17.2. Domain ownership
 
-Mỗi service sở hữu dữ liệu và quy tắc nghiệp vụ của nó. Tránh các service đa ngôn ngữ cùng ghi vào một database schema mà không có owner.
+Each service owns its data and business rules. Avoid polyglot services writing into a shared database schema without a single owner.
 
 ### 17.3. Runtime contract
 
-Service phải tuân thủ cách nhận cấu hình, secret, health checks, shutdown, logs, metrics và tracing đã thống nhất. Đây là hợp đồng giữa service và platform.
+Services must follow standard mechanisms for config, secrets, health checks, shutdown, logs, metrics, and tracing. This is the contract between service and platform.
 
 ### 17.4. Release contract
 
-Artifact phải versioned, có digest, có thể deploy/rollback và được kiểm tra trong pipeline. Một service dùng runtime khác vẫn cần quy trình release có thể dự đoán.
+Artifacts must be versioned, digest-identified, deployable, rollback-safe, and pipeline-verified. Services on different runtimes still need predictable release processes.
 
 ### 17.5. Error semantics
 
-Các service nên thống nhất cách phân loại lỗi, timeout, retryable/non-retryable và idempotency. Nếu mỗi stack trả một loại lỗi riêng, gateway và consumer khó xử lý thống nhất.
+Standardize error classification, timeouts, retryable vs. non-retryable errors, and idempotency. If every stack invents its own error conventions, gateways and consumers struggle to handle failures uniformly.
 
-## 18. Chọn ngôn ngữ theo bài toán, không theo phong trào
+## 18. Choosing languages for the problem, not the hype
 
-Một ma trận cân nhắc có thể là:
+A practical decision matrix:
 
-| Nhu cầu | Tiêu chí lựa chọn |
+| Need | Selection criteria |
 |---|---|
-| API nghiệp vụ | Ecosystem, maintainability, framework support, team skill |
-| CPU-intensive processing | Benchmark, concurrency model, native optimization |
+| Business APIs | Ecosystem, maintainability, framework maturity, team skills |
+| CPU-intensive processing | Benchmarks, concurrency model, native optimization |
 | Data science/ML | Library ecosystem, model lifecycle, deployment constraints |
-| Worker nhẹ, số lượng lớn | Memory footprint, startup time, concurrency, operability |
+| High-volume lightweight workers | Memory footprint, startup time, concurrency, operability |
 | Frontend/BFF | Tooling, client ecosystem, rendering needs |
 | Streaming | Backpressure, throughput, memory, client/broker support |
-| Security-critical service | Runtime support, library quality, audit, team expertise |
+| Security-critical services | Runtime support, library quality, auditing, team expertise |
 
-Không có ngôn ngữ tốt nhất chung cho mọi tiêu chí. Benchmark cần sử dụng cùng input, cùng business semantics, cùng resource budget và đo end-to-end.
+No single language wins every criterion. Benchmarks must use identical inputs, business semantics, and resource budgets, measured end-to-end.
 
-### 18.1. Ví dụ polyglot hợp lý
+### 18.1. Example of reasonable polyglot usage
 
 ~~~text
 Checkout Service (Java)
@@ -533,164 +533,164 @@ All services:
   - Standard CI/CD and security checks
 ~~~
 
-Ví dụ chỉ thể hiện phân chia theo workload. Không nên thêm ba runtime nếu tất cả service có thể chạy tốt trên một stack mà không có lợi ích khác biệt.
+This example illustrates workload-driven separation. Do not introduce three runtimes if one stack handles every service cleanly without measurable differentiation.
 
-## 19. Quy trình đưa một công nghệ mới vào production
+## 19. Process for introducing a new technology to production
 
-Một quyết định có thể đi qua các giai đoạn:
+A structured adoption workflow:
 
-### Giai đoạn 1 — Nêu vấn đề
+### Stage 1 — Problem statement
 
-Mô tả workload hoặc constraint mà công nghệ hiện tại không giải quyết tốt: latency, memory, throughput, ecosystem hoặc compliance. Đưa baseline và mục tiêu định lượng.
+Describe the workload or constraint poorly served by current tech: latency, memory, throughput, ecosystem, or compliance. Provide baseline metrics and quantitative targets.
 
-### Giai đoạn 2 — So sánh phương án
+### Stage 2 — Evaluate alternatives
 
-Đánh giá tối ưu stack hiện có, dùng managed service, thêm library hoặc thay một component trước khi thêm runtime mới.
+Check optimizing the current stack, using a managed service, adding a library, or swapping one component before adding a new runtime.
 
-### Giai đoạn 3 — Proof of concept
+### Stage 3 — Proof of concept
 
-Dựng POC giới hạn, dùng dữ liệu và workload đại diện. Đo performance, startup, memory, developer productivity và integration effort.
+Build a scoped POC using representative data and workloads. Measure performance, startup, memory, developer productivity, and integration effort.
 
-### Giai đoạn 4 — Đánh giá operability
+### Stage 4 — Operability assessment
 
-Chứng minh build/deploy, observability, secrets, security scan, backup/restore, autoscaling, rollback và on-call.
+Prove build/deploy, observability, secrets, security scans, backup/restore, autoscaling, rollbacks, and on-call readiness.
 
-### Giai đoạn 5 — Xác định owner và support model
+### Stage 5 — Define ownership and support model
 
-Có team chịu trách nhiệm, người backup, tài liệu, runtime support matrix và lịch nâng cấp.
+Confirm accountable team, backup owners, documentation, runtime support matrix, and upgrade cadence.
 
-### Giai đoạn 6 — Pilot có thời hạn
+### Stage 6 — Timeboxed pilot
 
-Đưa vào một workload nhỏ, có tiêu chí thành công và điều kiện dừng. Không mở rộng đồng loạt khi chưa có dữ liệu production.
+Run on a small production workload with explicit success criteria and stop triggers. Never roll out broadly without production data.
 
-### Giai đoạn 7 — Quyết định portfolio
+### Stage 7 — Portfolio decision
 
-Chuyển sang Adopt/Trial/Hold hoặc loại bỏ. Ghi quyết định, lý do, scope và ngày review.
+Classify as Adopt, Trial, Hold, or retire. Document decision, rationale, scope, and review date.
 
-### Giai đoạn 8 — Mở rộng có kiểm soát
+### Stage 8 — Controlled expansion
 
-Chỉ mở rộng khi platform support và năng lực con người đã sẵn sàng; không để mỗi team tự copy POC thành production service.
+Expand only once platform support and staffing readiness are proven; never let teams copy raw POCs straight into critical production services.
 
-## 20. Architecture Decision Record cho lựa chọn công nghệ
+## 20. Architecture Decision Record for technology selection
 
-ADR giúp lưu quyết định và hệ quả để team sau hiểu vì sao một stack tồn tại.
+ADRs preserve decisions and consequences so future teams understand why a stack exists.
 
 ~~~markdown
-# ADR-024: Dùng Python cho Fraud Scoring Worker
+# ADR-024: Use Python for the Fraud Scoring Worker
 
 ## Context
-Fraud scoring phụ thuộc thư viện ML hiện có.
-Workload bất đồng bộ, không nằm trong checkout request latency path.
+Fraud scoring depends on existing ML libraries.
+The workload is asynchronous and off the checkout request latency path.
 
 ## Decision
-Dùng Python worker cho inference.
-Giao tiếp qua versioned event contract.
-Không cho worker truy cập trực tiếp Order database.
+Use a Python worker for inference.
+Communicate via versioned event contracts.
+Do not allow the worker direct access to the Order database.
 
 ## Consequences
-Cần Python runtime template, scanner và observability.
-Fraud team sở hữu model/runtime và on-call.
-Review lại chi phí sau hai quý.
+Requires a Python runtime template, scanner, and observability setup.
+Fraud team owns the model/runtime and on-call rotation.
+Review total cost after two quarters.
 ~~~
 
-Đây là ví dụ minh họa. Một ADR tốt ghi cả phương án đã cân nhắc, lý do không chọn, giả định, rủi ro và điều kiện xem xét lại.
+This example is illustrative. A strong ADR also documents alternatives considered, reasons rejected, assumptions, risks, and review triggers.
 
-## 21. Chuẩn hóa thông qua platform thay vì áp đặt từng service
+## 21. Standardizing through the platform instead of per-service policing
 
-Platform team có thể hỗ trợ một số runtime được chọn:
+Platform teams can maintain official support for selected runtimes:
 
-- Base images được vá và kiểm kê.
-- Build templates cho các ngôn ngữ được hỗ trợ.
-- Dependency scanning và SBOM.
-- Logging/metrics/tracing SDK hoặc agent.
-- Secrets và configuration integration.
-- Health checks và graceful shutdown examples.
-- Deployment manifests và autoscaling defaults.
-- Runbook/alert templates.
-- Runtime version policy.
-- Self-service service catalog.
+- Patched, inventoried base images.
+- Build templates for supported languages.
+- Dependency scanning and SBOMs.
+- Logging/metrics/tracing SDKs or agents.
+- Secrets and configuration integrations.
+- Health check and graceful shutdown examples.
+- Deployment manifests and autoscaling defaults.
+- Runbook and alert templates.
+- Runtime version policies.
+- Self-service service catalogs.
 
-Nếu mỗi runtime đều cần platform viết lại toàn bộ tooling, số runtime được hỗ trợ nên giới hạn theo khả năng. Có thể mở rộng dần khi nhu cầu đủ lớn.
+When every new runtime forces the platform team to rebuild all tooling, cap supported runtimes to platform capacity and expand only as demand justifies.
 
-### 21.1. Supported tier
+### 21.1. Support tiers
 
-Một cách phân loại:
+One way to classify support:
 
-- **Tier 1:** runtime được hỗ trợ đầy đủ, có golden path, on-call guidance và upgrade automation.
-- **Tier 2:** được phép dùng với owner riêng; platform hỗ trợ integration ở mức giới hạn.
-- **Experimental:** chỉ POC hoặc workload không trọng yếu; không được dùng cho dữ liệu/luồng production quan trọng nếu chưa có phê duyệt phù hợp.
-- **Retiring:** không nhận workload mới; có migration plan và deadline.
+- **Tier 1:** fully supported runtime with golden paths, on-call guides, and automated upgrades.
+- **Tier 2:** permitted with dedicated owner; platform provides limited integration support.
+- **Experimental:** POCs or non-critical workloads only; barred from critical production data/flows without formal approval.
+- **Retiring:** closed to new workloads; active migration plan and deadline.
 
-Tên tier là quy ước nội bộ có thể thay đổi. Quan trọng là team biết rõ mức hỗ trợ và trách nhiệm khi xảy ra lỗi.
+Tier labels are internal conventions and can vary. What matters is clarity on support guarantees and failure accountability.
 
-## 22. Quản lý ngoại lệ
+## 22. Managing exceptions
 
-Một exception không nên được duyệt chỉ vì “team thích ngôn ngữ này”. Request cần có:
+Never approve an exception merely because "the team likes this language." Require concrete evidence:
 
-| Thành phần | Bằng chứng cần có |
+| Element | Required evidence |
 |---|---|
-| Vấn đề | Baseline hiện tại và constraint |
-| Lợi ích | Throughput, latency, cost hoặc capability được cải thiện |
-| Phương án khác | Tối ưu stack hiện có, managed service, library |
-| Operability | Pipeline, metrics, logs, tracing, rollback |
-| Security | Patch support, scanner, dependency policy |
-| People | Owner, backup, training và hiring |
-| Lifecycle | Upgrade path, EOL plan, decommission |
-| TCO | Chi phí đầu tư và vận hành theo thời gian |
-| Scope | Phạm vi pilot, workload và thời hạn |
-| Review trigger | Điều kiện mở rộng, dừng hoặc loại bỏ |
+| Problem | Current baseline and constraints |
+| Benefit | Measurable throughput, latency, cost, or capability gains |
+| Alternatives | Tuning current stack, managed services, libraries |
+| Operability | Pipelines, metrics, logs, tracing, rollbacks |
+| Security | Patch support, scanners, dependency policies |
+| People | Primary owner, backup, training, and hiring |
+| Lifecycle | Upgrade path, EOL plan, decommissioning |
+| TCO | Upfront and ongoing operational costs |
+| Scope | Pilot scope, workloads, and duration |
+| Review triggers | Criteria to expand, pause, or retire |
 
-Có thể phê duyệt ngoại lệ theo rủi ro và phạm vi. Một library thuần không làm thay đổi runtime thường cần review nhẹ hơn một database engine hoặc một runtime mới xử lý dữ liệu nhạy cảm.
+Scale review depth to risk and scope. A pure library keeping the same runtime needs far lighter review than a new database engine or runtime handling sensitive data.
 
-## 23. Chiến lược giảm đa dạng công nghệ không còn giá trị
+## 23. Strategies for reducing low-value technology diversity
 
-Không nên bắt đầu bằng rewrite toàn hệ thống. Ưu tiên những nơi có chi phí duy trì cao và lợi ích hội tụ rõ.
+Never start with a system-wide rewrite. Prioritize areas with high maintenance cost and clear convergence benefits.
 
 ### 23.1. Inventory
 
-Liệt kê service, language/runtime version, framework, datastore, owner, traffic, SLO, dependency, support status và mức độ criticality.
+Catalog services, language/runtime versions, frameworks, datastores, owners, traffic, SLOs, dependencies, support status, and criticality.
 
-### 23.2. Xác định duplicate capability
+### 23.2. Identify duplicate capabilities
 
-Nhiều service có thể dùng ba logging library, bốn cách deploy hoặc nhiều phiên bản HTTP client. Một số khác biệt chỉ là convention chứ không tạo giá trị nghiệp vụ.
+Services may accumulate three logging libraries, four deploy scripts, or multiple HTTP client versions. Many differences are historical accidents delivering zero business value.
 
-### 23.3. Ưu tiên theo rủi ro và chi phí
+### 23.3. Prioritize by risk and cost
 
-Ưu tiên công nghệ EOL, thiếu owner, có lỗ hổng nghiêm trọng hoặc tốn nhiều effort để duy trì. Không nhất thiết loại bỏ công nghệ hiếm nếu nó có vai trò quan trọng và ổn định.
+Target EOL technologies, unowned services, severe vulnerabilities, or high maintenance drags first. You do not need to eliminate a rare technology if it is stable and fills a vital niche.
 
-### 23.4. Chuẩn hóa ở boundary trước
+### 23.4. Standardize at boundaries first
 
-Có thể chuẩn hóa:
+Standardize:
 
 - API/event contracts.
 - Logging/tracing fields.
 - Artifact metadata.
 - Security scanning.
-- Deployment/health checks.
-- Runtime support policy.
+- Deployment and health checks.
+- Runtime support policies.
 
-Các bước này thường giảm chi phí phối hợp mà chưa cần đổi ngôn ngữ.
+These steps cut coordination cost before changing a single line of application language.
 
-### 23.5. Migration có điều kiện
+### 23.5. Conditional migration
 
-Nếu cần chuyển service sang stack chuẩn:
+When moving a service onto the standard stack:
 
-1. So sánh behavior và contract hiện tại.
-2. Tạo implementation mới với cùng API/event.
-3. Chạy contract/integration tests.
-4. Shadow traffic hoặc canary nếu an toàn.
-5. Chuyển consumer/traffic theo wave.
-6. Theo dõi SLO, cost và data integrity.
-7. Giữ rollback path cho đến khi đủ bằng chứng.
-8. Loại bỏ runtime cũ và cập nhật inventory.
+1. Capture current behavior and contracts.
+2. Build the new implementation preserving identical APIs/events.
+3. Run contract and integration tests.
+4. Shadow traffic or run a safe canary.
+5. Shift consumers/traffic in waves.
+6. Monitor SLOs, cost, and data integrity.
+7. Keep a rollback path until confidence is proven.
+8. Decommission the legacy runtime and update the inventory.
 
-Không nên giữ hai implementation lâu vô hạn. Đặt deadline và owner cho phần legacy sau cutover.
+Never keep two implementations running indefinitely. Set explicit deadlines and owners to retire legacy code after cutover.
 
-## 24. Polyglot architecture và khả năng quan sát
+## 24. Polyglot architecture and observability
 
-Nhiều runtime có thể dùng các agent/SDK khác nhau, nhưng nên phát ra telemetry theo quy ước chung.
+Distinct runtimes may use different agents/SDKs, yet must emit telemetry under shared conventions.
 
-Một trace cần cho phép theo dõi:
+A trace should flow seamlessly across stacks:
 
 ~~~text
 API Gateway
@@ -711,74 +711,74 @@ Fraud Result Event
 Checkout Workflow
 ~~~
 
-Các nguyên tắc:
+Principles:
 
-- Propagate trace context qua HTTP/gRPC và message headers.
-- Dùng service name, version, environment và deployment metadata nhất quán.
-- Chuẩn hóa error category và retry outcome.
-- Định nghĩa unit của metric rõ ràng.
-- Giữ label cardinality trong giới hạn.
-- Không log secret, token, PII hoặc toàn bộ payload không cần thiết.
-- Có cách tương quan logs/metrics/traces giữa nhiều runtime.
+- Propagate trace contexts across HTTP/gRPC and message headers.
+- Emit consistent service name, version, environment, and deployment metadata.
+- Standardize error categories and retry outcomes.
+- Keep metric units unambiguous.
+- Bound label cardinality.
+- Keep secrets, tokens, PII, and unnecessary full payloads out of logs.
+- Ensure logs, metrics, and traces correlate cleanly across runtimes.
 
-Một SDK chung có thể không phù hợp mọi ngôn ngữ; platform có thể cung cấp wrapper hoặc instrumentation theo từng runtime nhưng giữ cùng semantics.
+One shared library rarely fits every language; platforms can supply per-runtime wrappers or instrumentation sharing identical semantics.
 
-## 25. Testing trong hệ sinh thái nhiều công nghệ
+## 25. Testing in a polyglot ecosystem
 
-Mỗi service có thể có unit/integration tests khác nhau, nhưng contract và workflow cross-service phải nhất quán.
+Internal unit/integration frameworks will vary by language, while cross-service contracts and workflows must remain consistent.
 
-### 25.1. Test theo từng lớp
+### 25.1. Layered testing
 
-- Unit tests kiểm tra logic nội bộ.
-- Component/integration tests kiểm tra framework, DB và broker adapter.
-- Contract tests kiểm tra provider/consumer tương thích.
-- End-to-end tests kiểm tra workflow quan trọng.
-- Performance tests kiểm tra workload và resource budget.
-- Security tests kiểm tra dependency, image và runtime configuration.
-- Resilience tests kiểm tra timeout, retry, shutdown và dependency failure.
+- Unit tests verifying internal logic.
+- Component/integration tests verifying frameworks, DBs, and broker adapters.
+- Contract tests verifying provider/consumer compatibility.
+- End-to-end tests verifying critical workflows.
+- Performance tests verifying workloads and resource budgets.
+- Security tests verifying dependencies, images, and runtime configs.
+- Resilience tests verifying timeouts, retries, shutdowns, and dependency failures.
 
-### 25.2. Contract không phụ thuộc language
+### 25.2. Language-agnostic contracts
 
-Ví dụ Payment API được định nghĩa bằng OpenAPI. Consumer Java và consumer Python đều có thể tạo client hoặc test contract từ cùng schema. Điều này giảm coupling theo object model của một ngôn ngữ.
+For example, define Payment API in OpenAPI. Java and Python consumers both generate clients or verify contracts from the exact same schema, avoiding coupling to one language's object model.
 
-### 25.3. Test matrix cần có giới hạn
+### 25.3. Bounding the test matrix
 
-Không cần kiểm thử mọi tổ hợp của mọi runtime/version. Tập trung vào:
+Never try to test every combination of every runtime/version. Focus on:
 
-- Những cặp service thực sự giao tiếp.
-- Phiên bản provider/consumer còn được hỗ trợ.
-- Breaking/behavior changes.
-- Data/schema migration.
-- Workflow nghiệp vụ có rủi ro cao.
-- Các runtime hoặc broker version thay đổi trong release.
+- Service pairs that actually communicate.
+- Actively supported provider/consumer versions.
+- Breaking or behavioral changes.
+- Data/schema migrations.
+- High-risk business workflows.
+- Releases upgrading runtimes or broker versions.
 
-## 26. Database diversity và chi phí vận hành
+## 26. Database diversity and operational costs
 
-Thêm datastore không chỉ là thêm một connection string. Mỗi hệ thống lưu trữ cần:
+Adding a datastore means far more than adding a connection string. Every storage system needs:
 
-- Backup/restore và kiểm thử phục hồi.
-- Encryption, access policy và audit.
-- Schema/index migration.
-- Capacity planning và scaling.
-- Replication/consistency monitoring.
-- Query profiling và performance troubleshooting.
-- Data retention và deletion.
+- Backups/restores and recovery drills.
+- Encryption, access policies, and auditing.
+- Schema/index migrations.
+- Capacity planning and scaling.
+- Replication and consistency monitoring.
+- Query profiling and performance troubleshooting.
+- Data retention and deletion.
 - Disaster recovery.
-- On-call skill và support contract.
+- On-call expertise and support contracts.
 
-Nếu một service chọn database mới, cần chỉ ra capability nào không thể đạt hợp lý bằng datastore hiện tại. Đôi khi managed database hoặc một read model chuyên biệt là đủ, không cần tự vận hành cluster mới.
+When proposing a new database, prove which capability existing datastores cannot reasonably meet. Often a managed service or specialized read model suffices without self-operating a brand-new cluster.
 
-### 26.1. Polyglot persistence không phải database-per-table
+### 26.1. Polyglot persistence is not database-per-table
 
-Mỗi bounded context có quyền sở hữu dữ liệu của mình, nhưng không có nghĩa mỗi bảng phải nằm trong một database engine riêng. Cần cân bằng ownership, transaction, operational capacity và query patterns.
+Each bounded context owns its data, which does not mean every table belongs in a separate database engine. Balance ownership, transactions, operational capacity, and query patterns.
 
-### 26.2. Eventual consistency và nhiều datastore
+### 26.2. Eventual consistency across multiple datastores
 
-Khi một nghiệp vụ cập nhật nhiều hệ thống lưu trữ, transaction phân tán trở nên khó. Cần outbox, saga, idempotency, reconciliation hoặc workflow phù hợp. Thêm datastore làm tăng khả năng xảy ra trạng thái lệch; phải có cách phát hiện và sửa.
+Updating multiple storage engines in one business flow makes distributed transactions hard. Plan for outboxes, sagas, idempotency, reconciliation, or explicit workflows. Extra datastores heighten state-divergence risks; build detection and repair mechanisms.
 
-## 27. Technology lifecycle: từ Adopt đến Retire
+## 27. Technology lifecycle: from Adopt to Retire
 
-Mỗi công nghệ được hỗ trợ nên có lifecycle rõ:
+Every supported technology needs an explicit lifecycle:
 
 ~~~text
 Assess
@@ -799,159 +799,159 @@ Deprecate
 Migrate / Retire
 ~~~
 
-Các câu hỏi theo giai đoạn:
+Questions at each stage:
 
-- **Assess:** vấn đề gì cần giải quyết, có phương án khác không?
-- **Trial:** kết quả benchmark và integration ra sao?
-- **Adopt:** ai hỗ trợ, version nào được phép, có template chưa?
-- **Maintain:** patch, upgrade, on-call và capacity được quản lý thế nào?
-- **Deprecate:** vì sao ngừng khuyến nghị, ngày nào không nhận service mới?
-- **Retire:** service còn lại được migrate hoặc tắt ra sao, dữ liệu được xử lý thế nào?
+- **Assess:** what problem needs solving, and what alternatives exist?
+- **Trial:** how did benchmarks and integration fare?
+- **Adopt:** who supports it, which versions are approved, are templates ready?
+- **Maintain:** how are patches, upgrades, on-call, and capacity handled?
+- **Deprecate:** why stop recommending it, and when are new services blocked?
+- **Retire:** how will remaining services migrate or shut down, and what happens to their data?
 
-Không nên giữ một công nghệ trong trạng thái “tạm thời” nhiều năm mà không có owner và review date.
+Never leave a technology in "temporary" limbo for years without an owner and review date.
 
-## 28. Chi phí của đa dạng công nghệ trong incident
+## 28. Cost of technology diversity during incidents
 
-Khi một request lỗi xuyên qua nhiều service, người điều tra có thể cần:
+When a failing request spans multiple services, responders may need to:
 
-- Hiểu thread dump/JVM GC.
-- Hiểu Python worker/event loop.
-- Đọc metrics và heap của Go process.
-- Kiểm tra serializer, broker client và retry semantics.
-- Biết cách trace context được truyền qua từng SDK.
+- Inspect JVM thread dumps and GC logs.
+- Debug Python workers and event loops.
+- Read Go process metrics and heap profiles.
+- Check serializers, broker clients, and retry semantics.
+- Trace context propagation across distinct SDKs.
 
-Nếu không có tiêu chuẩn telemetry và runbook, thời gian xác định nguyên nhân tăng. Một công nghệ mới cần được xem xét cả **khả năng phục hồi sau sự cố**, không chỉ khả năng xử lý happy path.
+Without uniform telemetry and runbooks, time to root cause climbs. Evaluate any new technology on **incident recoverability**, not just happy-path throughput.
 
 ### 28.1. On-call readiness
 
-Trước khi đưa runtime mới vào production, xác nhận:
+Before promoting a new runtime to production, verify:
 
-- Có dashboard chuẩn và alert phù hợp.
-- Có runbook startup/shutdown, memory, CPU và dependency errors.
-- Có cách lấy diagnostic data an toàn.
-- Có owner chính và backup.
-- Có support/escalation nếu gặp lỗi runtime hoặc framework.
-- Có quy trình vá lỗ hổng và nâng cấp khẩn cấp.
-- Có diễn tập incident hoặc game day phù hợp mức rủi ro.
+- Standard dashboards and alerts exist.
+- Runbooks cover startup/shutdown, memory, CPU, and dependency failures.
+- Safe diagnostic capture tools are available.
+- Primary and backup owners are assigned.
+- Escalation/support exists for runtime or framework bugs.
+- Emergency patching and upgrade procedures are tested.
+- Game days or incident drills match the risk tier.
 
-Nếu không có ai nhận trách nhiệm on-call, service chưa sẵn sàng production dù POC hoạt động tốt.
+If nobody owns on-call, a service is not production-ready—no matter how impressive the POC looked.
 
-## 29. Ví dụ quyết định: có nên thêm Rust cho một worker?
+## 29. Decision example: should Rust be added for one worker?
 
-**Bối cảnh giả định:** một worker hiện dùng Java xử lý ảnh, CPU cao và có chi phí compute đáng kể. Một nhóm đề xuất viết lại bằng Rust.
+**Hypothetical scenario:** an image-processing worker currently written in Java has high CPU and significant compute spend. A team proposes rewriting it in Rust.
 
-Đánh giá:
+Evaluation:
 
-1. Đo profile xác định thời gian nằm ở thuật toán, I/O hay encode/decode.
-2. Thử tối ưu thuật toán, batch, concurrency và thư viện native trong Java.
-3. Xây benchmark Rust dùng cùng input, output và resource limits.
-4. Đo throughput, p95 latency, memory, CPU và failure behavior.
-5. Ước lượng effort viết, review, CI, security scanning, deploy và observability.
-6. Kiểm tra năng lực on-call, hiring và backup owner.
-7. Xác định interface giữa worker và các service khác để giữ contract ổn định.
-8. Tính TCO trong ít nhất một chu kỳ vận hành đủ dài.
-9. Nếu lợi ích rõ, pilot một workload nhỏ và có rollback.
-10. Nếu không có lợi ích vượt chi phí, giữ stack hiện tại và lưu kết quả đánh giá.
+1. Profile where time actually goes: algorithms, I/O, or encoding/decoding.
+2. Test optimizing algorithms, batching, concurrency, and native libraries within Java first.
+3. Build a Rust benchmark under identical inputs, outputs, and resource limits.
+4. Measure throughput, p95 latency, memory, CPU, and failure behavior.
+5. Estimate engineering effort for coding, reviews, CI, security scanning, deploys, and observability.
+6. Verify on-call coverage, hiring, and backup ownership.
+7. Define interfaces with other services to keep contracts stable.
+8. Calculate TCO across a realistic operational horizon.
+9. If gains are clear, run a small, rollback-safe pilot.
+10. If gains do not beat costs, keep the current stack and archive the evaluation results.
 
-Không chọn Rust chỉ vì benchmark một hàm nhanh hơn. Cần chứng minh cải thiện ở **end-to-end workload** và chi phí toàn vòng đời.
+Never adopt Rust merely because one function microbenchmarked faster. Prove gains across the **end-to-end workload** and full lifecycle TCO.
 
-## 30. Anti-pattern thường gặp
+## 30. Common anti-patterns
 
-| Anti-pattern | Hệ quả | Cách điều chỉnh |
+| Anti-pattern | Consequence | Correction |
 |---|---|---|
-| Mỗi team tự chọn mọi công nghệ | Runtime/tool sprawl | Default stack + exception process |
-| Chọn theo sở thích cá nhân | Không có business/technical evidence | ADR, benchmark, TCO |
-| Chỉ so sánh compute cost | Bỏ qua platform/on-call/hiring | Lifecycle cost model |
-| POC trở thành production không review | Thiếu security và vận hành | Production readiness gate |
-| Một người duy nhất hiểu runtime | Bus factor thấp | Backup owner, training, runbook |
-| Mỗi service tự viết logging/tracing | Khó điều tra cross-service | Shared telemetry conventions |
-| Nhiều version framework không kiểm kê | CVE và support risk | Supported version matrix |
-| Thêm database vì schema linh hoạt | Backup/consistency/ops tăng | Chứng minh access pattern cần thiết |
-| Chuẩn hóa mọi thứ bằng một stack duy nhất | Không phù hợp workload đặc biệt | Có ngoại lệ dựa trên bằng chứng |
-| Giữ legacy runtime vô thời hạn | Cost và security debt | Deprecation/retirement plan |
-| Shared library domain xuyên service | Coupled releases | Contract-first, model riêng |
-| Platform phải làm hộ mọi stack | Platform thành bottleneck | Paved road và self-service |
-| Dùng benchmark micro đơn lẻ | Quyết định sai workload | End-to-end representative test |
-| Không có deadline cho Trial | POC tồn tại mãi | Review date và success criteria |
+| Every team picks everything freely | Runtime and tool sprawl | Default stack + exception process |
+| Choosing by personal preference | No technical/business evidence | ADRs, benchmarks, TCO |
+| Comparing compute cost alone | Ignores platform/on-call/hiring | Lifecycle cost model |
+| POC promoted straight to production | Missing security and operations | Production readiness gates |
+| Only one person knows a runtime | Low bus factor | Backup owners, training, runbooks |
+| Every service invents logs/tracing | Hard cross-service triage | Shared telemetry conventions |
+| Uninventoried framework versions | CVE and support exposure | Supported version matrix |
+| Adding a DB just for flexible schemas | Higher backup/consistency/ops load | Prove required access patterns |
+| Forcing one stack onto every workload | Misfits specialized workloads | Evidence-based exceptions |
+| Keeping legacy runtimes forever | Ongoing cost and security debt | Deprecation/retirement plans |
+| Sharing domain libraries across services | Coupled releases | Contract-first, independent models |
+| Platform team builds custom plumbing for every stack | Platform becomes bottleneck | Paved roads and self-service |
+| Relying on isolated microbenchmarks | Wrong workload conclusions | Representative end-to-end tests |
+| Trials without deadlines | Permanent POCs | Review dates and success criteria |
 
-## 31. Bài thực hành A: đánh giá một công nghệ mới
+## 31. Practice exercise A: evaluating a new technology
 
-**Tình huống:** nhóm đề xuất dùng một framework mới cho API catalog vì framework đó có startup nhanh và memory thấp. Hệ thống hiện đã có framework mặc định được platform hỗ trợ.
+**Scenario:** a team proposes a new framework for the catalog API boasting fast startup and low memory. The organization already supports a default platform framework.
 
-Hãy:
+Tasks:
 
-1. Ghi baseline startup time, memory, p95 latency và throughput của service hiện tại.
-2. Tạo prototype dùng cùng contract và workload.
-3. Đo build time, container size, dependency scanning và observability integration.
-4. Xác định ai có thể trực production và xử lý CVE.
-5. Ước lượng TCO ba năm, gồm platform và đào tạo.
-6. Định nghĩa phạm vi pilot và ngày review.
-7. Quyết định Adopt, Trial hoặc không tiếp tục dựa trên kết quả.
+1. Record baseline startup time, memory, p95 latency, and throughput of the current service.
+2. Build a prototype using identical contracts and workloads.
+3. Measure build times, container sizes, dependency scanning, and observability integration.
+4. Identify who can handle production on-call and CVEs.
+5. Estimate 3-year TCO including platform work and training.
+6. Define pilot scope and review date.
+7. Recommend Adopt, Trial, or decline based on findings.
 
-## 32. Bài thực hành B: giảm technology sprawl
+## 32. Practice exercise B: reducing technology sprawl
 
-**Tình huống:** một tổ chức có 25 service với 5 ngôn ngữ, 4 cách deploy, 3 hệ thống logging và 8 phiên bản framework đang được sử dụng.
+**Scenario:** an organization runs 25 services across 5 languages, 4 deployment methods, 3 logging systems, and 8 framework versions.
 
-Nhiệm vụ:
+Tasks:
 
-1. Tạo inventory theo service, owner, runtime/version, criticality và support status.
-2. Xác định công nghệ EOL, thiếu owner hoặc gây incident.
-3. Phân biệt khác biệt tạo giá trị với khác biệt chỉ do lịch sử.
-4. Chọn một số chuẩn chung: CI/CD, telemetry, security và API contracts.
-5. Chọn các stack mặc định và tier hỗ trợ.
-6. Xây lộ trình migration theo rủi ro, không big-bang.
-7. Đặt chỉ số trước/sau: time-to-patch, onboarding time, build/deploy effort và incident MTTR.
+1. Build an inventory by service, owner, runtime/version, criticality, and support status.
+2. Flag EOL technologies, unowned services, and incident drivers.
+3. Separate value-creating differences from historical accidents.
+4. Pick shared baselines: CI/CD, telemetry, security, and API contracts.
+5. Define default stacks and support tiers.
+6. Build a risk-ordered migration roadmap without a big-bang rewrite.
+7. Set before/after metrics: time-to-patch, onboarding time, build/deploy effort, and incident MTTR.
 
-## 33. Bài thực hành C: thiết kế exception request
+## 33. Practice exercise C: designing an exception request
 
-Viết một ADR ngắn để xin dùng Python cho một worker ML trong hệ thống Java:
+Write a brief ADR requesting Python for an ML worker inside a Java ecosystem:
 
-- Vấn đề hiện tại và baseline.
-- Lợi ích của Python so với tối ưu Java hoặc gọi managed ML service.
-- Contract giữa producer và worker.
-- Security/dependency policy.
-- Runtime template, logs, traces và deployment.
-- Owner chính, backup và on-call.
-- TCO, upgrade cadence và điều kiện retire.
-- Tiêu chí thành công của pilot.
+- Current problem and baseline.
+- Advantages of Python over optimizing Java or calling a managed ML service.
+- Contract between producer and worker.
+- Security/dependency policies.
+- Runtime template, logs, traces, and deployment.
+- Primary owner, backup, and on-call plan.
+- TCO, upgrade cadence, and retirement triggers.
+- Pilot success criteria.
 
-## 34. Checklist trước khi thêm một stack
+## 34. Checklist before adding a stack
 
-### Giá trị kỹ thuật và nghiệp vụ
+### Technical and business value
 
-- [ ] Có vấn đề cụ thể mà stack hiện tại chưa giải quyết hợp lý.
-- [ ] Đã cân nhắc tối ưu implementation hiện tại hoặc dùng managed capability.
-- [ ] Có benchmark/POC dùng workload đại diện.
-- [ ] Lợi ích end-to-end đủ lớn để biện minh khác biệt.
+- [ ] Specific problem the current stack fails to solve reasonably.
+- [ ] Evaluated tuning the existing implementation or using a managed service.
+- [ ] Representative workload benchmarks/POC completed.
+- [ ] End-to-end gains justify added divergence.
 
-### Maintainability và nhân sự
+### Maintainability and people
 
-- [ ] Có owner và người backup.
-- [ ] Có kỹ năng on-call hoặc kế hoạch đào tạo.
-- [ ] Có thể tuyển/đào tạo người thay thế.
-- [ ] Có tài liệu setup, debug, deploy, rollback và incident.
-- [ ] Cognitive load của team vẫn nằm trong khả năng.
+- [ ] Primary and backup owners assigned.
+- [ ] On-call skills or training plan in place.
+- [ ] Feasible external hiring or internal cross-training.
+- [ ] Setup, debugging, deploy, rollback, and incident docs ready.
+- [ ] Team cognitive load remains sustainable.
 
-### Platform và vận hành
+### Platform and operations
 
-- [ ] Có CI/CD, artifact, base image và dependency scanning.
-- [ ] Có logs, metrics, tracing và health checks chuẩn.
-- [ ] Có secrets/config, access control và deployment policy.
-- [ ] Có backup/restore nếu công nghệ lưu trữ dữ liệu.
-- [ ] Có cách kiểm thử compatibility với các service khác.
+- [ ] CI/CD, artifacts, base images, and dependency scanning ready.
+- [ ] Standard logs, metrics, tracing, and health checks wired.
+- [ ] Secrets/config, access controls, and deployment policies ready.
+- [ ] Backups/restores tested if introducing data storage.
+- [ ] Cross-service compatibility testing established.
 
-### Lifecycle và chi phí
+### Lifecycle and cost
 
-- [ ] Runtime/framework còn được hỗ trợ.
-- [ ] Có security patch cadence và EOL plan.
-- [ ] Có TCO gồm hạ tầng, platform, đào tạo, on-call và chuyển đổi.
-- [ ] Ngoại lệ có scope, owner, thời hạn và review date.
-- [ ] Có điều kiện Adopt, tiếp tục Trial hoặc Retire.
+- [ ] Runtime/framework sits within active support.
+- [ ] Security patch cadence and EOL plan defined.
+- [ ] TCO includes infrastructure, platform, training, on-call, and migration.
+- [ ] Exceptions carry scope, owner, duration, and review date.
+- [ ] Criteria defined to Adopt, extend Trial, or Retire.
 
-## 35. Kết luận
+## 35. Conclusion
 
-Đa dạng công nghệ cho phép Microservices dùng công cụ phù hợp với từng workload và domain. Nhưng mỗi runtime, framework hay datastore mới cũng tạo thêm chi phí build, deploy, bảo mật, quan sát, tuyển dụng, nâng cấp và xử lý sự cố. **Đa dạng chỉ có giá trị khi lợi ích của khác biệt lớn hơn chi phí duy trì nó.**
+Technology diversity enables Microservices to match tools to specific workloads and domains. Yet every new runtime, framework, or datastore adds ongoing costs across builds, deployments, security, observability, hiring, upgrades, and incident response. **Diversity pays off only when the value of differentiation exceeds the cost of maintaining it.**
 
-Một chiến lược bền vững là duy trì **default supported stack**, cho phép ngoại lệ dựa trên bằng chứng, chuẩn hóa những điểm vận hành và giao tiếp chung, cung cấp golden path và quản lý lifecycle từ Trial đến Retire. Các team vẫn có thể chọn công nghệ riêng khi workload thực sự cần, nhưng phải có owner, support model, security posture và TCO rõ ràng.
+A sustainable strategy maintains a **default supported stack**, grants evidence-backed exceptions, standardizes operational and communication interfaces, supplies golden paths, and manages lifecycles from Trial to Retire. Teams retain freedom to pick specialized tools when workloads truly demand them—backed by clear ownership, support models, security posture, and transparent TCO.
 
-Quyết định tốt không phải “mọi service dùng cùng công nghệ” hay “mọi team tự do chọn bất cứ thứ gì”. Đó là **chọn ít khác biệt tùy tiện, giữ những khác biệt tạo giá trị, và làm cho các khác biệt còn lại có thể vận hành, nâng cấp và chuyển giao an toàn**.
+Good architectural judgment is neither "every service must use one technology" nor "every team picks whatever it wants." It is **minimizing arbitrary variance, keeping variance that creates real value, and making remaining differences safe to operate, upgrade, and hand off**.

@@ -1,20 +1,20 @@
-# Đóng gói WAR truyền thống và executable JAR
+# Traditional WAR Packaging vs. Executable JAR
 
-Ứng dụng web Java có thể được đóng gói theo nhiều cách. Với Apache Tomcat cài độc lập, định dạng triển khai tiêu chuẩn là **WAR (Web Application Archive)**. Một lựa chọn khác là **executable JAR** chứa ứng dụng cùng servlet container nhúng, thường gặp ở Spring Boot. Hai artifact này có thể cùng phục vụ HTTP nhưng có mô hình khởi động, quản lý cấu hình, classloader và vận hành khác nhau.
+Java web applications can be packaged in multiple ways. For standalone Apache Tomcat installations, the standard deployment format is **WAR (Web Application Archive)**. Another option is an **executable JAR** bundling the application together with an embedded servlet container, commonly seen in Spring Boot. While both artifacts can serve HTTP traffic, they differ in startup models, configuration management, classloaders, and operations.
 
-Điểm cần xác định trước khi build là nơi chịu trách nhiệm khởi động Tomcat:
+Before building, you must decide who is responsible for starting Tomcat:
 
-- Với WAR truyền thống, Tomcat bên ngoài đã chạy và nạp ứng dụng vào một Context.
-- Với executable JAR, ứng dụng tự khởi động embedded Tomcat bên trong tiến trình Java.
-- Với executable WAR của Spring Boot, cùng một artifact có thể chạy bằng `java -jar` hoặc được triển khai vào servlet container bên ngoài nếu được cấu hình tương thích.
+- With a traditional WAR, an external Tomcat instance is already running and loads the application into a Context.
+- With an executable JAR, the application itself starts an embedded Tomcat inside the Java process.
+- With a Spring Boot executable WAR, the same artifact can run via `java -jar` or be deployed to an external servlet container if configured compatibly.
 
-Không phải mọi JAR có `Main-Class` đều là web server. Một JAR chỉ trở thành executable web application khi nó chứa hoặc có thể truy cập servlet container và có bootstrap code khởi động container đó. Tomcat độc lập thông thường nhận WAR; không thể chép một Spring Boot executable JAR vào `webapps` rồi mong Tomcat triển khai như WAR.
+Not every JAR with a `Main-Class` is a web server. A JAR only becomes an executable web application when it includes or can access a servlet container and has bootstrap code to start that container. Standard standalone Tomcat expects a WAR; you cannot drop a Spring Boot executable JAR into `webapps` and expect Tomcat to deploy it as a WAR.
 
-## 1. Hai mô hình triển khai
+## 1. Two Deployment Models
 
-### 1.1. WAR truyền thống trên Tomcat độc lập
+### 1.1. Traditional WAR on Standalone Tomcat
 
-Tomcat được cài đặt và khởi động riêng. Ứng dụng được build thành WAR, sau đó triển khai vào Host của Tomcat. Container quản lý Connector, classloader, Context, Servlet, Filter, Listener, session và các tài nguyên được cấu hình ở cấp server.
+Tomcat is installed and started separately. The application is built into a WAR and deployed to a Tomcat Host. The container manages Connectors, classloaders, Contexts, Servlets, Filters, Listeners, sessions, and server-level configured resources.
 
 ~~~mermaid
 flowchart TD
@@ -29,11 +29,11 @@ flowchart TD
     U[Client] --> C
 ~~~
 
-Trong mô hình này, WAR không tự mang theo Tomcat runtime. Máy chủ hoặc nền tảng triển khai cung cấp Tomcat và Java runtime. Nhiều WAR có thể chạy trong cùng một Tomcat instance, mỗi ứng dụng có Context và webapp classloader riêng.
+In this model, the WAR does not carry its own Tomcat runtime. The host or deployment platform provides Tomcat and the Java runtime. Multiple WARs can run within the same Tomcat instance, each with its own Context and webapp classloader.
 
-### 1.2. Executable JAR với embedded Tomcat
+### 1.2. Executable JAR with Embedded Tomcat
 
-Với executable JAR, ứng dụng đóng gói class, thư viện ứng dụng, thư viện Spring Boot và embedded servlet container vào một artifact. Lệnh `java -jar` chạy bootstrap class; ứng dụng khởi tạo embedded Tomcat và mở cổng HTTP theo cấu hình.
+With an executable JAR, the application packages its classes, application libraries, Spring Boot libraries, and embedded servlet container into one artifact. Running `java -jar` invokes a bootstrap class; the application initializes embedded Tomcat and opens an HTTP port as configured.
 
 ~~~mermaid
 flowchart TD
@@ -46,17 +46,17 @@ flowchart TD
     U[Client] --> C
 ~~~
 
-Trong mô hình này, mỗi ứng dụng thường có một tiến trình Java và một embedded container. Ứng dụng tự quản lý lifecycle của container nhúng; hệ điều hành hoặc orchestrator giám sát tiến trình JAR.
+In this model, each application normally runs in its own Java process with its own embedded container. The application manages the embedded container lifecycle itself; the OS or orchestrator supervises the JAR process.
 
 ### 1.3. Executable WAR
 
-Spring Boot hỗ trợ tạo executable WAR. Artifact vẫn có đuôi `.war`, có thể chạy bằng `java -jar`, đồng thời có thể triển khai vào servlet container bên ngoài nếu ứng dụng và dependency được cấu hình đúng. Các dependency của embedded container có thể được đặt trong `WEB-INF/lib-provided` để bootstrap của Spring Boot dùng được khi chạy độc lập, trong khi servlet container bên ngoài không nạp chúng như thư viện ứng dụng thông thường.
+Spring Boot supports building executable WARs. The artifact still carries a `.war` extension, can be launched with `java -jar`, and can also be deployed into an external servlet container if the application and dependencies are configured properly. Embedded container dependencies can be placed in `WEB-INF/lib-provided` so Spring Boot's bootstrap can use them when running standalone while an external servlet container does not load them as ordinary application libraries.
 
-Đây là trường hợp đặc biệt của Spring Boot. Một WAR truyền thống không tự động chạy được bằng `java -jar`; một executable WAR cũng không đảm bảo tương thích với mọi phiên bản Tomcat bên ngoài.
+This is a Spring Boot-specific capability. A traditional WAR cannot automatically run via `java -jar`; conversely, an executable WAR is not guaranteed to be compatible with every external Tomcat version.
 
-## 2. Cấu trúc WAR truyền thống
+## 2. Traditional WAR Structure
 
-WAR là archive ZIP có cấu trúc theo Servlet specification. Ví dụ:
+A WAR is a ZIP archive structured per the Servlet specification. Example:
 
 ~~~text
 orders.war
@@ -78,28 +78,28 @@ orders.war
         └── logging-library.jar
 ~~~
 
-Vai trò các thành phần:
+Role of each component:
 
-| Thành phần | Ý nghĩa |
+| Component | Meaning |
 |---|---|
-| Tài nguyên ở gốc WAR | Nội dung có thể được phục vụ như static resource nếu không bị quy tắc bảo vệ chặn |
-| `META-INF/` | Metadata archive và Context descriptor nếu ứng dụng đóng gói `META-INF/context.xml` |
-| `WEB-INF/web.xml` | Deployment descriptor của ứng dụng |
-| `WEB-INF/classes/` | Class và resource của ứng dụng |
-| `WEB-INF/lib/` | JAR dependency riêng của web application |
-| `WEB-INF/tags/` | Tag files của JSP nếu ứng dụng sử dụng |
+| Resources at WAR root | Content servable as static resources unless blocked by protection rules |
+| `META-INF/` | Archive metadata and Context descriptor if the app packages `META-INF/context.xml` |
+| `WEB-INF/web.xml` | Application deployment descriptor |
+| `WEB-INF/classes/` | Application classes and resources |
+| `WEB-INF/lib/` | Dedicated JAR dependencies of the web application |
+| `WEB-INF/tags/` | JSP tag files if used by the application |
 
-Nội dung bên trong `WEB-INF` không được client truy cập trực tiếp qua URL. Tomcat dùng thư mục này để nạp class, thư viện và cấu hình web.
+Contents inside `WEB-INF` cannot be directly accessed by clients via URL. Tomcat uses this directory to load classes, libraries, and web configuration.
 
-`web.xml` có thể không cần thiết nếu ứng dụng dùng annotation hoặc cơ chế đăng ký component phù hợp. Tuy nhiên, dependency và namespace Servlet vẫn phải tương thích với Tomcat mục tiêu.
+`web.xml` can be omitted if the application uses annotations or an appropriate component registration mechanism. However, dependencies and the Servlet namespace must still match the target Tomcat version.
 
-## 3. Build WAR truyền thống
+## 3. Building a Traditional WAR
 
-### 3.1. Chọn Servlet API đúng với Tomcat
+### 3.1. Choosing the Right Servlet API for Tomcat
 
-Ứng dụng phải được biên dịch theo Servlet API mà Tomcat cung cấp. Ví dụ, Tomcat 9 thuộc thế hệ `javax.servlet`, trong khi Tomcat 10 trở lên dùng namespace `jakarta.servlet`. Không đóng gói Servlet API vào WAR như thư viện runtime thông thường; khai báo dependency ở phạm vi `provided` để compiler có API nhưng container cung cấp lúc chạy.
+The application must compile against the Servlet API provided by Tomcat. For example, Tomcat 9 belongs to the `javax.servlet` generation, whereas Tomcat 10+ uses the `jakarta.servlet` namespace. Do not package the Servlet API into the WAR as a normal runtime library; declare the dependency with `provided` scope so the compiler has the API while the container supplies it at runtime.
 
-Ví dụ dependency Maven cho ứng dụng Jakarta Servlet:
+Example Maven dependency for a Jakarta Servlet application:
 
 ~~~xml
 <dependency>
@@ -110,11 +110,11 @@ Ví dụ dependency Maven cho ứng dụng Jakarta Servlet:
 </dependency>
 ~~~
 
-Phiên bản 6.0.0 là ví dụ cho runtime hỗ trợ Jakarta Servlet 6.0. Hãy đối chiếu bảng tương thích của đúng nhánh Tomcat và phiên bản Java trước khi chọn dependency. Ứng dụng nhắm Tomcat 9 cần dùng Servlet API `javax` tương ứng, không thể chỉ đổi tên import mà giữ nguyên dependency.
+Version 6.0.0 is an example for a runtime supporting Jakarta Servlet 6.0. Consult the compatibility matrix for your exact Tomcat branch and Java version before selecting dependencies. Applications targeting Tomcat 9 must use the matching `javax` Servlet API—simply renaming imports without updating dependencies will not work.
 
-### 3.2. Cấu hình Maven
+### 3.2. Maven Configuration
 
-Với một ứng dụng Servlet/Jakarta Servlet thông thường, Maven có thể dùng packaging `war`:
+For a standard Servlet/Jakarta Servlet application, Maven can use packaging `war`:
 
 ~~~xml
 <project>
@@ -145,23 +145,23 @@ Với một ứng dụng Servlet/Jakarta Servlet thông thường, Maven có th�
 </project>
 ~~~
 
-Các phiên bản plugin và API trong ví dụ cần được điều chỉnh theo toolchain của dự án. Chạy:
+Plugin and API versions in the example should be adjusted to match your project toolchain. Run:
 
 ~~~bash
 mvn clean package
 ~~~
 
-Artifact thường được tạo tại:
+The artifact is typically generated at:
 
 ~~~text
 target/orders.war
 ~~~
 
-Nếu dự án dùng framework như Spring MVC, thêm dependency framework và plugin build tương ứng. Không đưa Tomcat embedded vào WAR truyền thống nếu mục tiêu là để Tomcat cài độc lập cung cấp servlet container, trừ khi có chủ đích đóng gói executable WAR.
+If the project uses a framework such as Spring MVC, add the framework dependencies and corresponding build plugins. Do not include embedded Tomcat in a traditional WAR if the goal is for standalone Tomcat to provide the servlet container, unless intentionally packaging an executable WAR.
 
-### 3.3. Cấu hình Gradle
+### 3.3. Gradle Configuration
 
-Với Gradle Groovy DSL:
+With Gradle Groovy DSL:
 
 ~~~groovy
 plugins {
@@ -187,66 +187,66 @@ Build:
 ./gradlew clean war
 ~~~
 
-Artifact thường nằm trong `build/libs/`. Với Gradle, cấu hình `providedCompile`/`providedRuntime` tùy dependency và plugin được dùng; kiểm tra cấu hình War plugin của phiên bản Gradle hiện tại. Servlet API cần có trên compile classpath nhưng không được đóng gói như dependency runtime của ứng dụng.
+The artifact typically lands in `build/libs/`. In Gradle, `providedCompile`/`providedRuntime` usage depends on the dependencies and plugins in use; verify the War plugin configuration for your current Gradle version. The Servlet API must appear on the compile classpath without being packaged as an application runtime dependency.
 
-## 4. Triển khai WAR vào Tomcat
+## 4. Deploying a WAR to Tomcat
 
-### 4.1. Xác định appBase và context path
+### 4.1. Identifying appBase and Context Path
 
-Host trong Tomcat có thuộc tính `appBase`, thường là `webapps` trong CATALINA_BASE. Khi đặt `orders.war` vào appBase, Tomcat có thể triển khai ứng dụng với context path `/orders` theo quy tắc deploy.
+A Host in Tomcat has an `appBase` attribute, typically `webapps` in CATALINA_BASE. Placing `orders.war` into appBase lets Tomcat deploy the application at context path `/orders` per deployment rules.
 
-Một số tên thường gặp:
+Common names:
 
-| Tên artifact | Context path thường tương ứng |
+| Artifact Name | Typical Corresponding Context Path |
 |---|---|
 | `orders.war` | `/orders` |
 | `ROOT.war` | `/` |
 | `admin.war` | `/admin` |
 
-Context path còn phụ thuộc cấu hình Host và external Context descriptor. Không nên suy luận URL chỉ từ tên WAR nếu Host có cấu hình deploy đặc biệt.
+The context path also depends on Host configuration and external Context descriptors. Do not infer URLs solely from the WAR filename if the Host uses custom deployment settings.
 
-### 4.2. Triển khai bằng cách copy WAR
+### 4.2. Deploying by Copying the WAR
 
-Quy trình phổ biến:
+Common workflow:
 
-1. Build WAR và xác minh artifact.
-2. Sao lưu hoặc lưu lại phiên bản đang chạy để rollback.
-3. Chuyển WAR vào appBase của đúng Host.
-4. Để Host triển khai tự động nếu `autoDeploy`/`deployOnStartup` được bật, hoặc dùng quy trình quản trị đã cấu hình.
-5. Theo dõi log deploy và trạng thái Context.
-6. Gọi health endpoint và kiểm tra nghiệp vụ sau deploy.
+1. Build the WAR and verify the artifact.
+2. Back up or retain the running version for rollback.
+3. Transfer the WAR into the proper Host's appBase.
+4. Let the Host deploy automatically if `autoDeploy`/`deployOnStartup` is enabled, or use the configured management process.
+5. Monitor deploy logs and Context status.
+6. Call the health endpoint and verify business functionality after deploy.
 
-Ví dụ Linux:
+Linux example:
 
 ~~~bash
 cp target/orders.war /opt/tomcat/webapps/orders.war
 ~~~
 
-Đường dẫn trên chỉ minh họa. Dùng CATALINA_BASE/appBase thực tế, tài khoản triển khai có quyền phù hợp và quy trình phát hành tránh copy file khi Tomcat đang đọc một artifact chưa hoàn tất. Trong pipeline, nên copy sang tên tạm rồi rename nguyên tử trên cùng filesystem nếu phù hợp với nền tảng.
+The path above is illustrative only. Use your actual CATALINA_BASE/appBase, a deployment account with appropriate permissions, and a release workflow that avoids Tomcat reading an incomplete artifact during copying. In pipelines, copy to a temporary name and perform an atomic rename on the same filesystem if supported by the platform.
 
-### 4.3. Unpack WAR
+### 4.3. Unpacking the WAR
 
-Khi `unpackWARs` được bật, Tomcat có thể giải nén WAR thành thư mục ứng dụng bên cạnh archive. Việc này giúp truy cập tài nguyên và class theo cấu trúc thư mục, nhưng cần tính tới dung lượng đĩa và quyền ghi.
+When `unpackWARs` is enabled, Tomcat unpacks the WAR into an application directory alongside the archive. This enables accessing resources and classes via directory structure, though disk space and write permissions must be accounted for.
 
-Nếu Tomcat triển khai từ WAR, không chỉnh sửa trực tiếp thư mục đã giải nén như một cách cập nhật lâu dài. Khi redeploy, nội dung có thể bị tạo lại từ WAR. Artifact WAR nên được xem là nguồn phát hành bất biến.
+When Tomcat deploys from a WAR, do not edit the unpacked directory directly as a long-term update practice. On redeploy, contents may be regenerated from the WAR. Treat the WAR artifact as an immutable release source.
 
-### 4.4. Dùng Tomcat Manager
+### 4.4. Using Tomcat Manager
 
-Tomcat Manager có thể triển khai, reload, undeploy và xem trạng thái ứng dụng qua giao diện hoặc text API nếu được cài và bật. Đây là công cụ quản trị nhạy cảm:
+Tomcat Manager can deploy, reload, undeploy, and inspect application state via web UI or text API if installed and enabled. It is a sensitive administrative tool:
 
-- Chỉ bật khi có nhu cầu vận hành.
-- Giới hạn quyền user theo role cần thiết.
-- Hạn chế truy cập theo mạng/IP hoặc đặt sau kênh quản trị an toàn.
-- Dùng HTTPS và secret quản lý đúng cách.
-- Không công khai Manager ra Internet.
+- Enable only when operationally required.
+- Restrict user privileges to required roles only.
+- Restrict access by network/IP or place behind a secure management channel.
+- Use HTTPS and properly managed secrets.
+- Never expose Manager to the public Internet.
 
-Không nhúng tài khoản Manager vào script hoặc repository công khai. Với môi trường production, ưu tiên pipeline deploy có xác thực và audit thay vì cho phép truy cập quản trị rộng.
+Do not embed Manager credentials in scripts or public repositories. For production environments, prefer authenticated, audited deployment pipelines rather than granting broad administrative access.
 
-## 5. Executable JAR với Spring Boot và embedded Tomcat
+## 5. Executable JAR with Spring Boot and Embedded Tomcat
 
-### 5.1. Cấu trúc executable JAR
+### 5.1. Executable JAR Structure
 
-Một executable JAR của Spring Boot thường có cấu trúc khác JAR Java thông thường:
+A Spring Boot executable JAR has a different layout from a standard Java JAR:
 
 ~~~text
 orders-app.jar
@@ -265,11 +265,11 @@ orders-app.jar
         └── other-dependencies.jar
 ~~~
 
-Các class ứng dụng nằm trong `BOOT-INF/classes`; dependency nằm trong `BOOT-INF/lib`. Boot loader đọc manifest và khởi chạy ứng dụng với classloader phù hợp. Cấu trúc chính xác của loader và manifest có thể khác giữa các thế hệ Spring Boot.
+Application classes reside in `BOOT-INF/classes`; dependencies reside in `BOOT-INF/lib`. The Boot loader reads the manifest and launches the application with the appropriate classloader. Exact loader and manifest layout may vary across Spring Boot generations.
 
-### 5.2. Khai báo ứng dụng
+### 5.2. Declaring the Application
 
-Ví dụ Spring Boot:
+Spring Boot example:
 
 ~~~java
 package com.example.orders;
@@ -285,11 +285,11 @@ public class OrdersApplication {
 }
 ~~~
 
-Với dependency `spring-boot-starter-web`, Spring Boot thường đưa embedded Tomcat vào runtime mặc định, trừ khi dự án thay thế hoặc loại bỏ starter đó. Khi `SpringApplication.run()` thực thi, ứng dụng tạo embedded web server và khởi động Connector theo cấu hình.
+With the `spring-boot-starter-web` dependency, Spring Boot includes embedded Tomcat as the default runtime unless excluded or replaced by the project. When `SpringApplication.run()` executes, the application creates the embedded web server and starts the Connector as configured.
 
-### 5.3. Maven tạo executable JAR
+### 5.3. Maven Creating an Executable JAR
 
-Ví dụ phần chính của pom.xml:
+Example core sections of pom.xml:
 
 ~~~xml
 <packaging>jar</packaging>
@@ -311,18 +311,18 @@ Ví dụ phần chính của pom.xml:
 </build>
 ~~~
 
-Khi dùng Spring Boot parent hoặc quản lý plugin đúng cách, goal `repackage` được gắn vào package lifecycle để tạo executable archive. Chạy:
+When using the Spring Boot parent or configuring the plugin properly, the `repackage` goal binds to the package lifecycle to build an executable archive. Run:
 
 ~~~bash
 mvn clean package
 java -jar target/orders-1.0.0.jar
 ~~~
 
-Tên file thực tế phụ thuộc `artifactId`, `version` và `finalName`. Nếu dự án không dùng Spring Boot parent, cần cấu hình execution của plugin để chạy goal `repackage`; chỉ khai báo plugin mà không thực thi repackage có thể tạo JAR thường không có Boot loader.
+Actual filenames depend on `artifactId`, `version`, and `finalName`. If the project does not inherit from the Spring Boot parent, configure plugin executions to run the `repackage` goal; declaring the plugin without executing repackage can produce a regular JAR lacking the Boot loader.
 
-### 5.4. Gradle tạo executable JAR
+### 5.4. Gradle Creating an Executable JAR
 
-Với Spring Boot Gradle plugin, task `bootJar` tạo executable JAR:
+With the Spring Boot Gradle plugin, the `bootJar` task produces an executable JAR:
 
 ~~~groovy
 plugins {
@@ -336,22 +336,22 @@ dependencies {
 }
 ~~~
 
-Build và chạy:
+Build and run:
 
 ~~~bash
 ./gradlew clean bootJar
 java -jar build/libs/orders-1.0.0.jar
 ~~~
 
-Thay placeholder bằng phiên bản plugin tương thích với Java và dependency của dự án. Task `bootJar` khác task `jar` thông thường: nó đóng gói dependency và Boot loader theo định dạng executable.
+Replace placeholders with plugin versions compatible with your Java version and project dependencies. The `bootJar` task differs from the regular `jar` task: it packages dependencies and the Boot loader in executable format.
 
-## 6. Tạo WAR cho ứng dụng Spring Boot
+## 6. Building a WAR for a Spring Boot Application
 
-Spring Boot có thể chạy trong embedded Tomcat hoặc triển khai vào Tomcat độc lập. Để tạo WAR triển khai bên ngoài, ứng dụng cần bootstrap tương thích với servlet container.
+Spring Boot can run inside embedded Tomcat or deploy to standalone Tomcat. To build a WAR for external deployment, the application needs a bootstrap compatible with servlet containers.
 
-### 6.1. Kế thừa SpringBootServletInitializer
+### 6.1. Extending SpringBootServletInitializer
 
-Ví dụ:
+Example:
 
 ~~~java
 package com.example.orders;
@@ -376,11 +376,11 @@ public class OrdersApplication extends SpringBootServletInitializer {
 }
 ~~~
 
-`main()` phục vụ chế độ chạy độc lập. `configure()` cung cấp nguồn cấu hình khi servlet container bên ngoài khởi tạo ứng dụng. Tên package và class phải khớp dự án; các phiên bản Spring Boot cũ hơn có package bootstrap khác, vì vậy cần kiểm tra tài liệu đúng version.
+`main()` serves standalone execution. `configure()` supplies the configuration source when an external servlet container initializes the application. Package and class names must match your project; older Spring Boot versions used a different bootstrap package, so verify documentation for your exact version.
 
-### 6.2. Maven packaging WAR
+### 6.2. Maven Packaging a WAR
 
-Ví dụ:
+Example:
 
 ~~~xml
 <packaging>war</packaging>
@@ -408,7 +408,7 @@ Ví dụ:
 </build>
 ~~~
 
-Scope `provided` thể hiện servlet container bên ngoài cung cấp Tomcat khi WAR được triển khai. Spring Boot Maven plugin có thể tạo executable WAR; embedded container dependency được đặt trong `WEB-INF/lib-provided` để dùng khi chạy bằng `java -jar`.
+`provided` scope indicates the external servlet container supplies Tomcat when the WAR is deployed. The Spring Boot Maven plugin can produce an executable WAR; embedded container dependencies are placed into `WEB-INF/lib-provided` for use when launched via `java -jar`.
 
 Build:
 
@@ -416,17 +416,17 @@ Build:
 mvn clean package
 ~~~
 
-Artifact `.war` cần được kiểm tra cả hai chế độ nếu dự án chủ đích hỗ trợ:
+If the project intentionally supports both modes, the `.war` artifact should be verified in both:
 
 ~~~bash
 java -jar target/orders-1.0.0.war
 ~~~
 
-và triển khai vào Tomcat tương thích. Một WAR build thành công không tự bảo đảm hai chế độ đều chạy; cần test cả bootstrap embedded và bootstrap qua servlet container ngoài.
+and deployed into a compatible Tomcat instance. A successfully built WAR does not guarantee both modes run; test both embedded bootstrap and external servlet container bootstrap.
 
-### 6.3. Gradle packaging WAR
+### 6.3. Gradle Packaging a WAR
 
-Với Spring Boot Gradle plugin:
+With the Spring Boot Gradle plugin:
 
 ~~~groovy
 plugins {
@@ -442,56 +442,56 @@ dependencies {
 }
 ~~~
 
-Build bằng:
+Build using:
 
 ~~~bash
 ./gradlew clean bootWar
 ~~~
 
-`providedRuntime` đánh dấu embedded Tomcat là dependency được cung cấp bởi container khi deploy ngoài. Spring Boot plugin có thể đưa dependency này vào `WEB-INF/lib-provided` để executable WAR vẫn chạy độc lập. Xác minh task, cấu hình dependency và output của đúng phiên bản Gradle/Spring Boot.
+`providedRuntime` marks embedded Tomcat as provided by the container on external deployment. The Spring Boot plugin can place this dependency into `WEB-INF/lib-provided` so the executable WAR still runs standalone. Verify the task, dependency configuration, and output for your exact Gradle/Spring Boot version.
 
-## 7. So sánh WAR truyền thống và executable JAR
+## 7. Comparing Traditional WAR and Executable JAR
 
-| Tiêu chí | WAR trên Tomcat độc lập | Executable JAR với embedded Tomcat |
+| Criterion | WAR on Standalone Tomcat | Executable JAR with Embedded Tomcat |
 |---|---|---|
 | Artifact | `.war` | Executable `.jar` |
-| Ai khởi động Tomcat | Quản trị viên/service manager khởi động Tomcat bên ngoài | Ứng dụng khởi động embedded Tomcat |
-| Đơn vị triển khai | Một Context trong Tomcat instance | Một tiến trình Java cho ứng dụng |
-| Runtime container | Được cài và quản lý bên ngoài artifact | Được đóng gói cùng dependency của ứng dụng |
-| Nhiều ứng dụng trên một process | Có thể deploy nhiều WAR vào một instance | Thông thường mỗi JAR chạy một process |
-| Cấu hình cổng | Connector trong server.xml hoặc cơ chế container | application properties/env và cấu hình embedded server |
-| Logging/lifecycle | Tích hợp với service Tomcat và CATALINA_BASE | Tích hợp với lifecycle của tiến trình ứng dụng |
-| Nâng cấp container | Có thể nâng Tomcat dùng chung, cần kiểm thử tất cả ứng dụng | Nâng dependency embedded Tomcat và build lại từng ứng dụng |
-| Cô lập lỗi | Lỗi process Tomcat có thể ảnh hưởng nhiều WAR trong instance | Process ứng dụng thường tách biệt |
-| Phù hợp | Môi trường có Tomcat tập trung, quy trình deploy WAR | Container platform, microservice, deploy độc lập |
+| Who starts Tomcat | Administrator/service manager starts external Tomcat | Application starts embedded Tomcat |
+| Deployment unit | A Context inside a Tomcat instance | A Java process for the application |
+| Container runtime | Installed and managed outside the artifact | Packaged alongside application dependencies |
+| Multiple apps per process | Can deploy multiple WARs into one instance | Typically one process per JAR |
+| Port configuration | Connector in server.xml or container mechanism | application properties/env and embedded server config |
+| Logging/lifecycle | Integrated with Tomcat service and CATALINA_BASE | Integrated with application process lifecycle |
+| Container upgrades | Shared Tomcat can be upgraded, requiring testing of all apps | Upgrade embedded Tomcat dependency and rebuild each app |
+| Fault isolation | A Tomcat process failure can affect multiple WARs in the instance | Application processes are normally isolated |
+| Best suited for | Centralized Tomcat environments, WAR deployment workflows | Container platforms, microservices, independent deployment |
 
-Không có lựa chọn tốt nhất cho mọi tổ chức. WAR phù hợp khi đơn vị vận hành quản lý Tomcat như nền tảng dùng chung hoặc cần tuân theo mô hình servlet container truyền thống. Executable JAR phù hợp khi mỗi ứng dụng cần tự đóng gói runtime và được triển khai như một service độc lập.
+Neither option is universally best for every organization. WAR fits when operations manages Tomcat as a shared platform or adheres to the traditional servlet container model. Executable JAR fits when each application must bundle its own runtime and deploy as an independent service.
 
-## 8. Cấu hình và tài nguyên khác nhau giữa hai mô hình
+## 8. Configuration and Resource Differences Between the Two Models
 
-### 8.1. WAR trên Tomcat độc lập
+### 8.1. WAR on Standalone Tomcat
 
-Một số cấu hình có thể nằm ngoài WAR:
+Several configurations can live outside the WAR:
 
-- Connector, TLS, port và địa chỉ bind trong cấu hình server.
-- JNDI DataSource trong Context descriptor hoặc GlobalNamingResources.
-- Log configuration ở cấp Tomcat hoặc hệ thống log tập trung.
-- Cấu hình Host, context path, deploy và resource mapping.
-- Java options và memory flags của tiến trình Tomcat.
+- Connector, TLS, port, and bind address in server configuration.
+- JNDI DataSources in Context descriptors or GlobalNamingResources.
+- Logging configuration at the Tomcat level or centralized logging system.
+- Host, context path, deployment, and resource mapping configs.
+- Java options and memory flags of the Tomcat process.
 
-Lợi ích là tách artifact ứng dụng khỏi cấu hình hạ tầng. Tuy nhiên, cần quản lý external descriptor và biến môi trường đồng bộ với WAR, tránh để cấu hình drift giữa các node.
+The benefit is separating the application artifact from infrastructure configuration. However, external descriptors and environment variables must be kept in sync with the WAR to prevent configuration drift across nodes.
 
 ### 8.2. Executable JAR
 
-Ứng dụng thường nhận cấu hình qua:
+Applications typically receive configuration through:
 
-- `application.properties` hoặc `application.yml` cho giá trị mặc định không nhạy cảm.
-- Environment variables hoặc command-line arguments cho cấu hình môi trường.
-- Secret manager hoặc nền tảng cấp secret cho credential.
-- Logging configuration và JVM options của service.
-- Cấu hình embedded Tomcat thông qua các thuộc tính Spring Boot hoặc customizer.
+- `application.properties` or `application.yml` for non-sensitive defaults.
+- Environment variables or command-line arguments for environment settings.
+- A secret manager or platform secret injection for credentials.
+- Service-level logging configuration and JVM options.
+- Embedded Tomcat settings via Spring Boot properties or customizers.
 
-Ví dụ:
+For example:
 
 ~~~properties
 server.port=8080
@@ -499,115 +499,115 @@ server.shutdown=graceful
 spring.lifecycle.timeout-per-shutdown-phase=30s
 ~~~
 
-Các thuộc tính này thuộc Spring Boot và chỉ có tác dụng khi ứng dụng dùng cấu hình tương ứng. Nếu chạy WAR trong Tomcat bên ngoài, cổng mạng thuộc Connector của Tomcat; `server.port` không thay đổi port của container bên ngoài.
+These properties belong to Spring Boot and take effect only when the application uses the corresponding configuration. When running a WAR inside external Tomcat, network ports belong to Tomcat's Connector; `server.port` does not change the external container's port.
 
-### 8.3. JNDI và DataSource
+### 8.3. JNDI and DataSource
 
-WAR truyền thống thường sử dụng JNDI resource do Tomcat quản lý. Với executable JAR, ứng dụng có thể cấu hình DataSource trực tiếp qua Spring Boot và connection pool được đóng gói cùng ứng dụng. Spring Boot cũng có thể dùng JNDI nếu được cấu hình rõ, nhưng embedded container không tự có GlobalNamingResources giống một Tomcat server được quản trị độc lập.
+Traditional WARs often use JNDI resources managed by Tomcat. With an executable JAR, the application can configure its DataSource directly via Spring Boot with a connection pool bundled in the app. Spring Boot can also use JNDI if explicitly configured, though an embedded container does not automatically have GlobalNamingResources like an independently administered Tomcat server.
 
-Chọn một mô hình quản lý datasource rõ ràng. Tránh vô tình tạo hai pool cho cùng một ứng dụng, ví dụ vừa khai báo JNDI DataSource vừa để framework tự tạo pool từ JDBC URL.
+Choose one clear datasource management model. Avoid accidentally creating two pools for the same application—for example, both declaring a JNDI DataSource and letting the framework auto-create a pool from a JDBC URL.
 
-## 9. Classloader và dependency
+## 9. Classloaders and Dependencies
 
-### 9.1. WAR truyền thống
+### 9.1. Traditional WAR
 
-Tomcat tạo webapp classloader cho từng Context. Class của ứng dụng nằm trong `WEB-INF/classes` và dependency nằm trong `WEB-INF/lib`. Servlet API và các thư viện do container cung cấp thuộc classloader của Tomcat.
+Tomcat creates a webapp classloader per Context. Application classes live in `WEB-INF/classes` and dependencies live in `WEB-INF/lib`. The Servlet API and container-provided libraries belong to Tomcat's classloaders.
 
-Không đóng gói thêm một bản Servlet API hoặc Tomcat implementation vào WAR nếu container đã cung cấp API đó. Hai bản class cùng tên nhưng được nạp từ classloader khác nhau có thể gây lỗi cast, `ClassCastException`, `LinkageError` hoặc `NoSuchMethodError`.
+Do not package an extra copy of the Servlet API or Tomcat implementation into a WAR when the container already supplies that API. Two identically named classes loaded from different classloaders can cause cast errors, `ClassCastException`, `LinkageError`, or `NoSuchMethodError`.
 
 ### 9.2. Executable JAR
 
-Executable JAR của Spring Boot dùng Boot loader để nạp class từ `BOOT-INF/classes` và `BOOT-INF/lib`. Embedded Tomcat và các dependency runtime thường nằm trong cùng artifact. Không áp dụng trực tiếp quy tắc `WEB-INF/lib` của WAR cho executable JAR.
+A Spring Boot executable JAR uses its Boot loader to load classes from `BOOT-INF/classes` and `BOOT-INF/lib`. Embedded Tomcat and runtime dependencies normally reside in the same artifact. Do not apply WAR `WEB-INF/lib` rules directly to an executable JAR.
 
-### 9.3. Provided dependency
+### 9.3. Provided Dependencies
 
-`provided` hoặc `providedRuntime` có nghĩa dependency được kỳ vọng có sẵn ở môi trường chạy ngoài. Nếu đánh dấu sai:
+`provided` or `providedRuntime` means a dependency is expected to exist in the external runtime environment. If marked improperly:
 
-- Thiếu dependency trong WAR có thể khiến ứng dụng không chạy trên Tomcat.
-- Đóng gói trùng container API có thể tạo xung đột classloader.
-- Executable WAR có thể không chạy độc lập nếu embedded container không được đưa vào vùng `lib-provided` theo quy tắc của plugin.
+- Missing dependencies in a WAR can prevent the application from running on Tomcat.
+- Redundantly packaging container APIs can create classloader conflicts.
+- An executable WAR may fail to run standalone if the embedded container is not placed in `lib-provided` per plugin rules.
 
-Sau khi build, kiểm tra nội dung archive thực tế thay vì chỉ đọc POM hoặc build script.
+After building, inspect the actual archive contents rather than merely reading the POM or build script.
 
-## 10. Tương thích phiên bản Java, Tomcat và Servlet
+## 10. Java, Tomcat, and Servlet Version Compatibility
 
-Trước khi chọn kiểu đóng gói, kiểm tra:
+Before choosing a packaging model, verify:
 
-1. Java runtime mà máy chủ cung cấp.
-2. Phiên bản Tomcat độc lập hoặc embedded Tomcat.
-3. Phiên bản Servlet/Jakarta Servlet mà ứng dụng biên dịch.
-4. Namespace `javax.servlet` hay `jakarta.servlet`.
-5. Phiên bản Spring Boot và framework tích hợp.
-6. JDBC driver, logging provider, agent giám sát và thư viện native.
+1. The Java runtime provided on the server.
+2. The standalone Tomcat or embedded Tomcat version.
+3. The Servlet/Jakarta Servlet version compiled against.
+4. Namespace `javax.servlet` vs. `jakarta.servlet`.
+5. Spring Boot and integrated framework versions.
+6. JDBC drivers, logging providers, monitoring agents, and native libraries.
 
-Tomcat 9 thuộc thế hệ Servlet `javax`; Tomcat 10 trở lên dùng Jakarta namespace. Spring Boot 3 trở lên dùng Jakarta EE APIs; ứng dụng Spring Boot 2 thường thuộc thế hệ `javax`. Không thể triển khai một WAR dùng `jakarta.servlet` lên Tomcat 9 chỉ bằng cách đổi cấu hình Context.
+Tomcat 9 belongs to the `javax` Servlet generation; Tomcat 10+ uses the Jakarta namespace. Spring Boot 3+ uses Jakarta EE APIs; Spring Boot 2 applications generally belong to the `javax` generation. You cannot deploy a WAR using `jakarta.servlet` onto Tomcat 9 merely by adjusting Context config.
 
-Executable JAR cũng có yêu cầu tương thích Java và embedded Tomcat. Việc JAR chạy được trên máy build không chứng minh runtime production có đúng Java hoặc quyền mở cổng. Kiểm tra Java version, architecture, filesystem, timezone, truststore và biến môi trường trên nền tảng đích.
+Executable JARs also carry Java and embedded Tomcat compatibility requirements. Running a JAR on the build machine does not prove the production runtime has the right Java version or port-binding permissions. Verify Java version, architecture, filesystem, timezone, truststore, and environment variables on the target platform.
 
-## 11. Kiểm tra artifact trước khi phát hành
+## 11. Inspecting Artifacts Before Release
 
-### 11.1. Kiểm tra WAR
+### 11.1. Inspecting a WAR
 
-Liệt kê archive:
+List archive entries:
 
 ~~~bash
 jar tf target/orders.war
 ~~~
 
-Kiểm tra tối thiểu:
+Minimum checks:
 
-- Có `WEB-INF/classes` hoặc class ứng dụng nằm trong dependency JAR phù hợp.
-- Dependency ứng dụng nằm trong `WEB-INF/lib`.
-- Không có Servlet API hoặc Tomcat implementation bị đóng gói nhầm.
-- `WEB-INF/web.xml`, `META-INF/context.xml` và web fragments đúng vị trí nếu ứng dụng sử dụng.
-- Với executable WAR, kiểm tra `WEB-INF/lib-provided` có embedded container dependency như mong đợi.
+- `WEB-INF/classes` or application classes in appropriate dependency JARs are present.
+- Application dependencies reside in `WEB-INF/lib`.
+- No Servlet API or Tomcat implementation is packaged by mistake.
+- `WEB-INF/web.xml`, `META-INF/context.xml`, and web fragments are in the right locations if used.
+- For executable WARs, verify `WEB-INF/lib-provided` contains embedded container dependencies as expected.
 
-### 11.2. Kiểm tra executable JAR
+### 11.2. Inspecting an Executable JAR
 
-Liệt kê:
+List entries:
 
 ~~~bash
 jar tf target/orders-1.0.0.jar
 ~~~
 
-Kiểm tra:
+Verify:
 
-- Có `META-INF/MANIFEST.MF` và Main-Class/Start-Class theo Boot loader.
-- Có class ứng dụng trong `BOOT-INF/classes`.
-- Có thư viện runtime trong `BOOT-INF/lib`.
-- Có embedded Tomcat nếu ứng dụng dự kiến dùng Tomcat.
-- Không thiếu resource cấu hình bắt buộc hoặc certificate cần thiết.
+- `META-INF/MANIFEST.MF` and Main-Class/Start-Class per Boot loader are present.
+- Application classes exist in `BOOT-INF/classes`.
+- Runtime libraries exist in `BOOT-INF/lib`.
+- Embedded Tomcat is present if Tomcat is expected.
+- Required config resources or certificates are not missing.
 
-### 11.3. Xác minh checksum và lưu metadata phát hành
+### 11.3. Verifying Checksums and Saving Release Metadata
 
-Tính SHA-256 hoặc SHA-512 cho artifact phát hành:
+Compute SHA-256 or SHA-512 for the release artifact:
 
 ~~~bash
 sha256sum target/orders.war
 ~~~
 
-Trên Windows PowerShell:
+On Windows PowerShell:
 
 ~~~powershell
 Get-FileHash .\target\orders.war -Algorithm SHA256
 ~~~
 
-Lưu checksum, version, commit/build identifier và thời điểm build vào release record. Điều này giúp xác định chính xác artifact đã triển khai và so sánh các node trong môi trường production.
+Record checksum, version, commit/build identifier, and build timestamp in the release record. This identifies the exact deployed artifact and enables comparing nodes in production.
 
-## 12. Smoke test sau khi triển khai
+## 12. Post-Deployment Smoke Tests
 
-### 12.1. WAR trên Tomcat độc lập
+### 12.1. WAR on Standalone Tomcat
 
-Sau deploy:
+After deployment:
 
-1. Kiểm tra log startup/deploy của Host và Context.
-2. Xác nhận Context đã khởi động thành công.
-3. Kiểm tra URL theo context path, ví dụ `/orders/health`.
-4. Kiểm tra JNDI resource và database nếu ứng dụng cần.
-5. Kiểm tra session, static resource, filter và authentication.
-6. Thực hiện redeploy/restart trong môi trường kiểm thử để xác nhận cleanup.
+1. Check Host and Context startup/deploy logs.
+2. Confirm the Context started successfully.
+3. Test the URL with its context path, e.g., `/orders/health`.
+4. Verify JNDI resources and database connectivity if needed by the app.
+5. Verify sessions, static resources, filters, and authentication.
+6. Perform a redeploy/restart in a test environment to verify cleanup.
 
-Ví dụ:
+For example:
 
 ~~~bash
 curl -i http://127.0.0.1:8080/orders/health
@@ -615,90 +615,90 @@ curl -i http://127.0.0.1:8080/orders/health
 
 ### 12.2. Executable JAR
 
-Chạy artifact:
+Run the artifact:
 
 ~~~bash
 java -jar target/orders-1.0.0.jar
 ~~~
 
-Sau khi startup:
+After startup:
 
 ~~~bash
 curl -i http://127.0.0.1:8080/health
 ~~~
 
-URL thường không có context path `/orders` trừ khi ứng dụng cấu hình `server.servlet.context-path`. Kiểm tra log startup, port, health endpoint, datasource, graceful shutdown và việc tiến trình dừng đúng khi nhận tín hiệu từ service manager/orchestrator.
+URLs normally have no `/orders` context path unless `server.servlet.context-path` is configured. Check startup logs, port, health endpoint, datasource, graceful shutdown, and clean exit upon receiving signals from the service manager/orchestrator.
 
-### 12.3. Test cả hai chế độ với executable WAR
+### 12.3. Testing Both Modes for Executable WARs
 
-Nếu executable WAR được thiết kế để chạy độc lập và deploy ngoài:
+If an executable WAR is designed to run both standalone and externally deployed:
 
-- Chạy `java -jar app.war` và kiểm tra embedded container.
-- Deploy cùng WAR vào đúng phiên bản Tomcat ngoài.
-- Kiểm tra servlet namespace, bootstrap initializer, dependency scope, JNDI và cấu hình context.
-- So sánh endpoint, session, security filter và logging ở hai chế độ.
+- Run `java -jar app.war` and verify the embedded container.
+- Deploy the exact same WAR to the target external Tomcat version.
+- Verify servlet namespace, bootstrap initializer, dependency scope, JNDI, and context configuration.
+- Compare endpoints, sessions, security filters, and logging across both modes.
 
-Hai chế độ có thể dùng cấu hình môi trường khác nhau. Cần bảo đảm ứng dụng không phụ thuộc ngầm vào một JNDI resource chỉ tồn tại ở Tomcat độc lập khi chạy embedded.
+The two modes may use different environment configurations. Ensure the application does not implicitly depend on a JNDI resource available only on standalone Tomcat when running embedded.
 
-## 13. Nâng cấp và rollback
+## 13. Upgrades and Rollbacks
 
-### 13.1. Với WAR truyền thống
+### 13.1. With Traditional WARs
 
-Artifact WAR có thể được version hóa và triển khai vào các Tomcat node. Khi nâng cấp Tomcat dùng chung, phải kiểm tra tất cả WAR đang chạy trên instance vì thay đổi Servlet API, Java hoặc classloader có thể ảnh hưởng nhiều ứng dụng.
+WAR artifacts can be versioned and deployed to Tomcat nodes. When upgrading a shared Tomcat instance, test every WAR running on that instance because changes to Servlet API, Java, or classloaders can affect multiple applications.
 
-Rollback thường là triển khai lại WAR phiên bản trước và khôi phục external configuration tương ứng. Nếu release có thay đổi schema database, cần có chiến lược migration tương thích ngược; quay lại WAR cũ không tự hoàn tác schema.
+Rollback typically means redeploying the previous WAR version and restoring the matching external configuration. If a release includes database schema changes, use backward-compatible migrations; reverting to an older WAR does not automatically revert the schema.
 
-### 13.2. Với executable JAR
+### 13.2. With Executable JARs
 
-Mỗi service thường có artifact riêng chứa embedded Tomcat. Nâng cấp runtime có thể được thực hiện bằng cách build lại JAR với phiên bản dependency mới, kiểm thử rồi triển khai tiến trình mới. Điều này cho phép nâng từng service độc lập nhưng cũng có thể làm các ứng dụng trong hệ thống chạy các phiên bản embedded Tomcat khác nhau.
+Each service normally has its own artifact bundling embedded Tomcat. Runtime upgrades can be done by rebuilding the JAR with a newer dependency version, testing, and deploying the new process. This allows upgrading services independently, though different services in the system may run different embedded Tomcat versions.
 
-Rollback thường là chạy lại JAR phiên bản trước cùng cấu hình tương thích. Cần lưu ý JVM flags, secret version, schema database và thay đổi API giữa các service.
+Rollback typically means restarting the previous JAR version with compatible configuration. Account for JVM flags, secret versions, database schemas, and inter-service API changes.
 
-## 14. Các lỗi thường gặp
+## 14. Common Errors
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| Chép executable JAR vào `webapps` nhưng Tomcat không deploy | Tomcat độc lập mong đợi WAR hoặc thư mục web application | Build WAR hoặc chạy JAR như tiến trình độc lập |
-| WAR thiếu class khi chạy trên Tomcat | Dependency bị đánh dấu provided sai hoặc không được đóng gói | Kiểm tra `WEB-INF/lib` và dependency scope |
-| `ClassNotFoundException: jakarta.servlet...` | WAR dùng Jakarta API nhưng container không tương thích hoặc dependency scope sai | Kiểm tra phiên bản Tomcat/Servlet và namespace |
-| `NoSuchMethodError` sau deploy | Xung đột version framework/API hoặc dependency trùng | Kiểm tra dependency tree và JAR trong archive |
-| Executable JAR không tìm thấy main class | Chưa chạy repackage/bootJar hoặc manifest sai | Kiểm tra plugin và manifest |
-| JAR khởi động nhưng không mở được port | Port đã dùng, bind sai địa chỉ hoặc thiếu quyền | Kiểm tra log, socket và cấu hình server.port |
-| Spring Boot WAR không chạy trên Tomcat ngoài | Thiếu initializer hoặc embedded dependency đóng gói sai | Kiểm tra SpringBootServletInitializer và WEB-INF/lib-provided |
-| JNDI lookup thất bại khi chạy executable JAR | Embedded container không có resource JNDI như Tomcat ngoài | Cấu hình DataSource hoặc naming resource rõ ràng cho chế độ đó |
-| Ứng dụng hoạt động local nhưng lỗi production | Java, environment, filesystem, secret hoặc network khác nhau | So sánh runtime/config và kiểm tra health/dependency |
-| Nhiều ứng dụng bị ảnh hưởng khi nâng Tomcat | Các WAR dùng chung container/API | Kiểm thử tương thích toàn bộ ứng dụng trước khi nâng |
+| Copied executable JAR into `webapps` but Tomcat does not deploy | Standalone Tomcat expects a WAR or web application directory | Build a WAR or run the JAR as a standalone process |
+| WAR misses classes when running on Tomcat | Dependency wrongly marked provided or unpackaged | Inspect `WEB-INF/lib` and dependency scopes |
+| `ClassNotFoundException: jakarta.servlet...` | WAR uses Jakarta API on an incompatible container or wrong scope | Verify Tomcat/Servlet version and namespace |
+| `NoSuchMethodError` after deploy | Framework/API version conflict or duplicate dependencies | Inspect dependency tree and JARs inside archive |
+| Executable JAR cannot find main class | Repackage/bootJar not run or invalid manifest | Check plugin execution and manifest |
+| JAR starts but cannot open port | Port already in use, wrong bind address, or insufficient permissions | Inspect logs, sockets, and server.port configuration |
+| Spring Boot WAR fails on external Tomcat | Missing initializer or mispackaged embedded dependencies | Check SpringBootServletInitializer and WEB-INF/lib-provided |
+| JNDI lookup fails when running executable JAR | Embedded container lacks JNDI resources of external Tomcat | Configure DataSource or naming resources explicitly for that mode |
+| App works locally but fails in production | Java, environment, filesystem, secrets, or network differences | Compare runtime/config and verify health/dependencies |
+| Multiple apps break after upgrading Tomcat | WARs share the container/API | Test compatibility across all apps before upgrading |
 
-## 15. Chọn mô hình đóng gói
+## 15. Choosing a Packaging Model
 
-| Tình huống | Lựa chọn thường phù hợp |
+| Scenario | Usually Suitable Choice |
 |---|---|
-| Tổ chức có Tomcat farm được quản trị tập trung | WAR truyền thống |
-| Ứng dụng cần dùng JNDI resource và cấu hình do đội vận hành quản lý | WAR trên Tomcat độc lập |
-| Mỗi service triển khai và scale độc lập trong container platform | Executable JAR với embedded Tomcat |
-| Muốn một artifact Spring Boot có thể chạy độc lập và deploy vào servlet container | Executable WAR, sau khi kiểm thử cả hai chế độ |
-| Ứng dụng Java web không dùng Spring Boot, triển khai vào Tomcat | WAR truyền thống |
-| Cần nâng embedded Tomcat độc lập theo từng service | Executable JAR |
+| Organization operates a centrally managed Tomcat farm | Traditional WAR |
+| Application must use JNDI resources and ops-managed config | WAR on standalone Tomcat |
+| Each service deploys and scales independently in a container platform | Executable JAR with embedded Tomcat |
+| Want one Spring Boot artifact runnable standalone and deployable to a servlet container | Executable WAR, after testing both modes |
+| Java web app not using Spring Boot, deployed to Tomcat | Traditional WAR |
+| Need to upgrade embedded Tomcat independently per service | Executable JAR |
 
-Quyết định cần dựa trên quyền sở hữu runtime, mô hình triển khai, yêu cầu vận hành, compatibility và quy trình bảo mật. Đừng chọn executable JAR chỉ vì ít bước copy file hơn; hãy tính cả quản lý Java process, logging, health check, graceful shutdown, patch embedded Tomcat và giám sát từng service.
+Decisions should rest on runtime ownership, deployment model, operational needs, compatibility, and security workflows. Do not pick executable JAR merely because it involves fewer file-copy steps; account for Java process management, logging, health checks, graceful shutdown, patching embedded Tomcat, and monitoring each service.
 
-## 16. Checklist phát hành
+## 16. Release Checklist
 
-- Chọn rõ artifact là WAR truyền thống, executable JAR hay executable WAR.
-- Xác định Tomcat được quản lý bên ngoài hay được nhúng trong ứng dụng.
-- Kiểm tra Java, Tomcat, Servlet API và namespace `javax`/`jakarta`.
-- Đánh dấu Servlet API và container dependency đúng scope.
-- Kiểm tra cấu trúc archive và dependency thực tế sau build.
-- Không đóng gói credential hoặc secret vào WAR/JAR.
-- Tách cấu hình môi trường khỏi artifact khi cần.
-- Kiểm thử trên đúng phiên bản Tomcat/Java production.
-- Kiểm tra startup log, health endpoint, database và session.
-- Có checksum, version và release record.
-- Có kế hoạch rollback tương thích với migration database.
-- Với executable WAR, kiểm thử cả `java -jar` và triển khai Tomcat ngoài.
+- Choose explicitly whether the artifact is a traditional WAR, executable JAR, or executable WAR.
+- Identify whether Tomcat is externally managed or embedded in the application.
+- Verify Java, Tomcat, Servlet API, and `javax`/`jakarta` namespace compatibility.
+- Mark Servlet API and container dependencies with appropriate scopes.
+- Inspect actual archive structure and dependencies after building.
+- Never package credentials or secrets inside the WAR/JAR.
+- Separate environment configuration from the artifact when appropriate.
+- Test on the exact production Tomcat/Java version.
+- Verify startup logs, health endpoints, database access, and sessions.
+- Record checksum, version, and release metadata.
+- Prepare a rollback plan compatible with database migrations.
+- For executable WARs, test both `java -jar` and external Tomcat deployment.
 
-## 17. Ghi nhớ
+## 17. Takeaways
 
-**WAR truyền thống** là web application được Tomcat độc lập triển khai vào một Context. Container bên ngoài cung cấp Servlet API, classloader, Connector và lifecycle. **Executable JAR** đóng gói ứng dụng cùng embedded Tomcat và chạy như một tiến trình Java độc lập. **Executable WAR** của Spring Boot có thể hỗ trợ cả hai chế độ nếu initializer và dependency scope được cấu hình đúng.
+A **traditional WAR** is a web application deployed by standalone Tomcat into a Context. The external container supplies the Servlet API, classloaders, Connectors, and lifecycle. An **executable JAR** packages the application with embedded Tomcat and runs as an independent Java process. A Spring Boot **executable WAR** can support both modes when the initializer and dependency scopes are properly configured.
 
-Khi build, hãy kiểm tra artifact thực tế: WAR cần cấu trúc `WEB-INF`, executable JAR cần Boot loader cùng `BOOT-INF`, còn executable WAR có thể có `WEB-INF/lib-provided`. Khi deploy, xác nhận đúng mô hình khởi động, Java/Servlet compatibility, cấu hình môi trường và health check. Việc chọn đúng artifact ngay từ đầu giúp Tomcat được quản lý rõ ràng, nâng cấp có kiểm soát và rollback đáng tin cậy.
+At build time, inspect the actual artifact: a WAR needs the `WEB-INF` layout, an executable JAR needs the Boot loader with `BOOT-INF`, and an executable WAR may include `WEB-INF/lib-provided`. At deployment time, verify the startup model, Java/Servlet compatibility, environment configuration, and health checks. Choosing the right artifact upfront keeps Tomcat cleanly managed, upgrades controlled, and rollbacks reliable.

@@ -1,35 +1,35 @@
-# Tạo mã tương quan và gắn ngữ cảnh theo lời gọi trong AOP
+# Generating Correlation IDs and Binding Per-Call Context in AOP
 
-## 1. Mục tiêu của bài
+## 1. Objectives of This Lesson
 
-Khi một thao tác nghiệp vụ đi qua nhiều phương thức, nhiều lớp hoặc nhiều tác vụ bất đồng bộ, log đơn lẻ thường không cho biết các sự kiện nào thuộc cùng một lần xử lý. **Mã tương quan** (correlation ID) giúp nối các sự kiện liên quan thành một chuỗi; **ngữ cảnh lời gọi** (call context) bổ sung thông tin về từng lần thực thi; **aspect** áp dụng quy tắc gắn, đọc và dọn dẹp ngữ cảnh tại các điểm được chọn bằng pointcut.
+When a business operation spans multiple methods, classes, or asynchronous tasks, isolated log lines usually fail to show which events belong to the same execution. A **correlation ID** connects related events into a single chain; a **call context** adds information about each individual execution; an **aspect** applies rules to bind, read, and clean up context at points selected by a pointcut.
 
-Ví dụ một thao tác “xử lý đơn hàng” lần lượt kiểm tra tồn kho, tính phí và ghi nhận kết quả. Nếu từng phương thức in log riêng, muốn tra cứu toàn bộ thao tác phải có một khóa chung. Trong AOP, thay vì viết thao tác lấy/gắn mã lặp lại trong từng phương thức nghiệp vụ, ta có thể đặt advice tại các join point thích hợp.
+For example, an "order processing" operation sequentially checks inventory, calculates charges, and records the result. If each method prints its own logs, tracing the entire operation requires a shared key. In AOP, instead of duplicating ID-retrieval and attachment logic in every business method, we can place advice at appropriate join points.
 
-Sau bài này, cần phân biệt được:
+After this lesson, you should be able to distinguish:
 
-- Mã tương quan dùng để gom các sự kiện thuộc cùng một luồng xử lý logic.
-- Mã lời gọi dùng để nhận diện **một lần** đi qua join point, kể cả khi một phương thức được gọi nhiều lần.
-- Quan hệ cha–con giữa các lời gọi giúp tái dựng đường đi, nhưng không đồng nghĩa mọi phương thức con phải có mã tương quan mới.
-- Advice phải **khôi phục ngữ cảnh cũ** khi rời scope, kể cả khi xảy ra ngoại lệ, callback hoặc lời gọi lồng nhau.
-- Ranh giới thread, tác vụ bất đồng bộ và hệ thống từ xa đòi hỏi một cơ chế truyền ngữ cảnh rõ ràng.
+- Correlation IDs group events belonging to the same logical processing flow.
+- Call IDs identify **a single traversal** through a join point, even when a method is called multiple times.
+- Parent–child relationships between calls help reconstruct the execution path, without implying that every child method must generate a new correlation ID.
+- Advice must **restore the previous context** when exiting a scope, even when exceptions, callbacks, or nested calls occur.
+- Thread boundaries, asynchronous tasks, and remote systems require explicit context propagation mechanisms.
 
-Bài trình bày AOP ở mức khái niệm và kỹ thuật tổng quát. Ví dụ Java thuần minh họa logic mà một around advice có thể thực hiện; không cần một thư viện AOP cụ thể để chạy.
+This lesson presents AOP at a conceptual and general technical level. Plain Java examples illustrate the logic around advice can execute; no specific AOP library is required to run them.
 
-## 2. Phân biệt các mã và dữ liệu ngữ cảnh
+## 2. Distinguishing Identifiers and Context Data
 
-| Thành phần | Phạm vi định danh | Thường thay đổi khi nào? | Vai trò |
+| Component | Identification Scope | When Does It Usually Change? | Role |
 | --- | --- | --- | --- |
-| Correlation ID | Một luồng xử lý logic mà hệ thống định nghĩa | Khi bắt đầu luồng mới không có mã được chấp nhận | Tìm toàn bộ log và sự kiện cùng nghiệp vụ |
-| Call ID | Một lần đi qua join point đã chọn | Mỗi lần advice tạo một scope lời gọi mới | Phân biệt các lần gọi, kể cả đệ quy và retry |
-| Parent call ID | Lời gọi cha trực tiếp trong mô hình scope đang quan sát | Khi chuyển sang một lời gọi con | Tái dựng quan hệ cha–con |
-| Operation name | Loại thao tác, chẳng hạn validateOrder | Theo pointcut hoặc join point | Hiểu hành vi đang được quan sát |
-| Trace ID | Một trace theo hợp đồng truy vết được sử dụng | Theo quy tắc hệ thống tracing | Ghép các span của một trace |
-| Span ID | Một span cụ thể | Mỗi span mới | Phân biệt đơn vị công việc được trace |
+| Correlation ID | A logical processing flow defined by the system | When starting a new flow with no accepted incoming ID | Find all logs and events for the same business flow |
+| Call ID | A single traversal through a selected join point | Each time advice creates a new call scope | Distinguish invocations, including recursion and retries |
+| Parent call ID | Direct parent call in the observed scope model | When entering a child call | Reconstruct parent–child relationships |
+| Operation name | Kind of operation, e.g. validateOrder | By pointcut or join point | Understand the behavior being observed |
+| Trace ID | A trace per the tracing contract in use | Per tracing system rules | Group spans belonging to one trace |
+| Span ID | A specific span | Each new span | Identify a traced unit of work |
 
-**Correlation ID không mặc nhiên là trace ID**, và **Call ID không mặc nhiên là Span ID**. Một hệ thống có thể thiết kế chúng trùng nhau ở những ranh giới nhất định, nhưng phải mô tả rõ sự ánh xạ đó. Trong tracing phân tán, trace và span còn có ngữ nghĩa riêng về quan hệ cha–con và truyền qua ranh giới tiến trình.
+**Correlation ID is not automatically Trace ID**, and **Call ID is not automatically Span ID**. A system may design them to coincide at certain boundaries, but that mapping must be documented explicitly. In distributed tracing, traces and spans also carry specific semantics for parent–child relationships and cross-process propagation.
 
-Một ngữ cảnh lời gọi tối thiểu có thể được hình dung như sau:
+A minimal call context can be pictured as:
 
 ~~~text
 CallContext
@@ -39,56 +39,56 @@ CallContext
   operation     = "reserveInventory"
 ~~~
 
-Có thể bổ sung mốc thời gian bắt đầu, thông tin chẩn đoán hoặc dữ liệu nghiệp vụ **được phép** ghi nhận. Không nên biến ngữ cảnh thành một “túi” chứa tùy ý toàn bộ request, mật khẩu, token truy cập hoặc thông tin cá nhân.
+Start timestamps, diagnostic metadata, or **permitted** business data may be added. Do not turn context into an arbitrary "bag" holding the entire request, passwords, access tokens, or personal information.
 
-## 3. Mã tương quan được tạo ở ranh giới nào?
+## 3. At Which Boundary Is a Correlation ID Created?
 
-Điểm quan trọng nhất là xác định thế nào là **một luồng xử lý logic**. Có nhiều lựa chọn hợp lệ:
+The most important step is defining what constitutes **a single logical processing flow**. Several valid choices exist:
 
-- Ở biên nhận yêu cầu: tạo một correlation ID cho mỗi yêu cầu mới; các lời gọi con thừa kế ID.
-- Khi tiêu thụ một sự kiện từ hàng đợi: nhận ID theo hợp đồng thông điệp, hoặc tạo ID mới nếu đây thực sự là thao tác độc lập.
-- Khi bắt đầu một công việc theo lịch: tạo ID cho từng lần chạy, không dùng một ID cố định cho mọi lần chạy.
-- Khi xử lý một phần riêng của giao dịch: có thể dùng thêm mã con để phân biệt nhánh nhưng vẫn giữ mã gốc để truy vết quan hệ.
+- At the request ingress boundary: generate one correlation ID per new request; child calls inherit the ID.
+- When consuming an event from a queue: adopt the ID per the message contract, or generate a new ID if it is genuinely an independent operation.
+- When starting a scheduled job: generate an ID per run, rather than reusing one fixed ID across all runs.
+- When handling a distinct part of a transaction: an additional child ID can distinguish branches while preserving the root ID to trace relationships.
 
-Không phải mọi phương thức match pointcut đều sinh **correlation ID mới**. Nếu advice thực hiện như vậy tại mọi lời gọi, log bên trong cùng một nghiệp vụ bị tách thành những nhóm khác nhau, làm mất mục đích tương quan.
+Not every method matching a pointcut should generate a **new correlation ID**. If advice does so on every call, logs within the same business operation get split into separate groups, defeating the purpose of correlation.
 
-Quy tắc thông dụng:
+Common rules:
 
-1. Nếu đã có correlation ID hợp lệ trong scope hiện tại, **kế thừa** mã đó.
-2. Nếu chưa có, chọn/khởi tạo correlation ID tại ranh giới đầu vào thích hợp.
-3. Với mỗi lần join point được instrument, tạo **call ID riêng** nếu cần phân tích chi tiết.
-4. Ghi parentCallId bằng callId của scope hiện tại trước khi bước vào join point con.
-5. Khi rời join point, **khôi phục scope cũ** thay vì xóa sạch toàn bộ ngữ cảnh.
+1. If a valid correlation ID already exists in the current scope, **inherit** that ID.
+2. If none exists, select/initialize a correlation ID at the appropriate ingress boundary.
+3. For each instrumented join point traversal, create a **separate call ID** if granular analysis is needed.
+4. Record `parentCallId` as the current scope's `callId` before entering a child join point.
+5. When exiting a join point, **restore the previous scope** rather than wiping the entire context.
 
-Điều số 5 đặc biệt quan trọng: một lời gọi con kết thúc không được làm mất correlation ID hoặc call ID của lời gọi cha vẫn đang chạy.
+Rule 5 is especially critical: a finishing child call must not erase the correlation ID or call ID of a parent call that is still running.
 
-## 4. Ngữ cảnh sống trong scope của lần gọi, không sống mãi trên thread
+## 4. Context Lives Within a Call Scope, Not Forever on a Thread
 
-Giả sử join point xử lý việc đặt hàng kích hoạt một lời gọi con kiểm tra kho:
+Suppose a join point handling order checkout triggers a child call to check inventory:
 
 ~~~text
 Thread T1
   enter checkout    correlation=corr-01, call=call-01, parent=-
     enter inventory correlation=corr-01, call=call-02, parent=call-01
-    exit  inventory -> khôi phục call=call-01
+    exit  inventory -> restore call=call-01
     enter payment   correlation=corr-01, call=call-03, parent=call-01
-    exit  payment   -> khôi phục call=call-01
-  exit  checkout    -> khôi phục ngữ cảnh trước checkout
+    exit  payment   -> restore call=call-01
+  exit  checkout    -> restore context prior to checkout
 ~~~
 
-Lời gọi con giữ cùng correlation ID, nhưng có call ID mới. Sau khi inventory kết thúc, context quay về checkout; không được giữ call-02 trên thread khi bắt đầu payment.
+Child calls keep the same correlation ID, but receive new call IDs. After inventory finishes, context returns to checkout; `call-02` must not remain on the thread when payment begins.
 
-Sự khác biệt giữa **scope lời gọi** và **thread** thường bị bỏ qua:
+The distinction between **call scope** and **thread** is frequently overlooked:
 
-- Một thread có thể lần lượt xử lý nhiều tác vụ độc lập. Nếu context không được xóa/khôi phục, tác vụ sau có thể mang mã của tác vụ trước.
-- Một thao tác logic có thể chuyển qua nhiều thread. ThreadLocal của thread khởi tạo không tự xuất hiện trên thread thực thi tiếp theo.
-- Một thao tác bất đồng bộ có thể sống lâu hơn thời gian phương thức gốc còn nằm trên call stack. Giữ ngữ cảnh trong ThreadLocal đến khi future hoàn tất bằng cách trì hoãn dọn dẹp thường là thiết kế sai.
+- A single thread may sequentially handle multiple independent tasks. If context is not cleared/restored, a subsequent task may carry the prior task's ID.
+- A single logical operation may span multiple threads. A `ThreadLocal` on the initiating thread does not automatically appear on the next executing thread.
+- An asynchronous operation may outlive the time the originating method remains on the call stack. Keeping context in `ThreadLocal` until a future finishes by deferring cleanup is usually a flawed design.
 
-Context theo lời gọi nên là một **giá trị có vòng đời rõ ràng**, còn ThreadLocal (nếu dùng) chỉ là cơ chế truy cập context trong đoạn thực thi đồng bộ trên một thread.
+Per-call context should be a **value with an explicit lifecycle**, while `ThreadLocal` (if used) is merely an access mechanism during synchronous execution on one thread.
 
-## 5. Vai trò của pointcut, join point và advice
+## 5. Roles of Pointcut, Join Point, and Advice
 
-Trong AOP, **pointcut** chọn các join point cần quan sát; **advice** xử lý tại các điểm ấy. Một around advice phù hợp cho bài toán này vì có thể bao quanh việc gọi hành vi đích:
+In AOP, a **pointcut** selects join points to observe; **advice** runs at those points. Around advice is well suited here because it wraps invocation of the target behavior:
 
 ~~~text
 around(joinPoint):
@@ -107,25 +107,25 @@ around(joinPoint):
         restore(previous)
 ~~~
 
-Đây là **thuật toán khái niệm**, không phải cú pháp của một framework. Tên và khả năng của proceed, join point và lời khuyên trước/sau phụ thuộc cơ chế AOP đang dùng.
+This is a **conceptual algorithm**, not framework-specific syntax. The names and capabilities of `proceed`, join points, and before/after advice depend on the AOP mechanism used.
 
-Điểm cần kiểm soát:
+Points to control:
 
-- **Lựa chọn phạm vi:** chọn các hàm tạo ranh giới nghiệp vụ hoặc kỹ thuật thực sự cần đo. Instrument toàn bộ hàm nhỏ có thể tạo quá nhiều sự kiện, chi phí cao và cây lời gọi khó đọc.
-- **Thứ tự advice:** nếu nhiều aspect cùng bao quanh một join point, aspect nào thiết lập correlation ID trước sẽ quyết định advice còn lại có nhìn thấy context hay không. Phải quy định thứ tự khi cơ chế AOP hỗ trợ nhiều advice.
-- **Mỗi lần kích hoạt:** lời gọi đệ quy và lặp nhiều lần cần một call ID riêng cho mỗi lần vào scope. Không dùng chung một biến mutable của đối tượng aspect làm trạng thái của từng lượt gọi.
-- **Đường lỗi:** nếu proceed ném lỗi, advice vẫn dọn ngữ cảnh bằng finally và giữ nguyên ngoại lệ nghiệp vụ, trừ khi hợp đồng đã chủ đích quy định biến đổi nó.
-- **Bảo toàn kết quả:** chỉ để ghi log/correlation, advice không cần thay đổi giá trị trả về, ngoại lệ hay luồng điều khiển của hành vi đích.
+- **Scope selection:** select functions that form business or technical boundaries genuinely worth measuring. Instrumenting every tiny function creates excessive events, high overhead, and unreadable call trees.
+- **Advice ordering:** if multiple aspects wrap the same join point, whichever aspect establishes the correlation ID first determines whether other advice sees the context. Order must be specified when the AOP mechanism supports multiple advice.
+- **Per-activation state:** recursive calls and repeated invocations need a distinct call ID for each entry into scope. Do not share a mutable field on the aspect object as per-invocation state.
+- **Error path:** if `proceed` throws an error, advice still cleans up context via `finally` and preserves the business exception unless a contract intentionally specifies transforming it.
+- **Result preservation:** when purely for logging/correlation, advice does not need to alter the return value, exception, or control flow of the target behavior.
 
-Advice ghi log có thể thất bại độc lập với nghiệp vụ. Trong hệ thống thật, logic telemetry nên được bảo vệ để sự cố ghi log không vô tình che mất ngoại lệ gốc hoặc khiến giao dịch thành công bị biến thành lỗi.
+Logging advice can fail independently of business logic. In a real system, telemetry logic should be guarded so logging failures do not accidentally mask the original exception or turn a successful transaction into a failure.
 
-## 6. Ví dụ Java 17+ chạy được: tạo, kế thừa, truyền và khôi phục context
+## 6. Runnable Java 17+ Example: Creating, Inheriting, Propagating, and Restoring Context
 
-Ví dụ dùng một hàm around(...) để **mô phỏng** hành vi của advice trên các join point. ThreadLocal lưu scope hiện hành trên từng thread; một Context bất biến làm snapshot; hàm propagate(...) chụp scope hiện tại rồi gắn tạm vào tác vụ chuyển sang thread khác.
+The example uses an `around(...)` function to **simulate** advice behavior at join points. `ThreadLocal` holds the active scope per thread; an immutable `Context` serves as a snapshot; `propagate(...)` captures the current scope and temporarily binds it to a task dispatched to another thread.
 
-Để đầu ra kiểm chứng được, mã demo dùng bộ đếm tuần tự; **không dùng bộ đếm này tạo ID trong ứng dụng phân tán thực tế**, vì mỗi tiến trình có thể phát sinh mã trùng nhau. Phần tiếp theo trình bày chính sách ID phù hợp cho production.
+To keep output deterministic for verification, the demo uses a sequential counter; **do not use this counter to generate IDs in real distributed applications**, because separate processes can produce colliding IDs. The next section covers ID policies suitable for production.
 
-Tạo tệp **CallContextDemo.java**:
+Create the file **CallContextDemo.java**:
 
 ~~~java
 import java.util.concurrent.CompletableFuture;
@@ -181,11 +181,11 @@ public final class CallContextDemo {
     }
 
     static Runnable propagate(Runnable task) {
-        // Capture scope ở thread đang lập lịch.
+        // Capture scope on the scheduling thread.
         Context captured = CURRENT.get();
 
         return () -> {
-            // Thread thực thi có thể đang mang scope riêng.
+            // The worker thread may already hold its own scope.
             Context previous = CURRENT.get();
             try {
                 if (captured == null) {
@@ -195,7 +195,7 @@ public final class CallContextDemo {
                 }
                 task.run();
             } finally {
-                // Trả thread thực thi về trạng thái ban đầu.
+                // Restore the worker thread to its original state.
                 if (previous == null) {
                     CURRENT.remove();
                 } else {
@@ -254,14 +254,14 @@ public final class CallContextDemo {
 }
 ~~~
 
-Chạy bằng JDK 17 trở lên:
+Run with JDK 17 or higher:
 
 ~~~bash
 javac CallContextDemo.java
 java CallContextDemo
 ~~~
 
-Đầu ra:
+Output:
 
 ~~~text
 enter checkout corr=corr-001 call=call-001 parent=-
@@ -282,19 +282,19 @@ caller received=boom
 main after exception clean=true
 ~~~
 
-Giải thích:
+Explanation:
 
-1. checkout là scope gốc nên sinh corr-001 và call-001.
-2. inventory là lời gọi lồng nhau: correlation ID vẫn là corr-001, call ID đổi thành call-002 và parent trỏ tới call-001.
-3. propagate chụp context của checkout **khi tạo Runnable**; thread trong pool nhận ngữ cảnh đó trước khi chạy shipment. Shipment vì vậy dùng corr-001, tạo call-003 và nhận call-001 làm parent.
-4. Cuối mỗi scope, finally khôi phục context trước đó. Sau checkout, thread main không còn scope; sau shipment, thread pool không còn scope. Kiểm tra một tác vụ mới trên thread pool xác nhận không rò context.
-5. failing ném ngoại lệ; finally vẫn chạy, sau đó người gọi vẫn nhận IllegalStateException như bình thường.
+1. `checkout` is the root scope, so it generates `corr-001` and `call-001`.
+2. `inventory` is a nested call: the correlation ID remains `corr-001`, the call ID changes to `call-002`, and parent points to `call-001`.
+3. `propagate` captures `checkout`'s context **when creating the `Runnable`**; the pool thread installs that context before running `shipment`. `shipment` therefore uses `corr-001`, generates `call-003`, and gets `call-001` as its parent.
+4. At the end of each scope, `finally` restores the previous context. After `checkout`, the main thread has no scope; after `shipment`, the pool thread has no scope. Checking a subsequent task on the thread pool confirms no context leak.
+5. `failing` throws an exception; `finally` still runs, and then the caller still receives `IllegalStateException` as normal.
 
-**Giới hạn của demo:** wrapper quanh Supplier/Runnable chỉ cho thấy thuật toán của advice và context propagation. Nó không dệt mã tại join point, không tự áp dụng cho mọi lời gọi trong chương trình và không thực hiện tracing phân tán. Khi dùng AOP thật, lựa chọn join point và phương thức proceed phải tuân theo ngữ nghĩa của công cụ dệt tương ứng.
+**Limitations of the demo:** wrapping `Supplier`/`Runnable` only demonstrates the advice and context propagation algorithm. It does not weave code at join points, does not automatically apply to every call in a program, and does not perform distributed tracing. When using real AOP, join point selection and `proceed` invocation must follow the semantics of the corresponding weaving tool.
 
-## 7. Thiết kế mã tương quan thực tế
+## 7. Designing Practical Correlation IDs
 
-Trong môi trường nhiều tiến trình, mã tương quan phải đủ khó trùng lặp trong phạm vi quan sát dự kiến. Có thể dùng UUID phiên bản ngẫu nhiên do thư viện chuẩn Java cung cấp:
+In multi-process environments, correlation IDs must be sufficiently collision-resistant within the expected observation window. Random UUIDs provided by the Java standard library can be used:
 
 ~~~java
 import java.util.UUID;
@@ -302,26 +302,26 @@ import java.util.UUID;
 String correlationId = UUID.randomUUID().toString();
 ~~~
 
-Đây là **đoạn minh họa**, không phải chương trình độc lập. Đầu ra là một giá trị UUID thay đổi qua mỗi lần chạy.
+This is an **illustrative snippet**, not a standalone program. The output is a UUID value that changes on every run.
 
-Các nguyên tắc tạo và dùng mã:
+Principles for generating and using IDs:
 
-- **Tạo một lần ở ranh giới gốc phù hợp**, sau đó kế thừa cho các lời gọi thuộc cùng luồng xử lý.
-- **Không lấy ID theo thread ID**, vì thread pool tái sử dụng thread cho nhiều yêu cầu và một yêu cầu có thể đi qua nhiều thread.
-- **Không dùng đồng hồ đơn thuần** làm mã duy nhất: nhiều tiến trình hoặc nhiều lời gọi đồng thời có thể tạo cùng giá trị.
-- **Không dựa vào tính bí mật của ID** để kiểm soát truy cập. Correlation ID là khóa quan sát; nó không xác thực người gọi.
-- **Định dạng dễ vận hành:** giới hạn độ dài, tập ký tự, chuẩn hóa cách đọc/ghi và nhãn log. Nếu nhận ID từ bên ngoài, xác thực giá trị theo chính sách trước khi giữ nguyên.
-- **Phạm vi đủ rõ:** một yêu cầu, một tác vụ, một job run hoặc một luồng liên quan có thể là đơn vị khác nhau. Không dùng một correlation ID vĩnh viễn cho tất cả hành động của một người dùng.
+- **Generate once at the appropriate root boundary**, then inherit across calls in the same processing flow.
+- **Do not derive IDs from thread IDs**, because thread pools reuse threads across many requests and one request may traverse multiple threads.
+- **Do not rely solely on a clock** for uniqueness: multiple processes or concurrent calls can produce identical values.
+- **Do not rely on ID secrecy** for access control. A correlation ID is an observation key; it does not authenticate the caller.
+- **Operationally friendly format:** bound length and character set, standardize reading/writing and log labels. If accepting an ID from outside, validate it against policy before retaining it.
+- **Sufficiently clear scope:** a request, a task, a job run, or a related flow may be different units. Do not use a single permanent correlation ID for all actions of a user.
 
-Khi có ID từ phía gọi đến, có thể chấp nhận nếu ID hợp lệ theo hợp đồng và mức tin cậy của biên hệ thống. Nếu trống, sai định dạng hoặc vượt giới hạn, tạo mã mới và ghi nhận việc chuẩn hóa theo chính sách. Không giả định bất kỳ header do client cung cấp đều đáng tin.
+When an ID arrives from a caller, it may be accepted if valid per contract and the trust level of the system boundary. If empty, malformed, or exceeding limits, generate a new ID and record the normalization per policy. Never assume arbitrary client-supplied headers are trustworthy.
 
-Để tái dựng cây lời gọi, call ID cũng cần chính sách uniqueness thích hợp. Bộ đếm per-process có thể đủ cho một trace ngắn nếu ghép với process ID hoặc correlation ID theo hợp đồng, nhưng không nên xem call-001 là định danh toàn cục. Việc định dạng trong demo chỉ phục vụ học tập.
+To reconstruct call trees, call IDs also need an appropriate uniqueness policy. A per-process counter may suffice for a short trace when paired with a process ID or correlation ID per contract, but `call-001` should not be treated as a globally unique identifier. The formatting in the demo is purely for learning purposes.
 
-## 8. Lựa chọn cách giữ context
+## 8. Choosing How to Hold Context
 
-Một số chiến lược phổ biến trong Java và AOP:
+Several common strategies in Java and AOP:
 
-### 8.1. Truyền context tường minh bằng tham số
+### 8.1. Passing Context Explicitly via Parameters
 
 ~~~text
 processOrder(context, order)
@@ -329,31 +329,31 @@ processOrder(context, order)
     -> chargePayment(context, order)
 ~~~
 
-Ưu điểm là phụ thuộc hiện rõ ở chữ ký, dễ kiểm thử và không phụ thuộc thread. Nhược điểm là cần thay đổi API và truyền qua nhiều tầng, đôi khi xâm lấn các phương thức nghiệp vụ.
+The advantage is that the dependency is explicit in signatures, easy to test, and thread-independent. The drawback is needing to change APIs and pass it across multiple layers, sometimes intruding on business methods.
 
-### 8.2. Giữ context hiện hành trong ThreadLocal
+### 8.2. Holding Active Context in `ThreadLocal`
 
-Around advice thiết lập giá trị trong thời gian join point chạy, sau đó restore/remove trong finally. Ưu điểm là giảm việc chuyển tham số trong call stack đồng bộ; nhược điểm là rủi ro rò rỉ trên thread pool và không tự truyền sang thread khác.
+Around advice sets the value while the join point executes, then restores/removes it in `finally`. The advantage is avoiding parameter passing across a synchronous call stack; the drawback is leak risk on thread pools and lack of automatic propagation across threads.
 
-Nếu trong context chứa đối tượng mutable được nhiều task cùng chia sẻ, việc copy tham chiếu sang thread khác **không biến nó thành thread-safe**. Ưu tiên snapshot bất biến và dữ liệu vừa đủ. Không giữ cả HTTP request, session hay đồ thị đối tượng lớn nếu chỉ cần một số ID.
+If the context holds mutable objects shared across multiple tasks, copying the reference to another thread **does not make it thread-safe**. Prefer immutable snapshots and minimal data. Do not store an entire HTTP request, session, or large object graph when only a few IDs are needed.
 
-### 8.3. Context carrier theo cơ chế runtime
+### 8.3. Runtime-Provided Context Carriers
 
-Một số runtime cung cấp context scope hoặc cơ chế lan truyền riêng. Dù triển khai ra sao, cần đảm bảo ba tính chất:
+Some runtimes provide dedicated context scopes or propagation mechanisms. Regardless of implementation, ensure three properties:
 
-1. Có thể xác định ngữ cảnh nào đang hoạt động tại join point.
-2. Có thể truyền ngữ cảnh qua ranh giới thực thi cần thiết.
-3. Có thể kết thúc scope và khôi phục ngữ cảnh trước đó một cách chắc chắn.
+1. You can determine which context is active at a join point.
+2. You can propagate context across necessary execution boundaries.
+3. You can reliably end the scope and restore the previous context.
 
-Không nên trộn nhiều cơ chế giữ context mà không xác định thứ tự ưu tiên và nguồn dữ liệu chuẩn; hai bản context khác nhau có thể khiến log cùng một tác vụ mang ID khác nhau.
+Do not mix multiple context-holding mechanisms without defining precedence and a single source of truth; two diverging copies of context can cause logs from the same task to carry different IDs.
 
-## 9. Lời gọi lồng nhau, đệ quy, retry và fan-out
+## 9. Nested Calls, Recursion, Retries, and Fan-Out
 
-### 9.1. Lồng nhau và đệ quy
+### 9.1. Nesting and Recursion
 
-Một phương thức gọi chính nó ba lần có thể tạo ba call ID khác nhau trên cùng correlation ID, với quan hệ parent nối tiếp. Nếu mỗi lượt đệ quy tạo correlation ID mới, rất khó liên kết về lời gọi gốc.
+A method calling itself three times can generate three distinct call IDs under the same correlation ID, with chained parent relationships. If every recursive call created a new correlation ID, linking back to the root call would be very difficult.
 
-Khôi phục ngữ cảnh theo nguyên tắc stack:
+Restore context following stack discipline:
 
 ~~~text
 before call A:  context=null
@@ -363,20 +363,20 @@ after call B:   context=A
 after call A:   context=null
 ~~~
 
-Việc restore đặc biệt cần thiết khi cùng thread đang xử lý lồng nhau; gọi remove() vô điều kiện ở cuối B sẽ làm mất A.
+Restoration is especially necessary when the same thread handles nested calls; calling `remove()` unconditionally at the end of B would wipe out A.
 
-### 9.2. Retry
+### 9.2. Retries
 
-Một thao tác có thể retry ba lần. Có ít nhất hai mô hình hợp lý:
+An operation may retry three times. There are at least two reasonable models:
 
-- **Một correlation ID cho yêu cầu logic**, thêm attempt number và call ID riêng cho từng lần thử.
-- **Một correlation ID cho mỗi lần thử độc lập**, nhưng có một mã gốc liên kết tất cả lần thử.
+- **One correlation ID for the logical request**, adding an attempt number and separate call ID for each try.
+- **One correlation ID per independent try**, paired with a root ID linking all tries.
 
-Chọn theo câu hỏi vận hành cần trả lời. Nếu theo mô hình đầu, một lỗi trong attempt 1 không nhất thiết là kết quả cuối của request. Advice và metric phải phân biệt **attempt failed** với **operation failed**.
+Choose according to the operational question to answer. Under the first model, a failure in attempt 1 is not necessarily the final outcome of the request. Advice and metrics must distinguish **attempt failed** from **operation failed**.
 
-### 9.3. Fan-out sang nhiều tác vụ
+### 9.3. Fan-Out to Multiple Tasks
 
-Một join point có thể khởi tạo nhiều tác vụ nền. Tất cả tác vụ thuộc cùng luồng logic có thể kế thừa correlation ID chung, nhưng mỗi tác vụ/nhánh cần call ID riêng nếu có instrument. Không chia sẻ một đối tượng mutable và để các nhánh đồng thời ghi đè callId hiện tại.
+A join point may launch multiple background tasks. All tasks belonging to the same logical flow can inherit the shared correlation ID, but each task/branch needs its own call ID if instrumented. Do not share a single mutable object and let concurrent branches overwrite the current `callId`.
 
 ~~~text
 corr-42 / parent=call-01
@@ -385,25 +385,25 @@ corr-42 / parent=call-01
     └── task C -> call-04
 ~~~
 
-Khi hợp nhất kết quả, hãy mô tả rõ ranh giới hoàn tất: chỉ callback của task A xong không có nghĩa tất cả task B/C đã hoàn tất. Mã tương quan phục vụ liên kết sự kiện; nó **không tự cung cấp** cơ chế join hoặc đồng bộ các tác vụ.
+When aggregating results, clearly describe the completion boundary: task A's callback finishing does not mean tasks B/C have completed. Correlation IDs link events; they **do not by themselves provide** task joining or synchronization.
 
-### 9.4. Công việc độc lập được khởi tạo trong scope hiện tại
+### 9.4. Independent Work Spawned Inside the Current Scope
 
-Không phải tác vụ nào được spawn từ một request cũng phải giữ cùng correlation ID. Ví dụ, gửi một công việc độc lập để chạy sau nhiều giờ có thể cần correlation ID riêng, cộng với liên kết “originating request”. Cần chọn theo ý nghĩa nghiệp vụ và chính sách giữ dữ liệu.
+Not every task spawned from a request should keep the same correlation ID. For instance, scheduling an independent job to run many hours later may warrant its own correlation ID plus an "originating request" link. Choose based on business semantics and data retention policies.
 
-## 10. Lan truyền context qua ranh giới bất đồng bộ
+## 10. Propagating Context Across Asynchronous Boundaries
 
-**ThreadLocal không tự chuyển ngữ cảnh qua executor, future hoặc callback.** Nếu advice lưu ID vào ThreadLocal tại thread gọi, callback trên thread khác có thể đọc null hoặc dữ liệu cũ còn sót lại.
+**`ThreadLocal` does not automatically cross executors, futures, or callbacks.** If advice stores an ID in `ThreadLocal` on the calling thread, a callback on another thread may read `null` or stale data left over from an earlier task.
 
-Một cách truyền đúng theo scope:
+A proper scoped propagation pattern:
 
 ~~~text
-Thread gọi:
+Calling thread:
     current = requestContext
     snapshot = capture(current)
     submit(wrap(task, snapshot))
 
-Thread worker:
+Worker thread:
     old = currentContext
     install(snapshot)
     try:
@@ -412,27 +412,27 @@ Thread worker:
         restore(old)
 ~~~
 
-Trong đoạn Java ở trên, propagate(...) thực hiện đúng trình tự này. Cần capture trước khi context của thread gọi kết thúc; nếu capture quá muộn, snapshot có thể null hoặc thuộc lời gọi khác.
+In the Java snippet above, `propagate(...)` follows this exact sequence. Capture must happen before the calling thread's context ends; capturing too late may yield `null` or another call's context.
 
-Có các trường hợp đáng lưu ý:
+Notable cases:
 
-**CompletionStage/CompletableFuture.** Callback có thể chạy trên thread hoàn tất future, thread gọi hoặc executor được cấu hình, tùy API và kiểu callback. Không dựa vào ThreadLocal hiện hành của một thread cụ thể. Với callback cần context, hãy bọc callback bằng một scope snapshot riêng hoặc dùng carrier do runtime hỗ trợ. Việc lời gọi gốc trả về CompletableFuture không làm cho advice tự động bao phủ phần xử lý sau khi hoàn tất.
+**`CompletionStage`/`CompletableFuture`.** Callbacks may run on the completing thread, the calling thread, or a configured executor, depending on the API and callback variant. Do not rely on the active `ThreadLocal` of a specific thread. For callbacks needing context, wrap the callback with a dedicated scope snapshot or use a runtime-supported carrier. The fact that the original call returns a `CompletableFuture` does not make advice automatically cover post-completion processing.
 
-**Future được trả về ngay.** Advice quanh lời gọi tạo future chỉ bao quanh thời gian tạo/lấy handle. Nếu muốn log trạng thái cuối, phải quan sát completion theo hợp đồng; nếu muốn context trong callback, cần truyền context đến callback theo cách rõ ràng.
+**Immediately returned futures.** Advice around the call creating a future only wraps handle creation/retrieval. To log final status, observe completion per contract; to have context inside callbacks, pass context to the callbacks explicitly.
 
-**Publisher hoặc API nhiều lượt tiêu thụ.** Việc tạo một publisher khác với việc có người subscribe. Một đối tượng publisher có thể có nhiều subscription, mỗi subscription nên có scope quan sát riêng. Kế thừa context lúc tạo publisher hay lúc subscribe là quyết định thiết kế phải được mô tả theo tính chất hot/cold và hợp đồng dữ liệu.
+**Publishers or multi-subscription APIs.** Creating a publisher is distinct from subscribing to it. A single publisher object may have multiple subscriptions, and each subscription should have its own observation scope. Whether context is inherited at publisher creation or at subscription time is a design decision that must be documented according to hot/cold semantics and the data contract.
 
-**Chuyển thread qua nhiều bước.** Mỗi bước có thể chuyển sang executor khác. Chỉ bọc Runnable ở bước đầu không đảm bảo toàn bộ callback về sau đều có context; cần propagation tại mọi ranh giới mà ngữ cảnh còn được dùng.
+**Multi-hop thread switches.** Each step may hop to a different executor. Wrapping only the initial `Runnable` does not guarantee all downstream callbacks receive context; propagate at every boundary where context is still needed.
 
-**Hủy và timeout.** Nếu callback cuối không chạy theo đường thông thường, cơ chế dọn ngữ cảnh không được phụ thuộc vào một sự kiện duy nhất chưa chắc được kích hoạt. Scope của worker phải được restore trong finally khi worker rời phần việc của nó; lifecycle kết quả bất đồng bộ được theo dõi riêng.
+**Cancellation and timeouts.** If the final callback does not run via the normal path, context cleanup must not depend on a single event that might never fire. Worker scopes must be restored in `finally` when the worker leaves its unit of work; asynchronous result lifecycles are tracked separately.
 
-Không nên giữ ThreadLocal của thread gọi tồn tại đến khi tác vụ nền hoàn tất: thread gọi có thể đã được giao nhiệm vụ khác. Thay vào đó, giữ một snapshot bất biến để truyền theo từng đoạn thực thi.
+Do not keep the calling thread's `ThreadLocal` alive until background work finishes: the calling thread may already have been assigned another task. Instead, pass an immutable snapshot for each execution segment.
 
-## 11. Truyền mã giữa các tiến trình
+## 11. Propagating IDs Across Processes
 
-Khi luồng xử lý vượt qua HTTP, hàng đợi hoặc giao thức RPC, ThreadLocal trong một tiến trình không có tác dụng ở tiến trình khác. Cần **đưa thông tin tương quan vào metadata trên thông điệp** theo hợp đồng đã thống nhất.
+When processing crosses HTTP, queues, or RPC protocols, a `ThreadLocal` in one process has no effect in another. **Carry correlation metadata on the message** according to an agreed contract.
 
-Ví dụ minh họa về ý tưởng, không phải một chuẩn header bắt buộc:
+Conceptual illustration, not a mandatory header standard:
 
 ~~~text
 Service A:
@@ -441,21 +441,21 @@ Service A:
     X-Correlation-ID: corr-8b29
 
 Service B:
-  nhận header và kiểm tra định dạng/chính sách tin cậy
-  gắn correlationId=corr-8b29 trong scope xử lý
-  tạo call/span mới tùy nhu cầu quan sát
-  truyền tiếp khi gọi Service C
+  receives header and validates format/trust policy
+  binds correlationId=corr-8b29 in processing scope
+  creates new call/span as needed for observation
+  propagates onward when calling Service C
 ~~~
 
-Nếu hệ thống đã sử dụng chuẩn truy vết phân tán như **W3C Trace Context**, cần tuân thủ ngữ nghĩa và định dạng các trường của chuẩn (ví dụ traceparent/tracestate) bằng công cụ tương thích. Đừng tự coi một chuỗi X-Correlation-ID là traceparent, hoặc tự lắp một trace ID không hợp lệ rồi gọi nó là dữ liệu tracing chuẩn.
+If the system already uses a distributed tracing standard such as **W3C Trace Context**, follow its field semantics and formats (e.g., `traceparent`/`tracestate`) using compatible tools. Do not treat an arbitrary `X-Correlation-ID` string as `traceparent`, or assemble an invalid trace ID and label it standard tracing data.
 
-Ở các ranh giới không tin cậy, hãy giới hạn độ dài, lọc ký tự điều khiển/ngắt dòng, xác định được nguồn gốc ID và có chính sách tạo mới. Không cho phép metadata tương quan thay thế kiểm tra quyền truy cập hoặc xác thực người dùng.
+At untrusted boundaries, enforce length limits, filter control/newline characters, identify the ID's origin, and apply regeneration policies. Never allow correlation metadata to replace access control checks or user authentication.
 
-Với thông điệp được retry hoặc xử lý lại nhiều lần, correlation ID có thể giữ nguyên nhưng **lần xử lý** cần ID riêng. Điều này giúp phân biệt việc nhận một message nhiều lần với việc nghiệp vụ tạo nhiều message khác nhau.
+For messages that are retried or reprocessed multiple times, the correlation ID may stay the same, but **the processing attempt** needs its own ID. This distinguishes receiving one message multiple times from the business logic producing multiple distinct messages.
 
-## 12. Ghi log có cấu trúc và tránh gây nghẽn hệ thống quan sát
+## 12. Structured Logging and Avoiding Observability Overload
 
-Log nên ghi các trường riêng thay vì nối tất cả metadata vào một chuỗi khó phân tích:
+Logs should record separate fields rather than concatenating all metadata into a hard-to-parse string:
 
 ~~~text
 timestamp=... level=INFO event=inventory.reserved
@@ -467,138 +467,138 @@ outcome=success
 duration_ms=12
 ~~~
 
-Đây là **minh họa định dạng log**, không phải stdout của ví dụ Java. Tùy hệ thống, có thể dùng JSON hoặc bộ ghi log hỗ trợ thuộc tính có cấu trúc.
+This is a **log format illustration**, not the stdout of the Java example. Depending on the system, use JSON or a logger supporting structured attributes.
 
-Nên phân biệt:
+Distinguish among:
 
-- **Log:** ghi correlationId, callId và operation để truy vấn chính xác.
-- **Trace:** dùng trace/span theo mô hình tracing, lưu quan hệ cha–con và các mốc thời gian.
-- **Metric:** đếm số lần gọi, độ trễ và lỗi theo nhãn có tập giá trị giới hạn như operation/outcome.
+- **Logs:** record `correlationId`, `callId`, and `operation` for exact querying.
+- **Traces:** use traces/spans per the tracing model, storing parent–child relationships and timestamps.
+- **Metrics:** count invocations, latency, and errors by bounded-value labels such as `operation`/`outcome`.
 
-Không đưa correlation ID, call ID hoặc user ID có số lượng giá trị gần như vô hạn vào **label của metric có cardinality cao**, vì có thể làm tăng đột biến số time series và chi phí lưu trữ. ID cá biệt phù hợp hơn với log hoặc trace, trong khi metric tổng hợp nên có nhãn ổn định.
+Do not place nearly unbounded values like `correlationId`, `callId`, or `userId` into **high-cardinality metric labels**, as this can cause time-series count and storage costs to spike. Individual IDs belong in logs or traces, while aggregated metrics should use stable labels.
 
-Advice quan sát cũng tạo overhead: sinh ID, tạo context, lưu log, đo thời gian, propagate callback. Hãy lựa chọn pointcut có chủ đích; có thể giảm số sự kiện thông qua lọc, sampling và tối ưu exporter. Dù sampling, vẫn phải thống nhất chính sách tạo/lan truyền ID nếu các thành phần phụ thuộc vào đó để liên kết sự kiện.
+Observational advice also incurs overhead: ID generation, context creation, log storage, timing, and callback propagation. Choose pointcuts deliberately; reduce event volume via filtering, sampling, and exporter optimization. Even when sampling, maintain consistent ID creation/propagation policies if other components depend on them to link events.
 
-## 13. Quy tắc an toàn dữ liệu khi gắn ngữ cảnh
+## 13. Data Safety Rules When Binding Context
 
-Không sử dụng context như một kênh truyền dữ liệu nhạy cảm không kiểm soát. Các nguyên tắc thực hành:
+Do not use context as an uncontrolled channel for sensitive data. Practical principles:
 
-1. Dùng **ít trường cần thiết**: mã tương quan, mã lời gọi, tên thao tác, một vài thông tin chẩn đoán đã được phê duyệt.
-2. Không ghi password, secret, access token, khóa riêng, nội dung định danh cá nhân hoặc toàn bộ payload vào log chỉ vì aspect có thể truy cập chúng.
-3. Xem ID nhận từ client là dữ liệu bên ngoài. Trước khi cho vào log/header, xác thực độ dài và ký tự để tránh log injection và header injection.
-4. Không dùng correlation ID để quyết định quyền truy cập, tenant hoặc người dùng đang đăng nhập; đây là dữ liệu quan sát.
-5. Nếu cần tenant hoặc thông tin bảo mật để chạy nghiệp vụ, lấy từ nguồn đã được xác thực và truyền theo chính sách riêng, không tin giá trị metadata do bên gửi tự khai.
-6. Xác định thời gian lưu dữ liệu log và quy tắc chia sẻ ID trên các ranh giới tổ chức.
+1. Use the **minimum necessary fields**: correlation ID, call ID, operation name, and a few approved diagnostic fields.
+2. Do not log passwords, secrets, access tokens, private keys, personal identifiers, or full payloads just because an aspect can access them.
+3. Treat IDs received from clients as external input. Before putting them into logs/headers, validate length and characters to prevent log injection and header injection.
+4. Do not use correlation IDs to decide access permissions, tenant, or logged-in user; this is observability data.
+5. If tenant or security attributes are needed for business execution, obtain them from an authenticated source and pass them under a dedicated policy rather than trusting self-asserted metadata from the sender.
+6. Define log retention periods and ID-sharing rules across organizational boundaries.
 
-Một ID trông ngẫu nhiên vẫn có thể được dùng để tra cứu hoạt động của người dùng. Do đó, việc công khai hay giữ ID trong log/tracing cũng cần chính sách dữ liệu phù hợp.
+Even a seemingly random ID can be used to look up a user's activity. Therefore, exposing or retaining IDs in logs/tracing also requires appropriate data policies.
 
-## 14. Những lỗi triển khai thường gặp
+## 14. Common Implementation Mistakes
 
-### 14.1. Tạo correlation ID mới tại mọi join point
+### 14.1. Creating a New Correlation ID at Every Join Point
 
-**Hậu quả:** các log của checkout và inventory có ID khác nhau, không tìm được cùng một yêu cầu.
+**Consequence:** logs from `checkout` and `inventory` have different IDs, making it impossible to find the same request.
 
-**Sửa:** chỉ tạo ở root nếu chưa có mã, các scope con kế thừa cùng correlation ID; dùng call ID riêng cho từng lượt gọi.
+**Fix:** create at the root only if absent; child scopes inherit the same correlation ID; use separate call IDs per invocation.
 
-### 14.2. Chỉ xóa ThreadLocal ở cuối lời gọi con
+### 14.2. Only Removing `ThreadLocal` at the End of a Child Call
 
-**Hậu quả:** parent scope biến mất dù vẫn đang chạy.
+**Consequence:** the parent scope vanishes even though it is still running.
 
-**Sửa:** lưu previous trước khi set, cuối cùng restore previous; remove khi previous thực sự null.
+**Fix:** save `previous` before setting, restore `previous` at the end; call `remove()` only when `previous` is truly `null`.
 
-### 14.3. Quên finally khi proceed ném lỗi
+### 14.3. Forgetting `finally` When `proceed` Throws
 
-**Hậu quả:** thread pool tiếp tục chạy tác vụ khác trong context cũ; log bị gắn sai ID, có thể lộ dữ liệu giữa các yêu cầu.
+**Consequence:** the thread pool continues running subsequent tasks under the old context; logs get tagged with the wrong ID, potentially leaking data across requests.
 
-**Sửa:** mọi đường ra khỏi scope đều đi qua finally, bao gồm ngoại lệ đồng bộ. Với callback và worker, từng đoạn thực thi cũng cần finally riêng.
+**Fix:** every exit path from a scope goes through `finally`, including synchronous exceptions. For callbacks and workers, each execution segment also needs its own `finally`.
 
-### 14.4. Dùng biến instance của aspect làm currentCorrelationId
+### 14.4. Using an Aspect Instance Field as `currentCorrelationId`
 
-**Hậu quả:** nhiều thread/requests có thể ghi đè lẫn nhau nếu aspect được dùng chung.
+**Consequence:** concurrent threads/requests overwrite each other if the aspect instance is shared.
 
-**Sửa:** không đặt dữ liệu per-call vào state mutable dùng chung không đồng bộ; dùng context được scope hóa hoặc truyền tường minh. Khi có nhiều thread cùng chia sẻ context, tránh mutable state không an toàn.
+**Fix:** do not place per-call data in unsynchronized shared mutable state; use scoped context or explicit passing. When multiple threads share a context, avoid unsafe mutable state.
 
-### 14.5. Nghĩ rằng CompletableFuture tự lan truyền ThreadLocal
+### 14.5. Assuming `CompletableFuture` Automatically Propagates `ThreadLocal`
 
-**Hậu quả:** callback chạy ở thread khác thiếu correlation ID.
+**Consequence:** callbacks running on another thread lack the correlation ID.
 
-**Sửa:** capture và bind context tại callback/task boundary; luôn restore context trước đó khi xong. Không giả định một executor tự truyền context nếu hợp đồng của nó không nói vậy.
+**Fix:** capture and bind context at callback/task boundaries; always restore the prior context upon completion. Do not assume an executor propagates context unless its contract explicitly states so.
 
-### 14.6. Trộn lẫn correlation ID với call/span ID
+### 14.6. Mixing Up Correlation ID with Call/Span ID
 
-**Hậu quả:** sơ đồ lời gọi không thể hiện đúng quan hệ cha–con, hoặc các lời gọi con bị tách thành trace không liên quan.
+**Consequence:** call graphs fail to represent parent–child relationships accurately, or child calls split into unrelated traces.
 
-**Sửa:** xác định rõ mô hình ID, khi nào kế thừa và khi nào tạo mới; nếu có hệ thống tracing thì dùng đúng API/chuẩn của hệ thống đó.
+**Fix:** clearly define the ID model, when to inherit, and when to create new ones; if a tracing system is in use, follow its API/standard properly.
 
-### 14.7. Ghi ID vào metric labels
+### 14.7. Putting IDs into Metric Labels
 
-**Hậu quả:** số lượng chuỗi thời gian tăng theo số request, khiến metric khó vận hành.
+**Consequence:** time-series count grows with request volume, making metrics hard to operate.
 
-**Sửa:** đưa ID vào log/tracing và dùng metric labels có cardinality giới hạn.
+**Fix:** keep IDs in logs/tracing and use low-cardinality metric labels.
 
-### 14.8. Chấp nhận mọi correlation ID đầu vào không kiểm tra
+### 14.8. Accepting Any Incoming Correlation ID Without Validation
 
-**Hậu quả:** giá trị quá dài hoặc có ký tự điều khiển có thể làm hỏng log, metadata hoặc truyền qua hệ thống khác.
+**Consequence:** overly long values or control characters can corrupt logs, metadata, or downstream systems.
 
-**Sửa:** thiết lập giới hạn độ dài, ký tự hợp lệ, xử lý invalid và chính sách trust boundary; ID không mang quyền bảo mật.
+**Fix:** enforce length limits, valid character sets, invalid-value handling, and trust-boundary policies; IDs carry no security authority.
 
-### 14.9. Tạo context sau khi log bắt đầu hoặc kết thúc scope quá sớm
+### 14.9. Creating Context After Logging Starts or Ending Scope Too Early
 
-**Hậu quả:** một phần log đầu/cuối của thao tác không có cùng ID hoặc task nền bắt đầu sau khi context bị xóa mà không được capture.
+**Consequence:** early/late logs of an operation lack the same ID, or background tasks start after context has been cleared without being captured.
 
-**Sửa:** bind trước khi ghi sự kiện có ý nghĩa đầu tiên, capture trước khi lập lịch task, restore khi **đoạn thực thi hiện tại** kết thúc. Việc đo thời điểm hoàn tất logic của tác vụ async là trách nhiệm của observer riêng.
+**Fix:** bind before emitting the first meaningful event, capture before scheduling tasks, and restore when **the current execution segment** finishes. Measuring the logical completion of async tasks is the responsibility of a separate observer.
 
-### 14.10. Ghi “operation success” khi join point chỉ vừa trả về handle
+### 14.10. Logging "Operation Success" When a Join Point Merely Returns a Handle
 
-**Hậu quả:** future có thể hoàn tất lỗi sau đó nhưng log đã báo thành công.
+**Consequence:** the future may later complete with an error even though logs already reported success.
 
-**Sửa:** đặt tên sự kiện rõ ràng, chẳng hạn invocation-returned và async-completed. Callback hoàn tất phải phân biệt success, failure, cancel và timeout theo hợp đồng API.
+**Fix:** name events clearly, such as `invocation-returned` and `async-completed`. Completion callbacks must distinguish success, failure, cancel, and timeout per the API contract.
 
-## 15. Bảng kiểm trước khi triển khai một aspect tương quan
+## 15. Pre-Deployment Checklist for a Correlation Aspect
 
-| Câu hỏi | Tiêu chí đạt |
+| Question | Passing Criterion |
 | --- | --- |
-| Root của luồng xử lý nằm ở đâu? | Có ranh giới tạo/nhận correlation ID rõ ràng |
-| Join point nào được theo dõi? | Pointcut đủ chính xác; tránh lặp quá mức |
-| Lời gọi con được định danh thế nào? | Giữ correlation ID, tạo call ID, ghi parent phù hợp |
-| Khi lời gọi con kết thúc? | Khôi phục đúng context của cha |
-| Khi có throw đồng bộ? | Không mất ngoại lệ gốc; finally dọn scope |
-| Khi chuyển thread? | Capture, bind, execute và restore theo mỗi boundary |
-| Khi lời gọi trả về future/publisher? | Phân biệt kết thúc invocation với hoàn tất logic |
-| Khi đi qua dịch vụ khác? | Có metadata propagation, validate nguồn vào và đúng chuẩn tracing nếu dùng |
-| Khi nhiều lời gọi chạy đồng thời? | Không có mutable per-call state dùng chung gây race |
-| Khi ghi log/tracing/metric? | Tên trường thống nhất; ID không thành nhãn metric cardinality cao |
-| Khi dữ liệu nhạy cảm có trong request? | Chỉ đưa metadata được phép, tránh secret/payload |
-| Khi test? | Có nested, concurrent, async, exception, retry và khôi phục sau khi kết thúc |
+| Where is the root of the processing flow? | Clear boundary for creating/accepting correlation IDs |
+| Which join points are observed? | Pointcuts are sufficiently precise; avoid excessive duplication |
+| How are child calls identified? | Preserve correlation ID, create call ID, record appropriate parent |
+| When a child call finishes? | Properly restores the parent's context |
+| When there is a synchronous throw? | Original exception preserved; `finally` cleans up scope |
+| When switching threads? | Capture, bind, execute, and restore at each boundary |
+| When a call returns a future/publisher? | Distinguishes invocation end from logical completion |
+| When crossing to another service? | Metadata propagation, input validation, and tracing standard compliance if used |
+| When multiple calls run concurrently? | No shared mutable per-call state causing races |
+| When recording logs/traces/metrics? | Consistent field names; IDs not placed in high-cardinality metric labels |
+| When requests contain sensitive data? | Only permitted metadata included, avoiding secrets/payloads |
+| When testing? | Covers nested, concurrent, async, exception, retry, and post-exit restoration |
 
-## 16. Bài tập tự kiểm tra
+## 16. Self-Check Exercises
 
-**Tình huống 1.** Yêu cầu gốc có corr-A, lần gọi checkout là call-01. Nó gọi inventory hai lần nối tiếp. Hai log inventory cần những mã nào?
+**Scenario 1.** The root request has `corr-A`, and the `checkout` call is `call-01`. It calls `inventory` twice sequentially. What IDs should the two `inventory` logs carry?
 
-**Trả lời:** cả hai cùng corr-A, nhưng có hai call ID khác nhau; parentCallId có thể đều là call-01 nếu mỗi lần được gọi trực tiếp từ checkout.
+**Answer:** both share `corr-A`, but have two distinct call IDs; `parentCallId` can be `call-01` for both if each is called directly from `checkout`.
 
-**Tình huống 2.** Lời gọi inventory kết thúc và advice gọi CURRENT.remove(), trong khi checkout vẫn đang chạy. Điều gì sai?
+**Scenario 2.** The `inventory` call finishes and advice calls `CURRENT.remove()`, while `checkout` is still running. What is wrong?
 
-**Trả lời:** checkout mất context của nó. Advice phải restore giá trị previous đã lưu khi bắt đầu inventory, không xóa vô điều kiện.
+**Answer:** `checkout` loses its context. Advice must restore the `previous` value saved when `inventory` began, not remove unconditionally.
 
-**Tình huống 3.** Checkout lập lịch một Runnable lên thread pool. Advice khôi phục ThreadLocal ở thread checkout ngay sau khi Runnable được submit. Làm thế nào để worker vẫn có mã tương quan?
+**Scenario 3.** `checkout` schedules a `Runnable` onto a thread pool. Advice restores `ThreadLocal` on the `checkout` thread immediately after submitting the `Runnable`. How can the worker still have the correlation ID?
 
-**Trả lời:** chụp snapshot trước khi lập lịch, gắn snapshot trong scope của Runnable khi worker chạy, sau đó restore ThreadLocal của worker bằng finally. Dọn context ở thread checkout vẫn phải diễn ra đúng thời điểm.
+**Answer:** capture a snapshot before scheduling, bind the snapshot within the `Runnable`'s scope when the worker executes, then restore the worker's `ThreadLocal` via `finally`. Cleanup on the `checkout` thread must still happen at the proper time.
 
-**Tình huống 4.** Một future được trả về thành công nhưng hoàn tất bằng ngoại lệ sau 100 ms. Có nên log nghiệp vụ thành công ở after-returning advice không?
+**Scenario 4.** A future is returned normally but completes with an exception after 100 ms. Should business success be logged in after-returning advice?
 
-**Trả lời:** không. Đó chỉ là return của join point. Nếu cần outcome của tác vụ logic, theo dõi completion và ghi failure khi future hoàn tất ngoại lệ.
+**Answer:** no. That is merely the join point returning. If the logical task outcome is needed, observe completion and record failure when the future completes exceptionally.
 
-**Tình huống 5.** Hệ thống dùng UUID correlation ID và đưa ID đó làm label cho histogram latency. Có vấn đề gì?
+**Scenario 5.** A system uses UUID correlation IDs and puts that ID as a label on a latency histogram. What is the problem?
 
-**Trả lời:** mỗi yêu cầu có thể tạo một time series mới, gây cardinality rất cao. Thay bằng nhãn operation/outcome có tập giá trị nhỏ; giữ correlation ID trong log hoặc trace.
+**Answer:** each request can create a new time series, causing very high cardinality. Replace with low-cardinality `operation`/`outcome` labels; keep correlation IDs in logs or traces.
 
-**Tình huống 6.** Một request có ba nhánh xử lý song song. Có nên chia sẻ cùng một đối tượng Context mutable để các nhánh cập nhật callId?
+**Scenario 6.** A request spawns three parallel processing branches. Should they share a single mutable `Context` object so branches update `callId`?
 
-**Trả lời:** không, nếu các nhánh cùng sửa callId thì dễ xảy ra race và gắn log sai. Chia sẻ trường correlation ID bất biến; mỗi nhánh tạo scope và call ID riêng hoặc dùng cơ chế context propagation tương đương.
+**Answer:** no, if branches mutate `callId` concurrently, races and misattributed logs occur. Share the immutable correlation ID field; each branch creates its own scope and call ID or uses an equivalent context propagation mechanism.
 
-## 17. Ghi nhớ
+## 17. Key Takeaways
 
-Cách xây dựng aspect tương quan đáng tin cậy là: **nhận/tạo correlation ID tại ranh giới luồng xử lý, kế thừa ID xuống các lời gọi con, tạo call ID theo từng join point cần quan sát, gắn context trong scope, rồi luôn khôi phục context cũ**. Khi đi qua thread, callback hoặc dịch vụ khác, cần truyền context theo hợp đồng riêng. Khi quan sát future hoặc publisher, phải tách sự kiện trả về của lời gọi với việc hoàn tất công việc bất đồng bộ.
+The way to build a reliable correlation aspect is: **accept/create a correlation ID at the processing flow boundary, inherit that ID down into child calls, create a call ID per observed join point, bind context within scope, and always restore the previous context**. When crossing threads, callbacks, or other services, propagate context under an explicit contract. When observing futures or publishers, separate the call's return event from asynchronous work completion.
 
-Mã tương quan giúp trả lời “những sự kiện này thuộc cùng một luồng xử lý nào?”, còn ngữ cảnh lời gọi giúp trả lời “sự kiện này diễn ra ở lượt thực thi nào và có quan hệ gì với các lượt khác?”. Aspect phát huy tác dụng khi áp dụng hai quy tắc đó nhất quán, đúng ranh giới và không làm đổi hành vi nghiệp vụ.
+Correlation IDs answer "which logical flow do these events belong to?", while call context answers "which execution did this event occur in and how does it relate to others?". Aspects are effective when these two rules are applied consistently, at the right boundaries, and without altering business behavior.

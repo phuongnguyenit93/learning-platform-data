@@ -1,20 +1,20 @@
-# Kiểm thử AST
+# AST Testing
 
-Trong một compiler hoặc công cụ DSL (Domain-Specific Language), parser chuyển văn bản nguồn thành cấu trúc dữ liệu mà các bước xử lý sau có thể hiểu được. Cấu trúc đó thường được biểu diễn bằng **Abstract Syntax Tree (AST)** — cây cú pháp trừu tượng. **Kiểm thử AST** xác nhận parser và các bước xây dựng mô hình tạo ra cấu trúc đúng, giữ đúng quan hệ giữa các node, gán đúng loại biểu thức và bảo toàn thông tin cần thiết cho semantic analysis, code generation và tooling.
+In a compiler or DSL (Domain-Specific Language) tool, the parser converts source text into a data structure that downstream processing stages can understand. That structure is usually represented as an **Abstract Syntax Tree (AST)**. **AST testing** verifies that the parser and model-building stages produce the right structure, maintain proper node relationships, assign accurate expression kinds, and preserve information needed for semantic analysis, code generation, and tooling.
 
-Một parser có thể chấp nhận văn bản nhưng vẫn tạo AST sai: toán tử bị nhóm sai, node con bị đặt nhầm cha, thứ tự statement bị đảo, identifier bị mất, source range không chính xác hoặc một cú pháp sugar tạo ra mô hình không như mong đợi. Nếu chỉ kiểm tra rằng parse không ném exception, những lỗi này có thể đi sâu vào compiler và gây ra kết quả sai khó tìm. AST tests giúp phát hiện vấn đề ngay tại ranh giới giữa source text và cấu trúc chương trình.
+A parser can accept text yet still produce a faulty AST: operators grouped incorrectly, child nodes placed under the wrong parent, statement order inverted, identifiers lost, source ranges inaccurate, or syntactic sugar lowered into an unexpected model. If tests only check that parsing throws no exception, these bugs can propagate deep into the compiler and cause hard-to-find misbehavior. AST tests catch issues right at the boundary between source text and program structure.
 
-## 1. AST là gì?
+## 1. What is an AST?
 
-AST là biểu diễn dạng cây của cấu trúc cú pháp có ý nghĩa đối với compiler. Mỗi node đại diện cho một thành phần như module, declaration, statement, expression, type, pattern hoặc literal. Các token thuần túy như dấu ngoặc, dấu chấm phẩy hay whitespace thường không được giữ như node độc lập nếu chúng không cần cho các bước xử lý tiếp theo.
+An AST is a tree representation of the syntactic structure meaningful to a compiler. Each node represents a construct such as a module, declaration, statement, expression, type, pattern, or literal. Purely syntactic tokens like parentheses, semicolons, or whitespace are usually not kept as standalone nodes if they are unnecessary for subsequent stages.
 
-Ví dụ DSL:
+DSL example:
 
 ~~~text
 let total = price * quantity + shipping
 ~~~
 
-AST có thể có dạng:
+The AST may take the form:
 
 ~~~text
 VariableDeclaration
@@ -26,125 +26,125 @@ VariableDeclaration
     └── right: Identifier(shipping)
 ~~~
 
-Cây thể hiện phép nhân được nhóm trước phép cộng theo precedence của ngôn ngữ.
+The tree shows multiplication grouped before addition according to the language's precedence.
 
-### 1.1. AST khác parse tree
+### 1.1. AST vs. parse tree
 
-Parse tree thường phản ánh trực tiếp các production trong grammar, có thể chứa nhiều node trung gian và token punctuation. AST được đơn giản hóa theo cấu trúc có ý nghĩa cho compiler.
+A parse tree directly reflects grammar productions and can contain many intermediate nodes and punctuation tokens. An AST is simplified around the structure meaningful to the compiler.
 
 | Parse tree | AST |
 |---|---|
-| Gần với grammar production | Gần với semantics của chương trình |
-| Có thể chứa node trung gian | Thường loại bỏ node không cần thiết |
-| Giữ nhiều chi tiết cú pháp | Tập trung vào cấu trúc biểu thức/declaration |
-| Phù hợp phân tích parser | Phù hợp semantic analysis và transformation |
+| Close to grammar productions | Close to program semantics |
+| May contain intermediate nodes | Usually omits unnecessary nodes |
+| Retains many syntactic details | Focuses on expression/declaration structure |
+| Suited for parser analysis | Suited for semantic analysis and transformation |
 
-Một framework có thể gọi model parse được là AST dù nó còn giữ một số chi tiết cú pháp. Điều quan trọng trong kiểm thử là xác định rõ contract của model.
+A framework may call its parsed model an AST even if it still keeps some syntactic details. What matters in testing is clearly defining the model's contract.
 
-### 1.2. AST và concrete syntax tree
+### 1.2. AST and Concrete Syntax Tree
 
-Concrete Syntax Tree (CST) thường giữ chi tiết cú pháp như dấu ngoặc, keyword, comment và token. AST có thể bỏ những chi tiết này hoặc lưu chúng ở node model/source trivia riêng. Nếu formatter, refactoring hoặc round-trip serializer cần comment và whitespace, cần kiểm thử phần dữ liệu cú pháp được giữ riêng.
+A Concrete Syntax Tree (CST) usually retains syntactic details like parentheses, keywords, comments, and tokens. An AST may discard those details or store them in a separate node model or source trivia. If a formatter, refactoring tool, or round-trip serializer requires comments and whitespace, the separately retained syntactic data must be tested.
 
-### 1.3. AST và semantic model
+### 1.3. AST and semantic model
 
-AST phản ánh cấu trúc cú pháp. Semantic model có thể bổ sung symbol binding, type, scope, control-flow và thông tin đã resolve. Một compiler có thể dùng cùng một object graph cho cả hai hoặc chuyển AST sang các intermediate representation (IR) khác nhau.
+The AST reflects syntactic structure. The semantic model can add symbol bindings, types, scopes, control flow, and resolved information. A compiler may use the same object graph for both or transform the AST into different intermediate representations (IR).
 
-## 2. Vì sao cần kiểm thử AST?
+## 2. Why Test the AST?
 
-AST là hợp đồng giữa parser và phần lớn compiler pipeline. Một lỗi ở đây có thể ảnh hưởng nhiều thành phần cùng lúc.
+The AST is the contract between the parser and most of the compiler pipeline. A bug here can affect multiple components simultaneously.
 
-Kiểm thử AST giúp:
+AST testing helps:
 
-- Xác nhận grammar tạo đúng node type.
-- Xác nhận precedence và associativity của operator.
-- Xác nhận parent-child relationships.
-- Kiểm tra thứ tự declaration và statement.
-- Bảo đảm literal và identifier giữ đúng giá trị.
-- Xác nhận source span và token location.
-- Kiểm tra cú pháp sugar được hạ về node đúng.
-- Phát hiện node thiếu, node thừa hoặc node bị nhân đôi.
-- Bảo đảm AST có thể được visitor/transformer xử lý.
-- Giữ ổn định model khi grammar được mở rộng.
+- Verify the grammar produces the right node types.
+- Verify operator precedence and associativity.
+- Verify parent-child relationships.
+- Check declaration and statement ordering.
+- Ensure literals and identifiers preserve exact values.
+- Verify source spans and token locations.
+- Check that syntactic sugar lowers into the proper core nodes.
+- Detect missing, extra, or duplicated nodes.
+- Ensure the AST can be processed by visitors and transformers.
+- Keep the model stable as the grammar evolves.
 
-### 2.1. Parse thành công chưa đủ
+### 2.1. Parsing without errors is not enough
 
-Parser có thể không báo lỗi nhưng vẫn parse sai nghĩa. Ví dụ:
+The parser may report no errors yet still parse with the wrong meaning. Example:
 
 ~~~text
 a + b * c
 ~~~
 
-Nếu AST là Multiply(Add(a,b),c) thay vì Add(a,Multiply(b,c)), parser đã tạo cây sai dù không có syntax error.
+If the AST is `Multiply(Add(a,b),c)` instead of `Add(a,Multiply(b,c))`, the parser built the wrong tree despite having no syntax errors.
 
-### 2.2. Snapshot AST chưa đủ
+### 2.2. AST snapshots alone are not enough
 
-Snapshot giúp nhìn thấy toàn bộ cây, nhưng nếu chỉ so sánh chuỗi serialize mà không kiểm tra semantics của node, test có thể bỏ sót lỗi. Nên kết hợp structural assertions, invariants và test hành vi downstream.
+Snapshots make the entire tree visible, but if tests only compare serialized text without checking node semantics, bugs can slip through. Combine structural assertions, invariants, and downstream behavioral tests.
 
-### 2.3. AST tests không thay thế parser tests
+### 2.3. AST tests do not replace parser tests
 
-Parser tests thường bao gồm acceptance/rejection của cú pháp. AST tests tập trung vào cấu trúc được tạo ra. Hai nhóm liên quan nhưng câu hỏi kiểm tra khác nhau.
+Parser tests usually cover syntactic acceptance and rejection. AST tests focus on the constructed tree structure. The two groups are related, but the questions they verify differ.
 
-## 3. Phạm vi kiểm thử AST
+## 3. Scope of AST Testing
 
-Có thể chia thành nhiều lớp:
+AST testing can be divided into multiple layers:
 
-| Lớp test | Mục tiêu |
+| Test layer | Objective |
 |---|---|
-| Node construction | Node type và field được tạo đúng |
-| Tree structure | Parent, child và thứ tự đúng |
-| Expression structure | Precedence, associativity và operand |
-| Literal tests | Giá trị và kiểu literal chính xác |
-| Source mapping | Range, token và line/column |
-| Desugaring tests | Syntax sugar được chuyển thành core nodes đúng |
-| Semantic annotation | Symbol/type metadata gắn đúng nếu thuộc AST contract |
-| Visitor tests | Duyệt cây và xử lý node đúng |
-| Transformation tests | Rewrite tạo cây hợp lệ |
-| Serialization tests | AST được serialize/deserialize đúng |
-| Property tests | Invariant đúng trên nhiều input |
-| Fuzz tests | Parser/AST builder chịu được input bất thường |
+| Node construction | Node types and fields are created accurately |
+| Tree structure | Parent, child, and ordering are right |
+| Expression structure | Precedence, associativity, and operands |
+| Literal tests | Literal values and types are accurate |
+| Source mapping | Ranges, tokens, and line/column |
+| Desugaring tests | Syntactic sugar transforms into proper core nodes |
+| Semantic annotations | Symbol/type metadata attached properly if part of AST contract |
+| Visitor tests | Tree traversal and node handling work properly |
+| Transformation tests | Rewrites produce valid trees |
+| Serialization tests | AST serializes/deserializes properly |
+| Property tests | Invariants hold across diverse inputs |
+| Fuzz tests | Parser/AST builder withstands abnormal inputs |
 
-Nên xác định ranh giới rõ: parser/AST tests không cần kiểm tra toàn bộ code generation nếu mục tiêu là xác nhận cây. Tuy nhiên, một số integration tests có thể xác nhận AST được downstream consumer hiểu đúng.
+Keep boundaries clear: parser/AST tests do not need to verify all of code generation if the goal is validating the tree. However, some integration tests can verify downstream consumers interpret the AST correctly.
 
-## 4. Thiết kế fixture đầu vào
+## 4. Designing Input Fixtures
 
-Fixture là source text nhỏ, tập trung vào một cấu trúc cụ thể. Fixture tốt giúp lỗi dễ đọc và ít phụ thuộc.
+A fixture is a small source text focused on a specific construct. Good fixtures keep failure output readable and reduce dependencies.
 
-Ví dụ:
+Example:
 
 ~~~text
 let answer = 42
 ~~~
 
-Fixture này có thể kiểm tra:
+This fixture can verify:
 
-- Root node là Module hoặc Program.
-- Có đúng một VariableDeclaration.
-- Tên biến là answer.
-- Initializer là IntegerLiteral.
-- Giá trị literal là 42.
-- Source span bao phủ đúng phần khai báo.
+- Root node is `Module` or `Program`.
+- Exactly one `VariableDeclaration` exists.
+- Variable name is `answer`.
+- Initializer is `IntegerLiteral`.
+- Literal value is `42`.
+- Source span covers the declaration properly.
 
-### 4.1. Fixture tối thiểu
+### 4.1. Minimal fixtures
 
-Mỗi fixture nên kiểm tra một khái niệm chính khi có thể. Ví dụ riêng cho function declaration, call expression, if statement và array literal giúp xác định test fail ở cấu trúc nào.
+Each fixture should test one primary concept when possible. Separate fixtures for function declarations, call expressions, `if` statements, and array literals make it clear which construct failed.
 
-### 4.2. Fixture tổng hợp
+### 4.2. Composite fixtures
 
-Ngoài fixture nhỏ, cần một số chương trình nhiều thành phần để kiểm tra quan hệ giữa declarations, scope nesting, expression lồng nhau và thứ tự statements.
+Beyond minimal fixtures, multi-construct programs are needed to test relationships between declarations, scope nesting, nested expressions, and statement order.
 
-### 4.3. Valid và invalid inputs
+### 4.3. Valid and invalid inputs
 
-AST tests chủ yếu kiểm tra cây từ input hợp lệ. Với input không hợp lệ, có thể kiểm tra error-recovery AST hoặc partial tree nếu parser có cam kết hỗ trợ. Không nên giả định mọi parser đều tạo AST đầy đủ sau syntax error.
+AST tests primarily inspect trees from valid inputs. For invalid inputs, you can test error-recovery ASTs or partial trees if the parser commits to supporting them. Do not assume every parser produces a full AST after a syntax error.
 
 ### 4.4. Fixture naming
 
-Tên fixture nên mô tả đặc điểm, ví dụ precedence-multiplication-before-addition.dsl hoặc nested-blocks.dsl. Tên test nên nói rõ invariant cần bảo vệ.
+Fixture names should describe the trait under test, such as `precedence-multiplication-before-addition.dsl` or `nested-blocks.dsl`. Test names should state the invariant being protected.
 
-## 5. Kiểm tra root và node types
+## 5. Checking the Root and Node Types
 
-Bước đầu tiên là xác nhận root node và các node con có đúng loại.
+The first step is verifying the root node and child nodes have the expected types.
 
-Ví dụ AST model:
+Example AST model:
 
 ~~~text
 Program
@@ -154,29 +154,29 @@ Program
     └── TypeDeclaration
 ~~~
 
-Test cần kiểm tra root có đúng loại, số lượng declaration và node type tại từng vị trí.
+Tests need to verify the root type, declaration count, and node type at each position.
 
 ### 5.1. Root node
 
-Một file DSL thường tạo Program, Module, Document hoặc CompilationUnit. Cần xác nhận root không null và mang đúng module identity nếu grammar có module declaration.
+A DSL file typically yields `Program`, `Module`, `Document`, or `CompilationUnit`. Verify the root is non-null and carries the right module identity if the grammar includes module declarations.
 
-### 5.2. Node count
+### 5.2. Node counts
 
-Kiểm tra số lượng node có thể phát hiện declaration bị mất hoặc tạo trùng. Tuy nhiên, count đơn thuần không đủ vì hai cây khác cấu trúc vẫn có thể cùng số node.
+Checking node counts catches missing or duplicated declarations. However, count alone is insufficient because two differently structured trees can have the same node count.
 
 ### 5.3. Node type assertions
 
-Nên assert loại node cụ thể ở các vị trí quan trọng thay vì chỉ so sánh tên class bằng string nếu framework cung cấp type-safe API.
+Assert concrete node types at key positions rather than comparing class names as strings if the framework provides a type-safe API.
 
 ### 5.4. Unknown node types
 
-Khi grammar được mở rộng, test visitor và transformer nên phát hiện node type mới chưa được xử lý. Có thể dùng exhaustive pattern matching hoặc default branch báo lỗi trong test.
+When the grammar expands, visitor and transformer tests should detect new unhandled node types. Exhaustive pattern matching or a failing default branch in tests can enforce this.
 
-## 6. Kiểm tra parent-child relationships
+## 6. Checking Parent-Child Relationships
 
-AST là cây có quan hệ sở hữu. Mỗi node con cần thuộc đúng parent, và cấu trúc không được có chu trình nếu mô hình định nghĩa là tree.
+An AST is an ownership tree. Every child node must belong to the right parent, and the structure must contain no cycles if modeled as a tree.
 
-Ví dụ:
+Example:
 
 ~~~text
 IfStatement
@@ -185,37 +185,37 @@ IfStatement
 └── elseBranch: Block
 ~~~
 
-Test có thể kiểm tra:
+Tests can verify:
 
-- Condition là child của IfStatement.
-- Then branch và else branch không bị hoán đổi.
-- Statements bên trong block thuộc đúng block.
-- Node không xuất hiện nhầm ở hai vị trí nếu containment yêu cầu một parent duy nhất.
-- Parent pointer, nếu có, trỏ ngược về node cha.
+- `condition` is a child of `IfStatement`.
+- `thenBranch` and `elseBranch` are not swapped.
+- Statements inside a block belong to the right block.
+- A node does not mistakenly appear in two places if containment requires a single parent.
+- Parent pointers, if present, point back to the parent node.
 
-### 6.1. Parent pointer
+### 6.1. Parent pointers
 
-Một số AST chỉ lưu cạnh parent-to-child; một số lưu thêm parent pointer. Nếu có parent pointer, test phải kiểm tra hai chiều nhất quán.
+Some ASTs store only parent-to-child edges; others also store parent pointers. When parent pointers exist, tests must check bidirectional consistency.
 
 ### 6.2. Shared nodes
 
-Một số representation dùng DAG thay vì tree và cho phép node dùng chung. Khi đó, test cần xác nhận semantics của sharing thay vì mặc định một node chỉ có một parent.
+Some representations use a DAG rather than a tree and allow shared nodes. In that case, tests must verify sharing semantics instead of assuming every node has a single parent.
 
 ### 6.3. Cycle detection
 
-AST tree không nên có cycle. Một lỗi trong transformer có thể vô tình gắn ancestor làm child. Test invariant hoặc traversal có visited set có thể phát hiện vòng lặp.
+An AST tree should not contain cycles. A bug in a transformer could accidentally attach an ancestor as a child. Invariant tests or traversals with a visited set can detect cycles.
 
-## 7. Kiểm thử precedence và associativity
+## 7. Testing Precedence and Associativity
 
-Expression parsing là nơi AST tests đặc biệt quan trọng. Grammar cần phản ánh precedence và associativity đúng.
+Expression parsing is where AST tests are especially critical. The grammar must reflect proper precedence and associativity.
 
-Ví dụ:
+Example:
 
 ~~~text
 a + b * c
 ~~~
 
-Cây mong đợi:
+Expected tree:
 
 ~~~text
 Add
@@ -227,17 +227,17 @@ Add
 
 ### 7.1. Precedence
 
-Toán tử có precedence cao hơn thường được nhóm trước. Test nên bao phủ nhiều cặp operator, ví dụ multiplication/addition, comparison/logical AND và logical AND/OR.
+Operators with higher precedence bind tighter first. Tests should cover multiple operator pairs, such as multiplication/addition, comparison/logical AND, and logical AND/OR.
 
 ### 7.2. Left associativity
 
-Với phép trừ thường có left associativity:
+Subtraction is typically left-associative:
 
 ~~~text
 a - b - c
 ~~~
 
-Cây mong đợi:
+Expected tree:
 
 ~~~text
 Subtract
@@ -247,76 +247,76 @@ Subtract
 └── c
 ~~~
 
-Nó tương đương (a - b) - c, không phải a - (b - c).
+It is equivalent to `(a - b) - c`, not `a - (b - c)`.
 
 ### 7.3. Right associativity
 
-Assignment hoặc exponentiation có thể right-associative tùy DSL:
+Assignment or exponentiation may be right-associative depending on the DSL:
 
 ~~~text
 a = b = c
 ~~~
 
-Nếu assignment right-associative, cây mong đợi là Assign(a, Assign(b,c)).
+If assignment is right-associative, the expected tree is `Assign(a, Assign(b,c))`.
 
 ### 7.4. Parentheses
 
-Ngoặc có thể thay đổi grouping:
+Parentheses can alter grouping:
 
 ~~~text
 (a + b) * c
 ~~~
 
-AST cần thể hiện Add là operand trái của Multiply. Nếu AST loại bỏ ParenthesizedExpression, grouping vẫn phải được bảo toàn.
+The AST must show `Add` as the left operand of `Multiply`. Even if the AST omits `ParenthesizedExpression`, the grouping must be preserved.
 
-### 7.5. Unary và binary operators
+### 7.5. Unary and binary operators
 
--a * b cần phân biệt unary minus với binary subtraction. Test nên kiểm tra node type và quan hệ operand.
+`-a * b` needs to distinguish unary minus from binary subtraction. Tests should verify node types and operand relationships.
 
 ### 7.6. Chaining
 
-Các biểu thức như a.b(c).d cần kiểm tra chuỗi member access và call được lồng đúng thứ tự.
+Expressions like `a.b(c).d` need tests confirming chained member accesses and calls are nested in the right order.
 
-## 8. Literal và identifier
+## 8. Literals and Identifiers
 
-Literal là các giá trị viết trực tiếp trong source; identifier là tên tham chiếu đến symbol hoặc declaration.
+Literals are values written directly in source; identifiers are names referencing symbols or declarations.
 
-Các literal thường gặp:
+Common literals:
 
-- Integer và decimal.
-- String.
-- Boolean.
+- Integers and decimals.
+- Strings.
+- Booleans.
 - Null.
 - Date/time.
 - Duration.
-- Array/object literal.
-- Enum literal hoặc domain-specific literal.
+- Array/object literals.
+- Enum literals or domain-specific literals.
 
 ### 8.1. Numeric literals
 
-Test cần kiểm tra giá trị, radix, dấu, separator, precision và overflow behavior theo contract. Ví dụ 1_000 có thể parse thành số 1000 nếu grammar cho phép separator.
+Tests need to check values, radices, signs, separators, precision, and overflow behavior per contract. For example, `1_000` may parse as `1000` if the grammar allows separators.
 
 ### 8.2. String literals
 
-Kiểm tra escape sequence, Unicode, multiline string, raw string và quote style nếu semantics có phân biệt. Giá trị AST thường là decoded string, không phải toàn bộ token source.
+Check escape sequences, Unicode, multiline strings, raw strings, and quote styles if semantics distinguish them. The AST value is typically the decoded string rather than the raw source token.
 
-### 8.3. Boolean và null
+### 8.3. Booleans and null
 
-Xác nhận true, false và null tạo đúng literal node và không bị parse thành identifier.
+Verify `true`, `false`, and `null` create the right literal nodes and are not parsed as identifiers.
 
-### 8.4. Identifier
+### 8.4. Identifiers
 
-Kiểm tra tên, case sensitivity, Unicode identifier rules và qualified name segments. Không nên dùng test chỉ so sánh source text nếu AST lưu normalized name.
+Check names, case sensitivity, Unicode identifier rules, and qualified name segments. Avoid tests that only compare raw source text if the AST stores normalized names.
 
 ### 8.5. Qualified names
 
-Ví dụ sales.Order.total có thể tạo QualifiedName với ba segment hoặc chuỗi đã chuẩn hóa. Test cần phản ánh representation được chọn và bảo đảm thứ tự segment không đổi.
+For instance, `sales.Order.total` may create a `QualifiedName` with three segments or a normalized string. Tests must match the chosen representation and ensure segment order does not change.
 
-## 9. Declarations và statements
+## 9. Declarations and Statements
 
-AST cần phân biệt declaration tạo symbol với statement điều khiển hoặc thực hiện hành động.
+The AST must distinguish declarations that introduce symbols from statements that control flow or perform actions.
 
-Ví dụ:
+Example:
 
 ~~~text
 module sales
@@ -329,7 +329,7 @@ function total(price: Money, quantity: Integer) {
 }
 ~~~
 
-Test có thể kiểm tra:
+Tests can verify:
 
 - Module declaration.
 - Type declaration.
@@ -337,29 +337,29 @@ Test có thể kiểm tra:
 - Function declaration.
 - Parameter list.
 - Return statement.
-- Body block và statement ordering.
+- Body block and statement ordering.
 
 ### 9.1. Declaration order
 
-Nếu DSL giữ thứ tự source, danh sách declaration phải có cùng thứ tự. Nếu compiler chuẩn hóa thứ tự, cần kiểm tra contract chuẩn hóa đó.
+If the DSL preserves source order, the declaration list must maintain the same order. If the compiler normalizes order, test that normalization contract.
 
 ### 9.2. Optional sections
 
-Một declaration có thể có annotation, generic parameters, modifiers hoặc body tùy chọn. Test cần bao phủ trường hợp có và không có từng phần.
+A declaration may have optional annotations, generic parameters, modifiers, or bodies. Tests should cover both presence and absence of each part.
 
 ### 9.3. Nested declarations
 
-Một số DSL cho phép type hoặc function lồng trong namespace/module. Test phải xác nhận containment và qualified name được tạo đúng.
+Some DSLs allow nested types or functions inside namespaces/modules. Tests must verify containment and generated qualified names.
 
-### 9.4. Statement sequence
+### 9.4. Statement sequences
 
-Trong block, thứ tự statements có ý nghĩa. AST không được chuyển hoặc bỏ statement khi parse.
+Inside a block, statement order is meaningful. The AST must neither reorder nor drop statements during parsing.
 
-## 10. Kiểm thử type syntax và generic nodes
+## 10. Testing Type Syntax and Generic Nodes
 
-DSL có thể có type annotation, generic type, union, optional type hoặc function type.
+DSLs may support type annotations, generic types, unions, optional types, or function types.
 
-Ví dụ:
+Example:
 
 ~~~text
 let orders: List<Order>
@@ -367,65 +367,65 @@ let result: Money | Error
 let callback: (Order) -> Boolean
 ~~~
 
-Test cần xác nhận:
+Tests must verify:
 
-- Type reference được tạo đúng node.
-- Generic arguments giữ đúng thứ tự.
-- Union type có đủ member.
-- Optional type được biểu diễn đúng.
-- Function type giữ parameter và return type.
-- Nested generic không bị tách sai dấu phân cách.
+- Type references build the right nodes.
+- Generic arguments keep their order.
+- Union types include all members.
+- Optional types are represented properly.
+- Function types retain parameters and return types.
+- Nested generics are not mis-split at delimiters.
 
-### 10.1. Type syntax và resolved type
+### 10.1. Type syntax and resolved types
 
-AST có thể giữ TypeReference node; semantic analyzer sau đó mới resolve thành TypeSymbol. Test AST không nên nhầm hai tầng này nếu chúng được tách riêng.
+The AST may keep `TypeReference` nodes; the semantic analyzer later resolves them into `TypeSymbol`. AST tests should not conflate these two layers when separated.
 
 ### 10.2. Generic parameters
 
-Kiểm tra tên parameter, constraints, default type và thứ tự. Với nested generics, cần test độ sâu và grouping.
+Check parameter names, constraints, default types, and ordering. For nested generics, test depth and grouping.
 
-### 10.3. Optional và nullable
+### 10.3. Optional and nullable
 
-Cần phân biệt type optional với giá trị null nếu DSL có hai khái niệm riêng. AST phải giữ đúng marker hoặc node tương ứng.
+Distinguish optional types from `null` values if the DSL separates the two concepts. The AST must keep the appropriate marker or node.
 
-## 11. Source spans và source mapping
+## 11. Source Spans and Source Mapping
 
-Source location giúp compiler gắn diagnostic, editor highlight và refactoring vào đúng đoạn văn bản.
+Source locations enable the compiler to attach diagnostics, editor highlights, and refactorings to the right text spans.
 
-Một node có thể lưu:
+A node may store:
 
 - Start offset.
 - End offset.
 - Start line/column.
 - End line/column.
-- Token hoặc source slice.
+- Tokens or source slices.
 - URI/resource identity.
 
-### 11.1. Range inclusive/exclusive
+### 11.1. Inclusive vs. exclusive ranges
 
-Cần xác định end offset là inclusive hay exclusive. Hầu hết editor protocol dùng end-exclusive range; test phải phản ánh quy ước cụ thể để tránh lệch ký tự.
+Determine whether the end offset is inclusive or exclusive. Most editor protocols use end-exclusive ranges; tests must follow the exact convention to avoid off-by-one character bugs.
 
-### 11.2. Whitespace và comments
+### 11.2. Whitespace and comments
 
-Node range có thể chỉ bao phủ token hoặc bao phủ toàn construct. Comment có thể nằm trong trivia riêng. Test nên xác nhận range theo contract, không suy đoán.
+Node ranges may cover only tokens or the full construct. Comments may reside in separate trivia. Tests should verify ranges per contract rather than guessing.
 
 ### 11.3. Unicode
 
-UTF-8 byte offset, UTF-16 code unit và Unicode code point có thể khác nhau. Fixture có ký tự ngoài ASCII hoặc emoji giúp kiểm tra chuyển đổi offset.
+UTF-8 byte offsets, UTF-16 code units, and Unicode code points can differ. Fixtures with non-ASCII characters or emojis help verify offset conversion.
 
 ### 11.4. Multiline constructs
 
-String nhiều dòng, block và expression xuống dòng cần có line/column chính xác. Test nên kiểm tra cả start và end.
+Multiline strings, blocks, and wrapped expressions must have accurate line/column positions. Tests should verify both start and end.
 
 ### 11.5. Generated nodes
 
-Node được tạo bởi desugaring có thể không có source span trực tiếp. Có thể giữ origin mapping về source construct. Test cần xác nhận generated node có thể truy ngược về vị trí nguồn khi tooling yêu cầu.
+Nodes produced by desugaring may lack a direct source span. They can keep an origin mapping back to the source construct. Tests need to confirm generated nodes trace back to source locations when tooling requires it.
 
-## 12. Error recovery và partial AST
+## 12. Error Recovery and Partial ASTs
 
-Editor thường parse khi người dùng đang gõ, nên source có thể chưa hoàn chỉnh. Một số parser tạo partial AST và error nodes thay vì từ chối toàn bộ file.
+Editors frequently parse while the user is typing, so source can be incomplete. Some parsers produce partial ASTs and error nodes instead of rejecting the entire file.
 
-Ví dụ:
+Example:
 
 ~~~text
 function calculate(price: Money {
@@ -435,57 +435,57 @@ function calculate(price: Money {
 
 ### 12.1. Error nodes
 
-Nếu model có ErrorNode hoặc MissingToken node, test cần kiểm tra vị trí và loại lỗi được tạo. Error node nên chứa đủ thông tin để diagnostic và editor hoạt động.
+If the model has `ErrorNode` or `MissingToken` nodes, tests must verify the positions and error kinds created. Error nodes should retain enough information for diagnostics and editor features to work.
 
 ### 12.2. Partial declarations
 
-Parser có thể tạo FunctionDeclaration dù thiếu dấu ngoặc hoặc body chưa hoàn chỉnh. Các field chưa có cần được biểu diễn nhất quán, ví dụ null, empty list hoặc missing-node marker.
+The parser can produce a `FunctionDeclaration` even with a missing parenthesis or incomplete body. Unpopulated fields must be represented consistently, such as null, empty lists, or missing-node markers.
 
-### 12.3. Không crash khi AST không hoàn chỉnh
+### 12.3. No crashes on incomplete ASTs
 
-Visitor, validator và content assist có thể được gọi trên partial AST. Unit tests nên xác nhận chúng xử lý trạng thái thiếu dữ liệu mà không ném exception ngoài dự kiến.
+Visitors, validators, and content assist may be invoked on a partial AST. Unit tests should confirm they handle missing data states without unexpected exceptions.
 
-### 12.4. Error recovery không được làm hỏng node lân cận
+### 12.4. Error recovery must not corrupt adjacent nodes
 
-Một lỗi trong declaration không nên khiến parser mất toàn bộ các declaration sau nếu grammar có recovery strategy. Test nên đặt lỗi giữa hai cấu trúc hợp lệ rồi kiểm tra node sau vẫn được tạo.
+An error in one declaration should not cause the parser to lose all subsequent declarations if the grammar has a recovery strategy. Tests should place an error between two valid constructs and verify the subsequent node is still built.
 
-## 13. Syntax sugar và desugaring
+## 13. Syntactic Sugar and Desugaring
 
-Syntax sugar là cú pháp tiện dụng được chuyển thành một dạng core representation đơn giản hơn.
+Syntactic sugar is a convenient syntax transformed into a simpler core representation.
 
-Ví dụ DSL cho phép:
+Example if the DSL allows:
 
 ~~~text
 x += 1
 ~~~
 
-Desugaring có thể tạo:
+Desugaring may produce:
 
 ~~~text
 x = x + 1
 ~~~
 
-### 13.1. Kiểm tra trước và sau desugaring
+### 13.1. Checking before and after desugaring
 
-Có thể test AST thô từ parser và AST sau normalization riêng biệt. Mỗi bước có contract khác nhau.
+Raw ASTs from the parser and normalized ASTs can be tested separately. Each stage has a different contract.
 
-### 13.2. Semantics phải được bảo toàn
+### 13.2. Semantics must be preserved
 
-Desugaring không được thay đổi thứ tự đánh giá hoặc số lần đánh giá expression. Ví dụ nếu target có side effect, rewrite cần tránh evaluate hai lần.
+Desugaring must not change evaluation order or evaluation count of expressions. For example, if the target has side effects, rewrites must avoid evaluating it twice.
 
 ### 13.3. Source origin
 
-Node mới tạo nên giữ origin mapping để diagnostics trên core node có thể hiển thị vị trí syntax sugar ban đầu.
+Newly created nodes should retain origin mapping so diagnostics on core nodes can show the original syntactic sugar location.
 
 ### 13.4. Idempotence
 
-Một số normalization pass nên idempotent: chạy lại không tiếp tục thay đổi cây. Có thể kiểm tra bằng cách serialize hoặc structural compare sau một và hai lần chạy.
+Some normalization passes should be idempotent: running them again must not keep altering the tree. This can be verified by serializing or structurally comparing after one and two runs.
 
-## 14. AST visitors và tree traversal
+## 14. AST Visitors and Tree Traversal
 
-Visitor là cách phổ biến để duyệt AST theo node type.
+The visitor pattern is a common way to traverse an AST by node type.
 
-Ví dụ interface khái niệm:
+Conceptual interface example:
 
 ~~~java
 interface AstVisitor<R> {
@@ -498,35 +498,35 @@ interface AstVisitor<R> {
 
 ### 14.1. Visitor coverage
 
-Khi thêm node type mới, visitor cần có cách xử lý rõ. Test có thể tạo một fixture chứa mọi node type hoặc dùng exhaustive visitor để phát hiện trường hợp chưa được xử lý.
+When adding a new node type, visitors need explicit handling. Tests can build a fixture containing every node type or use an exhaustive visitor to detect unhandled cases.
 
 ### 14.2. Traversal order
 
-Pre-order, post-order và in-order có ý nghĩa khác nhau. Test cần xác nhận traversal thực hiện theo contract, đặc biệt khi consumer dựa vào thứ tự để tạo output.
+Pre-order, post-order, and in-order traversals have different meanings. Tests must confirm traversal follows the contract, especially when consumers depend on order to build output.
 
 ### 14.3. Short-circuit traversal
 
-Một visitor có thể dừng khi tìm thấy node phù hợp. Test nên xác nhận callback không được gọi tiếp sau khi visitor yêu cầu stop.
+A visitor may stop when it finds a matching node. Tests should verify callbacks stop being invoked once the visitor requests termination.
 
 ### 14.4. Null/optional children
 
-Visitor cần xử lý optional body, else branch hoặc initializer bị thiếu. Test partial AST giúp bảo đảm traversal không dereference null.
+Visitors must handle missing optional bodies, else branches, or initializers. Testing partial ASTs ensures traversals do not dereference null.
 
 ### 14.5. Parent traversal
 
-Nếu visitor có thể đi lên parent, cần tránh vòng lặp vô hạn khi cấu trúc có shared nodes hoặc parent pointer.
+If a visitor can walk up to parents, prevent infinite loops when the structure contains shared nodes or parent pointers.
 
-## 15. AST transformations
+## 15. AST Transformations
 
-Compiler có thể biến đổi AST qua nhiều pass: desugaring, constant folding, normalization, lowering hoặc instrumentation.
+A compiler may transform the AST across multiple passes: desugaring, constant folding, normalization, lowering, or instrumentation.
 
-Ví dụ constant folding:
+Constant folding example:
 
 ~~~text
 2 * (3 + 4)
 ~~~
 
-Có thể được biến đổi thành:
+May be transformed into:
 
 ~~~text
 14
@@ -534,29 +534,29 @@ Có thể được biến đổi thành:
 
 ### 15.1. Structural assertions
 
-Sau transformation, test kiểm tra node type, value, child count và invariant. Không chỉ kiểm tra output text vì serializer có thể che lỗi cấu trúc.
+After transformation, tests check node types, values, child counts, and invariants. Do not only check output text because serializers can mask structural bugs.
 
-### 15.2. Preserve source mapping
+### 15.2. Preserving source mapping
 
-Transformation nên giữ source origin cho node được thay thế. Diagnostic sau optimization vẫn cần trỏ về source DSL.
+Transformations should preserve source origins for replaced nodes. Diagnostics after optimization still need to point back to DSL source.
 
-### 15.3. Preserve semantics
+### 15.3. Preserving semantics
 
-Test có thể so sánh evaluation của AST trước và sau transformation trên input mẫu. Với expression thuần, kết quả phải tương đương.
+Tests can compare evaluation of the AST before and after transformation on sample inputs. For pure expressions, results must be equivalent.
 
 ### 15.4. Transformation ordering
 
-Các pass có thể phụ thuộc nhau. Ví dụ desugaring cần chạy trước type lowering. Integration tests cần xác nhận pipeline pass theo đúng thứ tự.
+Passes can depend on one another. For example, desugaring needs to run before type lowering. Integration tests must confirm the pipeline runs passes in the right order.
 
-### 15.5. Immutable và mutable AST
+### 15.5. Immutable and mutable ASTs
 
-Nếu AST immutable, transformation thường tạo cây mới; nếu mutable, cần kiểm tra mutation không làm hỏng node dùng chung. Test cần tuân theo ownership model đã chọn.
+If the AST is immutable, transformations typically return a new tree; if mutable, check that mutations do not corrupt shared nodes. Tests must follow the chosen ownership model.
 
-## 16. Snapshot/golden tests
+## 16. Snapshot/Golden Tests
 
-Snapshot test serialize AST thành dạng dễ đọc rồi so sánh với expected file.
+Snapshot tests serialize the AST into a readable format and compare it with an expected file.
 
-Ví dụ snapshot:
+Example snapshot:
 
 ~~~text
 Program
@@ -567,33 +567,33 @@ Program
         value: 42
 ~~~
 
-### 16.1. Ưu điểm
+### 16.1. Advantages
 
-- Dễ xem toàn bộ cây.
-- Diff cho biết cấu trúc thay đổi.
-- Hữu ích khi grammar hoặc AST model được refactor.
-- Có thể lưu nhiều fixture mà không cần viết assertion dài.
+- Easy to see the whole tree.
+- Diffs reveal structural changes.
+- Useful when refactoring grammars or AST models.
+- Allows storing many fixtures without writing long assertions.
 
-### 16.2. Hạn chế
+### 16.2. Limitations
 
-- Snapshot có thể thay đổi do formatting hoặc node metadata không quan trọng.
-- Expected output dài khó review.
-- Test có thể chấp nhận thay đổi sai nếu snapshot được cập nhật máy móc.
-- Khó biểu đạt invariant tổng quát chỉ bằng so sánh text.
+- Snapshots may change due to formatting or unimportant node metadata.
+- Long expected outputs are hard to review.
+- Tests may accept wrong changes if snapshots are updated mechanically.
+- Hard to express general invariants via text comparison alone.
 
-### 16.3. Chuẩn hóa snapshot
+### 16.3. Normalizing snapshots
 
-Nên bỏ dữ liệu không ổn định như absolute path, random ID hoặc timestamp nếu chúng không thuộc contract. Giữ source range khi đó là điều cần kiểm tra.
+Strip unstable data such as absolute paths, random IDs, or timestamps if not part of the contract. Retain source ranges when those are under test.
 
-### 16.4. Review snapshot changes
+### 16.4. Reviewing snapshot changes
 
-Khi cập nhật snapshot, reviewer cần hiểu vì sao cây thay đổi: grammar mới, semantics mới hay regression. Không nên tự động accept mọi snapshot diff.
+When updating a snapshot, reviewers must understand why the tree changed: new grammar, new semantics, or regression. Never automatically accept every snapshot diff.
 
-## 17. Structural assertions
+## 17. Structural Assertions
 
-Structural assertions kiểm tra từng phần của AST bằng API type-safe.
+Structural assertions verify individual parts of the AST through a type-safe API.
 
-Ví dụ pseudocode:
+Pseudocode example:
 
 ~~~java
 Program program = parser.parse("let answer = 42");
@@ -613,83 +613,83 @@ IntegerLiteral literal =
 assertThat(literal.value()).isEqualTo(42);
 ~~~
 
-### 17.1. Assert node type trước khi cast
+### 17.1. Assert node type before casting
 
-Test nên assert type trước khi cast để lỗi có thông báo dễ hiểu. Nếu language hoặc test framework hỗ trợ typed accessors, ưu tiên chúng.
+Tests should assert type before casting so failure messages are informative. If the language or test framework supports typed accessors, prefer them.
 
 ### 17.2. Assert child order
 
-Dùng list assertion để xác nhận statement/declaration order. Không chuyển danh sách thành set nếu thứ tự có ý nghĩa.
+Use list assertions to confirm statement/declaration order. Do not convert lists to sets when order is meaningful.
 
 ### 17.3. Assert absence
 
-Kiểm tra node không tồn tại cũng quan trọng, ví dụ punctuation token không được tạo thành semantic node hoặc một declaration không bị nhân đôi.
+Checking that a node does not exist is also important, such as verifying punctuation tokens do not become semantic nodes or a declaration is not duplicated.
 
-### 17.4. Assert source range
+### 17.4. Assert source ranges
 
-So sánh offset/range với vị trí dự kiến từ fixture. Nên tạo helper để chuyển line/column và test encoding nhất quán.
+Compare offsets/ranges against expected positions from the fixture. Create helpers to translate line/column positions and test encoding consistently.
 
-## 18. Property-based testing cho AST
+## 18. Property-Based Testing for ASTs
 
-Property-based testing sinh nhiều input theo generator rồi kiểm tra invariant thay vì chỉ dùng một vài fixture cố định.
+Property-based testing generates numerous inputs via generators and checks invariants instead of relying solely on fixed fixtures.
 
-Các property hữu ích:
+Useful properties:
 
-- Mọi node con có loại phù hợp với grammar.
-- Tree không có cycle nếu model yêu cầu tree.
-- Serialize rồi parse lại giữ cấu trúc theo semantics được hỗ trợ.
-- Mọi source range nằm trong giới hạn source.
-- Declaration list giữ thứ tự source nếu contract yêu cầu.
-- Visitor có thể duyệt toàn cây mà không crash.
-- Desugaring giữ kết quả đánh giá cho expression thuần.
-- Node ID không trùng trong phạm vi cần duy nhất.
+- Every child node has a type permitted by the grammar.
+- The tree has no cycles if the model requires a tree.
+- Serializing then reparsing preserves structure per supported semantics.
+- Every source range lies within source bounds.
+- Declaration lists preserve source order if required by contract.
+- Visitors can traverse the entire tree without crashing.
+- Desugaring preserves evaluation results for pure expressions.
+- Node IDs do not collide within scopes requiring uniqueness.
 
 ### 18.1. AST generators
 
-Có thể sinh AST hợp lệ trước rồi serialize thành DSL source. Parse lại source và so sánh cấu trúc. Cách này giúp kiểm tra parser trên nhiều dạng lồng nhau.
+You can generate valid ASTs first and serialize them into DSL source. Reparse the source and compare structures. This exercises the parser across many nested forms.
 
 ### 18.2. Bounded depth
 
-Generator cần giới hạn độ sâu expression/block để tránh tạo input quá lớn và test quá chậm. Có thể tăng depth theo một số mức để kiểm tra recursion.
+Generators need expression/block depth limits to avoid overly large inputs and slow tests. Depth can be stepped across levels to test recursion.
 
 ### 18.3. Shrinking
 
-Khi property fail, shrinking tìm input nhỏ hơn vẫn tái hiện lỗi. Một expression 200 node có thể được rút về a + b * c, giúp hiểu lỗi precedence.
+When a property fails, shrinking finds a smaller input still reproducing the bug. A 200-node expression can shrink down to `a + b * c`, clarifying a precedence bug.
 
 ### 18.4. Deterministic seeds
 
-Ghi seed khi test fail để có thể tái hiện. CI nên lưu seed và minimized input trong failure artifact.
+Log the seed when a test fails so it can be reproduced. CI should save the seed and minimized input in failure artifacts.
 
-## 19. Fuzz testing parser và AST builder
+## 19. Fuzz Testing the Parser and AST Builder
 
-Fuzz testing đưa input ngẫu nhiên hoặc biến đổi vào parser để tìm crash, hang, stack overflow và lỗi memory.
+Fuzz testing feeds random or mutated inputs to the parser to detect crashes, hangs, stack overflows, and memory bugs.
 
-Các kỹ thuật:
+Techniques:
 
-- Mutation-based fuzzing: thay token, xóa dấu ngoặc, chèn ký tự.
-- Grammar-based fuzzing: sinh source theo grammar rồi biến đổi nhẹ.
-- Coverage-guided fuzzing: ưu tiên input đi qua code path mới.
-- Differential fuzzing: so sánh parser hoặc implementation khác nhau nếu có.
+- Mutation-based fuzzing: swap tokens, drop delimiters, insert characters.
+- Grammar-based fuzzing: generate source from the grammar then mutate slightly.
+- Coverage-guided fuzzing: prioritize inputs reaching new code paths.
+- Differential fuzzing: compare different parsers or implementations if available.
 
-### 19.1. Fuzz invalid inputs
+### 19.1. Fuzzing invalid inputs
 
-Input sai cú pháp vẫn cần được xử lý an toàn. Parser không nên crash hoặc treo vô hạn khi gặp chuỗi dấu ngoặc, token lạ hoặc nesting sâu.
+Syntactically invalid inputs must still be handled safely. The parser should not crash or hang infinitely on long delimiter chains, unknown tokens, or deep nesting.
 
-### 19.2. Fuzz Unicode
+### 19.2. Fuzzing Unicode
 
-Kiểm tra ký tự combining, surrogate pairs, ký tự không hợp lệ theo encoding và identifier Unicode nếu DSL hỗ trợ.
+Test combining characters, surrogate pairs, encoding-invalid sequences, and Unicode identifiers if supported by the DSL.
 
 ### 19.3. Resource limits
 
-Giới hạn input size, nesting depth và thời gian parse. Fuzz test có thể phát hiện denial-of-service do recursion hoặc backtracking quá mức.
+Bound input size, nesting depth, and parse time. Fuzz tests can uncover denial-of-service issues from excessive recursion or backtracking.
 
 ### 19.4. Regression corpus
 
-Mọi input từng làm parser crash nên được lưu thành regression fixture sau khi sửa lỗi.
+Every input that once crashed the parser should be saved as a regression fixture after fixing the bug.
 
-## 20. Round-trip và serialization tests
+## 20. Round-Trip and Serialization Tests
 
-Một số DSL cần chuyển AST thành source và parse lại.
+Some DSLs need to serialize an AST back to source and reparse it.
 
 ~~~text
 source
@@ -703,77 +703,77 @@ source
 
 ### 20.1. Structural round-trip
 
-Nếu serializer chuẩn hóa format, source2 không cần giống byte-for-byte source ban đầu. Điều quan trọng là AST2 tương đương AST theo semantics được hỗ trợ.
+If the serializer normalizes formatting, `source2` does not need to match the original source byte-for-byte. What matters is that `AST2` is equivalent to `AST` under supported semantics.
 
 ### 20.2. Comment preservation
 
-Nếu serializer phải giữ comment, test cần xác nhận comment và vị trí tương đối không bị mất. Nếu AST không giữ comment, cần test node/trivia model riêng.
+If the serializer must preserve comments, tests need to confirm comments and their relative positions are not lost. If the AST discards comments, test the separate node/trivia model.
 
 ### 20.3. Canonical formatting
 
-Nếu serializer tạo canonical form, có thể kiểm tra serialize lần thứ hai không thay đổi output. Đây là idempotence của formatting.
+If the serializer produces a canonical form, verify that serializing a second time leaves output unchanged. This is formatting idempotence.
 
 ### 20.4. Unsupported constructs
 
-Nếu AST có node không thể serialize, serializer cần báo lỗi rõ thay vì tạo source sai hoặc bỏ node âm thầm.
+If the AST contains a node that cannot be serialized, the serializer must report a clear error rather than emitting invalid source or silently dropping the node.
 
-## 21. AST và semantic analysis
+## 21. ASTs and Semantic Analysis
 
-Semantic analyzer thường duyệt AST để resolve symbol, kiểm tra type và phát diagnostic. Một số test có thể xác nhận AST cung cấp đủ thông tin cho các bước này.
+The semantic analyzer typically traverses the AST to resolve symbols, check types, and emit diagnostics. Some tests verify the AST carries sufficient information for these stages.
 
-Ví dụ:
+Example:
 
 ~~~text
 let price: Money = 100
 ~~~
 
-AST có thể đúng về cú pháp nhưng type checker phát hiện literal số không tương thích với Money nếu DSL không có implicit conversion.
+The AST may be syntactically valid, while the type checker detects that a numeric literal is incompatible with `Money` if the DSL lacks implicit conversion.
 
-### 21.1. Giữ ranh giới test
+### 21.1. Keeping test boundaries clear
 
-AST test xác nhận node và field được parse đúng. Semantic test xác nhận tên resolve, kiểu hợp lệ và rule miền. Nên tách để biết lỗi nằm ở parser hay analyzer.
+AST tests verify nodes and fields are parsed properly. Semantic tests verify names resolve, types are valid, and domain rules hold. Separating them clarifies whether a bug lies in the parser or analyzer.
 
 ### 21.2. AST annotations
 
-Nếu semantic pass gắn symbol hoặc type metadata lên node, cần test lifecycle: metadata được tạo, invalidated và cập nhật khi source thay đổi.
+If semantic passes attach symbol or type metadata onto nodes, test the lifecycle: metadata is created, invalidated, and updated when source changes.
 
 ### 21.3. Unresolved references
 
-AST vẫn có thể chứa Reference node chưa resolve. Không nên coi unresolved symbol là parser failure nếu linking được thực hiện ở pass sau.
+An AST may still contain unresolved `Reference` nodes. Do not treat unresolved symbols as parser failures when linking runs in a later pass.
 
 ### 21.4. Error-tolerant analysis
 
-Editor có thể chạy semantic analysis trên partial AST. Test cần xác nhận analyzer bỏ qua hoặc báo lỗi phù hợp khi node thiếu child.
+Editors may run semantic analysis on partial ASTs. Tests must confirm the analyzer skips or reports appropriate errors when nodes lack children.
 
-## 22. Incremental parsing và AST updates
+## 22. Incremental Parsing and AST Updates
 
-IDE thường không parse toàn bộ project từ đầu sau mỗi ký tự. Incremental parser có thể cập nhật một phần AST khi document thay đổi.
+IDEs usually do not reparse an entire project from scratch on every character typed. Incremental parsers can update part of the AST when a document changes.
 
 ### 22.1. Document versions
 
-AST cần gắn với version của source snapshot. Diagnostic hoặc semantic result từ version cũ không nên được áp dụng nhầm vào version mới.
+The AST must be tied to the version of the source snapshot. Diagnostics or semantic results from an older version must not be applied mistakenly to a newer version.
 
 ### 22.2. Node identity
 
-Một số editor cần giữ identity của node không thay đổi để duy trì selection, outline hoặc cache. Incremental parser có thể reuse node; test cần xác nhận quy tắc reuse nếu đó là contract.
+Some editors need to preserve the identity of unchanged nodes to maintain selections, outlines, or caches. Incremental parsers may reuse nodes; tests must confirm reuse rules if part of the contract.
 
 ### 22.3. Edit locality
 
-Một thay đổi trong function A không nên làm mất node identity hoặc metadata của function B nếu implementation hứa hỗ trợ reuse. Có thể kiểm tra bằng fixture nhiều declaration.
+An edit inside function `A` should not discard node identities or metadata of function `B` if the implementation promises reuse. Multi-declaration fixtures can verify this.
 
 ### 22.4. Invalidation
 
-Thay đổi một declaration có thể ảnh hưởng symbol references ở nhiều file. AST update và semantic cache invalidation là hai lớp khác nhau; test cần phân biệt parser update với downstream reanalysis.
+Changing one declaration can affect symbol references across multiple files. AST updates and semantic cache invalidation are two distinct layers; tests must separate parser updates from downstream reanalysis.
 
 ### 22.5. Concurrent edits
 
-Nếu parse task cũ hoàn thành sau task mới, kết quả cũ không được ghi đè AST mới. Test có thể dùng controlled executor để mô phỏng completion order.
+If an older parse task completes after a newer task, stale results must not overwrite the newer AST. Tests can use a controlled executor to simulate completion order.
 
-## 23. Kiểm thử AST trong framework và DSL model
+## 23. Testing ASTs in Frameworks and DSL Models
 
-Framework như Xtext có thể tạo EMF model từ grammar. AST tests khi đó kiểm tra EObject, containment references, attributes và cross-reference nodes theo model contract.
+Frameworks like Xtext can generate EMF models from grammars. AST tests then inspect `EObject`, containment references, attributes, and cross-reference nodes per the model contract.
 
-Ví dụ model khái niệm:
+Conceptual model example:
 
 ~~~text
 Workflow
@@ -787,25 +787,25 @@ CallStep
 
 ### 23.1. Containment
 
-Kiểm tra child object nằm trong containment feature đúng và container pointer nhất quán.
+Verify child objects belong to the right containment feature and container pointers are consistent.
 
-### 23.2. Cross-reference
+### 23.2. Cross-references
 
-Parser có thể tạo proxy hoặc reference node trước khi linking. AST/model test cần phân biệt parse structure với resolved EObject.
+The parser may create proxies or reference nodes before linking. AST/model tests must distinguish parsed structure from resolved `EObject`s.
 
-### 23.3. EMF resource
+### 23.3. EMF resources
 
-Nếu DSL dùng Resource, test nên kiểm tra URI, resource contents, diagnostics và resource set khi có import nhiều file.
+If the DSL uses `Resource`, tests should check URIs, resource contents, diagnostics, and resource sets when importing multiple files.
 
 ### 23.4. Generated model code
 
-Không sửa generated model để làm test pass. Test phải dùng metamodel/generated classes được sinh từ grammar hoặc Ecore source.
+Do not modify generated models just to make tests pass. Tests must use the metamodel/generated classes produced from the grammar or Ecore source.
 
-## 24. Test organization và test helpers
+## 24. Test Organization and Test Helpers
 
-Một bộ AST test tốt nên có cấu trúc rõ ràng và helper dùng lại.
+A strong AST test suite should have a clean layout and reusable helpers.
 
-Ví dụ thư mục:
+Directory example:
 
 ~~~text
 src/test/
@@ -828,27 +828,27 @@ src/test/
     └── SourcePositionHelper
 ~~~
 
-### 24.1. Parse helper
+### 24.1. Parse helpers
 
-Helper có thể parse source và trả AST root, đồng thời báo diagnostic nếu input không hợp lệ. Khi test invalid input, helper nên cho phép kiểm tra partial result.
+Helpers can parse source and return the AST root while reporting diagnostics on invalid input. When testing invalid input, helpers should allow inspecting partial results.
 
-### 24.2. AST assertion library
+### 24.2. AST assertion libraries
 
-Có thể tạo assertion như hasNodeType, hasName, hasChildAt, hasRange hoặc matchesSnapshot. Helper nên tạo failure message mô tả path của node trong cây.
+Build assertions such as `hasNodeType`, `hasName`, `hasChildAt`, `hasRange`, or `matchesSnapshot`. Helpers should produce failure messages identifying the failing node's path in the tree.
 
 ### 24.3. Path notation
 
-Đường dẫn như Program.declarations[0].body.statements[1] giúp xác định node fail mà không phải in toàn bộ AST.
+Paths like `Program.declarations[0].body.statements[1]` help pinpoint the failing node without printing the entire AST.
 
 ### 24.4. Fixture utilities
 
-Nếu fixture dùng file, helper nên chuẩn hóa encoding và line endings. Không phụ thuộc current working directory hoặc absolute path của máy developer.
+If fixtures use files, helpers should normalize encodings and line endings. Avoid depending on current working directory or absolute paths on developer machines.
 
 ### 24.5. Test isolation
 
-Parser state, symbol cache và global registry không nên rò giữa tests. Mỗi test cần resource context riêng hoặc reset state theo contract.
+Parser state, symbol caches, and global registries must not leak between tests. Each test needs an isolated resource context or explicit state reset per contract.
 
-## 25. Ví dụ tổng hợp: kiểm thử AST của biểu thức
+## 25. Comprehensive Example: Testing an Expression's AST
 
 Source:
 
@@ -856,20 +856,20 @@ Source:
 let result = a + b * (c - 2)
 ~~~
 
-Test có thể xác nhận:
+Tests can verify:
 
-1. Root là Program.
-2. Có một VariableDeclaration tên result.
-3. Initializer là AddExpression.
-4. Operand trái của Add là Identifier a.
-5. Operand phải là MultiplyExpression.
-6. Operand trái của Multiply là Identifier b.
-7. Operand phải là SubtractExpression.
-8. Operand trái của Subtract là Identifier c.
-9. Operand phải là IntegerLiteral có giá trị 2.
-10. Source ranges của các node lồng nhau nằm trong source và bao phủ đúng token/construct theo contract.
+1. Root is `Program`.
+2. There is one `VariableDeclaration` named `result`.
+3. Initializer is `AddExpression`.
+4. Left operand of `Add` is `Identifier` `a`.
+5. Right operand is `MultiplyExpression`.
+6. Left operand of `Multiply` is `Identifier` `b`.
+7. Right operand is `SubtractExpression`.
+8. Left operand of `Subtract` is `Identifier` `c`.
+9. Right operand is `IntegerLiteral` with value `2`.
+10. Source ranges of nested nodes lie within the source and cover the right tokens/constructs per contract.
 
-Snapshot minh họa:
+Illustrative snapshot:
 
 ~~~text
 Program
@@ -883,9 +883,9 @@ Program
                 └── IntegerLiteral(2)
 ~~~
 
-## 26. Ví dụ tổng hợp: test bằng Java
+## 26. Comprehensive Example: Java Test
 
-Đoạn pseudocode sau minh họa cách kiểm tra cấu trúc AST. API thật phụ thuộc parser và assertion framework của dự án.
+The following pseudocode illustrates checking AST structure. Actual APIs depend on the project's parser and assertion framework.
 
 ~~~java
 @Test
@@ -916,49 +916,49 @@ void multiplicationBindsMoreTightlyThanAddition() {
 }
 ~~~
 
-Điểm quan trọng là test khẳng định cấu trúc grouping chứ không chỉ khẳng định parser không báo lỗi.
+The key point is that the test asserts grouping structure rather than merely asserting that the parser reported no errors.
 
-## 27. Những lỗi thiết kế thường gặp
+## 27. Common Design Mistakes
 
-| Sai lầm | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Remedy |
 |---|---|---|
-| Chỉ kiểm tra parse không lỗi | AST sai cấu trúc vẫn qua test | Assert node types và relationships |
-| Chỉ dùng snapshot | Diff khó hiểu hoặc chấp nhận thay đổi sai | Kết hợp structural assertions |
-| Không test precedence | Expression được nhóm sai | Fixture cho từng precedence pair |
-| Không test associativity | AST sai với operator chain | Test left/right associativity |
-| Bỏ qua source ranges | Diagnostics và editor highlight lệch | Test offsets, line/column và Unicode |
-| Không test partial AST | IDE crash khi người dùng đang gõ | Test error recovery và missing nodes |
-| Dùng fixture quá lớn | Khó xác định nguyên nhân fail | Fixture nhỏ cộng một số integration cases |
-| Không kiểm tra parent-child | Node bị gắn nhầm hoặc trùng | Kiểm tra containment và parent pointer |
-| Không test transformation | Desugaring làm đổi semantics | Structural và equivalence tests |
-| Không lưu fuzz regression | Lỗi parser cũ tái xuất hiện | Thêm minimized input vào corpus |
-| Dùng absolute paths trong snapshot | Test phụ thuộc máy | Normalize URI/path |
-| Chia sẻ parser state giữa tests | Kết quả phụ thuộc thứ tự chạy | Cô lập resource và reset cache |
-| Bỏ qua Unicode | Range sai với text thực tế | Thêm fixture Unicode và encoding tests |
+| Checking only error-free parsing | Structurally wrong ASTs pass tests | Assert node types and relationships |
+| Using only snapshots | Diffs are hard to interpret or wrong changes get accepted | Combine with structural assertions |
+| Not testing precedence | Expressions group wrongly | Fixtures for every precedence pair |
+| Not testing associativity | Wrong ASTs on operator chains | Test left/right associativity |
+| Ignoring source ranges | Diagnostics and editor highlights drift | Test offsets, line/column, and Unicode |
+| Not testing partial ASTs | IDE crashes while user types | Test error recovery and missing nodes |
+| Using overly large fixtures | Hard to pinpoint failure cause | Small fixtures plus select integration cases |
+| Not checking parent-child links | Nodes attached wrongly or duplicated | Check containment and parent pointers |
+| Not testing transformations | Desugaring alters semantics | Structural and equivalence tests |
+| Not saving fuzz regressions | Old parser bugs reappear | Add minimized inputs to corpus |
+| Using absolute paths in snapshots | Machine-dependent tests | Normalize URIs/paths |
+| Sharing parser state across tests | Execution-order dependent results | Isolate resources and reset caches |
+| Ignoring Unicode | Ranges wrong on real text | Add Unicode fixtures and encoding tests |
 
-## 28. Nguyên tắc thiết kế kiểm thử AST
+## 28. AST Testing Design Principles
 
-Khi xây dựng test suite cho AST, có thể áp dụng các nguyên tắc sau:
+When building an AST test suite, the following principles apply:
 
-1. **Xác định AST contract.** Ghi rõ root, node types, fields, containment và source mapping.
-2. **Kiểm tra cấu trúc cụ thể.** Assert node type, operand, child order và parent relation.
-3. **Bao phủ precedence và associativity.** Đặc biệt với biểu thức có nhiều toán tử.
-4. **Test literal và identifier.** Kiểm tra giá trị đã decode, format và qualified name.
-5. **Kiểm tra source spans.** Bao gồm Unicode, multiline và end-exclusive/inclusive convention.
-6. **Tách parser khỏi semantic analysis.** Biết test đang xác nhận cú pháp hay name/type resolution.
-7. **Test error recovery.** AST partial phải an toàn cho editor và tooling nếu framework hỗ trợ.
-8. **Kết hợp snapshot và assertions.** Snapshot cho khả năng quan sát; assertions cho invariant chính xác.
-9. **Dùng property-based và fuzz testing.** Tìm input lồng sâu và trường hợp biên ngoài fixture viết tay.
-10. **Kiểm tra transformation.** Bảo toàn semantics và source origin.
-11. **Test incremental behavior.** Kiểm tra version, reuse và invalidation nếu IDE phụ thuộc vào chúng.
-12. **Cô lập test state.** Tránh cache hoặc resource dùng chung làm test không xác định.
-13. **Lưu regression fixtures.** Mọi bug AST đã sửa nên có test tái hiện.
-14. **Giữ test dễ đọc.** Failure message nên chỉ rõ path và expected/actual node.
+1. **Define the AST contract.** Document root, node types, fields, containment, and source mapping.
+2. **Verify concrete structure.** Assert node types, operands, child order, and parent relations.
+3. **Cover precedence and associativity.** Especially for expressions with multiple operators.
+4. **Test literals and identifiers.** Check decoded values, formats, and qualified names.
+5. **Verify source spans.** Include Unicode, multiline constructs, and end-exclusive/inclusive conventions.
+6. **Separate parsing from semantic analysis.** Know whether a test verifies syntax or name/type resolution.
+7. **Test error recovery.** Partial ASTs must be safe for editors and tooling if supported by the framework.
+8. **Combine snapshots and assertions.** Snapshots aid visibility; assertions enforce exact invariants.
+9. **Use property-based and fuzz testing.** Find deeply nested inputs and edge cases beyond handwritten fixtures.
+10. **Verify transformations.** Preserve semantics and source origins.
+11. **Test incremental behavior.** Check versions, reuse, and invalidation if the IDE depends on them.
+12. **Isolate test state.** Avoid shared caches or resources making tests non-deterministic.
+13. **Retain regression fixtures.** Every fixed AST bug should have a reproducing test.
+14. **Keep tests readable.** Failure messages should identify the path and expected/actual nodes.
 
-## 29. Kết luận
+## 29. Conclusion
 
-Kiểm thử AST xác nhận rằng văn bản DSL được chuyển thành cây cú pháp đúng với grammar và semantics cấu trúc đã định. Một bộ test đáng tin cần kiểm tra root, node type, parent-child relationships, thứ tự, precedence, associativity, literal, identifier và source ranges. Với editor và compiler hiện đại, còn cần kiểm tra partial AST, visitor, transformation, serialization và incremental updates.
+AST testing confirms that DSL text is transformed into a syntax tree matching the defined grammar and structural semantics. A reliable test suite checks the root, node types, parent-child relationships, ordering, precedence, associativity, literals, identifiers, and source ranges. For modern editors and compilers, it must also test partial ASTs, visitors, transformations, serialization, and incremental updates.
 
-Structural assertions giúp kiểm tra chính xác từng node; snapshot giúp quan sát toàn cây; property-based và fuzz tests mở rộng phạm vi input; regression fixtures giữ lại các lỗi đã phát hiện. Tách AST tests khỏi semantic tests giúp xác định lỗi ở đúng tầng, trong khi integration tests xác nhận các bước downstream có thể sử dụng cây như mong đợi.
+Structural assertions verify individual nodes accurately; snapshots provide visibility across the whole tree; property-based and fuzz tests broaden input coverage; regression fixtures preserve previously discovered bugs. Separating AST tests from semantic tests pinpoints failures to the right layer, while integration tests confirm downstream stages consume the tree as expected.
 
-Khi AST contract được kiểm thử có hệ thống, thay đổi grammar hoặc parser ít có nguy cơ làm sai cấu trúc âm thầm. Điều đó tạo nền tảng vững chắc cho name resolution, type checking, refactoring, code generation và trải nghiệm editor của DSL.
+When the AST contract is systematically tested, grammar or parser changes carry far less risk of silently corrupting structure. That creates a solid foundation for name resolution, type checking, refactoring, code generation, and the DSL editor experience.

@@ -1,10 +1,10 @@
-# Tên định danh
+# Identifiers
 
-## 1. Khái niệm và vai trò trong DSL
+## 1. Concept and Role in a DSL
 
-**Tên định danh (*identifier*)** là tên dùng để nhận diện một thành phần có ý nghĩa trong ngôn ngữ, chẳng hạn biến, thuộc tính, hàm, kiểu dữ liệu, bảng, trường, quy tắc, workflow hoặc thực thể miền. Trong một ngôn ngữ chuyên biệt miền (*Domain-Specific Language — DSL*), tên định danh tạo cầu nối giữa cú pháp và khái niệm nghiệp vụ: người viết dùng tên để chỉ đúng đối tượng hoặc hành động mà hệ thống hiểu.
+An **identifier** is a name used to identify a meaningful element in a language, such as a variable, property, function, data type, table, field, rule, workflow, or domain entity. In a Domain-Specific Language (*DSL*), identifiers form the bridge between syntax and business concepts: authors use names to point to the exact object or action the system understands.
 
-Ví dụ trong một DSL quản lý đơn hàng:
+Example in an order-management DSL:
 
 ```text
 rule "vip-discount" {
@@ -13,53 +13,53 @@ rule "vip-discount" {
 }
 ```
 
-Trong ví dụ:
+In this example:
 
-- `customer` và `order` là các tên định danh biểu thị đối tượng hoặc biến có sẵn trong ngữ cảnh.
-- `tier` và `discountPercent` là tên thuộc tính.
-- `rule`, `when` và `then` là từ khóa do ngôn ngữ định nghĩa, không phải tên định danh tự do trong vị trí này.
-- `"vip-discount"` là một chuỗi ký tự dùng làm nhãn quy tắc. Nó không tự động là identifier chỉ vì được dùng để đặt tên một quy tắc.
+- `customer` and `order` are identifiers denoting objects or variables available in context.
+- `tier` and `discountPercent` are property names.
+- `rule`, `when`, and `then` are language-defined keywords, not free-form identifiers in these positions.
+- `"vip-discount"` is a string literal used as a rule label. It is not automatically an identifier merely because it names a rule.
 
-Một DSL có thể dùng identifier cho nhiều loại thực thể. Quy tắc từ vựng quyết định chuỗi ký tự nào được xem là tên; phân tích cú pháp quyết định tên xuất hiện ở vị trí nào; phân tích ngữ nghĩa xác định tên đó tham chiếu đến đối tượng nào và có hợp lệ hay không.
+A DSL can use identifiers for many kinds of entities. Lexical rules decide which character sequences count as names; syntactic analysis decides where names appear; semantic analysis determines what object a name refers to and whether it is valid.
 
-Tên định danh vì vậy có ba lớp cần phân biệt:
+Identifiers therefore have three layers to distinguish:
 
-1. **Hình thức từ vựng:** chuỗi ký tự có thỏa quy tắc tạo tên không?
-2. **Vị trí cú pháp:** tên có xuất hiện ở vị trí mà grammar cho phép không?
-3. **Ý nghĩa:** tên có được khai báo, có đúng phạm vi và đúng loại đối tượng không?
+1. **Lexical form:** does the character sequence satisfy name-formation rules?
+2. **Syntactic position:** does the name appear in a position allowed by the grammar?
+3. **Meaning:** is the name declared, in the right scope, and of the right kind of object?
 
-Một chuỗi có thể hợp lệ về từ vựng nhưng vẫn không hợp lệ về ngữ nghĩa. Ví dụ, `unknownCustomer` có thể là một identifier hợp lệ, nhưng nếu không có khai báo hoặc binding tương ứng thì semantic analyzer phải báo lỗi.
+A string can be lexically valid yet semantically invalid. For instance, `unknownCustomer` may be a valid identifier, but without a corresponding declaration or binding, the semantic analyzer must report an error.
 
-## 2. Identifier khác gì với keyword, literal và tên hiển thị?
+## 2. How Do Identifiers Differ from Keywords, Literals, and Display Labels?
 
-Các thành phần từ vựng có thể trông giống nhau nhưng mang vai trò khác nhau.
+Lexical elements can look similar while carrying different roles.
 
-| Thành phần | Vai trò | Ví dụ |
+| Element | Role | Example |
 |---|---|---|
-| Identifier | Tham chiếu đến ký hiệu hoặc thành phần được đặt tên | `customer`, `totalAmount`, `calculateTax` |
-| Keyword | Từ dành riêng có ý nghĩa cú pháp cố định | `rule`, `when`, `then` |
-| Literal | Giá trị được viết trực tiếp trong chương trình | `42`, `"GOLD"`, `true` |
-| Comment | Văn bản chú thích bị bỏ qua hoặc giữ lại cho công cụ | `// apply only to active orders` |
-| Display label | Nhãn cho người dùng đọc, có thể không dùng để phân giải ký hiệu | `"Khách hàng VIP"` |
+| Identifier | Refers to a named symbol or element | `customer`, `totalAmount`, `calculateTax` |
+| Keyword | Reserved word with fixed syntactic meaning | `rule`, `when`, `then` |
+| Literal | Value written directly in the program | `42`, `"GOLD"`, `true` |
+| Comment | Explanatory text ignored or preserved for tools | `// apply only to active orders` |
+| Display label | Human-readable label, possibly unused for symbol resolution | `"VIP Customer"` |
 
-Ví dụ:
+Example:
 
 ```text
 let customerName = "An";
 let orderTotal = 250000;
 ```
 
-`customerName` và `orderTotal` là identifier; `let` có thể là keyword tùy DSL; `"An"` và `250000` là literal.
+`customerName` and `orderTotal` are identifiers; `let` may be a keyword depending on the DSL; `"An"` and `250000` are literals.
 
-Tên hiển thị có thể chứa dấu cách, dấu câu hoặc ngôn ngữ tự nhiên. Không nên mặc định rằng nhãn hiển thị là identifier. Một hệ thống có thể dùng identifier ổn định như `vip_customer` nhưng hiển thị nhãn `"Khách hàng thân thiết"`. Cách tách biệt này giúp đổi tên giao diện mà không làm hỏng tham chiếu trong tài liệu DSL.
+Display labels can contain spaces, punctuation, or natural language. Do not assume a display label is an identifier. A system might use a stable identifier like `vip_customer` while displaying the label `"Loyal Customer"`. This separation lets you rename UI labels without breaking references in DSL documents.
 
-## 3. Quy tắc từ vựng của identifier
+## 3. Lexical Rules for Identifiers
 
-### 3.1. Ký tự bắt đầu và ký tự tiếp theo
+### 3.1. Starting and continuing characters
 
-Một quy tắc thường gặp là tên phải bắt đầu bằng chữ cái hoặc dấu gạch dưới, các ký tự tiếp theo có thể gồm chữ cái, chữ số và dấu gạch dưới.
+A common rule is that a name must start with a letter or underscore, and subsequent characters may include letters, digits, and underscores.
 
-Ví dụ grammar ASCII đơn giản:
+Example of a simple ASCII grammar:
 
 ```text
 IDENTIFIER = LETTER (LETTER | DIGIT | "_")*
@@ -67,24 +67,24 @@ LETTER     = "A".."Z" | "a".."z" | "_"
 DIGIT      = "0".."9"
 ```
 
-Theo quy tắc minh họa này:
+Under this illustrative rule:
 
-| Chuỗi | Hợp lệ? | Giải thích |
+| String | Valid? | Explanation |
 |---|---|---|
-| `customer` | Có | Bắt đầu bằng chữ cái |
-| `_internal` | Có | Bắt đầu bằng dấu gạch dưới |
-| `order2` | Có | Chữ số xuất hiện sau ký tự đầu |
-| `customer_name` | Có | Dấu gạch dưới nằm bên trong |
-| `2ndOrder` | Không | Bắt đầu bằng chữ số |
-| `order-total` | Không | Dấu gạch nối chưa được cho phép |
-| `customer name` | Không | Có dấu cách |
-| `total.amount` | Không phải một identifier đơn | Có thể là biểu thức truy cập thuộc tính gồm nhiều phần |
+| `customer` | Yes | Starts with a letter |
+| `_internal` | Yes | Starts with an underscore |
+| `order2` | Yes | Digit appears after the first character |
+| `customer_name` | Yes | Underscore appears inside |
+| `2ndOrder` | No | Starts with a digit |
+| `order-total` | No | Hyphen is not permitted |
+| `customer name` | No | Contains a space |
+| `total.amount` | Not a single identifier | May be a multi-part property access expression |
 
-Đây chỉ là một lựa chọn thiết kế. Một DSL có thể cho phép dấu gạch nối, ký tự Unicode hoặc các quy tắc khác. Điều quan trọng là grammar phải quy định rõ và lexer phải áp dụng thống nhất.
+This is only one design choice. A DSL may allow hyphens, Unicode characters, or other rules. What matters is that the grammar states it clearly and the lexer enforces it uniformly.
 
-### 3.2. Quy tắc EBNF tổng quát
+### 3.2. General EBNF rule
 
-Có thể mô tả identifier bằng EBNF:
+An identifier can be described in EBNF:
 
 ```text
 Identifier ::= IdentifierStart IdentifierContinue*
@@ -92,19 +92,19 @@ IdentifierStart ::= Letter | "_"
 IdentifierContinue ::= Letter | Digit | "_"
 ```
 
-Nếu DSL hỗ trợ tên phân cấp dạng `customer.address.city`, đó thường là một cú pháp khác được xây dựng từ nhiều identifier:
+If a DSL supports hierarchical names like `customer.address.city`, that is usually a separate syntactic construct built from multiple identifiers:
 
 ```text
 QualifiedName ::= Identifier ("." Identifier)*
 ```
 
-Trong trường hợp này, `customer`, `address` và `city` là ba identifier riêng; dấu chấm là token phân cách. Parser có thể xây dựng một node truy cập thuộc tính hoặc một tên định danh đầy đủ tùy ngữ nghĩa DSL.
+In this case, `customer`, `address`, and `city` are three distinct identifiers; the dot is a delimiter token. The parser can construct a property-access node or a qualified-name node depending on DSL semantics.
 
-### 3.3. Phân biệt chữ hoa và chữ thường
+### 3.3. Case sensitivity
 
-DSL phải quyết định identifier có phân biệt chữ hoa và chữ thường (*case-sensitive*) hay không.
+A DSL must decide whether identifiers are *case-sensitive*.
 
-Nếu phân biệt:
+If case-sensitive:
 
 ```text
 customer
@@ -112,21 +112,21 @@ Customer
 CUSTOMER
 ```
 
-là ba tên khác nhau.
+are three distinct names.
 
-Nếu không phân biệt, các cách viết trên có thể được xem là cùng một tên. Khi đó hệ thống cần quy định cách chuẩn hóa, ví dụ chuyển về chữ thường theo một quy tắc locale-independent trước khi tra cứu symbol table.
+If case-insensitive, those spellings may be treated as the same name. The system then needs a normalization rule, such as converting to lowercase using a locale-independent rule before symbol-table lookup.
 
-Phân biệt hoa thường có thể hữu ích với DSL dành cho lập trình viên vì phù hợp với nhiều ngôn ngữ chủ. Không phân biệt hoa thường có thể thuận tiện với DSL cấu hình do chuyên gia miền viết, nhưng dễ gây va chạm tên và làm khó việc hiển thị nguyên văn. Không nên thay đổi chính sách này tùy tiện sau khi đã có tài liệu DSL được lưu trữ.
+Case sensitivity can be useful for developer-oriented DSLs because it aligns with many host languages. Case insensitivity can be convenient for configuration DSLs written by domain experts, though it invites name collisions and complicates verbatim display. Do not change this policy arbitrarily after DSL documents have been stored.
 
-### 3.4. Khoảng trắng và dấu phân cách
+### 3.4. Whitespace and delimiters
 
-Thông thường, dấu cách không nằm trong identifier đơn. Parser dùng khoảng trắng để tách token:
+Normally, spaces cannot appear inside a single identifier. The parser uses whitespace to separate tokens:
 
 ```text
 customer tier
 ```
 
-có thể là hai identifier riêng, không phải một tên có dấu cách. Nếu DSL cần tên có khoảng trắng, có thể dùng *quoted identifier* hoặc một trường nhãn dạng string:
+may be two separate identifiers, not a single name containing a space. If a DSL needs names with spaces, it can use a *quoted identifier* or a string-typed label field:
 
 ```text
 field "Customer tier" {
@@ -134,13 +134,13 @@ field "Customer tier" {
 }
 ```
 
-Cần quy định rõ chuỗi trong dấu ngoặc kép ở vị trí này là tên được trích dẫn hay chỉ là nhãn. Hai khái niệm không nên dùng lẫn lộn.
+Specify clearly whether the quoted string in this position is a quoted identifier or merely a label. The two concepts should not be mixed up.
 
-## 4. Tên định danh có trích dẫn (quoted identifiers)
+## 4. Quoted Identifiers
 
-Một số DSL cho phép tên chứa dấu cách, dấu gạch nối, ký tự đặc biệt hoặc trùng với keyword bằng cách đặt tên trong dấu phân cách đặc biệt.
+Some DSLs allow names containing spaces, hyphens, special characters, or colliding with keywords by enclosing them in special delimiters.
 
-Ví dụ cú pháp giả định:
+Hypothetical syntax example:
 
 ```text
 select [Order Total], [Customer Name]
@@ -148,32 +148,32 @@ from [Sales Report]
 where [Order Status] == "PAID"
 ```
 
-Trong ví dụ này, dấu ngoặc vuông xác định quoted identifier. Một DSL khác có thể dùng dấu ngoặc kép hoặc dấu backtick:
+In this example, square brackets denote quoted identifiers. Another DSL might use double quotes or backticks:
 
 ```text
 select [order-total]
 from [monthly sales]
 ```
 
-Không có một quy ước chung cho mọi DSL. Nhóm thiết kế cần xác định:
+There is no universal convention across all DSLs. The design team must determine:
 
-- Ký tự mở và đóng tên được trích dẫn.
-- Cách escape chính ký tự phân cách bên trong tên.
-- Tên có phân biệt hoa thường không.
-- Có chuẩn hóa Unicode hay không.
-- Quoted identifier có thể dùng ở những vị trí nào.
-- Quoted identifier có thể trùng keyword không.
-- Có được dùng tên rỗng hoặc tên chỉ chứa khoảng trắng không.
+- Opening and closing delimiters for quoted names.
+- How to escape the delimiter character itself inside the name.
+- Whether the name is case-sensitive.
+- Whether Unicode normalization applies.
+- In which positions quoted identifiers are permitted.
+- Whether quoted identifiers may match keywords.
+- Whether empty or whitespace-only names are allowed.
 
-Quoted identifier giúp biểu đạt tên theo cách người dùng mong muốn, nhưng làm grammar và thông báo lỗi phức tạp hơn. Chỉ nên bổ sung khi miền thực sự cần tên có ký tự ngoài tập identifier thông thường.
+Quoted identifiers allow expressing names the way users expect, but complicate the grammar and error messages. Only add them when the domain truly needs names with characters outside the ordinary identifier set.
 
-## 5. Keyword và tên định danh
+## 5. Keywords and Identifiers
 
 ### 5.1. Reserved keywords
 
-*Reserved keyword* là từ được dành riêng cho cú pháp của DSL. Nếu `rule` là keyword, người dùng không thể khai báo một biến thông thường có tên `rule` ở vị trí mà lexer nhận diện keyword.
+A *reserved keyword* is a word set aside for the DSL's syntax. If `rule` is a keyword, users cannot declare an ordinary variable named `rule` in positions where the lexer recognizes keywords.
 
-Ví dụ:
+Example:
 
 ```text
 rule "discount" {
@@ -182,11 +182,11 @@ rule "discount" {
 }
 ```
 
-Các từ `rule`, `when` và `then` có vai trò cấu trúc. Việc dành riêng chúng giúp grammar dễ phân tích và giảm nhập nhằng.
+The words `rule`, `when`, and `then` serve structural roles. Reserving them keeps the grammar easy to parse and reduces ambiguity.
 
 ### 5.2. Contextual keywords
 
-Một số DSL chỉ xem một từ là keyword trong một ngữ cảnh nhất định. Ví dụ `from` có thể là keyword trong câu truy vấn, nhưng vẫn có thể là tên định danh trong một cấu trúc khác nếu grammar cho phép.
+Some DSLs treat a word as a keyword only in a certain context. For example, `from` might be a keyword inside a query statement, while still allowed as an identifier in another construct if the grammar permits it.
 
 ```text
 query {
@@ -196,38 +196,38 @@ query {
 variable from = "source"
 ```
 
-Đây là ví dụ giả định cho contextual keyword. Cách thiết kế này giảm số từ bị dành riêng, nhưng parser phải hiểu ngữ cảnh chính xác hơn. Cần tránh tạo ra quá nhiều ngoại lệ khiến người viết không thể đoán từ nào được phép dùng làm tên.
+This is a hypothetical example of a contextual keyword. This design reduces the number of reserved words, but the parser must track context more precisely. Avoid creating too many exceptions that prevent authors from predicting which words are allowed as names.
 
-### 5.3. Xử lý xung đột keyword
+### 5.3. Handling keyword conflicts
 
-Có một số chiến lược:
+There are several strategies:
 
-1. **Dành riêng hoàn toàn:** keyword không được dùng làm identifier thông thường.
-2. **Cho phép quoted identifier:** người dùng có thể viết tên trùng keyword trong dấu trích dẫn.
-3. **Contextual keyword:** chỉ dành riêng từ trong một số vị trí cú pháp.
-4. **Không dùng keyword phổ biến làm tên điều khiển:** chọn từ khóa đặc thù của miền để giảm xung đột.
+1. **Fully reserved:** keywords cannot be used as ordinary identifiers.
+2. **Allow quoted identifiers:** users can write names matching keywords inside quotes.
+3. **Contextual keywords:** reserve words only in specific syntactic positions.
+4. **Avoid common words as control keywords:** pick domain-specific keywords to reduce conflicts.
 
-Ví dụ nếu `order` là keyword, người dùng có thể cần viết tên đó trong dấu ngoặc vuông hoặc một dạng quoted identifier khác để khai báo biến. Quy tắc cụ thể phụ thuộc DSL.
+For example, if `order` is a keyword, users may need to wrap that name in square brackets or another quoted-identifier syntax to declare a variable. Specific rules depend on the DSL.
 
-## 6. Quy ước đặt tên trong DSL
+## 6. Naming Conventions in a DSL
 
-Quy tắc từ vựng quyết định tên nào hợp lệ; quy ước đặt tên giúp tên hợp lệ dễ đọc và nhất quán.
+Lexical rules determine which names are valid; naming conventions keep valid names readable and consistent.
 
-### 6.1. Các phong cách phổ biến
+### 6.1. Common styles
 
-| Phong cách | Ví dụ | Thường dùng cho |
+| Style | Example | Commonly used for |
 |---|---|---|
-| camelCase | `customerName`, `totalAmount` | Biến, thuộc tính, hàm trong nhiều API lập trình |
-| PascalCase | `CustomerAccount`, `OrderPolicy` | Kiểu dữ liệu, entity, cấu trúc |
-| snake_case | `customer_name`, `total_amount` | Tên trường, biến hoặc cấu hình |
-| kebab-case | `customer-name`, `monthly-report` | Slug, tên cấu hình hoặc định danh được trích dẫn |
-| UPPER_SNAKE_CASE | `MAX_RETRY`, `DEFAULT_LIMIT` | Hằng số hoặc tên cấu hình đặc biệt |
+| camelCase | `customerName`, `totalAmount` | Variables, properties, functions in many programming APIs |
+| PascalCase | `CustomerAccount`, `OrderPolicy` | Data types, entities, structs |
+| snake_case | `customer_name`, `total_amount` | Field names, variables, or configuration |
+| kebab-case | `customer-name`, `monthly-report` | Slugs, configuration names, or quoted identifiers |
+| UPPER_SNAKE_CASE | `MAX_RETRY`, `DEFAULT_LIMIT` | Constants or special configuration names |
 
-Đây là quy ước, không phải yêu cầu cú pháp bắt buộc. Một DSL nên chọn phong cách phù hợp với người dùng và dùng thống nhất trong tài liệu, ví dụ và công cụ.
+These are conventions, not mandatory syntactic requirements. A DSL should pick a style suited to its users and use it consistently in documentation, examples, and tooling.
 
-### 6.2. Chọn tên có ý nghĩa miền
+### 6.2. Choosing domain-meaningful names
 
-Tên nên mô tả khái niệm mà người dùng hiểu:
+Names should describe concepts users understand:
 
 ```text
 customer
@@ -237,34 +237,34 @@ taxRate
 approvalStatus
 ```
 
-Tránh những tên mơ hồ như `x1`, `tmp` hoặc `data2` trong các quy tắc nghiệp vụ dài hạn. Tên viết tắt có thể hữu ích khi phổ biến trong lĩnh vực, nhưng nên có quy ước và tài liệu.
+Avoid vague names like `x1`, `tmp`, or `data2` in long-lived business rules. Abbreviations can be useful when standard in the field, but should follow conventions and be documented.
 
-### 6.3. Phân biệt tên miền và tên kỹ thuật
+### 6.3. Separating domain names from technical names
 
-Một DSL dành cho nghiệp vụ nên ưu tiên ngôn ngữ miền thay vì buộc người dùng biết cấu trúc nội bộ của ứng dụng.
+A business-oriented DSL should favor domain language over forcing users to know internal application structures.
 
-Ví dụ:
+For example:
 
 ```text
 when customer.isPreferred
 then apply loyaltyBenefit
 ```
 
-có thể dễ hiểu hơn một biểu thức dựa trên mã bảng, cột hoặc tên class của hệ thống lưu trữ. Lớp ánh xạ giữa identifier trong DSL và mô hình nội bộ giúp nhóm thay đổi triển khai mà không buộc người dùng sửa mọi tài liệu DSL.
+can be easier to understand than an expression based on database table codes, columns, or storage-layer class names. A mapping layer between DSL identifiers and the internal model lets the team change implementations without forcing users to edit every DSL document.
 
-### 6.4. Tránh tên quá giống nhau
+### 6.4. Avoiding overly similar names
 
-Các tên như `userId`, `userID`, `userid` và `user_id` có thể gây nhầm lẫn, nhất là trong DSL không phân biệt hoa thường. Cần có quy tắc kiểm tra tên gần giống hoặc tên chỉ khác cách viết khi miền có nhiều ký hiệu.
+Names like `userId`, `userID`, `userid`, and `user_id` can cause confusion, especially in case-insensitive DSLs. Rules should check for near-duplicate names or names differing only in spelling style when a domain has many symbols.
 
-## 7. Phạm vi và phân giải tên
+## 7. Scope and Name Resolution
 
-Một identifier chỉ có ý nghĩa khi hệ thống xác định nó tham chiếu đến ký hiệu nào. Công việc này gọi là **phân giải tên (*name resolution*)**.
+An identifier only has meaning once the system determines which symbol it refers to. This task is called **name resolution**.
 
 ### 7.1. Symbol table
 
-Semantic analyzer thường dùng symbol table để lưu thông tin về các ký hiệu đã khai báo: tên, loại, kiểu, phạm vi, vị trí khai báo và metadata liên quan.
+The semantic analyzer typically uses a symbol table to store information about declared symbols: name, kind, type, scope, declaration location, and related metadata.
 
-Ví dụ:
+Example:
 
 ```text
 let taxRate = 0.08
@@ -276,29 +276,29 @@ rule "calculate-total" {
 }
 ```
 
-Symbol table có thể ghi nhận:
+The symbol table might record:
 
-| Tên | Loại ký hiệu | Phạm vi |
+| Name | Symbol kind | Scope |
 |---|---|---|
-| `taxRate` | Biến hoặc hằng | Phạm vi module |
-| `calculate-total` | Tên quy tắc | Danh sách quy tắc |
-| `subtotal` | Biến cục bộ | Thân quy tắc |
-| `tax` | Biến cục bộ | Thân quy tắc |
-| `order` | Biến/context được cung cấp | Phạm vi thực thi |
+| `taxRate` | Variable or constant | Module scope |
+| `calculate-total` | Rule name | Rule list |
+| `subtotal` | Local variable | Rule body |
+| `tax` | Local variable | Rule body |
+| `order` | Provided variable/context | Execution scope |
 
-Bảng trên chỉ minh họa. Cách khai báo và phạm vi thực tế phụ thuộc grammar và mô hình thực thi của DSL.
+The table above is illustrative only. Actual declarations and scopes depend on the grammar and execution model of the DSL.
 
 ### 7.2. Scope
 
-*Scope* (phạm vi) xác định nơi một tên có thể được nhìn thấy và sử dụng. DSL có thể có:
+*Scope* determines where a name is visible and usable. A DSL may have:
 
-- Phạm vi toàn cục hoặc module.
-- Phạm vi trong một rule hoặc workflow.
-- Phạm vi cục bộ của block.
-- Phạm vi tham số của hàm hoặc biểu thức lambda.
-- Phạm vi namespace hoặc package.
+- Global or module scope.
+- Scope within a rule or workflow.
+- Local block scope.
+- Parameter scope of a function or lambda expression.
+- Namespace or package scope.
 
-Ví dụ:
+Example:
 
 ```text
 let currency = "VND"
@@ -310,11 +310,11 @@ rule "order-total" {
 }
 ```
 
-`currency` có thể thuộc phạm vi module; `subtotal` và `tax` có thể chỉ tồn tại trong thân rule. Nếu người viết tham chiếu `tax` ở ngoài rule, semantic analyzer cần báo lỗi nếu DSL không có quy tắc đưa tên đó ra phạm vi bên ngoài.
+`currency` may belong to module scope; `subtotal` and `tax` may exist only inside the rule body. If an author references `tax` outside the rule, the semantic analyzer must report an error unless the DSL has a rule exporting that name to an outer scope.
 
 ### 7.3. Shadowing
 
-*Shadowing* xảy ra khi một khai báo trong phạm vi bên trong có cùng tên với khai báo ở phạm vi bên ngoài. Ví dụ:
+*Shadowing* occurs when a declaration in an inner scope has the same name as a declaration in an outer scope. Example:
 
 ```text
 let status = "NEW"
@@ -325,15 +325,15 @@ rule "check-order" {
 }
 ```
 
-Trong thân rule, `status` có thể tham chiếu đến biến cục bộ và che khuất biến ngoài. Một DSL có thể cho phép, cảnh báo hoặc cấm shadowing. Nếu cho phép, quy tắc phân giải phải xác định rõ ưu tiên phạm vi gần nhất.
+Inside the rule body, `status` can refer to the local variable and hide the outer variable. A DSL may allow, warn on, or forbid shadowing. If allowed, resolution rules must clearly prioritize the innermost scope.
 
-Shadowing tiện lợi trong một số ngôn ngữ, nhưng có thể khiến người đọc khó biết tên đang tham chiếu đến đâu. Với DSL cấu hình hoặc nghiệp vụ, hạn chế shadowing thường giúp giảm nhầm lẫn.
+Shadowing is convenient in some languages, but can make it hard for readers to tell which declaration a name refers to. In configuration or business DSLs, restricting shadowing often reduces confusion.
 
-### 7.4. Namespace và qualified name
+### 7.4. Namespaces and qualified names
 
-Namespace nhóm các ký hiệu liên quan và tránh xung đột tên.
+Namespaces group related symbols and avoid name collisions.
 
-Ví dụ:
+Example:
 
 ```text
 sales.Order
@@ -341,13 +341,13 @@ inventory.Stock
 billing.Invoice
 ```
 
-Đây có thể là qualified name gồm namespace và tên thành phần. Dấu chấm thường là dấu phân cách, không nhất thiết là một phần của identifier đơn.
+These may be qualified names consisting of a namespace and a member name. The dot is usually a delimiter token, not necessarily part of a single identifier.
 
-Nếu hai module đều khai báo `Status`, tên đầy đủ có thể là `sales.Status` và `shipping.Status`. DSL cần quy định cách import, alias và ưu tiên khi có nhiều tên trùng nhau.
+If two modules both declare `Status`, their full names might be `sales.Status` and `shipping.Status`. The DSL needs rules for imports, aliases, and precedence when multiple matching names exist.
 
-### 7.5. Import và alias
+### 7.5. Imports and aliases
 
-Một DSL có thể hỗ trợ import để sử dụng ký hiệu từ module khác:
+A DSL may support imports to use symbols from other modules:
 
 ```text
 import sales.Order as SalesOrder
@@ -359,13 +359,13 @@ rule "invoice-check" {
 }
 ```
 
-Ví dụ trên minh họa ý tưởng, không phải cú pháp của một DSL cụ thể. Khi có alias, symbol table cần lưu quan hệ giữa tên được dùng trong tài liệu và ký hiệu gốc. Lỗi import nên chỉ rõ module không tìm thấy, tên không được export hoặc alias bị trùng.
+The example illustrates the idea, not the syntax of a specific DSL. With aliases, the symbol table must track the relationship between the name used in the document and the original symbol. Import errors should clearly indicate missing modules, unexported names, or duplicate aliases.
 
-## 8. Unicode và tên định danh đa ngôn ngữ
+## 8. Unicode and Multilingual Identifiers
 
-### 8.1. Có nên cho phép Unicode?
+### 8.1. Should Unicode be allowed?
 
-Một DSL dành cho người dùng toàn cầu có thể cần identifier chứa ký tự Unicode:
+A DSL aimed at global users may need identifiers containing Unicode characters:
 
 ```text
 kháchHàng
@@ -374,46 +374,46 @@ café
 商品
 ```
 
-Cho phép Unicode giúp tên gần với ngôn ngữ người dùng, nhưng làm tăng yêu cầu về lexer, chuẩn hóa, hiển thị và bảo mật. Một lựa chọn khác là chỉ cho phép identifier ASCII nhưng hỗ trợ tên hiển thị đa ngôn ngữ qua string hoặc metadata.
+Allowing Unicode keeps names close to the users' language, but increases requirements for the lexer, normalization, rendering, and security. Another option is allowing only ASCII identifiers while supporting multilingual display names via strings or metadata.
 
-Không có lựa chọn duy nhất phù hợp mọi DSL. Hãy cân nhắc đối tượng sử dụng, hệ thống tích hợp, công cụ editor và khả năng kiểm soát rủi ro.
+No single choice fits every DSL. Consider the target audience, integration systems, editor tooling, and risk-control capabilities.
 
 ### 8.2. Unicode normalization
 
-Một số ký tự có thể được biểu diễn bằng nhiều chuỗi code point tương đương về mặt hiển thị. Ví dụ ký tự có dấu có thể được biểu diễn bằng ký tự dựng sẵn hoặc chữ cái kết hợp dấu.
+Some characters can be represented by multiple visually equivalent code point sequences. For example, an accented character can be represented as a precomposed character or a base letter plus a combining mark.
 
-Nếu DSL so sánh tên theo chuỗi code point thô, hai cách biểu diễn có thể bị xem là hai identifier khác nhau dù hiển thị gần như giống nhau. Chuẩn hóa Unicode, thường cân nhắc dạng NFC, giúp giảm loại sai khác này.
+If the DSL compares names by raw code point sequences, two representations might be treated as two different identifiers despite looking virtually identical. Unicode normalization, commonly NFC, helps eliminate this discrepancy.
 
-Chính sách cần được áp dụng nhất quán ở khai báo, tham chiếu, lưu trữ và phân giải tên. Không nên chuẩn hóa một phía nhưng giữ nguyên phía còn lại.
+The policy must be applied consistently at declaration, reference, storage, and name resolution. Do not normalize on one side while leaving the other unnormalized.
 
-### 8.3. Ký tự gây nhầm lẫn
+### 8.3. Confusable characters
 
-Một số ký tự thuộc các bảng chữ cái khác nhau có hình dạng gần giống nhau, ví dụ chữ Latin và chữ Cyrillic. Kẻ tấn công hoặc người dùng vô tình có thể tạo ra hai identifier trông giống nhau nhưng thực chất khác nhau.
+Some characters from different scripts look nearly identical, such as Latin and Cyrillic letters. Attackers or users might accidentally create two identifiers that look alike yet are actually distinct.
 
-Với DSL có quyền thực thi hành động, cần cân nhắc:
+For DSLs with permission to execute actions, consider:
 
-- Phát hiện các ký tự confusable trong tên quan trọng.
-- Cảnh báo tên gần giống nhau trong cùng phạm vi.
-- Hạn chế trộn nhiều hệ chữ trong một identifier nếu không cần.
-- Hiển thị code point hoặc cảnh báo trong công cụ quản trị khi cần điều tra.
-- Không bỏ qua các ký tự điều khiển hướng văn bản không phù hợp trong identifier.
+- Detecting confusable characters in sensitive names.
+- Warning on visually similar names within the same scope.
+- Restricting mixing multiple scripts in a single identifier unless needed.
+- Displaying code points or warnings in admin tools during investigation.
+- Never ignoring inappropriate bidirectional text-control characters in identifiers.
 
-### 8.4. Quy tắc Unicode rõ ràng
+### 8.4. Clear Unicode rules
 
-Nếu hỗ trợ Unicode, nên dựa trên các thuộc tính ký tự được chuẩn hóa như `XID_Start` và `XID_Continue` thay vì tự đoán phạm vi chữ cái bằng một dải mã. Cần quy định riêng cách xử lý dấu kết hợp, ký tự nối và chuẩn hóa.
+If supporting Unicode, rely on standardized character properties such as `XID_Start` and `XID_Continue` instead of guessing letter ranges by code blocks. Separately specify how combining marks, connector characters, and normalization are handled.
 
-Tài liệu DSL phải nêu rõ hỗ trợ Unicode đến mức nào và phiên bản dữ liệu Unicode được sử dụng nếu hành vi phụ thuộc phiên bản đó.
+The DSL documentation must state the level of Unicode support and the Unicode data version used if behavior depends on that version.
 
-## 9. Lexer nhận diện identifier như thế nào?
+## 9. How Does the Lexer Recognize Identifiers?
 
-Lexer (*bộ phân tích từ vựng*) đọc chuỗi nguồn và tạo token. Một lexer thường nhận diện identifier dựa trên quy tắc bắt đầu và tiếp tục, sau đó kiểm tra xem từ vừa đọc có thuộc danh sách keyword hay không.
+The lexer reads the source string and creates tokens. A lexer typically recognizes identifiers using start and continue rules, then checks whether the scanned word belongs to the keyword list.
 
-Ví dụ quy trình:
+Example workflow:
 
 ```text
-Nguồn: customer.tier == "GOLD"
+Source: customer.tier == "GOLD"
 
-Token:
+Tokens:
 IDENTIFIER("customer")
 DOT(".")
 IDENTIFIER("tier")
@@ -421,20 +421,20 @@ EQUAL_EQUAL("==")
 STRING("GOLD")
 ```
 
-Một lexer đơn giản có thể thực hiện:
+A simple lexer can perform:
 
-1. Đọc ký tự đầu tiên.
-2. Nếu ký tự hợp lệ để bắt đầu identifier, tiếp tục đọc các ký tự hợp lệ tiếp theo.
-3. Thu được chuỗi đầy đủ.
-4. Tra cứu chuỗi trong bảng keyword.
-5. Nếu là keyword, phát token keyword; nếu không, phát token IDENTIFIER.
-6. Ghi vị trí nguồn để parser và diagnostics sử dụng.
+1. Read the first character.
+2. If valid as an identifier start, continue reading valid continuation characters.
+3. Obtain the full string.
+4. Look up the string in the keyword table.
+5. If it is a keyword, emit the keyword token; otherwise, emit an `IDENTIFIER` token.
+6. Record source location for use by the parser and diagnostics.
 
-Quy tắc *longest match* (khớp dài nhất) thường được áp dụng để lexer lấy chuỗi token dài nhất hợp lệ. Ví dụ `customerName` phải được nhận diện là một identifier, không bị tách thành `customer` và `Name` chỉ vì cả hai phần đều có thể là tên.
+The *longest match* rule is typically applied so the lexer grabs the longest valid token sequence. For instance, `customerName` must be recognized as one identifier, not split into `customer` and `Name` merely because both parts could be names.
 
-### 9.1. Ví dụ grammar lexer
+### 9.1. Example lexer grammar
 
-Grammar lexer minh họa cho identifier ASCII:
+Illustrative lexer grammar for ASCII identifiers:
 
 ```antlr
 IDENTIFIER
@@ -450,26 +450,26 @@ WS
     ;
 ```
 
-Nếu có keyword, cần đặt quy tắc keyword và identifier sao cho kết quả token đúng theo công cụ parser đang sử dụng. Nhiều lexer generator áp dụng thứ tự rule và độ dài khớp theo quy tắc riêng; cần đọc tài liệu công cụ và kiểm thử các trường hợp như `rule`, `ruleName` và `Rule`.
+If there are keywords, order keyword and identifier rules so the token output matches the parser tool in use. Many lexer generators apply rule ordering and match length according to their own rules; read the tool's documentation and test cases like `rule`, `ruleName`, and `Rule`.
 
-Ví dụ, nếu `rule` là keyword, lexer không được vô tình nhận `ruleName` thành keyword `rule` cộng với identifier `Name`. Khớp dài nhất thường giúp xử lý đúng trường hợp này.
+For example, if `rule` is a keyword, the lexer must not accidentally tokenize `ruleName` as keyword `rule` plus identifier `Name`. Longest match usually handles this properly.
 
-### 9.2. Tách lexical validation khỏi semantic validation
+### 9.2. Separating lexical validation from semantic validation
 
-Lexer kiểm tra hình thức tên, nhưng không nên gánh mọi quy tắc nghiệp vụ. Ví dụ:
+The lexer checks name shape, but should not shoulder every business rule. Examples:
 
-- `customer_1` có thể hợp lệ về từ vựng.
-- `unknownCustomer` có thể hợp lệ về từ vựng nhưng chưa được khai báo.
-- `order.total` có thể là cú pháp truy cập thuộc tính hợp lệ nhưng kiểu của `total` có thể không cho phép so sánh với chuỗi.
-- `deleteAllData` có thể là một tên hàm hợp lệ về từ vựng nhưng không được phép gọi trong sandbox.
+- `customer_1` may be lexically valid.
+- `unknownCustomer` may be lexically valid yet undeclared.
+- `order.total` may be valid property-access syntax, though the type of `total` might disallow comparing with a string.
+- `deleteAllData` may be a lexically valid function name yet disallowed in a sandbox.
 
-Phân chia trách nhiệm rõ ràng giúp thông báo lỗi chính xác và giữ lexer đơn giản.
+Clear separation of responsibilities produces accurate error messages and keeps the lexer simple.
 
-## 10. Identifier trong AST và semantic analysis
+## 10. Identifiers in the AST and Semantic Analysis
 
-Parser thường tạo node riêng cho identifier thay vì chỉ lưu chuỗi văn bản rời rạc.
+The parser typically creates dedicated AST nodes for identifiers instead of storing loose raw strings.
 
-Ví dụ cấu trúc AST khái quát:
+Example abstract AST structure:
 
 ```text
 PropertyAccess
@@ -477,19 +477,19 @@ PropertyAccess
 └── Identifier("tier")
 ```
 
-Semantic analyzer sau đó giải quyết tên:
+The semantic analyzer then resolves the name:
 
-1. Tìm `customer` trong phạm vi hiện tại hoặc context được cấp.
-2. Xác định kiểu của `customer`.
-3. Kiểm tra kiểu có thuộc tính `tier` hay không.
-4. Xác định kiểu và quyền truy cập của thuộc tính đó.
-5. Gắn liên kết từ node AST đến symbol đã tìm thấy.
+1. Find `customer` in the current scope or provided context.
+2. Determine the type of `customer`.
+3. Check whether that type has a `tier` property.
+4. Determine the type and access permissions of that property.
+5. Attach a link from the AST node to the resolved symbol.
 
-Sau khi resolve, node có thể lưu symbol ID hoặc tham chiếu đến symbol metadata thay vì chỉ dựa vào tên chuỗi. Cách này hữu ích khi có rename, go to definition, diagnostics và code completion.
+After resolution, the node can store a symbol ID or reference to symbol metadata rather than relying solely on the string name. This helps with rename, go-to-definition, diagnostics, and code completion.
 
-### 10.1. Lỗi tên chưa khai báo
+### 10.1. Undeclared name errors
 
-Ví dụ:
+Example:
 
 ```text
 rule "check" {
@@ -498,28 +498,28 @@ rule "check" {
 }
 ```
 
-Nếu kiểu Customer không có thuộc tính `unknownField`, semantic analyzer nên báo lỗi tại đúng tên đó và có thể gợi ý các thuộc tính gần giống như `customer.tier` hoặc `customer.status`.
+If `Customer` has no `unknownField` property, the semantic analyzer should report an error on that exact name and may suggest similar properties like `customer.tier` or `customer.status`.
 
-### 10.2. Lỗi tên trùng
+### 10.2. Duplicate name errors
 
-Nếu DSL không cho phép khai báo trùng trong cùng scope:
+If the DSL forbids duplicate declarations in the same scope:
 
 ```text
 let amount = 100
 let amount = 200
 ```
 
-thì khai báo thứ hai cần được báo lỗi. Diagnostic nên chỉ ra vị trí khai báo mới và có thể dẫn đến vị trí khai báo cũ.
+then the second declaration must produce an error. The diagnostic should point to the new declaration location and may link to the previous declaration location.
 
-### 10.3. Phân giải overload
+### 10.3. Overload resolution
 
-Nếu một DSL cho phép nhiều hàm cùng tên nhưng khác tham số, semantic analyzer phải chọn đúng hàm dựa trên số lượng và kiểu đối số. Nếu không có ứng viên phù hợp hoặc có nhiều ứng viên ngang nhau, cần báo lỗi mơ hồ thay vì tự chọn một cách không dự đoán được.
+If a DSL allows multiple functions with the same name but different parameters, the semantic analyzer must pick the right function based on argument count and types. If no candidate fits or multiple candidates tie, report an ambiguity error instead of choosing unpredictably.
 
-## 11. Đổi tên và tính ổn định của identifier
+## 11. Renaming and Identifier Stability
 
-Tên có thể xuất hiện ở nhiều vị trí. Khi đổi tên một ký hiệu, công cụ nên biết những chỗ nào thực sự tham chiếu đến cùng symbol.
+A name can appear in many places. When renaming a symbol, tools should know which places actually refer to the same symbol.
 
-Ví dụ:
+Example:
 
 ```text
 let taxRate = 0.08
@@ -530,138 +530,137 @@ rule "invoice-total" {
 }
 ```
 
-Nếu người dùng đổi tên `taxRate`, công cụ rename nên cập nhật đúng khai báo và tham chiếu, không thay thế mọi chuỗi ký tự có nội dung giống nhau trong comment hoặc string literal.
+If the user renames `taxRate`, a rename tool should update the exact declaration and references, without replacing matching character sequences inside comments or string literals.
 
-Để làm được điều đó, language server hoặc IDE cần symbol resolution và thông tin vị trí trong AST. Thay thế chuỗi bằng tìm kiếm văn bản đơn giản có thể sửa nhầm literal, comment hoặc một identifier khác có tên gần giống.
+To do that, a language server or IDE needs symbol resolution and source location info in the AST. Plain text find-and-replace can accidentally alter literals, comments, or another similarly named identifier.
 
-### 11.1. Tên kỹ thuật và định danh ổn định
+### 11.1. Technical names and stable identifiers
 
-Trong một số hệ thống, tên định danh có thể được đổi theo thời gian. Nếu tài liệu DSL được lưu lâu dài hoặc được tham chiếu từ hệ thống ngoài, nên cân nhắc phân biệt:
+In some systems, identifiers may be renamed over time. If DSL documents are stored long-term or referenced by external systems, consider distinguishing:
 
-- **Tên hiển thị:** người dùng có thể đổi để dễ đọc.
-- **Identifier trong DSL:** tên được dùng trong mã nguồn và có quy tắc tương thích.
-- **ID ổn định:** khóa nội bộ không phụ thuộc tên, dùng để liên kết dữ liệu hoặc giữ tham chiếu qua lần đổi tên.
+- **Display name:** users can change it for readability.
+- **DSL identifier:** name used in source code with compatibility rules.
+- **Stable ID:** internal name-independent key used to link data or preserve references across renames.
 
-Không phải DSL nào cũng cần ba lớp. Nhưng với hệ thống có nhiều tài liệu, nhiều người dùng và lịch sử dài, tách ID ổn định khỏi tên hiển thị có thể giảm chi phí migration.
+Not every DSL needs three layers. However, for systems with many documents, many users, and long histories, separating stable IDs from display names can reduce migration costs.
 
-### 11.2. Thay đổi quy tắc identifier
+### 11.2. Changing identifier rules
 
-Khi DSL đã có người dùng, thay đổi quy tắc tên có thể làm tài liệu cũ không phân tích được. Ví dụ, phiên bản mới cho phép dấu gạch nối hoặc Unicode nhưng phiên bản cũ không cho phép.
+Once a DSL has users, changing naming rules can break parsing for legacy documents. For example, a new version allows hyphens or Unicode while the old version did not.
 
-Cần có chiến lược versioning:
+A versioning strategy is needed:
 
-- Giữ parser tương thích với phiên bản cũ trong thời gian chuyển tiếp.
-- Cung cấp công cụ tìm và sửa identifier không còn hợp lệ.
-- Cảnh báo trước khi bỏ hỗ trợ cú pháp cũ.
-- Quy định cách xử lý tên trùng sau khi chuẩn hóa hoặc chuyển đổi chữ hoa thường.
-- Có test fixtures cho tài liệu DSL của các phiên bản đã phát hành.
+- Keep the parser compatible with the old version during a transition period.
+- Provide tooling to find and fix identifiers that are no longer valid.
+- Warn before dropping support for old syntax.
+- Specify how duplicate names after normalization or case folding are handled.
+- Maintain test fixtures for DSL documents from released versions.
 
-## 12. Bảo mật và độ tin cậy của tên định danh
+## 12. Security and Reliability of Identifiers
 
-Identifier là đầu vào của parser và đôi khi được chuyển tiếp đến cơ sở dữ liệu, hệ thống tệp, API hoặc runtime. Vì vậy, cần xem xét cả độ an toàn.
+Identifiers are parser inputs and are sometimes forwarded to databases, filesystems, APIs, or runtimes. Therefore, safety must also be considered.
 
-### 12.1. Không ghép identifier vào câu lệnh bên ngoài một cách tùy tiện
+### 12.1. Do not interpolate identifiers into external statements arbitrarily
 
-Nếu DSL cho phép người dùng chọn tên bảng hoặc trường rồi ứng dụng chuyển thành SQL, không nên nối trực tiếp chuỗi tên vào câu lệnh mà không kiểm tra. Tham số truy vấn thường bảo vệ giá trị dữ liệu, nhưng tên bảng/cột thường cần một bước xác thực riêng vì không phải mọi vị trí định danh đều hỗ trợ bind parameter.
+If a DSL lets users pick a table or field name and the application turns it into SQL, do not concatenate the name string directly into the statement without checks. Query parameters usually protect data values, while table/column names often need separate validation because not every identifier position supports bind parameters.
 
-Nên ánh xạ identifier DSL sang metadata hoặc allowlist đã được kiểm soát. Nếu cần quote tên trong SQL, phải dùng cơ chế quoting phù hợp với hệ quản trị dữ liệu và vẫn xác minh tên được phép.
+Map DSL identifiers to metadata or a controlled allowlist. If SQL identifier quoting is needed, use the database engine's proper quoting mechanism and still verify that the name is allowed.
 
-### 12.2. Ngăn truy cập ký hiệu không được phép
+### 12.2. Prevent unauthorized symbol access
 
-Một identifier có thể trỏ đến hàm hoặc tài nguyên nhạy cảm. Semantic analyzer và runtime cần kiểm tra quyền, không chỉ kiểm tra tên có tồn tại.
+An identifier can point to a sensitive function or resource. The semantic analyzer and runtime must check permissions, not just whether the name exists.
 
-Ví dụ, DSL cho phép `readReport` nhưng không cho phép `deleteAccount` đối với vai trò chỉ đọc. Quyền nên được gắn với capability hoặc policy rõ ràng, và phải được kiểm tra ở runtime khi cần, bởi quyền có thể thay đổi sau lúc validate.
+For example, the DSL allows `readReport` but forbids `deleteAccount` for a read-only role. Permissions should be tied to explicit capabilities or policies, and checked at runtime when needed because permissions can change after validation time.
 
-### 12.3. Giới hạn độ dài và số lượng tên
+### 12.3. Limits on length and symbol count
 
-Tên quá dài, quá nhiều khai báo hoặc namespace lồng quá sâu có thể làm tăng chi phí phân tích và lưu trữ. DSL nên đặt giới hạn phù hợp cho độ dài identifier, số lượng ký hiệu, độ sâu namespace và kích thước tài liệu.
+Excessively long names, too many declarations, or deeply nested namespaces can increase parsing and storage costs. A DSL should set reasonable limits for identifier length, symbol count, namespace depth, and document size.
 
-Giới hạn cần đủ rộng cho nhu cầu hợp lệ nhưng ngăn đầu vào bất thường gây tiêu thụ tài nguyên không kiểm soát.
+Limits should be generous enough for legitimate needs while preventing unusual inputs from causing uncontrolled resource consumption.
 
-### 12.4. Unicode spoofing và ký tự điều khiển
+### 12.4. Unicode spoofing and control characters
 
-Với identifier Unicode, cần cảnh giác ký tự đồng hình, ký tự điều khiển hướng văn bản và các ký tự vô hình. Chúng có thể khiến mã hiển thị khác với thứ tự ký tự thực hoặc khiến hai tên trông giống nhau nhưng resolve đến hai symbol khác nhau.
+With Unicode identifiers, beware of homoglyphs, bidirectional text-control characters, and invisible characters. They can make code render differently from actual character order or make two visually identical names resolve to two different symbols.
 
-Có thể cảnh báo, từ chối một số ký tự điều khiển hoặc cung cấp chế độ hiển thị an toàn trong editor và công cụ review.
+You can warn, reject certain control characters, or provide a safe-rendering mode in editors and review tools.
 
-## 13. Thông báo lỗi và trải nghiệm người viết DSL
+## 13. Error Messages and DSL Author Experience
 
-Thông báo lỗi về identifier nên chỉ rõ:
+Error messages about identifiers should clearly state:
 
-- Tên nào gây lỗi.
-- Lỗi thuộc loại nào: không hợp lệ về từ vựng, chưa khai báo, trùng tên, sai scope, sai kiểu hay không đủ quyền.
-- Vị trí trong tài liệu.
-- Khai báo liên quan nếu có.
-- Gợi ý sửa khi có thể xác định một cách đáng tin cậy.
+- Which name caused the error.
+- What kind of error it is: lexically invalid, undeclared, duplicate name, out of scope, type mismatch, or insufficient permission.
+- Location in the document.
+- Related declaration, if any.
+- Fix suggestion when reliably determinable.
 
-Ví dụ:
+Example:
 
 ```text
 rules.dsl:12:18: error E102: Unknown property 'custmer.tier'
 Did you mean 'customer.tier'?
 ```
 
-Gợi ý chỉ nên đưa ra khi có ứng viên đủ gần và không mơ hồ. Không nên tự động sửa nếu có nhiều lựa chọn có khả năng đúng.
+Suggestions should only be offered when there is a close, unambiguous candidate. Do not auto-fix if multiple plausible options exist.
 
-Với editor, diagnostics cần có range chính xác. Nếu lexer và parser giữ source span, IDE có thể gạch chân đúng identifier và hiển thị thông tin khi người dùng di chuột.
+For editors, diagnostics need exact ranges. If the lexer and parser preserve source spans, the IDE can underline the exact identifier and display info on hover.
 
-## 14. Kiểm thử quy tắc identifier
+## 14. Testing Identifier Rules
 
-Một DSL nên có bộ kiểm thử riêng cho lexer, parser và semantic analyzer.
+A DSL should have dedicated test suites for the lexer, parser, and semantic analyzer.
 
-### 14.1. Kiểm thử từ vựng
+### 14.1. Lexical tests
 
-| Nhóm | Ví dụ đầu vào | Kết quả kỳ vọng |
+| Group | Example input | Expected result |
 |---|---|---|
-| Chữ thường | `customer` | Identifier hợp lệ |
-| Chữ hoa | `Customer` | Theo chính sách case của DSL |
-| Dấu gạch dưới | `_private` | Theo grammar |
-| Chữ số ở cuối | `field2` | Hợp lệ với grammar thông thường |
-| Chữ số ở đầu | `2field` | Không hợp lệ với grammar ASCII minh họa |
-| Ký tự phân cách | `customer-name` | Hợp lệ nếu grammar cho phép hoặc quoted |
-| Khoảng trắng | `customer name` | Hai token hoặc lỗi tùy vị trí |
-| Keyword | `rule` | Keyword hoặc identifier theo chính sách |
-| Unicode | `kháchHàng` | Theo chính sách Unicode |
-| Tên trích dẫn | `"Customer tier"` | Theo grammar quoted identifier |
+| Lowercase | `customer` | Valid identifier |
+| Uppercase | `Customer` | Per DSL case policy |
+| Underscore | `_private` | Per grammar |
+| Trailing digit | `field2` | Valid under typical grammar |
+| Leading digit | `2field` | Invalid under illustrative ASCII grammar |
+| Separator character | `customer-name` | Valid if grammar permits or quoted |
+| Whitespace | `customer name` | Two tokens or error depending on position |
+| Keyword | `rule` | Keyword or identifier per policy |
+| Unicode | `kháchHàng` | Per Unicode policy |
+| Quoted name | `"Customer tier"` | Per quoted-identifier grammar |
 
-### 14.2. Kiểm thử phân giải tên
+### 14.2. Name-resolution tests
 
-Cần có test cho:
+Tests are needed for:
 
-- Tên đã khai báo và chưa khai báo.
-- Tên trong scope lồng nhau.
-- Shadowing được phép hoặc bị cấm.
-- Namespace, import và alias.
-- Tên trùng sau khi chuẩn hóa Unicode hoặc case folding.
-- Overload có một ứng viên, không có ứng viên hoặc nhiều ứng viên mơ hồ.
-- Quyền truy cập ký hiệu theo vai trò.
+- Declared and undeclared names.
+- Names in nested scopes.
+- Allowed or disallowed shadowing.
+- Namespaces, imports, and aliases.
+- Duplicate names after Unicode normalization or case folding.
+- Overloads with one candidate, no candidates, or multiple ambiguous candidates.
+- Role-based symbol access permissions.
 
-### 14.3. Property-based và fuzz testing
+### 14.3. Property-based and fuzz testing
 
-Có thể sinh chuỗi identifier ngẫu nhiên theo grammar để kiểm tra lexer không crash, không lặp vô hạn và phân loại token nhất quán. Với quoted identifier, cần thử ký tự escape, dấu đóng bị thiếu, Unicode kết hợp và đầu vào rất dài.
+You can generate random identifier strings matching the grammar to verify the lexer does not crash, loop infinitely, or classify tokens inconsistently. For quoted identifiers, test escapes, missing closing delimiters, combining Unicode, and very long inputs.
 
-Một thuộc tính hữu ích là nếu lexer chấp nhận một identifier, serialize rồi parse lại theo chính sách chuẩn hóa phải tạo ra cùng một symbol name theo quy tắc của DSL.
+A useful property is that if a lexer accepts an identifier, serializing and re-parsing it under the normalization policy must produce the exact same symbol name under the DSL's rules.
 
-## 15. Quy trình thiết kế tên định danh cho một DSL
+## 15. Process for Designing Identifiers for a DSL
 
-Có thể thực hiện theo các bước sau:
+You can follow these steps:
 
-1. **Xác định đối tượng được đặt tên:** biến, thuộc tính, hàm, rule, kiểu, namespace hay tài nguyên.
-2. **Chọn tập ký tự:** ASCII hay Unicode; quy định ký tự đầu và ký tự tiếp theo.
-3. **Quy định case:** phân biệt hoa thường hay chuẩn hóa khi phân giải.
-4. **Định nghĩa keyword:** reserved hay contextual; quyết định có hỗ trợ quoted identifier hay không.
-5. **Xác định cấu trúc tên:** tên đơn, qualified name, namespace, import và alias.
-6. **Thiết kế scope:** phạm vi khai báo, shadowing, lifetime và quy tắc tra cứu.
-7. **Định nghĩa semantic resolution:** kiểm tra tồn tại, kiểu, overload và quyền truy cập.
-8. **Chuẩn hóa và bảo mật:** xử lý Unicode, ký tự đồng hình, giới hạn độ dài và tên dùng khi sinh câu lệnh bên ngoài.
-9. **Tích hợp công cụ:** lưu source span, symbol metadata để hỗ trợ completion, rename, hover và go to definition.
-10. **Kiểm thử và versioning:** kiểm tra tài liệu hợp lệ/không hợp lệ và duy trì tương thích khi thay đổi quy tắc.
+1. **Identify named elements:** variables, properties, functions, rules, types, namespaces, or resources.
+2. **Choose the character set:** ASCII or Unicode; define start and continuation characters.
+3. **Define casing:** case-sensitive or normalized during resolution.
+4. **Define keywords:** reserved or contextual; decide whether quoted identifiers are supported.
+5. **Define name structure:** simple names, qualified names, namespaces, imports, and aliases.
+6. **Design scopes:** declaration scope, shadowing, lifetime, and lookup rules.
+7. **Define semantic resolution:** existence, type, overload, and access-permission checks.
+8. **Normalization and security:** Unicode handling, homoglyphs, length limits, and names used when generating external statements.
+9. **Tooling integration:** store source spans and symbol metadata to support completion, rename, hover, and go-to-definition.
+10. **Testing and versioning:** test valid/invalid documents and preserve compatibility when changing rules.
 
-Quy tắc tên nên được quyết định sớm vì chúng ảnh hưởng trực tiếp đến grammar, tài liệu, API, editor và các tệp DSL đã lưu.
+Naming rules should be decided early because they directly affect the grammar, documentation, APIs, editors, and stored DSL files.
 
-## 16. Kết luận
+## 16. Conclusion
 
-Tên định danh là thành phần từ vựng dùng để đặt tên và tham chiếu đến các ký hiệu trong DSL. Một thiết kế identifier tốt cần quy định rõ ký tự hợp lệ, chữ hoa/thường, keyword, quoted identifier, Unicode, namespace và phạm vi. Lexer nhận diện hình thức tên; parser xác định vị trí cú pháp; semantic analyzer phân giải tên và kiểm tra kiểu, khai báo cùng quyền truy cập.
+Identifiers are lexical elements used to name and refer to symbols in a DSL. Good identifier design specifies valid characters, casing, keywords, quoted identifiers, Unicode, namespaces, and scope. The lexer recognizes the name form; the parser determines syntactic position; the semantic analyzer resolves the name and verifies type, declaration, and access permissions.
 
-Tên định danh cũng là một phần của trải nghiệm người dùng DSL. Tên dễ hiểu, nhất quán và gắn với khái niệm miền giúp tài liệu dễ đọc và dễ bảo trì. Khi DSL phát triển lâu dài, cần quan tâm đến đổi tên, tương thích phiên bản, chuẩn hóa Unicode và bảo mật để các tham chiếu luôn rõ ràng và đáng tin cậy.
-
+Identifiers are also part of the DSL user experience. Clear, consistent names tied to domain concepts make documents readable and maintainable. As a DSL evolves over the long term, pay attention to renaming, version compatibility, Unicode normalization, and security so references remain clear and reliable.

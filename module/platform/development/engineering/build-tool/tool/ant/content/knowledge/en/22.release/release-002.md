@@ -1,70 +1,70 @@
-# Quản lý phiên bản, tên tệp và định danh bản phát hành
+# Managing Versions, Filenames, and Release Identifiers
 
-Khi dùng Apache Ant để đóng gói ứng dụng, việc tạo được một tệp JAR hoặc ZIP mới chỉ là một phần của quy trình phát hành. Nhóm phát triển còn cần biết artifact đó thuộc phiên bản nào, được tạo từ lần build nào, lấy mã nguồn ở revision nào và có đúng là tệp đã được kiểm tra hay không.
+When using Apache Ant to package an application, producing a new JAR or ZIP file is only part of the release process. The development team also needs to know which version that artifact belongs to, which build produced it, which source revision it came from, and whether it is the exact file that was tested.
 
-Nếu mọi lần build đều ghi ra cùng một tên như `application.jar`, artifact mới có thể ghi đè artifact cũ. Nếu tên tệp và metadata bên trong JAR không thống nhất, người nhận cũng khó xác định bản đang sử dụng. Một quy ước phiên bản và tên tệp rõ ràng giúp lưu trữ, truy vết, so sánh và phát hành có kiểm soát.
+If every build writes to the same filename such as `application.jar`, a new artifact can overwrite an old one. If the filename and metadata inside the JAR are inconsistent, recipients will also have trouble identifying which build is in use. A clear version and filename convention enables controlled storage, traceability, comparison, and release.
 
-Bài học này trình bày cách xây dựng định danh bản phát hành trong Ant, cách đặt tên artifact, ghi metadata vào manifest, phân biệt phiên bản sản phẩm với số build và revision mã nguồn, tạo checksum và tổ chức output để các bản phát hành có thể được truy xuất lâu dài.
+This lesson explains how to construct release identifiers in Ant, name artifacts, write metadata into the manifest, distinguish product versions from build numbers and source revisions, generate checksums, and organize outputs so releases can be traced over the long term.
 
-## 1. Phân biệt các loại định danh
+## 1. Distinguishing Identifier Types
 
-Một artifact thường có nhiều thông tin định danh. Không nên dùng một giá trị duy nhất để đại diện cho tất cả.
+An artifact typically carries multiple pieces of identifying information. A single value should not be used to represent all of them.
 
-| Định danh | Ý nghĩa | Ví dụ |
+| Identifier | Meaning | Example |
 |---|---|---|
-| Product version | Phiên bản chức năng của sản phẩm | `2.4.0` |
-| Pre-release identifier | Trạng thái phát hành trước bản ổn định | `2.5.0-rc.1` |
-| Build number | Số thứ tự của lần build trong CI hoặc hệ thống phát hành | `1042` |
-| Build ID | Mã định danh duy nhất của một lần chạy | `ci-1042` |
-| SCM revision | Commit hoặc revision của mã nguồn dùng để build | `a1b2c3d4e5f6` |
-| Build timestamp | Thời điểm tạo artifact | `20261112-163000` |
-| Artifact filename | Tên file được phân phối hoặc lưu trữ | `sample-2.4.0-ci-1042.jar` |
-| Checksum | Dấu kiểm tra nội dung file | SHA-256 digest |
+| Product version | Functional version of the product | `2.4.0` |
+| Pre-release identifier | Release status prior to a stable release | `2.5.0-rc.1` |
+| Build number | Sequence number of the build in CI or the release system | `1042` |
+| Build ID | Unique identifier of a single run | `ci-1042` |
+| SCM revision | Source code commit or revision used for the build | `a1b2c3d4e5f6` |
+| Build timestamp | Time the artifact was created | `20261112-163000` |
+| Artifact filename | Name of the file distributed or stored | `sample-2.4.0-ci-1042.jar` |
+| Checksum | File content verification digest | SHA-256 digest |
 
-Ví dụ, hai artifact có cùng product version `2.4.0` nhưng được tạo từ hai commit khác nhau có thể có build ID khác nhau. Ngược lại, cùng một build có thể tạo nhiều loại artifact như JAR ứng dụng, ZIP chứa tài liệu và gói kiểm thử; mỗi file có tên riêng nhưng cùng tham chiếu đến product version và SCM revision.
+For example, two artifacts may share the same product version `2.4.0` but be built from different commits and therefore have different build IDs. Conversely, a single build can produce multiple artifact types such as an application JAR, a documentation ZIP, and a test bundle; each file has its own name while referencing the same product version and SCM revision.
 
-Hãy quyết định thông tin nào cần xuất hiện trong tên file, thông tin nào nằm trong manifest và thông tin nào được lưu trong metadata phát hành. Tên file nên ngắn, ổn định và dễ đọc; manifest hoặc metadata có thể chứa thông tin chi tiết hơn.
+Decide which information should appear in the filename, which should reside in the manifest, and which should be stored in release metadata. Filenames should be short, stable, and readable; manifests or metadata can hold more detailed information.
 
-## 2. Chọn quy ước version cho sản phẩm
+## 2. Choosing a Product Versioning Convention
 
-Một quy ước phổ biến là Semantic Versioning (SemVer):
+A widely used convention is Semantic Versioning (SemVer):
 
 ```text
 MAJOR.MINOR.PATCH[-PRERELEASE][+BUILD]
 ```
 
-Ví dụ:
+Examples:
 
-| Phiên bản | Ý nghĩa thường dùng |
+| Version | Common meaning |
 |---|---|
-| `1.0.0` | Bản phát hành ổn định đầu tiên |
-| `1.1.0` | Thêm chức năng tương thích ngược |
-| `1.1.1` | Sửa lỗi tương thích ngược |
-| `2.0.0` | Thay đổi lớn có thể phá vỡ tương thích |
-| `2.0.0-alpha.1` | Bản alpha trước phát hành |
-| `2.0.0-beta.2` | Bản beta thứ hai |
-| `2.0.0-rc.1` | Release candidate đầu tiên |
-| `2.0.0+build.1042` | Metadata build của phiên bản `2.0.0` |
+| `1.0.0` | First stable release |
+| `1.1.0` | Backward-compatible feature addition |
+| `1.1.1` | Backward-compatible bug fix |
+| `2.0.0` | Major change that may break compatibility |
+| `2.0.0-alpha.1` | Alpha pre-release |
+| `2.0.0-beta.2` | Second beta release |
+| `2.0.0-rc.1` | First release candidate |
+| `2.0.0+build.1042` | Build metadata for version `2.0.0` |
 
-Theo SemVer, tăng `MAJOR` khi có thay đổi không tương thích API, tăng `MINOR` khi bổ sung chức năng tương thích ngược và tăng `PATCH` khi sửa lỗi tương thích ngược. Phần pre-release phân biệt bản chưa ổn định; build metadata bổ sung thông tin nhận diện nhưng không làm thay đổi thứ tự ưu tiên của phiên bản SemVer.
+Under SemVer, increment `MAJOR` for incompatible API changes, increment `MINOR` for backward-compatible functionality additions, and increment `PATCH` for backward-compatible bug fixes. The pre-release segment distinguishes unstable builds; build metadata adds identifying information without affecting SemVer precedence.
 
-SemVer là quy ước quản lý phiên bản sản phẩm, không phải chức năng tự động của Ant. Ant chỉ lưu và đưa chuỗi version vào tên file hoặc metadata theo cấu hình bạn viết.
+SemVer is a product version management convention, not an automatic feature of Ant. Ant simply stores and inserts version strings into filenames or metadata according to the configuration you write.
 
-### Chọn một quy ước phù hợp với dự án
+### Choosing a Convention That Fits the Project
 
-Không phải dự án nào cũng cần đầy đủ SemVer. Một ứng dụng nội bộ có thể dùng `2026.11` hoặc `release-2026-q4`. Điều quan trọng là:
+Not every project needs full SemVer. An internal application might use `2026.11` or `release-2026-q4`. What matters is:
 
-- Cùng một quy tắc được dùng nhất quán giữa các nhóm.
-- Một version không bị tái sử dụng cho nội dung khác nhau.
-- Có cách xác định artifact được tạo từ revision nào.
-- Bản phát hành ổn định và bản thử nghiệm có thể phân biệt được.
-- Version trong tên file khớp với version trong metadata.
+- The same rule is used consistently across teams.
+- A version is never reused for different contents.
+- There is a way to determine which revision an artifact was built from.
+- Stable releases and experimental builds can be distinguished.
+- The version in the filename matches the version in metadata.
 
-Nếu đã công bố version `2.4.0`, không nên thay nội dung artifact rồi tiếp tục dùng cùng tên và version đó. Hãy phát hành version mới hoặc build identifier mới theo chính sách của dự án.
+Once version `2.4.0` has been published, you should not change the artifact contents and continue using the same name and version. Release a new version or a new build identifier according to project policy.
 
-## 3. Khai báo version và build identifier trong Ant
+## 3. Declaring Versions and Build Identifiers in Ant
 
-Ant property phù hợp để lưu các giá trị cấu hình của bản phát hành. Ví dụ:
+Ant properties are well suited for storing release configuration values. Example:
 
 ```xml
 <project name="sample-app" default="package" basedir=".">
@@ -87,16 +87,16 @@ Ant property phù hợp để lưu các giá trị cấu hình của bản phát
 </project>
 ```
 
-Các property có ý nghĩa:
+Meaning of the properties:
 
-- `app.name`: tên sản phẩm hoặc module.
-- `release.version`: version của sản phẩm.
-- `build.number`: số thứ tự của build.
-- `build.id`: mã riêng của lần chạy.
-- `scm.revision`: revision mã nguồn.
-- `artifact.id`: chuỗi dùng để tạo tên artifact.
+- `app.name`: product or module name.
+- `release.version`: product version.
+- `build.number`: build sequence number.
+- `build.id`: unique identifier for the run.
+- `scm.revision`: source code revision.
+- `artifact.id`: string used to construct the artifact name.
 
-File `release.properties` có thể chứa cấu hình mặc định được quản lý cùng dự án:
+The `release.properties` file can hold default configuration managed with the project:
 
 ```properties
 app.name=sample-app
@@ -106,38 +106,38 @@ build.id=ci-1042
 scm.revision=a1b2c3d4e5f6
 ```
 
-Khi chạy:
+When running:
 
 ```bash
 ant package
 ```
 
-Ant nạp các giá trị từ file rồi dùng chúng trong build. Người gọi có thể truyền user property để thay đổi một giá trị cho lần chạy:
+Ant loads the values from the file and uses them in the build. Callers can pass user properties to override a value for a run:
 
 ```bash
 ant -Drelease.version=2.5.0-rc.1 -Dbuild.id=ci-1088 package
 ```
 
-User property từ dòng lệnh có độ ưu tiên cao hơn property thông thường được nạp trong build file. Property của Ant có tính bất biến: một lần khai báo `<property>` sau đó không ghi đè giá trị đã được thiết lập. Vì vậy, hãy nạp file cấu hình và thiết lập các giá trị mặc định theo thứ tự có chủ đích.
+User properties from the command line take precedence over regular properties loaded in the build file. Ant properties are immutable: a subsequent `<property>` declaration does not overwrite a value that has already been set. Therefore, load property files and set defaults in an intentional order.
 
-### Không dùng cùng một property cho nhiều ý nghĩa
+### Do Not Use One Property for Multiple Meanings
 
-Không nên gộp product version, build number và revision vào một property duy nhất rồi dùng chuỗi đó ở mọi nơi. Giữ chúng riêng biệt sẽ giúp:
+Do not combine product version, build number, and revision into a single property and use that string everywhere. Keeping them separate allows you to:
 
-- Thay build ID mà không thay product version.
-- Ghi revision vào manifest mà không làm tên file quá dài.
-- Dùng cùng product version cho nhiều loại artifact của một lần build.
-- Tạo báo cáo hoặc metadata có thể truy vấn từng trường riêng.
+- Change the build ID without changing the product version.
+- Write the revision into the manifest without making filenames overly long.
+- Use the same product version across multiple artifact types from one build.
+- Generate reports or metadata where each field can be queried individually.
 
-## 4. Đặt tên artifact có version
+## 4. Naming Versioned Artifacts
 
-Tên artifact nên chứa tên ứng dụng, version và khi cần một build identifier:
+An artifact name should contain the application name, version, and when needed, a build identifier:
 
 ```text
 <app-name>-<release-version>[-<build-id>].<extension>
 ```
 
-Ví dụ:
+Examples:
 
 ```text
 sample-app-2.4.0.jar
@@ -146,20 +146,20 @@ sample-app-2.5.0-rc.1-ci-1088.jar
 sample-app-2.4.0-docs.zip
 ```
 
-Một số nguyên tắc đặt tên:
+Some naming principles:
 
-- Dùng chữ thường và dấu gạch ngang để tên file dễ đọc trên nhiều hệ điều hành.
-- Tránh khoảng trắng, ký tự điều khiển và ký tự không cần thiết.
-- Giữ phần mở rộng phản ánh đúng định dạng artifact.
-- Đặt version ở vị trí thống nhất để có thể sắp xếp hoặc tìm kiếm.
-- Chỉ đưa build ID vào tên khi cần phân biệt các lần build của cùng product version.
-- Không dùng `latest` làm định danh duy nhất của bản phát hành.
+- Use lowercase letters and hyphens so filenames are readable across operating systems.
+- Avoid spaces, control characters, and unnecessary characters.
+- Keep the extension accurately reflecting the artifact format.
+- Place the version in a consistent position for sorting or searching.
+- Include the build ID in the name only when needed to distinguish builds of the same product version.
+- Do not use `latest` as the sole identifier of a release.
 
-Các ký tự hợp lệ của filename có khác biệt giữa hệ điều hành. Nếu artifact được chuyển giữa Windows, Linux và hệ thống lưu trữ khác, hãy giới hạn version và build ID ở một tập ký tự đơn giản, chẳng hạn chữ cái ASCII, chữ số, dấu chấm, dấu gạch ngang và dấu gạch dưới.
+Valid filename characters differ across operating systems. If artifacts move between Windows, Linux, and other storage systems, restrict versions and build IDs to a simple character set such as ASCII letters, digits, dots, hyphens, and underscores.
 
-### Tạo tên file bằng property
+### Constructing Filenames With Properties
 
-Ví dụ hoàn chỉnh:
+Complete example:
 
 ```xml
 <property name="app.name" value="sample-app"/>
@@ -173,11 +173,11 @@ Ví dụ hoàn chỉnh:
 <echo message="Artifact: ${artifact.file}"/>
 ```
 
-Giá trị `artifact.file` được tạo từ các property đã khai báo trước. Hãy đặt property thành phần trước property kết hợp để Ant có thể thay thế đúng giá trị.
+The value of `artifact.file` is constructed from previously declared properties. Place component properties before combined properties so Ant can substitute values properly.
 
-## 5. Đưa version vào tên JAR và ZIP
+## 5. Including the Version in JAR and ZIP Names
 
-Task `jar` và `zip` nhận đường dẫn output qua thuộc tính `destfile`. Bạn có thể xây dựng đường dẫn đó bằng property:
+The `jar` and `zip` tasks accept the output path via the `destfile` attribute. You can construct that path using properties:
 
 ```xml
 <property name="app.name" value="sample-app"/>
@@ -196,13 +196,13 @@ Task `jar` và `zip` nhận đường dẫn output qua thuộc tính `destfile`.
 </target>
 ```
 
-Sau khi chạy `ant package`, artifact có tên:
+After running `ant package`, the artifact is named:
 
 ```text
 dist/sample-app-2.4.0-ci-1042.jar
 ```
 
-Nếu cần tạo thêm gói ZIP:
+If an additional ZIP package is needed:
 
 ```xml
 <property
@@ -218,19 +218,19 @@ Nếu cần tạo thêm gói ZIP:
 </target>
 ```
 
-Các artifact cùng lần phát hành có thể dùng chung version và build ID nhưng có hậu tố mô tả loại gói, ví dụ `-sources`, `-docs` hoặc `-tests`.
+Artifacts from the same release can share the version and build ID while using suffixes describing the package type, such as `-sources`, `-docs`, or `-tests`.
 
-## 6. Ghi thông tin phát hành vào manifest
+## 6. Writing Release Information Into the Manifest
 
-Tên file có thể bị đổi khi upload hoặc lưu trữ. Vì vậy, JAR ứng dụng nên có metadata bên trong manifest để người nhận xác định version ngay cả khi file được đổi tên.
+Filenames can be changed during upload or storage. Therefore, the application JAR should include metadata inside the manifest so recipients can identify the version even if the file is renamed.
 
-Manifest nằm ở:
+The manifest is located at:
 
 ```text
 META-INF/MANIFEST.MF
 ```
 
-Task `jar` cho phép thêm thuộc tính bằng nested element `<manifest>`:
+The `jar` task allows adding attributes using the nested `<manifest>` element:
 
 ```xml
 <jar
@@ -259,25 +259,25 @@ Task `jar` cho phép thêm thuộc tính bằng nested element `<manifest>`:
 </jar>
 ```
 
-Các trường thường dùng:
+Commonly used fields:
 
-| Manifest attribute | Mục đích |
+| Manifest attribute | Purpose |
 |---|---|
-| `Implementation-Title` | Tên sản phẩm hoặc module |
-| `Implementation-Version` | Version của implementation |
-| `Implementation-Vendor` | Tổ chức phát hành hoặc sở hữu |
-| `Specification-Version` | Version của specification/API nếu dự án có định nghĩa |
-| `Build-Number` | Số build |
-| `Build-Id` | Mã lần build |
-| `SCM-Revision` | Revision mã nguồn |
+| `Implementation-Title` | Product or module name |
+| `Implementation-Version` | Implementation version |
+| `Implementation-Vendor` | Publishing or owning organization |
+| `Specification-Version` | Specification/API version if defined by the project |
+| `Build-Number` | Build number |
+| `Build-Id` | Build run identifier |
+| `SCM-Revision` | Source code revision |
 
-Các trường như `Build-Number`, `Build-Id` và `SCM-Revision` là metadata tùy chỉnh của dự án. Java không tự quy định ý nghĩa của chúng; ứng dụng hoặc công cụ phát hành phải đọc theo quy ước đã thống nhất.
+Fields such as `Build-Number`, `Build-Id`, and `SCM-Revision` are custom project metadata. Java does not natively define their semantics; applications or release tools must read them according to an agreed convention.
 
-`Implementation-Version` là trường quen thuộc trong manifest Java. Ứng dụng có thể đọc thông tin package bằng `Package.getImplementationVersion()` khi manifest và cách đóng gói cung cấp metadata phù hợp. Không nên giả định mọi classloader hoặc mọi cách chạy đều trả về giá trị này; hãy kiểm tra trên artifact thực tế.
+`Implementation-Version` is a familiar field in Java manifests. Applications can read package information via `Package.getImplementationVersion()` when the manifest and packaging provide suitable metadata. Do not assume every classloader or every execution method returns this value; test it on the actual artifact.
 
 ### Executable JAR
 
-Nếu JAR cần chạy trực tiếp bằng `java -jar`, hãy thêm `Main-Class`:
+If the JAR needs to run directly via `java -jar`, add `Main-Class`:
 
 ```xml
 <manifest>
@@ -288,13 +288,13 @@ Nếu JAR cần chạy trực tiếp bằng `java -jar`, hãy thêm `Main-Class`
 </manifest>
 ```
 
-`Main-Class` xác định lớp có phương thức `main`; các trường version và build metadata phục vụ nhận diện artifact. Chúng có mục đích khác nhau nhưng có thể cùng tồn tại trong manifest.
+`Main-Class` specifies the class containing the `main` method; version and build metadata fields serve artifact identification. They have different purposes but can coexist in the manifest.
 
-## 7. Ghi revision mã nguồn vào artifact
+## 7. Recording the Source Revision in the Artifact
 
-Product version cho biết phiên bản sản phẩm, nhưng không nhất thiết chỉ ra chính xác commit đã tạo ra artifact. Trong quy trình CI, việc lưu SCM revision giúp truy ngược mã nguồn.
+The product version indicates the product release, but does not necessarily pinpoint the exact commit that built the artifact. In CI workflows, storing the SCM revision enables traceability back to source code.
 
-Ant Core không tự quản lý Git commit. Nếu môi trường build có Git, có thể gọi lệnh `git` bằng task `exec`:
+Ant Core does not manage Git commits natively. If the build environment has Git, you can invoke `git` using the `exec` task:
 
 ```xml
 <target name="read-scm-revision">
@@ -309,7 +309,7 @@ Ant Core không tự quản lý Git commit. Nếu môi trường build có Git, 
 </target>
 ```
 
-Target này đặt output của lệnh Git vào property `scm.revision`. Sau đó, target đóng gói có thể phụ thuộc vào nó:
+This target places the Git command output into the `scm.revision` property. Then, the packaging target can depend on it:
 
 ```xml
 <target name="package" depends="read-scm-revision">
@@ -322,21 +322,21 @@ Target này đặt output của lệnh Git vào property `scm.revision`. Sau đ�
 </target>
 ```
 
-Ví dụ giả định build đang chạy trong một Git working tree và Git executable có trong `PATH`. Nếu build có thể chạy từ source archive không chứa metadata Git, hãy cung cấp revision từ CI qua `-Dscm.revision=...` hoặc dùng giá trị có kiểm soát như `unknown`; đừng để target gọi Git làm hỏng quy trình đóng gói hợp lệ trong môi trường không có repository metadata.
+The example assumes the build is running in a Git working tree and the Git executable is in `PATH`. If the build may run from a source archive without Git metadata, supply the revision from CI via `-Dscm.revision=...` or use a controlled value like `unknown`; do not let a Git invocation target break a valid packaging process in environments lacking repository metadata.
 
-Nếu cần xác định cả trạng thái working tree, có thể lấy thêm thông tin từ Git và ghi vào metadata. Artifact phát hành chính thức thường nên được tạo từ một commit hoặc tag đã được xác định, với source tree sạch theo chính sách của dự án.
+If you also need to record the working tree state, you can retrieve additional information from Git and record it in metadata. Official release artifacts should generally be built from an identified commit or tag, with a clean source tree per project policy.
 
-## 8. Build number và timestamp
+## 8. Build Number and Timestamp
 
-Build number thường do CI cấp để phân biệt các lần chạy. Ví dụ:
+Build numbers are typically assigned by CI to distinguish runs. Example:
 
 ```bash
 ant -Drelease.version=2.4.0 -Dbuild.number=1042 -Dbuild.id=ci-1042 package
 ```
 
-Build number không thay thế product version. Nhiều lần build có thể cùng version sản phẩm nhưng khác build ID; điều này hữu ích cho snapshot hoặc kiểm thử nội bộ.
+The build number does not replace the product version. Multiple builds can share the same product version with different build IDs; this is useful for snapshots or internal testing.
 
-Nếu cần timestamp để hỗ trợ chẩn đoán, Ant có task `tstamp`:
+If a timestamp is needed for diagnostics, Ant has the `tstamp` task:
 
 ```xml
 <target name="set-build-time">
@@ -348,19 +348,19 @@ Nếu cần timestamp để hỗ trợ chẩn đoán, Ant có task `tstamp`:
 </target>
 ```
 
-Sau đó có thể ghi timestamp vào manifest:
+You can then write the timestamp into the manifest:
 
 ```xml
 <attribute name="Build-Time" value="${build.timestamp}"/>
 ```
 
-Timestamp hữu ích khi điều tra nhưng không nên luôn là thành phần duy nhất của version. Nó làm tên file thay đổi theo từng giây và có thể khiến hai artifact được tạo từ cùng source không còn so sánh dễ dàng. Với build tái lập, hãy lưu thời điểm trong metadata bên ngoài hoặc manifest khi chính sách cho phép; tránh đưa dữ liệu thời gian không cần thiết vào nội dung artifact nếu cần byte-for-byte reproducibility.
+Timestamps are useful during investigation but should not always be the sole component of a version. They make filenames change every second and can make two artifacts built from the same source harder to compare. For reproducible builds, store timestamps in external metadata or the manifest when policy permits; avoid embedding unnecessary time data in artifact contents if byte-for-byte reproducibility is required.
 
-## 9. Tạo checksum để xác minh artifact
+## 9. Generating Checksums to Verify Artifacts
 
-Sau khi đóng gói, có thể tạo checksum để người nhận xác minh file tải về có cùng nội dung với file được phát hành.
+After packaging, you can generate checksums so recipients can verify that the downloaded file has the same contents as the released file.
 
-Ví dụ dùng SHA-256:
+Example using SHA-256:
 
 ```xml
 <target name="checksum" depends="package">
@@ -371,7 +371,7 @@ Ví dụ dùng SHA-256:
 </target>
 ```
 
-Task `checksum` tạo file checksum cạnh JAR, ví dụ:
+The `checksum` task creates a checksum file alongside the JAR, for example:
 
 ```text
 dist/
@@ -379,9 +379,9 @@ dist/
 └── sample-app-2.4.0-ci-1042.jar.sha256
 ```
 
-Checksum giúp phát hiện nội dung bị thay đổi hoặc hỏng trong quá trình truyền tải. Nó không chứng minh ai đã phát hành file và không thay thế chữ ký số. Nếu cần xác thực nguồn gốc, hãy dùng quy trình ký artifact và quản lý khóa riêng biệt.
+Checksums help detect content alteration or corruption during transfer. They do not prove who released the file and do not replace digital signatures. If origin authentication is needed, use an artifact signing workflow with separate key management.
 
-Bạn cũng có thể lấy digest vào property để ghi vào log hoặc metadata:
+You can also capture the digest into a property to print to logs or write to metadata:
 
 ```xml
 <checksum
@@ -391,11 +391,11 @@ Bạn cũng có thể lấy digest vào property để ghi vào log hoặc metad
 <echo message="SHA-256: ${artifact.sha256}"/>
 ```
 
-Khi dùng `fileext`, task ghi digest ra file. Khi dùng `property`, task lưu digest vào property. Chọn cách phù hợp với quy trình phân phối và lưu trữ của dự án.
+When using `fileext`, the task writes the digest to a file. When using `property`, the task stores the digest in a property. Choose the approach that fits your project's distribution and storage workflow.
 
-## 10. Tổ chức thư mục phát hành
+## 10. Organizing the Release Directory
 
-Một cấu trúc output có thể giữ các artifact theo version:
+An output structure can organize artifacts by version:
 
 ```text
 dist/
@@ -406,7 +406,7 @@ dist/
     └── release-info.properties
 ```
 
-Tệp `release-info.properties` có thể lưu thông tin máy đọc được:
+The `release-info.properties` file can store machine-readable information:
 
 ```properties
 app.name=sample-app
@@ -417,27 +417,27 @@ scm.revision=a1b2c3d4e5f6
 artifact=sample-app-2.4.0-ci-1042.jar
 ```
 
-Lợi ích:
+Benefits:
 
-- Các artifact cùng version nằm trong một khu vực dễ tìm.
-- Nhiều định dạng gói có thể được phát hành cùng nhau.
-- Checksum được lưu cạnh artifact.
-- Metadata có thể được dùng bởi script triển khai hoặc hệ thống quản lý phát hành.
+- Artifacts of the same version reside in one easy-to-find location.
+- Multiple package formats can be released together.
+- Checksums are stored next to artifacts.
+- Metadata can be consumed by deployment scripts or release management systems.
 
-Nếu lưu nhiều lần build của cùng version, hãy tạo thư mục theo build ID hoặc đưa build ID vào tên file để tránh ghi đè. Một kho artifact chính thức thường nên giữ artifact theo định danh bất biến thay vì cập nhật nội dung dưới cùng một đường dẫn.
+If storing multiple builds of the same version, create directories by build ID or include the build ID in filenames to avoid overwriting. An official artifact repository should keep artifacts under immutable identifiers rather than updating contents under the same path.
 
-## 11. Tránh ghi đè artifact đã phát hành
+## 11. Avoiding Overwriting Released Artifacts
 
-Trong quá trình phát triển, ghi đè `dist/application.jar` có thể tiện lợi. Nhưng với artifact phát hành, việc ghi đè cùng tên khiến khó xác định file nào đã được kiểm thử hoặc phân phối.
+During development, overwriting `dist/application.jar` may be convenient. But for release artifacts, overwriting the same name makes it difficult to determine which file was tested or distributed.
 
-Có thể kiểm tra output đã tồn tại trước khi tạo artifact:
+You can check whether the output already exists before creating the artifact:
 
 ```xml
 <target name="check-artifact-name">
     <available file="${jar.file}" property="artifact.already.exists"/>
     <fail
         if="artifact.already.exists"
-        message="Artifact đã tồn tại: ${jar.file}. Hãy dùng build ID khác hoặc version mới."/>
+        message="Artifact already exists: ${jar.file}. Use a different build ID or a new version."/>
 </target>
 
 <target name="package" depends="check-artifact-name">
@@ -446,15 +446,15 @@ Có thể kiểm tra output đã tồn tại trước khi tạo artifact:
 </target>
 ```
 
-Target `check-artifact-name` giúp tránh ghi đè một file đã tồn tại trong workspace hiện tại. Đây không phải cơ chế khóa phân tán: nếu hai build đồng thời cùng kiểm tra và ghi vào một thư mục chia sẻ, vẫn có thể xảy ra race condition. CI nên dùng workspace hoặc thư mục output riêng cho mỗi job, hoặc để kho artifact thực hiện kiểm soát tính duy nhất khi publish.
+The `check-artifact-name` target prevents overwriting an already existing file in the current workspace. This is not a distributed locking mechanism: if two concurrent builds both check and write to a shared directory, a race condition can still occur. CI should use a separate workspace or output directory per job, or let the artifact repository enforce uniqueness on publish.
 
-### Không dùng alias làm định danh chính
+### Do Not Use Aliases as Primary Identifiers
 
-Tên như `latest.jar`, `stable.jar` hoặc `current.zip` có thể hữu ích cho liên kết tiện lợi, nhưng chúng có thể trỏ đến nội dung khác theo thời gian. Hãy giữ tên có version và build ID làm định danh chính. Nếu tạo alias, hãy xem nó là con trỏ phụ có thể cập nhật.
+Names like `latest.jar`, `stable.jar`, or `current.zip` may be convenient for links, but they can point to different contents over time. Keep names with version and build ID as primary identifiers. If you create an alias, treat it as a mutable secondary pointer.
 
-## 12. Ví dụ build file phát hành tổng hợp
+## 12. Complete Release Build File Example
 
-Ví dụ sau kết hợp version, build ID, manifest, SCM revision tùy chọn và checksum:
+The following example combines version, build ID, manifest, optional SCM revision, and checksum:
 
 ```xml
 <project name="sample-app" default="release" basedir=".">
@@ -519,13 +519,13 @@ Ví dụ sau kết hợp version, build ID, manifest, SCM revision tùy chọn v
 </project>
 ```
 
-Chạy build với cấu hình release:
+Run the build with release configuration:
 
 ```bash
 ant -Drelease.version=2.4.0 -Dbuild.number=1042 -Dbuild.id=ci-1042 release
 ```
 
-Kết quả dự kiến:
+Expected output:
 
 ```text
 dist/
@@ -533,84 +533,84 @@ dist/
 └── sample-app-2.4.0-ci-1042.jar.sha256
 ```
 
-Ví dụ này đặt `scm.revision` mặc định là `unknown`. Trong CI, nên truyền revision thật:
+This example sets `scm.revision` to `unknown` by default. In CI, pass the real revision:
 
 ```bash
 ant -Drelease.version=2.4.0 -Dbuild.number=1042 -Dbuild.id=ci-1042 -Dscm.revision=a1b2c3d4e5f6 release
 ```
 
-Nếu dự án muốn lấy revision trực tiếp từ Git, có thể thêm target `read-scm-revision` như phần trước và đặt `package` phụ thuộc vào target đó. Hãy chọn một nguồn revision duy nhất cho mỗi build để manifest, metadata và log không bị lệch nhau.
+If the project wants to obtain the revision directly from Git, you can add a `read-scm-revision` target as shown earlier and make `package` depend on it. Choose a single source of revision per build so the manifest, metadata, and logs do not drift apart.
 
-## 13. Kiểm tra artifact sau khi đóng gói
+## 13. Inspecting Artifacts After Packaging
 
-Sau khi build, hãy kiểm tra ít nhất:
+After building, check at least:
 
-1. Tên file chứa đúng app name, release version và build ID.
-2. Manifest có `Implementation-Version` đúng với version đã chọn.
-3. Revision và build number được ghi đúng nếu dự án yêu cầu.
-4. Artifact không ghi đè một bản phát hành đã tồn tại.
-5. Checksum được tạo từ đúng file cuối cùng.
-6. Lệnh chạy hoặc kiểm thử artifact hoạt động trên môi trường phù hợp.
+1. The filename contains the correct app name, release version, and build ID.
+2. The manifest has `Implementation-Version` matching the chosen version.
+3. The revision and build number are recorded accurately if required by the project.
+4. The artifact did not overwrite an existing release.
+5. The checksum was generated from the exact final file.
+6. Commands to run or test the artifact work in the appropriate environment.
 
-Có thể xem manifest bằng:
+You can view the manifest using:
 
 ```bash
 jar xf dist/sample-app-2.4.0-ci-1042.jar META-INF/MANIFEST.MF
 ```
 
-Hoặc liệt kê nội dung archive:
+Or list archive contents:
 
 ```bash
 jar tf dist/sample-app-2.4.0-ci-1042.jar
 ```
 
-Khi giải nén manifest để kiểm tra, chú ý thư mục hiện tại vì lệnh `jar xf` tạo tệp trong workspace. Có thể dùng thư mục tạm để không làm lẫn metadata kiểm tra vào source tree.
+When extracting the manifest for inspection, pay attention to the current directory because `jar xf` creates files in the workspace. You can use a temporary directory to avoid mixing inspection metadata into the source tree.
 
-Để kiểm tra checksum, dùng công cụ phù hợp với hệ điều hành, chẳng hạn `sha256sum` trên nhiều bản Linux hoặc `Get-FileHash` trong PowerShell:
+To verify checksums, use an OS-appropriate tool such as `sha256sum` on many Linux distributions or `Get-FileHash` in PowerShell:
 
 ```powershell
 Get-FileHash .\dist\sample-app-2.4.0-ci-1042.jar -Algorithm SHA256
 ```
 
-Giá trị digest phải khớp với nội dung file checksum do Ant tạo.
+The digest value must match the contents of the checksum file created by Ant.
 
-## 14. Một số lỗi thường gặp
+## 14. Common Mistakes
 
-| Biểu hiện | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | How to resolve |
 |---|---|---|
-| Tên JAR vẫn là tên cũ | `destfile` không dùng property version hoặc property được ghép sai thứ tự | Kiểm tra property trước khi khai báo `artifact.file` |
-| Filename và manifest khác version | Hai giá trị được khai báo riêng và không cùng lấy từ một property | Dùng chung `release.version` cho tên file và `Implementation-Version` |
-| Build ID không xuất hiện | Lệnh CI không truyền property hoặc tên property sai | Kiểm tra `-Dbuild.id=...` và log giá trị trước khi đóng gói |
-| Revision là `unknown` | Build không nhận revision từ CI hoặc Git | Truyền `scm.revision` hoặc chạy target lấy revision trong Git working tree |
-| Artifact cũ bị ghi đè | Các lần build dùng cùng tên và cùng thư mục output | Thêm build ID hoặc kiểm tra file tồn tại trước khi tạo |
-| Checksum không khớp | Checksum được tạo trước khi artifact thay đổi hoặc đang kiểm tra nhầm file | Tạo checksum sau bước đóng gói cuối cùng và xác minh đúng đường dẫn |
-| Tên file không tương thích hệ điều hành | Build ID hoặc version chứa ký tự đặc biệt | Chuẩn hóa chuỗi dùng trong filename |
-| Manifest không có version | Task `jar` không khai báo thuộc tính manifest | Thêm nested `<manifest>` và `Implementation-Version` |
-| Hai build đồng thời xung đột | Cùng ghi vào một output directory | Dùng workspace riêng hoặc cơ chế publish có kiểm soát tính duy nhất |
+| JAR still has the old name | `destfile` does not use the version property or properties were combined in wrong order | Check properties before declaring `artifact.file` |
+| Filename and manifest have different versions | Two values were declared separately instead of from one property | Share `release.version` for both filename and `Implementation-Version` |
+| Build ID does not appear | CI command did not pass the property or used wrong property name | Check `-Dbuild.id=...` and log values before packaging |
+| Revision is `unknown` | Build did not receive revision from CI or Git | Pass `scm.revision` or run a target to read revision in a Git working tree |
+| Old artifact was overwritten | Builds used the same name and output directory | Add build ID or check file existence before creating |
+| Checksum mismatch | Checksum generated before artifact changed or checking wrong file | Generate checksum after final packaging step and verify exact path |
+| Filename incompatible with OS | Build ID or version contains special characters | Normalize strings used in filenames |
+| Manifest has no version | `jar` task does not declare manifest attributes | Add nested `<manifest>` and `Implementation-Version` |
+| Two concurrent builds conflict | Both write to one output directory | Use separate workspaces or a publish mechanism that enforces uniqueness |
 
-## 15. Nguyên tắc quản lý bản phát hành
+## 15. Release Management Principles
 
-- Dùng một quy ước version có ý nghĩa và áp dụng nhất quán.
-- Tách product version, build number, build ID, SCM revision và timestamp.
-- Dùng property chung cho filename và manifest để tránh lệch thông tin.
-- Đặt tên artifact có version; không dùng tên alias thay cho định danh chính.
-- Lưu metadata đủ để truy vết artifact về source revision và lần build.
-- Tạo checksum sau khi artifact đã hoàn tất.
-- Không ghi đè artifact đã công bố; mỗi lần phát hành nên có định danh bất biến.
-- Dùng workspace hoặc thư mục output riêng khi chạy nhiều build song song.
-- Giữ thông tin thời gian ở vai trò metadata khi cần build tái lập.
-- Kiểm tra artifact thực tế trước khi phân phối.
+- Use a meaningful versioning convention and apply it consistently.
+- Separate product version, build number, build ID, SCM revision, and timestamp.
+- Use shared properties for filenames and manifests to avoid mismatched information.
+- Name artifacts with versions; do not use alias names in place of primary identifiers.
+- Store enough metadata to trace an artifact back to its source revision and build run.
+- Generate checksums after the artifact is finalized.
+- Do not overwrite published artifacts; each release should have an immutable identifier.
+- Use separate workspaces or output directories when running parallel builds.
+- Keep time information in a metadata role when reproducible builds are needed.
+- Inspect the actual artifact before distributing.
 
-## 16. Ghi nhớ
+## 16. Takeaways
 
-- Version sản phẩm cho biết mức phát triển của ứng dụng; build ID phân biệt từng lần tạo artifact.
-- SCM revision xác định commit hoặc revision mã nguồn đã được dùng.
-- Ant property giúp ghép các thành phần thành tên file và metadata phát hành.
-- `destfile` của task `jar` hoặc `zip` có thể dùng property để tạo tên artifact có version.
-- Manifest có thể lưu `Implementation-Title`, `Implementation-Version`, build number, build ID và revision.
-- Task `exec` có thể gọi Git để lấy revision nếu môi trường build có Git.
-- Task `tstamp` tạo timestamp; timestamp nên là metadata bổ sung thay vì định danh duy nhất.
-- Task `checksum` có thể tạo SHA-256 file để xác minh nội dung artifact.
-- Tên versioned và build ID giúp tránh ghi đè; alias như `latest` chỉ nên là tham chiếu tiện lợi.
+- Product version indicates the application's development level; build ID distinguishes individual artifact creation runs.
+- SCM revision identifies the source commit or revision used.
+- Ant properties assemble components into filenames and release metadata.
+- `destfile` in `jar` or `zip` tasks can use properties to create versioned artifact names.
+- The manifest can store `Implementation-Title`, `Implementation-Version`, build number, build ID, and revision.
+- The `exec` task can invoke Git to read the revision if the build environment has Git.
+- The `tstamp` task creates timestamps; timestamps should be supplemental metadata rather than sole identifiers.
+- The `checksum` task can create SHA-256 files to verify artifact contents.
+- Versioned names and build IDs prevent overwriting; aliases like `latest` should only be convenience references.
 
-Một quy trình phát hành rõ ràng phải trả lời được ba câu hỏi: artifact thuộc version sản phẩm nào, được tạo từ revision nào và là kết quả của lần build nào. Khi các thông tin đó được quản lý nhất quán trong property, tên file, manifest và checksum, việc lưu trữ, phân phối và truy vết artifact sẽ đáng tin cậy hơn.
+A clear release process must answer three questions: which product version does the artifact belong to, which revision was it built from, and which build run produced it. When this information is managed consistently across properties, filenames, manifests, and checksums, artifact storage, distribution, and traceability become far more reliable.

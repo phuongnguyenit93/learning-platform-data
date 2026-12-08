@@ -1,47 +1,47 @@
-# Lost update prevention — ngăn cập nhật bị ghi đè khi xử lý đồng thời
+# Lost update prevention — preventing overwritten updates under concurrent processing
 
-Hai request đều có quyền, đều đọc được dữ liệu hợp lệ và đều đi qua bước kiểm tra nghiệp vụ, nhưng kết quả cuối vẫn có thể sai. Khi cả hai tính toán từ cùng một giá trị cũ rồi ghi lại, thay đổi của request trước có thể bị request sau ghi đè. Đây là **lost update**, hay cập nhật bị mất.
+Two requests may both be authorized, both read valid data, and both pass business checks, yet the final result can still be wrong. When both compute from the same stale value and write back, the earlier request's change can be overwritten by the later request. This is a **lost update**.
 
-Trong chương **Concurrency Rules**, bài học này xem lost update như một vấn đề bảo mật logic nghiệp vụ. Nếu thao tác đồng thời có thể vượt giới hạn tồn kho, làm mất thay đổi số tiền hoặc ghi lại trạng thái cũ để bỏ qua phê duyệt, người dùng có thể cố ý tạo cuộc đua để khai thác. Cách bảo vệ cần nối việc đọc, phân quyền, kiểm tra invariants và ghi dữ liệu thành một quyết định có kiểm soát xung đột.
+In the **Concurrency Rules** chapter, this lesson treats lost updates as a business logic security issue. If concurrent operations can exceed inventory limits, drop an amount change, or write back an old state to bypass approval, users can intentionally trigger races to exploit them. Protection must bind reading, authorization, invariant checks, and writing into a conflict-controlled decision.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Nhận diện lost update trong thao tác đọc–sửa–ghi và phân biệt nó với các lỗi đồng thời khác.
-- Dùng phiên bản và conditional update để từ chối dữ liệu nền đã cũ.
-- Chọn giữa optimistic locking, pessimistic locking và cập nhật nguyên tử theo ý nghĩa lệnh nghiệp vụ.
-- Thiết kế retry, idempotency và phản hồi xung đột mà không làm sai ý định người dùng.
-- Kiểm thử cuộc đua với thứ tự thực thi được điều khiển, thay vì dựa vào xác suất.
+- Identify lost updates in read–modify–write operations and distinguish them from other concurrency bugs.
+- Use versioning and conditional updates to reject stale underlying data.
+- Choose between optimistic locking, pessimistic locking, and atomic updates based on business command semantics.
+- Design retries, idempotency, and conflict responses without distorting user intent.
+- Test race conditions with controlled execution ordering rather than relying on probability.
 
-## 1. Lost update xảy ra như thế nào?
+## 1. How does a lost update happen?
 
-Giả sử kho có 10 sản phẩm khả dụng, chưa có sản phẩm nào được giữ chỗ. Hai người đặt hàng cùng lúc:
+Suppose a warehouse has 10 available units of a product, with none reserved yet. Two people place orders at the same time:
 
-- Request A giữ 6 sản phẩm.
-- Request B giữ 7 sản phẩm.
+- Request A reserves 6 units.
+- Request B reserves 7 units.
 
-Một cách xử lý dễ mắc lỗi là đọc tồn kho, kiểm tra đủ hàng, tính số mới trong ứng dụng rồi ghi đè các cột bằng giá trị đã tính.
+An error-prone approach is to read inventory, check sufficient stock, compute the new numbers in the application, and overwrite the columns with the computed values.
 
 ```text
-Ban đầu: available = 10, reserved = 0
+Initial: available = 10, reserved = 0
 
-A đọc: available = 10, reserved = 0
-B đọc: available = 10, reserved = 0
+A reads: available = 10, reserved = 0
+B reads: available = 10, reserved = 0
 
-A kiểm tra 10 >= 6, tính available = 4, reserved = 6
-B kiểm tra 10 >= 7, tính available = 3, reserved = 7
+A checks 10 >= 6, computes available = 4, reserved = 6
+B checks 10 >= 7, computes available = 3, reserved = 7
 
-A ghi available = 4, reserved = 6 và tạo giữ chỗ cho 6 sản phẩm
-B ghi available = 3, reserved = 7 và tạo giữ chỗ cho 7 sản phẩm
+A writes available = 4, reserved = 6 and creates a reservation for 6 units
+B writes available = 3, reserved = 7 and creates a reservation for 7 units
 
-Cuối cùng: kho ghi nhận reserved = 7,
-nhưng hai yêu cầu đã được chấp nhận với tổng 13 sản phẩm.
+Final: inventory records reserved = 7,
+but two requests were accepted totaling 13 units.
 ```
 
-Thay đổi của A đã bị B ghi đè. Các cột tồn kho vẫn không âm, nên một kiểm tra đơn giản `available >= 0` không phát hiện sự sai lệch giữa tồn kho và các giữ chỗ đã được chấp nhận.
+A's change was overwritten by B. The inventory columns remain non-negative, so a simple check `available >= 0` does not detect the discrepancy between inventory and accepted reservations.
 
-Lịch thực thi trên minh họa điều có thể xảy ra khi đường ghi không bảo vệ dữ liệu nền đã đọc. Một cơ sở dữ liệu hoặc mức cô lập cụ thể có thể chặn, báo xung đột hoặc hủy một giao dịch. Ứng dụng phải hiểu và xử lý bảo đảm thực tế của hệ thống đang dùng; không được mặc định mọi engine đều tự ngăn lịch thực thi này.
+The execution schedule above illustrates what can happen when the write path does not protect the underlying data that was read. A specific database or isolation level may block, report a conflict, or abort a transaction. The application must understand and handle the actual guarantees of the system in use; never assume every engine prevents this schedule automatically.
 
-### Mẫu mã dễ gây ghi đè
+### Code pattern prone to overwriting
 
 ```java
 Inventory stock = repository.find(tenantId, skuId);
@@ -55,64 +55,64 @@ long newReserved = stock.reserved() + quantity;
 repository.overwriteCounters(tenantId, skuId, newAvailable, newReserved);
 ```
 
-Nếu câu ghi cuối chỉ có điều kiện tenant và ID, nó không chứng minh các giá trị đã đọc vẫn còn hiện hành. Việc kiểm tra đúng quyền trên SKU cũng không chứng minh dữ liệu tính toán chưa bị một request hợp lệ khác thay đổi.
+If the final write only filters by tenant and ID, it does not prove that the read values are still current. Checking proper permission on the SKU also does not prove that the computed data has not been modified by another valid request.
 
-## 2. Vì sao đây là rủi ro logic nghiệp vụ?
+## 2. Why is this a business logic risk?
 
-Lost update có thể gây lỗi ngẫu nhiên, nhưng cũng có thể bị kích hoạt có chủ ý bằng nhiều request song song, nhiều tab hoặc nhiều đường ghi khác nhau như API, import và worker.
+Lost updates can occur accidentally, or be triggered deliberately using parallel requests, multiple browser tabs, or different write paths such as APIs, imports, and workers.
 
-| Nghiệp vụ | Dữ liệu nền bị cũ | Hậu quả có thể xảy ra |
+| Business flow | Stale underlying data | Possible consequence |
 |---|---|---|
-| Giữ chỗ tồn kho | Số lượng khả dụng trước lần giữ chỗ khác | Chấp nhận vượt lượng hàng thực tế |
-| Sửa đề nghị mua hàng | Số tiền và trạng thái trước khi người khác cập nhật | Làm mất thay đổi hoặc phục hồi trạng thái cũ |
-| Duyệt nội dung | Phiên bản đã được người duyệt xem | Phê duyệt một nội dung khác với nội dung đang được lưu |
-| Sử dụng hạn mức | Mức đã dùng trước giao dịch khác | Chấp nhận tổng sử dụng vượt giới hạn |
-| Quản lý danh sách quyền | Danh sách thành viên trước thay đổi đồng thời | Ghi lại quyền vừa bị thu hồi hoặc làm mất quyền mới cấp |
+| Inventory reservation | Available quantity before another reservation | Accepting orders beyond actual stock |
+| Editing purchase request | Amount and state before someone else's update | Losing changes or restoring an old state |
+| Content approval | Version viewed by the approver | Approving content different from what is currently stored |
+| Quota usage | Used amount before another transaction | Accepting total usage over the limit |
+| Permission list management | Member list prior to concurrent change | Restoring just-revoked permissions or dropping newly granted ones |
 
-Với bảo mật logic nghiệp vụ, câu hỏi không chỉ là “request này có quyền không?”, mà còn là “quyết định này được đưa ra trên phiên bản dữ liệu nào, và phiên bản đó có còn đúng khi ghi không?”.
+For business logic security, the question is not only "is this request authorized?", but also "on which version of data was this decision made, and is that version still valid at write time?".
 
-### Không gộp mọi race condition thành lost update
+### Do not lump all race conditions into lost updates
 
-- **Lost update:** hai đường ghi tác động lên cùng dữ liệu; một đường ghi đè thay đổi dựa trên dữ liệu cũ.
-- **Write skew:** hai giao dịch sửa các bản ghi khác nhau nhưng cùng phá một điều kiện tổng thể. Phiên bản của từng hàng có thể đều hợp lệ.
-- **Thực hiện lặp:** cùng một lệnh được áp dụng nhiều lần do retry hoặc gửi trùng. Đây là bài toán idempotency.
-- **Dùng kết quả kiểm tra đã cũ:** quyền, trạng thái hoặc quan hệ thay đổi giữa kiểm tra và thực hiện. Lost update có thể là một dạng cụ thể của khoảng đua này, nhưng không bao phủ mọi trường hợp.
+- **Lost update:** two write paths affect the same data; one overwrites a change based on stale data.
+- **Write skew:** two transactions modify different records yet together violate a global condition. Individual row versions may all be valid.
+- **Duplicate execution:** the same command is applied multiple times due to retries or duplicate submissions. This is an idempotency problem.
+- **Using stale check results:** permissions, state, or relationships change between check and execution. Lost update can be one specific form of this race window, but does not cover all cases.
 
-Phân loại đúng giúp tránh dùng một cột `version` để giải quyết những vấn đề nằm ngoài phạm vi của nó.
+Proper classification prevents using a `version` column to solve problems outside its scope.
 
-## 3. Xác định đơn vị dữ liệu phải được bảo vệ
+## 3. Identify the unit of data to be protected
 
-Trước khi chọn khóa, hãy xác định invariant và đơn vị quyết định nghiệp vụ.
+Before choosing locks, identify the invariants and the business decision unit.
 
-Với tồn kho một SKU:
+For inventory of a single SKU:
 
 ```text
 available >= 0
 reserved >= 0
 
-Mỗi lần giữ chỗ được chấp nhận phải:
-  giảm available đúng quantity,
-  tăng reserved đúng quantity,
-  tạo bản ghi giữ chỗ tương ứng,
-  và commit các thay đổi đó cùng nhau.
+Each accepted reservation must:
+  decrease available by exactly quantity,
+  increase reserved by exactly quantity,
+  create the corresponding reservation record,
+  and commit those changes together.
 ```
 
-Với phê duyệt đề nghị:
+For request approval:
 
 ```text
-Nội dung được phê duyệt phải đúng nội dung mà người duyệt đã xem.
-Không được dùng quyết định phê duyệt của revision cũ cho revision mới.
+The approved content must match the exact content the approver viewed.
+An approval decision from an old revision must not be applied to a new revision.
 ```
 
-“Một đối tượng nghiệp vụ” không nhất thiết chỉ là một hàng. Đề nghị có thể gồm hàng cha, nhiều dòng hàng và các chứng từ. Nếu phiên bản chỉ tăng khi sửa hàng cha, việc sửa dòng chi tiết có thể không làm phiên bản đổi. Khi đó kiểm tra phiên bản hàng cha chưa bảo vệ được toàn bộ nội dung đang được phê duyệt.
+"One business object" is not necessarily a single row. A request may consist of a parent row, multiple line items, and supporting documents. If the version only increments when editing the parent row, editing a detail line might not change the version. In that case, checking the parent version does not protect the entire content being approved.
 
-Có thể bảo vệ một aggregate bằng giao thức tăng phiên bản chung cho mọi thay đổi liên quan, bằng revision nội dung bất biến hoặc bằng cơ chế khóa và kiểm tra phù hợp. Điều quan trọng là mọi đường ghi đều tham gia, kể cả import, tác vụ nền và công cụ quản trị.
+An aggregate can be protected by a shared version-increment protocol for all related changes, by immutable content revisions, or by suitable locking and checks. Crucially, every write path must participate, including imports, background jobs, and admin tools.
 
-## 4. Optimistic locking: chỉ ghi khi phiên bản nền chưa đổi
+## 4. Optimistic locking: write only when the underlying version is unchanged
 
-Optimistic locking cho phép đọc mà không giữ khóa dài trong lúc người dùng suy nghĩ hoặc ứng dụng chuẩn bị lệnh. Khi ghi, hệ thống kiểm tra dữ liệu có còn ở phiên bản mà lệnh dựa vào hay không.
+Optimistic locking allows reading without holding long locks while a user thinks or the application prepares a command. At write time, the system verifies whether the data is still at the version on which the command was based.
 
-Ví dụ bảng tồn kho có:
+For example, the inventory table has:
 
 ```text
 Inventory
@@ -124,7 +124,7 @@ Inventory
   version
 ```
 
-Hai request cùng đọc `version = 12`. Câu ghi phải bao gồm điều kiện phiên bản và tăng phiên bản trong cùng thao tác:
+Two requests both read `version = 12`. The write statement must include the version condition and increment the version in the same operation:
 
 ```sql
 UPDATE inventory
@@ -136,39 +136,39 @@ WHERE tenant_id = :tenant_id
   AND version = :expected_version;
 ```
 
-Các giá trị được truyền bằng tham số. Nếu A cập nhật thành công từ phiên bản 12 sang 13, B không còn được ghi với `expected_version = 12`. Thay đổi của A không bị một câu ghi cũ âm thầm ghi đè.
+Values are passed as parameters. If A successfully updates from version 12 to 13, B can no longer write with `expected_version = 12`. A's change is not silently overwritten by a stale write.
 
-Đây là dạng **compare-and-set**: chỉ áp dụng thay đổi nếu giá trị dùng để so sánh vẫn khớp. Việc đọc phiên bản trước rồi dùng một câu UPDATE không có điều kiện phiên bản không tạo ra bảo đảm tương đương.
+This is a **compare-and-set** pattern: apply the change only if the comparison value still matches. Reading the version beforehand and then issuing an UPDATE without a version condition provides no equivalent guarantee.
 
-### Phải kiểm tra số hàng bị ảnh hưởng
+### Must check affected row count
 
-| Kết quả cập nhật | Cách xử lý |
+| Update result | Handling |
 |---|---|
-| Đúng 1 hàng | Điều kiện đã khớp; tiếp tục hoàn tất giao dịch |
-| 0 hàng | Không có bản ghi phù hợp mọi điều kiện; không được báo ghi thành công |
-| Nhiều hơn 1 hàng khi mong đợi một đối tượng | Lỗi ràng buộc hoặc truy vấn; rollback và điều tra |
+| Exactly 1 row | Conditions matched; proceed to complete transaction |
+| 0 rows | No record matched all conditions; must not report write success |
+| More than 1 row when one object expected | Constraint or query bug; roll back and investigate |
 
-Số hàng bằng 0 không tự chứng minh lỗi phân quyền hay xác định chính xác dữ liệu đã thay đổi thế nào. Bản ghi có thể không tồn tại trong tenant, phiên bản đã đổi hoặc một điều kiện trạng thái không còn đúng. Phản hồi cần tuân theo chính sách tránh làm lộ đối tượng ngoài quyền.
+A row count of 0 does not by itself prove an authorization error or reveal exactly how the data changed. The record may not exist in the tenant, the version may have changed, or a state condition may no longer hold. Responses must follow policy to avoid leaking out-of-scope objects.
 
-Không xử lý xung đột bằng cách bỏ điều kiện `version` rồi thử lại. Cách đó khôi phục chính lỗ hổng mà optimistic locking được dùng để ngăn.
+Do not handle conflicts by dropping the `version` condition and retrying. That restores the exact vulnerability optimistic locking is meant to prevent.
 
-### Các yêu cầu đối với cột phiên bản
+### Requirements for the version column
 
-- Phiên bản phải do máy chủ hoặc cơ sở dữ liệu quản lý, không do khách quyết định giá trị kế tiếp.
-- Mọi thay đổi thuộc phạm vi được bảo vệ phải làm phiên bản thay đổi.
-- Không đặt lại phiên bản về giá trị cũ hoặc tái sử dụng danh tính đối tượng theo cách khiến dữ liệu cũ trông như hiện hành.
-- Kiểu dữ liệu và giới hạn phải tránh tràn; không cho phép phiên bản quay vòng âm thầm.
-- Mọi đường ghi phải kiểm tra hoặc phối hợp với cùng cơ chế, kể cả SQL trực tiếp và cập nhật hàng loạt.
+- Version must be managed by the server or database; the client must not choose the next value.
+- Every change within the protected scope must change the version.
+- Do not reset version to an old value or reuse object identities in a way that makes stale data look current.
+- Data type and bounds must prevent overflow; do not allow version to wrap around silently.
+- Every write path must check or coordinate with the same mechanism, including direct SQL and bulk updates.
 
-Timestamp có độ phân giải không đủ hoặc phụ thuộc đồng hồ có thể không phân biệt được hai thay đổi gần nhau. Đừng tự coi `updated_at` là token chống xung đột nếu chưa bảo đảm tính chất cần thiết. Một bộ đếm phiên bản được quản lý nhất quán thường dễ giải thích hơn.
+Timestamps with insufficient resolution or clock dependency may fail to distinguish two close changes. Do not automatically treat `updated_at` as a conflict token without verifying the required properties. A consistently managed version counter is usually easier to reason about.
 
-## 5. Lệnh sửa dữ liệu phải mang theo phiên bản mà người dùng đã xem
+## 5. Mutation commands must carry the version the user viewed
 
-Giả sử người dùng mở đề nghị PR-101 ở phiên bản 12. Trong lúc họ sửa số tiền, người khác đã đổi nội dung sang phiên bản 13.
+Suppose a user opens request PR-101 at version 12. While they are editing the amount, someone else changes the content to version 13.
 
-Nếu server nhận payload cũ rồi tự đọc phiên bản mới nhất 13 để điền vào câu ghi, request vẫn có thể ghi đè nội dung phiên bản 13. Điều kiện UPDATE lúc đó chỉ bảo vệ khoảng thời gian từ lần đọc mới của server đến lúc ghi; nó không bảo vệ ý định đã được hình thành từ màn hình phiên bản 12.
+If the server receives the old payload and reads the latest version 13 itself to populate the write statement, the request can still overwrite version 13's content. The UPDATE condition then only protects the window from the server's fresh read to the write; it does not protect the intent formed on the version 12 screen.
 
-Hợp đồng lệnh sửa cần biểu đạt dữ liệu nền:
+The update command contract should express the underlying data:
 
 ```text
 UpdatePurchaseRequest
@@ -177,24 +177,24 @@ UpdatePurchaseRequest
   requested_changes
 ```
 
-Hoặc API có thể dùng ETag cùng điều kiện HTTP `If-Match`. Nếu sử dụng cách này, token cần phù hợp với ngữ nghĩa kiểm tra mạnh của `If-Match` và thay đổi khi nội dung được bảo vệ thay đổi. ETag không thay thế việc phân quyền theo tenant và đối tượng.
+Alternatively, the API can use an ETag with the HTTP `If-Match` precondition. If using this approach, the token must satisfy strong `If-Match` validation semantics and change whenever protected content changes. ETags do not replace tenant and object-level authorization.
 
-Khi phiên bản không khớp:
+When the version mismatches:
 
-- Không áp dụng thay đổi cũ một cách âm thầm.
-- Trả phản hồi xung đột phù hợp, chẳng hạn 409 cho xung đột nghiệp vụ hoặc 412 khi điều kiện `If-Match` không đạt.
-- Cho người dùng tải bản mới và so sánh với thay đổi đang nhập theo quyền hiện hành.
-- Chỉ cho phép hợp nhất khi ứng dụng có quy tắc rõ ràng và kiểm tra lại invariants.
+- Do not silently apply the stale change.
+- Return an appropriate conflict response, such as 409 for a business conflict or 412 when `If-Match` fails.
+- Allow the user to reload the new version and compare against their pending edits according to current permissions.
+- Allow merging only when the application has explicit rules and re-validates invariants.
 
-Nếu API yêu cầu phiên bản mà khách không gửi, hãy từ chối theo hợp đồng API. Không mặc định thiếu phiên bản nghĩa là đồng ý ghi đè bản mới nhất.
+If the API requires a version and the client omits it, reject per the API contract. Never default a missing version to mean permission to overwrite the latest version.
 
-### Phiên bản không phải thông tin cấp quyền
+### Version is not an authorization credential
 
-Biết hoặc đoán được `version = 13` không cho phép sửa PR-101. Một request vẫn phải qua xác thực, phạm vi tenant, quyền đối tượng, quyền trường và state machine. Phiên bản chỉ là bằng chứng về điều kiện đồng thời được yêu cầu, không phải bí mật hay một loại mật khẩu.
+Knowing or guessing `version = 13` does not grant permission to edit PR-101. A request must still pass authentication, tenant scoping, object permissions, field permissions, and the state machine. Version is merely evidence of the required concurrency condition, not a secret or password.
 
-## 6. Cập nhật nguyên tử cho lệnh tăng, giảm và giữ chỗ
+## 6. Atomic updates for increment, decrement, and reservation commands
 
-Không phải thao tác nào cũng cần đọc một giá trị, tính trong Java rồi ghi giá trị tuyệt đối. Với lệnh có ý nghĩa “giữ thêm q sản phẩm từ tồn kho hiện hành”, có thể dùng một UPDATE nguyên tử:
+Not every operation needs to read a value, compute in Java, and write an absolute value. For a command meaning "reserve `q` more units from current stock," an atomic UPDATE can be used:
 
 ```sql
 UPDATE inventory
@@ -207,36 +207,36 @@ WHERE tenant_id = :tenant_id
   AND available >= :quantity;
 ```
 
-Ứng dụng phải xác thực `quantity` là số nguyên dương trong giới hạn được hỗ trợ trước khi chạy câu lệnh. Giá trị âm có thể đảo ngược ý nghĩa của giữ chỗ. Cần kiểm soát cả nguy cơ tràn số và các ràng buộc phù hợp ở cơ sở dữ liệu.
+The application must validate that `quantity` is a positive integer within supported bounds before executing the statement. Negative values could invert the meaning of a reservation. Integer overflow risks and corresponding database constraints must also be controlled.
 
-Điểm khác biệt là phép trừ được thực hiện trên giá trị hiện hành trong thao tác ghi có điều kiện. Hai request không cùng ghi lại hai kết quả tuyệt đối được tính từ số 10 cũ. Với 10 sản phẩm và hai lệnh giữ 6, 7, không thể để cả hai được báo thành công chỉ bằng cách ghi đè các bộ đếm.
+The difference is that subtraction executes against the current value inside a conditional write. Two requests do not both write back two absolute results computed from the old 10. With 10 units and two commands reserving 6 and 7, both cannot be reported successful merely by overwriting counters.
 
-### Khi nào vẫn cần phiên bản?
+### When is version still needed?
 
-Nếu hợp đồng lệnh yêu cầu đúng phiên bản mà người dùng đã xem, bổ sung:
+If the command contract requires the exact version the user viewed, add:
 
 ```sql
   AND version = :expected_version
 ```
 
-Nếu lệnh có ý nghĩa rõ ràng là giữ số lượng trên trạng thái hiện hành, điều kiện số lượng có thể là căn cứ đồng thời chính cho hàng tồn kho. Hai cách này có ngữ nghĩa khác nhau; không tự bỏ phiên bản chỉ để giảm xung đột.
+If the command unambiguously means reserving a quantity against current state, the quantity condition can be the primary concurrency basis for inventory. These two approaches have different semantics; do not omit version merely to reduce conflicts.
 
-Ví dụ, một đơn hàng còn dựa vào báo giá, loại hàng hoặc chính sách giới hạn đã hiển thị cho người mua. Cập nhật nguyên tử tồn kho không chứng minh các căn cứ khác còn đúng. Phải bảo vệ cả những dữ liệu làm nên quyết định chấp nhận lệnh.
+For example, an order may also rely on a price quote, item type, or limit policy displayed to the buyer. An atomic inventory update does not prove those other bases still hold. All data underpinning the acceptance decision must be protected.
 
-### Những gì câu UPDATE chưa giải quyết
+### What the UPDATE statement does not solve
 
-- Nó chưa tự phân quyền actor trên SKU và kho tương ứng.
-- Nó chưa bảo đảm một request được gửi lặp chỉ giữ chỗ một lần.
-- Nó chưa tạo bản ghi giữ chỗ và thông điệp nghiệp vụ cùng transaction.
-- Nó chưa bảo vệ một giới hạn tổng hợp nằm ở nhiều hàng khác.
+- It does not automatically authorize the actor on the SKU and corresponding warehouse.
+- It does not guarantee that a retried request reserves stock only once.
+- It does not create the reservation record and business message in the same transaction.
+- It does not protect an aggregate limit spanning multiple other rows.
 
-Đây là công cụ chống ghi đè và thực thi điều kiện cục bộ, không phải toàn bộ quy trình nghiệp vụ.
+It is a tool for preventing overwrites and enforcing local conditions, not the entire business workflow.
 
-## 7. Ví dụ Java: giữ chỗ có điều kiện phiên bản
+## 7. Java example: version-conditioned reservation
 
-Đoạn dưới là mã minh họa kiến trúc, không phải chương trình độc lập. Các abstraction về transaction, repository và policy thuộc ứng dụng; không mô tả API của một framework cụ thể.
+The snippet below illustrates architectural structure, not a standalone program. Abstractions for transactions, repositories, and policies belong to the application; they do not depict a specific framework API.
 
-Ví dụ này chọn hợp đồng lệnh có `expectedVersion`. Repository thực hiện câu UPDATE nguyên tử ở phần trước với cả điều kiện phiên bản, trạng thái và số lượng.
+This example chooses a command contract with `expectedVersion`. The repository executes the atomic UPDATE from the previous section with version, state, and quantity conditions combined.
 
 ```java
 ReserveResult reserve(AuthenticatedContext requestContext,
@@ -277,31 +277,31 @@ ReserveResult reserve(AuthenticatedContext requestContext,
 }
 ```
 
-### Hợp đồng phía sau mã minh họa
+### Contracts behind the illustrative code
 
-- `AuthenticatedContext` đến từ đường xác thực tin cậy; tenant và actor không lấy trực tiếp từ payload tùy ý.
-- `findInTenant` giới hạn tenant trong truy vấn và đọc dữ liệu có thẩm quyền thích hợp cho quyết định ghi.
-- `reserveIfUnchanged` kiểm tra tenant, SKU, phiên bản, trạng thái và lượng khả dụng trong cùng UPDATE; tăng phiên bản khi thành công.
-- Snapshot ban đầu chỉ giúp đánh giá và trả lỗi sớm. Câu ghi có điều kiện mới là nơi chặn thay đổi đồng thời sau lần đọc đó.
-- Thay đổi tồn kho, bản ghi giữ chỗ, audit thành công và outbox phải nằm trong cùng giao dịch. Nếu insert giữ chỗ lỗi, UPDATE tồn kho cũng phải rollback.
-- Không gửi thông báo hoặc gọi dịch vụ bên ngoài trước commit như thể việc giữ chỗ đã chắc chắn hoàn tất. Outbox lưu công việc trong transaction rồi phát ra sau commit.
-- Mọi ngoại lệ hoặc xung đột phải kết thúc giao dịch theo chính sách rollback đúng. Không bắt lỗi cập nhật rồi vẫn commit những thay đổi trước đó.
+- `AuthenticatedContext` comes from a trusted authentication path; tenant and actor are never taken directly from arbitrary payload fields.
+- `findInTenant` scopes the query by tenant and reads authoritative data suitable for the write decision.
+- `reserveIfUnchanged` checks tenant, SKU, version, state, and available quantity in the same UPDATE; increments version on success.
+- The initial snapshot only enables early evaluation and error reporting. The conditional write statement is what blocks concurrent changes after that read.
+- Inventory mutation, reservation record, success audit, and outbox must live in the same transaction. If inserting the reservation fails, the inventory UPDATE must also roll back.
+- Do not send notifications or call external services before commit as if reservation were guaranteed complete. The outbox persists work inside the transaction and dispatches after commit.
+- Any exception or conflict must terminate the transaction under the proper rollback policy. Never catch an update failure and still commit preceding changes.
 
-Đoạn mã tập trung vào chống lost update; nó chưa triển khai sổ lệnh idempotency. Một endpoint hoàn chỉnh cần bổ sung cơ chế nhận diện cùng một lệnh đã thực hiện để ngăn giữ chỗ lần hai khi response đầu bị mất.
+This code focuses on lost update prevention; it has not yet implemented an idempotency command ledger. A complete endpoint must add a mechanism to recognize the same already-executed command to prevent a second reservation when the first response is lost.
 
-### Quyền có thể thay đổi độc lập với phiên bản tồn kho
+### Permissions can change independently of inventory version
 
-Nếu quyền dựa trên membership, vai trò hoặc ACL ở bảng khác, cột `inventory.version` không tự phát hiện việc thu hồi quyền. `loadCurrentUnderProtocol` phải tham gia cơ chế đồng bộ quyền phù hợp khi sản phẩm yêu cầu bảo đảm tại commit.
+If permissions rely on membership, roles, or ACLs in another table, the `inventory.version` column does not automatically detect permission revocation. `loadCurrentUnderProtocol` must participate in a suitable permission synchronization mechanism if the product requires commit-time guarantees.
 
-Một phương án là giao dịch nghiệp vụ giữ khóa bảo vệ quyền, còn giao dịch thu hồi quyền lấy khóa xung đột trên cùng phạm vi đến khi commit. Tất cả căn cứ quyền liên quan phải được bảo vệ; chỉ khóa một hàng không có tác dụng nếu quyền thực tế còn thay đổi qua một đường độc lập khác.
+One option is for the business transaction to hold a lock protecting permissions, while permission-revocation transactions acquire a conflicting lock on the same scope until commit. All relevant permission bases must be protected; locking a single row is ineffective if effective permissions can still change through an independent path.
 
-Không coi việc thêm chữ `lock` hoặc `current` vào tên hàm là đã có bảo đảm. Cần định nghĩa chính xác dữ liệu nào được bảo vệ và các đường ghi khác có tuân theo cùng giao thức không.
+Do not assume adding `lock` or `current` to a method name provides a guarantee. Define precisely which data is protected and whether other write paths follow the same protocol.
 
-## 8. Pessimistic locking: đọc và quyết định dưới khóa
+## 8. Pessimistic locking: read and decide under a lock
 
-Pessimistic locking giữ khóa trên dữ liệu trong lúc giao dịch kiểm tra và cập nhật, để các đường ghi xung đột phải chờ hoặc thất bại theo cơ chế của cơ sở dữ liệu.
+Pessimistic locking holds a lock on data while the transaction checks and updates, forcing conflicting write paths to wait or fail according to database mechanics.
 
-Một luồng tham khảo:
+A reference flow:
 
 ```sql
 BEGIN;
@@ -312,210 +312,210 @@ WHERE tenant_id = :tenant_id
   AND sku_id = :sku_id
 FOR UPDATE;
 
--- Kiểm tra quyền, trạng thái và lượng còn lại trên dữ liệu vừa khóa.
--- Cập nhật bộ đếm, tạo giữ chỗ và outbox trong cùng giao dịch.
+-- Check permission, state, and remaining quantity on the locked data.
+-- Update counters, create reservation, and write outbox in the same transaction.
 
 COMMIT;
 ```
 
-Cú pháp và hành vi khóa cụ thể phụ thuộc cơ sở dữ liệu. Khi triển khai, phải xác minh những hàng nào bị khóa, các thao tác nào xung đột, timeout, isolation và hành vi khi không tìm được hàng.
+Exact locking syntax and behavior depend on the database. During implementation, verify which rows are locked, which operations conflict, timeouts, isolation, and behavior when no row is found.
 
-### Những điều kiện dễ bị bỏ sót
+### Conditions easily overlooked
 
-- Khóa phải được lấy trong đúng giao dịch sẽ ghi, và giữ đến khi giao dịch hoàn tất.
-- Sau khi lấy khóa, dùng dữ liệu có thẩm quyền được đọc theo cơ chế khóa; không tiếp tục tính từ một snapshot đã đọc trước đó ở cache.
-- Không giữ transaction mở trong lúc chờ người dùng bấm xác nhận hoặc trong một cuộc gọi mạng dài.
-- Khi cần khóa nhiều đối tượng, dùng thứ tự ổn định mà các đường xử lý cùng tuân theo.
-- Timeout hoặc deadlock không được chuyển thành thành công. Cần rollback và áp dụng chính sách retry thích hợp.
+- Locks must be acquired inside the exact transaction that will write, and held until the transaction finishes.
+- After acquiring the lock, use the authoritative data read under the locking mechanism; do not keep computing from a previously cached snapshot.
+- Never keep a transaction open while waiting for a user to click confirm or during a long network call.
+- When locking multiple objects, use a stable ordering followed by all processing paths.
+- Timeouts or deadlocks must never be turned into success. Roll back and apply an appropriate retry policy.
 
-`synchronized` hoặc mutex trong một tiến trình Java chỉ điều phối các luồng của tiến trình đó. Nó không tự bảo vệ khỏi instance khác, worker, công cụ quản trị hoặc SQL trực tiếp. Khóa phân tán cũng cần cơ chế ngăn một chủ thể đã mất quyền giữ khóa tiếp tục ghi; không thay thế mọi điều kiện tại tầng dữ liệu bằng một cờ khóa ngoài hệ thống.
+`synchronized` or a mutex inside a Java process only coordinates threads in that process. It does not protect against other instances, workers, admin tools, or direct SQL. Distributed locks also require mechanisms preventing a subject whose lock expired from continuing to write; never replace all data-layer conditions with an external lock flag.
 
-Pessimistic locking có thể giảm số lần phải tính lại trong vùng tranh chấp, nhưng tăng thời gian chờ và nguy cơ deadlock. Nó vẫn cần phân quyền, state machine, invariant và idempotency.
+Pessimistic locking can reduce recomputation in contested regions, but increases wait time and deadlock risk. It still requires authorization, state machines, invariants, and idempotency.
 
-## 9. Chọn cơ chế theo ý nghĩa thao tác
+## 9. Choose a mechanism based on operation semantics
 
-| Cách làm | Phù hợp khi | Điều cần chú ý |
+| Approach | Appropriate when | Things to note |
 |---|---|---|
-| Optimistic locking bằng phiên bản | Người dùng sửa dựa trên bản đã xem; xung đột không quá thường xuyên | Phải truyền đúng phiên bản nền và xử lý xung đột |
-| Cập nhật nguyên tử có điều kiện | Lệnh tăng, giảm hoặc giữ chỗ có điều kiện diễn đạt được ngay trong UPDATE | Vẫn cần transaction cho các thay đổi liên quan và idempotency |
-| Pessimistic locking | Quyết định cần đọc nhiều thuộc tính có liên hệ và vùng tranh chấp cần điều phối rõ | Giữ khóa ngắn, thống nhất thứ tự, xử lý deadlock |
-| Mức cô lập mạnh hoặc giao thức cho aggregate | Invariant liên quan nhiều hàng hoặc truy vấn tổng hợp | Hiểu bảo đảm thực tế, chi phí và lỗi cần retry |
+| Optimistic locking via version | Users edit based on a viewed copy; conflicts are infrequent | Must pass the exact underlying version and handle conflicts |
+| Conditional atomic update | Increment, decrement, or reservation conditions fit directly in an UPDATE | Still needs a transaction for related changes and idempotency |
+| Pessimistic locking | Decisions read multiple coupled attributes and contention needs explicit coordination | Keep locks short, unify ordering, handle deadlocks |
+| Stronger isolation or aggregate protocol | Invariants span multiple rows or aggregate queries | Understand actual guarantees, cost, and retryable errors |
 
-Các cơ chế có thể kết hợp. Ví dụ, khóa một aggregate ngân sách trong giao dịch, đồng thời kiểm tra phiên bản nội dung mà người dùng đã xác nhận. Khóa bảo vệ thay đổi đang diễn ra; phiên bản giữ ngữ nghĩa “tôi chỉ đồng ý với nội dung đã xem”.
+Mechanisms can be combined. For example, lock a budget aggregate inside a transaction while also checking the content version the user confirmed. The lock protects ongoing changes; the version preserves the semantics "I only agree to the content I saw."
 
-### Có transaction chưa chắc đã ngăn lost update
+### Having a transaction does not guarantee lost update prevention
 
-Transaction giúp nhóm các thay đổi thành đơn vị commit hoặc rollback. Mức cô lập và cách đọc–ghi mới quyết định những cuộc đua nào bị ngăn.
+Transactions group changes into a commit or rollback unit. Isolation level and read–write patterns determine which races are prevented.
 
-Không suy ra rằng thêm một annotation transaction, dùng MVCC hoặc chọn một mức cô lập có tên quen thuộc là mọi thao tác đọc–sửa–ghi đều an toàn. Hành vi cụ thể khác nhau theo engine và câu truy vấn.
+Do not infer that adding a transaction annotation, using MVCC, or picking a familiarly named isolation level makes all read–modify–write operations safe. Concrete behavior varies by engine and query.
 
-Nếu dùng serializable và mọi dữ liệu ảnh hưởng đến quyết định đều được đọc, kiểm tra và ghi theo đúng hợp đồng trong giao dịch đó, cơ sở dữ liệu có thể từ chối các lịch thực thi không hợp lệ bằng lỗi cần xử lý. Ứng dụng phải sẵn sàng chạy lại toàn bộ giao dịch khi phù hợp.
+If using serializable and all data affecting the decision is read, checked, and written per contract within that transaction, the database can reject invalid schedules with an error to handle. The application must be ready to re-run the entire transaction when appropriate.
 
-Serializable cũng không biết rằng một giá trị trong payload đến từ màn hình đã mở từ hôm qua. Nếu ứng dụng chấp nhận giá trị tuyệt đối cũ mà không có điều kiện phiên bản hoặc quy tắc lệnh tương ứng, một lần ghi tuần tự vẫn có thể làm mất ý định của người dùng khác.
+Serializable also cannot know that a payload value came from a screen opened yesterday. If the application accepts a stale absolute value without a version condition or corresponding command rule, a serialized write can still overwrite another user's intent.
 
-### Phiên bản từng hàng không bảo vệ mọi giới hạn tổng hợp
+### Per-row versions do not protect every aggregate limit
 
-Giả sử hai người tạo hai khoản giữ ngân sách khác nhau. Cả hai đọc tổng đã dùng là 90 trên hạn mức 100, rồi mỗi người tạo một hàng mới trị giá 8. Không có hàng hiện hữu nào bị ghi đè và hai khóa phiên bản riêng không xung đột, nhưng tổng thành 106.
+Suppose two people create two different budget reservations. Both read a total used amount of 90 out of a 100 limit, then each inserts a new row of 8. No existing row is overwritten and the two separate version keys do not conflict, yet the total becomes 106.
 
-Đây là write skew hoặc một cuộc đua trên điều kiện tổng hợp, không phải chỉ là lost update một hàng. Có thể cần một hàng ngân sách làm điểm điều phối chung, thao tác cấp hạn mức nguyên tử, ràng buộc dữ liệu phù hợp hoặc mức cô lập cung cấp bảo đảm cần thiết.
+This is write skew or a race on an aggregate condition, not merely a single-row lost update. A budget row acting as a shared coordination point, an atomic quota allocation operation, appropriate data constraints, or an isolation level providing the required guarantee may be needed.
 
-Khóa hàng chưa tồn tại cũng không đơn giản tương đương khóa một hàng hiện hữu. Không mặc định `SELECT ... FOR UPDATE` trả rỗng sẽ ngăn giao dịch khác tạo dữ liệu mới; điều này phụ thuộc cơ chế khóa và isolation thực tế.
+Locking non-existent rows is also not equivalent to locking an existing row. Do not assume an empty `SELECT ... FOR UPDATE` blocks another transaction from inserting new data; this depends on actual locking mechanics and isolation.
 
-## 10. Retry phải bảo vệ ý định, không chỉ làm request thành công
+## 10. Retries must preserve intent, not just make the request succeed
 
-Khi gặp xung đột, hai loại lệnh cần cách xử lý khác nhau.
+When encountering a conflict, two types of commands need different handling.
 
-### Người dùng sửa giá trị tuyệt đối
+### User modifies an absolute value
 
-Ví dụ: người dùng mở số tiền 1.000.000 và đổi thành 1.200.000. Trong lúc đó, người khác đã sửa thành 1.500.000 với lý do nghiệp vụ mới.
+Example: a user opens an amount of 1,000,000 and changes it to 1,200,000. Meanwhile, someone else updated it to 1,500,000 for a new business reason.
 
-Không được tự đọc phiên bản mới rồi gửi lại 1.200.000 với phiên bản vừa đọc. Đây là ghi đè có chủ ý của ứng dụng, làm cho cơ chế phát hiện xung đột mất tác dụng đối với người dùng.
+Do not read the new version and resend 1,200,000 with that fresh version automatically. That is an application-driven deliberate overwrite, defeating conflict detection for the user.
 
-Hãy trả xung đột và hỗ trợ so sánh:
+Return the conflict and support comparison:
 
 ```text
-Giá trị gốc người dùng đã xem: 1.000.000
-Giá trị người dùng muốn lưu:   1.200.000
-Giá trị hiện hành:            1.500.000
+Original value the user saw:  1,000,000
+Value the user wants to save: 1,200,000
+Current value:                1,500,000
 ```
 
-Nếu cho phép hợp nhất, chỉ áp dụng những trường mà người dùng thật sự thay đổi theo quy tắc rõ ràng, rồi kiểm tra lại quyền trường và invariants. Hai trường khác nhau cũng có thể liên hệ: sửa ngày bắt đầu và ngày kết thúc độc lập vẫn có thể tạo một khoảng thời gian không hợp lệ.
+If merging is permitted, apply only fields the user actually changed under explicit rules, then re-verify field permissions and invariants. Different fields may also interact: independently editing start date and end date can still produce an invalid date range.
 
-### Lệnh nghiệp vụ có thể đánh giá lại
+### Business command that can be re-evaluated
 
-Ví dụ: “giữ thêm 2 sản phẩm nếu hiện tại vẫn đủ hàng”. Nếu hợp đồng cho phép đánh giá trên trạng thái mới, hệ thống có thể retry có giới hạn:
+Example: "reserve 2 more units if currently in stock." If the contract allows evaluating on the new state, the system may perform a bounded retry:
 
-1. Rollback lần thử lỗi.
-2. Đọc lại dữ liệu có thẩm quyền trong giao dịch mới.
-3. Kiểm tra lại quyền, trạng thái và toàn bộ điều kiện liên quan.
-4. Áp dụng cùng ý định lệnh nếu nó vẫn hợp lệ.
-5. Dừng khi hết ngân sách retry hoặc có lỗi không thể retry.
+1. Roll back the failed attempt.
+2. Re-read authoritative data in a new transaction.
+3. Re-check permissions, state, and all related conditions.
+4. Apply the same command intent if still valid.
+5. Stop when retry budget is exhausted or a non-retryable error occurs.
 
-Nếu lệnh đã ràng buộc vào một báo giá hoặc revision mà người dùng chấp nhận, không tự chuyển lệnh sang revision mới. Việc có thể retry về kỹ thuật không chứng minh được phép thay đổi điều kiện nghiệp vụ.
+If the command is bound to a quote or revision the user accepted, do not automatically switch the command to a new revision. Technical retryability does not prove permission to alter business conditions.
 
-Giới hạn số lần, thời gian và nhịp retry để tránh khuếch đại tranh chấp. Không retry lỗi phân quyền hoặc dữ liệu không hợp lệ như thể đó là xung đột tạm thời. Sau lỗi khiến transaction không còn dùng được, bắt đầu một transaction mới thay vì tiếp tục trong trạng thái lỗi.
+Cap attempt counts, duration, and retry pace to avoid amplifying contention. Do not retry authorization errors or invalid data as if they were transient contention. After an error rendering a transaction unusable, start a new transaction instead of continuing in the error state.
 
-## 11. Idempotency và lost update bảo vệ hai điều khác nhau
+## 11. Idempotency and lost update protect two different things
 
-Optimistic locking trả lời: “lệnh có còn dựa trên phiên bản phù hợp không?”. Idempotency trả lời: “đây có phải cùng một lệnh đã được thực hiện không?”.
+Optimistic locking answers: "is the command still based on a valid version?". Idempotency answers: "was this exact same command already executed?".
 
-Giả sử lần giữ chỗ đầu đã commit nhưng response bị mất. Khách gửi lại. Nếu ứng dụng chỉ đọc phiên bản mới rồi thực hiện lại phép trừ, cùng một ý định mua hàng có thể giữ kho hai lần dù không có lost update.
+Suppose the first reservation committed but the response was lost. The client retries. If the application simply reads the new version and performs the subtraction again, the same purchase intent can reserve stock twice even with no lost update.
 
-Một thiết kế có thể lưu receipt, tức bản ghi kết quả lệnh, với khóa duy nhất theo:
+A design can store a receipt—a command result record—with a unique key on:
 
 ```text
 (tenant_id, actor_id, operation, idempotency_key)
 ```
 
-Receipt cần gắn với fingerprint của payload có ý nghĩa nghiệp vụ, gồm đối tượng, số lượng và các điều kiện nền quan trọng. Cùng khóa nhưng khác payload phải báo xung đột, không áp dụng nội dung mới dưới danh tính lệnh cũ.
+The receipt must bind to a fingerprint of the business-meaningful payload, including target object, quantity, and important underlying conditions. Same key with different payload must report a conflict, never applying new content under an old command identity.
 
-Việc claim lệnh, thay đổi tồn kho, tạo giữ chỗ và lưu receipt thành công cần được phối hợp nguyên tử trong phạm vi giao dịch đã chọn. Hai request cùng khóa phải được điều phối bằng ràng buộc và giao thức phù hợp; chỉ kiểm tra “chưa có receipt” rồi insert sau là vẫn có race.
+Claiming the command, mutating inventory, creating the reservation, and saving the successful receipt must be coordinated atomically within the chosen transaction scope. Two concurrent requests with the same key must be coordinated by constraints and a suitable protocol; checking "no receipt yet" and inserting later still races.
 
-Khi nhận lại một lệnh đã commit, có thể trả kết quả cũ nếu người gọi hiện còn được phép xem kết quả đó. Không cấp lại quyền thực hiện hay tiết lộ dữ liệu chỉ vì người dùng biết khóa idempotency.
+When receiving a committed command again, the previous result can be returned if the caller is currently still permitted to view that result. Never re-grant execution permission or leak data merely because a user knows an idempotency key.
 
-| Trường hợp | Cơ chế chính |
+| Case | Primary mechanism |
 |---|---|
-| Hai người sửa cùng đối tượng từ cùng phiên bản cũ | Kiểm soát phiên bản hoặc cơ chế khóa phù hợp |
-| Một người gửi cùng lệnh hai lần do mất response | Idempotency |
-| Hai lệnh khác nhau hợp lệ nhưng cùng tranh lượng tồn kho | Cập nhật nguyên tử hoặc giao thức transaction phù hợp |
-| Thông điệp outbox được giao lại | Idempotency ở bên nhận tác dụng phụ |
+| Two people edit the same object from the same old version | Version control or suitable locking mechanism |
+| One person sends the same command twice due to a lost response | Idempotency |
+| Two different valid commands compete for the same inventory | Atomic update or suitable transaction protocol |
+| Outbox message redelivered | Idempotency at the side-effect receiver |
 
-Một hệ thống thường cần nhiều cơ chế trong bảng cùng lúc.
+A system often needs several mechanisms from the table at the same time.
 
-## 12. Những đường ghi dễ làm thủng cơ chế bảo vệ
+## 12. Write paths that easily bypass protections
 
-### ORM có phiên bản nhưng bulk update bỏ qua
+### ORM has versioning, yet bulk updates bypass it
 
-Một ORM có thể hỗ trợ optimistic locking cho entity được quản lý. Không suy ra rằng SQL tự viết, bulk update, import hoặc thủ tục nền cũng tự động dùng cùng cơ chế.
+An ORM may support optimistic locking for managed entities. Never assume hand-written SQL, bulk updates, imports, or background procedures automatically use the same mechanism.
 
-Nếu một job thay đổi `available` mà không tăng phiên bản, request đang giữ phiên bản cũ có thể vẫn khớp và ghi đè. Nếu job có tăng phiên bản nhưng một đường ghi khác không kiểm tra phiên bản hoặc điều kiện nguyên tử tương đương, đường ghi đó vẫn có thể gây mất cập nhật.
+If a job modifies `available` without incrementing the version, a request holding an old version may still match and overwrite. If the job increments the version while another write path fails to check the version or an equivalent atomic condition, that path can still cause lost updates.
 
-Hãy quản lý quy tắc ở dịch vụ nghiệp vụ và repository có hợp đồng rõ ràng, đồng thời xác nhận những gì thực sự được gửi đến cơ sở dữ liệu khi triển khai.
+Manage rules in business services and repositories with explicit contracts, and verify what is actually sent to the database during implementation.
 
-### Cache và read replica làm bản đọc cũ kéo dài
+### Caches and read replicas prolong stale reads
 
-Bản đọc phục vụ màn hình có thể cũ theo hợp đồng sản phẩm, nhưng lệnh sửa phải mang điều kiện nền và được quyết định ở nơi có thẩm quyền ghi. Không lấy snapshot từ cache, tự gắn phiên bản mới từ một nguồn khác rồi coi cặp đó là một trạng thái nhất quán.
+Screen reads may be stale under the product contract, but mutation commands must carry underlying conditions and be decided at the authoritative write source. Never take a snapshot from a cache, attach a fresh version from another source, and treat that pair as a consistent state.
 
-Sau xung đột, việc đọc lại từ replica còn trễ có thể trả đúng phiên bản vừa bị từ chối. Đường xử lý cần chọn nguồn và mức nhất quán phù hợp cho việc phục hồi xung đột.
+After a conflict, re-reading from a lagging replica may return the exact version just rejected. The recovery path needs an appropriate read source and consistency level.
 
-### Ghi toàn bộ entity từ DTO cũ
+### Overwriting the entire entity from a stale DTO
 
-Một màn hình chỉ sửa ghi chú nhưng gửi lại cả `status`, `total_amount` và `owner_id` cũ có thể ghi đè những thay đổi không liên quan. Dùng danh sách trường cho phép và biểu đạt rõ phần người dùng muốn đổi.
+A screen that only edits a note yet resends old `status`, `total_amount`, and `owner_id` can overwrite unrelated changes. Use an allowlist of fields and express clearly what the user intends to change.
 
-PATCH hoặc cập nhật ít trường giúp giảm phạm vi ghi đè, nhưng không tự thay thế kiểm soát đồng thời. Những trường khác nhau vẫn có thể cùng tham gia một invariant hoặc một quyết định phê duyệt.
+PATCH or narrow field updates reduce overwrite scope, but do not replace concurrency control. Different fields may still participate in the same invariant or approval decision.
 
-### Xung đột được phát hiện sau tác dụng phụ
+### Conflicts detected after side effects
 
-Nếu ứng dụng gửi email xác nhận, phát voucher hoặc gọi dịch vụ giao hàng trước khi câu ghi có điều kiện thành công, rollback DB không thu hồi được những tác dụng đã xảy ra. Gắn tác dụng phụ vào kết quả commit bằng outbox hoặc một quy trình phối hợp có bù trừ được định nghĩa rõ.
+If the application sends a confirmation email, issues a voucher, or calls a shipping service before the conditional write succeeds, DB rollback cannot undo effects that already happened. Bind side effects to commit results via an outbox or a coordination flow with clearly defined compensation.
 
-Không ghi audit “đã giữ chỗ” như kết quả cuối trước khi giao dịch commit. Audit về lần thử thất bại cần đường lưu phù hợp để không bị mất theo transaction rollback.
+Do not write an "inventory reserved" audit as a final result before the transaction commits. Audits of failed attempts need an appropriate storage path so they are not lost with transaction rollback.
 
-## 13. Kiểm thử cuộc đua với lịch thực thi xác định
+## 13. Testing races with deterministic execution schedules
 
-Một bài kiểm thử lost update có ý nghĩa phải sử dụng các giao dịch hoặc kết nối độc lập và điều khiển được điểm đọc, ghi, commit. Chỉ chạy nhiều thread rồi đếm số response 200 không chứng minh invariant được giữ.
+A meaningful lost update test must use independent transactions or connections and control read, write, and commit points. Simply spawning threads and counting 200 responses does not prove invariants hold.
 
-### Kịch bản optimistic locking
+### Optimistic locking scenario
 
 ```text
-Chuẩn bị:
+Setup:
   available = 10, reserved = 0, version = 12.
 
-1. Cho A và B cùng đọc phiên bản 12 bằng hai giao dịch độc lập.
-2. Dừng cả hai tại một barrier sau bước đọc.
-3. Cho A giữ 6 và commit.
-4. Cho B ghi với expected_version = 12.
+1. Have A and B both read version 12 in two independent transactions.
+2. Pause both at a barrier after the read step.
+3. Have A reserve 6 and commit.
+4. Have B attempt to write with expected_version = 12.
 
-Kỳ vọng:
-  A thành công; B không được ghi từ phiên bản cũ.
+Expected:
+  A succeeds; B is prevented from writing from the stale version.
   available = 4, reserved = 6, version = 13.
-  Chỉ có một giữ chỗ và tác dụng nghiệp vụ tương ứng.
+  Only one reservation and corresponding business effect exist.
 ```
 
-Kiểm tra lại với B thắng trước. Kết quả phải hợp lệ theo thứ tự thắng, không cố định một request luôn thắng.
+Re-run with B winning first. The outcome must be valid regardless of winner, not hard-coded so one request always wins.
 
-### Kịch bản cập nhật nguyên tử
+### Atomic update scenario
 
-Cho hai lệnh giữ 6 và 7 sản phẩm tranh 10 sản phẩm bằng câu UPDATE có điều kiện. Xác nhận tổng lượng giữ chỗ đã commit không vượt lượng được phép, bộ đếm tương ứng với các giữ chỗ và request không thành công không phát sinh sự kiện xác nhận.
+Run two commands reserving 6 and 7 units competing for 10 units via conditional UPDATE. Verify total committed reservations do not exceed allowed stock, counters match the reservations, and the unsuccessful request emits no confirmation event.
 
-Nếu hai lệnh giữ 3 và 4 đều có thể được chấp nhận theo hợp đồng trên trạng thái hiện hành, kết quả phải phản ánh đủ cả hai thay đổi: `available = 3`, `reserved = 7`. Việc chỉ cho một lệnh thành công có thể phù hợp hợp đồng phiên bản nghiêm ngặt, nhưng không phải mặc định của mọi lệnh giữ chỗ.
+If two commands reserving 3 and 4 can both be accepted under the contract on current state, the result must reflect both changes: `available = 3`, `reserved = 7`. Allowing only one command to succeed may fit a strict version contract, but is not the default for all reservation commands.
 
-### Ma trận tình huống cần kiểm tra
+### Test scenario matrix
 
-| Tình huống | Bằng chứng cần xác nhận |
+| Scenario | Evidence to verify |
 |---|---|
-| Hai cập nhật tuyệt đối cùng phiên bản | Không có ghi đè âm thầm; phía thua nhận xung đột |
-| Thiếu phiên bản ở endpoint bắt buộc | Không được tự điền bản mới rồi ghi |
-| Phiên bản đúng nhưng actor sai quyền hoặc sai tenant | Không cập nhật và không tiết lộ dữ liệu ngoài quyền |
-| Trạng thái chuyển sang đã duyệt trước câu ghi | Lệnh sửa cũ không phục hồi trạng thái hoặc thay nội dung trái quy tắc |
-| Dòng con thay đổi trước lệnh phê duyệt | Cơ chế revision hoặc aggregate phát hiện nội dung đã đổi |
-| Native SQL, import hoặc worker ghi đồng thời | Cùng tham gia giao thức chống ghi đè |
-| UPDATE tồn kho thành công nhưng insert giữ chỗ lỗi | Toàn bộ giao dịch rollback; không mất hàng khả dụng |
-| Deadlock, timeout hoặc xung đột serialization | Không báo thành công; retry đúng phạm vi khi được phép |
-| Response mất sau commit và khách gửi lại cùng khóa | Không giữ chỗ hoặc phát tác dụng nghiệp vụ lần hai |
-| Cùng khóa idempotency nhưng khác số lượng | Xung đột payload; không tái sử dụng kết quả sai |
-| Retry một lệnh sửa giá trị tuyệt đối cũ | Không âm thầm thay expected version để ghi đè |
-| Hai hàng khác nhau cùng tranh giới hạn tổng hợp | Không cho rằng optimistic locking từng hàng đã đủ |
-| Số lượng bằng 0, âm hoặc quá lớn | Bị từ chối trước khi làm biến đổi phép cộng trừ |
-| Đọc lại sau xung đột từ nguồn có độ trễ | Không lặp vô hạn trên dữ liệu cũ hoặc ghép sai snapshot |
+| Two absolute updates on the same version | No silent overwrite; loser receives conflict |
+| Missing version on required endpoint | Does not auto-fill fresh version and write |
+| Valid version but wrong actor permission or tenant | No update and no out-of-scope data leaked |
+| State transitions to approved before write | Stale edit command does not revert state or violate rules |
+| Child line changes before approval command | Revision or aggregate mechanism detects changed content |
+| Concurrent native SQL, import, or worker writes | Participates in the overwrite-prevention protocol |
+| Inventory UPDATE succeeds but reservation insert fails | Entire transaction rolls back; no available stock lost |
+| Deadlock, timeout, or serialization conflict | Does not report success; retries within bounds when allowed |
+| Response lost after commit and client retries with same key | Does not reserve or emit business effects a second time |
+| Same idempotency key with different quantity | Payload conflict; does not reuse wrong result |
+| Retry of stale absolute-value edit command | Does not silently swap expected version to overwrite |
+| Two different rows contend for an aggregate limit | Does not assume per-row optimistic locking suffices |
+| Quantity zero, negative, or too large | Rejected before distorting addition/subtraction |
+| Re-read after conflict from a lagging source | Does not loop infinitely on stale data or mix snapshots |
 
-Các thuộc tính hữu ích để mở rộng kiểm thử:
+Useful properties to extend testing:
 
-- Mọi thay đổi được báo thành công đều có điều kiện đồng thời đã được thực thi tại điểm ghi hoặc được bảo vệ bởi giao thức khóa tương đương.
-- Không có bản ghi giữ chỗ đã commit mà thiếu thay đổi tồn kho tương ứng, và ngược lại.
-- Phiên bản không bị giữ nguyên sau một thay đổi thuộc phạm vi bảo vệ.
-- Tổng tác dụng nghiệp vụ tương ứng với các lệnh thực sự đã commit, không phải số lần request được gửi.
+- Every change reported as successful had its concurrency condition enforced at the write point or protected by an equivalent locking protocol.
+- No committed reservation record lacks a corresponding inventory change, and vice versa.
+- Version does not remain unchanged after a change within the protected scope.
+- Total business effects match actually committed commands, not the number of requests sent.
 
-## 14. Checklist áp dụng vào thiết kế
+## 14. Design application checklist
 
-- Lệnh đang biểu đạt giá trị tuyệt đối từ một bản cũ hay một thao tác trên trạng thái hiện hành?
-- Dữ liệu nào là căn cứ quyết định và có thể đổi trước lúc ghi?
-- Điều kiện phiên bản, trạng thái và tenant có nằm ngay trong câu ghi hoặc giao thức khóa không?
-- Có kiểm tra số hàng bị ảnh hưởng và rollback đúng đơn vị nghiệp vụ không?
-- Tất cả đường ghi, kể cả import, worker và SQL trực tiếp, có tham gia cùng cơ chế không?
-- Phiên bản bảo vệ đúng toàn bộ nội dung cần duyệt hay chỉ một hàng cha?
-- Giới hạn nhiều hàng có điểm điều phối hoặc bảo đảm isolation phù hợp không?
-- Retry có giữ đúng ý định và kiểm tra lại quyền, trạng thái, invariants không?
-- Idempotency, receipt và tác dụng phụ có được phối hợp với commit không?
-- Bộ kiểm thử có điều khiển lịch đọc–ghi–commit và xác nhận dữ liệu cuối không?
+- Does the command express an absolute value from an old copy or an operation on current state?
+- Which data underpins the decision and could change before write time?
+- Are version, state, and tenant conditions directly inside the write statement or locking protocol?
+- Are affected row counts checked and the proper business unit rolled back?
+- Do all write paths—including imports, workers, and direct SQL—participate in the same mechanism?
+- Does the version protect all content requiring approval or only a parent row?
+- Do multi-row limits have a shared coordination point or suitable isolation guarantees?
+- Do retries preserve intent and re-check permissions, state, and invariants?
+- Are idempotency, receipts, and side effects coordinated with commit?
+- Does the test suite control read–write–commit schedules and verify final persisted data?
 
-Ngăn lost update là bảo vệ mối liên hệ giữa dữ liệu đã đọc và quyết định được phép ghi. Khi conditional update, khóa, transaction và retry được chọn theo đúng ý nghĩa lệnh, các request hợp lệ chạy đồng thời mới không trở thành đường vượt qua quy tắc nghiệp vụ.
+Preventing lost updates means protecting the link between data read and the decision permitted to be written. Only when conditional updates, locks, transactions, and retries are chosen to match command semantics do concurrent valid requests stop serving as a bypass around business rules.

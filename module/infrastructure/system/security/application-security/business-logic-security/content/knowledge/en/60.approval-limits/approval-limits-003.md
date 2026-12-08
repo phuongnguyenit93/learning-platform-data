@@ -1,106 +1,106 @@
-# Role approval threshold — Ngưỡng phê duyệt theo vai trò
+# Role approval threshold
 
-## 1. Vai trò nào thực sự đủ thẩm quyền?
+## 1. Which role actually holds sufficient authority?
 
-Trong chương **Approval Limits**, ngưỡng phê duyệt theo vai trò xác định một yêu cầu phải được những vai trò nào chấp thuận, trong phạm vi nào và với điều kiện gì trước khi được thực thi.
+In the **Approval Limits** chapter, a role approval threshold specifies which roles must approve a request, within what scope, and under what conditions before it can be executed.
 
-Ví dụ, một khoản chi nhỏ có thể cần người giám sát; khoản lớn cần quản lý tài chính; khoản rủi ro cao cần cả người chịu trách nhiệm tài chính và người kiểm soát rủi ro độc lập.
+For example, a small disbursement may require a supervisor; a large one requires a finance manager; a high-risk disbursement requires both a finance officer and an independent risk controller.
 
-Câu hỏi cần trả lời không chỉ là “người này có role APPROVER không?”, mà gồm:
+The question to answer is not merely "does this person have the `APPROVER` role?", but includes:
 
-- Vai trò đó có quyền duyệt đúng loại thao tác không?
-- Quyền có áp dụng cho tenant, đơn vị và đối tượng cụ thể không?
-- Thẩm quyền số tiền, mức rủi ro và thời hạn có đủ không?
-- Chính sách cần một người hay nhiều người thuộc các nhóm trách nhiệm khác nhau?
-- Người đã lập yêu cầu, người được hưởng lợi hoặc người được ủy quyền có bị loại không?
-- Tập phê duyệt còn hợp lệ khi yêu cầu chuẩn bị tạo tác động nghiệp vụ không?
+- Does that role have permission to approve the exact operation type?
+- Does the permission apply to the specific tenant, business unit, and target object?
+- Are the monetary authority, risk tier, and validity period sufficient?
+- Does policy require one person or multiple people from distinct responsibility groups?
+- Are the maker, beneficiary, or delegates excluded?
+- Is the approval set still valid when the request is about to produce its business effect?
 
-Một endpoint chỉ dùng `hasRole("APPROVER")` thường mới kiểm tra được điều kiện rất thô. Nếu không gắn vai trò với đối tượng, nội dung và trạng thái giao dịch, kẻ lạm dụng vẫn có thể vượt quy trình.
+An endpoint that only uses `hasRole("APPROVER")` typically checks a very coarse condition. Without binding roles to objects, content, and transaction state, an abuser can still bypass the workflow.
 
-## 2. Tách chính sách yêu cầu khỏi quyền của người thao tác
+## 2. Separating request policy from actor permissions
 
-### 2.1. Hai quyết định khác nhau
+### 2.1. Two distinct decisions
 
-**Chính sách của yêu cầu** quyết định cần loại bằng chứng nào. Nó được xác định từ dữ liệu nghiệp vụ đã xác minh: loại thao tác, số tiền, người hưởng, mức rủi ro và phiên bản chính sách.
+**Request policy** determines what kind of evidence is required. It is derived from verified business data: operation type, amount, beneficiary, risk level, and policy version.
 
-**Quyền của người thao tác** quyết định người đó có thể cung cấp bằng chứng cho phần nào của chính sách.
+**Actor permissions** determine which parts of the policy that person is allowed to provide evidence for.
 
 ~~~text
-Dữ liệu yêu cầu đã xác minh
-    -> chính sách phê duyệt cần đáp ứng
+Verified request data
+    -> required approval policy
 
-Danh tính + quyền được cấp + phạm vi + điều kiện hiện tại
-    -> những trách nhiệm người này được phép đảm nhận
+Identity + granted permissions + scope + current conditions
+    -> responsibilities this person is allowed to fulfill
 
-Tập bằng chứng hợp lệ
-    -> đã đủ điều kiện chuyển trạng thái hay chưa
+Valid evidence set
+    -> whether state-transition conditions are satisfied
 ~~~
 
-Không chọn tuyến phê duyệt dựa trên vai trò mà người gọi tự khai. Một người có quyền thấp không làm yêu cầu tự chuyển xuống tuyến thấp; một người có quyền quản trị cũng không làm yêu cầu tự mất điều kiện kiểm soát độc lập.
+Do not choose the approval route based on a caller-declared role. A low-privilege user does not automatically downgrade a request to a lower route; an admin user does not automatically strip away independent control requirements.
 
-### 2.2. Phân biệt bốn thành phần
+### 2.2. Distinguishing four components
 
-| Thành phần | Ý nghĩa | Ví dụ |
+| Component | Meaning | Example |
 |---|---|---|
-| Vai trò | Nhóm trách nhiệm và quyền được cấp | FINANCE_MANAGER |
-| Phạm vi | Đối tượng hoặc miền mà quyền áp dụng | Tenant A, chi nhánh B, lệnh chi nhà cung cấp |
-| Điều kiện thẩm quyền | Ràng buộc kèm theo quyền | Tiền tệ VND, tối đa 100 triệu, còn hiệu lực |
-| Yêu cầu phối hợp phê duyệt | Cách nhiều bằng chứng cùng đáp ứng chính sách | Một người tài chính và một người kiểm soát độc lập |
+| Role | Group of responsibilities and granted permissions | `FINANCE_MANAGER` |
+| Scope | Objects or domains where the permission applies | Tenant A, branch B, supplier payment orders |
+| Authority conditions | Constraints attached to the permission | Currency VND, max 100 million, currently active |
+| Approval coordination requirement | How multiple pieces of evidence satisfy the policy | One finance person and one independent controller |
 
-Một role tồn tại trong hồ sơ không đồng nghĩa role đó được áp dụng cho mọi đối tượng. Một người có thể là FINANCE_MANAGER ở tenant A và chỉ là người xem ở tenant B.
+A role existing in a user's profile does not mean that role applies to every object. Someone can be `FINANCE_MANAGER` in tenant A and only a viewer in tenant B.
 
-OWASP khuyến nghị mặc định từ chối và kiểm tra quyền trên mỗi yêu cầu. Việc kiểm tra cần dùng cả thuộc tính và quan hệ liên quan đến đối tượng, thay vì chỉ dựa vào một nhãn vai trò rộng. [OWASP Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html)
+OWASP recommends denying by default and checking authorization on every request. Checks should use attributes and relationships tied to the target object rather than relying solely on a broad role label. [OWASP Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html)
 
-## 3. Ma trận vai trò phải biểu diễn đúng AND và OR
+## 3. Role matrices must express AND and OR accurately
 
-### 3.1. Chính sách minh họa
+### 3.1. Illustrative policy
 
-Giả sử giá trị A là tổng nghĩa vụ chi bằng VND đã được tính hợp lệ phía server. Các ngưỡng dưới đây là giả định của ví dụ:
+Suppose value `A` is the total disbursement obligation in VND validly computed on the server. The thresholds below are hypothetical for the example:
 
-| Giá trị A | Yêu cầu về vai trò |
+| Value `A` | Role requirement |
 |---|---|
-| `0 < A <= 20.000.000` | Một người đủ quyền thuộc SUPERVISOR **hoặc** FINANCE_MANAGER **hoặc** FINANCE_DIRECTOR |
-| `20.000.000 < A <= 200.000.000` | Một người đủ quyền thuộc FINANCE_MANAGER **hoặc** FINANCE_DIRECTOR |
-| `200.000.000 < A <= 2.000.000.000` | Một FINANCE_DIRECTOR **và** một RISK_CONTROLLER, là hai chủ thể độc lập |
-| `A > 2.000.000.000` | Quy trình ngoại lệ được thiết kế riêng; không tự động thực thi |
+| `0 < A <= 20.000.000` | One authorized user in `SUPERVISOR` **or** `FINANCE_MANAGER` **or** `FINANCE_DIRECTOR` |
+| `20.000.000 < A <= 200.000.000` | One authorized user in `FINANCE_MANAGER` **or** `FINANCE_DIRECTOR` |
+| `200.000.000 < A <= 2.000.000.000` | One `FINANCE_DIRECTOR` **and** one `RISK_CONTROLLER`, as two independent principals |
+| `A > 2.000.000.000` | Separately designed exception workflow; do not execute automatically |
 
-Trong các hàng có trách nhiệm tài chính, người đảm nhận phải có trần tiền bao phủ toàn bộ A, đúng tiền tệ và phạm vi. Một FINANCE_MANAGER có trần 80 triệu không được duyệt lệnh 100 triệu.
+In rows involving financial responsibility, the person filling the role must have a monetary ceiling covering all of `A`, in the right currency and scope. A `FINANCE_MANAGER` with an 80 million ceiling cannot approve a 100 million order.
 
-Trong hàng thứ ba:
+In the third row:
 
-- FINANCE_DIRECTOR chịu trách nhiệm chấp thuận nghĩa vụ tài chính.
-- RISK_CONTROLLER xác nhận phần kiểm soát rủi ro theo phạm vi được giao.
-- Quyền kiểm soát rủi ro không tự cấp thẩm quyền chi tiền.
-- Một người giữ cả hai role không được một mình đáp ứng cả hai vị trí.
+- `FINANCE_DIRECTOR` is responsible for approving the financial obligation.
+- `RISK_CONTROLLER` confirms risk control within their assigned scope.
+- Risk-control permission does not automatically grant monetary disbursement authority.
+- One person holding both roles must not satisfy both slots alone.
 
-Phải định nghĩa điều kiện của từng trách nhiệm. Không bắt mọi role đều dùng chung một loại trần tiền nếu nhiệm vụ của họ khác nhau; cũng không bỏ trần của người chịu trách nhiệm tài chính.
+Conditions for each responsibility must be defined. Do not force every role to share the same type of monetary ceiling if their duties differ; nor omit the ceiling for the financial authority holder.
 
-### 3.2. Hai chữ ký bất kỳ không tương đương hai trách nhiệm
+### 3.2. Any two signatures do not equal two responsibilities
 
-Với khoản chi 300 triệu:
+For a 300 million disbursement:
 
-| Bằng chứng | Đã đủ theo chính sách ví dụ? |
+| Evidence | Sufficient under example policy? |
 |---|---|
-| Hai FINANCE_DIRECTOR, không có RISK_CONTROLLER | Chưa đủ trách nhiệm kiểm soát |
-| Hai RISK_CONTROLLER, không có FINANCE_DIRECTOR | Chưa đủ trách nhiệm tài chính |
-| Một người có cả hai role, chỉ người đó duyệt | Chưa đủ hai chủ thể độc lập |
-| Một FINANCE_DIRECTOR và một RISK_CONTROLLER khác người, đều hợp lệ | Đủ phần vai trò |
-| Hai role đúng nhưng cùng thuộc tenant khác | Không hợp lệ |
-| Hai người đúng vai trò nhưng một bằng chứng thuộc bản nội dung cũ | Chưa đủ cho bản hiện tại |
+| Two `FINANCE_DIRECTOR`s, no `RISK_CONTROLLER` | Missing control responsibility |
+| Two `RISK_CONTROLLER`s, no `FINANCE_DIRECTOR` | Missing financial responsibility |
+| One person holding both roles approves alone | Does not satisfy two independent principals |
+| One `FINANCE_DIRECTOR` and a different `RISK_CONTROLLER`, both valid | Satisfies the role portion |
+| Both roles match, but belong to another tenant | Invalid |
+| Two right-role users, but one piece of evidence is for an old content version | Insufficient for current version |
 
-“Đủ phần vai trò” vẫn chưa đồng nghĩa được phép thực thi: còn trạng thái, ngân sách, dữ liệu đã chốt và các bất biến nghiệp vụ khác.
+"Satisfies the role portion" still does not mean execution is permitted: state, budget, locked data, and other business invariants still apply.
 
-### 3.3. Không có đường mặc định làm giảm quyền kiểm soát
+### 3.3. No default path that weakens controls
 
-Nếu cấu hình role thiếu, không có người phù hợp hoặc dịch vụ quyền không cung cấp được thông tin có độ tin cậy cần thiết, không chuyển yêu cầu sang “không cần duyệt”.
+If role configuration is missing, no eligible person exists, or the authorization service cannot provide data with the required trust level, do not transition the request to "no approval needed."
 
-Có thể đưa yêu cầu vào trạng thái chờ phân công hoặc lỗi cấu hình. Tuyến ngoại lệ phải có thẩm quyền riêng, không phải một nút bỏ qua mọi kiểm tra.
+The request can enter a pending-assignment or configuration-error state. Exception routes must carry their own authority, not serve as a button to bypass all checks.
 
-## 4. Tránh coi vai trò là một thang điểm đơn giản
+## 4. Avoid treating roles as a simple linear rank
 
-### 4.1. Lỗi từ phép so sánh cấp bậc
+### 4.1. Bugs from ordinal comparison
 
-Một cách triển khai dễ sai:
+An error-prone implementation:
 
 ~~~java
 if (actorRole.ordinal() >= requiredRole.ordinal()) {
@@ -108,38 +108,38 @@ if (actorRole.ordinal() >= requiredRole.ordinal()) {
 }
 ~~~
 
-Thứ tự khai báo enum không chứng minh quan hệ thẩm quyền. ADMIN quản trị tài khoản không mặc nhiên được chi tiền; FINANCE_DIRECTOR không mặc nhiên thay được RISK_CONTROLLER.
+Enum declaration order does not prove authority relationships. An `ADMIN` managing accounts does not implicitly have authority to disburse funds; `FINANCE_DIRECTOR` cannot implicitly substitute for `RISK_CONTROLLER`.
 
-Tương tự, không lấy role có “điểm cao nhất” của người dùng rồi bỏ qua các ràng buộc còn lại.
+Similarly, do not take a user's "highest-scoring" role and ignore remaining constraints.
 
-Trong mô hình RBAC, quan hệ kế thừa và các ràng buộc là thành phần phải được xác định. Role hierarchy không có nghĩa mọi trách nhiệm trong tổ chức nằm trên một trục cấp bậc duy nhất. [NIST RBAC FAQs](https://csrc.nist.gov/projects/role-based-access-control/faqs)
+In RBAC models, inheritance relationships and constraints must be explicitly defined. Role hierarchy does not mean every responsibility in an organization sits on a single linear ladder. [NIST RBAC FAQs](https://csrc.nist.gov/projects/role-based-access-control/faqs)
 
-### 4.2. Kế thừa quyền không làm tăng số người độc lập
+### 4.2. Role inheritance does not increase independent headcount
 
-Nếu chính sách cho FINANCE_DIRECTOR kế thừa quyền của FINANCE_MANAGER, người đó có thể đủ điều kiện cho một vị trí tài chính cấp thấp hơn trong đúng phạm vi.
+If policy lets `FINANCE_DIRECTOR` inherit `FINANCE_MANAGER` permissions, that person may qualify for a lower-tier financial slot in the right scope.
 
-Nhưng người đó vẫn là một chủ thể. Kế thừa role không tạo thêm một người duyệt thứ hai hoặc tự sinh chữ ký của một bộ phận khác.
+Yet they remain a single principal. Role inheritance does not create a second approver or synthesize a signature from another department.
 
-Có thể biểu diễn quan hệ được cho phép bằng permission hoặc tập role tường minh, chẳng hạn:
+Allowed relationships can be expressed via explicit permissions or role sets, for example:
 
 ~~~text
-Vị trí tài chính cho tuyến trung bình:
+Financial slot for mid-tier route:
     FINANCE_MANAGER OR FINANCE_DIRECTOR
 
-Vị trí kiểm soát rủi ro:
+Risk control slot:
     RISK_CONTROLLER
 
-Ràng buộc toàn cục:
-    các vị trí bắt buộc độc lập phải do các chủ thể khác nhau đảm nhận
+Global constraint:
+    slots requiring independence must be filled by distinct principals
 ~~~
 
-Nếu tổ chức hỗ trợ một role thay thế khác, thay đổi phải đi qua quản trị chính sách. Không suy ra từ tên gọi như “senior”, “head” hoặc “admin”.
+If the organization supports another substitute role, the change must go through policy governance. Never infer substitution from titles like "senior", "head", or "admin".
 
-## 5. Kiểm tra một quyền được cấp có đủ điều kiện hay không
+## 5. Checking whether a permission grant qualifies
 
-### 5.1. Quyền được cấp phải có phạm vi
+### 5.1. Grants must be scoped
 
-Một bản cấp quyền minh họa:
+An illustrative permission grant:
 
 ~~~json
 {
@@ -157,123 +157,123 @@ Một bản cấp quyền minh họa:
 }
 ~~~
 
-Đây là mô hình phía server để giải thích chính sách, không phải dữ liệu client được tự gửi để cấp quyền cho mình.
+This is a server-side model for explaining policy, not data a client may submit to grant themselves permissions.
 
-Khi xét lệnh chi, cần kiểm tra một đường cấp quyền hợp lệ bao phủ toàn bộ điều kiện liên quan:
+When evaluating a disbursement order, verify a valid grant path covering all relevant conditions:
 
 ~~~text
-đúng subject
-AND đúng role hoặc permission được chính sách chấp nhận
-AND đúng action
-AND đúng tenant và phạm vi đối tượng
-AND đúng tiền tệ, đủ trần nếu vị trí có thẩm quyền tiền
-AND còn hiệu lực và chưa bị thu hồi
-AND điều kiện ủy quyền, nếu có, được thỏa
+right subject
+AND role or permission accepted by policy
+AND right action
+AND right tenant and object scope
+AND right currency, sufficient ceiling if slot has monetary authority
+AND active and not revoked
+AND delegation conditions, if any, satisfied
 ~~~
 
-Không ghép role của tenant A với quyền xem đối tượng ở tenant B để tạo quyền duyệt ở tenant B. Các điều kiện phải thuộc một đường cấp quyền hợp lệ hoặc cơ chế kết hợp được chính sách cho phép rõ ràng.
+Do not combine a role in tenant A with object view permission in tenant B to manufacture approval authority in tenant B. Conditions must belong to a valid grant path or an explicitly policy-permitted combination mechanism.
 
-### 5.2. Nguồn danh tính và role
+### 5.2. Identity and role sources
 
-Danh tính người thao tác phải đến từ ngữ cảnh xác thực đã kiểm tra. Không lấy `approverId`, `role`, `tenantId` hoặc `maxAmount` trong body làm căn cứ thẩm quyền.
+Actor identity must come from a verified authentication context. Never take `approverId`, `role`, `tenantId`, or `maxAmount` from the request body as authority grounds.
 
-Nếu dùng token có role:
+If using tokens carrying roles:
 
-- Xác thực token và nguồn phát hành theo cấu hình của hệ thống.
-- Kiểm tra role có ngữ nghĩa và phạm vi phù hợp với ứng dụng không.
-- Xác định độ trễ thu hồi quyền mà chính sách chấp nhận.
-- Không coi một token còn hạn là bằng chứng quyền chưa từng bị thu hồi.
-- Không tin header truyền danh tính nội bộ nếu nó có thể được client bên ngoài tự đặt.
+- Validate the token and issuer per system configuration.
+- Check that the role's semantics and scope apply to the application.
+- Define the permission-revocation latency accepted by policy.
+- Do not treat an unexpired token as proof that permissions were never revoked.
+- Do not trust internal identity-forwarding headers if external clients can set them.
 
-Quyền đọc màn hình duyệt và quyền thực hiện hành động duyệt có thể khác nhau. Việc thấy một yêu cầu trong danh sách không cấp quyền chấp thuận yêu cầu đó.
+Permission to view an approval screen and permission to execute an approval action may differ. Seeing a request in a list does not grant authority to approve that request.
 
-### 5.3. Nhận diện cùng một chủ thể
+### 5.3. Identifying the same principal
 
-Để áp dụng quy tắc độc lập, hệ thống cần định danh chủ thể có ý nghĩa nghiệp vụ, ví dụ nhân sự hoặc danh tính tổ chức đã được liên kết.
+To enforce independence rules, the system needs a business-meaningful principal identifier, such as an employee ID or linked organizational identity.
 
-Nếu chỉ dùng username, một người có hai tài khoản có thể bị tính thành hai người duyệt. Không dùng email hiển thị hoặc tên hiển thị làm định danh chắc chắn; chúng có thể thay đổi hoặc không duy nhất.
+If only username is used, one person with two accounts can be counted as two approvers. Do not use display email or display name as authoritative identifiers; they can change or be non-unique.
 
-Với service account, cần phân biệt:
+For service accounts, distinguish:
 
-- Chủ thể kỹ thuật đang gọi.
-- Người hoặc tiến trình mà nó đại diện.
-- Người lập và người chịu trách nhiệm về yêu cầu.
+- The calling technical principal.
+- The person or process it represents.
+- The creator and accountable owner of the request.
 
-Một worker không trở thành người duyệt độc lập chỉ vì dùng tài khoản khác với người tạo lệnh.
+A worker does not become an independent approver simply because it uses a different account from the order creator.
 
-## 6. Tách biệt trách nhiệm và ủy quyền
+## 6. Separation of duties and delegation
 
-### 6.1. Không tự duyệt qua một vai trò khác
+### 6.1. No self-approval through another role
 
-Một người có cả quyền tạo và quyền duyệt có thể được phép sử dụng hai chức năng đó trên các yêu cầu khác nhau. Trong chính sách ví dụ, họ không được duyệt chính yêu cầu mình đã lập.
+A person holding both create and approve permissions may be allowed to use those two functions on different requests. In the example policy, they cannot approve the very request they created.
 
-Có thể cần loại thêm các quan hệ xung đột lợi ích: người hưởng trực tiếp, người đã sửa dữ liệu quan trọng hoặc người đang đại diện cho người lập. Danh sách này phải được định nghĩa theo nghiệp vụ, không suy đoán từ tên role.
+Additional conflict-of-interest relationships may need exclusion: direct beneficiary, someone who modified significant data, or someone acting as delegate for the maker. This list must be defined by business rules, not guessed from role names.
 
-Phân biệt:
+Distinguish:
 
-| Loại kiểm soát | Ví dụ |
+| Control type | Example |
 |---|---|
-| Kiểm soát lúc cấp role | Không cho cùng một người giữ hai vai trò xung đột |
-| Kiểm soát trên giao dịch | Có thể giữ cả hai role nhưng không tự duyệt yêu cầu do mình lập |
-| Kiểm soát tập người duyệt | Hai trách nhiệm bắt buộc do hai chủ thể độc lập đảm nhận |
+| Grant-time control | Prevent the same person from holding two conflicting roles |
+| Transaction-level control | May hold both roles but cannot approve requests they created |
+| Approver-set control | Two mandatory responsibilities must be filled by two independent principals |
 
-Một hệ thống có thể dùng nhiều loại cùng lúc. Chỉ chặn role xung đột khi cấp quyền chưa chắc đủ cho ủy quyền tạm thời hoặc tài khoản đại diện.
+A system may use multiple types simultaneously. Blocking conflicting roles at grant time alone may be insufficient for temporary delegation or proxy accounts.
 
-### 6.2. Ủy quyền không mở rộng quyền gốc
+### 6.2. Delegation does not expand original authority
 
-Một ủy quyền cần thể hiện:
+A delegation should specify:
 
-- Ai cấp, ai nhận và theo vai trò nào.
-- Action, tenant, đơn vị và loại đối tượng được bao phủ.
-- Trần tiền hoặc điều kiện nghiệp vụ có liên quan.
-- Khoảng hiệu lực và trạng thái thu hồi.
-- Có được ủy quyền tiếp không.
-- Quan hệ với người lập và các người duyệt khác.
+- Grantor, grantee, and under which role.
+- Covered action, tenant, business unit, and object types.
+- Monetary ceiling or relevant business conditions.
+- Validity window and revocation status.
+- Whether sub-delegation is allowed.
+- Relationship to the maker and other approvers.
 
-Quyền được ủy quyền không được vượt phạm vi và điều kiện mà bên cấp thực sự được phép chuyển giao. Không cho một người tự tạo hai đường ủy quyền để được tính thành hai trách nhiệm độc lập.
+Delegated permission must not exceed the scope and conditions the grantor is actually allowed to transfer. Do not let one person create two delegation paths to be counted as two independent responsibilities.
 
-Trong chính sách ví dụ, người đại diện cho người lập không được dùng ủy quyền để lách điều kiện không tự duyệt.
+In the example policy, a delegate acting for the maker must not use delegation to bypass the no-self-approval constraint.
 
-### 6.3. Quyền cấu hình cũng cần được kiểm soát
+### 6.3. Configuration permissions also require control
 
-Nếu người dùng có thể tự cấp FINANCE_DIRECTOR cho mình hoặc sửa chính sách để role hiện tại được duyệt mọi lệnh, kiểm tra tại endpoint duyệt vẫn có thể bị vô hiệu hóa.
+If a user can self-grant `FINANCE_DIRECTOR` or edit policy so their current role can approve every order, checks at the approval endpoint can still be neutralized.
 
-Các thao tác cấp role, thay trần, sửa quan hệ kế thừa, sửa tập role thay thế và tạo ngoại lệ cần có phạm vi quản trị riêng, lịch sử thay đổi và kiểm soát độc lập phù hợp với mức rủi ro.
+Role assignment, ceiling changes, inheritance edits, substitute-role changes, and exception creation require separate administrative scope, change history, and independent controls commensurate with risk.
 
-Không mặc định người quản trị kỹ thuật có quyền quyết định tài chính. Nếu có cơ chế khẩn cấp, phải định nghĩa loại thao tác, phạm vi, thời hạn, người chịu trách nhiệm và quy trình rà soát.
+Do not assume technical administrators hold financial decision authority. If an emergency mechanism exists, define the allowed operations, scope, duration, accountable owner, and review workflow.
 
-## 7. Tính đủ số phê duyệt theo đúng trách nhiệm
+## 7. Counting sufficient approvals by responsibility
 
-### 7.1. Bài toán là gán người cho vị trí
+### 7.1. The problem is assigning people to slots
 
-Với tuyến giá trị cao trong ví dụ, có hai vị trí bắt buộc:
-
-~~~text
-Vị trí F: FINANCE_DIRECTOR đủ thẩm quyền cho yêu cầu.
-Vị trí R: RISK_CONTROLLER đủ phạm vi kiểm soát.
-
-Cần một người cho F và một người khác cho R.
-Mọi bằng chứng phải thuộc đúng yêu cầu và phiên bản nội dung.
-~~~
-
-Không chỉ đếm số dòng trong bảng approval, số role trong token hay số lần nhấn nút.
-
-Một trường hợp cần xử lý đúng:
+For the high-value route in the example, there are two mandatory slots:
 
 ~~~text
-Người A đủ điều kiện cho F và R.
-Người B chỉ đủ điều kiện cho F.
+Slot F: FINANCE_DIRECTOR with sufficient authority for the request.
+Slot R: RISK_CONTROLLER with sufficient control scope.
 
-Phân công hợp lệ:
-    B đảm nhận F.
-    A đảm nhận R.
+Requires one person for F and a different person for R.
+All evidence must belong to the exact request and content version.
 ~~~
 
-Nếu thuật toán luôn lấy A cho F trước rồi kết luận không ai làm R, nó sẽ từ chối sai. Với nhiều vị trí, cần tìm một cách gán thỏa ràng buộc thay vì gán tham lam theo thứ tự danh sách.
+Do not simply count rows in the approval table, roles in a token, or button clicks.
 
-### 7.2. Ví dụ Java cho hai vị trí độc lập
+A case that must be handled properly:
 
-Đoạn mã Java 17+ chỉ đánh giá tập bằng chứng của tuyến giá trị cao. Các đối tượng `EligibleApproval` phải được tạo ở server sau khi đã kiểm tra đối tượng, snapshot, hiệu lực quyền và điều kiện của từng role.
+~~~text
+Person A qualifies for both F and R.
+Person B qualifies only for F.
+
+Valid assignment:
+    B fills F.
+    A fills R.
+~~~
+
+If the algorithm always greedily assigns A to F first and then concludes nobody can fill R, it will wrongly reject. With multiple slots, find a constraint-satisfying assignment rather than greedy assignment in list order.
+
+### 7.2. Java example for two independent slots
+
+The Java 17+ snippet evaluates only the evidence set for the high-value route. `EligibleApproval` objects must be constructed on the server after verifying the target object, snapshot, authority validity, and per-role conditions.
 
 ~~~java
 import java.util.List;
@@ -333,194 +333,194 @@ final class HighValueRolePolicy {
 }
 ~~~
 
-Các giới hạn của ví dụ cần giữ rõ:
+Limits of this example to keep clear:
 
-1. `qualifiedRoles` không phải role client gửi; nó là kết quả kiểm tra quyền cho đúng yêu cầu.
-2. `principalId` là định danh chủ thể đã chuẩn hóa, không chỉ ID phiên đăng nhập.
-3. Mã xét cả các cách gán hai vị trí, nên xử lý được trường hợp A có hai role và B chỉ có role tài chính.
-4. Việc một người có nhiều bản ghi không giúp vượt điều kiện khác chủ thể.
-5. Ví dụ chỉ loại người lập. Nếu chính sách có thêm quan hệ xung đột, cần loại hoặc đánh giá chúng trước khi chấp nhận bằng chứng.
-6. Mã không thực hiện khóa, truy vấn quyền, kiểm tra ngân sách hoặc gửi lệnh chi.
+1. `qualifiedRoles` is not client-submitted roles; it is the result of permission verification for that exact request.
+2. `principalId` is a normalized principal identifier, not just a login session ID.
+3. The code checks both slot assignment possibilities, handling the case where A has both roles and B has only the financial role.
+4. One person having multiple records does not bypass the distinct-principal constraint.
+5. The example only excludes the maker. If policy defines additional conflict relationships, exclude or evaluate them before accepting evidence.
+6. The code does not perform locking, permission queries, budget checks, or payment dispatch.
 
-Không dùng kết quả của hàm này như một giấy phép không thời hạn. Nó phản ánh tập đầu vào đã được kiểm tra tại một thời điểm trong quy trình.
+Do not treat the return value of this function as a timeless permit. It reflects the checked input set at one point in the workflow.
 
-## 8. Phê duyệt gắn với nội dung và phiên bản
+## 8. Binding approvals to content and version
 
-### 8.1. Bằng chứng cần nói rõ điều đã được duyệt
+### 8.1. Evidence must specify what was approved
 
-Một bản ghi phê duyệt có thể cần:
+An approval record may need:
 
-| Nhóm dữ liệu | Nội dung |
+| Data group | Content |
 |---|---|
-| Đối tượng | Tenant, request ID, loại thao tác |
-| Phiên bản | Phiên bản nội dung và snapshot được duyệt |
-| Người duyệt | Chủ thể, tài khoản thao tác, quan hệ đại diện nếu có |
-| Thẩm quyền | Role đủ điều kiện, bản cấp quyền, phạm vi và nguồn ủy quyền |
-| Chính sách | Phiên bản chính sách, vị trí có thể đáp ứng, điều kiện đã kiểm tra |
-| Quyết định | Chấp thuận hoặc từ chối, thời điểm, hạn hiệu lực, lý do phù hợp |
-| Truy vết | Request ID kỹ thuật và thông tin phục vụ audit |
+| Object | Tenant, request ID, operation type |
+| Version | Content version and approved snapshot |
+| Approver | Principal, acting account, proxy relationship if any |
+| Authority | Qualified roles, grant record, scope, and delegation source |
+| Policy | Policy version, satisfiable slots, checked conditions |
+| Decision | Approve or reject, timestamp, validity expiration, applicable reason |
+| Traceability | Technical request ID and audit metadata |
 
-Nếu hệ thống cho phép một bằng chứng dùng cho nhiều vị trí mà người đó đủ điều kiện, vẫn phải bảo đảm một người không lấp nhiều vị trí yêu cầu độc lập. Có thể lưu kết quả phân công cuối cùng để giải thích tại sao tập phê duyệt đủ điều kiện.
+If the system lets one piece of evidence apply to any of multiple slots the person qualifies for, still ensure one person does not fill multiple slots requiring independence. Storing the final slot assignment helps explain why the approval set qualified.
 
-OWASP nhấn mạnh việc người dùng nhận biết dữ liệu giao dịch quan trọng, bảo vệ dữ liệu đã xác nhận và kiểm tra sự cho phép trước thực thi. [OWASP Transaction Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Transaction_Authorization_Cheat_Sheet.html)
+OWASP emphasizes ensuring users see critical transaction data, protecting confirmed data, and checking authorization before execution. [OWASP Transaction Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Transaction_Authorization_Cheat_Sheet.html)
 
-### 8.2. Thay đổi quan trọng phải được đánh giá lại
+### 8.2. Significant changes must trigger re-evaluation
 
-Các thay đổi như tăng tiền, đổi tiền tệ, đổi người hưởng, đổi tài khoản nhận, đổi nguồn chi hoặc đổi nhóm nghĩa vụ có thể làm sai tuyến role ban đầu.
+Changes such as increasing amount, changing currency, changing beneficiary, changing receiving account, changing funding source, or changing obligation group can invalidate the initial role route.
 
-Trong chính sách minh họa, chúng tạo phiên bản nội dung mới và làm bằng chứng cũ không còn đáp ứng bản mới. Client phải nhìn thấy và xác nhận đúng nội dung mới.
+In the illustrative policy, they create a new content version and prevent old evidence from satisfying the new version. The client must see and confirm the exact new content.
 
-Phân biệt hai loại phiên bản:
+Distinguish two version types:
 
-- **Phiên bản nội dung:** thay đổi khi dữ liệu nghiệp vụ cần duyệt thay đổi.
-- **Phiên bản cập nhật kỹ thuật:** phục vụ kiểm soát đồng thời, có thể đổi khi ghi thêm một quyết định.
+- **Content version:** changes when business data requiring approval changes.
+- **Technical update version:** used for concurrency control; may change when recording an additional decision.
 
-Không làm chữ ký thứ nhất tự mất hiệu lực chỉ vì chữ ký thứ hai được ghi, nếu nội dung nghiệp vụ không đổi. Ngược lại, không giữ nguyên phiên bản nội dung khi người hưởng hoặc số tiền đã đổi.
+Do not invalidate the first signature merely because a second signature is recorded, if business content has not changed. Conversely, never preserve the content version when the beneficiary or amount changed.
 
-### 8.3. State machine tham chiếu
+### 8.3. Reference state machine
 
 ~~~mermaid
 stateDiagram-v2
     [*] --> Draft
-    Draft --> PendingApproval: chốt nội dung và chính sách
-    PendingApproval --> PendingApproval: thêm bằng chứng chưa đủ
-    PendingApproval --> Ready: đủ vị trí và chủ thể hợp lệ
-    PendingApproval --> Rejected: từ chối theo quy tắc
-    PendingApproval --> Draft: sửa nội dung quan trọng
-    Ready --> PendingApproval: bằng chứng không còn đáp ứng
-    Ready --> Draft: sửa nội dung quan trọng
-    Ready --> ExecutionQueued: kiểm tra cuối và ghi lệnh
-    ExecutionQueued --> Executed: xác nhận kết quả
-    ExecutionQueued --> ReconciliationRequired: chưa rõ kết quả bên ngoài
+    Draft --> PendingApproval: lock content and policy
+    PendingApproval --> PendingApproval: add partial evidence
+    PendingApproval --> Ready: required slots and valid principals satisfied
+    PendingApproval --> Rejected: rejected per rules
+    PendingApproval --> Draft: edit significant content
+    Ready --> PendingApproval: evidence no longer satisfies
+    Ready --> Draft: edit significant content
+    Ready --> ExecutionQueued: final check and record order
+    ExecutionQueued --> Executed: confirm result
+    ExecutionQueued --> ReconciliationRequired: external outcome unclear
 ~~~
 
-Các nhánh hủy và hết hạn có thể cần bổ sung theo nghiệp vụ. Không cho client tự đặt `Ready` hoặc bỏ qua `PendingApproval`.
+Cancellation and expiration branches may be added per business needs. Do not allow clients to set `Ready` directly or bypass `PendingApproval`.
 
-Một yêu cầu đã có quyết định từ chối không được tự chuyển thành sẵn sàng chỉ vì một lượt duyệt khác đến muộn. Chính sách cần xác định từ chối có kết thúc vòng duyệt hay không và xử lý mọi quyết định theo cùng state machine.
+A request with a rejection decision must not automatically become ready simply because another approval arrives late. Policy must define whether rejection terminates the approval cycle and enforce all decisions through the same state machine.
 
-## 9. Transaction và việc quyền thay đổi đồng thời
+## 9. Transactions and concurrent permission changes
 
-### 9.1. Ghi quyết định trong ranh giới nhất quán
+### 9.1. Recording decisions within a consistent boundary
 
-Luồng tham chiếu:
+Reference flow:
 
 ~~~text
 BEGIN
-  1. Lấy danh tính từ ngữ cảnh xác thực.
-  2. Đọc và khóa hoặc kiểm soát phiên bản của yêu cầu cần duyệt.
-  3. Kiểm tra tenant, quyền trên đối tượng và trạng thái.
-  4. So sánh phiên bản nội dung mà người dùng đã xem.
-  5. Đọc chính sách và kiểm tra hiệu lực quyền, phạm vi, ủy quyền.
-  6. Kiểm tra xung đột lợi ích.
-  7. Ghi bằng chứng gắn với đúng chủ thể và nội dung.
-  8. Đọc lại tập bằng chứng hợp lệ, tính đủ các vị trí.
-  9. Chuyển trạng thái nếu điều kiện thỏa; ghi audit và idempotency.
+  1. Extract identity from authenticated context.
+  2. Read and lock or version-check the request to be approved.
+  3. Check tenant, object-level permission, and state.
+  4. Compare the content version viewed by the user.
+  5. Read policy and check permission validity, scope, and delegation.
+  6. Check conflicts of interest.
+  7. Record evidence bound to the exact principal and content.
+  8. Re-read valid evidence set and check whether all slots are satisfied.
+  9. Transition state if conditions hold; record audit and idempotency.
 COMMIT
 ~~~
 
-Có thể dùng ràng buộc duy nhất tương đương:
+An equivalent unique constraint can be used:
 
 ~~~text
 UNIQUE(tenantId, requestId, contentVersion, approverPrincipalId)
 ~~~
 
-Trong mô hình ví dụ, một chủ thể đóng góp một quyết định duyệt cho một phiên bản nội dung. Nếu hỗ trợ rút quyết định hoặc thay đổi ý kiến, cần mô hình lịch sử và quy tắc hiệu lực riêng; không xóa audit rồi thêm một dòng mới để tăng số người.
+In the example model, one principal contributes one approval decision per content version. If withdrawing or changing decisions is supported, use a dedicated history model and validity rules; never delete audit rows and insert new ones to inflate headcount.
 
-### 9.2. Khóa yêu cầu không tự khóa toàn bộ quyền
+### 9.2. Locking the request does not automatically lock all permissions
 
-Trong PostgreSQL, khóa hàng có thể điều phối các thao tác cạnh tranh trên bản ghi đó. Muốn bảo vệ một quyết định, cần xác định đầy đủ các dữ liệu cùng tham gia bất biến và thứ tự truy cập thích hợp. [PostgreSQL Explicit Locking](https://www.postgresql.org/docs/current/explicit-locking.html)
+In PostgreSQL, row locking coordinates competing operations on that row. To protect a decision, identify all data participating in the invariant and use an appropriate access order. [PostgreSQL Explicit Locking](https://www.postgresql.org/docs/current/explicit-locking.html)
 
-Ví dụ, hai transaction có thể cùng duyệt, trong khi transaction thứ ba sửa nội dung hoặc từ chối. Nếu tất cả cùng tuân thủ giao thức khóa/phiên bản của yêu cầu, có thể tuần tự hóa các chuyển trạng thái liên quan.
+For instance, two transactions might approve concurrently while a third edits content or rejects. If all follow the request's lock/version protocol, relevant state transitions are serialized.
 
-Nhưng khóa hàng của yêu cầu không tự ngăn một quản trị viên thu hồi role ở dịch vụ danh tính bên ngoài. Cũng không làm cache quyền trở thành dữ liệu mới nhất.
+Yet locking the request row does not stop an administrator from revoking a role in an external identity service. Nor does it make a permission cache up to date.
 
-### 9.3. Quy định rõ tác động của thu hồi quyền
+### 9.3. Explicitly define the impact of permission revocation
 
-Một lựa chọn trong bài là: **tại cổng tạo lệnh thực thi, bằng chứng chỉ được tính nếu quyền liên quan vẫn hợp lệ theo chính sách thu hồi**.
+One option in this lesson is: **at the execution-order creation gate, evidence counts only if the underlying permissions remain valid under revocation policy**.
 
-Để thực thi lựa chọn đó, hệ thống cần một cơ chế phù hợp, chẳng hạn:
+To enforce that option, the system needs a suitable mechanism, such as:
 
-- Dữ liệu quyền trong cùng miền nhất quán và giao thức điều phối với thao tác thu hồi.
-- Phiên bản quyền hoặc dấu hiệu thu hồi mà cổng quyết định kiểm tra được.
-- Dịch vụ quyền tập trung có mức bảo đảm và độ trễ được xác định.
-- Trạng thái chờ khi không xác minh được hiệu lực cần thiết.
+- Permission data in the same consistency domain with a protocol coordinating against revocation operations.
+- Permission versions or revocation markers checkable by the decision gate.
+- A centralized authorization service with defined guarantees and latency bounds.
+- A pending state when required validity cannot be verified.
 
-Chỉ lưu `authorizationRevision` trong bản ghi approval không tự chứng minh revision đó còn hiện hành. Nó hữu ích để đối chiếu khi có cơ chế xác minh tương ứng.
+Storing `authorizationRevision` in the approval row alone does not prove that revision is still current. It is useful for reconciliation when paired with a corresponding verification mechanism.
 
-Nếu hệ thống chấp nhận một khoảng trễ thu hồi, phải coi đó là lựa chọn chính sách và kiểm soát rủi ro có chủ đích. Không mô tả một hệ thống dùng cache đồng bộ trễ như thể quyền bị thu hồi tức thời ở mọi nơi.
+If the system accepts a revocation delay window, treat it as an intentional policy choice and risk control. Never describe an asynchronously cached system as if permissions were revoked instantaneously everywhere.
 
-## 10. Cổng thực thi cuối và bất biến nghiệp vụ
+## 10. Final execution gate and business invariants
 
-### 10.1. Không thực thi chỉ vì có cờ đã duyệt
+### 10.1. Do not execute solely because an approved flag is set
 
-Trước khi tạo lệnh thực thi, kiểm tra:
+Before creating an execution order, verify:
 
-1. Nội dung hiện tại trùng phiên bản đã được duyệt.
-2. Chính sách đã chốt còn được phép áp dụng.
-3. Tập bằng chứng còn hợp lệ và có thể gán đủ các vị trí độc lập.
-4. Không có từ chối, hủy, đình chỉ hoặc thu hồi đang ngăn thực thi.
-5. Hạn mức tổng, ngân sách và các điều kiện nghiệp vụ vẫn thỏa.
-6. Chưa có một lệnh thực thi khác cho cùng ý định.
+1. Current content matches the approved version.
+2. Locked policy is still permitted to be applied.
+3. Evidence set is still valid and can be assigned to satisfy all independent slots.
+4. No rejection, cancellation, hold, or revocation blocks execution.
+5. Cumulative limits, budget, and business conditions still hold.
+6. No other execution order exists for the same intent.
 
-Ví dụ với hoàn tiền:
+Refund example:
 
 ~~~text
-đúng quyền trên giao dịch gốc
-AND đủ bằng chứng theo role
-AND chuyển trạng thái hợp lệ
-AND tiền đã hoàn + tiền đang giữ <= tổng tiền đủ điều kiện hoàn
-AND chỉ một tác dụng phụ cho cùng ý định
+right permission on original transaction
+AND sufficient role-based evidence
+AND valid state transition
+AND already refunded + currently reserved <= total eligible refundable amount
+AND at most one side effect for the same intent
 ~~~
 
-Một FINANCE_DIRECTOR duyệt không làm yêu cầu hoàn tiền vượt tổng hợp lệ trở nên hợp lệ. Role không cho phép bỏ qua mọi bất biến trừ khi chính sách có một thao tác ngoại lệ được định nghĩa riêng; nhiều bất biến cốt lõi vẫn không có ngoại lệ như vậy.
+A `FINANCE_DIRECTOR` approval does not make an over-limit refund request valid. Roles do not allow bypassing invariants unless policy defines an explicit exception operation; many core invariants permit no such exceptions.
 
-### 10.2. Ranh giới cam kết phải rõ
+### 10.2. Commitment boundaries must be clear
 
-Một phương án là ghi chuyển trạng thái, lệnh thực thi bất biến và outbox trong cùng transaction. Worker dùng lệnh đã chốt, không lấy lại số tiền hoặc người hưởng từ một bản ghi có thể sửa tùy ý.
+One approach is writing the state transition, immutable execution order, and outbox record in the same transaction. Workers use the locked order rather than fetching amount or beneficiary from a mutable record.
 
-Phải xác định cách xử lý quyền bị thu hồi sau khi lệnh đã được cam kết nhưng trước khi gửi ra ngoài:
+Define how to handle permission revocation after an order is committed but before external dispatch:
 
-- Nếu lệnh đã được coi là cam kết hợp lệ, xử lý hủy theo quy trình đã định.
-- Nếu quyền phải còn hợp lệ ngay lúc gửi, worker cần kiểm tra theo chính sách đó.
-- Nếu tác dụng phụ đã xảy ra, cần xử lý kết quả hoặc bù trừ theo nghiệp vụ; không chỉ xóa cờ approved.
+- If the order is already considered validly committed, handle cancellation per defined workflow.
+- If permissions must still be valid at dispatch time, workers check according to that policy.
+- If the external side effect already occurred, handle the result or compensate per business rules; never simply clear the approved flag.
 
-Transaction nội bộ không tự bao trùm dịch vụ thanh toán. Không hứa hủy tức thời một lệnh đã được đối tác tiếp nhận nếu hệ thống không có cơ chế thực hiện.
+An internal transaction does not span external payment services. Never promise instant cancellation of an order already accepted by a partner if no mechanism exists to perform it.
 
-### 10.3. Retry không tạo thêm người duyệt hoặc lệnh chi
+### 10.3. Retries do not create extra approvers or payout orders
 
-Bảo vệ theo từng lớp:
+Layered protection:
 
-| Lớp | Kiểm soát |
+| Layer | Control |
 |---|---|
-| Retry cùng ý định duyệt | Idempotency key đúng phạm vi và kiểm tra payload |
-| Một chủ thể có nhiều tài khoản | Định danh chủ thể chuẩn hóa và ràng buộc đóng góp |
-| Gửi nhiều quyết định đồng thời | Khóa/phiên bản, ràng buộc duy nhất và state machine |
-| Retry tạo lệnh thực thi | Định danh nghiệp vụ duy nhất hoặc cập nhật trạng thái có điều kiện |
-| Worker nhận sự kiện lặp | Cơ chế xử lý lặp an toàn và idempotency với đối tác nếu hỗ trợ |
-| Timeout không rõ kết quả | Tra cứu, chờ xác nhận hoặc đối soát |
+| Retrying same approval intent | Properly scoped idempotency key and payload check |
+| One principal with multiple accounts | Normalized principal ID and contribution constraint |
+| Concurrent decision submissions | Locks/versioning, unique constraint, and state machine |
+| Retrying execution-order creation | Unique business identifier or conditional state update |
+| Worker receiving duplicate events | Idempotent handling and partner idempotency if supported |
+| Timeout with unknown outcome | Query, wait for confirmation, or reconcile |
 
-Khi trả kết quả idempotency đã lưu, vẫn kiểm tra quyền đọc. Cùng key nhưng payload khác cần phản hồi xung đột theo hợp đồng.
+When returning a stored idempotency result, still check read permission. Same key with a different payload must return a conflict per contract.
 
-Outbox không tự làm tác dụng phụ bên ngoài chỉ xảy ra một lần. Không đổi key và tạo lệnh mới chỉ vì chưa nhận được phản hồi.
+An outbox alone does not make external side effects happen once. Never switch keys and create a new order solely because no response was received.
 
-## 11. API và giao diện phải phản ánh quyền có điều kiện
+## 11. APIs and UIs must reflect conditional authority
 
-### 11.1. Client gửi quyết định, không gửi thẩm quyền
+### 11.1. Clients submit decisions, not authority
 
-Request minh họa:
+Illustrative request:
 
 ~~~json
 {
   "requestId": "payment-request-example",
   "expectedContentVersion": 4,
   "decision": "APPROVE",
-  "comment": "Đã đối chiếu chứng từ."
+  "comment": "Supporting documents verified."
 }
 ~~~
 
-Server lấy người duyệt từ phiên xác thực, đọc quyền và tự tính các vị trí mà bằng chứng có thể đáp ứng.
+The server obtains the approver from the authenticated session, reads permissions, and computes which slots the evidence can fulfill.
 
-Không tin các trường như:
+Do not trust fields such as:
 
 ~~~json
 {
@@ -532,99 +532,99 @@ Không tin các trường như:
 }
 ~~~
 
-Đây là ví dụ dữ liệu không được phép quyết định thẩm quyền, không phải hợp đồng đầu vào được khuyến nghị.
+These are examples of data not allowed to decide authority, not a recommended input contract.
 
-### 11.2. Nút bấm không phải ranh giới bảo vệ
+### 11.2. UI buttons are not security boundaries
 
-Giao diện có thể dùng `canApprove` để hiện nút và giải thích người dùng cần làm gì. Giá trị đó chỉ là snapshot hỗ trợ trải nghiệm.
+The UI can use `canApprove` to display a button and explain what the user needs to do. That value is only a UX-supporting snapshot.
 
-Server phải kiểm tra lại khi hành động được gọi. Nếu role đã đổi hoặc phiên bản nội dung không còn khớp, nút còn hiển thị không làm hành động hợp lệ.
+The server must re-check when the action is invoked. If the role changed or the content version no longer matches, a still-visible button does not make the action valid.
 
-Một mã phản hồi có thể phân biệt:
+Response codes can distinguish:
 
-| Tình huống | Hướng xử lý minh họa |
+| Situation | Illustrative handling |
 |---|---|
-| Không có quyền thực hiện trên đối tượng | Lỗi phân quyền theo hợp đồng, có thể che sự tồn tại |
-| Nội dung hoặc trạng thái đã đổi | Lỗi xung đột, chẳng hạn 409 |
-| Yêu cầu hợp lệ nhưng chưa đủ tập phê duyệt | Giữ trạng thái chờ, trả tiến độ người dùng được phép biết |
-| Không xác minh được nguồn quyền cần thiết | Lỗi khả dụng hoặc trạng thái chờ rõ ràng |
+| No permission to act on object | Authorization error per contract; may hide object existence |
+| Content or state changed | Conflict error, such as 409 |
+| Valid submission but approval set still incomplete | Keep pending state; return progress user is allowed to see |
+| Required permission source cannot be verified | Availability error or explicit pending state |
 
-Không coi “tôi duyệt được phần của mình” là “toàn bộ yêu cầu đã sẵn sàng”. Phản hồi nên phân biệt quyết định vừa ghi và trạng thái tổng thể.
+Do not treat "I was able to approve my part" as "the entire request is ready." Responses should distinguish the newly recorded decision from overall status.
 
-### 11.3. Không làm lộ sơ đồ quyền không cần thiết
+### 11.3. Do not expose unnecessary permission charts
 
-Người có quyền xem quy trình có thể cần biết còn thiếu trách nhiệm kiểm soát nào. Họ không mặc nhiên được xem mọi role, trần tiền và quan hệ ủy quyền của toàn bộ tổ chức.
+Users allowed to view a workflow may need to know which control responsibility is still missing. They are not implicitly permitted to view every role, monetary ceiling, and delegation relationship across the organization.
 
-Thông báo hỗ trợ nên đủ hành động được mà không tiết lộ dữ liệu tenant khác hoặc lý do nội bộ nhạy cảm. Log chi tiết nằm ở kênh được phân quyền.
+Helpful error messages should be actionable without leaking other tenants' data or sensitive internal rationale. Detailed logs belong in access-controlled channels.
 
-## 12. Kiểm thử tình huống lạm dụng và tính đúng của chính sách
+## 12. Testing abuse scenarios and policy correctness
 
-Bảng sau mô tả các kịch bản cần kiểm tra cho một triển khai, không phải kết quả đã chạy kiểm thử hệ thống cụ thể.
+The table below describes scenarios to verify for an implementation, not test results from a specific system.
 
-| Kịch bản | Điều cần xác minh |
+| Scenario | What to verify |
 |---|---|
-| Có role đúng nhưng thuộc tenant khác | Không duyệt được đối tượng ngoài phạm vi |
-| Có role đúng nhưng sai chi nhánh hoặc action | Không ghép quyền từ các phạm vi khác nhau |
-| FINANCE_MANAGER không đủ trần tiền | Không cung cấp bằng chứng tài chính cho lệnh đó |
-| ADMIN kỹ thuật không có quyền tài chính | Không được phép duyệt chỉ vì tên role có vẻ cao |
-| Hai người đều là FINANCE_DIRECTOR | Không thay được vị trí RISK_CONTROLLER |
-| Một người có cả hai role | Không đáp ứng yêu cầu hai chủ thể độc lập |
-| Một người dùng hai tài khoản | Không được đếm thành hai người |
-| Người lập đổi sang role khác | Không tự duyệt được yêu cầu của mình |
-| Người đại diện hoặc được ủy quyền của người lập | Không lách quy tắc xung đột đã định |
-| Ủy quyền hết hạn, bị thu hồi hoặc vượt phạm vi | Không được tính là quyền hợp lệ |
-| A có hai role, B chỉ có FINANCE_DIRECTOR | Chấp nhận cách gán B tài chính, A kiểm soát nếu các điều kiện khác thỏa |
-| Thay đổi thứ tự danh sách bằng chứng | Không thay kết quả đủ/thiếu của cùng một tập hợp |
-| Gửi lại cùng approval hoặc cùng idempotency key | Không tăng số người hoặc số vị trí được đáp ứng |
-| Client tự gửi role hoặc approvalCount | Không ảnh hưởng dữ liệu thẩm quyền |
-| Sửa người hưởng hoặc số tiền sau khi đã duyệt | Bằng chứng cũ không áp cho nội dung mới |
-| Đồng thời duyệt, sửa nội dung và từ chối | Không xuất hiện trạng thái sẵn sàng trái quy tắc |
-| Thu hồi role trước cổng thực thi | Áp dụng đúng chính sách hiệu lực và độ trễ đã cam kết |
-| Nguồn quyền lỗi hoặc cache quá cũ | Không tự chấp nhận dữ liệu không đủ độ tin cậy |
-| Thay cấu hình role hoặc quan hệ kế thừa | Không hồi tố giảm kiểm soát ngoài quy trình thay đổi |
-| Batch, import, worker hoặc API quản trị | Không có đường thực thi bỏ qua chính sách chung |
-| Worker nhận lại sự kiện hoặc timeout | Không thêm tác dụng phụ cho cùng ý định |
+| Right role, wrong tenant | Cannot approve out-of-scope objects |
+| Right role, wrong branch or action | Does not combine permissions from different scopes |
+| `FINANCE_MANAGER` lacks monetary ceiling | Cannot provide financial evidence for that order |
+| Technical `ADMIN` lacks financial permission | Cannot approve merely because role name sounds high |
+| Two people are both `FINANCE_DIRECTOR` | Cannot substitute for `RISK_CONTROLLER` slot |
+| One person holds both roles | Does not satisfy two independent principals |
+| One person uses two accounts | Not counted as two people |
+| Maker switches to another role | Cannot self-approve their own request |
+| Maker's proxy or delegate | Cannot bypass defined conflict rules |
+| Expired, revoked, or out-of-scope delegation | Not counted as valid permission |
+| A has two roles, B has only `FINANCE_DIRECTOR` | Accepts assignment B=financial, A=control if other conditions hold |
+| Reordering evidence list | Does not change sufficient/insufficient outcome of the same set |
+| Resubmitting same approval or idempotency key | Does not increase fulfilled people or slots |
+| Client sends role or `approvalCount` | Does not affect authority data |
+| Editing beneficiary or amount after approval | Old evidence does not apply to new content |
+| Concurrent approve, edit content, and reject | No ready state produced contrary to rules |
+| Role revoked prior to execution gate | Applies defined validity policy and committed latency bounds |
+| Permission source down or cache stale | Does not silently accept low-trust data |
+| Changing role config or inheritance | Does not retroactively weaken controls outside change governance |
+| Batch, import, worker, or admin API | No execution path bypasses common policy |
+| Worker redelivery or timeout | No extra side effects for the same intent |
 
-Kiểm thử cần có cả tình huống bị từ chối và tình huống hợp lệ. Chỉ kiểm tra chặn role sai có thể bỏ sót lỗi từ chối sai do thuật toán gán người cho vị trí.
+Tests must cover both rejected and valid cases. Testing only rejection of wrong roles can miss false rejections caused by flawed slot-assignment algorithms.
 
-Một số thuộc tính hữu ích:
+Useful properties:
 
-- Thêm bản sao của cùng bằng chứng không tạo thêm người độc lập.
-- Đổi thứ tự tập bằng chứng không thay kết quả.
-- Loại bỏ bằng chứng hợp lệ không làm một tập thiếu trở thành đủ.
-- Một role bị loại khỏi tập đủ điều kiện không tự sinh quyền thay thế.
-- Bằng chứng của bản nội dung khác không giúp đáp ứng bản hiện tại.
+- Adding a duplicate of the same evidence does not create another independent person.
+- Reordering the evidence set does not change the result.
+- Removing valid evidence never turns an insufficient set into a sufficient one.
+- A role removed from the eligible set does not silently gain substitute authority.
+- Evidence from a different content version does not satisfy the current version.
 
-Với xử lý đồng thời, quan sát dữ liệu đã commit, tập bằng chứng được chọn, trạng thái cuối và số tác dụng phụ. Một response báo lỗi không chứng minh giao dịch chưa được thực hiện.
+For concurrency, inspect committed data, the selected evidence set, final state, and side-effect count. An error HTTP response does not prove the transaction was not committed.
 
-## 13. Audit và quản trị thay đổi
+## 13. Audit and change governance
 
-Audit cần ghi nhận đủ để trả lời ai đã duyệt nội dung nào, với role và quyền nào, dưới chính sách nào, và tập bằng chứng được dùng để mở cổng thực thi ra sao.
+Audits must record enough to answer who approved which content, under which role and permissions, under which policy, and how the evidence set opened the execution gate.
 
-Cần theo dõi riêng các sự kiện:
+Monitor these events specifically:
 
-- Cấp, thu hồi và thay đổi phạm vi role.
-- Tạo, sửa và thu hồi ủy quyền.
-- Sửa chính sách ngưỡng và role thay thế.
-- Duyệt, từ chối, hết hiệu lực và không còn đủ tập bằng chứng.
-- Tạo lệnh thực thi, hủy và xác nhận kết quả.
+- Granting, revoking, and scoping roles.
+- Creating, modifying, and revoking delegations.
+- Editing threshold policies and substitute roles.
+- Approving, rejecting, expiring, and invalidating approval sets.
+- Creating execution orders, cancelling, and confirming outcomes.
 
-Chính sách cần có phiên bản và mốc hiệu lực. Khi thay đổi, phải xác định tác động tới yêu cầu mới, yêu cầu đang chờ và yêu cầu đã được duyệt nhưng chưa thực thi. Không để một node dùng tuyến cũ và node khác tự dùng tuyến mới mà thiếu quy tắc chuyển tiếp.
+Policies require versioning and effective timestamps. When changing them, define impact on new requests, pending requests, and approved-but-unexecuted requests. Never let one node use the old route while another switches to the new route without transition rules.
 
-Không xóa lịch sử khi role bị thu hồi. Một phê duyệt có thể đã hợp lệ lúc được ghi nhưng không còn đủ điều kiện cho cổng thực thi hiện tại; cả hai thông tin đều cần để giải thích quyết định.
+Do not delete history when a role is revoked. An approval may have been valid when recorded yet no longer eligible at the current execution gate; both facts are needed to explain the decision.
 
-Log và công cụ hỗ trợ cũng cần kiểm soát quyền truy cập. Không ghi token bí mật hoặc toàn bộ dữ liệu tài khoản nhạy cảm vào log chung.
+Logs and support tools also need access control. Never write secret tokens or full sensitive account data into general logs.
 
-## 14. Các bất biến cần giữ
+## 14. Invariants to preserve
 
-Một ngưỡng phê duyệt theo vai trò có hiệu lực khi:
+A role approval threshold is effective when:
 
-- Chính sách xuất phát từ đối tượng và dữ liệu nghiệp vụ đã xác minh.
-- Role được áp dụng cùng action, phạm vi, thẩm quyền và thời hạn.
-- Một người có nhiều role vẫn chỉ là một chủ thể khi xét tính độc lập.
-- Tập phê duyệt đáp ứng đủ từng trách nhiệm, không chỉ đủ số dòng.
-- Bằng chứng gắn với đúng nội dung và phiên bản.
-- Việc sửa nội dung, đổi quyền hoặc thu hồi được xử lý theo chính sách rõ ràng.
-- Không có kênh thực thi bỏ qua kiểm tra cuối, transaction và cơ chế chống trùng.
+- Policy derives from the target object and verified business data.
+- Roles apply together with action, scope, monetary/risk authority, and duration.
+- One person with multiple roles remains one principal for independence checks.
+- The approval set fulfills each required responsibility, not merely a row count.
+- Evidence binds to exact content and version.
+- Content edits, permission changes, or revocations are handled under explicit policy.
+- No execution channel bypasses final checks, transactions, and deduplication.
 
-Tên vai trò giúp tổ chức quyền. Quyết định an toàn đòi hỏi chứng minh đúng người đang đảm nhận đúng trách nhiệm trên đúng giao dịch, và bằng chứng đó còn đáp ứng điều kiện tại ranh giới thực thi đã chọn.
+Role names organize permissions. Safe decisions require proving the right people are assuming the right responsibilities on the right transaction, and that evidence remains valid at the chosen execution boundary.

@@ -1,24 +1,24 @@
-# Ý tưởng ánh xạ khóa vào vị trí lưu trữ bằng hàm băm
+# The Idea of Mapping Keys to Storage Locations Using a Hash Function
 
-Giả sử kho hàng có hàng trăm nghìn mã sản phẩm và cần trả lời câu hỏi: “Mã `SKU-104` hiện còn bao nhiêu sản phẩm?”. Nếu dữ liệu nằm trong một danh sách không sắp xếp, chương trình có thể phải dò qua rất nhiều bản ghi mới tìm được mã cần tra. **Bảng băm** (*hash table*) chọn hướng khác: dùng một **hàm băm** (*hash function*) để biến khóa thành thông tin định vị, nhờ đó thường chỉ phải kiểm tra một vùng nhỏ trong bộ nhớ.
+Suppose a warehouse has hundreds of thousands of product codes and needs to answer the question: "How many units of code `SKU-104` are currently in stock?". If the data is stored in an unsorted list, the program may have to scan through a great many records before finding the code to look up. A **hash table** takes a different approach: it uses a **hash function** to turn the key into locating information, so it usually only has to inspect a small region in memory.
 
-Điều quan trọng là hàm băm **không hứa mỗi khóa có một vị trí riêng**. Nhiều khóa khác nhau có thể được ánh xạ tới cùng một bucket hoặc một vị trí ban đầu. Bảng băm chỉ hoạt động đúng nếu **xử lý va chạm** (*collision*) và dùng phép **so sánh khóa** để phân biệt những khóa có cùng mã băm.
+What matters is that a hash function **does not promise each key its own separate location**. Many different keys can be mapped to the same bucket or initial slot. A hash table only works correctly if it **handles collisions** and uses **key comparison** to distinguish keys that share the same hash code.
 
-Bài học thuộc chương **Bảng băm** của học phần **COMPUTER_SCIENCE_DATA_STRUCTURES**. Học phần xây dựng nền tảng cấu trúc dữ liệu qua mảng, danh sách liên kết, stack, queue, bảng băm, cây, heap và đồ thị; nhấn mạnh bất biến, thao tác và độ phức tạp về thời gian, bộ nhớ để chọn cấu trúc phù hợp với bài toán. Ở đây, chúng ta làm rõ chính xác chuỗi ánh xạ **khóa → giá trị băm → vị trí lưu trữ**, cách tra cứu và cập nhật, cùng những giả định đằng sau thời gian `O(1)` kỳ vọng.
+This lesson belongs to the **Hash Tables** chapter of the **COMPUTER_SCIENCE_DATA_STRUCTURES** course. The course builds data structure foundations across arrays, linked lists, stacks, queues, hash tables, trees, heaps, and graphs; emphasizing invariants, operations, and time and memory complexity to choose the right structure for a problem. Here, we clarify the exact mapping chain **key → hash value → storage location**, how lookups and updates work, and the assumptions behind expected `O(1)` time.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **khóa**, **giá trị băm**, **chỉ số bucket/ô nhớ** và **bản ghi khóa–giá trị**.
-- Giải thích vì sao các khóa khác nhau có thể va chạm và vì sao so sánh bằng nhau vẫn cần thiết.
-- Mô phỏng tra cứu, thêm, cập nhật và xóa với **chaining** và **open addressing**.
-- Diễn giải **hệ số tải** `α = n/m`, mở rộng bảng và **rehash**.
-- Nêu bất biến đúng của bảng băm, đặc biệt điều kiện “khóa bằng nhau phải có hash bằng nhau”.
-- Phân tích chi phí kỳ vọng, trường hợp xấu, chi phí tính hash và bộ nhớ.
-- Dùng đúng `dict`/`set` của Python hoặc `std::unordered_map`/`std::unordered_set` của C++ cho tra cứu theo khóa.
+- Distinguish a **key**, a **hash value**, a **bucket/slot index**, and a **key–value record**.
+- Explain why different keys can collide and why equality comparison is still necessary.
+- Trace lookup, insertion, update, and deletion with **chaining** and **open addressing**.
+- Interpret the **load factor** `α = n/m`, table expansion, and **rehashing**.
+- State the correctness invariants of a hash table, especially the condition "equal keys must have equal hashes".
+- Analyze expected cost, worst-case cost, hash computation cost, and memory.
+- Properly use Python's `dict`/`set` or C++'s `std::unordered_map`/`std::unordered_set` for key-based lookup.
 
-## 1. Bài toán cần giải: từ khóa đến dữ liệu
+## 1. The problem to solve: from key to data
 
-Cho một tập các cặp `(key,value)`, ví dụ:
+Given a collection of `(key,value)` pairs, for example:
 
 ```text
 ("SKU-104", 12)
@@ -26,65 +26,65 @@ Cho một tập các cặp `(key,value)`, ví dụ:
 ("SKU-308", 23)
 ```
 
-Ta muốn hỗ trợ ít nhất:
+We want to support at least:
 
-- `put(key,value)`: lưu cặp mới hoặc cập nhật giá trị ứng với khóa đã có.
-- `get(key)`: tìm giá trị ứng với khóa; báo không tồn tại nếu khóa chưa được lưu.
-- `contains(key)`: kiểm tra khóa có mặt.
-- `erase(key)`: xóa cặp của khóa.
+- `put(key,value)`: store a new pair or update the value corresponding to an existing key.
+- `get(key)`: find the value corresponding to a key; report absence if the key has not been stored.
+- `contains(key)`: check whether the key is present.
+- `erase(key)`: remove the key's pair.
 
-Đây là giao diện của **Map/Dictionary ADT**. Một **Set** dựa trên bảng băm có thể dùng cùng cơ chế định vị nhưng chỉ cần lưu sự hiện diện của khóa, không nhất thiết có một giá trị riêng đi kèm.
+This is the interface of the **Map/Dictionary ADT**. A hash-table-based **Set** can use the same locating mechanism while only needing to record the presence of the key, without necessarily attaching a separate value.
 
-Nếu dữ liệu chỉ là mảng các bản ghi chưa sắp, `get(key)` có thể mất `O(n)` lần so sánh trong trường hợp xấu. Nếu mảng sắp theo khóa, tìm nhị phân được `O(log n)` phép so sánh và truy cập chỉ số, nhưng chèn/xóa có thể cần dịch phần tử. Bảng băm thiết kế một **đường đi ngắn đến vùng cần tìm** bằng cách sử dụng hash.
+If the data is just an unsorted array of records, `get(key)` can take `O(n)` comparisons in the worst case. If the array is sorted by key, binary search achieves `O(log n)` comparisons and index accesses, but insertion/deletion may require shifting elements. A hash table designs a **short path to the region to search** by using a hash.
 
-### 1.1. Không nên hiểu hash như địa chỉ bộ nhớ trực tiếp
+### 1.1. Do not think of a hash as a direct memory address
 
-Ta thường nói “hàm băm ánh xạ khóa vào vị trí”, nhưng khi mô tả chính xác cần tách các bước:
+We often say "the hash function maps a key to a location", but to describe it accurately we need to separate the steps:
 
 ```text
-Khóa k
+Key k
    |
    v
-Hàm băm H(k)               -- một số nguyên/hash code
+Hash function H(k)         -- an integer / hash code
    |
    v
-Ánh xạ về phạm vi bảng      -- ví dụ index = H(k) mod m
+Map to table range         -- e.g., index = H(k) mod m
    |
    v
-Bucket hoặc ô lưu trữ       -- kiểm tra khóa, xử lý va chạm
+Bucket or storage slot     -- check key, handle collisions
    |
    v
-Giá trị gắn với khóa k
+Value associated with key k
 ```
 
-Ký hiệu `m` là số bucket/ô ban đầu của bảng. Trong mô hình đơn giản, vị trí bắt đầu là:
+Let `m` denote the number of buckets/initial slots in the table. In a simple model, the starting location is:
 
 \[
 \operatorname{index}(k)=H(k)\bmod m,\qquad 0\leq \operatorname{index}(k)<m.
 \]
 
-Trong triển khai thực tế, nhiều bảng dùng phép trộn bit, mặt nạ bit, hoặc sơ đồ thăm dò thay vì đúng công thức modulo này. Công thức ở trên là **một mô hình giảng dạy**, không phải yêu cầu mọi hash table đều phải theo.
+In real implementations, many tables use bit mixing, bit masking, or probing schemes instead of this exact modulo formula. The formula above is **a teaching model**, not a requirement that every hash table must follow.
 
-**Chỉ số bucket cũng không phải địa chỉ vật lý của bản ghi.** Với chaining, bucket chứa tham chiếu đến một chuỗi nút hay vùng lưu các mục. Với open addressing, một bucket ban đầu có thể dẫn tới ô khác sau thăm dò. Cách tổ chức vùng nhớ thuộc về **biểu diễn dữ liệu**.
+**Nor is a bucket index the physical address of the record.** With chaining, a bucket holds a reference to a chain of nodes or a storage area for entries. With open addressing, an initial bucket can lead to another slot after probing. How memory is organized belongs to **data representation**.
 
-## 2. Từ hàm băm đến bucket: ví dụ cụ thể
+## 2. From hash function to bucket: a concrete example
 
-Giả sử khóa là số nguyên không âm, bảng có `m=7` bucket và ta chọn ví dụ đơn giản:
+Suppose keys are non-negative integers, the table has `m=7` buckets, and we choose a simple example:
 
 \[
 H(k)=k,\qquad \operatorname{index}(k)=k\bmod 7.
 \]
 
-Với các khóa `10,17,24,5`:
+For the keys `10,17,24,5`:
 
-| Khóa `k` | `H(k)` | `H(k) mod 7` | Bucket ban đầu |
+| Key `k` | `H(k)` | `H(k) mod 7` | Initial bucket |
 | ---: | ---: | ---: | ---: |
 | 10 | 10 | 3 | 3 |
 | 17 | 17 | 3 | 3 |
 | 24 | 24 | 3 | 3 |
 | 5 | 5 | 5 | 5 |
 
-Ba khóa **khác nhau** `10`, `17` và `24` đều về bucket `3`: đó là **va chạm**. Việc va chạm không làm các khóa trở thành cùng một khóa; chúng vẫn có thể gắn với ba giá trị khác nhau.
+Three **different** keys `10`, `17`, and `24` all go to bucket `3`: that is a **collision**. Colliding does not turn the keys into the same key; they can still be associated with three different values.
 
 ```text
 Bucket 0:  —
@@ -96,95 +96,95 @@ Bucket 5:  (5, "D")
 Bucket 6:  —
 ```
 
-Sơ đồ trên dùng **separate chaining** (mỗi bucket có một chuỗi các cặp). Nó chỉ minh họa một cách giải quyết va chạm; một bảng khác có thể lưu các cặp trong mảng con, hoặc dùng **open addressing** để đặt chúng vào các ô khác.
+The diagram above uses **separate chaining** (each bucket has a chain of pairs). It only illustrates one way to resolve collisions; another table might store pairs in a sub-array, or use **open addressing** to place them in other slots.
 
-### 2.1. Hash tốt không có nghĩa “không bao giờ va chạm”
+### 2.1. A good hash does not mean "never collides"
 
-Nếu miền khóa có nhiều hơn `m` giá trị có thể có và mỗi khóa phải đi về một trong `m` bucket, theo nguyên lý ngăn kéo (*pigeonhole principle*), sẽ tồn tại những khóa khác nhau cùng bucket. Kể cả một hàm băm tốt, va chạm vẫn có thể xuất hiện.
+If the key domain has more than `m` possible values and each key must go to one of `m` buckets, by the *pigeonhole principle*, different keys will exist that share a bucket. Even with a good hash function, collisions can still occur.
 
-Mục tiêu của hàm băm thường là **phân tán khóa đủ đều trên miền bucket** dưới giả định dữ liệu sử dụng, để không phải kiểm tra quá nhiều khóa trong một lần tìm. Hàm băm không cần giải mã ngược ra khóa và không cần duy trì thứ tự khóa: hai khóa gần nhau về số học có thể nằm xa nhau trong bảng.
+The goal of a hash function is usually to **spread keys evenly enough across the bucket range** under the assumed data distribution, so that not too many keys must be checked during a lookup. A hash function does not need to be reversible back to the key and does not need to preserve key order: two arithmetically close keys can end up far apart in the table.
 
-**Phân biệt:** `H(a)=H(b)` **không suy ra** `a=b`. Quan hệ cần bảo đảm theo chiều ngược:
+**Distinction:** `H(a)=H(b)` **does not imply** `a=b`. The relation that must hold goes in the opposite direction:
 
 \[
 a=b \quad\Longrightarrow\quad H(a)=H(b).
 \]
 
-Nếu hai khóa bằng nhau mà nhận hai hash khác nhau, việc tra cứu khóa đã lưu có thể đi đến vùng khác và thất bại.
+If two equal keys receive two different hashes, looking up a stored key may go to a different region and fail.
 
-## 3. Bất biến và đặc tả logic của bảng băm
+## 3. Invariants and logical specification of a hash table
 
-Gọi trạng thái logic của một bảng Map là ánh xạ hữu hạn `M` từ tập khóa `K` đến tập giá trị `V`. Mỗi khóa có **tối đa một giá trị hiện hành**:
+Let the logical state of a Map be a finite mapping `M` from key set `K` to value set `V`. Each key has **at most one current value**:
 
 \[
 M:K\rightharpoonup V.
 \]
 
-Đây là ánh xạ bộ phận: không phải mọi khóa trong miền đều đang có bản ghi.
+This is a partial mapping: not every key in the domain currently has a record.
 
-Một cách đặc tả thao tác:
+One way to specify the operations:
 
-| Thao tác | Trường hợp | Kết quả mong muốn |
+| Operation | Case | Expected result |
 | --- | --- | --- |
-| `put(k,v)` | `k` chưa có | Thêm một cặp mới; kích thước tăng 1 |
-| `put(k,v)` | `k` đã có | Cập nhật giá trị thành `v`; không thêm bản sao khóa |
-| `get(k)` | `k` có | Trả đúng giá trị gắn với `k` |
-| `get(k)` | `k` chưa có | Trả dấu hiệu “không tồn tại” theo hợp đồng |
-| `contains(k)` | Bất kỳ | Trả `true` khi và chỉ khi khóa tồn tại |
-| `erase(k)` | `k` có | Loại bản ghi; kích thước giảm 1 |
-| `erase(k)` | `k` chưa có | Không thay đổi bảng |
+| `put(k,v)` | `k` not present | Add a new pair; size increases by 1 |
+| `put(k,v)` | `k` already present | Update value to `v`; do not add a duplicate key |
+| `get(k)` | `k` present | Return the exact value associated with `k` |
+| `get(k)` | `k` not present | Return the "not found" indicator per the contract |
+| `contains(k)` | Any | Return `true` if and only if the key exists |
+| `erase(k)` | `k` present | Remove the record; size decreases by 1 |
+| `erase(k)` | `k` not present | Do not modify the table |
 
-Bất biến logic **không chứa hai bản ghi có khóa bằng nhau** được duy trì bằng thao tác `put`: trước khi thêm một mục mới, phải tìm xem khóa ấy đã tồn tại chưa.
+The logical invariant **no two records have equal keys** is maintained by `put`: before adding a new entry, it must check whether that key already exists.
 
-### 3.1. Bất biến biểu diễn tối thiểu
+### 3.1. Minimal representation invariants
 
-Ngoài tính duy nhất ở mức Map, một hash table cần:
+Beyond uniqueness at the Map level, a hash table needs:
 
-1. **Định vị nhất quán:** cách tính hash/index khi tìm phải phù hợp với cách tính lúc chèn, hoặc cơ chế rehash phải di chuyển bản ghi đến đúng vị trí mới.
-2. **Phân biệt va chạm:** khi nhiều khóa có cùng bucket hay cùng chuỗi thăm dò, phải kiểm tra **equality** chứ không chỉ so hash.
-3. **Không bỏ sót:** đường tìm từ bucket ban đầu phải đến được khóa đang tồn tại nếu không có cập nhật đồng thời không được đồng bộ.
-4. **Đếm đúng:** `size` là số khóa phân biệt đang có, không phải số bucket có dữ liệu.
-5. **Vòng đời khóa ổn định:** những đặc tính quyết định hash và equality của khóa không được thay đổi theo cách phá định vị trong lúc khóa vẫn đang nằm trong bảng.
+1. **Consistent locating:** how hash/index are computed on lookup must match how they were computed on insertion, or the rehashing mechanism must move records to the right new positions.
+2. **Distinguishing collisions:** when multiple keys share a bucket or probe sequence, **equality** must be checked, not just hash comparison.
+3. **No missed entries:** the search path from the initial bucket must reach an existing key if there are no unsynchronized concurrent updates.
+4. **Accurate counting:** `size` is the number of distinct keys currently stored, not the number of non-empty buckets.
+5. **Stable key lifecycle:** the properties that determine a key's hash and equality must not be modified in a way that breaks locating while the key is still in the table.
 
-Chẳng hạn, sau khi chèn `(17,"B")` vào bucket `3`, tìm `17` phải kiểm tra các mục trong bucket `3` cho đến khi gặp khóa bằng `17`, rồi trả `"B"`. Trả ngay `"A"` chỉ vì `10` cũng thuộc bucket `3` là sai.
+For instance, after inserting `(17,"B")` into bucket `3`, searching for `17` must inspect the entries in bucket `3` until it encounters a key equal to `17`, and then return `"B"`. Returning `"A"` immediately just because `10` also belongs to bucket `3` is wrong.
 
-## 4. Xử lý va chạm bằng separate chaining
+## 4. Resolving collisions with separate chaining
 
-Với **separate chaining**, mỗi bucket giữ một tập/chuỗi các mục có cùng chỉ số băm ban đầu. Có thể tổ chức bằng linked list, mảng nhỏ hoặc cấu trúc khác; về mặt khái niệm, thao tác như sau.
+With **separate chaining**, each bucket holds a collection/chain of entries that share the same initial hash index. It can be organized with a linked list, a small array, or another structure; conceptually, the operations work as follows.
 
-**Tra cứu `get(k)`:**
+**Lookup `get(k)`:**
 
-1. Tính `i = index(k)`.
-2. Duyệt các mục trong bucket `i`.
-3. So sánh **khóa thực tế** với `k`; nếu bằng nhau, trả giá trị.
-4. Duyệt hết bucket mà không khớp thì báo vắng mặt.
+1. Compute `i = index(k)`.
+2. Traverse the entries in bucket `i`.
+3. Compare the **actual key** with `k`; if equal, return the value.
+4. If the entire bucket is traversed with no match, report absence.
 
-**Chèn/cập nhật `put(k,v)`:** tìm bucket và khóa như trên; nếu có khóa, cập nhật giá trị, còn không thì tạo thêm một mục vào bucket.
+**Insert/update `put(k,v)`:** find the bucket and key as above; if the key is present, update the value; otherwise, append/add a new entry to the bucket.
 
-**Xóa `erase(k)`:** tìm mục có khóa bằng `k` trong bucket và loại mục ấy; không xóa các mục va chạm khác.
+**Delete `erase(k)`:** find the entry with key equal to `k` in the bucket and remove that entry; do not remove other colliding entries.
 
-Ví dụ, khi `get(17)` trên sơ đồ ở mục 2:
+For example, when calling `get(17)` on the diagram in Section 2:
 
 ```text
 index(17) = 3
 bucket 3:
-  so khóa 17 với 10 -> khác
-  so khóa 17 với 17 -> bằng -> trả "B"
+  compare key 17 with 10 -> not equal
+  compare key 17 with 17 -> equal -> return "B"
 ```
 
-**Tính đúng** không phụ thuộc việc các mục trong bucket được sắp xếp; **thời gian** phụ thuộc số mục cần duyệt.
+**Correctness** does not depend on the entries in a bucket being sorted; **time** depends on the number of entries that must be traversed.
 
-### 4.1. Cài đặt Python tối giản cho khóa nguyên
+### 4.1. Minimal Python implementation for integer keys
 
-Ví dụ sau sử dụng danh sách các bucket, mỗi bucket chứa các cặp `(key,value)`. Hàm định vị `key % capacity` được chọn cho dễ theo dõi; nó tương ứng việc lấy khóa số nguyên làm hash code trong mô hình đơn giản. Để tránh trùng khóa, `put` tìm và cập nhật cặp cũ trước khi thêm.
+The following example uses a list of buckets, each holding `(key,value)` pairs. The locating function `key % capacity` is chosen for ease of tracing; it corresponds to using an integer key as its own hash code in the simple model. To avoid duplicate keys, `put` searches for and updates any existing pair before adding.
 
 ```python
 class ChainedIntMap:
-    """Hash map phục vụ học tập: khóa int, giá trị str."""
+    """Educational hash map: int keys, str values."""
 
     def __init__(self, capacity: int = 7) -> None:
         if capacity <= 0:
-            raise ValueError("capacity phải dương")
+            raise ValueError("capacity must be positive")
         self._buckets: list[list[tuple[int, str]]] = [
             [] for _ in range(capacity)
         ]
@@ -201,10 +201,10 @@ class ChainedIntMap:
             for key, value in bucket:
                 new_buckets[key % new_capacity].append((key, value))
         self._buckets = new_buckets
-        # _size không đổi: chỉ chuyển vị trí, không thêm khóa.
+        # _size is unchanged: only moves positions, adds no keys.
 
     def put(self, key: int, value: str) -> bool:
-        """True nếu thêm khóa mới; False nếu cập nhật khóa có sẵn."""
+        """True if a new key was added; False if an existing key was updated."""
         bucket = self._buckets[self._index(key)]
         for i, (stored_key, _) in enumerate(bucket):
             if stored_key == key:
@@ -218,7 +218,7 @@ class ChainedIntMap:
         return True
 
     def get(self, key: int) -> str | None:
-        """Trả None nếu khóa không có; giá trị lưu được giới hạn là str."""
+        """Return None if key is absent; stored values are restricted to str."""
         for stored_key, value in self._buckets[self._index(key)]:
             if stored_key == key:
                 return value
@@ -244,10 +244,10 @@ assert table.put(24, "C") is True
 assert table.put(5, "D") is True
 assert table.size() == 4
 
-assert table.get(17) == "B"   # Dù va chạm với 10 và 24.
-assert table.get(31) is None # Cũng về bucket 3, nhưng chưa tồn tại.
+assert table.get(17) == "B"   # Even though it collides with 10 and 24.
+assert table.get(31) is None # Also goes to bucket 3, but does not exist yet.
 
-assert table.put(17, "B2") is False  # Chỉ cập nhật.
+assert table.put(17, "B2") is False  # Update only.
 assert table.size() == 4
 assert table.get(17) == "B2"
 
@@ -257,7 +257,7 @@ assert table.size() == 3
 assert table.get(10) == "A"
 assert table.get(24) == "C"
 
-# Đưa thêm khóa để vượt hệ số tải 0,75 và kích hoạt _resize.
+# Add more keys to exceed load factor 0.75 and trigger _resize.
 assert table.put(31, "E") is True
 assert table.put(12, "F") is True
 assert table.put(19, "G") is True
@@ -266,224 +266,224 @@ assert table.get(12) == "F"
 assert table.get(19) == "G"
 ```
 
-Ở mã này, `_resize` cấp lại mảng bucket và phân phối **tất cả khóa hiện có** theo `new_capacity`. Tên `rehash` thường chỉ quá trình tính lại vị trí và đặt lại các mục khi cấu trúc bảng thay đổi.
+In this code, `_resize` reallocates the bucket array and redistributes **all existing keys** according to `new_capacity`. The name `rehash` usually refers to the process of recomputing locations and re-placing entries when the table structure changes.
 
-**Giới hạn của ví dụ:** `key % capacity` không phải một hàm băm chống phân bố xấu hay khóa đối kháng; các khóa có cấu trúc đặc biệt có thể va chạm hàng loạt. Bộ cài dùng các bucket là list nên xóa mục giữa bucket còn phải dịch phần tử trong list. Đây là mô hình để giải thích ánh xạ và bất biến, không phải một bảng băm tối ưu cho hệ thống thực.
+**Limitations of the example:** `key % capacity` is not a hash function resistant to bad distributions or adversarial keys; keys with specific structure can collide en masse. The implementation uses lists as buckets, so removing an entry in the middle of a bucket also has to shift elements in the list. This is a model to explain mapping and invariants, not an optimized hash table for a production system.
 
-### 4.2. Trường hợp xấu của chaining
+### 4.2. Worst case of chaining
 
-Nếu `n` khóa đều vào **cùng một bucket**, tìm khóa cuối hoặc khóa vắng mặt cần kiểm tra `Θ(n)` mục:
+If all `n` keys land in **the same bucket**, searching for the last key or an absent key requires checking `Θ(n)` entries:
 
 ```text
 bucket 3: k1 -> k2 -> k3 -> ... -> kn
                                        ^
-                           tìm kn: có thể duyệt n khóa
+                           lookup kn: may scan n keys
 ```
 
-Vì vậy, “hash table tra cứu `O(1)`” là cách nói thiếu điều kiện. Đối với chaining dưới giả định băm phân bố gần đều, độ dài bucket trung bình nhỏ; nhưng trong trường hợp xấu, tra cứu vẫn có thể `O(n)`.
+Therefore, "hash table lookup is `O(1)`" is an unqualified statement. For chaining under a near-uniform hashing assumption, average bucket length is small; yet in the worst case, lookup can still be `O(n)`.
 
-## 5. Xử lý va chạm bằng open addressing
+## 5. Resolving collisions with open addressing
 
-**Open addressing** (*định địa chỉ mở*) dùng **chính các ô trong một mảng bảng** để đặt bản ghi. Nếu ô ban đầu đã bị chiếm bởi một khóa khác, thuật toán **thăm dò** (*probe*) những ô khác theo một dãy được quy định.
+**Open addressing** uses **the slots inside a single table array itself** to place records. If the initial slot is already occupied by another key, the algorithm **probes** other slots along a prescribed sequence.
 
-Một quy tắc đơn giản là **linear probing**:
+A simple rule is **linear probing**:
 
 \[
 \operatorname{probe}(k,t)=(H(k)+t)\bmod m,\qquad t=0,1,2,\ldots
 \]
 
-Giả sử `m=7`, mọi ô ban đầu rỗng, ta chèn lần lượt `10,17,24,5`:
+Suppose `m=7`, all slots are initially empty, and we insert `10,17,24,5` in order:
 
-| Khóa | Ô ban đầu | Kiểm tra lần lượt | Ô thực tế được dùng |
+| Key | Initial slot | Slots checked in order | Actual slot used |
 | ---: | ---: | --- | ---: |
-| 10 | 3 | 3 rỗng | 3 |
-| 17 | 3 | 3 đã có 10; 4 rỗng | 4 |
-| 24 | 3 | 3 có 10; 4 có 17; 5 rỗng | 5 |
-| 5 | 5 | 5 có 24; 6 rỗng | 6 |
+| 10 | 3 | 3 empty | 3 |
+| 17 | 3 | 3 has 10; 4 empty | 4 |
+| 24 | 3 | 3 has 10; 4 has 17; 5 empty | 5 |
+| 5 | 5 | 5 has 24; 6 empty | 6 |
 
-Trạng thái:
+State:
 
 ```text
 index:  0    1    2    3     4     5     6
 slot:   —    —    —   (10)  (17)  (24)   (5)
 ```
 
-Muốn tìm `24`, chương trình **không thể chỉ đọc ô 3**. Nó phải đi theo cùng dãy probe: ô `3` khác khóa, ô `4` khác khóa, ô `5` bằng `24`.
+To find `24`, the program **cannot just read slot 3**. It must follow the same probe sequence: slot `3` has a different key, slot `4` has a different key, slot `5` equals `24`.
 
-### 5.1. Tại sao cần kiểm tra khóa tại từng ô?
+### 5.1. Why must keys be checked at each slot?
 
-Cùng một dãy probe có thể phục vụ nhiều khóa. Nếu dừng ở ô đầu tiên đã chứa dữ liệu và trả ngay giá trị, chương trình sẽ nhầm các khóa va chạm. Điều kiện kết thúc tìm kiếm thường là:
+The same probe sequence can serve multiple keys. If the program stopped at the first occupied slot and returned its value immediately, it would confuse colliding keys. The search termination conditions are typically:
 
-- **Thấy ô đang giữ khóa bằng khóa cần tìm:** tìm thấy.
-- **Thấy ô chưa bao giờ được sử dụng:** trong mô hình linear probing không bị phá, khóa không thể nằm ở phía sau ô này trong dãy probe.
-- **Đã kiểm tra đủ phạm vi của chuỗi probe:** kết luận vắng mặt hoặc bảng đầy tùy thao tác.
+- **Found a slot holding a key equal to the target:** found.
+- **Found a slot that has never been used:** in an unbroken linear probing model, the key cannot lie further down this probe sequence.
+- **Checked the full span of the probe sequence:** conclude absent or table full depending on the operation.
 
-Một ô từng chứa khóa rồi bị xóa **không giống** ô chưa bao giờ sử dụng. Nếu xóa `17` khỏi ô `4` và biến ô `4` thành “rỗng chưa dùng”, tìm `24` có thể dừng sớm ở ô `4` và bỏ sót `24` ở ô `5`.
+A slot that once held a key and was then deleted is **not the same** as a slot that was never used. If `17` is deleted from slot `4` and slot `4` is turned into "unused empty", searching for `24` could stop early at slot `4` and miss `24` at slot `5`.
 
-### 5.2. Dấu mộ (*tombstone*) và xóa
+### 5.2. Tombstones and deletion
 
-Một cách giải quyết là dùng ba trạng thái ô:
+One solution is to use three slot states:
 
-1. **EMPTY:** chưa từng có mục; có thể kết thúc tìm không thấy.
-2. **OCCUPIED:** đang chứa cặp khóa–giá trị.
-3. **DELETED/TOMBSTONE:** từng có mục nhưng đã xóa; **phải tiếp tục thăm dò** khi tìm.
+1. **EMPTY:** has never held an entry; search can terminate as not found.
+2. **OCCUPIED:** currently holds a key–value pair.
+3. **DELETED/TOMBSTONE:** once held an entry that was deleted; **must continue probing** during lookup.
 
 ```text
-Sau xóa 17:
+After deleting 17:
 index:  0    1    2    3      4          5      6
 slot:   —    —    —   (10)  TOMBSTONE   (24)    (5)
 
-Tìm 24: kiểm tra 3 -> qua tombstone 4 -> gặp 24 ở 5.
+Lookup 24: check 3 -> pass tombstone 4 -> find 24 at 5.
 ```
 
-Tombstone còn có thể được tái sử dụng khi chèn, nhưng thao tác chèn phải tìm đủ để bảo đảm không tồn tại **khóa trùng ở một ô xuất hiện muộn hơn** trong dãy probe. Khi có quá nhiều tombstone, chương trình có thể cần tái xây bảng để giữ hiệu năng.
+Tombstones can also be reused on insertion, but insertion must search far enough to ensure there is no **duplicate key at a slot appearing later** in the probe sequence. When too many tombstones accumulate, the program may need to rebuild the table to maintain performance.
 
-Các phương án khác gồm **quadratic probing** và **double hashing**. Chúng thay đổi thứ tự thăm dò và có điều kiện đúng riêng; không phải mọi công thức bước nhảy đều thăm được mọi ô. Riêng linear probing có nhược điểm **primary clustering**: những đoạn ô đã chiếm liền nhau làm các lần tìm/chèn sau dài hơn.
+Other schemes include **quadratic probing** and **double hashing**. They change the probing order and have their own correctness conditions; not every step formula visits every slot. Linear probing in particular suffers from **primary clustering**: contiguous runs of occupied slots make subsequent lookups and insertions longer.
 
-### 5.3. Chaining và open addressing không thể tráo quy tắc xóa
+### 5.3. Chaining and open addressing cannot swap deletion rules
 
-| Thuộc tính | Separate chaining | Open addressing |
+| Property | Separate chaining | Open addressing |
 | --- | --- | --- |
-| Vị trí lưu bản ghi | Mỗi bucket chứa nhiều mục, ví dụ chuỗi/mảng nhỏ | Các mục nằm trong chính các ô bảng |
-| Khi va chạm | Thêm vào bucket và so khóa khi tìm | Theo dãy probe đến ô phù hợp |
-| Xóa | Loại đúng mục trong bucket | Phải giữ đường tìm hợp lệ, ví dụ tombstone hoặc dời/rehash thích hợp |
-| Khi bảng tải cao | Bucket dài hơn, tìm tốn hơn | Chuỗi probe dài, có thể cần thêm ô trống |
-| Bộ nhớ | Mảng bucket cộng vùng các mục | Mảng ô cùng metadata trạng thái |
-| Tính cục bộ nhớ | Phụ thuộc cách lưu bucket/nút | Thường có thể hưởng lợi từ mảng ô liên tiếp |
+| Where records are stored | Each bucket holds multiple entries, e.g., a chain or small array | Entries live inside the table slots themselves |
+| On collision | Add to the bucket and compare keys on lookup | Follow probe sequence to a suitable slot |
+| Deletion | Remove the matching entry from the bucket | Must keep search paths valid, e.g., tombstones or proper shifting/rehashing |
+| When table load is high | Buckets grow longer, lookups cost more | Probe chains grow long, may need more empty slots |
+| Memory | Bucket array plus entry storage | Slot array plus state metadata |
+| Memory locality | Depends on how buckets/nodes are stored | Often benefits from contiguous slot array |
 
-Hai chiến lược đều dựa vào **cùng nguyên lý hash xác định vùng bắt đầu**, nhưng bất biến biểu diễn của chúng rất khác.
+Both strategies rely on **the same principle of using a hash to determine the starting region**, but their representation invariants are very different.
 
-## 6. Hệ số tải `α` và khi nào phải mở rộng
+## 6. Load factor `α` and when to expand
 
-Gọi:
+Let:
 
-- `n`: số cặp khóa–giá trị đang tồn tại.
-- `m`: số bucket (đối với chaining) hoặc số ô lưu trữ (đối với open addressing).
-- `α=n/m`: **hệ số tải** (*load factor*).
+- `n`: number of currently existing key–value pairs.
+- `m`: number of buckets (for chaining) or storage slots (for open addressing).
+- `α=n/m`: **load factor**.
 
-Với `n=4`, `m=7`:
+With `n=4`, `m=7`:
 
 \[
-\alpha=\frac{4}{7}\approx 0{,}571.
+\alpha=\frac{4}{7}\approx 0.571.
 \]
 
-Hệ số tải cho biết mức độ sử dụng bảng, nhưng cách diễn giải phụ thuộc chiến lược va chạm.
+The load factor indicates how heavily the table is utilized, but its interpretation depends on the collision strategy.
 
 ### 6.1. Chaining
 
-Mỗi bucket có thể chứa nhiều khóa, nên `n` có thể lớn hơn `m` và `α` có thể **lớn hơn 1**. Nếu giả định các khóa phân tán gần đều vào các bucket, số mục trung bình của một bucket là `α`; tìm trong bucket thường có thời gian theo số mục ấy.
+Each bucket can hold multiple keys, so `n` can exceed `m` and `α` can be **greater than 1**. Assuming keys are spread fairly evenly across buckets, the average number of entries per bucket is `α`; searching a bucket typically takes time proportional to that count.
 
-Khi `α` tăng quá cao, thời gian kiểm tra các bucket tăng. Bảng có thể tăng `m`, rồi phân phối lại toàn bộ `n` khóa để giảm độ dài bucket trung bình.
+When `α` grows too high, bucket inspection time increases. The table can increase `m` and then redistribute all `n` keys to reduce average bucket length.
 
 ### 6.2. Open addressing
 
-Mỗi ô chính chỉ chứa tối đa một bản ghi hiện hành, nên số bản ghi `n` không vượt số ô `m`. Để thăm dò hiệu quả, bảng thường phải giữ một tỷ lệ ô trống đủ lớn; khi `α` tiến gần 1, quá trình probe có thể trở nên rất dài.
+Each primary slot holds at most one live record, so the number of records `n` does not exceed the number of slots `m`. For efficient probing, the table must usually keep a large enough fraction of empty slots; as `α` approaches 1, probe sequences can become very long.
 
-Nếu dùng tombstone, việc chỉ nhìn `n/m` có thể **đánh giá thấp mức độ cản trở của các ô đã bị xóa**. Một số triển khai theo dõi cả số ô đã từng được sử dụng hoặc số tombstone để quyết định khi nào tái xây bảng.
+If tombstones are used, looking only at `n/m` can **underestimate how much deleted slots obstruct probing**. Some implementations track the number of ever-used slots or the tombstone count to decide when to rebuild the table.
 
-Không có một ngưỡng tải đúng cho tất cả các kiểu bảng băm. Ngưỡng thích hợp phụ thuộc chiến lược xử lý va chạm, đặc tính bộ nhớ, khóa, dữ liệu thực tế và mục tiêu độ trễ.
+There is no single load threshold that is right for every kind of hash table. The appropriate threshold depends on the collision strategy, memory characteristics, keys, actual data, and latency targets.
 
-## 7. Rehash: vị trí khóa có thể thay đổi dù khóa không đổi
+## 7. Rehashing: a key's location can change even when the key does not
 
-Khi tăng bảng từ `m` lên `m'` bucket, những vị trí ban đầu phải được tính lại:
+When expanding a table from `m` to `m'` buckets, initial positions must be recomputed:
 
 \[
 \operatorname{index}_{\mathrm{new}}(k)=H(k)\bmod m'.
 \]
 
-Ví dụ nếu chuyển từ `m=7` sang `m'=13`:
+For example, when moving from `m=7` to `m'=13`:
 
-| Khóa | Vị trí với 7 bucket | Vị trí với 13 bucket |
+| Key | Location with 7 buckets | Location with 13 buckets |
 | ---: | ---: | ---: |
 | 10 | 3 | 10 |
 | 17 | 3 | 4 |
 | 24 | 3 | 11 |
 | 5 | 5 | 5 |
 
-Ba khóa vốn va chạm ở bucket `3` có thể được tách ra. Nhưng thay kích thước bảng **không bảo đảm mọi va chạm biến mất**: những khóa khác vẫn có thể trùng bucket mới, hoặc phân bố mới có vấn đề.
+Three keys that used to collide in bucket `3` may be separated. However, resizing the table **does not guarantee all collisions disappear**: other keys can still share a new bucket, or the new distribution may have issues.
 
-**Rehash** thường gồm:
+**Rehashing** typically consists of:
 
-1. Cấp phát mảng bucket/ô mới.
-2. Lần lượt lấy mọi bản ghi đang tồn tại.
-3. Tính vị trí trong bảng mới và áp dụng lại chiến lược xử lý va chạm.
-4. Hoàn tất chuyển sang bảng mới và giải phóng hoặc tái sử dụng vùng cũ theo hợp đồng.
+1. Allocating a new bucket/slot array.
+2. Iterating through every existing record.
+3. Computing the position in the new table and reapplying the collision-resolution strategy.
+4. Completing the switch to the new table and freeing or reusing the old region per the contract.
 
-Trong mô hình mỗi lần xử lý khóa tốn hằng số, một lần rehash thường cần `O(n+m')` thao tác khi tính cả khởi tạo mảng mới, với `n` bản ghi và `m'` ô mới. Nếu `m'=Θ(n)`, thường tóm tắt là `O(n)`.
+In a model where processing each key takes constant time, a rehash typically takes `O(n+m')` operations when accounting for initializing the new array, with `n` records and `m'` new slots. If `m'=Θ(n)`, this is often summarized as `O(n)`.
 
-### 7.1. Tại sao thêm một mục đôi khi tốn `O(n)`?
+### 7.1. Why does inserting one entry sometimes take `O(n)`?
 
-Một lần `put` bình thường chỉ tìm trong bucket hoặc probe vài ô. Nhưng nếu thao tác ấy làm hệ số tải vượt ngưỡng và kích hoạt rehash, chương trình có thể phải chuyển lại toàn bộ `n` mục. Vì vậy **một lần thêm đơn lẻ** có thể tốn tuyến tính.
+A normal `put` only searches a bucket or probes a few slots. But if that operation pushes the load factor past the threshold and triggers a rehash, the program may have to relocate all `n` entries. Thus **a single insertion** can take linear time.
 
-Nếu bảng dùng chính sách tăng trưởng hình học (ví dụ tăng kích thước theo một hệ số lớn hơn 1) và các giả định phân bố/hash thích hợp, chi phí các lần tái cấp phát có thể được phân bổ theo nhiều thao tác: thêm có thể đạt `O(1)` **khấu hao kỳ vọng**. Không được thay phát biểu này thành “mọi lần thêm chắc chắn `O(1)`”.
+If the table uses a geometric growth policy (for example, increasing size by a factor greater than 1) and appropriate distribution/hash assumptions hold, reallocation costs can be amortized across many operations: insertion can achieve `O(1)` **expected amortized** time. You must not replace this statement with "every insertion is guaranteed `O(1)`".
 
-### 7.2. Rehash và các tay nắm đến phần tử
+### 7.2. Rehashing and element handles
 
-Khi bảng tổ chức lại, **vị trí bucket, đường probe và thứ tự duyệt** có thể thay đổi. Do đó:
+When a table reorganizes, **bucket locations, probe paths, and iteration order** can change. Therefore:
 
-- Không lưu chỉ số bucket như **định danh ổn định** của một khóa.
-- Bộ duyệt (*iterator*) có thể bị mất hiệu lực sau rehash, tùy container.
-- Quy tắc hợp lệ của **pointer/reference** đến phần tử không nhất thiết giống quy tắc iterator. Ví dụ, trong C++ `std::unordered_map`, rehash làm mất hiệu lực iterator nhưng không làm mất hiệu lực tham chiếu hoặc con trỏ đến phần tử còn tồn tại. Xóa chính phần tử đó vẫn làm những tay nắm đến nó mất hiệu lực.
+- Do not store a bucket index as a **stable identifier** for a key.
+- Iterators may be invalidated after a rehash, depending on the container.
+- Validity rules for **pointers/references** to elements are not necessarily the same as iterator rules. For example, in C++ `std::unordered_map`, rehashing invalidates iterators but does not invalidate references or pointers to surviving elements. Deleting the element itself still invalidates handles to it.
 
-Vì vậy cần đọc hợp đồng API cụ thể; không được khẳng định mọi địa chỉ phần tử trong mọi hash table đều sẽ đổi sau rehash.
+Therefore, read the specific API contract; do not claim that every element's address in every hash table changes after a rehash.
 
-## 8. Vì sao tra cứu “thường là `O(1)`” nhưng không chắc chắn?
+## 8. Why is lookup "usually `O(1)`" but not guaranteed?
 
-Trong phân tích hash table, các giả định có vai trò quyết định:
+In hash table analysis, assumptions play the decisive role:
 
-1. Tính hash của một khóa, định vị bucket/ô, kiểm tra equality và truy cập một vị trí nhớ có chi phí phù hợp.
-2. Hash phân tán khóa đủ tốt, hoặc dùng mô hình băm ngẫu nhiên thích hợp.
-3. Hệ số tải được giữ trong miền phù hợp bằng chính sách cấp phát/rehash.
-4. Các khóa không bị thay đổi theo cách làm hỏng hash/equality khi đang nằm trong bảng.
+1. Computing a key's hash, locating a bucket/slot, checking equality, and accessing a memory location have appropriate cost.
+2. The hash spreads keys well enough, or uses a suitable randomized hashing model.
+3. The load factor is kept within a suitable range by an allocation/rehashing policy.
+4. Keys are not mutated in ways that break hash/equality while in the table.
 
-### 8.1. Separate chaining: theo độ dài bucket
+### 8.1. Separate chaining: by bucket length
 
-Với chaining, nếu mỗi bucket trung bình chứa `α=n/m` phần tử và phân bố khóa đủ đều, một tìm kiếm có chi phí **kỳ vọng** cỡ:
+With chaining, if each bucket holds `α=n/m` elements on average and key distribution is sufficiently uniform, a lookup has **expected** cost around:
 
 \[
 O(1+\alpha).
 \]
 
-Nếu duy trì `α=O(1)`, cận kỳ vọng là `O(1)`. Nếu có `n` khóa cùng vào một bucket, tìm khóa cuối hoặc khóa vắng mặt có thể cần `Θ(n)` phép so sánh.
+If `α=O(1)` is maintained, the expected bound is `O(1)`. If `n` keys all land in one bucket, finding the last key or an absent key can require `Θ(n)` comparisons.
 
-### 8.2. Open addressing: theo số ô phải probe
+### 8.2. Open addressing: by number of probed slots
 
-Với open addressing, độ dài tìm kiếm phụ thuộc số ô cần probe trước khi gặp khóa hoặc một ô kết thúc hợp lệ. Trong một mô hình băm đều phù hợp và hệ số tải được giữ thấp hơn 1 bằng một hằng số, thời gian **kỳ vọng** cho tìm/thêm có thể là `O(1)`.
+With open addressing, lookup length depends on how many slots must be probed before encountering the key or a valid termination slot. In a suitable uniform hashing model with load factor kept below 1 by a constant margin, **expected** time for lookup/insert can be `O(1)`.
 
-Nhưng phân bố khóa không đều, clustering, quá nhiều tombstone hoặc bảng gần đầy đều có thể làm số probe lớn. Với một bảng có `n` mục, trường hợp xấu của một phép tìm có thể đạt `O(n)` hoặc `O(m)` bước, tùy thiết kế và điều kiện bảng.
+However, uneven key distribution, clustering, too many tombstones, or a nearly full table can make probe counts large. For a table with `n` entries, the worst case of a search can reach `O(n)` or `O(m)` steps, depending on table design and state.
 
-### 8.3. Đừng quên chi phí của khóa
+### 8.3. Do not forget the cost of the key itself
 
-Nếu khóa là một số nguyên nằm trong một từ máy, hash và so sánh thường được mô hình hóa là `O(1)`. Với khóa là chuỗi `L` ký tự, tính hash có thể cần đọc `Θ(L)` ký tự, còn so sánh hai khóa có thể phải kiểm tra nhiều ký tự.
+If the key is an integer fitting in one machine word, hashing and comparison are usually modeled as `O(1)`. For a string key of `L` characters, computing the hash may need to read `Θ(L)` characters, and comparing two keys may have to inspect many characters.
 
-Do đó, ngay cả khi số bucket cần thăm dò có kỳ vọng hằng số, **thời gian tổng của `get("chuoi-rat-dai")`** không nhất thiết hằng số theo chiều dài khóa. Khi phân tích, hãy nêu rõ kích thước khóa là cố định hay đang được tính vào đầu vào.
+Thus, even when the number of buckets/slots to probe is constant in expectation, **the total time of `get("very-long-string")`** is not necessarily constant in key length. In analysis, state clearly whether key size is fixed or counted as part of the input.
 
-### 8.4. Bảng tổng hợp
+### 8.4. Summary table
 
-| Thao tác | Hash table có phân bố tốt, tải được quản lý | Trường hợp xấu có thể xảy ra |
+| Operation | Hash table with good distribution, managed load | Possible worst case |
 | --- | --- | --- |
-| Tra khóa `get/contains` | `O(1)` kỳ vọng, nếu hash/equality khóa coi là hằng số | `O(n)` khi nhiều va chạm (hoặc theo số ô probe) |
-| Thêm khóa `put` | `O(1)` kỳ vọng, thường khấu hao qua rehash | `O(n)` hoặc nhiều hơn khi phải rehash/tái tổ chức |
-| Xóa khóa `erase` | `O(1)` kỳ vọng | `O(n)` khi phải kiểm tra dãy va chạm dài |
-| Duyệt toàn bộ `n` mục | `Θ(n)` mục để xử lý, có thể có chi phí quét bucket/ô | Phụ thuộc số ô/bucket và cách tổ chức |
-| Rehash sang `m'` ô | `O(n+m')` khi tính cả khởi tạo ô và phân phối lại | Thêm chi phí hash/equality và cấp phát thực tế |
-| Bộ nhớ lưu bảng | Thường `O(n+m)` ô/bucket cùng các mục, nếu m quản lý theo n | Overhead có thể lớn khi để bảng quá thưa |
+| Key lookup `get/contains` | `O(1)` expected, if key hash/equality treated as constant | `O(n)` with heavy collisions (or by probe count) |
+| Key insert `put` | `O(1)` expected, usually amortized across rehashes | `O(n)` or more when rehashing/reorganizing |
+| Key delete `erase` | `O(1)` expected | `O(n)` when scanning a long collision sequence |
+| Iterate all `n` entries | `Θ(n)` entries to process, may have bucket/slot scanning cost | Depends on slot/bucket count and organization |
+| Rehash to `m'` slots | `O(n+m')` including slot initialization and redistribution | Plus actual hash/equality and allocation costs |
+| Table memory | Usually `O(n+m)` slots/buckets plus entries, if `m` managed with `n` | Overhead can be large if table is kept too sparse |
 
-Các cận ở bảng không phải lời hứa về mọi thư viện: một số triển khai dùng cấu trúc bổ trợ hoặc chiến lược đặc biệt để hạn chế va chạm. Muốn có bảo đảm cụ thể, cần đọc tài liệu của container và mô hình chi phí tương ứng.
+The bounds in the table are not promises about every library: some implementations use auxiliary structures or special strategies to limit collisions. For concrete guarantees, read the container's documentation and corresponding cost model.
 
-## 9. Điều kiện hash/equality phải nhất quán
+## 9. Hash/equality consistency requirement
 
-### 9.1. Khóa bằng nhau phải băm như nhau
+### 9.1. Equal keys must hash alike
 
-Đối với một cấu trúc dùng phép bằng nhau `eq(a,b)` và hàm băm `H`:
+For a structure using equality `eq(a,b)` and hash function `H`:
 
 \[
 eq(a,b)=\mathrm{true}\quad\Longrightarrow\quad H(a)=H(b).
 \]
 
-Nếu `H(a)=H(b)`, hai khóa **vẫn có thể khác nhau** và phải được phân biệt bằng `eq`.
+If `H(a)=H(b)`, two keys **can still be different** and must be distinguished using `eq`.
 
-Ví dụ, nếu hai người dùng được coi là cùng định danh khi có cùng `tenant_id` và `user_id`, thì cả hash và equality phải dựa trên **cùng ý nghĩa khóa** ấy.
+For example, if two users are considered the same identity when they share the same `tenant_id` and `user_id`, then both hash and equality must be based on that **same key meaning**.
 
 ```python
 from dataclasses import dataclass
@@ -496,39 +496,39 @@ class UserKey:
 
 scores: dict[UserKey, int] = {}
 scores[UserKey(1, 42)] = 10
-scores[UserKey(1, 42)] = 15  # Cập nhật khóa bằng nhau.
-scores[UserKey(2, 42)] = 20  # Khác tenant, là khóa khác.
+scores[UserKey(1, 42)] = 15  # Updates equal key.
+scores[UserKey(2, 42)] = 20  # Different tenant, different key.
 
 assert len(scores) == 2
 assert scores[UserKey(1, 42)] == 15
 assert scores[UserKey(2, 42)] == 20
 ```
 
-`@dataclass(frozen=True)` giúp giữ các trường khóa không bị sửa theo API thông thường. Nếu trường của khóa lại trỏ tới một đối tượng mutable phức tạp hoặc `__hash__`/`__eq__` được viết tùy chỉnh sai, vẫn cần kiểm tra tính ổn định của khóa.
+`@dataclass(frozen=True)` helps keep key fields from being modified through the normal API. If a key field points to a complex mutable object or `__hash__`/`__eq__` are custom-written incorrectly, key stability still needs to be checked.
 
-### 9.2. Không sửa khóa trong lúc nó đang nằm trong bảng
+### 9.2. Do not mutate a key while it is in the table
 
-Giả sử một đối tượng đã được lưu ở bucket được tính từ `id=42`. Nếu ứng dụng sửa `id` của **chính đối tượng đang làm khóa** thành `99`, lần tra cứu sau có thể đi tới bucket khác. Tùy ngôn ngữ và cách cài, bảng có thể không tìm thấy đối tượng hoặc vi phạm bất biến.
+Suppose an object has been stored in a bucket computed from `id=42`. If the application mutates `id` on **the very object serving as the key** to `99`, a subsequent lookup may go to a different bucket. Depending on the language and implementation, the table may fail to find the object or violate invariants.
 
-Nguyên tắc an toàn: **dùng khóa có ý nghĩa bất biến**. Khi cần đổi định danh, xóa cặp theo khóa cũ rồi chèn theo khóa mới qua API thích hợp. Nếu bản ghi nghiệp vụ có thuộc tính thay đổi liên tục, tách **khóa ổn định** khỏi **giá trị mutable** được lưu trong map.
+Safe principle: **use keys with immutable identity**. When you need to change an identifier, delete the pair under the old key and insert under the new key via the appropriate API. If a business record has attributes that change continuously, separate the **stable key** from the **mutable value** stored in the map.
 
-### 9.3. Không dùng giá trị hash làm khóa lưu bền vững
+### 9.3. Do not use hash values as persistent keys
 
-Hash thường không duy nhất, và một số runtime có thể **ngẫu nhiên hóa seed băm giữa các lần chạy**. Trong Python, giá trị `hash()` của một số kiểu như chuỗi có thể thay đổi giữa các tiến trình. Bảng băm trong bộ nhớ có thể dùng giá trị băm này nội bộ, nhưng ứng dụng không nên lưu nó làm **ID vĩnh viễn** hay giả định chỉ số bucket cũ vẫn có nghĩa sau khởi động lại.
+Hashes are generally not unique, and some runtimes **randomize hash seeds across runs**. In Python, the `hash()` value of certain types like strings can change between processes. An in-memory hash table can use this hash value internally, but an application should not store it as a **permanent ID** or assume old bucket indices remain meaningful after a restart.
 
-Hàm băm của hash table thường **không phải hash mật mã**. Nhu cầu lưu mật khẩu, xác thực nội dung hay chống sửa đổi thông điệp dùng các thuật toán và giao thức bảo mật riêng; không thay chúng bằng phép `key % m` hay `hash()` của ngôn ngữ.
+A hash table's hash function is generally **not a cryptographic hash**. Storing passwords, authenticating content, or preventing message tampering uses separate security algorithms and protocols; do not replace them with `key % m` or the language's `hash()`.
 
-## 10. Python `dict` và `set`: dùng bảng băm qua ADT
+## 10. Python `dict` and `set`: using hash tables via ADT
 
-Python `dict` cung cấp ánh xạ từ khóa hashable sang giá trị; `set` cung cấp sự hiện diện của những phần tử hashable. Các thao tác theo khóa là cách thuận tiện để sử dụng ý tưởng bảng băm mà không tự quản lý bucket.
+Python `dict` provides a mapping from hashable keys to values; `set` provides membership for hashable elements. Key-based operations are a convenient way to use the hash table idea without managing buckets yourself.
 
-### 10.1. Map với `dict`
+### 10.1. Map with `dict`
 
 ```python
 stock: dict[str, int] = {}
 stock["SKU-104"] = 12
 stock["SKU-205"] = 7
-stock["SKU-104"] = 15      # Cập nhật giá trị, không tạo khóa thứ hai.
+stock["SKU-104"] = 15      # Updates value, does not create a second key.
 
 assert len(stock) == 2
 assert stock["SKU-104"] == 15
@@ -540,11 +540,11 @@ assert removed == 7
 assert "SKU-205" not in stock
 ```
 
-**Lưu ý về `None`:** nếu cho phép giá trị chính là `None`, kết quả `stock.get(k) is None` không phân biệt được “khóa vắng mặt” với “khóa tồn tại và có giá trị `None`”. Khi đó dùng `k in stock`, một sentinel riêng hoặc API có trạng thái tồn tại tách biệt.
+**Note about `None`:** if `None` itself is allowed as a value, `stock.get(k) is None` cannot distinguish "key absent" from "key present with value `None`". In that case, use `k in stock`, a dedicated sentinel, or an API with a separate presence flag.
 
-Python `dict` hiện duy trì **thứ tự chèn** theo hợp đồng ngôn ngữ, nhưng đó là đặc tính của **API Python**, không phải tính chất phổ quát của mọi hash map. Việc đổi giá trị của khóa hiện có không biến nó thành một khóa mới; thứ tự khóa cũng không phải thứ tự sắp xếp từ điển.
+Python `dict` currently preserves **insertion order** by language contract, but that is a property of the **Python API**, not a universal property of all hash maps. Changing the value of an existing key does not make it a new key; nor is key order lexicographical sorted order.
 
-### 10.2. Set: chỉ cần biết phần tử có tồn tại
+### 10.2. Set: only need to know whether an element exists
 
 ```python
 processed_ids: set[str] = set()
@@ -556,19 +556,19 @@ assert processed_ids == {"E01", "E02", "E03"}
 assert len(processed_ids) == 3
 ```
 
-Đối với `set`, một giá trị đã có được thêm lần nữa không làm tăng số phần tử. Bộ lưu trữ không nhất thiết giữ thứ tự chèn; nếu cần duy trì thứ tự sự kiện ban đầu, hãy kết hợp Set với một danh sách kết quả theo thứ tự lần đầu.
+For `set`, adding an already-present value again does not increase the element count. Storage does not necessarily preserve insertion order; if you need to preserve original event order, combine a Set with a result list in first-seen order.
 
-### 10.3. Các giới hạn và lỗi thực tế
+### 10.3. Practical limitations and pitfalls
 
-- Không dùng một `list` mutable làm khóa `dict` hay phần tử `set` trong Python; nó không hashable theo mặc định.
-- Không tự ý thay thuộc tính quyết định hash/equality của đối tượng khóa đang lưu.
-- Không suy thời gian tìm kiếm **chắc chắn** `O(1)` từ cú pháp `dictionary[key]`; cận phụ thuộc mô hình và triển khai.
-- Không dùng hash của khóa để khẳng định hai đối tượng bằng nhau: phải kiểm tra equality.
-- Nếu nhiều luồng/tiến trình cùng thao tác trên dữ liệu, việc “kiểm tra trước rồi ghi” gồm nhiều bước không mặc nhiên nguyên tử; cần cơ chế đồng bộ phù hợp.
+- Do not use a mutable `list` as a `dict` key or `set` element in Python; it is not hashable by default.
+- Do not arbitrarily modify attributes that determine hash/equality on a stored key object.
+- Do not infer **guaranteed** `O(1)` lookup time from the `dictionary[key]` syntax; bounds depend on model and implementation.
+- Do not use key hashes to assert two objects are equal: you must check equality.
+- If multiple threads/processes operate concurrently on the data, multi-step "check-then-write" is not automatically atomic; proper synchronization is required.
 
-## 11. C++ `std::unordered_map` và ranh giới hợp đồng API
+## 11. C++ `std::unordered_map` and API contract boundaries
 
-Trong C++, `std::unordered_map<Key,T>` cung cấp bảng ánh xạ khóa đến giá trị; `std::unordered_set<Key>` cung cấp tập khóa duy nhất. Trái với `std::map` được tổ chức theo thứ tự khóa, các container có chữ `unordered` không cung cấp thứ tự duyệt được sắp xếp.
+In C++, `std::unordered_map<Key,T>` provides a table mapping keys to values; `std::unordered_set<Key>` provides a set of unique keys. Unlike `std::map`, which is organized by key order, containers with `unordered` in the name do not provide sorted iteration order.
 
 ```cpp
 #include <cassert>
@@ -581,10 +581,10 @@ int main() {
     stock.emplace("SKU-205", 7);
 
     auto [it, inserted] = stock.emplace("SKU-104", 99);
-    assert(!inserted);            // emplace không cập nhật khóa đã có.
+    assert(!inserted);            // emplace does not update an existing key.
     assert(it->second == 12);
 
-    stock.insert_or_assign("SKU-104", 15); // Cập nhật hoặc thêm mới.
+    stock.insert_or_assign("SKU-104", 15); // Update or insert new.
     assert(stock.at("SKU-104") == 15);
 
     auto found = stock.find("SKU-205");
@@ -594,125 +594,125 @@ int main() {
     stock.erase("SKU-205");
     assert(stock.find("SKU-205") == stock.end());
 
-    stock.reserve(100);           // Có thể gây rehash.
+    stock.reserve(100);           // May cause rehash.
     assert(stock.at("SKU-104") == 15);
 }
 ```
 
-Một số khác biệt API đáng nhớ:
+Several API differences worth remembering:
 
-- `emplace` không thay giá trị khi khóa đã tồn tại; dùng `insert_or_assign` nếu muốn hành vi cập nhật.
-- `at(k)` ném `std::out_of_range` nếu vắng khóa, còn `find(k)` trả `end()`.
-- `operator[](k)` trên `std::unordered_map` có thể **chèn một giá trị mặc định** khi khóa chưa có; không nên dùng chỉ để thử tồn tại nếu không muốn thay đổi bảng.
-- `reserve` và `rehash` có thể làm **iterator mất hiệu lực**; những bảo đảm riêng cho tham chiếu/con trỏ đến phần tử còn sống phải được phân biệt với iterator.
+- `emplace` does not replace the value when the key already exists; use `insert_or_assign` if update behavior is desired.
+- `at(k)` throws `std::out_of_range` if the key is missing, whereas `find(k)` returns `end()`.
+- `operator[](k)` on `std::unordered_map` can **insert a default value** when the key is not present; do not use it merely to test existence if you do not want to modify the table.
+- `reserve` and `rehash` can **invalidate iterators**; separate guarantees for references/pointers to surviving elements must be distinguished from iterators.
 
-So sánh ngắn:
+Short comparison:
 
-| Cấu trúc | Đặc tính | Tra cứu chính xác |
+| Structure | Characteristics | Exact lookup |
 | --- | --- | --- |
-| `std::unordered_map` | Tra theo hash; không duy trì thứ tự sắp khóa | `O(1)` trung bình, trường hợp xấu có thể `O(n)` |
-| `std::map` | Duy trì thứ tự khóa bằng cấu trúc có thứ tự | `O(log n)` |
-| Mảng bản ghi đã sắp | Truy cập theo chỉ số; tra nhị phân theo khóa | `O(log n)`, cập nhật vị trí có thể `O(n)` |
+| `std::unordered_map` | Hash-based lookup; does not maintain sorted key order | `O(1)` average, worst case can be `O(n)` |
+| `std::map` | Maintains key order with an ordered structure | `O(log n)` |
+| Sorted array of records | Indexed access; binary search by key | `O(log n)`, positional updates can be `O(n)` |
 
-## 12. Ví dụ thiết kế: kho hàng và tra cứu định danh
+## 12. Design example: warehouse inventory and identifier lookup
 
-Một hệ thống cần:
+A system needs to:
 
-1. Tra tồn kho theo **mã sản phẩm** hàng nghìn lần mỗi giây.
-2. Cập nhật số lượng sản phẩm theo mã.
-3. Đôi lúc xuất báo cáo theo **thứ tự tăng của mã**.
+1. Look up stock by **product code** thousands of times per second.
+2. Update product quantity by code.
+3. Occasionally export a report in **ascending code order**.
 
-Một Hash Map là lựa chọn đáng cân nhắc cho hai nhu cầu đầu, vì tra/cập nhật theo khóa có thể hiệu quả khi phân bố tốt. Nhưng bảng băm **không tự duy trì thứ tự khóa tăng**. Để lập báo cáo có thứ tự, có thể:
+A Hash Map is a strong candidate for the first two needs, because key-based lookup/update can be efficient under good distribution. However, a hash table **does not automatically maintain ascending key order**. To produce an ordered report, you can:
 
-- Lấy các cặp từ map rồi sắp xếp theo mã, thường `O(n log n)` phép so sánh theo khóa.
-- Hoặc dùng cấu trúc có thứ tự như cây tìm kiếm cân bằng nếu truy vấn khoảng và báo cáo theo thứ tự diễn ra thường xuyên.
-- Hoặc duy trì **một chỉ mục phụ** có thứ tự, chấp nhận thêm chi phí đồng bộ cập nhật và bộ nhớ.
+- Extract pairs from the map and sort by code, typically `O(n log n)` key comparisons.
+- Or use an ordered structure such as a balanced search tree if range queries and ordered reports happen frequently.
+- Or maintain **a secondary ordered index**, accepting additional update synchronization and memory overhead.
 
-### 12.1. Trường hợp không nên chọn Hash Map chỉ vì `O(1)`
+### 12.1. Cases where you should not pick a Hash Map just for `O(1)`
 
-Nếu bảng có vài phần tử và chỉ có một truy vấn, duyệt tuyến tính đơn giản có thể rẻ hơn cả việc xây và quản lý bảng băm. Nếu cần tìm “khóa nhỏ nhất lớn hơn `x`” hay mọi khóa trong khoảng `[a,b]`, cấu trúc có thứ tự thường diễn đạt yêu cầu trực tiếp hơn.
+If a table has only a few elements and only one query, a simple linear scan can be cheaper than building and maintaining a hash table. If you need to find "the smallest key greater than `x`" or all keys in range `[a,b]`, an ordered structure usually expresses the requirement more directly.
 
-Nếu khóa nằm trong miền số nguyên nhỏ, cố định và **đặc**, một mảng truy cập trực tiếp bằng ID (hoặc bitset cho thành viên) có thể bỏ qua chi phí hash và xử lý va chạm, đổi lại phải dùng bộ nhớ theo toàn miền. Nếu miền cực lớn nhưng chỉ vài khóa hiện diện, bảng băm có thể tiết kiệm bộ nhớ hơn một mảng đánh chỉ số toàn miền.
+If keys lie in a small, fixed, **dense** integer domain, a direct-access array indexed by ID (or a bitset for membership) can skip hashing and collision handling, at the cost of memory proportional to the entire domain. If the domain is huge but only a few keys are present, a hash table can save memory compared to a full-domain indexed array.
 
-### 12.2. An toàn khi xử lý dữ liệu không tin cậy
+### 12.2. Safety when handling untrusted data
 
-Nếu khách hàng có thể kiểm soát khóa gửi đến, một hash quá đơn giản có thể bị tạo nhiều va chạm cố ý, làm chi phí mỗi yêu cầu tăng mạnh. Các triển khai thực tế có thể dùng trộn bit, seed ngẫu nhiên hoặc kỹ thuật phòng chống va chạm tùy môi trường.
+If clients can control incoming keys, an overly simple hash can be exploited to produce many intentional collisions, driving up per-request cost sharply. Real implementations may use bit mixing, randomized seeds, or collision-defense techniques depending on the environment.
 
-Không có chiến lược nào thay thế được giới hạn kích thước dữ liệu đầu vào, giám sát độ trễ và bảo vệ tài nguyên. Khi hiệu năng trường hợp xấu là yêu cầu cứng, cân nhắc cấu trúc có bảo đảm phù hợp hoặc kiến trúc bổ sung thay vì mặc định mọi hash table đều nhanh trong mọi trường hợp.
+No strategy replaces input size limits, latency monitoring, and resource protection. When worst-case performance is a hard requirement, consider structures with appropriate guarantees or complementary architecture rather than assuming every hash table is fast in every case.
 
-## 13. Các lỗi thường gặp và cách tự kiểm tra
+## 13. Common mistakes and self-checks
 
-| Lỗi | Hậu quả | Cách phòng tránh |
+| Mistake | Consequence | Prevention |
 | --- | --- | --- |
-| Đồng nhất hash code với vị trí chính xác của khóa | Gặp va chạm thì trả nhầm bản ghi | Dùng bước ánh xạ bucket/ô và so equality |
-| Cho rằng hash giống nhau nghĩa là khóa bằng nhau | Gộp hai khóa khác thành một | Coi hash là tín hiệu định vị, không phải chứng minh bằng nhau |
-| Dùng hàm băm phân bố kém với khóa có quy luật | Bucket dày hoặc dãy probe dài | Thiết kế/kiểm thử phân bố hash và chiến lược xử lý va chạm |
-| Chèn khóa trùng mà không kiểm tra | Bất biến một khóa–một giá trị bị phá | Tìm khóa có sẵn rồi cập nhật giá trị |
-| Xóa ô open addressing thành EMPTY ngay | Có thể làm mất đường tìm đến khóa khác | Dùng tombstone hoặc quy tắc dời/rehash đúng |
-| Không rehash sau khi tăng số bucket | Những khóa cũ nằm sai vị trí theo công thức mới | Phân phối lại tất cả mục khi thay mô hình định vị |
-| Tuyên bố “hash table luôn `O(1)`” | Bỏ qua va chạm, tải cao và rehash | Nêu kỳ vọng, giả định và trường hợp xấu |
-| Dùng `index = hash % m` với `m=0` | Phép chia lấy dư không hợp lệ | Luôn bảo đảm số bucket/ô dương |
-| Quên xử lý số hash âm hoặc khác biệt phép modulo giữa ngôn ngữ | Tạo chỉ số âm hoặc ngoài mảng | Chuẩn hóa chỉ số về `[0,m)`, theo ngôn ngữ đang dùng |
-| Sửa trường ảnh hưởng hash/equality khi khóa đã được lưu | Tra lại khóa thất bại hoặc sai | Dùng khóa bất biến, đổi khóa qua xóa/thêm |
-| Giả định thứ tự duyệt hash map là thứ tự khóa | Kết quả báo cáo thiếu ổn định hoặc không sắp | Sắp kết quả hoặc dùng ordered map |
-| Giữ iterator qua rehash không kiểm tra hợp đồng | Có thể dùng iterator mất hiệu lực | Lấy lại iterator theo khóa sau cập nhật |
-| Đo `O(1)` mà bỏ qua chi phí hash chuỗi dài | Ước lượng sai thời gian | Tính thêm kích thước khóa và chi phí so sánh |
-| Thao tác kiểm tra-rồi-thêm giữa nhiều luồng không đồng bộ | Có thể cập nhật trùng hoặc mất dữ liệu | Dùng API đồng bộ/khóa/giao dịch thích hợp |
+| Equating hash code with exact key position | Returns wrong record on collision | Use bucket/slot mapping step and equality check |
+| Assuming equal hashes mean equal keys | Merges two distinct keys into one | Treat hash as locating signal, not proof of equality |
+| Using a poorly distributed hash on patterned keys | Crowded buckets or long probe chains | Design/test hash distribution and collision strategy |
+| Inserting duplicate key without checking | Breaks one-key–one-value invariant | Search for existing key then update value |
+| Setting deleted open-addressing slot straight to EMPTY | Can break search path to another key | Use tombstones or proper shifting/rehash rules |
+| Not rehashing after increasing bucket count | Old keys sit at wrong positions under new formula | Redistribute all entries when locating model changes |
+| Claiming "hash table is always `O(1)`" | Ignores collisions, high load, and rehashing | State expectedness, assumptions, and worst case |
+| Using `index = hash % m` with `m=0` | Invalid modulo operation | Always ensure positive bucket/slot count |
+| Forgetting negative hashes or modulo differences across languages | Produces negative or out-of-bounds index | Normalize index to `[0,m)`, per language rules |
+| Mutating fields affecting hash/equality while key is stored | Subsequent lookups fail or misbehave | Use immutable keys; change keys via delete/insert |
+| Assuming hash map iteration order is key order | Report output is unstable or unsorted | Sort results or use an ordered map |
+| Keeping iterators across rehash without checking contract | May use invalidated iterator | Re-acquire iterator by key after updates |
+| Measuring `O(1)` while ignoring long-string hash cost | Underestimates time | Account for key size and comparison cost |
+| Unsynchronized check-then-insert across threads | May duplicate updates or lose data | Use appropriate sync/locks/transactions API |
 
-### 13.1. Checklist bất biến khi tự cài bảng băm
+### 13.1. Invariant checklist when implementing a hash table yourself
 
-Sau mỗi thao tác, có thể kiểm tra:
+After each operation, you can verify:
 
-1. `size` bằng đúng số khóa **phân biệt** hiện đang lưu, không phải số ô không rỗng trong chaining.
-2. Mỗi mục đang lưu phải tìm lại được bằng `get(key)` và nhận đúng value.
-3. Hai khóa bằng nhau không thể tồn tại thành hai bản ghi logic khác nhau.
-4. Nếu dùng chaining, mục phải thuộc đúng bucket theo `index(key)` hiện tại.
-5. Nếu dùng open addressing, dãy probe từ vị trí bắt đầu phải dẫn đến mục mà không bị chặn bởi một ô EMPTY được xử lý sai.
-6. Sau rehash, toàn bộ cặp khóa–giá trị được bảo toàn và các mục được định vị lại đúng.
-7. Xóa một khóa không làm mất khả năng tìm các khóa khác có va chạm.
+1. `size` equals the exact number of **distinct** keys currently stored, not the number of non-empty slots in chaining.
+2. Every stored entry can be found again via `get(key)` and returns the right value.
+3. Two equal keys cannot exist as two separate logical records.
+4. If using chaining, entries must belong to the bucket given by current `index(key)`.
+5. If using open addressing, the probe sequence from the starting slot must lead to the entry without being blocked by an improperly handled EMPTY slot.
+6. After rehashing, all key–value pairs are preserved and entries are relocated properly.
+7. Deleting a key does not break the ability to find other colliding keys.
 
-Một cách kiểm thử mạnh cho hiện thực học tập là tạo nhiều dãy thao tác ngẫu nhiên và đối chiếu trạng thái với `dict` chuẩn, nhưng bước STEP 4 này chỉ xây dựng **nội dung lý thuyết và ví dụ**, không chạy vòng kiểm định chuyên môn của bài.
+A strong way to test an educational implementation is to generate many random operation sequences and compare state against standard `dict`, though this STEP 4 only builds **theoretical content and examples**, without running the lesson's subject-matter verification pass.
 
-## 14. Bài tập vận dụng
+## 14. Practice exercises
 
-**Bài 1 — Ánh xạ và va chạm.** Với `m=7`, `H(k)=k`, hãy tính bucket của các khóa `10,17,24,5,31`. Những khóa nào va chạm? Vì sao hash/bucket bằng nhau không có nghĩa là cùng khóa?
+**Exercise 1 — Mapping and collisions.** With `m=7`, `H(k)=k`, compute the buckets of keys `10,17,24,5,31`. Which keys collide? Why do equal hashes/buckets not mean the same key?
 
-**Bài 2 — Dò trong chaining.** Một bảng có bucket `3` chứa các cặp `(10,"A"), (17,"B"), (24,"C")`. Mô tả các phép so sánh khi `get(24)`, `get(31)` và `put(17,"B2")`. Kích thước bảng thay đổi thế nào sau cập nhật?
+**Exercise 2 — Scanning in chaining.** A table has bucket `3` containing pairs `(10,"A"), (17,"B"), (24,"C")`. Describe the comparisons made during `get(24)`, `get(31)`, and `put(17,"B2")`. How does the table size change after the update?
 
-**Bài 3 — Linear probing.** Cho bảng có `m=7` ô, mọi ô rỗng. Chèn lần lượt `10,17,24,5` với `probe(k,t)=(k+t) mod 7`. Hãy ghi vị trí thực tế và dãy ô được kiểm tra khi tìm `24`.
+**Exercise 3 — Linear probing.** Given a table with `m=7` slots, all empty. Insert `10,17,24,5` in order with `probe(k,t)=(k+t) mod 7`. Write down the actual positions and the sequence of slots checked when looking up `24`.
 
-**Bài 4 — Xóa đúng.** Tiếp bài 3, xóa khóa `17` ở ô `4`. Vì sao đánh dấu ô `4` là EMPTY có thể khiến tìm `24` sai? Mô tả vai trò của tombstone.
+**Exercise 4 — Proper deletion.** Continuing Exercise 3, delete key `17` at slot `4`. Why could marking slot `4` as EMPTY make finding `24` fail? Describe the role of tombstones.
 
-**Bài 5 — Hệ số tải.** Với `n=18` khóa và `m=12` bucket theo chaining, tính `α`. Giá trị ấy có hợp lệ không? Nếu chuyển sang open addressing với 12 ô, việc lưu đồng thời 18 khóa có khả thi không?
+**Exercise 5 — Load factor.** With `n=18` keys and `m=12` buckets under chaining, compute `α`. Is that value valid? If switching to open addressing with 12 slots, is storing all 18 keys simultaneously feasible?
 
-**Bài 6 — Rehash.** Khi đổi từ 7 sang 13 bucket, các khóa `10,17,24,5` có vị trí ban đầu mới nào? Có thể chỉ thay `m` mà để nguyên các mục trong bucket cũ không?
+**Exercise 6 — Rehashing.** When changing from 7 to 13 buckets, what are the new initial positions of keys `10,17,24,5`? Can we just change `m` and leave entries in the old buckets?
 
-**Bài 7 — Bằng nhau và băm.** Hai khóa `a` và `b` được coi là bằng nhau theo ID nhưng hàm băm lại dùng cả tên hiển thị có thể thay đổi. Điều gì có thể sai? Hãy đưa ra quy tắc hash/equality phù hợp.
+**Exercise 7 — Equality and hashing.** Two keys `a` and `b` are considered equal by ID, yet the hash function also uses a mutable display name. What can go wrong? Propose a suitable hash/equality rule.
 
-**Bài 8 — Phân tích chi phí.** Vì sao `get` trong hash table có thể là `O(1)` kỳ vọng nhưng `O(n)` trường hợp xấu? Vì sao một `put` có thể gây công việc `O(n)` dù không có va chạm nghiêm trọng?
+**Exercise 8 — Cost analysis.** Why can `get` in a hash table be `O(1)` expected yet `O(n)` worst case? Why can a single `put` cause `O(n)` work even without severe collisions?
 
-**Bài 9 — Chọn cấu trúc.** Chọn giữa mảng chưa sắp, mảng đã sắp, bảng băm và cây cân bằng cho: (a) tra chính xác SKU thường xuyên; (b) duyệt SKU trong khoảng `[a,b]` thường xuyên; (c) chỉ tra một lần trong ba bản ghi; (d) ID nguyên trong miền `0..999` với phần lớn ID đều hiện diện. Giải thích.
+**Exercise 9 — Choosing a structure.** Choose among an unsorted array, sorted array, hash table, and balanced tree for: (a) frequent exact SKU lookups; (b) frequent SKU traversal in range `[a,b]`; (c) a single lookup among three records; (d) integer IDs in domain `0..999` with most IDs present. Explain.
 
-**Bài 10 — Kiểm thử.** Đề xuất ít nhất sáu ca kiểm thử cho một hash map tự cài, bao gồm khóa trùng, khóa va chạm, xóa và rehash; nêu kỳ vọng về `size` và khả năng tra các khóa còn lại.
+**Exercise 10 — Testing.** Propose at least six test cases for a custom hash map, covering duplicate keys, colliding keys, deletion, and rehashing; state expectations for `size` and finding remaining keys.
 
 <details>
-<summary>Gợi ý đáp án</summary>
+<summary>Answer hints</summary>
 
-1. `10,17,24,31` đều về bucket `3`; `5` về bucket `5`. Hash/index chỉ cho biết nơi bắt đầu tìm, không chứng minh các khóa có giá trị bằng nhau.
-2. `get(24)` kiểm tra khóa `10`, `17` rồi `24`; `get(31)` kiểm tra hết ba cặp và kết luận vắng. `put(17,"B2")` tìm khóa `17` rồi thay value, không tăng `size`.
-3. `10→3`, `17→4`, `24→5`, `5→6`. Tìm `24` đi qua ô `3,4,5` và dừng khi thấy khóa `24`.
-4. Nếu ô `4` biến thành EMPTY, tìm từ ô `3` có thể dừng tại `4`, không đến `24` ở `5`. Tombstone nói rằng ô này từng được dùng, nên phải tiếp tục probe.
-5. `α=18/12=1,5`. Chaining cho phép nhiều mục mỗi bucket nên hợp lệ. Open addressing với tối đa một mục mỗi ô không lưu đồng thời 18 mục trong 12 ô, phải mở rộng hoặc đổi thiết kế.
-6. `10→10`, `17→4`, `24→11`, `5→5`. Không được chỉ thay `m`: đường tìm với modulo mới sẽ dẫn đến bucket khác; cần phân phối lại mục.
-7. Hai khóa bằng nhau nhưng hash khác nhau có thể nằm khác bucket và bị coi như hai mục, hoặc không tìm thấy sau thay đổi. Hash phải dựa trên những trường tham gia equality, được giữ ổn định khi là khóa trong bảng.
-8. Va chạm có thể làm bucket dài `Θ(n)` hoặc probe phải quét nhiều ô. `put` có thể kích hoạt rehash, phải tái phân phối `n` bản ghi; chi phí hằng số chỉ là kỳ vọng/khấu hao dưới giả định phù hợp.
-9. (a) Bảng băm cho tra khóa chính xác nhiều lần; (b) cây cân bằng hoặc mảng đã sắp nếu cập nhật ít; (c) dò trực tiếp mảng nhỏ có thể đơn giản hơn; (d) mảng truy cập trực tiếp bằng ID hoặc bitset nếu chỉ cần kiểm tra hiện diện, vì miền nhỏ và dày.
-10. Ví dụ: bảng rỗng; chèn khóa mới; chèn cùng khóa lần hai để cập nhật; chèn nhiều khóa va chạm; tìm khóa va chạm nhưng vắng mặt; xóa một khóa ở giữa chuỗi va chạm; xóa khóa không có; thêm đủ để rehash; tìm lại tất cả khóa sau rehash; khóa số âm nếu API hỗ trợ. `size` chỉ thay đổi khi thêm/xóa khóa đang thực sự hiện diện; những khóa còn lại vẫn phải tìm đúng value.
+1. `10,17,24,31` all go to bucket `3`; `5` goes to bucket `5`. Hash/index only tells where to start searching, not that keys have equal values.
+2. `get(24)` checks keys `10`, `17`, then `24`; `get(31)` checks all three pairs and concludes absent. `put(17,"B2")` finds key `17` and replaces the value without increasing `size`.
+3. `10→3`, `17→4`, `24→5`, `5→6`. Lookup `24` checks slots `3,4,5` and stops upon seeing key `24`.
+4. If slot `4` becomes EMPTY, searching from slot `3` can stop at `4`, never reaching `24` at `5`. A tombstone indicates this slot was once used, so probing must continue.
+5. `α=18/12=1.5`. Chaining allows multiple entries per bucket, so it is valid. Open addressing with at most one entry per slot cannot store 18 entries in 12 slots simultaneously; it must expand or change design.
+6. `10→10`, `17→4`, `24→11`, `5→5`. We cannot just change `m`: lookups under the new modulo will go to different buckets; entries must be redistributed.
+7. Two equal keys with different hashes can end up in different buckets and be treated as two entries, or not be found after a change. Hash must depend only on fields participating in equality, kept stable while the key is in the table.
+8. Collisions can make a bucket `Θ(n)` long or force probes to scan many slots. `put` can trigger a rehash, redistributing `n` records; constant cost is only expected/amortized under suitable assumptions.
+9. (a) Hash table for frequent exact key lookups; (b) balanced tree or sorted array if updates are rare; (c) direct scan over a small array can be simpler; (d) direct ID-indexed array or bitset if only presence is needed, because the domain is small and dense.
+10. Examples: empty table; insert new key; insert same key a second time to update; insert many colliding keys; look up a colliding but absent key; delete a key in the middle of a collision chain; delete an absent key; insert enough to trigger rehash; look up all keys after rehash; negative integer keys if the API supports them. `size` changes only when adding or removing an actually present key; remaining keys must still return the right values.
 
 </details>
 
-## 15. Ghi nhớ
+## 15. Key takeaways
 
-**Hàm băm biến khóa thành thông tin định vị, chứ không biến khóa thành một địa chỉ lưu trữ duy nhất và bất biến.** Một hash table dùng mã băm để chọn bucket hoặc ô bắt đầu, rồi **xử lý va chạm và so sánh khóa** để bảo đảm lấy đúng bản ghi. Hai khóa khác nhau có thể cùng hash; ngược lại, hai khóa được coi là bằng nhau phải có hash nhất quán.
+**A hash function turns a key into locating information, not into a unique, immutable storage address.** A hash table uses the hash code to pick a starting bucket or slot, then **handles collisions and compares keys** to guarantee fetching the right record. Different keys can share a hash; conversely, keys considered equal must have consistent hashes.
 
-Hiệu năng đến từ sự phối hợp giữa **hàm băm**, **cách giải quyết va chạm**, **hệ số tải** và **chính sách rehash**. Với giả định phù hợp, tra/cập nhật thường có `O(1)` kỳ vọng; nhưng trường hợp xấu có thể `O(n)` và một lần mở rộng có thể phải tái tổ chức toàn bảng. Khi lựa chọn giữa hash table, mảng, cây hay bitset, hãy cân nhắc cả nhu cầu tra khóa chính xác, thứ tự, cập nhật, chi phí khóa, bộ nhớ và yêu cầu về bảo đảm hiệu năng.
+Performance comes from the coordination of the **hash function**, **collision resolution**, **load factor**, and **rehash policy**. Under suitable assumptions, lookup/update typically has `O(1)` expected time; however, worst-case time can be `O(n)` and a single expansion can reorganize the entire table. When choosing among hash tables, arrays, trees, or bitsets, weigh exact-key lookup needs, ordering, updates, key cost, memory, and performance guarantees.

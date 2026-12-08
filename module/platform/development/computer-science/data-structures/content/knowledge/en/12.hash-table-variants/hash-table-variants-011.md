@@ -1,96 +1,96 @@
-# Lựa chọn biến thể theo tải, cập nhật, bộ nhớ và độ trễ
+# Choosing a Hash Table Variant by Load, Updates, Memory, and Latency
 
-> **Chương:** Biến thể bảng băm  
-> **Học phần:** `COMPUTER_SCIENCE_DATA_STRUCTURES`
+> **Chapter:** Hash Table Variants  
+> **Module:** `COMPUTER_SCIENCE_DATA_STRUCTURES`
 
-Hai hệ thống cùng sử dụng **bảng băm** (*hash table*) để tra cứu theo khóa, nhưng có thể cần hai cách cài đặt rất khác nhau. Một dịch vụ lưu hàng triệu mục nhỏ, chủ yếu đọc, thường chú ý **tính cục bộ bộ nhớ** và chi phí cho mỗi slot. Một bộ nhớ đệm liên tục chèn–xóa lại phải quan tâm **tombstone**, sự ổn định của tham chiếu và các đợt cấp phát lại. Một thành phần nhạy cảm với độ trễ có thể ưu tiên giới hạn số vị trí cần tra cứu hơn là thời gian trung bình thấp nhất.
+Two systems both use a **hash table** for key-based lookups, yet may need very different implementations. A service storing millions of small, mostly read-only entries focuses on **memory locality** and per-slot overhead. A cache continuously inserting and deleting keys must care about **tombstones**, reference stability, and re-allocations. A latency-sensitive component may prefer bounding inspected locations over achieving the lowest mean time.
 
-Vì thế, “tra cứu kỳ vọng `O(1)`” chưa đủ để chọn biến thể bảng băm. Cần trả lời bốn câu hỏi: **Bảng đang tải bao nhiêu? Dữ liệu thay đổi thế nào? Bộ nhớ được sử dụng ra sao? Và hệ thống chịu được độ trễ đột biến ở mức nào?**
+Therefore, "expected `O(1)` lookup" is not enough to pick a hash table variant. Four questions must be answered: **How loaded is the table? How does the data change? How is memory used? And what latency spikes can the system tolerate?**
 
-Bài học này so sánh *separate chaining*, các dạng *open addressing* (linear probing, Robin Hood), *cuckoo hashing*, nhóm bucket và một số biến thể dành cho tập khóa gần như bất biến hoặc lưu trữ ngoài bộ nhớ. Trọng tâm là **bất biến biểu diễn, hành vi thao tác, thời gian kỳ vọng/khấu hao/xấu nhất và chi phí bộ nhớ**, phù hợp với phạm vi `COMPUTER_SCIENCE_DATA_STRUCTURES` bên cạnh mảng, danh sách liên kết, stack, queue, cây, heap và đồ thị.
+This lesson compares *separate chaining*, *open addressing* variants (linear probing, Robin Hood), *cuckoo hashing*, grouped buckets, and variants tailored to near-static key sets or external storage. The focus lies on **representation invariants, operational behavior, expected/amortized/worst-case time, and memory cost**, fitting `COMPUTER_SCIENCE_DATA_STRUCTURES` alongside arrays, linked lists, stacks, queues, trees, heaps, and graphs.
 
-## 1. Trước tiên, định nghĩa tải công việc thay vì chọn theo tên biến thể
+## 1. First, Define the Workload Rather Than Picking by Variant Name
 
-Một bảng băm dùng để cài **set** hoặc **map**. Set trả lời “khóa này có tồn tại không?”, còn map lưu một giá trị cho mỗi khóa đang có. Các thao tác thường là:
+A hash table implements a **set** or a **map**. A set answers "is this key present?", while a map stores one value per live key. Common operations are:
 
-- `lookup(k)` hoặc `contains(k)`: tìm khóa `k`.
-- `insert(k,v)`: thêm khóa mới; phải có chính sách khi khóa trùng.
-- `update(k,v)`: thay giá trị của khóa đang có.
-- `erase(k)`: loại mục theo khóa.
-- `iterate()`: duyệt những mục hiện có.
+- `lookup(k)` or `contains(k)`: search for key `k`.
+- `insert(k, v)`: add a new key; requires a duplicate-key policy.
+- `update(k, v)`: replace the value of an existing key.
+- `erase(k)`: remove an entry by key.
+- `iterate()`: traverse currently live entries.
 
-Điều kiện logic không đổi với mọi biến thể: **khóa không được trùng**, cùng quy tắc hash/equality phải được dùng nhất quán, và xóa/chèn không được làm mất đường tìm đến khóa khác.
+Logic requirements shared by all variants: **no duplicate keys**, consistent hash/equality rules across all operations, and inserts/deletes must never break lookup paths to other keys.
 
-### 1.1. Các tham số nên đo
+### 1.1. Parameters to Measure
 
-Ký hiệu:
+Notation:
 
-- `n`: số khóa **đang sống** trong bảng.
-- `m`: số bucket hoặc slot của bảng; ý nghĩa cụ thể tùy biến thể.
-- `α=n/m`: **hệ số tải** (*load factor*).
-- `q`: số slot chưa thực sự trống, tính cả dấu đã xóa (*tombstone*) nếu có.
-- `L`: chiều dài hoặc chi phí xử lý của một khóa.
-- `r`: tỷ lệ thao tác đọc so với ghi.
-- `p95/p99`: phân vị thứ 95/99 của độ trễ **mỗi thao tác**, không phải trung bình.
+- `n`: number of **live** keys in the table.
+- `m`: number of buckets or slots; exact meaning depends on variant.
+- `α = n / m`: **load factor**.
+- `q`: slots not truly empty, including deletion markers (*tombstones*) if used.
+- `L`: length or processing cost of a key.
+- `r`: read-to-write operation ratio.
+- `p95/p99`: 95th/99th percentile latency **per operation**, not the mean.
 
-Hãy thêm những ràng buộc của ứng dụng: khóa là số nguyên nhỏ hay chuỗi dài; số mục tối đa có biết trước không; thao tác xóa diễn ra thường xuyên không; cần giữ con trỏ/iterator tới mục không; có nhiều luồng cùng truy cập không; cần độ trễ xấu nhất được giới hạn hay chỉ cần thông lượng tốt.
+Add application constraints: whether keys are small integers or long strings; whether max entry count is known upfront; how frequent deletions are; whether pointers/iterators to entries must remain valid; whether multiple threads access the table; and whether bounded worst-case latency or raw throughput matters more.
 
-### 1.2. “Tải cao” không có nghĩa giống nhau ở mọi biến thể
+### 1.2. "High Load" Does Not Mean the Same Thing Across Variants
 
-Với **separate chaining**, một bucket có thể chứa **nhiều mục**, vì vậy `α>1` vẫn hợp lệ. Với **open addressing** một mục/slot, phải còn chỗ cho mục mới và quy tắc thăm dò; trong phân tích thông thường cần `α<1`.
+With **separate chaining**, a single bucket can hold **multiple entries**, so `α > 1` remains completely valid. With single-slot-per-entry **open addressing**, room must remain for new entries and probe paths; standard analyses require `α < 1`.
 
-Ví dụ:
+Examples:
 
-| Biểu diễn | `n` | `m` | `α=n/m` | Ý nghĩa |
+| Representation | `n` | `m` | `α = n/m` | Meaning |
 |---|---:|---:|---:|---|
-| Chaining | 2.000 | 1.000 | 2,0 | Trung bình hai mục/bucket; không phải lỗi tràn |
-| Open addressing | 700 | 1.000 | 0,7 | Khoảng 30% slot chưa có khóa sống, trước khi tính tombstone |
-| Open addressing | 950 | 1.000 | 0,95 | Bảng rất sát đầy, truy vấn thất bại có thể dò lâu |
-| Open addressing đã xóa nhiều | 600 | 1.000 | 0,6 | Có thể vẫn nhiều tombstone; `α` không cho thấy toàn bộ tải thăm dò |
+| Chaining | 2,000 | 1,000 | 2.0 | Average two entries/bucket; not an overflow error |
+| Open addressing | 700 | 1,000 | 0.7 | ~30% slots lack live keys, before counting tombstones |
+| Open addressing | 950 | 1,000 | 0.95 | Very close to full; failed lookups may probe far |
+| Open addressing after heavy deletes | 600 | 1,000 | 0.6 | May hold many tombstones; `α` hides full probe occupancy |
 
-**Nguyên tắc:** đừng chọn một ngưỡng `α` cố định rồi áp dụng cho tất cả. Chaining, linear probing, Robin Hood và cuckoo có những chi phí khác nhau khi tải thay đổi.
+**Rule of thumb:** never apply one fixed `α` threshold blindly to all variants. Chaining, linear probing, Robin Hood, and cuckoo incur very different costs as load shifts.
 
-## 2. Bốn chiều đánh đổi cần xem đồng thời
+## 2. Four Trade-off Dimensions to Consider Together
 
-### 2.1. Tải và dạng va chạm
+### 2.1. Load and Collision Patterns
 
-Hàm băm quyết định bucket/vị trí ứng viên; biến thể quyết định điều gì xảy ra khi có va chạm. Với nhiều mục trong cùng bucket, chaining phải tìm trong bucket. Với open addressing, chuỗi thăm dò dài hơn và có thể xuất hiện **clustering**.
+The hash function selects candidate buckets/slots; the variant determines what happens on collision. With many keys in one bucket, chaining walks through the bucket. With open addressing, probe chains lengthen and **clustering** can emerge.
 
-Nếu hàm băm quá kém trên tập khóa thực, không biến thể nào tự tạo phép màu. Một số cơ chế giảm hậu quả va chạm tốt hơn cơ chế khác, nhưng tính đúng đắn vẫn cần xử lý được mọi khóa khác nhau có chung vị trí ban đầu.
+If a hash function performs poorly on real keys, no variant creates magic. Some schemes mitigate collision fallout better than others, yet correctness always demands handling distinct keys sharing the same initial slot.
 
-### 2.2. Cập nhật và xóa
+### 2.2. Updates and Deletions
 
-Một bảng **chủ yếu đọc** khác hẳn bảng **churn cao** (*chèn và xóa liên tục*). Xóa trong chaining có thể tháo một nút hoặc xóa mục trong container của bucket. Xóa trong open addressing có thể cần **tombstone** hoặc **dịch lại một cụm slot** để tránh cắt đứt đường dò.
+A **read-mostly** table behaves very differently from a **high-churn** table (*continuous inserts and deletes*). Deletion in chaining can unlink a node or remove from a bucket container. Deletion in open addressing may need **tombstones** or **cluster shifting** to avoid breaking probe paths.
 
-Các biến thể còn có thể khác ở **độ ổn định địa chỉ của giá trị**. Nếu mục đang được phần khác của chương trình giữ con trỏ tới, việc dời mục trong mảng hoặc rehash có thể gây vấn đề.
+Variants also differ in **entry address stability**. If external components hold pointers to entries, moving entries in an array or rehashing can break assumptions.
 
-### 2.3. Bộ nhớ
+### 2.3. Memory
 
-Cần nhìn cả:
+Account for all components:
 
-- Bộ nhớ dữ liệu khóa–giá trị đang sống.
-- Bucket rỗng, slot dự trữ và metadata.
-- Con trỏ/nút và overhead cấp phát (nếu có).
-- Tombstone, vùng tạm khi rehash, hoặc bảng thứ hai.
-- Đối tượng được khóa/giá trị **tham chiếu** tới nhưng lưu ở vùng nhớ khác.
+- Memory of live key–value data.
+- Empty buckets, reserve slots, and metadata.
+- Pointers/nodes and allocator overhead (if applicable).
+- Tombstones, temporary buffers during rehashes, or secondary tables.
+- Heap objects **referenced** by keys/values outside the table.
 
-Cùng `O(n)` bộ nhớ không có nghĩa dùng cùng số byte. Với mục nhỏ, chi phí một con trỏ và mỗi lần cấp phát nút có thể chiếm tỷ lệ lớn; với mục rất lớn, việc dời cả giá trị khi resize có thể đắt.
+Having `O(n)` space does not mean identical byte usage. For tiny entries, per-node pointer and allocation overhead can dominate; for huge entries, moving values in bulk during resizes can be costly.
 
-### 2.4. Độ trễ
+### 2.4. Latency
 
-Phân biệt ba khái niệm:
+Distinguish three metrics:
 
-| Thước đo | Câu hỏi nó trả lời |
+| Metric | Question It Answers |
 |---|---|
-| **Trung bình** | Nếu chạy rất nhiều thao tác, chi phí bình quân là bao nhiêu? |
-| **Phân vị p95/p99** | 95%/99% thao tác có độ trễ không vượt ngưỡng nào trong tập đo? |
-| **Trường hợp xấu nhất** | Trong mô hình xác định, một thao tác có thể tốn nhiều nhất bao nhiêu? |
+| **Mean (average)** | Across many operations, what is the average cost? |
+| **p95/p99 percentiles** | What latency bound holds for 95%/99% of operations in the measured sample? |
+| **Worst case** | In a deterministic model, what is the maximum cost one operation can incur? |
 
-**Kỳ vọng**, **khấu hao** và **xấu nhất** không thay thế cho nhau. Một bảng có tra cứu kỳ vọng nhanh vẫn có thể gặp bucket dài; một lần insert thỉnh thoảng phải rehash toàn bộ bảng; phép đo `p99` cũng không chứng minh giới hạn lý thuyết cho mọi đầu vào.
+**Expected**, **amortized**, and **worst-case** bounds are not interchangeable. A table with fast expected lookup can hit a long bucket; an occasional insert must rehash the whole table; measured `p99` also does not prove a theoretical bound for all inputs.
 
-## 3. Separate chaining: dễ cập nhật và quản lý nút độc lập
+## 3. Separate Chaining: Easy Updates and Independent Node Management
 
-**Separate chaining** gán mỗi khóa vào một bucket. Mỗi bucket giữ một tập mục, có thể là danh sách liên kết, mảng động nhỏ hoặc cấu trúc khác.
+**Separate chaining** assigns each key to a bucket. Each bucket holds a collection of entries, such as a linked list, small dynamic array, or other structure.
 
 ```text
 bucket 0 → (K1,V1) → (K2,V2)
@@ -99,124 +99,124 @@ bucket 2 → (K3,V3)
 bucket 3 → (K4,V4) → (K5,V5)
 ```
 
-Với một bucket là danh sách liên kết, tìm khóa cần đi lần lượt qua các mục trong chain và so sánh khóa. Khi phân bố hash phù hợp, số mục kỳ vọng trong bucket là `α=n/m`, nên các phép theo khóa có chi phí kỳ vọng khoảng:
+When buckets are linked lists, lookup walks the chain and compares keys. With well-spread hashes, the expected number of entries in a bucket is `α = n / m`, giving expected operation costs around:
 
 \[
 T_{\mathrm{chain}}=O(1+\alpha)
 \]
 
-nếu hash và so sánh mỗi khóa có chi phí `O(1)`. Khi chính sách resize giữ `α=O(1)`, suy ra thời gian kỳ vọng `O(1)`. Nhưng **một chain dài `n`** có thể khiến một tra cứu tốn `O(n)`.
+assuming `O(1)` hashing and key comparison. When resizing keeps `α = O(1)`, expected time is `O(1)`. Still, **one chain of length `n`** makes a lookup cost `O(n)`.
 
-### 3.1. Điểm mạnh
+### 3.1. Strengths
 
-- Có thể để nhiều mục trong cùng một bucket; không bắt buộc `n<m`.
-- Thường **xóa mục dễ hiểu**: tìm nút/mục rồi tháo khỏi bucket; không có tombstone kiểu open addressing tuyến tính.
-- Khi giá trị ở nút cấp phát riêng, việc thay kích thước mảng bucket có thể **không di chuyển bản thân đối tượng mục**, tùy hợp đồng container.
-- Thích hợp khi kích thước mục lớn hoặc cần giữ con trỏ/handle qua nhiều lần tăng bucket, nếu triển khai cung cấp bảo đảm ấy.
+- Can hold multiple entries per bucket; `n < m` is not required.
+- **Deletion is straightforward**: locate node/entry and unlink from bucket; no linear open-addressing tombstones.
+- When values live in separately allocated nodes, resizing the bucket array may **avoid moving the entry objects themselves**, depending on container contract.
+- Suits large values or designs needing pointer/handle stability across bucket growths, if the implementation offers that guarantee.
 
-### 3.2. Điểm yếu
+### 3.2. Weaknesses
 
-- Mỗi nút có thể cần con trỏ, metadata và chi phí cấp phát.
-- Nếu các nút nằm rải rác, nhiều cache miss khi duyệt chain.
-- Truy vấn miss ở bucket dài phải kiểm tra nhiều khóa.
-- Các đợt rehash vẫn tốn thời gian và có thể làm mất hiệu lực một số iterator dù địa chỉ nút vẫn ổn định.
+- Each node can incur pointer, metadata, and allocator overhead.
+- Scattered heap nodes cause cache misses when walking chains.
+- Failed lookups on long buckets compare many keys.
+- Rehashes still cost time and can invalidate some iterators even if node addresses stay stable.
 
-**Lưu ý:** không phải mọi chaining đều dùng linked list. Nếu bucket lưu một mảng nhỏ liên tiếp, tính cục bộ có thể tốt hơn nhưng xóa giữa hoặc phát triển bucket phải theo quy tắc khác. Cũng không được khẳng định con trỏ luôn ổn định cho mọi container có tên “chaining”; cần đọc hợp đồng cụ thể.
+**Note:** not all chaining implementations use linked lists. If a bucket stores a small contiguous array, cache locality improves while mid-bucket deletion and bucket growth obey different rules. Also never assume pointer stability for every container labeled "chaining"; read its specific contract.
 
-## 4. Open addressing: lưu mục ngay trong bảng, tận dụng cache
+## 4. Open Addressing: Store Entries Directly in the Table for Cache Locality
 
-Trong **open addressing**, mỗi slot chứa tối đa một mục và khóa được đặt vào một slot thuộc **chuỗi thăm dò** (*probe sequence*) của nó.
+In **open addressing**, each slot holds at most one entry, and keys sit along their **probe sequence**.
 
 ```text
-Mảng slot vật lý:
+Physical slot array:
 index:  0   1   2   3   4   5   6   7
        [·] [·] [A] [B] [C] [·] [·] [·]
 
-A, B, C có thể có cùng vị trí hash ban đầu 2,
-nhưng được đặt vào những slot khác nhau khi va chạm.
+A, B, C may share initial hash slot 2,
+yet occupy different slots after collisions.
 ```
 
-Một số mục được lưu **trong vùng nhớ liên tiếp**, nên kiểu này thường thuận lợi cho locality và giảm chi phí cấp phát từng nút. Đổi lại, cần slot trống, phải duy trì đường thăm dò sau xóa và có thể dời mục khi rehash.
+Entries sit in **contiguous memory**, aiding cache locality and eliminating per-node allocations. In return, spare slots are needed, probe paths must survive deletions, and entries may relocate on rehashes.
 
-### 4.1. Linear probing
+### 4.1. Linear Probing
 
-Nếu `h(k)` là vị trí đầu tiên, các slot được thử theo:
+With initial position `h(k)`, slots are probed in order:
 
 \[
 h(k,i)=(h(k)+i)\bmod m,\quad i=0,1,2,\ldots
 \]
 
-Ví dụ với `m=8`, ba khóa cùng hash vào slot 2:
+Example with `m = 8`, three keys hashing to slot 2:
 
 ```text
-Chèn A: thử 2 → slot 2
-Chèn B: thử 2 (bận), 3 → slot 3
-Chèn C: thử 2 (bận), 3 (bận), 4 → slot 4
+Insert A: try 2 → slot 2
+Insert B: try 2 (busy), 3 → slot 3
+Insert C: try 2 (busy), 3 (busy), 4 → slot 4
 ```
 
-**Ưu điểm:** thuật toán đơn giản, các lần thăm dò gần nhau thường tận dụng cache. **Nhược điểm:** dễ tạo các cụm dài (*primary clustering*). Khi bảng gần đầy hoặc nhiều khóa cùng vùng, số bước thăm dò tăng rõ rệt.
+**Pros:** simple algorithm; nearby probes leverage cache lines well. **Cons:** prone to long clusters (*primary clustering*). As load rises or keys bunch together, probe lengths grow noticeably.
 
-### 4.2. Quadratic probing và double hashing
+### 4.2. Quadratic Probing and Double Hashing
 
-Hai lựa chọn khác cố gắng thay đổi chuỗi thăm dò:
+Two alternatives alter the probe step sequence:
 
-- **Quadratic probing:** bước lệch phụ thuộc một hàm bậc hai của `i`.
-- **Double hashing:** dùng một hàm băm thứ hai để xác định bước nhảy.
+- **Quadratic probing:** offsets follow a quadratic polynomial in `i`.
+- **Double hashing:** a second hash function selects the step stride.
 
-Chúng có thể giảm một số dạng clustering của linear probing, nhưng **không tự bảo đảm** đi qua mọi slot với mọi giá trị `m` và hệ số. Cài đặt cần chọn tham số sao cho có quy tắc xử lý khi chuỗi dò không tìm được chỗ trống, và phải dùng cùng quy tắc trong tìm/chèn/xóa.
+Both can reduce some forms of linear-probing clustering, yet **do not automatically guarantee** visiting every slot for arbitrary `m` and coefficients. Implementations must pick compatible parameters or handle probe exhaustion, and use identical probe sequences for lookup, insertion, and deletion.
 
-### 4.3. Tombstone và tải thăm dò hiệu dụng
+### 4.3. Tombstones and Effective Probe Occupancy
 
-Nếu xóa một mục bằng cách biến slot thành “chưa từng sử dụng”, tra cứu có thể dừng quá sớm và bỏ sót các khóa được đặt sau slot ấy do va chạm. Vì vậy nhiều biến thể dùng ba trạng thái:
+If deleting an entry simply resets its slot to "never used," lookups can stop prematurely and miss keys placed farther down due to collisions. Many variants therefore use three states:
 
 ```text
-EMPTY      : slot chưa từng có mục trong chuỗi dò hiện hành
-OCCUPIED   : đang có khóa
-DELETED    : mục đã xóa, nhưng vẫn phải đi xuyên qua khi tra cứu
+EMPTY      : slot has never held an entry in the current probe chain
+OCCUPIED   : holds a live key
+DELETED    : deleted entry; lookups must continue probing past it
 ```
 
-Giả sử `m=1.000`, còn sống `n=600` mục, có `d=250` tombstone:
+Suppose `m = 1,000`, `n = 600` live items, and `d = 250` tombstones:
 
 \[
-\alpha_{\mathrm{live}}=\frac{600}{1000}=0{,}60,\qquad
-\alpha_{\mathrm{effective}}=\frac{600+250}{1000}=0{,}85.
+\alpha_{\mathrm{live}}=\frac{600}{1000}=0.60,\qquad
+\alpha_{\mathrm{effective}}=\frac{600+250}{1000}=0.85.
 \]
 
-Mặc dù hệ số tải khóa sống chỉ 60%, một truy vấn miss vẫn có thể đi qua nhiều slot OCCUPIED **và DELETED**. Đây là lý do cần phân biệt **live load** và **effective occupancy** khi đánh giá workload xóa nhiều.
+Although live load is only 60%, an unsuccessful lookup may still step across both OCCUPIED **and DELETED** slots. This is why **live load** and **effective occupancy** must be tracked separately under delete-heavy workloads.
 
-Một số biến thể có thể **backward-shift deletion** (dịch lại các mục sau xóa) để tránh để lại tombstone, nhưng thao tác xóa có thể phải dời nhiều slot và các bất biến chuỗi dò phải được chứng minh.
+Some variants use **backward-shift deletion** (shifting subsequent entries back) to avoid tombstones, at the expense of moving multiple slots on delete and requiring careful probe-invariant proofs.
 
-## 5. Robin Hood hashing: điều chỉnh khoảng dò để giảm chênh lệch
+## 5. Robin Hood Hashing: Adjusting Probe Distances to Reduce Skew
 
-**Robin Hood hashing** là một chiến lược open addressing: khi chèn, một khóa có **khoảng cách tới vị trí hash gốc** lớn hơn có thể chiếm slot của khóa đang ở đó nếu khóa kia có khoảng cách nhỏ hơn. Khóa bị đẩy ra tiếp tục đi tìm chỗ.
+**Robin Hood hashing** is an open-addressing strategy: during insertion, a key with a **larger distance from its home hash slot** can take the slot of a resident key with a smaller distance. The displaced key continues searching onward.
 
-Gọi *probe distance* hoặc *displacement* của một mục là số bước thăm dò từ vị trí lý tưởng tới slot hiện tại theo quy tắc đang sử dụng.
+Define an entry's *probe distance* or *displacement* as the number of probe steps from its ideal slot to its current slot under the active probe rule.
 
-Ý tưởng trực quan:
+Intuition:
 
 ```text
-Khóa X đã dò xa, đang tìm slot
-Khóa Y tại slot hiện tại nhưng mới dò rất ít
+Key X has probed far, still searching for a slot
+Key Y sits at current slot, barely probed at all
 
-Nếu distance(X) > distance(Y):
-    đổi vai trò: đặt X vào slot hiện tại
-    tiếp tục chèn Y ở những slot sau
+If distance(X) > distance(Y):
+    swap roles: place X in current slot
+    continue inserting Y in later slots
 ```
 
-Tên “Robin Hood” ám chỉ lấy vị trí từ khóa đang “giàu” (ít dò) để giúp khóa đang “nghèo” (dò nhiều). Mục đích là **giảm độ chênh lệch trong độ dài tra cứu** giữa các khóa, không phải xóa bỏ mọi va chạm.
+The name "Robin Hood" evokes taking a slot from the "rich" (short probe) to help the "poor" (long probe). The aim is **narrowing variance in lookup lengths**, not eliminating collisions.
 
-### 5.1. Đánh đổi khi có nhiều cập nhật
+### 5.1. Trade-offs Under Heavy Updates
 
-- **Tra cứu:** có thể hưởng lợi từ phân bố khoảng dò ít biến động hơn, và một số triển khai có điều kiện dừng sớm dựa trên probe distance.
-- **Chèn:** có thể phải **hoán đổi/dời nhiều mục**, không chỉ tìm một slot trống.
-- **Xóa:** có thể dùng tombstone hoặc dồn các mục về sau; cả hai đòi thiết kế bất biến cẩn thận.
-- **Tham chiếu:** mục có thể bị dời ngay trong một lần chèn hoặc xóa, nên không tự bảo đảm địa chỉ mục ổn định.
+- **Lookups:** benefit from tighter probe distance spread, and some designs use early-stopping checks based on probe distance.
+- **Inserts:** may **swap/relocate multiple entries**, rather than merely finding one empty slot.
+- **Deletes:** use tombstones or backward shifting; both require careful invariant maintenance.
+- **References:** entries can relocate during inserts or deletes, giving no automatic address stability.
 
-Robin Hood có thể hữu ích khi ưu tiên độ trễ tra cứu khá đều và dữ liệu cho phép dời mục. Nhưng không có nghĩa mọi triển khai Robin Hood có phân vị p99 tốt hơn mọi linear probing: kết quả phụ thuộc hash, load, loại khóa/giá trị, chính sách xóa và thư viện.
+Robin Hood helps when even lookup latency matters and entries can be moved cheaply. Yet not every Robin Hood implementation outperforms every linear probing implementation at p99: results depend on hashing, load, key/value layout, deletion policy, and library tuning.
 
-## 6. Cuckoo hashing: tra cứu ít vị trí, chèn có thể đắt
+## 6. Cuckoo Hashing: Few Lookup Slots, Potentially Costly Inserts
 
-**Cuckoo hashing** cổ điển cho mỗi khóa hai vị trí ứng viên, thường do hai hàm băm xác định. Một khóa được lưu ở **một trong hai vị trí**.
+Classical **cuckoo hashing** gives each key two candidate slots, usually defined by two hash functions. A key resides in **one of those two slots**.
 
 ```text
 Key K:
@@ -224,223 +224,223 @@ Key K:
     candidate 2 = h2(K)
 
 Lookup:
-    kiểm tra vị trí h1(K)
-    nếu không thấy thì kiểm tra h2(K)
+    check slot h1(K)
+    if not found, check slot h2(K)
 ```
 
-Trong biến thể cơ bản không có stash và lookup không phải xử lý resize đồng thời, tra cứu chỉ cần kiểm tra **tối đa hai slot ứng viên**; đây là ưu thế về khả năng dự đoán công tìm **vị trí**.
+In the basic variant with no stash and no concurrent-resize handling during lookup, lookups check **at most two candidate slots**; this makes **slot-access counts** highly predictable.
 
-### 6.1. Vì sao chèn phức tạp hơn?
+### 6.1. Why Is Insertion More Complex?
 
-Nếu cả hai vị trí của khóa mới đã bị chiếm, có thể phải **đẩy một khóa cũ ra** để lấy chỗ, rồi tìm vị trí còn lại cho khóa bị đẩy. Quá trình này tiếp tục theo chuỗi đẩy:
+If both candidate slots of a new key are occupied, it must **evict an existing key** to claim a spot, then move the evicted key to its alternate slot. This can cascade:
 
 ```text
-K mới muốn vào slot A (đã có X)
-→ chuyển X sang vị trí còn lại của X
-→ nếu vị trí đó có Y, tiếp tục chuyển Y
+New K wants slot A (holding X)
+→ move X to X's alternate slot
+→ if that slot holds Y, move Y onward
 → ...
 ```
 
-Nếu xuất hiện chu trình hoặc không tìm được chỗ theo giới hạn thao tác, bảng có thể phải **rehash với các hàm mới**, tăng dung lượng, hoặc dùng một vùng phụ (*stash*) tùy biến thể.
+If a cycle forms or relocations exceed a limit, the table may **rehash with new hash functions**, grow capacity, or place overflow keys in a small **stash** depending on the variant.
 
-**Đánh đổi:** lookup có thể chỉ xét ít vị trí, nhưng **insert có thể có đợt di chuyển/rehash dài**. Do đó không nên coi “lookup hai bước” là “mọi thao tác đều có độ trễ tối đa hai bước”.
+**Trade-off:** lookups inspect few slots, while **inserts can incur long kick chains or rehashes**. Never confuse "two-probe lookup" with "every operation finishes within two steps."
 
-### 6.2. Khi nào hợp lý?
+### 6.2. When Does It Make Sense?
 
-Cuckoo đáng cân nhắc trong một bảng **đọc nhiều, ít chèn**, khi việc tra cứu qua một số vị trí ít và cố định quan trọng. Tuy vậy, phải tính:
+Cuckoo hashing fits **read-heavy, write-light** tables where bounding slot inspections per lookup matters. Still, evaluate:
 
-- Hệ số tải mục tiêu và xác suất phải rehash.
-- Bộ nhớ cho bảng hoặc stash.
-- Chi phí chèn khi có chuỗi đẩy.
-- Chính sách xóa và đồng thời.
-- Ảnh hưởng của việc dời mục tới con trỏ/handle hiện có.
+- Target load factor and rehash probability.
+- Space for tables or a stash.
+- Insertion cost during displacement chains.
+- Deletion and concurrency policies.
+- Effect of relocating entries on existing pointers/handles.
 
-Các biến thể cuckoo bucketized hoặc dùng nhiều lựa chọn có tính chất khác với mô hình hai slot cơ bản; không thể suy mọi đặc điểm từ hình minh họa trên.
+Bucketized or multi-choice cuckoo variants behave differently from the two-slot baseline; never assume all properties from the simple two-slot diagram carry over unchanged.
 
-## 7. Bucket theo nhóm và metadata: tối ưu đọc nhiều phần tử nhỏ
+## 7. Grouped Buckets and Metadata: Optimizing Reads on Small Entries
 
-Một số thiết kế open addressing hiện đại lưu **metadata nhỏ** (ví dụ trạng thái slot hoặc vài bit nhận dạng của hash) theo nhóm slot, rồi kiểm tra nhiều metadata liền kề trước khi so sánh khóa thật.
+Modern open-addressing designs often store **compact metadata** (such as slot state or a short hash fingerprint) for groups of slots, scanning multiple metadata bytes at once before comparing full keys.
 
 ```text
-Một nhóm slot:
+A slot group:
 control: [empty, fpA, fpB, deleted, fpC, ...]
 values:  [  ·,   A,   B,      ·,    C, ...]
              │
-             └── fp = dấu nhận dạng hash rút gọn
+             └── fp = shortened hash fingerprint
 ```
 
-Ý tưởng là khai thác **tính liên tiếp của bộ nhớ**, có thể kết hợp thao tác vector/SIMD để xét nhiều metadata, giảm số lần đọc và so sánh khóa đầy đủ.
+The idea exploits **contiguous memory** and often **vector/SIMD instructions** to inspect many metadata tags together, cutting down full key reads and comparisons.
 
-### 7.1. Dấu hash rút gọn không thay thế equality
+### 7.1. Short Hash Fingerprints Do Not Replace Equality
 
-Hai khóa khác nhau có thể có cùng dấu nhận dạng ngắn. Vì thế quy trình tra cứu phải kiểm tra **khóa thật** ở các slot ứng viên, không kết luận chỉ từ fingerprint. Đây là bất biến tính đúng đắn giống mọi hash table chính xác.
+Two distinct keys can yield identical short fingerprints. Lookup must still compare **actual keys** at matching candidate slots, never deciding equality solely from fingerprints. This correctness invariant matches every exact hash table.
 
-### 7.2. Điểm mạnh và rủi ro
+### 7.2. Strengths and Risks
 
-- Tốt cho **key/value nhỏ**, nhiều phép lookup và workload có locality phù hợp.
-- Có thêm chi phí metadata, slot dự trữ và phức tạp khi xử lý xóa.
-- Khi phải rehash, mục thường được phân phối lại; ổn định địa chỉ/iterator phụ thuộc cách triển khai.
-- Những tên như “Swiss-style”, “flat hash map” hay “group probing” có thể mô tả các họ thiết kế liên quan nhưng **không phải một chuẩn API thống nhất**; cần đo trên thư viện cụ thể.
+- Great for **small keys/values**, heavy lookups, and cache-friendly workloads.
+- Adds metadata storage, spare capacity, and deletion complexity.
+- On rehash, entries relocate; address/iterator stability depends on implementation.
+- Names like "Swiss-style," "flat hash map," or "group probing" describe related design families rather than **one standardized API**; benchmark the specific library.
 
-Đừng suy từ việc dùng SIMD rằng **mọi trường hợp** đều nhanh hơn chaining. Nếu giá trị rất lớn hoặc cần giữ địa chỉ ổn định, chi phí dời mục có thể lấn át lợi thế quét metadata.
+Do not assume SIMD metadata scanning always beats chaining in **every** case. If values are huge or address stability is required, moving values can outweigh metadata-scan speedups.
 
-## 8. Tập khóa gần như bất biến: perfect hashing và minimal perfect hashing
+## 8. Near-Static Key Sets: Perfect and Minimal Perfect Hashing
 
-Nếu **tập khóa được biết trước và hiếm thay đổi**, ta có thể xử lý nhiều công việc tại giai đoạn xây dựng cấu trúc.
+When **the key set is known upfront and rarely changes**, heavy work can happen during structure construction.
 
-**Perfect hashing** tìm cách ánh xạ các khóa thuộc một tập cố định vào những vị trí **không va chạm giữa chính các khóa ấy**. Có các thiết kế hai cấp dựa trên ngẫu nhiên hóa đạt tra cứu `O(1)` xấu nhất và không gian `O(n)` dưới những giả định xây dựng phù hợp.
+**Perfect hashing** maps keys from a fixed set into slots with **zero collisions among those keys**. Randomized two-level designs achieve `O(1)` worst-case lookup and `O(n)` space under suitable build assumptions.
 
-**Minimal perfect hashing** gán đúng `n` khóa đã biết vào `n` chỉ số phân biệt `0..n-1`. Đây là ánh xạ cho **tập khóa cố định**, không tự cung cấp một map động hỗ trợ chèn/xóa tùy ý.
+**Minimal perfect hashing** maps `n` known keys onto `n` distinct indices `0..n-1`. It is an index mapping for a **static set**, not a dynamic map supporting arbitrary inserts and deletes.
 
-### 8.1. Chú ý với khóa không thuộc tập
+### 8.1. Watch Out for Out-of-Set Keys
 
-Một minimal perfect hash có thể trả về một chỉ số **cũng nằm trong `0..n-1`** khi đưa vào khóa không thuộc tập thiết kế. Vì vậy nếu cần tra cứu **chính xác về sự hiện diện**, phải có bước xác minh khóa hoặc một cơ chế kiểm tra thành viên riêng.
+A minimal perfect hash still returns an index **inside `0..n-1`** for keys absent from the build set. If exact **membership queries** are required, you must verify the stored key or use a separate membership check.
 
-Không được coi “trả ra một chỉ số hợp lệ” là bằng chứng khóa tồn tại.
+Never treat "returned a valid index" as proof that a key exists in the set.
 
-### 8.2. Khi nào chọn?
+### 8.2. When to Choose It?
 
-Các bảng ánh xạ cho **từ khóa của ngôn ngữ**, bộ từ điển cố định hoặc danh mục ID chỉ đọc là ví dụ có thể cân nhắc. Lợi thế là tra cứu ít nhánh/không va chạm trên tập thiết kế; đánh đổi là **chi phí xây dựng**, cập nhật khó, và cần thiết kế bước kiểm tra khóa không thuộc tập.
+Mapping tables for **language keywords**, fixed dictionaries, or read-only ID catalogs are good candidates. Benefits include branch-lean/collision-free lookups on the built set; trade-offs are **build time**, hard updates, and checking out-of-set keys.
 
-Trong ứng dụng liên tục thêm/xóa, hash map động thông thường hoặc cấu trúc khác thường thuận tiện hơn.
+For workloads with continuous insertions and deletions, ordinary dynamic hash maps or trees are usually far easier.
 
-## 9. Dữ liệu lớn hoặc lưu trên đĩa: bucket phân tách động
+## 9. Large or Disk-Backed Data: Dynamically Splittable Buckets
 
-Khi dữ liệu nằm trong **các trang lưu trữ ngoài RAM**, mô hình chi phí không chỉ là số phép so sánh khóa mà còn là **số lần truy cập trang/I/O**. Một biến thể như **extendible hashing** có thể dùng thư mục tham chiếu tới bucket và **tách bucket** khi cần, thay vì dời toàn bộ bảng theo một lần mở rộng kích thước.
+When data resides on **external storage pages**, cost is dominated not just by key comparisons, but by **page/I/O accesses**. Variants like **extendible hashing** use a directory pointing to buckets and **split individual buckets** as needed instead of moving the entire table at once.
 
-Ý tưởng khái quát:
+High-level flow:
 
 ```text
-Hash bits của khóa
+Key's hash bits
         │
         ▼
-Thư mục (dùng một số bit prefix)
+Directory (uses prefix bits)
         │
         ▼
-Trang bucket chứa mục
+Bucket page holding entries
 
-Nếu bucket đầy:
-    tách bucket, cập nhật tham chiếu thư mục
-    (đôi khi phải mở rộng thư mục)
+If bucket is full:
+    split bucket, update directory references
+    (occasionally double directory)
 ```
 
-**Ưu điểm:** có thể quản lý tăng trưởng theo bucket/trang, phù hợp một số mô hình truy cập đĩa. **Đánh đổi:** tốn thư mục, có chi phí tách trang và phải bảo đảm tính bền vững, đồng bộ hay khôi phục khi có sự cố.
+**Strengths:** localized page/bucket growth suited to disk-oriented access patterns. **Trade-offs:** directory space, page-split overhead, durability, synchronization, and crash recovery.
 
-Đừng nhầm **extendible hashing** (cấu trúc thư mục/bucket cho lưu trữ) với **consistent hashing** (thường được dùng để phân phối khóa giữa các nút trong một hệ phân tán). Hai khái niệm giải quyết những bài toán khác nhau.
+Do not confuse **extendible hashing** (directory/bucket structure for storage) with **consistent hashing** (distributing keys across nodes in distributed systems). They solve different problems.
 
-Đối với dữ liệu trên đĩa cần **truy vấn theo khoảng**, cây B/B+ có thể phù hợp hơn bảng băm vì tận dụng thứ tự khóa và trang dữ liệu. Cấu trúc “đúng” phụ thuộc dạng truy vấn.
+For disk data requiring **range queries**, B/B+ trees often outperform hash tables by leveraging sorted key order across pages. The "right" structure depends on query shape.
 
-## 10. Bảng so sánh các biến thể theo bốn mục tiêu
+## 10. Comparison Table Across the Four Goals
 
-Các nhận định sau có tính **định hướng thiết kế**. Chúng không thay thế phép đo trên một thư viện, kích thước khóa/giá trị và tập dữ liệu thực tế.
+The summaries below serve as **design guidelines** and do not replace benchmarking with a specific library, key/value size, and real dataset.
 
-| Biến thể | Tải phù hợp và va chạm | Thêm/xóa | Bộ nhớ, locality | Rủi ro độ trễ |
+| Variant | Suitable Load and Collisions | Insert / Delete | Memory and Locality | Latency Risks |
 |---|---|---|---|---|
-| **Chaining kiểu nút** | Cho phép `α>1`; bucket dài gây tra cứu chậm | Xóa nút đơn giản sau khi tìm; thêm thường cấp nút | Overhead nút/con trỏ; locality có thể kém | Truy vấn miss ở chain dài, cấp phát, rehash |
-| **Linear probing** | Ưa bảng còn đủ chỗ; clustering tăng khi tải cao | Chèn dễ hiểu; xóa phải tombstone/dồn lại | Slot liên tiếp, cache-friendly; cần headroom | Probe dài, tombstone, resize |
-| **Robin Hood** | Kiểm soát độ chênh khoảng dò; vẫn cần tải phù hợp | Chèn/xóa có thể dời nhiều mục | Tương đối gọn; địa chỉ mục dễ thay đổi | Đợt dịch chuyển, rehash, probe dài còn có thể xảy ra |
-| **Cuckoo hai lựa chọn** | Lookup kiểm tra ít slot; chèn phụ thuộc đồ thị vị trí | Chèn có thể đẩy dây chuyền/rehash | Một hoặc nhiều bảng, headroom/stash tùy biến thể | **Insert** có thể có spike lớn |
-| **Group probing / flat hash** | Hiệu quả khi locality và nhóm metadata được tận dụng | Cập nhật tuân thủ probe/tombstone | Metadata nhóm + vùng slot liên tiếp | Rehash, cụm probe, chi phí dời mục lớn |
-| **Perfect / minimal perfect hashing** | Khóa cố định, không va chạm trên tập thiết kế | Không thích hợp cập nhật tùy ý | Có thể rất gọn sau xây dựng | Chi phí xây dựng, kiểm tra khóa ngoài tập |
-| **Extendible hashing** | Bucket tách linh hoạt theo trang | Chèn có thể tách bucket/thư mục | Thư mục và trang; tối ưu I/O hơn cache CPU | I/O và đợt tách trang |
+| **Node-based chaining** | Allows `α > 1`; long buckets slow lookups | Simple node deletion after search; insert allocates node | Node/pointer overhead; locality can be poor | Misses on long chains, allocator pauses, rehashes |
+| **Linear probing** | Prefers headroom; clustering spikes at high load | Easy inserts; deletes need tombstones or backward shift | Contiguous slots, cache-friendly; needs spare slots | Long probes, tombstone buildup, resizes |
+| **Robin Hood** | Curbs probe variance; still needs headroom | Inserts/deletes may relocate multiple entries | Fairly compact; entry addresses change readily | Relocation bursts, rehashes, long probes still possible |
+| **Two-choice cuckoo** | Lookups check few slots; inserts depend on placement graph | Inserts can trigger kick chains / rehashes | One or two tables, headroom/stash per variant | **Inserts** can show large spikes |
+| **Group probing / flat hash** | Fast when locality and metadata groups shine | Updates follow probing/tombstone rules | Group metadata + contiguous slots | Rehashes, probe clusters, large value moves |
+| **Perfect / minimal perfect hashing** | Static keys, zero collisions on built set | Unsuited to arbitrary dynamic updates | Can be very compact post-build | Build cost, out-of-set verification |
+| **Extendible hashing** | Buckets split flexibly by page | Inserts may split buckets/directory | Directory and pages; tuned for I/O over CPU cache | I/O and page-split bursts |
 
-Không có “điểm cao nhất” cố định ở mọi cột. Một vài nhận định dùng từ **có thể** vì còn phụ thuộc lựa chọn container trong bucket, chính sách xóa, thuật toán hash và chi tiết phần cứng.
+No single entry wins every column. Words like **may** or **can** appear intentionally because real behavior depends on bucket containers, deletion policies, hash functions, and hardware details.
 
-## 11. Tính bộ nhớ thay vì chỉ đọc `O(n)`
+## 11. Estimating Memory Instead of Only Reading `O(n)`
 
-Giả sử mỗi mục lưu một khóa và một giá trị chiếm tổng cộng `s` byte ở dạng slot, bỏ qua căn chỉnh trong phép tính minh họa.
+Suppose each entry stores a key and value occupying `s` bytes inline in a slot, ignoring alignment for an illustrative calculation.
 
-### 11.1. Open addressing
+### 11.1. Open Addressing
 
-Với `n` mục sống và hệ số tải mục tiêu `α`, số slot cần cấp xấp xỉ:
+With `n` live entries and target load factor `α`, approximate slots needed:
 
 \[
 m\approx\left\lceil\frac{n}{\alpha}\right\rceil.
 \]
 
-Bộ nhớ vùng slot xấp xỉ:
+Approximate slot-array memory:
 
 \[
 B_{\mathrm{slots}}\approx m\cdot s.
 \]
 
-Ví dụ: `n=70.000`, `s=24` byte/mục, chọn mục tiêu `α=0,7`:
+Example: `n = 70,000`, `s = 24` bytes/entry, target `α = 0.7`:
 
 ```text
-m ≈ 70.000 / 0,7 = 100.000 slot
-B_slots ≈ 100.000 × 24 = 2.400.000 byte
+m ≈ 70,000 / 0.7 = 100,000 slots
+B_slots ≈ 100,000 × 24 = 2,400,000 bytes
 
-Nếu chỉ tính vùng slot của các khóa sống:
-70.000 × 24 = 1.680.000 byte
+Slot space for live keys alone:
+70,000 × 24 = 1,680,000 bytes
 
-Chênh lệch vùng slot dự trữ ≈ 720.000 byte
+Spare slot overhead ≈ 720,000 bytes
 ```
 
-Đây là **mô hình minh họa**, chưa tính căn chỉnh, metadata điều khiển, tombstone, allocator, hay việc chọn capacity là lũy thừa của hai. Một container thực có thể cấp `m` khác 100.000.
+This is an **illustrative model**, omitting alignment padding, control metadata, tombstones, allocator overhead, or power-of-two capacity rounding. Real containers may allocate an `m` different from 100,000.
 
 ### 11.2. Chaining
 
-Mô hình sơ bộ:
+Rough model:
 
 \[
 B_{\mathrm{chain}}\approx m\cdot b+n\cdot(s+\ell+a),
 \]
 
-trong đó `b` là chi phí tham chiếu bucket, `\ell` là con trỏ/liên kết mỗi mục và `a` là overhead cấp phát/căn chỉnh trung bình. Tất cả tham số này **phụ thuộc triển khai**.
+where `b` is per-bucket reference size, `\ell` is per-node link pointer, and `a` is average allocator/alignment overhead. All parameters are **implementation-dependent**.
 
-Với giá trị nhỏ và rất nhiều mục, overhead mỗi nút có thể đáng kể. Với giá trị lớn mà cần giữ địa chỉ ổn định, chi phí nút có thể chấp nhận được nếu đổi lại tránh phải di chuyển đối tượng thường xuyên.
+For tiny values and huge counts, per-node overhead can be large. For huge values needing stable addresses, node overhead may be worthwhile to avoid repeatedly copying objects.
 
-### 11.3. Đỉnh bộ nhớ khi rehash
+### 11.3. Peak Memory During Rehashing
 
-Tại thời điểm tăng bảng, có thể tồn tại **cùng lúc bảng cũ và bảng mới**, hoặc một cấu trúc di chuyển tăng dần. Do đó *peak memory* có thể cao hơn nhiều so với bộ nhớ ở trạng thái ổn định.
+When growing a table, **both old and new tables** may exist simultaneously unless incremental migration is used. Thus *peak memory* can substantially exceed steady-state usage.
 
-Khi kiểm tra giới hạn RAM, phải tính cả đỉnh bộ nhớ và thời gian cấp phát, không chỉ giá trị trung bình sau khi rehash xong.
+When checking RAM limits, budget for peak resize memory and allocation time, not merely steady-state averages.
 
-## 12. Độ trễ trung bình và độ trễ đuôi: lý do quyết định có thể đảo chiều
+## 12. Average Latency vs. Tail Latency: Why Decisions Can Flip
 
-Một bảng có thể rất nhanh ở đa số thao tác nhưng thỉnh thoảng rất chậm khi:
+A table can be blazingly fast on most operations yet occasionally stall when:
 
-- Gặp chain/probe dài do va chạm.
-- Thêm mục buộc phải **rehash**.
-- Xóa nhiều rồi phải dọn tombstone hoặc dồn cụm slot.
-- Chèn cuckoo dẫn tới chuỗi di chuyển dài.
-- Bộ cấp phát hoặc quản lý bộ nhớ kích hoạt chi phí không đều.
-- Nhiều luồng tranh chấp cùng khóa hoặc khóa toàn bảng.
+- Hitting a long chain/probe due to collisions.
+- An insert triggers a full **rehash**.
+- Heavy deletes force tombstone cleanup or slot shifting.
+- Cuckoo insertion triggers a long kick chain.
+- The allocator or memory manager hits uneven costs.
+- Threads contend on shared locks or whole-table locks.
 
-### 12.1. Ví dụ chỉ số đo (không phải benchmark thực)
+### 12.1. Illustrative Measurement Example (Not a Real Benchmark)
 
-Giả sử trong một đợt đo minh họa:
+Suppose an illustrative run measures:
 
 ```text
-99 thao tác tra cứu mất 1 đơn vị thời gian
-1 thao tác tra cứu mất 100 đơn vị
+99 lookups take 1 time unit each
+1 lookup takes 100 time units
 
-Trung bình = (99×1 + 1×100)/100 = 1,99 đơn vị
+Mean = (99×1 + 1×100) / 100 = 1.99 units
 ```
 
-Một trung bình dưới 2 đơn vị **che giấu** một thao tác đắt gấp 100 lần. Khi hệ thống có SLA về độ trễ, cần xem phân phối và các phân vị, không chỉ thời gian trung bình.
+A mean under 2 units **hides** an operation 100× slower. Under strict latency SLAs, inspect the full distribution and high percentiles, not just means.
 
-Tuy nhiên, `p99` cũng phải được diễn giải đúng: với 100 phép đo, kết quả phụ thuộc định nghĩa phân vị và quy tắc nội suy. Muốn đánh giá đáng tin cậy, cần đủ số lượng phép đo và báo rõ phương pháp thống kê.
+Still, `p99` must be interpreted properly: on 100 samples, exact values depend on percentile definitions and interpolation rules. Reliable tail estimates require large sample sizes and clear statistical reporting.
 
-### 12.2. Kỳ vọng không phải bảo đảm thời gian thực
+### 12.2. Expectation Is Not a Real-Time Guarantee
 
-- **Kỳ vọng `O(1)`:** chi phí trung bình theo mô hình xác suất của hash/khóa.
-- **Khấu hao `O(1)`:** tổng chi phí trên một chuỗi thao tác được phân bổ, dù một thao tác có thể `O(n)`.
-- **Xấu nhất `O(log n)` của cây cân bằng:** cận toán học cho thao tác phù hợp khi bất biến cân bằng và so sánh được đảm bảo.
+- **Expected `O(1)`:** average cost under a probabilistic hash/key model.
+- **Amortized `O(1)`:** total cost spread across an operation sequence, even though single operations can cost `O(n)`.
+- **Balanced tree worst-case `O(log n)`:** deterministic mathematical bound when balance invariants and comparisons hold.
 
-Nếu thành phần **không chấp nhận spike do rehash**, có thể cân nhắc dự trữ dung lượng, xây dựng bảng trước khi vào pha thời gian thực, dùng cấu trúc có cận xấu nhất rõ ràng hoặc thiết kế tái phân phối tăng dần. Những giải pháp đó lại có chi phí bộ nhớ và độ phức tạp cài đặt.
+If a component **cannot tolerate rehash spikes**, consider pre-reserving capacity, pre-building tables before real-time phases, using structures with explicit worst-case bounds, or incremental rehashing. Those approaches trade extra memory and implementation complexity.
 
-## 13. Ví dụ Python: mô phỏng linear probing, tombstone và rehash
+## 13. Python Example: Simulating Linear Probing, Tombstones, and Rehashing
 
-Mã dưới đây cài một **set số nguyên** bằng open addressing/linear probing. Nó cố ý dùng hàm bucket đơn giản `key % capacity` để minh họa va chạm và đường dò. Đây **không** phải một hash set production hoặc một cơ chế chống đầu vào đối kháng.
+The code below implements an **integer set** using open addressing with linear probing. It intentionally uses a simple bucket rule `key % capacity` to highlight collisions and probe paths. It is **not** a production hash set or defense against adversarial inputs.
 
-Hợp đồng:
+Contract:
 
-- Mỗi khóa khác nhau có tối đa một slot OCCUPIED.
-- `add(k)` trả `True` nếu tạo mục mới, `False` nếu đã có.
-- `discard(k)` xóa nếu có và trả boolean.
-- `contains(k)` phải tiếp tục qua tombstone, nhưng dừng khi gặp `EMPTY`.
-- Trước khi thêm khóa mới, nếu độ chiếm dụng hiệu dụng cao, bảng **rehash** để dọn tombstone hoặc tăng capacity.
+- Each distinct key holds at most one OCCUPIED slot.
+- `add(k)` returns `True` if newly added, `False` if already present.
+- `discard(k)` removes if present and returns a boolean.
+- `contains(k)` must probe past tombstones, stopping only at `EMPTY`.
+- Before adding a new key, if effective occupancy is high, the table **rehashes** to clear tombstones or grow capacity.
 
 ```python
 from __future__ import annotations
@@ -487,8 +487,8 @@ class ToyLinearProbingSet:
         return self._find(key) is not None
 
     def _place_without_resize(self, key: int) -> None:
-        # Chỉ gọi với khóa chưa tồn tại; còn ít nhất một slot
-        # EMPTY hoặc DELETED.
+        # Only called for keys not yet present; at least one
+        # EMPTY or DELETED slot exists.
         first_deleted: int | None = None
         for pos in self._positions(key):
             slot = self._slots[pos]
@@ -502,7 +502,7 @@ class ToyLinearProbingSet:
                 self._size += 1
                 return
 
-        # Phòng trường hợp không còn EMPTY nhưng còn tombstone.
+        # Fallback if no EMPTY slots remain yet tombstones exist.
         if first_deleted is not None:
             self._slots[first_deleted] = key
             self._deleted -= 1
@@ -524,12 +524,12 @@ class ToyLinearProbingSet:
         if self.contains(key):
             return False
 
-        # Ngưỡng 70% chỉ phục vụ ví dụ, không phải hằng số chung.
+        # 70% threshold is illustrative only, not a universal constant.
         if 10 * (self._size + self._deleted + 1) >= 7 * self.capacity:
             if 10 * (self._size + 1) >= 7 * self.capacity:
-                self._rehash(2 * self.capacity)  # khóa sống quá nhiều
+                self._rehash(2 * self.capacity)  # too many live keys
             else:
-                self._rehash(self.capacity)      # chủ yếu tombstone
+                self._rehash(self.capacity)      # mostly tombstones
 
         self._place_without_resize(key)
         return True
@@ -557,45 +557,45 @@ assert len(s) == 3
 assert s.contains(18)
 assert not s.add(10)
 
-# Trong bản đồ chơi: 2,10,18 đều có bucket gốc 2.
+# In this toy map: 2, 10, 18 all share home bucket 2.
 assert s.discard(10)
 assert not s.contains(10)
-assert s.contains(18)         # phải dò xuyên qua tombstone
+assert s.contains(18)         # must probe through tombstone
 
-assert s.add(26)              # có thể tái dùng slot đã xóa
+assert s.add(26)              # can reuse deleted slot
 assert sorted(s) == [2, 18, 26]
 assert len(s) == 3
 
 for value in range(30, 80):
-    s.add(value)              # kích hoạt resize ở các ngưỡng
+    s.add(value)              # triggers resizes at thresholds
 assert all(s.contains(v) for v in range(30, 80))
 assert len(s) == 53
 ```
 
-### 13.1. Bất biến then chốt
+### 13.1. Key Invariants
 
-| Bất biến | Vì sao cần? |
+| Invariant | Why Needed? |
 |---|---|
-| `0 ≤ size ≤ capacity` | Không có quá một mục sống/slot |
-| `0 ≤ deleted ≤ capacity-size` | Đếm tombstone không âm và không trùng với mục sống |
-| `size` bằng số slot chứa khóa thật | `len` và điều kiện tải đúng |
-| Trên đường dò tới khóa sống không có slot `EMPTY` trước nó | Tra cứu mới không dừng sai |
-| Sau rehash, tất cả khóa sống được đặt lại theo capacity mới | Không mất khóa khi đổi số slot |
-| Khóa trùng không tạo thêm slot OCCUPIED | Đảm bảo set có phần tử duy nhất |
+| `0 ≤ size ≤ capacity` | At most one live entry per slot |
+| `0 ≤ deleted ≤ capacity - size` | Non-negative tombstone count disjoint from live entries |
+| `size` equals count of slots holding real keys | Keeps `len` and load checks accurate |
+| No `EMPTY` slot appears before a live key along its probe path | Prevents lookups from stopping early |
+| After rehash, all live keys are re-placed under new capacity | No keys lost when capacity changes |
+| Duplicate keys never allocate another OCCUPIED slot | Preserves set uniqueness |
 
-**Chi phí:** khi tải được kiểm soát và phân bố hash/thăm dò phù hợp, các thao tác thường có chi phí kỳ vọng thấp. Một lần `_rehash` phải duyệt và tái chèn các khóa sống, có thể tốn `O(n)` hoặc hơn trong một lần thực thi nếu phân bố rất bất lợi. `__iter__` quét toàn bộ vùng slot `O(m)`, không chỉ `O(n)`, bởi các vị trí `EMPTY/DELETED` cũng phải được xem xét.
+**Cost:** with controlled load and good hash/probe spread, operations typically have low expected cost. One `_rehash` iterates and re-inserts all live keys, taking `O(n)` or more in a single call under unfavorable distributions. `__iter__` scans the entire slot array in `O(m)` rather than `O(n)`, because `EMPTY/DELETED` slots must be inspected too.
 
-### 13.2. Giới hạn ví dụ
+### 13.2. Example Limitations
 
-- Đây là **mã minh họa tuần tự**, không an toàn cho đa luồng và không xử lý mọi trường hợp ứng dụng.
-- Hàm `key % capacity` được chọn vì dễ tính tay, **không phải hàm hash đủ tốt cho dữ liệu tùy ý**.
-- Kiểu khóa giới hạn số nguyên; phần kiểm tra ở `add` không thay thế kiểm soát API cho mọi đường gọi trong một thư viện tổng quát.
-- `_rehash` cấp lại mảng và lưu danh sách khóa tạm, nên **đỉnh bộ nhớ** có thể cao hơn trạng thái thường.
-- Để đánh giá một thư viện thật, hãy kiểm thử dữ liệu phân bố thực, các cận độ trễ và luật hiệu lực iterator/con trỏ của chính thư viện.
+- **Sequential demo code**, not thread-safe and not covering full production requirements.
+- `key % capacity` is chosen for hand calculation, **not a robust hash for arbitrary inputs**.
+- Keys are restricted to integers; type checks in `add` do not replace full API validation in general libraries.
+- `_rehash` allocates a new array and temporary key list, pushing **peak memory** above steady state.
+- When evaluating real libraries, test on realistic data distributions, latency bounds, and the library's own iterator/pointer invalidation rules.
 
-## 14. Ví dụ C++: thiết lập tải mục tiêu trước khi thêm hàng loạt
+## 14. C++ Example: Configuring Target Load Before Bulk Insertion
 
-Với `std::unordered_map` trong C++, API cho phép cấu hình hệ số tải cực đại và đặt trước dung lượng bucket tương ứng. Ví dụ C++17:
+With `std::unordered_map` in C++, the API lets callers configure maximum load factor and pre-reserve corresponding bucket capacity. C++17 example:
 
 ```cpp
 #include <cassert>
@@ -605,7 +605,7 @@ Với `std::unordered_map` trong C++, API cho phép cấu hình hệ số tải 
 int main() {
     std::unordered_map<std::string, int> score;
 
-    // Đây là chính sách tải, không phải bảo đảm thời gian O(1) xấu nhất.
+    // This sets load policy, not an O(1) worst-case time guarantee.
     score.max_load_factor(0.70f);
     score.reserve(10000);
 
@@ -622,157 +622,157 @@ int main() {
 }
 ```
 
-**Ý nghĩa:**
+**Implications:**
 
-- `max_load_factor` điều chỉnh chính sách tải của container; không phải đo tốc độ trực tiếp.
-- `reserve` có thể giảm số lần rehash khi biết trước số mục, nhưng **không loại bỏ va chạm** hay mọi chi phí đắt.
-- API `std::unordered_map` không yêu cầu cài đặt phải là một chiến lược open addressing cụ thể; không suy ra luật con trỏ/iterator từ ví dụ Python phía trên.
-- Với `std::unordered_map`, rehash có thể làm mất hiệu lực **iterator** nhưng không làm mất hiệu lực **tham chiếu/con trỏ tới phần tử hiện có** chỉ do rehash theo quy tắc chuẩn; phần tử bị xóa vẫn hết hiệu lực.
-- Nếu cần container dạng flat/Robin Hood/cuckoo, phải chọn thư viện cung cấp API và các bảo đảm tương ứng; không chỉ đổi giá trị `max_load_factor` mà biến `unordered_map` thành biến thể khác.
+- `max_load_factor` tunes container load policy; it is not a direct speed guarantee.
+- `reserve` cuts down rehashes when entry counts are known upfront, yet **does not eliminate collisions** or expensive operations.
+- The `std::unordered_map` specification does not mandate open addressing; never infer pointer/iterator rules from the Python open-addressing example above.
+- For `std::unordered_map`, rehashing can invalidate **iterators**, yet standard rules preserve **references/pointers to existing elements** across rehashes alone; erased elements are still invalidated.
+- If you need flat/Robin Hood/cuckoo containers, pick a library providing that implementation and its guarantees; changing `max_load_factor` alone never turns `unordered_map` into another variant.
 
-## 15. Quy trình lựa chọn có thể áp dụng
+## 15. A Practical Selection Process
 
-Hãy ghi yêu cầu thành một **hợp đồng tải công việc**, rồi quyết định theo các bước sau.
+Document requirements as a **workload contract**, then decide step by step:
 
-### Bước 1 — Xác định loại khóa và tính chính xác
+### Step 1 — Identify Key Type and Exactness
 
-Khóa là số nguyên nhỏ, có miền liên tiếp? Nếu vậy, **mảng trực tiếp hoặc bitset** có thể tránh hash và va chạm. Nếu khóa là chuỗi dài/ID tùy ý, cần xem chi phí hash và equality. Nếu cần duyệt khóa có thứ tự, cân nhắc **cây cân bằng hoặc mảng sắp xếp** thay vì cố ép bảng băm.
+Are keys small, contiguous integers? If so, **direct arrays or bitsets** avoid hashing and collisions altogether. If keys are long strings or arbitrary IDs, check hash and equality costs. If ordered traversal is required, consider **balanced trees or sorted arrays** instead of forcing a hash table.
 
-### Bước 2 — Ước lượng `n` và phân bố tải
+### Step 2 — Estimate `n` and Load Distribution
 
-Ước lượng số khóa sống tối đa, kích thước bảng `m`, `α=n/m` và chi phí slot dự trữ. Với open addressing có xóa, đo thêm `(n+d)/m`. Nếu bảng sẽ thường xuyên gần đầy, cần cân nhắc tăng capacity hoặc đổi biến thể.
+Estimate peak live keys, table size `m`, `α = n / m`, and spare slot overhead. For open addressing with deletions, also track `(n + d) / m`. If the table will hover near full, increase capacity or switch variants.
 
-### Bước 3 — Phân loại thao tác chủ đạo
+### Step 3 — Classify Dominant Operations
 
-- **Đọc áp đảo, khóa nhỏ, ít xóa:** flat/group probing có thể hiệu quả nhờ locality.
-- **Chèn/xóa nhiều, cần ổn định handle:** chaining kiểu nút có thể thuận tiện nếu container cam kết ổn định địa chỉ phù hợp.
-- **Rất quan tâm số slot khi lookup:** cuckoo có thể phù hợp ở pha đọc; phải chấp nhận chi phí chèn bất thường.
-- **Tập khóa gần như tĩnh:** perfect/minimal perfect hashing đáng cân nhắc sau khi tính chi phí xây dựng và kiểm tra khóa không thuộc tập.
-- **Dữ liệu nằm trên đĩa:** xem mô hình I/O, trang bucket/extendible hashing và truy vấn phạm vi.
+- **Read-dominated, small keys, rare deletes:** flat/group probing shines via locality.
+- **Frequent inserts/deletes, handle stability required:** node-based chaining works well if the container guarantees address stability.
+- **Strict slot-count cap per lookup:** cuckoo fits the read path, provided irregular insert costs are acceptable.
+- **Nearly static key sets:** perfect/minimal perfect hashing pays off once build costs and out-of-set verification are accounted for.
+- **Disk-resident data:** consider I/O models, bucket/extendible hashing, and whether range queries require B+ trees.
 
-### Bước 4 — Định nghĩa yêu cầu độ trễ
+### Step 4 — Specify Latency Requirements
 
-Nếu có SLO `p99` hoặc giới hạn xấu nhất, đo cả **miss**, **insert**, **erase**, **rehash** và thời điểm gần ngưỡng tải. Nếu không cho phép spike, cần kế hoạch tránh hoặc giới hạn tác động của cấp lại bảng — có thể phải hy sinh bộ nhớ hoặc dùng cấu trúc có cận xấu nhất rõ hơn.
+Under `p99` SLOs or strict worst-case limits, measure **misses**, **inserts**, **erases**, **rehashes**, and behavior near resize thresholds. If spikes are unacceptable, plan to prevent or bound rehash pauses—potentially trading extra RAM or choosing a structure with tighter worst-case bounds.
 
-### Bước 5 — Xem iterator, đồng thời và bảo mật
+### Step 5 — Check Iterators, Concurrency, and Security
 
-- Ai giữ tham chiếu đến mục? Việc di chuyển mục có được phép không?
-- Có nhiều reader/writer cùng truy cập không? Bản thân hash tốt **không làm cấu trúc thread-safe**.
-- Khóa có đến từ nguồn không tin cậy không? Nếu có, kiểm tra phòng vệ trước *hash flooding*.
-- Có cần giữ thứ tự chèn không? Một số **ordered hash map** duy trì thứ tự bằng cấu trúc bổ sung, nhưng đó là **hợp đồng khác** và có thêm chi phí.
+- Who holds references to entries? Are entry relocations allowed?
+- Are there concurrent readers/writers? A good hash alone **does not make a structure thread-safe**.
+- Do keys come from untrusted sources? Check defenses against *hash flooding*.
+- Must insertion order be preserved? **Ordered hash maps** maintain order via auxiliary links, which is a **different contract** with extra overhead.
 
-### Bước 6 — Đo trên tập dữ liệu thật
+### Step 6 — Benchmark on Real Datasets
 
-Đo **trung bình, p95/p99**, số bước probe/độ dài chain, số lần rehash, thời gian peak và bộ nhớ thực (bao gồm peak). Thử cả khóa có cấu trúc, phân bố thưa/dày, chu kỳ thêm–xóa và kích thước mục thực tế.
+Measure **mean, p95/p99**, probe steps/chain lengths, rehash counts, peak time, and real memory (including peak). Test structured keys, sparse/dense distributions, insert–delete churn cycles, and realistic entry sizes.
 
-## 16. Bốn tình huống chọn cấu trúc
+## 16. Four Structure-Selection Scenarios
 
-### Tình huống A — Cache nhỏ, rất nhiều đọc
+### Scenario A — Small, Read-Heavy Cache
 
-Một dịch vụ tra cứu cấu hình có khoảng 50.000 khóa ngắn, hiếm khi xóa và phần lớn truy vấn là lookup. Bộ nhớ cần gọn, dữ liệu phù hợp giữ liên tiếp.
+A config lookup service holds ~50,000 short keys, rarely deletes, and serves mostly lookups. Memory should be tight and contiguous.
 
-**Hướng cân nhắc:** flat/group probing hoặc một hash map được tối ưu cho cache locality. Dự trữ đủ capacity, đo hit/miss và p99; so sánh với cây/mảng sắp xếp nếu cần thứ tự. Không thể cam kết flat nhanh hơn nếu dữ liệu giá trị rất lớn hoặc workload khác hẳn.
+**Direction:** flat/group probing or a hash map tuned for cache locality. Pre-reserve capacity, benchmark hits/misses and p99; compare against sorted arrays/trees if ordering is needed. Do not assume flat maps always win if values are huge or workloads differ.
 
-### Tình huống B — Bảng phiên liên tục chèn/xóa
+### Scenario B — High-Churn Session Table
 
-Một dịch vụ tạo rồi hủy hàng chục nghìn phiên mỗi phút. Nếu dùng open addressing có tombstone mà không dọn, hiệu năng miss có thể xấu đi dù số phiên sống ổn định.
+A service creates and destroys tens of thousands of sessions per minute. Open addressing with tombstones and no cleanup degrades miss performance even when live session count stays flat.
 
-**Hướng cân nhắc:** chaining hoặc biến thể open addressing có chính sách dọn tombstone/backward shift được kiểm chứng. Đo số tombstone theo thời gian và độ trễ sau các chu kỳ churn, không chỉ lúc bảng mới tạo.
+**Direction:** chaining or an open-addressing variant with verified tombstone cleanup/backward shift. Measure tombstone accumulation and latency after heavy churn cycles, not just on a fresh table.
 
-### Tình huống C — Bảng ánh xạ cần giữ handle đến mục
+### Scenario C — Mapping Table Requiring Stable Entry Handles
 
-Các thành phần khác giữ con trỏ ổn định đến mục và thường yêu cầu thêm/xóa khóa khác.
+External components keep stable pointers to entries while other keys are constantly inserted or deleted.
 
-**Hướng cân nhắc:** ưu tiên container có bảo đảm **ổn định con trỏ/tham chiếu** phù hợp (ví dụ một số container node-based); xem rõ trường hợp rehash và xóa chính mục. Open addressing dạng flat/Robin Hood hay dời mục thường không phù hợp nếu caller dùng địa chỉ cũ mà không cập nhật.
+**Direction:** favor containers providing appropriate **pointer/reference stability** (such as certain node-based containers); check rules for rehashing and deleting the referenced entry itself. Flat/Robin Hood open addressing that moves entries typically breaks callers caching raw addresses.
 
-### Tình huống D — Danh mục từ khóa cố định
+### Scenario D — Fixed Keyword Catalog
 
-Một bộ phân tích cú pháp cần tra cứu hàng trăm từ khóa đã được xác định khi build ứng dụng, hầu như không thay đổi.
+A parser looks up hundreds of keywords fixed at build time that almost never change.
 
-**Hướng cân nhắc:** mảng sắp xếp, perfect hashing hoặc minimal perfect hashing kết hợp kiểm tra thành viên. Trả chi phí xây dựng một lần có thể hợp lý hơn duy trì bảng băm động. Nhưng nếu thường xuyên thêm từ khóa ngoài lúc xây dựng, lợi thế sẽ giảm.
+**Direction:** sorted arrays, perfect hashing, or minimal perfect hashing paired with membership verification. Paying a one-time build cost beats maintaining a dynamic hash table. If keywords are frequently added at runtime, that advantage shrinks.
 
-## 17. Sai lầm thường gặp
+## 17. Common Mistakes
 
-| Nhận định sai | Cách hiểu chính xác |
+| Mistake | Accurate Understanding |
 |---|---|
-| “Hệ số tải 90% luôn tốt vì tiết kiệm RAM.” | Với một số dạng probing, tìm slot trống hoặc tra cứu miss có thể rất đắt khi gần đầy. |
-| “Chaining không bao giờ va chạm.” | Chaining **xử lý** va chạm bằng bucket có nhiều mục; chain dài vẫn gây chậm. |
-| “Chaining cần `α<1`.” | Một bucket có thể chứa nhiều mục, nên `α>1` vẫn hợp lệ. |
-| “Open addressing chỉ cần xem `n/m`.” | Tombstone có thể làm số slot phải dò lớn hơn mức live load gợi ý. |
-| “Xóa slot bị chiếm bằng cách đặt EMPTY là luôn đúng.” | Có thể cắt đứt đường dò tới khóa khác; cần tombstone hoặc dồn lại đúng quy tắc. |
-| “Robin Hood giúp insert luôn `O(1)` xấu nhất.” | Chèn có thể hoán đổi/dời nhiều mục và resize; không có bảo đảm chung như vậy. |
-| “Cuckoo luôn chèn trong hai bước.” | Hai vị trí ứng viên giúp lookup cơ bản; insert có thể có chuỗi đẩy hoặc rehash. |
-| “Fingerprint ngắn đủ để kết luận hai khóa giống nhau.” | Vẫn phải kiểm tra equality của khóa thật. |
-| “Perfect hashing hỗ trợ thêm/xóa động miễn phí.” | Lợi thế chủ yếu dành cho tập khóa được xác định khi xây dựng. |
-| “Minimal perfect hash trả chỉ số hợp lệ nghĩa là khóa có mặt.” | Khóa ngoài tập cũng có thể nhận một chỉ số; cần xác minh thành viên. |
-| “`O(1)` kỳ vọng nghĩa là p99 luôn thấp.” | Độ trễ đuôi còn phụ thuộc phân bố, rehash, cấp phát và môi trường chạy. |
-| “Dự trữ trước capacity làm mọi insert đều `O(1)`.” | Giảm rehash không xóa va chạm và không loại chi phí của từng khóa. |
-| “Mọi hash map đều giữ địa chỉ phần tử ổn định.” | Tùy node-based/flat, thao tác di chuyển và hợp đồng thư viện. |
-| “Hash map tự thread-safe nếu hash function tốt.” | Truy cập đồng thời cần cơ chế đồng bộ và giao thức riêng. |
-| “Cứ gọi là bảng băm thì bộ nhớ chỉ bằng kích thước các mục sống.” | Còn bucket, slot rỗng, metadata, tombstone, overhead nút và peak rehash. |
+| "A 90% load factor is always good to save RAM." | Under some probing schemes, finding empty slots or misses becomes very costly near full capacity. |
+| "Chaining never has collisions." | Chaining **resolves** collisions via multi-entry buckets; long chains still hurt speed. |
+| "Chaining requires `α < 1`." | One bucket holds multiple items, so `α > 1` is valid. |
+| "Open addressing only needs to watch `n / m`." | Tombstones can make effective probe occupancy much higher than live load suggests. |
+| "Deleting an occupied slot by setting it to EMPTY always works." | Can sever probe paths to later keys; use tombstones or proper slot shifting. |
+| "Robin Hood guarantees `O(1)` worst-case inserts." | Insertions can swap/shift many entries and resize; no such general bound exists. |
+| "Cuckoo always inserts in two steps." | Two candidates bound basic lookups; inserts can trigger kick chains or rehashes. |
+| "A short fingerprint proves two keys are equal." | Actual key equality must still be checked. |
+| "Perfect hashing gives free dynamic inserts/deletes." | Its benefits target key sets known at build time. |
+| "Minimal perfect hash returning a valid index means the key exists." | Out-of-set keys still map to indices; membership verification is required. |
+| "Expected `O(1)` means p99 is always low." | Tail latency also reflects skew, rehashes, allocators, and runtime noise. |
+| "Reserving capacity upfront makes every insert `O(1)`." | Avoiding resizes does not eliminate collisions or per-key costs. |
+| "Every hash map keeps element addresses stable." | Depends on node-based vs. flat layout, moves, and container contract. |
+| "A hash map is thread-safe if its hash function is good." | Concurrent access requires explicit synchronization and protocols. |
+| "A hash table's memory equals only the size of live entries." | Also count buckets, empty slots, metadata, tombstones, node overhead, and rehash peaks. |
 
-## 18. Bài tập tự luyện và gợi ý
+## 18. Practice Exercises and Hints
 
-**Bài 1 — So sánh tải.** Một bảng chaining có `n=3.000` mục và `m=1.000` bucket. Một bảng open addressing có `n=750` mục và `m=1.000` slot. Tính `α` của mỗi bảng và cho biết trạng thái nào hợp lệ.
+**Exercise 1 — Comparing Load.** A chaining table has `n = 3,000` entries and `m = 1,000` buckets. An open-addressing table has `n = 750` entries and `m = 1,000` slots. Compute `α` for each and state which states are valid.
 
-*Gợi ý:* Chaining `α=3` vẫn hợp lệ, open addressing `α=0,75` hợp lệ. Không thể so sánh hiệu năng chỉ bằng giá trị `α` mà không biết biến thể.
+*Hint:* Chaining `α = 3` is valid, and open addressing `α = 0.75` is valid. You cannot compare performance by `α` alone without knowing the variant.
 
-**Bài 2 — Tải hiệu dụng.** Open addressing có 1.000 slot, 600 mục sống và 250 tombstone. Tính tải sống và tải hiệu dụng. Vì sao tra cứu miss có thể dài hơn dự đoán chỉ từ `α_{\mathrm{live}}`?
+**Exercise 2 — Effective Occupancy.** Open addressing has 1,000 slots, 600 live entries, and 250 tombstones. Compute live load and effective occupancy. Why can misses take longer than `α_{\mathrm{live}}` alone predicts?
 
-*Gợi ý:* Lần lượt 0,60 và 0,85. Phải dò qua tombstone vì không được coi đó là điểm dừng EMPTY.
+*Hint:* 0.60 and 0.85 respectively. Lookups must probe past tombstones instead of stopping as at EMPTY.
 
-**Bài 3 — Bảo toàn đường dò.** Với linear probing, `A`, `B`, `C` cùng hash tới slot 2 và được đặt ở slot 2,3,4. Nếu xóa `B` tại slot 3, điều gì sai khi đặt slot 3 thành EMPTY?
+**Exercise 3 — Preserving Probe Paths.** In linear probing, `A`, `B`, `C` all hash to slot 2 and sit at slots 2, 3, 4. If deleting `B` sets slot 3 to EMPTY, what breaks?
 
-*Gợi ý:* Tra cứu `C` từ slot 2 có thể dừng ở slot 3 vì tưởng chưa từng có phần tử đi xa hơn. Dùng tombstone hoặc dồn lại đúng luật.
+*Hint:* Looking up `C` from slot 2 stops at slot 3 thinking no item probed farther. Use tombstones or valid backward shifting.
 
-**Bài 4 — Bộ nhớ minh họa.** Có `n=80.000` mục, mỗi slot 32 byte và muốn `α=0,8`. Ước lượng số slot và vùng nhớ slot, chưa tính metadata/allocator.
+**Exercise 4 — Memory Illustration.** Given `n = 80,000` entries, 32 bytes per slot, and target `α = 0.8`, estimate slot count and slot storage ignoring metadata/allocator overhead.
 
-*Gợi ý:* `m≈100.000`; vùng slot khoảng 3.200.000 byte. Đây không phải mức cấp phát chính xác của mọi thư viện.
+*Hint:* `m ≈ 100,000`; slot storage roughly `3,200,000` bytes. This is not the exact allocation of every library.
 
-**Bài 5 — Robin Hood.** Trong một slot, khóa mới đã dò 7 bước, khóa đang giữ slot chỉ dò 1 bước. Theo ý tưởng Robin Hood, điều gì có thể xảy ra và lợi ích dự kiến là gì?
+**Exercise 5 — Robin Hood.** At a slot, a new key has probed 7 steps while the resident key probed only 1 step. Under Robin Hood, what happens and what is the expected benefit?
 
-*Gợi ý:* Hoán đổi hai khóa, cho khóa bị đẩy tiếp tục tìm vị trí. Ý tưởng giảm độ chênh lệch khoảng dò, đổi lại chèn phức tạp hơn.
+*Hint:* Swap the two keys and carry the displaced key onward. This reduces probe distance skew at the expense of more complex insertions.
 
-**Bài 6 — Cuckoo.** Vì sao lookup trong cuckoo cơ bản có thể kiểm tra ít vị trí, nhưng một lần insert vẫn có thể gây độ trễ lớn?
+**Exercise 6 — Cuckoo.** Why can basic cuckoo lookup inspect few slots while an insert can still cause high latency?
 
-*Gợi ý:* Lookup xem hai vị trí ứng viên; khi cả hai đã có mục, insert phải đẩy khóa cũ theo chuỗi hoặc rehash.
+*Hint:* Lookup checks two candidate positions; when both are occupied, insert must evict resident keys along a chain or rehash.
 
-**Bài 7 — Perfect hash.** Một minimal perfect hash xây trên tập 1.000 từ khóa trả chỉ số 123 với chuỗi lạ không thuộc tập. Có thể kết luận chuỗi ấy đã được lưu không?
+**Exercise 7 — Perfect Hash.** A minimal perfect hash built on 1,000 keywords returns index 123 for an unseen string outside the set. Can we conclude that string was stored?
 
-*Gợi ý:* Không. Minimal perfect chỉ đảm bảo không va chạm trên **tập đã biết**; khóa ngoài tập cần kiểm tra riêng.
+*Hint:* No. Minimal perfect hashing guarantees zero collisions only on the **known set**; unseen keys require separate verification.
 
-**Bài 8 — Churn.** Hai bảng đều có 5.000 khóa sống. Bảng thứ nhất vừa xây xong, bảng thứ hai trải qua 100.000 lần thêm–xóa và còn nhiều tombstone. Vì sao hiệu năng có thể khác dù `n` bằng nhau?
+**Exercise 8 — Churn.** Two tables both hold 5,000 live keys. The first was just built, while the second endured 100,000 inserts/deletes and holds many tombstones. Why can performance differ despite equal `n`?
 
-*Gợi ý:* Số slot DELETED, cấu trúc cụm probe, cache và resize/cleanup khác nhau; cần đo cả effective occupancy.
+*Hint:* DELETED slot counts, probe cluster structure, cache behavior, and cleanup/resize history differ; measure effective occupancy too.
 
-**Bài 9 — p99.** Một thư viện có lookup trung bình thấp nhưng có một số thao tác rất chậm do probe dài. Với dịch vụ có SLO độ trễ nghiêm ngặt, nên đo thêm gì và cân nhắc đánh đổi nào?
+**Exercise 9 — p99.** A library has low mean lookup yet suffers occasional very slow lookups from long probes. For a service with strict latency SLOs, what else should be measured and what trade-offs exist?
 
-*Gợi ý:* Đo p95/p99, miss/hit, probe length và spike resize; có thể chấp nhận thêm bộ nhớ để giảm tải hoặc chọn cấu trúc có cận xấu nhất rõ hơn.
+*Hint:* Measure p95/p99, hits/misses, probe lengths, and resize spikes; you might spend more RAM to lower load or pick a structure with tighter worst-case bounds.
 
-**Bài 10 — Iterator.** Vì sao một ứng dụng đang giữ con trỏ tới mục của flat hash map có thể gặp lỗi sau khi rehash, trong khi một container node-based có thể có bảo đảm khác?
+**Exercise 10 — Iterators.** Why can an application holding a pointer to an entry in a flat hash map crash after a rehash, whereas a node-based container may give a different guarantee?
 
-*Gợi ý:* Flat có thể di chuyển đối tượng khi thay vùng slot; node-based có thể giữ nút ở địa chỉ cũ tùy hợp đồng. Không suy đoán nếu chưa đọc quy tắc container.
+*Hint:* Flat maps relocate entries when replacing the slot array; node-based containers can leave heap nodes at stable addresses per contract. Never guess without reading container rules.
 
-**Bài 11 — Mở rộng.** Một map có `n=100.000` mục và phải cấp bảng mới rồi phân phối lại tất cả các mục. Chi phí của riêng thao tác rehash thuộc bậc nào? Vì sao không mâu thuẫn với kết luận insert khấu hao `O(1)`?
+**Exercise 11 — Growth.** A map has `n = 100,000` entries and must allocate a new table and redistribute everything. What order is the cost of that single rehash? Why doesn't this contradict amortized `O(1)` insertion?
 
-*Gợi ý:* Rehash thường tốn ít nhất `\Omega(n)` công việc và thường được mô hình hóa `O(n)` với giả định hash hợp lý. Khấu hao phân bổ chi phí của vài lần rehash qua nhiều lần insert.
+*Hint:* Rehashing takes at least `\Omega(n)` work and is typically modeled as `O(n)` under reasonable hashing. Amortization spreads occasional rehash costs across many insertions.
 
-**Bài 12 — Chọn cấu trúc theo cập nhật.** Một cache chèn/xóa khóa liên tục, giữ con trỏ tới phần tử và muốn tránh dời đối tượng lớn. Bạn sẽ ưu tiên nghiên cứu nhóm biến thể nào trước?
+**Exercise 12 — Choosing by Updates.** A cache inserts/deletes keys constantly, retains pointers to entries, and wants to avoid moving large objects. Which variant family would you investigate first?
 
-*Gợi ý:* Chaining/node-based với bảo đảm reference stability phù hợp; so chi phí cấp phát, pointer overhead và cache miss.
+*Hint:* Chaining/node-based containers with matching reference-stability guarantees; weigh allocation costs, pointer overhead, and cache misses.
 
-**Bài 13 — Khóa nhỏ, ít xóa.** Một bản đồ khóa nguyên nhỏ → giá trị 16 byte, chủ yếu đọc, có thể thay đổi số mục ít lần. Vì sao group probing/flat hashing có thể cạnh tranh tốt với chaining?
+**Exercise 13 — Small Keys, Rare Deletes.** A map from small integer keys to 16-byte values is read-heavy and changes size rarely. Why can group probing / flat hashing compete strongly with chaining?
 
-*Gợi ý:* Vùng slot liên tiếp, metadata nhóm và ít lần cấp phát nút; nhưng cần đo thực tế và tính headroom.
+*Hint:* Contiguous slots, group metadata, and fewer node allocations; still benchmark in practice and account for headroom.
 
-**Bài 14 — Khóa không tin cậy.** Hệ thống nhận khóa chuỗi tùy ý từ bên ngoài và dùng bảng băm nhanh nhưng không có phòng vệ khác. Khi chọn biến thể, vì sao phải bổ sung yêu cầu về hash flooding và giới hạn tài nguyên?
+**Exercise 14 — Untrusted Keys.** A system receives arbitrary string keys from external clients and uses a fast hash table without extra defenses. When picking a variant, why must hash-flooding defenses and resource limits be included?
 
-*Gợi ý:* Va chạm có chủ đích có thể tạo probe/chain dài và tiêu tốn CPU; tải bình thường không phản ánh trường hợp đối kháng.
+*Hint:* Crafted collisions create long probes/chains and burn CPU; normal workloads do not expose adversarial behavior.
 
-**Bài 15 — Chọn theo lưu trữ.** Dữ liệu lớn nằm trên ổ lưu trữ, workload tra cứu chính xác theo khóa và thường thêm mục. Vì sao extendible hashing đáng cân nhắc hơn chỉ dùng một mảng hash phẳng trong RAM?
+**Exercise 15 — Choosing by Storage.** Large datasets live on disk under exact-key lookups and frequent insertions. Why is extendible hashing worth considering over a flat in-RAM hash array?
 
-*Gợi ý:* Có thể tách bucket/trang theo nhu cầu và tối ưu số lần I/O; phải xét chi phí thư mục, split, khôi phục. Nếu còn cần truy vấn theo khoảng, B+ tree cũng đáng cân nhắc.
+*Hint:* It splits buckets/pages on demand and optimizes I/O counts; weigh directory cost, splits, and recovery. If range queries are also needed, consider B+ trees as well.
 
 ---
 
-**Điểm cần nắm:** Chọn biến thể bảng băm là bài toán **đồng thời tối ưu tải, cập nhật, bộ nhớ và độ trễ**. **Chaining** dễ quản lý nút và xóa; **open addressing/linear probing** tận dụng slot liên tiếp nhưng nhạy với tải cao và tombstone; **Robin Hood** cân bằng khoảng dò bằng di chuyển mục; **cuckoo** ưu tiên số vị trí tra cứu nhưng có thể chèn tốn kém; **group probing** tận dụng metadata và locality; **perfect hashing** hợp với khóa cố định. Hãy tính `α` và độ chiếm dụng hiệu dụng, xem chi phí dời/cấp phát, kiểm tra tính ổn định tham chiếu và đo **p95/p99, peak memory, rehash** trước khi kết luận.
+**Key Points:** Choosing a hash table variant means **jointly balancing load, updates, memory, and latency**. **Chaining** simplifies node management and deletion; **open addressing / linear probing** leverages contiguous slots yet is sensitive to high load and tombstones; **Robin Hood** evens probe lengths via swaps; **cuckoo** bounds lookup positions at the cost of complex inserts; **group probing** leverages metadata and locality; **perfect hashing** suits static key sets. Compute `α` and effective occupancy, check move/allocation overhead, verify reference stability, and measure **p95/p99, peak memory, and rehashes** before deciding.

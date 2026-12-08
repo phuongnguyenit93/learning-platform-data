@@ -1,10 +1,10 @@
-# Đổi tên an toàn
+# Safe Rename
 
-## 1. Đổi tên an toàn là gì?
+## 1. What Is Safe Rename?
 
-Trong một trình soạn thảo dành cho ngôn ngữ chuyên biệt miền (Domain-Specific Language — DSL), **đổi tên an toàn (safe rename)** là thao tác đổi tên một symbol và cập nhật chính xác những nơi tham chiếu đến symbol đó, đồng thời giữ nguyên ý nghĩa của chương trình.
+In an editor for a Domain-Specific Language (DSL), **safe rename** is the operation of renaming a symbol and accurately updating all locations that reference that symbol while preserving program behavior.
 
-Ví dụ, DSL có:
+For example, suppose a DSL contains:
 
 ~~~text
 let taxRate = 0.1
@@ -14,7 +14,7 @@ policy "Standard tax"
   then tax = order.total * taxRate
 ~~~
 
-Người dùng muốn đổi taxRate thành standardTaxRate. Một thao tác đổi tên đúng phải cập nhật khai báo và tham chiếu đã được phân giải đến cùng symbol:
+The user wants to rename `taxRate` to `standardTaxRate`. A correct rename operation updates the declaration and every reference resolved to that symbol:
 
 ~~~text
 let standardTaxRate = 0.1
@@ -24,26 +24,26 @@ policy "Standard tax"
   then tax = order.total * standardTaxRate
 ~~~
 
-Thao tác thay mọi chuỗi taxRate trong file không phải safe rename. Chuỗi đó có thể xuất hiện trong comment, string literal, tên một symbol khác, tài liệu hoặc một scope không liên quan.
+Replacing every occurrence of the string `taxRate` in the file is not safe rename. That substring may appear in comments, string literals, names of other symbols, documentation, or unrelated scopes.
 
-Safe rename dựa trên **symbol identity** và quan hệ tham chiếu do semantic analysis xác định. Nó phải hiểu declaration nào được đổi, reference nào thuộc declaration đó và những tên nào chỉ tình cờ giống nhau.
+Safe rename relies on **symbol identity** and reference relationships established by semantic analysis. It must know which declaration is being renamed, which references belong to that declaration, and which identifiers merely share the same spelling by coincidence.
 
-Một thao tác rename đáng tin cậy thường cần:
+A reliable rename operation typically needs to:
 
-- Xác định symbol tại vị trí con trỏ.
-- Kiểm tra tên mới hợp lệ trong ngữ cảnh và target.
-- Tìm declaration cùng tất cả reference thực sự trỏ đến symbol.
-- Tránh đổi nhầm symbol bị shadowing hoặc overload.
-- Phát hiện collision và variable capture.
-- Hiển thị phạm vi thay đổi để người dùng xem trước.
-- Áp dụng các chỉnh sửa nhất quán trên các file liên quan.
-- Kiểm tra lại chương trình sau khi đổi tên.
+- Identify the symbol at the cursor position.
+- Validate that the new name is legal in the language and target context.
+- Locate the declaration and all references genuinely pointing to the symbol.
+- Avoid touching distinct shadowed or overloaded symbols.
+- Detect name collisions and variable capture.
+- Preview the change scope for user review.
+- Apply edits consistently across all affected files.
+- Re-verify the program after renaming.
 
-## 2. Đổi tên symbol khác tìm và thay thế văn bản
+## 2. Symbol Rename vs. Find and Replace
 
-Tìm và thay thế (Find and Replace) thao tác trên chuỗi ký tự. Safe rename thao tác trên thực thể ngữ nghĩa.
+Find and Replace operates on character strings. Safe rename operates on semantic entities.
 
-Ví dụ:
+For example:
 
 ~~~text
 let status = "pending"
@@ -54,29 +54,29 @@ print(status)
 print("status")
 ~~~
 
-Nếu đổi symbol status thành orderState:
+When renaming symbol `status` to `orderState`:
 
-- Khai báo status cần đổi.
-- Lời gọi print(status) cần đổi.
-- Tên paymentStatus không được đổi.
-- Comment có thể giữ nguyên.
-- String literal "status" phải giữ nguyên.
+- The declaration `status` must change.
+- The call `print(status)` must change.
+- The identifier `paymentStatus` must remain unchanged.
+- The comment can remain unchanged.
+- The string literal `"status"` must remain unchanged.
 
-Thay chuỗi toàn cục có thể vô tình đổi paymentStatus, comment và string literal.
+A global string replacement could accidentally alter `paymentStatus`, the comment, and the string literal.
 
-| Thao tác | Cơ sở chọn vị trí | Hiểu scope và kiểu | Rủi ro |
+| Operation | Selection Basis | Understands Scope & Types | Risk |
 |---|---|---|---|
-| Replace text | Chuỗi ký tự khớp | Không | Cao nếu tên xuất hiện nhiều nghĩa |
-| Rename theo regex | Mẫu văn bản | Hạn chế | Có thể đổi nhầm hoặc bỏ sót |
-| Rename symbol | Symbol identity và reference graph | Có | Thấp hơn khi semantic model chính xác |
+| Replace text | Matching character sequence | No | High if name appears with multiple meanings |
+| Regex rename | Text pattern | Limited | Can rename wrong sites or miss sites |
+| Symbol rename | Symbol identity and reference graph | Yes | Much lower when semantic model is accurate |
 
-Find and Replace vẫn hữu ích khi muốn sửa văn bản thuần, comment hoặc nội dung tài liệu. Khi đổi tên biến, hàm, kiểu, rule hoặc field, nên dùng rename symbol.
+Find and Replace remains handy for editing plain prose, comments, or documentation. When renaming variables, functions, types, rules, or fields, always use symbol rename.
 
-## 3. Symbol identity và reference graph
+## 3. Symbol Identity and the Reference Graph
 
-### 3.1 Symbol identity
+### 3.1 Symbol Identity
 
-Một khai báo cần có định danh nội bộ độc lập với tên hiển thị. Ví dụ:
+A declaration needs an internal identifier independent of its display name. For example:
 
 ~~~text
 SymbolId: module.sales.scope3.taxRate
@@ -84,13 +84,13 @@ Name: taxRate
 Kind: variable
 ~~~
 
-Khi đổi tên, SymbolId vẫn đại diện cho cùng một symbol; chỉ tên hiển thị và các reference tương ứng thay đổi.
+During a rename, `SymbolId` continues identifying the same symbol; only the display name and matching references change.
 
-Nếu dùng chuỗi tên làm identity, việc đổi tên sẽ khiến hệ thống khó xác định đâu là thực thể cũ và đâu là thực thể mới. Hai scope cũng có thể chứa các symbol cùng tên.
+If string names served as identity, renaming would make it difficult to tell old entities apart from new ones, and two scopes could easily contain distinct symbols with the same name.
 
-### 3.2 Reference graph
+### 3.2 Reference Graph
 
-Semantic analyzer có thể lưu các quan hệ:
+The semantic analyzer can track relationships:
 
 ~~~text
 Declaration taxRate
@@ -102,84 +102,84 @@ Declaration taxRate
    +---- Write reference at line 19
 ~~~
 
-Mỗi reference cần liên kết đến SymbolId. Rename engine lấy danh sách reference từ index hoặc phân tích lại các tài liệu có liên quan.
+Each reference points to a `SymbolId`. The rename engine gathers references from the index or re-analyzes affected documents.
 
-### 3.3 Các loại reference
+### 3.3 Reference Kinds
 
-Một symbol có thể được dùng theo nhiều cách:
+A symbol can be referenced in multiple ways:
 
-- Read: đọc giá trị.
-- Write: gán hoặc cập nhật.
-- Call: gọi hàm hoặc rule.
-- Type reference: dùng tên kiểu trong khai báo.
-- Import reference: truy cập symbol từ module khác.
-- Annotation hoặc metadata reference.
-- Reference trong biểu thức truy vấn hoặc cấu hình được DSL hỗ trợ.
+- Read: reading a value.
+- Write: assigning or updating.
+- Call: invoking a function or rule.
+- Type reference: using a type name in declarations.
+- Import reference: accessing a symbol from another module.
+- Annotation or metadata reference.
+- References inside DSL-supported query expressions or configuration blocks.
 
-Rename cần cập nhật tất cả loại reference mà ngôn ngữ xác định là liên kết đến symbol đó.
+Rename must update every reference kind that the language binds to that symbol.
 
-### 3.4 Declaration và reference không phải lúc nào cũng giống nhau
+### 3.4 Declarations and References Are Distinct Roles
 
-Một số cú pháp vừa khai báo vừa tham chiếu tên:
+Some constructs both declare and reference names:
 
 ~~~text
 function calculateTax(order)
   ...
 ~~~
 
-Tên calculateTax là declaration. Trong:
+Here `calculateTax` is a declaration. In:
 
 ~~~text
 calculateTax(currentOrder)
 ~~~
 
-nó là call reference. Parser và resolver phải phân biệt hai vai trò.
+it is a call reference. Parser and resolver must distinguish the two roles.
 
-## 4. Xác định symbol tại vị trí con trỏ
+## 4. Identifying the Symbol at the Cursor
 
-Khi người dùng gọi Rename Symbol, editor thường gửi vị trí con trỏ hoặc vùng được chọn.
+When a user triggers Rename Symbol, the editor sends the cursor position or selection.
 
-Quy trình:
+Workflow:
 
-1. Chuyển vị trí editor thành offset theo quy ước của giao thức.
-2. Tìm token hoặc AST node chứa vị trí đó.
-3. Xác định node là declaration hay reference.
-4. Lấy SymbolId từ semantic model.
-5. Kiểm tra symbol có hỗ trợ rename không.
-6. Trả tên hiện tại và phạm vi dự kiến.
+1. Convert the editor position to an internal offset per protocol conventions.
+2. Locate the token or AST node covering that position.
+3. Determine whether the node is a declaration or a reference.
+4. Retrieve the `SymbolId` from the semantic model.
+5. Verify the symbol kind supports renaming.
+6. Return the current name and expected span.
 
-Ví dụ:
+For example:
 
 ~~~text
 let taxRate = 0.1
               ^
 ~~~
 
-Con trỏ nằm trên taxRate. Resolver xác định token này trỏ đến symbol variable taxRate.
+The cursor rests on `taxRate`. The resolver determines this token refers to variable symbol `taxRate`.
 
-Nếu con trỏ nằm trên từ khóa let hoặc trên một string literal chứa taxRate, editor không nên tự coi đó là symbol.
+If the cursor rests on keyword `let` or inside a string literal containing `taxRate`, the editor should reject renaming.
 
-### 4.1 Rename từ declaration
+### 4.1 Renaming from a Declaration
 
-Người dùng có thể gọi rename trên chính khai báo. Engine lấy symbol được khai báo tại node đó rồi tìm tất cả reference.
+Users can initiate rename directly on a declaration. The engine fetches the declared symbol at that node and collects all references.
 
-### 4.2 Rename từ reference
+### 4.2 Renaming from a Reference
 
-Người dùng cũng có thể gọi rename trên một chỗ sử dụng. Engine phải đi ngược từ reference đến declaration thông qua SymbolId.
+Users can also initiate rename on a usage site. The engine traces back from the reference to the declaration via `SymbolId`.
 
-### 4.3 Vị trí không có symbol
+### 4.3 Positions Without a Symbol
 
-Nếu con trỏ nằm trên khoảng trắng, comment hoặc token không đại diện cho symbol, editor nên từ chối thao tác hoặc không hiển thị action rename.
+If the cursor sits on whitespace, a comment, or a non-symbol token, the editor should refuse the operation or hide the rename action.
 
-### 4.4 Model chưa hoàn chỉnh
+### 4.4 Incomplete Models
 
-Trong lúc người dùng đang gõ, parser có thể chưa tạo được AST hoàn chỉnh. Rename có thể bị trì hoãn hoặc dùng phần semantic model còn hợp lệ. Nếu không thể xác định symbol chắc chắn, nên báo không thể đổi tên tại vị trí này thay vì đoán theo chuỗi.
+While the user types, the parser might not yet build a full AST. Rename can be deferred or rely on valid parts of the semantic model. If the symbol cannot be resolved with certainty, report that renaming is unavailable there rather than guessing by text.
 
-## 5. Phạm vi và scope
+## 5. Scope and Visibility
 
-Tên có ý nghĩa trong một phạm vi. Hai symbol cùng tên ở hai scope khác nhau không nhất thiết là một.
+Names are meaningful within a scope. Two identically named symbols in separate scopes are not the same entity.
 
-Ví dụ:
+For example:
 
 ~~~text
 let rate = 5
@@ -191,26 +191,26 @@ function calculate()
 print(rate)
 ~~~
 
-Ở đây có hai symbol rate:
+There are two `rate` symbols here:
 
-- rate ở scope ngoài.
-- rate cục bộ trong calculate.
+- `rate` in the outer scope.
+- `rate` local to `calculate`.
 
-Nếu đổi tên symbol ngoài thành baseRate, chỉ khai báo ngoài và print(rate) cuối chương trình cần được cập nhật. Biến rate trong calculate không thuộc symbol đó.
+Renaming the outer symbol to `baseRate` must update only the outer declaration and the final `print(rate)`. The local `rate` inside `calculate` belongs to a different symbol.
 
 ### 5.1 Shadowing
 
-Shadowing xảy ra khi một khai báo bên trong che khuất tên của khai báo bên ngoài.
+Shadowing occurs when an inner declaration hides an outer name.
 
-Rename engine phải dùng binding đã resolve. Không được giả định mọi identifier giống nhau đều tham chiếu đến declaration gần nhất theo văn bản nếu scope hoặc import có quy tắc phức tạp hơn.
+The rename engine must follow resolved bindings. Never assume every identically spelled identifier refers to the textually closest declaration when scopes or imports follow complex rules.
 
-### 5.2 Scope lồng nhau
+### 5.2 Nested Scopes
 
-Một hàm có thể chứa block, lambda hoặc nested function. Reference trong closure có thể trỏ đến biến bên ngoài. Rename cần đi theo binding thực tế xuyên qua các scope.
+A function can contain blocks, lambdas, or nested functions. References inside closures can point to outer variables. Rename must follow true bindings across nested scopes.
 
-### 5.3 Module và namespace
+### 5.3 Modules and Namespaces
 
-Hai module có thể cùng khai báo Customer:
+Two modules can both declare `Customer`:
 
 ~~~text
 module sales
@@ -220,17 +220,17 @@ module support
   entity Customer
 ~~~
 
-Đổi sales.Customer không được làm thay đổi support.Customer. Reference được xác định bằng qualified symbol identity, không chỉ local name.
+Renaming `sales.Customer` must not affect `support.Customer`. References are matched by qualified symbol identity, not local name alone.
 
-### 5.4 Visibility và quyền truy cập
+### 5.4 Visibility and Access Scope
 
-Symbol private, protected hoặc public có phạm vi tham chiếu khác nhau. Rename public symbol có thể ảnh hưởng nhiều module hoặc project phụ thuộc. Editor cần phân biệt workspace hiện tại với các consumer bên ngoài mà nó không thể lập chỉ mục.
+Private, protected, and public symbols have different reference scopes. Renaming a public symbol can affect multiple modules or downstream projects. The editor should distinguish the current workspace from external consumers it cannot index.
 
-## 6. Tránh variable capture và thay đổi binding
+## 6. Avoiding Variable Capture and Rebinding
 
-Một rename có thể tạo tên trùng với symbol khác trong scope. Khi đó, các reference có thể bị liên kết lại ngoài ý muốn.
+A rename can introduce a name matching another symbol in scope, unintentionally rebinding existing references.
 
-Ví dụ ban đầu:
+Original code:
 
 ~~~text
 let customer = loadCustomer()
@@ -240,7 +240,7 @@ function display()
   print(customer.name)
 ~~~
 
-Nếu đổi customer thành name:
+If `customer` is renamed to `name`:
 
 ~~~text
 let name = loadCustomer()
@@ -250,24 +250,24 @@ function display()
   print(name.name)
 ~~~
 
-Trong scope của display, name cục bộ có thể che khuất symbol ngoài. Reference cuối có thể bị hiểu thành biến local thay vì customer object. Đây là variable capture hoặc name capture.
+Inside `display`, the local `name` now shadows the outer symbol. The final reference gets resolved to the local variable instead of the outer customer object. This is variable capture (or name capture).
 
-### 6.1 Kiểm tra collision trước khi áp dụng
+### 6.1 Checking Collisions Before Applying
 
-Trước khi thực hiện rename, engine cần kiểm tra tên mới trong từng scope chứa declaration hoặc reference. Nếu tên mới xung đột với symbol khác, có thể:
+Before applying a rename, the engine must check the new name across every scope containing the declaration or any reference. If the new name conflicts with another symbol, it can:
 
-- Từ chối rename.
-- Đề xuất đổi tên symbol gây xung đột.
-- Điều chỉnh một số binding bằng qualification nếu DSL hỗ trợ.
-- Đề xuất một tên khác.
+- Reject the rename.
+- Suggest renaming the conflicting symbol as well.
+- Disambiguate affected bindings with qualification if supported by the DSL.
+- Suggest an alternative name.
 
-Không nên áp dụng rename rồi để lỗi binding xuất hiện sau đó nếu collision có thể được phát hiện trước.
+Never apply a rename and let binding errors surface afterward when collisions can be caught upfront.
 
-### 6.2 Alpha-renaming
+### 6.2 Alpha-Renaming
 
-Một số ngôn ngữ hoặc refactoring engine có thể đổi tên biến cục bộ khác để tránh capture. Đây là thao tác bổ sung và cần được hiển thị rõ vì nó thay đổi nhiều symbol.
+Some languages or refactoring engines rename another local variable to prevent capture. Because this touches multiple symbols, it should be clearly presented to the user.
 
-Ví dụ:
+For example:
 
 ~~~text
 let customer = loadCustomer()
@@ -277,7 +277,7 @@ function display()
   print(customer.name)
 ~~~
 
-Nếu người dùng muốn đổi customer thành name, công cụ có thể đề xuất đổi biến local name thành localName trước hoặc đồng thời:
+If the user insists on renaming `customer` to `name`, the tool might propose renaming local `name` to `localName` first or concurrently:
 
 ~~~text
 let name = loadCustomer()
@@ -287,77 +287,77 @@ function display()
   print(name.name)
 ~~~
 
-Phương án này chỉ hợp lệ nếu mọi reference của local name được cập nhật đúng và không tạo collision khác.
+This is valid only if every reference to the local `name` is updated properly without introducing a new collision.
 
-### 6.3 Không phải collision nào cũng là lỗi
+### 6.3 Not Every Name Reuse Is an Error
 
-Một số ngôn ngữ cho phép overload hoặc shadowing có chủ đích. Rename engine phải dùng quy tắc ngôn ngữ, không áp dụng chính sách "mọi tên trùng đều bị cấm".
+Some languages intentionally permit overloading or shadowing. The rename engine must follow exact language rules rather than applying a blanket ban on all duplicate names.
 
-## 7. Overload và loại symbol
+## 7. Overloads and Symbol Kinds
 
-Một tên có thể đại diện cho nhiều khai báo trong hệ thống overload.
+One name can represent multiple declarations in an overloaded system.
 
-Ví dụ:
+For example:
 
 ~~~text
 function find(id: Integer): Customer
 function find(email: String): Customer
 ~~~
 
-Đổi tên find thành lookup thường phải đổi cả nhóm overload vì tên hàm là một phần của cùng API overload. Tuy nhiên, một ngôn ngữ có thể cho phép overload theo module hoặc extension khác nhau.
+Renaming `find` to `lookup` typically renames the entire overload group because the function name is shared across the API overload set. However, some languages permit independent overloads across modules or extensions.
 
-### 7.1 Rename một overload hay cả nhóm?
+### 7.1 Renaming One Overload vs. the Whole Set
 
-Chính sách phải được định nghĩa:
+Define clear policies:
 
-- Rename một declaration có đổi toàn bộ overload set không?
-- Các call site được phân giải đến overload cụ thể có cần cập nhật không?
-- Có reference qua function pointer hoặc method reference không?
-- Có generic specialization hoặc extension method không?
+- Does renaming one declaration rename the entire overload set?
+- Should call sites bound to specific overloads update accordingly?
+- Are there function pointers or method references?
+- Are there generic specializations or extension methods?
 
-Nếu ngôn ngữ xem các overload cùng tên là một API, thường nên đổi tên toàn nhóm. Nếu chúng là các symbol độc lập theo scope, có thể chỉ đổi một symbol.
+If the language treats overloads with the same name as one logical API, rename the group together. If they are independent per scope, renaming just one may apply.
 
-### 7.2 Constructor
+### 7.2 Constructors
 
-Trong một số ngôn ngữ, constructor có tên gắn với class. Đổi tên class cần cập nhật constructor, factory, type references và cú pháp tạo instance.
+In some languages, constructor names match class names. Renaming a class must also update constructors, factories, type references, and instantiation syntax.
 
-### 7.3 Enum và member
+### 7.3 Enums and Members
 
-Đổi tên enum member có thể ảnh hưởng:
+Renaming an enum member can impact:
 
-- Các pattern match.
-- Giá trị serialization.
-- Database mapping.
-- API contract.
+- Pattern matching branches.
+- Serialization values.
+- Database mappings.
+- API contracts.
 
-Nếu tên member được ghi ra dữ liệu, đổi tên source symbol có thể là thay đổi tương thích cần migration riêng.
+If member names are persisted as external data, renaming the source symbol may be a breaking change needing a dedicated migration.
 
-### 7.4 Import alias
+### 7.4 Import Aliases
 
-Ví dụ:
+For example:
 
 ~~~text
 import finance.tax.calculate as tax
 ~~~
 
-Tên tax có thể là alias cục bộ. Rename alias tax không nhất thiết đổi symbol calculate trong module gốc. Ngược lại, rename calculate cần cập nhật import path nhưng có thể giữ alias tax nếu alias vẫn hợp lệ.
+`tax` is a local alias. Renaming alias `tax` does not rename `calculate` in the source module. Conversely, renaming `calculate` updates the import path while keeping alias `tax` if it remains valid.
 
-## 8. Phân biệt code reference với văn bản thường
+## 8. Separating Code References from Plain Text
 
-Tên symbol có thể xuất hiện trong:
+A symbol's name can appear in:
 
 - Code.
-- Comment.
-- String literal.
-- Tài liệu Markdown.
-- Query string.
-- Tên file.
-- Annotation.
-- Template hoặc macro.
+- Comments.
+- String literals.
+- Markdown documentation.
+- Query strings.
+- Filenames.
+- Annotations.
+- Templates or macros.
 
-Không phải mọi lần xuất hiện đều là reference ngữ nghĩa.
+Not every occurrence is a semantic reference.
 
-Ví dụ:
+For example:
 
 ~~~text
 let orderTotal = 100
@@ -366,35 +366,35 @@ log("orderTotal is calculated here")
 // orderTotal is the amount before tax
 ~~~
 
-Rename orderTotal thành subtotal cần đổi khai báo và print(orderTotal). String và comment có thể giữ nguyên.
+Renaming `orderTotal` to `subtotal` updates the declaration and `print(orderTotal)`. The string and comment can stay untouched.
 
-### 8.1 Rename trong comment và string
+### 8.1 Renaming in Comments and Strings
 
-Một số IDE cung cấp tùy chọn riêng để tìm kiếm văn bản có cùng tên trong comment hoặc string. Đây nên là lựa chọn bổ sung, không mặc định gộp vào semantic rename.
+Some IDEs offer an optional setting to search and replace matching text in comments or strings. Keep this opt-in rather than folding it into default semantic rename.
 
-### 8.2 Reflection và tên dạng chuỗi
+### 8.2 Reflection and String-Based Names
 
-Một số DSL hoặc target có thể tra cứu symbol theo tên chuỗi:
+Some DSLs or targets look up symbols by string names:
 
 ~~~text
 invokeByName("calculateTax")
 ~~~
 
-Resolver có thể không biết string này là reference. Nếu DSL có reflection hoặc dynamic lookup, cần cơ chế annotation, metadata hoặc convention để rename có thể tìm các reference dạng chuỗi.
+The resolver might not recognize this string as a reference. If the DSL supports reflection or dynamic lookup, use annotations, metadata, or conventions so rename can detect string-based references.
 
-Nếu không thể xác định đầy đủ, editor nên thông báo rằng dynamic references có thể cần cập nhật thủ công.
+When complete coverage cannot be guaranteed, warn the user that dynamic references may require manual updates.
 
-### 8.3 Generated code và macro
+### 8.3 Generated Code and Macros
 
-Một symbol có thể được tạo từ macro hoặc code generator. Rename source symbol cần biết vị trí nguồn gốc và quan hệ với generated node. Không nên sửa trực tiếp file generated nếu lần build tiếp theo sẽ ghi đè.
+Symbols may originate from macros or code generators. Renaming a source symbol requires knowing its origin and mapping to generated nodes. Never edit generated files directly if the next build overwrites them.
 
-## 9. Tìm reference trong workspace
+## 9. Finding References Across a Workspace
 
-Có hai cách chính:
+There are two main strategies:
 
-### 9.1 Dùng reference index
+### 9.1 Using a Reference Index
 
-Language server hoặc compiler có thể duy trì index:
+The language server or compiler can maintain an index:
 
 ~~~text
 SymbolId -> [
@@ -405,55 +405,55 @@ SymbolId -> [
 ]
 ~~~
 
-Ưu điểm:
+Advantages:
 
-- Tìm nhanh trên project lớn.
-- Hỗ trợ Find All References.
-- Dễ tái sử dụng cho rename.
-- Có thể cập nhật incremental khi file thay đổi.
+- Fast lookups on large projects.
+- Directly supports Find All References.
+- Easy to reuse for rename.
+- Supports incremental updates on file edits.
 
-Hạn chế:
+Limitations:
 
-- Index có thể cũ.
-- Cần đồng bộ với nội dung chưa lưu trong editor.
-- Cần quản lý dependency giữa file và module.
+- The index can lag behind edits.
+- Must stay synced with unsaved editor buffers.
+- Requires tracking file and module dependencies.
 
-### 9.2 Phân tích lại khi rename
+### 9.2 Re-Analyzing During Rename
 
-Với project nhỏ hoặc khi index chưa đầy đủ, engine có thể phân tích lại các file liên quan để tìm reference.
+For small projects or when the index is incomplete, the engine can re-analyze relevant files on demand to collect references.
 
-Phương án này tốn thời gian hơn nhưng có thể dùng snapshot hiện tại để tránh stale index.
+This costs more time but operates on current snapshots without stale-index risks.
 
-### 9.3 Reference ngoài workspace
+### 9.3 External References Beyond the Workspace
 
-Một public API có thể được dùng trong repository khác hoặc bởi client đã biên dịch. Editor hiện tại có thể không nhìn thấy các reference đó.
+A public API may be used in separate repositories or compiled clients invisible to the current editor.
 
-Rename cần cảnh báo phạm vi:
+Rename should explicitly warn about its scope:
 
-- Tất cả reference trong workspace hiện tại.
-- Các project phụ thuộc đã được index.
-- Các reference dynamic hoặc external chưa thể xác định.
+- All references inside the current workspace.
+- Indexed dependent projects.
+- Dynamic or external references that cannot be verified.
 
-Không nên khẳng định đã cập nhật mọi consumer nếu chỉ phân tích một workspace.
+Never claim all ecosystem consumers were updated when only a single workspace was analyzed.
 
-## 10. Quy trình safe rename hoàn chỉnh
+## 10. Complete Safe Rename Workflow
 
-Một thao tác rename có thể gồm các bước:
+A rename operation typically proceeds through these steps:
 
-1. Xác định symbol tại vị trí con trỏ.
-2. Kiểm tra symbol có hỗ trợ rename.
-3. Nhận tên mới từ người dùng.
-4. Kiểm tra cú pháp identifier theo loại symbol.
-5. Kiểm tra keyword, reserved name và naming constraint.
-6. Tìm declaration và reference trong phạm vi đã chọn.
-7. Kiểm tra collision, overload và capture.
-8. Tạo danh sách text edit hoặc workspace edit.
-9. Hiển thị preview và phạm vi thay đổi.
-10. Kiểm tra phiên bản tài liệu và áp dụng chỉnh sửa.
-11. Parse, resolve và type-check lại.
-12. Cung cấp undo hoặc phục hồi nếu áp dụng thất bại.
+1. Identify the symbol at the cursor.
+2. Verify the symbol kind supports rename.
+3. Prompt the user for the new name.
+4. Validate identifier syntax for the symbol kind.
+5. Check keywords, reserved names, and naming constraints.
+6. Collect the declaration and references within the target scope.
+7. Check collisions, overloads, and variable capture.
+8. Construct text edits or a workspace edit.
+9. Display preview and impact scope.
+10. Verify document versions and apply edits.
+11. Re-parse, re-resolve, and re-type-check.
+12. Support undo or rollback if application fails.
 
-Sơ đồ:
+Diagram:
 
 ~~~text
 Cursor position
@@ -488,74 +488,74 @@ Reparse and re-resolve
 Updated diagnostics
 ~~~
 
-Nếu một bước quan trọng không thể xác minh, editor nên dừng hoặc giới hạn phạm vi thay đổi thay vì tiếp tục với một giả định không chắc chắn.
+If any critical verification step fails, abort or narrow the edit scope rather than proceeding on an unsafe assumption.
 
-## 11. Kiểm tra tên mới
+## 11. Validating the New Name
 
-Tên mới cần hợp lệ với loại symbol và grammar của DSL.
+The new name must be valid for the symbol kind and DSL grammar.
 
-### 11.1 Identifier syntax
+### 11.1 Identifier Syntax
 
-Nếu người dùng đổi tên biến, tên mới phải đáp ứng quy tắc identifier:
+When renaming a variable, the new name must satisfy identifier rules:
 
-- Ký tự đầu hợp lệ.
-- Các ký tự tiếp theo được phép.
-- Không chứa delimiter hoặc whitespace cấm.
-- Không phải keyword nếu DSL không cho phép.
-- Đúng quy tắc Unicode của language.
+- Valid leading character.
+- Permitted subsequent characters.
+- No forbidden delimiters or whitespace.
+- Not a reserved keyword unless the DSL permits it.
+- Compliant with the language's Unicode rules.
 
-Nếu tên mới là một qualified name, engine cần xác định thao tác đang đổi một segment hay toàn bộ path.
+If the new name is a qualified name, clarify whether the operation renames one segment or the full path.
 
-### 11.2 Tên dành riêng
+### 11.2 Reserved Names
 
-Tên như if, rule hoặc type có thể là keyword. Editor nên báo lý do và có thể gợi ý tên thay thế.
+Names like `if`, `rule`, or `type` may be reserved keywords. The editor should explain why the name is invalid and optionally suggest alternatives.
 
-### 11.3 Quy tắc theo loại symbol
+### 11.3 Rules per Symbol Kind
 
-Một tên hợp lệ cho variable có thể không hợp lệ cho module, file hoặc endpoint. Rename cần biết NameKind và áp dụng policy tương ứng.
+A valid variable name might be invalid for a module, file, or endpoint. Rename must check `NameKind` and enforce the matching policy.
 
-### 11.4 Case-only rename
+### 11.4 Case-Only Renames
 
-Đổi customer thành Customer có thể được xem là thay đổi tên trên ngôn ngữ phân biệt hoa thường. Nhưng file system không phân biệt hoa thường có thể xử lý rename file theo cách đặc biệt.
+Changing `customer` to `Customer` is a real change in case-sensitive languages. However, case-insensitive filesystems require special handling when filenames also change.
 
-Editor cần kiểm tra cả semantics ngôn ngữ và quy tắc file system mục tiêu.
+Check both language semantics and target filesystem rules.
 
-## 12. Collision và tên đã tồn tại
+## 12. Collisions and Existing Names
 
-Tên mới có thể đã được dùng trong cùng scope.
+The new name might already exist in the same scope.
 
-Ví dụ:
+For example:
 
 ~~~text
 let taxRate = 0.1
 let standardTaxRate = 0.08
 ~~~
 
-Đổi taxRate thành standardTaxRate sẽ tạo hai khai báo trùng tên nếu cả hai ở cùng scope và DSL không hỗ trợ shadowing ở vị trí đó.
+Renaming `taxRate` to `standardTaxRate` creates duplicate declarations if both share the same scope and the DSL disallows redeclaration there.
 
-Rename engine nên:
+The rename engine should:
 
-- Phát hiện collision trước khi tạo edit.
-- Xác định symbol xung đột.
-- Nêu vị trí khai báo hiện có.
-- Đề xuất một tên khác nếu có thể.
-- Không áp dụng một phần rename.
+- Detect collisions before generating edits.
+- Identify the conflicting symbol.
+- Point to the existing declaration location.
+- Suggest an alternative name if helpful.
+- Refuse partial renames.
 
-### 12.1 Collision trong nhiều namespace
+### 12.1 Collisions Across Multiple Namespaces
 
-Một tên có thể hợp lệ trong namespace type nhưng xung đột trong namespace value. Ngôn ngữ có thể tách hoặc gộp các namespace này. Engine phải dùng quy tắc thực tế của DSL.
+A name might be free in the type namespace yet collide in the value namespace. Languages may separate or unify namespaces; the engine must obey the DSL's exact rules.
 
-### 12.2 Overload set
+### 12.2 Overload Sets
 
-Nếu tên mới đã có overload cùng tên nhưng chữ ký khác, có thể hợp lệ. Nếu chữ ký trùng hoặc overload resolution trở nên mơ hồ, rename cần bị từ chối.
+If the target name matches an existing overload with a distinct signature, it might be legal. If signatures collide or overload resolution becomes ambiguous, reject the rename.
 
-### 12.3 Collision với generated name
+### 12.3 Collisions with Generated Names
 
-Nếu generator tạo getter hoặc helper từ tên field, rename cần kiểm tra cả các tên được sinh tự động. Nếu không, source có thể hợp lệ nhưng generated target lại có duplicate member.
+If a generator synthesizes getters or helpers from field names, rename must check generated names as well; otherwise, the DSL source looks fine while the generated target breaks with duplicate members.
 
-## 13. Multi-file rename và workspace edit
+## 13. Multi-File Rename and Workspace Edits
 
-Một symbol có thể được khai báo trong một file và được dùng trong nhiều file:
+A symbol declared in one file may be used across many files:
 
 ~~~text
 models/customer.dsl
@@ -564,73 +564,73 @@ policies/discount.dsl
 tests/customer-test.dsl
 ~~~
 
-Rename cần cập nhật tất cả các file trong phạm vi được hỗ trợ.
+Rename must update every file within the supported scope.
 
-### 13.1 Workspace edit
+### 13.1 Workspace Edit
 
-Workspace edit là tập thay đổi trên một hoặc nhiều tài liệu. Một rename có thể chứa:
+A workspace edit bundles changes across one or more documents. A rename may include:
 
-- Text edit trong file declaration.
-- Text edit ở các file reference.
-- Thay đổi import path.
-- Đổi tên file hoặc thư mục nếu tên symbol quyết định đường dẫn.
-- Cập nhật metadata được quản lý bởi editor.
+- Text edits in the declaring file.
+- Text edits in referencing files.
+- Updated import paths.
+- File or folder renames if symbol names dictate file paths.
+- Updates to editor-managed metadata.
 
-### 13.2 Tính nguyên tử
+### 13.2 Atomicity
 
-Các thay đổi nên được áp dụng như một thao tác logic duy nhất. Nếu một file không thể sửa hoặc version đã thay đổi, client cần từ chối hoặc tính lại toàn bộ workspace edit.
+All changes should apply as a single logical unit. If any file cannot be edited or its version changed, reject or recompute the entire workspace edit.
 
-Không nên để declaration được đổi nhưng references ở file khác chưa đổi.
+Never leave the declaration renamed while referencing files still use the old name.
 
-### 13.3 Thứ tự edit và offset
+### 13.3 Edit Ordering and Offsets
 
-Nếu nhiều edit trong cùng file dùng offset của snapshot ban đầu, client cần áp dụng theo quy tắc giao thức để tránh offset bị lệch. Các range chồng lấn cần được phát hiện hoặc xử lý tường minh.
+When multiple edits in the same file reference initial snapshot offsets, apply them according to protocol rules (typically back-to-front) so offsets do not drift. Detect or explicitly reject overlapping ranges.
 
-### 13.4 File rename
+### 13.4 File Renames
 
-Nếu tên entity gắn với tên file, thao tác có thể cần cả text edit và file operation. Cần kiểm tra:
+If entity names map to filenames, renaming may combine text edits with file operations. Check:
 
-- File đích đã tồn tại chưa.
-- Hệ điều hành có phân biệt hoa thường không.
-- File có đang được mở hoặc bị khóa không.
-- Import path có cần cập nhật không.
-- Build manifest có tham chiếu path cũ không.
+- Does the destination file already exist?
+- Is the OS filesystem case-sensitive?
+- Is the file open or locked?
+- Must import paths update?
+- Do build manifests reference the old path?
 
-## 14. Phiên bản tài liệu và thay đổi đồng thời
+## 14. Document Versions and Concurrent Changes
 
-Trong IDE, người dùng có thể tiếp tục gõ sau khi rename action được tính nhưng trước khi action được áp dụng.
+In an IDE, users can keep typing after a rename plan is computed but before edits are applied.
 
-Ví dụ:
+For example:
 
-1. Language server tìm reference tại phiên bản tài liệu 12.
-2. Người dùng sửa file, tạo phiên bản 13.
-3. Code action cũ vẫn chứa range của phiên bản 12.
-4. Áp dụng range cũ có thể đổi nhầm nội dung.
+1. Language server finds references at document version 12.
+2. User edits the file, producing version 13.
+3. The old action still carries ranges from version 12.
+4. Applying version-12 ranges corrupts version-13 text.
 
-Để tránh:
+To prevent this:
 
-- Gắn version hoặc document snapshot với edit.
-- Kiểm tra version trước khi áp dụng.
-- Nếu version không khớp, yêu cầu tính lại rename.
-- Không tự điều chỉnh range theo vị trí cũ mà không có mapping chính xác.
+- Attach document versions or snapshot IDs to edits.
+- Validate versions before applying.
+- On mismatch, recompute the rename.
+- Never guess shifted offsets without exact edit mapping.
 
-### 14.1 Open buffer và file trên disk
+### 14.1 Open Buffers vs. Disk Files
 
-Nội dung trong editor có thể khác file đã lưu. Rename nên dùng nội dung buffer hiện tại cho tài liệu đang mở và đồng bộ các tài liệu khác theo snapshot nhất quán.
+Open editor contents can differ from files saved on disk. Rename should operate on open buffers for open documents and consistent snapshots for other files.
 
-### 14.2 Stale reference index
+### 14.2 Stale Reference Indexes
 
-Index có thể chưa cập nhật sau một lần sửa. Trước khi áp dụng rename quan trọng, engine cần bảo đảm index tương ứng với phiên bản hiện tại hoặc cập nhật lại phần bị ảnh hưởng.
+The index might lag behind a recent edit. Before executing a broad rename, verify the index matches current versions or refresh affected files first.
 
-### 14.3 Concurrent edits từ công cụ khác
+### 14.3 Concurrent Edits from Other Tools
 
-Một formatter, generator hoặc tiến trình ngoài có thể thay đổi file trong lúc rename. Client cần phát hiện thay đổi và tránh ghi đè nội dung mới.
+Formatters, generators, or external processes may edit files mid-rename. Detect external changes and avoid overwriting fresh content.
 
-## 15. Rename qua Language Server Protocol
+## 15. Rename via the Language Server Protocol
 
-Language Server Protocol (LSP) cung cấp các request phổ biến để editor và language server hỗ trợ rename.
+The Language Server Protocol (LSP) provides standard requests for editors and language servers to coordinate rename.
 
-Một luồng khái quát:
+Typical flow:
 
 ~~~text
 Editor
@@ -652,31 +652,31 @@ Language Server
 Editor applies changes
 ~~~
 
-### 15.1 prepareRename
+### 15.1 `prepareRename`
 
-Request này cho phép server kiểm tra vị trí có thể rename và trả về range cùng placeholder phù hợp. Server có thể từ chối nếu vị trí không chứa symbol có thể đổi tên.
+Allows the server to verify whether the cursor position is renameable and return the range and placeholder text. The server can reject positions without a renameable symbol.
 
-### 15.2 rename
+### 15.2 `rename`
 
-Request rename nhận vị trí và tên mới, sau đó server tạo WorkspaceEdit chứa các thay đổi cần thiết.
+Accepts the position and new name, and returns a `WorkspaceEdit` containing all required edits.
 
-### 15.3 WorkspaceEdit
+### 15.3 `WorkspaceEdit`
 
-WorkspaceEdit có thể chứa text document edits và file operations tùy khả năng client/server. Với thay đổi versioned, server cần cung cấp version hoặc thông tin phù hợp theo giao thức.
+Can include versioned text document edits and file resource operations depending on client/server support. Include document versions when supported by the protocol.
 
-### 15.4 Client capability
+### 15.4 Client Capabilities
 
-Không phải editor nào cũng hỗ trợ mọi loại resource operation hoặc annotation. Server nên kiểm tra capability và chỉ trả về thao tác client có thể áp dụng.
+Not all editors support every resource operation or change annotation. Check negotiated capabilities and emit only operations the client can execute.
 
-### 15.5 Không coi LSP là semantic engine
+### 15.5 LSP Is Not a Semantic Engine
 
-LSP chỉ định nghĩa cách trao đổi. Việc tìm symbol, phát hiện collision và bảo toàn binding vẫn là trách nhiệm của language server hoặc compiler service.
+LSP only standardizes transport. Finding symbols, detecting collisions, and preserving bindings remain the responsibility of the language server or compiler service.
 
-## 16. Rename trong DSL có import và alias
+## 16. Rename in DSLs with Imports and Aliases
 
-Import tạo thêm quan hệ tên cần xử lý.
+Imports add extra name layers that rename must handle.
 
-Ví dụ:
+For example:
 
 ~~~text
 import finance.tax.calculateTax
@@ -684,123 +684,123 @@ import finance.tax.calculateTax
 calculateTax(order)
 ~~~
 
-Nếu đổi tên function calculateTax thành computeTax, cần cập nhật:
+Renaming function `calculateTax` to `computeTax` must update:
 
-- Declaration trong module finance.tax.
-- Import path.
-- Call references đã resolve đến function.
+- The declaration in module `finance.tax`.
+- The import path.
+- All call references resolved to that function.
 
-Nếu người dùng đã tạo alias:
+If the user created an alias:
 
 ~~~text
 import finance.tax.calculateTax as tax
 tax(order)
 ~~~
 
-Rename function có thể chỉ cần đổi path calculateTax, giữ alias tax. Rename alias tax chỉ đổi alias và các reference cục bộ, không đổi function gốc.
+Renaming the function updates `calculateTax` in the import path while keeping alias `tax`. Renaming alias `tax` updates only the alias and local references, leaving the original function untouched.
 
-### 16.1 Wildcard import
+### 16.1 Wildcard Imports
 
-Nếu DSL cho phép import toàn bộ module:
+If the DSL permits wildcard imports:
 
 ~~~text
 import finance.tax.*
 ~~~
 
-Reference có thể được resolve từ wildcard import. Rename vẫn cần cập nhật symbol usage, nhưng không nhất thiết sửa wildcard import nếu tên module không đổi.
+References may resolve via the wildcard. Rename still updates symbol usages without altering the wildcard import if the module name stays the same.
 
-### 16.2 Re-export
+### 16.2 Re-Exports
 
-Một module có thể re-export symbol từ module khác. Rename public symbol có thể cần cập nhật re-export path và documentation. Engine cần phân biệt symbol gốc với alias được export.
+A module can re-export symbols from another module. Renaming a public symbol may require updating re-export paths and docs. Distinguish original symbols from re-exported aliases.
 
-## 17. Rename và API công khai
+## 17. Rename and Public APIs
 
-Đổi tên một biến local thường là refactoring nội bộ. Đổi tên public type, function, field hoặc rule có thể phá vỡ consumer.
+Renaming a local variable is an internal refactoring. Renaming a public type, function, field, or rule can break external consumers.
 
-Trước khi đổi public symbol, nên xác định:
+Before renaming a public symbol, consider:
 
-- Có consumer ngoài workspace không?
-- Tên có được serialize vào JSON/XML/DB không?
-- Tên có được dùng trong config hoặc script không?
-- Có reflection hoặc dynamic lookup không?
-- Có schema migration cần thiết không?
-- Có version compatibility policy không?
+- Are there consumers outside the workspace?
+- Is the name serialized into JSON, XML, or database columns?
+- Is the name referenced in config files or scripts?
+- Is reflection or dynamic lookup used?
+- Is a schema migration needed?
+- Is there a version compatibility policy?
 
-### 17.1 Source name và external name
+### 17.1 Source Names vs. External Names
 
-Một field có thể có tên source:
+A field might have source name:
 
 ~~~text
 customerId
 ~~~
 
-nhưng tên JSON:
+but external JSON name:
 
 ~~~text
 customer_id
 ~~~
 
-Rename source field không nhất thiết phải đổi external JSON property. Nếu external name được khai báo tường minh, nên giữ contract đó trừ khi người dùng yêu cầu migration.
+Renaming the source field should not automatically alter the external JSON contract. If an external name is declared explicitly, preserve that contract unless the user asks for a migration.
 
-### 17.2 Deprecation và alias
+### 17.2 Deprecation and Aliases
 
-Với public API, có thể giữ tên cũ như alias hoặc deprecated wrapper trong một giai đoạn:
+For public APIs, keep the old name as a deprecated alias or wrapper during a transition window:
 
 ~~~text
 new function computeTax(...)
 deprecated function calculateTax(...) -> computeTax(...)
 ~~~
 
-Cách này giảm tác động với consumer cũ nhưng cần semantics rõ và kế hoạch loại bỏ.
+This shields existing consumers while setting clear removal plans.
 
-### 17.3 Migration plan
+### 17.3 Migration Plans
 
-Một công cụ có thể tạo báo cáo:
+Tools can produce a report detailing:
 
-- Symbol cũ và mới.
-- File trong workspace đã cập nhật.
-- Consumer chưa được tìm thấy.
-- External contract cần migration.
-- Các string-based reference cần kiểm tra thủ công.
+- Old and new symbol names.
+- Updated workspace files.
+- Potential external consumers not inspected.
+- External contracts needing migration.
+- String-based references requiring manual review.
 
-Không nên tuyên bố rename public API hoàn tất toàn hệ sinh thái nếu công cụ chỉ có thể sửa workspace hiện tại.
+Never declare a public API rename globally complete when the tool only inspected the local workspace.
 
-## 18. Rename trong generated code, macro và source map
+## 18. Rename in Generated Code, Macros, and Source Maps
 
-Một số DSL sinh mã hoặc mở rộng macro trước khi semantic analysis. Rename có thể gặp node được sinh ra thay vì node nguồn.
+Some DSLs generate code or expand macros prior to semantic analysis, meaning rename may encounter synthesized nodes rather than original source nodes.
 
-### 18.1 Source origin
+### 18.1 Source Origin
 
-Generated node cần giữ source origin hoặc mapping đến node DSL tạo ra nó. Khi người dùng rename trên generated view, editor có thể chuyển vị trí về source declaration nếu mapping là duy nhất.
+Generated nodes should carry source origins pointing back to generating DSL nodes. When triggering rename in a generated view, redirect to the source declaration if the mapping is unambiguous.
 
-### 18.2 Một generated node từ nhiều source node
+### 18.2 One Generated Node from Multiple Source Nodes
 
-Một đoạn mã đích có thể được tạo từ nhiều khai báo DSL. Khi đó, rename cần xác định symbol nào đang được chọn và tránh sửa các source node khác.
+Target code may be assembled from several DSL declarations. Identify precisely which symbol is selected and avoid modifying unrelated source nodes.
 
-### 18.3 Không sửa file generated trực tiếp
+### 18.3 Do Not Edit Generated Files Directly
 
-Nếu generated file được tạo lại, sửa trực tiếp có thể mất. Rename nên cập nhật source DSL hoặc metadata điều khiển generator, sau đó chạy generation theo workflow được thiết kế.
+If generated files are overwritten on rebuild, direct edits are lost. Rename should update the DSL source or generator metadata, then re-run generation according to workflow.
 
-### 18.4 Dynamic name construction
+### 18.4 Dynamic Name Construction
 
-Nếu tên được ghép từ chuỗi hoặc tính tại runtime, reference index có thể không tìm được đầy đủ. Editor cần cảnh báo về giới hạn thay vì giả định đã cập nhật mọi chỗ.
+If names are concatenated from strings or computed at runtime, the reference index cannot locate all occurrences. Warn users about these limits instead of claiming complete coverage.
 
-## 19. Undo, transaction và phục hồi
+## 19. Undo, Transactions, and Recovery
 
-Rename thường thay đổi nhiều file. Editor nên coi đó là một thao tác có thể undo như một đơn vị logic.
+Rename often touches multiple files. The editor should treat it as a single undoable logical unit.
 
 ### 19.1 Undo
 
-Undo cần khôi phục:
+Undo must restore:
 
-- Nội dung trước rename.
-- Tên file hoặc thư mục nếu có file operation.
-- Import và metadata liên quan.
-- Trạng thái editor phù hợp.
+- File contents prior to rename.
+- Original file or folder names if files moved.
+- Imports and related metadata.
+- Appropriate editor state.
 
-### 19.2 Transaction
+### 19.2 Transactions
 
-Có thể mô hình hóa:
+Conceptually modeled as:
 
 ~~~text
 Prepare edits
@@ -820,177 +820,177 @@ Reanalyze
 Commit editor undo step
 ~~~
 
-Editor hoặc language server có thể không có database transaction thực sự. Tuy vậy, hành vi cần tránh trạng thái nửa cập nhật.
+Editors and language servers may lack true database transactions; nonetheless, avoid partial updates wherever possible.
 
-### 19.3 File system failure
+### 19.3 Filesystem Failures
 
-Đổi tên file có thể thất bại do quyền, lock, path đích tồn tại hoặc filesystem không hỗ trợ thao tác mong muốn. UI cần báo file operation nào thất bại và giữ nội dung nhất quán.
+File renames can fail due to permissions, locks, existing destinations, or filesystem constraints. Report which file operation failed and keep contents consistent.
 
-### 19.4 Undo sau khi người dùng chỉnh sửa thêm
+### 19.4 Undoing After Subsequent Edits
 
-Nếu người dùng thực hiện nhiều thay đổi sau rename, undo stack cần bảo đảm chỉ đảo thao tác rename mà không xóa các chỉnh sửa mới. Đây là trách nhiệm của editor transaction model.
+If the user makes further edits after a rename, the undo stack must reverse the rename cleanly without wiping newer edits—handled by the editor's transaction model.
 
-## 20. Hiệu năng và incremental indexing
+## 20. Performance and Incremental Indexing
 
-Project lớn có thể có hàng trăm nghìn reference. Tìm toàn bộ mỗi lần rename có thể chậm.
+Large projects can hold hundreds of thousands of references. Scanning everything from scratch on every rename is slow.
 
-### 20.1 Reference index
+### 20.1 Reference Index
 
-Index có thể lưu:
+An index typically stores:
 
-- SymbolId.
+- `SymbolId`.
 - Declaration location.
 - Reference locations.
 - Document version.
-- Module dependency.
-- Loại reference.
+- Module dependencies.
+- Reference roles.
 
-### 20.2 Incremental update
+### 20.2 Incremental Updates
 
-Khi file thay đổi:
+When a file changes:
 
-1. Xóa reference cũ của snapshot trước.
-2. Parse và resolve phần thay đổi.
-3. Thêm reference mới.
-4. Cập nhật dependency của module.
-5. Đánh dấu index version mới.
+1. Remove old references from the previous snapshot.
+2. Parse and resolve edited content.
+3. Insert updated references.
+4. Update module dependencies.
+5. Advance index version.
 
-Nếu một symbol thay đổi visibility hoặc import, các file phụ thuộc có thể cần resolve lại.
+If a symbol changes visibility or imports, re-resolve dependent files as well.
 
-### 20.3 Giới hạn kết quả
+### 20.3 Result Boundaries
 
-Nếu engine không thể tìm hết reference do file chưa được tải, project ngoài workspace hoặc dynamic lookup, cần nêu rõ giới hạn. Có thể cung cấp chế độ tìm kiếm mở rộng hoặc yêu cầu người dùng xác nhận phạm vi.
+If unloaded files, external projects, or dynamic lookups prevent finding every reference, state those boundaries clearly. Offer an expanded search option or prompt for scope confirmation.
 
 ### 20.4 Cancellation
 
-Rename trên project lớn có thể mất thời gian. Editor nên cho phép hủy quá trình tìm reference hoặc preview trước khi áp dụng.
+Cross-project reference gathering takes time. Allow users to cancel reference collection or preview before edits apply.
 
-## 21. Kiểm thử safe rename
+## 21. Testing Safe Rename
 
-Safe rename cần kiểm thử trên symbol binding, không chỉ kiểm tra chuỗi đầu ra.
+Test safe rename on symbol bindings, not just output text diffs.
 
-### 21.1 Kiểm thử cơ bản
+### 21.1 Basic Tests
 
-- Rename từ declaration.
-- Rename từ reference.
-- Cập nhật mọi read/write reference.
-- Giữ nguyên symbol khác cùng tên.
-- Từ chối keyword hoặc identifier không hợp lệ.
-- Từ chối collision trong cùng scope.
+- Rename from declaration.
+- Rename from reference.
+- Update all read/write references.
+- Leave distinct same-named symbols untouched.
+- Reject keywords or invalid identifiers.
+- Reject same-scope collisions.
 
-### 21.2 Kiểm thử scope
+### 21.2 Scope Tests
 
 - Shadowing.
-- Nested block.
+- Nested blocks.
 - Closure capture.
-- Hai module cùng tên symbol.
-- Import alias.
-- Wildcard import.
-- Overload set.
-- Generic type và type parameter.
+- Same symbol name in two modules.
+- Import aliases.
+- Wildcard imports.
+- Overload sets.
+- Generic types and type parameters.
 
-### 21.3 Kiểm thử variable capture
+### 21.3 Variable Capture Tests
 
-Sau rename, parse và resolve lại. Với mỗi reference được cập nhật, xác nhận nó vẫn trỏ đến SymbolId mong muốn hoặc đến symbol tương ứng sau rename.
+After renaming, re-parse and re-resolve. Confirm every updated reference still binds to the intended `SymbolId` (or its renamed counterpart).
 
-Đồng thời kiểm tra các reference không thuộc symbol mục tiêu vẫn giữ binding ban đầu.
+Also confirm unrelated references preserve their original bindings.
 
-### 21.4 Kiểm thử multi-file
+### 21.4 Multi-File Tests
 
-- Reference trong nhiều file.
-- File chưa lưu trong editor.
-- File read-only.
-- File đích đã tồn tại.
-- Import path cần cập nhật.
-- Rename case-only trên file system không phân biệt hoa thường.
-- Workspace edit có version cũ.
+- References across multiple files.
+- Unsaved editor buffers.
+- Read-only files.
+- Destination file already exists.
+- Import paths requiring updates.
+- Case-only renames on case-insensitive filesystems.
+- Workspace edits carrying stale versions.
 
-### 21.5 Kiểm thử comment và string
+### 21.5 Comment and String Tests
 
-Đảm bảo semantic rename không đổi comment hoặc string literal mặc định. Nếu có tùy chọn tìm văn bản trong comment/string, test riêng hành vi đó.
+Verify semantic rename leaves comments and string literals untouched by default. If an option exists to replace occurrences inside comments/strings, test that behavior separately.
 
-### 21.6 Kiểm thử undo
+### 21.6 Undo Tests
 
-Áp dụng rename, undo và xác nhận mọi file, tên file, import và binding trở lại trạng thái trước thao tác.
+Apply rename, undo it, and verify every file, filename, import, and binding returns identically to its pre-rename state.
 
-## 22. Những sai lầm thường gặp
+## 22. Common Mistakes
 
-### Dùng Find and Replace cho symbol
+### Using Find and Replace for Symbols
 
-Có thể đổi nhầm string, comment, symbol khác scope hoặc một phần tên dài hơn.
+Accidentally modifies strings, comments, symbols in other scopes, or substrings of longer identifiers.
 
-**Cách khắc phục:** dùng SymbolId và reference graph.
+**Fix:** use `SymbolId` and a reference graph.
 
-### Chỉ đổi declaration
+### Updating Only the Declaration
 
-Chương trình có thể còn reference đến tên cũ và không compile.
+Leaves broken references in the program that fail compilation.
 
-**Cách khắc phục:** tìm declaration và tất cả reference đã resolve.
+**Fix:** find the declaration and every resolved reference.
 
-### Đổi mọi identifier cùng chuỗi
+### Renaming Every Identically Spelled Identifier
 
-Hai symbol ở hai scope có thể cùng tên nhưng độc lập.
+Two independent symbols in different scopes can share a name.
 
-**Cách khắc phục:** kiểm tra binding tại từng vị trí.
+**Fix:** check resolved bindings at each site.
 
-### Bỏ qua shadowing và capture
+### Ignoring Shadowing and Variable Capture
 
-Tên mới có thể khiến reference trỏ sang symbol khác.
+The new name silently binds references to a different symbol.
 
-**Cách khắc phục:** kiểm tra scope và resolve lại sau rename.
+**Fix:** verify scopes and re-resolve after renaming.
 
-### Không kiểm tra collision
+### Skipping Collision Checks
 
-Tên mới có thể trùng declaration hoặc generated member đã tồn tại.
+The new name clashes with an existing declaration or generated member.
 
-**Cách khắc phục:** validate trước khi tạo workspace edit.
+**Fix:** validate collisions before building the workspace edit.
 
-### Dùng reference index cũ
+### Using a Stale Reference Index
 
-Index không khớp với buffer hiện tại có thể bỏ sót hoặc đổi nhầm vị trí.
+An index out of sync with open buffers misses references or edits wrong offsets.
 
-**Cách khắc phục:** gắn version và cập nhật index theo snapshot.
+**Fix:** version the index and update per snapshot.
 
-### Áp dụng multi-file edit không nguyên tử
+### Applying Multi-File Edits Non-Atomically
 
-Một số file được đổi, file khác thất bại, làm project ở trạng thái không nhất quán.
+Some files update while others fail, leaving the project broken.
 
-**Cách khắc phục:** dùng workspace edit, kiểm tra version và hỗ trợ rollback/undo.
+**Fix:** build a complete workspace edit, check versions, and support rollback/undo.
 
-### Bỏ qua dynamic references
+### Ignoring Dynamic References
 
-Reflection hoặc tên ghép từ chuỗi có thể không xuất hiện trong reference index.
+Reflection or string-constructed names are absent from static indexes.
 
-**Cách khắc phục:** nêu rõ giới hạn và cung cấp tìm kiếm văn bản bổ sung.
+**Fix:** document limits clearly and offer supplemental text search.
 
-### Khẳng định đã cập nhật mọi consumer bên ngoài
+### Claiming All External Consumers Updated
 
-Workspace hiện tại có thể không chứa toàn bộ client của public API.
+The workspace may exclude external public API clients.
 
-**Cách khắc phục:** mô tả chính xác phạm vi đã phân tích và đưa ra migration guidance.
+**Fix:** report the exact analyzed scope and supply migration guidance.
 
-## 23. Quy trình thiết kế tính năng safe rename
+## 23. Design Workflow for Safe Rename
 
-Khi xây dựng rename cho DSL editor, có thể triển khai:
+When implementing safe rename in a DSL editor:
 
-1. **Xác định symbol model:** mỗi declaration có SymbolId ổn định.
-2. **Lưu reference binding:** mỗi identifier reference trỏ đến symbol cụ thể.
-3. **Xử lý vị trí con trỏ:** xác định declaration/reference tại vị trí được yêu cầu.
-4. **Kiểm tra tên mới:** grammar, keyword, loại symbol và naming policy.
-5. **Tìm phạm vi reference:** workspace, module, project hoặc consumer đã index.
-6. **Kiểm tra collision:** scope, overload, generated names và file path.
-7. **Kiểm tra capture:** bảo đảm binding không thay đổi ngoài ý muốn.
-8. **Tạo workspace edit:** giữ source range và document version.
-9. **Preview:** cho người dùng xem file và vị trí bị thay đổi.
-10. **Áp dụng nhất quán:** xử lý lỗi file operation và version conflict.
-11. **Phân tích lại:** parse, resolve và kiểm tra binding sau rename.
-12. **Undo và báo cáo:** hỗ trợ phục hồi và nêu rõ reference ngoài phạm vi.
+1. **Define symbol identity:** assign every declaration a stable `SymbolId`.
+2. **Record reference bindings:** bind every identifier reference to a concrete symbol.
+3. **Inspect cursor position:** identify the declaration or reference under the cursor.
+4. **Validate the new name:** enforce grammar, keyword, symbol kind, and naming policies.
+5. **Gather references in scope:** workspace, module, project, or indexed consumers.
+6. **Check collisions:** scopes, overloads, generated names, and file paths.
+7. **Check capture:** ensure bindings do not shift unexpectedly.
+8. **Build workspace edit:** capture accurate source ranges and document versions.
+9. **Preview:** show affected files and locations.
+10. **Apply consistently:** handle file-operation errors and version conflicts.
+11. **Re-analyze:** re-parse, re-resolve, and verify bindings post-rename.
+12. **Undo and report:** support rollback and warn about unverified external/dynamic references.
 
-Một rename chỉ nên được xem là an toàn khi engine có đủ thông tin để xác định symbol và bảo đảm các reference trong phạm vi hỗ trợ vẫn liên kết đúng sau thay đổi.
+A rename is truly safe only when the engine can both pinpoint the symbol and prove that in-scope references remain properly bound afterward.
 
-## 24. Ví dụ tổng hợp
+## 24. Comprehensive Example
 
-Giả sử DSL có:
+Suppose a DSL contains:
 
 ~~~text
 module billing
@@ -1010,26 +1010,26 @@ function display(order: Order)
   print(taxRate)
 ~~~
 
-Người dùng đặt con trỏ trên taxRate ở khai báo cấp module và chọn Rename thành standardTaxRate.
+The user places the cursor on `taxRate` at the module-level declaration and renames it to `standardTaxRate`.
 
-### 24.1 Resolve symbol
+### 24.1 Resolving the Symbol
 
-Editor xác định SymbolId của biến cấp module. Reference trong calculateTax trỏ đến symbol này. Biến taxRate cục bộ trong display là symbol khác.
+The editor identifies the `SymbolId` of the module-level variable. The reference inside `calculateTax` points to this symbol. The local `taxRate` inside `display` is a separate symbol.
 
-### 24.2 Kiểm tra collision
+### 24.2 Checking Collisions
 
-Engine kiểm tra standardTaxRate chưa tồn tại trong module scope và không xung đột với import hoặc generated name.
+The engine confirms `standardTaxRate` does not exist in module scope and does not clash with imports or generated names.
 
-### 24.3 Tạo edit
+### 24.3 Generating Edits
 
-Các vị trí cần đổi:
+Locations to update:
 
-- Declaration taxRate ở cấp module.
-- Reference taxRate trong calculateTax.
+- The module-level `taxRate` declaration.
+- The `taxRate` reference inside `calculateTax`.
 
-Vị trí trong display không đổi vì nó trỏ đến biến local khác.
+Positions inside `display` remain untouched because they bind to the local variable.
 
-### 24.4 Kết quả
+### 24.4 Result
 
 ~~~text
 module billing
@@ -1049,24 +1049,24 @@ function display(order: Order)
   print(taxRate)
 ~~~
 
-Sau khi áp dụng, editor parse và resolve lại. Reference trong calculateTax phải trỏ đến symbol đã đổi tên; biến local trong display vẫn giữ binding cũ.
+After applying edits, the editor re-parses and re-resolves. The reference inside `calculateTax` binds to the renamed symbol, while local `taxRate` inside `display` preserves its original binding.
 
-## 25. Câu hỏi tự kiểm tra
+## 25. Self-Check Questions
 
-1. Safe rename khác Find and Replace như thế nào?
-2. Vì sao symbol cần identity độc lập với tên hiển thị?
-3. Reference graph giúp tìm những vị trí nào?
-4. Làm thế nào để xác định symbol tại vị trí con trỏ?
-5. Shadowing và variable capture có thể làm rename sai ra sao?
-6. Rename một overload có cần đổi cả overload set không?
-7. Vì sao comment và string literal thường không được đổi trong semantic rename?
-8. Dynamic lookup và reflection tạo giới hạn gì cho reference search?
-9. Workspace edit cần bảo đảm những điều gì khi thay đổi nhiều file?
-10. Vì sao cần kiểm tra document version trước khi áp dụng rename?
-11. LSP prepareRename và rename có vai trò gì?
-12. Rename public API khác rename local variable như thế nào?
-13. Source map giúp rename symbol được sinh từ macro ra sao?
-14. Vì sao cần kiểm tra lại binding sau khi áp dụng?
-15. Undo và transaction giúp tránh trạng thái rename dở dang như thế nào?
+1. How does safe rename differ from Find and Replace?
+2. Why does a symbol need an identity independent of its display name?
+3. What locations does a reference graph help find?
+4. How is the symbol at the cursor position identified?
+5. How can shadowing and variable capture break a rename?
+6. Should renaming one overload rename the entire overload set?
+7. Why are comments and string literals usually excluded from semantic rename?
+8. What limits do dynamic lookup and reflection impose on reference search?
+9. What invariants must a workspace edit preserve across multiple files?
+10. Why check document versions before applying a rename?
+11. What roles do LSP `prepareRename` and `rename` serve?
+12. How does renaming a public API differ from renaming a local variable?
+13. How do source maps help rename symbols generated from macros?
+14. Why re-verify bindings after applying a rename?
+15. How do undo and transactions prevent half-applied renames?
 
-Đổi tên an toàn là một refactoring dựa trên ngữ nghĩa. Khi editor dùng symbol identity, reference binding, kiểm tra scope và collision, đồng thời áp dụng workspace edit theo phiên bản tài liệu, người dùng có thể đổi tên mà không vô tình thay đổi những symbol hoặc hành vi không liên quan.
+Safe rename is a semantics-driven refactoring. When an editor relies on symbol identities, reference bindings, scope and collision checks, and versioned workspace edits, users can rename symbols without inadvertently altering unrelated symbols or program behavior.

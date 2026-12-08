@@ -1,52 +1,52 @@
-# `PublisherProbe`: xác minh nhánh dự phòng đã được đăng ký
+# `PublisherProbe`: Verifying That a Fallback Branch Was Subscribed
 
-Trong module `REACTIVE_PROGRAMMING`, ta xây dựng và kiểm thử các pipeline bất đồng bộ theo hợp đồng Publisher–Subscriber và cơ chế backpressure của Reactive Streams, đồng thời thực hành `Mono`, `Flux`, toán tử, scheduler và xử lý lỗi trong hệ sinh thái Java. Khi một pipeline có nhánh dự phòng, chỉ kiểm tra giá trị cuối cùng đôi khi chưa đủ để chứng minh nhánh nào đã chạy. Ta cần biết Publisher thay thế có thực sự được subscribe hay không, có nhận demand hay bị hủy giữa chừng.
+In the `REACTIVE_PROGRAMMING` module, we build and test asynchronous pipelines according to the Publisher–Subscriber contract and Reactive Streams backpressure, while practicing `Mono`, `Flux`, operators, schedulers, and error handling in the Java ecosystem. When a pipeline has a fallback branch, checking only the final value is sometimes insufficient to prove which branch executed. We need to know whether the alternative Publisher was actually subscribed to, received demand, or was cancelled partway through.
 
-Reactor Test cung cấp `PublisherProbe` để quan sát những sự kiện này mà vẫn giữ nguyên tín hiệu của Publisher được bọc. Công cụ này đặc biệt hữu ích với các toán tử như `switchIfEmpty`, `onErrorResume` hoặc những luồng có nhánh phụ chỉ được kích hoạt trong một điều kiện nhất định. Bài học tập trung vào việc xác minh nhánh dự phòng đã được đăng ký và tiêu thụ theo đúng kịch bản.
+Reactor Test provides `PublisherProbe` to observe these events while preserving the signals of the wrapped Publisher. This tool is especially useful for operators such as `switchIfEmpty`, `onErrorResume`, or flows with secondary branches triggered only under specific conditions. This lesson focuses on verifying that a fallback branch was subscribed to and consumed according to the intended scenario.
 
-## 1. Vì sao cần kiểm tra việc subscribe vào nhánh dự phòng?
+## 1. Why Check Subscription to a Fallback Branch?
 
-Giả sử một service tìm dữ liệu trong cache. Nếu cache rỗng, pipeline chuyển sang database:
+Suppose a service looks up data in a cache. If the cache is empty, the pipeline falls back to the database:
 
 ```java
 Mono<Product> product = cache.find(productId)
     .switchIfEmpty(database.find(productId));
 ```
 
-Kết quả cuối có thể là một `Product` trong cả hai trường hợp: cache trả dữ liệu hoặc database trả dữ liệu dự phòng. Nếu test chỉ kiểm tra `expectNext(product)`, nó chưa chắc đã xác nhận database có được gọi khi cache rỗng. Có thể pipeline đang phát một giá trị từ nguồn khác hoặc nhánh dự phòng chưa được kích hoạt như dự kiến.
+The final result can be a `Product` in both cases: either the cache returns data or the database returns fallback data. If a test only checks `expectNext(product)`, it may not confirm whether the database was actually called when the cache was empty. The pipeline might be emitting a value from another source or the fallback branch might not have been triggered as expected.
 
-Ta cần kiểm tra hai điều độc lập:
+We need to verify two independent things:
 
-- **Kết quả quan sát được:** subscriber nhận giá trị nào, lỗi nào hoặc tín hiệu hoàn tất nào?
-- **Đường đi thực thi:** Publisher dự phòng có được subscribe, có nhận request và có bị cancel không?
+- **Observed outcome:** which value, error, or completion signal does the subscriber receive?
+- **Execution path:** was the fallback Publisher subscribed to, did it receive requests, and was it cancelled?
 
-`StepVerifier` kiểm tra tín hiệu mà subscriber nhận. `PublisherProbe` bổ sung bằng chứng về subscription và demand ở một Publisher cụ thể. Kết hợp hai công cụ giúp test xác nhận cả kết quả lẫn nhánh đã được chọn.
+`StepVerifier` verifies the signals received by the subscriber. `PublisherProbe` adds evidence about subscription and demand at a specific Publisher. Combining the two tools lets tests verify both the outcome and the branch chosen.
 
-## 2. `PublisherProbe` ghi nhận những gì?
+## 2. What Does `PublisherProbe` Record?
 
-`PublisherProbe<T>` bọc một Publisher và cung cấp các phương thức để lấy lại Publisher dưới dạng `Mono<T>` hoặc `Flux<T>`. Probe theo dõi các sự kiện subscription mà không thay đổi các phần tử được phát từ Publisher gốc.
+`PublisherProbe<T>` wraps a Publisher and provides methods to retrieve the Publisher as a `Mono<T>` or `Flux<T>`. The probe tracks subscription events without altering elements emitted by the original Publisher.
 
-Các phương thức thường dùng:
+Commonly used methods:
 
-| Phương thức | Ý nghĩa |
+| Method | Meaning |
 |---|---|
-| `PublisherProbe.of(publisher)` | Tạo probe bọc Publisher có sẵn |
-| `PublisherProbe.empty()` | Tạo probe cho một Publisher rỗng |
-| `probe.mono()` | Lấy Publisher dạng `Mono` để đưa vào pipeline |
-| `probe.flux()` | Lấy Publisher dạng `Flux` để đưa vào pipeline |
-| `assertWasSubscribed()` | Xác nhận Publisher đã nhận subscription |
-| `assertWasNotSubscribed()` | Xác nhận Publisher chưa từng được subscribe |
-| `assertWasRequested()` | Xác nhận subscription đã nhận demand |
-| `assertWasNotRequested()` | Xác nhận chưa có demand được gửi đến subscription |
-| `assertWasCancelled()` | Xác nhận subscription đã bị hủy |
-| `assertWasNotCancelled()` | Xác nhận subscription không bị hủy |
-| `subscribeCount()` | Trả về số lần Publisher được subscribe |
+| `PublisherProbe.of(publisher)` | Creates a probe wrapping an existing Publisher |
+| `PublisherProbe.empty()` | Creates a probe for an empty Publisher |
+| `probe.mono()` | Gets the Publisher as a `Mono` to insert into the pipeline |
+| `probe.flux()` | Gets the Publisher as a `Flux` to insert into the pipeline |
+| `assertWasSubscribed()` | Asserts the Publisher received a subscription |
+| `assertWasNotSubscribed()` | Asserts the Publisher was never subscribed to |
+| `assertWasRequested()` | Asserts the subscription received demand |
+| `assertWasNotRequested()` | Asserts no demand was sent to the subscription |
+| `assertWasCancelled()` | Asserts the subscription was cancelled |
+| `assertWasNotCancelled()` | Asserts the subscription was not cancelled |
+| `subscribeCount()` | Returns how many times the Publisher was subscribed to |
 
-Probe không thay thế `StepVerifier`. Nó không phải công cụ chính để xác minh payload, thứ tự phần tử hoặc nội dung lỗi. Hãy dùng `StepVerifier` cho các tín hiệu và dùng probe cho hành vi subscription của nhánh cần quan sát.
+A probe does not replace `StepVerifier`. It is not the primary tool for verifying payload values, element order, or error content. Use `StepVerifier` for signals and use the probe for subscription behavior of the branch under observation.
 
-## 3. Chuẩn bị dependency Reactor Test
+## 3. Preparing the Reactor Test Dependency
 
-Trong dự án dùng Maven, thêm `reactor-test` ở phạm vi test và dùng cùng phiên bản Reactor với ứng dụng. Nếu dự án dùng Spring Boot dependency management, nên để BOM quản lý phiên bản thay vì tự chọn một phiên bản không tương thích.
+In a Maven project, add `reactor-test` in test scope using the same Reactor version as the application. If the project uses Spring Boot dependency management, let the BOM manage the version rather than picking an incompatible version manually.
 
 ```xml
 <dependency>
@@ -56,7 +56,7 @@ Trong dự án dùng Maven, thêm `reactor-test` ở phạm vi test và dùng c�
 </dependency>
 ```
 
-Các import thường dùng:
+Common imports:
 
 ```java
 import reactor.core.publisher.Mono;
@@ -64,9 +64,9 @@ import reactor.test.StepVerifier;
 import reactor.test.publisher.PublisherProbe;
 ```
 
-## 4. Xác minh `switchIfEmpty` đã subscribe nhánh dự phòng
+## 4. Verifying `switchIfEmpty` Subscribed to the Fallback Branch
 
-`switchIfEmpty` subscribe vào Publisher thay thế khi nguồn chính hoàn tất mà không phát phần tử nào. Ta tạo probe quanh Publisher dự phòng rồi kiểm tra sau khi `StepVerifier` kết thúc:
+`switchIfEmpty` subscribes to an alternative Publisher when the primary source completes without emitting any elements. Create a probe around the fallback Publisher and assert after `StepVerifier` finishes:
 
 ```java
 @Test
@@ -88,19 +88,19 @@ void subscribesToFallbackWhenPrimaryIsEmpty() {
 }
 ```
 
-Test xác nhận:
+The test confirms:
 
-1. Nguồn chính hoàn tất rỗng.
-2. `switchIfEmpty` chuyển sang Publisher dự phòng.
-3. Subscriber nhận giá trị từ nhánh dự phòng.
-4. Probe ghi nhận một subscription và có demand.
-5. Nhánh dự phòng hoàn tất bình thường, không bị cancel.
+1. The primary source completed empty.
+2. `switchIfEmpty` switched to the fallback Publisher.
+3. The subscriber received the value from the fallback branch.
+4. The probe recorded one subscription and demand.
+5. The fallback branch completed normally without cancellation.
 
-Việc kiểm tra `assertWasSubscribed()` là bằng chứng trực tiếp rằng nhánh dự phòng đã được đăng ký. `expectNext` bổ sung bằng chứng rằng giá trị từ nhánh đó đến được downstream.
+Checking `assertWasSubscribed()` is direct proof that the fallback branch was subscribed to. `expectNext` adds proof that the value from that branch reached downstream.
 
-## 5. Xác minh nhánh dự phòng không được subscribe khi nguồn chính có dữ liệu
+## 5. Verifying the Fallback Is Not Subscribed When Primary Has Data
 
-Khi nguồn chính phát giá trị, `switchIfEmpty` không cần subscribe Publisher thay thế:
+When the primary source emits a value, `switchIfEmpty` does not need to subscribe to the alternative Publisher:
 
 ```java
 @Test
@@ -120,11 +120,11 @@ void doesNotSubscribeToFallbackWhenPrimaryEmits() {
 }
 ```
 
-Đây là kiểm tra quan trọng để phát hiện việc gọi nhánh dự phòng ngoài ý muốn. Nếu Publisher dự phòng đại diện cho một truy vấn database hoặc request HTTP tốn kém, không subscribe nhánh đó khi cache đã có dữ liệu giúp tránh I/O thừa.
+This is an important check to catch unintended invocations of the fallback branch. If the fallback Publisher represents an expensive database query or HTTP request, avoiding subscribing to it on cache hits prevents wasted I/O.
 
-## 6. Phân biệt hoàn tất rỗng với lỗi
+## 6. Distinguishing Empty Completion from Errors
 
-`switchIfEmpty` chỉ chuyển nhánh khi nguồn chính hoàn tất mà không phát phần tử. Nó không xử lý `onError`. Khi nguồn chính phát lỗi, lỗi đi xuống downstream và Publisher dự phòng của `switchIfEmpty` không được subscribe.
+`switchIfEmpty` switches branches only when the primary source completes without emitting elements. It does not handle `onError`. When the primary source emits an error, the error propagates downstream and `switchIfEmpty`'s fallback Publisher is not subscribed to.
 
 ```java
 @Test
@@ -145,7 +145,7 @@ void doesNotUseSwitchIfEmptyFallbackForError() {
 }
 ```
 
-Nếu nghiệp vụ cần fallback khi có lỗi, dùng `onErrorResume` thay vì `switchIfEmpty`:
+If business logic needs a fallback when an error occurs, use `onErrorResume` instead of `switchIfEmpty`:
 
 ```java
 @Test
@@ -167,25 +167,25 @@ void subscribesToFallbackWhenPrimaryErrors() {
 }
 ```
 
-Test này chứng minh nhánh dự phòng do `onErrorResume` được subscribe khi lỗi khớp kiểu `IOException`. Lỗi không khớp kiểu sẽ tiếp tục truyền xuống downstream và không kích hoạt nhánh đó.
+This test proves that the fallback branch provided to `onErrorResume` is subscribed to when the error matches `IOException`. Errors that do not match the type continue propagating downstream and do not trigger that branch.
 
-## 7. Probe xác minh subscription, không chỉ việc tạo Publisher
+## 7. A Probe Verifies Subscription, Not Just Publisher Creation
 
-Trong Java, đối số của một phương thức được đánh giá trước khi phương thức được gọi. Vì vậy, biểu thức tạo Publisher thay thế có thể được thực thi trong lúc lắp ráp pipeline, dù Publisher đó chưa được subscribe.
+In Java, method arguments are evaluated before the method is called. Therefore, an expression creating the alternative Publisher can execute during pipeline assembly even though that Publisher is never subscribed to.
 
 ```java
 Mono<Product> result = cache.find(productId)
     .switchIfEmpty(database.find(productId));
 ```
 
-Nếu `database.find(productId)` có side effect ngay khi phương thức được gọi, side effect đó có thể xảy ra ngay lúc lắp ráp. Một API reactive đúng thiết kế thường chỉ mô tả công việc và trì hoãn I/O đến subscription. Nếu cần trì hoãn cả lời gọi tạo Publisher, dùng `Mono.defer`:
+If `database.find(productId)` has side effects when the method is called, those side effects can occur right at assembly time. A well-designed reactive API typically describes work lazily and defers I/O until subscription. If you need to defer the factory call itself, use `Mono.defer`:
 
 ```java
 Mono<Product> result = cache.find(productId)
     .switchIfEmpty(Mono.defer(() -> database.find(productId)));
 ```
 
-Có thể kiểm tra riêng số lần factory được gọi và việc Publisher được subscribe:
+You can verify both how many times the factory was called and whether the Publisher was subscribed to:
 
 ```java
 AtomicInteger factoryCalls = new AtomicInteger();
@@ -210,11 +210,11 @@ assertEquals(1, factoryCalls.get());
 fallback.assertWasSubscribed();
 ```
 
-Probe xác nhận subscription; `AtomicInteger` trong ví dụ xác nhận factory bên trong `defer` chỉ chạy khi nhánh được subscribe. Hai kiểm tra này trả lời hai câu hỏi khác nhau.
+The probe verifies subscription; `AtomicInteger` in the example verifies that the factory inside `defer` runs only when the branch is subscribed to. These two checks answer two different questions.
 
-## 8. Xác minh nhánh dự phòng bị cancel
+## 8. Verifying a Fallback Branch Was Cancelled
 
-Một nhánh có thể được subscribe nhưng sau đó bị hủy vì downstream không còn cần dữ liệu. Ví dụ, `take(1)` hủy nguồn sau khi nhận phần tử đầu tiên:
+A branch may be subscribed to and later cancelled because downstream no longer needs data. For example, `take(1)` cancels the source after receiving the first element:
 
 ```java
 @Test
@@ -237,13 +237,13 @@ void fallbackSubscriptionIsCancelledWhenDownstreamStopsEarly() {
 }
 ```
 
-Test xác nhận nhánh dự phòng đã được subscribe, phát phần tử đầu tiên và nhận cancellation khi `take(1)` kết thúc downstream. Điều này hữu ích khi nhánh dự phòng giữ tài nguyên hoặc thực hiện streaming dài hạn.
+The test confirms the fallback branch was subscribed to, emitted the first element, and received cancellation when `take(1)` completed downstream. This is helpful when the fallback branch holds resources or performs long-lived streaming.
 
-Cancellation truyền đến Publisher theo hợp đồng reactive, nhưng không bảo đảm mọi tác vụ bên dưới dừng tức thời. Nếu nhánh dự phòng gọi API blocking hoặc side effect đã được thực hiện, khả năng dừng phụ thuộc implementation của API đó.
+Cancellation propagates to the Publisher according to the reactive contract, though it does not guarantee every underlying operation stops immediately. If the fallback branch calls a blocking API or side effects have already occurred, stopping capability depends on that API's implementation.
 
-## 9. Kiểm tra số lần subscribe và nhiều subscriber
+## 9. Checking Subscription Count and Multiple Subscribers
 
-`subscribeCount()` giúp xác minh một Publisher dự phòng được subscribe bao nhiêu lần. Điều này quan trọng khi nguồn chính có thể rỗng trong nhiều subscription độc lập:
+`subscribeCount()` helps verify how many times a fallback Publisher was subscribed to. This matters when the primary source can be empty across multiple independent subscriptions:
 
 ```java
 PublisherProbe<String> fallback =
@@ -265,11 +265,11 @@ fallback.assertWasSubscribed();
 fallback.assertWasRequested();
 ```
 
-Publisher lạnh thường chạy lại phần công việc của nó cho mỗi subscription. Vì vậy, hai subscription độc lập có thể kích hoạt nhánh dự phòng hai lần. Nếu nghiệp vụ cần chia sẻ một lần tải dữ liệu, hãy dùng cơ chế chia sẻ/cache có chủ đích và kiểm thử vòng đời của nó. Không nên giả định `PublisherProbe` tự chia sẻ hoặc cache Publisher được bọc.
+Cold Publishers typically re-run their work for each subscription. Therefore, two independent subscriptions can trigger the fallback branch twice. If business logic requires sharing a single data load, use an intentional sharing/caching mechanism and test its lifecycle. Do not assume `PublisherProbe` automatically shares or caches the wrapped Publisher.
 
-## 10. Dùng probe với `Mono<Void>` và nhánh side effect
+## 10. Using Probes with `Mono<Void>` and Side-Effect Branches
 
-Một nhánh dự phòng có thể không phát giá trị mà chỉ thực hiện một thao tác như ghi log, gửi audit event hoặc cập nhật metric. `PublisherProbe.empty()` phù hợp với Publisher rỗng như `Mono<Void>`:
+A fallback branch may emit no value and instead perform an action such as logging, emitting an audit event, or updating a metric. `PublisherProbe.empty()` fits an empty Publisher such as `Mono<Void>`:
 
 ```java
 @Test
@@ -287,17 +287,17 @@ void subscribesToAuditFallbackWhenPrimaryIsEmpty() {
 }
 ```
 
-Trong ví dụ, probe chứng minh nhánh audit đã được subscribe và nhận demand. Nếu cần xác minh nội dung audit event hoặc tham số truyền vào service, hãy kết hợp mock/argument captor hoặc một `TestPublisher`/fake phù hợp. `PublisherProbe.empty()` không tự kiểm tra side effect bên trong một service thật.
+In the example, the probe proves the audit branch was subscribed to and received demand. If you need to verify the audit event content or arguments passed to a service, combine with mocks/argument captors or an appropriate `TestPublisher`/fake. `PublisherProbe.empty()` does not inspect side effects inside a real service on its own.
 
-## 11. Probe kết hợp với `StepVerifier` và mock service
+## 11. Combining Probes with `StepVerifier` and Mock Services
 
-Một test thường có ba lớp xác minh:
+A test commonly has three verification layers:
 
-1. `StepVerifier` kiểm tra tín hiệu cuối cùng mà client quan sát.
-2. `PublisherProbe` kiểm tra nhánh dự phòng có được subscribe/request/cancel.
-3. Mock hoặc fake kiểm tra lời gọi service, tham số và side effect ở ranh giới ngoài.
+1. `StepVerifier` checks the final signals observed by the client.
+2. `PublisherProbe` checks whether the fallback branch was subscribed/requested/cancelled.
+3. Mocks or fakes verify service calls, arguments, and side effects at external boundaries.
 
-Ví dụ một service tìm trong cache rồi fallback database:
+Example of a service looking in cache and falling back to a database:
 
 ```java
 class ProductService {
@@ -316,7 +316,7 @@ class ProductService {
 }
 ```
 
-Trong unit test, có thể thay Publisher từ repository bằng một probe:
+In a unit test, you can replace the Publisher from the repository with a probe:
 
 ```java
 PublisherProbe<Product> databaseProbe =
@@ -333,44 +333,44 @@ databaseProbe.assertWasSubscribed();
 verify(repository).findById("p-10");
 ```
 
-Mock xác nhận phương thức repository được gọi để tạo Publisher. Probe xác nhận Publisher đó thực sự được subscribe. `StepVerifier` xác nhận sản phẩm đến được downstream. Nếu service tạo Publisher bằng `defer`, sự khác biệt giữa gọi factory và subscribe càng quan trọng.
+The mock verifies that the repository method was called to produce the Publisher. The probe verifies that the Publisher was actually subscribed to. `StepVerifier` verifies that the product reached downstream. When a service creates Publishers using `defer`, the distinction between calling the factory and subscribing becomes even more important.
 
-## 12. Những điều `PublisherProbe` không chứng minh
+## 12. What `PublisherProbe` Does Not Prove
 
-Probe rất hữu ích nhưng có phạm vi cụ thể. Nó không chứng minh:
+A probe is useful, but it has a specific scope. It does not prove:
 
-- Publisher dự phòng kết nối thành công tới database hoặc HTTP server thật.
-- Một transaction đã commit hoặc rollback đúng.
-- Nội dung request gửi đi chính xác nếu không kiểm tra mock/fake hoặc server.
-- Toàn bộ các phần tử của một Flux đã được xử lý nếu test chỉ yêu cầu một phần.
-- Một side effect bên ngoài đã hoàn tất chỉ vì Publisher được subscribe.
-- Một Publisher đã thực sự phát giá trị cụ thể; việc đó nên được xác minh bằng `StepVerifier`.
+- That the fallback Publisher successfully connected to a real database or HTTP server.
+- That a transaction committed or rolled back properly.
+- That the outgoing request payload was accurate unless verified via mocks/fakes or a server.
+- That all elements of a Flux were processed if the test requested only a subset.
+- That an external side effect completed solely because the Publisher was subscribed to.
+- That a Publisher actually emitted a specific value; that should be verified with `StepVerifier`.
 
-Probe cũng không tự tạo backpressure policy. Nó ghi nhận demand được gửi tới subscription, còn hành vi khi producer phát nhanh hơn consumer vẫn phụ thuộc Publisher và các toán tử trong pipeline.
+A probe also does not create a backpressure policy on its own. It records demand sent to the subscription, while behavior when a producer outpaces a consumer still depends on the Publisher and operators in the pipeline.
 
-## 13. Những lỗi thường gặp khi dùng PublisherProbe
+## 13. Common Mistakes When Using PublisherProbe
 
-| Sai lầm | Hệ quả | Cách xử lý |
+| Mistake | Consequence | How to Fix |
 |---|---|---|
-| Chỉ kiểm tra output và kết luận fallback đã chạy | Có thể không phát hiện nhánh dự phòng chưa được subscribe | Dùng `assertWasSubscribed()` |
-| Nhầm gọi factory với subscribe Publisher | Bỏ sót side effect lúc lắp ráp hoặc nhánh chưa được tiêu thụ | Dùng `Mono.defer` và probe để kiểm tra riêng hai thời điểm |
-| Dùng `switchIfEmpty` để xử lý lỗi | Nhánh fallback không chạy khi nguồn phát `onError` | Dùng `onErrorResume` nếu muốn phục hồi lỗi |
-| Chỉ kiểm tra `assertWasSubscribed` | Không biết nhánh có nhận demand hoặc bị cancel không | Bổ sung assertion phù hợp với kịch bản |
-| Mong probe xác minh payload | Test không kiểm tra nội dung thực tế | Dùng `StepVerifier.expectNext...` |
-| Mong probe kiểm tra side effect bên trong service | Chỉ biết Publisher được subscribe | Dùng mock, fake hoặc integration test |
-| Bọc một Publisher dùng chung nhưng giả định mỗi subscriber có nhánh riêng | Có thể hiểu sai số lần subscribe và vòng đời | Kiểm tra `subscribeCount()` và chính sách share/cache |
+| Checking only output and concluding the fallback ran | May miss that the fallback branch was never subscribed to | Use `assertWasSubscribed()` |
+| Confusing factory invocation with Publisher subscription | Misses assembly-time side effects or unconsumed branches | Use `Mono.defer` and a probe to check both moments separately |
+| Using `switchIfEmpty` to handle errors | Fallback branch does not run when the source emits `onError` | Use `onErrorResume` for error recovery |
+| Checking only `assertWasSubscribed` | Does not show whether the branch received demand or was cancelled | Add assertions matching the scenario |
+| Expecting a probe to verify payloads | Test does not check actual content | Use `StepVerifier.expectNext...` |
+| Expecting a probe to verify internal service side effects | Knows only that the Publisher was subscribed to | Use mocks, fakes, or integration tests |
+| Wrapping a shared Publisher while assuming per-subscriber isolation | Can misinterpret subscription counts and lifecycles | Check `subscribeCount()` and the share/cache policy |
 
-## 14. Quy trình kiểm thử nhánh dự phòng
+## 14. Workflow for Testing Fallback Branches
 
-Khi kiểm thử một nhánh fallback, hãy thực hiện:
+When testing a fallback branch, follow these steps:
 
-1. **Xác định điều kiện kích hoạt:** nguồn chính rỗng, phát lỗi hay một điều kiện nghiệp vụ khác.
-2. **Tạo probe quanh Publisher dự phòng:** dùng `PublisherProbe.of(...)` hoặc `PublisherProbe.empty()`.
-3. **Đưa `probe.mono()` hoặc `probe.flux()` vào đúng nhánh:** giữ nguyên cấu trúc pipeline cần kiểm tra.
-4. **Dùng `StepVerifier` kiểm tra tín hiệu:** giá trị, lỗi, hoàn tất hoặc cancellation mà downstream nhận.
-5. **Assert subscription:** `assertWasSubscribed()` nếu nhánh phải chạy; `assertWasNotSubscribed()` nếu nhánh không được chọn.
-6. **Assert demand/cancellation khi cần:** kiểm tra `assertWasRequested()` hoặc `assertWasCancelled()` theo hợp đồng của test.
-7. **Kiểm tra số lần subscribe:** dùng `subscribeCount()` khi pipeline có retry, nhiều subscriber hoặc nhánh được gọi lặp.
-8. **Kiểm tra side effect riêng:** dùng mock/fake hoặc integration test cho database, HTTP và transaction.
+1. **Identify the trigger condition:** primary source is empty, emits an error, or another business condition.
+2. **Create a probe around the fallback Publisher:** use `PublisherProbe.of(...)` or `PublisherProbe.empty()`.
+3. **Place `probe.mono()` or `probe.flux()` in the exact branch:** preserve the pipeline structure under test.
+4. **Use `StepVerifier` to verify signals:** values, errors, completion, or cancellation received downstream.
+5. **Assert subscription:** `assertWasSubscribed()` if the branch should run; `assertWasNotSubscribed()` if the branch should not be selected.
+6. **Assert demand/cancellation when needed:** check `assertWasRequested()` or `assertWasCancelled()` per the test contract.
+7. **Check subscription count:** use `subscribeCount()` when the pipeline involves retries, multiple subscribers, or repeated branch calls.
+8. **Verify side effects separately:** use mocks/fakes or integration tests for databases, HTTP, and transactions.
 
-`PublisherProbe` giúp biến câu hỏi “nhánh dự phòng có thực sự được kích hoạt không?” thành một assertion cụ thể. Khi kết hợp nó với `StepVerifier`, ta kiểm tra được cả tín hiệu đầu ra lẫn đường đi subscription, nhờ đó các pipeline dùng `switchIfEmpty`, `onErrorResume` và các nhánh reactive có điều kiện trở nên dễ kiểm thử và ít phụ thuộc vào suy đoán hơn.
+`PublisherProbe` turns the question "was the fallback branch actually triggered?" into a concrete assertion. Combining it with `StepVerifier` lets us verify both output signals and subscription paths, making pipelines using `switchIfEmpty`, `onErrorResume`, and conditional reactive branches easier to test and less reliant on guesswork.

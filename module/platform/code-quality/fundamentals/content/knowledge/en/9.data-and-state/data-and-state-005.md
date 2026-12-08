@@ -1,105 +1,105 @@
-# Phân biệt null, vắng dữ liệu và lỗi
+# Distinguishing Null, Missing Data, and Errors
 
-> **Chương:** Dữ liệu và trạng thái  
-> **Học phần:** Code Quality Fundamentals (`CODE_QUALITY_FUNDAMENTALS`) — hiểu những thuộc tính quyết định mã nguồn có đáng tin cậy, dễ hiểu và dễ thay đổi hay không.
+> **Chapter:** Data and State  
+> **Module:** Code Quality Fundamentals (`CODE_QUALITY_FUNDAMENTALS`) — understanding the properties that determine whether source code is reliable, understandable, and easy to change.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt **`null`**, **giá trị không được cung cấp**, **không tìm thấy dữ liệu**, **giá trị rỗng**, **chưa tải dữ liệu** và **thao tác thất bại**.
-2. Giải thích vì sao dùng cùng một giá trị `null` để biểu diễn nhiều trạng thái làm giảm tính đúng đắn, khả năng đọc và độ tin cậy của mã nguồn.
-3. Chọn hợp đồng Java phù hợp: kiểu không-null, `Optional<T>`, exception hoặc kiểu kết quả có các trạng thái tường minh.
-4. Nhận diện sự khác biệt giữa thuộc tính **vắng mặt** và thuộc tính **có giá trị JSON `null`** khi xử lý cập nhật một phần.
-5. Tránh những sai sót phổ biến với `Map.get()`, SQL `NULL`, giá trị mặc định, cache và lời gọi dịch vụ ngoài.
-6. Thiết kế kiểm thử theo từng trạng thái dữ liệu, bao gồm tình huống lỗi hạ tầng và ranh giới nghiệp vụ.
+1. Distinguish **`null`**, **unprovided values**, **data not found**, **empty values**, **not yet loaded**, and **operation failure**.
+2. Explain why using the same `null` value to represent multiple states reduces correctness, readability, and reliability.
+3. Choose the right Java contract: non-null types, `Optional<T>`, exceptions, or explicit multi-state result types.
+4. Recognize the difference between an **absent** property and a property with **JSON `null`** when handling partial updates.
+5. Avoid common pitfalls with `Map.get()`, SQL `NULL`, default values, caches, and external service calls.
+6. Design tests for each data state, including infrastructure failures and business boundaries.
 
-## 1. Một từ “không có” có thể che giấu nhiều trạng thái
+## 1. One Word "Nothing" Can Hide Many States
 
-Giả sử dịch vụ nhận yêu cầu đọc hồ sơ khách hàng:
+Suppose a service receives a request to read a customer profile:
 
-- Không có khách hàng mang mã `123` trong cơ sở dữ liệu.
-- Có khách hàng `123` nhưng họ chưa đặt biệt danh.
-- Hồ sơ đang được tải từ dịch vụ khác.
-- Truy vấn bị timeout nên không biết khách hàng có tồn tại không.
-- API nhận lệnh cập nhật nhưng phía client không gửi trường `nickname`.
-- Client gửi trường `nickname` với giá trị `null` vì muốn xóa biệt danh.
+- No customer with ID `123` exists in the database.
+- Customer `123` exists, but has not set a nickname yet.
+- The profile is currently being loaded from another service.
+- The query timed out, so it is unknown whether the customer exists.
+- The API receives an update command, but the client omitted the `nickname` field.
+- The client sent the `nickname` field with value `null` to clear the nickname.
 
-Sáu tình huống có thể bị gộp vào một kết quả `null`, nhưng cách xử lý đúng hoàn toàn khác nhau. Nếu gộp:
+All six situations could be collapsed into a single `null` result, yet their proper handling differs completely. If collapsed:
 
-- “Không tìm thấy” có thể bị biến thành “không có quyền”, “thao tác thất bại” hoặc “tạo mới”.
-- Timeout có thể bị hiểu nhầm là khách hàng không tồn tại và ghi đè dữ liệu.
-- Yêu cầu cập nhật thiếu trường có thể vô tình xóa giá trị đang lưu.
-- Giao diện có thể hiển thị “chưa có dữ liệu” khi thực tế hệ thống đang gặp sự cố.
+- "Not found" might turn into "unauthorized," "operation failed," or "create new."
+- A timeout might be mistaken for a non-existent customer and overwrite data.
+- An update request omitting a field might accidentally erase the stored value.
+- The UI might display "no data yet" when the system is actually experiencing an outage.
 
-Trong chương **Dữ liệu và trạng thái**, câu hỏi đầu tiên phải là: **“Trạng thái nghiệp vụ nào đang được biểu diễn?”** Sau đó mới quyết định kiểu Java, cấu trúc JSON hoặc giá trị trong database.
+In the **Data and State** chapter, the first question must be: **"Which business state is being represented?"** Only then should you decide the Java type, JSON structure, or database value.
 
-### Bảng phân biệt các khái niệm
+### Concept Comparison Table
 
-| Trạng thái | Ý nghĩa | Ví dụ | Cách xử lý thường hợp lý |
+| State | Meaning | Example | Usually reasonable handling |
 | --- | --- | --- | --- |
-| **Giá trị hiện diện** | Có dữ liệu hợp lệ | `nickname = "An"` | Sử dụng theo hợp đồng |
-| **`null`** | Một biểu diễn kỹ thuật không có tham chiếu/giá trị; ý nghĩa do hợp đồng quy định | `String nickname = null` | Chỉ diễn giải sau khi biết hợp đồng của trường |
-| **Vắng thuộc tính (missing)** | Trường không được gửi hoặc chưa có khóa | JSON không chứa `nickname` | Với PATCH có thể hiểu là “giữ nguyên” |
-| **Không tìm thấy (not found)** | Tra cứu đã thực hiện thành công nhưng không có bản ghi khớp | Không có khách hàng ID `123` | `Optional.empty()` hoặc kết quả `NotFound` |
-| **Rỗng (empty)** | Có giá trị thuộc một kiểu nhưng không có phần tử/ký tự | `""`, `List.of()` | Dùng giá trị rỗng nếu có ý nghĩa hợp lệ |
-| **Không áp dụng (not applicable)** | Trường không có ý nghĩa đối với đối tượng này | `companyTaxId` đối với cá nhân | Mô hình hóa bằng loại đối tượng/điều kiện riêng |
-| **Chưa tải (not loaded)** | Chưa biết dữ liệu vì chưa thực hiện hoặc chưa xong thao tác lấy | UI đang hiện spinner | Trạng thái riêng, không hiển thị như “không tồn tại” |
-| **Lỗi (failure)** | Không thể hoàn thành thao tác theo hợp đồng | Database không kết nối được | Trả/ghi nhận lỗi, có chính sách thử lại hoặc xử lý |
+| **Present value** | Valid data exists | `nickname = "An"` | Use according to contract |
+| **`null`** | A technical representation of no reference/value; meaning defined by contract | `String nickname = null` | Interpret only after knowing the field's contract |
+| **Missing property** | Field was not sent or key is absent | JSON does not contain `nickname` | For PATCH, may mean "keep unchanged" |
+| **Not found** | Lookup succeeded, but no matching record exists | No customer with ID `123` | `Optional.empty()` or a `NotFound` result |
+| **Empty** | A value of a type exists, with zero elements/characters | `""`, `List.of()` | Use the empty value if it has valid meaning |
+| **Not applicable** | Field has no meaning for this object | `companyTaxId` for an individual | Model with separate object types/conditions |
+| **Not loaded** | Data is unknown because fetching has not started or finished | UI is showing a spinner | Separate state; do not display as "does not exist" |
+| **Failure** | Cannot complete the operation under the contract | Database unreachable | Return/record error, with retry or handling policy |
 
-**`null` không tự mang nghĩa “không tìm thấy” hay “lỗi”.** Nó chỉ cho biết một biến tham chiếu Java hiện không trỏ tới đối tượng nào, hoặc một trường JSON/cơ sở dữ liệu đang mang giá trị `null` theo đặc tả của hệ thống tương ứng.
+**`null` does not inherently mean "not found" or "error."** It only indicates that a Java reference variable currently points to no object, or that a JSON/database field holds `null` per that system's specification.
 
-## 2. Hợp đồng phải phân biệt ba câu hỏi độc lập
+## 2. Contracts Must Separate Three Independent Questions
 
-Khi gặp một giá trị có thể thiếu, hãy hỏi theo thứ tự:
+When encountering a potentially absent value, ask in order:
 
-1. **Thao tác có thành công không?** Nếu truy vấn lỗi, kết quả chưa xác định, kể cả khi kiểu trả về là `null`.
-2. **Nếu thành công, dữ liệu có hiện diện không?** Ví dụ đã tra cứu xong và khách hàng không tồn tại.
-3. **Nếu hiện diện, giá trị bên trong có hợp lệ/rỗng không?** Ví dụ hồ sơ có biệt danh là chuỗi rỗng hoặc chưa được đặt.
+1. **Did the operation succeed?** If the query failed, the outcome is undetermined, even if the return type allows `null`.
+2. **If it succeeded, is the data present?** For example, the lookup completed and the customer does not exist.
+3. **If present, is the inner value valid/empty?** For instance, the profile has a blank string nickname or one not yet set.
 
-Ba câu hỏi nằm ở những cấp khác nhau:
+These three questions sit at different levels:
 
 ~~~text
-Thực hiện thao tác
-├── Thất bại
-│   └── Lỗi có ngữ cảnh, cách xử lý và khả năng thử lại
-└── Thành công
-    ├── Không có kết quả
-    │   └── Đã kiểm tra và xác nhận không tìm thấy
-    └── Có kết quả
-        ├── Giá trị hợp lệ
-        └── Giá trị có thể rỗng / null (nếu hợp đồng cho phép)
+Execute operation
+├── Failed
+│   └── Error with context, handling, and retryability
+└── Succeeded
+    ├── No result
+    │   └── Checked and confirmed not found
+    └── Result present
+        ├── Valid value
+        └── Possibly empty / null value (if contract permits)
 ~~~
 
-Hình này không khẳng định mọi API phải dùng đủ ba cấp đối tượng lồng nhau. Nó giúp tránh sai lầm phổ biến: **đưa thông tin về thất bại vào cùng một trạng thái với vắng dữ liệu**.
+This diagram does not claim every API needs three nested wrapper objects. It helps prevent a common mistake: **putting failure information into the same state as missing data**.
 
-### Ví dụ về sự khác nhau trong hệ thống bán hàng
+### Examples of Differences in a Retail System
 
-| Tình huống | Hợp đồng nên nói gì? |
+| Situation | What should the contract say? |
 | --- | --- |
-| Tìm mã khuyến mãi không tồn tại | Tra cứu thành công, không tìm thấy mã |
-| Khách hàng không nhập mã khuyến mãi | Không có mã được cung cấp, có thể áp dụng giá gốc |
-| Khách nhập chuỗi `""` | Một giá trị chuỗi rỗng; chấp nhận hay từ chối tùy chính sách |
-| Dịch vụ kiểm tra khuyến mãi timeout | Không thể xác định hợp lệ; cần chính sách lỗi rõ |
-| Dịch vụ trả mã giảm giá 0 đồng | Có kết quả hợp lệ với **giá trị số bằng 0** |
-| Phản hồi có khóa `discount` bằng `null` | Có trường nhưng giá trị không có; phải theo hợp đồng API |
+| Looking up a non-existent promo code | Lookup succeeded, code not found |
+| Customer did not enter a promo code | No code provided, base price may apply |
+| Customer entered `""` | An empty string value; accept or reject per policy |
+| Promo verification service timed out | Cannot determine validity; clear error policy needed |
+| Service returns a 0 VND discount code | Valid result with **numeric value 0** |
+| Response has key `discount` equal to `null` | Field is present with no value; must follow API contract |
 
-Đặc biệt, **`0`, `false` và chuỗi rỗng không tự động là “không có dữ liệu”**. Nếu chúng là giá trị hợp lệ, không được xử lý như thiếu.
+In particular, **`0`, `false`, and empty strings do not automatically mean "no data."** If they are valid values, do not treat them as missing.
 
-## 3. `null` trong Java: hợp lệ về kiểu, nguy hiểm khi ý nghĩa mơ hồ
+## 3. `null` in Java: Type-Valid, Dangerous When Ambiguous
 
-Với biến tham chiếu Java, `null` là giá trị có thể gán trừ khi hợp đồng/kiểm tra cụ thể ngăn điều đó. Gọi phương thức trên `null` có thể dẫn đến `NullPointerException`:
+For Java reference variables, `null` is assignable unless a specific contract or check prevents it. Calling a method on `null` causes a `NullPointerException`:
 
 ~~~java
 String nickname = null;
 // nickname.trim(); // NullPointerException.
 ~~~
 
-Đây có thể là lỗi lập trình, chứ không phải một trường hợp nghiệp vụ nên “chữa” bằng `catch (NullPointerException)`. Cách tốt hơn là xác định **giá trị nào được phép null ngay tại ranh giới**.
+That is usually a programming bug, not a business case to "fix" with `catch (NullPointerException)`. A better approach is defining **which values are allowed to be null right at the boundary**.
 
-### 3.1. Đầu vào bắt buộc: kiểm tra sớm
+### 3.1. Required Input: Validate Early
 
-Nếu mọi đơn hàng phải có mã khách hàng, hợp đồng nên thể hiện điều đó:
+If every order must have a customer ID, the contract should express that:
 
 ~~~java
 import java.util.Objects;
@@ -114,36 +114,36 @@ record OrderCommand(String customerId, long amountVnd) {
 }
 ~~~
 
-`Objects.requireNonNull` giúp phát hiện thiếu tham chiếu tại nơi tạo dữ liệu; việc kiểm tra `isBlank()` bổ sung điều kiện nghiệp vụ. **Không-null không đồng nghĩa với hợp lệ**: chuỗi `""` có thể không-null nhưng vẫn không phải mã khách hàng.
+`Objects.requireNonNull` catches a missing reference when constructing data; `isBlank()` adds the business rule. **Non-null does not mean valid**: `""` is non-null yet still not a customer ID.
 
-Nếu `null` là giá trị hợp lệ trong nghiệp vụ, đừng thêm kiểm tra cấm null chỉ để “mã trông sạch”. Hãy ghi rõ lúc nào và tại sao nó được chấp nhận.
+If `null` is a valid business value, do not add null-forbidding checks just to "make code look clean." Document clearly when and why it is accepted.
 
-### 3.2. Đầu vào tùy chọn: đặt tên và quy tắc mặc định
+### 3.2. Optional Input: Naming and Defaulting Rules
 
-Giả sử mã ghi chú là tùy chọn:
+Suppose a note is optional:
 
 ~~~java
 static String displayNote(String rawNote) {
     if (rawNote == null || rawNote.isBlank()) {
-        return "Không có ghi chú";
+        return "No note";
     }
     return rawNote;
 }
 ~~~
 
-Hàm này **cố ý** coi `null` và chuỗi trắng là tương đương để **hiển thị**. Điều đó không đồng nghĩa có thể ghi đè dữ liệu gốc bằng chuỗi “Không có ghi chú”. Ở tầng lưu trữ, có thể cần giữ nguyên sự khác biệt giữa giá trị vắng mặt và ghi chú rỗng.
+This function **intentionally** treats `null` and blank strings identically for **display**. That does not mean you can overwrite the original stored data with `"No note"`. In the storage layer, you may need to preserve the distinction between an absent value and an empty note.
 
-Một quy tắc mặc định chỉ đúng khi nghiệp vụ cho phép. Với số tiền, giới hạn tín dụng, quyền truy cập hoặc trạng thái thanh toán, biến `null` thành `0`, `false` hay “đã thanh toán” có thể tạo sai sót nghiêm trọng.
+A default rule is valid only when business rules allow it. For money, credit limits, permissions, or payment status, turning `null` into `0`, `false`, or "paid" can cause serious errors.
 
-### 3.3. Vị trí khai báo nullability
+### 3.3. Where to Declare Nullability
 
-Có thể dùng chú thích kiểu `@Nullable`, `@NonNull` và công cụ phân tích tĩnh nếu dự án đã chọn một hệ chú thích cụ thể. Các annotation này có thư viện và mức hỗ trợ khác nhau; **chúng không tự thay thế validation lúc chạy** tại ranh giới nhận dữ liệu từ HTTP, database hoặc thư viện khác.
+You can use `@Nullable`, `@NonNull` annotations and static analysis tools if the project has chosen an annotation system. These annotations vary by library and tooling support; **they do not replace runtime validation** at boundaries receiving data from HTTP, databases, or external libraries.
 
-Tên biến, kiểu dữ liệu, constructor và tài liệu hợp đồng nên thống nhất về việc có chấp nhận `null` hay không. Nếu annotation nói non-null nhưng phương thức thực tế trả `null` khi timeout, vấn đề chính là **hợp đồng sai**, không phải thiếu cú pháp annotation.
+Variable names, types, constructors, and contract docs should agree on whether `null` is accepted. If an annotation claims non-null while the method actually returns `null` on timeout, the core issue is a **broken contract**, not missing annotation syntax.
 
-## 4. `Optional<T>` biểu diễn sự vắng mặt được mong đợi
+## 4. `Optional<T>` Expresses Expected Absence
 
-Trong Java, `Optional<T>` hữu ích nhất khi **kết quả có thể không tồn tại như một trường hợp bình thường**, đặc biệt ở kiểu trả về của phương thức tra cứu.
+In Java, `Optional<T>` is most useful when **a result may normally not exist**, especially as the return type of lookup methods.
 
 ~~~java
 import java.util.Optional;
@@ -151,9 +151,9 @@ import java.util.Optional;
 record Customer(long id, String nickname) {}
 
 interface CustomerRepository {
-    // Tìm thấy -> Optional chứa Customer.
-    // Không tồn tại -> Optional.empty().
-    // Lỗi truy cập dữ liệu -> ném lỗi theo hợp đồng tầng dữ liệu.
+    // Found -> Optional containing Customer.
+    // Does not exist -> Optional.empty().
+    // Data access failure -> throw error per data-layer contract.
     Optional<Customer> findById(long id);
 }
 
@@ -172,48 +172,48 @@ final class CustomerService {
 }
 ~~~
 
-Điểm quan trọng: **`Optional.empty()` chỉ đại diện việc không tìm thấy sau một lần tra cứu thành công** trong hợp đồng này. Nếu kết nối database lỗi, repository không nên bắt exception rồi trả empty, vì điều đó khiến tầng dịch vụ hiểu nhầm một sự cố hạ tầng thành “khách hàng không tồn tại”.
+Key point: **`Optional.empty()` only represents "not found" after a successful lookup** under this contract. If the database connection fails, the repository must not catch the exception and return empty, because that misleads the service layer into interpreting an infrastructure outage as "customer does not exist."
 
-Trong mã sản phẩm, hãy dùng exception hoặc kiểu lỗi riêng thay cho `IllegalArgumentException` minh họa nếu API cần phân biệt không tìm thấy với tham số không hợp lệ; ánh xạ sang HTTP phải theo hợp đồng API.
+In production code, use a dedicated exception or error type instead of the illustrative `IllegalArgumentException` if the API needs to distinguish not-found from invalid arguments; HTTP status mapping must follow the API contract.
 
-### 4.1. Cách dùng và giới hạn của `Optional`
+### 4.1. Usage and Limits of `Optional`
 
 ~~~java
 Optional<String> maybeNickname = Optional.of("An");
-String display = maybeNickname.orElse("Khách hàng");
+String display = maybeNickname.orElse("Guest");
 
 Optional<String> noNickname = Optional.empty();
-String fallback = noNickname.orElse("Khách hàng");
+String fallback = noNickname.orElse("Guest");
 ~~~
 
-- `Optional.of(value)` đòi hỏi `value` không-null; nếu null sẽ ném `NullPointerException`.
-- `Optional.ofNullable(value)` tạo empty khi `value == null`, **làm mất phân biệt** nếu ban đầu có nhiều lý do khác nhau cho null.
-- `Optional.map(...)` biến kết quả mapper bằng null thành empty. Do đó không thích hợp nếu mapper trả null là một trạng thái cần được giữ riêng.
-- `orElse(defaultValue)` luôn đánh giá biểu thức argument trước khi gọi; nếu tạo mặc định tốn công hoặc có side effect, dùng `orElseGet(supplier)` để đánh giá khi empty.
-- `get()` trên empty ném `NoSuchElementException`; thường nên dùng `orElseThrow(...)` với ý nghĩa lỗi rõ ràng, `ifPresent(...)` hoặc `map(...)`.
+- `Optional.of(value)` requires `value` to be non-null; if null, it throws `NullPointerException`.
+- `Optional.ofNullable(value)` produces empty when `value == null`, **losing distinctions** if multiple reasons originally produced null.
+- `Optional.map(...)` turns a null mapper result into empty. Thus it is unsuitable if a mapper returning null represents a state that must stay distinct.
+- `orElse(defaultValue)` always evaluates its argument expression before the call; if creating the default is expensive or has side effects, use `orElseGet(supplier)` so it runs only when empty.
+- Calling `get()` on empty throws `NoSuchElementException`; usually prefer `orElseThrow(...)` with a meaningful error, `ifPresent(...)`, or `map(...)`.
 
-Không nên mặc định đưa `Optional` vào mọi field entity, mọi tham số hoặc mọi cấu trúc serialize; hiệu quả phụ thuộc framework, quy ước dự án và contract. Đặc biệt, **`Optional<Optional<T>>` thường là tín hiệu cần mô hình trạng thái rõ hơn** nếu một lớp Optional đang cố phân biệt “không gửi” với “gửi null”.
+Do not put `Optional` into every entity field, parameter, or serialized structure by default; effectiveness depends on frameworks, project conventions, and contracts. In particular, **`Optional<Optional<T>>` is usually a sign that a clearer state model is needed** when one Optional layer tries to distinguish "omitted" from "sent null."
 
-### 4.2. Giá trị rỗng có thể tốt hơn `null`
+### 4.2. Empty Values Can Be Better Than `null`
 
-Nếu yêu cầu tìm danh sách đơn hàng của một khách không có đơn, một danh sách rỗng có thể là kết quả hợp lý:
+If a query asks for orders of a customer who has no orders, an empty list may be a sensible result:
 
 ~~~java
 List<OrderSummary> orders = List.of();
 boolean hasOrders = !orders.isEmpty();
 ~~~
 
-Trả `List.of()` thay vì `null` giúp bên gọi duyệt và đếm an toàn hơn khi **không có phần tử** là trạng thái hợp lệ. Tuy nhiên, nếu truy vấn lỗi thì **không được trả danh sách rỗng** để che lỗi. Khi cần phân biệt “chưa tải” với “đã tải nhưng rỗng”, lưu thêm trạng thái tải.
+Returning `List.of()` instead of `null` makes iterating and counting safer for callers when **zero elements** is a valid state. However, if the query fails, **never return an empty list** to hide the failure. When you need to distinguish "not yet loaded" from "loaded and empty," store loading state separately.
 
-## 5. Khi “không có dữ liệu” và “lỗi” đều là kết quả cần xử lý
+## 5. When Both "No Data" and "Error" Are Cases to Handle
 
-Không phải mọi thất bại đều phải là ngoại lệ. Tùy API, có thể dùng:
+Not every failure has to be an exception. Depending on the API, you can use:
 
-- **`Optional<T>` + exception:** thích hợp khi không tìm thấy là tình huống bình thường, còn lỗi hạ tầng cần truyền lên và xử lý ở ranh giới cao hơn.
-- **Kiểu kết quả nhiều nhánh (result type):** thích hợp khi caller cần xử lý rõ “tìm thấy”, “không tìm thấy”, “không khả dụng” như các nhánh thuộc hợp đồng.
-- **Exception riêng:** phù hợp với lỗi không được mong đợi ở luồng thành công, nhưng cần phân biệt những loại lỗi quan trọng.
+- **`Optional<T>` + exceptions:** suitable when not-found is normal, while infrastructure errors should propagate and be handled at a higher boundary.
+- **Multi-branch result types:** suitable when callers must explicitly handle "found," "not found," and "unavailable" as contract branches.
+- **Dedicated exceptions:** suitable for errors not expected on the happy path, where important failure categories still need distinction.
 
-Ví dụ Java 17 dùng `sealed interface` và `record`:
+Java 17 example using `sealed interface` and `record`:
 
 ~~~java
 import java.util.Objects;
@@ -236,47 +236,47 @@ record Failed<T>(String errorCode) implements FetchResult<T> {
 }
 ~~~
 
-Một phía gọi có thể xử lý ba trạng thái mà không suy từ null:
+A caller can handle all three states without inferring from null:
 
 ~~~java
 static String describe(FetchResult<String> result) {
     if (result instanceof Found<?> found) {
-        return "Tìm thấy: " + found.value();
+        return "Found: " + found.value();
     }
     if (result instanceof Missing<?>) {
-        return "Không tìm thấy";
+        return "Not found";
     }
     if (result instanceof Failed<?> failure) {
-        return "Không thể tra cứu: " + failure.errorCode();
+        return "Unable to look up: " + failure.errorCode();
     }
     throw new IllegalStateException("Unknown result type");
 }
 ~~~
 
-Với kiểu kết quả có tham số generic, Java 17 chưa cho dùng một số dạng pattern matching theo kiểu tham số cụ thể do type erasure; dùng wildcard như trên và thiết kế API để tránh ép kiểu không an toàn.
+With generic result types, Java 17 does not allow certain forms of pattern matching against concrete type arguments due to type erasure; use wildcards as above and design APIs to avoid unsafe casts.
 
-**Không nhất thiết tạo result type cho mọi phương thức.** Mục đích là làm nhánh có ý nghĩa rõ, không tăng lớp một cách máy móc. Nếu thư viện đã có cơ chế biểu diễn thất bại đủ rõ, nên tận dụng nhất quán.
+**You do not have to create a result type for every method.** The goal is clear branch semantics, not mechanically increasing class counts. If a library already represents failures clearly, use it consistently.
 
-### 5.1. Phải giữ nguyên nguyên nhân lỗi
+### 5.1. Preserve the Failure Cause
 
 ~~~java
 try {
     return repository.findById(customerId);
 } catch (DatabaseTimeoutException ex) {
-    // Sai: timeout không có nghĩa là customer không tồn tại.
+    // Wrong: a timeout does not mean the customer does not exist.
     return Optional.empty();
 }
 ~~~
 
-Đoạn trên là **phản ví dụ**, với `DatabaseTimeoutException` là loại exception minh họa. Thay vì trả empty, tầng dữ liệu nên giữ nguyên exception hoặc chuyển thành lỗi được định nghĩa rõ, kèm nguyên nhân để dễ chẩn đoán. Trên ranh giới API, có thể che chi tiết kỹ thuật khỏi người dùng nhưng vẫn ghi nhận ngữ cảnh cần thiết trong log có kiểm soát.
+The snippet above is an **anti-pattern**, with `DatabaseTimeoutException` as an illustrative exception type. Instead of returning empty, the data layer should let the exception propagate or convert it into a well-defined error preserving the cause for diagnosis. At the API boundary, hide internal technical details from end users while logging necessary context in a controlled manner.
 
-Trả về mã lỗi riêng cũng cần cân nhắc khi nào retry được và khi nào không. “Không tìm thấy”, “bị cấm truy cập”, “đầu vào sai” và “dịch vụ không khả dụng” không phải cùng một loại thất bại.
+Returning custom error codes also requires considering what is retryable versus non-retryable. "Not found," "forbidden," "bad input," and "service unavailable" are not the same kind of failure.
 
-## 6. Trường JSON không được gửi khác trường có `null`
+## 6. Omitted JSON Fields Differ from Fields Containing `null`
 
-Đây là nơi mất thông tin rất dễ xảy ra khi triển khai cập nhật một phần hồ sơ.
+This is where information loss happens very easily when implementing partial profile updates.
 
-Xét ba yêu cầu:
+Consider three requests:
 
 ~~~json
 {}
@@ -290,17 +290,17 @@ Xét ba yêu cầu:
 {"nickname": "An"}
 ~~~
 
-Nếu API quy định:
+If the API specifies:
 
-- **Không có khóa `nickname`:** giữ nguyên biệt danh hiện tại.
-- **Có khóa và giá trị `null`:** xóa biệt danh, nếu nghiệp vụ cho phép.
-- **Có khóa và chuỗi:** đặt biệt danh mới sau khi kiểm tra giá trị.
+- **Key `nickname` absent:** keep the current nickname unchanged.
+- **Key present with `null`:** clear the nickname, if business rules allow it.
+- **Key present with a string:** set the new nickname after validation.
 
-Thì đây là **ba trạng thái khác nhau**. Một DTO Java chỉ chứa `String nickname` và được deserialize để nhận `null` ở cả hai trường hợp đầu có thể làm **mất thông tin về sự hiện diện của thuộc tính**.
+Then these are **three distinct states**. A Java DTO containing only `String nickname` that deserializes to `null` for both of the first two cases can **lose information about property presence**.
 
-### 6.1. Một ví dụ Java tối giản phân biệt missing và null
+### 6.1. A Minimal Java Example Distinguishing Missing and Null
 
-Giả sử lớp parse JSON đã cung cấp `Map<String, Object>` và vẫn giữ khóa có giá trị null, có thể minh họa như sau:
+Assuming the JSON parser provides a `Map<String, Object>` that preserves keys with null values, we can illustrate it as follows:
 
 ~~~java
 import java.util.Map;
@@ -316,12 +316,12 @@ final class ProfilePatch {
         Objects.requireNonNull(patch, "patch");
 
         if (!patch.containsKey("nickname")) {
-            return currentNickname; // Không gửi -> giữ nguyên.
+            return currentNickname; // Not sent -> keep unchanged.
         }
 
         Object raw = patch.get("nickname");
         if (raw == null) {
-            return null; // Gửi null -> xóa, nếu API cho phép.
+            return null; // Sent null -> clear, if API allows.
         }
 
         if (!(raw instanceof String nickname)) {
@@ -335,24 +335,24 @@ final class ProfilePatch {
 }
 ~~~
 
-`containsKey("nickname")` cho biết khóa có tồn tại hay không; `get("nickname") == null` **không đủ** để phân biệt hai trường hợp. Khi thiết kế thật, thường nên dùng DTO/tầng parse có mô hình **`unchanged / clear / set`** thay vì cho `Map<String,Object>` lan vào domain. Đoạn ví dụ chỉ diễn giải hợp đồng PATCH; nó chưa kiểm tra toàn bộ JSON, quyền thay đổi hồ sơ, Unicode grapheme length hay persistence.
+`containsKey("nickname")` tells whether the key exists; `get("nickname") == null` is **not enough** to distinguish the two cases. In real designs, prefer a DTO/parsing layer modeling **`unchanged / clear / set`** rather than letting `Map<String,Object>` leak into the domain. This example only illustrates the PATCH contract; it does not validate full JSON, profile edit permissions, Unicode grapheme length, or persistence.
 
-Không phải API nào cũng dùng null làm lệnh xóa. **JSON Merge Patch** có quy tắc riêng về null khi xóa thành viên đối tượng; **JSON Patch** biểu diễn thao tác bằng lệnh riêng; một API PATCH tùy biến có thể chọn quy tắc khác. Vì vậy phải xác định chính xác **Content-Type và hợp đồng cập nhật**, không mặc định mọi PATCH hoạt động như ví dụ.
+Not every API uses null as a delete instruction. **JSON Merge Patch** has its own rules for null when deleting object members; **JSON Patch** represents edits as explicit operations; custom PATCH APIs may choose different rules. Always verify the exact **Content-Type and update contract** rather than assuming all PATCH endpoints behave like this example.
 
-### 6.2. Vắng mặt và null ở các vị trí khác nhau
+### 6.2. Absence and Null Across Different Contexts
 
-| Ngữ cảnh | Vắng mặt | Có giá trị `null` | Điều cần làm rõ |
+| Context | Absent | Has value `null` | What to clarify |
 | --- | --- | --- | --- |
-| POST tạo mới | Trường không được gửi | Trường có mặt, giá trị null | Có mặc định không? Trường bắt buộc hay tùy chọn? |
-| PATCH cập nhật một phần | Không thay đổi (nếu hợp đồng quy định) | Xóa/gán null (nếu được phép) | Phải phân biệt presence và value |
-| JSON response | Trường bị bỏ qua | Trường có mặt với null | Client có được phép suy một nghĩa chung không? |
-| `Map<K,V>` Java | `containsKey(k) == false` | `containsKey(k) == true` và `get(k) == null` | `Map.get(k)` đơn lẻ không đủ |
-| Biểu mẫu web | Không có input được gửi | Thường không có giá trị null bản địa như JSON | Cần quy tắc parse form cụ thể |
-| Database | Không có hàng | Có hàng, cột mang SQL `NULL` | Tra cứu bản ghi và giá trị cột là hai cấp khác nhau |
+| POST create | Field not sent | Field present, value null | Are there defaults? Required or optional field? |
+| PATCH partial update | No change (if contract specifies) | Clear/set null (if permitted) | Must distinguish presence from value |
+| JSON response | Field omitted | Field present with null | Are clients allowed to infer one shared meaning? |
+| Java `Map<K,V>` | `containsKey(k) == false` | `containsKey(k) == true` and `get(k) == null` | `Map.get(k)` alone is insufficient |
+| Web form | No input submitted | Often has no native null like JSON | Needs explicit form-parsing rules |
+| Database | No row | Row exists, column holds SQL `NULL` | Record lookup and column value are two different levels |
 
-### 6.3. Một enum/kiểu tổng thể có thể làm API dễ hiểu hơn
+### 6.3. An Enum or Sum Type Can Make the API Clearer
 
-Trong use case nhận cập nhật, ta có thể mô hình hóa một trường bằng ba lệnh:
+In an update use case, a field can be modeled with three commands:
 
 ~~~java
 sealed interface NicknameUpdate
@@ -369,109 +369,109 @@ record SetNickname(String value) implements NicknameUpdate {
 }
 ~~~
 
-Ưu điểm: phía domain không cần đoán `null` là “không gửi”, “xóa” hay “lỗi”; mỗi nhánh có tên rõ. Tầng API chịu trách nhiệm chuyển JSON thành một trong ba lệnh, còn tầng domain áp dụng quy tắc tương ứng.
+Advantage: the domain does not have to guess whether `null` means "not sent," "clear," or "error"; each branch has a clear name. The API layer converts JSON into one of the three commands, and the domain applies the corresponding rule.
 
-Nếu thực tế chỉ có hai trạng thái và không tồn tại thao tác xóa, một kiểu ba nhánh có thể là phức tạp không cần thiết. **Số trạng thái trong mô hình nên khớp số trạng thái của nghiệp vụ.**
+If in reality there are only two states and no clear operation exists, a three-branch type may be unnecessary complexity. **The number of states in the model should match the number of states in the business rules.**
 
-## 7. SQL `NULL` không giống hàng không tồn tại
+## 7. SQL `NULL` Is Not the Same as a Non-Existent Row
 
-Trong SQL, cột mang `NULL` thường đại diện giá trị chưa biết hoặc không áp dụng tùy mô hình. Một hàng tồn tại với cột null **khác** với việc truy vấn không trả hàng nào.
+In SQL, a column holding `NULL` typically represents an unknown or non-applicable value depending on the schema. An existing row with a null column **differs** from a query returning zero rows.
 
 ~~~sql
--- Có hàng với nickname NULL:
+-- Row exists with NULL nickname:
 SELECT id, nickname
 FROM customers
 WHERE id = 123;
 
--- Đúng cách kiểm tra cột NULL:
+-- Correct way to check for a NULL column:
 SELECT id
 FROM customers
 WHERE nickname IS NULL;
 
--- Không dùng = NULL để kiểm tra thiếu:
+-- Do not use = NULL to check for missing values:
 SELECT id
 FROM customers
 WHERE nickname = NULL;
 ~~~
 
-SQL sử dụng **logic ba giá trị** cho nhiều biểu thức: `TRUE`, `FALSE` và `UNKNOWN`. So sánh thông thường với `NULL` thường tạo `UNKNOWN`, nên điều kiện `WHERE nickname = NULL` không chọn các hàng null như người mới có thể kỳ vọng.
+SQL uses **three-valued logic** for many expressions: `TRUE`, `FALSE`, and `UNKNOWN`. Standard equality comparisons against `NULL` evaluate to `UNKNOWN`, so `WHERE nickname = NULL` does not select null rows as beginners might expect.
 
-Cần chú ý:
+Keep in mind:
 
-- `COUNT(*)` đếm hàng; `COUNT(nickname)` chỉ đếm các giá trị `nickname` không-null. Chúng có thể khác nhau dù truy vấn cùng một tập hàng.
-- `COALESCE(nickname, 'Khách hàng')` thay null bằng giá trị hiển thị trong truy vấn, nhưng có thể che sự khác biệt cần thiết ở tầng nghiệp vụ.
-- Ràng buộc `NOT NULL` chỉ ngăn SQL null, **không tự kiểm tra** chuỗi rỗng, khoảng trắng hay giá trị nghiệp vụ bất hợp lệ.
-- Ngữ nghĩa của unique index với null và một số phép toán phụ thuộc hệ quản trị CSDL; không giả định cùng hành vi cho tất cả database.
+- `COUNT(*)` counts rows; `COUNT(nickname)` counts only non-null `nickname` values. They can differ even when querying the exact same rows.
+- `COALESCE(nickname, 'Customer')` substitutes a display fallback for null in the query, which can hide distinctions needed by business logic.
+- A `NOT NULL` constraint prevents SQL null, **not** empty strings, whitespace, or business-invalid values.
+- Unique-index semantics with null and certain operations depend on the DBMS; do not assume identical behavior across all databases.
 
-### JDBC: giá trị nguyên thủy và `wasNull()`
+### JDBC: Primitive Values and `wasNull()`
 
-Với JDBC, một số getter kiểu nguyên thủy trả giá trị mặc định khi cột SQL là NULL. Muốn phân biệt **SQL null với giá trị thật là 0**, cần gọi `ResultSet.wasNull()` ngay sau getter liên quan:
+With JDBC, primitive getters return default values when a SQL column is NULL. To distinguish **SQL null from a real value of 0**, call `ResultSet.wasNull()` immediately after the relevant getter:
 
 ~~~java
 int creditLimit = resultSet.getInt("credit_limit");
 boolean missingCreditLimit = resultSet.wasNull();
 
 if (missingCreditLimit) {
-    // Giá trị SQL NULL; không được hiểu là hạn mức bằng 0.
+    // SQL NULL value; must not be interpreted as a credit limit of 0.
 } else {
-    // creditLimit có thể bằng 0 một cách hợp lệ.
+    // creditLimit may legitimately be 0.
 }
 ~~~
 
-Đây là trích đoạn bên trong mã xử lý `ResultSet`, không phải chương trình độc lập. Các ORM và kiểu mapping khác có cơ chế riêng; người lập trình cần xem hợp đồng thư viện đang dùng.
+This is a snippet inside `ResultSet`-handling code, not a standalone program. ORMs and other mappers have their own mechanisms; check the contract of the library you use.
 
-## 8. “Chưa tải”, “không tìm thấy” và “lỗi tải” trong bộ nhớ/cache
+## 8. "Not Loaded", "Not Found", and "Load Failed" in Memory / Cache
 
-Một giá trị trong cache có thể nằm ở các tình trạng:
+A value in a cache can be in several situations:
 
-1. **Chưa kiểm tra cache/nguồn**.
-2. **Đang tải**.
-3. **Đã tải và tìm thấy giá trị**.
-4. **Đã tải và chắc chắn không có giá trị** (negative cache, nếu thiết kế hỗ trợ).
-5. **Tải thất bại**.
+1. **Cache/source not yet checked**.
+2. **Loading**.
+3. **Loaded and value found**.
+4. **Loaded and confirmed absent** (negative cache, if supported by design).
+5. **Load failed**.
 
-Nếu chỉ lưu `Map<Id, Data>` và để `get(id) == null` biểu thị tất cả, chương trình không biết cần tải thêm, hiển thị “không tìm thấy” hay báo lỗi. Việc lưu một marker cho negative cache cần thời hạn hợp lý vì bản ghi mới có thể xuất hiện sau đó.
+If you only store `Map<Id, Data>` and let `get(id) == null` represent all of them, the program cannot tell whether to load more data, show "not found," or report an error. Storing a marker for negative caching requires a reasonable TTL because new records may appear later.
 
 ~~~mermaid
 stateDiagram-v2
     [*] --> NotLoaded
-    NotLoaded --> Loading: bắt đầu tải
-    Loading --> Loaded: nhận giá trị
-    Loading --> NotFound: truy vấn thành công nhưng trống
-    Loading --> Failed: timeout / lỗi
-    Failed --> Loading: thử lại theo chính sách
-    NotFound --> Loading: hết hạn cache / làm mới
-    Loaded --> Loading: cần làm mới
+    NotLoaded --> Loading: start loading
+    Loading --> Loaded: received value
+    Loading --> NotFound: query succeeded but empty
+    Loading --> Failed: timeout / error
+    Failed --> Loading: retry per policy
+    NotFound --> Loading: cache expired / refresh
+    Loaded --> Loading: needs refresh
 ~~~
 
-Không nhất thiết mọi hệ thống phải lưu đủ trạng thái nêu trên. Nhưng một giao diện hiển thị dữ liệu bất đồng bộ thường phải phân biệt ít nhất **loading / success / empty / error** để không đánh lừa người dùng.
+Not every system needs to store all five states above. However, a UI displaying asynchronous data usually must distinguish at least **loading / success / empty / error** so it does not mislead users.
 
-### Không suy diễn lỗi thành vắng mặt
+### Do Not Infer Error as Absence
 
-Ví dụ dịch vụ tra cứu kho hàng không phản hồi. Trả `Optional.empty()` có thể khiến hệ thống giả định “không có sản phẩm” hoặc “hết tồn kho” và đưa ra quyết định sai. Nếu dữ liệu quá hạn nhưng vẫn được cho phép dùng tạm, hãy mô tả rõ đó là **dữ liệu cache cũ** với thời điểm cập nhật và chính sách chấp nhận rủi ro, không giả vờ rằng truy vấn mới thành công.
+Suppose an inventory lookup service fails to respond. Returning `Optional.empty()` could cause the system to assume "product does not exist" or "out of stock" and make wrong decisions. If stale data is permitted temporarily, label it clearly as **stale cached data** with its update timestamp and risk policy—do not pretend a fresh query succeeded.
 
-## 9. Giá trị mặc định, sentinel và Null Object: dùng có chủ đích
+## 9. Default Values, Sentinels, and Null Object: Use Deliberately
 
-### 9.1. Giá trị mặc định
+### 9.1. Default Values
 
-`defaultIfNull(value, 0)` có vẻ giúp tránh `NullPointerException`, nhưng chỉ an toàn khi `0` thật sự là mặc định nghiệp vụ. Nếu `0` là “giá trị thật”, việc thay null bằng 0 che mất trạng thái chưa biết.
+`defaultIfNull(value, 0)` looks helpful for avoiding `NullPointerException`, but is safe only when `0` is truly the business default. If `0` is a "real value," replacing null with 0 hides the unknown state.
 
 ~~~java
-// Ví dụ sai nếu null nghĩa là chưa biết hạn mức:
+// Wrong example if null means credit limit is unknown:
 long creditLimit = rawLimit == null ? 0L : rawLimit;
 ~~~
 
-Mặc định hợp lý có thể là **ngôn ngữ hiển thị**, **số mục trên mỗi trang** hoặc một tùy chọn giao diện, nếu hợp đồng đã xác định. Không nên tự thay trạng thái thất bại bằng mặc định thành công.
+Reasonable defaults might be **display language**, **items per page**, or a UI preference, if specified by the contract. Never replace a failed state with a success default.
 
-### 9.2. Sentinel value
+### 9.2. Sentinel Values
 
-`-1`, `"UNKNOWN"` hay `Long.MIN_VALUE` đôi khi được dùng làm giá trị đặc biệt. Cách này cần đảm bảo sentinel **không thể là giá trị hợp lệ** và mọi nơi đều hiểu thống nhất. Nếu không, một phép tính hoặc chuyển đổi có thể vô tình biến sentinel thành dữ liệu thật.
+`-1`, `"UNKNOWN"`, or `Long.MIN_VALUE` are sometimes used as special values. This requires ensuring the sentinel **can never be a valid value** and every place interprets it uniformly. Otherwise, an arithmetic operation or conversion can accidentally turn the sentinel into real data.
 
-Kiểu có nghĩa như `OptionalLong`, `enum` hoặc `record` thường dễ đọc hơn với dữ liệu nghiệp vụ quan trọng.
+Meaningful types like `OptionalLong`, `enum`, or `record` are usually easier to read for important business data.
 
-### 9.3. Null Object pattern
+### 9.3. Null Object Pattern
 
-Một đối tượng “không làm gì” có thể hữu ích cho các hành vi phụ trợ:
+A "do nothing" object can be useful for auxiliary behaviors:
 
 ~~~java
 interface Notifier {
@@ -481,76 +481,76 @@ interface Notifier {
 final class NoOpNotifier implements Notifier {
     @Override
     public void send(String message) {
-        // Cố ý không gửi thông báo theo cấu hình này.
+        // Intentionally sends no notification under this configuration.
     }
 }
 ~~~
 
-`NoOpNotifier` là lựa chọn có ý nghĩa khi nghiệp vụ **cho phép không gửi thông báo**. Nó không phù hợp nếu thông báo là bắt buộc theo hợp đồng. Null Object có thể cải thiện khả năng đọc và giảm kiểm tra null lặp lại, nhưng cũng có thể che lỗi cấu hình nếu áp dụng sai.
+`NoOpNotifier` makes sense when business rules **permit sending no notification**. It is inappropriate if notification is mandatory under the contract. Null Object can improve readability and reduce repetitive null checks, yet can also hide configuration errors if misapplied.
 
-## 10. Ví dụ xuyên suốt: tra cứu và cập nhật biệt danh khách hàng
+## 10. End-to-End Example: Looking Up and Updating a Customer Nickname
 
-Giả sử hệ thống cho phép đọc hồ sơ và cập nhật biệt danh tùy chọn.
+Suppose a system supports reading a profile and updating an optional nickname.
 
-**Hợp đồng đọc:**
+**Read contract:**
 
-- Khách hàng tồn tại, biệt danh có thể null: trả hồ sơ, thể hiện rõ dữ liệu tùy chọn.
-- Khách hàng không tồn tại: kết quả “không tìm thấy”.
-- Database không khả dụng: lỗi, không được trả “không tìm thấy”.
+- Customer exists, nickname may be null: return the profile, explicitly representing optional data.
+- Customer does not exist: "not found" result.
+- Database unavailable: failure; must not return "not found."
 
-**Hợp đồng PATCH:**
+**PATCH contract:**
 
-- Không gửi `nickname`: giữ nguyên.
-- Gửi `nickname: null`: xóa biệt danh nếu được phép.
-- Gửi `nickname: "An"`: cập nhật sau validation.
-- Gửi `nickname: ""`: từ chối hoặc xử lý theo quy tắc nghiệp vụ đã chọn.
+- `nickname` omitted: keep unchanged.
+- `nickname: null` sent: clear nickname if allowed.
+- `nickname: "An"` sent: update after validation.
+- `nickname: ""` sent: reject or handle according to chosen business rule.
 
-Một thiết kế nguy hiểm là:
+A dangerous design is:
 
 ~~~java
 Customer load(long id) {
     try {
         return repository.findById(id).orElse(null);
     } catch (RuntimeException ignored) {
-        return null; // Gộp lỗi hạ tầng với không tìm thấy.
+        return null; // Conflates infrastructure failure with not found.
     }
 }
 ~~~
 
-Đoạn mã này làm caller không biết vì sao kết quả null. Việc bắt tất cả `RuntimeException` còn che cả lỗi lập trình, khiến chẩn đoán khó khăn hơn.
+This code leaves the caller unable to tell why the result is null. Catching all `RuntimeException` also hides programming bugs, making diagnosis harder.
 
-Thiết kế có hợp đồng rõ hơn:
+A design with a clearer contract:
 
 ~~~java
 Optional<Customer> findCustomer(long id) {
-    // Repository chỉ trả empty nếu tra cứu thành công nhưng không có bản ghi.
-    // Lỗi truy cập dữ liệu phải được chuyển thành lỗi tương ứng.
+    // Repository returns empty only when lookup succeeds with no matching record.
+    // Data access failures must translate into appropriate errors.
     return repository.findById(id);
 }
 
-// Phần cập nhật chỉ nhận trạng thái sau khi tầng HTTP đã parse/validate:
-// KeepNickname, ClearNickname hoặc SetNickname.
+// The update side receives state only after the HTTP layer parses/validates:
+// KeepNickname, ClearNickname, or SetNickname.
 ~~~
 
-Ở đây hai đoạn là minh họa hợp đồng: `repository` là phụ thuộc của service, còn các kiểu lệnh cập nhật được định nghĩa ở phần 6.3. Khi triển khai đầy đủ, cần thêm kiểm tra quyền sở hữu, xác thực, xử lý cạnh tranh cập nhật và transaction. Bài học tập trung vào **đúng đắn của trạng thái dữ liệu**, không thay thế thiết kế bảo mật hay tính nhất quán giao dịch.
+Here the two snippets illustrate the contract: `repository` is a dependency of the service, and the update command types were defined in section 6.3. In a full implementation, add authorization checks, authentication, concurrent-update handling, and transactions. This lesson focuses on **correctness of data states**, not replacing security design or transactional consistency.
 
-### Bảng kết quả mong đợi
+### Expected Outcomes Table
 
-| Đầu vào/sự kiện | Trạng thái đúng | Điều không được xảy ra |
+| Input / event | Correct state | What must not happen |
 | --- | --- | --- |
-| GET ID có hồ sơ, biệt danh null | Có hồ sơ; biệt danh chưa được đặt | Trả 404 chỉ vì biệt danh null |
-| GET ID không có hồ sơ | Not found | Trả hồ sơ mặc định như thể đã lưu |
-| GET khi database timeout | Failure | Trả empty/404 như một tra cứu thành công |
-| PATCH `{}` | Giữ nguyên biệt danh | Tự xóa biệt danh |
-| PATCH `{"nickname":null}` | Xóa biệt danh nếu được phép | Bỏ qua lệnh xóa do không phân biệt missing |
-| PATCH `{"nickname":"An"}` | Đặt biệt danh mới | Ghi giá trị thiếu kiểm tra |
-| PATCH `{"nickname":""}` | Theo chính sách: từ chối hoặc chấp nhận | Âm thầm thay bằng null nếu hợp đồng cấm |
+| GET ID with profile, null nickname | Profile exists; nickname not set | Returning 404 just because nickname is null |
+| GET ID with no profile | Not found | Returning a default profile as if stored |
+| GET when database times out | Failure | Returning empty/404 as a successful lookup |
+| PATCH `{}` | Keep nickname | Automatically clearing nickname |
+| PATCH `{"nickname":null}` | Clear nickname if allowed | Ignoring delete command by not distinguishing missing |
+| PATCH `{"nickname":"An"}` | Set new nickname | Saving unvalidated value |
+| PATCH `{"nickname":""}` | Per policy: reject or accept | Silently converting to null if contract forbids |
 
-## 11. Kiểm thử để không đánh đồng các trạng thái
+## 11. Testing So States Are Not Equated
 
-Một bộ kiểm thử tốt cần chọn các **tình huống khác nhau về ngữ nghĩa**, không chỉ những đầu vào dễ viết.
+A good test suite must pick **semantically distinct cases**, not just easy-to-write inputs.
 
-Ví dụ JUnit 5 cho `ProfilePatch.applyNickname` từ phần 6.1:
+JUnit 5 example for `ProfilePatch.applyNickname` from section 6.1:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.*;
@@ -561,97 +561,97 @@ import java.util.Map;
 class ProfilePatchTest {
     @Test
     void missingFieldKeepsCurrentValue() {
-        assertEquals("Cũ",
-                ProfilePatch.applyNickname("Cũ", Map.of()));
+        assertEquals("Old",
+                ProfilePatch.applyNickname("Old", Map.of()));
     }
 
     @Test
     void explicitNullClearsValue() {
         Map<String, Object> patch = new HashMap<>();
-        patch.put("nickname", null); // Map.of không cho null.
-        assertNull(ProfilePatch.applyNickname("Cũ", patch));
+        patch.put("nickname", null); // Map.of does not allow null.
+        assertNull(ProfilePatch.applyNickname("Old", patch));
     }
 
     @Test
     void providedValueReplacesCurrent() {
-        assertEquals("Mới",
-                ProfilePatch.applyNickname("Cũ",
-                        Map.of("nickname", "Mới")));
+        assertEquals("New",
+                ProfilePatch.applyNickname("Old",
+                        Map.of("nickname", "New")));
     }
 
     @Test
     void blankOrWrongTypeIsRejected() {
         assertThrows(IllegalArgumentException.class,
                 () -> ProfilePatch.applyNickname(
-                        "Cũ", Map.of("nickname", "")));
+                        "Old", Map.of("nickname", "")));
         assertThrows(IllegalArgumentException.class,
                 () -> ProfilePatch.applyNickname(
-                        "Cũ", Map.of("nickname", 123)));
+                        "Old", Map.of("nickname", 123)));
     }
 }
 ~~~
 
-Tình huống truy vấn cần tách riêng:
+Query scenarios to test separately:
 
-| Test | Điều phải khẳng định |
+| Test | What must be asserted |
 | --- | --- |
-| Repository trả `Optional.of(customer)` | Service trả khách hàng, dù trường tùy chọn bên trong null |
-| Repository trả `Optional.empty()` | Service xử lý “không có bản ghi” theo hợp đồng |
-| Repository ném lỗi kết nối/timeout | Lỗi được truyền hoặc ánh xạ đúng, **không thành empty** |
-| Map có khóa với giá trị null | Khác Map không có khóa |
-| SQL cột NULL | Không bị hiểu thành giá trị nguyên thủy 0 |
-| Phản hồi lỗi bên ngoài | Không bị ghi cache như kết quả “không tìm thấy” |
-| Cache đã có negative entry | Khi hết hạn có thể kiểm tra lại nguồn |
+| Repository returns `Optional.of(customer)` | Service returns customer even when inner optional field is null |
+| Repository returns `Optional.empty()` | Service handles "no record" per contract |
+| Repository throws connection/timeout error | Error propagates or maps properly, **does not become empty** |
+| Map has key mapped to null | Differs from Map without that key |
+| SQL NULL column | Not interpreted as primitive 0 |
+| External error response | Not cached as a "not found" result |
+| Cache holds a negative entry | Can re-check source upon expiration |
 
-Đối với test tích hợp, cần xác minh cách thư viện JSON thực sự deserialize **missing và explicit null**, cũng như cách ORM ánh xạ SQL `NULL`. Các unit test chỉ dùng `Map` không chứng minh được parser ngoài thực tế bảo toàn thông tin hiện diện của trường.
+For integration tests, verify how your JSON library actually deserializes **missing versus explicit null**, as well as how the ORM maps SQL `NULL`. Unit tests using only `Map` do not prove the real external parser preserves field presence.
 
-## 12. Checklist code review khi gặp null và dữ liệu vắng mặt
+## 12. Code Review Checklist for Null and Absent Data
 
-- [ ] Tôi biết `null` mang nghĩa gì ở từng field/giá trị trả về, và liệu hợp đồng có cho phép nó không.
-- [ ] Tôi phân biệt “không có bản ghi” với “có bản ghi nhưng trường tùy chọn null”.
-- [ ] Tôi phân biệt “chưa tải” với “đã tải xong nhưng không có kết quả”.
-- [ ] Tôi phân biệt tra cứu thành công nhưng rỗng với timeout/lỗi hạ tầng.
-- [ ] Tôi không vô tình biến `0`, `false`, `""` hoặc collection rỗng thành giá trị vắng mặt.
-- [ ] Với API cập nhật một phần, tôi phân biệt trường không được gửi và trường được gửi với null.
-- [ ] Tôi không dùng `Map.get()` đơn lẻ khi cần biết khóa có tồn tại.
-- [ ] Tôi không trả `Optional.empty()` trong catch block chỉ để che lỗi.
-- [ ] Giá trị mặc định hoặc Null Object thực sự được nghiệp vụ cho phép.
-- [ ] Tôi đã kiểm tra ranh giới JSON, database, cache và dịch vụ ngoài nếu dữ liệu đi qua chúng.
-- [ ] Kiểm thử có tình huống thất bại, missing, null, rỗng và giá trị hợp lệ khi các trạng thái ấy khác nhau về ý nghĩa.
+- [ ] I know what `null` means on each field/return value, and whether the contract allows it.
+- [ ] I distinguish "no record" from "record exists with null optional field."
+- [ ] I distinguish "not loaded" from "loaded with no results."
+- [ ] I distinguish a successful empty lookup from a timeout/infrastructure failure.
+- [ ] I do not accidentally treat `0`, `false`, `""`, or empty collections as absent data.
+- [ ] For partial-update APIs, I distinguish an omitted field from a field sent as null.
+- [ ] I do not use `Map.get()` alone when I need to know if the key exists.
+- [ ] I do not return `Optional.empty()` in a catch block just to hide an error.
+- [ ] Default values or Null Objects are genuinely permitted by business rules.
+- [ ] I have checked JSON, database, cache, and external service boundaries if data crosses them.
+- [ ] Tests cover failure, missing, null, empty, and valid values when those states differ semantically.
 
-Các dấu hiệu cần chú ý khi đọc code là tên `getOrNull()` không có hợp đồng, `catch (Exception) { return null; }`, `Optional.ofNullable(...)` đặt ngay sau mọi nguồn dữ liệu, dùng `COALESCE` không có lý do và các if/else dài cố suy nghĩa từ một giá trị sentinel.
+Warning signs when reading code include undocumented `getOrNull()` methods, `catch (Exception) { return null; }`, `Optional.ofNullable(...)` placed blindly after every data source, unjustified `COALESCE`, and long `if/else` chains trying to guess meaning from a sentinel value.
 
-## 13. Những ngộ nhận thường gặp
+## 13. Common Misconceptions
 
-**“`null` luôn là lỗi.”** Trong một số hợp đồng, null là biểu diễn hợp lệ của trường tùy chọn; vấn đề là ý nghĩa có rõ và nhất quán hay không.
+**"`null` is always a bug."** In some contracts, null is a valid representation of an optional field; what matters is whether its meaning is clear and consistent.
 
-**“Trả `Optional.empty()` thì luôn an toàn.”** Empty chỉ nên biểu diễn sự vắng mặt bình thường. Lỗi hạ tầng bị chuyển thành empty làm hệ thống mất tín hiệu lỗi.
+**"Returning `Optional.empty()` is always safe."** Empty should only express normal absence. Infrastructure errors converted to empty deprive the system of failure signals.
 
-**“Chuỗi rỗng và null giống nhau.”** `""` là một đối tượng chuỗi có độ dài 0; null không tham chiếu đến chuỗi. Nghiệp vụ có thể cố tình gộp khi hiển thị, nhưng không thể tự gộp trong mọi trường hợp.
+**"Empty string and null are the same."** `""` is a string object of length 0; null references no string. Business rules may intentionally merge them for display, but you cannot merge them unconditionally everywhere.
 
-**“`Map.get(key) == null` chứng minh không tồn tại khóa.”** Với Map hỗ trợ giá trị null, khóa có thể hiện diện và ánh xạ tới null.
+**"`Map.get(key) == null` proves the key does not exist."** In Maps supporting null values, a key can be present and mapped to null.
 
-**“API PATCH thiếu trường và gửi trường bằng null là một.”** Hai trạng thái có thể có lệnh nghiệp vụ khác nhau; cần giữ thông tin đó qua parse/DTO.
+**"In a PATCH API, omitting a field and sending null are the same."** The two states can carry different business commands; preserve that distinction through parsing/DTOs.
 
-**“SQL `NULL` và không có hàng là một.”** Một hàng có cột NULL vẫn tồn tại; việc tìm bản ghi và đọc giá trị cột là hai bước khác nhau.
+**"SQL `NULL` and no row are the same."** A row with a NULL column still exists; finding the record and reading a column value are two separate steps.
 
-**“Dùng giá trị mặc định sẽ giúp xử lý lỗi dễ hơn.”** Mặc định sai có thể biến mất dữ liệu/lỗi thành kết quả thành công giả.
+**"Using default values makes error handling easier."** Wrong defaults can turn lost data or failures into false success results.
 
-**“Nếu đã kiểm tra null thì dữ liệu chắc chắn hợp lệ.”** Còn phải kiểm tra miền giá trị, nội dung, quyền truy cập, nhất quán và các ràng buộc khác.
+**"If I checked for null, the data is guaranteed valid."** You must still validate value domains, content, permissions, consistency, and other constraints.
 
-## 14. Câu hỏi tự kiểm tra
+## 14. Self-Check Questions
 
-1. Một API tra cứu sản phẩm trả `null` khi không có sản phẩm và cũng trả `null` khi database timeout. Điều gì có thể sai ở tầng gọi? Bạn sẽ sửa hợp đồng thế nào?
-2. Vì sao `Optional<Customer>` có thể hợp lý làm kiểu trả về `findById()` nhưng không đủ để biểu diễn cả “không tìm thấy” và “không thể truy vấn” nếu cả hai đều được trả thành empty?
-3. So sánh `null`, `""`, `List.of()`, `0` và `false`. Khi nào chúng là dữ liệu hợp lệ?
-4. Với PATCH `{}` và PATCH `{"nickname":null}`, phương thức nhận dữ liệu cần giữ thông tin nào để thực hiện đúng hai thao tác khác nhau?
-5. Vì sao `Map.containsKey(k)` quan trọng khi `Map.get(k)` trả null?
-6. Một câu SQL `WHERE nickname = NULL` có tìm được các hàng chứa SQL NULL không? Nên viết gì?
-7. Trong JDBC, làm sao phân biệt cột số nguyên SQL NULL với giá trị thật bằng 0?
-8. Có nên dùng `COALESCE(discount, 0)` trong mọi trường hợp? Hãy nêu một ngữ cảnh làm vậy là đúng và một ngữ cảnh gây sai.
-9. Cache chứa negative entry nhưng nguồn dữ liệu sau đó có thêm bản ghi. Cần yếu tố nào để tránh giữ kết luận “không tìm thấy” mãi mãi?
-10. Hãy đề xuất ít nhất năm test cho luồng “tìm hồ sơ và cập nhật biệt danh”, bao gồm lỗi hạ tầng và explicit null.
+1. A product lookup API returns `null` when no product exists and also returns `null` on a database timeout. What can go wrong at the call site? How would you fix the contract?
+2. Why might `Optional<Customer>` be reasonable as the return type of `findById()`, yet insufficient to represent both "not found" and "unable to query" if both return empty?
+3. Compare `null`, `""`, `List.of()`, `0`, and `false`. When are they valid data?
+4. Given PATCH `{}` and PATCH `{"nickname":null}`, what information must the receiving method preserve to perform the two distinct actions correctly?
+5. Why does `Map.containsKey(k)` matter when `Map.get(k)` returns null?
+6. Does a SQL query `WHERE nickname = NULL` find rows containing SQL NULL? What should be written instead?
+7. In JDBC, how do you distinguish an integer SQL NULL column from a real value of 0?
+8. Should `COALESCE(discount, 0)` be used in every case? Give one context where doing so is right and one where it causes a bug.
+9. A cache stores a negative entry, and later the data source gains that record. What is needed to avoid keeping the "not found" conclusion forever?
+10. Propose at least five tests for the "lookup profile and update nickname" flow, including infrastructure failure and explicit null.
 
-## Ghi nhớ
+## Key Takeaways
 
-**`null` là biểu diễn, còn “vắng dữ liệu” và “lỗi” là những trạng thái có ý nghĩa khác nhau.** Mã nguồn đáng tin cậy phải nói rõ khi nào dữ liệu không được gửi, không tồn tại, chưa tải, rỗng hoặc không thể truy xuất. Chọn `Optional`, exception, kiểu kết quả tường minh hay giá trị mặc định theo đúng hợp đồng; giữ nguyên sự phân biệt qua JSON, Java, SQL và cache; kiểm tra các nhánh này để hành vi đúng và dễ thay đổi.
+**`null` is a representation, whereas "missing data" and "error" are states with distinct meanings.** Reliable code must state clearly when data was not sent, does not exist, has not loaded, is empty, or could not be retrieved. Choose `Optional`, exceptions, explicit result types, or default values according to the contract; preserve distinctions across JSON, Java, SQL, and caches; and test these branches so behavior stays accurate and easy to change.

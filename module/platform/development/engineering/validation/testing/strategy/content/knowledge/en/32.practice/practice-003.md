@@ -1,713 +1,713 @@
-# Xác định phạm vi, phần loại trừ và giả định cần kiểm chứng
+# Defining Scope, Exclusions, and Assumptions to Verify
 
-Trong chiến lược kiểm thử xác thực (**VALIDATION_TESTING_STRATEGY**), phạm vi kiểm thử xác định phần nào của sản phẩm, hành vi và rủi ro sẽ được xác minh trong một hoạt động cụ thể. Phần loại trừ làm rõ những nội dung không được kiểm tra trong phạm vi đó. Giả định mô tả điều nhóm tạm coi là đúng để có thể lập kế hoạch, nhưng vẫn cần kiểm chứng trước hoặc trong quá trình thực hiện.
+In a validation testing strategy (**VALIDATION_TESTING_STRATEGY**), test scope defines which parts of a product, behaviors, and risks will be verified in a specific activity. Exclusions clarify what will not be tested within that scope. Assumptions describe what the team temporarily treats as true in order to plan, but still needs to verify before or during execution.
 
-Ba yếu tố này phải được xác định cùng nhau. Một phạm vi chỉ liệt kê chức năng cần test mà không nêu phần loại trừ có thể tạo cảm giác bao phủ rộng hơn thực tế. Một kế hoạch dựa trên giả định chưa được xác minh có thể thất bại khi môi trường, dữ liệu hoặc dependency không đáp ứng. Một phần loại trừ không có lý do, owner và đánh giá rủi ro có thể che giấu khoảng trống chất lượng.
+These three elements must be defined together. A scope that only lists features to test without stating exclusions can create a sense of broader coverage than actually exists. A plan built on unverified assumptions can fail when environments, data, or dependencies do not cooperate. An exclusion without rationale, owner, and risk assessment can hide quality gaps.
 
-Bài học này hướng dẫn cách xác định ranh giới kiểm thử, chọn mức chi tiết phù hợp, ghi nhận nội dung trong và ngoài phạm vi, phân biệt giả định với sự kiện đã xác nhận, thiết kế cách kiểm chứng giả định, quản lý thay đổi phạm vi và thực hành trên một tình huống cụ thể.
+This lesson guides how to define testing boundaries, select an appropriate level of detail, document what is in and out of scope, distinguish assumptions from confirmed facts, design assumption checks, manage scope changes, and practice on a concrete scenario.
 
-## 1. Hiểu phạm vi, phần loại trừ và giả định
+## 1. Understanding Scope, Exclusions, and Assumptions
 
-### 1.1. Phạm vi kiểm thử
+### 1.1. Test scope
 
-Phạm vi kiểm thử (*test scope*) mô tả các thành phần, hành vi, điều kiện và rủi ro mà hoạt động kiểm thử có trách nhiệm cung cấp bằng chứng. Phạm vi cần trả lời:
+Test scope describes the components, behaviors, conditions, and risks for which the testing activity is responsible for providing evidence. Scope must answer:
 
-- Kiểm tra sản phẩm, module, service hoặc release nào?
-- Hành vi và luồng nghiệp vụ nào cần xác minh?
-- Vai trò, trạng thái và loại dữ liệu nào được xét?
-- Tầng kiểm thử nào sẽ được sử dụng?
-- Môi trường, nền tảng và cấu hình nào nằm trong kế hoạch?
-- Mục tiêu hoặc rủi ro nào cần có bằng chứng?
-- Điều kiện nào xác định hoạt động đã hoàn tất?
+- Which product, module, service, or release is being tested?
+- Which behaviors and business flows need verification?
+- Which roles, states, and data types are covered?
+- Which test levels will be used?
+- Which environments, platforms, and configurations are in the plan?
+- Which objectives or risks require evidence?
+- What criteria define when the activity is complete?
 
-Phạm vi không chỉ là danh sách màn hình hoặc endpoint. Ví dụ, “kiểm thử checkout” cần làm rõ có bao gồm tính giá, mã giảm giá, quyền sở hữu giỏ hàng, tạo đơn, thanh toán, callback, retry và cập nhật trạng thái đơn hay không.
+Scope is not just a list of screens or endpoints. For example, "testing checkout" must clarify whether it covers price calculation, discount codes, cart ownership, order creation, payment, callbacks, retries, and order status updates.
 
-### 1.2. Phần loại trừ
+### 1.2. Exclusions
 
-Phần loại trừ (*out of scope* hoặc exclusion) ghi rõ nội dung không được xác minh trong hoạt động hiện tại. Nó có thể xuất phát từ:
+Exclusions (*out of scope*) explicitly state what is not verified in the current activity. They may arise because:
 
-- Không thuộc thay đổi hoặc mục tiêu của release.
-- Đã có bằng chứng được chấp nhận ở một tầng hoặc dự án khác.
-- Không được hỗ trợ trong phiên bản sản phẩm.
-- Không có môi trường hoặc dependency cần thiết.
-- Được thực hiện trong một kế hoạch riêng.
-- Rủi ro thấp hơn các ưu tiên hiện tại và được chấp nhận có chủ đích.
-- Bị giới hạn bởi thời gian, quyền hoặc nguồn lực.
+- Not part of the release changes or goals.
+- Acceptable evidence already exists at another level or project.
+- Not supported in the product version.
+- Required environment or dependency is unavailable.
+- Executed under a separate plan.
+- Lower risk than current priorities and intentionally accepted.
+- Limited by time, permissions, or resources.
 
-Phần loại trừ không có nghĩa là nội dung đó không quan trọng. Nó chỉ có nghĩa là hoạt động hiện tại không cung cấp bằng chứng cho nội dung đó. Cần ghi lý do, tác động, owner và nơi hoặc thời điểm khác sẽ xử lý nếu vẫn cần kiểm tra.
+An exclusion does not mean the item is unimportant. It only means the current activity does not provide evidence for it. Record the reason, impact, owner, and where or when else it will be handled if verification is still needed.
 
-### 1.3. Giả định cần kiểm chứng
+### 1.3. Assumptions to verify
 
-Giả định (*assumption*) là điều được tạm coi là đúng để xây dựng phạm vi hoặc kế hoạch khi chưa có bằng chứng đầy đủ.
+An assumption is something temporarily treated as true to build scope or plans when full evidence is not yet available.
 
-Ví dụ:
+Examples:
 
-- API tương thích ngược với phiên bản client đang hỗ trợ.
-- Sandbox thanh toán cho phép gửi callback lặp.
-- Dữ liệu fixture có thể được tạo trong mỗi test run.
-- Người dùng thử nghiệm có đủ vai trò để kiểm tra phân quyền.
-- Migration có thể chạy trên bản sao dữ liệu đại diện.
-- Browser grid có phiên bản trình duyệt đã cam kết.
-- Service phụ thuộc sẽ sẵn sàng trong cửa sổ kiểm thử.
+- The API is backward-compatible with supported client versions.
+- The payment sandbox allows sending duplicate callbacks.
+- Fixture data can be generated in each test run.
+- Test users have all roles needed to verify authorization.
+- Migrations can run on a representative data copy.
+- The browser grid has the committed browser versions.
+- Dependent services will be available during the test window.
 
-Giả định cần được viết thành phát biểu cụ thể, có người xác minh, cách kiểm tra và thời hạn. Nếu giả định sai, nhóm cần biết phạm vi, lịch hoặc quyết định nào sẽ thay đổi.
+Assumptions must be written as specific statements with a verifying owner, check method, and deadline. If an assumption is false, the team needs to know which scope, schedule, or decisions will change.
 
-### 1.4. Phân biệt sự kiện, giả định, ràng buộc và rủi ro
+### 1.4. Distinguishing facts, assumptions, constraints, and risks
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 |---|---|---|
-| Sự kiện đã xác nhận | Có bằng chứng hoặc quyết định đáng tin cậy. | Payment sandbox đã được cấp và kiểm tra kết nối thành công. |
-| Giả định | Tạm coi là đúng, cần xác minh. | Sandbox hỗ trợ callback trễ và gửi lặp. |
-| Ràng buộc | Điều kiện giới hạn cách thực hiện. | Chỉ được dùng dữ liệu giả trong môi trường staging. |
-| Phần loại trừ | Nội dung không được kiểm tra trong hoạt động hiện tại. | Không chạy kiểm thử tải lớn trong sprint này. |
-| Rủi ro | Tình huống không chắc chắn có thể ảnh hưởng mục tiêu. | Không kiểm tra tải lớn có thể bỏ sót vấn đề khi lưu lượng tăng. |
-| Phụ thuộc | Đầu vào hoặc dịch vụ cần từ bên khác. | Cần nhóm thanh toán cấp tài khoản sandbox. |
+| Confirmed fact | Supported by reliable evidence or decision. | Payment sandbox has been provisioned and connection check passed. |
+| Assumption | Temporarily treated as true, needs verification. | Sandbox supports delayed and duplicate callbacks. |
+| Constraint | Condition limiting how execution happens. | Only synthetic data may be used in staging. |
+| Exclusion | Content not tested in the current activity. | High-volume load testing is not run in this sprint. |
+| Risk | Uncertain situation that could affect objectives. | Skipping high-volume load tests may miss issues under traffic spikes. |
+| Dependency | Input or service needed from another party. | Payments team must issue sandbox accounts. |
 
-Không biến giả định thành sự kiện chỉ vì nó đã xuất hiện trong nhiều tài liệu. Không biến ràng buộc thành phần loại trừ nếu vẫn cần một phương án kiểm tra đáp ứng ràng buộc đó.
+Do not turn an assumption into a fact just because it appeared in multiple documents. Do not turn a constraint into an exclusion if a testing approach that respects the constraint is still needed.
 
-## 2. Xác định phạm vi từ mục tiêu và thay đổi
+## 2. Deriving Scope from Objectives and Changes
 
-### 2.1. Bắt đầu bằng mục tiêu kiểm thử
+### 2.1. Start with testing objectives
 
-Trước khi liệt kê test, hãy nêu kết quả cần xác minh. Mục tiêu nên mô tả hành vi hoặc rủi ro, không chỉ hoạt động kỹ thuật.
+Before listing tests, state the outcomes to verify. Objectives should describe behavior or risk, not just technical activity.
 
-Ví dụ:
+Examples:
 
-- Mục tiêu chưa rõ: “Kiểm thử API đơn hàng.”
-- Mục tiêu rõ hơn: “Xác minh chỉ người dùng có quyền mới đọc và cập nhật được đơn hàng thuộc phạm vi của mình.”
-- Mục tiêu chưa rõ: “Test thanh toán mới.”
-- Mục tiêu rõ hơn: “Xác minh số tiền gửi nhà cung cấp chính xác, callback được xác thực và request lặp không tạo giao dịch trùng.”
+- Unclear objective: "Test the orders API."
+- Clearer objective: "Verify only authorized users can read and update orders within their scope."
+- Unclear objective: "Test new payment."
+- Clearer objective: "Verify the amount sent to the provider is accurate, callbacks are authenticated, and duplicate requests do not create duplicate transactions."
 
-Mục tiêu giúp xác định nội dung nào cần đưa vào phạm vi và bằng chứng nào là đủ.
+Objectives help determine what goes into scope and what evidence is sufficient.
 
-### 2.2. Xác định thay đổi và vùng bị ảnh hưởng
+### 2.2. Identify changes and affected areas
 
-Đọc thông tin thay đổi có thẩm quyền như yêu cầu, acceptance criteria, change request, thiết kế, API contract và release note. Xác định:
+Read authoritative change information such as requirements, acceptance criteria, change requests, designs, API contracts, and release notes. Identify:
 
-- Thành phần trực tiếp được sửa.
-- Thành phần dùng chung bị ảnh hưởng.
-- Consumer hoặc service phụ thuộc.
-- Schema, event, cấu hình và feature flag liên quan.
-- Hành trình người dùng đi qua thay đổi.
-- Vai trò và dữ liệu có thể chịu tác động.
-- Các lỗi hoặc incident trước đây ở cùng vùng.
+- Components directly modified.
+- Shared components affected.
+- Dependent consumers or services.
+- Related schemas, events, configurations, and feature flags.
+- User journeys passing through the change.
+- Roles and data potentially impacted.
+- Prior defects or incidents in the same area.
 
-Không chỉ kiểm tra file hoặc module được sửa. Một thay đổi ở contract có thể ảnh hưởng nhiều consumer; thay đổi schema có thể ảnh hưởng job nền và báo cáo.
+Do not check only modified files or modules. A contract change can affect multiple consumers; a schema change can affect background jobs and reports.
 
-### 2.3. Phân tích tác động theo chiều ngang và chiều dọc
+### 2.3. Horizontal and vertical impact analysis
 
-Phân tích theo chiều ngang xem xét các thành phần có quan hệ với nhau:
+Horizontal analysis examines related components:
 
-- Service gọi service nào?
-- API hoặc event nào được dùng chung?
-- Dữ liệu đi qua những kho nào?
-- Có dependency bên ngoài không?
-- Có client, browser hoặc thiết bị nào tiêu thụ hành vi này?
+- Which services call which services?
+- Which APIs or events are shared?
+- Which stores does data pass through?
+- Are there external dependencies?
+- Which clients, browsers, or devices consume this behavior?
 
-Phân tích theo chiều dọc đi theo một luồng từ người dùng đến dữ liệu và vận hành:
+Vertical analysis follows a flow from user to data and operations:
 
-1. Người dùng thực hiện hành động.
-2. UI hoặc client gửi request.
-3. API xác thực và phân quyền.
-4. Service áp dụng quy tắc nghiệp vụ.
-5. Dữ liệu được lưu hoặc sự kiện được phát.
-6. Worker hoặc service khác xử lý.
-7. Kết quả được phản ánh cho người dùng.
-8. Log, metric và alert ghi nhận trạng thái.
+1. User performs an action.
+2. UI or client sends a request.
+3. API authenticates and authorizes.
+4. Service applies business rules.
+5. Data is stored or an event is emitted.
+6. Workers or other services process it.
+7. Result is reflected to the user.
+8. Logs, metrics, and alerts record state.
 
-Cả hai góc nhìn giúp phát hiện phần cần kiểm tra mà chỉ đọc danh sách file thay đổi có thể bỏ sót.
+Both perspectives uncover items needing verification that reading a changed-files list alone might miss.
 
-### 2.4. Xác định cấp độ và ranh giới
+### 2.4. Define levels and boundaries
 
-Phạm vi có thể được xác định theo:
+Scope can be defined by:
 
-- Sản phẩm hoặc release.
-- Module, service hoặc API.
-- Chức năng và user journey.
-- Yêu cầu hoặc rủi ro.
-- Tầng kiểm thử.
-- Nền tảng, browser, thiết bị hoặc cấu hình.
-- Dữ liệu, vai trò và trạng thái.
-- Thời gian hoặc cửa sổ vận hành.
+- Product or release.
+- Module, service, or API.
+- Feature and user journey.
+- Requirement or risk.
+- Test level.
+- Platform, browser, device, or configuration.
+- Data, roles, and states.
+- Time or operational window.
 
-Ghi cả ranh giới đầu và cuối. Ví dụ, test API checkout có thể bắt đầu tại HTTP endpoint và kết thúc khi order record được lưu; nó không xác minh rendering của UI hoặc giao dịch thực với nhà cung cấp.
+Record both start and end boundaries. For instance, a checkout API test may start at the HTTP endpoint and end when the order record is saved; it does not verify UI rendering or live provider transactions.
 
-## 3. Chọn mức độ chi tiết của phạm vi
+## 3. Choosing the Level of Detail for Scope
 
-### 3.1. Tránh phạm vi quá rộng hoặc quá mơ hồ
+### 3.1. Avoid overly broad or vague scope
 
-Các mô tả như “kiểm thử toàn bộ hệ thống”, “đảm bảo chất lượng checkout” hoặc “test tất cả chức năng liên quan” không đủ để lập kế hoạch.
+Descriptions like "test the entire system", "ensure checkout quality", or "test all related features" are insufficient for planning.
 
-Cần phân rã thành:
+Break it down into:
 
-- Hành vi thành công.
-- Hành vi từ chối và lỗi.
-- Trạng thái trước và sau thao tác.
-- Vai trò và quyền.
-- Dữ liệu hợp lệ, không hợp lệ và biên.
-- Tích hợp và dependency.
-- Quan sát và phục hồi.
-- Nền tảng hoặc cấu hình cần hỗ trợ.
+- Success behaviors.
+- Rejection and error behaviors.
+- States before and after operations.
+- Roles and permissions.
+- Valid, invalid, and boundary data.
+- Integrations and dependencies.
+- Observability and recovery.
+- Platforms or configurations to support.
 
-Không cần liệt kê từng test case ở tài liệu chiến lược, nhưng phải đủ cụ thể để test plan có thể được tạo mà không cần đoán mục tiêu.
+Strategy documents do not need every test case listed, but must be specific enough that a test plan can be created without guessing objectives.
 
-### 3.2. Phân rã theo luồng nghiệp vụ
+### 3.2. Breaking down by business flow
 
-Ví dụ với chức năng đặt hàng:
+Example for the ordering feature:
 
-| Nhóm hành vi | Nội dung có thể thuộc phạm vi |
+| Behavior group | Potential in-scope content |
 |---|---|
-| Giỏ hàng | Thêm, sửa, xóa sản phẩm; kiểm tra tồn kho và giá. |
-| Tính tiền | Thuế, phí, mã giảm giá, làm tròn và đơn vị tiền tệ. |
-| Quyền | Chủ giỏ hàng, người dùng khác, tài khoản bị khóa. |
-| Tạo đơn | Trạng thái ban đầu, mã đơn và dữ liệu lưu. |
-| Thanh toán | Request, callback, timeout, retry và idempotency. |
-| Xử lý nền | Message, consumer, cập nhật trạng thái và lỗi xử lý. |
-| Thông báo | Nội dung và thời điểm gửi email hoặc thông báo. |
-| Lịch sử | Đơn xuất hiện đúng với người có quyền. |
-| Vận hành | Log, trace, metric và khả năng điều tra. |
+| Cart | Add, edit, remove items; check inventory and pricing. |
+| Pricing | Taxes, fees, discount codes, rounding, and currency. |
+| Permissions | Cart owner, other users, locked accounts. |
+| Order creation | Initial status, order ID, and stored data. |
+| Payment | Requests, callbacks, timeouts, retries, and idempotency. |
+| Background processing | Messages, consumers, status updates, and error handling. |
+| Notifications | Content and timing of email or push notifications. |
+| History | Orders appear accurately for authorized users. |
+| Operations | Logs, traces, metrics, and investigability. |
 
-Từ danh sách này, nhóm chọn phần nằm trong phạm vi của thay đổi cụ thể và ghi rõ phần chưa được kiểm tra.
+From this list, the team selects what falls within the scope of a specific change and explicitly notes what is not tested.
 
-### 3.3. Phân rã theo trạng thái và vai trò
+### 3.3. Breaking down by state and role
 
-Một chức năng có thể thay đổi hành vi theo trạng thái hoặc quyền. Phạm vi nên xác định các chiều quan trọng:
+A feature can behave differently depending on state or role. Scope should identify important dimensions:
 
-- Người dùng chưa xác thực và đã xác thực.
-- Chủ sở hữu và người không sở hữu.
-- Tài khoản hoạt động, bị khóa hoặc hết hạn.
-- Bản ghi mới, đang xử lý, hoàn tất hoặc bị hủy.
-- Dữ liệu thiếu, sai định dạng, trùng hoặc vượt giới hạn.
-- Request đầu tiên, request lặp và request đồng thời.
-- Phản hồi thành công, từ chối, timeout và lỗi dependency.
+- Unauthenticated vs. authenticated users.
+- Owner vs. non-owner.
+- Active, locked, or expired accounts.
+- New, processing, completed, or canceled records.
+- Missing, malformed, duplicate, or out-of-bounds data.
+- First request, duplicate request, and concurrent requests.
+- Success, rejection, timeout, and dependency failure responses.
 
-Không cần kiểm tra mọi tổ hợp nếu số lượng quá lớn. Hãy ưu tiên tổ hợp theo rủi ro và ghi rõ ma trận được chọn.
+Not every combination needs testing if the count is huge. Prioritize combinations by risk and state the chosen matrix clearly.
 
-### 3.4. Chọn tầng kiểm thử phù hợp
+### 3.4. Choosing appropriate test levels
 
-Phạm vi cần nói rõ bằng chứng được tạo ở tầng nào:
+Scope must specify which level produces the evidence:
 
-| Tầng | Phạm vi thường phù hợp |
+| Level | Typical suitable scope |
 |---|---|
-| Unit/component | Quy tắc cục bộ, validation, tính toán và chuyển trạng thái. |
-| Contract/API | Request, response, schema, xác thực và quyền ở ranh giới API. |
-| Integration | Database, transaction, broker và dependency thật hoặc sandbox. |
-| System/E2E | Hành trình xuyên thành phần và trải nghiệm người dùng. |
-| Non-functional | Hiệu năng, tải, bảo mật, khả năng phục hồi và khả năng quan sát. |
-| Manual/exploratory | Hành vi mới, vùng chưa rõ và tình huống khó liệt kê trước. |
+| Unit/component | Local rules, validation, calculations, and state transitions. |
+| Contract/API | Requests, responses, schemas, authentication, and permissions at API boundaries. |
+| Integration | Databases, transactions, brokers, and real or sandbox dependencies. |
+| System/E2E | Cross-component journeys and user experience. |
+| Non-functional | Performance, load, security, resilience, and observability. |
+| Manual/exploratory | New behaviors, unclear areas, and scenarios hard to pre-specify. |
 
-Nếu mục tiêu là xác minh quyền truy cập API, UI test có thể bổ sung trải nghiệm nhưng không thay thế kiểm tra server-side. Nếu mục tiêu là rendering trên browser, API test không cung cấp bằng chứng đó.
+If the goal is verifying API permissions, UI tests may supplement experience checks but do not replace server-side verification. If the goal is browser rendering, API tests do not provide that evidence.
 
-## 4. Ghi rõ nội dung trong phạm vi
+## 4. Explicitly Documenting In-Scope Items
 
-### 4.1. Mỗi mục trong phạm vi cần có lý do
+### 4.1. Every in-scope item needs a reason
 
-Một mục nên có:
+An item should include:
 
-- Tên thành phần hoặc hành vi.
-- Mục tiêu hoặc rủi ro được bảo vệ.
-- Các trạng thái, vai trò và dữ liệu quan trọng.
-- Tầng kiểm thử hoặc phương pháp.
-- Môi trường và dependency.
-- Bằng chứng dự kiến.
-- Owner hoặc nhóm chịu trách nhiệm.
+- Component or behavior name.
+- Objective or risk being protected.
+- Important states, roles, and data.
+- Test level or method.
+- Environment and dependencies.
+- Expected evidence.
+- Owner or responsible team.
 
-Ví dụ:
+Example:
 
-| Mục trong phạm vi | Lý do | Cách xác minh |
+| In-scope item | Reason | Verification method |
 |---|---|---|
-| Callback thanh toán hợp lệ và sai chữ ký | Rủi ro cập nhật trạng thái từ callback giả mạo. | API và integration test với sandbox. |
-| Callback gửi lặp | Rủi ro tạo giao dịch hoặc tác dụng phụ trùng. | Integration test idempotency và đọc lại trạng thái. |
-| Người dùng khác truy cập đơn | Rủi ro lộ dữ liệu và thao tác trái phép. | API authorization test với hai tài khoản. |
-| Trạng thái đơn trên UI | Rủi ro người dùng thấy kết quả sai. | E2E test đại diện trên browser hỗ trợ. |
+| Valid and invalid-signature payment callbacks | Risk of updating status from forged callbacks. | API and integration tests with sandbox. |
+| Duplicate callbacks | Risk of creating duplicate transactions or side effects. | Idempotency integration tests and state re-read. |
+| Cross-user order access | Risk of data exposure and unauthorized actions. | API authorization tests with two accounts. |
+| Order status on UI | Risk of users seeing wrong results. | Representative E2E test on supported browsers. |
 
-### 4.2. Phân biệt kiểm tra bắt buộc và kiểm tra bổ sung
+### 4.2. Distinguishing mandatory and supplementary checks
 
-Có thể gắn mức ưu tiên:
+Priorities can be attached:
 
-- **Bắt buộc:** cần bằng chứng trước quyết định hoàn tất hoặc phát hành.
-- **Theo rủi ro:** chạy khi thay đổi, tín hiệu hoặc điều kiện kích hoạt xuất hiện.
-- **Bổ sung:** cung cấp hiểu biết hoặc độ bao phủ thêm nhưng không phải gate hiện tại.
-- **Định kỳ:** chạy theo lịch hoặc chu kỳ rộng hơn.
+- **Mandatory:** evidence required before completion or release decisions.
+- **Risk-based:** run when changes, signals, or trigger conditions appear.
+- **Supplementary:** provides additional insight or coverage but is not a current gate.
+- **Scheduled:** run on a schedule or broader cycle.
 
-Mỗi loại cần có điều kiện kích hoạt. Không nên dùng nhãn “bổ sung” để âm thầm loại bỏ một kiểm tra bảo mật hoặc nghĩa vụ bắt buộc.
+Each category needs trigger conditions. Never use the "supplementary" label to silently drop a security check or mandatory obligation.
 
-### 4.3. Liên kết với tiêu chí hoàn tất
+### 4.3. Linking to completion criteria
 
-Mỗi mục trong phạm vi nên liên kết với một tiêu chí có thể kiểm chứng. Ví dụ, “kiểm tra callback” chưa đủ; tiêu chí cần xác định callback hợp lệ cập nhật trạng thái, callback sai chữ ký bị từ chối và callback lặp không tạo tác dụng phụ.
+Each in-scope item should link to a verifiable criterion. For example, "check callback" is not enough; criteria must state that valid callbacks update status, invalid-signature callbacks are rejected, and duplicate callbacks produce no duplicate side effects.
 
-Phạm vi trả lời kiểm tra cái gì; tiêu chí hoàn tất trả lời kết quả nào được xem là đạt.
+Scope answers what to test; completion criteria answer what result counts as passing.
 
-## 5. Ghi rõ phần loại trừ và lý do
+## 5. Explicitly Documenting Exclusions and Reasons
 
-### 5.1. Phần loại trừ phải cụ thể
+### 5.1. Exclusions must be specific
 
-Tránh ghi chung “các kiểm thử khác nằm ngoài phạm vi”. Hãy nêu rõ:
+Avoid generic statements like "other tests are out of scope." Specify:
 
-- Nội dung hoặc hành vi không được kiểm tra.
-- Nền tảng hoặc cấu hình không được chạy.
-- Tầng kiểm thử không được thực hiện.
-- Dữ liệu hoặc dependency không được sử dụng.
-- Thời gian hoặc môi trường không nằm trong hoạt động.
-- Lý do và người xác nhận.
+- Untested content or behaviors.
+- Platforms or configurations not run.
+- Test levels not executed.
+- Data or dependencies not used.
+- Timeframes or environments excluded from the activity.
+- Reason and confirming owner.
 
-Ví dụ:
+Example:
 
-| Phần loại trừ | Lý do | Rủi ro hoặc giới hạn |
+| Exclusion | Reason | Risk or limitation |
 |---|---|---|
-| Kiểm thử tải lớn trên production | Không được phép tạo tải gây ảnh hưởng người dùng. | Hiệu năng tải lớn chỉ được xác minh trên môi trường riêng. |
-| Browser phiên bản đã hết hỗ trợ | Không còn trong ma trận sản phẩm được cam kết. | Không cung cấp bằng chứng cho phiên bản cũ đó. |
-| Tích hợp giao dịch thật với nhà cung cấp | Chỉ dùng sandbox trong kiểm thử. | Chưa xác minh toàn bộ luồng thanh toán production. |
-| Kiểm thử di trú dữ liệu lịch sử | Thay đổi hiện tại không tác động schema và đã có kế hoạch riêng. | Cần liên kết đến hoạt động migration khác nếu có yêu cầu. |
+| High-volume load testing on production | Not allowed to generate user-impacting load. | Peak load performance is verified only in a dedicated environment. |
+| End-of-support browser versions | No longer in the committed product matrix. | No evidence provided for those legacy versions. |
+| Live provider money transactions | Only sandbox is used in testing. | Full production payment flow not yet verified. |
+| Historical data migration testing | Current change does not alter schema and has a separate plan. | Must link to the separate migration activity if required. |
 
-### 5.2. Phân biệt ngoài phạm vi với chưa thể thực hiện
+### 5.2. Distinguishing out of scope from blocked
 
-Hai trạng thái này khác nhau:
+These two states differ:
 
-- **Ngoài phạm vi có chủ đích:** đã quyết định không kiểm tra trong hoạt động hiện tại.
-- **Chưa thể thực hiện:** thuộc mục tiêu hoặc kế hoạch nhưng đang bị chặn bởi môi trường, dữ liệu, quyền hoặc dependency.
+- **Intentional out of scope:** decided not to test within the current activity.
+- **Cannot execute yet:** belongs to objectives or plans but is blocked by environment, data, permissions, or dependencies.
 
-Ví dụ, kiểm thử browser phụ được yêu cầu nhưng browser grid đang hỏng là BLOCKED, không phải OUT OF SCOPE. Việc đổi trạng thái thành ngoài phạm vi để làm báo cáo gọn hơn sẽ che giấu một khoảng trống bằng chứng.
+For example, testing a secondary browser is required, but the browser grid is down—this is BLOCKED, not OUT OF SCOPE. Changing its status to out of scope to make a report look cleaner hides an evidence gap.
 
-### 5.3. Đánh giá rủi ro của phần loại trừ
+### 5.3. Assessing the risk of exclusions
 
-Với mỗi exclusion, hãy hỏi:
+For each exclusion, ask:
 
-- Điều gì có thể xảy ra nếu không kiểm tra?
-- Có người dùng hoặc tài sản quan trọng nào bị ảnh hưởng?
-- Có bằng chứng khác giảm rủi ro không?
-- Có thể kiểm tra ở release hoặc môi trường khác không?
-- Có cần hạn chế rollout hoặc bật monitoring bổ sung không?
-- Ai có quyền chấp nhận phần rủi ro còn lại?
-- Khi nào phải xem xét lại?
+- What could happen if it is not tested?
+- Are important users or assets affected?
+- Does other evidence mitigate the risk?
+- Can it be tested in another release or environment?
+- Should rollout be limited or extra monitoring enabled?
+- Who has authority to accept the residual risk?
+- When must it be reviewed again?
 
-Phần loại trừ rủi ro cao cần được escalation và phê duyệt. Người viết test plan không tự có quyền miễn trừ gate.
+High-risk exclusions require escalation and approval. Test plan authors do not unilaterally grant gate waivers.
 
-### 5.4. Không dùng phần loại trừ để né nghĩa vụ
+### 5.4. Never use exclusions to evade obligations
 
-Các yêu cầu pháp lý, hợp đồng, bảo mật, quyền riêng tư hoặc an toàn có thể không được loại khỏi phạm vi bởi quyết định thông thường của nhóm dự án. Nếu chưa rõ nghĩa vụ, cần hỏi owner chuyên môn và giữ trạng thái chưa được xác nhận.
+Legal, contractual, security, privacy, or safety requirements cannot be excluded by routine project-team decisions. If obligations are unclear, consult the specialist owner and keep the status unconfirmed.
 
-Một mục không có người kiểm tra hoặc không có môi trường không tự động trở thành phần loại trừ hợp lệ.
+An item lacking a tester or environment does not automatically become a valid exclusion.
 
-## 6. Xác định và quản lý giả định
+## 6. Identifying and Managing Assumptions
 
-### 6.1. Viết giả định thành phát biểu có thể kiểm tra
+### 6.1. Write assumptions as testable statements
 
-Một giả định tốt nên cụ thể, có thể đúng hoặc sai và có cách xác minh.
+A good assumption is specific, falsifiable, and has a verification method.
 
-Ví dụ chưa tốt: “Môi trường sẽ ổn định.”
+Poor example: "The environment will be stable."
 
-Ví dụ tốt hơn: “Môi trường integration sẽ có database schema phiên bản X, broker hoạt động và payment sandbox truy cập được trước ngày bắt đầu E2E.”
+Better example: "The integration environment will have database schema version X, a running broker, and an accessible payment sandbox before E2E starts."
 
-Ví dụ chưa tốt: “Dữ liệu test có sẵn.”
+Poor example: "Test data is ready."
 
-Ví dụ tốt hơn: “Data owner sẽ cung cấp fixture cho ba vai trò và hai trạng thái đơn hàng trong namespace riêng trước khi test runner khởi chạy.”
+Better example: "The data owner will provide fixtures for three roles and two order states in a dedicated namespace before the test runner starts."
 
-### 6.2. Phân loại giả định
+### 6.2. Categorizing assumptions
 
-Có thể nhóm giả định theo nguồn:
+Assumptions can be grouped by source:
 
-- **Nghiệp vụ:** quy tắc hoặc hành vi được hiểu theo cách đã nêu.
-- **Kỹ thuật:** contract, kiến trúc hoặc dependency hoạt động theo mô tả.
-- **Môi trường:** phiên bản, cấu hình và tài nguyên sẵn sàng.
-- **Dữ liệu:** fixture, chất lượng và quyền sử dụng đáp ứng nhu cầu.
-- **Nguồn lực:** người có kỹ năng và thời gian sẵn có.
-- **Vận hành:** monitoring, rollback và hỗ trợ có thể được sử dụng.
-- **Bên ngoài:** nhà cung cấp, sandbox hoặc dịch vụ thứ ba đáp ứng điều kiện.
+- **Business:** rules or behaviors are understood as stated.
+- **Technical:** contracts, architecture, or dependencies work as described.
+- **Environment:** versions, configurations, and resources are ready.
+- **Data:** fixtures, quality, and access rights meet needs.
+- **Resource:** people with skills and time are available.
+- **Operational:** monitoring, rollback, and support can be used.
+- **External:** providers, sandboxes, or third-party services meet conditions.
 
-Phân loại giúp giao giả định cho đúng owner.
+Categorization helps assign assumptions to the right owner.
 
-### 6.3. Ghi owner và hạn xác minh
+### 6.3. Recording owners and verification deadlines
 
-Mỗi giả định nên có:
+Each assumption should include:
 
 - Assumption ID.
-- Nội dung.
-- Cơ sở hoặc nguồn hình thành.
-- Owner xác minh.
-- Cách kiểm chứng.
-- Thời hạn hoặc mốc cần xác minh.
-- Hậu quả nếu sai.
-- Trạng thái.
-- Hành động tiếp theo.
+- Statement.
+- Basis or origin.
+- Verifying owner.
+- Verification method.
+- Deadline or milestone for verification.
+- Consequence if false.
+- Status.
+- Next action.
 
-Ví dụ:
+Example:
 
-| ID | Giả định | Cách kiểm chứng | Owner | Hạn |
+| ID | Assumption | Verification method | Owner | Deadline |
 |---|---|---|---|---|
-| A-01 | Sandbox hỗ trợ callback lặp. | Gửi hai callback cùng transaction ID trong môi trường thử nghiệm. | Payment integration owner | Trước integration test |
-| A-02 | Có tài khoản cho ba vai trò. | Đăng nhập và xác minh quyền từng tài khoản. | QA data owner | Trước E2E |
-| A-03 | Migration tương thích dữ liệu hiện tại. | Chạy migration trên snapshot đã xử lý và đối soát. | Database owner | Trước release candidate |
-| A-04 | Browser grid có phiên bản được hỗ trợ. | Chạy capability check và smoke test. | QA automation owner | Trước full regression |
+| A-01 | Sandbox supports duplicate callbacks. | Send two callbacks with the same transaction ID in the test environment. | Payment integration owner | Before integration tests |
+| A-02 | Accounts exist for three roles. | Log in and verify permissions for each account. | QA data owner | Before E2E |
+| A-03 | Migration is compatible with current data. | Run migration on processed snapshot and reconcile. | Database owner | Before release candidate |
+| A-04 | Browser grid has supported versions. | Run capability check and smoke test. | QA automation owner | Before full regression |
 
-### 6.4. Ưu tiên giả định theo hậu quả nếu sai
+### 6.4. Prioritizing assumptions by consequence if false
 
-Không phải giả định nào cũng cần xác minh ngay. Ưu tiên theo:
+Not every assumption needs immediate verification. Prioritize by:
 
-- Mức ảnh hưởng nếu giả định sai.
-- Khả năng giả định sai.
-- Thời điểm cần kết quả.
-- Thời gian cần để xác minh.
-- Mức độ ảnh hưởng đến các công việc khác.
-- Khả năng có phương án thay thế.
+- Impact if the assumption is wrong.
+- Likelihood that the assumption is wrong.
+- When the result is needed.
+- Time required to verify.
+- Impact on other tasks.
+- Availability of workarounds.
 
-Giả định có thể chặn toàn bộ test hoặc ảnh hưởng release cần được xác minh sớm. Một giả định ít tác động và dễ đảo ngược có thể được theo dõi trong quá trình thực hiện.
+Assumptions that could block all testing or impact release must be verified early. Low-impact, easily reversible assumptions can be monitored during execution.
 
-## 7. Thiết kế cách kiểm chứng giả định
+## 7. Designing Assumption Verification
 
-### 7.1. Chọn phương pháp theo loại giả định
+### 7.1. Choosing methods by assumption type
 
-| Loại giả định | Cách kiểm chứng có thể dùng |
+| Assumption type | Usable verification methods |
 |---|---|
-| Nghiệp vụ | Review với product owner, ví dụ acceptance criteria, prototype hoặc workshop. |
-| Contract/API | Contract test, schema validation và thử request/response. |
-| Dependency | Health/readiness probe, sandbox call và integration test. |
-| Môi trường | Environment smoke, version check, quota và network check. |
-| Dữ liệu | Validate schema, sample review, fixture creation và đối soát. |
-| Nguồn lực | Xác nhận lịch, kỹ năng, owner và quyền truy cập. |
-| Hiệu năng | Benchmark hoặc load test trên môi trường đại diện. |
-| Vận hành | Walkthrough runbook, diễn tập rollback và xác minh alert. |
+| Business | Review with product owner, acceptance criteria examples, prototypes, or workshops. |
+| Contract/API | Contract tests, schema validation, and trial requests/responses. |
+| Dependency | Health/readiness probes, sandbox calls, and integration tests. |
+| Environment | Environment smoke, version checks, quota, and network checks. |
+| Data | Schema validation, sample review, fixture creation, and reconciliation. |
+| Resource | Confirming schedules, skills, owners, and access permissions. |
+| Performance | Benchmarks or load tests on a representative environment. |
+| Operational | Runbook walkthrough, rollback drill, and alert verification. |
 
-Không chọn phương pháp chỉ vì nó dễ thực hiện. Cần bảo đảm nó kiểm tra đúng điều giả định đang khẳng định.
+Do not pick a method just because it is easy. Ensure it verifies the exact claim the assumption makes.
 
-### 7.2. Xác định tiêu chí xác nhận hoặc bác bỏ
+### 7.2. Defining confirmation or refutation criteria
 
-Mỗi phép kiểm chứng cần có kết quả mong đợi. Ví dụ, giả định “sandbox hỗ trợ callback lặp” có thể được xác nhận khi:
+Each check needs expected outcomes. For instance, the assumption "sandbox supports duplicate callbacks" can be confirmed when:
 
-- Có thể gửi cùng transaction ID nhiều lần.
-- Hệ thống nhận diện request lặp.
-- Chỉ có một giao dịch hoặc tác dụng phụ được ghi nhận.
-- Trạng thái cuối cùng nhất quán.
-- Log/trace đủ để đối chiếu.
+- The same transaction ID can be sent multiple times.
+- The system recognizes duplicate requests.
+- Only one transaction or side effect is recorded.
+- Final state is consistent.
+- Logs/traces are sufficient to reconcile.
 
-Nếu chỉ nhận được HTTP 200 từ endpoint, chưa đủ chứng minh hành vi idempotency.
+Receiving only HTTP 200 from the endpoint is not enough to prove idempotency behavior.
 
-### 7.3. Xử lý khi giả định sai
+### 7.3. Handling falsified assumptions
 
-Khi giả định bị bác bỏ:
+When an assumption is refuted:
 
-1. Ghi bằng chứng và thời điểm.
-2. Đánh giá mục tiêu, test và lịch bị ảnh hưởng.
-3. Xác định giả định thay thế có cơ sở hay không.
-4. Điều chỉnh phạm vi, phương pháp hoặc nguồn lực.
-5. Đánh giá rủi ro và phần loại trừ mới.
-6. Xin phê duyệt nếu thay đổi ảnh hưởng gate hoặc cam kết.
-7. Thông báo cho nhóm bị ảnh hưởng.
-8. Cập nhật tài liệu và trạng thái giả định.
+1. Record the evidence and timestamp.
+2. Assess affected objectives, tests, and schedules.
+3. Determine whether a grounded alternative assumption exists.
+4. Adjust scope, methods, or resources.
+5. Assess new risks and exclusions.
+6. Request approval if changes affect gates or commitments.
+7. Notify affected teams.
+8. Update documents and assumption status.
 
-Không tiếp tục dùng giả định cũ trong các tài liệu khác sau khi đã có bằng chứng bác bỏ.
+Stop using the old assumption in other documents once refuting evidence exists.
 
-### 7.4. Phân biệt giả định đã xác nhận với điều kiện vẫn đang theo dõi
+### 7.4. Distinguishing confirmed assumptions from monitored conditions
 
-Có thể dùng các trạng thái:
+You can use these statuses:
 
-- OPEN: chưa xác minh.
-- VALIDATING: đang kiểm chứng.
-- CONFIRMED: có bằng chứng hỗ trợ.
-- REJECTED: bằng chứng bác bỏ.
-- SUPERSEDED: được thay bằng giả định hoặc quyết định mới.
-- ACCEPTED RISK: chưa xác minh nhưng rủi ro được chấp nhận đúng thẩm quyền và có thời hạn.
+- OPEN: not yet verified.
+- VALIDATING: currently verifying.
+- CONFIRMED: supported by evidence.
+- REJECTED: refuted by evidence.
+- SUPERSEDED: replaced by a new assumption or decision.
+- ACCEPTED RISK: unverified, but risk is accepted by proper authority with an expiry date.
 
-CONFIRMED không có nghĩa giả định đúng vĩnh viễn. Khi môi trường, phiên bản hoặc dependency thay đổi, cần xác minh lại nếu điều kiện ban đầu không còn đúng.
+CONFIRMED does not mean permanently true. When environments, versions, or dependencies change, re-verify if original conditions no longer hold.
 
-## 8. Phân biệt phạm vi, ràng buộc và phụ thuộc
+## 8. Distinguishing Scope, Constraints, and Dependencies
 
-### 8.1. Ràng buộc
+### 8.1. Constraints
 
-Ràng buộc là điều kiện phải tuân thủ khi thực hiện, ví dụ:
+Constraints are conditions that must be obeyed during execution, such as:
 
-- Chỉ kiểm thử trên staging.
-- Không gửi email hoặc giao dịch thật.
-- Chỉ sử dụng dữ liệu giả.
-- Không thực hiện tải cao trong giờ làm việc.
-- Chỉ sử dụng phiên bản browser được hỗ trợ.
-- Không truy cập dữ liệu production.
+- Test only on staging.
+- Do not send real emails or real transactions.
+- Use synthetic data only.
+- Do not run high load during business hours.
+- Use only supported browser versions.
+- Do not access production data.
 
-Ràng buộc không phải lý do để bỏ mục tiêu. Hãy tìm phương pháp khác đáp ứng mục tiêu trong giới hạn đó hoặc ghi rõ khoảng trống cần quyết định.
+Constraints are not an excuse to drop objectives. Find alternative methods that satisfy the objective within those limits or clearly record the gap for decision.
 
-### 8.2. Phụ thuộc
+### 8.2. Dependencies
 
-Phụ thuộc là đầu vào cần từ một nhóm, service, công cụ hoặc nhà cung cấp:
+Dependencies are inputs needed from a team, service, tool, or vendor:
 
-- Tài khoản sandbox.
-- Schema hoặc API contract.
-- Fixture từ data owner.
-- Quyền truy cập network.
-- Browser/device grid.
-- Build của service khác.
-- Lịch review bảo mật.
-- Hỗ trợ từ operations.
+- Sandbox accounts.
+- Schemas or API contracts.
+- Fixtures from data owners.
+- Network access rights.
+- Browser/device grids.
+- Builds of other services.
+- Security review schedules.
+- Support from operations.
 
-Phụ thuộc cần owner, thời điểm cần có và phương án khi trễ. Không ghi “đang chờ” mà không có người chịu trách nhiệm.
+Dependencies need an owner, a needed-by date, and a fallback plan if delayed. Never write "waiting" without an accountable person.
 
-### 8.3. Phần loại trừ và phụ thuộc chưa sẵn sàng
+### 8.3. Exclusions vs. unready dependencies
 
-Nếu một phụ thuộc chưa sẵn sàng, nội dung cần kiểm tra vẫn có thể nằm trong phạm vi nhưng trạng thái là BLOCKED. Chỉ chuyển thành exclusion khi có quyết định rõ, lý do, đánh giá rủi ro và thẩm quyền chấp nhận.
+If a dependency is not ready, the item to test may still stay in scope with status BLOCKED. Only convert it to an exclusion when there is an explicit decision, rationale, risk assessment, and accepting authority.
 
-Ví dụ, payment sandbox chưa được cấp không làm mục tiêu xác minh tích hợp tự biến mất. Nhóm có thể tiếp tục unit/contract test nhưng phải ghi phần integration đang bị chặn.
+For example, an unprovisioned payment sandbox does not make the integration verification objective vanish. The team can continue unit/contract tests while recording that integration is blocked.
 
-## 9. Liên kết phạm vi với rủi ro và ma trận truy vết
+## 9. Linking Scope to Risks and a Traceability Matrix
 
-### 9.1. Từ mục tiêu đến phạm vi
+### 9.1. From objectives to scope
 
-Với mỗi mục tiêu, ghi:
+For each objective, record:
 
-- Rủi ro liên quan.
-- Phần kiểm thử nằm trong phạm vi.
-- Phần loại trừ nếu có.
-- Giả định cần xác minh.
-- Test hoặc hoạt động tạo bằng chứng.
-- Tiêu chí hoàn tất.
-- Owner và trạng thái.
+- Related risks.
+- In-scope testing items.
+- Exclusions if any.
+- Assumptions to verify.
+- Tests or evidence-generating activities.
+- Completion criteria.
+- Owner and status.
 
-Điều này giúp reviewer nhìn thấy mục tiêu nào được bảo vệ và mục tiêu nào còn khoảng trống.
+This lets reviewers see which objectives are protected and which still have gaps.
 
-### 9.2. Ma trận ví dụ
+### 9.2. Example matrix
 
-| Mục tiêu/rủi ro | Trong phạm vi | Loại trừ | Giả định cần kiểm chứng | Bằng chứng |
+| Objective/risk | In scope | Exclusion | Assumption to verify | Evidence |
 |---|---|---|---|---|
-| Tính đúng tổng tiền | Unit/API cho thuế, phí, giảm giá và biên | Không kiểm tra hóa đơn giấy | Quy tắc làm tròn được product xác nhận | Unit test, API result |
-| Ngăn callback giả mạo | Kiểm tra chữ ký và quyền cập nhật trạng thái | Không gửi callback thật từ production | Sandbox dùng cùng thuật toán xác minh | Contract và integration test |
-| Ngăn giao dịch trùng | Callback lặp, retry và idempotency | Không kiểm tra tải cực đại trong sprint | Sandbox cho phép phát lại callback | Integration test và trace |
-| Hiển thị trạng thái đơn | E2E trên browser chính | Browser cũ ngoài ma trận hỗ trợ | Browser grid có phiên bản chuẩn | E2E report và screenshot |
-| Khả năng phục hồi | Timeout và service restart trong test env | Không fault injection trên production | Có thể cô lập service test | Recovery test và log |
+| Accurate total calculation | Unit/API for taxes, fees, discounts, and boundaries | Not checking paper invoices | Rounding rules confirmed by product | Unit tests, API results |
+| Prevent forged callbacks | Verify signature and status-update authorization | No live callbacks from production | Sandbox uses the same verification algorithm | Contract and integration tests |
+| Prevent duplicate transactions | Duplicate callbacks, retries, and idempotency | No peak load testing in this sprint | Sandbox allows replaying callbacks | Integration tests and traces |
+| Display order status | E2E on primary browsers | Legacy browsers outside support matrix | Browser grid has standard versions | E2E report and screenshots |
+| Resilience | Timeouts and service restarts in test env | No fault injection in production | Test services can be isolated | Recovery tests and logs |
 
-Ma trận là công cụ lập kế hoạch, không phải bằng chứng thực thi. Cần cập nhật trạng thái sau khi test chạy.
+The matrix is a planning tool, not execution evidence. Update statuses after tests run.
 
-### 9.3. Phát hiện khoảng trống
+### 9.3. Spotting gaps
 
-Có thể tìm các trường hợp:
+Look for cases such as:
 
-- Mục tiêu có rủi ro nhưng không có test.
-- Test có nhưng không liên kết mục tiêu hoặc rủi ro.
-- Mục trong phạm vi không có môi trường hoặc dữ liệu.
-- Exclusion không có lý do hoặc owner.
-- Giả định chưa xác minh nhưng đã được dùng làm cơ sở cho lịch.
-- Bằng chứng thay thế không kiểm tra cùng hành vi.
-- Rủi ro cao bị loại khỏi phạm vi mà không có quyết định.
+- Objectives with risks but no tests.
+- Tests that do not link to any objective or risk.
+- In-scope items lacking environment or data.
+- Exclusions without rationale or owners.
+- Unverified assumptions already used as the basis for schedules.
+- Substitute evidence that does not test the same behavior.
+- High risks excluded from scope without a decision.
 
-Các khoảng trống cần được phân loại và giao người xử lý trước mốc quyết định tương ứng.
+Gaps must be categorized and assigned to handlers before the relevant decision milestone.
 
-## 10. Quản lý thay đổi phạm vi
+## 10. Managing Scope Changes
 
-### 10.1. Trigger cần xem xét lại phạm vi
+### 10.1. Triggers to review scope
 
-Phạm vi cần được đánh giá lại khi:
+Scope should be re-evaluated when:
 
-- Yêu cầu hoặc acceptance criteria thay đổi.
-- Kiến trúc, API, schema hoặc dependency thay đổi.
-- Có defect nghiêm trọng hoặc production escape.
-- Môi trường, dữ liệu hoặc công cụ không đáp ứng.
-- Lịch hoặc nguồn lực thay đổi.
-- Một giả định quan trọng bị bác bỏ.
-- Có nền tảng hoặc nhóm người dùng mới.
-- Chính sách hoặc nghĩa vụ thay đổi.
+- Requirements or acceptance criteria change.
+- Architecture, APIs, schemas, or dependencies change.
+- Severe defects or production escapes occur.
+- Environments, data, or tools fail to meet needs.
+- Schedules or resources change.
+- A critical assumption is falsified.
+- New platforms or user groups are added.
+- Policies or obligations change.
 
-Không chờ đến cuối dự án nếu thông tin mới làm kế hoạch hiện tại không còn đúng.
+Do not wait until the end of the project if new information invalidates the current plan.
 
-### 10.2. Đánh giá tác động trước khi thay đổi
+### 10.2. Impact assessment before changing
 
-Trước khi thêm hoặc bỏ phạm vi, xem xét:
+Before adding or removing scope, examine:
 
-- Mục tiêu và rủi ro nào bị ảnh hưởng?
-- Test hoặc bằng chứng nào cần thêm, bỏ hoặc thay đổi?
-- Lịch và effort thay đổi bao nhiêu?
-- Có cần môi trường, dữ liệu hoặc kỹ năng mới?
-- Phần loại trừ nào được tạo ra?
-- Rủi ro còn lại là gì?
-- Ai có quyền phê duyệt?
+- Which objectives and risks are affected?
+- Which tests or evidence must be added, removed, or updated?
+- How do schedule and effort change?
+- Are new environments, data, or skills required?
+- What new exclusions are created?
+- What is the residual risk?
+- Who has approval authority?
 
-Thay đổi làm giảm bằng chứng cho rủi ro cao cần được review và phê duyệt theo chính sách, không chỉ cập nhật tài liệu.
+Changes that reduce evidence for high risks require review and approval per policy, not merely updating a document.
 
-### 10.3. Giữ lịch sử và baseline
+### 10.3. Keeping history and baselines
 
-Ghi lại:
+Record:
 
-- Phiên bản phạm vi trước và sau.
-- Nội dung thêm/bớt.
-- Lý do và nguồn yêu cầu.
-- Người đề xuất, reviewer và approver.
-- Tác động đến lịch, nguồn lực và rủi ro.
-- Ngày hiệu lực.
-- Kết quả xác minh sau thay đổi.
+- Scope version before and after.
+- Additions/removals.
+- Reason and source of request.
+- Proposer, reviewer, and approver.
+- Impact on schedule, resources, and risks.
+- Effective date.
+- Post-change verification results.
 
-Baseline giúp biết nhóm đã cam kết kiểm tra điều gì tại thời điểm đưa ra quyết định.
+Baselines show what the team committed to testing at the time decisions were made.
 
-### 10.4. Không thay đổi trạng thái để làm đẹp báo cáo
+### 10.4. Never change statuses to polish reports
 
-Các trạng thái cần giữ đúng bản chất:
+Statuses must preserve their true meaning:
 
-- PASS: tiêu chí đã được kiểm tra và đạt.
-- FAIL: kiểm tra đã chạy và không đạt.
-- BLOCKED: thuộc phạm vi nhưng chưa thể thực hiện.
-- NOT RUN: chưa được thực thi.
-- OUT OF SCOPE: được loại trừ có chủ đích.
-- WAIVED: rủi ro hoặc tiêu chí được miễn có phê duyệt.
+- PASS: criterion checked and met.
+- FAIL: check ran and did not meet criterion.
+- BLOCKED: in scope but unable to execute yet.
+- NOT RUN: not yet executed.
+- OUT OF SCOPE: intentionally excluded.
+- WAIVED: risk or criterion exempted with approval.
 
-BLOCKED không phải OUT OF SCOPE; WAIVED không phải PASS. Báo cáo phải thể hiện khoảng trống bằng chứng và quyết định quản trị riêng.
+BLOCKED is not OUT OF SCOPE; WAIVED is not PASS. Reports must show evidence gaps and governance decisions separately.
 
-## 11. Thực hành: xác định phạm vi cho thay đổi checkout
+## 11. Practice: Defining Scope for a Checkout Change
 
-Giả sử sản phẩm bổ sung phương thức thanh toán mới. Nhóm cần xác minh người dùng có thể thanh toán đúng số tiền, callback được xử lý an toàn và đơn hàng phản ánh trạng thái chính xác.
+Suppose the product adds a new payment method. The team must verify that users can pay the right amount, callbacks are handled securely, and orders reflect accurate statuses.
 
-### 11.1. Viết mục tiêu
+### 11.1. Write objectives
 
-- Tính tiền đúng theo giá, thuế, phí và giảm giá.
-- Chỉ chủ đơn hàng được phép khởi tạo thanh toán.
-- Callback phải được xác thực.
-- Request hoặc callback lặp không tạo giao dịch trùng.
-- Trạng thái đơn nhất quán sau thành công, thất bại hoặc timeout.
-- Người dùng nhận được phản hồi phù hợp với trạng thái giao dịch.
+- Calculate totals accurately based on price, tax, fees, and discounts.
+- Only the order owner can initiate payment.
+- Callbacks must be authenticated.
+- Duplicate requests or callbacks do not create duplicate transactions.
+- Order status is consistent after success, failure, or timeout.
+- Users receive feedback matching the transaction state.
 
-### 11.2. Xác định phần trong phạm vi
+### 11.2. Define in-scope items
 
-| Hạng mục | Phương pháp | Lý do |
+| Item | Method | Reason |
 |---|---|---|
-| Quy tắc tính tiền và giá trị biên | Unit/API | Kiểm tra tính đúng và các ranh giới dữ liệu. |
-| Quyền sở hữu đơn | API authorization | Bảo vệ dữ liệu và thao tác trái phép. |
-| Callback hợp lệ và sai chữ ký | Contract/integration | Xác minh hợp đồng và kiểm soát xác thực. |
-| Callback lặp và timeout | Integration/recovery | Kiểm tra idempotency và trạng thái nhất quán. |
-| Hành trình thanh toán | E2E trên browser hỗ trợ | Xác minh trải nghiệm xuyên hệ thống. |
-| Log và trace giao dịch | Observability check | Hỗ trợ điều tra và đối soát. |
+| Pricing rules and boundary values | Unit/API | Verify correctness and data boundaries. |
+| Order ownership | API authorization | Protect data and prevent unauthorized actions. |
+| Valid and invalid-signature callbacks | Contract/integration | Verify contract and authentication controls. |
+| Duplicate callbacks and timeouts | Integration/recovery | Check idempotency and consistent state. |
+| Payment journey | E2E on supported browsers | Verify cross-system experience. |
+| Transaction logs and traces | Observability check | Support investigation and reconciliation. |
 
-### 11.3. Ghi phần loại trừ
+### 11.3. Record exclusions
 
-- Không tạo giao dịch thật trên nhà cung cấp production.
-- Không chạy stress test trên hệ thống production.
-- Không kiểm tra browser đã hết hỗ trợ.
-- Không thực hiện migration lịch sử nếu thay đổi hiện tại không sửa schema.
+- Do not create live transactions on the production provider.
+- Do not run stress tests on production systems.
+- Do not test end-of-support browsers.
+- Do not run historical migrations if the current change does not alter schemas.
 
-Mỗi exclusion cần lý do và đánh giá rủi ro. Ví dụ, không có giao dịch production nghĩa là nhóm chỉ có bằng chứng từ sandbox; nếu release cần xác minh hành vi thực với nhà cung cấp, cần một kế hoạch hoặc kiểm tra production an toàn riêng.
+Each exclusion needs a rationale and risk assessment. For instance, having no production transactions means the team only has sandbox evidence; if release requires verifying real provider behavior, a separate plan or safe production check is needed.
 
-### 11.4. Ghi giả định cần kiểm chứng
+### 11.4. Record assumptions to verify
 
-| ID | Giả định | Kiểm chứng | Owner | Hạn |
+| ID | Assumption | Verification | Owner | Deadline |
 |---|---|---|---|---|
-| A-01 | Sandbox hỗ trợ callback lặp. | Phát lại callback cùng transaction ID. | Payment owner | Trước integration test |
-| A-02 | Có tài khoản chủ đơn và người dùng khác. | Xác minh quyền và dữ liệu từng tài khoản. | QA data owner | Trước API/E2E |
-| A-03 | Browser grid có phiên bản được hỗ trợ. | Capability check và smoke test. | QA automation | Trước E2E |
-| A-04 | Log có transaction ID và correlation ID. | Tạo giao dịch thử và truy vấn trace. | Service owner | Trước test recovery |
+| A-01 | Sandbox supports duplicate callbacks. | Replay callback with the same transaction ID. | Payment owner | Before integration tests |
+| A-02 | Order owner and other-user accounts exist. | Verify roles and data for each account. | QA data owner | Before API/E2E |
+| A-03 | Browser grid has supported versions. | Capability check and smoke test. | QA automation | Before E2E |
+| A-04 | Logs contain transaction ID and correlation ID. | Create trial transaction and query traces. | Service owner | Before recovery tests |
 
-### 11.5. Quyết định khi giả định không đúng
+### 11.5. Decisions when an assumption fails
 
-Nếu sandbox không hỗ trợ callback lặp, nhóm có thể:
+If the sandbox does not support duplicate callbacks, the team can:
 
-1. Xác nhận có API hoặc công cụ test-support để mô phỏng callback.
-2. Kiểm tra idempotency ở integration test với dependency giả lập có hợp đồng rõ.
-3. Ghi giới hạn rằng callback từ nhà cung cấp thật chưa được xác minh.
-4. Đánh giá rủi ro còn lại và yêu cầu người có thẩm quyền quyết định.
-5. Không tuyên bố toàn bộ tích hợp callback đã đạt nếu bằng chứng chỉ bao phủ logic nội bộ.
+1. Confirm whether a test-support API or tool exists to simulate callbacks.
+2. Test idempotency in integration tests using a simulated dependency with a clear contract.
+3. Record the limitation that callbacks from the real provider have not been verified.
+4. Assess residual risk and ask an authorized person to decide.
+5. Do not claim full callback integration passed if evidence covers only internal logic.
 
-Nếu tài khoản người dùng khác chưa được cấp, test quyền sở hữu vẫn nằm trong phạm vi nhưng bị BLOCKED. Nhóm cần giải quyết dependency hoặc xin quyết định ngoại lệ; không tự chuyển mục đó thành OUT OF SCOPE.
+If the other-user account has not been provisioned yet, ownership tests remain in scope as BLOCKED. The team must resolve the dependency or request an exception decision; never silently move the item to OUT OF SCOPE.
 
-## 12. Mẫu tài liệu phạm vi, loại trừ và giả định
+## 12. Template for Scope, Exclusions, and Assumptions
 
 ~~~text
-Tên sản phẩm / module / release:
-Mục tiêu kiểm thử:
-Phiên bản / commit:
+Product / module / release name:
+Test objective:
+Version / commit:
 Owner:
-Ngày lập:
+Date created:
 Revision:
 
-PHẠM VI TRONG
-1. Thành phần / hành vi:
-   - Mục tiêu hoặc Risk ID:
-   - Vai trò / trạng thái / dữ liệu:
-   - Tầng kiểm thử / phương pháp:
-   - Môi trường / cấu hình:
-   - Bằng chứng dự kiến:
+IN SCOPE
+1. Component / behavior:
+   - Objective or Risk ID:
+   - Roles / states / data:
+   - Test level / method:
+   - Environment / configuration:
+   - Expected evidence:
    - Owner:
 2. ...
 
-PHẦN LOẠI TRỪ
-1. Nội dung:
-   - Lý do:
-   - Tác động / rủi ro còn lại:
-   - Phương án hoặc kế hoạch khác:
-   - Người xác nhận / approver:
-   - Thời điểm xem xét lại:
+EXCLUSIONS
+1. Content:
+   - Reason:
+   - Impact / residual risk:
+   - Alternative plan or schedule:
+   - Confirming person / approver:
+   - Re-review timing:
 2. ...
 
-GIẢ ĐỊNH CẦN KIỂM CHỨNG
+ASSUMPTIONS TO VERIFY
 1. Assumption ID:
-   - Phát biểu:
-   - Cơ sở:
-   - Cách kiểm chứng:
+   - Statement:
+   - Basis:
+   - Verification method:
    - Owner:
-   - Hạn:
-   - Hậu quả nếu sai:
-   - Trạng thái:
+   - Deadline:
+   - Consequence if false:
+   - Status:
 2. ...
 
-RÀNG BUỘC
-- Môi trường:
-- Dữ liệu:
-- Bảo mật / quyền:
-- Thời gian:
-- Công cụ / license:
-- Quy định khác:
+CONSTRAINTS
+- Environment:
+- Data:
+- Security / permissions:
+- Time:
+- Tools / licenses:
+- Other regulations:
 
-PHỤ THUỘC
+DEPENDENCIES
 - Dependency:
 - Owner:
-- Thời điểm cần:
-- Phương án khi trễ:
+- Needed by:
+- Fallback if delayed:
 
-TIÊU CHÍ HOÀN TẤT:
-RỦI RO CÒN LẠI:
-THAY ĐỔI ĐÃ PHÊ DUYỆT:
-NGƯỜI XÁC NHẬN:
-NGÀY REVIEW LẠI:
+COMPLETION CRITERIA:
+RESIDUAL RISKS:
+APPROVED CHANGES:
+CONFIRMING OWNER:
+NEXT REVIEW DATE:
 ~~~
 
-### 12.1. Checklist review trước khi thực thi
+### 12.1. Pre-execution review checklist
 
-- [ ] Mục tiêu kiểm thử mô tả kết quả và rủi ro cần xác minh.
-- [ ] Thành phần, hành vi, vai trò, trạng thái và dữ liệu được xác định.
-- [ ] Ranh giới đầu/cuối của mỗi luồng được mô tả.
-- [ ] Tầng kiểm thử và bằng chứng phù hợp với mục tiêu.
-- [ ] Phần loại trừ có nội dung, lý do và tác động rõ.
-- [ ] BLOCKED được phân biệt với OUT OF SCOPE.
-- [ ] Giả định có thể kiểm chứng, owner và thời hạn.
-- [ ] Ràng buộc và phụ thuộc được ghi nhận.
-- [ ] Giả định rủi ro cao được xác minh trước mốc cần thiết.
-- [ ] Mục tiêu và rủi ro truy vết đến test và tiêu chí hoàn tất.
-- [ ] Phần giảm phạm vi có review và phê duyệt đúng thẩm quyền.
-- [ ] Có quy trình cập nhật khi thay đổi hoặc giả định sai.
+- [ ] Test objectives describe outcomes and risks to verify.
+- [ ] Components, behaviors, roles, states, and data are identified.
+- [ ] Start/end boundaries of each flow are described.
+- [ ] Test levels and evidence fit the objectives.
+- [ ] Exclusions have clear content, reasons, and impacts.
+- [ ] BLOCKED is distinguished from OUT OF SCOPE.
+- [ ] Assumptions are verifiable with owners and deadlines.
+- [ ] Constraints and dependencies are recorded.
+- [ ] High-risk assumptions are verified before needed milestones.
+- [ ] Objectives and risks trace to tests and completion criteria.
+- [ ] Scope reductions have proper review and authorized approval.
+- [ ] A process exists to update when changes occur or assumptions fail.
 
-## 13. Những sai lầm thường gặp
+## 13. Common Mistakes
 
-- **Ghi phạm vi quá chung:** người thực hiện phải tự đoán hành vi và điều kiện.
-- **Chỉ liệt kê module:** bỏ sót trạng thái, vai trò, dữ liệu và dependency.
-- **Không ghi phần loại trừ:** người đọc mặc định mọi thứ đều đã được kiểm tra.
-- **Dùng OUT OF SCOPE cho nội dung bị BLOCKED:** che giấu khoảng trống bằng chứng.
-- **Giả định không có owner:** không ai xác minh điều kiện nền.
-- **Dùng giả định như sự kiện:** kế hoạch dựa trên điều chưa được chứng minh.
-- **Không đánh giá rủi ro của exclusion:** bỏ kiểm tra mà không hiểu hậu quả.
-- **Dùng mock nhưng tuyên bố tích hợp thật đạt:** bằng chứng không tương đương mục tiêu.
-- **Không cập nhật phạm vi khi thay đổi:** tài liệu không còn phản ánh sản phẩm.
-- **Không giữ baseline:** không biết quyết định trước đó đã cam kết điều gì.
-- **Gộp waiver vào PASS:** báo cáo che giấu rủi ro còn lại.
-- **Không liên kết phạm vi với nguồn lực:** cam kết không có người, thời gian hoặc môi trường để thực hiện.
+- **Writing scope too broadly:** executors must guess behaviors and conditions.
+- **Listing only modules:** missing states, roles, data, and dependencies.
+- **Not documenting exclusions:** readers assume everything was tested.
+- **Using OUT OF SCOPE for BLOCKED items:** hides evidence gaps.
+- **Assumptions without owners:** nobody verifies underlying conditions.
+- **Using assumptions as facts:** plans rely on unproven claims.
+- **Not assessing exclusion risks:** skipping checks without understanding consequences.
+- **Using mocks while claiming real integration passed:** evidence does not match objective.
+- **Not updating scope on changes:** documentation no longer reflects the product.
+- **Not keeping a baseline:** unable to tell what prior decisions committed to.
+- **Folding waivers into PASS:** reports hide residual risks.
+- **Not linking scope to resources:** commitments lack people, time, or environments to execute.
 
-## 14. Đánh giá chất lượng phạm vi trước khi phê duyệt
+## 14. Assessing Scope Quality Before Approval
 
-Một phạm vi tốt cần đáp ứng các câu hỏi:
+A good scope should answer these questions:
 
-1. Mục tiêu và rủi ro được mô tả rõ chưa?
-2. Người đọc có thể xác định chính xác hành vi nào được kiểm tra không?
-3. Vai trò, trạng thái, dữ liệu và môi trường có được xác định không?
-4. Phần loại trừ có lý do và người chịu trách nhiệm không?
-5. Giả định quan trọng có cách xác minh và hạn không?
-6. Ràng buộc có phương pháp thực hiện tương ứng không?
-7. Dependency có owner và phương án khi trễ không?
-8. Bằng chứng dự kiến có đủ mạnh cho quyết định không?
-9. Có nguồn lực và lịch để thực hiện không?
-10. Rủi ro còn lại có được ghi nhận và chấp nhận đúng thẩm quyền không?
+1. Are objectives and risks clearly described?
+2. Can readers identify exactly which behaviors are tested?
+3. Are roles, states, data, and environments defined?
+4. Do exclusions have reasons and accountable people?
+5. Do critical assumptions have verification methods and deadlines?
+6. Do constraints have corresponding execution methods?
+7. Do dependencies have owners and delay fallbacks?
+8. Is expected evidence strong enough for decisions?
+9. Are resources and schedule available for execution?
+10. Are residual risks recorded and accepted by proper authority?
 
-Nếu câu trả lời còn thiếu ở một mục quan trọng, phạm vi chưa đủ cơ sở để phê duyệt. Có thể phê duyệt có điều kiện khi các điều kiện, owner và mốc hoàn thành được ghi rõ; không nên dùng trạng thái phê duyệt chung để che giấu phần chưa giải quyết.
+If answers are missing on an important item, the scope lacks sufficient basis for approval. Conditional approval can be granted when conditions, owners, and completion milestones are explicitly recorded; do not use a blanket approval status to hide unresolved items.
 
-## Kết luận
+## Conclusion
 
-Xác định phạm vi kiểm thử cần làm rõ nội dung được kiểm tra, phần được loại trừ và các giả định đang dùng để lập kế hoạch. Phạm vi phải xuất phát từ mục tiêu và rủi ro, được phân rã theo hành vi, vai trò, trạng thái, dữ liệu và tầng kiểm thử. Phần loại trừ cần nêu lý do, tác động và thẩm quyền; giả định cần có cách kiểm chứng, owner và thời hạn. Khi các yếu tố này được liên kết với tiêu chí hoàn tất, nguồn lực và bằng chứng, nhóm có thể lập kế hoạch thực tế, nhận diện khoảng trống sớm và đưa ra quyết định chất lượng minh bạch.
+Defining test scope requires clarifying what is tested, what is excluded, and what assumptions are being used to plan. Scope must derive from objectives and risks, decomposed by behavior, role, state, data, and test level. Exclusions need reasons, impacts, and authority; assumptions need verification methods, owners, and deadlines. When these elements are linked to completion criteria, resources, and evidence, teams can build realistic plans, spot gaps early, and make transparent quality decisions.

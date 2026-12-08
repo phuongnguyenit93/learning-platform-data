@@ -1,30 +1,30 @@
-# Query chứa secret: ngăn rò rỉ credential qua URL
+# Queries Containing Secrets: Preventing Credential Leaks via URLs
 
-Query string thường được dùng để truyền bộ lọc, phân trang, mã tham chiếu và trạng thái điều hướng. Nhưng nếu đặt password, access token, API key, OTP hoặc reset token vào query, giá trị đó có thể xuất hiện ở nhiều nơi ngoài request mà ứng dụng dự định gửi.
+Query strings are commonly used to pass filters, pagination, referral codes, and navigation state. However, placing passwords, access tokens, API keys, OTPs, or reset tokens into a query can expose those values in many places beyond the intended request.
 
-URL có thể được lưu trong browser history, bookmark, log của reverse proxy/CDN/server, hệ thống analytics, công cụ giám sát lỗi, ảnh chụp màn hình và header Referer của một request tiếp theo. HTTPS mã hóa dữ liệu trên đường truyền; nó không che URL khỏi browser, endpoint nhận request hoặc các thành phần hạ tầng kết thúc TLS.
+URLs can be saved in browser history, bookmarks, reverse proxy/CDN/server logs, analytics systems, error monitoring tools, screenshots, and the Referer header of subsequent requests. HTTPS encrypts data in transit; it does not hide the URL from the browser, the receiving endpoint, or infrastructure components that terminate TLS.
 
-Bài học này tập trung vào việc nhận diện secret trong query, hiểu các đường rò rỉ và thiết kế lại luồng truyền credential. Quy tắc thực tế là không đặt credential hoặc dữ liệu nhạy cảm vào URL. Hãy dùng request body hoặc header phù hợp, giới hạn thời gian và phạm vi của token, redaction log, Referrer-Policy và luồng redirect làm sạch URL.
+This lesson focuses on identifying secrets in queries, understanding leakage paths, and redesigning credential transmission flows. The practical rule is not to place credentials or sensitive data in URLs. Use request bodies or appropriate headers, limit token lifetime and scope, redact logs, apply Referrer-Policy, and use redirect flows that clean URLs.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vì sao query string có thể bị lộ qua history, log, Referer và analytics.
-- Phân biệt URL query, fragment, request body và HTTP header.
-- Hiểu cách Referrer-Policy quyết định giá trị Referer được gửi đi.
-- Nhận diện password, token, API key, OTP, reset code và PII không nên đặt trong URL.
-- Thiết kế lại API để truyền secret trong body hoặc Authorization header.
-- Xử lý magic link và password-reset token an toàn trước link scanner.
-- Hiểu vì sao OAuth authorization code có thể xuất hiện trong callback URL và cách giảm rủi ro.
-- Làm sạch URL sau khi exchange secret mà không dựa vào redirect như biện pháp xóa log.
-- Cấu hình Cache-Control, analytics và log redaction.
-- Phản ứng khi secret đã bị ghi vào URL hoặc log.
-- Kiểm thử các đường rò rỉ mà không dùng credential thật.
+- Explain why query strings can leak via history, logs, Referer, and analytics.
+- Distinguish between URL queries, fragments, request bodies, and HTTP headers.
+- Understand how Referrer-Policy determines the Referer value sent.
+- Identify passwords, tokens, API keys, OTPs, reset codes, and PII that should not be placed in URLs.
+- Redesign APIs to pass secrets in the body or Authorization header.
+- Handle magic links and password-reset tokens safely against link scanners.
+- Understand why OAuth authorization codes can appear in callback URLs and how to reduce risks.
+- Clean URLs after exchanging secrets without relying on redirects as log-deletion mechanisms.
+- Configure Cache-Control, analytics, and log redaction.
+- Respond when a secret has been written to URLs or logs.
+- Test leakage paths without using real credentials.
 
-## 1. Query string hoạt động như thế nào?
+## 1. How Do Query Strings Work?
 
-Một URL có thể gồm scheme, authority, path, query và fragment:
+A URL can consist of scheme, authority, path, query, and fragment:
 
 ~~~text
 https://app.example.test/reset?token=SECRET_VALUE#confirm
@@ -32,48 +32,48 @@ https://app.example.test/reset?token=SECRET_VALUE#confirm
   scheme          authority             query          fragment
 ~~~
 
-- Path xác định tài nguyên hoặc route.
-- Query chứa các cặp tham số được gửi cùng request.
-- Fragment được xử lý ở phía client và không được gửi trong HTTP request target thông thường.
+- Path identifies the resource or route.
+- Query contains parameter pairs sent with the request.
+- Fragment is handled client-side and is not sent in normal HTTP request targets.
 
-Ví dụ:
+Example:
 
 ~~~text
 https://app.example.test/search?q=browser&page=2
 ~~~
 
-Query phù hợp với dữ liệu không nhạy cảm như từ khóa tìm kiếm, bộ lọc hoặc số trang. Vấn đề bắt đầu khi query chứa credential hoặc dữ liệu mà người ngoài không được biết.
+Queries are suitable for non-sensitive data such as search keywords, filters, or page numbers. Problems begin when queries contain credentials or data outsiders must not see.
 
-### 1.1 Query được gửi đến server
+### 1.1 Queries Are Sent to the Server
 
-Với request HTTPS:
+In an HTTPS request:
 
 ~~~http
 GET /account?email=person%40example.test&token=SECRET_VALUE HTTP/1.1
 Host: app.example.test
 ~~~
 
-Server nhận request target có cả query. TLS mã hóa request trên đường truyền giữa các điểm kết nối TLS, nhưng server sau khi giải mã vẫn nhìn thấy URL đầy đủ. Reverse proxy, load balancer, WAF hoặc CDN kết thúc TLS cũng có thể nhìn thấy query.
+The server receives the request target including the query. TLS encrypts the request in transit between TLS endpoints, yet the server after decryption still sees the full URL. Reverse proxies, load balancers, WAFs, or CDNs terminating TLS can also see the query.
 
-Không nhầm việc URL được mã hóa trên đường truyền với việc URL được giữ bí mật trong toàn bộ hệ thống.
+Do not confuse a URL being encrypted in transit with the URL remaining secret across the entire system.
 
-### 1.2 Query khác fragment
+### 1.2 Queries Differ from Fragments
 
-Ví dụ:
+Example:
 
 ~~~text
 https://app.example.test/callback?code=AUTH_CODE#access_token=TOKEN
 ~~~
 
-- `code` nằm trong query nên được gửi đến server trong request target.
-- `access_token` nằm trong fragment nên không được gửi trong HTTP request target.
-- Fragment vẫn có thể được đọc bởi JavaScript cùng trang và có thể xuất hiện trong browser history, clipboard, ảnh chụp hoặc công cụ phía client.
+- `code` is in the query, so it is sent to the server in the request target.
+- `access_token` is in the fragment, so it is not sent in the HTTP request target.
+- The fragment can still be read by same-page JavaScript and can appear in browser history, clipboards, screenshots, or client-side tools.
 
-Đưa token vào fragment không biến nó thành nơi lưu trữ an toàn. Các luồng OAuth implicit cũ từng trả access token trong fragment; ứng dụng mới nên dùng Authorization Code Flow với PKCE theo hướng dẫn bảo mật hiện hành.
+Putting a token in the fragment does not make it a safe storage location. Legacy OAuth implicit flows returned access tokens in fragments; new applications should use Authorization Code Flow with PKCE per current security guidance.
 
-## 2. Những nơi query chứa secret có thể bị lộ
+## 2. Where Queries Containing Secrets Can Leak
 
-Một secret trong URL có thể đi qua nhiều thành phần:
+A secret in a URL can pass through many components:
 
 ~~~text
 Browser address bar / history
@@ -82,7 +82,7 @@ Browser address bar / history
           v
 CDN / WAF / reverse proxy
           |
-          | request target có query
+          | request target with query
           v
 Application server / access log
           |
@@ -90,202 +90,202 @@ Application server / access log
           |
           +---- response HTML
                     |
-                    | request đến tài nguyên khác
+                    | request to another resource
                     v
                 Referer policy
 ~~~
 
-### 2.1 Browser history và đồng bộ thiết bị
+### 2.1 Browser History and Device Sync
 
-URL đầy đủ có thể xuất hiện trong:
+Full URLs can appear in:
 
-- Address bar và browser history.
-- Lịch sử được đồng bộ với tài khoản browser.
-- Bookmark hoặc tab được khôi phục.
-- Clipboard khi người dùng copy link.
-- Ảnh chụp màn hình, quay màn hình hoặc bản ghi hỗ trợ.
-- Extension có quyền đọc lịch sử hoặc tab URL.
+- Address bar and browser history.
+- History synced to a browser account.
+- Bookmarks or restored tabs.
+- Clipboard when users copy links.
+- Screenshots, screen recordings, or support captures.
+- Extensions with permission to read history or tab URLs.
 
-Người khác dùng chung máy hoặc tài khoản browser có thể nhìn thấy URL cũ. Xóa query khỏi address bar sau khi tải trang không bảo đảm nó biến mất khỏi mọi bản sao đã được tạo.
+Other people sharing the machine or browser account can see old URLs. Removing the query from the address bar after page load does not guarantee it vanishes from all copies already created.
 
-### 2.2 Server và hạ tầng log
+### 2.2 Servers and Logging Infrastructure
 
-Nhiều hệ thống ghi request line hoặc URL đầy đủ vào:
+Many systems record the request line or full URL in:
 
-- Web server access log.
-- Reverse proxy và ingress log.
-- CDN/WAF request log.
-- API gateway.
-- APM, distributed tracing và error reporting.
-- SIEM hoặc hệ thống lưu log tập trung.
+- Web server access logs.
+- Reverse proxy and ingress logs.
+- CDN/WAF request logs.
+- API gateways.
+- APM, distributed tracing, and error reporting.
+- SIEMs or centralized log storage.
 
-Ví dụ log nguy hiểm:
+Dangerous log example:
 
 ~~~text
 GET /reset?token=eyJhbGciOi... HTTP/1.1 200
 ~~~
 
-Một người có quyền đọc log có thể lấy token và sử dụng nó nếu token còn hiệu lực. Secret cũng có thể bị sao chép sang nhiều hệ thống lưu trữ với thời hạn retention khác nhau.
+Anyone with log-read access can take the token and use it while still valid. Secrets can also be copied across multiple storage systems with varying retention periods.
 
-### 2.3 Referer header
+### 2.3 Referer Header
 
-Khi trang tải tài nguyên hoặc điều hướng sang trang khác, browser có thể gửi header `Referer` để cho biết URL nguồn.
+When a page loads resources or navigates to another page, the browser may send a `Referer` header indicating the source URL.
 
-Nếu URL nguồn chứa secret trong query, Referer có thể làm lộ giá trị đó tùy Referrer-Policy và quan hệ origin.
+If the source URL contains a secret in its query, Referer can disclose that value depending on Referrer-Policy and origin relationship.
 
-Với chính sách mặc định hiện đại `strict-origin-when-cross-origin`, hành vi thường là:
+With the modern default policy `strict-origin-when-cross-origin`, typical behavior is:
 
-| Request tiếp theo | Referer thường được gửi |
+| Subsequent Request | Referer Usually Sent |
 |---|---|
-| Cùng origin | URL nguồn đầy đủ, gồm path và query; không gồm fragment |
-| Cross-origin cùng mức bảo mật | Chỉ origin, không gồm path/query |
-| Điều hướng HTTPS xuống HTTP | Không gửi Referer |
+| Same-origin | Full source URL, including path and query; excluding fragment |
+| Cross-origin at equal security level | Origin only, excluding path/query |
+| HTTPS-to-HTTP navigation | Do not send Referer |
 
-Do đó, không nên giả định mọi request cross-origin đều nhận query. Nhưng request same-origin vẫn có thể mang URL đầy đủ, và chính sách có thể bị thay đổi bởi document, element hoặc cấu hình browser.
+Therefore, you should not assume every cross-origin request receives queries. However, same-origin requests can still carry the full URL, and policies can be changed by the document, elements, or browser configuration.
 
-`unsafe-url` có thể gửi URL nguồn đầy đủ cả khi request cross-origin. Tránh dùng chính sách này trên trang có dữ liệu nhạy cảm.
+`unsafe-url` can send the full source URL even on cross-origin requests. Avoid using this policy on pages with sensitive data.
 
-### 2.4 Analytics và third-party script
+### 2.4 Analytics and Third-Party Scripts
 
-Analytics có thể thu thập `location.href`, page URL, campaign parameters hoặc query string. Công cụ session replay và error reporting cũng có thể ghi URL.
+Analytics may collect `location.href`, page URLs, campaign parameters, or query strings. Session replay and error reporting tools can also record URLs.
 
-Third-party script chạy trong trang thường có quyền đọc `window.location` của chính trang. Dù Referrer-Policy chỉ gửi origin cho request cross-origin, script đã được tải vẫn có thể đọc query rồi gửi dữ liệu đi qua request riêng.
+Third-party scripts running in the page generally have permission to read `window.location` of that page. Even if Referrer-Policy sends only the origin on cross-origin requests, an already-loaded script can read the query and exfiltrate it in its own request.
 
-Vì vậy, chỉ đặt `Referrer-Policy` không đủ nếu trang chứa secret trong URL và tải script bên thứ ba.
+Thus, setting `Referrer-Policy` alone is insufficient if a page has secrets in the URL and loads third-party scripts.
 
-### 2.5 Cache và hệ thống trung gian
+### 2.5 Caches and Intermediaries
 
-URL là một phần của request cache key trong nhiều hệ thống. Browser cache, CDN hoặc proxy có thể lưu metadata request/response liên quan đến URL.
+URLs are part of the request cache key in many systems. Browser caches, CDNs, or proxies may store request/response metadata associated with the URL.
 
-Với response chứa credential hoặc trang xử lý secret, hãy cân nhắc `Cache-Control: no-store`, cấu hình cache bypass tại CDN và không đưa response đó vào Service Worker Cache Storage.
+For responses containing credentials or pages handling secrets, consider `Cache-Control: no-store`, CDN cache bypass configuration, and keeping those responses out of Service Worker Cache Storage.
 
-`no-store` giảm nguy cơ lưu response trong cache HTTP theo quy tắc cache, nhưng không xóa browser history, access log hoặc analytics đã thu thập URL.
+`no-store` reduces the risk of storing responses in HTTP caches per caching rules, but does not erase browser history, access logs, or analytics that already collected the URL.
 
-## 3. Loại dữ liệu nào không nên đặt trong query?
+## 3. What Data Should Not Be Placed in Queries?
 
-| Dữ liệu | Ví dụ | Rủi ro |
+| Data | Example | Risk |
 |---|---|---|
-| Password | `?password=...` | Lộ credential đăng nhập |
-| Access token | `?access_token=...` | Người khác có thể gọi API bằng bearer token |
-| Refresh token | `?refresh_token=...` | Có thể duy trì quyền truy cập lâu dài |
-| API key | `?api_key=...` | Lộ quyền truy cập dịch vụ |
-| OTP | `?otp=123456` | Có thể bị dùng trước khi hết hạn |
-| Password-reset token | `?token=...` | Chiếm quyền đặt lại mật khẩu |
-| Magic-link token | `?login_token=...` | Có thể đăng nhập thay người dùng |
+| Password | `?password=...` | Exposure of login credentials |
+| Access token | `?access_token=...` | Others can call APIs using the bearer token |
+| Refresh token | `?refresh_token=...` | Can maintain long-term access |
+| API key | `?api_key=...` | Exposure of service access rights |
+| OTP | `?otp=123456` | Can be used before expiring |
+| Password-reset token | `?token=...` | Takeover of password reset capability |
+| Magic-link token | `?login_token=...` | Can log in as the user |
 | Session ID | `?sid=...` | Session hijacking |
-| PII nhạy cảm | email, số điện thoại, mã hồ sơ | Lộ dữ liệu cá nhân qua log/history |
+| Sensitive PII | email, phone, record ID | Exposure of personal data via logs/history |
 
-Không phải mọi query parameter đều là secret. `page=3`, `sort=price` hoặc bộ lọc công khai thường có thể nằm trong URL. Hãy phân loại dữ liệu theo tác động nếu người khác nhìn thấy hoặc replay được giá trị.
+Not every query parameter is a secret. `page=3`, `sort=price`, or public filters can usually reside in URLs. Classify data by impact if someone else views or replays the value.
 
-### 3.1 Bearer token đặc biệt nguy hiểm
+### 3.1 Bearer Tokens Are Especially Dangerous
 
-Bearer token cấp quyền cho bất kỳ ai nắm giữ token. Nếu token xuất hiện trong URL, người đọc URL có thể sử dụng nó cho đến khi token hết hạn hoặc bị thu hồi.
+A bearer token grants authority to anyone who holds it. If a token appears in a URL, anyone reading that URL can use it until it expires or is revoked.
 
-Không đặt Bearer token trong query, kể cả khi:
+Do not put bearer tokens in queries, even when:
 
-- URL dùng HTTPS.
-- Token có thời hạn ngắn.
-- URL chỉ được gửi qua POST redirect ở một bước.
-- Token được mã hóa hoặc Base64URL encode.
+- The URL uses HTTPS.
+- The token has a short lifetime.
+- The URL is sent only via a POST redirect in a single step.
+- The token is encoded or Base64URL-encoded.
 
-Encoding không phải encryption. Hãy truyền access token trong `Authorization: Bearer ...` qua TLS hoặc dùng kiến trúc BFF để giữ token phía server.
+Encoding is not encryption. Pass access tokens in `Authorization: Bearer ...` over TLS or use a BFF architecture to keep tokens server-side.
 
-### 3.2 Không dùng GET để thay đổi trạng thái
+### 3.2 Do Not Use GET to Change State
 
-GET URL dễ bị lưu, prefetch, crawl, cache hoặc mở lại. Không dùng GET để thực hiện hành động nhạy cảm như:
+GET URLs are easily saved, prefetched, crawled, cached, or reopened. Never use GET to perform sensitive actions such as:
 
-- Đổi email hoặc password.
-- Xác nhận thanh toán.
-- Xóa tài khoản.
-- Tiêu thụ OTP.
-- Hoàn tất password reset.
-- Đăng xuất theo cách thay đổi trạng thái quan trọng.
+- Changing an email or password.
+- Confirming a payment.
+- Deleting an account.
+- Consuming an OTP.
+- Completing a password reset.
+- Logging out in a way that causes significant state change.
 
-Dùng POST hoặc phương thức phù hợp, có CSRF protection và xác minh quyền ở server. Chuyển sang POST không tự động chống CSRF; cookie vẫn có thể được browser gửi tự động.
+Use POST or an appropriate method, with CSRF protection and server-side permission checks. Switching to POST does not automatically prevent CSRF; cookies can still be sent automatically by browsers.
 
-## 4. Referrer-Policy giảm rò rỉ như thế nào?
+## 4. How Does Referrer-Policy Reduce Leaks?
 
-`Referrer-Policy` kiểm soát thông tin được đưa vào header `Referer` của request phát sinh từ document hoặc element.
+`Referrer-Policy` controls what information is included in the `Referer` header of requests originating from a document or element.
 
-Header có thể được cấu hình ở response:
+The header can be configured on responses:
 
 ~~~http
 Referrer-Policy: strict-origin-when-cross-origin
 ~~~
 
-Các giá trị thường gặp:
+Common values:
 
-| Policy | Same-origin | Cross-origin | HTTPS xuống HTTP |
+| Policy | Same-origin | Cross-origin | HTTPS to HTTP |
 |---|---|---|---|
-| `no-referrer` | Không gửi | Không gửi | Không gửi |
-| `same-origin` | URL nguồn đầy đủ | Không gửi | Không gửi |
-| `origin` | Chỉ origin | Chỉ origin | Chỉ origin |
-| `strict-origin` | Chỉ origin | Chỉ origin | Không gửi |
-| `origin-when-cross-origin` | URL đầy đủ | Chỉ origin | Chỉ origin |
-| `strict-origin-when-cross-origin` | URL đầy đủ | Chỉ origin | Không gửi |
-| `no-referrer-when-downgrade` | URL đầy đủ | URL đầy đủ | Không gửi |
-| `unsafe-url` | URL đầy đủ | URL đầy đủ | URL đầy đủ |
+| `no-referrer` | Do not send | Do not send | Do not send |
+| `same-origin` | Full source URL | Do not send | Do not send |
+| `origin` | Origin only | Origin only | Origin only |
+| `strict-origin` | Origin only | Origin only | Do not send |
+| `origin-when-cross-origin` | Full URL | Origin only | Origin only |
+| `strict-origin-when-cross-origin` | Full URL | Origin only | Do not send |
+| `no-referrer-when-downgrade` | Full URL | Full URL | Do not send |
+| `unsafe-url` | Full URL | Full URL | Full URL |
 
-Browser hiện đại thường mặc định `strict-origin-when-cross-origin`, nhưng ứng dụng nên cấu hình rõ chính sách phù hợp thay vì dựa vào mặc định.
+Modern browsers typically default to `strict-origin-when-cross-origin`, though applications should explicitly configure the appropriate policy rather than relying on defaults.
 
-### 4.1 Cấu hình no-referrer
+### 4.1 Configuring no-referrer
 
-Nếu trang xử lý reset token hoặc magic link và không cần gửi Referer cho request tiếp theo:
+If a page handles reset tokens or magic links and does not need to send Referer on subsequent requests:
 
 ~~~http
 Referrer-Policy: no-referrer
 ~~~
 
-Có thể dùng meta element:
+A meta element can be used:
 
 ~~~html
 <meta name="referrer" content="no-referrer">
 ~~~
 
-Header response thường là lựa chọn rõ ràng ở cấp trang. Meta policy cần xuất hiện sớm trong document; không chờ đến khi các tài nguyên hoặc script khác đã được tải.
+Response headers are usually the clearer page-level option. Meta policies must appear early in the document; do not wait until other resources or scripts have already loaded.
 
-### 4.2 Cấu hình theo link
+### 4.2 Per-Link Configuration
 
-Một link có thể yêu cầu không gửi Referer:
+A link can request suppressing Referer:
 
 ~~~html
 <a href="https://external.example.test/" rel="noreferrer">
-  Mở website bên ngoài
+  Open external website
 </a>
 ~~~
 
-`noreferrer` ngăn gửi Referer cho navigation đó và trong browser hiện đại cũng ngụ ý hành vi tương đương `noopener` cho liên kết.
+`noreferrer` prevents sending Referer for that navigation and in modern browsers also implies behavior equivalent to `noopener` for the link.
 
-Đây là biện pháp theo từng link. Nó không thay thế chính sách toàn trang và không ngăn server nhận URL query ban đầu.
+This is a per-link measure. It does not replace a page-wide policy and does not stop the server from receiving the initial URL query.
 
-### 4.3 Referrer-Policy không xóa secret khỏi URL
+### 4.3 Referrer-Policy Does Not Remove Secrets from URLs
 
-Nếu trang được mở tại:
+If a page is opened at:
 
 ~~~text
 https://app.example.test/reset?token=SECRET
 ~~~
 
-`Referrer-Policy: no-referrer` chỉ kiểm soát header Referer cho request phát sinh. Nó không xóa token khỏi:
+`Referrer-Policy: no-referrer` controls only the Referer header for outgoing requests. It does not remove the token from:
 
-- Request đầu tiên đến `app.example.test`.
-- Browser history hoặc address bar.
-- CDN, proxy và server access log.
-- Analytics/script đã đọc `location.href`.
-- Screenshot, clipboard hoặc bản ghi hỗ trợ.
+- The initial request to `app.example.test`.
+- Browser history or the address bar.
+- CDN, proxy, and server access logs.
+- Analytics/scripts that already read `location.href`.
+- Screenshots, clipboards, or support captures.
 
-Cần loại secret khỏi URL và xử lý các nơi đã ghi nhận nó. Referrer-Policy là một lớp giảm rò rỉ, không phải giải pháp chính cho secret trong query.
+Remove secrets from URLs and address places that have already recorded them. Referrer-Policy is a leak-reduction layer, not the primary solution for secrets in queries.
 
-## 5. Chuyển secret sang body hoặc header
+## 5. Moving Secrets to the Body or Headers
 
-Thay vì:
+Instead of:
 
 ~~~http
 GET /api/profile?access_token=SECRET HTTP/1.1
 Host: api.example.test
 ~~~
 
-Dùng:
+Use:
 
 ~~~http
 GET /api/profile HTTP/1.1
@@ -293,7 +293,7 @@ Host: api.example.test
 Authorization: Bearer SECRET
 ~~~
 
-Với dữ liệu nhạy cảm được gửi trong body:
+For sensitive data sent in the body:
 
 ~~~http
 POST /api/password/reset HTTP/1.1
@@ -308,102 +308,102 @@ X-CSRF-Token: CSRF_VALUE
 }
 ~~~
 
-Body và header không xuất hiện trong browser address bar hoặc Referer URL. Tuy nhiên, proxy/APM có thể log body hoặc Authorization header nếu được cấu hình. Vẫn cần:
+Bodies and headers do not appear in the browser address bar or Referer URL. However, proxies/APMs can still log bodies or Authorization headers if configured to do so. You still need:
 
 - TLS.
 - Log redaction.
-- Không cache response nhạy cảm.
-- Giới hạn quyền truy cập log.
-- Retention ngắn.
-- Không gửi credential đến third-party telemetry.
+- No caching of sensitive responses.
+- Restricted log access permissions.
+- Short retention.
+- No sending credentials to third-party telemetry.
 
-### 5.1 Khi nào dùng header?
+### 5.1 When to Use Headers?
 
-- `Authorization`: credential dùng để xác thực request.
-- CSRF header: bằng chứng anti-CSRF theo thiết kế ứng dụng.
-- Header riêng cho API key trong hệ thống server-to-server nếu giao thức cho phép.
+- `Authorization`: credentials used to authenticate requests.
+- CSRF header: anti-CSRF proof per application design.
+- Custom headers for API keys in server-to-server systems if the protocol allows.
 
-Không đưa secret vào custom header nếu browser API không cho phép đặt header đó, ví dụ WebSocket constructor. Với browser application, hãy chọn giao thức hỗ trợ hoặc dùng BFF.
+Do not place secrets in custom headers when browser APIs do not permit setting those headers, such as the WebSocket constructor. For browser applications, choose supported protocols or use a BFF.
 
-### 5.2 Khi nào dùng body?
+### 5.2 When to Use Bodies?
 
-Body phù hợp cho POST/PUT/PATCH khi gửi dữ liệu nhạy cảm hoặc thao tác thay đổi trạng thái.
+Bodies are suitable for POST/PUT/PATCH when sending sensitive data or performing state-changing operations.
 
-Không dùng GET body như một cách thay query: hỗ trợ và ngữ nghĩa của GET body không nhất quán, proxy có thể xử lý khác nhau. Dùng method có contract rõ ràng.
+Do not use GET bodies as a substitute for queries: support and semantics for GET bodies are inconsistent, and proxies may handle them differently. Use methods with clear contracts.
 
-### 5.3 Body cũng cần được bảo vệ
+### 5.3 Bodies Also Need Protection
 
-POST body không tự động an toàn. Nếu log middleware ghi request body, secret vẫn có thể bị lộ. Nếu endpoint không có CSRF protection, website khác vẫn có thể tạo request cookie-authenticated trong một số ngữ cảnh.
+POST bodies are not automatically safe. If logging middleware records request bodies, secrets can still leak. If an endpoint lacks CSRF protection, another website may still trigger cookie-authenticated requests in some contexts.
 
-Hãy redact trường nhạy cảm trước khi ghi log và xác minh quyền ở server.
+Redact sensitive fields before logging and verify permissions on the server.
 
-## 6. Password-reset và magic-link token
+## 6. Password-Reset and Magic-Link Tokens
 
-Password-reset và magic-link thường cần một liên kết mà người dùng có thể mở từ email. Điều này tạo áp lực phải đặt một token vào URL, nhưng token cần được thiết kế như credential dùng một lần, thời hạn ngắn và phạm vi hẹp.
+Password-reset and magic links often require a link that users can open from email. This creates pressure to put a token in the URL, so the token must be designed as a single-use, short-lived, narrowly scoped credential.
 
-### 6.1 Rủi ro của reset link
+### 6.1 Risks of Reset Links
 
-Một reset link có thể bị lộ qua:
+A reset link can leak via:
 
-- Email forwarding hoặc mailbox compromise.
-- Link preview và security scanner.
+- Email forwarding or mailbox compromise.
+- Link previews and security scanners.
 - Browser history.
 - Proxy/CDN/server logs.
-- Referer nếu trang tải tài nguyên hoặc điều hướng không an toàn.
-- Analytics hoặc third-party script.
-- Screenshot và clipboard.
+- Referer if the page loads resources or navigates unsafely.
+- Analytics or third-party scripts.
+- Screenshots and clipboards.
 
-### 6.2 Dùng token ngẫu nhiên, một lần và giới hạn mục đích
+### 6.2 Use Random, Single-Use, Purpose-Limited Tokens
 
-Reset token nên:
+Reset tokens should:
 
-- Được sinh từ cryptographically secure random generator.
-- Có entropy đủ cao.
-- Chỉ dùng cho một user và một hành động cụ thể.
-- Có expiration ngắn theo risk policy.
-- Được lưu dạng hash phía server nếu kiến trúc cho phép.
-- Chỉ được tiêu thụ một lần.
-- Bị vô hiệu hóa sau khi password được đổi hoặc token bị revoke.
+- Be generated by a cryptographically secure random generator.
+- Have sufficiently high entropy.
+- Apply only to a single user and a single specific action.
+- Have a short expiration per risk policy.
+- Be stored hashed on the server if architecture permits.
+- Be consumable only once.
+- Be invalidated after password change or token revocation.
 
-Không dùng access token hoặc session token thông thường làm reset token.
+Never use access tokens or regular session tokens as reset tokens.
 
-### 6.3 GET hiển thị trang, POST mới tiêu thụ token
+### 6.3 GET Displays the Page, POST Consumes the Token
 
-Email security scanner có thể tự động mở link để kiểm tra phishing hoặc malware. Nếu GET request lập tức đổi password, xác nhận giao dịch hoặc đăng nhập người dùng, scanner có thể vô tình tiêu thụ token.
+Email security scanners may automatically open links to check for phishing or malware. If a GET request immediately changes the password, confirms a transaction, or logs the user in, the scanner may inadvertently consume the token.
 
-Một luồng phù hợp hơn:
+A better flow:
 
 ~~~text
-Người dùng mở email link
+User opens email link
         |
         v
 GET /reset?token=ONE_TIME_CODE
         |
         v
-Server kiểm tra token và hiển thị trang tối giản
+Server checks token and renders minimal page
         |
         v
-Người dùng nhập password mới
+User enters new password
         |
         v
 POST /reset/complete
 Body: token + new password + CSRF proof
         |
         v
-Server xác minh lại và tiêu thụ token nguyên tử
+Server re-verifies and atomically consumes token
         |
         v
-Đổi password, revoke phiên phù hợp
+Changes password, revokes appropriate sessions
         |
         v
-Redirect đến URL sạch
+Redirects to clean URL
 ~~~
 
-GET chỉ hiển thị trang xác nhận và không thay đổi trạng thái. POST mới thực hiện hành động sau khi người dùng chủ động xác nhận.
+GET renders only the confirmation page and changes no state. POST performs the action only after explicit user confirmation.
 
-### 6.4 Làm sạch URL sớm
+### 6.4 Clean the URL Early
 
-Sau khi server xác minh token và tạo một flow ngắn hạn an toàn, có thể chuyển browser đến URL sạch bằng redirect:
+After the server verifies the token and establishes a safe short-lived flow, it can move the browser to a clean URL with a redirect:
 
 ~~~http
 HTTP/1.1 303 See Other
@@ -412,91 +412,91 @@ Cache-Control: no-store
 Referrer-Policy: no-referrer
 ~~~
 
-Nếu SPA phải xử lý ở client, có thể dùng `history.replaceState()` sau khi đã exchange token. Tuy nhiên, redirect phía server thường tốt hơn vì secret được loại khỏi URL trước khi tải trang chính và third-party resource.
+If an SPA must handle it client-side, `history.replaceState()` can be called after exchanging the token. Still, server-side redirects are usually better because the secret is removed from the URL before loading the main page and third-party resources.
 
-Không coi redirect là xóa log. Request URL ban đầu vẫn có thể đã được ghi tại CDN, proxy hoặc server.
+Do not treat redirects as log deletion. The initial request URL may still have been recorded at the CDN, proxy, or server.
 
-## 7. OAuth authorization code trong query
+## 7. OAuth Authorization Codes in Queries
 
-OAuth Authorization Code Flow thường trả authorization code về redirect URI qua query parameter:
+The OAuth Authorization Code Flow usually returns an authorization code to the redirect URI via a query parameter:
 
 ~~~text
 https://client.example.test/callback?code=AUTH_CODE&state=RANDOM_STATE
 ~~~
 
-Đây là trường hợp đặc biệt được giao thức thiết kế. Authorization code không phải access token và cần được bảo vệ bằng nhiều lớp.
+This is a special case designed by the protocol. An authorization code is not an access token and must be protected in multiple layers.
 
-### 7.1 Vì sao authorization code có thể xuất hiện trong URL?
+### 7.1 Why Can an Authorization Code Appear in a URL?
 
-Browser được redirect về callback URL. Client hoặc backend dùng code để đổi lấy token tại token endpoint.
+The browser is redirected to the callback URL. The client or backend uses the code to exchange for tokens at the token endpoint.
 
-Code cần:
+The code must:
 
-- Có lifetime ngắn.
-- Chỉ dùng một lần.
-- Gắn với client và redirect URI.
-- Không thể đổi bởi một client không hợp lệ.
-- Được bảo vệ bằng PKCE cho public clients.
-- Được ràng buộc với `state` để chống CSRF trong luồng redirect theo thiết kế OAuth/OIDC.
+- Have a short lifetime.
+- Be single-use only.
+- Be bound to the client and redirect URI.
+- Not be exchangeable by an invalid client.
+- Be protected with PKCE for public clients.
+- Be bound to `state` to prevent CSRF in the redirect flow per OAuth/OIDC design.
 
-### 7.2 PKCE không làm URL code trở thành dữ liệu công khai an toàn
+### 7.2 PKCE Does Not Make Code URLs Safe Public Data
 
-PKCE làm cho kẻ chỉ lấy được authorization code nhưng không có `code_verifier` khó đổi code thành token. Nhưng code vẫn là dữ liệu nhạy cảm cần bảo vệ.
+PKCE makes it harder for someone who obtains only the authorization code without `code_verifier` to exchange it for tokens. Yet the code remains sensitive data needing protection.
 
-Không ghi code vào log, không gửi code sang analytics và không tải third-party script trên callback trước khi xử lý.
+Do not log the code, send the code to analytics, or load third-party scripts on the callback before processing.
 
-### 7.3 Callback page tối giản
+### 7.3 Minimal Callback Page
 
-Một callback page nên:
+A callback page should:
 
-1. Đọc code và state.
-2. Xác minh state và luồng đăng nhập.
-3. Exchange code qua token endpoint, tốt nhất qua backend/BFF nếu kiến trúc dùng BFF.
-4. Không tải analytics, quảng cáo hoặc script bên thứ ba trước khi xử lý code.
-5. Redirect đến URL sạch.
-6. Dùng `Cache-Control: no-store` và Referrer-Policy chặt chẽ.
+1. Read code and state.
+2. Verify state and the login flow.
+3. Exchange the code at the token endpoint, preferably via backend/BFF if the architecture uses BFF.
+4. Load no analytics, ads, or third-party scripts before processing the code.
+5. Redirect to a clean URL.
+6. Use `Cache-Control: no-store` and a strict Referrer-Policy.
 
-Không đưa access token hoặc refresh token vào query. Tránh implicit flow trả access token trong fragment; dùng Authorization Code Flow với PKCE.
+Do not put access tokens or refresh tokens in queries. Avoid the implicit flow returning access tokens in fragments; use Authorization Code Flow with PKCE.
 
-### 7.4 Không log callback URL
+### 7.4 Do Not Log Callback URLs
 
-Đặt quy tắc redaction cho query parameter `code`, `state`, `error_description` và các giá trị nhạy cảm khác. `state` không phải access token nhưng vẫn là dữ liệu của transaction đăng nhập và không nên xuất hiện trong log không cần thiết.
+Configure redaction rules for query parameters `code`, `state`, `error_description`, and other sensitive values. `state` is not an access token, yet it is still login transaction data and should not appear in unnecessary logs.
 
-## 8. URL sạch và redirect an toàn
+## 8. Clean URLs and Safe Redirects
 
-Sau khi exchange một secret, ứng dụng nên chuyển người dùng đến URL không còn credential.
+After exchanging a secret, the application should move the user to a URL without credentials.
 
-Ví dụ:
+Example:
 
 ~~~js
-// Chỉ là ví dụ client-side sau khi code đã được xử lý thành công.
+// Client-side example only, after the code has been successfully processed.
 history.replaceState(null, "", "/account");
 ~~~
 
-`replaceState()` thay URL hiện tại trong history entry của trang. Nó không xóa request log, Referer đã gửi, extension đã đọc URL hoặc bản sao trong hệ thống quan sát.
+`replaceState()` replaces the current URL in the page's history entry. It does not erase request logs, already-sent Referers, extensions that already read the URL, or copies in observability systems.
 
-### 8.1 Redirect không được tạo open redirect
+### 8.1 Redirects Must Not Create Open Redirects
 
-Nếu redirect target lấy từ query như `?next=...`, server phải kiểm tra đích:
+If the redirect target comes from a query like `?next=...`, the server must validate the destination:
 
-- Chỉ cho phép relative path nội bộ hoặc allowlist origin cụ thể.
-- Từ chối scheme nguy hiểm hoặc URL bên ngoài không được phép.
-- Không ghép chuỗi URL tùy tiện.
-- Không chuyển secret sang một URL đích khác.
+- Allow only internal relative paths or a specific origin allowlist.
+- Reject dangerous schemes or unauthorized external URLs.
+- Do not concatenate URL strings arbitrarily.
+- Do not pass secrets along to another destination URL.
 
-Một open redirect có thể khiến người dùng tin domain ban đầu rồi bị chuyển sang website độc hại, đồng thời làm phức tạp việc rò rỉ query.
+An open redirect can trick users who trust the initial domain into visiting a malicious site, while complicating query leakage.
 
-### 8.2 Không đưa secret vào Location header
+### 8.2 Do Not Put Secrets in the Location Header
 
-Header `Location` có thể chứa URL đích và được proxy/server log. Nếu redirect cần mang state, hãy dùng một mã tham chiếu ngắn hạn, dùng một lần và không có quyền độc lập, rồi exchange ở server.
+The `Location` header can contain the destination URL and be logged by proxies/servers. If a redirect must carry state, use a short-lived, single-use reference code carrying no independent authority, and exchange it server-side.
 
-Không chuyển nguyên query chứa token sang trang tiếp theo.
+Do not forward raw queries containing tokens to the next page.
 
-## 9. Cache, logging và analytics
+## 9. Caching, Logging, and Analytics
 
-### 9.1 Cache-Control cho trang xử lý secret
+### 9.1 Cache-Control for Secret-Handling Pages
 
-Với reset page, callback hoặc response chứa thông tin xác thực:
+For reset pages, callbacks, or responses containing authentication data:
 
 ~~~http
 Cache-Control: no-store
@@ -505,11 +505,11 @@ Referrer-Policy: no-referrer
 X-Content-Type-Options: nosniff
 ~~~
 
-`no-store` hướng dẫn cache không lưu response. Nó không xóa request URL khỏi access log và không bảo vệ khỏi script đã chạy trong trang.
+`no-store` instructs caches not to store the response. It does not remove request URLs from access logs and does not protect against scripts already running in the page.
 
-### 9.2 Redact ở mọi tầng
+### 9.2 Redact at Every Layer
 
-Cấu hình redaction cho các trường hoặc query key như:
+Configure redaction for fields or query keys such as:
 
 - `token`
 - `access_token`
@@ -522,13 +522,13 @@ Cấu hình redaction cho các trường hoặc query key như:
 - `login_token`
 - `session`
 
-Không chỉ redact ở application log. Kiểm tra CDN, WAF, ingress, reverse proxy, API gateway, APM, tracing, analytics và crash reporting.
+Do not redact only in application logs. Check CDN, WAF, ingress, reverse proxy, API gateway, APM, tracing, analytics, and crash reporting.
 
-Ưu tiên allowlist các trường được phép log thay vì ghi toàn bộ URL rồi cố gắng xóa mọi secret đã biết.
+Prefer allowlisting fields permitted in logs instead of logging the full URL and trying to strip every known secret.
 
-### 9.3 Analytics chỉ nhận URL đã làm sạch
+### 9.3 Analytics Should Receive Only Cleaned URLs
 
-Không gửi `location.href` nguyên bản lên analytics nếu URL có thể chứa secret hoặc PII. Tạo page identifier sạch:
+Do not send raw `location.href` to analytics if the URL may contain secrets or PII. Construct a clean page identifier:
 
 ~~~js
 const safePage = window.location.origin + window.location.pathname;
@@ -538,309 +538,309 @@ analytics.track("page_view", {
 });
 ~~~
 
-Nếu query chứa bộ lọc không nhạy cảm và sản phẩm cần phân tích, chỉ cho phép các key đã được duyệt và loại bỏ giá trị không cần thiết. Không dùng một regex chung để cố phát hiện tất cả secret.
+If queries contain non-sensitive filters that the product needs to analyze, allow only approved keys and strip unnecessary values. Never rely on a single generic regex to catch all secrets.
 
-### 9.4 Error reporting và session replay
+### 9.4 Error Reporting and Session Replay
 
-Trước khi gửi telemetry:
+Before sending telemetry:
 
-- Loại Authorization header, cookie và request body nhạy cảm.
-- Redact URL query theo allowlist.
-- Che form field chứa password/OTP.
-- Không capture reset/magic-link page nếu không cần.
-- Giới hạn người có quyền truy cập bản ghi replay.
-- Đặt retention phù hợp.
+- Strip Authorization headers, cookies, and sensitive request bodies.
+- Redact URL queries via allowlist.
+- Mask form fields containing passwords/OTPs.
+- Do not capture reset/magic-link pages unless necessary.
+- Restrict who can access replay recordings.
+- Set appropriate retention.
 
-## 10. Xử lý khi secret đã bị lộ trong URL
+## 10. Handling Secrets Already Exposed in URLs
 
-Nếu phát hiện access token, reset token hoặc API key đã xuất hiện trong URL/log:
+If an access token, reset token, or API key is found in URLs/logs:
 
-1. Xác định loại secret, phạm vi quyền và thời điểm bị lộ.
-2. Thu hồi hoặc rotate secret nếu có thể.
-3. Invalidate session/token family liên quan theo policy.
-4. Xác định các hệ thống đã nhận URL: CDN, proxy, application log, APM, analytics, browser history.
-5. Hạn chế quyền truy cập log và xóa/expire bản sao theo quy trình retention.
-6. Kiểm tra access log để tìm request sử dụng lại token bất thường.
-7. Sửa luồng để secret không còn nằm trong URL.
-8. Thêm redaction và test hồi quy.
-9. Thông báo incident theo quy trình tổ chức nếu có dữ liệu người dùng bị ảnh hưởng.
+1. Identify the secret type, permission scope, and time of exposure.
+2. Revoke or rotate the secret if possible.
+3. Invalidate related sessions/token families per policy.
+4. Identify systems that received the URL: CDN, proxy, application logs, APM, analytics, browser history.
+5. Restrict log access permissions and delete/expire copies per retention procedures.
+6. Check access logs for anomalous token reuse requests.
+7. Fix the flow so secrets no longer appear in URLs.
+8. Add redaction and regression tests.
+9. Report the incident per organizational procedures if user data was affected.
 
-Không chỉ xóa URL khỏi browser history rồi coi incident đã được xử lý. Nếu token còn hiệu lực, cần ưu tiên revoke/rotate.
+Do not just delete the URL from browser history and consider the incident resolved. If the token remains valid, prioritize revocation/rotation.
 
-## 11. Ví dụ thiết kế trước và sau
+## 11. Before-and-After Design Examples
 
-### 11.1 API tìm kiếm
+### 11.1 Search API
 
-Trước:
+Before:
 
 ~~~text
 GET /search?query=browser&api_key=SECRET
 ~~~
 
-Sau:
+After:
 
 ~~~http
 GET /search?query=browser HTTP/1.1
 Authorization: Bearer SECRET
 ~~~
 
-API key dài hạn không nên được nhúng vào browser client. Nếu browser cần truy cập API, cân nhắc BFF hoặc credential giới hạn quyền.
+Long-lived API keys should not be embedded in browser clients. If a browser needs API access, consider a BFF or scoped credentials.
 
-### 11.2 Password reset
+### 11.2 Password Reset
 
-Trước:
+Before:
 
 ~~~text
 GET /reset?token=LONG_LIVED_TOKEN&new_password=...
 ~~~
 
-Sau:
+After:
 
 ~~~text
 GET /reset?token=SHORT_LIVED_ONE_TIME_CODE
-  -> trang xác nhận tối giản, không consume token
+  -> minimal confirmation page, does not consume token
 
 POST /reset/complete
   body: one-time code + new password + CSRF proof
-  -> server consume token nguyên tử, đổi password, revoke session
-  -> redirect URL sạch
+  -> server consumes token atomically, changes password, revokes sessions
+  -> redirects to clean URL
 ~~~
 
-GET không làm thay đổi trạng thái. POST yêu cầu người dùng chủ động xác nhận và có CSRF protection.
+GET causes no state changes. POST requires explicit user confirmation and has CSRF protection.
 
-### 11.3 OAuth callback
+### 11.3 OAuth Callback
 
-Callback query có thể chứa authorization code theo giao thức:
+The callback query may contain an authorization code per the protocol:
 
 ~~~text
 GET /oauth/callback?code=SHORT_LIVED_CODE&state=TRANSACTION_STATE
 ~~~
 
-Backend/BFF xác minh state, đổi code bằng PKCE-bound transaction và redirect đến URL sạch. Không để callback page tải analytics hoặc third-party script trước khi exchange.
+The backend/BFF verifies state, exchanges the code via a PKCE-bound transaction, and redirects to a clean URL. Do not allow the callback page to load analytics or third-party scripts before the exchange.
 
-## 12. Kiểm thử Query chứa secret
+## 12. Testing Queries Containing Secrets
 
-Chỉ dùng token giả lập trên môi trường lab. Không copy secret thật vào URL test hoặc screenshot.
+Use only synthetic tokens in lab environments. Never copy real secrets into test URLs or screenshots.
 
-### 12.1 Kiểm tra Referer
+### 12.1 Check Referer
 
-Tạo trang lab:
+Create a lab page:
 
 ~~~text
 https://app.example.test/demo?token=FAKE_SECRET_123
 ~~~
 
-Từ trang đó tải một tài nguyên same-origin và một tài nguyên cross-origin. Quan sát header Referer ở server lab.
+From that page, load one same-origin resource and one cross-origin resource. Observe the Referer header on the lab server.
 
-So sánh các policy:
+Compare policies:
 
 - `strict-origin-when-cross-origin`
 - `no-referrer`
 - `same-origin`
 - `unsafe-url`
 
-Xác nhận query có thể xuất hiện trong Referer same-origin nhưng không xuất hiện trong cross-origin theo policy mặc định hiện đại.
+Verify that queries can appear in same-origin Referer headers but do not appear in cross-origin headers under the modern default policy.
 
-### 12.2 Kiểm tra server/proxy logs
+### 12.2 Check Server/Proxy Logs
 
-Gửi request có fake token trong query. Kiểm tra:
+Send requests with a fake token in the query. Inspect:
 
-- CDN/WAF log.
-- Reverse proxy access log.
-- Application access log.
+- CDN/WAF logs.
+- Reverse proxy access logs.
+- Application access logs.
 - APM/tracing.
-- Analytics event.
+- Analytics events.
 
-Xác định tầng nào đang ghi full URL và bật redaction.
+Identify which layers log full URLs and enable redaction.
 
-### 12.3 Kiểm tra redirect làm sạch
+### 12.3 Check Cleaning Redirects
 
-Mở reset link lab có fake token. Xác nhận:
+Open a lab reset link with a fake token. Verify:
 
-- Trang xử lý không tải third-party script.
-- Token không được gửi sang analytics.
-- Server không consume token chỉ vì GET.
-- Sau khi exchange/submit thành công, browser đến URL sạch.
-- Log vẫn được redact cho request ban đầu.
+- The handling page loads no third-party scripts.
+- The token is not sent to analytics.
+- The server does not consume the token on GET alone.
+- After successful exchange/submission, the browser lands on a clean URL.
+- Logs remain redacted for the initial request.
 
-### 12.4 Kiểm tra cache
+### 12.4 Check Caching
 
-Xác nhận reset/callback response có `Cache-Control: no-store`. Kiểm tra Service Worker fetch handler không đưa response chứa secret vào Cache Storage.
+Verify reset/callback responses include `Cache-Control: no-store`. Verify Service Worker fetch handlers do not store secret-containing responses in Cache Storage.
 
-### 12.5 Kiểm tra OAuth callback
+### 12.5 Check OAuth Callbacks
 
-Dùng authorization code giả lập và transaction PKCE lab. Xác nhận code chỉ dùng một lần, state được kiểm tra, callback không tải third-party resource và URL được làm sạch sau exchange.
+Use a simulated authorization code and a lab PKCE transaction. Verify the code is single-use, state is checked, the callback loads no third-party resources, and the URL is cleaned after exchange.
 
-## 13. Lỗi triển khai thường gặp
+## 13. Common Implementation Mistakes
 
-### 13.1 Nghĩ HTTPS làm query bí mật
+### 13.1 Thinking HTTPS Makes Queries Secret
 
-TLS bảo vệ đường truyền, không che URL khỏi browser, server, proxy kết thúc TLS hoặc log.
+TLS protects data in transit; it does not hide URLs from browsers, servers, TLS-terminating proxies, or logs.
 
-### 13.2 Chỉ đặt Referrer-Policy rồi giữ token trong URL
+### 13.2 Setting Referrer-Policy Only While Keeping Tokens in URLs
 
-Referrer-Policy không xóa history, access log, analytics hoặc URL request đầu tiên. Hãy loại secret khỏi URL.
+Referrer-Policy does not erase history, access logs, analytics, or the initial request URL. Remove secrets from URLs.
 
-### 13.3 Cho rằng cross-origin luôn nhận full Referer
+### 13.3 Assuming Cross-Origin Always Receives Full Referer
 
-Default hiện đại thường chỉ gửi origin cho cross-origin request cùng mức bảo mật. Nhưng same-origin request có thể nhận URL đầy đủ và policy khác có thể nới lỏng. Hãy kiểm tra chính sách thực tế.
+Modern defaults usually send only the origin for cross-origin requests at the same security level. However, same-origin requests can receive full URLs, and other policies can relax restrictions. Check the actual policy.
 
-### 13.4 Dùng fragment để giấu token
+### 13.4 Using Fragments to Hide Tokens
 
-Fragment không gửi đến server trong request thông thường, nhưng vẫn có thể bị JavaScript, history, extension hoặc telemetry đọc. Không dùng fragment làm kho credential.
+Fragments are not sent to the server in normal requests, yet can still be read by JavaScript, history, extensions, or telemetry. Do not use fragments as credential storage.
 
-### 13.5 Dùng GET để tiêu thụ reset link
+### 13.5 Using GET to Consume Reset Links
 
-Link scanner có thể tự động mở URL. GET không nên thực hiện hành động thay đổi trạng thái hoặc tiêu thụ token.
+Link scanners can open URLs automatically. GET should not perform state-changing actions or consume tokens.
 
-### 13.6 Redirect rồi nghĩ log đã sạch
+### 13.6 Redirecting and Assuming Logs Are Clean
 
-Request ban đầu vẫn có thể đã được log. Redact tại mọi tầng và revoke secret nếu đã lộ.
+The initial request may already have been logged. Redact at every layer and revoke secrets if exposed.
 
-### 13.7 Đưa secret vào analytics để debug
+### 13.7 Putting Secrets into Analytics for Debugging
 
-Không gửi raw URL hoặc token vào analytics, tracing, replay hay crash report. Dùng ID tham chiếu không có quyền truy cập và dữ liệu đã redact.
+Do not send raw URLs or tokens to analytics, tracing, replay, or crash reports. Use unprivileged reference IDs and redacted data.
 
-### 13.8 Chuyển secret sang POST nhưng log body
+### 13.8 Moving Secrets to POST While Logging Bodies
 
-Body cũng có thể bị log. Cấu hình redaction và giới hạn quyền đọc log.
+Bodies can also be logged. Configure redaction and restrict log-read permissions.
 
-### 13.9 Dùng wildcard cho Referrer-Policy
+### 13.9 Using Wildcards for Referrer-Policy
 
-`unsafe-url` có thể gửi full URL cross-origin. Chọn policy tối thiểu cần thiết, thường là `no-referrer` cho trang xử lý secret.
+`unsafe-url` can send full URLs cross-origin. Choose the minimal necessary policy, typically `no-referrer` for secret-handling pages.
 
-### 13.10 Cho phép redirect tùy ý
+### 13.10 Allowing Arbitrary Redirects
 
-`next` hoặc `returnUrl` có thể bị lợi dụng làm open redirect. Validate đích và không mang secret sang URL mới.
+`next` or `returnUrl` can be abused as an open redirect. Validate destinations and do not carry secrets to the new URL.
 
-## 14. Quy trình review URL chứa secret
+## 14. Review Process for URLs Containing Secrets
 
-Trước khi đưa luồng lên production:
+Before deploying flows to production:
 
-1. Liệt kê mọi query parameter và phân loại dữ liệu.
-2. Xác định secret nào đang được gửi qua URL.
-3. Chuyển credential sang Authorization header hoặc POST body phù hợp.
-4. Dùng token ngẫu nhiên, ngắn hạn, một lần và gắn đúng mục đích khi cần link-based flow.
-5. Không tiêu thụ reset/magic token chỉ bằng GET.
-6. Dùng Authorization Code Flow với PKCE; không đưa access/refresh token vào query.
-7. Đặt Referrer-Policy chặt chẽ cho callback/reset page.
-8. Không tải third-party script trước khi xử lý secret và làm sạch URL.
-9. Dùng redirect server-side đến URL sạch sau exchange.
-10. Đặt Cache-Control: no-store cho response nhạy cảm.
-11. Redact query, header và body ở CDN/proxy/server/APM/analytics.
-12. Không ghi raw URL vào telemetry hoặc session replay.
-13. Xác thực CSRF cho cookie-authenticated POST.
-14. Kiểm tra open redirect và redirect chain.
-15. Có quy trình revoke/rotate khi secret bị lộ.
-16. Kiểm thử Referer, history, logs, cache và multi-hop navigation.
+1. List all query parameters and classify the data.
+2. Identify any secrets currently sent via URLs.
+3. Move credentials to Authorization headers or appropriate POST bodies.
+4. Use random, short-lived, single-use, purpose-bound tokens when link-based flows are required.
+5. Never consume reset/magic tokens via GET alone.
+6. Use Authorization Code Flow with PKCE; never put access/refresh tokens in queries.
+7. Set a strict Referrer-Policy for callback/reset pages.
+8. Do not load third-party scripts before handling secrets and cleaning URLs.
+9. Use server-side redirects to clean URLs after exchange.
+10. Set Cache-Control: no-store on sensitive responses.
+11. Redact queries, headers, and bodies across CDN/proxy/server/APM/analytics.
+12. Do not write raw URLs into telemetry or session replay.
+13. Validate CSRF for cookie-authenticated POSTs.
+14. Check open redirects and redirect chains.
+15. Have a revoke/rotate procedure when secrets leak.
+16. Test Referer, history, logs, caching, and multi-hop navigation.
 
-## 15. Checklist review Query chứa secret
+## 15. Review Checklist for Queries Containing Secrets
 
-- [ ] Không có password, access token, refresh token, API key hoặc session ID trong query.
-- [ ] OTP, reset token và magic-link token có lifetime ngắn và chỉ dùng một lần.
-- [ ] Secret được truyền qua body hoặc header phù hợp.
-- [ ] Không dùng GET để thay đổi trạng thái hoặc tiêu thụ token.
-- [ ] Reset/magic link không bị tiêu thụ bởi GET/link scanner.
-- [ ] OAuth callback dùng authorization code ngắn hạn và PKCE.
-- [ ] Không dùng implicit flow để trả access token trong fragment.
-- [ ] Referrer-Policy được cấu hình rõ ràng.
-- [ ] Trang xử lý secret dùng `no-referrer` nếu phù hợp.
-- [ ] Không tải third-party script trước khi exchange và làm sạch URL.
-- [ ] Redirect đến URL sạch không chuyển secret sang đích khác.
-- [ ] Redirect target được allowlist để tránh open redirect.
-- [ ] Response nhạy cảm dùng `Cache-Control: no-store`.
-- [ ] Service Worker không cache token/callback response.
-- [ ] CDN, WAF, proxy, app server và APM đều redact query nhạy cảm.
-- [ ] Analytics và session replay không thu thập raw URL hoặc token.
-- [ ] Request body và Authorization header cũng được redact trong log.
-- [ ] Có CSRF protection cho endpoint dùng cookie.
-- [ ] Có quy trình revoke/rotate nếu secret đã bị lộ.
-- [ ] Đã kiểm thử same-origin và cross-origin Referer behavior.
-- [ ] Đã kiểm tra browser history, redirect và log trong môi trường lab.
+- [ ] No passwords, access tokens, refresh tokens, API keys, or session IDs in queries.
+- [ ] OTPs, reset tokens, and magic-link tokens have short lifetimes and single use.
+- [ ] Secrets are transmitted via appropriate bodies or headers.
+- [ ] GET is not used to change state or consume tokens.
+- [ ] Reset/magic links are not consumed by GET/link scanners.
+- [ ] OAuth callbacks use short-lived authorization codes and PKCE.
+- [ ] Implicit flow is not used to return access tokens in fragments.
+- [ ] Referrer-Policy is explicitly configured.
+- [ ] Secret-handling pages use `no-referrer` where appropriate.
+- [ ] No third-party scripts load before exchange and URL cleanup.
+- [ ] Redirects to clean URLs do not pass secrets to other destinations.
+- [ ] Redirect targets are allowlisted to prevent open redirects.
+- [ ] Sensitive responses use `Cache-Control: no-store`.
+- [ ] Service Workers do not cache token/callback responses.
+- [ ] CDN, WAF, proxies, app servers, and APMs all redact sensitive queries.
+- [ ] Analytics and session replay do not collect raw URLs or tokens.
+- [ ] Request bodies and Authorization headers are also redacted in logs.
+- [ ] CSRF protection exists for cookie-authenticated endpoints.
+- [ ] A revoke/rotate procedure exists if secrets have leaked.
+- [ ] Same-origin and cross-origin Referer behaviors have been tested.
+- [ ] Browser history, redirects, and logs have been tested in a lab environment.
 
-## 16. Bài thực hành
+## 16. Practice Exercises
 
-Thực hiện trong ứng dụng lab do bạn kiểm soát. Chỉ dùng fake token, không đưa credential thật vào URL.
+Perform these in a lab application you control. Use only fake tokens; never put real credentials into URLs.
 
-### Bài 1: Quan sát query leakage
+### Exercise 1: Observe Query Leakage
 
-Tạo URL có `token=FAKE_SECRET`. Gửi request qua CDN/proxy lab và kiểm tra tầng nào ghi full URL. Ghi nhận các điểm cần redaction.
+Create a URL with `token=FAKE_SECRET`. Send requests through your lab CDN/proxy and check which layers record the full URL. Note the points requiring redaction.
 
-### Bài 2: So sánh Referrer-Policy
+### Exercise 2: Compare Referrer-Policy
 
-Tạo trang có query giả lập và tải tài nguyên same-origin/cross-origin. Thử `no-referrer`, `same-origin`, `strict-origin-when-cross-origin` và `unsafe-url`. So sánh header Referer.
+Create a page with a synthetic query and load same-origin/cross-origin resources. Try `no-referrer`, `same-origin`, `strict-origin-when-cross-origin`, and `unsafe-url`. Compare the Referer headers.
 
-### Bài 3: Chuyển API key khỏi query
+### Exercise 3: Move API Keys Out of Queries
 
-Sửa endpoint lab từ `?api_key=...` sang Authorization header hoặc BFF. Xác nhận API log không còn credential trong request target.
+Modify a lab endpoint from `?api_key=...` to an Authorization header or BFF. Verify API logs no longer contain credentials in the request target.
 
-### Bài 4: Reset token và link scanner
+### Exercise 4: Reset Tokens and Link Scanners
 
-Tạo reset token một lần. Mô phỏng scanner gửi GET nhiều lần. Xác nhận token chỉ được tiêu thụ sau POST xác nhận của người dùng.
+Create a single-use reset token. Simulate a scanner sending GET multiple times. Confirm the token is consumed only after the user submits a confirmation POST.
 
-### Bài 5: Làm sạch URL
+### Exercise 5: Clean the URL
 
-Sau khi exchange token lab, redirect server-side đến URL sạch. Xác nhận trang đích không nhận secret qua Referer và log đã redact request ban đầu.
+After exchanging a lab token, perform a server-side redirect to a clean URL. Confirm the destination page receives no secret via Referer and logs redacted the initial request.
 
-### Bài 6: OAuth callback
+### Exercise 6: OAuth Callback
 
-Tạo callback lab có code/state giả lập. Kiểm tra state, PKCE exchange, one-time code và redirect sạch. Xác nhận callback không tải third-party analytics trước khi xử lý.
+Create a lab callback with simulated code/state. Verify state, PKCE exchange, single-use code, and clean redirect. Confirm the callback loads no third-party analytics prior to handling.
 
-### Bài 7: Cache và Service Worker
+### Exercise 7: Cache and Service Worker
 
-Cấu hình response nhạy cảm `Cache-Control: no-store`. Kiểm tra browser cache và Service Worker Cache Storage không lưu response token.
+Configure sensitive responses with `Cache-Control: no-store`. Verify browser cache and Service Worker Cache Storage do not store token responses.
 
-### Bài 8: Incident response
+### Exercise 8: Incident Response
 
-Giả lập fake token bị ghi vào access log. Thực hiện revoke token, tìm bản sao log, xác nhận redaction và viết quy trình xử lý cho lần sau.
+Simulate a fake token being written into access logs. Execute token revocation, locate log copies, verify redaction, and document the response procedure for next time.
 
-## 17. Câu hỏi tự kiểm tra
+## 17. Self-Check Questions
 
-**1. Vì sao secret trong query có thể bị lộ dù URL dùng HTTPS?**
+**1. Why can secrets in queries leak even when the URL uses HTTPS?**
 
-HTTPS chỉ mã hóa dữ liệu trên đường truyền. Browser, server nhận request, proxy kết thúc TLS và hệ thống log vẫn có thể nhìn thấy URL.
+HTTPS encrypts data only in transit. Browsers, receiving servers, TLS-terminating proxies, and logging systems can still see the URL.
 
-**2. Query khác fragment như thế nào?**
+**2. How do queries differ from fragments?**
 
-Query được gửi trong HTTP request target; fragment không được gửi trong request thông thường nhưng vẫn có thể được JavaScript và browser history đọc.
+Queries are sent in the HTTP request target; fragments are not sent in normal requests, yet can still be read by JavaScript and browser history.
 
-**3. Default `strict-origin-when-cross-origin` gửi gì?**
+**3. What does the default `strict-origin-when-cross-origin` send?**
 
-Thường gửi URL đầy đủ cho same-origin request, chỉ gửi origin cho cross-origin request cùng mức bảo mật và không gửi khi downgrade HTTPS xuống HTTP.
+Typically sends the full URL for same-origin requests, origin only for cross-origin requests at equal security level, and nothing on HTTPS-to-HTTP downgrades.
 
-**4. Referrer-Policy có xóa query khỏi browser history không?**
+**4. Does Referrer-Policy remove queries from browser history?**
 
-Không. Nó chỉ kiểm soát thông tin trong Referer header của request phát sinh.
+No. It controls only the information in the Referer header of outgoing requests.
 
-**5. Nên truyền access token qua đâu?**
+**5. How should access tokens be transmitted?**
 
-Qua Authorization header trên TLS hoặc giữ token phía server bằng BFF; không đặt token trong URL.
+Via the Authorization header over TLS or kept server-side using a BFF; never place tokens in URLs.
 
-**6. Vì sao reset token không nên bị tiêu thụ bằng GET?**
+**6. Why should reset tokens not be consumed by GET?**
 
-Email security scanner hoặc link preview có thể tự động mở link. GET nên chỉ hiển thị trang; POST sau xác nhận mới tiêu thụ token.
+Email security scanners or link previews may open the link automatically. GET should only render the page; POST after confirmation should consume the token.
 
-**7. OAuth authorization code có thể nằm trong query không?**
+**7. Can OAuth authorization codes appear in queries?**
 
-Có, theo Authorization Code Flow. Code phải ngắn hạn, dùng một lần, gắn với redirect URI/client và được bảo vệ bằng PKCE/state.
+Yes, under the Authorization Code Flow. Codes must be short-lived, single-use, bound to the redirect URI/client, and protected by PKCE/state.
 
-**8. `history.replaceState()` có xóa secret khỏi server log không?**
+**8. Does `history.replaceState()` erase secrets from server logs?**
 
-Không. Nó chỉ thay URL trong history entry hiện tại của browser.
+No. It changes only the URL in the browser's current history entry.
 
-**9. Chuyển secret sang POST body có đủ an toàn không?**
+**9. Is moving secrets to a POST body safe enough on its own?**
 
-Không. Cần TLS, CSRF protection khi dùng cookie, log redaction, cache policy và kiểm soát quyền truy cập telemetry.
+No. TLS, CSRF protection when using cookies, log redaction, cache policies, and telemetry access controls are still needed.
 
-**10. Khi phát hiện token trong URL log, cần làm gì trước?**
+**10. What should be done first when a token is discovered in URL logs?**
 
-Đánh giá phạm vi, revoke/rotate token nếu còn hiệu lực, hạn chế truy cập và xử lý bản sao log, sau đó sửa luồng và thêm redaction.
+Assess scope, revoke/rotate the token if still valid, restrict access and handle log copies, then fix the flow and add redaction.
 
-## Ghi nhớ
+## Key Takeaways
 
-Query string phù hợp với tham số điều hướng không nhạy cảm, không phải nơi lưu credential. Secret trong URL có thể xuất hiện ở history, request logs, analytics và Referer; HTTPS hay redirect không xóa các bản sao đó. Hãy chuyển secret sang body/header hoặc BFF, dùng token ngắn hạn một lần cho link-based flow, cấu hình Referrer-Policy và no-store, redaction ở mọi tầng, rồi kiểm thử các đường rò rỉ thực tế.
+Query strings are appropriate for non-sensitive navigation parameters, not for storing credentials. Secrets in URLs can appear in history, request logs, analytics, and Referer; neither HTTPS nor redirects erase those copies. Move secrets to request bodies/headers or a BFF, use short-lived single-use tokens for link-based flows, configure Referrer-Policy and no-store, redact across every layer, and test actual leakage paths.
 
-## Tài liệu tham khảo
+## References
 
 - [RFC 9110: HTTP Semantics — Referer](https://www.rfc-editor.org/rfc/rfc9110.html)
 - [W3C: Referrer Policy](https://www.w3.org/TR/referrer-policy/)

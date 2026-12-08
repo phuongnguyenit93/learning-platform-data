@@ -1,46 +1,46 @@
-# GitOps cho ACK với cấu hình được quản lý trong Git
+# GitOps for ACK with Git-Managed Configuration
 
-## 1. Mục tiêu và tình huống thực tế
+## 1. Objectives and Real-World Scenario
 
-Trong module `CLOUD_PROVIDERS_ALIBABA`, ứng dụng thường chạy trên **Container Service for Kubernetes (ACK)**, lấy container image từ **Alibaba Cloud Container Registry (ACR)**, dùng **VPC**, **RAM**, **OSS**, cơ sở dữ liệu và các dịch vụ sự kiện. Khi nhiều nhóm cùng thao tác với Kubernetes bằng `kubectl apply`, Helm CLI, console và script CI, trạng thái thật của cluster có thể không còn khớp với cấu hình được review. Việc xác định **ai đã triển khai phiên bản nào**, **có thay đổi nào ngoài quy trình** và **cách trở về phiên bản an toàn** trở nên khó khăn.
+In the `CLOUD_PROVIDERS_ALIBABA` module, applications commonly run on **Container Service for Kubernetes (ACK)**, pull container images from **Alibaba Cloud Container Registry (ACR)**, and use **VPC**, **RAM**, **OSS**, databases, and event services. When multiple teams interact with Kubernetes via `kubectl apply`, Helm CLI, consoles, and CI scripts, live cluster state can drift away from reviewed configuration. Determining **who deployed which version**, **whether out-of-band changes occurred**, and **how to restore a safe version** becomes difficult.
 
-**GitOps** là cách quản lý triển khai bằng cách giữ **trạng thái mong muốn (desired state)** ở Git và dùng **controller trong hệ thống triển khai** liên tục đối chiếu trạng thái thật với Git. Trong hệ sinh thái Alibaba Cloud, người học có thể tự cài **Argo CD** hoặc **Flux** trên ACK, hoặc dùng **ACK One GitOps** (Argo CD được ACK One Fleet quản lý) để phân phối cấu hình tới nhiều cluster.
+**GitOps** manages deployments by keeping the **desired state** in Git and using an **in-system controller** that continuously reconciles live cluster state against Git. Within the Alibaba Cloud ecosystem, learners can self-host **Argo CD** or **Flux** on ACK, or use **ACK One GitOps** (Argo CD managed by ACK One Fleet) to distribute configurations across multiple clusters.
 
-Bài học thuộc chương **CI/CD và GitOps**, tập trung vào **GitOps cho ACK với cấu hình được quản lý trong Git**. Sau khi học, bạn có thể:
+This lesson belongs to the **CI/CD and GitOps** chapter, focusing on **GitOps for ACK with Git-managed configuration**. After studying it, you will be able to:
 
-1. Giải thích mô hình **Git → render manifest → reconcile → ACK**, phân biệt CI và CD, desired state với observed state.
-2. Thiết kế repository chứa **Kustomize base/overlays** cho dev, staging, production; quản lý phiên bản image ACR bằng tag bất biến hoặc digest.
-3. Khai báo **Argo CD Application** trỏ tới Git và ACK, đọc các trạng thái `Synced`/`OutOfSync`, `Healthy`/`Degraded`, hiểu các lựa chọn `automated`, `prune`, `selfHeal`.
-4. Tổ chức promotion qua PR, kiểm tra trước deploy, rollback bằng **Git revert**, xử lý drift và phân định quyền can thiệp khẩn cấp.
-5. Kiểm soát quyền RAM/RBAC, Git, registry và secrets; tránh lưu credential hoặc Kubernetes Secret thô trong Git.
-6. Giám sát độ trễ reconcile, sync failure, image pull failure, rollout và chi phí vận hành nhiều cluster.
+1. Explain the **Git → render manifest → reconcile → ACK** model, distinguishing CI from CD and desired state from observed state.
+2. Structure a repository with **Kustomize base/overlays** for dev, staging, and production; manage ACR image versions using immutable tags or digests.
+3. Declare an **Argo CD Application** targeting Git and ACK, interpret `Synced`/`OutOfSync` and `Healthy`/`Degraded` statuses, and understand `automated`, `prune`, and `selfHeal` options.
+4. Organize promotions via PRs, pre-deploy checks, rollbacks via **Git revert**, drift remediation, and emergency break-glass permissions.
+5. Control RAM/RBAC, Git, registry, and secret permissions; avoid storing raw credentials or unencrypted Kubernetes Secrets in Git.
+6. Monitor reconciliation latency, sync failures, image pull errors, rollouts, and multi-cluster operational costs.
 
-**Bài toán xuyên suốt:** nhóm phát triển xây một API Spring Boot tên `order-api`, container Java được build trong CI và push tới ACR. Có hai ACK clusters: staging và production. Nhóm platform đặt GitOps controller, nhà phát triển chỉ sửa code và gửi pull request; production chỉ cập nhật sau khi người có trách nhiệm phê duyệt.
+**Running scenario:** A development team builds a Spring Boot API named `order-api`, with Java containers built in CI and pushed to ACR. Two ACK clusters exist: staging and production. The platform team operates the GitOps controller, developers only submit code changes and pull requests, and production updates only after authorized approvals.
 
-> **Lưu ý phạm vi:** các tên cluster, repository, domain, namespace và digest bên dưới là **mẫu minh họa**, không phải cấu hình hoạt động sẵn. Các quy trình đặc thù của ACK One GitOps được tham chiếu từ tài liệu Alibaba Cloud đến **29/11/2026**; điều kiện dịch vụ, region, add-on và version cần xác minh trên tài khoản đang dùng.
+> **Scope note:** Cluster names, repositories, domains, namespaces, and digests below are **illustrative examples**, not ready-to-run production configs. Specific ACK One GitOps procedures reference Alibaba Cloud documentation as of **2026-11-29**; service availability, regions, add-ons, and versions must be verified on your active account.
 
-## 2. Bốn khái niệm nền tảng của GitOps
+## 2. Four Foundational Concepts of GitOps
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 | --- | --- | --- |
-| **Declarative** | Mô tả *hệ thống cần như thế nào*, không phải một chuỗi lệnh sửa thủ công | Kubernetes `Deployment`, `Service`, `Ingress`, `ConfigMap` trong Git |
-| **Versioned & immutable history** | Mỗi thay đổi có commit, PR, tác giả, review và khả năng truy vết | PR đổi image digest ứng dụng |
-| **Reconciliation** | Controller so sánh trạng thái Git và cluster, báo diff hoặc áp dụng để hội tụ | Argo CD hiển thị `OutOfSync` khi ai đó sửa image bằng `kubectl set image` |
-| **Pull-based CD** | Controller đọc Git và thực thi deployment trong phạm vi được cấp quyền | CI không cần giữ kubeconfig có quyền deploy production |
+| **Declarative** | Describes *what the system should look like*, not a sequence of imperative commands | Kubernetes `Deployment`, `Service`, `Ingress`, `ConfigMap` in Git |
+| **Versioned & immutable history** | Every change has a commit, PR, author, review, and auditability | PR updating the application's image digest |
+| **Reconciliation** | Controller compares Git and cluster states, reporting diffs or applying changes to converge | Argo CD flags `OutOfSync` when someone edits an image via `kubectl set image` |
+| **Pull-based CD** | Controller reads Git and applies deployments within granted permissions | CI does not need a kubeconfig with production deploy access |
 
-**GitOps không có nghĩa “Git tự bảo mật hệ thống”.** Nếu người có quyền đẩy trực tiếp vào nhánh production hoặc controller có cluster-admin rộng, GitOps chỉ làm thay đổi được triển khai nhanh hơn, kể cả thay đổi sai. Cần branch protection, approvals, least privilege và validation trước khi sync.
+**GitOps does not mean "Git automatically secures the system."** If users can push directly to the production branch or the controller holds broad cluster-admin rights, GitOps merely deploys bad changes faster. Branch protection, approvals, least privilege, and pre-sync validation remain essential.
 
-### 2.1. Git là nguồn mong muốn, không phải nguồn của mọi trạng thái
+### 2.1. Git Is the Source of Desired State, Not All State
 
-Kubernetes chứa nhiều trường **runtime state** như `status`, `resourceVersion`, IP của Pod, endpoint, số replica do HPA điều chỉnh và giá trị controller khác quản lý. **Không commit các trường runtime** vào desired manifests. Git quản lý phần cấu hình được phép (ví dụ image, môi trường, resources, network policy), còn controller trong ACK sở hữu phần trạng thái quan sát.
+Kubernetes holds many **runtime state** fields such as `status`, `resourceVersion`, Pod IPs, endpoints, HPA-adjusted replica counts, and fields managed by other controllers. **Never commit runtime fields** into desired manifests. Git manages permitted configuration (images, environment settings, resources, network policies), while ACK controllers own observed runtime state.
 
-Cùng lúc đó, **GitOps không thay thế CI**: build ứng dụng, chạy test, quét image, ký provenance và push ACR vẫn do CI đảm nhiệm. GitOps bắt đầu ở bước thay đổi mã triển khai (manifest/Helm values/Kustomize overlays), không chạy Maven hay build Docker khi Argo CD sync.
+Meanwhile, **GitOps does not replace CI**: building the app, running tests, scanning images, signing provenance, and pushing to ACR remain CI responsibilities. GitOps starts at updating deployment configuration (manifests/Helm values/Kustomize overlays)—Argo CD does not run Maven or Docker builds during sync.
 
 ```mermaid
 flowchart LR
     DEV["Developer: code commit"] --> CI["CI: test, scan, build"]
-    CI --> ACR["ACR: image digest bất biến"]
-    ACR --> PR["PR cập nhật deployment repo"]
+    CI --> ACR["ACR: immutable image digest"]
+    ACR --> PR["PR updating deployment repo"]
     PR --> REVIEW["Review / policy / approval"]
     REVIEW --> GIT["Git: desired Kubernetes manifests"]
     GIT --> ARGO["Argo CD / ACK One GitOps"]
@@ -49,96 +49,96 @@ flowchart LR
     OBS --> ARGO
 ```
 
-### 2.2. CI/CD kiểu push khác GitOps kiểu pull
+### 2.2. Push-Style CI/CD vs. Pull-Based GitOps
 
-| Đặc điểm | Push deployment từ CI | Pull-based GitOps |
+| Characteristic | Push Deployment from CI | Pull-Based GitOps |
 | --- | --- | --- |
-| Nơi chứa quyền cluster | Thường ở CI runner/job, cần bảo vệ kubeconfig/token | Controller có quyền hạn trên cluster, CI chỉ đề xuất thay đổi Git |
-| Nguồn lịch sử deploy | CI logs và thao tác deploy | Git commit/PR + Argo CD sync history |
-| Phát hiện drift | Phải có job so sánh riêng | Argo CD liên tục so sánh Git với live Kubernetes |
-| Tự sửa thay đổi ngoài quy trình | Không mặc định | Có thể bật `selfHeal` theo policy |
-| Cách rollback | Chạy job hoặc lệnh deploy phiên bản trước | Revert/change Git, sync và xác minh rollout |
-| Rủi ro | Pipeline bị chiếm quyền, config ở nhiều nơi | Repo/Argo CD bị chiếm quyền, prune hoặc self-heal sai |
+| Where cluster permissions live | Typically in CI runners/jobs requiring protected kubeconfigs/tokens | Controller holds cluster rights; CI only proposes Git changes |
+| Deployment history source | CI logs and deploy runs | Git commits/PRs + Argo CD sync history |
+| Drift detection | Requires separate comparison jobs | Argo CD continuously compares Git against live Kubernetes |
+| Auto-fixing out-of-band edits | Not built-in by default | Can enable `selfHeal` per policy |
+| Rollback method | Run job or command deploying prior version | Revert/update Git, sync, and verify rollout |
+| Risks | Compromised pipeline, config scattered across jobs | Compromised repo/Argo CD, misconfigured prune or self-heal |
 
-Không nên vừa để CI chạy `kubectl apply` trực tiếp **vừa** để Argo CD quản lý đúng các resource đó. Hai tác nhân có thể liên tục ghi đè trạng thái của nhau và khó xác định owner.
+Do not let CI run `kubectl apply` directly **while** Argo CD manages the exact same resources. Two actors will continually overwrite each other, obscuring ownership.
 
-## 3. Hai mô hình triển khai GitOps trên Alibaba Cloud
+## 3. Two GitOps Deployment Models on Alibaba Cloud
 
-### 3.1. ACK One GitOps: Argo CD được quản lý
+### 3.1. ACK One GitOps: Managed Argo CD
 
-**ACK One Fleet** hỗ trợ GitOps bằng Argo CD được Alibaba Cloud vận hành. Khi bật GitOps trên Fleet và liên kết ACK clusters, nhóm có thể quản lý nhiều cluster qua giao diện/CLI Argo CD tập trung, có tích hợp đăng nhập và phân quyền.
+**ACK One Fleet** provides managed Argo CD operated by Alibaba Cloud. Once GitOps is enabled on a Fleet and ACK clusters are attached, teams can manage multiple clusters via a centralized Argo CD UI/CLI with integrated login and RBAC.
 
-Điều kiện thực hành điển hình:
+Typical prerequisites:
 
-1. Có **ACK One Fleet instance** và đã bật chức năng Fleet management.
-2. Các ACK clusters mục tiêu được liên kết/đăng ký vào Fleet.
-3. Bật GitOps cho Fleet; truy cập Argo CD console hoặc CLI theo hướng dẫn ACK One.
-4. Kết nối Git repository với credential đọc được cấp quyền.
-5. Tạo Application cho cluster/namespace được phép, chọn sync policy.
-6. Cấu hình RAM, Argo CD Project/RBAC và quyền tới target cluster.
+1. An **ACK One Fleet instance** with Fleet management enabled.
+2. Target ACK clusters registered/associated with the Fleet.
+3. GitOps enabled on the Fleet; access Argo CD console or CLI per ACK One guides.
+4. Git repository connected with read-only credentials.
+5. Applications created for authorized clusters/namespaces with chosen sync policies.
+6. RAM, Argo CD Projects/RBAC, and target cluster permissions configured.
 
-**Ưu điểm:** không phải tự vận hành Argo CD server/controller HA, TLS, nâng cấp và nhiều khía cạnh multi-cluster control plane. **Giới hạn:** phải tuân thủ các vùng/tính năng hỗ trợ của ACK One, quota và quyền của Fleet; không giả định nó thay mọi cấu hình của Argo CD tự quản.
+**Advantages:** avoids operating HA Argo CD servers/controllers, TLS, upgrades, and multi-cluster control planes yourself. **Limitations:** subject to ACK One supported regions/features, quotas, and Fleet permissions; do not assume it replaces every custom setting of self-managed Argo CD.
 
-### 3.2. Tự quản lý Argo CD trên ACK
+### 3.2. Self-Managed Argo CD on ACK
 
-Có thể cài Argo CD vào một namespace riêng (thường là `argocd`), dùng Helm chart/operator/manifests **chính thức** được pin version. Nhóm tự chịu trách nhiệm:
+Argo CD can be installed in a dedicated namespace (typically `argocd`) using version-pinned **official** Helm charts, operators, or manifests. Your team owns:
 
-- HA, CPU/memory, backup/restore, TLS, ingress và truy cập Argo CD.
-- Nâng cấp Argo CD/CRDs và xử lý lỗ hổng.
-- Secrets để đọc Git và credential cluster, RBAC và AppProject.
-- Giám sát controller/repo-server/application-controller và sự cố sync.
+- HA, CPU/memory, backup/restore, TLS, ingress, and access to Argo CD.
+- Upgrading Argo CD/CRDs and patching vulnerabilities.
+- Secrets for reading Git and cluster credentials, RBAC, and AppProjects.
+- Monitoring controller/repo-server/application-controller health and sync failures.
 
-Argo CD tự quản phù hợp khi cần tự cấu hình sâu hoặc hiện chưa sử dụng ACK One Fleet, nhưng vận hành phức tạp hơn.
+Self-managed Argo CD fits teams needing deep customization or not yet using ACK One Fleet, at the cost of higher operational overhead.
 
-### 3.3. Flux CD như một lựa chọn
+### 3.3. Flux CD as an Alternative
 
-**Flux** cũng theo GitOps; dùng `GitRepository`/`OCIRepository`, `Kustomization` và `HelmRelease` để đối chiếu cluster với nguồn. Không cần Argo CD nếu tổ chức đã chọn Flux, nhưng **không chạy Flux và Argo CD cùng quản lý một resource**. Bài học thực hành dùng Argo CD/ACK One vì tích hợp GitOps chính thức trên Alibaba Cloud sử dụng Argo CD.
+**Flux** also implements GitOps using `GitRepository`/`OCIRepository`, `Kustomization`, and `HelmRelease` to reconcile clusters against sources. Argo CD is unnecessary if an organization standardizes on Flux, but **never run Flux and Argo CD managing the same resources simultaneously**. This lesson's labs use Argo CD/ACK One because Alibaba Cloud's official GitOps offering is built on Argo CD.
 
-| Quyết định | Chọn ACK One GitOps | Chọn Argo CD tự quản |
+| Decision | Choose ACK One GitOps | Choose Self-Managed Argo CD |
 | --- | --- | --- |
-| Nhiều ACK clusters và muốn giảm vận hành controller | Rất phù hợp | Có thể, cần tự quản control plane |
-| Cần native Fleet/SSO | Có tích hợp | Phải cấu hình tích hợp riêng |
-| Muốn kiểm soát version/config sâu | Theo khả năng dịch vụ quản lý | Linh hoạt hơn, đổi lại phải vận hành |
-| Chỉ một ACK cluster để học | Có thể nếu đã có Fleet | Có thể đơn giản hơn trong lab |
-| Yêu cầu phân tách tenant/permission | Argo Projects/RBAC + tích hợp Fleet | Argo Projects/RBAC + cluster identities |
+| Multiple ACK clusters, want lower controller ops | Strong fit | Possible, requires managing control plane |
+| Need native Fleet/SSO | Built-in integration | Must integrate separately |
+| Need deep version/config control | Constrained by managed service capabilities | More flexible, higher operational burden |
+| Single ACK cluster for learning | Viable if Fleet already exists | Often simpler in labs |
+| Tenant/permission isolation requirements | Argo Projects/RBAC + Fleet integration | Argo Projects/RBAC + cluster identities |
 
-## 4. Chuẩn bị môi trường và các ranh giới bảo mật
+## 4. Preparing the Environment and Security Boundaries
 
-### 4.1. Checklist trước khi bắt đầu
+### 4.1. Pre-Flight Checklist
 
-- **ACK:** cluster mục tiêu đang hoạt động, version được hỗ trợ; người vận hành có quyền xem cluster và tạo namespace, ServiceAccount theo phê duyệt.
-- **Git:** repository deployment (GitHub, GitLab hoặc Git server nội bộ), branch protection, CODEOWNERS, PR reviews, audit.
-- **ACR:** image repository trong region phù hợp, quyền CI push và quyền ACK pull được phân tách; không bật anonymous pull chỉ để xử lý lỗi credential khi image cần private.
-- **GitOps:** ACK One Fleet đã enable GitOps hoặc Argo CD đã được cài, TLS truy cập quản trị, repo credentials hợp lệ.
-- **Network/VPC:** cluster/GitOps controller có DNS/TLS tới Git và ACR, node có đường pull image, Security Group/NAT/private endpoint phù hợp.
-- **RAM/Kubernetes RBAC:** không sử dụng RAM root AccessKey, không cấp cluster-admin cho mọi developer.
-- **Observability:** `kubectl`/Argo CD UI, Events, CloudMonitor/ARMS/SLS và health endpoints.
-- **Backup:** bản khai báo Git có version; tài nguyên stateful (PVC, database, OSS) cần backup độc lập với Git.
+- **ACK:** target cluster active on a supported version; operators have permission to inspect clusters and create approved namespaces and ServiceAccounts.
+- **Git:** deployment repository (GitHub, GitLab, or internal Git server) with branch protection, CODEOWNERS, PR reviews, and auditing.
+- **ACR:** image repository in the right region, separating CI push rights from ACK pull rights; never enable anonymous pull just to bypass credential errors on private images.
+- **GitOps:** ACK One Fleet has GitOps enabled or Argo CD installed, admin TLS active, valid repo credentials.
+- **Network/VPC:** cluster/GitOps controller has DNS/TLS connectivity to Git and ACR; nodes can pull images via appropriate Security Groups/NAT/private endpoints.
+- **RAM/Kubernetes RBAC:** no RAM root AccessKeys; never grant cluster-admin to every developer.
+- **Observability:** `kubectl`/Argo CD UI, Events, CloudMonitor/ARMS/SLS, and health endpoints.
+- **Backups:** Git declarations are versioned; stateful resources (PVCs, databases, OSS) need backups independent of Git.
 
-Với production, nên thiết lập môi trường **staging trước**, nhập một ứng dụng có thể rollback dễ rồi mở rộng dần. Có thể chạy lab không có Alibaba Cloud bằng cách thiết kế manifests và kiểm tra `kustomize build`; **không tuyên bố đã triển khai ACK** nếu chưa có cluster.
+For production, build **staging first**, onboard one easily reversible application, and expand gradually. Labs can be run without Alibaba Cloud by designing manifests and running `kustomize build`; **never claim ACK deployment succeeded** without verifying against a real cluster.
 
-### 4.2. Ba bộ quyền không được nhầm lẫn
+### 4.2. Three Permission Sets Never to Confuse
 
-| Lớp | Cần cho ai | Quyền tối thiểu |
+| Layer | Needed By | Least Privilege |
 | --- | --- | --- |
-| **Git repository** | CI cập nhật deployment repo, Argo CD đọc desired state | CI chỉ push vào branch/bot PR cần thiết; Argo CD thường read-only |
-| **Alibaba Cloud RAM/ACR** | CI build/push image, node ACK pull private image | Token ngắn hạn hoặc role đúng repo, không dùng static key toàn account |
-| **Kubernetes + Argo CD RBAC** | Controller sync Deployment/Service/ConfigMap vào namespace | AppProject giới hạn repos/destinations, cluster ServiceAccount/Role theo scope |
+| **Git repository** | CI updating deployment repo, Argo CD reading desired state | CI pushes only to required bot branches/PRs; Argo CD usually read-only |
+| **Alibaba Cloud RAM/ACR** | CI building/pushing images, ACK nodes pulling private images | Short-lived tokens or repo-scoped roles, never account-wide static keys |
+| **Kubernetes + Argo CD RBAC** | Controller syncing Deployments/Services/ConfigMaps into namespaces | AppProjects restrict repos/destinations; cluster ServiceAccounts/Roles scoped tightly |
 
-Quyền trên Git **không tự cấp** quyền Kubernetes; quyền Argo CD Project **không thay** cluster RBAC. Đồng thời, Argo CD controller có thể được cấu hình quá rộng dù developer chỉ có quyền PR, nên cần audit cả service account mà controller dùng.
+Git permissions **do not automatically grant** Kubernetes permissions; Argo CD Project rights **do not replace** cluster RBAC. Also, the Argo CD controller itself might be over-privileged even if developers only have PR access, so audit the controller's service account too.
 
-## 5. Thiết kế Git repository: code và cấu hình triển khai
+## 5. Git Repository Design: Code and Deployment Config
 
-### 5.1. Hai repository hay một monorepo?
+### 5.1. Two Repositories or One Monorepo?
 
-**Mẫu hai repo** thường dễ tách quyền:
+The **two-repo pattern** makes permission isolation straightforward:
 
-- `order-api-source`: Spring Boot Java, unit/integration tests, Dockerfile, CI pipeline; không chứa kubeconfig/production secrets.
-- `order-api-deploy`: Kubernetes manifests/Kustomize overlays, Argo CD Application/AppProject/ApplicationSet definitions, policy tests và lịch sử promotion.
+- `order-api-source`: Spring Boot Java code, unit/integration tests, Dockerfile, CI pipeline; holds no kubeconfigs or production secrets.
+- `order-api-deploy`: Kubernetes manifests/Kustomize overlays, Argo CD Application/AppProject/ApplicationSet definitions, policy tests, and promotion history.
 
-Nếu dùng monorepo vẫn có thể GitOps, nhưng cần CODEOWNERS, protected paths, branch policies và phân biệt nguồn của source code với cấu hình production.
+GitOps also works in a monorepo if paired with CODEOWNERS, protected paths, branch policies, and clear separation between app source and production deployment configs.
 
-Ví dụ cấu trúc repository triển khai:
+Example deployment repository layout:
 
 ```text
 order-api-deploy/
@@ -164,20 +164,20 @@ order-api-deploy/
     └── README.md
 ```
 
-**Không lưu** `kubeconfig`, `.env` chứa key, `Secret` dạng base64, registry passwords hay AccessKey trong repo. Kubernetes `Secret.data` chỉ được encode base64, **không phải mã hóa an toàn**.
+**Never store** `kubeconfig`, `.env` files containing keys, base64-encoded `Secret`s, registry passwords, or AccessKeys in the repo. Kubernetes `Secret.data` is merely base64-encoded, **not secure encryption**.
 
-### 5.2. Chọn cách biểu đạt cấu hình
+### 5.2. Choosing How to Express Configuration
 
-| Cách | Ưu điểm | Khi cân nhắc |
+| Approach | Advantage | When to Consider |
 | --- | --- | --- |
-| **Kubernetes YAML thuần** | Rõ ràng, dễ học, có thể diff trực tiếp | Ít biến thể |
-| **Kustomize base + overlays** | Dùng chung resource, khác image/replicas/namespace theo môi trường | Nhiều môi trường, cần review diff |
-| **Helm chart + values** | Template/chart ecosystem rộng, phù hợp nhiều parameters | Cần kiểm soát chart version và values |
-| **Jsonnet/CUE hoặc CMP** | Khả năng tùy biến cao | Chỉ khi tổ chức có năng lực quản trị công cụ render |
+| **Plain Kubernetes YAML** | Explicit, easy to learn, directly diffable | Few environment variations |
+| **Kustomize base + overlays** | Shares common resources while varying images/replicas/namespaces per environment | Multiple environments, clear diff reviews |
+| **Helm chart + values** | Broad template/chart ecosystem, handles many parameters | Need strict chart version and values control |
+| **Jsonnet/CUE or CMP** | High customizability | Only when the organization can maintain custom rendering tools |
 
-Bài này dùng **Kustomize** để tránh một hệ thống templating phức tạp. Argo CD hỗ trợ Kustomize và Helm, nên nguyên lý GitOps vẫn giữ nguyên khi thay cách render.
+This lesson uses **Kustomize** to avoid complex templating engines. Argo CD supports both Kustomize and Helm, so GitOps principles remain identical regardless of rendering tool.
 
-## 6. Thực hành Kustomize cho ứng dụng Spring Boot
+## 6. Practicing Kustomize for a Spring Boot Application
 
 ### 6.1. Base Deployment
 
@@ -204,7 +204,7 @@ spec:
       serviceAccountName: order-api
       containers:
         - name: order-api
-          # Base placeholder: overlay phải ghi đè trước khi deploy.
+          # Base placeholder: overlays must override before deployment.
           image: order-api:replace-me
           imagePullPolicy: IfNotPresent
           ports:
@@ -238,9 +238,9 @@ spec:
               drop: ["ALL"]
 ```
 
-**Giả định:** image chạy được bằng UID 10001, không cần ghi vào root filesystem, đã có Spring Boot Actuator và endpoint `/actuator/health/liveness`, `/actuator/health/readiness`. Nếu ứng dụng cần thư mục tạm hoặc log file, phải gắn `emptyDir`/PVC được giới hạn quyền/dung lượng; không tự tắt `readOnlyRootFilesystem` để chữa lỗi.
+**Assumptions:** the image runs as UID 10001, does not write to the root filesystem, and exposes Spring Boot Actuator `/actuator/health/liveness` and `/actuator/health/readiness`. If the app needs temp or log directories, mount permission- and size-bounded `emptyDir`/PVCs rather than turning off `readOnlyRootFilesystem` to silence errors.
 
-`serviceAccountName: order-api` yêu cầu ServiceAccount đã được tạo bằng **cấu hình được quản lý riêng** hoặc thêm vào base. Ở phần lab, tạo thêm file sau:
+`serviceAccountName: order-api` requires a ServiceAccount created via **separately managed configuration** or included in base. For the lab, add this file:
 
 File `apps/order-api/base/serviceaccount.yaml`:
 
@@ -252,9 +252,9 @@ metadata:
 automountServiceAccountToken: false
 ```
 
-Ứng dụng không gọi Kubernetes API nên không cần tự mount token. Nếu sử dụng RRSA để truy cập dịch vụ Alibaba Cloud, cần thiết kế ServiceAccount và projected token theo integration chính thức; không sao chép cấu hình này nguyên xi.
+The app does not call the Kubernetes API, so it needs no auto-mounted token. If using RRSA to access Alibaba Cloud services, configure the ServiceAccount and projected token per official integration docs instead of copying this verbatim.
 
-### 6.2. Base Service và kustomization
+### 6.2. Base Service and kustomization
 
 File `apps/order-api/base/service.yaml`:
 
@@ -286,9 +286,9 @@ commonLabels:
   app.kubernetes.io/part-of: order-platform
 ```
 
-**Lưu ý:** ví dụ dùng `commonLabels` cho mục đích giảng dạy; Kustomize có thể thay đổi selector khi thêm label vào những resource đã tồn tại. Với triển khai production, cân nhắc `labels` với `includeSelectors` theo phiên bản Kustomize, và **không tùy tiện đổi selector immutable** của Deployment đang chạy.
+**Note:** this example uses `commonLabels` for teaching; Kustomize can alter selectors when adding labels to existing resources. For production deployments, consider `labels` with `includeSelectors` per your Kustomize version, and **never arbitrarily change immutable selectors** on running Deployments.
 
-### 6.3. Overlay staging
+### 6.3. Staging Overlay
 
 File `apps/order-api/overlays/staging/kustomization.yaml`:
 
@@ -307,7 +307,7 @@ replicas:
     count: 1
 ```
 
-### 6.4. Overlay production
+### 6.4. Production Overlay
 
 File `apps/order-api/overlays/production/kustomization.yaml`:
 
@@ -320,36 +320,36 @@ resources:
 images:
   - name: order-api
     newName: registry.ap-southeast-1.aliyuncs.com/example/order-api
-    # Thay PLACEHOLDER bằng 64 ký tự hex từ ACR/CI.
+    # Replace PLACEHOLDER with 64 hex chars from ACR/CI.
     digest: sha256:REPLACE_WITH_REAL_SHA256_DIGEST
 replicas:
   - name: order-api
     count: 3
 ```
 
-**Tại sao production dùng digest?** Tag có thể bị ghi lại nếu registry/policy không chặn. Digest `sha256:...` xác định **nội dung image** được build; để rollback đáng tin, lưu cả digest cũ và metadata provenance. Với multi-platform manifest list, phải biết digest đang tham chiếu manifest list hay một kiến trúc cụ thể, và tương thích node.
+**Why does production use a digest?** Tags can be overwritten unless blocked by registry/policy. A `sha256:...` digest identifies the exact **built image content**; for reliable rollbacks, retain old digests and provenance metadata. With multi-platform manifest lists, verify whether the digest refers to the manifest list or a single architecture compatible with your nodes.
 
-### 6.5. Kiểm tra bản render trước khi push
+### 6.5. Validating Rendered Output Before Pushing
 
-Trên máy quản trị đã cài `kubectl` có Kustomize hoặc bản Kustomize CLI tương thích:
+On an admin machine with Kustomize-enabled `kubectl` or a compatible standalone Kustomize CLI:
 
 ```bash
-# Chỉ render local: không thay đổi ACK.
+# Local render only: makes no changes to ACK.
 kubectl kustomize apps/order-api/overlays/staging
 kubectl kustomize apps/order-api/overlays/production
 
-# Nếu có công cụ standalone:
+# If using standalone tool:
 kustomize build apps/order-api/overlays/staging
 
-# Có thể đưa output qua validator được phê duyệt trong CI,
-# rồi kiểm tra policy, schema, resource limits và image provenance.
+# Pipe output into an approved CI validator
+# to check policies, schemas, resource limits, and image provenance.
 ```
 
-Đọc kỹ kết quả: namespace, replicas, image, Service selector, probe và securityContext phải khớp yêu cầu. Đặc biệt không để `order-api:replace-me` hoặc digest mẫu lọt vào môi trường thật. `kubectl apply -k` là thao tác triển khai trực tiếp; khi đã chọn Argo CD làm owner, **không dùng để deploy thường xuyên**, chỉ dùng render/validate ở CI.
+Inspect the rendered YAML carefully: namespace, replicas, image, Service selectors, probes, and securityContext must match requirements. Specifically ensure `order-api:replace-me` or placeholder digests never reach real environments. `kubectl apply -k` performs direct deployment; once Argo CD owns the workload, **do not use it for routine deployments**—use it solely for CI rendering/validation.
 
-## 7. Xây image bằng CI, lưu trong ACR và cập nhật Git
+## 7. Building Images in CI, Storing in ACR, and Updating Git
 
-### 7.1. Chia rõ trách nhiệm CI và GitOps
+### 7.1. Clear Separation Between CI and GitOps
 
 ```mermaid
 sequenceDiagram
@@ -359,30 +359,30 @@ sequenceDiagram
     participant Git as Deployment Git
     participant Argo as ACK One GitOps / Argo CD
     participant ACK as ACK Cluster
-    Dev->>CI: Merge code & chạy pipeline
+    Dev->>CI: Merge code & run pipeline
     CI->>CI: Test, dependency scan, build, image scan
-    CI->>ACR: Push image version bất biến
+    CI->>ACR: Push immutable image version
     ACR-->>CI: Image digest
-    CI->>Git: Tạo PR đổi digest/tag overlay
+    CI->>Git: Open PR updating overlay digest/tag
     Git-->>Dev: Review & approval
     Dev->>Git: Merge PR
-    Argo->>Git: Theo dõi commit/manifest
-    Argo->>ACK: Sync resources theo quyền
+    Argo->>Git: Watch commits/manifests
+    Argo->>ACK: Sync resources per permissions
     ACK-->>Argo: Sync & health state
 ```
 
-**CI** cần quyền **push ACR repository** nhưng không nhất thiết có kubeconfig production; **Argo CD** cần quyền **đọc Git** và apply manifests vào ACK, nhưng không cần mã nguồn ứng dụng hay secret để build.
+**CI** needs **ACR repository push rights** without necessarily holding production kubeconfigs; **Argo CD** needs **Git read rights** and permission to apply manifests in ACK without needing application source code or build secrets.
 
-### 7.2. Đặt tên và khả năng truy xuất image
+### 7.2. Image Naming and Traceability
 
-Một release nên gắn:
+A release should bind:
 
-- Git commit SHA của source, ID build và version dependency quan trọng.
-- Tag bất biến hoặc digest ACR; không deploy production bằng `latest`.
-- Kết quả unit/integration tests, SAST/secret scan, container vulnerability scan, SBOM và provenance khi tổ chức hỗ trợ.
-- Image digest được ghi vào **deployment repository**, không phụ thuộc việc CI build ra tag mới.
+- Source Git commit SHA, build ID, and key dependency versions.
+- Immutable tag or ACR digest; never deploy production with `latest`.
+- Unit/integration test results, SAST/secret scans, container vulnerability scans, SBOMs, and provenance when supported.
+- The image digest recorded in the **deployment repository**, independent of whether CI creates a new tag.
 
-Ví dụ luồng (pseudocode CI, không chứa credential):
+Example workflow (CI pseudocode, credential-free):
 
 ```text
 on source merge to main:
@@ -398,25 +398,25 @@ on source merge to main:
   8. Argo CD reconciles after merge
 ```
 
-Để tránh tag dạng “commit” nhưng vẫn bị ghi đè, bật bảo vệ tag/registry policy và pin digest ở production. Pull image private từ ACR phải có quyền **read/pull**; quyền này khác quyền **write/push** của CI.
+To prevent "commit-like" tags from being overwritten anyway, enable tag protection/registry immutability policies and pin digests in production. Pulling private images from ACR requires **read/pull** rights, distinct from CI's **write/push** rights.
 
-### 7.3. ACK pull image riêng tư từ ACR
+### 7.3. ACK Pulling Private Images from ACR
 
-Tùy edition và ngày tạo ACR, có thể dùng:
+Depending on ACR edition and creation date, you can use:
 
-1. `imagePullSecrets` do một controller bảo mật quản lý và rotate, không đưa docker password thô vào Git.
-2. `aliyun-acr-credential-helper` của ACK theo phiên bản/region/edition hỗ trợ để lấy credential tạm thời.
-3. Tích hợp **RRSA/RAM role** theo loại cluster và thành phần; kiểm tra cross-account/cross-region khi dùng ACR Enterprise Edition.
+1. `imagePullSecrets` managed and rotated by a security controller—never commit raw Docker passwords to Git.
+2. ACK's `aliyun-acr-credential-helper` where supported by version/region/edition to obtain temporary credentials.
+3. **RRSA/RAM role** integration per cluster type and component; verify cross-account/cross-region behavior when using ACR Enterprise Edition.
 
-**Giới hạn quan trọng cập nhật 2026:** credential-free add-on cho **ACR Personal Edition** chỉ hỗ trợ instance được tạo **trước hoặc vào 08/09/2024** theo chính sách nhà cung cấp; từ **28/05/2026** việc pull Personal Edition qua cơ chế này phải khớp vùng cấu hình. Với ACR Enterprise Edition cần xác minh model helper/cluster version và cấu hình cross-account. Không mở registry public chỉ vì lỗi `ImagePullBackOff`.
+**Important 2026 limitation:** the credential-free add-on for **ACR Personal Edition** supports only instances created **on or before 2024-09-08** per provider policy; starting **2026-05-28**, pulling Personal Edition via this mechanism must match configured regions. For ACR Enterprise Edition, verify helper/cluster version compatibility and cross-account setup. Never make a registry public just to resolve `ImagePullBackOff`.
 
-## 8. Khai báo Argo CD Application cho ACK
+## 8. Declaring Argo CD Applications for ACK
 
-### 8.1. Kết nối repository và cluster
+### 8.1. Connecting Repositories and Clusters
 
-Với **ACK One GitOps**, vào Fleet/GitOps system, kết nối deployment repo bằng **deploy key/token chỉ đọc**, liên kết clusters qua Fleet và kiểm tra thông tin cluster đã đăng ký. Với **Argo CD tự quản**, cấu hình repository, credentials và cluster permissions theo quy trình riêng.
+With **ACK One GitOps**, open the Fleet/GitOps console, connect the deployment repo using a **read-only deploy key/token**, attach clusters through Fleet, and verify registered cluster details. With **self-managed Argo CD**, configure repositories, credentials, and cluster permissions per your internal process.
 
-Các lệnh **quan sát** khi đã có `argocd` CLI và phiên đăng nhập hợp lệ:
+**Read-only** observation commands once `argocd` CLI and a valid login session are available:
 
 ```bash
 argocd version --client
@@ -425,11 +425,11 @@ argocd cluster list
 argocd proj list
 ```
 
-Không tự giả định cluster có tên `in-cluster` hoặc server URL `https://kubernetes.default.svc`. **ACK One Fleet dùng danh sách clusters đã đăng ký**; lấy đúng `name`/`server` từ console/CLI và dùng trong `Application.spec.destination`.
+Do not blindly assume the cluster is named `in-cluster` or reachable at `https://kubernetes.default.svc`. **ACK One Fleet uses a list of registered clusters**; retrieve the exact `name`/`server` from the console/CLI and set it in `Application.spec.destination`.
 
-### 8.2. Staging: tự đồng bộ, nhưng chưa auto-prune
+### 8.2. Staging: Auto-Sync Without Auto-Prune
 
-Manifest `argocd/applications/order-api-staging.yaml` (sửa repository, cluster và namespace trước khi dùng):
+Manifest `argocd/applications/order-api-staging.yaml` (update repository, cluster, and namespace before use):
 
 ```yaml
 apiVersion: argoproj.io/v1alpha1
@@ -455,18 +455,18 @@ spec:
       - PruneLast=true
 ```
 
-**Ý nghĩa:**
+**Meaning:**
 
-- `targetRevision: main` chọn nhánh được bảo vệ; Argo CD theo dõi commit mới. Trong hệ thống cần freeze release có thể pin Git tag/SHA do CI tạo.
-- `path` trỏ đúng overlay; Argo CD tự nhận Kustomize khi có `kustomization.yaml`.
-- `automated.enabled: true` cho controller tự sync nếu có diff.
-- `selfHeal: true` cho phép khôi phục thay đổi live trái Git ở các field được quản lý, khi điều kiện reconcile cho phép.
-- `prune: false` nghĩa là **không tự xóa** resource đã biến mất khỏi Git. Điều này an toàn hơn khi bắt đầu adoption; về sau có thể bật có điều kiện.
-- `PruneLast=true` có ý nghĩa khi thực sự prune. Nó không biến `prune: false` thành auto-prune.
+- `targetRevision: main` watches a protected branch; Argo CD tracks new commits. Systems requiring release freezes can pin a CI-generated Git tag/SHA.
+- `path` points to the exact overlay; Argo CD auto-detects Kustomize when `kustomization.yaml` is present.
+- `automated.enabled: true` lets the controller auto-sync when diffs appear.
+- `selfHeal: true` reverts live out-of-band changes on managed fields back to Git when reconciliation permits.
+- `prune: false` means **do not automatically delete** resources removed from Git. This is safer during initial adoption and can be enabled conditionally later.
+- `PruneLast=true` takes effect only when pruning actually runs; it does not turn `prune: false` into auto-prune.
 
-**Điểm cần lưu ý:** `metadata.namespace: argocd` trong ví dụ là namespace Argo CD **tự quản** hoặc nơi chứa Application CRs theo cài đặt; với **ACK One Fleet**, có thể cần tạo Application qua Argo CD UI/CLI hoặc apply ở **Fleet control plane**, không áp manifest này vào namespace của ACK workload tùy tiện. Tài liệu ACK One quy định cơ chế kết nối Fleet, không coi target cluster luôn có Application CRD.
+**Important note:** `metadata.namespace: argocd` in this example reflects **self-managed** Argo CD or wherever Application CRs reside; with **ACK One Fleet**, Applications may need to be created via the Argo CD UI/CLI or applied to the **Fleet control plane** rather than applied arbitrarily to an ACK workload namespace. ACK One docs specify Fleet connectivity—do not assume every target cluster carries the Application CRD.
 
-### 8.3. Production: dùng manual sync + approval
+### 8.3. Production: Using Manual Sync + Approval
 
 Manifest `argocd/applications/order-api-production.yaml`:
 
@@ -486,36 +486,36 @@ spec:
     name: ack-production
     namespace: order-production
   syncPolicy:
-    # Không khai báo automated: production cần sync thủ công.
+    # Automated omitted: production requires manual sync.
     syncOptions:
       - PruneLast=true
 ```
 
-**Manual sync** không có nghĩa luôn an toàn: người được cấp quyền Argo CD vẫn có thể sync manifest có lỗi. Cần bắt buộc PR approval và kiểm tra change/rollout. Khi áp dụng production, vào Argo CD UI/CLI xem `diff` và `sync plan` trước; sau khi được phê duyệt mới thực hiện:
+**Manual sync** is not inherently safe: an authorized Argo CD user can still sync a broken manifest. Require PR approvals and change/rollout checks. When applying to production, review `diff` and the `sync plan` in the Argo CD UI/CLI first; only after approval, execute:
 
 ```bash
-# Quan sát; thay đúng app name và quyền Argo CD đã cấp.
+# Inspect first; substitute your real app name and granted Argo CD permissions.
 argocd app get order-api-production
 argocd app diff order-api-production
 
-# Chỉ thực thi sau khi QA/approval đã hoàn tất.
+# Run only after QA/approvals are complete.
 argocd app sync order-api-production
 argocd app wait order-api-production --health --sync --timeout 300
 ```
 
-Lệnh `argocd app wait` chỉ kiểm tra trạng thái do Argo CD/Kubernetes report; không thay thế smoke test HTTP, metric p95, database migration test và điều kiện kinh doanh.
+`argocd app wait` checks only Argo CD/Kubernetes reported status; it does not replace HTTP smoke tests, p95 metrics, database migration verification, or business checks.
 
-### 8.4. Thực tế tạo Application
+### 8.4. Creating Applications in Practice
 
-**Argo CD tự quản:** quản trị viên có thể khởi tạo AppProject/Application bằng `kubectl apply` **một lần** vào control-plane namespace `argocd`; sau đó đưa chính Argo CD/ApplicationSet vào quản lý khai báo theo quy trình bootstrap.
+**Self-managed Argo CD:** administrators can bootstrap AppProjects/Applications **once** via `kubectl apply` into the `argocd` control-plane namespace, then place Argo CD/ApplicationSets themselves under declarative management per bootstrap procedures.
 
-**ACK One GitOps:** dùng **Argo CD Console hoặc CLI** được tích hợp với Fleet; không giả định kubeconfig target cluster có thể quản lý Application CRD. Các bước logic là: thêm repo → chọn project/target cluster → khai báo path/branch/sync policy → Create → Sync/monitor.
+**ACK One GitOps:** use the Fleet-integrated **Argo CD Console or CLI**; do not assume target cluster kubeconfigs can manage Application CRDs. The logical steps are: add repo → select project/target cluster → define path/branch/sync policy → Create → Sync/monitor.
 
-## 9. AppProject và quyền multi-tenant
+## 9. AppProject and Multi-Tenant Permissions
 
-### 9.1. Chặn Application triển khai vào nơi không được phép
+### 9.1. Preventing Applications from Deploying to Unauthorized Targets
 
-Argo CD **AppProject** giới hạn nguồn Git và đích deploy. Ví dụ tự quản Argo CD:
+Argo CD **AppProject** restricts allowed Git sources and deployment destinations. Self-managed Argo CD example:
 
 ```yaml
 apiVersion: argoproj.io/v1alpha1
@@ -541,194 +541,194 @@ spec:
       kind: ServiceAccount
 ```
 
-**Nhận xét:** AppProject là **lớp policy Argo CD**, không phải cluster RBAC. `namespaceResourceWhitelist` ở ví dụ hạn chế các loại resource namespace-scoped, nhưng cần hiểu các loại resource khác có được phép do default/project rules hay không; kiểm tra chính sách thực tế khi áp dụng. Trong production, tránh wildcard `sourceRepos: ["*"]` hay destinations trỏ tất cả namespaces, nhất là với nhóm multi-tenant.
+**Note:** AppProject is an **Argo CD policy layer**, not cluster RBAC. `namespaceResourceWhitelist` here restricts namespace-scoped kinds, but verify how default/project rules treat other resource kinds in your actual policy. In production, avoid `sourceRepos: ["*"]` or wildcard destinations across all namespaces, especially in multi-tenant setups.
 
-Với ACK One GitOps, các bước phân quyền cụ thể còn bao gồm RAM/SSO, Argo CD local users/groups và Project RBAC. Team application không cần quyền sửa AppProject hoặc đăng ký cluster mới.
+With ACK One GitOps, permission controls also span RAM/SSO, Argo CD local users/groups, and Project RBAC. Application teams do not need permission to edit AppProjects or register new clusters.
 
-### 9.2. Quyền theo vai trò
+### 9.2. Permissions by Role
 
-| Vai trò | Git | Argo CD | Kubernetes/ACK |
+| Role | Git | Argo CD | Kubernetes/ACK |
 | --- | --- | --- | --- |
-| Developer | Tạo PR source và overlay dev/staging | Read-only ứng dụng hoặc sync dev theo policy | Không cần cluster-admin |
-| Release manager | Phê duyệt PR production | Sync application production có ghi audit | Không cần kubeconfig write trực tiếp |
-| Platform/SRE | Quản lý AppProject, repo, cluster registrations | Quản trị theo trách nhiệm | Role/ClusterRole cần thiết, không mở rộng vô hạn |
-| Security | Review policy, secret integration, signing/provenance | Audit logs, read-only | Kiểm tra RAM/RBAC/KMS |
-| CI robot | Push ACR, tạo PR deployment repo | Không cần quyền sync nếu pull-based | Không giữ kubeconfig production |
+| Developer | Open PRs for source and dev/staging overlays | Read-only app view or dev sync per policy | No cluster-admin needed |
+| Release manager | Approve production PRs | Sync production applications with audit trail | No direct write kubeconfig needed |
+| Platform/SRE | Manage AppProjects, repos, cluster registrations | Administer per responsibility | Required Roles/ClusterRoles, not unbounded |
+| Security | Review policies, secret integration, signing/provenance | Audit logs, read-only | Audit RAM/RBAC/KMS |
+| CI robot | Push ACR, open deployment-repo PRs | No sync rights needed if pull-based | Holds no production kubeconfig |
 
-Nên có quy trình **break-glass** cho tình huống khẩn cấp, được ghi nhận lý do, thời hạn và cách đưa thay đổi về Git sau sự cố. Không để mọi người dùng trực tiếp `kubectl edit` trong production và sau đó bật `selfHeal` làm thay đổi mất đi mà không có thông báo.
+Establish a **break-glass** procedure for emergencies that records justification, expiration, and how changes are reconciled back into Git afterward. Never let everyone run `kubectl edit` directly in production only for `selfHeal` to wipe out the change silently.
 
-## 10. Reconciliation: sync, health, drift và deletion
+## 10. Reconciliation: Sync, Health, Drift, and Deletion
 
-### 10.1. Hai trạng thái độc lập
+### 10.1. Two Independent States
 
-**Sync status** trả lời: "Manifest live có khớp phiên bản Git đã render không?"
+**Sync status** answers: "Do live manifests match the rendered Git revision?"
 
-- `Synced`: không thấy diff có ý nghĩa giữa desired và live theo quy tắc compare.
-- `OutOfSync`: có diff — có thể do Git đã đổi chưa sync, admin sửa bằng `kubectl`, HPA/controller sửa field hoặc resource thiếu.
+- `Synced`: no meaningful diff between desired and live per comparison rules.
+- `OutOfSync`: a diff exists—due to un-synced Git commits, admin `kubectl` edits, HPA/controller field updates, or missing resources.
 
-**Health status** trả lời: "Resource có hoạt động theo health check của Argo CD không?"
+**Health status** answers: "Are resources working according to Argo CD's health checks?"
 
-- `Healthy`: resources đáp ứng health assessment hiện hành.
-- `Progressing`: đang rollout hoặc chờ readiness.
-- `Degraded`: workload có vấn đề (CrashLoopBackOff, rollout không đạt, health check thất bại...).
-- `Unknown`/`Missing`: chưa đánh giá được hoặc resource không tồn tại.
+- `Healthy`: resources satisfy current health assessments.
+- `Progressing`: rolling out or waiting on readiness.
+- `Degraded`: workload has issues (CrashLoopBackOff, failed rollout, failing health check, etc.).
+- `Unknown`/`Missing`: cannot be evaluated yet or resource does not exist.
 
-Một ứng dụng **Synced nhưng Degraded** vẫn là sự cố: Kubernetes có đúng manifest nhưng container không start/không pull image/không kết nối DB. Một ứng dụng **OutOfSync nhưng Healthy** vẫn cần xem diff trước khi kết luận phải sửa ngay.
+An application that is **Synced yet Degraded** is still broken: Kubernetes received the exact manifest, yet containers fail to start, pull images, or reach the DB. An application that is **OutOfSync yet Healthy** still requires inspecting the diff before deciding on action.
 
-### 10.2. Các cờ đồng bộ phải hiểu kỹ
+### 10.2. Sync Flags to Understand Thoroughly
 
-| Thiết lập | Tác động | Nguy cơ |
+| Setting | Effect | Risk |
 | --- | --- | --- |
-| `automated.enabled: true` | Khi diff và thỏa điều kiện, sync tự động | Merge nhầm có thể triển khai ngay |
-| `selfHeal: true` | Reconcile thay đổi live trái Git | Ghi đè xử lý khẩn cấp qua console/kubectl |
-| `prune: true` | Có thể tự xóa resource không còn trong Git | Xóa nhầm Service/PVC/CRD nếu cấu hình quản lý không tốt |
-| `allowEmpty: true` (với prune) | Cho phép application về tập resource rỗng | Nguy cơ xóa toàn bộ app khi path/config bị lỗi |
-| `ignoreDifferences` | Bỏ qua diff ở field cụ thể | Che drift bảo mật nếu ignore quá rộng |
-| `retry` | Retry sync bị lỗi theo backoff | Cần deadline và alert; không che config sai bằng vô hạn retry |
+| `automated.enabled: true` | Auto-syncs when diffs appear and conditions hold | Accidental merge deploys immediately |
+| `selfHeal: true` | Reconciles live out-of-band changes back to Git | Overwrites emergency console/`kubectl` hotfixes |
+| `prune: true` | Auto-deletes resources no longer in Git | Can accidentally delete Services/PVCs/CRDs if mismanaged |
+| `allowEmpty: true` (with prune) | Allows an application to reconcile down to zero resources | Risk of wiping an entire app on path/config mistakes |
+| `ignoreDifferences` | Ignores diffs on specific fields | Masks security drift if scoped too broadly |
+| `retry` | Retries failed syncs with backoff | Needs bounds and alerts; never mask bad configs with endless retries |
 
-**Khởi đầu an toàn:** dev/staging có thể dùng auto sync, `selfHeal: true` và `prune: false`; production manual. Chỉ bật auto-prune sau khi đã kiểm thử deletion, ownership của resource và chính sách dữ liệu. Không bật `allowEmpty` trong bài lab.
+**Safe starting point:** dev/staging can use auto-sync, `selfHeal: true`, and `prune: false`; production uses manual sync. Enable auto-prune only after testing deletion behavior, resource ownership, and data policies. Never enable `allowEmpty` in labs.
 
-### 10.3. Tình huống drift do ai đó sửa image bằng kubectl
+### 10.3. Drift Scenario When Someone Edits an Image via kubectl
 
-Giả sử Git yêu cầu digest `sha256:AAA...` nhưng operator chạy:
+Suppose Git specifies digest `sha256:AAA...` while an operator runs:
 
 ```bash
-# Đây là minh họa hành động gây drift; KHÔNG chạy trên production.
+# Illustrative drift-causing action; DO NOT run in production.
 kubectl set image deployment/order-api \
   order-api=registry.example.com/example/order-api:temporary-debug \
   -n order-staging
 ```
 
-Argo CD có thể báo `OutOfSync`; nếu `selfHeal` bật, controller sẽ đưa image về Git sau vòng reconcile. Nếu tắt self-heal, app có thể ở trạng thái out of sync chờ manual/commit change.
+Argo CD reports `OutOfSync`; if `selfHeal` is on, the controller restores the Git image on the next reconciliation cycle. If self-heal is off, the app remains out of sync awaiting manual sync or a Git commit.
 
-**Runbook:** đối chiếu Argo CD diff, Git commit, Kubernetes Events, audit log và change ticket. Nếu thay đổi live là fix khẩn cấp hợp lệ, tạo PR sửa Git càng sớm càng tốt, cân nhắc tạm dừng auto sync theo quy trình. Nếu thay đổi trái phép, revert về Git rồi xem lại RAM/RBAC. Không bật `ignoreDifferences: all` để che cảnh báo.
+**Runbook:** cross-check the Argo CD diff, Git commits, Kubernetes Events, audit logs, and change tickets. If the live edit was a valid emergency fix, open a PR updating Git as soon as possible and consider temporarily pausing auto-sync per process. If unauthorized, reconcile back to Git and audit RAM/RBAC. Never set `ignoreDifferences: all` to silence alerts.
 
-### 10.4. Khi HPA thay số replicas
+### 10.4. When HPA Adjusts Replica Counts
 
-HPA có thể điều chỉnh `spec.replicas` của Deployment, trong khi Git khai báo một giá trị tĩnh. Để tránh nhiễu:
+HPA dynamically scales a Deployment's `spec.replicas`, whereas Git may declare a static number. To avoid constant noise:
 
-- Ưu tiên kiến trúc HPA với policy rõ ràng, không để Kustomize và HPA tranh quyền replicas trên mọi vòng sync.
-- Nếu cần `ignoreDifferences`, giới hạn đúng **Deployment, namespace và field `/spec/replicas`**; không ignore toàn bộ `spec`.
-- Với Argo CD, `ignoreDifferences` chủ yếu ảnh hưởng so sánh; nếu muốn cách sync **tôn trọng ignored fields**, xem tùy chọn `RespectIgnoreDifferences=true` và hành vi đồng bộ thực tế.
-- Review các controller khác như Kruise Rollout, admission webhook, service mesh sidecar, KEDA và trạng thái được chúng quản lý.
+- Design HPA ownership clearly rather than letting Kustomize and HPA fight over replicas on every sync.
+- If `ignoreDifferences` is needed, scope it tightly to the **exact Deployment, namespace, and `/spec/replicas` field**—never ignore the entire `spec`.
+- In Argo CD, `ignoreDifferences` mainly affects diffing; if sync should also **respect ignored fields**, check `RespectIgnoreDifferences=true` and actual sync behavior.
+- Audit other controllers like Kruise Rollout, mutating webhooks, service mesh sidecars, or KEDA and the fields they manage.
 
-## 11. Promotion từ staging sang production
+## 11. Promoting from Staging to Production
 
-### 11.1. Quy trình release theo Git
+### 11.1. Git-Driven Release Workflow
 
-1. CI build image digest mới, test và quét bảo mật.
-2. CI hoặc image updater tạo **PR thay đổi staging overlay**.
-3. Merge PR sau validation, Argo CD auto sync staging.
-4. Chạy smoke/integration/E2E trên staging, kiểm tra `Healthy`, latency, lỗi, database compatibility.
-5. Tạo **PR production overlay** cập nhật **chính digest đã qua staging**; review bởi release owner.
-6. Sau merge, release manager xem diff trong Argo CD production và **manual sync**.
-7. Thực hiện rolling/canary, theo dõi metrics và điều kiện dừng rollout.
-8. Ghi Git SHA, image digest, time UTC, approver, incident/change ID và bằng chứng test.
+1. CI builds a new image digest, runs tests, and scans for vulnerabilities.
+2. CI or an image updater opens a **PR updating the staging overlay**.
+3. Merge the PR after validation; Argo CD auto-syncs staging.
+4. Run smoke/integration/E2E tests in staging; verify `Healthy`, latency, errors, and database compatibility.
+5. Open a **production overlay PR** promoting the **exact digest that passed staging**; reviewed by the release owner.
+6. After merge, the release manager inspects the diff in Argo CD production and performs **manual sync**.
+7. Execute rolling/canary rollout, watching metrics and halt conditions.
+8. Record Git SHA, image digest, UTC timestamp, approver, incident/change ID, and test evidence.
 
-Không rebuild “cùng tag” riêng cho production: như vậy dễ tạo image khác dù source giống. **Promote cùng artifact immutable**, hoặc ký/đối chiếu provenance.
+Never rebuild "the same tag" separately for production: doing so can produce a different image despite identical source. **Promote the exact immutable artifact**, or sign and verify provenance.
 
-### 11.2. ACK One GitOps + ACR pipeline tích hợp
+### 11.2. Integrated ACK One GitOps + ACR Pipeline
 
-Theo best practices ACK One cập nhật 2026, có thể dùng **ACR Enterprise Edition** thực hiện CI, ACK One GitOps **Image Updater** phát hiện image mới và ghi thay đổi tag/digest vào deployment Git, sau đó Argo CD đồng bộ.
+Per 2026-updated ACK One best practices, **ACR Enterprise Edition** can handle CI, ACK One GitOps **Image Updater** detects new images and writes updated tags/digests back to the deployment Git repo, and Argo CD syncs.
 
-Luồng mẫu:
+Sample flow:
 
 ```text
 Commit code → ACR build & push image
-   → Image Updater lọc phiên bản hợp lệ
-   → Git write-back (commit hoặc PR theo policy)
+   → Image Updater filters valid versions
+   → Git write-back (commit or PR per policy)
    → Argo CD detects Git change
-   → Dev deploy tự động
-   → Staging/Production dùng approval + canary rollout
+   → Dev auto-deploys
+   → Staging/Production use approvals + canary rollout
 ```
 
-Các prerequisite của ví dụ chính thức gồm Fleet/GitOps, repository riêng cho source/deployment và thành phần rollout tại cluster nhận. **Không mặc định chức năng image updater luôn sẵn hoặc an toàn**: quyền ghi Git của robot phải được hạn chế, có filter tag/version, và cần branch protection để không bypass review production. Với promotion qua nhiều region/cluster, đọc kỹ các bước bổ sung và khác biệt topology.
+Official prerequisites include Fleet/GitOps, separate source/deployment repositories, and rollout components on target clusters. **Do not assume image updater is always enabled or safe by default**: restrict the bot's Git write permissions, configure tag/version filters, and enforce branch protection so production reviews cannot be bypassed. For cross-region/multi-cluster promotion, review topology differences and additional steps carefully.
 
-### 11.3. Canary và progressive delivery
+### 11.3. Canary and Progressive Delivery
 
-**RollingUpdate** mặc định của Kubernetes giảm gián đoạn nhưng không cho đủ điều khiển tỉ lệ traffic ở mọi trường hợp. Khi cần, dùng **Argo Rollouts** hoặc **Kruise Rollout** được ACK One GitOps hướng dẫn, kết hợp ALB/Ingress/service mesh có tương thích và metric gate.
+Default Kubernetes **RollingUpdate** reduces downtime but lacks fine-grained traffic percentage control in many scenarios. When needed, use **Argo Rollouts** or **Kruise Rollout** per ACK One GitOps guides, paired with compatible ALB/Ingress/service mesh routers and metric gates.
 
-Một kế hoạch canary mẫu:
+Sample canary schedule:
 
-| Giai đoạn | Tỉ lệ traffic mới giả định | Điều kiện tiếp tục |
+| Stage | Target New Traffic % | Continuation Criteria |
 | --- | ---: | --- |
-| Bước 1 | 5% | Lỗi 5xx và p95 trong SLO, không có crash |
-| Bước 2 | 25% | DB/OSS latency ổn định, không tăng memory |
-| Bước 3 | 50% | Không có regression nghiệp vụ, rollback path khả dụng |
-| Bước 4 | 100% | Health & SLO pass theo thời gian quan sát đủ dài |
+| Step 1 | 5% | 5xx and p95 within SLO, no crashes |
+| Step 2 | 25% | DB/OSS latency stable, no memory growth |
+| Step 3 | 50% | Zero business regressions, rollback path verified |
+| Step 4 | 100% | Health & SLOs pass over sufficient observation window |
 
-Tỉ lệ trên là **ví dụ**, không phải cách Argo Rollouts tự tính khi thiếu traffic router. Canary theo replica count không bảo đảm traffic ratio chính xác, nhất là khi session pinning hoặc lưu lượng không đều.
+Percentages above are **illustrative**, not something Argo Rollouts enforces without a traffic router. Replica-count canaries do not guarantee exact traffic ratios, especially under session affinity or uneven load.
 
-## 12. Rollback trong GitOps và phục hồi khi sync lỗi
+## 12. Rollback in GitOps and Recovering from Failed Syncs
 
-### 12.1. Rollback ưu tiên bằng Git revert
+### 12.1. Preferring Rollback via Git Revert
 
-Vì **Git là desired state**, cách rollback bền vững nhất là **PR revert commit thay image digest/config**, merge rồi sync lại. Cách này giữ lịch sử quyết định, không xung đột với auto reconciliation. Ví dụ:
+Because **Git holds the desired state**, the most durable rollback is a **PR reverting the commit that updated the image digest/config**, followed by merging and syncing. This preserves decision history and avoids fighting auto-reconciliation. Example:
 
 ```bash
-# Chạy trong deployment repository đã review quyền/branch.
+# Run in the deployment repository with reviewed branch permissions.
 git log --oneline -- apps/order-api/overlays/production/
 
-# Tạo nhánh sửa, revert commit xấu (đúng SHA).
+# Create a fix branch and revert the bad commit (exact SHA).
 git switch -c rollback/order-api-production
 git revert <commit-that-changed-production-overlay>
 
-# Mở PR tới nhánh được bảo vệ, rồi sync theo production policy.
+# Open a PR to the protected branch, then sync per production policy.
 ```
 
-`git revert` không hoàn tác **dữ liệu đã ghi bởi ứng dụng**, database migration không tương thích, xóa object OSS hoặc side effect của worker; cần kế hoạch rollback schema/event/queue và backup độc lập.
+`git revert` does not undo **data written by the application**, incompatible database migrations, deleted OSS objects, or worker side effects; maintain separate schema/event/queue rollback plans and backups.
 
-### 12.2. Vì sao không dùng Argo CD rollback button tùy tiện?
+### 12.2. Why Not Use the Argo CD Rollback Button Arbitrarily?
 
-Theo Argo CD docs, `argocd app rollback` **không hoạt động khi automated sync đang bật**; lịch sử rollback của controller có thể bị Git state mới ghi đè khi controller reconcile. Với production manual có thể dùng rollback trong một tình huống đã kiểm soát, nhưng sau đó vẫn cần chỉnh Git để desired state thống nhất. Nếu dùng staging auto sync, ưu tiên revert Git.
+Per Argo CD documentation, `argocd app rollback` **does not work when automated sync is enabled**; controller rollback history gets overwritten by the newer Git state on the next reconcile. For manual-sync production apps, it can be used in controlled situations, yet Git must still be updated afterward so desired state aligns. Where staging uses auto-sync, prefer Git reverts.
 
-### 12.3. Runbook khi Argo CD sync không thành công
+### 12.3. Runbook for Failed Argo CD Syncs
 
-| Triệu chứng | Nơi kiểm tra | Hành động |
+| Symptom | Where to Check | Action |
 | --- | --- | --- |
-| `ComparisonError` / repository unreachable | Argo CD repo credentials, DNS, TLS, Git URL/branch | Sửa quyền read-only/certificate, không tắt TLS verification |
-| Render Kustomize/Helm lỗi | `argocd app manifests`, `kustomize build`, chart version | Sửa YAML/schema, PR rồi reconcile |
-| `Forbidden` khi apply | Cluster RBAC, AppProject destinations/whitelist | Chỉnh quyền tối thiểu, không cấp cluster-admin mặc định |
-| `ImagePullBackOff` | `kubectl describe pod`, ACR region/credential helper | Xác minh digest, imagePullSecrets, RAM, network |
-| `CrashLoopBackOff` | Logs, config, probes, CPU/memory | Sửa ứng dụng/config, rollback release khi cần |
-| `Synced/Degraded` | Kubernetes rollout/health, application logs | Không đồng nghĩa sync success = business success |
-| `OutOfSync` liên tục | HPA, mutating webhook, field ownership | Dùng ignore differences hẹp hoặc sửa ownership |
-| Prune xóa nhầm resource | Git diff, Application history, policy | Dừng auto-prune, khôi phục qua Git/backup |
-| Ứng dụng bị xóa khi thay Git path | Prune/allowEmpty/namespace/branch changes | Review deletion risk, ngăn auto-prune production |
-| Repo có credential lộ | Git history, CI logs, Argo repo secret | Thu hồi/rotate, incident response, policy scan |
+| `ComparisonError` / repository unreachable | Argo CD repo credentials, DNS, TLS, Git URL/branch | Fix read-only creds/certificates; never disable TLS verification |
+| Kustomize/Helm render error | `argocd app manifests`, `kustomize build`, chart version | Fix YAML/schema, open PR, then reconcile |
+| `Forbidden` on apply | Cluster RBAC, AppProject destinations/allowlist | Adjust least-privilege permissions; never grant cluster-admin by default |
+| `ImagePullBackOff` | `kubectl describe pod`, ACR region/credential helper | Verify digest, imagePullSecrets, RAM, network |
+| `CrashLoopBackOff` | Logs, configs, probes, CPU/memory | Fix app/config, roll back release if needed |
+| `Synced/Degraded` | Kubernetes rollout/health, application logs | Sync success ≠ business success |
+| Continuous `OutOfSync` | HPA, mutating webhooks, field ownership | Apply narrow `ignoreDifferences` or fix ownership |
+| Prune deleted needed resource | Git diff, Application history, policy | Disable auto-prune, restore via Git/backups |
+| App deleted after changing Git path | Prune/allowEmpty/namespace/branch changes | Review deletion risk; disable auto-prune in production |
+| Leaked credential in repo | Git history, CI logs, Argo repo secret | Revoke/rotate, run incident response, scan policies |
 
-## 13. Secrets, configuration và dữ liệu nhạy cảm
+## 13. Secrets, Configuration, and Sensitive Data
 
-### 13.1. Không đưa Secret thô vào Git
+### 13.1. Never Put Raw Secrets in Git
 
-`Secret.data` của Kubernetes chỉ là **base64-encoded**, không phải encryption at rest trong Git. Nếu commit raw `Secret`, bất kỳ người đọc repo đều có thể giải mã dữ liệu. Cần một trong các mẫu được tổ chức hỗ trợ:
+Kubernetes `Secret.data` is merely **base64-encoded**, not encrypted at rest in Git. Committing a raw `Secret` lets anyone with repo read access decode it. Use an organization-approved pattern such as:
 
-- **External Secrets Operator** đọc secret từ hệ thống quản lý secrets (chẳng hạn Alibaba Cloud KMS Secrets Manager qua provider/integration được hỗ trợ) và tạo Kubernetes Secret trong cluster với RAM/RRSA/quyền tối thiểu.
-- **Secrets Store CSI Driver** hoặc cơ chế mount secret được Alibaba Cloud/ACK hỗ trợ, với refresh và authorization rõ ràng.
-- **SOPS + age/KMS** lưu ciphertext trong Git, giải mã chỉ trong pipeline/controller tin cậy, quản lý key và audit riêng.
-- **Sealed Secrets** hoặc công cụ tương đương nếu đã quản trị key và phạm vi cluster, có chính sách backup/restore.
+- **External Secrets Operator** reading secrets from a vault (e.g., Alibaba Cloud KMS Secrets Manager via a supported provider/integration) and syncing Kubernetes Secrets into the cluster with minimal RAM/RRSA rights.
+- **Secrets Store CSI Driver** or Alibaba Cloud/ACK-supported secret mounting mechanisms with explicit refresh and authorization.
+- **SOPS + age/KMS** storing ciphertext in Git, decrypted only inside trusted pipelines/controllers with separate key management and auditing.
+- **Sealed Secrets** or equivalent tooling if key management, cluster scope, and backup/restore policies are established.
 
-Không triển khai cùng lúc nhiều cơ chế với ownership mơ hồ. Khi chuyển giữa cluster/region, đảm bảo decrypt key hoặc IAM/RAM permissions đã được cấp hợp lệ; Git chứa ciphertext không đủ để ứng dụng đọc được secret nếu KMS mất hoặc role bị sai.
+Do not mix multiple mechanisms with unclear ownership. When migrating across clusters/regions, ensure decryption keys or IAM/RAM permissions are provisioned properly; ciphertext in Git is useless if KMS access or roles fail.
 
-### 13.2. Configuration thông thường và secrets khác nhau
+### 13.2. Normal Configuration vs. Secrets
 
-| Thông tin | Nơi quản lý | Ghi chú |
+| Data | Where Managed | Notes |
 | --- | --- | --- |
-| Replicas, image digest, resources, port, probe | Git/Kustomize/Helm | Có thể review và diff |
-| Feature flag không nhạy cảm | Git hoặc config service | Có kế hoạch rollout |
-| DB password/API token | KMS Secrets Manager hoặc secret backend chuyên dụng | Không commit plaintext/base64 |
-| ACR pull credential | Credential helper/RRSA hoặc Secret được controller quản lý | Scope và rotation |
-| RAM role name / service account mapping | Git nếu không chứa secret | Kiểm soát privilege escalation |
-| TLS private key | Secret backend chuyên dụng | Certificate lifecycle và quyền đọc |
-| Database migration state | Database/tool migration | Không tự xóa/revert bằng prune |
+| Replicas, image digest, resources, ports, probes | Git/Kustomize/Helm | Reviewable and diffable |
+| Non-sensitive feature flags | Git or config service | Include rollout plan |
+| DB passwords/API tokens | KMS Secrets Manager or dedicated secret backend | Never commit plaintext/base64 |
+| ACR pull credentials | Credential helper/RRSA or controller-managed Secret | Scoped and rotated |
+| RAM role name / service account mapping | Git if containing no secrets | Guard against privilege escalation |
+| TLS private keys | Dedicated secret backend | Certificate lifecycle and read access control |
+| Database migration state | Database/migration tool | Never auto-delete/revert via prune |
 
-Cần kết hợp **KMS/OSS/VPC/RAM** của Alibaba Cloud với Kubernetes RBAC. Một Pod có `ServiceAccount` không tự được phép đọc OSS/RDS/KMS; quyền đó phải được gắn qua cơ chế identity được hỗ trợ và audit.
+Combine Alibaba Cloud **KMS/OSS/VPC/RAM** with Kubernetes RBAC. A Pod having a `ServiceAccount` is not automatically authorized to read OSS/RDS/KMS; grant that access explicitly via supported identity integrations and audit it.
 
-## 14. GitOps cho nhiều cluster và nhiều nhóm
+## 14. GitOps for Multiple Clusters and Multiple Teams
 
 ### 14.1. ApplicationSet
 
-**Argo CD ApplicationSet** sinh nhiều `Application` từ một template với danh sách cluster/environment, giảm sao chép config. Ví dụ chỉ triển khai **staging** và **test** (đều auto sync theo policy giống nhau):
+**Argo CD ApplicationSet** generates multiple `Application`s from one template across cluster/environment lists, reducing config duplication. Example targeting only **staging** and **test** (both sharing the same auto-sync policy):
 
 ```yaml
 apiVersion: argoproj.io/v1alpha1
@@ -765,190 +765,189 @@ spec:
           selfHeal: true
 ```
 
-Ví dụ đòi repository có **overlay test** và AppProject cho phép namespace `order-test`, cluster `ack-test`. **Chưa có hai điều kiện đó thì đây chỉ là template**, không thể apply ngay. Với production manual, nên dùng Application hoặc ApplicationSet riêng có policy tương ứng, không nhét production vào AppSet auto-sync không điều kiện. ApplicationSet quản lý Application con; đổi sync policy trực tiếp trên Application con có thể bị controller ApplicationSet ghi lại.
+This example requires a **test overlay** in the repo and an AppProject allowing namespace `order-test` on cluster `ack-test`. **Without both prerequisites, this is only a template** and cannot be applied immediately. For manual production, use a separate Application or ApplicationSet with matching policies rather than placing production inside an unconditional auto-sync AppSet. ApplicationSets own their child Applications; editing sync policies directly on child Applications can be overwritten by the ApplicationSet controller.
 
-### 14.2. Tách multi-tenant qua Argo CD Project
+### 14.2. Multi-Tenant Isolation via Argo CD Projects
 
-Nếu nhiều team dùng chung ACK One GitOps instance:
+When multiple teams share an ACK One GitOps instance:
 
-- Tách AppProject theo team/namespace/cluster và repo được phép.
-- Phân biệt quyền tạo Application, sync, override parameters, quản lý repository và AppProject.
-- Hạn chế destinations, resource kinds và người được phê duyệt production.
-- Có tenant quota, Namespace ResourceQuota/LimitRange và Pod security admission.
-- Kiểm tra Project RBAC cùng với RAM/SSO của ACK One Fleet.
+- Separate AppProjects by team/namespace/cluster and allowed repos.
+- Differentiate permissions to create Applications, sync, override parameters, manage repositories, and edit AppProjects.
+- Restrict destinations, resource kinds, and production approvers.
+- Enforce tenant quotas, Namespace ResourceQuotas/LimitRanges, and Pod Security Admission.
+- Audit Project RBAC alongside ACK One Fleet RAM/SSO.
 
-Không cho team application tự thêm source repo không kiểm soát hoặc thay destination sang namespace hệ thống như `kube-system`.
+Never allow application teams to add arbitrary source repos or target system namespaces like `kube-system`.
 
-## 15. Quan sát và kiểm soát chi phí GitOps
+## 15. Observing and Controlling GitOps Costs
 
-### 15.1. Metric và log quan trọng
+### 15.1. Key Metrics and Logs
 
-| Chỉ số | Ý nghĩa | Cách phản ứng |
+| Metric | Meaning | Response |
 | --- | --- | --- |
-| Số application `OutOfSync` kéo dài | Manifest Git và live bị khác | Kiểm tra drift, PR chưa sync hoặc controller |
-| Số application `Degraded` | Workload chưa đạt health | Điều tra readiness, images, config, dependencies |
-| Sync duration / failure rate | Độ trễ và độ tin cậy CD | Kiểm tra repo-server, cluster API, timeout |
-| Git revision → production live time | Thời gian promotion | Phân biệt chờ phê duyệt và lỗi reconcile |
-| ImagePullBackOff rate | ACR credential/network/digest | Xem Events, helper logs và registry |
-| Controller CPU/RAM/reconcile queue | Capacity GitOps control plane | Scale/tune theo tài liệu, tránh quét quá thường xuyên |
-| Drift remediation lead time | Thời gian xử lý live changes ngoài Git | Review owner và break-glass |
-| Rollback frequency / failed rollouts | Chất lượng release | Cải thiện tests, canary và policy gates |
-| ACR storage/image retention | Dung lượng image | Xóa tag cũ theo policy nhưng giữ digest rollback cần thiết |
-| ACK compute/network và Fleet service usage | Chi phí vận hành GitOps | Đối chiếu billing theo region/edition |
+| Prolonged `OutOfSync` applications | Git manifest and live cluster diverge | Check drift, unsynced PRs, or controller health |
+| `Degraded` applications | Workloads failing health checks | Investigate readiness, images, configs, dependencies |
+| Sync duration / failure rate | CD latency and reliability | Inspect repo-server, cluster API, timeouts |
+| Git revision → production live time | Promotion lead time | Separate approval wait time from reconciliation failures |
+| ImagePullBackOff rate | ACR credential/network/digest issue | Inspect Events, helper logs, and registry |
+| Controller CPU/RAM/reconcile queue | GitOps control-plane capacity | Scale/tune per docs; avoid overly frequent polling |
+| Drift remediation lead time | Time to resolve out-of-band live edits | Review owners and break-glass logs |
+| Rollback frequency / failed rollouts | Release quality | Improve tests, canaries, and policy gates |
+| ACR storage/image retention | Image storage footprint | Prune old tags per policy while retaining rollback digests |
+| ACK compute/network and Fleet usage | GitOps operational cost | Reconcile billing by region/edition |
 
-Có thể kết hợp **CloudMonitor/ARMS**, **Simple Log Service (SLS)**, Kubernetes Events và Argo CD metrics/notifications theo cách triển khai. GitOps controller cung cấp trạng thái rollout, nhưng không thay các metric nghiệp vụ như `POST /orders` lỗi thanh toán hoặc độ trễ DB/RDS.
+Combine **CloudMonitor/ARMS**, **Simple Log Service (SLS)**, Kubernetes Events, and Argo CD metrics/notifications per your deployment setup. The GitOps controller provides rollout status, yet never replaces business metrics like `POST /orders` payment failures or DB/RDS latency.
 
-### 15.2. Tác động chi phí
+### 15.2. Cost Impact
 
-GitOps giúp giảm thao tác thủ công, nhưng vẫn có chi phí:
+GitOps cuts manual toil, yet still incurs costs:
 
-- ACK node/pod resources, API server/reconcile workload.
-- Argo CD tự quản (server/controller/repo-server) hoặc chi phí dịch vụ ACK One theo mô hình đang áp dụng.
-- ACR image build, storage, pull traffic, vulnerability scanning.
-- Git hosting/CI runner minutes, policy checks.
-- SLS/ARMS/CloudMonitor logs, metrics và alert.
-- KMS/secret manager, private network và backup resources.
+- ACK node/Pod resources, API server/reconciliation workloads.
+- Self-managed Argo CD (server/controller/repo-server) or ACK One service fees under your chosen plan.
+- ACR image builds, storage, pull traffic, and vulnerability scanning.
+- Git hosting/CI runner minutes and policy checks.
+- SLS/ARMS/CloudMonitor logs, metrics, and alerts.
+- KMS/secret managers, private networking, and backup storage.
 
-Đặt polling interval/webhook có kiểm soát để tránh API quota/throttling; không dùng image updater quét registry mỗi giây mà không có nhu cầu. Các giá và hạn mức phải lấy từ **region, edition và thời điểm** cụ thể; bài này không đưa một đơn giá cố định.
+Set reasonable polling intervals/webhooks to avoid API quotas/throttling; never configure an image updater to scan the registry every second unnecessarily. Pricing and quotas depend on your exact **region, edition, and date**; this lesson provides no fixed unit prices.
 
-## 16. Bảo mật chuỗi cung ứng và governance
+## 16. Supply Chain Security and Governance
 
-**GitOps đảm bảo truy vết cấu hình, không tự chứng minh artifact là an toàn.** Một pipeline có thể build đúng image từ mã độc được merge hoặc lấy dependency đã bị đầu độc. Xây kiểm soát theo từng lớp:
+**GitOps guarantees config traceability, not artifact safety.** A pipeline can dutifully build an image from merged malicious code or poisoned dependencies. Enforce defense in depth:
 
-1. **Git:** branch protection, required reviewers, CODEOWNERS, signed commits khi có chính sách, repository deploy private và audit.
-2. **CI:** dependency/SAST/secret scans, tests, SBOM, build isolation, provenance/attestation; không đưa static AccessKey vào workflow.
-3. **ACR:** repository access minimum, image scan/signature/immutability phù hợp edition; pin digest trước production.
-4. **GitOps controller:** cập nhật bản vá, TLS, repo credential read-only, AppProject scope, permission to target clusters.
-5. **ACK admission:** Kubernetes RBAC, Pod Security Admission, policies từ OPA Gatekeeper/Kyverno theo cluster được hỗ trợ; không chấp nhận privileged/container root trừ ngoại lệ được duyệt.
-6. **Runtime:** Security Center và log/metric/trace của ACK, NetworkPolicy/Security Groups, RAM/RRSA/KMS, secret rotation.
-7. **Change management:** dev auto, production manual/canary; audit ai phê duyệt thay Git và ai nhấn Sync.
+1. **Git:** branch protection, required reviewers, CODEOWNERS, signed commits where mandated, private deployment repos, and auditing.
+2. **CI:** dependency/SAST/secret scans, tests, SBOMs, build isolation, provenance/attestations; never put static AccessKeys in workflows.
+3. **ACR:** least-privilege repo access, edition-appropriate image scanning/signing/immutability; pin digests before production.
+4. **GitOps controller:** patch updates, TLS, read-only repo credentials, AppProject scoping, scoped target cluster permissions.
+5. **ACK admission:** Kubernetes RBAC, Pod Security Admission, OPA Gatekeeper/Kyverno policies where supported; block privileged/root containers absent approved exceptions.
+6. **Runtime:** Security Center and ACK logs/metrics/traces, NetworkPolicies/Security Groups, RAM/RRSA/KMS, secret rotation.
+7. **Change management:** dev auto, production manual/canary; audit who approved Git changes and who clicked Sync.
 
-### 16.1. Rủi ro hay gặp với `prune` và resource stateful
+### 16.1. Common Risks with `prune` and Stateful Resources
 
-Một manifest Git quản lý `PersistentVolumeClaim` hoặc database operator. Nếu auto-prune xóa manifest, Kubernetes có thể xóa PVC và tùy **reclaim policy** có thể mất dữ liệu. **Git revert không chắc khôi phục data**. Với resource stateful:
+Suppose a Git manifest manages a `PersistentVolumeClaim` or database operator. If auto-prune deletes the manifest, Kubernetes may delete the PVC and—depending on **reclaim policy**—permanently lose data. **Git revert cannot restore lost data.** For stateful resources:
 
-- Tách data layer khỏi GitOps app có nguy cơ prune, hoặc đặt chính sách sync/prune phù hợp.
-- Có backup độc lập, snapshot/restore test và deletion protection khi tính năng hỗ trợ.
-- Đánh giá kỹ `Prune=false` (annotation), resource finalizers và behavior controller.
-- Không đặt `allowEmpty: true` ở production nếu không có guardrail mạnh.
+- Separate the data layer from GitOps apps subject to pruning, or apply explicit sync/prune safeguards.
+- Maintain independent backups, tested snapshots/restores, and deletion protection where supported.
+- Carefully evaluate `Prune=false` annotations, resource finalizers, and controller behavior.
+- Never set `allowEmpty: true` in production without strong guardrails.
 
-## 17. Runbook và bảng xử lý sự cố
+## 17. Runbook and Troubleshooting Table
 
-| Sự cố | Triệu chứng | Khoanh vùng |
+| Incident | Symptom | Isolation / Triage |
 | --- | --- | --- |
-| Repo không kết nối | `ComparisonError`, failed fetch | Git URL/branch, deploy key/token, network DNS/TLS |
-| Repo đã cập nhật nhưng cluster chưa đổi | `OutOfSync` hoặc Application chưa refresh | App targetRevision/path, manual vs automated, reconciliation |
-| Application `Synced` nhưng ứng dụng lỗi | `Degraded`/CrashLoopBackOff | Pod Events/logs, probes, DB/OSS, image/startup |
-| Cluster không có trong destination | Argo CD không nhận cluster name | ACK One Fleet association, cluster registration, AppProject |
-| Sync bị Forbidden | RBAC/AppProject giới hạn | Kiểm tra namespace, ServiceAccount, role, destination |
-| Image không pull được | `ImagePullBackOff` | ACR region, private network, helper/Secret, digest |
-| Drift liên tục sau sync | HPA/webhook thay field | Xác định field ownership, `ignoreDifferences` hẹp |
-| Lỡ thay live config và bị self-heal | Config bị controller đưa về Git | Ghi break-glass và PR chính thức; điều chỉnh policy tạm có phê duyệt |
-| Rollback xong lại bị auto sync lên bản lỗi | Git vẫn trỏ digest lỗi | Revert Git và sync, không chỉ dùng nút rollback |
-| Auto-prune xóa resource | Resource biến mất khỏi Git | Dừng pruning, phục hồi manifest/data backup theo quy trình |
-| AppSet ghi đè cấu hình Application | Sửa Application con trực tiếp | Chỉnh ApplicationSet template và sync policy nguồn |
-| Secret lộ trong repo | Có Secret.data hoặc env key | Thu hồi/rotate, đánh giá exposure trong Git history, dùng secret backend |
-| Cấu hình prod bị áp vào staging | Sai overlay/path/cluster/namespace | PR check, Project restrictions, policy tests |
-| Chi phí tăng | Reconcile quá dày, registry/image storage, log volume | Capacity monitoring và billing alerts |
+| Repo unreachable | `ComparisonError`, failed fetch | Git URL/branch, deploy key/token, network DNS/TLS |
+| Repo updated but cluster unchanged | `OutOfSync` or unrefreshed Application | App targetRevision/path, manual vs. automated, reconciliation |
+| App `Synced` yet failing | `Degraded`/CrashLoopBackOff | Pod Events/logs, probes, DB/OSS, image/startup |
+| Cluster missing from destination | Argo CD does not recognize cluster name | ACK One Fleet association, cluster registration, AppProject |
+| Sync Forbidden | RBAC/AppProject restriction | Check namespace, ServiceAccount, roles, destination |
+| Image cannot be pulled | `ImagePullBackOff` | ACR region, private network, helper/Secret, digest |
+| Continuous drift post-sync | HPA/webhook modifying fields | Establish field ownership, narrow `ignoreDifferences` |
+| Live edit wiped by self-heal | Controller reverted config to Git | Record break-glass and open formal PR; adjust policy temporarily with approval |
+| Rollback auto-synced back to bad version | Git still points to bad digest | Revert Git and sync; never rely solely on rollback button |
+| Auto-prune deleted resource | Resource missing from Git | Disable pruning, restore manifests/data backups per procedure |
+| AppSet overwrote Application config | Child Application edited directly | Edit ApplicationSet template and source sync policy |
+| Secret leaked in repo | `Secret.data` or env key committed | Revoke/rotate, assess Git history exposure, adopt secret backend |
+| Prod config applied to staging | Wrong overlay/path/cluster/namespace | PR checks, Project restrictions, policy tests |
+| Costs spiking | Excessive polling, registry/image storage, log volume | Capacity monitoring and billing alerts |
 
-### 17.1. Runbook: Argo CD OutOfSync không rõ nguyên nhân
+### 17.1. Runbook: Unexplained Argo CD OutOfSync
 
-1. Ghi lại **app name, target cluster, namespace, desired Git SHA, live revision, time UTC**.
-2. Xem `argocd app get` và `argocd app diff`; phân loại resource và field cụ thể.
-3. Đối chiếu PR gần nhất, release history, Kubernetes Events, `kubectl get ... -o yaml` và controller đang quản lý field.
-4. Nếu Git thay đổi hợp lệ nhưng production manual chưa sync, chờ approval. Nếu live drift trái phép, rollback bằng controller theo change process.
-5. Nếu diff do HPA/webhook, sửa ownership hoặc `ignoreDifferences` hẹp; không bỏ qua toàn bộ manifest.
-6. Sync lại, chờ health, chạy smoke test và đóng incident cùng bằng chứng.
+1. Record **app name, target cluster, namespace, desired Git SHA, live revision, UTC timestamp**.
+2. Inspect `argocd app get` and `argocd app diff`; classify affected resources and exact fields.
+3. Cross-check recent PRs, release history, Kubernetes Events, `kubectl get ... -o yaml`, and controllers managing those fields.
+4. If Git changed legitimately and manual production simply awaits sync, wait for approval. If live drift is unauthorized, reconcile via controller per change process.
+5. If caused by HPA/webhooks, fix field ownership or narrow `ignoreDifferences`; never ignore entire manifests.
+6. Re-sync, wait for health, run smoke tests, and close the incident with evidence.
 
-### 17.2. Runbook: Pod ImagePullBackOff với ACR
+### 17.2. Runbook: Pod ImagePullBackOff with ACR
 
-1. Xem `kubectl describe pod` và Events để biết lỗi auth, not found, TLS, DNS, quota hay architecture.
-2. Xác nhận **full image name** và **digest** có trong ACR đúng region và repository.
-3. Kiểm tra mạng node tới endpoint ACR (VPC/NAT/Private Link theo kiến trúc).
-4. Xác minh `aliyun-acr-credential-helper`/ServiceAccount/imagePullSecrets và quyền RAM, đặc biệt ACR Personal Edition mới và cross-region.
-5. Nếu digest không có, rollback PR về image digest đã test; **không sửa tag latest** để che lỗi.
-6. Theo dõi trạng thái rollout, log ứng dụng và health sau khi pull thành công.
+1. Inspect `kubectl describe pod` and Events to distinguish auth, not found, TLS, DNS, quota, or architecture errors.
+2. Confirm the **full image name** and **digest** exist in ACR in the right region and repository.
+3. Check node network connectivity to the ACR endpoint (VPC/NAT/PrivateLink per architecture).
+4. Verify `aliyun-acr-credential-helper`/ServiceAccount/imagePullSecrets and RAM permissions, especially for newer ACR Personal Edition instances and cross-region pulls.
+5. If the digest is missing, roll back the PR to a tested digest; **never edit `latest` tags** to hide the error.
+6. Monitor rollout status, app logs, and health once pulls succeed.
 
-### 17.3. Runbook: production deploy lỗi sau khi sync
+### 17.3. Runbook: Production Deploy Fails After Sync
 
-1. Đánh dấu release đang lỗi; hạn chế promotion mới.
-2. Ghi image digest, Git SHA, App sync history, metrics, trace và database migration đã chạy.
-3. Nếu có canary, ngừng tăng traffic và chuyển lại bản khỏe theo controller.
-4. Tạo PR **revert production overlay** về digest đã kiểm thử, review nhanh theo quy trình incident.
-5. Sync production có kiểm soát, kiểm tra `Healthy`/`Synced` và SLO kinh doanh.
-6. Điều tra root cause ở CI, manifest, dependency, registry, secret và database; bổ sung test/policy để tránh tái diễn.
+1. Mark the release failed; pause further promotions.
+2. Record image digest, Git SHA, App sync history, metrics, traces, and executed database migrations.
+3. If using canary, stop increasing traffic and shift back to stable via the controller.
+4. Open a PR **reverting the production overlay** to a tested digest, fast-tracking review per incident procedure.
+5. Perform controlled production sync; verify `Healthy`/`Synced` and business SLOs.
+6. Root-cause across CI, manifests, dependencies, registry, secrets, and database; add tests/policies to prevent recurrence.
 
-## 18. Thực hành end-to-end với ACK
+## 18. End-to-End Lab with ACK
 
-### Phần A — tổ chức repository
+### Part A — Organize Repositories
 
-1. Tạo source repository Java/Spring Boot và deployment repository.
-2. Tạo Kustomize `base`, `overlays/staging` và `overlays/production` như ví dụ.
-3. Chạy `kubectl kustomize`/`kustomize build`, đảm bảo mọi container có requests/limits, probes, UID không phải root và namespace đúng.
-4. Thêm branch protection và review rule: staging có 1 reviewer, production có owner release + security review khi thay privilege/ingress.
+1. Create a Java/Spring Boot source repository and a deployment repository.
+2. Create Kustomize `base`, `overlays/staging`, and `overlays/production` following the examples.
+3. Run `kubectl kustomize`/`kustomize build`, ensuring every container defines requests/limits, probes, non-root UID, and proper namespaces.
+4. Add branch protection and review rules: 1 reviewer for staging; release owner + security review for production privilege/ingress changes.
 
-### Phần B — build và push ACR
+### Part B — Build and Push to ACR
 
-1. Build/test image trong CI staging; quét lỗ hổng/dependencies.
-2. Push image tới ACR private repository, lấy digest thật.
-3. Tạo PR cập nhật overlay staging; **không** lưu credential registry vào repo.
-4. Đọc kết quả CI/policy, merge nếu đạt.
+1. Build/test the image in staging CI; scan vulnerabilities/dependencies.
+2. Push the image to a private ACR repository and capture the real digest.
+3. Open a PR updating the staging overlay; **never** store registry credentials in the repo.
+4. Inspect CI/policy checks and merge when passing.
 
-### Phần C — tạo Argo CD Application
+### Part C — Create Argo CD Applications
 
-1. Bật ACK One GitOps trên Fleet (hoặc dùng Argo CD tự quản ở cluster test), kết nối repository chỉ đọc.
-2. Kiểm tra cluster names qua `argocd cluster list`; tạo AppProject với repo/destination được phép.
-3. Tạo `order-api-staging` có auto sync/self-heal, auto-prune tắt; quan sát `Synced` và `Healthy`.
-4. Mở PR production với cùng digest, review và manual sync; chạy smoke test HTTP và giám sát rollout.
-5. Chỉ ghi "đã triển khai ACK" khi có bằng chứng từ cluster/Argo CD thật.
+1. Enable ACK One GitOps on Fleet (or self-managed Argo CD on a test cluster) and connect the repository read-only.
+2. Verify cluster names via `argocd cluster list`; create an AppProject with permitted repos/destinations.
+3. Create `order-api-staging` with auto-sync/self-heal enabled and auto-prune disabled; observe `Synced` and `Healthy`.
+4. Open a production PR with the same digest, review, and manually sync; run HTTP smoke tests and monitor rollout.
+5. Mark "deployed to ACK" only with evidence from a real cluster/Argo CD instance.
 
-### Phần D — kiểm chứng drift và rollback
+### Part D — Verify Drift and Rollback
 
-1. Trong **staging**, sửa một annotation không nhạy cảm hoặc image của Deployment bằng thao tác đã được cho phép.
-2. Quan sát `OutOfSync` và `selfHeal`, ghi thời điểm controller hội tụ về desired Git.
-3. Tạo một commit cấu hình sai có kiểm soát trên nhánh thử nghiệm hoặc canary test; chứng minh `Degraded` không đồng nghĩa `OutOfSync`.
-4. Revert Git, kiểm tra Argo CD sync/health, không chạy thử prune resource stateful thật.
-5. Ghi lại rollback time và các hiện tượng Kubernetes/ACR.
+1. In **staging**, edit a non-sensitive annotation or Deployment image via an authorized test action.
+2. Observe `OutOfSync` and `selfHeal`, recording when the controller converges back to Git desired state.
+3. Commit a controlled misconfiguration on a test branch or canary check; demonstrate `Degraded` does not equal `OutOfSync`.
+4. Revert Git and verify Argo CD sync/health; never test pruning on live stateful resources.
+5. Record rollback duration and Kubernetes/ACR observations.
 
-### Phần E — kiểm tra bảo mật và vận hành
+### Part E — Security and Operations Verification
 
-1. Xác minh chỉ CI push image, Argo CD đọc repo, developer không có cluster-admin.
-2. Kiểm tra `AppProject` giới hạn namespace/destination; thử request sync vượt quyền trong lab và ghi nhận bị từ chối.
-3. Không commit Secret thô; mô tả tích hợp KMS/external secret có quyền tối thiểu.
-4. Xây dashboard `OutOfSync`, `Degraded`, sync failure, ImagePullBackOff và Git SHA → live time.
-5. Đề xuất cảnh báo cho ứng dụng production `Degraded` kéo dài và controller không reconcile được vì mạng/Git.
+1. Confirm only CI pushes images, Argo CD reads the repo, and developers lack cluster-admin.
+2. Verify `AppProject` restricts namespaces/destinations; test an unauthorized sync in the lab and confirm denial.
+3. Commit zero raw Secrets; document least-privilege KMS/external secret integration.
+4. Build dashboards for `OutOfSync`, `Degraded`, sync failures, ImagePullBackOff, and Git SHA → live time.
+5. Propose alerts for prolonged `Degraded` production apps and controller reconciliation failures due to network/Git outages.
 
-**Tiêu chí hoàn thành:** có repo khai báo rõ base/overlays, image ACR digest xác định được, PR pipeline và AppProject/Argo CD Application hợp lệ; staging tự đồng bộ, production có bước phê duyệt; giải thích được `prune`/`selfHeal`; drift test và rollback theo Git đều có bằng chứng; secrets không xuất hiện dạng plaintext/base64 trong Git; nêu rõ những thành phần cần test ở tài khoản ACK thật.
+**Completion criteria:** clean declarative base/overlays repo, verifiable ACR image digests, working PR pipeline and valid AppProject/Argo CD Applications; staging auto-syncs, production has an approval gate; `prune`/`selfHeal` behavior explained; drift tests and Git-based rollbacks evidenced; zero plaintext/base64 secrets in Git; components requiring real ACK account testing clearly noted.
 
-## 19. Câu hỏi ôn tập
+## 19. Review Questions
 
-1. Tại sao CI cần push image vào ACR nhưng không nhất thiết có kubeconfig production?
-2. `Synced` khác `Healthy` như thế nào khi Pod `CrashLoopBackOff`?
-3. Nếu Argo CD tự đồng bộ với `selfHeal`, khi admin sửa live Deployment để xử lý sự cố có thể xảy ra điều gì?
-4. Vì sao không bật `prune: true` và `allowEmpty: true` ngay khi import mọi resource vào GitOps?
-5. Dùng Kustomize overlays lợi gì so với sao chép toàn bộ `deployment.yaml` cho từng môi trường?
-6. Tại sao digest bất biến giúp promotion/rollback đáng tin hơn `latest`?
-7. `AppProject` bảo vệ điều gì và vì sao còn cần RAM/Kubernetes RBAC?
-8. Khi HPA thay `replicas`, nên thiết kế field ownership/ignoreDifferences ra sao?
-9. Vì sao Git revert không đủ để phục hồi database migration hoặc dữ liệu bị xóa?
-10. Khi ACK One Fleet có nhiều cluster, ApplicationSet giúp gì và rủi ro nào xuất hiện nếu tất cả clusters dùng một auto-sync policy?
+1. Why does CI need ACR push access without necessarily holding a production kubeconfig?
+2. How does `Synced` differ from `Healthy` when a Pod is in `CrashLoopBackOff`?
+3. When Argo CD auto-syncs with `selfHeal`, what happens if an admin edits a live Deployment during an incident?
+4. Why shouldn't `prune: true` and `allowEmpty: true` be enabled immediately when importing all resources into GitOps?
+5. What benefits do Kustomize overlays offer over duplicating entire `deployment.yaml` files per environment?
+6. Why do immutable digests make promotions and rollbacks more reliable than `latest`?
+7. What does `AppProject` protect, and why are RAM and Kubernetes RBAC still needed?
+8. When HPA scales `replicas`, how should field ownership and `ignoreDifferences` be designed?
+9. Why is Git revert insufficient to undo database migrations or deleted data?
+10. When ACK One Fleet manages multiple clusters, how does ApplicationSet help, and what risk arises if all clusters share one auto-sync policy?
 
-## 20. Tài liệu tham khảo
+## 20. References
 
-- [Alibaba Cloud — ACK One GitOps overview](https://www.alibabacloud.com/help/en/ack/distributed-cloud-container-platform-for-kubernetes/user-guide/gitops-overview): Fleet, managed Argo CD, multi-cluster GitOps và tích hợp SSO.
-- [Alibaba Cloud — ACK One GitOps best practices](https://www.alibabacloud.com/help/en/ack/distributed-cloud-container-platform-for-kubernetes/use-cases/best-practice-overview): kết hợp CI, ACR, GitOps, Image Updater, dev/staging/production và canary.
-- [Alibaba Cloud — Build a CI/CD pipeline using ACK One GitOps and ACR](https://www.alibabacloud.com/help/en/ack/distributed-cloud-container-platform-for-kubernetes/use-cases/build-a-ci-cd-pipeline-with-ack-one-gitops-and-acr): hướng dẫn ACR Enterprise Edition và workflow qua deployment repo.
-- [Alibaba Cloud — Deploy an application using ACK One GitOps](https://www.alibabacloud.com/help/en/ack/distributed-cloud-container-platform-for-kubernetes/use-cases/deploy-an-application-using-ack-one-gitops): connect repository, tạo Application, sync và cập nhật.
-- [Alibaba Cloud — Configure multi-tenant permissions for ACK One GitOps](https://www.alibabacloud.com/help/en/ack/distributed-cloud-container-platform-for-kubernetes/use-cases/configure-multi-tenant-permissions-for-ack-one-gitops): project-scoped RBAC và các nhóm quyền.
-- [Alibaba Cloud — aliyun-acr-credential-helper](https://www.alibabacloud.com/help/en/ack/product-overview/aliyun-acr-credential-helper): credential-free image pull và giới hạn ACR Personal Edition.
-- [Alibaba Cloud — Cross-account ACR image pulls](https://www.alibabacloud.com/help/en/acr/user-guide/use-secret-free-components-to-pull-images-across-accounts): RRSA, RAM role và quyền.
-- [Argo CD — Application specification](https://argo-cd.readthedocs.io/en/stable/user-guide/application-specification/): AppProject, sources, destinations, sync policy.
-- [Argo CD — Automated Sync Policy](https://argo-cd.readthedocs.io/en/stable/user-guide/auto_sync/): `automated`, `selfHeal`, `prune`, `allowEmpty` và semantics.
-- [Argo CD — Diff customization](https://argo-cd.readthedocs.io/en/stable/user-guide/diffing/): `ignoreDifferences` và field ownership.
-- [Argo CD — Sync Phases and Waves](https://argo-cd.readthedocs.io/en/stable/user-guide/sync-waves/): resource ordering, hooks và release tasks.
-- [Argo CD — ApplicationSet](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/): quản lý nhiều Application bằng templates/generators.
-- [Kubernetes — Kustomize](https://kubernetes.io/docs/tasks/manage-kubernetes-objects/kustomization/): base/overlay và render resources.
-- [Flux — GitOps Toolkit](https://fluxcd.io/flux/): lựa chọn controller GitOps khác khi cần.
+- [Alibaba Cloud — ACK One GitOps overview](https://www.alibabacloud.com/help/en/ack/distributed-cloud-container-platform-for-kubernetes/user-guide/gitops-overview): Fleet, managed Argo CD, multi-cluster GitOps, and SSO integration.
+- [Alibaba Cloud — ACK One GitOps best practices](https://www.alibabacloud.com/help/en/ack/distributed-cloud-container-platform-for-kubernetes/use-cases/best-practice-overview): combining CI, ACR, GitOps, Image Updater, dev/staging/production, and canaries.
+- [Alibaba Cloud — Build a CI/CD pipeline using ACK One GitOps and ACR](https://www.alibabacloud.com/help/en/ack/distributed-cloud-container-platform-for-kubernetes/use-cases/build-a-ci-cd-pipeline-with-ack-one-gitops-and-acr): ACR Enterprise Edition guide and deployment-repo workflow.
+- [Alibaba Cloud — Deploy an application using ACK One GitOps](https://www.alibabacloud.com/help/en/ack/distributed-cloud-container-platform-for-kubernetes/use-cases/deploy-an-application-using-ack-one-gitops): connecting repositories, creating Applications, syncing, and updating.
+- [Alibaba Cloud — Configure multi-tenant permissions for ACK One GitOps](https://www.alibabacloud.com/help/en/ack/distributed-cloud-container-platform-for-kubernetes/use-cases/configure-multi-tenant-permissions-for-ack-one-gitops): project-scoped RBAC and permission groups.
+- [Alibaba Cloud — aliyun-acr-credential-helper](https://www.alibabacloud.com/help/en/ack/product-overview/aliyun-acr-credential-helper): credential-free image pulling and ACR Personal Edition limits.
+- [Alibaba Cloud — Cross-account ACR image pulls](https://www.alibabacloud.com/help/en/acr/user-guide/use-secret-free-components-to-pull-images-across-accounts): RRSA, RAM roles, and permissions.
+- [Argo CD — Application specification](https://argo-cd.readthedocs.io/en/stable/user-guide/application-specification/): AppProject, sources, destinations, and sync policies.
+- [Argo CD — Automated Sync Policy](https://argo-cd.readthedocs.io/en/stable/user-guide/auto_sync/): `automated`, `selfHeal`, `prune`, `allowEmpty`, and semantics.
+- [Argo CD — Diff customization](https://argo-cd.readthedocs.io/en/stable/user-guide/diffing/): `ignoreDifferences` and field ownership.
+- [Argo CD — Sync Phases and Waves](https://argo-cd.readthedocs.io/en/stable/user-guide/sync-waves/): resource ordering, hooks, and release tasks.
+- [Argo CD — ApplicationSet](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/): managing multiple Applications with templates/generators.
+- [Kubernetes — Kustomize](https://kubernetes.io/docs/tasks/manage-kubernetes-objects/kustomization/): base/overlays and resource rendering.
+- [Flux — GitOps Toolkit](https://fluxcd.io/flux/): alternative GitOps controller when needed.
 
-*Tài liệu này phục vụ bước viết nội dung kiến thức, chưa phải vòng kiểm định học thuật/Content QA cuối cùng. Trước khi dùng trong production, xác minh phiên bản Argo CD/ACK One Fleet, cluster/region, quyền RAM/RBAC, add-ons, Image Updater, ACR edition và bảng giá hiện hành.*
-
+*This material serves the knowledge-authoring stage and has not undergone final academic/Content QA review. Before production use, verify Argo CD/ACK One Fleet versions, clusters/regions, RAM/RBAC permissions, add-ons, Image Updater behavior, ACR editions, and current pricing.*

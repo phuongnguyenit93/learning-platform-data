@@ -1,23 +1,23 @@
-# Lỗi biên dịch do phiên bản Java hoặc đường dẫn phụ thuộc
+# Compilation Errors Due to Java Version or Dependency Paths
 
-Khi biên dịch một dự án Java, compiler phải đọc được mã nguồn, dùng đúng bộ quy tắc ngôn ngữ và tìm thấy các lớp mà mã nguồn tham chiếu. Nếu JDK được chọn không tương thích với cấu hình source/target, hoặc dependency không có trên classpath/module path, build có thể thất bại dù mã nguồn không có lỗi logic.
+When compiling a Java project, the compiler must be able to read the source code, apply the right language rules, and locate the classes referenced by the source code. If the selected JDK is incompatible with the source/target configuration, or a dependency is missing from the classpath/module path, the build can fail even when the source code has no logic errors.
 
-Những lỗi này thường xuất hiện dưới dạng `invalid source release`, `release version ... not supported`, `class file has wrong version`, `package ... does not exist`, `cannot find symbol` hoặc `module not found`. Các thông báo có vẻ giống nhau nhưng nguyên nhân khác nhau. Cần xác định compiler nào đang chạy, phiên bản Java mà dự án yêu cầu, cấu hình build đang áp dụng và đường dẫn nào được dùng để tìm dependency.
+These errors often appear as `invalid source release`, `release version ... not supported`, `class file has wrong version`, `package ... does not exist`, `cannot find symbol`, or `module not found`. The messages may look similar, yet their causes differ. You need to identify which compiler is running, which Java version the project requires, which build configuration is active, and which path is used to locate dependencies.
 
-Bài học này trình bày cách chẩn đoán hai nhóm nguyên nhân chính: **không tương thích phiên bản Java** và **không phân giải được dependency trên compile path**. Ví dụ sử dụng Gradle và Maven, đồng thời phân biệt lỗi biên dịch với lỗi chỉ xuất hiện khi chạy ứng dụng.
+This lesson explains how to diagnose the two main groups of causes: **Java version incompatibility** and **unresolved dependencies on the compile path**. Examples use Gradle and Maven, while also distinguishing compilation errors from errors that only appear at runtime.
 
-## 1. Compiler cần những gì để biên dịch mã Java?
+## 1. What Does the Compiler Need to Compile Java Code?
 
-Để biên dịch một file Java, `javac` cần ít nhất:
+To compile a Java file, `javac` needs at least:
 
-- Mã nguồn có cú pháp hợp lệ.
-- Một phiên bản compiler hiểu cú pháp và tính năng ngôn ngữ được sử dụng.
-- Các lớp JDK/API nền tảng tương ứng với phiên bản Java mục tiêu.
-- Các dependency cần thiết trên compile classpath hoặc module path.
-- Các annotation processor và mã sinh ra nếu dự án sử dụng chúng.
-- Các tùy chọn compiler phù hợp như encoding, source/release, lint và processor path.
+- Syntactically valid source code.
+- A compiler version that understands the syntax and language features used.
+- Core JDK/API classes corresponding to the target Java version.
+- Required dependencies on the compile classpath or module path.
+- Annotation processors and generated sources if the project uses them.
+- Appropriate compiler options such as encoding, source/release, lint, and processor path.
 
-Ví dụ:
+Example:
 
 ```java
 package com.example.order;
@@ -32,9 +32,9 @@ public class OrderJsonReader {
 }
 ```
 
-Để biên dịch lớp này, compiler phải nhìn thấy `ObjectMapper` từ Jackson trên compile classpath, nhìn thấy `Order` trong source output hoặc dependency phù hợp, và hiểu mọi cú pháp Java được dùng. Nếu Jackson chỉ xuất hiện trên runtime classpath mà không có compile classpath, import sẽ không được giải quyết.
+To compile this class, the compiler must see `ObjectMapper` from Jackson on the compile classpath, see `Order` in the source output or an appropriate dependency, and understand all Java syntax used. If Jackson only appears on the runtime classpath without being on the compile classpath, the import will not be resolved.
 
-Có thể hình dung:
+You can picture it as:
 
 ```text
 Java source
@@ -52,24 +52,24 @@ Java source
   .class files
 ```
 
-Nếu một thành phần không phù hợp, compiler dừng trước khi tạo được bytecode đầy đủ.
+If any component does not match, the compiler stops before producing complete bytecode.
 
-## 2. Phân biệt JDK, JVM, javac và Java runtime
+## 2. Distinguishing JDK, JVM, javac, and Java Runtime
 
-Các khái niệm thường bị gọi chung là “Java version”, nhưng chúng có vai trò khác nhau:
+These concepts are often lumped together as "Java version", yet they serve different roles:
 
-| Thành phần | Vai trò |
+| Component | Role |
 |---|---|
-| JDK (Java Development Kit) | Bộ công cụ phát triển, bao gồm compiler và các công cụ JDK |
-| `javac` | Java compiler, chuyển mã nguồn `.java` thành bytecode `.class` |
-| JVM | Máy ảo thực thi bytecode |
-| Java runtime | Môi trường chạy ứng dụng, bao gồm JVM và các thư viện runtime cần thiết |
-| Java toolchain | Cấu hình build tool chọn JDK/compiler phù hợp cho task compile/test/javadoc |
-| Java release target | Mức Java mà bytecode/API đầu ra phải tương thích theo cấu hình compiler |
+| JDK (Java Development Kit) | Development kit, including the compiler and JDK tools |
+| `javac` | Java compiler, converting `.java` source code into `.class` bytecode |
+| JVM | Virtual machine that executes bytecode |
+| Java runtime | Environment for running the application, including the JVM and required runtime libraries |
+| Java toolchain | Build tool configuration selecting an appropriate JDK/compiler for compile/test/javadoc tasks |
+| Java release target | The Java level that output bytecode/APIs must be compatible with per compiler configuration |
 
-Máy có thể cài nhiều JDK. `java` trên `PATH` có thể đến từ một JDK, trong khi Gradle daemon hoặc Maven lại chạy bằng một JDK khác. Gradle còn có thể dùng toolchain riêng để biên dịch. Vì vậy, chỉ chạy `java -version` chưa đủ để biết compiler thực tế mà task đang sử dụng.
+A machine can have multiple JDKs installed. `java` on `PATH` may come from one JDK, while the Gradle daemon or Maven runs on a different JDK. Gradle can also use a separate toolchain for compilation. Therefore, running `java -version` alone is not enough to know the actual compiler a task is using.
 
-Ví dụ:
+Example:
 
 ```text
 java -version       -> JDK 21
@@ -78,79 +78,79 @@ Gradle daemon       -> JDK 17
 Java compile toolchain -> JDK 21
 ```
 
-Trong cấu hình như trên, Gradle daemon và compiler có thể chạy trên JDK khác nhau. Điều này không nhất thiết là lỗi nếu phiên bản Gradle hỗ trợ JVM chạy daemon đó và toolchain được cấu hình đúng.
+In a setup like this, the Gradle daemon and the compiler can run on different JDKs. This is not necessarily an error if the Gradle version supports running its daemon on that JVM and the toolchain is configured properly.
 
-## 3. Hiểu `source`, `target` và `--release`
+## 3. Understanding `source`, `target`, and `--release`
 
-Ba khái niệm này thường bị nhầm lẫn khi build thất bại do phiên bản Java.
+These three concepts are often confused when builds fail due to Java versions.
 
 ### 3.1. `source`
 
-`source` xác định phiên bản cú pháp/ngôn ngữ Java mà compiler chấp nhận. Ví dụ, source 17 cho phép compiler xử lý các tính năng ngôn ngữ thuộc Java 17 theo quy tắc tương ứng.
+`source` specifies the Java syntax/language level accepted by the compiler. For instance, source 17 lets the compiler process Java 17 language features according to the corresponding rules.
 
 ### 3.2. `target`
 
-`target` xác định phiên bản định dạng bytecode mà compiler tạo ra. Ví dụ, target 17 tạo class file dành cho JVM tương thích với Java 17.
+`target` specifies the bytecode format version produced by the compiler. For example, target 17 generates class files for a JVM compatible with Java 17.
 
-Chỉ đặt `source` và `target` không luôn bảo đảm mã nguồn chỉ sử dụng API có mặt trong Java mục tiêu. Nếu compiler mới biên dịch với source/target cũ nhưng vẫn nhìn thấy API mới của JDK hiện tại, mã có thể biên dịch rồi lỗi khi chạy trên runtime cũ.
+Setting only `source` and `target` does not always guarantee that source code only uses APIs present in the target Java release. If a newer compiler compiles with older source/target yet still sees new APIs of the current JDK, the code can compile and then fail when running on an older runtime.
 
 ### 3.3. `--release`
 
-`--release` (có từ JDK 9) kết hợp việc chọn mức ngôn ngữ, bytecode và tập API Java SE phù hợp với release được chỉ định. Khi có thể, đây thường là lựa chọn rõ ràng hơn cho ứng dụng cần tương thích với một Java release cụ thể.
+`--release` (available since JDK 9) combines selecting the language level, bytecode version, and the Java SE API set matching the specified release. When available, this is usually the clearer choice for applications needing compatibility with a specific Java release.
 
-Ví dụ dùng JDK 21 nhưng tạo output nhắm tới Java 17:
+Example using JDK 21 while producing output targeting Java 17:
 
 ```bash
 javac --release 17 -d out src/main/java/com/example/App.java
 ```
 
-Compiler kiểm tra rằng mã sử dụng cú pháp và API phù hợp với Java 17, rồi tạo bytecode có thể chạy trên runtime Java 17 tương thích. Điều này không có nghĩa mọi thư viện bên ngoài tự động tương thích Java 17; dependency cũng phải có bytecode/API phù hợp.
+The compiler verifies that the code uses syntax and APIs compatible with Java 17, then emits bytecode runnable on a compatible Java 17 runtime. This does not mean every external library automatically becomes compatible with Java 17; dependencies must also have compatible bytecode/APIs.
 
-### 3.4. Bảng so sánh
+### 3.4. Comparison table
 
-| Tùy chọn | Kiểm soát | Giới hạn |
+| Option | Controls | Limitations |
 |---|---|---|
-| `-source` | Cú pháp/ngôn ngữ Java | Không tự giới hạn toàn bộ API JDK nhìn thấy |
-| `-target` | Phiên bản bytecode đầu ra | Không tự bảo đảm chỉ dùng API của release mục tiêu |
-| `--release` | Ngôn ngữ, bytecode và API Java SE của release mục tiêu | Chỉ hỗ trợ release mà JDK compiler có thể nhắm tới; không kiểm soát API của dependency bên ngoài |
+| `-source` | Java syntax/language level | Does not automatically restrict the full visible JDK API |
+| `-target` | Output bytecode version | Does not automatically ensure only target release APIs are used |
+| `--release` | Language, bytecode, and Java SE API of the target release | Supports only releases the JDK compiler can target; does not control external dependency APIs |
 
-Không nên đặt `source` hoặc `target` cao hơn khả năng của JDK compiler đang chạy. Ví dụ compiler JDK 11 không thể tạo bytecode Java 17 chỉ vì build script đặt `targetCompatibility = 17`.
+Do not set `source` or `target` higher than what the running JDK compiler supports. For instance, a JDK 11 compiler cannot emit Java 17 bytecode just because the build script sets `targetCompatibility = 17`.
 
-## 4. Nhận diện lỗi phiên bản Java qua thông báo compiler
+## 4. Identifying Java Version Errors from Compiler Messages
 
 ### 4.1. `invalid source release: 17`
 
-Thông báo này thường có nghĩa compiler đang được gọi không hỗ trợ source level 17. Một tình huống phổ biến là build dùng JDK 11 nhưng cấu hình yêu cầu source 17.
+This message usually means the invoked compiler does not support source level 17. A common situation is a build running on JDK 11 while configuration requests source 17.
 
-Kiểm tra:
+Check:
 
 ```bash
 java -version
 javac -version
 ```
 
-Sau đó kiểm tra JDK thực tế mà Gradle/Maven dùng. Nếu dự án yêu cầu Java 17, cần chọn compiler JDK đủ mới hoặc điều chỉnh mục tiêu về release phù hợp với yêu cầu dự án.
+Then check the actual JDK used by Gradle/Maven. If the project requires Java 17, select a sufficiently recent compiler JDK or adjust the target to match project requirements.
 
 ### 4.2. `release version 17 not supported`
 
-Đây cũng thường là dấu hiệu compiler JDK không hỗ trợ release được yêu cầu. Ví dụ, cấu hình Maven `maven.compiler.release=17` nhưng Maven đang chạy bằng JDK 11.
+This is also usually a sign that the compiler JDK does not support the requested release. For example, Maven is configured with `maven.compiler.release=17` while Maven is running on JDK 11.
 
-Đừng nhầm thông báo này với việc ứng dụng chạy bằng Java 17 hay 21. Đây là lỗi ở bước compiler không thể thực hiện yêu cầu release đã cấu hình.
+Do not confuse this message with the application running on Java 17 or 21. This is an error in the compiler step failing to fulfill the configured release requirement.
 
-### 4.3. `Source option 5 is no longer supported` hoặc source mặc định quá cũ
+### 4.3. `Source option 5 is no longer supported` or overly old default source
 
-Một số build cũ dùng phiên bản Maven Compiler Plugin cũ hoặc không cấu hình release/source. Plugin có thể truyền source level cũ không còn được JDK mới hỗ trợ.
+Some legacy builds use an old Maven Compiler Plugin version or omit release/source configuration. The plugin may pass an old source level no longer supported by newer JDKs.
 
-Hướng xử lý thường là cập nhật và pin Maven Compiler Plugin phù hợp, sau đó cấu hình `maven.compiler.release` rõ ràng. Không nên chỉ hạ JDK để làm build cũ chạy nếu dự án cần compiler mới hoặc đã dùng API mới.
+The fix is usually to update and pin an appropriate Maven Compiler Plugin version, then configure `maven.compiler.release` explicitly. Do not simply downgrade the JDK to make an old build run if the project needs a newer compiler or already uses newer APIs.
 
-### 4.4. `class file has wrong version` hoặc `UnsupportedClassVersionError`
+### 4.4. `class file has wrong version` or `UnsupportedClassVersionError`
 
-Hai thông báo này liên quan đến class file version nhưng thường xuất hiện ở những thời điểm khác nhau:
+Both messages relate to class file versions, yet typically appear at different times:
 
-- `class file has wrong version` có thể xuất hiện khi compiler hoặc công cụ đọc một dependency `.class` được biên dịch bằng Java mới hơn mức nó hỗ trợ.
-- `UnsupportedClassVersionError` thường xuất hiện lúc JVM nạp class có bytecode mới hơn JVM hiện tại có thể chạy.
+- `class file has wrong version` can appear when the compiler or a tool reads a dependency `.class` compiled with a newer Java version than it supports.
+- `UnsupportedClassVersionError` typically appears when the JVM loads a class with newer bytecode than the current JVM can execute.
 
-Ví dụ một số class file major version phổ biến:
+Examples of common class file major versions:
 
 | Java release | Class file major version |
 |---|---:|
@@ -159,23 +159,23 @@ Ví dụ một số class file major version phổ biến:
 | Java 17 | 61 |
 | Java 21 | 65 |
 
-Nếu runtime Java 11 gặp class file major 61, dependency hoặc ứng dụng đó cần runtime Java 17 trở lên. Nếu compiler JDK 11 đọc một dependency được biên dịch bằng Java 17, có thể gặp lỗi phiên bản class file trong lúc compile.
+If a Java 11 runtime encounters class file major 61, that dependency or application requires Java 17 or newer at runtime. If a JDK 11 compiler reads a dependency compiled with Java 17, a class file version error can occur during compilation.
 
-Hãy xác định class nào có version không tương thích. Đó có thể là class của chính ứng dụng, dependency bên ngoài, annotation processor hoặc plugin chạy trong JVM build.
+Identify which class has the incompatible version. It could be an application class, an external dependency, an annotation processor, or a plugin running inside the build JVM.
 
-### 4.5. Compiler JDK và runtime JDK khác nhau
+### 4.5. Compiler JDK and runtime JDK differ
 
-Có thể biên dịch thành công bằng JDK 21 nhưng chạy thất bại trên JDK 17 nếu build tạo bytecode/API yêu cầu Java 21. Ngược lại, có thể dùng JDK 21 để biên dịch với `--release 17`, rồi chạy trên Java 17 nếu toàn bộ dependency cũng tương thích.
+Code can compile successfully with JDK 21 yet fail to run on JDK 17 if the build produces bytecode/APIs requiring Java 21. Conversely, you can use JDK 21 to compile with `--release 17`, then run on Java 17 provided all dependencies are also compatible.
 
-Luôn phân biệt ba câu hỏi:
+Always distinguish three questions:
 
-1. JDK nào chạy Gradle/Maven?
-2. JDK nào chạy compiler/test task?
-3. Java release thấp nhất mà artifact phải hỗ trợ là bao nhiêu?
+1. Which JDK runs Gradle/Maven?
+2. Which JDK runs compiler/test tasks?
+3. What is the lowest Java release the artifact must support?
 
-## 5. Kiểm tra Java version thực tế trong môi trường build
+## 5. Checking the Actual Java Version in the Build Environment
 
-### 5.1. Kiểm tra từ shell
+### 5.1. Checking from the shell
 
 Linux/macOS:
 
@@ -197,42 +197,42 @@ javac -version
 $env:JAVA_HOME
 ```
 
-Các lệnh trên cho biết executable được shell tìm thấy và biến môi trường hiện tại. Chúng chưa chứng minh build tool đang dùng đúng JDK đó.
+These commands show the executables found by the shell and the current environment variable. They do not prove the build tool is using that exact JDK.
 
-### 5.2. Kiểm tra Gradle JVM
+### 5.2. Checking the Gradle JVM
 
 ```bash
 ./gradlew --version
 ```
 
-Output cho biết Gradle version và JVM đang chạy Gradle. Đây là JVM của Gradle process/daemon theo môi trường hiện tại. Nếu build cấu hình Java toolchain, compiler task có thể dùng JDK khác.
+The output shows the Gradle version and the JVM running Gradle. This is the JVM of the Gradle process/daemon under the current environment. If the build configures a Java toolchain, compiler tasks may use a different JDK.
 
-Các nơi có thể ảnh hưởng JVM chạy Gradle gồm:
+Places that can affect the JVM running Gradle include:
 
-- `JAVA_HOME` và `PATH`.
-- `org.gradle.java.home` trong `gradle.properties`.
-- Gradle JVM được chọn trong IDE.
-- Wrapper/Gradle version và giới hạn JVM tương thích của chính Gradle.
+- `JAVA_HOME` and `PATH`.
+- `org.gradle.java.home` in `gradle.properties`.
+- Gradle JVM selected in the IDE.
+- Wrapper/Gradle version and Gradle's own JVM compatibility limits.
 
-IDE có thể dùng Gradle JVM riêng với terminal. Vì vậy, nếu build chạy được trong terminal nhưng lỗi trong IDE (hoặc ngược lại), hãy so sánh Gradle JVM được chọn ở cả hai nơi.
+An IDE may use a different Gradle JVM from the terminal. Therefore, if a build works in the terminal yet fails in the IDE (or vice versa), compare the Gradle JVM selected in both places.
 
-### 5.3. Kiểm tra Maven JVM
+### 5.3. Checking the Maven JVM
 
 ```bash
 ./mvnw --version
 ```
 
-Maven hiển thị Java version và Java home mà Maven process sử dụng. Đây là thông tin quan trọng khi compiler plugin mặc định dùng compiler từ JDK chạy Maven.
+Maven prints the Java version and Java home used by the Maven process. This is important because the compiler plugin defaults to using the compiler from the JDK running Maven.
 
-Nếu Maven được cấu hình dùng toolchain hoặc fork compiler riêng, cần kiểm tra JDK được chọn bởi cơ chế đó nữa. `mvnw --version` không tự chứng minh mọi plugin fork đều dùng cùng JDK.
+If Maven is configured to use a toolchain or fork a separate compiler, you also need to check the JDK selected by that mechanism. `mvnw --version` alone does not prove every forked plugin uses the same JDK.
 
-### 5.4. Kiểm tra Java toolchain
+### 5.4. Checking Java toolchains
 
-Gradle có thể chọn JDK theo cấu hình toolchain. Maven có thể dùng Maven Toolchains Plugin và file `toolchains.xml`. Vì vậy, cần đọc build configuration để xác định compiler thực tế thay vì chỉ nhìn `JAVA_HOME`.
+Gradle can select a JDK via toolchain configuration. Maven can use the Maven Toolchains Plugin and `toolchains.xml`. Thus, read the build configuration to determine the actual compiler rather than looking only at `JAVA_HOME`.
 
-## 6. Cấu hình Java toolchain trong Gradle
+## 6. Configuring Java Toolchains in Gradle
 
-### 6.1. Chọn JDK cho project
+### 6.1. Selecting a JDK for the project
 
 Kotlin DSL:
 
@@ -262,11 +262,11 @@ java {
 }
 ```
 
-Toolchain yêu cầu Gradle chọn JDK có version phù hợp cho các task Java được hỗ trợ. JDK có thể được tìm thấy trên máy hoặc được provision tự động nếu build đã cấu hình resolver phù hợp và chính sách môi trường cho phép.
+Toolchains tell Gradle to select a JDK with a matching version for supported Java tasks. The JDK can be discovered locally on the machine or provisioned automatically if the build has an appropriate resolver configured and environment policy allows it.
 
-### 6.2. Đặt release target rõ ràng
+### 6.2. Setting an explicit release target
 
-Nếu build dùng JDK 21 để compile nhưng cần hỗ trợ runtime Java 17, có thể cấu hình toolchain và release riêng:
+If the build uses JDK 21 to compile yet needs to support a Java 17 runtime, you can configure the toolchain and release separately:
 
 ```kotlin
 java {
@@ -280,40 +280,40 @@ tasks.withType<JavaCompile>().configureEach {
 }
 ```
 
-Ở ví dụ này, toolchain chọn compiler JDK 21, còn `options.release` yêu cầu compiler tuân thủ Java 17 cho ngôn ngữ, bytecode và API Java SE. Dependency bên ngoài vẫn cần được kiểm tra compatibility với Java 17.
+In this example, the toolchain selects a JDK 21 compiler, while `options.release` instructs the compiler to conform to Java 17 for language, bytecode, and Java SE APIs. External dependencies must still be checked for Java 17 compatibility.
 
-Nếu mục tiêu là compile và chạy trên Java 21, có thể đặt cả toolchain và release là 21 hoặc để cấu hình tương ứng theo chính sách build. Điều quan trọng là chọn có chủ đích, tránh để source/target mặc định không rõ ràng.
+If the goal is to compile and run on Java 21, set both toolchain and release to 21 or configure accordingly per build policy. The important thing is choosing deliberately and avoiding unclear default source/target settings.
 
-### 6.3. Gradle daemon JVM không phải luôn là compiler JDK
+### 6.3. Gradle daemon JVM is not always the compiler JDK
 
-Toolchain giúp tách JDK chạy Gradle khỏi JDK dùng cho Java compilation. Ví dụ Gradle daemon có thể chạy trên JDK 17 trong khi JavaCompile dùng JDK 21. Tuy nhiên, Gradle version vẫn có yêu cầu riêng về JVM có thể chạy chính Gradle; toolchain không làm một Gradle version cũ tự chạy được trên mọi JDK mới.
+Toolchains separate the JDK running Gradle from the JDK used for Java compilation. For instance, the Gradle daemon can run on JDK 17 while JavaCompile uses JDK 21. However, a Gradle version still has its own requirements on which JVM can run Gradle itself; toolchains do not allow an old Gradle version to run on every newer JDK.
 
-Khi gặp lỗi tương thích, hãy kiểm tra cả:
+When encountering compatibility errors, check all of:
 
-- Gradle Wrapper version và JVM chạy Gradle.
-- Toolchain JDK được chọn.
-- `options.release`, `sourceCompatibility` và `targetCompatibility`.
-- JDK mà test worker hoặc plugin fork process sử dụng nếu được cấu hình riêng.
+- Gradle Wrapper version and the JVM running Gradle.
+- Selected toolchain JDK.
+- `options.release`, `sourceCompatibility`, and `targetCompatibility`.
+- The JDK used by test workers or forked plugin processes if configured separately.
 
-### 6.4. Kiểm tra toolchain được phát hiện
+### 6.4. Checking discovered toolchains
 
-Gradle có thể tự tìm JDK theo các installation path và cấu hình toolchain resolver. Nếu không tìm thấy JDK phù hợp, task có thể báo không tìm thấy toolchain.
+Gradle can locate JDKs via installation paths and toolchain resolver configurations. If no matching JDK is found, tasks may report no matching toolchain.
 
-Hướng xử lý:
+Troubleshooting steps:
 
-1. Xác định project yêu cầu Java release nào.
-2. Kiểm tra JDK tương ứng đã cài chưa.
-3. Kiểm tra Gradle có nhận diện installation path không.
-4. Kiểm tra cấu hình auto-download/resolver nếu dự án dùng provision toolchain.
-5. Xác nhận môi trường CI có quyền tải hoặc đã cài JDK cần thiết.
+1. Determine which Java release the project requires.
+2. Check whether the corresponding JDK is installed.
+3. Check whether Gradle detects the installation path.
+4. Check auto-download/resolver configuration if the project uses toolchain provisioning.
+5. Confirm the CI environment has permission to download or already has the required JDK installed.
 
-Không nên đổi version Java của dự án chỉ để khớp JDK ngẫu nhiên có sẵn trên máy. Hãy đối chiếu yêu cầu runtime và chính sách hỗ trợ của dự án.
+Do not change the project's Java version just to match whatever JDK happens to be installed on a machine. Cross-check the project's runtime requirements and support policy.
 
-## 7. Cấu hình compiler trong Maven
+## 7. Configuring the Compiler in Maven
 
-### 7.1. Dùng `maven.compiler.release`
+### 7.1. Using `maven.compiler.release`
 
-Ví dụ trong `pom.xml`:
+Example in `pom.xml`:
 
 ```xml
 <properties>
@@ -334,24 +334,24 @@ Ví dụ trong `pom.xml`:
 </build>
 ```
 
-`release` yêu cầu compiler tạo bytecode và giới hạn API Java SE theo release mục tiêu. Cần dùng JDK compiler hỗ trợ release đó. Ví dụ muốn release 17 thì Maven phải dùng compiler JDK đủ mới để hỗ trợ `--release 17`.
+`release` instructs the compiler to emit bytecode and restrict Java SE APIs to the target release. A compiler JDK supporting that release is required. For example, targeting release 17 requires Maven to use a compiler JDK new enough to support `--release 17`.
 
-### 7.2. Không chỉ đặt `source` và `target`
+### 7.2. Do not set only `source` and `target`
 
-Cấu hình cũ thường có:
+Legacy configurations often contain:
 
 ```xml
 <maven.compiler.source>17</maven.compiler.source>
 <maven.compiler.target>17</maven.compiler.target>
 ```
 
-Hai thuộc tính này điều khiển source và target, nhưng không có đầy đủ bảo đảm API như `release`. Với JDK 9 trở lên, ưu tiên cấu hình release khi mục tiêu là tương thích với một Java release cụ thể.
+These two properties control source and target, yet lack the full API guarantees of `release`. For JDK 9 and newer, prefer configuring `release` when the goal is compatibility with a specific Java release.
 
 ### 7.3. Maven Toolchains
 
-Nếu Maven process chạy bằng một JDK nhưng project cần compiler JDK khác, Maven Toolchains Plugin có thể chọn JDK phù hợp cho các plugin hỗ trợ toolchain.
+If the Maven process runs on one JDK while the project needs a different compiler JDK, the Maven Toolchains Plugin can select the proper JDK for toolchain-aware plugins.
 
-File toolchains của người dùng thường được cấu hình tại `~/.m2/toolchains.xml`:
+The user's toolchains file is commonly configured at `~/.m2/toolchains.xml`:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -369,7 +369,7 @@ File toolchains của người dùng thường được cấu hình tại `~/.m2
 </toolchains>
 ```
 
-Ví dụ cấu hình plugin trong POM:
+Example plugin configuration in POM:
 
 ```xml
 <build>
@@ -397,34 +397,34 @@ Ví dụ cấu hình plugin trong POM:
 </build>
 ```
 
-Toolchain selection cần khớp thông tin `provides` và đường dẫn JDK thực tế. Ví dụ trên minh họa cấu trúc; tên vendor và installation path phải được điều chỉnh theo máy/CI. Không commit đường dẫn JDK riêng của một lập trình viên vào POM dùng chung.
+Toolchain selection must match `provides` metadata and an actual JDK path. The example above illustrates the structure; vendor name and installation path must be adapted to the machine/CI. Never commit an individual developer's local JDK path into a shared POM.
 
-### 7.4. Maven JVM và compiler toolchain
+### 7.4. Maven JVM and compiler toolchain
 
-`./mvnw --version` hiển thị JDK chạy Maven. Toolchains có thể chọn JDK khác cho compiler plugin nếu plugin hỗ trợ và cấu hình đúng. Nếu không dùng toolchain, compiler thường lấy từ JDK Maven đang chạy (trừ khi cấu hình fork/executable riêng).
+`./mvnw --version` shows the JDK running Maven. Toolchains can choose a different JDK for the compiler plugin if the plugin supports it and is configured properly. Without toolchains, the compiler usually comes from the JDK running Maven (unless a separate fork/executable is configured).
 
-Khi Maven compile sai version, kiểm tra `JAVA_HOME`, Maven Wrapper, toolchains.xml, compiler plugin version và cấu hình release. Không chỉ nhìn `java -version` trong một terminal khác.
+When Maven compiles with the wrong version, check `JAVA_HOME`, Maven Wrapper, `toolchains.xml`, compiler plugin version, and release configuration. Do not just look at `java -version` in another terminal.
 
-## 8. Đường dẫn phụ thuộc: compile classpath và runtime classpath
+## 8. Dependency Paths: Compile Classpath and Runtime Classpath
 
-Một lỗi biên dịch phổ biến xảy ra khi compiler không tìm thấy class hoặc package mà source import.
+A common compilation error occurs when the compiler cannot find a class or package imported by the source code.
 
 ### 8.1. Compile classpath
 
-Compile classpath chứa các lớp cần thiết để compiler kiểm tra mã nguồn. Ví dụ:
+The compile classpath holds the classes needed for the compiler to check source code. Example:
 
 ```java
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 ```
 
-Để biên dịch được, `slf4j-api` phải có trên compile classpath của source set tương ứng.
+To compile, `slf4j-api` must be present on the compile classpath of the corresponding source set.
 
 ### 8.2. Runtime classpath
 
-Runtime classpath chứa lớp cần thiết khi ứng dụng hoặc test chạy. Một dependency chỉ có trên runtime classpath không nhất thiết có thể được import trong mã nguồn.
+The runtime classpath holds classes needed when the application or tests run. A dependency present only on the runtime classpath cannot necessarily be imported in source code.
 
-Ví dụ Gradle:
+Gradle example:
 
 ```kotlin
 dependencies {
@@ -432,69 +432,69 @@ dependencies {
 }
 ```
 
-Nếu mã nguồn trực tiếp import `org.postgresql.Driver`, khai báo `runtimeOnly` có thể không đủ cho compilation. Nếu chỉ JDBC API được dùng trong source và driver được nạp ở runtime, `runtimeOnly` có thể là lựa chọn phù hợp.
+If source code directly imports `org.postgresql.Driver`, declaring `runtimeOnly` may be insufficient for compilation. If only JDBC APIs are used in source and the driver is loaded at runtime, `runtimeOnly` may be the right choice.
 
-### 8.3. Các configuration Gradle thường gặp
+### 8.3. Common Gradle configurations
 
-| Configuration | Mục đích khái quát |
+| Configuration | General purpose |
 |---|---|
-| `implementation` | Dependency cần cho compile/runtime của module nhưng không công bố như API compile cho consumer của Java Library |
-| `api` | Dependency được công bố trên compile API của library consumer |
-| `compileOnly` | Cần để biên dịch nhưng không tự đưa vào runtime của module |
-| `runtimeOnly` | Cần khi chạy, không cần để biên dịch source trực tiếp |
-| `testImplementation` | Dependency dùng để biên dịch và chạy test |
-| `testRuntimeOnly` | Dependency chỉ cần khi thực thi test |
-| `annotationProcessor` | Processor được dùng trong quá trình biên dịch source set chính |
-| `testAnnotationProcessor` | Processor được dùng khi biên dịch test source set |
+| `implementation` | Dependency needed for module compile/runtime, not exposed as compile API to Java Library consumers |
+| `api` | Dependency exposed on the compile API of library consumers |
+| `compileOnly` | Needed for compilation, not automatically added to the module's runtime |
+| `runtimeOnly` | Needed at runtime, not needed to compile source directly |
+| `testImplementation` | Dependency used to compile and run tests |
+| `testRuntimeOnly` | Dependency needed only when executing tests |
+| `annotationProcessor` | Processor used during compilation of the main source set |
+| `testAnnotationProcessor` | Processor used during compilation of the test source set |
 
-Tên configuration có thể khác khi project dùng plugin hoặc source set tùy chỉnh. Hãy kiểm tra configuration thực tế thay vì giả định mọi project có cùng cấu trúc.
+Configuration names may vary when a project uses plugins or custom source sets. Inspect actual configurations rather than assuming every project shares the exact same layout.
 
-### 8.4. Scope Maven thường gặp
+### 8.4. Common Maven scopes
 
-| Scope | Compile của project | Runtime của project | Test |
+| Scope | Project compile | Project runtime | Test |
 |---|---|---|---|
-| `compile` (mặc định) | Có | Có | Có |
-| `provided` | Có | Không được cung cấp bởi runtime của ứng dụng theo scope này | Có |
-| `runtime` | Không dùng để biên dịch source chính | Có | Có |
-| `test` | Không | Không | Có |
-| `system` | Có theo đường dẫn cục bộ cấu hình | Theo semantics của scope nhưng phụ thuộc file cục bộ | Có |
+| `compile` (default) | Yes | Yes | Yes |
+| `provided` | Yes | Not provided by application runtime under this scope | Yes |
+| `runtime` | Not used to compile main source | Yes | Yes |
+| `test` | No | No | Yes |
+| `system` | Yes via configured local path | Per scope semantics, depends on local file | Yes |
 
-`system` thường không được khuyến khích vì tạo phụ thuộc vào file cục bộ và khó tái lập. Nên dùng repository và dependency metadata thông thường.
+`system` is generally discouraged because it introduces dependence on local files and hurts reproducibility. Use standard repositories and dependency metadata.
 
-## 9. Chẩn đoán `package ... does not exist`
+## 9. Diagnosing `package ... does not exist`
 
-Thông báo ví dụ:
+Example message:
 
 ```text
 error: package com.fasterxml.jackson.databind does not exist
 import com.fasterxml.jackson.databind.ObjectMapper;
 ```
 
-Compiler không tìm thấy package chứa `ObjectMapper`. Các nguyên nhân có thể gồm:
+The compiler cannot find the package containing `ObjectMapper`. Possible causes include:
 
-- Chưa khai báo dependency.
-- Sai `groupId`, `artifactId` hoặc version.
-- Dependency được khai báo ở configuration không nằm trên compile classpath.
-- Dependency chỉ được khai báo trong một module khác nhưng module hiện tại không phụ thuộc vào module đó.
-- Repository không có artifact hoặc không được cấu hình.
-- Dependency bị exclude hoặc resolution rule thay thế.
-- Build đang chạy offline và artifact chưa có trong cache.
-- Source set hoặc module path được cấu hình khác với dự kiến.
+- Dependency not declared.
+- Wrong `groupId`, `artifactId`, or version.
+- Dependency declared in a configuration not on the compile classpath.
+- Dependency declared only in another module while the current module does not depend on it.
+- Repository lacks the artifact or is not configured.
+- Dependency was excluded or replaced by a resolution rule.
+- Build is running offline and the artifact is not cached.
+- Source set or module path is configured differently than expected.
 
-Quy trình kiểm tra:
+Inspection steps:
 
-1. Tìm tên class/package được import và xác định artifact cung cấp nó.
-2. Xác nhận dependency có trong build file của đúng module.
-3. Kiểm tra configuration/scope có cung cấp compile visibility.
-4. Xem dependency graph hoặc compile classpath.
-5. Kiểm tra repository, credentials, network và cache.
-6. Kiểm tra exclusion, constraint và dependency substitution nếu artifact vẫn không xuất hiện.
+1. Look up the imported class/package name and identify the artifact providing it.
+2. Confirm the dependency is in the build file of the right module.
+3. Check whether the configuration/scope grants compile visibility.
+4. Inspect the dependency graph or compile classpath.
+5. Check repositories, credentials, network, and cache.
+6. Check exclusions, constraints, and dependency substitutions if the artifact still does not appear.
 
-Đừng vội thêm cùng dependency vào mọi module. Chỉ khai báo tại module có source trực tiếp cần API đó, hoặc công bố nó qua API khi kiểu của dependency xuất hiện trong public API.
+Do not rush to add the same dependency to every module. Declare it only in modules whose sources directly require that API, or expose it via `api` when types from the dependency appear in the public API.
 
-## 10. Chẩn đoán `cannot find symbol`
+## 10. Diagnosing `cannot find symbol`
 
-Ví dụ:
+Example:
 
 ```text
 error: cannot find symbol
@@ -504,37 +504,37 @@ error: cannot find symbol
   location: class OrderJsonReader
 ```
 
-Thông báo này có thể do dependency thiếu, nhưng cũng có thể do lỗi tên hoặc phạm vi mã nguồn. Kiểm tra:
+This message can result from a missing dependency, yet can also be a naming or source-scope error. Check:
 
-- Class/method/field có tồn tại trong version dependency đang dùng không?
-- Import có đúng package và đúng chữ hoa/thường không?
-- Module hiện tại có compile dependency cần thiết không?
-- Có dùng nhầm API chỉ xuất hiện ở version mới hơn không?
-- Generated source có được tạo trước compile không?
-- Source set có chứa file khai báo class đó không?
-- Nếu class thuộc module khác, package có được export và module có `requires` đúng không?
+- Does the class/method/field exist in the dependency version being used?
+- Is the import package and capitalization exact?
+- Does the current module have the required compile dependency?
+- Are you accidentally using an API introduced only in a newer version?
+- Were generated sources created before compilation?
+- Does the source set include the file declaring that class?
+- If the class belongs to another module, is the package exported and does the module have the proper `requires`?
 
-Nếu dependency đã có nhưng class không tồn tại trong version đó, compiler vẫn báo không tìm thấy symbol. Khi đó cần xác định API được thêm từ version nào và chọn version tương thích, thay vì chỉ thêm một repository khác.
+If the dependency is present yet the class does not exist in that version, the compiler still reports cannot find symbol. In that case, identify which version introduced the API and select a compatible version rather than just adding another repository.
 
-## 11. Kiểm tra dependency graph với Gradle
+## 11. Inspecting the Dependency Graph with Gradle
 
-### 11.1. Xem compile classpath
+### 11.1. Viewing the compile classpath
 
 ```bash
 ./gradlew :application:dependencies --configuration compileClasspath
 ```
 
-Lệnh này hiển thị dependency graph của compile classpath trong project `application`. Kiểm tra artifact có xuất hiện hay không và version nào được chọn.
+This command prints the dependency graph of the compile classpath in project `application`. Check whether the artifact appears and which version is selected.
 
-Đối với test:
+For tests:
 
 ```bash
 ./gradlew :application:dependencies --configuration testCompileClasspath
 ```
 
-Nếu lỗi chỉ xảy ra khi biên dịch test, hãy xem configuration test thay vì chỉ kiểm tra compile classpath của source chính.
+If the error occurs only when compiling tests, inspect the test configuration instead of checking only the main source compile classpath.
 
-### 11.2. Truy tìm một dependency cụ thể
+### 11.2. Tracing a specific dependency
 
 ```bash
 ./gradlew :application:dependencyInsight \
@@ -542,46 +542,46 @@ Nếu lỗi chỉ xảy ra khi biên dịch test, hãy xem configuration test th
     --configuration compileClasspath
 ```
 
-`dependencyInsight` cho biết dependency được yêu cầu từ đâu, constraint nào tác động và vì sao Gradle chọn version đó. Đây là công cụ hữu ích khi dependency có mặt nhưng version được chọn không chứa API mà source cần.
+`dependencyInsight` shows where the dependency was requested from, which constraints apply, and why Gradle selected that version. This is useful when the dependency is present yet the chosen version lacks the API needed by source code.
 
-### 11.3. Kiểm tra repository và offline mode
+### 11.3. Checking repositories and offline mode
 
-Nếu artifact không tải được, xem repository được cấu hình trong Settings/project, thông báo resolution và network. Build chạy với `--offline` chỉ sử dụng artifact/metadata đã có trong cache phù hợp. Nếu dependency chưa từng được tải, offline mode có thể làm resolution thất bại.
+If the artifact cannot be downloaded, check repositories configured in Settings/project, resolution messages, and network. A build running with `--offline` uses only artifacts/metadata already in the appropriate cache. If the dependency was never downloaded, offline mode can cause resolution to fail.
 
-Không nên khắc phục lỗi resolution bằng cách xóa cache ngay lập tức. Trước tiên hãy đọc thông báo, xác nhận tọa độ, repository và trạng thái mạng. Xóa cache có thể làm mất bằng chứng và buộc tải lại toàn bộ dependency.
+Do not fix resolution errors by deleting the cache immediately. First read the message, confirm coordinates, repositories, and network status. Deleting the cache can destroy evidence and force re-downloading all dependencies.
 
-## 12. Kiểm tra dependency với Maven
+## 12. Inspecting Dependencies with Maven
 
-### 12.1. Xem dependency tree
+### 12.1. Viewing the dependency tree
 
 ```bash
 ./mvnw -pl application dependency:tree
 ```
 
-Dependency tree cho biết dependency trực tiếp và bắc cầu, version, scope và các nhánh bị loại do mediation/exclusion. Nếu lỗi compile, chú ý các dependency có scope `compile` và dependency được quản lý từ parent/BOM.
+The dependency tree shows direct and transitive dependencies, versions, scopes, and branches omitted by mediation/exclusions. For compilation errors, pay attention to dependencies with `compile` scope and dependencies managed by a parent/BOM.
 
-Có thể lọc theo artifact:
+You can filter by artifact:
 
 ```bash
 ./mvnw -pl application dependency:tree \
     -Dincludes=com.fasterxml.jackson.core:jackson-databind
 ```
 
-Nếu artifact không xuất hiện, kiểm tra POM của đúng module, parent, profile và dependency management.
+If the artifact does not appear, check the POM of the exact module, parent, profiles, and dependency management.
 
-### 12.2. Xem effective POM
+### 12.2. Viewing the effective POM
 
 ```bash
 ./mvnw -pl application help:effective-pom
 ```
 
-Effective POM giúp xem cấu hình sau khi Maven áp dụng parent, properties, profiles và plugin management. Điều này hữu ích khi source POM không khai báo trực tiếp compiler release hoặc dependency version mà build vẫn nhận một giá trị khác.
+The effective POM shows the configuration after Maven applies parents, properties, profiles, and plugin management. This helps when the source POM does not directly declare compiler release or dependency versions yet the build receives another value.
 
-### 12.3. Phân biệt `dependencyManagement` và `dependencies`
+### 12.3. Distinguishing `dependencyManagement` and `dependencies`
 
-`dependencyManagement` quản lý version/scope mặc định khi dependency được khai báo. Nó không tự đưa dependency vào compile classpath chỉ vì artifact được liệt kê trong phần quản lý.
+`dependencyManagement` manages default versions/scopes when a dependency is declared. It does not automatically put a dependency onto the compile classpath just because the artifact is listed in the management section.
 
-Ví dụ parent quản lý Jackson:
+Example of a parent managing Jackson:
 
 ```xml
 <dependencyManagement>
@@ -595,7 +595,7 @@ Ví dụ parent quản lý Jackson:
 </dependencyManagement>
 ```
 
-Module muốn sử dụng vẫn phải khai báo:
+The module wanting to use it must still declare:
 
 ```xml
 <dependencies>
@@ -606,66 +606,66 @@ Module muốn sử dụng vẫn phải khai báo:
 </dependencies>
 ```
 
-Nếu chỉ có block `dependencyManagement`, compiler không tự nhìn thấy `ObjectMapper`.
+If only the `dependencyManagement` block is present, the compiler will not automatically see `ObjectMapper`.
 
-## 13. Lỗi version dependency và xung đột API
+## 13. Dependency Version Errors and API Conflicts
 
-### 13.1. Version được chọn không có API mà source sử dụng
+### 13.1. Selected version lacks the API used by source
 
-Source có thể được viết dựa trên API của Jackson 2.17 nhưng dependency graph lại chọn version cũ hơn. Khi đó, compiler báo `cannot find symbol` cho method/class mới.
+Source code might be written against Jackson 2.17 APIs while the dependency graph resolves an older version. The compiler then reports `cannot find symbol` for the new method/class.
 
-Kiểm tra version thực tế được chọn thay vì chỉ nhìn version khai báo ở một file. Gradle có thể chọn version khác do conflict resolution, constraint hoặc platform. Maven có thể chọn version theo dependency mediation và dependency management.
+Check the actual selected version rather than looking only at a version declared in one file. Gradle may pick another version due to conflict resolution, constraints, or platforms. Maven may pick a version through dependency mediation and dependency management.
 
-### 13.2. Dependency conflict không phải lúc nào cũng gây lỗi compile
+### 13.2. Dependency conflicts do not always cause compile errors
 
-Hai thư viện có thể yêu cầu các version khác nhau của cùng một module. Build tool chọn một version theo quy tắc resolution. Nếu API compile tương thích, build vẫn có thể biên dịch; nhưng runtime có thể gặp:
+Two libraries may request different versions of the same module. The build tool selects one version per resolution rules. If the compile API happens to be compatible, the build can still compile; however, runtime may encounter:
 
 - `NoSuchMethodError`.
 - `NoSuchFieldError`.
 - `AbstractMethodError`.
-- Hành vi sai do thay đổi semantics.
+- Incorrect behavior due to semantic changes.
 
-Đây là lý do cần kiểm tra cả compile classpath và runtime classpath. Một lỗi xuất hiện sau khi ứng dụng khởi chạy không nhất thiết là lỗi biên dịch, dù nguyên nhân gốc vẫn có thể là version dependency.
+This is why you need to inspect both the compile classpath and runtime classpath. An error appearing after the application starts is not necessarily a compile bug, even though the root cause may still be a dependency version.
 
-### 13.3. BOM và dependency constraints
+### 13.3. BOMs and dependency constraints
 
-Nếu nhiều module thuộc cùng một release train, dùng BOM/platform hoặc dependency constraints để căn chỉnh version. Tuy nhiên, phải kiểm tra BOM thực sự quản lý artifact cần thiết và project đã import/apply BOM trong configuration phù hợp.
+If multiple modules belong to the same release train, use a BOM/platform or dependency constraints to align versions. However, verify that the BOM actually manages the needed artifact and that the project imported/applied the BOM in the right configuration.
 
-Không nên tự ép version bằng cách ghi version lặp lại trong nhiều module. Cấu hình tập trung giúp giảm lệch version và làm nguyên nhân resolution dễ theo dõi hơn.
+Do not force versions by repeating explicit versions across many modules. Centralized configuration reduces version drift and makes resolution reasons easier to trace.
 
-## 14. Lỗi classpath và module path trong JPMS
+## 14. Classpath and Module Path Errors in JPMS
 
-Java có hai cách tổ chức việc tìm lớp phổ biến:
+Java has two common ways to organize class lookup:
 
-- **Classpath:** các lớp được tìm theo thứ tự classpath; mô hình truyền thống không áp dụng đầy đủ ranh giới module của JPMS.
-- **Module path:** các module được xác định theo tên, khai báo `requires`, `exports` và các quy tắc encapsulation.
+- **Classpath:** classes are searched in classpath order; the traditional model without full JPMS module boundaries.
+- **Module path:** modules are identified by name, declaring `requires`, `exports`, and encapsulation rules.
 
-Nếu dự án có `module-info.java`, lỗi có thể liên quan đến module path thay vì chỉ thiếu JAR trên classpath.
+If a project has `module-info.java`, errors may relate to the module path rather than simply a missing JAR on the classpath.
 
 ### 14.1. `module not found`
 
-Ví dụ:
+Example:
 
 ```text
 error: module not found: com.fasterxml.jackson.databind
     requires com.fasterxml.jackson.databind;
 ```
 
-Compiler không tìm thấy module có tên được yêu cầu trên module path. Kiểm tra:
+The compiler cannot find the requested module name on the module path. Check:
 
-- Dependency JAR có nằm trên module path không?
-- Module name thực tế có đúng không?
-- JAR có `module-info.class` hay được coi là automatic module?
-- `requires` có dùng đúng module name không?
-- Build tool có cấu hình module path thay vì classpath theo ý định không?
+- Is the dependency JAR on the module path?
+- Is the actual module name accurate?
+- Does the JAR have `module-info.class`, or is it treated as an automatic module?
+- Does `requires` use the right module name?
+- Did the build tool configure the module path rather than the classpath as intended?
 
-Tên artifact Maven/Gradle không nhất thiết giống tên module JPMS. Dùng `jar --describe-module --file path/to/library.jar` để xem module name mà JAR công bố hoặc tên automatic module được suy ra.
+Maven/Gradle artifact names are not necessarily the same as JPMS module names. Use `jar --describe-module --file path/to/library.jar` to inspect the module name declared by the JAR or the derived automatic module name.
 
-### 14.2. Package không được export
+### 14.2. Package is not exported
 
-Một module có thể được tìm thấy nhưng package cần dùng không được export. Compiler có thể báo package không được nhìn thấy hoặc package không được export.
+A module may be found yet the needed package is not exported. The compiler may report that the package is not visible or not exported.
 
-Ví dụ:
+Example:
 
 ```java
 module com.example.consumer {
@@ -673,30 +673,30 @@ module com.example.consumer {
 }
 ```
 
-Nếu `com.example.library` không export package `com.example.library.internal`, consumer không thể truy cập package đó như một API module thông thường. Cần dùng public API được export hoặc thay đổi thiết kế module nếu có lý do chính đáng.
+If `com.example.library` does not export package `com.example.library.internal`, the consumer cannot access that package as a normal module API. Use exported public APIs or change the module design if there is a valid reason.
 
-### 14.3. Classpath và module path không thể thay thế tùy tiện
+### 14.3. Classpath and module path are not arbitrarily interchangeable
 
-Một JAR chạy được trên classpath có thể cần điều chỉnh khi đưa lên module path do split package, module name, `requires` hoặc encapsulation. Nếu build báo lỗi liên quan đến module, đừng chỉ thêm JAR vào một danh sách classpath khác mà không xác định dự án đang chạy theo mô hình nào.
+A JAR that works on the classpath may require adjustments when placed on the module path due to split packages, module names, `requires`, or encapsulation. If the build reports module-related errors, do not simply move JARs into another classpath list without determining which model the project runs under.
 
-## 15. Annotation processor và generated source
+## 15. Annotation Processors and Generated Sources
 
-Một số thư viện không chỉ cung cấp API mà còn sinh mã trong quá trình compile. Ví dụ Lombok, MapStruct hoặc processor tạo metamodel.
+Some libraries not only provide APIs, they also generate code during compilation—for example, Lombok, MapStruct, or metamodel-generating processors.
 
-### 15.1. Dấu hiệu lỗi
+### 15.1. Error symptoms
 
-Ví dụ:
+Example:
 
 ```text
 error: cannot find symbol
     return order.getCustomerName();
 ```
 
-Nếu method được kỳ vọng sinh bởi annotation processor nhưng không xuất hiện, nguyên nhân có thể là processor chưa được cấu hình, không tương thích JDK hoặc không chạy ở source set hiện tại.
+If a method expected to be generated by an annotation processor is missing, the cause may be that the processor is not configured, is incompatible with the JDK, or did not run for the current source set.
 
 ### 15.2. Gradle annotation processor configuration
 
-Ví dụ:
+Example:
 
 ```kotlin
 dependencies {
@@ -708,23 +708,23 @@ dependencies {
 }
 ```
 
-Dependency API và processor có vai trò khác nhau. Chỉ khai báo processor như `implementation` không nhất thiết đặt nó đúng annotation processor path mà compiler sử dụng.
+API dependencies and processors have different roles. Declaring a processor only as `implementation` does not necessarily put it on the annotation processor path used by the compiler.
 
-### 15.3. Maven annotation processor
+### 15.3. Maven annotation processors
 
-Maven Compiler Plugin hỗ trợ cấu hình annotation processor và processor path. Cấu hình cụ thể phụ thuộc plugin version và cách project quản lý processor. Nếu dùng `annotationProcessorPaths`, cần bảo đảm processor artifact và version có thể được phân giải.
+Maven Compiler Plugin supports configuring annotation processors and processor paths. Exact configuration depends on the plugin version and how the project manages processors. If using `annotationProcessorPaths`, ensure the processor artifact and version can be resolved.
 
-### 15.4. Kiểm tra output sinh mã
+### 15.4. Inspecting code generation output
 
-Gradle và Maven có thư mục generated source riêng. Kiểm tra task/goal xử lý annotation, processor version và log compiler. Nếu mã sinh ra được commit vào repository, cần xác định quy ước rõ ràng để tránh vừa dùng generated source cũ vừa sinh source mới.
+Gradle and Maven have dedicated generated source directories. Check annotation processing tasks/goals, processor versions, and compiler logs. If generated code is committed to the repository, establish clear conventions to avoid using stale generated sources alongside newly generated ones.
 
-## 16. Lỗi encoding, tên file và package
+## 16. Encoding, Filename, and Package Errors
 
-Không phải mọi lỗi compiler đều do JDK hoặc dependency, nhưng chúng có thể bị nhầm với lỗi đường dẫn.
+Not every compiler error is caused by JDKs or dependencies, yet they can be mistaken for path errors.
 
-### 16.1. Encoding không thống nhất
+### 16.1. Inconsistent encoding
 
-Nếu file được lưu UTF-8 nhưng compiler dùng encoding khác, ký tự ngoài ASCII có thể bị đọc sai hoặc phát sinh lỗi. Nên chỉ định encoding rõ ràng.
+If a file is saved as UTF-8 while the compiler uses a different encoding, non-ASCII characters may be misread or trigger errors. Specify encoding explicitly.
 
 Gradle:
 
@@ -742,55 +742,55 @@ Maven:
 </properties>
 ```
 
-### 16.2. Tên file và public class
+### 16.2. Filenames and public classes
 
-Một public top-level class thường phải nằm trong file có tên tương ứng. Ví dụ `public class OrderService` phải nằm trong `OrderService.java`. Nếu tên file, package hoặc cấu trúc source directory không đúng, compiler có thể báo lỗi dù dependency đầy đủ.
+A public top-level class typically must reside in a file with a matching name. For example, `public class OrderService` must be in `OrderService.java`. If the filename, package, or source directory structure is wrong, the compiler can fail even with complete dependencies.
 
-### 16.3. Package và source root
+### 16.3. Packages and source roots
 
-Build tool cần biết thư mục nào là source root. Nếu file `Order.java` khai báo `package com.example.order` nhưng đặt ngoài source directory hoặc sai cấu trúc package, compile task có thể không tìm thấy nó như mong muốn.
+The build tool needs to know which directory is the source root. If `Order.java` declares `package com.example.order` yet sits outside the source directory or in the wrong package hierarchy, the compile task may fail to locate it as expected.
 
-Kiểm tra source set/source directory trước khi thêm dependency hoặc sửa version Java.
+Check source sets/source directories before adding dependencies or changing Java versions.
 
-## 17. Bảng tra cứu lỗi và hướng xử lý
+## 17. Error Lookup and Troubleshooting Table
 
-| Thông báo | Nguyên nhân thường gặp | Nơi cần kiểm tra đầu tiên |
+| Message | Common cause | Where to check first |
 |---|---|---|
-| `invalid source release: 17` | Compiler JDK quá cũ so với source level | JDK của compiler, toolchain, source/release |
-| `release version 17 not supported` | JDK compiler không hỗ trợ `--release 17` | Maven/Gradle compiler JDK và plugin config |
-| `Source option 5 is no longer supported` | Compiler plugin/config cũ hoặc source mặc định quá thấp | Maven Compiler Plugin và release property |
-| `class file has wrong version` | Dependency/class được biên dịch bằng Java mới hơn compiler có thể đọc | Class file version, JDK compiler, dependency version |
-| `UnsupportedClassVersionError` | Runtime JVM quá cũ so với bytecode | Java runtime trên môi trường chạy |
-| `package ... does not exist` | Dependency không có trên compile path hoặc sai package | Dependency declaration, compileClasspath/scope, repository |
-| `cannot find symbol` | Sai tên/API, dependency/version thiếu hoặc generated source chưa có | Source, dependency graph, annotation processor |
-| `module not found` | Module không có trên module path hoặc sai module name | Module path, `requires`, `jar --describe-module` |
-| `package ... is not visible` | Package không được export hoặc module encapsulation | `module-info.java`, `exports` |
-| `NoSuchMethodError` | Runtime dùng version API không tương thích | Runtime dependency graph và version mediation |
-| `Could not resolve ...` | Repository, tọa độ, credentials, network hoặc variant | Resolution log, repository, dependency metadata |
-| Generated method/class không tồn tại | Annotation processor không chạy hoặc không tương thích | Processor path, plugin, generated source output |
+| `invalid source release: 17` | Compiler JDK is too old for the source level | Compiler JDK, toolchain, source/release |
+| `release version 17 not supported` | Compiler JDK does not support `--release 17` | Maven/Gradle compiler JDK and plugin config |
+| `Source option 5 is no longer supported` | Legacy compiler plugin/config or overly low default source | Maven Compiler Plugin and release property |
+| `class file has wrong version` | Dependency/class compiled with newer Java than compiler can read | Class file version, compiler JDK, dependency version |
+| `UnsupportedClassVersionError` | Runtime JVM is too old for the bytecode | Java runtime in the execution environment |
+| `package ... does not exist` | Dependency missing from compile path or wrong package | Dependency declaration, compileClasspath/scope, repository |
+| `cannot find symbol` | Typo/wrong API, missing dependency/version, or missing generated source | Source, dependency graph, annotation processor |
+| `module not found` | Module missing from module path or wrong module name | Module path, `requires`, `jar --describe-module` |
+| `package ... is not visible` | Package not exported or module encapsulation | `module-info.java`, `exports` |
+| `NoSuchMethodError` | Runtime uses an incompatible API version | Runtime dependency graph and version mediation |
+| `Could not resolve ...` | Repository, coordinates, credentials, network, or variant | Resolution log, repositories, dependency metadata |
+| Generated method/class missing | Annotation processor did not run or is incompatible | Processor path, plugins, generated source output |
 
-Thông báo đầu tiên trong log thường có giá trị chẩn đoán cao hơn các lỗi kéo theo. Khi một dependency không được resolve, compiler có thể báo hàng chục symbol không tìm thấy. Hãy xử lý lỗi gốc trước rồi mới đọc các lỗi còn lại.
+The first message in the log usually carries higher diagnostic value than cascading errors. When one dependency fails to resolve, the compiler can report dozens of missing symbols. Address the root error first before reading the remaining errors.
 
-## 18. Quy trình chẩn đoán lỗi biên dịch theo thứ tự
+## 18. Ordered Compilation Error Diagnostic Workflow
 
-Khi build báo lỗi, có thể làm theo các bước sau:
+When a build reports errors, you can follow these steps:
 
-1. **Xác định task/phase thất bại.** `compileJava`, `compileTestJava`, Maven `compile`, `testCompile` hay một plugin goal khác?
-2. **Đọc thông báo đầu tiên.** Xác định lỗi nói về source level, class file version, package, symbol, module hay processor.
-3. **Ghi nhận JDK của build tool.** Chạy `./gradlew --version` hoặc `./mvnw --version`.
-4. **Xác định compiler/toolchain thực tế.** Kiểm tra Gradle toolchain, Maven Toolchains, fork compiler và IDE settings.
-5. **So sánh release mục tiêu.** Kiểm tra `options.release`, `sourceCompatibility`, `targetCompatibility` hoặc `maven.compiler.release`.
-6. **Xác định artifact cung cấp class bị thiếu.** Tìm dependency và version đúng.
-7. **Kiểm tra compile classpath/module path.** Xem configuration, scope, dependency graph, module name và export.
-8. **Kiểm tra generated source/annotation processor.** Xác nhận processor có mặt, tương thích và được gọi.
-9. **Kiểm tra repository và môi trường.** Xem network, offline mode, credentials, profile và cache.
-10. **Sửa một nguyên nhân rồi build lại.** Tránh đổi JDK, dependency và plugin đồng thời vì sẽ khó biết yếu tố nào giải quyết lỗi.
+1. **Identify the failing task/phase.** `compileJava`, `compileTestJava`, Maven `compile`, `testCompile`, or another plugin goal?
+2. **Read the first message.** Determine whether the error is about source level, class file version, package, symbol, module, or processor.
+3. **Record the build tool's JDK.** Run `./gradlew --version` or `./mvnw --version`.
+4. **Identify the actual compiler/toolchain.** Check Gradle toolchains, Maven Toolchains, forked compilers, and IDE settings.
+5. **Compare target release.** Check `options.release`, `sourceCompatibility`, `targetCompatibility`, or `maven.compiler.release`.
+6. **Identify the artifact providing the missing class.** Find the right dependency and version.
+7. **Inspect compile classpath/module path.** Check configurations, scopes, dependency graph, module names, and exports.
+8. **Inspect generated sources/annotation processors.** Confirm processors are present, compatible, and invoked.
+9. **Inspect repositories and environment.** Check network, offline mode, credentials, profiles, and cache.
+10. **Fix one cause and rebuild.** Avoid changing JDK, dependencies, and plugins simultaneously, as it becomes hard to tell which factor solved the error.
 
-Nếu lỗi chỉ xuất hiện trong IDE, so sánh IDE Project SDK, Gradle JVM/Maven importer JVM và terminal. Nếu chỉ xuất hiện trong CI, so sánh JDK/toolchain, Wrapper, profiles, biến môi trường và dependency cache của CI với local.
+If the error appears only in the IDE, compare IDE Project SDK, Gradle JVM/Maven importer JVM, and the terminal. If it appears only in CI, compare CI's JDK/toolchain, Wrapper, profiles, environment variables, and dependency cache with local.
 
-## 19. Ví dụ: Gradle dùng sai JDK compiler
+## 19. Example: Gradle Uses the Wrong Compiler JDK
 
-Giả sử dự án cần Java 17, nhưng máy phát triển có JDK 11 trong `JAVA_HOME`. Build file cấu hình release 17:
+Suppose a project requires Java 17, yet the development machine has JDK 11 in `JAVA_HOME`. The build file configures release 17:
 
 ```kotlin
 tasks.withType<JavaCompile>().configureEach {
@@ -798,22 +798,22 @@ tasks.withType<JavaCompile>().configureEach {
 }
 ```
 
-Nếu Gradle không được cấu hình toolchain và đang dùng compiler JDK 11, task compile có thể báo release 17 không được hỗ trợ.
+If Gradle has no toolchain configured and uses a JDK 11 compiler, the compile task may report that release 17 is not supported.
 
-Các bước xử lý:
+Troubleshooting steps:
 
-1. Chạy `./gradlew --version` để xác định JVM chạy Gradle.
-2. Kiểm tra `JAVA_HOME` và `javac -version`.
-3. Xác nhận dự án thực sự yêu cầu Java 17, không phải Java 11.
-4. Cài JDK 17 hoặc cấu hình toolchain để Gradle tìm được JDK 17.
-5. Giữ `options.release = 17` nếu artifact cần tương thích Java 17.
-6. Chạy lại compile trong môi trường đúng và kiểm tra runtime target.
+1. Run `./gradlew --version` to identify the JVM running Gradle.
+2. Check `JAVA_HOME` and `javac -version`.
+3. Confirm the project actually requires Java 17 rather than Java 11.
+4. Install JDK 17 or configure a toolchain so Gradle locates JDK 17.
+5. Keep `options.release = 17` if the artifact must remain compatible with Java 17.
+6. Re-run compilation in the right environment and verify the runtime target.
 
-Nếu tổ chức muốn dùng JDK 21 để build nhưng hỗ trợ runtime Java 17, có thể đặt toolchain 21 và release 17. Cần xác nhận dependency và plugin cũng hỗ trợ target đó.
+If your organization wants to use JDK 21 to build while supporting a Java 17 runtime, set toolchain 21 and release 17. Confirm dependencies and plugins also support that target.
 
-## 20. Ví dụ: dependency có trong runtime nhưng thiếu ở compile
+## 20. Example: Dependency Exists at Runtime but Is Missing at Compile Time
 
-Một module Gradle khai báo:
+A Gradle module declares:
 
 ```kotlin
 dependencies {
@@ -821,13 +821,13 @@ dependencies {
 }
 ```
 
-Nhưng source lại import:
+Yet source code imports:
 
 ```java
 import com.fasterxml.jackson.databind.ObjectMapper;
 ```
 
-Compiler không nhìn thấy `ObjectMapper` trên compile classpath. Nếu mã nguồn trực tiếp sử dụng Jackson, dependency cần được khai báo bằng configuration có compile visibility, chẳng hạn:
+The compiler does not see `ObjectMapper` on the compile classpath. If source code directly uses Jackson, the dependency needs to be declared with a configuration granting compile visibility, such as:
 
 ```kotlin
 dependencies {
@@ -835,19 +835,19 @@ dependencies {
 }
 ```
 
-Nếu chỉ cần một driver JDBC được nạp ở runtime và source chỉ sử dụng API `java.sql`, `runtimeOnly` cho driver có thể phù hợp. Hãy quyết định theo việc source có trực tiếp tham chiếu kiểu của dependency hay không.
+If only a JDBC driver needs to be loaded at runtime and source code uses only `java.sql` APIs, `runtimeOnly` for the driver may be appropriate. Decide based on whether source code directly references types from the dependency.
 
-Trong Maven, một tình huống tương tự là dependency được khai báo scope `runtime` nhưng source chính import class từ dependency đó. Đổi scope sang `compile` nếu source thực sự cần compile visibility và chính sách dependency cho phép.
+In Maven, a similar case is a dependency declared with `runtime` scope while main source imports a class from that dependency. Change scope to `compile` if main source truly needs compile visibility and dependency policy permits it.
 
-## 21. Ví dụ: dependency version không chứa method được sử dụng
+## 21. Example: Dependency Version Lacks the Method Used
 
-Giả sử mã nguồn gọi method mới được thêm trong Jackson version mới, nhưng Gradle resolve một version cũ hơn do constraint hoặc dependency bắc cầu.
+Suppose source code calls a new method added in a newer Jackson version, yet Gradle resolves an older version due to a constraint or transitive dependency.
 
 ```java
 mapper.someNewMethod();
 ```
 
-Compiler báo không tìm thấy method. Cần kiểm tra:
+The compiler reports it cannot find the method. Check:
 
 ```bash
 ./gradlew :application:dependencyInsight \
@@ -855,63 +855,63 @@ Compiler báo không tìm thấy method. Cần kiểm tra:
     --configuration compileClasspath
 ```
 
-Hoặc Maven:
+Or Maven:
 
 ```bash
 ./mvnw -pl application dependency:tree \
     -Dincludes=com.fasterxml.jackson.core:jackson-databind
 ```
 
-Nếu version được chọn thấp hơn version có API cần dùng, hãy cập nhật catalog/platform/parent dependency management theo chính sách tương thích. Nếu version đã đúng, kiểm tra import, tên method, artifact thực tế và source set.
+If the selected version is lower than the version containing the needed API, update the catalog/platform/parent dependency management according to compatibility policy. If the version is already right, check imports, method names, the actual artifact, and source sets.
 
-Không nên chỉ thêm một bản JAR khác vào classpath bằng tay. Hai version cùng tồn tại có thể khiến compiler/runtime chọn khác nhau và tạo lỗi khó dự đoán.
+Do not manually drop another JAR onto the classpath. Having two versions coexist can make the compiler and runtime pick different ones, causing unpredictable errors.
 
-## 22. IDE và terminal dùng cấu hình khác nhau
+## 22. IDE and Terminal Use Different Configurations
 
-Một dự án có thể build thành công trong terminal nhưng IDE gạch đỏ, hoặc IDE biên dịch được nhưng command line thất bại. Nguyên nhân thường là hai môi trường đang dùng cấu hình khác nhau.
+A project may build in the terminal while showing red errors in the IDE, or compile in the IDE while failing from the command line. The cause is usually that the two environments are using different configurations.
 
-Kiểm tra trong IDE:
+Check in the IDE:
 
-- Project SDK/Project JDK.
-- Module SDK hoặc language level.
-- Gradle JVM nếu project import bằng Gradle.
-- Maven importer/runner JDK nếu project dùng Maven.
-- Build và run configuration.
-- Annotation processing setting nếu IDE thực hiện compile riêng.
-- Module dependencies và source roots được IDE nhận diện.
+- Project SDK / Project JDK.
+- Module SDK or language level.
+- Gradle JVM if imported with Gradle.
+- Maven importer/runner JDK if using Maven.
+- Build and run configurations.
+- Annotation processing settings if the IDE runs compilation separately.
+- Module dependencies and source roots recognized by the IDE.
 
-Nếu build được ủy quyền cho Gradle/Maven, build tool configuration thường là nguồn quyết định compiler và dependency. Nếu IDE dùng compiler riêng cho thao tác build, có thể tồn tại khác biệt với command line. Nên đồng bộ IDE với Wrapper và toolchain của dự án để giảm sai lệch.
+When builds are delegated to Gradle/Maven, build tool configuration is normally the authoritative source for compiler and dependencies. If the IDE uses its own internal compiler for build actions, discrepancies with the command line can occur. Align the IDE with the project's Wrapper and toolchain to minimize drift.
 
-## 23. Không xử lý lỗi bằng cách xóa cache một cách mù quáng
+## 23. Do Not Fix Errors by Blindly Deleting Cache
 
-Khi dependency resolution thất bại, việc xóa `.gradle`, `.m2` hoặc cache toàn cục không phải bước đầu tiên. Cache có thể chứa artifact hợp lệ và metadata giúp tái hiện lỗi.
+When dependency resolution fails, deleting `.gradle`, `.m2`, or global caches is not the first step. Caches may hold valid artifacts and metadata useful for reproducing the error.
 
-Hãy kiểm tra trước:
+Check first:
 
-- Tọa độ dependency có chính xác không?
-- Repository có chứa artifact/version đó không?
-- Credentials hoặc proxy có hợp lệ không?
-- Build có đang chạy offline không?
-- Dependency bị exclude hoặc bị thay thế không?
-- Metadata của repository có lỗi hoặc thay đổi không?
+- Are dependency coordinates accurate?
+- Does the repository contain that artifact/version?
+- Are credentials or proxies valid?
+- Is the build running offline?
+- Was the dependency excluded or substituted?
+- Is repository metadata broken or changed?
 
-Chỉ cân nhắc làm mới cache khi có bằng chứng cache bị hỏng hoặc metadata cũ không còn hợp lệ. Nếu cần làm mới, ưu tiên phạm vi nhỏ và ghi lại command đã dùng. Việc xóa cache có thể làm lần build tiếp theo tải lại nhiều artifact, nên thời gian đo sau đó sẽ khác.
+Only consider refreshing cache when there is evidence the cache is corrupted or stale metadata is no longer valid. If a refresh is needed, prefer a narrow scope and record the command used. Deleting caches can force the next build to re-download many artifacts, altering subsequent build times.
 
-## 24. Kiểm soát Java version và dependency trong CI
+## 24. Controlling Java Versions and Dependencies in CI
 
-Lỗi chỉ xảy ra trong CI thường đến từ khác biệt môi trường. Một pipeline có thể kiểm soát tốt hơn bằng cách:
+Errors occurring only in CI usually stem from environment differences. A pipeline can be better controlled by:
 
-- Dùng Gradle Wrapper hoặc Maven Wrapper đã commit.
-- Chọn JDK rõ ràng trong CI image/setup step.
-- Cấu hình Java toolchain hoặc Maven Toolchains khi cần.
-- Đặt release target rõ ràng.
-- Pin version compiler plugin và các plugin quan trọng.
-- Dùng Version Catalog, BOM/platform hoặc Maven dependency management.
-- Dùng dependency locking/verification nếu dự án yêu cầu.
-- In thông tin JDK và build tool version vào log.
-- Giữ repository và credentials nhất quán giữa các runner.
+- Using the committed Gradle Wrapper or Maven Wrapper.
+- Selecting the JDK explicitly in the CI image/setup step.
+- Configuring Java toolchains or Maven Toolchains when needed.
+- Setting an explicit release target.
+- Pinning versions of the compiler plugin and critical plugins.
+- Using a Version Catalog, BOM/platform, or Maven dependency management.
+- Using dependency locking/verification if required by the project.
+- Printing JDK and build tool versions to the log.
+- Keeping repositories and credentials consistent across runners.
 
-Ví dụ, bước chẩn đoán có thể in:
+For example, a diagnostic step can print:
 
 ```bash
 java -version
@@ -919,7 +919,7 @@ javac -version
 ./gradlew --version
 ```
 
-Hoặc với Maven:
+Or with Maven:
 
 ```bash
 java -version
@@ -927,39 +927,39 @@ javac -version
 ./mvnw --version
 ```
 
-Đây là dữ liệu quan sát ban đầu. Nếu build dùng toolchain khác, cần kiểm tra toolchain configuration và log compiler tương ứng.
+This is initial observational data. If the build uses a different toolchain, inspect the toolchain configuration and corresponding compiler logs.
 
-## 25. Bài tập vận dụng
+## 25. Practice Exercise
 
-Một module Gradle khai báo Java release 17. Trên máy A, `./gradlew compileJava` thành công; trên máy B, build báo `invalid source release: 17`. Cùng lúc, một module khác báo `package com.fasterxml.jackson.databind does not exist`.
+A Gradle module declares Java release 17. On machine A, `./gradlew compileJava` succeeds; on machine B, the build reports `invalid source release: 17`. At the same time, another module reports `package com.fasterxml.jackson.databind does not exist`.
 
-Hãy xác định:
+Determine:
 
-1. Vì sao `java -version` trên hai máy chưa đủ để kết luận compiler JDK giống nhau?
-2. Cần chạy lệnh nào để xem JVM đang chạy Gradle?
-3. Java toolchain giải quyết khác biệt giữa Gradle daemon JVM và compiler JDK như thế nào?
-4. `source`, `target` và `--release` khác nhau ở điểm nào?
-5. Nếu compiler JDK 11 nhận yêu cầu release 17, cần thay đổi điều gì?
-6. Dependency Jackson phải nằm trên configuration nào nếu source chính import `ObjectMapper`?
-7. Dùng Gradle command nào để xem `compileClasspath` và lý do version Jackson được chọn?
-8. Nếu dùng Maven, scope `runtime` có đủ cho source chính import class đó không?
-9. Nếu source import một module JPMS nhưng báo `module not found`, cần kiểm tra gì ngoài tọa độ artifact?
-10. Nếu lỗi chỉ xảy ra trong CI, những thông tin môi trường nào cần được ghi lại?
+1. Why is `java -version` on both machines insufficient to conclude the compiler JDKs are identical?
+2. Which command should be run to inspect the JVM running Gradle?
+3. How do Java toolchains resolve differences between the Gradle daemon JVM and the compiler JDK?
+4. How do `source`, `target`, and `--release` differ?
+5. If a JDK 11 compiler receives a request for release 17, what needs to be changed?
+6. Which configuration must the Jackson dependency be in if main source imports `ObjectMapper`?
+7. Which Gradle commands inspect `compileClasspath` and why a Jackson version was chosen?
+8. If using Maven, is `runtime` scope sufficient for main source importing that class?
+9. If source imports a JPMS module yet reports `module not found`, what should be checked besides artifact coordinates?
+10. If the error occurs only in CI, which environment details should be recorded?
 
-Có thể tạo một project nhỏ với Java toolchain và một dependency. Thử đổi release target cao hơn compiler JDK để quan sát lỗi, sau đó chọn toolchain tương thích. Tiếp theo, chuyển dependency từ `implementation` sang `runtimeOnly` rồi chạy compile để thấy khác biệt giữa compile classpath và runtime classpath. Thực hành tương tự trong Maven bằng cách thay compiler release và dependency scope.
+You can create a small project with a Java toolchain and one dependency. Try setting the release target higher than the compiler JDK to observe the error, then pick a compatible toolchain. Next, switch the dependency from `implementation` to `runtimeOnly` and run compile to observe the difference between compile classpath and runtime classpath. Practice similarly in Maven by changing compiler release and dependency scope.
 
-## 26. Nguyên tắc xử lý lỗi biên dịch
+## 26. Principles for Handling Compilation Errors
 
-- Xác định task hoặc phase thất bại trước khi sửa cấu hình.
-- Phân biệt JDK chạy build, JDK compiler/toolchain và Java runtime mục tiêu.
-- Dùng `--release` hoặc cấu hình release tương ứng khi cần tương thích với một Java version cụ thể.
-- Pin Wrapper và compiler plugin để build nhất quán.
-- Kiểm tra compile classpath, runtime classpath và module path theo đúng lỗi.
-- Khai báo dependency ở module thực sự sử dụng API; chọn scope/configuration phù hợp.
-- Dùng dependency insight/tree để xác nhận version được chọn, không chỉ đọc version khai báo.
-- Kiểm tra annotation processor và generated source khi symbol được kỳ vọng sinh ra.
-- Xác định IDE và CI có đang dùng JDK/toolchain khác terminal hay không.
-- Chỉ làm mới cache khi có bằng chứng cache là nguyên nhân.
-- Thay đổi từng yếu tố và build lại để xác nhận nguyên nhân đã được giải quyết.
+- Identify the failing task or phase before editing configuration.
+- Distinguish the JDK running the build, the compiler/toolchain JDK, and the target Java runtime.
+- Use `--release` or corresponding release configuration when compatibility with a specific Java version is required.
+- Pin the Wrapper and compiler plugin for consistent builds.
+- Inspect the compile classpath, runtime classpath, and module path according to the specific error.
+- Declare dependencies in the module that actually uses the API; select the appropriate scope/configuration.
+- Use `dependencyInsight`/`dependency:tree` to verify the selected version rather than only reading declared versions.
+- Inspect annotation processors and generated sources when missing symbols are expected to be generated.
+- Determine whether the IDE and CI are using a different JDK/toolchain from the terminal.
+- Only refresh cache when there is evidence the cache is the cause.
+- Change one factor at a time and rebuild to verify the root cause has been resolved.
 
-Lỗi biên dịch do Java version thường bắt nguồn từ compiler không hỗ trợ release mà dự án yêu cầu hoặc dependency được biên dịch bằng Java mới hơn. Lỗi do đường dẫn phụ thuộc thường bắt nguồn từ artifact thiếu, version không phù hợp hoặc dependency nằm sai classpath/module path. Đọc đúng thông báo, xác định công cụ thực tế và kiểm tra graph của đúng source set sẽ giúp xử lý nguyên nhân gốc thay vì thay đổi JDK hay dependency một cách phỏng đoán.
+Compilation errors due to Java versions usually stem from the compiler not supporting the project's requested release or dependencies compiled with a newer Java version. Errors due to dependency paths usually stem from missing artifacts, incompatible versions, or dependencies placed on the wrong classpath/module path. Reading the message properly, identifying the actual tools in use, and inspecting the graph of the right source set will help fix the root cause rather than guessing JDKs or dependencies.

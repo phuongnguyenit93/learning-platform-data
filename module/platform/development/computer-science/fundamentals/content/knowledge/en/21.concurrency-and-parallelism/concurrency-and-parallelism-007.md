@@ -1,209 +1,209 @@
-# Deadlock, livelock, starvation và cách phân biệt triệu chứng
+# Deadlock, Livelock, Starvation, and Distinguishing Symptoms
 
-Một hệ thống học tập có bốn worker xử lý bài nộp. Có lúc tất cả worker đều dừng tại thao tác lấy khóa; có lúc các worker vẫn chạy, liên tục thử lại nhưng không bài nào được chấm; cũng có lúc hầu hết bài nộp hoàn thành bình thường trong khi **một bài cụ thể chờ mãi**. Cả ba trường hợp đều có triệu chứng «không tiến triển», nhưng nguyên nhân và cách sửa có thể hoàn toàn khác nhau:
+A learning platform has four workers processing submissions. At times all workers stop at lock acquisition; at times workers keep running and repeatedly retrying while no submission gets graded; and at times most submissions finish normally while **one specific submission waits forever**. All three cases share the symptom of "no progress," yet their causes and fixes can be completely different:
 
-- **Deadlock (bế tắc):** một nhóm tác vụ chờ lẫn nhau theo chu trình, không tác vụ nào trong nhóm có thể tự tiến tiếp nếu các điều kiện không thay đổi.
-- **Livelock (bế tắc hoạt động):** các tác vụ vẫn thay đổi trạng thái hoặc phản ứng, nhưng sự phối hợp ấy liên tục khiến công việc cần hoàn thành **không tiến triển**.
-- **Starvation (thiếu cơ hội thực thi/phục vụ):** một tác vụ liên tục không được cấp CPU, khóa hoặc tài nguyên cần thiết, **trong khi những tác vụ khác có thể vẫn tiến triển**.
+- **Deadlock:** a group of tasks wait on one another in a cycle, and none in the group can advance on its own unless conditions change.
+- **Livelock:** tasks keep changing state or reacting, yet that coordination continuously prevents the intended work from **making progress**.
+- **Starvation:** a task is repeatedly denied the CPU, lock, or resource it needs, **while other tasks may still make progress**.
 
-Ba khái niệm cùng thuộc nhóm vấn đề **tính sống** (*liveness*) trong hệ thống đồng thời. Chúng không đồng nghĩa với race condition, không thể chỉ phân biệt bằng câu hỏi «CPU có cao không?» và không tự biến mất khi đổi từ thread sang process, từ mutex sang database, hoặc từ xử lý đồng bộ sang bất đồng bộ.
+These three concepts all belong to the **liveness** class of problems in concurrent systems. They are not synonymous with race conditions, cannot be distinguished solely by asking "is CPU usage high?", and do not automatically disappear when switching from threads to processes, from mutexes to databases, or from synchronous to asynchronous processing.
 
-Bài thuộc chương **Đồng thời và song song** của học phần **COMPUTER_SCIENCE_FUNDAMENTALS**. Ta sử dụng tư duy về trạng thái, điều kiện chờ, đồ thị, bất biến, thuật toán lập lịch và độ phức tạp để phân tích hệ điều hành, thread, process, queue, API và giao dịch cơ sở dữ liệu. Các ví dụ Python/SQL có chú thích phạm vi sử dụng, ưu tiên mô phỏng có giới hạn để không cố ý treo môi trường học.
+This lesson belongs to the **Concurrency and Parallelism** chapter of the **COMPUTER_SCIENCE_FUNDAMENTALS** course. We use reasoning about state, wait conditions, graphs, invariants, scheduling algorithms, and complexity to analyze operating systems, threads, processes, queues, APIs, and database transactions. The Python/SQL examples note their scope of applicability and prefer bounded simulations so they do not intentionally hang the learning environment.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **concurrency** với **parallelism**, và **safety** với **liveness**.
-2. Giải thích deadlock, livelock và starvation bằng **trạng thái, điều kiện chờ, vòng lặp xử lý và quyền truy cập tài nguyên**.
-3. Vẽ **resource-allocation graph** và **wait-for graph**, giải thích vai trò của chu trình và các giả định về loại tài nguyên.
-4. Phân tích bốn điều kiện Coffman, các chiến lược **ngăn ngừa, tránh, phát hiện và phục hồi deadlock**.
-5. Chỉ ra vì sao retry «lịch sự» nhưng đối xứng có thể tạo livelock và vì sao **backoff có jitter**, phân xử hoặc ưu tiên có thể giúp.
-6. Nhận diện starvation từ **scheduling không công bằng, khóa không bảo đảm thứ tự, ưu tiên, queue và tài nguyên bị chiếm giữ lâu**.
-7. Phân biệt **priority inversion**, convoy, race, lost wakeup, chờ I/O và quá tải với ba hiện tượng chính.
-8. Áp dụng các biện pháp: thứ tự khóa ổn định, critical section ngắn, timeout/deadline, hủy an toàn, fairness, admission control và idempotency.
-9. Đọc thread dump, thông tin lock, wait-for graph, số liệu hàng đợi và log để **khoanh vùng triệu chứng theo đúng tầng**.
-10. Thiết kế kiểm thử hồi quy cho các sự cố đồng thời trên thread, process, hệ thống phân tán và database.
+1. Distinguish **concurrency** from **parallelism**, and **safety** from **liveness**.
+2. Explain deadlock, livelock, and starvation in terms of **state, wait conditions, processing loops, and resource access rights**.
+3. Draw a **resource-allocation graph** and a **wait-for graph**, and explain the role of cycles and assumptions about resource types.
+4. Analyze the four Coffman conditions and strategies for **deadlock prevention, avoidance, detection, and recovery**.
+5. Explain why "polite" yet symmetric retries can cause livelock and why **backoff with jitter**, arbitration, or tie-breaking priorities can help.
+6. Recognize starvation caused by **unfair scheduling, locks without ordering guarantees, priorities, queues, and long-held resources**.
+7. Distinguish **priority inversion**, lock convoys, races, lost wakeups, I/O waits, and overload from the three core phenomena.
+8. Apply mitigations: consistent lock ordering, short critical sections, timeouts/deadlines, safe cancellation, fairness, admission control, and idempotency.
+9. Read thread dumps, lock information, wait-for graphs, queue metrics, and logs to **isolate symptoms at the right layer**.
+10. Design regression tests for concurrency failures across threads, processes, distributed systems, and databases.
 
-## 1. Đồng thời, song song và sự tiến triển của chương trình
+## 1. Concurrency, Parallelism, and Program Progress
 
-**Đồng thời** (*concurrency*) là cách tổ chức nhiều tác vụ có thể hoạt động và xen kẽ tiến triển trong cùng một khoảng thời gian. **Song song** (*parallelism*) là trường hợp các công việc thực sự được thực hiện đồng thời trên nhiều đơn vị thực thi, ví dụ nhiều lõi CPU.
+**Concurrency** is the structuring of multiple tasks so they can be active and interleave progress over the same time interval. **Parallelism** is the case where computations are genuinely executed simultaneously on multiple execution units, such as multiple CPU cores.
 
-Một CPU đơn lõi có thể luân phiên chạy hai thread, tạo concurrency nhưng không thực hiện cả hai chỉ thị CPU đúng cùng một lúc. Trên máy đa lõi, nhiều thread/process có thể thực hiện thật sự song song. Trong cả hai trường hợp, khi có tài nguyên chung, lịch xen kẽ có thể ảnh hưởng tính đúng và sự tiến triển.
+A single-core CPU can interleave two threads, achieving concurrency without executing both CPU instructions at the exact same instant. On a multi-core machine, multiple threads/processes can execute truly in parallel. In both cases, when shared resources exist, interleavings can affect both correctness and progress.
 
-### 1.1. Safety và liveness trả lời câu hỏi khác nhau
+### 1.1. Safety and Liveness Answer Different Questions
 
-| Thuộc tính | Câu hỏi | Ví dụ |
+| Property | Question | Example |
 | --- | --- | --- |
-| **Safety** | Có điều **sai** nào xảy ra không? | Hai worker không ghi trùng một bản điểm do khóa duy nhất |
-| **Liveness** | Điều **tốt** mong đợi có cuối cùng xảy ra không? | Bài nộp được xử lý xong khi đủ tài nguyên và điều kiện hợp lệ |
-| **Fairness** | Mỗi tác vụ đủ điều kiện có được cơ hội phù hợp không? | Không có job thường bị bỏ đói mãi vì job ưu tiên cao |
-| **Bounded response** | Hoàn tất có nằm trong giới hạn thời gian không? | API phản hồi trong deadline theo cam kết dịch vụ |
+| **Safety** | Does anything **bad** happen? | Two workers never overwrite the same score record thanks to an exclusive lock |
+| **Liveness** | Does the expected **good** thing eventually happen? | A submission finishes processing when sufficient resources and valid conditions hold |
+| **Fairness** | Does every eligible task receive an appropriate opportunity? | No normal job is starved indefinitely by high-priority jobs |
+| **Bounded response** | Does completion occur within a time bound? | The API responds within the SLA deadline |
 
-Một chương trình có thể bảo vệ dữ liệu **không bao giờ sai** bằng cách giữ khóa mãi, nhưng như vậy **không còn hữu ích**: safety có thể được duy trì một cách tầm thường trong khi liveness thất bại.
+A program can keep data **never wrong** by holding a lock forever, yet doing so makes it **useless**: safety can be trivially preserved while liveness fails.
 
-Ngược lại, một chương trình hoàn tất rất nhanh nhưng đếm điểm sai vì lost update thì có liveness về mặt chạy xong mà **không có safety** đối với nghiệp vụ.
+Conversely, a program that finishes very fast yet miscounts scores due to a lost update has liveness in the sense of terminating, while **lacking safety** with respect to business logic.
 
-### 1.2. Các giả định khi nói «cuối cùng sẽ xong»
+### 1.2. Assumptions Behind "Will Eventually Finish"
 
-Trong khoa học máy tính, một phát biểu liveness thường phụ thuộc vào giả định:
+In computer science, a liveness statement usually depends on assumptions:
 
-- Tác vụ được scheduler cấp cơ hội thực thi theo chính sách được xét.
-- Tài nguyên cần thiết cuối cùng có thể sẵn sàng.
-- Peer hoặc dịch vụ ngoài không hỏng vĩnh viễn nếu hợp đồng yêu cầu nó phản hồi.
-- Không có luồng công việc mới liên tục chiếm hết nguồn lực mà không có chính sách công bằng.
+- Tasks are given execution opportunities by the scheduler according to the policy under consideration.
+- Needed resources can eventually become available.
+- Peers or external services do not fail permanently if the contract requires them to respond.
+- No continuous stream of new work consumes all resources indefinitely without a fairness policy.
 
-Nếu mạng bị phân vùng mãi hoặc một worker chết và không có cơ chế khôi phục, «chờ rất lâu» không nhất thiết chứng minh deadlock trong nội bộ các mutex.
+If the network partitions permanently or a worker crashes without a recovery mechanism, "waiting a very long time" does not necessarily prove a deadlock inside local mutexes.
 
-## 2. Ba khái niệm bằng một bảng đối chiếu
+## 2. Comparing the Three Concepts Side by Side
 
-| Tiêu chí | Deadlock | Livelock | Starvation |
+| Criterion | Deadlock | Livelock | Starvation |
 | --- | --- | --- | --- |
-| Điều cốt lõi | Chờ theo chu trình hoặc trạng thái bế tắc không thể tự giải phóng | Trạng thái liên tục đổi nhưng không hoàn thành nhiệm vụ | Một tác vụ không nhận được cơ hội/tài nguyên dù có thể có tiến triển ở nơi khác |
-| Các tác vụ liên quan | Một nhóm bị kẹt với nhau | Một nhóm tiếp tục phản ứng nhưng không tiến bộ hữu ích | Một hoặc một số tác vụ bị thiệt |
-| Thread còn chạy CPU? | Thường không, nếu đang chặn trên lock; có ngoại lệ do polling | Thường vẫn có hoạt động, có thể tiêu CPU | Có thể có hoặc không; các tác vụ khác vẫn có thể chạy |
-| Có giao hàng/kết quả cuối? | Nhóm bế tắc không tự hoàn tất | Không có tiến triển hữu ích cho nhóm liên quan | Những tác vụ khác có thể hoàn tất; tác vụ đó không |
-| Dấu hiệu điển hình | A giữ L1 chờ L2; B giữ L2 chờ L1 | A/B liên tục nhường và đổi chiến lược đối xứng | Job cũ bị bỏ qua khi job mới ưu tiên cao đến mãi |
-| Biện pháp trọng tâm | Phá chu trình chờ, tránh giữ-và-chờ, phát hiện phục hồi | Phá đối xứng, phân xử, backoff có jitter, tiến trình được bảo đảm | Fair scheduling, aging, FIFO/quotas, giới hạn giữ khóa |
+| Core essence | Cyclic waiting or a stuck state that cannot release itself | State keeps changing yet fails to complete the task | A task fails to receive execution opportunities/resources even though progress can happen elsewhere |
+| Tasks involved | A group stuck waiting on each other | A group keeps reacting without useful progress | One or some tasks are disadvantaged |
+| Do threads still use CPU? | Usually no, if blocked on OS locks; polling is an exception | Usually still active, may consume CPU | May or may not; other tasks can still run |
+| Final delivery/result? | The deadlocked group does not complete on its own | No useful progress for the involved group | Other tasks may finish; the starved one does not |
+| Typical sign | A holds L1 waiting for L2; B holds L2 waiting for L1 | A/B repeatedly yield and switch strategies symmetrically | Old job is skipped as high-priority jobs keep arriving |
+| Primary mitigations | Break wait cycles, avoid hold-and-wait, detect and recover | Break symmetry, arbitrate, backoff with jitter, guaranteed progress | Fair scheduling, aging, FIFO/quotas, limit lock hold time |
 
-**Quan trọng:** đây là mô hình so sánh **triệu chứng điển hình**, không phải một bộ luật phân loại chỉ từ biểu đồ CPU. Ví dụ livelock có thể ngủ theo backoff nên CPU thấp, còn deadlock được triển khai bằng busy-wait có thể làm CPU cao.
+**Important:** this table compares **typical symptoms**, not a classification rule based solely on CPU charts. For example, livelock can sleep during backoff and show low CPU usage, whereas a deadlock implemented with busy-waiting can cause high CPU usage.
 
-### 2.1. Ba kịch bản tối thiểu
+### 2.1. Three Minimal Scenarios
 
 **Deadlock:**
 
 ```text
-Worker A: giữ khóa STUDENT, cần khóa COURSE
-Worker B: giữ khóa COURSE, cần khóa STUDENT
+Worker A: holds lock STUDENT, needs lock COURSE
+Worker B: holds lock COURSE, needs lock STUDENT
 
-A không nhả STUDENT trước khi lấy COURSE.
-B không nhả COURSE trước khi lấy STUDENT.
-→ Vòng chờ không tự được phá.
+A will not release STUDENT before acquiring COURSE.
+B will not release COURSE before acquiring STUDENT.
+→ The wait cycle cannot break itself.
 ```
 
 **Livelock:**
 
 ```text
-A: Thấy B muốn dùng tài nguyên → nhường.
-B: Thấy A muốn dùng tài nguyên → nhường.
-A và B cùng thử lại theo cùng một nhịp.
-Cả hai tiếp tục đổi trạng thái → không ai sử dụng được tài nguyên.
+A: Sees B wants the resource → yields.
+B: Sees A wants the resource → yields.
+A and B retry in lockstep at the same cadence.
+Both keep changing state → neither uses the resource.
 ```
 
 **Starvation:**
 
 ```text
-Scheduler ưu tiên job P1, P2, P3... liên tục xuất hiện.
-Job LOW đã chờ từ đầu nhưng không bao giờ được chọn.
-Các job ưu tiên cao vẫn hoàn thành.
+Scheduler prioritizes jobs P1, P2, P3... that continuously arrive.
+Job LOW has been waiting from the start yet is never selected.
+High-priority jobs keep completing.
 ```
 
-### 2.2. Từ «treo» chưa đủ để kết luận
+### 2.2. "Hanging" Is Not Enough to Conclude
 
-Khi người vận hành nói «dịch vụ bị treo», cần hỏi thêm:
+When operators report "the service is hanging," ask further:
 
-- **Bao nhiêu tác vụ không tiến triển?** Một job hay toàn bộ hệ thống?
-- **Chúng có đang chờ khóa, I/O, queue hay chạy retry?**
-- **Đồ thị phụ thuộc có chu trình không?**
-- **Trạng thái được thay đổi liên tục hay đóng băng?**
-- **Có một nhóm khác tiếp tục hoàn thành bình thường không?**
+- **How many tasks are not progressing?** One job or the entire system?
+- **Are they waiting on locks, I/O, queues, or running retries?**
+- **Does the dependency graph contain a cycle?**
+- **Are states changing continuously or frozen?**
+- **Is another group continuing to finish normally?**
 
-Không có các bằng chứng đó, kết luận ngay «deadlock» dễ dẫn đến sửa sai tầng.
+Without this evidence, jumping straight to "deadlock" easily leads to fixing the wrong layer.
 
-## 3. Mô hình hóa tài nguyên và trạng thái chờ
+## 3. Modeling Resources and Wait States
 
-Giả sử có hai worker và hai tài nguyên khóa:
+Suppose there are two workers and two lock resources:
 
-- `W1`: worker chấm bài.
-- `W2`: worker cập nhật thống kê.
-- `L_A`: khóa bản ghi học viên.
-- `L_B`: khóa bản ghi khóa học.
+- `W1`: grading worker.
+- `W2`: statistics update worker.
+- `L_A`: student record lock.
+- `L_B`: course record lock.
 
-Để suy luận, ta cần phân biệt:
+To reason accurately, distinguish:
 
-1. **Ai đang giữ tài nguyên nào?**
-2. **Ai đang yêu cầu tài nguyên nào?**
-3. **Khi được cấp tài nguyên, tác vụ có thể tiến tới bước nhả không?**
+1. **Who currently holds which resource?**
+2. **Who is currently requesting which resource?**
+3. **Once granted the resource, can the task proceed to the release step?**
 
-Một chuỗi chờ là mối quan hệ «muốn tiếp tục, A phải đợi B thực hiện một việc». Với mutex, đó có thể là đợi người giữ lock nhả; với message passing, có thể là đợi phản hồi từ một tiến trình; với database, có thể là đợi một transaction đang giữ row lock.
+A wait edge represents the relation "to proceed, A must wait for B to perform some action." With mutexes, that may be waiting for the lock holder to release; with message passing, waiting for a reply from a process; with databases, waiting for a transaction holding a row lock.
 
-### 3.1. Resource-allocation graph
+### 3.1. Resource-Allocation Graph
 
-Trong **đồ thị cấp phát tài nguyên**:
+In a **resource-allocation graph**:
 
-- Đỉnh **tác vụ** đại diện cho worker/thread/process.
-- Đỉnh **tài nguyên** đại diện cho lock hoặc đối tượng tài nguyên.
-- Cạnh **tác vụ → tài nguyên**: tác vụ đang yêu cầu.
-- Cạnh **tài nguyên → tác vụ**: tài nguyên đang được cấp cho tác vụ.
+- **Task vertices** represent workers/threads/processes.
+- **Resource vertices** represent locks or resource objects.
+- **Task → Resource edge**: the task is requesting the resource.
+- **Resource → Task edge**: the resource is currently assigned to the task.
 
 ```mermaid
 flowchart LR
-    W1["Worker W1"] -->|"yêu cầu"| LB["Khóa L_B"]
-    LB -->|"đang cấp cho"| W2["Worker W2"]
-    W2 -->|"yêu cầu"| LA["Khóa L_A"]
-    LA -->|"đang cấp cho"| W1
+    W1["Worker W1"] -->|"requests"| LB["Lock L_B"]
+    LB -->|"assigned to"| W2["Worker W2"]
+    W2 -->|"requests"| LA["Lock L_A"]
+    LA -->|"assigned to"| W1
 ```
 
-Trong đồ thị trên, mỗi khóa là **một đỉnh duy nhất**, với cạnh cấp phát và cạnh yêu cầu cùng đi qua đỉnh đó:
+In this graph, each lock is a **single vertex**, with both request and assignment edges passing through it:
 
 ```text
 W1 → L_B → W2 → L_A → W1
 ```
 
-Đây là một **chu trình chờ**. Khi mỗi tài nguyên có đúng một instance, không ai tự nhả tài nguyên đang giữ và không có cơ chế hủy/thu hồi, chu trình đó là dấu hiệu deadlock.
+This is a **wait cycle**. When each resource has a single instance, nobody releases held resources voluntarily, and there is no cancellation/preemption mechanism, this cycle indicates deadlock.
 
-### 3.2. Wait-for graph
+### 3.2. Wait-For Graph
 
-**Đồ thị chờ tác vụ** bỏ các đỉnh tài nguyên và nối:
+A **wait-for graph** omits resource vertices and connects tasks directly:
 
 ```mermaid
 flowchart LR
-    W1["W1 giữ L_A"] -->|"chờ W2 nhả L_B"| W2["W2 giữ L_B"]
-    W2 -->|"chờ W1 nhả L_A"| W1
+    W1["W1 holds L_A"] -->|"waits for W2 to release L_B"| W2["W2 holds L_B"]
+    W2 -->|"waits for W1 to release L_A"| W1
 ```
 
-Khi một worker đợi lock độc quyền do worker khác giữ, cạnh `W1 → W2` diễn đạt «W1 không thể tiến vì W2 chưa nhả tài nguyên».
+When one worker waits on an exclusive lock held by another worker, the edge `W1 → W2` expresses "W1 cannot proceed because W2 has not released the resource."
 
-### 3.3. Chu trình có ý nghĩa theo giả định
+### 3.3. Cycle Meaning Depends on Assumptions
 
-- Với **một instance cho mỗi loại tài nguyên** và mô hình cấp phát thông thường, chu trình trong đồ thị tài nguyên là **điều kiện cần và đủ** của deadlock theo giả định chuẩn.
-- Với **nhiều instance của cùng loại tài nguyên**, một chu trình có thể chỉ là **dấu hiệu nguy cơ**, không tự chứng minh deadlock; vẫn có thể còn instance khác được giải phóng.
-- Với hệ thống phân tán, cần biết các cạnh đã được quan sát ở **cùng trạng thái logic** hay chưa; thu thập snapshot không nhất quán có thể tạo kết luận sai.
+- With **a single instance of each resource type** and standard allocation semantics, a cycle in the resource graph is a **necessary and sufficient condition** for deadlock under standard assumptions.
+- With **multiple instances of the same resource type**, a cycle may only be a **warning of potential danger**, not proof of deadlock by itself; another instance might still be released.
+- In distributed systems, you must know whether edges were observed at a **consistent logical state**; collecting an inconsistent snapshot can produce false conclusions.
 
-Do đó, phát hiện một chu trình chỉ là kết luận chắc chắn khi **mô hình tài nguyên, quyền giữ, quyền hủy và thời điểm quan sát** được định nghĩa rõ.
+Therefore, detecting a cycle yields a solid conclusion only when the **resource model, holding rules, cancellation rules, and observation time** are clearly defined.
 
-## 4. Bốn điều kiện Coffman của deadlock
+## 4. The Four Coffman Conditions for Deadlock
 
-Trong mô hình kinh điển cho các tài nguyên không được thu hồi tùy ý, deadlock yêu cầu đồng thời tồn tại bốn điều kiện:
+In the classic model for resources that cannot be arbitrarily preempted, deadlock requires four conditions to hold simultaneously:
 
-1. **Mutual exclusion (loại trừ lẫn nhau):** ít nhất một tài nguyên chỉ được một tác vụ sở hữu tại một thời điểm.
-2. **Hold and wait (giữ và chờ):** tác vụ đang giữ một số tài nguyên nhưng yêu cầu thêm tài nguyên khác.
-3. **No preemption (không thu hồi cưỡng bức):** hệ thống không thể tự lấy lại tài nguyên đang do tác vụ sở hữu theo một cách hợp lệ mà không có hợp tác/khôi phục.
-4. **Circular wait (chờ vòng):** tồn tại chuỗi tác vụ chờ tài nguyên do các tác vụ khác trong chuỗi giữ, nối thành vòng.
+1. **Mutual exclusion:** at least one resource can be owned by only one task at a time.
+2. **Hold and wait:** a task holds at least one resource while requesting additional resources.
+3. **No preemption:** the system cannot validly reclaim a resource held by a task without cooperation/recovery.
+4. **Circular wait:** there exists a chain of tasks waiting for resources held by other tasks in the chain, forming a cycle.
 
-### 4.1. Ngăn deadlock bằng cách phá ít nhất một điều kiện
+### 4.1. Preventing Deadlock by Breaking at Least One Condition
 
-| Điều kiện | Cách phá hoặc giảm nguy cơ | Đánh đổi |
+| Condition | How to break or reduce risk | Trade-off |
 | --- | --- | --- |
-| Mutual exclusion | Dữ liệu bất biến, chia sẻ chỉ đọc, kết quả theo phiên riêng | Không phù hợp với mọi cập nhật mutable |
-| Hold and wait | Lấy tất cả khóa theo một giao thức, hoặc nhả rồi thử lại nếu thiếu khóa | Tăng thời gian giữ khóa hoặc phải retry |
-| No preemption | Timeout, hủy transaction và rollback khi có khả năng phục hồi | Không phải tài nguyên nào cũng có thể thu hồi an toàn |
-| Circular wait | Quy định **thứ tự khóa toàn cục** | Cần thống nhất thứ tự ở mọi nhánh mã |
+| Mutual exclusion | Immutable data, read-only sharing, per-session outputs | Not suitable for every mutable update |
+| Hold and wait | Acquire all locks under one protocol, or release and retry if a lock is missing | Longer lock hold times or retry overhead |
+| No preemption | Timeouts, aborting transactions and rolling back when recoverable | Not every resource can be safely preempted |
+| Circular wait | Enforce a **global lock ordering** | Must follow the ordering across every code path |
 
-**Lưu ý:** gọi `release` một mutex đang giữ mà chưa hoàn tất cập nhật có thể làm dữ liệu ở trạng thái hỏng. «Thu hồi cưỡng bức» chỉ là chiến lược hợp lệ nếu có cách **rollback/khôi phục bất biến**.
+**Note:** calling `release` on a held mutex before finishing an update can leave data corrupted. "Preemption" is only a valid strategy if there is a way to **roll back or restore invariants**.
 
-### 4.2. Bốn điều kiện giúp suy luận, không phải log chẩn đoán tự động
+### 4.2. The Four Conditions Guide Reasoning, Not Automatic Log Diagnosis
 
-Một hệ thống có mutex, một API chờ và hai worker không tự đồng nghĩa cả bốn điều kiện đều đúng trong một chu trình cụ thể. Phải tìm được chuỗi chờ thực tế.
+Having mutexes, a waiting API, and two workers does not automatically mean all four conditions hold in a specific cycle. You must verify the actual wait chain.
 
-Ngược lại, deadlock có thể xuất hiện qua **message passing** hoặc giao dịch DB mà không được nhìn thấy trực tiếp bằng những mutex trong mã ứng dụng. Mấu chốt là **quan hệ phụ thuộc tài nguyên/điều kiện hoàn thành**, không phải tên API.
+Conversely, deadlock can occur via **message passing** or DB transactions without being visible directly through application-level mutexes. What matters is the **dependency relation on resources or completion conditions**, not API names.
 
-## 5. Ví dụ deadlock với hai mutex
+## 5. Deadlock Example with Two Mutexes
 
-Một lỗi thường gặp:
+A common bug:
 
 ```python
-# CHỈ LÀ MÃ GIẢ PYTHON: KHÔNG CHẠY TRỰC TIẾP.
+# PYTHON PSEUDOCODE ONLY: DO NOT RUN DIRECTLY.
 #
 # lock_student = threading.Lock()
 # lock_course = threading.Lock()
@@ -218,32 +218,32 @@ Một lỗi thường gặp:
 #         with lock_student:
 #             update_course_then_student()
 #
-# Nếu A giữ student còn B giữ course, cả hai sẽ chờ nhau.
+# If A holds student while B holds course, both wait on each other.
 ```
 
-### 5.1. Vết thực thi có thể gây deadlock
+### 5.1. An Execution Trace That Can Deadlock
 
-| Bước | Thread A | Thread B |
+| Step | Thread A | Thread B |
 | --- | --- | --- |
-| 1 | Lấy `lock_student` | Chưa chạy |
-| 2 | Giữ `lock_student` | Lấy `lock_course` |
-| 3 | Muốn `lock_course`, bắt đầu chờ | Giữ `lock_course` |
-| 4 | Chờ B nhả `lock_course` | Muốn `lock_student`, bắt đầu chờ |
-| 5 | Không thể vào critical section để nhả | Không thể vào critical section để nhả |
+| 1 | Acquires `lock_student` | Not running yet |
+| 2 | Holds `lock_student` | Acquires `lock_course` |
+| 3 | Wants `lock_course`, starts waiting | Holds `lock_course` |
+| 4 | Waits for B to release `lock_course` | Wants `lock_student`, starts waiting |
+| 5 | Cannot enter critical section to release | Cannot enter critical section to release |
 
-Hệ thống có thể vẫn còn CPU rảnh, hệ điều hành vẫn hoạt động và các process khác vẫn chạy; hai thread này vẫn **không thể tự hoàn thành** theo chương trình đã mô tả.
+The system may still have idle CPU, the OS remains responsive, and other processes continue running; yet these two threads **cannot finish on their own** as written.
 
-### 5.2. Deadlock không nhất thiết sử dụng 100% CPU
+### 5.2. Deadlock Does Not Necessarily Consume 100% CPU
 
-Khi các thread bị chặn trong primitive khóa của OS, chúng thường **không được scheduler cho chạy CPU để thử liên tục**. Một biểu đồ CPU thấp cùng với request treo lâu có thể phù hợp deadlock, nhưng cũng phù hợp chờ I/O hoặc queue rỗng.
+When threads block inside an OS lock primitive, the scheduler typically **does not schedule them on the CPU to retry continuously**. A low-CPU graph alongside long-hanging requests can fit deadlock, just as it can fit I/O wait or an empty queue.
 
-### 5.3. Đừng cố tái tạo bằng cách treo môi trường học
+### 5.3. Do Not Reproduce by Hanging the Learning Environment
 
-Để học, nên phân tích trace, dựng đồ thị chờ hoặc dùng **acquire có timeout**. Không cần tạo hai thread không-daemon chờ vô hạn khiến chương trình thử nghiệm không thể kết thúc.
+For learning, inspect traces, build wait-for graphs, or use **acquire with timeout**. There is no need to spawn two non-daemon threads waiting forever so the test program cannot exit.
 
-## 6. Cách phòng ngừa phổ biến: thứ tự khóa thống nhất
+## 6. Common Prevention: Consistent Lock Ordering
 
-Nếu mọi đường cập nhật đều lấy `lock_student` **trước** `lock_course`, không thể có tình huống một thread giữ `lock_course` rồi chờ `lock_student` **theo cùng một quy tắc đó**.
+If every update path acquires `lock_student` **before** `lock_course`, a thread cannot hold `lock_course` and wait for `lock_student` **under that rule**.
 
 ```python
 import threading
@@ -255,7 +255,7 @@ state = {"student_updates": 0, "course_updates": 0}
 
 
 def update_both() -> None:
-    # Mọi tác vụ cần CẢ HAI khóa đều lấy student rồi course.
+    # Every task needing BOTH locks acquires student then course.
     with lock_student:
         with lock_course:
             state["student_updates"] += 1
@@ -273,40 +273,40 @@ if __name__ == "__main__":
     # {'student_updates': 8, 'course_updates': 8}
 ```
 
-### 6.1. Thứ tự phải được tuân thủ ở mọi nơi
+### 6.1. Ordering Must Be Followed Everywhere
 
-Chỉ sửa một hàm không đủ nếu một hàm khác vẫn lấy `lock_course` trước `lock_student`. Một hướng hữu ích trong dự án lớn là **định nghĩa thứ hạng khóa**:
+Fixing one function is insufficient if another function still acquires `lock_course` before `lock_student`. A useful approach in larger projects is **defining lock ranks**:
 
 ```text
 RANK_STUDENT = 10
 RANK_COURSE  = 20
 RANK_REPORT  = 30
 
-Quy tắc: mỗi thread chỉ lấy thêm khóa có rank lớn hơn khóa đang giữ.
+Rule: a thread may only acquire an additional lock with a higher rank than any lock it currently holds.
 ```
 
-Nếu mọi nhánh cần nhiều khóa đều tuân thủ thứ tự tăng nghiêm ngặt, **chu trình chờ tạo từ những khóa ấy sẽ bị loại trừ**. Tuy nhiên, quy tắc này chưa giải quyết các vòng chờ khác do callback, message, transaction hay tài nguyên ngoài phạm vi.
+If every path needing multiple locks follows strict ascending order, **wait cycles formed by those locks are eliminated**. However, this rule alone does not eliminate other cycles involving callbacks, messages, transactions, or external resources.
 
-### 6.2. Cùng một khóa không được lấy hai lần tùy tiện
+### 6.2. Do Not Re-Acquire the Same Lock Carelessly
 
-`threading.Lock` của Python **không phải khóa tái nhập**. Một thread đang giữ `Lock` rồi cố lấy lại chính `Lock` có thể tự deadlock. Nếu cần khóa tái nhập, `RLock` có ngữ nghĩa khác nhưng vẫn không sửa những vòng chờ giữa nhiều khóa.
+Python's `threading.Lock` is **not reentrant**. A thread holding a `Lock` that attempts to acquire the same `Lock` again can self-deadlock. If reentrancy is needed, `RLock` has different semantics, though it still does not fix cycles across multiple locks.
 
-Chỉ dùng `RLock` khi có lý do thiết kế rõ; nó có thể che cấu trúc gọi hàm phức tạp thay vì đơn giản hóa ranh giới critical section.
+Only use `RLock` when there is a clear design reason; it can mask convoluted call graphs instead of clarifying critical-section boundaries.
 
-### 6.3. Phạm vi khóa nên ngắn
+### 6.3. Keep Lock Scope Short
 
-Không nên giữ mutex trong lúc:
+Avoid holding a mutex while:
 
-- Gọi API mạng có thể timeout.
-- Chờ một queue trống.
-- Đợi người dùng nhập dữ liệu.
-- Chạy tác vụ CPU rất lâu không cần bảo vệ state.
+- Calling a network API that might time out.
+- Waiting on an empty queue.
+- Waiting for user input.
+- Running long CPU work that does not require protecting shared state.
 
-Nên chuẩn bị dữ liệu trước, lấy khóa trong khoảng ngắn cần cập nhật, rồi nhả; khi có nhiều tài nguyên cần cập nhật **nhất quán cùng lúc**, cần cân nhắc lại phạm vi phù hợp thay vì thu ngắn một cách làm sai bất biến.
+Prepare data first, acquire the lock briefly to perform the update, then release; when multiple resources must be updated **consistently together**, choose the appropriate scope rather than shrinking it in a way that breaks invariants.
 
-## 7. Timeout giúp tránh chờ vô hạn, nhưng không tự sửa deadlock
+## 7. Timeouts Prevent Infinite Waiting, Not Deadlock Itself
 
-Một thao tác lấy khóa có timeout có thể báo **không lấy được khóa trong khoảng cho phép**:
+A lock acquisition with a timeout can report **failure to acquire within the allowed window**:
 
 ```python
 import threading
@@ -320,100 +320,100 @@ def bounded_update() -> bool:
         return False
 
     try:
-        # Thực hiện một cập nhật nhỏ khi đang giữ khóa.
+        # Perform a small update while holding the lock.
         return True
     finally:
         lock.release()
 ```
 
-Ở ví dụ này, timeout ngăn riêng lời gọi `acquire` chờ vô hạn; nó không bảo đảm công việc quan trọng cuối cùng được thực hiện.
+Here, timeout only prevents the single `acquire` call from waiting forever; it does not guarantee that important work eventually completes.
 
-### 7.1. Nếu đang giữ một khóa khác thì sao?
+### 7.1. What If Another Lock Is Already Held?
 
-Nếu worker đã giữ `L1` rồi timeout khi chờ `L2`, nó phải **nhả `L1` trong đường lỗi phù hợp**, và nếu đã cập nhật một phần trạng thái thì phải **khôi phục hoặc hoàn tất theo hợp đồng**. Nếu chỉ trả lỗi mà giữ `L1` mãi, vấn đề có thể còn nghiêm trọng hơn.
+If a worker already holds `L1` and times out waiting for `L2`, it must **release `L1` on the error path**, and if state was partially modified, it must **roll back or finalize according to contract**. Returning an error while keeping `L1` held can make the incident worse.
 
-### 7.2. Deadline khác timeout từng bước
+### 7.2. Overall Deadline Differs from Per-Step Timeout
 
-Một request có deadline 2 giây có thể gọi:
+A request with a 2-second deadline might perform:
 
 ```text
-acquire lock: 1.5 giây
-gọi DB:      1.5 giây
-gửi response:0.5 giây
+acquire lock: 1.5s
+DB call:      1.5s
+send response:0.5s
 ```
 
-Nếu mỗi bước có timeout 2 giây độc lập, tổng thời gian có thể vượt deadline. Một cách thiết kế tốt hơn là quản lý **ngân sách thời gian còn lại** cho từng bước, trừ chi phí đã sử dụng.
+If each step uses an independent 2-second timeout, total elapsed time can exceed the deadline. A better design tracks the **remaining time budget** across steps, subtracting elapsed cost.
 
-### 7.3. Timeout là triệu chứng, chưa phải nguyên nhân
+### 7.3. Timeout Is a Symptom, Not the Root Cause
 
-Một timeout khi lấy khóa có thể do:
+A lock acquisition timeout can result from:
 
-- Deadlock thực sự.
-- Một critical section dài.
-- Scheduler chưa cấp CPU cho holder.
-- Thiết bị lưu trữ/mạng khiến holder đang chờ.
-- Starvation của người chờ.
-- Hệ thống quá tải.
+- A real deadlock.
+- A long critical section.
+- The scheduler not granting CPU to the holder.
+- Storage/network delays blocking the holder.
+- Starvation of the waiter.
+- System overload.
 
-Do đó, báo cáo «lock timeout» nên đi kèm **ai giữ khóa, đang làm gì, thời gian chờ và các phụ thuộc khác**.
+Thus a "lock timeout" report should record **who holds the lock, what it is doing, wait duration, and other dependencies**.
 
-## 8. Tránh, phát hiện và phục hồi deadlock
+## 8. Deadlock Prevention, Avoidance, Detection, and Recovery
 
-Không có một phương pháp phù hợp tuyệt đối cho mọi hệ thống. Ta thường chia:
+No single strategy fits every system. Approaches are typically grouped as:
 
-### 8.1. Prevention: thiết kế để không có đủ điều kiện hình thành
+### 8.1. Prevention: Design So Necessary Conditions Cannot Form
 
-Ví dụ:
+Examples:
 
-- Thứ tự khóa toàn cục.
-- Tránh giữ khóa khi phải chờ dịch vụ ngoài.
-- Giảm lượng state mutable dùng chung.
-- Dùng transaction đúng phạm vi thay cho giữ mutex ứng dụng xuyên nhiều tác vụ.
+- Global lock ordering.
+- Avoiding holding locks across external service calls.
+- Reducing shared mutable state.
+- Using properly scoped transactions instead of application mutexes spanning multiple operations.
 
-Ngăn ngừa có thể đơn giản hóa lập luận, nhưng đôi khi làm giảm concurrency vì ép các tài nguyên phải được lấy cùng lúc.
+Prevention simplifies reasoning, though it can sometimes reduce concurrency if resources must be acquired together.
 
-### 8.2. Avoidance: chỉ cấp tài nguyên khi trạng thái còn an toàn
+### 8.2. Avoidance: Grant Resources Only in Safe States
 
-Một thuật toán kinh điển là **Banker’s algorithm**, giả định biết trước **nhu cầu tài nguyên tối đa** của các tác vụ, số tài nguyên còn sẵn và lượng đã cấp.
+A classic algorithm is the **Banker's algorithm**, which assumes advance knowledge of tasks' **maximum resource demands**, available resources, and current allocations.
 
-Trạng thái được gọi **an toàn** nếu tồn tại một thứ tự hoàn thành mà theo đó mỗi tác vụ có thể được cấp phần tài nguyên còn cần, hoàn tất và trả lại tài nguyên để tác vụ kế tiếp tiếp tục.
+A state is **safe** if there exists a completion sequence in which each task can obtain its remaining needed resources, finish, and return resources so subsequent tasks can proceed.
 
-Đây là mô hình dạy học có giá trị về tránh deadlock, nhưng **khó áp dụng trực tiếp** cho nhiều dịch vụ thực vì nhu cầu tối đa hoặc thời điểm tài nguyên trở về không biết trước.
+This is a valuable teaching model for deadlock avoidance, yet **hard to apply directly** to many real services because maximum needs and return times are unknown in advance.
 
-### 8.3. Detection: quan sát trạng thái chờ
+### 8.3. Detection: Inspect Wait States
 
-Một hệ thống có thể:
+A system can:
 
-1. Thu thập tài nguyên do ai sở hữu.
-2. Thu thập yêu cầu nào đang chờ.
-3. Dựng đồ thị chờ.
-4. Tìm chu trình theo mô hình thích hợp.
-5. Xác định những transaction/thread tham gia.
+1. Collect which task owns which resource.
+2. Collect which request each task is waiting on.
+3. Build a wait-for graph.
+4. Search for cycles under the appropriate resource model.
+5. Identify participating transactions/threads.
 
-Đối với mô hình **một instance mỗi tài nguyên**, một thuật toán DFS với đánh dấu đang thăm có thể tìm chu trình trong `O(V+E)` theo số đỉnh `V` và cạnh `E` của đồ thị.
+For a **single-instance-per-resource** model, a DFS with active-path ("visiting") tracking detects cycles in `O(V + E)` where `V` is vertices and `E` is edges.
 
-### 8.4. Recovery: chọn cách thoát khi deadlock đã hình thành
+### 8.4. Recovery: Choosing How to Exit Once Deadlock Exists
 
-Trong hệ điều hành hoặc hệ quản trị cơ sở dữ liệu, phục hồi có thể gồm:
+In operating systems or DBMSs, recovery may include:
 
-- Hủy một tác vụ/transaction làm **nạn nhân** để giải phóng tài nguyên.
-- Rollback thay đổi chưa commit.
-- Khởi động lại công việc có kiểm soát.
-- Yêu cầu người vận hành khi không thể tự động khôi phục an toàn.
+- Aborting a task/transaction as a **victim** to free resources.
+- Rolling back uncommitted changes.
+- Restarting work under controlled policies.
+- Involving operators when safe automated recovery is impossible.
 
-**Không được chỉ giải phóng khóa** khi đang có trạng thái chia sẻ nửa cập nhật. Cần xác định **rollback, tính nhất quán và idempotency của retry**.
+**Never simply unlock** half-updated shared state. You must account for **rollback, consistency, and retry idempotency**.
 
-### 8.5. Lỗi deadlock không đồng nghĩa dữ liệu đã bị hỏng
+### 8.5. A Deadlock Error Does Not Mean Data Corruption
 
-Một DB có cơ chế phát hiện deadlock có thể hủy một transaction và **rollback nó theo bảo đảm của DB**. Lúc đó các transaction khác có thể tiếp tục, và ứng dụng cần quyết định retry. Điều này khác với deadlock trong mã native giữ mutex nhưng đã sửa dữ liệu không có cơ chế rollback.
+A database with deadlock detection can abort one transaction and **roll it back per DB guarantees**. The remaining transactions proceed, and the application decides whether to retry. This differs from a deadlock in native code holding mutexes around non-transactional in-memory mutations with no rollback mechanism.
 
-## 9. Livelock: hoạt động liên tục mà không hoàn thành
+## 9. Livelock: Continuous Activity Without Progress
 
-Livelock khác deadlock ở chỗ **tác vụ không bị đóng băng trong trạng thái chờ**. Nó liên tục quan sát, thay đổi quyết định, nhả rồi lấy lại, thử lại hoặc né nhau, nhưng những hoạt động ấy **không dẫn tới kết quả hữu ích**.
+Livelock differs from deadlock in that **tasks are not frozen waiting**. They keep observing, changing decisions, releasing and re-acquiring, retrying, or stepping aside, yet those actions **produce no useful completion**.
 
-Hình ảnh quen thuộc là hai người đứng đối diện nhau trong hành lang hẹp: cả hai cùng bước sang trái để nhường, rồi cùng sang phải, cứ thế không ai đi qua.
+The classic analogy is two people meeting in a narrow hallway: both step left to yield, then both step right, repeatedly blocking each other.
 
-### 9.1. Mô phỏng có số vòng hữu hạn
+### 9.1. Bounded Simulation
 
 ```python
 def simulate_polite_livelock(rounds: int = 6) -> None:
@@ -421,8 +421,8 @@ def simulate_polite_livelock(rounds: int = 6) -> None:
     side_b = "left"
 
     for round_no in range(1, rounds + 1):
-        # Hai bên dùng đúng cùng quy tắc, cùng nhịp,
-        # nên luôn chọn cùng phía và lại va nhau.
+        # Both follow the exact same rule in lockstep,
+        # so they always pick the same side and collide again.
         collision = side_a == side_b
         print(round_no, side_a, side_b, "blocked" if collision else "pass")
         if not collision:
@@ -431,40 +431,40 @@ def simulate_polite_livelock(rounds: int = 6) -> None:
         side_a = "right" if side_a == "left" else "left"
         side_b = "right" if side_b == "left" else "left"
 
-    print("Không tiến triển trong", rounds, "vòng mô phỏng")
+    print("No progress in", rounds, "simulation rounds")
 
 
 simulate_polite_livelock()
 ```
 
-Đây là một **mô hình trạng thái xác định**, không phải chương trình hai thread thực sự. Nó mô tả đúng ý nghĩa: **mỗi vòng có hoạt động và chuyển trạng thái**, nhưng trạng thái mục tiêu «đi qua» không đạt được.
+This is a **deterministic state model**, not an actual two-thread program. It illustrates the core idea: **each round executes activity and state transitions**, yet the goal state ("pass") is never reached.
 
-### 9.2. Trong hệ thống thật, livelock có thể là retry đối xứng
+### 9.2. In Real Systems, Livelock Can Look Like Symmetric Retries
 
 ```text
-Worker A thấy lock B đang bị giữ → nhả lock A và retry ngay.
-Worker B thấy lock A đang bị giữ → nhả lock B và retry ngay.
-Hai worker liên tục lặp ở cùng nhịp.
-→ Thay trạng thái liên tục, nhưng không worker nào hoàn thành.
+Worker A sees lock B is held → releases lock A and retries immediately.
+Worker B sees lock A is held → releases lock B and retries immediately.
+Both workers loop in lockstep.
+→ States keep changing, yet neither worker finishes.
 ```
 
-Không phải mọi `try_lock` thất bại nhiều lần đều là livelock. Nếu cuối cùng một worker thành công sau vài lượt, đó có thể chỉ là **contention** hoặc retry bình thường. Cần xem **xu hướng tiến triển hữu ích**.
+Not every `try_lock` failure loop is livelock. If one worker succeeds after a few tries, that is just **contention** or normal retry. Look at **the trend of useful progress**.
 
-### 9.3. Livelock không nhất thiết CPU cao
+### 9.3. Livelock Does Not Require High CPU
 
-Nếu mỗi lần thử lại có `sleep` ngắn, hai worker có thể dùng ít CPU nhưng vẫn cùng thức dậy, cùng nhường và cùng thất bại. CPU thấp **không loại trừ livelock**.
+If each retry includes a short `sleep`, two workers can use little CPU while still waking up together, yielding together, and failing together. Low CPU **does not rule out livelock**.
 
-## 10. Khắc phục livelock: phá đối xứng và giới hạn retry
+## 10. Fixing Livelock: Breaking Symmetry and Bounding Retries
 
-Các chiến lược phổ biến:
+Common strategies:
 
-1. **Phân xử/tie-breaker:** định danh worker hoặc rank tài nguyên quyết định ai nhường, ai tiếp tục.
-2. **Backoff có jitter:** thời gian chờ khác nhau làm giảm khả năng các bên cứ va vào nhau ở cùng nhịp.
-3. **Hàng đợi công bằng:** thay retry hỗn loạn bằng quyền vào có thứ tự.
-4. **Timeout và ngân sách retry:** khi không còn tiến triển, báo lỗi có ngữ nghĩa thay vì thử mãi.
-5. **Thiết kế giảm tranh chấp:** chia tài nguyên, giảm critical section, gộp thao tác hợp lệ.
+1. **Arbitration / tie-breaker:** worker ID or resource rank decides who yields and who proceeds.
+2. **Backoff with jitter:** randomized wait intervals reduce the chance parties collide in lockstep.
+3. **Fair queues:** replace chaotic retries with ordered entry.
+4. **Timeouts and retry budgets:** return a meaningful error when progress stalls instead of retrying forever.
+5. **Contention-reducing design:** partition resources, shrink critical sections, batch valid operations.
 
-### 10.1. Sửa mô phỏng hành lang bằng quy tắc bất đối xứng
+### 10.1. Fixing the Hallway Simulation with an Asymmetric Rule
 
 ```python
 def choose_side(person_id: int) -> str:
@@ -477,19 +477,19 @@ side_b = choose_side(101)
 print(side_a, side_b)  # left right
 ```
 
-Trong mô hình đơn giản này, hai người có ID khác parity nên chọn khác phía. Đây **không phải** giao thức giao thông dùng được trong mọi tình huống; mục đích là chỉ ra **một quy tắc phân xử ổn định có thể phá đối xứng**.
+In this simple model, two people with differing ID parity pick opposite sides. This is **not** a universal traffic protocol; it illustrates that **a stable tie-breaking rule breaks symmetry**.
 
-### 10.2. Backoff có jitter
+### 10.2. Backoff with Jitter
 
-Một chính sách retry thường đặt khoảng chờ:
+A retry policy often defines a delay bound:
 
 $$
 d_k = \min(d_{\max}, d_0\cdot 2^k),
 $$
 
-sau đó chọn thời gian ngẫu nhiên trong khoảng cho phép hoặc áp dụng jitter phù hợp.
+then picks a random delay within the interval or applies suitable jitter.
 
-Ví dụ minh họa **tính thời gian**, không tự gửi request:
+Illustration of **delay calculation** (does not send requests itself):
 
 ```python
 import random
@@ -497,7 +497,7 @@ import random
 
 def retry_delay(attempt: int, base: float = 0.05, cap: float = 2.0) -> float:
     if attempt < 0:
-        raise ValueError("attempt phải không âm")
+        raise ValueError("attempt must be non-negative")
     window = min(cap, base * (2 ** min(attempt, 30)))
     return random.uniform(0.0, window)
 
@@ -506,25 +506,25 @@ for attempt in range(4):
     print(attempt, retry_delay(attempt))
 ```
 
-Jitter giúp các bên **ít đồng bộ lại cùng thời điểm** hơn; không bảo đảm tuyệt đối rằng mọi worker sẽ thành công. Nên giới hạn **số lần thử, tổng deadline và tốc độ truy cập tài nguyên**, đồng thời chỉ retry những lỗi thật sự retryable.
+Jitter makes parties **less likely to resynchronize at the same instant**; it does not strictly guarantee every worker succeeds. Always bound **attempt counts, total deadline, and resource access rate**, and only retry truly retryable errors.
 
-### 10.3. Retry có thể tạo thêm rủi ro
+### 10.3. Retries Can Introduce New Risks
 
-Nếu một yêu cầu ghi DB **đã commit nhưng client chưa nhận phản hồi**, retry không kiểm soát có thể tạo bản ghi trùng hoặc tác động lặp. Cần **idempotency key, giao dịch và cơ chế kiểm tra kết quả** theo hợp đồng. Sửa livelock bằng retry không được đánh đổi bằng sai dữ liệu.
+If a DB write **already committed yet the client missed the response**, uncontrolled retries can create duplicate records or repeated side effects. You need **idempotency keys, transactions, and outcome-lookup contracts**. Fixing livelock via retries must not trade away data correctness.
 
-## 11. Starvation: một tác vụ không được phục vụ dù nơi khác vẫn chạy
+## 11. Starvation: One Task Goes Unserved While Others Run
 
-**Starvation** xảy ra khi một tác vụ đang muốn tiến tiếp nhưng liên tục bị những tác vụ khác chiếm tài nguyên/cơ hội thực thi theo chính sách hiện hành.
+**Starvation** occurs when an eligible task wants to proceed yet is repeatedly preempted or bypassed by other tasks under current policy.
 
-Starvation có thể xuất hiện ở:
+Starvation can happen in:
 
-- **CPU scheduling:** tác vụ ưu tiên thấp không được cấp CPU đủ lâu.
-- **Lock acquisition:** một thread chờ khóa rất lâu vì các thread khác liên tục giành lại.
-- **Queue scheduling:** job ở cuối hoặc nhóm ít ưu tiên không được chọn.
-- **Network/DB pool:** một nhóm request liên tục lấy các slot giới hạn.
-- **Reader–writer lock:** reader hoặc writer bị bỏ đói tùy chính sách ưu tiên của lock.
+- **CPU scheduling:** low-priority tasks receive insufficient CPU for long periods.
+- **Lock acquisition:** one thread waits for a lock indefinitely as other threads repeatedly snatch it.
+- **Queue scheduling:** jobs at the tail or in a lower-priority class are never picked.
+- **Network/DB pools:** one group of requests continuously consumes limited slots.
+- **Reader–writer locks:** readers or writers starve depending on lock preference policy.
 
-### 11.1. Scheduler luôn ưu tiên công việc mới
+### 11.1. A Scheduler Always Favoring New Work
 
 ```python
 def simulate_starvation(slots: int = 8) -> None:
@@ -532,39 +532,39 @@ def simulate_starvation(slots: int = 8) -> None:
 
     for slot in range(slots):
         high_priority_job = f"HIGH-{slot}"
-        # Mỗi slot có thêm job mới ở mức ưu tiên cao;
-        # scheduler luôn chọn high_priority_job.
-        print("slot", slot, "chạy", high_priority_job)
+        # Each slot receives a new high-priority job;
+        # the scheduler always picks high_priority_job.
+        print("slot", slot, "runs", high_priority_job)
 
-    print("LOW vẫn chờ:", low_priority_job_waiting)
+    print("LOW still waiting:", low_priority_job_waiting)
 
 
 simulate_starvation()
 ```
 
-Mô phỏng có giới hạn này chỉ chứng minh **cơ chế gây nguy cơ starvation**: nếu luồng job ưu tiên cao tiếp tục vô hạn, job thấp có thể không bao giờ được chọn. Nó không chứng minh mọi scheduler ưu tiên đều starvation; nhiều hệ thống có **aging, quota hoặc phân chia CPU** để bảo vệ công bằng.
+This bounded simulation demonstrates **the mechanism creating starvation risk**: if high-priority jobs arrive indefinitely, the low-priority job may never be selected. It does not claim all priority schedulers starve; many systems employ **aging, quotas, or CPU shares** to protect fairness.
 
-### 11.2. Không cần cả hệ thống ngừng tiến triển
+### 11.2. The Whole System Need Not Stall
 
-Một service có thể duy trì throughput 2.000 job/phút, nhưng job của một tenant bị chờ vài giờ vì tài nguyên luôn ưu tiên tenant khác. **Throughput toàn hệ thống cao không phủ nhận starvation của một nhóm.**
+A service can sustain 2,000 jobs/minute overall while jobs from one tenant wait hours because resources always favor another tenant. **High aggregate throughput does not disprove starvation of a subset.**
 
-### 11.3. Starvation là thuộc tính theo tác vụ và chính sách
+### 11.3. Starvation Is Relative to a Task and Policy
 
-Cần chỉ rõ **ai** bị bỏ đói và **tiêu chí nào** chứng minh không được phục vụ. Một request mất 10 giây trong khi deadline là 100 giây có thể chỉ là chậm tạm thời; để kết luận starvation, cần bằng chứng về sự trì hoãn **không có giới hạn hoặc bất công kéo dài** trong điều kiện đáng lẽ được phục vụ.
+You must specify **who** is starved and **what criterion** shows lack of service. A 10-second wait under a 100-second deadline may merely be temporary delay; concluding starvation requires evidence of **unbounded or prolonged unfair delay** when the task ought to be served.
 
-## 12. Fairness: giải pháp cho starvation có nhiều mức
+## 12. Fairness: Multi-Level Remedies for Starvation
 
-**Fairness** có thể được hiểu ở nhiều mức:
+**Fairness** has several forms:
 
-- **FIFO fairness:** yêu cầu đến trước được xét trước theo một hàng đợi xác định.
-- **Bounded waiting:** mỗi yêu cầu đủ điều kiện chỉ phải chờ tối đa một số lượt/giới hạn theo giả định.
-- **Proportional sharing:** phân chia CPU/quota theo trọng số.
-- **Aging:** nhiệm vụ đợi lâu được tăng ưu tiên dần.
-- **Work conservation:** không để tài nguyên rảnh khi có công việc đủ điều kiện chờ.
+- **FIFO fairness:** earlier arrivals are considered before later ones in a defined queue.
+- **Bounded waiting:** every eligible request waits at most a bounded number of turns/time under assumptions.
+- **Proportional sharing:** allocating CPU/quotas by weight.
+- **Aging:** increasing effective priority as wait duration grows.
+- **Work conservation:** never leaving a resource idle while eligible work waits.
 
-Những khái niệm này **không đồng nghĩa**. Một scheduler có thể work-conserving mà vẫn bỏ đói low-priority job.
+These properties are **not synonymous**. A scheduler can be work-conserving while still starving low-priority jobs.
 
-### 12.1. Ví dụ FIFO queue ở cấp logic
+### 12.1. Logical FIFO Queue Example
 
 ```python
 from collections import deque
@@ -576,99 +576,99 @@ while pending:
     print("process:", job)
 ```
 
-Mỗi job xuất hiện một lần và xử lý hữu hạn sẽ đến lượt theo FIFO. Nhưng trong hệ thực:
+Each job appearing once with finite processing reaches its turn in FIFO order. In real systems, however:
 
-- Job có thể được đưa vào queue ở các thời điểm khác nhau.
-- Một job có thể chạy rất lâu và làm các job sau chờ.
-- Nhiều worker có thể hoàn thành không theo thứ tự lấy việc.
-- Retry, hoãn hoặc job phụ thuộc có thể làm thứ tự phục vụ phức tạp hơn.
+- Jobs arrive at different times.
+- One job can take a long time and block subsequent jobs.
+- Multiple workers may finish in a different order than dequeue order.
+- Retries, deferrals, or dependencies complicate service order.
 
-FIFO giúp về **thứ tự nhận việc**, không tự bảo đảm deadline hoặc công bằng theo **thời gian CPU**.
+FIFO governs **dispatch order**, not automatically deadlines or fairness in **CPU time**.
 
 ### 12.2. Aging
 
-Ví dụ một hệ thống cho ưu tiên tăng theo thời gian chờ:
+Suppose a system increases priority with wait time:
 
 $$
 p_{\text{effective}}(t) = p_{\text{base}} + \alpha\cdot \text{wait}(t),
 $$
 
-với `α > 0` và cách giới hạn ưu tiên phù hợp. Khi job đợi lâu, nó dần cạnh tranh được với job mới có ưu tiên ban đầu cao hơn.
+with `α > 0` and appropriate priority caps. As a job waits longer, it gradually becomes competitive against newly arriving higher-priority jobs.
 
-Đây là **mô hình minh họa**; cách triển khai phải tránh overflow, ưu tiên tăng vô hạn không kiểm soát và hiện tượng một lớp job khác bị bỏ đói.
+This is an **illustrative model**; implementations must guard against overflow, unbounded priority growth, and starving another class of jobs.
 
-### 12.3. Fair lock không mặc nhiên có trong mọi thư viện
+### 12.3. Fair Locks Are Not Guaranteed by Every Library
 
-`threading.Lock` không công bố một hợp đồng rằng **thread chờ lâu nhất luôn lấy được khóa trước**. Không nên tự khẳng định nó là FIFO chỉ vì một lần chạy quan sát đúng thứ tự.
+Python's `threading.Lock` does not advertise a contract that **the longest-waiting thread always acquires the lock first**. Do not claim it is FIFO merely from observing ordered behavior in a single run.
 
-Khi fairness là yêu cầu nghiệp vụ, cần dùng một primitive, cơ chế queue hoặc thuật toán có bảo đảm phù hợp **được tài liệu hóa**. Cũng cần cân nhắc hiệu năng: fairness mạnh có thể làm giảm throughput trong một số workload.
+When fairness is a business requirement, use a primitive, queue mechanism, or algorithm with **documented fairness guarantees**. Also weigh performance: strict fairness can lower throughput on certain workloads.
 
-## 13. Priority inversion: hiện tượng liên quan nhưng không đồng nghĩa starvation
+## 13. Priority Inversion: Related, Not Synonymous with Starvation
 
-**Priority inversion** xảy ra khi một tác vụ ưu tiên cao bị trì hoãn bởi một tác vụ ưu tiên thấp, thường vì tác vụ thấp đang giữ tài nguyên mà tác vụ cao cần.
+**Priority inversion** occurs when a high-priority task is delayed by a low-priority task, typically because the low-priority task holds a resource the high-priority task needs.
 
-Ví dụ:
+Example:
 
 ```text
-LOW:    lấy mutex L, đang cập nhật trạng thái.
-HIGH:   cần mutex L nên bị chặn.
-MEDIUM: liên tục chiếm CPU vì có ưu tiên cao hơn LOW.
-LOW:    không được chạy đủ để nhả L.
-HIGH:   phải chờ dù có ưu tiên cao nhất.
+LOW:    acquires mutex L, updating state.
+HIGH:   needs mutex L, so blocks.
+MEDIUM: repeatedly takes CPU because its priority exceeds LOW.
+LOW:    cannot run enough to release L.
+HIGH:   waits despite having the highest priority.
 ```
 
-Vấn đề gốc là **chuỗi phụ thuộc và chính sách scheduling**: HIGH chờ LOW nhả khóa, còn LOW thiếu cơ hội CPU vì MEDIUM.
+The root cause is the **dependency chain plus scheduling policy**: HIGH waits for LOW to release the lock, while LOW lacks CPU because of MEDIUM.
 
-### 13.1. Priority inversion không nhất thiết là deadlock
+### 13.1. Priority Inversion Is Not Necessarily Deadlock
 
-Nếu LOW cuối cùng được chạy, nhả khóa và HIGH tiếp tục, đó có thể là **trì hoãn do priority inversion** chứ không phải vòng chờ bế tắc.
+If LOW eventually runs, releases the lock, and HIGH proceeds, that is **priority-inversion delay**, not a deadlock wait cycle.
 
-Nếu trì hoãn kéo dài vô hạn, HIGH có thể chịu starvation theo một chính sách scheduling không phù hợp. Tên gọi cần dựa vào **quan hệ nguyên nhân cụ thể**, không chỉ biểu đồ latency cao.
+If delayed indefinitely, HIGH may suffer starvation under an unsuitable scheduling policy. Naming should reflect the **specific causal mechanism**, not just high-latency graphs.
 
-### 13.2. Priority inheritance
+### 13.2. Priority Inheritance
 
-Một số cơ chế mutex/scheduler hỗ trợ **priority inheritance**: khi HIGH chờ khóa do LOW giữ, LOW có thể tạm nhận ưu tiên đủ để được chạy và nhả khóa, giảm nguy cơ bị MEDIUM chen ngang.
+Some mutex/scheduler implementations support **priority inheritance**: when HIGH waits on a lock held by LOW, LOW temporarily inherits enough priority to run and release the lock, reducing preemption by MEDIUM.
 
-Việc có hỗ trợ và hiệu lực thực tế phụ thuộc **OS, primitive, cấu hình và scheduler**. Không tự giả định một `threading.Lock` Python chung cung cấp priority inheritance.
+Whether this is supported and effective depends on the **OS, primitive, configuration, and scheduler**. Never assume a generic Python `threading.Lock` provides priority inheritance.
 
-### 13.3. Priority ceiling và phân đoạn critical section
+### 13.3. Priority Ceiling and Critical-Section Discipline
 
-Những hệ thống thời gian thực có thể dùng **priority ceiling protocol** hoặc các quy tắc khác để kiểm soát chặn ưu tiên. Với ứng dụng web thông thường, một bước đơn giản hơn là **không giữ khóa trong khi gọi mạng hoặc chờ I/O**, và đo thời gian giữ khóa.
+Real-time systems may use the **priority ceiling protocol** or related rules to bound priority blocking. In typical web applications, a simpler step is **never holding locks across network calls or I/O waits**, and measuring lock hold duration.
 
-## 14. Những triệu chứng gần giống nhưng không phải cùng lỗi
+## 14. Similar Symptoms That Are Different Bugs
 
-| Triệu chứng | Có thể là | Câu hỏi phân biệt |
+| Symptom | Could be | Distinguishing question |
 | --- | --- | --- |
-| Hai thread chờ nhau trên hai lock | Deadlock | Có chu trình wait-for không? |
-| Nhiều lần lấy/nhả và retry không xong | Livelock | Có thay trạng thái nhưng không có commit/hoàn thành không? |
-| Một job không bao giờ lấy được CPU/khóa | Starvation | Job khác có liên tục được phục vụ không? |
-| Bộ đếm ít hơn số lần tăng | Race/lost update | Có read–modify–write không được đồng bộ không? |
-| Consumer chờ dù producer đã gửi signal | Lost wakeup hoặc sai condition protocol | Điều kiện dữ liệu có được kiểm tra dưới lock, theo vòng while không? |
-| Mọi request chậm vì một lock giữ quá lâu | Lock contention/convoy | Holder có đang thực sự chạy và tiến triển không? |
-| Nhiều worker cùng thức dậy và tranh một job | Thundering herd | Có đánh thức quá nhiều bên cho một tài nguyên không? |
-| API chờ network/DB không trả lời | I/O wait, partition, timeout hoặc bế tắc ở service khác | Có chu trình phụ thuộc hay chỉ có peer không phản hồi? |
-| CPU 100%, throughput gần 0 | Busy spin, livelock, thuật toán nặng hoặc retry storm | CPU đang làm công việc nào, retry có thay trạng thái hữu ích không? |
+| Two threads wait on each other across two locks | Deadlock | Is there a wait-for cycle? |
+| Repeated acquire/release and retries never finish | Livelock | Is state changing without commits/completions? |
+| One job never gets CPU or a lock | Starvation | Are other jobs continuously getting served? |
+| Counter total is less than increment count | Race / lost update | Is read–modify–write unsynchronized? |
+| Consumer waits even though producer signaled | Lost wakeup or broken condition protocol | Is the predicate checked under lock in a `while` loop? |
+| All requests slow due to one long-held lock | Lock contention / convoy | Is the holder actively running and making progress? |
+| Many workers wake up and fight over one job | Thundering herd | Are too many waiters awakened for one resource? |
+| API waits on network/DB with no reply | I/O wait, partition, timeout, or hang in another service | Is there a dependency cycle or just an unresponsive peer? |
+| CPU 100%, throughput near 0 | Busy spin, livelock, heavy algorithm, or retry storm | What is the CPU doing, and do retries yield useful state progress? |
 
-**Nguyên tắc:** không phân loại chỉ bằng mức CPU, số thread hoặc cảm giác «treo». Phải xác định **điều kiện tiến triển của công việc**, quan sát **nơi chờ** và **kết quả hữu ích**.
+**Rule:** do not classify solely by CPU utilization, thread count, or "feels stuck." Identify the **work progress condition**, inspect **where tasks wait**, and measure **useful outputs**.
 
-## 15. Condition variable: tránh một dạng chờ vô hạn khác
+## 15. Condition Variables: Avoiding Another Kind of Infinite Wait
 
-Một **condition variable** được dùng để chờ một điều kiện về dữ liệu chung, ví dụ «queue có item», «tài nguyên đã sẵn sàng» hoặc «tác vụ đã kết thúc».
+A **condition variable** waits for a predicate over shared data, such as "the queue has an item," "the resource is ready," or "the task finished."
 
-Người học thường gặp lỗi:
+Learners often make this mistake:
 
 ```text
-Consumer: kiểm tra queue đang rỗng.
-Producer: thêm item rồi phát notify.
-Consumer: bắt đầu wait SAU khi notify đã xảy ra.
-→ Consumer có thể chờ mãi nếu không có notify khác.
+Consumer: checks that queue is empty.
+Producer: appends item and sends notify.
+Consumer: calls wait AFTER notify already happened.
+→ Consumer may wait forever if no further notify arrives.
 ```
 
-Đây là kiểu **lost wakeup** hoặc giao thức điều kiện chờ sai, không nhất thiết là deadlock có **chu trình giữ khóa**.
+This is a **lost wakeup** or broken condition-wait protocol, not necessarily a deadlock with a **lock-holding cycle**.
 
-### 15.1. Kiểm tra predicate dưới cùng mutex
+### 15.1. Check the Predicate Under the Same Mutex
 
-Một mô hình Python có thể sử dụng `Condition`:
+A Python pattern using `Condition`:
 
 ```python
 import threading
@@ -706,49 +706,48 @@ if __name__ == "__main__":
     worker.join()
 ```
 
-Điểm cốt lõi:
+Key points:
 
-- Kiểm tra `queue` và `closed` khi giữ mutex của condition.
-- `wait` nhả mutex rồi chờ và lấy lại mutex theo cơ chế condition.
-- Kiểm tra lại điều kiện trong **`while`**, không giả định thức dậy là có dữ liệu.
-- Producer sửa trạng thái và thông báo theo cùng giao thức.
+- Check `queue` and `closed` while holding the condition's mutex.
+- `wait` atomically releases the mutex while waiting and reacquires it before returning.
+- Recheck the predicate in a **`while` loop**; never assume waking up guarantees data is present.
+- The producer modifies state and notifies under the same protocol.
 
-Đây là ví dụ **một producer/một consumer, một item**. Với nhiều item liên tục, cần lặp tiêu thụ đúng quy tắc đóng queue; danh sách `completed` và cách dừng phải được thiết kế cho khối lượng công việc thực tế.
+This illustrates **one producer / one consumer, one batch**. For continuous streams of items, loop consumption with proper queue-closing semantics; `completed` storage and shutdown logic must match real workload volume.
 
-### 15.2. Vì sao kiểm tra theo vòng lặp?
+### 15.2. Why Recheck in a Loop?
 
-Một consumer có thể thức dậy khi:
+A consumer can wake up when:
 
-- Có tín hiệu, nhưng consumer khác đã lấy item trước.
-- Điều kiện đã đổi lại giữa lúc notify và lúc lấy khóa.
-- Primitive cho phép thức dậy mà điều kiện chưa thật sự đúng (*spurious wakeup*).
+- A signal occurred, yet another consumer took the item first.
+- The state changed again between notify and lock reacquisition.
+- The primitive permits wakeups when the condition does not hold (*spurious wakeup*).
 
-Vì vậy, **predicate là nguồn sự thật**, không phải sự kiện `notify` tự nó.
+Hence **the predicate is the source of truth**, not the `notify` event alone.
 
-### 15.3. Đừng đánh đồng `notify_all` với fairness
+### 15.3. Do Not Equate `notify_all` with Fairness
 
-Đánh thức nhiều thread không đảm bảo thread chờ lâu nhất sẽ lấy được mutex trước. Nếu có quá nhiều consumer cùng cạnh tranh một item, `notify_all` còn có thể tạo hiệu ứng **thundering herd** và tăng chi phí.
+Waking many threads does not guarantee the longest-waiting thread gets the mutex first. When many consumers compete for a single item, `notify_all` can also trigger a **thundering herd** and waste overhead.
 
-## 16. Deadlock và chờ vòng trong chương trình bất đồng bộ
+## 16. Deadlocks and Cyclic Waits in Asynchronous Programs
 
-**Async/await** cho phép một tác vụ tạm nhường điều khiển khi chờ I/O hoặc tương tác với runtime. Nó **không tự loại bỏ vòng phụ thuộc logic**.
+**Async/await** lets a task yield control while waiting for I/O or runtime events. It **does not eliminate logical dependency cycles**.
 
-### 16.1. Hai coroutine chờ nhau
+### 16.1. Two Coroutines Waiting on Each Other
 
-Mô hình:
+Pattern:
 
 ```text
-Task A chỉ hoàn thành sau khi thấy event B_done.
-Task B chỉ hoàn thành sau khi thấy event A_done.
+Task A only completes after seeing event B_done.
+Task B only completes after seeing event A_done.
 
-Không có task nào chủ động phát event của chính nó
-trước khi điều kiện bên kia được thỏa mãn.
-→ Hai task chờ vòng và không thể tự hoàn thành.
+Neither task sets its own event before the other's condition is met.
+→ Both tasks wait cyclically and cannot finish on their own.
 ```
 
-Điều này có thể diễn ra trên **một event loop, một thread, một CPU**. Concurrency không bắt buộc chạy song song trên nhiều lõi mới có thể deadlock.
+This can occur on **one event loop, one thread, one CPU**. Concurrency does not require multi-core parallelism to deadlock.
 
-### 16.2. Ví dụ Python async có timeout để không treo
+### 16.2. Python Async Example with Timeout to Avoid Hanging
 
 ```python
 import asyncio
@@ -781,122 +780,122 @@ async def demo() -> None:
             timeout=0.1,
         )
     except asyncio.TimeoutError:
-        print("Hai task không thể tự kích hoạt nhau")
+        print("The two tasks cannot trigger each other")
 
 
 asyncio.run(demo())
 ```
 
-Đây là **deadlock ở mức điều kiện logic**, không phải bắt buộc có hai mutex. `wait_for` cho phép ví dụ kết thúc có kiểm soát bằng **cancellation** khi timeout. Một hệ thống thật phải kiểm tra các tài nguyên/transaction được giữ và cách xử lý cancellation; không chỉ nuốt lỗi timeout.
+This is a **logical-condition deadlock**, without needing two mutexes. `wait_for` lets the example exit via **cancellation** on timeout. Production systems must inspect held resources/transactions and handle cancellation cleanly rather than swallowing timeouts.
 
-### 16.3. Tránh khóa bất đồng bộ qua lời gọi dài hoặc không kiểm soát
+### 16.3. Avoid Holding Async Locks Across Uncontrolled Awaits
 
-Một coroutine giữ `asyncio.Lock` rồi `await` một lời gọi có thể chờ chính một tác vụ khác cần khóa đó, tạo vòng phụ thuộc. Nếu phải giữ khóa qua `await`, cần chứng minh lời gọi không phụ thuộc ngược vào khóa đang giữ.
+A coroutine holding `asyncio.Lock` while `await`-ing a call may wait on another task needing that very lock, forming a dependency cycle. If a lock must span an `await`, prove that the awaited work cannot inversely depend on the held lock.
 
-**Không nên dùng khóa thread và khóa async như thể hoàn toàn tương đương**: mỗi primitive có mô hình chờ và phạm vi áp dụng riêng. `asyncio.Lock` không phải mutex liên tiến trình.
+**Never treat thread locks and async locks as interchangeable**: each primitive has its own waiting model and scope. `asyncio.Lock` is not an inter-process mutex.
 
-### 16.4. Cancellation không phải rollback tự động
+### 16.4. Cancellation Is Not Automatic Rollback
 
-Nếu một coroutine đã cập nhật CSDL rồi bị hủy trước khi trả response, dữ liệu có thể đã commit. Deadline và cancellation cần được thiết kế cùng **tính nhất quán và idempotency**, đặc biệt khi yêu cầu có side effect.
+If a coroutine updates the DB and is cancelled before returning a response, the write may already be committed. Deadlines and cancellation must be designed alongside **consistency and idempotency**, especially for side-effecting operations.
 
-## 17. Thread pool: bế tắc do chờ kết quả công việc cùng pool
+## 17. Thread Pools: Starvation-Deadlock on Same-Pool Tasks
 
-Không cần hai mutex mới có deadlock. Một **thread pool có số worker hữu hạn** có thể bị bế tắc nếu các job đang chiếm hết worker lại chờ job khác **cũng chỉ có thể chạy trong chính pool đó**.
+Two mutexes are not required for deadlock. A **bounded thread pool** can deadlock if jobs occupying all workers wait on other jobs that **can only run inside that same pool**.
 
-### 17.1. Một worker chờ công việc con
+### 17.1. A Worker Waiting on a Child Task
 
-Đây là **mẫu sai để phân tích, không chạy trực tiếp**:
+This is a **broken pattern for analysis, do not run directly**:
 
 ```python
-# KHÔNG CHẠY: pool chỉ có 1 worker.
+# DO NOT RUN: pool has only 1 worker.
 #
 # from concurrent.futures import ThreadPoolExecutor
 #
 # def parent_job(pool):
 #     child_future = pool.submit(lambda: 42)
-#     return child_future.result()  # Chờ child chạy.
+#     return child_future.result()  # Waits for child to run.
 #
 # with ThreadPoolExecutor(max_workers=1) as pool:
 #     result = pool.submit(parent_job, pool)
 #     print(result.result())
 #
-# Worker duy nhất đang chạy parent_job.
-# child phải chờ worker trống.
-# parent_job phải chờ child.
-# → Vòng phụ thuộc không thể tiến triển.
+# The sole worker is running parent_job.
+# child must wait for a free worker.
+# parent_job must wait for child.
+# → Dependency cycle cannot progress.
 ```
 
-### 17.2. Đồ thị phụ thuộc
+### 17.2. Dependency Graph
 
 ```mermaid
 flowchart LR
-    P["Parent task đang giữ worker duy nhất"] -->|"chờ kết quả"| C["Child task chờ được chạy"]
-    C -->|"cần một worker trống"| P
+    P["Parent task holding the sole worker"] -->|"waits for result"| C["Child task queued to run"]
+    C -->|"needs a free worker"| P
 ```
 
-Điểm nghẽn là **số suất thực thi của pool**, không phải một khóa lập trình viên tự tạo.
+The bottleneck is **pool execution slots**, not an explicit lock created by the programmer.
 
-### 17.3. Các cách sửa
+### 17.3. Remedies
 
-- Không đợi một future cùng pool theo cách chiếm hết worker.
-- Tổ chức công việc thành các bước nối tiếp không giữ worker trong lúc chờ.
-- Dùng executor phù hợp và thiết kế tránh vòng chờ.
-- Tăng worker **chỉ khi** cấu trúc phụ thuộc cho phép tiến triển và tài nguyên đủ; nếu tạo vòng chờ mới, tăng số worker không phải lời giải bền vững.
-- Đặt deadline, quan sát queue depth và số worker đang bị chặn.
+- Never block a pool worker waiting on a future submitted to the same pool in a way that can exhaust all slots.
+- Structure work as chained stages that do not occupy a worker while waiting.
+- Use separate executors appropriately and keep the task dependency graph acyclic.
+- Increase worker count **only when** dependency depth permits bounded progress and resources allow; if arbitrary nesting occurs, adding workers is not a durable fix.
+- Set deadlines, and monitor queue depth and blocked worker counts.
 
-### 17.4. Starvation trong thread pool
+### 17.4. Starvation in Thread Pools
 
-Một thread pool không deadlock vẫn có thể khiến job ưu tiên thấp chờ rất lâu nếu queue hoặc scheduler luôn chọn những job khác. **Số worker đầy** và **queue không giảm** không đủ để phân biệt deadlock với overload hay starvation.
+A thread pool without deadlock can still starve low-priority jobs if its queue or scheduler continuously favors other jobs. **Full workers** and a **non-shrinking queue** alone do not distinguish deadlock from overload or starvation.
 
-## 18. IPC và hai tiến trình chờ phản hồi lẫn nhau
+## 18. IPC and Two Processes Waiting on Each Other
 
-Deadlock cũng xảy ra trong **inter-process communication (IPC)**:
+Deadlock also occurs in **inter-process communication (IPC)**:
 
 ```text
-Process A: chờ B gửi "ready".
-Process B: chờ A gửi "config".
-Không ai gửi trước.
-→ Hai bên cùng chờ vô hạn theo giao thức.
+Process A: waits for B to send "ready".
+Process B: waits for A to send "config".
+Neither sends first.
+→ Both wait indefinitely under the protocol.
 ```
 
-Đây là lỗi **thứ tự giao thức**, dù các tiến trình có không gian địa chỉ riêng và không chia sẻ mutex.
+This is a **protocol ordering bug**, even though the processes have separate address spaces and share no mutexes.
 
-### 18.1. Sửa bằng một hợp đồng trao đổi rõ
+### 18.1. Fix with an Explicit Exchange Protocol
 
 ```text
-A: gửi config   ───► B: nhận config
-A: chờ ready    ◄─── B: xác thực rồi gửi ready
-A: gửi job      ───► B: xử lý job
-A: nhận kết quả ◄─── B: gửi kết quả
+A: send config   ───► B: receive config
+A: wait ready    ◄─── B: validate then send ready
+A: send job      ───► B: process job
+A: recv result   ◄─── B: send result
 ```
 
-Hợp đồng cần làm rõ:
+The protocol must specify:
 
-- Bên nào gửi trước?
-- Mỗi thông điệp gồm những trường nào?
-- Nếu peer đóng kết nối hoặc gửi dữ liệu không hợp lệ, phải làm gì?
-- Có deadline không?
-- Có thể gửi nhiều request đồng thời không và ghép response bằng cách nào?
+- Which side sends first?
+- Which fields belong in each message?
+- What happens if the peer closes the connection or sends invalid data?
+- Are deadlines enforced?
+- Can multiple requests be pipelined, and how are replies correlated?
 
-### 18.2. Pipe, socket và buffer có thể tạo vòng chờ
+### 18.2. Pipes, Sockets, and Buffers Can Create Wait Cycles
 
-Một tiến trình con viết lượng lớn dữ liệu vào stdout pipe; parent đang chờ child kết thúc mà **không đọc stdout**; pipe đầy khiến child bị chặn khi ghi và không thể kết thúc. Đây là một **vòng chờ tài nguyên/tiến trình**.
+A child process writes large data to its stdout pipe; the parent waits for the child to exit **without draining stdout**; the pipe buffer fills, blocking the child on write so it cannot exit. This is a **resource/process wait cycle**.
 
-Với Python `subprocess.Popen`, `communicate` là công cụ thường phù hợp để trao đổi qua pipe và chờ tiến trình con. Nhưng với output rất lớn, cần đọc theo luồng hoặc chuyển output vào tệp; giữ toàn bộ stdout trong bộ nhớ có thể gây vấn đề tài nguyên.
+With Python's `subprocess.Popen`, `communicate` is often suitable for exchanging pipe data while waiting for exit. For huge outputs, however, stream incrementally or redirect to files; buffering unbounded stdout in memory risks resource exhaustion.
 
-### 18.3. Shutdown cũng là một giao thức
+### 18.3. Shutdown Is Also a Protocol
 
-Consumer chờ queue, producer đã kết thúc nhưng không gửi sentinel hoặc không đóng đầu ghi có thể làm chương trình chờ mãi. Trước khi gọi đó là deadlock, cần xác định **có phụ thuộc vòng thực sự** hay chỉ là **thiếu tín hiệu kết thúc/peer đã chết**.
+A consumer waiting on a queue whose producer exited without sending a sentinel or closing the write end can hang forever. Before calling it deadlock, determine whether there is a **true circular dependency** or simply a **missing termination signal / crashed peer**.
 
-Không phải mọi indefinite wait là circular deadlock.
+Not every indefinite wait is a circular deadlock.
 
-## 19. Deadlock trong cơ sở dữ liệu
+## 19. Deadlocks in Databases
 
-DB có cơ chế khóa, giao dịch và khả năng phát hiện deadlock tùy sản phẩm/cấu hình. Một mẫu cổ điển là hai transaction cập nhật các bản ghi theo **thứ tự ngược nhau**.
+Databases have locking, transaction, and deadlock-detection mechanisms that vary by engine and configuration. A classic pattern is two transactions updating records in **opposite orders**.
 
-### 19.1. Mô phỏng trình tự giao dịch
+### 19.1. Simulating Transaction Interleaving
 
-Giả sử bảng:
+Suppose a table exists:
 
 ```sql
 CREATE TABLE course_progress (
@@ -907,173 +906,173 @@ CREATE TABLE course_progress (
 );
 ```
 
-Hai transaction muốn cập nhật hai bản ghi có định danh `A` và `B`:
+Two transactions update two rows identified by `A` and `B`:
 
 ```text
 Transaction T1              Transaction T2
 BEGIN                       BEGIN
-UPDATE row A  (giữ A)
-                            UPDATE row B (giữ B)
-UPDATE row B  (chờ B)
-                            UPDATE row A (chờ A)
+UPDATE row A  (holds A)
+                            UPDATE row B (holds B)
+UPDATE row B  (waits on B)
+                            UPDATE row A (waits on A)
 
 T1 → T2 → T1: deadlock
 ```
 
-Đây là **lịch thực thi khái niệm**; khả năng một câu SQL thực sự tạo row lock, mức khóa và thời điểm chặn phụ thuộc **hệ quản trị, isolation level, index, execution plan và cách cập nhật**. Không áp dụng một diễn giải khóa duy nhất cho mọi DB.
+This is a **conceptual execution schedule**; whether a given SQL statement acquires row locks, lock granularity, and blocking behavior depend on the **DBMS, isolation level, indexes, execution plan, and update form**. Do not assume one uniform lock model across all databases.
 
-### 19.2. Database có thể tự phát hiện và chọn nạn nhân
+### 19.2. Databases Can Detect and Pick a Victim
 
-Một DB có deadlock detector có thể hủy một transaction để giải phóng tài nguyên và cho transaction kia tiến tiếp. Ứng dụng nhận mã lỗi đặc thù (ví dụ một loại **deadlock victim**) và phải quyết định retry.
+A DBMS with a deadlock detector can abort one transaction to free resources and let the other proceed. The application receives a specific error code (a **deadlock victim** error) and must decide how to retry.
 
-Điều này **không có nghĩa giao dịch bị hủy đã commit một nửa thành công**: hãy dựa vào bảo đảm rollback của engine và ranh giới giao dịch đang dùng.
+This **does not mean the aborted transaction half-committed**: rely on the engine's rollback guarantees and transaction boundaries.
 
-### 19.3. Những cách giảm nguy cơ
+### 19.3. Ways to Reduce Risk
 
-1. Cập nhật bản ghi theo **thứ tự khóa ổn định** khi có thể.
-2. Giữ transaction ngắn và tránh gọi mạng trong lúc giữ row locks.
-3. Dùng index/phạm vi truy vấn phù hợp để giảm vùng khóa không cần thiết.
-4. Dùng isolation level phù hợp hợp đồng tính nhất quán.
-5. Bắt lỗi deadlock/transient cụ thể và **retry toàn bộ transaction** với deadline/backoff có giới hạn.
-6. Đảm bảo side effect ngoài DB không bị lặp sai khi retry.
+1. Update rows in a **consistent key order** whenever possible.
+2. Keep transactions short and avoid network calls while holding row locks.
+3. Use appropriate indexes/query predicates to avoid unnecessarily wide lock ranges.
+4. Choose an isolation level matching your consistency contract.
+5. Catch specific transient/deadlock errors and **retry the entire transaction** with bounded deadline and backoff.
+6. Ensure external side effects outside the DB are not wrongly duplicated on retry.
 
-### 19.4. Retry đúng phạm vi giao dịch
+### 19.4. Retry at the Proper Transaction Scope
 
-Không nên chỉ thử lại **một câu UPDATE cuối** sau khi transaction đã bị DB đánh dấu rollback hoặc abort. Trong nhiều DB, cần **bắt đầu transaction mới** và thực hiện lại chuỗi thao tác theo hợp đồng.
+Never retry just **the final UPDATE statement** after the DB has already marked the transaction rolled back or aborted. In most databases, you must **start a fresh transaction** and rerun the operation sequence per contract.
 
-Ví dụ giả mã:
+Pseudocode example:
 
 ```text
 for attempt in 0..MAX_ATTEMPTS:
     BEGIN TRANSACTION
     try:
-        đọc trạng thái cần thiết
-        kiểm tra điều kiện nghiệp vụ
-        cập nhật theo thứ tự nhất quán
+        read required state
+        validate business preconditions
+        update in consistent order
         COMMIT
         return SUCCESS
     catch DEADLOCK_VICTIM:
-        ROLLBACK / đóng transaction lỗi theo API
-        nếu hết deadline: trả lỗi có ngữ nghĩa
-        chờ backoff có jitter
-        tiếp tục bằng TRANSACTION MỚI
+        ROLLBACK / close failed transaction per API
+        if deadline exceeded: return meaningful error
+        sleep backoff with jitter
+        continue with a NEW TRANSACTION
 ```
 
-**Không retry mù quáng lỗi validation, lỗi quyền hay lỗi lược đồ** như thể đó là deadlock tạm thời.
+**Never blindly retry validation errors, permission errors, or schema errors** as if they were transient deadlocks.
 
-### 19.5. DB lock wait không tự chứng minh deadlock
+### 19.5. DB Lock Waits Alone Do Not Prove Deadlock
 
-Một transaction lâu vì đang chờ transaction khác nhả khóa có thể là **contention** hoặc xử lý lâu, chưa có vòng chờ. Cần dùng **deadlock report, lock/wait views, trace transaction** theo engine để xác định.
+A slow transaction waiting for another transaction to release a lock may simply be **contention** or slow processing without a cycle. Inspect engine-specific **deadlock reports, lock/wait views, and transaction traces** to confirm.
 
-## 20. Distributed deadlock và hệ thống nhiều dịch vụ
+## 20. Distributed Deadlock and Multi-Service Systems
 
-Trong hệ thống phân tán, những phụ thuộc có thể đi qua **nhiều tiến trình, máy và dịch vụ**.
+In distributed systems, dependencies can span **multiple processes, hosts, and services**.
 
-Ví dụ:
+Example:
 
 ```mermaid
 flowchart LR
-    A["Service A giữ quyền cập nhật hồ sơ"] -->|"RPC chờ B"| B["Service B giữ quyền cập nhật khóa"]
-    B -->|"RPC chờ A"| A
+    A["Service A holds profile update lock"] -->|"RPC waits for B"| B["Service B holds course lock"]
+    B -->|"RPC waits for A"| A
 ```
 
-Nếu A không thể nhả quyền đang giữ khi chưa nhận B, còn B không thể nhả quyền đang giữ khi chưa nhận A, ta có **vòng chờ phân tán**. Một log đơn lẻ ở A chỉ cho thấy «RPC timeout», không đủ để nhận diện vòng.
+If A cannot release what it holds until B replies, and B cannot release what it holds until A replies, you have a **distributed wait cycle**. A single log entry on A saying "RPC timeout" is insufficient to reveal the cycle.
 
-### 20.1. Mạng mất kết nối khác deadlock
+### 20.1. Network Partitions Differ from Deadlock
 
-Nếu A đang chờ B nhưng B đã chết hoặc đường mạng bị phân vùng, A có thể chờ tới timeout. Không nhất thiết có B đang **chờ ngược** A. Đây có thể là **failure/partition**, không phải deadlock.
+If A waits on B while B has crashed or the network is partitioned, A may wait until timeout. B need not be **waiting back** on A. That is a **failure/partition**, not a deadlock.
 
-Trong hệ phân tán, không phải lúc nào ta cũng phân biệt được ngay một peer chậm và một peer đã chết từ một khoảng im lặng hữu hạn. Vì vậy cần **deadline, retry policy, health/failure detection và cơ chế khôi phục** phù hợp với mô hình lỗi.
+In distributed systems, you cannot always distinguish a slow peer from a dead peer within a finite silence window. Thus you need **deadlines, retry policies, health/failure detection, and recovery mechanisms** matching the failure model.
 
-### 20.2. Thu thập wait-for graph là bài toán khó hơn
+### 20.2. Collecting a Distributed Wait-For Graph Is Harder
 
-Một detector phân tán có thể thấy:
+A distributed detector might observe:
 
-- A báo đang chờ B ở thời điểm `t1`.
-- B báo đang chờ A ở thời điểm `t2`.
+- A reports waiting on B at time `t1`.
+- B reports waiting on A at time `t2`.
 
-Nếu giữa `t1` và `t2` một phụ thuộc đã được giải phóng, hai báo cáo có thể không cùng mô tả **một snapshot nhất quán**. Cần hiểu thời điểm, phiên bản và thuật toán phát hiện để tránh nhận diện chu trình giả.
+If one dependency cleared between `t1` and `t2`, the two reports may not belong to **one consistent global snapshot**. Algorithms must account for timestamps, versions, or distributed snapshot protocols to avoid phantom cycles.
 
-### 20.3. Giao dịch dài xuyên RPC tăng rủi ro
+### 20.3. Long Transactions Across RPCs Increase Risk
 
-Giữ khóa DB trong khi gọi một API khác rồi chờ kết quả có thể tạo chuỗi chờ khó kiểm soát. Nếu dịch vụ kia lại gọi ngược hoặc giữ khóa riêng, deadlock và timeout lan qua hệ thống.
+Holding DB locks while calling another API and waiting for its reply creates hard-to-control wait chains. If the remote service calls back or holds its own locks, deadlocks and timeouts cascade across services.
 
-Những chiến lược thiết kế:
+Design strategies:
 
-- Giảm phạm vi transaction.
-- Không giữ lock trong lúc chờ network khi có thể.
-- Phân chia tác vụ qua message/queue và dùng trạng thái trung gian bền khi phù hợp.
-- Dùng idempotency, version/fencing token để bảo vệ retry và worker cũ.
+- Narrow transaction scope.
+- Avoid holding locks across network calls whenever possible.
+- Split workflows via messages/queues and durable intermediate state where appropriate.
+- Use idempotency and versions/fencing tokens to guard retries and stale workers.
 
-### 20.4. Saga/compensation không tự là transaction ACID toàn hệ thống
+### 20.4. Sagas / Compensation Are Not System-Wide ACID Transactions
 
-Một **saga** có thể tổ chức nhiều bước với các thao tác bù khi lỗi, nhưng bù không phải lúc nào cũng khôi phục chính xác như chưa từng có side effect. Ví dụ email đã gửi không thể «thu hồi» hoàn toàn chỉ vì một bước DB bị rollback.
+A **saga** coordinates steps with compensating actions on failure, yet compensation cannot always restore the world as if no side effect happened. For example, a sent email cannot be fully "unsent" simply because a DB step rolled back.
 
-Sửa deadlock bằng phân rã quy trình cần gắn với **mô hình nhất quán nghiệp vụ**.
+Replacing deadlocks with workflow decomposition must align with the **business consistency model**.
 
-## 21. Phân biệt deadlock với quá tải và chờ I/O
+## 21. Distinguishing Deadlock from Overload and I/O Wait
 
-Một hệ thống có backlog lớn có thể không tiến triển nhanh vì **tốc độ đến vượt tốc độ xử lý**, chứ không phải deadlock.
+A system with a growing backlog may appear stalled because **arrival rate exceeds service rate**, not because of deadlock.
 
-Giả sử API nhận `λ=160` job/giây, worker xử lý tổng cộng `μ=120` job/giây. Trong mô hình tải đơn giản:
-
-$$
-\frac{dQ}{dt} \approx \lambda-\mu = 40\ \text{job/giây}.
-$$
-
-Sau 5 phút:
+Suppose an API receives `λ=160` jobs/sec and workers process `μ=120` jobs/sec total. Under a simple load model:
 
 $$
-\Delta Q \approx 40\cdot300 = 12\,000\ \text{job}.
+\frac{dQ}{dt} \approx \lambda-\mu = 40\ \text{jobs/sec}.
 $$
 
-Nếu **worker vẫn hoàn tất đều 120 job/giây** thì hệ thống **vẫn có tiến triển**; vấn đề là backlog tăng và latency chờ queue không đáp ứng yêu cầu. Không nên gọi đây là deadlock.
+After 5 minutes:
 
-### 21.1. Thời gian chờ queue và thời gian thực thi
+$$
+\Delta Q \approx 40\cdot300 = 12\,000\ \text{jobs}.
+$$
 
-Tách hai đại lượng:
+If **workers steadily finish 120 jobs/sec**, the system **is making progress**; the issue is backlog growth and queue latency violating requirements. This should not be called deadlock.
 
-- **Queue wait time:** từ lúc job được chấp nhận tới lúc worker bắt đầu xử lý.
-- **Service time:** từ lúc worker bắt đầu tới lúc hoàn tất xử lý.
+### 21.1. Queue Wait Time vs. Service Time
 
-Nếu queue wait tăng nhưng service time ổn định, cần xem **năng lực xử lý, admission control, ưu tiên và fairness**. Nếu service time tăng vì lock contention hoặc I/O, phải điều tra ở bên trong worker.
+Separate two measurements:
 
-### 21.2. Định luật Little
+- **Queue wait time:** from job acceptance until a worker begins processing.
+- **Service time:** from when a worker starts until processing finishes.
 
-Trong một hệ thống **ổn định dài hạn** với phạm vi đo nhất quán:
+If queue wait grows while service time stays stable, examine **capacity, admission control, priorities, and fairness**. If service time grows due to lock contention or I/O, investigate inside the worker.
+
+### 21.2. Little's Law
+
+In a **long-run stable** system with consistent measurement boundaries:
 
 $$
 L=\lambda W,
 $$
 
-trong đó `L` là số công việc trung bình trong hệ thống, `λ` là throughput/tốc độ công việc dài hạn theo giả định áp dụng và `W` là thời gian công việc trung bình ở trong hệ thống.
+where `L` is average items in the system, `λ` is long-run throughput/arrival rate under applicable assumptions, and `W` is average time an item spends in the system.
 
-Định luật này giúp liên hệ backlog/độ trễ khi hệ ổn định; nó **không tự chứng minh deadlock** và không được suy diễn máy móc với queue tăng không giới hạn.
+This law relates backlog and latency under stability; it **does not prove deadlock** and must not be applied mechanically to unboundedly growing queues.
 
-### 21.3. Head-of-line blocking
+### 21.3. Head-of-Line Blocking
 
-Một job rất lâu nằm đầu queue có thể cản các job ngắn phía sau. Đây là **head-of-line blocking** và có thể tạo độ trễ đuôi cao dù không có vòng chờ.
+A single very slow job at the head of a queue can delay short jobs behind it. This is **head-of-line blocking** and causes high tail latency even with zero wait cycles.
 
-Giải pháp có thể là tách queue theo lớp tác vụ, giới hạn thời gian xử lý, thêm worker, hoặc điều phối theo deadline — tùy yêu cầu công bằng và tính đúng.
+Remedies include separate queues by task class, bounded execution times, more workers, or deadline-aware scheduling—depending on fairness and correctness requirements.
 
-## 22. Thu thập bằng chứng từ thread dump, wait state và lock
+## 22. Gathering Evidence from Thread Dumps, Wait States, and Locks
 
-Khi ứng dụng có dấu hiệu bế tắc, nên thu thập **bằng chứng tại thời điểm lỗi** trước khi restart nếu điều đó an toàn và được phép.
+When an application appears stuck, collect **point-in-time evidence** before restarting if safe and permitted.
 
-### 22.1. Thread dump cho biết điều gì?
+### 22.1. What Does a Thread Dump Show?
 
-Tùy runtime, một dump có thể hiển thị:
+Depending on runtime, a dump may report:
 
-- Stack trace của từng thread.
-- Thread đang **RUNNABLE, WAITING, BLOCKED** hoặc các trạng thái khác.
-- Vị trí gọi `acquire`, `join`, `wait`, đọc mạng hoặc chờ future.
-- Lock đang giữ hoặc đang chờ, nếu công cụ hỗ trợ.
+- Stack trace of each thread.
+- Thread state such as **RUNNABLE, WAITING, BLOCKED**, etc.
+- Call sites of `acquire`, `join`, `wait`, socket reads, or future awaits.
+- Held or awaited locks, if the tooling tracks them.
 
-Không nên suy ra rằng `RUNNABLE` luôn đang dùng CPU 100% hoặc `WAITING` luôn là deadlock. Ngữ nghĩa trạng thái phụ thuộc runtime và OS.
+Do not assume `RUNNABLE` always means 100% CPU usage or `WAITING` always means deadlock. State semantics depend on runtime and OS.
 
-### 22.2. Python: xem stack của các thread
+### 22.2. Python: Inspecting Thread Stacks
 
-Ví dụ công cụ thu thập thông tin tại chỗ trong **ứng dụng được bạn kiểm soát**:
+Example diagnostic helper inside an **application you control**:
 
 ```python
 import faulthandler
@@ -1097,112 +1096,112 @@ def dump_thread_diagnostics() -> None:
     )
 ```
 
-Nên gọi hàm này từ một **đường quản trị/chẩn đoán có kiểm soát**. Đoạn mã cho thấy stack hiện tại; nó **không tự biết ai sở hữu mọi `threading.Lock`** và cũng không chứng minh có deadlock từ riêng stack trace.
+Invoke this from a **controlled admin/diagnostic endpoint**. It shows current stacks; it **does not automatically know who owns every `threading.Lock`** and does not prove deadlock from stack traces alone.
 
-### 22.3. Thread dump khác heap dump
+### 22.3. Thread Dumps Differ from Heap Dumps
 
-**Thread dump** hướng tới luồng điều khiển và chờ; **heap dump** hướng tới đối tượng/bộ nhớ. Một hệ thống memory leak có thể làm GC hoạt động nhiều và latency tăng, nhưng đó là bài toán khác với chờ mutex vòng. Cần dùng công cụ đúng mục tiêu.
+A **thread dump** inspects control flow and waits; a **heap dump** inspects objects and memory. A memory leak can trigger heavy GC and spike latency, yet that is a different problem from circular mutex waits. Use the right diagnostic tool.
 
-### 22.4. Không thu thập bằng cách chạy mã không tin cậy
+### 22.4. Never Collect Diagnostics Using Untrusted Code
 
-Lệnh debug, công cụ tracing hoặc script chẩn đoán có thể cần quyền cao và truy cập dữ liệu nhạy cảm. Chỉ thực hiện trên hệ thống được cấp quyền, ghi nhận tác động hiệu năng và tránh đưa secrets/PII từ dump vào kênh log công khai.
+Debug commands, tracing tools, or diagnostic scripts may require elevated privileges and expose sensitive data. Run them only on authorized systems, account for performance impact, and scrub secrets/PII before sending dumps to shared logs.
 
-## 23. Số liệu phân biệt các dạng mất tiến triển
+## 23. Metrics That Separate Forms of Stalled Progress
 
-Một bảng dashboard có thể theo dõi:
+A dashboard can track:
 
-| Chỉ số | Dùng để nhận diện gì | Cảnh báo diễn giải |
+| Metric | What it helps identify | Interpretation caveat |
 | --- | --- | --- |
-| `completed_jobs_per_sec` | Tiến triển hữu ích toàn hệ thống | Có thể che starvation của một nhóm |
-| `oldest_job_wait_seconds` | Job chờ lâu nhất | Cao do overload, ưu tiên hoặc deadlock |
-| `lock_wait_duration` | Thời gian chờ tài nguyên | Không tự phân biệt deadlock và contention |
-| `lock_hold_duration` | Thời gian mỗi holder giữ khóa | Kéo dài có thể làm các tác vụ khác chờ |
-| `retry_attempts_per_job` | Lặp lại khi tranh chấp/lỗi | Nhiều retry chưa chắc livelock |
-| `state_changes_without_commit` | Hoạt động không tạo kết quả | Gợi ý livelock/retry storm |
-| `per_tenant_wait_p99` | Fairness giữa nhóm công việc | Cần so sánh theo workload/priority |
-| `thread_states` | Tỷ lệ blocked/waiting/runnable | Chỉ là snapshot |
-| `DB_deadlock_count` | Deadlock được engine phát hiện | Phụ thuộc engine và cấu hình đo |
-| `queue_depth` | Backlog và khả năng phục vụ | Độ sâu cao chưa đủ kết luận deadlock |
+| `completed_jobs_per_sec` | System-wide useful progress | Can hide starvation of a subgroup |
+| `oldest_job_wait_seconds` | Longest-waiting job age | High under overload, priority skew, or deadlock |
+| `lock_wait_duration` | Resource wait duration | Does not distinguish deadlock from contention alone |
+| `lock_hold_duration` | Duration each holder keeps a lock | Long holds delay other tasks |
+| `retry_attempts_per_job` | Retries on contention/failure | High retries alone do not confirm livelock |
+| `state_changes_without_commit` | Activity producing no committed result | Suggests livelock / retry storm |
+| `per_tenant_wait_p99` | Fairness across job groups | Compare by workload/priority |
+| `thread_states` | Ratio of blocked/waiting/runnable | Snapshot only |
+| `DB_deadlock_count` | Deadlocks detected by DB engine | Depends on engine and measurement setup |
+| `queue_depth` | Backlog and capacity balance | High depth alone does not prove deadlock |
 
-### 23.1. Dùng dấu vết tiến triển
+### 23.1. Using Progress Traces
 
-Một job có thể có log:
+A job log might show:
 
 ```text
 17:00:00 accepted job=9381
 17:00:00 waiting lock_student
 17:00:01 acquired lock_student
 17:00:01 waiting lock_course
-... không có completed/failed trong thời gian dài ...
+... no completed/failed for a long time ...
 ```
 
-Nếu một job khác có trace:
+If another job traces:
 
 ```text
 17:00:00 acquired lock_course
 17:00:01 waiting lock_student
 ```
 
-thì có chứng cứ về vòng chờ. Cần gắn **định danh lock/tài nguyên và holder**, không chỉ chuỗi «waiting» chung chung.
+then you have evidence of a wait cycle. Include **lock/resource IDs and holders**, not generic "waiting" lines.
 
-### 23.2. Sử dụng phân phối thay vì chỉ trung bình
+### 23.2. Use Distributions Rather Than Averages Alone
 
-Trong starvation, phần lớn job có thể rất nhanh còn một số job chờ cực lâu. **Thời gian chờ trung bình** thường che các outlier. Nên xem p95/p99, maximum, độ tuổi job cũ nhất và phân phối theo tenant/priority.
+In starvation, most jobs may finish fast while a few wait hours. **Average wait time** hides outliers. Inspect p95/p99, max, oldest-job age, and distributions per tenant/priority.
 
-### 23.3. CPU cao có thể do công việc hữu ích hoặc vô ích
+### 23.3. High CPU Can Reflect Useful or Useless Work
 
-Nếu CPU cao, cần phân biệt:
+When CPU is high, distinguish:
 
-- Đang thực sự tính toán thuật toán phức tạp và sinh kết quả.
-- Spin/busy-wait không có kết quả.
-- Retry liên tục cùng một thao tác thất bại.
-- GC hoặc logging chiếm phần lớn thời gian.
+- Computing heavy algorithms and producing results.
+- Busy spinning with no output.
+- Retrying the same failing operation endlessly.
+- GC or logging dominating CPU time.
 
-**Tỷ lệ kết quả hữu ích trên lượng công việc CPU** là một dấu hiệu chẩn đoán tốt hơn việc xem CPU một mình.
+**Useful output per unit of CPU work** is a better diagnostic indicator than CPU utilization alone.
 
-## 24. Sơ đồ quyết định khi dịch vụ «bị treo»
+## 24. Decision Flowchart When a Service "Hangs"
 
 ```mermaid
 flowchart TD
-    A["Có yêu cầu/job không hoàn thành?"] --> B{"Hệ thống vẫn có kết quả hữu ích?"}
-    B -- "Có" --> C{"Một nhóm cụ thể chờ bất thường?"}
-    C -- "Có" --> D["Nghi starvation, priority, queue hoặc phụ thuộc riêng"]
-    C -- "Không" --> E["Kiểm tra SLA, backlog, contention và quá tải"]
-    B -- "Không" --> F{"Các tác vụ có đổi trạng thái/retry?"}
-    F -- "Có" --> G["Nghi livelock/retry storm; xem chu kỳ state"]
-    F -- "Không" --> H["Xem stack, wait-for graph, I/O, peer và owner"]
-    H --> I{"Có chu trình chờ không thể tự phá?"}
-    I -- "Có" --> J["Nghi deadlock; xác thực mô hình/snapshot"]
-    I -- "Không" --> K["Nghi I/O hang, peer chết, thiếu tín hiệu hoặc starvation"]
+    A["Are requests/jobs failing to complete?"] --> B{"Is the system still producing useful outputs?"}
+    B -- "Yes" --> C{"Is a specific group waiting abnormally long?"}
+    C -- "Yes" --> D["Suspect starvation, priority, queue, or isolated dependency"]
+    C -- "No" --> E["Check SLAs, backlog, contention, and overload"]
+    B -- "No" --> F{"Are tasks changing state / retrying?"}
+    F -- "Yes" --> G["Suspect livelock / retry storm; inspect state cycles"]
+    F -- "No" --> H["Inspect stacks, wait-for graph, I/O, peers, and owners"]
+    H --> I{"Is there an unbreakable wait cycle?"}
+    I -- "Yes" --> J["Suspect deadlock; verify model and snapshot consistency"]
+    I -- "No" --> K["Suspect I/O hang, dead peer, missing signal, or starvation"]
 ```
 
-Sơ đồ giúp tổ chức điều tra, **không phải bộ phân loại tự động**. Hệ thống có thể có **deadlock ở một nhóm và starvation ở nhóm khác**, hoặc livelock cục bộ khiến toàn bộ queue tích tụ.
+This flowchart structures investigation; **it is not an automated classifier**. A system can experience **deadlock in one group and starvation in another**, or local livelock causing queues to back up globally.
 
-### 24.1. Thứ tự điều tra thực tế
+### 24.1. Practical Investigation Sequence
 
-1. **Định nghĩa tiến triển hữu ích:** commit, trả response, hoàn tất job, giải phóng lock?
-2. **Xác định phạm vi ảnh hưởng:** tất cả hay một nhóm?
-3. **Quan sát trạng thái chờ và mức hoạt động:** thread/queue/CPU/I/O.
-4. **Tìm chu trình phụ thuộc:** lock owner, future, transaction, RPC.
-5. **Đo thời gian chờ theo từng nhóm:** ai bị bỏ đói?
-6. **Xem retry và chuỗi chuyển trạng thái:** có chạy vòng mà không commit?
-7. **Xác định cơ chế phục hồi an toàn:** rollback, cancel, restart, failover?
-8. **Lập kiểm thử tái hiện và quy tắc phòng ngừa.**
+1. **Define useful progress:** commits, responses, job completion, lock release?
+2. **Determine impact scope:** everyone or a subgroup?
+3. **Observe wait states and activity:** threads/queues/CPU/I/O.
+4. **Search for dependency cycles:** lock owners, futures, transactions, RPCs.
+5. **Measure wait times per group:** who is starving?
+6. **Inspect retries and state transitions:** cycling without commits?
+7. **Determine safe recovery:** rollback, cancel, restart, failover?
+8. **Create reproduction tests and prevention rules.**
 
-### 24.2. Khi nào không nên restart ngay?
+### 24.2. When Not to Restart Immediately?
 
-Restart có thể làm mất **thread dump, wait-for snapshot và log trong bộ nhớ**; nhưng không nên trì hoãn phục hồi nếu hệ thống đang gây ảnh hưởng nghiêm trọng. Chính sách vận hành cần cân bằng **giữ bằng chứng** với **khôi phục dịch vụ**, ưu tiên thu thập nhanh dữ liệu quan trọng nếu được phép.
+Restarting can wipe **thread dumps, wait-for snapshots, and in-memory logs**; yet recovery cannot wait if outage impact is severe. Operational policy should balance **preserving evidence** with **restoring service**, capturing key diagnostics quickly when authorized.
 
-## 25. Case study A: deadlock giữa cập nhật hồ sơ và khóa học
+## 25. Case Study A: Deadlock Between Profile and Course Updates
 
-Trong nền tảng học tập:
+In the learning platform:
 
-- API `enroll_student` cập nhật hồ sơ học viên rồi bản ghi khóa.
-- Worker `update_course_stats` cập nhật thống kê khóa rồi hồ sơ học viên.
+- API `enroll_student` updates the student profile then the course record.
+- Worker `update_course_stats` updates course stats then the student profile.
 
-Giả sử cả hai cần khóa độc quyền hai tài nguyên.
+Suppose both need exclusive locks on both resources.
 
-### 25.1. Thiết kế ban đầu
+### 25.1. Initial Design
 
 ```text
 API:
@@ -1220,9 +1219,9 @@ Worker:
     release(course_lock)
 ```
 
-Đây là giao thức nguy hiểm vì thứ tự ngược nhau. Nếu hai bên dừng ở lần acquire thứ hai, một wait-for cycle xuất hiện.
+This protocol is unsafe because acquisition orders are inverted. If both pause before their second acquire, a wait-for cycle forms.
 
-### 25.2. Chẩn đoán bằng log
+### 25.2. Diagnosis via Logs
 
 ```text
 API:  acquired student_lock
@@ -1231,448 +1230,448 @@ API:  waiting course_lock
 WORK: waiting student_lock
 ```
 
-Sau khi xác nhận cả hai không có cơ chế nhả/timeout phù hợp, có đủ bằng chứng suy luận **deadlock**.
+After confirming neither has a release/timeout path, there is solid evidence to infer **deadlock**.
 
-### 25.3. Sửa thiết kế
+### 25.3. Fixing the Design
 
-- Thống nhất lấy **student trước course** ở mọi đường cập nhật.
-- Xem lại liệu có cần giữ đồng thời cả hai khóa không.
-- Tránh chạy I/O dài trong critical section.
-- Thêm timeout có recovery để phát hiện thay vì chờ vô hạn nếu chính sách cần.
-- Viết test chạy hai luồng cập nhật đối nghịch nhiều lần và kiểm tra bất biến.
+- Standardize acquiring **student before course** on all update paths.
+- Re-examine whether both locks truly must be held simultaneously.
+- Avoid long I/O inside critical sections.
+- Add timeouts with recovery if policy requires detection over infinite wait.
+- Write tests running conflicting updates concurrently many times and checking invariants.
 
-Nếu trạng thái nằm trong CSDL đa tiến trình, cần áp dụng nguyên lý này cho **transaction và trình tự truy vấn**, không chỉ mutex trong một tiến trình.
+If state lives in a multi-process DB, apply the same principle to **transactions and query access order**, not merely single-process mutexes.
 
-## 26. Case study B: livelock do worker cùng nhường
+## 26. Case Study B: Livelock from Both Workers Yielding
 
-Hai worker cần đồng thời tài nguyên A và B. Nhóm phát triển không muốn deadlock nên dùng kiểu:
+Two workers need both resources A and B. Wanting to avoid deadlock, developers write:
 
 ```text
 Worker X:
-  lấy A
-  thử lấy B
-  nếu thất bại: nhả A, retry ngay
+  acquire A
+  try_acquire B
+  if failed: release A, retry immediately
 
 Worker Y:
-  lấy B
-  thử lấy A
-  nếu thất bại: nhả B, retry ngay
+  acquire B
+  try_acquire A
+  if failed: release B, retry immediately
 ```
 
-Cách này có thể tránh **chờ vòng bằng blocking lock** trong một số tình huống, nhưng có nguy cơ **livelock** nếu cả hai lặp đối xứng.
+This avoids **blocking-lock circular wait** in some cases, yet risks **livelock** if both loop symmetrically.
 
-### 26.1. Trace đặc trưng
+### 26.1. Characteristic Trace
 
 ```text
-t0: X lấy A, Y lấy B
-t1: X thử B thất bại, Y thử A thất bại
-t2: X nhả A, Y nhả B
-t3: X lấy lại A, Y lấy lại B
-t4: quay lại trạng thái t0
+t0: X acquires A, Y acquires B
+t1: X try B fails, Y try A fails
+t2: X releases A, Y releases B
+t3: X re-acquires A, Y re-acquires B
+t4: back to state t0
 ```
 
-Nếu trace này lặp lại **rất nhiều lần mà không có kết quả hữu ích**, đó là một dấu hiệu livelock, không phải deadlock bị chặn.
+If this trace repeats **many times with zero useful output**, it signals livelock rather than blocked deadlock.
 
-### 26.2. Giải pháp hợp lý
+### 26.2. Sensible Solutions
 
-- **Thứ tự khóa cố định** vẫn là giải pháp đơn giản nếu hai bên thật sự cần cả hai khóa.
-- Có thể dùng **ngẫu nhiên hóa retry**, backoff và ngân sách thử lại.
-- Nếu nghiệp vụ cần chỉ một worker thắng, dùng **hàng đợi/arbitrator** hoặc token sở hữu.
-- Đo số lần retry và số lần commit, không chỉ CPU.
+- **Fixed lock ordering** remains simplest if both sides genuinely need both locks.
+- Use **randomized retry delays**, backoff, and a retry budget.
+- If business logic requires one winner, use an **ordered queue/arbitrator** or ownership token.
+- Measure retry counts and commit counts, not just CPU.
 
-Không nên chọn tăng tốc độ retry để «thoát nhanh hơn»: hai bên có thể chỉ gây nhiều contention hơn.
+Do not increase retry speed hoping to "break free faster": both workers may simply amplify contention.
 
-## 27. Case study C: starvation khi chấm bài theo ưu tiên
+## 27. Case Study C: Starvation in Priority Grading
 
-Một queue có hai lớp job:
+A queue holds two job classes:
 
-- `URGENT`: các bài thi đang diễn ra, ưu tiên cao.
-- `NORMAL`: bài tập luyện tập, ưu tiên thường.
+- `URGENT`: live exams in progress, high priority.
+- `NORMAL`: practice exercises, normal priority.
 
-Scheduler luôn chọn `URGENT` trước `NORMAL`. Trong một đợt thi, `URGENT` liên tục xuất hiện.
+The scheduler always picks `URGENT` before `NORMAL`. During an exam window, `URGENT` jobs arrive continuously.
 
-### 27.1. Triệu chứng
+### 27.1. Symptoms
 
 ```text
-Throughput toàn hệ thống: ổn định, nhiều bài URGENT đã chấm.
-NORMAL queue oldest age: tăng từ 2 phút lên 40 phút.
-Một số job NORMAL: chưa từng được dispatch.
-CPU worker: bận xử lý kết quả hợp lệ.
+System-wide throughput: steady, many URGENT submissions graded.
+NORMAL queue oldest age: rises from 2 minutes to 40 minutes.
+Some NORMAL jobs: never dispatched.
+Worker CPU: busy producing valid grading results.
 ```
 
-Đây là dấu hiệu **starvation của nhóm NORMAL**, không phải deadlock: nhiều job vẫn hoàn tất.
+This indicates **starvation of the NORMAL class**, not deadlock: many jobs are completing.
 
-### 27.2. Cách sửa theo yêu cầu nghiệp vụ
+### 27.2. Fixes Aligned with Business Requirements
 
-- Dành **quota tối thiểu** cho NORMAL.
-- Sử dụng weighted fair scheduling.
-- Áp dụng aging: NORMAL chờ lâu dần được ưu tiên hơn.
-- Tách pool khi cần cách ly tài nguyên.
-- Đặt thời gian chờ tối đa theo SLA và admission control cho URGENT.
+- Reserve a **minimum quota** for NORMAL.
+- Use weighted fair scheduling.
+- Apply aging so long-waiting NORMAL jobs gain priority.
+- Partition pools when resource isolation is required.
+- Enforce max-wait SLAs and admission control for URGENT.
 
-### 27.3. Kiểm tra đánh đổi
+### 27.3. Evaluating Trade-Offs
 
-Khi dành tài nguyên cho NORMAL, độ trễ URGENT có thể tăng. Fairness không phải mục tiêu tuyệt đối tách khỏi nghiệp vụ; cần công bố **cam kết ưu tiên và giới hạn chờ** rồi kiểm thử bằng tải đại diện.
+Allocating capacity to NORMAL may raise URGENT latency. Fairness is not an absolute detached from business goals; publish explicit **priority guarantees and wait bounds**, then test under representative load.
 
-### 27.4. Theo dõi mỗi tenant
+### 27.4. Monitor Per Tenant
 
-Ngay trong NORMAL, một tenant có thể gửi rất nhiều job khiến tenant khác ít job nhưng chờ lâu. Fairness nên được xem theo **tenant, người dùng hoặc nhóm ưu tiên** nếu đó là ranh giới nghiệp vụ cần bảo đảm.
+Even within NORMAL, one heavy tenant can submit floods of jobs that starve another tenant's small batch. Track fairness per **tenant, user, or priority group** whenever that boundary matters.
 
-## 28. Checklist thiết kế để tránh mất tiến triển
+## 28. Design Checklist to Prevent Lost Progress
 
-| Câu hỏi | Nếu câu trả lời là «chưa rõ» |
+| Question | If the answer is "unclear" |
 | --- | --- |
-| Ai giữ mỗi tài nguyên và nhả nó khi nào? | Ghi rõ ownership/lifetime và đường cleanup |
-| Có hàm nào lấy hai khóa theo thứ tự ngược nhau? | Thiết kế thứ tự khóa toàn cục |
-| Có giữ khóa trong lúc chờ I/O/RPC/future không? | Giảm phạm vi khóa hoặc đổi giao thức |
-| Có một task chiếm hết suất pool rồi chờ task khác cùng pool? | Thiết kế lại đồ thị phụ thuộc công việc |
-| Retry có thay đổi điều kiện tiến triển hay chỉ lặp đối xứng? | Thêm phân xử, backoff/jitter, giới hạn retry |
-| Có nhóm tác vụ nào không bao giờ được scheduler chọn? | Thêm fairness/quota/aging |
-| Có deadline và đường hủy hợp lệ? | Thiết kế timeout cộng rollback/cleanup |
-| Có thể retry sau commit mà response đã mất? | Xây idempotency/lookup by request_id |
-| Các trạng thái chờ có thể quan sát được? | Bổ sung lock owner, job age, trace, wait metrics |
-| Đã test concurrency dưới tải và lỗi chưa? | Tạo thử nghiệm có kiểm soát, không chỉ happy path |
+| Who holds each resource and when is it released? | Document ownership/lifetime and cleanup paths |
+| Does any function acquire two locks in opposite orders? | Define a global lock ordering |
+| Are locks held while awaiting I/O, RPCs, or futures? | Shrink lock scope or redesign protocol |
+| Can a task occupy the last pool slot and wait on another task in the same pool? | Refactor the task dependency graph |
+| Do retries alter progress conditions or just loop symmetrically? | Add arbitration, backoff/jitter, and retry limits |
+| Can any task class never be picked by the scheduler? | Add fairness, quotas, or aging |
+| Are overall deadlines and safe cancellation paths defined? | Add timeouts plus rollback/cleanup |
+| Can a retry follow a lost-response commit? | Build idempotency / lookup by `request_id` |
+| Are wait states observable? | Instrument lock owners, job age, traces, and wait metrics |
+| Was concurrency tested under load and faults? | Build controlled tests, not only happy paths |
 
-### 28.1. Mục tiêu không phải «không bao giờ có chờ»
+### 28.1. The Goal Is Not "Zero Waiting"
 
-Chờ là **bình thường** trong đồng thời: một consumer chờ queue, một thread chờ mutex trong vài mili giây, một request chờ DB. Cần phân biệt:
+Waiting is **normal** in concurrent systems: a consumer waits on a queue, a thread waits milliseconds for a mutex, a request waits on a DB. Distinguish:
 
-- Chờ **có điều kiện giải phóng rõ và mức độ chấp nhận được**.
-- Chờ quá lâu vì **contention hoặc overload**.
-- Chờ vô hạn vì **chu trình phụ thuộc**.
-- Hoạt động liên tục nhưng **không có tiến triển hữu ích**.
-- Một nhóm **không được phục vụ công bằng**.
+- Bounded waits with **clear release conditions and acceptable duration**.
+- Excessive waits due to **contention or overload**.
+- Infinite waits caused by **dependency cycles**.
+- Continuous activity yielding **no useful progress**.
+- One group **unfairly denied service**.
 
-Thiết kế tốt không xóa mọi lần chờ, mà **kiểm soát và quan sát được các điều kiện để công việc có thể tiến triển**.
+Good design does not abolish waiting; it **bounds and observes progress conditions**.
 
-## 29. Kiểm thử tính sống và tránh để chính test bị treo
+## 29. Testing Liveness Without Hanging the Test Suite
 
-Kiểm thử tính đồng thời khác với test hàm thuần: lỗi phụ thuộc **lịch xen kẽ, thời điểm, tải và cơ chế runtime**. Một lần chạy thành công không chứng minh không có deadlock, livelock hoặc starvation.
+Concurrency testing differs from pure unit testing: failures depend on **interleavings, timing, load, and runtime scheduling**. One passing run does not prove absence of deadlock, livelock, or starvation.
 
-### 29.1. Các mức kiểm thử
+### 29.1. Testing Levels
 
-| Mức | Mục đích | Ví dụ |
+| Level | Purpose | Example |
 | --- | --- | --- |
-| Unit test | Kiểm tra giao thức và bất biến nhỏ | Thứ tự khóa, điều kiện dừng retry |
-| Controlled scheduling | Ép các bước tương tác xảy ra theo thứ tự nguy hiểm | A giữ L1, B giữ L2 trước khi cả hai lấy khóa kế |
-| Stress test | Chạy lặp nhiều lần, nhiều worker | Hàng nghìn lượt cập nhật đồng thời |
-| Integration test | Gặp lock, transaction, queue thật | Hai giao dịch DB cập nhật ngược thứ tự |
-| Fault injection | Làm một tác vụ crash, chậm hoặc mất phản hồi | Worker chết sau commit trước ACK |
-| Soak test | Kiểm tra dài hạn dưới tải thực tế | Job wait p99/oldest age có tăng kéo dài không |
+| Unit test | Check protocols and small invariants | Lock-rank enforcement, retry stop conditions |
+| Controlled scheduling | Force dangerous interleavings deterministically | A holds L1 and B holds L2 before acquiring next lock |
+| Stress test | Run many iterations across many workers | Thousands of concurrent updates |
+| Integration test | Exercise real locks, transactions, and queues | Two DB transactions updating in opposite orders |
+| Fault injection | Crash, delay, or drop replies from tasks | Worker dies after commit before ACK |
+| Soak test | Verify long-term behavior under realistic load | Check if p99/oldest job age climbs unboundedly |
 
-### 29.2. Test phải có timeout ở ngoài
+### 29.2. Tests Must Have Outer Timeouts
 
-Nếu unit test cố tái hiện deadlock thật, **không nên để thread không-daemon hoặc transaction treo vô hạn trong tiến trình chạy test chung**. Có thể:
+If a test attempts to reproduce a deadlock, **never leave non-daemon threads or hanging transactions inside the shared test runner**. Options include:
 
-- Mô phỏng đồ thị chờ và kiểm tra chu trình mà không cấp khóa thật.
-- Chạy tiến trình test con trong một **deadline** và thu dump trước khi hủy.
-- Dùng barrier hoặc event để ép interleaving, nhưng mọi thao tác chờ cần giới hạn.
-- Dọn tài nguyên ở `finally` và có chính sách kiểm tra tiến trình con còn sống.
+- Simulating wait-for graphs and checking for cycles without blocking on real locks.
+- Running test subprocesses under a **deadline** and collecting dumps before killing.
+- Using barriers or events to force interleavings while bounding all waits.
+- Cleaning up resources in `finally` and verifying child processes exit.
 
-Chỉ một timeout do môi trường chậm không tự chứng minh deadlock; test cần thu **trace các trạng thái chờ** để giải thích nguyên nhân.
+A bare timeout in a slow environment does not prove deadlock by itself; capture **wait-state traces** to explain why it timed out.
 
-### 29.3. Test thứ tự khóa
+### 29.3. Testing Lock Ordering
 
-Một cách kiểm tra phòng ngừa là thiết kế wrapper **ghi rank các khóa mà mỗi thread đang giữ** rồi từ chối thao tác lấy khóa có rank thấp hơn. Điều này phát hiện sai giao thức **ngay tại thời điểm gọi**, thay vì chờ crash.
+A preventive check wraps locks to **track the ranks held by each thread** and fail immediately if a lower-ranked lock is requested. This catches protocol violations **at call time** rather than waiting for production hangs.
 
-Trong hệ thống nhiều thư viện, không nhất thiết kiểm soát được mọi lock bên ngoài. Vì thế, cần quan sát thực tế ở ranh giới API/DB và tránh giữ khóa của mình qua những callback không biết trước.
+In multi-library codebases, you may not control every external lock. Observe behavior across API/DB boundaries and avoid holding your locks across arbitrary callbacks.
 
-### 29.4. Test livelock
+### 29.4. Testing Livelock
 
-Tạo một kịch bản có hai worker liên tục gặp xung đột, đặt số lần retry tối đa và đo:
+Set up two workers hitting repeated conflicts, cap retry attempts, and measure:
 
-- Tổng số retry.
-- Số lần thành công.
-- Thời gian mỗi tác vụ tới khi có kết quả.
-- Tỷ lệ CPU dành cho retry.
+- Total retry count.
+- Success count.
+- Time per task until completion.
+- CPU fraction spent retrying.
 
-Nếu sửa bằng jitter/fairness, test cần xác nhận **đã có tiến triển trong điều kiện giả định**, không chỉ xác nhận `sleep` được gọi.
+When fixing with jitter or fairness, tests should verify **progress under stated assumptions**, not merely that `sleep` was called.
 
-### 29.5. Test starvation
+### 29.5. Testing Starvation
 
-Giữ một luồng công việc ưu tiên cao liên tục rồi gửi một job ưu tiên thấp; đo thời gian tới khi nó được nhận. Nếu chính sách yêu cầu **bounded waiting**, phải kiểm tra giới hạn với tải đại diện và công bố những ngoại lệ hợp lệ.
+Sustain a steady stream of high-priority work while submitting a low-priority job; measure dispatch latency. If policy specifies **bounded waiting**, verify the bound under representative load and document legitimate exceptions.
 
-Đo theo **nhóm/tenant và job cũ nhất**, không chỉ throughput toàn hệ thống.
+Measure **per group/tenant and oldest job**, not merely global throughput.
 
-## 30. Lập luận bằng trạng thái và đồ thị
+## 30. Reasoning with States and Graphs
 
-Với hai tác vụ A, B và hai lock X, Y, một trạng thái có thể mô tả bằng:
+With two tasks A, B and two locks X, Y, a state can be represented as:
 
 $$
 S=(\operatorname{owner}(X),\operatorname{owner}(Y),
 \operatorname{wait}(A),\operatorname{wait}(B)).
 $$
 
-Ví dụ:
+For example:
 
 $$
 S_1=(A,B,Y,X).
 $$
 
-Nghĩa là A sở hữu X và chờ Y; B sở hữu Y và chờ X. Nếu hai khóa không bị thu hồi và cả A/B không nhả khóa đang giữ trước khi lấy khóa còn thiếu, đây là **trạng thái deadlock**.
+This means A owns X and waits for Y; B owns Y and waits for X. If neither lock is preempted and neither releases its held lock before acquiring the missing one, this is a **deadlock state**.
 
-### 30.1. Deadlock là trạng thái không có chuyển tiếp hữu ích
+### 30.1. Deadlock Is a State with No Useful Outgoing Transitions
 
-Trong mô hình `S_1`, bước «A lấy Y» không thực hiện được vì B đang giữ Y; bước «B lấy X» cũng không được vì A đang giữ X. Không có tác vụ nào đi tới bước nhả khóa, nên **những chuyển tiếp liên quan tới việc hoàn thành** bị chặn.
+In state `S_1`, the transition "A acquires Y" is disabled because B holds Y; "B acquires X" is disabled because A holds X. Neither task reaches its release step, so **transitions leading toward completion** are blocked.
 
-### 30.2. Livelock là chu trình trạng thái có chuyển tiếp nhưng không đạt mục tiêu
+### 30.2. Livelock Is a State Cycle with Transitions That Miss the Goal
 
-Giả sử `P` là trạng thái «cả hai cùng né trái» và `Q` là «cả hai cùng né phải»:
+Let `P` be "both step left" and `Q` be "both step right":
 
 ```text
-P --cùng đổi phía--> Q --cùng đổi phía--> P --...--> Q ...
+P --both switch side--> Q --both switch side--> P --...--> Q ...
 ```
 
-Hệ thống vẫn có chuyển tiếp `P ↔ Q`, nhưng **không đi vào trạng thái mục tiêu** «một bên vượt qua». Khác deadlock, vòng chuyển tiếp vẫn xảy ra.
+Transitions `P ↔ Q` continue occurring, yet the system **never enters the goal state** "one party passes." Unlike deadlock, transitions keep happening.
 
-### 30.3. Starvation là tính chất của một đường thực thi dài hạn
+### 30.3. Starvation Is a Property of an Infinite Execution Path
 
-Giả sử scheduler luôn phục vụ A:
+Suppose the scheduler always picks A:
 
 ```text
 S0 --A--> S1 --A--> S2 --A--> S3 --A--> ...
-                        B vẫn luôn muốn chạy
+                        B always remains runnable/waiting
 ```
 
-Toàn hệ thống tiến triển, nhưng **B không có bước của mình**. Sửa starvation không chỉ tìm chu trình khóa; cần thay **quy tắc chọn tác vụ** và bảo đảm công bằng phù hợp.
+The system makes overall progress, yet **B gets no transition**. Fixing starvation is not just finding lock cycles; it requires changing the **task selection rule** to guarantee appropriate fairness.
 
-### 30.4. Vì sao ba hiện tượng đôi khi chồng lấp?
+### 30.4. Why Do the Three Phenomena Sometimes Overlap?
 
-Một worker bị starvation không nhận CPU để nhả khóa, khiến các worker khác chờ rất lâu. Nếu những worker khác tạo vòng chờ khác, deadlock có thể tồn tại đồng thời. Hoặc hai worker livelock liên tục retry khiến queue dài và tác vụ ít ưu tiên bị starvation.
+A starved worker gets no CPU to release a lock, causing other workers to wait indefinitely. If other workers simultaneously form wait cycles, deadlock coexists with starvation. Or two livelocked workers burn retries, inflating queues and starving low-priority tasks.
 
-**Phân loại theo nguyên nhân và phạm vi**, không bắt buộc gán đúng một nhãn cho toàn bộ hệ thống.
+**Classify by root cause and scope**, rather than forcing a single label onto the whole system.
 
-## 31. Khi nào chọn mutex, queue, transaction hay không chia sẻ trạng thái?
+## 31. Choosing Mutexes, Queues, Transactions, or Shared-Nothing Design
 
-Một số cách giảm nguy cơ ngay từ thiết kế:
+Design strategies that reduce risk up front:
 
-### 31.1. Hàm thuần và dữ liệu bất biến
+### 31.1. Pure Functions and Immutable Data
 
-Nếu mỗi worker được cấp một bộ dữ liệu độc lập và trả một kết quả, có thể giảm phần lớn nhu cầu khóa:
+If each worker receives an independent input slice and returns a result, locking needs shrink substantially:
 
 ```python
 def compute_score(correct: int, total: int) -> float | None:
     if not 0 <= correct <= total:
-        raise ValueError("Đầu vào sai miền")
+        raise ValueError("Input out of valid range")
     if total == 0:
         return None
     return correct / total
 ```
 
-Hàm không cập nhật global state và có thể chạy trong nhiều worker với các đầu vào độc lập. Nhưng nó vẫn cần **đường ghi kết quả** được tổ chức đúng để tránh trùng hoặc lost update.
+This function updates no global state and runs safely across workers on independent inputs. You still need a **well-structured output write path** to prevent duplicates or lost updates.
 
-### 31.2. Message passing thay vì mutex toàn cục
+### 31.2. Message Passing Instead of a Global Mutex
 
-Nếu một worker duy nhất là **chủ sở hữu** một bảng trạng thái, các worker khác có thể gửi message đến nó. Cách này giảm nhu cầu nhiều writer giành một lock trong bộ nhớ.
+If a single worker is the **owner** of a state table, other workers send messages to it. This reduces lock contention among multiple writers in memory.
 
-Đổi lại, owner có thể trở thành **điểm nghẽn**, queue cần backpressure và hệ thống cần xử lý owner crash.
+In return, the owner can become a **bottleneck**, its queue needs backpressure, and owner crashes must be handled.
 
-### 31.3. Database transaction thay vì giữ mutex qua nhiều service
+### 31.3. Database Transactions Instead of Cross-Service Mutexes
 
-Khi dữ liệu bền vững nằm trong DB, cơ chế **khóa giao dịch, unique constraint và optimistic versioning** thường phù hợp hơn việc giữ một mutex Python dài xuyên request.
+For durable state, **transactional locking, unique constraints, and optimistic versioning** generally outperform holding a Python mutex across requests.
 
-Tuy nhiên, DB cũng có deadlock, retry, isolation anomaly và throughput limit; phải hiểu hợp đồng của engine cụ thể.
+However, DBs also face deadlocks, retries, isolation anomalies, and throughput limits; understand your specific engine's guarantees.
 
-### 31.4. Phân mảnh khóa và dữ liệu
+### 31.4. Partitioning Locks and Data
 
-Một khóa toàn hệ thống có thể được thay bằng **khóa theo khóa học/học viên** khi thao tác thật sự độc lập. Điều này giảm contention, nhưng phải kiểm tra những thao tác cần cập nhật **nhiều khóa cùng lúc** và tuân thủ thứ tự khóa.
+One global lock can be replaced by **per-course or per-student locks** when operations are independent. This lowers contention, though operations touching **multiple locks simultaneously** must still enforce lock ordering.
 
-**Nhiều khóa hơn** không mặc nhiên tốt hơn: nó có thể làm đồ thị chờ phức tạp và khó kiểm chứng hơn.
+**More locks** are not automatically better: they can complicate wait graphs and verification.
 
-## 32. Bài tập tự luyện kèm đáp án gợi ý
+## 32. Practice Exercises with Suggested Answers
 
-### Bài 1 — Chọn đúng tên
+### Exercise 1 — Name the Phenomenon
 
-Hai worker có tiến trình vẫn sống nhưng cả hai đang chờ mutex do bên kia giữ, không có timeout và không ai nhả khóa. Đó là deadlock, livelock hay starvation?
+Two workers remain alive, yet each waits on a mutex held by the other with no timeouts and no releases. Is this deadlock, livelock, or starvation?
 
-**Đáp án:** **deadlock**, do có chu trình chờ tài nguyên không thể tự giải phóng.
+**Answer:** **deadlock**, because there is an unbreakable cyclic wait for resources.
 
-### Bài 2 — Đổi phía liên tục
+### Exercise 2 — Switching Sides Repeatedly
 
-Hai tác vụ cùng nhường tài nguyên, cùng thử lại rất nhanh; số lần thử tăng, không có kết quả thành công. Hiện tượng điển hình là gì?
+Two tasks both yield a resource and immediately retry; attempt counts rise with zero successes. What is the typical phenomenon?
 
-**Đáp án:** **livelock**. Có hoạt động/chuyển trạng thái nhưng không tạo tiến triển hữu ích.
+**Answer:** **livelock**. State changes and activity continue without useful progress.
 
-### Bài 3 — Một job không bao giờ đến lượt
+### Exercise 3 — One Job Never Gets Its Turn
 
-Một queue luôn xử lý job HIGH đến liên tục. Job LOW đã nằm chờ một giờ; HIGH vẫn được hoàn tất đều. Đây có phải deadlock toàn hệ thống không?
+A queue continually drains incoming HIGH jobs. A LOW job has waited one hour while HIGH jobs complete steadily. Is this a system-wide deadlock?
 
-**Đáp án:** không; đây là dấu hiệu **starvation** của LOW do chính sách ưu tiên, trong khi hệ thống vẫn tiến triển.
+**Answer:** no; this is **starvation** of LOW caused by priority scheduling while the rest of the system makes progress.
 
-### Bài 4 — Điều kiện Coffman
+### Exercise 4 — Coffman Conditions
 
-Hãy kể tên bốn điều kiện cần trong mô hình deadlock tài nguyên cổ điển.
+Name the four necessary conditions in the classic resource deadlock model.
 
-**Đáp án:** mutual exclusion, hold and wait, no preemption, circular wait.
+**Answer:** mutual exclusion, hold and wait, no preemption, circular wait.
 
-### Bài 5 — Đồ thị chờ
+### Exercise 5 — Wait-For Graph
 
-A giữ L1 và chờ L2; B giữ L2 và chờ L3; C giữ L3 và chờ L1. Hãy vẽ các cạnh wait-for.
+A holds L1 and waits for L2; B holds L2 and waits for L3; C holds L3 and waits for L1. Draw the wait-for edges.
 
-**Đáp án:** `A → B → C → A`. Nếu mỗi lock có một instance, không bên nào nhả lock đang giữ và không có cơ chế phục hồi, đây là chu trình deadlock.
+**Answer:** `A → B → C → A`. With single-instance locks, no voluntary releases, and no recovery mechanism, this is a deadlock cycle.
 
-### Bài 6 — Nhiều instance
+### Exercise 6 — Multiple Instances
 
-Trong một resource-allocation graph có nhiều instance cùng loại, phát hiện chu trình có đủ để luôn kết luận deadlock không?
+In a resource-allocation graph with multiple instances per resource type, is detecting a cycle always sufficient to conclude deadlock?
 
-**Đáp án:** **không**. Cần biết số instance, trạng thái cấp phát và khả năng một bên khác hoàn tất/trả tài nguyên.
+**Answer:** **no**. You must account for instance counts, current allocations, and whether another holder can finish and release an instance.
 
-### Bài 7 — Sửa thứ tự khóa
+### Exercise 7 — Fixing Lock Ordering
 
-Thread A lấy L1 rồi L2; B lấy L2 rồi L1. Hãy đề xuất một quy tắc ngăn deadlock do hai lock này.
+Thread A acquires L1 then L2; B acquires L2 then L1. Propose a rule preventing deadlock from these two locks.
 
-**Đáp án:** mọi đường cần cả hai đều lấy **L1 trước L2** và nhả theo cách bảo đảm bất biến; không có đường lấy L2 rồi chờ L1.
+**Answer:** every code path needing both locks must acquire **L1 before L2** and release safely preserving invariants; no path acquires L2 then waits for L1.
 
-### Bài 8 — Vì sao timeout chưa đủ?
+### Exercise 8 — Why Timeout Alone Is Not Enough
 
-Thread giữ L1, timeout khi chờ L2, rồi trả lỗi nhưng quên nhả L1. Chức năng timeout đã giải quyết vấn đề chưa?
+A thread holds L1, times out waiting for L2, returns an error, and forgets to release L1. Did the timeout solve the problem?
 
-**Đáp án:** chưa. L1 bị giữ, có thể khiến những tác vụ khác tiếp tục chờ. Đường lỗi cần **dọn dẹp/rollback** đúng hợp đồng.
+**Answer:** no. L1 remains held, blocking other tasks indefinitely. The error path must **clean up / roll back** per contract.
 
-### Bài 9 — Python GIL và deadlock
+### Exercise 9 — Python GIL and Deadlock
 
-Một chương trình Python có GIL dùng hai `threading.Lock` lấy ngược thứ tự. GIL có tự ngăn deadlock không?
+A Python program with the GIL acquires two `threading.Lock` objects in opposite orders. Does the GIL prevent deadlock?
 
-**Đáp án:** không. GIL không bảo đảm tránh chu trình chờ mutex của ứng dụng.
+**Answer:** no. The GIL does not prevent wait cycles among application mutexes.
 
-### Bài 10 — Async và thread
+### Exercise 10 — Async on One Thread
 
-Hai coroutine cùng một event loop chờ event do coroutine kia phát, nhưng không coroutine nào phát trước. Có thể deadlock dù chỉ một thread không?
+Two coroutines on the same event loop each wait for an event emitted by the other, and neither emits first. Can deadlock happen with only one thread?
 
-**Đáp án:** có, đây là **vòng phụ thuộc logic** trong hệ thống async.
+**Answer:** yes; that is a **logical dependency cycle** in an async system.
 
-### Bài 11 — Thread pool một worker
+### Exercise 11 — Single-Worker Thread Pool
 
-Một job chiếm worker duy nhất, tạo child job trên cùng pool rồi gọi `future.result()` và chờ. Vì sao có thể deadlock?
+A job occupies the sole worker, submits a child job to the same pool, and waits on `future.result()`. Why can this deadlock?
 
-**Đáp án:** child cần worker trống, nhưng worker duy nhất bị parent chiếm và parent chờ child.
+**Answer:** the child needs a free worker, yet the sole worker is held by the parent waiting on the child.
 
-### Bài 12 — Mất wakeup
+### Exercise 12 — Lost Wakeup
 
-Consumer kiểm tra queue rỗng, producer phát notify, sau đó consumer mới wait. Tại sao consumer có thể chờ lâu dù item đã có?
+A consumer checks that a queue is empty, the producer sends a notify, and only then does the consumer call wait. Why can the consumer wait indefinitely despite an item existing?
 
-**Đáp án:** điều kiện dữ liệu và thao tác wait không được phối hợp đúng dưới mutex, làm mất tín hiệu có ý nghĩa. Phải kiểm tra **predicate trong vòng while** theo giao thức condition.
+**Answer:** the data check and `wait` were not coordinated under the mutex, losing the meaningful signal. Check the **predicate in a `while` loop** under the condition protocol.
 
-### Bài 13 — Thời gian chờ khóa
+### Exercise 13 — Lock Wait Duration
 
-Một lock mất 500 ms mới được cấp. Chỉ con số này có chứng minh deadlock không?
+Acquiring a lock takes 500 ms. Does this figure alone prove deadlock?
 
-**Đáp án:** không. Có thể là critical section dài, scheduler trì hoãn, I/O hoặc contention. Cần biết **holder và đồ thị phụ thuộc**.
+**Answer:** no. It could be a long critical section, scheduler delay, I/O, or contention. Inspect **the holder and dependency graph**.
 
-### Bài 14 — DB transaction
+### Exercise 14 — DB Transaction
 
-T1 cập nhật hàng A rồi B; T2 cập nhật B rồi A. DB chọn T2 làm deadlock victim và rollback. Ứng dụng nên retry thế nào?
+T1 updates row A then B; T2 updates B then A. The DB picks T2 as deadlock victim and rolls it back. How should the application retry?
 
-**Đáp án:** kiểm tra mã lỗi đúng loại, bắt đầu **transaction mới** và thử lại toàn bộ phần việc an toàn với deadline/backoff; kiểm soát side effect và idempotency.
+**Answer:** check the specific error code, start a **new transaction**, and safely retry the whole unit within deadline/backoff limits while preserving side-effect idempotency.
 
-### Bài 15 — Priority inversion
+### Exercise 15 — Priority Inversion
 
-LOW giữ mutex, HIGH chờ, MEDIUM liên tục chiếm CPU khiến LOW không thể nhả mutex. Đây là hiện tượng gì và một hướng giảm thiểu?
+LOW holds a mutex, HIGH waits, and MEDIUM keeps taking the CPU so LOW cannot release the mutex. What is this phenomenon, and one mitigation?
 
-**Đáp án:** **priority inversion**; có thể dùng priority inheritance/ceiling trên hệ hỗ trợ, hoặc giảm thời gian giữ khóa và điều chỉnh scheduling.
+**Answer:** **priority inversion**; mitigations include priority inheritance/ceiling where supported, shrinking lock hold times, and adjusting scheduling.
 
-### Bài 16 — Livelock và random jitter
+### Exercise 16 — Livelock and Fixed Sleep
 
-Vì sao thêm cùng một thời gian `sleep(0.1)` cố định cho cả hai worker đối xứng có thể chưa hết livelock?
+Why might adding the same fixed `sleep(0.1)` to both symmetric workers fail to eliminate livelock?
 
-**Đáp án:** hai bên có thể vẫn thức dậy cùng nhịp. Backoff với jitter hoặc quy tắc phân xử giúp **phá đồng bộ**, cùng giới hạn retry.
+**Answer:** both sides can still wake up in lockstep. Backoff with jitter or an arbitration rule **breaks synchronization**, paired with retry limits.
 
-### Bài 17 — CPU cao
+### Exercise 17 — High CPU
 
-CPU của dịch vụ 100%, số retry tăng, throughput gần bằng 0. Có chắc là livelock không?
+Service CPU is 100%, retries are climbing, throughput is near 0. Is it guaranteed to be livelock?
 
-**Đáp án:** chưa. Có thể là retry storm, busy spin, thuật toán CPU nặng hoặc GC; cần xem **chuỗi trạng thái, điều kiện thành công và kết quả hữu ích**.
+**Answer:** not yet. It could be a retry storm, busy spin, CPU-heavy bug, or GC thrashing; inspect **state sequences, success conditions, and useful outputs**.
 
-### Bài 18 — Bounded waiting
+### Exercise 18 — Bounded Waiting
 
-Một lock cho phép FIFO theo hợp đồng. Có thể suy ra mọi request luôn hoàn tất trước 100 ms không?
+A lock advertises FIFO service. Can you deduce every request will always finish under 100 ms?
 
-**Đáp án:** không. FIFO nói về **thứ tự phục vụ**, không tự giới hạn thời gian giữ khóa, I/O hoặc scheduler.
+**Answer:** no. FIFO governs **service order**, not lock hold duration, I/O latency, or OS scheduling.
 
-### Bài 19 — Nguyên nhân starvation
+### Exercise 19 — Addressing Starvation
 
-Với workload ưu tiên cao đến liên tục, đề xuất hai biện pháp bảo vệ job thường.
+Under continuous high-priority arrivals, propose two ways to protect normal jobs.
 
-**Đáp án:** aging, quota tối thiểu, weighted fair queue hoặc tách tài nguyên theo workload; lựa chọn dựa vào SLA.
+**Answer:** aging, minimum quotas, weighted fair queues, or dedicated resource pools; choose based on SLAs.
 
-### Bài 20 — Throughput cao nhưng job cũ chờ lâu
+### Exercise 20 — High Throughput Yet Long Wait
 
-Dịch vụ xử lý đều 1.000 job/phút nhưng job của tenant B chờ hơn một giờ. Chỉ báo tổng throughput có đủ không?
+A service completes 1,000 jobs/minute steadily while tenant B's jobs wait over an hour. Is aggregate throughput sufficient as a metric?
 
-**Đáp án:** không. Cần phân phối thời gian chờ theo **tenant/priority**, oldest-job age và số job B được dispatch; có thể là starvation.
+**Answer:** no. Monitor wait distributions per **tenant/priority**, oldest-job age, and tenant B dispatch counts; starvation may be occurring.
 
-### Bài 21 — Mạng phân vùng
+### Exercise 21 — Network Partition
 
-Service A gọi B rồi timeout. B có thể đã chết hoặc không có đường mạng. Có tự kết luận deadlock phân tán không?
+Service A calls B and times out. B might be dead or unreachable. Can you conclude distributed deadlock automatically?
 
-**Đáp án:** không. Cần chứng cứ về **vòng phụ thuộc**. Một timeout do mạng/peer không phản hồi chưa phải deadlock.
+**Answer:** no. Evidence of a **dependency cycle** is required. A timeout from network partition or a silent peer is not automatically deadlock.
 
-### Bài 22 — Tự kiểm tra code
+### Exercise 22 — Code Review
 
-Một callback thực hiện `with lock: response = requests.get(url)`. Nêu hai rủi ro và hướng cải thiện.
+A callback runs `with lock: response = requests.get(url)`. Name two risks and an improvement.
 
-**Gợi ý:** giữ khóa trong lúc I/O làm thời gian chặn tăng; callback/peer có thể phụ thuộc ngược tạo vòng chờ. Có thể lấy snapshot và nhả khóa trước network, áp deadline và bảo vệ tính nhất quán khi áp kết quả.
+**Suggested answer:** holding the lock across I/O increases blocking time; the remote peer/callback could inversely depend on the lock, causing a cycle. Take a snapshot and release the lock before the network call, apply deadlines, and protect consistency when applying results.
 
-### Bài 23 — Kế hoạch quan sát
+### Exercise 23 — Observability Plan
 
-Bạn có log `job_started` nhưng không có `job_completed` cho một số ID. Hãy nêu ít nhất bốn thông tin cần bổ sung để chẩn đoán.
+You have `job_started` logs without `job_completed` for some IDs. List at least four pieces of data to add for diagnosis.
 
-**Gợi ý:** stack, trạng thái chờ, lock owner/lock rank, số lần retry, thời gian chờ, queue position, job/tenant/priority, DB transaction wait graph, RPC correlation/deadline và health của peer.
+**Suggested answer:** stack traces, wait state, lock owner/rank, retry count, wait duration, queue position, job/tenant/priority, DB transaction wait graph, RPC correlation/deadlines, and peer health.
 
-### Bài 24 — Thiết kế chức năng chấm bài
+### Exercise 24 — Designing a Grading Feature
 
-Nền tảng học tập cần xử lý bài thi ưu tiên cao và bài tập thường. Một số thao tác cập nhật cùng hai bảng `submission` và `course_progress`. Hãy nêu một cách phòng deadlock, một cách tránh starvation và một cách xử lý lỗi retry.
+A learning platform processes high-priority exam jobs and normal practice jobs. Some operations update both `submission` and `course_progress` tables. Propose one way to prevent deadlock, one way to prevent starvation, and one retry rule.
 
-**Đáp án gợi ý:** cập nhật hàng/khóa theo thứ tự nhất quán và transaction ngắn; dùng quota/fair scheduling cho job thường; retry có giới hạn theo lỗi transient trong transaction mới kèm idempotency key để không ghi điểm hai lần.
+**Suggested answer:** update rows/locks in a consistent order with short transactions; enforce quotas or fair scheduling for normal jobs; perform bounded retries on transient errors in a fresh transaction using an idempotency key so scores are never recorded twice.
 
-## 33. Bảng kiểm chẩn đoán sự cố đang diễn ra
+## 33. Live Incident Diagnosis Checklist
 
-Khi nhận báo cáo «ứng dụng treo», ghi nhận có cấu trúc:
+When receiving a "service is hanging" report, record structured observations:
 
-1. **Thời điểm và phạm vi:** bắt đầu lúc nào, tiến trình/host nào, tất cả hay một số tác vụ?
-2. **Định nghĩa kết quả:** thao tác nào được coi là đã tiến triển hữu ích?
-3. **Thread/task state:** blocked, waiting, runnable, polling hay đang xử lý CPU?
-4. **Wait dependency:** ai đang chờ ai, khóa/transaction/future/RPC nào?
-5. **Resource owner:** ai đang giữ lock, slot pool, phiên giao dịch hoặc file handle?
-6. **Chu trình:** có vòng wait-for nhất quán với mô hình tài nguyên không?
-7. **Retry loop:** có liên tục lấy/nhả và thất bại không, mức retry là bao nhiêu?
-8. **Fairness:** một job/tenant/priority cụ thể có bị bỏ lại trong khi nhóm khác vẫn hoàn thành không?
-9. **Critical section:** thời gian giữ khóa có vượt mức thường thấy không?
-10. **Pool/queue:** queue depth, số worker bận/chờ, thời gian job cũ nhất?
-11. **I/O:** mạng, DB, filesystem, DNS và peer health đang ra sao?
-12. **Deadline:** timeout nào đã xảy ra, có bị xử lý nuốt lỗi không?
-13. **Cơ chế phục hồi:** có thể rollback/hủy mà không phá bất biến không?
-14. **Dữ liệu bền:** DB đã commit hay chưa, có nguy cơ retry trùng tác động không?
-15. **Bằng chứng:** stack, dump, lock logs, transaction trace và request correlation ID?
-16. **Kế hoạch kiểm thử:** có thể tái hiện trong môi trường kiểm soát mà không treo hệ thống thật không?
+1. **Time and scope:** when did it start, which processes/hosts, all tasks or a subset?
+2. **Definition of progress:** what counts as useful forward progress?
+3. **Thread/task state:** blocked, waiting, runnable, polling, or actively computing?
+4. **Wait dependencies:** who waits on whom, and which lock/transaction/future/RPC?
+5. **Resource owners:** who holds each lock, pool slot, transaction session, or file handle?
+6. **Cycles:** is there a wait-for cycle consistent with the resource model?
+7. **Retry loops:** are tasks repeatedly acquiring/releasing and failing, at what rate?
+8. **Fairness:** is a specific job/tenant/priority skipped while others complete?
+9. **Critical sections:** are lock hold durations above normal baselines?
+10. **Pools/queues:** queue depth, busy/waiting worker counts, oldest queued job age?
+11. **I/O:** status of network, DB, filesystem, DNS, and peer health?
+12. **Deadlines:** which timeouts fired, and were any errors swallowed?
+13. **Recovery mechanisms:** can tasks roll back or cancel without breaking invariants?
+14. **Durable state:** did DB writes commit, risking duplicate side effects on retry?
+15. **Evidence:** stack traces, dumps, lock logs, transaction traces, correlation IDs?
+16. **Test plan:** can it be reproduced safely in a controlled test without hanging production?
 
-## 34. Bảng kiểm khi thiết kế mới chức năng đồng thời
+## 34. New Concurrent Feature Design Checklist
 
-1. **Sở hữu dữ liệu:** có thể tránh trạng thái mutable chia sẻ bằng message passing hoặc hàm thuần không?
-2. **Khóa:** đã có thứ tự toàn cục và quy tắc xử lý khóa tái nhập?
-3. **Thời gian giữ khóa:** có I/O/chờ future/await ở bên trong critical section không?
-4. **Đồ thị công việc:** một job có chờ job khác chỉ có thể chạy ở cùng pool đang đầy không?
-5. **Điều kiện chờ:** có dùng predicate trong vòng while với mutex/condition thích hợp không?
-6. **Timeout:** có deadline tổng và đường cleanup/rollback?
-7. **Retry:** có jitter, giới hạn thử lại và phân biệt lỗi tạm thời/vĩnh viễn?
-8. **Idempotency:** một thao tác có thể được lặp do mất response hay crash không?
-9. **Fairness:** job chờ lâu có được cơ chế aging, quota hoặc lịch phục vụ rõ?
-10. **Ưu tiên:** có nguy cơ priority inversion và primitive OS hỗ trợ giảm thiểu không?
-11. **Tài nguyên hữu hạn:** thread pool, DB pool, queue và CPU có giới hạn nào?
-12. **Giao dịch:** khóa DB và transaction có thứ tự/trạng thái rõ?
-13. **Khả năng quan sát:** có log lock wait, task state, retries, oldest wait và completed/sec?
-14. **Kiểm thử:** có controlled interleavings, stress, test crash, overload và starvation?
-15. **Tính tương thích:** cơ chế khóa và scheduler của runtime/OS có bảo đảm những gì?
-16. **Bảo mật:** tránh để peer không tin cậy giữ tài nguyên bằng request không giới hạn?
-17. **Khôi phục:** nếu phải hủy một worker, dữ liệu có an toàn và công việc có thể tiếp tục?
-18. **Đơn giản:** có thể giảm số lock, số shared states và số phụ thuộc vòng thay vì thêm nhiều retry?
+1. **Data ownership:** can shared mutable state be avoided via pure functions or message passing?
+2. **Locks:** are global lock ordering and reentrancy rules established?
+3. **Lock hold time:** is any I/O, future wait, or `await` inside a critical section?
+4. **Task graph:** can a task wait on another task restricted to the same bounded pool?
+5. **Wait conditions:** are predicates checked in a `while` loop with the proper mutex/condition?
+6. **Timeouts:** are overall deadlines and cleanup/rollback paths defined?
+7. **Retries:** do retries include jitter, attempt budgets, and transient vs. permanent error checks?
+8. **Idempotency:** can operations safely repeat after lost responses or crashes?
+9. **Fairness:** do long-waiting jobs have aging, quotas, or clear service policies?
+10. **Priorities:** is priority inversion possible, and does the OS/runtime mitigate it?
+11. **Bounded resources:** are thread pools, DB pools, queues, and CPU capped appropriately?
+12. **Transactions:** are DB locks and transactions ordered with clean boundaries?
+13. **Observability:** are lock waits, task states, retries, oldest wait age, and completions/sec logged?
+14. **Testing:** do tests cover controlled interleavings, stress, crashes, overload, and starvation?
+15. **Compatibility:** what guarantees do the runtime/OS lock and scheduler actually provide?
+16. **Security:** prevent untrusted peers from holding resources via unbounded requests?
+17. **Recovery:** if a worker is aborted, is state safe and can work resume?
+18. **Simplicity:** can you reduce locks, shared states, and cyclic dependencies instead of layering more retries?
 
-## 35. Tổng kết: ba hiện tượng, ba cách suy luận
+## 35. Summary: Three Phenomena, Three Modes of Reasoning
 
-**Deadlock** là vấn đề **quan hệ chờ và tài nguyên**: hãy tìm vòng chờ, xác định holder, thứ tự lấy khóa và khả năng rollback/giải phóng. **Livelock** là vấn đề **hoạt động không tạo tiến triển**: hãy tìm vòng thử lại, sự đối xứng, số lần retry và điều kiện thành công; phá đối xứng bằng phân xử hoặc backoff phù hợp. **Starvation** là vấn đề **công bằng và cơ hội phục vụ**: hãy xem từng job/tenant/priority, thời gian chờ dài nhất, cơ chế aging/quota và bảo đảm scheduler.
+**Deadlock** is a **wait-relationship and resource** problem: look for wait cycles, identify holders, enforce lock ordering, and ensure safe rollback/release. **Livelock** is an **activity-without-progress** problem: look for retry loops, symmetry, attempt counts, and success conditions; break symmetry with arbitration or appropriate backoff. **Starvation** is a **fairness and service-opportunity** problem: inspect per-job/tenant/priority wait times, oldest-job age, aging/quotas, and scheduler guarantees.
 
-Ba hiện tượng cùng ảnh hưởng **liveness**, nhưng không thể phân biệt chắc chỉ từ CPU hoặc một lời báo timeout. Một lần chờ lâu có thể do contention hoặc I/O; một queue dài có thể do overload; một dịch vụ đang hoàn thành nhiều job vẫn có thể bỏ đói một nhóm; một hệ thống async một thread vẫn có thể deadlock.
+All three affect **liveness**, yet none can be reliably diagnosed from CPU usage or a single timeout message alone. A long wait may be contention or I/O; a deep queue may be overload; a service completing thousands of jobs may still starve a subgroup; a single-threaded async system can still deadlock.
 
-Trước khi tối ưu hoặc tăng số worker, hãy dựng **mô hình trạng thái và đồ thị phụ thuộc**, chọn chỉ số **tiến triển hữu ích**, kiểm tra **bất biến dữ liệu và tính nhất quán giao dịch**, rồi áp dụng chiến lược phù hợp với nguyên nhân. Với nền tảng học tập có API, chấm bài, thống kê và DB, những nguyên tắc đó giúp vừa giảm lỗi «treo», vừa tránh việc sửa sự cố làm hỏng điểm hoặc nhân đôi kết quả.
+Before tuning parameters or adding workers, build a **state model and dependency graph**, measure **useful progress**, verify **data invariants and transactional consistency**, and apply the fix matching the actual cause. On a learning platform combining APIs, grading, analytics, and databases, these principles prevent both hangs and incident fixes that corrupt scores or duplicate results.
 
-**Ghi nhớ:** **deadlock = chờ vòng không tự tiến được; livelock = vẫn hoạt động nhưng không tiến bộ; starvation = một tác vụ thiếu cơ hội dù hệ thống có thể vẫn tiến triển**. Để chẩn đoán đúng, cần kết hợp **wait-for graph, thread/task state, retry trace, fairness theo nhóm và kết quả nghiệp vụ**, không chỉ xem CPU cao/thấp. Để phòng ngừa, ưu tiên **thứ tự khóa nhất quán, critical section ngắn, protocol chờ rõ, retry giới hạn, idempotency và cơ chế phục vụ công bằng**.
+**Key takeaway:** **deadlock = cyclic waiting unable to advance; livelock = active state changes without progress; starvation = one task denied turns while others may advance**. Diagnose by combining **wait-for graphs, thread/task states, retry traces, per-group fairness, and business outputs**, never CPU level alone. Prevent by favoring **consistent lock ordering, short critical sections, clear wait protocols, bounded retries, idempotency, and fair service policies**.

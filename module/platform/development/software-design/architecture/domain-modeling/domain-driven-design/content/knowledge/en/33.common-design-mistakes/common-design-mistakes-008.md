@@ -1,88 +1,88 @@
-# Áp dụng microservices, CQRS và Event Sourcing khi chưa có nhu cầu
+# Adopting Microservices, CQRS, and Event Sourcing Without a Genuine Need
 
-Trong Domain-Driven Design, microservices, CQRS và Event Sourcing là những lựa chọn kiến trúc có thể giải quyết các vấn đề khác nhau. Chúng không phải là dấu hiệu cho thấy một hệ thống đã “trưởng thành”, cũng không phải là phần bắt buộc của DDD. Sai lầm phổ biến là chọn cả ba ngay từ đầu vì chúng xuất hiện cùng nhau trong nhiều kiến trúc mẫu, rồi cố tìm bài toán để biện minh cho lựa chọn đó.
+In Domain-Driven Design, microservices, CQRS, and Event Sourcing are architectural choices that solve different problems. They are neither indicators of a "mature" system nor mandatory parts of DDD. A common mistake is choosing all three from the outset simply because they appear together in many reference architectures, then trying to invent problems to justify those choices.
 
-Một hệ thống nên bắt đầu từ hiểu biết nghiệp vụ: đâu là domain quan trọng, ranh giới nào có ý nghĩa, quy tắc nào cần bảo vệ, đội nào sở hữu quyết định nào và hệ thống đang gặp giới hạn gì. Sau đó mới chọn mức độ phân tán, cách đọc ghi dữ liệu và cách lưu lịch sử phù hợp với những nhu cầu đã quan sát được.
+A system should start from business understanding: which domain is critical, which boundaries carry meaning, which rules must be protected, which team owns which decisions, and what limits the system is actually facing. Only then should you choose the degree of distribution, how reads and writes are handled, and how history is stored to match observed needs.
 
-DDD cung cấp ngôn ngữ và cách suy nghĩ để tìm ra ranh giới của domain. Microservices là một cách triển khai các ranh giới đó thành những tiến trình có thể triển khai độc lập. CQRS tách mô hình hoặc đường đi của lệnh và truy vấn khi hai nhu cầu này thực sự khác nhau. Event Sourcing lưu trạng thái bằng chuỗi sự kiện nghiệp vụ thay vì chỉ lưu trạng thái cuối. Ba quyết định này có thể kết hợp, nhưng mỗi quyết định đều mang chi phí riêng.
+DDD provides the language and mindset to discover domain boundaries. Microservices are one way to deploy those boundaries as independently deployable processes. CQRS separates command and query models or paths when those two needs genuinely differ. Event Sourcing stores state as a sequence of business events instead of only storing current state. These three decisions can be combined, yet each carries its own cost.
 
-## 1. Sai lầm bắt đầu khi giải pháp đi trước vấn đề
+## 1. The Mistake Begins When the Solution Precedes the Problem
 
-Hãy xem hai cách bắt đầu một dự án.
+Consider two ways to start a project.
 
-**Cách thứ nhất:**
+**Approach one:**
 
-> “Chúng ta sẽ dùng microservices, Kafka, CQRS và Event Sourcing để có kiến trúc hiện đại.”
+> "We will use microservices, Kafka, CQRS, and Event Sourcing so we have a modern architecture."
 
-Sau đó đội phát triển tạo nhiều service, nhiều topic, nhiều database và nhiều lớp chuyển đổi dữ liệu. Khi có một quy tắc nghiệp vụ đơn giản như “không được hủy đơn sau khi đã giao”, việc kiểm tra quy tắc lại cần truy vấn hoặc gửi thông điệp qua nhiều thành phần.
+The team then creates multiple services, multiple topics, multiple databases, and multiple data transformation layers. When a simple business rule arises—such as "an order cannot be cancelled after delivery"—enforcing it ends up requiring queries or messages across multiple components.
 
-**Cách thứ hai:**
+**Approach two:**
 
-> “Đơn hàng có những trạng thái nào? Ai được phép chuyển trạng thái? Quy tắc nào phải đúng ngay tại thời điểm quyết định? Khối lượng đọc và ghi có khác nhau đáng kể không? Chúng ta có cần biết toàn bộ lịch sử thay đổi dưới dạng sự kiện không?”
+> "What states does an order have? Who is permitted to transition states? Which rules must hold at decision time? Do read and write volumes differ substantially? Do we need the entire change history as events?"
 
-Các câu hỏi thứ hai giúp xác định nhu cầu trước khi chọn công nghệ. Nếu một module đơn hàng có thể xử lý hàng trăm hoặc vài nghìn giao dịch mỗi giây trên một database quan hệ thông thường, việc thêm mạng, broker và nhiều database chưa chắc tạo ra giá trị tương ứng.
+The second set of questions identifies needs before picking technology. If an order module can process hundreds or thousands of transactions per second on a standard relational database, adding network hops, brokers, and multiple databases may not deliver commensurate value.
 
-## 2. Ba khái niệm này giải quyết ba loại vấn đề khác nhau
+## 2. These Three Concepts Solve Three Different Kinds of Problems
 
-| Lựa chọn | Vấn đề chính có thể giải quyết | Cái giá phải trả |
+| Choice | Primary Problem It Can Solve | Price to Pay |
 | --- | --- | --- |
-| Microservices | Cần triển khai, mở rộng, sở hữu hoặc cô lập các bounded context một cách độc lập | Network call, phân tán dữ liệu, observability, deployment và vận hành |
-| CQRS | Mô hình xử lý command và nhu cầu đọc có đặc tính khác nhau đáng kể | Hai mô hình, đồng bộ dữ liệu, eventual consistency và thêm đường đi dữ liệu |
-| Event Sourcing | Cần lịch sử sự kiện làm nguồn sự thật để tái dựng trạng thái, audit hoặc replay | Thiết kế event schema, versioning, replay, migration và debugging phức tạp hơn |
+| Microservices | Need to deploy, scale, own, or isolate bounded contexts independently | Network calls, data distribution, observability, deployment, and operations |
+| CQRS | Command-handling model and read needs have substantially different characteristics | Two models, data synchronization, eventual consistency, and extra data paths |
+| Event Sourcing | Need event history as the source of truth for rebuilding state, auditing, or replay | Event schema design, versioning, replay, migration, and more complex debugging |
 
-Không có quan hệ bắt buộc rằng đã dùng DDD thì phải dùng microservices, đã dùng microservices thì phải dùng CQRS, hoặc đã dùng CQRS thì phải dùng Event Sourcing.
+There is no mandatory rule that using DDD requires microservices, using microservices requires CQRS, or using CQRS requires Event Sourcing.
 
-Một bounded context có thể sống trong một modular monolith. Một module có thể dùng command handler và query handler riêng mà vẫn dùng chung một database. Một domain có thể phát domain event cho integration mà vẫn lưu trạng thái bằng bảng hiện tại. Các lựa chọn này vẫn hoàn toàn phù hợp với tư duy DDD.
+A bounded context can live inside a modular monolith. A module can use separate command handlers and query handlers while still sharing one database. A domain can emit domain events for integration while still persisting current state in regular tables. All of these choices remain completely aligned with DDD thinking.
 
-## 3. DDD giúp tìm ranh giới trước khi chọn cách triển khai
+## 3. DDD Helps Find Boundaries Before Choosing Deployment
 
-Trong DDD, bounded context là ranh giới ngữ nghĩa của một model. Trong cùng một context, một thuật ngữ nên có nghĩa nhất quán. Giữa hai context, cùng một từ có thể mang nghĩa khác nhau.
+In DDD, a bounded context is the semantic boundary of a model. Within one context, a term should have a consistent meaning. Between two contexts, the same word can mean different things.
 
-Ví dụ trong hệ thống thương mại:
+For example, in a commerce system:
 
-- **Order** trong Sales có thể là cam kết mua hàng của khách.
-- **Order** trong Fulfillment có thể là công việc cần đóng gói và giao.
-- **Order** trong Accounting có thể là cơ sở để ghi nhận doanh thu.
+- **Order** in Sales may be the customer's purchase commitment.
+- **Order** in Fulfillment may be work requiring packing and delivery.
+- **Order** in Accounting may be the basis for revenue recognition.
 
-Nếu ta tạo ba microservice chỉ vì có ba tên “Order”, ta đã nhầm lẫn ranh giới ngôn ngữ với ranh giới triển khai. Trước tiên cần xác định mỗi context chịu trách nhiệm về quyết định nào và trao đổi thông tin nào với context khác.
+If we create three microservices solely because there are three names called "Order", we have confused language boundaries with deployment boundaries. First identify which decisions each context owns and what information it exchanges with other contexts.
 
-Một cách hữu ích để kiểm tra là vẽ model trước:
+A helpful check is drawing the model first:
 
 ```mermaid
 flowchart LR
-    Customer[Khách hàng] --> Sales[Sales Context]
+    Customer[Customer] --> Sales[Sales Context]
     Sales --> Fulfillment[Fulfillment Context]
     Sales --> Accounting[Accounting Context]
     Fulfillment --> Shipping[Shipping Context]
 ```
 
-Sơ đồ này chưa nói rằng mỗi context phải là một service. Nó chỉ làm rõ các ranh giới nghiệp vụ. Sau khi hiểu ranh giới, đội mới đánh giá xem có lý do vận hành để tách chúng thành các tiến trình độc lập hay không.
+This diagram does not say each context must be a service. It only clarifies business boundaries. After understanding boundaries, the team evaluates whether operational reasons justify splitting them into independent processes.
 
-## 4. Khi nào microservices thực sự có lý do?
+## 4. When Do Microservices Truly Have a Reason?
 
-Microservices đáng cân nhắc khi ranh giới nghiệp vụ đã đủ rõ và có nhu cầu độc lập về triển khai hoặc vận hành. Một số tín hiệu mạnh là:
+Microservices are worth considering once business boundaries are sufficiently clear and there is a genuine need for independent deployment or operations. Strong signals include:
 
-1. Một bounded context cần scale theo cách rất khác context còn lại.
-2. Một context cần lịch triển khai riêng vì thay đổi thường xuyên hoặc có vòng đời khác.
-3. Một đội có ownership rõ ràng và có khả năng vận hành service của mình.
-4. Một context cần cô lập về độ tin cậy hoặc tải.
-5. Công nghệ lưu trữ hoặc runtime phù hợp với một context nhưng không phù hợp với toàn hệ thống.
-6. Chi phí phối hợp trong một codebase hoặc một deployment đã trở thành nút thắt có bằng chứng cụ thể.
+1. One bounded context must scale very differently from the remaining contexts.
+2. One context needs its own deployment cadence due to frequent changes or a distinct lifecycle.
+3. A team has clear ownership and the capability to operate its own service.
+4. One context needs reliability or load isolation.
+5. Storage technology or runtime fits one context yet does not fit the whole system.
+6. Coordination costs inside a single codebase or deployment have become a bottleneck with concrete evidence.
 
-Điểm quan trọng là “có nhiều team” hoặc “muốn scale” chưa đủ. Nếu nhiều team cùng sửa một domain model và phải deploy cùng nhau, tách service có thể chỉ chuyển coupling từ code sang API, event và quy trình release.
+Importantly, "having multiple teams" or "wanting to scale" is not enough. If multiple teams edit one shared domain model and must deploy together, splitting services may merely shift coupling from code into APIs, events, and release workflows.
 
-## 5. Khi microservices chưa mang lại lợi ích
+## 5. When Microservices Do Not Yet Bring Benefits
 
-Một ứng dụng nhỏ có vài quy tắc nghiệp vụ, ít team và ít yêu cầu scale thường hưởng lợi từ một modular monolith hơn. Các module vẫn có thể có:
+A small application with a handful of business rules, a small team, and modest scaling needs usually benefits more from a modular monolith. Modules can still have:
 
-- domain model riêng;
-- application service riêng;
-- repository riêng;
-- domain event riêng;
-- dependency rule rõ ràng;
-- test theo bounded context.
+- their own domain models;
+- their own application services;
+- their own repositories;
+- their own domain events;
+- explicit dependency rules;
+- tests scoped per bounded context.
 
-Ta có thể đặt ranh giới module trong cùng một process:
+Module boundaries can live inside the same process:
 
 ```text
 application
@@ -100,11 +100,11 @@ application
     └── infrastructure
 ```
 
-Kiến trúc này cho phép đội học được model và dependency trước khi trả giá cho phân tán. Nếu sau này một module cần trở thành service, ranh giới đã được xác định trước.
+This architecture lets the team learn the model and dependencies before paying the price of distribution. If a module later needs to become a service, the boundaries are already defined.
 
-## 6. Microservices biến coupling thành coupling phân tán
+## 6. Microservices Turn Coupling Into Distributed Coupling
 
-Trong một monolith, lời gọi giữa hai module có thể là lời gọi hàm. Trong microservices, cùng một quan hệ có thể trở thành:
+In a monolith, a call between two modules can be a function call. In microservices, that same relationship can become:
 
 ```text
 Service A
@@ -118,36 +118,36 @@ Service B
 State B
 ```
 
-Mỗi network call có thể thất bại. Timeout, retry, duplicate request, version API, authentication, tracing và circuit breaker trở thành một phần của bài toán.
+Every network call can fail. Timeouts, retries, duplicate requests, API versioning, authentication, tracing, and circuit breakers become part of the problem.
 
-Nếu một use case đơn giản phải gọi năm service theo chuỗi, độ phức tạp không nằm trong domain model mà nằm trong phối hợp phân tán. Đội cần một lý do nghiệp vụ hoặc vận hành đủ mạnh để chấp nhận chi phí đó.
+If a simple use case must call five services in sequence, the complexity sits not in the domain model, but in distributed coordination. The team needs a sufficiently strong business or operational reason to accept that cost.
 
-## 7. CQRS không chỉ có nghĩa là đặt tên hai class Command và Query
+## 7. CQRS Means More Than Naming Two Classes Command and Query
 
-CQRS, ở mức cốt lõi, là tách trách nhiệm thay đổi trạng thái khỏi trách nhiệm đọc trạng thái. Có nhiều mức độ áp dụng:
+CQRS, at its core, separates the responsibility of changing state from the responsibility of reading state. There are multiple levels of adoption:
 
-| Mức | Cách làm | Chi phí |
+| Level | Approach | Cost |
 | --- | --- | --- |
-| Nhẹ | Tách command handler và query handler trong cùng module | Thấp |
-| Trung bình | Mô hình đọc khác mô hình domain, vẫn có thể chung database | Vừa |
-| Mạnh | Read model riêng, pipeline đồng bộ riêng | Cao |
-| Phân tán | Write service và read service độc lập | Rất cao |
+| Light | Separate command handlers and query handlers within the same module | Low |
+| Medium | Read model differs from domain model, still sharing a database | Moderate |
+| Strong | Dedicated read model, dedicated synchronization pipeline | High |
+| Distributed | Independent write service and read service | Very high |
 
-CQRS không yêu cầu phải có message broker, microservices hay Event Sourcing. Nếu query đơn giản có thể đọc trực tiếp từ database mà không làm biến dạng domain model, không có lý do phải dựng read database riêng.
+CQRS does not require message brokers, microservices, or Event Sourcing. If simple queries can read directly from the database without distorting the domain model, there is no reason to stand up a separate read database.
 
-## 8. Khi CQRS thật sự hữu ích
+## 8. When Is CQRS Genuinely Useful?
 
-CQRS có giá trị khi mô hình ghi phải bảo vệ quy tắc và invariant, trong khi mô hình đọc cần hình dạng dữ liệu hoàn toàn khác.
+CQRS pays off when the write model must protect rules and invariants, while the read model requires a completely different data shape.
 
-Ví dụ:
+Examples:
 
-- ghi đơn hàng cần aggregate `Order` để bảo vệ trạng thái;
-- màn hình quản trị cần bảng tổng hợp theo khách hàng, khu vực, sản phẩm và ngày;
-- báo cáo cần join nhiều nguồn dữ liệu;
-- lưu lượng đọc lớn hơn nhiều lần lưu lượng ghi;
-- read model cần tối ưu cho một trải nghiệm cụ thể.
+- order writes need an `Order` aggregate to protect state;
+- admin dashboards need aggregated views by customer, region, product, and date;
+- reports need to join across multiple data sources;
+- read traffic exceeds write traffic by orders of magnitude;
+- read models need optimization for a specific user experience.
 
-Khi đó có thể dùng:
+Then you can use:
 
 ```text
 Command --> Domain Model --> Write Store
@@ -158,13 +158,13 @@ Command --> Domain Model --> Write Store
                                    Query
 ```
 
-Nhưng nếu ứng dụng chỉ có CRUD đơn giản và cùng một schema đáp ứng cả đọc lẫn ghi, CQRS toàn diện có thể chỉ tạo thêm mã và đồng bộ dữ liệu.
+However, if the application is mostly simple CRUD where the same schema satisfies both reads and writes, full-blown CQRS may only add boilerplate and data synchronization overhead.
 
-## 9. Event Sourcing giải quyết nhu cầu lưu lịch sử, không phải nhu cầu “dùng event”
+## 9. Event Sourcing Solves History Storage, Not the Desire to "Use Events"
 
-Event-driven architecture và Event Sourcing thường bị đánh đồng.
+Event-driven architecture and Event Sourcing are frequently conflated.
 
-Trong mô hình thông thường, hệ thống có thể lưu:
+In a conventional model, the system might store:
 
 ```text
 Order
@@ -172,15 +172,15 @@ status = PAID
 total = 1200000
 ```
 
-Sau đó phát một domain event:
+Then emit a domain event:
 
 ```text
 OrderPaid
 ```
 
-Event này thông báo một fact đã xảy ra. Nó không nhất thiết là nguồn sự thật duy nhất.
+This event announces a fact that occurred. It is not necessarily the sole source of truth.
 
-Với Event Sourcing, trạng thái được tái dựng từ chuỗi event:
+With Event Sourcing, state is reconstructed from a sequence of events:
 
 ```text
 OrderCreated
@@ -191,23 +191,23 @@ OrderPaid
 Current state = fold(events)
 ```
 
-Nếu không có nhu cầu audit ở mức sự kiện, replay, temporal reasoning hoặc tái dựng trạng thái từ lịch sử, Event Sourcing có thể là một gánh nặng không cần thiết.
+Without a need for event-level auditing, replay, temporal reasoning, or reconstructing state from history, Event Sourcing can become an unnecessary burden.
 
-## 10. Event Sourcing mang theo một hợp đồng dữ liệu dài hạn
+## 10. Event Sourcing Carries a Long-Term Data Contract
 
-Một event đã được lưu lâu dài sẽ trở thành dữ liệu lịch sử. Khi schema thay đổi, đội phải nghĩ đến:
+Once stored long-term, an event becomes historical data. When schemas change, the team must address:
 
-- version event;
+- event versioning;
 - upcasting;
 - compatibility;
 - replay;
 - migration;
 - idempotency;
 - ordering;
-- snapshot;
+- snapshots;
 - retention.
 
-Ví dụ event:
+Event example:
 
 ```json
 {
@@ -220,27 +220,27 @@ Ví dụ event:
 }
 ```
 
-Nếu sau này `amount` cần biểu diễn bằng một cấu trúc tiền tệ khác, thay đổi schema không đơn giản như đổi một cột trong bảng. Các event cũ vẫn tồn tại và phải được đọc bởi code mới.
+If `amount` later needs a different monetary structure, schema evolution is not as simple as altering a table column. Old events still exist and must remain readable by new code.
 
-Đây là một quyết định dữ liệu dài hạn. Không nên đưa Event Sourcing vào hệ thống chỉ vì muốn “có audit log”.
+This is a long-term data commitment. Do not introduce Event Sourcing merely because you want an "audit log".
 
-## 11. Audit log không đồng nghĩa với Event Sourcing
+## 11. An Audit Log Is Not the Same as Event Sourcing
 
-Có nhiều cách đáp ứng nhu cầu audit:
+There are multiple ways to satisfy auditing requirements:
 
-| Nhu cầu | Giải pháp có thể đủ |
+| Need | Potentially Sufficient Solution |
 | --- | --- |
-| Biết ai sửa trường nào | Audit table |
-| Biết lịch sử trạng thái | History table |
-| Ghi nhận hành động nghiệp vụ quan trọng | Domain/integration event |
-| Tái dựng aggregate từ mọi thay đổi | Event Sourcing |
-| Phân tích hành vi theo thời gian | Event log hoặc analytics pipeline |
+| Knowing who edited which field | Audit table |
+| Knowing state history | History table |
+| Recording key business actions | Domain/integration events |
+| Rebuilding aggregates from every change | Event Sourcing |
+| Analyzing behavior over time | Event log or analytics pipeline |
 
-Nếu yêu cầu chỉ là “khi giá sản phẩm thay đổi phải biết ai thay đổi và giá cũ là bao nhiêu”, một audit table thường dễ vận hành hơn Event Sourcing.
+If the requirement is merely "when a product price changes, record who changed it and what the old price was", an audit table is usually far easier to operate than Event Sourcing.
 
-## 12. Sai lầm lớn hơn: kết hợp cả ba ngay từ ngày đầu
+## 12. A Bigger Mistake: Combining All Three from Day One
 
-Một stack có thể trông như sau:
+A stack might look like this:
 
 ```mermaid
 flowchart LR
@@ -256,37 +256,37 @@ flowchart LR
     ReadModelB --> Reporting
 ```
 
-Đây là kiến trúc hợp lệ trong một số hệ thống. Nhưng nó có nhiều điểm cần vận hành: API, service, aggregate, event store, broker, consumer, read model và các chiến lược retry/replay. Nếu domain chưa có nhu cầu tương ứng, đội đang trả trước chi phí cho những vấn đề chưa xuất hiện.
+This is a valid architecture in certain systems. Yet it introduces many moving parts to operate: APIs, services, aggregates, event stores, brokers, consumers, read models, and retry/replay strategies. If the domain lacks corresponding needs, the team pays upfront for problems that have not occurred.
 
-Một quy tắc thực tế là mỗi lớp phức tạp mới phải có một vấn đề cụ thể đứng phía sau:
+A practical rule is that every new layer of complexity must have a concrete problem behind it:
 
 ```text
-Vấn đề quan sát được
+Observed problem
         |
         v
-Yêu cầu cần đạt
+Required outcome
         |
         v
-Quyết định kiến trúc
+Architectural decision
         |
         v
-Bằng chứng sau triển khai
+Post-deployment evidence
 ```
 
-Nếu không chỉ ra được “vấn đề nào” và “bằng chứng nào”, quyết định đó cần được xem xét lại.
+If you cannot point to "which problem" and "what evidence", the decision warrants reconsideration.
 
-## 13. Ví dụ: hệ thống bán vé đơn giản
+## 13. Example: A Simple Ticketing System
 
-Giả sử hệ thống có:
+Suppose a system has:
 
-- 5.000 đơn/ngày;
-- 20.000 lượt đọc/ngày;
-- một team 6 người;
-- một database quan hệ;
-- yêu cầu nhất quán khi giữ chỗ;
-- audit đơn giản cho thao tác của nhân viên.
+- 5,000 orders/day;
+- 20,000 reads/day;
+- a 6-person team;
+- one relational database;
+- consistency requirements when reserving seats;
+- simple auditing for staff actions.
 
-Một kiến trúc modular monolith có thể đủ:
+A modular monolith architecture may suffice:
 
 ```text
 Ticketing
@@ -299,59 +299,59 @@ Ticketing
    PostgreSQL
 ```
 
-Aggregate `Reservation` bảo vệ invariant “một ghế không được giữ bởi hai reservation đang hiệu lực”. Transaction của database bảo vệ thao tác ghi. Một bảng audit lưu người thực hiện thay đổi.
+The `Reservation` aggregate protects the invariant "a seat cannot be held by two active reservations simultaneously". Database transactions protect write operations. An audit table records who performed changes.
 
-Đưa bốn module thành bốn microservice, thêm CQRS và Event Sourcing sẽ không tự làm invariant mạnh hơn. Nó chỉ thay đổi cách hệ thống phải phối hợp để bảo vệ invariant đó.
+Turning the four modules into four microservices and adding CQRS and Event Sourcing does not make the invariant stronger by itself. It only changes how the system must coordinate to protect that invariant.
 
-## 14. Bắt đầu bằng invariant thay vì công nghệ
+## 14. Start with Invariants Instead of Technology
 
-DDD đặt trọng tâm vào quy tắc nghiệp vụ. Hãy viết invariant trước:
+DDD focuses on business rules. Write down invariants first:
 
 ```text
 Invariant:
-Một ghế chỉ có thể có tối đa một reservation ACTIVE
-trong cùng một thời điểm bán.
+A seat can have at most one ACTIVE reservation
+at any given point during sales.
 ```
 
-Sau đó hỏi:
+Then ask:
 
-1. Aggregate nào sở hữu invariant?
-2. Transaction boundary nằm ở đâu?
-3. Context nào chịu trách nhiệm?
-4. Có cần consistency ngay lập tức không?
-5. Có cần lưu toàn bộ lịch sử sự kiện không?
-6. Có cần scale write độc lập không?
+1. Which aggregate owns the invariant?
+2. Where does the transaction boundary lie?
+3. Which context holds responsibility?
+4. Is immediate consistency required?
+5. Must the entire event history be persisted?
+6. Must writes scale independently?
 
-Nếu câu trả lời cho các câu hỏi cuối là “không”, một thiết kế đơn giản có thể đã đáp ứng đầy đủ.
+If the answers to the latter questions are "no", a simpler design can already meet the need.
 
-## 15. Tách bounded context trước, tách process sau
+## 15. Separate Bounded Contexts First, Separate Processes Later
 
-Một cách tiến hóa an toàn hơn là:
+A safer evolutionary path is:
 
 ```text
-Giai đoạn 1
+Phase 1
 Modular monolith
         |
         v
-Giai đoạn 2
-Module có boundary rõ
+Phase 2
+Modules with clear boundaries
         |
         v
-Giai đoạn 3
-Quan sát tải, ownership, failure
+Phase 3
+Observe load, ownership, failures
         |
         v
-Giai đoạn 4
-Tách context cần độc lập
+Phase 4
+Extract contexts needing independence
 ```
 
-Điều này cho phép đội xác minh rằng boundary có ý nghĩa trước khi đưa boundary đó qua network.
+This lets the team verify that boundaries make sense before putting a network across them.
 
-Một module tốt nên hạn chế dependency trực tiếp vào model nội bộ của module khác. Giao tiếp qua interface, command hoặc event giúp việc tách sau này ít đau hơn.
+A well-designed module minimizes direct dependencies on another module's internal model. Communicating via interfaces, commands, or events makes extracting later far less painful.
 
-## 16. Domain event không buộc phải có message broker
+## 16. Domain Events Do Not Mandate a Message Broker
 
-Trong một monolith, domain event có thể được xử lý trong cùng transaction hoặc được đưa vào một outbox:
+Inside a monolith, domain events can be handled in the same transaction or placed in an outbox:
 
 ```text
 Aggregate
@@ -367,11 +367,11 @@ Aggregate
           Publisher
 ```
 
-Nếu hệ thống cần integration với context khác, outbox có thể giúp đảm bảo event được phát đi sau khi transaction nghiệp vụ đã commit. Nhưng việc có domain event vẫn không có nghĩa toàn bộ hệ thống phải trở thành Event Sourcing.
+If the system needs to integrate with other contexts, an outbox helps ensure events are dispatched after the business transaction commits. Yet having domain events still does not mean the entire system must become Event Sourced.
 
-## 17. Phân biệt domain event và integration event
+## 17. Distinguishing Domain Events from Integration Events
 
-**Domain event** diễn tả một fact có ý nghĩa trong domain model:
+**Domain events** express a meaningful fact inside a domain model:
 
 ```text
 OrderPaid
@@ -379,49 +379,49 @@ PaymentFailed
 ReservationExpired
 ```
 
-**Integration event** là hợp đồng để context hoặc hệ thống khác nhận thông tin:
+**Integration events** are contracts for other contexts or external systems to consume:
 
 ```text
 OrderPaidForFulfillment
 CustomerPaymentConfirmed
 ```
 
-Một domain event có thể được chuyển đổi thành integration event. Không nên để model nội bộ của một bounded context trở thành API ngầm cho mọi context khác.
+A domain event can be translated into an integration event. Do not let one bounded context's internal model become an implicit API for all other contexts.
 
-## 18. Eventual consistency phải là quyết định nghiệp vụ
+## 18. Eventual Consistency Must Be a Business Decision
 
-CQRS và event-driven architecture thường dẫn đến eventual consistency. Điều đó có nghĩa read model hoặc context khác có thể nhìn thấy trạng thái cũ trong một khoảng thời gian.
+CQRS and event-driven architectures often lead to eventual consistency. That means read models or other contexts can observe stale state for a period of time.
 
-Trước khi chọn mô hình này, cần hỏi:
+Before choosing this model, ask:
 
-> Trong khoảng thời gian dữ liệu chưa đồng bộ, người dùng có thể chấp nhận điều gì?
+> During the window when data is unsynchronized, what can users tolerate?
 
-Ví dụ:
+Examples:
 
-- báo cáo doanh thu chậm vài giây có thể chấp nhận;
-- số lượt xem sản phẩm chậm vài giây có thể chấp nhận;
-- số dư tài khoản có thể không chấp nhận;
-- hai người cùng giữ một ghế có thể không chấp nhận.
+- revenue reports lagging by a few seconds may be acceptable;
+- product view counts lagging by a few seconds may be acceptable;
+- account balances may not be acceptable;
+- two people reserving the same seat may not be acceptable.
 
-Không nên chọn eventual consistency chỉ vì nó thuận tiện cho kiến trúc. Nó phải phù hợp với quy tắc nghiệp vụ.
+Do not choose eventual consistency merely because it is convenient for the architecture. It must align with business rules.
 
-## 19. Microservices không tự giải quyết ownership
+## 19. Microservices Do Not Automatically Solve Ownership
 
-Tách service nhưng không có ownership rõ sẽ tạo ra distributed monolith. Dấu hiệu thường gặp:
+Splitting services without clear ownership produces a distributed monolith. Common signs:
 
-- mọi service đều phụ thuộc vào service khác để hoàn thành một request;
-- mọi thay đổi API phải được nhiều team phê duyệt;
-- một release cần deploy nhiều service cùng lúc;
-- một database được nhiều service ghi trực tiếp;
-- lỗi một service kéo theo chuỗi lỗi toàn hệ thống.
+- every service depends on others to finish a single request;
+- every API change requires approval from multiple teams;
+- one release requires deploying multiple services simultaneously;
+- one database is written to directly by multiple services;
+- a failure in one service cascades across the entire system.
 
-Khi đó boundary triển khai tồn tại nhưng boundary ownership chưa tồn tại.
+Deployment boundaries exist, yet ownership boundaries do not.
 
-Một service nên có một nhóm chịu trách nhiệm rõ ràng về model, API, vận hành và chất lượng của nó.
+A service should have one team clearly accountable for its model, API, operations, and quality.
 
-## 20. Một database dùng chung có thể phá hỏng boundary
+## 20. A Shared Database Can Undermine Boundaries
 
-Giả sử có ba service:
+Suppose there are three services:
 
 ```text
 Sales ------\
@@ -429,13 +429,13 @@ Fulfillment ---> Shared Database
 Accounting --/
 ```
 
-Nếu cả ba service đều ghi trực tiếp vào cùng bảng `orders`, mỗi service thực tế đang phụ thuộc vào schema nội bộ của context khác. Ta có distributed monolith với network call cộng thêm shared database.
+If all three services write directly to the same `orders` table, each service effectively depends on another context's internal schema. You end up with a distributed monolith carrying both network calls and a shared database.
 
-Nếu cần microservices, ownership dữ liệu phải được suy nghĩ cùng với ownership nghiệp vụ. Context khác có thể nhận thông tin qua API hoặc event thay vì đọc bảng nội bộ.
+If microservices are needed, data ownership must be considered alongside business ownership. Other contexts can receive information via APIs or events rather than reading internal tables.
 
-## 21. Đừng dùng CQRS để che một domain model yếu
+## 21. Do Not Use CQRS to Mask a Weak Domain Model
 
-Nếu domain model chỉ là các entity CRUD:
+If the domain model consists solely of CRUD entities:
 
 ```java
 order.setStatus("PAID");
@@ -443,9 +443,9 @@ order.setTotal(total);
 repository.save(order);
 ```
 
-việc tạo thêm `CommandHandler`, `QueryHandler`, `EventBus` và `ReadModel` không tự làm domain model tốt hơn.
+adding `CommandHandler`, `QueryHandler`, `EventBus`, and `ReadModel` does not automatically improve the domain model.
 
-Nếu quy tắc nghiệp vụ là:
+If the business rule is:
 
 ```java
 public void markPaid(Payment payment) {
@@ -459,89 +459,89 @@ public void markPaid(Payment payment) {
 }
 ```
 
-thì giá trị nằm ở việc đặt invariant vào đúng model. CQRS chỉ là một lựa chọn tổ chức đường đi command/query sau khi nhu cầu đọc và ghi đã được hiểu.
+then the value comes from placing invariants inside the proper model. CQRS is merely an option for organizing command/query paths once read and write needs are understood.
 
-## 22. Đừng dùng Event Sourcing để tạo audit trail bằng mọi giá
+## 22. Do Not Use Event Sourcing Just to Build an Audit Trail at Any Cost
 
-Nếu yêu cầu là:
+If the requirement is:
 
 ```text
-09:10 - Alice đổi trạng thái từ PENDING -> APPROVED
-09:15 - Bob đổi trạng thái từ APPROVED -> CANCELLED
+09:10 - Alice changed status from PENDING -> APPROVED
+09:15 - Bob changed status from APPROVED -> CANCELLED
 ```
 
-ta có thể lưu history:
+we can store history:
 
-| Thời điểm | Người thực hiện | Trước | Sau |
+| Timestamp | Actor | Before | After |
 | --- | --- | --- | --- |
 | 09:10 | Alice | PENDING | APPROVED |
 | 09:15 | Bob | APPROVED | CANCELLED |
 
-Event Sourcing chỉ nên được chọn khi lịch sử sự kiện là một phần quan trọng của cách domain được mô hình hóa và hệ thống thực sự cần khả năng tái dựng trạng thái từ lịch sử đó.
+Event Sourcing should only be chosen when event history is a central part of how the domain is modeled and the system genuinely needs the ability to rebuild state from that history.
 
-## 23. Một quyết định kiến trúc tốt phải nói rõ điều kiện áp dụng
+## 23. A Sound Architectural Decision States Applicability Conditions Clearly
 
-Thay vì viết:
+Instead of writing:
 
-> “Hệ thống sử dụng microservices vì dễ scale.”
+> "The system uses microservices because they scale easily."
 
-hãy viết:
+write:
 
-> “Fulfillment cần scale độc lập vì lưu lượng xử lý đóng gói tăng mạnh vào các đợt khuyến mãi, trong khi Sales không tăng cùng tỷ lệ. Context này có ownership riêng và có thể giao tiếp qua integration event.”
+> "Fulfillment needs independent scaling because packing traffic surges sharply during promotions, whereas Sales does not grow proportionally. This context has dedicated ownership and can communicate via integration events."
 
-Hoặc:
+Or:
 
-> “Chúng tôi chưa tách service vì hiện tại lưu lượng chưa tạo ra nhu cầu scale độc lập và đội vận hành còn nhỏ. Boundary vẫn được giữ ở mức module để có thể tách sau.”
+> "We are not splitting services yet because current traffic creates no independent scaling need and the operations team is small. Boundaries remain enforced at module level so extraction stays feasible later."
 
-Một quyết định có điều kiện giúp đội biết khi nào cần thay đổi kiến trúc.
+Conditional decisions tell the team when architecture needs to change.
 
-## 24. Mẫu ADR cho quyết định dùng hoặc chưa dùng công nghệ
+## 24. ADR Template for Adopting or Deferring Technology
 
-Có thể ghi một Architecture Decision Record ngắn:
+You can record a short Architecture Decision Record:
 
 ```markdown
-# ADR: Chưa tách Order thành microservice
+# ADR: Deferring Extraction of Order Into a Microservice
 
 ## Context
-- 2 team cùng phát triển hệ thống.
-- Lưu lượng hiện tại chưa cần scale độc lập.
-- Order và Payment có transaction boundary liên quan.
+- 2 teams jointly develop the system.
+- Current traffic does not require independent scaling.
+- Order and Payment have related transaction boundaries.
 
 ## Decision
-Giữ Order và Payment trong modular monolith.
-Boundary giữa hai module được kiểm soát bằng interface.
+Keep Order and Payment inside a modular monolith.
+Boundaries between the two modules are enforced via interfaces.
 
 ## Consequences
-- Vận hành đơn giản hơn.
-- Có transaction local.
-- Chưa có independent deployment.
+- Simpler operations.
+- Local transactions available.
+- No independent deployment yet.
 
 ## Revisit when
-- Order cần scale độc lập.
-- Ownership tách thành team riêng.
-- Deployment coupling trở thành bottleneck đo được.
+- Order requires independent scaling.
+- Ownership splits into separate teams.
+- Deployment coupling becomes a measurable bottleneck.
 ```
 
-ADR không phải lời cam kết vĩnh viễn. Nó là bằng chứng về lý do của quyết định tại một thời điểm.
+An ADR is not a permanent vow. It is evidence of the rationale behind a decision at a point in time.
 
-## 25. Ma trận quyết định thực tế
+## 25. Practical Decision Matrix
 
-| Câu hỏi | Nếu “Có” | Nếu “Không” |
+| Question | If "Yes" | If "No" |
 | --- | --- | --- |
-| Cần deploy context độc lập? | Cân nhắc microservice | Giữ module |
-| Cần scale write độc lập? | Cân nhắc tách process | Shared process có thể đủ |
-| Read model khác hẳn write model? | Cân nhắc CQRS | Có thể dùng model hiện tại |
-| Read/write có tỷ lệ tải rất khác? | CQRS có thể hữu ích | Tránh thêm read pipeline |
-| Cần tái dựng trạng thái từ lịch sử event? | Cân nhắc Event Sourcing | State store thông thường có thể đủ |
-| Audit chỉ cần biết ai và khi nào? | History/audit table thường đủ | Không áp dụng |
-| Context chấp nhận eventual consistency? | Có thể dùng async integration | Giữ consistency local |
-| Có team ownership rõ? | Microservice dễ vận hành hơn | Boundary module thường an toàn hơn |
+| Need to deploy context independently? | Consider microservice | Keep module |
+| Need to scale writes independently? | Consider process split | Shared process may suffice |
+| Read model differs sharply from write model? | Consider CQRS | Can use existing model |
+| Read/write load ratios differ drastically? | CQRS may help | Avoid extra read pipelines |
+| Need to rebuild state from event history? | Consider Event Sourcing | Standard state store may suffice |
+| Audit only needs who and when? | History/audit table usually suffices | Not applicable |
+| Contexts accept eventual consistency? | Async integration possible | Keep consistency local |
+| Clear team ownership exists? | Microservices easier to operate | Module boundaries usually safer |
 
-Ma trận này không thay thế phân tích domain. Nó chỉ giúp tránh việc lựa chọn kiến trúc theo trào lưu.
+This matrix does not replace domain analysis. It merely helps avoid trend-driven architectural choices.
 
-## 26. Red flag: mọi thứ đều trở thành event
+## 26. Red Flag: Everything Becomes an Event
 
-Một hệ thống có thể phát event cho mọi setter:
+A system might emit an event for every setter:
 
 ```text
 CustomerNameChanged
@@ -551,13 +551,13 @@ CustomerStatusChanged
 CustomerNoteChanged
 ```
 
-Số lượng event tăng nhanh nhưng giá trị nghiệp vụ không tăng tương ứng. Một event nên đáng quan tâm với consumer vì nó diễn tả một fact hoặc một quyết định có ý nghĩa.
+Event volume rises rapidly without a corresponding rise in business value. An event should matter to consumers because it describes a meaningful fact or decision.
 
-Đặc biệt với Event Sourcing, event schema là một phần của lịch sử. Việc tạo event quá chi tiết làm chi phí bảo trì tăng theo thời gian.
+Especially with Event Sourcing, event schemas become part of history. Overly granular events raise maintenance costs over time.
 
-## 27. Red flag: mọi service đều có database riêng nhưng vẫn gọi nhau theo chuỗi
+## 27. Red Flag: Every Service Has Its Own Database Yet Calls Others in a Chain
 
-Một request:
+A request:
 
 ```text
 API
@@ -569,13 +569,13 @@ API
  -> Shipping Service
 ```
 
-có thể trở thành một distributed transaction ẩn. Chỉ cần một service timeout, toàn bộ use case có thể thất bại hoặc phải retry.
+can become a hidden distributed transaction. If just one service times out, the whole use case can fail or require retries.
 
-Hãy xem use case thực sự cần consistency nào. Nếu nhiều quyết định phải xảy ra trong một transaction, có thể boundary đã được tách quá sớm.
+Check which consistency the use case genuinely needs. If multiple decisions must happen in one transaction, boundaries may have been split prematurely.
 
-## 28. Red flag: CQRS nhưng read model luôn giống write model
+## 28. Red Flag: CQRS Where the Read Model Always Mirrors the Write Model
 
-Nếu read model chỉ là bản sao của bảng write:
+If the read model is merely a copy of the write table:
 
 ```text
 Write Order
@@ -584,29 +584,29 @@ Write Order
 Read Order
 ```
 
-và query không có yêu cầu khác biệt, pipeline đồng bộ chỉ làm tăng số thành phần. CQRS đáng giá khi read model được tối ưu cho nhu cầu đọc khác biệt.
+and queries have no differing requirements, the sync pipeline only adds moving parts. CQRS earns its keep when read models are optimized for distinct query needs.
 
-Một read model tốt thường trả lời một câu hỏi cụ thể:
+A good read model typically answers a specific question:
 
-> “Những đơn đang chờ xử lý của khách hàng VIP trong khu vực miền Nam là gì?”
+> "Which pending orders belong to VIP customers in the Southern region?"
 
-thay vì chỉ sao chép toàn bộ entity.
+rather than blindly copying entire entities.
 
-## 29. Red flag: Event Sourcing nhưng không ai replay event
+## 29. Red Flag: Event Sourcing Where Nobody Replays Events
 
-Nếu đội không có use case nào cần:
+If the team has no use case needing to:
 
-- rebuild aggregate;
-- audit theo chuỗi fact;
-- phân tích trạng thái theo thời điểm;
-- sửa projection bằng replay;
-- khôi phục state từ lịch sử;
+- rebuild aggregates;
+- audit by fact sequences;
+- analyze point-in-time state;
+- fix projections via replay;
+- recover state from history;
 
-thì cần xem lại lý do dùng Event Sourcing. Event store không nên tồn tại chỉ vì “sau này có thể cần”.
+revisit the reason for Event Sourcing. An event store should not exist merely because "we might need it later".
 
-## 30. Red flag: kiến trúc mẫu được copy nguyên gói
+## 30. Red Flag: Reference Architectures Copied Wholesale
 
-Một template có thể chứa:
+A template might contain:
 
 ```text
 DDD
@@ -618,29 +618,29 @@ DDD
 + API Gateway
 ```
 
-Nhưng đây là một tập hợp công nghệ, không phải một mô hình domain. Domain có thể cần một phần, toàn bộ hoặc không cần phần nào trong số đó.
+Yet this is a stack of technologies, not a domain model. A domain may need some, all, or none of them.
 
-DDD bắt đầu từ business language và model. Kiến trúc nên là hệ quả của những nhu cầu đã được phát hiện.
+DDD starts from business language and models. Architecture should follow discovered needs.
 
-## 31. Quy trình chọn mức độ phức tạp
+## 31. Process for Choosing Complexity Level
 
-Có thể dùng quy trình bảy bước:
+You can use a seven-step process:
 
-1. **Mô tả use case.** Ai làm gì và kết quả nào cần đạt?
-2. **Xác định invariant.** Quy tắc nào phải luôn đúng?
-3. **Tìm bounded context.** Context nào sở hữu quyết định?
-4. **Đánh giá consistency.** Quyết định nào cần transaction ngay?
-5. **Đánh giá tải.** Đọc và ghi có cần scale khác nhau không?
-6. **Đánh giá lịch sử.** Có cần event history làm nguồn sự thật không?
-7. **Đánh giá ownership.** Có team nào đủ năng lực vận hành boundary độc lập không?
+1. **Describe use cases.** Who does what and what outcome must be achieved?
+2. **Identify invariants.** Which rules must always hold?
+3. **Find bounded contexts.** Which context owns each decision?
+4. **Evaluate consistency.** Which decisions need immediate transactions?
+5. **Evaluate load.** Do reads and writes need separate scaling?
+6. **Evaluate history.** Is event history needed as the source of truth?
+7. **Evaluate ownership.** Does a team have capacity to operate an independent boundary?
 
-Sau đó chọn giải pháp nhỏ nhất đáp ứng yêu cầu hiện tại. Khi yêu cầu thay đổi, quyết định kiến trúc có thể thay đổi theo.
+Then choose the smallest solution meeting current requirements. As requirements change, architectural decisions can evolve accordingly.
 
-## 32. Ví dụ tiến hóa từ đơn giản đến phức tạp
+## 32. Example: Evolving from Simple to Complex
 
-Giả sử hệ thống thương mại tăng trưởng theo thời gian.
+Suppose a commerce system grows over time.
 
-**Giai đoạn 1:**
+**Phase 1:**
 
 ```text
 Modular Monolith
@@ -652,7 +652,7 @@ Modular Monolith
     +-- Relational DB
 ```
 
-**Giai đoạn 2:** Fulfillment cần read model riêng cho dashboard:
+**Phase 2:** Fulfillment needs a dedicated read model for dashboards:
 
 ```text
 Fulfillment Module
@@ -665,17 +665,17 @@ Fulfillment Module
       Read Model
 ```
 
-Chỉ lúc này CQRS ở mức module có thể xuất hiện.
+Only now does module-level CQRS make an appearance.
 
-**Giai đoạn 3:** Fulfillment tăng tải mạnh và có team ownership riêng:
+**Phase 3:** Fulfillment load surges and gains a dedicated owning team:
 
 ```text
 Sales Module  <--> Integration Events <--> Fulfillment Service
 ```
 
-Lúc này microservice có lý do rõ hơn.
+Now a microservice has a clearer rationale.
 
-**Giai đoạn 4:** Fulfillment cần tái dựng lịch sử trạng thái để xử lý tranh chấp và audit nghiệp vụ phức tạp:
+**Phase 4:** Fulfillment needs state-history reconstruction for dispute resolution and complex business auditing:
 
 ```text
 Command
@@ -691,63 +691,62 @@ Event Store
    +--> Replay
 ```
 
-Event Sourcing lúc này có thể trở thành một quyết định có căn cứ.
+Event Sourcing can now become an evidence-backed decision.
 
-## 33. Khi nào nên dừng ở modular monolith?
+## 33. When Should You Stop at a Modular Monolith?
 
-Không có mốc kỹ thuật bắt buộc phải chuyển sang microservices. Có thể giữ modular monolith nếu:
+There is no mandatory technical milestone requiring a move to microservices. You can remain on a modular monolith when:
 
-- deployment vẫn đáp ứng nhu cầu;
-- đội vẫn sở hữu tốt các module;
-- database transaction đáp ứng invariant;
-- scale toàn ứng dụng vẫn đủ;
-- coupling giữa module được kiểm soát;
-- vận hành đơn giản mang lại lợi ích thực tế.
+- deployments still meet needs;
+- teams own modules effectively;
+- database transactions satisfy invariants;
+- scaling the overall application suffices;
+- inter-module coupling stays controlled;
+- operational simplicity delivers practical value.
 
-Một modular monolith được thiết kế tốt có thể là kiến trúc dài hạn. “Tách service” không phải là mục tiêu tự thân.
+A well-designed modular monolith can serve as a long-term architecture. "Splitting services" is not an end in itself.
 
-## 34. Bài tập: phát hiện nhu cầu giả
+## 34. Exercise: Detecting Imaginary Needs
 
-Hãy giả định một hệ thống đặt lịch có 10.000 người dùng và 1.000 booking/ngày. Đội đề xuất:
+Assume a booking system with 10,000 users and 1,000 bookings/day. The team proposes:
 
-> “Dùng microservices + CQRS + Event Sourcing ngay từ đầu để dễ scale.”
+> "Use microservices + CQRS + Event Sourcing from the start so it's easy to scale."
 
-Hãy trả lời:
+Answer:
 
-1. Bounded context nào đã được xác định?
-2. Invariant nào cần bảo vệ?
-3. Use case nào cần transaction?
-4. Lưu lượng nào thực sự cần scale độc lập?
-5. Query nào có hình dạng khác write model?
-6. Có yêu cầu replay hoặc temporal audit không?
-7. Ai là owner của từng context?
-8. Nếu một service tạm thời không phản hồi, nghiệp vụ có thể tiếp tục không?
-9. Eventual consistency có chấp nhận được không?
-10. Có thể giải quyết nhu cầu hiện tại bằng modular monolith không?
+1. Which bounded contexts have been identified?
+2. Which invariants need protection?
+3. Which use cases need transactions?
+4. Which traffic genuinely needs independent scaling?
+5. Which queries have a different shape from the write model?
+6. Are there replay or temporal audit requirements?
+7. Who owns each context?
+8. If one service stops responding temporarily, can the business continue?
+9. Is eventual consistency acceptable?
+10. Can current needs be met with a modular monolith?
 
-Nếu chưa trả lời được các câu hỏi này, việc chọn cả ba công nghệ vẫn đang đi trước việc hiểu domain.
+If these questions cannot yet be answered, choosing all three technologies is still ahead of domain understanding.
 
-## 35. Checklist review trước khi thêm microservices, CQRS hoặc Event Sourcing
+## 35. Review Checklist Before Adding Microservices, CQRS, or Event Sourcing
 
-- [ ] Có vấn đề cụ thể đã được quan sát và đo lường.
-- [ ] Bounded context và ownership đã được xác định.
-- [ ] Invariant quan trọng đã được xác định.
-- [ ] Đã biết transaction boundary cần thiết.
-- [ ] Đã đánh giá chi phí network và eventual consistency.
-- [ ] Đã xác định nhu cầu scale độc lập nếu chọn microservices.
-- [ ] Đã xác định read/write khác nhau nếu chọn CQRS.
-- [ ] Đã xác định nhu cầu lịch sử/replay nếu chọn Event Sourcing.
-- [ ] Đã có kế hoạch versioning và vận hành nếu lưu event lâu dài.
-- [ ] Đã xác định team chịu trách nhiệm vận hành.
-- [ ] Đã ghi decision record và điều kiện xem xét lại.
+- [ ] A concrete problem has been observed and measured.
+- [ ] Bounded contexts and ownership are defined.
+- [ ] Critical invariants are identified.
+- [ ] Required transaction boundaries are known.
+- [ ] Network costs and eventual consistency have been evaluated.
+- [ ] Independent scaling need is established if choosing microservices.
+- [ ] Distinct read/write needs are established if choosing CQRS.
+- [ ] History/replay needs are established if choosing Event Sourcing.
+- [ ] Versioning and operations plans exist if persisting events long-term.
+- [ ] An accountable operations team is identified.
+- [ ] Decision records and revisit conditions are documented.
 
-Nếu phần lớn checkbox chưa được trả lời, hãy tiếp tục khám phá domain trước khi thêm độ phức tạp.
+If most checkboxes remain unanswered, continue exploring the domain before adding complexity.
 
-## 36. Kết luận
+## 36. Conclusion
 
-DDD không yêu cầu hệ thống phải phân tán. DDD giúp đội hiểu domain, tìm bounded context và đặt invariant vào đúng nơi. Từ đó, microservices, CQRS và Event Sourcing trở thành các lựa chọn có thể cân nhắc theo nhu cầu.
+DDD does not require a system to be distributed. DDD helps teams understand the domain, find bounded contexts, and place invariants in the right spots. From there, microservices, CQRS, and Event Sourcing become options to consider based on real needs.
 
-Microservices phù hợp khi cần boundary triển khai, vận hành hoặc scale độc lập. CQRS phù hợp khi trách nhiệm đọc và ghi có đặc tính khác biệt đáng kể. Event Sourcing phù hợp khi lịch sử event là một phần quan trọng của domain và việc tái dựng trạng thái mang lại giá trị thực.
+Microservices fit when independent deployment, operations, or scaling boundaries are needed. CQRS fits when read and write responsibilities have substantially different characteristics. Event Sourcing fits when event history is an essential part of the domain and state reconstruction delivers real value.
 
-Một kiến trúc tốt có thể bắt đầu rất đơn giản và tiến hóa khi bằng chứng xuất hiện. Điều cần giữ ổn định là cách đặt câu hỏi: domain đang yêu cầu điều gì, quy tắc nào phải được bảo vệ, context nào sở hữu quyết định và chi phí nào đội sẵn sàng vận hành. Khi câu trả lời thay đổi, kiến trúc có cơ sở để thay đổi theo.
-
+A good architecture can start very simple and evolve as evidence emerges. What should remain constant is asking the right questions: what is the domain asking for, which rules must be protected, which context owns the decision, and what operational costs is the team willing to bear? When those answers change, the architecture has solid grounds to change with them.

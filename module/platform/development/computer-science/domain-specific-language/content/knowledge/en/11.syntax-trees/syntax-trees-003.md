@@ -1,12 +1,12 @@
-# Nút và quan hệ cây
+# Nodes and Tree Relationships
 
-## 1. Cây cú pháp biểu diễn điều gì?
+## 1. What Does a Syntax Tree Represent?
 
-Trong một ngôn ngữ miền chuyên biệt (Domain-Specific Language — DSL), văn bản nguồn được tổ chức thành các cấu trúc có ý nghĩa: khai báo, câu lệnh, biểu thức, tên, giá trị và nhóm thành phần. Sau khi parser phân tích văn bản theo ngữ pháp, công cụ thường tạo ra một cấu trúc dữ liệu dạng cây để biểu diễn những thành phần đó. Cấu trúc này là nền tảng cho kiểm tra ngữ nghĩa, định dạng, phân tích, sinh mã và thực thi.
+In a Domain-Specific Language (DSL), source text is organized into meaningful constructs: declarations, statements, expressions, names, values, and component groups. After the parser analyzes the text according to the grammar, the tool typically produces a tree-shaped data structure to represent those components. This structure forms the foundation for semantic checking, formatting, analysis, code generation, and execution.
 
-Một **nút (node)** biểu diễn một thành phần trong cấu trúc cú pháp. **Quan hệ cây** mô tả cách các nút liên kết với nhau, chẳng hạn nút nào chứa nút nào, nút nào là cha, nút nào là con và thứ tự các nút con. Một cây có một nút gốc, mỗi nút khác có đúng một nút cha và không có chu trình theo quan hệ cha-con.
+A **node** represents a component in the syntactic structure. **Tree relationships** describe how nodes connect to one another, such as which node contains which, which is parent, which is child, and the order of child nodes. A tree has one root node, every other node has exactly one parent node, and there are no cycles along parent-child relationships.
 
-Ví dụ, xét DSL giả định:
+For example, consider a hypothetical DSL:
 
 ~~~text
 pipeline "daily-revenue" {
@@ -16,7 +16,7 @@ pipeline "daily-revenue" {
 }
 ~~~
 
-Parser có thể tạo cây khái quát:
+The parser might create a conceptual tree:
 
 ~~~text
 Pipeline
@@ -33,41 +33,41 @@ Pipeline
         └── Field("amount")
 ~~~
 
-Nút Pipeline là gốc của cây trong ví dụ. Nó chứa các nút con biểu diễn tên pipeline và các khai báo. Nút Filter chứa biểu thức điều kiện Equal; biểu thức này lại chứa hai nút con là tham chiếu trường và giá trị chuỗi. Cây thể hiện cả cấu trúc lẫn quan hệ bao chứa của chương trình.
+The Pipeline node is the root of the tree in this example. It contains child nodes representing the pipeline name and declarations. The Filter node contains an Equal condition expression; this expression in turn contains two child nodes: a field reference and a string value. The tree expresses both the structure and containment relationships of the program.
 
-## 2. Nút là đơn vị cơ bản của cây
+## 2. Nodes Are the Basic Units of a Tree
 
-Mỗi nút thường đại diện cho một loại cấu trúc đã được ngữ pháp hoặc mô hình cú pháp xác định. Nút có thể mang dữ liệu riêng, chứa các nút con hoặc thực hiện cả hai vai trò.
+Each node typically represents a kind of construct defined by the grammar or syntactic model. A node may carry its own data, contain child nodes, or perform both roles.
 
-Một nút thường có một số thông tin:
+A node usually has several pieces of information:
 
-| Thành phần | Ý nghĩa | Ví dụ |
+| Component | Meaning | Example |
 |---|---|---|
-| Loại nút (node kind) | Cho biết nút biểu diễn cấu trúc nào | Pipeline, Filter, BinaryExpression |
-| Giá trị hoặc thuộc tính | Dữ liệu gắn với nút | Tên pipeline, toán tử, literal |
-| Các nút con | Thành phần nằm bên trong nút | Hai toán hạng của phép so sánh |
-| Vị trí nguồn | Vị trí tương ứng trong văn bản DSL | Tệp, dòng, cột, khoảng ký tự |
-| Metadata | Thông tin phục vụ phân tích hoặc công cụ | Kiểu suy luận, mã định danh, chú thích |
+| Node kind | Indicates which construct the node represents | Pipeline, Filter, BinaryExpression |
+| Value or attributes | Data attached to the node | Pipeline name, operator, literal |
+| Child nodes | Components located inside the node | The two operands of a comparison |
+| Source location | Corresponding position in the DSL text | File, line, column, character range |
+| Metadata | Information for analysis or tooling | Inferred type, identifier ID, annotations |
 
-Không phải mọi loại nút đều cần mọi trường. Nút literal có thể chỉ chứa giá trị và vị trí nguồn; nút biểu thức nhị phân cần toán tử và hai nút con; nút khai báo có thể chứa tên, danh sách tham số và thân khai báo.
+Not every node kind needs every field. A literal node might contain only a value and a source location; a binary expression node needs an operator and two child nodes; a declaration node might contain a name, a parameter list, and a body.
 
-### 2.1. Loại nút
+### 2.1. Node Kind
 
-Loại nút xác định cách các giai đoạn sau hiểu và xử lý nút. Ví dụ:
+The node kind determines how later stages understand and process the node. For example:
 
-- PipelineDeclaration: khai báo pipeline.
-- SourceDeclaration: khai báo nguồn dữ liệu.
-- FilterStatement: câu lệnh lọc.
-- AggregateStatement: câu lệnh tổng hợp.
-- IdentifierExpression: biểu thức tham chiếu tên.
-- StringLiteral: giá trị chuỗi.
-- BinaryExpression: biểu thức có toán tử hai ngôi.
+- PipelineDeclaration: pipeline declaration.
+- SourceDeclaration: data source declaration.
+- FilterStatement: filter statement.
+- AggregateStatement: aggregate statement.
+- IdentifierExpression: name reference expression.
+- StringLiteral: string value.
+- BinaryExpression: expression with a binary operator.
 
-Tên và số lượng loại nút phụ thuộc vào ngôn ngữ. Có thể tạo một loại nút riêng cho mỗi cấu trúc quan trọng, hoặc dùng một số loại tổng quát kèm trường mô tả. Thiết kế nên giúp các thao tác phân tích dễ hiểu và hạn chế trạng thái không hợp lệ.
+The names and number of node kinds depend on the language. One can create a dedicated node kind for each major construct, or use a few general kinds with a descriptor field. The design should make analysis operations easy to understand and minimize invalid states.
 
-### 2.2. Thuộc tính của nút
+### 2.2. Node Attributes
 
-Thuộc tính là dữ liệu được lưu trực tiếp trên nút. Ví dụ:
+Attributes are data stored directly on the node. For example:
 
 ~~~text
 StringLiteral
@@ -76,16 +76,16 @@ StringLiteral
     sourceEnd = 58
 ~~~
 
-Giá trị chuỗi là nội dung ngữ nghĩa; vị trí nguồn cho phép công cụ trỏ ngược đến đoạn văn bản. Với một nút biểu thức so sánh, thuộc tính có thể chứa loại toán tử như EQUALS, trong khi hai toán hạng được biểu diễn bằng nút con.
+The string value is semantic content; the source position lets tools point back to the text segment. For a comparison expression node, an attribute might hold the operator kind such as EQUALS, while the two operands are represented by child nodes.
 
-Nên phân biệt dữ liệu thuộc về chính nút với dữ liệu được biểu diễn bằng nút con. Chẳng hạn, tên hàm sum có thể là thuộc tính của CallExpression, hoặc có thể là một nút IdentifierExpression con. Lựa chọn nào phù hợp tùy vào việc ngôn ngữ cần xử lý tên hàm như một tham chiếu độc lập hay chỉ như một phần cố định của cấu trúc lời gọi.
+Data belonging to the node itself should be distinguished from data represented by child nodes. For instance, the function name sum could be an attribute of CallExpression, or it could be a child IdentifierExpression node. Which choice is suitable depends on whether the language needs to treat the function name as an independent reference or just as a fixed part of the call construct.
 
-### 2.3. Nút lá và nút trong
+### 2.3. Leaf Nodes and Internal Nodes
 
-- **Nút lá (leaf node)** không có nút con. Literal, tên định danh hoặc token được giữ lại trong cây thường là nút lá.
-- **Nút trong (internal node)** có ít nhất một nút con. Nút khai báo, câu lệnh, phép toán và lời gọi hàm thường là nút trong.
+- A **leaf node** has no child nodes. Literals, identifier names, or tokens retained in the tree are usually leaf nodes.
+- An **internal node** has at least one child node. Declaration nodes, statements, operations, and function calls are usually internal nodes.
 
-Ví dụ:
+For example:
 
 ~~~text
 Add
@@ -95,15 +95,15 @@ Add
     └── Number(4)
 ~~~
 
-Add và Multiply là nút trong; ba nút Number là nút lá. Cấu trúc này thể hiện phép nhân được nhóm trước phép cộng theo cách biểu thức đã được phân tích.
+Add and Multiply are internal nodes; the three Number nodes are leaf nodes. This structure reflects that multiplication is grouped before addition according to how the expression was parsed.
 
-## 3. Các quan hệ trong cây
+## 3. Relationships in a Tree
 
-Quan hệ cha-con là quan hệ cốt lõi của cây, nhưng khi làm việc với AST còn cần hiểu thứ tự, số lượng và loại quan hệ giữa các nút.
+The parent-child relationship is the core relationship of a tree, but working with an AST also requires understanding ordering, arity, and kinds of relationships between nodes.
 
-### 3.1. Quan hệ cha-con
+### 3.1. Parent-Child Relationship
 
-Nếu nút A trực tiếp chứa nút B, A là cha (parent) và B là con (child). Một nút có thể có không, một hoặc nhiều nút con.
+If node A directly contains node B, A is the parent and B is the child. A node may have zero, one, or many child nodes.
 
 ~~~text
 FilterStatement
@@ -112,18 +112,18 @@ FilterStatement
     └── StringLiteral
 ~~~
 
-Trong hình trên:
+In the figure above:
 
-- FilterStatement là cha trực tiếp của EqualExpression.
-- EqualExpression là cha của FieldReference và StringLiteral.
-- FieldReference và StringLiteral là anh em (siblings), vì chúng có cùng nút cha.
-- FilterStatement là tổ tiên (ancestor) của hai nút lá.
+- FilterStatement is the direct parent of EqualExpression.
+- EqualExpression is the parent of FieldReference and StringLiteral.
+- FieldReference and StringLiteral are siblings, because they share the same parent node.
+- FilterStatement is an ancestor of the two leaf nodes.
 
-Quan hệ cha-con có hướng từ nút bao chứa đến nút thành phần. Khi đi từ một nút lên phía gốc, ta lần theo các quan hệ cha; khi đi xuống, ta duyệt các nút con.
+The parent-child relationship is directed from the enclosing node to the component node. Moving from a node toward the root follows parent links; moving downward traverses child nodes.
 
-### 3.2. Thứ tự các nút con
+### 3.2. Child Ordering
 
-Trong AST của một ngôn ngữ lập trình, thứ tự nút con thường có ý nghĩa. Ví dụ, trong phép trừ:
+In the AST of a programming language, child order usually carries meaning. For example, in subtraction:
 
 ~~~text
 Subtract
@@ -131,17 +131,17 @@ Subtract
 └── Right: Number(3)
 ~~~
 
-Đổi vị trí hai nút con sẽ biến 10 - 3 thành 3 - 10. Vì vậy, danh sách con thường phải giữ đúng thứ tự xuất hiện hoặc thứ tự ngữ nghĩa mà grammar quy định.
+Swapping the two child nodes turns 10 - 3 into 3 - 10. Therefore, child lists must typically preserve the order of appearance or the semantic order specified by the grammar.
 
-Một số cấu trúc có thể xem các phần tử như tập hợp không thứ tự. Tuy nhiên, nếu thứ tự ảnh hưởng đến cách thực thi, định dạng hoặc kết quả, mô hình cây phải bảo toàn thứ tự đó. Không nên dùng cấu trúc dữ liệu không bảo đảm thứ tự cho một danh sách câu lệnh tuần tự.
+Some constructs may treat elements as an unordered set. However, if order affects execution, formatting, or results, the tree model must preserve that order. Data structures that do not guarantee ordering should not be used for a sequential list of statements.
 
-### 3.3. Số lượng nút con (arity)
+### 3.3. Number of Child Nodes (Arity)
 
-Arity là số lượng toán hạng hoặc nút con mà một cấu trúc nhận:
+Arity is the number of operands or child nodes a construct takes:
 
-- Nút một ngôi (unary) có một toán hạng, ví dụ NotExpression.
-- Nút hai ngôi (binary) có hai toán hạng, ví dụ AddExpression.
-- Nút nhiều ngôi (n-ary) có một danh sách toán hạng, ví dụ AllExpression.
+- A unary node has one operand, e.g., NotExpression.
+- A binary node has two operands, e.g., AddExpression.
+- An n-ary node has a list of operands, e.g., AllExpression.
 
 ~~~text
 Not
@@ -157,13 +157,13 @@ All
 └── Condition C
 ~~~
 
-Arity thường được kiểm soát bằng kiểu dữ liệu hoặc ràng buộc khi tạo nút. Một nút phép cộng nhị phân không nên được tạo với chỉ một toán hạng; nút danh sách có thể cho phép số phần tử thay đổi theo ngữ pháp.
+Arity is usually enforced through data types or constraints when creating nodes. A binary addition node should not be created with only one operand; a list node can allow a variable number of elements per the grammar.
 
-### 3.4. Quan hệ chứa và quan hệ tham chiếu
+### 3.4. Containment vs. Reference Relationships
 
-Quan hệ cha-con thể hiện cấu trúc cây. Nó khác với quan hệ tham chiếu đến một khai báo hoặc đối tượng khác trong miền.
+The parent-child relationship expresses tree structure. It differs from a reference relationship pointing to another declaration or object in the domain.
 
-Ví dụ:
+For example:
 
 ~~~text
 let taxRate = 0.08
@@ -173,25 +173,25 @@ rule "calculate-tax" {
 }
 ~~~
 
-Nút IdentifierReference("taxRate") trong biểu thức có thể tham chiếu đến nút khai báo VariableDeclaration("taxRate"). Hai nút không nhất thiết có quan hệ cha-con trực tiếp. Một nút là thành phần của biểu thức; nút còn lại nằm trong phần khai báo khác.
+The IdentifierReference("taxRate") node in the expression can reference the VariableDeclaration("taxRate") node. The two nodes do not necessarily have a direct parent-child relationship. One node is part of the expression; the other resides in a different declaration.
 
-Sau phân tích ngữ nghĩa, công cụ có thể lưu liên kết từ nút tham chiếu đến ký hiệu (symbol) tương ứng, hoặc lưu mã định danh của ký hiệu. Liên kết này bổ sung cho cây cú pháp và thường tạo thành một đồ thị quan hệ riêng.
+After semantic analysis, the tool can store a link from the reference node to the corresponding symbol, or store the symbol's identifier. This link supplements the syntax tree and often forms a separate relationship graph.
 
-## 4. Cây phân tích cú pháp và AST
+## 4. Parse Trees and ASTs
 
-Hai cấu trúc thường gặp là cây phân tích cú pháp cụ thể (Concrete Syntax Tree — CST, còn gọi là parse tree) và cây cú pháp trừu tượng (Abstract Syntax Tree — AST). Chúng có quan hệ gần gũi nhưng phục vụ mục đích khác nhau.
+Two common structures are the Concrete Syntax Tree (CST, also called a parse tree) and the Abstract Syntax Tree (AST). They are closely related yet serve different purposes.
 
 ### 4.1. Concrete Syntax Tree
 
-CST phản ánh sát các quy tắc của grammar. Nó thường giữ lại các nút tương ứng với non-terminal, token, dấu phân cách và đôi khi cả thành phần trình bày.
+A CST closely reflects the rules of the grammar. It typically retains nodes corresponding to non-terminals, tokens, delimiters, and sometimes formatting elements.
 
-Ví dụ với biểu thức:
+For example, with the expression:
 
 ~~~text
 amount + 2 * tax
 ~~~
 
-CST giản lược có thể có dạng:
+a simplified CST could look like:
 
 ~~~text
 Expression
@@ -208,11 +208,11 @@ Expression
             └── Identifier("tax")
 ~~~
 
-CST giữ các tầng grammar và token toán tử. Điều này hữu ích khi cần ánh xạ chính xác cấu trúc nguồn, xử lý lỗi cú pháp hoặc định dạng lại văn bản.
+The CST keeps the grammar layers and operator tokens. This is useful when mapping source structure accurately, handling syntax errors, or reformatting text.
 
 ### 4.2. Abstract Syntax Tree
 
-AST bỏ qua nhiều chi tiết cú pháp không cần thiết cho các thao tác ngữ nghĩa. Cây cho cùng biểu thức có thể được rút gọn:
+An AST omits many syntactic details unnecessary for semantic operations. The tree for the same expression can be simplified to:
 
 ~~~text
 Add
@@ -222,28 +222,28 @@ Add
     └── Identifier("tax")
 ~~~
 
-AST làm nổi bật cấu trúc có ý nghĩa: cộng amount với tích của 2 và tax. Dấu ngoặc, quy tắc ưu tiên hoặc các tầng grammar trung gian không nhất thiết được lưu thành nút riêng nếu chúng không mang thêm ý nghĩa cho các giai đoạn sau.
+The AST highlights the meaningful structure: adding amount to the product of 2 and tax. Parentheses, precedence rules, or intermediate grammar layers do not necessarily need to be stored as separate nodes if they carry no extra meaning for later stages.
 
-### 4.3. So sánh CST và AST
+### 4.3. Comparing CST and AST
 
-| Tiêu chí | CST / Parse tree | AST |
+| Criterion | CST / Parse tree | AST |
 |---|---|---|
-| Mục tiêu | Phản ánh cấu trúc theo grammar | Biểu diễn cấu trúc có ý nghĩa của chương trình |
-| Chi tiết token | Thường giữ nhiều token và dấu phân cách | Có thể bỏ token trình bày hoặc dấu không cần thiết |
-| Số tầng | Có thể nhiều tầng trung gian | Thường gọn hơn |
-| Quan hệ với grammar | Gắn chặt với quy tắc grammar | Có thể độc lập hơn với cách viết grammar |
-| Định dạng nguồn | Có thể thuận lợi khi giữ token và trivia | Cần thêm thông tin nguồn hoặc CST nếu muốn tái tạo nguyên văn |
-| Kiểm tra ngữ nghĩa | Có thể thực hiện nhưng thường nhiều chi tiết cú pháp | Thường thuận tiện hơn cho phân tích biểu thức và khai báo |
+| Goal | Reflect structure according to the grammar | Represent meaningful program structure |
+| Token details | Usually retains many tokens and delimiters | May omit formatting tokens or unnecessary punctuation |
+| Number of levels | May have many intermediate layers | Usually more compact |
+| Relationship to grammar | Tightly coupled to grammar rules | Can be more independent of how the grammar is written |
+| Source formatting | Convenient when keeping tokens and trivia | Needs extra source info or a CST to reconstruct verbatim |
+| Semantic checking | Possible, but often cluttered with syntactic details | Usually more convenient for analyzing expressions and declarations |
 
-Không phải parser nào cũng tạo cả CST lẫn AST. Một số parser tạo AST trực tiếp; một số công cụ giữ CST để phục vụ IDE hoặc formatter rồi chuyển sang AST cho phân tích. Lựa chọn phụ thuộc vào việc có cần bảo toàn khoảng trắng, chú thích và cách viết nguyên gốc hay không.
+Not every parser creates both a CST and an AST. Some parsers create an AST directly; some tools keep a CST for the IDE or formatter and convert it to an AST for analysis. The choice depends on whether whitespace, comments, and original spelling need to be preserved.
 
-## 5. Mô hình hóa các loại nút thường gặp
+## 5. Modeling Common Node Kinds
 
-Khi xây dựng AST cho DSL, nên xác định các nhóm nút dựa trên cấu trúc của miền và grammar.
+When building an AST for a DSL, node groups should be identified based on domain constructs and the grammar.
 
-### 5.1. Nút chương trình và khai báo
+### 5.1. Program and Declaration Nodes
 
-Nút gốc thường biểu diễn toàn bộ tệp hoặc đơn vị biên dịch:
+The root node typically represents the entire file or compilation unit:
 
 ~~~text
 Program
@@ -253,11 +253,11 @@ Program
 └── RuleDeclaration
 ~~~
 
-Nút Program có thể chứa danh sách khai báo cấp cao nhất. Các khai báo có thể là pipeline, quy tắc, biến, module hoặc thành phần khác tùy DSL.
+The Program node can contain a list of top-level declarations. Declarations can be pipelines, rules, variables, modules, or other constructs depending on the DSL.
 
-### 5.2. Nút câu lệnh
+### 5.2. Statement Nodes
 
-Câu lệnh biểu diễn một thao tác hoặc cấu trúc điều khiển:
+A statement represents an operation or a control structure:
 
 ~~~text
 PipelineBody
@@ -267,11 +267,11 @@ PipelineBody
 └── OutputStatement
 ~~~
 
-Mỗi loại câu lệnh có thể có tập nút con riêng. Ví dụ, FilterStatement chứa biểu thức Boolean; OutputStatement chứa vị trí và định dạng đầu ra.
+Each kind of statement can have its own set of child nodes. For example, FilterStatement contains a Boolean expression; OutputStatement contains the destination and output format.
 
-### 5.3. Nút biểu thức
+### 5.3. Expression Nodes
 
-Biểu thức biểu diễn giá trị hoặc phép tính:
+An expression represents a value or a computation:
 
 ~~~text
 GreaterThan
@@ -279,22 +279,22 @@ GreaterThan
 └── NumberLiteral(100)
 ~~~
 
-Một biểu thức có thể là literal, tham chiếu tên, lời gọi hàm, phép toán, truy cập thuộc tính hoặc biểu thức điều kiện. Nút biểu thức thường được lồng đệ quy, nên cây có thể có độ sâu thay đổi.
+An expression can be a literal, a name reference, a function call, an operation, a property access, or a conditional expression. Expression nodes are typically nested recursively, so the tree can have variable depth.
 
-### 5.4. Nút literal và định danh
+### 5.4. Literal and Identifier Nodes
 
-Literal chứa giá trị được viết trực tiếp trong nguồn:
+Literals contain values written directly in the source:
 
-- StringLiteral: chuỗi ký tự.
-- NumberLiteral: số.
-- BooleanLiteral: true hoặc false.
-- NullLiteral: giá trị rỗng nếu DSL hỗ trợ.
+- StringLiteral: character string.
+- NumberLiteral: number.
+- BooleanLiteral: true or false.
+- NullLiteral: null value if supported by the DSL.
 
-Định danh (identifier) đặt tên cho biến, trường, hàm hoặc thành phần miền. Cần phân biệt nút định danh trong khai báo với nút tham chiếu định danh trong biểu thức nếu chúng có quy tắc xử lý khác nhau.
+Identifiers name variables, fields, functions, or domain components. An identifier node in a declaration should be distinguished from an identifier reference node in an expression if they have different processing rules.
 
-### 5.5. Nút danh sách và nút tùy chọn
+### 5.5. List Nodes and Optional Nodes
 
-Một khai báo có thể chứa danh sách tham số, câu lệnh hoặc phần tử:
+A declaration may contain a list of parameters, statements, or elements:
 
 ~~~text
 FunctionCall("sum")
@@ -302,17 +302,17 @@ FunctionCall("sum")
     └── FieldReference("amount")
 ~~~
 
-Nút danh sách có thể chứa không, một hoặc nhiều nút con. Một thành phần tùy chọn có thể được biểu diễn bằng giá trị nullable, kiểu Optional, hoặc một loại nút cụ thể. Cần chọn cách biểu diễn nhất quán để phân biệt “không được cung cấp” với “được cung cấp nhưng có giá trị rỗng”.
+A list node may contain zero, one, or many child nodes. An optional component can be represented using a nullable value, an Optional type, or a specific node kind. A consistent representation should be chosen to distinguish "not provided" from "provided with an empty value".
 
-## 6. Quan hệ cây qua một ví dụ biểu thức
+## 6. Tree Relationships Through an Expression Example
 
-Xét biểu thức:
+Consider the expression:
 
 ~~~text
 (price - discount) * quantity >= 100
 ~~~
 
-Theo quy tắc ưu tiên và dấu ngoặc, AST có thể là:
+Following precedence rules and parentheses, the AST can be:
 
 ~~~text
 GreaterThanOrEqual
@@ -324,21 +324,21 @@ GreaterThanOrEqual
 └── Number(100)
 ~~~
 
-Có thể đọc cấu trúc từ gốc xuống:
+The structure can be read from the root down:
 
-1. Nút gốc là phép so sánh lớn hơn hoặc bằng.
-2. Vế trái là phép nhân.
-3. Toán hạng trái của phép nhân là phép trừ giữa price và discount.
-4. Toán hạng phải của phép nhân là quantity.
-5. Vế phải của phép so sánh là số 100.
+1. The root node is a greater-than-or-equal comparison.
+2. The left-hand side is multiplication.
+3. The left operand of the multiplication is the subtraction of discount from price.
+4. The right operand of the multiplication is quantity.
+5. The right-hand side of the comparison is the number 100.
 
-Nếu thay đổi ngoặc:
+If the parentheses are changed:
 
 ~~~text
 price - (discount * quantity) >= 100
 ~~~
 
-AST thay đổi:
+the AST changes:
 
 ~~~text
 GreaterThanOrEqual
@@ -350,15 +350,15 @@ GreaterThanOrEqual
 └── Number(100)
 ~~~
 
-Hai cây có quan hệ khác nhau nên biểu diễn hai phép tính khác nhau. AST không chỉ lưu các token; nó thể hiện cách các toán hạng được kết hợp.
+The two trees have different relationships and therefore represent two different calculations. An AST does not merely store tokens; it expresses how operands are combined.
 
-## 7. Mô hình nút trong Java
+## 7. Modeling Nodes in Java
 
-Trong một công cụ DSL viết bằng Java, có thể dùng interface, lớp, record hoặc sealed hierarchy để biểu diễn các loại nút. Cấu trúc phù hợp phụ thuộc phiên bản Java và mức độ mở rộng dự kiến.
+In a DSL tool written in Java, interfaces, classes, records, or sealed hierarchies can be used to represent node kinds. The suitable structure depends on the Java version and expected extensibility.
 
-### 7.1. Dùng interface và record
+### 7.1. Using Interfaces and Records
 
-Ví dụ giản lược với Java 17:
+Simplified example with Java 17:
 
 ~~~java
 sealed interface Expr
@@ -391,9 +391,9 @@ enum BinaryOperator {
 }
 ~~~
 
-Expr là kiểu gốc của nhóm biểu thức. Các record biểu diễn từng loại nút cụ thể. BinaryExpr có hai nút con left và right, cùng một thuộc tính operator.
+Expr is the root type of the expression group. The records represent each specific node kind. BinaryExpr has two child nodes, left and right, along with an operator attribute.
 
-Ví dụ tạo cây:
+Example of creating a tree:
 
 ~~~java
 Expr expression = new BinaryExpr(
@@ -403,11 +403,11 @@ Expr expression = new BinaryExpr(
 );
 ~~~
 
-Kiểu sealed giới hạn các loại biểu thức được phép triển khai Expr theo danh sách permits. Điều này hữu ích khi DSL có tập nút được kiểm soát. Nếu cần plugin bên ngoài định nghĩa nút mới, mô hình mở bằng interface thông thường có thể phù hợp hơn.
+A sealed type restricts which expression kinds may implement Expr according to the permits list. This is useful when the DSL has a controlled set of nodes. If external plugins need to define new nodes, an open model using regular interfaces may be more suitable.
 
-### 7.2. Nút câu lệnh và chương trình
+### 7.2. Statement and Program Nodes
 
-Có thể tạo hệ thống kiểu riêng cho câu lệnh:
+A separate type hierarchy can be created for statements:
 
 ~~~java
 sealed interface Statement
@@ -431,27 +431,27 @@ record Program(java.util.List<Statement> statements) {
 }
 ~~~
 
-Program chứa danh sách câu lệnh theo thứ tự. Dùng List.copyOf tạo một danh sách không thể bị sửa qua tham chiếu trả về của record, giúp cấu trúc AST ổn định hơn sau khi xây dựng.
+Program contains an ordered list of statements. Using List.copyOf creates a list that cannot be modified via the record's returned reference, keeping the AST structure more stable after construction.
 
-### 7.3. Kiểm soát tính hợp lệ khi tạo nút
+### 7.3. Enforcing Validity When Creating Nodes
 
-Mỗi loại nút nên bảo đảm các bất biến của nó. Ví dụ:
+Each node kind should enforce its invariants. For example:
 
-- Nút biểu thức nhị phân phải có đủ hai toán hạng.
-- Nút khai báo cần có tên hợp lệ.
-- Nút danh sách không nên chứa phần tử null nếu grammar không cho phép.
-- Nút tổng hợp cần có hàm và biểu thức đầu vào.
-- Danh sách con nên giữ thứ tự nguồn nếu thứ tự có ý nghĩa.
+- A binary expression node must have both operands.
+- A declaration node needs a valid name.
+- A list node should not contain null elements if the grammar forbids them.
+- An aggregate node needs a function and an input expression.
+- Child lists should preserve source order if order is meaningful.
 
-Có thể kiểm tra bất biến trong constructor hoặc factory method. Điều này giúp tránh tạo AST ở trạng thái không hợp lệ và làm đơn giản các giai đoạn phân tích sau.
+Invariants can be checked in constructors or factory methods. This helps avoid creating an AST in an invalid state and simplifies subsequent analysis stages.
 
-## 8. Vị trí nguồn và thông tin phụ trên nút
+## 8. Source Locations and Auxiliary Information on Nodes
 
-Một AST chỉ chứa loại nút và giá trị có thể đủ cho interpreter đơn giản. Tuy nhiên, công cụ DSL thực tế thường cần liên kết mỗi nút với vị trí trong văn bản nguồn.
+An AST containing only node kinds and values may suffice for a simple interpreter. However, practical DSL tooling typically needs to link each node to its position in the source text.
 
-### 8.1. Source span
+### 8.1. Source Span
 
-Source span mô tả đoạn văn bản đã tạo ra nút:
+A source span describes the text segment that produced the node:
 
 ~~~text
 SourceSpan
@@ -462,52 +462,52 @@ SourceSpan
     endColumn = 28
 ~~~
 
-Có thể lưu offset ký tự bắt đầu và kết thúc thay vì chỉ lưu dòng/cột. Từ offset, công cụ có thể tính vị trí hiển thị hoặc trích đoạn nguồn. Cần thống nhất offset đếm theo byte, code point hay đơn vị UTF-16 để tránh sai vị trí khi nguồn có ký tự Unicode.
+Start and end character offsets can be stored instead of storing only line/column. From offsets, the tool can compute display positions or extract source snippets. Offsets must consistently count bytes, code points, or UTF-16 units to avoid position mismatches when the source contains Unicode characters.
 
-### 8.2. Vì sao cần vị trí nguồn?
+### 8.2. Why Are Source Locations Needed?
 
-Vị trí nguồn hữu ích cho:
+Source locations are useful for:
 
-- Báo lỗi cú pháp và ngữ nghĩa đúng vị trí.
-- Hiển thị cảnh báo tại biểu thức liên quan.
-- Tạo liên kết từ AST về mã nguồn trong IDE.
-- Gỡ lỗi và theo dõi một bước thực thi.
-- Giữ chú thích hoặc định dạng khi công cụ biến đổi mã.
+- Reporting syntax and semantic errors at the exact position.
+- Showing warnings on the relevant expression.
+- Creating links from the AST back to source code in an IDE.
+- Debugging and step-by-step execution tracing.
+- Preserving comments or formatting when tools transform code.
 
-Ví dụ, nếu sum(status) không hợp lệ vì status có kiểu chuỗi, thông báo có thể trỏ thẳng đến nút FieldReference("status") thay vì chỉ báo lỗi chung ở cả câu lệnh.
+For example, if sum(status) is invalid because status has a string type, the message can point directly to the FieldReference("status") node rather than reporting only a generic error on the whole statement.
 
-### 8.3. Metadata và dữ liệu suy luận
+### 8.3. Metadata and Inferred Data
 
-Sau phân tích ngữ nghĩa, nút có thể được bổ sung:
+After semantic analysis, nodes can be augmented with:
 
-- Kiểu dữ liệu đã suy luận.
-- Symbol hoặc mã định danh khai báo được tham chiếu.
-- Kiểu chuyển đổi đã chèn.
-- Kết quả kiểm tra hằng số.
-- Cảnh báo hoặc chẩn đoán liên quan.
+- Inferred data types.
+- Referenced symbol or declaration identifier.
+- Inserted type conversions.
+- Constant checking results.
+- Relevant warnings or diagnostics.
 
-Nên tách metadata phân tích khỏi dữ liệu cú pháp cốt lõi nếu có thể. Ví dụ, AST nguồn có thể bất biến; kết quả phân tích được lưu trong một bảng phụ theo node ID hoặc trong một mô hình đã phân tích. Cách này tránh làm thay đổi cây trong quá trình nhiều công cụ cùng đọc nó.
+Analysis metadata should be separated from core syntactic data when possible. For example, the source AST can be immutable; analysis results are stored in a side table keyed by node ID or in an analyzed model. This avoids mutating the tree while multiple tools read it concurrently.
 
-## 9. Cây và đồ thị: ranh giới cần hiểu rõ
+## 9. Trees and Graphs: Boundaries to Understand Clearly
 
-AST thường được mô hình hóa như một cây, nhưng toàn bộ thông tin của chương trình sau phân tích có thể tạo thành đồ thị.
+An AST is typically modeled as a tree, yet the complete information of a program after analysis can form a graph.
 
-### 9.1. Vì sao AST là cây?
+### 9.1. Why Is an AST a Tree?
 
-Theo quan hệ cấu trúc, mỗi nút AST có một vị trí trong chương trình:
+Structurally, every AST node has one position in the program:
 
-- Có đúng một nút gốc cho một đơn vị cú pháp.
-- Mỗi nút khác có một nút cha.
-- Một nút có thể có nhiều nút con.
-- Không có chu trình theo quan hệ cha-con.
+- There is exactly one root node for a syntactic unit.
+- Every other node has one parent node.
+- A node may have multiple child nodes.
+- There are no cycles along parent-child relationships.
 
-Nhờ tính chất này, các phép duyệt đệ quy có thể xử lý cây một cách rõ ràng.
+Thanks to this property, recursive traversals can process the tree cleanly.
 
-### 9.2. Vì sao mô hình ngữ nghĩa có thể là đồ thị?
+### 9.2. Why Can a Semantic Model Be a Graph?
 
-Một tham chiếu có thể trỏ đến khai báo ở nơi khác. Nhiều tham chiếu có thể cùng trỏ đến một khai báo. Các module có thể phụ thuộc lẫn nhau. Những liên kết đó không phù hợp với quan hệ cha-con của một cây duy nhất.
+A reference can point to a declaration elsewhere. Multiple references can point to the same declaration. Modules can depend on one another. Those links do not fit the parent-child relationship of a single tree.
 
-Ví dụ:
+For example:
 
 ~~~text
 Declaration: taxRate
@@ -520,28 +520,28 @@ Expression in Rule A
 Expression in Rule B
 ~~~
 
-Hình trên chỉ minh họa quan hệ tham chiếu. Trong cấu trúc thực tế, cả hai nút biểu thức có thể nằm ở những nhánh khác nhau của AST nhưng cùng tham chiếu đến một symbol. Nếu đưa cùng một nút khai báo vào làm con của nhiều cha, cấu trúc sẽ không còn là cây theo định nghĩa thông thường.
+The diagram above illustrates only reference relationships. In the actual structure, both expression nodes may sit in different branches of the AST yet reference the same symbol. If the same declaration node were made a child of multiple parents, the structure would no longer be a tree in the usual sense.
 
-Giải pháp thường dùng là giữ AST với quan hệ cha-con riêng, sau đó lưu liên kết ngữ nghĩa bằng symbol ID, reference table hoặc một đồ thị phụ. Không nên trộn hai loại quan hệ mà không phân biệt.
+The common solution is to keep the AST with its own parent-child relationships, and then store semantic links via symbol IDs, a reference table, or an auxiliary graph. The two kinds of relationships should not be mixed without distinction.
 
-### 9.3. Cây không nhất thiết là cây nhị phân
+### 9.3. Trees Are Not Necessarily Binary Trees
 
-Một AST thường là cây nhiều nhánh (n-ary tree), không phải cây nhị phân. Một nút Program có thể có hàng trăm khai báo; một nút AllCondition có thể chứa nhiều điều kiện con; một nút FunctionCall có thể có số đối số tùy ý.
+An AST is typically an n-ary tree, not a binary tree. A Program node can have hundreds of declarations; an AllCondition node can contain many subconditions; a FunctionCall node can have an arbitrary number of arguments.
 
-Vì vậy, không nên áp dụng cấu trúc chỉ có left và right cho mọi nút. Chỉ những cấu trúc thực sự có hai thành phần có thứ tự mới cần hai trường riêng.
+Therefore, a structure with only left and right should not be forced onto every node. Only constructs that truly have two ordered components need two separate fields.
 
-## 10. Duyệt cây
+## 10. Tree Traversal
 
-Sau khi tạo AST, công cụ thường duyệt cây để kiểm tra, chuyển đổi hoặc thực thi. Duyệt cây là quá trình thăm các nút theo một thứ tự xác định.
+After building an AST, tools typically traverse the tree to check, transform, or execute it. Tree traversal is the process of visiting nodes in a defined order.
 
 ### 10.1. Preorder
 
-Preorder thăm nút cha trước rồi đến các nút con:
+Preorder visits the parent node first, then its child nodes:
 
-1. Thăm nút hiện tại.
-2. Duyệt lần lượt từng nút con.
+1. Visit the current node.
+2. Traverse each child node in turn.
 
-Với cây:
+With the tree:
 
 ~~~text
 Add
@@ -551,38 +551,38 @@ Add
     └── Number(4)
 ~~~
 
-Thứ tự preorder là: Add, Number(2), Multiply, Number(3), Number(4).
+The preorder sequence is: Add, Number(2), Multiply, Number(3), Number(4).
 
-Preorder hữu ích khi cần xử lý khai báo bao ngoài trước nội dung bên trong, chẳng hạn tạo scope cho một khối rồi phân tích các khai báo con.
+Preorder is useful when an enclosing declaration needs to be processed before its inner contents, such as creating a scope for a block and then analyzing child declarations.
 
 ### 10.2. Postorder
 
-Postorder thăm các nút con trước rồi mới xử lý nút cha:
+Postorder visits child nodes first before processing the parent node:
 
-1. Duyệt từng nút con.
-2. Thăm nút hiện tại.
+1. Traverse each child node.
+2. Visit the current node.
 
-Với cây trên, thứ tự postorder là: Number(2), Number(3), Number(4), Multiply, Add.
+With the tree above, the postorder sequence is: Number(2), Number(3), Number(4), Multiply, Add.
 
-Postorder phù hợp khi kết quả của nút cha phụ thuộc vào kết quả đã tính của các nút con, ví dụ đánh giá biểu thức hoặc sinh một phần mã từ các biểu thức con.
+Postorder is suitable when a parent node's result depends on the computed results of its child nodes, such as evaluating an expression or generating a piece of code from subexpressions.
 
-### 10.3. Inorder với cây nhị phân
+### 10.3. Inorder for Binary Trees
 
-Inorder thăm cây con trái, nút hiện tại rồi cây con phải. Cách duyệt này có ý nghĩa quen thuộc với cây nhị phân và có thể tạo thứ tự toán hạng-trung tố cho biểu thức.
+Inorder visits the left subtree, the current node, and then the right subtree. This traversal has a familiar meaning for binary trees and can produce infix operand-operator order for expressions.
 
-Tuy nhiên, AST tổng quát có thể có nhiều hơn hai nút con, vì vậy preorder và postorder thường phù hợp hơn để mô tả cách duyệt chung. Với một loại nút cụ thể, có thể định nghĩa thứ tự duyệt riêng.
+However, a general AST can have more than two child nodes, so preorder and postorder are usually better suited for describing general traversal. For a specific node kind, a custom traversal order can be defined.
 
-### 10.4. Duyệt theo chiều rộng
+### 10.4. Breadth-First Traversal
 
-Breadth-first traversal thăm các nút theo từng tầng, bắt đầu từ gốc. Nó hữu ích khi cần thống kê độ sâu, hiển thị cây theo lớp hoặc tìm một nút gần gốc nhất theo tiêu chí nào đó.
+Breadth-first traversal visits nodes level by level, starting from the root. It is useful for computing depth statistics, displaying the tree by layer, or finding a node closest to the root matching some criterion.
 
-Không phải tác vụ AST nào cũng cần duyệt theo chiều rộng. Phân tích ngữ nghĩa thường cần thứ tự phụ thuộc vào scope và ngữ cảnh, do đó một visitor đệ quy có kiểm soát thường phù hợp hơn.
+Not every AST task needs breadth-first traversal. Semantic analysis typically requires an order dependent on scopes and context, so a controlled recursive visitor is usually more appropriate.
 
-## 11. Visitor và thao tác trên cây
+## 11. Visitors and Operations on Trees
 
-Khi số loại nút tăng, nhiều thao tác cần xử lý từng loại nút. Mẫu Visitor (Visitor pattern) tách cấu trúc dữ liệu nút khỏi thuật toán thực hiện trên nút.
+As the number of node kinds grows, many operations need to handle each node kind. The Visitor pattern separates node data structures from the algorithms executed on nodes.
 
-Ví dụ giao diện visitor giản lược:
+Simplified visitor interface example:
 
 ~~~java
 interface ExprVisitor<R> {
@@ -593,35 +593,35 @@ interface ExprVisitor<R> {
 }
 ~~~
 
-Mỗi nút có thể cung cấp phương thức accept để chuyển quyền xử lý cho visitor phù hợp. Một visitor đánh giá biểu thức có thể trả về giá trị; visitor in cây có thể trả về chuỗi; visitor kiểm tra kiểu có thể trả về kiểu dữ liệu hoặc phát sinh chẩn đoán.
+Each node can provide an accept method to dispatch processing to the appropriate visitor method. An evaluation visitor can return a value; a tree-printing visitor can return a string; a type-checking visitor can return a data type or emit diagnostics.
 
-### 11.1. Các tác vụ thường dùng visitor
+### 11.1. Tasks Commonly Using Visitors
 
-| Tác vụ | Kết quả |
+| Task | Result |
 |---|---|
-| Pretty printer | Văn bản DSL được định dạng |
-| Type checker | Kiểu dữ liệu và lỗi kiểu |
-| Semantic analyzer | Symbol, scope và ràng buộc |
-| Interpreter | Giá trị hoặc tác dụng thực thi |
-| Code generator | Mã hoặc cấu hình đích |
-| Metrics visitor | Số nút, độ sâu, số biểu thức và thống kê |
-| Documentation visitor | Tài liệu hoặc mô tả cấu trúc |
+| Pretty printer | Formatted DSL text |
+| Type checker | Data types and type errors |
+| Semantic analyzer | Symbols, scopes, and constraints |
+| Interpreter | Execution values or side effects |
+| Code generator | Target code or configuration |
+| Metrics visitor | Node count, depth, expression count, and statistics |
+| Documentation visitor | Documentation or structural descriptions |
 
-Visitor đặc biệt hữu ích khi có nhiều phép xử lý trên cùng một tập loại nút. Nếu DSL còn nhỏ, các hàm đệ quy trực tiếp có thể đơn giản hơn. Khi chọn Visitor, cần cân nhắc rằng thêm loại nút mới có thể yêu cầu cập nhật nhiều visitor.
+Visitors are particularly useful when there are many operations over the same set of node kinds. If the DSL is still small, direct recursive functions may be simpler. When choosing Visitor, keep in mind that adding a new node kind may require updating multiple visitors.
 
-## 12. Biến đổi cây
+## 12. Tree Transformations
 
-Một số giai đoạn cần tạo cây mới từ AST hiện có, ví dụ chuẩn hóa biểu thức, mở rộng cú pháp đường tắt, tối ưu hóa hoặc chuyển đổi sang IR.
+Some stages need to create a new tree from an existing AST, such as normalizing expressions, expanding syntactic sugar, optimizing, or lowering to IR.
 
-### 12.1. Biến đổi cấu trúc
+### 12.1. Structural Transformations
 
-Ví dụ, DSL có thể cho phép biểu thức:
+For example, a DSL might allow the expression:
 
 ~~~text
 amount >= 100
 ~~~
 
-Một bước chuẩn hóa có thể chuyển nó thành:
+A normalization step might transform it into:
 
 ~~~text
 GreaterThanOrEqual
@@ -629,11 +629,11 @@ GreaterThanOrEqual
 └── NumberLiteral(100)
 ~~~
 
-Nếu AST ban đầu đã có đúng cấu trúc đó, bước chuẩn hóa có thể chỉ kiểm tra và giữ nguyên. Với cú pháp rút gọn, transformer có thể mở rộng thành cấu trúc đầy đủ.
+If the initial AST already has that exact structure, the normalization step may simply validate and keep it unchanged. For shorthand syntax, a transformer can expand it into the full structure.
 
-### 12.2. Biến đổi hằng số
+### 12.2. Constant Transformations
 
-Một optimizer có thể rút gọn:
+An optimizer might simplify:
 
 ~~~text
 Add
@@ -643,55 +643,55 @@ Add
     └── Number(4)
 ~~~
 
-thành:
+into:
 
 ~~~text
 Number(14)
 ~~~
 
-Phép biến đổi chỉ hợp lệ nếu ngữ nghĩa số học của DSL cho phép tính toán trước, bao gồm quy tắc kiểu, độ chính xác, tràn số và tác dụng phụ. Không được áp dụng phép rút gọn chỉ dựa trên hình dạng cây khi có thể thay đổi hành vi.
+The transformation is only valid if the DSL's arithmetic semantics permit pre-computation, including type rules, precision, overflow, and side effects. Simplifications must not be applied based solely on tree shape when behavior could change.
 
-### 12.3. Cây bất biến và cây có thể sửa đổi
+### 12.3. Immutable vs. Mutable Trees
 
-AST bất biến (immutable) không cho phép thay đổi nút sau khi tạo. Khi biến đổi, công cụ tạo nút mới và tái sử dụng các nhánh không thay đổi. Cách này giúp giảm lỗi do trạng thái bị sửa ở nhiều nơi.
+An immutable AST does not allow modifying nodes after creation. When transforming, the tool creates new nodes and reuses unchanged subtrees. This reduces bugs caused by state being mutated in multiple places.
 
-AST có thể sửa đổi (mutable) cho phép thay nút con hoặc thuộc tính trực tiếp. Nó có thể tiện cho một số parser hoặc editor, nhưng cần kiểm soát quyền sở hữu, cache và tính nhất quán khi nhiều thành phần cùng truy cập.
+A mutable AST allows changing child nodes or attributes directly. It can be convenient for some parsers or editors, but requires managing ownership, caches, and consistency when accessed by multiple components.
 
-## 13. Cấu trúc cây và bảo toàn nguồn
+## 13. Tree Structure and Source Preservation
 
-AST thường bỏ qua một số chi tiết như khoảng trắng, dấu ngoặc không cần thiết và chú thích. Điều này thuận tiện cho phân tích nhưng gây khó khăn nếu muốn viết lại tệp gần giống nguyên bản.
+An AST typically omits details such as whitespace, unnecessary parentheses, and comments. This is convenient for analysis, yet makes it difficult to write the file back out close to the original.
 
 ### 13.1. Trivia
 
-Trivia là các thành phần không trực tiếp tham gia ngữ nghĩa nhưng có ý nghĩa với trình bày, chẳng hạn:
+Trivia are components that do not directly participate in semantics but are meaningful for formatting, such as:
 
-- Khoảng trắng.
-- Dòng mới.
-- Chú thích.
-- Một số dấu phân cách tùy chọn.
+- Whitespace.
+- Newlines.
+- Comments.
+- Certain optional delimiters.
 
-Một công cụ formatter hoặc refactoring có thể cần giữ trivia. Có thể lưu chúng trong token stream, CST, hoặc gắn metadata vị trí với AST.
+A formatter or refactoring tool may need to keep trivia. They can be stored in the token stream, in a CST, or attached as location metadata alongside the AST.
 
-### 13.2. Source map
+### 13.2. Source Maps
 
-Source map liên kết nút hoặc đoạn mã được sinh với vị trí nguồn gốc. Khi DSL được chuyển thành Java, SQL hoặc cấu hình khác, source map giúp lỗi từ backend có thể được ánh xạ về câu lệnh DSL ban đầu.
+A source map links generated nodes or code segments back to original source positions. When a DSL is compiled into Java, SQL, or another configuration, a source map allows backend errors to be mapped back to the original DSL statement.
 
-Ví dụ, nếu truy vấn SQL được sinh từ nút FilterStatement bị lỗi, công cụ có thể chỉ người dùng đến dòng filter trong tệp DSL thay vì chỉ hiển thị vị trí trong SQL được sinh.
+For example, if an SQL query generated from a FilterStatement node fails, the tool can point the user to the filter line in the DSL file instead of showing only a position in the generated SQL.
 
-### 13.3. Giữ cây nguồn và cây đã chuẩn hóa
+### 13.3. Keeping Both a Source Tree and a Normalized Tree
 
-Một kiến trúc có thể giữ hai biểu diễn:
+An architecture may retain two representations:
 
-- Cây nguồn giữ cấu trúc và thông tin cần thiết để liên kết với văn bản ban đầu.
-- Cây đã chuẩn hóa hoặc IR thể hiện cấu trúc đã được phân tích, đơn giản hóa và sẵn sàng thực thi.
+- A source tree preserving the structure and info needed to link back to the original text.
+- A normalized tree or IR representing the analyzed, simplified structure ready for execution.
 
-Tách hai cây giúp tránh làm mất thông tin nguồn khi tối ưu hóa. Tuy nhiên, nó làm tăng chi phí bộ nhớ và yêu cầu có cơ chế liên kết node giữa các biểu diễn.
+Separating the two trees avoids losing source info during optimization. However, it increases memory cost and requires a mechanism to link nodes between representations.
 
-## 14. Lỗi và nút lỗi trong cây
+## 14. Errors and Error Nodes in Trees
 
-Parser có thể gặp văn bản không hợp lệ nhưng vẫn muốn tiếp tục phân tích để báo nhiều lỗi. Một số công cụ tạo nút lỗi hoặc nút thiếu (error/missing node) để giữ cấu trúc phần còn lại.
+A parser may encounter invalid text yet still wish to continue parsing to report multiple errors. Some tools create error or missing nodes to preserve the structure of the remaining parts.
 
-Ví dụ nguồn:
+Source example:
 
 ~~~text
 pipeline "daily" {
@@ -700,7 +700,7 @@ pipeline "daily" {
 }
 ~~~
 
-Parser có thể tạo cây gần đúng:
+The parser might create an approximate tree:
 
 ~~~text
 Pipeline
@@ -710,84 +710,84 @@ Pipeline
 └── Output("result.csv")
 ~~~
 
-ErrorExpression cho biết vị trí biểu thức bị thiếu hoặc không phân tích được. Các giai đoạn sau phải biết cách xử lý nút lỗi: có thể bỏ qua phân tích sâu, tạo chẩn đoán bổ sung hoặc từ chối thực thi.
+ErrorExpression indicates where an expression was missing or could not be parsed. Later stages must know how to handle error nodes: they can skip deep analysis, generate additional diagnostics, or refuse execution.
 
-Không nên để một AST chứa nút lỗi mà runtime không nhận biết. Một chương trình có lỗi cú pháp hoặc ngữ nghĩa không được thực thi như thể nó hoàn toàn hợp lệ.
+An AST containing error nodes must not be left unrecognized by the runtime. A program with syntax or semantic errors must not execute as if it were completely valid.
 
-## 15. Những bất biến cần bảo đảm cho cây
+## 15. Invariants to Guarantee for a Tree
 
-Một mô hình AST đáng tin cậy cần các bất biến rõ ràng:
+A reliable AST model needs clear invariants:
 
-1. Có một nút gốc cho mỗi đơn vị cú pháp được phân tích.
-2. Mỗi nút con có đúng một nút cha trong cây.
-3. Không có chu trình trong quan hệ cha-con.
-4. Thứ tự nút con được bảo toàn khi thứ tự có ý nghĩa.
-5. Loại nút và số lượng con phù hợp với grammar.
-6. Thuộc tính bắt buộc không bị thiếu.
-7. Nút tham chiếu và symbol được liên kết theo mô hình riêng, không phá vỡ cấu trúc cây.
-8. Vị trí nguồn hợp lệ hoặc được đánh dấu rõ là không có.
-9. Nút lỗi được nhận diện rõ và không bị coi là nút hợp lệ trong runtime.
-10. Các danh sách nút con được quản lý nhất quán, tránh thay đổi ngoài ý muốn.
+1. There is one root node per parsed syntactic unit.
+2. Each child node has exactly one parent node in the tree.
+3. There are no cycles in parent-child relationships.
+4. Child node ordering is preserved when order is meaningful.
+5. Node kinds and child counts conform to the grammar.
+6. Required attributes are not missing.
+7. Reference nodes and symbols are linked in a separate model without breaking tree structure.
+8. Source locations are valid or explicitly marked as absent.
+9. Error nodes are clearly identified and not treated as valid nodes at runtime.
+10. Child node lists are managed consistently, avoiding unintended mutation.
 
-Các bất biến có thể được kiểm tra trong constructor, factory, validator AST hoặc unit test của parser. Bảo đảm cấu trúc cây hợp lệ sớm sẽ giảm số điều kiện phòng vệ lặp lại trong các visitor và runtime.
+Invariants can be checked in constructors, factories, AST validators, or parser unit tests. Ensuring valid tree structure early reduces repeated defensive checks across visitors and the runtime.
 
-## 16. Quy trình xây dựng cây từ DSL
+## 16. Workflow for Building a Tree from a DSL
 
-Một quy trình xử lý phổ biến:
+A common processing workflow:
 
-1. **Đọc nguồn và tạo token.** Lexer nhận diện từ khóa, tên, literal, toán tử và dấu phân cách.
-2. **Phân tích theo grammar.** Parser xác định các cấu trúc khai báo, câu lệnh và biểu thức.
-3. **Tạo nút.** Mỗi cấu trúc hợp lệ được chuyển thành loại nút phù hợp.
-4. **Liên kết nút con.** Parser hoặc AST builder gắn các nút theo quan hệ cha-con và thứ tự grammar.
-5. **Gắn vị trí nguồn.** Lưu source span để hỗ trợ chẩn đoán và công cụ.
-6. **Kiểm tra cấu trúc AST.** Bảo đảm nút bắt buộc, số lượng con và loại nút phù hợp.
-7. **Phân tích ngữ nghĩa.** Tạo scope, phân giải tên, kiểm tra kiểu và ràng buộc miền.
-8. **Tạo liên kết phụ.** Lưu symbol reference, type information hoặc metadata mà không làm sai quan hệ cây.
-9. **Chuyển sang IR hoặc thực thi.** Dùng visitor hoặc transformer để tạo kết quả.
+1. **Read source and create tokens.** The lexer recognizes keywords, names, literals, operators, and delimiters.
+2. **Parse according to the grammar.** The parser identifies declarations, statements, and expression structures.
+3. **Create nodes.** Each valid construct is turned into the appropriate node kind.
+4. **Link child nodes.** The parser or AST builder attaches nodes following parent-child relationships and grammar order.
+5. **Attach source locations.** Store source spans to support diagnostics and tooling.
+6. **Validate AST structure.** Ensure required nodes, child counts, and node kinds match expectations.
+7. **Semantic analysis.** Build scopes, resolve names, and check types and domain constraints.
+8. **Create auxiliary links.** Store symbol references, type information, or metadata without corrupting tree relationships.
+9. **Convert to IR or execute.** Use visitors or transformers to produce results.
 
-Không phải mọi công cụ đều tách riêng từng bước. Một parser nhỏ có thể xây dựng AST và kiểm tra một số ràng buộc cùng lúc. Với DSL lớn, phân tách các giai đoạn giúp dễ kiểm thử, thay đổi grammar và hỗ trợ nhiều backend.
+Not every tool separates each step explicitly. A small parser might build the AST and check some constraints at the same time. For large DSLs, separating stages makes testing, grammar changes, and supporting multiple backends easier.
 
-## 17. Những sai lầm thường gặp
+## 17. Common Mistakes
 
-### 17.1. Nhầm AST với danh sách token
+### 17.1. Confusing an AST with a Token List
 
-Token stream giữ thứ tự token nhưng không nhất thiết thể hiện quan hệ ngữ nghĩa giữa chúng. AST phải cho biết toán tử kết hợp với toán hạng nào, câu lệnh thuộc khối nào và khai báo chứa những thành phần gì.
+A token stream preserves token order but does not necessarily express the semantic relationships between them. An AST must show which operator combines which operands, which block a statement belongs to, and what components a declaration contains.
 
-### 17.2. Dùng một loại nút cho mọi cấu trúc
+### 17.2. Using One Node Kind for Every Construct
 
-Một nút tổng quát có hàng loạt trường nullable và cờ Boolean có thể biểu diễn nhiều trường hợp, nhưng rất dễ tạo trạng thái không hợp lệ. Các loại nút cụ thể hoặc sealed hierarchy thường làm cấu trúc rõ hơn.
+A generic node with dozens of nullable fields and Boolean flags can represent many cases, yet very easily creates invalid states. Specific node kinds or a sealed hierarchy usually make the structure clearer.
 
-### 17.3. Không giữ thứ tự nút con
+### 17.3. Failing to Preserve Child Order
 
-Đổi thứ tự câu lệnh hoặc toán hạng có thể làm thay đổi kết quả. Cần dùng cấu trúc dữ liệu bảo toàn thứ tự khi grammar yêu cầu.
+Changing the order of statements or operands can alter results. Data structures that preserve order must be used when required by the grammar.
 
-### 17.4. Trộn quan hệ tham chiếu vào quan hệ cha-con
+### 17.4. Mixing Reference Relationships into Parent-Child Relationships
 
-Một khai báo có thể được nhiều biểu thức tham chiếu. Nếu dùng cùng một nút làm con của nhiều cha, cấu trúc không còn là cây thông thường. Hãy dùng symbol ID hoặc liên kết phụ cho tham chiếu.
+A declaration can be referenced by many expressions. Making the same node a child of multiple parents causes the structure to no longer be a normal tree. Use symbol IDs or auxiliary links for references.
 
-### 17.5. Bỏ vị trí nguồn quá sớm
+### 17.5. Dropping Source Locations Too Early
 
-Nếu không lưu vị trí nguồn, thông báo lỗi ngữ nghĩa, liên kết IDE và ánh xạ lỗi từ backend sẽ khó thực hiện. Hãy xác định nhu cầu bảo toàn nguồn trước khi bỏ thông tin.
+Without storing source locations, semantic error reporting, IDE linking, and mapping backend errors become difficult. Determine source-preservation needs before discarding information.
 
-### 17.6. Không phân biệt CST và AST
+### 17.6. Failing to Distinguish CST from AST
 
-Một cây đầy đủ token có thể cần cho formatter, trong khi AST gọn hơn phù hợp cho runtime. Dùng một cấu trúc cho mọi mục đích có thể làm nó quá phức tạp hoặc mất thông tin cần thiết.
+A tree full of tokens may be needed for a formatter, while a leaner AST is suitable for runtime. Using a single structure for all purposes can make it overly complex or lose needed information.
 
-### 17.7. Cho phép cây ở trạng thái không hợp lệ
+### 17.7. Allowing Trees in Invalid States
 
-Nếu một nút bắt buộc có hai con nhưng có thể được tạo với một con, mọi visitor phải xử lý trường hợp thiếu. Nên kiểm tra bất biến ngay khi tạo hoặc ở ranh giới parser.
+If a node must have two children yet can be constructed with one, every visitor must handle the missing case. Invariants should be checked upon construction or at the parser boundary.
 
-## 18. Câu hỏi tự kiểm tra
+## 18. Self-Check Questions
 
-1. Nút trong AST là gì? Nêu những thông tin thường được lưu trên một nút.
-2. Phân biệt nút lá và nút trong bằng một cây biểu thức.
-3. Giải thích quan hệ cha, con, anh em và tổ tiên.
-4. Vì sao thứ tự các nút con có ý nghĩa với phép trừ và danh sách câu lệnh?
-5. Phân biệt quan hệ cha-con của AST với quan hệ tham chiếu đến khai báo.
-6. CST và AST khác nhau ở mục tiêu và mức độ giữ chi tiết cú pháp như thế nào?
-7. Hãy biểu diễn AST cho biểu thức (price - discount) * quantity >= 100.
-8. Vì sao AST thường là cây nhiều nhánh thay vì chỉ là cây nhị phân?
-9. Source span và source map hỗ trợ chẩn đoán hoặc công cụ IDE ra sao?
-10. Visitor có thể được dùng cho những tác vụ nào trên cây?
-11. Khi parser gặp biểu thức không hợp lệ, nút lỗi có vai trò gì và runtime cần xử lý nó ra sao?
-12. Hãy đề xuất các loại nút và quan hệ cây cho một khai báo DSL thuộc miền bạn biết.
+1. What is a node in an AST? List the information typically stored on a node.
+2. Distinguish leaf nodes from internal nodes using an expression tree.
+3. Explain parent, child, sibling, and ancestor relationships.
+4. Why does child node ordering matter for subtraction and statement lists?
+5. Distinguish AST parent-child relationships from reference relationships to declarations.
+6. How do CSTs and ASTs differ in goals and level of retained syntactic detail?
+7. Represent the AST for the expression (price - discount) * quantity >= 100.
+8. Why is an AST typically an n-ary tree rather than just a binary tree?
+9. How do source spans and source maps support diagnostics or IDE tools?
+10. What tasks can visitors be used for on a tree?
+11. When the parser encounters an invalid expression, what is the role of an error node and how must the runtime handle it?
+12. Propose node kinds and tree relationships for a DSL declaration in a domain you know.

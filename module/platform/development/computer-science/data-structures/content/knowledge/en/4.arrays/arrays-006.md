@@ -1,81 +1,81 @@
-# Mảng có thứ tự và mảng không có thứ tự
+# Ordered Arrays vs. Unordered Arrays
 
-Trong học phần **COMPUTER_SCIENCE_DATA_STRUCTURES**, mảng là nền tảng để hiểu cách bố trí phần tử, truy cập theo chỉ số và đánh đổi giữa tìm kiếm với cập nhật. Cùng một dãy giá trị, việc **duy trì các phần tử theo một thứ tự sắp xếp** hay **để chúng ở vị trí tùy ý** có thể thay đổi đáng kể độ phức tạp của thao tác tìm, chèn và xóa.
+In the **COMPUTER_SCIENCE_DATA_STRUCTURES** course, arrays form the foundation for understanding element layout, indexed access, and the tradeoff between searching and updating. For the same collection of values, **maintaining elements in a sorted order** versus **leaving them in arbitrary positions** can significantly change the complexity of search, insertion, and deletion.
 
-Bài học thuộc chương **Mảng**, tập trung vào hai cách tổ chức dữ liệu:
+This lesson belongs to the **Arrays** chapter and focuses on two ways of organizing data:
 
-- **Mảng có thứ tự (sorted/ordered array):** các phần tử được sắp theo một khóa và quan hệ so sánh xác định, ví dụ tăng dần theo điểm số.
-- **Mảng không có thứ tự (unsorted/unordered array):** không đặt yêu cầu sắp xếp theo khóa; phần tử có thể xuất hiện ở bất kỳ vị trí nào phù hợp với hợp đồng dữ liệu.
+- **Ordered (sorted) array:** elements are arranged according to a defined key and comparison relation, such as ascending by score.
+- **Unordered (unsorted) array:** imposes no key-sorting requirement; elements may appear in any position permitted by the data contract.
 
-Ta sẽ đặc tả bất biến phải giữ, viết thuật toán, tính chi phí thời gian và bộ nhớ, rồi chọn cách biểu diễn phù hợp với khối lượng truy vấn/cập nhật. Tư duy này còn hữu ích khi học danh sách liên kết, stack, queue, bảng băm, cây, heap và đồ thị.
+We will specify the invariants to maintain, write the algorithms, compute time and space costs, and choose representations suited to query/update workloads. This reasoning also carries over to linked lists, stacks, queues, hash tables, trees, heaps, and graphs.
 
-## 1. “Có thứ tự” nghĩa là gì?
+## 1. What Does "Ordered" Mean?
 
-Từ **thứ tự** có thể nói đến hai chuyện khác nhau:
+The word **order** can refer to two different things:
 
-1. **Thứ tự vị trí:** phần tử ở chỉ số 0, 1, 2, …; khi duyệt từ đầu tới cuối, ta nhận được một chuỗi xác định.
-2. **Thứ tự sắp xếp theo khóa:** dãy tuân theo quy tắc `a[0] <= a[1] <= ... <= a[n-1]` hoặc một thứ tự so sánh khác.
+1. **Positional order:** elements at indices 0, 1, 2, …; traversing from start to end produces a well-defined sequence.
+2. **Sorted order by key:** the sequence obeys `a[0] <= a[1] <= ... <= a[n-1]` or another comparison order.
 
-**“Mảng không có thứ tự” trong bài này chỉ có nghĩa là không được sắp theo khóa.** Nó vẫn có vị trí chỉ số, vẫn có thể duy trì thứ tự được thêm vào và vẫn hỗ trợ truy cập theo chỉ số. Ví dụ, `[8, 3, 7, 1]` là một dãy xác định nhưng chưa được sắp tăng dần.
+**"Unordered array" in this lesson means only unsorted by key.** It still has index positions, can still preserve insertion order, and still supports indexed access. For example, `[8, 3, 7, 1]` is a well-defined sequence that is not sorted ascending.
 
-Giả sử hai mảng cùng chứa các số `4, 1, 7, 3, 4`:
+Suppose two arrays hold the same numbers `4, 1, 7, 3, 4`:
 
 ```text
-Mảng không sắp xếp:
-Chỉ số   0   1   2   3   4
+Unsorted array:
+Index    0   1   2   3   4
        [ 4 | 1 | 7 | 3 | 4 ]
 
-Mảng đã sắp tăng dần:
-Chỉ số   0   1   2   3   4
+Sorted ascending array:
+Index    0   1   2   3   4
        [ 1 | 3 | 4 | 4 | 7 ]
 ```
 
-Cả hai có năm phần tử và có thể nằm trong các ô liên tiếp của bộ đệm. Khác biệt nằm ở **invariant** mà cấu trúc phải bảo đảm, không nằm ở việc hai kiểu mảng sử dụng loại bộ nhớ hoàn toàn khác nhau.
+Both have five elements and can sit in contiguous buffer slots. The difference lies in the **invariant** the structure must guarantee, not in the two array types using fundamentally different kinds of memory.
 
-### 1.1. Đặc tả bất biến cho mảng có thứ tự
+### 1.1. Specifying the Invariant for an Ordered Array
 
-Với mảng tăng dần có `n` phần tử, bất biến cơ bản là:
+For an ascending array of `n` elements, the fundamental invariant is:
 
 ```text
-Với mọi i thỏa 0 <= i < n - 1:
+For all i satisfying 0 <= i < n - 1:
     a[i] <= a[i + 1]
 ```
 
-Nếu sắp theo khóa `key(x)`, điều kiện trở thành:
+If sorted by a key `key(x)`, the condition becomes:
 
 ```text
 key(a[i]) <= key(a[i + 1])
 ```
 
-Ví dụ, danh sách hồ sơ có thể được sắp tăng dần theo `score`, hoặc giảm dần theo `created_at`. Thứ tự phải được định nghĩa rõ: tăng hay giảm, so sánh theo trường nào, xử lý hai khóa bằng nhau thế nào. Với phần tử phức hợp, cần một quy tắc so sánh nhất quán; nếu có giá trị không so sánh được theo cách mong muốn, thuật toán sắp xếp và tìm kiếm có thể thất bại hoặc cho kết quả không xác định theo đặc tả.
+For example, a list of records might be sorted ascending by `score`, or descending by `created_at`. Order must be defined clearly: ascending or descending, which field is compared, and how equal keys are handled. For composite elements, a consistent comparison rule is required; if incomparable values appear in an unexpected way, sorting and search algorithms can fail or yield undefined results under the specification.
 
-**Mảng không có thứ tự không cần giữ điều kiện này.** Bất biến của nó vẫn bao gồm kích thước, chỉ số hợp lệ, các phần tử đang tồn tại và có thể cả quy tắc riêng của ứng dụng, chẳng hạn ID là duy nhất.
+**Unordered arrays do not maintain this condition.** Their invariants still cover size, valid indices, existing elements, and possibly application-specific rules such as unique IDs.
 
-### 1.2. Mảng cố định và mảng động là phân loại khác
+### 1.2. Fixed vs. Dynamic Arrays Is an Orthogonal Classification
 
-- **Mảng cố định:** sức chứa xác định, ví dụ `int values[10]` trong C. Muốn chèn khi đầy phải có chính sách từ chối hoặc tạo vùng lưu trữ khác.
-- **Mảng động:** có thể tăng/giảm số phần tử logic, ví dụ `list` trong Python; khi hết sức chứa nội bộ có thể cấp phát lại.
+- **Fixed array:** fixed capacity, such as `int values[10]` in C. Inserting when full requires a rejection policy or allocating a new storage region.
+- **Dynamic array:** can grow or shrink its logical element count, such as Python's `list`; when internal capacity runs out, it may reallocate.
 
-Một mảng cố định **có thể đã sắp xếp hoặc chưa sắp xếp**; điều tương tự đúng với mảng động. Trong ví dụ Python bên dưới, `list` là **mảng động**, và cả hai cách tổ chức sử dụng chung kiểu này để tập trung vào ảnh hưởng của việc giữ thứ tự.
+A fixed array **can be sorted or unsorted**; the same holds for dynamic arrays. In the Python examples below, `list` is a **dynamic array**, and both organizations use this same type to isolate the effects of maintaining sorted order.
 
-## 2. Vì sao sắp xếp giúp tìm kiếm nhanh?
+## 2. Why Does Sorting Speed Up Searching?
 
-### 2.1. Tìm tuyến tính trong mảng không có thứ tự
+### 2.1. Linear Search in an Unordered Array
 
-Với mảng `[8, 3, 7, 1, 9]`, muốn tìm `7` mà không có thông tin sắp xếp, ta kiểm tra từ trái sang phải:
+Given `[8, 3, 7, 1, 9]`, to find `7` without sorting information, we check from left to right:
 
 ```text
 [8, 3, 7, 1, 9]
- ^           so sánh với 8 → chưa thấy
-    ^        so sánh với 3 → chưa thấy
-       ^     so sánh với 7 → tìm được ở chỉ số 2
+ ^           compare with 8 → not found
+    ^        compare with 3 → not found
+       ^     compare with 7 → found at index 2
 ```
 
-Mã Python:
+Python code:
 
 ```python
 def linear_find(values: list[int], target: int) -> int:
-    """Trả về chỉ số xuất hiện đầu tiên, hoặc -1 nếu không có."""
+    """Return first matching index, or -1 if absent."""
     for index, value in enumerate(values):
         if value == target:
             return index
@@ -85,38 +85,38 @@ print(linear_find([8, 3, 7, 1, 9], 7))  # 2
 print(linear_find([8, 3, 7, 1, 9], 4))  # -1
 ```
 
-Ở trường hợp xấu nhất, phải kiểm tra cả `n` phần tử: **O(n) thời gian**, O(1) bộ nhớ phụ trợ. Trường hợp tốt nhất là O(1) khi mục tiêu ở đầu. Nếu không có giả định về thứ tự, việc gặp giá trị lớn hơn mục tiêu chưa đủ để dừng vì mục tiêu có thể nằm về sau.
+In the worst case, all `n` elements must be inspected: **O(n) time**, O(1) auxiliary space. Best case is O(1) when the target is at the front. Without an ordering assumption, encountering a value greater than target is not enough to stop because target may appear later.
 
-### 2.2. Tìm nhị phân trong mảng đã sắp xếp
+### 2.2. Binary Search in a Sorted Array
 
-Với mảng tăng dần `[1, 3, 4, 4, 7, 8, 9]`, muốn tìm `7`, ta có thể xem phần tử giữa. Nếu giá trị giữa nhỏ hơn 7, toàn bộ phần bên trái, kể cả phần tử giữa, không thể là kết quả; nếu lớn hơn 7, bỏ phần bên phải tương ứng.
+Given the ascending array `[1, 3, 4, 4, 7, 8, 9]`, to find `7`, we inspect the middle element. If the middle value is less than 7, the entire left part including the middle cannot match; if greater than 7, discard the corresponding right part.
 
 ```text
 a = [1, 3, 4, 4, 7, 8, 9]
      0  1  2  3  4  5  6
 
-Tìm 7:
-Khoảng [0, 7): giữa 3 → a[3] = 4 < 7 → bỏ [0, 4)
-Khoảng [4, 7): giữa 5 → a[5] = 8 > 7 → bỏ [5, 7)
-Khoảng [4, 5): giữa 4 → a[4] = 7 → tìm thấy
+Find 7:
+Interval [0, 7): mid 3 → a[3] = 4 < 7 → discard [0, 4)
+Interval [4, 7): mid 5 → a[5] = 8 > 7 → discard [5, 7)
+Interval [4, 5): mid 4 → a[4] = 7 → found
 ```
 
-Mỗi bước loại khoảng một nửa số chỉ số còn có thể chứa mục tiêu. Sau khoảng `log₂(n)` bước, chỉ còn một vị trí hoặc biết chắc không tìm thấy: **O(log n) thời gian**, O(1) bộ nhớ phụ trợ khi dùng vòng lặp.
+Each step eliminates roughly half the candidate indices. After roughly `log₂(n)` steps, only one position remains or we know for certain it is absent: **O(log n) time**, O(1) auxiliary space when iterative.
 
-**Tiền điều kiện bắt buộc:** dữ liệu phải được sắp theo **cùng quy tắc so sánh** mà thuật toán tìm sử dụng. Dùng binary search trực tiếp trên mảng chưa sắp là sai về mặt thuật toán, kể cả khi một vài bộ dữ liệu thử tình cờ trả về đúng.
+**Mandatory precondition:** data must be sorted under the **exact same comparison rule** used by the search algorithm. Running binary search directly on an unsorted array is algorithmically incorrect, even if a few test inputs happen to return the right answer.
 
-### 2.3. Tìm vị trí đầu tiên bằng lower bound
+### 2.3. Finding the First Position via Lower Bound
 
-Khi có nhiều phần tử bằng nhau, tìm nhị phân “gặp đâu trả đó” có thể trả về bất kỳ chỉ số phù hợp nào. Một đặc tả thường hữu ích hơn là:
+When equal elements exist, a "return as soon as matched" binary search can return any matching index. A more useful specification is often:
 
-> Trả về **chỉ số nhỏ nhất** `i` sao cho `a[i] >= target`. Nếu tất cả phần tử nhỏ hơn `target`, trả về `len(a)`.
+> Return the **smallest index** `i` such that `a[i] >= target`. If all elements are less than `target`, return `len(a)`.
 
-Đó là thao tác **lower bound**:
+That is the **lower bound** operation:
 
 ```python
 def lower_bound(a: list[int], target: int) -> int:
-    """a phải được sắp tăng dần; trả về chỉ số đầu tiên a[i] >= target."""
-    lo, hi = 0, len(a)  # Đang xét khoảng nửa mở [lo, hi).
+    """a must be sorted ascending; return first index with a[i] >= target."""
+    lo, hi = 0, len(a)  # Examining half-open interval [lo, hi).
     while lo < hi:
         mid = (lo + hi) // 2
         if a[mid] < target:
@@ -128,12 +128,12 @@ def lower_bound(a: list[int], target: int) -> int:
 a = [1, 3, 4, 4, 4, 7, 9]
 print(lower_bound(a, 4))   # 2
 print(lower_bound(a, 5))   # 5
-print(lower_bound(a, 10))  # 7 (vị trí chèn cuối mảng).
+print(lower_bound(a, 10))  # 7 (insertion position at end of array).
 ```
 
-Tại mỗi vòng, thuật toán bảo toàn điều kiện: các phần tử trước `lo` đều nhỏ hơn mục tiêu; các phần tử từ `hi` trở đi đều lớn hơn hoặc bằng mục tiêu, theo giả thiết ban đầu đã sắp. Khi `lo == hi`, vị trí biên được xác định.
+In each iteration, the algorithm preserves the condition: elements before `lo` are all strictly less than target; elements from `hi` onward are all greater than or equal to target, given the initial sorted assumption. When `lo == hi`, the boundary position is determined.
 
-Muốn tìm phần tử có thật, kiểm tra biên và giá trị:
+To find an actual matching element, check the bound and value:
 
 ```python
 def sorted_find(a: list[int], target: int) -> int:
@@ -146,13 +146,13 @@ print(sorted_find([1, 3, 4, 4, 7], 4))  # 2
 print(sorted_find([1, 3, 4, 4, 7], 5))  # -1
 ```
 
-Nếu mảng được sắp **giảm dần**, điều kiện trong binary search cũng phải được đảo cho đúng. Không dùng mã lower bound tăng dần ở trên cho dãy giảm dần.
+If the array is sorted **descending**, the comparison inside binary search must also be reversed accordingly. Do not use the ascending `lower_bound` code above on a descending sequence.
 
-## 3. Chèn phần tử: chi phí duy trì thứ tự
+## 3. Inserting Elements: The Cost of Maintaining Order
 
-### 3.1. Mảng không có thứ tự
+### 3.1. Unordered Array
 
-Nếu chỉ yêu cầu thêm một giá trị mà không quan tâm vị trí sắp xếp, ta có thể thêm ở cuối:
+If we only need to add a value without caring about sorted position, we can append at the end:
 
 ```python
 items = [8, 3, 7]
@@ -160,24 +160,24 @@ items.append(1)
 print(items)  # [8, 3, 7, 1]
 ```
 
-Trong mảng động tăng `capacity` theo chiến lược phù hợp, `append` tốn **O(1) khấu hao**. Một lần riêng lẻ có thể O(n) nếu phải cấp phát bộ đệm lớn hơn và sao chép phần tử. Nếu là mảng có sức chứa cố định và còn chỗ, việc ghi vào ô trống ở cuối chỉ O(1).
+In a dynamic array whose `capacity` grows under an appropriate policy, `append` takes **amortized O(1)**. An individual call may take O(n) if a larger buffer must be allocated and elements copied. In a fixed-capacity array with room remaining, writing to the empty slot at the end takes O(1).
 
-**Nếu đặc tả yêu cầu chèn tại một chỉ số cụ thể và giữ nguyên thứ tự tương đối** của phần tử cũ, mảng chưa sắp vẫn phải dịch các phần tử sau chỉ số đó: O(n) trong trường hợp xấu nhất. Lợi thế O(1) ở đây phụ thuộc vào việc **được phép thêm cuối**.
+**If the specification requires inserting at a specific index while preserving the relative order** of old elements, an unsorted array still has to shift elements after that index: O(n) in the worst case. The O(1) advantage here relies on **being allowed to append at the end**.
 
-### 3.2. Mảng có thứ tự
+### 3.2. Ordered Array
 
-Giả sử mảng tăng dần là `[1, 3, 7, 9]`. Thêm `5` phải đặt giữa `3` và `7`:
+Suppose the ascending array is `[1, 3, 7, 9]`. Adding `5` must place it between `3` and `7`:
 
 ```text
-Ban đầu:       [1, 3, 7, 9]
-Tìm chỗ chèn:        ^
-Dịch sang phải: [1, 3, _, 7, 9]
-Ghi số mới:     [1, 3, 5, 7, 9]
+Initial:        [1, 3, 7, 9]
+Find spot:            ^
+Shift right:    [1, 3, _, 7, 9]
+Write new num:  [1, 3, 5, 7, 9]
 ```
 
-Tìm vị trí bằng binary search chỉ O(log n), nhưng **dịch các phần tử sang phải** có thể tốn O(n). Vì vậy, chèn vào mảng đã sắp có chi phí **O(n) thời gian trường hợp xấu nhất**; không được gọi toàn bộ thao tác là O(log n).
+Finding the spot via binary search takes only O(log n), yet **shifting elements right** can cost O(n). Hence, inserting into a sorted array has **O(n) worst-case time**; do not call the whole operation O(log n).
 
-Trong Python, mô-đun `bisect` có hàm `insort_left`:
+In Python, the `bisect` module provides `insort_left`:
 
 ```python
 from bisect import insort_left
@@ -187,32 +187,32 @@ insort_left(sorted_values, 5)
 print(sorted_values)  # [1, 3, 5, 7, 9]
 ```
 
-`insort_left` tìm vị trí chèn bằng binary search rồi chèn vào `list`. Chi phí dịch phần tử chi phối, nên **O(n)**. Nếu giá trị mới không nhỏ hơn phần tử cuối và chỉ cần thêm cuối, thao tác có thể là O(1) khấu hao; nhưng phải kiểm tra điều kiện sắp xếp trước khi làm thế.
+`insort_left` locates the insertion position via binary search and then inserts into the `list`. Shifting cost dominates, giving **O(n)**. If the new value is at least as large as the last element and only needs to be appended, the operation can be amortized O(1); however, you must verify that order condition before doing so.
 
-### 3.3. Nhiều phần tử cùng khóa
+### 3.3. Multiple Elements with the Same Key
 
-Nếu mảng cho phép giá trị trùng, ví dụ `[1, 4, 4, 7]`:
+If an array permits duplicate values, e.g., `[1, 4, 4, 7]`:
 
-- **Chèn về bên trái nhóm bằng nhau:** dùng `bisect_left` / `insort_left`.
-- **Chèn về bên phải nhóm bằng nhau:** dùng `bisect_right` / `insort_right`.
+- **Insert to the left of the equal group:** use `bisect_left` / `insort_left`.
+- **Insert to the right of the equal group:** use `bisect_right` / `insort_right`.
 
-Cả hai duy trì mảng không giảm. Tuy nhiên, nếu mỗi phần tử là hồ sơ có khóa sắp xếp giống nhau và ứng dụng yêu cầu **giữ thứ tự thời gian thêm** giữa các hồ sơ cùng khóa, cần đặc tả vị trí chèn (thường chọn phía phải), hoặc sử dụng khóa phụ như `(score, sequence_id)`. Đừng giả định chỉ vì mảng đã sắp thì chính sách xử lý bản ghi trùng đã rõ.
+Both maintain a non-decreasing array. However, if each element is a record and the application requires **preserving insertion chronological order** among equal-key records, you must specify the insertion side (usually the right) or use a tie-breaking secondary key such as `(score, sequence_id)`. Never assume duplicate-handling policy is automatic just because an array is sorted.
 
-## 4. Xóa phần tử: giữ vị trí hay đổi chỗ?
+## 4. Deleting Elements: Preserve Position or Swap?
 
-### 4.1. Xóa khỏi mảng đã sắp xếp
+### 4.1. Deleting from a Sorted Array
 
-Với `[1, 3, 5, 7, 9]`, muốn xóa `5`, ta tìm vị trí (O(log n)) rồi dời `7, 9` sang trái (O(n) trường hợp xấu nhất):
+Given `[1, 3, 5, 7, 9]`, to delete `5`, find its position (O(log n)) and shift `7, 9` left (O(n) worst case):
 
 ```python
 from bisect import bisect_left
 
 def remove_one_sorted(a: list[int], target: int) -> bool:
-    """Xóa một lần xuất hiện của target; a phải sắp tăng dần."""
+    """Delete one occurrence of target; a must be sorted ascending."""
     i = bisect_left(a, target)
     if i == len(a) or a[i] != target:
         return False
-    a.pop(i)  # Dịch các phần tử ở sau về bên trái.
+    a.pop(i)  # Shift subsequent elements to the left.
     return True
 
 values = [1, 3, 5, 5, 7]
@@ -220,23 +220,23 @@ print(remove_one_sorted(values, 5))  # True
 print(values)                        # [1, 3, 5, 7]
 ```
 
-Xóa phần tử ở cuối mảng có thể O(1), nhưng xóa bất kỳ phần tử nào có cận trên O(n). Nếu cần xóa **tất cả** phần tử trùng, có thể tìm hai biên bằng `bisect_left` và `bisect_right` rồi xóa một đoạn bằng slicing; tổng chi phí còn phụ thuộc số phần tử bị dịch.
+Deleting the last element can be O(1), while deleting an arbitrary element has an O(n) upper bound. To delete **all** duplicate occurrences, locate both bounds with `bisect_left` and `bisect_right` and delete the slice; total cost still depends on the number of elements shifted.
 
-### 4.2. Xóa khỏi mảng không sắp xếp theo cách giữ nguyên thứ tự vị trí
+### 4.2. Deleting from an Unsorted Array While Preserving Positional Order
 
-Ví dụ `items = [8, 3, 7, 1]`, xóa tại chỉ số 1 bằng `items.pop(1)` thu được `[8, 7, 1]`. Phần tử nằm sau chỉ số 1 phải dịch sang trái. Chi phí **O(n)** trường hợp xấu nhất.
+For `items = [8, 3, 7, 1]`, deleting at index 1 via `items.pop(1)` yields `[8, 7, 1]`. Elements after index 1 must shift left. Worst-case cost is **O(n)**.
 
-Điểm đáng nhớ: **“không sắp xếp theo giá trị” không tự động có nghĩa “được phép đảo trật tự vị trí”**. Nếu dữ liệu là nhật ký sự kiện, thứ tự thêm vào vẫn có thể mang ý nghĩa nghiệp vụ; khi đó phải duy trì thứ tự còn lại.
+Key takeaway: **"unsorted by value" does not automatically mean "allowed to scramble positional order"**. If the data is an event log, insertion order can still carry business meaning; remaining order must then be preserved.
 
-### 4.3. Xóa nhanh bằng cách thay bằng phần tử cuối
+### 4.3. Fast Deletion by Swapping with the Last Element
 
-Nếu ứng dụng **không cần giữ thứ tự vị trí**, ta có thể chép phần tử cuối vào chỗ bị xóa rồi bỏ ô cuối. Khi **đã biết chỉ số cần xóa**, thao tác mất O(1) trong một mảng động kiểu `list` của Python:
+If the application **does not need to preserve positional order**, you can copy the last element into the deleted slot and drop the last slot. Once **the index to delete is known**, this takes O(1) in a dynamic array like Python's `list`:
 
 ```python
 def remove_at_unordered(a: list[int], index: int) -> int:
-    """Xóa O(1) khi đã biết index; không bảo toàn thứ tự vị trí."""
+    """O(1) deletion when index is known; does not preserve positional order."""
     if index < 0 or index >= len(a):
-        raise IndexError("Chỉ số không hợp lệ")
+        raise IndexError("Index out of range")
 
     removed = a[index]
     last = len(a) - 1
@@ -251,49 +251,49 @@ print(remove_at_unordered(a, 1))  # 3
 print(a)                          # [8, 1, 7]
 ```
 
-**Giới hạn của mẹo này:**
+**Limits of this trick:**
 
-1. Nếu chỉ biết **giá trị cần xóa** mà chưa biết chỉ số, phải tìm trước bằng tuyến tính O(n) trong mảng không có thứ tự.
-2. Phần tử cuối chuyển đến vị trí bị xóa. Nếu một bảng băm khác lưu ánh xạ `id -> index`, phải cập nhật lại chỉ số của phần tử vừa chuyển, nếu không chỉ mục phụ sẽ sai.
-3. Không dùng chiến lược này cho mảng đã sắp nếu nó làm mất invariant sắp xếp, hoặc khi API yêu cầu bảo toàn thứ tự còn lại.
+1. If you only know the **value to delete** without its index, you must first search linearly in O(n) in an unsorted array.
+2. The last element moves to the deleted position. If another hash table maintains an `id -> index` mapping, you must update the moved element's index, or the secondary index becomes wrong.
+3. Do not use this strategy on a sorted array if it breaks the sorting invariant, or when the API requires preserving remaining order.
 
-## 5. Bảng độ phức tạp hai cách tổ chức
+## 5. Complexity Comparison Table
 
-Giả sử `n` là số phần tử, mảng có thứ tự được sắp **tăng dần** và việc so sánh hai khóa tốn O(1). Các chi phí dưới đây áp dụng cho biểu diễn mảng hoặc mảng động thông thường; không tính chi phí tạo khóa phức tạp hay gọi API bên ngoài.
+Suppose `n` is the element count, the ordered array is sorted **ascending**, and comparing two keys takes O(1). Costs below apply to standard arrays or dynamic arrays; they exclude complex key-construction costs or external API calls.
 
-| Thao tác | Mảng không có thứ tự | Mảng có thứ tự | Điều kiện |
+| Operation | Unordered Array | Ordered Array | Condition |
 |---|---:|---:|---|
-| Đọc phần tử theo chỉ số `i` | O(1) | O(1) | Chỉ số hợp lệ. |
-| Tìm một giá trị theo khóa | O(n) | O(log n) | Mảng có thứ tự phải sắp đúng quy tắc so sánh. |
-| Tìm `k` phần tử bằng khóa | O(n) để quét toàn bộ | O(log n + k) để tìm biên và đọc nhóm | Kết quả trùng nằm liên tiếp khi sắp theo khóa. |
-| Thêm cuối | O(1) khấu hao | O(1) khấu hao **nếu** khóa không nhỏ hơn phần tử cuối | Nếu khóa không đạt điều kiện, mảng có thứ tự phải chèn đúng chỗ. |
-| Chèn một giá trị bất kỳ | O(1) khấu hao nếu được phép thêm cuối | O(n) trường hợp xấu nhất | Có thứ tự phải dịch dãy sau chỗ chèn. |
-| Chèn vào chỉ số `i` và giữ thứ tự các phần tử cũ | O(n) | O(n), đồng thời cần đúng vị trí sắp xếp | Dịch các phần tử. |
-| Xóa theo chỉ số, giữ thứ tự còn lại | O(n) | O(n) | Dịch phần đuôi. |
-| Xóa theo chỉ số, **được phép đổi vị trí** | O(1) bằng swap-with-last | Không áp dụng tùy ý | Phần tử cuối có thể chuyển chỗ. |
-| Xóa theo giá trị | O(n) để tìm, rồi O(1) nếu được xóa đổi chỗ | O(log n) tìm + O(n) dời phần tử | Cận tổng có thứ tự vẫn O(n). |
-| Lấy min hoặc max | O(n) | O(1) | Mảng có thứ tự không rỗng; lấy hai đầu dãy. |
-| Truy vấn khoảng khóa, trả về `k` kết quả | O(n + k) nếu quét và tạo kết quả | O(log n + k) | Với đầu ra theo chỉ số liên tiếp, việc sao chép `k` kết quả tốn O(k). |
-| Chuyển mảng chưa sắp thành mảng đã sắp | O(n log n) ở cận trường hợp xấu nhất với thuật toán so sánh chuẩn | Không cần nếu invariant đang đúng | Chi phí thuật toán sắp xếp thực tế tùy đầu vào/triển khai. |
+| Read element by index `i` | O(1) | O(1) | Valid index. |
+| Find one value by key | O(n) | O(log n) | Ordered array must be sorted under the comparison rule. |
+| Find `k` elements matching key | O(n) for full scan | O(log n + k) to find bounds and read group | Duplicates sit contiguously when sorted by key. |
+| Append at end | O(1) amortized | O(1) amortized **if** key ≥ last element | Otherwise ordered array must insert in sorted spot. |
+| Insert an arbitrary value | O(1) amortized if appending at end is allowed | O(n) worst case | Ordered array must shift elements after insertion point. |
+| Insert at index `i` preserving old element order | O(n) | O(n), plus must satisfy sorted position | Shifts elements. |
+| Delete by index, preserving remaining order | O(n) | O(n) | Shifts tail. |
+| Delete by index, **reordering allowed** | O(1) via swap-with-last | Not arbitrarily applicable | Last element may move. |
+| Delete by value | O(n) to find, then O(1) if swap-delete allowed | O(log n) search + O(n) shift | Ordered total upper bound stays O(n). |
+| Get min or max | O(n) | O(1) | Non-empty ordered array; read ends. |
+| Key range query returning `k` results | O(n + k) scanning and building output | O(log n + k) | For contiguous index output, copying `k` results costs O(k). |
+| Convert unsorted array to sorted array | O(n log n) worst-case bound with standard comparison sort | Unneeded if invariant already holds | Actual sort cost depends on input/implementation. |
 
-Bộ nhớ lưu **nội dung logic** của cả hai cách thường là **O(n)**; nếu mảng động có dự phòng sức chứa `capacity >= n`, bộ đệm có thể sử dụng O(capacity). Bản thân việc “có sắp xếp hay không” không buộc phải thêm một chỉ mục phụ. Tuy nhiên, thuật toán sắp xếp cụ thể có thể cần thêm bộ nhớ tạm.
+Memory to store the **logical contents** of both is typically **O(n)**; if a dynamic array reserves `capacity >= n`, the buffer may use O(capacity). Being "sorted or not" itself does not force adding a secondary index. However, a specific sorting algorithm may require temporary memory.
 
-Các giá trị O(1) khấu hao khi tăng mảng động dựa trên **chính sách tăng dung lượng** thích hợp. Một lần cấp phát lại có thể tốn O(n); không nên gọi mỗi lần `append` chắc chắn O(1) trong trường hợp xấu nhất.
+The amortized O(1) dynamic array growth figures rely on an **appropriate capacity growth policy**. A single reallocation can cost O(n); never claim every `append` is guaranteed O(1) in the worst case.
 
-## 6. Truy vấn khoảng và phần tử trùng: lợi thế của thứ tự
+## 6. Range Queries and Duplicates: The Advantage of Order
 
-Giả sử quản lý danh sách điểm:
+Suppose we manage a list of scores:
 
 ```text
 scores = [42, 50, 60, 60, 60, 72, 80, 95]
 ```
 
-Muốn lấy mọi điểm nằm trong `[60, 80]`, do mảng đã sắp, ta tìm:
+To fetch all scores in `[60, 80]`, since the array is sorted, we find:
 
-- Chỉ số đầu có giá trị **>= 60** bằng `bisect_left`.
-- Chỉ số đầu có giá trị **> 80** bằng `bisect_right`.
+- First index with value **>= 60** using `bisect_left`.
+- First index with value **> 80** using `bisect_right`.
 
-Sau đó đọc dải liên tiếp giữa hai chỉ số:
+Then read the contiguous range between the two indices:
 
 ```python
 from bisect import bisect_left, bisect_right
@@ -304,16 +304,16 @@ end = bisect_right(scores, 80)
 
 print((start, end))     # (2, 7)
 print(scores[start:end])  # [60, 60, 60, 72, 80]
-print(end - start)       # 5 phần tử thuộc khoảng.
+print(end - start)       # 5 elements in range.
 ```
 
-Tìm hai biên mất O(log n), sao chép kết quả gồm `k` phần tử mất O(k), tổng là **O(log n + k)** thời gian và O(k) bộ nhớ đầu ra. Nếu chỉ cần **đếm** số phần tử thuộc khoảng, ta chỉ cần `end - start`, có thể làm trong O(log n) thời gian và O(1) bộ nhớ phụ trợ.
+Finding the two boundaries takes O(log n), copying the `k` result elements takes O(k), totaling **O(log n + k)** time and O(k) output space. If we only need to **count** elements in the range, `end - start` takes O(log n) time and O(1) auxiliary space.
 
-Trong mảng chưa sắp, phải kiểm tra từng phần tử để lọc: O(n) thời gian, hoặc O(n + k) nếu tính cả việc tạo đầu ra theo mô hình tách riêng; bộ nhớ đầu ra O(k). Khi `k` gần `n`, việc xuất ra toàn bộ dữ liệu vẫn cần Ω(k) thời gian dù tìm kiếm biên rất nhanh.
+In an unsorted array, every element must be tested to filter: O(n) time, or O(n + k) if counting output construction separately; output space is O(k). When `k` is close to `n`, outputting all matching data still takes Ω(k) time no matter how fast boundary lookup is.
 
-### 6.1. Giá trị trùng: tìm *một* hay tìm *tất cả*?
+### 6.1. Duplicate Values: Find *One* or Find *All*?
 
-Trong mảng `[2, 4, 4, 4, 7]`, một lần tìm nhị phân cơ bản có thể trả chỉ số 1, 2 hoặc 3 nếu không đặc tả vị trí. Hai hàm `bisect_left` và `bisect_right` cung cấp **biên chính xác**:
+In `[2, 4, 4, 4, 7]`, a basic binary search might return index 1, 2, or 3 unless the position is specified. `bisect_left` and `bisect_right` provide **exact boundaries**:
 
 ```python
 from bisect import bisect_left, bisect_right
@@ -324,31 +324,31 @@ after_last = bisect_right(a, 4)  # 4
 count = after_last - first  # 3
 ```
 
-Đây là ví dụ cho thấy **đặc tả đầu ra** quan trọng không kém độ phức tạp thuật toán: “tìm một số 4 bất kỳ” khác với “tìm số 4 đầu tiên” hoặc “đếm tất cả số 4”.
+This illustrates that **output specification** matters just as much as algorithmic complexity: "find any 4" differs from "find the first 4" or "count all 4s".
 
-## 7. Giá phải trả khi duy trì mảng có thứ tự
+## 7. The Cost of Maintaining an Ordered Array
 
-Sắp xếp đem lại khả năng tìm nhanh, nhưng không miễn phí.
+Sorting enables fast search, yet it is not free.
 
-### 7.1. Xây ban đầu và các lần chèn về sau
+### 7.1. Initial Build and Subsequent Insertions
 
-Có `n` phần tử chưa sắp. Hai chiến lược thường gặp:
+Given `n` unsorted elements, two common strategies exist:
 
-- **Xây một lần bằng sắp xếp:** tạo mảng rồi sắp theo khóa; với thuật toán so sánh phổ biến, cận trường hợp xấu nhất O(n log n).
-- **Chèn từng phần tử vào mảng đang sắp:** tìm nơi chèn, dịch các phần tử. Nếu liên tục chèn vào đầu hoặc ở gần đầu, tổng công cho `n` lần chèn có thể là **O(n²)**.
+- **Build once by sorting:** construct the array and sort by key; with common comparison sorts, worst-case bound is O(n log n).
+- **Insert elements one by one into a sorted array:** locate each insertion spot and shift elements. Repeatedly inserting near the front can bring total work for `n` insertions to **O(n²)**.
 
-Tạo một mảng chưa sắp từ `n` giá trị đầu vào cũng cần O(n) để lưu chúng; **lợi ích của mảng chưa sắp** nằm ở việc không phải thực hiện bước sắp xếp và không phải giữ invariant sắp xếp sau mỗi lần cập nhật.
+Creating an unsorted array from `n` input values also takes O(n) to store them; **the benefit of an unsorted array** lies in skipping the sort step and not having to maintain a sorting invariant on every update.
 
-Với dữ liệu **đọc nhiều, cập nhật ít**, một lần trả O(n log n) để sắp thường có thể đáng giá. Với dữ liệu **ghi thường xuyên vào vị trí bất kỳ**, chi phí dịch chuyển O(n) mỗi lần có thể chi phối.
+For **read-heavy, update-light** workloads, paying O(n log n) once to sort is often worthwhile. For **frequent writes at arbitrary positions**, the O(n) shifting cost per write can dominate.
 
-### 7.2. Gom một lô cập nhật rồi sắp/trộn
+### 7.2. Batching Updates Then Sorting/Merging
 
-Giả sử có mảng cũ đã sắp dài `n`, nhận `k` phần tử mới:
+Suppose an existing sorted array of length `n` receives `k` new elements:
 
-1. **Chèn lần lượt:** gọi `insort` k lần, cận trường hợp xấu nhất có thể là O(kn + k²) vì kích thước mảng tăng dần và phải dịch phần tử.
-2. **Gom lô:** sắp `k` phần tử mới O(k log k), sau đó trộn hai dãy đã sắp O(n + k). Tổng **O(k log k + n + k)**, đồng thời cần O(n + k) bộ nhớ cho kết quả trộn nếu tạo mảng mới.
+1. **Insert one by one:** calling `insort` k times has a worst-case bound of O(kn + k²) as the array grows and elements shift.
+2. **Batch:** sort the `k` new elements in O(k log k), then merge the two sorted sequences in O(n + k). Total **O(k log k + n + k)**, requiring O(n + k) memory for the merged result if creating a new array.
 
-Ví dụ:
+Example:
 
 ```python
 from heapq import merge
@@ -358,14 +358,14 @@ new_batch = [9, 2, 4]
 
 combined = list(merge(already_sorted, sorted(new_batch)))
 print(combined)         # [1, 2, 4, 4, 8, 9, 10]
-print(already_sorted)   # [1, 4, 8, 10] vẫn như cũ.
+print(already_sorted)   # [1, 4, 8, 10] unchanged.
 ```
 
-Với lô rất nhỏ, chèn ngay có thể đơn giản và đủ nhanh. Với lô lớn và ứng dụng chấp nhận trì hoãn cập nhật vào bản đã sắp, chiến lược gom rồi trộn thường tránh dịch chuyển đi dịch chuyển lại cùng những phần tử cũ.
+For tiny batches, immediate insertion can be simple and fast enough. For large batches where delayed visibility in the sorted copy is acceptable, batch-and-merge avoids shifting the same old elements repeatedly.
 
-### 7.3. Thay đổi khóa cũng là một cập nhật thứ tự
+### 7.3. Mutating a Key Is Also an Order Update
 
-Giả sử một mảng hồ sơ được sắp theo `score`. Nếu hồ sơ là đối tượng **khả biến**, sửa `score` trực tiếp qua một tham chiếu khác có thể làm mảng **không còn được sắp**, dù số phần tử và vị trí đối tượng không thay đổi:
+Suppose an array of records is sorted by `score`. If records are **mutable** objects, modifying `score` directly through another reference can make the array **no longer sorted**, even though element count and object positions have not changed:
 
 ```python
 players = [
@@ -374,64 +374,64 @@ players = [
     {"id": "C", "score": 30},
 ]
 
-players[0]["score"] = 99  # Bất biến sắp tăng theo score bị phá vỡ.
+players[0]["score"] = 99  # Ascending invariant by score is broken.
 print([p["score"] for p in players])  # [99, 20, 30]
 ```
 
-Trong trường hợp này, binary search theo `score` **không còn hợp lệ**. Cách xử lý tùy API: lấy hồ sơ ra rồi chèn lại đúng vị trí, quản lý dữ liệu theo giá trị bất biến, hoặc sắp lại cả mảng nếu cần. Cũng phải xét bảng chỉ mục theo ID, nếu ứng dụng đồng thời dùng chỉ mục ngoài mảng.
+In this case, binary search by `score` **is no longer valid**. Remedies depend on the API: remove the record and reinsert it in position, manage records via immutable values, or re-sort the array when needed. You must also consider ID index tables if the application maintains an external index alongside the array.
 
-Mảng chưa sắp không cần bảo toàn thứ tự khóa khi đổi `score`. Tuy nhiên, nó vẫn phải bảo đảm các bất biến ứng dụng khác như ID duy nhất, phạm vi giá trị hợp lệ hoặc quyền sở hữu đối tượng.
+An unsorted array does not need to preserve key order when `score` changes. However, it must still uphold other application invariants such as unique IDs, valid value ranges, or object ownership.
 
-## 8. Khi số phần tử rất lớn, thứ tự có đáng duy trì?
+## 8. When Element Count Is Very Large, Is Order Worth Maintaining?
 
-Giả sử có `n` giá trị, hệ thống thực hiện `q` truy vấn tìm khóa và `u` lần thêm/xóa:
+Suppose there are `n` values, and the system executes `q` key search queries and `u` insertions/deletions:
 
-- **Không sắp:** tìm mỗi lần O(n); thêm cuối O(1) khấu hao và xóa đã biết chỉ số có thể O(1) nếu chấp nhận đổi vị trí.
-- **Có sắp:** cần chi phí dựng/sắp ban đầu, tìm mỗi lần O(log n), nhưng phần lớn cập nhật bất kỳ có thể O(n) do dịch chuyển.
+- **Unsorted:** each search is O(n); end append is amortized O(1), and deletion at a known index can be O(1) if reordering is allowed.
+- **Sorted:** pays initial build/sort cost, each search is O(log n), yet most arbitrary updates can be O(n) due to shifting.
 
-Một mô hình đơn giản, chỉ để so sánh **độ lớn tiệm cận**, là:
+A simple model, purely to compare **asymptotic magnitude**, is:
 
 ```text
-Không sắp:
-    T ≈ O(n) xây dữ liệu + q × O(n) tìm
-        + u × O(1) cập nhật đã biết vị trí, được đổi thứ tự
+Unsorted:
+    T ≈ O(n) build + q × O(n) search
+        + u × O(1) update at known position, reordering allowed
 
-Có sắp:
-    T ≈ O(n log n) sắp ban đầu + q × O(log n) tìm
-        + u × O(n) chèn/xóa ở vị trí bất kỳ
+Sorted:
+    T ≈ O(n log n) initial sort + q × O(log n) search
+        + u × O(n) insert/delete at arbitrary position
 ```
 
-Ở đây `n` được xem gần như cố định để dễ nhìn xu hướng; trên thực tế `n` thay đổi qua các thao tác, cập nhật phải tính chi phí định vị phần tử, và một số cập nhật mảng chưa sắp có thể cần O(n) để tìm khóa. Những chi tiết này phải được thêm vào trước khi dùng mô hình để dự đoán hiệu năng.
+Here `n` is treated as roughly fixed to see the trend; in practice `n` varies across operations, updates must include the cost of locating the element, and some unsorted updates may need O(n) to find a key. Those details must be added before using the model to predict performance.
 
-**Lưu ý:** phân tích Big-O cho biết tốc độ tăng theo kích thước, không tự tạo ra một điểm hòa vốn chính xác. Bộ nhớ đệm CPU, kích thước phần tử, cách viết vòng lặp, cách tạo khóa, phân bố truy vấn và chính sách cấp phát có thể ảnh hưởng đến kết quả đo.
+**Note:** Big-O analysis describes growth rate with input size and does not by itself give an exact break-even point. CPU caches, element size, loop structure, key extraction, query distribution, and allocation policy all affect measured timings.
 
-### 8.1. Ba tình huống quyết định
+### 8.1. Three Decision Scenarios
 
-**Tình huống A — nhật ký sự kiện được ghi liên tục.** Dữ liệu cần giữ đúng thứ tự xảy ra và thường chỉ thêm cuối. Một mảng động chưa sắp theo *giá trị sự kiện* phù hợp; dùng `append` O(1) khấu hao. Từ “chưa sắp” không cho phép tự ý dùng swap-with-last để xóa một sự kiện khi việc giữ thứ tự thời gian là yêu cầu nghiệp vụ.
+**Scenario A — Continuously written event log.** Data must retain occurrence order and mostly appends at the end. An array unsorted by *event value* fits; use amortized O(1) `append`. Calling it "unsorted" does not permit arbitrarily using swap-with-last to delete an event when chronological order is a business requirement.
 
-**Tình huống B — bảng điểm cần truy vấn khoảng.** Các truy vấn như “liệt kê điểm từ 80 đến 90” xuất hiện rất thường xuyên, trong khi điểm chỉ cập nhật theo đợt. Mảng đã sắp theo điểm giúp tìm hai biên O(log n) và trả `k` kết quả O(k). Có thể gom thay đổi rồi trộn hoặc sắp lại theo lô.
+**Scenario B — Scoreboard needing range queries.** Queries like "list scores from 80 to 90" occur very frequently, while scores update only periodically. An array sorted by score finds both bounds in O(log n) and returns `k` results in O(k). Changes can be batched and merged or re-sorted periodically.
 
-**Tình huống C — tập các ID đang hoạt động với thêm/xóa liên tục.** Nếu không cần thứ tự và đã có ánh xạ ID → chỉ số, mảng chưa sắp hỗ trợ xóa bằng phần tử cuối O(1) sau khi tìm được vị trí, kèm cập nhật ánh xạ cho phần tử bị di chuyển. Nếu thường xuyên tìm ID mà **không có chỉ mục phụ**, chi phí tìm tuyến tính O(n) có thể là nút thắt.
+**Scenario C — Active ID set with continuous additions/removals.** If order is unneeded and an ID → index map exists, an unsorted array supports O(1) swap-with-last deletion once the index is found, alongside updating the moved element's map entry. If IDs are searched frequently **without a secondary index**, O(n) linear search can become the bottleneck.
 
-## 9. Khi nào cần cân nhắc cấu trúc dữ liệu khác?
+## 9. When to Consider Other Data Structures
 
-Mảng có thứ tự và không có thứ tự chỉ là hai lựa chọn trong thiết kế:
+Ordered and unordered arrays are just two design options:
 
-| Nhu cầu chính | Lựa chọn nên xem xét | Lý do |
+| Primary Need | Option to Consider | Reason |
 |---|---|---|
-| Truy cập theo chỉ số nhanh, bộ nhớ liên tục, duyệt tuần tự | Mảng hoặc mảng động | Truy cập theo chỉ số O(1); tận dụng tính cục bộ bộ nhớ. |
-| Tìm theo khóa rất nhiều, thường xuyên thêm/xóa, không cần thứ tự | Bảng băm | Tra cứu/thêm/xóa theo khóa thường O(1) kỳ vọng trong điều kiện phù hợp, đổi lại có chỉ mục băm và chi phí rehash. |
-| Duy trì thứ tự khóa, tìm kiếm và cập nhật đều thường xuyên | Cây tìm kiếm tự cân bằng | Các thao tác tìm/chèn/xóa theo khóa thường O(log n), tránh phải dịch chuyển cả mảng. |
-| Thường xuyên lấy phần tử nhỏ nhất/lớn nhất và thêm phần tử mới | Heap/hàng đợi ưu tiên | Truy cập đỉnh O(1), thêm/lấy đỉnh O(log n); không phù hợp để tìm khóa bất kỳ bằng O(log n) nếu không có chỉ mục thêm. |
-| Thêm/xóa tại nút đã biết với cấu trúc liên kết | Danh sách liên kết | Có thể đổi liên kết O(1) ở vị trí thích hợp; tra phần tử theo chỉ số thường O(n). |
-| Thao tác chỉ trên đầu/cuối theo LIFO/FIFO | Stack/queue/deque | Giao diện thao tác hẹp, dễ duy trì đúng thứ tự nghiệp vụ. |
-| Dữ liệu là quan hệ giữa nhiều đối tượng | Đồ thị | Danh sách kề/ma trận kề biểu diễn cạnh và đỉnh; lựa chọn tùy mật độ và truy vấn. |
+| Fast indexed access, contiguous memory, sequential scan | Array or dynamic array | O(1) indexed access; exploits memory locality. |
+| Heavy key lookups, frequent adds/deletes, no order needed | Hash table | Key lookup/insert/delete typically expected O(1) under suitable conditions, trading hash index and rehash cost. |
+| Maintain key order with frequent searches and updates | Self-balancing search tree | Key search/insert/delete typically O(log n), avoiding shifting the whole array. |
+| Repeatedly extract min/max and insert new elements | Heap / priority queue | Top access O(1), push/pop top O(log n); unsuitable for O(log n) arbitrary key search without extra indexing. |
+| Insert/delete at known node in a linked structure | Linked list | O(1) relinking at a known position; positional lookup is typically O(n). |
+| Operations restricted to ends under LIFO/FIFO | Stack / queue / deque | Narrow operation interface, easy to maintain business order. |
+| Data models relationships among many entities | Graph | Adjacency list / adjacency matrix represents edges and vertices; choice depends on density and queries. |
 
-Không phải cứ gặp “tìm kiếm nhanh” là cần sắp mảng. Nếu chỉ tra cứu chính xác bằng khóa và thay đổi thường xuyên, bảng băm có thể hợp lý hơn. Nếu cần vừa theo thứ tự vừa cập nhật nhanh, cây cân bằng có thể thích hợp. Ngược lại, mảng đã sắp rất hiệu quả khi đọc nhiều, nhất là truy vấn theo khoảng và truy cập tuần tự.
+"Fast search" does not automatically imply sorting an array. If only exact key lookups are needed under frequent mutations, a hash table may make more sense. If both order and fast updates are required, a balanced tree may fit. Conversely, a sorted array shines on read-heavy workloads, especially range queries and sequential scans.
 
-## 10. Một bài kiểm tra đầy đủ bằng Python
+## 10. A Complete Python Test Script
 
-Ví dụ sau gộp các thao tác cốt lõi: tìm tuyến tính trên mảng chưa sắp, tìm nhị phân trên mảng đã sắp, chèn giữ thứ tự và xóa đổi chỗ:
+The following example combines the core operations: linear search on an unsorted array, binary search on a sorted array, order-preserving sorted insertion, and swap-deletion:
 
 ```python
 from bisect import bisect_left, insort_left
@@ -448,7 +448,7 @@ def find_ordered(a: list[int], target: int) -> int:
 
 def delete_unordered_at(a: list[int], i: int) -> int:
     if not 0 <= i < len(a):
-        raise IndexError("index ngoài phạm vi")
+        raise IndexError("index out of range")
     removed = a[i]
     a[i] = a[-1]
     a.pop()
@@ -473,61 +473,61 @@ assert all(ordered[i] <= ordered[i + 1]
            for i in range(len(ordered) - 1))
 ```
 
-Trong hàm `delete_unordered_at`, trường hợp xóa chính phần tử cuối vẫn hoạt động: gán lại giá trị cuối cho chính nó rồi `pop()`. Không có yêu cầu duy trì thứ tự nên cách viết này hợp lệ.
+In `delete_unordered_at`, deleting the last element itself still works: it assigns the last value to itself and then calls `pop()`. With no order-preservation requirement, this is valid.
 
-Nếu cần dùng **chỉ mục ngoài** trỏ vào các vị trí trong `unordered`, sau mỗi lần hoán đổi phải cập nhật chỉ mục đó cho phần tử được chuyển. Các assertion trên kiểm tra kết quả một số thao tác cụ thể; chúng không thay thế cho việc xác minh hợp đồng API và bất biến trên mọi dữ liệu.
+If an **external index** points to positions in `unordered`, you must update that index for the moved element after every swap. The assertions above verify specific operation outcomes; they do not replace verifying the full API contract and invariants across all inputs.
 
-## 11. Những sai lầm dễ gặp
+## 11. Common Mistakes
 
-1. **Nhầm “không sắp xếp” với “không có thứ tự vị trí”.** Mảng chưa sắp vẫn có chỉ số và có thể phải giữ thứ tự thời gian khi duyệt.
-2. **Dùng binary search khi dữ liệu chưa được sắp.** Thuật toán dựa vào invariant tăng/giảm; thiếu tiền điều kiện thì kết quả không đáng tin.
-3. **Bỏ qua chi phí dịch chuyển khi chèn.** Tìm vị trí O(log n), nhưng `list.insert` có thể di chuyển O(n) phần tử.
-4. **Nói xóa mảng chưa sắp luôn O(1).** Chỉ đúng khi đã biết chỉ số và được phép thay bằng phần tử cuối; tìm chỉ số hoặc giữ thứ tự có thể O(n).
-5. **Không đặc tả xử lý khóa trùng.** Cần phân biệt một phần tử bất kỳ, phần tử đầu, phần tử cuối và toàn bộ phần tử trùng.
-6. **Đổi khóa sắp xếp qua bí danh.** Thay trường khóa có thể phá thứ tự mảng mà không hề gọi thao tác chèn/xóa.
-7. **Đánh đồng mảng cố định với mảng đã sắp.** Dung lượng và invariant sắp xếp là hai đặc tính khác nhau.
-8. **Không tính chi phí xây dựng lại.** Nếu cập nhật từng lô, chi phí sắp xếp và trộn có thể quyết định phương án phù hợp.
-9. **Quên bộ nhớ phụ.** `sorted(a)` tạo danh sách mới, trong khi `a.sort()` biến đổi danh sách hiện có; thuật toán sắp xếp nội bộ cũng có thể dùng bộ nhớ tạm.
-10. **Bỏ qua giới hạn của phương pháp so sánh.** Quy tắc so sánh khóa không nhất quán hoặc dữ liệu có giá trị không so sánh được sẽ ảnh hưởng tính đúng của sắp xếp và tìm nhị phân.
+1. **Confusing "unsorted" with "having no positional order".** An unsorted array still has indices and may need to preserve chronological order during traversal.
+2. **Using binary search when data is not sorted.** The algorithm depends on an ascending/descending invariant; without the precondition, results are unreliable.
+3. **Ignoring shifting cost during insertion.** Locating the spot is O(log n), yet `list.insert` may move O(n) elements.
+4. **Claiming unsorted array deletion is always O(1).** True only when the index is known and swap-with-last is allowed; finding the index or preserving order can be O(n).
+5. **Failing to specify duplicate-key handling.** Distinguish any match, first match, last match, and all matches.
+6. **Mutating a sort key via an alias.** Changing a key field can break array order without calling any insert/delete operation.
+7. **Equating a fixed array with a sorted array.** Capacity and sorting invariants are two distinct properties.
+8. **Forgetting rebuild costs.** When updating in batches, sorting and merging costs can dictate the better approach.
+9. **Forgetting auxiliary space.** `sorted(a)` creates a new list, whereas `a.sort()` mutates the existing list; internal sort algorithms may also use temporary memory.
+10. **Ignoring comparison limitations.** Inconsistent key comparators or incomparable values undermine the correctness of sorting and binary search.
 
-## 12. Tự kiểm tra
+## 12. Self-Check
 
-**Câu 1.** Mảng `[9, 2, 5, 1]` có “thứ tự” không?
+**Question 1.** Does the array `[9, 2, 5, 1]` have "order"?
 
-**Đáp án:** Có thứ tự **vị trí** theo các chỉ số, nhưng **không được sắp** tăng dần theo giá trị. Trong bài này nó là mảng “không có thứ tự” theo nghĩa *unsorted*.
+**Answer:** It has **positional** order by index, yet is **not sorted** ascending by value. In this lesson it is an "unordered" array in the sense of *unsorted*.
 
-**Câu 2.** Mảng có thứ tự chứa một triệu số. Vì sao tìm bằng binary search nhanh nhưng chèn một giá trị bất kỳ vẫn có thể chậm?
+**Question 2.** An ordered array holds one million numbers. Why is searching with binary search fast while inserting an arbitrary value can still be slow?
 
-**Đáp án:** Binary search bỏ một nửa khoảng mỗi bước, mất O(log n); chèn phải dịch các phần tử phía sau vị trí chèn, mất O(n) trường hợp xấu nhất.
+**Answer:** Binary search discards half the interval per step, taking O(log n); insertion must shift elements after the insertion point, taking O(n) in the worst case.
 
-**Câu 3.** Trong mảng chưa sắp, xóa bằng cách thay phần tử bị xóa bằng phần tử cuối tốn bao nhiêu nếu đã biết chỉ số?
+**Question 3.** In an unsorted array, how much does deleting by replacing the removed element with the last element cost once the index is known?
 
-**Đáp án:** O(1) trên mảng động hỗ trợ truy cập chỉ số và xóa cuối O(1). Nhưng phương pháp thay đổi thứ tự vị trí và không bao gồm chi phí tìm chỉ số ban đầu.
+**Answer:** O(1) on a dynamic array supporting indexed access and O(1) end pop. However, the method changes positional order and excludes the cost of initially locating the index.
 
-**Câu 4.** Khi có năm phần tử bằng 7 trong mảng đã sắp, tìm nhị phân đơn giản có đảm bảo trả về phần tử 7 đầu tiên không?
+**Question 4.** When there are five occurrences of 7 in a sorted array, does a naive binary search guarantee returning the first 7?
 
-**Đáp án:** Không nếu không đặc tả thuật toán tìm biên. Dùng `bisect_left` để tìm chỉ số đầu của nhóm, `bisect_right` để tìm vị trí ngay sau nhóm.
+**Answer:** No, unless a boundary-finding algorithm is specified. Use `bisect_left` to find the group's starting index, and `bisect_right` to find the position immediately after the group.
 
-**Câu 5.** Vì sao `sort` và `sorted` trong Python khác nhau đối với người đang giữ tham chiếu đến list?
+**Question 5.** Why do `sort` and `sorted` in Python differ for someone holding another reference to the list?
 
-**Đáp án:** `list.sort()` sửa danh sách tại chỗ nên mọi bí danh tham chiếu đến list thấy thứ tự mới; `sorted(list)` trả về list mới, còn list gốc không bị sửa.
+**Answer:** `list.sort()` mutates the list in place so all aliases referencing that list see the new order; `sorted(list)` returns a new list while leaving the original list unmodified.
 
-**Câu 6.** Có `n` bản ghi sắp theo điểm. Nếu sửa trực tiếp điểm của một bản ghi qua một tham chiếu khác, thuật toán binary search còn luôn đúng không?
+**Question 6.** There are `n` records sorted by score. If a record's score is mutated directly through another reference, will binary search still always be correct?
 
-**Đáp án:** Không. Trật tự sắp theo điểm có thể bị phá. Cần cập nhật qua API bảo toàn invariant hoặc xây lại cấu trúc phù hợp.
+**Answer:** No. Sorted order by score may be broken. Updates must go through an invariant-preserving API or rebuild the appropriate structure.
 
-**Câu 7.** Với nhiều truy vấn khoảng và rất ít lần thay đổi dữ liệu, nên xem xét loại mảng nào?
+**Question 7.** With many range queries and very rare data updates, which array organization should you consider?
 
-**Đáp án:** Mảng đã sắp vì tìm hai biên trong O(log n) và đọc `k` phần tử kết quả trong O(k); chi phí sắp ban đầu có thể được bù bằng nhiều truy vấn nhanh.
+**Answer:** An ordered array, because it finds both bounds in O(log n) and reads `k` result elements in O(k); the initial sorting cost can be amortized across many fast queries.
 
-**Câu 8.** Khi thêm một lô `k` phần tử vào mảng đã sắp dài `n`, cách nào giúp tránh O(kn + k²) lần dịch chuyển trường hợp xấu nhất?
+**Question 8.** When adding a batch of `k` elements to a sorted array of length `n`, what approach avoids O(kn + k²) worst-case shifts?
 
-**Đáp án:** Sắp riêng lô mới rồi trộn hai dãy đã sắp; thời gian O(k log k + n + k), đổi lại cần bộ nhớ cho kết quả trộn nếu tạo mảng mới.
+**Answer:** Sort the new batch separately and merge the two sorted sequences; time is O(k log k + n + k), trading memory for the merged result if creating a new array.
 
-## Ghi nhớ
+## Takeaways
 
-- **Mảng có thứ tự** duy trì quy tắc sắp xếp theo khóa; **mảng không có thứ tự** không duy trì quy tắc đó nhưng vẫn có chỉ số và có thể có thứ tự nghiệp vụ.
-- Trên mảng đã sắp, **tìm bằng binary search O(log n)**, truy vấn khoảng O(log n + k), nhưng **chèn/xóa bất kỳ thường O(n)** do phải dịch phần tử.
-- Trên mảng chưa sắp, **tìm theo giá trị O(n)**, thêm cuối O(1) khấu hao; **xóa O(1) theo chỉ số** chỉ khi được đổi vị trí bằng phần tử cuối.
-- Chi phí bộ nhớ dữ liệu thường O(n) ở cả hai cách; phải xét thêm `capacity` của mảng động, vùng nhớ tạm và chi phí xử lý hàng loạt.
-- Hãy chọn cách biểu diễn dựa trên **đặc tả thao tác**, tỷ lệ đọc/ghi, cách xử lý khóa trùng, invariant cần giữ và cả thời gian/bộ nhớ của toàn bộ vòng đời dữ liệu.
+- **Ordered arrays** maintain a sorting rule by key; **unordered arrays** do not maintain that rule yet still have indices and may carry business ordering.
+- On an ordered array, **binary search takes O(log n)** and range queries take O(log n + k), yet **arbitrary insertions/deletions are typically O(n)** due to element shifting.
+- On an unordered array, **value search is O(n)** and end append is amortized O(1); **O(1) deletion by index** applies only when swapping with the last element is permitted.
+- Data storage space is typically O(n) in both approaches; also consider dynamic array `capacity`, temporary buffers, and batch-processing costs.
+- Choose a representation based on **operation specifications**, read/write ratio, duplicate-key handling, invariants to preserve, and time/space costs across the full data lifecycle.

@@ -1,18 +1,18 @@
-# Khôi phục bất biến đỏ–đen sau khi chèn
+# Restoring Red–Black Invariants After Insertion
 
-**Cây đỏ–đen** (*red–black tree*) là một cây tìm kiếm nhị phân tự cân bằng. Mỗi nút mang một màu **đỏ** hoặc **đen**; các quy tắc màu giới hạn chiều cao của cây, nhờ đó tìm kiếm, chèn và xóa có chi phí **O(log n)** trong trường hợp xấu nhất. Khi chèn một khóa mới, ta vẫn đặt nó theo quy tắc BST, sau đó khôi phục các bất biến màu bằng **đổi màu (recoloring)** và **phép quay (rotation)**.
+A **red–black tree** is a self-balancing binary search tree. Each node carries a **red** or **black** color; the color rules bound tree height, giving search, insertion, and deletion an **O(log n)** worst-case cost. When inserting a new key, we still place it by BST rules, then restore the color invariants via **recoloring** and **rotations**.
 
-Bài thuộc chương **Cây tìm kiếm cân bằng** của module **COMPUTER_SCIENCE_DATA_STRUCTURES**. Trọng tâm là hiểu các bất biến đỏ–đen, lý do nút mới được tô đỏ, nhận diện **cha – ông – chú**, phân biệt ba trường hợp sửa lỗi và các trường hợp đối xứng, rồi cài đặt thuật toán bằng stack của con trỏ cha thay vì đệ quy. Ta cũng chứng minh chiều cao O(log n), phân tích số phép quay và kiểm thử các chuỗi chèn thường gây lỗi.
+This lesson belongs to the **Balanced Search Trees** chapter of the **COMPUTER_SCIENCE_DATA_STRUCTURES** module. The focus is understanding red–black invariants, why new nodes are colored red, identifying **parent – grandparent – uncle**, distinguishing the three repair cases and their symmetric counterparts, and implementing the algorithm using parent pointers instead of recursion. We also prove O(log n) height, analyze rotation counts, and test insertion sequences that commonly expose bugs.
 
-## 1. Vì sao cần cây đỏ–đen?
+## 1. Why Do We Need Red–Black Trees?
 
-BST thông thường lưu khóa theo quy tắc:
+A plain BST stores keys according to the rule:
 
-- Khóa trong cây con trái nhỏ hơn khóa nút.
-- Khóa trong cây con phải lớn hơn khóa nút.
-- Hai cây con cũng phải là BST.
+- Keys in the left subtree are less than the node's key.
+- Keys in the right subtree are greater than the node's key.
+- Both subtrees must also be BSTs.
 
-Nếu chèn khóa theo thứ tự tăng dần vào BST thường, cây có thể lệch thành một dây:
+If keys are inserted in ascending order into a plain BST, the tree can skew into a chain:
 
 ~~~text
 1
@@ -26,23 +26,23 @@ Nếu chèn khóa theo thứ tự tăng dần vào BST thường, cây có thể
         5
 ~~~
 
-Khi đó chiều cao **h = n**. Tìm kiếm một khóa ở cuối dây có thể cần O(n) bước, giống tìm trong danh sách liên kết.
+Then height **h = n**. Searching for a key at the end of the chain can require O(n) steps, much like searching a linked list.
 
-Cây đỏ–đen bổ sung các quy tắc màu để bảo đảm đường từ gốc tới lá không thể quá dài so với các đường khác. Nó không nhất thiết cân bằng hoàn hảo như cây AVL, nhưng giữ chiều cao trong **O(log n)** mà chỉ cần số phép quay nhỏ khi chèn.
+A red–black tree adds color rules so that no root-to-leaf path can become disproportionately longer than any other. It does not stay as tightly balanced as an AVL tree, yet keeps height within **O(log n)** while needing only a small number of rotations on insertion.
 
-## 2. Năm bất biến đỏ–đen
+## 2. Five Red–Black Invariants
 
-Một cây đỏ–đen là BST đồng thời thỏa năm tính chất:
+A red–black tree is a BST that simultaneously satisfies five properties:
 
-1. Mỗi nút là **đỏ** hoặc **đen**.
-2. **Gốc luôn đen.**
-3. Mọi lá NIL (nút lá giả/thiếu con) đều **đen**.
-4. Nếu một nút đỏ thì **các con của nó phải đen**. Nói cách khác, không có hai nút đỏ liên tiếp trên một đường đi.
-5. Với mỗi nút, mọi đường đi từ nút đó tới một lá NIL hậu duệ đều có **cùng số nút đen**.
+1. Every node is **red** or **black**.
+2. **The root is always black.**
+3. Every NIL leaf (dummy/missing-child leaf) is **black**.
+4. If a node is red, **its children must be black**. In other words, there are no two consecutive red nodes on a path.
+5. For every node, all paths from that node to descendant NIL leaves contain the **same number of black nodes**.
 
-Tính chất 5 thường được gọi là **black-height** (*chiều cao đen*). Trong bài này, khi đếm trên đường từ một nút tới NIL, ta xét số nút đen thật nằm sau nút đó; NIL cũng đen và được tính nhất quán ở mọi đường.
+Property 5 is commonly called **black-height**. In this lesson, when counting along a path from a node to NIL, we consider the real black nodes below that node; NIL is also black and counted consistently on every path.
 
-Ví dụ:
+Example:
 
 ~~~text
                   8(B)
@@ -51,40 +51,40 @@ Ví dụ:
              /   \     /   \
            2(B) 6(B) 10(B) 14(B)
 
-Các nút NIL bên dưới những nút lá đều màu đen.
-Không có cạnh nối hai nút đỏ.
-Mỗi đường từ gốc đến NIL có cùng số nút đen.
+NIL nodes below these leaves are all black.
+No edge connects two red nodes.
+Every path from root to NIL has the same number of black nodes.
 ~~~
 
-Ký hiệu **B** là black/đen, **R** là red/đỏ. Nút NIL không phải khóa dữ liệu; nó biểu diễn vị trí con rỗng để các quy tắc màu được phát biểu thống nhất.
+Here **B** stands for black and **R** for red. NIL nodes are not data keys; they represent empty child positions so color rules can be stated uniformly.
 
-**Lưu ý:** ngoài năm tính chất màu, cây vẫn phải giữ **bất biến thứ tự BST**. Recoloring và rotation không được làm mất thứ tự khóa.
+**Note:** besides the five color properties, the tree must still keep the **BST ordering invariant**. Recoloring and rotation must never break key ordering.
 
-## 3. Vì sao chèn nút mới màu đỏ?
+## 3. Why Insert the New Node Colored Red?
 
-Khi chèn khóa k, ta tìm vị trí như BST bình thường và gắn một nút mới vào vị trí NIL. Hai con của nút mới là NIL đen.
+When inserting key k, we find its slot like in an ordinary BST and attach a new node at a NIL position. Both children of the new node are black NILs.
 
-Tại sao mặc định tô **đỏ**?
+Why color it **red** by default?
 
-- Nếu chèn nút mới màu **đen**, đường từ tổ tiên tới NIL đi qua vị trí vừa chèn sẽ tăng thêm một nút đen.
-- Các đường khác không đi qua vị trí đó vẫn giữ số nút đen cũ.
-- Điều này có thể phá bất biến **black-height** ngay lập tức.
+- If the new node is colored **black**, paths from ancestors to NIL passing through the new site gain one extra black node.
+- Other paths not passing through that site keep their old black-node count.
+- This can immediately break the **black-height** invariant.
 
-Nếu chèn nút mới màu **đỏ**, số nút đen trên các đường không đổi. Ta chỉ có thể tạo ra một lỗi: **nút mới đỏ có cha đỏ**, vi phạm tính chất 4.
+If the new node is colored **red**, black-node counts along paths stay unchanged. We can introduce only one potential violation: **a red new node with a red parent**, breaking property 4.
 
-Vì vậy thuật toán có chiến lược:
+Hence the algorithm's strategy is:
 
-> **Chèn đỏ để giữ black-height, rồi sửa xung đột đỏ–đỏ bằng đổi màu và quay.**
+> **Insert red to preserve black-height, then fix red–red conflicts via recoloring and rotation.**
 
-Trường hợp ngoại lệ dễ hiểu là cây rỗng: nút mới trở thành gốc. Sau sửa lỗi, gốc được tô đen để khôi phục tính chất 2.
+The straightforward exception is an empty tree: the new node becomes the root. After fixup, the root is colored black to restore property 2.
 
-## 4. Xác định cha, ông và chú
+## 4. Identifying Parent, Grandparent, and Uncle
 
-Giả sử nút vừa chèn hoặc nút đang được sửa là **z**:
+Let **z** be the newly inserted node or the node currently being fixed:
 
-- **p = z.parent**: cha của z.
-- **g = p.parent**: ông của z.
-- **u**: chú của z, tức nút con còn lại của g, không phải p.
+- **p = z.parent**: parent of z.
+- **g = p.parent**: grandparent of z.
+- **u**: uncle of z, meaning the other child of g that is not p.
 
 ~~~text
                  g
@@ -93,47 +93,47 @@ Giả sử nút vừa chèn hoặc nút đang được sửa là **z**:
               /
              z
 
-g = ông
-p = cha
-u = chú
-z = nút đang xét
+g = grandparent
+p = parent
+u = uncle
+z = node under inspection
 ~~~
 
-Nếu p là con trái của g thì u là con phải của g; nếu p là con phải thì u là con trái. Khi p đỏ, g chắc chắn tồn tại và phải đen trong một cây trước khi chèn hợp lệ: gốc ban đầu đen, và không có hai nút đỏ liên tiếp.
+If p is the left child of g, then u is the right child of g; if p is the right child, u is the left child. When p is red, g must exist and must be black in a previously valid tree: the root is initially black, and there are no two consecutive red nodes.
 
-Mọi phép sửa đều xét màu của **u** và vị trí tương đối của **z** so với p, g. Ta có ba trường hợp chính ở phía p là con trái; phía còn lại là hình đối xứng.
+Every repair examines the color of **u** and the relative position of **z** with respect to p and g. There are three main cases when p is a left child; the other side is their mirror image.
 
-## 5. Ba trường hợp sửa lỗi: nhìn tổng thể
+## 5. Three Fixup Cases: Big Picture
 
-Giả sử **p là con trái của g**:
+Assume **p is the left child of g**:
 
-| Trường hợp | Màu chú u | Vị trí z | Hành động |
+| Case | Uncle u color | Position of z | Action |
 | --- | --- | --- | --- |
-| **1. Chú đỏ** | Đỏ | Bất kỳ | Đổi p và u thành đen, g thành đỏ; chuyển z lên g và tiếp tục |
-| **2. Chú đen, nút trong** | Đen (NIL cũng đen) | z là con phải của p | Quay trái tại p để biến thành trường hợp 3 |
-| **3. Chú đen, nút ngoài** | Đen | z là con trái của p | Đổi màu p/g rồi quay phải tại g |
+| **1. Red uncle** | Red | Any | Color p and u black, g red; move z up to g and continue |
+| **2. Black uncle, inner node** | Black (NIL is also black) | z is right child of p | Left-rotate at p to turn into Case 3 |
+| **3. Black uncle, outer node** | Black | z is left child of p | Recolor p/g then right-rotate at g |
 
-Nếu p là con phải của g, đổi trái ↔ phải và quay trái ↔ phải.
+If p is the right child of g, swap left ↔ right and left-rotate ↔ right-rotate.
 
-**NIL được xem là chú đen.** Vì vậy thuật toán không cần nhánh riêng cho trường hợp chú không tồn tại.
+**NIL counts as a black uncle.** Thus the algorithm needs no separate branch for a missing uncle.
 
-## 6. Trường hợp 1: cha đỏ và chú đỏ
+## 6. Case 1: Red Parent and Red Uncle
 
-Khi **p đỏ và u đỏ**, g phải đen. Ta đổi màu:
+When **p is red and u is red**, g must be black. We recolor:
 
-- p → đen.
-- u → đen.
-- g → đỏ.
+- p → black.
+- u → black.
+- g → red.
 
 ~~~text
-Trước:
+Before:
                   g(B)
                  /    \
                p(R)   u(R)
                /
              z(R)
 
-Sau:
+After:
                   g(R)
                  /    \
                p(B)   u(B)
@@ -141,22 +141,22 @@ Sau:
              z(R)
 ~~~
 
-Tại sao cách này đúng?
+Why does this work?
 
-- Hai nhánh đi qua p và u đều nhận thêm một nút đen (p/u đổi từ đỏ sang đen).
-- g đổi từ đen sang đỏ, nên mỗi đường từ g xuống NIL giữ nguyên tổng số nút đen.
-- Quan hệ BST không đổi vì không có liên kết con nào bị xoay.
+- Both branches through p and u gain one black node (p/u change from red to black).
+- g changes from black to red, so every path from g down to NIL keeps the same total black-node count.
+- BST relationships are unchanged because no child links are rotated.
 
-Tuy nhiên, g có thể đang có cha đỏ. Vì vậy lỗi đỏ–đỏ có thể **đẩy lên một tầng**. Ta đặt **z = g** và lặp lại kiểm tra với cha mới.
+However, g might have a red parent. So the red–red conflict can be **pushed up one level**. We set **z = g** and repeat the check with the new parent.
 
-Nếu g là gốc, vòng lặp kết thúc khi không còn cha đỏ; bước cuối cùng tô gốc đen.
+If g is the root, the loop ends once there is no red parent; the final step colors the root black.
 
-## 7. Trường hợp 2: chú đen, nút trong
+## 7. Case 2: Black Uncle, Inner Node
 
-Giả sử p là con trái của g, u đen và z là **con phải của p**:
+Suppose p is the left child of g, u is black, and z is the **right child of p**:
 
 ~~~text
-Trước:
+Before:
                   g(B)
                  /    \
                p(R)   u(B)
@@ -164,10 +164,10 @@ Trước:
                   z(R)
 ~~~
 
-Đây là cấu hình **trái–phải (LR)**. Ta quay trái tại p:
+This is a **left–right (LR)** configuration. We left-rotate at p:
 
 ~~~text
-Sau khi quay trái tại p:
+After left-rotating at p:
                   g(B)
                  /    \
                z(R)   u(B)
@@ -175,16 +175,16 @@ Sau khi quay trái tại p:
             p(R)
 ~~~
 
-Lúc này z nằm ở vị trí **con trái của g**, tức đã chuyển thành cấu hình nút ngoài của trường hợp 3.
+Now z sits as the **left child** along the left chain from g, having converted into the outer-node configuration of Case 3.
 
-**Chưa sửa xong chỉ bằng phép quay này.** Trường hợp 2 là bước chuẩn hóa hình dạng; ngay sau đó phải thực hiện đổi màu và quay tại g theo trường hợp 3.
+**This rotation alone does not finish the fix.** Case 2 is a shape-normalizing step; immediately afterward, we must recolor and rotate at g according to Case 3.
 
-## 8. Trường hợp 3: chú đen, nút ngoài
+## 8. Case 3: Black Uncle, Outer Node
 
-Vẫn giả sử p là con trái của g và u đen. Khi z là **con trái của p**, cấu hình là **trái–trái (LL)**:
+Still assuming p is the left child of g and u is black. When z is the **left child of p**, the shape is **left–left (LL)**:
 
 ~~~text
-Trước:
+Before:
                   g(B)
                  /    \
                p(R)   u(B)
@@ -192,14 +192,14 @@ Trước:
              z(R)
 ~~~
 
-Thực hiện:
+Perform:
 
-1. Tô p thành **đen**.
-2. Tô g thành **đỏ**.
-3. **Quay phải tại g**.
+1. Color p **black**.
+2. Color g **red**.
+3. **Right-rotate at g**.
 
 ~~~text
-Sau:
+After:
                   p(B)
                  /    \
                z(R)   g(R)
@@ -207,20 +207,20 @@ Sau:
                     ...
 ~~~
 
-Nút p trở thành gốc của vùng cây vừa sửa. Đường đi qua p trước đây có một nút đỏ; sau đổi màu p thành đen, các đường đi qua g có g đổi từ đen sang đỏ. Phép quay giữ nguyên tập khóa và thứ tự inorder, còn số nút đen trên mỗi đường vẫn bằng nhau.
+Node p becomes the root of the repaired tree region. Paths through p previously had a red node; after coloring p black, paths through g have g changed from black to red. The rotation preserves the key set and inorder sequence, and black-node counts along every path remain equal.
 
-Sau trường hợp 3, không còn lỗi đỏ–đỏ tại vùng đó và thuật toán kết thúc; cuối cùng vẫn ép root thành đen.
+After Case 3, no red–red conflict remains in that region and the algorithm terminates; at the end, the root is forced black.
 
-## 9. Ba trường hợp đối xứng ở phía phải
+## 9. Three Symmetric Cases on the Right Side
 
-Nếu p là **con phải của g**, ta dùng hình ảnh phản chiếu:
+If p is the **right child of g**, we use the mirror image:
 
-| Phía p | Phía u | Vị trí z | Chuẩn hóa | Kết thúc |
+| Side of p | Side of u | Position of z | Normalization | Completion |
 | --- | --- | --- | --- | --- |
-| p là con phải | u là con trái | z là con trái của p (RL) | Quay phải tại p | Đổi p đen, g đỏ; quay trái tại g |
-| p là con phải | u là con trái | z là con phải của p (RR) | Không cần quay chuẩn hóa | Đổi p đen, g đỏ; quay trái tại g |
+| p is right child | u is left child | z is left child of p (RL) | Right-rotate at p | Color p black, g red; left-rotate at g |
+| p is right child | u is left child | z is right child of p (RR) | No normalization rotation | Color p black, g red; left-rotate at g |
 
-Với chú đỏ, quy tắc recolor vẫn giống hệt:
+With a red uncle, the recolor rule is identical:
 
 ~~~text
                  g(B)
@@ -237,21 +237,21 @@ Recolor:
                        z(R)
 ~~~
 
-Chuyển z = g và tiếp tục. **Không đổi quy tắc màu của trường hợp 1** chỉ vì p nằm bên phải; chỉ các hướng quay ở trường hợp 2 và 3 bị đảo.
+Move z = g and continue. **Do not alter the Case 1 color rule** just because p is on the right; only the rotation directions in Cases 2 and 3 reverse.
 
-## 10. Bốn hình dạng LL, LR, RL, RR
+## 10. Four Shapes: LL, LR, RL, RR
 
-Các tên này mô tả đường đi từ g xuống z:
+These names describe the path from g down to z:
 
 ~~~text
-LL (trái, trái)        LR (trái, phải)
+LL (left, left)        LR (left, right)
        g                     g
       /                     /
      p                     p
     /                       \
    z                         z
 
-RL (phải, trái)       RR (phải, phải)
+RL (right, left)       RR (right, right)
    g                         g
     \                         \
      p                         p
@@ -259,23 +259,23 @@ RL (phải, trái)       RR (phải, phải)
    z                             z
 ~~~
 
-Khi chú đen:
+When the uncle is black:
 
-- **LL:** đổi màu p/g, quay phải tại g.
-- **LR:** quay trái tại p, rồi đổi màu p/g theo nút mới và quay phải tại g.
-- **RR:** đổi màu p/g, quay trái tại g.
-- **RL:** quay phải tại p, rồi đổi màu và quay trái tại g.
+- **LL:** recolor p/g, right-rotate at g.
+- **LR:** left-rotate at p, then recolor p/g per the new node positions and right-rotate at g.
+- **RR:** recolor p/g, left-rotate at g.
+- **RL:** right-rotate at p, then recolor and left-rotate at g.
 
-Đây là cách nhìn quen thuộc từ AVL, nhưng **quy tắc đỏ–đen còn xét màu chú**. Không được chọn phép quay chỉ dựa vào hình dạng LL/LR/RL/RR mà bỏ qua màu của u.
+This looks familiar from AVL, yet **red–black rules also check the uncle's color**. Never pick a rotation purely from LL/LR/RL/RR shape while ignoring the color of u.
 
-## 11. Phép quay trái và quay phải bảo toàn thứ tự BST
+## 11. Left and Right Rotations Preserve BST Order
 
-### Quay trái tại x
+### Left Rotation at x
 
-Giả sử y = x.right:
+Let y = x.right:
 
 ~~~text
-Trước:                     Sau:
+Before:                    After:
 
        x                         y
       / \                       / \
@@ -284,20 +284,20 @@ Trước:                     Sau:
        β   γ                 α   β
 ~~~
 
-Thứ tự inorder trước và sau đều là:
+Inorder sequence before and after is:
 
 \[
 \alpha,\ x,\ \beta,\ y,\ \gamma.
 \]
 
-Vì mọi khóa trong β lớn hơn x và nhỏ hơn y, việc đưa β thành cây con phải của x vẫn giữ đúng bất biến BST.
+Because every key in β is greater than x and less than y, making β the right subtree of x preserves the BST invariant.
 
-### Quay phải tại y
+### Right Rotation at y
 
-Đây là phép đối xứng:
+This is the symmetric operation:
 
 ~~~text
-Trước:                     Sau:
+Before:                    After:
 
          y                       x
         / \                     / \
@@ -306,27 +306,27 @@ Trước:                     Sau:
      α   β                       β   γ
 ~~~
 
-Inorder vẫn là:
+Inorder remains:
 
 \[
 \alpha,\ x,\ \beta,\ y,\ \gamma.
 \]
 
-**Rotation thay đổi liên kết cha–con, không thay đổi thứ tự khóa.** Đây là lý do có thể dùng rotation để khôi phục màu mà vẫn giữ cấu trúc tìm kiếm.
+**Rotations alter parent–child links, not key order.** That is why rotations can be used to restore color properties while keeping the search structure valid.
 
-## 12. Cập nhật con trỏ khi quay
+## 12. Updating Pointers During Rotation
 
-Một phép quay đúng phải cập nhật đầy đủ:
+A correct rotation must completely update:
 
-1. Tham chiếu con của nút x.
-2. Tham chiếu cha của cây con β nếu β không phải NIL.
-3. Cha của nút được nâng lên.
-4. Con trái/phải của cha cũ hoặc gốc cây.
-5. Quan hệ cha–con giữa x và y sau quay.
+1. Child reference of node x.
+2. Parent reference of subtree β if β is not NIL.
+3. Parent of the promoted node.
+4. Left/right child of the old parent or tree root.
+5. Parent–child relationship between x and y after rotation.
 
-Nếu quên cập nhật một trong các liên kết này, cây có thể mất nhánh, có con trỏ cha sai hoặc tạo chu trình.
+Forgetting to update any of these links can drop a branch, leave stale parent pointers, or create cycles.
 
-Ví dụ quay trái tại x:
+Example left rotation at x:
 
 ~~~text
 y = x.right
@@ -346,15 +346,15 @@ y.left = x
 x.parent = y
 ~~~
 
-NIL là một sentinel đen dùng chung. Không cần cập nhật parent của NIL khi chuyển β nếu β là NIL, miễn là những thuật toán hiện tại không dựa vào parent của NIL trong tình huống đó. Trong cài đặt xóa đỏ–đen, quy tắc sentinel có thể cần được thiết kế rộng hơn.
+NIL is a shared black sentinel. There is no need to update NIL's parent when moving β if β is NIL, provided current algorithms do not rely on NIL's parent in that situation. In a red–black deletion implementation, sentinel rules may need broader care.
 
-## 13. Mã giả fix-up chuẩn
+## 13. Standard Fixup Pseudocode
 
-Thuật toán sau dùng quy ước:
+The algorithm below uses the conventions:
 
-- NIL có màu đen.
-- Mỗi nút có parent, left, right, key và color.
-- left_rotate(x) và right_rotate(x) đã cập nhật gốc cùng mọi con trỏ.
+- NIL is black.
+- Each node has parent, left, right, key, and color.
+- left_rotate(x) and right_rotate(x) update root and all pointers.
 
 ~~~text
 insert_fixup(z):
@@ -396,11 +396,11 @@ insert_fixup(z):
     root.color = BLACK
 ~~~
 
-**Điểm cần chú ý:** trong trường hợp 2, biến z được cập nhật thành cha cũ trước khi quay. Sau phép quay, các tham chiếu z.parent và z.parent.parent đã thay đổi; dùng lại các biến cũ mà không hiểu trạng thái mới là lỗi phổ biến.
+**Watch out:** in Case 2, variable z is reassigned to the old parent before rotating. After the rotation, z.parent and z.parent.parent references have changed; reusing old variables without understanding the updated state is a common bug.
 
-## 14. Cài đặt Python: sentinel NIL và nút
+## 14. Python Implementation: NIL Sentinel and Node
 
-Ta dùng một sentinel NIL duy nhất cho mọi vị trí con rỗng. Nó luôn đen và có left/right trỏ lại chính nó để việc kiểm tra màu của chú không cần nhánh None.
+We use a single NIL sentinel for all empty child positions. It is always black and has left/right pointing back to itself so checking the uncle's color never needs a None branch.
 
 ~~~python
 RED = "RED"
@@ -431,17 +431,17 @@ class RedBlackTree:
         return self._size
 ~~~
 
-**Không trộn None và NIL** trong cùng một cây. Nếu thuật toán so màu của con/chú mà một số nhánh là None, truy cập thuộc tính color sẽ lỗi. Sentinel giúp mọi con thiếu đều có màu BLACK thống nhất.
+**Do not mix None and NIL** in the same tree. If the algorithm reads a child/uncle's color while some branches are None, accessing the color attribute will crash. A sentinel ensures every missing child consistently has color BLACK.
 
-## 15. Cài đặt hai phép quay
+## 15. Implementing the Two Rotations
 
-Đặt hai phương thức sau bên trong lớp RedBlackTree:
+Place these two methods inside class RedBlackTree:
 
 ~~~python
 def _left_rotate(self, x):
     y = x.right
     if y is self.nil:
-        raise ValueError("Không thể quay trái khi không có con phải")
+        raise ValueError("Cannot rotate left without a right child")
 
     x.right = y.left
     if y.left is not self.nil:
@@ -462,7 +462,7 @@ def _left_rotate(self, x):
 def _right_rotate(self, y):
     x = y.left
     if x is self.nil:
-        raise ValueError("Không thể quay phải khi không có con trái")
+        raise ValueError("Cannot rotate right without a left child")
 
     y.left = x.right
     if x.right is not self.nil:
@@ -480,25 +480,25 @@ def _right_rotate(self, y):
     y.parent = x
 ~~~
 
-Đây là **thân phương thức**, được thụt lề bên trong class RedBlackTree. Mỗi phép quay chỉ cập nhật một số liên kết cố định, nên thời gian **O(1)**.
+These are **method bodies**, indented inside class RedBlackTree. Each rotation updates only a constant number of links, taking **O(1)** time.
 
-Sau quay:
+After rotation:
 
-- Gốc cây con có thể thay đổi.
-- Nếu quay tại root, thuộc tính self.root phải cập nhật.
-- Mọi con trỏ parent của nút thật phải trỏ ngược về đúng cha.
-- Các con trỏ NIL được dùng làm sentinel chung và không bị xem như nút dữ liệu.
+- The subtree root may change.
+- If rotated at root, attribute self.root must update.
+- All parent pointers of real nodes must point back to the right parent.
+- NIL pointers serve as the shared sentinel and are not treated as data nodes.
 
-## 16. Cài đặt chèn và sửa lỗi
+## 16. Implementing Insertion and Fixup
 
-Thêm các phương thức sau vào RedBlackTree:
+Add the following methods to RedBlackTree:
 
 ~~~python
 def insert(self, key):
     parent = self.nil
     current = self.root
 
-    # Tìm vị trí như BST và xử lý khóa trùng.
+    # Find position like a BST and handle duplicate keys.
     while current is not self.nil:
         parent = current
         if key < current.key:
@@ -532,18 +532,18 @@ def _insert_fixup(self, z):
             uncle = z.parent.parent.right
 
             if uncle.color == RED:
-                # Case 1: cha và chú cùng đỏ.
+                # Case 1: parent and uncle are both red.
                 z.parent.color = BLACK
                 uncle.color = BLACK
                 z.parent.parent.color = RED
                 z = z.parent.parent
             else:
                 if z is z.parent.right:
-                    # Case 2: nút trong LR -> chuẩn hóa thành LL.
+                    # Case 2: inner node LR -> normalize to LL.
                     z = z.parent
                     self._left_rotate(z)
 
-                # Case 3: nút ngoài LL.
+                # Case 3: outer node LL.
                 z.parent.color = BLACK
                 z.parent.parent.color = RED
                 self._right_rotate(z.parent.parent)
@@ -552,18 +552,18 @@ def _insert_fixup(self, z):
             uncle = z.parent.parent.left
 
             if uncle.color == RED:
-                # Case 1 đối xứng.
+                # Case 1 mirror.
                 z.parent.color = BLACK
                 uncle.color = BLACK
                 z.parent.parent.color = RED
                 z = z.parent.parent
             else:
                 if z is z.parent.left:
-                    # Case 2 đối xứng: RL -> RR.
+                    # Case 2 mirror: RL -> RR.
                     z = z.parent
                     self._right_rotate(z)
 
-                # Case 3 đối xứng RR.
+                # Case 3 mirror RR.
                 z.parent.color = BLACK
                 z.parent.parent.color = RED
                 self._left_rotate(z.parent.parent)
@@ -572,15 +572,15 @@ def _insert_fixup(self, z):
     self.root.parent = self.nil
 ~~~
 
-Để ghép thành một lớp hoàn chỉnh, các phương thức này dùng chung self.nil, self.root, _left_rotate, _right_rotate đã định nghĩa ở trên. **Không tạo sentinel mới cho từng nút**: tất cả vị trí con rỗng phải cùng dùng một sentinel đen.
+When assembled into one complete class, these methods share self.nil, self.root, _left_rotate, and _right_rotate defined above. **Do not create a separate sentinel per node**: all empty child slots must share one black sentinel.
 
-### Quy ước khóa trùng trong ví dụ
+### Duplicate Key Policy in the Example
 
-Nếu tìm thấy khóa tương đương, mã tăng count rồi trả về nút hiện có. Không tạo nút đỏ mới, không tăng _size, không chạy fix-up vì **cấu trúc cây không đổi**. _size ở đây đếm số khóa phân biệt; tổng số lần xuất hiện là tổng các count.
+If an equivalent key is found, the code increments count and returns the existing node. No new red node is created, _size is not incremented, and fixup is not run because **the tree structure did not change**. Here _size counts distinct keys; total occurrences equal the sum of counts.
 
-## 17. Một cài đặt hoàn chỉnh để tham khảo
+## 17. Complete Reference Implementation
 
-Các đoạn trước giới thiệu từng phần để làm rõ ý tưởng. Dưới đây là phiên bản ghép thành một lớp có thể dùng như một ví dụ độc lập. Nó hỗ trợ **chèn**, **cập nhật count khi khóa trùng**, **duyệt inorder** và **kiểm tra các bất biến**. Phần xóa không nằm trong phạm vi bài này.
+The previous snippets introduced pieces separately to clarify each idea. Below is the combined version in a standalone class. It supports **insertion**, **count updates on duplicates**, **inorder traversal**, and **invariant validation**. Deletion is outside the scope of this lesson.
 
 ~~~python
 RED = "RED"
@@ -613,7 +613,7 @@ class RedBlackTree:
     def _left_rotate(self, x):
         y = x.right
         if y is self.nil:
-            raise ValueError("Không thể quay trái khi không có con phải")
+            raise ValueError("Cannot rotate left without a right child")
 
         x.right = y.left
         if y.left is not self.nil:
@@ -633,7 +633,7 @@ class RedBlackTree:
     def _right_rotate(self, y):
         x = y.left
         if x is self.nil:
-            raise ValueError("Không thể quay phải khi không có con trái")
+            raise ValueError("Cannot rotate right without a left child")
 
         y.left = x.right
         if x.right is not self.nil:
@@ -734,17 +734,17 @@ class RedBlackTree:
 
     def validate(self):
         if self.nil.color != BLACK:
-            raise AssertionError("NIL phải màu đen")
+            raise AssertionError("NIL must be black")
         if self.nil.left is not self.nil or self.nil.right is not self.nil:
-            raise AssertionError("NIL phải trỏ về chính nó ở hai phía")
+            raise AssertionError("NIL must point to itself on both sides")
         if self.root is self.nil:
             if self._size != 0:
-                raise AssertionError("Size sai với cây rỗng")
+                raise AssertionError("Size wrong for empty tree")
             return True
         if self.root.parent is not self.nil:
-            raise AssertionError("Gốc phải có parent là NIL")
+            raise AssertionError("Root must have NIL as parent")
         if self.root.color != BLACK:
-            raise AssertionError("Gốc phải màu đen")
+            raise AssertionError("Root must be black")
 
         seen = set()
         black_height = {id(self.nil): 1}
@@ -758,27 +758,27 @@ class RedBlackTree:
             if not expanded:
                 node_id = id(node)
                 if node_id in seen:
-                    raise AssertionError("Có chu trình hoặc nút được chia sẻ")
+                    raise AssertionError("Cycle or shared node detected")
                 seen.add(node_id)
 
                 if node.color not in (RED, BLACK):
-                    raise AssertionError("Màu nút không hợp lệ")
+                    raise AssertionError("Invalid node color")
                 if lower is not UNBOUNDED and not lower < node.key:
-                    raise AssertionError("Vi phạm cận dưới BST")
+                    raise AssertionError("BST lower bound violated")
                 if upper is not UNBOUNDED and not node.key < upper:
-                    raise AssertionError("Vi phạm cận trên BST")
+                    raise AssertionError("BST upper bound violated")
                 if node.count <= 0:
-                    raise AssertionError("Count phải dương")
+                    raise AssertionError("Count must be positive")
 
                 if node.left is not self.nil and node.left.parent is not node:
-                    raise AssertionError("Parent của con trái sai")
+                    raise AssertionError("Left child's parent is wrong")
                 if node.right is not self.nil and node.right.parent is not node:
-                    raise AssertionError("Parent của con phải sai")
+                    raise AssertionError("Right child's parent is wrong")
 
                 if node.color == RED:
                     if (node.left.color == RED
                             or node.right.color == RED):
-                        raise AssertionError("Có hai nút đỏ liên tiếp")
+                        raise AssertionError("Two consecutive red nodes")
 
                 stack.append((node, lower, upper, True))
                 stack.append((node.right, node.key, upper, False))
@@ -787,13 +787,13 @@ class RedBlackTree:
                 left_bh = black_height[id(node.left)]
                 right_bh = black_height[id(node.right)]
                 if left_bh != right_bh:
-                    raise AssertionError("Black-height hai nhánh khác nhau")
+                    raise AssertionError("Black-heights of branches differ")
                 black_height[id(node)] = (
                     left_bh + (1 if node.color == BLACK else 0)
                 )
 
         if len(seen) != self._size:
-            raise AssertionError("Size không khớp số nút phân biệt")
+            raise AssertionError("Size does not match distinct node count")
         return True
 
 
@@ -806,84 +806,84 @@ assert list(tree.iter_inorder()) == [1, 5, 7, 10, 20, 30, 40, 50]
 
 tree.insert(7)
 assert list(tree.iter_inorder()) == [1, 5, 7, 7, 10, 20, 30, 40, 50]
-assert len(tree) == 8  # Số khóa phân biệt.
+assert len(tree) == 8  # Distinct key count.
 assert tree.validate()
 ~~~
 
-Validator dùng stack tường minh để không phụ thuộc đệ quy. Nó đồng thời kiểm tra thứ tự BST, màu gốc, màu NIL, không có đỏ–đỏ, black-height, parent pointer và việc không chia sẻ nút. Bộ kiểm tra này hữu ích cho cây được tạo bởi lớp; nếu đầu vào là một đồ thị tùy ý, cần xác định thêm cách thu thập gốc và các thành phần rời.
+The validator uses an explicit stack so it does not rely on recursion depth. It simultaneously checks BST ordering, root color, NIL color, no red–red pairs, black-height, parent pointers, and absence of shared nodes. This validator is useful for trees built by the class; if the input were an arbitrary graph, collecting the root and disconnected components would also need to be specified.
 
-## 18. Theo dõi từng chuỗi chèn
+## 18. Tracing Each Insertion Sequence
 
-Các chuỗi ngắn giúp phân biệt rõ ba trường hợp.
+Short sequences make the three cases easy to distinguish.
 
-### LL: chèn 10, 5, 1
+### LL: Insert 10, 5, 1
 
 ~~~text
-Sau 10:
+After 10:
     10(B)
 
-Sau 5:
+After 5:
       10(B)
       /
     5(R)
 
-Sau 1, trước fix-up:
+After 1, before fixup:
       10(B)
       /
     5(R)
     /
   1(R)
 
-Chú NIL đen, cấu hình LL.
-Đổi 5 thành đen, 10 thành đỏ; quay phải tại 10:
+Black NIL uncle, LL configuration.
+Recolor 5 black, 10 red; right-rotate at 10:
 
        5(B)
       /    \
     1(R)  10(R)
 ~~~
 
-### LR: chèn 10, 5, 7
+### LR: Insert 10, 5, 7
 
 ~~~text
-Trước fix-up:
+Before fixup:
       10(B)
       /
     5(R)
       \
       7(R)
 
-Chú NIL đen, cấu hình LR.
-Quay trái tại 5:
+Black NIL uncle, LR configuration.
+Left-rotate at 5:
       10(B)
       /
     7(R)
     /
   5(R)
 
-Đổi 7 đen, 10 đỏ; quay phải tại 10:
+Recolor 7 black, 10 red; right-rotate at 10:
        7(B)
       /    \
     5(R)  10(R)
 ~~~
 
-### Chú đỏ: chèn 10, 5, 15, 1
+### Red Uncle: Insert 10, 5, 15, 1
 
 ~~~text
-Trước fix-up:
+Before fixup:
         10(B)
        /     \
      5(R)   15(R)
      /
    1(R)
 
-Cha và chú cùng đỏ:
+Parent and uncle both red:
         10(R)
        /     \
      5(B)   15(B)
      /
    1(R)
 
-Đẩy z lên 10. Cuối cùng gốc được tô đen:
+Move z up to 10. Finally root is colored black:
         10(B)
        /     \
      5(B)   15(B)
@@ -891,38 +891,38 @@ Cha và chú cùng đỏ:
    1(R)
 ~~~
 
-Trường hợp cuối không cần quay. Đây là ví dụ cho thấy **không phải mỗi lần chèn đều có rotation**; có thể chỉ recolor và truyền xung đột lên trên.
+The last case requires no rotation. This shows that **not every insertion involves a rotation**; it may only recolor and propagate the conflict upward.
 
-## 19. Chứng minh khôi phục bất biến và giới hạn chiều cao
+## 19. Proving Invariant Restoration and the Height Bound
 
-### Vì sao thuật toán kết thúc?
+### Why Does the Algorithm Terminate?
 
-Trong vòng lặp fix-up:
+In the fixup loop:
 
-- Trường hợp 1 đổi màu và đưa z lên ông, tức z tiến lên ít nhất hai tầng.
-- Trường hợp 2 thực hiện một phép quay chuẩn hóa rồi ngay sau đó rơi vào trường hợp 3.
-- Trường hợp 3 đổi màu và quay một lần, sau đó vòng lặp kết thúc.
+- Case 1 recolors and moves z up to the grandparent, meaning z advances at least two levels upward.
+- Case 2 performs one normalizing rotation and immediately falls through to Case 3.
+- Case 3 recolors and rotates once, after which the loop ends.
 
-Vì z chỉ có thể đi lên một số tầng hữu hạn, vòng lặp kết thúc. **Một lần chèn cần tối đa hai rotation**; có thể có nhiều lần recolor nếu trường hợp 1 lặp qua các tầng.
+Because z can move upward only a finite number of levels, the loop terminates. **A single insertion needs at most two rotations**; there may be multiple recolorings if Case 1 repeats across levels.
 
-### Vì sao black-height được giữ?
+### Why Is Black-Height Preserved?
 
-- Nút mới đỏ không làm tăng số nút đen trên đường tới NIL.
-- Case 1 đổi p/u từ đỏ sang đen và g từ đen sang đỏ, nên mỗi đường qua vùng đó giữ nguyên số nút đen.
-- Case 2 chỉ quay để đổi cấu hình trong/ngoài; nó không thay đổi thứ tự inorder và được nối ngay với case 3.
-- Case 3 đổi màu p/g rồi quay; các đường qua vùng quay vẫn có cùng số nút đen như trước khi chèn.
+- The new red node does not increase the black-node count on any path to NIL.
+- Case 1 switches p/u from red to black and g from black to red, so every path through that region keeps the same black-node count.
+- Case 2 only rotates to convert inner to outer shape; it does not change inorder order and leads straight into Case 3.
+- Case 3 recolors p/g and rotates; paths through the rotated region still have the same black-node count as before insertion.
 
-Sau khi sửa hết đỏ–đỏ, tô root đen. Nếu root đang đỏ do case 1 đẩy xung đột lên tới gốc, việc tô root đen có thể tăng black-height của mọi đường từ root cùng một đơn vị, nên tính chất 5 vẫn được giữ.
+After fixing all red–red violations, color the root black. If the root was temporarily red because Case 1 pushed the conflict to the root, coloring the root black increases the black-height of every path from the root by one equally, so property 5 still holds.
 
-### Vì sao chiều cao là O(log n)?
+### Why Is Height O(log n)?
 
-Gọi **b** là số nút đen thật trên mọi đường từ root tới một NIL; tính chất black-height bảo đảm b giống nhau. Vì không có hai nút đỏ liên tiếp, một đường dài nhất có nhiều nhất một nút đỏ xen giữa hai nút đen, nên chiều cao h (tính số nút thật trên đường) thỏa:
+Let **b** be the number of real black nodes on every path from the root to a NIL; the black-height property ensures b is uniform. Because there are no two consecutive red nodes, a longest path has at most one red node between any two black nodes, so height h (counting real nodes on a path) satisfies:
 
 \[
 h \le 2b.
 \]
 
-Một cây đỏ–đen có black-height b phải có ít nhất \(2^b-1\) nút thật. Có thể thấy bằng quy nạp: mỗi nhánh con phải chứa đủ số tầng đen còn lại, và hai nhánh cùng tồn tại. Do đó:
+A red–black tree with black-height b must have at least \(2^b-1\) real nodes. This can be seen by induction: each child branch must hold enough remaining black levels, and both branches exist. Thus:
 
 \[
 n \ge 2^b-1
@@ -930,76 +930,76 @@ n \ge 2^b-1
 b \le \log_2(n+1).
 \]
 
-Kết hợp:
+Combining:
 
 \[
 h \le 2\log_2(n+1)=O(\log n).
 \]
 
-Đây là lý do chiều cao BST đỏ–đen không thể tăng tuyến tính theo n như BST thường bị lệch.
+This is why the height of a red–black BST cannot grow linearly with n like a skewed plain BST.
 
-## 20. Độ phức tạp, kiểm thử và lỗi thường gặp
+## 20. Complexity, Testing, and Common Mistakes
 
-Đặt n là số khóa phân biệt (số nút thật). Vì h = O(log n):
+Let n be the number of distinct keys (real nodes). Since h = O(log n):
 
-| Thao tác | Thời gian | Bộ nhớ phụ |
+| Operation | Time | Auxiliary space |
 | --- | --- | --- |
-| Tìm vị trí chèn theo BST | O(h) = O(log n) | O(1) trong cài đặt lặp |
-| Chèn nút và nối liên kết | O(1) sau khi đã tìm vị trí | O(1) ngoài nút mới |
-| Một phép quay | O(1) | O(1) |
-| Fix-up | O(log n) worst-case | O(1) |
-| Toàn bộ insert | **O(log n)** worst-case | O(1) ngoài nút mới |
-| Duyệt inorder | O(n) nếu khóa phân biệt; cộng số bản sao nếu phát count | O(h) stack |
+| Find insertion slot by BST | O(h) = O(log n) | O(1) in iterative implementation |
+| Insert node and wire links | O(1) after finding slot | O(1) beyond new node |
+| Single rotation | O(1) | O(1) |
+| Fixup | O(log n) worst-case | O(1) |
+| Full insert | **O(log n)** worst-case | O(1) beyond new node |
+| Inorder traversal | O(n) for distinct keys; add duplicate counts if emitted | O(h) stack |
 
-**Số rotation khi chèn:** tối đa hai. Thời gian O(log n) chủ yếu đến từ đường tìm vị trí và các vòng recolor có thể đi lên theo chiều cao.
+**Rotations per insertion:** at most two. The O(log n) time comes mainly from the search path and recoloring loops that may walk up the tree height.
 
-### Các ca kiểm thử nên có
+### Recommended Test Cases
 
-1. **Cây rỗng:** chèn một khóa, nút mới phải thành gốc đen.
-2. **Chèn vào trái của gốc:** kiểm tra parent và thứ tự.
+1. **Empty tree:** insert one key; new node must become black root.
+2. **Insert left of root:** verify parent and order.
 3. **LL:** [10, 5, 1].
 4. **LR:** [10, 5, 7].
 5. **RR:** [10, 15, 20].
 6. **RL:** [10, 15, 12].
-7. **Chú đỏ:** [10, 5, 15, 1].
-8. **Recolor lan lên nhiều tầng:** chèn nhiều khóa xen kẽ và gọi validate sau mỗi lần.
-9. **Khóa trùng:** count tăng nhưng số nút và màu không đổi.
-10. **Thứ tự tăng/giảm:** cây vẫn giữ chiều cao O(log n), không biến thành dây.
+7. **Red uncle:** [10, 5, 15, 1].
+8. **Multi-level recolor propagation:** insert alternating keys and call validate after every insertion.
+9. **Duplicate keys:** count increases while node count and colors stay unchanged.
+10. **Ascending/descending order:** tree maintains O(log n) height without degenerating into a chain.
 
-### Các lỗi thường gặp
+### Common Mistakes
 
-| Lỗi | Hậu quả | Cách tránh |
+| Mistake | Consequence | How to avoid |
 | --- | --- | --- |
-| Chèn nút mới màu đen | Có thể phá black-height | Chèn nút đỏ, NIL con đen |
-| Quên tô root đen | Vi phạm tính chất gốc | Luôn kết thúc fix-up bằng root BLACK |
-| Coi NIL là đỏ hoặc dùng None không nhất quán | Case chú có thể xử lý sai hoặc lỗi truy cập | Sentinel NIL luôn đen |
-| Chỉ xét LL/RR mà quên LR/RL | Cấu hình trong chưa được chuẩn hóa | Case 2 quay tại cha trước case 3 |
-| Quên trường hợp chú đỏ | Recolor cần truyền lên nhưng thuật toán lại quay sai | Kiểm tra màu chú trước |
-| Đảo nhầm hướng quay ở nhánh đối xứng | Hỏng thứ tự BST | Viết hai nhánh phản chiếu rõ ràng |
-| Sau case 2 không cập nhật z | Recolor/rotation dùng nhầm quan hệ cha | Gán z = z.parent trước phép quay |
-| Quên nối cây con beta | Mất một nhánh | Cập nhật child và parent của beta |
-| Quay tại root nhưng không cập nhật root | Gốc cây trỏ sai | Rotation phải xử lý cha NIL |
-| Quên cập nhật parent | Cây nhìn đúng từ root nhưng con trỏ ngược sai | Kiểm tra cả hai chiều liên kết |
-| Tạo sentinel NIL riêng cho từng nút | So sánh sentinel và màu không thống nhất | Dùng một NIL chung cho cả cây |
-| Cho rằng mọi lần chèn đều quay | Hiểu sai case recolor | Case 1 có thể chỉ đổi màu |
-| Cho rằng cây đỏ–đen cân bằng hoàn hảo | Chọn sai cấu trúc theo yêu cầu | Chỉ cam kết chiều cao O(log n) |
-| Dùng khóa không có thứ tự ổn định | Đặt nút sai nhánh | Dùng comparator nhất quán |
+| Inserting new node as black | Can break black-height | Insert red node with black NIL children |
+| Forgetting to color root black | Violates root property | Always end fixup with root BLACK |
+| Treating NIL as red or mixing None inconsistently | Uncle check fails or crashes on access | Keep NIL sentinel always black |
+| Handling LL/RR only and forgetting LR/RL | Inner configuration not normalized | Case 2 rotates at parent before Case 3 |
+| Forgetting the red-uncle case | Recoloring needs to propagate up, yet code rotates wrongly | Check uncle color first |
+| Flipping rotation direction in mirror branch | Breaks BST order | Write both mirror branches carefully |
+| Not updating z after Case 2 | Recolor/rotation uses wrong parent links | Reassign z = z.parent before rotating |
+| Forgetting to reattach subtree beta | Loses a branch | Update both child and parent of beta |
+| Rotating at root without updating root | Tree root points to wrong node | Rotation must handle NIL parent |
+| Forgetting to update parent | Tree looks right top-down but back-links are broken | Check links in both directions |
+| Creating separate NIL sentinels per node | Sentinel identity and color checks break | Share one NIL across the entire tree |
+| Assuming every insertion rotates | Misunderstands recolor case | Case 1 can recolor only |
+| Assuming red–black trees are perfectly balanced | Picks wrong structure for requirements | Only guarantees O(log n) height |
+| Using keys without a stable ordering | Places nodes in wrong branches | Use a consistent comparator |
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Nêu năm bất biến của cây đỏ–đen và bất biến BST cần giữ thêm.
-2. Vì sao nút mới được chèn màu đỏ thay vì đen?
-3. Trong case 1, tại sao phải đặt z = g và tiếp tục vòng lặp?
-4. Vì sao case 2 chỉ là bước chuẩn hóa để chuyển thành case 3?
-5. Với p là con trái của g, z là con trái của p và chú đen, cần đổi màu và quay theo hướng nào?
-6. Nếu p là con phải của g, trường hợp nút trong RL cần quay tại đâu trước?
-7. Tại sao NIL được xem là đen?
-8. Một phép quay trái phải cập nhật những liên kết nào để không mất cây con beta?
-9. Vì sao rotation bảo toàn thứ tự inorder?
-10. Chứng minh không có hai nút đỏ liên tiếp giúp giới hạn số nút trên một đường như thế nào?
-11. Vì sao black-height giống nhau dẫn tới số nút tối thiểu tăng theo hàm mũ?
-12. Tại sao insert có worst-case O(log n) nhưng chỉ cần tối đa hai rotation?
-13. Khi khóa trùng chỉ tăng count, vì sao không cần chạy fix-up?
-14. Nếu một lần chèn làm root tạm thời đỏ sau recolor, bước nào khôi phục tính chất root?
+1. State the five red–black invariants and the BST invariant that must also hold.
+2. Why is a newly inserted node colored red instead of black?
+3. In Case 1, why must we set z = g and continue the loop?
+4. Why is Case 2 only a normalization step to transition into Case 3?
+5. With p as left child of g, z as left child of p, and a black uncle, how do you recolor and which way do you rotate?
+6. If p is the right child of g, where must the inner RL case rotate first?
+7. Why is NIL considered black?
+8. Which links must a left rotation update so subtree beta is not lost?
+9. Why does rotation preserve the inorder sequence?
+10. Show how having no two consecutive red nodes bounds the number of nodes on a path.
+11. Why does equal black-height force the minimum number of nodes to grow exponentially?
+12. Why does insert have O(log n) worst-case time yet require at most two rotations?
+13. When a duplicate key only increments count, why does fixup not need to run?
+14. If an insertion temporarily leaves the root red after recoloring, which step restores the root property?
 
-**Ghi nhớ:** chèn vào cây đỏ–đen bắt đầu như BST, nhưng nút mới được tô **đỏ** để không làm thay đổi black-height. Nếu cha đen, dừng ngay; nếu cha đỏ, xét **chú**: chú đỏ thì recolor và đẩy lỗi lên; chú đen với nút trong thì quay tại cha để chuẩn hóa; chú đen với nút ngoài thì đổi màu và quay tại ông. Nhánh phải là ảnh đối xứng của nhánh trái. Rotation giữ thứ tự BST, recoloring giữ black-height, và cuối cùng root luôn đen. Nhờ năm bất biến, chiều cao được giới hạn **O(log n)**, phép chèn có thời gian worst-case **O(log n)** và tối đa **hai phép quay**.
+**Takeaway:** insertion into a red–black tree starts like a BST, but the new node is colored **red** so black-height does not change. If the parent is black, stop immediately; if the parent is red, inspect the **uncle**: red uncle means recolor and push the conflict up; black uncle with an inner node means rotate at the parent to normalize; black uncle with an outer node means recolor and rotate at the grandparent. The right side is the mirror image of the left side. Rotations preserve BST order, recoloring preserves black-height, and the root always ends up black. Because of the five invariants, height is bounded by **O(log n)**, giving insertion **O(log n)** worst-case time and at most **two rotations**.

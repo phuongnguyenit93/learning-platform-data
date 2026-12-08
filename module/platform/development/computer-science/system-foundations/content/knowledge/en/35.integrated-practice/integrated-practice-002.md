@@ -1,72 +1,72 @@
-# Quan sát cây tiến trình, luồng, chuyển ngữ cảnh và tín hiệu kết thúc
+# Observing Process Trees, Threads, Context Switches, and Termination Signals
 
-Khi một ứng dụng đang chạy, hệ điều hành phải theo dõi tiến trình nào được tạo ra, tiến trình nào đang chờ, luồng nào đang sử dụng CPU và khi nào một công việc kết thúc. Các khái niệm này liên hệ trực tiếp với nhau: tiến trình có thể tạo tiến trình con và nhiều luồng; bộ lập lịch luân phiên CPU giữa các luồng; còn tín hiệu cho phép yêu cầu một tiến trình phản ứng hoặc kết thúc.
+When an application is running, the operating system must track which processes are created, which processes are waiting, which threads are using the CPU, and when a job terminates. These concepts are directly connected: a process can create child processes and multiple threads; the scheduler multiplexes the CPU among threads; and signals allow requesting a process to react or terminate.
 
-Bài thực hành này kết nối bốn góc nhìn: **cây tiến trình**, **luồng (thread)**, **chuyển ngữ cảnh (context switch)** và **tín hiệu kết thúc (termination signal)**. Người học sẽ dùng công cụ dòng lệnh Linux để quan sát tiến trình thật, chạy một chương trình nhiều luồng, đọc bộ đếm chuyển ngữ cảnh và gửi tín hiệu có kiểm soát.
+This lab connects four perspectives: **process trees**, **threads**, **context switches**, and **termination signals**. Learners will use Linux command-line tools to observe real processes, run a multithreaded program, read context-switch counters, and send controlled signals.
 
-Bài thuộc chương **Thực hành tích hợp** trong lộ trình nền tảng hệ thống máy tính. Mục tiêu là biết đặt câu hỏi, chọn đúng công cụ quan sát, giải thích kết quả và dọn dẹp tiến trình thử nghiệm an toàn.
+This article belongs to the **Integrated Practice** chapter in the computer science system foundations track. The goal is to know how to ask the right questions, choose appropriate observation tools, interpret results, and safely clean up test processes.
 
-## 1. Mục tiêu và môi trường thực hành
+## 1. Objectives and Lab Environment
 
-Sau khi hoàn thành, người học có thể:
+After completing this lab, learners will be able to:
 
-- Đọc quan hệ PID, PPID và dựng cây tiến trình.
-- Phân biệt tiến trình với luồng và quan sát các TID trong một tiến trình.
-- Giải thích vì sao bộ lập lịch thực hiện context switch và phân biệt chuyển ngữ cảnh tự nguyện với không tự nguyện.
-- Đọc trạng thái tiến trình, bộ đếm chuyển ngữ cảnh và các dấu hiệu chờ.
-- Gửi SIGTERM, quan sát quá trình kết thúc và giải thích vai trò của wait/waitpid, zombie và SIGCHLD.
+- Read PID and PPID relationships and construct a process tree.
+- Distinguish processes from threads and observe TIDs within a process.
+- Explain why the scheduler performs context switches and distinguish voluntary from involuntary context switches.
+- Read process states, context-switch counters, and waiting indicators.
+- Send SIGTERM, observe termination, and explain the roles of wait/waitpid, zombies, and SIGCHLD.
 
-Các ví dụ dùng Linux hoặc môi trường tương thích POSIX, Bash và procps. Một số lệnh như pstree, pidstat và perf cần được cài riêng. Trên Windows, có thể dùng WSL hoặc một máy Linux thử nghiệm để thực hiện các bước này; tên công cụ và cách hiển thị có thể khác.
+The examples use Linux or a POSIX-compatible environment, Bash, and procps. Some commands such as pstree, pidstat, and perf may need to be installed separately. On Windows, WSL or a test Linux machine can be used to perform these steps; tool names and output formatting may vary.
 
-**Nguyên tắc an toàn:** chỉ gửi tín hiệu tới PID do chính bạn tạo trong bài thực hành. Luôn kiểm tra PID trước khi dùng kill. Không gửi tín hiệu tới PID hệ thống, tiến trình người dùng khác hoặc PID lấy từ một ví dụ cũ.
+**Safety principle:** only send signals to PIDs that you created yourself in this lab. Always verify the PID before using kill. Never send signals to system PIDs, other users' processes, or a PID taken from an old example.
 
-## 2. Phân biệt chương trình, tiến trình và luồng
+## 2. Distinguishing Programs, Processes, and Threads
 
-**Chương trình** là tệp chứa mã và dữ liệu có thể được nạp để thực thi. **Tiến trình (process)** là một thực thể đang chạy của chương trình, có không gian địa chỉ và các tài nguyên được hệ điều hành quản lý. Một tiến trình có thể chứa một hoặc nhiều **luồng (thread)** thực thi.
+A **program** is a file containing code and data that can be loaded for execution. A **process** is a running instance of a program, with an address space and resources managed by the operating system. A process may contain one or more **threads** of execution.
 
-| Khái niệm | Ý nghĩa | Ví dụ thông tin cần quan sát |
+| Concept | Meaning | Example information to observe |
 |---|---|---|
-| Chương trình | Mã và dữ liệu lưu trong tệp | Đường dẫn executable |
-| Tiến trình | Thực thể chạy với tài nguyên và trạng thái riêng | PID, PPID, trạng thái, không gian địa chỉ |
-| Luồng | Đơn vị thực thi nằm trong tiến trình | TID/LWP, trạng thái, stack, thanh ghi |
-| Tiến trình cha | Tiến trình tạo ra tiến trình khác | PPID của tiến trình con |
-| Tiến trình con | Tiến trình được tạo từ một tiến trình khác | PID riêng và PPID trỏ về cha |
+| Program | Code and data stored in a file | Executable path |
+| Process | Running entity with its own resources and state | PID, PPID, state, address space |
+| Thread | Unit of execution within a process | TID/LWP, state, stack, registers |
+| Parent process | Process that creates another process | PPID of the child process |
+| Child process | Process created from another process | Own PID and PPID pointing to parent |
 
-Trên Linux, các luồng của cùng một tiến trình thường chia sẻ không gian địa chỉ, mã, dữ liệu, file descriptor và nhiều tài nguyên tiến trình. Mỗi luồng vẫn có ngăn xếp, thanh ghi, bộ đếm chương trình và trạng thái lập lịch riêng. Mỗi luồng Linux được kernel biểu diễn bằng một task có TID riêng; các luồng trong cùng nhóm có chung TGID, thường tương ứng PID mà ứng dụng nhìn thấy.
+On Linux, threads within the same process normally share the address space, code, data, file descriptors, and many process resources. Each thread still has its own stack, registers, program counter, and scheduling state. Each Linux thread is represented by the kernel as a task with a distinct TID; threads in the same group share a TGID, which usually corresponds to the PID seen by applications.
 
-Điều này giải thích vì sao một tiến trình có thể có một PID nhưng nhiều TID. Khi quan sát bằng ps hoặc /proc, cần biết cột đang hiển thị PID/TGID hay LWP/TID.
+This explains why a process can have one PID yet multiple TIDs. When inspecting with ps or /proc, you must know whether a column displays PID/TGID or LWP/TID.
 
-## 3. Quan sát cây tiến trình
+## 3. Observing the Process Tree
 
-Linux gán cho mỗi tiến trình một PID (Process ID) và ghi nhận PID của tiến trình cha trong PPID (Parent Process ID). Quan hệ cha-con hình thành một cây tiến trình trong phạm vi PID namespace đang quan sát.
+Linux assigns each process a PID (Process ID) and records the parent process's PID in PPID (Parent Process ID). Parent-child relationships form a process tree within the observed PID namespace.
 
-### Bước 1: xem danh sách tiến trình
+### Step 1: view the process list
 
 ~~~bash
 ps -eo pid,ppid,pgid,sid,stat,comm --sort=ppid
 ~~~
 
-Ý nghĩa các cột:
+Column meanings:
 
-- PID: mã tiến trình.
-- PPID: mã tiến trình cha.
-- PGID: mã nhóm tiến trình.
-- SID: mã phiên (session).
-- STAT: trạng thái và một số cờ bổ sung.
-- COMMAND: tên lệnh.
+- PID: process ID.
+- PPID: parent process ID.
+- PGID: process group ID.
+- SID: session ID.
+- STAT: state and additional flags.
+- COMMAND: command name.
 
-### Bước 2: hiển thị dạng cây
+### Step 2: display as a tree
 
 ~~~bash
 ps -eo pid,ppid,stat,comm --forest
 pstree -ap
 ~~~
 
-ps với tùy chọn forest thụt lề theo quan hệ tiến trình; pstree biểu diễn quan hệ cha-con thành cây dễ đọc. Nếu pstree chưa được cài, dùng ps --forest.
+ps with the forest option indents according to process relationships; pstree renders parent-child relationships as an easy-to-read tree. If pstree is not installed, use ps --forest.
 
-### Bước 3: xem một tiến trình cụ thể
+### Step 3: inspect a specific process
 
-Lệnh sau lấy PID của shell hiện tại:
+The following commands get the PID of the current shell:
 
 ~~~bash
 echo "Shell PID: $$"
@@ -74,21 +74,21 @@ ps -p "$$" -o pid,ppid,pgid,sid,stat,etime,cmd
 cat "/proc/$$/status"
 ~~~
 
-Trong /proc/PID/status, chú ý các trường Name, State, Tgid, Pid, PPid và Threads. Trường Threads cho biết số luồng hiện có của tiến trình. /proc là giao diện thông tin kernel; nội dung và trường có thể thay đổi theo phiên bản Linux.
+In /proc/PID/status, pay attention to the Name, State, Tgid, Pid, PPid, and Threads fields. The Threads field indicates how many threads the process currently has. /proc is a kernel information interface; its contents and fields may vary across Linux versions.
 
-### Bài quan sát
+### Observation exercise
 
-1. Chạy ps --forest và tìm shell đang dùng.
-2. Ghi lại PID và PPID của shell.
-3. Dùng pstree -ap để xem các tiến trình tổ tiên và tiến trình con.
-4. So sánh PPID của một tiến trình con với PID của tiến trình cha.
-5. Chạy lại lệnh sau vài giây và quan sát tiến trình ngắn hạn xuất hiện rồi biến mất.
+1. Run ps --forest and locate the shell in use.
+2. Record the shell's PID and PPID.
+3. Use pstree -ap to view ancestor and child processes.
+4. Compare the PPID of a child process with the PID of its parent process.
+5. Re-run the command after a few seconds and observe short-lived processes appearing and disappearing.
 
-Không phải mọi tiến trình nhìn thấy đều là con trực tiếp của shell. Nhiều tiến trình hệ thống được tạo từ dịch vụ quản lý hoặc tiến trình cha khác. Khi tiến trình cha kết thúc, tiến trình con mồ côi có thể được nhận nuôi bởi init hoặc một subreaper tùy hệ thống.
+Not every visible process is a direct child of the shell. Many system processes are spawned by service managers or other parent processes. When a parent process exits, orphaned child processes may be adopted by init or a subreaper depending on the system.
 
-## 4. Tạo một cây tiến trình thử nghiệm có kiểm soát
+## 4. Creating a Controlled Test Process Tree
 
-Có thể tạo một tiến trình shell làm cha và một tiến trình sleep làm con. Chạy đoạn sau trong terminal Bash:
+You can create a shell process as the parent and a sleep process as the child. Run the following snippet in a Bash terminal:
 
 ~~~bash
 bash -c 'sleep 120 & wait' &
@@ -98,14 +98,14 @@ ps -o pid,ppid,pgid,stat,cmd -p "$PARENT" --ppid "$PARENT"
 pstree -ap "$PARENT"
 ~~~
 
-Trong đó:
+In this snippet:
 
-- Dấu & chạy lệnh Bash ở nền.
-- Biến đặc biệt $! chứa PID của công việc nền vừa khởi chạy.
-- Bash tạo tiến trình sleep làm con rồi chờ nó bằng wait.
-- pstree hiển thị tiến trình cha và nhánh con trong lúc chúng còn chạy.
+- `&` runs the Bash command in the background.
+- The special variable `$!` holds the PID of the most recently launched background job.
+- Bash spawns a sleep process as a child and waits for it with wait.
+- pstree displays the parent process and child branch while they are still running.
 
-**Dọn dẹp ngay sau khi quan sát:**
+**Clean up immediately after observing:**
 
 ~~~bash
 pkill -TERM -P "$PARENT" 2>/dev/null
@@ -113,15 +113,15 @@ kill -TERM "$PARENT" 2>/dev/null
 wait "$PARENT" 2>/dev/null
 ~~~
 
-pkill -P chỉ nhắm tới tiến trình con trực tiếp của PID đã lưu; kill gửi SIGTERM tới tiến trình cha; wait thu nhận trạng thái kết thúc của công việc nền trong shell hiện tại. Kiểm tra lại bằng ps -p "$PARENT" và bảo đảm tiến trình thử nghiệm đã kết thúc. Nếu lệnh tạo tiến trình không thành công, không dùng lại một giá trị PID cũ.
+pkill -P targets only direct child processes of the saved PID; kill sends SIGTERM to the parent process; wait reaps the exit status of the background job in the current shell. Verify again with ps -p "$PARENT" and make sure the test processes have terminated. If process creation fails, do not reuse an old PID value.
 
-Ví dụ này chỉ tạo một nhánh đơn giản. Một ứng dụng thực tế có thể tạo nhiều thế hệ tiến trình con, và các tiến trình có thể kết thúc theo thứ tự khác nhau.
+This example creates only a simple branch. A real application may spawn multiple generations of child processes, and processes may exit in varying orders.
 
-## 5. Quan sát luồng trong một tiến trình
+## 5. Observing Threads Within a Process
 
-Một tiến trình nhiều luồng có một PID/TGID chung nhưng mỗi luồng có TID/LWP riêng. Để quan sát, có thể viết chương trình C tạo nhiều pthread.
+A multithreaded process has one shared PID/TGID, while each thread has its own TID/LWP. To observe this, you can write a C program that creates multiple pthreads.
 
-Tạo tệp threads.c:
+Create `threads.c`:
 
 ~~~c
 #define _GNU_SOURCE
@@ -163,7 +163,7 @@ int main(void) {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 gcc -Wall -Wextra -pthread threads.c -o threads
@@ -172,106 +172,106 @@ PID=$!
 sleep 1
 ~~~
 
-Chương trình tạo ba luồng worker ngoài luồng main. Các luồng ngủ trong 30 giây để có đủ thời gian quan sát; sau đó main chờ từng luồng bằng pthread_join và tiến trình kết thúc.
+The program creates three worker threads in addition to the main thread. The threads sleep for 30 seconds to allow time for observation; afterward, main waits for each thread with pthread_join and the process exits.
 
-### Xem các TID
+### Viewing TIDs
 
 ~~~bash
 ps -L -p "$PID" -o pid,lwp,psr,stat,comm
 ls "/proc/$PID/task"
 ~~~
 
-Cột LWP trong ví dụ là TID của từng luồng trên Linux. Thư mục /proc/PID/task chứa một thư mục cho mỗi TID của tiến trình. Các TID này chia sẻ cùng TGID nhưng có trạng thái thực thi riêng.
+The LWP column in the example shows the TID of each thread on Linux. The `/proc/PID/task` directory contains one subdirectory per TID in the process. These TIDs share the same TGID but have distinct execution states.
 
-Có thể quan sát trực tiếp bằng:
+You can also observe directly with:
 
 ~~~bash
 top -H -p "$PID"
 ~~~
 
-Tùy chọn -H hiển thị luồng riêng lẻ thay vì chỉ tổng hợp theo tiến trình. Nhấn q để thoát top.
+The `-H` option displays individual threads rather than aggregating only by process. Press q to quit top.
 
-Khi quan sát xong, kết thúc chương trình thử nghiệm:
+When finished observing, terminate the test program:
 
 ~~~bash
 kill -TERM "$PID"
 wait "$PID"
 ~~~
 
-Trong ví dụ này, SIGTERM có hành động mặc định là kết thúc tiến trình; các luồng thuộc tiến trình sẽ kết thúc cùng. Với một tiến trình bị kết thúc bởi SIGTERM theo hành động mặc định, Bash thường báo trạng thái wait là 143 (128 + số tín hiệu 15); đây là quy ước của shell. Nếu chương trình đang chạy ở terminal tương tác, có thể dùng Ctrl+C để gửi SIGINT tới nhóm tiến trình foreground của terminal.
+In this example, SIGTERM's default action is to terminate the process; all threads belonging to the process terminate together. For a process terminated by SIGTERM via the default action, Bash typically reports a wait status of 143 (128 + signal number 15); this is a shell convention. If the program is running in an interactive terminal, Ctrl+C can be used to send SIGINT to the terminal's foreground process group.
 
-## 6. Quan sát trạng thái tiến trình và luồng
+## 6. Observing Process and Thread States
 
-Linux hiển thị các trạng thái thường gặp qua ps:
+Linux displays common states via ps:
 
-| Ký hiệu | Trạng thái | Ý nghĩa khái quát |
+| Symbol | State | General meaning |
 |---|---|---|
-| R | Running/Runnable | Đang chạy hoặc sẵn sàng được cấp CPU |
-| S | Interruptible sleep | Đang ngủ có thể bị đánh thức bởi sự kiện hoặc tín hiệu |
-| D | Uninterruptible sleep | Đang chờ không ngắt được theo trạng thái kernel, thường liên quan I/O |
-| T | Stopped | Đang bị dừng bởi tín hiệu hoặc cơ chế điều khiển |
-| Z | Zombie | Đã kết thúc nhưng chưa được cha thu nhận trạng thái |
-| I | Idle kernel thread | Trạng thái idle của một số kernel thread |
+| R | Running/Runnable | Currently running or ready to be scheduled on CPU |
+| S | Interruptible sleep | Sleeping, can be woken by an event or signal |
+| D | Uninterruptible sleep | Waiting uninterruptibly in kernel state, often I/O-related |
+| T | Stopped | Stopped by a signal or control mechanism |
+| Z | Zombie | Terminated, but status not yet reaped by parent |
+| I | Idle kernel thread | Idle state of certain kernel threads |
 
-Một tiến trình sleep 30 giây thường xuất hiện ở trạng thái S. Trạng thái R không có nghĩa CPU luôn thực thi đúng tại thời điểm lấy mẫu; nó có thể đang runnable và chờ bộ lập lịch. Trạng thái D thường gặp khi luồng đợi I/O hoặc một sự kiện kernel không thể ngắt theo cách thông thường.
+A process sleeping for 30 seconds typically appears in state S. State R does not mean the CPU is necessarily executing it at the exact sampling instant; it may be runnable and waiting for the scheduler. State D commonly occurs when a thread waits for I/O or a kernel event that cannot be interrupted normally.
 
-Quan sát tiến trình:
+Observe the process:
 
 ~~~bash
 ps -p "$PID" -o pid,ppid,stat,etime,cmd
 ~~~
 
-Quan sát một luồng:
+Observe individual threads:
 
 ~~~bash
 ps -L -p "$PID" -o pid,lwp,stat,psr,comm
 ~~~
 
-Trạng thái là ảnh chụp tại thời điểm lệnh chạy. Một luồng có thể chuyển qua R, S hoặc trạng thái khác rất nhanh, nên một lần chạy ps không thể mô tả toàn bộ lịch sử hoạt động.
+A state is a snapshot at the moment the command runs. A thread can transition through R, S, or other states very rapidly, so a single ps invocation cannot describe its entire execution history.
 
-## 7. Chuyển ngữ cảnh là gì?
+## 7. What Is a Context Switch?
 
-**Context switch** (chuyển ngữ cảnh) là quá trình kernel ngừng thực thi một luồng và chuyển CPU sang luồng khác. Để luồng cũ có thể tiếp tục sau này, kernel lưu trạng thái cần thiết như thanh ghi, bộ đếm chương trình, stack và thông tin lập lịch. Khi chuyển sang luồng mới, kernel khôi phục trạng thái của luồng đó.
+A **context switch** is the process by which the kernel stops executing one thread and switches the CPU to another thread. So that the old thread can resume later, the kernel saves necessary state such as registers, program counter, stack, and scheduling metadata. When switching to the new thread, the kernel restores that thread's state.
 
-Context switch có thể xảy ra khi:
+A context switch can occur when:
 
-- Luồng hiện tại bị chặn để chờ I/O, mutex, semaphore hoặc sự kiện.
-- Luồng gọi sleep, yield hoặc chờ một tiến trình/luồng khác.
-- Hết quantum hoặc có luồng ưu tiên cao hơn cần chạy.
-- CPU xử lý ngắt và sau đó bộ lập lịch chọn luồng khác để tiếp tục.
+- The current thread blocks waiting for I/O, a mutex, a semaphore, or an event.
+- The thread calls sleep, yield, or waits on another process/thread.
+- Its quantum expires or a higher-priority thread needs to run.
+- The CPU handles an interrupt and the scheduler subsequently selects another thread to run.
 
 ~~~mermaid
 sequenceDiagram
     participant CPU as CPU
-    participant A as Luồng A
+    participant A as Thread A
     participant K as Kernel / Scheduler
-    participant B as Luồng B
-    CPU->>A: Thực thi A
-    A->>K: A bị chặn hoặc bị preempt
-    K->>K: Lưu context A
-    K->>K: Chọn B và khôi phục context B
-    K->>B: Chuyển quyền thực thi
-    CPU->>B: Thực thi B
+    participant B as Thread B
+    CPU->>A: Execute A
+    A->>K: A blocks or is preempted
+    K->>K: Save context A
+    K->>K: Select B and restore context B
+    K->>B: Transfer execution control
+    CPU->>B: Execute B
 ~~~
 
-Chuyển ngữ cảnh không phải lúc nào cũng đồng nghĩa chuyển sang tiến trình khác. Chuyển từ một luồng sang luồng khác trong cùng tiến trình cũng là context switch. Tuy nhiên, chuyển giữa hai tiến trình có thể cần thay đổi không gian địa chỉ và trạng thái quản lý bộ nhớ, nên chi phí có thể khác.
+A context switch does not always mean switching to a different process. Switching from one thread to another within the same process is also a context switch. However, switching between two processes may require changing the address space and memory management state, so the cost can differ.
 
-Context switch có chi phí: lưu/khôi phục trạng thái, chạy mã kernel, ảnh hưởng cache và TLB, cùng các tác động khác tới pipeline CPU. Chi phí thực tế phụ thuộc CPU, kernel, loại chuyển đổi và mức độ dữ liệu được giữ nóng trong cache.
+Context switches have overhead: saving/restoring state, executing kernel code, cache and TLB effects, and other impacts on the CPU pipeline. Actual cost depends on the CPU, kernel, switch type, and how warm data remains in the cache.
 
-## 8. Chuyển ngữ cảnh tự nguyện và không tự nguyện
+## 8. Voluntary and Involuntary Context Switches
 
-Linux cung cấp bộ đếm:
+Linux exposes counters:
 
-- **voluntary context switches:** luồng tự nhường CPU hoặc bị chặn vì chờ tài nguyên/sự kiện.
-- **nonvoluntary context switches:** luồng bị bộ lập lịch lấy CPU khỏi nó, ví dụ do hết thời gian hoặc bị luồng khác ưu tiên hơn.
+- **voluntary context switches:** the thread willingly yields the CPU or blocks waiting for a resource/event.
+- **nonvoluntary context switches:** the thread has the CPU taken away by the scheduler, for example due to timeslice expiration or preemption by another thread.
 
-Có thể xem bộ đếm của tiến trình:
+You can inspect the process's counters:
 
 ~~~bash
 grep -E 'voluntary_ctxt_switches|nonvoluntary_ctxt_switches' "/proc/$PID/status"
 ~~~
 
-Hoặc xem theo từng luồng:
+Or inspect per thread:
 
 ~~~bash
 for f in /proc/"$PID"/task/*/status; do
@@ -280,11 +280,11 @@ for f in /proc/"$PID"/task/*/status; do
 done
 ~~~
 
-Một luồng chờ sleep hoặc I/O thường tạo voluntary switch khi nó nhường CPU. Một luồng tính toán liên tục có thể bị preempt và tăng nonvoluntary switch. Tuy nhiên, bộ đếm là thống kê của kernel; không nên suy ra nguyên nhân chính xác chỉ từ một con số. Cần kết hợp trạng thái, trace, tải CPU và thông tin I/O.
+A thread waiting on sleep or I/O typically produces voluntary switches when it yields the CPU. A continuously computing thread can be preempted and increment nonvoluntary switches. However, counters are kernel statistics; you should not infer the exact root cause from a single number alone. Combine states, traces, CPU load, and I/O information.
 
-### Đo sự thay đổi bộ đếm
+### Measuring counter changes
 
-Đọc bộ đếm trước và sau một khoảng chạy để xem mức tăng:
+Read the counters before and after a run interval to observe the delta:
 
 ~~~bash
 grep -E 'voluntary_ctxt_switches|nonvoluntary_ctxt_switches' "/proc/$PID/status"
@@ -292,58 +292,58 @@ sleep 2
 grep -E 'voluntary_ctxt_switches|nonvoluntary_ctxt_switches' "/proc/$PID/status"
 ~~~
 
-Nếu tiến trình đã kết thúc, đường dẫn /proc/PID sẽ không còn tồn tại. Vì vậy cần lấy mẫu khi PID vẫn còn sống.
+Once the process has exited, `/proc/PID` will no longer exist. Therefore, samples must be taken while the PID is still alive.
 
-Nếu đã cài sysstat, có thể quan sát theo chu kỳ:
+If sysstat is installed, you can observe periodically:
 
 ~~~bash
 pidstat -w -p "$PID" 1 5
 ~~~
 
-pidstat -w báo số lần chuyển ngữ cảnh tự nguyện và không tự nguyện trong mỗi khoảng lấy mẫu. Ví dụ trên lấy năm mẫu, mỗi mẫu cách nhau một giây. Tùy phiên bản, tên cột có thể là cswch/s và nvcswch/s.
+pidstat -w reports the number of voluntary and involuntary context switches per sampling interval. The example above takes five samples, one second apart. Depending on the version, column names may be cswch/s and nvcswch/s.
 
-## 9. Tín hiệu trong Linux và cách kết thúc tiến trình
+## 9. Signals in Linux and Process Termination
 
-**Signal** là cơ chế thông báo bất đồng bộ để yêu cầu một tiến trình hoặc luồng phản ứng với một sự kiện. Tín hiệu có thể do terminal, kernel, tiến trình khác hoặc chính tiến trình tạo ra.
+A **signal** is an asynchronous notification mechanism used to request that a process or thread react to an event. Signals can be generated by the terminal, the kernel, another process, or the process itself.
 
-Một số tín hiệu thường gặp:
+Common signals:
 
-| Tín hiệu | Số phổ biến trên Linux | Hành động mặc định / ý nghĩa |
+| Signal | Common number on Linux | Default action / meaning |
 |---|---:|---|
-| SIGINT | 2 | Kết thúc tiến trình |
-| SIGTERM | 15 | Kết thúc tiến trình |
-| SIGKILL | 9 | Buộc kết thúc, không thể bắt hoặc bỏ qua |
-| SIGSTOP | 19 trên nhiều kiến trúc Linux | Dừng tiến trình, không thể bắt hoặc bỏ qua |
-| SIGCONT | 18 trên nhiều kiến trúc Linux | Tiếp tục tiến trình đang dừng |
-| SIGCHLD | 17 trên nhiều kiến trúc Linux | Mặc định bỏ qua; kernel dùng tín hiệu để thông báo cha khi trạng thái con thay đổi |
+| SIGINT | 2 | Terminate process |
+| SIGTERM | 15 | Terminate process |
+| SIGKILL | 9 | Force termination; cannot be caught or ignored |
+| SIGSTOP | 19 on many Linux architectures | Stop process; cannot be caught or ignored |
+| SIGCONT | 18 on many Linux architectures | Continue a stopped process |
+| SIGCHLD | 17 on many Linux architectures | Ignored by default; kernel notifies parent when child state changes |
 
-Số tín hiệu có thể khác giữa các kiến trúc Unix-like; nên dùng tên tín hiệu thay vì hard-code số khi viết script. Hành động mặc định của một số tín hiệu là kết thúc, một số khác là dừng, tiếp tục hoặc bỏ qua.
+Signal numbers can differ across Unix-like architectures; use signal names rather than hard-coding numbers in scripts. The default action for some signals is termination, while for others it is stopping, continuing, or ignoring.
 
-### SIGTERM: yêu cầu kết thúc có cơ hội dọn dẹp
+### SIGTERM: termination request with cleanup opportunity
 
-SIGTERM là yêu cầu kết thúc thông thường. Tiến trình có thể cài handler để đóng tệp, ghi dữ liệu, giải phóng tài nguyên hoặc hoàn tất một thao tác đang diễn ra trước khi thoát. Nếu không có handler, hành động mặc định là kết thúc.
+SIGTERM is the standard termination request. A process can install a handler to close files, flush data, release resources, or complete an in-progress operation before exiting. If no handler is installed, the default action is termination.
 
 ~~~bash
 kill -TERM "$PID"
 ~~~
 
-### SIGKILL: kết thúc không thể xử lý
+### SIGKILL: uncatchable termination
 
-SIGKILL kết thúc tiến trình mà không cho chương trình cơ hội chạy handler hoặc dọn dẹp. Không thể bắt, chặn hoặc bỏ qua SIGKILL. Chỉ nên dùng khi tiến trình không phản hồi với yêu cầu kết thúc thông thường và đã xác minh đúng PID.
+SIGKILL terminates a process without giving the program a chance to run handlers or clean up. SIGKILL cannot be caught, blocked, or ignored. It should only be used when a process does not respond to normal termination requests and the exact PID has been verified.
 
 ~~~bash
 kill -KILL "$PID"
 ~~~
 
-Không nên dùng SIGKILL làm lựa chọn đầu tiên. Việc kết thúc đột ngột có thể làm mất dữ liệu chưa ghi, bỏ qua cleanup và để lại trạng thái cần phục hồi ở dịch vụ phụ thuộc.
+Do not use SIGKILL as a first resort. Abrupt termination can lose unflushed data, skip cleanup, and leave dependent services in a state requiring recovery.
 
-### SIGINT và Ctrl+C
+### SIGINT and Ctrl+C
 
-Khi nhấn Ctrl+C trong terminal, terminal thường gửi SIGINT tới nhóm tiến trình foreground. Đây là cơ chế tương tác thường dùng để yêu cầu chương trình dừng. Ứng dụng có thể bắt SIGINT để xử lý việc dừng có trật tự.
+When pressing Ctrl+C in a terminal, the terminal usually sends SIGINT to the foreground process group. This is the common interactive mechanism to request that a program stop. Applications can catch SIGINT to perform an orderly shutdown.
 
-## 10. Thực hành gửi SIGTERM và quan sát kết thúc
+## 10. Practicing Sending SIGTERM and Observing Termination
 
-Tạo một tiến trình Bash có trap để ghi nhận SIGTERM:
+Create a Bash process with a trap to record SIGTERM:
 
 ~~~bash
 bash -c 'trap "echo received SIGTERM; exit 0" TERM; echo "ready pid=$$"; while :; do sleep 1; done' &
@@ -351,7 +351,7 @@ PID=$!
 echo "PID=$PID"
 ~~~
 
-Gửi yêu cầu kết thúc:
+Send the termination request:
 
 ~~~bash
 kill -TERM "$PID"
@@ -359,34 +359,34 @@ wait "$PID"
 echo "exit status=$?"
 ~~~
 
-Trap trong Bash chạy khi shell nhận SIGTERM và gọi exit. Trong thực tế, handler cần ngắn gọn, tránh gọi các thao tác không an toàn trong ngữ cảnh tín hiệu của ngôn ngữ hoặc runtime tương ứng. Với chương trình C/POSIX, cần tuân thủ danh sách async-signal-safe khi viết signal handler.
+The trap in Bash executes when the shell receives SIGTERM and calls exit. In practice, handlers should be brief and avoid calling operations that are unsafe in the signal context of the language or runtime in use. For C/POSIX programs, adhere to the async-signal-safe list when writing signal handlers.
 
-Nếu tiến trình chưa kết thúc ngay, kiểm tra PID và trạng thái trước khi quyết định bước tiếp theo:
+If the process does not exit immediately, check its PID and state before deciding the next step:
 
 ~~~bash
 ps -p "$PID" -o pid,ppid,stat,cmd
 ~~~
 
-Không tiếp tục gửi tín hiệu nếu PID đã biến mất; hệ điều hành có thể tái sử dụng PID cho một tiến trình khác sau này.
+Stop sending signals if the PID has disappeared; the operating system may later reuse the PID for a different process.
 
-## 11. Kết thúc tiến trình, wait và zombie
+## 11. Process Termination, wait, and Zombies
 
-Khi một tiến trình kết thúc, kernel lưu lại một phần thông tin như trạng thái thoát để tiến trình cha có thể thu nhận. Trên Unix-like, cha dùng wait hoặc waitpid để lấy trạng thái con. Khi trạng thái đã được thu nhận, kernel có thể giải phóng mục tiến trình còn lại.
+When a process terminates, the kernel retains some information such as its exit status so the parent process can retrieve it. On Unix-like systems, the parent uses wait or waitpid to reap the child's status. Once the status is reaped, the kernel can release the remaining process table entry.
 
-Nếu tiến trình con đã kết thúc nhưng cha chưa gọi wait, nó có thể ở trạng thái **zombie** (STAT Z). Zombie không còn thực thi và không chiếm CPU như một tiến trình đang chạy, nhưng vẫn giữ một mục trong bảng tiến trình để cha đọc trạng thái thoát.
+If a child process has terminated but the parent has not called wait, it may enter the **zombie** state (STAT Z). A zombie is no longer executing and does not consume CPU like a running process, yet it still occupies an entry in the process table so the parent can read its exit status.
 
 ~~~mermaid
 stateDiagram-v2
     [*] --> Running
-    Running --> Exited: exit hoặc signal
-    Exited --> Zombie: cha chưa wait
-    Zombie --> Reaped: cha gọi wait/waitpid
+    Running --> Exited: exit or signal
+    Exited --> Zombie: parent has not waited
+    Zombie --> Reaped: parent calls wait/waitpid
     Reaped --> [*]
 ~~~
 
-Nếu cha kết thúc trước, tiến trình con trở thành orphan và được nhận nuôi bởi init hoặc một tiến trình subreaper. Tiến trình được nhận nuôi sẽ có một tiến trình cha mới chịu trách nhiệm thu nhận trạng thái khi nó kết thúc.
+If the parent exits first, the child process becomes an orphan and is adopted by init or a subreaper process. The adopting process becomes the new parent responsible for reaping its exit status when it finishes.
 
-### Mã C minh họa fork và waitpid
+### C code demonstrating fork and waitpid
 
 ~~~c
 #include <stdio.h>
@@ -425,35 +425,35 @@ int main(void) {
 }
 ~~~
 
-fork tạo tiến trình con. Giá trị trả về bằng 0 trong tiến trình con và bằng PID con trong tiến trình cha. waitpid chờ đúng tiến trình con và thu nhận trạng thái. _exit kết thúc tiến trình con mà không chạy lại các handler hoặc flush buffer thư viện C như exit.
+fork creates a child process. The return value is 0 in the child process and the child's PID in the parent process. waitpid waits for the specific child process and retrieves its status. _exit terminates the child process without re-running C library handlers or flushing buffers as exit does.
 
-## 12. SIGCHLD và xử lý nhiều tiến trình con
+## 12. SIGCHLD and Handling Multiple Child Processes
 
-Khi tiến trình con kết thúc hoặc thay đổi trạng thái, kernel có thể gửi SIGCHLD tới tiến trình cha. Cha có thể xử lý tín hiệu này và gọi waitpid để thu nhận một hoặc nhiều trạng thái con đã kết thúc.
+When a child process terminates or changes state, the kernel may send SIGCHLD to the parent process. The parent can handle this signal and call waitpid to reap one or more terminated children.
 
-Một lưu ý quan trọng: tín hiệu chuẩn như SIGCHLD có thể bị gộp; không nên giả định mỗi tiến trình con kết thúc luôn tương ứng đúng một lần handler được gọi. Trong handler hoặc vòng lặp xử lý sự kiện, chương trình thường gọi waitpid với WNOHANG lặp lại cho tới khi không còn con nào có trạng thái cần thu nhận.
+An important note: standard signals such as SIGCHLD can be coalesced; do not assume each terminating child corresponds to exactly one invocation of the handler. Inside the handler or event loop, programs commonly call waitpid with WNOHANG repeatedly until no more children have status to reap.
 
-Nếu cha không thu nhận trạng thái con, zombie có thể tồn tại. Một chương trình máy chủ tạo nhiều tiến trình con mà quên wait có thể tích lũy nhiều zombie và làm cạn tài nguyên bảng tiến trình.
+If the parent does not reap child statuses, zombies can persist. A server program that spawns many child processes and forgets to wait can accumulate zombies and exhaust process table resources.
 
-Trên Linux/POSIX, nếu cha chủ động đặt disposition của SIGCHLD thành SIG_IGN hoặc dùng tùy chọn SA_NOCLDWAIT, hệ thống có thể tự thu nhận trạng thái con và không giữ zombie theo cách thông thường. Điều này khác với disposition mặc định của SIGCHLD là bỏ qua tín hiệu: cần phân biệt bỏ qua thông báo với yêu cầu tự động thu nhận tiến trình con.
+On Linux/POSIX, if the parent explicitly sets the disposition of SIGCHLD to SIG_IGN or uses the SA_NOCLDWAIT flag, the system may automatically reap child statuses without retaining zombies in the usual way. This differs from SIGCHLD's default disposition of ignoring the signal: distinguish ignoring the notification from requesting automatic reaping of child processes.
 
-## 13. Signal process-directed và thread-directed
+## 13. Process-Directed and Thread-Directed Signals
 
-Trong tiến trình nhiều luồng, tín hiệu có thể được gửi tới toàn tiến trình hoặc tới một luồng cụ thể:
+In a multithreaded process, a signal can be sent to the whole process or to a specific thread:
 
-- **Process-directed signal:** gửi tới tiến trình, ví dụ kill với PID của tiến trình. Kernel chọn một luồng phù hợp để nhận tín hiệu theo quy tắc mask và trạng thái luồng.
-- **Thread-directed signal:** nhắm tới một luồng cụ thể, ví dụ qua pthread_kill hoặc cơ chế tgkill trên Linux.
-- **Synchronous signal:** thường phát sinh do chính luồng thực hiện thao tác gây lỗi, như truy cập bộ nhớ không hợp lệ; tín hiệu gắn với luồng gây ra lỗi.
+- **Process-directed signal:** sent to the process, such as kill with the process's PID. The kernel selects an eligible thread to receive the signal based on signal masks and thread state.
+- **Thread-directed signal:** targeted at a specific thread, for example via pthread_kill or the tgkill mechanism on Linux.
+- **Synchronous signal:** typically generated by the thread itself executing a faulting operation, such as an invalid memory access; the signal is bound to the faulting thread.
 
-Signal mask được quản lý theo từng luồng. Vì thế, trong ứng dụng nhiều luồng, cần thiết kế rõ luồng nào nhận và xử lý tín hiệu. Một mẫu thường dùng là chặn tín hiệu ở các worker thread và để một luồng điều phối nhận tín hiệu rồi phát lệnh dừng có kiểm soát.
+Signal masks are maintained per thread. Therefore, in a multithreaded application, explicitly design which thread receives and handles signals. A common pattern is to block signals in worker threads and have one dedicated coordinator thread receive signals and issue controlled shutdown commands.
 
-Khi gửi SIGTERM tới PID của một tiến trình đa luồng, hành động mặc định là kết thúc toàn bộ tiến trình và các luồng thuộc nó. Không nên nhầm việc gửi tín hiệu process-directed với việc chỉ kết thúc một worker thread.
+When sending SIGTERM to the PID of a multithreaded process, the default action terminates the entire process and all of its threads. Do not confuse sending a process-directed signal with terminating only a single worker thread.
 
-## 14. Thực hành tích hợp: tạo, quan sát và dọn dẹp
+## 14. Integrated Practice: Create, Observe, and Clean Up
 
-Thực hiện bài lab theo thứ tự dưới đây. Mỗi bước ghi lại PID/TID và trạng thái để so sánh.
+Perform the lab steps in the order below. At each step, record PIDs/TIDs and states for comparison.
 
-### Phần A — Cây tiến trình
+### Part A — Process tree
 
 ~~~bash
 echo "shell=$$"
@@ -461,11 +461,11 @@ ps -eo pid,ppid,stat,comm --forest
 pstree -ap "$$"
 ~~~
 
-Ghi lại một tiến trình con của shell và xác nhận PPID của nó.
+Record one child process of the shell and verify its PPID.
 
-### Phần B — Luồng
+### Part B — Threads
 
-Biên dịch chương trình pthread ở mục 5, chạy nền và lấy PID:
+Compile the pthread program from section 5, run it in the background, and capture its PID:
 
 ~~~bash
 ./threads &
@@ -475,18 +475,18 @@ ps -L -p "$PID" -o pid,lwp,stat,psr,comm
 cat "/proc/$PID/status"
 ~~~
 
-Đếm số thư mục trong /proc/PID/task và đối chiếu với số luồng trong trường Threads. Chương trình mẫu có một luồng main và ba worker, nên trong lúc tất cả còn tồn tại thường quan sát được bốn TID.
+Count the subdirectories in `/proc/PID/task` and cross-check with the thread count in the Threads field. The sample program has one main thread and three workers, so while all are alive four TIDs are typically observed.
 
-### Phần C — Chuyển ngữ cảnh
+### Part C — Context switches
 
 ~~~bash
 grep -E 'voluntary_ctxt_switches|nonvoluntary_ctxt_switches' "/proc/$PID/status"
 pidstat -w -p "$PID" 1 5
 ~~~
 
-Quan sát năm chu kỳ lấy mẫu. Chương trình mẫu có các luồng sleep nên có thể thấy voluntary context switch khi chúng chờ. Nếu công cụ không có sẵn, đọc bộ đếm trong /proc là đủ cho phần quan sát cơ bản.
+Observe five sampling intervals. Since the sample program's threads sleep, voluntary context switches can be seen when they wait. If pidstat is unavailable, reading the counters in /proc is sufficient for basic observation.
 
-### Phần D — Tín hiệu kết thúc
+### Part D — Termination signal
 
 ~~~bash
 kill -TERM "$PID"
@@ -494,65 +494,65 @@ wait "$PID"
 echo "exit status=$?"
 ~~~
 
-Xác nhận tiến trình đã biến mất:
+Confirm that the process has disappeared:
 
 ~~~bash
 ps -p "$PID" -o pid,ppid,stat,cmd
 ~~~
 
-Nếu đã kết thúc, ps không hiển thị tiến trình. Nếu chương trình đã tự kết thúc sau 30 giây, kết quả đó cũng hợp lệ. Không dùng PID đã cũ để gửi thêm tín hiệu.
+Once terminated, ps no longer displays the process. If the program already exited on its own after 30 seconds, that outcome is also valid. Do not use a stale PID to send additional signals.
 
-## 15. Bảng quan sát và câu hỏi phân tích
+## 15. Observation Table and Analysis Questions
 
-Ghi kết quả thực tế vào bảng sau:
+Record actual results in the following table:
 
-| Nội dung | Kết quả cần ghi |
+| Item | Result to record |
 |---|---|
-| PID của shell thực hành | Giá trị từ $$ |
-| PID và PPID của tiến trình thử nghiệm | Quan sát bằng ps |
-| Số TID trong chương trình pthread | Đếm /proc/PID/task |
-| Trạng thái của các luồng khi sleep | Quan sát cột STAT |
-| Voluntary context switches | Bộ đếm trước và sau |
-| Nonvoluntary context switches | Bộ đếm trước và sau |
-| Tín hiệu gửi để kết thúc | SIGTERM |
-| Trạng thái sau wait | Exit status hoặc trạng thái kết thúc |
+| Practice shell PID | Value from `$$` |
+| Test process PID and PPID | Observed via ps |
+| Number of TIDs in the pthread program | Count of `/proc/PID/task` |
+| State of threads while sleeping | Observed STAT column |
+| Voluntary context switches | Counter before and after |
+| Nonvoluntary context switches | Counter before and after |
+| Signal sent to terminate | SIGTERM |
+| Status after wait | Exit status or termination state |
 
-Trả lời các câu hỏi:
+Answer the questions:
 
-1. Vì sao một tiến trình có một PID nhưng lại có nhiều TID?
-2. PPID cho biết quan hệ nào? Điều gì xảy ra với tiến trình con khi cha kết thúc?
-3. Vì sao luồng đang sleep có thể tăng voluntary context switches?
-4. Một luồng tính toán liên tục bị bộ lập lịch lấy CPU có thể làm tăng bộ đếm nào?
-5. Vì sao TLB và cache có thể bị ảnh hưởng khi chuyển giữa hai tiến trình khác nhau?
-6. SIGTERM khác SIGKILL ở khả năng xử lý và dọn dẹp như thế nào?
-7. Vì sao tiến trình zombie không còn chạy nhưng vẫn xuất hiện trong ps?
-8. Tại sao phải gọi wait hoặc waitpid sau khi tiến trình con kết thúc?
+1. Why does a process have one PID yet multiple TIDs?
+2. Which relationship does PPID indicate? What happens to a child process when its parent exits?
+3. Why can a sleeping thread increase voluntary context switches?
+4. A continuously computing thread preempted by the scheduler increases which counter?
+5. Why can the TLB and caches be affected when switching between two different processes?
+6. How does SIGTERM differ from SIGKILL in handling and cleanup capability?
+7. Why does a zombie process no longer run yet still appear in ps?
+8. Why must wait or waitpid be called after a child process exits?
 
-## 16. Cách diễn giải kết quả và giới hạn đo
+## 16. Interpreting Results and Measurement Limits
 
-Một lần chạy ps chỉ là ảnh chụp trạng thái. Để hiểu tiến trình hoạt động theo thời gian, cần lấy mẫu lặp lại hoặc dùng tracing. Bộ đếm context switch tích lũy từ lúc tiến trình/luồng được tạo hoặc từ mốc kernel quản lý; muốn so sánh cần lấy hai mẫu và tính phần tăng.
+A single run of ps is only a state snapshot. To understand how a process behaves over time, repeated sampling or tracing is needed. Context-switch counters accumulate from process/thread creation or from a kernel-managed baseline; to compare, take two samples and compute the delta.
 
-Không nên kết luận rằng nhiều context switch luôn là xấu. Một máy chủ I/O-bound có thể chuyển ngữ cảnh thường xuyên vì các luồng chủ động chờ thiết bị, trong khi CPU vẫn được sử dụng hiệu quả để chạy công việc khác. Một workload compute-bound có ít context switch nhưng có thể chiếm CPU liên tục. Cần xét latency, throughput, CPU utilization, queueing và loại workload.
+Do not conclude that many context switches are always bad. An I/O-bound server may context switch frequently because threads actively wait on devices while the CPU is efficiently utilized to run other work. A compute-bound workload has fewer context switches yet may saturate the CPU continuously. Consider latency, throughput, CPU utilization, queueing, and workload type.
 
-Chuyển giữa hai luồng cùng tiến trình có thể giữ lại một phần không gian địa chỉ và dữ liệu cache. Chuyển giữa hai tiến trình có thể thay đổi không gian địa chỉ, ảnh hưởng TLB và cache, nhưng chi phí chính xác phụ thuộc kiến trúc và cơ chế như PCID/ASID. Không có một hệ số cố định cho mọi context switch.
+Switching between two threads of the same process can retain part of the address space and cached data. Switching between two processes may change the address space, impacting the TLB and caches, though exact costs depend on architecture and mechanisms such as PCID/ASID. There is no single fixed cost coefficient for every context switch.
 
-Tín hiệu cũng không phải cơ chế truyền dữ liệu tùy ý. Signal phù hợp cho thông báo sự kiện nhỏ và điều khiển vòng đời; giao tiếp dữ liệu giữa tiến trình thường dùng pipe, socket, shared memory hoặc message queue.
+Nor are signals an arbitrary data transfer mechanism. Signals are suitable for small event notifications and lifecycle control; inter-process data communication typically uses pipes, sockets, shared memory, or message queues.
 
-## 17. Lỗi thường gặp khi thực hành
+## 17. Common Pitfalls During Practice
 
-1. **Nhầm PID với TID:** dùng PID để nhận diện tiến trình, còn TID/LWP để phân biệt luồng trên Linux.
-2. **Cho rằng PPID luôn giữ nguyên:** tiến trình mồ côi có thể được nhận nuôi khi cha kết thúc.
-3. **Coi R là chắc chắn đang chạy trên CPU:** R có thể là runnable nhưng đang chờ được lập lịch.
-4. **Cho rằng context switch chỉ xảy ra giữa tiến trình:** chuyển giữa các luồng cũng có thể cần context switch.
-5. **Đồng nhất voluntary switch với I/O wait:** luồng có thể tự nhường CPU vì nhiều loại sự kiện khác.
-6. **Cho rằng SIGTERM chắc chắn kết thúc ngay:** chương trình có thể bắt tín hiệu và trì hoãn hoặc từ chối kết thúc.
-7. **Dùng SIGKILL quá sớm:** làm mất cơ hội dọn dẹp tài nguyên.
-8. **Quên wait:** để lại zombie khi tiến trình con đã kết thúc mà cha chưa thu nhận trạng thái.
-9. **Dùng lại PID cũ:** PID có thể được hệ điều hành tái sử dụng sau khi tiến trình kết thúc.
-10. **Chỉ nhìn một lần lấy mẫu:** trạng thái và bộ đếm thay đổi theo thời gian; cần quan sát lặp lại.
+1. **Confusing PID with TID:** use PID to identify a process, and TID/LWP to distinguish threads on Linux.
+2. **Assuming PPID always stays the same:** orphaned processes can be adopted when their parent exits.
+3. **Treating R as definitely running on a CPU:** R can mean runnable and waiting to be scheduled.
+4. **Thinking context switches only occur between processes:** switching between threads can also require a context switch.
+5. **Equating voluntary switches with I/O wait:** a thread may voluntarily yield the CPU for many other kinds of events.
+6. **Assuming SIGTERM always terminates immediately:** a program can catch the signal and delay or refuse termination.
+7. **Using SIGKILL too early:** removes the opportunity to clean up resources.
+8. **Forgetting to wait:** leaves behind zombies when child processes exit without the parent reaping their status.
+9. **Reusing an old PID:** a PID may be reused by the operating system after the process terminates.
+10. **Looking at only one sample:** states and counters change over time; observe repeatedly.
 
-## 18. Ghi nhớ
+## 18. Summary
 
-Cây tiến trình mô tả quan hệ cha-con thông qua PID và PPID. Một tiến trình có thể chứa nhiều luồng; trên Linux, các luồng chia sẻ TGID nhưng có TID riêng. Bộ lập lịch thực hiện context switch để CPU chuyển giữa các luồng, lưu và khôi phục trạng thái. Voluntary switch thường gắn với việc luồng tự chờ hoặc nhường CPU; nonvoluntary switch thường gắn với việc bị preempt.
+The process tree describes parent-child relationships via PID and PPID. A process can contain multiple threads; on Linux, threads share a TGID but have distinct TIDs. The scheduler performs context switches to switch the CPU among threads, saving and restoring state. Voluntary switches are typically associated with threads waiting or yielding the CPU; nonvoluntary switches are typically associated with preemption.
 
-SIGTERM là yêu cầu kết thúc có thể được xử lý để dọn dẹp; SIGKILL buộc kết thúc và không thể bắt. Khi tiến trình con kết thúc, cha cần wait/waitpid để thu nhận trạng thái; nếu chưa thu nhận, con có thể ở trạng thái zombie. Kết hợp ps, pstree, /proc, pidstat và quan sát tín hiệu giúp liên hệ cấu trúc tiến trình, lập lịch CPU và vòng đời tiến trình trong một hệ điều hành thực tế.
+SIGTERM is a termination request that can be handled for cleanup; SIGKILL forces termination and cannot be caught. When a child process terminates, the parent needs wait/waitpid to reap its status; if not yet reaped, the child can enter the zombie state. Combining ps, pstree, /proc, pidstat, and signal observation connects process structure, CPU scheduling, and process lifecycles in a real operating system.

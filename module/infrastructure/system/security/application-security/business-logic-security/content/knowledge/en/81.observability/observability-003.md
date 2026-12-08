@@ -1,59 +1,59 @@
-# Denied action metric: Đo lường thao tác nghiệp vụ bị từ chối
+# Denied action metric: measuring denied business actions
 
-Trong chương **Observability**, denied action metric giúp quan sát những thao tác đã bị hệ thống từ chối vì không đáp ứng quyền hoặc quy tắc nghiệp vụ. Chỉ số này có thể cho thấy người dùng đang cố bỏ qua phê duyệt, sửa giá, thao tác trên đối tượng ngoài quyền, chuyển sai trạng thái hoặc dùng lại một khóa idempotency với nội dung khác.
+In the **Observability** chapter, denied action metrics help observe actions rejected by the system for failing authorization or business rules. This indicator can show users attempting to bypass approvals, tamper with prices, act on objects outside their authorization, make invalid state transitions, or reuse an idempotency key with different content.
 
-Trong bảo mật logic nghiệp vụ, việc chặn đúng một request và việc nhận ra một chuỗi lạm dụng là hai trách nhiệm liên quan nhưng khác nhau. Invariant, state machine, kiểm tra quyền và transaction thực thi việc ngăn chặn. Metric cung cấp tín hiệu để phát hiện xu hướng, điều tra nguyên nhân và kiểm tra xem các cơ chế đó có đang hoạt động như dự kiến hay không.
+In business logic security, properly blocking a request and recognizing a pattern of abuse are related yet distinct responsibilities. Invariants, state machines, authorization checks, and transactions enforce prevention. Metrics provide signals to spot trends, investigate root causes, and verify whether those controls are working as intended.
 
-Bài học tập trung vào cách định nghĩa phép đo, đặt điểm ghi nhận, kiểm soát cardinality, tính tỷ lệ và kiểm thử tín hiệu từ chối. Không thể kết luận một hành động là tấn công chỉ từ việc bộ đếm tăng.
+This lesson focuses on how to define the measurement, place recording points, control cardinality, compute ratios, and test denial signals. You cannot conclude an action is an attack solely because a counter increases.
 
-## 1. “Denied action” phải có nghĩa cụ thể
+## 1. "Denied action" must have a specific meaning
 
-Một thao tác bị từ chối khi hệ thống đã đưa ra quyết định không cho phép thao tác đó tiếp tục vì một quy tắc quyền hoặc nghiệp vụ xác định. Ví dụ:
+An action is denied when the system decides not to allow the operation to proceed due to a specific authorization or business rule. Examples:
 
-- Nhân viên không sở hữu hoặc không được phân công xử lý đối tượng.
-- Đơn hàng chưa được phê duyệt nhưng đã có yêu cầu thực hiện bước thanh toán.
-- Giá do client gửi không khớp báo giá được máy chủ chấp nhận.
-- Một lệnh cố chuyển đối tượng từ trạng thái đã kết thúc sang trạng thái không hợp lệ.
-- Cùng idempotency key được dùng cho một payload khác.
-- Phiên bản đối tượng trong lệnh đã cũ nên không được phép ghi đè trạng thái mới.
+- Staff member does not own or is not assigned to handle the object.
+- An order has not been approved yet a request attempts the payment step.
+- Client-submitted price does not match the server-accepted quote.
+- A command attempts to transition an object from a terminal state to an invalid state.
+- The same idempotency key is used for a different payload.
+- The object version in the command is stale and cannot overwrite newer state.
 
-Cần phân biệt với các tình huống khác:
+Distinguish this from other cases:
 
-| Tình huống | Phân loại minh họa | Lý do |
+| Situation | Illustrative classification | Reason |
 | --- | --- | --- |
-| Không có quyền hoàn tiền cho giao dịch | `denied` | Có quyết định từ chối theo quy tắc quyền |
-| Không thể đọc dịch vụ quyền vì timeout | `error` | Không đủ thông tin để kết luận theo quy tắc; thao tác vẫn có thể bị chặn theo chính sách an toàn |
-| JSON không đúng định dạng trước khi vào handler nghiệp vụ | Chỉ số đầu vào không hợp lệ riêng | Chưa đi tới cùng ranh giới quyết định nghiệp vụ |
-| Sai thông tin đăng nhập ở gateway | Chỉ số xác thực riêng | Không đồng nghĩa một hành động nghiệp vụ đã được đánh giá |
-| Lệnh mới thực hiện và commit thành công | `committed` | Có kết quả nghiệp vụ thành công |
-| Retry cùng lệnh, nhận lại kết quả đã lưu | `replayed` | Không thực hiện lại tác động của lệnh |
-| Database rollback do lỗi kỹ thuật | `error` | Không được tính là nghiệp vụ đã commit |
+| No permission to refund transaction | `denied` | Denial decision made per authorization rule |
+| Unable to read authorization service due to timeout | `error` | Insufficient information to decide per rule; action may still be blocked by fail-safe policy |
+| Malformed JSON before entering business handler | Separate invalid-input metric | Did not reach the business decision boundary |
+| Invalid credentials at gateway | Separate authentication metric | Does not mean a business action was evaluated |
+| New command executes and commits successfully | `committed` | Successful business outcome occurred |
+| Retry of same command returns stored result | `replayed` | Did not re-execute the command's side effect |
+| Database rollback due to technical error | `error` | Must not count as committed business outcome |
 
-HTTP status không đủ để phân loại. Một mã 409 có thể là xung đột phiên bản hợp lệ, một mã 403 có thể được gateway hoặc dịch vụ nghiệp vụ trả về, và một hệ thống có thể đặt mã lỗi nghiệp vụ trong response 200. Nên lấy phân loại từ kết quả có cấu trúc của tầng thực thi quy tắc, không suy đoán bằng cách đếm tất cả response 4xx.
+HTTP status alone is insufficient for classification. A 409 can be a legitimate version conflict, a 403 can come from either the gateway or the business service, and a system might embed business error codes inside a 200 response. Derive classification from structured results of the rule enforcement layer rather than guessing by counting all 4xx responses.
 
-Khi phụ thuộc kỹ thuật không sẵn sàng, hệ thống có thể chặn thao tác để giữ an toàn. Tuy nhiên, cần giữ nguyên sự khác biệt giữa “không được phép theo chính sách” và “chưa đánh giá được vì lỗi kỹ thuật”. Nếu gộp cả hai vào denied, một sự cố hạ tầng dễ bị hiểu nhầm thành tấn công hoặc ngược lại.
+When a technical dependency is unavailable, the system may block the action to stay safe. However, preserve the distinction between "disallowed by policy" and "unevaluated due to technical failure." Merging both into denied makes an infrastructure outage easy to mistake for an attack, or vice versa.
 
-## 2. Chọn đơn vị đếm và ranh giới đo
+## 2. Choosing the count unit and measurement boundary
 
-Trước khi đặt tên metric, cần trả lời: một lần tăng bộ đếm đại diện cho điều gì?
+Before naming a metric, answer: what does one counter increment represent?
 
-Trong bài này, đơn vị đo là **một lượt gọi tới handler thực thi nghiệp vụ có thẩm quyền, sau các bước tiếp nhận đầu vào cơ bản**. Mỗi lượt kết thúc được phân vào một trong bốn kết quả `committed`, `denied`, `error`, `replayed`.
+In this lesson, the unit of measure is **one invocation of the authoritative business execution handler, after basic input intake**. Each completed invocation is classified into one of four outcomes: `committed`, `denied`, `error`, `replayed`.
 
-Định nghĩa này có các hệ quả:
+This definition has consequences:
 
-1. Cùng một người gửi mười request bị từ chối tạo mười lượt bị từ chối, không phải một người tấn công và cũng không chắc là mười ý định khác nhau.
-2. Retry từ client là một lượt gọi mới. Retry kỹ thuật bên trong cùng một lượt gọi chưa kết thúc không tự tạo thêm kết quả cuối cùng.
-3. Một request có thể đi qua gateway, controller, bộ kiểm tra quyền và dịch vụ nghiệp vụ, nhưng metric này chỉ có một nơi sở hữu kết quả cuối cùng.
-4. Với tác vụ bất đồng bộ, việc nhận message hoặc đưa job vào hàng đợi không tự có nghĩa tác động nghiệp vụ đã commit. Điểm thực thi của worker phải có phép đo phù hợp với chính giai đoạn đó.
-5. Một batch có nhiều phần tử cần chỉ rõ metric đếm batch hay từng phần tử. Không cộng hai loại đó dưới cùng một tên rồi tính tỷ lệ chung.
+1. One person sending ten rejected requests produces ten denials, not one attacker and not necessarily ten distinct intents.
+2. A client retry is a new invocation. Internal technical retries inside a single unfinished invocation do not create extra final outcomes.
+3. A request may pass through a gateway, controller, authorization checker, and business service, yet this metric has only one owner of the final outcome.
+4. For asynchronous tasks, receiving a message or enqueuing a job does not mean the business effect has committed. Worker execution points must have measurements suited to that stage.
+5. A batch with multiple items must specify whether the metric counts batches or individual items. Do not sum both under the same name and compute shared ratios.
 
-Ví dụ một lệnh hoàn tiền bị chặn vì thiếu phê duyệt. Middleware, bộ kiểm tra vai trò và state machine đều có thể phát hiện vấn đề, nhưng không được tăng cùng bộ đếm denied ba lần cho một lượt xử lý. Có thể ghi span hoặc metric riêng cho từng bước, với ngữ nghĩa khác và tên khác.
+For example, a refund command is blocked for missing approval. Middleware, role checks, and the state machine might all detect issues, but the same denied counter must not increment three times for one processing invocation. Separate spans or metrics can be recorded per step with different semantics and names.
 
-Nếu cần đo số lệnh logic duy nhất, phải thiết kế thêm cơ chế tổng hợp dựa trên định danh lệnh và khoảng thời gian lưu phù hợp. Counter theo lượt gọi không tự cung cấp tính duy nhất đó. Không dùng một request ID tùy ý do client gửi để loại trùng tín hiệu an ninh, vì client có thể tái sử dụng nó để làm giảm số đếm.
+If counting unique logical commands is needed, build a separate aggregation mechanism based on command identifiers and an appropriate retention window. Per-invocation counters do not provide that uniqueness by themselves. Do not use an arbitrary client-supplied request ID to deduplicate security signals, since clients can reuse it to deflate counts.
 
-## 3. Hợp đồng metric và mã lý do
+## 3. Metric contract and reason codes
 
-Một họ counter minh họa là:
+An illustrative counter family is:
 
 ```text
 business_action_outcomes_total{
@@ -64,63 +64,63 @@ business_action_outcomes_total{
 }
 ```
 
-Đây là thiết kế tên và label minh họa, không phụ thuộc một thư viện Java cụ thể. Denied action metric được lấy bằng cách chọn các chuỗi có `outcome = denied`; không bắt buộc tạo thêm một counter denied trùng nội dung.
+This is an illustrative naming and label design, independent of any specific Java library. The denied action metric is obtained by selecting series with `outcome = denied`; there is no requirement to maintain an extra duplicate denied counter.
 
-### 3.1. Các giá trị phải có tập hợp hữu hạn
+### 3.1. Values must belong to finite sets
 
-| Label | Ví dụ giá trị | Quy tắc |
+| Label | Example values | Rule |
 | --- | --- | --- |
-| `action` | `APPROVE_ORDER`, `CONFIRM_PAYMENT`, `REFUND_PAYMENT`, `EXPORT_AUDIT` | Lấy từ danh mục hành động của máy chủ |
-| `outcome` | `committed`, `denied`, `error`, `replayed` | Một kết quả cuối cùng cho một lượt gọi |
-| `reason` | `none`, `approval_required`, `stale_version` | Mã chuẩn hóa, không phải message tùy ý |
-| `entrypoint` | `api`, `worker`, `admin` | Nguồn thực thi có phạm vi hữu hạn |
+| `action` | `APPROVE_ORDER`, `CONFIRM_PAYMENT`, `REFUND_PAYMENT`, `EXPORT_AUDIT` | Drawn from the server's action catalog |
+| `outcome` | `committed`, `denied`, `error`, `replayed` | One terminal outcome per invocation |
+| `reason` | `none`, `approval_required`, `stale_version` | Normalized code, not arbitrary message text |
+| `entrypoint` | `api`, `worker`, `admin` | Execution source with bounded scope |
 
-Với `committed` và `replayed`, có thể dùng `reason = none`. Với `error`, dùng tập mã kỹ thuật hữu hạn như `dependency_unavailable`, `transaction_failed`, `internal_error`. Không dùng tên exception động hoặc toàn bộ thông báo lỗi làm label.
+For `committed` and `replayed`, use `reason = none`. For `error`, use a bounded set of technical codes such as `dependency_unavailable`, `transaction_failed`, `internal_error`. Do not use dynamic exception names or full error messages as labels.
 
-Nếu kết quả từ chối chưa được ánh xạ, dùng một giá trị giới hạn như `unclassified_denial` và theo dõi để bổ sung ánh xạ. Không đưa nguyên văn mã lạ do client cung cấp vào label.
+If a denial outcome is unmapped, use a bounded value such as `unclassified_denial` and monitor to add the mapping. Never put raw unfamiliar codes supplied by clients into labels.
 
-### 3.2. Mã lý do cần phản ánh quy tắc bị vi phạm
+### 3.2. Reason codes should reflect the violated rule
 
-| Reason minh họa | Quy tắc liên quan | Nguyên nhân hợp lệ cũng có thể xảy ra |
+| Illustrative reason | Related rule | Legitimate causes that can also occur |
 | --- | --- | --- |
-| `object_scope_not_allowed` | Quyền theo đối tượng và phạm vi tenant | Người dùng vừa chuyển nhóm hoặc liên kết cũ còn được mở |
-| `approval_required` | Không được bỏ qua phê duyệt | Giao diện hiển thị trạng thái chậm |
-| `state_transition_not_allowed` | State machine | Hai tab cùng thao tác trên một đơn hàng |
-| `client_price_mismatch` | Giá do máy chủ xác định hoặc xác nhận | Báo giá đã thay đổi sau khi mở giỏ hàng |
-| `stale_version` | Không ghi đè một phiên bản mới hơn | Cập nhật đồng thời bình thường |
-| `idempotency_payload_conflict` | Cùng khóa phải tương ứng cùng lệnh | Client sinh khóa sai hoặc tái sử dụng khóa sau sửa nội dung |
-| `quota_exceeded` | Không vượt hạn mức nghiệp vụ | Người dùng thực sự đã dùng hết hạn mức |
+| `object_scope_not_allowed` | Object-level and tenant-scope authorization | User recently changed teams or opened an old link |
+| `approval_required` | Approvals must not be bypassed | UI displayed stale status |
+| `state_transition_not_allowed` | State machine | Two browser tabs operating on the same order |
+| `client_price_mismatch` | Server-determined or verified pricing | Quote expired after opening the cart |
+| `stale_version` | Do not overwrite a newer version | Normal concurrent updates |
+| `idempotency_payload_conflict` | Same key must match same command | Buggy client key generation or key reuse after editing content |
+| `quota_exceeded` | Do not exceed business limits | User genuinely exhausted their quota |
 
-Không đặt tên reason là `attacker_detected` chỉ vì giá không khớp hoặc phiên bản bị cũ. Mã lý do mô tả điều hệ thống quan sát và quy tắc đã chặn; ý đồ cần được điều tra thêm.
+Do not name a reason `attacker_detected` merely because a price mismatched or a version was stale. Reason codes describe what the system observed and which rule blocked it; intent requires further investigation.
 
-Một request có thể vi phạm nhiều điều kiện. Nên chọn một reason chính theo thứ tự kiểm tra được định nghĩa rõ và ghi một kết quả cuối cùng. Nếu cần lưu thêm các điều kiện liên quan để điều tra, dùng sự kiện có cấu trúc với kiểm soát dữ liệu thích hợp; đừng tăng denied một lần cho mỗi điều kiện.
+One request may violate multiple conditions. Pick one primary reason according to a well-defined check order and record one terminal outcome. If related conditions need to be kept for investigation, use structured events with proper data controls; do not increment denied once per condition.
 
-Khi thay đổi thứ tự các guard, phân bố reason có thể đổi dù hành vi người dùng không đổi. Cần xem thay đổi này cùng phiên bản triển khai và chính sách trước khi kết luận về xu hướng tấn công.
+Changing guard order can shift the reason distribution even when user behavior has not changed. Review such changes alongside deployment versions and policies before drawing conclusions about attack trends.
 
-## 4. Ghi metric ở đúng vị trí của luồng thực thi
+## 4. Recording metrics at the right point in the execution flow
 
-Luồng tổng quát có thể được mô tả như sau:
+The general flow can be illustrated as follows:
 
 ```mermaid
 flowchart TD
-    A[Lượt gọi handler nghiệp vụ] --> B[Phân giải danh tính và đối tượng tin cậy]
-    B --> C[Kiểm tra quyền và quy tắc]
-    C -->|Từ chối theo quy tắc| D[Kết quả denied và reason chuẩn hóa]
-    C -->|Không đánh giá được| E[Kết quả error]
-    C -->|Được phép tiếp tục| F[Kiểm tra idempotency và thực thi]
-    F -->|Replay hợp lệ| G[Kết quả replayed]
-    F -->|Commit thành công| H[Kết quả committed]
-    F -->|Rollback kỹ thuật| E
-    F -->|Xung đột nghiệp vụ| D
-    D --> I[Ghi một kết quả cuối cùng]
+    A[Business handler invocation] --> B[Resolve trusted identity and object]
+    B --> C[Check authorization and rules]
+    C -->|Denied by rule| D[Outcome denied and normalized reason]
+    C -->|Unable to evaluate| E[Outcome error]
+    C -->|Allowed to proceed| F[Check idempotency and execute]
+    F -->|Valid replay| G[Outcome replayed]
+    F -->|Commit succeeded| H[Outcome committed]
+    F -->|Technical rollback| E
+    F -->|Business conflict| D
+    D --> I[Record one terminal outcome]
     E --> I
     G --> I
     H --> I
 ```
 
-Sơ đồ chỉ mô tả trách nhiệm quan sát. Thứ tự kiểm tra cụ thể phải phù hợp thuật toán nghiệp vụ, chẳng hạn kiểm tra quyền hiện tại trước khi trả receipt và dùng khóa hoặc phiên bản để tránh race condition. Không di chuyển guard chỉ để việc ghi metric thuận tiện hơn.
+The diagram only illustrates observation responsibilities. Specific check ordering must suit the business algorithm—for example, re-checking current authorization before returning a receipt and using locks or versions to prevent race conditions. Do not move guards solely to make metric recording more convenient.
 
-### 4.1. Mã giả cho một lớp bao ngoài transaction
+### 4.1. Pseudocode for a wrapper outside the transaction
 
 ```text
 handleObserved(command, trustedContext):
@@ -151,198 +151,198 @@ handleObserved(command, trustedContext):
         metrics.recordSafely(labels, terminal)
 ```
 
-Đây là mã giả; tên hàm `executeAndCompleteCommit` nhấn mạnh rằng lớp bao chỉ nhận kết quả thành công sau khi transaction đã hoàn tất commit. Nếu dùng một cơ chế transaction qua proxy, đoạn `finally` đặt bên trong phương thức nghiệp vụ có thể chạy trước khi proxy commit. Không được tăng `committed` ở vị trí đó rồi bỏ qua lỗi commit xảy ra sau khi phương thức trả về.
+This is pseudocode; the name `executeAndCompleteCommit` emphasizes that the wrapper only receives success after the transaction has finished committing. With proxy-based transactions, a `finally` block inside the business method can run before the proxy commits. Do not increment `committed` there and miss commit errors occurring after the method returns.
 
-Có thể đặt lớp quan sát ở ngoài ranh giới transaction hoặc dùng cơ chế thông báo sau commit phù hợp. Cần kiểm thử ranh giới thực tế của framework được dùng, thay vì cho rằng một annotation tự làm đúng thứ tự phát metric.
+Place the observation layer outside the transaction boundary or use appropriate post-commit notification hooks. Test the actual boundary of your framework rather than assuming an annotation automatically gets metric emission order right.
 
-### 4.2. Từ chối không được mất dấu chỉ vì transaction rollback
+### 4.2. Denials must not disappear on transaction rollback
 
-Một quyết định từ chối có thể được biểu diễn bằng exception khiến transaction rollback. Metric theo tiến trình không nên bị ràng buộc vào một bản ghi nằm trong chính transaction sẽ rollback đó.
+A denial decision may be represented by an exception that rolls back the transaction. Process-level metrics must not be tied to a record inside the very transaction that gets rolled back.
 
-Ngược lại, không được commit một phần tác động nghiệp vụ chỉ để giữ bản ghi từ chối. Nếu cần dấu vết bền vững cho quyết định bị chặn, thiết kế đường ghi sự kiện riêng với ngữ nghĩa rõ ràng, hoặc cơ chế lưu bền vững phù hợp sau khi transaction nghiệp vụ đã rollback.
+Conversely, never partially commit business side effects just to keep a denial record. If a durable trail of blocked decisions is needed, design a separate event-writing path with clear semantics or an appropriate durable store after the business transaction has rolled back.
 
-Metric và nhật ký kiểm toán không có cùng cam kết lưu trữ. Bộ đếm trong bộ nhớ có thể chưa được thu thập trước khi tiến trình dừng. Nếu một thao tác đã commit nhưng tiến trình crash trước khi tăng counter, metric có thể thiếu lượt đó. Không dùng counter thu thập định kỳ như bằng chứng hoàn chỉnh về mọi quyết định.
+Metrics and audit logs do not share the same durability guarantees. In-memory counters may not be scraped before a process stops. If an operation committed and the process crashed before incrementing the counter, metrics may miss that invocation. Do not use periodically scraped counters as complete proof of every decision.
 
-Nếu yêu cầu cần tổng hợp đáng tin hơn từ sự kiện bền vững, consumer tổng hợp phải xử lý trùng theo mã sự kiện. Khi đó cần công bố rõ đang đo số sự kiện quyết định duy nhất, thay vì vô tình gọi đó là cùng phép đo theo lượt gọi trực tiếp.
+If more reliable aggregation from durable events is needed, aggregation consumers must deduplicate by event ID. In that case, clearly state that you are measuring unique decision events rather than accidentally calling it the same direct invocation-based measurement.
 
-### 4.3. Lỗi quan sát không được đảo ngược quyết định bảo mật
+### 4.3. Observation failures must not invert security decisions
 
-`recordSafely` không được biến thao tác đang bị từ chối thành được phép, hoặc che mất lỗi nghiệp vụ gốc bằng lỗi exporter. Cách xử lý mất telemetry phải được xác định riêng: đệm có giới hạn, báo lỗi pipeline hoặc chặn theo yêu cầu lưu dấu vết của một thao tác đặc biệt.
+`recordSafely` must never turn a denied operation into an allowed one, or mask the original business error with an exporter error. Telemetry loss handling must be defined separately: bounded buffering, pipeline alerting, or blocking per auditability requirements of a specific sensitive action.
 
-Một phụ thuộc metric bị lỗi không phải lý do để bỏ qua kiểm tra quyền. Nếu có yêu cầu bắt buộc lưu dấu vết trước khi thực thi, hãy triển khai nó như một điều kiện nghiệp vụ hoặc auditability rõ ràng, không dựa vào giả định rằng một counter luôn được lưu bền vững.
+A failing metric dependency is never a reason to skip authorization checks. If an action has a mandatory requirement to persist an audit trail before executing, implement that as an explicit business or auditability condition rather than assuming a counter is always durably stored.
 
-## 5. Retry, idempotency và cạnh tranh làm thay đổi cách đọc số liệu
+## 5. How retries, idempotency, and contention change data interpretation
 
-### 5.1. Retry không đồng nghĩa phát sinh thêm tác động
+### 5.1. Retries do not mean extra side effects
 
-Giả sử lệnh `CONFIRM_PAYMENT` commit thành công nhưng client không nhận được response. Client gửi lại cùng idempotency key và payload. Hệ thống kiểm tra quyền, trả kết quả đã lưu và không thanh toán thêm lần nữa.
+Suppose `CONFIRM_PAYMENT` commits successfully but the client loses the response. The client resends the same idempotency key and payload. The system checks authorization, returns the stored result, and does not pay a second time.
 
-Trong điều kiện tiến trình vẫn hoạt động và ghi metric bình thường:
+Under normal process operation and metric recording:
 
 ```text
-Lượt đầu: committed += 1
-Lượt retry: replayed += 1
-Số tác động thanh toán mới: 1
+First attempt: committed += 1
+Retry attempt: replayed += 1
+New payment side effects: 1
 ```
 
-Nếu client đổi số tiền nhưng giữ nguyên key, kết quả có thể là:
+If the client changes the amount while keeping the same key, the outcome may be:
 
 ```text
 outcome = denied
 reason = idempotency_payload_conflict
 ```
 
-Đó là một tín hiệu cần chú ý, nhưng có thể do lỗi tích hợp. Không tự động gán ý đồ xấu chỉ từ một trường hợp.
+That is a signal worth noting, though it could be an integration bug. Do not automatically attribute malicious intent from a single case.
 
-Nếu quyền đã bị thu hồi trước lần retry, một receipt cũ không được tự cấp lại quyền xem kết quả hoặc thực hiện hành động. Lượt retry có thể kết thúc bằng denied theo kiểm tra quyền hiện tại, thay vì replayed.
+If authorization was revoked before the retry, an old receipt must not re-grant permission to view results or perform the action. The retry may end in `denied` under current authorization checks instead of `replayed`.
 
-### 5.2. Phân biệt retry nội bộ và lượt gọi mới
+### 5.2. Distinguish internal retries from new invocations
 
-Một transaction có thể được thử lại nội bộ vì deadlock hoặc xung đột kỹ thuật, sau đó commit thành công. Với đơn vị đo đã chọn, kết quả cuối cùng của lượt gọi vẫn chỉ là một `committed`. Nếu cần biết số lần retry kỹ thuật, tạo metric riêng có định nghĩa khác.
+A transaction may be retried internally due to deadlocks or technical contention and then commit successfully. Under our chosen unit of measure, the final outcome of the invocation is still a single `committed`. If internal technical retry counts are needed, create a separate metric with a different definition.
 
-Nếu mỗi lần thử nội bộ đều tăng `error` rồi lần cuối tăng `committed`, tổng các outcome không còn bằng số lượt gọi đã kết thúc. Điều này làm mẫu số và cảnh báo khó diễn giải.
+If each internal retry increments `error` and the final try increments `committed`, the sum of outcomes no longer equals completed invocations. That makes denominators and alerts difficult to interpret.
 
-### 5.3. Xung đột phiên bản có thể là hành vi bình thường
+### 5.3. Version conflicts can be normal behavior
 
-Hai nhân viên cùng xử lý một đơn hàng có thể cùng gửi `expectedVersion = 7`. Một người cập nhật thành công lên version 8; người còn lại bị chặn bằng `stale_version`. Bộ đếm phản ánh invariant chống ghi đè đã hoạt động.
+Two staff members working on the same order may both submit `expectedVersion = 7`. One updates successfully to version 8; the other is blocked with `stale_version`. The counter reflects that the anti-overwrite invariant worked.
 
-Cần xem loại hành động, tần suất, đối tượng và chuỗi trước/sau. Một vài xung đột khi nhiều người cùng làm việc khác với hàng nghìn yêu cầu liên tục cố chuyển một đối tượng đã khóa. Metric tổng hợp phát hiện xu hướng; log và trace hỗ trợ phân biệt các tình huống đó.
+Inspect action type, frequency, object, and before/after sequences. A few conflicts when multiple people collaborate differ from thousands of continuous requests trying to transition an already-locked object. Aggregate metrics detect trends; logs and traces help distinguish those situations.
 
-## 6. Tính số lượng, tốc độ và tỷ lệ đúng mẫu số
+## 6. Computing counts, rates, and ratios with matching denominators
 
-Trong một cửa sổ thời gian, gọi:
+In a time window, let:
 
 ```text
-D = số lượt có outcome denied
-C = số lượt có outcome committed
-R = số lượt có outcome replayed
-E = số lượt có outcome error
+D = invocations with outcome denied
+C = invocations with outcome committed
+R = invocations with outcome replayed
+E = invocations with outcome error
 ```
 
-Một tỷ lệ hữu ích là:
+A useful ratio is:
 
 ```text
 deniedShare = D / (D + C)
 ```
 
-Tỷ lệ này biểu diễn phần lượt xử lý có kết quả nghiệp vụ bị từ chối trong tập `denied + committed`, đã loại replay thành công và lỗi kỹ thuật. Nó không phải tỷ lệ người dùng xấu, không phải tỷ lệ lệnh duy nhất và cũng không bao gồm mọi request tới hệ thống.
+This ratio represents the share of invocations ending in a business denial within `denied + committed`, excluding successful replays and technical errors. It is not the share of malicious users, not the share of unique commands, and does not include every request reaching the system.
 
-Có thể theo dõi thêm:
+You can also track:
 
 ```text
 errorShare = E / (D + C + R + E)
 replayShare = R / (D + C + R + E)
-deniedPerSecond = D / độ_dài_cửa_sổ_theo_giây
+deniedPerSecond = D / window_length_in_seconds
 ```
 
-Không gộp lỗi ở gateway hoặc request sai định dạng vào mẫu số trên nếu chúng chưa đi qua cùng ranh giới đo. Muốn đo tỷ lệ trên tổng traffic bên ngoài thì cần một phép đo khác có nguồn và phạm vi tương ứng.
+Do not include gateway errors or malformed requests in the denominator above if they never crossed the same measurement boundary. To measure a ratio over total external traffic, use a separate measurement with matching sources and scope.
 
-### 6.1. Ví dụ số học
+### 6.1. Numerical example
 
-Trong năm phút, một hành động có:
+In five minutes, an action has:
 
-| Kết quả | Số lượt |
+| Outcome | Invocations |
 | --- | ---: |
-| Committed | 1.900 |
+| Committed | 1,900 |
 | Denied | 100 |
 | Replayed | 600 |
 | Error | 20 |
 
-Khi đó:
+Then:
 
 ```text
-D + C = 2.000
-deniedShare = 100 / 2.000 = 5%
-tổng lượt có outcome = 2.620
-errorShare = 20 / 2.620, xấp xỉ 0,76%
+D + C = 2,000
+deniedShare = 100 / 2,000 = 5%
+total invocations with outcome = 2,620
+errorShare = 20 / 2,620, approximately 0.76%
 ```
 
-Nếu chia denied cho cả replay và error, tỷ lệ thành khoảng 3,82%. Phép chia đó không sai về số học, nhưng trả lời câu hỏi khác. Một đợt retry lớn có thể làm tỷ lệ này giảm dù số lượt vi phạm quy tắc không giảm.
+If you divide denied across replays and errors too, the ratio becomes roughly 3.82%. That division is not arithmetically wrong, but it answers a different question. A major retry storm can push this ratio down even when rule-violating attempts have not decreased.
 
-### 6.2. Counter, reset và cửa sổ thời gian
+### 6.2. Counters, resets, and time windows
 
-Counter tích lũy không phải số lượt trong năm phút gần nhất. Cần dùng phép tính tăng hoặc tốc độ có xử lý counter reset, restart và các chuỗi theo instance của nền tảng quan sát.
+Cumulative counters are not the count of the last five minutes. Use increase or rate functions that handle counter resets, restarts, and per-instance series in your observability platform.
 
-Không lấy hai mẫu tổng đã cộng nhiều instance rồi trừ đơn giản nếu các instance có thể restart hoặc biến mất ở giữa. Thường cần tính mức tăng phù hợp trên từng chuỗi nguồn trước khi tổng hợp. Khoảng mất mẫu, instance sống ngắn và độ trễ thu thập vẫn có thể ảnh hưởng độ chính xác.
+Do not simply subtract two summed multi-instance totals if instances can restart or disappear in between. Typically, compute increases on each source series before aggregating. Missing scrape intervals, short-lived instances, and collection delays can still affect accuracy.
 
-Timestamp do client gửi không được quyết định cửa sổ ghi metric. Với counter được thu thập định kỳ, biểu đồ phản ánh các mẫu quan sát, không phải một sổ sự kiện đầy đủ có thời điểm chính xác của từng request.
+Client-sent timestamps must not determine metric recording windows. With periodically scraped counters, charts reflect observed samples, not a complete event ledger with exact per-request timestamps.
 
-Khi `D + C = 0`, tỷ lệ denied chưa xác định. Nên hiển thị không có dữ liệu hoặc trạng thái tương đương, thay vì biến thành 0% rồi kết luận mọi thứ an toàn. Cũng cần phân biệt thật sự không có traffic với pipeline metric đã mất dữ liệu.
+When `D + C = 0`, the denied ratio is undefined. Display "no data" or an equivalent state rather than turning it into 0% and concluding everything is safe. Also distinguish genuinely zero traffic from a broken metric pipeline.
 
-### 6.3. Tổng hợp đúng trọng số
+### 6.3. Weighted aggregation
 
-Không lấy trung bình đơn giản các tỷ lệ theo instance hoặc nhóm để ra tỷ lệ toàn hệ thống. Một nhóm có 1/1 lượt bị chặn và một nhóm có 1/999 lượt bị chặn không tạo ra tỷ lệ toàn hệ thống xấp xỉ 50%.
+Do not take a simple unweighted average of per-instance or per-group ratios to get a system-wide ratio. One group with 1/1 blocked and another with 1/999 blocked do not produce a system-wide rate near 50%.
 
-Với cùng cửa sổ và phạm vi đo:
+For the same window and measurement scope:
 
 ```text
 globalDeniedShare = sum(D) / (sum(D) + sum(C))
 ```
 
-Sau đó vẫn cần tách theo action hoặc reason để hiểu tác động. Một hành động có traffic rất lớn có thể che khuất bất thường ở hành động nhạy cảm nhưng ít được gọi.
+Then still break down by action or reason to understand impact. A very high-traffic action can mask anomalies on a sensitive but infrequently called action.
 
-## 7. Kiểm soát cardinality và dữ liệu nhạy cảm
+## 7. Controlling cardinality and sensitive data
 
-Mỗi tổ hợp label tạo một chuỗi thời gian. Nếu đưa `userId`, `orderId`, `tenantId`, `requestId`, idempotency key hoặc đường dẫn đầy đủ vào label, số chuỗi có thể tăng theo số đối tượng và request.
+Every label combination creates a time series. Putting `userId`, `orderId`, `tenantId`, `requestId`, idempotency keys, or full paths into labels can cause series counts to grow with objects and requests.
 
-Hệ quả không chỉ là chi phí lưu trữ. Cardinality không kiểm soát có thể làm chậm truy vấn, mất khả năng thu thập hoặc bị kẻ tấn công khai thác bằng cách tạo nhiều giá trị mới.
+The consequence is not just storage cost. Uncontrolled cardinality can slow queries, break collection, or be exploited by attackers generating many distinct values.
 
-| Dữ liệu | Đưa vào label metric? | Nơi phù hợp hơn khi cần điều tra |
+| Data | Put in metric labels? | Better place when investigating |
 | --- | --- | --- |
-| Action trong danh mục hữu hạn | Có | Metric và log |
-| Reason đã chuẩn hóa | Có | Metric và log |
-| Mã người dùng hoặc đơn hàng | Thường không | Log có kiểm soát quyền |
-| Idempotency key, request ID | Không | Tham chiếu an toàn trong log hoặc trace |
-| URL chứa mã đối tượng | Không | Route mẫu hữu hạn trong metric |
-| Nội dung lỗi, body request | Không | Chỉ phần cần thiết đã lọc trong log |
-| Trace ID | Không làm label thông thường | Liên kết trace hoặc exemplar nếu nền tảng hỗ trợ |
+| Action from bounded catalog | Yes | Metrics and logs |
+| Normalized reason | Yes | Metrics and logs |
+| User or order ID | Usually no | Access-controlled logs |
+| Idempotency key, request ID | No | Safe references in logs or traces |
+| URL containing object ID | No | Bounded route template in metrics |
+| Error text, request body | No | Necessary sanitized portions in logs |
+| Trace ID | Not as regular label | Trace links or exemplars if supported |
 
-Hash một user ID không làm giảm số giá trị khác nhau và không tự biến dữ liệu thành ẩn danh. Nếu có một triệu người, một triệu hash vẫn có thể tạo một triệu chuỗi. Nên giữ khả năng điều tra theo người hoặc tenant trong kho sự kiện thích hợp, với quyền truy cập và thời hạn lưu rõ ràng.
+Hashing a user ID does not reduce the number of distinct values and does not automatically make data anonymous. With one million users, one million hashes still create one million series. Keep per-user or per-tenant investigative capability in an appropriate event store with clear access controls and retention limits.
 
-Các chiều như môi trường, dịch vụ hoặc vùng triển khai có thể hữu ích nếu được quản lý hữu hạn. Không thêm label chỉ vì nó có sẵn trong request. Ước tính số tổ hợp trước khi phát hành và giám sát sự tăng bất thường của số chuỗi.
+Dimensions like environment, service, or deployment region can be useful if kept bounded. Never add a label merely because it happens to be in the request. Estimate combinations before shipping and monitor for abnormal series growth.
 
-## 8. Thiết kế cảnh báo có ngữ cảnh nghiệp vụ
+## 8. Designing alerts with business context
 
-Một cảnh báo tốt cần cả mức tăng và ngữ cảnh. Chỉ dùng “denied lớn hơn 0” thường tạo quá nhiều nhiễu, vì hệ thống đang chủ động từ chối các tình huống bình thường như phiên bản cũ hoặc hạn mức đã hết.
+Good alerts require both magnitude and context. Alerting on "denied greater than 0" usually creates excessive noise because the system actively denies normal situations like stale versions or exhausted quotas.
 
-Có thể kết hợp:
+Combine:
 
-- Số denied tối thiểu trong cửa sổ để tránh tỷ lệ cao từ rất ít request.
-- Tỷ lệ denied trên mẫu số đã định nghĩa.
-- Sự duy trì qua nhiều cửa sổ để giảm phản ứng với một đợt ngắn.
-- Action và reason, đặc biệt ở thao tác có tác động lớn.
-- Đường cơ sở theo giờ hoạt động, đợt phát hành hoặc chiến dịch của sản phẩm.
-- Error và replay để tách lỗi tích hợp, gián đoạn phụ thuộc và dấu hiệu thăm dò.
+- Minimum denied count in the window to avoid high percentages from very few requests.
+- Denied ratio over the defined denominator.
+- Persistence across multiple windows to reduce reactions to brief spikes.
+- Action and reason, especially for high-impact operations.
+- Baselines by time of day, release, or product campaign.
+- Errors and replays to separate integration bugs, dependency disruptions, and probing signals.
 
-Ví dụ giả định phục vụ học tập: xem xét cảnh báo khi một action có ít nhất 20 denied trong năm phút, deniedShare trên 10% và điều kiện duy trì qua các cửa sổ tiếp theo. Các số này chỉ minh họa cách kết hợp điều kiện, không phải ngưỡng phù hợp cho mọi hệ thống.
+Illustrative educational example: consider alerting when an action has at least 20 denials in five minutes, `deniedShare` exceeds 10%, and the condition persists across consecutive windows. These numbers only illustrate combining conditions, not universal thresholds for all systems.
 
-Một action rất ít traffic có thể cần quy tắc riêng. Chẳng hạn một lần cố bỏ qua phê duyệt ở thao tác quản trị nhạy cảm đáng điều tra hơn nhiều lần báo giá đã cũ trong giỏ hàng thông thường.
+Very low-traffic actions may need separate rules. For example, a single attempt to bypass approval on a sensitive admin action warrants more investigation than many stale-quote errors in normal shopping carts.
 
-### 8.1. Diễn giải một số mẫu tín hiệu
+### 8.1. Interpreting signal patterns
 
-| Mẫu quan sát | Giả thuyết cần kiểm tra |
+| Observed pattern | Hypotheses to check |
 | --- | --- |
-| `client_price_mismatch` tăng ngay sau phát hành frontend | Lệch định dạng giá, báo giá hoặc quy tắc làm tròn |
-| `object_scope_not_allowed` tăng ở một nguồn truy cập | Liên kết cũ, cấu hình phân quyền sai hoặc dò đối tượng ngoài quyền |
-| `approval_required` tăng cùng các lần thử chuyển trạng thái liên tiếp | Client gọi sai luồng hoặc có nỗ lực bỏ qua phê duyệt |
-| `idempotency_payload_conflict` tăng sau cập nhật SDK nội bộ | Lỗi sinh khóa, tái sử dụng khóa hoặc thay payload khi retry |
-| Denied tăng ít nhưng phân tán trên nhiều danh tính | Có thể là lạm dụng chậm hoặc phân tán; cần dữ liệu sự kiện |
-| Denied giảm về 0 trong khi hành động thành công tăng bất thường | Có thể mất telemetry, guard bị bỏ qua hoặc traffic thật sự thay đổi |
-| Error tăng mạnh, denied giảm | Chưa chắc an toàn hơn; hệ thống có thể chưa tới được điểm đánh giá quy tắc |
+| `client_price_mismatch` rises right after frontend release | Price formatting mismatch, quote handling, or rounding rule discrepancy |
+| `object_scope_not_allowed` rises from one access source | Stale links, misconfigured permissions, or probing out-of-scope objects |
+| `approval_required` rises alongside consecutive state-transition attempts | Client calling wrong flow or attempt to bypass approval |
+| `idempotency_payload_conflict` rises after internal SDK update | Key-generation bug, key reuse, or payload mutation on retry |
+| Denials rise slightly across many identities | Possible slow or distributed abuse; inspect event data |
+| Denials drop to 0 while successful actions spike abnormally | Possible telemetry loss, bypassed guard, or genuine traffic shift |
+| Errors spike, denies drop | Not necessarily safer; requests may be failing before reaching rule evaluation |
 
-Metric theo tổng số không cho biết một hay nhiều danh tính tạo ra tín hiệu. Muốn phát hiện hành vi chậm và phân tán, cần tổng hợp sự kiện theo mô hình phù hợp. Không giải quyết bằng cách đưa mọi actor vào label metric.
+Aggregate metrics cannot tell whether one or many identities generated a signal. Detecting slow and distributed behavior requires aggregating events in a suitable model. Never solve this by placing every actor into metric labels.
 
-### 8.2. Cảnh báo không tự cấp quyền và không tự chứng minh tấn công
+### 8.2. Alerts do not auto-authorize and do not prove attacks
 
-Không tự bỏ qua guard vì tỷ lệ denied cao làm ảnh hưởng chỉ số trải nghiệm. Cũng không tự khóa mọi người dùng của một tenant chỉ vì counter toàn tenant vượt ngưỡng. Kẻ tấn công có thể cố ý tăng số từ chối để gây gián đoạn cho người khác.
+Never automatically bypass guards because a high deny rate hurts UX metrics. Also never automatically lock out every user of a tenant just because a tenant-wide counter crosses a threshold. Attackers can deliberately trigger denials to cause disruption for others.
 
-Nếu có phản ứng tự động như giới hạn tốc độ hoặc tăng yêu cầu xác minh, cần quy tắc độc lập, có phạm vi, nguồn danh tính tin cậy và khả năng đánh giá tác động. Threshold của dashboard không thay thế thiết kế cơ chế kiểm soát đó.
+If automated responses such as rate limiting or step-up verification exist, they require independent rules with clear scope, trusted identity sources, and impact assessment. Dashboard thresholds do not replace designing those controls.
 
-## 9. Liên kết metric với log, trace và dấu vết nghiệp vụ
+## 9. Linking metrics with logs, traces, and business trails
 
-Metric trả lời “bao nhiêu, tăng ở đâu, từ khi nào”. Log và trace hỗ trợ trả lời “lượt nào, đối tượng nào, điều kiện nào”. Audit nghiệp vụ chứng minh những thay đổi đã thực sự được áp dụng theo cam kết lưu trữ của nó.
+Metrics answer "how many, rising where, since when." Logs and traces help answer "which invocation, which object, which condition." Business audits prove which changes actually applied under their durability commitments.
 
-Một sự kiện từ chối có cấu trúc có thể chứa:
+A structured denial event may contain:
 
 ```text
 serverDecisionId
@@ -351,86 +351,86 @@ trustedActorReference
 trustedTenantReference
 action
 reasonCode
-resourceReference theo mức được phép
-policyRevision hoặc ruleVersion
-expectedVersion và currentVersion nếu phù hợp
+resourceReference at permitted level
+policyRevision or ruleVersion
+expectedVersion and currentVersion if applicable
 entrypoint
 recordedAt
 ```
 
-Không sao chép token, cookie, thông tin xác thực, toàn bộ body hoặc nội dung nhạy cảm không cần thiết. Idempotency key cũng có thể chứa dữ liệu do tích hợp bên ngoài đặt; cần chính sách lưu tham chiếu an toàn thay vì ghi nguyên trạng mặc định.
+Do not copy tokens, cookies, credentials, full bodies, or unnecessary sensitive content. Idempotency keys can also contain data set by external integrations; have a policy to store safe references rather than logging them verbatim by default.
 
-Các trường danh tính phải lấy từ ngữ cảnh tin cậy, không từ `actorId` tự khai trong body. Correlation ID hoặc trace context giúp tìm đường đi của request nhưng không phải căn cứ cấp quyền.
+Identity fields must come from trusted context, not a self-asserted `actorId` in the body. Correlation IDs or trace context help trace request paths, not prove authorization.
 
-Traces có thể bị sampling nên không bảo đảm có trace cho mọi denied. Nếu cần dấu vết đầy đủ hơn cho một nhóm quyết định, phải thiết kế cơ chế lưu tương ứng thay vì suy ra rằng counter tăng thì chắc chắn có một trace để mở.
+Traces can be sampled and therefore do not guarantee a trace exists for every denial. If fuller trails are needed for a class of decisions, design an appropriate storage mechanism rather than assuming a counter increment guarantees a trace is available to open.
 
-Quyền truy cập log và trace cũng cần được kiểm soát. Một reason nội bộ có thể tiết lộ tài nguyên tồn tại hoặc quy tắc kiểm tra, dù response ra ngoài đã được chuẩn hóa để tránh lộ thông tin.
+Access to logs and traces must also be controlled. An internal reason can reveal that a resource exists or disclose check rules, even when external responses are standardized to avoid information leakage.
 
-### Một chuỗi điều tra minh họa
+### An illustrative investigation sequence
 
-Giả sử dashboard cho thấy `approval_required` tăng ở `REFUND_PAYMENT`:
+Suppose the dashboard shows `approval_required` spiking on `REFUND_PAYMENT`:
 
-1. Xác minh pipeline metric đang hoạt động và mẫu số có đủ dữ liệu.
-2. So thời điểm tăng với thay đổi frontend, backend và chính sách phê duyệt.
-3. Mở các sự kiện đại diện theo correlation ID, trong đúng phạm vi được phép.
-4. Kiểm tra liệu request đang bỏ qua một bước, dùng phiên bản cũ hay đến từ một luồng hợp lệ bị lỗi.
-5. Đối chiếu snapshot và lịch sử: các yêu cầu denied có thật sự không tạo hoàn tiền trái phép hay không.
-6. Chỉ sau khi có căn cứ mới quyết định sửa lỗi tích hợp, điều chỉnh rule hoặc áp dụng biện pháp chống lạm dụng thích hợp.
+1. Verify the metric pipeline is operating and the denominator has sufficient data.
+2. Compare the timing of the spike against frontend, backend, and approval policy changes.
+3. Open representative events by correlation ID within permitted access scope.
+4. Check whether requests are skipping a step, using stale versions, or coming from a broken legitimate flow.
+5. Cross-check snapshots and history: confirm whether denied requests actually failed to create unauthorized refunds.
+6. Only with evidence, decide whether to fix an integration bug, adjust rules, or apply appropriate anti-abuse controls.
 
-Một bộ đếm denied cao có thể cho thấy kiểm soát đang chặn tốt. Nó cũng có thể che một số ít tác động trái phép đã lọt qua. Vì vậy vẫn cần kiểm tra invariant ở dữ liệu kết quả, chẳng hạn tổng tiền đã hoàn không vượt số được phép và không có chuyển trạng thái bỏ qua phê duyệt.
+A high denied counter can show controls are blocking well. It can also mask a small number of unauthorized effects that slipped through. Therefore, still verify invariants on resulting data—such as total refunded amounts not exceeding allowed limits and no state transitions bypassing approval.
 
-## 10. Kiểm thử phép đo cùng tình huống tấn công logic
+## 10. Testing measurements alongside logic attack scenarios
 
-Kiểm thử metric cần chứng minh cả ngữ nghĩa số đếm và tính đúng của hành vi nghiệp vụ. Metric tăng đúng nhưng thao tác trái phép vẫn commit là một thất bại bảo mật.
+Metric tests must prove both counting semantics and business behavior correctness. Metrics incrementing properly while an unauthorized action still commits is a security failure.
 
-| Tình huống | Kỳ vọng metric | Kỳ vọng nghiệp vụ |
+| Scenario | Metric expectation | Business expectation |
 | --- | --- | --- |
-| Một request sửa đối tượng ngoài quyền | Một denied với reason phạm vi thích hợp | Không thay đổi đối tượng trái phép |
-| Một request bị nhiều guard từ chối | Một kết quả denied chính | Không tạo tác động; reason theo thứ tự quy tắc đã định nghĩa |
-| Client gửi giá không được chấp nhận | Denied `client_price_mismatch` | Không dùng giá tùy ý từ client |
-| Chưa phê duyệt mà gọi bước thực thi | Denied `approval_required` | Không bỏ qua state machine |
-| Hai lệnh cùng expected version | Một committed, một denied do phiên bản cũ trong kịch bản xác định | Chỉ một thay đổi thắng, không ghi đè mù |
-| Retry cùng key sau lần thành công | Thêm replayed, không thêm committed cho lần retry | Một tác động nghiệp vụ |
-| Cùng key nhưng payload khác | Denied `idempotency_payload_conflict` | Không thực hiện nội dung mới dưới khóa cũ |
-| Quyền bị thu hồi trước retry | Denied theo kiểm tra quyền hiện tại | Receipt không cấp lại quyền |
-| Phụ thuộc quyền timeout | Error kỹ thuật, không gán thành vi phạm quyền xác định | Chặn hoặc chờ theo chính sách đã định nghĩa |
-| Transaction rollback lúc commit | Error, không tăng committed | Không để lại trạng thái đã áp dụng một phần |
-| Retry transaction nội bộ rồi thành công | Một outcome committed cuối cùng | Không nhân tác động và không nhân kết quả cuối cùng |
-| Gateway cũng có bộ đếm riêng | Không tăng lặp cùng metric nghiệp vụ | Giữ rõ quyền sở hữu điểm ghi |
-| Exception message chứa ID hoặc ký tự lạ | Reason vẫn thuộc tập hữu hạn | Không làm label tăng theo dữ liệu client |
-| Exporter hoặc collector không sẵn sàng | Hành vi mất dữ liệu được quan sát theo thiết kế | Quyết định từ chối không bị đổi thành cho phép |
-| Counter reset hoặc instance restart | Truy vấn cửa sổ xử lý reset và báo khoảng thiếu thích hợp | Không suy ra số âm hoặc 0% an toàn giả |
-| Không có D và C trong cửa sổ | Tỷ lệ chưa xác định hoặc không có dữ liệu | Không kết luận không có tấn công chỉ từ khoảng trống |
+| Request modifies out-of-scope object | One denied with appropriate scope reason | No unauthorized object modification |
+| Request rejected by multiple guards | One primary denied outcome | No side effects; reason follows defined rule order |
+| Client sends unacceptable price | Denied `client_price_mismatch` | Client-supplied arbitrary price not used |
+| Executing without approval | Denied `approval_required` | State machine not bypassed |
+| Two commands with same expected version | One committed, one denied for stale version in deterministic scenario | Only one change wins, no blind overwrite |
+| Retry with same key after success | Increments replayed, does not increment committed for retry | One business side effect |
+| Same key with different payload | Denied `idempotency_payload_conflict` | New content not executed under old key |
+| Authorization revoked before retry | Denied under current authorization check | Receipt does not re-grant permission |
+| Authorization dependency times out | Technical error, not classified as confirmed permission violation | Blocked or awaited per defined policy |
+| Transaction rolls back at commit | Error, does not increment committed | No partially applied state left behind |
+| Internal transaction retry then succeeds | One final committed outcome | Side effects and final outcome not multiplied |
+| Gateway also has its own counter | Does not double-increment the same business metric | Recording ownership remains clear |
+| Exception message contains IDs or odd characters | Reason remains in bounded set | Labels do not grow with client data |
+| Exporter or collector unavailable | Data loss behavior observed as designed | Denial decisions never turned into allow |
+| Counter reset or instance restart | Window queries handle resets and report missing intervals properly | Never infer negative counts or fake 0% safety |
+| Neither D nor C in window | Ratio undefined or no data | Never conclude no attacks solely from a gap |
 
-Khi dùng bộ thu metric trong bộ nhớ để kiểm thử, nên so mức tăng trước và sau hoặc tạo registry riêng cho từng kịch bản để tránh số đếm từ bài kiểm thử khác. Với concurrency, đồng bộ điểm bắt đầu và kiểm tra cả dữ liệu đã commit, thay vì chỉ đếm response.
+When using an in-memory metric collector for tests, compare before-and-after deltas or create a fresh registry per scenario to avoid counts from other tests. For concurrency, synchronize starting points and inspect committed data rather than counting responses alone.
 
-Cần có kiểm thử cho thứ tự commit của lớp quan sát thực tế. Một bài kiểm thử chỉ gọi trực tiếp phương thức nghiệp vụ mà không đi qua cơ chế transaction đang dùng có thể bỏ sót lỗi tăng committed trước commit.
+Test the actual commit ordering of the observation layer. A test calling the business method directly without going through the active transaction mechanism can miss bugs where `committed` increments before commit.
 
-Các kỳ vọng đếm chính xác trong môi trường kiểm thử giả định tiến trình và nơi ghi metric hoạt động theo thiết lập kiểm thử. Trong vận hành, phải tính đến việc crash hoặc mất mẫu có thể làm thiếu số liệu; không nâng cam kết của counter thành một sổ kiểm toán tuyệt đối.
+Exact count expectations in tests assume the process and metric sink operate per test setup. In production, account for crashes or dropped samples causing gaps; do not elevate a counter's guarantees into an absolute audit ledger.
 
-## 11. Những lỗi thiết kế thường gặp
+## 11. Common design mistakes
 
-- **Đếm toàn bộ 4xx thành vi phạm logic:** trộn lỗi xác thực, đầu vào và quyết định nghiệp vụ, khiến reason không còn giúp điều tra.
-- **Ghi cùng metric ở nhiều lớp:** một request trở thành nhiều denied, làm cả số lượng lẫn tỷ lệ sai.
-- **Tăng committed trước commit:** che khuất các rollback hoặc lỗi commit xảy ra sau khi phương thức trả về.
-- **Dùng retry làm mẫu số mà không giải thích:** một đợt phát lại có thể làm tỷ lệ denied có vẻ giảm.
-- **Gắn ID vào label:** gây tăng cardinality và có thể đưa dữ liệu nhạy cảm vào hệ thống metric.
-- **Xem mọi stale version là tấn công:** bỏ qua cạnh tranh bình thường và các lỗi đồng bộ giao diện.
-- **Coi denied bằng 0 là an toàn:** không phát hiện guard bị bỏ qua hoặc pipeline quan sát bị đứt.
-- **Chỉ dựa vào metric để điều tra:** thiếu định danh sự kiện, ngữ cảnh quyền và bằng chứng về trạng thái đã commit.
-- **Đổi guard để làm đẹp dashboard:** làm giảm số từ chối bằng cách nới kiểm soát thay vì giải quyết nguyên nhân đúng.
+- **Counting all 4xx as logic violations:** mixes authentication, input syntax, and business decisions, making reasons unhelpful for investigation.
+- **Recording the same metric across multiple layers:** one request becomes multiple denials, corrupting both counts and ratios.
+- **Incrementing committed before commit:** hides rollbacks or commit failures occurring after the method returns.
+- **Using retries in the denominator without explanation:** a replay storm can make the denied rate look lower.
+- **Putting IDs into labels:** causes cardinality spikes and risks putting sensitive data into the metric system.
+- **Treating every stale version as an attack:** ignores normal concurrency and UI synchronization bugs.
+- **Assuming zero denials means safe:** fails to detect bypassed guards or broken observation pipelines.
+- **Relying solely on metrics to investigate:** lacks event IDs, authorization context, and committed-state evidence.
+- **Relaxing guards to make dashboards look better:** reduces denials by weakening controls instead of fixing the real root cause.
 
-## 12. Tiêu chí hoàn thành thiết kế
+## 12. Design completion criteria
 
-Một denied action metric có thể được đánh giá bằng các câu hỏi:
+A denied action metric can be evaluated with these questions:
 
-- Một lần tăng đại diện cho lượt gọi, lệnh logic hay sự kiện quyết định nào?
-- Ai sở hữu điểm ghi cuối cùng và cách nào tránh đếm trùng giữa các lớp?
-- Từ chối theo quy tắc, lỗi kỹ thuật, commit và replay được phân biệt thế nào?
-- Thành công chỉ được ghi sau đúng ranh giới commit chưa?
-- Reason và label có tập giá trị hữu hạn do máy chủ kiểm soát không?
-- Mẫu số, cửa sổ thời gian, reset và trường hợp không có dữ liệu được diễn giải rõ chưa?
-- Cảnh báo có xét số lượng, tỷ lệ, action, baseline và thay đổi triển khai không?
-- Có thể liên kết tín hiệu với log, trace và trạng thái nghiệp vụ mà không làm lộ dữ liệu không cần thiết không?
+- Does one increment represent an invocation, a logical command, or a decision event?
+- Who owns the final recording point and how is cross-layer double-counting prevented?
+- How are rule denials, technical errors, commits, and replays distinguished?
+- Is success recorded strictly after the true commit boundary?
+- Are reasons and labels bounded, server-controlled sets?
+- Are denominators, time windows, resets, and no-data cases clearly interpreted?
+- Do alerts account for count, ratio, action, baseline, and deployment changes?
+- Can signals be linked to logs, traces, and business state without exposing unnecessary data?
 
-Một phép đo được định nghĩa rõ giúp nhận ra nơi kiểm soát đang chặn hành vi không hợp lệ, nơi sản phẩm đang gây lỗi cho người dùng và nơi cần điều tra sâu hơn. Giá trị của nó nằm ở khả năng hỗ trợ quyết định dựa trên bằng chứng, đi cùng các invariant và cơ chế thực thi bảo mật đã được bảo vệ đúng.
+A well-defined measurement helps identify where controls are blocking invalid behavior, where the product is failing users, and where deeper investigation is warranted. Its value lies in supporting evidence-based decisions alongside properly protected invariants and security enforcement.

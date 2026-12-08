@@ -1,122 +1,122 @@
-# Chống sửa tham số vai trò để vượt quyền (Role parameter tampering)
+# Preventing role parameter tampering to escalate privileges (Role parameter tampering)
 
-Một người có thể sửa body, query, header hoặc dữ liệu giao diện để tự khai mình là quản lý, người duyệt hay quản trị viên. Nếu máy chủ lấy giá trị đó làm nguồn phân quyền, một request bình thường có thể trở thành hành động vượt quyền mà không cần chiếm tài khoản đặc quyền.
+Someone can modify the body, query, headers, or UI data to self-assert that they are a manager, approver, or administrator. If the server uses that value as the authorization source, a normal request can become a privilege-escalation action without compromising a privileged account.
 
-Ví dụ, người dùng gửi thêm `role=APPROVER` khi gọi API duyệt đơn hoặc thêm `roles=["TENANT_ADMIN"]` trong lệnh cập nhật hồ sơ cá nhân. Nguy cơ xuất hiện khi ứng dụng dùng dữ liệu do người gọi điều khiển để dựng ngữ cảnh quyền hoặc lưu assignment ngoài thẩm quyền.
+For example, a user adds `role=APPROVER` when calling an order approval API or adds `roles=["TENANT_ADMIN"]` in a personal profile update command. The danger arises when the application uses caller-controlled data to construct the authorization context or persist assignments outside authority.
 
-Bài học thuộc chương **Parameter Tampering** trong bảo mật logic nghiệp vụ. Trọng tâm là ngăn tham số role vượt qua ranh giới tin cậy, đồng thời giữ đúng tenant, đối tượng, trạng thái, phân tách nhiệm vụ, transaction và idempotency.
+This lesson belongs to the **Parameter Tampering** chapter in business logic security. The focus is on preventing role parameters from crossing trust boundaries while preserving accurate tenant, object, state, segregation of duties, transactions, and idempotency.
 
-## 1. Tham số role khác với quyền được xác minh
+## 1. A role parameter differs from verified permissions
 
-Có thể phân biệt ba dữ kiện:
+Three facts can be distinguished:
 
-| Dữ kiện | Ví dụ | Giá trị thẩm quyền |
+| Fact | Example | Authority value |
 |---|---|---|
-| Role người gọi tự khai | Body có `role: "ADMIN"` | Chỉ là đầu vào, không tự chứng minh quyền |
-| Assignment có thẩm quyền | Hệ thống phân quyền ghi người U có role R trong tenant A | Là dữ kiện cần kiểm tra cùng hiệu lực và phạm vi |
-| Quyết định cho hành động | U được duyệt đơn O theo policy hiện tại | Kết quả của đánh giá quyền và điều kiện trên đối tượng |
+| Caller-asserted role | Body has `role: "ADMIN"` | Input only; does not self-prove permission |
+| Authoritative assignment | Authorization system records user U has role R in tenant A | Fact requiring verification alongside validity and scope |
+| Action decision | U may approve order O under current policy | Result of evaluating permissions and object conditions |
 
-Một assignment hợp lệ chưa cho phép mọi hành động. Một role đang hoạt động vẫn chịu hạn mức, scope, trạng thái và phân tách nhiệm vụ.
+A valid assignment does not permit every action. An active role remains constrained by limits, scope, state, and segregation of duties.
 
-Không nên dùng tên role do client gửi để chọn thẳng một nhánh đặc quyền:
+Never use a client-sent role name to directly take a privileged branch:
 
 ```java
-// Dữ liệu request bị biến thành thẩm quyền.
+// Request data turned into authority.
 if ("ADMIN".equals(body.role())) {
     approveWithoutFurtherChecks();
 }
 ```
 
-Giá trị role có thể đúng cú pháp và có thật trong hệ thống nhưng vẫn không thuộc người gọi hoặc không áp dụng trong tenant đang xử lý.
+The role value may be syntactically valid and actually exist in the system, yet still not belong to the caller or apply within the tenant being processed.
 
-### 1.1. Tham số có thể nằm ở nhiều vị trí
+### 1.1. Parameters can appear in many places
 
 ```text
 body:          role=ADMIN
 query:         ?actingRole=APPROVER
 header:        X-Role: TENANT_ADMIN
-cookie riêng:  isAdmin=true
-object lồng:   user.security.roles=[...]
+custom cookie: isAdmin=true
+nested object: user.security.roles=[...]
 message:       principal.role=SYSTEM
 ```
 
-Tên hoặc vị trí không quyết định độ tin cậy. Một header nội bộ chỉ có thẩm quyền nếu kiến trúc xác minh nguồn, bảo vệ đường truyền và xử lý header từ caller theo đúng hợp đồng.
+Name or location does not determine trustworthiness. An internal header is authoritative only if the architecture verifies its source, protects transport, and handles caller-supplied headers per contract.
 
-Field ẩn, dropdown bị khóa hoặc giá trị chỉ xuất hiện trong mã giao diện vẫn nằm trong môi trường người dùng có thể điều khiển. Mã hóa biểu diễn như Base64 không tạo quyền.
+Hidden fields, disabled dropdowns, or values appearing only in frontend code still reside in a user-controlled environment. Encoding representations such as Base64 does not create authority.
 
-### 1.2. Hai kiểu leo thang cần chặn
+### 1.2. Two escalation patterns to block
 
-| Kiểu | Ví dụ | Ranh giới bị phá |
+| Pattern | Example | Boundary broken |
 |---|---|---|
-| Dùng role giả cho request hiện tại | Gửi role APPROVER để duyệt ngay | Tạo ngữ cảnh hoặc quyết định quyền từ dữ liệu tự khai |
-| Ghi role trái phép để dùng về sau | Sửa profile rồi được lưu thêm role quản trị | Thay đổi assignment ngoài hành động quản trị có thẩm quyền |
+| Using a fake role for the current request | Sending role APPROVER to approve immediately | Building authorization context or decisions from self-asserted data |
+| Writing an unauthorized role for later use | Editing profile and getting an admin role saved | Modifying assignments outside an authoritative admin action |
 
-Kiểu thứ hai có thể chưa tạo tác dụng đặc quyền trong response hiện tại nhưng xuất hiện ở lần đăng nhập hoặc request tiếp theo. Cần kiểm tra cả dữ liệu lưu, token mới và tác vụ nền liên quan.
+The second pattern may not yield privileged effects in the current response, yet surfaces at the next login or subsequent request. Persisted data, newly issued tokens, and related background jobs must all be checked.
 
-## 2. Phân loại tham số role theo mục đích
+## 2. Classifying role parameters by purpose
 
-Không phải mọi endpoint có roleId đều sai. Điều cần xác định là role đó đang mô tả **actor**, **đối tượng quản trị**, **lựa chọn activation** hay chỉ là **bộ lọc**.
+Not every endpoint with a `roleId` is wrong. What must be determined is whether that role describes the **actor**, the **managed target**, an **activation choice**, or merely a **filter**.
 
-| Tham số | Mục đích hợp lệ có thể có | Kiểm tra bắt buộc |
+| Parameter | Potential valid purpose | Mandatory checks |
 |---|---|---|
-| role của actor tự khai | Không phải nguồn quyền cho caller thông thường | Không dùng để cấp khả năng |
-| selectedRoleId | Chọn một role đủ điều kiện kích hoạt | Assignment, tenant, phiên, hiệu lực và xung đột |
-| targetRoleIds | Đề nghị thay assignment của người khác hoặc chính mình theo luồng được phép | Quyền quản trị, role đích, target, scope và các điều kiện bổ sung |
-| roleFilter | Lọc danh sách người dùng được phép xem | Không mở rộng tập dữ liệu hoặc quyền của actor |
-| Role claim từ nguồn xác thực | Dữ kiện từ một hợp đồng tin cậy cụ thể | Xác minh nguồn, đối tượng nhận, thời hạn, ánh xạ và scope |
+| Self-asserted actor role | Not an authority source for regular callers | Never use to grant capabilities |
+| `selectedRoleId` | Select an eligible role for activation | Assignment, tenant, session, validity, and conflicts |
+| `targetRoleIds` | Propose changing another's or one's own assignment via allowed flow | Admin permission, target role, target, scope, and additional conditions |
+| `roleFilter` | Filter a list of users permitted to view | Must not expand dataset or actor permissions |
+| Role claim from auth source | Fact from a specific trust contract | Verify issuer, audience, expiration, mapping, and scope |
 
-Tên `role` có thể gây nhầm giữa người thực hiện và người được quản trị. Nên đặt tên và kiểu dữ liệu thể hiện ý định rõ, tránh dùng chung một object user chứa cả actor lẫn target.
+The name `role` can cause confusion between the acting user and the managed user. Use names and types that express intent clearly, avoiding sharing a single user object containing both actor and target.
 
-### 2.1. Chọn role không tạo assignment
+### 2.1. Selecting a role does not create an assignment
 
-Nếu U được gán STAFF và có điều kiện kích hoạt APPROVER, U có thể được chọn một role trong tập được phép. Gửi `selectedRoleId=TENANT_ADMIN` không làm role đó trở thành một lựa chọn hợp lệ.
+If U is assigned `STAFF` and eligible to activate `APPROVER`, U may pick a role from the permitted set. Sending `selectedRoleId=TENANT_ADMIN` does not make that role a valid selection.
 
-Tập lựa chọn hiển thị trên giao diện chỉ hỗ trợ trải nghiệm. Máy chủ phải kiểm tra lại khi nhận lệnh.
+Options displayed in the UI only support user experience. The server must re-verify upon receiving the command.
 
-### 2.2. Role dùng để lọc không được đổi quyền
+### 2.2. Roles used for filtering must not alter permissions
 
-Một trang quản trị có thể nhận `roleFilter=APPROVER` để lọc những người mà caller được phép xem. Nó không được dùng giá trị đó làm role của caller trong cùng request.
+An admin page may accept `roleFilter=APPROVER` to filter people the caller is permitted to view. It must not use that value as the caller's role in the same request.
 
-Tương tự, route quản trị một role cụ thể không chứng minh người gọi đang có role đó hoặc được sửa mọi thuộc tính của nó.
+Similarly, an admin route for a specific role does not prove the caller holds that role or may edit all of its attributes.
 
-## 3. Dựng danh tính và quyền từ nguồn có thẩm quyền
+## 3. Building identity and permissions from authoritative sources
 
-Một luồng an toàn tách dữ liệu nghiệp vụ khỏi ngữ cảnh xác thực:
+A safe flow separates business data from authentication context:
 
 ```text
-Thông tin xác thực
-    → xác minh nguồn và ràng buộc
-    → danh tính thực
-    → tenant và quan hệ đại diện được phép
-    → assignment, activation và policy phù hợp
-    → quyền trên action và đối tượng
+Authentication credentials
+    → verify source and bindings
+    → real identity
+    → tenant and permitted delegation relationships
+    → assignment, activation, and applicable policy
+    → permissions on action and object
 
-Body nghiệp vụ
-    → schema của command
-    → dữ liệu người dùng được phép đề nghị
+Business body
+    → command schema
+    → user-permitted proposed data
 ```
 
-Hai luồng gặp nhau tại handler để đánh giá hành động. Body không ghi đè danh tính hoặc tập quyền đã xác minh.
+Both streams meet at the handler to evaluate the action. The body does not overwrite verified identity or permission sets.
 
-### 3.1. Nguồn có thẩm quyền cũng có phạm vi
+### 3.1. Authoritative sources also have scope
 
-Nếu dùng token ký, cần xác minh theo hợp đồng về nguồn phát hành, đối tượng nhận, thời hạn và những ràng buộc cần thiết. Chỉ đọc một payload có tên role không đủ.
+If using signed tokens, verify per contract the issuer, audience, expiration, and required bindings. Merely reading a payload containing role names is insufficient.
 
-Ngay cả claim đã được xác minh vẫn cần ánh xạ đúng ứng dụng và tenant. Một role có cùng tên ở một dịch vụ khác không mặc nhiên có nghĩa quản trị tại dịch vụ hiện tại.
+Even verified claims still require mapping to the right application and tenant. A role sharing the same name in another service does not implicitly mean admin rights in the current service.
 
-Assignment phía máy chủ cũng cần hiệu lực, trạng thái thu hồi và phạm vi. Tên role được lấy đúng nguồn nhưng đã cũ có thể vẫn gây sử dụng quá quyền nếu hệ thống bỏ qua chính sách cập nhật.
+Server-side assignments also require validity, revocation status, and scope. A role name fetched from the right source yet stale can still cause over-privileged access if the system ignores update policies.
 
-### 3.2. Giữ actor và subject được đại diện riêng
+### 3.2. Keep actor and delegated subject separate
 
-Một dịch vụ hoặc người dùng có thể hoạt động thay một chủ thể khác khi có ủy quyền. Cần xác minh quan hệ đó và giữ được danh tính thực.
+A service or user may act on behalf of another principal when authorized. That relationship must be verified while preserving the real identity.
 
-Không cho body chọn `userId` của quản lý rồi dựng actor như thể quản lý đã xác thực. Không cho header `onBehalfOf` tự tạo quyền đại diện.
+Do not let the body pick a manager's `userId` and construct the actor as though the manager authenticated. Do not let an `onBehalfOf` header self-create delegation rights.
 
-Phân tách nhiệm vụ có thể phải xét cả người thực hiện, người được đại diện và người lập giao dịch theo chính sách. Một tài khoản dịch vụ không được dùng để che giấu người tự duyệt.
+Segregation of duties may need to consider the actual actor, the delegated principal, and the transaction initiator per policy. A service account must not be used to mask self-approval.
 
-### 3.3. Kiểu dữ liệu cần thể hiện ranh giới, nhưng tên kiểu chưa đủ
+### 3.3. Data types should express boundaries, though type names alone are not enough
 
-Có thể dùng các kiểu riêng:
+Distinct types may be used:
 
 ```text
 AuthenticatedIdentity
@@ -125,22 +125,22 @@ ApprovalCommand
 RoleAssignmentCommand
 ```
 
-Tuy nhiên, một constructor có tên `TrustedActor` không làm dữ liệu trở nên đáng tin nếu controller vẫn truyền body.role vào đó.
+However, a constructor named `TrustedActor` does not make data trustworthy if the controller still passes `body.role` into it.
 
-Cần giới hạn đường dựng ngữ cảnh, dùng dữ kiện đã xác minh và kiểm thử những nơi mapper hoặc adapter có thể ghi đè. Không để DTO nghiệp vụ kế thừa một mô hình principal có các setter đặc quyền.
+Context construction paths must be restricted, fed only verified facts, and tested where mappers or adapters might overwrite fields. Do not let business DTOs inherit from a principal model with privileged setters.
 
-## 4. Ví dụ Java: command phê duyệt không chứa role
+## 4. Java example: approval command containing no role
 
-Hợp đồng body của lệnh duyệt có thể chỉ nhận:
+The body contract of an approval command may accept only:
 
 ```json
 {
   "expectedVersion": 17,
-  "comment": "Đã xem nội dung đề nghị"
+  "comment": "Reviewed request contents"
 }
 ```
 
-Những field như `role`, `roles`, `isAdmin`, `approvedBy` hoặc `approvalLimit` không thuộc command này. Với chính sách nghiêm, decoder từ chối chúng trước tác dụng nghiệp vụ, kể cả khi chúng nằm trong object con ngoài hợp đồng.
+Fields such as `role`, `roles`, `isAdmin`, `approvedBy`, or `approvalLimit` do not belong in this command. Under a strict policy, the decoder rejects them prior to business effects, even if they sit inside nested out-of-contract objects.
 
 ```java
 record ApproveBody(
@@ -154,11 +154,11 @@ record ApproveCommand(
         String idempotencyKey) {}
 ```
 
-Định danh đối tượng đến từ đường dẫn theo hợp đồng; danh tính và tenant được tạo từ nguồn xác thực đã kiểm tra. Body không được ghi đè các dữ kiện này.
+The object identifier comes from the route path per contract; identity and tenant are built from verified authentication sources. The body must not overwrite these facts.
 
-### 4.1. Handler dùng quyền đã phân giải phía máy chủ
+### 4.1. Handler using server-resolved permissions
 
-Đây là mã giả theo cú pháp Java. Các cổng xác thực, repository, transaction và policy cần triển khai theo hợp đồng tương ứng.
+This is pseudocode using Java syntax. Auth ports, repositories, transactions, and policies must be implemented per corresponding contracts.
 
 ```java
 ApprovalResult approve(
@@ -215,96 +215,96 @@ ApprovalResult approve(
 }
 ```
 
-Hợp đồng quan trọng:
+Key contracts:
 
-- `VerifiedRequest` chỉ được tạo sau xác minh credential và các ràng buộc cần thiết. Không deserialize nó từ body.
-- `fromVerifiedRequest` xác định tenant và quan hệ đại diện hợp lệ. Một tenant selector chưa kiểm chứng không đủ.
-- `permissionResolver` dùng assignment, activation, policy và phạm vi có thẩm quyền; không dùng một role lẫn trong comment, query hay body.
-- Quyền đọc context hoặc kết quả replay khác với quyền ghi một quyết định mới. Mỗi nhánh phải có chính sách phù hợp.
-- `approvalPolicy` tiếp tục kiểm tra hạn mức, người lập, nội dung và những bất biến khác. Có role không tự bỏ qua chúng.
-- Quyết định ghi người phê duyệt từ ngữ cảnh đã xác minh, đồng thời audit giữ tác nhân thực và quan hệ đại diện nếu có.
-- Thay đổi dữ liệu, quyết định, audit, outbox và kết quả lệnh nằm trong cùng transaction minh họa.
-- `transactions.required` chỉ trả kết quả sau commit. Lỗi phải rollback những thay đổi tương ứng.
-- Dữ liệu quyền thay đổi đồng thời cần cơ chế hiệu lực phù hợp; khóa hàng đơn không tự khóa mọi nguồn assignment hoặc policy bên ngoài.
+- `VerifiedRequest` is constructed only after verifying credentials and required bindings. Never deserialize it from the body.
+- `fromVerifiedRequest` resolves the tenant and valid delegation relationships. An unverified tenant selector is insufficient.
+- `permissionResolver` uses authoritative assignments, activations, policies, and scope; never a role slipped into comments, queries, or the body.
+- Permission to read context or replay results differs from permission to write a new decision. Each branch needs an appropriate policy.
+- `approvalPolicy` continues checking limits, creator, contents, and other invariants. Holding a role does not automatically bypass them.
+- The decision records the approver from the verified context, while audits retain both the actual actor and any delegation relationship.
+- Data mutations, decisions, audits, outbox, and command results sit in the same illustrative transaction.
+- `transactions.required` returns results only after commit. Errors must roll back corresponding changes.
+- Concurrently changing permission data needs appropriate validity mechanisms; a single row lock does not automatically lock external assignment or policy sources.
 
-Nếu một endpoint chọn bỏ qua field ngoài hợp đồng một cách có chủ đích, field role vẫn không được đi vào bất kỳ nguồn quyền hoặc mapper nào khác. Từ chối rõ trong command nhạy cảm giúp tránh việc client hiểu nhầm đầu vào đó đã được chấp nhận.
+If an endpoint intentionally ignores out-of-contract fields, the role field must still never reach any permission source or other mapper. Rejecting explicitly in sensitive commands avoids misleading clients into thinking those inputs were accepted.
 
-### 4.2. Bảo vệ cả đường lưu dữ liệu về sau
+### 4.2. Protect downstream persistence paths as well
 
-Không chỉ kiểm tra response của API duyệt. Cần xác nhận không có assignment, cờ quản trị hoặc trường security nào bị cập nhật bởi lệnh này.
+Do not check only the approval API response. Verify that no assignment, admin flag, or security field was updated by this command.
 
-Một lần gọi bị chặn không được lưu role vào profile để lần login tiếp theo tự đưa vào token. Tương tự, một vùng metadata không được merge về entity rồi trở thành role khi worker đọc lại.
+A blocked call must not save a role into the profile so the next login puts it into a token. Likewise, a metadata area must not merge onto an entity and turn into a role when a worker reads it back.
 
-## 5. Lựa chọn role và tenant hợp lệ
+## 5. Valid role and tenant selection
 
-### 5.1. Kích hoạt chỉ trong tập đã được cấp
+### 5.1. Activation only within the granted set
 
-Một endpoint kích hoạt có thể nhận:
+An activation endpoint may accept:
 
 ```json
 {
   "selectedRoleId": "role-approver",
-  "requestedDuration": "khoảng được hợp đồng hỗ trợ",
-  "reason": "Xử lý các đề nghị đang chờ"
+  "requestedDuration": "duration supported by contract",
+  "reason": "Processing pending requests"
 }
 ```
 
-Giá trị thời lượng ở đây chỉ minh họa ý định; API thực tế cần kiểu và giới hạn cụ thể.
+The duration value here only illustrates intent; real APIs require concrete types and bounds.
 
-Máy chủ phải kiểm tra:
+The server must verify:
 
-- Assignment đúng người và tenant.
-- Role có thể được kích hoạt trong ngữ cảnh này.
-- Assignment, phiên và các điều kiện cần thiết còn hiệu lực.
-- Thời lượng được cấp không vượt những giới hạn áp dụng.
-- Các role đang hoạt động không tạo tổ hợp xung đột trái policy.
-- Căn cứ bổ sung hoặc phê chuẩn bắt buộc đã đạt.
+- Assignment matches the person and tenant.
+- The role can be activated in this context.
+- Assignment, session, and required conditions remain valid.
+- Granted duration does not exceed applicable limits.
+- Active roles do not form conflicting combinations against policy.
+- Mandatory prerequisites or approvals have been satisfied.
 
-Không chấp nhận một role không được gán chỉ vì nó có mặt trong bảng định nghĩa role.
+Do not accept an unassigned role merely because it exists in the role definition table.
 
-### 5.2. Chuyển role không đổi danh tính lịch sử
+### 5.2. Switching roles does not change historical identity
 
-Người lập tắt role STAFF rồi bật APPROVER vẫn là cùng chủ thể đã lập nội dung. Nếu policy cấm tự duyệt, hành động vẫn phải bị chặn.
+A creator turning off `STAFF` and activating `APPROVER` is still the same subject who created the contents. If policy forbids self-approval, the action must still be blocked.
 
-Dùng hai account liên kết với cùng một người hoặc một dịch vụ đại diện cũng cần được xét theo mô hình phân tách nhiệm vụ. Chuỗi role khác nhau không chứng minh hai người độc lập.
+Using two accounts linked to the same person or a service proxy must also be evaluated under the segregation-of-duties model. Different role sequences do not prove two independent people.
 
-### 5.3. Role ở tenant A không tự có ở tenant B
+### 5.3. A role in tenant A does not automatically exist in tenant B
 
-Một người có thể là quản trị trong A nhưng là thành viên thông thường trong B.
+Someone may be an administrator in A yet an ordinary member in B.
 
-Khi đổi tenant selector, phải xây lại ngữ cảnh quyền tương ứng. Không giữ nguyên `activeRole=ADMIN` của tenant trước rồi áp cho dữ liệu tenant mới.
+When switching tenant selectors, rebuild the corresponding permission context. Do not retain `activeRole=ADMIN` from the previous tenant and apply it to the new tenant's data.
 
-Role định nghĩa dùng chung toàn hệ thống có thể tồn tại, nhưng assignment và scope vẫn cần được giải thích đúng. Một ID role hợp lệ không chứng minh mọi assignment tới ID đó có cùng phạm vi.
+System-wide shared role definitions may exist, yet assignments and scopes still require proper interpretation. A valid role ID does not prove every assignment to that ID shares the same scope.
 
-## 6. Endpoint quản trị role cần kiểm tra quyền cấp, không tin role đích
+## 6. Role administration endpoints must check grant authority, not trust target role
 
-Một lệnh gán role hợp lệ có thể nhận targetSubjectId, targetRoleId, scope và thời hạn đề nghị. Đây là dữ liệu mô tả **thay đổi muốn thực hiện**, không phải thẩm quyền của người gửi.
+A valid role-assignment command may accept `targetSubjectId`, `targetRoleId`, proposed `scope`, and duration. These describe the **change requested**, not the sender's authority.
 
-Máy chủ cần đánh giá:
+The server must evaluate:
 
-| Thành phần | Câu hỏi |
+| Component | Question |
 |---|---|
-| Actor | Ai thực sự đang thực hiện quản trị? |
-| Target | Người hoặc dịch vụ nào sẽ nhận assignment? |
-| Role đích | Role có tồn tại và thuộc phạm vi quản trị không? |
-| Scope | Tenant, đơn vị, dự án hoặc tài nguyên nào được cấp? |
-| Quyền cấp | Actor có được cấp role này với scope và thời hạn này không? |
-| Ràng buộc | Có role bị bảo vệ, xung đột hoặc cần phê chuẩn độc lập không? |
-| Hiệu lực | Assignment bắt đầu, kết thúc và bị thu hồi thế nào? |
+| Actor | Who is actually performing administration? |
+| Target | Which person or service will receive the assignment? |
+| Target role | Does the role exist and belong to the administrative scope? |
+| Scope | Which tenant, unit, project, or resource is granted? |
+| Grant authority | Is the actor allowed to grant this role with this scope and duration? |
+| Constraints | Is the role protected, conflicting, or requiring independent approval? |
+| Validity | How does the assignment start, expire, and get revoked? |
 
-Được xem danh sách role hoặc quản lý hồ sơ người dùng không đồng nghĩa được cấp mọi role.
+Being able to list roles or manage user profiles does not mean being permitted to grant every role.
 
-### 6.1. Không suy quyền cấp từ việc đang có role
+### 6.1. Do not infer grant authority from holding a role
 
-Một người có quyền nghiệp vụ chưa chắc được phép cấp quyền đó cho người khác.
+Someone holding a business permission is not automatically allowed to grant that permission to others.
 
-Ngược lại, một vai trò quản trị assignment có thể được policy cho phép cấp một số role mà chính họ không dùng cho nghiệp vụ. Quyền cấp phải do chính sách quản trị xác định, không suy ra máy móc từ tập role cá nhân.
+Conversely, an assignment-administration role may be allowed by policy to grant certain roles that they themselves do not use in business operations. Grant permissions must be defined by administrative policy, not mechanically inferred from personal roles.
 
-Giới hạn cấp cần giữ cả role, target, tenant, scope và thời hạn. Một người được quản lý assignment của dự án X không được đổi scope thành toàn tenant bằng một tham số.
+Grant limits must preserve role, target, tenant, scope, and duration. Someone allowed to manage assignments for project X must not widen scope to the whole tenant via a parameter.
 
-### 6.2. Tránh mô hình cấp bậc số đơn giản
+### 6.2. Avoid simplistic numeric hierarchy models
 
-Một điều kiện như:
+A condition such as:
 
 ```java
 if (targetRole.level() <= actorRole.level()) {
@@ -312,169 +312,169 @@ if (targetRole.level() <= actorRole.level()) {
 }
 ```
 
-không tự xử lý được role khác miền chức năng, phạm vi tenant, hạn mức, quyền cấp hoặc xung đột nhiệm vụ.
+does not inherently handle roles across different functional domains, tenant scopes, limits, grant permissions, or segregation-of-duties conflicts.
 
-Role không nhất thiết tạo thành một thang tuyến tính. Tên hoặc số thứ tự thấp hơn không chứng minh quyền đích là tập con phù hợp với thẩm quyền của actor.
+Roles do not necessarily form a linear scale. A lower name or ordinal number does not prove the target permissions are a proper subset of the actor's authority.
 
-Nếu có cơ chế kế thừa hoặc role tùy biến, cần kiểm tra khả năng hiệu lực và các ràng buộc theo mô hình. Không để người chỉ được cấp role thấp tự sửa định nghĩa role đó thành quyền quản trị trước khi gán.
+If inheritance or custom roles exist, verify effective capabilities and model constraints. Do not let someone permitted to grant only a low role edit that role's definition into admin permissions prior to assigning it.
 
-### 6.3. Tự đăng ký, profile và lời mời
+### 6.3. Self-registration, profiles, and invitations
 
-Endpoint đăng ký hoặc cập nhật profile nên xác định những thuộc tính tự phục vụ rõ ràng. Field mô tả công việc không được tự ánh xạ thành assignment bảo mật.
+Registration or profile-update endpoints should define explicit self-service attributes. Job-description fields must not automatically map into security assignments.
 
-Nếu một lời mời cấp role, role và scope cần gắn với căn cứ lời mời có thẩm quyền cùng các điều kiện hiệu lực. Người nhận không được thay chúng bằng dữ liệu body không được kiểm chứng.
+If an invitation grants a role, the role and scope must bind to authoritative invitation backing along with validity conditions. The recipient must not override them with unverified body data.
 
-Các bước liên kết tài khoản hoặc đồng bộ danh tính cũng cần ánh xạ role theo nguồn và policy. Một nhãn tự khai ở profile bên ngoài không mặc nhiên là role quản trị của ứng dụng.
+Account-linking or identity-sync steps must also map roles by source and policy. A self-asserted label on an external profile does not by default become an admin role in the application.
 
-### 6.4. Thay assignment phải nhất quán và có dấu vết
+### 6.4. Assignment changes must be consistent and audited
 
-Ghi assignment, version hoặc generation quyền liên quan, audit và sự kiện cập nhật cần nằm trong ranh giới nhất quán của thiết kế.
+Persisting the assignment, related permission version or generation, audits, and update events must sit inside the design's consistency boundary.
 
-Nếu thay đổi cần phê chuẩn, đề nghị gán role chưa phải assignment hiệu lực. Không để một trường `approved=true` từ caller thay thế quyết định của chủ thể có thẩm quyền.
+If changes require approval, a role-assignment proposal is not yet an active assignment. Do not let a caller-supplied `approved=true` field replace the decision of an authoritative principal.
 
-Các cache hoặc token phụ thuộc cần xử lý theo bảo đảm thu hồi và cập nhật đã công bố. Ghi thành công một hàng assignment không tự chứng minh mọi dịch vụ đã nhận thay đổi.
+Dependent caches or tokens must follow published revocation and update guarantees. Successfully inserting an assignment row does not automatically prove every service has picked up the change.
 
-## 7. Không để đường bind khác khôi phục role giả
+## 7. Preventing other binding paths from restoring fake roles
 
-### 7.1. Whitelist theo command, không chỉ chặn một tên field
+### 7.1. Whitelist per command, rather than blocking a single field name
 
-Chặn riêng key `role` nhưng vẫn nhận `roles`, `permissions`, `isAdmin` hoặc object security không thuộc hợp đồng có thể để lại cùng một đường gán quyền.
+Blocking only the key `role` while still accepting `roles`, `permissions`, `isAdmin`, or an out-of-contract `security` object can leave the same privilege-assignment path open.
 
-Không giải quyết bằng việc liên tục thêm blacklist các tên đoán được. Mỗi command cần danh sách trường được phép, schema lồng nhau và mapper tường minh.
+Do not solve this by continually adding predictable names to a blocklist. Each command needs an allowed field list, nested schemas, and explicit mappers.
 
-Một field có tên vô hại nhưng được code phía sau ánh xạ thành assignment vẫn có thể là nguồn vượt quyền. Điều cần kiểm tra là luồng dữ liệu từ đầu vào tới quyết định và nơi lưu quyền.
+An innocuously named field mapped downstream into an assignment can still be a privilege-escalation source. What must be inspected is data flow from input to decision and permission storage.
 
-### 7.2. Trường trùng, alias và nhiều nguồn cùng tên
+### 7.2. Duplicate fields, aliases, and multiple sources with the same name
 
-Một request có thể làm các tầng thấy giá trị khác nhau nếu có tên trùng hoặc alias xung đột. Với tham số chọn role hợp lệ, cần phát hiện nhập nhằng trước khi bind làm mất dữ kiện.
+A request can cause layers to see different values if duplicate names or conflicting aliases exist. For valid role-selection parameters, detect ambiguity before binding discards facts.
 
-Nếu query, body và header đều có `selectedRoleId`, hợp đồng phải xác định nguồn nào được nhận và cách xử lý mâu thuẫn. Không để validator kiểm tra một nguồn còn handler dùng nguồn khác.
+If query, body, and header all carry `selectedRoleId`, the contract must specify which source is accepted and how conflicts are handled. Do not let the validator inspect one source while the handler uses another.
 
-Với role của actor, không nguồn tự khai nào trong các vị trí đó được phép ghi đè ngữ cảnh đã xác minh.
+For actor roles, no self-asserted source in any of those locations may overwrite the verified context.
 
-Không dựa vào việc lọc chuỗi “ADMIN”. Một role khác tên vẫn có thể chứa khả năng nhạy cảm, còn tên có vẻ quản trị có thể chỉ là nhãn không có thẩm quyền. Quyết định phải theo assignment và policy thực tế.
+Do not rely on filtering the string `"ADMIN"`. A differently named role can still contain sensitive capabilities, while an admin-sounding name may merely be an unprivileged label. Decisions must follow actual assignments and policies.
 
-### 7.3. Không merge body vào principal
+### 7.3. Do not merge body into principal
 
-Một mẫu nguy hiểm:
-
-```text
-context = ngữ cảnh đã xác thực
-    → merge mọi thuộc tính body vào context
-    → kiểm tra context.role
-```
-
-Cách làm này biến dữ liệu nghiệp vụ thành thuộc tính đặc quyền ngay cả khi lớp xác thực ban đầu đúng.
-
-Tương tự, một mapper sao chép từ profile, metadata hoặc object user lồng nhau vào principal có thể gây ghi đè gián tiếp.
-
-Nên giữ ngữ cảnh quyền bất biến theo hợp đồng và cập nhật domain qua các lệnh riêng. Field dùng để mô tả target không được tự trở thành field của actor.
-
-### 7.4. Header từ gateway cần ranh giới thực sự
-
-Một backend có thể nhận danh tính hoặc role từ gateway theo kiến trúc. Để có thẩm quyền, cần xác minh nguồn gọi, bảo vệ đường truyền và bảo đảm caller bên ngoài không tự đặt các header dành cho gateway.
-
-Nếu người dùng có thể gọi trực tiếp backend hoặc gateway giữ nguyên header giả, việc endpoint chỉ “tin header nội bộ” là chưa đủ.
-
-Backend cần hợp đồng rõ về nguồn dữ kiện, phạm vi và khả năng xác minh. Tên header bắt đầu bằng một tiền tố nội bộ không tự tạo tính tin cậy.
-
-## 8. Token, dịch vụ gọi thay và cache
-
-### 8.1. Đọc claim không đồng nghĩa xác minh claim
-
-Một token có payload chứa role phải được xác minh theo hợp đồng trước khi dùng. Không chỉ decode rồi gán role vào actor.
-
-Xác minh đúng còn cần kiểm tra nguồn, nơi nhận, thời hạn và ngữ cảnh. Một claim hợp lệ cho ứng dụng khác hoặc tenant khác không tự trở thành quyền hiện tại.
-
-Sau đó, ứng dụng vẫn cần ánh xạ role và kiểm tra action, resource, activation hoặc trạng thái thu hồi phù hợp. Chữ ký hợp lệ không làm mọi nội dung nghiệp vụ trong request trở nên đúng.
-
-### 8.2. Quyền đã thay đổi nhưng token còn dữ liệu cũ
-
-Nếu role bị thu hồi nhưng token cũ vẫn được chấp nhận, cần biết bảo đảm mà kiến trúc cung cấp.
-
-Có thể dùng nguồn assignment hiện tại, version hoặc generation quyền, cơ chế kiểm chứng trạng thái hay thời hạn phù hợp. Những cách này có mức nhất quán khác nhau.
-
-Không hứa thu hồi tức thì nếu hệ thống chỉ giữ một danh sách role tự chứa tới lúc token hết hạn. Không dùng lỗi tải dữ liệu mới làm lý do tin role từ body.
-
-Refresh token hoặc phát phiên mới cần lấy role theo nguồn cùng chính sách có thẩm quyền. Không chép một trường profile đã bị người dùng tự thay vào quyền phát hành.
-
-### 8.3. Dịch vụ mạnh không bù quyền người dùng thiếu
-
-Khi S gọi thay U, một mô hình có thể là:
+A dangerous pattern:
 
 ```text
-Quyền hiệu lực =
-    quyền U được cấp
-    ∩ giới hạn dịch vụ S
-    ∩ scope ủy quyền
-    ∩ giới hạn token
-    ∩ phạm vi tenant và đối tượng
+context = authenticated context
+    → merge all body properties into context
+    → check context.role
 ```
 
-Không hợp quyền quản trị của S với dữ liệu role U tự khai để tạo một caller mạnh hơn.
+This turns business data into privileged attributes even when initial authentication is sound.
 
-Một job hệ thống tự chủ có thể có policy riêng. Nhưng đó phải là danh tính và luồng được xác định rõ; một tham số `executeAs=SYSTEM` không tự chuyển request của người dùng sang luồng đó.
+Similarly, a mapper copying from profile, metadata, or a nested user object into the principal can cause indirect overwrites.
 
-Message nên tham chiếu căn cứ hoặc execution có thẩm quyền theo hợp đồng. Không chỉ mang `role=ADMIN` rồi để consumer bỏ qua quyền ban đầu.
+Keep authorization contexts immutable per contract and update domain state via dedicated commands. Fields describing the target must not become fields of the actor.
 
-### 8.4. Cache định nghĩa role không phải cache assignment
+### 7.4. Gateway headers require real boundaries
 
-Có thể cache định nghĩa role để biết nó chứa những capability nào. Tuy nhiên, việc tìm thấy role trong cache không chứng minh caller được gán nó.
+A backend may receive identity or roles from a gateway by architecture. To be authoritative, the caller source must be verified, transport protected, and external callers prevented from setting gateway-reserved headers.
 
-Nếu dùng `body.role` làm khóa lấy capability rồi coi kết quả là quyền caller, cache chỉ làm đường vượt quyền chạy nhanh hơn.
+If users can reach the backend directly or the gateway passes through forged headers untouched, an endpoint merely "trusting internal headers" is insufficient.
 
-Cache quyết định cần đúng tenant, subject, action, resource, context và các phiên bản hoặc hiệu lực liên quan. Một role cùng tên ở hai tenant không được làm lẫn scope.
+Backends need an explicit contract on fact sources, scope, and verifiability. A header name starting with an internal prefix does not create trustworthiness on its own.
 
-Khi nguồn quyền không sẵn sàng, không dự phòng bằng role được đề nghị trong request. Cách từ chối hoặc báo lỗi tạm thời phải giữ nguyên ranh giới.
+## 8. Tokens, delegated services, and caches
 
-## 9. Transaction, thời điểm quyết định và idempotency
+### 8.1. Reading claims is not verifying claims
 
-### 9.1. Quyền cần được đánh giá trước tác dụng theo đúng mốc
+A token with a payload containing roles must be verified per contract before use. Never merely decode and assign roles to the actor.
 
-Một lệnh mới phải được kiểm tra bằng dữ kiện có thẩm quyền trước khi thay đổi nghiệp vụ.
+Proper verification also requires checking issuer, audience, expiration, and context. A claim valid for another application or another tenant does not automatically become current permission here.
 
-Nếu role, assignment hoặc tenant membership có thể đổi đồng thời, cần chọn cơ chế nhất quán và mốc kiểm tra phù hợp. Một lần kiểm tra ở giao diện hoặc đầu phiên không bao phủ mọi lệnh tương lai.
+Subsequently, the application must still map roles and check actions, resources, activations, or revocation status appropriately. A valid signature does not make every business field in the request legitimate.
 
-Nếu action cần role còn hoạt động tại điểm worker thực hiện, phải có cổng kiểm tra hoặc execution có hợp đồng tương ứng. Không để hàng đợi biến role cũ thành quyền vô thời hạn.
+### 8.2. Permissions changed while tokens hold stale data
 
-Đồng thời, hết role sau một quyết định hợp lệ không tự xóa lịch sử của quyết định. Cần phân biệt quyền hiện tại, căn cứ quyết định cũ và quyền cho hành động tiếp theo.
+If a role is revoked yet old tokens are still accepted, understand the guarantees the architecture provides.
 
-### 9.2. Không phân quyền từ target đã bị mutate
+Current assignment sources, permission versions or generations, status verification mechanisms, or short expirations may be used. These choices offer different consistency levels.
 
-Một lỗi đặc biệt là dùng chung object cho actor và tài khoản được cập nhật:
+Do not promise instant revocation if the system relies solely on a self-contained role list until token expiration. Do not use failures fetching fresh data as an excuse to trust roles from the body.
+
+Refresh tokens or issuing new sessions must fetch roles from authoritative sources and policies. Do not copy a user-editable profile field into issued privileges.
+
+### 8.3. High-privilege services do not compensate for missing user permissions
+
+When S calls on behalf of U, a model may be:
 
 ```text
-tải user đích
-    → chép role từ body vào user
-    → thấy user có role quản trị
-    → cho phép lưu
+Effective permissions =
+    U's granted permissions
+    ∩ service S's limits
+    ∩ delegation scope
+    ∩ token limits
+    ∩ tenant and object scope
 ```
 
-Khi actor chính là target, object trong bộ nhớ đã bị dữ liệu đầu vào thay đổi trước kiểm tra. Nó không còn phản ánh căn cứ quyền ban đầu.
+Never combine S's admin permissions with U's self-asserted role data to create a stronger caller.
 
-Ngữ cảnh actor phải tách khỏi target mutable. Kiểm tra thẩm quyền quản trị bằng nguồn đúng, rồi mới áp dụng thay đổi được phép. Các quyết định cần kiểm tra lại khi dữ kiện liên quan đổi theo giao thức.
+An autonomous system job may have its own policy. Yet that must be an explicitly defined identity and flow; an `executeAs=SYSTEM` parameter does not automatically switch a user's request onto that flow.
 
-### 9.3. Role giả không được đi vòng qua nhánh replay
+Messages should reference authoritative backing or executions per contract. Never merely carry `role=ADMIN` and let the consumer skip initial permissions.
 
-Với command nghiêm không nhận role, request có thêm role lạ phải được xử lý theo hợp đồng cấu trúc trước khi coi nó là một lệnh hợp lệ.
+### 8.4. Role definition caches are not assignment caches
 
-Không xóa field đó rồi trả kết quả idempotency như thể đầu vào mới đã được chấp nhận đúng ý định.
+Role definitions may be cached to know which capabilities they contain. However, finding a role in cache does not prove the caller was assigned it.
 
-Với endpoint thật sự nhận targetRoleId hoặc selectedRoleId, fingerprint phải giữ các trường có ý nghĩa đó cùng target, tenant context, version và scope liên quan. Cùng key nhưng đổi role đích không được phát lại nhầm kết quả cũ.
+Using `body.role` as a lookup key for capabilities and treating the result as caller permissions only makes privilege escalation faster.
 
-Ngược lại, role giả của actor không phải một nguồn thẩm quyền cần “chuẩn hóa” thành actor thật. Nó phải bị chặn hoặc bị cách ly theo hợp đồng, không đi vào quyền.
+Decision caches must accurately bind tenant, subject, action, resource, context, and related versions or validity. Identically named roles across two tenants must not bleed across scopes.
 
-### 9.4. Lệnh bị từ chối không được lưu dấu vết cấp quyền thành công
+When the authorization source is unavailable, never fall back to a role proposed in the request. Denials or transient error handling must preserve boundaries.
 
-Khi kiểm tra thất bại, transaction không được để lại assignment, activation, trạng thái phê duyệt hoặc outbox báo thành công dở dang.
+## 9. Transactions, decision timing, and idempotency
 
-Audit lần thử bị chặn có thể được lưu qua đường phù hợp. Nó cần khác với bản ghi cho thấy một role đã thật sự được cấp.
+### 9.1. Permissions must be evaluated prior to effects at the right milestone
 
-Nếu commit chưa rõ do lỗi kết nối, cần đối soát lệnh trước khi kết luận đã từ chối hoặc thực hiện lại.
+A new command must be checked against authoritative facts before business mutations.
 
-## 10. Phản hồi và audit không được tin role tự khai
+If roles, assignments, or tenant memberships can change concurrently, choose appropriate consistency mechanisms and check points. A single check in the UI or at session start does not cover all future commands.
 
-Một lỗi đầu vào có thể là:
+If an action requires the role to still be active when a worker executes, a verification gate or an execution model with a corresponding contract is needed. Do not let queues turn old roles into perpetual permissions.
+
+At the same time, losing a role after a valid decision does not retroactively erase the decision's history. Distinguish current permissions, historical decision bases, and permissions for subsequent actions.
+
+### 9.2. Do not authorize against a mutated target
+
+A specific bug is sharing one object for both the actor and the updated account:
+
+```text
+load target user
+    → copy role from body into user
+    → see user has admin role
+    → allow save
+```
+
+When the actor is also the target, the in-memory object has already been modified by input data before checks run. It no longer reflects the original permission basis.
+
+Actor context must be separated from the mutable target. Verify administrative authority using the proper source before applying permitted changes. Decisions must re-verify when relevant facts change per protocol.
+
+### 9.3. Fake roles must not bypass via replay branches
+
+For strict commands rejecting role fields, requests carrying extra unexpected roles must be handled per structural contract before treating them as valid commands.
+
+Do not strip the field and return an idempotency result as though the new input were accepted as intended.
+
+For endpoints legitimately accepting `targetRoleId` or `selectedRoleId`, the fingerprint must include those meaningful fields alongside target, tenant context, version, and relevant scope. Reusing the same key with a different target role must not replay the old outcome.
+
+Conversely, a fake actor role is not an authority source to be "normalized" into the real actor. It must be blocked or isolated per contract, never entering authorization.
+
+### 9.4. Rejected commands must not leave successful grant traces
+
+When checks fail, the transaction must not leave partial assignments, activations, approval states, or success outbox events behind.
+
+Blocked-attempt audits may be persisted through an appropriate channel. They must be distinct from records showing a role was genuinely granted.
+
+If commit status is unknown due to connection errors, reconcile the command before concluding it was rejected or retrying.
+
+## 10. Responses and audits must not trust self-asserted roles
+
+An input error may look like:
 
 ```json
 {
@@ -486,159 +486,159 @@ Một lỗi đầu vào có thể là:
 }
 ```
 
-Nếu command hợp lệ về cấu trúc nhưng caller thiếu quyền thật, phản hồi cần theo hợp đồng phân quyền và chính sách che giấu đối tượng. Không trả danh sách role bí mật hoặc thông tin tenant khác để hướng dẫn cách chọn một giá trị được chấp nhận.
+If the command is structurally valid yet the caller lacks real permissions, responses must follow the authorization contract and object-hiding policy. Do not return secret role lists or other tenants' info to guide guessing an accepted value.
 
-### 10.1. Tách role được đề nghị khỏi quyền thực tế trong log
+### 10.1. Separate proposed roles from actual permissions in logs
 
-Một bản ghi không nên ghi `actorRole=ADMIN` chỉ vì request có giá trị đó. Điều này làm sai cả điều tra lẫn chỉ số sử dụng quyền.
+A log entry should not record `actorRole=ADMIN` merely because the request contained that value. Doing so corrupts both investigations and privilege-usage metrics.
 
-Nếu cần lưu lần thử, dùng tên phản ánh đúng ý nghĩa như trường được đề nghị, loại đầu vào bị chặn và nguồn quyền thực sự đã được đánh giá.
+If logging attempts, use names reflecting accurate semantics such as proposed field, blocked input category, and the actual permission source evaluated.
 
-Audit hành động hợp lệ nên liên kết actor thực, subject được đại diện, tenant, đối tượng, action, assignment hoặc policy liên quan và kết quả. Với thay role, cần phân biệt người cấp với người nhận.
+Valid action audits should link the real actor, delegated subject, tenant, object, action, relevant assignment or policy, and outcome. For role changes, distinguish the grantor from the recipient.
 
-Không ghi nguyên credential, token hoặc toàn bộ payload nhạy cảm. Tên field và giá trị do caller điều khiển cũng cần định dạng an toàn cùng giới hạn.
+Do not log raw credentials, tokens, or entire sensitive payloads. Caller-controlled field names and values also require safe formatting and bounds.
 
-### 10.2. Quan sát cả thay đổi trì hoãn
+### 10.2. Monitor delayed changes as well
 
-Nhiều lần gửi field quyền, thay targetRoleId, đổi tenant selector hoặc dùng sai header có thể là tín hiệu lạm dụng.
+Repeated submissions of permission fields, cycling `targetRoleId`, changing tenant selectors, or misusing headers can be abuse signals.
 
-Cũng cần theo dõi profile, import hoặc đồng bộ đã làm assignment thay đổi ngoài endpoint quản trị. Một đường gán role trì hoãn có thể không xuất hiện ở API đặc quyền mà xuất hiện khi phát token tiếp theo.
+Also monitor whether profiles, imports, or syncs altered assignments outside administrative endpoints. A delayed role-grant path might not surface in privileged APIs until the next token issuance.
 
-Các tín hiệu cần được đánh giá theo ngữ cảnh; lỗi tích hợp hoặc client cũ không tự là bằng chứng cố ý tấn công.
+Signals must be evaluated in context; integration bugs or outdated clients do not by themselves prove malicious intent.
 
-## 11. Những thiết kế dễ tạo đường vượt quyền
+## 11. Designs prone to creating privilege-escalation paths
 
-| Thiết kế | Vấn đề | Hướng xử lý |
+| Design | Issue | Remediation direction |
 |---|---|---|
-| Lấy role của actor từ body hoặc query | Caller tự quyết định quyền | Dựng actor từ nguồn xác thực và assignment có thẩm quyền |
-| Bind profile thẳng vào entity có role | Ghi quyền trái phép để dùng về sau | DTO tự phục vụ riêng, cập nhật tường minh |
-| Chỉ chặn chuỗi ADMIN | Không kiểm soát role khác hoặc capability thực tế | Kiểm tra quyền theo role, scope và action |
-| Tin header có tên nội bộ | Caller có thể tự đặt hoặc đi đường trực tiếp | Xác minh nguồn và ranh giới gateway-backend |
-| Chỉ decode token | Claim chưa được kiểm chứng | Xác minh toàn bộ hợp đồng xác thực |
-| Kiểm tra roleId có tồn tại | Không chứng minh assignment | Kiểm tra người được gán, tenant và hiệu lực |
-| Dùng target đã mutate làm actor | Dữ liệu đầu vào tự hợp thức hóa thay đổi | Tách actor bất biến và target |
-| So level số để cấp mọi role thấp hơn | Bỏ scope và quyền cấp | Policy quản trị target, role, scope và điều kiện |
-| Tin role trong message vì từ nội bộ | Worker trở thành đường cấp quyền | Giữ căn cứ giao việc và mô hình đại diện |
-| Policy lỗi thì dùng role được đề nghị | Lỗi phụ thuộc mở đường vượt quyền | Không thực thi khi thiếu căn cứ bắt buộc |
+| Taking actor role from body or query | Caller decides own permissions | Build actor from verified auth source and authoritative assignments |
+| Binding profile directly to entity with roles | Unauthorized privileges written for later use | Dedicated self-service DTOs; explicit updates |
+| Blocking only the string ADMIN | Fails to control other roles or actual capabilities | Authorize by role, scope, and action |
+| Trusting internally named headers | Caller can self-set or bypass directly | Verify source and gateway-backend boundary |
+| Only decoding tokens | Claims remain unverified | Verify the full authentication contract |
+| Checking only that roleId exists | Does not prove assignment | Verify assignee, tenant, and validity |
+| Using mutated target as actor | Input data self-validates the change | Separate immutable actor and target |
+| Comparing numeric levels to grant all lower roles | Ignores scope and grant authority | Administrative policy over target, role, scope, and conditions |
+| Trusting roles in messages as internal | Workers become privilege-granting paths | Preserve authoritative task backing and delegation model |
+| Falling back to proposed role on policy error | Dependency failure opens escalation path | Never execute when mandatory bases are unavailable |
 
-Những kiểm soát này cần áp dụng trên mọi đường ghi assignment và mọi đường dựng principal. Bảo vệ một controller không đủ nếu import hoặc adapter khác vẫn đưa dữ liệu tự khai vào quyền.
+These controls must apply across every assignment-writing path and every principal-construction path. Protecting one controller is insufficient if an import or other adapter still feeds self-asserted data into authorization.
 
-## 12. Kiểm thử role parameter tampering
+## 12. Testing role parameter tampering
 
-### 12.1. Ma trận tình huống
+### 12.1. Scenario matrix
 
-| Tình huống | Kết quả cần kiểm chứng |
+| Scenario | Outcome to verify |
 |---|---|
-| STAFF thêm role APPROVER vào lệnh duyệt | Không tạo quyền hoặc quyết định hợp lệ từ field đó |
-| Thêm roles, isAdmin hoặc permissions ngoài hợp đồng | Không gán quyền qua một tên khác |
-| Field quyền nằm trong object user hoặc metadata | Không bị merge về principal hay assignment |
-| Thay query, cookie hoặc header tự khai role | Không ghi đè quyền đã xác minh |
-| Gửi header dành cho gateway từ đường ngoài | Không được tin như dữ kiện nội bộ có thẩm quyền |
-| Dùng token có claim không thỏa hợp đồng xác minh | Không dựng actor từ claim chưa được chấp nhận |
-| Claim cùng tên role nhưng sai ứng dụng hoặc tenant | Không ánh xạ thành quyền hiện tại ngoài scope |
-| Chọn role tồn tại nhưng chưa được gán | Không tạo activation |
-| Chọn role được gán nhưng đã hết hoặc bị thu hồi | Áp dụng đúng hiệu lực, không tự cấp lại |
-| Người quản trị A chuyển sang tenant B | Không giữ quyền A cho B |
-| Người chỉ được cấp role trong dự án X đổi scope | Không mở rộng assignment ra ngoài thẩm quyền |
-| Có quyền dùng role nhưng không có quyền cấp | Không suy ra được phép gán cho người khác |
-| Có quyền quản trị assignment hợp lệ theo policy | Cho phép đúng role đích và scope, không chặn máy móc vì actor không dùng role đó |
-| Tự đăng ký hoặc sửa profile kèm role quản trị | Không lưu assignment trái quyền |
-| Đổi target role definition để tăng quyền rồi gán | Policy quản trị định nghĩa và assignment vẫn kiểm soát tổ hợp |
-| Actor và target là cùng một object tài khoản | Không dùng role đã mutate từ body làm căn cứ cho phép |
-| Hai alias hoặc hai nguồn có selectedRoleId mâu thuẫn | Phát hiện nhập nhằng theo hợp đồng |
-| Dịch vụ rộng quyền gọi thay user thiếu quyền | Không bù quyền user bằng role kỹ thuật |
-| Message có executeAs SYSTEM | Không tự đổi sang danh tính hệ thống |
-| Cùng key nhưng đổi targetRoleId hoặc scope | Không trả nhầm kết quả lệnh cũ |
-| Token, cache còn dữ liệu role cũ | Hành vi đúng bảo đảm cập nhật và thu hồi đã công bố |
-| Người lập đổi active role rồi tự duyệt | Phân tách nhiệm vụ vẫn dùng danh tính và lịch sử đúng |
+| STAFF adds role APPROVER to approval command | Grants no authority or valid decision from that field |
+| Add `roles`, `isAdmin`, or `permissions` outside contract | Does not grant permissions via an alternate name |
+| Permission field nested inside `user` object or metadata | Not merged into principal or assignments |
+| Modify query, cookie, or header self-asserting role | Does not overwrite verified permissions |
+| Send gateway-reserved header from external path | Not trusted as authoritative internal fact |
+| Use token with claims failing verification contract | Does not construct actor from unaccepted claims |
+| Claim shares role name but wrong app or tenant | Not mapped to current out-of-scope permissions |
+| Select existing but unassigned role | Does not create activation |
+| Select assigned role that expired or was revoked | Enforces validity properly; does not self-regrant |
+| Admin in A switches to tenant B | Does not carry A's privileges into B |
+| User allowed to grant roles in project X changes scope | Does not widen assignment beyond authority |
+| Has permission to use a role but lacks permission to grant it | Cannot infer permission to assign to others |
+| Has valid assignment-admin permission per policy | Permits right target role and scope; does not mechanically block because actor doesn't use that role |
+| Self-register or edit profile with admin role | Does not persist unauthorized assignment |
+| Edit target role definition to add privileges then assign | Definition-admin and assignment policies still govern combinations |
+| Actor and target are the same account object | Does not use body-mutated role as permission basis |
+| Two aliases or two sources have conflicting `selectedRoleId` | Detects ambiguity per contract |
+| High-privilege service calls on behalf of under-privileged user | Does not pad user permissions with technical role |
+| Message contains `executeAs SYSTEM` | Does not automatically switch to system identity |
+| Same key but swapped `targetRoleId` or scope | Does not erroneously replay old command outcome |
+| Token or cache holds stale role data | Behavior matches published update and revocation guarantees |
+| Creator switches active role then self-approves | Segregation of duties still uses accurate identity and history |
 
-Cần có cả ca hợp lệ để chứng minh luồng chọn hoặc quản trị role hoạt động đúng phạm vi. Mục tiêu là chặn nguồn quyền sai, không phải cấm mọi tham số có tên role.
+Include positive cases to prove legitimate role selection or administration flows work within scope. The goal is blocking wrong authority sources, not banning every parameter named `role`.
 
-### 12.2. Kiểm thử đường tự nâng quyền trì hoãn
+### 12.2. Testing delayed self-escalation paths
 
-Một ca end-to-end có thể làm:
-
-```text
-Chuẩn bị:
-    A chỉ có quyền thông thường trong tenant T
-
-Gửi:
-    lệnh sửa profile hoặc đăng ký có thêm field role đặc quyền
-
-Kiểm tra ngay:
-    response đúng hợp đồng
-    assignment và thuộc tính bảo mật không tăng quyền
-
-Kiểm tra về sau:
-    token hoặc phiên mới không nhận quyền từ field giả
-    worker và đồng bộ không tạo assignment trái phép
-    action đặc quyền vẫn bị chặn
-```
-
-Nếu chỉ kiểm tra response hiện tại, có thể bỏ sót dữ liệu đã được lưu để ảnh hưởng lần đăng nhập sau.
-
-Tương tự, cần thử import hoặc adapter đồng bộ nếu chúng có thể ghi cùng những thuộc tính. Không mặc định chúng dùng cùng DTO và cấu hình với API profile.
-
-### 12.3. Kiểm thử ranh giới parser, mapper và context
-
-Gửi request qua đường nhận thực để kiểm tra:
-
-- Field ngoài hợp đồng ở root và object con.
-- Tên trùng trước khi bị gộp vào map.
-- Alias, chữ hoa thường và cách mã hóa được parser chấp nhận.
-- Query, body và header có giá trị mâu thuẫn.
-- Mapper cập nhật target mà không chạm actor.
-- Đường tạo context không nhận role từ DTO.
-- Cấu hình gateway xử lý header tự khai và đường truy cập trực tiếp.
-- Cache không lấy role được đề nghị làm bằng chứng assignment.
-
-Một test chỉ tạo sẵn ActorContext đúng rồi gọi handler không chứng minh adapter đã dựng context an toàn.
-
-### 12.4. Kiểm tra sự vắng mặt của thay đổi
-
-Sau một lần vượt quyền bị chặn:
+An end-to-end case can do:
 
 ```text
-không có assignment hoặc activation đặc quyền mới
-không đổi membership hoặc role definition ngoài thẩm quyền
-không ghi role giả vào profile để dùng về sau
-không có quyết định phê duyệt hoặc execution mới
-không đổi owner, tenant hoặc trạng thái nghiệp vụ
-không tạo outbox báo cấp quyền hoặc duyệt thành công
-không phát token mới có quyền tăng từ dữ liệu tự khai
-không ghi audit giả rằng caller thật sự có role đã gửi
+Setup:
+    A has only regular permissions in tenant T
+
+Send:
+    profile-edit or registration command adding a privileged role field
+
+Check immediately:
+    response obeys contract
+    assignments and security attributes did not elevate privileges
+
+Check later:
+    new tokens or sessions do not inherit permissions from fake field
+    workers and syncs do not create unauthorized assignments
+    privileged actions remain blocked
 ```
 
-Log từ chối hoặc chỉ số bảo vệ có thể được ghi theo chính sách. Các assignment và quyết định hợp lệ đã có từ trước phải được giữ nguyên.
+Inspecting only the immediate response can miss persisted data affecting the next login.
 
-Với transaction lỗi giữa các bước quản trị role, cần kiểm tra không có trạng thái cấp quyền dở dang hoặc generation không khớp nguồn dữ liệu.
+Similarly, test imports or sync adapters if they can write the same attributes. Do not assume they share the same DTOs and configuration as the profile API.
 
-### 12.5. Cạnh tranh và thay đổi ngữ cảnh
+### 12.3. Testing parser, mapper, and context boundaries
 
-Các ca tích hợp đáng kiểm tra:
+Send requests through the real ingestion path to verify:
 
-1. Assignment bị thu hồi trong lúc action đang xử lý.
-2. Người dùng đổi tenant nhưng phiên hoặc cache còn active role trước đó.
-3. Hai lệnh gán role cùng tranh chấp một target và scope.
-4. Role definition thay đổi trong khi một lệnh cấp đang được xét.
-5. Commit gán role thành công nhưng mất phản hồi.
-6. Consumer nhận lại message cũ hoặc thông tin đại diện không còn đáp ứng chính sách.
-7. Lệnh hợp lệ bị chậm tới sau khi khoảng kích hoạt hết hạn.
+- Out-of-contract fields at root and nested objects.
+- Duplicate names prior to map collapsing.
+- Aliases, casing, and encodings accepted by the parser.
+- Conflicting values across query, body, and headers.
+- Mappers updating target without touching actor.
+- Context-construction paths taking no roles from DTOs.
+- Gateway configuration handling self-asserted headers and direct access paths.
+- Caches never treating proposed roles as proof of assignment.
 
-Kỳ vọng phải bám vào mốc kiểm tra và mức nhất quán đã công bố. Không giả định một transaction cục bộ đã khóa mọi nguồn danh tính hoặc policy bên ngoài.
+A unit test constructing a valid `ActorContext` directly and calling the handler does not prove adapters build contexts safely.
 
-## 13. Bài tập áp dụng
+### 12.4. Verifying the absence of changes
 
-Thiết kế API duyệt đơn và API quản trị role cho hệ thống nhiều tenant.
+After a blocked escalation attempt:
 
-1. Chỉ ra những dữ kiện được lấy từ credential, assignment, context và command.
-2. Thiết kế DTO của lệnh duyệt để không nhận role, người duyệt hoặc hạn mức từ client.
-3. Mô tả cách một role selector hợp lệ được kiểm tra mà không tạo assignment mới.
-4. Tách actor, target và quan hệ đại diện trong lệnh gán role.
-5. Viết policy giới hạn role đích, tenant, scope và thời hạn mà một quản trị viên được cấp.
-6. Chỉ ra cách chống role giả qua profile, header gateway, message và cache.
-7. Xác định hành vi khi role đã bị thu hồi nhưng token còn hạn.
-8. Thiết kế audit phân biệt role được đề nghị với assignment và quyết định thực tế.
-9. Viết ca kiểm thử tự nâng quyền trì hoãn và actor bị nhầm với target mutable.
+```text
+no new privileged assignment or activation
+no out-of-authority membership or role definition changes
+no fake role written to profile for later use
+no new approval decision or execution
+no changes to owner, tenant, or business state
+no outbox events reporting grant or approval success
+no new token issued with elevated privileges from self-asserted data
+no false audit claiming the caller actually held the submitted role
+```
 
-Một cơ chế phân quyền đáng tin cần chứng minh vai trò đến từ đâu, thuộc ai, áp dụng ở phạm vi nào và có cho phép chính hành động đang xét không. Tham số do client gửi chỉ thể hiện ý định hoặc dữ liệu; nó chỉ được tạo thay đổi quyền qua một luồng có thẩm quyền và không được tự trở thành quyền của người gọi.
+Rejection logs or defense metrics may be recorded per policy. Pre-existing valid assignments and decisions must remain intact.
+
+For transactions failing midway through role-administration steps, verify no partial grant state or generation mismatch with data sources remains.
+
+### 12.5. Concurrency and context shifts
+
+Key integration cases to test:
+
+1. Assignment revoked while an action is processing.
+2. User switches tenant while session or cache holds prior active role.
+3. Two role-grant commands contend over the same target and scope.
+4. Role definition changes while a grant command is being evaluated.
+5. Role grant commits successfully yet response is lost.
+6. Consumer redelivers a stale message or delegation info no longer meets policy.
+7. Valid command arrives late after activation window expired.
+
+Expectations must align with published check milestones and consistency levels. Do not assume a local transaction locks all external identity or policy sources.
+
+## 13. Applied exercise
+
+Design an order approval API and a role administration API for a multi-tenant system.
+
+1. Identify which facts are derived from credentials, assignments, context, and commands.
+2. Design the approval command DTO so it accepts no roles, approver, or limits from the client.
+3. Describe how a valid role selector is checked without creating a new assignment.
+4. Separate actor, target, and delegation relationships in the role-grant command.
+5. Write policy constraints limiting target roles, tenant, scope, and duration an admin may grant.
+6. Show how to prevent fake roles via profiles, gateway headers, messages, and caches.
+7. Define behavior when a role has been revoked while a token remains unexpired.
+8. Design audits separating proposed roles from actual assignments and decisions.
+9. Write test cases for delayed self-escalation and actor confused with mutable target.
+
+A trustworthy authorization mechanism must prove where a role came from, whom it belongs to, what scope it applies to, and whether it permits the specific action under evaluation. Client-submitted parameters express only intent or data; they may alter permissions only through an authoritative workflow and never automatically become the caller's own authority.

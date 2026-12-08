@@ -1,99 +1,99 @@
-# Dùng sự kiện thay cho bảo vệ bất biến bắt buộc
+# Using Events Instead of Protecting Mandatory Invariants
 
-Trong Domain-Driven Design (DDD), Domain Event là cách diễn đạt một sự việc có ý nghĩa đã xảy ra trong domain. Event giúp các phần khác của hệ thống phản ứng, cập nhật read model, gửi thông báo hoặc tiếp tục một quy trình. Tuy nhiên, một lỗi thiết kế thường gặp là dùng event bất đồng bộ để bảo vệ một invariant phải đúng ngay tại thời điểm quyết định.
+In Domain-Driven Design (DDD), a Domain Event is a way to express a meaningful fact that has happened in the domain. Events help other parts of the system react, update read models, send notifications, or continue a workflow. However, a common design mistake is using asynchronous events to protect an invariant that must hold immediately at decision time.
 
-Ví dụ, một cửa hàng chỉ còn một sản phẩm nhưng hai khách cùng đặt mua. Nếu Sales cứ xác nhận cả hai đơn rồi phát `OrderPlaced` để Inventory xử lý sau, hai đơn có thể cùng được xác nhận trong khi kho chỉ có một sản phẩm. Consumer nhận event và phát hiện thiếu hàng sau đó không thể làm cho quyết định xác nhận ban đầu trở nên hợp lệ.
+For example, a store has only one unit of a product left, yet two customers place orders concurrently. If Sales confirms both orders immediately and emits `OrderPlaced` for Inventory to process afterward, both orders can get confirmed even though inventory holds only one unit. A consumer receiving the event and discovering insufficient stock later cannot make the initial confirmation decision valid.
 
-Nguyên tắc cần nhớ: **nếu một quy tắc bắt buộc phải đúng trước khi chấp nhận hành động, hãy bảo vệ nó tại nơi có thẩm quyền quyết định và bằng cơ chế đủ nguyên tử**. Event có thể thông báo kết quả đã được chấp nhận hoặc khởi động một workflow có trạng thái chờ rõ ràng. Event không tự thay thế việc kiểm tra invariant, khóa cạnh tranh hoặc ghi nhận reservation.
+Principle to remember: **if a rule must hold before an action is accepted, enforce it where decision authority resides and with a sufficiently atomic mechanism**. Events can announce accepted outcomes or start a workflow with an explicit pending state. Events do not by themselves replace invariant checks, concurrency locking, or recording reservations.
 
-## 1. Phân biệt invariant, command và event
+## 1. Distinguishing Invariant, Command, and Event
 
-Muốn tránh lỗi này, trước hết cần dùng đúng thuật ngữ.
+To avoid this mistake, first use accurate terminology.
 
-### 1.1. Invariant là điều kiện phải luôn đúng
+### 1.1. An Invariant Is a Condition That Must Always Hold
 
-Invariant là quy tắc mà mọi trạng thái hợp lệ của một model hoặc consistency boundary phải tuân thủ. Ví dụ:
+An invariant is a rule that every valid state of a model or consistency boundary must obey. Examples:
 
-- Số lượng hàng đã reserve không được vượt quá lượng có thể phân bổ.
-- Một reservation chỉ được xác nhận khi còn hiệu lực.
-- Một payment operation không được capture vượt quá số tiền đã được authorize.
-- Một tài khoản không được chi vượt hạn mức tín dụng nếu domain không cho phép.
-- Một chỗ ngồi chỉ được phân bổ cho tối đa một người tại một thời điểm.
+- Reserved stock quantity must not exceed allocatable quantity.
+- A reservation can only be confirmed while still active.
+- A payment operation must not capture more than the authorized amount.
+- An account must not spend beyond its credit limit if the domain forbids it.
+- A seat can be allocated to at most one person at a time.
 
-Invariant có phạm vi. Một invariant nội tại của một Aggregate thường phải được bảo vệ trong transaction của Aggregate đó. Một quy tắc liên quan nhiều Aggregate hoặc nhiều Bounded Context cần một consistency mechanism được thiết kế rõ. Không nên mặc định rằng mọi quy tắc toàn hệ thống đều có thể được bảo vệ bằng một event handler.
+Invariants have scope. An intrinsic invariant of one Aggregate usually must be protected within that Aggregate's transaction. A rule spanning multiple Aggregates or Bounded Contexts requires an explicitly designed consistency mechanism. Do not assume every system-wide rule can be protected by an event handler.
 
-### 1.2. Command là yêu cầu thực hiện hành động
+### 1.2. A Command Is a Request to Perform an Action
 
-Command diễn đạt ý định của caller, ví dụ:
+A Command expresses the caller's intent, for example:
 
-- `ReserveStock` — yêu cầu giữ một lượng hàng.
-- `AuthorizePayment` — yêu cầu ủy quyền thanh toán.
-- `ConfirmOrder` — yêu cầu xác nhận đơn.
+- `ReserveStock` — request to hold a quantity of goods.
+- `AuthorizePayment` — request to authorize payment.
+- `ConfirmOrder` — request to confirm an order.
 
-Command có thể được chấp nhận hoặc từ chối. Khi xử lý command, module sở hữu invariant phải kiểm tra điều kiện và đưa ra quyết định.
+A command can be accepted or rejected. When handling a command, the module owning the invariant must verify conditions and make the decision.
 
-### 1.3. Event là fact đã xảy ra
+### 1.3. An Event Is a Fact That Happened
 
-Domain Event diễn đạt kết quả nghiệp vụ đã được chấp nhận:
+A Domain Event expresses an accepted business outcome:
 
-- `StockReserved` — hàng đã được giữ.
-- `PaymentAuthorized` — thanh toán đã được ủy quyền.
-- `OrderConfirmed` — đơn đã được xác nhận.
+- `StockReserved` — goods have been reserved.
+- `PaymentAuthorized` — payment has been authorized.
+- `OrderConfirmed` — order has been confirmed.
 
-Event không phải là yêu cầu để một consumer tùy ý quyết định có nên làm hành động ban đầu hay không. Nếu một message mang ý nghĩa yêu cầu, hãy đặt tên và xử lý nó như command.
+An event is not a request for an arbitrary consumer to decide whether the initial action should happen. If a message represents a request, name and handle it as a command.
 
-### 1.4. Phân biệt event với trạng thái
+### 1.4. Distinguishing Events from State
 
-Event ghi nhận một điều xảy ra tại một thời điểm. State biểu diễn tình trạng hiện tại sau khi áp dụng các hành vi. Ví dụ `StockReserved` là event; `ReservationStatus.ACTIVE` là trạng thái của reservation. Không nên coi việc đã publish event là bằng chứng rằng mọi consumer đã cập nhật xong hoặc invariant toàn hệ thống đã được bảo vệ.
+An event records something that happened at a point in time. State represents the current condition after applying behaviors. For instance, `StockReserved` is an event; `ReservationStatus.ACTIVE` is a reservation's state. Do not treat having published an event as proof that every consumer has finished updating or that system-wide invariants were protected.
 
-## 2. Vì sao event bất đồng bộ không thể thay thế kiểm tra invariant tức thời?
+## 2. Why Asynchronous Events Cannot Replace Immediate Invariant Checks
 
-Khi một module phát event qua broker hoặc outbox, consumer thường xử lý sau transaction ban đầu. Giữa lúc producer commit và consumer xử lý có thể có một khoảng trễ.
+When a module publishes an event via a broker or outbox, consumers normally process it after the initial transaction. Between producer commit and consumer processing there can be a delay.
 
-Trong khoảng thời gian đó:
+During that window:
 
-- một command khác có thể được chấp nhận dựa trên cùng dữ liệu cũ;
-- message có thể đến trễ, lặp hoặc sai thứ tự;
-- consumer có thể dừng, lỗi hoặc nằm trong dead-letter queue;
-- broker có thể đang phục hồi;
-- producer không biết consumer đã thực hiện hành động hay chưa.
+- another command can be accepted based on the same stale data;
+- messages can arrive late, duplicated, or out of order;
+- consumers can stop, fail, or land in a dead-letter queue;
+- the broker may be recovering;
+- the producer does not know whether consumers have acted yet.
 
-Vì vậy, việc phát `OrderPlaced` rồi chờ Inventory phản hồi không tự bảo đảm rằng chỉ một đơn được xác nhận cho sản phẩm cuối cùng.
+Thus, publishing `OrderPlaced` and waiting for Inventory to respond does not by itself guarantee only one order is confirmed for the last item.
 
-### 2.1. Race condition khi hai request cùng đọc một giá trị
+### 2.1. Race Condition When Two Requests Read the Same Value
 
-Giả sử kho còn một đơn vị:
+Suppose stock has one unit left:
 
 ```text
 available = 1
 
-Request A đọc available = 1
-Request B đọc available = 1
+Request A reads available = 1
+Request B reads available = 1
 
-A phát OrderPlaced
-B phát OrderPlaced
+A emits OrderPlaced
+B emits OrderPlaced
 
-Inventory consumer xử lý A -> phát hiện có thể reserve
-Inventory consumer xử lý B -> có thể xử lý trên projection cũ hoặc từ chối sau đó
+Inventory consumer handles A -> finds it can reserve
+Inventory consumer handles B -> may run on stale projection or reject afterward
 ```
 
-Nếu hai quyết định chấp nhận đơn đã được commit trước khi Inventory bảo vệ lượng hàng, hệ thống đã xác nhận nhiều cam kết hơn khả năng đáp ứng.
+If both order-acceptance decisions committed before Inventory protected the stock quantity, the system confirmed more commitments than it can fulfill.
 
-### 2.2. Consumer xử lý sau không thể quay ngược thời điểm quyết định
+### 2.2. Downstream Consumer Processing Cannot Rewind Decision Time
 
-Consumer có thể từ chối reservation, phát `ReservationRejected` hoặc yêu cầu hủy đơn. Những hành động đó là xử lý hậu quả. Chúng không làm cho hai đơn đã được xác nhận ban đầu trở thành một quyết định hợp lệ.
+The consumer can reject the reservation, emit `ReservationRejected`, or request order cancellation. Those actions are cleanup after the fact. They do not make the two initially confirmed orders a valid decision.
 
-Nếu nghiệp vụ cho phép nhận đơn trước rồi xác nhận khả năng cung ứng sau, trạng thái ban đầu phải diễn đạt đúng cam kết đó, chẳng hạn `PENDING_INVENTORY` hoặc `AWAITING_STOCK`. Không được hiển thị hoặc phát `OrderConfirmed` trước khi điều kiện bắt buộc đã được thỏa mãn.
+If the business allows taking orders first and confirming supply afterward, the initial state must honestly reflect that commitment—such as `PENDING_INVENTORY` or `AWAITING_STOCK`. Never display or emit `OrderConfirmed` before mandatory conditions are satisfied.
 
-### 2.3. At-least-once delivery và thứ tự message
+### 2.3. At-Least-Once Delivery and Message Ordering
 
-Nhiều hệ thống message bảo đảm giao ít nhất một lần thay vì đúng một lần. Consumer có thể nhận cùng event nhiều lần. Một event cũng có thể đến sau event khác nếu partition, retry hoặc nhiều consumer làm thay đổi thứ tự quan sát.
+Many messaging systems guarantee at-least-once delivery rather than exactly-once. Consumers can receive the same event multiple times. An event may also arrive after another event if partitions, retries, or multiple consumers alter observed order.
 
-Idempotency và version check là cần thiết để xử lý message lặp hoặc trễ, nhưng chúng không thay thế cơ chế bảo vệ invariant tại write boundary.
+Idempotency and version checks are necessary to handle duplicate or late messages, yet they do not replace invariant enforcement at the write boundary.
 
-## 3. Ví dụ sai: xác nhận đơn rồi mới nhờ event giữ hàng
+## 3. Flawed Example: Confirming Orders First, Relying on Events to Reserve Stock Later
 
-Giả sử Sales thực hiện:
+Suppose Sales executes:
 
 ```java
 public void placeOrder(PlaceOrder command) {
@@ -103,7 +103,7 @@ public void placeOrder(PlaceOrder command) {
 }
 ```
 
-Inventory lắng nghe:
+Inventory listens:
 
 ```java
 public void on(OrderPlaced event) {
@@ -116,34 +116,34 @@ public void on(OrderPlaced event) {
 }
 ```
 
-Vấn đề nằm ở semantics: Sales đã xác nhận đơn trước khi biết Inventory có thể thực hiện cam kết hay không. `StockReservationRejected` chỉ đến sau và buộc hệ thống phải sửa một quyết định đã công bố.
+The issue is semantics: Sales confirmed the order before knowing whether Inventory could honor the commitment. `StockReservationRejected` arrives afterward and forces the system to undo an already announced decision.
 
-Hậu quả có thể gồm:
+Consequences may include:
 
-- khách nhìn thấy đơn đã xác nhận nhưng sau đó bị hủy;
-- Payment đã authorize hoặc capture trước khi biết thiếu hàng;
-- notification và analytics đã ghi nhận một đơn thành công;
-- refund hoặc compensation trở thành bắt buộc;
-- support phải giải thích một cam kết không thể thực hiện.
+- customers see a confirmed order that is later cancelled;
+- Payment was authorized or captured before discovering insufficient stock;
+- notifications and analytics recorded a successful order;
+- refunds or compensations become mandatory;
+- support must explain an unfulfillable promise.
 
-Nếu doanh nghiệp chấp nhận mô hình backorder hoặc bán trước khi có hàng, đây có thể là một workflow hợp lệ. Nhưng khi đó `OrderConfirmed` phải có semantics phù hợp với chính sách backorder; không được ngầm hiểu là hàng đã được reserve.
+If the business explicitly permits backorders or selling before stock arrives, this can be a valid workflow. Even then, `OrderConfirmed` must carry semantics matching the backorder policy; it must not implicitly imply stock was reserved.
 
-## 4. Bảo vệ invariant tại nơi sở hữu dữ liệu và quyết định
+## 4. Protecting Invariants Where Data and Decisions Are Owned
 
-DDD khuyến khích đặt hành vi và invariant bên trong Aggregate Root hoặc domain service/policy thuộc đúng Bounded Context. Module sở hữu nguồn dữ liệu có thẩm quyền phải kiểm tra điều kiện trước khi chấp nhận command.
+DDD encourages placing behavior and invariants inside the Aggregate Root or domain service/policy belonging to the right Bounded Context. The module owning the authoritative data source must check conditions before accepting commands.
 
-Ví dụ Inventory sở hữu:
+For example, Inventory owns:
 
-- số lượng vật lý hoặc số lượng có thể phân bổ;
-- reservation và vòng đời của reservation;
-- quy tắc không reserve vượt lượng khả dụng;
-- việc giải phóng reservation khi hủy hoặc hết hạn.
+- physical or allocatable quantities;
+- reservations and reservation lifecycles;
+- the rule not to reserve beyond available quantity;
+- releasing reservations on cancellation or expiration.
 
-Sales không nên đọc một con số khả dụng rồi tự quyết định giảm kho. Sales gửi command `ReserveStock`; Inventory đưa ra kết quả.
+Sales should not read an available number and decide to decrement stock itself. Sales sends a `ReserveStock` command; Inventory returns the outcome.
 
-### 4.1. Aggregate bảo vệ invariant trong consistency boundary
+### 4.1. Aggregates Protect Invariants Within a Consistency Boundary
 
-Nếu `StockItem` là Aggregate Root sở hữu available quantity, hành vi reserve có thể kiểm tra và thay đổi lượng khả dụng trong cùng transaction:
+If `StockItem` is the Aggregate Root owning available quantity, `reserve` behavior can check and update available stock in the same transaction:
 
 ```java
 public Reservation reserve(
@@ -165,11 +165,11 @@ public Reservation reserve(
 }
 ```
 
-Đây là code minh họa. Nếu nhiều request có thể chạy đồng thời trên cùng Aggregate, việc kiểm tra trong memory chưa đủ. Repository và database phải bảo vệ cập nhật cạnh tranh bằng optimistic locking, pessimistic locking, atomic update hoặc constraint thích hợp.
+This is illustrative code. When multiple requests run concurrently on the same Aggregate, in-memory checks alone are insufficient. Repositories and databases must protect concurrent updates using optimistic locking, pessimistic locking, atomic updates, or suitable constraints.
 
-### 4.2. Database constraint là một lớp bảo vệ quan trọng
+### 4.2. Database Constraints Are an Important Layer of Defense
 
-Một atomic update có thể bảo đảm không giảm lượng khả dụng xuống dưới 0:
+An atomic update can guarantee available quantity never drops below 0:
 
 ```sql
 UPDATE stock_balance
@@ -179,19 +179,19 @@ WHERE product_id = :product_id
   AND available_units >= :quantity;
 ```
 
-Nếu số dòng cập nhật là 1, reservation đã lấy được lượng yêu cầu. Nếu là 0, sản phẩm không còn đủ lượng hoặc điều kiện cập nhật không còn đúng. Câu lệnh phải chạy trong transaction và kết hợp với việc ghi reservation/idempotency record theo thiết kế dữ liệu.
+If 1 row is updated, the reservation secured the requested quantity. If 0, the product lacks sufficient stock or the update condition no longer holds. This statement must run inside a transaction alongside recording the reservation/idempotency record per the data design.
 
-Database constraint như `CHECK (available_units >= 0)` có thể là lớp phòng vệ cuối. Constraint không thay thế domain behavior vì nó thường không diễn đạt đủ lý do nghiệp vụ, nhưng nó bảo vệ dữ liệu khi có code path khác hoặc race condition.
+Database constraints like `CHECK (available_units >= 0)` can act as a last line of defense. Constraints do not replace domain behavior because they rarely express full business reasons, yet they guard data against alternate code paths or race conditions.
 
-### 4.3. Optimistic concurrency cần xử lý conflict đúng cách
+### 4.3. Optimistic Concurrency Must Handle Conflicts Properly
 
-Nếu hai command cùng đọc version 10, chỉ một command được cập nhật version tiếp theo. Command còn lại gặp conflict phải tải trạng thái mới và đánh giá lại quyết định. Không được lặp lại một event hoặc ghi đè trên trạng thái mới mà không chạy lại quy tắc.
+If two commands both read version 10, only one can advance to the next version. The conflicting command must reload the new state and re-evaluate the decision. Never replay an event or overwrite newer state without re-running the rules.
 
-## 5. Mô hình đúng khi Inventory là Bounded Context riêng
+## 5. Correct Model When Inventory Is a Separate Bounded Context
 
-Khi Sales và Inventory là hai context riêng, Sales không thể truy cập trực tiếp aggregate của Inventory. Điều đó không có nghĩa phải dùng event bất đồng bộ để thay cho quyết định reserve.
+When Sales and Inventory are separate contexts, Sales cannot directly access Inventory's aggregates. That does not mean asynchronous events must replace the reservation decision.
 
-Một cách làm là gọi capability command của Inventory:
+One approach is calling Inventory's capability command:
 
 ```java
 ReservationResult result = inventoryApi.reserve(
@@ -210,25 +210,25 @@ if (result.accepted()) {
 }
 ```
 
-Inventory chịu trách nhiệm bảo vệ invariant trong boundary của nó. Sales chỉ xác nhận Order khi nhận được kết quả chấp nhận theo contract.
+Inventory is responsible for protecting invariants inside its boundary. Sales confirms Order only upon receiving an accepted result under the contract.
 
-### 5.1. Timeout không đồng nghĩa với từ chối
+### 5.1. Timeouts Do Not Mean Rejection
 
-Nếu Sales gọi Inventory nhưng timeout, Sales không biết command đã được xử lý hay chưa. Inventory có thể đã commit reservation nhưng response bị mất.
+If Sales calls Inventory and times out, Sales does not know whether the command was processed. Inventory may have committed the reservation while the response was lost.
 
-Không được tự suy luận timeout là `ReservationRejected`. Hãy dùng `reservationId` hoặc idempotency key ổn định để truy vấn kết quả hay retry cùng ý định. Trạng thái có thể là `RESERVATION_OUTCOME_UNKNOWN` cho đến khi xác minh được.
+Do not infer a timeout as `ReservationRejected`. Use a stable `reservationId` or idempotency key to query the outcome or retry the same intent. The state can remain `RESERVATION_OUTCOME_UNKNOWN` until verified.
 
-### 5.2. Không giữ transaction phân tán mở qua network
+### 5.2. Do Not Hold Distributed Transactions Open Over the Network
 
-Không nên mở database transaction của Sales rồi chờ HTTP call tới Inventory trong khi khóa dữ liệu Sales vẫn được giữ. Cách này kéo dài lock, tăng contention và vẫn không tạo ra một distributed transaction an toàn.
+Do not open a Sales database transaction and wait on an HTTP call to Inventory while holding locks on Sales data. This extends lock duration, increases contention, and still fails to create a safe distributed transaction.
 
-Hãy thiết kế trạng thái trung gian và workflow có thể phục hồi nếu hai context commit độc lập.
+Design explicit intermediate states and recoverable workflows when two contexts commit independently.
 
-## 6. Khi eventual consistency là yêu cầu được chấp nhận
+## 6. When Eventual Consistency Is an Accepted Requirement
 
-Có những nghiệp vụ không cần xác nhận tức thì. Ví dụ khách gửi yêu cầu đặt hàng và hệ thống cần kiểm tra kho trong vài giây. Khi doanh nghiệp chấp nhận trạng thái chờ, event có thể khởi động workflow.
+Some businesses do not require immediate confirmation. For instance, a customer submits an order request and the system checks stock within a few seconds. When the business accepts a waiting state, events can initiate a workflow.
 
-Điểm quan trọng là trạng thái và ngôn ngữ phải trung thực:
+What matters is that states and language remain truthful:
 
 ```mermaid
 stateDiagram-v2
@@ -246,51 +246,51 @@ stateDiagram-v2
     CANCELLED --> [*]
 ```
 
-`PENDING_INVENTORY` không phải là một đơn đã xác nhận có hàng. Nó là một yêu cầu đang được xử lý. Khi `StockReserved` đến, workflow có thể chuyển sang bước tiếp theo. Khi `ReservationRejected` đến, workflow kết thúc hoặc đề xuất phương án khác.
+`PENDING_INVENTORY` is not an order confirmed to have stock. It is a request currently in progress. When `StockReserved` arrives, the workflow advances to the next step. When `ReservationRejected` arrives, the workflow ends or offers alternatives.
 
-### 6.1. Event khởi động process, command thực hiện quyết định
+### 6.1. Events Start Processes; Commands Execute Decisions
 
-Một workflow có thể hoạt động như sau:
+A workflow can operate as follows:
 
-1. Sales lưu Order ở trạng thái `PENDING_INVENTORY`.
-2. Sales ghi `OrderSubmitted` vào outbox trong cùng transaction.
-3. Process Manager nhận event và gửi command `ReserveStock` đến Inventory.
-4. Inventory kiểm tra và reserve nguyên tử.
-5. Inventory trả kết quả hoặc phát `StockReserved`/`StockReservationRejected` sau commit.
-6. Process Manager cập nhật trạng thái workflow và điều phối bước tiếp theo.
+1. Sales saves Order in `PENDING_INVENTORY` status.
+2. Sales writes `OrderSubmitted` to the outbox in the same transaction.
+3. The Process Manager receives the event and sends `ReserveStock` command to Inventory.
+4. Inventory checks and reserves atomically.
+5. Inventory returns the result or emits `StockReserved`/`StockReservationRejected` after commit.
+6. The Process Manager updates workflow state and orchestrates the next step.
 
-Trong quy trình này, event là phương tiện khởi động và truyền kết quả. Invariant không bị giao cho một consumer tùy ý bảo vệ; Inventory vẫn thực hiện quyết định reserve tại boundary của nó.
+In this workflow, events serve to trigger work and communicate outcomes. Invariants are not delegated to arbitrary consumers to guard; Inventory still performs the reservation decision inside its own boundary.
 
-### 6.2. Chỉ công bố fact đúng với trạng thái hiện tại
+### 6.2. Publish Only Facts Accurate to Current State
 
-Nếu order đang chờ inventory, không phát `OrderConfirmed`. Có thể phát `OrderSubmitted` hoặc `OrderPendingInventory`. Tên event phải mô tả điều thực sự đã xảy ra.
+If an order is awaiting inventory, do not emit `OrderConfirmed`. Emit `OrderSubmitted` or `OrderPendingInventory`. Event names must describe what actually happened.
 
-## 7. Saga và compensation không thay thế invariant
+## 7. Sagas and Compensations Do Not Replace Invariants
 
-Saga/Process Manager điều phối một quy trình gồm nhiều transaction cục bộ. Khi bước sau thất bại, workflow có thể chạy hành động bù trừ cho bước trước.
+A Saga/Process Manager orchestrates a workflow spanning multiple local transactions. When a later step fails, the workflow can run compensating actions for earlier steps.
 
-Ví dụ:
+For example:
 
-1. Inventory reserve thành công.
-2. Payment authorization bị từ chối.
-3. Workflow gửi `ReleaseStock` để giải phóng reservation.
-4. Sales chuyển Order sang trạng thái phù hợp.
+1. Inventory reserves successfully.
+2. Payment authorization is declined.
+3. Workflow sends `ReleaseStock` to release the reservation.
+4. Sales transitions Order to the appropriate status.
 
-Compensation là hành động nghiệp vụ mới, không phải rollback vật lý của toàn bộ lịch sử. Nó có thể thất bại, đến trễ hoặc cần retry. Vì vậy, compensation không phải cách để cho phép vi phạm invariant rồi hy vọng sửa sau.
+Compensation is a new business action, not a physical rollback of history. It can fail, arrive late, or require retries. Thus, compensation is not a license to allow invariant violations and hope to fix them later.
 
-Nếu invariant là “không xác nhận đơn khi chưa giữ được hàng”, Saga phải giữ Order ở trạng thái pending cho tới khi Inventory chấp nhận. Nếu doanh nghiệp cho phép backorder, đó là một quy tắc khác và cần được mô hình hóa rõ.
+If the invariant is "do not confirm an order until stock is reserved", the Saga must keep Order pending until Inventory accepts. If the business permits backorders, that is a different rule and should be modeled explicitly.
 
-### 7.1. Compensation xử lý tác dụng phụ đã chấp nhận
+### 7.1. Compensation Handles Accepted Side Effects
 
-Refund sau capture, release reservation sau khi payment decline hoặc cancel shipment request là những ví dụ compensation. Chúng xử lý một hành động hợp lệ trước đó trong một quy trình lớn bị dừng.
+Refunding after capture, releasing a reservation after payment decline, or cancelling a shipment request are examples of compensation. They unwind a previously valid action within a larger halted workflow.
 
-### 7.2. Compensation không bảo đảm kết quả ban đầu chưa từng xảy ra
+### 7.2. Compensation Cannot Make Original Outcomes Never Have Happened
 
-Nếu hai đơn đã được xác nhận cho một sản phẩm cuối cùng, gửi một event hủy đơn sau đó không xóa được trải nghiệm, thông báo hoặc nghĩa vụ đã phát sinh. Compensation có thể giảm thiệt hại, nhưng không biến thiết kế ban đầu thành cách bảo vệ invariant đúng.
+If two orders were confirmed for one final product, sending a cancellation event afterward does not erase the customer experience, notifications, or obligations already created. Compensation limits damage, yet does not turn a flawed initial design into proper invariant protection.
 
-## 8. Outbox bảo đảm phát event đáng tin cậy, không bảo vệ invariant thay producer
+## 8. Outbox Guarantees Reliable Event Publishing, Not Invariant Protection for the Producer
 
-Transactional Outbox giúp ghi thay đổi domain và message cần publish trong cùng transaction cục bộ. Điều này tránh tình trạng database commit nhưng message không được gửi, hoặc message được gửi trong khi transaction rollback.
+Transactional Outbox records domain changes and messages to publish within the same local transaction. This avoids situations where the database commits yet messages are lost, or messages go out while the transaction rolls back.
 
 ```mermaid
 flowchart LR
@@ -304,56 +304,56 @@ flowchart LR
     BUS --> CON[Consumer]
 ```
 
-Outbox chỉ ghi event sau khi local transaction chấp nhận thay đổi. Nó không làm cho một quyết định thiếu kiểm tra trở nên đúng. Nếu producer xác nhận hai đơn không hợp lệ rồi ghi hai event vào outbox, outbox sẽ phát hành chúng rất đáng tin cậy — nhưng dữ liệu nghiệp vụ đã sai.
+Outbox only records events after the local transaction accepts the change. It does not make an unchecked decision correct. If the producer confirms two invalid orders and writes two events to the outbox, the outbox will publish them reliably—yet the business data is already wrong.
 
-### 8.1. Inbox và idempotency xử lý message lặp
+### 8.1. Inbox and Idempotency Handle Duplicate Messages
 
-Consumer có thể lưu event ID đã xử lý hoặc dùng operation ID để bảo đảm cùng một command không tạo side effect nhiều lần. Đây là bảo vệ chống duplicate, không phải cơ chế thay thế invariant như available quantity hoặc credit limit.
+Consumers can store processed event IDs or use operation IDs to ensure the same command does not cause side effects repeatedly. This protects against duplicates, not invariants like available quantity or credit limits.
 
-### 8.2. Consumer nên kiểm tra version hoặc sequence khi cần
+### 8.2. Consumers Should Check Versions or Sequences When Needed
 
-Nếu projection phụ thuộc thứ tự, consumer cần phát hiện event cũ hoặc thiếu sequence. Nhưng không phải mọi event đều phải được xử lý theo thứ tự toàn cục; semantics và partition key phải được xác định theo aggregate hoặc business key.
+If a projection depends on order, consumers must detect stale events or missing sequences. Yet not every event requires global ordering; semantics and partition keys should be defined per aggregate or business key.
 
-## 9. Event Sourcing cũng không tự động giải quyết mọi invariant
+## 9. Event Sourcing Does Not Automatically Solve Every Invariant Either
 
-Event Sourcing lưu event stream làm nguồn dữ liệu có thẩm quyền và thường dùng optimistic concurrency theo stream. Nó có thể bảo vệ invariant nằm trong một aggregate stream nếu command được xử lý và append với expected version.
+Event Sourcing persists event streams as the authoritative data source and commonly uses per-stream optimistic concurrency. It can protect invariants within a single aggregate stream if commands are handled and appended with an expected version.
 
-Tuy nhiên:
+However:
 
-- concurrency control theo một stream không tự bảo vệ invariant trải qua nhiều stream;
-- hai aggregate có thể cùng đọc một projection cũ rồi đưa ra quyết định không tương thích;
-- append event thành công không chứng minh các context khác đã cập nhật;
-- projection bất đồng bộ không nên được dùng làm nguồn quyết định cho invariant bắt buộc nếu nó có thể stale.
+- single-stream concurrency control does not automatically protect invariants spanning multiple streams;
+- two aggregates can both read a stale projection and make incompatible decisions;
+- appending an event successfully does not prove other contexts have updated;
+- asynchronous projections should not serve as the decision source for mandatory invariants if they can be stale.
 
-Ví dụ hai event stream của hai reservation riêng không tự bảo vệ tổng số reservation so với capacity. Cần một aggregate/stream sở hữu allocation, một atomic counter hoặc cơ chế serialization/constraint phù hợp.
+For example, two separate reservation event streams do not automatically enforce total reservations against capacity. You need an aggregate/stream owning allocation, an atomic counter, or an appropriate serialization/constraint mechanism.
 
-### 9.1. Event store và read projection có vai trò khác nhau
+### 9.1. Event Store and Read Projections Serve Different Roles
 
-Event store giữ lịch sử có thẩm quyền. Projection được xây từ event để đọc hoặc phân tích. Nếu projection trễ, nó không phải nguồn đáng tin cậy để quyết định một reservation mới khi invariant yêu cầu kết quả tức thời.
+The event store holds authoritative history. Projections are built from events for querying or analytics. If a projection lags, it is not a reliable source for deciding a new reservation when an invariant demands immediate truth.
 
-### 9.2. Expected version chỉ bảo vệ phạm vi đã định nghĩa
+### 9.2. Expected Version Protects Only the Defined Scope
 
-Optimistic concurrency bảo vệ stream được append. Nó không tự tạo transaction nguyên tử giữa Sales, Inventory và Payment. Hãy xác định chính xác invariant nằm trong aggregate nào và consistency boundary nào.
+Optimistic concurrency protects the stream being appended to. It does not create an atomic transaction across Sales, Inventory, and Payment. Identify precisely which aggregate and consistency boundary owns each invariant.
 
-## 10. Phân loại quy tắc trước khi chọn event
+## 10. Classify Rules Before Choosing Events
 
-Không phải mọi business rule đều cần đồng bộ. Hãy phân biệt:
+Not every business rule needs to be synchronous. Distinguish:
 
-| Loại quy tắc | Ví dụ | Cách xử lý phù hợp |
+| Rule Type | Example | Suitable Handling |
 |---|---|---|
-| Invariant bắt buộc tức thời | Không reserve vượt stock khả dụng | Atomic operation/transaction tại Inventory owner |
-| Invariant trong một aggregate | Order đã giao không thể chuyển thẳng về DRAFT | Aggregate behavior và state transition |
-| Cross-context prerequisite | Chỉ xác nhận đơn sau khi reservation được chấp nhận | Command tới owner; workflow giữ trạng thái pending nếu bất đồng bộ |
-| Eventual consistency được chấp nhận | Search index cập nhật sau khi sản phẩm đổi giá | Event và projection bất đồng bộ |
-| Notification | Gửi email sau khi OrderConfirmed | Consumer xử lý event sau commit |
-| Analytics | Cập nhật báo cáo doanh thu | Event stream/projection/batch theo yêu cầu |
-| Policy cần phối hợp | Khi hết hạn reservation thì mời người tiếp theo | Domain event + policy/process manager với state rõ |
+| Immediate mandatory invariant | Do not reserve beyond available stock | Atomic operation/transaction at Inventory owner |
+| Intra-aggregate invariant | Delivered order cannot return directly to DRAFT | Aggregate behavior and state transitions |
+| Cross-context prerequisite | Confirm order only after reservation is accepted | Command to owner; workflow keeps pending status if asynchronous |
+| Accepted eventual consistency | Search index updates after product price changes | Asynchronous events and projections |
+| Notification | Send email after `OrderConfirmed` | Consumer processes event after commit |
+| Analytics | Update revenue reports | Event stream/projections/batch per requirements |
+| Coordinating policy | When reservation expires, invite next person | Domain event + policy/process manager with explicit state |
 
-Một rule có thể có nhiều phần. Ví dụ “gửi lời mời waitlist khi có chỗ” có thể xử lý bất đồng bộ, nhưng việc tạo reservation cho người được mời vẫn phải kiểm tra capacity nguyên tử.
+One rule may have multiple parts. For instance, "send a waitlist invite when a spot opens" can run asynchronously, yet creating the reservation for the invited person still checks capacity atomically.
 
-## 11. Ví dụ triển khai Inventory với command và event đúng vai trò
+## 11. Example Implementing Inventory with Proper Command and Event Roles
 
-Một contract đơn giản:
+A simple contract:
 
 ```java
 public record ReserveStock(
@@ -372,7 +372,7 @@ public sealed interface ReservationResult {
 }
 ```
 
-Inventory application service điều phối:
+Inventory application service orchestrates:
 
 ```java
 public ReservationResult reserve(ReserveStock command) {
@@ -397,176 +397,176 @@ public ReservationResult reserve(ReserveStock command) {
 }
 ```
 
-Code trên chỉ minh họa ý tưởng. Trong hệ thống thực tế, cần bảo đảm idempotency record, cập nhật stock, reservation và outbox nằm trong transaction phù hợp; cách lock hoặc atomic update phải được chọn theo database và throughput. Nếu transaction gặp conflict, application phải tải lại và đánh giá command theo trạng thái mới.
+The code above is illustrative. In a real system, ensure idempotency records, stock updates, reservations, and outbox sit within an appropriate transaction; locking or atomic updates must match database and throughput needs. If the transaction hits a conflict, the application must reload and evaluate the command against the new state.
 
-### 11.1. Vì sao command result quan trọng?
+### 11.1. Why Does the Command Result Matter?
 
-Sales cần biết Inventory đã chấp nhận hay từ chối để quyết định có thể xác nhận Order hay chưa. `ReservationResult` trả kết quả của quyết định tại owner. Event `StockReserved` sau commit có thể phục vụ consumer khác, nhưng command result là câu trả lời cho use case đồng bộ.
+Sales needs to know whether Inventory accepted or rejected so it can decide whether Order can be confirmed. `ReservationResult` returns the owner's decision. The `StockReserved` event after commit can serve other consumers, while the command result answers the synchronous use case.
 
-### 11.2. Khi không thể chờ kết quả, dùng pending workflow
+### 11.2. When Results Cannot Be Awaited Synchronously, Use a Pending Workflow
 
-Nếu Inventory chỉ nhận command qua broker, Sales phải lưu trạng thái pending và chờ event kết quả. Timeout hoặc message delay không được biến thành xác nhận hoặc từ chối giả. Workflow cần operation ID, deadline, retry và reconciliation.
+If Inventory only accepts commands via a broker, Sales must store a pending status and await the outcome event. Timeouts or message delays must never turn into fake confirmations or rejections. The workflow needs operation IDs, deadlines, retries, and reconciliation.
 
-## 12. Các cách bảo vệ invariant thường dùng
+## 12. Common Ways to Protect Invariants
 
-Chọn cơ chế dựa trên phạm vi và yêu cầu consistency.
+Choose mechanisms based on scope and consistency requirements.
 
-### 12.1. Aggregate transaction
+### 12.1. Aggregate Transaction
 
-Phù hợp khi invariant nằm trong một Aggregate và có thể tải/ghi Aggregate trong một transaction. Domain behavior kiểm tra trước khi thay đổi state.
+Suitable when invariants reside within one Aggregate and the Aggregate can be loaded/saved in a single transaction. Domain behavior checks before mutating state.
 
-### 12.2. Optimistic locking
+### 12.2. Optimistic Locking
 
-Phù hợp khi contention vừa phải và có thể phát hiện version conflict. Command bị conflict phải được đánh giá lại trên state mới.
+Suitable when contention is moderate and version conflicts can be detected. Conflicting commands must be re-evaluated against the new state.
 
-### 12.3. Pessimistic locking hoặc atomic database operation
+### 12.3. Pessimistic Locking or Atomic Database Operations
 
-Phù hợp khi cần tuần tự hóa cập nhật một tài nguyên hoặc khi atomic conditional update đơn giản hơn việc tải rồi ghi. Cần cân nhắc lock duration, deadlock và throughput.
+Suitable when updates to a resource must be serialized or when an atomic conditional update is simpler than load-then-write. Consider lock duration, deadlocks, and throughput.
 
-### 12.4. Unique/check constraint
+### 12.4. Unique/Check Constraints
 
-Phù hợp để bảo vệ uniqueness hoặc giới hạn dữ liệu ở database. Ví dụ chỉ một active reservation cho một seat, hoặc available quantity không âm. Domain layer vẫn cần chuyển constraint violation thành kết quả nghiệp vụ phù hợp.
+Suitable for enforcing uniqueness or data limits at the database level—for example, at most one active reservation per seat, or non-negative available quantity. The domain layer still needs to translate constraint violations into appropriate business outcomes.
 
-### 12.5. Reservation/hold
+### 12.5. Reservation/Hold
 
-Phù hợp khi một context cần tạm giữ tài nguyên trước khi quy trình lớn hoàn tất. Reservation phải có identity, owner, quantity, expiry, status và quy tắc release/confirm rõ.
+Suitable when a context must temporarily hold resources before a larger workflow finishes. Reservations must have explicit identity, owner, quantity, expiry, status, and release/confirm rules.
 
 ### 12.6. Process Manager/Saga
 
-Phù hợp để điều phối nhiều transaction cục bộ khi eventual consistency được chấp nhận. Workflow giữ state, theo dõi timeout và gửi compensation khi cần. Nó không thay thế cơ chế atomic bảo vệ invariant tại từng owner.
+Suitable for orchestrating multiple local transactions when eventual consistency is acceptable. Workflows maintain state, track timeouts, and send compensations when needed. They do not replace atomic invariant protection at each owner.
 
-## 13. Kiểm thử để phát hiện việc dùng event sai chỗ
+## 13. Testing to Catch Misused Events
 
-Test cần chứng minh invariant được giữ dưới những tình huống thực tế, không chỉ chứng minh event được phát.
+Tests must prove invariants hold under realistic conditions, not merely prove that events are emitted.
 
-### 13.1. Unit test cho domain behavior
+### 13.1. Unit Tests for Domain Behavior
 
-- Reserve hợp lệ làm giảm available quantity và tạo reservation.
-- Reserve vượt lượng khả dụng bị từ chối.
-- Reservation đã hết hạn không được confirm.
-- Reservation đã release không thể được confirm theo luồng bình thường.
-- Hành động bị từ chối không tạo event `StockReserved`.
+- Valid reservations decrease available quantity and create a reservation.
+- Reservations exceeding available quantity are rejected.
+- Expired reservations cannot be confirmed.
+- Released reservations cannot be confirmed through the normal flow.
+- Rejected actions do not produce `StockReserved` events.
 
-### 13.2. Integration test cho concurrency
+### 13.2. Integration Tests for Concurrency
 
-Khởi tạo một đơn vị khả dụng, chạy hai transaction đồng thời, mỗi transaction reserve một đơn vị. Kết quả phải có đúng một reservation được chấp nhận và available quantity không âm.
+Initialize one available unit, run two concurrent transactions each reserving one unit. Exactly one reservation must be accepted and available quantity must remain non-negative.
 
-Unit test hai object trong memory không đủ chứng minh điều này. Phải kiểm tra database, isolation, locking hoặc atomic update thực tế.
+Unit-testing two objects in memory is not sufficient proof. Test actual database isolation, locking, or atomic updates.
 
-### 13.3. Test message delivery và consumer
+### 13.3. Testing Message Delivery and Consumers
 
-- Outbox được ghi cùng transaction với domain change.
-- Publisher có thể retry mà không mất event.
-- Consumer xử lý duplicate idempotently.
-- Event cũ hoặc sai thứ tự được xử lý theo policy.
-- Consumer failure không làm mất trạng thái workflow.
-- Replay/reconciliation có thể phát hiện projection hoặc workflow bị lệch.
+- Outbox is written in the same transaction as domain changes.
+- Publishers can retry without losing events.
+- Consumers handle duplicate messages idempotently.
+- Stale or out-of-order events are handled per policy.
+- Consumer failures do not lose workflow state.
+- Replay/reconciliation can detect projection or workflow drift.
 
-### 13.4. Test semantics của trạng thái trung gian
+### 13.4. Testing Intermediate State Semantics
 
-Nếu dùng eventual workflow, test rằng Order ở `PENDING_INVENTORY` chưa được hiển thị như confirmed. Khi `StockReserved` được xác minh, workflow mới chuyển trạng thái phù hợp. Khi reservation bị từ chối, không có `OrderConfirmed`.
+If using an eventual workflow, test that an Order in `PENDING_INVENTORY` is not displayed as confirmed. Only once `StockReserved` is verified does the workflow transition appropriately. When reservation is rejected, no `OrderConfirmed` is produced.
 
-### 13.5. Test timeout và unknown outcome
+### 13.5. Testing Timeouts and Unknown Outcomes
 
-Giả lập Inventory đã commit reservation nhưng response bị mất. Retry cùng reservation ID phải trả lại cùng kết quả, không giảm stock lần thứ hai. Tương tự với Payment, timeout không được biến thành decline nếu provider chưa được tra cứu.
+Simulate Inventory committing a reservation while the response is lost. Retrying with the same reservation ID must return the same outcome without decrementing stock a second time. Similarly for Payment, timeouts must not become declines before querying the provider.
 
-## 14. Dấu hiệu thiết kế đang dùng event sai vai trò
+## 14. Signs a Design Is Using Events in the Wrong Role
 
-- Producer phát event rồi coi hành động đã thành công dù chưa kiểm tra invariant.
-- Consumer từ chối sau đó nhưng producer đã công bố trạng thái confirmed.
-- Projection eventual consistency được dùng làm nguồn quyết định cho stock/credit/capacity bắt buộc.
-- Một event handler là nơi duy nhất ngăn trạng thái sai nhưng không có atomicity hoặc concurrency control.
-- Hệ thống dựa vào thứ tự message toàn cục mà broker không bảo đảm.
-- Retry tạo reservation/payment mới vì không có idempotency key ổn định.
-- Compensation được xem như cách thay thế việc kiểm tra trước khi commit.
-- Event name mô tả ý định (`ReserveStock`) thay vì fact đã xảy ra (`StockReserved`).
-- Unit test chỉ xác minh event được publish, không kiểm tra invariant dưới concurrency.
-- Một context tự cập nhật bảng của context khác để xử lý event nhanh hơn.
+- Producer emits an event and treats the action as succeeded without checking invariants.
+- Consumer rejects afterward even though producer already published a confirmed status.
+- An eventual-consistency projection is used as the decision source for mandatory stock/credit/capacity rules.
+- An event handler is the sole barrier preventing invalid states, without atomicity or concurrency control.
+- The system relies on global message ordering that the broker does not guarantee.
+- Retries create new reservations/payments because there is no stable idempotency key.
+- Compensation is treated as a substitute for pre-commit checks.
+- Event names describe intent (`ReserveStock`) rather than a fact that occurred (`StockReserved`).
+- Unit tests only assert event publishing without testing invariants under concurrency.
+- One context directly updates another context's tables to handle events faster.
 
-Khi thấy các dấu hiệu này, hãy truy ngược về câu hỏi: ai có thẩm quyền quyết định, invariant phải đúng ở thời điểm nào và cơ chế nào bảo đảm điều đó?
+When seeing these signs, trace back to the questions: who holds decision authority, when must the invariant hold, and what mechanism guarantees it?
 
-## 15. Cách review một thiết kế event-driven
+## 15. How to Review an Event-Driven Design
 
-Trong design review, lần theo một command cụ thể:
+In a design review, trace a concrete command:
 
-1. Viết invariant bằng một câu có thể kiểm chứng.
-2. Xác định module/aggregate sở hữu invariant.
-3. Xác định thời điểm hành động được coi là accepted.
-4. Kiểm tra việc kiểm tra và cập nhật có nằm trong một consistency boundary không.
-5. Kiểm tra concurrency: hai request đồng thời sẽ tạo kết quả nào?
-6. Xác định event chỉ được phát sau khi nào.
-7. Kiểm tra consumer có được phép xử lý trễ không.
-8. Kiểm tra duplicate, out-of-order, retry và dead-letter.
-9. Nếu workflow bất đồng bộ, xác định pending state, timeout và recovery.
-10. Phân biệt compensation với prevention.
-11. Viết unit, integration và contract test tương ứng.
-12. Domain expert xác nhận semantics của các trạng thái và cam kết với khách hàng.
+1. Write the invariant as one verifiable sentence.
+2. Identify the module/aggregate owning the invariant.
+3. Identify the exact moment the action is considered accepted.
+4. Verify checking and updating sit inside one consistency boundary.
+5. Check concurrency: what happens when two requests run simultaneously?
+6. Specify the conditions required before emitting the event.
+7. Check whether consumers are permitted to lag.
+8. Check duplicates, out-of-order delivery, retries, and dead-lettering.
+9. For asynchronous workflows, define pending states, timeouts, and recovery.
+10. Distinguish compensation from prevention.
+11. Write corresponding unit, integration, and contract tests.
+12. Have domain experts confirm the semantics of states and customer commitments.
 
-## 16. Bảng quyết định: đồng bộ hay bất đồng bộ?
+## 16. Decision Table: Synchronous or Asynchronous?
 
-| Câu hỏi | Nếu câu trả lời là Có | Hướng xử lý thường phù hợp |
+| Question | If Yes | Usually Suitable Approach |
 |---|---|---|
-| Hành động có thể được chấp nhận chỉ khi invariant đã đúng ngay lúc này? | Có | Kiểm tra tại owner bằng transaction/atomic operation/locking/constraint |
-| Caller cần kết quả để quyết định bước tiếp theo ngay? | Có | Synchronous command API hoặc kết quả có thẩm quyền tương đương |
-| Nghiệp vụ chấp nhận trạng thái pending trong khi chờ? | Có | Workflow bất đồng bộ với pending state và event kết quả |
-| Consumer chỉ cần cập nhật màn hình hoặc báo cáo sau commit? | Có | Event và projection eventual consistency |
-| Hành động là thông báo, không ảnh hưởng quyết định ban đầu? | Có | Publish event sau commit |
-| Quy trình gồm nhiều bước cục bộ và có compensation? | Có | Saga/Process Manager, nhưng từng owner vẫn bảo vệ invariant riêng |
+| Can the action be accepted only if the invariant already holds right now? | Yes | Check at owner via transaction/atomic operation/locking/constraint |
+| Does the caller need the outcome immediately to decide the next step? | Yes | Synchronous command API or equivalent authoritative result |
+| Does the business accept a pending status while waiting? | Yes | Asynchronous workflow with pending state and outcome event |
+| Does the consumer only update screens or reports after commit? | Yes | Events and eventual-consistency projections |
+| Is the action a notification that does not affect the initial decision? | Yes | Publish event after commit |
+| Does the workflow span multiple local steps with compensation? | Yes | Saga/Process Manager, with each owner still guarding its own invariants |
 
-Đây không phải bảng chọn công nghệ tự động. Cần xét semantics của domain, latency, failure mode và mức consistency mà doanh nghiệp yêu cầu.
+This is not an automatic technology selector. Consider domain semantics, latency, failure modes, and the consistency level the business demands.
 
-## 17. Những hiểu lầm cần tránh
+## 17. Misconceptions to Avoid
 
-**“Dùng event là loose coupling nên tốt hơn.”** Event giảm phụ thuộc gọi trực tiếp nhưng tăng eventual consistency, retry và observability. Nó phù hợp khi semantics cho phép xử lý trễ.
+**"Using events provides loose coupling, so it is better."** Events reduce direct-call coupling yet increase eventual consistency, retries, and observability needs. They fit when semantics permit delayed handling.
 
-**“Có event là đã bảo đảm dữ liệu nhất quán.”** Event chỉ ghi nhận fact hoặc truyền thông tin. Invariant chỉ được bảo vệ nếu nơi quyết định có cơ chế kiểm tra và commit đúng.
+**"Having events guarantees consistent data."** Events only record facts or carry information. Invariants are only protected if decision-makers enforce and commit properly.
 
-**“Consumer từ chối thì producer có thể rollback.”** Consumer thường chạy trong transaction khác. Một event hủy hoặc compensation là hành động mới, không phải rollback nguyên tử của transaction ban đầu.
+**"If the consumer rejects, the producer can roll back."** Consumers typically run in separate transactions. A cancellation event or compensation is a new action, not an atomic rollback of the original transaction.
 
-**“Outbox giải quyết mọi vấn đề event.”** Outbox giải quyết độ tin cậy giữa local commit và publish. Nó không giải quyết oversell, duplicate side effect hoặc sai semantics của event.
+**"Outbox solves all event problems."** Outbox solves reliability between local commit and publishing. It does not solve overselling, duplicate side effects, or wrong event semantics.
 
-**“Event Sourcing sẽ ngăn mọi race condition.”** Expected version bảo vệ stream cụ thể. Invariant qua nhiều stream vẫn cần consistency mechanism khác.
+**"Event Sourcing prevents all race conditions."** Expected versions protect individual streams. Cross-stream invariants still require other consistency mechanisms.
 
-**“Cứ dùng Saga để xử lý invariant xuyên context.”** Saga điều phối tiến trình và compensation. Mỗi context vẫn phải bảo vệ invariant trong phạm vi mình sở hữu.
+**"Just use a Saga to enforce cross-context invariants."** Sagas coordinate progress and compensations. Each context must still protect invariants within its own scope.
 
-**“Timeout nghĩa là command thất bại.”** Timeout chỉ nói caller chưa nhận được kết quả đúng hạn. Kết quả có thể đã commit; cần query/retry bằng cùng operation ID.
+**"Timeout means the command failed."** A timeout only means the caller did not receive a response in time. The outcome may already have committed; query/retry using the same operation ID.
 
-**“Có thể phát OrderConfirmed trước rồi sửa nếu thiếu hàng.”** Chỉ hợp lệ nếu domain định nghĩa rõ một cam kết có thể bị thu hồi và khách hàng chấp nhận semantics đó. Nếu không, hãy giữ trạng thái pending cho tới khi điều kiện bắt buộc được thỏa mãn.
+**"We can emit `OrderConfirmed` first and fix it if stock runs out."** Valid only if the domain explicitly defines a revocable commitment and customers accept those semantics. Otherwise, stay in a pending state until mandatory conditions are satisfied.
 
-## 18. Checklist đánh giá
+## 18. Evaluation Checklist
 
-Trước khi dùng event trong một quy trình có invariant quan trọng, hãy kiểm tra:
+Before using events in a workflow with critical invariants, verify:
 
-- Invariant đã được viết rõ và có thể kiểm chứng chưa?
-- Ai sở hữu dữ liệu và quyết định có thẩm quyền?
-- Hành động được coi là accepted ở thời điểm nào?
-- Invariant có được kiểm tra trước khi commit/công bố kết quả không?
-- Cơ chế transaction, locking, optimistic version hoặc constraint có bảo vệ concurrency không?
-- Event có mô tả fact đã xảy ra thay vì yêu cầu chưa được thực hiện không?
-- Event chỉ được publish sau local commit không?
-- Outbox/inbox và idempotency có được thiết kế theo failure mode không?
-- Consumer có thể xử lý trễ, lặp hoặc sai thứ tự không?
-- Projection có bị dùng nhầm làm nguồn quyết định cho invariant bắt buộc không?
-- Nếu eventual consistency được chấp nhận, pending state có rõ với người dùng và hệ thống không?
-- Timeout/unknown outcome có được phân biệt với decline/rejection không?
-- Saga có state, timeout, retry và compensation rõ không?
-- Compensation có bị nhầm với prevention hoặc rollback nguyên tử không?
-- Test có bao gồm concurrency ở persistence boundary thực tế không?
-- Domain expert đã xác nhận semantics của trạng thái và cam kết chưa?
+- Is the invariant written clearly and verifiably?
+- Who owns the authoritative data and decision?
+- At what moment is the action considered accepted?
+- Is the invariant checked before committing/announcing the result?
+- Do transactions, locking, optimistic versions, or constraints protect concurrency?
+- Do events describe facts that happened rather than unexecuted requests?
+- Are events published only after local commit?
+- Are outbox/inbox and idempotency designed around failure modes?
+- Can consumers handle delayed, duplicate, or out-of-order events?
+- Are projections prevented from being misused as decision sources for mandatory invariants?
+- If eventual consistency is accepted, are pending states clear to users and systems?
+- Are timeouts/unknown outcomes distinguished from declines/rejections?
+- Are Saga states, timeouts, retries, and compensations explicit?
+- Is compensation distinguished from prevention or atomic rollback?
+- Do tests cover concurrency at real persistence boundaries?
+- Have domain experts confirmed the semantics of states and commitments?
 
-## 19. Câu hỏi tự kiểm tra
+## 19. Self-Check Questions
 
-1. Phân biệt invariant, command và domain event bằng ví dụ giữ hàng.
-2. Vì sao event bất đồng bộ không thể tự bảo vệ invariant phải đúng ngay tại thời điểm chấp nhận command?
-3. Hai request cùng đọc `available = 1` có thể tạo ra lỗi gì nếu chỉ phát `OrderPlaced`?
-4. Ai phải sở hữu quyết định reserve stock và cơ chế nào có thể bảo vệ nó dưới concurrency?
-5. Vì sao timeout không đồng nghĩa với reservation hoặc payment thất bại?
-6. Khi nào trạng thái `PENDING_INVENTORY` là cách mô hình hóa đúng?
-7. Saga compensation khác prevention invariant như thế nào?
-8. Transactional Outbox giải quyết vấn đề gì và không giải quyết vấn đề gì?
-9. Event Sourcing với expected version bảo vệ phạm vi nào?
-10. Hãy phân biệt invariant bắt buộc tức thời với eventual consistency được nghiệp vụ chấp nhận.
+1. Distinguish invariant, command, and domain event using the stock reservation example.
+2. Why cannot asynchronous events alone protect an invariant that must hold at command acceptance time?
+3. What bug can occur when two requests both read `available = 1` if only `OrderPlaced` is emitted?
+4. Who should own the stock reservation decision, and which mechanisms can protect it under concurrency?
+5. Why does a timeout not mean reservation or payment failed?
+6. When is `PENDING_INVENTORY` the right modeling choice?
+7. How does Saga compensation differ from invariant prevention?
+8. What problem does Transactional Outbox solve, and what does it not solve?
+9. What scope does Event Sourcing with expected version protect?
+10. Distinguish immediate mandatory invariants from business-accepted eventual consistency.
 
-## Kết luận
+## Conclusion
 
-Event giúp các thành phần phản ứng với fact đã xảy ra, nhưng không thay thế việc bảo vệ invariant tại thời điểm quyết định. Khi một hành động chỉ hợp lệ nếu điều kiện bắt buộc đã đúng, module sở hữu dữ liệu phải kiểm tra và cập nhật bằng một consistency mechanism đủ nguyên tử, chẳng hạn Aggregate transaction, optimistic locking, atomic database operation hoặc constraint. Nếu nghiệp vụ chấp nhận xử lý bất đồng bộ, hãy mô hình hóa trạng thái pending, workflow, timeout và recovery một cách trung thực; chỉ phát event xác nhận sau khi điều kiện tương ứng đã được đáp ứng. Outbox, idempotency và Saga làm cho quy trình phân tán đáng tin cậy hơn, nhưng mỗi thứ giải quyết một vấn đề riêng. Rà soát đúng invariant, owner và thời điểm chấp nhận hành động sẽ giúp hệ thống dùng event đúng vai trò mà không biến lỗi nhất quán thành công việc bù trừ về sau.
+Events let components react to facts that occurred, yet do not replace protecting invariants at decision time. When an action is valid only if a mandatory condition already holds, the module owning the data must check and update using a sufficiently atomic consistency mechanism—such as an Aggregate transaction, optimistic locking, atomic database operation, or constraint. If the business accepts asynchronous processing, honestly model pending states, workflows, timeouts, and recovery; only emit confirmation events after corresponding conditions are met. Outbox, idempotency, and Sagas make distributed workflows more reliable, yet each solves a distinct problem. Reviewing invariants, owners, and action-acceptance timing keeps events in their proper role without turning consistency bugs into cleanup work later.

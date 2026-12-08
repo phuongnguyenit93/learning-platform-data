@@ -1,47 +1,47 @@
-# Đồng bộ tác vụ chờ bằng `waitfor` và quản lý giới hạn thời gian
+# Synchronizing Wait Tasks with `waitfor` and Managing Time Limits
 
-Khi một build Ant cần sử dụng một tiến trình bên ngoài, đôi khi lệnh khởi chạy tiến trình đã kết thúc nhưng dịch vụ mà tiến trình đó cung cấp vẫn chưa sẵn sàng. Ví dụ, một target khởi động máy chủ thử nghiệm, sau đó cần chờ cổng TCP mở trước khi chạy integration test. Nếu chạy test ngay lập tức, kết quả có thể thất bại do máy chủ chưa hoàn tất khởi tạo.
+When an Ant build needs to use an external process, sometimes the command that starts the process has already returned, yet the service provided by that process is not ready yet. For example, a target starts a test server and then needs to wait for a TCP port to open before running integration tests. If tests run immediately, they may fail because the server has not finished initializing.
 
-Task `<waitfor>` của Ant giải quyết tình huống này bằng cách kiểm tra một condition theo chu kỳ cho đến khi condition đúng hoặc hết thời gian chờ. Nó có thể chờ một tệp xuất hiện, một cổng mạng sẵn sàng hoặc một điều kiện kết hợp. Thuộc tính timeout giúp build phản hồi rõ ràng khi điều kiện không đạt được trong khoảng thời gian cho phép.
+Ant's `<waitfor>` task solves this situation by periodically checking a condition until the condition becomes true or the wait limit expires. It can wait for a file to appear, a network port to become ready, or a composite condition. The timeout attribute lets the build respond clearly when the condition is not met within the allowed window.
 
-`waitfor` chỉ quan sát trạng thái và chờ; nó không tự khởi động dịch vụ, không quản lý vòng đời tiến trình và không tự dừng tiến trình khi hết hạn. Build cần kết hợp nó với task khởi chạy, kiểm tra lỗi và bước cleanup phù hợp.
+`waitfor` only observes state and waits; it does not start services itself, manage process lifecycles, or stop processes upon expiration. The build must combine it with launch tasks, error checks, and appropriate cleanup steps.
 
-## 1. Vì sao cần đồng bộ tác vụ ngoài?
+## 1. Why Do External Tasks Need Synchronization?
 
-Một lệnh khởi động dịch vụ có thể trả về trước khi dịch vụ thực sự sẵn sàng. Quá trình startup có thể cần thời gian để:
+A service startup command may return before the service is actually ready. Startup can take time to:
 
-- Đọc cấu hình và nạp thư viện.
-- Mở socket hoặc bind cổng mạng.
-- Tạo thư mục dữ liệu và tệp trạng thái.
-- Kết nối database hoặc message broker.
-- Chạy migration hoặc kiểm tra health.
-- Nạp cache và khởi tạo thành phần nội bộ.
+- Read configuration and load libraries.
+- Open sockets or bind network ports.
+- Create data directories and state files.
+- Connect to a database or message broker.
+- Run migrations or health checks.
+- Populate caches and initialize internal components.
 
-Nếu target tiếp theo chạy quá sớm, build gặp lỗi phụ thuộc vào thời điểm, thường được gọi là race condition. Trên máy nhanh lỗi có thể không xuất hiện; trên CI hoặc máy tải cao lỗi lại xảy ra thường xuyên.
+If the next target runs too early, the build encounters a timing-dependent bug, commonly known as a race condition. On a fast machine the error might never show up; in CI or under heavy load, the error occurs frequently.
 
-Ví dụ luồng cần đồng bộ:
+Example flow needing synchronization:
 
 ```text
-Khởi chạy test server
+Launch test server
         |
         v
-Tiến trình server bắt đầu
+Server process starts
         |
         v
-Chờ server sẵn sàng
+Wait for server readiness
         |
-        +---- condition đúng ----> Chạy integration test
+        +---- condition true ----> Run integration tests
         |
-        +---- hết thời gian -----> Báo lỗi startup timeout
+        +---- time expired ------> Report startup timeout error
 ```
 
-Chờ một khoảng cố định bằng `<sleep>` không bảo đảm dịch vụ đã sẵn sàng. Nếu chờ quá ngắn, test vẫn chạy sớm; nếu chờ quá dài, build lãng phí thời gian. `waitfor` kiểm tra điều kiện thực tế và tiếp tục ngay khi điều kiện đạt được.
+Waiting a fixed duration with `<sleep>` does not guarantee the service is ready. If you wait too briefly, tests still run too soon; if you wait too long, the build wastes time. `waitfor` checks the actual condition and proceeds as soon as the condition is satisfied.
 
-## 2. Cú pháp cơ bản của `<waitfor>`
+## 2. Basic Syntax of `<waitfor>`
 
-`<waitfor>` nhận một hoặc nhiều condition lồng bên trong. Task đánh giá condition, chờ theo chu kỳ nếu kết quả chưa đúng và kết thúc khi condition đúng hoặc hết thời gian tối đa.
+`<waitfor>` takes one or more nested conditions. The task evaluates the condition, waits periodically if the result is false, and finishes when the condition becomes true or the maximum time expires.
 
-Cú pháp:
+Syntax:
 
 ```xml
 <waitfor maxwait="60"
@@ -53,25 +53,25 @@ Cú pháp:
 </waitfor>
 ```
 
-Các thuộc tính quan trọng:
+Key attributes:
 
-| Thuộc tính | Ý nghĩa |
+| Attribute | Meaning |
 |---|---|
-| `maxwait` | Thời gian chờ tối đa |
-| `maxwaitunit` | Đơn vị của `maxwait`, ví dụ `millisecond`, `second`, `minute`, `hour` hoặc `day` |
-| `checkevery` | Khoảng thời gian giữa hai lần đánh giá condition |
-| `checkeveryunit` | Đơn vị của `checkevery` |
-| `timeoutproperty` | Tên property được đặt khi hết thời gian chờ mà condition vẫn chưa đúng |
+| `maxwait` | Maximum wait duration |
+| `maxwaitunit` | Unit of `maxwait`, e.g., `millisecond`, `second`, `minute`, `hour`, or `day` |
+| `checkevery` | Interval between condition evaluations |
+| `checkeveryunit` | Unit of `checkevery` |
+| `timeoutproperty` | Property name set when the wait limit expires while the condition is still false |
 
-Nếu không khai báo, Ant dùng thời gian chờ tối đa và chu kỳ kiểm tra mặc định của task. Để build dễ đọc và không phụ thuộc vào mặc định, nên chỉ định rõ cả `maxwait` lẫn `checkevery` trong những bước quan trọng.
+If omitted, Ant uses the task's default maximum wait time and polling interval. For readable builds that do not depend on defaults, explicitly specify both `maxwait` and `checkevery` in critical steps.
 
-Trong ví dụ, Ant kiểm tra sự tồn tại của `build/service.ready` tối đa 60 giây, mỗi 500 mili giây. Nếu tệp xuất hiện, task kết thúc thành công. Nếu tệp không xuất hiện trước hạn, Ant đặt property `service.startup.timeout`.
+In the example, Ant checks for the existence of `build/service.ready` for up to 60 seconds, every 500 milliseconds. If the file appears, the task succeeds. If the file does not appear before the deadline, Ant sets the `service.startup.timeout` property.
 
-### 2.1. Condition đúng và timeout là hai kết quả khác nhau
+### 2.1. Condition Met and Timeout Are Two Different Outcomes
 
-Khi condition trở thành đúng, `<waitfor>` kết thúc mà không đặt timeout property. Khi hết hạn, property được chỉ định bởi `timeoutproperty` được đặt để target tiếp theo có thể quyết định phải làm gì.
+When the condition becomes true, `<waitfor>` finishes without setting the timeout property. When time expires, the property specified by `timeoutproperty` is set so the next target can decide what to do.
 
-Task không tự làm build thất bại chỉ vì đã timeout. Nếu timeout là lỗi bắt buộc, hãy kiểm tra property bằng `<fail>`:
+The task does not automatically fail the build solely because it timed out. If a timeout is a mandatory error, check the property using `<fail>`:
 
 ```xml
 <waitfor maxwait="60"
@@ -86,30 +86,30 @@ Task không tự làm build thất bại chỉ vì đã timeout. Nếu timeout l
       message="Service did not create its ready marker within 60 seconds."/>
 ```
 
-`if` ở đây kiểm tra property có được thiết lập hay không. Vì timeout property chỉ được đặt khi hết hạn, điều kiện này phù hợp để dừng build.
+Here `if` checks whether the property is set. Because the timeout property is only set on expiration, this condition is appropriate for stopping the build.
 
-Không kiểm tra timeout bằng `unless="service.startup.timeout"`, vì `unless` sẽ kiểm tra sự tồn tại của property chứ không đánh giá nội dung chuỗi. Nếu một property được đặt thành giá trị `false`, nó vẫn được xem là đã tồn tại.
+Do not check timeouts with `unless="service.startup.timeout"`, because `unless` checks whether the property exists rather than evaluating its string value. If a property is set to the string `false`, it is still considered set.
 
-### 2.2. Chọn thời gian kiểm tra hợp lý
+### 2.2. Choosing Sensible Check Intervals
 
-Chu kỳ kiểm tra quá ngắn làm tăng số lần đánh giá condition, trong khi chu kỳ quá dài khiến build tiếp tục chờ sau khi dịch vụ đã sẵn sàng.
+Too short a check interval increases condition evaluation overhead, while too long an interval causes the build to keep waiting after the service is already ready.
 
-Một số mức tham khảo:
+Some reference ranges:
 
-| Tình huống | `maxwait` gợi ý | `checkevery` gợi ý |
+| Situation | Suggested `maxwait` | Suggested `checkevery` |
 |---|---:|---:|
-| Tệp marker được tạo bởi một bước cục bộ | 10–30 giây | 200–500 ms |
-| Server khởi động trong môi trường test | 60–120 giây | 500 ms–1 giây |
-| Dịch vụ tích hợp cần kết nối nhiều thành phần | 2–5 phút | 1–2 giây |
-| Tài nguyên từ môi trường từ xa | Theo SLA của môi trường | 1–5 giây |
+| Marker file created by a local step | 10–30 seconds | 200–500 ms |
+| Server starting in a test environment | 60–120 seconds | 500 ms–1 second |
+| Integration service connecting multiple components | 2–5 minutes | 1–2 seconds |
+| Resource from a remote environment | Per environment SLA | 1–5 seconds |
 
-Đây chỉ là giá trị khởi đầu. Hãy dựa trên thời gian startup thực tế, tải CI và giới hạn của hệ thống. Timeout nên đủ dài để tránh false failure nhưng vẫn đủ ngắn để phát hiện sự cố trong thời gian hợp lý.
+These are only starting values. Base them on actual startup times, CI load, and system limits. The timeout should be long enough to avoid false failures while still short enough to detect issues within a reasonable window.
 
-## 3. Chờ một tệp hoặc resource xuất hiện
+## 3. Waiting for a File or Resource to Appear
 
-Một cách đơn giản để đồng bộ là chờ một tệp marker do tiến trình ngoài tạo ra khi đã sẵn sàng.
+A simple way to synchronize is waiting for a marker file created by the external process once it is ready.
 
-Ví dụ:
+Example:
 
 ```xml
 <property name="service.ready.file" location="${basedir}/build/service.ready"/>
@@ -128,24 +128,24 @@ Ví dụ:
 </target>
 ```
 
-Condition `<available>` đúng khi tệp tồn tại. Thuộc tính `type="file"` yêu cầu resource là tệp, tránh việc một thư mục cùng tên vô tình thỏa điều kiện.
+The `<available>` condition evaluates to true when the file exists. The `type="file"` attribute requires the resource to be a file, preventing a directory with the same name from accidentally satisfying the condition.
 
-### 3.1. Tệp marker cần phản ánh readiness thật
+### 3.1. The Marker File Must Reflect True Readiness
 
-Marker chỉ có ý nghĩa nếu tiến trình tạo nó sau khi hoàn tất những bước khởi tạo cần thiết. Nếu tiến trình tạo marker ngay khi vừa bắt đầu, build có thể tiếp tục trước khi dịch vụ thực sự nhận request được.
+A marker is only meaningful if the process creates it after completing all necessary initialization steps. If the process creates the marker right when it starts, the build may proceed before the service can actually accept requests.
 
-Nên tạo marker sau khi:
+Create the marker after:
 
-- Server đã bind cổng cần sử dụng.
-- Kết nối phụ thuộc bắt buộc đã sẵn sàng.
-- Cấu hình và dữ liệu khởi tạo đã được nạp.
-- Health check nội bộ đã thành công.
+- The server has bound the required port.
+- Mandatory dependent connections are ready.
+- Configuration and initial data have been loaded.
+- Internal health checks have succeeded.
 
-Nếu ứng dụng không hỗ trợ tạo marker, có thể chờ một cổng TCP hoặc một endpoint health check. Không nên tạo marker từ chính build ngay sau lệnh khởi chạy vì thao tác đó chỉ chứng minh task đã chạy, không chứng minh tiến trình ngoài đã sẵn sàng.
+If the application does not support creating a marker, wait for a TCP port or a health check endpoint instead. Do not create the marker from the build itself right after the launch command, because that only proves the task ran, not that the external process is ready.
 
-### 3.2. Dọn marker cũ trước khi khởi động
+### 3.2. Cleaning Up Stale Markers Before Starting
 
-Marker còn sót từ lần chạy trước có thể khiến `<waitfor>` kết thúc ngay lập tức dù tiến trình mới chưa sẵn sàng. Hãy xóa marker trước khi khởi động tiến trình:
+A leftover marker from a previous run can cause `<waitfor>` to finish immediately even though the new process is not ready yet. Delete the marker before starting the process:
 
 ```xml
 <target name="prepare-service-startup">
@@ -153,11 +153,11 @@ Marker còn sót từ lần chạy trước có thể khiến `<waitfor>` kết 
 </target>
 ```
 
-Sau đó target khởi động service phụ thuộc vào `prepare-service-startup`, rồi target chờ marker. Tệp marker nên nằm trong thư mục build riêng để target clean có thể dọn an toàn.
+Then the service-starting target depends on `prepare-service-startup`, followed by the target waiting for the marker. The marker file should live inside a dedicated build directory so the `clean` target can remove it safely.
 
-## 4. Chờ cổng TCP bằng condition `<socket>`
+## 4. Waiting for a TCP Port with the `<socket>` Condition
 
-Nếu dịch vụ mở cổng TCP, có thể dùng condition `<socket>` để chờ cổng đó nhận kết nối:
+If the service opens a TCP port, you can use the `<socket>` condition to wait for that port to accept connections:
 
 ```xml
 <target name="wait-http-port">
@@ -174,40 +174,40 @@ Nếu dịch vụ mở cổng TCP, có thể dùng condition `<socket>` để ch
 </target>
 ```
 
-Condition `<socket>` thử kết nối đến host và port được chỉ định. Khi kết nối thành công, condition đúng và build tiếp tục.
+The `<socket>` condition attempts to connect to the specified host and port. When the connection succeeds, the condition is true and the build continues.
 
-### 4.1. Cổng mở chưa chắc dịch vụ đã sẵn sàng
+### 4.1. An Open Port Does Not Guarantee the Service Is Ready
 
-Một cổng TCP mở chỉ chứng minh có tiến trình chấp nhận kết nối tại endpoint đó. Nó không chứng minh ứng dụng đã hoàn thành migration, nạp dữ liệu hoặc phục vụ đúng API.
+An open TCP port only proves a process is accepting connections at that endpoint. It does not prove the application has finished migrations, loaded data, or is serving the right API.
 
-Ví dụ server có thể mở cổng HTTP sớm nhưng trả về `503 Service Unavailable` trong lúc khởi tạo. Nếu integration test cần API thực sự hoạt động, hãy chờ một health endpoint hoặc marker được tạo sau khi readiness check thành công.
+For example, a server may open its HTTP port early yet return `503 Service Unavailable` during initialization. If integration tests need the API to actually work, wait for a health endpoint or a marker created after readiness checks pass.
 
-Chọn condition phù hợp với mục tiêu:
+Choose the condition matching your goal:
 
-| Condition | Điều được xác nhận | Giới hạn |
+| Condition | What Is Verified | Limitation |
 |---|---|---|
-| `<available file="..."/>` | Tệp tồn tại | Không xác nhận nội dung hoặc tính sẵn sàng của dịch vụ |
-| `<socket server="..." port="..."/>` | Kết nối TCP đến host/port thành công | Không xác nhận API hoặc nghiệp vụ hoạt động |
-| Condition HTTP phù hợp với phiên bản Ant | Endpoint phản hồi theo điều kiện của condition | Cần kiểm tra cách condition đánh giá status và response |
-| Marker do ứng dụng tạo | Ứng dụng đã đạt mốc readiness do nó định nghĩa | Chỉ đáng tin nếu marker được tạo đúng thời điểm và được dọn trước lần chạy |
+| `<available file="..."/>` | File exists | Does not verify contents or service readiness |
+| `<socket server="..." port="..."/>` | TCP connection to host/port succeeds | Does not verify API or business logic works |
+| HTTP condition appropriate for Ant version | Endpoint responds according to condition rules | Must check how the condition evaluates status and response |
+| Application-generated marker | Application reached the readiness milestone it defines | Reliable only if created at the right moment and cleaned before the run |
 
-### 4.2. Chờ dịch vụ trên host khác
+### 4.2. Waiting for a Service on Another Host
 
-`server` có thể là hostname hoặc địa chỉ IP của máy cung cấp dịch vụ. Ví dụ:
+`server` can be a hostname or IP address of the machine providing the service. Example:
 
 ```xml
 <socket server="test-db.internal.example" port="5432"/>
 ```
 
-Khi chờ tài nguyên từ xa, timeout cần tính đến DNS, mạng, firewall và tải của dịch vụ. Không dùng địa chỉ loopback `127.0.0.1` nếu dịch vụ nằm trên máy khác.
+When waiting for a remote resource, the timeout must account for DNS, network, firewall, and service load. Do not use the loopback address `127.0.0.1` if the service resides on another machine.
 
-## 5. Kết hợp nhiều điều kiện
+## 5. Combining Multiple Conditions
 
-Ant cung cấp condition logic như `<and>`, `<or>` và `<not>`. Có thể dùng chúng bên trong `<waitfor>` để mô tả trạng thái cần đạt.
+Ant provides logical conditions such as `<and>`, `<or>`, and `<not>`. You can use them inside `<waitfor>` to describe the target state.
 
-### 5.1. Chờ tất cả điều kiện cùng đúng
+### 5.1. Waiting for All Conditions to Be True
 
-Ví dụ chờ cả marker file lẫn cổng TCP:
+Example waiting for both a marker file and a TCP port:
 
 ```xml
 <waitfor maxwait="90"
@@ -222,11 +222,11 @@ Ví dụ chờ cả marker file lẫn cổng TCP:
 </waitfor>
 ```
 
-`<and>` chỉ đúng khi cả hai condition đúng. Điều này hữu ích nếu marker xác nhận ứng dụng hoàn tất startup và socket xác nhận endpoint thực sự nhận kết nối.
+`<and>` is true only when both conditions are true. This is useful if the marker confirms the application finished startup and the socket confirms the endpoint actually accepts connections.
 
-### 5.2. Chờ một trong nhiều điều kiện
+### 5.2. Waiting for One of Multiple Conditions
 
-Nếu dịch vụ có nhiều endpoint thay thế, có thể dùng `<or>`:
+If the service has alternative endpoints, you can use `<or>`:
 
 ```xml
 <waitfor maxwait="30"
@@ -239,11 +239,11 @@ Nếu dịch vụ có nhiều endpoint thay thế, có thể dùng `<or>`:
 </waitfor>
 ```
 
-Condition đúng khi ít nhất một cổng nhận kết nối. Chỉ dùng cấu trúc này khi hai endpoint thật sự thay thế được cho nhau. Nếu ứng dụng cần cả hai cổng, dùng `<and>`.
+The condition is true when at least one port accepts connections. Only use this construct when the two endpoints are genuinely interchangeable. If the application requires both ports, use `<and>`.
 
-### 5.3. Phủ định condition bằng `<not>`
+### 5.3. Negating a Condition with `<not>`
 
-`<not>` đảo kết quả condition bên trong. Ví dụ chờ một tệp khóa biến mất:
+`<not>` inverts the inner condition's result. Example waiting for a lock file to disappear:
 
 ```xml
 <waitfor maxwait="120"
@@ -257,13 +257,13 @@ Condition đúng khi ít nhất một cổng nhận kết nối. Chỉ dùng c�
 </waitfor>
 ```
 
-Build tiếp tục khi `deploy.lock` không còn tồn tại. Nếu tệp khóa vẫn còn sau hai phút, timeout property được đặt. Không xóa lock file chỉ để làm condition đúng nếu chưa xác định tiến trình nào đang sở hữu nó.
+The build continues when `deploy.lock` no longer exists. If the lock file still remains after two minutes, the timeout property is set. Do not delete a lock file merely to make the condition pass without identifying which process owns it.
 
-## 6. Dùng `waitfor` sau khi khởi chạy tiến trình ngoài
+## 6. Using `waitfor` After Launching an External Process
 
-Một quy trình thường có ba phần: chuẩn bị trạng thái, khởi động tiến trình và chờ readiness. Task `<exec>` có thể chạy chương trình ngoài; `waitfor` sau đó kiểm tra condition.
+A workflow typically has three parts: preparing state, starting the process, and waiting for readiness. The `<exec>` task can run the external program; `waitfor` then checks the condition.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ```xml
 <property name="service.work.dir" location="${basedir}/build/test-service"/>
@@ -297,47 +297,47 @@ Ví dụ minh họa:
 </target>
 
 <target name="integration-test" depends="wait-service">
-    <!-- Chạy test sau khi service đã sẵn sàng. -->
+    <!-- Run tests after the service is ready. -->
 </target>
 ```
 
-Đây là ví dụ khung: executable `tools/test-server` cần hỗ trợ tùy chọn `--ready-file` và chỉ tạo marker khi thật sự sẵn sàng. Trên Windows, cần thay executable bằng chương trình phù hợp, chẳng hạn `.exe` hoặc script được gọi qua shell.
+This is a skeleton example: the `tools/test-server` executable must support the `--ready-file` option and create the marker only when genuinely ready. On Windows, replace the executable with an appropriate program, such as an `.exe` or a script invoked via a shell.
 
-### 6.1. Hiểu `spawn="true"`
+### 6.1. Understanding `spawn="true"`
 
-Với `<exec spawn="true">`, Ant khởi chạy tiến trình và không chờ tiến trình đó kết thúc như một lệnh thông thường. Điều này phù hợp khi tiến trình là server cần tiếp tục chạy trong lúc test.
+With `<exec spawn="true">`, Ant launches the process and does not wait for that process to terminate like a normal command. This fits when the process is a server that needs to stay running during tests.
 
-Đổi lại, build không nhận được mã thoát cuối cùng của tiến trình được spawn theo cách thông thường. Nếu server khởi động rồi thoát ngay, target `start-service` vẫn có thể kết thúc trước khi `waitfor` phát hiện marker. Vì vậy, cần kiểm tra readiness và log để phát hiện trường hợp startup thất bại.
+In return, the build does not receive the final exit code of the spawned process in the usual way. If the server starts and immediately exits, the `start-service` target may still finish before `waitfor` detects the marker. Therefore, verify readiness and logs to catch startup failures.
 
-Nếu lệnh ngoài chỉ thực hiện một công việc ngắn rồi kết thúc, không dùng `spawn="true"`. Hãy để `<exec>` chờ lệnh hoàn thành và kiểm tra mã thoát bằng `failonerror="true"`.
+If an external command only performs a short job and exits, do not use `spawn="true"`. Let `<exec>` wait for the command to complete and check its exit code with `failonerror="true"`.
 
-### 6.2. `waitfor` không quản lý vòng đời server
+### 6.2. `waitfor` Does Not Manage the Server Lifecycle
 
-Khi `waitfor` timeout, nó không tự gửi tín hiệu dừng hoặc kill tiến trình đã được spawn. Build cần một cơ chế shutdown riêng, ví dụ:
+When `waitfor` times out, it does not automatically send a stop signal or kill the spawned process. The build needs a separate shutdown mechanism, for example:
 
-- Gọi endpoint hoặc lệnh điều khiển shutdown của test server.
-- Dùng script wrapper có PID file và lệnh dừng tương ứng.
-- Để CI chạy service trong container hoặc job có lifecycle được quản lý.
-- Dùng task cleanup sau khi test hoàn thành và bảo đảm cleanup cũng chạy khi test lỗi.
+- Calling a shutdown endpoint or control command on the test server.
+- Using a wrapper script with a PID file and corresponding stop command.
+- Having CI run the service inside a container or job with a managed lifecycle.
+- Running a cleanup task after tests finish and ensuring cleanup also runs when tests fail.
 
-Không nên xóa PID file hoặc marker mà không kiểm tra tiến trình tương ứng, vì có thể để lại server chạy nền hoặc tác động đến tiến trình khác.
+Do not delete a PID file or marker without checking the corresponding process, as this can leave background servers running or affect other processes.
 
-## 7. Quản lý timeout trong target
+## 7. Managing Timeouts Within Targets
 
-Timeout là một quyết định của build: chờ bao lâu trước khi xem trạng thái là lỗi hoặc bỏ qua. Hãy phân biệt timeout của `<waitfor>` với timeout của task chạy tiến trình.
+A timeout is a build decision: how long to wait before treating the state as an error or skipping. Distinguish `<waitfor>` timeouts from process-running task timeouts.
 
-| Cơ chế | Giới hạn điều gì? | Ví dụ |
+| Mechanism | What Does It Limit? | Example |
 |---|---|---|
-| `<waitfor maxwait="...">` | Thời gian chờ một condition đạt được | Chờ port 8080 mở tối đa 90 giây |
-| `<exec timeout="...">` | Thời gian chờ lệnh ngoài kết thúc | Lệnh migration chạy tối đa 5 phút |
-| `<java timeout="...">` | Thời gian chạy JVM con do task `<java>` khởi chạy | Test launcher tối đa 10 phút |
-| Timeout của CI/job/container | Thời gian tối đa cho toàn bộ bước hoặc job | Pipeline dừng sau 20 phút |
+| `<waitfor maxwait="...">` | Time spent waiting for a condition to be met | Wait up to 90 seconds for port 8080 to open |
+| `<exec timeout="...">` | Time spent waiting for an external command to finish | Migration command runs at most 5 minutes |
+| `<java timeout="...">` | Runtime of a child JVM launched by the `<java>` task | Test launcher at most 10 minutes |
+| CI/job/container timeout | Maximum time for the entire step or job | Pipeline stops after 20 minutes |
 
-Không thay thế timeout của tiến trình bằng timeout của `waitfor`. Một tiến trình có thể treo khi đang chạy lệnh; lúc đó condition không phải vấn đề duy nhất. Dùng timeout đúng task quản lý tiến trình.
+Do not replace a process timeout with a `waitfor` timeout. A process may hang while running a command; in that case, the condition is not the only problem. Use the timeout on the task managing the process.
 
-### 7.1. Dùng timeout property để chọn nhánh xử lý
+### 7.1. Using the Timeout Property to Choose a Branch
 
-Có thể xử lý timeout bằng target điều kiện:
+You can handle timeouts with conditional targets:
 
 ```xml
 <target name="wait-for-database">
@@ -361,26 +361,26 @@ Có thể xử lý timeout bằng target điều kiện:
 </target>
 ```
 
-`unless` và `if` kiểm tra sự tồn tại của timeout property. Khi condition thành công, property không được đặt nên target `database-ready` chạy. Khi timeout, property tồn tại nên target `database-not-ready` chạy.
+`unless` and `if` check the existence of the timeout property. When the condition succeeds, the property is not set, so `database-ready` runs. When it times out, the property exists, so `database-not-ready` runs.
 
-Nếu target cần dừng ngay sau timeout, cách dùng `<fail if="database.timeout">` trong cùng target thường ngắn gọn hơn. Tách target hữu ích khi muốn có nhánh xử lý hoặc log riêng.
+If the target needs to stop immediately after timeout, using `<fail if="database.timeout">` in the same target is usually more concise. Splitting targets is useful when separate handling branches or logs are desired.
 
-### 7.2. Chọn chính sách khi timeout
+### 7.2. Choosing a Timeout Policy
 
-Không phải mọi timeout đều cần làm build thất bại. Có thể chọn một trong các chính sách:
+Not every timeout needs to fail the build. You can choose one of these policies:
 
-- **Fail fast**: dừng build khi dịch vụ bắt buộc không sẵn sàng.
-- **Retry hoặc fallback**: chuyển sang endpoint dự phòng hoặc thử một quy trình phục hồi khác.
-- **Skip optional step**: bỏ qua một bước tùy chọn nếu môi trường không cung cấp dịch vụ.
-- **Collect diagnostics**: lấy log, trạng thái tiến trình hoặc thông tin cổng trước khi dừng.
+- **Fail fast**: stop the build when a mandatory service is unavailable.
+- **Retry or fallback**: switch to a backup endpoint or try another recovery workflow.
+- **Skip optional step**: skip an optional step if the environment does not provide the service.
+- **Collect diagnostics**: gather logs, process status, or port information before stopping.
 
-Với compile, package hoặc release, dependency bắt buộc không sẵn sàng thường phải làm build thất bại. Với một bước kiểm tra tùy chọn, có thể bỏ qua nhưng cần ghi thông báo rõ ràng để người đọc log biết bước đó chưa chạy.
+For compile, package, or release steps, an unavailable mandatory dependency should normally fail the build. For an optional check step, skipping may be acceptable, but emit a clear message so log readers know the step did not run.
 
-## 8. Thu thập log khi timeout
+## 8. Collecting Logs on Timeout
 
-Khi dịch vụ không sẵn sàng, chỉ báo `timeout` thường chưa đủ để tìm nguyên nhân. Hãy lưu stdout/stderr của tiến trình và in vị trí log trong thông báo lỗi.
+When a service is not ready, reporting only `timeout` is usually insufficient to find the root cause. Save the process's stdout/stderr and print log locations in the error message.
 
-Ví dụ gọi server wrapper và lưu log:
+Example invoking a server wrapper and saving logs:
 
 ```xml
 <exec executable="${basedir}/tools/start-test-server"
@@ -393,22 +393,22 @@ Ví dụ gọi server wrapper và lưu log:
 </exec>
 ```
 
-Sau khi wait timeout, có thể in đường dẫn log:
+After the wait times out, print the log paths:
 
 ```xml
 <fail if="service.startup.timeout"
       message="Server did not become ready. Inspect ${service.work.dir}/server.out.log and server.err.log."/>
 ```
 
-Với tiến trình spawn, việc thu thập output phụ thuộc cách `<exec>` chuyển hướng stdout/stderr và hệ điều hành. Nếu cần quản lý process, log rotation và shutdown đáng tin cậy, một script wrapper hoặc container thường phù hợp hơn việc dồn toàn bộ logic vào build file.
+For spawned processes, output collection depends on how `<exec>` redirects stdout/stderr and the operating system. If reliable process management, log rotation, and shutdown are required, a wrapper script or container is usually better suited than cramming all logic into the build file.
 
-## 9. Chờ một health endpoint
+## 9. Waiting for a Health Endpoint
 
-Một cổng TCP mở không đồng nghĩa dịch vụ đã phục vụ request thành công. Với ứng dụng HTTP, health endpoint thường là tín hiệu readiness tốt hơn.
+An open TCP port does not mean the service is serving requests successfully. For HTTP applications, a health endpoint is usually a better readiness signal.
 
-Một số phiên bản Ant có condition HTTP trong thư viện condition của Ant. Cú pháp và cách condition đánh giá response phụ thuộc phiên bản, vì vậy hãy kiểm tra tài liệu của bản Ant đang dùng trước khi đưa vào build. Nếu không có condition phù hợp, có thể gọi một script hoặc chương trình nhỏ thực hiện HTTP health check và trả mã thoát 0 khi dịch vụ sẵn sàng.
+Some Ant versions include an HTTP condition in Ant's condition library. Exact syntax and how the condition evaluates responses depend on the version, so check your Ant version's documentation before using it in a build. If no suitable condition is available, invoke a small script or program that performs an HTTP health check and returns exit code `0` when the service is ready.
 
-Ví dụ dùng một chương trình kiểm tra endpoint trong vòng lặp bên ngoài:
+Example using an endpoint-checking program in an external loop:
 
 ```xml
 <exec executable="${basedir}/tools/check-health"
@@ -419,25 +419,25 @@ Ví dụ dùng một chương trình kiểm tra endpoint trong vòng lặp bên 
 </exec>
 ```
 
-Đoạn này chỉ thực hiện một lần kiểm tra. Nếu cần polling, hãy đặt nó trong một wrapper có thời hạn tổng thể hoặc dùng một condition phù hợp trực tiếp với `<waitfor>`. Không dùng một lần gọi HTTP thành công như bằng chứng readiness nếu endpoint chỉ kiểm tra process còn sống mà không kiểm tra dependency bắt buộc.
+This snippet performs only a single check. If polling is needed, place it inside a wrapper with an overall deadline or use an appropriate condition directly inside `<waitfor>`. Do not treat a single successful HTTP call as proof of readiness if the endpoint only checks that the process is alive without checking mandatory dependencies.
 
-## 10. Tránh race condition và timeout không ổn định
+## 10. Avoiding Race Conditions and Flaky Timeouts
 
-Một số thực hành giúp build ít phụ thuộc vào tốc độ máy:
+Several practices make builds less sensitive to machine speed:
 
-1. Chờ condition có ý nghĩa với bước kế tiếp, không chỉ chờ thời gian cố định.
-2. Xóa marker cũ trước khi khởi động tiến trình mới.
-3. Dùng thư mục làm việc riêng cho mỗi lần build hoặc mỗi test run.
-4. Đặt timeout dựa trên dữ liệu thời gian startup thực tế và giới hạn CI.
-5. Dùng chu kỳ polling đủ hợp lý để không tạo quá nhiều kết nối hoặc truy vấn.
-6. Thu thập log khi timeout để phân biệt server chưa khởi động, server crash và dependency chưa sẵn sàng.
-7. Dọn tiến trình và tài nguyên sau test, kể cả khi test thất bại.
+1. Wait for a condition meaningful to the next step, not just a fixed duration.
+2. Delete stale markers before starting a new process.
+3. Use a separate working directory for each build or test run.
+4. Set timeouts based on actual startup time data and CI limits.
+5. Use a reasonable polling interval to avoid creating excessive connections or queries.
+6. Collect logs on timeout to distinguish a server that never started, a crashed server, and an unready dependency.
+7. Clean up processes and resources after tests, even when tests fail.
 
-Nếu nhiều build chạy song song, tránh dùng chung cổng cố định hoặc marker file cố định. Mỗi run nên có cổng, thư mục và tên marker riêng để không đọc nhầm trạng thái của run khác.
+If multiple builds run in parallel, avoid sharing fixed ports or fixed marker files. Each run should have its own port, directory, and marker name so it does not misread another run's state.
 
-## 11. Ví dụ hoàn chỉnh: khởi động service, chờ readiness và chạy test
+## 11. Complete Example: Starting a Service, Waiting for Readiness, and Running Tests
 
-Ví dụ sau mô tả một server test được khởi động bằng script, tạo marker khi readiness đạt, sau đó Ant chờ tối đa 90 giây trước khi gọi test launcher.
+The following example describes a test server started by a script that creates a marker when readiness is reached, after which Ant waits up to 90 seconds before invoking the test launcher.
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -509,42 +509,42 @@ Ví dụ sau mô tả một server test được khởi động bằng script, t
 </project>
 ```
 
-Script `start-test-server` và ứng dụng server cần được triển khai theo môi trường thực tế. Script phải tạo `ready.flag` sau khi endpoint đạt trạng thái sẵn sàng và ghi log vào những tệp được chỉ định. Nếu script chỉ tạo marker ngay sau khi fork một tiến trình khác, marker không còn phản ánh readiness thực tế.
+The `start-test-server` script and server application must be implemented for the actual environment. The script must create `ready.flag` after the endpoint reaches readiness and write logs to the specified files. If the script creates the marker immediately after forking another process, the marker no longer reflects true readiness.
 
-Target `wait-service` chờ đồng thời marker và socket. Nếu hết 90 giây, Ant dừng với thông báo chỉ rõ log cần xem. Khi service sẵn sàng, target `integration-test` chạy trong JVM con với timeout riêng năm phút.
+The `wait-service` target waits for both the marker and the socket simultaneously. If 90 seconds expire, Ant stops with a message pointing to the logs to inspect. Once the service is ready, `integration-test` runs in a child JVM with its own five-minute timeout.
 
-Ví dụ chưa trình bày lệnh shutdown server. Trong build thực tế, hãy bổ sung một target cleanup hoặc để CI quản lý service lifecycle, bảo đảm server không tiếp tục chạy sau khi test kết thúc.
+The example does not show a server shutdown command. In a production build, add a cleanup target or let CI manage the service lifecycle to ensure the server does not keep running after tests end.
 
-## 12. Các lỗi thường gặp
+## 12. Common Pitfalls
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| `<waitfor>` kết thúc ngay dù server mới khởi động | Marker file từ lần chạy trước vẫn còn | Xóa marker trước khi khởi chạy server mới |
-| Waitfor timeout dù server đang chạy | Condition kiểm tra sai host, port hoặc đường dẫn | Kiểm tra đúng endpoint, basedir, quyền truy cập và log server |
-| Port mở nhưng test vẫn nhận lỗi 503 | Socket chỉ xác nhận TCP, chưa xác nhận ứng dụng sẵn sàng | Chờ health endpoint hoặc marker được tạo sau health check |
-| Build tiếp tục sau timeout | Chỉ khai báo `timeoutproperty` mà không kiểm tra nó | Dùng `<fail if="...">` hoặc nhánh xử lý riêng |
-| Server còn chạy sau khi build thất bại | `waitfor` không dừng tiến trình spawn | Bổ sung shutdown/cleanup hoặc dùng container/process supervisor |
-| Timeout xảy ra ngẫu nhiên trên CI | Thời gian startup thay đổi theo tải hoặc dependency | Đo thời gian thực tế, tăng maxwait hợp lý và kiểm tra readiness đúng |
-| Nhiều build đọc nhầm marker hoặc cổng | Các run dùng chung tài nguyên | Dùng thư mục và cổng riêng theo build ID hoặc worker |
-| Tệp marker xuất hiện nhưng nội dung chưa hoàn chỉnh | Ứng dụng tạo file trước khi ghi xong | Ghi file tạm rồi đổi tên nguyên tử khi hoàn tất, hoặc kiểm tra nội dung/health riêng |
-| Waitfor kiểm tra quá thường xuyên | `checkevery` quá nhỏ | Tăng chu kỳ polling để giảm tải |
-| Lệnh ngoài bị treo nhưng waitfor không liên quan | Lệnh chưa kết thúc hoặc process quản lý không đúng | Dùng timeout của `<exec>`/`<java>` hoặc quản lý tiến trình bằng wrapper |
+| `<waitfor>` finishes immediately even though server just started | Marker file from a previous run still exists | Delete the marker before launching the new server |
+| Waitfor times out even though server is running | Condition checks wrong host, port, or path | Verify the endpoint, `basedir`, access permissions, and server logs |
+| Port opens yet tests still get 503 errors | Socket only confirms TCP, not application readiness | Wait for a health endpoint or a marker created after health checks |
+| Build continues after timeout | Declared `timeoutproperty` without checking it | Use `<fail if="...">` or a dedicated handling branch |
+| Server keeps running after build fails | `waitfor` does not stop spawned processes | Add shutdown/cleanup or use a container/process supervisor |
+| Random timeouts occur in CI | Startup time varies with load or dependencies | Measure actual startup time, increase `maxwait` reasonably, and check readiness properly |
+| Multiple builds read the wrong marker or port | Runs share resources | Use per-build-ID or per-worker directories and ports |
+| Marker file appears yet content is incomplete | Application created the file before finishing writes | Write to a temp file then rename atomically upon completion, or check content/health separately |
+| Waitfor checks too frequently | `checkevery` is too small | Increase polling interval to reduce overhead |
+| External command hangs unrelated to waitfor | Command has not exited or process management is improper | Use `<exec>`/`<java>` timeout or manage the process via a wrapper |
 
-## 13. Checklist dùng `waitfor`
+## 13. Checklist for Using `waitfor`
 
-- [ ] Đã xác định condition phản ánh trạng thái cần chờ.
-- [ ] Condition không thể thỏa mãn nhầm từ dữ liệu của lần chạy trước.
-- [ ] Đã chọn `maxwait` và `maxwaitunit` phù hợp.
-- [ ] Đã chọn `checkevery` và `checkeveryunit` để cân bằng độ phản hồi với chi phí polling.
-- [ ] Đã khai báo `timeoutproperty` cho bước quan trọng.
-- [ ] Đã xử lý timeout bằng `<fail>` hoặc nhánh fallback có chủ đích.
-- [ ] Đã phân biệt cổng TCP mở với ứng dụng thực sự sẵn sàng.
-- [ ] Tiến trình ngoài tạo marker sau khi readiness đạt, nếu dùng marker file.
-- [ ] Đã lưu log stdout/stderr để điều tra khi timeout.
-- [ ] Đã dùng timeout riêng cho lệnh hoặc JVM con nếu chúng có thể treo.
-- [ ] Đã có kế hoạch dừng tiến trình và dọn tài nguyên sau test.
-- [ ] Build song song dùng marker, working directory và port riêng.
+- [ ] Identified a condition reflecting the state to wait for.
+- [ ] Condition cannot be falsely satisfied by data from a previous run.
+- [ ] Selected appropriate `maxwait` and `maxwaitunit`.
+- [ ] Selected `checkevery` and `checkeveryunit` balancing responsiveness and polling overhead.
+- [ ] Declared `timeoutproperty` for critical steps.
+- [ ] Handled timeout with `<fail>` or an intentional fallback branch.
+- [ ] Distinguished an open TCP port from a truly ready application.
+- [ ] External process creates marker after readiness is achieved, if using a marker file.
+- [ ] Saved stdout/stderr logs for investigating timeouts.
+- [ ] Set separate timeouts for external commands or child JVMs if they can hang.
+- [ ] Planned process shutdown and resource cleanup after tests.
+- [ ] Parallel builds use separate markers, working directories, and ports.
 
-`waitfor` giúp các target Ant đồng bộ với trạng thái thực tế của tiến trình ngoài bằng cách polling condition có giới hạn thời gian. Khi kết hợp condition phù hợp, timeout property, log chẩn đoán và cleanup rõ ràng, build tránh được nhiều lỗi do race condition và không phải chờ cố định lâu hơn mức cần thiết.
+`waitfor` helps Ant targets synchronize with the actual state of external processes via time-bounded condition polling. When combined with appropriate conditions, timeout properties, diagnostic logs, and explicit cleanup, builds avoid race-condition failures without waiting a fixed duration longer than necessary.
 
-Tài liệu tham khảo: [Apache Ant Manual — Waitfor Task](https://ant.apache.org/manual/Tasks/waitfor.html) và [Apache Ant Manual — Conditions](https://ant.apache.org/manual/Tasks/conditions.html).
+References: [Apache Ant Manual — Waitfor Task](https://ant.apache.org/manual/Tasks/waitfor.html) and [Apache Ant Manual — Conditions](https://ant.apache.org/manual/Tasks/conditions.html).

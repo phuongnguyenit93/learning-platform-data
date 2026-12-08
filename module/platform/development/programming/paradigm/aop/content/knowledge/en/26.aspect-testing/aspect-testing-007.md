@@ -1,10 +1,10 @@
-# Kiểm thử trạng thái dùng chung trong điều kiện đồng thời của Aspect
+# Testing Shared State Under Concurrent Execution of an Aspect
 
-## 1. Vì sao cần kiểm thử riêng tính đồng thời của Aspect?
+## 1. Why test aspect concurrency separately?
 
-Trong lập trình hướng khía cạnh (**Aspect-Oriented Programming – AOP**), một **aspect** áp dụng lời khuyên (**advice**) tại những **join point** mà **pointcut** lựa chọn. Khi cùng một aspect quan sát nhiều lời gọi đến từ các thread hoặc các tác vụ chồng lấn, những field và dependency mà advice sử dụng có thể trở thành **trạng thái dùng chung (shared state)**.
+In Aspect-Oriented Programming (**AOP**), an **aspect** applies **advice** at **join points** selected by a **pointcut**. When the same aspect observes multiple calls arriving from different threads or overlapping tasks, fields and dependencies used by advice can become **shared state**.
 
-Ví dụ, một advice ghi nhận số operation hoàn tất:
+For example, an advice recording completed operations:
 
 ~~~text
 Thread A --\
@@ -14,55 +14,55 @@ Thread B --/
             shared count
 ~~~
 
-Nếu mỗi lần advice đọc giá trị count rồi ghi count + 1 mà không đồng bộ hóa phù hợp, hai lời gọi có thể cùng đọc 0 và cùng ghi 1. Hai operation thực sự đã chạy, nhưng counter cuối chỉ bằng 1. Đây là **lost update**.
+If each advice execution reads count and writes count + 1 without proper synchronization, two calls can both read 0 and both write 1. Two operations actually ran, yet the final counter equals 1. This is a **lost update**.
 
-Một ví dụ nguy hiểm hơn: aspect giữ **currentUser** hoặc **correlationId** trong field của instance dùng chung. Khi yêu cầu của Alice và Bob đi qua cùng advice, một yêu cầu có thể ghi đè thông tin của yêu cầu kia. Lúc ấy lỗi không chỉ là số liệu sai mà còn có thể là **rò rỉ ngữ cảnh, ghi audit sai danh tính hoặc ra quyết định quyền sai**.
+A more dangerous example: an aspect stores **currentUser** or **correlationId** in a shared instance field. When requests from Alice and Bob pass through the same advice, one request can overwrite the other's data. The bug is no longer just skewed counts—it can cause **context leaks, misattributed audit logs, or wrong authorization decisions**.
 
-**Mục tiêu:** kiểm thử chính xác những trạng thái nào được chia sẻ, những trạng thái nào phải cô lập, cách advice tương tác với Java Memory Model, sự lồng nhau của lời gọi và vòng đời asynchronous. Đồng thời, phải kiểm tra số lần proceed, bảo toàn kết quả/ngoại lệ và điểm cắt thực của hệ thống AOP.
+**Goal:** test accurately which states are shared, which must be isolated, how advice interacts with the Java Memory Model, call nesting, and asynchronous lifecycles. Also verify proceed counts, result/exception preservation, and real pointcuts of the AOP system.
 
-Bài chỉ đề cập đến AOP nói chung, không phụ thuộc vào một bộ công cụ AOP cụ thể. Các ví dụ Java 17 hoạt động độc lập; một số đoạn là mô hình minh họa cách advice sử dụng state.
+This lesson discusses general AOP, independent of a specific AOP tool. The Java 17 examples run standalone; some snippets are illustrative models of how advice uses state.
 
-## 2. Điều gì thực sự được chia sẻ?
+## 2. What is actually shared?
 
-Không phải cứ thấy một field trong aspect là nó được chia sẻ trên toàn bộ chương trình. Phạm vi của field phụ thuộc **mô hình tạo instance (aspect instantiation model)**, phạm vi classloader, cách proxy/weaving được cấu hình và vòng đời dependency.
+Seeing a field inside an aspect does not automatically mean it is shared across the whole program. Field scope depends on the **aspect instantiation model**, classloader scope, how proxies/weaving are configured, and dependency lifecycles.
 
-Các loại state thường gặp:
+Common state categories:
 
-| Trạng thái | Chủ sở hữu hợp lý | Rủi ro khi chia sẻ sai |
+| State | Appropriate owner | Risk if shared improperly |
 | --- | --- | --- |
-| Tổng số operation đã hoàn tất | Metric recorder chung, thread-safe | Lost update, thống kê thấp hơn thực tế |
-| Danh mục chính sách bất biến | Config immutable dùng chung | Rủi ro thấp nếu mọi thành phần chỉ đọc |
-| Cache có thay đổi | Cache concurrent với key/scope hợp lệ | Race, stale data, cross-tenant leak |
-| Current principal | Ngữ cảnh của một invocation/task | Caller A bị nhầm thành caller B |
-| Correlation/trace context | Logical operation hoặc task | Trộn trace, sai parent-child relation |
-| Start timestamp | Mỗi invocation | Duration bị ghép từ hai lời gọi khác nhau |
-| Span đang mở | Scope của một đoạn công việc | Kết thúc nhầm span của lời gọi khác |
-| Transaction/connection | Scope transaction cụ thể | Chia sẻ tài nguyên không an toàn, cleanup nhầm |
-| Rate-limit bucket | Khóa giới hạn có chủ đích, concurrent | Vượt hạn mức hoặc từ chối nhầm |
-| Attempt counter của retry | Một operation hoặc retry invocation | Attempts của nhiều lời gọi trộn nhau |
+| Total completed operations | Shared, thread-safe metric recorder | Lost updates, under-counted metrics |
+| Immutable policy catalog | Shared immutable config | Low risk when strictly read-only |
+| Mutable cache | Concurrent cache with valid key/scope | Races, stale data, cross-tenant leaks |
+| Current principal | Context of a single invocation/task | Caller A mistaken for caller B |
+| Correlation/trace context | Logical operation or task | Mixed traces, corrupted parent-child relations |
+| Start timestamp | Per invocation | Durations computed across two unrelated calls |
+| Active span | Scope of one unit of work | Closing another call's span by mistake |
+| Transaction/connection | Specific transaction scope | Unsafe resource sharing, wrong cleanup |
+| Rate-limit bucket | Intentionally shared concurrent key | Exceeding limits or false rejections |
+| Retry attempt counter | One operation or retry invocation | Attempts from different calls mixed |
 
-**Điểm xuất phát của kiểm thử** không phải “aspect có synchronized hay không”, mà là: **state này thuộc về ai, tồn tại bao lâu, và ai được phép truy cập đồng thời?**
+**The starting point for testing** is not "does the aspect use synchronized?", but: **who owns this state, how long does it live, and who may access it concurrently?**
 
-## 3. Những mô hình tạo Aspect ảnh hưởng đến state
+## 3. Aspect instantiation models affecting state
 
-Các cơ chế AOP khác nhau hỗ trợ các phạm vi tạo aspect khác nhau. Về khái niệm, có thể gặp:
+Different AOP mechanisms support different aspect scopes. Conceptually, you may encounter:
 
-- **Singleton/shared aspect:** một instance phục vụ nhiều join point/lời gọi. Các instance field mutable có thể được nhiều thread truy cập.
-- **Per-target/per-object:** mỗi object gắn với một aspect instance. Nếu object đó dùng chung giữa nhiều thread thì aspect state vẫn có thể chịu race.
-- **Per-this/caller object:** gắn state với object phía gọi hoặc đang thực thi theo loại join point; không tương đương một instance cho mỗi request.
-- **Per-control-flow:** tạo state cho một luồng thực thi động. Luồng này không tự động theo công việc được đẩy sang executor khác.
-- **Per-type:** state gắn theo kiểu/lớp, không gắn theo từng object.
-- **Per-invocation state:** các biến cục bộ của một lần chạy advice; thường là lựa chọn hợp lý cho timestamp, outcome và tham số của một lời gọi.
+- **Singleton/shared aspect:** one instance serves many join points/calls. Mutable instance fields can be accessed by multiple threads.
+- **Per-target/per-object:** each target object gets an aspect instance. If that object is shared across threads, aspect state can still race.
+- **Per-this/caller object:** ties state to the calling or executing object per join point kind; not equivalent to one instance per request.
+- **Per-control-flow:** creates state for a dynamic execution flow. This flow does not automatically follow tasks offloaded to another executor.
+- **Per-type:** state tied to a type/class rather than individual objects.
+- **Per-invocation state:** local variables of a single advice run; usually the right choice for timestamps, outcomes, and parameters of one call.
 
-**Một per-target aspect không tự thread-safe**: một service singleton có thể là target của hàng nghìn request. **Một singleton aspect cũng không nhất thiết sai** nếu nó stateless, chỉ đọc immutable config hoặc dùng cấu trúc concurrent thích hợp.
+**A per-target aspect is not automatically thread-safe**: a singleton service can be the target of thousands of concurrent requests. **A singleton aspect is not automatically wrong** either if it is stateless, reads immutable config only, or uses proper concurrent structures.
 
-Trong kiểm thử, phải xác định model thực được dùng thay vì suy đoán từ tên kiểu. Unit tests có thể chứng minh một handler thread-safe với các dependency giả; integration tests với weaving/proxy cần xác minh **instance thực sự được tạo và tái sử dụng theo phạm vi mong muốn**.
+In tests, determine the real model in use rather than guessing from type names. Unit tests can prove a handler is thread-safe with fake dependencies; integration tests with weaving/proxies must verify **instances are actually created and reused with the expected scope**.
 
-## 4. Bốn nhóm lỗi concurrency phải phân biệt
+## 4. Four concurrency bug categories to distinguish
 
-### 4.1. Data race và lost update
+### 4.1. Data races and lost updates
 
-Hai thread truy cập cùng vị trí mutable, ít nhất một thread ghi và không có quan hệ đồng bộ phù hợp. Với phép đọc–sửa–ghi, cả hai có thể cùng đọc giá trị cũ và làm mất một cập nhật.
+Two threads access the same mutable location, at least one writes, without proper synchronization. With read-modify-write, both read the stale value and lose one update.
 
 ~~~text
 initial count = 0
@@ -70,92 +70,92 @@ A read 0
 B read 0
 A write 1
 B write 1
-final count = 1, nhưng có 2 operation
+final count = 1, yet 2 operations ran
 ~~~
 
-Dùng **volatile int** không biến câu lệnh count++ thành nguyên tử: volatile cung cấp thuộc tính visibility/order nhất định, không gộp ba thao tác đọc–cộng–ghi thành một atomic read-modify-write.
+Using **volatile int** does not make count++ atomic: volatile provides specific visibility/ordering guarantees, not an atomic read-modify-write bundling read, add, and write.
 
-### 4.2. Race logic dù từng thao tác riêng lẻ thread-safe
+### 4.2. Logic races despite individually thread-safe operations
 
-Một ConcurrentHashMap làm get và put an toàn ở mức từng phương thức, nhưng đoạn:
+A ConcurrentHashMap makes single get and put calls safe, yet:
 
 ~~~text
 if (!map.containsKey(key)):
     map.put(key, value)
 ~~~
 
-không phải một thao tác nguyên tử. Hai thread có thể cùng vượt qua check. Cần dùng những primitive phù hợp như computeIfAbsent, putIfAbsent hoặc khóa bảo vệ toàn bộ invariant theo đúng contract.
+is not atomic as a whole. Two threads can pass the check together. Use appropriate primitives like computeIfAbsent, putIfAbsent, or a lock protecting the entire invariant per contract.
 
-Lưu ý **computeIfAbsent** có các ràng buộc riêng đối với mapping function: nên giữ function ngắn, không gây cập nhật đệ quy nguy hiểm, và hiểu semantics khi tính toán concurrent. Một concurrent collection không tự giải quyết mọi business invariant.
+Note that **computeIfAbsent** has constraints on its mapping function: keep functions short, avoid dangerous recursive updates, and understand concurrent computation semantics. A concurrent collection does not enforce every business invariant automatically.
 
-### 4.3. Rò context giữa các lời gọi
+### 4.3. Context leaks across calls
 
-Một field currentPrincipal của shared aspect bị A ghi rồi B ghi trước khi A đọc. Một ThreadLocal không được remove cũng có thể làm task sau trên pooled thread thấy principal trước, dù hai task không chạy cùng lúc.
+A shared aspect field currentPrincipal is written by A and overwritten by B before A reads it. An unremoved ThreadLocal can also expose the previous principal to a subsequent task on a pooled thread, even when two tasks never overlap in time.
 
-### 4.4. Vi phạm vòng đời bất đồng bộ
+### 4.4. Asynchronous lifecycle violations
 
-Advice đồng bộ mở scope rồi method trả một Future; background task tiếp tục trên thread khác. Nếu advice đóng resource quá sớm, task bị lỗi. Nếu giữ scope/counter cho tới callback không được thiết kế đúng, có thể rò tài nguyên hoặc đóng scope ở sai thread. Đây là lỗi lifecycle, không đơn thuần là vấn đề atomic counter.
+Synchronous advice opens a scope and the method returns a Future; background work continues on another thread. If advice closes resources too early, the task fails. Holding scopes/counters until callbacks without proper design can leak resources or close scopes on the wrong thread. This is a lifecycle bug, not merely an atomic counter issue.
 
-## 5. Java Memory Model: nhìn từ kiểm thử AOP
+## 5. Java Memory Model: from an AOP testing perspective
 
-Java Memory Model xác định khi nào các ghi của thread này **có thể được bảo đảm nhìn thấy** bởi thread khác và thứ tự nào được bảo toàn. Những quan hệ **happens-before** quan trọng:
+The Java Memory Model defines when writes by one thread are **guaranteed visible** to another thread and which orderings hold. Key **happens-before** relationships:
 
-- Các thao tác trước một lời gọi unlock trên monitor được bảo đảm nhìn thấy sau một lần lock tương ứng.
-- Một volatile write happens-before volatile read tương ứng nhìn thấy ghi đó theo quy tắc đồng bộ.
-- Các thao tác trước khi gọi **Thread.start()** happens-before hành động của thread mới.
-- Hành động của thread kết thúc happens-before thread khác quay về thành công từ **Thread.join()** tương ứng.
-- Với CountDownLatch, những thao tác trước countDown() được công bố tới thao tác sau await() thành công theo contract của latch.
-- Các primitive trong java.util.concurrent như AtomicInteger, Future và concurrent collections có hợp đồng đồng bộ riêng.
+- Operations before unlocking a monitor are guaranteed visible after a matching lock acquisition.
+- A volatile write happens-before a subsequent volatile read observing that write under synchronization rules.
+- Operations before **Thread.start()** happen-before actions in the newly started thread.
+- Actions in a terminating thread happen-before another thread returns successfully from the corresponding **Thread.join()**.
+- With CountDownLatch, operations before countDown() are published to threads returning from await() per latch contract.
+- Primitives in java.util.concurrent such as AtomicInteger, Future, and concurrent collections carry their own synchronization contracts.
 
-Điều đó có nghĩa test không nên dùng một biến boolean thường để yêu cầu worker “đã xong chưa” rồi busy-spin vô hạn; chưa có ràng buộc visibility phù hợp. Dùng CountDownLatch, CyclicBarrier, Future, join hoặc primitive concurrent đúng chức năng.
+Consequently, tests should not poll an ordinary boolean variable asking workers "are you done?" in an infinite busy-spin; visibility lacks guarantees. Use CountDownLatch, CyclicBarrier, Future, join, or proper concurrent primitives.
 
-Phải phân biệt ba thuộc tính:
+Distinguish three properties:
 
-**Atomicity:** nhiều bước có được thực hiện như một đơn vị không thể xen vào?
+**Atomicity:** are multiple steps executed as an indivisible unit?
 
-**Visibility:** thread khác có được thấy giá trị vừa ghi theo contract không?
+**Visibility:** do other threads see newly written values per contract?
 
-**Ordering:** những thao tác có được quan sát theo thứ tự có thể dự đoán không?
+**Ordering:** are operations observed in a predictable order?
 
-Một biến volatile có thể cải thiện visibility nhưng không thay một cơ chế atomic increment. Một khóa có thể đồng thời đáp ứng mutual exclusion và visibility khi dùng đúng. Một AtomicInteger đáp ứng các thao tác nguyên tử được cung cấp, nhưng không tự ràng buộc với trạng thái nghiệp vụ khác.
+A volatile variable improves visibility yet cannot replace atomic increments. A lock provides both mutual exclusion and visibility when used properly. An AtomicInteger satisfies atomicity for its provided operations, without automatically binding unrelated business state.
 
-## 6. Thiết kế kiểm thử không phụ thuộc vào may rủi
+## 6. Designing tests without relying on luck
 
-Cách sai thường gặp:
+A common flawed approach:
 
 ~~~text
-Tạo 2 thread
-Mỗi thread gọi advice 10 lần
+Spawn 2 threads
+Each thread calls advice 10 times
 sleep(100)
-Nếu count cuối đúng thì kết luận an toàn
+If final count looks right, conclude it is thread-safe
 ~~~
 
-Chạy thử như vậy có thể pass hàng nghìn lần dù một lost update vẫn có thể xảy ra trong production. Sleep không chỉ định thứ tự xen kẽ; tải CI, scheduler, JIT và GC có thể thay đổi kết quả.
+Such tests can pass thousands of times even though lost updates still happen in production. Sleep does not enforce interleaving order; CI load, OS schedulers, JIT, and GC alter outcomes.
 
-Cách tốt hơn: **điều phối một lịch interleaving xác định**.
+Better approach: **coordinate a deterministic interleaving schedule**.
 
 ~~~text
-Thread A: read count -> báo "đã đọc" -> chờ cổng mở
-Thread B: read count -> báo "đã đọc" -> chờ cổng mở
-Test main: đợi đủ cả hai -> mở cổng
-Thread A và B: ghi snapshot + 1
-Test main: join hai thread rồi kiểm tra kết quả
+Thread A: read count -> signal "read done" -> wait for gate
+Thread B: read count -> signal "read done" -> wait for gate
+Main test: wait for both -> open gate
+Thread A and B: write snapshot + 1
+Main test: join both threads and assert result
 ~~~
 
-Ta không khẳng định mọi cuộc đua dữ liệu đều tái hiện được bằng một lịch duy nhất. Nhưng bằng cách buộc hai lần đọc xảy ra trước bất kỳ lần ghi nào, test này chứng minh **một triển khai đọc–sửa–ghi không nguyên tử có thể mất cập nhật**.
+We do not claim every data race is reproducible by one single schedule. Yet forcing both reads to precede any write proves **a non-atomic read-modify-write implementation can lose updates**.
 
-Đối với triển khai đúng, dùng AtomicInteger.incrementAndGet hoặc một cơ chế bảo vệ toàn bộ thao tác tương đương, sau đó assert tổng bằng số lời gọi thực.
+For the correct implementation, use AtomicInteger.incrementAndGet or an equivalent mechanism protecting the full operation, then assert the total equals the true call count.
 
-## 7. Chương trình Java 17 hoàn chỉnh: lost update và cô lập context
+## 7. Complete Java 17 program: lost updates and context isolation
 
-Ví dụ thực thi hai phép kiểm tra tách biệt:
+The example runs two separate checks:
 
-1. Hai thread cùng thực hiện increment không nguyên tử theo một interleaving được điều phối, sau đó thực hiện increment nguyên tử.
-2. Một executor chỉ có **một worker thread** chạy các task nối tiếp, nhằm xác minh context được restore/remove qua nested calls, thành công, ngoại lệ và thread reuse.
+1. Two threads execute a non-atomic increment under a coordinated interleaving, followed by an atomic increment.
+2. A **single-worker** executor runs tasks sequentially to verify contexts are restored/removed across nested calls, success, exceptions, and thread reuse.
 
-Điều này phản ánh hai nhóm state trong advice: **counter chia sẻ có chủ đích** và **identity/correlation riêng theo invocation**.
+This reflects two state categories in advice: **intentionally shared counters** and **per-invocation identity/correlation**.
 
-Tạo file **SharedAspectConcurrencyDemo.java**:
+Create **SharedAspectConcurrencyDemo.java**:
 
 ~~~java
 import java.util.Objects;
@@ -169,13 +169,13 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 public final class SharedAspectConcurrencyDemo {
 
-    // Minh họa một field mutable có thể nằm trong shared aspect.
+    // Illustrates a mutable field that might live in a shared aspect.
     static final class SharedCounter {
         int unsafeCount;
         final AtomicInteger safeCount = new AtomicInteger();
     }
 
-    // Một carrier scope theo thread, chỉ minh họa execution đồng bộ.
+    // A per-thread scope carrier, illustrating synchronous execution only.
     static final class InvocationContext {
         private static final ThreadLocal<String> CURRENT =
                 new ThreadLocal<>();
@@ -215,7 +215,7 @@ public final class SharedAspectConcurrencyDemo {
         CountDownLatch releaseWrites = new CountDownLatch(1);
 
         Runnable adviceCall = () -> {
-            // Cố ý tách read và write để tái hiện một lịch lỗi.
+            // Intentionally split read and write to reproduce a buggy schedule.
             int snapshot = state.unsafeCount;
             bothRead.countDown();
             try {
@@ -234,7 +234,7 @@ public final class SharedAspectConcurrencyDemo {
         first.start();
         second.start();
 
-        // Không có write nào xảy ra trước khi cả hai read.
+        // No writes happen until both threads have read.
         bothRead.await();
         releaseWrites.countDown();
 
@@ -271,7 +271,7 @@ public final class SharedAspectConcurrencyDemo {
             require("alice".equals(first.get()), "first result");
             System.out.println("nested_restored=true");
 
-            // Cùng một worker thread phải không còn principal cũ.
+            // The same worker thread must have no stale principal.
             Future<Boolean> reuse = worker.submit(
                     () -> InvocationContext.current() == null);
             require(reuse.get(), "leak into next task");
@@ -306,14 +306,14 @@ public final class SharedAspectConcurrencyDemo {
 }
 ~~~
 
-Biên dịch và chạy bằng JDK 17 trở lên:
+Compile and run with JDK 17 or newer:
 
 ~~~bash
 javac SharedAspectConcurrencyDemo.java
 java SharedAspectConcurrencyDemo
 ~~~
 
-Stdout khi hoàn thành bình thường:
+Stdout upon normal completion:
 
 ~~~text
 unsafe_count=1
@@ -324,125 +324,125 @@ exception_cleanup=true
 ALL CHECKS PASSED
 ~~~
 
-### Giải thích kết quả
+### Explaining the output
 
-**unsafe_count=1:** cả hai worker phải đọc snapshot trước khi cổng releaseWrites mở. Vì cả hai snapshot đều bằng 0, mỗi worker đều ghi giá trị 1. Thứ tự ghi sau khi mở cổng có thể khác nhau, nhưng kết quả cuối đều là 1. Đây là một minh họa **cố ý của bug**, không phải mẫu code nên dùng trong hệ thống thật.
+**unsafe_count=1:** both workers had to read snapshot before the releaseWrites gate opened. Because both snapshots were 0, both workers wrote 1. Write order after opening the gate can vary, yet the final result is always 1. This is an **intentional bug demonstration**, not a code pattern for production.
 
-**atomic_count=2:** cả hai worker cùng gọi incrementAndGet() của một AtomicInteger. Phép tăng tương ứng được thực hiện nguyên tử nên cả hai lần cập nhật đều được ghi nhận. AtomicInteger không cung cấp giao dịch nguyên tử cho những biến khác nằm ngoài nó.
+**atomic_count=2:** both workers call incrementAndGet() on the same AtomicInteger. Increments execute atomically, so both updates are recorded. AtomicInteger does not provide atomic transactions across external variables.
 
-**nested_restored=true:** scope inner tạm dùng principal service rồi khôi phục Alice; việc đóng một scope không được xóa nhầm context của scope ngoài.
+**nested_restored=true:** the inner scope temporarily uses principal service and restores Alice; closing an inner scope must not accidentally wipe the outer scope's context.
 
-**thread_reuse_clean=true:** executor một thread chạy task thứ hai trên thread đã dùng cho task thứ nhất. Context cũ đã được remove ở cuối scope trước.
+**thread_reuse_clean=true:** the single-thread executor runs the second task on the thread used by the first task. The old context was removed when the prior scope exited.
 
-**exception_cleanup=true:** ngay cả khi task ném IllegalStateException, finally của scope vẫn xóa principal Bob. Đây là điều kiện đặc biệt quan trọng nếu worker pool tái sử dụng thread để xử lý một yêu cầu thuộc người dùng khác.
+**exception_cleanup=true:** even when a task throws IllegalStateException, the scope's finally block removes principal Bob. This is critical when worker pools reuse threads to serve requests from different users.
 
-**ALL CHECKS PASSED:** các assertion về hai loại state đã pass. Bài không có framework assertion bên ngoài; require() sẽ ném AssertionError nếu điều kiện sai.
+**ALL CHECKS PASSED:** assertions on both state types passed. This program uses no external assertion framework; require() throws AssertionError if any condition fails.
 
-### Phân biệt demo và một integration test AOP
+### Distinguishing the demo from an AOP integration test
 
-Chương trình tự gọi những lớp helper thông thường; nó **không dùng weaver**. Do đó nó kiểm chứng cách xử lý shared state và context scope, không chứng minh rằng một aspect thực tế được gắn đúng join point hoặc được tạo với model mong muốn. Trong hệ thống dùng AOP, còn phải có kiểm thử tích hợp để xác nhận instance aspect cùng được dùng cho hai lời gọi, pointcut đúng và việc chặn diễn ra tại thời điểm dự kiến.
+The program calls ordinary helper classes directly; it **uses no weaver**. Therefore it validates handling of shared state and context scopes, without proving that a real aspect attaches to the right join points or uses the expected instantiation model. In an AOP system, integration tests must also confirm that both calls share the expected aspect instance, pointcuts match, and interception happens at the expected boundary.
 
-## 8. Kiểm thử bằng số lần proceed và outcome
+## 8. Testing via proceed counts and outcomes
 
-Cùng với state, quanh một invocation cần xác minh **số lần advice cho phép computation tiếp tục**.
+Along with state, verify **how many times advice allows the computation to proceed** around each invocation.
 
-- Với logging/metrics observer bình thường: proceed() thường đúng **một lần** cho mỗi invocation.
-- Với authorization deny: proceed() bằng **không**, nhằm ngăn side effect.
-- Với retry có chủ đích: proceed() có thể nhiều lần, mỗi lần được ghi là một **attempt**.
-- Với cache hit hoặc circuit breaker đang mở: proceed() có thể bằng **không** theo contract.
-- Với một around advice vô tình gọi proceed() hai lần: operation nghiệp vụ có thể chạy hai lần, không chỉ counter sai.
+- Normal logging/metrics observer: proceed() typically runs **once** per invocation.
+- Authorization denial: proceed() runs **zero** times to prevent side effects.
+- Intentional retry: proceed() may run multiple times, each recorded as an **attempt**.
+- Cache hit or open circuit breaker: proceed() may run **zero** times per contract.
+- Around advice accidentally calling proceed() twice: business operations execute twice, not just skewed counters.
 
-Một phép đo counter đúng không có nghĩa invocation được thực thi đúng số lần. Ví dụ retry adapter gọi target ba lần nhưng chỉ tăng business-operation counter một lần là hợp lệ nếu có ba attempts và một logical operation. Test phải phân biệt các tầng đếm.
+A right counter does not prove the invocation ran the right number of times. For example, a retry adapter calling target three times while incrementing business-operation counter once is valid if there are three attempts and one logical operation. Tests must distinguish counting layers.
 
-Khi có nhiều aspect, nên dùng **spy invocation** hoặc fake target ghi lại các lần proceed, sau đó assert business outcome, event count và state. Đừng chỉ nhìn stdout vì một event có thể được phát nhiều lần bởi các logger hoặc exporter khác nhau.
+When multiple aspects exist, use an **invocation spy** or fake target recording proceed calls, then assert business outcome, event count, and state. Never rely solely on stdout, as one event might be emitted multiple times by different loggers or exporters.
 
-## 9. Bài test đúng phải xác định đơn vị của counter
+## 9. Proper tests must define counter units
 
-Các chỉ số sau có thể khác nhau mà vẫn đúng:
+These metrics can legitimately differ in value:
 
-| Counter | Đơn vị | Có thể lớn hơn cái gì? |
+| Counter | Unit | Can exceed what? |
 | --- | --- | --- |
-| request_total | Một request giao thức | Số operation trong một số mô hình |
-| operation_total | Một business operation | Số request khi một request sinh nhiều operation |
-| attempt_total | Một lần thử | Số operation nếu retry |
-| dependency_call_total | Một dependency call | Số operation do fan-out |
-| advice_invocation_total | Một lần chạy advice | Số business operation nếu pointcut match nhiều join points |
+| request_total | One protocol request | Operation count in some models |
+| operation_total | One business operation | Request count when one request spawns multiple operations |
+| attempt_total | One retry attempt | Operation count during retries |
+| dependency_call_total | One dependency call | Operation count due to fan-out |
+| advice_invocation_total | One advice execution | Business operation count if pointcut matches multiple join points |
 
-Nếu aspect singleton của logging ghi **business_operation_total**, hai lời gọi song song phải làm tổng tăng hai. Nếu còn một advice khác cũng tăng cùng metric cho cùng operation, số cuối có thể là bốn. Đó là **semantic duplicate** và không được chữa bằng AtomicInteger: atomic chỉ đảm bảo cập nhật không mất, không đảm bảo định nghĩa phép đo đúng.
+If a singleton logging aspect records **business_operation_total**, two parallel calls must increase the total by two. If another advice also increments the same metric for the same operation, the final count becomes four. That is a **semantic duplicate** and cannot be fixed with AtomicInteger: atomicity prevents lost updates, not misdefined measurements.
 
-Nên có ownership matrix:
+Maintain an ownership matrix:
 
 ~~~text
-business_operation_total   -> một boundary observer sở hữu
-attempt_total              -> retry observer sở hữu
-dependency_total           -> dependency boundary sở hữu
-trace span                 -> instrumenter sở hữu từng scope
+business_operation_total   -> owned by one boundary observer
+attempt_total              -> owned by retry observer
+dependency_total           -> owned by dependency boundary
+trace span                 -> owned per scope instrumenter
 ~~~
 
-Việc kiểm thử concurrency phải xác minh cả **độ an toàn cập nhật** lẫn **ngữ nghĩa phép đo**.
+Concurrency testing must verify both **update safety** and **measurement semantics**.
 
-## 10. Khi nào dùng AtomicInteger, LongAdder, synchronized và lock?
+## 10. When to use AtomicInteger, LongAdder, synchronized, and locks?
 
 ### AtomicInteger / AtomicLong
 
-Phù hợp khi cần một counter nguyên tử với phương thức increment, get, compareAndSet hoặc atomic update. Có semantics rõ, dễ assert count cuối trong unit test.
+Suitable when needing an atomic counter with increment, get, compareAndSet, or atomic update methods. Offers clear semantics and easy final count assertions in unit tests.
 
-Giới hạn: một atomic counter không tự đảm bảo một tuple state liên quan được cập nhật nguyên tử cùng nhau. Nếu advice phải đổi trạng thái từ OPEN sang CLOSED đồng thời thêm sự kiện hoặc thay timestamp, cần thiết kế invariant tổng thể.
+Limitation: an atomic counter does not atomically update a multi-field state tuple together. If advice must transition state from OPEN to CLOSED while appending an event or updating a timestamp, design an overall invariant.
 
 ### LongAdder
 
-Phù hợp cho bộ đếm có tần suất cập nhật rất cao và contention lớn. Các phép cộng trải trên nhiều ô nội bộ để tối ưu throughput. Tuy nhiên **sum() khi đang có cập nhật đồng thời không phải snapshot nguyên tử tuyến tính hóa**; tránh assert số trung gian chính xác tại một thời điểm chưa quiescent. Sau khi tất cả tác vụ hoàn tất và có đồng bộ phù hợp, có thể assert tổng cuối.
+Suitable for counters with very high update frequency and heavy contention. Additions spread across internal cells to optimize throughput. However, **sum() during concurrent updates is not a linearizable atomic snapshot**; avoid asserting exact intermediate totals before quiescence. After all tasks complete with proper synchronization, assert the final total.
 
-### synchronized và ReentrantLock
+### synchronized and ReentrantLock
 
-Dùng khi cần bảo vệ một invariant bao gồm nhiều field hoặc một chuỗi thao tác phải atomic. Lock phải bảo vệ **cả đọc và ghi của invariant**, không chỉ một phía. Hạn chế scope lock; không giữ lock xuyên network I/O, logger blocking hoặc callback async tùy tiện.
+Use when protecting an invariant spanning multiple fields or a multi-step atomic sequence. Locks must guard **both reads and writes of the invariant**, not just one side. Keep lock scope small; avoid holding locks across network I/O, blocking loggers, or arbitrary async callbacks.
 
 ### Immutable state
 
-Nếu aspect chỉ cần policy/config không thay đổi, immutable record hoặc Map.copyOf giúp giảm tình trạng race do mutation. Nhưng bất biến của **tham chiếu** chưa đủ nếu các object lồng nhau vẫn mutable; cần deep immutability hoặc ranh giới sở hữu rõ.
+If an aspect needs only unchanging policy/config, immutable records or Map.copyOf eliminate mutation races. Yet **reference** immutability is not enough if nested objects remain mutable; require deep immutability or clear ownership boundaries.
 
 ### Concurrent collections
 
-ConcurrentHashMap, concurrent queues hoặc atomic references có thể hữu ích. Đọc tài liệu từng API: các thao tác riêng lẻ có thể thread-safe nhưng tổ hợp nhiều thao tác chưa chắc duy trì business invariant.
+ConcurrentHashMap, concurrent queues, or atomic references are helpful. Read each API's docs: individual operations may be thread-safe while compound operations fail to preserve business invariants.
 
-**Không dùng volatile để thay atomic increment hoặc thay lock bảo vệ state nhiều trường.**
+**Never use volatile as a substitute for atomic increments or locks guarding multi-field state.**
 
-## 11. Test tính đồng thời phải kiểm tra cả safety và liveness
+## 11. Concurrency tests must check both safety and liveness
 
-**Safety property:** điều xấu không xảy ra. Ví dụ không lost update, không cross-user context, không đóng span hai lần, không trả một permit đã cấp cho task khác.
+**Safety property:** bad things never happen—no lost updates, no cross-user context leaks, no double-closed spans, no returning a permit already granted to another task.
 
-**Liveness property:** hệ thống còn tiến triển. Ví dụ các lời gọi eventually complete, không deadlock, không starvation vô hạn, không giữ khóa trong khi chờ callback không thể chạy.
+**Liveness property:** the system keeps making progress—calls eventually complete, no deadlocks, no infinite starvation, no holding locks while waiting for callbacks that cannot run.
 
-Một test chỉ assert count cuối sau join sẽ phát hiện một số safety bug nhưng có thể **treo vô hạn** nếu worker deadlock. Trong môi trường CI nên dùng deadline ở wait, đảm bảo giải phóng latch trong finally, shutdown executor và báo thông tin về thread còn chờ. **Timeout trong test chỉ là cơ chế phát hiện treo**, không chứng minh mọi thực thi production đều an toàn.
+A test asserting only the final count after join catches some safety bugs yet can **hang forever** if workers deadlock. In CI, use wait timeouts, release latches in finally, shut down executors, and report stuck thread info. **Test timeouts detect hangs**; they do not prove all production runs are safe.
 
-Các primitive nên dùng:
+Recommended primitives:
 
-- CountDownLatch để chờ một lượng sự kiện đã xảy ra.
-- CyclicBarrier hoặc Phaser để điều phối nhiều vòng xen kẽ.
-- Future.get với timeout để chặn việc treo mãi.
-- Semaphore để giới hạn số lượt đồng thời.
-- ExecutorService để quản lý worker và cleanup.
-- AtomicInteger và các primitive đồng bộ để đo chính xác số lượt.
+- CountDownLatch to wait for a known number of events.
+- CyclicBarrier or Phaser to coordinate multi-round interleavings.
+- Future.get with timeout to prevent infinite hangs.
+- Semaphore to bound concurrent entries.
+- ExecutorService to manage workers and cleanup.
+- AtomicInteger and synchronization primitives to count executions accurately.
 
-Không gọi Thread.sleep như cơ chế đồng bộ chính. Sleep có thể dùng để mô phỏng latency trong benchmark/test khác, nhưng không bảo đảm hai thread đến một điểm theo thứ tự mong muốn.
+Never use Thread.sleep as a primary synchronization mechanism. Sleep can simulate latency in other benchmarks/tests, yet cannot guarantee two threads reach a point in a chosen order.
 
-## 12. Một pattern unit test chống lost update
+## 12. A unit test pattern against lost updates
 
-Khi nghi một field mutable trong advice có phép đọc–sửa–ghi không nguyên tử:
+When suspecting a mutable field in advice performs non-atomic read-modify-write:
 
-1. Tách phần cập nhật state ra một handler/service nhỏ có thể gọi trực tiếp.
-2. Dùng **hai invocation giả** của handler.
-3. Đặt **barrier/latch** sau bước đọc snapshot và trước bước ghi trong phiên bản instrumented để ép cùng một lịch.
-4. Cho hai thread chạy tới barrier.
-5. Mở barrier, chờ cả hai hoàn tất.
-6. Assert count đúng theo policy và đánh giá có mất cập nhật hay không.
-7. Thay bằng primitive nguyên tử hoặc lock, sau đó viết lại test hành vi công khai (không dựa mã internals) để đảm bảo tổng operation thực sự đúng.
+1. Extract state updates into a small, directly callable handler/service.
+2. Use **two fake invocations** of the handler.
+3. Place a **barrier/latch** after reading the snapshot and before writing in an instrumented variant to force the buggy schedule.
+4. Run two threads up to the barrier.
+5. Release the barrier and wait for both to complete.
+6. Assert the expected count per policy to reveal lost updates.
+7. Replace with an atomic primitive or lock, then rewrite public-behavior tests (without relying on internal hooks) to confirm true operation totals.
 
-Một anti-pattern của test là **chỉnh implementation chỉ để test đi qua**: giữ một bản test-only instrumented dễ gây khác biệt so với mã sản phẩm. Tốt hơn là thiết kế state update trong một component có seam, kiểm thử riêng tính thread-safe và thêm integration test với advice thật. Lịch ép xen kẽ là công cụ giải thích lỗi, không phải bằng chứng hình thức về mọi interleaving.
+A testing anti-pattern is **modifying production implementation solely so tests pass**: maintaining a test-only instrumented branch risks diverging from production code. Prefer designing state updates in a component with clean seams, unit testing thread-safety there, and adding integration tests with real advice. Forced interleavings explain bugs; they are not formal proof across all possible interleavings.
 
-## 13. Test read/write một cấu trúc state nhiều trường
+## 13. Testing read/write on multi-field state structures
 
-Giả sử aspect giữ:
+Suppose an aspect stores:
 
 ~~~text
 lastOutcome = "SUCCESS"
@@ -450,23 +450,23 @@ lastOperationId = "O-31"
 lastTimeNanos = 123456
 ~~~
 
-Nếu các trường được cập nhật tách rời, một thread khác có thể đọc cặp outcome của operation A và ID của operation B. AtomicInteger không giải quyết lỗi **tính nhất quán của bản ghi nhiều trường**.
+If fields are updated separately, another thread can read operation A's outcome paired with operation B's ID. AtomicInteger does not solve **multi-field record consistency**.
 
-Các cách tổ chức phù hợp:
+Appropriate designs:
 
-- Một immutable snapshot record và AtomicReference thay thế toàn bộ snapshot.
-- Một lock bao quanh mọi cập nhật/đọc có tính nhất quán.
-- Mỗi invocation giữ state cục bộ, chỉ phát immutable event vào thread-safe sink.
-- Nếu cần lưu lịch sử, dùng queue phù hợp thay vì các “last” field dùng chung.
+- An immutable snapshot record with AtomicReference swapping the whole snapshot.
+- A lock guarding all consistent reads and writes.
+- Per-invocation local state emitting immutable events into a thread-safe sink.
+- A suitable queue for history rather than shared "last" fields.
 
-Một bài test có thể dùng barrier giữa lần ghi hai field để ép observer đọc đúng thời điểm không nhất quán; sau sửa, assert mọi snapshot đều thuộc một occurrence hoàn chỉnh. Tuy nhiên, cần tránh test tự đọc những biến thường từ nhiều thread khi không có contract đồng bộ; test nên tương tác qua API có semantics rõ.
+A test can place a barrier between writing two fields to force observers to read mid-update inconsistency; after fixing, assert every snapshot belongs to one complete occurrence. Avoid tests reading plain fields unsynchronized across threads; tests should interact through APIs with well-defined synchronization semantics.
 
-## 14. Không để context của request trong field dùng chung
+## 14. Never store request context in shared fields
 
-Một thiết kế sai:
+A flawed design:
 
 ~~~java
-// Đoạn minh họa lỗi, không phải chương trình đầy đủ.
+// Bug illustration only, not a complete program.
 class BadAdviceState {
     String currentPrincipal;
 
@@ -478,120 +478,120 @@ class BadAdviceState {
 }
 ~~~
 
-Nếu hai caller dùng chung instance này, field currentPrincipal có thể bị thay giữa lúc một operation còn chạy. Cả static field lẫn instance field của singleton aspect đều nguy hiểm khi dùng để lưu ngữ cảnh riêng từng lời gọi.
+If two callers share this instance, currentPrincipal can be overwritten while an operation is mid-flight. Both static fields and instance fields on singleton aspects are dangerous for per-call context.
 
-Các cách thay:
+Alternatives:
 
-1. **Biến local** cho principal, start time, result và error của một invocation đồng bộ.
-2. **Tham số tường minh** truyền identity/context tới những component cần nó.
-3. **ThreadLocal có scope rõ** khi thực sự phục vụ call stack đồng bộ trên cùng thread.
-4. **Task context immutable** khi công việc chuyển executor hoặc callback.
-5. **Registry keyed theo operation ID** khi cần trạng thái workflow kéo dài, có cleanup/TTL/capacity/concurrency policy.
+1. **Local variables** for principal, start time, result, and error of a synchronous invocation.
+2. **Explicit parameters** passing identity/context to components needing it.
+3. **Explicitly scoped ThreadLocal** when serving synchronous call stacks on the same thread.
+4. **Immutable task context** when work crosses executors or callbacks.
+5. **Registry keyed by operation ID** for long-lived workflow state, with cleanup/TTL/capacity/concurrency policies.
 
-Nếu dùng ThreadLocal, giá trị chưa chắc là danh tính đáng tin; bảo mật vẫn cần trusted authentication và authorization. ThreadLocal là phương tiện mang context, không phải chứng cứ quyền.
+With ThreadLocal, stored values are not automatically trusted identities; security still requires trusted authentication and authorization. ThreadLocal is a context carrier, not proof of authority.
 
-## 15. Kiểm thử ThreadLocal đúng vòng đời
+## 15. Testing ThreadLocal with proper lifecycle handling
 
-ThreadLocal có tính cô lập giữa các thread, nhưng test vẫn cần xét:
+ThreadLocal isolates across threads, yet tests must still check:
 
-- Một lời gọi đặt context rồi trả bình thường → context được xóa hoặc restore.
-- Một lời gọi ném exception → finally vẫn cleanup.
-- Scope lồng nhau thay context → sau inner, outer giữ nguyên context cũ.
-- Worker thread được tái sử dụng → task kế tiếp không thấy context của task trước.
-- Caller thread và worker thread khác nhau → worker không tự có principal từ caller.
-- Callback có thể chạy trên worker hoặc caller → không dựa vào vị trí chạy không được bảo đảm.
-- Task hủy/timeout → scope được đóng ở điểm thực sự sở hữu lifecycle; handle timeout không đồng nghĩa task dừng.
+- A call sets context and returns normally → context is removed or restored.
+- A call throws an exception → finally still cleans up.
+- Nested scopes alter context → after inner exits, outer retains its prior context.
+- Worker thread is reused → next task sees no leftover context from prior task.
+- Caller thread differs from worker thread → worker does not inherit caller's principal automatically.
+- Callback may run on worker or caller → do not rely on unguaranteed execution thread.
+- Task cancelled/timed out → scope closes at the true lifecycle owner; wrapper timeout does not mean task stopped.
 
-Không chỉ test “hai thread có ThreadLocal khác nhau”. Một lỗi thường gặp nhất là **không remove() trong thread pool**, vì hai request có thể chạy nối tiếp trên cùng thread mà vẫn lẫn principal.
+Do not test only "two threads have separate ThreadLocals". One of the most frequent bugs is **forgetting remove() in thread pools**, causing sequential requests on the same thread to mix principals.
 
-Với nested scope, lưu previous, set mới, và trong finally restore previous hoặc remove nếu previous null. Chỉ gọi remove sau inner scope sẽ làm mất context của outer. Chương trình Java ở trên kiểm tra cả nested restore và thread reuse.
+For nested scopes, save previous, set new, and in finally restore previous or remove if previous was null. Simply calling remove after an inner scope wipes out the outer scope's context. The Java program above verifies both nested restoration and thread reuse.
 
-## 16. Vì sao InheritableThreadLocal không phải lời giải cho executor?
+## 16. Why InheritableThreadLocal is not the answer for executors
 
-**InheritableThreadLocal** có thể chuyển một giá trị từ thread cha sang một thread con vào thời điểm **tạo thread**. Nó không cung cấp cơ chế truyền context theo **mỗi task** của một executor có thread pool sống dài.
+**InheritableThreadLocal** transfers values from parent thread to child thread at **thread creation time**. It does not provide **per-task** context propagation for an executor with long-lived pooled threads.
 
-Các tác hại:
+Harmful effects:
 
-- Worker thường được tạo từ trước khi task được submit.
-- Thread reuse làm giá trị kế thừa không đại diện cho invocation hiện hành.
-- Nếu giá trị mutable, việc chia sẻ hoặc copy semantics có thể gây rò dữ liệu.
-- Với nhiều caller, một pooled thread không thuộc riêng caller nào.
+- Workers are usually created before tasks are submitted.
+- Thread reuse leaves inherited values representing stale invocations.
+- Mutable values cause sharing or copy-semantics data leaks.
+- Across many callers, a pooled thread belongs to no single caller.
 
-Thiết kế phù hợp hơn là tạo immutable context snapshot tại trusted boundary, truyền snapshot vào task wrapper, attach scope tại worker, và restore/remove trong finally. Với security context, còn cần kiểm tra hạn dùng/quyền bị thu hồi khi workflow kéo dài.
+A sounder design captures an immutable context snapshot at trusted boundaries, passes the snapshot into task wrappers, installs scope on the worker, and restores/removes in finally. For security contexts, also check expiration or revoked permissions for long-running workflows.
 
-Một unit test tốt submit lần lượt nhiều task có context khác nhau vào cùng một executor một thread và xác minh task thứ ba không có context khi không được cấp. Sau đó kiểm thử exception path và cancellation path.
+A good unit test submits sequential tasks with distinct contexts to a single-thread executor and confirms a third task without context sees null. Then test exception and cancellation paths.
 
-## 17. Trạng thái trong advice khi có lời gọi đệ quy/nested
+## 17. Aspect state under recursive/nested calls
 
-Ngay cả khi chỉ có một thread, **shared mutable field** vẫn gây lỗi nếu lời gọi lồng nhau:
+Even on a single thread, **shared mutable fields** break under nested calls:
 
 ~~~text
 Advice A begins operation outer, sets field start=100
     method outer calls inner
     Advice A begins operation inner, sets field start=120
     method inner ends, reads start=120
-method outer ends, reads start=120 (mất start=100)
+method outer ends, reads start=120 (lost start=100)
 ~~~
 
-Đây là **reentrancy bug** không cần hai thread cùng chạy. Vì thế các biến như start time, error, result nên là local của mỗi advice invocation hoặc nằm trong một context stack được thiết kế rõ.
+This is a **reentrancy bug** requiring zero extra threads. Hence start time, error, and result should be local to each advice invocation or stored in an explicit context stack.
 
-Các test nên bao phủ:
+Tests should cover:
 
-- Method được aspect chặn gọi một method khác cũng khớp pointcut.
-- Có một exception ở inner nhưng outer tiếp tục, hoặc ngược lại.
-- Scope inner được đóng đúng, outer còn nguyên.
-- Counter cấp operation chỉ tăng theo semantics đã định: hai operation độc lập hoặc một operation chứa helper.
-- Advice không tự intercept logging/helper của mình gây recursion vô hạn.
+- An intercepted method calling another method matching the same pointcut.
+- Exception in inner while outer recovers, or vice versa.
+- Inner scope closes properly while outer remains intact.
+- Operation-level counters increment per semantics: two independent operations vs one operation with helpers.
+- Advice does not intercept its own logging/helper calls into infinite recursion.
 
-Không thêm một global Boolean "đang trong advice" để chữa bừa: nó có thể chặn nhầm invocation của thread khác. Thread-local reentrancy guard cũng cần cleanup và phân biệt nested operation hợp lệ với recursion không mong muốn.
+Do not patch this carelessly with a global boolean "insideAdvice": thread A setting true would skip monitoring for thread B's completely unrelated operation. Thread-local reentrancy guards also need cleanup and must distinguish legitimate nested operations from unwanted recursion.
 
-## 18. Kiểm thử aspect singleton không có nghĩa ép nó thành stateless
+## 18. Testing singleton aspects does not mean forcing them stateless
 
-Một singleton aspect có thể mang **shared state hợp lệ**, ví dụ:
+A singleton aspect can hold **legitimate shared state**, such as:
 
-- Bộ đếm tổng cho mỗi loại operation, thông qua thread-safe recorder.
-- Chính sách bất biến dùng chung.
-- Registry thread-safe quản lý các task có vòng đời rõ.
-- Rate limiter chia sẻ số permit cho một tập caller.
-- Cache concurrent có key/TTL/invalidation phù hợp.
+- Total operation counters via a thread-safe recorder.
+- Shared immutable policies.
+- Thread-safe registries managing explicitly lifecycled tasks.
+- Rate limiters sharing permits across a set of callers.
+- Concurrent caches with proper keys/TTL/invalidation.
 
-Vấn đề không phải sự tồn tại của state, mà là **quyền sở hữu, invariant và primitive bảo vệ nó**.
+The issue is never the existence of state, but **ownership, invariants, and protective primitives**.
 
-Một bài test cho metric recorder phải phân biệt hai trường hợp:
+A metric recorder test must distinguish two cases:
 
-- Sau N lời gọi hoàn tất, tổng cuối phải bằng N trong điều kiện không sampling/dedup.
-- Trong khi N lời gọi đang chạy, một phép đọc giữa chừng có thể thấy giá trị trung gian; không bắt buộc mọi lần đọc là một snapshot của toàn hệ thống nếu API không hứa điều đó.
+- After N completed calls, final total must equal N (absent sampling/dedup).
+- While N calls are in flight, mid-run reads may see intermediate values; do not require every read to be a global atomic snapshot unless the API promises it.
 
-Nếu dùng LongAdder, sum() giữa chừng không phải snapshot nguyên tử. Với AtomicInteger, get() có semantics riêng; với nhiều metric fields, vẫn cần cơ chế đọc snapshot nhất quán nếu dashboard khẳng định chúng mô tả cùng một thời điểm.
+With LongAdder, mid-run sum() is not an atomic snapshot. With AtomicInteger, get() has single-variable semantics; across multiple metric fields, a consistent snapshot mechanism is still required if dashboards claim all metrics reflect one instant.
 
-## 19. Async completion và nhiều callback cùng sửa state
+## 19. Async completion and multiple callbacks mutating state
 
-Một method được AOP quan sát có thể trả CompletableFuture hoặc CompletionStage. Có hai mốc:
+An AOP-observed method may return CompletableFuture or CompletionStage. Two milestones exist:
 
 ~~~text
 method called
-    -> method returns stage (invocation kết thúc)
+    -> method returns stage (invocation finishes)
          -> background work
          -> stage completes (logical outcome)
 ~~~
 
-Nếu một advice tăng counter khi method return và một callback khác cũng tăng counter khi stage hoàn tất, có thể đếm trùng hoặc đếm sai semantic scope. Nếu nhiều callback cùng cập nhật một mutable event object, chúng còn có thể gặp data race.
+If advice increments a counter on method return and a callback also increments on stage completion, counts double or measure mismatched scopes. If multiple callbacks mutate a shared mutable event object, data races result.
 
-Thiết kế kiểm thử async cần:
+Async test design should:
 
-1. Tạo một CompletableFuture chưa hoàn tất.
-2. Gọi handler/adapter và xác minh chưa phát final business outcome nếu contract yêu cầu completion.
-3. Hoàn tất stage bằng success, exception hoặc cancellation.
-4. Assert event phù hợp được phát **đúng một lần**.
-5. Khi có callback song song, bảo vệ state dùng chung hoặc phát immutable events qua thread-safe sink.
-6. Kiểm tra handler không làm đổi outcome của task vì observer callback ném lỗi.
-7. Phân biệt cancellation/timeout trên wrapper với việc task nền đã thực sự dừng và giải phóng tài nguyên.
+1. Create an incomplete CompletableFuture.
+2. Call the handler/adapter and verify no final business outcome was emitted yet if contract requires completion.
+3. Complete the stage with success, exception, or cancellation.
+4. Assert the right event fires **exactly once**.
+5. When callbacks run concurrently, guard shared state or emit immutable events to a thread-safe sink.
+6. Verify handler does not alter task outcome if an observer callback throws.
+7. Distinguish wrapper cancellation/timeout from whether the background task actually stopped and freed resources.
 
-Một callback có thể chạy ngay trên thread hiện tại nếu stage đã hoàn tất trước khi đăng ký, hoặc chạy trên thread khác về sau. Vì thế không thể giả định ThreadLocal ở method caller còn tồn tại trong callback.
+A callback can execute immediately on the registering thread if the stage completed beforehand, or later on another thread. Thus never assume caller ThreadLocals remain present inside callbacks.
 
-## 20. Một mẫu test async có điều khiển
+## 20. A controlled async test pattern
 
-Đoạn minh họa dưới đây **không phải chương trình độc lập**, vì method observeCompletion và event sink thuộc handler của ứng dụng:
+The snippet below **is not a standalone program**, because observeCompletion and the event sink belong to the application's handler:
 
 ~~~java
 CompletableFuture<String> task = new CompletableFuture<>();
@@ -600,115 +600,115 @@ List<String> events = new CopyOnWriteArrayList<>();
 CompletionStage<String> watched =
         observeCompletion("order.submit", task, events::add);
 
-// Task vẫn chưa hoàn tất: không được có final outcome.
+// Task is still pending: no final outcome may be emitted yet.
 require(events.isEmpty(), "premature completion event");
 
-// Test chủ động hoàn tất kết quả, không cần sleep.
+// Test drives completion directly, without sleeping.
 task.complete("DONE");
 
 require(events.equals(List.of("operation=order.submit outcome=success")),
         "wrong completion event");
 ~~~
 
-Kiểm thử tương tự với completeExceptionally() và cancellation theo contract. Việc CompletableFuture có thể thực hiện callback đồng bộ trên thread gọi complete() giúp test tránh dùng timer may rủi, nhưng handler thực vẫn phải xử lý trường hợp race giữa đăng ký callback và completion.
+Test similarly with completeExceptionally() and contract-defined cancellation. That CompletableFuture may run callbacks synchronously on the thread calling complete() spares tests from flaky timers, though production handlers must still handle races between callback registration and completion.
 
-Nếu API test trả completion stage phụ thuộc mà callback tạo thêm lỗi, cần assert liệu lỗi observer có bị cô lập hay làm hỏng dependent stage theo contract. Đối với event ghi bền vững, không đơn giản nuốt lỗi như telemetry best-effort.
+If the API returns a dependent stage where a failing callback could alter outcome, assert whether observer errors are isolated or fail the dependent stage per contract. For durable audit events, never swallow failures blindly like best-effort telemetry.
 
-## 21. Kiểm thử shared map/caches trong Aspect
+## 21. Testing shared maps/caches in Aspects
 
-Một aspect có thể giữ cache để nhớ policy decision, metadata của method, compiled pattern hoặc state rate-limiting.
+An aspect may cache policy decisions, method metadata, compiled patterns, or rate-limiting state.
 
-Cần phân biệt:
+Distinguish:
 
-**Immutable initialization:** tạo một map lúc khởi tạo rồi không thay đổi, công bố theo cách thread-safe. Đây thường là rủi ro thấp.
+**Immutable initialization:** build a map at startup, never mutate it, and publish safely. Usually low risk.
 
-**Concurrent read/write:** dùng một concurrent collection hoặc lock, nhưng phải xem lại invariant nhiều bước.
+**Concurrent read/write:** use a concurrent collection or lock, while reviewing multi-step invariants.
 
-**Cache theo principal/tenant:** key phải chứa đủ ngữ cảnh; cache từ user A không được trả kết quả ALLOW cho user B.
+**Per-principal/tenant caching:** keys must include full context; user A's cached ALLOW must never serve user B.
 
-**Expiry/eviction:** chỉ dùng một map không giới hạn gây memory leak; chính sách TTL và dung lượng phải rõ.
+**Expiry/eviction:** unbounded maps leak memory; TTL and capacity policies must be explicit.
 
-**Compute operation:** mapping function chạy bao nhiêu lần, có side effect không, có recursive update không? Dùng API theo contract thay vì giả định một lambda luôn được gọi đúng một lần dưới mọi hoàn cảnh.
+**Compute operations:** how many times does the mapping function run, does it have side effects, can it cause recursive updates? Use APIs per contract rather than assuming lambdas always execute exactly once in all conditions.
 
-Kiểm thử:
+Test:
 
-- Hai thread cùng đưa cùng key vào cache.
-- Hai thread dùng key khác nhau không chia sẻ nhầm value.
-- Cache invalidation và lookup xảy ra đồng thời.
-- Resource/permission thay đổi làm cache cũ không bị sử dụng trái policy.
-- Mapping function ném exception không để entry hỏng.
-- TTL được kiểm bằng fake clock, không bằng sleep.
-- Concurrent put không gây mất cấu trúc map hay exception ngoài contract.
+- Two threads inserting the same key concurrently.
+- Two threads with different keys never share wrong values.
+- Cache invalidation and lookup racing concurrently.
+- Resource/permission changes ensuring stale cache entries are not served against policy.
+- Mapping function throwing exceptions without leaving corrupted entries.
+- TTL verified with a fake clock, never sleep.
+- Concurrent puts causing no map corruption or uncontracted exceptions.
 
-Không cố thay domain transaction bằng một cache lock trong aspect. Invariant phải được bảo đảm tại điểm sở hữu dữ liệu nếu có tranh chấp đồng thời.
+Never replace domain transactions with aspect cache locks. Invariants belong at data ownership boundaries under concurrent contention.
 
-## 22. Rate limiter và semaphore: state chia sẻ có chủ đích
+## 22. Rate limiters and semaphores: intentionally shared state
 
-Rate limiter là ví dụ rõ ràng về state **phải** dùng chung theo một khóa nhất định. Nếu từng invocation tự tạo một limiter mới, tất cả lời gọi đều được cấp quota như chưa từng có request trước.
+Rate limiters are a clear case where state **must** be shared under a chosen key. If every invocation created a fresh limiter, every call would receive full quota as if no prior requests existed.
 
-Nhưng khóa chia sẻ phải đúng:
+Ensure the sharing key matches policy:
 
-- Theo service toàn cục?
-- Theo principal?
-- Theo tenant?
-- Theo resource/endpoint?
-- Theo node hay toàn cụm?
-- Theo cửa sổ thời gian nào?
+- Global per service?
+- Per principal?
+- Per tenant?
+- Per resource/endpoint?
+- Per node or cluster-wide?
+- Over which time window?
 
-Một semaphore đồng bộ có thể giới hạn số lời gọi đang hoạt động trong một tiến trình. Khi test, cần xác minh:
+A concurrency semaphore can cap active calls within a process. When testing, verify:
 
-1. Không quá N operations cùng giữ permit.
-2. Khi deny/timeout/acquire interrupted, không phát sinh permit giả.
-3. Sau khi target thành công hoặc ném lỗi, permit được trả đúng một lần.
-4. Với async, permit tồn tại đúng tới mốc task completion nếu quota là concurrency của task, không chỉ tới lúc method trả stage.
-5. Một lời gọi nested không bị deadlock do cố lấy lại permit theo cơ chế không reentrant, nếu thiết kế đó không cho phép.
+1. No more than N operations hold permits simultaneously.
+2. On deny/timeout/acquire interruption, no phantom permits are released.
+3. After target succeeds or throws, permits are released exactly once.
+4. For async, permits remain held until task completion if quota limits task concurrency, not just until method return of the stage.
+5. Nested calls do not deadlock trying to reacquire non-reentrant permits if design forbids reentrancy.
 
-Các assertion về số operations đồng thời có thể dùng AtomicInteger theo dõi active/maxActive và CountDownLatch để dừng worker ở critical section. Không dựa vào timestamp của các dòng log để đoán số worker đồng thời.
+Assertions on concurrent active operations can use AtomicInteger tracking active/maxActive and CountDownLatch pausing workers inside the critical section. Never infer concurrency counts from log timestamps.
 
-## 23. Testing concurrency không chỉ là test một counter
+## 23. Testing concurrency goes beyond testing a single counter
 
-Một ma trận kiểm thử thiết kế tốt:
+A well-designed test matrix:
 
-| Tình huống | Loại lỗi nhắm đến | Cách kiểm tra |
+| Scenario | Bug class targeted | How to test |
 | --- | --- | --- |
-| N advice invocation tăng shared counter | Lost update | Latch/barrier, assert total sau join |
-| Hai request với principal khác nhau | Cross-request contamination | Gọi chồng lấn, assert identity ở từng pha |
-| Hai task liên tiếp trên cùng worker | ThreadLocal leak | Single-thread executor, assert null ở task sau |
-| Scope lồng nhau | Restore sai | Assert principal của outer sau inner |
-| Advice target ném lỗi | Cleanup thiếu | Spy close, assert finally |
-| Shared map check-then-put | Race logic | Controlled interleaving/atomic API |
-| Metric observer được đăng ký hai lần | Semantic duplicate | Assert một final event/operation |
-| Retry nhiều attempt | Nhầm counter | Operation count 1, attempts N |
-| Future hoàn tất sau method return | Lifecycle lệch | Controlled future, assert không ghi sớm |
-| Callback hoàn tất song song | Double completion / race | Atomic guard hoặc event ownership test |
-| Multiple aspects cùng sửa shared state | Composition | Weaving integration test |
-| Một target phục vụ nhiều thread | Per-target không thread-safe | Shared object, concurrent calls |
-| Shared lock bị giữ khi observer lỗi | Deadlock/liveness | Timeout và spy release |
+| N advice invocations increment shared counter | Lost updates | Latches/barriers, assert total after join |
+| Two requests with different principals | Cross-request contamination | Overlapping calls, assert identity per phase |
+| Two sequential tasks on same worker | ThreadLocal leak | Single-thread executor, assert null on next task |
+| Nested scopes | Wrong restore | Assert outer principal after inner exits |
+| Advice target throws | Missing cleanup | Spy close, assert finally |
+| Shared map check-then-put | Logic race | Controlled interleaving/atomic API |
+| Metric observer registered twice | Semantic duplicate | Assert one final event/operation |
+| Multi-attempt retry | Conflated counters | Operation count 1, attempts N |
+| Future completes after method return | Lifecycle skew | Controlled future, assert no premature record |
+| Parallel completion callbacks | Double completion / race | Atomic guard or event ownership tests |
+| Multiple aspects mutating shared state | Composition | Weaving integration tests |
+| One target serving multiple threads | Per-target not thread-safe | Shared object, concurrent calls |
+| Shared lock held when observer throws | Deadlock/liveness | Timeout and spy release |
 | Config hot reload | Publication race | Immutable snapshot/atomic reference |
-| Task bị cancel/timeout | Cleanup sai lifecycle | Controlled cancellation và state assertions |
+| Task cancelled/timed out | Wrong lifecycle cleanup | Controlled cancellation and state assertions |
 
-Không nhất thiết có một test duy nhất kiểm tra toàn bộ bảng. Unit tests nhỏ giúp xác định chính xác nguyên nhân; integration tests kiểm chứng những giả định phụ thuộc wiring AOP.
+No single test must check the whole table. Small unit tests pinpoint causes; integration tests verify assumptions tied to AOP wiring.
 
-## 24. Tách kiểm thử logic và kiểm thử weaving
+## 24. Separating logic tests from weaving tests
 
-**Unit test logic advice** có thể gọi handler trực tiếp, truyền fake invocation, fake clock và fake metrics recorder. Phần này nên nhanh, xác định, không cần compiler/weaver hoặc agent chạy.
+**Advice logic unit tests** invoke handlers directly with fake invocations, fake clocks, and fake metric recorders. This layer should be fast and deterministic without running compilers/weavers or agents.
 
-**Integration test AOP** cần cơ chế interception thật để xác nhận:
+**AOP integration tests** require the real interception mechanism to verify:
 
-- Pointcut match đúng những join point.
-- Advice không chạy ở helper hoặc những đường không mong muốn.
-- Aspect instance được tạo theo model khai báo.
-- Nhiều thread thực sự đi qua cùng instance nếu đó là thiết kế.
-- Thứ tự advice với retry, transaction, authorization, tracing có hiệu lực.
-- Lời gọi trực tiếp/self-invocation có được instrument hay bỏ qua theo kiểu AOP được chọn.
-- Những aspect khác không cùng ghi một event trùng ngữ nghĩa.
-- Với async, observer được đặt tại đúng lifecycle boundary.
+- Pointcuts match the right join points.
+- Advice does not run on helpers or unintended paths.
+- Aspect instances follow the declared instantiation model.
+- Concurrent threads actually hit the same instance if designed that way.
+- Advice ordering across retry, transaction, authorization, and tracing takes effect.
+- Direct calls/self-invocations are instrumented or bypassed according to the chosen AOP style.
+- Other aspects do not emit semantically duplicate events.
+- For async, observers attach at the right lifecycle boundary.
 
-**End-to-end test** còn xác minh business side effects, quyền truy cập, dữ liệu lưu trữ và telemetry khi đi qua các tầng. Một unit test chứng minh AtomicInteger tăng đúng không chứng minh rằng pointcut bắt đúng operation hoặc toàn bộ pipeline metrics không scrape trùng.
+**End-to-end tests** further verify business side effects, permissions, persistence, and telemetry across layers. A unit test showing AtomicInteger increments accurately does not prove pointcuts match the operation or the metrics pipeline avoids double scraping.
 
-## 25. Không test bằng một global flag chống recursion
+## 25. Do not test with a global anti-recursion flag
 
-Một số advice tự kích hoạt lại khi ghi log hoặc gọi helper thuộc pointcut. Có người thêm:
+Some advice re-triggers itself when logging or calling helpers inside the pointcut. People sometimes add:
 
 ~~~text
 static boolean insideAdvice = false
@@ -719,184 +719,184 @@ else:
     finally insideAdvice = false
 ~~~
 
-Đây là giả mã của thiết kế **sai trong concurrency**: thread A đặt true có thể khiến thread B bỏ qua monitoring của một operation hoàn toàn độc lập.
+This pseudocode shows a **broken concurrent design**: thread A setting true causes thread B to skip monitoring on an entirely independent operation.
 
-Thay thế:
+Instead:
 
-- Thu hẹp pointcut để loại helper của instrumentation.
-- Dùng một reentrancy guard theo scope phù hợp, có cleanup trong finally.
-- Phân biệt nested business operations hợp lệ và self-recursion không mong muốn.
-- Kiểm thử hai threads đồng thời cùng qua advice; không để flag của A ảnh hưởng B.
-- Nếu context được truyền sang async task, dùng task-specific identity/scope phù hợp; ThreadLocal guard không tự di chuyển sang thread mới.
+- Narrow the pointcut to exclude instrumentation helpers.
+- Use an appropriately scoped reentrancy guard with cleanup in finally.
+- Distinguish valid nested business operations from unwanted self-recursion.
+- Test two concurrent threads entering advice together; never let A's flag silence B.
+- If context crosses to async tasks, use task-specific identity/scope; ThreadLocal guards do not travel across threads automatically.
 
-Một **ThreadLocal<Boolean>** cũng không phải “tất cả đã ổn”: nếu nó không được reset, pooled thread có thể bỏ qua những operation tiếp theo. Nếu guard chặn mọi nested invocation, nó có thể làm mất metric hợp lệ của use case con.
+Nor is a **ThreadLocal<Boolean>** a silver bullet: if unreset, pooled threads skip future operations. If a guard blocks all nested calls, it drops valid metrics for sub-use-cases.
 
-## 26. Khi concurrency bug nằm ngoài Aspect
+## 26. When concurrency bugs lie outside the Aspect
 
-Một request có thể bị đếm trùng hoặc ghi sai không phải do aspect state:
+Duplicate counts or corrupted logs do not always come from aspect state:
 
-- Hai collectors nhận cùng metric và dashboard cộng hai lần.
-- Retry trong nghiệp vụ thực thi nhiều attempts.
-- Message broker giao lại sự kiện nên có nhiều processing attempts thật.
-- Database transaction gặp race và trả kết quả sai bất chấp aspect thread-safe.
-- Một logger/appender chuyển cùng event qua hai pipeline.
-- Một component giữ mutable singleton context mà advice chỉ đọc.
-- Pointcut áp dụng nhiều lần do cấu hình instrumentation chồng lấn.
+- Two collectors ingest the same metric and dashboards sum both.
+- Business retries execute multiple attempts.
+- Message brokers redeliver events, causing real duplicate processing attempts.
+- Database transactions race and yield wrong outcomes despite thread-safe aspects.
+- A logger/appender routes the same event through two pipelines.
+- A component holds mutable singleton context that advice merely reads.
+- Pointcuts apply multiple times from overlapping instrumentation configs.
 
-Phương pháp điều tra:
+Investigation steps:
 
-1. Đặt điểm kiểm tra ngay ở handler/advice, xem số lần gọi và state.
-2. Xác định source event ID và semantic unit.
-3. Theo dõi event qua exporter, collector, storage, query.
-4. Kiểm tra những điểm shared mutable state khác trong đường gọi.
-5. Tách lỗi race thực khỏi sự kiện hợp lệ do retry, fan-out hoặc nested operations.
+1. Place a probe right at the handler/advice to inspect call counts and state.
+2. Identify source event IDs and semantic units.
+3. Trace events across exporter, collector, storage, and queries.
+4. Check other shared mutable state along the call path.
+5. Separate real race bugs from legitimate retry, fan-out, or nested operation events.
 
-Không sửa một counter bằng synchronized rồi kết luận mọi vấn đề quan sát đã hết. Thread safety và đo đúng đơn vị là hai tiêu chí độc lập.
+Do not slap synchronized on a counter and assume every observed anomaly is solved. Thread safety and unit-of-measurement accuracy are independent criteria.
 
-## 27. Một thử nghiệm stress bổ sung
+## 27. Complementary stress testing
 
-Sau những test điều phối deterministic, có thể chạy **stress test**:
+After deterministic coordinated tests, run **stress tests**:
 
-- Cố định số thread và số operation trên mỗi thread.
-- Đồng bộ thời điểm bắt đầu bằng latch/barrier.
-- Ghi tổng số proceed và business completions.
-- Chạy nhiều vòng với các mức concurrency khác nhau.
-- Thử xen kẽ nested calls, exception, cancellation và timeout.
-- Assert trạng thái sau khi toàn bộ workers hoàn tất; kiểm tra liveness bằng deadline.
-- Chẩn đoán khi fail bằng operation ID và event record ít dữ liệu, không log secrets.
+- Fix thread counts and operations per thread.
+- Synchronize start times with latches/barriers.
+- Record total proceed counts and business completions.
+- Run multiple rounds at varied concurrency levels.
+- Mix nested calls, exceptions, cancellations, and timeouts.
+- Assert final state once all workers finish; enforce liveness via deadlines.
+- Diagnose failures via operation IDs and compact event records without logging secrets.
 
-Stress test có giá trị khám phá interleavings chưa nghĩ tới; **pass không phải bằng chứng không có data race**. Review code, primitive đồng bộ, kiểm thử deterministic và phân tích concurrency thích hợp đều cần thiết. Nếu test fail không ổn định, cố tái tạo lịch gây lỗi thay vì tăng sleep một cách tùy ý.
+Stress tests help uncover unexpected interleavings; **passing is not proof of race-freedom**. Code review, proper synchronization primitives, deterministic tests, and concurrency analysis all matter. If tests flake, reproduce the failing schedule instead of blindly increasing sleep durations.
 
-## 28. Những sai lầm và cách sửa
+## 28. Common mistakes and fixes
 
-### Sai lầm 1: “Aspect singleton nên mọi biến trong nó đều có thể dùng chung”
+### Mistake 1: "It's a singleton aspect, so all fields can be shared"
 
-**Sai:** Một singleton aspect có thể chứa configuration chung, nhưng currentUser/startTime riêng cho invocation không nên là shared field. Dùng local variables hoặc context có scope đúng.
+**Wrong:** singleton aspects can share config, but invocation-specific currentUser/startTime must never be shared fields. Use local variables or scoped contexts.
 
-### Sai lầm 2: “Thêm volatile là count++ thread-safe”
+### Mistake 2: "Adding volatile makes count++ thread-safe"
 
-**Sai:** volatile không biến read-modify-write thành atomic operation. Dùng AtomicInteger, LongAdder theo mục tiêu hoặc synchronized/lock.
+**Wrong:** volatile does not make read-modify-write atomic. Use AtomicInteger, LongAdder per goal, or synchronized/locks.
 
-### Sai lầm 3: “Dùng ConcurrentHashMap là mọi check-then-act đã nguyên tử”
+### Mistake 3: "ConcurrentHashMap makes every check-then-act atomic"
 
-**Sai:** các chuỗi thao tác cần API atomic hoặc lock bảo vệ invariant. Test theo các interleavings có thể xảy ra.
+**Wrong:** compound sequences need atomic APIs or locks guarding invariants. Test across risky interleavings.
 
-### Sai lầm 4: “ThreadLocal tự xóa khi request kết thúc”
+### Mistake 4: "ThreadLocal clears itself when a request finishes"
 
-**Sai:** worker pool tái sử dụng thread. Cần restore/remove trong finally, kiểm thử với một executor cùng worker.
+**Wrong:** worker pools reuse threads. Restore/remove in finally, and test with a single-worker executor.
 
-### Sai lầm 5: “ThreadLocal tự truyền sang Future”
+### Mistake 5: "ThreadLocal propagates automatically into Futures"
 
-**Sai:** executor có thread riêng. Truyền context của task một cách tường minh và kiểm tra expiry/reauthorization khi cần.
+**Wrong:** executors have separate threads. Pass task context explicitly and revalidate expiry/permissions when needed.
 
-### Sai lầm 6: “Một bài test dùng sleep đã chứng minh không có race”
+### Mistake 6: "A test using sleep proved there is no race"
 
-**Sai:** sleep không điều phối thứ tự. Dùng latch/barrier và assert qua synchronization.
+**Wrong:** sleep does not coordinate execution order. Use latches/barriers and synchronized assertions.
 
-### Sai lầm 7: “Aspect pertarget có nghĩa mỗi request một instance”
+### Mistake 7: "A pertarget aspect means one instance per request"
 
-**Sai:** target object có thể là singleton phục vụ nhiều request; field pertarget vẫn cần thread-safe nếu mutable.
+**Wrong:** target objects can be singletons serving many requests; pertarget mutable fields still need thread safety.
 
-### Sai lầm 8: “Count bằng số request là đủ”
+### Mistake 8: "Checking count == request count is enough"
 
-**Sai:** một request có thể sinh nhiều operations; một operation có retry attempts. Phải định nghĩa semantic unit trước.
+**Wrong:** one request can spawn many operations; one operation can have retry attempts. Define semantic units first.
 
-### Sai lầm 9: “Chỉ cần unit test handler”
+### Mistake 9: "Handler unit tests alone are enough"
 
-**Sai:** pointcut hoặc weaving có thể sai; cần integration test cho instance lifetime, match và composition.
+**Wrong:** pointcuts or weaving may be wrong; add integration tests for instance lifetimes, matching, and composition.
 
-### Sai lầm 10: “Một lock quanh toàn advice sẽ an toàn”
+### Mistake 10: "Wrapping the whole advice in a lock makes it safe"
 
-**Không chắc:** lock rộng gây contention, deadlock khi nested/reentrant hoặc giữ qua blocking I/O. Lock chỉ bảo vệ những invariants cần thiết trong scope được thiết kế.
+**Uncertain:** coarse locks hurt contention, deadlock on nested/reentrant calls, or block across I/O. Lock only required invariants within designed scopes.
 
-### Sai lầm 11: “Task timeout là đã cleanup xong”
+### Mistake 11: "Task timeout means cleanup is finished"
 
-**Sai:** wrapper có thể timeout trong khi worker vẫn chạy. Resource ownership phải theo task lifecycle thật.
+**Wrong:** wrappers may time out while workers keep running. Resource ownership must follow true task lifecycles.
 
-### Sai lầm 12: “Logger không thể gây race”
+### Mistake 12: "Loggers cannot cause races"
 
-**Sai:** mutable event objects, context fields và callbacks có thể race; logger có thể giữ tham chiếu vào object mutable để serialize về sau. Gửi immutable snapshot và có schema/redaction.
+**Wrong:** mutable event objects, context fields, and callbacks can race; async loggers may retain mutable references for deferred serialization. Emit immutable snapshots with schema/redaction.
 
-## 29. Quy trình triển khai bài kiểm thử concurrency cho một Aspect
+## 29. Workflow for implementing concurrency tests for an Aspect
 
-**Bước 1 — Kiểm kê state.** Liệt kê mọi field của aspect, các dependency mutable, static state, ThreadLocal, cache, metric recorder và scope.
+**Step 1 — Inventory state.** List every aspect field, mutable dependency, static state, ThreadLocal, cache, metric recorder, and scope.
 
-**Bước 2 — Xác định ownership.** State thuộc toàn bộ process, target object, một operation, một attempt hay task? Có bao nhiêu thread cùng đọc/ghi?
+**Step 2 — Determine ownership.** Does state belong to the whole process, target object, operation, attempt, or task? How many threads read/write concurrently?
 
-**Bước 3 — Viết invariant.** Ví dụ: “mỗi operation hoàn tất tăng counter đúng một lần”, “không invocation nào quan sát principal khác”, “mọi scope mở đều được đóng đúng chỗ”.
+**Step 3 — Write invariants.** E.g., "each completed operation increments the counter once", "no invocation sees another's principal", "every opened scope closes cleanly".
 
-**Bước 4 — Chọn primitive.** Immutable snapshots, atomic counter, synchronized/lock, concurrent map hoặc task context theo từng invariant.
+**Step 4 — Choose primitives.** Immutable snapshots, atomic counters, synchronized/locks, concurrent maps, or task contexts matched to each invariant.
 
-**Bước 5 — Tạo seam test.** Handler độc lập với weaver, fake invocation, fake clock, event sink và executor/latch điều khiển được.
+**Step 5 — Build test seams.** Weaver-independent handlers, fake invocations, fake clocks, event sinks, and controllable executors/latches.
 
-**Bước 6 — Kiểm tra đường success và failure.** Target trả bình thường, ném lỗi, callback thất bại, observer lỗi, authorization DENY, retry và cancellation.
+**Step 6 — Test success and failure paths.** Normal returns, thrown exceptions, callback failures, observer errors, authorization DENY, retries, and cancellations.
 
-**Bước 7 — Điều phối race.** Buộc các interleavings rủi ro tại điểm read/write hoặc critical section; không dựa vào sleep.
+**Step 7 — Coordinate races.** Force risky interleavings at reads/writes or critical sections without sleeping.
 
-**Bước 8 — Kiểm tra state sau kết thúc.** Dùng join/Future/get và những assertion trên counter, event count, context, resource cleanup.
+**Step 8 — Verify post-completion state.** Use join/Future/get and assert counters, event counts, contexts, and resource cleanup.
 
-**Bước 9 — Kiểm thử runtime AOP.** Với weaving/proxy thật, xác minh các lời gọi đồng thời cùng dùng đúng aspect instance và pointcut.
+**Step 9 — Test real AOP runtime.** With real weaving/proxies, confirm concurrent calls hit the intended aspect instances and pointcuts.
 
-**Bước 10 — Stress và theo dõi.** Thử tải đại diện, quan sát throughput/latency/contention và memory leak; giữ test deterministic thành regression test.
+**Step 10 — Stress and monitor.** Run representative loads, observe throughput/latency/contention and memory leaks; preserve deterministic reproducers as regression tests.
 
-## 30. Bài tập tự kiểm tra
+## 30. Self-check exercises
 
-**Câu 1:** Một aspect dùng singleton scope, field int total và advice gọi total++. Hai lời gọi concurrent có chắc tổng tăng 2 không?
+**Q1:** An aspect uses singleton scope, an `int total` field, and advice runs `total++`. Will two concurrent calls always raise total by 2?
 
-**Đáp án:** Không. total++ không nguyên tử; có thể lost update. Dùng primitive phù hợp và test interleaving.
+**Answer:** No. `total++` is non-atomic; lost updates can occur. Use an appropriate primitive and test interleavings.
 
-**Câu 2:** Đổi total sang volatile int có đủ không?
+**Q2:** Is changing `total` to `volatile int` sufficient?
 
-**Đáp án:** Không. volatile không tự biến thao tác tăng thành atomic.
+**Answer:** No. `volatile` does not make increments atomic.
 
-**Câu 3:** Dùng AtomicInteger đã ngăn mọi hình thức đo trùng chưa?
+**Q3:** Does using `AtomicInteger` prevent all forms of double counting?
 
-**Đáp án:** Chưa. Nếu hai aspect đều phát cùng completion event cho một operation, cả hai increment có thể an toàn nhưng số đo vẫn sai gấp đôi.
+**Answer:** Not yet. If two aspects emit the same completion event for one operation, both increments are thread-safe yet the total is still doubled.
 
-**Câu 4:** Tại sao test hai task liên tiếp trong cùng một single-thread executor hữu ích?
+**Q4:** Why is testing two sequential tasks on a single-thread executor useful?
 
-**Đáp án:** Nó phát hiện ThreadLocal không được cleanup và rò context giữa hai task dù không chạy đồng thời.
+**Answer:** It catches uncleaned ThreadLocals leaking context between tasks even without concurrent overlap.
 
-**Câu 5:** Một aspect pertarget có field lastUser. Service target là singleton. Có an toàn không?
+**Q5:** A pertarget aspect holds field `lastUser`. The target service is a singleton. Is it thread-safe?
 
-**Đáp án:** Không mặc nhiên. Một target dùng chung có thể khiến lastUser bị nhiều caller ghi đè.
+**Answer:** Not automatically. A shared target lets concurrent callers overwrite `lastUser`.
 
-**Câu 6:** Một span scope kết thúc ở method return nhưng work còn chạy trong Future. Điều gì sai?
+**Q6:** A span scope closes at method return while work keeps running in a Future. What is wrong?
 
-**Đáp án:** Phạm vi đo không còn biểu diễn lifecycle của work; nếu muốn đo work phải dùng completion/task observer với context và cleanup phù hợp.
+**Answer:** Measurement scope no longer reflects work lifecycle; to measure work, use completion/task observers with proper context and cleanup.
 
-**Câu 7:** Vì sao LongAdder.sum() giữa những increment đang chạy không luôn là một snapshot nguyên tử?
+**Q7:** Why isn't `LongAdder.sum()` mid-increment always an atomic snapshot?
 
-**Đáp án:** Các ô cộng dồn có thể được đọc tại những thời điểm khác nhau; API tối ưu tranh chấp hơn là tính linearizable của mọi lần đọc tổng giữa concurrency.
+**Answer:** Internal cells may be read at different instants; the API prioritizes reducing contention over linearizable mid-flight total reads.
 
-**Câu 8:** Test handler đúng có chứng minh pointcut áp dụng đúng method không?
+**Q8:** Does passing handler unit tests prove the pointcut matches the right methods?
 
-**Đáp án:** Không. Cần một integration test có cơ chế AOP thật để xác minh match, binding và instantiation.
+**Answer:** No. Integration tests with real AOP are required to confirm matching, binding, and instantiation.
 
-## 31. Checklist QA trước khi triển khai
+## 31. Pre-deployment QA checklist
 
-- [ ] Đã xác định mọi state mutable mà advice đọc/ghi.
-- [ ] Mỗi state có ownership và lifecycle rõ.
-- [ ] Singleton/per-object/per-flow model được hiểu theo thực tế, không theo suy đoán.
-- [ ] Shared counters dùng atomic/lock phù hợp, không dùng volatile++.
-- [ ] Các invariants nhiều trường được cập nhật/đọc nhất quán.
-- [ ] Immutable configuration được công bố an toàn giữa các threads.
-- [ ] Không có currentUser/correlationId riêng invocation trong shared field.
-- [ ] ThreadLocal được restore/remove trong finally; nested scope đã có test.
-- [ ] Executor reuse và async context propagation đã được kiểm chứng.
-- [ ] Đồng thời không làm thay đổi số lần proceed ngoài policy.
-- [ ] Retry/attempt và operation metric phân biệt rõ, không đo trùng.
-- [ ] Timing dùng clock đơn điệu, không dùng sleep để đồng bộ test.
-- [ ] Latches/barriers/Futures được quản lý đúng, test có phương án timeout nếu treo.
-- [ ] Cancellation và callback exception có semantics được kiểm thử.
-- [ ] Cache/key/TTL/tenant isolation được bảo vệ.
-- [ ] Scope và permit được release đúng số lần, không giữ tài nguyên quá lifecycle.
-- [ ] Pointcut, precedence và model tạo aspect được test bằng AOP integration.
-- [ ] Stress tests bổ sung nhưng không thay deterministic tests.
-- [ ] Event/log không chứa credentials, không giữ mutable request object về sau.
+- [ ] All mutable state read/written by advice identified.
+- [ ] Each state has clear ownership and lifecycle.
+- [ ] Singleton/per-object/per-flow model verified factually rather than guessed.
+- [ ] Shared counters use atomic/locking primitives, never `volatile++`.
+- [ ] Multi-field invariants updated and read consistently.
+- [ ] Immutable configuration published safely across threads.
+- [ ] No per-invocation currentUser/correlationId stored in shared fields.
+- [ ] ThreadLocals restored/removed in finally; nested scopes tested.
+- [ ] Executor reuse and async context propagation verified.
+- [ ] Concurrency does not alter proceed counts outside policy.
+- [ ] Retry/attempt and operation metrics separated without double counting.
+- [ ] Timing uses monotonic clocks; no sleep used for test synchronization.
+- [ ] Latches/barriers/Futures managed cleanly; tests use timeouts against hangs.
+- [ ] Cancellation and callback exception semantics tested.
+- [ ] Cache keys, TTL, and tenant isolation protected.
+- [ ] Scopes and permits released the exact number of times without outliving lifecycles.
+- [ ] Pointcuts, precedence, and instantiation models verified via AOP integration tests.
+- [ ] Stress tests complement—never replace—deterministic tests.
+- [ ] Events/logs omit credentials and do not retain mutable request objects.
 
-## 32. Kết luận
+## 32. Conclusion
 
-**Aspect dùng chung không đồng nghĩa trạng thái nào cũng nên dùng chung.** Bộ đếm và registry có thể chia sẻ khi được bảo vệ bởi primitive phù hợp; identity, timestamp, outcome và scope của một invocation cần được cô lập theo đúng lifecycle. Nhiều lỗi xuất hiện không chỉ khi hai thread thực sự chạy cùng lúc, mà còn khi nested calls ghi đè field hoặc worker thread tái sử dụng ThreadLocal chưa cleanup.
+**A shared aspect does not mean every piece of state should be shared.** Counters and registries can be shared when protected by proper primitives; per-invocation identity, timestamps, outcomes, and scopes must stay isolated to their lifecycles. Many bugs surface not only when two threads overlap in parallel, but also when nested calls overwrite fields or pooled worker threads reuse uncleaned ThreadLocals.
 
-Một chiến lược kiểm thử vững chắc kết hợp **unit test handler với fake dependencies**, **lịch đồng thời điều khiển bằng latch/barrier**, **kiểm thử cleanup và async completion**, cùng **integration test weaving/pointcut/instance scope**. Kết quả cuối không chỉ là số counter đúng: mỗi operation phải được ghi nhận với **đúng ngữ nghĩa, đúng chủ sở hữu state và đúng ranh giới thực thi**.
+A solid test strategy pairs **handler unit tests with fake dependencies**, **latch/barrier-coordinated concurrent schedules**, **cleanup and async completion tests**, and **weaving/pointcut/instance-scope integration tests**. The goal goes beyond accurate counters: every operation must be recorded with **accurate semantics, clear state ownership, and exact execution boundaries**.

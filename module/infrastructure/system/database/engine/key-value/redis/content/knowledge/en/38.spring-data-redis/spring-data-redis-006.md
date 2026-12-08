@@ -1,89 +1,89 @@
-# Thực thi script, pipeline và giao dịch với SessionCallback
+# Executing Scripts, Pipelines, and Transactions with SessionCallback
 
-## Mục tiêu và phạm vi
+## Objectives and Scope
 
-Trong chương **Spring Data Redis**, bài này phân biệt ba công cụ thường bị dùng lẫn nhau:
+Within the **Spring Data Redis** chapter, this lesson distinguishes three tools that are frequently confused:
 
-- **Script:** thực thi logic gần dữ liệu, có thể đọc rồi quyết định ghi trong một lần thực thi không bị client khác xen vào.
-- **Pipeline:** gửi nhiều lệnh mà không chờ phản hồi từng lệnh để giảm chi phí round trip và I/O.
-- **Transaction Redis:** xếp lệnh sau `MULTI`, rồi thực thi bằng `EXEC` theo semantics Redis.
+- **Script:** executes logic close to the data, able to read and decide writes within a single execution without interleaving from other clients.
+- **Pipeline:** sends multiple commands without waiting for each individual reply to reduce network round trips and I/O overhead.
+- **Redis Transaction:** queues commands after `MULTI`, then executes them on `EXEC` according to Redis semantics.
 
-`SessionCallback` là công cụ của Spring để giữ các thao tác trong cùng một session/connection phù hợp. Nó không tự biến mọi đoạn Java bên trong thành transaction.
+`SessionCallback` is Spring's mechanism for keeping operations within the same session/connection where appropriate. It does not automatically turn arbitrary Java code inside it into a transaction.
 
-Sau bài học, bạn có thể chọn công cụ theo yêu cầu, dùng `RedisScript`, thu kết quả pipeline, tổ chức `MULTI/EXEC` với `SessionCallback`, và xử lý lỗi mà không giả định Redis có rollback giống relational database.
+After this lesson, you will be able to select the right tool for your requirement, use `RedisScript`, collect pipeline results, structure `MULTI/EXEC` with `SessionCallback`, and handle errors without assuming Redis rolls back like a relational database.
 
-Ví dụ dùng Java 17 trở lên và **Spring Data Redis 3.5.x** làm mốc API. Giả định đã có `StringRedisTemplate` được cấu hình với factory phù hợp. Trong dự án Spring Boot 3.5.x, có thể dùng `spring-boot-starter-data-redis` và giữ phiên bản theo bộ dependency được Boot quản lý. Các ví dụ nhằm thực hành trên namespace riêng, không yêu cầu sửa dữ liệu thật.
+Examples use Java 17 or later and **Spring Data Redis 3.5.x** as the API baseline. Assume a `StringRedisTemplate` configured with an appropriate factory. In a Spring Boot 3.5.x project, use `spring-boot-starter-data-redis` and keep versions managed by Boot's dependency alignment. Examples are meant for practice in an isolated namespace without altering production data.
 
-## 1. Chọn theo yêu cầu thay vì theo tên gọi
+## 1. Choose by Requirement Rather Than Name
 
-| Nhu cầu | Công cụ nên xét trước |
+| Requirement | Tool to Evaluate First |
 |---|---|
-| Một thao tác Redis đã đáp ứng trực tiếp | Dùng lệnh đó, chẳng hạn SET kèm TTL hoặc HSET nhiều field |
-| Nhiều lệnh độc lập, cần giảm thời gian chờ mạng | Pipeline |
-| Một nhóm lệnh phải thực thi không xen kẽ khi EXEC | MULTI/EXEC |
-| Đọc trạng thái rồi quyết định cập nhật ngay tại Redis | Script hoặc WATCH với transaction lạc quan |
-| Nhiều lời gọi Spring cần cùng một session | SessionCallback |
-| Redis và database khác phải cùng commit | Cần thiết kế phối hợp ở cấp hệ thống; các công cụ trên không tự tạo distributed transaction |
+| A single Redis operation already meets the need directly | Use that command directly, such as `SET` with TTL or `HSET` with multiple fields |
+| Multiple independent commands needing fewer network waits | Pipeline |
+| A group of commands that must execute without interleaving at `EXEC` | `MULTI`/`EXEC` |
+| Read state and immediately decide an update inside Redis | Script, or `WATCH` with optimistic transaction |
+| Multiple Spring template calls requiring the same session | `SessionCallback` |
+| Redis and another database must commit together | System-level coordination design; none of these tools creates a distributed transaction |
 
-So sánh các thuộc tính:
+Comparing properties:
 
-| Thuộc tính | SessionCallback thuần | Pipeline | MULTI/EXEC | Script |
+| Property | Plain `SessionCallback` | Pipeline | `MULTI`/`EXEC` | Script |
 |---|---|---|---|---|
-| Giữ phạm vi connection Spring | Có theo hợp đồng callback | Có qua cơ chế thực thi tương ứng | Cần bảo đảm, thường dùng SessionCallback | Template xử lý lần thực thi |
-| Giảm chờ từng phản hồi | Không tự động | Có | Có thể xếp nhiều lệnh, nhưng mục tiêu chính là transaction | Giảm các round trip của logic được đưa lên server |
-| Có thể rẽ nhánh theo dữ liệu Redis ngay trong cùng thao tác | Không tự bảo vệ khỏi race | Không khi chưa có phản hồi | Không rẽ nhánh Java theo kết quả đang QUEUED | Có trong script |
-| Không bị client khác xen giữa toàn bộ logic thực thi | Không | Không | Trong giai đoạn thực thi EXEC | Trong lần thực thi script |
-| Rollback các ghi đã thực hiện khi có lỗi runtime | Không | Không | Không theo mô hình rollback của relational DB | Không tự rollback các lệnh đã ghi trước lỗi |
+| Preserves Spring connection scope | Yes, per callback contract | Yes, via pipeline execution mechanism | Must be ensured; usually via `SessionCallback` | Template handles single execution |
+| Reduces waiting per response | Not automatically | Yes | Can batch commands, though primary goal is transaction | Reduces round trips for server-side logic |
+| Branch on Redis data within the same operation | Does not prevent races automatically | No while responses are unread | Cannot branch in Java on `QUEUED` commands | Yes, inside the script |
+| Isolated from interleaving clients across the logic | No | No | During `EXEC` execution | During script execution |
+| Rolls back prior writes on runtime error | No | No | Not like relational DB rollback | Does not roll back commands written before the error |
 
-Các semantics nền được mô tả tại [Redis pipelining](https://redis.io/docs/latest/develop/using-commands/pipelining/), [Redis transactions](https://redis.io/docs/latest/develop/using-commands/transactions/) và [Lua scripting](https://redis.io/docs/latest/develop/programmability/eval-intro/).
+Underlying semantics are documented in [Redis pipelining](https://redis.io/docs/latest/develop/using-commands/pipelining/), [Redis transactions](https://redis.io/docs/latest/develop/using-commands/transactions/), and [Lua scripting](https://redis.io/docs/latest/develop/programmability/eval-intro/).
 
-## 2. SessionCallback cung cấp điều gì?
+## 2. What Does SessionCallback Provide?
 
-### 2.1. Cùng session, không phải tự nguyên tử
+### 2.1. Same Session, Not Automatic Atomicity
 
 ```java
 List<Object> result = template.execute(new SessionCallback<List<Object>>() {
     @Override
     public <K, V> List<Object> execute(RedisOperations<K, V> operations) {
-        // Các thao tác qua session này được liên kết cùng connection phù hợp.
+        // Operations through this session are bound to the appropriate connection.
         return List.of();
     }
 });
 ```
 
-Đoạn trên chưa gọi `MULTI`, chưa mở pipeline và không có script. Client khác vẫn có thể thực hiện thao tác giữa những lệnh Redis riêng lẻ trong callback.
+This snippet has not called `MULTI`, opened a pipeline, or run a script. Other clients can still interleave commands between individual Redis calls inside the callback.
 
-`SessionCallback` hữu ích khi một protocol nhiều bước cần giữ trạng thái cùng connection, như `WATCH`, `MULTI`, `EXEC`, `DISCARD` và `UNWATCH`. Hợp đồng API được mô tả tại [SessionCallback 3.5](https://docs.spring.io/spring-data/redis/docs/3.5.0/api/org/springframework/data/redis/core/SessionCallback.html).
+`SessionCallback` is useful when a multi-step protocol must hold connection-scoped state, such as `WATCH`, `MULTI`, `EXEC`, `DISCARD`, and `UNWATCH`. The API contract is documented in [SessionCallback 3.5](https://docs.spring.io/spring-data/redis/docs/3.5.0/api/org/springframework/data/redis/core/SessionCallback.html).
 
-### 2.2. Dùng operations được cấp, không trộn đường truy cập tùy tiện
+### 2.2. Use the Provided Operations; Never Mix Access Paths Arbitrarily
 
-Trong callback, dùng `RedisOperations` được cấp cho các thao tác liên quan. Không lấy một factory khác, native connection khác hoặc template trỏ sang cụm khác rồi giả định chúng vẫn thuộc cùng transaction.
+Inside the callback, use the supplied `RedisOperations` for the related calls. Do not pull a different factory, another native connection, or a template pointing to another cluster and expect them to belong to the same transaction.
 
-Cũng không chuyển một phần callback sang thread khác mà kỳ vọng connection binding theo thread của Spring tự đi theo. Giữ phạm vi session ngắn, rõ ràng và đồng bộ theo mô hình imperative của API này.
+Likewise, do not offload part of the callback onto another thread and expect Spring's thread-bound connection binding to follow automatically. Keep the session scope short, explicit, and synchronous per this imperative API's model.
 
-### 2.3. RedisCallback khác SessionCallback
+### 2.3. RedisCallback vs. SessionCallback
 
-- `RedisCallback` nhận `RedisConnection`, thuận tiện cho command thấp và dữ liệu byte.
-- `SessionCallback` nhận `RedisOperations<K,V>`, cho phép dùng thao tác template trong cùng session.
+- `RedisCallback` receives a `RedisConnection`, suited for low-level commands and raw bytes.
+- `SessionCallback` receives `RedisOperations<K,V>`, allowing high-level template operations within the same session.
 
-Cả hai cần ownership tài nguyên rõ. Connection được template cấp cho callback không nên tự đóng hoặc giữ lại dùng sau callback. Khi dùng template đã cấu hình serializer, phải hiểu command thấp vẫn có thể nhận byte trực tiếp.
+Both require clear resource ownership. Connections supplied to a callback must never be closed manually or retained for use after the callback returns. Even on a template with configured serializers, low-level commands may still expect raw bytes directly.
 
-## 3. Script: đọc và cập nhật có điều kiện ở server
+## 3. Scripts: Conditional Read-and-Update on the Server
 
-### 3.1. Vì sao GET rồi DEL ở Java có race?
+### 3.1. Why GET Followed by DEL in Java Has a Race Condition
 
-Giả sử một key chứa owner token của một lease. Worker A chỉ được xóa khi key vẫn chứa token của A.
+Suppose a key stores a lease owner token. Worker A may delete the key only if it still holds A's token.
 
 ```text
 A GET lock -> token-A
-lease của A hết hạn
-B tạo lock -> token-B
+A's lease expires
+B acquires lock -> token-B
 A DEL lock
 ```
 
-Nếu A kiểm tra rồi xóa bằng hai lệnh độc lập, A có thể xóa quyền của B. Pipeline hai lệnh đó không sửa được race vì nó không bảo đảm một vùng logic nguyên tử và Java cũng chưa có phản hồi GET để rẽ nhánh khi đang enqueue.
+If A checks and deletes using two separate commands, A can delete B's lock. Pipelining those two commands does not fix the race because pipelining provides no atomic logic region and Java does not even have the `GET` reply yet while enqueueing.
 
-### 3.2. Script compare-and-delete
+### 3.2. Compare-and-Delete Script
 
 Lua:
 
@@ -94,9 +94,9 @@ end
 return 0
 ```
 
-Script so sánh và xóa trong một lần thực thi, không cho client khác xen giữa phần kiểm tra và thao tác xóa. Ví dụ này chỉ minh họa giải phóng theo owner token; nó không tự giải quyết việc worker cũ tiếp tục tác động sau khi lease hết hạn.
+The script compares and deletes within a single execution, preventing other clients from interleaving between the check and the delete. This example only illustrates owner-token release; it does not solve an expired worker continuing downstream actions after its lease lapsed.
 
-### 3.3. Khai báo RedisScript dùng lại
+### 3.3. Declaring a Reusable RedisScript
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -151,70 +151,70 @@ public class LeaseReleaseService {
 }
 ```
 
-Ví dụ giả định chỉ có một bean script Long phù hợp để inject. Nếu ứng dụng có nhiều script cùng kiểu, dùng tên bean và `@Qualifier` rõ ràng.
+This example assumes only one matching `Long` script bean exists for injection. If an application defines multiple scripts with the same result type, use explicit bean names and `@Qualifier`.
 
-Trong lần thực thi thông thường, kết quả `1` nghĩa là đã xóa, `0` nghĩa là điều kiện không đạt hoặc không có key phù hợp. Lỗi kết nối hoặc lỗi kiểu dữ liệu cần được xử lý riêng, không biến thành “không phải owner” một cách im lặng.
+In normal execution, `1` means deleted, and `0` means the condition failed or no matching key existed. Connection errors or wrong-type errors must be handled separately rather than silently mapped to "not the owner."
 
-### 3.4. KEYS, ARGV và serializer
+### 3.4. KEYS, ARGV, and Serializers
 
-- `KEYS` chứa tên key mà script truy cập.
-- `ARGV` chứa dữ liệu đầu vào như token, giới hạn hoặc giá trị mới.
-- Không nối token hoặc đầu vào người dùng vào source Lua.
-- Khai báo các key qua danh sách keys; không lén suy ra một loạt key không được truyền trong ARGV rồi truy cập như thể chúng đã được khai báo.
+- `KEYS` holds the key names the script accesses.
+- `ARGV` holds input parameters such as tokens, limits, or new values.
+- Never concatenate tokens or user inputs directly into Lua source code.
+- Pass accessed keys through the `keys` list; do not sneak undeclared key names in via `ARGV` and access them as if declared.
 
-`StringRedisTemplate` dùng hợp đồng String thuận tiện cho ví dụ. Nếu dùng `RedisTemplate<String, Object>` với serializer khác, token có thể được mã hóa thành byte khác với chuỗi Lua đang kỳ vọng. Cần đối chiếu key serializer, argument serializer và result type.
+`StringRedisTemplate` uses a String contract convenient for this example. With `RedisTemplate<String, Object>` and another serializer, a token might serialize into bytes that differ from what Lua string comparison expects. Align key serializers, argument serializers, and result types.
 
-Spring cung cấp overload để điều khiển serializer của script. Các kết quả `Long`, `Boolean`, `List` hoặc kiểu giá trị được deserialize phải phù hợp kết quả Lua. Xem [Spring Data Redis scripting](https://docs.spring.io/spring-data/redis/reference/3.5/redis/scripting.html).
+Spring provides overloads to customize script serializers. Result types (`Long`, `Boolean`, `List`, or deserialized values) must match what Lua returns. See [Spring Data Redis scripting](https://docs.spring.io/spring-data/redis/reference/3.5/redis/scripting.html).
 
-## 4. Cache script, lỗi script và ngân sách thực thi
+## 4. Script Caching, Script Errors, and Execution Budgets
 
-### 4.1. EVALSHA và fallback
+### 4.1. EVALSHA and Fallback
 
-Executor mặc định của Spring Data Redis cố dùng `EVALSHA`, rồi fallback `EVAL` khi script chưa có trong cache server. Dùng một `DefaultRedisScript` bean dùng lại giúp tránh tính SHA lặp lại không cần thiết ở mỗi lần gọi.
+Spring Data Redis's default executor attempts `EVALSHA` and falls back to `EVAL` when the script is absent from the server's script cache. Reusing a `DefaultRedisScript` bean avoids recomputing the SHA hash unnecessarily on each call.
 
-Cache script không phải dữ liệu nghiệp vụ bền mà ứng dụng có thể mặc định luôn tồn tại. Sau thay đổi node, restart hoặc điều kiện quản lý cache tương ứng, cần xử lý trường hợp script chưa có. Xem [Spring scripting](https://docs.spring.io/spring-data/redis/reference/3.5/redis/scripting.html).
+The server script cache is not durable business data that applications can assume always persists. After node replacements, restarts, or script-cache flushes, expect the server to report missing cached scripts. See [Spring scripting](https://docs.spring.io/spring-data/redis/reference/3.5/redis/scripting.html).
 
-Khi script chạy trong pipeline hoặc transaction đang queue, executor 3.5 dùng đường EVAL theo triển khai mặc định và trả kết quả tạm thời để kết quả thực xuất hiện ở lần thu kết quả sau. Không tự viết nhánh `EVALSHA -> chờ NOSCRIPT -> EVAL` bằng Java trong lúc chưa thu phản hồi pipeline. Tham chiếu [DefaultScriptExecutor 3.5](https://raw.githubusercontent.com/spring-projects/spring-data-redis/3.5.x/src/main/java/org/springframework/data/redis/core/script/DefaultScriptExecutor.java).
+When a script runs inside a queued pipeline or transaction, the 3.5 default executor uses the `EVAL` path and returns deferred results so actual results appear when responses are collected later. Never hand-roll an `EVALSHA -> wait for NOSCRIPT -> EVAL` branch in Java while pipeline responses are not yet collected. Reference [DefaultScriptExecutor 3.5](https://raw.githubusercontent.com/spring-projects/spring-data-redis/3.5.x/src/main/java/org/springframework/data/redis/core/script/DefaultScriptExecutor.java).
 
-### 4.2. Nguyên tử không có nghĩa rollback mọi lỗi
+### 4.2. Atomicity Does Not Mean Rollback on Error
 
 ```lua
 redis.call('SET', KEYS[1], 'started')
 redis.call('INCR', KEYS[2])
 ```
 
-Nếu `KEYS[2]` không chứa dữ liệu phù hợp để tăng, lỗi ở lệnh sau không tự khôi phục `KEYS[1]`. Cần kiểm tra kiểu dữ liệu, đầu vào và thiết kế thứ tự ghi để tránh trạng thái không mong muốn.
+If `KEYS[2]` holds data that cannot be incremented, the error on the second command does not undo `KEYS[1]`. Validate data types and inputs, and order writes carefully to avoid partial invalid states.
 
-Không đặt logic dài, vòng lặp không giới hạn hoặc xử lý payload rất lớn vào script chỉ vì nó giảm round trip. Trong lúc chạy, script giữ quyền thực thi theo semantics server và có thể làm các client khác chờ. Xem [Redis Lua execution](https://redis.io/docs/latest/develop/programmability/eval-intro/).
+Do not place long business logic, unbounded loops, or huge payload processing in Lua just to save round trips. While executing, a script holds server execution per server semantics and can stall other clients. See [Redis Lua execution](https://redis.io/docs/latest/develop/programmability/eval-intro/).
 
-### 4.3. Timeout vẫn có thể tạo kết quả chưa rõ
+### 4.3. Timeouts Still Leave Uncertain Outcomes
 
-Nếu client timeout sau khi script đã được server thực hiện, caller chưa biết kết quả không đồng nghĩa script chưa chạy. Retry một script tăng counter có thể tăng lần nữa nếu thiếu request ID hoặc cơ chế idempotency.
+If the client times out after the server already executed the script, the caller's uncertainty does not mean the script never ran. Retrying a counter-incrementing script without a request ID or idempotency check can increment twice.
 
-Script cũng không thể tạo transaction nguyên tử với lời gọi HTTP hoặc một database nằm ngoài Redis. Đưa một phần logic lên Redis không thay thế thiết kế phối hợp các hệ thống.
+Scripts also cannot form atomic transactions with HTTP calls or external databases. Moving logic onto Redis does not replace cross-system coordination design.
 
-## 5. Pipeline: tối ưu nhiều lệnh độc lập
+## 5. Pipelining: Optimizing Independent Commands
 
-### 5.1. Vấn đề round trip
+### 5.1. The Round-Trip Problem
 
-Với cách đồng bộ từng lệnh:
-
-```text
-gửi GET A -> chờ kết quả
-gửi GET B -> chờ kết quả
-gửi GET C -> chờ kết quả
-```
-
-Pipeline:
+With synchronous command-by-command calls:
 
 ```text
-gửi GET A, GET B, GET C
-thu các phản hồi tương ứng sau đó
+send GET A -> wait for reply
+send GET B -> wait for reply
+send GET C -> wait for reply
 ```
 
-Pipeline giảm số lần ứng dụng dừng chờ riêng lẻ và có thể giảm chi phí I/O. Nó không làm mỗi GET nhẹ hơn và không chứng minh server xử lý cả batch như một thao tác nghiệp vụ nguyên tử. Xem [Redis pipelining](https://redis.io/docs/latest/develop/using-commands/pipelining/).
+With pipelining:
 
-### 5.2. Ví dụ thu một batch GET
+```text
+send GET A, GET B, GET C
+collect corresponding replies afterward
+```
+
+Pipelining reduces individual wait pauses in the application and can cut I/O overhead. It does not make each `GET` cheaper on the server and does not prove the server executed the batch as an atomic business operation. See [Redis pipelining](https://redis.io/docs/latest/develop/using-commands/pipelining/).
+
+### 5.2. Example Collecting a Batch of GETs
 
 ```java
 import org.springframework.data.redis.core.RedisCallback;
@@ -247,29 +247,29 @@ public class ProfileBatchReader {
 }
 ```
 
-Ví dụ chọn mã hóa UTF-8 tương thích với `StringRedisTemplate`. Nếu đổi template/serializer, cần điều chỉnh phần key byte này hoặc dùng một đường thao tác phù hợp. Không giả định callback low-level tự serialize chuỗi Java chưa được truyền qua template.
+The example uses UTF-8 encoding to match `StringRedisTemplate`. If you switch templates or serializers, adjust the key byte conversion or use an appropriate operation path. Never assume low-level callbacks automatically serialize raw Java strings passed directly to `RedisConnection`.
 
-Danh sách kết quả tương ứng thứ tự các GET trong ví dụ; key thiếu có thể cho kết quả `null` tại vị trí đó. Không dùng `List.copyOf(results)` một cách máy móc nếu cần giữ các phần tử null.
+The returned list aligns with the order of `GET` calls in the example; missing keys yield `null` at those positions. Avoid blindly calling `List.copyOf(results)` if you need to preserve null entries.
 
-Ngưỡng 200 là policy minh họa cho một batch, chưa phải cấu hình tối ưu. Cần giới hạn cả tổng byte và thời gian xử lý, không chỉ số lệnh.
+The threshold of 200 is an illustrative policy, not a universal optimum. Bound total payload bytes and processing time, not only command count.
 
-### 5.3. Vì sao callback phải trả null?
+### 5.3. Why Must the Callback Return null?
 
-`executePipelined` thu kết quả command vào danh sách riêng. Giá trị Java trả trực tiếp từ callback bị thay thế bởi các kết quả đó; callback cần trả `null` theo hợp đồng thực thi pipeline.
+`executePipelined` collects command replies into its own list. Any value returned directly by the callback is overridden by those collected results; the callback must return `null` per the pipeline execution contract.
 
-Không dùng kết quả tạm thời của một GET trong callback để quyết định lệnh tiếp theo. Phản hồi chưa được thu ở mốc đó. Xem [Spring Data Redis pipelining 3.5](https://docs.spring.io/spring-data/redis/reference/3.5/redis/pipelining.html).
+Do not read a temporary `GET` return value inside the callback to branch on subsequent commands. Replies have not been collected at that point. See [Spring Data Redis pipelining 3.5](https://docs.spring.io/spring-data/redis/reference/3.5/redis/pipelining.html).
 
-Nếu các lệnh đã có một command gộp phù hợp như MGET, nên đánh giá command đó trước pipeline. Nếu lệnh sau phụ thuộc dữ liệu lệnh trước, cân nhắc script hoặc các vòng đọc/ghi được thiết kế đúng thay vì cố rẽ nhánh trên kết quả chưa có.
+If Redis already offers a multi-key command like `MGET`, evaluate that first before pipelining. If later commands depend on data from earlier ones, consider a Lua script or properly structured read/write rounds instead of trying to branch on uncollected replies.
 
-### 5.4. Batch lớn có chi phí ở cả hai phía
+### 5.4. Large Batches Have Costs on Both Sides
 
-Server và client cần giữ request/response, đối tượng kết quả và bộ đệm. Một batch quá lớn có thể làm tăng latency đuôi hoặc dùng nhiều RAM dù throughput trung bình cao.
+Both server and client must buffer requests, responses, result objects, and socket buffers. An oversized batch can spike tail latency or RAM consumption even when average throughput looks high.
 
-Chia batch, thu kết quả và giới hạn số batch đồng thời. Pipeline không phải nơi chứa vô hạn công việc khi downstream chậm.
+Split large jobs into bounded batches and cap concurrent batches. Pipelining is not an unbounded queue for masking slow downstreams.
 
-## 6. Transaction Redis và thời điểm có kết quả
+## 6. Redis Transactions and When Results Materialize
 
-### 6.1. MULTI chỉ xếp lệnh
+### 6.1. MULTI Only Queues Commands
 
 ```text
 MULTI
@@ -279,15 +279,15 @@ SET demo:{cart:42}:status OPEN EX 900
 EXEC
 ```
 
-Sau `MULTI`, các lệnh được xếp hàng. Khi `EXEC` được chấp nhận, các lệnh trong transaction được thực thi nối tiếp mà không có lệnh của client khác xen giữa giai đoạn thực thi đó.
+After `MULTI`, commands are queued. When `EXEC` is accepted, queued commands run sequentially without commands from other clients interleaving during that execution phase.
 
-Giá trị trả về ngay khi queue không phải kết quả nghiệp vụ của HSET hay SET. Spring có thể trả `null` tại các lời gọi đang queue; kết quả thực cần lấy từ `exec()` theo API. Xem [RedisTransactions](https://redis.io/docs/latest/develop/using-commands/transactions/) và [RedisOperations](https://docs.spring.io/spring-data/redis/docs/3.5.0/api/org/springframework/data/redis/core/RedisOperations.html).
+The immediate return value at queue time is not the business result of `HSET` or `SET`. Spring may return `null` from queued calls; actual results are obtained from `exec()` per the API. See [RedisTransactions](https://redis.io/docs/latest/develop/using-commands/transactions/) and [RedisOperations](https://docs.spring.io/spring-data/redis/docs/3.5.0/api/org/springframework/data/redis/core/RedisOperations.html).
 
-### 6.2. SessionCallback giữ đúng phạm vi connection
+### 6.2. SessionCallback Keeps the Right Connection Scope
 
-Gọi `multi()`, các thao tác và `exec()` qua những lời gọi template rời nhau không phải cách nên giả định chúng luôn dùng cùng connection. Dùng SessionCallback để giữ session khi cần protocol nhiều bước.
+Calling `multi()`, operations, and `exec()` across separate template calls is not safe to assume will stay on the same connection. Use `SessionCallback` to hold the session for multi-step protocols.
 
-Ví dụ cập nhật Hash giỏ hàng và trạng thái, với các key có cùng hash tag:
+Example updating a cart Hash and status with keys sharing a hash tag:
 
 ```java
 import org.springframework.data.redis.core.RedisOperations;
@@ -332,27 +332,27 @@ public class CartWriter {
 }
 ```
 
-Ví dụ dùng raw `RedisOperations` tại đúng ranh giới callback generic của API 3.5 để thao tác các key/value String của `StringRedisTemplate`; annotation khoanh phạm vi cảnh báo đó. Trong code thư viện có thể xây helper typed rõ hơn. Cast hoặc generic Java không tự chuyển đổi serializer của connection.
+This example uses raw `RedisOperations` right at the generic callback boundary of the 3.5 API to operate on `StringRedisTemplate` String keys and values; the `@SuppressWarnings` annotation scopes that warning. Library code can wrap this in more strongly typed helpers. Java casts or generics do not alter the connection's serializers.
 
-Khối cleanup cố gắng `DISCARD` nếu có lỗi trong quá trình protocol. Nếu `EXEC` đã chạy và chỉ phản hồi bị mất, DISCARD không hoàn tác transaction. Cleanup cũng có thể thất bại; giữ lỗi gốc và ghi nhận trạng thái connection theo cơ chế adapter thay vì báo thành công giả.
+The cleanup block attempts `DISCARD` if a protocol step throws an exception. If `EXEC` already ran and only the reply was lost, `DISCARD` will not undo the transaction. Cleanup itself can also fail; preserve the original exception and let the adapter handle connection health rather than reporting false success.
 
-### 6.3. Kết quả EXEC cần được kiểm tra
+### 6.3. Inspect EXEC Results
 
-Danh sách kết quả có thể được Spring chuyển đổi theo driver và serializer. Không mặc định mọi phần tử là String hoặc mọi kết quả đều đúng chỉ vì danh sách không rỗng.
+The returned result list may be converted by Spring according to the driver and serializers. Never assume every element is a String or that every command succeeded merely because the list is non-empty.
 
-Nếu dùng WATCH, cần phân biệt transaction bị abort với transaction đã chạy. Ở protocol Redis, WATCH conflict làm EXEC trả null array/null; các lớp Java có thể biểu diễn hoặc chuẩn hóa trạng thái này theo API. Hãy kiểm tra cách adapter đang dùng báo abort, không coi nó là commit thành công.
+When using `WATCH`, distinguish an aborted transaction from one that executed. In the Redis protocol, a `WATCH` conflict makes `EXEC` return a null array/null; Java layers may represent or normalize this state per API. Verify how your adapter reports aborts—never treat an abort as a successful commit.
 
-Với một transaction luôn có ít nhất một command như ví dụ, kết quả thiếu hoặc không như kỳ vọng phải được điều tra. Không retry mọi trường hợp bằng cách gửi lại toàn bộ transaction mà chưa biết lần trước đã thực thi hay chưa.
+For a transaction that always queues at least one command like the example above, missing or unexpected results must be investigated. Never blindly retry an entire transaction without knowing whether the previous attempt executed.
 
-## 7. Hai loại lỗi transaction và giới hạn rollback
+## 7. Two Types of Transaction Errors and Rollback Limits
 
-### 7.1. Lỗi trong giai đoạn queue
+### 7.1. Errors During Queueing
 
-Lệnh sai cú pháp hoặc một số lỗi khi xếp hàng có thể làm transaction bị đánh dấu lỗi và EXEC từ chối thực thi theo quy tắc Redis.
+Syntax errors or certain queueing errors mark the transaction as failed, causing `EXEC` to reject execution per Redis rules.
 
-### 7.2. Lỗi runtime khi EXEC
+### 7.2. Runtime Errors During EXEC
 
-Một command có thể hợp lệ về cú pháp nhưng thất bại khi thực thi, ví dụ HSET lên key đang là String. Các command khác trong transaction vẫn có thể được thực hiện; Redis không rollback toàn bộ các ghi đã thành công.
+A command can be syntactically valid yet fail at execution time, such as `HSET` against a key holding a String. Other commands in the transaction still execute; Redis does not roll back prior successful writes.
 
 ```text
 MULTI
@@ -362,78 +362,78 @@ SET demo:{tx-error}:flag done
 EXEC
 ```
 
-LPUSH gặp sai kiểu dữ liệu, nhưng không được suy rằng hai SET còn lại đều bị hoàn tác. Driver/Spring có cách chuyển lỗi runtime thành kết quả hoặc exception tương ứng; trạng thái server phải được xem theo semantics đó.
+`LPUSH` fails with a wrong-type error, yet you must not assume the two `SET` commands are rolled back. Drivers and Spring translate runtime errors into corresponding result entries or exceptions; inspect server state according to those semantics.
 
-Phân biệt hai loại lỗi và việc không có rollback được nêu tại [Redis transaction errors](https://redis.io/docs/latest/develop/using-commands/transactions/).
+Both error classes and the lack of rollback are documented in [Redis transaction errors](https://redis.io/docs/latest/develop/using-commands/transactions/).
 
-### 7.3. DISCARD chỉ hủy hàng lệnh chưa thực thi
+### 7.3. DISCARD Only Clears Unexecuted Queued Commands
 
-DISCARD hữu ích để thoát transaction đang queue, không phải một nút undo sau EXEC. Nếu cleanup gặp mất kết nối, phải để cơ chế tài nguyên xử lý connection không còn dùng an toàn; đừng trả một connection còn trạng thái không rõ cho các request khác theo cách tự quản thiếu kiểm soát.
+`DISCARD` is useful for exiting a queued transaction, not as an undo button after `EXEC`. If cleanup encounters a connection drop, let the resource pool/driver discard or reset the compromised connection; never return a connection with uncertain transaction state back to serve other requests.
 
-Không nên diễn giải chữ “atomic” của Redis transaction thành đầy đủ ACID của một relational transaction theo mọi mặt. Cần xét riêng không xen kẽ, lỗi runtime, lưu bền và kết quả khi mất phản hồi.
+Do not equate the word "atomic" in Redis transactions with full relational ACID properties across all dimensions. Evaluate isolation from interleaving, runtime errors, durability, and lost-response outcomes separately.
 
-## 8. WATCH cho cập nhật lạc quan
+## 8. WATCH for Optimistic Updates
 
-### 8.1. Đọc trước MULTI, kiểm tra khi EXEC
+### 8.1. Read Before MULTI, Check at EXEC
 
-Một luồng khái niệm:
+Conceptual flow:
 
 ```text
 WATCH key
 GET key
-    -> tính giá trị mới ở Java
+    -> compute new value in Java
 MULTI
-SET key giá-trị-mới
+SET key new-value
 EXEC
 ```
 
-Nếu key được WATCH thay đổi trước EXEC, transaction bị abort theo quy tắc Redis. Ứng dụng có thể đọc lại và thử trong giới hạn phù hợp. Đọc và tính giá trị mới phải xảy ra trước khi các lệnh bị queue trong MULTI.
+If a watched key is modified before `EXEC`, the transaction aborts under Redis rules. The application can re-read and retry within bounded limits. Reading and computing the new value must happen before queueing commands inside `MULTI`.
 
-Nếu sau khi đọc không muốn ghi nữa, cần thoát WATCH bằng UNWATCH theo phạm vi session. EXEC cũng kết thúc WATCH theo semantics Redis. Xem [WATCH và CAS](https://redis.io/docs/latest/develop/using-commands/transactions/).
+If after reading you decide not to write, clear `WATCH` with `UNWATCH` within the session scope. `EXEC` also clears `WATCH` per Redis semantics. See [WATCH and CAS](https://redis.io/docs/latest/develop/using-commands/transactions/).
 
-### 8.2. Dùng cùng session và nguồn dữ liệu thích hợp
+### 8.2. Use the Same Session and Appropriate Data Source
 
-WATCH, GET, MULTI và EXEC phải liên quan đúng connection. Không WATCH trên một connection rồi đọc dữ liệu cũ từ replica hoặc ghi trên connection khác và kỳ vọng đã bảo vệ đầy đủ phép tính.
+`WATCH`, `GET`, `MULTI`, and `EXEC` must run on the right connection. Never `WATCH` on one connection while reading stale data from a replica or writing on another connection and expect the computation to be protected.
 
-Giữ đoạn giữa WATCH và EXEC ngắn. Không gọi HTTP chậm hoặc chờ thao tác người dùng trong khoảng đó. Khi tranh chấp cao, nhiều lần abort có thể làm chi phí tăng; script ngắn tại server hoặc một lệnh Redis chuyên dụng có thể phù hợp hơn.
+Keep the window between `WATCH` and `EXEC` short. Do not make slow HTTP calls or wait for user input during that gap. Under high contention, frequent aborts can drive up cost; a short server-side script or specialized Redis command may fit better.
 
-### 8.3. Abort rõ khác kết quả chưa biết
+### 8.3. Confirmed Abort Differs from Indeterminate Outcome
 
-Một WATCH conflict đã được xác nhận là một trạng thái khác timeout của EXEC. Với conflict, nhóm lệnh của lần đó không được áp dụng theo semantics transaction. Với timeout sau gửi EXEC, client có thể chưa biết nó đã chạy hay chưa.
+A confirmed `WATCH` conflict is a different state from an `EXEC` timeout. On conflict, that transaction's commands were not applied per transaction semantics. On a timeout after sending `EXEC`, the client may not know whether it ran.
 
-Chính sách retry phải phân biệt hai trường hợp này. Không gom tất cả exception và kết quả abort thành một lệnh “retry transaction” vô hạn.
+Retry policies must distinguish these two cases. Never lump every exception and abort signal into an infinite "retry transaction" loop.
 
-## 9. @Transactional không thay SessionCallback trong mọi tình huống
+## 9. @Transactional Does Not Replace SessionCallback in All Scenarios
 
-Mặc định `RedisTemplate` không tự tham gia managed transaction của Spring. Muốn dùng cơ chế transaction support tương ứng, cần cấu hình `setEnableTransactionSupport(true)` trên template và có transaction manager/context phù hợp.
+By default, `RedisTemplate` does not participate in Spring-managed transactions. To enable its transaction support, configure `setEnableTransactionSupport(true)` on the template and ensure an appropriate transaction manager/context is active.
 
-Điều này gắn connection theo cơ chế Spring, với cách queue write và xử lý read được tài liệu mô tả. Nó không tự tạo một transaction nguyên tử giữa Redis và JDBC chỉ vì method có `@Transactional`. Xem [Spring Redis transaction support](https://docs.spring.io/spring-data/redis/reference/3.5/redis/transactions.html).
+This binds connections through Spring's synchronization mechanism, queueing writes and routing reads as documented. It still does not create an atomic transaction across Redis and JDBC merely because a method has `@Transactional`. See [Spring Redis transaction support](https://docs.spring.io/spring-data/redis/reference/3.5/redis/transactions.html).
 
-Các câu hỏi cần trả lời trước khi dùng:
+Questions to answer before enabling it:
 
-- Transaction manager nào đang điều khiển method?
-- Template nào đã bật transaction support?
-- Lệnh thực sự chạy lúc gọi hay lúc commit?
-- Đọc trong transaction được route và thực thi như thế nào?
-- Nếu database commit nhưng Redis không hoàn tất thì sửa sai bằng gì?
+- Which transaction manager controls the method?
+- Which templates have transaction support enabled?
+- Do commands execute when called or at commit time?
+- How are reads routed and executed inside the transaction?
+- If the database commits while Redis fails to complete, what reconciles the state?
 
-Với một protocol Redis nhiều bước có ownership rõ tại chỗ, SessionCallback thường giúp nhìn thấy MULTI/EXEC hoặc WATCH một cách trực tiếp. Với đồng bộ giữa các hệ thống, cần mẫu outbox, idempotency hoặc thiết kế phối hợp thích hợp ngoài phạm vi một callback.
+For a multi-step Redis protocol with local ownership, `SessionCallback` usually makes `MULTI`/`EXEC` or `WATCH` explicit. For cross-system synchronization, use an outbox pattern, idempotency, or an external coordination design beyond a single callback.
 
-## 10. Kết hợp script, pipeline và transaction một cách có chủ đích
+## 10. Combining Scripts, Pipelines, and Transactions Deliberately
 
-### 10.1. Nhiều script độc lập trong pipeline
+### 10.1. Multiple Independent Scripts in a Pipeline
 
-Có thể pipeline nhiều lần chạy script khi các tác động độc lập và muốn giảm chi phí chờ mạng. Mỗi script có vùng thực thi riêng; toàn bộ danh sách script không tự thành một vùng nguyên tử chung.
+You can pipeline multiple script executions when their effects are independent and you want to reduce network wait time. Each script executes atomically on its own; the whole list of scripts does not become one combined atomic region.
 
-Kết quả mỗi script chưa sẵn để Java rẽ nhánh bên trong callback pipeline. Thu và kiểm tra sau khi pipeline hoàn tất. Một lỗi hoặc timeout của batch có thể để lại một phần tác động đã xảy ra; cần thiết kế retry theo từng ý định có định danh.
+Individual script results are unavailable for Java branching inside the pipeline callback. Collect and inspect them after the pipeline finishes. A batch error or timeout can leave partial effects applied; design retries around identifiable intents.
 
-### 10.2. Script trong transaction
+### 10.2. Scripts Inside a Transaction
 
-Spring cho phép gọi script trong phạm vi SessionCallback/transaction, nhưng thường phải hỏi việc bọc thêm MULTI có đem lại bất biến cần thiết nào. Một script vốn đã đủ cho toàn bộ cập nhật có điều kiện thì thêm transaction có thể chỉ tăng độ phức tạp.
+Spring allows calling scripts inside `SessionCallback`/transactions, but ask whether wrapping with `MULTI` adds any required invariant. When a single script already handles the entire conditional update, adding a transaction may only add complexity.
 
-Nếu thật sự cần phối hợp script với các command khác, nhớ rằng script đang queue chưa trả kết quả thực cho Java. Không dùng kết quả tạm thời để quyết định có queue command tiếp theo hay không.
+If you truly need to combine a script with other commands, remember a queued script returns a deferred result rather than an immediate value to Java. Never branch on deferred values when deciding whether to queue further commands.
 
-### 10.3. Không bọc mọi thứ vào nhau để “an toàn hơn”
+### 10.3. Do Not Stack Everything Together "To Be Safer"
 
 ```text
 SessionCallback
@@ -442,56 +442,56 @@ SessionCallback
             -> script
 ```
 
-Một cấu trúc nhiều lớp như trên không tự tăng mức an toàn. Nó tăng số quy tắc về thời điểm có kết quả, cách thu kết quả lồng, cleanup và khả năng driver. Chọn lớp nhỏ nhất đáp ứng hợp đồng rồi kiểm chứng lỗi.
+Layering all mechanisms like this does not automatically increase safety. It multiplies rules around when results appear, nested result unpacking, cleanup paths, and driver limitations. Pick the smallest layer that satisfies your contract and test failure modes.
 
-## 11. Redis Cluster, hash tag và serializer key
+## 11. Redis Cluster, Hash Tags, and Key Serializers
 
-Các key cùng tham gia một script hoặc transaction nhiều key phải đáp ứng ràng buộc slot tương ứng của Redis Cluster. Ví dụ:
+Keys participating in a multi-key script or transaction must satisfy Redis Cluster hash-slot constraints. For example:
 
 ```text
 demo:{cart:42}:items
 demo:{cart:42}:status
 ```
 
-Cùng hash tag `{cart:42}` giúp hai key về cùng slot. Một key tổng hợp toàn hệ thống có tag khác không thể tự được đưa vào cùng transaction bằng cách đặt chúng trong SessionCallback. Xem [Redis Cluster specification](https://redis.io/docs/latest/operate/oss_and_stack/reference/cluster-spec/).
+Sharing the `{cart:42}` hash tag maps both keys to the same slot. A system-wide summary key with a different tag cannot be pulled into the same transaction simply by putting both inside a `SessionCallback`. See [Redis Cluster specification](https://redis.io/docs/latest/operate/oss_and_stack/reference/cluster-spec/).
 
-Slot được tính trên byte key thực tế. Nếu key serializer biến tên String thành dữ liệu nhị phân khác, giả định về hash tag cần được kiểm tra trên key đã mã hóa.
+Slots are computed over the actual encoded key bytes. If a key serializer transforms String names into different binary bytes, verify hash-tag assumptions against the serialized key bytes.
 
-Pipeline Cluster còn phụ thuộc khả năng driver, lệnh và việc các key cùng slot hay khác slot. Tài liệu Spring Data Redis 3.5 có giới hạn cụ thể; các ví dụ pipeline trong bài nên bắt đầu trên standalone để tách vấn đề semantics khỏi vấn đề routing. Xem [Spring pipelining 3.5](https://docs.spring.io/spring-data/redis/reference/3.5/redis/pipelining.html).
+Cluster pipelining also depends on driver capabilities, commands, and whether keys reside in the same or different slots. Spring Data Redis 3.5 documentation lists specific constraints; start pipeline examples on standalone to separate command semantics from routing behavior. See [Spring pipelining 3.5](https://docs.spring.io/spring-data/redis/reference/3.5/redis/pipelining.html).
 
-Không gom mọi key vào một hash tag toàn cục chỉ để dễ transaction: điều đó có thể tạo một slot nóng và làm mất lợi ích phân bố tải. Phạm vi nguyên tử nên gần với aggregate hoặc bất biến thật sự cần bảo vệ.
+Never put every key under one global hash tag just to make transactions easier: that creates a hot slot and defeats shard distribution. Keep atomic boundaries aligned with the aggregate or invariant that genuinely requires protection.
 
-## 12. Thử nghiệm và quan sát
+## 12. Testing and Observability
 
-### 12.1. Các phép thử cần kiểm chứng trạng thái
+### 12.1. Tests That Verify State Transitions
 
-| Phép thử | Điều cần quan sát |
+| Test Case | What to Observe |
 |---|---|
-| Script đúng token/sai token | Chỉ xóa đúng trường hợp, không xóa owner mới |
-| Sai kiểu key trong script | Lỗi được truyền và trạng thái trước lỗi được hiểu đúng |
-| Pipeline GET có key thiếu | Kết quả giữ đúng vị trí và null được xử lý |
-| Pipeline lớn hơn policy | Bị giới hạn trước khi tạo tải không kiểm soát |
-| Transaction có lỗi runtime | Không giả định rollback, kiểm tra từng key |
-| WATCH bị client khác thay đổi | Abort được phân biệt với commit và timeout |
-| Mất phản hồi EXEC/script | Không retry ghi mù, có đường đối soát/idempotency |
-| Key nhiều slot trong Cluster | Lỗi routing được nhận ra, không quy nhầm cho serializer hoặc network |
+| Script with valid vs. invalid token | Deletes only on match; never deletes a newer owner's lock |
+| Wrong key type in script | Error propagates and pre-error state is understood accurately |
+| Pipelined GET with missing keys | Positions remain aligned and nulls are handled safely |
+| Pipeline exceeding policy limit | Rejected before generating unbounded load |
+| Transaction with runtime error | No assumed rollback; inspect each key individually |
+| `WATCH` modified by competing client | Abort is distinguished from commit and timeout |
+| Lost `EXEC`/script reply | No blind write retry; reconciliation/idempotency path exists |
+| Multi-slot keys in Cluster | Routing error recognized rather than blamed on serializers or network |
 
-Không chạy thử lỗi hoặc script tải lớn lên Redis dùng chung ngoài phạm vi được phép. Bài thực hành nên dùng namespace và môi trường riêng.
+Never run error injection or heavy load scripts against shared Redis instances outside authorized scope. Practice in dedicated namespaces and test environments.
 
-### 12.2. Đo hiệu năng đúng mục tiêu
+### 12.2. Measure the Right Metrics
 
-Với pipeline, đo throughput, latency của batch, tổng byte request/response, số batch in-flight và bộ nhớ JVM. Với script, đo thời gian chạy và tác động tới các client khác. Với WATCH, đo tỷ lệ conflict, số lần thử và thời gian hoàn tất nghiệp vụ.
+For pipelines, measure throughput, batch latency, total request/response bytes, in-flight batches, and JVM memory. For scripts, measure execution duration and latency impact on concurrent clients. For `WATCH`, measure conflict rates, retry counts, and end-to-end completion time.
 
-So sánh cùng số thao tác và cùng semantics. Một pipeline nhanh hơn vòng GET đồng bộ không chứng minh nó thay được một script cập nhật có điều kiện. Một transaction ít round trip hơn không chứng minh nó có rollback khi sai kiểu dữ liệu.
+Compare equivalent operation counts and semantics. A pipeline being faster than sequential `GET`s does not prove it replaces a conditional-update script. A transaction taking fewer round trips does not prove it rolls back on wrong-type errors.
 
-### 12.3. Bài thực hành tổng hợp
+### 12.3. Synthesis Practice
 
-1. Tạo hai owner token trên một key thử nghiệm theo từng thời điểm. Chứng minh script compare-and-delete không xóa token mới bằng token cũ.
-2. Đọc một tập key bằng pipeline, gồm key tồn tại và key thiếu. Đối chiếu vị trí kết quả.
-3. Viết ba lệnh cập nhật giỏ hàng với SessionCallback và MULTI/EXEC. Kiểm tra kết quả sau khi thành công.
-4. Cố ý tạo sai kiểu một key trước transaction. Quan sát lỗi và các tác động khác để hiểu giới hạn rollback.
-5. Thử WATCH với một client cạnh tranh. Ghi nhận trường hợp abort rõ ràng và giới hạn retry.
-6. Giải thích tại sao không thể đọc kết quả script đang queue rồi dùng nó để rẽ nhánh Java trong cùng pipeline.
-7. Thử một cấu hình key không cùng slot trên Cluster thử nghiệm, rồi thiết kế lại phạm vi aggregate thay vì chỉ sửa tên key ngẫu nhiên.
+1. Create two owner tokens on a test key at consecutive times. Prove the compare-and-delete script never deletes the newer token using the stale token.
+2. Read a batch of keys with a pipeline containing both existing and missing keys. Verify positional alignment.
+3. Write three cart-update commands using `SessionCallback` and `MULTI/EXEC`. Inspect resulting keys after success.
+4. Intentionally set an incompatible type on one key before the transaction. Observe the error and remaining side effects to confirm rollback limits.
+5. Test `WATCH` against a competing client. Record explicit abort handling and bounded retries.
+6. Explain why a queued script result cannot be read in Java to branch within the same pipeline.
+7. Test a multi-slot key setup on a test Cluster, then redesign aggregate boundaries rather than arbitrarily tweaking key names.
 
-Khi hoàn tất, cần giải thích được ba câu khác nhau: thao tác có dùng đúng connection không, có giảm thời gian chờ I/O không, và bất biến nghiệp vụ được bảo vệ ở đâu. SessionCallback, pipeline và transaction/script chỉ giải quyết đúng phần việc của từng công cụ.
+Upon completion, you should be able to answer three distinct questions: whether operations share the intended connection, whether I/O wait time is reduced, and where business invariants are actually enforced. `SessionCallback`, pipelining, and transactions/scripts each solve only their specific piece of the problem.

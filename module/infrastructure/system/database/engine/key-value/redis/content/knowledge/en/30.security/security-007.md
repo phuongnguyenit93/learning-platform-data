@@ -1,37 +1,37 @@
-# Bảo vệ CONFIG, MODULE, DEBUG và thao tác quản trị trong Redis
+# Protecting CONFIG, MODULE, DEBUG, and Administrative Operations in Redis
 
-## 1. Tình huống mở đầu: một tài khoản ứng dụng có thể làm thay đổi cả Redis
+## 1. Opening scenario: one application account can alter all of Redis
 
-Trong hệ thống học trực tuyến, Redis lưu cache bài giảng, String/Hash tiến độ học tập, Set quyền tạm thời, Sorted Set xếp hạng, Streams sự kiện và các key có TTL. Dịch vụ Java thường chỉ cần đọc, ghi những key nghiệp vụ được phép. Tuy nhiên, nếu tài khoản của dịch vụ còn thực thi được các lệnh **quản trị Redis**, một lỗi lập trình, tài khoản bị lộ hoặc một thao tác nhầm có thể ảnh hưởng toàn bộ cụm thay vì chỉ một bài giảng.
+In an online learning system, Redis stores lecture caches, String/Hash learning progress, temporary permission Sets, Sorted Set rankings, event Streams, and keys with TTLs. Java services usually only need to read and write permitted business keys. However, if that service's account can also execute **Redis administrative commands**, a programming bug, leaked credential, or accidental operation can impact the entire cluster instead of a single lecture.
 
-Ví dụ, những khả năng sau có phạm vi nguy hiểm rất khác nhau:
+For example, the following capabilities carry vastly different risk scopes:
 
-- `GET cache:course:42`: đọc một giá trị trong phạm vi được cấp.
-- `HSET progress:student:42 completed 1`: thay đổi một đối tượng nghiệp vụ.
-- `CONFIG SET ...`: thay đổi cấu hình runtime của Redis.
-- `CONFIG REWRITE`: ghi lại cấu hình đang chạy vào file cấu hình khi được hỗ trợ.
-- `MODULE LOAD ...`: yêu cầu nạp native module, có thể chạy mã trong tiến trình Redis.
-- `DEBUG ...`: truy cập bề mặt chẩn đoán nội bộ, có những nhánh lệnh gây gián đoạn hoặc crash.
-- `FLUSHALL`, `REPLICAOF`, `ACL SETUSER`, `CLUSTER FAILOVER`: xóa dữ liệu, đổi vai trò, phân quyền hoặc thay topology.
+- `GET cache:course:42`: reads one value within granted scope.
+- `HSET progress:student:42 completed 1`: modifies one business object.
+- `CONFIG SET ...`: alters Redis runtime configuration.
+- `CONFIG REWRITE`: persists running configuration back to the config file when supported.
+- `MODULE LOAD ...`: loads a native module, potentially running arbitrary code inside the Redis process.
+- `DEBUG ...`: accesses internal diagnostic surfaces, including subcommands that can block or crash Redis.
+- `FLUSHALL`, `REPLICAOF`, `ACL SETUSER`, `CLUSTER FAILOVER`: wipes data, switches roles, edits permissions, or alters topology.
 
-Điểm quan trọng là **xác thực thành công không đồng nghĩa người dùng đó được quyền quản trị**. Tài khoản application nên có quyền cần thiết cho business flow, trong khi thao tác vận hành được giới hạn ở danh tính và quy trình riêng.
+Crucially, **successful authentication does not mean the user is authorized for administration**. Application accounts should hold only privileges needed for business flows, while operational tasks are restricted to dedicated identities and workflows.
 
-Bài này thuộc chương **Bảo mật** của module `DATABASE_ENGINE_KEY_VALUE_REDIS`. Trong phạm vi module, người học nghiên cứu Redis như hệ dữ liệu khóa–giá trị với String, Hash, Set, Sorted Set, Streams, TTL, persistence, cache, transactions, replication, clustering, Java client và chẩn đoán hiệu năng. Chủ đề trực tiếp ở đây là **“Bảo vệ CONFIG, MODULE, DEBUG và thao tác quản trị”**. Không có SPECIAL_NOTE bổ sung.
+This lesson belongs to the **Security** chapter of the `DATABASE_ENGINE_KEY_VALUE_REDIS` module. Within the module, learners study Redis as a key-value data system with String, Hash, Set, Sorted Set, Streams, TTL, persistence, caching, transactions, replication, clustering, Java clients, and performance diagnostics. The direct topic here is **"Protecting CONFIG, MODULE, DEBUG, and administrative operations."** There is no additional SPECIAL_NOTE.
 
-### Sau bài học, bạn sẽ làm được
+### After this lesson, you will be able to
 
-1. Nhận diện nhóm lệnh Redis có thể thay cấu hình, chạy mã mở rộng, làm gián đoạn hoặc đổi trạng thái hệ thống.
-2. Hiểu Redis ACL: users, command categories, key patterns, Pub/Sub channel patterns và các giới hạn của allowlist/denylist.
-3. Phân quyền độc lập cho ứng dụng, giám sát, operator, automation và break-glass account.
-4. Hiểu vai trò của `enable-protected-configs`, `enable-module-command` và `enable-debug-command` trên các Redis phiên bản hỗ trợ.
-5. Kết hợp ACL, TLS, network isolation, filesystem permissions và quản trị cấu hình thay vì phụ thuộc một lớp bảo vệ.
-6. Dùng `ACL DRYRUN`, `ACL GETUSER` và `ACL LOG` để xác minh mà không thực thi một lệnh nguy hiểm.
-7. Thiết kế quy trình thay đổi quản trị, rollback, audit và xử lý sự cố khi credentials/quyền bị lạm dụng.
-8. Áp dụng với Java clients, Sentinel, Redis Cluster và Redis dịch vụ managed.
+1. Identify Redis command groups capable of altering configs, running extension code, causing disruptions, or changing system state.
+2. Understand Redis ACL: users, command categories, key patterns, Pub/Sub channel patterns, and limits of allowlists/denylists.
+3. Separate privileges cleanly across applications, monitoring, operators, automation, and break-glass accounts.
+4. Understand the roles of `enable-protected-configs`, `enable-module-command`, and `enable-debug-command` on supporting Redis versions.
+5. Combine ACL, TLS, network isolation, filesystem permissions, and config management instead of relying on a single layer.
+6. Use `ACL DRYRUN`, `ACL GETUSER`, and `ACL LOG` to verify without executing dangerous commands.
+7. Design admin change workflows, rollbacks, auditing, and incident response for credential/privilege abuse.
+8. Apply these controls to Java clients, Sentinel, Redis Cluster, and managed Redis services.
 
-## 2. Mô hình đe dọa và các ranh giới tin cậy
+## 2. Threat model and trust boundaries
 
-Hãy xem một kiến trúc tối giản:
+Consider a minimal architecture:
 
 ```text
                  Business requests
@@ -56,65 +56,65 @@ Monitoring identity ---> limited telemetry
 Break-glass identity -> exceptional recovery only
 ```
 
-### 2.1. Các tác nhân và khả năng
+### 2.1. Actors and capabilities
 
-| Tác nhân | Mục tiêu hợp lệ | Nguy cơ nếu được quyền quá rộng |
+| Actor | Legitimate goal | Risk if over-privileged |
 |---|---|---|
-| Java application | Thực thi Redis commands trên key nghiệp vụ | Bug hoặc credential leak dẫn đến thay config/xóa toàn bộ |
-| Monitoring exporter | Lấy metrics/tình trạng hệ | Vô tình đọc dữ liệu nhạy cảm hoặc có thể sửa server |
-| Operator | Chẩn đoán, sửa cấu hình có kiểm soát | Thao tác nhầm, thay topologies, khóa người dùng |
-| Deployment automation | Cập nhật version/config/module theo change plan | Secret leak, rollout sai hàng loạt |
-| Break-glass administrator | Khôi phục trong sự cố đặc biệt | Quyền toàn diện tồn tại quá lâu, không audit |
-| Redis/Sentinel/Cluster peers | Nhân bản, gossip, failover | Network/trust boundary cấu hình sai |
+| Java application | Run Redis commands on business keys | Bugs or credential leaks lead to config edits or full data wipe |
+| Monitoring exporter | Collect metrics/system health | Accidental sensitive data reads or server mutations |
+| Operator | Diagnose and safely update config | Human error, altered topology, locking users out |
+| Deployment automation | Roll out version/config/module changes per plan | Secret leaks, widespread bad rollouts |
+| Break-glass administrator | Recover during extraordinary incidents | Overbroad privileges lingering too long without audit |
+| Redis/Sentinel/Cluster peers | Replication, gossip, failover | Misconfigured network/trust boundaries |
 
-Phải đánh giá cả **người dùng hợp lệ thao tác nhầm**, không chỉ kẻ tấn công bên ngoài. Một script bảo trì gửi nhầm lệnh đến production có thể tạo thiệt hại tương đương một credential bị lộ.
+You must account for **legitimate users making mistakes**, not only external attackers. A maintenance script hitting production by mistake can cause damage equal to a leaked credential.
 
-### 2.2. Bốn lớp bảo vệ
+### 2.2. Four layers of protection
 
-1. **Network:** Redis không được phơi ra Internet; chỉ workloads và hosts được phép có thể kết nối.
-2. **Identity:** mỗi vai trò dùng danh tính riêng, mật khẩu/ACL hoặc mTLS phù hợp.
-3. **Authorization:** danh sách commands, key patterns, channels và chức năng quản trị bị hạn chế theo nhu cầu.
-4. **Operational safeguards:** bảo vệ file, change approval, audit, backup, rollback, giám sát và kiểm thử negative cases.
+1. **Network:** Redis must never be exposed to the Internet; only authorized workloads and hosts may connect.
+2. **Identity:** each role uses its own identity, password/ACL, or mTLS as appropriate.
+3. **Authorization:** commands, key patterns, channels, and administrative functions are restricted to actual needs.
+4. **Operational safeguards:** file protection, change approvals, auditing, backups, rollback, monitoring, and negative testing.
 
-Nếu chỉ đặt `protected-mode yes` nhưng cho toàn bộ ứng dụng dùng tài khoản `+@all`, hệ thống vẫn có rủi ro khi app đã được xác thực. Nếu chỉ đặt ACL mà Redis lộ qua mạng không mã hóa, credential và dữ liệu vẫn có thể bị thu thập trên đường truyền.
+Setting `protected-mode yes` while giving all apps a `+@all` account still leaves the system exposed once authenticated. Setting ACLs while exposing Redis over an unencrypted network still lets credentials and data be captured in transit.
 
-## 3. Phân loại lệnh theo rủi ro thay vì theo tên gọi
+## 3. Classifying commands by risk rather than name
 
-Một cách tiếp cận là nhóm commands dựa trên **blast radius**:
+One approach groups commands by **blast radius**:
 
-| Nhóm | Ví dụ | Điều có thể bị ảnh hưởng |
+| Group | Examples | What can be impacted |
 |---|---|---|
-| Đọc/ghi nghiệp vụ | GET, SET, HGET, HSET, ZRANGE, ZADD, XADD | Các key được cấp quyền |
-| Cấu hình hệ thống | CONFIG GET/SET/REWRITE/RESETSTAT | Behavior runtime, dữ liệu cấu hình và thống kê |
-| Module native | MODULE LOAD/LOADEX/UNLOAD/LIST | Bề mặt code extension, process và dữ liệu |
-| Chẩn đoán nội bộ | DEBUG và các subcommands | Internal state, có thể block/crash |
-| ACL/security | ACL SETUSER/DELUSER/LOAD/SAVE/LOG | Người dùng, quyền, audit |
-| Client control | CLIENT KILL/PAUSE/UNBLOCK, MONITOR | Connections, availability, dữ liệu quan sát |
-| Dữ liệu diện rộng | FLUSHDB/FLUSHALL, SWAPDB, MIGRATE, RESTORE REPLACE | Nhiều key hoặc cả dataset |
-| Topology/HA | REPLICAOF, FAILOVER, CLUSTER FAILOVER/RESET | Primary/replica, slot ownership |
-| Persistence | SAVE, BGSAVE, BGREWRITEAOF, SHUTDOWN | Disk I/O, downtime, phục hồi |
-| Scripting/functions | EVAL/EVALSHA, FUNCTION LOAD/DELETE/FLUSH | Logic thực thi trong Redis, thay đổi keys |
+| Business read/write | `GET`, `SET`, `HGET`, `HSET`, `ZRANGE`, `ZADD`, `XADD` | Authorized keys |
+| System configuration | `CONFIG GET`/`SET`/`REWRITE`/`RESETSTAT` | Runtime behavior, configuration data, and stats |
+| Native modules | `MODULE LOAD`/`LOADEX`/`UNLOAD`/`LIST` | Code extension surface, process, and data |
+| Internal diagnostics | `DEBUG` and its subcommands | Internal state; can block or crash |
+| ACL/security | `ACL SETUSER`/`DELUSER`/`LOAD`/`SAVE`/`LOG` | Users, privileges, auditing |
+| Client control | `CLIENT KILL`/`PAUSE`/`UNBLOCK`, `MONITOR` | Connections, availability, observed data |
+| Broad data operations | `FLUSHDB`/`FLUSHALL`, `SWAPDB`, `MIGRATE`, `RESTORE REPLACE` | Many keys or entire datasets |
+| Topology/HA | `REPLICAOF`, `FAILOVER`, `CLUSTER FAILOVER`/`RESET` | Primary/replica roles, slot ownership |
+| Persistence | `SAVE`, `BGSAVE`, `BGREWRITEAOF`, `SHUTDOWN` | Disk I/O, downtime, recovery |
+| Scripting/functions | `EVAL`/`EVALSHA`, `FUNCTION LOAD`/`DELETE`/`FLUSH` | Code execution inside Redis, key mutations |
 
-**Không nên coi mọi lệnh ngoài GET đều là admin**: một app có thể cần `SET`, `EXPIRE`, `ZADD`, `XADD` và `EVALSHA` để hoàn tất nghiệp vụ. Vấn đề là cấp đúng phạm vi key/command với chính sách đổi code và kiểm thử phù hợp.
+**Do not treat every command other than GET as admin**: an app may legitimately need `SET`, `EXPIRE`, `ZADD`, `XADD`, and `EVALSHA` for business workflows. The key is granting the exact key/command scope paired with proper code-change and testing policies.
 
-### 3.1. Rủi ro theo tầm tác động
+### 3.1. Risk by impact scope
 
 ```text
-Một key        -> SET, HSET, DEL (khi đúng phạm vi)
-Nhiều keys     -> EVAL, SORT STORE, RESTORE, MIGRATE
-Một database   -> FLUSHDB
-Toàn server    -> FLUSHALL, CONFIG, DEBUG, MODULE, SHUTDOWN
+One key        -> SET, HSET, DEL (when in scope)
+Multiple keys  -> EVAL, SORT STORE, RESTORE, MIGRATE
+One database   -> FLUSHDB
+Entire server  -> FLUSHALL, CONFIG, DEBUG, MODULE, SHUTDOWN
 Topology       -> REPLICAOF, FAILOVER, CLUSTER ...
 Identity plane -> ACL SETUSER, ACL DELUSER, ACL LOAD
 ```
 
-Đây là phân loại về **hậu quả tiềm năng**, không phải danh sách đầy đủ các ACL categories Redis tự gán. Khi xác định rule, cần đối chiếu với metadata command của **phiên bản Redis thực tế**.
+This is a classification of **potential impact**, not an exhaustive list of Redis's internal ACL categories. When writing rules, cross-check command metadata for your **actual Redis version**.
 
-### 3.2. ACL category @dangerous chỉ là một lớp
+### 3.2. ACL category @dangerous is only one layer
 
-Redis phân loại lệnh trong các nhóm ACL như `@read`, `@write`, `@admin`, `@dangerous`, `@scripting` và nhiều category khác. Tập lệnh thực tế trong từng category có thể khác theo phiên bản/modules.
+Redis groups commands into ACL categories such as `@read`, `@write`, `@admin`, `@dangerous`, `@scripting`, and others. Exact commands in each category vary by version and modules.
 
-Để tìm hiểu trên Redis được phép quản trị:
+To inspect on an admin-authorized Redis instance:
 
 ```redis
 ACL CAT
@@ -122,11 +122,11 @@ ACL CAT dangerous
 COMMAND INFO CONFIG MODULE DEBUG
 ```
 
-`ACL CAT dangerous` liệt kê tên commands thuộc category `@dangerous` theo phiên bản. Điều này rất hữu ích khi xây denylist, nhưng **không thể thay phân tích key patterns và business privileges**: một tài khoản có `+SET ~*` vẫn có thể ghi đè mọi key nghiệp vụ dù `CONFIG` bị chặn.
+`ACL CAT dangerous` lists commands in `@dangerous` for that version. While useful when building denylists, it **cannot replace key-pattern analysis and business privilege design**: an account with `+SET ~*` can still overwrite every business key even with `CONFIG` blocked.
 
-## 4. CONFIG: vì sao thay đổi runtime là quyền nhạy cảm?
+## 4. CONFIG: why runtime modification is a sensitive privilege
 
-Redis cung cấp họ lệnh cấu hình:
+Redis provides the configuration command family:
 
 ```text
 CONFIG GET <pattern>
@@ -135,47 +135,47 @@ CONFIG REWRITE
 CONFIG RESETSTAT
 ```
 
-Lệnh và tham số hỗ trợ phụ thuộc Redis version/managed offering; không phải mọi cấu hình đều được phép thay đổi runtime.
+Supported subcommands and parameters depend on Redis version and managed offering; not every parameter can change at runtime.
 
-### 4.1. CONFIG GET không đồng nghĩa vô hại
+### 4.1. CONFIG GET does not equal harmless
 
-`CONFIG GET` thường là lệnh đọc nhưng có thể lộ những **chi tiết vận hành** như network binding, persistence, đường dẫn, TLS và feature flags. Một số giá trị nhạy cảm có thể được Redis che hoặc không trả theo bản Redis; đừng suy ra mọi secrets luôn hiển thị. Tuy nhiên, chính **sơ đồ cấu hình** vẫn có thể có giá trị đối với người không có quyền.
+`CONFIG GET` is read-only, yet can reveal **operational details** such as network bindings, persistence, paths, TLS, and feature flags. Some sensitive values may be masked or omitted by Redis depending on version; never assume all secrets always appear. Still, the **configuration layout** itself can benefit unauthorized parties.
 
-Chỉ cấp quyền đọc CONFIG cho monitor/operator nào thực sự cần. Monitoring đa số chỉ cần `INFO`/`PING` hoặc endpoint exporter phù hợp.
+Grant `CONFIG` read access only to monitors/operators that genuinely require it. Monitoring mostly needs only `INFO`/`PING` or a proper exporter endpoint.
 
-### 4.2. CONFIG SET có thể làm thay đổi hành vi ngay lập tức
+### 4.2. CONFIG SET can alter behavior immediately
 
-Những nhóm tham số cần đặc biệt thận trọng:
+Parameter groups requiring special caution:
 
-- Memory/eviction: `maxmemory` và policy eviction có thể làm tăng lỗi ghi hoặc mất cache khi thay sai.
-- Persistence: thay chế độ snapshot/AOF/fsync tác động chi phí và khả năng phục hồi.
-- Network/security: những cấu hình được phép điều chỉnh có thể đổi ranh giới kết nối/xác thực.
-- Replication/Cluster: thay timeout/guard có thể đổi availability.
-- Latency/logging: thay threshold/retention có thể làm giảm thông tin chẩn đoán.
+- Memory/eviction: `maxmemory` and eviction policies can spike write errors or drop cache/data if misconfigured.
+- Persistence: altering snapshot/AOF/fsync settings impacts cost and recoverability.
+- Network/security: runtime-editable parameters can shift connectivity/authentication boundaries.
+- Replication/Cluster: changing timeouts/guards impacts availability.
+- Latency/logging: changing thresholds/retention can blind diagnostics.
 
-Một tham số được phép thay tại runtime không có nghĩa **thay đổi đó an toàn**. Trước khi thực thi cần baseline, change window, rollback và kiểm thử sự tương thích của client/replica.
+A parameter being runtime-modifiable does not mean **changing it is safe**. Before executing, establish a baseline, change window, rollback, and client/replica compatibility checks.
 
-### 4.3. CONFIG REWRITE có hậu quả trên disk
+### 4.3. CONFIG REWRITE has on-disk consequences
 
-`CONFIG SET` thường ảnh hưởng cấu hình đang chạy; việc thay đổi còn tồn tại sau restart tùy cách Redis được khởi động, config management và có sử dụng `CONFIG REWRITE` hay không.
+`CONFIG SET` usually affects the running configuration; whether changes survive restart depends on startup method, config management, and whether `CONFIG REWRITE` runs.
 
-`CONFIG REWRITE` cố gắng viết lại file cấu hình Redis đang sử dụng để phản ánh giá trị runtime, nếu Redis có file và quyền ghi. Trong môi trường managed/container, behavior có thể bị hạn chế hoặc bị hệ điều phối ghi đè khi restart.
+`CONFIG REWRITE` attempts to rewrite Redis's active config file to match runtime values, provided Redis has a writable file. In managed/container setups, behavior may be restricted or overwritten by orchestrators on restart.
 
-**Không gửi CONFIG REWRITE theo thói quen sau mọi thao tác thử nghiệm**: nó có thể biến thay đổi tạm thành cấu hình tồn tại lâu dài và lệch so với repository quản lý cấu hình.
+**Never run `CONFIG REWRITE` out of habit after experiments**: it can turn temporary tweaks into persistent configuration that drifts from your config repository.
 
-### 4.4. CONFIG RESETSTAT tác động tới giám sát
+### 4.4. CONFIG RESETSTAT impacts monitoring
 
-`CONFIG RESETSTAT` đặt lại nhiều bộ đếm thống kê. Nó không xóa toàn bộ dataset nhưng có thể làm mất tính liên tục của dashboard hoặc gây nhầm lẫn khi tính delta từ `INFO`.
+`CONFIG RESETSTAT` resets numerous statistics counters. It does not delete dataset keys, yet can break dashboard continuity or distort delta calculations from `INFO`.
 
-Chỉ operator có quy trình rõ ràng nên dùng, phải chú thích thời điểm reset để hệ thống giám sát không diễn giải nó thành traffic đột ngột âm hoặc mất số liệu.
+Only operators following an explicit procedure should run it, annotating the reset time so monitoring does not interpret drops as negative traffic or missing metrics.
 
-### 4.5. Không dựa vào “không ai biết lệnh”
+### 4.5. Do not rely on "nobody calls the command"
 
-Một app bị cấp `+@all` có thể dùng `CONFIG` dù không có đoạn code trực tiếp gọi CONFIG hôm nay; library/plugin, một bug hoặc đường thực thi bị lạm dụng có thể phát sinh lệnh đó ngày mai. **Authorization phải được thực thi trên Redis server**, không chỉ ở tài liệu coding guideline.
+An app granted `+@all` can invoke `CONFIG` even if no current code calls `CONFIG` today; a library/plugin, bug, or exploited code path could emit that command tomorrow. **Authorization must be enforced on the Redis server**, not just in coding guidelines.
 
-## 5. MODULE: quyền nạp native code không dành cho service nghiệp vụ
+## 5. MODULE: native code-loading privileges do not belong to business services
 
-Redis modules là cơ chế mở rộng command/data types và tính năng qua native modules. Trong các phiên bản hỗ trợ, họ lệnh `MODULE` có các chức năng như:
+Redis modules extend commands, data types, and features via native libraries. In supporting versions, the `MODULE` family includes:
 
 ```text
 MODULE LIST
@@ -184,209 +184,209 @@ MODULE LOADEX ...
 MODULE UNLOAD ...
 ```
 
-Không phải mọi phiên bản/module platform đều hỗ trợ đầy đủ các subcommands; nhiều managed services khóa hẳn việc nạp code tùy ý.
+Not every version or managed platform supports all subcommands; many managed services lock down arbitrary code loading entirely.
 
-### 5.1. Vì sao MODULE LOAD nhạy cảm?
+### 5.1. Why is MODULE LOAD sensitive?
 
-Một module có thể hoạt động bên trong Redis process, đăng ký commands/hook và truy cập tài nguyên theo quyền tiến trình. Nạp mã chưa được kiểm tra có thể:
+A module runs inside the Redis process, registering commands/hooks and accessing resources with process privileges. Loading unvetted code can:
 
-- làm hỏng dữ liệu hoặc crash server;
-- tiêu tốn CPU/RAM không giới hạn theo ứng dụng;
-- thay behavior và bề mặt lệnh mà các ACL hiện tại cần đánh giá lại;
-- đưa lỗi memory-safety/supply-chain vào dịch vụ;
-- tạo kết quả không tương thích giữa primary, replicas hoặc sau restart/failover.
+- Corrupt data or crash the server.
+- Consume unbounded CPU/RAM outside app quotas.
+- Alter command behaviors and surfaces requiring re-evaluation of existing ACLs.
+- Introduce memory-safety or supply-chain vulnerabilities into the service.
+- Create incompatibilities across primary, replicas, or restarts/failovers.
 
-**Chặn MODULE LOAD bằng ACL vẫn chưa đủ** nếu ai đó có quyền sửa startup command/container image hoặc filesystem để nạp module từ lúc khởi động. Vì vậy cần đồng thời kiểm soát deployment, image, file permissions và provenance artifact.
+**Blocking `MODULE LOAD` via ACL is still insufficient** if someone can alter startup commands, container images, or the filesystem to load modules at boot. Combine runtime blocks with controls over deployment, images, file permissions, and artifact provenance.
 
-### 5.2. MODULE LIST cũng nên được xem xét quyền riêng
+### 5.2. MODULE LIST should also have separate permission
 
-`MODULE LIST` thường dùng để kiểm tra modules đã nạp và version/metadata. Tuy rủi ro thao tác thấp hơn LOAD/UNLOAD, nó vẫn có thể tiết lộ inventory. Có thể cấp riêng cho monitoring/security audit nếu cần, thay vì cấp cả họ MODULE.
+`MODULE LIST` inspects loaded modules and version/metadata. Although far lower risk than `LOAD`/`UNLOAD`, it still exposes inventory. Grant it specifically to monitoring/security audits if needed rather than granting the entire `MODULE` family.
 
-### 5.3. MODULE UNLOAD ảnh hưởng availability
+### 5.3. MODULE UNLOAD impacts availability
 
-Nếu một module cung cấp commands hoặc data type mà ứng dụng đang dùng, tháo nó giữa giờ cao điểm có thể khiến requests lỗi và thậm chí làm dữ liệu/module lifecycle phức tạp tùy module. Thao tác unload/upgrade cần:
+If a module provides commands or data types the application actively uses, unloading it during peak traffic breaks requests and complicates data/module lifecycles depending on the module. Unloading/upgrading requires:
 
-1. Kiểm tra compatibility của module/Redis và persistence.
-2. Đánh giá tác động tới clients, replicas, cluster sharding và restore.
-3. Có backup và rollback đã diễn tập.
-4. Thực hiện theo change approval, không qua API business.
+1. Checking module/Redis/persistence compatibility.
+2. Assessing impacts on clients, replicas, cluster sharding, and restore.
+3. Rehearsed backups and rollbacks.
+4. Change approval, never via a business API.
 
 ### 5.4. Module supply-chain policy
 
-| Điều cần kiểm soát | Biện pháp |
+| Control area | Measure |
 |---|---|
-| Nguồn module | Chỉ artifact chính thức/được phê duyệt, version pin |
-| Tính toàn vẹn | Verify checksums/signatures theo quy trình nội bộ |
-| Build | Reproducible/scanned build khi khả thi |
-| Filesystem | Module artifacts không writable bởi application user |
-| Startup | Deployment config kiểm soát lệnh loadmodule |
-| Runtime | Chặn quyền MODULE LOAD/LOADEX/UNLOAD cho application |
-| HA | Thử replication, restart, failover/restore với module |
-| Audit | Lưu ai phê duyệt, version, timestamp, kế hoạch rollback |
+| Module source | Official/approved artifacts only, version-pinned |
+| Integrity | Verify checksums/signatures per internal process |
+| Build | Reproducible/scanned builds where feasible |
+| Filesystem | Module artifacts non-writable by application users |
+| Startup | Deployment config controls `loadmodule` directives |
+| Runtime | Block `MODULE LOAD`/`LOADEX`/`UNLOAD` for applications |
+| HA | Test replication, restarts, failover/restore with modules |
+| Audit | Record approver, version, timestamp, rollback plan |
 
-## 6. DEBUG: công cụ nội bộ, không phải API vận hành phổ thông
+## 6. DEBUG: an internal tool, not a general operational API
 
-`DEBUG` gồm các subcommands phục vụ điều tra/kiểm thử nội bộ, không được thiết kế làm bề mặt API cho ứng dụng. Một số khả năng có thể gây block, crash hoặc ảnh hưởng trạng thái server.
+`DEBUG` contains subcommands meant for internal investigation/testing, never designed as an application API surface. Several subcommands can block, crash, or alter server state.
 
-### 6.1. Bảo vệ trước tiên bằng nguyên tắc không cần thì không cấp
+### 6.1. Protect first with the rule: if unnecessary, never grant
 
 ```text
-Java API user      -> KHÔNG có DEBUG
-Metrics exporter   -> KHÔNG có DEBUG
-Daily operator     -> KHÔNG có DEBUG theo mặc định
-Break-glass admin  -> chỉ có khi policy/version cho phép,
-                     dưới quy trình kiểm soát đặc biệt
+Java API user      -> NO DEBUG
+Metrics exporter   -> NO DEBUG
+Daily operator     -> NO DEBUG by default
+Break-glass admin  -> only when policy/version permits,
+                      under strict controlled procedures
 ```
 
-Không có lý do chính đáng để endpoint HTTP như `/api/courses/42` có thể truyền chuỗi tự do sang Redis `DEBUG`. Nếu library/framework đòi DEBUG cho một tính năng routine, cần điều tra lại thiết kế hoặc security policy.
+There is no valid reason an HTTP endpoint like `/api/courses/42` should pass arbitrary strings to Redis `DEBUG`. If a library/framework demands `DEBUG` for a routine task, revisit the design or security policy.
 
-### 6.2. Phân biệt với SLOWLOG và LATENCY
+### 6.2. Distinguish from SLOWLOG and LATENCY
 
-Redis có những công cụ quan sát ít rủi ro hơn:
+Redis provides safer observability tools:
 
-- `INFO`: các số liệu vận hành.
-- `SLOWLOG GET`: lệnh thực thi chậm theo threshold.
-- `LATENCY LATEST`, `LATENCY DOCTOR`: quan sát các sự kiện latency nội bộ.
-- `MEMORY STATS`: trạng thái cấp phát bộ nhớ.
-- `ROLE` hoặc `CLUSTER INFO`: trạng thái topology.
+- `INFO`: operational statistics.
+- `SLOWLOG GET`: commands exceeding execution thresholds.
+- `LATENCY LATEST`, `LATENCY DOCTOR`: internal latency event tracking.
+- `MEMORY STATS`: memory allocation breakdown.
+- `ROLE` or `CLUSTER INFO`: topology status.
 
-Nhưng **đọc logs/metrics cũng có thể tiết lộ keys, command arguments hoặc topology**. Vì vậy vẫn cần ACL scope, logging redaction và giới hạn người nhận dữ liệu.
+Even so, **reading logs/metrics can expose keys, command arguments, or topology**. Maintain ACL scoping, log redaction, and recipient restrictions.
 
-### 6.3. Không dùng DEBUG để kiểm tra production còn khỏe
+### 6.3. Never use DEBUG to check if production is healthy
 
-Một runbook “Redis chậm → gửi DEBUG command để xem có crash không” là phản tác dụng. Để điều tra an toàn:
+A runbook saying "Redis is slow → send a `DEBUG` command to see if it crashes" is counterproductive. To investigate safely:
 
-1. Thu thập INFO/latency/slowlog và metrics từ application.
-2. Phân biệt CPU, network, persistence, hot key, eviction.
-3. Nếu thật sự cần tác vụ DEBUG nhạy cảm, tái hiện ở staging hoặc dùng hướng dẫn vendor với change approval.
-4. Không đặt việc chạy DEBUG vào health check hoặc startup task.
+1. Gather `INFO`/latency/slowlog and application metrics.
+2. Separate CPU, network, persistence, hot keys, and eviction.
+3. If sensitive `DEBUG` actions are genuinely required, reproduce in staging or follow vendor guidance with change approval.
+4. Never put `DEBUG` inside health checks or startup tasks.
 
-## 7. Các thao tác quản trị khác cũng phải chặn theo vai trò
+## 7. Other administrative operations must also be blocked by role
 
-Chỉ khóa CONFIG/MODULE/DEBUG chưa phải kế hoạch least privilege hoàn chỉnh. Một người dùng vẫn có thể gây downtime hoặc dữ liệu bị thay đổi diện rộng bằng các commands khác.
+Locking down only `CONFIG`/`MODULE`/`DEBUG` is not a complete least-privilege plan. A user can still cause downtime or sweeping data changes via other commands.
 
-### 7.1. Xóa/di chuyển hàng loạt
+### 7.1. Bulk deletion/migration
 
-- `FLUSHALL` xóa keyspace trên phạm vi server (nhận biết topology Cluster khi đánh giá).
-- `FLUSHDB` xóa logical database hiện hành.
-- `SWAPDB` đổi database logical, nơi command hỗ trợ.
-- `MIGRATE` có thể chuyển dữ liệu tới Redis khác.
-- `RESTORE ... REPLACE` có thể ghi đè key đích.
+- `FLUSHALL` wipes the server-wide keyspace (evaluating Cluster topology where applicable).
+- `FLUSHDB` wipes the current logical database.
+- `SWAPDB` swaps logical databases where supported.
+- `MIGRATE` transfers data to another Redis instance.
+- `RESTORE ... REPLACE` can overwrite target keys.
 
-Cho phép một app dùng `DEL ~app:*` khác xa cấp `FLUSHALL`: pattern key chỉ giới hạn **những commands kiểm tra key arguments**, không nhất thiết ràng buộc tác động của các lệnh quản trị không mang key arguments.
+Allowing an app `DEL ~app:*` differs vastly from granting `FLUSHALL`: key patterns restrict only **commands that check key arguments**, not necessarily key-less administrative commands.
 
-### 7.2. Điều khiển kết nối và availability
+### 7.2. Connection and availability control
 
-- `CLIENT KILL` có thể ngắt clients.
-- `CLIENT PAUSE` có thể tạm dừng xử lý traffic.
-- `SHUTDOWN` có thể ngừng Redis process.
-- `SAVE` có thể block server tùy ngữ cảnh.
-- `BGSAVE` và `BGREWRITEAOF` có thể phát sinh tài nguyên nặng.
+- `CLIENT KILL` disconnects clients.
+- `CLIENT PAUSE` pauses traffic processing.
+- `SHUTDOWN` terminates the Redis process.
+- `SAVE` can block the server depending on context.
+- `BGSAVE` and `BGREWRITEAOF` can incur heavy resource usage.
 
-Ngay cả lệnh ít có ý định phá hoại có thể gây spike ở p99 khi chạy sai thời điểm. Phân quyền phải xét **tác động availability**.
+Even commands without destructive intent can trigger p99 spikes if run at the wrong moment. Privilege design must account for **availability impact**.
 
-### 7.3. Identity, topology và scripting
+### 7.3. Identity, topology, and scripting
 
-- `ACL SETUSER` / `ACL DELUSER` / `ACL LOAD` / `ACL SAVE` thay đổi truy cập.
-- `REPLICAOF` và `FAILOVER` thay đổi vai trò replication.
-- `CLUSTER FAILOVER` / `CLUSTER RESET` tác động topology Redis Cluster.
-- `FUNCTION LOAD` / `FUNCTION DELETE` / `FUNCTION FLUSH` thay code dùng chung.
-- `EVAL` / `EVALSHA` là scripting API hợp lệ cho nghiệp vụ nhưng cần giới hạn commands/keys/logic và kiểm thử bảo mật.
+- `ACL SETUSER` / `ACL DELUSER` / `ACL LOAD` / `ACL SAVE` modify access rights.
+- `REPLICAOF` and `FAILOVER` alter replication roles.
+- `CLUSTER FAILOVER` / `CLUSTER RESET` alter Redis Cluster topology.
+- `FUNCTION LOAD` / `FUNCTION DELETE` / `FUNCTION FLUSH` modify shared server code.
+- `EVAL` / `EVALSHA` are legitimate business scripting APIs, yet require bounded commands/keys/logic and security testing.
 
-Không nên cấp `+@scripting` cho mọi app chỉ để thay vì khai báo một vài thao tác Redis đơn giản. Nếu nghiệp vụ cần script, review script, key arguments, ACL execution context và timeout/CPU behavior theo phiên bản Redis đang dùng.
+Do not grant `+@scripting` to every app simply instead of issuing a few straightforward Redis operations. When business logic needs scripts, review scripts, key arguments, ACL execution context, and timeout/CPU behavior for your exact Redis version.
 
-## 8. Redis ACL: bảo vệ bằng allowlist thay vì mở tất cả rồi nhớ chặn
+## 8. Redis ACL: protecting with allowlists instead of allowing all then trying to remember denials
 
-Redis 6 trở lên hỗ trợ **ACL users**: có thể khai báo danh tính, mật khẩu, danh sách commands, key patterns và Pub/Sub channel patterns. Một rule tương đối hẹp nên trả lời:
+Redis 6+ supports **ACL users**: defining identities, passwords, command lists, key patterns, and Pub/Sub channel patterns. A reasonably tight rule should answer:
 
-1. Ai dùng? (user/role)
-2. Được chạy commands nào?
-3. Được tác động keys nào?
-4. Nếu có Pub/Sub, được truy cập channels nào?
-5. Các privileges đặc biệt có thực sự cần không?
+1. Who uses it? (user/role)
+2. Which commands may it run?
+3. Which keys may it touch?
+4. If using Pub/Sub, which channels may it access?
+5. Are special privileges genuinely required?
 
-### 8.1. Phân tách tài khoản
+### 8.1. Separating accounts
 
-| Tài khoản khái niệm | Mục tiêu | Những quyền nên tránh |
+| Conceptual account | Goal | Privileges to avoid |
 |---|---|---|
-| `course-api` | GET/SET/HGET/HSET/EXPIRE trên keys thuộc service | CONFIG, MODULE, DEBUG, ACL admin, FLUSHALL |
-| `event-worker` | XADD/XREADGROUP/XACK trên Streams cho phép | MODULE, CLUSTER RESET, toàn bộ keys khác |
-| `redis-observer` | PING/INFO/ROLE/metrics tối thiểu | CONFIG SET, dữ liệu người dùng, DEBUG |
-| `redis-operator` | Điều tra topology và cấu hình theo quy trình | Ngầm có MODULE LOAD hoặc DEBUG mọi lúc |
-| `break-glass-admin` | Khôi phục đặc biệt theo approval | Sử dụng thường xuyên, lưu secret trong code |
+| `course-api` | `GET`/`SET`/`HGET`/`HSET`/`EXPIRE` on service keys | `CONFIG`, `MODULE`, `DEBUG`, ACL admin, `FLUSHALL` |
+| `event-worker` | `XADD`/`XREADGROUP`/`XACK` on allowed Streams | `MODULE`, `CLUSTER RESET`, all unrelated keys |
+| `redis-observer` | Minimal `PING`/`INFO`/`ROLE`/metrics | `CONFIG SET`, user data, `DEBUG` |
+| `redis-operator` | Inspect topology and config per procedure | Implicit `MODULE LOAD` or `DEBUG` at all times |
+| `break-glass-admin` | Exceptional recovery with approval | Routine daily use, storing secrets in code |
 
-Không dùng một tài khoản `default` toàn quyền cho cả application, monitoring và CI/CD. Việc tách danh tính cho phép audit rõ **dịch vụ nào đã gửi thao tác**, đồng thời rotate/revoke credential theo phạm vi nhỏ.
+Never share one full-privilege `default` account across applications, monitoring, and CI/CD. Separating identities enables clear auditing of **which service issued an operation**, while allowing scoped secret rotation/revocation.
 
-### 8.2. Ví dụ ACL hạn chế cho API khóa học
+### 8.2. Example restricted ACL for a course API
 
-Trong **Redis lab cô lập** và từ một Redis administrator session, cấu hình khái niệm:
+In an **isolated Redis lab** from a Redis administrator session, conceptual config:
 
 ```redis
 ACL SETUSER course-api reset on >REPLACE_WITH_GENERATED_SECRET ~course:* +ping +get +set +hget +hset +expire +ttl
 ```
 
-Đoạn ví dụ minh họa cú pháp ACL; **`REPLACE_WITH_GENERATED_SECRET` chỉ là placeholder**, không được dùng làm mật khẩu thật. Khi làm lab, sử dụng secret được tạo ngẫu nhiên và cách truyền credential không lộ trong shell history, log hay chat. Các client có thể cần thêm quyền handshake/connection theo Redis version và thư viện, phải kiểm thử thực tế.
+This illustrates ACL syntax; **`REPLACE_WITH_GENERATED_SECRET` is only a placeholder**, never a real password. In labs, use a randomly generated secret and pass credentials without exposing them in shell history, logs, or chat. Clients may need extra handshake/connection privileges depending on Redis version and library; test against real clients.
 
-Giải nghĩa:
+Explanation:
 
-- `reset` đưa user về tập quyền mặc định hạn chế trước khi dựng allowlist mới.
-- `on` cho phép user đăng nhập.
-- `>...` thiết lập credential qua cú pháp ACL.
-- `~course:*` giới hạn key patterns mà các commands áp dụng kiểm tra.
-- `+get +set +hget +hset +expire +ttl +ping` chỉ mở commands cần thiết.
-- **Không cấp `+@all`, `+@admin`, `+config`, `+module` hoặc `+debug`**.
+- `reset` puts the user into a restricted default set before building the new allowlist.
+- `on` enables login.
+- `>...` configures the credential via ACL syntax.
+- `~course:*` restricts key patterns checked by commands.
+- `+get +set +hget +hset +expire +ttl +ping` opens strictly required commands.
+- **No `+@all`, `+@admin`, `+config`, `+module`, or `+debug` granted.**
 
-Đây là ví dụ cho *một* service. Nếu lệnh `HINCRBY` hoặc `ZADD` cần thiết, thêm đúng command đó sau khi xem xét business contract. Đừng mở `+@write` chỉ vì một thao tác bị NOPERM.
+This is an example for *one* service. If `HINCRBY` or `ZADD` is needed, add that exact command after reviewing the business contract. Never open `+@write` just because one operation hit `NOPERM`.
 
-### 8.3. Pattern ~course:* là namespace, không phải quyền user cuối
+### 8.3. Pattern ~course:* is a namespace, not end-user authorization
 
-Một API có thể cho mọi request của service truy cập `course:*`; ACL không tự biết học viên nào có quyền với `course:42`. **Authorization theo người dùng/tenant vẫn phải kiểm tra ở ứng dụng hoặc tầng data model.**
+An API can access `course:*` across requests; ACL does not know which student may view `course:42`. **Per-user/tenant authorization must still be enforced in the application or data model layer.**
 
-Nếu nhiều tenants dùng chung Redis, có thể tách Redis users/key prefixes theo service/tenant khi phù hợp, nhưng không biến chuỗi prefix thành thay thế cho kiểm tra identity của HTTP caller.
+When multiple tenants share Redis, separate Redis users/key prefixes per service/tenant where appropriate, yet never treat prefix strings as a substitute for validating HTTP caller identity.
 
-### 8.4. Channel permissions phải khai báo riêng
+### 8.4. Channel permissions must be declared separately
 
-Redis ACL có pattern channels dạng `&pattern` (và những quyền liên quan Pub/Sub theo version). Với service **không dùng Pub/Sub**, không cần cấp quyền channels. Với service cần notification:
+Redis ACL provides channel patterns formatted as `&pattern` (and related Pub/Sub rules per version). For services **not using Pub/Sub**, grant no channel permissions. For services needing notifications:
 
 ```text
-allow commands: SUBSCRIBE/PUBLISH phù hợp nghiệp vụ
+allow commands: business-appropriate SUBSCRIBE/PUBLISH
 allow channels: &course-events:*
 deny other channels
 ```
 
-Không dùng `&*` cho mọi service chỉ để tránh lỗi subscription; nhiều channel nội bộ chứa event và metadata nhạy cảm.
+Never grant `&*` to every service just to avoid subscription errors; internal channels frequently carry sensitive events and metadata.
 
-## 9. ACL command categories và subcommands: cách đọc/kiểm thử chính xác
+## 9. ACL command categories and subcommands: reading and testing accurately
 
-### 9.1. Vì sao +@all -@dangerous vẫn chưa đủ?
+### 9.1. Why is +@all -@dangerous still insufficient?
 
-Một rule như:
+A rule like:
 
 ```text
 +@all -@dangerous
 ```
 
-có thể giảm một phần bề mặt lệnh nguy hiểm, nhưng **không tương đương least privilege**. User có thể còn nhiều lệnh không cần thiết, nhiều write commands trong phạm vi key rộng hoặc nhiều lệnh mới từ module. Các categories cũng có thể thay đổi theo phiên bản.
+reduces part of the dangerous command surface, yet **does not equal least privilege**. The user retains many unneeded commands, broad write commands across wide key scopes, or newer module commands. Categories also shift across versions.
 
-**Ưu tiên `reset`, khai báo key patterns hạn chế rồi `+command` cụ thể.** Category broad chỉ nên dùng khi đã xác minh danh sách hiệu lực và nghiệp vụ thực sự cần.
+**Prefer `reset`, tight key patterns, and explicit `+command` grants.** Broad categories belong only where effective command lists have been verified and business logic genuinely requires them.
 
-### 9.2. Phân quyền subcommand cho lệnh nhiều nhánh
+### 9.2. Subcommand authorization for multi-branch commands
 
-Trên các phiên bản hỗ trợ kiểm soát subcommand, có thể giới hạn riêng một nhánh như:
+On versions supporting subcommand control, you can restrict to a specific branch like:
 
 ```text
 +config|get
 ```
 
-thay vì `+config` cho phép cả họ CONFIG. Điều này phù hợp với observer cần đọc một số cấu hình nhưng không được SET/REWRITE.
+instead of `+config`, which grants the entire `CONFIG` family. This suits observers needing to read configs without `SET`/`REWRITE`.
 
-Tuy nhiên, **`+config|get` cấp quyền cho CONFIG GET nói chung**, không tự giới hạn pattern tham số cụ thể nào được đọc. Nếu chính sách cần bảo vệ tuyệt đối metadata cấu hình nhạy cảm, nên dùng exporter/metrics trung gian hoặc giao diện giám sát chỉ trả dữ liệu đã kiểm duyệt.
+However, **`+config|get` grants `CONFIG GET` in general**, without restricting which parameter patterns can be read. If policy demands hiding sensitive config metadata strictly, use an intermediary exporter/metrics agent or monitoring view returning sanitized data.
 
-Trước khi dựa vào cú pháp subcommand, xác nhận phiên bản Redis và ACL rules của deployment; support và cách server phân loại các commands/modules có thể khác nhau.
+Before relying on subcommand syntax, verify your deployment's Redis version and ACL rules; support and command/module classification can differ.
 
-### 9.3. Kiểm tra không tác động bằng ACL DRYRUN
+### 9.3. Side-effect-free testing with ACL DRYRUN
 
-Redis 7.0+ có `ACL DRYRUN` để **mô phỏng authorization check** của một lệnh dưới danh tính chỉ định mà không thực thi lệnh:
+Redis 7.0+ provides `ACL DRYRUN` to **simulate the authorization check** of a command under a given identity without executing it:
 
 ```redis
 ACL DRYRUN course-api GET course:42
@@ -399,24 +399,24 @@ ACL DRYRUN course-api DEBUG HELP
 ACL DRYRUN course-api FLUSHALL
 ```
 
-**Đây là cách kiểm thử lý tưởng cho negative authorization**: các đối số nguy hiểm nằm trong *đầu vào mô phỏng*, không làm Redis thực thi `CONFIG SET`, `MODULE`, `DEBUG` hay `FLUSHALL`.
+**This is the ideal way to test negative authorization**: dangerous arguments live inside *simulated input* without Redis executing `CONFIG SET`, `MODULE`, `DEBUG`, or `FLUSHALL`.
 
-Kết quả mong đợi:
+Expected outcomes:
 
-| Trường hợp | Theo rule ở 8.2 |
+| Case | Per rule in 8.2 |
 |---|---|
-| GET/SET key `course:42` | Được cho phép |
-| GET key `other-service:secret` | Bị từ chối do key pattern |
-| CONFIG GET/SET | Bị từ chối |
-| MODULE LIST | Bị từ chối |
-| DEBUG HELP | Bị từ chối |
-| FLUSHALL | Bị từ chối |
+| `GET`/`SET` key `course:42` | Allowed |
+| `GET` key `other-service:secret` | Denied by key pattern |
+| `CONFIG GET`/`SET` | Denied |
+| `MODULE LIST` | Denied |
+| `DEBUG HELP` | Denied |
+| `FLUSHALL` | Denied |
 
-**Lưu ý:** chính lệnh `ACL DRYRUN` cần quyền thích hợp cho account quản trị thực hiện kiểm tra. Các reply/định dạng NOPERM cụ thể thay đổi theo Redis version; đừng cố parse nguyên văn thông báo lỗi làm hợp đồng dài hạn.
+**Note:** `ACL DRYRUN` itself requires appropriate privileges on the admin account performing the check. Exact `NOPERM` replies/formats change across Redis versions; do not hardcode exact error-string parsing as a permanent contract.
 
-### 9.4. Kiểm tra quyền đã cấu hình
+### 9.4. Inspecting configured privileges
 
-Trên admin connection có kiểm soát:
+On a controlled admin connection:
 
 ```redis
 ACL GETUSER course-api
@@ -424,23 +424,23 @@ ACL CAT dangerous
 COMMAND INFO CONFIG MODULE DEBUG
 ```
 
-Kết quả `ACL GETUSER` cho biết flags, command rules, key/channels và password hashes theo định dạng Redis đang chạy. **Không chia sẻ nguyên output có metadata tài khoản cho kênh công khai.**
+`ACL GETUSER` reports flags, command rules, keys/channels, and password hashes in the running Redis format. **Never share raw output containing account metadata in public channels.**
 
-### 9.5. Test hiệu lực bằng tài khoản thật
+### 9.5. Testing effective access with the real account
 
-`ACL DRYRUN` là kiểm tra ACL authorization nhưng không thay thế integration test:
+`ACL DRYRUN` tests ACL authorization, yet does not replace integration tests:
 
-1. App kết nối với credential đúng.
-2. App gọi commands hợp lệ và kiểm tra kết quả thật trên key lab.
-3. App bị từ chối khi thử **một thao tác không phá hoại** ngoài namespace.
-4. Kiểm tra tình huống reconnect, failover và role changes.
-5. Đảm bảo không có fallback từ user bị hạn chế sang user toàn quyền.
+1. App connects with real credentials.
+2. App executes permitted commands and verifies real outcomes on lab keys.
+3. App is rejected when attempting **a non-destructive operation** outside its namespace.
+4. Test reconnect, failover, and role changes.
+5. Verify no fallback exists from the restricted user to a full-privilege user.
 
-Không cần chạy `FLUSHALL` thật để kiểm chứng rule chống FLUSHALL; dùng DRYRUN hoặc các công cụ static/ACL inspection trước.
+Never run an actual `FLUSHALL` to prove `FLUSHALL` is blocked; use `DRYRUN` or static/ACL inspection first.
 
-## 10. Redis 7+: protected configuration, module và debug switches
+## 10. Redis 7+: protected configuration, module, and debug switches
 
-Ngoài ACL, các Redis versions hiện đại có những **công tắc cấp server** để hạn chế bề mặt lệnh đặc biệt. Các lựa chọn được biết đến gồm:
+Beyond ACLs, modern Redis versions include **server-level switches** restricting special command surfaces. Well-known options include:
 
 ```conf
 enable-protected-configs no
@@ -448,45 +448,45 @@ enable-debug-command no
 enable-module-command no
 ```
 
-Trên Redis 7.x, các tùy chọn này được thiết kế để kiểm soát **protected CONFIG parameters**, **DEBUG** và **runtime module commands** theo chế độ như `no`, `local` hoặc `yes`. Cần đối chiếu Redis server version, bản phân phối và tài liệu tương ứng vì semantics và những subcommands chịu ảnh hưởng có thể khác.
+On Redis 7.x, these options control **protected CONFIG parameters**, **DEBUG**, and **runtime module commands** using modes like `no`, `local`, or `yes`. Check your Redis server version, distribution, and docs because exact semantics and affected subcommands can differ.
 
-### 10.1. ACL và server-level guard khác nhau
+### 10.1. ACL and server-level guards differ
 
-| Cơ chế | Trả lời câu hỏi | Không thay thế |
+| Mechanism | Question answered | Does not replace |
 |---|---|---|
-| ACL user | User này có được chạy command/key/channel không? | Network/TLS, file permissions |
-| `enable-debug-command` | Bề mặt DEBUG có được bật ở cấp server không? | ACL cho các lệnh khác |
-| `enable-module-command` | Runtime module command surface có được mở không? | Image/signature, startup module control |
-| `enable-protected-configs` | Protected config changes có được cho phép không? | ACL CONFIG SET và review thay đổi |
-| File/container policy | Process Redis có thể đọc/ghi những artifacts nào? | ACL network users |
+| ACL user | May this user run this command/key/channel? | Network/TLS, file permissions |
+| `enable-debug-command` | Is the `DEBUG` surface enabled server-wide? | ACL for other commands |
+| `enable-module-command` | Is the runtime module command surface open? | Image/signature, startup module controls |
+| `enable-protected-configs` | Are protected config changes allowed? | ACL `CONFIG SET` and change review |
+| File/container policy | Which artifacts may Redis read/write? | Network user ACLs |
 
-Một app bị ACL chặn CONFIG vẫn an toàn hơn nếu server cũng tắt các khả năng debug/module không cần thiết. Ngược lại, nếu server switch cho phép thì ACL vẫn cần chặn user không phù hợp.
+An app blocked by ACL from `CONFIG` is safer when the server also disables unneeded debug/module capabilities. Conversely, if a server switch permits them, ACL must still block inappropriate users.
 
-### 10.2. Cẩn trọng với chế độ local
+### 10.2. Caution with local mode
 
-Chế độ `local` nếu được hỗ trợ cho phép những thao tác theo khái niệm kết nối local được định nghĩa bởi Redis version. Điều đó **không có nghĩa mọi process local là đáng tin**: một service chạy trên cùng host hoặc container bị chiếm quyền có thể lợi dụng bề mặt local.
+`local` mode, where supported, allows operations per the Redis version's definition of local connections. That **does not mean every local process is trusted**: a compromised service on the same host or container can abuse the local surface.
 
-Ưu tiên tắt hoàn toàn chức năng không cần thiết; chỉ bật trong lab hoặc trường hợp vendor/runbook có quyền cụ thể, kết hợp ACL và host isolation.
+Prefer disabling unneeded capabilities completely; enable only in labs or specific vendor/runbook scenarios, paired with ACL and host isolation.
 
-### 10.3. “Không bật MODULE runtime” vẫn có thể có modules startup
+### 10.3. "Runtime MODULE disabled" can still have startup modules
 
-Không thể suy rằng `enable-module-command no` ngăn tuyệt đối mọi module xuất hiện: operator có thể cấu hình modules nạp lúc khởi động hoặc nhà cung cấp có các built-in/module features. Kiểm soát module inventory cần xem **deployed artifact và startup configuration**, không chỉ dựa vào một flag runtime.
+Never conclude `enable-module-command no` guarantees zero modules exist: operators can configure modules loaded at startup, or providers may include built-in/module features. Controlling module inventory requires auditing **deployed artifacts and startup configuration**, not relying solely on one runtime flag.
 
-### 10.4. Những lệnh phải được kiểm chứng theo version
+### 10.4. Commands must be verified per version
 
-Trong Redis hiện đại, có những thay đổi về ACL categories, protected configs, module operations hoặc cấu trúc các lệnh CONFIG. Trước khi đưa policy vào production:
+Modern Redis evolves ACL categories, protected configs, module operations, and `CONFIG` structures. Before pushing a policy to production:
 
-1. Ghi exact Redis major/minor và build flavor.
-2. Tra `COMMAND INFO` / `ACL CAT` của chính version đó.
-3. Kiểm tra cấu hình `enable-...` được server nhận hay không.
-4. Thử `ACL DRYRUN` trên lab và xác minh expected allow/deny.
-5. Khởi động lại một instance lab để xem policy có tồn tại đúng.
+1. Record exact Redis major/minor version and build flavor.
+2. Check `COMMAND INFO` / `ACL CAT` on that exact version.
+3. Verify the server accepts the `enable-...` directives.
+4. Run `ACL DRYRUN` in a lab and confirm expected allow/deny outcomes.
+5. Restart a lab instance to verify the policy persists properly.
 
-Không dựa vào một bài blog phiên bản cũ rồi áp các command flags lên Redis version khác.
+Never take command flags from an old blog post and apply them blindly to a different Redis version.
 
-## 11. Network, ACL, TLS và protected mode: áp dụng phòng thủ nhiều lớp
+## 11. Network, ACL, TLS, and protected mode: applying defense in depth
 
-### 11.1. Redis không nên trực tiếp lộ Internet
+### 11.1. Redis should never be directly exposed to the Internet
 
 ```text
 Public internet
@@ -500,50 +500,50 @@ Monitor --------- limited ACL ----- Redis metrics
 Operator -------- restricted path - Redis admin
 ```
 
-Firewall/security groups/network policies cần giới hạn clients được phép tới data port Redis; Redis Cluster còn dùng **cluster bus** giữa nodes và Sentinel có control-plane endpoints riêng. Chỉ “bật password” không thay ranh giới mạng.
+Firewalls/security groups/network policies must restrict clients reaching Redis data ports; Redis Cluster also uses the **cluster bus** between nodes, and Sentinel has dedicated control-plane endpoints. Simply "setting a password" does not replace network boundaries.
 
-### 11.2. bind và protected-mode là defense-in-depth
+### 11.2. bind and protected-mode as defense in depth
 
-Ví dụ standalone Redis **lab chạy cùng máy**:
+Example standalone Redis **lab on the same host**:
 
 ```conf
 bind 127.0.0.1
 protected-mode yes
 ```
 
-Chỉ bind loopback hữu ích cho lab địa phương; production trong VPC cần lắng nghe trên interface phù hợp, bảo vệ bằng firewall/TLS/ACL. Protected mode là **lớp bảo vệ mặc định có điều kiện**, không phải quy tắc cho phép toàn bộ lưu lượng đã vào mạng nội bộ.
+Binding loopback only suits local labs; production inside a VPC must listen on the right interface, guarded by firewall/TLS/ACL. Protected mode is a **conditional default safety guard**, not a rule permitting all traffic inside an internal network.
 
-Không đặt `bind 0.0.0.0` và disable protected mode chỉ để “app kết nối được” rồi đưa server công khai.
+Never set `bind 0.0.0.0` and disable protected mode just "so the app connects" and leave the server public.
 
-### 11.3. TLS giúp bảo vệ credential và dữ liệu trên đường truyền
+### 11.3. TLS protects credentials and data in transit
 
-Trong những bản Redis hỗ trợ TLS, deployment có thể cấu hình cổng TLS, certificates và authentication phù hợp. Ví dụ các directive có thể gồm `tls-port`, `tls-cert-file`, `tls-key-file`, `tls-ca-cert-file` và cấu hình TLS phía replica/cluster.
+In Redis builds supporting TLS, deployments configure TLS ports, certificates, and auth as appropriate. Directives may include `tls-port`, `tls-cert-file`, `tls-key-file`, `tls-ca-cert-file`, plus replica/cluster TLS settings.
 
-Không copy certificate/private key vào Markdown hoặc source code. TLS phải kiểm tra **CA/hostname** và client chỉ nên kết nối những endpoints được cấp phép. Nếu dùng Cluster, các địa chỉ được công bố qua `MOVED` hoặc `CLUSTER SHARDS` phải reachable và phù hợp certificates; một seed có TLS không đảm bảo mọi redirect an toàn.
+Never copy certificates/private keys into Markdown or source code. TLS must verify **CA/hostname**, and clients must connect only to approved endpoints. In Cluster, addresses announced via `MOVED` or `CLUSTER SHARDS` must be reachable and match certs; TLS on one seed does not guarantee all redirects are secure.
 
-### 11.4. requirepass và default user
+### 11.4. requirepass and the default user
 
-Redis cũ thường cấu hình `requirepass`; trên Redis có ACL, cần hiểu mối liên hệ của cấu hình tương thích với user `default`. Tài khoản mặc định có thể có quyền rộng để tương thích tùy cấu hình triển khai.
+Older Redis commonly configured `requirepass`; on ACL-enabled Redis, understand how compatibility settings interact with `default`. Depending on deployment config, `default` may carry broad privileges for compatibility.
 
-Không dựa vào `requirepass` duy nhất như giải pháp phân quyền chi tiết. Chuyển sang **named ACL users** và hạn chế/disable default user theo kế hoạch:
+Never rely solely on `requirepass` as fine-grained authorization. Migrate to **named ACL users** and restrict/disable `default` on a plan:
 
-1. Tạo, xác minh account quản trị không bị lockout.
-2. Tạo/test accounts cho apps và monitoring.
-3. Chuyển clients sang credentials mới có giám sát.
-4. Sau khi không còn dependency, cân nhắc `ACL SETUSER default off` bằng runbook.
-5. Test failover/reconnect, restart, secret rotation và backup access.
+1. Create and verify admin accounts without lockout.
+2. Create/test accounts for apps and monitoring.
+3. Migrate clients to new credentials with monitoring.
+4. Once zero dependencies remain, consider `ACL SETUSER default off` per runbook.
+5. Test failover/reconnect, restarts, secret rotation, and backup access.
 
-**Không tắt default user mù quáng** khi chưa có con đường admin đã được kiểm chứng: rất dễ khóa đường truy cập Redis của chính operator.
+**Never blindly disable `default`** without a verified admin path: it is very easy to lock out operators' own Redis access.
 
-### 11.5. Rename-command không nên là kiểm soát chính
+### 11.5. Rename-command should not be a primary control
 
-Một số môi trường Redis truyền thống có cách đổi tên/vô hiệu lệnh bằng `rename-command`. Đây không phải nền tảng authorization linh hoạt và có thể gây lỗi tooling, upgrade hoặc module compatibility. Với Redis hỗ trợ ACL/protected switches, **ưu tiên allowlist ACL và bảo vệ cấp server**, kiểm tra chính sách theo phiên bản thay vì coi đổi tên lệnh là biện pháp bảo mật đủ mạnh.
+Traditional Redis setups sometimes hid/disabled commands using `rename-command`. This is not flexible authorization and can break tooling, upgrades, or module compatibility. On Redis supporting ACLs/protected switches, **prefer ACL allowlists and server-level guards**, verifying policies per version rather than relying on renaming commands as a primary control.
 
-## 12. Cấu hình phải được quản lý như mã nguồn hạ tầng
+## 12. Configuration must be managed as infrastructure code
 
-Phân quyền runtime không đủ nếu một người có thể thay `redis.conf`, mounted secret, container startup args hoặc module shared-library path rồi restart Redis.
+Runtime authorization fails if someone can edit `redis.conf`, mounted secrets, container startup args, or module shared-library paths and restart Redis.
 
-### 12.1. Phân biệt trạng thái khai báo và trạng thái runtime
+### 12.1. Distinguish declared state and runtime state
 
 ```text
 Desired configuration (Git / IaC / managed config)
@@ -554,160 +554,160 @@ Desired configuration (Git / IaC / managed config)
                   |
         Redis effective runtime config
                   |
-            CONFIG SET (nếu được phép)
+            CONFIG SET (if permitted)
                   |
-            CONFIG REWRITE (nếu được phép)
+            CONFIG REWRITE (if permitted)
 ```
 
-Nếu operator thay runtime mà không cập nhật IaC, lần deploy sau có thể ghi đè thay đổi. Ngược lại, nếu thay đổi không được phê duyệt bị ghi lại vào file cấu hình runtime, nó có thể tồn tại sau restart ngoài dự tính.
+If an operator modifies runtime without updating IaC, the next deploy overwrites the change. Conversely, if an unapproved change is written back to the runtime config file, it can persist unexpectedly across restarts.
 
-### 12.2. Những artifacts cần bảo vệ
+### 12.2. Artifacts requiring protection
 
-| Artifact | Nguy cơ khi writable quá rộng | Biện pháp |
+| Artifact | Risk if overly writable | Measure |
 |---|---|---|
-| `redis.conf` hoặc ConfigMap | Thay đổi port, ACL, persistence | Git review, chỉ deployment account có quyền |
-| ACL file | Thêm user toàn quyền hoặc xóa quyền | Restricted ownership, audit, secret handling |
-| TLS private key | Mất confidentiality/identity | Secret store, file modes phù hợp, rotation |
-| Module .so/.dll | Nạp mã native không được phê duyệt | Immutable image/artifact verification |
-| RDB/AOF/backup | Đọc/trích xuất dữ liệu hoặc phá restore | Encryption/access controls/backup retention |
-| Cluster nodes.conf | Sai identity/epoch/slots nếu bị sửa tay | Redis-owned file, không manual edit |
-| Sentinel config | Sai discovery/failover khi có sửa tùy tiện | Writable cho Sentinel, bảo vệ khỏi app |
+| `redis.conf` or ConfigMap | Alters ports, ACLs, persistence | Git review, deployment-account write only |
+| ACL file | Adds superusers or wipes privileges | Restricted ownership, audit, secret handling |
+| TLS private key | Loss of confidentiality/identity | Secret store, proper file modes, rotation |
+| Module `.so`/`.dll` | Loads unapproved native code | Immutable images/artifact verification |
+| RDB/AOF/backups | Unauthorized data reads or broken restores | Encryption/access controls/backup retention |
+| Cluster `nodes.conf` | Corrupt identity/epoch/slots if hand-edited | Redis-owned file, never hand-edit |
+| Sentinel config | Broken discovery/failover on arbitrary edits | Writable by Sentinel, protected from apps |
 
-Phân quyền filesystem theo **Redis process identity**, không cho application user chỉnh data directory hoặc executable/modules path của Redis.
+Scope filesystem permissions to the **Redis process identity**, never letting application users write to Redis config, executable, or module paths.
 
-### 12.3. Config secrets không nằm trong Git/console log
+### 12.3. Config secrets never belong in Git/console logs
 
-Mật khẩu Redis, ACL user hashes, private keys và endpoints nhạy cảm phải được quản lý bởi secret manager theo chính sách tổ chức. Nếu dùng ACL configuration files, giới hạn quyền đọc và tránh đẩy nội dung vào CI build logs. Không đưa chuỗi connection URI chứa password vào log HTTP error.
+Redis passwords, ACL user hashes, private keys, and sensitive endpoints must be managed by a secret manager per org policy. With ACL config files, lock down read access and keep contents out of CI build logs. Never emit password-bearing connection URIs into HTTP error logs.
 
-### 12.4. Managed Redis có ranh giới riêng
+### 12.4. Managed Redis has distinct boundaries
 
-Một số dịch vụ managed Redis vô hiệu `CONFIG SET`, `MODULE LOAD`, `DEBUG` hoặc buộc thay đổi qua control plane/API nhà cung cấp. **Không coi đây là lỗi cần tìm cách vượt qua**. Cách quản trị hợp lệ là parameter group/managed console/IaC và RBAC của nhà cung cấp.
+Some managed Redis services disable `CONFIG SET`, `MODULE LOAD`, `DEBUG`, or require edits via the provider's control plane/API. **Do not treat this as a flaw to work around.** The legitimate admin path is parameter groups/managed consoles/IaC and provider RBAC.
 
-Policy bảo vệ phải bao gồm cả **quyền cloud account** thay đổi Redis instance, security groups, snapshots và credential rotation, vì Redis ACL không thể chặn hành động quản trị qua hạ tầng ngoài server.
+Protection policies must include **cloud account privileges** governing Redis instances, security groups, snapshots, and credential rotation, because Redis ACL cannot block admin actions performed outside the server through infrastructure APIs.
 
-## 13. Quy trình thay đổi cấu hình hoặc module an toàn
+## 13. Safe workflow for config or module changes
 
-Các thay đổi CONFIG/MODULE/DEBUG/admin nên được phân loại thành:
+Classify `CONFIG`/`MODULE`/`DEBUG`/admin changes into:
 
-- **Read-only diagnosis:** có thể cho operator/monitor đọc những phần được duyệt.
-- **Routine controlled change:** thay cấu hình ít rủi ro, có diff và rollback.
-- **High-impact change:** module load/unload, ACL cấp admin, restore, failover, reboot, network/security parameters.
-- **Emergency break-glass:** xử lý sự cố đang diễn ra, quyền ngắn hạn và audit chặt.
+- **Read-only diagnosis:** operators/monitors may read approved subsets.
+- **Routine controlled change:** low-risk config edits with diffs and rollback.
+- **High-impact change:** module load/unload, admin ACL changes, restores, failovers, reboots, network/security parameters.
+- **Emergency break-glass:** handling active incidents with short-lived access and strict auditing.
 
-### 13.1. Change checklist sáu bước
+### 13.1. Six-step change checklist
 
-1. **Scope:** cụ thể node/cluster/shard nào, phiên bản Redis, giá trị hiện tại và mục tiêu.
-2. **Impact:** RPO/RTO, Redis writes, replication, persistence, Java connections và phụ thuộc bên ngoài.
-3. **Approval:** đúng vai trò, người phê duyệt, change window và tiêu chí rollback.
-4. **Preflight:** backup/restore, monitoring healthy, replica readiness và các khóa quản trị.
-5. **Execution:** qua automation/runbook có nhật ký; tránh gõ lệnh tùy hứng vào production.
-6. **Verification:** trạng thái config/ACL/role, errors, latency, backup, client reconnect và security posture sau thay đổi.
+1. **Scope:** exact node/cluster/shard, Redis version, current and target values.
+2. **Impact:** RPO/RTO, Redis writes, replication, persistence, Java connections, and external dependencies.
+3. **Approval:** right role, approver, change window, and rollback criteria.
+4. **Preflight:** backup/restore verified, healthy monitoring, replica readiness, and admin locks.
+5. **Execution:** via logged automation/runbooks; avoid ad-hoc commands in production.
+6. **Verification:** config/ACL/role state, errors, latency, backups, client reconnects, and security posture post-change.
 
-### 13.2. Ví dụ thay đổi maxmemory ở mức quy trình
+### 13.2. Process-level example of changing maxmemory
 
 ```text
-Request: tăng maxmemory cho Redis cache shard A
-Before: đọc current config, used_memory, RSS, eviction rate
-Plan: cân nhắc node RAM, copy-on-write, replica sync buffers
-Change: thực hiện qua phương thức quản lý được phê duyệt
+Request: increase maxmemory for Redis cache shard A
+Before: read current config, used_memory, RSS, eviction rate
+Plan: account for node RAM, copy-on-write, replica sync buffers
+Change: execute via approved management workflow
 Verify: config effective, no OOM, p99, miss/eviction trend
-Rollback: revert desired config hoặc giá trị runtime theo runbook
+Rollback: revert desired config or runtime value per runbook
 Audit: who/when/why/expected/result
 ```
 
-Vấn đề không chỉ là câu lệnh CONFIG SET đúng cú pháp, mà là **một thay đổi memory có thể làm process OOM hoặc tăng eviction** và phải có evidence trước/sau.
+The concern is not merely valid `CONFIG SET` syntax, but that **memory changes can cause OOMs or eviction shifts** and demand before/after evidence.
 
-### 13.3. Emergency credentials không được là “admin mãi mãi”
+### 13.3. Emergency credentials must never be "forever admin"
 
-Break-glass account phải có owner, điều kiện kích hoạt, cơ chế cấp quyền tạm thời nếu hạ tầng hỗ trợ, ghi nhận sự kiện và rotate/revoke sau sự cố. Không lưu password break-glass vào ứng dụng Java hoặc job CI định kỳ “cho tiện”.
+Break-glass accounts need an owner, activation criteria, temporary elevation if supported by infrastructure, event logging, and post-incident rotation/revocation. Never save break-glass passwords in Java apps or periodic CI jobs "for convenience."
 
-## 14. Sự khác nhau giữa thao tác quản trị có thể đọc và thao tác có side effect
+## 14. Difference between read-only admin commands and side-effect commands
 
-Không phải cứ tên lệnh “GET”, “INFO”, “LIST” là hoàn toàn không nhạy cảm; cũng không phải cứ tên lệnh “SET” là quản trị.
+Names like "GET," "INFO," or "LIST" do not automatically mean insensitive, nor does "SET" automatically mean administrative.
 
-### 14.1. Bảng capability theo thực tế
+### 14.1. Practical capability matrix
 
-| Command/nhánh | Nhóm nhu cầu | Nhận xét |
+| Command/branch | Need group | Notes |
 |---|---|---|
-| `PING` | Health cơ bản | Không xác minh đúng role/ACL business |
-| `INFO stats` | Monitoring | Có thể tiết lộ topology/counters, nên giới hạn |
-| `CONFIG GET` | Config diagnostics | Đọc config, có thể lộ metadata |
-| `CONFIG SET` | Change control | Thay runtime; cần admin riêng |
-| `CONFIG REWRITE` | Persistence config | Ảnh hưởng file config khi được phép |
-| `MODULE LIST` | Inventory | Thông tin module đã nạp |
-| `MODULE LOAD/UNLOAD` | Code lifecycle | Privilege cao, approval |
-| `DEBUG HELP` | Internal debug surface | Không cấp cho app/monitor theo mặc định |
-| `SLOWLOG GET` | Troubleshooting | Có thể chứa key/arguments, cần redaction |
-| `CLIENT LIST` | Connection diagnostics | Có thể chứa tên/địa chỉ clients |
-| `MONITOR` | Command stream | Overhead và data exposure đáng kể |
-| `ACL LOG` | Security audit | Metadata account/commands, chỉ security/operator |
-| `ACL SETUSER` | Identity management | Thay quyền, không cho app |
-| `FLUSHALL` | Destructive operation | Không có trong ứng dụng thông thường |
+| `PING` | Basic health | Does not verify business role/ACL |
+| `INFO stats` | Monitoring | Can reveal topology/counters; restrict access |
+| `CONFIG GET` | Config diagnostics | Reads config; can expose metadata |
+| `CONFIG SET` | Change control | Alters runtime; dedicated admin needed |
+| `CONFIG REWRITE` | Config persistence | Modifies config file when permitted |
+| `MODULE LIST` | Inventory | Lists loaded modules |
+| `MODULE LOAD`/`UNLOAD` | Code lifecycle | High privilege, approval required |
+| `DEBUG HELP` | Internal debug surface | Never grant to apps/monitors by default |
+| `SLOWLOG GET` | Troubleshooting | Can expose keys/arguments; needs redaction |
+| `CLIENT LIST` | Connection diagnostics | Can expose client names/addresses |
+| `MONITOR` | Command stream | Significant overhead and data exposure |
+| `ACL LOG` | Security audit | Account/command metadata; security/operators only |
+| `ACL SETUSER` | Identity management | Modifies privileges; never for apps |
+| `FLUSHALL` | Destructive operation | Never in ordinary applications |
 
-### 14.2. Ưu tiên API giám sát chuyên biệt
+### 14.2. Prefer dedicated monitoring APIs
 
-Nếu hệ thống observability chỉ cần memory và OPS, nên thu số liệu qua exporter/agent với danh tính đọc tối thiểu hoặc qua service giám sát đã lọc output, **không** cấp user monitor `+@all` để nó tự đọc mọi thứ.
+If observability only needs memory and OPS, collect metrics via a least-privilege exporter/agent or filtered monitoring interface—**never** grant a monitoring user `+@all` to read everything directly.
 
-### 14.3. Tránh lẫn lộn Redis quyền đọc với cloud quyền điều hành
+### 14.3. Do not confuse Redis read limits with cloud control privileges
 
-Một người dùng không được `CONFIG SET` trong Redis nhưng có quyền thay image của StatefulSet, cloud parameter group hoặc Kubernetes Secret thì vẫn có thể thay hành vi hệ thống. Security review phải bao gồm cả **RBAC của control plane**, không chỉ file ACL của Redis.
+Someone barred from `CONFIG SET` inside Redis who still holds rights to swap StatefulSet images, cloud parameter groups, or Kubernetes Secrets can still alter system behavior. Security reviews must cover **control-plane RBAC**, not just Redis ACL files.
 
-## 15. Giám sát hành vi bị từ chối: ACL LOG và những giới hạn audit
+## 15. Monitoring denied behavior: ACL LOG and auditing limits
 
-Một chính sách ACL tốt cần bằng chứng rằng lệnh quản trị không được sử dụng bởi danh tính ứng dụng. Redis cung cấp `ACL LOG` để xem một số sự kiện **xác thực hoặc phân quyền thất bại**.
+A sound ACL policy needs evidence that admin commands are not invoked by application identities. Redis provides `ACL LOG` to inspect certain **authentication or authorization failure** events.
 
-### 15.1. Đọc những sự kiện bị từ chối
+### 15.1. Reading denied events
 
-Từ tài khoản security/operator đủ quyền:
+From an appropriately privileged security/operator account:
 
 ```redis
 ACL LOG 20
 ```
 
-Những mục có thể giúp trả lời:
+Entries help answer:
 
-- User nào bị từ chối?
-- Lệnh hoặc key/channel pattern nào liên quan?
-- Lỗi do authentication, command privilege hay key access?
-- Client address, timestamp và số lần lặp có gì đáng chú ý?
+- Which user was denied?
+- Which command or key/channel pattern was involved?
+- Was the error authentication, command privilege, or key access?
+- Anything notable about client address, timestamp, or repeat count?
 
-Chính xác các fields và cách tích lũy sự kiện phụ thuộc Redis version. **Không coi ACL LOG là audit ledger bền vững**. Nó có giới hạn retention/số mục, có thể mất khi process restart và thường không ghi lại mọi command quản trị **thành công**.
+Exact fields and aggregation behavior depend on Redis version. **Never treat `ACL LOG` as a durable audit ledger.** It has bounded retention/entry count, resets on process restart, and generally does not record **successful** admin commands.
 
-### 15.2. Không reset log tùy tiện
+### 15.2. Never reset logs casually
 
-`ACL LOG RESET` có thể xóa lịch sử sự kiện trong ACL log của server. Đây là thao tác quản trị nhạy cảm đối với incident analysis; không cho monitoring exporter tự reset chỉ để giữ dashboard “sạch”.
+`ACL LOG RESET` clears the server's ACL log history. This is an incident-sensitive admin action; never let monitoring exporters reset it just to keep dashboards "clean."
 
-Trước khi thay đổi retention/clear log trong production phải bảo đảm đã xuất dữ liệu cần giữ theo chính sách bảo mật và có audit trail bên ngoài.
+Before clearing/changing retention in production, export required data per security policy with an external audit trail.
 
-### 15.3. Phân biệt ACL LOG, SLOWLOG, MONITOR và audit record
+### 15.3. Distinguishing ACL LOG, SLOWLOG, MONITOR, and audit records
 
-| Nguồn | Cho biết điều gì? | Không nên hiểu thành |
+| Source | What it shows | Must not be mistaken for |
 |---|---|---|
-| `ACL LOG` | Các lần authentication/authorization bị từ chối | Bản ghi đầy đủ tất cả lệnh thành công |
-| `SLOWLOG` | Lệnh chạy lâu hơn threshold trên server | Log tất cả truy cập; có thể chứa args nhạy cảm |
-| `MONITOR` | Luồng lệnh được nhìn thấy khi quan sát trực tiếp | Nhật ký chuẩn không tốn overhead hoặc bất biến |
-| Redis server log | Sự kiện vận hành, startup, failure, warnings | Audit business transactions đầy đủ |
-| Deployment/IaC audit | Ai phê duyệt/thay file, module, config | Dấu vết của mọi command Redis qua socket |
-| Managed cloud audit log | Ai gọi API nhà cung cấp, tùy dịch vụ | Bằng chứng mọi key/Redis command thay đổi |
+| `ACL LOG` | Authentication/authorization denials | Complete record of all successful commands |
+| `SLOWLOG` | Commands exceeding server duration threshold | Full access log; may hold sensitive args |
+| `MONITOR` | Live command stream while actively watching | Zero-overhead or immutable standard audit log |
+| Redis server log | Operational events, startup, failures, warnings | Full business transaction audit |
+| Deployment/IaC audit | Who approved/edited files, modules, configs | Record of every Redis socket command |
+| Managed cloud audit log | Who called provider APIs, per service | Proof of every key/Redis command change |
 
-Nếu tổ chức cần lưu đầy đủ ai đã thay đổi privileged config/module, cần **kiểm soát điểm thực thi thay đổi** (automation gateway/change tool), log có chữ ký/quyền bất biến phù hợp, và đối chiếu drift sau triển khai. Không thay bằng việc bật MONITOR liên tục trên production.
+To track who altered privileged configs/modules, **control the execution point** (automation gateways/change tools), maintain signed/immutable logs, and detect post-deploy drift—never run `MONITOR` continuously in production.
 
-### 15.4. Thiết kế alert cho tín hiệu ACL
+### 15.4. Designing alerts for ACL signals
 
-Các tín hiệu nên xem xét:
+Signals to consider:
 
-- User `course-api` liên tục bị từ chối `CONFIG`/`MODULE`/`DEBUG`.
-- Nhiều lần `NOAUTH`/`WRONGPASS` sau triển khai.
-- Có user mới xuất hiện ngoài danh sách được duyệt.
-- Rule `+@all` hoặc key pattern `~*` được thêm ngoài change window.
-- Managed policy chuyển từ disabled sang enabled cho module/debug.
-- Config drift ở `enable-...`, bind, ACL, TLS, snapshot settings.
+- User `course-api` repeatedly denied `CONFIG`/`MODULE`/`DEBUG`.
+- Spikes in `NOAUTH`/`WRONGPASS` post-deploy.
+- New users appearing outside approved lists.
+- `+@all` or `~*` rules added outside change windows.
+- Managed policies switching from disabled to enabled for modules/debug.
+- Config drift in `enable-...`, `bind`, ACL, TLS, or snapshot settings.
 
-**Một lần NOPERM có thể là bug deploy hoặc thử nghiệm được duyệt**; cần correlate với release, actor và source address trước khi kết luận bị tấn công. Không bỏ qua lỗi liên tục vì tưởng đó chỉ là warning nhỏ.
+**A single `NOPERM` can be a deploy bug or an approved test**; correlate with releases, actors, and source addresses before declaring an attack. Never ignore persistent errors assuming they are harmless warnings.
 
-## 16. Phân quyền cho ứng dụng Java và quản lý credentials
+## 16. Authorizing Java applications and managing credentials
 
-Một Java service thông thường nên dùng **named Redis ACL account**, không dùng default admin. Ví dụ cấu hình Spring Boot 3.x (minh họa, kiểm tra theo phiên bản):
+A typical Java service should use a **named Redis ACL account**, never default admin. Illustrative Spring Boot 3.x config (verify against your version):
 
 ```yaml
 spring:
@@ -721,22 +721,22 @@ spring:
         enabled: true
 ```
 
-Trong file Markdown thực, hai tham chiếu `REDIS_APP_USER`/`REDIS_APP_PASSWORD` phải được resolve từ môi trường/secret provider ở thời gian chạy; không commit secret literal vào repository. Cấu hình TLS của Redis phải được triển khai thật ở server/network, không chỉ bật ở client.
+In real deployments, `REDIS_APP_USER`/`REDIS_APP_PASSWORD` resolve from the environment/secret provider at runtime; never commit literal secrets to repositories. Server/network TLS must genuinely be configured on Redis, not merely toggled on the client.
 
-### 16.1. Mỗi service chỉ có quyền đủ cho data model
+### 16.1. Each service holds only permissions matching its data model
 
-| Java component | Ví dụ commands cần | Key namespace ví dụ |
+| Java component | Example commands needed | Example key namespace |
 |---|---|---|
-| Course catalog API | GET, SET, EXPIRE, TTL | `cache:course:*` |
-| Student progress service | HGET, HSET, HINCRBY, EXPIRE | `progress:*` |
-| Ranking service | ZADD, ZRANGE, ZSCORE | `leaderboard:*` |
-| Event publisher | XADD, XLEN | `stream:course:*` |
-| Stream worker | XREADGROUP, XACK, XAUTOCLAIM (khi cần) | `stream:course:*` |
-| Monitoring agent | PING, INFO và một số read-only admin phù hợp | Không cần quyền data keys tổng quát |
+| Course catalog API | `GET`, `SET`, `EXPIRE`, `TTL` | `cache:course:*` |
+| Student progress service | `HGET`, `HSET`, `HINCRBY`, `EXPIRE` | `progress:*` |
+| Ranking service | `ZADD`, `ZRANGE`, `ZSCORE` | `leaderboard:*` |
+| Event publisher | `XADD`, `XLEN` | `stream:course:*` |
+| Stream worker | `XREADGROUP`, `XACK`, `XAUTOCLAIM` (when needed) | `stream:course:*` |
+| Monitoring agent | `PING`, `INFO`, and suitable read-only admin checks | Needs no general data-key access |
 
-Mỗi component còn có thể cần commands nền như `HELLO`, `CLIENT SETNAME`, `SELECT` (không áp dụng chọn DB tương tự trong Cluster), hoặc `COMMAND` tùy library. **Không tự mở cả @admin** khi connection bootstrap gặp NOPERM: dùng logs, `ACL DRYRUN` và tài liệu client để cấp đúng subcommand/behavior.
+Each component may also need foundational commands like `HELLO`, `CLIENT SETNAME`, `SELECT` (DB selection differs in Cluster), or `COMMAND` depending on library. **Never open all of `@admin`** if connection bootstrap hits `NOPERM`: inspect logs, `ACL DRYRUN`, and client docs to grant the exact subcommand/behavior.
 
-### 16.2. Java client không tự động là security boundary
+### 16.2. The Java client is not automatically a security boundary
 
 ```text
 Java Repository API: only GET/SET
@@ -746,98 +746,98 @@ Java Repository API: only GET/SET
        Redis server: +@all ~*
 ```
 
-Việc interface Java chỉ định nghĩa GET/SET không thay đổi đặc quyền server của credential. Nếu library bị lạm dụng hoặc có code path mới, Redis vẫn cho phép những lệnh quản trị ngoài interface. Phải enforce ACL **tại Redis**.
+A Java interface exposing only `GET`/`SET` does not restrict the credential's server-side privileges. If a library is abused or a new code path appears, Redis still allows admin commands beyond the interface. Enforce ACLs **on Redis**.
 
-### 16.3. Secret rotation không phá availability
+### 16.3. Secret rotation without breaking availability
 
-Một runbook rotation cần:
+A rotation runbook needs:
 
-1. Phát hành credential mới qua secret manager/ACL theo policy.
-2. Bảo đảm server chấp nhận credential mới.
-3. Rollout Java instances theo batch, kiểm tra reconnect.
-4. Xác minh không còn clients sử dụng credential cũ.
-5. Thu hồi secret cũ, theo dõi AUTH failures.
-6. Kiểm tra failover đến replica/new primary cũng nhận ACL config phù hợp.
+1. Issue new credentials via secret manager/ACL per policy.
+2. Confirm the server accepts the new credential.
+3. Roll out Java instances in batches, verifying reconnects.
+4. Confirm zero clients still use the old credential.
+5. Revoke the old secret and watch for `AUTH` failures.
+6. Verify failover replicas/new primaries also hold matching ACL configs.
 
-Không thay password rồi restart toàn bộ Java instances đồng thời mà không kiểm tra pool/reconnect, vì có thể gây downtime hoặc reconnection stampede.
+Never swap passwords and bounce all Java instances simultaneously without checking pools/reconnects, which can cause downtime or reconnection stampedes.
 
-### 16.4. Không truyền secret vào log hay exception
+### 16.4. Never pass secrets into logs or exceptions
 
-Trong Java, tuyệt đối tránh log toàn bộ Redis URL nếu chứa password; không in env vars/secret values trong test reports. Với TLS client certificates, bảo vệ private keys và rotate như credentials riêng. Logs có thể chứa key names gắn học viên/tenant; cần redaction và giới hạn retention.
+In Java, avoid logging full Redis URLs containing passwords; never print env vars/secret values in test reports. Protect TLS client certificate private keys and rotate them like separate credentials. Logs may also carry student/tenant key names; apply redaction and retention limits.
 
-## 17. Sentinel, Redis Cluster và phạm vi của ACL/ADMIN
+## 17. Sentinel, Redis Cluster, and ACL/ADMIN scope
 
-### 17.1. Standalone và replication
+### 17.1. Standalone and replication
 
-Trong standalone primary–replica, named ACL users cần được áp dụng đúng cho app/monitor trên các nodes liên quan. Redis replication có thể chuyển một số trạng thái security/ACL theo cách Redis version cấu hình, nhưng **không mặc định mọi file ACL hoặc secret trên mọi host đều đã hội tụ an toàn**. Kiểm thử trên primary và replica sau restart/failover.
+In standalone primary–replica setups, apply named ACL users properly for apps/monitors across relevant nodes. Replication can propagate certain security/ACL states depending on Redis version config, yet **never assume all ACL files or secrets across all hosts have converged safely**. Test primary and replica across restarts/failovers.
 
-Nếu admin cấp quyền CONFIG nhầm cho client đọc replica, replica có thể có những thay đổi local hoặc thao tác làm lệch hệ điều hành, dù nó không phải primary hiện hành. Role replica không đồng nghĩa Redis process không có bề mặt quản trị nguy hiểm.
+If an admin mistakenly grants `CONFIG` to a replica-reading client, that replica can suffer local changes or OS drift even though it is not the current primary. Replica role does not remove dangerous admin surfaces on that Redis process.
 
-### 17.2. Sentinel là control plane riêng
+### 17.2. Sentinel is a separate control plane
 
-Sentinel process thường dùng cổng riêng và có commands `SENTINEL ...`, discovery và failover. Trong triển khai có ACL/password, phải tách:
+Sentinel runs on its own port with `SENTINEL ...` commands, discovery, and failover. With ACL/passwords, separate:
 
-- Redis data user của Java.
-- Sentinel discovery user nếu cần, đủ quyền hỏi topology.
-- Sentinel-to-Redis credentials cho monitoring/replication/failover.
-- Operator identity để thay cấu hình Sentinel.
+- Java's Redis data user.
+- Sentinel discovery user if needed, scoped to topology queries.
+- Sentinel-to-Redis credentials for monitoring/replication/failover.
+- Operator identity to alter Sentinel config.
 
-Không dùng một credential ứng dụng toàn quyền trên cả Sentinel và Redis data nodes chỉ để giảm số lượng secret. Một tài khoản có quyền gọi `SENTINEL FAILOVER` không nên là account của HTTP API.
+Never reuse one full-privilege app credential across both Sentinel and Redis data nodes just to reduce secret count. An account permitted to run `SENTINEL FAILOVER` must never belong to an HTTP API.
 
-### 17.3. Redis Cluster có nhiều primary với ACL policy thống nhất
+### 17.3. Redis Cluster has multiple primaries requiring uniform ACL policies
 
-Redis Cluster sharding theo slots. Key patterns của Redis ACL được kiểm tra trên **từng node xử lý command**; một account chỉ có quyền data keys ở node A không tự tạo quyền ở B/C. Khi client nhận `MOVED` và kết nối một primary khác, nó phải xác thực với credential phù hợp ở node mới.
+Redis Cluster shards by slot. ACL key patterns are enforced on **every node executing commands**; an account scoped to keys on node A does not imply consistency on B/C. When clients follow `MOVED` to another primary, they authenticate with proper credentials on the new node.
 
-Kiểm thử:
+Verify:
 
-1. Bootstrap từ nhiều Cluster seed nodes.
-2. Xác nhận cùng policy allow/deny trên từng primary/replica candidate.
-3. Sau failover, promoted replica có quyền app giống policy mong đợi.
-4. CLI/client không fallback sang default admin khi MOVED/reconnect.
-5. Mọi node dùng TLS/ACL/announce settings tương thích.
+1. Bootstrapping from multiple Cluster seed nodes.
+2. Confirming identical allow/deny policies on every primary/replica candidate.
+3. Ensuring promoted replicas preserve expected app policies post-failover.
+4. Confirming CLI/clients never fall back to default admin on `MOVED`/reconnect.
+5. Ensuring all nodes use compatible TLS/ACL/announce settings.
 
-**Một node bị cấu hình yếu là đường vào toàn bộ dữ liệu/shard nó nắm giữ**, dù các nodes khác có ACL tốt. Infrastructure automation nên kiểm tra compliance theo **từng node**, không lấy một sample node làm chứng cứ cho toàn cluster.
+**One weakly configured node exposes every shard/key it owns**, regardless of strong ACLs elsewhere. Automation should audit compliance **per node**, never sampling one node for the entire cluster.
 
-### 17.4. Managed Redis: RBAC trên control plane
+### 17.4. Managed Redis: RBAC on the control plane
 
-Trong managed Redis, Redis users có thể chỉ quản lý data commands, còn cấu hình/module/diagnostic được khóa ở control plane của provider. Cần kiểm toán cả:
+In managed Redis, Redis users may govern only data commands, while configs/modules/diagnostics are locked behind the provider's control plane. Audit both layers:
 
-- Ai có quyền thay network exposure/TLS/ACL trong cloud console.
-- Ai có quyền tạo/restore snapshot hay thay parameter group.
-- Ai có quyền upload modules/plugins nếu sản phẩm hỗ trợ.
-- Ai có quyền thay topology, restart instance hoặc failover thủ công.
+- Who can alter network exposure/TLS/ACL in the cloud console?
+- Who can create/restore snapshots or edit parameter groups?
+- Who can upload modules/plugins if supported?
+- Who can modify topology, restart instances, or trigger manual failovers?
 
-**Một Redis ACL user không thể giới hạn một cloud IAM user toàn quyền.** Phân tách vai trò ở cả hai tầng.
+**A Redis ACL user cannot constrain a full-privilege cloud IAM user.** Separate roles across both layers.
 
-## 18. Bài kiểm tra negative authorization an toàn trong lab
+## 18. Safe negative authorization testing in a lab
 
-Mục tiêu là xác nhận user ứng dụng **không có quyền quản trị** mà không gây gián đoạn service. Không dùng production hoặc môi trường có dữ liệu người khác.
+The goal is confirming application users **lack administrative privileges** without disrupting services. Never use production or environments containing others' data.
 
-### 18.1. Chuẩn bị Redis lab local
+### 18.1. Preparing a local Redis lab
 
-Người học có thể khởi động Redis bản phù hợp **trên một port riêng không trùng production**, chỉ nghe localhost, với thư mục dữ liệu riêng. Đảm bảo account admin lab đã có trước khi thay user. Ví dụ:
+Learners can start an appropriate Redis version **on an isolated non-production port**, listening only on localhost with a dedicated data directory. Ensure a lab admin account exists before editing users. Example:
 
 ```bash
 mkdir -p /tmp/redis-security-lab
 redis-server --port 16379 --bind 127.0.0.1 --protected-mode yes --dir /tmp/redis-security-lab --save "" --appendonly no
 ```
 
-**Điều kiện:** máy lab Linux/macOS/WSL có binary Redis, cổng 16379 còn trống. Lệnh chỉ là hướng dẫn người học; bài STEP 4 này **không thực thi** Redis hay tạo file ngoài cặp bài được giao. Không dùng cấu hình persistence disabled trong production.
+**Prerequisites:** Linux/macOS/WSL lab host with Redis binary and port 16379 free. Commands are learner instructions only; this STEP 4 lesson **does not execute** Redis or create files outside assigned lesson deliverables. Never disable persistence in production.
 
-### 18.2. Cấu hình user chỉ trong lab
+### 18.2. Configuring the user strictly in the lab
 
-Vào `redis-cli -p 16379` bằng admin session trong môi trường cô lập:
+Enter `redis-cli -p 16379` via an admin session in the isolated environment:
 
 ```redis
 ACL SETUSER course-api reset on >REPLACE_WITH_LONG_RANDOM_SECRET ~course:* +ping +get +set +hget +hset +ttl +expire
 ACL GETUSER course-api
 ```
 
-Chỉ sử dụng secret được tạo bằng công cụ bí mật phù hợp cho lab. Nếu dùng nguyên placeholder làm password thật thì đó là anti-pattern. Không gửi các dòng chứa secret thật vào ticket, screenshots hay Git. Trong production, các thay đổi ACL phải đi theo config/change process.
+Use only secrets generated by a proper lab secret tool. Using the literal placeholder as a real password is an anti-pattern. Never paste lines with real secrets into tickets, screenshots, or Git. In production, ACL edits follow config/change processes.
 
-### 18.3. Kiểm chứng quyền bằng ACL DRYRUN
+### 18.3. Verifying permissions with ACL DRYRUN
 
-Từ admin connection, chạy:
+From the admin connection, run:
 
 ```redis
 ACL DRYRUN course-api GET course:42
@@ -851,11 +851,11 @@ ACL DRYRUN course-api FLUSHALL
 ACL DRYRUN course-api ACL SETUSER intruder on
 ```
 
-**Quan trọng:** đây là `ACL DRYRUN`, không phải thực thi `CONFIG REWRITE`, `FLUSHALL` hay thay ACL user thật. Thử nghiệm negative trên Redis 7+ có hỗ trợ DRYRUN; nếu bản cũ không hỗ trợ, kiểm tra ACL rules bằng cách đọc/đối chiếu cấu hình, hoặc chỉ thử **một command đọc không được cấp** ở user test, không dùng destructive admin commands.
+**Important:** this is `ACL DRYRUN`, not executing `CONFIG REWRITE`, `FLUSHALL`, or modifying real ACL users. Run negative tests on Redis 7+ supporting `DRYRUN`; on older versions lacking it, inspect ACL rules via config readback or test only **an ungranted read command** on a test user—never destructive admin commands.
 
-### 18.4. Kiểm tra positive flow
+### 18.4. Testing the positive flow
 
-Đăng nhập bằng user app trên một connection riêng rồi kiểm tra:
+Log in as the app user on a separate connection and verify:
 
 ```redis
 SET course:42 published
@@ -863,51 +863,51 @@ GET course:42
 TTL course:42
 ```
 
-Đảm bảo các commands trong namespace cho phép chạy được. Có thể dùng `ACL WHOAMI` để kiểm tra user hiện hành **nếu account có đủ quyền chạy lệnh này**; nếu không, xác minh bằng connection credentials và logs. Không cấp user toàn quyền chỉ để gọi WHOAMI.
+Confirm commands within the permitted namespace succeed. You can run `ACL WHOAMI` to verify the active user **if the account holds permission for it**; otherwise verify via connection credentials and logs. Never grant full privileges just to call `WHOAMI`.
 
-### 18.5. Tách khỏi admin session
+### 18.5. Keep separate from the admin session
 
-Một lỗi lab thường gặp là thử `ACL DRYRUN` bằng admin rồi quên thực sự kết nối với user `course-api`, sau đó kết luận app có quyền hạn chế vì test “GET course:42 thành công”. Cần có **hai connections độc lập**, một cho setup/readback policy và một cho positive tests bằng user hạn chế.
+A frequent lab mistake is running `ACL DRYRUN` as admin and forgetting to actually connect as `course-api`, concluding the app is restricted because "`GET course:42` succeeded." Maintain **two independent connections**: one for policy setup/readback and one for positive tests as the restricted user.
 
-### 18.6. Dọn lab
+### 18.6. Cleaning up the lab
 
-Chỉ dừng Redis process/terminal do bạn tạo. Nếu dọn test keys/users, xác nhận rõ endpoint lab; không chạy `FLUSHALL` trên máy có dữ liệu công việc và không copy file secret vào báo cáo thực hành.
+Stop only the Redis process/terminal you created. If cleaning test keys/users, verify the lab endpoint first; never run `FLUSHALL` on machines with work data, and never copy secret files into practice reports.
 
-## 19. Thiết kế kiểm thử đa tầng cho CONFIG/MODULE/DEBUG
+## 19. Designing multi-layer tests for CONFIG/MODULE/DEBUG
 
-### 19.1. Ma trận kiểm thử quyền theo vai trò
+### 19.1. Role-based permission test matrix
 
-| Hành động | App | Monitor | Operator thường | Break-glass |
+| Action | App | Monitor | Regular operator | Break-glass |
 |---|---|---|---|---|
-| GET/SET trên key app | Cho phép theo namespace | Không cần | Tùy nhiệm vụ, thường không | Có thể dưới approval |
-| INFO stats | Chỉ nếu app cần | Cho phép giới hạn | Cho phép | Cho phép |
-| CONFIG GET | Không | Tùy policy, thường không | Có thể chỉ READ | Theo runbook |
-| CONFIG SET | Không | Không | Qua change process, có thể tách account | Chỉ khi được phê duyệt |
-| CONFIG REWRITE | Không | Không | Đặc quyền cao | Khi cần và có rollback |
-| MODULE LIST | Không | Có thể read-only inventory | Có thể theo audit | Có thể |
-| MODULE LOAD/UNLOAD | Không | Không | Deployment service có phê duyệt | Khẩn cấp rất hạn chế |
-| DEBUG | Không | Không | Không theo mặc định | Chỉ trường hợp đặc biệt, cấp server permit |
-| ACL SETUSER/LOAD | Không | Không | Security IAM automation | Khẩn cấp có audit |
-| FLUSHALL/SHUTDOWN | Không | Không | Không trong thao tác hằng ngày | Chỉ runbook |
+| `GET`/`SET` on app keys | Permitted within namespace | Not needed | Task-dependent, usually no | Possible under approval |
+| `INFO stats` | Only if app needs | Limited permission | Permitted | Permitted |
+| `CONFIG GET` | No | Policy-dependent, usually no | Read-only possible | Per runbook |
+| `CONFIG SET` | No | No | Via change process, separate account possible | Only when approved |
+| `CONFIG REWRITE` | No | No | High privilege | When needed with rollback |
+| `MODULE LIST` | No | Read-only inventory possible | Audit-dependent | Possible |
+| `MODULE LOAD`/`UNLOAD` | No | No | Approved deployment service | Very restricted emergency |
+| `DEBUG` | No | No | Never by default | Exceptional cases, server switch enabled |
+| `ACL SETUSER`/`LOAD` | No | No | Security IAM automation | Audited emergency |
+| `FLUSHALL`/`SHUTDOWN` | No | No | Never in daily ops | Runbook only |
 
-**Dấu “có thể” là quyết định tổ chức**, không phải command bắt buộc phải mở. Quyền break-glass nếu được thiết kế còn phải hạn chế thời gian, endpoint và audit.
+**"Possible" is an organizational decision**, not a mandatory grant. Break-glass privileges, if designed, must also constrain duration, endpoints, and auditing.
 
-### 19.2. Kiểm thử tác động phụ bằng môi trường cô lập
+### 19.2. Testing side effects in an isolated environment
 
-Đối với một thay đổi thực sự cần thiết như bật AOF hoặc nâng module, test ở staging trước:
+For genuinely needed changes like enabling AOF or upgrading a module, test in staging first:
 
-1. Redis version/module version giống production.
-2. Keyspace/payload/hotkey tương đương hoặc scale factor được công bố.
-3. Primary–replica/Cluster topology phù hợp.
-4. Snapshot/restore và rollback được xác nhận.
-5. Đo connection errors, p95/p99, memory, persistence status.
-6. Verify ACL state sau restart/failover.
+1. Redis/module versions match production.
+2. Keyspace/payloads/hot keys match or use documented scale factors.
+3. Primary–replica/Cluster topology matches.
+4. Snapshots/restore and rollback verified.
+5. Measure connection errors, p95/p99, memory, and persistence status.
+6. Verify ACL state survives restart/failover.
 
-Không cần “chạy DEBUG SEGFAULT để chứng minh ACL chặn được” nếu có thể kiểm tra bằng DRYRUN. Các bài negative tests nên tránh tạo side effect.
+Never "run `DEBUG SEGFAULT` to prove ACL blocks it" when `DRYRUN` verifies it safely. Negative tests should avoid side effects.
 
 ### 19.3. Policy drift detector
 
-Một hệ thống kiểm tra định kỳ có thể so **expected policy** với **observed policy**:
+A periodic check can compare **expected policy** against **observed policy**:
 
 ```text
 Expected:
@@ -924,385 +924,385 @@ If changed:
   alert --> security review --> explain drift --> rollback if unauthorized
 ```
 
-Không lưu nguyên secret/user hashes vào logs. Việc đọc cấu hình/audit cũng phải dùng identity ít quyền, thời gian định kỳ hợp lý và format có thể so sánh theo version.
+Never log raw secrets or user password hashes. Config/audit readers must also run with least-privilege identities, reasonable intervals, and version-comparable output formats.
 
-## 20. Runbook khi phát hiện dấu hiệu quyền quản trị bị lạm dụng
+## 20. Runbook when signs of administrative privilege abuse appear
 
-### 20.1. Tín hiệu sự cố
+### 20.1. Incident signals
 
-- `ACL LOG` ghi user application bị từ chối CONFIG/MODULE/DEBUG liên tiếp.
-- ACL user mới bất thường hoặc permission rộng bất ngờ xuất hiện.
-- Redis config drift ngoài window triển khai.
-- Một module/version không thuộc inventory được phê duyệt.
-- Redis process restart/crash, persistence/replication thay đổi không có ticket.
-- Một Java deployment bị lộ secret hoặc logs chứa credentials.
+- `ACL LOG` records repeated `CONFIG`/`MODULE`/`DEBUG` denials for an app user.
+- Unexpected new ACL users or overly broad permissions appear.
+- Redis config drift occurs outside deployment windows.
+- An unapproved module/version appears in inventory.
+- Redis restarts/crashes or persistence/replication changes without tickets.
+- A Java deployment leaks secrets or logs contain credentials.
 
-### 20.2. Quy trình phòng vệ theo thứ tự
+### 20.2. Ordered defensive workflow
 
-1. **Xác minh phạm vi:** xác định node/cluster, time range, account và command categories liên quan.
-2. **Giới hạn thiệt hại:** cô lập đường truy cập nghi vấn bằng firewall/RBAC/credential revocation theo incident plan; đánh giá ảnh hưởng tới services trước khi khóa user.
-3. **Bảo toàn chứng cứ:** thu server logs, ACL LOG hiện có, config/IaC history, cloud audit và metrics; không reset logs ngay.
-4. **Kiểm tra trạng thái:** so ACL users, command categories, protected flags, module inventory, topology, persistence với approved baseline.
-5. **Khôi phục:** roll back thay đổi không được phê duyệt qua automation/runbook; nếu nghi process/image bị xâm nhập, build lại từ artifact tin cậy và restore dữ liệu đã xác minh.
-6. **Rotate credentials:** app/admin/replication/TLS theo thứ tự có thể khôi phục dịch vụ, loại bỏ tài khoản cũ.
-7. **Đánh giá dữ liệu:** tìm các keys bị thay đổi, mất/xóa, module tác động, backup integrity, replica convergence và business reconciliation.
-8. **Postmortem:** root cause, scope ACL, missing controls, alerting gaps, timeline, hành động phòng ngừa.
+1. **Confirm scope:** identify nodes/clusters, time window, accounts, and command categories involved.
+2. **Limit damage:** isolate suspected access paths via firewall/RBAC/credential revocation per incident plan; assess service impact before locking users.
+3. **Preserve evidence:** collect server logs, current `ACL LOG`, config/IaC history, cloud audit logs, and metrics; do not reset logs immediately.
+4. **Inspect state:** compare ACL users, command categories, protected flags, module inventory, topology, and persistence against approved baselines.
+5. **Recover:** roll back unapproved changes via automation/runbook; if image/process compromise is suspected, rebuild from trusted artifacts and restore verified data.
+6. **Rotate credentials:** app/admin/replication/TLS in a service-preserving sequence, removing old accounts.
+7. **Assess data:** check modified/deleted keys, module impact, backup integrity, replica convergence, and business reconciliation.
+8. **Postmortem:** root cause, ACL scope, missing controls, alert gaps, timeline, and preventive actions.
 
-### 20.3. Không phản ứng bằng lệnh phá hoại khi chưa hiểu hệ
+### 20.3. Do not react with destructive commands before understanding the system
 
-Chạy `FLUSHALL`, `DEBUG`, `CLUSTER RESET`, đổi role tùy ý hoặc reset mọi credential cùng lúc có thể xóa evidence và làm outage nghiêm trọng hơn. **Ưu tiên cô lập quyền truy cập và thu thập read-only evidence**, sau đó mới thay topology/persistence theo kế hoạch.
+Running `FLUSHALL`, `DEBUG`, `CLUSTER RESET`, arbitrarily swapping roles, or resetting all credentials at once can destroy evidence and worsen outages. **Prioritize isolating access and collecting read-only evidence** before touching topology/persistence per plan.
 
-### 20.4. Rủi ro từ tài khoản giám sát bị cấp quá rộng
+### 20.4. Risks from over-privileged monitoring accounts
 
-Nếu monitoring exporter vô tình dùng root/admin account và bị lộ token, kẻ lạm dụng có thể có quyền CONFIG/MODULE/DEBUG dù exporter chỉ gọi INFO. Hành động khắc phục không chỉ là thêm firewall, mà còn:
+If a monitoring exporter mistakenly uses a root/admin account and leaks its token, an abuser gains `CONFIG`/`MODULE`/`DEBUG` even though the exporter only calls `INFO`. Remediation goes beyond adding a firewall:
 
-- tách read-only monitor identity;
-- loại credential admin khỏi cấu hình exporter;
-- giới hạn network path;
-- rotate secret và xác minh ACL DRYRUN;
-- triển khai alert cho admin command attempts.
+- Separate a read-only monitor identity.
+- Remove admin credentials from exporter config.
+- Restrict network paths.
+- Rotate secrets and verify with `ACL DRYRUN`.
+- Add alerts for admin command attempts.
 
-### 20.5. Biện pháp liên tục
+### 20.5. Continuous hygiene
 
-Rà soát định kỳ accounts không còn sử dụng, secrets hết hạn, host/network exposure, module inventory, ACL policy drift và backup restore. Những thay đổi hợp lệ nhưng không được ghi nhận là một loại **configuration drift** cần xử lý trước khi trở thành sự cố.
+Periodically audit unused accounts, expired secrets, host/network exposure, module inventory, ACL policy drift, and backup restores. Legitimate yet undocumented changes represent **configuration drift** to resolve before they become incidents.
 
-## 21. Bài thực hành và tình huống có đáp án định hướng
+## 21. Practice exercises and scenarios with guided answers
 
-Tất cả bài thực hành dùng **tình huống giả định hoặc Redis lab riêng**. Khi lệnh ví dụ xuất hiện bên trong `ACL DRYRUN`, nó chỉ là kiểm tra quyền, không được lấy phần đối số nguy hiểm chạy riêng trên Redis production. Những thay đổi ACL/runtime thật cần được phê duyệt.
+All exercises use **hypothetical scenarios or isolated Redis labs**. When example commands appear inside `ACL DRYRUN`, they test permissions only—never extract dangerous arguments to run directly in production. Real ACL/runtime changes require approval.
 
-### Bài 1 — Phân loại commands theo blast radius
+### Exercise 1 — Classify commands by blast radius
 
-Cho danh sách: `GET`, `HSET`, `CONFIG REWRITE`, `MODULE LOAD`, `DEBUG HELP`, `FLUSHALL`, `ROLE`, `ACL SETUSER`.
+Given: `GET`, `HSET`, `CONFIG REWRITE`, `MODULE LOAD`, `DEBUG HELP`, `FLUSHALL`, `ROLE`, `ACL SETUSER`.
 
-**Yêu cầu:** chia thành nghiệp vụ, chẩn đoán/quan sát, và quản trị rủi ro cao.
+**Task:** group into business, diagnostics/observation, and high-risk administration.
 
-**Đáp án:** GET/HSET thường phục vụ nghiệp vụ nhưng vẫn cần key pattern; ROLE là đọc topology; CONFIG REWRITE, MODULE LOAD, DEBUG, FLUSHALL, ACL SETUSER có bề mặt quản trị hoặc nguy cơ cao. DEBUG HELP không nhất thiết gây crash, nhưng việc cấp họ DEBUG có thể mở nhánh nguy hiểm.
+**Answer:** `GET`/`HSET` are business operations still needing key patterns; `ROLE` reads topology; `CONFIG REWRITE`, `MODULE LOAD`, `DEBUG`, `FLUSHALL`, and `ACL SETUSER` expose administrative surfaces or high risk. `DEBUG HELP` itself may not crash Redis, yet granting the `DEBUG` family opens dangerous branches.
 
-### Bài 2 — Vì sao GET cần giới hạn key namespace?
+### Exercise 2 — Why does GET need a key namespace limit?
 
-User app được `+get ~*` và không được CONFIG/MODULE/DEBUG.
+An app user has `+get ~*` and no `CONFIG`/`MODULE`/`DEBUG`.
 
-**Yêu cầu:** policy đã đủ bảo vệ dữ liệu học viên không?
+**Task:** does this policy sufficiently protect student data?
 
-**Đáp án:** chưa. App có thể GET key nhạy cảm của service/tenant khác. Dùng allowlist key prefixes như `~cache:course:*` và xác minh business authorization ở Java.
+**Answer:** not yet. The app can `GET` sensitive keys of other services/tenants. Apply an allowlist of key prefixes like `~cache:course:*` and enforce business authorization in Java.
 
-### Bài 3 — CONFIG SET có bền qua restart không?
+### Exercise 3 — Does CONFIG SET survive restart?
 
-Operator thay một Redis setting qua `CONFIG SET` trong môi trường staging, nhưng deployment lần sau dùng file config cũ.
+An operator changes a Redis setting via `CONFIG SET` in staging, yet the next deploy uses the old config file.
 
-**Yêu cầu:** có thể xảy ra trạng thái nào?
+**Task:** what outcomes can happen?
 
-**Đáp án:** runtime thay đổi ngay nhưng sau restart có thể quay về giá trị trong desired config; nếu đã CONFIG REWRITE và được phép, file có thể được cập nhật. Cần so desired với effective config và thực hiện qua change management.
+**Answer:** runtime changes immediately, yet upon restart may revert to desired config; if `CONFIG REWRITE` ran and was permitted, the file may have updated. Compare desired vs. effective config and execute via change management.
 
-### Bài 4 — CONFIG RESETSTAT có phá dữ liệu không?
+### Exercise 4 — Does CONFIG RESETSTAT destroy data?
 
-Một exporter có quyền `CONFIG RESETSTAT` và chạy định kỳ.
+An exporter holds `CONFIG RESETSTAT` and runs it periodically.
 
-**Yêu cầu:** nguy cơ chính là gì?
+**Task:** what is the primary risk?
 
-**Đáp án:** có thể reset thống kê làm dashboard/delta tính sai, gây mất continuity khi điều tra sự cố; không nên cấp cho exporter chỉ cần INFO.
+**Answer:** it resets stats, skewing dashboards/deltas and breaking continuity during incident analysis; never grant it to an exporter needing only `INFO`.
 
-### Bài 5 — MODULE LOAD và startup module
+### Exercise 5 — MODULE LOAD and startup modules
 
-Redis đang có `enable-module-command no`, nhưng image production chứa cấu hình nạp module khi startup.
+Redis sets `enable-module-command no`, yet the production image loads a module at startup.
 
-**Yêu cầu:** có thể kết luận không có native module nào chạy không?
+**Task:** can you conclude no native modules are running?
 
-**Đáp án:** không. Switch runtime không thay quyền của deployment image/startup config. Cần kiểm soát module artifact, config, file system, version và inventory.
+**Answer:** no. The runtime switch does not override deployment images/startup configs. Control module artifacts, configs, filesystems, versions, and inventory.
 
-### Bài 6 — DEBUG không dành cho health check
+### Exercise 6 — DEBUG is not for health checks
 
-Nhóm vận hành muốn kiểm tra Redis có còn healthy bằng cách cho probe gọi DEBUG định kỳ.
+An operations team wants probes to run `DEBUG` periodically to verify Redis health.
 
-**Yêu cầu:** đề xuất cách khác.
+**Task:** propose an alternative.
 
-**Đáp án:** dùng PING/INFO/ROLE và latency/slowlog phù hợp với ACL đọc tối thiểu, kết hợp probe data path ở namespace lab. Không đưa DEBUG vào probe.
+**Answer:** use `PING`/`INFO`/`ROLE` and latency/slowlog under a minimal read ACL, paired with a data-path probe in a test namespace. Keep `DEBUG` out of probes.
 
-### Bài 7 — Cấp READ access riêng cho CONFIG
+### Exercise 7 — Granting READ-only access to CONFIG
 
-Observer cần lấy cấu hình memory, operator không muốn cho sửa. Có người đề nghị cấp `+config`.
+An observer needs memory config without write ability. Someone suggests granting `+config`.
 
-**Đáp án:** rủi ro vì mở cả họ CONFIG; trên các bản hỗ trợ ACL subcommand có thể cân nhắc `+config|get`, nhưng vẫn là quyền đọc nhiều cấu hình. Tốt hơn nếu có exporter đã lọc những thông số cần.
+**Answer:** risky because it opens the entire `CONFIG` family; on versions supporting subcommand ACLs, consider `+config|get`, though it still reads broad config. Better yet, use an exporter filtering only needed metrics.
 
-### Bài 8 — DRYRUN cho lệnh phá hoại
+### Exercise 8 — DRYRUN for destructive commands
 
 ```redis
 ACL DRYRUN course-api FLUSHALL
 ACL DRYRUN course-api CONFIG SET maxmemory 1gb
 ```
 
-**Yêu cầu:** có xóa dữ liệu hoặc sửa maxmemory thật không? Kết quả chờ đợi với app least privilege?
+**Task:** does this delete data or alter `maxmemory`? Expected result for a least-privilege app?
 
-**Đáp án:** không thực thi commands được mô phỏng. Rule app ở phần 8 từ chối cả hai. Chỉ tài khoản admin có quyền ACL DRYRUN mới thực hiện kiểm tra này.
+**Answer:** simulated commands do not execute. The app rules in Section 8 deny both. Only an admin account holding `ACL DRYRUN` rights performs this check.
 
-### Bài 9 — Chặn MODULE nhưng không chặn FLUSHALL
+### Exercise 9 — Blocking MODULE without blocking FLUSHALL
 
-Một policy có `-module -debug -config +@all` theo thứ tự/hiệu lực được server phân tích.
+A policy sets `-module -debug -config +@all` in server-parsed rule order.
 
-**Yêu cầu:** có nên chấp nhận vì đã chặn ba nhóm nổi bật?
+**Task:** is this acceptable because the three prominent groups are blocked?
 
-**Đáp án:** không. Phải đánh giá cả FLUSHALL/SHUTDOWN/ACL/CLUSTER và key writes. Rule ACL có tính thứ tự nên cần xác minh trạng thái cuối bằng `ACL GETUSER`/`ACL DRYRUN`. Ưu tiên allowlist từ reset.
+**Answer:** no. You must evaluate `FLUSHALL`/`SHUTDOWN`/`ACL`/`CLUSTER` and key writes too. ACL rules are order-sensitive, so verify the effective state with `ACL GETUSER`/`ACL DRYRUN`. Prefer building allowlists from `reset`.
 
-### Bài 10 — Vì sao MONITOR không phải audit an toàn?
+### Exercise 10 — Why is MONITOR not a safe audit log?
 
-Nhóm định bật MONITOR 24/7 để ghi lại mọi Redis command và gửi vào log tập trung.
+A team plans to run `MONITOR` 24/7 to log all Redis commands centrally.
 
-**Đáp án:** rủi ro overhead, data exposure, bảo mật keys/arguments và không bảo đảm immutable full audit. Ưu tiên change gateway/IaC audit, ACL LOG cho deny events và telemetry đã lọc.
+**Answer:** overhead risks, data exposure, leaking keys/arguments, and lack of immutable full-audit guarantees. Prefer change-gateway/IaC auditing, `ACL LOG` for denials, and filtered telemetry.
 
-### Bài 11 — Mất quyền app sau rotation
+### Exercise 11 — App loses access after rotation
 
-Secret Java được rotate nhưng một số pods còn sử dụng credential cũ; Redis báo nhiều AUTH failures.
+A Java secret rotates, yet several pods retain old credentials; Redis logs many `AUTH` failures.
 
-**Yêu cầu:** đề xuất trình tự an toàn hơn.
+**Task:** propose a safer sequence.
 
-**Đáp án:** giai đoạn overlap credentials được phép, rollout từng batch, xác minh reconnect và số clients còn dùng secret cũ, rồi mới revoke, sau đó audit. Không reset hàng loạt cùng lúc.
+**Answer:** overlapping credentials window, batched rollout, verifying reconnects and old-secret client count before revoking, followed by auditing. Never reset everything simultaneously.
 
-### Bài 12 — Không được dùng default user trên mọi dịch vụ
+### Exercise 12 — Never share default across services
 
-Ba services course, progress và events đều dùng cùng account có `+@all ~*`.
+Course, progress, and events services all share an account with `+@all ~*`.
 
-**Đáp án:** một service bị lộ credential có thể tác động cả dữ liệu và admin plane. Tách accounts theo service, key patterns và commands; monitor/operator có identities riêng, disable default theo runbook khi đã chuyển thành công.
+**Answer:** one service leaking credentials compromises both data and the admin plane. Separate accounts by service, key patterns, and commands; give monitors/operators separate identities and disable `default` per runbook post-migration.
 
-### Bài 13 — Observer cần INFO
+### Exercise 13 — Observer needing INFO
 
-Monitoring agent chỉ lấy memory, CPU, commandstats và trạng thái replica.
+A monitoring agent only collects memory, CPU, commandstats, and replica status.
 
-**Yêu cầu:** có cần CONFIG SET, MODULE LOAD, DEBUG hoặc FLUSHALL không?
+**Task:** does it need `CONFIG SET`, `MODULE LOAD`, `DEBUG`, or `FLUSHALL`?
 
-**Đáp án:** không. Cấp quyền đọc số liệu tối thiểu, cấu hình exporter giới hạn field output và kiểm tra khả năng tiết lộ metadata.
+**Answer:** no. Grant minimal metrics-reading privileges, configure the exporter to limit output fields, and check for metadata leakage.
 
-### Bài 14 — Phân quyền bị lệch sau failover
+### Exercise 14 — Privilege drift after failover
 
-Java có quyền SET trên Redis primary A, nhưng sau failover replica B được promote, client nhận NOPERM.
+Java can `SET` on Redis primary A, yet after failover promotes replica B, clients receive `NOPERM`.
 
-**Yêu cầu:** root cause có thể là gì?
+**Task:** what could the root cause be?
 
-**Đáp án:** policy/credentials ở B khác A, sai ACL persisted state, secret management/replication hoặc user client fallback. Kiểm tra ACL policy trên từng node/HA candidate và startup state; không mở +@all để chữa nhanh.
+**Answer:** B's policy/credentials differ from A, ACL persistence failed, secret management/replication drifted, or client fallback occurred. Check ACL policies across every node/HA candidate and startup state; never open `+@all` as a quick fix.
 
-### Bài 15 — Cluster có ba primary và một node yếu
+### Exercise 15 — Cluster with three primaries and one weak node
 
-Redis Cluster nodes A/B/C. A có app user least privilege; B/C còn dùng default user toàn quyền.
+Redis Cluster nodes A/B/C: A has a least-privilege app user; B/C retain a full-privilege `default` user.
 
-**Đáp án:** Cluster không có security posture đồng đều. Client redirect sang B/C có thể dùng quyền rộng, tạo chỗ yếu. Cần policy được triển khai/test đồng nhất từng node.
+**Answer:** the Cluster lacks a uniform security posture. Clients redirecting to B/C can exercise broad rights, creating a weak link. Deploy and test policies uniformly per node.
 
-### Bài 16 — Module update yêu cầu downtime?
+### Exercise 16 — Does a module update require downtime?
 
-Một tính năng phụ thuộc native module cần upgrade version.
+A feature depending on a native module needs a version upgrade.
 
-**Yêu cầu:** những điều phải kiểm tra trước khi MODULE UNLOAD/LOAD?
+**Task:** what must be verified before `MODULE UNLOAD`/`LOAD`?
 
-**Đáp án:** compatibility Redis version/module, persistence/restore, data types/commands, replication/failover, clients, artifact provenance, backup và rollback. Nếu managed service không cho, dùng control plane quy định.
+**Answer:** Redis/module version compatibility, persistence/restore, data types/commands, replication/failover, clients, artifact provenance, backups, and rollback. If managed service forbids it, use the provider's control plane.
 
-### Bài 17 — Bật enable-debug-command chỉ để chẩn đoán?
+### Exercise 17 — Enabling enable-debug-command just to diagnose?
 
-Operator muốn bật DEBUG ở production vì một lỗi p99, trong khi SLOWLOG/INFO và traces chưa được thu thập.
+An operator wants to enable `DEBUG` in production for a p99 spike before collecting `SLOWLOG`/`INFO` and traces.
 
-**Đáp án:** chưa đủ lý do. Thu thập công cụ quan sát an toàn trước; tái hiện staging; chỉ bật DEBUG khi có runbook/vendor guidance, approval, ACL và thời hạn hẹp.
+**Answer:** insufficient justification. Collect safe observability first; reproduce in staging; enable `DEBUG` only under a runbook/vendor guidance, approval, ACL, and tight time window.
 
-### Bài 18 — Tài khoản đọc CONFIG có an toàn tuyệt đối?
+### Exercise 18 — Is a CONFIG-read account completely safe?
 
-Một account chỉ có `+config|get`.
+An account has only `+config|get`.
 
-**Yêu cầu:** có thể chia credential này cho mọi developer không?
+**Task:** can this credential be shared with all developers?
 
-**Đáp án:** không. Config metadata có thể lộ network/persistence/security posture; phải giới hạn người dùng và không coi subcommand GET là miễn mọi rủi ro.
+**Answer:** no. Config metadata can reveal network/persistence/security posture; restrict access and do not treat `GET` subcommands as risk-free.
 
-### Bài 19 — ACL LOG trống có nghĩa không ai chạy CONFIG?
+### Exercise 19 — Does an empty ACL LOG mean nobody ran CONFIG?
 
-Một operator đã đổi config thành công theo quy trình, nhưng `ACL LOG` không có event.
+An operator legitimately changed config via procedure, yet `ACL LOG` shows no entry.
 
-**Đáp án:** ACL LOG chủ yếu ghi các sự kiện bị từ chối, không phải audit đầy đủ mọi command thành công. Cần đối chiếu change log, IaC history, console/API audit và effective config.
+**Answer:** `ACL LOG` primarily logs denied events, not a complete audit of successful commands. Cross-check change logs, IaC history, console/API audits, and effective config.
 
-### Bài 20 — Phản ứng khi xuất hiện user bất thường
+### Exercise 20 — Responding to an anomalous user
 
-Hệ thống cảnh báo account `course-api` bị từ chối CONFIG nhiều lần; đồng thời một user mới được tạo trong ACL list ngoài change window.
+Alerts show `course-api` denied `CONFIG` repeatedly, while a new user appeared in `ACL LIST` outside any change window.
 
-**Yêu cầu:** viết runbook 6 bước không gây mất chứng cứ.
+**Task:** write a 6-step runbook without destroying evidence.
 
-**Đáp án định hướng:** xác định source/actor/timeline; giới hạn truy cập credential nghi vấn; giữ ACL LOG/server logs/config snapshots/cloud audit; so expected vs observed ACL/modules/config; restore qua approved automation và rotate secrets; kiểm tra dữ liệu/replication, ghi incident report. Không chạy FLUSHALL hoặc xóa ACL LOG để “dọn dẹp”.
+**Guided answer:** identify source/actor/timeline; restrict suspected credential access; preserve `ACL LOG`/server logs/config snapshots/cloud audits; diff expected vs. observed ACLs/modules/configs; restore via approved automation and rotate secrets; verify data/replication and write an incident report. Never run `FLUSHALL` or clear `ACL LOG` to "clean up."
 
-## 22. Câu hỏi tự kiểm tra
+## 22. Self-check questions
 
-1. Tại sao tài khoản Redis của ứng dụng không nên dùng cùng danh tính với operator?
-2. Redis `CONFIG GET` và `CONFIG SET` có giống nhau về side effects và thông tin có thể lộ không?
-3. `CONFIG SET` có luôn tồn tại sau restart không? Phụ thuộc vào những yếu tố nào?
-4. `CONFIG REWRITE` khác với một thay đổi chỉ tồn tại ở runtime như thế nào?
-5. Tại sao `CONFIG RESETSTAT` có thể ảnh hưởng việc phân tích incident dù không xóa dữ liệu nghiệp vụ?
-6. Bảo vệ `CONFIG SET` ở Redis ACL có chặn được cloud IAM admin thay parameter group không?
-7. Tại sao `MODULE LOAD` nhạy cảm hơn nhiều so với GET trên một key?
-8. `MODULE LIST` có rủi ro tiết lộ thông tin gì?
-9. Vì sao cần kiểm tra signature/checksum và provenance của module?
-10. `enable-module-command no` có thay mọi kiểm soát module startup không?
-11. Nếu module được nạp thành công ở primary A, tại sao vẫn cần kiểm tra replicas, persistence và restore?
-12. Tại sao không cấp `DEBUG` cho monitoring exporter?
-13. Redis `SLOWLOG` đo điều gì? Nó có thay thế DEBUG cho mọi ca chẩn đoán không?
-14. Vì sao lệnh đọc thông tin như INFO/CLIENT LIST cũng cần phân quyền và redaction?
-15. Trong Redis ACL, khác nhau giữa command allowlist và key pattern là gì?
-16. Rule `~course:*` có tự kiểm tra học viên được đọc course nào không?
-17. Tại sao `+@all -@dangerous` chưa phải least privilege?
-18. Các ACL categories có cần xác minh theo phiên bản Redis/module hay không?
-19. Trên các version hỗ trợ, `+config|get` khác `+config` thế nào?
-20. Vì sao quyền `+config|get` vẫn có thể nhạy cảm với metadata?
-21. `ACL CAT dangerous` và `COMMAND INFO` phục vụ mục đích gì?
-22. Redis 7+ `ACL DRYRUN` giúp kiểm thử lệnh nguy hiểm mà không chạy side effect như thế nào?
-23. Ai nên có quyền chạy `ACL DRYRUN` trong môi trường quản trị?
-24. Cần kiểm thử NOPERM của application bằng người dùng thật hay chỉ nhìn file config là đủ?
-25. Vì sao `ACL SETUSER default off` nếu thực hiện sai thứ tự có thể gây lockout?
-26. Redis `requirepass` có đáp ứng phân quyền theo từng service/command/key không?
-27. `enable-protected-configs`, `enable-debug-command` và `enable-module-command` thuộc lớp bảo vệ nào?
-28. Vì sao các tùy chọn Redis protected switches phải kiểm tra theo phiên bản?
-29. Protected mode có thay thế firewall, TLS hoặc ACL không?
-30. Nếu Redis chỉ lắng nghe private IP, có còn cần user least privilege không?
-31. Credential bị leak qua Redis URL trong log có thể dẫn đến hậu quả nào?
-32. Tài khoản Pub/Sub nên được cấp channels `&*` mặc định hay pattern hẹp?
-33. Bề mặt nguy hiểm của `CLIENT PAUSE` và `CLIENT KILL` là gì?
-34. Vì sao `FLUSHALL` vẫn phải chặn nếu CONFIG/MODULE/DEBUG đã bị chặn?
-35. Quyền `EVAL` hoặc `FUNCTION LOAD` cần được đánh giá khác GET/SET ra sao?
-36. Vì sao monitoring exporter không nên chạy `MONITOR` thường trực ở production?
-37. `ACL LOG` có ghi lại đầy đủ mọi command quản trị thành công không?
-38. Những nguồn audit nào khác cần kết hợp để điều tra thay đổi config/module?
-39. Redis ACL có chặn được một developer có quyền thay container image chứa module không?
-40. Vì sao mỗi Redis Cluster node phải áp dụng policy bảo mật thống nhất?
-41. Khi Redis replica được promote, những yếu tố ACL/credentials nào cần kiểm chứng?
-42. Redis Sentinel control plane dùng ACL/credentials giống hệt Redis data plane có bắt buộc không?
-43. Vì sao không mở +@all khi Java client báo NOPERM trong bước HELLO/CLIENT SETNAME?
-44. Khi rotate secrets, cần trình tự nào để tránh lockout và mất kết nối hàng loạt?
-45. Các negative authorization tests nào có thể dùng ACL DRYRUN thay cho thao tác thật?
-46. Nếu `ACL LOG` có nhiều NOPERM CONFIG nhưng chưa có lỗi business, có nên bỏ qua không?
-47. Vì sao module artifact không nên writable bởi process user không đáng tin?
-48. Cần kiểm tra những gì sau một lần thay Redis config do automation thực hiện?
-49. Khi phát hiện admin command bị lạm dụng, tại sao không nên chạy FLUSHALL hoặc RESET log để “dọn sự cố”?
-50. Ba lớp kiểm soát tối thiểu nào cần tồn tại bên cạnh Redis ACL để bảo vệ CONFIG, MODULE, DEBUG?
+1. Why should an application's Redis account not share the same identity as an operator?
+2. Do Redis `CONFIG GET` and `CONFIG SET` carry the same side effects and disclosure risks?
+3. Does `CONFIG SET` always survive restarts? Which factors govern this?
+4. How does `CONFIG REWRITE` differ from a runtime-only change?
+5. Why can `CONFIG RESETSTAT` impair incident analysis despite deleting no business data?
+6. Does protecting `CONFIG SET` in Redis ACL prevent a cloud IAM admin from changing parameter groups?
+7. Why is `MODULE LOAD` far more sensitive than `GET` on a key?
+8. What information-disclosure risk does `MODULE LIST` carry?
+9. Why verify module signatures/checksums and provenance?
+10. Does `enable-module-command no` replace all startup module controls?
+11. If a module loads cleanly on primary A, why still check replicas, persistence, and restore?
+12. Why never grant `DEBUG` to a monitoring exporter?
+13. What does Redis `SLOWLOG` measure? Does it replace `DEBUG` for all diagnostics?
+14. Why do read commands like `INFO`/`CLIENT LIST` still require authorization and redaction?
+15. In Redis ACL, what separates command allowlists from key patterns?
+16. Does rule `~course:*` verify which student may read which course?
+17. Why is `+@all -@dangerous` not least privilege?
+18. Must ACL categories be verified per Redis/module version?
+19. On supporting versions, how does `+config|get` differ from `+config`?
+20. Why can `+config|get` remain metadata-sensitive?
+21. What are `ACL CAT dangerous` and `COMMAND INFO` used for?
+22. How does Redis 7+ `ACL DRYRUN` test dangerous commands without side effects?
+23. Who should have permission to run `ACL DRYRUN` in admin environments?
+24. Should application `NOPERM` be tested with the real user or only by reading config files?
+25. Why can running `ACL SETUSER default off` in the wrong order cause a lockout?
+26. Does Redis `requirepass` satisfy per-service/command/key authorization?
+27. Which protection layer do `enable-protected-configs`, `enable-debug-command`, and `enable-module-command` belong to?
+28. Why must Redis protected switch options be verified per version?
+29. Does protected mode replace firewalls, TLS, or ACLs?
+30. If Redis listens only on a private IP, are least-privilege users still required?
+31. What consequences can follow leaking credentials via Redis URLs in logs?
+32. Should Pub/Sub accounts receive `&*` by default or narrow patterns?
+33. What is the danger surface of `CLIENT PAUSE` and `CLIENT KILL`?
+34. Why must `FLUSHALL` still be blocked even when `CONFIG`/`MODULE`/`DEBUG` are blocked?
+35. Why must `EVAL` or `FUNCTION LOAD` be evaluated differently from `GET`/`SET`?
+36. Why should monitoring exporters not run `MONITOR` continuously in production?
+37. Does `ACL LOG` record every successful administrative command?
+38. Which other audit sources are needed when investigating config/module edits?
+39. Can Redis ACL stop a developer permitted to swap container images containing a module?
+40. Why must every Redis Cluster node enforce consistent security policies?
+41. When a Redis replica is promoted, which ACL/credential elements must be verified?
+42. Must the Redis Sentinel control plane share identical ACL/credentials with the Redis data plane?
+43. Why should you not open `+@all` when a Java client reports `NOPERM` during `HELLO`/`CLIENT SETNAME`?
+44. When rotating secrets, what sequence avoids lockouts and mass disconnects?
+45. Which negative authorization tests can use `ACL DRYRUN` instead of live execution?
+46. If `ACL LOG` shows many `CONFIG NOPERM`s without business errors yet, should you ignore them?
+47. Why must module artifacts never be writable by untrusted process users?
+48. What should be verified after an automated Redis config change?
+49. When admin command abuse is discovered, why must you never run `FLUSHALL` or `RESET` logs to "clean up"?
+50. What three minimum control layers must exist alongside Redis ACL to protect `CONFIG`, `MODULE`, and `DEBUG`?
 
-## 23. Checklist bảo vệ Redis trong phát triển và vận hành
+## 23. Checklist for protecting Redis in development and operations
 
-### 23.1. Trước khi đưa dịch vụ Java lên production
+### 23.1. Before deploying a Java service to production
 
-| Nhóm | Điều cần xác nhận |
+| Area | What to confirm |
 |---|---|
-| **Users** | App, monitor, operator, automation và break-glass có accounts riêng |
-| **Default account** | Không dùng user mặc định toàn quyền cho mọi service |
-| **Commands** | App chỉ có allowlist commands cần cho nghiệp vụ |
-| **Keys** | Giới hạn đúng namespace, tenant logic ở tầng ứng dụng |
-| **Channels** | Pub/Sub channels được scope, không dùng `&*` bừa bãi |
-| **CONFIG** | App không có CONFIG GET/SET/REWRITE/RESETSTAT ngoài yêu cầu được duyệt |
-| **MODULE** | Không cho app load/unload modules; inventory được kiểm tra |
-| **DEBUG** | Vô hiệu/giới hạn trên server và ACL theo version |
-| **Additional admin** | ACL management, FLUSHALL, SHUTDOWN, REPLICAOF/CLUSTER commands bị kiểm soát |
-| **Protected switches** | `enable-...` đúng policy và phiên bản Redis |
-| **Network** | Redis port chỉ mở trong mạng được phép; không lộ Internet |
-| **TLS** | Encrypted traffic và certificate verification nơi cần |
-| **Secrets** | Không trong Git, command-line history, HTTP logs; có rotation |
-| **Config** | Redis/IaC/ACL/module artifacts được kiểm soát quyền ghi |
-| **Filesystem** | Không cho app write vào Redis config, module path, snapshots |
-| **Monitoring** | Read-only identity, ACL LOG/metrics với redaction |
-| **HA** | ACL consistent ở replica/Cluster nodes sau failover |
-| **Audit** | Change approvals, config diffs và cloud control-plane log |
-| **Backups** | Snapshot/restore đã kiểm thử, lưu an toàn |
+| **Users** | Separate accounts for apps, monitors, operators, automation, and break-glass |
+| **Default account** | Do not share a full-privilege default user across services |
+| **Commands** | Apps hold only an allowlist of commands needed for business logic |
+| **Keys** | Restricted to exact namespaces; tenant logic handled in app layer |
+| **Channels** | Pub/Sub channels scoped; never grant `&*` casually |
+| **CONFIG** | Apps have no `CONFIG GET`/`SET`/`REWRITE`/`RESETSTAT` absent approved need |
+| **MODULE** | Apps cannot load/unload modules; inventory audited |
+| **DEBUG** | Disabled/restricted at server and ACL per version |
+| **Additional admin** | ACL management, `FLUSHALL`, `SHUTDOWN`, `REPLICAOF`/`CLUSTER` commands controlled |
+| **Protected switches** | `enable-...` aligned with policy and Redis version |
+| **Network** | Redis port open only within permitted networks; never exposed to Internet |
+| **TLS** | Encrypted traffic and certificate verification where required |
+| **Secrets** | Absent from Git, shell history, HTTP logs; rotation in place |
+| **Config** | Write access controlled on Redis/IaC/ACL/module artifacts |
+| **Filesystem** | Apps cannot write to Redis configs, module paths, or snapshots |
+| **Monitoring** | Read-only identity, redacted `ACL LOG`/metrics |
+| **HA** | Consistent ACLs across replicas/Cluster nodes post-failover |
+| **Audit** | Change approvals, config diffs, and cloud control-plane logs |
+| **Backups** | Snapshots/restores tested and stored securely |
 
-### 23.2. Checklist trước một thay đổi có đặc quyền
+### 23.2. Checklist before a privileged change
 
 ```text
-[ ] Đã xác định node, instance, cluster, Redis version và data criticality
-[ ] Đã kiểm tra command/parameter support ở bản Redis đang dùng
-[ ] Đã phân loại tác động: config / code module / debug / topology / identity
-[ ] Đã có approval, người chịu trách nhiệm, change window
-[ ] Đã lưu baseline được phê duyệt và kế hoạch rollback
-[ ] Đã kiểm thử trong staging/lab tương ứng
-[ ] Đã xác nhận backups và restore path phù hợp
-[ ] Đã kiểm tra primary/replica/Cluster health trước thay đổi
-[ ] Đã bảo vệ credentials và artifacts
-[ ] Có health/SLO/error alerts trong suốt change
-[ ] Có tiêu chí dừng, người có quyền rollback và incident escalation
+[ ] Identified node, instance, cluster, Redis version, and data criticality
+[ ] Verified command/parameter support on the running Redis version
+[ ] Classified impact: config / code module / debug / topology / identity
+[ ] Secured approval, accountable owner, and change window
+[ ] Saved approved baseline and rollback plan
+[ ] Tested in matching staging/lab environment
+[ ] Confirmed backups and restore paths
+[ ] Checked primary/replica/Cluster health pre-change
+[ ] Protected credentials and artifacts
+[ ] Active health/SLO/error alerts throughout the change
+[ ] Defined stop criteria, rollback authority, and incident escalation
 ```
 
-### 23.3. Checklist sau thay đổi
+### 23.3. Post-change checklist
 
 ```text
-[ ] Redis effective config giống desired config hoặc diff được chấp thuận
-[ ] ACL app vẫn chặn CONFIG, MODULE, DEBUG và các admin commands khác
+[ ] Redis effective config matches desired config or approved diff
+[ ] App ACL still blocks CONFIG, MODULE, DEBUG, and other admin commands
 [ ] ACL DRYRUN positive/negative checks PASS
-[ ] Module inventory/version/signature phù hợp approved artifacts
+[ ] Module inventory/version/signature matches approved artifacts
 [ ] Redis server, replica/Cluster/Sentinel topology healthy
-[ ] Java clients reconnect được sau restart/failover khi cần
-[ ] P95/P99, errors, memory, persistence và replication trong ngưỡng
-[ ] Không xuất hiện ACL user/permission ngoài danh sách đã duyệt
-[ ] Audit records/change ticket có timestamp, actor, result
-[ ] Secret rotation/revocation được theo dõi
-[ ] Không còn credentials trong logs/artifacts ngoài phạm vi cho phép
+[ ] Java clients reconnect cleanly after restart/failover when needed
+[ ] P95/P99, errors, memory, persistence, and replication within bounds
+[ ] No unapproved ACL users/permissions present
+[ ] Audit records/change ticket record timestamp, actor, outcome
+[ ] Secret rotation/revocation tracked
+[ ] No credentials leaked in logs/artifacts outside approved scope
 ```
 
-### 23.4. Những tín hiệu phải cảnh báo
+### 23.4. Signals that must trigger alerts
 
-| Tín hiệu | Độ ưu tiên tham khảo | Hướng điều tra |
+| Signal | Suggested priority | Investigation direction |
 |---|---|---|
-| App user có CONFIG/MODULE/DEBUG allow rule | Cao | So expected ACL, rollback grant |
-| CONFIG/MODULE/DEBUG NOPERM tăng bất thường | Cao | Source client, release, credential compromise |
-| ACL SETUSER/LOAD ngoài change window | Cao | Operator activity, admin compromise |
-| Module mới xuất hiện không nằm trong inventory | Cao | Image, filesystem, deployment/host access |
-| Protected switches bị đổi ngoài change window | Cao | Config drift, cloud audit |
-| Default user được bật toàn quyền ngoài kế hoạch | Cao | ACL/config state |
-| Redis data port phơi Internet | Khẩn cấp | Firewall/bind/security group |
-| MONITOR/SLOWLOG output bị gửi vào log public | Cao | Data exposure, log redaction |
-| Redis primary và replica có ACL policy khác nhau | Cao | Failover readiness |
-| App NOPERM vì thiếu một command hợp lệ | Trung bình | Client behavior, allowlist change review |
+| App user holds `CONFIG`/`MODULE`/`DEBUG` allow rule | High | Compare expected ACL, roll back grant |
+| Unusual spike in `CONFIG`/`MODULE`/`DEBUG` `NOPERM` | High | Source client, release, credential compromise |
+| `ACL SETUSER`/`LOAD` outside change window | High | Operator activity, admin compromise |
+| Uninventoried new module appears | High | Image, filesystem, deployment/host access |
+| Protected switches changed outside change window | High | Config drift, cloud audit |
+| Default user enabled with full rights unexpectedly | High | ACL/config state |
+| Redis data port exposed to Internet | Critical | Firewall/bind/security group |
+| `MONITOR`/`SLOWLOG` output sent to public logs | High | Data exposure, log redaction |
+| Redis primary and replica hold mismatched ACL policies | High | Failover readiness |
+| App `NOPERM` due to missing legitimate command | Medium | Client behavior, allowlist change review |
 
-### 23.5. Bảng quyết định nhanh cho người trực vận hành
+### 23.5. Quick decision table for on-call operators
 
-| Bạn thấy | **Không nên làm** | Nên làm |
+| You see | **Do not do** | Do |
 |---|---|---|
-| Java NOPERM GET/HSET | Cấp `+@all` | Xem ACL LOG + DRYRUN, thêm đúng command/key rule |
-| Java báo NOPERM CONFIG | Cho app `+config` | Xác định vì sao app đang gọi CONFIG; loại bỏ dependency |
-| Module cần update | Gọi MODULE UNLOAD ngay | Review compatibility, artifact, backup, change window |
-| Redis bị chậm | Mở DEBUG tùy tiện | INFO/SLOWLOG/LATENCY/traces, lab reproduction |
-| ACL LOG chứa NOPERM đáng ngờ | Reset ACL LOG | Thu evidence, kiểm tra source/actor |
-| App failover rồi auth lỗi | Đổi default user thành admin | So policy/secret trên node được promote |
-| Muốn sửa config nhanh | CONFIG SET rồi quên | Đồng bộ IaC, approval, runtime verification |
-| Không tìm được module command ở managed service | Thử bypass policy | Dùng approved provider control plane |
-| Một account admin bị lộ | Xóa toàn bộ data | Contain, revoke/rotate, preserve evidence, reconcile |
+| Java `NOPERM` `GET`/`HSET` | Grant `+@all` | Check `ACL LOG` + `DRYRUN`, add exact command/key rule |
+| Java reports `NOPERM CONFIG` | Give app `+config` | Identify why app calls `CONFIG`; remove dependency |
+| Module needs update | Run `MODULE UNLOAD` immediately | Review compatibility, artifact, backup, change window |
+| Redis is slow | Enable `DEBUG` casually | `INFO`/`SLOWLOG`/`LATENCY`/traces, lab reproduction |
+| `ACL LOG` shows suspicious `NOPERM` | Reset `ACL LOG` | Collect evidence, inspect source/actor |
+| App fails auth post-failover | Make `default` admin | Compare policies/secrets on promoted node |
+| Want quick config fix | `CONFIG SET` and forget | Sync IaC, approval, runtime verification |
+| Module command absent in managed service | Try bypassing policy | Use approved provider control plane |
+| Admin account compromised | Wipe all data | Contain, revoke/rotate, preserve evidence, reconcile |
 
-## 24. Tóm tắt thiết kế đúng và tài liệu tham khảo
+## 24. Summary of sound design and references
 
-### 24.1. Những nguyên tắc cần nhớ
+### 24.1. Principles to remember
 
-**CONFIG, MODULE và DEBUG là các bề mặt quản trị có phạm vi lớn hơn lệnh đọc/ghi dữ liệu nghiệp vụ.** Hãy đánh giá chúng theo tác động đến cấu hình, code chạy trong Redis process, dữ liệu, security posture và availability.
+**`CONFIG`, `MODULE`, and `DEBUG` are administrative surfaces with far wider scope than business data reads/writes.** Evaluate them by their impact on configuration, code running inside the Redis process, data, security posture, and availability.
 
-Trong Redis có ACL, một ứng dụng Java nên **được phép rõ từng command/key/channel cần thiết**, không mặc nhiên hưởng `+@all`. Nhóm quản trị cần tài khoản và control-plane riêng; tài khoản quan sát nên đọc đúng metadata cần dùng. Các protected switches Redis 7+ bổ sung rào chắn cấp server, nhưng không thay ACL, firewall, TLS, bảo vệ startup config hoặc cloud IAM.
+In ACL-enabled Redis, a Java application should receive **explicit permission only for required commands/keys/channels**, never `+@all` by default. Administrators need separate accounts and control-plane channels; observers should read only required metadata. Redis 7+ protected switches add server-level guardrails, yet do not replace ACLs, firewalls, TLS, startup config protection, or cloud IAM.
 
-Khi xác minh policy, hãy dùng **`ACL DRYRUN` và `ACL GETUSER`** trong môi trường được phép thay vì chạy những commands phá hoại để thử. Khi phát hiện nguy cơ, giữ lại chứng cứ, giảm quyền, kiểm tra config drift và khôi phục qua quy trình đã phê duyệt. Bảo vệ server Redis bao gồm bảo vệ **người có quyền chỉnh Redis bên ngoài Redis**, như tài khoản Kubernetes/cloud/CI/CD.
+When verifying policies, use **`ACL DRYRUN` and `ACL GETUSER`** in authorized environments instead of running destructive test commands. When threats emerge, preserve evidence, tighten privileges, audit config drift, and recover via approved procedures. Protecting a Redis server includes protecting **everyone capable of modifying Redis from outside Redis**, such as Kubernetes, cloud, and CI/CD accounts.
 
-### 24.2. Bảng “nhu cầu → quyền phù hợp”
+### 24.2. "Need → appropriate privilege" mapping
 
-| Nhu cầu | Hướng phân quyền |
+| Need | Authorization direction |
 |---|---|
-| API đọc khóa học | GET/HGET trong namespace app |
-| API ghi tiến độ | HSET/HINCRBY/EXPIRE theo namespace |
-| Background worker xử lý Streams | XREADGROUP/XACK/XAUTOCLAIM khi cần và key scope |
-| Exporter theo dõi Redis | PING/INFO và các read-only diagnostics cần thiết |
-| Xem cấu hình để điều tra | CONFIG GET/subcommand-read nếu được version/policy cho phép |
-| Thay cấu hình | Operator/automation có approval, audit, rollback |
-| Kiểm tra module inventory | MODULE LIST read-only nếu policy cho |
-| Nạp/tháo module | Deployment/security admin với artifact verification |
-| Debug nội bộ | Trường hợp đặc biệt, staging/vendor runbook |
+| Course-reading API | `GET`/`HGET` in app namespace |
+| Progress-writing API | `HSET`/`HINCRBY`/`EXPIRE` in namespace |
+| Background worker processing Streams | `XREADGROUP`/`XACK`/`XAUTOCLAIM` as needed plus key scope |
+| Exporter monitoring Redis | `PING`/`INFO` and needed read-only diagnostics |
+| Inspect config for diagnosis | `CONFIG GET`/read subcommand if version/policy permits |
+| Change config | Approved, audited operator/automation with rollback |
+| Check module inventory | Read-only `MODULE LIST` if policy permits |
+| Load/unload modules | Deployment/security admin with artifact verification |
+| Internal debugging | Exceptional cases, staging/vendor runbooks |
 | ACL policy changes | Identity/security automation |
-| Redis Cluster/Sentinel failover | HA control plane/runbook, không phải HTTP app |
-| Kiểm thử lệnh bị chặn | ACL DRYRUN/negative tests không phá hoại |
+| Redis Cluster/Sentinel failover | HA control plane/runbook, never an HTTP app |
+| Test blocked commands | `ACL DRYRUN`/non-destructive negative tests |
 
-### 24.3. Tài liệu Redis chính thức
+### 24.3. Official Redis documentation
 
-- [Redis security](https://redis.io/docs/latest/operate/oss_and_stack/management/security/) — network, authentication, ACL và các lớp bảo vệ.
+- [Redis security](https://redis.io/docs/latest/operate/oss_and_stack/management/security/) — networking, authentication, ACLs, and defense layers.
 - [Redis Access Control Lists](https://redis.io/docs/latest/operate/oss_and_stack/management/security/acl/) — ACL users, categories, key/channel patterns.
-- [ACL SETUSER](https://redis.io/docs/latest/commands/acl-setuser/) — tạo và cập nhật quyền cho Redis ACL user.
-- [ACL GETUSER](https://redis.io/docs/latest/commands/acl-getuser/) — đọc effective user rules.
-- [ACL DRYRUN](https://redis.io/docs/latest/commands/acl-dryrun/) — mô phỏng authorization mà không thực thi command.
-- [ACL CAT](https://redis.io/docs/latest/commands/acl-cat/) — liệt kê các ACL command categories.
-- [ACL LOG](https://redis.io/docs/latest/commands/acl-log/) — những sự kiện authentication/authorization bị từ chối.
-- [Redis CONFIG](https://redis.io/docs/latest/commands/config/) — họ lệnh CONFIG.
-- [CONFIG SET](https://redis.io/docs/latest/commands/config-set/), [CONFIG GET](https://redis.io/docs/latest/commands/config-get/) và [CONFIG REWRITE](https://redis.io/docs/latest/commands/config-rewrite/) — cấu hình runtime và lưu cấu hình.
-- [Redis MODULE](https://redis.io/docs/latest/commands/module/) và [MODULE LIST](https://redis.io/docs/latest/commands/module-list/) — quản lý module.
-- [Redis DEBUG](https://redis.io/docs/latest/commands/debug/) — bề mặt lệnh debug với giới hạn bảo mật.
-- [Redis SLOWLOG](https://redis.io/docs/latest/commands/slowlog/) và [INFO](https://redis.io/docs/latest/commands/info/) — quan sát hiệu năng và trạng thái an toàn hơn.
-- [Redis Sentinel](https://redis.io/docs/latest/operate/oss_and_stack/management/sentinel/) — bảo vệ đường discovery/failover control plane.
-- [Redis Cluster specification](https://redis.io/docs/latest/operate/oss_and_stack/reference/cluster-spec/) — topology, slots, cluster bus và failover.
+- [ACL SETUSER](https://redis.io/docs/latest/commands/acl-setuser/) — creating and updating Redis ACL user privileges.
+- [ACL GETUSER](https://redis.io/docs/latest/commands/acl-getuser/) — inspecting effective user rules.
+- [ACL DRYRUN](https://redis.io/docs/latest/commands/acl-dryrun/) — simulating authorization without executing commands.
+- [ACL CAT](https://redis.io/docs/latest/commands/acl-cat/) — listing ACL command categories.
+- [ACL LOG](https://redis.io/docs/latest/commands/acl-log/) — denied authentication/authorization events.
+- [Redis CONFIG](https://redis.io/docs/latest/commands/config/) — `CONFIG` command family.
+- [CONFIG SET](https://redis.io/docs/latest/commands/config-set/), [CONFIG GET](https://redis.io/docs/latest/commands/config-get/), and [CONFIG REWRITE](https://redis.io/docs/latest/commands/config-rewrite/) — runtime configuration and persistence.
+- [Redis MODULE](https://redis.io/docs/latest/commands/module/) and [MODULE LIST](https://redis.io/docs/latest/commands/module-list/) — module management.
+- [Redis DEBUG](https://redis.io/docs/latest/commands/debug/) — debug command surface and security limits.
+- [Redis SLOWLOG](https://redis.io/docs/latest/commands/slowlog/) and [INFO](https://redis.io/docs/latest/commands/info/) — safer performance and status observation.
+- [Redis Sentinel](https://redis.io/docs/latest/operate/oss_and_stack/management/sentinel/) — protecting discovery/failover control planes.
+- [Redis Cluster specification](https://redis.io/docs/latest/operate/oss_and_stack/reference/cluster-spec/) — topology, slots, cluster bus, and failover.
 
-**Kết luận cuối:** Không cho phép một tài khoản Redis dùng để `GET/SET` của nền tảng học tập trở thành tài khoản có thể sửa CONFIG, nạp MODULE, gọi DEBUG hoặc thay ACL/topology. Security posture đáng tin cậy phải được áp dụng **đồng nhất trên mọi node, được kiểm chứng bằng negative tests an toàn, có audit và được duy trì qua restart/failover/deployment**. Đây là cách giảm blast radius khi code lỗi, credential rò rỉ hoặc thao tác vận hành nhầm.
+**Final takeaway:** Never let a Redis account used for `GET`/`SET` in a learning platform become an account capable of editing `CONFIG`, loading `MODULE`s, invoking `DEBUG`, or altering ACLs/topology. A reliable security posture must be enforced **uniformly across all nodes, verified with safe negative tests, audited, and preserved across restarts, failovers, and deployments**. That is how you bound blast radius when code has bugs, credentials leak, or operational mistakes happen.
